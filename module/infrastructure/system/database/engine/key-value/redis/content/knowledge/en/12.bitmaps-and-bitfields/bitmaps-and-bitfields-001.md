@@ -1,42 +1,42 @@
-# Bitmap trên String và cách chọn chỉ số bit trong Redis
+# Bitmaps on Strings and Choosing Bit Indexes in Redis
 
-## 1. Vì sao Redis có Bitmap dù không có kiểu dữ liệu `bitmap` riêng?
+## 1. Why Does Redis Have Bitmaps Without a Separate `bitmap` Data Type?
 
-Redis là cơ sở dữ liệu khóa–giá trị hỗ trợ String, Hash, Set, Sorted Set, Streams và nhiều thao tác chuyên biệt. Khi ứng dụng cần ghi nhận một tập trạng thái **có/không**, chẳng hạn người dùng đã điểm danh hôm nay chưa, một phút trong ngày có phát sinh lỗi không, hoặc một tính năng đã được bật cho một định danh chưa, lưu nguyên một String hay một Set cho mỗi trạng thái đôi khi tạo chi phí bộ nhớ không cần thiết.
+Redis is a key-value database that supports Strings, Hashes, Sets, Sorted Sets, Streams, and many specialized operations. When an application needs to record a set of **yes/no** states—such as whether a user checked in today, whether an error occurred in a given minute of the day, or whether a feature is enabled for an identifier—storing a full String or a Set for each state sometimes creates unnecessary memory overhead.
 
-**Bitmap trong Redis là cách diễn giải một Redis String dưới dạng dãy bit.** Mỗi bit có hai trạng thái: `0` và `1`. Redis cung cấp lệnh như `SETBIT`, `GETBIT`, `BITCOUNT`, `BITPOS` và `BITOP` để thao tác trực tiếp trên bit của giá trị String. Không có một kiểu Redis độc lập tên `bitmap`; `TYPE` của một khóa bitmap vẫn là `string`.
+**A Bitmap in Redis is a way of interpreting a Redis String as a sequence of bits.** Each bit has two states: `0` and `1`. Redis provides commands such as `SETBIT`, `GETBIT`, `BITCOUNT`, `BITPOS`, and `BITOP` to operate directly on the bits of a String value. There is no standalone Redis type named `bitmap`; `TYPE` on a bitmap key still returns `string`.
 
-Ví dụ, thay vì lưu 1.000.000 giá trị Boolean dưới dạng các khóa riêng, một bitmap có 1.000.000 vị trí bit cần tối thiểu khoảng **125.000 byte payload** (khoảng 122 KiB) nếu đánh chỉ số liên tục từ 0. Con số thực dùng còn phụ thuộc tên khóa, metadata, cấp phát bộ nhớ và cấu hình Redis. Khi chỉ số bit thưa hoặc quá lớn, ưu điểm bộ nhớ có thể biến mất.
+For example, instead of storing 1,000,000 Boolean values as separate keys, a bitmap with 1,000,000 bit positions requires a minimum of around **125,000 bytes of payload** (about 122 KiB) if indexed contiguously starting from 0. The actual memory used also depends on key names, metadata, memory allocation, and Redis configuration. When bit indexes are sparse or too large, the memory advantage can disappear.
 
-**Mục tiêu học tập**
+**Learning objectives**
 
-- Hiểu Bitmap được lưu trên String, cách đánh offset 0-based và thứ tự bit bên trong byte.
-- Thao tác chính xác với `SETBIT`, `GETBIT`, `BITCOUNT`, `BITPOS` và `BITOP`.
-- Thiết kế ánh xạ từ định danh nghiệp vụ sang **chỉ số bit ổn định, đủ nhỏ và không va chạm**.
-- Tính dung lượng từ offset lớn nhất, nhận biết rủi ro cấp phát khi viết một bit rất xa.
-- Thiết kế namespace theo ngày/tenant/shard, TTL, quyền truy cập và trường hợp dùng Redis Cluster.
-- Phân biệt bitmap một bit với `BITFIELD` nhiều bit, và chọn cấu trúc dữ liệu phù hợp cho ứng dụng Java.
+- Understand that Bitmaps are stored on Strings, 0-based offset indexing, and bit ordering within a byte.
+- Operate accurately with `SETBIT`, `GETBIT`, `BITCOUNT`, `BITPOS`, and `BITOP`.
+- Design a mapping from business identifiers to **stable, sufficiently small, and collision-free bit indexes**.
+- Calculate size from the highest offset, and recognize allocation risks when writing a bit very far out.
+- Design key namespaces by day/tenant/shard, TTL, access control, and Redis Cluster considerations.
+- Distinguish single-bit bitmaps from multi-bit `BITFIELD`, and choose the appropriate data structure for Java applications.
 
-## 2. Bitmap là String nhị phân: khác với chuỗi ký tự `0` và `1`
+## 2. Bitmaps Are Binary Strings: Different from Character Strings of `0` and `1`
 
-Redis String có thể chứa dữ liệu nhị phân, không chỉ văn bản UTF-8. Với bitmap, mỗi byte vật lý chứa **8 trạng thái**.
+A Redis String can hold binary data, not only UTF-8 text. With a bitmap, each physical byte holds **8 states**.
 
 ```text
-Một byte trong Redis String:
+One byte in a Redis String:
 
 Bit offset:      0   1   2   3   4   5   6   7
 Bit value:       1   0   0   0   0   0   0   1
                  └──────── 0x81 ─────────────┘
 
-Byte tiếp theo:
+Next byte:
 Bit offset:      8   9  10  11  12  13  14  15
 Bit value:       1   0   0   0   0   0   0   0
                  └──────── 0x80 ─────────────┘
 ```
 
-Redis đánh offset từ **0**. Trong một byte, offset thấp tương ứng với bit có trọng số cao trước (*most significant bit first*): offset `0` là bit cao nhất của byte đầu; offset `7` là bit thấp nhất; offset `8` bắt đầu ở bit cao nhất của byte thứ hai.
+Redis indexes offsets starting from **0**. Within a byte, lower offsets correspond to the most significant bits first (*most significant bit first*): offset `0` is the highest bit of the first byte; offset `7` is the lowest bit; offset `8` starts at the highest bit of the second byte.
 
-**Ví dụ có thể thực hành:**
+**Hands-on example:**
 
 ```redis
 SETBIT lab:bitmap:layout 0 1
@@ -51,13 +51,13 @@ BITCOUNT lab:bitmap:layout
 TYPE lab:bitmap:layout
 ```
 
-Nếu khóa chưa tồn tại và không có thay đổi đồng thời, ba bit được bật ở vị trí 0, 7, 8. Hai byte đầu có giá trị nhị phân `10000001 10000000`; `STRLEN` trả **2 byte**, `BITCOUNT` trả **3 bit bằng 1**, và `TYPE` trả `string`.
+If the key does not exist yet and there are no concurrent modifications, three bits are set at positions 0, 7, and 8. The first two bytes have binary values `10000001 10000000`; `STRLEN` returns **2 bytes**, `BITCOUNT` returns **3 bits set to 1**, and `TYPE` returns `string`.
 
-Không dùng `GET lab:bitmap:layout` rồi mặc định đọc được văn bản `1000000110000000`. `GET` trả **hai byte nhị phân**, không phải 16 ký tự `0`/`1`. Các byte có thể không in được hoặc bị phần mềm hiển thị dưới dạng ký tự lạ. Để kiểm tra bit, ưu tiên `GETBIT`, `BITCOUNT` hoặc một bộ giải mã byte phù hợp.
+Do not run `GET lab:bitmap:layout` and expect to read the text `1000000110000000`. `GET` returns **two binary bytes**, not 16 `0`/`1` characters. Those bytes may be non-printable or displayed as garbled characters by client tools. To inspect bits, prefer `GETBIT`, `BITCOUNT`, or an appropriate byte decoder.
 
-### Công thức ánh xạ offset sang byte
+### Formula for Mapping an Offset to a Byte
 
-Với offset nguyên không âm `i`:
+For a non-negative integer offset `i`:
 
 ```text
 byteIndex = floor(i / 8)
@@ -65,19 +65,19 @@ bitIndexWithinByte = i % 8
 bitMask = 1 << (7 - bitIndexWithinByte)
 ```
 
-Ví dụ với `i = 13`: `byteIndex = 1`, `bitIndexWithinByte = 5`, mask là `00000100` (`0x04`). Tức offset 13 nằm ở byte thứ hai, không phải byte thứ mười ba. Công thức giúp bạn đối chiếu khi tự thiết kế mã hóa bit bằng Java, nhưng trong ứng dụng nên để các lệnh Redis xử lý vị trí.
+For example, with `i = 13`: `byteIndex = 1`, `bitIndexWithinByte = 5`, and the mask is `00000100` (`0x04`). That means offset 13 is in the second byte, not the thirteenth byte. This formula helps you cross-check when implementing bit encoding in Java, though in applications you should let Redis commands handle positioning.
 
-## 3. `SETBIT` và `GETBIT`: hai thao tác nền tảng
+## 3. `SETBIT` and `GETBIT`: Two Foundational Operations
 
-### Đặt một bit
+### Setting a Bit
 
 ```redis
 SETBIT key offset value
 ```
 
-- `offset`: số nguyên không âm tính bằng **bit**, bắt đầu từ `0`.
-- `value`: chỉ chấp nhận `0` hoặc `1`.
-- Giá trị trả về: **giá trị cũ** của bit tại offset đó, không phải kết quả Boolean “đã ghi thành công”.
+- `offset`: non-negative integer measured in **bits**, starting from `0`.
+- `value`: only accepts `0` or `1`.
+- Return value: the **previous value** of the bit at that offset, not a Boolean "write succeeded" result.
 
 ```redis
 SETBIT lab:bitmap:flag 5 1
@@ -86,51 +86,51 @@ SETBIT lab:bitmap:flag 5 0
 GETBIT lab:bitmap:flag 5
 ```
 
-Khi khóa ban đầu rỗng, hai `SETBIT ... 1` trả lần lượt `0` rồi `1`; lệnh ghi `0` trả `1` vì đó là **bit cũ**. `GETBIT` cuối trả `0`.
+When the key is initially empty, the two `SETBIT ... 1` commands return `0` and then `1`; the command writing `0` returns `1` because that was the **old bit**. The final `GETBIT` returns `0`.
 
-Điều này đặc biệt hữu ích khi ghi nhận lần đầu tham gia hoạt động: kết quả `SETBIT key userIndex 1` bằng `0` cho biết ngay trước lệnh, vị trí ấy chưa được bật. Tuy nhiên, nếu khóa chưa từng tồn tại, điều đó cũng được xem như bit `0`; ứng dụng phải tự xác định ý nghĩa của “chưa có dữ liệu”.
+This is especially useful when recording first-time participation in an activity: a `SETBIT key userIndex 1` result of `0` indicates that immediately before the command, that position was not yet set. However, if the key never existed, it is also treated as bit `0`; the application must determine the meaning of "no data yet" on its own.
 
-### Đọc một bit
+### Reading a Bit
 
 ```redis
 GETBIT key offset
 ```
 
-`GETBIT` trả `0` hoặc `1`. Nếu khóa không tồn tại, hoặc offset nằm ngoài phần String đã được cấp phát, Redis coi vị trí đó là `0`. Vì vậy:
+`GETBIT` returns `0` or `1`. If the key does not exist, or the offset lies beyond the allocated String, Redis treats that position as `0`. Therefore:
 
 ```redis
 GETBIT lab:bitmap:not-created 500
 EXISTS lab:bitmap:not-created
 ```
 
-`GETBIT` có thể trả `0` trong khi `EXISTS` cũng trả `0`. **Không thể dùng `GETBIT = 0` để kết luận key đang tồn tại nhưng chưa bật bit.** Nếu cần phân biệt “vắng dữ liệu” với “false”, phải thiết kế thêm trạng thái hoặc quy ước khởi tạo.
+`GETBIT` can return `0` while `EXISTS` also returns `0`. **You cannot use `GETBIT = 0` to conclude that the key exists with that bit unset.** If you need to distinguish "absent data" from "false", you must design an additional state or initialization convention.
 
-### Một lệnh nguyên tử nhưng không phải một giao dịch nghiệp vụ
+### One Atomic Command, Not a Business Transaction
 
-Mỗi lệnh `SETBIT` thực thi nguyên tử trên server Redis đối với khóa đang thao tác. Hai client cùng đặt bit `1` không làm hỏng byte chứa bit đó; kết quả cũ có thể giúp phân biệt ai chuyển trạng thái `0 -> 1` trước. Song việc ghi bitmap **và** ghi SQL, phát sự kiện, kiểm tra quyền hay đặt TTL bằng lệnh khác không tự động trở thành một giao dịch nguyên tử. Nếu xử lý nhiều bước hoặc cần tránh retry làm sai trạng thái, phải bổ sung cơ chế phù hợp.
+Each `SETBIT` command executes atomically on the Redis server for the target key. Two clients concurrently setting bit `1` will not corrupt the byte containing that bit; the old return value can help tell which client transitioned `0 -> 1` first. However, writing to a bitmap **and** writing to SQL, emitting an event, checking permissions, or setting a TTL with another command does not automatically form an atomic transaction. If multiple steps are involved or retries could corrupt state, you must add an appropriate mechanism.
 
-## 4. Tính toán kích thước: offset lớn nhất quan trọng hơn số bit được bật
+## 4. Size Calculation: Highest Offset Matters More Than Number of Set Bits
 
-Bitmap trên String được lưu theo **độ dài byte của String**, không phải theo số vị trí bằng `1`. Khi ghi bit ở offset rất xa, Redis phải mở rộng String để chứa tới vị trí đó; các byte ở giữa mặc định bằng `0`.
+A bitmap on a String is stored according to the **byte length of the String**, not the number of positions equal to `1`. When writing a bit at a very distant offset, Redis must expand the String to reach that position; the bytes in between default to `0`.
 
-Với một bitmap mới có bit cao nhất từng được ghi tại offset `p`, payload cần ít nhất:
+For a new bitmap whose highest written bit is at offset `p`, the payload requires at least:
 
 ```text
 lengthBytes = ceil((p + 1) / 8)
             = floor(p / 8) + 1
 ```
 
-| Bit cao nhất từng ghi | Payload tối thiểu | Diễn giải |
+| Highest bit ever written | Minimum payload | Interpretation |
 | ---: | ---: | --- |
-| `7` | 1 byte | Tám vị trí 0–7. |
-| `8` | 2 byte | Vị trí đầu tiên của byte thứ hai. |
-| `999` | 125 byte | Một nghìn vị trí bit. |
-| `999999` | 125.000 byte (~122 KiB) | Một triệu vị trí bit. |
-| `999999999` | 125.000.000 byte (~119 MiB) | Một tỷ vị trí bit. |
+| `7` | 1 byte | Eight positions 0–7. |
+| `8` | 2 bytes | First position of the second byte. |
+| `999` | 125 bytes | One thousand bit positions. |
+| `999999` | 125,000 bytes (~122 KiB) | One million bit positions. |
+| `999999999` | 125,000,000 bytes (~119 MiB) | One billion bit positions. |
 
-Đây là payload lý thuyết. `MEMORY USAGE key` có thể báo nhiều hơn vì Redis còn chi phí metadata và cấp phát. **Ghi `0` ở một offset mới rất xa vẫn có thể buộc Redis mở rộng String**, dù bạn không bật thêm bit nào. Khi đặt một bit từ `1` về `0`, Redis cũng không tự co ngắn String để trả lại byte cuối.
+This is the theoretical payload. `MEMORY USAGE key` may report more because Redis also has metadata and allocator overhead. **Writing `0` at a very distant new offset can still force Redis to expand the String**, even if you do not turn on any new bits. When setting a bit from `1` back to `0`, Redis also does not automatically shrink the String to reclaim trailing bytes.
 
-Ví dụ:
+Example:
 
 ```redis
 SETBIT lab:bitmap:size 0 1
@@ -140,34 +140,34 @@ STRLEN lab:bitmap:size
 BITCOUNT lab:bitmap:size
 ```
 
-Ban đầu `STRLEN` là `1`. Sau khi ghi bit 0 tại offset `1000`, String có thể dài **126 byte** nhưng `BITCOUNT` vẫn là `1`, vì chỉ offset 0 được bật. `BITCOUNT` không đo dung lượng hoặc số offset đã từng được ghi; nó đếm các bit đang bằng 1.
+Initially `STRLEN` is `1`. After writing bit 0 at offset `1000`, the String becomes **126 bytes** long while `BITCOUNT` remains `1`, because only offset 0 is set. `BITCOUNT` does not measure size or how many offsets have been written; it counts bits currently equal to 1.
 
-### Giới hạn offset không đồng nghĩa giới hạn dữ liệu nghiệp vụ
+### Offset Limits Do Not Equal Business Data Limits
 
-Ở nhiều phiên bản Redis thông dụng, String có giới hạn kích thước mặc định khoảng **512 MiB**, tương ứng tối đa `2^32` vị trí bit và offset `2^32 - 1`. Khả năng thực tế, thông báo lỗi và cấu hình cần được kiểm tra theo phiên bản và dịch vụ Redis đang dùng. Dù offset còn trong giới hạn lệnh, việc tạo bitmap hàng trăm MiB có thể gây cấp phát đột ngột, tăng độ trễ, ảnh hưởng replication, persistence và eviction.
+In many common Redis versions, Strings have a default size limit of about **512 MiB**, corresponding to at most `2^32` bit positions and a maximum offset of `2^32 - 1`. Actual capabilities, error messages, and configuration limits should be verified for the specific Redis version and service in use. Even when an offset is within command limits, creating bitmaps of hundreds of MiB can trigger sudden allocations, spike latency, and affect replication, persistence, and eviction.
 
-**Không dùng ID có giá trị lớn trực tiếp làm offset** chỉ vì ID là số. Chẳng hạn ID kiểu Snowflake hoặc timestamp mili giây có thể lớn đến hàng nghìn tỷ: chúng không phải chỉ số bit hợp lý, thậm chí vượt xa giới hạn mà server chấp nhận. Một bitmap rất thưa không giống một tập sparse có bộ nhớ tỷ lệ với số member.
+**Do not use large IDs directly as offsets** simply because the ID is numeric. For example, Snowflake IDs or millisecond timestamps can be in the trillions: they are not sensible bit indexes and may far exceed what the server accepts. A very sparse bitmap is not like a sparse set whose memory is proportional to member count.
 
-## 5. Chọn chỉ số bit: bài toán quan trọng nhất của mô hình
+## 5. Choosing the Bit Index: The Most Important Modeling Problem
 
-Bitmap chỉ biết **vị trí bit**, không tự biết người dùng hay đối tượng nào tương ứng. Mô hình nghiệp vụ phải cung cấp hàm ánh xạ:
+A bitmap only knows **bit positions**; it does not inherently know which user or object corresponds to them. Your business model must supply a mapping function:
 
 ```text
 businessEntity -> stableDenseBitIndex
 ```
 
-Một thiết kế tốt thường thỏa mãn đồng thời:
+A good design typically satisfies all of these properties simultaneously:
 
-1. **Xác định duy nhất:** hai thực thể khác nhau không được vô tình dùng cùng một offset trong cùng phạm vi bitmap.
-2. **Ổn định:** cùng một thực thể phải nhận cùng offset trong mọi bitmap cần so sánh tương ứng.
-3. **Không âm:** offset là số nguyên không âm, không lấy giá trị âm hoặc chuỗi làm offset trực tiếp.
-4. **Đủ nhỏ:** offset tối đa nằm trong ngân sách bộ nhớ, không phải chỉ nằm dưới giới hạn kỹ thuật tối đa của Redis.
-5. **Có phạm vi rõ:** chỉ số `42` trong bitmap tenant A không có nghĩa tự động là cùng người với chỉ số `42` của tenant B.
-6. **Không tái sử dụng sai:** nếu ID được cấp lại cho người khác trong dữ liệu lịch sử, các bitmap cũ có thể bị hiểu nhầm.
+1. **Uniquely deterministic:** two different entities must not accidentally share the same offset within the same bitmap scope.
+2. **Stable:** the same entity must receive the same offset across every bitmap that needs to be compared.
+3. **Non-negative:** the offset is a non-negative integer; never use negative values or raw strings directly as offsets.
+4. **Sufficiently small:** the maximum offset fits within your memory budget, not merely below Redis's technical maximum limit.
+5. **Clearly scoped:** index `42` in tenant A's bitmap does not automatically mean the same person as index `42` in tenant B's bitmap.
+6. **No unsafe reuse:** if an ID is reassigned to someone else in historical data, old bitmaps may be misinterpreted.
 
-### Chiến lược A — ID tuần tự đã đủ nhỏ
+### Strategy A — Sequential IDs That Are Already Small Enough
 
-Nếu hệ thống cấp `userIndex` trong khoảng 0 đến 999.999, có thể dùng chính giá trị này:
+If the system assigns `userIndex` in the range 0 to 999,999, you can use that value directly:
 
 ```redis
 SETBIT attendance:2026-11-29 42 1
@@ -175,13 +175,13 @@ GETBIT attendance:2026-11-29 42
 BITCOUNT attendance:2026-11-29
 ```
 
-Khi userIndex `42` được gán ổn định cho một người, bit 42 thể hiện trạng thái điểm danh của người đó trong ngày. `BITCOUNT` đếm số người có bit 1 **nếu quy tắc một người/một offset là đúng**. Ghi lại bit 1 lần nữa không làm tăng số lượng người được đếm.
+When userIndex `42` is stably assigned to one person, bit 42 represents that person's attendance status for the day. `BITCOUNT` counts the number of people with bit 1 **if the one-person/one-offset rule holds**. Writing bit 1 again does not inflate the count of people.
 
-**Lưu ý:** lấy ID từ database SQL không có nghĩa ID bắt đầu từ 0 hoặc đủ nhỏ. Nếu ID đã tăng tới 2 tỷ do lịch sử cấp phát, bitmap có thể cần khoảng 250 MB dù hiện chỉ có vài trăm nghìn người dùng còn hoạt động.
+**Note:** taking an ID from a SQL database does not guarantee the ID starts at 0 or is small enough. If IDs have grown to 2 billion due to historical allocation, a bitmap may need around 250 MB even if only a few hundred thousand users are still active.
 
-### Chiến lược B — Bảng ánh xạ từ ID nghiệp vụ sang chỉ số đặc
+### Strategy B — Mapping Table from Business ID to Dense Index
 
-Khi định danh bên ngoài là UUID, mã chuỗi hoặc số rất lớn:
+When external identifiers are UUIDs, string codes, or very large numbers:
 
 ```text
 externalUserId                  bitmapIndex
@@ -192,37 +192,37 @@ externalUserId                  bitmapIndex
 ...
 ```
 
-Ứng dụng quản lý ánh xạ ổn định ở nguồn dữ liệu phù hợp, ví dụ database chính hoặc bảng ánh xạ riêng có chính sách cấp phát/khôi phục rõ ràng. Một lần điểm danh phải **tra cứu index**, rồi mới gửi `SETBIT`. Nếu ánh xạ bị mất hoặc thay đổi, cùng một bitmap không còn diễn giải đúng được nữa.
+The application manages a stable mapping in an appropriate data store, such as the primary database or a dedicated mapping table with clear allocation and recovery policies. Recording attendance must **look up the index** first, then send `SETBIT`. If the mapping is lost or mutated, the same bitmap can no longer be interpreted correctly.
 
-Không lấy `hash(userId) % N` làm phép biến đổi “không trùng” nếu không có cơ chế giải quyết va chạm: **hai ID khác nhau có thể ra cùng offset**. Nếu chấp nhận xác suất dương tính giả, đó là mô hình xác suất như Bloom filter, không còn là bitmap membership chính xác.
+Do not take `hash(userId) % N` as a "collision-free" transformation without a collision-resolution mechanism: **two different IDs can map to the same offset**. If you accept a probability of false positives, that is a probabilistic model like a Bloom filter, no longer an exact membership bitmap.
 
-### Chiến lược C — Chỉ số cho miền thời gian cố định
+### Strategy C — Indexes for a Fixed Time Domain
 
-Nếu mỗi bit biểu thị một phút trong ngày **UTC**, có thể chọn:
+If each bit represents one minute in a **UTC** day, you can choose:
 
 ```text
 minuteOfDay = hourUTC * 60 + minuteUTC
 0 <= minuteOfDay <= 1439
 ```
 
-Ví dụ 09:30 UTC ứng với offset `9 * 60 + 30 = 570`:
+For example, 09:30 UTC corresponds to offset `9 * 60 + 30 = 570`:
 
 ```redis
 SETBIT monitor:errors:2026-11-29 570 1
 GETBIT monitor:errors:2026-11-29 570
 ```
 
-Một bitmap 1.440 bit cần **180 byte payload**. Việc dùng UTC tránh nhập nhằng ngày đổi giờ mùa hè ở một số múi giờ. Nếu nghiệp vụ tính ngày theo giờ địa phương, cần chuẩn hóa ngày, timezone và số phút của từng ngày đúng theo quy tắc địa phương; không giả định mọi ngày địa phương trên toàn cầu đều có đúng 1.440 phút.
+A 1,440-bit bitmap requires **180 bytes of payload**. Using UTC avoids daylight saving time ambiguities in certain time zones. If the business defines a day by local time, you must normalize the date, timezone, and number of minutes per day according to local rules; do not assume every local calendar day worldwide has exactly 1,440 minutes.
 
-## 6. Thiết kế key và vòng đời dữ liệu
+## 6. Key Design and Data Lifecycle
 
-Khi đặt chỉ số bit, phải xác định **phạm vi của key**. Một mẫu phổ biến:
+When choosing bit indexes, you must define the **scope of the key**. A common pattern is:
 
 ```text
 <application>:<domain>:<tenant-or-shard>:<period>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 learning:attendance:tenant42:2026-11-29
@@ -230,15 +230,15 @@ monitor:error-minutes:serviceA:2026-11-29
 campaign:seen:segment7:2026-w48
 ```
 
-Khi làm việc với dữ liệu nhiều ngày, có thể dùng **một key mỗi ngày**, mỗi key dùng cùng hệ thống ánh xạ userIndex. Nhờ vậy:
+When working with multi-day data, you can use **one key per day**, with every key using the same userIndex mapping. As a result:
 
-- `SETBIT key index 1`: ghi nhận đã hoạt động trong ngày.
-- `GETBIT key index`: kiểm tra hoạt động trong ngày.
-- `BITCOUNT key`: đếm số index được bật trong ngày.
-- `BITOP AND` hoặc `OR` giữa các ngày: tìm giao/hợp **nếu hai bitmap có cùng ánh xạ index**.
-- `EXPIRE key seconds`: hết hạn cả bitmap của ngày, không phải từng bit riêng lẻ.
+- `SETBIT key index 1`: records activity for the day.
+- `GETBIT key index`: checks activity for the day.
+- `BITCOUNT key`: counts how many indexes are set on that day.
+- `BITOP AND` or `OR` across days: finds intersections/unions **if both bitmaps share the same index mapping**.
+- `EXPIRE key seconds`: expires the entire day's bitmap, not individual bits.
 
-### TTL thuộc toàn bộ String, không thuộc từng bit
+### TTL Belongs to the Entire String, Not Individual Bits
 
 ```redis
 SETBIT lab:attendance:2026-11-29 42 1
@@ -246,15 +246,15 @@ EXPIRE lab:attendance:2026-11-29 172800
 TTL lab:attendance:2026-11-29
 ```
 
-TTL 172.800 giây ở đây chỉ là **minh họa 48 giờ**. Thực tế cần chọn thời gian lưu giữ theo nghiệp vụ, lịch chốt số liệu và chính sách dữ liệu. Nếu cần hết hạn tại mốc cố định sau khi kết thúc ngày, có thể đặt hạn tuyệt đối bằng `EXPIREAT`/`PEXPIREAT` trên key, tính đúng múi giờ.
+The TTL of 172,800 seconds here is only a **48-hour illustration**. In practice, choose retention according to business needs, reporting cutoffs, and data policy. If you need expiration at a fixed point after the end of a day, you can set an absolute deadline with `EXPIREAT`/`PEXPIREAT` on the key, computed in the right timezone.
 
-`SETBIT` trên một key đang tồn tại không được hiểu là tự làm mới TTL sau mỗi lần ghi. Phải thiết kế cách đặt TTL lúc tạo key và duy trì deadline. Hai lệnh `SETBIT` rồi `EXPIRE` cũng không tự động tạo thành một thao tác nguyên tử; khi lỗi giữa các lệnh, key có thể chưa được đặt hạn. Trong hệ thống production, cân nhắc logic tạo và gắn TTL nguyên tử bằng transaction/script khi yêu cầu, hoặc quy trình khởi tạo key rõ ràng. `EXPIRE key seconds NX` có điều kiện “chỉ đặt TTL nếu chưa có hạn” trên các bản Redis hỗ trợ tùy chọn `NX`, nhưng vẫn cần xem xét atomicity của **toàn bộ** chuỗi thao tác.
+`SETBIT` on an existing key does not automatically refresh its TTL on every write. You must design how the TTL is set when the key is created and how the deadline is maintained. Two separate commands `SETBIT` followed by `EXPIRE` also do not automatically form an atomic operation; if a failure happens between commands, the key may end up without an expiration. In production systems, consider atomic creation and TTL attachment via a transaction or script when required, or a clear key-initialization workflow. `EXPIRE key seconds NX` sets a TTL only if none exists on Redis versions supporting the `NX` option, but you still need to evaluate the atomicity of the **entire** operation sequence.
 
-Khi cần lịch sử dài, không gom tất cả ngày vào một bitmap vô hạn nếu offset thời gian tăng mãi; key theo chu kỳ giúp giới hạn độ dài String và dễ đặt chính sách lưu giữ.
+When long history is needed, do not pack all days into a single unbounded bitmap where time offsets grow forever; periodic keys bound String length and make retention policies easy to enforce.
 
-## 7. Đếm bit và tìm vị trí: `BITCOUNT` và `BITPOS`
+## 7. Counting Bits and Finding Positions: `BITCOUNT` and `BITPOS`
 
-### `BITCOUNT` đếm số bit bằng 1
+### `BITCOUNT` Counts Bits Equal to 1
 
 ```redis
 SETBIT lab:bitmap:count 0 1
@@ -263,48 +263,48 @@ SETBIT lab:bitmap:count 8 1
 BITCOUNT lab:bitmap:count
 ```
 
-Kết quả là `3`. `BITCOUNT` không đếm số lần gọi `SETBIT`; lặp lại `SETBIT` ở một offset đã bật không làm số bit bằng 1 tăng.
+The result is `3`. `BITCOUNT` does not count how many times `SETBIT` was called; repeating `SETBIT` at an already-set offset does not increase the count of 1 bits.
 
-Có thể yêu cầu đếm trong một khoảng:
+You can request a count over a range:
 
 ```redis
 BITCOUNT lab:bitmap:count 0 1
 ```
 
-Khi không có tùy chọn đơn vị, `start` và `end` của `BITCOUNT` là **chỉ số byte**, hai đầu khoảng được tính. Ở ví dụ, byte 0 và byte 1 chứa đủ ba bit nên kết quả vẫn là `3`. Từ Redis 7.0, cú pháp cho phép chỉ rõ đơn vị `BYTE` hoặc `BIT`:
+Without a unit option, `BITCOUNT`'s `start` and `end` are **byte indexes**, inclusive at both ends. In the example, byte 0 and byte 1 contain all three bits, so the result is still `3`. Since Redis 7.0, the syntax allows specifying `BYTE` or `BIT` as the unit:
 
 ```redis
 BITCOUNT lab:bitmap:count 0 7 BIT
 BITCOUNT lab:bitmap:count 0 15 BIT
 ```
 
-Lệnh đầu đếm trong **8 bit đầu**, trả `2`; lệnh thứ hai đếm 16 bit đầu, trả `3`. Không tự dùng `BIT` trên Redis cũ chưa hỗ trợ; có thể dùng khoảng byte phù hợp hoặc cơ chế tính toán khác được kiểm thử.
+The first command counts within the **first 8 bits**, returning `2`; the second counts the first 16 bits, returning `3`. Do not blindly use `BIT` on older Redis versions that do not support it; use an appropriate byte range or another tested calculation mechanism.
 
-**Chi phí:** đếm bit trên một chuỗi lớn cần quét dữ liệu trong phạm vi được yêu cầu. `BITCOUNT key` trên bitmap lớn không có nghĩa luôn là `O(1)`. Tránh gọi đếm toàn bộ một bitmap hàng trăm MB sau mỗi request chỉ để cập nhật một chỉ số thống kê hiển thị.
+**Cost:** counting bits on a large string requires scanning data over the requested range. `BITCOUNT key` on a large bitmap is not always `O(1)`. Avoid counting an entire bitmap of hundreds of MB on every request just to update a displayed stat counter.
 
-### `BITPOS` tìm bit đầu tiên có giá trị mong muốn
+### `BITPOS` Finds the First Bit with a Desired Value
 
 ```redis
 BITPOS lab:bitmap:count 1
 BITPOS lab:bitmap:count 0
 ```
 
-Với bitmap đã bật offset 0, 7 và 8 ở trên, bit đầu tiên bằng 1 nằm ở offset `0`; bit đầu tiên bằng 0 nằm ở offset `1`. `BITPOS` tìm kiếm tuyến tính theo vùng được quét, không phải phép tra cứu trực tiếp một offset đã biết như `GETBIT`.
+With the bitmap above having offsets 0, 7, and 8 set, the first 1 bit is at offset `0`; the first 0 bit is at offset `1`. `BITPOS` performs a linear scan over the scanned region, not a direct lookup of a known offset like `GETBIT`.
 
-Kết quả của `BITPOS` với bit bằng 0 và các biên `start`/`end` có **đặc điểm xử lý bit 0 đệm bên ngoài độ dài String**. Vì vậy, nếu dùng lệnh để tìm vị trí trống trong một cửa sổ hữu hạn, phải xác định ranh giới truy vấn và kiểm thử theo phiên bản thay vì mặc định một `BITPOS 0` không giới hạn luôn trả vị trí trống trong miền nghiệp vụ.
+The result of `BITPOS` for bit `0` and `start`/`end` boundaries has **special handling for implicit 0-bit padding beyond the String length**. Therefore, if you use this command to find a free slot in a finite window, you must define the query boundaries and test against your Redis version instead of assuming an unbounded `BITPOS 0` always returns a free position inside your business domain.
 
-## 8. Kết hợp bitmap bằng `BITOP`
+## 8. Combining Bitmaps with `BITOP`
 
-Khi các key sử dụng **cùng một cách đánh chỉ số**, ta có thể thực hiện phép toán logic trên toàn bộ dãy bit.
+When keys use **the same indexing scheme**, you can perform logical operations across the entire bit sequences.
 
-| Lệnh | Ý nghĩa | Ví dụ nghiệp vụ |
+| Command | Meaning | Business example |
 | --- | --- | --- |
-| `BITOP AND dest a b` | Bit bằng 1 nếu cùng bật ở cả hai nguồn. | Người hoạt động **cả hai ngày**. |
-| `BITOP OR dest a b` | Bit bằng 1 nếu bật ở ít nhất một nguồn. | Người hoạt động **ít nhất một ngày**. |
-| `BITOP XOR dest a b` | Bit bằng 1 nếu trạng thái khác nhau. | Người chỉ hoạt động ở **đúng một** trong hai ngày. |
-| `BITOP NOT dest source` | Đảo bit trên vùng byte của nguồn. | Tìm trạng thái đảo trong miền bit đã được giới hạn rõ. |
+| `BITOP AND dest a b` | Bit is 1 if set in both sources. | Users active on **both days**. |
+| `BITOP OR dest a b` | Bit is 1 if set in at least one source. | Users active on **at least one day**. |
+| `BITOP XOR dest a b` | Bit is 1 if states differ. | Users active on **exactly one** of the two days. |
+| `BITOP NOT dest source` | Inverts bits across the source's byte range. | Finding inverted state within a clearly bounded bit domain. |
 
-Ví dụ:
+Example:
 
 ```redis
 SETBIT lab:day1 2 1
@@ -320,19 +320,19 @@ BITOP OR lab:either-day lab:day1 lab:day2
 BITCOUNT lab:either-day
 ```
 
-Kết quả: giao có đúng **1 bit** (offset 5), còn hợp có **3 bit** (2, 5 và 8). Các key kết quả là **String mới/được ghi đè**, chiếm thêm bộ nhớ và cần chính sách TTL/dọn riêng. `BITOP` trả về **độ dài String kết quả tính bằng byte**, không phải tổng số bit 1.
+Result: the intersection has exactly **1 bit** (offset 5), while the union has **3 bits** (2, 5, and 8). The destination keys are **new/overwritten Strings** that consume additional memory and need their own TTL/cleanup policy. `BITOP` returns the **length of the resulting String in bytes**, not the total number of 1 bits.
 
-Để kết quả có ý nghĩa, offset `5` phải đại diện **cùng một thực thể** trong cả `lab:day1` và `lab:day2`. Nếu hai key dùng hai bảng ánh xạ khác nhau, phép AND vẫn trả dữ liệu hợp lệ ở tầng bit nhưng **sai về nghiệp vụ**.
+For the result to be meaningful, offset `5` must represent **the same entity** in both `lab:day1` and `lab:day2`. If the two keys use different mapping tables, `AND` still produces valid bit-level data that is **business-wise wrong**.
 
-Khi nguồn có độ dài khác nhau, Redis coi phần thiếu ở phía nguồn ngắn hơn là các bit 0 trong quá trình kết hợp. Cần thận trọng với `NOT`: nó đảo cả những bit 0 chưa dùng trong những byte hiện có, có thể tạo các bit 1 ứng với offset **không có thực thể nào** nếu miền hợp lệ nhỏ hơn 8 lần độ dài byte.
+When sources have different lengths, Redis treats the missing portion of shorter sources as 0 bits during the operation. Be careful with `NOT`: it also flips unused 0 bits in existing bytes, which can produce 1 bits at offsets that **have no corresponding entity** if the valid domain is smaller than 8 times the byte length.
 
-`BITOP` xử lý dữ liệu theo chiều dài byte của nguồn, vì thế chi phí thường tỷ lệ với độ dài bitmap; không nên chạy các phép toán trên hàng trăm MB trong đường xử lý cần độ trễ thấp.
+`BITOP` processes data proportional to the byte length of the sources, so its cost typically scales with bitmap size; avoid running operations over hundreds of MB on low-latency request paths.
 
-## 9. Bitmap khác `BITFIELD` ra sao?
+## 9. How Do Bitmaps Differ from `BITFIELD`?
 
-Bitmap thường gán **một bit cho một trạng thái Boolean**. `BITFIELD` là nhóm thao tác cho phép diễn giải những đoạn bit của **String** thành các **số nguyên có dấu hoặc không dấu** có chiều rộng xác định, rồi đọc, ghi hoặc tăng giảm chúng.
+A bitmap typically assigns **one bit to one Boolean state**. `BITFIELD` is a family of operations that interprets bit slices of a **String** as **signed or unsigned integers** of specified widths, and reads, writes, or increments/decrements them.
 
-Ví dụ dùng một byte đầu làm hai giá trị số nguyên không dấu 4 bit:
+Example using the first byte as two 4-bit unsigned integers:
 
 ```redis
 BITFIELD lab:packed SET u4 0 9 SET u4 4 3
@@ -341,36 +341,36 @@ GETBIT lab:packed 0
 STRLEN lab:packed
 ```
 
-Trong một byte, hai nhóm 4 bit đại diện các số `9` (`1001`) và `3` (`0011`). `BITFIELD ... GET u4 0 GET u4 4` trả lần lượt 9 và 3. Lệnh `GETBIT` chỉ xem **một bit** ở offset được hỏi, không diễn giải cả nhóm thành số 9 hay 3.
+Within one byte, the two 4-bit groups represent the numbers `9` (`1001`) and `3` (`0011`). `BITFIELD ... GET u4 0 GET u4 4` returns 9 and 3 respectively. `GETBIT` only inspects **a single bit** at the requested offset; it does not interpret the group as 9 or 3.
 
-`BITFIELD` hỗ trợ các dạng `GET`, `SET`, `INCRBY` cùng tùy chọn xử lý tràn số `OVERFLOW` trong những trường hợp phù hợp; trên các máy chủ hỗ trợ còn có `BITFIELD_RO` để chỉ đọc. Nó không biến String thành kiểu dữ liệu có schema tự mô tả: ứng dụng vẫn phải lưu hoặc biết trước **offset, số bit và kiểu số** cho mỗi trường.
+`BITFIELD` supports `GET`, `SET`, and `INCRBY` along with `OVERFLOW` options where appropriate; on supported servers, `BITFIELD_RO` provides read-only access. It does not turn a String into a self-describing schema type: the application must still store or know in advance the **offset, bit width, and numeric type** for each field.
 
-Không lạm dụng `BITFIELD` chỉ để biểu diễn cờ Boolean: `SETBIT`/`GETBIT` đơn giản và dễ hiểu hơn. Ngược lại, nếu cần lưu nhiều bộ đếm nhỏ (ví dụ trạng thái 2–4 bit) trong cùng một vùng nhớ, có thể cân nhắc `BITFIELD` với quy ước rõ về tràn số và đồng thời.
+Do not overuse `BITFIELD` merely to represent Boolean flags: `SETBIT`/`GETBIT` are simpler and clearer. Conversely, if you need to store many small counters (such as 2–4 bit states) in the same memory region, `BITFIELD` can be considered with clear rules for overflow and concurrency.
 
-## 10. Hiệu năng, Redis Cluster và an toàn vận hành
+## 10. Performance, Redis Cluster, and Operational Safety
 
-### Độ phức tạp theo loại thao tác
+### Complexity by Operation Type
 
-| Thao tác | Đặc trưng hiệu năng | Điểm cần lưu ý |
+| Operation | Performance characteristics | Points to watch |
 | --- | --- | --- |
-| `GETBIT key offset` | Tra cứu một bit, thường `O(1)`. | Offset ngoài chuỗi trả 0. |
-| `SETBIT key offset value` | Truy cập một bit, thường `O(1)` nếu byte đã tồn tại. | Mở rộng String tới offset xa có thể tốn cấp phát và zero-fill đáng kể. |
-| `STRLEN key` | Lấy số byte, thường `O(1)`. | Không bằng số lượng bit 1. |
-| `BITCOUNT key` | Quét vùng byte/bit, tỷ lệ với lượng dữ liệu được đếm. | Tránh đếm toàn bitmap lớn quá thường xuyên. |
-| `BITPOS key bit` | Quét cho tới khi tìm thấy bit cần. | Vị trí xa hoặc không tìm thấy có thể tốn chi phí. |
-| `BITOP` | Xử lý từng byte của nguồn, tỷ lệ với bitmap được kết hợp. | Ghi ra một key kết quả mới/ghi đè. |
+| `GETBIT key offset` | Single-bit lookup, typically `O(1)`. | Offset beyond string returns 0. |
+| `SETBIT key offset value` | Single-bit access, typically `O(1)` if byte already exists. | Expanding String to a distant offset can incur substantial allocation and zero-fill cost. |
+| `STRLEN key` | Gets byte count, typically `O(1)`. | Does not equal number of 1 bits. |
+| `BITCOUNT key` | Scans byte/bit range, proportional to counted data. | Avoid counting entire large bitmaps too frequently. |
+| `BITPOS key bit` | Scans until target bit is found. | Distant or missing bit can be costly. |
+| `BITOP` | Processes each byte of sources, proportional to combined bitmaps. | Writes/overwrites a destination key. |
 
-Khi muốn khảo sát, có thể dùng `STRLEN`, `BITCOUNT` và `MEMORY USAGE` trên khóa thử nghiệm; các công cụ như `INFO memory` và `INFO commandstats` giúp theo dõi nguồn lực cấp server. Không đo `BITCOUNT` trên một key rất lớn liên tục chỉ để khảo sát, vì việc đo cũng tạo tải.
+To inspect behavior, you can use `STRLEN`, `BITCOUNT`, and `MEMORY USAGE` on test keys; tools such as `INFO memory` and `INFO commandstats` help monitor server-level resources. Do not repeatedly run `BITCOUNT` on a huge key just for inspection, as measuring also creates load.
 
-### Redis Cluster chỉ phân vùng theo key
+### Redis Cluster Partitions Only by Key
 
-Mọi bit của **một key String** thuộc **một hash slot** do một primary xử lý. Redis Cluster **không tự chia** một bitmap rất lớn sang nhiều primary. Để giảm hot key, có thể phân vùng theo tenant, ngày hoặc shard, nhưng lúc đó:
+All bits of **one String key** belong to **one hash slot** handled by one primary. Redis Cluster **does not automatically split** a very large bitmap across multiple primaries. To mitigate hot keys, you can partition by tenant, day, or shard, in which case:
 
-- `BITCOUNT` từng shard cần được tổng hợp nếu cần số toàn hệ thống.
-- Phép `BITOP` nhiều key trên Cluster có thể yêu cầu **các key nguồn và đích cùng hash slot**, theo giới hạn của lệnh nhiều khóa.
-- Nếu cố gộp mọi key vào một hash tag để `BITOP` dễ chạy, rất dễ tạo hot slot và làm mất lợi ích phân phối tải.
+- `BITCOUNT` across shards must be aggregated if you need a system-wide total.
+- Multi-key `BITOP` on Cluster may require **all source and destination keys to share the same hash slot**, per multi-key command constraints.
+- Putting every key under a single hash tag just so `BITOP` runs easily creates a hot slot and defeats load distribution.
 
-Ví dụ các key cần thao tác cùng slot theo một nhóm được chủ đích lựa chọn:
+Example of keys intentionally grouped into the same slot for a specific operation:
 
 ```text
 attendance:{tenant42-shard0}:2026-11-28
@@ -378,22 +378,22 @@ attendance:{tenant42-shard0}:2026-11-29
 attendance:{tenant42-shard0}:both
 ```
 
-Hash tag giống nhau giúp đặt các key trên cùng slot, nhưng chỉ nên dùng cho nhóm cần phép toán trực tiếp và vẫn phải cân nhắc phân phối tải.
+An identical hash tag places those keys in the same slot, but should only be used for groups that require direct multi-key operations while still balancing load distribution.
 
-### Giới hạn đầu vào để tránh cấp phát không mong muốn
+### Input Validation to Prevent Unwanted Allocations
 
-Trong ứng dụng Java, **không** chuyển thẳng một số do client gửi thành bit offset mà thiếu kiểm tra. Một offset quá lớn có thể buộc Redis cấp phát nhiều bộ nhớ, ảnh hưởng đến độ trễ hoặc bị từ chối. Nên kiểm tra:
+In a Java application, **never** pass a client-supplied number straight into a bit offset without validation. An overly large offset can force Redis to allocate a large amount of memory, hurt latency, or fail. You should validate:
 
-- Tenant/nhóm và quyền truy cập vào bitmap tương ứng.
-- Offset đã được cấp phát trong hệ thống ánh xạ, thuộc phạm vi hợp lệ.
-- Giới hạn offset theo ngân sách bộ nhớ của **ứng dụng**, thường thấp hơn rất nhiều giới hạn tối đa của Redis.
-- Key được tạo từ các thành phần đã chuẩn hóa và có giới hạn chiều dài; không để dữ liệu không đáng tin cậy tự chọn namespace hay key đích.
+- Tenant/group ownership and permission to access the corresponding bitmap.
+- That the offset has been allocated by your mapping system and lies within the valid range.
+- Offset bounds against your **application's** memory budget, which is usually far lower than Redis's maximum technical limit.
+- Keys constructed from normalized components with length limits; never let untrusted input pick the namespace or target key.
 
-ACL của Redis có thể giúp giới hạn key pattern, nhưng không mặc nhiên kiểm soát quyền của một user nghiệp vụ đối với **từng bit** bên trong String. Phân quyền theo tenant/user phải được thiết kế tại tầng ứng dụng.
+Redis ACLs can restrict key patterns, but they do not natively enforce a business user's access to **individual bits** inside a String. Per-tenant or per-user authorization must be designed at the application layer.
 
-## 11. Java Lettuce: ghi nhận trạng thái bằng chỉ số bit
+## 11. Java Lettuce: Recording State with Bit Indexes
 
-Ví dụ sử dụng Lettuce với Redis thử nghiệm, trong đó một số nguyên ổn định `userIndex` được cấp riêng cho người dùng; key đại diện một ngày nhất định:
+Example using Lettuce with a test Redis instance, where a stable integer `userIndex` is allocated per user and the key represents a given day:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -406,7 +406,7 @@ public class DailyAttendanceBitmapExample {
             var redis = connection.sync();
 
             String key = "lab:attendance:2026-11-29";
-            long userIndex = 42L; // Chỉ số đặc, ổn định, đã được cấp hợp lệ.
+            long userIndex = 42L; // Dense, stable, validly allocated index.
             long maxAllowedIndex = 999_999L;
 
             if (userIndex < 0 || userIndex > maxAllowedIndex) {
@@ -429,58 +429,58 @@ public class DailyAttendanceBitmapExample {
 }
 ```
 
-Trong ví dụ trên:
+In the example above:
 
-- Lần `setbit` đầu có thể trả `0`; nếu userIndex 42 đã được ghi `1` trước đó, nó trả `1`.
-- `getbit` trả trạng thái sau khi lệnh ghi hoàn tất trên kết nối đó.
-- `bitcount` đếm số offset đang bật trong key, không đếm số request hoặc số lần ghi.
-- `strlen` đo byte của String, bao gồm các bit 0 đã cấp phát.
+- The first `setbit` may return `0`; if userIndex 42 was already set to `1`, it returns `1`.
+- `getbit` returns the state after the write completes on that connection.
+- `bitcount` counts the number of offsets currently set in the key, not the number of requests or writes.
+- `strlen` measures bytes of the String, including allocated 0 bits.
 
-Ví dụ minh họa API đồng bộ của Lettuce, không phải cấu hình production. Ứng dụng thực tế cần xử lý xác thực/TLS, timeout, retry, giới hạn bộ nhớ, vòng đời kết nối và chính sách TTL. Việc khởi tạo và đặt TTL cho key, nếu là một yêu cầu nhất quán, cần được phối hợp đúng trong quy trình ghi. Khi dùng Redis Cluster, phải dùng client có khả năng định tuyến hash slot.
+This example demonstrates Lettuce's synchronous API, not a production configuration. Real applications must handle authentication/TLS, timeouts, retries, memory limits, connection lifecycle, and TTL policies. Key initialization and TTL assignment, if consistency is required, must be properly coordinated in the write flow. When using Redis Cluster, you must use a cluster-aware client capable of hash slot routing.
 
-### Tránh nhầm byte trong Java
+### Avoiding Byte Pitfalls in Java
 
-Khi Java đọc bitmap bằng `GET` như chuỗi văn bản, bộ giải mã UTF-8 có thể biến các byte không hợp lệ thành ký tự thay thế. Nếu cần xử lý bitmap như mảng byte, dùng codec nhị phân phù hợp và thao tác bit theo thứ tự MSB-first của Redis; không lấy `String.length()` làm số byte. Trong phần lớn tình huống chỉ cần kiểm tra trạng thái, **`GETBIT` là lựa chọn ít lỗi hơn**.
+When Java reads a bitmap via `GET` as a text string, UTF-8 decoding can turn invalid byte sequences into replacement characters. If you need to process a bitmap as a byte array, use an appropriate binary codec and manipulate bits following Redis's MSB-first ordering; do not use `String.length()` as the byte count. In most cases where you only need to check status, **`GETBIT` is the less error-prone choice**.
 
-## 12. Bitmap, Set, Sorted Set hay HyperLogLog?
+## 12. Bitmap, Set, Sorted Set, or HyperLogLog?
 
-Không phải mọi bài toán membership hoặc đếm đều phù hợp với Bitmap.
+Not every membership or counting problem suits a Bitmap.
 
-| Nhu cầu | Bitmap trên String | Lựa chọn khác |
+| Requirement | Bitmap on String | Alternative |
 | --- | --- | --- |
-| Biết chính xác một đối tượng có/không, ID có index đặc | Rất phù hợp. | Set nếu ID là chuỗi tùy ý và không muốn quản lý mapping. |
-| Đếm số đối tượng đã bật | `BITCOUNT` đếm chính xác số bit 1. | `SCARD` cho Set; `PFCOUNT` cho HyperLogLog là **xấp xỉ**, không liệt kê member. |
-| Truy vấn danh sách ID bằng chuỗi UUID | Bitmap cần bảng mapping hai chiều. | Redis Set thuận tiện hơn. |
-| Xếp hạng, truy vấn theo thời gian hoặc score | Bit chỉ lưu 0/1, không lưu thứ tự theo score. | Sorted Set cho score hoặc Streams cho luồng sự kiện. |
-| Mỗi thực thể có TTL riêng | Bitmap chỉ có TTL cấp key. | Key riêng hoặc mô hình khác có chính sách hạn phù hợp. |
-| ID rất thưa, chỉ một số ít phần tử được bật | Dung lượng tăng theo **offset lớn nhất**, dễ lãng phí. | Set có bộ nhớ theo số member đang tồn tại. |
-| Cần số lượng lớn các bộ đếm nhỏ trong một String | Một bit không đủ biểu diễn giá trị lớn hơn 1. | `BITFIELD` với độ rộng được quy định rõ. |
-| Chỉ cần số lượng phần tử khác nhau, sai số nhỏ được chấp nhận | Bitmap cho số chính xác nếu mapping chính xác. | HyperLogLog tiết kiệm bộ nhớ cố định nhưng chỉ cho ước lượng. |
+| Exact yes/no membership for an entity with a dense ID index | Very suitable. | Set if IDs are arbitrary strings and you do not want to manage a mapping. |
+| Counting enabled entities | `BITCOUNT` counts exact number of 1 bits. | `SCARD` for Set; `PFCOUNT` for HyperLogLog is **approximate** and cannot list members. |
+| Querying a list of UUID string IDs | Bitmap requires a bidirectional mapping table. | Redis Set is more convenient. |
+| Ranking, time-based queries, or scores | Bits only store 0/1, no score ordering. | Sorted Set for scores or Streams for event logs. |
+| Per-entity individual TTL | Bitmap only has key-level TTL. | Separate keys or another model with suitable expiration policies. |
+| Very sparse IDs, only a few elements set | Size grows with the **highest offset**, easily wasteful. | Set uses memory proportional to existing members. |
+| Need many small counters in one String | A single bit cannot represent values greater than 1. | `BITFIELD` with a well-defined bit width. |
+| Only need approximate distinct count with small error tolerance | Bitmap gives exact counts if mapping is exact. | HyperLogLog uses small fixed memory but only provides an estimate. |
 
-Nếu bài toán đòi phát hiện “đã thấy user X chưa?” với userIndex đặc, bitmap phù hợp. Nếu mọi user là UUID độc lập và chỉ có vài nghìn người trong một không gian ID khổng lồ, Set thường đơn giản hơn và tránh chi phí duy trì ánh xạ.
+If the task requires checking "have we seen user X?" with a dense userIndex, a bitmap fits well. If users are independent UUIDs and only a few thousand are active out of a massive ID space, a Set is usually simpler and avoids the cost of maintaining a mapping.
 
-## 13. Lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/khắc phục |
+| Symptom | Common cause | How to check / fix |
 | --- | --- | --- |
-| `TYPE` trả `string` thay vì `bitmap`. | Redis Bitmap là thao tác trên String. | Đây là hành vi đúng; kiểm tra bằng `GETBIT`. |
-| `GET` hiện ký tự lạ. | Giá trị chứa byte nhị phân, không phải chuỗi `0`/`1`. | Dùng `GETBIT`, codec nhị phân hoặc công cụ xem hex. |
-| Bit offset 0 tác động tới phía trái nhất của byte. | Redis tính offset theo bit MSB-first. | Dùng `byteIndex=floor(i/8)`, mask `1 << (7-i%8)`. |
-| `GETBIT` trả 0 nhưng không biết key có tồn tại không. | Truy cập vượt độ dài hoặc key vắng mặt đều cho 0. | Dùng `EXISTS` hoặc metadata hiện diện riêng nếu nghiệp vụ cần. |
-| `STRLEN` tăng mạnh sau một lần ghi 0. | Ghi offset xa khiến String mở rộng và zero-fill. | Chặn offset lớn, dùng mapping đặc hoặc chia shard. |
-| `BITCOUNT` ít hơn số lần gọi `SETBIT`. | Nhiều lần ghi cùng offset 1; lần ghi 0 có thể xóa trạng thái. | Hiểu count là số bit hiện đang bật. |
-| `BITCOUNT ... start end` cho phạm vi lạ. | Mặc định `start/end` theo byte, không phải bit. | Trên Redis hỗ trợ dùng đơn vị `BIT`, hoặc đổi khoảng byte đúng. |
-| So sánh hai ngày bằng `BITOP AND` cho kết quả sai. | Ánh xạ userId-to-index không ổn định giữa các key. | Dùng mapping chung và kiểm tra tính nhất quán. |
-| `BITOP NOT` cho nhiều bit 1 không mong đợi. | Đảo cả bit 0 đệm trong các byte hiện có. | Định nghĩa và cắt miền offset hợp lệ khi diễn giải kết quả. |
-| Key vẫn chiếm nhiều bộ nhớ dù đã đặt lại bit cao thành 0. | String không tự co ngắn khi `SETBIT ... 0`. | Thiết kế lại phân vùng hoặc xây dựng lại dữ liệu có kiểm soát khi phù hợp. |
-| Redis Cluster báo `CROSSSLOT` với `BITOP`. | Key nguồn và đích ở slot khác nhau. | Dùng hash tag có chủ đích hoặc thực hiện tổng hợp ngoài server. |
-| Bitmap bị mất cả ngày dữ liệu sau TTL. | `EXPIRE` áp dụng cho **toàn key**, không phải từng bit. | Thiết kế lưu giữ theo chu kỳ và deadline. |
+| `TYPE` returns `string` instead of `bitmap`. | Redis Bitmaps operate on Strings. | This is expected behavior; inspect with `GETBIT`. |
+| `GET` displays garbled characters. | Value contains raw binary bytes, not a `0`/`1` string. | Use `GETBIT`, a binary codec, or a hex viewer. |
+| Bit offset 0 affects the leftmost bit of the byte. | Redis indexes bits MSB-first. | Use `byteIndex=floor(i/8)`, mask `1 << (7-i%8)`. |
+| `GETBIT` returns 0, unclear if key exists. | Reading past length or on a missing key both return 0. | Use `EXISTS` or separate presence metadata if needed. |
+| `STRLEN` jumps sharply after writing a 0. | Writing at a distant offset expands and zero-fills the String. | Reject large offsets, use dense mapping, or shard. |
+| `BITCOUNT` is smaller than number of `SETBIT` calls. | Multiple writes of 1 to the same offset; writing 0 clears state. | Remember count is the number of currently set bits. |
+| `BITCOUNT ... start end` covers an unexpected range. | Default `start/end` are byte offsets, not bit offsets. | Use `BIT` unit on supported Redis versions, or convert to byte range. |
+| Comparing two days with `BITOP AND` yields wrong result. | userId-to-index mapping is inconsistent across keys. | Use a shared mapping and verify consistency. |
+| `BITOP NOT` produces many unexpected 1 bits. | Inverts padding 0 bits in existing bytes too. | Define and mask the valid offset domain when interpreting results. |
+| Key still consumes large memory after resetting high bit to 0. | Strings do not auto-shrink on `SETBIT ... 0`. | Redesign partitioning or perform controlled rebuild when appropriate. |
+| Redis Cluster returns `CROSSSLOT` on `BITOP`. | Source and destination keys reside in different slots. | Use intentional hash tags or aggregate off-server. |
+| Entire day's bitmap disappears after TTL. | `EXPIRE` applies to the **entire key**, not individual bits. | Design periodic retention and expiration deadlines. |
 
-## 14. Bài thực hành có kiểm chứng
+## 14. Verifiable Hands-On Exercises
 
-Chỉ chạy các ví dụ sau trên Redis thử nghiệm, sử dụng key có prefix `lab:`. Không dùng ID ngẫu nhiên rất lớn để thử xem server cấp phát được bao nhiêu bộ nhớ.
+Run the following examples only on a test Redis instance, using keys prefixed with `lab:`. Do not use huge random IDs just to test how much memory the server can allocate.
 
-### Bài A — Quan sát thứ tự bit, byte và giá trị trả về
+### Exercise A — Observing Bit Order, Bytes, and Return Values
 
 ```redis
 SETBIT lab:exercise:bits 0 1
@@ -494,11 +494,11 @@ SETBIT lab:exercise:bits 7 0
 BITCOUNT lab:exercise:bits
 ```
 
-Hãy dự đoán bit nào đổi sau lệnh cuối, vì sao `STRLEN` không giảm, và `BITCOUNT` thay đổi như thế nào.
+Predict which bit changes after the last command, why `STRLEN` does not decrease, and how `BITCOUNT` changes.
 
-### Bài B — Chỉ số đặc và chỉ số thưa
+### Exercise B — Dense Indexes vs. Sparse Indexes
 
-Tạo hai bitmap, một bitmap ghi các bit 0, 1, 2, bitmap còn lại chỉ ghi offset 100.000:
+Create two bitmaps: one with bits 0, 1, 2 set, and the other with only offset 100,000 set:
 
 ```redis
 SETBIT lab:exercise:dense 0 1
@@ -511,9 +511,9 @@ STRLEN lab:exercise:dense
 STRLEN lab:exercise:sparse
 ```
 
-So sánh số bit 1 và số byte. Vì sao `BITCOUNT` của bitmap sparse chỉ là 1 nhưng `STRLEN` vẫn lớn? Dựa vào công thức, dự đoán `STRLEN` của bitmap sparse là **12.501 byte**.
+Compare the number of 1 bits and byte lengths. Why is the sparse bitmap's `BITCOUNT` only 1 while its `STRLEN` is large? Using the formula, confirm the predicted `STRLEN` of the sparse bitmap is **12,501 bytes**.
 
-### Bài C — Giao và hợp của hai ngày
+### Exercise C — Intersection and Union of Two Days
 
 ```redis
 SETBIT lab:exercise:day1 2 1
@@ -526,23 +526,23 @@ BITOP OR lab:exercise:either lab:exercise:day1 lab:exercise:day2
 BITCOUNT lab:exercise:either
 ```
 
-Nêu các offset thuộc giao và hợp, giải thích vì sao có thể dùng hai phép toán đó để thống kê nhóm người hoạt động nhiều ngày **chỉ khi ánh xạ offset là thống nhất**.
+List the offsets in the intersection and union, and explain why those two operations can only measure multi-day active users **when the offset mapping is consistent**.
 
-### Bài D — Thiết kế hệ thống thực
+### Exercise D — Real-World System Design
 
-Một hệ thống có 4 triệu tài khoản UUID, khoảng 300.000 người hoạt động mỗi ngày. Cần thống kê người dùng hoạt động hằng ngày và số người hoạt động trong cả hai ngày liên tiếp, giữ dữ liệu 30 ngày.
+A system has 4 million UUID accounts, with about 300,000 daily active users. It needs daily active user counts and the count of users active on both of two consecutive days, with 30-day retention.
 
-Hãy trả lời:
+Answer the following:
 
-1. Có nên dùng UUID trực tiếp làm offset không? Nếu không, bạn cấp ánh xạ index ổn định thế nào?
-2. Dung lượng payload xấp xỉ bao nhiêu nếu index được cấp đặc từ 0 tới 3.999.999? (Đáp án theo công thức: **500.000 byte cho một ngày**.)
-3. Dùng key pattern nào để phân biệt ngày và tenant, và TTL nào để xóa cả key theo chính sách?
-4. Khi nào dùng `BITCOUNT`, khi nào dùng `BITOP AND`? Vì sao `GETBIT = 0` không cho biết đây là tài khoản chưa từng được khởi tạo?
-5. Nếu cần phân vùng các bitmap trên Redis Cluster, cần phối hợp hash slot và phép toán nhiều key ra sao?
-6. Nếu chỉ còn 300.000 tài khoản có trạng thái cần theo dõi nhưng các index đã từng lên tới 200 triệu, liệu bitmap còn lợi thế bộ nhớ so với Set không? Cần đo gì?
+1. Should UUIDs be used directly as offsets? If not, how do you allocate a stable index mapping?
+2. Approximately how large is the payload if indexes are densely allocated from 0 to 3,999,999? (Formula answer: **500,000 bytes for one day**.)
+3. What key pattern distinguishes dates and tenants, and what TTL policy deletes each key according to retention?
+4. When do you use `BITCOUNT`, and when `BITOP AND`? Why does `GETBIT = 0` not tell you whether an account was never initialized?
+5. If bitmaps must be partitioned across Redis Cluster, how should hash slots and multi-key operations be coordinated?
+6. If only 300,000 accounts still need tracking while historical indexes have reached 200 million, does a bitmap still retain a memory advantage over a Set? What should you measure?
 
-## 15. Kết luận
+## 15. Conclusion
 
-**Redis Bitmap là dãy bit nằm trong một String**, không phải kiểu dữ liệu độc lập. Offset bắt đầu từ 0, đi từ bit cao xuống bit thấp trong từng byte; `SETBIT` trả bit cũ, `GETBIT` trả bit tại vị trí, `BITCOUNT` đếm số bit 1 và `BITOP` kết hợp các bitmap.
+**A Redis Bitmap is a bit array stored inside a String**, not an independent data type. Offsets start at 0, running from the highest bit to the lowest bit within each byte; `SETBIT` returns the old bit, `GETBIT` reads the bit at a position, `BITCOUNT` counts 1 bits, and `BITOP` combines bitmaps.
 
-Trong thiết kế cache, thống kê hoạt động và ứng dụng Java, điều quyết định hiệu quả không chỉ là tốc độ thao tác bit mà là **cách chọn chỉ số**: phải duy nhất, ổn định, đủ đặc và có giới hạn. Dung lượng tăng theo **offset lớn nhất từng được ghi**, không theo số bit đang bật; TTL thuộc toàn bộ key; và Redis Cluster phân phối theo **key**, không theo từng bit. Cần kiểm tra mapping, chi phí bộ nhớ, tính đồng thời và chính sách lưu giữ trước khi dùng Bitmap trong hệ thống lớn.
+In cache design, activity analytics, and Java applications, effectiveness depends not only on bit-operation speed but on **how you choose indexes**: they must be unique, stable, sufficiently dense, and bounded. Size grows with the **highest offset ever written**, not the count of set bits; TTL belongs to the entire key; and Redis Cluster distributes by **key**, not by individual bits. Always verify mapping, memory cost, concurrency, and retention policies before adopting Bitmaps in large-scale systems.

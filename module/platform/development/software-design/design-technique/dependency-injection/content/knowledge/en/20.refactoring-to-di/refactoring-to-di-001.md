@@ -1,12 +1,12 @@
-# Nhận diện nơi gọi new, biến static và truy cập toàn cục gây khó kiểm thử
+# Identifying `new` Calls, `static` Variables, and Global Access That Harm Testability
 
-## 1. Vấn đề không phải từ khóa `new`, mà là phụ thuộc bị giấu
+## 1. The problem is not the `new` keyword, but hidden dependencies
 
-Khi một lớp nghiệp vụ **tự tạo hoặc tự tìm phụ thuộc bên ngoài**, constructor không cho thấy đầy đủ điều kiện cần để lớp hoạt động. Muốn kiểm thử một hành vi đơn giản, người viết test đôi khi phải mở file, chuẩn bị database, thay biến môi trường, chờ đồng hồ hệ thống hoặc chỉnh một singleton toàn cục.
+When a business class **creates or looks up its external dependencies on its own**, its constructor does not reveal all the prerequisites needed for the class to operate. To test a simple behavior, a test author may sometimes have to open files, prepare a database, change environment variables, wait on the system clock, or modify a global singleton.
 
-Đó là dấu hiệu cần xem xét **Dependency Injection (DI)**: tách việc *sử dụng* phụ thuộc khỏi việc *tạo, cấu hình và lắp ghép* đối tượng. **Inversion of Control (IoC)** chuyển các quyết định tạo/lắp ghép về ranh giới thích hợp, thường là **composition root**. Với Java thuần, DI không yêu cầu DI container.
+That is a sign to consider **Dependency Injection (DI)**: separating the *use* of a dependency from the *creation, configuration, and wiring* of objects. **Inversion of Control (IoC)** moves creation/wiring decisions to an appropriate boundary, typically the **composition root**. In plain Java, DI does not require a DI container.
 
-Ví dụ phác họa:
+Illustrative sketch:
 
 ~~~java
 final class OrderService {
@@ -21,72 +21,72 @@ final class OrderService {
 }
 ~~~
 
-Các kiểu `PaymentClient` và `AuditRegistry` là thành phần giả định; đoạn mã chỉ minh họa cách viết, không phải chương trình độc lập. Phương thức `place` có ít nhất bốn phụ thuộc **ẩn khỏi constructor**: client thanh toán, cấu hình môi trường, audit singleton và đồng hồ hệ thống.
+The types `PaymentClient` and `AuditRegistry` are hypothetical components; the snippet only illustrates the coding style, not a standalone program. The `place` method has at least four dependencies **hidden from the constructor**: the payment client, environment configuration, the audit singleton, and the system clock.
 
-Test khó chọn client giả, đồng hồ cố định hoặc audit riêng. Các tác dụng phụ có thể xảy ra thật; kết quả phụ thuộc môi trường và trạng thái dùng chung.
+Tests struggle to substitute a fake client, a fixed clock, or an isolated audit sink. Real side effects may occur; results depend on the environment and shared state.
 
-**Mục tiêu refactor:** làm cho những phụ thuộc ảnh hưởng đến hành vi, I/O và vòng đời có thể được nhìn thấy, kiểm soát và thay thế từ bên ngoài, đồng thời **giữ nguyên quy tắc nghiệp vụ**. Mục tiêu không phải cấm mọi lệnh `new` hoặc mọi thành viên `static`.
+**Refactoring goal:** make dependencies that affect behavior, I/O, and lifecycle visible, controllable, and replaceable from the outside while **preserving the business rules**. The goal is not to ban every `new` call or every `static` member.
 
-## 2. Ba nhóm dấu hiệu cần nhận diện
+## 2. Three groups of signals to identify
 
-| Dấu hiệu | Mẫu thường gặp | Rủi ro kiểm thử | Hướng đặt câu hỏi |
+| Signal | Common pattern | Testing risk | Question to ask |
 | --- | --- | --- | --- |
-| Tự khởi tạo cộng tác viên | `new HttpClient(...)`, `new JdbcRepository(...)` | Chạm mạng/DB, không chọn được fake, khó đóng tài nguyên | Đây là value object hay adapter hạ tầng? |
-| State static hoặc singleton toàn cục | `GlobalCache.INSTANCE`, `AppRegistry.getInstance()` | Test dùng chung state, chạy song song không an toàn | Ai thực sự sở hữu và đóng trạng thái này? |
-| Truy cập môi trường qua API global | `System.getenv`, `Instant.now`, `UUID.randomUUID` | Kết quả không tất định, khó lặp lại | Nên tiêm giá trị cấu hình hay khả năng đọc/sinh dữ liệu? |
+| Self-instantiating collaborators | `new HttpClient(...)`, `new JdbcRepository(...)` | Touches network/DB, cannot choose a fake, hard to close resources | Is this a value object or an infrastructure adapter? |
+| Static state or global singleton | `GlobalCache.INSTANCE`, `AppRegistry.getInstance()` | Tests share state, unsafe for parallel execution | Who actually owns and closes this state? |
+| Accessing the environment via global APIs | `System.getenv`, `Instant.now`, `UUID.randomUUID` | Non-deterministic results, hard to reproduce | Should we inject a configuration value or a capability to read/generate data? |
 
-Ba nhóm có thể chồng lên nhau: một singleton kết nối database vừa là global state vừa quản lý I/O. Trong quá trình review, cần truy theo **đường gọi thật** thay vì chỉ tìm từ khóa.
+The three groups can overlap: a database connection singleton is both global state and an I/O manager. During review, trace the **actual call paths** rather than only searching for keywords.
 
-### Không đánh đồng tất cả lời gọi hệ thống với lỗi thiết kế
+### Do not equate all system calls with design flaws
 
-`Math.max(a, b)` là phép tính thuần túy. `String.valueOf(...)`, `List.of(...)` hoặc hằng số bất biến thường không khiến test đụng môi trường. Ngược lại, một phương thức trông đơn giản nhưng gọi `CurrentUserHolder.get()` sẽ phụ thuộc trạng thái gắn với request, thread hoặc phiên chạy.
+`Math.max(a, b)` is a pure computation. `String.valueOf(...)`, `List.of(...)`, or immutable constants rarely cause tests to touch the environment. Conversely, a seemingly simple method that calls `CurrentUserHolder.get()` depends on state tied to a request, thread, or session.
 
-**Tác dụng phụ** và **tính không tất định** là hai đặc điểm cần quan sát: gửi email, ghi file, gọi database là tác dụng phụ; thời gian thực, random, locale hoặc timezone mặc định làm kết quả thay đổi. Một dependency có thể có cả hai.
+**Side effects** and **non-determinism** are the two characteristics to observe: sending emails, writing files, and calling databases are side effects; wall-clock time, randomness, default locale, or default timezone cause results to vary. A single dependency can have both.
 
-## 3. Phân loại lệnh `new`: đối tượng nghiệp vụ hay hạ tầng?
+## 3. Classifying `new` calls: business object or infrastructure?
 
-`new` là cú pháp Java bình thường. Constructor injection không nhằm xóa mọi thao tác tạo đối tượng. Điều quan trọng là **trách nhiệm tạo nằm ở đâu**.
+`new` is normal Java syntax. Constructor injection is not meant to eliminate every object creation. What matters is **where the creation responsibility belongs**.
 
-| Lệnh tạo | Cách xử lý thường hợp lý | Lý do |
+| Creation call | Usually reasonable handling | Reason |
 | --- | --- | --- |
-| `new OrderSummary(...)`, `new Money(...)` | Giữ trong use case | Tạo giá trị/kết quả nghiệp vụ |
-| `new ArrayList<>()`, `new StringBuilder()` | Giữ cục bộ | Không cần scope quản lý ngoài |
-| `new PriceCalculator(config)` | Xem xét theo nhu cầu thay đổi | Logic thuần túy ổn định có thể dùng concrete |
-| `new HttpPaymentGateway(...)` | Thường đưa ra composition root | Adapter I/O có cấu hình, cần fake hoặc dùng chung |
-| `new FileOutputStream(...)` | Xác định factory/owner rõ ràng | Tài nguyên cần đóng, có thể lỗi khi mở |
-| `Executors.newFixedThreadPool(...)` | Thường quản lý tại ranh giới ứng dụng | Phải shutdown và phối hợp tác vụ |
-| `new Random()` ngay trong quy tắc cần test tất định | Cân nhắc tiêm nguồn random | Khó kiểm soát kết quả test |
+| `new OrderSummary(...)`, `new Money(...)` | Keep in the use case | Creates a business value/result |
+| `new ArrayList<>()`, `new StringBuilder()` | Keep local | No external lifecycle scope needs managing |
+| `new PriceCalculator(config)` | Evaluate based on need for change | Stable pure logic can use a concrete type |
+| `new HttpPaymentGateway(...)` | Usually move to composition root | Configurable I/O adapter, needs faking or sharing |
+| `new FileOutputStream(...)` | Define clear factory/owner | Resource requires closing and may fail on open |
+| `Executors.newFixedThreadPool(...)` | Usually manage at application boundary | Must be shut down and coordinate tasks |
+| `new Random()` inside a rule requiring deterministic tests | Consider injecting a random source | Hard to control test outcomes |
 
-Ví dụ **giữ `new`**:
+Example of **keeping `new`**:
 
 ~~~java
 OrderSummary result = new OrderSummary(orderId, amountVnd, issuedAt);
 ~~~
 
-Đó là việc tạo kết quả. Không có lợi ích rõ ràng nếu tạo thêm `OrderSummaryFactory` chỉ nhằm tránh từ khóa `new`.
+This is creating a result. There is no clear benefit to adding an `OrderSummaryFactory` just to avoid the `new` keyword.
 
-Ví dụ cần **xem xét tách**:
+Example that **needs consideration for extraction**:
 
 ~~~java
-// Mã minh họa: service tự tạo HTTP adapter cho mỗi lời gọi.
+// Illustrative code: the service creates an HTTP adapter on every call.
 HttpPaymentGateway gateway = new HttpPaymentGateway(url, token);
 gateway.charge(orderId, amountVnd);
 ~~~
 
-Trong trường hợp này, use case đang quyết định nhà cung cấp, cấu hình mạng và vòng đời. Constructor injection một `PaymentGateway` có thể tách trách nhiệm. Nếu cần instance mới theo mỗi tác vụ, hãy tiêm factory có hợp đồng rõ thay vì giữ một client đã mở quá lâu.
+In this case, the use case is deciding the provider, network configuration, and lifecycle. Constructor-injecting a `PaymentGateway` separates those responsibilities. If a fresh instance is needed per task, inject a factory with a clear contract rather than holding an open client for too long.
 
-## 4. `static` không nhất thiết xấu: phân biệt immutable và mutable
+## 4. `static` is not necessarily bad: distinguishing immutable and mutable
 
-| Mẫu static | Đánh giá |
+| Static pattern | Assessment |
 | --- | --- |
-| `static final int LIMIT = 100` | Hằng số bất biến, thường an toàn |
-| `static long sum(long a, long b)` thuần túy | Thường an toàn, không cần interface chỉ để tránh static |
-| `static final List<String> EVENTS = new ArrayList<>()` | Có **mutable state toàn cục** dù tham chiếu final |
-| `static Map<String, Session> ACTIVE` | Có nguy cơ lẫn trạng thái, rò rỉ và race |
-| `static final ApiClient CLIENT = ...` | Có thể che giấu kết nối, cấu hình và ownership |
-| `static ThreadLocal<RequestContext> CURRENT` | Cần quản lý scope, cleanup và context propagation |
+| `static final int LIMIT = 100` | Immutable constant, usually safe |
+| Pure `static long sum(long a, long b)` | Usually safe; no need for an interface just to avoid static |
+| `static final List<String> EVENTS = new ArrayList<>()` | Holds **global mutable state** even though the reference is final |
+| `static Map<String, Session> ACTIVE` | Risks state bleed, leaks, and races |
+| `static final ApiClient CLIENT = ...` | May hide connections, configuration, and ownership |
+| `static ThreadLocal<RequestContext> CURRENT` | Requires scope, cleanup, and context propagation management |
 
-Một lỗi nhận định phổ biến:
+A common misconception:
 
 ~~~java
 final class SharedEvents {
@@ -95,9 +95,9 @@ final class SharedEvents {
 }
 ~~~
 
-`final` chỉ ngăn gán lại tham chiếu `EVENTS`; nó không ngăn `EVENTS.add(...)`. Hai test chạy chung JVM có thể thấy dữ liệu của nhau. Nếu chạy song song, `ArrayList` còn không được thiết kế để nhận ghi đồng thời không đồng bộ hóa.
+`final` only prevents reassigning the `EVENTS` reference; it does not prevent `EVENTS.add(...)`. Two tests running in the same JVM can observe each other's data. Under parallel execution, `ArrayList` is also not designed for unsynchronized concurrent writes.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 final class MoneyMath {
@@ -109,37 +109,37 @@ final class MoneyMath {
 }
 ~~~
 
-Không có lý do rõ để tạo `MoneyMathInterface`. Hàm không đọc/ghi shared state hay gọi hạ tầng; test có thể gọi trực tiếp.
+There is no clear reason to create a `MoneyMathInterface`. The function neither reads/writes shared state nor calls infrastructure; tests can call it directly.
 
-### Singleton global khác singleton được lắp ghép có kiểm soát
+### Global singleton vs. deliberately wired singleton
 
-Hai đối tượng có thể cùng được dùng **một instance**, nhưng cách phụ thuộc rất khác nhau:
+Two objects can share **one instance**, yet their dependency relationships differ drastically:
 
-- `GlobalNotifier.instance().send(...)`: lớp nghiệp vụ **tự tra cứu** global dependency, constructor không nêu nó.
-- `new OrderService(sharedNotifier)`: composition root chọn và truyền dependency, constructor công bố nó rõ ràng.
+- `GlobalNotifier.instance().send(...)`: the business class **looks up** a global dependency itself, and its constructor does not declare it.
+- `new OrderService(sharedNotifier)`: the composition root chooses and passes the dependency, and the constructor declares it explicitly.
 
-DI không bắt buộc mỗi service có một instance riêng. Nó cho phép **quản lý việc chia sẻ và vòng đời tại nơi có trách nhiệm**, thay vì phân tán ở các lớp nghiệp vụ.
+DI does not require every service to have its own separate instance. It allows **sharing and lifecycle to be managed where responsibility belongs**, rather than scattered across business classes.
 
-## 5. Truy cập toàn cục nào nên chuyển đến ranh giới?
+## 5. Which global accesses should move to the boundary?
 
-| Truy cập trong nghiệp vụ | Hệ quả | Seam thường hợp lý |
+| Access in business logic | Consequence | Usually reasonable seam |
 | --- | --- | --- |
-| `Instant.now()`, `LocalDate.now()` | Test phụ thuộc thời điểm và timezone | Tiêm `Clock` của JDK |
-| `UUID.randomUUID()` | ID thay đổi mỗi lần chạy | Tiêm `IdGenerator`/`Supplier<String>` với hợp đồng rõ |
-| `System.getenv(...)` / `System.getProperty(...)` | Phụ thuộc môi trường triển khai | Đọc, validate ở startup; tiêm value object cấu hình |
-| `DriverManager.getConnection(...)` | Mở DB thật, cần đóng/transaction | Repository adapter và pool/factory |
-| `Files.writeString(...)`, `new FileWriter(...)` | Chạm filesystem, quyền ghi và cleanup | Port lưu trữ và file adapter |
-| `Services.get(SomeType.class)` | Service locator che dependency | Constructor injection hoặc factory chuyên biệt |
-| `ThreadLocal.get()` | State theo thread, có thể lệch request | Truyền context qua method hoặc scope manager |
-| `System.out.println(...)` cho tác vụ gửi thông báo | Kết quả gắn với console | Sender/adapter theo mục đích |
+| `Instant.now()`, `LocalDate.now()` | Tests depend on wall-clock time and timezone | Inject JDK's `Clock` |
+| `UUID.randomUUID()` | ID changes on every run | Inject `IdGenerator`/`Supplier<String>` with a clear contract |
+| `System.getenv(...)` / `System.getProperty(...)` | Depends on deployment environment | Read and validate at startup; inject a configuration value object |
+| `DriverManager.getConnection(...)` | Opens a real DB, needs closing/transactions | Repository adapter and pool/factory |
+| `Files.writeString(...)`, `new FileWriter(...)` | Touches filesystem, write permissions, and cleanup | Storage port and file adapter |
+| `Services.get(SomeType.class)` | Service locator hides dependencies | Constructor injection or dedicated factory |
+| `ThreadLocal.get()` | Per-thread state, can drift across requests | Pass context via method or scope manager |
+| `System.out.println(...)` for sending notifications | Output tied to the console | Purpose-built sender/adapter |
 
-Không cần bọc mọi API JDK vào interface tự tạo. `Clock` đã là abstraction cho thời gian. Cấu hình không đổi theo request có thể được biểu diễn bằng đối tượng giá trị thay vì một `ConfigProvider` tổng quát.
+There is no need to wrap every JDK API in a custom interface. `Clock` is already an abstraction for time. Configuration that does not change per request can be represented by a value object instead of a generic `ConfigProvider`.
 
-`ThreadLocal` cần đặc biệt cẩn thận: thread pool tái sử dụng thread. Nếu không xóa trong `finally`, dữ liệu của request cũ có thể bị dùng ở request mới. Chuyển task sang thread khác cũng không mặc nhiên mang theo context. Thay global state bằng một `ThreadLocal` chưa chắc đã giải quyết đúng scope.
+`ThreadLocal` requires special care: thread pools reuse threads. Without clearing it in a `finally` block, data from an old request can be read by a new request. Handing work off to another thread also does not automatically carry context along. Replacing global state with a `ThreadLocal` does not guarantee the right scope.
 
-## 6. Vẽ dependency ẩn trước khi refactor
+## 6. Diagramming hidden dependencies before refactoring
 
-Trước:
+Before:
 
 ~~~mermaid
 flowchart TB
@@ -156,7 +156,7 @@ flowchart TB
     Service --> Store
 ~~~
 
-Sau:
+After:
 
 ~~~mermaid
 flowchart TB
@@ -168,11 +168,11 @@ flowchart TB
     ID["IdGenerator port"]
     File["FileOrderRepository"]
     Console["ConsoleNoticeSender"]
-    Root -->|"tạo, chọn, tiêm"| Service
-    Root -->|"mở và sở hữu"| File
-    Root -->|"tạo"| Console
-    Root -->|"cấp"| Clock
-    Root -->|"cấp"| ID
+    Root -->|"creates, selects, injects"| Service
+    Root -->|"opens and owns"| File
+    Root -->|"creates"| Console
+    Root -->|"provides"| Clock
+    Root -->|"provides"| ID
     Service --> Repo
     Service --> Notify
     Service --> Clock
@@ -181,11 +181,11 @@ flowchart TB
     Console -.->|"implements"| Notify
 ~~~
 
-**Sự thay đổi quan trọng:** service chỉ biết các khả năng cần dùng; composition root biết **cách tạo** và **đối tượng cụ thể**. Đây là constructor injection bằng Java thuần, không cần DI container.
+**The key shift:** the service only knows the capabilities it needs; the composition root knows **how to create** and **which concrete objects** to use. This is constructor injection in plain Java, without needing a DI container.
 
-## 7. Trước refactor: một service khó cô lập
+## 7. Before refactoring: a service that is hard to isolate
 
-Đoạn dưới đây là **phác họa**, không phải chương trình tự biên dịch vì các kiểu adapter/global registry do ứng dụng cụ thể định nghĩa:
+The snippet below is an **illustrative sketch**, not a standalone compilable program because the adapter/global registry types are application-defined:
 
 ~~~java
 final class LegacyOrderService {
@@ -198,24 +198,24 @@ final class LegacyOrderService {
         repo.save(new OrderRecord(id, customerId, amountVnd, createdAt));
 
         GlobalNotificationService.getInstance()
-                .send(customerId, "Đã nhận đơn " + id);
+                .send(customerId, "Order received " + id);
     }
 }
 ~~~
 
-Các dấu hiệu:
+The signals:
 
-1. `System.getenv` khiến hành vi phụ thuộc cấu hình toàn tiến trình.
-2. `UUID.randomUUID` và `Instant.now` gây khó kiểm tra kết quả chính xác.
-3. `new FileOrderRepository` tự mở hạ tầng bên trong use case, không thấy quy tắc đóng.
-4. `GlobalNotificationService` là một service locator/singleton ẩn; test khó thay bằng fake riêng.
-5. Nếu lưu thành công nhưng gửi thông báo lỗi, không có hướng xử lý nhất quán nghiệp vụ được thể hiện.
+1. `System.getenv` makes behavior depend on process-wide configuration.
+2. `UUID.randomUUID` and `Instant.now` make exact output assertions difficult.
+3. `new FileOrderRepository` opens infrastructure inside the use case with no visible closing rule.
+4. `GlobalNotificationService` is a hidden service locator/singleton; tests struggle to replace it with an isolated fake.
+5. If saving succeeds but sending the notification fails, no business consistency handling is expressed.
 
-Thay vì viết test phải sửa global field bằng reflection hoặc gọi mạng/file thật, hãy đưa các ranh giới nói trên thành **dependency tường minh**.
+Instead of writing tests that mutate global fields via reflection or hit real files/networks, turn those boundaries into **explicit dependencies**.
 
-## 8. Sau refactor: ví dụ Java thuần với constructor injection
+## 8. After refactoring: a plain Java example with constructor injection
 
-Đây là một chương trình hoàn chỉnh, chạy bằng **Java 11 trở lên**, không cần Spring hay mocking framework. Lưu thành **`RefactorToDiDemo.java`**:
+This is a complete program that runs on **Java 11 or later**, with no Spring or mocking frameworks. Save it as **`RefactorToDiDemo.java`**:
 
 ~~~java
 import java.io.BufferedWriter;
@@ -243,7 +243,7 @@ public final class RefactorToDiDemo {
         String nextId();
     }
 
-    // Value object do nghiệp vụ tạo: new tại use case vẫn hợp lý.
+    // Value object created by business logic: new in the use case remains appropriate.
     public static final class OrderRecord {
         private final String id;
         private final String customerId;
@@ -254,13 +254,13 @@ public final class RefactorToDiDemo {
                 String id, String customerId,
                 long amountVnd, Instant createdAt) {
             if (id == null || id.isBlank()) {
-                throw new IllegalArgumentException("id không hợp lệ");
+                throw new IllegalArgumentException("Invalid id");
             }
             if (customerId == null || customerId.isBlank()) {
-                throw new IllegalArgumentException("customerId không hợp lệ");
+                throw new IllegalArgumentException("Invalid customerId");
             }
             if (amountVnd <= 0) {
-                throw new IllegalArgumentException("amountVnd phải dương");
+                throw new IllegalArgumentException("amountVnd must be positive");
             }
             this.id = id;
             this.customerId = customerId;
@@ -293,7 +293,7 @@ public final class RefactorToDiDemo {
             this.clock = Objects.requireNonNull(clock, "clock");
             this.ids = Objects.requireNonNull(ids, "ids");
             if (minimumVnd <= 0) {
-                throw new IllegalArgumentException("minimumVnd phải dương");
+                throw new IllegalArgumentException("minimumVnd must be positive");
             }
             this.minimumVnd = minimumVnd;
         }
@@ -301,10 +301,10 @@ public final class RefactorToDiDemo {
         public OrderRecord place(String customerId, long amountVnd)
                 throws IOException {
             if (customerId == null || customerId.isBlank()) {
-                throw new IllegalArgumentException("customerId không hợp lệ");
+                throw new IllegalArgumentException("Invalid customerId");
             }
             if (amountVnd < minimumVnd) {
-                throw new IllegalArgumentException("Số tiền dưới mức tối thiểu");
+                throw new IllegalArgumentException("Amount below minimum");
             }
 
             String id = Objects.requireNonNull(ids.nextId(), "id");
@@ -312,12 +312,12 @@ public final class RefactorToDiDemo {
                     id, customerId, amountVnd, clock.instant());
 
             repository.save(record);
-            notices.send(customerId, "Đã nhận đơn " + record.id());
+            notices.send(customerId, "Order received " + record.id());
             return record;
         }
     }
 
-    // Adapter sở hữu writer, có trách nhiệm đóng.
+    // Adapter owns the writer and is responsible for closing it.
     public static final class FileOrderRepository
             implements OrderRepository, AutoCloseable {
         private final BufferedWriter writer;
@@ -362,7 +362,7 @@ public final class RefactorToDiDemo {
     }
 
     public static void main(String[] args) throws IOException {
-        // Composition root: new được dùng đúng trách nhiệm lắp ghép.
+        // Composition root: new is used for its proper wiring responsibility.
         try (FileOrderRepository repository =
                 new FileOrderRepository(Path.of("refactor-orders.csv"))) {
             OrderService service = new OrderService(
@@ -380,38 +380,38 @@ public final class RefactorToDiDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac RefactorToDiDemo.java
 java RefactorToDiDemo
 ~~~
 
-Kết quả minh họa trên console (thời điểm thực tế thay đổi):
+Illustrative console output (actual timestamp varies):
 
 ~~~text
-TO customer-123: Đã nhận đơn ORDER-1
-SAVED ORDER-1 AT <thời điểm UTC khi chạy>
+TO customer-123: Order received ORDER-1
+SAVED ORDER-1 AT <UTC timestamp at runtime>
 ~~~
 
-Chương trình ghi nối thêm một dòng vào `refactor-orders.csv`. Generator tuần tự chỉ minh họa: khi khởi động một tiến trình mới, nó lại bắt đầu từ `ORDER-1`, nên **không bảo đảm ID duy nhất giữa các lần chạy hay các tiến trình**. Hệ thống thực cần chiến lược ID và idempotency phù hợp.
+The program appends one line to `refactor-orders.csv`. The sequential generator is for illustration only: when a new process starts, it restarts from `ORDER-1`, so **it does not guarantee unique IDs across runs or processes**. Real systems require an appropriate ID strategy and idempotency.
 
-### Những gì đã được tách
+### What was decoupled
 
-- `OrderService` không biết file path, không đọc environment và không biết console sender.
-- `Clock` và `IdGenerator` được tiêm, nên kết quả test có thể tất định.
-- `OrderRepository` và `NoticeSender` là các port thay được bằng fake.
-- `minimumVnd` là cấu hình được kiểm tra tại constructor.
-- `FileOrderRepository` được tạo và đóng tại composition root qua `try-with-resources`.
-- `OrderService` vẫn dùng `new OrderRecord(...)` để tạo **kết quả nghiệp vụ**, không có vấn đề gì với lệnh `new` này.
+- `OrderService` knows nothing about file paths, reads no environment variables, and knows nothing about the console sender.
+- `Clock` and `IdGenerator` are injected, making test results deterministic.
+- `OrderRepository` and `NoticeSender` are ports replaceable with fakes.
+- `minimumVnd` is a configuration value validated in the constructor.
+- `FileOrderRepository` is created and closed at the composition root via `try-with-resources`.
+- `OrderService` still uses `new OrderRecord(...)` to create a **business result**, and there is nothing wrong with that `new` call.
 
-**Giới hạn ví dụ:** nếu `repository.save(...)` thành công rồi `notices.send(...)` thất bại, đơn vẫn có thể đã lưu. DI không tạo transaction xuyên hai tác dụng phụ. Một ứng dụng thật có thể cần outbox, trạng thái xử lý và retry/idempotency theo nghiệp vụ.
+**Example limitation:** if `repository.save(...)` succeeds and then `notices.send(...)` fails, the order may still have been saved. DI does not create a transaction spanning two side effects. A real application may need an outbox, processing status, and business-appropriate retry/idempotency.
 
-## 9. Kiểm thử sau refactor bằng Java thuần
+## 9. Testing after refactoring in plain Java
 
-Sau khi thay dependency ẩn bằng constructor injection, unit test có thể dùng fake mà không mở file, sửa biến môi trường hoặc chạm global singleton.
+After replacing hidden dependencies with constructor injection, unit tests can use fakes without opening files, modifying environment variables, or touching global singletons.
 
-Tạo **`RefactorToDiDemoTest.java`** cùng thư mục:
+Create **`RefactorToDiDemoTest.java`** in the same directory:
 
 ~~~java
 import java.io.IOException;
@@ -431,7 +431,7 @@ public final class RefactorToDiDemoTest {
         public void save(RefactorToDiDemo.OrderRecord record)
                 throws IOException {
             if (failNext) {
-                throw new IOException("Lỗi lưu giả lập");
+                throw new IOException("Simulated storage error");
             }
             saved.add(record);
         }
@@ -462,7 +462,7 @@ public final class RefactorToDiDemoTest {
         } catch (IllegalArgumentException expected) {
             return;
         }
-        throw new AssertionError("Phải từ chối dữ liệu không hợp lệ");
+        throw new AssertionError("Must reject invalid input");
     }
 
     public static void main(String[] args) throws IOException {
@@ -480,21 +480,21 @@ public final class RefactorToDiDemoTest {
         RefactorToDiDemo.OrderRecord result =
                 service.place("customer-A", 150_000);
 
-        check("TEST-001".equals(result.id()), "ID phải cố định");
+        check("TEST-001".equals(result.id()), "ID must be fixed");
         check(result.createdAt().equals(
                 Instant.parse("2026-01-01T00:00:00Z")),
-                "Thời gian phải cố định");
+                "Time must be fixed");
         check(repository.saved.size() == 1,
-                "Phải lưu đúng một đơn");
+                "Must save exactly one order");
         check(repository.saved.get(0) == result,
-                "Phải lưu cùng kết quả trả về");
-        check(notices.calls == 1, "Phải gửi một thông báo");
+                "Must save the same returned result");
+        check(notices.calls == 1, "Must send one notice");
         check("customer-A".equals(notices.lastCustomer),
-                "Sai người nhận");
+                "Wrong recipient");
         check(notices.lastMessage.contains("TEST-001"),
-                "Thông báo không chứa ID");
+                "Notice does not contain ID");
 
-        // Dữ liệu sai bị từ chối trước khi chạm adapter.
+        // Invalid input is rejected before touching adapters.
         expectInvalid(() -> {
             try {
                 service.place(" ", 150_000);
@@ -510,130 +510,130 @@ public final class RefactorToDiDemoTest {
             }
         });
         check(repository.saved.size() == 1,
-                "Đầu vào sai không được lưu");
+                "Invalid input must not be saved");
         check(notices.calls == 1,
-                "Đầu vào sai không được gửi");
+                "Invalid input must not trigger send");
 
-        // Lỗi repository không được kéo theo thông báo.
+        // Repository failure must not trigger notification.
         repository.failNext = true;
         try {
             service.place("customer-B", 200_000);
-            throw new AssertionError("Phải ném IOException");
+            throw new AssertionError("Must throw IOException");
         } catch (IOException expected) {
             check(notices.calls == 1,
-                    "Không gửi nếu lưu thất bại");
+                    "Do not send if saving fails");
         }
 
-        System.out.println("Tất cả kiểm thử đều đạt.");
+        System.out.println("All tests passed.");
     }
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac RefactorToDiDemo.java RefactorToDiDemoTest.java
 java RefactorToDiDemoTest
 ~~~
 
-Test cố định thời gian và ID, dùng danh sách trong bộ nhớ cho repository và sender ghi nhận lời gọi. Nó kiểm tra kết quả nghiệp vụ, đầu vào sai, thứ tự tác dụng phụ và đường lỗi **không cần DI container**.
+The test fixes time and ID, uses an in-memory list for the repository, and uses a recording sender for calls. It verifies business outcomes, invalid input handling, side-effect ordering, and failure paths **without a DI container**.
 
-Fake `ids = () -> "TEST-001"` trả một ID cố định để kiểm tra một lần đặt đơn; không phù hợp để kiểm thử tính duy nhất qua nhiều lần gọi. Khi test yêu cầu nhiều mã khác nhau, hãy tạo fake generator phát một dãy ID được xác định trước.
+The fake `ids = () -> "TEST-001"` returns a fixed ID to test a single order placement; it is not suitable for testing uniqueness across multiple calls. When a test requires distinct codes, build a fake generator emitting a predetermined sequence of IDs.
 
-Unit test của `OrderService` cũng không xác nhận file adapter có thực sự ghi đúng dữ liệu. Cần có integration test riêng cho `FileOrderRepository`, vòng đời writer và các yếu tố filesystem. Tách hai loại test giúp lỗi nghiệp vụ không bị che bởi lỗi môi trường.
+Unit tests for `OrderService` also do not prove that the file adapter actually writes data correctly. Separate integration tests are needed for `FileOrderRepository`, writer lifecycle, and filesystem factors. Separating the two test levels prevents environment failures from masking business logic bugs.
 
-## 10. Refactor từng bước để giữ hành vi hiện có
+## 10. Refactoring step by step to preserve existing behavior
 
-Không nên thay đồng thời toàn bộ `new`, `static` và truy cập global. Refactor có thể vô tình làm đổi thứ tự tác dụng phụ, semantics của cấu hình, quyền sở hữu hoặc scope.
+Avoid replacing every `new`, `static`, and global access all at once. Refactoring can inadvertently alter side-effect ordering, configuration semantics, ownership, or scope.
 
-Một trình tự thực tế:
+A practical sequence:
 
-1. **Chọn một luồng đang khó test.** Ghi lại hiện tại vì sao phải chạm DB/file/network hoặc reset static state để chạy test.
-2. **Viết characterization test cho hành vi đang có**, trong môi trường cô lập và không phát sinh tác dụng phụ ngoài ý muốn. Xác định input/output, thông báo, trạng thái và trường hợp lỗi.
-3. **Vẽ dependency thực.** Truy từ use case qua constructor, lệnh `new`, static factory, singleton, service locator và API toàn cục.
-4. **Phân loại dependency.** Giữ value object và hàm thuần túy; ưu tiên seam cho I/O, thời gian, random/ID, config và state dùng chung.
-5. **Chuyển một nguồn không tất định trước**, ví dụ tiêm `Clock` rồi dùng `Clock.fixed` trong test.
-6. **Tách một adapter**, ví dụ `OrderRepository`, và tạo nó ở composition root. Nếu API legacy không thay được, bọc nó bằng adapter hiện thực port.
-7. **Chuyển static global thành dependency được cấp rõ**, nhưng không biến request context ngắn hạn thành field của singleton.
-8. **Giữ hành vi và test liên tục**, kiểm tra đường thành công, các đầu vào sai và trình tự tác dụng phụ.
-9. **Xác định lifecycle**, nơi tạo, nơi mượn và nơi đóng file/client/pool, kể cả khi khởi tạo dở dang thất bại.
-10. **Lặp lại** ở ranh giới tiếp theo; không tạo abstraction chỉ để đạt chỉ tiêu xóa từ khóa.
+1. **Pick one hard-to-test flow.** Document why running tests currently requires touching a DB/file/network or resetting static state.
+2. **Write characterization tests for existing behavior** in an isolated environment without unintended side effects. Capture inputs/outputs, notifications, state, and failure cases.
+3. **Map actual dependencies.** Trace from the use case through constructors, `new` calls, static factories, singletons, service locators, and global APIs.
+4. **Classify dependencies.** Keep value objects and pure functions; prioritize seams for I/O, time, randomness/IDs, configuration, and shared state.
+5. **Move one non-deterministic source first**, such as injecting `Clock` and using `Clock.fixed` in tests.
+6. **Extract one adapter**, such as `OrderRepository`, and instantiate it at the composition root. If a legacy API cannot be changed, wrap it in an adapter implementing the port.
+7. **Turn static globals into explicitly provided dependencies**, without turning short-lived request context into a singleton field.
+8. **Preserve behavior and test continuously**, verifying happy paths, invalid inputs, and side-effect ordering.
+9. **Define lifecycle**, including where files/clients/pools are created, borrowed, and closed, even when startup fails midway.
+10. **Repeat** at the next boundary; do not create abstractions merely to satisfy a keyword-removal quota.
 
-Chỉ riêng việc đổi `Instant.now()` sang `clock.instant()`, cấp `Clock.systemUTC()` tại startup và `Clock.fixed(...)` trong test đã cải thiện đáng kể khả năng kiểm thử thời gian.
+Even switching `Instant.now()` to `clock.instant()`, supplying `Clock.systemUTC()` at startup and `Clock.fixed(...)` in tests, substantially improves time testability.
 
-## 11. Chọn seam phù hợp: constructor, method, factory hay adapter?
+## 11. Choosing the right seam: constructor, method, factory, or adapter?
 
-| Nhu cầu | Công cụ phù hợp | Điểm cần lưu ý |
+| Need | Suitable tool | Things to watch |
 | --- | --- | --- |
-| Service luôn cần repository/client đã cấu hình | Constructor injection | Đảm bảo dependency sống đủ lâu |
-| Mỗi request có danh tính/tenant khác nhau | Method injection hoặc request-scoped service | Không giữ request state trong singleton |
-| Mỗi tác vụ cần session/transaction mới | Factory tạo resource theo tác vụ | Caller/scope manager phải đóng |
-| Resolve dependency theo scope hiện hành | Scoped provider/proxy nếu môi trường hỗ trợ | Không cache đối tượng request cũ |
-| Thay một API legacy khó sửa | Adapter hiện thực port | Chặn chi tiết legacy tại ranh giới |
-| Cần thời gian tất định | `Clock` của Java | Không cần interface tự chế |
-| Đọc cấu hình khi khởi động | Value object config | Validate tại startup, không đọc global trong use case |
-| Static mutable cache đang rải rác | Owner/instance được tiêm | Xác định thread safety và scope |
+| Service always needs a configured repository/client | Constructor injection | Ensure the dependency lives long enough |
+| Each request has a different identity/tenant | Method injection or request-scoped service | Do not hold request state in a singleton |
+| Each task needs a new session/transaction | Factory creating per-task resources | Caller/scope manager must close it |
+| Resolve dependency for the active scope | Scoped provider/proxy if environment supports it | Do not cache stale request objects |
+| Replace a hard-to-modify legacy API | Adapter implementing a port | Contain legacy details at the boundary |
+| Need deterministic time | Java's `Clock` | No need for a custom interface |
+| Read configuration at startup | Configuration value object | Validate at startup; avoid global reads in use cases |
+| Scattered mutable static cache | Injected owner/instance | Define thread safety and scope |
 
-Một sai lầm phổ biến là sửa `GlobalCurrentUser.get()` thành tiêm **một `RequestContext` thật** vào service dùng chung. Constructor injection có mặt, nhưng **captive dependency** vẫn xảy ra. Cần truyền thông tin theo lời gọi hoặc tạo graph theo request.
+A common mistake is fixing `GlobalCurrentUser.get()` by injecting **one concrete `RequestContext`** into a shared service. Constructor injection is present, yet a **captive dependency** still occurs. Pass the information per call or construct the graph per request.
 
-DI container về sau có thể quản lý resolve, scope và lifecycle; nó không tự thay thế các quyết định về hợp đồng, ownership và dữ liệu nghiệp vụ.
+A DI container can later manage resolution, scope, and lifecycle; it does not replace decisions about contracts, ownership, and business data.
 
-## 12. Những kiểu “refactor” không giải quyết được vấn đề
+## 12. Forms of "refactoring" that do not solve the problem
 
-| Thay đổi | Vấn đề còn lại | Hướng tốt hơn |
+| Change | Remaining problem | Better direction |
 | --- | --- | --- |
-| `new HttpClient` → `HttpClient.INSTANCE` | Phụ thuộc global vẫn ẩn | Tiêm adapter/client |
-| Thêm `static setClientForTest` | Các test có thể ảnh hưởng nhau, race | Fake theo instance test |
-| Dùng reflection chỉnh private static | Phụ thuộc chi tiết triển khai | Seam qua constructor/factory |
-| Thay `new` bằng `ServiceLocator.get(...)` | Chỉ đổi nơi giấu dependency | Khai báo hợp đồng ở constructor |
-| Factory chung `Object create(String)` | Mất kiểu tĩnh, phải cast | Factory chuyên biệt có kiểu |
-| Biến static final cache mutable, reset sau test | State vẫn chung giữa test | Chuyển về instance/scope |
-| Biến singleton thành bean, vẫn giữ request state | Scope vẫn sai | Truyền theo method hoặc request factory |
-| Để garbage collector “đóng” file | Rò rỉ tài nguyên | `try-with-resources`/owner rõ |
-| Mock cả phép tính thuần túy | Test bám chi tiết implementation | Dùng hiện thực thật cho logic tất định |
-| Sửa cả logic nghiệp vụ lẫn hạ tầng trong một commit | Khó xác định nguyên nhân lỗi | Thay từng seam, chạy test tương ứng |
+| `new HttpClient` → `HttpClient.INSTANCE` | Global dependency remains hidden | Inject adapter/client |
+| Adding `static setClientForTest` | Tests can interfere with each other, races | Per-test-instance fake |
+| Using reflection to mutate private static fields | Coupled to implementation details | Seam via constructor/factory |
+| Replacing `new` with `ServiceLocator.get(...)` | Only changes where the dependency is hidden | Declare contract in constructor |
+| Generic `Object create(String)` factory | Loses static typing, requires casts | Typed dedicated factory |
+| Keeping `static final` mutable cache and resetting after tests | State is still shared across tests | Move to instance/scope |
+| Turning a singleton into a bean while keeping request state | Scope is still wrong | Pass via method or request factory |
+| Letting garbage collector "close" files | Resource leaks | `try-with-resources`/clear owner |
+| Mocking pure computations too | Tests couple to implementation details | Use real implementation for deterministic logic |
+| Changing both business logic and infrastructure in one commit | Hard to pinpoint root cause of bugs | Swap one seam at a time and run corresponding tests |
 
-Câu hỏi đúng không phải “còn `static` hay `new` không?” mà là **“các yếu tố tạo tác dụng phụ, phụ thuộc môi trường hoặc thay đổi hành vi đã được đưa vào phạm vi kiểm soát của bên lắp ghép chưa?”**
+The right question is not "are there any `static` or `new` left?" but **"have the elements that cause side effects, depend on the environment, or vary behavior been brought under the assembler's control?"**
 
-## 13. Checklist đọc một class khó test
+## 13. Checklist for reading a hard-to-test class
 
-Hãy kiểm tra theo thứ tự:
+Inspect in order:
 
-- **Constructor:** Dependency bắt buộc có hiển thị không? Có `new` HTTP/DB/file hoặc đọc environment ngay trong constructor?
-- **Fields:** Có static mutable state, global singleton, cache chứa dữ liệu request hoặc tài nguyên hết hiệu lực không?
-- **Methods:** Có `new` adapter, `Instant.now`, `UUID.randomUUID`, `ThreadLocal.get`, `System.getenv` hoặc service locator không?
-- **Composition root:** Ai chọn implementation, cấu hình, tạo và chia sẻ instance?
-- **Vòng đời:** Ai mở, ai mượn, ai đóng; nếu lỗi khởi tạo ở giữa thì cleanup thế nào; nếu nhiều thread thì ai bảo đảm an toàn?
-- **Test:** Có thể tạo use case bằng `new` và fake Java thuần không? Có test riêng cho adapter, wiring và resource?
-- **Giới hạn phạm vi:** Các value object và helper thuần túy có được giữ lại, thay vì tạo interface/factory không có lợi ích?
+- **Constructor:** Are required dependencies visible? Does the constructor `new` HTTP/DB/files or read the environment directly?
+- **Fields:** Are there static mutable state, global singletons, caches holding request data, or expired resources?
+- **Methods:** Are there adapter `new` calls, `Instant.now`, `UUID.randomUUID`, `ThreadLocal.get`, `System.getenv`, or service locators?
+- **Composition root:** Who selects implementations, configures them, creates them, and shares instances?
+- **Lifecycle:** Who opens, who borrows, who closes; how does cleanup work on partial startup failure; who guarantees safety across threads?
+- **Tests:** Can the use case be instantiated with `new` and plain Java fakes? Are there separate tests for adapters, wiring, and resources?
+- **Scope boundaries:** Are value objects and pure helpers kept as-is instead of creating pointless interfaces/factories?
 
-Một bảng rà soát cụ thể:
+A concrete audit table:
 
-| Dependency phát hiện | Nguồn hiện tại | Có nên đưa ra ngoài? | Đích đến |
+| Discovered dependency | Current source | Should extract? | Destination |
 | --- | --- | --- | --- |
-| Thời gian | `Instant.now()` | Có nếu cần kiểm thử tất định | `Clock` |
-| ID | `UUID.randomUUID()` | Có nếu behavior/test cần kiểm soát | `IdGenerator` |
-| File repository | `new` trong use case | Có | Port + adapter tại composition root |
-| Thông báo | Singleton global | Có | `NoticeSender` được tiêm |
-| Kết quả đơn | `new OrderRecord(...)` | Thường không | Giữ trong use case |
-| Chuỗi xây tạm | `new StringBuilder()` | Không | Giữ cục bộ |
+| Time | `Instant.now()` | Yes if deterministic testing is needed | `Clock` |
+| ID | `UUID.randomUUID()` | Yes if behavior/tests need control | `IdGenerator` |
+| File repository | `new` inside use case | Yes | Port + adapter at composition root |
+| Notifications | Global singleton | Yes | Injected `NoticeSender` |
+| Order result | `new OrderRecord(...)` | Usually no | Keep in use case |
+| Temporary string builder | `new StringBuilder()` | No | Keep local |
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-**Bài 1 — Phân loại `new`.** Một phương thức có `new ArrayList<>()`, `new Invoice(...)`, `new HttpClient(...)` và `new FileWriter(...)`. Chọn những lệnh nên giữ/đưa ra composition root, giải thích theo trách nhiệm và I/O chứ không chỉ dựa trên tên class.
+**Exercise 1 — Classifying `new`.** A method contains `new ArrayList<>()`, `new Invoice(...)`, `new HttpClient(...)`, and `new FileWriter(...)`. Choose which calls to keep vs. move to the composition root, explaining based on responsibility and I/O rather than class names alone.
 
-**Bài 2 — Static final nhưng mutable.** Một dịch vụ có `static final Map<String, Cart> CARTS`. Vì sao `final` không giúp các test độc lập? Thiết kế một `CartRepository` được tiêm và xác định scope thích hợp theo nghiệp vụ.
+**Exercise 2 — `static final` yet mutable.** A service has `static final Map<String, Cart> CARTS`. Why does `final` fail to keep tests independent? Design an injected `CartRepository` and determine its appropriate business scope.
 
-**Bài 3 — Clock và characterization test.** Một `ReportService` gọi `Instant.now()` và ghi file. Hãy ghi nhận hành vi hiện tại trong thư mục tạm, sau đó chuyển sang `Clock` và `ReportStore` để test nghiệp vụ không cần file.
+**Exercise 3 — `Clock` and characterization tests.** A `ReportService` calls `Instant.now()` and writes a file. Record current behavior in a temporary directory, then switch to `Clock` and `ReportStore` so business tests run without files.
 
-**Bài 4 — Singleton notification.** Một `EmailService` gọi `GlobalMailer.instance().send(...)`. Thiết kế port `MailSender`, tiêm qua constructor, tạo adapter tại composition root và viết fake ghi nhận lời gọi.
+**Exercise 4 — Notification singleton.** An `EmailService` calls `GlobalMailer.instance().send(...)`. Design a `MailSender` port, inject it via constructor, instantiate the adapter at the composition root, and write a fake recording calls.
 
-**Bài 5 — Executor lifecycle.** Một lớp tự tạo `ExecutorService` trong constructor nhưng không `shutdown()`. Xác định owner, scope và trình tự dừng nhận việc/chờ tác vụ/đóng executor.
+**Exercise 5 — Executor lifecycle.** A class creates an `ExecutorService` in its constructor without calling `shutdown()`. Identify the owner, scope, and sequence for stopping intake/awaiting tasks/closing the executor.
 
-**Bài 6 — DI nhưng sai scope.** Singleton `AuditService` giữ `RequestContext` thật trong field qua constructor. Tái hiện lỗi khi request B dùng context A, rồi sửa bằng method injection hoặc request factory.
+**Exercise 6 — DI with the wrong scope.** A singleton `AuditService` stores a concrete `RequestContext` in a field via constructor. Reproduce the bug where request B uses request A's context, then fix it with method injection or a request factory.
 
-**Bài 7 — Tác dụng phụ một phần.** Sửa fake sender để ném lỗi sau khi repository lưu thành công. Quan sát trạng thái còn lại và đề xuất retry/idempotency hoặc outbox. Vì sao DI không tự xử lý consistency?
+**Exercise 7 — Partial side effects.** Modify the fake sender to throw an error after the repository saves successfully. Observe the remaining state and propose retry/idempotency or an outbox. Why doesn't DI handle consistency automatically?
 
-**Bài 8 — Refactor theo commit nhỏ.** Lên bốn bước cho một service đang dùng `System.getenv`, `UUID.randomUUID`, `Files.writeString` và singleton notification. Mỗi bước phải mô tả seam được tạo và test đi kèm.
+**Exercise 8 — Refactoring in small commits.** Plan four steps for a service currently using `System.getenv`, `UUID.randomUUID`, `Files.writeString`, and a notification singleton. Each step must describe the seam created and its accompanying test.
 
-**Kết luận:** Refactor sang Dependency Injection không phải cuộc săn lùng mọi `new` và `static`. Hãy nhận diện những phụ thuộc **gây tác dụng phụ, phụ thuộc môi trường, giữ trạng thái dùng chung hoặc cần quản lý vòng đời**. Đưa quyết định tạo/lựa chọn ra composition root, công bố các dependency cần thiết bằng constructor và kiểm thử bằng Java thuần sẽ làm mã dễ thay đổi hơn ngay cả trước khi áp dụng DI container.
+**Conclusion:** Refactoring to Dependency Injection is not a witch hunt against every `new` and `static`. Identify dependencies that **cause side effects, depend on the environment, hold shared state, or require lifecycle management**. Moving creation/selection decisions to the composition root, declaring required dependencies via constructors, and testing in plain Java makes code easier to change even before adopting a DI container.

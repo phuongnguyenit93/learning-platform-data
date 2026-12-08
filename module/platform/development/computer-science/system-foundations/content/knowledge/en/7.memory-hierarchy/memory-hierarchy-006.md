@@ -1,39 +1,39 @@
-# Cache nhiều cấp và thời gian truy cập bộ nhớ trung bình
+# Multi-Level Caches and Average Memory Access Time
 
-Trong module **Computer Science System Foundations**, phân cấp bộ nhớ giải thích vì sao CPU có thể xử lý một số dữ liệu rất nhanh nhưng phải chờ lâu khi dữ liệu nằm ở RAM. CPU thường có nhiều cấp cache như L1, L2 và L3/LLC (*Last-Level Cache*). Các cấp này giữ bản sao của những cache line được truy cập gần đây hoặc có khả năng sớm được dùng lại. Khi cache hit, CPU lấy dữ liệu từ cấp cache phù hợp; khi miss, yêu cầu được tìm ở cấp thấp hơn và cuối cùng có thể đi đến DRAM.
+In the **Computer Science System Foundations** module, the memory hierarchy explains why a CPU can process some data very quickly yet must wait a long time when data resides in RAM. CPUs typically have multiple cache levels such as L1, L2, and L3/LLC (*Last-Level Cache*). These levels hold copies of cache lines that were recently accessed or are likely to be reused soon. On a cache hit, the CPU retrieves data from the corresponding cache level; on a miss, the request is looked up in a lower level and may eventually reach DRAM.
 
-**Average Memory Access Time (AMAT)** là mô hình ước lượng thời gian truy cập bộ nhớ trung bình, kết hợp hit time, miss rate và miss penalty. Công thức giúp định lượng lợi ích của cache nhiều cấp, nhưng cần đọc đúng khái niệm *local miss rate* và *global miss rate*. AMAT cũng chỉ mô tả một phần hiệu năng: CPU hiện đại có thể chồng lấp nhiều lần truy cập, dùng prefetching, out-of-order execution và nhiều kênh bộ nhớ, nên thời gian thực tế còn phụ thuộc memory-level parallelism và bandwidth.
+**Average Memory Access Time (AMAT)** is a model for estimating mean memory access latency, combining hit time, miss rate, and miss penalty. The formula helps quantify the benefit of multi-level caches, though you must correctly distinguish *local miss rate* from *global miss rate*. AMAT also captures only part of performance: modern CPUs can overlap multiple accesses, use prefetching, out-of-order execution, and multiple memory channels, so actual runtime also depends on memory-level parallelism and bandwidth.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích locality theo thời gian và không gian, và vì sao cache tận dụng được hai tính chất này.
-- Mô tả vai trò của L1, L2, L3/LLC và quan hệ giữa cache với DRAM.
-- Giải thích cache line, tag, index, offset, set và associativity.
-- Phân biệt cache hit, cache miss, hit time và miss penalty.
-- Nhận diện compulsory, capacity, conflict và coherence miss.
-- Tính AMAT cho cache một cấp và nhiều cấp bằng local miss rate.
-- Chuyển đổi local miss rate sang global miss rate khi cần.
-- Giải thích tác động của cache miss đến CPI và thời gian chạy.
-- Mô tả write-through, write-back, write-allocate và cache coherence.
-- Nhận diện false sharing và tác động của truy cập tuần tự, stride và pointer chasing.
-- Đo cache references/misses bằng công cụ phần cứng và diễn giải giới hạn của số đo.
+- Explain temporal and spatial locality, and why caches exploit these two properties.
+- Describe the roles of L1, L2, L3/LLC and the relationship between cache and DRAM.
+- Explain cache line, tag, index, offset, set, and associativity.
+- Distinguish cache hit, cache miss, hit time, and miss penalty.
+- Identify compulsory, capacity, conflict, and coherence misses.
+- Compute AMAT for single-level and multi-level caches using local miss rates.
+- Convert local miss rates to global miss rates when needed.
+- Explain the impact of cache misses on CPI and runtime.
+- Describe write-through, write-back, write-allocate, and cache coherence.
+- Recognize false sharing and the effects of sequential, strided, and pointer-chasing accesses.
+- Measure cache references/misses with hardware tools and interpret measurement limitations.
 
-## 1. Vì sao cần cache nhiều cấp?
+## 1. Why Are Multi-Level Caches Needed?
 
-CPU có thể thực hiện nhiều phép tính trong một chu kỳ hoặc vài chu kỳ, trong khi truy cập DRAM thường cần nhiều chu kỳ hơn đáng kể. Nếu CPU phải chờ DRAM cho mọi lần đọc/ghi, pipeline thường xuyên bị stall và năng lực tính toán bị lãng phí.
+A CPU can execute many operations in one or a few cycles, whereas DRAM access usually requires significantly more cycles. If the CPU had to wait for DRAM on every read/write, the pipeline would frequently stall and compute capacity would be wasted.
 
-Cache đặt một lượng nhỏ bộ nhớ SRAM có độ trễ thấp gần lõi CPU để giữ dữ liệu và lệnh có khả năng được truy cập lại. Vì SRAM nhanh nhưng tốn diện tích và chi phí hơn DRAM, hệ thống dùng nhiều cấp:
+Caches place a small amount of low-latency SRAM close to the CPU core to keep data and instructions likely to be accessed again. Because SRAM is fast yet consumes more chip area and cost than DRAM, systems use multiple levels:
 
-- **L1 cache:** nhỏ và rất nhanh, thường riêng cho từng core; nhiều CPU tách L1 instruction cache và L1 data cache.
-- **L2 cache:** lớn hơn L1 và thường chậm hơn; có thể riêng từng core hoặc được tổ chức theo cụm core.
-- **L3/LLC:** thường lớn hơn và có thể được nhiều core chia sẻ; chi tiết phụ thuộc vi kiến trúc.
-- **DRAM:** dung lượng lớn hơn nhiều nhưng độ trễ cao hơn cache trên chip.
+- **L1 cache:** small and very fast, typically private to each core; many CPUs split L1 instruction cache and L1 data cache.
+- **L2 cache:** larger than L1 and typically slower; may be private per core or organized per core cluster.
+- **L3/LLC:** typically larger and often shared across multiple cores; details depend on microarchitecture.
+- **DRAM:** much larger capacity, but higher latency than on-chip caches.
 
 ```mermaid
 flowchart TD
-    CPU[Core CPU] --> L1[L1 Instruction / Data]
+    CPU[CPU Core] --> L1[L1 Instruction / Data]
     L1 -->|Miss| L2[L2 Cache]
     L2 -->|Miss| L3[L3 / Last-Level Cache]
     L3 -->|Miss| RAM[DRAM]
@@ -42,24 +42,24 @@ flowchart TD
     L2 -->|Fill cache line| L1
 ```
 
-Sơ đồ mô tả đường tìm dữ liệu khái quát. Một số bộ xử lý không có L3, có LLC dùng chung theo tile, hoặc có cache victim/exclusive. Cache có thể inclusive, exclusive hoặc non-inclusive; không nên giả định mọi CPU tổ chức giống nhau.
+This diagram shows a general data lookup path. Some processors have no L3, share the LLC per tile, or include victim/exclusive caches. Caches can be inclusive, exclusive, or non-inclusive; do not assume every CPU is organized identically.
 
-### Cache hit và cache miss
+### Cache Hit and Cache Miss
 
-- **Cache hit:** dữ liệu cần thiết có trong cấp cache đang được kiểm tra; CPU có thể tiếp tục với độ trễ của cấp đó.
-- **Cache miss:** dữ liệu không có ở cấp đang kiểm tra; yêu cầu phải được phục vụ từ cấp thấp hơn hoặc DRAM.
-- **Hit time:** thời gian cần để kiểm tra cấp cache và cung cấp dữ liệu khi hit.
-- **Miss penalty:** chi phí bổ sung khi miss, gồm tìm cấp thấp hơn, truyền cache line, cập nhật cache và các chi phí liên quan.
+- **Cache hit:** required data is present in the cache level being checked; the CPU can proceed with that level's latency.
+- **Cache miss:** data is absent from the level being checked; the request must be served from a lower level or DRAM.
+- **Hit time:** time needed to check the cache level and deliver data on a hit.
+- **Miss penalty:** additional cost on a miss, including looking up lower levels, transferring the cache line, updating caches, and related overhead.
 
-Với cache nhiều cấp, miss ở L1 chưa có nghĩa phải truy cập DRAM. L2 hoặc L3 có thể đáp ứng yêu cầu với chi phí thấp hơn nhiều.
+With multi-level caches, an L1 miss does not necessarily mean accessing DRAM. L2 or L3 can satisfy the request at much lower cost.
 
-## 2. Locality: lý do cache có thể dự đoán dữ liệu
+## 2. Locality: Why Caches Can Predict Data
 
-Cache hiệu quả nhờ chương trình thường có **locality**:
+Caches are effective because programs generally exhibit **locality**:
 
-### Temporal locality — tính cục bộ theo thời gian
+### Temporal Locality
 
-Dữ liệu hoặc lệnh vừa được truy cập có khả năng được truy cập lại trong thời gian gần. Ví dụ:
+Recently accessed data or instructions are likely to be accessed again soon. Example:
 
 ```c
 for (int i = 0; i < 1000000; i++) {
@@ -67,11 +67,11 @@ for (int i = 0; i < 1000000; i++) {
 }
 ```
 
-Biến `counter` được dùng lặp lại; sau lần truy cập đầu, dữ liệu có thể còn trong cache.
+The variable `counter` is used repeatedly; after the first access, the data can remain in cache.
 
-### Spatial locality — tính cục bộ theo không gian
+### Spatial Locality
 
-Khi một địa chỉ được truy cập, các địa chỉ gần nó có khả năng sớm được truy cập. Ví dụ duyệt mảng liên tiếp:
+When an address is accessed, nearby addresses are likely to be accessed soon. Example: contiguous array traversal:
 
 ```c
 for (size_t i = 0; i < n; i++) {
@@ -79,166 +79,166 @@ for (size_t i = 0; i < n; i++) {
 }
 ```
 
-Cache thường nạp theo **cache line**, không chỉ một byte. Khi một phần tử được nạp, các phần tử lân cận nằm cùng line cũng có sẵn.
+Caches typically load in **cache lines**, not a single byte. When one element is loaded, neighboring elements in the same line are also present.
 
-### Sequential access và pointer chasing
+### Sequential Access and Pointer Chasing
 
-Duyệt mảng liên tiếp tận dụng spatial locality và thường dễ được hardware prefetcher dự đoán. Ngược lại, pointer chasing đi theo địa chỉ được lưu trong node hiện tại:
+Traversing a contiguous array exploits spatial locality and is usually easy for the hardware prefetcher to predict. Conversely, pointer chasing follows an address stored inside the current node:
 
 ```c
 node = node->next;
 ```
 
-Địa chỉ tiếp theo chỉ biết sau khi đọc node hiện tại. Chuỗi phụ thuộc này hạn chế khả năng CPU chồng lấp nhiều lần truy cập bộ nhớ và có thể tạo latency cao nếu các node nằm rải rác.
+The next address is known only after reading the current node. This dependency chain limits the CPU's ability to overlap multiple memory accesses and can create high latency if nodes are scattered.
 
-Locality là thuộc tính của workload và cách bố trí dữ liệu, không phải một bảo đảm rằng cache luôn hit. Một chương trình có working set lớn hơn cache hoặc truy cập ngẫu nhiên có thể có miss rate cao.
+Locality is a property of the workload and data layout, not a guarantee that the cache will always hit. A program with a working set larger than the cache or with random accesses can suffer a high miss rate.
 
-## 3. Cache line và cấu trúc địa chỉ
+## 3. Cache Lines and Address Structure
 
-Cache trao đổi dữ liệu theo đơn vị **cache line**. Kích thước thường gặp trên nhiều CPU desktop/server hiện đại là 64 byte, nhưng phải kiểm tra kiến trúc cụ thể thay vì coi đây là hằng số phổ quát.
+Caches exchange data in units of **cache lines**. A common size on many modern desktop/server CPUs is 64 bytes, though you must verify the specific architecture rather than treating this as a universal constant.
 
-Một địa chỉ được chia thành các phần khái niệm:
+Conceptually, an address is split into parts:
 
-- **Block/byte offset:** chọn byte bên trong cache line.
-- **Index:** chọn set trong cache.
-- **Tag:** xác định line đang lưu có đúng block địa chỉ yêu cầu hay không.
+- **Block/byte offset:** selects the byte within the cache line.
+- **Index:** selects the set in the cache.
+- **Tag:** verifies whether the stored line matches the requested address block.
 
-Ví dụ, giả sử cache dữ liệu có dung lượng 32 KiB, cache line 64 byte và 8-way set associative:
+For example, suppose a data cache has 32 KiB capacity, 64-byte cache lines, and 8-way set associativity:
 
 \[
-\text{Số set} = \frac{32\times 1024}{64\times 8}=64
+\text{Number of sets} = \frac{32\times 1024}{64\times 8}=64
 \]
 
-Do đó:
+Therefore:
 
-- Offset cần \(\log_2 64=6\) bit.
-- Index cần \(\log_2 64=6\) bit.
-- Các bit còn lại được dùng làm tag theo độ rộng địa chỉ vật lý mà cache triển khai.
+- Offset requires \(\log_2 64=6\) bits.
+- Index requires \(\log_2 64=6\) bits.
+- Remaining bits serve as the tag according to the physical address width implemented by the cache.
 
 ```text
 |              Tag              | Index | Offset |
-|     nhận diện block            | set   | byte   |
+|     identifies block          | set   | byte   |
 ```
 
-CPU tra set theo index, so sánh tag của các way trong set, rồi kiểm tra valid bit và quyền truy cập phù hợp. Nếu có tag khớp và line hợp lệ, truy cập là hit.
+The CPU looks up the set by index, compares the tags of the ways in that set, and checks the valid bit and appropriate permissions. If a tag matches and the line is valid, the access is a hit.
 
-## 4. Direct-mapped, set-associative và fully associative
+## 4. Direct-Mapped, Set-Associative, and Fully Associative
 
-**Associativity** cho biết một block bộ nhớ có thể được đặt ở bao nhiêu vị trí trong cache.
+**Associativity** determines how many locations in the cache a memory block can occupy.
 
-| Tổ chức | Vị trí một block có thể vào | Đánh đổi |
+| Organization | Where a Block Can Go | Trade-Offs |
 |---|---|---|
-| Direct-mapped | Chính xác một line trong set tương ứng | Đơn giản, nhanh, nhưng dễ conflict miss |
-| N-way set-associative | Một trong N way của set | Giảm conflict miss, cần chọn way thay thế |
-| Fully associative | Bất kỳ line nào trong cache | Linh hoạt nhất, tìm kiếm/triển khai phức tạp hơn |
+| Direct-mapped | Exactly one line in the corresponding set | Simple, fast, but prone to conflict misses |
+| N-way set-associative | Any one of N ways in the set | Reduces conflict misses, requires selecting a replacement way |
+| Fully associative | Any line in the cache | Most flexible, more complex search/implementation |
 
-Khi một set đầy và cần nạp block mới, cache phải chọn line để thay thế. Các chính sách có thể gồm pseudo-LRU, tree-PLRU, random hoặc chính sách đặc thù của vi kiến trúc. Không nên giả định CPU luôn dùng LRU chính xác.
+When a set is full and a new block must be loaded, the cache must pick a line to replace. Policies may include pseudo-LRU, tree-PLRU, random, or microarchitecture-specific policies. Do not assume CPUs always use exact LRU.
 
-### Ví dụ conflict miss
+### Conflict Miss Example
 
-Nếu hai vùng dữ liệu có địa chỉ ánh xạ vào cùng một set trong cache direct-mapped, chúng có thể liên tục đẩy nhau ra dù tổng working set vẫn nhỏ hơn dung lượng cache. Tăng associativity hoặc thay đổi cách bố trí dữ liệu có thể giảm xung đột này.
+If two data regions have addresses mapping to the same set in a direct-mapped cache, they can continuously evict each other even when the total working set is smaller than the cache capacity. Increasing associativity or changing data layout can reduce this conflict.
 
-## 5. Các loại cache miss
+## 5. Types of Cache Misses
 
-Một phân loại thường dùng là mô hình ba loại miss:
+A commonly used classification is the three-miss model:
 
-- **Compulsory/cold miss:** lần đầu tiên block được truy cập; cache chưa thể có dữ liệu đó.
-- **Capacity miss:** working set cần dùng vượt dung lượng cache hữu hiệu, khiến block bị đẩy ra trước khi được dùng lại.
-- **Conflict miss:** nhiều block cạnh tranh cùng set do cách ánh xạ, dù tổng dung lượng dữ liệu có thể chưa vượt cache.
+- **Compulsory/cold miss:** the first time a block is accessed; the cache cannot yet hold that data.
+- **Capacity miss:** the active working set exceeds effective cache capacity, causing blocks to be evicted before reuse.
+- **Conflict miss:** multiple blocks compete for the same set due to mapping, even though total data size may not exceed cache capacity.
 
-Trong hệ thống đa lõi còn có **coherence miss** hoặc miss do invalidation: một core mất bản sao cache vì core khác ghi vào cùng cache line theo giao thức coherence.
+In multicore systems there are also **coherence misses** or invalidation misses: a core loses a cache copy because another core writes to the same cache line under the coherence protocol.
 
-Các loại miss giúp phân tích nguyên nhân. Tăng dung lượng cache có thể giảm capacity miss nhưng không chắc giải quyết được conflict miss, pointer chasing hoặc false sharing.
+Miss types help diagnose root causes. Increasing cache size can reduce capacity misses, but may not resolve conflict misses, pointer chasing, or false sharing.
 
-## 6. Cache nhiều cấp và các kiểu tổ chức
+## 6. Multi-Level Caches and Organization Types
 
-Các cấp cache khác nhau về dung lượng, độ trễ, quyền sở hữu và quan hệ bao hàm:
+Cache levels differ in capacity, latency, ownership, and inclusion relationship:
 
-- **Private cache:** chỉ một core sử dụng; giảm tranh chấp và hỗ trợ hit nhanh.
-- **Shared cache:** nhiều core dùng chung LLC; dữ liệu được chia sẻ dễ hơn nhưng có thể phát sinh tranh chấp dung lượng/bandwidth.
-- **Inclusive hierarchy:** LLC chứa bản sao của các line đang có trong những cache gần CPU hơn, chẳng hạn L1/L2; một line ở L1/L2 cũng hiện diện trong LLC.
-- **Exclusive hierarchy:** một block thường chỉ nằm ở một cấp trong nhóm cache được xét, tăng tổng dung lượng hữu hiệu nhưng cần di chuyển line giữa các cấp.
-- **Non-inclusive/non-exclusive:** không bảo đảm quan hệ bao hàm theo hai hướng.
+- **Private cache:** used by a single core; reduces contention and supports fast hits.
+- **Shared cache:** multiple cores share the LLC; sharing data is easier, though capacity/bandwidth contention can arise.
+- **Inclusive hierarchy:** the LLC holds copies of lines present in caches closer to the CPU, such as L1/L2; a line in L1/L2 is also present in the LLC.
+- **Exclusive hierarchy:** a block normally resides in only one level among the cache group considered, increasing total effective capacity at the cost of moving lines between levels.
+- **Non-inclusive/non-exclusive:** does not guarantee bidirectional inclusion.
 
-Một số CPU dùng L1/L2 private và L3 shared; CPU khác có cấu trúc khác. Hãy đọc tài liệu vi kiến trúc hoặc kiểm tra sysfs thay vì suy luận từ tên cấp cache.
+Some CPUs use private L1/L2 and shared L3; other CPUs have different structures. Read microarchitecture documentation or inspect sysfs rather than inferring from cache level names.
 
-### Inclusive cache có thể hỗ trợ coherence
+### Inclusive Caches Can Aid Coherence
 
-Trong một số thiết kế, LLC inclusive có thể giúp theo dõi các bản sao ở cache riêng của core. Khi line bị loại khỏi LLC, hệ thống có thể cần invalidation ở cache con. Tuy nhiên, đây là lựa chọn kiến trúc có đánh đổi; không phải mọi LLC đều inclusive.
+In some designs, an inclusive LLC helps track copies in core-private caches. When a line is evicted from the LLC, the system may need to invalidate child caches. However, this is an architectural choice with trade-offs; not every LLC is inclusive.
 
-## 7. AMAT cho cache một cấp
+## 7. AMAT for a Single-Level Cache
 
-**Average Memory Access Time** là thời gian trung bình cho một lần truy cập, dựa trên hit time và xác suất miss.
+**Average Memory Access Time** is the mean time for one memory access, based on hit time and miss probability.
 
-Với một cache trước DRAM:
+For a single cache before DRAM:
 
 \[
 \boxed{AMAT = Hit\ Time + Miss\ Rate \times Miss\ Penalty}
 \]
 
-Trong đó:
+Where:
 
-- `Hit Time`: thời gian lấy dữ liệu khi cache hit.
-- `Miss Rate`: tỷ lệ truy cập không tìm thấy dữ liệu trong cache.
-- `Miss Penalty`: thời gian bổ sung khi miss, ngoài hit time đã tính.
+- `Hit Time`: time to retrieve data on a cache hit.
+- `Miss Rate`: fraction of accesses that do not find data in the cache.
+- `Miss Penalty`: additional time on a miss beyond the hit time already counted.
 
-Ví dụ: hit time là 1 ns, miss rate là 5% và miss penalty là 60 ns:
+Example: hit time is 1 ns, miss rate is 5%, and miss penalty is 60 ns:
 
 \[
 AMAT = 1 + 0.05\times 60 = 4\ ns
 \]
 
-Mỗi lần truy cập trung bình mất 4 ns theo mô hình đơn giản. Không phải mọi lần truy cập đều mất đúng 4 ns; một số hit nhanh, một số miss chậm.
+Each access takes 4 ns on average in this simple model. Not every access takes 4 ns; hits are fast, misses are slow.
 
-### Tác động của hit time và miss rate
+### Impact of Hit Time and Miss Rate
 
-Giảm miss rate không phải mục tiêu duy nhất. Một cache lớn hơn hoặc associativity cao hơn có thể giảm miss rate nhưng làm tăng hit time, điện năng hoặc độ phức tạp. AMAT cho phép đánh giá cả hai yếu tố trong cùng một mô hình.
+Lowering the miss rate is not the only goal. A larger cache or higher associativity may reduce the miss rate while increasing hit time, power, or complexity. AMAT lets you evaluate both factors within the same model.
 
-Ví dụ hai thiết kế:
+Example comparing two designs:
 
-| Thiết kế | Hit time | Miss rate | Miss penalty | AMAT |
+| Design | Hit time | Miss rate | Miss penalty | AMAT |
 |---|---:|---:|---:|---:|
 | A | 1 ns | 8% | 50 ns | 5 ns |
 | B | 1.5 ns | 4% | 50 ns | 3.5 ns |
 
-Thiết kế B có hit time cao hơn nhưng miss rate thấp hơn đủ nhiều để AMAT giảm.
+Design B has a higher hit time, yet its miss rate is low enough to reduce AMAT.
 
-## 8. AMAT cho cache nhiều cấp
+## 8. AMAT for Multi-Level Caches
 
-Khi có L1, L2 và DRAM, một truy cập có thể hit ở L1, miss L1 nhưng hit L2, hoặc miss cả hai rồi đến DRAM.
+With L1, L2, and DRAM, an access can hit in L1, miss L1 yet hit L2, or miss both and go to DRAM.
 
-Với hai cấp cache:
+With two cache levels:
 
 \[
 AMAT = T_{L1} + MR_{L1}\times (T_{L2}+MR_{L2,local}\times P_{mem})
 \]
 
-Trong đó:
+Where:
 
-- \(T_{L1}\): thời gian tra và hit ở L1.
-- \(MR_{L1}\): tỷ lệ truy cập miss ở L1.
-- \(T_{L2}\): thời gian tra L2 khi đã miss L1.
-- \(MR_{L2,local}\): tỷ lệ miss của L2 trong số những truy cập đã đến L2.
-- \(P_{mem}\): penalty để lấy dữ liệu từ DRAM, ngoài thời gian tra L2.
+- \(T_{L1}\): lookup and hit time at L1.
+- \(MR_{L1}\): fraction of accesses missing at L1.
+- \(T_{L2}\): L2 lookup time after missing L1.
+- \(MR_{L2,local}\): L2 miss rate among accesses that reached L2.
+- \(P_{mem}\): penalty to fetch data from DRAM, beyond the L2 lookup time.
 
-Với ba cấp cache:
+With three cache levels:
 
 \[
 AMAT = T_{L1} + MR_{L1}\left(T_{L2}+MR_{L2,local}\left(T_{L3}+MR_{L3,local}P_{mem}\right)\right)
 \]
 
-Mỗi miss rate trong biểu thức lồng nhau là **local miss rate**: tỷ lệ miss có điều kiện trên số yêu cầu đã đi đến cấp đó.
+Each miss rate in the nested expression is a **local miss rate**: the conditional miss rate over requests that reached that level.
 
-### Ví dụ tính AMAT ba cấp
+### Three-Level AMAT Calculation Example
 
-Giả sử các giá trị minh họa:
+Assume illustrative values:
 
 - L1 hit time: 1 ns; L1 local miss rate: 5%.
 - L2 hit time: 4 ns; L2 local miss rate: 20%.
 - L3 hit time: 12 ns; L3 local miss rate: 25%.
-- DRAM miss penalty sau L3: 80 ns.
+- DRAM miss penalty after L3: 80 ns.
 
-Thay vào công thức:
+Substituting into the formula:
 
 \[
 \begin{aligned}
@@ -249,104 +249,104 @@ AMAT &= 1 + 0.05\left(4+0.20\left(12+0.25\times80\right)\right)\\
 \end{aligned}
 \]
 
-Các con số là giả định để minh họa phép tính, không phải độ trễ chuẩn của một CPU cụ thể. Trên phần cứng thật, hit time và miss penalty phụ thuộc tần số, topology, số core, trạng thái cache, NUMA và loại truy cập.
+These numbers are hypothetical to illustrate the math, not standard latencies of a specific CPU. On real hardware, hit times and miss penalties depend on frequency, topology, core count, cache state, NUMA, and access type.
 
-## 9. Local miss rate và global miss rate
+## 9. Local Miss Rate and Global Miss Rate
 
-Đây là điểm dễ gây sai khi tính AMAT.
+This is a common pitfall when calculating AMAT.
 
-- **L1 local miss rate:** số miss L1 chia cho tổng số yêu cầu được gửi đến L1.
-- **L2 local miss rate:** số miss L2 chia cho số yêu cầu thực sự đến L2, tức các yêu cầu đã miss L1.
-- **L2 global miss rate:** số miss L2 chia cho tổng số yêu cầu ban đầu ở L1.
+- **L1 local miss rate:** L1 misses divided by total requests sent to L1.
+- **L2 local miss rate:** L2 misses divided by requests that actually reached L2, i.e., requests that missed L1.
+- **L2 global miss rate:** L2 misses divided by total initial requests at L1.
 
-Nếu L1 local miss rate là 5% và L2 local miss rate là 20%, thì tỷ lệ truy cập ban đầu đi đến DRAM sau khi miss cả L1 và L2 là:
+If the L1 local miss rate is 5% and the L2 local miss rate is 20%, the fraction of initial accesses reaching DRAM after missing both L1 and L2 is:
 
 \[
 MR_{global,DRAM}=0.05\times0.20=0.01=1\%
 \]
 
-Không được nhân L1 miss rate với một L2 miss rate đã là global; điều đó sẽ nhân xác suất hai lần và làm kết quả sai.
+Never multiply the L1 miss rate by an L2 miss rate that is already global; that multiplies the probability twice and gives the wrong result.
 
-### Dùng global miss rate trong công thức
+### Using Global Miss Rate in the Formula
 
-Nếu dùng global miss rate, có thể viết theo từng penalty có điều kiện:
+Using global miss rates, it can be written by conditional penalties:
 
 \[
 AMAT = T_{L1} + MR_{L1}T_{L2} + MR_{global,L2}P_{mem}
 \]
 
-Với \(MR_{global,L2}=MR_{L1}\times MR_{L2,local}\). Công thức này tương đương với công thức lồng nhau hai cấp khi các đại lượng được định nghĩa nhất quán.
+With \(MR_{global,L2}=MR_{L1}\times MR_{L2,local}\). This formula is equivalent to the nested two-level formula when quantities are defined consistently.
 
-## 10. AMAT không phải toàn bộ thời gian thực thi
+## 10. AMAT Is Not Total Execution Time
 
-AMAT mô hình hóa thời gian trung bình của một lần truy cập bộ nhớ theo giả định đã chọn. CPU hiện đại có thể phát nhiều yêu cầu cùng lúc và chồng lấp thời gian chờ. Vì vậy, tổng thời gian stall không luôn bằng số lần miss nhân miss penalty.
+AMAT models the average latency of a single memory access under chosen assumptions. Modern CPUs can issue multiple requests concurrently and overlap waiting times. Thus, total stall time does not always equal miss count times miss penalty.
 
-Một số yếu tố ảnh hưởng:
+Contributing factors include:
 
-- **Memory-level parallelism (MLP):** nhiều cache miss độc lập có thể cùng chờ; latency của chúng có thể được chồng lấp.
-- **Out-of-order execution:** CPU có thể thực thi các lệnh độc lập trong khi chờ dữ liệu.
-- **Hardware prefetching:** dự đoán và nạp cache line trước khi chương trình yêu cầu.
-- **Write buffer:** cho phép CPU tiếp tục sau một số store mà không chờ ghi ngay đến DRAM.
-- **Memory bandwidth:** nhiều yêu cầu đồng thời có thể bão hòa băng thông dù latency riêng lẻ không đổi.
-- **NUMA:** thời gian truy cập phụ thuộc trang nằm ở node bộ nhớ nào so với core.
+- **Memory-level parallelism (MLP):** multiple independent cache misses can be in flight simultaneously; their latencies can overlap.
+- **Out-of-order execution:** the CPU can execute independent instructions while waiting for data.
+- **Hardware prefetching:** predicts and loads cache lines before the program requests them.
+- **Write buffer:** allows the CPU to proceed past some stores without waiting for immediate writes to DRAM.
+- **Memory bandwidth:** many concurrent requests can saturate bandwidth even when individual latencies stay unchanged.
+- **NUMA:** access time depends on which memory node holds the page relative to the core.
 
-Do đó, AMAT hữu ích để so sánh và giải thích xu hướng, còn đánh giá hiệu năng thực tế cần đo cycles, CPI, throughput, latency và các counter phù hợp.
+Therefore, AMAT is useful for comparing designs and explaining trends, whereas actual performance evaluation requires measuring cycles, CPI, throughput, latency, and appropriate counters.
 
-## 11. Cache miss ảnh hưởng CPI như thế nào?
+## 11. How Do Cache Misses Affect CPI?
 
-Khi CPU chờ dữ liệu, pipeline có thể stall. Một mô hình đơn giản:
+When the CPU waits for data, the pipeline can stall. A simple model:
 
 \[
 CPI = CPI_{base}+Memory\ Stall\ Cycles\ per\ Instruction
 \]
 
-Nếu chương trình thực hiện trung bình 0,4 lần truy cập dữ liệu mỗi instruction, L1 miss rate là 5%, và mỗi L1 miss tạo ra 20 chu kỳ stall không chồng lấp, phần stall ước lượng là:
+If a program averages 0.4 data accesses per instruction, the L1 miss rate is 5%, and each L1 miss causes 20 non-overlapping stall cycles, the estimated stall contribution is:
 
 \[
 0.4\times0.05\times20=0.4\ cycles/instruction
 \]
 
-Nếu CPI nền là 1,0 thì CPI tổng đơn giản ước lượng là 1,4. Ví dụ bỏ qua instruction-cache miss, TLB miss, overlap, prefetch và các stall khác. Trên CPU out-of-order, số chu kỳ stall thực tế có thể thấp hơn phép nhân thẳng này vì một phần miss được chồng lấp.
+If base CPI is 1.0, the simple estimated total CPI is 1.4. This example ignores instruction-cache misses, TLB misses, overlap, prefetching, and other stalls. On out-of-order CPUs, actual stall cycles can be lower than this direct product because part of the misses overlap.
 
-## 12. Chính sách ghi: write-through và write-back
+## 12. Write Policies: Write-Through and Write-Back
 
-Cache cần xác định khi CPU ghi dữ liệu thì cập nhật cấp cache và bộ nhớ thấp hơn như thế nào.
+Caches must define how CPU data writes update the cache level and lower memory.
 
 ### Write-through
 
-Khi ghi, cache cập nhật line và chuyển ghi xuống cấp thấp hơn theo chính sách. Dữ liệu ở cấp thấp được cập nhật sớm hơn, nhưng cách này tạo nhiều traffic ghi; write buffer thường giúp giảm thời gian CPU phải chờ.
+On a write, the cache updates the line and forwards the write to the lower level per policy. Lower-level data is updated sooner, though this generates heavier write traffic; a write buffer often helps reduce how long the CPU waits.
 
 ### Write-back
 
-Cache chỉ cập nhật line trong cache và đánh dấu **dirty**. Dữ liệu được ghi xuống cấp thấp hơn khi line bị thay thế hoặc theo cơ chế flush/eviction. Cách này giảm traffic ghi nhưng cần quản lý dirty bit và bảo đảm coherence.
+The cache updates only the line in cache and marks it **dirty**. Data is written down to the lower level when the line is evicted or via a flush/eviction mechanism. This reduces write traffic, though it requires managing dirty bits and maintaining coherence.
 
-### Write-allocate và no-write-allocate
+### Write-allocate and no-write-allocate
 
-- **Write-allocate:** khi store miss, nạp line vào cache rồi cập nhật; thường đi cùng write-back.
-- **No-write-allocate:** khi store miss, ghi xuống cấp thấp hơn mà không nhất thiết nạp line vào cache; thường đi cùng write-through.
+- **Write-allocate:** on a store miss, load the line into cache and then update it; commonly paired with write-back.
+- **No-write-allocate:** on a store miss, write to the lower level without necessarily loading the line into cache; commonly paired with write-through.
 
-Đây là các chính sách phổ biến, không phải mọi CPU áp dụng đúng một cặp cố định cho mọi loại truy cập. Store buffer, non-temporal store và lệnh cache-control có thể thay đổi hành vi.
+These are common pairings; not every CPU uses one fixed pair for every access type. Store buffers, non-temporal stores, and cache-control instructions can alter behavior.
 
-## 13. Cache coherence trên hệ thống đa lõi
+## 13. Cache Coherence in Multicore Systems
 
-Khi nhiều core có bản sao cùng một cache line, một core ghi dữ liệu có thể làm bản sao ở core khác trở nên stale. Giao thức **cache coherence** phối hợp trạng thái line để các core nhìn thấy thứ tự cập nhật phù hợp với mô hình bộ nhớ của kiến trúc.
+When multiple cores hold copies of the same cache line, one core writing data can make copies in other cores stale. A **cache coherence** protocol coordinates line states so cores observe updates in an order consistent with the architecture's memory model.
 
-Một giao thức phổ biến để minh họa là MESI:
+A common illustrative protocol is MESI:
 
-- **Modified (M):** line chỉ có bản sửa đổi trong cache này; bộ nhớ thấp hơn có thể chưa cập nhật.
-- **Exclusive (E):** line chỉ có trong cache này và sạch so với bộ nhớ thấp hơn.
-- **Shared (S):** line có thể được chia sẻ ở nhiều cache và sạch.
-- **Invalid (I):** bản sao trong cache này không hợp lệ.
+- **Modified (M):** the line exists modified only in this cache; lower memory may be stale.
+- **Exclusive (E):** the line exists only in this cache and is clean relative to lower memory.
+- **Shared (S):** multiple caches may hold clean copies.
+- **Invalid (I):** the copy in this cache is invalid.
 
-Khi một core muốn ghi line đang shared, hệ thống cần quyền sở hữu độc quyền và có thể gửi invalidation đến cache khác. Các giao thức thực tế có thể có trạng thái bổ sung như MOESI hoặc biến thể khác.
+When a core wants to write a shared line, the system must acquire exclusive ownership and may send invalidations to other caches. Real protocols may add extra states such as MOESI or other variants.
 
-Coherence bảo đảm các bản sao của cùng một địa chỉ không mâu thuẫn theo quy tắc giao thức. Nó không thay thế memory ordering/fence: thứ tự quan sát giữa các thao tác trên những địa chỉ khác nhau còn phụ thuộc mô hình bộ nhớ và đồng bộ của chương trình.
+Coherence ensures copies of the same address do not conflict under protocol rules. It does not replace memory ordering/fences: observed ordering across operations on different addresses also depends on the memory model and program synchronization.
 
-## 14. False sharing
+## 14. False Sharing
 
-**False sharing** xảy ra khi hai core cập nhật các biến độc lập nhưng những biến đó nằm trên cùng một cache line. Dù chương trình không chia sẻ cùng biến logic, coherence vẫn phải chuyển quyền sở hữu cả line giữa các core.
+**False sharing** occurs when two cores update independent variables that happen to sit on the same cache line. Even though the program does not share the same logical variable, coherence must still transfer ownership of the whole line between cores.
 
-Ví dụ:
+Example:
 
 ```c
 struct Counters {
@@ -355,34 +355,34 @@ struct Counters {
 };
 ```
 
-Nếu hai luồng trên hai core liên tục tăng `worker_a` và `worker_b`, hai biến có thể nằm cùng cache line. Việc ghi qua lại làm line bị invalidated và chuyển quyền sở hữu liên tục, giảm hiệu năng.
+If two threads on two cores repeatedly increment `worker_a` and `worker_b`, both variables may sit on the same cache line. Back-and-forth writes cause the line to be invalidated and bounce ownership continuously, hurting performance.
 
-Một cách giảm false sharing là bố trí dữ liệu độc lập ở các cache line khác nhau, ví dụ padding hoặc align theo kích thước line phù hợp với nền tảng. Không nên hard-code giả định 64 byte mà không kiểm tra kiến trúc; cũng cần đo trước/sau để xác nhận đây là bottleneck thật.
+One way to mitigate false sharing is placing independent data on separate cache lines, such as padding or aligning to the platform's line size. Do not hard-code a 64-byte assumption without checking the architecture; also measure before/after to verify this is a real bottleneck.
 
-## 15. Thực hành: locality, working set và AMAT
+## 15. Hands-On: Locality, Working Set, and AMAT
 
-Mục tiêu của lab là quan sát thay đổi khi working set và access pattern thay đổi. Có thể dùng một chương trình duyệt mảng hoặc benchmark có sẵn, rồi chạy các biến thể:
+The goal of the lab is to observe changes when working set size and access pattern vary. You can use an array traversal program or an existing benchmark and run variants:
 
-1. **Sequential scan:** đọc các phần tử theo thứ tự liên tiếp.
-2. **Strided scan:** đọc mỗi phần tử thứ 8 hoặc thứ 16.
-3. **Random access:** truy cập vị trí theo thứ tự giả ngẫu nhiên.
-4. **Pointer chasing:** mỗi node trỏ đến node kế tiếp ở vị trí khó dự đoán.
-5. **Working set nhỏ/lớn:** thay đổi dung lượng dữ liệu để lần lượt vừa L1, L2, LLC rồi vượt LLC.
+1. **Sequential scan:** read elements in consecutive order.
+2. **Strided scan:** read every 8th or 16th element.
+3. **Random access:** access positions in pseudo-random order.
+4. **Pointer chasing:** each node points to the next node at an unpredictable location.
+5. **Small/large working set:** vary data size to fit successively in L1, L2, LLC, and then exceed LLC.
 
-### Dự đoán trước khi đo
+### Predictions Before Measuring
 
-| Mẫu truy cập | Locality nổi bật | Xu hướng có thể quan sát |
+| Access Pattern | Prominent Locality | Observable Trend |
 |---|---|---|
-| Sequential scan | Spatial locality cao | Prefetcher có thể giúp, bandwidth quan trọng |
-| Strided scan | Spatial locality giảm khi stride lớn | Có thể lãng phí byte trong cache line |
-| Random access | Spatial/temporal locality thấp | Miss rate và latency có thể tăng |
-| Pointer chasing | Phụ thuộc dữ liệu tuần tự | MLP thấp do địa chỉ tiếp theo phụ thuộc lần đọc trước |
-| Working set vừa L1/L2 | Có khả năng hit ở cấp gần | Latency thấp hơn khi cache warm |
-| Working set vượt LLC | Nhiều truy cập phải đến DRAM hơn | Miss penalty và bandwidth trở nên quan trọng |
+| Sequential scan | High spatial locality | Prefetcher can help; bandwidth matters |
+| Strided scan | Spatial locality drops with larger stride | May waste bytes within cache lines |
+| Random access | Low spatial/temporal locality | Miss rate and latency can rise |
+| Pointer chasing | Sequential data dependency | Low MLP because next address depends on previous read |
+| Working set fits L1/L2 | Likely hits at near levels | Lower latency once cache is warm |
+| Working set exceeds LLC | More accesses must reach DRAM | Miss penalty and bandwidth become critical |
 
-Không phải kết quả nào cũng giống dự đoán: prefetcher, TLB, NUMA, compiler vectorization và phần cứng có thể thay đổi kết quả.
+Not every result matches predictions: prefetchers, TLB, NUMA, compiler vectorization, and hardware details can shift outcomes.
 
-### Ví dụ vòng lặp tuần tự và stride
+### Sequential vs. Strided Loop Example
 
 ```c
 uint64_t sum = 0;
@@ -391,7 +391,7 @@ for (size_t i = 0; i < count; i++) {
 }
 ```
 
-So sánh với:
+Compare with:
 
 ```c
 uint64_t sum = 0;
@@ -400,17 +400,17 @@ for (size_t i = 0; i < count; i += 16) {
 }
 ```
 
-Vòng lặp thứ hai chạm ít phần tử hơn nhưng có thể vẫn nạp cả cache line để dùng một phần nhỏ. Cần so sánh throughput theo byte hữu ích và số cache miss, không chỉ thời gian tổng vì số phép tính và số byte đọc khác nhau.
+The second loop touches fewer elements yet may still load entire cache lines just to use a small fraction. Compare throughput in useful bytes and cache miss counts, not just total runtime, since operation counts and bytes read differ.
 
-## 16. Đo cache trên Linux
+## 16. Measuring Cache Behavior on Linux
 
-### Xem cấu hình cache
+### Viewing Cache Configuration
 
 ```bash
 lscpu
 ```
 
-Trên Linux, thông tin cache cũng thường có ở:
+On Linux, cache details are also typically available under:
 
 ```bash
 ls /sys/devices/system/cpu/cpu0/cache/
@@ -419,47 +419,47 @@ cat /sys/devices/system/cpu/cpu0/cache/index0/size
 cat /sys/devices/system/cpu/cpu0/cache/index0/coherency_line_size
 ```
 
-Các `index*` đại diện các cache được kernel công bố cho CPU đó; kiểm tra `level`, `type`, `size`, `ways_of_associativity` và `coherency_line_size` để hiểu cấu trúc. CPU khác hoặc kernel khác có thể sắp xếp index theo cách khác.
+The `index*` directories represent caches exposed by the kernel for that CPU; inspect `level`, `type`, `size`, `ways_of_associativity`, and `coherency_line_size` to understand the hierarchy. Other CPUs or kernels may order indices differently.
 
-### Đếm cache references và misses
+### Counting Cache References and Misses
 
 ```bash
 perf stat -e cycles,instructions,cache-references,cache-misses ./benchmark
 ```
 
-Có thể xem các event chi tiết hơn nếu CPU hỗ trợ:
+More detailed events can be inspected if supported by the CPU:
 
 ```bash
 perf list | grep -i cache
 perf stat -d ./benchmark
 ```
 
-Các event generic `cache-references` và `cache-misses` không phải lúc nào cũng ánh xạ giống nhau giữa mọi CPU; chúng có thể đại diện cho một tập sự kiện được kernel chọn. Event L1/LLC cụ thể phụ thuộc model CPU và quyền truy cập PMU. Đọc mô tả event từ `perf list` trước khi diễn giải.
+Generic `cache-references` and `cache-misses` events do not always map identically across all CPUs; they may represent a kernel-selected event subset. Specific L1/LLC events depend on CPU model and PMU permissions. Read event descriptions from `perf list` before interpreting them.
 
-### Giảm nhiễu phép đo
+### Reducing Measurement Noise
 
-- Chạy nhiều lần và so sánh median hoặc phân phối, không chỉ một lần.
-- Warm-up chương trình để tách chi phí khởi động khỏi vùng đo.
-- Pin tiến trình vào CPU phù hợp bằng `taskset` nếu cần giảm migration.
-- Ghi rõ compiler, optimization flags, CPU model và kích thước working set.
-- Tránh chạy workload cạnh tranh trên cùng máy trong lúc đo.
-- Kiểm tra NUMA placement nếu máy có nhiều node bộ nhớ.
-- Không diễn giải cache miss counter thành thời gian truy cập trực tiếp nếu chưa biết event và cách chồng lấp.
+- Run multiple trials and compare medians or distributions, not a single run.
+- Warm up the program to separate startup overhead from the measured region.
+- Pin the process to a suitable CPU with `taskset` if needed to reduce migration.
+- Record compiler, optimization flags, CPU model, and working set size.
+- Avoid running competing workloads on the same machine during measurement.
+- Check NUMA placement if the machine has multiple memory nodes.
+- Do not translate cache miss counters directly into access time without knowing the exact event and overlap behavior.
 
-`valgrind --tool=cachegrind` có thể mô phỏng một số hành vi cache để so sánh access pattern, nhưng đó không phải phép đo latency trực tiếp của cache phần cứng đang chạy.
+`valgrind --tool=cachegrind` can simulate certain cache behaviors to compare access patterns, though it is not a direct latency measurement of running hardware caches.
 
-## 17. Từ miss rate đến AMAT trong bài đo
+## 17. From Miss Rate to AMAT in Measurements
 
-Giả sử một benchmark có:
+Suppose a benchmark has:
 
-- L1 hit time ước lượng từ tài liệu vi kiến trúc.
-- L1 local miss rate đo bằng PMU hoặc simulator.
-- L2 hit time và local miss rate lấy từ tài liệu hoặc counter phù hợp.
-- DRAM penalty ước lượng theo phép đo latency riêng.
+- L1 hit time estimated from microarchitecture documentation.
+- L1 local miss rate measured by PMU or simulator.
+- L2 hit time and local miss rate from documentation or appropriate counters.
+- DRAM penalty estimated from a separate latency measurement.
 
-Có thể thay vào công thức lồng nhau để tính AMAT ước lượng. Ghi rõ nguồn của từng tham số. Counter phần cứng thường không cung cấp trực tiếp mọi hit time hoặc miss penalty; cần kết hợp tài liệu CPU, benchmark latency và mô hình.
+You can plug these into the nested formula to estimate AMAT. Document the source of every parameter. Hardware counters generally do not directly supply every hit time or miss penalty; combine CPU documentation, latency benchmarks, and modeling.
 
-Ví dụ minh họa hai cấp:
+Two-level illustrative example:
 
 \[
 T_{L1}=1\ ns,\quad MR_{L1}=0.04
@@ -473,84 +473,84 @@ T_{L2}=5\ ns,\quad MR_{L2,local}=0.15,\quad P_{mem}=70\ ns
 AMAT=1+0.04(5+0.15\times70)=1.62\ ns
 \]
 
-Tỷ lệ truy cập ban đầu đi đến DRAM là:
+The fraction of initial accesses reaching DRAM is:
 
 \[
 0.04\times0.15=0.006=0.6\%
 \]
 
-Phần lớn yêu cầu được phục vụ ở L1 hoặc L2, nên dù DRAM penalty lớn, đóng góp vào trung bình được nhân với xác suất miss qua cả hai cấp.
+Most requests are served in L1 or L2, so despite a large DRAM penalty, its contribution to the average is multiplied by the probability of missing both levels.
 
-## 18. Những giới hạn của AMAT
+## 18. Limitations of AMAT
 
-AMAT hữu ích nhưng không phải mô hình đầy đủ cho mọi CPU:
+AMAT is useful, yet is not a complete model for every CPU:
 
-- L1/L2 có thể được tra song song hoặc tuần tự tùy thiết kế; công thức cần khớp cách triển khai.
-- Một miss có thể chồng lấp với miss khác; latency không cộng tuyến tính cho mọi yêu cầu.
-- Prefetcher có thể biến demand miss thành hit hoặc tạo traffic không được phản ánh đầy đủ trong công thức cơ bản.
-- Writeback, store buffer, write combining và cache coherence làm đường ghi khác đường đọc.
-- DRAM có hàng đợi và bandwidth; tải nhiều core có thể tăng latency.
-- TLB miss và page fault là các tầng khác; AMAT cache không bao gồm đầy đủ chi phí dịch địa chỉ hay page fault.
-- NUMA làm thời gian DRAM phụ thuộc vị trí node và chính sách đặt trang.
+- L1/L2 may be looked up in parallel or sequentially depending on design; the formula must match the implementation.
+- One miss can overlap with another; latencies do not add linearly for all requests.
+- Prefetchers can turn demand misses into hits or generate traffic not fully captured in the basic formula.
+- Write-backs, store buffers, write combining, and cache coherence make the write path differ from the read path.
+- DRAM has queues and finite bandwidth; multi-core load can increase latency.
+- TLB misses and page faults belong to other layers; cache AMAT does not fully cover address translation costs or page faults.
+- NUMA makes DRAM timing depend on node placement and page allocation policy.
 
-Vì vậy, hãy dùng AMAT để hiểu tác động xác suất và penalty, sau đó kiểm chứng bằng benchmark và counter phù hợp.
+Therefore, use AMAT to understand probabilistic impact and penalties, then validate with benchmarks and appropriate counters.
 
-## 19. Lỗi thường gặp khi tính và đo
+## 19. Common Calculation and Measurement Mistakes
 
-**Dùng global miss rate như local miss rate.** Miss rate của L2 trong số yêu cầu đến L2 khác với tỷ lệ trên toàn bộ truy cập L1. Phải xác định mẫu số trước khi nhân xác suất.
+**Using global miss rate as local miss rate.** L2's miss rate over requests reaching L2 differs from the fraction over all L1 accesses. Always check the denominator before multiplying probabilities.
 
-**Cộng toàn bộ miss penalty của mọi cấp.** Một truy cập hit L2 không chịu penalty DRAM. Chỉ nhân chi phí cấp tiếp theo với xác suất miss ở cấp trước.
+**Adding miss penalties of every level blindly.** An L2 hit does not pay the DRAM penalty. Multiply each downstream cost only by the probability of missing the preceding levels.
 
-**Quên hit time của cấp thấp hơn.** Khi L1 miss, phải tính thời gian tra L2 trước khi xét L2 miss penalty.
+**Forgetting hit time of lower levels.** On an L1 miss, include the L2 lookup time before considering L2 miss penalty.
 
-**Coi cache line luôn là 64 byte.** Đây là giá trị phổ biến nhưng cần kiểm tra CPU cụ thể.
+**Assuming cache lines are always 64 bytes.** That is a common value, but verify the specific CPU.
 
-**Cho rằng cache miss luôn làm CPU chờ toàn bộ penalty.** Out-of-order execution và MLP có thể chồng lấp một phần thời gian chờ.
+**Assuming a cache miss always stalls the CPU for the full penalty.** Out-of-order execution and MLP can overlap part of the wait time.
 
-**Cho rằng tăng cache size luôn làm chương trình nhanh hơn.** Hit time, bandwidth, associativity, locality và workload đều ảnh hưởng.
+**Assuming bigger caches always make programs faster.** Hit time, bandwidth, associativity, locality, and workload all matter.
 
-**Đọc `cache-misses` như thể đó là mọi loại L1/LLC miss.** Event generic phụ thuộc PMU và kernel; cần kiểm tra định nghĩa.
+**Reading `cache-misses` as if it captured every L1/LLC miss.** Generic events depend on PMU and kernel; check their definitions.
 
-**So sánh benchmark khác số byte hoặc phép tính mà không chuẩn hóa.** Sequential và stride loop có lượng công việc khác nhau; cần so sánh cùng metric như cycles/element, byte/s hoặc misses/kiB.
+**Comparing benchmarks with different byte or operation counts without normalization.** Sequential and strided loops perform different amounts of work; compare consistent metrics like cycles/element, bytes/s, or misses/KiB.
 
-## 20. Quy trình phân tích cache và AMAT
+## 20. Cache and AMAT Analysis Workflow
 
-1. **Xác định CPU:** ghi model, số core, cache size, line size và topology.
-2. **Mô tả workload:** kích thước dữ liệu, access pattern, read/write ratio và số luồng.
-3. **Dự đoán locality:** xác định temporal/spatial locality và working set.
-4. **Chọn metric:** cycles, instructions, IPC/CPI, cache references/misses, bandwidth và latency.
-5. **Đo có kiểm soát:** warm-up, pin CPU nếu cần, chạy nhiều lần và ghi cấu hình.
-6. **Tính miss rate:** xác định rõ local hay global và mẫu số của từng cấp.
-7. **Tính AMAT:** dùng hit time và miss penalty phù hợp với cấu trúc cache.
-8. **Đối chiếu hiệu năng:** xem CPI, throughput, memory bandwidth và MLP để biết AMAT có giải thích được kết quả hay không.
-9. **Thử thay đổi:** cải thiện locality, bố trí dữ liệu, giảm false sharing hoặc thay đổi working set rồi đo lại.
+1. **Identify the CPU:** record model, core count, cache sizes, line size, and topology.
+2. **Characterize the workload:** data size, access pattern, read/write ratio, and thread count.
+3. **Predict locality:** identify temporal/spatial locality and working set.
+4. **Choose metrics:** cycles, instructions, IPC/CPI, cache references/misses, bandwidth, and latency.
+5. **Measure under control:** warm up, pin CPU if needed, run multiple repetitions, and record configuration.
+6. **Compute miss rates:** specify local vs. global and the denominator at each level.
+7. **Compute AMAT:** use hit times and miss penalties matching the cache structure.
+8. **Cross-check performance:** examine CPI, throughput, memory bandwidth, and MLP to see whether AMAT explains the results.
+9. **Test changes:** improve locality, data layout, reduce false sharing, or resize the working set, then re-measure.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao cache line tận dụng spatial locality tốt hơn việc chỉ nạp đúng một byte?
-2. Cache direct-mapped dễ gặp conflict miss hơn set-associative như thế nào?
-3. Nếu L1 local miss rate là 8% và L2 local miss rate là 25%, tỷ lệ truy cập ban đầu đến DRAM là bao nhiêu?
-4. Với L1 hit time 1 ns, L1 miss rate 4%, L2 hit time 5 ns, L2 local miss rate 10% và DRAM penalty 60 ns, hãy tính AMAT.
-5. Vì sao local miss rate của L2 có mẫu số là số yêu cầu đến L2?
-6. Vì sao AMAT thấp không luôn bảo đảm throughput cao?
-7. False sharing có thể xảy ra dù hai thread cập nhật hai biến khác nhau vì sao?
-8. Write-back khác write-through ở thời điểm cập nhật cấp bộ nhớ thấp hơn như thế nào?
-9. Vì sao pointer chasing thường khó tận dụng memory-level parallelism?
-10. Khi dùng `perf`, tại sao phải kiểm tra định nghĩa event trước khi diễn giải cache miss?
+1. Why does a cache line exploit spatial locality better than loading only a single byte?
+2. How is a direct-mapped cache more prone to conflict misses than a set-associative cache?
+3. If the L1 local miss rate is 8% and the L2 local miss rate is 25%, what fraction of initial accesses reach DRAM?
+4. Given L1 hit time 1 ns, L1 miss rate 4%, L2 hit time 5 ns, L2 local miss rate 10%, and DRAM penalty 60 ns, compute AMAT.
+5. Why does L2's local miss rate use the number of requests reaching L2 as its denominator?
+6. Why does a low AMAT not always guarantee high throughput?
+7. Why can false sharing occur even when two threads update two different variables?
+8. How does write-back differ from write-through in when lower memory levels are updated?
+9. Why is pointer chasing typically poor at exploiting memory-level parallelism?
+10. When using `perf`, why must you verify event definitions before interpreting cache misses?
 
-### Gợi ý trả lời
+### Answer Hints
 
-- Cache line nạp các byte lân cận nên một lần miss có thể phục vụ nhiều lần truy cập gần nhau.
-- Direct-mapped chỉ có một vị trí cho mỗi set; set-associative cho block nhiều way để tránh một số xung đột.
-- Global DRAM miss rate là \(0.08\times0.25=2\%\).
+- A cache line loads neighboring bytes, so a single miss can serve multiple nearby accesses.
+- Direct-mapped has only one slot per set; set-associative gives a block multiple ways to avoid some conflicts.
+- Global DRAM miss rate is \(0.08\times0.25=2\%\).
 - \(AMAT=1+0.04(5+0.10\times60)=1.44\ ns\).
-- L2 chỉ được tra khi L1 miss, nên local miss rate của L2 tính trên tập yêu cầu đã đến L2.
-- AMAT không mô tả đầy đủ bandwidth, MLP, overlap, coherence hoặc scheduler.
-- Hai biến có thể nằm cùng cache line; coherence chuyển quyền sở hữu line dù biến logic khác nhau.
-- Write-through cập nhật cấp thấp sớm; write-back giữ dirty line và ghi xuống khi flush/eviction.
-- Địa chỉ node tiếp theo phụ thuộc dữ liệu vừa đọc nên khó phát nhiều yêu cầu độc lập.
-- Event PMU khác nhau theo CPU; tên generic có thể không đại diện mọi cấp cache.
+- L2 is only looked up on an L1 miss, so L2's local miss rate is computed over requests that reached L2.
+- AMAT does not fully capture bandwidth, MLP, overlap, coherence, or scheduler effects.
+- Two variables can sit on the same cache line; coherence transfers line ownership even though the logical variables differ.
+- Write-through updates lower levels early; write-back keeps dirty lines and writes them down on flush/eviction.
+- The next node's address depends on the data just read, making it hard to issue multiple independent requests.
+- PMU events vary by CPU; generic names may not represent every cache level.
 
-## Ghi nhớ
+## Key Takeaways
 
-Cache nhiều cấp đặt các bộ nhớ nhỏ và nhanh giữa CPU với DRAM. Locality theo thời gian và không gian giúp cache giữ dữ liệu có khả năng được dùng lại. Cache line được ánh xạ vào set theo tag/index/offset; associativity ảnh hưởng conflict miss và chi phí tra cứu. AMAT một cấp là hit time cộng miss rate nhân miss penalty. Với nhiều cấp, mỗi local miss rate được nhân với xác suất yêu cầu đã miss ở các cấp trước; nhầm local với global miss rate sẽ làm sai kết quả. AMAT giải thích xu hướng độ trễ nhưng không bao gồm đầy đủ MLP, prefetching, bandwidth, coherence, NUMA và pipeline overlap. Hãy kết hợp phép tính với counter phần cứng, benchmark có kiểm soát và hiểu biết về vi kiến trúc để đánh giá hiệu năng.
+Multi-level caches place small, fast memories between the CPU and DRAM. Temporal and spatial locality help caches retain data likely to be reused. Cache lines map to sets via tag/index/offset; associativity affects conflict misses and lookup cost. Single-level AMAT is hit time plus miss rate times miss penalty. For multiple levels, each local miss rate is multiplied by the probability of missing preceding levels; confusing local and global miss rates gives wrong results. AMAT explains latency trends, yet does not fully encompass MLP, prefetching, bandwidth, coherence, NUMA, and pipeline overlap. Combine calculations with hardware counters, controlled benchmarks, and microarchitectural knowledge to evaluate performance.

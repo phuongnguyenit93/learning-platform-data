@@ -1,176 +1,176 @@
-# Kiểm thử khả năng tiếp cận và bản địa hóa giao diện
+# Testing UI Accessibility and Localization
 
-Trong module **MODEL_VIEW_CONTROLLER**, View là nơi người dùng tiếp nhận thông tin và gửi tương tác đến Controller. Một giao diện có thể hoạt động đúng với chuột và một ngôn ngữ mặc định nhưng vẫn gây khó khăn cho người dùng bàn phím, trình đọc màn hình, người có thị lực kém hoặc người dùng ở locale khác. Vì vậy, kiểm thử giao diện cần xác nhận cả khả năng tiếp cận (accessibility) lẫn bản địa hóa (localization), từ nội dung HTML do server render đến trạng thái được cập nhật sau mỗi request.
+In the **MODEL_VIEW_CONTROLLER** module, the View is where users consume information and send interactions to the Controller. An interface can work seamlessly with a mouse in a default language while still creating barriers for keyboard users, screen reader users, people with low vision, or users in another locale. Consequently, UI testing must verify both accessibility and localization, from server-rendered HTML to updated states after each request.
 
-Bài học thuộc chương **Kiểm thử**. Trọng tâm là xây dựng chiến lược kiểm thử cho giao diện MVC theo hai hướng: **khả năng tiếp cận** và **bản địa hóa**. Ta sẽ kiểm tra ngữ nghĩa HTML, điều hướng bàn phím, focus, tương phản, thông báo động và khả năng tương thích với công nghệ hỗ trợ; đồng thời kiểm tra locale, thông điệp, định dạng ngày giờ/số/tiền tệ, số nhiều, ngôn ngữ viết từ phải sang trái, fallback và dữ liệu đầu vào. Các ví dụ sử dụng Java Spring MVC, ResourceBundle và công cụ kiểm thử web.
+This lesson belongs to the **Testing** chapter. Its focus is building a testing strategy for MVC UIs across two axes: **accessibility** and **localization**. We will cover HTML semantics, keyboard navigation, focus, contrast, live announcements, and assistive-technology compatibility, alongside locales, messages, date/number/currency formatting, plurals, right-to-left (RTL) languages, fallbacks, and user inputs. Examples use Java Spring MVC, `ResourceBundle`, and web testing tools.
 
-## 1. Accessibility và localization trong kiểm thử MVC
+## 1. Accessibility and localization in MVC testing
 
-**Accessibility (a11y)** là khả năng để người dùng có thể nhận biết, hiểu, điều hướng và thao tác với giao diện bằng nhiều cách khác nhau, kể cả khi họ dùng bàn phím, trình đọc màn hình, phóng to nội dung hoặc thiết lập hỗ trợ riêng của hệ điều hành.
+**Accessibility (a11y)** is the degree to which users can perceive, understand, navigate, and interact with an interface in diverse ways—including via keyboard, screen readers, screen magnification, or OS-level accessibility settings.
 
-**Localization (l10n)** là điều chỉnh giao diện và hành vi cho một ngôn ngữ và vùng văn hóa cụ thể. Công việc này không chỉ dịch câu chữ; nó còn liên quan đến định dạng ngày, số, tiền tệ, múi giờ, cách hiển thị tên, thứ tự sắp xếp, quy tắc số nhiều và hướng chữ.
+**Localization (l10n)** adapts an interface and its behavior to a specific language and cultural region. It goes beyond translating copy: it covers formatting dates, numbers, currencies, time zones, name conventions, sort orders, pluralization rules, and text direction.
 
-Hai lĩnh vực có liên hệ chặt chẽ:
+The two areas overlap closely:
 
-- Trình đọc màn hình cần biết ngôn ngữ của trang và những đoạn nội dung đổi ngôn ngữ.
-- Thông báo lỗi cần được dịch và gắn đúng với trường nhập để người dùng hiểu được.
-- Giao diện RTL có thể làm thay đổi thứ tự thị giác, vị trí biểu tượng và cách điều hướng.
-- Nội dung dài hơn sau dịch có thể làm vỡ bố cục, che nút hoặc cắt mất nhãn.
-- Ngày giờ và số liệu được định dạng sai có thể khiến người dùng nhập nhầm hoặc đưa ra quyết định sai.
+- Screen readers rely on the page language and inline language changes to choose pronunciation.
+- Error messages must be localized and bound to the right inputs so users understand how to recover.
+- RTL layouts alter visual ordering, icon orientation, and navigation flow.
+- Longer translated strings can break layouts, overlap buttons, or truncate labels.
+- Misformatted dates and numbers can cause users to enter wrong values or make wrong decisions.
 
-Kiểm thử cả hai giúp giao diện phục vụ được nhiều nhóm người dùng và giảm lỗi khi triển khai ở nhiều thị trường.
+Testing both ensures the UI serves diverse user groups and reduces bugs across markets.
 
-### 1.1. Mục tiêu kiểm thử
+### 1.1. Testing objectives
 
-Một chiến lược tốt cần trả lời các câu hỏi:
+A solid strategy answers:
 
-1. Người dùng có thể hoàn thành tác vụ chính bằng bàn phím mà không cần chuột không?
-2. Trình đọc màn hình có đọc đúng tên, vai trò, trạng thái và thứ tự nội dung không?
-3. Lỗi, trạng thái loading và kết quả cập nhật động có được thông báo phù hợp không?
-4. Nội dung có đủ tương phản, phóng to và reflow mà không mất chức năng không?
-5. Mọi chuỗi hiển thị có được lấy từ nguồn thông điệp đã bản địa hóa không?
-6. Ngày, số, tiền tệ và thời gian có được định dạng theo locale và timezone đúng không?
-7. Nội dung dài, chữ RTL và ký tự Unicode có làm hỏng bố cục hoặc dữ liệu không?
-8. Khi thiếu bản dịch, ứng dụng có fallback rõ ràng và có thể phát hiện không?
+1. Can users complete primary tasks using only a keyboard without a mouse?
+2. Do screen readers announce accurate names, roles, states, and reading order?
+3. Are errors, loading states, and dynamic updates announced appropriately?
+4. Do pages preserve contrast, zoom, and reflow without losing functionality?
+5. Are all user-facing strings sourced from localized message catalogs?
+6. Are dates, numbers, currencies, and times formatted for the right locale and time zone?
+7. Do long strings, RTL scripts, and Unicode characters break layout or corrupt data?
+8. When a translation is missing, does the app fall back cleanly and surface the gap?
 
-## 2. Dùng WCAG làm cơ sở kiểm thử
+## 2. Using WCAG as a testing baseline
 
-WCAG tổ chức yêu cầu accessibility theo bốn nguyên tắc **POUR**:
+WCAG organizes accessibility requirements under four **POUR** principles:
 
-| Nguyên tắc | Ý nghĩa | Ví dụ kiểm thử |
+| Principle | Meaning | Testing examples |
 |---|---|---|
-| Perceivable – Có thể nhận biết | Thông tin phải được trình bày theo cách người dùng có thể cảm nhận | Alt text, caption, contrast, cấu trúc heading |
-| Operable – Có thể thao tác | Thành phần và điều hướng có thể sử dụng | Bàn phím, focus, không keyboard trap |
-| Understandable – Có thể hiểu | Nội dung và hành vi dễ dự đoán | Nhãn rõ, thông báo lỗi hữu ích, ngôn ngữ đúng |
-| Robust – Tương thích | Nội dung hoạt động với trình duyệt và công nghệ hỗ trợ | HTML ngữ nghĩa, ARIA đúng, tên và vai trò được công bố |
+| Perceivable | Information must be presented in ways users can perceive | Alt text, captions, contrast, heading structure |
+| Operable | UI components and navigation must be usable | Keyboard access, focus, no keyboard traps |
+| Understandable | Information and UI operation must be predictable | Clear labels, helpful errors, accurate language tags |
+| Robust | Content works across browsers and assistive technologies | Semantic HTML, valid ARIA, exposed names and roles |
 
-WCAG 2.2 là một phiên bản tiêu chuẩn thường được dùng làm cơ sở thiết kế và kiểm thử. Nhiều sản phẩm chọn mức AA làm mục tiêu. Việc đạt một số kiểm tra tự động không đồng nghĩa toàn bộ giao diện đã phù hợp WCAG; cần kết hợp kiểm tra tự động, kiểm tra thủ công và đánh giá bằng công nghệ hỗ trợ.
+WCAG 2.2 is a widely adopted standard baseline, with many products targeting Level AA. Passing automated scans does not mean an entire UI meets WCAG; combine automated checks, manual testing, and assistive-technology verification.
 
-### 2.1. Chuyển yêu cầu thành tiêu chí có thể kiểm tra
+### 2.1. Turning requirements into testable criteria
 
-Không nên ghi test case chung chung như “trang phải accessible”. Hãy chuyển thành hành vi quan sát được:
+Avoid vague test cases like "the page must be accessible." Translate them into observable behaviors:
 
-- Mọi input có label được liên kết bằng for và id, hoặc có accessible name tương đương.
-- Khi mở dialog, focus chuyển vào dialog; khi đóng, focus trở lại phần tử đã mở dialog.
-- Người dùng có thể tới và kích hoạt mọi chức năng bằng bàn phím.
-- Focus đang hoạt động luôn nhìn thấy được và không bị sticky header che khuất.
-- Lỗi của trường được liên kết với input và được thông báo khi phù hợp.
-- Nội dung có thể reflow ở viewport hẹp hoặc khi zoom mà không mất chức năng.
-- Trang khai báo đúng ngôn ngữ mặc định và đánh dấu đoạn văn bản đổi ngôn ngữ.
-- Không có chuỗi giao diện chưa dịch trong locale được hỗ trợ.
+- Every input has a label linked by `for` and `id`, or an equivalent accessible name.
+- Opening a dialog moves focus into it; closing returns focus to the trigger element.
+- Users can reach and activate every control via keyboard.
+- Active focus indicators remain visible and are not obscured by sticky headers.
+- Field errors are bound to inputs and announced when appropriate.
+- Content reflows cleanly on narrow viewports or under zoom without losing features.
+- Pages declare the right primary language and mark passages in other languages.
+- Zero untranslated UI strings appear in supported locales.
 
-Mỗi tiêu chí cần xác định phạm vi trang, trạng thái, dữ liệu và cách kiểm chứng.
+Each criterion should specify page scope, state, test data, and verification method.
 
-## 3. Kiểm thử cấu trúc và ngữ nghĩa HTML
+## 3. Testing HTML structure and semantics
 
-HTML ngữ nghĩa giúp trình duyệt và công nghệ hỗ trợ hiểu cấu trúc trang. Ưu tiên phần tử HTML có sẵn trước khi thêm ARIA.
+Semantic HTML helps browsers and assistive technologies understand page structure. Prefer native HTML elements before adding ARIA.
 
-### 3.1. Heading và landmark
+### 3.1. Headings and landmarks
 
-Kiểm tra:
+Check:
 
-- Trang có một heading chính mô tả nội dung, thường là h1.
-- Các heading tiếp theo phản ánh cấu trúc phân cấp, không chọn cấp heading chỉ vì kích thước chữ.
-- Vùng điều hướng dùng nav với accessible name nếu có nhiều vùng điều hướng.
-- Nội dung chính dùng main.
-- Vùng header/footer dùng landmark phù hợp.
-- Có liên kết bỏ qua điều hướng lặp lại (skip link) để đến nội dung chính.
-- Các landmark không bị lồng hoặc đặt tên mơ hồ.
+- Each page has a main heading describing its content, usually `h1`.
+- Subsequent headings follow hierarchical structure rather than picking levels for visual font size.
+- Navigation regions use `nav` with distinct accessible names when multiple navigation regions exist.
+- Main content resides inside `main`.
+- Header and footer regions use matching landmarks.
+- A skip link lets keyboard users jump past repeated navigation to main content.
+- Landmarks are neither mis-nested nor ambiguously named.
 
-Ví dụ:
+Example:
 
 ~~~html
-<a class="skip-link" href="#main-content">Bỏ qua điều hướng</a>
+<a class="skip-link" href="#main-content">Skip navigation</a>
 
 <header>
-  <nav aria-label="Điều hướng chính">
-    <!-- Các liên kết chính -->
+  <nav aria-label="Main navigation">
+    <!-- Primary links -->
   </nav>
 </header>
 
 <main id="main-content">
-  <h1>Danh sách sách</h1>
+  <h1>Book List</h1>
   <section aria-labelledby="filter-title">
-    <h2 id="filter-title">Bộ lọc</h2>
-    <!-- Form lọc -->
+    <h2 id="filter-title">Filters</h2>
+    <!-- Filter form -->
   </section>
 </main>
 ~~~
 
-Trong kiểm thử, không chỉ xác nhận các thẻ tồn tại. Hãy kiểm tra tên landmark có phân biệt được khi trang có nhiều vùng nav hoặc nhiều vùng section được đặt tên.
+In tests, check more than tag existence. Confirm landmark names are distinguishable when multiple `nav` or labeled `section` regions exist.
 
-### 3.2. Link và button phải đúng vai trò
+### 3.2. Links and buttons in their proper roles
 
-- Dùng a cho điều hướng đến URL hoặc tài nguyên khác.
-- Dùng button cho hành động tại trang như mở dialog, gửi form hoặc tải lại.
-- Link có tên mô tả đích đến; tránh nhiều link “Xem thêm” không có ngữ cảnh.
-- Button có accessible name và trạng thái disabled phù hợp.
-- Không dùng div hoặc span làm button giả nếu không tái tạo đầy đủ bàn phím, focus và vai trò.
+- Use `a` for navigating to URLs or other resources.
+- Use `button` for in-page actions like opening dialogs, submitting forms, or refreshing.
+- Links must have descriptive text matching their destination; avoid multiple context-free "View more" links.
+- Buttons must expose accessible names and proper disabled states.
+- Never turn `div` or `span` into fake buttons without replicating full keyboard, focus, and role semantics.
 
-Ví dụ:
+Example:
 
 ~~~html
-<a href="/books/42">Xem chi tiết sách Thiết kế hệ thống</a>
-<button type="button">Mở bộ lọc nâng cao</button>
+<a href="/books/42">View details for System Design</a>
+<button type="button">Open advanced filters</button>
 ~~~
 
-Tên link có thể được rút gọn trực quan nhưng vẫn cần ngữ cảnh rõ với công nghệ hỗ trợ. Không dùng icon đơn lẻ làm nút nếu thiếu accessible name.
+Link text can be visually concise while retaining clear context for assistive technology. Never use an icon alone as a button without an accessible name.
 
-### 3.3. Ảnh và nội dung phi văn bản
+### 3.3. Images and non-text content
 
-Kiểm tra:
+Check:
 
-- Ảnh mang thông tin có alt text mô tả mục đích hoặc nội dung cần thiết.
-- Ảnh trang trí có alt rỗng để trình đọc màn hình bỏ qua.
-- Ảnh biểu đồ có phần mô tả dữ liệu tương đương.
-- CAPTCHA hoặc nội dung đa phương tiện có phương án thay thế phù hợp.
-- Alt text không lặp nguyên văn caption nếu điều đó tạo nội dung đọc trùng không cần thiết.
+- Informative images carry `alt` text describing their purpose or essential content.
+- Decorative images use empty `alt=""` so screen readers skip them.
+- Charts and diagrams provide equivalent data descriptions.
+- CAPTCHAs or multimedia provide accessible alternatives.
+- Alt text does not duplicate adjacent captions verbatim when doing so causes redundant speech.
 
-Ví dụ:
+Example:
 
 ~~~html
-<img src="/images/book-cover.jpg" alt="Bìa sách Thiết kế hệ thống, nền xanh" />
+<img src="/images/book-cover.jpg" alt="System Design book cover, blue background" />
 <img src="/images/divider.svg" alt="" />
 ~~~
 
-Alt text không nên nhồi từ khóa hoặc mô tả mọi chi tiết thị giác nếu chúng không có ý nghĩa với tác vụ.
+Avoid stuffing keywords into alt text or describing purely decorative visual details irrelevant to the task.
 
-### 3.4. Bảng dữ liệu
+### 3.4. Data tables
 
-Bảng cần có quan hệ tiêu đề và dữ liệu rõ ràng:
+Tables must establish clear header-to-cell relationships:
 
 ~~~html
 <table>
-  <caption>Danh sách sách đang được mượn</caption>
+  <caption>Currently borrowed books</caption>
   <thead>
     <tr>
-      <th scope="col">Tên sách</th>
-      <th scope="col">Người mượn</th>
-      <th scope="col">Ngày trả</th>
+      <th scope="col">Book Title</th>
+      <th scope="col">Borrower</th>
+      <th scope="col">Return Date</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <th scope="row">Thiết kế hệ thống</th>
-      <td>Nguyễn An</td>
+      <th scope="row">System Design</th>
+      <td>Nguyen An</td>
       <td>25/11/2026</td>
     </tr>
   </tbody>
 </table>
 ~~~
 
-Kiểm thử bằng trình đọc màn hình để xác nhận người dùng biết đang ở cột hoặc hàng nào. Với bảng phức tạp có nhiều nhóm tiêu đề, cần cấu trúc header tương ứng thay vì chỉ dựa vào CSS.
+Test with a screen reader to confirm users can tell which column and row they are reading. Complex multi-header tables require explicit header associations rather than relying on CSS layout alone.
 
-## 4. Kiểm thử form và thông báo lỗi có thể tiếp cận
+## 4. Testing accessible forms and error messages
 
-Form là điểm tương tác quan trọng trong MVC. Controller binding và validation tạo ra lỗi; View phải trình bày lỗi sao cho người dùng nhận biết và sửa được.
+Forms are key interaction points in MVC. Controller binding and validation generate errors; the View must present them so users can identify and fix mistakes.
 
-### 4.1. Label và hướng dẫn
+### 4.1. Labels and instructions
 
-Mỗi input cần nhãn rõ ràng. Placeholder không thay thế label vì nó biến mất khi nhập và thường có tương phản thấp.
+Every input requires a clear label. Placeholders do not replace labels because they vanish on input and often lack sufficient contrast.
 
 ~~~html
-<label for="email">Địa chỉ email</label>
+<label for="email">Email address</label>
 <input
   id="email"
   name="email"
@@ -178,32 +178,32 @@ Mỗi input cần nhãn rõ ràng. Placeholder không thay thế label vì nó b
   autocomplete="email"
   aria-describedby="email-help"
 />
-<p id="email-help">Dùng địa chỉ bạn có thể truy cập.</p>
+<p id="email-help">Use an address you can access.</p>
 ~~~
 
-Kiểm tra:
+Check:
 
-- Nhãn được liên kết với đúng input.
-- Trường bắt buộc được thông báo bằng văn bản và thuộc tính phù hợp.
-- Hướng dẫn định dạng xuất hiện trước hoặc gắn với trường.
-- autocomplete dùng token đúng khi phù hợp.
-- Nhóm radio/checkbox có fieldset và legend khi chúng tạo thành một nhóm.
+- Labels associate with the right inputs.
+- Required fields are communicated via text and appropriate attributes.
+- Format hints appear before or attached to the field.
+- `autocomplete` uses valid tokens where appropriate.
+- Radio/checkbox groups use `fieldset` and `legend` when forming a logical group.
 
-### 4.2. Gắn lỗi vào đúng trường
+### 4.2. Binding errors to the right fields
 
-Khi server trả validation error, View nên:
+When the server returns validation errors, the View should:
 
-- Đánh dấu trường lỗi bằng aria-invalid="true".
-- Liên kết thông báo bằng aria-describedby.
-- Hiển thị thông báo bằng văn bản, không chỉ đổi màu viền.
-- Có bản tóm tắt lỗi ở đầu form nếu form có nhiều trường.
-- Cho phép người dùng di chuyển từ bản tóm tắt đến trường tương ứng.
-- Giữ lại dữ liệu hợp lệ đã nhập.
+- Mark invalid fields with `aria-invalid="true"`.
+- Link error messages with `aria-describedby`.
+- Display text messages rather than relying solely on red borders.
+- Provide an error summary at the top of multi-field forms.
+- Allow users to jump from the summary to each corresponding field.
+- Retain previously entered valid values.
 
-Ví dụ:
+Example:
 
 ~~~html
-<label for="email">Địa chỉ email</label>
+<label for="email">Email address</label>
 <input
   id="email"
   name="email"
@@ -212,67 +212,67 @@ Ví dụ:
   aria-describedby="email-error"
 />
 <p id="email-error" class="field-error">
-  Vui lòng nhập địa chỉ email hợp lệ.
+  Please enter a valid email address.
 </p>
 ~~~
 
-Kiểm thử cả trường hợp nhiều lỗi và lỗi cross-field. Không gắn một thông báo vào một trường không liên quan chỉ vì template dễ triển khai hơn.
+Test multi-error and cross-field error scenarios. Never attach an error message to an unrelated field merely because it is easier in the template.
 
-### 4.3. Focus sau khi submit lỗi
+### 4.3. Focus after invalid submission
 
-Với form dài, khi submit thất bại, người dùng bàn phím hoặc screen reader cần biết có lỗi. Có thể:
+On long forms, when submission fails, keyboard and screen reader users must know errors occurred. Options include:
 
-- Đưa focus đến heading của error summary.
-- Dùng liên kết từ summary đến trường lỗi.
-- Đưa focus trực tiếp đến trường lỗi đầu tiên nếu đó là hành vi đã được thiết kế.
-- Không tự động đưa focus đến từng lỗi liên tiếp.
+- Moving focus to the error summary heading.
+- Providing anchor links from the summary to each invalid field.
+- Moving focus directly to the first invalid field if that is the designed UX.
+- Never auto-cycling focus through multiple errors sequentially.
 
-Kiểm thử xác nhận focus không bị mất về đầu document hoặc rơi vào phần tử không còn tồn tại sau khi server render lại.
+Tests should confirm focus is neither dropped to the top of the document nor stranded on a removed element after server re-rendering.
 
-### 4.4. Kiểm thử validation theo locale
+### 4.4. Testing locale-aware validation
 
-Thông báo lỗi cần đúng ngôn ngữ và đúng định dạng. Ví dụ, cùng một trường ngày có thể được nhập theo thứ tự ngày/tháng/năm ở locale này và tháng/ngày/năm ở locale khác. Không chỉ đổi cách hiển thị; server cần parse theo hợp đồng đã định nghĩa và trả lỗi nhất quán.
+Error messages must match the active language and format. For instance, a date field may follow day/month/year in one locale and month/day/year in another. Do not alter display alone; the server must parse per the defined contract and return consistent errors.
 
-Không nên dùng chuỗi hiển thị đã dịch để xác định logic. Hãy dùng error code ổn định như EMAIL_INVALID, rồi ánh xạ sang message theo locale.
+Never branch logic on translated display strings. Use stable error codes such as `EMAIL_INVALID`, then map them to localized messages.
 
-## 5. Kiểm thử bàn phím và quản lý focus
+## 5. Testing keyboard navigation and focus management
 
-Mọi chức năng quan trọng phải có thể thao tác bằng bàn phím. Một vòng kiểm thử cơ bản:
+All critical functionality must be operable by keyboard. A baseline test pass:
 
-1. Reload trang và không dùng chuột.
-2. Nhấn Tab để đi qua các phần tử tương tác.
-3. Dùng Shift+Tab để đi ngược.
-4. Dùng Enter để kích hoạt link và button theo đúng vai trò.
-5. Dùng Space cho button và checkbox theo hành vi chuẩn.
-6. Dùng phím mũi tên trong nhóm điều khiển có hỗ trợ như radio group hoặc menu đúng chuẩn.
-7. Mở và đóng dialog, menu, popover.
-8. Kiểm tra focus sau khi submit, điều hướng và cập nhật nội dung.
-9. Xác nhận không có keyboard trap.
+1. Reload the page and put the mouse aside.
+2. Press Tab to step forward through interactive elements.
+3. Press Shift+Tab to step backward.
+4. Use Enter to activate links and buttons per their roles.
+5. Use Space for buttons and checkboxes per standard behavior.
+6. Use arrow keys inside composite widgets such as radio groups or standard menus.
+7. Open and close dialogs, menus, and popovers.
+8. Verify focus after form submission, navigation, and dynamic updates.
+9. Confirm zero keyboard traps exist.
 
-### 5.1. Focus phải nhìn thấy
+### 5.1. Visible focus indicators
 
-Focus indicator cần rõ ràng trên mọi nền. Không xóa outline mặc định nếu không thay bằng chỉ báo đủ rõ. Kiểm tra:
+Focus indicators must stand out against every background. Never strip default outlines without providing a clear replacement. Check:
 
-- Focus không bị che bởi header hoặc footer cố định.
-- Focus không bị cắt bởi container có overflow hidden.
-- Thứ tự focus theo logic đọc và thao tác.
-- Phần tử disabled không nhận focus theo hành vi thiết kế.
-- Nội dung ẩn không còn nằm trong thứ tự focus.
-- Focus không nhảy bất ngờ khi nội dung cập nhật.
+- Focus is never hidden behind sticky headers or footers.
+- Focus rings are not clipped by `overflow: hidden` containers.
+- Tab order matches logical reading and task flow.
+- Disabled controls do not receive focus per design.
+- Hidden content is excluded from the focus order.
+- Focus never jumps unexpectedly when content updates.
 
-### 5.2. Dialog và modal
+### 5.2. Dialogs and modals
 
-Một dialog cần:
+A dialog must:
 
-- Có accessible name, thường thông qua aria-labelledby.
-- Có mô tả bổ sung nếu cần.
-- Chuyển focus vào vùng dialog khi mở.
-- Giữ focus trong dialog nếu modal thực sự khóa tương tác nền.
-- Hỗ trợ đóng bằng Escape khi phù hợp.
-- Khôi phục focus về phần tử kích hoạt khi đóng.
-- Không để nội dung nền tiếp tục nhận tương tác nếu dialog là modal.
+- Have an accessible name, typically via `aria-labelledby`.
+- Include supplementary descriptions when needed.
+- Move focus inside the dialog upon opening.
+- Contain focus inside the dialog if modal interaction locks the background.
+- Support closing via Escape where appropriate.
+- Restore focus to the trigger control upon closing.
+- Prevent background content from receiving interaction while a modal is active.
 
-Ví dụ:
+Example:
 
 ~~~html
 <section
@@ -280,116 +280,116 @@ Ví dụ:
   aria-modal="true"
   aria-labelledby="confirm-title"
 >
-  <h2 id="confirm-title">Xác nhận xóa sách</h2>
-  <p>Thao tác này không thể hoàn tác.</p>
-  <button type="button">Hủy</button>
-  <button type="button">Xóa sách</button>
+  <h2 id="confirm-title">Confirm book deletion</h2>
+  <p>This action cannot be undone.</p>
+  <button type="button">Cancel</button>
+  <button type="button">Delete book</button>
 </section>
 ~~~
 
-HTML trên chỉ minh họa tên và vai trò. Để tạo modal hoàn chỉnh cần quản lý focus, inert background, phím Escape và khôi phục focus bằng cơ chế UI phù hợp.
+The HTML above illustrates role and naming only. A complete modal requires focus management, an inert background, Escape handling, and focus restoration via appropriate UI scripting.
 
-### 5.3. Thứ tự focus và thứ tự đọc
+### 5.3. Focus order and reading order
 
-Thứ tự Tab cần theo luồng tác vụ. Không dùng tabindex dương để ép thứ tự vì nó tạo thứ tự khó dự đoán. Thông thường chỉ dùng tabindex="0" để đưa một phần tử tùy chỉnh vào thứ tự focus và tabindex="-1" để focus bằng script mà không thêm vào thứ tự Tab.
+Tab order must follow the task flow. Avoid positive `tabindex` values, which create unpredictable navigation sequences. Generally use only `tabindex="0"` to make a custom control focusable in Tab order and `tabindex="-1"` for programmatic focus without adding to Tab order.
 
-Kiểm thử thứ tự đọc bằng screen reader vì thứ tự DOM và thứ tự CSS có thể khác nhau. Không dùng CSS order để tạo một trình tự thị giác trái ngược hoàn toàn với luồng nội dung nếu điều đó làm người dùng công nghệ hỗ trợ khó hiểu.
+Verify reading order with a screen reader because DOM order and CSS visual order can diverge. Never use CSS `order` to create a visual sequence that contradicts underlying content flow in a way that confuses assistive technology users.
 
-## 6. Tương phản, zoom và reflow
+## 6. Contrast, zoom, and reflow
 
-### 6.1. Tương phản màu
+### 6.1. Color contrast
 
-Một số ngưỡng WCAG thường được dùng ở mức AA:
+Common WCAG AA contrast thresholds:
 
-| Thành phần | Tỷ lệ tương phản tối thiểu thường áp dụng |
+| Element | Typical minimum contrast ratio |
 |---|---:|
-| Văn bản thông thường | 4.5:1 |
-| Văn bản lớn | 3:1 |
-| Thành phần giao diện và đồ họa cần thiết để nhận biết | 3:1 so với màu liền kề |
+| Normal text | 4.5:1 |
+| Large text | 3:1 |
+| UI components and meaningful graphics | 3:1 against adjacent colors |
 
-Văn bản lớn thường được hiểu theo tiêu chí WCAG như cỡ ít nhất 18 pt thông thường hoặc 14 pt đậm. Cần dùng công cụ đo contrast trên màu thực tế sau khi CSS, opacity và trạng thái hover/focus được áp dụng.
+Large text under WCAG generally means at least 18 pt regular or 14 pt bold. Measure actual rendered colors after CSS, opacity, and hover/focus states are applied.
 
-Không chỉ kiểm tra màu chữ trên nền mặc định. Hãy kiểm tra placeholder, disabled state, error state, link, icon có ý nghĩa, focus ring và các thành phần trong dark mode.
+Do not test only default body text on default backgrounds. Check placeholders, disabled states, error states, links, meaningful icons, focus rings, and dark-mode palettes.
 
-### 6.2. Không dùng màu làm tín hiệu duy nhất
+### 6.2. Never rely on color alone
 
-Một trường lỗi không nên chỉ có viền đỏ. Cần thêm thông báo văn bản hoặc biểu tượng có nhãn. Biểu đồ không nên chỉ phân biệt series bằng màu; có thể thêm nhãn, kiểu đường hoặc pattern.
+An invalid field should not rely solely on a red border; pair it with error text or labeled icons. Charts should not distinguish series by color alone; add labels, line styles, or patterns.
 
-Kiểm thử trong grayscale hoặc chế độ tương phản cao giúp phát hiện tín hiệu chỉ dựa vào màu.
+Testing in grayscale or high-contrast mode helps spot color-only signals.
 
-### 6.3. Zoom và reflow
+### 6.3. Zoom and reflow
 
-Kiểm tra:
+Check:
 
-- Zoom trình duyệt đến 200% mà không mất nội dung hoặc chức năng.
-- Với nội dung thông thường, reflow ở viewport tương đương 320 CSS px không buộc người dùng cuộn ngang hai chiều, ngoại trừ nội dung cần bố cục hai chiều như bảng dữ liệu hoặc bản đồ.
-- Text không bị cắt bởi fixed height.
-- Button, dialog và menu vẫn sử dụng được khi chữ phóng to.
-- Nội dung không chồng lấn khi font người dùng lớn hơn.
-- Không khóa zoom bằng viewport meta.
+- Zooming the browser to 200% loses neither content nor functionality.
+- Standard content reflows at a 320 CSS px viewport width without forcing two-dimensional scrolling, except where two-dimensional layout is essential (such as data tables or maps).
+- Text is not clipped by fixed-height containers.
+- Buttons, dialogs, and menus remain usable at enlarged font sizes.
+- Content does not overlap when user font sizes increase.
+- Zooming is never blocked via viewport meta tags.
 
-WCAG có tiêu chí riêng cho reflow và text resize; cần kiểm tra theo loại nội dung thay vì áp dụng máy móc cho mọi bảng hoặc sơ đồ.
+WCAG defines distinct criteria for reflow and text resizing; apply them according to content type rather than mechanically to every table or diagram.
 
-### 6.4. Motion và animation
+### 6.4. Motion and animation
 
-Tôn trọng thiết lập prefers-reduced-motion cho chuyển động không thiết yếu. Không dùng animation nhấp nháy có thể gây khó chịu hoặc nguy cơ cho người nhạy cảm với chuyển động. Kiểm thử cả trạng thái bật và tắt reduced motion.
+Respect `prefers-reduced-motion` for non-essential animations. Avoid flashing animations that can cause discomfort or trigger seizures. Test with reduced motion both enabled and disabled.
 
-## 7. Kiểm thử screen reader và công nghệ hỗ trợ
+## 7. Testing with screen readers and assistive technology
 
-Automated scan không thể thay thế việc dùng screen reader. Nên chọn một số tổ hợp trình duyệt và công nghệ hỗ trợ phù hợp với người dùng mục tiêu.
+Automated scans cannot replace real screen reader testing. Choose browser and assistive-technology combinations matching your target audience.
 
-Ví dụ ma trận kiểm tra:
+Example test matrix:
 
-| Nền tảng | Công nghệ hỗ trợ gợi ý |
+| Platform | Suggested assistive technology |
 |---|---|
-| Windows | NVDA với Firefox hoặc Chrome |
-| Windows | JAWS với trình duyệt được tổ chức hỗ trợ |
-| macOS/iOS | VoiceOver với Safari |
-| Android | TalkBack với Chrome |
-| Windows/macOS | Phóng đại màn hình và zoom trình duyệt |
+| Windows | NVDA with Firefox or Chrome |
+| Windows | JAWS with organization-supported browser |
+| macOS/iOS | VoiceOver with Safari |
+| Android | TalkBack with Chrome |
+| Windows/macOS | Screen magnifier and browser zoom |
 
-Không nhất thiết mọi lần release đều phải kiểm thử mọi tổ hợp. Hãy xác định tổ hợp đại diện, kiểm tra sâu các luồng trọng yếu và mở rộng ma trận theo mức rủi ro.
+You do not need to run every combination on every release. Define representative pairings, test critical flows thoroughly, and expand coverage according to risk.
 
-### 7.1. Những gì cần nghe và xác nhận
+### 7.1. What to listen for and verify
 
-- Tên, vai trò và trạng thái của button, link, checkbox, tab và dialog.
-- Heading và landmark có thể điều hướng.
-- Form label và mô tả được đọc cùng input.
-- Lỗi được thông báo sau submit.
-- Trạng thái loading và kết quả bất đồng bộ được thông báo.
-- Nội dung ẩn không bị đọc như nội dung đang hiển thị.
-- Icon-only control có accessible name.
-- Ngôn ngữ được chuyển đúng khi nội dung đổi locale.
+- Name, role, and state of buttons, links, checkboxes, tabs, and dialogs.
+- Heading and landmark navigation.
+- Form labels and descriptions announced alongside inputs.
+- Errors announced after form submission.
+- Loading states and async results announced.
+- Hidden content is not read aloud as visible content.
+- Icon-only controls expose accessible names.
+- Language pronunciation switches accurately when locale changes.
 
-### 7.2. Nội dung cập nhật động
+### 7.2. Dynamically updated content
 
-Khi danh sách được tải bằng AJAX/fetch, người dùng screen reader cần được thông báo phù hợp. Có thể dùng role="status" hoặc aria-live="polite" cho cập nhật không khẩn cấp; role="alert" phù hợp với lỗi khẩn cần thông báo ngay.
+When lists update via AJAX/fetch, screen reader users need timely feedback. Use `role="status"` or `aria-live="polite"` for non-urgent updates, and `role="alert"` for urgent errors needing immediate announcement.
 
 ~~~html
 <p id="search-status" role="status" aria-live="polite">
-  Đang tìm kiếm...
+  Searching...
 </p>
 ~~~
 
-Khi request hoàn tất, cập nhật vùng live bằng nội dung như “Tìm thấy 12 kết quả”. Cần tránh cập nhật liên tục khiến screen reader đọc quá nhiều thông báo. Live region nên tồn tại trước khi nội dung được đưa vào để công nghệ hỗ trợ nhận ra thay đổi ổn định hơn.
+Once the request completes, update the live region with text such as "Found 12 results." Avoid spamming live regions with rapid updates that flood speech output. Keep the live region container present in the DOM before injecting updated text so assistive technologies detect changes reliably.
 
-## 8. Kiểm thử tự động accessibility
+## 8. Automated accessibility testing
 
-Có thể dùng các công cụ sau:
+Useful tools include:
 
-- **axe-core:** phát hiện nhiều lỗi về tên accessible, ARIA, label, contrast và cấu trúc.
-- **Lighthouse:** đưa ra một số kiểm tra accessibility trong báo cáo trình duyệt.
-- **Pa11y:** chạy kiểm tra tự động trên URL hoặc luồng đã cấu hình.
-- **Playwright/Cypress:** điều khiển trình duyệt, kiểm tra DOM, keyboard và tích hợp axe.
-- **HTML validator:** phát hiện markup không hợp lệ có thể ảnh hưởng ngữ nghĩa.
+- **axe-core:** catches many issues with accessible names, ARIA, labels, contrast, and structure.
+- **Lighthouse:** surfaces select accessibility audits inside browser reports.
+- **Pa11y:** runs automated scans against configured URLs or flows.
+- **Playwright/Cypress:** drives real browsers, inspects DOM/keyboard behavior, and integrates axe.
+- **HTML validator:** catches invalid markup that can break semantics.
 
-Ví dụ Playwright kết hợp axe-core:
+Playwright combined with axe-core example:
 
 ~~~typescript
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
-test("trang danh sách sách không có lỗi accessibility đã phát hiện", async ({ page }) => {
+test("book list page has no detected accessibility violations", async ({ page }) => {
   await page.goto("/books");
 
   const results = await new AxeBuilder({ page }).analyze();
@@ -398,67 +398,67 @@ test("trang danh sách sách không có lỗi accessibility đã phát hiện", 
 });
 ~~~
 
-Ví dụ là điểm khởi đầu. Trong ứng dụng thật, cần cấu hình context phù hợp, đăng nhập, dữ liệu test và loại trừ có giải thích nếu có false positive. Không nên thêm exclusion chỉ để pipeline xanh.
+This is a starting point. In real applications, configure authenticated contexts, test fixtures, and documented exclusions if false positives arise. Never add exclusions simply to turn the pipeline green.
 
-### 8.1. Automated test có giới hạn
+### 8.1. Limits of automated tests
 
-Công cụ tự động không thể đánh giá đầy đủ:
+Automated tools cannot fully evaluate:
 
-- Nội dung alt có thực sự hữu ích không.
-- Luồng bàn phím có hợp lý với tác vụ không.
-- Thông báo screen reader có dễ hiểu không.
-- Thứ tự focus có gây mất định hướng không.
-- Ngôn ngữ bản dịch có tự nhiên và chính xác không.
-- Một dialog có thực sự dễ sử dụng với người dùng công nghệ hỗ trợ không.
+- Whether `alt` text is genuinely helpful.
+- Whether keyboard flow makes sense for the task.
+- Whether screen reader announcements are clear.
+- Whether focus jumps feel disorienting.
+- Whether translated copy is natural and accurate.
+- Whether a dialog is genuinely usable with assistive technologies.
 
-Vì vậy, kết quả scan không phải chứng nhận accessibility. Cần manual testing và người dùng thực tế khi sản phẩm có yêu cầu cao.
+Therefore, scan passes are not accessibility certification. Combine manual testing and real user feedback when products carry high accessibility requirements.
 
-## 9. Bản địa hóa: locale, language và region
+## 9. Localization: locale, language, and region
 
-**Language** là ngôn ngữ nội dung; **region** là biến thể theo vùng; **locale** kết hợp quy tắc ngôn ngữ và vùng để định dạng và lựa chọn tài nguyên.
+**Language** identifies the written language; **region** specifies regional variations; **locale** combines language and regional rules for formatting and resource selection.
 
-Ví dụ tag locale theo BCP 47:
+Examples of BCP 47 locale tags:
 
-- vi-VN: tiếng Việt tại Việt Nam.
-- en-US: tiếng Anh tại Hoa Kỳ.
-- en-GB: tiếng Anh tại Vương quốc Anh.
-- fr-FR: tiếng Pháp tại Pháp.
-- ar-EG: tiếng Ả Rập tại Ai Cập.
+- `vi-VN`: Vietnamese in Vietnam.
+- `en-US`: English in the United States.
+- `en-GB`: English in the United Kingdom.
+- `fr-FR`: French in France.
+- `ar-EG`: Arabic in Egypt.
 
-Không suy ra locale chỉ từ địa chỉ IP. IP có thể phản ánh VPN, mạng công ty hoặc vị trí không trùng với ngôn ngữ người dùng muốn dùng. Nên có lựa chọn ngôn ngữ rõ ràng và ghi nhớ preference theo chính sách sản phẩm.
+Never infer locale solely from IP address—IPs may reflect VPNs, corporate networks, or travel rather than the user's preferred language. Provide an explicit language selector and persist preferences per product policy.
 
-### 9.1. Chọn locale theo thứ tự có chủ đích
+### 9.1. Resolving locale in deliberate priority order
 
-Một ứng dụng có thể áp dụng thứ tự:
+An application might apply this precedence:
 
-1. Locale người dùng đã chọn và lưu trong hồ sơ.
-2. Locale được chọn rõ ràng trong cookie hoặc session.
-3. Accept-Language của trình duyệt cho lần truy cập đầu.
-4. Locale mặc định của sản phẩm.
+1. User-selected locale saved in their profile.
+2. Explicit locale stored in a cookie or session.
+3. Browser `Accept-Language` header on initial visit.
+4. Product default locale.
 
-Thứ tự thực tế tùy hợp đồng sản phẩm. Nếu người dùng chủ động chọn tiếng Việt, không nên để header trình duyệt tự đổi lại tiếng Anh ở mỗi request.
+Exact precedence depends on the product contract. When a user explicitly chooses Vietnamese, do not let the browser header override it back to English on subsequent requests.
 
-### 9.2. Đặt ngôn ngữ cho tài liệu và đoạn nội dung
+### 9.2. Setting document and passage languages
 
-HTML nên khai báo ngôn ngữ mặc định:
+HTML must declare its primary language:
 
 ~~~html
 <html lang="vi-VN">
 ~~~
 
-Nếu một đoạn trích dẫn dùng ngôn ngữ khác, đánh dấu riêng:
+When a passage uses a different language, mark it explicitly:
 
 ~~~html
 <p lang="en">Please sign in to continue.</p>
 ~~~
 
-lang giúp trình đọc màn hình chọn cách phát âm phù hợp. Nếu locale thay đổi, View cần render đúng thuộc tính lang, không chỉ đổi nội dung text.
+`lang` tells screen readers which pronunciation rules to apply. When locale changes, the View must update the `lang` attribute as well, not merely swap text strings.
 
-## 10. Externalize thông điệp và tránh ghép chuỗi
+## 10. Externalizing messages and avoiding string concatenation
 
-Không viết cứng nội dung người dùng nhìn thấy trong Controller hoặc template. Đưa thông điệp vào resource bundle với key có ý nghĩa.
+Never hardcode user-facing copy inside Controllers or templates. Place messages in resource bundles under meaningful keys.
 
-Ví dụ:
+Example:
 
 ~~~properties
 # messages_vi.properties
@@ -476,60 +476,60 @@ validation.email.invalid=Enter a valid email address.
 search.result.count=Found {0} results.
 ~~~
 
-Tránh ghép câu từ nhiều mảnh:
+Avoid concatenating sentence fragments:
 
 ~~~java
-String message = "Tìm thấy " + count + " kết quả";
+String message = "Found " + count + " results";
 ~~~
 
-Thứ tự từ và cấu trúc câu có thể khác giữa ngôn ngữ. Dùng message format để bản dịch quyết định vị trí tham số.
+Word order and grammar differ across languages. Use message formatting so translations control placeholder placement.
 
-### 10.1. Key nên ổn định và có ngữ cảnh
+### 10.1. Keep keys stable and contextual
 
-Tên key như book.list.title hoặc validation.email.invalid dễ tìm và tái sử dụng. Tránh dùng nguyên câu tiếng Việt làm key vì khi sửa câu chữ sẽ khó theo dõi tham chiếu và bản dịch.
+Keys like `book.list.title` or `validation.email.invalid` are easy to search and reuse. Avoid using full Vietnamese or English sentences as keys, since copy edits break references and translation tracking.
 
-Không dùng một key chung cho các câu giống nhau về chữ nhưng khác ngữ cảnh. Ví dụ “Open” có thể là động từ mở tài liệu hoặc tính từ chỉ trạng thái đang mở; bản dịch có thể khác.
+Do not reuse one key for words that look identical in one language but carry different meanings in context—for instance, "Open" as a verb (open a document) versus an adjective (status is open) translates differently across languages.
 
-### 10.2. Fallback khi thiếu bản dịch
+### 10.2. Fallbacks for missing translations
 
-Xác định rõ locale fallback, ví dụ vi-VN có thể fallback về vi, rồi về locale mặc định của sản phẩm. Thiếu key trong locale chính cần được phát hiện trong CI hoặc test resource completeness.
+Define locale fallback explicitly—for example, `vi-VN` falls back to `vi`, then to the product default locale. Missing keys in primary locales must be caught in CI or resource completeness tests.
 
-Không nên để key kỹ thuật như book.list.title xuất hiện trên giao diện production. Fallback có thể giúp hệ thống vẫn hiển thị, nhưng không được che giấu lỗi thiếu bản dịch trong quá trình phát triển.
+Never let technical keys like `book.list.title` surface in production UIs. Fallbacks keep pages readable, yet must never hide missing translations during development.
 
-## 11. Định dạng số, ngày giờ và tiền tệ
+## 11. Formatting numbers, dates, times, and currencies
 
-Định dạng phải dựa trên locale và loại dữ liệu. Không tự ghép dấu chấm, dấu phẩy hoặc ký hiệu tiền tệ.
+Formatting must reflect both locale and data type. Never manually assemble periods, commas, or currency symbols.
 
-### 11.1. Số và phần trăm
+### 11.1. Numbers and percentages
 
-Cùng một giá trị có thể được hiển thị khác nhau:
+The same numeric value renders differently across locales:
 
-| Locale | Ví dụ số |
+| Locale | Example number |
 |---|---|
-| vi-VN | 1.234.567,89 |
-| en-US | 1,234,567.89 |
-| de-DE | 1.234.567,89 |
-| fr-FR | 1 234 567,89 |
+| `vi-VN` | 1.234.567,89 |
+| `en-US` | 1,234,567.89 |
+| `de-DE` | 1.234.567,89 |
+| `fr-FR` | 1 234 567,89 |
 
-Các ví dụ có thể khác theo quy tắc làm tròn và môi trường ICU. Test nên kiểm tra kết quả theo locale đã xác định, không tự giả định dấu phân cách giống nhau.
+Output can vary with rounding rules and ICU data. Tests must assert formatting under an explicit locale rather than assuming uniform separators.
 
-### 11.2. Ngày và thời gian
+### 11.2. Dates and times
 
-Một thời điểm có thể hiển thị theo định dạng ngày khác nhau. Ngoài locale, timezone cũng ảnh hưởng ngày giờ hiển thị.
+One instant renders differently across date formats and time zones:
 
-- Lưu thời điểm tuyệt đối theo chuẩn như Instant khi biểu diễn một thời điểm trên timeline.
-- Dùng LocalDate cho ngày lịch không gắn múi giờ, ví dụ ngày sinh hoặc ngày hẹn theo lịch.
-- Chuyển sang timezone người dùng khi hiển thị thời điểm.
-- Không parse ngày nhập bằng format mặc định của máy chủ.
-- Kiểm thử ranh giới ngày khi timezone khác nhau và các thời điểm chuyển DST.
+- Store absolute timestamps as `Instant` when representing points on a timeline.
+- Use `LocalDate` for time-zone-free calendar dates such as birthdays or scheduled dates.
+- Convert timestamps to the user's time zone for display.
+- Never parse user-entered dates using the server's default format.
+- Test date boundaries across time zones and daylight saving time (DST) transitions.
 
-### 11.3. Tiền tệ
+### 11.3. Currencies
 
-Tiền tệ cần cả giá trị và currency code. Không giả định mọi loại tiền có hai chữ số thập phân. Một số currency có số chữ số thập phân khác nhau.
+Monetary amounts require both a numeric value and a currency code. Never assume every currency uses two decimal places—currencies vary in minor unit precision.
 
-Dùng BigDecimal hoặc kiểu Money có currency; định dạng bằng NumberFormat/Currency hoặc API tương đương. Không dùng double cho số tiền vì sai số nhị phân có thể làm tròn ngoài ý muốn.
+Use `BigDecimal` or a currency-aware `Money` type; format with `NumberFormat`/`Currency` or equivalent APIs. Never use `double` for money because binary floating-point rounding introduces errors.
 
-### 11.4. Ví dụ Java với NumberFormat
+### 11.4. Java example with NumberFormat
 
 ~~~java
 NumberFormat numberFormat =
@@ -542,33 +542,33 @@ String number = numberFormat.format(1234567.89);
 String amount = currencyFormat.format(new BigDecimal("1250000"));
 ~~~
 
-Trong code thực tế, truyền Locale từ ngữ cảnh request hoặc user preference thay vì hardcode. Khi định dạng tiền, currency cần được đặt rõ nếu locale mặc định không đủ để xác định currency nghiệp vụ.
+In production code, pass `Locale` from the request context or user preferences instead of hardcoding. When formatting money, set the currency explicitly if the locale alone does not determine the business currency.
 
-## 12. Số nhiều, lựa chọn và thông điệp có tham số
+## 12. Plurals, choices, and parameterized messages
 
-Không phải ngôn ngữ nào cũng dùng số nhiều theo quy tắc tiếng Anh. Câu “1 books” hoặc “2 book” là dấu hiệu đang ghép chuỗi theo mẫu không phù hợp.
+Not every language follows English pluralization rules. Phrases like `"1 books"` or `"2 book"` indicate naive string assembly.
 
-Dùng ICU MessageFormat hoặc thư viện message format có hỗ trợ plural/select:
+Use ICU `MessageFormat` or a message formatter supporting `plural`/`select`:
 
 ~~~text
 {count, plural,
-  =0 {Chưa có kết quả}
-  one {Có # kết quả}
-  other {Có # kết quả}
+  =0 {No results yet}
+  one {# result found}
+  other {# results found}
 }
 ~~~
 
-Các category plural phụ thuộc quy tắc ngôn ngữ; không tự viết một logic chung count == 1 cho mọi locale. Một số ngôn ngữ có nhiều dạng số nhiều hơn singular/plural.
+Plural categories depend on language rules; never hardcode `count == 1` logic across locales. Some languages define more plural forms than just singular and plural.
 
-Thông điệp cũng có thể phụ thuộc giới tính ngữ pháp hoặc lựa chọn nội dung. Nếu cần, dùng cơ chế select hoặc message catalog phù hợp thay vì nối các từ trong Controller.
+Messages may also vary by grammatical gender or selection context. Use `select` or structured message catalogs instead of concatenating phrases in Controllers.
 
-## 13. RTL, Unicode và bố cục theo ngôn ngữ
+## 13. RTL, Unicode, and language-aware layouts
 
-Một số ngôn ngữ viết từ phải sang trái như tiếng Ả Rập và tiếng Hebrew. Bố cục cần hỗ trợ hướng đọc, thứ tự biểu tượng và đoạn văn có cả chữ RTL lẫn số/chữ Latin.
+Right-to-left (RTL) languages such as Arabic and Hebrew require layouts that adapt reading direction, icon orientation, and mixed RTL/LTR bidirectional text.
 
-### 13.1. Hướng văn bản và CSS logical properties
+### 13.1. Text direction and CSS logical properties
 
-Dùng dir="rtl" ở cấp tài liệu hoặc vùng phù hợp khi locale yêu cầu. Ưu tiên CSS logical properties:
+Set `dir="rtl"` on the document or container when required by the locale. Prefer CSS logical properties:
 
 ~~~css
 .card {
@@ -578,39 +578,39 @@ Dùng dir="rtl" ở cấp tài liệu hoặc vùng phù hợp khi locale yêu c�
 }
 ~~~
 
-Logical properties thích nghi với hướng viết tốt hơn padding-left/padding-right. Không lật mọi icon một cách máy móc; biểu tượng mũi tên điều hướng có thể cần đảo hướng, còn logo hoặc biểu tượng vật thể có thể giữ nguyên.
+Logical properties adapt cleanly across text directions compared to `padding-left`/`padding-right`. Never mirror every icon blindly; directional navigation arrows may flip, whereas logos or physical-object icons usually stay unflipped.
 
-### 13.2. Chuỗi hỗn hợp và bidi isolation
+### 13.2. Mixed strings and bidi isolation
 
-Nội dung RTL có thể chứa mã đơn hàng, URL hoặc số điện thoại viết theo hướng LTR. Dùng bdi hoặc dir="auto" ở vùng phù hợp để cô lập hướng hiển thị:
+RTL text often embeds LTR order codes, URLs, or phone numbers. Use `<bdi>` or `dir="auto"` to isolate embedded spans:
 
 ~~~html
 <p>
-  Mã đơn hàng:
+  Order code:
   <bdi>ORD-2026-00125</bdi>
 </p>
 ~~~
 
-Kiểm thử chuỗi trộn chữ Ả Rập, chữ Latin, dấu câu và chữ số để phát hiện dấu câu bị đảo vị trí.
+Test strings mixing Arabic, Latin characters, punctuation, and digits to catch misplaced or reversed punctuation.
 
-### 13.3. Unicode và độ dài chuỗi
+### 13.3. Unicode and string length
 
-Một ký tự nhìn thấy có thể được tạo từ nhiều code point. Không giả định String.length() luôn bằng số ký tự người dùng cảm nhận. Khi giới hạn tên hoặc nội dung, cần xác định quy tắc theo code point, grapheme cluster hoặc byte tùy yêu cầu.
+One visible character may span multiple Unicode code points. Never assume `String.length()` matches perceived user characters. When enforcing length limits on names or text, specify whether limits count code points, grapheme clusters, or bytes.
 
-Kiểm thử:
+Test with:
 
-- Dấu tiếng Việt ở dạng Unicode kết hợp và dựng sẵn.
-- Emoji hoặc ký tự ngoài Basic Multilingual Plane.
-- Chữ CJK.
-- Ký tự có dấu kết hợp.
-- Tên rất dài hoặc không có khoảng trắng.
-- Văn bản RTL trộn với số và mã định danh.
+- Vietnamese diacritics in both decomposed and precomposed Unicode forms.
+- Emojis or characters outside the Basic Multilingual Plane.
+- CJK characters.
+- Combining accent marks.
+- Very long names or strings without spaces.
+- RTL text mixed with digits and identifiers.
 
-Không cắt chuỗi theo số UTF-16 code unit nếu có thể làm tách surrogate pair hoặc ký tự kết hợp.
+Never truncate strings by UTF-16 code unit count if splitting a surrogate pair or combining sequence is possible.
 
-## 14. Cấu hình localization trong Spring MVC
+## 14. Configuring localization in Spring MVC
 
-Spring MVC có thể sử dụng MessageSource để phân giải thông điệp theo locale. Một cấu hình đơn giản với ResourceBundle:
+Spring MVC resolves localized messages through `MessageSource`. Example setup with `ResourceBundle`:
 
 ~~~java
 @Configuration
@@ -626,7 +626,7 @@ public class I18nConfig {
 }
 ~~~
 
-Resource files có thể đặt trong classpath:
+Resource files reside on the classpath:
 
 ~~~text
 src/main/resources/
@@ -636,13 +636,13 @@ src/main/resources/
   messages_fr.properties
 ~~~
 
-messages.properties là bundle mặc định. Nếu cần fallback theo chính sách riêng, hãy cấu hình rõ và kiểm thử. Không phụ thuộc locale của máy chạy server vì môi trường production có thể khác máy phát triển.
+`messages.properties` acts as the default bundle. If custom fallback rules are required, configure them explicitly and write tests. Never rely on the server machine's OS locale, as production environments can differ from developer machines.
 
-### 14.1. Lựa chọn locale từ request
+### 14.1. Resolving locale from requests
 
-Với ứng dụng dùng header Accept-Language, có thể dùng AcceptHeaderLocaleResolver. Cơ chế này phù hợp khi client quyết định locale theo header; resolver này không phải lựa chọn để ghi preference lâu dài từ một nút đổi ngôn ngữ.
+For applications relying on `Accept-Language`, `AcceptHeaderLocaleResolver` fits when the client drives locale per request; it does not persist long-term user language switcher choices.
 
-Nếu người dùng có thể chọn và lưu locale, dùng cookie/session hoặc hồ sơ người dùng theo chính sách. Ví dụ với cookie:
+When users can choose and save a locale, use cookie/session or user profile storage per policy. Example using a cookie:
 
 ~~~java
 @Bean
@@ -658,9 +658,9 @@ public LocaleResolver localeResolver() {
 }
 ~~~
 
-Thuộc tính cấu hình cụ thể có thể khác theo phiên bản Spring Framework. Hãy kiểm tra API của phiên bản dự án trước khi dùng. Cookie locale chỉ là preference; không dùng nó cho xác thực hoặc phân quyền.
+Exact builder or setter properties vary across Spring Framework versions—verify your project's API. A locale cookie represents preference only; never use it for authentication or authorization.
 
-### 14.2. MessageSource trong Controller
+### 14.2. Using MessageSource in Controllers
 
 ~~~java
 @Controller
@@ -689,11 +689,11 @@ public class BookController {
 }
 ~~~
 
-Trong nhiều template engine, message có thể được phân giải trực tiếp trong View. Dù chọn cách nào, giữ logic nghiệp vụ trong service và để message resolution phục vụ phần trình bày.
+In many template engines, messages can be resolved directly in the View. Either way, keep business logic in services and use message resolution strictly for presentation.
 
-### 14.3. Test locale trong Spring MVC
+### 14.3. Testing locales in Spring MVC
 
-Có thể kiểm thử Controller bằng MockMvc và locale cụ thể:
+You can test Controllers using MockMvc with an explicit locale:
 
 ~~~java
 @Test
@@ -704,155 +704,155 @@ void rendersVietnameseTitle() throws Exception {
 }
 ~~~
 
-Test này giả định message bundle có key book.list.title với giá trị tiếng Việt. Cần thêm test cho locale khác, fallback, thiếu key và locale được chọn qua cookie/session nếu ứng dụng hỗ trợ.
+This test assumes the bundle contains `book.list.title` with the Vietnamese value. Add tests for other locales, fallbacks, missing keys, and cookie/session-selected locales if supported.
 
-## 15. Kiểm thử locale và bản dịch ở nhiều lớp
+## 15. Testing locales and translations across layers
 
-Localization cần kiểm tra ở nhiều điểm của MVC:
+Localization touches multiple MVC layers:
 
-| Lớp | Điều cần kiểm thử |
+| Layer | What to test |
 |---|---|
-| View | Chuỗi đã dịch, thuộc tính lang/dir, định dạng và bố cục |
-| Controller | Locale được nhận đúng và truyền đến View/response |
-| Application Service | Không ghép câu hiển thị hoặc phụ thuộc locale nếu nghiệp vụ không cần |
-| MessageSource | Key có đủ ở locale hỗ trợ và fallback đúng |
-| API | Hợp đồng locale, message code và Content-Language nếu có |
-| Persistence | Lưu dữ liệu trung lập locale; không lưu chuỗi đã format thay cho giá trị chuẩn |
+| View | Translated strings, `lang`/`dir` attributes, formatting, and layout |
+| Controller | Locale resolved accurately and passed to View/response |
+| Application Service | No concatenated display prose or locale coupling unless domain-required |
+| `MessageSource` | Keys complete across supported locales and fallbacks work |
+| API | Locale contract, message codes, and `Content-Language` where used |
+| Persistence | Stores locale-neutral data; never persists formatted display strings instead of canonical values |
 
-### 15.1. Kiểm thử completeness của resource bundle
+### 15.1. Testing resource bundle completeness
 
-Tạo test hoặc script kiểm tra:
+Write tests or CI checks confirming:
 
-- Mọi key trong bundle mặc định có ở các locale bắt buộc.
-- Không có key bị dùng nhưng không tồn tại.
-- Không có placeholder bị thiếu hoặc sai tên.
-- Message format parse được.
-- Không có chuỗi mặc định vô tình để lộ key nội bộ.
-- Không có bản dịch rỗng cho thông điệp quan trọng.
+- Every key in the default bundle exists in required target locales.
+- No referenced keys are missing.
+- No placeholders are missing or misnamed.
+- Message formats parse cleanly.
+- Default values never expose internal key identifiers.
+- Critical messages have non-empty translations.
 
-Có thể cho phép một số locale fallback có chủ đích, nhưng danh sách đó phải rõ ràng. Không để thiếu bản dịch chỉ được phát hiện sau khi người dùng thấy key trên giao diện.
+Intentional locale fallbacks may be allowed, provided the fallback list is explicit. Never let missing translations surface first when users see raw keys in production.
 
 ### 15.2. Pseudo-localization
 
-Pseudo-localization thay chuỗi bằng phiên bản giả lập có ký tự mở rộng, dấu ngoặc hoặc độ dài tăng lên. Ví dụ:
+Pseudo-localization replaces strings with simulated variants carrying accented characters, brackets, and expanded length. Example:
 
 ~~~text
-Danh sách sách
-→ [!! Đåñh šáçh šáçh ——— !!]
+Book list
+→ [!! Ɓööķ ļîšţ ——— !!]
 ~~~
 
-Mục tiêu là phát hiện:
+This helps catch:
 
-- Text bị cắt.
-- Nút không đủ rộng.
-- Layout không hỗ trợ chuỗi dài.
-- Chuỗi hardcode chưa được externalize.
-- Ký tự Unicode không hiển thị đúng.
-- Bố cục RTL chưa được xử lý.
+- Truncated text.
+- Undersized buttons.
+- Layouts breaking on longer translations.
+- Hardcoded strings not externalized.
+- Unicode rendering bugs.
+- Unhandled RTL layouts.
 
-Pseudo-localization hữu ích trong CI hoặc môi trường QA, nhưng không thay thế review ngôn ngữ của người dịch.
+Pseudo-localization works well in CI or QA environments, though it never replaces linguistic review by translators.
 
-### 15.3. Kiểm thử định dạng theo locale
+### 15.3. Testing locale-sensitive formatting
 
-Dùng bộ dữ liệu đại diện:
+Use a representative test dataset:
 
-- Số nguyên, số thập phân, số âm và giá trị lớn.
-- Phần trăm và tiền tệ có số chữ số thập phân khác nhau.
-- Ngày đầu/cuối tháng, năm nhuận.
-- Thời điểm gần nửa đêm khi đổi timezone.
-- Thời điểm chuyển DST ở vùng có áp dụng.
-- Ngày không hợp lệ và chuỗi nhập sai locale.
-- Plural count: 0, 1, 2 và các giá trị đặc biệt theo locale.
+- Integers, decimals, negative numbers, and large numbers.
+- Percentages and currencies with varying decimal places.
+- Month boundaries and leap years.
+- Timestamps near midnight across time zones.
+- DST transitions in applicable regions.
+- Invalid dates and inputs violating locale format.
+- Plural counts: `0`, `1`, `2`, and locale-specific edge counts.
 
-Không chỉ so sánh screenshot. Hãy kiểm tra giá trị format, timezone, locale và hành vi parse có chủ đích.
+Do not rely solely on screenshots. Assert formatted values, time zones, locales, and intentional parsing rules.
 
-## 16. Ma trận kiểm thử đề xuất
+## 16. Recommended test matrix
 
-Không phải mọi trang cần toàn bộ tổ hợp locale, trình duyệt và công nghệ hỗ trợ. Có thể xây dựng ma trận theo mức rủi ro.
+Not every page requires every combination of locale, browser, and assistive technology. Prioritize with a risk-based matrix.
 
-| Nhóm | Kiểm tra cơ bản | Kiểm tra chuyên sâu |
+| Area | Baseline checks | Deep checks |
 |---|---|---|
-| Tất cả trang | Heading, landmark, title, lang, keyboard | Screen reader và focus order |
-| Form quan trọng | Label, required, lỗi, giữ dữ liệu | Keyboard-only, screen reader, locale validation |
-| Dashboard | Contrast, chart text alternative, empty/error | Zoom, high contrast, live update |
-| Trang nhiều nội dung | Reflow, heading structure, link names | 200–400% zoom, long translated strings |
-| Locale mặc định | Message bundle, date/number format | Pseudo-localization và screenshot |
-| Locale RTL | dir, logical CSS, text direction | Mixed bidi content, focus and icon direction |
-| Luồng xác thực | Label, error, timeout message | Screen reader, keyboard, localization |
-| Luồng thanh toán | Currency, confirmation, error | Locale/currency/timezone và accessibility end-to-end |
+| All pages | Headings, landmarks, title, `lang`, keyboard | Screen reader and focus order |
+| Critical forms | Labels, required flags, errors, input retention | Keyboard-only, screen reader, locale validation |
+| Dashboards | Contrast, chart text alternatives, empty/error states | Zoom, high contrast, live updates |
+| Content-heavy pages | Reflow, heading hierarchy, link names | 200–400% zoom, long translated strings |
+| Default locale | Message bundles, date/number formats | Pseudo-localization and screenshots |
+| RTL locales | `dir`, logical CSS, text direction | Mixed bidi text, focus and icon direction |
+| Auth flows | Labels, errors, timeout messages | Screen reader, keyboard, localization |
+| Checkout/payment flows | Currencies, confirmations, errors | End-to-end locale/currency/timezone and accessibility |
 
-### 16.1. Phân tầng kiểm thử
+### 16.1. Layering the tests
 
-- **Unit test:** message formatting, date/number formatter, locale selection policy, validator.
-- **Controller test:** locale request, model attribute, error message, response header.
-- **Template/integration test:** lang/dir, label association, error summary, rendered message.
-- **Automated browser test:** axe scan, keyboard sequence, responsive/reflow, locale switch.
-- **Manual accessibility test:** screen reader, keyboard-only, zoom, high contrast.
-- **Localization review:** người thông thạo ngôn ngữ kiểm tra ngữ nghĩa, văn phong và thuật ngữ.
-- **Visual regression:** so sánh bố cục ở locale có chuỗi dài và RTL, nhưng phải review sai khác có ngữ cảnh.
+- **Unit tests:** message formatting, date/number formatters, locale selection policies, validators.
+- **Controller tests:** request locale handling, model attributes, error messages, response headers.
+- **Template/integration tests:** `lang`/`dir`, label bindings, error summaries, rendered messages.
+- **Automated browser tests:** axe scans, keyboard sequences, responsive reflow, locale switching.
+- **Manual accessibility tests:** screen readers, keyboard-only navigation, zoom, high contrast.
+- **Localization review:** fluent reviewers checking semantics, tone, and terminology.
+- **Visual regression:** comparing layouts with long strings and RTL scripts, reviewing diffs in context.
 
-### 16.2. Chọn luồng end-to-end trọng yếu
+### 16.2. Selecting critical end-to-end journeys
 
-Ví dụ luồng đăng ký thành viên:
+Example user registration journey:
 
-1. Mở form bằng locale tiếng Việt.
-2. Dùng bàn phím đi qua các trường.
-3. Submit với email sai để kiểm tra lỗi và focus.
-4. Đổi sang tiếng Anh và xác nhận label/error đã đổi.
-5. Nhập ngày theo format được công bố.
-6. Submit thành công và kiểm tra thông báo kết quả.
-7. Dùng screen reader xác nhận heading, label, trạng thái và thông báo.
-8. Reload và xác nhận locale preference được giữ theo thiết kế.
+1. Open the form in the Vietnamese locale.
+2. Step through all fields via keyboard.
+3. Submit with an invalid email to verify errors and focus management.
+4. Switch to English and verify labels and errors update.
+5. Enter a date in the documented format.
+6. Submit successfully and verify confirmation messaging.
+7. Verify headings, labels, states, and announcements with a screen reader.
+8. Reload and confirm locale preference persists per design.
 
-Luồng này kiểm tra cùng lúc View, Controller binding, validation, message resolution và trạng thái sau submit.
+This single flow exercises View, Controller binding, validation, message resolution, and post-submission state together.
 
-## 17. Các lỗi thường gặp khi kiểm thử accessibility và localization
+## 17. Common mistakes when testing accessibility and localization
 
-| Dấu hiệu | Hệ quả | Cách cải thiện |
+| Symptom | Consequence | Improvement |
 |---|---|---|
-| Chỉ chạy Lighthouse rồi kết luận đạt accessibility | Bỏ sót lỗi bàn phím, nội dung và screen reader | Kết hợp automated scan và manual test |
-| Dùng placeholder thay label | Người dùng mất ngữ cảnh khi nhập | Dùng label liên kết với input |
-| Xóa outline focus | Người dùng bàn phím không biết vị trí hiện tại | Thiết kế focus indicator rõ |
-| Dùng div làm button | Thiếu keyboard và semantics | Dùng button/link đúng vai trò |
-| Chỉ báo lỗi bằng màu đỏ | Không đủ thông tin với nhiều người dùng | Thêm text và liên kết lỗi |
-| Không quản lý focus trong modal | Người dùng bị lạc khỏi dialog | Focus trap hợp lý và restore focus |
-| Ghép câu từ các mảnh chuỗi | Câu sai trật tự ở locale khác | Dùng message format đầy đủ |
-| Hardcode ngày và tiền tệ | Hiển thị sai theo vùng | Dùng locale-aware formatter |
-| Chỉ test tiếng Việt | Bỏ sót lỗi khi chuỗi dài hoặc RTL | Test nhiều locale và pseudo-localization |
-| Dùng locale máy chủ làm locale người dùng | Môi trường khác nhau cho kết quả khác | Truyền locale rõ ràng theo request/user |
-| Thiếu fallback hoặc key dịch | Lộ key nội bộ trên giao diện | Kiểm tra resource completeness trong CI |
-| Không khai báo lang | Screen reader phát âm sai | Đặt lang ở html và đoạn đổi ngôn ngữ |
-| Dùng left/right cố định cho layout RTL | Bố cục bị đảo sai | Dùng CSS logical properties |
-| Cắt chuỗi theo độ dài UTF-16 | Hỏng emoji hoặc ký tự kết hợp | Xác định giới hạn theo grapheme/code point |
-| Chỉ kiểm tra screenshot | Không xác nhận semantics và hành vi | Bổ sung DOM, keyboard và screen reader test |
+| Running only Lighthouse and declaring full accessibility | Misses keyboard, content, and screen reader issues | Combine automated scans with manual testing |
+| Using placeholders instead of labels | Users lose context while typing | Associate explicit labels with inputs |
+| Removing focus outlines | Keyboard users lose track of current position | Design clear focus indicators |
+| Using `div` as a button | Missing keyboard support and semantics | Use native `button`/`a` roles |
+| Showing errors solely with red borders | Insufficient for many users | Add text messages and error bindings |
+| Skipping focus management in modals | Users get lost behind or outside the dialog | Trap focus properly and restore on close |
+| Concatenating sentence fragments | Broken grammar across locales | Use parameterized full-sentence message formats |
+| Hardcoding date and currency formats | Wrong regional display | Use locale-aware formatters |
+| Testing only one language | Misses long-string overflow or RTL bugs | Test multiple locales and pseudo-localization |
+| Using server OS locale as user locale | Different environments produce different output | Pass locale explicitly from request/user context |
+| Missing fallbacks or translation keys | Raw technical keys exposed in UI | Check resource completeness in CI |
+| Omitting `lang` declarations | Screen readers mispronounce content | Set `lang` on `html` and foreign-language spans |
+| Hardcoding `left`/`right` CSS in RTL layouts | Layouts mirror incorrectly | Use CSS logical properties |
+| Truncating strings by UTF-16 length | Corrupts emojis and combining marks | Enforce limits by grapheme cluster or code point |
+| Checking screenshots only | Fails to verify semantics and interaction | Add DOM, keyboard, and screen reader tests |
 
-## 18. Checklist kiểm thử trước khi phát hành
+## 18. Pre-release testing checklist
 
 ### Accessibility
 
-- [ ] Heading, landmark, label và cấu trúc bảng có ngữ nghĩa.
-- [ ] Link và button dùng đúng vai trò và có accessible name.
-- [ ] Ảnh thông tin có alt phù hợp; ảnh trang trí được bỏ qua.
-- [ ] Mọi tác vụ quan trọng thực hiện được bằng bàn phím.
-- [ ] Focus nhìn thấy, theo thứ tự hợp lý và không bị che.
-- [ ] Dialog quản lý focus và khôi phục focus đúng.
-- [ ] Form error được liên kết với trường và có summary khi cần.
-- [ ] Loading, kết quả và lỗi động được thông báo phù hợp.
-- [ ] Contrast, zoom, reflow và reduced motion được kiểm tra.
-- [ ] Có kiểm tra thủ công bằng screen reader trên tổ hợp hỗ trợ đại diện.
+- [ ] Headings, landmarks, labels, and table headers are semantic.
+- [ ] Links and buttons use proper roles and expose accessible names.
+- [ ] Informative images have appropriate `alt` text; decorative images are skipped.
+- [ ] All critical tasks can be completed via keyboard.
+- [ ] Focus is visible, follows logical order, and is never obscured.
+- [ ] Dialogs manage and restore focus properly.
+- [ ] Form errors link to fields and include summaries where needed.
+- [ ] Loading states, results, and dynamic errors are announced appropriately.
+- [ ] Contrast, zoom, reflow, and reduced motion are verified.
+- [ ] Manual screen reader checks are run on representative assistive setups.
 
 ### Localization
 
-- [ ] Chuỗi giao diện được externalize vào resource bundle.
-- [ ] Mọi locale được hỗ trợ có đủ key và placeholder.
-- [ ] Locale được chọn theo chính sách rõ ràng và có thể ghi nhớ.
-- [ ] HTML khai báo lang và dir phù hợp.
-- [ ] Ngày, giờ, số, phần trăm và tiền tệ dùng formatter theo locale.
-- [ ] Timezone và DST được xử lý đúng với dữ liệu thời điểm.
-- [ ] Plural/select dùng quy tắc của ngôn ngữ.
-- [ ] Nội dung RTL và chuỗi bidi hỗn hợp hiển thị đúng.
-- [ ] Chuỗi dài, Unicode, emoji và ký tự kết hợp được kiểm thử.
-- [ ] Fallback locale hoạt động và thiếu key được phát hiện trong CI.
-- [ ] Pseudo-localization và review ngôn ngữ được thực hiện.
+- [ ] UI strings are externalized into resource bundles.
+- [ ] All supported locales contain complete keys and placeholders.
+- [ ] Locale selection follows a clear policy and persists where designed.
+- [ ] HTML declares accurate `lang` and `dir` attributes.
+- [ ] Dates, times, numbers, percentages, and currencies use locale-aware formatters.
+- [ ] Time zones and DST transitions are handled properly for timestamps.
+- [ ] Plurals and selections follow language rules.
+- [ ] RTL layouts and mixed bidi strings render properly.
+- [ ] Long strings, Unicode, emojis, and combining characters are tested.
+- [ ] Locale fallbacks work and missing keys fail CI checks.
+- [ ] Pseudo-localization and linguistic reviews are completed.
 
-Kiểm thử accessibility và localization không phải một bước trang trí sau khi giao diện đã hoàn tất. Chúng xác nhận rằng View thực sự có thể được nhận biết, điều hướng và hiểu trong những điều kiện sử dụng khác nhau; Controller và tầng ứng dụng truyền đúng locale, lỗi và dữ liệu; còn nội dung hiển thị phù hợp với ngôn ngữ và vùng của người dùng. Khi được đưa vào tiêu chí chấp nhận và pipeline kiểm thử từ sớm, các vấn đề về ngữ nghĩa, focus, bản dịch, định dạng và bố cục sẽ được phát hiện trước khi đến tay người dùng.
+Testing accessibility and localization is not a cosmetic polish step after the UI is finished. These checks verify that Views can genuinely be perceived, navigated, and understood under diverse real-world conditions; that Controllers and application services pass accurate locales, errors, and data; and that displayed content fits each user's language and region. Integrating them into acceptance criteria and test pipelines early catches semantic, focus, translation, formatting, and layout bugs before they reach users.

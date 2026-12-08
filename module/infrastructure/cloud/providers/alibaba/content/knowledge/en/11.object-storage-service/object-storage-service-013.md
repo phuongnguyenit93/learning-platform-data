@@ -1,189 +1,189 @@
-# Event notification và xử lý object theo sự kiện trên Alibaba Cloud OSS
+# Event Notifications and Event-Driven Object Processing on Alibaba Cloud OSS
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud bằng tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu, container, serverless và tích hợp sự kiện. Một quy trình upload file thực tế không dừng ở việc lưu thành công một object: hệ thống còn phải **xác minh định dạng, kiểm tra an toàn, tạo thumbnail, chuyển mã video, trích metadata, cập nhật trạng thái ứng dụng và phát thông báo**. Làm mọi việc ngay trong HTTP request upload khiến thời gian phản hồi dài, dễ timeout và khó mở rộng.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate Alibaba Cloud applications across accounts, RAM, VPC, ECS, OSS, databases, containers, serverless, and event integration. A real-world upload workflow does not end when an object saves successfully: the system must also **verify format, run security checks, generate thumbnails, transcode videos, extract metadata, update application state, and notify users**. Performing all of this inside the upload HTTP request drives up latency, invites timeouts, and hurts scalability.
 
-**OSS event notification** giúp ứng dụng phản ứng khi một thao tác trên object xảy ra. Thay vì liên tục quét cả bucket để hỏi “có file mới chưa?”, ta cấu hình loại sự kiện, phạm vi object key và đích nhận. Sự kiện được chuyển đến **Simple Message Queue (SMQ, trước đây là MNS)**, **Function Compute** hoặc **EventBridge** theo cơ chế tích hợp được hỗ trợ. Worker/serverless function nhận sự kiện, kiểm tra object và thực hiện công việc bất đồng bộ.
+**OSS event notifications** let applications react when object operations occur. Instead of polling an entire bucket asking "is there a new file yet?", you configure event types, object key scopes, and targets. Events route to **Simple Message Queue (SMQ, formerly MNS)**, **Function Compute**, or **EventBridge** via supported integrations. Workers or serverless functions consume events, inspect the object, and execute work asynchronously.
 
-> **Nguyên tắc trung tâm:** event là **tín hiệu một thao tác OSS đã xảy ra**, không tự bảo đảm nội dung file an toàn, không tự cấp quyền đọc object và không phải cơ chế giao dịch exactly-once. Hệ thống cần **lọc đúng event hoàn tất upload, idempotency, retry, kiểm tra trạng thái hiện tại và bảo vệ dữ liệu**.
+> **Core principle:** an event is a **signal that an OSS operation occurred**—it does not guarantee the file content is safe, grant read permissions, or provide exactly-once transactional delivery. Systems require **filtering for upload-completion events, idempotency, retries, live state checks, and data protection**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **event producer**, **event notification rule**, **consumer**, **queue**, **trigger**, **retry** và **dead-letter queue (DLQ)**.
-2. Chọn đúng các sự kiện **ObjectCreated**, **ObjectRemoved**, **ObjectModified**, **ObjectDownloaded** và **ObjectReplication** theo nghiệp vụ.
-3. Giải thích vì sao `ObjectCreated:*` có thể kích hoạt xử lý nhiều lần trong một lần multipart upload; khi nào dùng `PutObject`, `PostObject` và `CompleteMultipartUpload`.
-4. Cấu hình **OSS → SMQ queue** hoặc **OSS → Function Compute**, so sánh native OSS trigger và EventBridge-based OSS trigger.
-5. Sử dụng **prefix/suffix** để lọc object và ngăn vòng lặp xử lý khi function ghi file đầu ra vào OSS.
-6. Đọc **OSS event payload** hoặc **EventBridge CloudEvents**, nhận biết bucket, key, thời gian, event type và request ID.
-7. Thiết kế quy trình xử lý upload **at-least-once + idempotent** bằng job key, checkpoint, retry, DLQ và trạng thái trong database.
-8. Thực hành tạo thumbnail/metadata với Function Compute, theo dõi log và kiểm thử upload thường, multipart, overwrite, lỗi, sự kiện trùng.
-9. Kiểm soát quyền RAM, private bucket, chi phí request/function/queue và khả năng quan sát end-to-end.
+1. Distinguish **event producer**, **event notification rule**, **consumer**, **queue**, **trigger**, **retry**, and **dead-letter queue (DLQ)**.
+2. Choose appropriate events across **ObjectCreated**, **ObjectRemoved**, **ObjectModified**, **ObjectDownloaded**, and **ObjectReplication** for business flows.
+3. Explain why `ObjectCreated:*` can fire multiple times during a single multipart upload, and when to use `PutObject`, `PostObject`, and `CompleteMultipartUpload`.
+4. Configure **OSS → SMQ queue** or **OSS → Function Compute**, comparing native OSS triggers with EventBridge-based OSS triggers.
+5. Use **prefixes/suffixes** to filter objects and prevent infinite trigger loops when functions write outputs back to OSS.
+6. Parse **OSS event payloads** and **EventBridge CloudEvents**, extracting bucket, key, timestamp, event type, and request ID.
+7. Design **at-least-once + idempotent** upload pipelines using job keys, checkpoints, retries, DLQs, and DB state machines.
+8. Practice generating thumbnails/metadata in Function Compute, inspect logs, and test single PUTs, multipart uploads, overwrites, failures, and duplicate events.
+9. Enforce RAM least privilege, private buckets, request/function/queue cost controls, and end-to-end observability.
 
-## 2. Vì sao cần xử lý object theo sự kiện?
+## 2. Why Process Objects via Events?
 
-### 2.1. So sánh xử lý đồng bộ và bất đồng bộ
+### 2.1. Synchronous vs. Event-Driven Processing
 
-**Cách đồng bộ:** browser upload video tới backend; backend nhận toàn bộ bytes, phân tích codec, trích thumbnail, scan nội dung, ghi database rồi mới trả response. Với video lớn, thời gian thực thi có thể dài, request thất bại phải lặp lại, hệ thống API dễ bị cạn CPU hoặc connection.
+**Synchronous approach:** browser uploads video to backend; backend ingests bytes, inspects codecs, extracts thumbnails, scans payloads, writes DB, and finally responds. For large videos, execution drags on, failed requests restart from scratch, and API servers exhaust CPU or connection pools.
 
-**Cách theo sự kiện:** backend chỉ xác thực quyền và cấp URL/STS upload, browser tải trực tiếp lên OSS, OSS phát sự kiện khi thao tác phù hợp thành công, worker xử lý ở nền. Browser nhận **upload completed** sớm, sau đó theo dõi `PROCESSING → READY` trong API ứng dụng.
+**Event-driven approach:** backend verifies permissions and issues upload URLs/STS, browser uploads straight to OSS, OSS emits an event when the final operation succeeds, and background workers process it. The browser receives **upload completed** quickly, then polls `PROCESSING → READY` from the app API.
 
 ~~~mermaid
 sequenceDiagram
   participant U as Browser
-  participant API as Backend ứng dụng
+  participant API as App Backend
   participant OSS as OSS private bucket
   participant Q as SMQ queue
   participant W as Worker/Function
   participant DB as Database
-  U->>API: Xin quyền upload
-  API->>DB: Tạo asset PENDING + object key dự kiến
-  API-->>U: Signed upload URL hoặc STS ngắn hạn
+  U->>API: Request upload permission
+  API->>DB: Create PENDING asset + planned object key
+  API-->>U: Signed upload URL or short-lived STS
   U->>OSS: Upload object
-  OSS-->>U: Thành công
-  OSS-->>Q: Event ObjectCreated phù hợp
-  Q->>W: Giao notification
-  W->>OSS: Đọc/kiểm tra object
-  W->>OSS: Ghi variant hoặc artifact
-  W->>DB: Chuyển READY / FAILED idempotent
-  W-->>Q: ACK/delete message sau commit
+  OSS-->>U: Success
+  OSS-->>Q: Matching ObjectCreated event
+  Q->>W: Deliver notification
+  W->>OSS: Read/inspect object
+  W->>OSS: Write variant or artifact
+  W->>DB: Idempotent READY / FAILED transition
+  W-->>Q: ACK/delete message after commit
   U->>API: GET /assets/{id}/status
-  API-->>U: READY + URL đọc được cấp quyền
+  API-->>U: READY + authorized read URL
 ~~~
 
-**Hai mốc hoàn tất khác nhau:** OSS trả **upload thành công** nghĩa là object đã được ghi theo thao tác API, **không** có nghĩa antivirus, thumbnail hoặc kiểm duyệt đã hoàn thành. Frontend nên thể hiện rõ hai trạng thái.
+**Two distinct completion milestones:** OSS returning **upload success** means bytes landed per the API call—**not** that antivirus, thumbnailing, or moderation finished. Frontend UX should clearly surface both stages.
 
-### 2.2. Event không phải nội dung object
+### 2.2. Events Carry Metadata, Not Object Bytes
 
-Notification thường mang **bucket, object key, event type, timestamp, size, ETag, Region, request ID**, không chứa toàn bộ ảnh/video. Consumer phải dùng SDK/API **GetObject/HeadObject** với danh tính được cấp quyền để tải hoặc đọc metadata khi cần.
+Notifications normally contain **bucket, object key, event type, timestamp, size, ETag, Region, and request ID**—never the full image or video. Consumers use **`GetObject`/`HeadObject`** via SDK/API with authorized credentials to download or inspect metadata.
 
-Đừng ghi AccessKey vào event để “worker tiện đọc file”. Event có thể đi qua queue và log; credential phải do **RAM role/STS** cung cấp. Nếu worker xử lý thông tin cá nhân, cả queue, log và artifact đều phải tuân thủ chính sách lưu trữ và quyền truy cập tương ứng.
+Never embed AccessKeys inside events "for worker convenience." Events pass through queues and logs; credentials belong in **RAM roles / STS**. If workers handle personal data, queues, logs, and artifacts must obey matching retention and access policies.
 
-### 2.3. Những tình huống phổ biến
+### 2.3. Common Use Cases
 
-| Tình huống | Event đầu vào thường chọn | Công việc tiếp theo |
+| Scenario | Typical Trigger Event | Downstream Work |
 | --- | --- | --- |
-| Người dùng upload avatar | `ObjectCreated:PutObject` hoặc `PostObject` | Kiểm tra định dạng, tạo thumbnail/WebP, ghi database |
-| Upload video lớn bằng multipart | `ObjectCreated:CompleteMultipartUpload` | Kiểm tra file hoàn chỉnh, chuyển mã, tạo manifest |
-| Copy object sang prefix công khai | `ObjectCreated:CopyObject` | Làm mới index, đo metadata, kiểm tra chính sách |
-| Xóa object | `ObjectRemoved:DeleteObject` / `DeleteObjects` theo hỗ trợ | Cập nhật index, ghi audit, xử lý tombstone |
-| Thay metadata | `ObjectModified:UpdateObjectMeta` | Cập nhật thông tin tìm kiếm/cache |
-| Chuyển storage class theo lifecycle | `ObjectModified:ChangeStorageClass` | Kiểm tra quy tắc truy xuất và chi phí |
-| Nhân bản bucket | `ObjectReplication:ObjectCreated` hoặc tương ứng | Đồng bộ metadata ở đích nếu cần |
-| Restore Cold Archive/Deep Cold Archive | `ObjectRestore:FinishRestore` | Khởi chạy bước xử lý sau restore |
-| Theo dõi lượt tải | `ObjectDownloaded:GetObject` nếu cần và được hỗ trợ | Audit/analytics; phải thiết kế chi phí vì tần suất lớn |
+| User uploads avatar | `ObjectCreated:PutObject` or `PostObject` | Validate format, build thumbnail/WebP, update DB |
+| Large multipart video upload | `ObjectCreated:CompleteMultipartUpload` | Verify whole file, transcode, build manifest |
+| Copy object to public prefix | `ObjectCreated:CopyObject` | Refresh search index, inspect metadata, check policy |
+| Object deleted | `ObjectRemoved:DeleteObject` / `DeleteObjects` where supported | Update index, audit log, handle tombstones |
+| Metadata edited | `ObjectModified:UpdateObjectMeta` | Sync search/cache metadata |
+| Lifecycle storage class change | `ObjectModified:ChangeStorageClass` | Review retrieval policies and costs |
+| Bucket replication | `ObjectReplication:ObjectCreated` or equivalent | Sync destination metadata if needed |
+| Cold/Deep Cold Archive restore | `ObjectRestore:FinishRestore` | Kick off post-restore processing |
+| Track downloads | `ObjectDownloaded:GetObject` if needed and supported | Auditing/analytics; budget carefully for high frequency |
 
-Tên cụ thể và sự hỗ trợ tùy **cơ chế notification, trigger, Region và phiên bản sản phẩm**. Không mặc định rằng mọi event trong bảng đều xuất hiện ở mọi đích nhận.
+Exact event names and availability depend on **notification mechanism, trigger type, Region, and product version**. Never assume every event in this table fires on every target type.
 
-## 3. Event taxonomy: thao tác nào tạo sự kiện?
+## 3. Event Taxonomy: Which Operations Emit Events?
 
-### 3.1. Các sự kiện ObjectCreated quan trọng nhất
+### 3.1. Most Important `ObjectCreated` Events
 
-| Event | Khi nào xảy ra? | Có nên bắt đầu xử lý **toàn bộ object mới**? |
+| Event | When It Fires | Start Processing **Whole New Object**? |
 | --- | --- | --- |
-| `ObjectCreated:PutObject` | Upload bằng API PutObject thành công | **Có**, nếu ứng dụng sử dụng PutObject |
-| `ObjectCreated:PostObject` | Upload thành công qua form POST | **Có**, nếu dùng PostObject |
-| `ObjectCreated:CopyObject` | Copy một object | Tùy nghiệp vụ; có thể cần xử lý object được copy |
-| `ObjectCreated:AppendObject` | Ghi thêm vào appendable object | Cẩn thận: mỗi lần append không chắc là file đã hoàn tất |
-| `ObjectCreated:InitiateMultipartUpload` | **Khởi tạo** multipart upload | **Không**: chưa có object hoàn chỉnh |
-| `ObjectCreated:UploadPart` | Upload một part | **Không**: part chưa ghép thành object |
-| `ObjectCreated:UploadPartCopy` | Copy một part | **Không**: chưa ghép hoàn chỉnh |
-| `ObjectCreated:CompleteMultipartUpload` | Kết thúc multipart, ghép parts thành object | **Có**, đây là điểm hoàn tất của multipart upload |
-| `ObjectCreated:PutSymlink` | Tạo symlink object | Không mặc định: cần giải quyết đích symlink và chính sách |
-| `ObjectCreated:*` | Toàn bộ nhóm ObjectCreated, cả các bước multipart | **Không nên** dùng bừa bãi cho xử lý “một file hoàn chỉnh = một job” |
+| `ObjectCreated:PutObject` | Single-PUT upload succeeds | **Yes**, if app uses `PutObject` |
+| `ObjectCreated:PostObject` | Form POST upload succeeds | **Yes**, if using `PostObject` |
+| `ObjectCreated:CopyObject` | Object copied | Depends on workflow; copied objects may need processing |
+| `ObjectCreated:AppendObject` | Bytes appended to appendable object | Careful: an append may not mean the file is finished |
+| `ObjectCreated:InitiateMultipartUpload` | Multipart upload **initialized** | **No**: complete object does not exist yet |
+| `ObjectCreated:UploadPart` | Individual part uploaded | **No**: parts aren't assembled yet |
+| `ObjectCreated:UploadPartCopy` | Part copied | **No**: not assembled yet |
+| `ObjectCreated:CompleteMultipartUpload` | Multipart finalized; parts merged into object | **Yes**, true completion point for multipart |
+| `ObjectCreated:PutSymlink` | Symlink object created | Not by default: resolve symlink target and policy |
+| `ObjectCreated:*` | All `ObjectCreated` ops, including multipart steps | **Avoid** using indiscriminately for "one finished file = one job" |
 
-**Ví dụ:** upload một video qua multipart với 1 lần `InitiateMultipartUpload`, 3 lần `UploadPart` và 1 lần `CompleteMultipartUpload` có thể phát **năm event** trong nhóm `ObjectCreated:*`. Nếu function lắng nghe wildcard và cố xử lý như năm file riêng biệt, kết quả là nhiều lần tải file, race condition và chi phí thừa. Với pipeline chỉ nhận file đã hoàn tất, nên chọn ba loại tương ứng **PutObject + PostObject + CompleteMultipartUpload**, và bổ sung `CopyObject` khi nghiệp vụ cần. Việc chọn đúng event **giảm các lần kích hoạt do nhiều bước upload**, nhưng **không thay thế idempotency** để chịu được việc thông báo lặp hoặc retry.
+**Example:** uploading a video via multipart with 1 `InitiateMultipartUpload`, 3 `UploadPart` calls, and 1 `CompleteMultipartUpload` emits **five events** under `ObjectCreated:*`. A function listening to the wildcard and treating each as a finished file wastes downloads, hits race conditions, and burns money. Pipelines expecting finished files should select **`PutObject` + `PostObject` + `CompleteMultipartUpload`**, adding `CopyObject` when relevant. Picking exact events **cuts multi-step upload chatter**, yet **never replaces idempotency** for duplicates or retries.
 
-### 3.2. Xóa và phiên bản object
+### 3.2. Deletions and Object Versions
 
-Xóa trên OSS có nhiều ngữ nghĩa:
+OSS deletion carries multiple semantics:
 
-- **DeleteObject**: xóa theo key hoặc version theo cách gọi API.
-- **DeleteObjects**: xóa nhiều object.
-- **Bucket bật versioning**: xóa key **không chỉ định version ID** thường tạo **delete marker**, không giống xóa vĩnh viễn dữ liệu một phiên bản cụ thể. Loại thông báo có thể khác hoặc **không phát ObjectRemoved:DeleteObject** trong trường hợp tạo delete marker theo tài liệu Function Compute.
-- **Lifecycle/replication**: những thay đổi do dịch vụ tự thực hiện có thể tạo event thuộc nhóm khác; cần chọn event tương ứng và xác thực rằng chúng được hỗ trợ ở đích nhận.
+- **`DeleteObject`**: deletes by key or version per API call.
+- **`DeleteObjects`**: batch deletes multiple objects.
+- **Versioning-enabled buckets**: deleting a key **without `versionId`** normally creates a **delete marker**, unlike permanently erasing a specific version. Notification behavior can differ—or **omit `ObjectRemoved:DeleteObject` when creating a delete marker** per Function Compute docs.
+- **Lifecycle/replication**: service-driven changes may emit distinct event categories; pick matching events and confirm destination support.
 
-Nếu nhận event xóa mà lập tức xóa record DB, có thể gây mất thông tin khi chỉ là delete marker hoặc khi có một object version mới được upload cùng key. Thiết kế **tombstone/version-aware reconciliation** trước khi ghi thay đổi không đảo ngược.
+Immediately deleting DB records on a delete event risks losing records on mere delete markers or concurrent new uploads to the same key. Design **tombstone/version-aware reconciliation** before irreversible DB changes.
 
-### 3.3. Lọc event ở đúng nguồn
+### 3.3. Filter Events at the Source
 
-Chọn sự kiện theo **phương pháp upload thực tế** chứ không chỉ theo đuôi file. Ví dụ app mobile dùng PUT thì chỉ nghe PostObject sẽ không có notification; công cụ upload bằng multipart có thể chỉ tạo event hoàn tất là `CompleteMultipartUpload`. Trước khi chốt rule, hãy thử **đúng SDK/công cụ upload mà ứng dụng sẽ dùng**.
+Match events to the **actual upload method**, not just file extensions. If mobile apps use PUT, listening only to `PostObject` catches nothing; multipart tools finalize with `CompleteMultipartUpload`. Test with the **exact SDK/uploader your app uses** before locking down rules.
 
-## 4. Ba cách tích hợp OSS events
+## 4. Three Ways to Integrate OSS Events
 
-### 4.1. OSS Event Notification → SMQ queue hoặc HTTP endpoint
+### 4.1. OSS Event Notification → SMQ Queue or HTTP Endpoint
 
-Với cơ chế thông báo OSS qua **SMQ (Simple Message Queue, trước đây là MNS)**:
+Using **SMQ (Simple Message Queue, formerly MNS)**:
 
 ~~~mermaid
 flowchart LR
   OSS["OSS bucket: uploads/"] --> RULE["Event Notification Rule"]
   RULE --> SMQ["SMQ event/topic + subscription"]
-  SMQ --> Q["SMQ queue hoặc HTTP endpoint"]
-  Q --> W["Worker trên ECS/ACK/Function"]
-  W --> DB["DB trạng thái"]
+  SMQ --> Q["SMQ queue or HTTP endpoint"]
+  Q --> W["Worker on ECS/ACK/Function"]
+  W --> DB["State DB"]
   W --> DEST["OSS processed/"]
   DLQ["DLQ/failed-job store"] -.-> W
 ~~~
 
-Bạn chọn **Event Type**, phạm vi object theo **Prefix/Suffix** và **Endpoint**. SMQ chuyển notification đến hàng đợi hoặc HTTP endpoint theo rule/subscription. Consumer có thể là một worker lâu dài trên ECS/ACK hoặc function được kích hoạt ở lớp tích hợp khác.
+You choose **Event Type**, **Prefix/Suffix** scope, and **Endpoint**. SMQ routes notifications to queues or HTTP endpoints per rule/subscription. Consumers can be long-running ECS/ACK workers or functions triggered downstream.
 
-**Ưu điểm:** queue đệm tải, worker chủ động kiểm soát concurrency, retry và tiến độ; phù hợp xử lý lâu hoặc cần bảo đảm job có thể chạy lại. **Chi phí:** có phí SMQ và tài nguyên worker, cần quản trị queue/topic/subscription, timeout, số lần retry và DLQ.
+**Advantages:** queues buffer bursts, letting workers control concurrency, retries, and progress; great for long jobs or replayable pipelines. **Costs:** SMQ and worker compute fees, plus managing queues/topics/subscriptions, timeouts, retries, and DLQs.
 
-Theo tài liệu OSS Event Notification cập nhật 23/09/2026, notification có thể không gửi thành công đến SMQ; OSS có cơ chế phản hồi `x-oss-event-status` (Base64) để kiểm tra tình trạng gửi sự kiện khi API hỗ trợ. **Không xem upload success tự động là bằng chứng consumer đã nhận được notification.**
+Per OSS Event Notification docs updated September 23, 2026, notifications can fail to deliver to SMQ; OSS provides `x-oss-event-status` (Base64) in responses where supported to check delivery status. **Never equate upload success with guaranteed consumer receipt.**
 
-### 4.2. OSS native trigger → Function Compute
+### 4.2. Native OSS Trigger → Function Compute
 
-Với **native OSS trigger** trong Function Compute:
+With a **native OSS trigger** in Function Compute:
 
-- Tạo một function xử lý event.
-- Chọn loại trigger **OSS**, bucket nguồn, event type, object prefix/suffix và vai trò dịch vụ cần thiết.
-- Function được gọi khi event phù hợp xảy ra.
-- Function và bucket phải ở **cùng Region**; **native trigger tối đa 10/bucket** theo tài liệu hiện hành.
-- Một native trigger hỗ trợ **một prefix và một suffix**; không hỗ trợ **regular expression** hoặc wildcard trong chuỗi prefix/suffix.
-- Các cấu hình native cùng bucket có **vùng khớp sự kiện trùng lấn** có thể bị từ chối nhằm tránh cùng một event gọi nhiều trigger native. Muốn nhiều workflow cùng nhận một event, cân nhắc EventBridge.
+- Create a handler function.
+- Pick **OSS** trigger, source bucket, event types, object prefix/suffix, and service role.
+- Function invokes automatically on matching events.
+- Bucket and function must reside in the **same Region**; current docs cap **native triggers at 10 per bucket**.
+- Each native trigger supports **one prefix and one suffix**; **regular expressions** and wildcards inside prefixes/suffixes are unsupported.
+- Native triggers on the same bucket with **overlapping event match scopes** can be rejected to avoid duplicate invocations. For fan-out across workflows, consider EventBridge.
 
 ~~~mermaid
 flowchart LR
   U["Upload source/photo.jpg"] --> OSS["OSS bucket"]
   OSS -->|"Native OSS trigger: source/ + .jpg"| FC["Function Compute"]
   FC -->|"GetObject → resize"| OBJ["OSS processed/photo.webp"]
-  FC -->|"Ghi trạng thái"| DB["RDS / metadata"]
-  OBJ -.->|"Output không khớp prefix source/"| OSS
+  FC -->|"Update status"| DB["RDS / metadata"]
+  OBJ -.->|"Output outside source/ prefix"| OSS
 ~~~
 
-**Ưu điểm:** không cần quản lý máy chủ worker cố định, dễ tạo pipeline xử lý nhẹ. **Giới hạn:** concurrency/timeout/function memory và quota cần đo; job quá dài hoặc cần replay/điều phối nhiều bước có thể phù hợp hơn với queue và workflow engine.
+**Advantages:** zero worker server management, fast setup for lightweight pipelines. **Limits:** watch concurrency, timeouts, memory, and quotas; long-running or multi-stage workflows often fit queues and workflow engines better.
 
-### 4.3. EventBridge-based OSS trigger → Function Compute hoặc downstream
+### 4.3. EventBridge-Based OSS Trigger → Function Compute or Downstream
 
-**EventBridge-based OSS trigger** phù hợp khi cần nhiều prefix/suffix, routing linh hoạt, nhiều consumer hoặc xử lý khác Region theo tính năng hỗ trợ.
+**EventBridge-based OSS triggers** fit multi-prefix/suffix filters, flexible routing, fan-out to multiple consumers, or supported cross-Region setups.
 
-Theo tài liệu Function Compute cập nhật 15/04/2026:
+Per Function Compute docs updated April 15, 2026:
 
-- Hỗ trợ **nhiều** giá trị prefix và suffix trên một trigger, nhưng không dùng **regex/fuzzy matching** cho prefix/suffix.
-- Cho phép nhiều EventBridge triggers có cùng điều kiện mà không bắt buộc semantic uniqueness như native.
-- Có thể mở rộng khi vượt hạn mức **10 native OSS triggers/bucket**; EventBridge-based OSS triggers có quota riêng (trang tài liệu hiện hành nêu tối đa **50**).
-- Trigger EventBridge có thể cần khoảng **30 giây** sau khi tạo trước khi bắt đầu hoạt động.
-- Có tùy chọn **Sync Invocation** hoặc **Async Invocation** và **Push Format** như **CloudEvents/RawData**; payload khác native OSS trigger.
-- Có khả năng routing cross-region trong các phương án được hỗ trợ, cần thiết kế quyền, phí và data residency.
+- Supports **multiple** prefix and suffix values per trigger (still no **regex/fuzzy matching**).
+- Allows multiple EventBridge triggers with identical conditions without native semantic-uniqueness blocks.
+- Scales past the **10 native OSS triggers/bucket** cap; EventBridge-based triggers carry a separate quota (current docs cite up to **50**).
+- Newly created EventBridge triggers may take roughly **30 seconds** to become active.
+- Offers **Sync** or **Async Invocation** and **Push Formats** such as **CloudEvents / RawData**; payload structure differs from native triggers.
+- Supports cross-Region routing in supported patterns—account for permissions, transfer fees, and data residency.
 
-| Tiêu chí | OSS → SMQ | Native OSS → FC | EventBridge-based OSS → FC |
+| Criterion | OSS → SMQ | Native OSS → FC | EventBridge-based OSS → FC |
 | --- | --- | --- | --- |
-| Đích nhận | Queue/HTTP theo subscription | Function Compute | Function qua EventBridge, routing linh hoạt |
-| Buffer/worker scaling | Queue đệm, worker kiểm soát | FC scale theo invocation/quota | EventBridge + FC theo thiết lập sync/async |
-| Multiple consumers | Tạo nhiều subscriptions/routing theo cấu hình | Hạn chế vùng event trùng lấn | Dễ fan-out hơn qua rules/targets |
-| Prefix/suffix | Rule theo nguồn, kiểm tra match rules | Một prefix và một suffix | Nhiều prefix/suffix, không regex |
-| Region | Kiểm tra vùng OSS/SMQ hỗ trợ | Bucket và function **cùng Region** | Có phương án liên Region theo hỗ trợ |
-| Payload | OSS event notification, có encoding tại SMQ | OSS event JSON `events[]` | CloudEvents hoặc RawData |
-| Khi chọn | Batch lâu, retry/DLQ, throughput biến động | Chuyển đổi file nhẹ, pipeline đơn giản | Nhiều route, đa consumer, điều kiện phức tạp hơn |
+| Target | Queue/HTTP via subscription | Function Compute | Function via EventBridge, flexible routing |
+| Buffering / scaling | Queue buffers bursts; worker controls rate | FC scales by invocations/quotas | EventBridge + FC per sync/async config |
+| Multiple consumers | Multiple subscriptions/routes per config | Blocked on overlapping event scopes | Clean fan-out via rules/targets |
+| Prefix/suffix | Source rule filters | Single prefix and single suffix | Multiple prefixes/suffixes, no regex |
+| Region | Check OSS/SMQ regional support | Bucket and function **same Region** | Cross-Region options where supported |
+| Payload | OSS notification JSON (encoded in SMQ) | Native OSS JSON `events[]` | CloudEvents or RawData |
+| Best for | Long batches, retries/DLQ, spiky loads | Lightweight transforms, simple pipelines | Multi-route, fan-out, richer rules |
 
-Các quota khác nhau giữa **OSS Event Notification rules**, **native FC triggers** và **EventBridge triggers**; đừng lấy một giá trị của cơ chế này áp cho cơ chế khác. Kiểm tra quota/Region trong Console trước khi triển khai.
+Quotas differ across **OSS Event Notification rules**, **native FC triggers**, and **EventBridge triggers**—never apply one limit to another. Check Console quotas in your Region before deploying.
 
-## 5. Định dạng payload: OSS notification và EventBridge CloudEvents
+## 5. Payload Formats: Native OSS Notification vs. EventBridge CloudEvents
 
-### 5.1. Một thông báo native OSS gồm gì?
+### 5.1. What's Inside a Native OSS Notification?
 
-OSS event notification dùng cấu trúc JSON có **mảng `events`**. Ví dụ dưới đây là payload **đã giải mã, rút gọn**, mang thông tin minh họa, không phải event có thật:
+OSS event notifications use JSON containing an **`events` array**. The sample below is **decoded, truncated, and synthetic**, not a live event:
 
 ~~~json
 {
@@ -222,37 +222,37 @@ OSS event notification dùng cấu trúc JSON có **mảng `events`**. Ví dụ 
 }
 ~~~
 
-**Cách hiểu từng trường:**
+**Field breakdown:**
 
-| Trường | Ý nghĩa | Dùng trong xử lý |
+| Field | Meaning | Usage in Handler |
 | --- | --- | --- |
-| `events[]` | Một notification có thể chứa nhiều bản ghi | Xử lý **từng event**, không mặc định chỉ có `events[0]` |
-| `eventName` | Loại thao tác, ví dụ `ObjectCreated:PutObject` | Lọc các thao tác mà pipeline hỗ trợ |
-| `eventSource` | Nguồn sự kiện OSS `acs:oss` | Kiểm tra loại nguồn dữ liệu |
-| `eventTime` | Thời gian xảy ra theo ISO 8601/UTC | Tracing, điều tra thứ tự, không dùng làm khóa duy nhất |
-| `oss.bucket.name` | Bucket nguồn | Xác định đúng tài nguyên và quyền |
-| `oss.object.key` | Object key | Đường dẫn logic cần xử lý, không phải local filesystem path |
-| `oss.object.size` | Kích thước object | Kiểm tra giới hạn workload trước khi download |
-| `oss.object.eTag` | ETag của object tại thao tác | Tín hiệu đối chiếu, **không luôn là MD5** |
-| `oss.ruleId` | Rule đã phát thông báo | Truy vết rule/pipeline |
-| `region` | Region của bucket | Tạo client OSS đúng endpoint/Region |
-| `responseElements.requestId` | ID request OSS | Điều tra lỗi, correlation, không mặc định là event ID duy nhất |
+| `events[]` | One notification can hold multiple records | Loop over **every event**; never hardcode `events[0]` alone |
+| `eventName` | Operation type, e.g., `ObjectCreated:PutObject` | Filter to operations your pipeline handles |
+| `eventSource` | OSS source `acs:oss` | Validate event origin |
+| `eventTime` | ISO 8601/UTC timestamp | Tracing and diagnostics; never use as unique key |
+| `oss.bucket.name` | Source bucket | Target exact resource and permissions |
+| `oss.object.key` | Object key | Logical key to fetch, not a local filesystem path |
+| `oss.object.size` | Object byte size | Guard workload limits before downloading |
+| `oss.object.eTag` | Object ETag at event time | Reference validator; **not always MD5** |
+| `oss.ruleId` | Rule that emitted the notice | Trace rule/pipeline |
+| `region` | Bucket Region | Initialize OSS client with matching endpoint/Region |
+| `responseElements.requestId` | OSS request ID | Debugging and correlation; not guaranteed unique event ID |
 
-Payload thực tế có thể còn trường `deltaSize`, `objectMeta`, `position`, `readFrom`, `readTo`, `xVars` và thông tin identity tùy thao tác. **Không bắt buộc mọi trường tùy chọn phải xuất hiện**. Consumer phải validate những trường cần thiết và bỏ qua trường mới chưa dùng một cách có kiểm soát.
+Real payloads may include `deltaSize`, `objectMeta`, `position`, `readFrom`, `readTo`, `xVars`, and identity fields depending on operation. **Optional fields are not guaranteed to appear.** Validate required fields and ignore unknown additions gracefully.
 
-### 5.2. Khi nhận qua SMQ, cần hiểu tầng mã hóa
+### 5.2. SMQ Delivery Encoding Layers
 
-Tài liệu OSS Event Notification mô tả notification payload ở **dạng JSON được Base64 encode**. Ngoài ra bản thân SMQ envelope còn có thông tin queue/topic và delivery. Tùy **SDK/đích push**, consumer có thể nhận:
+OSS Event Notification docs describe notification payloads as **Base64-encoded JSON**. SMQ wraps this in its own queue/topic delivery envelope. Depending on **SDK/push target**, consumers may receive:
 
-1. Một SMQ message có trường chứa **Base64-encoded JSON** → giải mã Base64 rồi parse JSON.
-2. Một chuỗi JSON đã được thư viện SMQ giải mã → parse trực tiếp.
-3. Một callback HTTP có envelope riêng → trước hết xác thực/parse envelope và trích body đúng tài liệu.
+1. An SMQ message holding a **Base64-encoded JSON** field → Base64-decode, then parse JSON.
+2. Pre-decoded JSON string unpacked by an SMQ library → parse directly.
+3. HTTP callback with a custom envelope → verify/parse envelope first, extract body per docs.
 
-**Không decode Base64 hai lần theo cảm tính.** Trong bước kiểm thử, log **chỉ metadata an toàn** của envelope và kiểm tra dữ liệu thực tế theo định dạng API/SDK đã chọn. Không in toàn bộ message nếu chứa tên file hoặc metadata nhạy cảm.
+**Never guess and double-decode Base64.** During testing, log **safe envelope metadata only** and verify exact structure against your chosen SDK/target before writing production parsers. Never dump full messages containing sensitive filenames.
 
-### 5.3. EventBridge: CloudEvents khác native JSON
+### 5.3. EventBridge: CloudEvents Differ from Native JSON
 
-Một EventBridge-based OSS trigger có thể dùng **CloudEvents**. Khái niệm ví dụ (các giá trị minh họa):
+EventBridge OSS triggers can deliver **CloudEvents**. Conceptual example (synthetic values):
 
 ~~~json
 {
@@ -265,7 +265,7 @@ Một EventBridge-based OSS trigger có thể dùng **CloudEvents**. Khái niệ
   "datacontenttype": "application/json",
   "data": {
     "eventName": "ObjectCreated:PutObject",
-    "eventSource": "acs:oss",
+    "eventSource": "acs.oss",
     "oss": {
       "bucket": { "name": "learning-uploads-example" },
       "object": { "key": "source/photo.jpg", "size": 12345 }
@@ -275,27 +275,27 @@ Một EventBridge-based OSS trigger có thể dùng **CloudEvents**. Khái niệ
 }
 ~~~
 
-**Điểm khác biệt:** CloudEvents đặt **`source`, `type`, `id`, `subject`** ở envelope, còn thông tin OSS thường nằm trong **`data`**. Một **native trigger** nhận kiểu `{"events": [...]}`. Với EventBridge **RawData**, cấu trúc đầu vào lại khác. Trước khi viết handler, phải chọn chính xác **Push Format** và dùng event mẫu từ sản phẩm/Region tương ứng.
+**Key difference:** CloudEvents places **`source`, `type`, `id`, `subject`** on the outer envelope while OSS details sit under **`data`**. A **native trigger** receives `{"events": [...]}`. EventBridge **RawData** differs again. Pick your **Push Format** upfront and test with real sample payloads from your Region.
 
-Không dùng cùng một parser cho mọi trigger mà không có bước nhận dạng payload; tránh lỗi `KeyError: events` hoặc xử lý nhầm `data` thành danh sách. **Các event ví dụ nhằm minh họa schema, không phải contract bất biến**; có thể có extension fields, tên trường và nested structure khác nhau theo sự kiện/phiên bản.
+Never run the exact same parser across trigger types without format detection, or you will hit `KeyError: events` or misparse `data`. **Sample schemas are illustrative, not frozen contracts**—extension fields and nesting can vary by event and version.
 
-### 5.4. Event payload không phải sự thật cuối cùng
+### 5.4. Event Payloads Are Not Final State Truth
 
-Event `ObjectCreated:PutObject` mô tả hành động đã xảy ra ở thời điểm `T1`. Nếu một uploader khác **ghi đè cùng key** vào `T2` trước khi worker chạy ở `T3`, lệnh `GetObject(bucket, key)` có thể đọc **nội dung mới**, không phải nội dung của event cũ.
+`ObjectCreated:PutObject` describes an event at `T1`. If another uploader **overwrites the same key** at `T2` before a worker runs at `T3`, `GetObject(bucket, key)` reads the **new bytes**, not the `T1` upload.
 
-Để tránh xử lý sai version:
+To avoid processing the wrong version:
 
-- Ưu tiên **object key bất biến**, ví dụ `source/asset-123/upload-uuid/original.jpg`.
-- Nếu bucket bật **versioning**, dùng **version ID** tương ứng khi nó được cung cấp và quyền/API cho phép; nếu event không chứa version ID đáng tin, đối soát DB/generation trước khi xử lý.
-- Dùng `HeadObject` để kiểm tra object hiện tồn tại, size/ETag/version khi phù hợp, nhưng **ETag không thay thế checksum nội dung được ứng dụng xác minh**.
-- Tránh suy ra thứ tự cập nhật chỉ từ `eventTime` hoặc thời điểm message đến.
-- Consumer xử lý delete/overwrite cần mô hình **generation**, tombstone hoặc trạng thái mong đợi, không thực thi lệnh hủy theo mọi event cũ.
+- Prefer **immutable object keys**, e.g., `source/asset-123/upload-uuid/original.jpg`.
+- With **versioning**, fetch by exact **version ID** when provided and permitted; otherwise cross-check DB/generation before processing.
+- Use `HeadObject` to inspect current existence, size/ETag/version, remembering **ETag never replaces app-verified content checksums**.
+- Never rely solely on `eventTime` or message arrival order to determine write ordering.
+- Delete/overwrite consumers need **generation**, tombstone, or expected-state models rather than blindly applying stale events.
 
-## 6. Prefix/suffix filtering và chống vòng lặp trigger
+## 6. Prefix/Suffix Filtering and Preventing Trigger Loops
 
-### 6.1. Prefix và suffix là so khớp chuỗi
+### 6.1. Prefixes and Suffixes Are Plain String Matches
 
-Một quy ước key:
+Sample key convention:
 
 ~~~text
 source/
@@ -310,177 +310,177 @@ quarantine/
   suspicious-file-id
 ~~~
 
-Cấu hình trigger cho avatar:
+Trigger config for avatars:
 
-| Trường | Giá trị ví dụ | Ý nghĩa |
+| Field | Example Value | Meaning |
 | --- | --- | --- |
-| Bucket | `learning-uploads-example` | Bucket đầu vào |
-| **Object Prefix** | `source/avatars/` | Chỉ các key bắt đầu bằng chuỗi này |
-| **Object Suffix** | `.jpg` | Chỉ các key kết thúc bằng `.jpg` |
-| Event Type | `ObjectCreated:PutObject` hoặc thêm `PostObject`/`CompleteMultipartUpload` nếu dùng | Chỉ lúc upload phù hợp hoàn tất |
-| Output Key | `processed/avatars/.../a-160.webp` | Nằm ngoài vùng lọc |
+| Bucket | `learning-uploads-example` | Input bucket |
+| **Object Prefix** | `source/avatars/` | Keys starting with this string |
+| **Object Suffix** | `.jpg` | Keys ending with `.jpg` |
+| Event Type | `ObjectCreated:PutObject` (plus `PostObject`/`CompleteMultipartUpload` if used) | Fires when matching uploads finish |
+| Output Key | `processed/avatars/.../a-160.webp` | Safely outside filter scope |
 
-Prefix **không bắt đầu bằng dấu `/`**. Đây không phải đường dẫn hệ điều hành: `source/avatars/` là chuỗi đầu của **object key**, không phải thư mục có inode. Suffix cũng là chuỗi; `.jpg` **không** thay cho regex như `.*\.(jpg|jpeg)$`. Với nhiều đuôi `.jpg`, `.jpeg`, `.png`, cần nhiều trigger/rule hoặc EventBridge nhiều suffix theo giới hạn hỗ trợ.
+Prefixes **never begin with `/`**. `source/avatars/` is the leading substring of the **object key**, not an OS directory. Suffixes are literal strings too: `.jpg` is **not** a regex like `.*\.(jpg|jpeg)$`. Supporting `.jpg`, `.jpeg`, and `.png` requires multiple triggers/rules or EventBridge multi-suffix rules within quota.
 
-**Ví dụ:** prefix `ab` khớp cả `ab/file.jpg` và `abc.jpg`, không khớp `a/b.jpg`. Vì vậy nên dùng `source/avatars/` có dấu `/` cuối khi muốn ranh giới logic rõ ràng.
+**Example:** prefix `ab` matches both `ab/file.jpg` and `abc.jpg`, not `a/b.jpg`. Always include a trailing `/` like `source/avatars/` for clean logical isolation.
 
-### 6.2. Trigger loop gây hậu quả gì?
+### 6.2. Consequences of a Trigger Loop
 
-Nếu rule bắt mọi `ObjectCreated:*` trên toàn bucket, function nhận `source/a.jpg` rồi ghi `processed/a.webp`. Thao tác ghi output cũng tạo `ObjectCreated:PutObject`, function tiếp tục xử lý output, tạo `processed/processed/a.webp`... dẫn đến:
+If a rule listens to `ObjectCreated:*` bucket-wide, a function reading `source/a.jpg` and writing `processed/a.webp` fires another `ObjectCreated:PutObject`—causing it to re-process `processed/a.webp` into `processed/processed/a.webp` endlessly:
 
-- **Vòng lặp đệ quy** tạo object mới và tiêu tốn invocation/function time.
-- **Phí OSS PUT/GET, lưu trữ, SMQ/EventBridge** tăng mạnh.
-- Có thể tạo hàng đợi/backlog và làm cạn quota concurrency.
-- Khó xóa các artifact vì mỗi lần thao tác lại có thể kích hoạt event khác.
+- **Recursive explosion** of objects and function invocations.
+- Runaway **OSS PUT/GET, storage, and SMQ/EventBridge bills**.
+- Massive backlogs exhausting concurrency quotas.
+- Painful cleanup because deleting or moving objects can trigger more events.
 
-**Giải pháp:** dùng prefix nguồn hẹp và output prefix **không thể khớp**. Nếu cần nhiều bước, định nghĩa rõ:
+**Fix:** narrow source prefixes and write outputs to **non-matching prefixes**. For multi-stage pipelines, enforce strict stage isolation:
 
 ~~~text
 source/      -> validation / thumbnail creation
-validated/   -> transcoding, nếu đây là stage tiếp theo
-processed/   -> kết quả cuối, KHÔNG có trigger xử lý lại
-errors/      -> artifact lỗi / dead-letter materialization, tránh trigger
+validated/   -> transcoding (if next stage exists)
+processed/   -> final output, NO re-processing triggers
+errors/      -> error artifacts / DLQ dumps, no triggers
 ~~~
 
-Nếu phải ghi vào cùng prefix vì nghiệp vụ đặc biệt, dùng **marker metadata/state** và bộ lọc bổ sung bên trong consumer, nhưng không chỉ dựa vào kiểm tra trong code để phòng toàn bộ chi phí do trigger loop.
+If business constraints force writing back into the same prefix, use **metadata/state markers** and early consumer exits—never rely solely on application code to contain trigger-loop billing risk.
 
-### 6.3. Native trigger có quy tắc chống trùng cấu hình
+### 6.3. Native Trigger Anti-Overlap Rules
 
-Với **native OSS triggers**, Alibaba Cloud có kiểm tra những tổ hợp **event type + prefix + suffix** trùng nhau hoặc giao nhau về phạm vi match. Một trigger lắng nghe `oss:ObjectCreated:*` có thể xung đột với trigger cụ thể `oss:ObjectCreated:PutObject` nếu phạm vi object trùng.
+For **native OSS triggers**, Alibaba Cloud checks for overlapping **event type + prefix + suffix** scopes. A trigger on `oss:ObjectCreated:*` can conflict with `oss:ObjectCreated:PutObject` on overlapping keys.
 
-Muốn cùng một upload kích hoạt **hai xử lý độc lập** như tạo thumbnail và gửi event audit, tránh cố tạo hai native triggers chồng nhau; cân nhắc:
+When one upload must drive **two independent workflows** (e.g., thumbnailing + audit), avoid colliding native triggers; instead use:
 
-- Một native trigger **điều phối** rồi đưa hai công việc vào queue riêng; hoặc
-- EventBridge-based OSS trigger/rule hỗ trợ fan-out; hoặc
-- Thiết kế pipeline thành các **stage prefix** riêng.
+- One orchestrating native trigger dispatching to separate queues; or
+- EventBridge OSS triggers/rules supporting fan-out; or
+- Distinct **stage prefixes**.
 
-Điểm cần nhớ: **native OSS trigger tối đa 10/bucket và một prefix/suffix**, còn EventBridge-based OSS trigger hỗ trợ nhiều prefix/suffix với hạn mức khác. Nếu vượt, **không** tạo hàng chục triggers cùng match cả bucket rồi phụ thuộc vào xử lý ở code.
+Remember: **native triggers cap at 10/bucket with one prefix/suffix**, whereas EventBridge triggers allow multiple prefixes/suffixes under higher quotas. Never dodge limits by attaching dozens of bucket-wide triggers filtered only inside code.
 
-## 7. Xử lý tin cậy: at-least-once, idempotency, retry và DLQ
+## 7. Reliable Processing: At-Least-Once, Idempotency, Retries, and DLQ
 
-### 7.1. Vì sao đúng event vẫn có thể bị xử lý lặp?
+### 7.1. Why Can the Same Event Run Twice?
 
-Ngay cả khi bạn chỉ nghe `CompleteMultipartUpload`, một hệ thống bất đồng bộ vẫn có thể có:
+Even listening strictly to `CompleteMultipartUpload`, async distributed pipelines experience:
 
-- Notification bị **gửi lặp** hoặc consumer nhận lại do retry.
-- Worker xử lý thành công nhưng **chết trước khi ACK** queue.
-- Hàm timeout, nền tảng gọi lại theo async retry policy.
-- Hai message khác nhau cùng tham chiếu một object key do **overwrite/copy**.
-- Một event cũ tới **sau** event mới khi message bị trì hoãn hoặc không bảo đảm thứ tự.
+- **Duplicate deliveries** or consumer retries.
+- Worker succeeds then **crashes before ACKing** the queue.
+- Function timeouts triggering platform async retries.
+- Two distinct messages targeting one key due to **overwrites/copies**.
+- Stale events arriving **after** newer events under out-of-order delivery.
 
-Vì vậy cần thiết kế **at-least-once delivery + idempotent processing**, không trông chờ exactly-once ở cấp toàn pipeline.
+Design for **at-least-once delivery + idempotent execution**, never expecting end-to-end exactly-once transport.
 
-### 7.2. Mã định danh job không được chỉ dựa vào object key
+### 7.2. Job Identifiers Must Go Beyond Object Key
 
-Một đơn vị xử lý logic có thể được định danh bằng:
+Identify logical work units via:
 
 ~~~text
 operation = "image-thumbnail-v2"
 bucket = "learning-uploads-example"
 objectKey = "source/avatars/user-001/upload-uuid-456/a.jpg"
-generation = "upload-uuid-456"  # do backend tạo, bất biến
+generation = "upload-uuid-456"  # backend-generated, immutable
 processingKey = operation + ":" + bucket + ":" + objectKey + ":" + generation
 ~~~
 
-Nếu dùng **bucket + key** mà key thường xuyên bị overwrite, event mới sẽ bị xem như trùng và bỏ mất công việc. Nếu chỉ dùng `requestId`, việc tạo event trùng hoặc gọi lại không nhất thiết map đúng một job nghiệp vụ. Hãy xác định **object identity/version** phù hợp với cơ chế upload và đặt khóa idempotency theo **tác vụ cần làm**.
+Keying strictly by **`bucket + key`** causes overwrites to look like duplicates and skip valid work. Keying solely by `requestId` breaks across retries or duplicate deliveries. Anchor idempotency keys on **operation + object identity/generation**.
 
-### 7.3. State machine cho object pipeline
+### 7.3. Object Pipeline State Machine
 
 ~~~mermaid
 stateDiagram-v2
-  [*] --> Pending: Backend cấp upload token/key
-  Pending --> Uploaded: Upload hoàn tất / nhận event
-  Uploaded --> Validating: Worker lấy quyền xử lý
-  Validating --> Rejected: Sai định dạng / scan fail
-  Validating --> Processing: File hợp lệ
-  Processing --> Ready: Artifact + metadata commit thành công
-  Processing --> Retryable: Lỗi tạm thời / timeout
-  Retryable --> Processing: Retry có giới hạn + lease
-  Retryable --> Failed: Hết retry budget
+  [*] --> Pending: Backend issues upload token/key
+  Pending --> Uploaded: Upload finishes / event arrives
+  Uploaded --> Validating: Worker claims processing lease
+  Validating --> Rejected: Invalid format / scan fail
+  Validating --> Processing: Valid file
+  Processing --> Ready: Artifact + metadata committed
+  Processing --> Retryable: Transient error / timeout
+  Retryable --> Processing: Bounded retry + lease
+  Retryable --> Failed: Retry budget exhausted
   Rejected --> [*]
-  Failed --> DLQ: Chuyển kiểm tra thủ công
+  Failed --> DLQ: Route to manual inspection
   Ready --> [*]
 ~~~
 
-Một record metadata ví dụ:
+Sample metadata record:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| `assetId` | `asset-123` | Định danh file trong ứng dụng |
-| `bucket` | `learning-uploads-example` | Bucket thực tế |
-| `objectKey` | `source/avatars/.../a.jpg` | Key gốc bất biến |
-| `sourceGeneration` | `upload-uuid-456` | Phân biệt các lần upload/overwrite |
-| `state` | `PROCESSING` | Trạng thái hiện tại |
-| `attempt` | `3` | Số lần thử |
-| `workerLeaseUntil` | Timestamp | Hết hạn nếu worker chết |
-| `outputKey` | `processed/avatars/.../a-160.webp` | Đích đã xử lý |
-| `lastError` | `OSS_THROTTLED` | Lỗi xử lý gần nhất (không ghi secrets) |
+| `assetId` | `asset-123` | App file identifier |
+| `bucket` | `learning-uploads-example` | Real bucket |
+| `objectKey` | `source/avatars/.../a.jpg` | Immutable source key |
+| `sourceGeneration` | `upload-uuid-456` | Distinguishes uploads/overwrites |
+| `state` | `PROCESSING` | Current state |
+| `attempt` | `3` | Retry counter |
+| `workerLeaseUntil` | Timestamp | Expires if worker crashes |
+| `outputKey` | `processed/avatars/.../a-160.webp` | Processed artifact |
+| `lastError` | `OSS_THROTTLED` | Latest failure reason (no secrets) |
 
-### 7.4. Quy tắc commit và ACK
+### 7.4. Commit and ACK Ordering
 
-Với SMQ queue hoặc consumer tự quản:
+For SMQ queues or custom workers:
 
-1. Receive message và xác minh schema/source/bucket/key.
-2. Đọc job record, kiểm tra event có thuộc upload/generation đang mong đợi.
-3. **Claim lease** bằng conditional update, không xử lý đồng thời một asset trên nhiều worker nếu có thể.
-4. Thực hiện scan/transform với **output key versioned** hoặc key theo job/attempt; không công khai file chưa kiểm chứng.
-5. Upload output và xác nhận từ OSS; ghi metadata output, checksum và trạng thái `READY` bằng giao dịch/idempotent CAS.
-6. Chỉ sau khi commit durable thành công mới **DeleteMessage/ACK** queue.
-7. Nếu thao tác giữa chừng lỗi tạm thời, **không ACK như thành công**; để queue retry sau visibility timeout hoặc requeue an toàn.
-8. Nếu lỗi vĩnh viễn hoặc hết retry budget, ghi `FAILED/REJECTED` và gửi DLQ/manual review; sau đó xử lý ACK theo chính sách để tránh retry vô tận.
+1. Receive message and validate schema/source/bucket/key.
+2. Fetch job record and confirm event matches expected upload/generation.
+3. **Claim a lease** via conditional update to prevent concurrent processing of the same asset.
+4. Scan/transform into **versioned output keys** (or per-job/attempt keys); never publish unverified files.
+5. Upload output, confirm with OSS, and atomically commit metadata, checksum, and `READY` via transaction / idempotent CAS.
+6. **DeleteMessage/ACK** the queue **only after durable commit**.
+7. On transient mid-flight errors, **do not ACK**; let visibility timeout redeliver or safely requeue.
+8. On permanent errors or exhausted retries, mark `FAILED/REJECTED`, send to DLQ/manual triage, and ACK per policy to stop infinite poison-pill loops.
 
-**Race condition:** object đã xử lý xong và ghi DB `READY` nhưng worker chết trước ACK. Message sẽ quay lại; consumer mới thấy processingKey đã hoàn tất và **ACK ngay mà không tạo output lần hai**.
+**Race condition:** worker finishes and commits DB `READY`, then dies before ACK. The queue redelivers; the next consumer sees `processingKey` is already `READY` and **ACKs immediately without regenerating output**.
 
-### 7.5. Retryable và non-retryable
+### 7.5. Retryable vs. Non-Retryable Errors
 
-| Loại lỗi | Ví dụ | Hành vi nên làm |
+| Error Class | Examples | Expected Behavior |
 | --- | --- | --- |
-| Tạm thời | OSS 5xx, network timeout, service throttling, FC temporary failure | Retry **exponential backoff + jitter**, có max attempts |
-| Tạm thời nhưng cần giới hạn | DB lock, queue lease timeout, rate-limit | Retry có điều phối và metrics; tránh storm |
-| Thiếu quyền | OSS 403 AccessDenied do policy sai | Báo lỗi cấu hình, sửa RAM; retry liên tục không tự giải quyết |
-| Không tồn tại | `NoSuchKey` sau delete/overwrite | Đối soát generation và current state trước khi retry |
-| Dữ liệu không hợp lệ | MIME/magic bytes sai, file quá lớn hoặc ảnh nén độc hại | `REJECTED`, không retry vô hạn |
-| Code/contract lỗi | Schema event không hỗ trợ, exception deterministic | DLQ/alert, sửa handler rồi replay |
-| Output đã có | Idempotency key `READY` | Bỏ qua xử lý lại, ACK an toàn |
+| Transient | OSS 5xx, network timeout, throttling, transient FC errors | Retry with **exponential backoff + jitter**, bounded max attempts |
+| Contention | DB locks, lease timeouts, rate limits | Coordinated retry with metrics; prevent retry storms |
+| Missing permissions | OSS `403 AccessDenied` from bad policy | Alert config error, fix RAM; blind retries won't help |
+| Missing object | `NoSuchKey` after delete/overwrite | Reconcile generation and live state before retrying |
+| Invalid payload | Bad MIME/magic bytes, oversized file, zip bomb | Mark `REJECTED`; stop retrying |
+| Code/contract bug | Unsupported event schema, deterministic crash | Send to DLQ/alert, patch handler, replay |
+| Output exists | Idempotency key already `READY` | Skip work, ACK cleanly |
 
-**Không dùng DLQ như một bản sao lưu đầy đủ.** Nó chỉ giữ message/sự kiện thất bại theo retention. Input/output bền vững vẫn cần OSS và metadata DB. Thiết kế công cụ **replay có kiểm soát** từ DLQ hoặc bằng cách quét/đối soát object sau khi sửa lỗi.
+**Never treat a DLQ as a permanent backup.** DLQs retain failed event messages only within TTL. Durable inputs/outputs live in OSS and metadata DBs. Build **controlled replay tooling** from DLQs or by scanning/reconciling objects post-fix.
 
-## 8. Thiết kế thứ tự và cơ chế đối soát
+## 8. Ordering and Reconciliation
 
-### 8.1. Event đến trễ hoặc out-of-order
+### 8.1. Late or Out-of-Order Events
 
-Giả sử cùng key `source/report.pdf`:
+Suppose writes hit the same key `source/report.pdf`:
 
 ~~~text
 T1: PutObject version/generation A
 T2: PutObject version/generation B
-T3: Consumer nhận event B trước
-T4: Consumer mới nhận event A
+T3: Consumer receives event B first
+T4: Consumer finally receives event A
 ~~~
 
-Nếu consumer xử lý event A bằng GetObject theo key mặc định tại T4, nó có thể lấy **B**. Nếu ghi `READY(A)` đè lên `READY(B)` thì metadata sai.
+If the consumer handles event A at T4 via unversioned `GetObject`, it fetches **B**—potentially overwriting `READY(B)` metadata with `READY(A)`.
 
-Khuyến nghị:
+Recommendations:
 
-- Chọn **immutable object key** cho mỗi upload, tạo bản mới thay vì overwrite cùng key.
-- Nếu cần overwrite, sử dụng **bucket versioning** và lưu version ID/generation đáng tin.
-- DB dùng **optimistic concurrency** hoặc generation-based compare-and-set; event cũ không thay state mới.
-- Tại thời điểm xử lý, đối chiếu **HeadObject** và metadata ứng dụng. Nếu current object không còn khớp, đánh dấu event **stale** và bỏ qua/đối soát.
-- Không dùng `eventTime` làm nguồn duy nhất xác định “event nào mới hơn”, vì clock, retry, delivery order và hoạt động nội bộ khác nhau.
+- Use **immutable object keys** per upload instead of overwriting keys.
+- If overwrites occur, enable **bucket versioning** and track reliable `versionId`/generation.
+- Enforce DB **optimistic concurrency** or generation-based compare-and-set so stale events never overwrite newer states.
+- At processing time, check **`HeadObject`** against app metadata; if current object mismatches, mark event **stale** and skip/reconcile.
+- Never rely solely on `eventTime` to order writes across clocks, retries, and async queues.
 
-### 8.2. Event notification không phải cơ chế backfill
+### 8.2. Event Notifications Are Not a Backfill Mechanism
 
-Khi tạo notification rule, đừng mặc định OSS phát event cho **toàn bộ object đã tồn tại từ trước**. Để xử lý dữ liệu lịch sử:
+Creating a notification rule does **not** retroactively emit events for pre-existing objects. To process historical files:
 
-1. Dùng **ListObjectsV2**, **OSS Inventory** hoặc công cụ quét có phân trang theo prefix.
-2. Đối chiếu database với bucket/key/version, tạo backfill jobs riêng theo quota.
-3. Không coi việc quét “list không còn thấy file” là bằng chứng file đã xóa ngay; xem versioning, delete marker và quyền.
-4. Trong quá trình chạy song song backfill và live events, sử dụng **cùng khóa idempotency** để tránh xử lý hai lần.
-5. Ghi watermark, số object đã duyệt, lỗi và retries; đừng chỉ dựa vào số lượng notification đã nhận.
+1. Scan prefixes via paginated **`ListObjectsV2`** or **OSS Inventory**.
+2. Diff DB state against live bucket/keys/versions and enqueue bounded backfill jobs.
+3. Never assume an object missing from a listing was deleted outright without checking versioning, delete markers, and permissions.
+4. During concurrent backfill and live events, share the **same idempotency keys** to avoid double work.
+5. Track watermarks, scanned counts, errors, and retries rather than trusting notification totals alone.
 
-### 8.3. Kiểm tra mất sự kiện bằng reconciliation định kỳ
+### 8.3. Catching Dropped Events via Periodic Reconciliation
 
-Đường OSS → SMQ/EventBridge/Function không nên là nguồn sự thật duy nhất của dữ liệu nghiệp vụ. Đặt tác vụ đối soát ví dụ mỗi giờ hoặc theo SLO:
+OSS → SMQ/EventBridge/Function should never be the sole source of business truth. Run periodic reconciliation (e.g., hourly or aligned with SLOs):
 
 ~~~text
 for asset in database where state in (PENDING, UPLOADED, PROCESSING):
@@ -491,87 +491,87 @@ for asset in database where state in (PENDING, UPLOADED, PROCESSING):
         mark_failed_or_expired(asset.id)
 ~~~
 
-Đây là **mã giả**, không phải API chạy trực tiếp. Có thể kết hợp OSS Inventory cho khối lượng lớn để giảm chi phí `LIST`. Bằng cách này, khi một thông báo bị mất, hệ thống vẫn phát hiện object có tồn tại mà chưa được xử lý.
+This is **pseudocode**, not runnable API calls. At large scale, pair with OSS Inventory to save `LIST` costs. If an event ever drops, reconciliation still finds and processes the stranded object.
 
-## 9. Thực hành A: OSS native trigger gọi Function Compute
+## 9. Lab A: Native OSS Trigger Invoking Function Compute
 
-Mục tiêu: upload ảnh vào bucket **private**, tạo notification cho Function Compute và ghi thumbnail sang prefix khác mà **không tạo trigger loop**.
+Goal: upload images to a **private** bucket, notify Function Compute, and write thumbnails to a separate prefix **without causing a trigger loop**.
 
-### 9.1. Môi trường và quyền
+### 9.1. Environment and Permissions
 
-| Thành phần | Giá trị mẫu |
+| Component | Sample Value |
 | --- | --- |
-| Region | `ap-southeast-1` (nếu tài khoản hỗ trợ) |
-| Bucket | `learning-event-lab-2026-a7f3` (tên phải duy nhất) |
-| ACL | Private; bật Block Public Access |
+| Region | `ap-southeast-1` (if supported on account) |
+| Bucket | `learning-event-lab-2026-a7f3` (must be globally unique) |
+| ACL | Private; Block Public Access enabled |
 | Input key | `source/avatars/lab-user-001/a.jpg` |
 | Output key | `processed/avatars/lab-user-001/a-160.webp` |
 | Function | `oss-thumbnail-event-lab` |
-| Native trigger | Event `PutObject, PostObject, CompleteMultipartUpload`; prefix `source/avatars/`; suffix `.jpg` |
+| Native trigger | Events `PutObject, PostObject, CompleteMultipartUpload`; prefix `source/avatars/`; suffix `.jpg` |
 | Service role | `AliyunOSSEventNotificationRole` |
-| Execution role | OSS GetObject nguồn, PutObject đích, ghi log được phép |
+| Execution role | Authorized OSS `GetObject` on source, `PutObject` on target, and logging |
 
-**Native trigger đòi hỏi bucket và function cùng Region.** Bài lab không sử dụng ảnh cá nhân thật, không cấp full OSS admin và không đổi bucket thành public-read để code function tải được object.
+**Native triggers require bucket and function in the same Region.** Never use real personal photos, grant full OSS admin, or switch the bucket to `public-read` just so function code can download objects.
 
-### 9.2. Bước 1 — Chuẩn bị bucket/source
+### 9.2. Step 1 — Prepare Bucket and Source
 
-1. Trong OSS Console, tạo bucket thử mới tại Region phù hợp; xác nhận **Private**.
-2. Chọn quy ước **`source/avatars/`** cho input và **`processed/avatars/`** cho output. Đây là prefix của object key; không cần tạo folder Linux.
-3. Chuẩn bị JPG test hợp lệ và không nhạy cảm.
-4. Cấp signed upload URL/STS từ backend với key do server sinh nếu muốn thử client trực tiếp.
+1. In OSS Console, create a lab bucket in the right Region; verify **Private**.
+2. Adopt **`source/avatars/`** for inputs and **`processed/avatars/`** for outputs (key prefixes only; no Linux folders needed).
+3. Prepare a valid, non-sensitive test JPG.
+4. Optionally issue signed upload URLs/STS from backend with server-created keys for direct client testing.
 
-### 9.3. Bước 2 — Tạo Function Compute
+### 9.3. Step 2 — Create the Function Compute Function
 
-Trong **Function Compute Console → Functions**, tạo function dùng runtime hỗ trợ Python 3/Node.js. Khởi đầu với handler chỉ **parse và log số event**, chưa chạy xử lý ảnh. Sau đó bổ sung:
+In **Function Compute Console → Functions**, create a Python 3/Node.js function. Start with a minimal handler that **parses and logs event counts** before adding image logic. Then add:
 
-1. Đọc source từ OSS với **execution role**.
-2. Kiểm tra signature/MIME thực, kích thước byte/pixel và metadata.
-3. Tạo thumbnail WebP 160 × 160 bằng thư viện hoặc OSS Image Processing.
-4. Ghi output vào `processed/avatars/...` và cập nhật metadata `READY` bằng idempotent commit.
-5. Ghi metric thời gian xử lý và lỗi; không log dữ liệu cá nhân, AccessKey hoặc presigned URL.
+1. Read source object via **execution role**.
+2. Validate magic-byte signature/true MIME, byte/pixel bounds, and metadata.
+3. Build a 160 × 160 WebP thumbnail via image library or OSS Image Processing.
+4. Write output to `processed/avatars/...` and commit `READY` idempotently.
+5. Emit duration and error metrics; never log PII, AccessKeys, or presigned URLs.
 
-**Vai trò dịch vụ kích hoạt** `AliyunOSSEventNotificationRole` khác với **execution role** có quyền đọc/ghi object. Phân quyền chúng riêng theo least privilege.
+The **trigger service role** `AliyunOSSEventNotificationRole` is distinct from the function's **execution role** reading/writing objects. Scope each by least privilege.
 
-### 9.4. Bước 3 — Tạo native OSS trigger
+### 9.4. Step 3 — Create the Native OSS Trigger
 
-1. Trong function chọn **Trigger → Create Trigger → OSS**.
-2. Chọn đúng bucket cùng Region.
-3. Chọn **Object Prefix = `source/avatars/`** (không có dấu `/` ở đầu) và **Suffix = `.jpg`**.
-4. Chọn sự kiện `oss:ObjectCreated:PutObject`, `oss:ObjectCreated:PostObject`, `oss:ObjectCreated:CompleteMultipartUpload` theo phương thức upload thật.
-5. Ủy quyền vai trò `AliyunOSSEventNotificationRole` khi Console yêu cầu.
-6. Lưu rule, kiểm tra trạng thái trigger và log invocation.
+1. Inside the function, open **Trigger → Create Trigger → OSS**.
+2. Select the matching same-Region bucket.
+3. Set **Object Prefix = `source/avatars/`** (no leading `/`) and **Suffix = `.jpg`**.
+4. Select `oss:ObjectCreated:PutObject`, `oss:ObjectCreated:PostObject`, and `oss:ObjectCreated:CompleteMultipartUpload` matching real uploads.
+5. Authorize `AliyunOSSEventNotificationRole` when prompted.
+6. Save rule and inspect trigger status and invocation logs.
 
-Nếu đã có native trigger match trùng/overlap cùng event, Console có thể từ chối vì semantic uniqueness. Khi muốn hai workflow cùng nhận một sự kiện, dùng EventBridge fan-out hoặc một function dispatch tới nhiều queue.
+If an existing native trigger overlaps the same event scope, Console rejects it for semantic uniqueness. For dual workflows on one event, use EventBridge fan-out or have one function fan out into queues.
 
-### 9.5. Bước 4 — Upload và kiểm thử
+### 9.5. Step 4 — Upload and Test
 
 ~~~text
-1. Upload source/avatars/lab-user-001/a.jpg bằng PutObject.
-2. Xác nhận OSS trả upload thành công.
-3. Mở Function Compute invocation logs.
-4. Xác minh eventName, oss.bucket.name và oss.object.key đúng.
-5. Ghi thumbnail vào processed/avatars/... rồi xác nhận không trigger lại.
-6. Thử upload multipart và xác nhận chọn CompleteMultipartUpload,
-   không xử lý InitiateMultipartUpload hoặc UploadPart.
-7. Gửi event giả lập trùng trong Function Test; output/DB không được trùng.
+1. Upload source/avatars/lab-user-001/a.jpg via PutObject.
+2. Confirm OSS returns upload success.
+3. Open Function Compute invocation logs.
+4. Verify eventName, oss.bucket.name, and oss.object.key match.
+5. Write thumbnail to processed/avatars/... and verify no re-trigger occurs.
+6. Test multipart upload and confirm only CompleteMultipartUpload triggers processing,
+   ignoring InitiateMultipartUpload and UploadPart.
+7. Replay a duplicate sample event in Function Test; verify no duplicate outputs/DB rows.
 ~~~
 
-| Case | Đầu vào | Kỳ vọng |
+| Case | Input | Expected |
 | --- | --- | --- |
-| JPG hợp lệ | `source/avatars/a.jpg` | Function nhận event hợp lệ |
-| Sai prefix | `processed/avatars/a.jpg` | Không kích hoạt rule nguồn |
-| Sai suffix | `source/avatars/a.png` | Không match `.jpg` |
-| Multipart | `source/avatars/b.jpg` | Xử lý sau CompleteMultipartUpload |
-| Trùng event | Gửi cùng payload hai lần | Không commit/output trùng |
-| File .jpg giả | Bytes không phải JPEG | `REJECTED`, không public |
-| Lỗi OSS tạm thời | GetObject 5xx | Retry có giới hạn/alert |
-| Event stale | Object đã có generation mới | Không ghi đè dữ liệu của generation mới |
+| Valid JPG | `source/avatars/a.jpg` | Function receives valid event |
+| Wrong prefix | `processed/avatars/a.jpg` | Source rule does not fire |
+| Wrong suffix | `source/avatars/a.png` | Does not match `.jpg` |
+| Multipart | `source/avatars/b.jpg` | Processed only after `CompleteMultipartUpload` |
+| Duplicate event | Same payload sent twice | Zero duplicate commits/outputs |
+| Fake `.jpg` | Non-JPEG bytes | `REJECTED`, never published |
+| Transient OSS error | `GetObject` 5xx | Bounded retry/alert |
+| Stale event | Newer object generation exists | Never overwrites newer generation data |
 
-Kết thúc lab bằng cách xóa trigger riêng, kiểm tra các invocation đã dừng, thu dọn function, object/bucket test và logs theo quyền; không xóa tài nguyên dùng chung.
+Wrap up the lab by deleting your lab trigger, confirming invocations cease, and cleaning up test functions, objects/buckets, and logs per permissions—never deleting shared resources.
 
-## 10. Thực hành B: OSS Event Notification → SMQ queue → worker
+## 10. Lab B: OSS Event Notification → SMQ Queue → Worker
 
-Với video vài GB, CPU processing dài hoặc cần điều khiển retry, **SMQ queue** giúp tách upload burst khỏi số worker đang chạy.
+For multi-GB videos, CPU-heavy work, or strict retry control, an **SMQ queue** decouples upload spikes from worker capacity.
 
 ~~~mermaid
 sequenceDiagram
@@ -582,72 +582,72 @@ sequenceDiagram
   participant DB as RDS
   participant OUT as OSS Output
   OSS->>EN: CompleteMultipartUpload
-  EN->>Q: Event qua topic/subscription
+  EN->>Q: Event via topic/subscription
   W->>Q: ReceiveMessage
   Q-->>W: Notification body
   W->>DB: Claim processingKey
   W->>OSS: Get source object
   W->>OUT: Put transformed object
-  W->>DB: Commit READY idempotent
-  W->>Q: DeleteMessage sau commit
-  Note over Q,W: Nếu chết trước ACK, message có thể redeliver
+  W->>DB: Idempotent commit READY
+  W->>Q: DeleteMessage after commit
+  Note over Q,W: If worker crashes before ACK, message redelivers
 ~~~
 
-### 10.1. Tạo queue
+### 10.1. Create the Queue
 
-Trong **SMQ Console → Queue Model → Queues → Create Queue**:
+In **SMQ Console → Queue Model → Queues → Create Queue**:
 
-- Chọn Region hỗ trợ, tạo `asset-video-queue-lab`.
-- Chọn **visibility timeout**, retention và retry/DLQ policy theo thời gian xử lý.
-- Với job dài, dùng lease extension hoặc xử lý theo segment để không mất ownership.
-- Giới hạn RAM permission worker chỉ nhận/delete queue cần thiết; role provisioning riêng quản lý queue/topic.
-- Đặt metric **backlog count**, **oldest message age**, retry và DLQ.
+- Pick a supported Region and create `asset-video-queue-lab`.
+- Configure **visibility timeout**, retention, and retry/DLQ policy matching job runtime.
+- For long jobs, renew leases or shard into segment jobs to avoid losing ownership.
+- Scope worker RAM rights strictly to receiving/deleting on this queue; keep queue/topic provisioning in a separate admin role.
+- Monitor **backlog count**, **oldest message age**, retries, and DLQ depth.
 
-### 10.2. Tạo OSS notification rule
+### 10.2. Create the OSS Notification Rule
 
-Trong **OSS Console → Buckets → [bucket] → Data Processing → Event Notification**:
+In **OSS Console → Buckets → [bucket] → Data Processing → Event Notification**:
 
-1. **Create Rule**, đặt tên `notify-video-upload`.
-2. Chọn event `CompleteMultipartUpload` (và PutObject/PostObject nếu thật sự dùng).
-3. Chọn prefix **`source/videos/`**, suffix **`.mp4`**.
-4. Chọn **Endpoint = Queue**, nhập tên queue đã tạo.
-5. Hoàn tất ủy quyền, kiểm tra SMQ **topic/subscription** trỏ tới queue.
-6. Thử upload một object mới khi rule đã hoạt động.
+1. **Create Rule**, named `notify-video-upload`.
+2. Select `CompleteMultipartUpload` (plus `PutObject`/`PostObject` only if actually used).
+3. Set prefix **`source/videos/`** and suffix **`.mp4`**.
+4. Select **Endpoint = Queue** and enter your queue name.
+5. Grant permissions and verify the SMQ **topic/subscription** routes to the queue.
+6. Upload a fresh test object once active.
 
-Tài liệu OSS cập nhật **07/05/2026** lưu ý rule có thể cần **khoảng 10 phút** để phát huy hiệu lực. Đừng vừa lưu xong đã kết luận hỏng nếu không thấy message ngay. Một số luồng tạo topic tự động nhưng **cần subscription** tới queue; kiểm tra đủ cả hai trong SMQ Console.
+OSS docs updated **May 7, 2026** note rules can take **roughly 10 minutes** to activate. Do not declare the setup broken seconds after saving. Some flows auto-create a topic that **still needs a queue subscription**—verify both in the SMQ Console.
 
-### 10.3. Receive, xử lý và ACK
+### 10.3. Receive, Process, and ACK
 
 ~~~text
 ReceiveMessage
  -> Extract SMQ envelope/body
- -> Decode Base64 nếu định dạng cụ thể yêu cầu
+ -> Base64-decode if required by format
  -> Parse JSON events[]
  -> Validate bucket/key/eventName/generation
  -> Claim processing lease (CAS)
  -> HeadObject/GetObject + validation/transform
  -> PutObject processed result + verify
- -> Commit READY/FAILED trong database
- -> DeleteMessage/ACK SAU khi commit durable
+ -> Commit READY/FAILED in database
+ -> DeleteMessage/ACK ONLY AFTER durable commit
 ~~~
 
-Nếu tạm lỗi, không ACK thành công, cho retry có **exponential backoff + jitter**. Nếu file sai định dạng/malware hoặc không thể phục hồi, ghi `REJECTED` hay DLQ theo policy. Không loop vô hạn trên cùng một bad message.
+On transient failures, skip ACK so **exponential backoff + jitter** retries. On bad formats, malware, or permanent failures, record `REJECTED` or route to DLQ per policy—never spin infinitely on poison messages.
 
-### 10.4. Kiểm thử redelivery
+### 10.4. Testing Redelivery
 
-1. Upload `source/videos/lesson-01.mp4` bằng multipart.
-2. Receive message và kiểm tra bucket/key/type.
-3. Cho worker xử lý và commit output.
-4. **Cố ý không ACK trong lab**, đợi visibility timeout để message được giao lại.
-5. Worker mới thấy processingKey đã `READY` và ACK mà **không xử lý lại**.
-6. Giả lập crash giữa PutObject output và DB commit: worker mới đối soát output và hoàn tất.
-7. Ghi số retry, duplicate ratio, backlog age và recovery time.
+1. Upload `source/videos/lesson-01.mp4` via multipart.
+2. Receive message and check bucket/key/event type.
+3. Let worker process and commit output.
+4. **Intentionally skip ACK in lab**, wait out visibility timeout, and watch the message redeliver.
+5. Next worker sees `processingKey` already `READY` and ACKs **without re-processing**.
+6. Simulate a crash between output `PutObject` and DB commit: next worker reconciles existing output and completes cleanly.
+7. Log retry counts, duplicate rate, backlog age, and recovery time.
 
-Sau lab, xóa OSS notification rule và **rà soát topic/subscription** còn lại. Theo tài liệu Alibaba Cloud, xóa rule **không tự xóa topic** đã được tạo. Thu dọn queue/function/log đúng quyền và kiểm tra phí tồn đọng.
+Post-lab, delete the OSS notification rule and **check for leftover topics/subscriptions**. Per Alibaba Cloud docs, deleting a rule **does not auto-delete the created topic**. Clean up queues, functions, and logs per permissions and check billing.
 
-## 11. Mã Python: parse native OSS event an toàn
+## 11. Python Code: Safely Parsing Native OSS Events
 
-Ví dụ dùng **Python standard library** để parse **native OSS trigger JSON**. Nó **chỉ lọc và thống kê event**, không tự gọi OSS SDK hay database. Có thể dùng làm nền cho unit test Function Compute.
+This **Python standard-library** snippet parses **native OSS trigger JSON**. It **only filters and summarizes events** without calling OSS SDKs or databases—useful as a Function Compute unit-test base.
 
 ~~~python
 import json
@@ -696,18 +696,18 @@ def parse_native_event(raw: Union[bytes, str]) -> list[dict[str, Any]]:
 
 
 def handler(event, context):
-    """Function Compute native trigger; chỉ trả metadata đã lọc."""
+    """Function Compute native trigger; returns filtered metadata only."""
     raw = event.decode("utf-8") if isinstance(event, bytes) else event
     records = json.loads(raw)["events"]
     selected = parse_native_event(raw)
-    # Production: cần verify generation, claim lease, OSS SDK, CAS commit.
+    # Production: verify generation, claim lease, call OSS SDK, CAS commit.
     return json.dumps({
         "accepted_count": len(selected),
         "ignored_count": len(records) - len(selected),
     })
 ~~~
 
-Với event mẫu chứa một `ObjectCreated:PutObject` của bucket `learning-uploads-example`, key `source/avatars/a.jpg`, kết quả là:
+Given a sample event holding one `ObjectCreated:PutObject` for bucket `learning-uploads-example` and key `source/avatars/a.jpg`, output is:
 
 ~~~json
 {
@@ -716,44 +716,44 @@ Với event mẫu chứa một `ObjectCreated:PutObject` của bucket `learning-
 }
 ~~~
 
-**Không** dùng trực tiếp code này với SMQ Base64 hoặc EventBridge CloudEvents; phải có lớp chuyển envelope trước:
+**Do not** feed SMQ Base64 or EventBridge CloudEvents directly into this parser; unwrap the envelope first:
 
 ~~~text
 OSS native FC      -> parseJson(event).events
-OSS via SMQ         -> parseEnvelope(message), decode payload khi cần, events[]
-EventBridge         -> parseCloudEvent(message), xử lý data/type/source
+OSS via SMQ         -> parseEnvelope(message), decode payload if needed, events[]
+EventBridge         -> parseCloudEvent(message), process data/type/source
 ~~~
 
-Khi tích hợp, kiểm tra bằng **payload thật đã nhận trong lab**. Không nhận một HTTP POST không xác thực có nội dung `eventSource=acs:oss` rồi dùng quyền OSS của server để xử lý, vì attacker có thể **giả mạo JSON**.
+During integration, test against **actual payloads captured in your lab**. Never accept unauthenticated HTTP POSTs claiming `eventSource=acs:oss` and process them with server OSS rights, as attackers can **forge JSON payloads**.
 
-## 12. Bảo mật, giới hạn và chi phí vận hành
+## 12. Security, Limits, and Operational Costs
 
-### 12.1. Quyền truy cập tối thiểu theo từng chặng
+### 12.1. Least Privilege per Stage
 
-| Thành phần | Quyền cần | Điều cần tránh |
+| Component | Required Permissions | What to Avoid |
 | --- | --- | --- |
-| Browser upload | Signed PUT/POST hoặc STS hạn ngắn, giới hạn key | Không đưa AccessKey dài hạn hoặc public-read-write |
-| OSS notification service | Service role gửi event đến đích được phép | Không cấp admin toàn tài khoản |
-| Function **execution role** | `GetObject` trên `source/`, `PutObject` trên `processed/` và ghi log | Không cấp `oss:*` trên toàn bộ bucket |
-| SMQ consumer | Receive/Delete message trong queue đã chọn | Không cấp quyền sửa/xóa mọi queue/topic |
-| Job state writer | Sửa asset/job hợp lệ theo compare-and-set | Không ghi `READY` cho tenant/job tùy ý |
-| Operator | Đọc metric/log và chỉnh trigger khi được duyệt | Không dùng root key hoặc log presigned URL |
+| Browser upload | Short-lived signed PUT/POST or scoped STS | Long-lived AccessKeys or `public-read-write` |
+| OSS notification service | Service role pushing to permitted target | Account-wide admin rights |
+| Function **execution role** | `GetObject` on `source/`, `PutObject` on `processed/`, logging | `oss:*` across entire bucket |
+| SMQ consumer | Receive/Delete on target queue | Modifying/deleting arbitrary queues/topics |
+| Job state writer | Conditional CAS updates on valid assets/jobs | Updating `READY` on arbitrary tenants/jobs |
+| Operator | Read metrics/logs; approved trigger edits | Root keys or logging presigned URLs |
 
-**Bucket private vẫn dùng được trong pipeline:** worker và Function Compute truy cập bằng **RAM role/STS**, không cần chuyển bucket thành public. Nếu notification đẩy tới **HTTP endpoint**, phải kiểm tra **xác thực nguồn, chữ ký theo cơ chế SMQ, TLS và chống replay**; không chỉ kiểm tra một chuỗi `eventSource=acs:oss` mà client bất kỳ có thể tự gửi.
+**Private buckets still work seamlessly:** workers and Function Compute authenticate via **RAM roles / STS**, never needing public buckets. When pushing notifications to an **HTTP endpoint**, verify **origin auth, SMQ signatures, TLS, and replay protection**—never trust a bare `eventSource=acs:oss` string any HTTP client could spoof.
 
-### 12.2. Xử lý object không đáng tin cậy
+### 12.2. Handling Untrusted Objects
 
-Notification báo file mới **không chứng minh file an toàn**. Trước khi tạo public artifact:
+An event announcing a new file **does not prove safety**. Before creating public artifacts:
 
-1. Dùng `HeadObject`/`GetObject` xác minh size và đối chiếu generation.
-2. Kiểm tra **magic bytes** và codec thực, không chỉ suffix `.jpg`, `.pdf` hoặc MIME do client khai báo.
-3. Giới hạn byte, pixel, số frame, thời gian decode và archive depth để tránh tiêu hao RAM/CPU.
-4. Scan malware/kiểm duyệt theo yêu cầu, dùng prefix/bucket **quarantine** cho tệp cần cách ly.
-5. Xóa metadata nhạy cảm (ví dụ GPS EXIF) trước khi phát thumbnail công khai.
-6. Kiểm tra owner/tenant ở database; object key có thể do người dùng kiểm soát nên không tự đáng tin.
-7. Chỉ publish URL sau khi trạng thái xử lý được commit thành `READY`. Không cho người dùng truy cập file chưa scan.
+1. Use `HeadObject`/`GetObject` to verify byte size and generation.
+2. Validate **magic bytes** and real codecs—not just `.jpg`/`.pdf` suffixes or client-sent MIME types.
+3. Enforce limits on bytes, pixel dimensions, frame counts, decode time, and archive nesting to prevent memory/CPU DoS.
+4. Run malware/moderation scans per policy, using a **`quarantine`** prefix/bucket for suspect files.
+5. Strip sensitive metadata (such as GPS EXIF tags) before publishing thumbnails.
+6. Verify database owner/tenant; client-influenced keys are untrusted.
+7. Publish URLs only after committing `READY`. Never expose unscanned uploads.
 
-### 12.3. Thành phần chi phí
+### 12.3. Cost Components
 
 \[
 C_{\text{pipeline}} \approx
@@ -765,141 +765,141 @@ C_{\text{OSS storage}}
 + C_{\text{retries}}.
 \]
 
-Ví dụ **giả định** có 10.000 file multipart/ngày; mỗi file tạo một event hoàn tất và bốn event trung gian. Nếu dùng `ObjectCreated:*`, function có thể bị gọi **50.000 lần/ngày** thay vì khoảng 10.000 lần (trước retry), tăng chi phí và nguy cơ truy cập object chưa hoàn tất. Đây là **mô hình minh họa**, không phải benchmark hoặc giá niêm yết Alibaba Cloud.
+**Hypothetical example:** 10,000 multipart files/day, each emitting one completion event and four intermediate events. Listening to `ObjectCreated:*` invokes the function **50,000 times/day** instead of ~10,000 (before retries), inflating bills and risking reads of incomplete objects. This is an **illustrative model**, not an Alibaba Cloud price sheet.
 
-Kiểm soát phí bằng cách chọn event hoàn tất, lọc prefix/suffix, đặt max concurrency và retry budget, dùng queue cho tải tăng đột ngột, lifecycle cho dữ liệu tạm, SLS log retention và budget alerts. Rà soát **topic/subscription còn lại sau khi xóa notification rule**.
+Control spend by choosing completion events, filtering prefixes/suffixes, capping concurrency and retries, buffering bursts with queues, setting temp lifecycles, capping SLS log retention, and setting budget alerts. Clean up **leftover topics/subscriptions after deleting notification rules**.
 
-### 12.4. Backpressure và scale
+### 12.4. Backpressure and Scaling
 
-Khi trong một phút có nhiều nghìn object, một function cho từng event có thể đụng quota Function Compute, OSS QPS hoặc DB connection pool. Khi đó:
+When thousands of objects arrive per minute, invoking one function per event can hit Function Compute quotas, OSS QPS caps, or DB connection limits. Handle bursts by:
 
-- SMQ giữ backlog; theo dõi **oldest message age** và queue depth.
-- Worker scale theo throughput thực, có **max concurrency/capacity** để bảo vệ OSS và DB.
-- Dùng **segment jobs** cho video và workload dài, checkpoint lên storage bền vững.
-- Áp dụng exponential backoff + jitter, không retry đồng loạt trên cùng dịch vụ đang lỗi.
-- Tách stage **scan → transform → publish**, mỗi stage có trạng thái và policy riêng.
-- Đo **time-to-READY p95/p99**, không chỉ số function invocation.
-- Nếu cần cross-region routing, xác minh Region, quyền, chi phí lưu lượng và chính sách lưu dữ liệu.
+- Letting SMQ hold backlogs while monitoring **oldest message age** and queue depth.
+- Scaling workers to sustainable throughput with **max concurrency/capacity caps** protecting OSS and DBs.
+- Splitting long video/heavy jobs into **segment jobs** checkpointed to durable storage.
+- Using exponential backoff + jitter to avoid synchronized retry storms.
+- Separating **scan → transform → publish** stages with independent states and policies.
+- Measuring **p95/p99 time-to-READY**, not just invocation counts.
+- For cross-Region routing, checking Region support, permissions, transfer charges, and data residency.
 
-## 13. Giám sát, xử lý lỗi và runbook
+## 13. Monitoring, Error Handling, and Runbooks
 
-### 13.1. Dashboard vận hành
+### 13.1. Operational Dashboard
 
-| Lớp | Chỉ số quan sát | Cần phát hiện |
+| Layer | Observed Signals | What It Catches |
 | --- | --- | --- |
-| OSS | PutObject/CompleteMultipartUpload, số lỗi API, `x-oss-event-status` khi được trả | Upload thành công nhưng gửi notification thất bại |
-| Notification rules | Rule enabled, match counts, last matched event | Sai event/prefix/suffix hoặc rule chưa có hiệu lực |
-| SMQ | Queue size, oldest age, receive/retry count, DLQ | Backlog, message đến nhưng xử lý không xong |
-| Function Compute | Invocations, errors, duration, throttles, concurrency | Trigger loop, timeout, code lỗi |
-| Pipeline | `PENDING/PROCESSING/READY/REJECTED/FAILED`, p95 time-to-READY | Công việc kẹt hoặc tài liệu chưa sẵn sàng |
-| Output OSS | Output count, size/checksum, 403/5xx, retention | Output hỏng, sai quyền hoặc thất lạc |
-| Security | RAM role changes, bucket ACL/policy, alert malware | Rò rỉ hoặc lạm quyền |
-| Cost | OSS GET/PUT, FC duration, SMQ/EventBridge messages, SLS bytes | Chi phí bất thường |
-| Reconciliation | Missing jobs, stale events, replay success | Bỏ sót event hoặc nhận sai thứ tự |
+| OSS | `PutObject`/`CompleteMultipartUpload`, API errors, `x-oss-event-status` if returned | Upload succeeded yet event emission failed |
+| Notification rules | Rule enabled, match counts, last matched event | Wrong event/prefix/suffix or unactivated rule |
+| SMQ | Queue depth, oldest age, receive/retry counts, DLQ | Backlogs or failing consumers |
+| Function Compute | Invocations, errors, duration, throttles, concurrency | Trigger loops, timeouts, code crashes |
+| Pipeline | `PENDING/PROCESSING/READY/REJECTED/FAILED`, p95 time-to-READY | Stuck jobs or delayed asset readiness |
+| Output OSS | Output counts, sizes/checksums, 403/5xx, retention | Corrupt outputs, wrong permissions, missing artifacts |
+| Security | RAM role edits, bucket ACL/policy changes, malware hits | Exposure or privilege abuse |
+| Cost | OSS GET/PUT, FC duration, SMQ/EventBridge messages, SLS bytes | Runaway spending |
+| Reconciliation | Missing jobs, stale events, replay success | Dropped events or out-of-order arrivals |
 
-**Event delivered ≠ job completed.** Đếm số event/notification là metric hạ tầng, còn trạng thái `READY` và kiểm tra output là metric nghiệp vụ. Kết hợp cả hai trong dashboard theo asset ID/correlation ID.
+**Event delivered ≠ job completed.** Event counts measure infrastructure; `READY` status and output verification measure business health. Correlate both on dashboards by asset ID / correlation ID.
 
-### 13.2. Troubleshooting theo triệu chứng
+### 13.2. Symptom-Based Troubleshooting
 
-| Triệu chứng | Khả năng nguyên nhân | Cách xử lý |
+| Symptom | Likely Cause | Fix |
 | --- | --- | --- |
-| Upload thành công nhưng native FC không chạy | Bucket/function khác Region, trigger chưa bật, role thiếu quyền | Kiểm tra Region, role và trigger state |
-| Multipart không kích hoạt | Chỉ chọn PutObject | Chọn `CompleteMultipartUpload` |
-| Một upload làm function chạy nhiều lần | Dùng `ObjectCreated:*` gồm Initiate/UploadPart/Complete | Chọn event hoàn tất, thêm idempotency |
-| Output gây invocation liên tục | Output nằm trong prefix nguồn | Viết `processed/` hoặc bucket đích khác |
-| Tạo native trigger bị conflict | Event/prefix/suffix overlap rule cũ | Dùng EventBridge/fan-out hoặc thay thiết kế |
-| EventBridge mới tạo chưa chạy | Chưa active; có thể trễ khoảng 30 giây | Đợi trigger active, kiểm tra rule/target |
-| SMQ chưa có message ngay | Rule có thể cần khoảng 10 phút; thiếu topic/subscription | Kiểm tra activation, queue/topic/subscription |
-| Parser báo `KeyError: events` | Input là CloudEvents `data` hoặc SMQ Base64 | Chọn adapter theo Push Format |
-| Worker đọc `NoSuchKey` | Object xóa/overwrite, event stale hoặc sai key | HeadObject, generation check, đối soát |
-| FC GetObject bị 403 | Execution role/bucket/KMS policy không cho | Cấp đúng quyền, không mở public |
-| FC PutObject output 403 | Thiếu quyền ghi `processed/` | Sửa least-privilege policy |
-| Delete event không phát như mong đợi | Versioning delete marker hoặc khác event type | Kiểm tra version ID và sự kiện hỗ trợ |
-| Job READY bị chạy lại | ACK trễ, duplicate event, thiếu processingKey | Conditional commit/READY check |
-| OSS output có nhưng DB vẫn PENDING | Worker chết giữa PutObject và DB commit | Reconcile artifact, commit idempotent |
-| Queue backlog tăng | Worker thiếu, throttling, DB pool nghẽn | Theo dõi oldest age, scale có giới hạn |
-| Chi phí tăng mạnh | Trigger loop, multipart wildcard, retry storm | Dừng/cô lập rule lỗi, sửa filter |
-| Key bị decode sai | URL encoding/SDK xử lý khác nhau | Đối chiếu object key thật, tránh double decode |
-| Có object nhưng không có job | Notification delivery failure hoặc rule sai | Reconciliation theo DB + OSS Inventory |
-| Pipeline lỗi vùng | Native OSS FC khác Region, sản phẩm chưa hỗ trợ | Dùng cùng Region hoặc EventBridge hợp lệ |
+| Upload succeeds yet native FC never runs | Cross-Region bucket/function, trigger disabled, missing role | Check Region, role, and trigger state |
+| Multipart never triggers | Selected `PutObject` only | Add `CompleteMultipartUpload` |
+| One upload runs function repeatedly | Used `ObjectCreated:*` catching Initiate/UploadPart/Complete | Filter to completion events + add idempotency |
+| Outputs cause endless invocations | Output lands inside source prefix | Write to `processed/` or separate bucket |
+| Native trigger creation conflicts | Overlaps existing event/prefix/suffix rule | Use EventBridge fan-out or adjust design |
+| New EventBridge trigger idle | Activating (~30 sec delay) | Wait briefly; verify rule/target |
+| SMQ queue stays empty initially | Rule takes ~10 min to activate; missing topic/subscription | Check activation and queue/topic/subscription |
+| Parser throws `KeyError: events` | Payload is CloudEvents `data` or SMQ Base64 | Match adapter to Push Format |
+| Worker hits `NoSuchKey` | Object deleted/overwritten, stale event, or wrong key | `HeadObject`, generation check, reconcile |
+| FC `GetObject` gets 403 | Execution role/bucket/KMS denies read | Fix permissions; never open public |
+| FC output `PutObject` gets 403 | Missing write rights on `processed/` | Fix least-privilege policy |
+| Delete event missing as expected | Versioning delete marker or wrong event type | Check version IDs and supported delete events |
+| `READY` job re-runs | Late ACK, duplicate event, missing `processingKey` | Conditional commit / `READY` guard |
+| OSS output exists while DB stays `PENDING` | Worker crashed between `PutObject` and DB commit | Reconcile artifact and commit idempotently |
+| Queue backlog grows | Too few workers, throttling, DB pool bottleneck | Watch oldest age; scale within safe caps |
+| Sudden cost spike | Trigger loop, multipart wildcard, retry storm | Disable/isolate bad rule and fix filters |
+| Key decoded incorrectly | URL encoding / SDK mismatch | Compare exact object key; avoid double-decoding |
+| Object exists with no job | Dropped notification or bad rule | Reconcile DB + OSS Inventory |
+| Cross-Region pipeline fails | Native OSS FC requires same Region | Keep same Region or use supported EventBridge |
 
-### 13.3. Runbook khi pipeline ngừng xử lý
+### 13.3. Runbook When the Pipeline Stalls
 
-1. Xác định **bucket, key, operation thực tế, Region** và thời điểm upload.
-2. Kiểm tra **rule/trigger** active, sự kiện được chọn và prefix/suffix.
-3. Kiểm tra **delivery chain**: SMQ topic/subscription/queue hoặc EventBridge/FC target.
-4. Xem payload thực với mức logging an toàn, xác minh Base64/CloudEvents/native schema.
-5. Đối chiếu RAM, KMS, bucket ACL/policy và object hiện tại/version.
-6. Xem worker logs, Function Compute errors, retries, DLQ và DB processing state.
-7. Nếu cần replay, dùng **cùng idempotency key** và chỉ chọn object/generation đúng.
-8. Kiểm tra lại số job `READY`, backlog, cost và bảo đảm không tạo output trùng.
-9. Ghi sự cố vào postmortem: nguyên nhân, phát hiện, ảnh hưởng, phòng ngừa và cải tiến alert.
+1. Capture **bucket, key, actual operation, Region**, and upload timestamp.
+2. Verify **rule/trigger** is active with exact events and prefix/suffix.
+3. Trace **delivery chain**: SMQ topic/subscription/queue or EventBridge/FC target.
+4. Inspect sample payloads using privacy-safe logging (Base64 vs. CloudEvents vs. native).
+5. Check RAM, KMS, bucket ACL/policy, and live object/version state.
+6. Inspect worker logs, Function Compute errors, retries, DLQs, and DB job states.
+7. When replaying, preserve the **same idempotency key** and target only exact valid objects/generations.
+8. Verify `READY` counts, backlog drain, cost, and zero duplicate outputs.
+9. Document root cause, detection, impact, prevention, and alert improvements in a postmortem.
 
-Không khắc phục lỗi permission bằng cách đặt bucket `public-read-write`. Không retry vô hạn nếu file độc hại hoặc schema hỏng.
+Never fix permission errors by setting a bucket to `public-read-write`. Never retry malicious files or broken schemas endlessly.
 
-## 14. Bài tập tình huống: ảnh, video và bài nộp
+## 14. Case Study: Avatars, Videos, and Submissions
 
-### Bối cảnh
+### Scenario
 
-Nền tảng đào tạo có 30.000 ảnh avatar/ngày, 2.000 video bài giảng/ngày và nhiều bài nộp PDF riêng tư. Ảnh thường upload qua PutObject/PostObject; video qua multipart. Sau upload, hệ thống cần scan file, tạo thumbnail/poster/transcode và cập nhật trạng thái trong RDS. Đội vận hành yêu cầu **không public file chưa scan, không gửi hai lần webhook hoàn thành và tìm lại job nếu event bị mất**.
+An education platform receives 30,000 avatars/day, 2,000 lecture videos/day, and private PDF submissions. Avatars arrive via `PutObject`/`PostObject`; videos via multipart. Post-upload, the system scans files, generates thumbnails/posters/transcodes, and updates RDS. Ops mandates **zero unscanned files exposed publicly, zero duplicate completion webhooks, and automatic recovery if an event drops**.
 
-### 14.1. Yêu cầu
+### 14.1. Tasks
 
-1. Đề xuất bucket/prefix gồm `source/avatars/`, `source/videos/`, `source/submissions/`, `processed/` và `quarantine/`. Nêu rõ prefix nào có trigger.
-2. Chọn sự kiện cho avatar PutObject/PostObject, video CompleteMultipartUpload; giải thích vì sao không chọn `ObjectCreated:*` cho toàn bộ.
-3. Native trigger chỉ hỗ trợ một suffix: hãy xử lý cả JPG và PNG bằng các trigger phù hợp hoặc EventBridge multiple suffix.
-4. Chọn Function Compute trực tiếp cho tác vụ nhẹ, SMQ + workers cho video dài; chỉ ra trade-off timeout, concurrency, retry và cost.
-5. Vẽ luồng **upload → event → validation → transform → OSS output → DB READY → ACK**.
-6. Thiết kế processingKey có **generation/version**, không chỉ bucket+key.
-7. Giả lập event trùng, worker chết sau upload nhưng trước ACK, và event generation A đến sau B. Mô tả output/DB phải ở trạng thái nào.
-8. Xây dựng RAM policy least privilege theo prefix và chức năng.
-9. Nêu cách xử lý malware, file giả định dạng và lỗi OSS 5xx khác nhau.
-10. Thiết kế reconciliation cho file bị kẹt `PENDING/PROCESSING` và backfill object lịch sử bằng Inventory/ListObjects.
-11. Lập dashboard có p95 time-to-READY, oldest message age, error rate, retry count, DLQ và cost per processed object.
-12. Mô tả cleanup an toàn cho notification rules, topic/subscription, queue, Function Compute, OSS và SLS.
+1. Propose prefixes including `source/avatars/`, `source/videos/`, `source/submissions/`, `processed/`, and `quarantine/`, specifying which hold triggers.
+2. Select `PutObject`/`PostObject` for avatars and `CompleteMultipartUpload` for videos; explain why `ObjectCreated:*` is wrong overall.
+3. Native triggers support one suffix: handle both JPG and PNG via appropriate triggers or EventBridge multi-suffix rules.
+4. Assign Function Compute directly for lightweight jobs and SMQ + workers for long videos, contrasting timeout, concurrency, retry, and cost trade-offs.
+5. Diagram **upload → event → validation → transform → OSS output → DB READY → ACK**.
+6. Design a `processingKey` carrying **generation/version**, not just bucket + key.
+7. Trace a duplicate event, a crash after upload before ACK, and generation A arriving after B, stating expected DB/output states.
+8. Draft least-privilege RAM policies scoped by prefix and function.
+9. Explain distinct handling for malware, spoofed extensions, and OSS 5xx errors.
+10. Design reconciliation for stuck `PENDING/PROCESSING` files and historical backfills via Inventory/`ListObjects`.
+11. Design a dashboard tracking p95 time-to-READY, oldest message age, error rates, retries, DLQs, and cost per processed object.
+12. Document safe teardown for notification rules, topics/subscriptions, queues, Function Compute, OSS, and SLS.
 
-### 14.2. Ma trận kết quả cần kiểm thử
+### 14.2. Test Matrix
 
-| Test | Đầu vào | Kết quả mong đợi |
+| Test | Input | Expected Result |
 | --- | --- | --- |
-| JPG hợp lệ | `source/avatars/a.jpg` | Thumbnail `READY` một lần logic |
-| PNG | `source/avatars/b.png` | Trigger phù hợp suffix mới xử lý |
-| Multipart | `source/videos/v.mp4` | Chỉ xử lý sau CompleteMultipartUpload |
-| File giả | `.jpg` chứa bytes không hợp lệ | `REJECTED`, không public |
-| Output được ghi | `processed/avatars/a.webp` | Không tạo trigger loop |
-| Event được giao hai lần | Cùng asset/generation | Không duplicate output/webhook |
-| Event sai thứ tự | A đến sau B | Không ghi đè generation B bằng A |
-| Crash trước ACK | Output đã lưu hoặc chưa commit | Có retry và reconcile đúng |
-| Queue tạm lỗi | Upload xong nhưng chưa tới consumer | Alert, backlog hoặc backfill giúp phát hiện |
-| Object cũ | Đã tồn tại trước rule | Backfill riêng, không chờ event lịch sử |
-| Thiếu quyền | Execution role không có PutObject | Lỗi có kiểm soát, sửa RAM, không public |
-| Dọn lab | Xóa rule | Dọn topic/subscription còn lại theo quyền |
+| Valid JPG | `source/avatars/a.jpg` | Thumbnail `READY` once logically |
+| PNG | `source/avatars/b.png` | Handled by matching suffix trigger |
+| Multipart | `source/videos/v.mp4` | Processed only after `CompleteMultipartUpload` |
+| Spoofed file | `.jpg` holding invalid bytes | `REJECTED`, never published |
+| Output written | `processed/avatars/a.webp` | Zero trigger loops |
+| Duplicate event delivery | Same asset/generation | Zero duplicate outputs/webhooks |
+| Out-of-order events | A arrives after B | Never overwrites generation B with A |
+| Crash before ACK | Output written or DB uncommitted | Retried and reconciled cleanly |
+| Temporary queue failure | Uploaded yet unconsumed | Caught via alert, backlog check, or backfill |
+| Pre-existing object | Uploaded before rule existed | Handled via backfill rather than waiting for live events |
+| Missing permissions | Execution role lacks `PutObject` | Controlled error, fixed in RAM without opening public |
+| Lab teardown | Delete rule | Orphan topics/subscriptions cleaned per permissions |
 
-### 14.3. Câu hỏi tự kiểm tra
+### 14.3. Self-Check Questions
 
-1. Event notification mang bytes đầy đủ của object hay metadata?
-2. Vì sao wildcard `ObjectCreated:*` có thể kích hoạt nhiều lần với multipart?
-3. Ba event phổ biến biểu thị hoàn tất của PutObject, form POST và multipart là gì?
-4. Native OSS trigger có hỗ trợ bucket và function ở khác Region không?
-5. Prefix nguồn và output khác nhau giải quyết rủi ro nào?
-6. Có thể bỏ idempotency nếu chỉ nghe CompleteMultipartUpload không?
-7. Native JSON `events[]` khác EventBridge CloudEvents như thế nào?
-8. Vì sao khóa `bucket + key` không đủ khi có overwrite?
-9. Worker chết sau commit nhưng trước ACK gây ra điều gì?
-10. Object có sẵn trước khi tạo notification rule có tự được phát lại event không?
-11. Bucket bật versioning và delete key có đồng nghĩa xóa hết object bytes không?
-12. Có thể tin hoàn toàn `Content-Type` do uploader gửi không?
-13. Service role của OSS trigger và execution role của function có cùng nhiệm vụ không?
-14. Tăng vô hạn function concurrency có luôn giải quyết backlog không?
-15. Xóa OSS notification rule có tự xóa SMQ topic không?
+1. Do event notifications carry full object bytes or metadata?
+2. Why can wildcard `ObjectCreated:*` fire multiple times on multipart uploads?
+3. What are the three common completion events for PutObject, form POST, and multipart?
+4. Do native OSS triggers support buckets and functions in different Regions?
+5. What risk do distinct source and output prefixes prevent?
+6. Can you drop idempotency if you listen solely to `CompleteMultipartUpload`?
+7. How does native JSON `events[]` differ from EventBridge CloudEvents?
+8. Why is `bucket + key` alone unsafe when overwrites occur?
+9. What happens if a worker crashes after committing DB `READY` but before ACKing?
+10. Do objects existing before rule creation automatically emit events?
+11. In a versioning-enabled bucket, does deleting a key erase object bytes right away?
+12. Can you blindly trust the uploader's `Content-Type`?
+13. Do the OSS trigger service role and the function execution role perform the same job?
+14. Does raising function concurrency indefinitely always clear backlogs?
+15. Does deleting an OSS notification rule delete the SMQ topic automatically?
 
-**Định hướng đáp án:** (1) metadata, không phải toàn bộ file; (2) cả Initiate/UploadPart/Complete được match; (3) PutObject/PostObject/CompleteMultipartUpload; (4) không; (5) ngăn trigger loop; (6) không, vẫn có retry/duplicate; (7) native có events, CloudEvents có source/type/data; (8) một key có thể thuộc nhiều generation; (9) message redeliver và cần skip duplicate; (10) không, cần backfill; (11) thường tạo delete marker; (12) không, cần kiểm tra magic bytes; (13) không; (14) không vì OSS/DB/queue có thể nghẽn; (15) không, phải rà soát topic/subscription.
+**Answer guide:** (1) metadata, not file bytes; (2) matches Initiate/UploadPart/Complete; (3) `PutObject`/`PostObject`/`CompleteMultipartUpload`; (4) no; (5) trigger loops; (6) no, duplicates/retries still occur; (7) native wraps `events[]`, CloudEvents wraps `source`/`type`/`data`; (8) one key spans multiple generations; (9) message redelivers and must be skipped cleanly; (10) no, backfill needed; (11) typically inserts a delete marker; (12) no, validate magic bytes; (13) no; (14) no, OSS/DB/queues can bottleneck; (15) no, check leftover topics/subscriptions.
 
-## 15. Tổng kết và tài liệu chính thức
+## 15. Summary and Official Documentation
 
-**OSS event notification** biến một thao tác trên object thành tín hiệu để bắt đầu quy trình bất đồng bộ. Native OSS trigger thích hợp cho Function Compute đơn giản; **SMQ queue** phù hợp job dài, retry và kiểm soát backlog; **EventBridge** cung cấp routing nhiều consumer và định dạng CloudEvents. Độ tin cậy thực tế phụ thuộc **chọn đúng event hoàn tất upload, lọc prefix/suffix, bảo vệ source/processed, idempotency, retry/DLQ và reconciliation**, không chỉ việc bật trigger.
+**OSS event notifications** turn object operations into signals driving asynchronous pipelines. Native OSS triggers suit simple Function Compute tasks; **SMQ queues** handle long jobs, retries, and burst buffering; **EventBridge** brings multi-consumer routing and CloudEvents. Real-world reliability hinges on **picking completion events, prefix/suffix filtering, isolating source/processed keys, idempotency, retries/DLQs, and periodic reconciliation**—not merely toggling on a trigger.
 
-### Tài liệu chính thức Alibaba Cloud
+### Official Alibaba Cloud Documentation
 
 - [OSS — Event notifications for real-time object changes](https://www.alibabacloud.com/help/en/oss/user-guide/real-time-processing-file-changes-oss-event-notifications)
 - [OSS — Configure OSS event notifications with SMQ](https://www.alibabacloud.com/help/en/oss/user-guide/tutorial-use-mns-to-send-notifications-for-oss-events)

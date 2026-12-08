@@ -1,24 +1,24 @@
-# Thiết kế để khó sử dụng sai
+# Designing APIs to Be Hard to Misuse
 
-Một API có thể viết đúng cú pháp Java, tài liệu đầy đủ và vượt qua mọi bài kiểm thử nội bộ nhưng vẫn dễ khiến người gọi mắc lỗi. Chẳng hạn, phương thức đặt chỗ nhận hai `String` liên tiếp: một chuỗi là mã sự kiện, chuỗi kia là mã người tham dự. Nếu lập trình viên đảo hai tham số, chương trình **vẫn biên dịch**. Lỗi chỉ xuất hiện khi dữ liệu được xử lý hoặc khi người dùng phát hiện đặt chỗ nhầm.
+An API can have valid Java syntax, thorough documentation, and pass every internal test, yet still make it easy for callers to make mistakes. For example, a booking method takes two consecutive `String` parameters: one is the event ID, the other is the attendee ID. If a developer swaps the two arguments, the program **still compiles**. The bug only surfaces when the data is processed or when users discover a wrong reservation.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Ở chương **Hợp đồng API**, bài này tập trung vào nguyên tắc: **thiết kế giao diện sao cho cách dùng đúng dễ nhận ra, còn những cách dùng sai phổ biến khó biểu diễn, dễ bị từ chối hoặc dễ được phát hiện sớm**.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we explore the properties that determine whether source code is **reliable, understandable, and easy to change**. In the **API Contracts** chapter, this lesson focuses on the principle: **design interfaces so that right usage is obvious, while common wrong usage is hard to express, easily rejected, or caught early**.
 
-Đây là một mục tiêu thiết kế, không phải lời hứa rằng API có thể ngăn mọi lỗi. Kiểu dữ liệu giúp chặn một số sai sót lúc biên dịch; kiểm tra điều kiện đầu vào giúp chặn những giá trị sai lúc chạy; còn các quy tắc phụ thuộc trạng thái hệ thống vẫn cần xử lý và kiểm thử ở những ranh giới thích hợp.
+This is a design goal, not a promise that an API can prevent every bug. Types catch certain mistakes at compile time; input validation catches invalid values at runtime; and rules depending on system state still require handling and testing at appropriate boundaries.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một API “dễ gọi” chưa chắc **dễ gọi đúng**.
-- Nhận diện rủi ro từ tham số cùng kiểu, cờ Boolean, đơn vị đo không rõ, giá trị `null` và tác dụng phụ bất ngờ.
-- Sử dụng **kiểu dữ liệu mang ý nghĩa nghiệp vụ**, `enum`, đối tượng tham số và kiểm tra bất biến để làm rõ hợp đồng.
-- Thiết kế cách báo lỗi, kết quả và thao tác an toàn theo những tình huống sử dụng thực tế.
-- Đánh giá những giới hạn của an toàn lúc biên dịch, đưa hành vi quan trọng vào kiểm thử và giữ tương thích khi API thay đổi.
+- Explain why an API that is "easy to call" is not necessarily **easy to call correctly**.
+- Recognize risks from same-typed parameters, boolean flags, unclear units, `null` values, and surprising side effects.
+- Use **domain-meaningful types**, `enum`s, parameter objects, and invariant checks to clarify contracts.
+- Design error reporting, outcomes, and safe operations for real-world usage scenarios.
+- Assess the limits of compile-time safety, cover critical behavior with tests, and preserve compatibility when APIs evolve.
 
-## 1. “Khó sử dụng sai” nghĩa là gì?
+## 1. What Does "Hard to Misuse" Mean?
 
-Hãy xét chữ ký sau:
+Consider the following signature:
 
 ~~~java
 void reserve(
@@ -30,40 +30,40 @@ void reserve(
 );
 ~~~
 
-Người gọi có thể viết:
+A caller can write:
 
 ~~~java
 service.reserve("ATT-17", "EVT-42", -2, true, 30);
 ~~~
 
-Chữ ký cho phép chương trình biên dịch, nhưng có ít nhất ba câu hỏi:
+The signature lets the program compile, yet raises at least three questions:
 
-1. `"ATT-17"` có phải mã **người tham dự** bị đưa nhầm vào vị trí mã **sự kiện**?
-2. `seats = -2` có ý nghĩa gì? Có được đặt số lượng chỗ âm không?
-3. `timeout = 30` là **mili giây**, **giây** hay **phút**? `notify = true` là gửi thông báo cho ai, vào thời điểm nào?
+1. Was `"ATT-17"` an **attendee** ID mistakenly passed in the **event** ID position?
+2. What does `seats = -2` mean? Can a negative seat count be reserved?
+3. Is `timeout = 30` in **milliseconds**, **seconds**, or **minutes**? Who does `notify = true` notify, and when?
 
-Người dùng API phải nhớ quá nhiều quy tắc nằm ngoài kiểu tham số. Một lời gọi có thể hoàn toàn hợp lệ đối với trình biên dịch mà lại sai đối với nghiệp vụ.
+API consumers have to memorize too many rules outside the parameter types. A call can be completely valid to the compiler yet wrong for the domain.
 
-Thiết kế khó sử dụng sai thường cố đạt ba đặc điểm:
+Hard-to-misuse designs usually aim for three traits:
 
-| Đặc điểm | Ý nghĩa thực tế | Ví dụ |
+| Trait | Practical Meaning | Example |
 | --- | --- | --- |
-| **Cách dùng đúng rõ ràng** | Tên và kiểu dữ liệu thể hiện ý định | `new SeatCount(2)` thay cho số nguyên không giải thích |
-| **Cách dùng sai khó biểu diễn** | Một số sai sót bị từ chối bởi kiểu hoặc cấu trúc API | Không thể truyền `AttendeeId` vào tham số `EventId` |
-| **Lỗi còn lại dễ phát hiện** | Ràng buộc có thông báo và điểm kiểm tra rõ ràng | Từ chối `SeatCount(0)` ngay khi tạo |
+| **Correct usage is obvious** | Names and types express intent | `new SeatCount(2)` instead of an unexplained integer |
+| **Wrong usage is hard to express** | Certain mistakes are rejected by types or API structure | Cannot pass `AttendeeId` into an `EventId` parameter |
+| **Remaining errors are easy to spot** | Constraints have clear error messages and check points | Rejecting `SeatCount(0)` upon creation |
 
-Không phải mọi sai sót đều xử lý được bằng kiểu. Ví dụ, `new EventId("EVT-999")` có cấu trúc hợp lệ nhưng sự kiện chưa chắc tồn tại; điều đó phải được kiểm tra tại repository hoặc dịch vụ có dữ liệu.
+Not every mistake can be handled by types. For instance, `new EventId("EVT-999")` is structurally valid, yet the event may not exist; that must be checked at the repository or service holding the data.
 
-## 2. Từ tham số nguyên thủy sang khái niệm của bài toán
+## 2. From Primitive Parameters to Domain Concepts
 
-Giả sử hệ thống đặt chỗ sự kiện có những yêu cầu **giả định** sau:
+Suppose an event reservation system has the following **hypothetical** requirements:
 
-- Một yêu cầu chỉ định **một sự kiện**, **một người tham dự** và **số lượng chỗ dương**.
-- Người gọi chọn rõ có gửi **thông báo xác nhận** hay không.
-- Dịch vụ có thể từ chối khi sự kiện đóng đăng ký, không đủ chỗ hoặc người tham dự đã có một yêu cầu đăng ký không được phép trùng theo chính sách.
-- Việc tính còn bao nhiêu chỗ và ghi nhận đăng ký diễn ra ở tầng xử lý nghiệp vụ, không được quyết định chỉ bằng kiểm tra kiểu của request.
+- A request specifies **one event**, **one attendee**, and a **positive seat count**.
+- The caller explicitly chooses whether to send a **confirmation notification**.
+- The service may reject when event registration is closed, seats are insufficient, or the attendee already has a reservation disallowed from duplication by policy.
+- Computing remaining seats and recording the reservation occur in the business-processing layer, not solely by checking request types.
 
-Để giảm nguy cơ đảo tham số, ta đưa ý nghĩa vào kiểu dữ liệu. Các ví dụ dưới đây sử dụng **Java 17 trở lên**; mỗi kiểu `public` nên được đặt trong tệp Java riêng nếu đưa vào dự án.
+To reduce parameter-swap risk, we encode meaning into types. The examples below use **Java 17 or newer**; each `public` type should live in its own Java file in a real project.
 
 ~~~java
 public record EventId(String value) {
@@ -101,36 +101,36 @@ public record SeatCount(int value) {
 }
 ~~~
 
-Ba kiểu trên có biểu diễn đơn giản nhưng **không thể bị thay thế lẫn nhau khi truyền tham số**. `EventId` và `AttendeeId` cùng chứa `String`, song trình biên dịch Java phân biệt chúng là hai kiểu khác nhau. `SeatCount` chỉ cho phép số nguyên dương, nên nhiều giá trị không hợp lệ bị chặn ở lúc tạo đối tượng.
+These three types have simple representations yet **cannot be substituted for one another when passing arguments**. Both `EventId` and `AttendeeId` wrap a `String`, yet the Java compiler distinguishes them as two separate types. `SeatCount` permits only positive integers, so many invalid values are blocked at object construction.
 
-Ví dụ:
+Example:
 
 ~~~java
 EventId eventId = new EventId("EVT-42");
 AttendeeId attendeeId = new AttendeeId("ATT-17");
 SeatCount seats = new SeatCount(2);
 
-// new SeatCount(-2); // IllegalArgumentException khi chạy.
-// EventId wrong = attendeeId; // Không biên dịch: sai kiểu.
+// new SeatCount(-2); // IllegalArgumentException at runtime.
+// EventId wrong = attendeeId; // Does not compile: type mismatch.
 ~~~
 
-Kết quả là người đọc không còn phải đoán `id1` hoặc `id2` đại diện cho thực thể nào. Kiểu cũng giúp IDE và trình biên dịch hướng dẫn việc gọi API.
+As a result, readers no longer have to guess which entity `id1` or `id2` represents. Types also help IDEs and the compiler guide API calls.
 
-### Giới hạn của kiểu mang ý nghĩa
+### Limits of Meaningful Types
 
-`new EventId("ATT-17")` vẫn biên dịch vì kiểu `EventId` không tự xác minh chuỗi đó có thuộc hệ thống sự kiện hay không. Không nên nhầm lẫn **hợp lệ về cấu trúc** với **tồn tại và được phép dùng theo nghiệp vụ**. Kiểu dữ liệu giúp thu hẹp lớp sai sót, còn yêu cầu liên quan đến dữ liệu thật phải được kiểm tra ở tầng có đủ thông tin.
+`new EventId("ATT-17")` still compiles because `EventId` does not verify whether that string belongs to an event in the system. Do not confuse **structural validity** with **business existence and authorization**. Types narrow the class of mistakes, while requirements tied to real data must be checked at layers with sufficient information.
 
-## 3. Thay cờ Boolean bằng lựa chọn có tên
+## 3. Replacing Boolean Flags With Named Choices
 
-Tham số `boolean notify` buộc người gọi nhớ `true` và `false` có ý nghĩa gì:
+A `boolean notify` parameter forces callers to remember what `true` and `false` mean:
 
 ~~~java
 service.reserve(eventId, attendeeId, 2, false, 30);
 ~~~
 
-Nếu tên tham số không hiển thị ở vị trí gọi, `false` khó được hiểu ngay. Khi chính sách phát triển thêm lựa chọn “gửi email”, “gửi SMS” hoặc “không gửi”, một cờ Boolean cũng không còn đủ biểu diễn.
+If parameter names are not shown at the call site, `false` is hard to understand at a glance. When policy grows to add "send email," "send SMS," or "do not send," a boolean flag can no longer express the choices either.
 
-Với hai lựa chọn đã được nghiệp vụ xác nhận, dùng `enum` có tên:
+For two business-confirmed choices, use a named `enum`:
 
 ~~~java
 public enum ConfirmationPolicy {
@@ -139,19 +139,19 @@ public enum ConfirmationPolicy {
 }
 ~~~
 
-Lời gọi sẽ nói rõ ý định:
+The call states intent clearly:
 
 ~~~java
 ConfirmationPolicy confirmation = ConfirmationPolicy.SEND;
 ~~~
 
-Đây không phải quy tắc “cấm mọi Boolean”. Những phương thức trả kết quả câu hỏi như `isActive()` hoặc `hasAccess()` trả `boolean` rất tự nhiên. Vấn đề thường nằm ở **tham số Boolean điều khiển nhiều hành vi** nhưng không rõ nghĩa tại chỗ gọi, hoặc nhiều cờ kết hợp tạo ra những tổ hợp khó hiểu.
+This is not a rule to "ban every boolean." Query methods like `isActive()` or `hasAccess()` return `boolean` very naturally. The problem usually lies in **boolean parameters controlling multiple behaviors** whose meanings are unclear at call sites, or multiple flags combining into confusing combinations.
 
-Nếu số lựa chọn thực sự tăng, `enum` có thể mở rộng phù hợp; nếu nhiều lựa chọn độc lập và có ràng buộc phức tạp, có thể cần đối tượng chính sách riêng. Không cần dự đoán mọi biến thể chưa tồn tại.
+If choices genuinely grow, an `enum` can expand appropriately; if multiple independent options have complex constraints, a dedicated policy object may be needed. Do not preemptively invent variants that do not exist yet.
 
-## 4. Gom những tham số liên quan thành một yêu cầu có bất biến
+## 4. Grouping Related Parameters Into an Invariant-Enforcing Request
 
-Khi các giá trị luôn đi cùng nhau để mô tả một thao tác, một **đối tượng yêu cầu (request object)** có thể làm chữ ký rõ hơn và tập trung kiểm tra đầu vào.
+When values always travel together to describe one operation, a **request object** can clarify the signature and centralize input checks.
 
 ~~~java
 import java.util.Objects;
@@ -174,7 +174,7 @@ public record ReservationRequest(
 }
 ~~~
 
-API dịch vụ có thể chỉ cần nhận đúng một đối tượng:
+The service API may need to accept only a single object:
 
 ~~~java
 public interface ReservationService {
@@ -182,7 +182,7 @@ public interface ReservationService {
 }
 ~~~
 
-Ví dụ lời gọi:
+Call example:
 
 ~~~java
 ReservationRequest request = new ReservationRequest(
@@ -195,10 +195,10 @@ ReservationRequest request = new ReservationRequest(
 ReservationResult result = reservationService.reserve(request);
 ~~~
 
-Tại chỗ gọi, người đọc có thể nhận ra **sự kiện**, **người tham dự**, **số chỗ** và **chính sách xác nhận**. Nếu đổi vị trí hai tham số đầu:
+At the call site, readers recognize the **event**, **attendee**, **seat count**, and **confirmation policy**. If the first two arguments are swapped:
 
 ~~~java
-// Không biên dịch: constructor yêu cầu EventId trước AttendeeId.
+// Does not compile: constructor requires EventId before AttendeeId.
 // new ReservationRequest(
 //     new AttendeeId("ATT-17"),
 //     new EventId("EVT-42"),
@@ -207,19 +207,19 @@ Tại chỗ gọi, người đọc có thể nhận ra **sự kiện**, **ngư�
 // );
 ~~~
 
-**Bất biến** quan trọng được kiểm tra sớm: không có `SeatCount` bằng 0 hoặc âm; các trường bắt buộc của `ReservationRequest` không được `null`. Nhưng constructor **không thể** tự biết một sự kiện có còn chỗ tại lúc đặt chỗ hay không. Quy tắc đó phụ thuộc trạng thái hiện tại, phải được kiểm tra bằng thao tác nghiệp vụ thích hợp.
+Important **invariants** are checked early: no zero or negative `SeatCount`; required fields of `ReservationRequest` cannot be `null`. Yet the constructor **cannot** know by itself whether an event still has seats available at booking time. That rule depends on current state and must be checked by the appropriate business operation.
 
-### Không biến một request nhỏ thành “túi tham số”
+### Do Not Turn a Small Request Into a "Parameter Bag"
 
-Đối tượng request chỉ hữu ích khi nó đại diện cho một thao tác có ý nghĩa. Nếu tạo một lớp `Options` chứa hàng chục trường không liên quan hoặc một `Map<String, Object>` để truyền mọi thứ, API có thể còn khó hiểu hơn: người gọi phải đoán khóa nào hợp lệ, kiểu nào đi kèm khóa nào và tổ hợp nào được hỗ trợ.
+A request object is only helpful when it represents a meaningful operation. Creating an `Options` class with dozens of unrelated fields or a `Map<String, Object>` to pass everything can make the API even harder to understand: callers must guess which keys are valid, which types belong to which keys, and which combinations are supported.
 
-Với một hàm đơn giản có hai tham số dễ hiểu như `Math.max(a, b)`, không cần tạo đối tượng riêng. Mức trừu tượng phải tỷ lệ với **rủi ro bị dùng sai** và **độ phức tạp của hợp đồng**.
+For a simple function with two self-explanatory arguments like `Math.max(a, b)`, there is no need to create a wrapper object. The level of abstraction should be proportional to the **risk of misuse** and **contract complexity**.
 
-## 5. Đơn vị đo và thời gian phải được thể hiện tường minh
+## 5. Units and Durations Must Be Explicit
 
-Tham số `long timeout` của API ban đầu dễ gây lỗi đơn vị. `30` có thể là 30 mili giây, 30 giây hoặc 30 phút. Lỗi này có thể chỉ bộc lộ khi ứng dụng chờ quá lâu, thử lại quá sớm hoặc hết thời gian chờ bất thường.
+The `long timeout` parameter in the initial API easily invites unit bugs. `30` might be 30 milliseconds, 30 seconds, or 30 minutes. This bug might surface only when the app waits too long, retries too early, or times out unexpectedly.
 
-Trong Java, `Duration` thể hiện độ dài thời gian:
+In Java, `Duration` represents a length of time:
 
 ~~~java
 import java.time.Duration;
@@ -249,25 +249,25 @@ RetryPolicy retryPolicy = new RetryPolicy(
 );
 ~~~
 
-Lời gọi cuối thể hiện rõ: tối đa **3 lần thử**, thời gian chờ **2 giây cho mỗi lần thử**. Tên `timeoutPerAttempt` còn giúp phân biệt với **thời hạn tổng** của toàn bộ thao tác. Khi thực thi chính sách này, tầng client vẫn phải xác định khi nào timeout được áp dụng, những loại lỗi nào được retry, và cơ chế hủy tác vụ có thực sự hoạt động hay không.
+The final call is clear: at most **3 attempts**, waiting **2 seconds per attempt**. The name `timeoutPerAttempt` also distinguishes it from an **overall deadline** for the whole operation. When executing this policy, the client layer must still define when the timeout applies, which error kinds are retried, and whether task cancellation actually works.
 
-Nguyên tắc tương tự áp dụng với:
+The same principle applies to:
 
-| Giá trị dễ hiểu nhầm | Rủi ro | Cách diễn đạt phù hợp hơn |
+| Easily Misread Value | Risk | Better Representation |
 | --- | --- | --- |
-| `int timeout` | Không rõ mili giây hay giây | `Duration timeout` |
-| `long timestamp` | Không rõ epoch giây hay mili giây | `Instant occurredAt` |
-| `double amount` | Mất chính xác hoặc không rõ đơn vị tiền | Kiểu tiền với đơn vị, chẳng hạn `BigDecimal` + mã tiền tệ |
-| `int distance` | Không rõ mét hay kilômét | Tên có đơn vị hoặc kiểu đo khoảng cách |
-| `String date` | Không rõ định dạng, múi giờ | `LocalDate`, `Instant` hoặc `ZonedDateTime` theo nghiệp vụ |
+| `int timeout` | Unclear if milliseconds or seconds | `Duration timeout` |
+| `long timestamp` | Unclear if epoch seconds or milliseconds | `Instant occurredAt` |
+| `double amount` | Precision loss or unclear currency | Money type with unit, e.g., `BigDecimal` + currency code |
+| `int distance` | Unclear if meters or kilometers | Name with unit or distance type |
+| `String date` | Unclear format, time zone | `LocalDate`, `Instant`, or `ZonedDateTime` per domain |
 
-Không phải kiểu chung nào cũng tự giải quyết mọi vấn đề. `BigDecimal` không ghi nhớ đồng tiền; `Instant` không nói ngày làm việc theo múi giờ nào; `Duration` không thay thế chính sách thời gian chờ. API phải diễn đạt **đơn vị và ngữ nghĩa cần thiết**, không chỉ thay kiểu nguyên thủy bằng một lớp thư viện.
+No generic type solves everything automatically. `BigDecimal` does not remember the currency; `Instant` does not indicate which time zone defines a business day; `Duration` does not replace a timeout policy. The API must express **the required units and semantics**, not merely swap a primitive for a library class.
 
-## 6. Kết quả và lỗi phải chỉ rõ điều gì xảy ra
+## 6. Outcomes and Errors Must Clearly State What Happened
 
-Một API như `boolean reserve(...)` không cho người gọi biết vì sao thất bại. Nếu chỉ có giá trị `false`, người gọi có thể không phân biệt được sự kiện đóng, hết chỗ hoặc yêu cầu bị trùng.
+An API like `boolean reserve(...)` does not tell the caller why it failed. With only `false`, callers cannot tell closed event, sold out, or duplicate request apart.
 
-Tùy chính sách, ta có thể mô hình hóa kết quả bằng những kiểu khác nhau. Với Java 17, ví dụ dùng `sealed interface` để biểu diễn hai nhóm kết quả nghiệp vụ:
+Depending on policy, outcomes can be modeled with different types. With Java 17, here is an example using a `sealed interface` to represent two business outcome categories:
 
 ~~~java
 public sealed interface ReservationResult
@@ -299,12 +299,12 @@ public record Refused(RefusalReason reason)
 }
 ~~~
 
-Như vậy, hai kết quả nghiệp vụ có cấu trúc phân biệt:
+Thus, the two business outcomes have distinct structures:
 
-- `new Reserved("RES-105")`: thao tác thành công, có mã đặt chỗ.
-- `new Refused(RefusalReason.NOT_ENOUGH_SEATS)`: thao tác hợp lệ về cú pháp nhưng không thể hoàn tất vì thiếu chỗ.
+- `new Reserved("RES-105")`: operation succeeded, reservation code returned.
+- `new Refused(RefusalReason.NOT_ENOUGH_SEATS)`: syntactically valid operation that could not complete due to insufficient seats.
 
-Người gọi có thể xử lý rõ từng loại:
+Callers can handle each kind explicitly:
 
 ~~~java
 ReservationResult result = reservationService.reserve(request);
@@ -315,61 +315,61 @@ if (result instanceof Reserved reserved) {
 }
 ~~~
 
-Các kiểu trên diễn đạt kết quả nghiệp vụ. Chúng **không tự bảo đảm** rằng implementation thật sự ghi nhận chỗ thành công, không tạo trùng, hoặc mapping mọi lỗi đúng. Phần đó vẫn cần mã triển khai, transaction và kiểm thử phù hợp.
+These types express business outcomes. They **do not guarantee** that the implementation actually recorded the seats properly, prevented duplicates, or mapped all errors rightly. That still requires implementation code, transactions, and appropriate tests.
 
-### Phân biệt đầu vào sai, từ chối nghiệp vụ và sự cố hạ tầng
+### Distinguishing Invalid Input, Business Rejection, and Infrastructure Failure
 
-Ba loại thất bại này không nhất thiết nên dùng chung một giá trị:
+These three failure kinds should not necessarily share one value:
 
-| Loại thất bại | Ví dụ | Cách thể hiện khả dĩ |
+| Failure Kind | Example | Possible Expression |
 | --- | --- | --- |
-| Đầu vào không hợp lệ | `SeatCount(0)`, thiếu mã sự kiện | Ném `IllegalArgumentException` hoặc lỗi validation tại ranh giới API |
-| Từ chối theo quy tắc nghiệp vụ | Sự kiện đã đóng, không đủ chỗ | Kết quả `Refused(reason)` có nghĩa rõ |
-| Sự cố kỹ thuật | Database mất kết nối, hết thời gian chờ | Lỗi hạ tầng được log và ánh xạ sang lỗi công khai phù hợp |
+| Invalid input | `SeatCount(0)`, missing event ID | Throw `IllegalArgumentException` or validation error at API boundary |
+| Business-rule rejection | Event closed, insufficient seats | Explicit `Refused(reason)` outcome |
+| Technical failure | Database connection lost, timeout | Infrastructure error logged and mapped to appropriate public error |
 
-Đừng âm thầm chuyển lỗi hệ thống thành kết quả “hết chỗ” nếu nghiệp vụ không quy định vậy. Cách này khiến người dùng hiểu sai trạng thái và người vận hành khó phát hiện sự cố.
+Do not silently turn a system error into an "out of seats" outcome unless business rules dictate it. Doing so misleads users about state and makes operators miss incidents.
 
-Trong HTTP API, cách biểu diễn có thể là mã trạng thái và body lỗi ổn định; trong thư viện Java, có thể là kiểu kết quả hoặc ngoại lệ có hợp đồng. **Điều quan trọng là người gọi biết điều gì có thể xảy ra và phải làm gì với từng trường hợp.**
+In HTTP APIs, the representation can be stable status codes and error bodies; in Java libraries, contracted result types or exceptions. **What matters is that callers know what can happen and what to do in each case.**
 
-## 7. Tên phương thức phải khớp với tác dụng phụ
+## 7. Method Names Must Match Side Effects
 
-Tên `checkReservation()` khiến người đọc nghĩ đây là thao tác chỉ kiểm tra. Nếu phương thức tự ghi dữ liệu hoặc gửi email, người dùng API có thể gọi “kiểm tra” nhiều lần và vô tình tạo nhiều đặt chỗ.
+The name `checkReservation()` leads readers to believe it is a check-only operation. If the method writes data or sends an email, API users might call "check" repeatedly and inadvertently create multiple reservations.
 
-Một cách đặt tên rõ trách nhiệm:
+Responsibility-aligned naming:
 
 ~~~java
-boolean canReserve(ReservationRequest request); // Truy vấn điều kiện.
+boolean canReserve(ReservationRequest request); // Condition query.
 
-ReservationResult reserve(ReservationRequest request); // Thay đổi trạng thái.
+ReservationResult reserve(ReservationRequest request); // Mutates state.
 
-void cancel(ReservationId reservationId); // Yêu cầu hủy đặt chỗ.
+void cancel(ReservationId reservationId); // Requests cancellation.
 ~~~
 
-`canReserve(...)` là truy vấn, không nên có tác dụng phụ nghiệp vụ; `reserve(...)` là mệnh lệnh có thể ghi dữ liệu. `ReservationId` ở đây là một kiểu định danh minh họa, sẽ cần định nghĩa nếu đưa ví dụ này vào chương trình thực tế.
+`canReserve(...)` is a query and should have no business side effects; `reserve(...)` is a command that may write data. `ReservationId` here is an illustrative identifier type that would need to be defined if put into a real program.
 
-Tuy nhiên, **không được dựa vào `canReserve` để bảo đảm thao tác tiếp theo thành công**. Giữa lúc kiểm tra và đặt chỗ, một người khác có thể đặt hết những chỗ còn lại:
+However, **never rely on `canReserve` to guarantee the next operation will succeed**. Between checking and reserving, someone else might claim the remaining seats:
 
 ~~~text
-Người A: canReserve() -> true
-Người B: reserve()    -> thành công, hết chỗ
-Người A: reserve()    -> phải kiểm tra lại và từ chối
+Person A: canReserve() -> true
+Person B: reserve()    -> succeeds, seats exhausted
+Person A: reserve()    -> must re-check and reject
 ~~~
 
-Đây là hiện tượng *time of check to time of use* (TOCTOU). Nếu API tách “kiểm tra” và “thực hiện”, thao tác thực hiện vẫn phải kiểm tra điều kiện và cập nhật trạng thái **một cách nhất quán**, thường ở tầng transaction hoặc cơ chế đồng bộ phù hợp.
+This is the *time of check to time of use* (TOCTOU) phenomenon. If an API separates "check" and "execute," the execute operation must still verify conditions and update state **consistently**, typically at the transaction layer or via appropriate synchronization.
 
-Một API dễ dùng đúng phải làm rõ đâu là **thông tin dự đoán tại thời điểm kiểm tra**, đâu là **kết quả đã được xác nhận khi ghi nhận nghiệp vụ**.
+An API that is easy to use rightly must clarify what is **predictive information at check time** versus what is **a confirmed result upon recording business state**.
 
-## 8. Mặc định an toàn và quyền sửa dữ liệu
+## 8. Safe Defaults and Data Mutation Rights
 
-API khó sử dụng sai thường giới hạn những thao tác có thể gây tác động ngoài ý muốn. Ví dụ, nếu trả trực tiếp danh sách đăng ký có thể sửa, người gọi có thể bỏ qua phương thức `reserve` và tự thêm người tham dự:
+Hard-to-misuse APIs typically restrict operations that can cause unintended impacts. For example, returning a mutable attendee list directly lets callers bypass `reserve` and add attendees themselves:
 
 ~~~java
-// Nguy hiểm nếu danh sách là trạng thái nội bộ.
+// Dangerous if the list is internal state.
 List<AttendeeId> attendees = event.getAttendees();
 attendees.add(new AttendeeId("ATT-999"));
 ~~~
 
-Nếu hợp đồng chỉ cho phép đọc danh sách, API có thể trả bản chụp:
+If the contract permits only reading the list, the API can return a snapshot:
 
 ~~~java
 public List<AttendeeId> attendeeSnapshot() {
@@ -377,47 +377,47 @@ public List<AttendeeId> attendeeSnapshot() {
 }
 ~~~
 
-Với giả định các `AttendeeId` là kiểu giá trị bất biến, `List.copyOf` giúp người gọi không thể thay đổi cấu trúc danh sách trả về, và các thay đổi sau đó trong danh sách nội bộ không làm đổi phần tử của bản chụp. Nếu phần tử có trạng thái thay đổi được, sao chép danh sách **không tự sao chép sâu** những phần tử đó.
+Assuming `AttendeeId` is an immutable value type, `List.copyOf` prevents callers from altering the returned list's structure, and subsequent changes to the internal list do not alter the snapshot's elements. If elements have mutable state, copying the list **does not deep-copy** those elements.
 
-Các yếu tố khác cần xác định rõ:
+Other factors to clarify:
 
-- Giá trị mặc định có tác dụng phụ hay không? Nếu không được chỉ định chính sách thông báo, có nên bắt người gọi chọn tường minh thay vì tự gửi?
-- Tham số nào cho phép `null`? Nếu có, `null` mang ý nghĩa gì và khác “không cung cấp” hay “rỗng” thế nào?
-- Đối tượng trả về có thể bị sửa không, và sửa có làm thay đổi trạng thái của dịch vụ không?
-- Dữ liệu bí mật hoặc quyền hạn có được giới hạn theo phạm vi gọi hay không?
+- Do defaults have side effects? If no notification policy is specified, should callers be forced to choose explicitly rather than sending automatically?
+- Which parameters permit `null`? If any, what does `null` mean and how does it differ from "not provided" or "empty"?
+- Can returned objects be mutated, and does mutating them alter the service's state?
+- Are confidential data or permissions scoped to the caller?
 
-“Mặc định an toàn” phải được định nghĩa theo bối cảnh. Ví dụ, mặc định **không gửi thông báo** có thể tránh gửi sai người trong một hệ thống, nhưng lại không phù hợp nếu quy trình pháp lý bắt buộc gửi xác nhận. Không được tự suy diễn chính sách thay cho yêu cầu nghiệp vụ.
+"Safe defaults" must be defined in context. For instance, defaulting to **not sending notifications** can avoid spamming the wrong person in one system, yet be inappropriate if legal workflows mandate sending confirmation. Do not guess policies in place of business requirements.
 
-## 9. Kết quả đúng còn phụ thuộc vào điều kiện khi chạy
+## 9. Correct Results Still Depend on Runtime Conditions
 
-Các kiểu `EventId`, `AttendeeId` và `SeatCount` kiểm tra được một số điều ngay tại điểm tạo dữ liệu. Nhưng những điều sau chỉ có thể xác minh khi dịch vụ truy cập trạng thái hiện tại:
+Types like `EventId`, `AttendeeId`, and `SeatCount` check certain things at data construction time. Yet the following can only be verified when the service inspects current state:
 
-- Sự kiện có tồn tại và cho phép đặt chỗ không?
-- Người tham dự có quyền đặt chỗ không?
-- Số chỗ còn đủ ngay tại lúc ghi nhận không?
-- Đã tồn tại một đăng ký cần ngăn trùng chưa?
-- Nếu retry sau timeout, làm sao không ghi nhận lại cùng thao tác?
+- Does the event exist and permit reservations?
+- Is the attendee authorized to reserve?
+- Are enough seats still available at commit time?
+- Does a reservation already exist that must prevent duplication?
+- On retry after timeout, how do we avoid recording the same operation twice?
 
-Những rủi ro này không biến mất khi thêm kiểu dữ liệu. Cần đặt kiểm tra ở **ranh giới chịu trách nhiệm**, kết hợp giao dịch, khóa, ràng buộc duy nhất hoặc idempotency key theo cách hệ thống lưu trữ và xử lý thực tế.
+These risks do not vanish by adding types. Checks must live at **responsible boundaries**, combining transactions, locks, unique constraints, or idempotency keys based on how the system actually stores and processes data.
 
-Ví dụ, với yêu cầu có thể bị gửi lại do lỗi mạng, nếu chính sách là **mỗi thao tác logic chỉ tạo một đặt chỗ**, hợp đồng có thể phải có một `RequestId` do phía gọi cung cấp để nhận diện các lần thử lại của cùng thao tác. Khi đó, dịch vụ phải lưu và kiểm tra khóa đó nhất quán. Chỉ thêm tham số `requestId` vào chữ ký mà không thực hiện cơ chế chống trùng ở phía server sẽ không bảo đảm an toàn.
+For example, for a request that may be resent due to network failures, if the policy is **each logical operation creates at most one reservation**, the contract may require a caller-provided `RequestId` to recognize retries of the same operation. The service must then store and check that key consistently. Adding a `requestId` parameter to the signature without implementing server-side deduplication ensures no safety.
 
-Vì vậy nên phân tầng bảo vệ:
+Hence, layer protections appropriately:
 
-| Tầng | Sai sót có thể phát hiện | Ví dụ |
+| Layer | Mistakes Detectable | Example |
 | --- | --- | --- |
-| Biên dịch | Sai loại tham số | Truyền `AttendeeId` vào vị trí `EventId` |
-| Tạo giá trị | Vi phạm bất biến cục bộ | `new SeatCount(-1)` |
-| Ranh giới request/API | Thiếu trường bắt buộc, dữ liệu sai định dạng | JSON không chứa `eventId` |
-| Logic nghiệp vụ | Không đáp ứng quy tắc hiện hành | Sự kiện hết chỗ |
-| Lưu trữ/đồng thời | Cạnh tranh hoặc xử lý trùng | Hai lời gọi cùng cố giữ một chỗ |
-| Giám sát vận hành | Hệ thống ngoài lỗi hoặc suy giảm | Timeout, retry bất thường, ghi nhận thiếu |
+| Compile time | Wrong argument type | Passing `AttendeeId` in place of `EventId` |
+| Value construction | Local invariant violations | `new SeatCount(-1)` |
+| Request/API boundary | Missing required fields, malformed data | JSON missing `eventId` |
+| Business logic | Fails current rules | Event out of seats |
+| Storage/concurrency | Contention or duplicate processing | Two calls competing to hold one seat |
+| Operational monitoring | External system failures or degradation | Timeouts, abnormal retries, missing records |
 
-Mục tiêu là **đưa lỗi đến nơi phát hiện sớm nhất có đủ thông tin và thẩm quyền kiểm tra**.
+The goal is **surfacing errors at the earliest place with sufficient information and authority to check**.
 
-## 10. Khi API thay đổi, cách dùng cũ có còn đúng?
+## 10. When the API Changes, Does Old Usage Remain Right?
 
-Một API tốt còn cần dễ thay đổi mà không gây lỗi âm thầm cho người gọi. Giả sử phiên bản đầu chỉ có:
+A good API must also be easy to evolve without silently breaking callers. Suppose v1 had only:
 
 ~~~java
 ReservationResult reserve(
@@ -426,21 +426,21 @@ ReservationResult reserve(
 );
 ~~~
 
-Đội phát triển muốn bổ sung số chỗ và chính sách thông báo. Việc thay chữ ký cũ bằng các tham số cùng kiểu hoặc gán mặc định thiếu cơ sở có thể làm ứng dụng khách thay đổi hành vi mà không biết.
+The team wants to add seat count and notification policy. Changing the old signature with same-typed parameters or assigning unjustified defaults can silently alter client behavior.
 
-Các phương án cần cân nhắc:
+Options to consider:
 
-1. **Thêm overload** có nghĩa rõ và giữ overload cũ với hành vi đã cam kết, nếu yêu cầu tương thích ngược.
-2. **Dùng đối tượng yêu cầu mới** khi có nhiều trường liên quan, cùng hướng dẫn chuyển đổi rõ.
-3. **Công bố thay đổi không tương thích** nếu chính sách mới bắt buộc và không thể giữ hành vi cũ; lập kế hoạch phiên bản và di chuyển.
-4. **Kiểm thử với ứng dụng khách thực tế hoặc contract tests** để phát hiện các thay đổi ở giao diện và ý nghĩa dữ liệu.
+1. **Add an overload** with clear semantics while preserving the old overload's committed behavior, if backward compatibility is required.
+2. **Introduce a new request object** when multiple related fields are involved, with clear migration guidance.
+3. **Announce a breaking change** if the new policy is mandatory and old behavior cannot be kept; plan versioning and migration.
+4. **Test with real clients or contract tests** to catch changes in interface and data semantics.
 
-Tương thích ở mức biên dịch không đủ. Cùng một chữ ký có thể đổi quy tắc nghiệp vụ, từ chối dữ liệu đã được chấp nhận trước đây, thay đơn vị `timeout` hoặc đổi loại lỗi. Đó vẫn có thể là **thay đổi hợp đồng hành vi**.
+Compile-time compatibility is not enough. The same signature can change business rules, reject previously accepted data, alter `timeout` units, or change error types. That can still be a **behavioral contract change**.
 
-Ngoài ra, `builder` thường giúp dễ đọc những lời gọi có nhiều tùy chọn:
+Additionally, a `builder` often improves readability for calls with many options:
 
 ~~~java
-// Minh họa phong cách sử dụng; cần triển khai builder thực tế.
+// Illustrates usage style; requires a real builder implementation.
 ReservationRequest request = ReservationRequestBuilder
     .forEvent(new EventId("EVT-42"))
     .forAttendee(new AttendeeId("ATT-17"))
@@ -449,13 +449,13 @@ ReservationRequest request = ReservationRequestBuilder
     .build();
 ~~~
 
-Nhưng builder không tự bảo đảm trạng thái hợp lệ: `build()` vẫn phải từ chối thiếu trường bắt buộc hoặc tổ hợp không được hỗ trợ. Đối với request chỉ có bốn trường có tên rõ ràng, constructor của `record` có thể đã đủ đơn giản.
+However, a builder does not automatically guarantee valid state: `build()` must still reject missing required fields or unsupported combinations. For a request with just four clearly named fields, a `record` constructor can already be simple enough.
 
-## 11. Kiểm thử API phải thử cả những cách dùng sai
+## 11. Testing APIs Must Also Test Misuse Paths
 
-Một test chỉ xác nhận `SeatCount(2)` được tạo thành công không cho biết `SeatCount(0)` hoặc `SeatCount(-1)` có bị ngăn hay không. Thiết kế API cần được kiểm thử ở cả **đường thành công** và **ranh giới bị từ chối**.
+A test checking only that `SeatCount(2)` succeeds does not reveal whether `SeatCount(0)` or `SeatCount(-1)` is blocked. API design must be tested on both the **success path** and **rejection boundaries**.
 
-Ví dụ JUnit 5 cho các kiểu đã giới thiệu:
+JUnit 5 example for the introduced types:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -517,58 +517,58 @@ class ReservationApiTest {
 }
 ~~~
 
-Các test trên kiểm tra **bất biến cục bộ của API**. Chúng không thay thế kiểm thử nghiệp vụ của `ReservationService`. Với một implementation cụ thể, cần thêm các ca:
+These tests check **local API invariants**. They do not replace business tests of `ReservationService`. For a concrete implementation, add cases:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to Verify |
 | --- | --- |
-| Sự kiện còn mở, đủ chỗ | Trả `Reserved` và ghi nhận đúng một đặt chỗ |
-| Sự kiện đóng đăng ký | Trả `Refused(EVENT_CLOSED)`, không ghi đặt chỗ |
-| Thiếu chỗ | Trả `Refused(NOT_ENOUGH_SEATS)`, không làm âm tồn kho chỗ |
-| Yêu cầu đặt chỗ trùng | Theo chính sách đã xác nhận; không tạo tác dụng phụ trùng |
-| Hai yêu cầu cạnh tranh chỗ cuối | Không cho cả hai vượt tổng sức chứa |
-| Thông báo được bật/tắt | Tác dụng phụ thực tế khớp `ConfirmationPolicy` |
-| Lỗi hạ tầng | Không báo thành công sai; lỗi được ánh xạ theo hợp đồng |
+| Event open, seats available | Returns `Reserved` and records exactly one reservation |
+| Event registration closed | Returns `Refused(EVENT_CLOSED)`, records no reservation |
+| Insufficient seats | Returns `Refused(NOT_ENOUGH_SEATS)`, does not make seat inventory negative |
+| Duplicate reservation request | Follows confirmed policy; produces no duplicate side effects |
+| Two requests competing for last seat | Never lets both exceed total capacity |
+| Notification enabled/disabled | Actual side effect matches `ConfirmationPolicy` |
+| Infrastructure failure | Does not report false success; errors mapped per contract |
 
-Không thể viết test cho **lỗi kiểu biên dịch** theo cách gọi trực tiếp mã sai trong một test Java đang cần biên dịch thành công. Khi muốn xác minh kiểu ngăn một lời gọi, có thể sử dụng kiểm tra biên dịch chuyên biệt hoặc xem xét chữ ký API bằng trình biên dịch và code review. Còn JUnit phù hợp cho hành vi ở thời điểm chạy.
+You cannot write a runtime test for a **compile-time type error** by directly writing invalid code inside a Java test that needs to compile. When verifying that types prevent a call, use specialized compilation checks or inspect API signatures with the compiler and code review. JUnit fits runtime behavior.
 
-## 12. Checklist khi review một API
+## 12. Checklist When Reviewing an API
 
-Trước khi công bố hoặc sửa một giao diện, hãy tự hỏi:
+Before publishing or modifying an interface, ask:
 
-1. **Người gọi có thể nhìn vào tên phương thức và chữ ký để hiểu hành động không?** Có phải họ mở phần triển khai mới biết phương thức ghi dữ liệu hay gửi thông báo?
-2. **Hai tham số cùng kiểu có thể bị đảo không?** Nếu sai sót gây hậu quả đáng kể, có nên dùng kiểu riêng hoặc đối tượng request?
-3. **Đơn vị, thời gian, định dạng dữ liệu có rõ không?** `timeout`, số tiền, timestamp có đơn vị xác định không?
-4. **Giá trị không hợp lệ có bị chặn sớm không?** `null`, số âm, chuỗi trống, tổ hợp tùy chọn mâu thuẫn được xử lý thế nào?
-5. **Người gọi có biết kết quả và nguyên nhân thất bại không?** Đâu là từ chối nghiệp vụ, đâu là lỗi đầu vào và đâu là sự cố kỹ thuật?
-6. **Đối tượng trả về có cho sửa trạng thái nội bộ không?** Có cần bản chụp, vỏ bọc chỉ đọc hoặc kiểu bất biến?
-7. **Phải kiểm tra lại điều kiện nào khi chạy?** Kiểu dữ liệu không thay thế kiểm tra quyền, trạng thái và tính nguyên tử.
-8. **Điều gì xảy ra khi gọi lại?** API có idempotent không, hoặc phải cung cấp khóa nhận diện yêu cầu?
-9. **Thay đổi hợp đồng có làm hỏng ứng dụng khách cũ không?** Có test tương thích và hướng dẫn di chuyển?
-10. **Thiết kế có quá phức tạp so với nhu cầu thực tế không?** Kiểu riêng, builder, sealed result và interface chỉ hữu ích khi giảm nhầm lẫn hoặc cô lập biến động thực sự.
+1. **Can callers look at method names and signatures to understand the action?** Must they open the implementation just to learn whether the method writes data or sends notifications?
+2. **Can two same-typed parameters be swapped?** If mistakes cause significant impact, should distinct types or a request object be used?
+3. **Are units, timing, and data formats clear?** Do `timeout`, monetary amounts, and timestamps have defined units?
+4. **Are invalid values blocked early?** How are `null`, negative numbers, blank strings, and conflicting option combinations handled?
+5. **Do callers know the outcome and failure reason?** What is business rejection, what is invalid input, and what is technical failure?
+6. **Do returned objects allow mutating internal state?** Is a snapshot, read-only wrapper, or immutable type needed?
+7. **Which conditions must be rechecked at runtime?** Types do not replace authorization, state checks, and atomicity.
+8. **What happens on retry?** Is the API idempotent, or must a request identifier be provided?
+9. **Could contract changes break old clients?** Are there compatibility tests and migration guides?
+10. **Is the design overcomplicated for actual needs?** Dedicated types, builders, sealed results, and interfaces help only when they reduce real confusion or isolate real volatility.
 
-Một thước đo thực tế là **số câu hỏi người dùng API phải tự đoán**. Chữ ký, kiểu dữ liệu và tài liệu nên trả lời những câu hỏi quan trọng về ý nghĩa, điều kiện và kết quả.
+A practical metric is **how many questions an API consumer has to guess**. Signatures, types, and docs should answer critical questions about meaning, conditions, and outcomes.
 
-## 13. Bài tập tình huống
+## 13. Practice Exercise
 
-Bạn được giao thiết kế API tạo lịch nhắc:
+You are tasked with designing a reminder-scheduling API:
 
 ~~~java
 void schedule(String user, String message, long time, boolean repeat);
 ~~~
 
-Nhóm nghiệp vụ xác nhận: mỗi lời nhắc thuộc một người dùng, có nội dung không rỗng, có thời điểm kích hoạt theo UTC và có chế độ lặp hoặc chỉ chạy một lần. Nếu nhắc lặp, cần biết **chu kỳ lặp**; nếu chỉ chạy một lần thì không có chu kỳ.
+Business stakeholders confirm: each reminder belongs to a user, has non-blank content, has a trigger timestamp in UTC, and runs either repeatedly or once. If repeating, the **repeat interval** is needed; if one-time, there is no interval.
 
-**Câu hỏi A.** Chữ ký hiện tại dễ bị dùng sai ở những điểm nào?
+**Question A.** In what ways is the current signature easy to misuse?
 
-**Câu hỏi B.** Đề xuất các kiểu và cấu trúc để hạn chế tạo một yêu cầu “không lặp nhưng lại có chu kỳ” hoặc “có lặp nhưng không có chu kỳ”.
+**Question B.** Propose types and structures to prevent creating a "non-repeating yet has an interval" or "repeating yet missing an interval" request.
 
-**Câu hỏi C.** Những điều gì vẫn phải kiểm tra ở thời điểm chạy dù đã dùng kiểu dữ liệu mạnh?
+**Question C.** What must still be checked at runtime despite strong types?
 
-### Gợi ý đáp án
+### Answer Hints
 
-**A.** `String user` không cho biết đây là ID hay tên hiển thị; `String message` có thể rỗng; `long time` không rõ epoch giây/mili giây hoặc múi giờ; `boolean repeat` không thể mang theo chu kỳ lặp.
+**A.** `String user` does not tell whether it is an ID or display name; `String message` can be blank; `long time` leaves epoch seconds/milliseconds and time zone unclear; `boolean repeat` cannot carry the repeat interval.
 
-**B.** Có thể dùng `UserId`, `ReminderText`, `Instant scheduledAt` và một kiểu biểu diễn chế độ chạy:
+**B.** You can use `UserId`, `ReminderText`, `Instant scheduledAt`, and a type representing the schedule mode:
 
 ~~~java
 import java.time.Duration;
@@ -588,12 +588,12 @@ record Repeating(Duration interval) implements ScheduleMode {
 }
 ~~~
 
-Như vậy, `OneTime` **không có trường chu kỳ**, còn `Repeating` **bắt buộc có** một `Duration` dương. Tùy chính sách, còn có thể yêu cầu chu kỳ tối thiểu, giới hạn số lần lặp hoặc quy tắc tạm dừng. Kiểu `Instant` mô tả một thời điểm tuyệt đối; nếu người dùng muốn nhắc lúc 09:00 theo múi giờ địa phương vào mỗi ngày, cần làm rõ quy tắc lịch và dùng kiểu phù hợp hơn `Duration` đơn thuần.
+Thus, `OneTime` **has no interval field**, while `Repeating` **requires** a positive `Duration`. Depending on policy, you may also enforce a minimum interval, max repeat count, or pause rules. `Instant` describes an absolute point in time; if users want reminders at 09:00 local time every day, calendar rules must be clarified and a more suitable type than plain `Duration` used.
 
-**C.** Cần xác minh người dùng có tồn tại và được phép tạo lịch không, thời điểm đã qua được xử lý thế nào, scheduler có thực sự lưu yêu cầu bền vững không, retry có gây gửi nhắc trùng không và việc hủy lịch đang chạy được giải quyết ra sao.
+**C.** You must verify whether the user exists and is allowed to schedule reminders, how timestamps in the past are handled, whether the scheduler actually persists the request durably, whether retries send duplicate reminders, and how cancelling a running schedule is handled.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Thiết kế API để khó sử dụng sai** là đưa những quy tắc quan trọng vào **tên gọi, kiểu dữ liệu, bất biến và hợp đồng hành vi**, để sai sót phổ biến được phát hiện sớm và cách dùng đúng trở nên rõ ràng. Kiểu riêng hạn chế truyền nhầm; `enum` và đối tượng request giúp thể hiện ý định; giá trị thời gian/tiền tệ có đơn vị; kiểu kết quả và lỗi rõ ràng giúp người gọi xử lý phù hợp.
+**Designing APIs to be hard to misuse** means encoding key rules into **names, data types, invariants, and behavioral contracts**, so common mistakes are caught early and right usage becomes obvious. Dedicated types curb swapped arguments; `enum`s and request objects express intent; time/money values carry units; clear result and error types help callers react properly.
 
-Một API đáng tin cậy còn phải làm rõ **tác dụng phụ, quyền sửa dữ liệu, trạng thái khi chạy, xử lý đồng thời và tương thích phiên bản**. Không cần tạo lớp cho mọi giá trị; hãy bổ sung cấu trúc nơi nó thực sự giúp người gọi hiểu đúng, thực hiện đúng và kiểm tra đúng hợp đồng.
+A reliable API must also clarify **side effects, data mutation rights, runtime state, concurrency handling, and version compatibility**. There is no need to create a class for every value; add structure where it genuinely helps callers understand rightly, execute rightly, and verify the contract rightly.

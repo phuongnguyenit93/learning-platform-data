@@ -1,24 +1,24 @@
-# Sắp xếp trộn (Merge Sort)
+# Merge Sort
 
-**Merge sort (sắp xếp trộn)** là thuật toán sắp xếp dựa trên **chia để trị (divide and conquer)**: chia dãy thành các phần nhỏ, sắp xếp từng phần rồi **trộn hai phần đã sắp xếp** thành một dãy có thứ tự. Một cách cài đặt chuẩn dùng thêm vùng nhớ tạm, chạy **O(n log n)** trong trường hợp xấu nhất và có thể **ổn định (stable)**, nghĩa là các phần tử có khóa bằng nhau giữ nguyên thứ tự tương đối ban đầu.
+**Merge sort** is a sorting algorithm based on **divide and conquer**: split the sequence into smaller parts, sort each part, then **merge two sorted parts** into one ordered sequence. A standard implementation uses extra temporary memory, runs in **O(n log n)** worst-case time, and can be **stable**, meaning elements with equal keys preserve their original relative order.
 
-Bài học thuộc nhóm **sắp xếp so sánh**. Điểm cốt lõi cần hiểu không chỉ là chia mảng làm đôi, mà còn là **bất biến của bước merge**, lý do chi phí toàn thuật toán là O(n log n), cách bảo đảm tính ổn định và những đánh đổi về bộ nhớ.
+This lesson belongs to **comparison sorting**. The core ideas to understand are not only splitting the array in half, but also the **invariant of the merge step**, why total algorithm cost is O(n log n), how to guarantee stability, and the memory trade-offs.
 
-## 1. Bài toán và ý tưởng chia để trị
+## 1. The Problem and Divide-and-Conquer Idea
 
-Cho mảng a gồm n phần tử và một quan hệ so sánh, cần hoán vị các phần tử sao cho:
+Given an array `a` of `n` elements and a comparison relation, permute the elements so that:
 
-**a[0] ≤ a[1] ≤ ... ≤ a[n−1]** theo quan hệ thứ tự đã chọn.
+**a[0] ≤ a[1] ≤ ... ≤ a[n−1]** under the chosen ordering relation.
 
-Giả sử quan hệ so sánh tạo ra một thứ tự phù hợp: có tính nhất quán và không thay đổi giữa chừng. Với dữ liệu đối tượng Java, quan hệ này có thể đến từ **Comparator**.
+Assume the comparison relation defines a valid order: consistent and unchanging mid-sort. For Java object data, this relation can come from a **Comparator**.
 
-Merge sort thực hiện ba bước:
+Merge sort performs three steps:
 
-1. **Divide — chia:** nếu dãy có hơn một phần tử, tách dãy thành nửa trái và nửa phải.
-2. **Conquer — giải:** đệ quy sắp xếp từng nửa theo cùng thuật toán. Dãy có 0 hoặc 1 phần tử đã được sắp xếp.
-3. **Combine — kết hợp:** trộn hai nửa **đã sắp xếp** thành một dãy hoàn chỉnh cũng đã sắp xếp.
+1. **Divide:** if the sequence has more than one element, split it into a left half and a right half.
+2. **Conquer:** recursively sort each half using the same algorithm. A sequence of 0 or 1 element is already sorted.
+3. **Combine:** merge the two **already sorted** halves into one complete sorted sequence.
 
-Ví dụ sắp xếp tăng dần dãy **[8, 3, 5, 2, 7, 4, 6, 1]**:
+Example sorting the sequence **[8, 3, 5, 2, 7, 4, 6, 1]** in ascending order:
 
 ~~~text
                       [8,3,5,2,7,4,6,1]
@@ -29,89 +29,89 @@ Ví dụ sắp xếp tăng dần dãy **[8, 3, 5, 2, 7, 4, 6, 1]**:
                /  \    /  \       /  \    /  \
               [8] [3] [5] [2]   [7] [4] [6] [1]
 
-Trộn từ dưới lên:
+Merge bottom-up:
 [3,8]  [2,5]  [4,7]  [1,6]
        [2,3,5,8]          [1,4,6,7]
               [1,2,3,4,5,6,7,8]
 ~~~
 
-**Lưu ý:** “Chia” chỉ xác định các đoạn con; việc **trộn theo thứ tự** mới tạo ra kết quả đã sắp xếp. Không thể đơn giản ghép hai nửa đã sắp theo vị trí nếu các giá trị của hai nửa xen kẽ nhau.
+**Note:** "Dividing" only defines subranges; **merging in order** is what creates the sorted result. You cannot simply concatenate two sorted halves positionally if values from the two halves interleave.
 
-## 2. Bước merge: trộn hai dãy đã có thứ tự
+## 2. The Merge Step: Combining Two Ordered Sequences
 
-Xét hai dãy tăng dần:
+Consider two ascending sequences:
 
-- Trái: **L = [2, 5, 9]**
-- Phải: **R = [1, 3, 7, 10]**
+- Left: **L = [2, 5, 9]**
+- Right: **R = [1, 3, 7, 10]**
 
-Giữ hai con trỏ i và j ở đầu mỗi dãy. So sánh phần tử hiện tại, đưa phần tử nhỏ hơn vào dãy kết quả và tăng con trỏ tương ứng.
+Maintain two pointers `i` and `j` at the start of each sequence. Compare current elements, place the smaller element into the result, and advance its pointer.
 
-| Lần | Đầu trái còn lại | Đầu phải còn lại | Lấy | Kết quả tạm |
+| Step | Remaining Left Head | Remaining Right Head | Take | Partial Result |
 | ---: | ---: | ---: | --- | --- |
-| 1 | 2 | 1 | 1 từ phải | [1] |
-| 2 | 2 | 3 | 2 từ trái | [1,2] |
-| 3 | 5 | 3 | 3 từ phải | [1,2,3] |
-| 4 | 5 | 7 | 5 từ trái | [1,2,3,5] |
-| 5 | 9 | 7 | 7 từ phải | [1,2,3,5,7] |
-| 6 | 9 | 10 | 9 từ trái | [1,2,3,5,7,9] |
-| 7 | Hết | 10 | Chép phần còn lại | [1,2,3,5,7,9,10] |
+| 1 | 2 | 1 | 1 from right | [1] |
+| 2 | 2 | 3 | 2 from left | [1,2] |
+| 3 | 5 | 3 | 3 from right | [1,2,3] |
+| 4 | 5 | 7 | 5 from left | [1,2,3,5] |
+| 5 | 9 | 7 | 7 from right | [1,2,3,5,7] |
+| 6 | 9 | 10 | 9 from left | [1,2,3,5,7,9] |
+| 7 | Exhausted | 10 | Copy remaining | [1,2,3,5,7,9,10] |
 
-Mỗi bước tiêu thụ một phần tử, không bao giờ quay con trỏ về trước. Nếu tổng độ dài hai dãy là m, thời gian merge là **O(m)**; trong cài đặt dùng mảng đệm, bộ nhớ tạm là **O(m)** cho lần merge đó.
+Each step consumes one element, and pointers never move backward. If the total length of both sequences is `m`, merge time is **O(m)**; in a buffer-based implementation, temporary memory for that merge is **O(m)**.
 
-### Bất biến giải thích tính đúng đắn
+### Invariant Explaining Correctness
 
-Ngay trước khi ghi phần tử tiếp theo vào kết quả:
+Right before writing the next element to the output:
 
-- Phần đã ghi của kết quả là **tăng dần**.
-- Phần đã ghi chứa đúng các phần tử nhỏ nhất đã lấy từ hai dãy nguồn.
-- Hai phần chưa lấy ở L và R đều vẫn tăng dần.
-- **Phần tử nhỏ nhất chưa được ghi** bắt buộc là một trong hai phần tử đầu chưa dùng của L hoặc R.
+- The written portion of the output is **ascending**.
+- The written portion contains the exact smallest elements already taken from both source sequences.
+- Both unconsumed tails in L and R remain ascending.
+- **The smallest unwritten element** must be one of the two unused heads of L or R.
 
-Bởi vậy chọn phần tử nhỏ hơn trong hai đầu chưa dùng luôn đúng. Khi một bên hết, toàn bộ phần còn lại của bên kia đã có thứ tự và có thể sao chép nguyên thứ tự. Sau đúng m lần đưa phần tử vào kết quả, thu được dãy đã sắp và bảo toàn đầy đủ các phần tử.
+Thus choosing the smaller of the two unused heads is always right. Once one side is exhausted, the entire remaining part of the other side is already ordered and can be copied in order. After `m` insertions into the output, we obtain a sorted sequence preserving all elements.
 
-Quan hệ so sánh phải nhất quán. Nếu Comparator đưa ra kết quả mâu thuẫn cho cùng cặp khóa giữa các lần gọi, giả định “hai nửa đã sắp xếp theo cùng thứ tự” không còn đáng tin cậy.
+The comparison relation must be consistent. If a Comparator produces conflicting results for the same pair of keys across calls, the assumption that "both halves are sorted in the same order" is no longer reliable.
 
-## 3. Tính ổn định: xử lý các phần tử bằng nhau
+## 3. Stability: Handling Equal Elements
 
-Một thuật toán sắp xếp là **ổn định** khi với hai phần tử p và q có **khóa so sánh bằng nhau**, nếu p đứng trước q trong đầu vào thì p vẫn đứng trước q ở đầu ra.
+A sorting algorithm is **stable** when for any two elements `p` and `q` with **equal comparison keys**, if `p` precedes `q` in the input, `p` still precedes `q` in the output.
 
-Ví dụ dữ liệu (điểm, mã học viên):
+Example `(score, student ID)` data:
 
 ~~~text
-Trước khi sắp:
+Before sorting:
 (90,A) (70,B) (90,C) (70,D) (90,E)
 
-Sắp tăng dần theo điểm, ổn định:
+Stably sorted ascending by score:
 (70,B) (70,D) (90,A) (90,C) (90,E)
 ~~~
 
-Thứ tự của B trước D ở nhóm 70 và A trước C trước E ở nhóm 90 phải được giữ nguyên.
+The order of B before D in the 70 group and A before C before E in the 90 group must be preserved.
 
-**Quy tắc quan trọng trong merge:** khi khóa của hai đầu bằng nhau, **lấy phần tử từ nửa trái trước**. Trong Java, nếu so sánh comparator.compare(left, right), điều kiện nên là **≤ 0** để chọn trái. Nếu tùy tiện dùng **< 0** rồi lấy phải khi bằng nhau, cặp phần tử bằng khóa nằm ở hai nửa có thể bị đảo thứ tự, làm mất tính ổn định.
+**Key rule during merge:** when the keys of both heads are equal, **take the element from the left half first**. In Java, when calling `comparator.compare(left, right)`, the condition should be **≤ 0** to choose left. Arbitrarily using **< 0** and taking right on ties can invert equal-key pairs across the two halves, breaking stability.
 
-Tính ổn định được chứng minh bằng quy nạp:
+Stability is proved by induction:
 
-1. Dãy có 0 hoặc 1 phần tử luôn ổn định.
-2. Hai nửa được đệ quy sắp ổn định, nên thứ tự nội bộ của các phần tử bằng khóa trong cùng nửa được giữ.
-3. Nếu hai phần tử bằng khóa nằm ở hai nửa, phần tử của nửa trái vốn xuất hiện trước trong dãy gốc; quy tắc **chọn trái khi bằng nhau** giữ đúng thứ tự này trong bước merge.
-4. Do đó toàn bộ kết quả vẫn ổn định.
+1. Sequences of 0 or 1 element are always stable.
+2. Both halves are recursively sorted stably, so internal order of equal-key elements within each half is preserved.
+3. If two equal-key elements reside in different halves, the left-half element originally appeared earlier in the source sequence; the rule **choose left on tie** preserves that order during merge.
+4. Hence the overall result remains stable.
 
-**Ổn định không có nghĩa là các phần tử khác nhau đều giữ vị trí cũ.** Nó chỉ bảo toàn thứ tự *tương đối giữa các phần tử có khóa bằng nhau*.
+**Stability does not mean distinct elements keep their old positions.** It only preserves the *relative order among elements with equal keys*.
 
-## 4. Cài đặt top-down: đoạn nửa mở [from, to)
+## 4. Top-Down Implementation: Half-Open Range `[from, to)`
 
-Một thiết kế an toàn là dùng đoạn **[from, to)**, tức bao gồm from và loại trừ to:
+A safe design uses the half-open interval **[from, to)**, inclusive of `from` and exclusive of `to`:
 
-- Độ dài đoạn là **to − from**.
-- Nửa trái **[from, mid)**.
-- Nửa phải **[mid, to)**.
-- Vùng sau merge vẫn là **[from, to)**.
+- Segment length is **to − from**.
+- Left half **[from, mid)**.
+- Right half **[mid, to)**.
+- Merged region remains **[from, to)**.
 
-Vị trí chia giữa nên tính **mid = from + (to − from) / 2**, tránh cộng from + to có thể tràn số nguyên khi chỉ số lớn.
+The midpoint should be computed as **mid = from + (to − from) / 2**, avoiding integer overflow from `from + to` when indices are large.
 
-Điều kiện dừng: **to − from ≤ 1**. Với n = 0, không truy cập phần tử nào; với n = 1, không cần làm gì. Mọi đoạn dài hơn 1 đều được chia thành hai đoạn ngắn hơn, nên đệ quy kết thúc.
+Base case: **to − from ≤ 1**. For `n = 0`, no elements are accessed; for `n = 1`, nothing needs to be done. Every segment longer than 1 splits into two strictly shorter segments, so recursion terminates.
 
-### Giả mã cơ bản
+### Basic Pseudocode
 
 ~~~text
 mergeSort(a, from, to):
@@ -125,19 +125,19 @@ mergeSort(a, from, to):
     mergeTwoSortedHalves(a, from, mid, to)
 ~~~
 
-Bước merge chỉ hợp lệ khi **cả hai đoạn con đã được sắp xếp**. Nếu gọi merge trên hai đoạn chưa được sắp hoặc ranh giới mid sai, kết quả có thể không có thứ tự.
+The merge step is valid only when **both subranges are already sorted**. Calling merge on unsorted ranges or with a wrong `mid` boundary can yield unsorted results.
 
-### Dùng một mảng phụ chung
+### Using a Single Shared Auxiliary Array
 
-Một cách cài đặt đơn giản là tạo một mảng đệm (auxiliary array) có độ dài n **một lần** ở lời gọi ngoài cùng, sau đó tái sử dụng nó trong toàn bộ các bước merge. Tạo mảng đệm mới ở mỗi lời gọi vừa sinh nhiều đối tượng không cần thiết vừa tăng chi phí cấp phát.
+A clean implementation allocates an auxiliary array of length `n` **once** at the outermost call, then reuses it across all merge steps. Allocating a new buffer array in every call creates unnecessary objects and increases allocation overhead.
 
-Với giải thuật đệ quy tuần tự, các lời gọi merge không chạy đồng thời nên có thể tái sử dụng chung một mảng đệm. Nếu song song hóa các nhánh, cần bảo đảm mỗi nhánh chỉ ghi vào vùng đệm riêng hoặc có cơ chế phân chia vùng nhớ an toàn.
+In sequential recursion, merge calls do not execute concurrently, so they can safely reuse one shared buffer. If branches are parallelized, you must ensure each branch writes only to its own buffer slice or has safe memory isolation.
 
-## 5. Java 17+: chương trình chạy được và giữ tính ổn định
+## 5. Java 17+: Runnable Program Preserving Stability
 
-Ví dụ sau là chương trình Java độc lập, sắp xếp một mảng Integer và một mảng record Entry. Bản generic áp dụng cho **mảng đối tượng** với Comparator; trong mỗi bước merge, khi hai khóa bằng nhau, luôn ưu tiên phần tử ở nửa trái.
+The following example is a standalone Java program sorting an `Integer` array and an `Entry` record array. The generic version applies to **object arrays** with a Comparator; in every merge step, when two keys are equal, the left-half element is always preferred.
 
-Chương trình có một tối ưu nhỏ: sau khi sắp hai nửa, nếu **phần tử cuối nửa trái ≤ phần tử đầu nửa phải**, hai nửa đã ở đúng thứ tự toàn cục nên có thể bỏ qua bước sao chép/trộn. Tối ưu này vẫn giữ tính ổn định.
+The program includes a small optimization: after sorting both halves, if **the last element of the left half ≤ the first element of the right half**, the two halves are already globally ordered and the copy/merge step can be skipped. This optimization preserves stability.
 
 ~~~java
 import java.util.Arrays;
@@ -168,7 +168,7 @@ public class MergeSortDemo {
         sortRange(array, aux, from, mid, comparator);
         sortRange(array, aux, mid, to, comparator);
 
-        // Hai nửa đã tăng dần và không cần trộn thêm.
+        // Both halves are ascending and need no further merging.
         if (comparator.compare(array[mid - 1], array[mid]) <= 0) {
             return;
         }
@@ -188,7 +188,7 @@ public class MergeSortDemo {
             } else if (j == to) {
                 aux[k] = array[i++];
             } else if (comparator.compare(array[i], array[j]) <= 0) {
-                // Chọn bên trái khi bằng nhau để giữ tính ổn định.
+                // Choose left on tie to preserve stability.
                 aux[k] = array[i++];
             } else {
                 aux[k] = array[j++];
@@ -220,14 +220,14 @@ public class MergeSortDemo {
 }
 ~~~
 
-Lưu đúng tên tệp **MergeSortDemo.java**, biên dịch và chạy với JDK 17 trở lên:
+Save with exact filename **MergeSortDemo.java**, compile, and run with JDK 17 or later:
 
 ~~~bash
 javac MergeSortDemo.java
 java MergeSortDemo
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 Numbers: [1, 2, 3, 4, 5, 6, 7, 8]
@@ -235,67 +235,67 @@ Stable: [Entry[score=70, label=B], Entry[score=70, label=D], Entry[score=90, lab
 Empty: []
 ~~~
 
-**Giải thích mã:**
+**Code explanation:**
 
-- **mergeSort** tạo một bản sao làm vùng đệm, rồi xử lý toàn bộ đoạn [0, array.length).
-- **sortRange** chia đoạn, sắp hai nửa trước, rồi hợp nhất. Hai phần được xử lý tuần tự nên không đè dữ liệu của nhau.
-- **comparator.compare(array[mid − 1], array[mid]) ≤ 0** cho biết giá trị lớn nhất của nửa trái không lớn hơn giá trị nhỏ nhất của nửa phải. Vì mỗi nửa đã tăng dần, nối hai nửa sẽ vẫn đúng thứ tự; không cần merge.
-- **merge** dùng hai con trỏ i và j. Khi một nửa hết, lấy tiếp từ nửa còn lại. Khi cả hai còn phần tử, dùng **≤ 0** để bảo đảm ổn định.
-- **System.arraycopy** chép chính xác đoạn [from, to) từ aux về array. Các phần tử ngoài đoạn không bị thay đổi bởi bước merge.
-- Hai học viên B và D cùng điểm 70, nên kết quả giữ **B trước D**; ba học viên A, C, E cùng điểm 90 và vẫn giữ **A trước C trước E**.
-- Mảng rỗng được xử lý trực tiếp, không gọi comparator hoặc truy cập chỉ số ngoài mảng.
+- **mergeSort** creates a clone as a buffer, then sorts the full range `[0, array.length)`.
+- **sortRange** splits the range, sorts both halves first, then combines them. Both parts are processed sequentially so they do not overwrite each other's data.
+- **comparator.compare(array[mid − 1], array[mid]) ≤ 0** indicates the largest value of the left half is no greater than the smallest value of the right half. Since each half is already ascending, concatenating them preserves order; no merge is needed.
+- **merge** uses two pointers `i` and `j`. When one half is exhausted, elements are taken from the remaining half. While both have elements, **≤ 0** guarantees stability.
+- **System.arraycopy** copies the exact slice `[from, to)` from `aux` back to `array`. Elements outside this slice are untouched by the merge step.
+- Students B and D both have score 70, so the result keeps **B before D**; students A, C, E all have score 90 and keep **A before C before E**.
+- The empty array is handled directly without calling the comparator or accessing out-of-bounds indices.
 
-Mảng đầu vào bị **thay đổi thành thứ tự đã sắp xếp**. Đây là thao tác sửa mảng tại chỗ về mặt giao diện API, nhưng **không phải thuật toán in-place theo nghĩa dùng O(1) bộ nhớ phụ**, vì vẫn cần vùng đệm O(n).
+The input array is **mutated into sorted order**. This is in-place modification from an API perspective, yet **not an in-place algorithm in the sense of using O(1) auxiliary memory**, since it still requires an O(n) buffer.
 
-## 6. Phân tích độ phức tạp thời gian
+## 6. Time Complexity Analysis
 
-Ở một cấp đệ quy, các đoạn con có tổng độ dài n. Nếu mỗi đoạn được merge theo hai con trỏ, tổng chi phí merge trên một cấp là **O(n)**.
+At any recursion level, the subranges have total length `n`. Merging each pair with two pointers gives a total merge cost across one level of **O(n)**.
 
-Mỗi lần chia làm đôi, độ sâu cây đệ quy là **O(log n)**. Có khoảng log₂ n cấp trộn, do đó tổng thời gian trường hợp xấu nhất:
+Each split halves the size, so the recursion tree depth is **O(log n)**. There are roughly `log₂ n` merge levels, giving worst-case total time:
 
 **O(n log n).**
 
-Khi chia thành hai nửa gần bằng nhau, có thể mô tả bằng hệ thức truy hồi:
+When splitting into two nearly equal halves, the recurrence can be written as:
 
-**T(n) = T(⌊n/2⌋) + T(⌈n/2⌉) + Θ(n)** khi phải thực hiện merge toàn bộ đoạn, với T(0), T(1) = Θ(1).
+**T(n) = T(⌊n/2⌋) + T(⌈n/2⌉) + Θ(n)** when merging the full range, with `T(0), T(1) = Θ(1)`.
 
-Với n là lũy thừa của 2, cách viết quen thuộc là **T(n) = 2T(n/2) + Θ(n)**. Giải ra **Θ(n log n)**.
+When `n` is a power of 2, the familiar form is **T(n) = 2T(n/2) + Θ(n)**, which solves to **Θ(n log n)**.
 
-### Tốt nhất, trung bình và xấu nhất
+### Best, Average, and Worst
 
-| Phiên bản | Tốt nhất | Trung bình | Xấu nhất |
+| Version | Best | Average | Worst |
 | --- | --- | --- | --- |
-| Top-down **luôn trộn** hai nửa đã sắp | Θ(n log n) | Θ(n log n) | Θ(n log n) |
-| Top-down **có kiểm tra biên để bỏ merge** như mã Java | Θ(n) trên dãy đã tăng sẵn | Thông thường O(n log n) | Θ(n log n) |
+| Top-down **always merging** two sorted halves | Θ(n log n) | Θ(n log n) | Θ(n log n) |
+| Top-down **with boundary check to skip merge** like the Java code | Θ(n) on already ascending sequence | Typically O(n log n) | Θ(n log n) |
 
-Vì sao phiên bản có kiểm tra biên đạt **Θ(n)** khi dãy đã tăng? Tại mỗi nút trong cây đệ quy, hai nửa đã có đúng thứ tự nên chỉ cần một phép so sánh **array[mid−1] ≤ array[mid]** để không phải merge. Cây chia có O(n) nút, vì vậy tổng chi phí là Θ(n), dù vẫn có O(log n) tầng gọi hàm.
+Why does the boundary-check version achieve **Θ(n)** when the sequence is already ascending? At every node in the recursion tree, the two halves are already ordered, so only a single comparison **array[mid−1] ≤ array[mid]** is needed to skip merging. The split tree has O(n) nodes, making total work Θ(n), even though there are still O(log n) call-depth levels.
 
-Đây là **tối ưu của cài đặt cụ thể**, không phải đặc tính bắt buộc của mọi phiên bản merge sort. Với đầu vào bất kỳ, không có bảo đảm các bước merge đều được bỏ qua.
+This is an **optimization of a specific implementation**, not a mandatory property of every merge sort version. For arbitrary inputs, there is no guarantee merge steps will be skipped.
 
-### Bộ nhớ
+### Memory
 
-Ở phiên bản dùng đệm aux chung:
+In the version using a shared `aux` buffer:
 
-- **Mảng phụ** có n vị trí tham chiếu: **O(n)**.
-- **Ngăn xếp đệ quy** có độ sâu **O(log n)**.
-- Tổng bộ nhớ phụ vẫn là **O(n)** với n lớn.
+- **Auxiliary array** holds `n` reference slots: **O(n)**.
+- **Recursion stack** has depth **O(log n)**.
+- Total auxiliary space remains **O(n)** for large `n`.
 
-Nếu đầu vào gồm đối tượng nặng, clone() trong ví dụ chỉ tạo **bản sao mảng tham chiếu**, không sao chép sâu từng đối tượng. Phần tử trong hai mảng có thể trỏ đến cùng đối tượng; merge chỉ đổi thứ tự tham chiếu.
+If the input contains heavy objects, `clone()` in the example creates only a **shallow copy of the reference array**, not deep copies of each object. Elements in both arrays point to the same objects; merging only reorders references.
 
-Không nên nói merge sort luôn dùng O(n) bộ nhớ trong mọi mô hình: có những thuật toán trộn tại chỗ phức tạp hơn, những phiên bản làm việc trên linked list và những biến thể phục vụ bộ nhớ ngoài. Tuy nhiên, **cách cài đặt mảng với aux** là phiên bản chuẩn dễ hiểu và dùng O(n) vùng đệm.
+Do not say merge sort always uses O(n) space in every model: there are more complex in-place merge algorithms, versions operating on linked lists, and variants for external memory. However, the **array-with-`aux` implementation** is the clean standard version and uses an O(n) buffer.
 
-## 7. Bottom-up merge sort: phiên bản lặp
+## 7. Bottom-Up Merge Sort: Iterative Version
 
-Merge sort không bắt buộc dùng đệ quy. Trong phiên bản **bottom-up**, ta bắt đầu với những đoạn đã sắp có độ dài 1, rồi lần lượt trộn các cặp đoạn độ dài 1 → 2 → 4 → 8 → ...
+Merge sort does not require recursion. In the **bottom-up** version, we start with sorted segments of length 1, then iteratively merge pairs of length 1 → 2 → 4 → 8 → ...
 
-Với mỗi kích thước run = 1, 2, 4, ...:
+For each size `run = 1, 2, 4, ...`:
 
-1. Xét các cặp đoạn liên tiếp có chiều dài tối đa run.
-2. Trộn đoạn [start, mid) với [mid, end), trong đó **mid = min(start + run, n)** và **end = min(start + 2×run, n)**.
-3. Sau một lượt, các đoạn đã sắp có độ dài tối đa **2×run**.
-4. Lặp cho đến khi run ≥ n.
+1. Process consecutive pairs of segments of length at most `run`.
+2. Merge `[start, mid)` with `[mid, end)`, where **mid = min(start + run, n)** and **end = min(start + 2×run, n)**.
+3. After one pass, sorted segments have length at most **2×run**.
+4. Repeat until `run ≥ n`.
 
-Giả mã khái niệm:
+Conceptual pseudocode:
 
 ~~~text
 run = 1
@@ -304,130 +304,130 @@ while run < n:
     while start < n:
         mid = min(start + run, n)
         end = min(start + 2*run, n)
-        merge hai đoạn đã sắp [start,mid), [mid,end)
+        merge two sorted segments [start,mid), [mid,end)
         start = end
     run = 2*run
 ~~~
 
-**Lưu ý khi cài với int rất lớn:** nhân đôi run hoặc tính start + 2*run có thể tràn số; nên dùng cách tính biên có kiểm tra giới hạn, hoặc kiểu số rộng hơn. Trường hợp [mid, end) rỗng thì không cần trộn.
+**Note when coding with very large ints:** doubling `run` or computing `start + 2*run` can overflow; use bounds-checked calculations or a wider integer type. When `[mid, end)` is empty, no merge is needed.
 
-Bottom-up có thời gian **O(n log n)** và bộ nhớ phụ thường **O(n)** với mảng đệm, nhưng không dùng ngăn xếp đệ quy. Nó dễ mở rộng để trộn các **run đã sắp xếp sẵn** hoặc áp dụng trong xử lý dữ liệu theo từng khối.
+Bottom-up takes **O(n log n)** time and typically **O(n)** auxiliary space with a buffer array, without using a recursion stack. It extends naturally to merging **pre-existing sorted runs** or processing data in blocks.
 
-## 8. Ứng dụng: đếm nghịch thế trong O(n log n)
+## 8. Application: Counting Inversions in O(n log n)
 
-Một **nghịch thế (inversion)** của dãy a là một cặp chỉ số (i, j) sao cho **i < j nhưng a[i] > a[j]**. Đây là cách đo mức độ “ngược thứ tự” so với dãy tăng.
+An **inversion** of sequence `a` is a pair of indices `(i, j)` such that **i < j yet a[i] > a[j]**. This measures how far the sequence is from ascending order.
 
-Ví dụ **a = [4, 1, 3, 2]** có **4 nghịch thế**:
+For example, **a = [4, 1, 3, 2]** has **4 inversions**:
 
 - (4,1)
 - (4,3)
 - (4,2)
 - (3,2)
 
-Thay vì kiểm tra tất cả O(n²) cặp, có thể bổ sung bộ đếm trong merge sort:
+Instead of checking all O(n²) pairs, we can add a counter inside merge sort:
 
-- Đếm nghịch thế hoàn toàn trong nửa trái bằng đệ quy.
-- Đếm nghịch thế hoàn toàn trong nửa phải bằng đệ quy.
-- Khi trộn, nếu **a[i] ≤ a[j]**, lấy phần tử trái, không tạo nghịch thế chéo.
-- Nếu **a[i] > a[j]**, lấy phần tử phải a[j]. Vì nửa trái đã sắp tăng, tất cả **mid − i** phần tử trái còn lại đều lớn hơn a[j], nên tạo thêm **mid − i** nghịch thế chéo.
+- Recursively count inversions completely inside the left half.
+- Recursively count inversions completely inside the right half.
+- While merging, if **a[i] ≤ a[j]**, take the left element, creating no cross inversions.
+- If **a[i] > a[j]**, take the right element `a[j]`. Because the left half is already ascending, all **mid − i** remaining left elements are greater than `a[j]`, adding **mid − i** cross inversions.
 
-Cộng ba nguồn đếm cho ra kết quả chính xác trong **O(n log n)**. Nếu số phần tử lớn, số cặp tối đa là n(n−1)/2 và có thể vượt **int**; nên dùng **long** hoặc kiểu số đủ rộng theo giới hạn đề.
+Summing the three counts produces the exact total in **O(n log n)**. When `n` is large, the maximum pair count `n(n−1)/2` can exceed **`int`**; use **`long`** or a type wide enough for the problem bounds.
 
-Đây là một ứng dụng quan trọng của ý tưởng merge: **tính toán thông tin khi hai nửa được hợp nhất** thay vì chỉ tạo mảng đã sắp.
+This is an important application of the merge idea: **computing aggregate information as two halves are combined**, rather than only producing a sorted array.
 
-## 9. Khi nào merge sort có lợi?
+## 9. When Is Merge Sort Advantageous?
 
-| Tiêu chí | Merge sort (mảng + aux) | Quicksort thông thường | Heapsort | Insertion sort |
+| Criterion | Merge sort (array + aux) | Standard quicksort | Heapsort | Insertion sort |
 | --- | --- | --- | --- | --- |
-| Xấu nhất | O(n log n) | O(n²) nếu chọn pivot bất lợi và không có bảo vệ bổ sung | O(n log n) | O(n²) |
-| Trung bình phổ biến | O(n log n) | O(n log n) | O(n log n) | O(n²) |
-| Ổn định theo phiên bản chuẩn | **Có**, nếu chọn trái khi bằng nhau | Thường **không** | Thường **không** | **Có** khi chỉ dịch chuyển phần tử lớn hơn strict |
-| Bộ nhớ phụ điển hình | O(n) | O(log n) trung bình cho ngăn xếp (tùy cài đặt) | O(1) | O(1) |
-| Đặc điểm nổi bật | Hiệu năng xấu nhất tốt, dễ trộn run, ổn định | Thường hiệu quả trên mảng với locality tốt | Không cần aux O(n), bảo đảm thời gian | Tốt cho đoạn nhỏ hoặc gần có thứ tự |
+| Worst case | O(n log n) | O(n²) with bad pivots and no extra safeguard | O(n log n) | O(n²) |
+| Common average | O(n log n) | O(n log n) | O(n log n) | O(n²) |
+| Stable in standard version | **Yes**, if choosing left on tie | Usually **no** | Usually **no** | **Yes** when shifting strictly larger elements |
+| Typical auxiliary memory | O(n) | O(log n) average for stack (implementation-dependent) | O(1) | O(1) |
+| Key trait | Strong worst-case time, easy to merge runs, stable | Often efficient on arrays with good locality | No O(n) aux needed, guaranteed time | Good for small or nearly sorted segments |
 
-Bảng mô tả các **phiên bản điển hình**. Thuật toán thực tế có thể dùng hybrid, chọn pivot ngẫu nhiên, introsort, tối ưu cho run hoặc thuật toán thư viện khác nên cần xét đúng cài đặt.
+The table describes **typical versions**. Real-world algorithms may use hybrids, randomized pivots, introsort, run optimizations, or library algorithms, so always inspect the actual implementation.
 
-Merge sort đặc biệt hữu ích khi:
+Merge sort is particularly useful when:
 
-- **Yêu cầu ổn định:** sau khi sắp theo nhiều khóa, muốn giữ thứ tự trước đó của bản ghi có khóa mới bằng nhau.
-- **Cần giới hạn thời gian xấu nhất O(n log n)** trên dữ liệu tổng quát.
-- **Dữ liệu lớn xử lý ngoài bộ nhớ (external merge sort):** chia file thành các khối vừa RAM, sắp từng khối, ghi các run ra đĩa, rồi trộn nhiều run theo thứ tự bằng luồng/heap. Khi đó chi phí I/O và số lần đọc ghi khối là yếu tố quan trọng.
-- **Dữ liệu nằm trong linked list:** có thể tách danh sách và trộn các nút bằng thay đổi con trỏ; không nhất thiết cần mảng aux O(n) như cách làm cho mảng.
-- **Bài toán chia để trị có bước kết hợp theo thứ tự:** đếm nghịch thế, một số truy vấn thống kê hoặc trộn nhiều luồng đã sắp.
+- **Stability is required:** after sorting by multiple keys, you want to preserve prior order among records sharing the new key.
+- **An O(n log n) worst-case bound is needed** on general data.
+- **Large external data (external merge sort):** split a file into RAM-sized chunks, sort each chunk, write runs to disk, then merge multiple runs sequentially using streams/heaps. Here I/O cost and block read/write counts dominate.
+- **Data stored in linked lists:** lists can be split and nodes merged by relinking pointers; an O(n) auxiliary array as used for arrays is not necessary.
+- **Divide-and-conquer problems with an ordered combine step:** counting inversions, certain statistical queries, or merging multiple sorted streams.
 
-Nếu chỉ có một dãy rất nhỏ, insertion sort có thể đơn giản và nhanh hơn vì chi phí gọi hàm/cấp phát của merge sort. Nếu giới hạn bộ nhớ phụ rất chặt, O(n) aux có thể là trở ngại.
+For a very small sequence, insertion sort can be simpler and faster due to merge sort's call and allocation overhead. If auxiliary memory is tightly constrained, O(n) aux may be a drawback.
 
-### Merge nhiều run và external sorting
+### Merging Multiple Runs and External Sorting
 
-Khi trộn **hai run** đã sắp, dùng hai con trỏ là đủ. Khi trộn **k run** đã sắp, có thể dùng **min-heap** chứa phần tử đầu hiện tại của mỗi run; mỗi lần lấy phần tử nhỏ nhất, rồi đưa phần tử kế tiếp từ run tương ứng vào heap. Với tổng N phần tử, chi phí so sánh thường **O(N log k)**.
+When merging **two** sorted runs, two pointers suffice. When merging **k** sorted runs, you can use a **min-heap** holding the current head element of each run; repeatedly extract the smallest element and insert the next element from that run into the heap. For N total elements, comparison cost is typically **O(N log k)**.
 
-Nếu cần ổn định trên nhiều run, phải xác định quy tắc hòa khi khóa bằng nhau, ví dụ ưu tiên chỉ số run gốc rồi vị trí trong run; nếu không, tính ổn định có thể bị phá giữa các run dù từng run đã ổn định.
+If stability across multiple runs is required, you must define a tie-breaking rule on equal keys, such as preferring the lower original run index and then position within the run; otherwise stability across runs can be lost even if each run was stably sorted.
 
-## 10. Java có sẵn thuật toán sắp xếp: có cần tự viết không?
+## 10. Java Has Built-In Sorting: Should You Write Your Own?
 
-Java có API tiện lợi như **Arrays.sort** và **List.sort**. Trong phần mềm thông thường, nên ưu tiên API thư viện khi đáp ứng yêu cầu; tự viết merge sort chủ yếu để học cơ chế, áp dụng biến thể đặc biệt hoặc cần kiểm soát bước merge.
+Java provides convenient APIs such as **Arrays.sort** and **List.sort**. In ordinary software, prefer library APIs when they satisfy requirements; writing your own merge sort is mainly for learning mechanics, applying specialized variants, or controlling the merge step.
 
-Đặc biệt:
+Specifically:
 
-- **Arrays.sort(Object[])** và **List.sort** có hợp đồng **ổn định** cho các phần tử đối tượng theo bộ so sánh tương ứng.
-- Với **mảng nguyên thủy** như int[], không có bản ghi mang định danh khác nhau cùng khóa để quan sát ý nghĩa ổn định theo cách thông thường; không nên dựa vào giả định rằng cài đặt sắp xếp nguyên thủy của thư viện là stable.
-- Một cài đặt thư viện có thể dùng thuật toán lai như TimSort hoặc các kỹ thuật tối ưu nội bộ, nên **không khẳng định mọi lời gọi Arrays.sort đều chạy đúng mã merge sort ở trên**.
-- Khi so sánh đối tượng, Comparator nên có tính nhất quán, bắc cầu và không phụ thuộc vào trạng thái thay đổi trong lúc sắp xếp.
+- **Arrays.sort(Object[])** and **List.sort** are contracted to be **stable** for object elements under their comparator.
+- For **primitive arrays** like `int[]`, there are no distinct-identity records sharing keys to observe stability in the usual way; do not rely on an assumption that library primitive sorts are stable.
+- A library implementation may use hybrid algorithms such as TimSort or internal optimizations, so **do not claim every `Arrays.sort` call executes the exact merge sort code above**.
+- When comparing objects, a Comparator should be consistent, transitive, and independent of state mutated during sorting.
 
-Với bài thực hành, chương trình tự cài ở mục 5 minh họa được rõ tính ổn định thông qua khóa **score** và nhãn **label**.
+In practice exercises, the custom implementation in Section 5 clearly illustrates stability via the **score** key and **label** tag.
 
-## 11. Những lỗi phổ biến và cách kiểm tra
+## 11. Common Mistakes and How to Check
 
-1. **Merge khi hai nửa chưa sắp.** Hai con trỏ chỉ đúng khi mỗi nửa đã tăng dần theo cùng Comparator.
-2. **Nhầm biên [from,mid) và [mid,to).** Ghi thiếu phần tử mid hoặc vượt to sẽ gây mất/sai phần tử.
-3. **Khi bằng nhau chọn nửa phải.** Kết quả có thể vẫn tăng nhưng không còn **ổn định**.
-4. **Chỉ sao chép đến khi một nửa hết.** Phải lấy toàn bộ phần dư của nửa còn lại.
-5. **Quên chép aux về array** hoặc chép sai vùng. Cấp đệ quy phía trên sẽ thấy dữ liệu cũ chưa sắp.
-6. **Tạo mảng aux mới ở mỗi lời gọi mà không cần thiết.** Tăng công việc cấp phát, làm kém hiệu quả.
-7. **Nhầm “mảng được sửa trực tiếp” với thuật toán dùng O(1) bộ nhớ phụ.** Bản chuẩn có aux O(n).
-8. **Tuyên bố tốt nhất luôn Θ(n log n).** Đúng với phiên bản luôn merge, nhưng phiên bản có kiểm tra hai biên có thể đạt Θ(n) trên dữ liệu đã sắp.
-9. **Tính mid bằng (from + to)/2.** Có nguy cơ tràn khi chỉ số lớn; dùng from + (to−from)/2.
-10. **Comparator sai hoặc không nhất quán.** Có thể làm hỏng giả định thứ tự của hai nửa.
-11. **Quên dữ liệu trùng hoặc dãy rỗng.** Kiểm thử n = 0, n = 1, toàn khóa bằng nhau để kiểm tra base case và ổn định.
-12. **Tính số nghịch thế bằng int khi n lớn.** Tổng nghịch thế có thể lên đến n(n−1)/2.
-13. **Không xét chi phí I/O khi dữ liệu nằm ngoài RAM.** External merge sort cần tối ưu kích thước run, bộ đệm và số lượt merge.
-14. **Song song hóa dùng chung aux không phân vùng ghi.** Khi hai task cùng ghi vùng đệm có thể phát sinh race; phải thiết kế vùng độc lập.
+1. **Merging when both halves are not yet sorted.** Two pointers work only when each half is already ascending under the same Comparator.
+2. **Mixing up `[from,mid)` and `[mid,to)` bounds.** Missing `mid` or going past `to` drops or corrupts elements.
+3. **Picking the right half on equal keys.** Output may still be ascending, yet it is no longer **stable**.
+4. **Copying only until one half runs out.** You must copy the entire remainder of the other half.
+5. **Forgetting to copy `aux` back to `array`** or copying the wrong range. Higher recursion levels will see stale unsorted data.
+6. **Allocating a new `aux` array inside every recursive call unnecessarily.** Increases allocation work and hurts efficiency.
+7. **Confusing "mutates array directly" with an O(1)-auxiliary-memory algorithm.** The standard version uses O(n) aux.
+8. **Claiming best case is always Θ(n log n).** True for versions that always merge, whereas versions checking the two boundaries can achieve Θ(n) on already sorted data.
+9. **Computing `mid` as `(from + to)/2`.** Risks overflow when indices are large; use `from + (to−from)/2`.
+10. **Broken or inconsistent Comparator.** Can invalidate the ordering assumption of both halves.
+11. **Forgetting duplicate data or empty sequences.** Test `n = 0`, `n = 1`, and all-equal keys to check base cases and stability.
+12. **Counting inversions in an `int` when `n` is large.** Total inversions can reach `n(n−1)/2`.
+13. **Ignoring I/O costs when data exceeds RAM.** External merge sort must tune run size, buffers, and merge fan-in.
+14. **Parallelizing with shared `aux` without partitioning write regions.** Two tasks writing to the same buffer region cause races; design disjoint regions.
 
-### Bộ kiểm thử tối thiểu
+### Minimum Test Suite
 
-| Dữ liệu đầu vào | Kết quả sắp tăng mong đợi | Mục tiêu kiểm thử |
+| Input Data | Expected Ascending Output | Test Objective |
 | --- | --- | --- |
-| [] | [] | Dãy rỗng |
-| [5] | [5] | Một phần tử |
-| [1,2,3,4] | [1,2,3,4] | Đã sắp, có thể bỏ merge |
-| [4,3,2,1] | [1,2,3,4] | Ngược thứ tự |
-| [3,1,3,1] | [1,1,3,3] | Khóa trùng |
-| [-5,0,-2,8] | [-5,-2,0,8] | Số âm và dương |
-| [(2,A),(1,B),(2,C)] | [(1,B),(2,A),(2,C)] | Ổn định với khóa bằng nhau |
-| [Integer.MAX_VALUE,Integer.MIN_VALUE] | [Integer.MIN_VALUE,Integer.MAX_VALUE] | Giá trị biên |
+| [] | [] | Empty sequence |
+| [5] | [5] | Single element |
+| [1,2,3,4] | [1,2,3,4] | Already sorted, can skip merge |
+| [4,3,2,1] | [1,2,3,4] | Reversed order |
+| [3,1,3,1] | [1,1,3,3] | Duplicate keys |
+| [-5,0,-2,8] | [-5,-2,0,8] | Negative and positive numbers |
+| [(2,A),(1,B),(2,C)] | [(1,B),(2,A),(2,C)] | Stability with equal keys |
+| [Integer.MAX_VALUE,Integer.MIN_VALUE] | [Integer.MIN_VALUE,Integer.MAX_VALUE] | Boundary values |
 
-Ngoài việc kiểm tra tăng dần, cần xác minh **đa tập đầu vào và đầu ra giống hệt nhau**, tránh trường hợp mất hoặc nhân đôi phần tử trong bước merge.
+Besides checking ascending order, verify that **the input and output multisets are identical**, avoiding lost or duplicated elements in the merge step.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1.** Khi trộn [1,4,7] và [2,3,8], kết quả là gì?  
-**Đáp án:** [1,2,3,4,7,8].
+**Question 1.** When merging `[1,4,7]` and `[2,3,8]`, what is the result?  
+**Answer:** `[1,2,3,4,7,8]`.
 
-**Câu 2.** Vì sao merge sort dùng O(n log n) thời gian trong trường hợp xấu nhất?  
-**Đáp án:** Có O(log n) tầng chia đôi; mỗi tầng có tổng số phần tử tham gia merge là O(n), nên tổng là O(n log n).
+**Question 2.** Why does merge sort take O(n log n) time in the worst case?  
+**Answer:** There are O(log n) halving levels; each level merges O(n) total elements, giving O(n log n) total.
 
-**Câu 3.** Với hai bản ghi (2,A) ở nửa trái và (2,B) ở nửa phải, cần lấy bên nào trước khi khóa bằng nhau để giữ tính ổn định?  
-**Đáp án:** Lấy **(2,A)** từ trái trước.
+**Question 3.** Given two records `(2,A)` in the left half and `(2,B)` in the right half, which must be taken first on equal keys to keep stability?  
+**Answer:** Take **`(2,A)`** from the left first.
 
-**Câu 4.** Mảng ban đầu đã tăng dần có khiến mọi merge sort đạt Θ(n) không?  
-**Đáp án:** Không. Chỉ những phiên bản có cơ chế nhận ra hai nửa đã đúng thứ tự và bỏ bước merge, như mã Java ở trên, mới đạt Θ(n) trong trường hợp này; phiên bản luôn merge vẫn Θ(n log n).
+**Question 4.** Does an already ascending initial array make every merge sort achieve Θ(n)?  
+**Answer:** No. Only versions that detect both halves are already ordered and skip merging, such as the Java code above, reach Θ(n) in this case; versions that always merge remain Θ(n log n).
 
-**Câu 5.** Với [4,1,3,2], có bao nhiêu nghịch thế?  
-**Đáp án:** 4: (4,1), (4,3), (4,2), (3,2).
+**Question 5.** For `[4,1,3,2]`, how many inversions are there?  
+**Answer:** 4: `(4,1)`, `(4,3)`, `(4,2)`, `(3,2)`.
 
-**Câu 6.** Dữ liệu không vừa RAM, có thể áp dụng ý tưởng merge sort ra sao?  
-**Đáp án:** Sắp các khối vừa bộ nhớ thành các run, sau đó trộn tuần tự hoặc k-way merge chúng thành file đầu ra có thứ tự.
+**Question 6.** When data does not fit in RAM, how can the merge sort idea be applied?  
+**Answer:** Sort memory-sized chunks into runs, then merge them sequentially or via k-way merge into an ordered output file.
 
-## 13. Ghi nhớ
+## 13. Remember
 
-**Merge sort = chia đôi + sắp từng nửa + trộn hai nửa đã sắp.** Bước merge tuyến tính đúng nhờ hai nửa cùng có thứ tự. Chia để trị tạo **O(log n)** tầng, mỗi tầng tổng **O(n)** thao tác, nên xấu nhất **O(n log n)**. Để giữ tính **ổn định**, ưu tiên phần tử **bên trái khi hai khóa bằng nhau**. Bản cài đặt dễ hiểu cho mảng dùng **O(n)** vùng nhớ phụ; với một số ràng buộc đặc biệt có thể cân nhắc bottom-up, linked-list merge, external merge hoặc thuật toán thư viện phù hợp.
+**Merge sort = split in half + sort each half + merge two sorted halves.** The linear merge step works because both halves are ordered. Divide and conquer creates **O(log n)** levels, each performing **O(n)** total work, yielding **O(n log n)** worst case. To preserve **stability**, prefer the **left element when two keys are equal**. The clean array implementation uses **O(n)** auxiliary space; under special constraints consider bottom-up, linked-list merge, external merge, or an appropriate library algorithm.

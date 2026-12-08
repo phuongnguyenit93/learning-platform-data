@@ -1,80 +1,80 @@
-# Tối ưu OSS lifecycle, snapshot và dữ liệu lưu lâu dài
+# Optimizing OSS Lifecycle, Snapshots, and Long-Term Data Retention
 
-> **Chương:** Quản lý chi phí  
+> **Chapter:** Cost Management  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Bối cảnh:** Vận hành ứng dụng trên Alibaba Cloud từ RAM, VPC, ECS, OSS và cơ sở dữ liệu tới ACK, serverless, observability và tích hợp sự kiện. Bài học tập trung vào cách giảm chi phí lưu trữ nhưng vẫn bảo đảm dữ liệu có thể phục hồi, đáp ứng thời hạn lưu giữ và yêu cầu bảo mật.
+> **Context:** Operating applications on Alibaba Cloud from RAM, VPC, ECS, OSS, and databases to ACK, serverless, observability, and event integration. This lesson focuses on cutting storage costs while preserving data recoverability, retention compliance, and security requirements.
 >
-> **Ví dụ xuyên suốt:** Nền tảng Java/Spring Boot bán hàng có hóa đơn PDF trên OSS, log và export báo cáo, ảnh sản phẩm, dữ liệu trên cloud disks của ECS, snapshot từ các workload và bản sao lưu RDS. Đội vận hành phải giữ dữ liệu đúng thời hạn, phục hồi được khi cần và tránh chi phí tăng âm thầm.
+> **Running Example:** A Java/Spring Boot e-commerce platform stores PDF invoices in OSS, logs and report exports, product images, data on ECS cloud disks, workload snapshots, and RDS backups. Operations must retain data for required terms, restore reliably when needed, and prevent silent cost creep.
 
-## 1. Bài toán: lưu rẻ hơn chưa chắc tổng chi phí thấp hơn
+## 1. The Problem: Cheaper Storage Does Not Guarantee Lower Total Cost
 
-Một bucket OSS chứa 40 TB hóa đơn, ảnh và log. Người quản trị nhận thấy Archive có đơn giá lưu trữ thấp hơn Standard nên chuyển toàn bộ object sang Archive. Sau thay đổi, API tải hóa đơn bắt đầu chậm hoặc cần restore; một số object nhỏ bị tính dung lượng tối thiểu; đội hỗ trợ thường xuyên truy xuất dữ liệu cũ khiến phí retrieval tăng. Nếu object bị xóa hoặc chuyển class quá sớm, khoản phí cho **thời gian lưu tối thiểu chưa đủ** còn làm tổng hóa đơn cao hơn.
+An OSS bucket holds 40 TB of invoices, images, and logs. An administrator sees that Archive has a lower storage unit price than Standard and moves all objects to Archive. Afterward, the invoice download API slows down or requires restores; small objects get billed at minimum billable sizes; support teams repeatedly retrieve older files, spiking retrieval fees. Worse, deleting or transitioning objects too early triggers **minimum storage duration** penalties that push the total bill even higher.
 
-Cùng lúc, hệ thống ECS có snapshot tự động giữ vĩnh viễn, các snapshot thủ công sau bảo trì không được dọn và Cloud Backup đang tạo thêm backup cho các đĩa tương tự. Chi phí tồn đọng lớn dù nhiều bản copy đã không còn cần thiết.
+Meanwhile, ECS keeps automatic snapshots forever, manual post-maintenance snapshots pile up uncleaned, and Cloud Backup creates overlapping backups for the same disks. Accumulated spend grows substantially despite many copies being obsolete.
 
-Bài học đặt câu hỏi đúng:
+This lesson asks the right questions:
 
-- Dữ liệu nào **thường xuyên được truy cập**, dữ liệu nào **lạnh**?
-- Dữ liệu cần lưu **bao lâu**, được xóa khi nào và ai có quyền quyết định?
-- Người dùng cần khôi phục trong **bao lâu**? RTO/RPO có phù hợp lớp lưu trữ lạnh?
-- Chi phí gồm **storage, request, retrieval, replication, restore, minimum-duration, snapshot, network và nhân công** nào?
-- Có object versions, delete markers, multipart parts hoặc snapshots “mồ côi” không?
-- Làm thế nào giảm chi phí mà vẫn giữ khả năng khôi phục và bằng chứng tuân thủ?
+- Which data is **frequently accessed**, and which is **cold**?
+- How long must data be **retained**, when may it be deleted, and who holds decision authority?
+- How **fast** must users recover it? Do RTO/RPO permit cold storage classes?
+- What costs arise across **storage, requests, retrieval, replication, restore, minimum duration, snapshots, networking, and labor**?
+- Are there orphaned **object versions, delete markers, multipart parts, or snapshots**?
+- How do we reduce spend while maintaining recoverability and compliance evidence?
 
-**Mục tiêu không phải giảm giá lưu một GB bằng mọi giá; mục tiêu là tối ưu tổng chi phí vòng đời dữ liệu trong giới hạn RTO/RPO, bảo mật và retention đã được phê duyệt.**
+**The goal is not minimizing price per GB at all costs; it is minimizing total data lifecycle cost within approved RTO/RPO, security, and retention bounds.**
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân loại dữ liệu theo tần suất đọc, thời gian lưu, khả năng tái tạo và yêu cầu khôi phục.
-2. Phân biệt các lớp OSS Standard, Infrequent Access (IA), Archive, Cold Archive và Deep Cold Archive.
-3. Thiết kế lifecycle theo prefix/tag và thời điểm sửa đổi/truy cập; hiểu xử lý current version, noncurrent version và multipart upload.
-4. Tính chi phí theo dung lượng thực/tính phí, thời hạn tối thiểu, request, retrieval và phí phát sinh khi restore.
-5. Kiểm soát snapshot ECS, tự động hóa retention và tránh trùng chi phí với Cloud Backup.
-6. Phân biệt snapshot cloud disk, backup RDS, OSS object versioning và DR replication.
-7. Xây bảng lifecycle/retention có owner, tiêu chí xóa, quyền, bằng chứng và kế hoạch rollback.
-8. Thiết lập đo lường chi phí và diễn tập restore trước khi áp dụng policy rộng.
-9. Áp dụng từng bước trên môi trường lab, xác minh kết quả và giám sát drift.
+1. Classify datasets by access frequency, retention duration, rebuildability, and recovery requirements.
+2. Distinguish OSS Standard, Infrequent Access (IA), Archive, Cold Archive, and Deep Cold Archive.
+3. Design lifecycles by prefix/tag and modification/access time; handle current versions, noncurrent versions, and multipart uploads.
+4. Calculate costs across actual vs. billable size, minimum duration, requests, retrieval, and restore fees.
+5. Control ECS snapshots, automate retention, and prevent duplicate billing alongside Cloud Backup.
+6. Distinguish cloud disk snapshots, RDS backups, OSS object versioning, and DR replication.
+7. Build lifecycle/retention tables with owners, deletion criteria, permissions, evidence, and rollback plans.
+8. Measure costs and rehearse restores before rolling out broad policies.
+9. Deploy step by step in a lab environment, verify outcomes, and monitor drift.
 
-## 2. Bắt đầu từ phân loại dữ liệu, không bắt đầu từ storage class
+## 2. Start from Data Classification, Not from Storage Classes
 
-### 2.1. Bốn câu hỏi cho mỗi tập dữ liệu
+### 2.1. Four Questions for Every Dataset
 
-Trước khi chọn class, xác định:
+Before selecting a storage class, determine:
 
-1. **Access pattern:** bao lâu có người đọc, kích thước mỗi lần đọc, có tăng đột biến cuối tháng/kiểm toán không?
-2. **Retention:** cần giữ bao lâu; có yêu cầu xóa, legal hold hoặc bảo toàn hồ sơ không?
-3. **Recovery objective:** khi cần đọc lại, phải có trong vài mili giây, vài phút, vài giờ hay vài ngày?
-4. **Source of truth:** mất dữ liệu có thể tái tạo hoàn chỉnh từ nguồn khác không, hay là tài sản không thể thay thế?
+1. **Access pattern:** how often is it read, how large is each read, and do month-end/audit bursts occur?
+2. **Retention:** how long must it stay; are there deletion mandates, legal holds, or record-keeping laws?
+3. **Recovery objective:** when read again, is it needed in milliseconds, minutes, hours, or days?
+4. **Source of truth:** if lost, can it be completely rebuilt from another source, or is it irreplaceable?
 
-| Dataset | Mức truy cập | Thời gian lưu mẫu | Yêu cầu truy xuất | Gợi ý khởi đầu |
+| Dataset | Access Level | Sample Retention | Retrieval Need | Starting Recommendation |
 |---|---|---|---|---|
-| Ảnh sản phẩm hiện hành | Liên tục | Trong thời gian sản phẩm bán | Gần thời gian thực | Standard + CDN/cache |
-| Hóa đơn 0–90 ngày | Nhiều yêu cầu hỗ trợ khách hàng | Theo chính sách hóa đơn | Ngay khi khách yêu cầu | Standard hoặc IA sau đo lường |
-| Hóa đơn cũ đã đóng kỳ | Hiếm đọc | Theo quy định áp dụng | Có thể chấp nhận chờ | IA/Archive, tùy RTO |
-| Log truy cập để troubleshooting | Đọc mạnh vài ngày đầu | 30–90 ngày theo policy | Phân tích nhanh lúc xảy ra lỗi | SLS retention hoặc OSS Standard/IA |
-| Audit records | Ít đọc, nhưng phải tra cứu khi điều tra | Theo hợp đồng/chính sách | Deadline có thể nghiêm ngặt | Archive/Cold với test retrieval |
-| Video/raw import cũ | Rất hiếm | Vài năm nếu hợp lệ | Chấp nhận nhiều giờ | Cold/Deep Cold |
-| Export báo cáo có thể tái tạo | Rất ít | 7–30 ngày | Không thiết yếu | TTL/expiration thay vì archive dài |
-| Ảnh cache/thumbnail | Phụ thuộc | Đến khi có bản mới | Có thể tái tạo | TTL ngắn và regenerate |
-| ECS build disk snapshot | Chỉ khi rollback | 7–30 ngày | Phục hồi khi lỗi release | Snapshot policy theo risk |
-| Snapshot DR hàng tháng | Rất ít | Quý/năm theo BIA | Có thể chịu thời gian khôi phục | Archive snapshot theo điều kiện |
+| Active product images | Continuous | While products sell | Near real-time | Standard + CDN/cache |
+| Invoices 0–90 days | Frequent customer-support lookups | Per invoice policy | Immediate upon customer request | Standard, or IA after measurement |
+| Closed-period old invoices | Rarely read | Per applicable regulations | Waiting acceptable | IA/Archive, depending on RTO |
+| Troubleshooting access logs | Heavy reads first few days | 30–90 days per policy | Fast analysis during incidents | SLS retention or OSS Standard/IA |
+| Audit records | Rarely read, yet mandatory during audits | Per contract/policy | Strict deadlines may apply | Archive/Cold with tested retrieval |
+| Old raw/video imports | Very rare | Years if compliant | Multi-hour wait acceptable | Cold/Deep Cold |
+| Rebuildable report exports | Very low | 7–30 days | Non-critical | TTL/expiration instead of long archive |
+| Cached/thumbnail images | Varies | Until regenerated | Rebuildable | Short TTL and regenerate |
+| ECS build disk snapshots | Only on rollback | 7–30 days | Restore on bad release | Risk-based snapshot policy |
+| Monthly DR snapshots | Very rare | Quarter/year per BIA | Can tolerate restore duration | Archive snapshots conditionally |
 
-**Các khoảng thời gian trong bảng là ví dụ thiết kế, không phải quy định bắt buộc.** Thời gian lưu hồ sơ tài chính, dữ liệu cá nhân, audit và thông tin khách hàng phải được data owner/compliance xác nhận theo loại dữ liệu và nơi xử lý.
+**Retention periods in this table are design examples, not mandatory rules.** Retention of financial records, personal data, audits, and customer information must be approved by data owners and compliance based on data type and jurisdiction.
 
-### 2.2. Tách hot, warm, cold và disposable
+### 2.2. Separating Hot, Warm, Cold, and Disposable
 
-- **Hot:** phục vụ user request thường xuyên; latency và tính sẵn sàng ưu tiên hàng đầu.
-- **Warm:** vẫn có thể cần truy xuất nhanh, nhưng rất ít lần.
-- **Cold:** lưu dài hạn, đọc theo sự kiện và chấp nhận thủ tục restore.
-- **Disposable/rebuildable:** có nguồn gốc khác để tái tạo với chi phí được đo; có thể xóa theo TTL.
+- **Hot:** serves frequent user requests; latency and availability come first.
+- **Warm:** still needs fast retrieval, but accessed very infrequently.
+- **Cold:** long-term retention, event-driven reads, tolerates restore procedures.
+- **Disposable/rebuildable:** reproducible from an authoritative source at known cost; expire via TTL.
 
-Đừng chuyển log điều tra sự cố hoặc hóa đơn đang được khách tải mỗi ngày xuống Deep Cold chỉ vì giá GB thấp. Chi phí xử lý yêu cầu hỗ trợ và thời gian chờ có thể lớn hơn khoản tiết kiệm.
+Never move active troubleshooting logs or daily customer-downloaded invoices to Deep Cold just for a low GB rate. Support overhead and wait times will outweigh storage savings.
 
-## 3. Mô hình tổng chi phí lưu trữ
+## 3. Total Storage Cost Model
 
-Đối với một dataset trên OSS, tổng chi phí trong cửa sổ thời gian \(T\) có thể xấp xỉ:
+For an OSS dataset over time window \(T\), total cost approximates:
 
 \[
 C_{\mathrm{total}} =
@@ -88,105 +88,105 @@ C_{\mathrm{minimum\ duration}} +
 C_{\mathrm{operations}}
 \]
 
-Các nhóm:
+Cost categories:
 
-| Nhóm phí | Khi phát sinh | Bẫy thường gặp |
+| Cost Group | When Incurred | Common Traps |
 |---|---|---|
-| Capacity | GB/tháng theo class, region, redundancy và thời gian | Nhìn kích thước logic mà quên minimum billed size |
-| Requests | PUT, GET, LIST, lifecycle transition/expiration tùy operation/region | Hàng triệu object nhỏ, lifecycle tạo nhiều request |
-| Retrieval | Đọc IA/Archive/Cold theo cơ chế dịch vụ | Truy xuất bất ngờ tăng sau chuyển class |
-| Restore | Khôi phục Archive/Cold/Deep Cold; temporary copy và priority | RTO ngắn đòi restore nhanh, có thể đắt |
-| Outbound transfer | Egress Internet/cross-region/CDN theo tuyến và tính năng | Tưởng phí lưu thấp đồng nghĩa download rẻ |
-| Cross-region replication | Sao chép sang region khác, lưu bản sao, traffic | Tăng chi phí và có replication lag |
-| Minimum duration | Xóa/chuyển class sớm hơn thời gian tối thiểu | IA 30 ngày, Archive 60, Cold 180 |
-| Operations | Kỹ thuật, audit, thử restore, sự cố, vận hành | Lớp lạnh làm tăng toil hoặc mất thời gian hỗ trợ |
+| Capacity | GB/month by class, region, redundancy, and duration | Looking at logical size and forgetting minimum billed size |
+| Requests | PUT, GET, LIST, lifecycle transitions/expirations per operation/region | Millions of tiny objects; lifecycle rules generate many requests |
+| Retrieval | Reading IA/Archive/Cold per service rules | Unexpected frequent reads post-transition |
+| Restore | Restoring Archive/Cold/Deep Cold; temporary copies and priority tiers | Tight RTO demands expedited restores, which can be pricey |
+| Outbound transfer | Internet/cross-region/CDN egress by path and feature | Assuming cheap storage equals cheap downloads |
+| Cross-region replication | Copying to another region, destination storage, traffic | Adds cost and introduces replication lag |
+| Minimum duration | Deleting/transitioning earlier than minimum period | IA 30 days, Archive 60, Cold 180 |
+| Operations | Engineering, audits, restore drills, incidents, toil | Cold tiers increase operational toil and support wait time |
 
-Các **đơn giá thay đổi theo region, redundancy LRS/ZRS, gói mua trước và thời điểm**. Sử dụng trang Pricing và billing details của tài khoản thật; không copy một đơn giá trên Internet thành giá cố định trong khóa học.
+**Unit prices vary by region, LRS/ZRS redundancy, prepaid plans, and time.** Check your account's Pricing page and billing details; never treat an online sample rate as fixed course pricing.
 
-### 3.1. Tổng chi phí công nghệ khác chi phí kinh doanh
+### 3.1. Technical Cost Differs from Business Cost
 
-RTO không đạt có thể gây mất doanh thu. Một archive tiết kiệm 30 USD/tháng nhưng khiến nhân viên mất hai ngày để xuất dữ liệu khi kiểm toán có thể là quyết định tồi. Bảng tối ưu phải chứa cả latency và service-level requirements, không chỉ giá storage.
+Missing RTO can lose revenue. An archive saving USD 30/month that forces staff to wait two days for audit data exports is a poor trade. Optimization sheets must pair latency and SLA requirements alongside storage rates.
 
-## 4. So sánh các lớp lưu trữ OSS
+## 4. Comparing OSS Storage Classes
 
-Alibaba Cloud Object Storage Service (OSS) có các lớp chính:
+Alibaba Cloud Object Storage Service (OSS) offers these core classes:
 
-| Storage class | Truy cập | Thời gian lưu tối thiểu để tránh phí thiếu thời hạn | Dung lượng tính phí tối thiểu/object | Gợi ý sử dụng |
+| Storage Class | Access | Min Duration to Avoid Early-Deletion Fee | Min Billable Size/Object | Best Suited For |
 |---|---|---:|---:|---|
-| Standard | Trực tiếp, phù hợp hot data | Không có mức tối thiểu | Theo kích thước thực theo bảng giá | Ảnh, tệp hiện hành, request thường xuyên |
-| Infrequent Access (IA) | Trực tiếp, có phí retrieval | 30 ngày | 64 KB | Dữ liệu ít đọc nhưng cần online |
-| Archive | Restore hoặc đường truy cập trực tiếp theo tính năng/chi phí | 60 ngày | 64 KB | Hồ sơ dài hạn thỉnh thoảng dùng |
-| Cold Archive | Phải restore trước khi đọc | 180 ngày | 64 KB | Dữ liệu rất hiếm truy cập |
-| Deep Cold Archive | Phải restore, thời gian có thể rất dài | 180 ngày | 64 KB | Kho lưu siêu lạnh theo chính sách nhiều năm |
+| Standard | Direct, suited to hot data | None | Actual size per pricing | Images, active files, frequent requests |
+| Infrequent Access (IA) | Direct, incurs retrieval fees | 30 days | 64 KB | Infrequently read data needing online access |
+| Archive | Restore or direct-access option per feature/cost | 60 days | 64 KB | Long-term records read occasionally |
+| Cold Archive | Must restore before reading | 180 days | 64 KB | Very rarely accessed data |
+| Deep Cold Archive | Must restore; retrieval can take hours | 180 days | 64 KB | Ultra-cold multi-year compliance archives |
 
-Tham khảo [OSS storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/overview-53) và [Storage fees](https://www.alibabacloud.com/help/en/oss/storage-fees).
+References: [OSS storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/overview-53) and [Storage fees](https://www.alibabacloud.com/help/en/oss/storage-fees).
 
-**Lưu ý kỹ thuật:**
+**Technical notes:**
 
-- Minimum duration là **ràng buộc tính phí**, không phải luôn là cơ chế cấm xóa dữ liệu. Xóa trước có thể vẫn thành công nhưng phải trả phần thời gian còn lại.
-- Các lớp lạnh có thể cần **restore** hoặc trả phí đọc realtime; kiểm tra khả năng cụ thể và lựa chọn ưu tiên retrieval.
-- Không phải mọi lớp đều hỗ trợ mọi cấu hình ZRS/region/feature; phải kiểm tra tài liệu của region và bucket đích.
-- Lifecycle transitions thường được thực hiện bất đồng bộ; tạo rule không đồng nghĩa object đổi class tức thời.
-- Object nhỏ hơn **64 KB** ở IA/Archive/Cold/Deep Cold vẫn có thể bị tính **64 KB mỗi object**, khiến giải pháp archive file nhỏ rất tốn.
+- Minimum duration is a **billing constraint**, not a hard deletion lock. Early deletion may succeed while still billing the remaining minimum period.
+- Cold classes may require **restore** or real-time read surcharges; check exact retrieval priority options and capabilities.
+- Not every class supports all ZRS/region/feature combinations; verify documentation for the target region and bucket.
+- Lifecycle transitions run asynchronously; saving a rule does not transition objects instantaneously.
+- Objects smaller than **64 KB** in IA/Archive/Cold/Deep Cold can still be billed at **64 KB per object**, making archiving millions of tiny files expensive.
 
-### 4.1. Ví dụ bẫy một triệu object nhỏ
+### 4.1. Example: The Million-Tiny-Objects Trap
 
-Một triệu tệp log trung bình **4 KiB/tệp**:
-
-\[
-S_{\mathrm{actual}} = 1{,}000{,}000 \times 4\,KiB
-\approx 3{,}81\,GiB
-\]
-
-Nếu chuyển sang lớp có minimum billable size 64 KiB:
+One million log files averaging **4 KiB/file**:
 
 \[
-S_{\mathrm{billed}} = 1{,}000{,}000 \times 64\,KiB
-\approx 61{,}04\,GiB
+S_{\mathrm{actual}} = 1{,}000{,}000 \times 4\,\text{KiB}
+\approx 3.81\,\text{GiB}
 \]
 
-Dung lượng tính phí có thể gấp **16 lần** dung lượng thực; chưa tính một triệu lần lifecycle transition và request/retrieval. Cách tối ưu là **gộp/batch log** thành object lớn hơn (ví dụ Parquet/JSONL nén có index), hoặc giữ trong hệ thống log chuyên dụng với chính sách retention phù hợp.
+Transitioned to a class with a 64 KiB minimum billable size:
 
-**Không gộp dữ liệu làm mất khả năng tìm kiếm hoặc xóa theo yêu cầu.** Phải tính tác động truy xuất/xóa từng bản ghi, bảo mật và chi phí giải nén.
+\[
+S_{\mathrm{billed}} = 1{,}000{,}000 \times 64\,\text{KiB}
+\approx 61.04\,\text{GiB}
+\]
 
-### 4.2. Điều kiện chọn lớp lạnh
+Billed capacity jumps **16×** over actual size, before counting one million lifecycle transitions and request/retrieval fees. Instead, **aggregate/batch logs** into larger objects (e.g., compressed indexed Parquet/JSONL), or retain them in a dedicated log platform with proper retention.
 
-Chọn IA/Archive/Cold khi:
+**Never batch data in ways that break required search or selective deletion.** Weigh per-record lookup/erasure, security, and decompression costs.
 
-1. Object đủ lớn để không bị nhân chi phí minimum size.
-2. Dự kiến tồn tại lâu hơn minimum duration sau mỗi lần transition.
-3. Truy cập thực tế thấp và có thể dự báo.
-4. RTO của dữ liệu cho phép latency/restore thủ công hoặc tự động.
-5. Không có yêu cầu đọc nóng đột xuất vượt tần suất dự kiến.
-6. Bucket, region và redundancy hỗ trợ lớp đó.
-7. Chi phí request, retrieval, temporary restore và operations đều được đưa vào dự toán.
+### 4.2. Conditions for Picking Cold Classes
 
-## 5. Lifecycle rule của OSS hoạt động thế nào?
+Choose IA/Archive/Cold when:
 
-**Lifecycle** là chính sách định kỳ chuyển storage class, xóa object, xử lý object versions hoặc dọn các multipart uploads chưa hoàn tất. Các thành phần:
+1. Objects are large enough to avoid minimum-size inflation.
+2. Objects are expected to live longer than the minimum duration after each transition.
+3. Actual read frequency is low and predictable.
+4. Data RTO tolerates manual or automated restore latency.
+5. Sudden hot-read spikes exceeding expectations are unlikely.
+6. The bucket, region, and redundancy support the target class.
+7. Request, retrieval, temporary restore, and operational costs are all budgeted.
 
-- **Filter:** prefix, object tags và một số điều kiện kích thước được hỗ trợ.
-- **Time condition:** số ngày kể từ last modified, ngày cụ thể, hoặc last access nếu dùng rule phù hợp.
-- **Action:** Transition, Expiration, NoncurrentVersionTransition, NoncurrentVersionExpiration, AbortIncompleteMultipartUpload.
-- **Status:** Enabled hoặc Disabled.
+## 5. How OSS Lifecycle Rules Work
+
+**Lifecycle** rules periodically transition storage classes, expire objects, manage object versions, or abort incomplete multipart uploads. Components:
+
+- **Filter:** prefix, object tags, and supported size conditions.
+- **Time condition:** days since last modified, specific date, or last access where supported rules apply.
+- **Action:** `Transition`, `Expiration`, `NoncurrentVersionTransition`, `NoncurrentVersionExpiration`, `AbortIncompleteMultipartUpload`.
+- **Status:** `Enabled` or `Disabled`.
 
 ~~~mermaid
 flowchart LR
-    UP["Upload Standard"] --> AGE["Object đủ tuổi theo rule"]
+    UP["Upload Standard"] --> AGE["Object reaches rule age"]
     AGE --> IA["Infrequent Access"]
     IA --> ARC["Archive"]
-    ARC --> EXP{"Đạt retention deadline?"}
-    EXP -- "Không" --> KEEP["Tiếp tục giữ"]
-    EXP -- "Có, được phép xóa" --> DELETE["Expire object"]
+    ARC --> EXP{"Retention deadline reached?"}
+    EXP -- "No" --> KEEP["Keep retained"]
+    EXP -- "Yes, deletion approved" --> DELETE["Expire object"]
 ~~~
 
-Các rule **không phải job realtime theo từng object**: OSS tải cấu hình rule và chạy xử lý định kỳ; có độ trễ. Theo tài liệu, rule mới cần thời gian để có hiệu lực, thường tối đa khoảng một ngày và xử lý theo lịch nền. Khi đo thành công, chờ chu kỳ và kiểm tra trạng thái vật lý sau thực thi.
+Rules are **not per-object real-time jobs**: OSS loads configs and runs background batch sweeps with latency. Per documentation, new rules take time to take effect—typically around a day—and execute on background schedules. To validate, wait through a cycle and inspect physical object state afterward.
 
-### 5.1. Đừng dùng wildcard hoặc regex trong Prefix
+### 5.1. Do Not Use Wildcards or Regex in Prefixes
 
-Prefix là chuỗi bắt đầu key, ví dụ **invoices/2024/**. Nó không hỗ trợ pattern như **invoices/*.pdf** hoặc regex. Nếu viết prefix **logs** thay vì **logs/**, có thể khớp thêm **logs-old/** ngoài ý muốn.
+A prefix matches the start of an object key, e.g., **`invoices/2024/`**. It does not support globs like **`invoices/*.pdf`** or regex. Writing prefix **`logs`** instead of **`logs/`** unintentionally matches **`logs-old/`**.
 
-Phân vùng key hợp lý:
+Clean key partitioning:
 
 ~~~text
 invoices/current/<invoice-id>.pdf
@@ -199,11 +199,11 @@ media/products/active/<product-id>.webp
 media/products/retired/<product-id>.webp
 ~~~
 
-Những đường dẫn mang dấu ngoặc nhọn ở đây chỉ là **mẫu tên object**, không phải giá trị copy trực tiếp vào lệnh.
+Angle-bracketed paths above are **object naming templates**, not literal values to copy into commands.
 
-### 5.2. Tag và metadata
+### 5.2. Tags and Metadata
 
-Object tags có thể biểu thị policy như:
+Object tags can express policy metadata such as:
 
 ~~~text
 data-class=internal
@@ -213,43 +213,43 @@ owner=platform
 environment=prod
 ~~~
 
-Nhưng **không tin hoàn toàn vào tag do ứng dụng có quyền tự gắn** nếu tag quyết định xóa dữ liệu. Cần kiểm soát quyền PutObjectTagging, rà soát các object thiếu tag và xem điều kiện prefix/tag/size theo semantics rule đang dùng.
+However, **never blindly trust tags set by an application** if those tags govern deletion. Restrict `PutObjectTagging` permissions, audit untagged objects, and check prefix/tag/size rule semantics carefully.
 
-### 5.3. Last modified so với last access
+### 5.3. Last Modified vs. Last Access
 
-- **Last modified:** phù hợp dữ liệu có vòng đời theo ngày tạo/sửa; dễ dự đoán.
-- **Last access:** phù hợp tập object thật sự lạnh theo lượt đọc, nhưng cần bật access tracking và kiểm tra cách dịch vụ tính “access”.
+- **Last modified:** suits datasets with creation/modification-based lifecycles; predictable.
+- **Last access:** suits truly cold datasets measured by reads, yet requires enabling access tracking and verifying what counts as an "access."
 
-Không mặc định các thao tác LIST, HEAD hoặc truy vấn metadata được tính là truy cập trong quy tắc. Tài liệu lifecycle last-access của OSS có điều kiện riêng; hãy kiểm tra GetObject, tracking activation, phí và compatibility trước khi dùng.
+Do not assume `LIST`, `HEAD`, or metadata queries reset last-access timers. OSS last-access lifecycle rules have specific terms; verify `GetObject` rules, tracking activation, fees, and compatibility before using them.
 
-## 6. Xây policy từ ma trận dữ liệu
+## 6. Building Policies from a Data Matrix
 
-| Prefix/dataset | Hot window | Warm/cold action | Expiration | Rủi ro cần kiểm tra |
+| Prefix/Dataset | Hot Window | Warm/Cold Action | Expiration | Risks to Check |
 |---|---:|---|---|---|
-| reports/temporary/ | 7 ngày | Không cần archive | Xóa sau 14 ngày | Không chứa report pháp lý |
-| logs/application/ | 30 ngày | IA sau 30, Archive sau 120 | Xóa sau 365 ngày nếu policy cho phép | Incident cần log nhanh; SLS cũng có retention riêng |
-| invoices/closed/ | 90 ngày | IA sau 90, Archive sau 270 | Theo nghĩa vụ pháp lý, không tự chọn 365 ngày | Khách hàng vẫn tải hóa đơn cũ |
-| media/products/retired/ | 60 ngày | IA hoặc Archive theo lượt đọc | Theo business owner | Có thể được dùng lại |
-| audit/immutable/ | Theo kỳ audit | Cold/Deep Cold sau đánh giá | Chỉ xóa khi hết nghĩa vụ và không có legal hold | Integrity, retention lock |
-| exports/customer-request/ | 1–3 ngày | Không chuyển lớp lạnh | Xóa sau 7 ngày | Người dùng cần tải trước TTL |
+| `reports/temporary/` | 7 days | No archive needed | Delete after 14 days | Must not hold legal reports |
+| `logs/application/` | 30 days | IA at 30, Archive at 120 | Delete after 365 days if policy permits | Incidents need fast logs; SLS also holds retention |
+| `invoices/closed/` | 90 days | IA at 90, Archive at 270 | Per legal mandate; never pick 365 arbitrarily | Customers still download old invoices |
+| `media/products/retired/` | 60 days | IA or Archive by read rate | Per business owner | May be reused later |
+| `audit/immutable/` | Per audit cycle | Cold/Deep Cold after review | Delete only after obligation ends and no legal hold | Integrity, retention locks |
+| `exports/customer-request/` | 1–3 days | No cold tiering | Delete after 7 days | Users must download before TTL |
 
-Đây là **kịch bản minh họa để thảo luận**, không phải các mức retention được khuyến nghị chung. Với dữ liệu chứa PII hoặc hồ sơ pháp lý, data owner và compliance phải phê duyệt thời hạn và quyền xóa.
+These are **illustrative discussion scenarios**, not universal retention recommendations. For PII or statutory records, data owners and compliance must sign off on retention durations and deletion permissions.
 
-### 6.1. Giữ rule đơn giản trước
+### 6.1. Keep Rules Simple First
 
-Không cần một rule cho mỗi object. Nhóm theo:
+Do not create one rule per object. Group by:
 
-- Ý nghĩa dữ liệu và mức nhạy cảm.
-- Tần suất đọc tương đồng.
-- Retention giống nhau.
-- Cùng owner và quy trình phê duyệt.
-- Cùng nhu cầu restore / SLA.
+- Data meaning and sensitivity.
+- Similar read frequency.
+- Identical retention duration.
+- Same owner and approval flow.
+- Same restore / SLA needs.
 
-Quá nhiều rules có thể gây chồng lấn, khó review và không rõ rule nào thắng. Kiểm tra sự trùng prefix/tag và hành vi cùng action của nhiều rules.
+Too many overlapping rules complicate reviews and obscure precedence. Check for overlapping prefixes/tags and conflicting actions across rules.
 
-## 7. Ví dụ XML lifecycle OSS có thể triển khai trong lab
+## 7. Deployable OSS Lifecycle XML Example for Labs
 
-Đoạn XML sau minh họa **một rule quản lý log đã được chấp thuận hết hạn**, không áp dụng cho hóa đơn/audit nhạy cảm. Phải thay bucket và rà soát retention trước khi thực thi.
+The XML below illustrates **an approved expiration rule for logs**—not suitable for sensitive invoices or audits. Replace the bucket name and verify retention rules before running.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -276,77 +276,77 @@ Quá nhiều rules có thể gây chồng lấn, khó review và không rõ rule
 </LifecycleConfiguration>
 ~~~
 
-**Cách đọc:**
+**How to read it:**
 
-1. Chỉ object có key bắt đầu bằng **logs/application/** mới thuộc rule.
-2. Khi đạt 30 ngày từ lần sửa cuối theo rule, object chuyển sang IA.
-3. Khi đạt 120 ngày, chuyển sang Archive.
-4. Khi đạt 365 ngày, Expiration được áp dụng.
-5. Multipart upload chưa hoàn tất, đúng prefix và đủ tuổi theo điều kiện, bị hủy sau 7 ngày.
+1. Only keys starting with **`logs/application/`** match this rule.
+2. At 30 days past last modified per rule, objects transition to IA.
+3. At 120 days, they transition to Archive.
+4. At 365 days, Expiration runs.
+5. Incomplete multipart uploads matching the prefix expire/abort after 7 days.
 
-Lộ trình 30 → 120 → 365 ngày có đủ thời gian để IA và Archive vượt mức lưu tối thiểu trong kịch bản thông thường. Khi chuyển qua Cold/Deep Cold phải xem lại cách tính thời gian lưu sau transition.
+The 30 → 120 → 365 progression gives IA and Archive enough time to clear minimum durations in typical cases. When adding Cold/Deep Cold, verify how minimum duration resets after transition.
 
-**Quan trọng:** Nếu bucket bật versioning, expiration của current version có thể chỉ tạo **delete marker**, để lại noncurrent versions vẫn bị tính phí. Cần thêm rule quản lý noncurrent versions được phê duyệt; xem phần sau.
+**Important:** On versioning-enabled buckets, expiring a current version may only insert a **delete marker**, leaving noncurrent versions still incurring storage charges. Add an approved noncurrent-version rule; see next section.
 
-### 7.1. Xem trước và triển khai có kiểm soát
+### 7.1. Previewing and Deploying Safely
 
-Với **ossutil** phiên bản hỗ trợ API subcommands, cú pháp cấu hình tham khảo:
+For **`ossutil`** versions supporting API subcommands, reference syntax:
 
 ~~~bash
-# Chỉ đọc chính sách đang có trên bucket lab
+# Read-only check of existing policy on lab bucket
 ossutil api get-bucket-lifecycle --bucket your-lab-bucket
 
-# Sau review và backup chính sách hiện tại,
-# lệnh ghi dưới đây sẽ THAY THẾ cấu hình lifecycle hiện có:
+# After review and backing up current policy,
+# this write command REPLACES the entire existing lifecycle config:
 ossutil api put-bucket-lifecycle \
   --bucket your-lab-bucket \
   --lifecycle-configuration file://lifecycle-configuration.xml
 ~~~
 
-**Không chạy lệnh PUT trên bucket production theo ví dụ.** API **PutBucketLifecycle ghi đè toàn bộ lifecycle configuration**, không tự append một rule. Trước thay đổi cần gọi GetBucketLifecycle, giữ tất cả rules hiện có trong file mới, review diff, phê duyệt, sau đó đọc lại policy đã áp dụng.
+**Never run PUT examples blindly against production buckets.** **`PutBucketLifecycle` overwrites the entire lifecycle configuration**, rather than appending a single rule. Always run `GetBucketLifecycle` first, retain all existing rules in the new file, review the diff, get approval, and read back the applied config afterward.
 
-Nếu CLI hoặc SDK của bạn có syntax khác, đối chiếu **tài liệu đúng phiên bản ossutil**. Không chạy thử destructive policy trên bucket có dữ liệu thật.
+If your CLI/SDK version differs, consult **the exact `ossutil` version documentation**. Never test destructive policies on buckets with live data.
 
-### 7.2. Kế hoạch rollout lifecycle an toàn
+### 7.2. Safe Lifecycle Rollout Plan
 
-1. Chọn prefix riêng trong bucket lab có object giả.
-2. Xuất policy hiện tại để có phương án rollback cấu hình.
-3. Kiểm tra tuổi/kích thước/class và lượng object sẽ bị ảnh hưởng.
-4. Tính phí tối thiểu và request dự kiến.
-5. Áp rule và chờ một hoặc nhiều chu kỳ background.
-6. Đo object storage class, phí, retrieval và khả năng phục hồi.
-7. Mở rộng dần sang prefix staging, rồi production sau approval.
-8. Giữ evidence: rule revision, thời gian, người duyệt và kết quả trước/sau.
+1. Pick an isolated prefix in a lab bucket with synthetic objects.
+2. Export the current policy as a config rollback backup.
+3. Audit object ages, sizes, classes, and counts in scope.
+4. Estimate minimum-duration charges and transition requests.
+5. Apply the rule and wait through one or more background sweeps.
+6. Verify object storage classes, charges, retrieval, and restore behavior.
+7. Expand gradually to staging prefixes, then production post-approval.
+8. Archive evidence: rule revision, timestamps, approver, and before/after results.
 
-**Rollback lifecycle rule không đảo ngược tự động những object đã bị xóa hoặc đã chuyển lớp lạnh.** Vì thế cần pilot, versioning/backup phù hợp và thời gian chờ an toàn trước khi bật expiration.
+**Rolling back a lifecycle rule does not automatically restore deleted objects or revert objects from cold tiers.** Run pilots, maintain appropriate versioning/backups, and keep safe buffers before turning on expiration.
 
-## 8. Versioning: kho chi phí bị che bởi các phiên bản cũ
+## 8. Versioning: Hidden Storage Costs from Old Versions
 
-OSS versioning giúp phục hồi object bị ghi đè hoặc xóa nhầm, nhưng mỗi noncurrent version còn tồn tại có thể tiếp tục bị tính storage.
+OSS versioning protects against accidental overwrites or deletes, yet every retained noncurrent version continues consuming storage.
 
-### 8.1. Hiểu current, noncurrent và delete marker
+### 8.1. Understanding Current, Noncurrent, and Delete Markers
 
-Giả sử object **invoices/a.pdf** có:
+Suppose object **`invoices/a.pdf`** has:
 
 ~~~text
-v1: upload ngày 01 (5 MB)
-v2: overwrite ngày 10 (5 MB)
-v3: overwrite ngày 20 (5 MB)
-v4: delete marker ngày 25 (không phải bản dữ liệu)
+v1: uploaded day 01 (5 MB)
+v2: overwritten day 10 (5 MB)
+v3: overwritten day 20 (5 MB)
+v4: delete marker day 25 (not a data object)
 ~~~
 
-Sau khi xóa logic, object có thể “không xuất hiện” trong truy vấn mặc định nhưng **v1, v2, v3 vẫn còn**. Nếu policy chỉ quản lý current versions, dung lượng cũ có thể tăng liên tục.
+After logical deletion, the object looks "gone" in standard listings yet **v1, v2, and v3 still exist**. If lifecycle rules manage only current versions, noncurrent storage grows unbounded.
 
-- Expiration của **current version** trong bucket versioning có thể thêm delete marker và chuyển current cũ thành noncurrent.
-- **NoncurrentVersionTransition** chuyển class của bản cũ.
-- **NoncurrentVersionExpiration** xóa vĩnh viễn bản cũ sau khoảng thời gian đã định.
-- Xóa một **delete marker** không giống xóa tất cả các object versions.
+- Expiring a **current version** in a versioned bucket inserts a delete marker and turns the previous current version into a noncurrent version.
+- **`NoncurrentVersionTransition`** transitions older versions to colder classes.
+- **`NoncurrentVersionExpiration`** permanently deletes older versions after a configured age.
+- Removing a **delete marker** is not the same as purging all object versions.
 
-[Tài liệu OSS manage object versions](https://www.alibabacloud.com/help/en/oss/user-guide/configure-lifecycle-rules-to-manage-object-versions).
+[OSS manage object versions docs](https://www.alibabacloud.com/help/en/oss/user-guide/configure-lifecycle-rules-to-manage-object-versions).
 
-### 8.2. Ví dụ rule noncurrent versions
+### 8.2. Example Noncurrent Versions Rule
 
-Đây là mẫu riêng cho prefix **lab/versions/**, chỉ dùng nếu đã chứng minh bản cũ không còn cần sau 90 ngày:
+Standalone template for prefix **`lab/versions/`**, used only once proven old versions are unneeded past 90 days:
 
 ~~~xml
 <LifecycleConfiguration>
@@ -361,28 +361,28 @@ Sau khi xóa logic, object có thể “không xuất hiện” trong truy vấn
 </LifecycleConfiguration>
 ~~~
 
-Đây là **một cấu hình đầy đủ riêng**, không được dùng để ghi đè toàn bộ rules của bucket khác. Nếu muốn thêm vào XML ở phần 7, phải gộp cả hai **Rule** dưới một LifecycleConfiguration.
+This is a **complete standalone configuration**—do not use it to overwrite an entire bucket's existing rules. To combine with Section 7's XML, place both **`Rule`** blocks inside one `LifecycleConfiguration`.
 
-### 8.3. Giới hạn an toàn
+### 8.3. Safety Boundaries
 
-Không áp rule xóa noncurrent 90 ngày cho dữ liệu cần giữ phiên bản nhiều năm. Với bucket chứa dữ liệu đang bị điều tra hoặc legal hold, hỏi security/compliance trước khi xóa. Một khi previous version đã hết hạn và bị xóa vĩnh viễn, không thể “undo” bằng cách tắt rule.
+Never apply a 90-day noncurrent expiration rule to records requiring multi-year version history. For buckets under investigation or legal hold, consult security/compliance before deleting. Once a previous version expires and is permanently deleted, disabling the rule cannot undo it.
 
-### 8.4. Khi versioning đã từng bị suspend
+### 8.4. When Versioning Was Suspended
 
-Bucket versioning suspended có semantics khác versioning enabled, bao gồm **null version ID** và delete markers. Kiểm tra trạng thái và toàn bộ version inventory trước khi đặt rule; đừng giả định phiên bản cũ sẽ biến mất ngay khi chỉnh trạng thái versioning.
+A versioning-suspended bucket behaves differently from a versioning-enabled bucket, including **`null` version IDs** and delete markers. Inspect bucket status and the full version inventory before writing rules; never assume old versions vanish simply by suspending versioning.
 
-## 9. Unfinished multipart uploads: rò rỉ dung lượng vô hình
+## 9. Unfinished Multipart Uploads: Invisible Storage Leaks
 
-Multipart upload tạo các parts, nhưng nếu client lỗi trước **CompleteMultipartUpload**, phần dữ liệu tải lên chưa hoàn tất có thể vẫn chiếm storage.
+Multipart uploads store parts until **`CompleteMultipartUpload`** runs; if a client fails mid-upload, incomplete parts linger and keep billing storage.
 
-Nguyên nhân phổ biến:
+Common causes:
 
-- Upload file lớn từ client bị mất mạng.
-- Worker bị crash giữa quá trình upload.
-- Java retry sai, tạo nhiều upload IDs mà không hoàn tất.
-- CI/CD artifact upload thất bại và không cleanup.
+- Large client uploads dropping off the network.
+- Workers crashing mid-upload.
+- Faulty Java retry loops creating orphaned upload IDs without completing them.
+- Failed CI/CD artifact uploads lacking cleanup.
 
-**AbortIncompleteMultipartUpload** hoặc **AbortMultipartUpload** trong lifecycle giúp dọn parts quá hạn. Với log/batch uploads, có thể chọn 7 ngày nếu toàn bộ job hợp lệ không bao giờ kéo dài đến 7 ngày.
+**`AbortIncompleteMultipartUpload`** (or **`AbortMultipartUpload`**) in lifecycle rules sweeps expired parts. For log/batch uploads, 7 days works if legitimate upload jobs never last 7 days.
 
 ~~~xml
 <LifecycleConfiguration>
@@ -397,166 +397,166 @@ Nguyên nhân phổ biến:
 </LifecycleConfiguration>
 ~~~
 
-Đừng xóa parts quá sớm nếu có các upload job hợp lệ chạy nhiều ngày. Đo số lượng/size incomplete multipart trước và sau rule, giữ logs cho các upload failures để phân biệt dữ liệu rác với tiến trình bị kẹt.
+Do not set overly short abort windows if valid multi-day uploads exist. Measure incomplete multipart counts/sizes before and after rules, and log upload failures to distinguish garbage parts from stalled jobs.
 
-## 10. Minimum storage duration: bài toán phí xóa hoặc chuyển sớm
+## 10. Minimum Storage Duration: Early Deletion and Early Transition Math
 
-OSS tính phí thiếu thời hạn với:
+OSS enforces minimum storage durations for:
 
-- IA: **30 ngày**.
-- Archive: **60 ngày**.
-- Cold Archive và Deep Cold Archive: **180 ngày**.
+- IA: **30 days**.
+- Archive: **60 days**.
+- Cold Archive and Deep Cold Archive: **180 days**.
 
-Theo tài liệu OSS về chuyển lớp:
+Per OSS storage-class conversion docs:
 
-- Khi lifecycle chuyển **Standard → IA** hoặc **Standard/IA → Archive**, cách tính tối thiểu của IA/Archive liên quan đến **last modified time** của object, không đơn giản luôn bắt đầu lại từ thời điểm transition.
-- Khi chuyển sang **Cold Archive/Deep Cold Archive**, thời gian tối thiểu có thể **bắt đầu tính lại** theo semantics chuyển class.
-- Chuyển class thủ công qua CopyObject có thể làm **thời gian tối thiểu được tính lại**.
+- When lifecycle transitions **Standard → IA** or **Standard/IA → Archive**, minimum-duration tracking relates to the object's **last modified time**, not always resetting from zero at transition.
+- When transitioning to **Cold Archive / Deep Cold Archive**, the minimum duration can **restart** per transition semantics.
+- Manual class conversion via `CopyObject` can **reset minimum duration tracking**.
 
-Chi tiết nên đối chiếu [Convert object storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/convert-storage-classes) trước khi tối ưu nhiều bước.
+Check [Convert object storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/convert-storage-classes) before chaining multi-step optimizations.
 
-### 10.1. Kịch bản xóa sớm
+### 10.1. Early Deletion Scenario
 
-Một object 100 GB được chuyển sang Deep Cold Archive rồi bị xóa sau **20 ngày** dù minimum là **180 ngày**.
+A 100 GB object moves to Deep Cold Archive and is deleted after **20 days** despite the **180-day** minimum.
 
-Về đơn giản, chi phí lưu có thể tính tương đương đủ 180 ngày, bao gồm phần còn lại 160 ngày sau khi xóa, chưa tính request/transition. Không được lấy “chỉ trả tiền cho 20 ngày” làm dự toán.
+Conceptually, storage fees equate to the full 180 days, including the remaining 160 days post-deletion, plus request/transition fees. Never budget "paying for only 20 days."
 
-### 10.2. Rule chuyển nhiều lần liên tiếp có thể đắt
+### 10.2. Rapid Successive Transitions Can Cost More
 
-Một thiết kế kém:
+A poor design:
 
 ~~~text
-Ngày 1: Standard
-Ngày 10: IA
-Ngày 20: Archive
-Ngày 25: Cold Archive
-Ngày 40: Delete
+Day 1:  Standard
+Day 10: IA
+Day 20: Archive
+Day 25: Cold Archive
+Day 40: Delete
 ~~~
 
-Tùy semantics, những lần chuyển/xóa sớm có thể gây **phí thiếu thời hạn ở nhiều class**, cộng thêm requests. Thiết kế tốt phải căn cứ thời gian sống tổng thể và điều kiện min-duration của từng lần chuyển.
+Depending on semantics, rapid transitions/deletions can trigger **early-deletion penalties across multiple tiers**, plus request fees. Design transitions around total object lifetime and each tier's minimum duration.
 
-### 10.3. Break-even với phí retrieval
+### 10.3. Break-Even with Retrieval Fees
 
-Giả sử một dataset 1.024 GB có đơn giá **giả định**:
+Assume a 1,024 GB dataset with **hypothetical** rates:
 
-- Standard: **0,020 USD/GB-tháng**.
-- IA: **0,012 USD/GB-tháng**.
-- Retrieval IA: **0,010 USD/GB được đọc**.
+- Standard: **USD 0.020/GB-month**.
+- IA: **USD 0.012/GB-month**.
+- IA Retrieval: **USD 0.010/GB read**.
 
-Nếu không có đọc lại:
+With zero reads:
 
 \[
-C_{\mathrm{Standard}}=1024\times0{,}020=20{,}48\ USD/tháng
+C_{\mathrm{Standard}}=1024\times0.020=20.48\ \mathrm{USD/month}
 \]
 
 \[
-C_{\mathrm{IA}}=1024\times0{,}012=12{,}288\ USD/tháng
+C_{\mathrm{IA}}=1024\times0.012=12.288\ \mathrm{USD/month}
 \]
 
-Tiết kiệm lý thuyết **8,192 USD/tháng**, trước request và phí khác.
+Theoretical savings **USD 8.192/month**, before requests and other fees.
 
-Nếu mỗi tháng đọc lại toàn bộ 1.024 GB một lần, retrieval cost giả định **10,24 USD**; tổng IA xấp xỉ **22,528 USD**, cao hơn Standard.
+If the entire 1,024 GB is read once per month, hypothetical retrieval costs **USD 10.24**, bringing IA total to roughly **USD 22.528**—more expensive than Standard.
 
-**Mọi đơn giá trên là giả định để luyện tập, không phải bảng giá Alibaba Cloud.** Region, redundancy, object size, transfer, requests và loại truy xuất quyết định số thật.
+**All rates above are hypothetical for practice, not Alibaba Cloud pricing.** Exact region, redundancy, object size, transfer, requests, and access patterns dictate real totals.
 
-### 10.4. Ngưỡng tỷ lệ đọc lại
+### 10.4. Read-Ratio Threshold
 
-Với phí retrieval giả định \(p_r\), phần dữ liệu đọc mỗi tháng là \(f\):
+With hypothetical retrieval fee \(p_r\) and monthly read fraction \(f\):
 
 \[
 C_{\mathrm{IA}}\approx S(p_{\mathrm{IA}}+f p_r)+C_{\mathrm{request}}
 \]
 
-Nếu bỏ qua request, IA rẻ hơn Standard khi:
+Ignoring request fees, IA beats Standard when:
 
 \[
 f < \frac{p_{\mathrm{Standard}}-p_{\mathrm{IA}}}{p_r}
 \]
 
-Trong ví dụ trên, ngưỡng \(f < 0{,}8\), nghĩa là **dưới 80% dung lượng được đọc lại mỗi tháng** mới rẻ hơn theo mô hình rất đơn giản đó. Đây không phải tiêu chí thật cho mọi sản phẩm; object có thể được đọc nhiều lần, phí request, bandwidth và restore tăng.
+In this example, \(f < 0.8\), meaning **under 80% of the dataset read back monthly** stays cheaper under this simplified model. That is not a universal rule: repeated reads of the same object, request fees, bandwidth, and restores alter the threshold.
 
-## 11. Data retrieval và RTO: Cold chưa chắc phù hợp
+## 11. Data Retrieval and RTO: Cold Is Not Always Suitable
 
-### 11.1. Yêu cầu phục hồi theo hành trình
+### 11.1. Recovery Requirements by User Journey
 
-| Dataset | RTO/khả năng truy cập | Lựa chọn cần đánh giá |
+| Dataset | RTO / Accessibility | Options to Evaluate |
 |---|---|---|
-| Hóa đơn khách đang cần | Vài giây | Standard/IA nếu đáp ứng latency và cost |
-| Hóa đơn 5 năm để kiểm toán | Có thể chờ thời gian quy định | Archive/Cold nếu quy trình restore đã thử |
-| Backup cho hệ thống yêu cầu RTO 30 phút | Phải sẵn sàng gần ngay | Standard/backup tier phục hồi nhanh |
-| Video gốc không xem thường xuyên | Có thể chờ nhiều giờ/ngày | Cold/Deep Cold |
-| Audit log phục vụ IR ngay lúc sự cố | Nhanh trong thời hạn incident | Retention hot tối thiểu trước khi archive |
+| Invoices customers need now | Seconds | Standard/IA if latency and cost match |
+| 5-year-old invoices for audit | Can wait regulatory window | Archive/Cold if restore drills pass |
+| Backups for a 30-minute RTO system | Nearly immediate availability | Standard or fast-restore backup tier |
+| Unwatched raw source video | Can wait hours/days | Cold/Deep Cold |
+| Audit logs for live IR | Fast during incident window | Minimum hot retention before archiving |
 
-### 11.2. Chi phí retrieval không chỉ là tiền
+### 11.2. Retrieval Cost Is Not Just Money
 
-Cold Archive/Deep Cold Archive cần **restore trước khi tải**; các mức ưu tiên restore khác nhau có thể có thời gian và đơn giá khác nhau. Cần:
+Cold Archive/Deep Cold Archive require **restoring before downloading**; different restore priorities vary in speed and price. Steps:
 
-1. Ghi rõ restore priority được dùng.
-2. Thử restore object thật trong lab.
-3. Đo thời gian từ request đến data readable.
-4. Tính temporary restored-copy storage (nếu áp dụng).
-5. Tính retrieval request và capacity fees.
-6. Xác minh application xử lý trạng thái “đang khôi phục” thay vì trả lỗi vĩnh viễn.
-7. Quy định ai được authorize restore hàng loạt để tránh hóa đơn đột biến.
+1. Specify the restore priority tier used.
+2. Test restoring a real object in a lab.
+3. Measure elapsed time from request to readable state.
+4. Include temporary restored-copy storage (if applicable).
+5. Include retrieval request and capacity fees.
+6. Ensure applications handle "restoring" states gracefully instead of throwing permanent errors.
+7. Restrict who can authorize bulk restores to prevent bill shocks.
 
-**Không dùng Deep Cold cho dữ liệu cần phục hồi trong vài phút** nếu tốc độ truy xuất thực không thể đáp ứng.
+**Never put data needing minute-scale recovery into Deep Cold** if actual retrieval speed cannot meet the SLA.
 
-## 12. Mô hình lifecycle phù hợp dữ liệu lưu lâu dài
+## 12. Lifecycle Model for Long-Term Retention
 
-### 12.1. Chiến lược ba pha
+### 12.1. Three-Phase Strategy
 
 ~~~mermaid
 flowchart TD
-    A["Giai đoạn nóng: thường truy cập"] --> B["Giai đoạn ấm: ít truy cập"]
-    B --> C["Giai đoạn lạnh: lưu theo chính sách"]
-    C --> D{"Đã đến thời hạn xóa hợp lệ?"}
-    D -- "Chưa / legal hold" --> E["Tiếp tục giữ + audit"]
-    D -- "Đủ điều kiện" --> F["Phê duyệt xóa / expiration"]
+    A["Hot phase: frequent access"] --> B["Warm phase: infrequent access"]
+    B --> C["Cold phase: policy-governed retention"]
+    C --> D{"Valid deletion deadline reached?"}
+    D -- "Not yet / legal hold" --> E["Continue retaining + audit"]
+    D -- "Eligible" --> F["Approve deletion / expiration"]
 ~~~
 
-Thiết kế theo nhu cầu:
+Design to actual demand:
 
-- Giai đoạn nóng phải phục vụ truy vấn người dùng.
-- Giai đoạn ấm phải chịu được chi phí retrieval hợp lý.
-- Giai đoạn lạnh phải đáp ứng khả năng restore và compliance.
-- Hết vòng đời mới được xóa, không tự cho rằng “lưu càng lâu càng an toàn”.
+- Hot phase serves live user queries.
+- Warm phase absorbs reasonable retrieval costs.
+- Cold phase satisfies restore drills and compliance.
+- Delete only at end-of-life; never assume "keep forever is safest."
 
-### 12.2. Không dùng một rule cho mọi bucket
+### 12.2. Never Force One Rule Across All Buckets
 
-Các bucket có thể có:
+Buckets differ in:
 
-- Các chính sách sở hữu khác nhau.
-- Tính năng versioning/retention khác nhau.
-- Chế độ encryption và key lifecycle khác nhau.
-- LRS/ZRS và region khác nhau.
-- Hạn chế dữ liệu cư trú ở địa lý cụ thể.
-- Đường truy cập trực tiếp hoặc qua CDN khác nhau.
+- Ownership policies.
+- Versioning/retention features.
+- Encryption modes and KMS key lifecycles.
+- LRS/ZRS and regions.
+- Data residency constraints.
+- Direct vs. CDN access paths.
 
-Một rule bucket-wide xóa sau 365 ngày là nguy hiểm nếu trong cùng bucket có hóa đơn phải giữ nhiều năm. Nên tách namespace/prefix/bucket theo retention policy đã thống nhất và dùng quyền để ngăn việc gắn sai policy.
+A bucket-wide 365-day deletion rule is dangerous if invoices needing multi-year retention share that bucket. Segregate namespaces/prefixes/buckets by approved retention policy and enforce permissions to prevent misapplied policies.
 
-### 12.3. Chú ý OSS-HDFS và dataset đặc biệt
+### 12.3. Special Note on OSS-HDFS and Special Datasets
 
-Với bucket có OSS-HDFS enabled, không chuyển storage class của các object thuộc directory quản trị như **.dlsdata/** theo cách làm hỏng khả năng truy cập OSS-HDFS. Cần theo đúng hướng dẫn OSS-HDFS cho lifecycle. [Convert object storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/convert-storage-classes).
+On OSS-HDFS-enabled buckets, never transition management directories like **`.dlsdata/`** in ways that break OSS-HDFS access. Follow exact OSS-HDFS lifecycle guidance. [Convert object storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/convert-storage-classes).
 
-## 13. Snapshot ECS: không giống object trong OSS
+## 13. ECS Snapshots: Different from OSS Objects
 
-**ECS snapshots** bảo vệ dữ liệu trên **cloud disks** tại một thời điểm. Đây là cơ chế khác với OSS lifecycle; không dùng OSS object lifecycle để xóa snapshot ECS.
+**ECS snapshots** capture **cloud disk** state at a point in time. This is distinct from OSS lifecycles; never try to manage ECS snapshots using OSS object lifecycle rules.
 
-### 13.1. Snapshot giúp giải quyết tình huống nào?
+### 13.1. What Do Snapshots Solve?
 
-- Trước upgrade/patch hoặc thao tác rủi ro trên ECS.
-- Backup đĩa định kỳ theo RPO.
-- Khôi phục disk về mốc cũ nếu ứng dụng bị lỗi.
-- Tạo disk hoặc custom image cho mục đích phục hồi/triển khai.
-- DR cross-region qua chức năng replication có hỗ trợ.
+- Pre-upgrade/patch safety points or risky ECS changes.
+- Periodic disk backups matching RPO.
+- Rolling back a corrupted disk to an earlier point.
+- Creating new disks or custom images for recovery/deployment.
+- Cross-region DR via supported replication.
 
-**ECS không tự tạo backup định kỳ chỉ vì instance tồn tại.** Phải cấu hình automatic snapshot policy hoặc dịch vụ backup phù hợp. [Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview).
+**ECS does not automatically take periodic backups just because an instance exists.** Configure an automatic snapshot policy or proper backup service. [Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview).
 
-### 13.2. Snapshot size và billing
+### 13.2. Snapshot Size and Billing
 
-Snapshot ECS thường là **incremental theo data blocks** sau snapshot đầu tiên, nên không tính đơn giản số snapshot nhân dung lượng toàn bộ disk.
+ECS snapshots are generally **incremental by data blocks** after the initial snapshot, so total size is not simply snapshot count multiplied by full disk capacity.
 
-Tổng phí phụ thuộc:
+Total fees depend on:
 
 \[
 C_{\mathrm{snapshot}} =
@@ -569,52 +569,52 @@ C_{\mathrm{replication}}
 C_{\mathrm{operations}}
 \]
 
-Cần dùng **snapshot size được ghi nhận trong console**, không lấy luôn kích thước provisioned 1 TB của disk làm dung lượng được lưu trong từng snapshot.
+Read the **snapshot size reported in the console**, rather than assuming a provisioned 1 TB disk stores 1 TB per snapshot.
 
-Ví dụ: disk 500 GB có 80 GB block chứa dữ liệu và mỗi ngày thay đổi 5 GB. 30 snapshots **không nhất thiết là 30 × 500 GB**. Dữ liệu thực được snapshot quản lý theo block/chains, xóa một snapshot không đồng nghĩa giải phóng toàn bộ dung lượng của snapshot đó nếu blocks vẫn được snapshot khác tham chiếu.
+Example: a 500 GB disk holds 80 GB of written blocks and changes 5 GB daily. 30 snapshots **do not equal 30 × 500 GB**. Data blocks are chained incrementally; deleting one snapshot does not automatically free its entire displayed size if other snapshots still reference shared blocks.
 
-[Tài liệu ECS snapshot billing](https://www.alibabacloud.com/help/en/ecs/snapshots-1) và [Optimize snapshot costs](https://www.alibabacloud.com/help/en/ecs/user-guide/reduce-snapshot-fees).
+[ECS snapshot billing docs](https://www.alibabacloud.com/help/en/ecs/snapshots-1) and [Optimize snapshot costs](https://www.alibabacloud.com/help/en/ecs/user-guide/reduce-snapshot-fees).
 
-## 14. Standard snapshot và Archive snapshot
+## 14. Standard Snapshots vs. Archive Snapshots
 
-Alibaba Cloud ECS có **Standard snapshots** và **Archive snapshots** với chính sách/phí khác nhau.
+Alibaba Cloud ECS offers **Standard snapshots** and **Archive snapshots** with different policies and rates.
 
-- Standard snapshot: thường dùng cho điểm khôi phục gần hiện tại và các thao tác thường xuyên.
-- Archive snapshot: giảm phí lưu cho snapshot cũ, có **mức lưu tối thiểu 60 ngày** và quy trình/giới hạn phục hồi riêng.
-- Việc chuyển snapshot sang archive có điều kiện về thời gian giữ ở standard tier; theo tài liệu hiện hành, cần giữ **ít nhất 14 ngày** trước khi archive.
-- Snapshot archive có giới hạn tính năng, chẳng hạn **không hỗ trợ snapshot replication trực tiếp như standard snapshot** trong tài liệu mô tả.
+- Standard snapshots: suited for recent recovery points and frequent restores/clones.
+- Archive snapshots: lower storage cost for older snapshots, carrying a **60-day minimum retention** and specific recovery steps/limits.
+- Archiving a snapshot requires holding it in the Standard tier first; current docs specify keeping it **at least 14 days** before archiving.
+- Archive snapshots have feature limits—for instance, docs note **they do not support direct snapshot replication like Standard snapshots**.
 
-### 14.1. Chính sách gợi ý theo nhóm (minh họa)
+### 14.1. Illustrative Group Policy
 
-| Nhóm dữ liệu ECS | Tần suất tạo điểm | Thời gian Standard | Archive/retention |
+| ECS Data Group | Snapshot Frequency | Standard Tier Window | Archive/Retention |
 |---|---|---|---|
-| App stateless có IaC | Trước thay đổi quan trọng | Ngắn | Có thể không cần archive nếu tái tạo được |
-| File trên data disk quan trọng | Theo RPO đã phê duyệt | Giữ đủ cho restore nhanh | Snapshot cũ archive nếu phù hợp RTO |
-| App server dev | Hàng tuần hoặc theo release | 7–14 ngày tùy chính sách | Thường xóa thay vì giữ nhiều tháng |
-| DR/compliance snapshot | Theo BIA và audit | Ít nhất theo điều kiện archive | Giữ archive có owner, expiry và test restore |
+| Stateless app rebuilt via IaC | Before major changes | Short | Often no archive needed if rebuildable |
+| Critical data-disk files | Per approved RPO | Keep long enough for fast restore | Archive older snapshots if RTO permits |
+| Dev app server | Weekly or per release | 7–14 days per policy | Usually delete instead of archiving months |
+| DR/compliance snapshots | Per BIA and audits | At least archive eligibility threshold | Archive with owner, expiry, and restore tests |
 
-**Đây không phải lịch mặc định của Alibaba Cloud.** Lịch thật phải đo RPO, tốc độ thay đổi disk, chi phí và thời gian restore.
+**These are not Alibaba Cloud defaults.** Real schedules must balance RPO, disk churn rate, cost, and restore time.
 
-### 14.2. Bẫy archive snapshot
+### 14.2. Archive Snapshot Traps
 
-- Xóa trước 60 ngày có thể bị tính phần thời hạn còn thiếu.
-- Archive snapshot không phục vụ mọi tác vụ clone/restore giống Standard trong cùng thời gian.
-- Cross-region replication của Standard snapshot có phí traffic và storage tại region đích.
-- Không nên archive snapshot là **điểm phục hồi duy nhất** nếu RTO rất ngắn.
-- Backup encryption/KMS key và quyền restore vẫn phải hoạt động.
+- Deleting before 60 days incurs remaining-term charges.
+- Archive snapshots do not support every clone/restore flow at Standard-tier speed.
+- Cross-region replication of Standard snapshots incurs destination traffic and storage fees.
+- Avoid making an archive snapshot the **sole recovery point** if RTO is short.
+- Backup encryption/KMS keys and restore permissions must stay active.
 
-## 15. Automatic Snapshot Policy (ASP): tạo đúng, giữ đúng, xóa đúng
+## 15. Automatic Snapshot Policy (ASP): Create Right, Keep Right, Delete Right
 
-Automatic snapshot policy ECS cho phép:
+ECS Automatic Snapshot Policies let you:
 
-1. Lập lịch theo ngày/giờ.
-2. Áp dụng cho disk hoặc nhóm instance phù hợp.
-3. Định nghĩa thời hạn giữ snapshot.
-4. Tự xóa snapshots hết hạn theo policy.
-5. Có lựa chọn cross-region replication trong tính năng hỗ trợ.
-6. Gắn tags/owner phục vụ theo dõi.
+1. Schedule daily/hourly snapshots.
+2. Bind policies to eligible disks or instance groups.
+3. Define snapshot retention periods.
+4. Auto-delete expired snapshots per policy.
+5. Optionally enable cross-region replication where supported.
+6. Attach tags/owners for tracking.
 
-### 15.1. Một policy mẫu ở dạng thiết kế
+### 15.1. Design-Level Policy Template
 
 ~~~yaml
 policyName: app-data-disk-standard
@@ -634,92 +634,92 @@ costCenter: ecommerce
 recoveryTestCadence: quarterly
 ~~~
 
-**Đây là YAML mô tả yêu cầu, không phải schema ROS hay API CreateAutoSnapshotPolicy.** Khi cấu hình thật phải chọn các trường và cú pháp do ECS console/API hỗ trợ; một lịch mỗi ngày có thể không đủ RPO cho DB cần bảo vệ dữ liệu trong 5 phút.
+**This YAML expresses requirements, not a valid ROS schema or `CreateAutoSnapshotPolicy` API payload.** Use supported fields/syntax in the ECS console/API; once daily may fail RPO for a DB needing 5-minute recovery granularity.
 
-### 15.2. Những điều cần kiểm tra
+### 15.2. Checks to Perform
 
-- Disk nào đang được associate với policy?
-- Disk được thêm vào instance sau đó có tự được áp policy theo tag không?
-- Retention áp cho snapshots mới hay các snapshots đã có?
-- Có manual snapshots đang được giữ vĩnh viễn không?
-- Khi release disk có tùy chọn **xóa automatic snapshots cùng disk** không và hậu quả là gì?
-- Snapshot quota có thể làm xóa snapshot cũ tự động không?
-- Có monitoring creation failures và latest successful recovery point không?
+- Which disks are currently bound to the policy?
+- Do newly attached disks automatically pick up the policy by tag?
+- Does a retention change apply only to new snapshots or existing ones too?
+- Are manual snapshots sitting around with permanent retention?
+- When releasing a disk, is **delete automatic snapshots with disk** enabled, and what are the consequences?
+- Could snapshot quotas force automatic deletion of older snapshots?
+- Are snapshot creation failures and latest successful recovery points monitored?
 
-**Lưu ý:** sửa retention của automatic snapshot policy có thể chỉ áp cho snapshots được tạo **sau thay đổi**, không retroactively rút hạn các snapshot hiện có. Phải kiểm tra danh sách thực tế sau khi thay policy. [Modify automatic snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/modify-an-automatic-snapshot-policy).
+**Note:** editing an automatic snapshot policy's retention may apply **only to snapshots created afterward**, without retroactively shortening existing snapshots. Audit the actual snapshot list after policy edits. [Modify automatic snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/modify-an-automatic-snapshot-policy).
 
-### 15.3. Xóa policy không đồng nghĩa xóa snapshot cũ
+### 15.3. Deleting a Policy Does Not Delete Existing Snapshots
 
-Theo tài liệu ECS, khi xóa automatic snapshot policy, những snapshots đã tồn tại **không tự bị xóa** cùng policy. Cần audit snapshot list và retention thực tế, tránh tạo nguồn phí dài hạn do hiểu nhầm. [Delete automatic snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/delete-an-automatic-snapshot-policy).
+Per ECS docs, deleting an automatic snapshot policy **does not delete existing snapshots**. Audit the snapshot list and individual retentions to avoid surprise long-term fees. [Delete automatic snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/delete-an-automatic-snapshot-policy).
 
-## 16. Cloud Backup ECS: lợi ích và rủi ro trùng phí
+## 16. Cloud Backup for ECS: Benefits and Overlap Risks
 
-Alibaba Cloud **Cloud Backup** có chức năng sao lưu ECS instance dựa trên ECS snapshot service. Khi dùng:
+Alibaba Cloud **Cloud Backup** backs up ECS instances atop the ECS snapshot service. When using it:
 
-- Có thể tạo backup points và khôi phục toàn instance hoặc disk theo chế độ được hỗ trợ.
-- **Cloud Backup software usage fee** và **ECS snapshot storage fee** là hai khoản khác nhau.
-- Nếu bật cross-region replication, có thêm snapshot storage tại region đích và traffic.
-- Cloud Backup ECS instance backup **không bảo vệ local disks** bằng cơ chế snapshot instance; dữ liệu local cần phương án file/database backup khác.
-- Nếu bật archive backup points, cần xét **minimum standard retention 14 ngày** và **archive min 60 ngày** theo tính năng hiện hành.
-- Retention của Cloud Backup points được quản lý bởi backup policy; không tùy tiện xóa snapshot thô trong ECS console khi đang thuộc quản lý Cloud Backup.
+- Backup points support full instance or disk recovery per supported modes.
+- **Cloud Backup software usage fees** and **ECS snapshot storage fees** are two distinct charges.
+- Enabling cross-region replication adds destination snapshot storage and traffic.
+- Cloud Backup ECS instance backup **does not protect local disks** via instance snapshots; local data requires separate file/database backups.
+- Archiving backup points requires respecting **14-day minimum standard retention** and **60-day archive minimum** per current features.
+- Cloud Backup point retention is governed by the backup policy; never manually delete underlying raw snapshots in the ECS console while managed by Cloud Backup.
 
-[Tài liệu Cloud Backup — Back up ECS instances](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/back-up-ecs-instances).
+[Cloud Backup — Back up ECS instances](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/back-up-ecs-instances).
 
-### 16.1. Đừng chồng hai lịch snapshot không cần thiết
+### 16.1. Never Stack Two Overlapping Snapshot Schedules Unnecessarily
 
-Nếu Cloud Backup đang tạo snapshots cho disk, và ECS automatic snapshot policy cũng tạo snapshots cùng disk, có thể sinh ảnh hưởng lịch chụp, quản lý chồng chéo hoặc chi phí khó giải thích. Alibaba Cloud cảnh báo nên tránh chạy đồng thời **Cloud Backup ECS instance backup và native ECS snapshot policy trên cùng disk** nếu không có thiết kế rõ.
+If Cloud Backup snapshots a disk while an ECS ASP also snapshots the same disk, schedules collide, governance blurs, and unexplained bills mount. Alibaba Cloud warns against running **Cloud Backup ECS instance backup and native ECS snapshot policies simultaneously on the same disk** without an explicit design.
 
-Chọn một chủ sở hữu của chính sách cho mỗi phạm vi:
+Assign one policy owner per scope:
 
-| Phạm vi | Cơ chế được chọn | Ai quản lý retention |
+| Scope | Chosen Mechanism | Retention Owner |
 |---|---|---|
 | ECS app disks | Native ASP | Platform |
-| ECS instance có nhu cầu clone/restore | Cloud Backup | Backup owner |
-| RDS managed database | RDS backup/PITR | DBA |
-| OSS hóa đơn | OSS lifecycle/versioning | Data owner + Platform |
-| Secrets/KMS metadata | Secret/key recovery procedure | Security |
+| ECS instances needing full clone/restore | Cloud Backup | Backup owner |
+| Managed RDS databases | RDS backup/PITR | DBA |
+| OSS invoices | OSS lifecycle/versioning | Data owner + Platform |
+| Secrets/KMS metadata | Secret/key recovery workflow | Security |
 
-Không suy ra backup toàn instance sẽ bao gồm cả RDS external, NAS mount, OSS bucket hoặc dữ liệu nằm trên local disk.
+Never assume full-instance backups cover external RDS, NAS mounts, OSS buckets, or local disk state.
 
-## 17. RDS backup và snapshot: chi phí phải quản lý riêng
+## 17. RDS Backups and Snapshots: Manage Costs Separately
 
-**ApsaraDB RDS** có data backups, log backups và phương án Point-in-Time Recovery (PITR) tùy engine/edition. Cơ chế và cách tính phí **khác ECS snapshot**.
+**ApsaraDB RDS** handles data backups, log backups, and Point-in-Time Recovery (PITR) per engine/edition. Mechanics and billing **differ from ECS snapshots**.
 
-Khi tối ưu chi phí RDS:
+When optimizing RDS backup costs:
 
-1. Xem dung lượng backup dữ liệu và log, phần miễn phí/bao gồm nếu gói hiện tại có, phần vượt và giá theo engine/region.
-2. Kiểm tra backup retention có phù hợp recovery window và khả năng phát hiện lỗi trễ không.
-3. Xem log backup cần giữ để PITR; nếu giảm retention sẽ ảnh hưởng recovery point.
-4. Xác minh backup có còn sau khi release instance; một số engine/disk type có chính sách **giữ backup của instance đã release** và có thể tiếp tục thu phí.
-5. Đo thời gian restore và data consistency trước khi chốt cắt giảm.
-6. Đánh giá cross-region backup hoặc bản sao DR có phí bổ sung.
+1. Review data and log backup sizes, any included free quota, overages, and rates by engine/region.
+2. Confirm backup retention covers the recovery window and late detection of logical errors.
+3. Check log backups required for PITR; shrinking retention shrinks recovery points.
+4. Check post-release backup rules; some engines/disk types retain **backups of released instances** and continue billing after any free window.
+5. Benchmark restore speed and data consistency before approving cuts.
+6. Evaluate cross-region backup or DR replica surcharges.
 
-### 17.1. Không tự xóa backup chỉ vì tháng này ít restore
+### 17.1. Never Delete Backups Just Because Restores Were Rare This Month
 
-Một lỗi dữ liệu logic có thể được phát hiện sau 10 ngày, trong khi RPO vẫn chỉ 5 phút. Giữ backup 2 ngày làm mất khả năng quay về điểm sạch 10 ngày trước, dù RPO gần đây tốt.
+A logical data corruption bug might only surface 10 days later, even with a 5-minute RPO. Keeping only 2 days of backups destroys your ability to recover clean state from 10 days prior, regardless of tight RPO.
 
-**Retention** liên quan khoảng lịch sử cần truy hồi; **RPO** liên quan mức mất dữ liệu tối đa khi khôi phục; chúng không phải một thông số.
+**Retention** defines how far back in history you can recover; **RPO** defines maximum acceptable data loss; they are not the same parameter.
 
-### 17.2. RDS sau khi release
+### 17.2. RDS Post-Release Retention
 
-Theo tài liệu RDS MySQL cho một số cloud disk instances, backup sau release có thể được giữ theo policy và phát sinh phí sau giai đoạn miễn phí nếu áp dụng. Cần kiểm tra chính sách trước decommissioning và xem lại bill sau release. [RDS backup retention after release](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-backup-retention-policies-for-released-instances).
+Per RDS MySQL docs for certain cloud-disk instances, backups after instance release can be retained by policy and incur fees past any free period. Check retention policies prior to decommissioning and monitor bills post-release. [RDS backup retention after release](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-backup-retention-policies-for-released-instances).
 
-Không tắt backup retention hoặc xóa point-in-time history chỉ để chốt project trước khi có phê duyệt của data owner và kế hoạch khôi phục.
+Never disable backup retention or wipe point-in-time history just to close out a project without data-owner approval and a recovery plan.
 
-## 18. Long-term retention, compliance và legal hold
+## 18. Long-Term Retention, Compliance, and Legal Holds
 
-Dữ liệu dài hạn thường có những ràng buộc mâu thuẫn:
+Long-term data faces competing constraints:
 
-- Doanh nghiệp muốn giảm chi phí.
-- Pháp lý có thể bắt buộc lưu đủ thời hạn.
-- Privacy có thể yêu cầu xóa khi hết mục đích.
-- Security cần backup để chống xóa nhầm/ransomware.
-- Auditor cần bằng chứng dữ liệu không bị sửa tùy tiện.
-- Customer support cần truy xuất trong SLA.
+- The business wants lower costs.
+- Laws may mandate minimum retention terms.
+- Privacy laws may require deletion once purpose expires.
+- Security needs backups against accidental deletion/ransomware.
+- Auditors need proof data wasn't tampered with.
+- Customer support needs retrieval within SLA.
 
-### 18.1. Retention policy không phải lifetime tùy ý
+### 18.1. Retention Policy Is Not an Arbitrary Lifetime
 
-Một mẫu:
+Example template:
 
 ~~~yaml
 dataset: invoices-issued
@@ -741,153 +741,153 @@ backupRecovery:
 policyVersion: draft-01
 ~~~
 
-Các giá trị là placeholder của quy trình quyết định, **không phải policy có thể chạy**.
+Values above are workflow placeholders, **not an executable policy**.
 
-### 18.2. Legal hold và WORM
+### 18.2. Legal Holds and WORM
 
-Nếu tổ chức cần bảo toàn hồ sơ, phải đánh giá **Object Lock/WORM/retention** theo tính năng OSS và pháp luật áp dụng. Điều đó có thể ngăn xóa/chỉnh sửa, kể cả khi lifecycle rule yêu cầu expiration.
+Where records must be preserved unaltered, evaluate **Object Lock/WORM/retention** features in OSS alongside applicable laws. These can block deletion/modification even when lifecycle expiration rules exist.
 
-Không dựa vào một ngày “delete after 365” mà bỏ qua legal hold. Ngược lại, giữ vô thời hạn dữ liệu cá nhân không có căn cứ cũng tăng chi phí và rủi ro.
+Never blindly enforce "delete after 365 days" while ignoring legal holds. Conversely, keeping personal data indefinitely without justification inflates both costs and privacy risk.
 
-### 18.3. Quyền xóa và chia tách trách nhiệm
+### 18.3. Deletion Rights and Separation of Duties
 
-- Application role: đọc/ghi theo chức năng, không được tự thay lifecycle bucket.
-- Lifecycle admin: cấu hình rule sau approval, không mặc định có quyền xem dữ liệu nhạy cảm.
-- Data owner: quyết định retention và xóa theo yêu cầu.
-- Security/compliance: review legal hold, deletion controls và audit.
-- Finance/FinOps: quan sát chi phí và đề xuất, không tự quyết xóa dữ liệu.
+- Application role: functional read/write only; cannot alter bucket lifecycles.
+- Lifecycle admin: configures approved rules without default read access to sensitive payloads.
+- Data owner: decides retention and authorized deletion.
+- Security/compliance: reviews legal holds, deletion controls, and audits.
+- Finance/FinOps: monitors spend and proposes ideas; never unilaterally deletes data.
 
-Một thao tác tiết kiệm chi phí gây mất dữ liệu pháp lý có thể gây thiệt hại lớn hơn toàn bộ hóa đơn storage.
+A cost-cutting action that destroys legally mandated records costs far more than an entire storage bill.
 
-## 19. Bảo vệ dữ liệu dài hạn khỏi lỗi xóa và lộ secrets
+## 19. Protecting Long-Term Data from Deletion Bugs and Secret Leaks
 
-### 19.1. Backup không thay security
+### 19.1. Backups Do Not Replace Security
 
-- Bucket private và RAM policies theo least privilege.
-- KMS/SSE khi yêu cầu, quyền decrypt và key lifecycle.
-- TLS và network constraints cho truy cập dữ liệu.
-- Audit các thay đổi lifecycle, bucket policy, versioning, encryption.
-- Object/version immutability khi phù hợp.
-- DR backup ở trust boundary khác khi rủi ro ransomware yêu cầu.
-- Không lưu secrets/credentials/PII không cần thiết vào logs/bucket archive công khai.
+- Private buckets and least-privilege RAM policies.
+- KMS/SSE encryption where required, decrypt permissions, and key lifecycles.
+- TLS and network restrictions on data access.
+- Audit logging on lifecycle, bucket policy, versioning, and encryption edits.
+- Object/version immutability where appropriate.
+- Isolated DR backups across trust boundaries when ransomware risk demands it.
+- Never store secrets/credentials/unnecessary PII inside logs or public archive buckets.
 
-### 19.2. Versioning và cross-region replication không thay backup độc lập
+### 19.2. Versioning and Cross-Region Replication Do Not Replace Independent Backups
 
-Versioning giữ versions; CRR sao chép sang region khác. Nhưng thao tác xóa, lỗi quyền và replication có thể ảnh hưởng nhiều bản sao tùy cấu hình. Khi cần chống lỗi logic, hãy kết hợp:
+Versioning keeps versions; CRR copies across regions. Yet deletion bugs, misconfigured permissions, and replication can propagate damage across replicas depending on setup. To protect against logical corruption, combine:
 
-- Retention/version history hợp lệ.
-- Quản trị quyền DeleteObject/PutBucketLifecycle.
-- Kho backup độc lập hơn về quyền và thời hạn.
-- Test phục hồi object phiên bản cũ.
-- Kịch bản khi KMS key/identity bị vô hiệu hóa.
+- Valid retention/version history.
+- Tight governance on `DeleteObject`/`PutBucketLifecycle`.
+- Backup vaults with stricter permissions and isolated retention.
+- Periodic restore tests of older object versions.
+- Contingency plans if KMS keys/identities are disabled.
 
-### 19.3. Cold storage phải phục hồi được
+### 19.3. Cold Storage Must Be Proven Recoverable
 
-Không đủ để nhìn thấy class **DeepColdArchive**. Cần thử restore:
+Seeing **`DeepColdArchive`** in the console is not enough. Rehearse restores:
 
-1. Người dùng được ủy quyền yêu cầu restore.
-2. Theo dõi trạng thái và thời gian hoàn thành.
-3. Đọc object thật, kiểm checksum hoặc business invariant.
-4. Đánh giá phí retrieval/temporary copy.
-5. Kiểm tra quyền với KMS key, bucket policy và app.
-6. Ghi RTO thực tế và kết luận có phù hợp SLA không.
+1. Authorized user submits restore request.
+2. Track job status and completion duration.
+3. Read the actual object and verify checksums or business invariants.
+4. Measure retrieval/temporary-copy charges.
+5. Verify KMS key permissions, bucket policies, and app behavior.
+6. Document actual RTO and confirm SLA compliance.
 
-## 20. FinOps: inventory, allocation và budget monitoring
+## 20. FinOps: Inventory, Allocation, and Budget Monitoring
 
-### 20.1. Danh mục tối thiểu
+### 20.1. Minimum Inventory Fields
 
-| Trường | Lý do |
+| Field | Rationale |
 |---|---|
-| Account/region | Giá và quyền quản lý khác nhau |
+| Account/region | Pricing and management scopes differ |
 | Service/resource | OSS bucket, snapshot, RDS backup, Cloud Backup |
-| Dataset/prefix | Ánh xạ chi phí đến owner và vòng đời |
-| Storage class/redundancy | Đơn giá và khả năng DR |
-| Object count/avg size | Phát hiện minimum 64 KB và request phí |
-| Actual vs billed size | Khoảng chênh đáng ngờ |
-| Current/noncurrent versions | Chi phí versioning bị ẩn |
-| Incomplete multipart parts | Dung lượng upload chưa kết thúc |
-| Last modified/last accessed | Chọn policy chuyển class |
-| Snapshot count/retention | Xác định vĩnh viễn hoặc hết hạn |
-| Recovery objective | Đảm bảo tối ưu không phá RTO/RPO |
-| Owner/cost center | Ai được phép thay policy |
-| Last restore test | Có bằng chứng data recoverability |
-| Policy/status | Có rule nào bị disable, drift hay không |
-| Legal hold/expiry | Quyết định xóa hợp lệ |
+| Dataset/prefix | Maps costs to owners and lifecycles |
+| Storage class/redundancy | Dictates unit rate and DR durability |
+| Object count/avg size | Exposes 64 KB min-size traps and request charges |
+| Actual vs. billed size | Flags unexpected gaps |
+| Current/noncurrent versions | Reveals hidden versioning spend |
+| Incomplete multipart parts | Surfaces unfinished upload leaks |
+| Last modified/last accessed | Guides class-transition policies |
+| Snapshot count/retention | Spots permanent or expired snapshots |
+| Recovery objective | Prevents optimizations from breaking RTO/RPO |
+| Owner/cost center | Identifies who approves policy edits |
+| Last restore test | Proves data recoverability |
+| Policy/status | Spots disabled rules or drift |
+| Legal hold/expiry | Validates lawful deletion |
 
-### 20.2. Phân bổ chi phí theo dataset
+### 20.2. Allocating Costs by Dataset
 
-OSS được tính phí theo bucket và billable items; prefix không nhất thiết là đơn vị trực tiếp trên hóa đơn. Để phân bổ:
+OSS bills per bucket and billable item; prefixes do not automatically appear as separate invoice lines. To allocate:
 
-1. Gắn tags ở mức bucket/resource theo hỗ trợ.
-2. Sử dụng quy ước prefix và inventory object metadata.
-3. Xuất billing data/Bill Analysis theo tài khoản/region/resource/billable item được hỗ trợ.
-4. Phân bổ dung lượng logic và request theo log/metrics có độ tin cậy.
-5. Ghi rõ ước lượng nếu không có granular usage trực tiếp.
-6. So sánh Actual cost với budget theo team/ứng dụng.
+1. Attach tags at the bucket/resource level as supported.
+2. Enforce prefix conventions and inventory object metadata.
+3. Export billing data/Bill Analysis by account/region/resource/billable item where supported.
+4. Split logical storage and requests using reliable logs/metrics.
+5. Label estimates clearly when direct granular metering is unavailable.
+6. Compare actuals against team/application budgets.
 
-**Không gán chi phí ảo cho một prefix nếu không có dữ liệu đo**. Với shared bucket, cần quy tắc allocation được finance thống nhất.
+**Never fabricate costs for a prefix without measurement data.** Shared buckets require finance-approved allocation rules.
 
-### 20.3. KPI theo dõi
+### 20.3. Tracking KPIs
 
-- Storage cost per TB-month theo class.
-- Percentage cold-eligible bytes còn ở Standard.
-- Retrieval cost / capacity savings.
-- Number and total size of noncurrent versions.
+- Storage cost per TB-month by class.
+- Percentage of cold-eligible bytes still sitting in Standard.
+- Retrieval cost / capacity savings ratio.
+- Count and total size of noncurrent versions.
 - Incomplete multipart bytes.
-- Average object size vs minimum billable size.
-- Snapshot age histogram và snapshot storage growth.
-- Archive snapshot share và early deletion charges.
+- Average object size vs. minimum billable size.
+- Snapshot age histogram and snapshot storage growth rate.
+- Archive snapshot share and early-deletion charges.
 - Retention compliance coverage.
-- Last successful restore test và achieved RTO.
-- Cost per business unit (ví dụ per 1.000 invoices) với denominator rõ.
-- Lifecycle request fees và spikes sau rollout.
+- Last successful restore test and achieved RTO.
+- Cost per business unit (e.g., per 1,000 invoices) with clear denominators.
+- Lifecycle request fees and post-rollout spikes.
 
-Đặt ngân sách và anomaly alerts theo tháng/ngày tùy mức biến động. Chi phí request hoặc retrieval có thể tăng đột biến dù storage GB giảm.
+Set monthly/daily budgets and anomaly alerts based on volatility. Request or retrieval fees can spike even while stored GB drops.
 
-## 21. Mô hình dự toán ba chiến lược OSS
+## 21. Forecasting Model for Three OSS Strategies
 
-Giả sử 10 TB dữ liệu (lấy **10.000 GB** để đơn giản số học), tồn tại một tháng, kích thước object lớn nên không bị min-size, không thay đổi dữ liệu trong tháng. Đơn giá **GIẢ ĐỊNH**:
+Assume 10 TB of data (use **10,000 GB** for clean math) stored for one month, with large objects avoiding min-size penalties and no data churn during the month. **HYPOTHETICAL** unit rates:
 
-| Class | Đơn giá giả định USD/GB-tháng |
+| Class | Hypothetical Rate (USD/GB-month) |
 |---|---:|
-| Standard | 0,020 |
-| IA | 0,012 |
-| Archive | 0,006 |
+| Standard | 0.020 |
+| IA | 0.012 |
+| Archive | 0.006 |
 
-Kết quả storage-only:
+Storage-only results:
 
-| Chiến lược | Tỷ lệ dữ liệu | Chi phí storage giả định |
+| Strategy | Data Mix | Hypothetical Storage Cost |
 |---|---|---:|
-| A: toàn Standard | 100% Standard | 200 USD/tháng |
-| B: 30% Standard, 70% IA | 3.000 GB Standard, 7.000 GB IA | 144 USD/tháng |
-| C: 20% Standard, 30% IA, 50% Archive | 2.000 GB Standard, 3.000 GB IA, 5.000 GB Archive | 106 USD/tháng |
+| A: All Standard | 100% Standard | USD 200/month |
+| B: 30% Standard, 70% IA | 3,000 GB Standard, 7,000 GB IA | USD 144/month |
+| C: 20% Standard, 30% IA, 50% Archive | 2,000 GB Standard, 3,000 GB IA, 5,000 GB Archive | USD 106/month |
 
-**Phép tính:** C = 2.000×0,020 + 3.000×0,012 + 5.000×0,006 = **106 USD**.
+**Calculation:** C = 2,000×0.020 + 3,000×0.012 + 5,000×0.006 = **USD 106**.
 
-Nhưng chiến lược C chỉ thực sự hợp lý nếu:
+Yet Strategy C holds only if:
 
-- 5.000 GB Archive đủ thời hạn lưu, không có xóa sớm.
-- Lượt truy cập Archive không tạo retrieval/restore cost lớn.
-- RTO của dữ liệu Archive không ngắn.
-- Transition/requests và replication cost được tính.
-- Dữ liệu lưu trong class tương ứng thực sự đủ điều kiện.
-- Security/compliance chấp thuận.
+- The 5,000 GB in Archive stays past minimum duration without early deletion.
+- Reads from Archive do not generate heavy retrieval/restore charges.
+- Archive RTO fits the dataset's requirements.
+- Transition/request and replication fees are included.
+- Stored objects truly meet class eligibility.
+- Security/compliance signs off.
 
-**Không dùng bảng giả định làm báo giá dịch vụ.** Phải điền giá của account/region, billing unit và giảm giá resource plan hợp lệ.
+**Never use hypothetical tables as service quotes.** Plug in your account/region rates, exact billing units, and valid resource-plan discounts.
 
-### 21.1. Thêm chi phí truy xuất vào mô hình
+### 21.1. Adding Retrieval Costs to the Model
 
-Nếu Archive có phí truy xuất và 20% dữ liệu được đọc trong tháng, tiết kiệm storage-only có thể bị ăn mòn. Hãy làm sensitivity analysis theo ba mức:
+If Archive charges retrieval and 20% is read in a month, storage-only savings evaporate. Run sensitivity analysis across three levels:
 
-- **Low retrieval:** 0,1% dung lượng/tháng.
-- **Expected retrieval:** theo lịch sử 30–90 ngày.
-- **Peak retrieval:** 100% khi kiểm toán/DR.
+- **Low retrieval:** 0.1% of volume/month.
+- **Expected retrieval:** from 30–90 day historical reads.
+- **Peak retrieval:** 100% during audit/DR events.
 
-Với mỗi mức tính **retrieval GB, số request, priority, temporary restored copy, network egress, latency**. Với sự kiện kiểm toán, có thể dự toán theo một lần nhiều năm chứ không chỉ trung bình tháng.
+For each level, include **retrieved GB, requests, restore priority, temporary restored copies, network egress, and latency**. For rare audit events, amortize multi-year audit costs rather than ignoring them.
 
-### 21.2. Payback period
+### 21.2. Payback Period
 
-Một migration lớn có thể tốn request/restore/data transfer và chi phí nhân lực. Đặt:
+Large migrations incur request/restore/transfer and engineering costs. Define:
 
 \[
 \mathrm{PaybackMonths} =
@@ -895,178 +895,178 @@ Một migration lớn có thể tốn request/restore/data transfer và chi phí
 {\mathrm{MonthlyNetSavings}}
 \]
 
-Chỉ dùng khi MonthlyNetSavings dương và mô hình đã tính các chi phí còn lại. Nếu dữ liệu dự kiến bị xóa trước payback, không nên chuyển class.
+Use only when `MonthlyNetSavings` is positive and all residual fees are included. If data will be deleted before payback completes, do not transition classes.
 
-## 22. Case study: ứng dụng bán hàng trên Alibaba Cloud
+## 22. Case Study: E-Commerce Application on Alibaba Cloud
 
-Giả sử hệ thống Spring Boot dùng:
+Suppose a Spring Boot system stores:
 
-- 2 TB ảnh sản phẩm đang bán, tải thường xuyên.
-- 8 TB hóa đơn lịch sử; 2 TB mới, 6 TB cũ.
-- 3 TB log trong OSS, có nhiều object nhỏ.
-- 1 TB exports khách hàng có TTL ngắn.
-- 60 ECS disk snapshots qua nhiều project.
-- Cloud Backup cho ECS workloads quan trọng.
-- RDS data/log backups theo recovery policy.
+- 2 TB active product images, frequently downloaded.
+- 8 TB historical invoices: 2 TB recent, 6 TB older.
+- 3 TB logs in OSS, composed of many tiny objects.
+- 1 TB customer exports with short TTLs.
+- 60 ECS disk snapshots across projects.
+- Cloud Backup protecting critical ECS workloads.
+- RDS data/log backups per recovery policy.
 
-### 22.1. Phát hiện
+### 22.1. Findings
 
-1. Toàn bộ OSS ở Standard, kể cả hóa đơn đã đóng kỳ.
-2. Log được upload 1–10 KB/object, chuẩn bị chuyển IA toàn bộ.
-3. Bucket bật versioning nhưng không quản lý noncurrent versions.
-4. Incomplete multipart uploads tích lũy sau retry lỗi.
-5. Automatic snapshots ở một project giữ vĩnh viễn.
-6. Cloud Backup và native snapshot policy có phạm vi chồng nhau.
-7. Chưa ai thử restore hóa đơn sau khi chuyển Archive.
-8. Billing không phân bổ được theo team, region và storage class.
+1. All OSS sits in Standard, including closed-period invoices.
+2. Logs are uploaded as 1–10 KB objects, slated for a naive IA transition.
+3. Versioning is enabled without noncurrent-version lifecycle management.
+4. Incomplete multipart uploads accumulated after failed retries.
+5. Automatic snapshots in one project have permanent retention.
+6. Cloud Backup and native snapshot policies overlap on the same disks.
+7. Nobody has tested restoring an invoice after moving to Archive.
+8. Bills lack allocation by team, region, and storage class.
 
-### 22.2. Đề xuất có điều kiện
+### 22.2. Conditional Recommendations
 
-| Vấn đề | Hành động đề xuất | Tiền đề bắt buộc |
+| Finding | Proposed Action | Mandatory Preconditions |
 |---|---|---|
-| Hóa đơn cũ | Phân loại theo tuổi và hành trình, thử IA/Archive | Legal retention, RTO và data owner |
-| Log nhỏ | Gộp object theo batch/nén hợp lý | Giữ khả năng tìm kiếm, kiểm soát xóa |
-| Noncurrent versions | Policy riêng theo tuổi phiên bản | Đã kiểm tra legal hold và rollback |
-| Multipart parts | Abort incomplete upload sau tuổi hợp lý | Không ảnh hưởng active long-running uploads |
-| Snapshot giữ vĩnh viễn | Inventory, owner, retention và archive hoặc xóa có kiểm soát | Restore test, dependencies, quyền |
-| Backup chồng nhau | Một cơ chế owner cho mỗi disk | RPO/RTO và phương án rollback |
-| Chưa test Archive | Restore drill trên object giả rồi mẫu thực được phép | Không ảnh hưởng dữ liệu thật |
-| Không thấy chi phí | Tạo dashboard cost allocation | Billing data được phép truy cập |
+| Old invoices | Segment by age and user journey; pilot IA/Archive | Legal retention, RTO, data owner |
+| Tiny logs | Batch/compress objects cleanly | Preserve searchability and deletion controls |
+| Noncurrent versions | Separate rule by version age | Legal hold check and rollback plan |
+| Multipart parts | Abort incomplete uploads past safe age | Must not break legitimate long uploads |
+| Permanent snapshots | Inventory, assign owners/retention, archive or delete safely | Restore tests, dependency check, approvals |
+| Overlapping backups | Single policy owner per disk | RPO/RTO and rollback plan |
+| Untested Archive | Restore drill on synthetic files, then permitted samples | Zero impact on production data |
+| Blind spend | Build cost allocation dashboard | Authorized access to billing data |
 
-### 22.3. Không làm trong một lần thay đổi
+### 22.3. Do Not Change Everything at Once
 
-Tách thành các đợt:
+Roll out in phases:
 
-1. **Observe:** đo usage/cost/retention, chưa thay đổi.
-2. **Pilot:** chọn prefix lab và snapshots không quan trọng, được phê duyệt.
-3. **Validate:** kiểm request bill, storage class, restore test, lifecycle lag.
-4. **Canary:** áp lên một phần dữ liệu production có owner duyệt.
-5. **Scale:** triển khai rộng có cảnh báo và rollback cho cấu hình.
-6. **Maintain:** kiểm drift, bills, expired assets và audit định kỳ.
+1. **Observe:** measure usage/cost/retention with zero mutations.
+2. **Pilot:** approved lab prefixes and non-critical snapshots.
+3. **Validate:** check request bills, storage classes, restore tests, lifecycle lag.
+4. **Canary:** apply to an owner-approved slice of production data.
+5. **Scale:** broaden rollout with alerts and config rollbacks.
+6. **Maintain:** monitor drift, bills, expired assets, and periodic audits.
 
-## 23. Quy trình thực thi FinOps an toàn từng bước
+## 23. Step-by-Step Safe FinOps Execution Workflow
 
-### Bước 1 — Xác định mục tiêu
+### Step 1 — Define Objectives
 
-Ví dụ: giảm 20% chi phí lưu trữ dữ liệu lạnh trong 90 ngày nhưng:
+Example: cut cold storage costs by 20% in 90 days while ensuring:
 
-- Không vi phạm retention.
-- Không làm chậm hành trình tải hóa đơn hiện hành.
-- Không tăng RTO vượt ngưỡng.
-- Không mất bản sao recovery duy nhất.
-- Không mở rộng quyền hoặc public access.
-- Không vượt ngân sách phí retrieval.
+- Zero retention violations.
+- No slowdown for active invoice downloads.
+- No RTO breaches.
+- No loss of sole recovery points.
+- No broadened permissions or public exposure.
+- Retrieval fees stay within budget.
 
-### Bước 2 — Xuất inventory
+### Step 2 — Export Inventory
 
-Dùng console/API của các dịch vụ được cấp quyền để thu: OSS bucket/class/version count, multipart bytes, ECS snapshots/storage tiers, Cloud Backup points và RDS backups. Gắn region, owner, age, size, retention, restore test.
+Use authorized service consoles/APIs to gather: OSS buckets/classes/version counts, multipart bytes, ECS snapshots/tiers, Cloud Backup points, and RDS backups. Tag region, owner, age, size, retention, and last restore test.
 
-### Bước 3 — Lập ma trận cost × risk
+### Step 3 — Build Cost × Risk Matrix
 
-Mỗi dataset có các cột: current class, proposed class, latest access, average object size, count, retention, RTO, RPO, legal hold, monthly storage cost, requests/retrieval, one-time migration cost, expected savings, owner.
+Track per dataset: current class, proposed class, last access, avg object size, count, retention, RTO, RPO, legal hold, monthly storage cost, requests/retrieval, one-time migration cost, expected savings, and owner.
 
-### Bước 4 — Xác minh policy
+### Step 4 — Verify Existing Policies
 
-Rà soát toàn bộ lifecycle rules đang tồn tại; **Get trước Put** để tránh ghi đè policy. Kiểm tra prefix, tags, versioning, multipart, min-duration, service availability.
+Audit all active lifecycle rules; **Get before Put** to avoid overwriting rules. Check prefixes, tags, versioning, multipart, minimum durations, and regional feature support.
 
-### Bước 5 — Dry-run theo inventory
+### Step 5 — Inventory Dry-Run
 
-Nếu chưa có tính năng dry-run trực tiếp được hỗ trợ, hãy **mô phỏng bằng danh sách object/metadata**, không gọi API xóa/chuyển class. Tính số object, bytes, object size distribution, expected age transitions và các ngoại lệ.
+Where native dry-run is unavailable, **simulate against object/metadata listings** without calling delete/transition APIs. Compute affected object counts, bytes, size distributions, expected age transitions, and exceptions.
 
-### Bước 6 — Pilot trên dữ liệu lab
+### Step 6 — Pilot on Lab Data
 
-Tạo object giả có hành vi tương đương. Bật policy hẹp và kiểm sau chu kỳ lifecycle. Với snapshot, tạo backup/test restore riêng, không lấy điểm recovery production duy nhất.
+Seed synthetic objects matching real profiles. Enable narrow policies and verify after lifecycle cycles. For snapshots, test restores on cloned/isolated disks—never risk the sole production recovery point.
 
-### Bước 7 — Đo tổng chi phí
+### Step 7 — Measure Total Cost
 
-Sau pilot, so sánh **actual cost** theo billable items, không chỉ storage GB. Theo dõi request/retrieval/spikes/early-deletion.
+Post-pilot, compare **actual cost** across all billable items, not just storage GB. Watch requests, retrieval, spikes, and early-deletion charges.
 
-### Bước 8 — Kiểm thử khả năng phục hồi
+### Step 8 — Test Recoverability
 
-Khôi phục một object Archive/Cold được phép; thử restore ECS snapshot hoặc Cloud Backup point vào môi trường cô lập. Đo thời gian và kiểm checksum/business invariant.
+Restore an authorized Archive/Cold object; restore a lab snapshot or Cloud Backup point into an isolated environment. Measure elapsed time and check checksums/business invariants.
 
-### Bước 9 — Phê duyệt production
+### Step 9 — Production Approval
 
-Data owner/compliance chấp thuận retention; security review KMS/RAM/immutability; platform xác nhận restore; finance xác nhận savings net và budget.
+Data owner/compliance approves retention; security reviews KMS/RAM/immutability; platform confirms restores; finance validates net savings and budgets.
 
-### Bước 10 — Theo dõi liên tục
+### Step 10 — Continuous Monitoring
 
-Mở anomaly alerts cho cost growth, versioning growth, incomplete multipart, restore failures, retention drift, snapshot age và backup coverage. Đánh giá lại khi dữ liệu tăng hoặc access pattern đổi.
+Enable anomaly alerts for cost growth, version bloat, incomplete multiparts, restore failures, retention drift, snapshot age, and backup coverage. Reassess as data volume or access patterns shift.
 
-## 24. Bài thực hành: tối ưu chi phí bucket lab và snapshot lab
+## 24. Lab Exercise: Optimizing Lab Buckets and Lab Snapshots
 
-**Phạm vi:** chỉ bucket OSS và ECS disk thử nghiệm được cấp quyền, dữ liệu giả. **Không chạy expiration/deletion trên production.**
+**Scope:** authorized test OSS buckets and ECS disks only, using synthetic data. **Never run expiration/deletion against production.**
 
-### 24.1. Bài A — Phân loại dữ liệu
+### 24.1. Task A — Data Classification
 
-Tạo bảng:
+Build this table:
 
 ~~~text
 Dataset                     Size       Avg object   Reads/month   Retention
-logs/application/           300 GB     8 KB         nhiều 7 ngày  90 ngày
-reports/temporary/           50 GB    2 MB         ít           14 ngày
-invoices/closed/            800 GB  400 KB         rất ít       theo luật
-audit/                      200 GB   10 MB         theo đợt     theo policy
+logs/application/           300 GB     8 KB         high first 7d 90 days
+reports/temporary/           50 GB     2 MB         low           14 days
+invoices/closed/            800 GB     400 KB       very low      per law
+audit/                      200 GB     10 MB        periodic      per policy
 ~~~
 
-Hãy xác định dataset nào nên expiration, dataset nào có thể chuyển class và dataset nào cần ưu tiên giữ hot.
+Determine which dataset should expire, which can transition classes, and which should prioritize staying hot.
 
-### 24.2. Bài B — Kiểm tra minimum size
+### 24.2. Task B — Check Minimum Size
 
-Với 1.000.000 object 4 KiB chuyển IA, tính actual và billed size. **Đáp án:** xấp xỉ **3,81 GiB** actual và **61,04 GiB** billed, chênh **16 lần**.
+For 1,000,000 4 KiB objects moved to IA, compute actual vs. billed size. **Answer:** ~**3.81 GiB** actual vs. **61.04 GiB** billed, a **16×** inflation.
 
-Giải thích vì sao gộp object có thể tiết kiệm hơn chuyển class, nhưng phải kiểm soát truy vấn và xóa từng dữ liệu.
+Explain why batching objects can beat transitioning classes while noting search and per-record deletion requirements.
 
-### 24.3. Bài C — Lập policy proposal
+### 24.3. Task C — Draft Policy Proposal
 
-Đề xuất:
+Propose:
 
-- reports/temporary/: xóa sau 14 ngày nếu owner cho phép.
-- logs/application/: chuyển IA ngày 30, Archive ngày 120, xóa ngày 365 nếu policy hợp lệ.
-- invoices/closed/: giữ theo pháp lý, không tự xóa.
-- incomplete multipart under tmp/uploads/: abort sau 7 ngày nếu job hợp lệ ngắn hơn.
+- `reports/temporary/`: expire after 14 days if owner approves.
+- `logs/application/`: transition IA at day 30, Archive at day 120, expire at day 365 if policy permits.
+- `invoices/closed/`: retain per legal rules; do not auto-delete.
+- Incomplete multiparts under `tmp/uploads/`: abort after 7 days if valid jobs finish sooner.
 
-Lưu đề xuất dưới dạng bảng review, **không áp lên bucket thật trước khi được phê duyệt**.
+Save as a review table; **do not apply to real buckets without approval**.
 
-### 24.4. Bài D — Triển khai policy lab
+### 24.4. Task D — Deploy Lab Policy
 
-Nếu được phép, tạo bucket lab với một số object test và áp XML lifecycle ở phần 7/9. Đọc lại GetBucketLifecycle và chụp metadata đã lọc. Vì lifecycle theo tuổi object, không giả lập bằng việc đổi thời gian hệ thống; có thể theo dõi trong một chu kỳ hoặc dùng object có metadata phù hợp theo công cụ test được cấp.
+If permitted, create a lab bucket with test objects and apply the lifecycle XML from Section 7/9. Read back `GetBucketLifecycle` and capture filtered metadata. Because lifecycles evaluate object age, do not fake outcomes by tampering with system clocks; observe across a cycle or use test tooling with valid metadata.
 
-Không dựa vào kết quả ngay sau khi PUT để kết luận lifecycle đã thực thi.
+Never conclude lifecycle execution immediately upon `PUT`.
 
-### 24.5. Bài E — Snapshot inventory
+### 24.5. Task E — Snapshot Inventory
 
-Lập bảng mỗi snapshot:
+Inventory each snapshot:
 
 ~~~text
 snapshot-id | region | source-disk | created-at | size | tier
 policy-owner | retention | dependencies | last-restore-test
 ~~~
 
-Phát hiện snapshots không owner, giữ vĩnh viễn ngoài kế hoạch, chưa test, hoặc trùng Cloud Backup. **Không xóa** các snapshot có thể còn được image/disk/backup point tham chiếu.
+Flag ownerless snapshots, unplanned permanent retention, untested snapshots, or Cloud Backup overlaps. **Never delete** snapshots still referenced by images, disks, or backup points.
 
-### 24.6. Bài F — Dự toán
+### 24.6. Task F — Cost Estimate
 
-Điền đơn giá OSS/ECS thật hoặc một bộ giá **giả định có nhãn**. Tính:
+Plug in real OSS/ECS rates or clearly labeled **hypothetical** rates. Calculate:
 
-1. Chi phí ước lượng trước tối ưu.
-2. Chi phí sau theo storage tiers.
-3. Phí transition/requests.
-4. Phí retrieval ở ba mức nhu cầu.
-5. Early-deletion fee nếu rule không đủ ngày.
-6. Snapshot archive và Cloud Backup cost.
-7. Net monthly savings và payback.
-8. Chênh RTO và compliance impact.
+1. Estimated pre-optimization cost.
+2. Post-optimization cost by storage tier.
+3. Transition/request fees.
+4. Retrieval fees across three demand scenarios.
+5. Early-deletion fees if rules violate minimum durations.
+6. Snapshot archive and Cloud Backup costs.
+7. Net monthly savings and payback period.
+8. RTO deltas and compliance impacts.
 
-### 24.7. Bài G — Test restore
+### 24.7. Task G — Restore Test
 
-- Thử đọc object Archive/Cold được phép và đo thời gian tới khi dữ liệu khả dụng.
-- Thử restore snapshot lab vào disk/instance cô lập theo tính năng hỗ trợ.
-- Kiểm checksum/file content, quyền và KMS encryption.
-- Ghi kết quả PASS/FAIL/UNKNOWN.
-- Dọn tài nguyên restore tạm thời để tránh chi phí kéo dài.
+- Read an authorized Archive/Cold object and time availability.
+- Restore a lab snapshot to an isolated disk/instance as supported.
+- Verify checksums/contents, permissions, and KMS encryption.
+- Record PASS/FAIL/UNKNOWN.
+- Clean up temporary restored resources to prevent lingering fees.
 
-### 24.8. Mẫu báo cáo
+### 24.8. Report Template
 
 ~~~yaml
 assessmentId: FINOPS-STORAGE-LAB-001
@@ -1094,127 +1094,127 @@ findings:
     issue: unknown-owner-retention
     action: inventory-and-approve-before-delete
 decision: NEEDS_REVIEW
-notes: "Chỉ là báo cáo minh họa, không phải kết quả cloud thật."
+notes: "Illustrative report only, not real cloud results."
 ~~~
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-- Có phân loại dữ liệu và chủ sở hữu.
-- Tính đầy đủ phí storage, request, retrieval, restore, min-duration.
-- Phát hiện bẫy object nhỏ, versioning và multipart.
-- Có policy lifecycle đủ cụ thể và không áp sai prefix.
-- Biết PutBucketLifecycle ghi đè toàn bộ rules, có backup config cũ.
-- Có phân biệt ECS snapshots, Cloud Backup và RDS backup.
-- Snapshot archive/retention không làm mất recovery point duy nhất.
-- Restore được thử trong lab và ghi RTO/cost.
-- Có kế hoạch theo dõi chi phí, bất thường và compliance.
-- Không thao tác phá hủy dữ liệu production.
+- Datasets classified with assigned owners.
+- Full accounting for storage, requests, retrieval, restore, and min-duration.
+- Tiny-object, versioning, and multipart traps identified.
+- Specific lifecycle policies without overly broad prefixes.
+- Aware that `PutBucketLifecycle` overwrites all rules; prior config backed up.
+- Clear distinction among ECS snapshots, Cloud Backup, and RDS backups.
+- Snapshot archiving/retention never drops the sole recovery point.
+- Restores tested in lab with RTO/cost recorded.
+- Cost, anomaly, and compliance monitoring planned.
+- Zero destructive actions on production data.
 
-## 25. Troubleshooting: tại sao chi phí không giảm?
+## 25. Troubleshooting: Why Didn't Storage Costs Drop?
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 |---|---|---|
-| Tạo lifecycle rule nhưng object chưa chuyển | Rule chưa load, chưa đến chu kỳ chạy | Kiểm tra thời gian, status, age, prefix |
-| Object không thuộc rule | Prefix sai, tags sai, object size/filter không khớp | Xem key và metadata thực |
-| Storage GB giảm nhưng bill tăng | Retrieval, requests, early-deletion, replication | Xem itemized bill |
-| IA/Archive tốn hơn dự kiến | Quá nhiều objects dưới 64 KB | So actual vs billed size |
-| Log OSS không biến mất | Không có expiration/lifecycle hoặc versioning giữ bản cũ | Xem current/noncurrent versions |
-| Expiration không giải phóng storage | Delete marker đã được tạo, previous versions còn | NoncurrentVersionExpiration với approval |
-| Incomplete parts vẫn tăng | Upload failures hoặc chưa có abort policy | Xem multipart uploads |
-| Archive lấy dữ liệu quá chậm | Chọn class/priority không phù hợp RTO | Restore drill và SLA |
-| Snapshot count giảm nhưng size ít đổi | Incremental blocks vẫn được snapshot khác tham chiếu | Xem snapshot charged size |
-| Đã xóa policy mà snapshot vẫn có phí | Existing snapshots không tự xóa cùng policy | Xem retention từng snapshot |
-| Cloud Backup tốn nhiều | Software usage + ECS snapshot storage, có replication | Phân tách billable items |
-| Giảm retention nhưng snapshot cũ giữ lâu | Thay policy chỉ áp snapshots mới | Audit existing snapshot expiry |
-| Snapshot archive phát sinh phí xóa sớm | Chưa đủ 60 ngày | Kiểm tra tuổi archive |
-| RDS đã release vẫn có backup phí | Retain-after-release policy | Kiểm RDS retained backups |
-| Chuyển class Cold rồi xóa sớm | Bắt đầu lại min-duration 180 ngày | Kiểm transition history |
-| Một prefix vô tình bị xóa | Rule prefix rộng/chồng lấn | Restore/quarantine, rà soát thay đổi và legal scope |
-| Ảnh sản phẩm tải chậm sau archive | Hot data bị class lạnh | Sửa phân loại và khôi phục class phù hợp |
+| Created lifecycle rule yet objects haven't moved | Rule not loaded yet or sweep cycle pending | Check timing, status, object age, and prefix |
+| Objects skipped by rule | Wrong prefix, wrong tags, or size/filter mismatch | Inspect actual object keys and metadata |
+| Storage GB dropped yet bill rose | Retrieval, requests, early-deletion, replication | Inspect itemized bill |
+| IA/Archive costs more than expected | Too many objects under 64 KB | Compare actual vs. billed size |
+| OSS logs never disappear | Missing expiration rule or versioning retains old copies | Inspect current/noncurrent versions |
+| Expiration didn't free storage | Delete marker inserted while previous versions remain | Add `NoncurrentVersionExpiration` with approval |
+| Incomplete parts keep growing | Upload failures or missing abort policy | List multipart uploads |
+| Archive restores are too slow | Wrong class or priority tier for RTO | Run restore drill and check SLA |
+| Snapshot count dropped yet size barely moved | Incremental blocks still referenced by other snapshots | Inspect snapshot charged size |
+| Deleted policy yet snapshot charges remain | Existing snapshots do not auto-delete with policy | Inspect individual snapshot retention |
+| Cloud Backup costs are high | Software usage + ECS snapshot storage + replication | Separate billable items |
+| Lowered retention yet old snapshots stay | Policy edits apply only to new snapshots | Audit existing snapshot expirations |
+| Archive snapshot incurred early-deletion fee | Under 60 days old | Check archive creation age |
+| Released RDS still incurs backup charges | Retain-after-release policy | Inspect retained RDS backups |
+| Transitioned to Cold then deleted early | 180-day min duration restarted | Check transition history |
+| Wrong prefix accidentally deleted | Overly broad or overlapping prefix rule | Restore/quarantine, audit changes and legal scope |
+| Product images load slowly post-archive | Hot data placed in cold class | Fix classification and restore to hot class |
 
-**Không chữa lỗi hóa đơn bằng cách vô hiệu bảo mật hoặc tự xóa hàng loạt.** Nếu billing tăng đột biến, khoanh vùng dataset và chọn biện pháp an toàn để ngăn phát sinh thêm, rồi xử lý theo change management.
+**Never fix a bill spike by disabling security or running mass deletions.** When billing surges, isolate the dataset, stop further cost bleed safely, and remediate via change management.
 
-## 26. Checklist trước khi đưa lifecycle/retention vào production
+## 26. Pre-Production Checklist for Lifecycle/Retention Policies
 
-| Nhóm kiểm soát | Câu hỏi | Bằng chứng |
+| Control Group | Question | Evidence |
 |---|---|---|
-| Scope | Đúng account, region, bucket, prefix, storage tier? | Inventory và review |
-| Owner | Ai có quyền quyết định lưu/chuyển/xóa? | Data ownership |
-| Legal | Retention, deletion, legal hold đã được phê duyệt? | Compliance approval |
-| Security | RAM/KMS và bucket policy đúng? | Config snapshot |
-| Access | Dữ liệu còn được đọc trong deadline của người dùng? | Access analysis + test |
-| Storage economics | Min 64 KB, 30/60/180 ngày đã tính? | Pricing worksheet |
-| Operations | Transition/retrieval/restore/egress đã tính? | Cost model |
-| Versions | Noncurrent versions và delete markers có kế hoạch? | Version inventory |
-| Multipart | Incomplete uploads có TTL phù hợp? | Parts report |
-| Rule change | Đã backup GetBucketLifecycle trước PUT? | Rule revision |
-| RTO/RPO | Cold storage/snapshot archive có đáp ứng? | Restore drill |
-| Snapshot | Native ASP vs Cloud Backup không chồng vô ích? | Backup ownership map |
-| RDS | Backup/log retention giữ đúng PITR window? | DBA approval |
-| Monitoring | Có anomaly alert và measured savings? | Dashboard + billing |
-| Rollback | Biết rollback rule không tự undo object đã xóa? | Runbook |
-| Cost center | Dữ liệu có owner/budget? | Cost allocation report |
-| Governance | Có phê duyệt, ticket, evidence và lần review sau? | Change record |
+| Scope | Right account, region, bucket, prefix, storage tier? | Inventory and review |
+| Owner | Who holds authority to retain/transition/delete? | Data ownership record |
+| Legal | Retention, deletion, legal holds approved? | Compliance approval |
+| Security | RAM/KMS and bucket policies intact? | Config snapshot |
+| Access | Data still readable within user deadlines? | Access analysis + test |
+| Storage economics | 64 KB min and 30/60/180-day rules calculated? | Pricing worksheet |
+| Operations | Transition/retrieval/restore/egress budgeted? | Cost model |
+| Versions | Noncurrent versions and delete markers handled? | Version inventory |
+| Multipart | Incomplete uploads have safe TTLs? | Parts report |
+| Rule change | Backed up `GetBucketLifecycle` before `PUT`? | Rule revision |
+| RTO/RPO | Cold storage/archive snapshots meet SLA? | Restore drill |
+| Snapshots | Native ASP vs. Cloud Backup free of wasteful overlap? | Backup ownership map |
+| RDS | Backup/log retention preserves PITR window? | DBA approval |
+| Monitoring | Anomaly alerts and realized savings tracked? | Dashboard + billing |
+| Rollback | Team knows rule rollback doesn't undo deleted objects? | Runbook |
+| Cost center | Data linked to owner/budget? | Cost allocation report |
+| Governance | Approvals, ticket, evidence, and next review scheduled? | Change record |
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. Vì sao tối ưu chỉ theo giá GB-tháng có thể làm tổng hóa đơn cao hơn?
-2. Standard, IA, Archive, Cold Archive và Deep Cold Archive khác nhau về thời gian truy cập thế nào?
-3. Thời gian lưu tối thiểu tương ứng của IA, Archive và Deep Cold là bao nhiêu?
-4. Một triệu object 4 KiB chuyển IA bị tính dung lượng tối thiểu khoảng bao nhiêu?
-5. Tại sao transition/delete trước minimum duration có thể không tiết kiệm tiền?
-6. Khi chuyển sang Cold Archive, cách tính minimum duration có thể thay đổi thế nào?
-7. Lifecycle dựa trên last modified khác last access ở đâu?
-8. Prefix logs/ khác prefix logs thế nào khi có objects logs-old/...?
-9. Vì sao PutBucketLifecycle có thể xóa các rules đã tạo trước đó?
-10. Với bucket bật versioning, expiration current version có luôn xóa mọi bytes không?
-11. NoncurrentVersionExpiration khác xóa delete marker thế nào?
-12. Multipart uploads chưa hoàn tất gây chi phí vì sao?
-13. Tại sao RTO phải được xét trước khi đưa dữ liệu vào Deep Cold?
-14. Snapshot ECS có luôn tính phí bằng kích thước toàn bộ disk nhân số snapshot không?
-15. Standard snapshot và Archive snapshot khác gì? Min archive bao lâu?
-16. Vì sao thay retention của automatic snapshot policy chưa chắc giảm chi phí snapshot cũ ngay?
-17. Xóa automatic snapshot policy có tự xóa tất cả snapshots hiện có không?
-18. Cloud Backup ECS instance backup có thể phát sinh những nhóm phí nào?
-19. Vì sao không nên lập hai lịch backup chồng cho cùng disk mà không có design?
-20. ECS instance backup có tự bảo vệ local disk không?
-21. RDS backups có dùng cùng lifecycle rule với OSS objects không?
-22. Dữ liệu có legal hold có nên bị xóa theo expiration mặc định không?
-23. Vì sao có thể cần lưu object versions và backup ở trust boundary khác?
-24. Những metrics nào giúp đo tiết kiệm **net** sau lifecycle change?
-25. Nếu phí retrieval tăng mạnh sau tối ưu, cần kiểm tra gì trước khi thay policy?
+1. Why can optimizing solely on GB-month price raise the total invoice?
+2. How do Standard, IA, Archive, Cold Archive, and Deep Cold Archive differ in access latency?
+3. What are the minimum storage durations for IA, Archive, and Deep Cold?
+4. Roughly what minimum billed capacity is charged for 1,000,000 4 KiB objects moved to IA?
+5. Why can transitioning/deleting before minimum duration fail to save money?
+6. How can minimum duration tracking shift when transitioning to Cold Archive?
+7. How does last-modified lifecycle differ from last-access lifecycle?
+8. How does prefix `logs/` differ from `logs` when `logs-old/...` exists?
+9. Why can `PutBucketLifecycle` wipe out previously created rules?
+10. On a versioning-enabled bucket, does expiring the current version always free bytes?
+11. How does `NoncurrentVersionExpiration` differ from deleting a delete marker?
+12. Why do incomplete multipart uploads incur charges?
+13. Why must RTO be evaluated before moving data to Deep Cold?
+14. Are ECS snapshots always billed as full disk capacity multiplied by snapshot count?
+15. How do Standard snapshots and Archive snapshots differ, and what is the archive minimum duration?
+16. Why might lowering an automatic snapshot policy's retention not cut existing snapshot costs immediately?
+17. Does deleting an automatic snapshot policy automatically delete existing snapshots?
+18. Which charge groups can Cloud Backup ECS instance backups incur?
+19. Why should you avoid stacking two backup schedules on the same disk without design?
+20. Does ECS instance backup automatically protect local disks?
+21. Do RDS backups share lifecycle rules with OSS objects?
+22. Should data under legal hold be deleted on default expiration schedules?
+23. Why might object versions and backups need separate trust boundaries?
+24. Which metrics prove **net** savings after a lifecycle change?
+25. If retrieval fees jump sharply post-optimization, what should you inspect before altering policies?
 
-## 28. Kết luận
+## 28. Conclusion
 
-**OSS lifecycle, ECS snapshots và retention dữ liệu lâu dài là ba công cụ khác nhau**, dù đều ảnh hưởng tới hóa đơn cloud.
+**OSS lifecycles, ECS snapshots, and long-term data retention are three distinct mechanisms**, even though all shape your cloud invoice.
 
-- OSS lifecycle quyết định **khi nào object chuyển lớp hoặc hết hạn**, phải tính storage class, min-size, min-duration, retrieval, request và versions.
-- ECS snapshot policy quyết định **khi nào chụp disk và giữ bao lâu**, có chi phí incremental storage và tier archive riêng.
-- Cloud Backup/RDS backup quản lý **điểm khôi phục và dữ liệu hệ thống**, phải bảo vệ RPO/RTO, quyền và khả năng restore.
-- Long-term retention là quyết định **nghiệp vụ/pháp lý/bảo mật**, không phải tùy chọn tối ưu tiền đơn thuần.
-- FinOps chỉ có ý nghĩa khi đo **net savings**, khả năng truy xuất, chi phí phục hồi và tác động người dùng sau khi áp policy.
+- OSS lifecycles govern **when objects change classes or expire**, requiring attention to storage classes, min size, min duration, retrieval, requests, and versions.
+- ECS snapshot policies govern **when disks are captured and how long points stay**, with separate incremental storage and archive tiers.
+- Cloud Backup/RDS backups govern **recovery points and system state**, protecting RPO/RTO, permissions, and restorability.
+- Long-term retention is a **business/legal/security** mandate, not a pure cost-cutting toggle.
+- FinOps succeeds only when measuring **net savings**, accessibility, recovery cost, and user impact post-rollout.
 
-Thực hành tốt nhất là **inventory → phân loại → tính đủ chi phí → pilot → kiểm thử restore → phê duyệt → rollout giới hạn → theo dõi**. Những thao tác xóa vĩnh viễn không có rollback chỉ nên xảy ra sau khi đã chứng minh dữ liệu hết nghĩa vụ lưu giữ và không còn cần cho phục hồi.
+Best practice follows **inventory → classify → full-cost model → pilot → restore test → approve → bounded rollout → monitor**. Irreversible permanent deletions must occur only after retention obligations end and recoverability is no longer needed.
 
-## Tài liệu tham khảo
+## References
 
-1. [Alibaba Cloud OSS — Lifecycle overview](https://www.alibabacloud.com/help/en/oss/user-guide/overview-54/): cơ chế, thời điểm chạy và các loại rule.
-2. [Alibaba Cloud OSS — Storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/overview-53): Standard, IA, Archive, Cold và Deep Cold.
-3. [Alibaba Cloud OSS — Storage fees](https://www.alibabacloud.com/help/en/oss/storage-fees): minimum size, duration và billable items.
-4. [Alibaba Cloud OSS — Billing overview](https://www.alibabacloud.com/help/en/oss/billing-overview): requests, egress, storage và value-added services.
-5. [Alibaba Cloud OSS — Convert object storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/convert-storage-classes): minimum duration và cách tính sau transition.
-6. [Alibaba Cloud OSS — Lifecycle based on last modified](https://www.alibabacloud.com/help/en/oss/user-guide/lifecycle-rules-based-on-the-last-modified-time): prefix, tags, transitions và expiry.
-7. [Alibaba Cloud OSS — Lifecycle based on last access](https://www.alibabacloud.com/help/en/oss/user-guide/lifecycle-rules-based-on-the-last-access-time): yêu cầu bật tracking và semantics.
-8. [Alibaba Cloud OSS — PutBucketLifecycle](https://www.alibabacloud.com/help/en/oss/developer-reference/putbucketlifecycle): XML schema và overwrite semantics.
-9. [Alibaba Cloud OSS — ossutil put-bucket-lifecycle](https://www.alibabacloud.com/help/en/oss/developer-reference/put-bucket-lifecycle): CLI version và file input.
-10. [Alibaba Cloud OSS — Lifecycle and object versions](https://www.alibabacloud.com/help/en/oss/user-guide/configure-lifecycle-rules-to-manage-object-versions): noncurrent và delete marker.
-11. [Alibaba Cloud OSS — Lifecycle fees](https://www.alibabacloud.com/help/en/oss/user-guide/fees-related-to-lifecycle-rules): operation, region và phí xóa/chuyển.
-12. [Alibaba Cloud OSS — Deep Cold best practices](https://www.alibabacloud.com/help/en/oss/user-guide/deep-cold-archive-storage-usage-best-practices): min-duration và chi phí bất ngờ.
-13. [Alibaba Cloud ECS — Snapshots overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview/): điểm khôi phục cloud disks.
-14. [Alibaba Cloud ECS — Snapshot billing](https://www.alibabacloud.com/help/en/ecs/snapshots-1): archive, retention, replication và billing.
-15. [Alibaba Cloud ECS — Optimize snapshot costs](https://www.alibabacloud.com/help/en/ecs/user-guide/reduce-snapshot-fees): kích thước incremental và chính sách tối ưu.
-16. [Alibaba Cloud ECS — Automatic snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/automatically-create-snapshots/): lịch và retention.
-17. [Alibaba Cloud ECS — Modify snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/modify-an-automatic-snapshot-policy): hiệu lực của retention mới.
-18. [Alibaba Cloud ECS — Delete snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/delete-an-automatic-snapshot-policy): snapshots còn tồn tại sau xóa policy.
-19. [Alibaba Cloud Cloud Backup — Back up ECS instances](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/back-up-ecs-instances): snapshot storage và software fees, giới hạn local disks.
-20. [Alibaba Cloud RDS — Retained backups after instance release](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-backup-retention-policies-for-released-instances): policy và phí backup sau release.
+1. [Alibaba Cloud OSS — Lifecycle overview](https://www.alibabacloud.com/help/en/oss/user-guide/overview-54/): mechanics, execution timing, and rule types.
+2. [Alibaba Cloud OSS — Storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/overview-53): Standard, IA, Archive, Cold, and Deep Cold.
+3. [Alibaba Cloud OSS — Storage fees](https://www.alibabacloud.com/help/en/oss/storage-fees): minimum size, duration, and billable items.
+4. [Alibaba Cloud OSS — Billing overview](https://www.alibabacloud.com/help/en/oss/billing-overview): requests, egress, storage, and value-added services.
+5. [Alibaba Cloud OSS — Convert object storage classes](https://www.alibabacloud.com/help/en/oss/user-guide/convert-storage-classes): minimum duration and post-transition calculation.
+6. [Alibaba Cloud OSS — Lifecycle based on last modified](https://www.alibabacloud.com/help/en/oss/user-guide/lifecycle-rules-based-on-the-last-modified-time): prefixes, tags, transitions, and expiry.
+7. [Alibaba Cloud OSS — Lifecycle based on last access](https://www.alibabacloud.com/help/en/oss/user-guide/lifecycle-rules-based-on-the-last-access-time): tracking activation and semantics.
+8. [Alibaba Cloud OSS — PutBucketLifecycle](https://www.alibabacloud.com/help/en/oss/developer-reference/putbucketlifecycle): XML schema and overwrite semantics.
+9. [Alibaba Cloud OSS — ossutil put-bucket-lifecycle](https://www.alibabacloud.com/help/en/oss/developer-reference/put-bucket-lifecycle): CLI version and file input.
+10. [Alibaba Cloud OSS — Lifecycle and object versions](https://www.alibabacloud.com/help/en/oss/user-guide/configure-lifecycle-rules-to-manage-object-versions): noncurrent versions and delete markers.
+11. [Alibaba Cloud OSS — Lifecycle fees](https://www.alibabacloud.com/help/en/oss/user-guide/fees-related-to-lifecycle-rules): operations, regions, and transition/deletion fees.
+12. [Alibaba Cloud OSS — Deep Cold best practices](https://www.alibabacloud.com/help/en/oss/user-guide/deep-cold-archive-storage-usage-best-practices): min-duration and unexpected fees.
+13. [Alibaba Cloud ECS — Snapshots overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview/): cloud disk restore points.
+14. [Alibaba Cloud ECS — Snapshot billing](https://www.alibabacloud.com/help/en/ecs/snapshots-1): archive, retention, replication, and billing.
+15. [Alibaba Cloud ECS — Optimize snapshot costs](https://www.alibabacloud.com/help/en/ecs/user-guide/reduce-snapshot-fees): incremental sizes and optimization policies.
+16. [Alibaba Cloud ECS — Automatic snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/automatically-create-snapshots/): schedules and retention.
+17. [Alibaba Cloud ECS — Modify snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/modify-an-automatic-snapshot-policy): effective scope of new retention.
+18. [Alibaba Cloud ECS — Delete snapshot policy](https://www.alibabacloud.com/help/en/ecs/user-guide/delete-an-automatic-snapshot-policy): snapshots persisting post-deletion.
+19. [Alibaba Cloud Cloud Backup — Back up ECS instances](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/back-up-ecs-instances): snapshot storage and software fees, local disk limits.
+20. [Alibaba Cloud RDS — Retained backups after instance release](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-backup-retention-policies-for-released-instances): policy and post-release backup fees.

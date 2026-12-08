@@ -1,61 +1,61 @@
-# Ước lượng số phần tử phân biệt bằng HyperLogLog
+# Distinct Element Estimation with HyperLogLog
 
-**Chủ đề:** Computer Science Algorithms · Trực tuyến và luồng
+**Topic:** Computer Science Algorithms · Online and Streaming
 
-## 1. Bài toán đếm phần tử phân biệt trong dòng dữ liệu
+## 1. The Distinct Counting Problem in Data Streams
 
-Một dịch vụ nhận hàng triệu sự kiện mỗi phút: người dùng mở ứng dụng, thiết bị gửi thông điệp, địa chỉ IP truy cập hoặc mã sản phẩm được xem. Một khóa có thể xuất hiện nhiều lần. Câu hỏi thường gặp:
+A service receives millions of events per minute: users opening an app, devices sending messages, visiting IP addresses, or viewed product IDs. A single key can appear many times. A frequent question is:
 
-> Trong một khoảng thời gian, có **bao nhiêu khóa khác nhau** đã xuất hiện?
+> Over a time period, **how many distinct keys** appeared?
 
-Gọi luồng là \(x_1,x_2,\ldots,x_N\), số phần tử phân biệt thật là:
+Let the stream be \(x_1,x_2,\ldots,x_N\); the true number of distinct elements is:
 
 \[
 D=\left|\{x_1,x_2,\ldots,x_N\}\right|.
 \]
 
-Nếu luồng là A,A,B,A,C,B thì có N=6 sự kiện nhưng **D=3** giá trị phân biệt. Đây là **COUNT DISTINCT**, không phải đếm tổng sự kiện.
+If the stream is `A,A,B,A,C,B`, there are N=6 events yet **D=3** distinct values. This is **COUNT DISTINCT**, not total event counting.
 
-Cách trực tiếp bằng HashSet:
-- Với mỗi khóa, thêm vào Set.
-- Sau cùng, trả Set.size().
-- Đúng tuyệt đối nếu cách nhận diện khóa và phép so bằng nhau đúng.
-- Bộ nhớ tăng theo số khóa phân biệt D và kích thước khóa/metadata.
+The direct `HashSet` approach:
+- For each key, insert into a `Set`.
+- At the end, return `Set.size()`.
+- Completely exact if key identification and equality are right.
+- Memory grows with distinct key count D and key/metadata sizes.
 
-Khi D đạt hàng chục hoặc hàng trăm triệu, giữ toàn bộ khóa có thể không phù hợp với RAM của tiến trình, nhất là khi cần thống kê đồng thời hàng nghìn nhóm.
+When D reaches tens or hundreds of millions, holding all keys may not fit in process RAM, especially when tracking thousands of groups simultaneously.
 
-**HyperLogLog (HLL)** là một cấu trúc dữ liệu xác suất kiểu **sketch**: thay vì giữ từng khóa, nó cập nhật một mảng thanh ghi nhỏ và ước lượng D từ những mẫu bit của hàm băm. HLL đặc biệt hữu ích khi:
-- Dữ liệu đến **liên tục**, không muốn lưu toàn bộ lịch sử khóa.
-- Có nhiều bản sao/partition cần **gộp thống kê**.
-- Chấp nhận **sai số thống kê** thay vì bắt buộc đếm chính xác.
-- Muốn bộ nhớ gần như cố định theo **độ chính xác đã chọn**, không tăng tuyến tính theo D.
+**HyperLogLog (HLL)** is a probabilistic **sketch** data structure: instead of storing individual keys, it updates a small array of registers and estimates D from bit patterns of a hash function. HLL is especially useful when:
+- Data arrives **continuously** and storing full key history is undesired.
+- Multiple shards/partitions must **merge statistics**.
+- **Statistical error** is acceptable instead of requiring exact counts.
+- Memory must stay nearly fixed by **chosen accuracy**, rather than growing linearly with D.
 
-HLL **không trả một tập khóa** và cũng không cho kết quả chính xác trên mọi luồng. Nó ước lượng số lượng phần tử khác nhau.
+HLL **does not return a key set** and does not produce exact answers on every stream. It estimates the count of distinct elements.
 
-## 2. So sánh các hướng giải
+## 2. Comparing Approaches
 
-| Phương pháp | Kết quả | Bộ nhớ điển hình | Đặc điểm |
+| Approach | Result | Typical memory | Characteristics |
 |---|---|---|---|
-| HashSet tất cả khóa | **Chính xác** | O(D) phần tử cộng chi phí lưu khóa | Có thể liệt kê, kiểm tra membership |
-| Sort + loại trùng | **Chính xác** | Phụ thuộc dữ liệu/sort ngoài | Cần lưu hoặc truy cập lại luồng |
-| Bitmap trực tiếp | Chính xác nếu miền khóa hữu hạn nhỏ và ánh xạ không va chạm | O(U) bit cho miền U | Tốt khi ID nằm trong miền số nhỏ đã biết |
-| Bloom filter | Ước lượng membership, có false positive | Theo kích thước/thiết kế filter | Không phải bộ đếm distinct trực tiếp |
-| Linear Counting | **Ước lượng** | m bit | Hữu ích khi còn nhiều bit trống; bão hòa ở tải cao |
-| HyperLogLog | **Ước lượng** | m thanh ghi, m=2^p | Luồng lớn, gộp được, sai số chuẩn tương đối xấp xỉ 1,04/√m |
+| `HashSet` of all keys | **Exact** | O(D) items plus key storage | Can enumerate, check membership |
+| Sort + deduplicate | **Exact** | Depends on data / external sort | Requires storing or re-reading stream |
+| Direct bitmap | Exact if small finite key domain and collision-free mapping | O(U) bits for domain U | Great when IDs lie in a small known integer range |
+| Bloom filter | Membership estimate, has false positives | Per filter size/design | Not a direct distinct counter |
+| Linear Counting | **Estimate** | m bits | Useful when many empty bits remain; saturates at high load |
+| HyperLogLog | **Estimate** | m registers, m=2^p | Huge streams, mergeable, relative standard error ~1.04/√m |
 
-Một hệ thống có thể dùng Set khi D ít và chuyển sang HLL khi lưu chính xác không còn phù hợp. Tuy nhiên việc chuyển đổi, hợp nhất kết quả và công bố sai số cần định nghĩa rõ; không thể đơn giản cộng số lượng của các nhóm có khóa trùng nhau.
+A system can use a `Set` when D is small and switch to HLL when exact storage becomes impractical. However, switching, merging results, and reporting error require explicit definition; one cannot simply sum counts from groups sharing overlapping keys.
 
-## 3. Ý tưởng xác suất: chuỗi bit 0 ở đầu
+## 3. Probabilistic Idea: Leading Zero Bits
 
-Giả sử một hàm hash tốt ánh xạ mỗi khóa tới một chuỗi bit đủ dài, với những bit gần phân phối đồng đều. Khi nhìn từ trái sang phải, xác suất một chuỗi bắt đầu bằng:
-- Ít nhất 1 bit 0 là khoảng 1/2.
-- Ít nhất 2 bit 0 là khoảng 1/4.
-- Ít nhất 3 bit 0 là khoảng 1/8.
-- Ít nhất k bit 0 là khoảng \(2^{-k}\).
+Suppose a good hash function maps each key to a sufficiently long bit string whose bits are nearly uniformly distributed. Reading left to right, the probability a string starts with:
+- At least 1 zero bit is roughly 1/2.
+- At least 2 zero bits is roughly 1/4.
+- At least 3 zero bits is roughly 1/8.
+- At least k zero bits is roughly \(2^{-k}\).
 
-Một chuỗi hash có nhiều bit 0 liên tiếp đầu tiên **hiếm**. Nếu quan sát được một chuỗi có 10 bit 0 đầu tiên, điều ấy gợi ý đã có nhiều phép thử hơn so với khi lớn nhất chỉ là 1–2 bit 0.
+A hash string with many consecutive leading zeros is **rare**. Observing a string with 10 leading zeros suggests far more distinct trials occurred than when the maximum is only 1–2 leading zeros.
 
-Đặt \(\rho(w)\) là **vị trí bit 1 đầu tiên** trong một chuỗi bit w, tính từ 1. Nếu w bắt đầu bằng k bit 0 rồi đến 1, thì \(\rho(w)=k+1\).
+Let \(\rho(w)\) be the **1-based position of the first 1 bit** in bit string w. If w starts with k zero bits followed by a 1, then \(\rho(w)=k+1\).
 
 ~~~text
 w = 1........   => rho(w) = 1
@@ -63,100 +63,100 @@ w = 01.......   => rho(w) = 2
 w = 0001.....   => rho(w) = 4
 ~~~
 
-Nếu phần còn lại toàn bit 0 và có q bit, định nghĩa \(\rho(w)=q+1\).
+If the remaining q bits are all zero, define \(\rho(w)=q+1\).
 
-**Lưu ý:** giá trị 2^rho chỉ là trực giác rất thô; dùng riêng maximum của một hash stream có **phương sai lớn**. HLL cải thiện độ ổn định bằng cách chia mẫu thành nhiều nhóm và kết hợp chúng qua công thức ước lượng được hiệu chỉnh.
+**Note:** `2^rho` alone is a very rough intuition; using just the maximum over a single hash stream has **huge variance**. HLL stabilizes estimates by splitting samples into many buckets and combining them with a bias-corrected estimator.
 
-### 3.1. Tại sao phải hash khóa?
+### 3.1. Why Must Keys Be Hashed?
 
-Nếu khóa là số thứ tự tăng dần, hay string có prefix lặp, bit gốc có thể không mang phân phối ngẫu nhiên. Việc dùng trực tiếp biểu diễn khóa làm nguồn rho dễ tạo sai lệch nghiêm trọng.
+If keys are sequential integers or strings with repeated prefixes, raw bits lack random distribution. Using raw key bits directly for rho causes severe bias.
 
-Hash cần:
-- **Ổn định:** cùng khóa và cùng cấu hình hash luôn cho cùng 64 bit.
-- **Phân tán tốt:** các bit dùng làm chỉ số và rho gần đồng đều.
-- **Thống nhất:** mọi partition sử dụng cùng cách chuẩn hóa khóa, encoding, thuật toán hash và seed.
+The hash must be:
+- **Deterministic:** same key and hash config always produce the same 64 bits.
+- **Well-dispersed:** bits used for bucket index and rho are nearly uniform.
+- **Consistent:** every partition uses the same key normalization, encoding, hash algorithm, and seed.
 
-Một hàm hash có chất lượng kém phá giả thiết thống kê, dù phần công thức HLL được cài đúng.
+A poor hash function violates the statistical assumptions even when the HLL formulas are coded accurately.
 
-## 4. Kiến trúc thanh ghi của HyperLogLog
+## 4. Register Architecture of HyperLogLog
 
-Chọn **precision** p, số thanh ghi:
+Choose **precision** p, giving register count:
 
 \[
 \boxed{m=2^p}.
 \]
 
-Với mỗi khóa:
-1. Chuyển khóa thành chuỗi byte chuẩn hóa, ví dụ UTF-8.
-2. Tính hash 64-bit \(h(x)\).
-3. Lấy **p bit cao** của hash làm chỉ số thanh ghi \(j\in[0,m-1]\).
-4. Dùng **q=64−p bit còn lại** để tính \(\rho(w)\).
-5. Cập nhật:
+For each key:
+1. Convert the key to normalized bytes, e.g., UTF-8.
+2. Compute a 64-bit hash \(h(x)\).
+3. Take the **high p bits** of the hash as register index \(j\in[0,m-1]\).
+4. Use the **remaining q=64−p bits** to compute \(\rho(w)\).
+5. Update:
 
 \[
 \boxed{M[j]\leftarrow\max(M[j],\rho(w))}.
 \]
 
-Khởi tạo toàn bộ M[j]=0.
+Initialize all M[j]=0.
 
-**Ý nghĩa:** mỗi thanh ghi lưu vị trí bit 1 đầu tiên lớn nhất từng gặp trong các hash rơi vào bucket j. Không lưu khóa, không lưu toàn bộ hash, không lưu số lượt xuất hiện.
+**Meaning:** each register stores the largest first-1-bit position ever observed among hashes landing in bucket j. Neither keys, full hashes, nor occurrence counts are stored.
 
-### 4.1. Ví dụ p=4 trên một hash 64-bit
+### 4.1. Example p=4 on a 64-Bit Hash
 
-Với p=4, ta có m=16 thanh ghi và q=60 bit còn lại.
+With p=4, there are m=16 registers and q=60 remaining bits.
 
-Giả sử chuỗi bit cao của hash có dạng:
+Suppose the high bits of a hash look like:
 
 ~~~text
 0101 | 0001........................................................
 ^^^^   ^^^^
-index  suffix bắt đầu bằng 0001...
+index  suffix starts with 0001...
 ~~~
 
-- Prefix 0101₂ là chỉ số bucket **5**.
-- Suffix bắt đầu bằng **ba bit 0 rồi 1**, nên rho=4.
-- Cập nhật M[5]=max(M[5],4).
+- Prefix `0101₂` gives bucket index **5**.
+- Suffix begins with **three 0 bits then a 1**, so rho=4.
+- Update `M[5]=max(M[5],4)`.
 
-Nếu cùng khóa lặp lại, hash và bucket/rho giữ nguyên, do đó M[5] không đổi. Nếu khóa khác cũng rơi vào bucket 5 nhưng rho=2, M[5] vẫn là 4; nếu rho=7, M[5] tăng lên 7.
+If the same key repeats, hash, bucket, and rho stay identical, so M[5] does not change. If another key lands in bucket 5 with rho=2, M[5] remains 4; if rho=7, M[5] rises to 7.
 
-### 4.2. Giới hạn rho khi suffix toàn 0
+### 4.2. Capping rho When the Suffix Is All Zeros
 
-Với hash 64-bit và p bit bucket, suffix chỉ có q=64−p bit. Khi suffix toàn 0, **rho=q+1**. Nếu không chặn giới hạn, dùng một phép đếm số bit 0 trên toàn word đã shift có thể trả giá trị quá lớn vì p bit thấp do phép shift thêm vào.
+With a 64-bit hash and p bucket bits, the suffix has only q=64−p bits. When the suffix is all zeros, **rho=q+1**. Without capping, counting leading zeros across the full shifted word could return too large a value due to the p low zero bits introduced by shifting.
 
-Bản Java dùng:
+The Java code uses:
 
 ~~~text
 shifted = hash << p
 rank = min(numberOfLeadingZeros(shifted) + 1, 65 - p)
 ~~~
 
-Với p=10, q=54, rank lớn nhất là **55**. Với p=14, rank lớn nhất là **51**. Giá trị rank có thể lưu trong một byte vì p được giới hạn thích hợp.
+With p=10, q=54, maximum rank is **55**. With p=14, maximum rank is **51**. Rank fits in one byte whenever p is chosen appropriately.
 
-### 4.3. Ba tính chất bất biến của cập nhật
+### 4.3. Three Update Invariants
 
-Do dùng phép max:
-- **Lặp lại cùng khóa:** không làm đổi các thanh ghi — *idempotent*.
-- **Đảo thứ tự sự kiện:** kết quả thanh ghi như nhau — *order independent*.
-- **Thêm khóa:** mỗi thanh ghi không giảm — *register monotonicity*.
+Because it uses `max`:
+- **Repeated same key:** never alters registers — *idempotent*.
+- **Reordering events:** produces identical registers — *order independent*.
+- **Adding keys:** registers never decrease — *register monotonicity*.
 
-Tuy nhiên **estimate là số thực gần đúng**, được tính từ tổ hợp các thanh ghi và một quy tắc hiệu chỉnh; không nên tự suy ra đó là một bộ đếm nguyên tăng đúng một đơn vị mỗi lần gặp khóa mới.
+However, the **estimate is an approximate floating-point number** computed from all registers and a correction rule; never treat it as an integer counter stepping by exactly 1 per new key.
 
-## 5. Ước lượng số phần tử: raw estimator
+## 5. Estimating Cardinality: The Raw Estimator
 
-Sau khi đọc một luồng, với m thanh ghi M[0..m−1], HLL tính:
+After reading a stream, given m registers M[0..m−1], HLL computes:
 
 \[
 Z=\left(\sum_{j=0}^{m-1}2^{-M[j]}\right)^{-1}.
 \]
 
-Raw estimate là:
+The raw estimate is:
 
 \[
 \boxed{E_{\rm raw}=\alpha_m\,m^2\,Z
 =\frac{\alpha_m\,m^2}{\sum_j 2^{-M[j]}}}.
 \]
 
-\(\alpha_m\) là hằng số hiệu chỉnh hệ số phụ thuộc số thanh ghi:
+\(\alpha_m\) is a bias-correction constant depending on register count:
 
 \[
 \alpha_m=
@@ -168,274 +168,274 @@ Raw estimate là:
 \end{cases}
 \]
 
-Công thức này kết hợp các thanh ghi bằng dạng **trung bình điều hòa có chuẩn hóa**, giúp giảm mức dao động so với việc dựa trên đúng một giá trị rho lớn nhất.
+This formula combines registers via a **normalized harmonic mean**, curbing fluctuations compared to relying on a single overall maximum rho.
 
-**Giải thích trực giác:** nếu các thanh ghi có rank lớn, nhiều số hạng \(2^{-M[j]}\) nhỏ đi, tổng mẫu số giảm và estimate tăng. Việc chia luồng theo m bucket cung cấp nhiều quan sát tương đối độc lập khi hash tốt.
+**Intuition:** when registers hold larger ranks, more terms \(2^{-M[j]}\) shrink, the denominator drops, and the estimate grows. Splitting the stream into m buckets yields many roughly independent observations under good hashing.
 
-### 5.1. Tại sao không chỉ lấy max rank toàn cục?
+### 5.1. Why Not Just Take the Global Max Rank?
 
-Giả sử một hash vô tình có suffix dài toàn 0. Dùng một maximum duy nhất có thể làm estimate thay đổi dữ dội. HLL có nhiều thanh ghi, mỗi thanh ghi ghi lại thông tin cực trị của một luồng con, rồi kết hợp tất cả. Về thống kê, đó là kỹ thuật ổn định các extreme-value measurements.
+Suppose one hash happens to have a long all-zero suffix. Using a single global maximum would swing the estimate wildly. HLL keeps many registers, each tracking an extreme value of a substream, and combines them. Statistically, this stabilizes extreme-value measurements.
 
-Nhưng HLL **không phải thuật toán tất định chính xác**. Một luồng cụ thể vẫn có thể nhận estimate cao hoặc thấp hơn D thật.
+Yet HLL is **not an exact deterministic algorithm**. Any specific stream can still receive an estimate above or below true D.
 
-## 6. Hiệu chỉnh cardinality nhỏ bằng Linear Counting
+## 6. Small-Cardinality Correction via Linear Counting
 
-Nếu chưa có phần tử nào, mọi M[j]=0, tổng mẫu số là m. Raw estimator khi đó xấp xỉ \(0.7m\), **không phải 0**. Vì vậy không thể dùng raw estimator nguyên xi ở cardinality rất nhỏ.
+When no elements have arrived, all M[j]=0, so the denominator sum is m. The raw estimator gives roughly \(0.7m\), **not 0**. Hence the raw estimator cannot be used unaltered at very small cardinalities.
 
-Gọi:
+Let:
 
 \[
 V=\#\{j:M[j]=0\},
 \]
 
-tức số thanh ghi **chưa từng được cập nhật**.
+the number of registers **never updated**.
 
-Nếu raw estimate nhỏ, cụ thể trong quy tắc truyền thống:
+When the raw estimate is small—specifically under the classic rule:
 
 \[
 E_{\rm raw}\le\frac52m
-\quad\text{và}\quad V>0,
+\quad\text{and}\quad V>0,
 \]
 
-dùng Linear Counting:
+apply Linear Counting:
 
 \[
 \boxed{E_{\rm small}=m\ln(m/V)}.
 \]
 
-Nếu V=m (mọi bucket trống), ta có:
+If V=m (all buckets empty):
 
 \[
 m\ln(m/m)=m\ln1=0.
 \]
 
-Nếu V=0, không được chia cho 0 hoặc lấy log vô hạn; quay lại raw estimate.
+If V=0, do not divide by 0 or take `log(+Infinity)`; fall back to the raw estimate.
 
-### 6.1. Vì sao công thức có log?
+### 6.1. Why Does the Formula Have a Logarithm?
 
-Giả sử D hash của các khóa phân biệt được rải tương đối đều vào m bucket. Xác suất một bucket vẫn trống gần:
+Suppose D distinct key hashes spread roughly uniformly across m buckets. The probability a bucket stays empty is near:
 
 \[
 (1-1/m)^D\approx e^{-D/m}.
 \]
 
-Do đó số bucket trống kỳ vọng xấp xỉ:
+Thus the expected count of empty buckets is roughly:
 
 \[
 V\approx me^{-D/m}.
 \]
 
-Giải ra:
+Solving for D yields:
 
 \[
 D\approx m\ln(m/V).
 \]
 
-Đây là một **ước lượng xác suất**, không phải phương trình chính xác cho một luồng cụ thể.
+This is a **probabilistic estimate**, not an exact identity for any specific stream.
 
-### 6.2. Quy tắc hiệu chỉnh có phạm vi
+### 6.2. Scope of the Correction Rule
 
-Ngưỡng \(5m/2\) là cách chuyển chế độ của **HLL cổ điển**, dựa trên phân tích và thực nghiệm. Những thư viện hiện đại như **HyperLogLog++** có thể dùng bias correction và sparse representation khác. Không nên khẳng định ngưỡng này là chuẩn duy nhất của mọi HLL.
+The threshold \(5m/2\) is the mode-switching rule of **classic HLL**, based on analysis and experiments. Modern libraries like **HyperLogLog++** use different empirical bias-correction tables and sparse representations. Do not claim this threshold is the sole standard across all HLL variants.
 
-Trong chương trình minh họa, khi Eraw≤2,5m và V>0 thì dùng Linear Counting, ngoài ra dùng Eraw. Mã **không** triển khai toàn bộ HLL++, không có bảng hiệu chỉnh bias riêng và không có sparse encoding.
+In the demo program, when `Eraw≤2.5m` and `V>0`, Linear Counting is used; otherwise `Eraw` is returned. The code does **not** implement full HLL++, has no bias-correction lookup tables, and has no sparse encoding.
 
-## 7. Sai số tương đối, precision và bộ nhớ
+## 7. Relative Error, Precision, and Memory
 
-Dưới giả thiết hash gần phân phối lý tưởng và cardinality ở vùng hoạt động phù hợp, HLL cổ điển có **relative standard error (RSE)** xấp xỉ:
+Under near-ideal hashing and cardinalities in the operating regime, classic HLL has **relative standard error (RSE)** approximately:
 
 \[
 \boxed{\operatorname{RSE}\approx\frac{1.04}{\sqrt m}
 =\frac{1.04}{\sqrt{2^p}}}.
 \]
 
-**RSE là độ lệch chuẩn tương đối**, không phải cam kết rằng mọi lần ước lượng đều nằm trong ±RSE. Một lần chạy có thể sai nhiều hơn; xác suất tail và bias cần được phân tích riêng.
+**RSE is a relative standard deviation**, not a promise that every estimate lies within ±RSE. A single run can deviate further; tail probabilities and bias require separate analysis.
 
-| Precision p | Registers m | Bộ nhớ byte[] demo | RSE lý thuyết gần đúng |
+| Precision p | Registers m | Demo `byte[]` memory | Approx theoretical RSE |
 |---:|---:|---:|---:|
-| 4 | 16 | 16 byte | 26,00% |
-| 8 | 256 | 256 byte | 6,50% |
-| 10 | 1.024 | 1.024 byte | 3,25% |
-| 12 | 4.096 | 4.096 byte | 1,625% |
-| 14 | 16.384 | 16.384 byte | 0,8125% |
-| 16 | 65.536 | 65.536 byte | 0,40625% |
+| 4 | 16 | 16 bytes | 26.00% |
+| 8 | 256 | 256 bytes | 6.50% |
+| 10 | 1,024 | 1,024 bytes | 3.25% |
+| 12 | 4,096 | 4,096 bytes | 1.625% |
+| 14 | 16,384 | 16,384 bytes | 0.8125% |
+| 16 | 65,536 | 65,536 bytes | 0.40625% |
 
-Bộ nhớ nêu ở cột byte[] là **dung lượng phần tử mảng thanh ghi**, không tính header mảng, object, seed, các object tạm hoặc overhead của JVM.
+Memory listed in the `byte[]` column is **register array payload only**, excluding array/object headers, seed, temporary objects, and JVM overhead.
 
-Với dạng **packed 6-bit register**, m=16.384 cần 16.384×6/8=**12.288 byte ≈12 KiB**, so với **16 KiB** cho byte[] đơn giản. Cài đặt HLL++ có thể còn tiết kiệm đáng kể ở cardinality nhỏ nhờ biểu diễn sparse.
+With **packed 6-bit registers**, m=16,384 needs `16,384×6/8=12,288` bytes ≈ 12 KiB, compared to **16 KiB** for a simple `byte[]`. HLL++ implementations can save substantially more at low cardinalities via sparse representation.
 
-### 7.1. Đổi accuracy lấy RAM
+### 7.1. Trading RAM for Accuracy
 
-Muốn giảm sai số chuẩn **một nửa**:
+To cut standard error **in half**:
 
 \[
 \frac{1.04}{\sqrt{4m}}=\frac12\frac{1.04}{\sqrt m}.
 \]
 
-Cần tăng số registers **gấp bốn**, tức tăng p lên **2**. HLL phù hợp khi nhiều luồng cần bộ đếm riêng và ngân sách bộ nhớ cho mỗi bộ đếm phải kiểm soát được.
+Requires **quadrupling** register count, i.e., increasing p by **2**. HLL fits well when many streams each need their own counter and per-counter RAM budgets must stay controlled.
 
-Ví dụ p=10 có RSE≈3,25% và m=1024. Chuyển lên p=12 tăng từ 1024 lên 4096 registers, RSE còn≈1,625%.
+For instance, p=10 gives RSE≈3.25% and m=1024. Moving to p=12 increases registers from 1024 to 4096, cutting RSE to ≈1.625%.
 
-### 7.2. Không tự tạo khoảng tin cậy tuyệt đối
+### 7.2. Never Invent Absolute Confidence Intervals
 
-Câu “RSE 3,25%, nên kết quả chắc chắn lệch dưới 3,25%” là **sai**. RSE mô tả một đại lượng phân tán trong mô hình xác suất; không phải worst-case deterministic error bound.
+Saying "RSE is 3.25%, so the result is guaranteed within 3.25%" is **wrong**. RSE characterizes dispersion in a probabilistic model, not a deterministic worst-case error bound.
 
-Nếu hệ thống cần confidence interval chính thức, phải mô tả rõ phân phối/bias, phiên bản estimator, phạm vi cardinality, chất lượng hash và mức tin cậy. Lấy 2×RSE làm “95% confidence interval” không tự động có chứng minh đúng cho mọi tình huống.
+If a system needs formal confidence intervals, state distribution/bias assumptions, estimator version, cardinality regime, hash quality, and confidence level. Taking 2×RSE as a "95% confidence interval" does not automatically carry a valid proof in every setting.
 
-## 8. Hợp nhất nhiều luồng: merge bằng max thanh ghi
+## 8. Merging Multiple Streams: Register-Wise Max
 
-Đây là lợi ích quan trọng của HLL trong **stream processing phân tán**.
+This is a major advantage of HLL in **distributed stream processing**.
 
-Giả sử luồng A có sketch M_A, luồng B có sketch M_B. Để ước lượng số khóa phân biệt của **hợp A∪B**, tạo:
+Suppose stream A has sketch M_A and stream B has sketch M_B. To estimate the distinct count of **union A∪B**, form:
 
 \[
 \boxed{M_{A\cup B}[j]=\max(M_A[j],M_B[j])}.
 \]
 
-Vì cập nhật từng khóa cũng chính là max, sketch sau merge có thanh ghi **đúng bằng** sketch thu được nếu đưa toàn bộ khóa của A và B vào một sketch duy nhất với **cùng hash**.
+Because single-key updates also use `max`, the merged sketch has registers **identical to** feeding all keys of A and B into one single sketch with **the same hash**.
 
-### 8.1. Tính chất đại số
+### 8.1. Algebraic Properties
 
-Merge từng thanh ghi bằng max nên:
+Because merging is register-wise `max`:
 
-- **Giao hoán:** merge(A,B) và merge(B,A) cho cùng thanh ghi.
-- **Kết hợp:** merge(merge(A,B),C) bằng merge(A,merge(B,C)).
-- **Lũy đẳng:** merge(A,A)=A.
-- **Bỏ qua lặp:** khóa xuất hiện ở cả A và B không bị “đếm hai lần” ở cấp sketch.
+- **Commutative:** `merge(A,B)` and `merge(B,A)` yield identical registers.
+- **Associative:** `merge(merge(A,B),C)` equals `merge(A,merge(B,C))`.
+- **Idempotent:** `merge(A,A)=A`.
+- **Duplicate-tolerant:** a key appearing in both A and B is not "double-counted" at the sketch level.
 
-Các tính chất này làm HLL phù hợp để:
-- Gộp từng partition Kafka theo thời gian.
-- Tổng hợp từ worker sang aggregator.
-- Hợp nhất số người dùng phân biệt ở nhiều server.
-- Retry/at-least-once delivery mà không phá các thanh ghi đã có.
+These properties suit HLL for:
+- Merging Kafka partitions over time.
+- Aggregating workers into an aggregator.
+- Unifying distinct users across multiple servers.
+- Retries / at-least-once delivery without corrupting registers.
 
-**Quan trọng:** những tính chất trên đúng khi các sketch **tương thích**: cùng p, cùng width và thuật toán hash, cùng seed/salt, cùng biểu diễn và chuẩn hóa khóa.
+**Crucial:** these properties hold only when sketches are **compatible**: same p, same hash width and algorithm, same seed/salt, and same key representation/normalization.
 
-### 8.2. Vì sao không cộng estimate A và B?
+### 8.2. Why Not Add Estimates of A and B?
 
-Nếu A có 1000 người dùng, B có 1000 người dùng và 500 người dùng trùng nhau, union thật có:
+If A has 1,000 users, B has 1,000 users, and 500 overlap, the true union has:
 
 \[
 |A\cup B|=1000+1000-500=1500.
 \]
 
-Cộng ước lượng cardinality của A và B sẽ gần 2000, bị đếm trùng. Cách đúng để ước lượng union bằng HLL là **merge registers trước, estimate một lần**.
+Adding A's and B's cardinality estimates gives near 2,000, double-counting overlaps. The right way to estimate a union with HLL is **merge registers first, estimate once**.
 
-Sau merge, estimate vẫn có sai số thống kê, vì thế không nhất thiết trả chính xác 1500.
+After merging, the estimate still carries statistical error, so it need not return exact 1500.
 
-### 8.3. Khả năng merge không có nghĩa có thể trừ sketch
+### 8.3. Mergeability Does Not Imply Subtractability
 
-Không tồn tại phép “lấy max ngược” đơn giản để loại chính xác các khóa của một partition ra khỏi sketch đã merge. Mỗi thanh ghi chỉ lưu max rho; không biết nguồn nào đã tạo max và bao nhiêu khóa khác cũng cho rank ấy.
+There is no simple "inverse max" to remove one partition's keys cleanly from a merged sketch. Each register retains only the max rho; it does not know which source produced that max or how many other keys hit that rank.
 
-Vì vậy:
-- HLL thông thường **không hỗ trợ delete chính xác** một khóa đã thêm.
-- Không thể lấy HLL(A∪B)−HLL(B) bằng trừ thanh ghi để được HLL(A\B).
-- Ước lượng giao qua inclusion–exclusion:
+Hence:
+- Standard HLL **does not support exact deletion** of an added key.
+- You cannot compute `HLL(A∪B)−HLL(B)` via register subtraction to get `HLL(A\B)`.
+- Estimating intersection via inclusion–exclusion:
 
 \[
 |A\cap B|\approx\hat D_A+\hat D_B-\hat D_{A\cup B}
 \]
 
-có thể **rất nhiễu**, đặc biệt khi intersection nhỏ so với union; estimate thậm chí có thể âm do sai số.
+can be **very noisy**, especially when the intersection is small relative to the union; the estimate can even go negative due to estimation variance.
 
-Với yêu cầu intersection/Jaccard chính xác hơn, nên xét các sketch được thiết kế cho bài toán tập hợp đó, như MinHash/KMV tùy yêu cầu.
+For sharper intersection/Jaccard estimates, consider sketches designed for those set operations, such as MinHash/KMV depending on requirements.
 
-## 9. Bài toán cửa sổ thời gian (sliding window)
+## 9. Time-Window Problems (Sliding Windows)
 
-Một bộ HLL tích lũy từ lúc bắt đầu **không biết tự quên** khóa cũ. Nếu cần số người dùng phân biệt trong 1 giờ gần nhất:
-- Một HLL liên tục từ đầu ngày sẽ không tự loại khóa trước cửa sổ.
-- Không thể xóa từng hash khỏi HLL đơn giản.
-- Có thể chia dữ liệu thành **bucket thời gian**, mỗi bucket có một sketch riêng.
-- Khi truy vấn, merge sketches thuộc cửa sổ.
-- Khi bucket hết hạn, bỏ **cả bucket**, không trừ từng khóa.
+An HLL accumulating from startup **cannot automatically forget** old keys. If you need distinct users in the last 1 hour:
+- One continuous HLL from the start of the day will not drop pre-window keys.
+- Individual hashes cannot easily be deleted from HLL.
+- Data can be split into **time buckets**, each with its own sketch.
+- On query, merge sketches covering the window.
+- When a bucket expires, drop **the whole bucket**, rather than subtracting keys.
 
-Cách này có độ phân giải theo bucket: một cửa sổ không trùng ranh giới bucket có thể bao gồm thêm phần dữ liệu ngoài khoảng cần thiết, hoặc bỏ mất dữ liệu trong bucket biên. Muốn đúng theo time window cần xử lý bucket biên, chọn granularity hoặc cấu trúc cửa sổ chuyên dụng.
+This has bucket-level granularity: a window misaligned with bucket boundaries may include extra data outside the target span or drop boundary-bucket data. Exact time-window semantics require boundary handling, suitable bucket granularity, or dedicated sliding-window structures.
 
-Số sketch lưu trữ tăng theo số bucket thời gian và số nhóm cần thống kê. HLL có bộ nhớ nhỏ cho một sketch nhưng **không miễn phí** khi nhân với hàng triệu nhóm.
+Sketch memory scales with time-bucket count times group count. HLL has small memory per sketch yet is **not free** when multiplied across millions of groups.
 
-### 9.1. Event-time khác processing-time
+### 9.1. Event-Time vs. Processing-Time
 
-Trong hệ thống luồng phân tán:
-- **Event time:** thời điểm sự kiện thực sự xảy ra.
-- **Processing time:** thời điểm hệ thống xử lý nó.
+In distributed streaming:
+- **Event time:** when the event actually occurred.
+- **Processing time:** when the system processes it.
 
-Sự kiện trễ có thể thuộc một bucket đã “đóng”. Phải định nghĩa watermark, độ trễ chấp nhận, chính sách cập nhật và thời điểm phát hành kết quả. HLL giải bài distinct sketch, không tự giải bài toán phân nhóm thời gian.
+Late events may belong to an already "closed" bucket. Define watermarks, allowed lateness, update policies, and emission times. HLL solves the distinct sketch, not time-window grouping by itself.
 
-## 10. Lựa chọn hash, identity và khả năng tương thích
+## 10. Choosing Hashing, Identity, and Compatibility
 
-### 10.1. Cùng “người dùng” nghĩa là cùng khóa gì?
+### 10.1. What Defines the Same "User" Key?
 
-HLL đếm **giá trị hash của khóa đầu vào**. Nếu hệ thống có:
-- userId dạng số và dạng chuỗi,
-- Unicode có dạng composed/decomposed,
-- chữ hoa/chữ thường,
-- tiền tố tenant,
-- email đã hoặc chưa chuẩn hóa,
+HLL counts **hashes of input keys**. If a system has:
+- numeric vs. string `userId`,
+- composed vs. decomposed Unicode,
+- uppercase vs. lowercase,
+- tenant prefixes,
+- normalized vs. unnormalized emails,
 
-thì cần quyết định rõ liệu chúng có cùng một identity hay không. Nếu hai phần mềm chuẩn hóa khác nhau, merge sketches sẽ cho kết quả khó diễn giải.
+then decide explicitly whether they share one identity. If two services normalize differently, merging sketches yields uninterpretable results.
 
-Ví dụ cùng một tài khoản có ID "User-17" ở bên A và "user-17" ở bên B. Nếu quy tắc nghiệp vụ xem hai chuỗi tương đương nhưng hệ thống hash chúng khác nhau, HLL **ước lượng hai khóa riêng** thay vì một người dùng.
+For example, the same account having ID `"User-17"` in service A and `"user-17"` in service B: if business rules treat them as one user yet systems hash them differently, HLL **estimates two distinct keys** instead of one user.
 
-### 10.2. Hash collision và độ bão hòa
+### 10.2. Hash Collisions and Saturation
 
-Hash 64-bit có miền hữu hạn. Hai khóa khác nhau **có thể cùng hash**. HLL không phân biệt được những khóa ấy; số học xác suất giả định hash phân tán tốt và số lượng khóa chưa tiến gần giới hạn miền hash.
+A 64-bit hash has a finite range. Two distinct keys **can collide to the same hash**. HLL cannot separate colliding keys; probabilistic formulas assume good dispersion and key counts far below hash-space saturation.
 
-Ở cardinality rất lớn so với không gian 2^64, collision và **saturation** làm sai lệch ước lượng. Ví dụ cổ điển HLL 32-bit dùng hiệu chỉnh large-range khi tiến gần kích thước miền hash. Bản demo dùng hash 64-bit và **không triển khai large-range correction**, nên không được hứa chính xác ở quy mô cực hạn.
+At cardinalities huge relative to 2^64, collisions and **saturation** skew estimates. Classic 32-bit HLL used a large-range correction near hash-space limits. This demo uses a 64-bit hash and **implements no large-range correction**, so accuracy is not promised at extreme scales.
 
-### 10.3. Hash demo và hash production
+### 10.3. Demo Hash vs. Production Hash
 
-Code Java dùng **FNV-1a 64-bit** trên UTF-8, sau đó trộn thêm bằng bước avalanche kiểu MurmurHash3 fmix64, có một seed dài 64-bit:
-- Ưu điểm: ngắn, không cần thư viện ngoài, tái lập trên JVM.
-- Hạn chế: **không chứng minh** đầu ra là các bit độc lập đều, không chống đối thủ biết seed, không phải bộ hash mật mã.
-- Phù hợp **minh họa và bài tập**, không tự động là khuyến nghị triển khai HLL ở môi trường đối kháng.
+The Java code uses **64-bit FNV-1a** over UTF-8 followed by a MurmurHash3-style `fmix64` avalanche with a 64-bit seed:
+- Pros: concise, zero external dependencies, reproducible across JVMs.
+- Cons: **not proved** to yield ideal independent uniform bits, unsafe against an adversary knowing the seed, and not cryptographic.
+- Suited for **illustration and exercises**, not an automatic production HLL recommendation in adversarial settings.
 
-Trong production nên cân nhắc thư viện sketch đã kiểm định, hash 64/128-bit có kiểm thử phân phối, versioning và merge protocol rõ ràng. Đổi hash/seed giữa chừng làm các sketch **không thể merge an toàn**.
+In production, consider vetted sketch libraries, distribution-tested 64/128-bit hashes, explicit versioning, and merge protocols. Changing hash/seed mid-stream makes old and new sketches **unsafe to merge**.
 
-## 11. Độ phức tạp thời gian và không gian
+## 11. Time and Space Complexity
 
-Với m=2^p registers và khóa có k byte UTF-8:
+With m=2^p registers and a key of k UTF-8 bytes:
 
-| Thao tác | Chi phí | Ghi chú |
+| Operation | Cost | Notes |
 |---|---|---|
-| Tính hash khóa | O(k) | Phụ thuộc độ dài khóa |
-| Add một hash đã có | O(1) | Một bucket, một phép max |
-| Add một String | O(k) | Hash + một cập nhật thanh ghi |
-| Estimate toàn sketch | O(m) | Quét tất cả m registers |
-| Merge hai sketches | O(m) | Max theo từng vị trí |
-| Copy một sketch | O(m) | Sao chép thanh ghi |
-| Bộ nhớ register | O(m) | Độc lập với số sự kiện và D |
-| Truy vết mọi khóa | Không hỗ trợ | HLL không lưu khóa gốc |
+| Hash key | O(k) | Depends on key byte length |
+| Add a precomputed hash | O(1) | One bucket, one max |
+| Add a String | O(k) | Hash + one register update |
+| Estimate whole sketch | O(m) | Scans all m registers |
+| Merge two sketches | O(m) | Elementwise max |
+| Copy a sketch | O(m) | Copies register array |
+| Register memory | O(m) | Independent of event count and D |
+| Retrieve all keys | Unsupported | HLL does not store raw keys |
 
-Đếm distinct chính xác bằng HashSet cần O(D) entry và chi phí lưu khóa. HLL đổi tính chính xác tuyệt đối lấy O(m) thanh ghi.
+Exact distinct counting with `HashSet` needs O(D) entries plus key storage. HLL trades exactness for O(m) registers.
 
-**Chú ý:** nếu hệ thống gọi estimate **sau mỗi event**, mỗi query estimate O(m), nên tổng thời gian có thể trở thành O(Nm) dù add chỉ O(1) sau hash. Thường nên cache kết quả và chỉ ước lượng định kỳ/khởi tạo khi cần.
+**Note:** if a system calls `estimate` **after every event**, each query scans O(m), turning total time into O(Nm) even though `add` after hashing is O(1). Usually cache estimates and recompute periodically or on demand.
 
-### 11.1. Chọn p theo SLA
+### 11.1. Choosing p from an SLA
 
-Nếu ngân sách sai số chuẩn tương đối mong muốn khoảng r, có thể ước lượng:
+For a target relative standard error around r, estimate:
 
 \[
 m\approx(1.04/r)^2.
 \]
 
-Sau đó chọn p sao cho \(m=2^p\) đủ lớn, đồng thời xem xét RAM của mọi sketch, độ chính xác tại cardinality nhỏ và các hiệu chỉnh bias.
+Then pick p so \(m=2^p\) is large enough, factoring in total RAM across all sketches, low-cardinality accuracy, and bias corrections.
 
-Ví dụ mong muốn RSE khoảng 1%, cần m vào cỡ 10.816 thanh ghi; chọn m=16.384 (p=14) cho lý thuyết RSE≈0,8125%.
+For example, targeting ~1% RSE needs roughly m≈10,816 registers; picking m=16,384 (p=14) yields theoretical RSE≈0.8125%.
 
-Công thức này là **quy hoạch độ chính xác thống kê**, không phải bảo đảm sai lệch tuyệt đối cho mọi lần chạy.
+This formula is for **statistical accuracy planning**, not an absolute error guarantee on every single run.
 
-## 12. Java 17 hoàn chỉnh: HLL cơ bản có merge
+## 12. Complete Java 17: Basic HLL with Merge
 
-Lưu file **HyperLogLogDemo.java**. Chương trình này là **bản HLL giáo dục**, không phải thư viện HLL++ tối ưu production.
+Save file **HyperLogLogDemo.java**. This program is an **educational HLL implementation**, not a production-optimized HLL++ library.
 
-Chức năng:
-- Chọn precision p từ 4 đến 16, m=2^p registers.
-- Băm String theo UTF-8 thành long 64-bit ổn định và có seed.
-- Lấy p bit cao làm bucket, rank từ 64−p bit còn lại, chặn q+1.
-- Cập nhật thanh ghi bằng max.
-- Tính raw estimate, alpha_m, dùng Linear Counting khi Eraw≤2,5m và còn thanh ghi 0.
-- Gộp hai sketches cùng p và seed, sao chép sketch, kiểm tra register equality.
-- Minh họa empty/duplicates/order, hai luồng có khóa trùng, union, rejection khi merge sketch không tương thích.
-- Dùng HashSet để tính **oracle chính xác trên dữ liệu nhỏ**; production không cần giữ HashSet.
+Features:
+- Select precision p from 4 to 16, m=2^p registers.
+- Hash UTF-8 `String` deterministically into a seeded 64-bit `long`.
+- High p bits select bucket; rank comes from remaining 64−p bits, capped at q+1.
+- Update register via `max`.
+- Compute raw estimate, `alpha_m`, and Linear Counting when `Eraw≤2.5m` and zero registers remain.
+- Merge two sketches with matching p and seed, copy sketches, check register equality.
+- Demonstrate empty/duplicates/order, two overlapping streams, union, and rejection on incompatible merge.
+- Uses `HashSet` as an **exact oracle on small data**; production does not retain a `HashSet`.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -498,8 +498,8 @@ public final class HyperLogLogDemo {
             return x;
         }
 
-        // FNV-1a trên UTF-8 rồi avalanche; minh họa,
-        // KHÔNG phải một bảo đảm hash lý tưởng/mật mã.
+        // FNV-1a over UTF-8 followed by avalanche; illustrative,
+        // NOT an ideal or cryptographic hash guarantee.
         private long hash(String value) {
             Objects.requireNonNull(value, "value");
             long h = FNV_OFFSET ^ seed;
@@ -516,8 +516,8 @@ public final class HyperLogLogDemo {
             long h = hash(value);
             int index = (int) (h >>> (64 - precision));
 
-            // Bỏ p bit prefix; suffix 64-p bit
-            // được đẩy sang đầu word.
+            // Drop p prefix bits; 64-p suffix bits
+            // are shifted to the top of the word.
             long shifted = h << precision;
             int rank = Math.min(
                     Long.numberOfLeadingZeros(shifted) + 1,
@@ -753,16 +753,16 @@ public final class HyperLogLogDemo {
 }
 ~~~
 
-### 12.1. Biên dịch và chạy
+### 12.1. Compiling and Running
 
-Dùng **JDK 17 hoặc mới hơn**, lưu đúng tệp HyperLogLogDemo.java:
+Use **JDK 17 or newer**, saved as `HyperLogLogDemo.java`:
 
 ~~~bash
 javac -encoding UTF-8 HyperLogLogDemo.java
 java HyperLogLogDemo
 ~~~
 
-**Stdout dự kiến với hàm hash và seed như trong mã:**
+**Expected stdout with the hash function and seed in the code:**
 
 ~~~text
 Empty estimate: 0.00
@@ -789,271 +789,271 @@ Invalid p rejected: true
 Null key rejected: true
 ~~~
 
-### 12.2. Cách đọc output đúng
+### 12.2. Reading the Output Correctly
 
-**Small exact distinct: 4:** luồng sáu event alpha,beta,alpha,gamma,delta,gamma chỉ có bốn khóa khác nhau. HashSet cho đáp án chính xác 4.
+**`Small exact distinct: 4`:** the six-event stream `alpha,beta,alpha,gamma,delta,gamma` has only four distinct keys. `HashSet` gives exact 4.
 
-**Small estimate: 4.01:** HLL cho kết quả **số thực** gần 4, không phải 4 đúng tuyệt đối. Vì p=10, có m=1024 registers và chỉ bốn bucket khác 0, nên Linear Counting với V=1020 cho:
+**`Small estimate: 4.01`:** HLL produces a **floating-point** number near 4, not exact integer 4. With p=10, there are m=1024 registers and only four nonzero buckets, so Linear Counting with V=1020 gives:
 
 \[
 1024\ln(1024/1020)\approx4.0078.
 \]
 
-In hai chữ số thập phân là 4.01.
+Printed to two decimal places, that is 4.01.
 
-**A exact/B exact/Union exact:** A chứa user-0 đến user-999 (1000 khóa), B chứa user-500 đến user-1499 (1000 khóa), 500 khóa giao nhau, union có 1500 khóa.
+**`A exact/B exact/Union exact`:** A holds `user-0` to `user-999` (1,000 keys), B holds `user-500` to `user-1499` (1,000 keys), 500 overlap, union has 1,500 keys.
 
-**A/B/Union HLL estimates:** tương ứng xấp xỉ 1017.79, 988.49 và 1481.40 với hàm hash cụ thể trong bản demo. Cả ba **không cần trùng số chính xác**; kết quả gần nhau là đặc điểm của dữ liệu và seed minh họa, không phải định lý rằng mọi lần HLL sai dưới 2%.
+**`A/B/Union HLL estimates`:** roughly 1017.79, 988.49, and 1481.40 with the demo's specific hash function. None of the three **need to match exact integers**; being close is a property of this data and illustrative seed, not a theorem that every HLL run stays within 2% error.
 
-**Merge equals direct:** bộ thanh ghi của union sau max-register trùng **từng byte** với sketch nạp trực tiếp user-0 đến user-1499. Đây là tính chất **chính xác ở cấp sketch**, khác với việc cardinality estimate bằng true D.
+**`Merge equals direct`:** the union's register array after register-wise `max` matches **byte-for-byte** with a sketch fed `user-0` to `user-1499` directly. This is **exactness at the sketch level**, distinct from cardinality estimates matching true D.
 
-**Merge commutative/idempotent:** hai nhánh gộp có cùng thanh ghi dù đổi thứ tự hoặc lặp lại merge.
+**`Merge commutative/idempotent`:** merged branches yield identical registers regardless of merge order or repeated merging.
 
-**Reject incompatible:** precision khác làm số lượng/ý nghĩa thanh ghi khác, seed khác làm hash mapping khác. Code từ chối để không tạo một estimate nhìn có vẻ hợp lệ nhưng đã hỏng ngữ nghĩa.
+**`Reject incompatible`:** different precisions change register count/meaning, while different seeds change hash mappings. The code rejects them to avoid returning a plausible-looking yet semantically broken estimate.
 
-**Empty estimate:** Linear Counting trả 0 cho m bucket đều trống. HLL không tự suy diễn luồng rỗng có vài trăm khóa chỉ từ raw formula.
+**`Empty estimate`:** Linear Counting returns 0 when all m buckets are empty. HLL does not hallucinate hundreds of keys on an empty stream from the raw formula.
 
-### 12.3. Giải thích Java từng phần
+### 12.3. Explaining the Java Code Piece by Piece
 
-**Hash:** dùng FNV-1a 64-bit với seed để hash byte UTF-8, sau đó bước avalanche. Java long overflow theo quy tắc modulo 2^64 cho các phép nhân/hay trộn bit trên long; đây là hành vi dự kiến của hash, **không phải lỗi arithmetic overflow cần tránh** như khi tính tiền hoặc tổng số vật.
+**Hash:** uses seeded 64-bit FNV-1a over UTF-8 bytes followed by an avalanche step. Java `long` overflow behaves as modulo 2^64 during multiplications/bit-mixing; here that is expected hash behavior, **not an arithmetic overflow bug to guard against** as when summing money or counts.
 
-**index:** h >>> (64-p) dịch phải không dấu, lấy đúng p bit cao. Không dùng toán tử >> có dấu để suy ra chỉ số bucket, vì bit dấu 1 có thể làm chỉ số âm hoặc sai.
+**`index`:** `h >>> (64-p)` unsigned right shift extracts the high p bits cleanly. Never use signed `>>` for bucket indexing, as a 1 sign bit creates negative/invalid indices.
 
-**rank:** h << p đẩy suffix lên đầu; Long.numberOfLeadingZeros đo số bit 0 đầu tiên; min(...,65-p) tránh tính các bit 0 nhân tạo do shift. Trong ví dụ p=10, rho tối đa 55.
+**`rank`:** `h << p` shifts the suffix to the top; `Long.numberOfLeadingZeros` counts leading zeros; `min(...,65-p)` avoids counting artificial trailing zeros pulled in by the shift. When p=10, maximum rho is 55.
 
-**register:** byte[] lưu rank không âm nhỏ; update chỉ khi rank mới lớn hơn. Không có phép cộng số lần vào register — HLL không phải m counters đếm tần suất.
+**`register`:** `byte[]` stores small nonnegative ranks; updates occur only when the new rank is larger. There is no addition of counts into registers — HLL is not m frequency counters.
 
-**estimate:** quét toàn bộ registers, cộng 2^(−rank) bằng Math.scalb, tính alpha_m và raw estimator; khi raw nhỏ và còn bucket trống thì dùng Linear Counting.
+**`estimate`:** scans all registers, sums `2^(−rank)` via `Math.scalb`, applies `alpha_m` for the raw estimator; when raw is small and empty buckets remain, switches to Linear Counting.
 
-**mergeFrom:** kiểm p và seed trước khi max từng thanh ghi. Việc tương thích **hash algorithm, encoding và chuẩn hóa** được đảm bảo bởi cùng class/phiên bản demo; production phải kiểm thêm version/protocol nếu có nhiều dịch vụ.
+**`mergeFrom`:** validates matching p and seed before taking elementwise `max`. Matching **hash algorithm, encoding, and normalization** is ensured by using the same class/demo version; production should check explicit versions/protocols across services.
 
-**sameRegisters:** so mảng byte, dùng để xác nhận các tính chất đại số; nó không so estimate làm tròn, vì hai sketch khác register vẫn có thể tình cờ có cùng estimate.
-
-**Seed:** dùng cố định để output tái lập. Không được diễn giải seed cố định làm các bit có phân phối lý tưởng trước một đối thủ biết thuật toán.
-
-### 12.4. Mã không triển khai những gì?
-
-Đây không phải HLL++ đầy đủ:
-- Không có sparse representation/bias table của HLL++.
-- Không có large-range correction khi cardinality tiệm cận không gian 64-bit.
-- Không có serialize/deserialize và versioned merge protocol.
-- Không có thread-safety cho cập nhật đồng thời.
-- Không có TTL/delete chính xác hoặc sliding-window event-time.
-- Không có chứng minh phân phối lý tưởng của FNV+fmix.
+**`sameRegisters`:** compares byte arrays to verify algebraic properties rather than comparing rounded estimates, since two distinct register arrays can coincidentally yield the same estimate.
+
+**Seed:** fixed for reproducible output. Never interpret a fixed seed as making bits ideally distributed against an adversary knowing the algorithm.
+
+### 12.4. What Does the Code Omit?
+
+This is not full HLL++:
+- No sparse representation or empirical bias tables from HLL++.
+- No large-range correction when cardinality approaches 64-bit hash space.
+- No serialization/deserialization or versioned merge protocol.
+- No thread-safety for concurrent updates.
+- No TTL, exact deletion, or event-time sliding windows.
+- No proof of ideal bit distribution for FNV+fmix.
 
-Các giới hạn này cần ghi nhận khi tái sử dụng bài code trong một hệ thống lớn, nhất là dữ liệu đối kháng hoặc số lượng sketch khổng lồ.
+Keep these limitations in mind when adapting the code for large-scale systems, especially adversarial data or huge sketch fleets.
 
-## 13. Kiểm thử HLL như thế nào?
+## 13. How Should HLL Be Tested?
 
-Vì HLL là thuật toán xác suất, một test đơn lẻ kiểu **assert estimate == exact** là không phù hợp, trừ những trường hợp đặc biệt như luồng rỗng.
+Because HLL is probabilistic, a single naive **`assert estimate == exact`** test is inappropriate, except for special cases like an empty stream.
 
-Cần tách hai loại kiểm thử:
+Separate two testing categories:
 
-### 13.1. Tính chất xác định phải đúng tuyệt đối
+### 13.1. Deterministic Properties That Must Always Hold
 
-Đây là các bất biến **không được phép sai**:
-1. Cùng khóa nạp nhiều lần không đổi registers.
-2. Đảo thứ tự nạp không đổi registers.
-3. Merge(A,B) có registers bằng một sketch nạp toàn bộ A và B theo cùng hash/seed/p.
-4. Merge(A,B)=Merge(B,A) ở mức registers.
-5. Merge(A,A)=A.
-6. Merge kết hợp ba sketches có cùng registers.
-7. Không register nào giảm sau add/merge.
-8. Mọi rank đều nằm trong [0,65-p].
-9. Dữ liệu rỗng trả estimate0 sau small-range correction.
-10. Merge precision/seed không tương thích phải bị từ chối.
-11. Estimate là số hữu hạn và không âm trong miền đầu vào demo.
-12. Cùng String hợp lệ, cùng seed cho cùng hash và cùng trạng thái sketch.
+These are invariants **never allowed to fail**:
+1. Adding the same key repeatedly does not alter registers.
+2. Reordering insertions does not alter registers.
+3. `Merge(A,B)` has registers identical to a single sketch fed all of A and B under the same hash/seed/p.
+4. `Merge(A,B)=Merge(B,A)` at the register level.
+5. `Merge(A,A)=A`.
+6. Merging three sketches associatively yields identical registers.
+7. No register ever decreases after `add` or `merge`.
+8. Every rank stays within `[0,65-p]`.
+9. Empty data returns estimate 0 after small-range correction.
+10. Merging mismatched precision/seed is rejected.
+11. Estimates are finite and nonnegative across the demo domain.
+12. Same valid `String` and seed yield the same hash and sketch state.
 
-Các bất biến này nên được kiểm tra bằng property-based tests với seed tái lập và nhiều luồng có khóa trùng. Một lỗi ở bất kỳ bất biến nào thường là lỗi implementation, **không thể biện hộ bằng “sai số xác suất”**.
+Verify these via property-based tests with reproducible seeds and duplicate-heavy streams. Any failure here indicates an implementation bug, **never excusable as "probabilistic error."**
 
-### 13.2. Sai số estimator phải kiểm tra thống kê
+### 13.2. Estimator Error Must Be Tested Statistically
 
-Với nhiều tập khóa phân biệt đã biết chính xác D:
-- Sinh dữ liệu với các seed/hàm hash phù hợp.
-- Tính \(\hat D\) từ sketch.
-- Đo \((\hat D-D)/D\) khi D>0.
-- Tổng hợp **bias**, sample standard deviation và quantiles.
-- So với kỳ vọng RSE ở cardinality tương ứng, tránh đòi một lần đo nằm trong ±RSE.
+Across many distinct-key sets with known exact D:
+- Generate datasets with appropriate hashes/seeds.
+- Compute \(\hat D\) from the sketch.
+- Measure \((\hat D-D)/D\) for D>0.
+- Aggregate **bias**, sample standard deviation, and quantiles.
+- Compare against expected RSE for that cardinality, avoiding demanding any single draw fall within ±RSE.
 
-Mức sai số gần 1.04/√m là một tính chất **thống kê trong mô hình hash**, không phải kiểm thử từng instance đều phải đạt. Các dataset rất nhỏ, hash kém và chế độ gần bão hòa có thể có bias khác.
+The ~`1.04/√m` error level is a **statistical property under the hash model**, not a per-instance assertion. Very small datasets, weak hashes, and near-saturation regimes can exhibit different bias.
 
-### 13.3. Những bộ dữ liệu cần có
+### 13.3. Datasets to Include
 
-- Empty stream và một khóa lặp hàng trăm lần.
-- 2, 4, 10, 100, 1000, 10000 khóa phân biệt.
-- Khóa chung giữa nhiều partition; gộp theo các thứ tự khác nhau.
-- Chuỗi rỗng "" và khóa UTF-8 nhiều byte.
-- Khóa được viết hoa/thường hoặc khác Unicode normalization.
-- Các chuỗi dài, nhiều prefix giống nhau hoặc các số tăng liên tiếp.
-- precision p=4, p=10, p=16 và giá trị p ngoài giới hạn.
-- Seed giống và seed khác khi merge.
-- Rank cực đại khi suffix toàn 0 (có thể kiểm bằng một hàm cập nhật nhận hash thủ công trong test).
-- Đọc/ghi qua serialization nếu hệ thống thực tế triển khai.
+- Empty stream and one key repeated hundreds of times.
+- 2, 4, 10, 100, 1,000, 10,000 distinct keys.
+- Shared keys across partitions; merged in different orders.
+- Empty string `""` and multi-byte UTF-8 keys.
+- Keys differing only in letter case or Unicode normalization.
+- Long strings, shared-prefix strings, and consecutive integers.
+- Precisions p=4, p=10, p=16, and out-of-bounds p.
+- Matching and mismatched seeds on merge.
+- Maximum rank when suffix is all zeros (testable via an internal helper accepting a manual hash).
+- Round-trip serialization if used in a real system.
 
-Một test quan trọng: nếu hai streams đều có đúng 1000 khóa và 500 khóa trùng, union thật là 1500. HLL sau merge phải có **registers đúng như nạp union trực tiếp**, nhưng estimate có thể là 1481.40 theo ví dụ, không bắt buộc đúng 1500.
+An essential test: if two streams each have 1,000 keys with 500 overlapping, true union is 1,500. Merged HLL must have **registers identical to directly inserting the union**, while the estimate might be 1481.40 as in the demo rather than exactly 1,500.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-1. **Đếm số sự kiện N thay vì số phần tử phân biệt D.**
-2. **Dùng HashSet rồi gọi là HyperLogLog**, dù bộ nhớ vẫn tăng theo số khóa.
-3. **Giữ toàn bộ hash 64-bit** và gọi đó là HLL; HLL chỉ cần registers.
-4. **Không thống nhất định nghĩa identity** giữa các partition.
-5. **Hash bằng String.hashCode() 32-bit** nhưng dùng công thức và dải mong muốn của 64-bit mà không xem xét va chạm và phân phối.
-6. **Lấy p bit thấp cho bucket nhưng lại shift như thể lấy bit cao**, làm rho/index không nhất quán.
-7. **Dùng dịch phải có dấu >> thay vì >>>** khi lấy bucket cao.
-8. **Quên giới hạn rho=q+1** với suffix toàn 0.
-9. **Dùng phép cộng thay cho max** khi cập nhật thanh ghi, khiến duplicate bị đếm nhiều lần.
-10. **Dùng số lần xuất hiện của khóa làm register**, sai bản chất thuật toán.
-11. **Tính raw estimate cho luồng rỗng** rồi nhận kết quả xấp xỉ 0.7m.
-12. **Không áp dụng small-range correction** khi D rất nhỏ so với m.
-13. **Lấy log khi V=0**, dẫn tới vô hạn hoặc lỗi số học.
-14. **Tính 2^rank thay vì 2^(−rank)** trong mẫu số estimator.
-15. **Không dùng đúng alpha_m theo m**, tạo bias.
-16. **Khẳng định mọi bản HLL đều dùng đúng ngưỡng 5m/2**, bỏ khác biệt HLL++.
-17. **Lấy RSE làm sai số tối đa mỗi lần chạy**.
-18. **Tuyên bố estimate ±RSE là confidence interval chắc chắn 95%** mà không chứng minh phân phối.
-19. **Không xét lỗi hash/collision**, dù các register updates đúng.
-20. **Đổi seed/hash/encoding rồi merge sketches cũ**, làm hỏng union semantics.
-21. **Cộng estimate hai nhóm để ra distinct union**, đếm trùng khóa.
-22. **Trừ trực tiếp hai sketches để xử lý deletion/window**, không có phép trừ hợp lệ cho max-register sketch.
-23. **Ước lượng intersection bằng inclusion–exclusion rồi coi số âm là số phần tử thật**, bỏ qua nhiễu thống kê.
-24. **Quên nhiều nhóm tương đương nhiều bộ registers**, tiêu tốn RAM khi cardinality theo nhóm cao.
-25. **Gọi estimate O(1)** dù phải quét m thanh ghi.
-26. **Bỏ chi phí hash O(k) theo độ dài khóa**, chỉ đếm phần update bucket.
-27. **Thay HashSet oracle bằng HLL khác rồi kiểm tra cùng sai số**, không còn nguồn kiểm chứng chính xác.
-28. **Bắt estimate bằng exact D ở mọi test**, biến hành vi xác suất hợp lệ thành lỗi giả.
-29. **Chỉ test một seed hoặc một loại khóa**, không đo bias trên nhiều mẫu.
-30. **Không khóa phiên bản của sketch khi phân tán**, làm kết quả merge không thể tái tạo.
-31. **Không đồng bộ cập nhật nhiều thread**, làm rơi register max nếu race.
-32. **Không có chính sách late event/window** cho thống kê theo event time.
-33. **Dùng cùng một sketch mãi mãi cho sliding window**, giữ những khóa đã hết hạn.
-34. **Báo sai đơn vị 1KiB/12KiB**, bỏ overhead hoặc nhầm byte và bit.
-35. **Gọi HLL là bộ đếm chính xác**, dù thực chất là sketch xác suất.
+1. **Counting total events N instead of distinct elements D.**
+2. **Using a `HashSet` and calling it HyperLogLog**, even though memory scales with keys.
+3. **Keeping all 64-bit hashes** and calling it HLL; HLL needs only registers.
+4. **Inconsistent identity definitions** across partitions.
+5. **Hashing with 32-bit `String.hashCode()`** while applying 64-bit formulas and expectations without accounting for collisions and dispersion.
+6. **Using low p bits for bucket yet shifting as if using high bits**, making rho/index inconsistent.
+7. **Using signed right shift `>>` instead of `>>>`** when extracting the high bucket bits.
+8. **Forgetting to cap `rho=q+1`** for all-zero suffixes.
+9. **Using addition instead of `max`** on register updates, multi-counting duplicates.
+10. **Storing key occurrence counts in registers**, misunderstanding the algorithm.
+11. **Evaluating raw estimate on an empty stream** and getting ~0.7m.
+12. **Skipping small-range correction** when D is tiny relative to m.
+13. **Taking log when V=0**, causing infinity or arithmetic faults.
+14. **Computing `2^rank` instead of `2^(−rank)`** in the estimator denominator.
+15. **Not selecting the right `alpha_m` for m**, introducing bias.
+16. **Claiming every HLL uses threshold `5m/2`**, ignoring HLL++ differences.
+17. **Treating RSE as the maximum error per run**.
+18. **Claiming `estimate ± RSE` is a 95% confidence interval** without distribution proofs.
+19. **Ignoring hash collisions/weakness**, even if register updates are bug-free.
+20. **Changing seed/hash/encoding and merging old sketches**, corrupting union semantics.
+21. **Adding two group estimates to get union distinct count**, double-counting overlaps.
+22. **Directly subtracting two sketches to handle deletions/windows**, as max-register sketches lack valid subtraction.
+23. **Estimating intersection via inclusion–exclusion and treating negative values as real counts**, ignoring statistical noise.
+24. **Forgetting many groups mean many register arrays**, blowing up RAM at high group cardinality.
+25. **Calling `estimate` O(1)** when it scans m registers.
+26. **Ignoring O(k) key-hashing cost**, counting only the bucket update.
+27. **Replacing the `HashSet` oracle with another HLL and checking they match**, losing ground truth.
+28. **Asserting `estimate == exact D` in every test**, turning valid probabilistic variance into false failures.
+29. **Testing only one seed or one key pattern**, failing to measure bias across samples.
+30. **Not versioning sketches in distributed setups**, making merges non-reproducible.
+31. **Unsynchronized multi-threaded updates**, dropping register maxes under races.
+32. **Lacking late-event/window policies** for event-time statistics.
+33. **Reusing one sketch forever for a sliding window**, retaining expired keys.
+34. **Misreporting units 1KiB/12KiB**, omitting overhead or mixing bytes and bits.
+35. **Calling HLL an exact counter**, when it is a probabilistic sketch.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** HyperLogLog dùng để làm gì?
+**Q1.** What is HyperLogLog used for?
 
-**Đáp án:** Ước lượng số khóa phân biệt D trong một luồng bằng bộ nhớ nhỏ cố định theo precision, không lưu mọi khóa.
+**Answer:** Estimating distinct key count D in a stream using small memory fixed by precision, without storing all keys.
 
-**Câu 2.** HLL khác HashSet thế nào?
+**Q2.** How does HLL differ from `HashSet`?
 
-**Đáp án:** HashSet đếm chính xác nhưng nhớ các khóa; HLL giữ một mảng thanh ghi nhỏ và trả estimate có sai số thống kê.
+**Answer:** `HashSet` counts exactly by storing keys; HLL keeps a small register array and returns an estimate with statistical error.
 
-**Câu 3.** p=10 có bao nhiêu thanh ghi?
+**Q3.** How many registers does p=10 have?
 
-**Đáp án:** \(m=2^{10}=1024\).
+**Answer:** \(m=2^{10}=1024\).
 
-**Câu 4.** Để chọn bucket dùng bit nào của hash trong demo?
+**Q4.** Which bits of the hash pick the bucket in the demo?
 
-**Đáp án:** p bit cao của hash 64-bit.
+**Answer:** The high p bits of the 64-bit hash.
 
-**Câu 5.** Rho là gì?
+**Q5.** What is rho?
 
-**Đáp án:** Vị trí bit 1 đầu tiên của phần suffix hash, tính từ 1; suffix toàn 0 có rho=q+1.
+**Answer:** The 1-based position of the first 1 bit in the hash suffix; an all-zero suffix has rho=q+1.
 
-**Câu 6.** Rank lớn nhất khi p=10 và hash 64-bit?
+**Q6.** What is the largest rank when p=10 with a 64-bit hash?
 
-**Đáp án:** 64−10+1=55.
+**Answer:** 64−10+1=55.
 
-**Câu 7.** Mỗi lần add cập nhật thanh ghi thế nào?
+**Q7.** How does each `add` update a register?
 
-**Đáp án:** M[j]=max(M[j],rho).
+**Answer:** `M[j]=max(M[j],rho)`.
 
-**Câu 8.** Vì sao khóa lặp không làm thay đổi sketch?
+**Q8.** Why do duplicate keys leave the sketch unchanged?
 
-**Đáp án:** Hash, bucket và rho giống nhau; phép max với giá trị cũ là lũy đẳng.
+**Answer:** Hash, bucket, and rho are identical; taking `max` against the existing value is idempotent.
 
-**Câu 9.** Công thức raw estimate?
+**Q9.** What is the raw estimate formula?
 
-**Đáp án:** \(\alpha_m m^2/\sum_j 2^{-M[j]}\).
+**Answer:** \(\alpha_m m^2/\sum_j 2^{-M[j]}\).
 
-**Câu 10.** Vì sao luồng rỗng cần hiệu chỉnh?
+**Q10.** Why does an empty stream need correction?
 
-**Đáp án:** Raw estimator khi mọi thanh ghi bằng 0 vẫn gần 0.7m, không phải 0.
+**Answer:** When all registers are 0, the raw estimator still gives ~0.7m instead of 0.
 
-**Câu 11.** Small-range correction dùng công thức nào?
+**Q11.** Which formula does small-range correction use?
 
-**Đáp án:** \(m\ln(m/V)\), với V số registers bằng 0, khi raw nhỏ và V>0.
+**Answer:** \(m\ln(m/V)\), where V is the count of zero registers, when raw is small and V>0.
 
-**Câu 12.** RSE xấp xỉ của HLL?
+**Q12.** What is HLL's approximate RSE?
 
-**Đáp án:** \(1.04/\sqrt m\) với các giả thiết thống kê phù hợp.
+**Answer:** \(1.04/\sqrt m\) under suitable statistical assumptions.
 
-**Câu 13.** p=10 có RSE khoảng bao nhiêu?
+**Q13.** Roughly what RSE does p=10 give?
 
-**Đáp án:** 3,25% (độ lệch chuẩn tương đối, không phải sai số tối đa).
+**Answer:** 3.25% (relative standard deviation, not maximum error).
 
-**Câu 14.** Muốn chia đôi RSE cần tăng m thế nào?
+**Q14.** To halve RSE, how must m change?
 
-**Đáp án:** Tăng số registers lên khoảng gấp bốn, tức p tăng 2.
+**Answer:** Quadruple register count, i.e., increase p by 2.
 
-**Câu 15.** Merge hai HLL cho union bằng công thức nào?
+**Q15.** How are two HLLs merged for union?
 
-**Đáp án:** Max từng register tương ứng, với cùng precision và hash configuration.
+**Answer:** Elementwise `max` of corresponding registers, given matching precision and hash configuration.
 
-**Câu 16.** Vì sao không cộng estimate A+B?
+**Q16.** Why not just add `estimate(A)+estimate(B)`?
 
-**Đáp án:** Hai nhóm có thể có khóa trùng, nên cộng estimate gần như đếm trùng; cần merge sketches.
+**Answer:** The two groups may share overlapping keys, so adding estimates double-counts; merge sketches instead.
 
-**Câu 17.** Hai sketches khác seed có nên merge không?
+**Q17.** Should two sketches with different seeds be merged?
 
-**Đáp án:** Không, vì cùng khóa có thể đến bucket/rho khác nhau; phải dùng cùng hash family/seed/canonicalization.
+**Answer:** No, because the same key can map to different buckets/rho; hash family, seed, and canonicalization must match.
 
-**Câu 18.** Có thể xóa một khóa khỏi HLL gốc không?
+**Q18.** Can a key be deleted from basic HLL?
 
-**Đáp án:** Không bằng phép toán đơn giản; register chỉ giữ maximum, mất thông tin khóa/nguồn.
+**Answer:** Not via simple operations; registers keep only maxima, discarding key/source info.
 
-**Câu 19.** HLL có hỗ trợ cửa sổ trượt tự động không?
+**Q19.** Does HLL automatically support sliding windows?
 
-**Đáp án:** Không; thường cần sketches theo bucket thời gian và cơ chế bỏ bucket hết hạn hoặc một cấu trúc phù hợp hơn.
+**Answer:** No; time-bucketed sketches with bucket expiration or a specialized structure are typically needed.
 
-**Câu 20.** Vì sao output union=1481.40 khi union thật 1500 không phải bug?
+**Q20.** Why is `union=1481.40` when true union is 1500 not a bug?
 
-**Đáp án:** HLL trả estimate xác suất; sai số có thể khác 0. Tính chất bắt buộc là merge registers giống insert union trực tiếp, không phải estimate bằng D thật.
+**Answer:** HLL returns a probabilistic estimate; nonzero error is expected. The mandatory invariant is that merged registers match directly inserting the union, not that estimate equals true D.
 
-**Câu 21.** Có thể dùng HLL để liệt kê mọi userId đã thấy không?
+**Q21.** Can HLL list all `userId`s seen so far?
 
-**Đáp án:** Không; sketches không lưu danh sách khóa.
+**Answer:** No; sketches do not store key lists.
 
-**Câu 22.** Trong Java, phép >>> dùng để làm gì?
+**Q22.** What is `>>>` used for in Java?
 
-**Đáp án:** Lấy p bit cao của long hash bằng dịch phải không dấu, tránh sign extension.
+**Answer:** Extracting the high p bits of the `long` hash via unsigned right shift, avoiding sign extension.
 
-**Câu 23.** Test nào phải luôn PASS bất kể sai số thống kê?
+**Q23.** Which tests must always PASS regardless of statistical error?
 
-**Đáp án:** Duplicate idempotence, order independence, merge associative/commutative/idempotent và register equality với union trực tiếp.
+**Answer:** Duplicate idempotence, order independence, merge associativity/commutativity/idempotence, and register equality with direct union.
 
-**Câu 24.** RSE 3,25% có nghĩa mọi estimate sai dưới 3,25% không?
+**Q24.** Does 3.25% RSE mean every estimate is within 3.25%?
 
-**Đáp án:** Không; đó là đại lượng độ lệch chuẩn tương đối, không phải deterministic worst-case guarantee.
+**Answer:** No; it is a relative standard deviation measure, not a deterministic worst-case guarantee.
 
-**Câu 25.** Bản Java đã là HLL++ production-ready chưa?
+**Q25.** Is the Java code already production-ready HLL++?
 
-**Đáp án:** Chưa. Nó thiếu sparse/bias correction nâng cao, serialization, đồng bộ, window management và một hash production đã kiểm định.
+**Answer:** Not yet. It lacks sparse/advanced bias corrections, serialization, concurrency control, window management, and a vetted production hash.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**Bài 1 — Thay precision:** chạy p=8,10,12,14 với cùng tập user-0..user-1499, giữ hash/seed như nhau. Ghi m, estimate, relative error so với HashSet và RSE lý thuyết. Không kết luận “p lớn luôn gần hơn” từ một lần chạy; đo qua nhiều seed.
+**Exercise 1 — Varying precision:** run p=8, 10, 12, 14 on the same set `user-0..user-1499`, keeping hash/seed fixed. Record m, estimate, relative error vs. `HashSet`, and theoretical RSE. Do not conclude "larger p is always closer" from one run; measure across many seeds.
 
-**Bài 2 — Kiểm thử merge ba nhóm:** tạo A chứa user-0..user-999, B chứa user-500..user-1499, C chứa user-1200..user-1999. Kiểm tra hai cách (A merge B) merge C và A merge (B merge C) cho **cùng thanh ghi**, rồi đối chiếu với sketch nạp trực tiếp 2000 khóa.
+**Exercise 2 — Three-way merge check:** build A with `user-0..user-999`, B with `user-500..user-1499`, C with `user-1200..user-1999`. Verify `(A merge B) merge C` and `A merge (B merge C)` yield **identical registers**, and match a sketch fed all 2,000 keys directly.
 
-**Bài 3 — Hash consistency:** đổi seed của sketch B và thử merge; mã phải bác bỏ. Giải thích tại sao việc bỏ kiểm tra seed có thể gây estimate sai dù hai arrays cùng kích thước.
+**Exercise 3 — Hash consistency:** change sketch B's seed and attempt merging; code must reject it. Explain why skipping the seed check produces bogus estimates even when arrays have equal size.
 
-**Bài 4 — Dữ liệu Unicode:** thử các khóa Unicode, chuỗi rỗng, chữ hoa/thường và các dạng normalize khác nhau. Chốt định nghĩa identity theo yêu cầu nghiệp vụ trước khi so với HashSet.
+**Exercise 4 — Unicode data:** test Unicode keys, empty strings, case variations, and differing normalization forms. Fix business identity rules before comparing with `HashSet`.
 
-**Bài 5 — Sliding window:** tạo 6 sketches, mỗi sketch lưu distinct keys trong một bucket 10 phút. Để hỏi distinct của 1 giờ gần nhất, merge 6 bucket thích hợp. Mô tả sai số ở ranh giới nếu cửa sổ bắt đầu giữa một bucket.
+**Exercise 5 — Sliding window:** create 6 sketches, each tracking distinct keys in a 10-minute bucket. To query the last 1 hour, merge the 6 buckets. Describe boundary error when a window starts mid-bucket.
 
-**Bài 6 — Đo hiệu năng:** so HashSet và HLL với 10^3,10^4,10^5 khóa; đo thời gian add, query, peak memory. Phân biệt thời gian hash O(k), add O(1) sau hash, estimate O(m). Không dùng một lần chạy để đưa ra kết luận thống kê.
+**Exercise 6 — Performance measurement:** compare `HashSet` and HLL on 10^3, 10^4, 10^5 keys; measure add time, query time, and peak memory. Separate O(k) hashing, O(1) post-hash add, and O(m) estimate. Never draw statistical conclusions from a single run.
 
-**Bài 7 — Trường hợp lệch:** tự tạo một hàm hash tệ luôn trả cùng 64-bit. Thấy rằng cả triệu khóa chỉ cập nhật tối đa một register; giải thích vì sao sai lệch không nằm ở công thức alpha mà ở giả thiết hash.
+**Exercise 7 — Degenerate case:** construct a terrible hash function always returning the same 64-bit value. Observe that millions of keys update at most one register; explain why the error stems from broken hash assumptions rather than the `alpha` formula.
 
-## 17. Tài liệu tham khảo và phạm vi áp dụng
+## 17. References and Scope of Applicability
 
 - Philippe Flajolet, Éric Fusy, Olivier Gandouet, Frédéric Meunier (2007), *HyperLogLog: the analysis of a near-optimal cardinality estimation algorithm*. DOI: https://doi.org/10.46298/dmtcs.3545.
 - Stefan Heule, Marc Nunkesser, Alexander Hall (2013), *HyperLogLog in Practice: Algorithmic Engineering of a State of the Art Cardinality Estimation Algorithm*. DOI: https://doi.org/10.1145/2452376.2452456.
 
-Bản demo theo **cơ chế HLL cơ bản**, có alpha_m và linear counting khi ít phần tử, để người học có thể đọc và chạy trọn vẹn một class Java 17. Những triển khai HLL++ hiện đại có thêm hiệu chỉnh bias, biểu diễn sparse và các tối ưu lớn; không nên so sánh chính xác từng chữ số giữa hai implementation mà không biết phiên bản estimator/hash của chúng.
+The demo follows the **basic HLL mechanism** with `alpha_m` and Linear Counting at low counts so learners can read and run a single complete Java 17 class. Modern HLL++ implementations add empirical bias corrections, sparse representations, and major optimizations; do not compare digit-by-digit outputs between two implementations without knowing their estimator and hash versions.
 
-**Ghi nhớ:** HyperLogLog đếm gần đúng **số khóa phân biệt**, không đếm số sự kiện. Mỗi khóa được hash 64-bit, p bit đầu chọn bucket, suffix quyết định rho; register cập nhật bằng **max**, rồi ước lượng bằng \(\alpha_m m^2/\sum2^{-M[j]}\) và hiệu chỉnh linear counting khi nhỏ. Với m=2^p, RSE gần **1,04/√m**, không phải cận sai số chắc chắn. Merge union bằng **max từng register** là chính xác ở cấp sketch nếu cùng hash/seed/precision; cardinality estimate sau merge vẫn có sai số. Để dùng trong hệ thống thật, phải kiểm soát **hash quality, identity, phiên bản sketch, chi phí lưu nhiều nhóm và window semantics**.
+**Takeaway:** HyperLogLog approximately counts **distinct keys**, not event counts. Each key is hashed to 64 bits; the first p bits pick a bucket and the suffix determines rho; registers update via **`max`**, then estimate via \(\alpha_m m^2/\sum2^{-M[j]}\) with Linear Counting correction at small counts. With m=2^p, RSE is near **1.04/√m**, not a guaranteed error cap. Merging unions via **elementwise register `max`** is exact at the sketch level given identical hash/seed/precision; merged cardinality estimates still carry error. In real systems, control **hash quality, key identity, sketch versioning, multi-group storage cost, and window semantics**.

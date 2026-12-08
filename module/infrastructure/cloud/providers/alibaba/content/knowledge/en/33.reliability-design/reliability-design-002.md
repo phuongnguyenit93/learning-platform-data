@@ -1,69 +1,69 @@
-# Thiết kế stateless và tách trạng thái khỏi compute
+# Stateless Design and Decoupling State From Compute
 
-## 1. Vấn đề: một Pod bị thay thế, dữ liệu nghiệp vụ có còn không?
+## 1. The Problem: When a Pod Is Replaced, Does Business Data Survive?
 
-Trong mô-đun **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS, RDS/PolarDB cho tới ACK, container, serverless, tích hợp sự kiện và quan sát hệ thống. Ở chương **Thiết kế độ tin cậy**, một nguyên tắc quan trọng là **không để tính đúng đắn hoặc tính liên tục của nghiệp vụ phụ thuộc vào một process, Pod hay ECS instance cụ thể**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud spanning accounts, RAM, VPC, ECS, OSS, RDS/PolarDB, ACK, containers, serverless, event integration, and observability. In the **Reliability Design** chapter, a core principle is **never tying business correctness or continuity to a specific process, Pod, or ECS instance**.
 
-Giả sử `orders-api` được viết bằng Java/Spring Boot, triển khai thành ba replica trên **Container Service for Kubernetes (ACK)**. Phía trước là **Application Load Balancer (ALB)**; ứng dụng xử lý giỏ hàng, tạo đơn qua **ApsaraDB RDS/PolarDB**, lưu hóa đơn ở **Object Storage Service (OSS)** và phát sự kiện tới **ApsaraMQ**. Khi ACK tự động thay thế một Pod, hoặc HPA tăng từ 3 lên 8 Pod, điều gì xảy ra với phiên đăng nhập, giỏ hàng, file đang tải lên, thông điệp chưa được xác nhận và giao dịch đang xử lý?
+Suppose `orders-api` is written in Java/Spring Boot and deployed with three replicas on **Container Service for Kubernetes (ACK)**. Fronted by an **Application Load Balancer (ALB)**, the application handles shopping carts, creates orders via **ApsaraDB RDS/PolarDB**, stores invoices in **Object Storage Service (OSS)**, and publishes events to **ApsaraMQ**. When ACK automatically replaces a Pod, or HPA scales from 3 to 8 Pods, what happens to login sessions, shopping carts, files mid-upload, unacknowledged messages, and in-flight transactions?
 
-Một dịch vụ **stateless** không có nghĩa là *không có dữ liệu*. Nó có nghĩa là **mỗi replica có thể tiếp nhận request hợp lệ mà không cần đọc trạng thái độc quyền nằm trong RAM hoặc filesystem của replica trước đó**. Trạng thái cần bền vững hoặc cần chia sẻ được quản lý bởi hệ thống có hợp đồng về tính nhất quán, khả dụng và vòng đời riêng: database, distributed cache/session store, object storage, message broker hoặc persistent storage thích hợp.
+A **stateless** service does not mean *data-free*. It means **any replica can serve any valid request without reading exclusive state held in the RAM or filesystem of a previous replica**. State that must persist or be shared is managed by systems with dedicated contracts for consistency, availability, and lifecycle: databases, distributed caches/session stores, object storage, message brokers, or appropriate persistent storage.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **stateless compute**, trạng thái tạm thời trong request và trạng thái phải sống lâu hơn vòng đời instance.
-2. Phân loại **session, cart, order, upload, job progress, event và cache** để chọn nơi lưu trên Alibaba Cloud.
-3. Giải thích tại sao **ALB sticky session** chỉ giải quyết định tuyến tạm thời, không thay thế external session store.
-4. Dùng **Spring Session + Redis/Tair** để chia sẻ `HttpSession` giữa các replica; hiểu lựa chọn token stateless và các đánh đổi bảo mật.
-5. Thiết kế **idempotency, concurrency control, database transaction, transactional outbox và consumer deduplication** khi có retry/failover.
-6. Tách file khỏi disk của Pod bằng **OSS** hoặc sử dụng **NAS/PVC** đúng mục đích; quản lý upload chưa hoàn tất.
-7. Cấu hình **ACK Deployment, readiness, graceful shutdown, rolling update, HPA** để Pod có thể bị thay thế an toàn.
-8. Đánh giá HA, backup/restore, failure domain, SLI/SLO, chi phí và thử các tình huống Pod mất đột ngột.
+1. Distinguish **stateless compute**, request-local transient state, and state that must outlive an instance lifecycle.
+2. Classify **sessions, carts, orders, uploads, job progress, events, and caches** to choose the right storage on Alibaba Cloud.
+3. Explain why **ALB sticky sessions** only solve temporary routing, not external session storage.
+4. Use **Spring Session + Redis/Tair** to share `HttpSession` across replicas, and understand stateless token options and security trade-offs.
+5. Design **idempotency, concurrency control, database transactions, transactional outbox, and consumer deduplication** across retries and failovers.
+6. Offload files from Pod disks using **OSS** or use **NAS/PVC** appropriately, while managing incomplete uploads.
+7. Configure **ACK Deployments, readiness, graceful shutdown, rolling updates, and HPA** so Pods can be safely replaced.
+8. Evaluate HA, backup/restore, failure domains, SLI/SLO, cost, and test abrupt Pod loss scenarios.
 
-Ví dụ dùng **Java 17/21, Spring Boot 3.x, ACK, ALB, Tair (Redis OSS-compatible), RDS/PolarDB và OSS**. Các tính năng, billing, network và quota cần xác minh theo region, edition, runtime phiên bản cụ thể; tên tài nguyên, giá trị SLO và số replica trong bài chỉ là ví dụ phục vụ thực hành.
+Examples use **Java 17/21, Spring Boot 3.x, ACK, ALB, Tair (Redis OSS-compatible), RDS/PolarDB, and OSS**. Specific features, billing, networking, and quotas must be verified for your exact region, edition, and runtime version; resource names, SLO values, and replica counts here are illustrative for practice.
 
-## 2. Stateless đúng nghĩa: state tồn tại ở đâu và sống bao lâu?
+## 2. Truly Stateless: Where Does State Live and for How Long?
 
-Một **instance state** là dữ liệu chỉ có ý nghĩa khi một process tồn tại; một **shared/authoritative state** là dữ liệu mọi replica phải nhìn thấy và/hoặc có trách nhiệm giữ bền vững.
+**Instance state** is data meaningful only while a single process exists; **shared/authoritative state** is data every replica must see and/or is responsible for persisting durably.
 
-| Loại trạng thái | Ví dụ | Mức bền vững | Vị trí nên lưu | Có được mất khi Pod chết? |
+| State type | Examples | Durability level | Recommended location | Can it be lost if a Pod dies? |
 | --- | --- | --- | --- | --- |
-| **Request-local** | Biến Java cục bộ, trace span, request validation | Một lần gọi | Stack/heap hiện tại | **Có**, nếu request fail và client retry an toàn. |
-| **Reusable cache** | Product catalog snapshot, metadata từ DB | Có thể tái tạo | Local cache hoặc Tair/Redis | Có, nếu cache miss được xử lý và nguồn gốc còn. |
-| **User session** | Session ID → trạng thái đăng nhập, CSRF context | Trong thời hạn phiên | Tair/Redis-backed Spring Session, hoặc token có kiểm soát | **Không** nên mất chỉ vì replica chết. |
-| **Shopping cart** | Các mặt hàng và số lượng chưa checkout | Theo cam kết nghiệp vụ | RDS/PolarDB là nguồn bền vững; Tair có thể cache hoặc lưu tạm theo yêu cầu | Tùy contract; thường **không** nên mất khi Pod bị thay thế. |
-| **Domain transaction** | Order ID, payment status, inventory reservation | Bền vững, có kiểm soát giao dịch | RDS/PolarDB (source of truth) | **Không** sau khi transaction đã commit. |
-| **File/object** | Invoice PDF, ảnh sản phẩm, tài liệu đính kèm | Bền vững theo retention | OSS; NAS nếu cần POSIX/shared filesystem | **Không** sau khi upload được xác nhận thành công. |
-| **Job/workflow progress** | Job ID, trạng thái ETL/fulfillment | Bền vững qua retry/restart | RDS/PolarDB + ApsaraMQ/queue | **Không**, nếu đã nhận công việc. |
-| **Processing lease/lock** | Quyền đang xử lý job, leader election | Ngắn hạn, có expiry/fencing | Queue lease, DB lock hoặc distributed coordinator phù hợp | Có thể mất; phải có recovery, fencing và timeout. |
-| **Logs/traces/metrics** | Request logs, exception stack, spans | Theo retention/audit policy | SLS, ARMS, Managed Prometheus | Không chỉ lưu ở local disk. |
-| **Secrets/config** | DB credential, RAM role, feature flags | Theo chính sách bảo mật | KMS Secrets Manager, RAM/STS, ConfigMap chứa **non-secret** | Không phụ thuộc disk/ENV cố định của một Pod. |
+| **Request-local** | Local Java variables, trace spans, request validation | Single invocation | Current stack/heap | **Yes**, provided the request fails cleanly and clients can retry safely. |
+| **Reusable cache** | Product catalog snapshots, DB metadata | Regenerable | Local cache or Tair/Redis | Yes, if cache misses are handled and the source of truth remains intact. |
+| **User session** | Session ID → login state, CSRF context | Session lifetime | Tair/Redis-backed Spring Session, or controlled tokens | **Should not** be lost merely because a replica dies. |
+| **Shopping cart** | Items and quantities prior to checkout | Per business contract | RDS/PolarDB as durable source; Tair can cache or stage temporarily per requirements | Depends on contract; typically **should not** vanish on Pod replacement. |
+| **Domain transaction** | Order ID, payment status, inventory reservation | Durable, transaction-controlled | RDS/PolarDB (source of truth) | **No** once the transaction has committed. |
+| **File/object** | Invoice PDFs, product images, attachments | Durable per retention | OSS; NAS if POSIX/shared filesystem is required | **No** once upload has been confirmed successful. |
+| **Job/workflow progress** | Job ID, ETL/fulfillment state | Durable across retries/restarts | RDS/PolarDB + ApsaraMQ/queue | **No**, once work has been accepted. |
+| **Processing lease/lock** | Active job processing right, leader election | Short-lived, with expiry/fencing | Queue lease, DB lock, or suitable distributed coordinator | Can be lost; must have recovery, fencing, and timeouts. |
+| **Logs/traces/metrics** | Request logs, exception stacks, spans | Per retention/audit policy | SLS, ARMS, Managed Prometheus | Must not live solely on local disk. |
+| **Secrets/config** | DB credentials, RAM roles, feature flags | Per security policy | KMS Secrets Manager, RAM/STS, ConfigMaps holding **non-secrets** | Must not depend on a single Pod's fixed disk/ENV. |
 
-**Lưu local không hoàn toàn sai.** Buffer trong bộ nhớ, connection pool, L1 cache, temporary file là bình thường nếu mất chúng **không vi phạm hợp đồng nghiệp vụ** và hệ thống có thể tạo lại. Điều cần tránh là trạng thái **duy nhất** của giỏ hàng hoặc đơn đã cam kết chỉ tồn tại trong `static Map`, `HttpSession` mặc định của Tomcat hoặc `/tmp` của một Pod.
+**Local storage is not inherently wrong.** In-memory buffers, connection pools, L1 caches, and temporary scratch files are fine as long as losing them **does not violate business contracts** and the system can reconstruct them. What must be avoided is keeping the **sole copy** of a shopping cart or committed order inside a `static Map`, default Tomcat `HttpSession`, or a Pod's `/tmp`.
 
-### 2.1. Phân biệt ba nghĩa dễ lẫn
+### 2.1. Distinguishing Three Commonly Confused Terms
 
-- **Stateless service:** request có thể đến bất kỳ replica khỏe mạnh nào. Replica không cần truy cập RAM hoặc local disk của replica xử lý request trước.
-- **Stateless protocol/authentication:** client gửi thông tin đủ xác thực mỗi request, chẳng hạn bearer token đã ký. Không đồng nghĩa **toàn bộ ứng dụng** không có business state.
-- **Stateful storage/service:** RDS, Tair, OSS, broker... chịu trách nhiệm quản lý dữ liệu. **Tách state khỏi compute không loại bỏ state**; nó chuyển state sang hệ thống có khả năng HA, consistency, retention và backup thích hợp.
+- **Stateless service:** requests can land on any healthy replica. A replica never needs access to the RAM or local disk of whichever replica handled the prior request.
+- **Stateless protocol/authentication:** the client sends sufficient authentication data per request, such as a signed bearer token. This does **not** mean the **entire application** has no business state.
+- **Stateful storage/service:** RDS, Tair, OSS, brokers, etc. own data management. **Decoupling state from compute does not eliminate state**; it moves state into systems built with appropriate HA, consistency, retention, and backup capabilities.
 
-Một token JWT ký hợp lệ có thể làm tầng **xác thực request** ít cần session store hơn, nhưng nếu cần vô hiệu hóa phiên ngay, kiểm tra account disabled, xoay khóa hoặc giới hạn thiết bị, vẫn phải có state bổ sung hoặc thời hạn token ngắn. Đừng tuyên bố “dùng JWT là không cần backend state” trong mọi chính sách bảo mật.
+A valid signed JWT can reduce the need for a session store at the **request authentication** layer, yet immediate session revocation, disabled-account checks, key rotation, or device limits still require supplementary backend state or short token lifetimes. Never claim "using JWT means no backend state is needed" across all security policies.
 
-### 2.2. Kiểm tra bất biến (invariant) để quyết định
+### 2.2. Invariant Checks to Guide Placement
 
-Trước khi đưa một biến vào Redis hay database, hỏi:
+Before placing a variable in Redis or a database, ask:
 
-1. Nếu Pod chết **ngay sau thao tác**, người dùng có chấp nhận dữ liệu bị mất không?
-2. Hai request đồng thời trên **hai replica khác nhau** có cần nhìn cùng giá trị không?
-3. Trạng thái cần tồn tại bao lâu: mili-giây, 30 phút, 7 ngày hay 7 năm?
-4. Có thao tác cập nhật nguyên tử, optimistic locking hoặc unique constraint không?
-5. Có cần backup/restore, audit, retention và encryption không?
-6. Chi phí lưu/đọc/tác động khi store không khả dụng là gì?
+1. If the Pod dies **immediately after this operation**, will users tolerate losing the data?
+2. Do concurrent requests hitting **two different replicas** need to see the same value?
+3. How long must the state survive: milliseconds, 30 minutes, 7 days, or 7 years?
+4. Are atomic updates, optimistic locking, or unique constraints required?
+5. Are backup/restore, auditing, retention, and encryption required?
+6. What are the storage/read costs and the impact if the store becomes unavailable?
 
-Nếu câu trả lời liên quan đến **tiền, tồn kho, quyền truy cập hoặc cam kết giao dịch**, thường không phù hợp để Redis cache hoặc in-memory map làm **nguồn sự thật duy nhất**, trừ khi sản phẩm Redis/Tair và cấu hình persistence/consistency đã được thiết kế cụ thể và rủi ro được chấp thuận.
+If the answers involve **money, inventory, access permissions, or transactional commitments**, it is usually inappropriate to use a Redis cache or in-memory map as the **sole source of truth**, unless the specific Redis/Tair product and its persistence/consistency configuration have been explicitly engineered and the risks accepted.
 
-## 3. Kiến trúc tham khảo trên Alibaba Cloud
+## 3. Reference Architecture on Alibaba Cloud
 
 ```mermaid
 flowchart TB
@@ -92,23 +92,23 @@ flowchart TB
     W -. "telemetry" .-> L
 ```
 
-Trong kiến trúc này:
+In this architecture:
 
-- **ALB** phân phối request đến một Pod khỏe mạnh; session data không buộc request trở lại Pod cũ.
-- **ACK Deployment** có thể scale, restart hoặc dời Pod giữa node/zone mà không mất đơn hàng hay session được chia sẻ.
-- **Tair** phù hợp cho session/cache có thời hạn, nhưng vẫn có failure modes, eviction, timeouts và failover; lựa chọn HA phù hợp.
-- **RDS/PolarDB** là nguồn giao dịch bền vững với atomicity/isolation theo cấu hình database; mỗi replica có pool riêng nên cần sizing tổng số connection.
-- **OSS** giữ object bền vững, có API theo key chứ không phải ổ đĩa gắn với một container.
-- **ApsaraMQ** tách công việc bất đồng bộ khỏi request và hỗ trợ retry; consumer phải xử lý duplicate an toàn.
-- **SLS/ARMS/Prometheus** tập trung telemetry để mất Pod không làm mất toàn bộ chứng cứ cần điều tra.
+- **ALB** distributes requests across healthy Pods; session data does not pin requests back to an old Pod.
+- **ACK Deployment** can scale, restart, or reschedule Pods across nodes/zones without losing orders or shared sessions.
+- **Tair** fits time-bounded sessions/caches, though it still exhibits failure modes, eviction, timeouts, and failovers; select appropriate HA.
+- **RDS/PolarDB** acts as the durable transactional store with database-configured atomicity/isolation; since each replica maintains its own pool, total connection counts must be sized.
+- **OSS** retains durable objects accessed via key-based APIs rather than a disk attached to a single container.
+- **ApsaraMQ** decouples asynchronous work from requests and handles retries; consumers must safely handle duplicates.
+- **SLS/ARMS/Prometheus** centralize telemetry so Pod loss does not erase forensic evidence needed for investigation.
 
-Một **stateless API tier** vẫn có thể phụ thuộc một Tair instance hoặc một RDS cluster: đây là **new shared dependency**. Thiết kế HA/backup, connection/retry/backpressure của các state stores là phần bắt buộc của độ tin cậy, không được bỏ qua vì Pod đã stateless.
+A **stateless API tier** can still depend on a single Tair instance or RDS cluster: that becomes a **new shared dependency**. Designing HA/backups and connection/retry/backpressure handling for state stores is a mandatory part of reliability, never something to skip just because Pods are stateless.
 
-## 4. Sticky session: giải pháp chuyển tiếp, không phải lớp lưu state
+## 4. Sticky Sessions: A Transitional Routing Workaround, Not a State Layer
 
-**ALB session persistence** (sticky session) chuyển những request từ cùng client về cùng backend theo cookie, thay vì để bộ cân bằng tải chọn tự do. Tài liệu ALB hiện hành có lựa chọn **insert cookie** hoặc **rewrite cookie**, với các giới hạn theo edition/server group. Đây là một cách giảm thay đổi cho ứng dụng legacy đang giữ `HttpSession` trong bộ nhớ Pod, nhưng **không bảo vệ state khi Pod chết, bị drain hoặc scale-in**.
+**ALB session persistence** (sticky sessions) routes requests from the same client to the same backend using a cookie rather than letting the load balancer pick freely. Current ALB documentation offers **insert cookie** or **rewrite cookie** options, subject to edition and server group constraints. This minimizes code changes for legacy apps storing `HttpSession` in Pod memory, yet **does not protect state when a Pod dies, drains, or scales in**.
 
-### 4.1. Điều gì xảy ra khi dùng sticky session?
+### 4.1. What Happens With Sticky Sessions?
 
 ```mermaid
 sequenceDiagram
@@ -126,55 +126,55 @@ sequenceDiagram
     Note over U,P2: User appears logged out / cart disappears
 ```
 
-| Cơ chế | Khi Pod A còn khỏe | Khi Pod A mất | Khi scale-out |
+| Mechanism | While Pod A is healthy | When Pod A is lost | During scale-out |
 | --- | --- | --- | --- |
-| Tomcat local `HttpSession` + ALB sticky | Có vẻ ổn | Session có thể mất hoặc cần login lại | Client cũ vẫn dồn vào Pod A, tải lệch. |
-| Shared session store qua Tair | Mọi Pod đọc cùng session | Pod B tiếp tục đọc session (nếu Tair còn sẵn sàng) | Pod mới xử lý request của client cũ. |
-| Bearer token ngắn hạn đã ký | Các Pod verify bằng cùng trust keys | Pod B verify được token | Dễ chia tải; vẫn phải xử lý revoke/refresh/authorization. |
+| Local Tomcat `HttpSession` + ALB sticky | Appears fine | Session may be lost or require re-login | Existing clients stay pinned to Pod A, skewing load. |
+| Shared session store via Tair | Every Pod reads the same session | Pod B keeps reading the session (while Tair is up) | New Pods immediately serve existing clients. |
+| Short-lived signed bearer token | Pods verify with shared trust keys | Pod B verifies the token | Scales evenly; still must handle revocation/refresh/authorization. |
 
-**Sticky không phải luôn vô dụng.** Nó có thể hữu ích như tối ưu routing/cache locality hoặc bước chuyển tiếp cho ứng dụng legacy, kể cả các kết nối nâng cấp lâu dài. Tuy nhiên **không dùng sticky làm cơ chế bảo đảm correctness**, và phải test hậu quả khi backend bị thay thế. Theo tài liệu ALB cập nhật 2026, tính năng session persistence **không hỗ trợ trên ALB Extensible Edition**, và có những điều kiện khác cho server group/zone; cần kiểm tra edition thực tế thay vì mặc định có sẵn. [ALB Session Persistence](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-session-persistence-1).
+**Stickiness is not always useless.** It can be helpful as a routing/cache-locality optimization or migration bridge for legacy apps, including long-lived upgraded connections. However, **never rely on stickiness for correctness**, and always test the impact of backend replacement. Per ALB documentation updated in 2026, session persistence **is not supported on ALB Extensible Edition**, alongside other server group/zone constraints; check your actual edition rather than assuming availability. [ALB Session Persistence](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-session-persistence-1).
 
-### 4.2. Bài test để phát hiện phụ thuộc sticky
+### 4.2. Test to Detect Sticky Dependencies
 
-1. Có hai Pod A/B chạy cùng version với các trace IDs khác nhau.
-2. Client đăng nhập hoặc thêm giỏ hàng rồi giữ session cookie.
-3. Tắt session persistence tại ALB **trong môi trường test**, gửi luân phiên request tới cả A/B.
-4. Nếu bị logout, mất cart hoặc trả dữ liệu khác nhau, service có **replica-local state**.
-5. Kill/drain Pod vừa phục vụ client để kiểm chứng khả năng tiếp tục ở replica còn lại.
+1. Run two Pods A and B on the same version emitting distinct trace IDs.
+2. Have a client log in or add items to a cart and retain the session cookie.
+3. Disable session persistence on the ALB **in a test environment**, then alternate requests across A and B.
+4. If the user is logged out, loses the cart, or sees inconsistent data, the service holds **replica-local state**.
+5. Kill or drain the Pod that last served the client to verify seamless continuation on the surviving replica.
 
-Đừng test bằng cách tắt sticky trên production khi chưa có change plan; hành động này có thể gây logout diện rộng.
+Never test this by turning off stickiness in production without a change plan; doing so can trigger widespread user logouts.
 
-## 5. Chọn kho lưu trữ cho từng loại state
+## 5. Choosing the Right Store for Each Type of State
 
-| Công nghệ | Dữ liệu phù hợp | Consistency/availability cần xét | Không nên lạm dụng |
+| Technology | Suitable data | Consistency/availability considerations | What not to misuse it for |
 | --- | --- | --- | --- |
-| **Tair (Redis OSS-compatible)** | Shared session, TTL cache, counter/rate limiting tạm thời, ephemeral coordination có điều kiện | HA master-replica, failover/reconnect, TTL/eviction, Redis transaction/atomic commands | Nguồn sự thật duy nhất cho đơn hàng thanh toán nếu không có thiết kế durability đã được chứng minh. |
-| **RDS / PolarDB** | Orders, payments, inventory reservation, user profile, persistent cart, outbox/idempotency records | ACID transactions, constraints, locks/replication/failover, backup/PITR | Lưu session hàng chục MB hoặc binary files lớn không cần thiết. |
-| **OSS** | Image, invoice PDF, uploads, reports, model artifacts | Atomic object operations, strong read-after-write sau PUT thành công, versioning/retention | Thay database giao dịch nhiều record; update một phần bytes như shared POSIX file. |
-| **File Storage NAS/PVC** | Legacy app cần shared POSIX filesystem, file locks, thư mục được dùng từ nhiều Pod | RWX support theo storage class/CSI, NFS semantics và coordination | Mọi state chỉ vì muốn giữ đường dẫn `/data`; chia sẻ file không tự giải quyết transaction race. |
-| **ApsaraMQ** | Work queued, integration events, deferred processing | At-least-once delivery, consumer retries/DLQ, ordering theo mode, duplicate handling | Coi message broker là database truy vấn trạng thái đơn hàng. |
-| **Local memory/EmptyDir** | Buffer, temporary extracted files, cache có thể tái tạo, scratch | Mất khi Pod bị xóa (EmptyDir); memory còn có thể mất khi container restart | Session/carts/orders đã cam kết hoặc upload đã trả success. |
-| **KMS + RAM/STS** | Secret và workload identity | Secret rotation/refresh, permissions và audit | Lưu plaintext bí mật trong image/env của mọi replica. |
+| **Tair (Redis OSS-compatible)** | Shared sessions, TTL caches, temporary counters/rate limiting, conditional ephemeral coordination | Master-replica HA, failover/reconnects, TTL/eviction, Redis transactions/atomic commands | Sole source of truth for paid orders without a proven durability design. |
+| **RDS / PolarDB** | Orders, payments, inventory reservations, user profiles, persistent carts, outbox/idempotency records | ACID transactions, constraints, locks/replication/failover, backup/PITR | Unnecessarily storing tens of MB per session or large binary blobs. |
+| **OSS** | Images, invoice PDFs, uploads, reports, model artifacts | Atomic object operations, strong read-after-write after successful PUT, versioning/retention | Replacing a multi-record transactional DB or doing partial byte updates like a shared POSIX file. |
+| **File Storage NAS/PVC** | Legacy apps requiring shared POSIX filesystems, file locks, directories shared by multiple Pods | RWX support per storage class/CSI, NFS semantics and coordination | Storing all state just to keep `/data` paths; shared files do not solve transaction races. |
+| **ApsaraMQ** | Queued work, integration events, deferred processing | At-least-once delivery, consumer retries/DLQs, mode-specific ordering, duplicate handling | Treating the message broker as a database queried for order status. |
+| **Local memory/EmptyDir** | Buffers, temporarily extracted files, regenerable caches, scratch data | Lost when the Pod is deleted (`EmptyDir`); memory can vanish on container restart | Committed sessions/carts/orders or uploads already confirmed successful. |
+| **KMS + RAM/STS** | Secrets and workload identities | Secret rotation/refresh, permissions, and auditing | Storing plaintext secrets inside container images or every replica's env. |
 
-### 5.1. Tair/Redis không có nghĩa “không bao giờ mất dữ liệu”
+### 5.1. Tair/Redis Does Not Mean "Zero Data Loss"
 
-Tair có loại **high availability** dùng master và replica, cũng có loại/triển khai khác như standalone. **Failover có độ trễ, có thể ngắt connection, làm client phải retry hoặc phát sinh timeout**. Replication có thể bất đồng bộ tùy edition nên cần xem RPO và persistence thực tế. TTL, `maxmemory`/eviction, expiring keys và thao tác xóa nhầm đều có thể làm mất session/cache.
+Tair offers **high availability** master-replica instances as well as standalone options. **Failover introduces latency, drops connections, and forces clients to retry or hit timeouts.** Replication can be asynchronous depending on edition, so examine actual RPO and persistence settings. TTLs, `maxmemory`/eviction, key expiration, and accidental deletes can all drop sessions or cached data.
 
-Theo tài liệu Tair, nên kết nối qua **instance endpoint** (DNS) thay vì pin VIP/IP, vì VIP có thể thay đổi khi maintenance hoặc resize. [Tair endpoints](https://www.alibabacloud.com/help/en/redis/user-guide/view-endpoints), [Tair high availability](https://www.alibabacloud.com/help/en/redis/product-overview/standard-master-replica-instances).
+Per Tair documentation, connect using the **instance endpoint** (DNS) instead of pinning a VIP/IP, as VIPs can change during maintenance or resizing. [Tair endpoints](https://www.alibabacloud.com/help/en/redis/user-guide/view-endpoints), [Tair high availability](https://www.alibabacloud.com/help/en/redis/product-overview/standard-master-replica-instances).
 
-Không mặc định cache hit là dữ liệu đúng: với product price, cart hoặc inventory phải xác định **source of truth, TTL, invalidation và versioning**. Cấu hình cache-aside cũng cần xét thundering herd, stale data và transaction commit.
+Never assume a cache hit is always accurate: for product prices, carts, or inventory, define **source of truth, TTL, invalidation, and versioning**. Cache-aside designs must also account for thundering herds, stale reads, and transaction commits.
 
-### 5.2. RDS/PolarDB vẫn có giới hạn công suất
+### 5.2. RDS/PolarDB Still Has Capacity Limits
 
-Mỗi Pod có connection pool `maximumPoolSize` riêng. Nếu HPA tăng 4 → 20 Pod với Hikari `maximumPoolSize=20`, số connection tiềm năng của **API tier** tăng từ 80 lên **400**, chưa tính workers và admin tasks. RDS không tự tăng connection limit chỉ vì ACK scale nhanh. Cần sizing pool, backpressure, HPA max, DB connection limits và timeout.
+Every Pod maintains its own `maximumPoolSize`. If HPA scales from 4 → 20 Pods with Hikari `maximumPoolSize=20`, potential connections from the **API tier** jump from 80 to **400**, excluding workers and admin tasks. RDS does not automatically raise its connection limit just because ACK scales quickly. Size pools, backpressure, HPA max replicas, DB connection limits, and timeouts carefully.
 
-Với RDS High-availability Edition, primary/secondary hỗ trợ failover nhưng client vẫn có thể gặp **ngắt kết nối tạm**, transaction phải retry có kiểm soát, và HA edition không đồng nhất với read scaling. Theo tài liệu chính thức, RDS HA secondary chủ yếu là **standby** chứ không tự trở thành read replica cho client. Xem [RDS High-availability Edition](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition).
+With RDS High-availability Edition, primary/secondary supports failover, yet clients still experience **brief disconnections**, transactions must retry safely, and HA edition does not equal read scaling. Per official documentation, the RDS HA secondary acts primarily as a **standby**, not automatically as a client-facing read replica. See [RDS High-availability Edition](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition).
 
-## 6. Spring Boot: chuyển `HttpSession` sang Tair/Redis
+## 6. Spring Boot: Moving `HttpSession` to Tair/Redis
 
-Khi ứng dụng dùng servlet `HttpSession`, mặc định phiên có thể nằm trong memory của servlet container. **Spring Session** thay lớp lưu này bằng repository Redis: sau khi một Pod tạo session, Pod khác có thể đọc cùng session từ Tair (Redis OSS-compatible) nếu dùng cùng namespace, serialization và credential.
+When an application uses servlet `HttpSession`, sessions default to servlet container memory. **Spring Session** replaces that store with a Redis repository: after one Pod creates a session, another Pod can read the exact same session from Tair (Redis OSS-compatible) given matching namespace, serialization, and credentials.
 
-### 6.1. Dependency Maven với Spring Boot BOM
+### 6.1. Maven Dependencies With Spring Boot BOM
 
 ```xml
 <dependencies>
@@ -193,9 +193,9 @@ Khi ứng dụng dùng servlet `HttpSession`, mặc định phiên có thể n�
 </dependencies>
 ```
 
-Trong Spring Boot 3.x, starter Spring Session Redis và auto-configuration thay `HttpSession` bằng Redis-backed repository. **Không** cần đồng thời thêm `@EnableRedisHttpSession` nếu dùng auto-configuration mặc định; việc thêm annotation có thể thay cách cấu hình và cần kiểm tra. [Spring Boot: Spring Session](https://docs.spring.io/spring-boot/reference/web/spring-session.html).
+In Spring Boot 3.x, the Spring Session Redis starter and auto-configuration replace `HttpSession` with a Redis-backed repository. Do **not** simultaneously add `@EnableRedisHttpSession` if relying on default auto-configuration; adding the annotation can alter configuration behavior and requires verification. [Spring Boot: Spring Session](https://docs.spring.io/spring-boot/reference/web/spring-session.html).
 
-### 6.2. `application.yml`: secret giữ bên ngoài artifact
+### 6.2. `application.yml`: Keeping Secrets Out of Artifacts
 
 ```yaml
 spring:
@@ -228,13 +228,13 @@ server:
         path: /
 ```
 
-**Đây là cấu hình ví dụ:** dùng endpoint Tair thật từ console, xác minh port/username/TLS theo instance/proxy/edition. `TAIR_PASSWORD` ở đây là runtime env placeholder để minh họa wiring, **không** khuyến nghị lưu plaintext trong ConfigMap/manifest hoặc CI logs; production nên dùng **KMS Secrets Manager + RAM role/ACK RRSA** qua cơ chế inject/reload được phê duyệt. `server.servlet.session.cookie.secure=true` yêu cầu HTTPS từ phía client; ALB có thể terminate TLS nên cần cấu hình và tin cậy forwarded headers/proxy chain phù hợp.
+**This is an illustrative configuration:** substitute the real Tair endpoint from the console and verify port/username/TLS settings per instance, proxy, and edition. `TAIR_PASSWORD` here is a runtime env placeholder illustrating wiring; storing plaintext in ConfigMaps/manifests or CI logs is **not** recommended—production should use **KMS Secrets Manager + RAM roles/ACK RRSA** via approved injection/reload mechanisms. `server.servlet.session.cookie.secure=true` requires client-side HTTPS; since ALB may terminate TLS, configure and trust forwarded headers/proxy chains appropriately.
 
-Nếu instance Tair không hỗ trợ TLS tại endpoint đang dùng hoặc thông số SSL khác theo phiên bản driver, cần thay kết nối được phê duyệt trong private VPC, **không** tắt kiểm tra TLS mà vẫn gửi dữ liệu nhạy cảm qua public network.
+If the Tair instance endpoint does not support TLS or SSL parameters vary by driver version, switch to an approved private VPC connection—**never** disable TLS verification while sending sensitive data over public networks.
 
-Spring Session Redis có thể dùng mặc định **Java serialization** cho attributes; điều này gây vấn đề khi nâng version class hoặc triển khai canary hai versions đồng thời. Hạn chế session attrs thành **ID/primitive/DTO có version**, hoặc cấu hình JSON serializer tương thích có allowlist types và thử deserialize cẩn thận. Không cất toàn bộ JPA entity, object graph lớn, security secrets hay file nhị phân trong session.
+Spring Session Redis may default to **Java serialization** for attributes, causing compatibility breakage during class upgrades or dual-version canaries. Restrict session attributes to **versioned IDs/primitives/DTOs**, or configure a compatible JSON serializer with an explicit type allowlist and test deserialization carefully. Never store full JPA entities, large object graphs, security secrets, or binary files inside sessions.
 
-### 6.3. Controller demo: cùng phiên đi qua nhiều Pod
+### 6.3. Demo Controller: Same Session Across Pods
 
 ```java
 import jakarta.servlet.http.HttpSession;
@@ -252,7 +252,7 @@ public class SessionDemoController {
     public ResponseEntity<Void> rememberCart(
             @RequestParam String cartId,
             HttpSession session) {
-        // Chỉ lưu ID, dữ liệu cart bền vững nên ở RDS/PolarDB.
+        // Store only the ID; durable cart data belongs in RDS/PolarDB.
         session.setAttribute("cartId", cartId);
         return ResponseEntity.noContent().build();
     }
@@ -267,9 +267,9 @@ public class SessionDemoController {
 }
 ```
 
-**Demo chỉ minh họa session behavior**, không có authentication/authorization, không được đưa public trực tiếp. Trong ứng dụng thật, `cartId` phải được kiểm tra **thuộc user đang đăng nhập** trong database trước khi đọc/chỉnh cart. Nếu chỉ tin vào `cartId` trong cookie/session mà không kiểm tra ownership, có thể tạo IDOR.
+**This demo illustrates session behavior only**—it lacks authentication/authorization and must not be exposed publicly as-is. In a real application, `cartId` must be verified **to belong to the logged-in user** in the database before reading or modifying the cart. Trusting a `cartId` in a cookie/session without ownership checks introduces IDOR vulnerabilities.
 
-Một kiểm thử thủ công ở staging, với endpoint HTTPS và cookie jar:
+Manual staging test using an HTTPS endpoint and a cookie jar:
 
 ```bash
 curl --fail-with-body -c cookies.txt -b cookies.txt \
@@ -278,35 +278,35 @@ curl --fail-with-body -c cookies.txt -b cookies.txt \
   "https://staging.example.invalid/demo/cart"
 ```
 
-Đặt endpoint staging có **chứng chỉ TLS hợp lệ** trước khi thử; không dùng `curl -k` để bỏ qua kiểm tra certificate. File `cookies.txt` có session cookie nhạy cảm; tránh commit/upload file, dùng thư mục tạm và xóa sau test. Tùy cookie policy, HTTP client và SameSite/Secure, endpoint cần HTTPS và forwarded header chính xác.
+Ensure the staging endpoint has a **valid TLS certificate** before testing; do not use `curl -k` to bypass certificate verification. `cookies.txt` holds sensitive session cookies; avoid committing or uploading it, keep it in a temporary directory, and delete it afterward. Depending on cookie policies, HTTP clients, and SameSite/Secure settings, the endpoint requires HTTPS and proper forwarded headers.
 
-Kết quả mong đợi: request sau đọc lại `cartId=test-123` **dù backend Pod đã đổi**. Một bài test đầy đủ phải xác định Pod đã thay đổi thật (qua traces/service metadata) chứ không chỉ gọi hai lần vào cùng Pod. **Tắt sticky session** ở ALB test để tránh che lỗi, và thử xóa một Pod sau khi POST để xác minh session nằm trong Tair.
+Expected outcome: the second request reads back `cartId=test-123` **even when routed to a different backend Pod**. A thorough test verifies that the serving Pod actually changed (via traces or service metadata) rather than accidentally hitting the same Pod twice. **Disable sticky sessions** on the test ALB so bugs aren't masked, and delete a Pod after the POST to confirm the session persists in Tair.
 
-### 6.4. Session auth và cookie security
+### 6.4. Session Auth and Cookie Security
 
-- Cookie session ID là bearer credential; dùng `HttpOnly`, `Secure`, `SameSite` phù hợp, TLS, CSRF protection với cookie-based auth, rotate session ID sau đăng nhập.
-- Không đặt password, access token của hệ thống khác, dữ liệu nhạy cảm không cần thiết trong session attrs.
-- Dùng TTL vừa đủ và chính sách **logout/invalidate**; khi account disabled/role đổi, cần cơ chế thu hồi quyền được áp dụng ở tất cả replicas.
-- Một Tair outage có thể ảnh hưởng toàn bộ session-based login. Chọn hành vi **fail closed** cho thao tác nhạy cảm; không tự fallback sang anonymous hoặc local session mà làm quyền không nhất quán.
-- Nếu dùng JWT, cân nhắc token ngắn hạn, refresh token server-side hoặc revocation lists; JWT không tự vô hiệu khi user logout nếu verifier không kiểm tra trạng thái tương ứng.
+- A session cookie ID is a bearer credential; apply `HttpOnly`, `Secure`, appropriate `SameSite`, TLS, CSRF protection for cookie-based auth, and session ID rotation upon login.
+- Never place passwords, third-party access tokens, or unnecessary sensitive data inside session attributes.
+- Use reasonable TTLs and explicit **logout/invalidation** policies; when an account is disabled or roles change, enforce revocation across all replicas.
+- A Tair outage can disrupt all session-based logins. Choose **fail-closed** behavior for sensitive actions; never silently fall back to anonymous or local sessions that create inconsistent permissions.
+- If using JWTs, consider short lifetimes paired with server-side refresh tokens or revocation lists; JWTs do not automatically invalidate on logout unless verifiers check corresponding state.
 
-## 7. Tách domain state: order, cart, idempotency và giao dịch
+## 7. Decoupling Domain State: Orders, Carts, Idempotency, and Transactions
 
-Session store hỗ trợ liên tục phiên, **không thay thế database nghiệp vụ**. Với đơn hàng, giá trị đúng sau khi tạo đơn phải tồn tại sau khi API Pod chết, database instance failover hoặc worker restart.
+A session store preserves session continuity, **but never replaces the business database**. For orders, committed state after order creation must survive API Pod crashes, database failovers, and worker restarts.
 
-### 7.1. Nguyên tắc source of truth
+### 7.1. Source of Truth Principles
 
-- `orders`, `order_items`, `inventory_reservations` nằm trong RDS/PolarDB, có transactions và constraints.
-- `cart` có thể ở RDS để không mất qua TTL/eviction; Tair lưu snapshot cache có version/TTL nếu throughput yêu cầu.
-- `idempotency_keys` gắn user/operation/request fingerprint/status/result để xử lý retry mà không tạo hai đơn.
-- `outbox_events` nằm cùng database với thay đổi đơn, giúp thu hồi publish MQ bị gián đoạn.
-- `session` lưu ID và trạng thái web ngắn hạn trong Tair, không thành nơi lưu giao dịch.
+- `orders`, `order_items`, and `inventory_reservations` live in RDS/PolarDB, backed by transactions and constraints.
+- `cart` can reside in RDS so it is not evicted via TTL; Tair can cache versioned snapshots with a TTL if throughput demands it.
+- `idempotency_keys` bind user/operation/request fingerprint/status/result so retries never create duplicate orders.
+- `outbox_events` sit in the same database alongside order changes, enabling recovery of interrupted MQ publishes.
+- `session` holds short-lived web IDs and UI context in Tair—never transactional records.
 
-### 7.2. Retry là chắc chắn xảy ra, nên thao tác phải idempotent
+### 7.2. Retries Will Happen, So Operations Must Be Idempotent
 
-Giả sử client gửi `POST /api/orders`, API commit đơn vào RDS nhưng response bị mất do ALB timeout. Client retry đến **Pod khác**. Nếu service chỉ dùng in-memory `processedRequests` trên Pod A, Pod B không biết request đã xử lý và có thể tạo **hai đơn/trừ tiền hai lần**.
+Suppose a client sends `POST /api/orders`, the API commits the order to RDS, and the response is lost due to an ALB timeout. The client retries to **another Pod**. If the service only tracked `processedRequests` in memory on Pod A, Pod B has no knowledge of the completed request and may create **a duplicate order or double charge**.
 
-Giải pháp: client cung cấp **Idempotency-Key** trong phạm vi nghiệp vụ, server lưu trong database với **unique constraint** theo tenant/user và operation. Những request cùng key và cùng nội dung trả **cùng kết quả** hoặc trạng thái phù hợp; cùng key nhưng payload khác phải bị từ chối.
+Solution: clients pass an **Idempotency-Key** scoped to the business operation, and the server persists it in the database with a **unique constraint** keyed by tenant/user and operation. Requests sharing the key and payload return **the same result** or appropriate status; requests reusing the key with a different payload must be rejected.
 
 ```sql
 CREATE TABLE order_requests (
@@ -338,46 +338,46 @@ CREATE TABLE outbox_events (
 );
 ```
 
-Đây là schema **minh họa MySQL-compatible**, cần migration tool, index, payload validation, timestamp precision, partition/retention và primary-key generation thực. `request_hash` không được chứa secrets hay PII; hash phải được tính trên canonical request representation và ngữ cảnh đúng để tránh false matches.
+This schema is **illustrative and MySQL-compatible**; real deployments need migration tooling, indexes, payload validation, timestamp precision, partitioning/retention, and primary-key generation. `request_hash` must never contain secrets or PII, and must be computed over a canonical request representation and scope to avoid false matches.
 
-**Một unique constraint không tự hoàn thành toàn bộ idempotency protocol**. Cần transaction xử lý đồng thời:
+**A unique constraint alone does not complete an idempotency protocol.** Concurrent transactions require:
 
-1. Claim key **một lần** bằng insert có unique constraint; hai Pods cùng insert → một thắng, một nhận duplicate-key.
-2. Trong cùng transaction, xác nhận idempotency record, ghi order và outbox; đảm bảo không commit order mà thiếu record kết quả.
-3. Request duplicate phải lấy trạng thái/kết quả đã commit; nếu bản gốc còn chạy thì trả `409/202` hoặc chờ có deadline, không tự thực hiện business side effect lần thứ hai.
-4. Cùng key nhưng khác `request_hash` phải trả lỗi hợp đồng; không coi là retry tương đương.
-5. Có retention policy; xóa idempotency record quá sớm có thể cho phép request cũ tạo thêm order.
+1. Claiming the key **atomically** via an insert protected by a unique constraint; if two Pods race, one wins and the other gets a duplicate-key error.
+2. Committing the idempotency record, order, and outbox in the same transaction so an order never commits without its result record.
+3. Having duplicate requests return the committed status/result; if the original request is still in flight, return `409`/`202` or wait within a bounded deadline without executing business side effects a second time.
+4. Rejecting requests that reuse the same key with a different `request_hash` as a contract violation rather than treating them as equivalent retries.
+5. Enforcing a retention policy; purging idempotency records too early allows stale retries to create extra orders.
 
-Không trả idempotent response dựa trên Redis cache **duy nhất** khi Redis có thể evict keys giữa hai request. Cache có thể giúp lookup nhanh, nhưng database constraint là lớp bảo vệ cuối cho giao dịch tài chính.
+Never serve idempotent responses solely from a Redis cache that can evict keys between requests. Caching can accelerate lookups, but database constraints provide the ultimate safeguard for financial transactions.
 
-### 7.3. Concurrency: lock local chỉ khóa một Pod
+### 7.3. Concurrency: Local Locks Only Lock One Pod
 
-Một đoạn `synchronized` trong Java hoặc `ReentrantLock` chỉ đồng bộ threads **trong cùng JVM**. Hai Pods có hai JVM, nên cùng lúc có thể cập nhật một tồn kho hoặc cùng gọi payment provider.
+Java `synchronized` blocks or `ReentrantLock` only synchronize threads **within the same JVM**. Two Pods run two separate JVMs, allowing both to decrement inventory or invoke a payment provider concurrently.
 
-Các lựa chọn:
+Options:
 
-| Mục đích | Kỹ thuật phù hợp | Lưu ý |
+| Purpose | Suitable technique | Notes |
 | --- | --- | --- |
-| Cập nhật record không bị lost update | SQL transaction + `SELECT ... FOR UPDATE` hoặc optimistic locking/`@Version` | Chọn isolation và retry deadlock/optimistic conflict an toàn. |
-| Đảm bảo không tạo bản ghi trùng | Unique index/constraint + transaction | App lock không thay unique index. |
-| Chỉ một worker nhận một job | MQ consumer protocol/lease và idempotent handler | Ack sau side effect đã commit, retry/visibility timeout hợp lý. |
-| Tác vụ batch leader | Lease có TTL và **fencing token** hoặc DB coordination | Distributed lock có thể hết hạn khi worker vẫn chạy; fencing chống stale holder. |
-| Đếm rate limit | Redis atomic counter/Lua phù hợp hoặc dịch vụ rate limiter | TTL, clock skew, shard/tenant, consistency và outage policy. |
+| Prevent lost updates on a record | SQL transaction + `SELECT ... FOR UPDATE` or optimistic locking/`@Version` | Pick proper isolation and safely retry deadlocks/optimistic conflicts. |
+| Prevent duplicate records | Unique index/constraint + transaction | App-level locks do not replace unique indexes. |
+| Ensure one worker handles a job | MQ consumer protocol/lease + idempotent handler | ACK after side effects commit; tune retry/visibility timeouts. |
+| Batch leader election | TTL lease + **fencing token** or DB coordination | Distributed locks can expire while a worker stalls; fencing stops stale holders. |
+| Rate limiting counters | Appropriate Redis atomic counter/Lua or rate-limiter service | Account for TTL, clock skew, shard/tenant isolation, consistency, and outage policy. |
 
-**Không** dùng distributed lock như giải pháp mặc định cho mọi thao tác: network partition, GC pause và lease expiry có thể khiến hai holders cùng tin mình đang giữ lock. Với dữ liệu giao dịch, DB constraints/version checks giúp kiểm tra correctness rõ ràng hơn.
+**Do not** default to distributed locks for every operation: network partitions, GC pauses, and lease expirations can leave two holders believing they hold the lock. For transactional data, DB constraints and version checks verify correctness far more cleanly.
 
-## 8. Transactional outbox: tránh dual write giữa database và MQ
+## 8. Transactional Outbox: Avoiding Dual Writes Between Database and MQ
 
-Ví dụ một request phải **tạo order ở RDS** và **phát sự kiện OrderCreated tới ApsaraMQ**. Nếu thực hiện:
+Suppose a request must **create an order in RDS** and **publish an OrderCreated event to ApsaraMQ**. Writing:
 
 ```text
 save(order) to RDS
 publish(OrderCreated) to ApsaraMQ
 ```
 
-thì có một khoảng lỗi giữa hai tác vụ: DB commit rồi Pod chết trước publish → order không có event. Nếu publish trước commit rồi DB rollback → consumer nhận event của order không tồn tại. Hai hệ thống **không** nằm chung một transaction RDS mặc định.
+leaves a failure window between the two calls: if the DB commits and the Pod crashes before publishing → the order lacks an event. If it publishes before committing and the DB rolls back → consumers receive an event for a non-existent order. By default, these two systems do **not** share a single RDS transaction.
 
-### 8.1. Ghi order + outbox atomically
+### 8.1. Writing Order + Outbox Atomically
 
 ```mermaid
 sequenceDiagram
@@ -402,9 +402,9 @@ sequenceDiagram
     W-->>Q: ACK after commit
 ```
 
-Nếu Pod chết sau DB commit, outbox record vẫn tồn tại; publisher có thể xử lý sau. Nếu publisher gửi xong nhưng chết trước khi đánh dấu `published`, có thể **gửi lại**, nên consumer vẫn phải idempotent.
+If the Pod crashes right after the DB commit, the outbox record persists and the publisher processes it later. If the publisher sends the event but crashes before marking it `published`, it may **re-send**, so consumers must still be idempotent.
 
-### 8.2. Mẫu Java service với transaction local
+### 8.2. Java Service Pattern With Local Transaction
 
 ```java
 import org.springframework.stereotype.Service;
@@ -423,37 +423,37 @@ public class OrderApplicationService {
 
     @Transactional
     public long createOrder(CreateOrderCommand command) {
-        // Idempotency key claim/lookup phải nằm trong cùng DB transaction
-        // và có UNIQUE constraint như phần 7.2.
+        // Idempotency key claim/lookup must happen inside this same DB transaction
+        // backed by a UNIQUE constraint as shown in section 7.2.
         Order order = orders.save(Order.from(command));
         outbox.save(OutboxEvent.orderCreated(order));
-        // Không publish tới MQ trực tiếp bên trong transaction này.
+        // Do not publish directly to MQ inside this transaction.
         return order.getId();
     }
 }
 ```
 
-Các kiểu `OrderRepository`, `OutboxRepository`, `CreateOrderCommand`, `Order`, `OutboxEvent` là **domain interfaces/classes giả định**. Đây là **khung kiến trúc**, không phải code chạy nguyên vẹn. Khi triển khai phải bổ sung xử lý idempotency tranh chấp, transaction isolation, event schema/version, outbox batch claiming, retries, DLQ, dedupe và cleanup.
+`OrderRepository`, `OutboxRepository`, `CreateOrderCommand`, `Order`, and `OutboxEvent` are **hypothetical domain interfaces/classes**. This is an **architectural skeleton**, not drop-in runnable code. Production implementations must add idempotency contention handling, transaction isolation, event schema/versioning, outbox batch claiming, retries, DLQs, deduplication, and cleanup.
 
-Alibaba Cloud **ApsaraMQ for RocketMQ** có semantics **at-least-once**, nghĩa là message có thể được phát lại khi ACK thất lạc hoặc consumer restart. Không hứa “exactly once” chỉ vì có broker; **hiệu quả exactly-once ở business level** phải được thiết kế bằng idempotency, transaction và constraints. [ApsaraMQ duplicate delivery](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-4-x-series/getting-started/can-apsaramq-for-rocketmq-ensure-that-no-duplicate-messages-are-sent-to-consumers).
+Alibaba Cloud **ApsaraMQ for RocketMQ** provides **at-least-once** semantics, meaning messages can be redelivered if ACKs are lost or consumers restart. Never promise "exactly once" solely because a broker is present; **business-level effectively-once behavior** must be engineered using idempotency, transactions, and constraints. [ApsaraMQ duplicate delivery](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-4-x-series/getting-started/can-apsaramq-for-rocketmq-ensure-that-no-duplicate-messages-are-sent-to-consumers).
 
-## 9. File và upload: chuyển khỏi `/tmp` sang OSS hoặc shared storage
+## 9. Files and Uploads: Moving Off `/tmp` to OSS or Shared Storage
 
-Một anti-pattern thường gặp là API nhận file, lưu vào `/tmp/uploads` của Pod, trả về `201 Created` và chỉ lưu đường dẫn local trong RDS. Khi Pod bị reschedule sang node khác, file không tồn tại nữa; dù request tạo object đã thành công, người dùng không thể tải về.
+A common anti-pattern occurs when an API receives a file, writes it to the Pod's `/tmp/uploads`, returns `201 Created`, and stores only the local file path in RDS. Once the Pod is rescheduled onto another node, the file vanishes; even though creation succeeded, users can no longer download it.
 
-### 9.1. Chọn OSS, NAS hay ephemeral disk
+### 9.1. Choosing OSS, NAS, or Ephemeral Disk
 
-| Nhu cầu | Lựa chọn | Vì sao |
+| Need | Choice | Why |
 | --- | --- | --- |
-| Lưu hóa đơn PDF, ảnh sản phẩm, attachment đã hoàn tất | **OSS private bucket** | Object bền vững theo key/retention, độc lập compute; API upload/download phù hợp. |
-| Cần POSIX directories, file locking hay shared workspace legacy | **File Storage NAS**, dùng CSI/PVC phù hợp trên ACK | Các Pods có thể mount cùng filesystem, nhưng phải xử lý concurrent writes và permission. |
-| Tạm giải nén ảnh, chuyển đổi PDF, mã hóa chunk | `emptyDir` hoặc local temporary disk | Có thể tái tạo; xóa khi Pod bị xóa, giới hạn dung lượng/quota. |
-| File lớn upload từ browser | OSS **presigned PUT URL**, form upload policy hoặc multipart upload | Browser upload trực tiếp mà không cần giữ payload dài trong Java Pod. |
-| Metadata và trạng thái file | **RDS/PolarDB** | Lưu object key, owner, checksum, trạng thái upload, kích cỡ và link với đơn hàng. |
+| Storing completed invoice PDFs, product images, attachments | **OSS private bucket** | Durable objects keyed independently of compute; tailored upload/download APIs. |
+| Requiring POSIX directories, file locks, or legacy shared workspace | **File Storage NAS**, via proper CSI/PVC on ACK | Multiple Pods mount the same filesystem, though concurrent writes and permissions require coordination. |
+| Temporary image unpacking, PDF conversion, chunk encryption | `emptyDir` or local temporary disk | Regenerable; deleted when the Pod is deleted, bounded by capacity/quotas. |
+| Large browser uploads | OSS **presigned PUT URL**, form upload policy, or multipart upload | Browser uploads directly without tying up Java Pod memory/connections for long payloads. |
+| File metadata and status | **RDS/PolarDB** | Stores object key, owner, checksum, upload status, size, and order link. |
 
-Tài liệu OSS xác nhận các thao tác object có **atomicity** và **strong consistency**: sau khi OSS trả PUT thành công, object có thể được đọc ngay. Tuy nhiên, **OSS PUT và RDS INSERT không tự tạo thành một transaction phân tán duy nhất**. Nếu RDS commit nhưng OSS upload chưa thành công hoặc ngược lại, cần state machine và reconciliation. [OSS consistency](https://www.alibabacloud.com/help/en/oss/terms-2).
+OSS documentation confirms object operations provide **atomicity** and **strong consistency**: once OSS returns success on a PUT, the object is immediately readable. However, **an OSS PUT and an RDS INSERT do not automatically form a single distributed transaction**. If RDS commits before OSS upload succeeds or vice versa, a state machine and reconciliation are needed. [OSS consistency](https://www.alibabacloud.com/help/en/oss/terms-2).
 
-### 9.2. Luồng upload trực tiếp từ client
+### 9.2. Direct-From-Client Upload Flow
 
 ```mermaid
 sequenceDiagram
@@ -472,28 +472,28 @@ sequenceDiagram
     A-->>U: File available
 ```
 
-Những điểm cần chú ý:
+Key considerations:
 
-1. **Backend tạo object key không đoán được** và gắn với tenant/user/record. Không tin nguyên `filename` từ client để tạo OSS key.
-2. Presigned URL có **TTL ngắn**, method/path/policy và quyền hạn tối thiểu; tránh để URL có chữ ký trong logs, browser analytics hoặc thông báo công khai.
-3. URL dạng PUT có thể **được dùng lại trong thời gian hiệu lực** và có thể overwrite nếu không có điều kiện chống ghi đè; dùng unique keys, kiểm soát `x-oss-forbid-overwrite` nếu phù hợp và xác minh yêu cầu ký.
-4. Sau upload, dùng `HEAD`/metadata/checksum để xác thực object thật sự tồn tại và phù hợp với **upload record thuộc user**. Không cho client chỉ truyền một object key bất kỳ rồi claim đã upload.
-5. Có cleanup cho trạng thái `PENDING` quá hạn và **incomplete multipart uploads**; object orphan sau DB rollback cần reconciliation.
-6. Bucket để private, bảo vệ bằng RAM roles/STS, OSS bucket policy, TLS, SSE/KMS phù hợp; không nhúng AccessKey dài hạn vào frontend.
+1. **Backend generates an unpredictable object key** bound to tenant/user/record. Never trust raw client `filename` inputs to construct OSS keys.
+2. Presigned URLs must have **short TTLs**, restricted methods/paths/policies, and minimal permissions; keep signed URLs out of logs, browser analytics, and public notifications.
+3. A PUT URL can be **reused within its validity window** and can overwrite objects unless guarded; use unique keys, enforce `x-oss-forbid-overwrite` where appropriate, and verify signed constraints.
+4. After upload, run `HEAD`/metadata/checksum verification to confirm the object actually exists and matches the **user's upload record**. Never allow a client to submit an arbitrary object key and claim ownership.
+5. Clean up expired `PENDING` records and **incomplete multipart uploads**; orphan objects left after DB rollbacks need reconciliation.
+6. Keep buckets private, protected by RAM roles/STS, OSS bucket policies, TLS, and SSE/KMS; never embed long-lived AccessKeys in frontends.
 
-Khi thiết kế callback, kiểm tra tải concurrency và upload size; một request upload 4 GB không nên giữ kết nối JVM/ALB hàng chục phút nếu OSS direct upload có thể xử lý. Với multipart, theo dõi upload ID, part numbers, complete/abort và retry có checksum. [OSS presigned upload](https://www.alibabacloud.com/help/en/oss/user-guide/upload-files-using-presigned-urls).
+When designing callbacks, evaluate concurrency and upload sizes; a 4 GB upload should not hold a JVM/ALB connection open for tens of minutes when OSS direct upload handles it cleanly. For multipart uploads, track upload IDs, part numbers, completion/abort, and checksummed retries. [OSS presigned upload](https://www.alibabacloud.com/help/en/oss/user-guide/upload-files-using-presigned-urls).
 
-### 9.3. Vì sao NAS không tự làm ứng dụng stateless?
+### 9.3. Why NAS Alone Does Not Make an Application Stateless
 
-NAS cho phép nhiều Pods cùng đọc/ghi thư mục, nhưng **share filesystem không tương đương share transaction/lock semantics của RDS**. Nếu hai Pods cùng append vào một JSON file chứa cart, dữ liệu có thể bị race hoặc corruption nếu không có locking/atomic operations đúng. NAS thích hợp cho workload cần filesystem, nhưng **business state cần transaction** thì RDS/PolarDB thường rõ ràng hơn.
+NAS allows multiple Pods to read/write a shared directory, yet **a shared filesystem does not provide RDS-style transaction or locking semantics**. If two Pods concurrently append to a cart JSON file, data can race or corrupt without explicit locking or atomic operations. NAS suits workloads genuinely needing POSIX filesystems, whereas **transactional business state** belongs in RDS/PolarDB.
 
-Với ACK, chọn StorageClass/CSI phù hợp và access mode `ReadWriteMany` khi cần; kiểm tra edition/zone/VPC/mount targets và thực tế NFS behavior. Một số storage types chỉ hỗ trợ `ReadWriteOnce` cho một node, không thể coi mọi PVC đều mount trên mọi Pod. [ACK NAS volume overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/nas-volume-overview-2/).
+On ACK, select the appropriate StorageClass/CSI and `ReadWriteMany` access mode when needed; verify edition, zone, VPC, mount targets, and real NFS behavior. Some storage types support only `ReadWriteOnce` on a single node, so never assume every PVC mounts across all Pods. [ACK NAS volume overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/nas-volume-overview-2/).
 
-## 10. ACK Deployment: Pods thay thế được mà không làm rơi request
+## 10. ACK Deployments: Replacing Pods Without Dropping Requests
 
-Alibaba Cloud ACK mô tả **Deployment** là workload Kubernetes phổ biến cho ứng dụng **stateless**; nó duy trì số replica mong muốn và thay Pods khi cần. **Stateless compute** giúp Deployment hoạt động hiệu quả, nhưng để đạt availability cao còn cần probes, placement, graceful shutdown, quota và store HA. [ACK stateless Deployment](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/create-a-stateless-application-by-using-a-deployment).
+Alibaba Cloud ACK describes **Deployment** as the standard Kubernetes workload for **stateless** applications, maintaining desired replica counts and replacing Pods as needed. **Stateless compute** makes Deployments effective, though high availability also requires probes, placement, graceful shutdown, quotas, and HA state stores. [ACK stateless Deployment](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/create-a-stateless-application-by-using-a-deployment).
 
-### 10.1. Deployment minh họa
+### 10.1. Illustrative Deployment
 
 ```yaml
 apiVersion: apps/v1
@@ -558,11 +558,11 @@ spec:
                 command: ["/bin/sh", "-c", "sleep 10"]
 ```
 
-Đây là **template**, không thể áp nguyên vẹn: thay image digest, namespace, ServiceAccount, KMS secret integration, probe paths/ports, requests/limits và storage. `registry.example.invalid` là placeholder. `preStop` yêu cầu image có `/bin/sh` và `sleep`; với distroless image có thể không có shell, nên dùng cơ chế drain từ ứng dụng/sidecar hoặc hook khác được hỗ trợ.
+This is a **template** and cannot be applied verbatim: replace the image digest, namespace, ServiceAccount, KMS secret integration, probe paths/ports, requests/limits, and storage. `registry.example.invalid` is a placeholder. `preStop` assumes the image contains `/bin/sh` and `sleep`; distroless images may lack a shell, requiring an application-level/sidecar drain mechanism or another supported hook.
 
-`topologySpreadConstraints` với `ScheduleAnyway` chỉ **ưu tiên** phân bố giữa zones, không bảo đảm mỗi zone có một Pod. Cần kiểm tra node pool đặt trong nhiều zones, topology keys thật, capacity/quota, PDB và scheduling events. Một cluster chỉ có nodes trong một zone vẫn có failure domain một zone dù Deployment có 3 replica.
+`topologySpreadConstraints` with `ScheduleAnyway` only **prefers** cross-zone distribution and does not guarantee one Pod per zone. Verify that node pools span multiple zones, check actual topology keys, capacity/quotas, PDBs, and scheduling events. A cluster whose nodes sit in a single zone still has a single-zone failure domain even with 3 Deployment replicas.
 
-### 10.2. Spring Boot graceful shutdown
+### 10.2. Spring Boot Graceful Shutdown
 
 ```yaml
 server:
@@ -583,29 +583,29 @@ management:
         include: health,info,prometheus
 ```
 
-Ý nghĩa:
+How this works:
 
-- **Startup probe** cho process đủ thời gian khởi động (JVM class loading, readiness setup) trước khi liveness probe bắt đầu xử lý.
-- **Liveness** trả lời process có cần restart không; không nên đánh fail toàn bộ Pod chỉ vì Tair/RDS chập chờn, kẻo tạo **restart storm**.
-- **Readiness** xác định Pod đã sẵn sàng nhận request; nếu phải kiểm tra dependency, dùng logic có timeout và tránh mọi Pod đồng loạt NotReady gây outage toàn bộ.
-- **Termination grace** cho in-flight requests hoàn tất, đóng connections/cancel công việc an toàn trước khi SIGKILL.
-- **preStop sleep** trong ví dụ cho endpoint propagation/drain một khoảng ngắn nhưng **không bảo đảm zero downtime**; phải đo thực với ALB target deregistration và ACK readiness gates.
+- **Startup probe** gives the process sufficient startup time (JVM class loading, readiness setup) before the liveness probe begins checking.
+- **Liveness** answers whether the process needs a restart; never fail all Pods solely because Tair/RDS blips, or you risk triggering a **restart storm**.
+- **Readiness** determines if a Pod is ready for traffic; if it checks dependencies, use bounded timeouts and avoid marking all Pods `NotReady` simultaneously, which causes a full outage.
+- **Termination grace** allows in-flight requests to finish and connections/tasks to close cleanly before `SIGKILL`.
+- **preStop sleep** in the example gives endpoint propagation/draining a brief buffer, **but does not guarantee zero downtime**; measure alongside ALB target deregistration and ACK readiness gates.
 
-Tài liệu ACK cập nhật tháng 11/2026 hướng dẫn dùng **readiness probes, readinessGates, preStop và SLB connection draining** để giảm gián đoạn khi rollout. Đây là quá trình có nhiều bước bất đồng bộ; giữ `maxUnavailable: 0` **không tự bảo đảm** request đang chạy không bị hủy nếu grace period quá ngắn. [ACK zero-downtime rolling updates](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/achieve-zero-downtime-rolling-deployments).
+ACK documentation updated November 2026 guides using **readiness probes, readinessGates, preStop, and SLB connection draining** to reduce rollout disruption. Because this involves multiple asynchronous steps, `maxUnavailable: 0` alone **does not guarantee** in-flight requests won't be dropped if the grace period is too short. [ACK zero-downtime rolling updates](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/achieve-zero-downtime-rolling-deployments).
 
-### 10.3. Một request dở dang khi Pod chết
+### 10.3. In-Flight Requests When a Pod Crashes
 
-Ngay cả graceful shutdown tốt, Pod vẫn có thể chết do node failure, OOM hoặc mất điện. Vì vậy:
+Even with well-tuned graceful shutdown, a Pod can die suddenly from node failure, OOM, or power loss. Therefore:
 
-- Với **GET** idempotent, client có thể retry theo deadline, rate limit và circuit breaker.
-- Với **POST có side effect**, client gửi `Idempotency-Key` và server có dedupe DB.
-- Nếu DB transaction **chưa commit**, rollback; nếu đã commit nhưng response mất, retry phải trả kết quả của giao dịch trước.
-- Nếu event đang xử lý, broker có thể redeliver; worker phải idempotent và xác nhận sau khi side effect commit.
-- Nếu đang upload file, OSS multipart/checkpoint/abort và upload state cho phép resume/cleanup.
+- For idempotent **GET**s, clients can retry within deadlines, rate limits, and circuit breakers.
+- For **POST**s with side effects, clients pass `Idempotency-Key` and the server deduplicates in the DB.
+- If the DB transaction **has not committed**, it rolls back; if it committed but the response was lost, retries return the prior transaction's outcome.
+- If an event is mid-processing, the broker may redeliver; workers must be idempotent and ACK only after side effects commit.
+- If a file is mid-upload, OSS multipart/checkpoints/aborts and upload state enable safe resume or cleanup.
 
-Không thể dựa hoàn toàn vào `SIGTERM` để cứu một process bị kill bất ngờ: **idempotency và persistence** là thứ tạo độ tin cậy khi graceful path không hoạt động.
+You cannot rely solely on `SIGTERM` to save a process killed abruptly: **idempotency and persistence** are what deliver reliability when the graceful path fails.
 
-### 10.4. PodDisruptionBudget và zone placement
+### 10.4. PodDisruptionBudget and Zone Placement
 
 ```yaml
 apiVersion: policy/v1
@@ -620,9 +620,9 @@ spec:
       app: orders-api
 ```
 
-Với 3 replica, PDB minAvailable 2 giúp **giới hạn voluntary disruptions** (ví dụ node drain qua Eviction API), nhưng **không ngăn** node hỏng đột ngột, OOMKilled, pod liveness restart hoặc mọi loại thay đổi Deployment. Cần đủ node capacity để scheduler đặt Pod còn lại và **kiểm thử zone outage**, không hứa PDB chặn mọi sự cố.
+With 3 replicas, `minAvailable: 2` **bounds voluntary disruptions** (such as node drains via the Eviction API), **but cannot prevent** sudden node crashes, `OOMKilled`, liveness restarts, or all Deployment changes. You must maintain sufficient node capacity to reschedule surviving Pods and **test zone outages** rather than assuming PDB prevents every outage.
 
-### 10.5. Một số lệnh xác minh từ ACK test
+### 10.5. Verification Commands in ACK Test Environments
 
 ```bash
 kubectl -n orders get deploy orders-api -o wide
@@ -631,18 +631,18 @@ kubectl -n orders get pdb
 kubectl -n orders rollout status deployment/orders-api --timeout=5m
 kubectl -n orders get events --sort-by=.lastTimestamp
 
-# Xem image digest thực tế, không chỉ tag trong Deployment.
+# Inspect actual image digests, not just tags in the Deployment.
 kubectl -n orders get pods -l app=orders-api \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.containerStatuses[*].imageID}{"\n"}{end}'
 ```
 
-Các lệnh trên là **read-only**, chỉ dùng sau khi xác minh kubeconfig đúng cluster/namespace. Nếu Pod bị thay thế, kiểm tra session/cart/order ở tầng nghiệp vụ, không chỉ nhìn `Ready=3/3`. Không dùng `kubectl delete pod` trên production để thử nếu chưa có change approval.
+These commands are **read-only**; run them only after verifying kubeconfig points to the right cluster and namespace. When a Pod is replaced, verify sessions, carts, and orders at the business layer rather than just checking `Ready=3/3`. Never run `kubectl delete pod` in production as a test without change approval.
 
-## 11. Horizontal scaling: compute tăng mà state không bị chia mảnh
+## 11. Horizontal Scaling: Compute Scales Without Fragmenting State
 
-Khi traffic tăng, HPA có thể tăng Pod count. Nếu mỗi Pod giữ một giỏ hàng độc quyền trong local memory thì **thêm Pod tạo thêm vùng state rời rạc**, có thể làm user trải nghiệm lỗi hơn thay vì cải thiện. Khi state đã được externalize, HPA chủ yếu tăng **compute capacity**; nhưng state stores trở thành nơi nhận nhiều connection và throughput hơn.
+As traffic rises, HPA increases Pod counts. If each Pod holds an isolated shopping cart in local memory, **adding Pods fragments state further**, degrading user experience instead of improving it. Once state is externalized, HPA scales **compute capacity** cleanly, shifting connection and throughput load onto the state stores.
 
-### 11.1. HPA ví dụ
+### 11.1. Example HPA
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -669,82 +669,82 @@ spec:
       stabilizationWindowSeconds: 300
 ```
 
-YAML trên yêu cầu Pod có CPU `requests` và metrics-server/monitoring tương ứng. CPU utilization không đủ để dự báo saturation do RDS/Redis/MQ: theo dõi **RED/USE** và queue age, pending Hikari, `Tair used_memory`, network RTT/timeout, Redis evictions và DB connection count.
+This YAML requires Pods to specify CPU `requests` and a functioning metrics-server/monitoring stack. CPU utilization alone cannot predict saturation in RDS/Redis/MQ: monitor **RED/USE** metrics alongside queue age, pending Hikari threads, `Tair used_memory`, network RTT/timeouts, Redis evictions, and DB connection counts.
 
-### 11.2. Tính hạn mức dependency trước khi tăng replicas
+### 11.2. Calculating Dependency Limits Before Raising Replicas
 
-Ví dụ:
+Example:
 
 ```text
-replicas tối đa = 12
-Hikari maximumPoolSize mỗi Pod = 15
-Worker pool kết nối RDS = 30
-Các hệ thống khác và headroom = 40
+max replicas = 12
+Hikari maximumPoolSize per Pod = 15
+Worker pool RDS connections = 30
+Other systems and headroom = 40
 
-Connections tiềm năng = 12 × 15 + 30 + 40 = 250
+Potential connections = 12 × 15 + 30 + 40 = 250
 ```
 
-Nếu RDS instance chỉ cho phép thấp hơn 250 connections thì **HPA max=12 có thể gây outage database** ngay cả khi Java Pod CPU vẫn thấp. Cần đo RDS max_connections thật, connection leaks, query duration và authentication/DB failover behavior. Các thông số chỉ minh họa, không phải quotas của Alibaba Cloud.
+If the RDS instance permits fewer than 250 connections, **HPA `max=12` can cause a database outage** even while Java Pod CPU stays low. Measure actual RDS `max_connections`, connection leaks, query duration, and auth/failover behavior. These numbers are illustrative, not Alibaba Cloud quotas.
 
-Với Tair, mỗi Pod cũng mở connection pool, có thể tạo hotspot keys, network saturation hoặc memory pressure; nếu dùng **sticky session**, tải client cũ bị lệch về Pod đã quen, làm lợi ích scale-out giảm. Scale cả **state tier**/sharding hoặc tối ưu data access khi yêu cầu, thay vì chỉ tăng compute.
+With Tair, each Pod also opens a connection pool, potentially introducing hot keys, network saturation, or memory pressure; if **sticky sessions** are enabled, existing client load stays skewed on older Pods, reducing scale-out gains. Scale the **state tier**/sharding or optimize data access when needed rather than only scaling compute.
 
-### 11.3. Tính số replicas sơ bộ
+### 11.3. Preliminary Replica Count Sizing
 
-Nếu load test cho thấy một Pod đạt **35 QPS ở p95 mong muốn**, và nhóm chỉ muốn vận hành ở **70% công suất đo được**:
+If load testing shows one Pod sustains **35 QPS at target p95**, and the team targets operating at **70% of measured capacity**:
 
 ```text
-QPS an toàn một Pod = 35 × 0,70 = 24,5 QPS
+Safe QPS per Pod = 35 × 0.70 = 24.5 QPS
 Peak = 140 QPS
-Replicas tối thiểu lý thuyết = ceil(140 / 24,5) = 6
+Theoretical minimum replicas = ceil(140 / 24.5) = 6
 ```
 
-Đây là ước lượng ban đầu, **chưa bao gồm** uneven load, zone outage, retry storms, cluster/node quota, CPU throttling, startup latency hoặc DB saturation. Đặt min/max replicas sau khi **load test toàn bộ dependency path** và kiểm tra SLO ở burst, không chỉ test một service trả static JSON.
+This is an initial estimate **excluding** uneven load, zone outages, retry storms, cluster/node quotas, CPU throttling, startup latency, and DB saturation. Set min/max replicas only after **load testing the entire dependency path** under burst conditions, rather than benchmarking an endpoint returning static JSON.
 
-## 12. Sự cố của shared state: HA không có nghĩa zero downtime
+## 12. Shared State Failures: HA Does Not Mean Zero Downtime
 
-Khi state chuyển khỏi Pod, độ tin cậy phụ thuộc vào Tair, database, OSS và broker. Phải chấp nhận một sự thật: **có thể scale API vô hạn về mặt logic nhưng nếu Redis/RDS down, những request cần state có thể thất bại**. Mục tiêu là giảm blast radius, có fallback hợp lý, xác định RPO/RTO và không làm hỏng dữ liệu.
+Moving state out of Pods ties reliability to Tair, the database, OSS, and the broker. Accept a fundamental reality: **you can scale the API logically as far as you want, yet if Redis/RDS goes down, stateful requests can fail**. The goal is to minimize blast radius, build sensible fallbacks, define RPO/RTO, and prevent data corruption.
 
-| Kịch bản | Ứng dụng stateless nên làm gì? | Điều không nên làm |
+| Scenario | What a stateless app should do | What not to do |
 | --- | --- | --- |
-| Một API Pod OOMKilled | Chuyển request mới sang Pod khỏe, retry có key nếu cần | Tin rằng Pod mất thì cart/order phải mất. |
-| ALB drain một backend | Hoàn thành in-flight trong deadline, chuyển request sau tới Pod khác | Buộc client đến IP Pod cũ trong database/session. |
-| Tair failover/timeout | Reconnect và retry giới hạn, kiểm tra session expiry, alert; fail closed cho auth | Tự tạo local session mới rồi đánh dấu user vẫn authenticated. |
-| Tair cache evicts product price | Fallback đọc RDS/source, recompute cache có TTL/invalidation | Trả giá 0 vì cache key không còn. |
-| RDS failover | Recreate DB connections, retry **chỉ** giao dịch an toàn, bảo toàn idempotency | Retry không giới hạn POST payment làm charge hai lần. |
-| OSS PUT thành công, DB commit fail | Đánh dấu orphan và cleanup/reconciliation | Coi file chưa ghi hoặc mất object đã tồn tại. |
-| MQ redelivery sau ACK lost | Dedupe theo event ID/business invariant, rồi ACK | Gửi email/thanh toán lại do message duplicate. |
-| Region outage | Kích hoạt DR plan theo RPO/RTO, điều phối cutover và state consistency | Chỉ redeploy Pod sang region khác mà giả định data tự tồn tại ở đó. |
+| An API Pod is OOMKilled | Route new requests to healthy Pods; retry with key if needed | Assume Pod loss means carts/orders must vanish. |
+| ALB drains a backend | Finish in-flight requests within deadline; route new requests elsewhere | Bind clients to the old Pod IP inside the database/session. |
+| Tair failover/timeout | Reconnect with bounded retries, check session expiry, alert; fail closed for auth | Silently create a fresh local session marking the user still authenticated. |
+| Tair cache evicts product price | Fall back to RDS/source, recompute cache with TTL/invalidation | Return price 0 because the cache key disappeared. |
+| RDS failover | Recreate DB connections, retry **only** safe transactions, preserve idempotency | Unboundedly retry payment POSTs and double-charge users. |
+| OSS PUT succeeds, DB commit fails | Mark orphan and clean up/reconcile | Ignore the written file or leak existing objects. |
+| MQ redelivery after lost ACK | Deduplicate by event ID/business invariant, then ACK | Send duplicate emails/payments on duplicate messages. |
+| Region outage | Execute DR plan per RPO/RTO; coordinate cutover and state consistency | Merely redeploy Pods to another region assuming data exists there automatically. |
 
-### 12.1. Multi-zone và multi-region không giống nhau
+### 12.1. Multi-Zone and Multi-Region Are Different
 
-Với một ACK Deployment trải qua nhiều **availability zones**, một zone lỗi có thể được bù bởi Pods/node ở zones khác **nếu** ALB, network, quotas và dependencies vẫn hoạt động. Tuy nhiên:
+With an ACK Deployment spanning multiple **availability zones**, losing one zone can be absorbed by Pods/nodes in surviving zones **provided** ALB, networking, quotas, and dependencies remain operational. However:
 
-- RDS instance HA có thể có primary/secondary nhiều zones tùy edition và cấu hình; failover vẫn có latency và connection resets.
-- Tair multi-zone/HA cải thiện availability, nhưng ứng dụng vẫn cần kết nối bằng hostname, reconnect, kiểm soát retry và cache loss policy.
-- OSS có data durability riêng, nhưng data residency/bucket region và replication cross-region cần được cấu hình theo mục tiêu DR.
-- MQ replication/retention/recovery phụ thuộc edition/instance; client cần bảo toàn offset, deduplication và replay semantics.
+- An RDS HA instance may place primary/secondary across zones depending on edition and settings; failover still incurs latency and connection resets.
+- Multi-zone/HA Tair improves availability, yet applications still need hostname connections, reconnect logic, bounded retries, and cache-loss handling.
+- OSS has its own durability model, but data residency/bucket region and cross-region replication must be explicitly configured for DR targets.
+- MQ replication/retention/recovery depends on edition/instance; clients must preserve offsets, deduplication, and replay semantics.
 
-**Multi-region failover cần thiết kế dữ liệu trước compute:** chọn nguồn ghi chủ đạo, replication lag, conflict resolution, DNS/ALB cutover, secret/role và quan sát. Session có thể cho phép user đăng nhập lại sau DR, trong khi **orders/payments không được mất hoặc ghi trùng**.
+**Multi-region failover requires designing data before compute:** designate the authoritative writer, measure replication lag, plan conflict resolution, DNS/ALB cutover, secrets/roles, and observability. Sessions may reasonably require users to re-authenticate during DR, whereas **orders and payments must never be lost or duplicated**.
 
-### 12.2. RPO/RTO theo loại state
+### 12.2. RPO/RTO by State Category
 
-| State | RPO minh họa | RTO minh họa | Cần test |
+| State | Illustrative RPO | Illustrative RTO | Must test |
 | --- | --- | --- | --- |
-| Orders/payment ledger | Gần 0 theo yêu cầu nghiệp vụ | Dưới 60 phút | DB PITR/failover, reconciliation, payment idempotency. |
-| Session login | Có thể yêu cầu login lại trong DR | Dưới vài phút | Re-auth flow và không làm lộ session/hủy logic CSRF. |
-| Product catalog cache | Có thể mất toàn bộ cache | Thời gian refill theo SLO | Cache miss fallback, thundering herd, rate limits. |
-| Upload PENDING | Chấp nhận phải upload lại trong ngưỡng thời gian | Theo retry/resume | Reconcile DB/object/multipart parts. |
-| MQ job progress | Không mất job đã accepted | Theo backlog recovery objective | Redelivery, dedupe và DLQ replay. |
+| Orders/payment ledger | Near 0 per business needs | Under 60 minutes | DB PITR/failover, reconciliation, payment idempotency. |
+| Login session | Re-login acceptable during DR | Under a few minutes | Re-auth flow without leaking sessions or breaking CSRF logic. |
+| Product catalog cache | Full cache loss tolerable | Refill time per SLO | Cache miss fallback, thundering herd, rate limits. |
+| PENDING uploads | Re-upload acceptable within window | Per retry/resume | Reconcile DB/objects/multipart parts. |
+| MQ job progress | Zero loss of accepted jobs | Per backlog recovery objective | Redelivery, deduplication, and DLQ replay. |
 
-Các số trên **không phải SLA của Alibaba Cloud**. Với dữ liệu tài chính RPO gần 0 cần cơ chế đồng bộ/durable transaction và kiểm chứng end-to-end, không đơn giản chọn checkbox “High Availability”. Backup/PITR và bài kiểm tra restore phải dựa theo edition, retention và region.
+These figures are **not Alibaba Cloud SLAs**. Near-zero RPO for financial data demands synchronous/durable transaction mechanisms and end-to-end verification—never just checking an "High Availability" box. Backups/PITR and restore drills must align with edition, retention, and region.
 
-## 13. Distributed consistency: tránh lỗi khi nhiều replica cùng xử lý
+## 13. Distributed Consistency: Avoiding Concurrency Bugs Across Replicas
 
-Tách state khỏi compute giúp replica thay thế được, nhưng tạo ra **shared concurrency** và **distributed partial failure**. Các vấn đề quan trọng:
+Decoupling state from compute makes replicas interchangeable, but introduces **shared concurrency** and **distributed partial failures**. Key pitfalls:
 
-### 13.1. Lost update và optimistic concurrency
+### 13.1. Lost Updates and Optimistic Concurrency
 
-Hai Pods cùng đọc `inventory.available=10`. Pod A trừ 4, Pod B trừ 7. Nếu cả hai ghi giá trị mới mà không có kiểm soát, có thể bị lost update hoặc bán âm kho. Dùng transaction/constraint hoặc optimistic version check:
+Two Pods both read `inventory.available=10`. Pod A subtracts 4, Pod B subtracts 7. If both write blindly without concurrency control, lost updates or negative stock can occur. Use transactions/constraints or optimistic version checks:
 
 ```sql
 UPDATE inventory
@@ -755,300 +755,300 @@ WHERE sku = :sku
   AND version = :observed_version;
 ```
 
-Nếu số dòng cập nhật bằng 0, có tranh chấp hoặc không đủ hàng; ứng dụng phải đọc lại/trả lỗi hợp lý, **không** coi là thành công. Đối với JPA, `@Version` hỗ trợ optimistic locking khi entity được quản lý đúng, cần xử lý `OptimisticLockException` và retry trong giới hạn. Unique constraint vẫn cần cho các invariant khác.
+If affected rows equal 0, contention or insufficient stock occurred; the application must reload or return a clean error—**never** treat it as a success. In JPA, `@Version` enables optimistic locking when entities are properly managed, requiring handling `OptimisticLockException` with bounded retries. Unique constraints remain mandatory for other invariants.
 
-### 13.2. Cache invalidation sau transaction
+### 13.2. Cache Invalidation After Transactions
 
-Đừng ghi cache `product:price` **trước** khi commit DB rồi để commit fail: người dùng có thể đọc giá chưa bao giờ tồn tại ở source. Một phương án cơ bản:
+Never update a `product:price` cache **before** the DB commits only for the commit to fail: users would read prices that never existed in the source of truth. A standard pattern:
 
-1. Ghi/commit DB trước.
-2. Invalidate cache sau commit hoặc phát event cập nhật cache qua outbox.
-3. Reader cache miss → đọc DB → populate với TTL và metadata version.
-4. Theo dõi stale cache, race giữa invalidate và refill; với dữ liệu nhạy phải có version/locking hoặc đọc nguồn chuẩn.
+1. Write and commit to the DB first.
+2. Invalidate the cache post-commit or publish a cache-update event via an outbox.
+3. On cache miss, readers query the DB and populate with a TTL and version metadata.
+4. Monitor stale caches and invalidate/refill races; for sensitive fields, use versioning/locking or query the authoritative store.
 
-Với dữ liệu có yêu cầu consistency mạnh (giá lúc checkout, tồn kho, quyền truy cập), **validate tại database trong transaction**, không tin cache snapshot làm quyết định cuối.
+For data requiring strong consistency (checkout pricing, inventory, access permissions), **validate inside the DB transaction** rather than making final decisions off a cache snapshot.
 
-### 13.3. Rate limiting và distributed counters
+### 13.3. Rate Limiting and Distributed Counters
 
-Một local `AtomicInteger` trong Pod tính rate limit cho **chính Pod đó**; nếu HPA tăng từ 2 lên 10, client có thể được gấp nhiều lần quota tổng. Dùng gateway rate limiting hoặc counter/shared coordination có thao tác atomic trên Tair/Redis, phân vùng theo tenant và TTL/window. Đánh giá **thời gian server, key skew, fail-open/fail-closed** và tác động khi Redis unavailable.
+A local `AtomicInteger` inside a Pod enforces rate limits **for that Pod alone**; if HPA scales from 2 to 10 Pods, clients get multiples of the intended total quota. Use gateway rate limiting or atomic shared counters/coordination in Tair/Redis partitioned by tenant and TTL/window. Evaluate **server time, key skew, fail-open/fail-closed behavior**, and impact when Redis is unavailable.
 
-Lưu ý: Redis atomic increment giải quyết tranh chấp ở **một key**, không tự đảm bảo transaction đa hệ thống hoặc đúng tuyệt đối khi replication/failover. Với chống gian lận hoặc quota thanh toán cần xác định consistency requirement nghiêm ngặt hơn.
+Note: Redis atomic increments resolve contention on **a single key**; they do not provide multi-system transactions or absolute accuracy across asynchronous replication/failover. Fraud prevention or payment quotas require stricter consistency guarantees.
 
-### 13.4. WebSocket/SSE và job dài vẫn có connection-local state
+### 13.4. WebSockets/SSE and Long-Running Jobs Still Hold Connection-Local State
 
-Một WebSocket TCP connection luôn gắn với một backend cụ thể trong lúc tồn tại. “Stateless service” ở đây có nghĩa là **khả năng khôi phục ở mức ứng dụng sau reconnect**, không phải di chuyển live socket từ Pod A sang Pod B mà giữ nguyên mọi byte.
+A WebSocket TCP connection stays bound to a specific backend for its lifetime. Here, "stateless service" means **application-level recovery upon reconnect**, not live-migrating a TCP socket from Pod A to Pod B byte-for-byte.
 
-- Lưu **user presence, room membership, last event offset/cursor** trong shared store khi nghiệp vụ cần, với TTL/lease.
-- Khi Pod chết, client reconnect qua ALB, xác thực lại và gửi resume cursor; server replay hoặc gửi snapshot từ durable source.
-- Với SSE, dùng event ID/resume protocol nếu yêu cầu không bỏ sự kiện.
-- Với job kéo dài, lưu job ID/progress/checkpoints vào RDS/OSS/queue thay vì giữ thread bất tận trên API Pod; user nhận job ID và poll/webhook kết quả.
+- Persist **user presence, room membership, and last event offset/cursor** in a shared store with TTLs/leases when required.
+- When a Pod dies, the client reconnects through ALB, re-authenticates, and sends its resume cursor; the server replays events or serves a snapshot from a durable source.
+- For SSE, use event IDs/resume protocols when missed events are unacceptable.
+- For long-running jobs, persist job IDs/progress/checkpoints in RDS/OSS/queues instead of holding a thread indefinitely on an API Pod; return a job ID for polling or webhooks.
 
-Không dùng local `Map<sessionId, WebSocketSession>` làm nguồn sự thật duy nhất của room state trên nhiều Pods; nó chỉ nên là danh sách kết nối đang gắn với **Pod hiện tại**, kết hợp pub/sub/broker để fan-out.
+Never use a local `Map<sessionId, WebSocketSession>` as the sole source of truth for room state across Pods; keep it strictly as the map of sockets attached to the **current Pod**, paired with pub/sub or a broker for fan-out.
 
-## 14. Bảo mật và phân quyền khi externalize state
+## 14. Security and Authorization When Externalizing State
 
-Lưu trạng thái ở dịch vụ quản lý tăng tính sẵn sàng nhưng cũng làm dữ liệu trở thành mục tiêu tập trung. Một số kiểm soát bắt buộc:
+Centralizing state in managed services improves availability but also concentrates sensitive data. Mandatory controls:
 
-| Lớp | Kiểm soát | Nguy cơ nếu thiếu |
+| Layer | Control | Risk if missing |
 | --- | --- | --- |
-| **RAM/STS** | Dùng ECS RAM role hoặc ACK RRSA theo Pod, resource-scoped policies | Pod bị chiếm quyền có thể đọc OSS/bucket hoặc các secrets không liên quan. |
-| **Tair** | Kết nối trong VPC, whitelist, TLS/auth theo instance, key namespace và TTL | Lộ session IDs, cache poisoning hoặc truy cập dữ liệu tenant khác. |
-| **RDS/PolarDB** | DB users quyền tối thiểu, TLS, SQL parameters, transaction isolation | Ghi trái phép, lỗi race, SQL injection hoặc credential reuse. |
-| **OSS** | Private bucket, presigned URLs TTL thấp, scope object key, policy, versioning khi cần | Download/upload object của user khác, overwrite file ngoài ý muốn. |
-| **MQ** | Producer/consumer roles, topic/queue policy, mTLS/TLS theo provider | Publish giả, replay sai topic, consume dữ liệu không được phép. |
-| **KMS** | Secrets Manager cho DB/Redis password, rotation, audit | Password cố định nằm trong image, CI logs hoặc Pod env. |
-| **Kubernetes** | ServiceAccount, non-root, NetworkPolicy, RBAC, image scan, signed digest | Pod lateral movement, truy cập state tier ngoài phạm vi. |
-| **Observability** | Log redaction, trace sampling và quyền SLS/ARMS | Dữ liệu session/PII/authorization headers lọt vào logs. |
+| **RAM/STS** | Use ECS RAM roles or ACK RRSA per Pod with resource-scoped policies | A compromised Pod can read unrelated OSS buckets or secrets. |
+| **Tair** | VPC-only access, allowlists, TLS/auth per instance, key namespaces, and TTLs | Exposed session IDs, cache poisoning, or cross-tenant data access. |
+| **RDS/PolarDB** | Least-privilege DB users, TLS, parameterized SQL, transaction isolation | Unauthorized writes, race bugs, SQL injection, or credential reuse. |
+| **OSS** | Private buckets, short-TTL presigned URLs, scoped object keys, policies, versioning | Accessing other users' objects or unintended file overwrites. |
+| **MQ** | Producer/consumer roles, topic/queue policies, mTLS/TLS per provider | Spoofed publishes, wrong-topic replays, unauthorized consumption. |
+| **KMS** | Secrets Manager for DB/Redis passwords, rotation, auditing | Hardcoded passwords in images, CI logs, or Pod env vars. |
+| **Kubernetes** | ServiceAccounts, non-root, NetworkPolicies, RBAC, image scanning, signed digests | Pod lateral movement and unauthorized access to state tiers. |
+| **Observability** | Log redaction, trace sampling, and SLS/ARMS access controls | Session tokens/PII/authorization headers leaking into logs. |
 
-### 14.1. Multi-tenant data isolation
+### 14.1. Multi-Tenant Data Isolation
 
-Một Redis key `cart:123` có thể vô tình đụng giữa các tenants. Khi dùng key prefix, xác định **tenant scope** và verify quyền mỗi request; key name không phải cơ chế authorization. Trong RDS, có `tenant_id` và filter/constraints theo nghiệp vụ, không để một client tự truyền tenant ID rồi truy vấn dữ liệu người khác.
+A Redis key `cart:123` can accidentally collide across tenants. Enforce **tenant scoping** in key prefixes and verify authorization on every request; key names are not an authorization mechanism. In RDS, include `tenant_id` and enforce filters/constraints in business logic—never let clients pass an arbitrary tenant ID to read another customer's data.
 
-Với OSS, object key nên được backend cấp và ghi owner trong DB; signed URL phải đúng bucket/prefix/object, không cho client chọn path để đọc của user khác. Mọi API download cần kiểm tra quyền người dùng trước khi tạo presigned GET URL.
+For OSS, object keys should be backend-generated with ownership recorded in the DB; signed URLs must lock down bucket/prefix/object, never allowing clients to supply paths to read other users' files. Download APIs must verify user permissions before issuing a presigned GET URL.
 
-### 14.2. Đường mạng riêng và secrets
+### 14.2. Private Networking and Secrets
 
-Tair/RDS/OSS access từ ACK nên ưu tiên private VPC endpoints hoặc đường liên kết được phép, chặn Internet ingress không cần thiết. Đặt network security groups/NetworkPolicy và RAM permission đúng phạm vi; private VPC **không thay thế authentication**. Sử dụng KMS Secrets Manager/short-lived roles thay vì ghi AccessKey vào Docker image, Helm values hoặc Kubernetes ConfigMap.
+Access to Tair/RDS/OSS from ACK should prefer private VPC endpoints or approved links, blocking unnecessary Internet ingress. Enforce security groups, NetworkPolicies, and scoped RAM permissions; private VPC networking **does not replace authentication**. Use KMS Secrets Manager or short-lived roles rather than embedding AccessKeys in Docker images, Helm values, or Kubernetes ConfigMaps.
 
-## 15. Quan sát, chi phí và SLO cho kiến trúc stateless
+## 15. Observability, Cost, and SLOs for Stateless Architectures
 
-Một hệ thống stateless phải được đánh giá bằng **trải nghiệm sau scale/failover**, không chỉ số replica.
+A stateless system must be evaluated by **user experience across scaling and failover**, not just replica counts.
 
-### 15.1. Dashboard quan trọng
+### 15.1. Key Dashboards
 
-| Nhóm | Metrics | Câu hỏi |
+| Category | Metrics | Question answered |
 | --- | --- | --- |
-| **API RED** | QPS, 5xx, p95/p99 latency, retry count | Pod replacement có gây lỗi người dùng không? |
-| **Session store** | Tair latency, hits/misses, used memory, evictions, reconnect, key expiry | Phiên bị logout, cache miss hay outage? |
-| **Domain storage** | RDS/PolarDB QPS, connection count, slow SQL, locks, transaction errors | Tăng Pod có làm DB nghẽn không? |
-| **MQ async** | Producer publish failures, consumer lag, DLQ, duplicate/dedupe ratio | Event bị tồn đọng/được xử lý lại không? |
-| **OSS** | PUT/GET 4xx/5xx, upload finalize failures, orphan count | File được tạo nhưng DB metadata thiếu? |
-| **ACK lifecycle** | Ready/desired Pod, restarts/OOM, HPA desired replicas, CPU throttling | Pod mới có sẵn sàng và Pod cũ drain an toàn? |
-| **Business SLI** | Tạo đơn thành công, order-to-fulfillment time, duplicate order incidents | Có vi phạm nghiệp vụ dù HTTP 200? |
-| **Cost** | Tair memory/requests, DB tier/connection headroom, OSS storage/egress, ACK nodes | Chi phí shared storage tăng theo traffic thế nào? |
+| **API RED** | QPS, 5xx, p95/p99 latency, retry count | Does Pod replacement cause user-visible errors? |
+| **Session store** | Tair latency, hits/misses, used memory, evictions, reconnects, key expiry | Are users logged out due to cache misses or outages? |
+| **Domain storage** | RDS/PolarDB QPS, connection count, slow SQL, locks, transaction errors | Does scaling Pods bottleneck the DB? |
+| **MQ async** | Producer publish failures, consumer lag, DLQ, duplicate/dedup ratio | Are events backing up or being reprocessed? |
+| **OSS** | PUT/GET 4xx/5xx, upload finalize failures, orphan count | Are files uploaded while DB metadata is missing? |
+| **ACK lifecycle** | Ready/desired Pods, restarts/OOM, HPA desired replicas, CPU throttling | Are new Pods becoming ready and old Pods draining cleanly? |
+| **Business SLI** | Successful order rate, order-to-fulfillment time, duplicate order incidents | Are business rules breaking despite HTTP 200s? |
+| **Cost** | Tair memory/requests, DB tier/connection headroom, OSS storage/egress, ACK nodes | How does shared-storage cost scale with traffic? |
 
-Theo dõi **trace ID** trong SLS/ARMS để nối HTTP request với DB/MQ/OSS, nhưng **không dùng trace ID, session ID, user ID hoặc object key không giới hạn làm Prometheus labels** vì cardinality và rủi ro lộ dữ liệu. Tair cache/session metrics nên phân vùng theo service/environment ít labels; chỉ gửi dữ liệu đã che bí mật.
+Track **trace IDs** in SLS/ARMS to correlate HTTP requests with DB/MQ/OSS calls, **but never use unbounded trace IDs, session IDs, user IDs, or object keys as Prometheus labels** due to cardinality explosion and data-leak risks. Partition Tair cache/session metrics with low-cardinality service/environment labels, and strip secrets from telemetry.
 
-### 15.2. SLO cụ thể
+### 15.2. Concrete SLOs
 
-Ví dụ hợp đồng dịch vụ `POST /api/orders`:
+Example contract for `POST /api/orders`:
 
-- **Availability SLI:** tỷ lệ request hợp lệ được xử lý thành công, loại trừ client errors theo hợp đồng.
-- **Latency SLI:** 99% request hợp lệ hoàn tất trong 800 ms ở tải mục tiêu (hoặc SLO theo tỷ lệ ≤800 ms; không lẫn với percentile).
-- **Correctness SLI:** không tạo duplicate order khi cùng idempotency key; trạng thái DB và MQ nhất quán theo quy trình reconciliation.
-- **Recovery target:** khi một API Pod bị kill, p99/error budget không vượt ngưỡng cho phép; không bị logout hàng loạt khi session store còn khỏe.
+- **Availability SLI:** proportion of valid requests handled successfully, excluding client errors as defined by the contract.
+- **Latency SLI:** 99% of valid requests complete within 800 ms under target load (an SLO on the proportion ≤800 ms, distinct from a percentile).
+- **Correctness SLI:** zero duplicate orders per idempotency key; DB and MQ states reconcile consistently.
+- **Recovery target:** when an API Pod is killed, p99 and error budget remain within bounds; no mass logouts while the session store is healthy.
 
-Một mục tiêu 99,9% availability cho 1 triệu request tương ứng khoảng **1.000 bad requests** trong cửa sổ đo. Đây là error budget **theo request**, không đổi trực tiếp thành downtime phút khi traffic phân bố không đều.
+A 99.9% availability target over 1 million requests permits roughly **1,000 bad requests** in the measurement window. This is a **request-based** error budget, which does not translate linearly to downtime minutes when traffic varies over time.
 
-### 15.3. Chi phí và hiệu quả
+### 15.3. Cost and Efficiency
 
-Tách state giúp **compute scale độc lập**, nhưng tạo chi phí cố định/biến đổi ở shared stores:
+Decoupling state allows **independent compute scaling**, while introducing fixed and variable costs in shared stores:
 
-- Tair: memory size, HA architecture, sharding, bandwidth/QPS; session TTL dài làm memory tăng.
-- RDS/PolarDB: instance tier, storage/backup, số connections, slow queries; nhiều API Pods không giải quyết bottleneck SQL.
-- OSS: object storage, versions, requests, egress/cross-region data transfer; lifecycle/retention.
-- MQ: message traffic, storage/retention, DLQ và consumer compute.
+- Tair: memory size, HA architecture, sharding, bandwidth/QPS; long session TTLs increase memory footprint.
+- RDS/PolarDB: instance tier, storage/backups, connection limits, slow queries; adding API Pods cannot fix slow SQL.
+- OSS: object storage, versions, requests, egress/cross-region transfer; lifecycle/retention.
+- MQ: message volume, storage/retention, DLQs, and consumer compute.
 - ACK/ALB: node capacity, idle replicas, data transfer, monitoring, log volume.
 
-Đánh giá **cost per successful order** hoặc cost per 1.000 requests, không chỉ CPU sử dụng. Không tối ưu chi phí bằng cách giảm session TTL quá thấp làm logout nhiều hoặc bỏ DB constraints để bớt I/O.
+Evaluate **cost per successful order** or cost per 1,000 requests rather than CPU utilization alone. Do not cut costs by slashing session TTLs so low that users keep getting logged out, or dropping DB constraints to reduce I/O.
 
-## 16. Lộ trình chuyển một ứng dụng stateful trong memory sang stateless
+## 16. Migration Path: Moving an In-Memory Stateful App to Stateless
 
-Thay đổi cần từng bước; tắt sticky hoặc xóa local session ngay trên production khi chưa chuẩn bị có thể gây lỗi người dùng diện rộng.
+Changes must proceed incrementally; disabling stickiness or dropping local sessions in production unprepared can break users at scale.
 
-### Bước 1 — Inventory trạng thái
+### Step 1 — Inventory State
 
-Tìm:
+Locate:
 
-- `static Map`, singleton mutable fields, local `ConcurrentHashMap` giữ user/cart/operation.
-- Tomcat `HttpSession`, Spring Security context, CSRF token, temporary upload files.
-- Local disk paths `/tmp`, `/app/uploads`, mounted PVC/NAS, local cache.
-- Scheduled tasks / in-process queues / `@Scheduled` tự chạy trên mọi Pod.
-- Locks `synchronized`, `ReentrantLock` và file locks.
-- Secrets/certificates/log files trong container, PID-dependent state và startup migration scripts.
+- `static Map`, mutable singleton fields, local `ConcurrentHashMap` holding user/cart/operation data.
+- Tomcat `HttpSession`, Spring Security context, CSRF tokens, temporary upload files.
+- Local disk paths `/tmp`, `/app/uploads`, mounted PVCs/NAS, local caches.
+- Scheduled tasks / in-process queues / `@Scheduled` running independently on every Pod.
+- `synchronized`, `ReentrantLock`, and file locks.
+- Secrets/certificates/log files inside containers, PID-dependent state, and startup migration scripts.
 
-Phân loại từng state theo bảng mục 2: **ephemeral** hay **shared/persistent**, thời gian sống, owner, backup/restore và hành vi khi mất.
+Classify every item per Section 2: **ephemeral** vs. **shared/persistent**, lifetime, owner, backup/restore, and loss behavior.
 
-### Bước 2 — Chọn authoritative stores và SLA
+### Step 2 — Choose Authoritative Stores and SLAs
 
-Chuyển cart/orders sang RDS, sessions sang Tair khi dùng servlet session, objects sang OSS, jobs sang durable MQ/DB. Chọn region/zone, edition HA, TTL/retention, encryption, RAM permissions và backup. Ghi **source of truth** và tình huống store unavailable cho từng loại.
+Move carts/orders to RDS, servlet sessions to Tair, objects to OSS, and jobs to durable MQ/DB. Select region/zone, HA edition, TTL/retention, encryption, RAM permissions, and backups. Document the **source of truth** and store-unavailability behavior for each type.
 
-### Bước 3 — Tương thích dữ liệu và migration
+### Step 3 — Data Compatibility and Migration
 
-- Khi chuyển `HttpSession` local sang Redis, phải chấp nhận **session migration/login lại** cho phiên cũ nếu không có cách chuyển; không giả định có thể đọc local session cũ từ Pod mới.
-- Giữ compatibility giữa app v1/v2 cùng sử dụng session schema, event schema và database schema trong canary. Version DTO/session attrs nếu cần.
-- Migrate cart đến DB bằng background process có reconciliation và unique keys, không chỉ copy rồi xóa cache.
-- Chuyển local upload sang OSS với một thời gian **dual-read** có kiểm soát, sửa các bản ghi path cũ, xác minh checksum và dọn orphan sau khi nghiệm thu.
+- Moving local `HttpSession` to Redis usually requires accepting **session re-authentication** for active sessions unless migrated explicitly; never assume new Pods can read legacy local sessions.
+- Maintain v1/v2 compatibility across session schemas, event schemas, and DB schemas during canary rollouts. Version DTOs/session attributes where needed.
+- Migrate carts to the DB via a background process with reconciliation and unique keys rather than naive copy-and-delete.
+- Migrate local uploads to OSS using a controlled **dual-read** transition window, update old path records, verify checksums, and purge orphans post-acceptance.
 
-### Bước 4 — Thử multi-replica không sticky
+### Step 4 — Test Multi-Replica Without Stickiness
 
-Ở staging:
+In staging:
 
-1. Chạy ≥2 Pods trên các nodes/zones nếu có.
-2. Tắt ALB sticky session; gửi request cùng cookie xen kẽ tới các Pods.
-3. Kill Pod trong lúc có **session/cart/order creation**; quan sát SLO và correctness.
-4. Chạy hai request đồng thời cùng idempotency key; phải có **một** order được ghi.
-5. Retry/duplicate MQ event; business side effect không được nhân đôi.
-6. Upload file trực tiếp OSS, kill API Pod trước finalization, verify orphan/recovery behavior.
+1. Run ≥2 Pods across distinct nodes/zones where available.
+2. Disable ALB sticky sessions; alternate requests carrying the same cookie across Pods.
+3. Kill a Pod mid-**session/cart/order creation**; verify SLOs and correctness.
+4. Send two concurrent requests with the same idempotency key; verify **exactly one** order is persisted.
+5. Retry/duplicate MQ events; business side effects must not double.
+6. Upload directly to OSS, kill the API Pod before finalization, and verify orphan/recovery handling.
 
-### Bước 5 — Rolling deploy và quan sát
+### Step 5 — Rolling Deploy and Observe
 
-Bật readiness/liveness/startup, graceful shutdown, rolling update và HPA với min/max phù hợp. Canary một phần traffic, theo dõi Redis latency/evictions, DB pool, outbox backlog, OSS orphan count. Kiểm tra lần rollout mới không làm session deserialize lỗi do thay class phiên.
+Enable startup/readiness/liveness probes, graceful shutdown, rolling updates, and properly bounded HPA. Canary a slice of traffic while monitoring Redis latency/evictions, DB pools, outbox backlog, and OSS orphan counts. Verify new rollouts do not break session deserialization due to changed session classes.
 
-### Bước 6 — Dừng phụ thuộc local state
+### Step 6 — Remove Local State Dependencies
 
-Sau khi telemetry cho thấy requests có thể vào bất kỳ Pod:
+Once telemetry confirms requests succeed on any Pod:
 
-- Gỡ sticky session nếu không còn lý do công nghệ và edition hỗ trợ.
-- Loại bỏ local unique state và scheduled job trùng lặp.
-- Giảm quyền filesystem, xóa legacy upload path sau migration.
-- Update runbook/ADR, backup/DR và tiêu chí rollback; không xóa dữ liệu cũ trước khi chứng minh không còn client phụ thuộc.
+- Remove sticky sessions if no longer technically required and supported by your edition.
+- Delete local-only state and duplicate scheduled jobs.
+- Tighten filesystem permissions and retire legacy upload paths post-migration.
+- Update runbooks/ADRs, backup/DR plans, and rollback criteria; never purge legacy data until proving zero clients depend on it.
 
-## 17. Case study: một Pod chết giữa lúc tạo đơn
+## 17. Case Study: A Pod Dies Mid-Order Creation
 
-### Thiết kế ban đầu
+### Initial Design
 
-- `orders-api` có hai replica A và B.
-- Cart nằm trong `ConcurrentHashMap` local của mỗi Pod, ALB bật sticky.
-- Sau khi RDS commit đơn, app gọi MQ trực tiếp.
-- Có cron dọn giỏ chạy trong `@Scheduled` ở **cả hai** Pods.
+- `orders-api` runs two replicas, A and B.
+- Carts live in each Pod's local `ConcurrentHashMap`, with ALB stickiness enabled.
+- After committing an order to RDS, the app calls MQ directly.
+- A cart-cleanup `@Scheduled` cron runs inside **both** Pods.
 
-**Sự cố:** Pod A commit một order nhưng chết trước khi publish event. ALB đưa client sang B; B không có cart, client retry và tạo thêm order vì idempotency key chỉ được giữ local. Đơn đầu tiên không có OrderCreated event nên worker không biết để fulfill.
+**Incident:** Pod A commits an order but crashes before publishing the event. ALB routes the client to B; B lacks the cart, the client retries, and a second order is created because idempotency keys were only kept in local memory. Meanwhile, the first order has no `OrderCreated` event, so workers never fulfill it.
 
-### Cải tiến
+### Remediation
 
-1. Session ID được chia sẻ qua Spring Session/Tair, còn cart bền vững trong RDS.
-2. Order và idempotency record lưu chung transaction với unique constraint.
-3. OrderCreated event được ghi trong outbox cùng DB transaction; publisher độc lập gửi với retry.
-4. Consumer ApsaraMQ dedupe theo event ID và transactionally update fulfillment state.
-5. Cron dọn cart chuyển thành **một** workload job có lease/scheduler hoặc thao tác idempotent; không giả định `@Scheduled` trong nhiều Pods chỉ chạy một lần.
-6. Tài liệu runbook cho tình huống RDS/Tair/MQ outage, monitoring duplicate count và queue lag.
+1. Session IDs are shared via Spring Session/Tair, while carts persist durably in RDS.
+2. Order and idempotency records commit together in one transaction with a unique constraint.
+3. The `OrderCreated` event writes to the outbox inside the same DB transaction; a separate publisher sends it with retries.
+4. ApsaraMQ consumers deduplicate by event ID and update fulfillment state transactionally.
+5. The cart-cleanup cron becomes **a single** scheduled/leased job or idempotent operation, rather than assuming `@Scheduled` runs once across Pods.
+6. Runbooks cover RDS/Tair/MQ outages, with monitoring on duplicate counts and queue lag.
 
-### Bằng chứng sau thay đổi
+### Post-Change Evidence
 
-| Kiểm thử | Mong đợi | Dấu hiệu PASS |
+| Test | Expected | PASS indicator |
 | --- | --- | --- |
-| Kill Pod đang giữ session | Client vẫn giữ phiên, nếu Tair healthy | Session trên Pod khác đọc được cùng cartId và auth state. |
-| Gửi đồng thời 20 POST cùng idempotency key | Một order | DB có đúng một order, các response nhất quán theo contract. |
-| Kill API sau DB commit | Không mất outbox | Order tồn tại, event được publisher gửi sau. |
-| Kill publisher sau MQ ACK trước mark sent | Event có thể gửi lại | Consumer dedupe, không fulfill/charge lần hai. |
-| Scale 2→8→2 Pods | Không mất cart/orders | Không có logout bất thường, HPA và DB pool nằm trong SLO. |
-| Tair failover test | Timeout/reconnect có giới hạn | Session behavior đúng theo fallback policy, không fail-open auth. |
+| Kill Pod holding session | Client keeps session while Tair is healthy | Another Pod reads the exact same `cartId` and auth state. |
+| Send 20 concurrent POSTs with same idempotency key | One order | DB holds exactly one order; responses remain consistent per contract. |
+| Kill API right after DB commit | Outbox intact | Order exists and publisher delivers the event afterward. |
+| Kill publisher after MQ ACK before marking sent | Event may redeliver | Consumer deduplicates; no double fulfillment/charge. |
+| Scale 2→8→2 Pods | Zero lost carts/orders | No unexpected logouts; HPA and DB pools remain within SLO. |
+| Tair failover test | Bounded timeouts/reconnects | Session behaves per fallback policy; auth never fails open. |
 
-**Kết luận:** thiết kế stateless chỉ thực sự thành công khi **client có thể tiếp tục thao tác chính xác** sau khi bất kỳ compute replica nào bị thay thế. Đếm Pods Ready là cần nhưng chưa đủ.
+**Conclusion:** stateless design succeeds only when **clients continue operating accurately** after any compute replica is replaced. Counting `Ready` Pods is necessary, never sufficient.
 
-## 18. Bài thực hành
+## 18. Lab Exercises
 
-Chỉ chạy ở **ACK, Tair, RDS/PolarDB, OSS, MQ test** trong tài khoản được phép; không gây Pod kill, DB outage hoặc giả lập message duplicate trên production. Kiểm tra billing/quota và dọn tài nguyên lab sau khi hoàn thành.
+Run only in test **ACK, Tair, RDS/PolarDB, OSS, and MQ** environments inside authorized accounts; never kill Pods, induce DB outages, or inject duplicate messages in production. Check billing/quotas and tear down lab resources afterward.
 
-### Bài A — Phát hiện phụ thuộc session local
+### Lab A — Detecting Local Session Dependencies
 
-1. Tạo ứng dụng Spring Boot đơn giản dùng `HttpSession` mặc định và endpoint `/demo/cart`.
-2. Chạy hai Pods trên ACK, không cấu hình session store; giả lập requests luân phiên với cùng cookie.
-3. Ghi các kết quả khi sticky bật/tắt trên ALB **test**; nếu session biến mất, giải thích nguyên nhân.
-4. Bật Spring Session/Tair qua cấu hình mục 6; lặp lại và kill Pod xử lý request đầu tiên.
-5. Đo session retrieval p95, Tair errors và SLO sau Pod kill.
+1. Build a simple Spring Boot app using default `HttpSession` and `/demo/cart`.
+2. Run two Pods on ACK with no external session store; alternate requests using the same cookie.
+3. Record results with stickiness enabled/disabled on the **test** ALB; if sessions vanish, explain why.
+4. Enable Spring Session/Tair per Section 6; repeat and kill the Pod that served the first request.
+5. Measure session retrieval p95, Tair errors, and SLO across the Pod kill.
 
-### Bài B — Chuyển upload local sang OSS
+### Lab B — Moving Local Uploads to OSS
 
-1. Lập hai luồng: upload vào `/tmp/uploads` của Pod và upload trực tiếp OSS private bucket.
-2. Với local, tạo file rồi thay Pod; xác nhận file không tự xuất hiện ở Pod mới.
-3. Với OSS, tạo upload record `PENDING`, presigned URL TTL ngắn, upload file giả và gọi finalize khi HEAD/checksum hợp lệ.
-4. Giả lập API Pod chết sau OSS PUT trước RDS finalize; kiểm tra orphan cleanup/retry.
-5. Bảo vệ object ownership, không log signed URL; xác nhận object đã hoàn tất được đọc dù Pod khác xử lý request.
+1. Implement two flows: saving to the Pod's `/tmp/uploads` and uploading directly to a private OSS bucket.
+2. For local storage, upload a file then replace the Pod; confirm the file is missing on the new Pod.
+3. For OSS, create a `PENDING` upload record, issue a short-TTL presigned URL, upload a sample file, and finalize after validating `HEAD`/checksum.
+4. Simulate the API Pod crashing after OSS PUT before RDS finalization; verify orphan cleanup/retry.
+5. Enforce object ownership, never log signed URLs, and confirm completed objects download cleanly from a different Pod.
 
-### Bài C — Idempotency và outbox
+### Lab C — Idempotency and Outbox
 
-1. Tạo schema `orders`, `order_requests`, `outbox_events` có unique constraints.
-2. Viết flow transactional ghi order + idempotency result + outbox.
-3. Dùng load test gửi 20 requests đồng thời cùng key và cùng payload; kỳ vọng một order.
-4. Dùng cùng key nhưng payload khác; kỳ vọng lỗi theo contract, không thực hiện side effect mới.
-5. Giả lập publisher bị kill sau khi gửi event; retry event và kiểm tra consumer dedupe.
-6. Ghi bằng chứng DB row count, event IDs và business state cuối; không dựa vào request HTTP 200 đơn thuần.
+1. Create `orders`, `order_requests`, and `outbox_events` tables with unique constraints.
+2. Build the transactional flow writing order + idempotency result + outbox.
+3. Load test 20 concurrent requests sharing the same key and payload; expect one order.
+4. Reuse the key with a modified payload; expect contract rejection with no new side effects.
+5. Simulate killing the publisher after sending an event; redeliver and verify consumer deduplication.
+6. Record DB row counts, event IDs, and final business state as evidence—never rely solely on HTTP 200 responses.
 
-### Bài D — Graceful shutdown, HPA và Pod disruption
+### Lab D — Graceful Shutdown, HPA, and Pod Disruption
 
-1. Triển khai 3 replica, Pod readiness/startup/liveness và `terminationGracePeriodSeconds` như mục 10.
-2. Tạo request test có thời gian xử lý 2–5 giây, ghi tỷ lệ request thành công khi rolling update.
-3. So sánh rollout khi `server.shutdown=graceful` và khi không cấu hình, kiểm tra ALB/Service endpoints.
-4. Kích hoạt HPA tải CPU trong namespace test, quan sát replicas và RDS pool connections; không chỉ nhìn CPU.
-5. Thử voluntary Pod drain trong giới hạn PDB; sau đó mô phỏng một Pod bị kill đột ngột và đối chiếu sự khác nhau.
+1. Deploy 3 replicas with startup/readiness/liveness probes and `terminationGracePeriodSeconds` per Section 10.
+2. Send test requests taking 2–5 seconds to process and measure success rates across a rolling update.
+3. Compare rollouts with and without `server.shutdown=graceful`, inspecting ALB/Service endpoints.
+4. Trigger HPA via CPU load in a test namespace and monitor replica counts alongside RDS pool connections, not just CPU.
+5. Test a voluntary Pod drain within PDB limits, then simulate an abrupt Pod kill and compare behaviors.
 
-### Bài E — Tair outage và failover contract
+### Lab E — Tair Outage and Failover Contract
 
-1. Định nghĩa hành vi khi Tair unavailable cho **session-based login**, cached product metadata và rate limiter.
-2. Dùng proxy/fault injector ở môi trường test để tạo timeout ngắn; đo retry/backoff, cache miss và 5xx.
-3. Chứng minh request cần auth **không fail-open** thành user chưa xác thực hoặc quyền cao hơn khi mất session store.
-4. Kiểm tra application reconnect khi endpoint Tair thay đổi VIP qua failover theo tài liệu/diễn tập được phép.
-5. Viết runbook triage Tair/TLS/VPC/eviction/DB fallback, có ngưỡng SLO để escalation.
+1. Define expected behavior during Tair unavailability for **session-based login**, cached product metadata, and rate limiters.
+2. Inject short timeouts via a test proxy/fault injector; measure retries/backoff, cache misses, and 5xx rates.
+3. Prove authenticated endpoints **do not fail open** as unauthenticated or elevated users when the session store drops.
+4. Verify application reconnection when the Tair endpoint changes VIP during an authorized failover drill.
+5. Document a triage runbook for Tair/TLS/VPC/eviction/DB fallback with SLO escalation thresholds.
 
-### Bài F — Thiết kế multi-zone và recovery
+### Lab F — Multi-Zone and Recovery Design
 
-1. Vẽ ACK node pool/Pools ở các zones, ALB, Tair, RDS/PolarDB, OSS và MQ theo failure domains.
-2. Xác định các thành phần có **một zone hoặc một instance** và single point of failure.
-3. Thiết kế RPO/RTO cho orders, session, cache và uploads riêng; giải thích vì sao mục tiêu khác nhau.
-4. Thử RDS restore/PITR trên instance cô lập và OSS object version restore, không động tới production data.
-5. Diễn tập user journey sau khôi phục: login, tạo/đọc đơn, upload invoice, fulfill event; ghi measured RTO/RPO.
+1. Diagram ACK node pools across zones, ALB, Tair, RDS/PolarDB, OSS, and MQ by failure domains.
+2. Identify any **single-zone or single-instance** components and SPOFs.
+3. Define separate RPO/RTO targets for orders, sessions, caches, and uploads, explaining why they differ.
+4. Run an isolated RDS restore/PITR and OSS object version restore without touching production data.
+5. Rehearse full user journeys post-recovery (login, create/read order, upload invoice, fulfill event) and measure actual RTO/RPO.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Xác định được request-local, cache, session, domain state, file, event và secret; có source of truth cho từng loại.
-- [ ] Không có business state duy nhất trong Pod-local `Map`, `HttpSession` local, `/tmp` hoặc mutable tag.
-- [ ] Có thể xử lý session từ hai Pods khác nhau khi sticky session tắt; Pod kill không làm mất session ngoài policy.
-- [ ] Cart/order có DB constraints và idempotency; request retry trên Pod khác không tạo duplicate.
-- [ ] Outbox và consumer dedupe xử lý được kill/retry giữa commit, publish và ACK.
-- [ ] Upload hoàn tất nằm trong OSS; upload chưa hoàn tất có state/cleanup, không dựa vào disk Pod.
-- [ ] ACK có startup/readiness/liveness, graceful termination, rolling update, zone spread/PDB được kiểm thử.
-- [ ] HPA có headroom cho Tair, DB connection pool, MQ, OSS và node quota, không chỉ CPU.
-- [ ] SLO/metrics theo dõi API, store, MQ, session failures, consistency và chi phí.
-- [ ] RAM/RBAC/KMS/TLS/tenant access được kiểm soát; không hardcode secrets hoặc log session token.
-- [ ] Có chaos/game-day test Pod replacement/Tair outage/DB failover ở staging, có runbook và measured RPO/RTO.
-- [ ] Resources lab được dọn, artifacts/bằng chứng chỉ chứa dữ liệu giả và không ghi plaintext credentials.
+- [ ] Identified request-local, cache, session, domain state, file, event, and secret data with an assigned source of truth for each.
+- [ ] Zero sole copies of business state inside Pod-local `Map`s, local `HttpSession`, `/tmp`, or mutable tags.
+- [ ] Sessions work seamlessly across distinct Pods with sticky sessions disabled; Pod kills do not break sessions outside policy.
+- [ ] Carts/orders enforce DB constraints and idempotency; retries on another Pod never create duplicates.
+- [ ] Outbox and consumer deduplication survive kills/retries across commits, publishes, and ACKs.
+- [ ] Completed uploads reside in OSS; incomplete uploads have tracked state and cleanup without relying on Pod disks.
+- [ ] ACK runs tested startup/readiness/liveness probes, graceful termination, rolling updates, zone spread, and PDBs.
+- [ ] HPA accounts for Tair, DB connection pool, MQ, OSS, and node quota headroom rather than CPU alone.
+- [ ] SLOs/metrics track API, stores, MQ, session errors, consistency, and cost.
+- [ ] RAM/RBAC/KMS/TLS/tenant isolation enforced; no hardcoded secrets or logged session tokens.
+- [ ] Chaos/game-day tests executed in staging for Pod replacement, Tair outage, and DB failover with runbooks and measured RPO/RTO.
+- [ ] Lab resources cleaned up; artifacts/evidence contain only synthetic data and zero plaintext credentials.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. “Stateless” có nghĩa hệ thống không có database hay không? Vì sao?
-2. Nếu cart chỉ nằm trong `static ConcurrentHashMap` của mỗi Pod, lỗi gì xảy ra khi ALB route request sang Pod mới?
-3. Tại sao ALB sticky session không bảo đảm giữ session khi Pod đang dính client bị xóa?
-4. Khi dùng Spring Session Redis/Tair, dữ liệu gì nên ở session và dữ liệu gì nên ở RDS?
-5. Khi Tair failover, client phải xử lý lỗi kết nối ra sao? Có thể bảo đảm zero downtime tuyệt đối không?
-6. Vì sao một cart đã checkout không nên chỉ có trong Redis cache với eviction policy không được kiểm soát?
-7. HPA tăng 4 lên 20 Pods, mỗi Pod mở tối đa 20 kết nối DB: tổng số kết nối tiềm năng tăng thế nào?
-8. Vì sao một request đã commit order vào RDS nhưng response bị mất có thể gây duplicate khi client retry?
-9. `synchronized` và `ReentrantLock` của JVM có ngăn hai Pods tạo order trùng không? Công cụ nào bảo vệ business invariant?
-10. Transactional outbox giải quyết khoảng lỗi nào? Vì sao consumer vẫn phải deduplicate?
-11. Nếu Pod chết giữa khi OSS PUT thành công và DB update, cần cơ chế reconciliation nào?
-12. Vì sao strong consistency của OSS không có nghĩa RDS và OSS có một transaction atomic chung?
-13. Khi dùng presigned URL, người dùng có thể upload lại vào cùng URL không? Cần giảm rủi ro overwrite bằng cách nào?
-14. Kubernetes `emptyDir` sống qua container restart trong cùng Pod nhưng mất khi nào? Điều đó ảnh hưởng file tạm ra sao?
-15. `maxUnavailable: 0` và PDB có tự đảm bảo không một request nào bị gián đoạn khi node failure không?
-16. Tại sao liveness probe không nên buộc Pod restart mỗi khi RDS timeout vài giây?
-17. Với WebSocket, điều gì thật sự stateful trong connection và trạng thái nào phải lưu để client resume?
-18. Dùng JWT có tự giải quyết revoke ngay lập tức khi user bị khóa tài khoản không?
-19. Khi xây DR đa region, vì sao chỉ copy Docker image sang region B chưa đủ cho order service?
-20. Làm sao chứng minh một kiến trúc stateless đúng: kiểm tra trạng thái Ready hay chạy chaos test và kiểm tra business invariants?
+1. Does "stateless" mean the system has no database? Why or why not?
+2. If carts live solely in a `static ConcurrentHashMap` per Pod, what breaks when ALB routes a request to a new Pod?
+3. Why do ALB sticky sessions fail to preserve a session when the pinned Pod is deleted?
+4. When using Spring Session Redis/Tair, what belongs in session vs. what belongs in RDS?
+5. During a Tair failover, how must clients handle connection errors, and can absolute zero downtime be guaranteed?
+6. Why should a checked-out cart never reside solely in a Redis cache with an uncontrolled eviction policy?
+7. If HPA scales from 4 to 20 Pods with max 20 DB connections each, how does potential DB connection demand change?
+8. Why can a request that committed an order to RDS with a lost response create a duplicate on client retry?
+9. Do JVM `synchronized` and `ReentrantLock` prevent two Pods from creating duplicate orders? What protects business invariants?
+10. Which failure gap does the transactional outbox close, and why must consumers still deduplicate?
+11. If a Pod dies between a successful OSS PUT and the DB update, what reconciliation is required?
+12. Why does OSS strong consistency not imply RDS and OSS share one atomic transaction?
+13. With presigned URLs, can a user upload repeatedly to the same URL, and how do you mitigate overwrite risks?
+14. Kubernetes `emptyDir` survives container restarts within the same Pod, yet when is it lost, and how does that affect temp files?
+15. Do `maxUnavailable: 0` and a PDB automatically guarantee zero interrupted requests during a node failure?
+16. Why should a liveness probe not restart Pods whenever RDS times out for a few seconds?
+17. For WebSockets, what part is inherently connection-stateful and what state must be externalized for client resume?
+18. Does using JWTs automatically enable instant revocation when an account is locked?
+19. In multi-region DR, why is copying Docker images to region B insufficient for an order service?
+20. How do you prove a stateless architecture works: checking `Ready` status or running chaos tests and checking business invariants?
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-Các nguồn dưới đây được đối chiếu theo tài liệu chính thức đến **tháng 11/2026**; cần kiểm tra edition/region/phiên bản SDK khi làm thực:
+The sources below were checked against official documentation as of **November 2026**; verify exact editions, regions, and SDK versions in practice:
 
-1. [Alibaba Cloud ACK — Create a stateless Deployment](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/create-a-stateless-application-by-using-a-deployment) — replicas, stateless workload và deployment lifecycle.
-2. [Alibaba Cloud ACK — Zero-downtime rolling deployments](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/achieve-zero-downtime-rolling-deployments) — readiness probes, graceful termination và connection draining.
-3. [Alibaba Cloud ALB — Configure session persistence](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-session-persistence-1) — stickiness, cookies, edition limits và risks.
-4. [Alibaba Cloud ALB — Create and manage server groups](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group) — balancing, target health và sticky traffic distribution.
-5. [Spring Session — Spring Boot with Redis](https://docs.spring.io/spring-session/reference/guides/boot-redis.html) — externalizing `HttpSession`, Redis repository và cookie.
-6. [Spring Boot — Spring Session](https://docs.spring.io/spring-boot/reference/web/spring-session.html) — starter, servlet session auto-configuration.
-7. [Spring Session — Redis configurations](https://docs.spring.io/spring-session/reference/configuration/redis.html) — serialization, namespaces và session expiration.
-8. [Alibaba Cloud Tair — Standard master-replica architecture](https://www.alibabacloud.com/help/en/redis/product-overview/standard-master-replica-instances) — HA, failover và deployment modes.
-9. [Alibaba Cloud Tair — View endpoints](https://www.alibabacloud.com/help/en/redis/user-guide/view-endpoints) — connect via endpoint DNS thay vì IP/VIP.
-10. [Alibaba Cloud RDS — High-availability Edition](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition) — primary/secondary, failover và connection impact.
-11. [Alibaba Cloud RDS — HA and disaster recovery](https://www.alibabacloud.com/help/en/rds/product-overview/high-availability-and-disaster-recovery) — multi-zone, backup, PITR, cross-region recovery.
-12. [Alibaba Cloud OSS — Terms, atomicity and strong consistency](https://www.alibabacloud.com/help/en/oss/terms-2) — object consistency sau PUT.
-13. [Alibaba Cloud OSS — Upload using presigned URLs](https://www.alibabacloud.com/help/en/oss/user-guide/upload-files-using-presigned-urls) — direct uploads, signatures và expiry.
-14. [Alibaba Cloud OSS — Recover overwritten/deleted objects](https://www.alibabacloud.com/help/en/oss/can-i-recover-an-oss-object-after-the-object-is-deleted-or-overwritten) — versioning, lifecycle và protection.
-15. [Alibaba Cloud ACK — NAS volume overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/nas-volume-overview-2/) — shared filesystem, PVC và file access.
-16. [Alibaba Cloud ApsaraMQ — Message duplicate delivery](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-4-x-series/getting-started/can-apsaramq-for-rocketmq-ensure-that-no-duplicate-messages-are-sent-to-consumers) — at-least-once và idempotent consumption.
-17. [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — rolling updates, Pod replacement và rollout.
-18. [Kubernetes — Pod lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — termination grace và container lifecycle.
-19. [Kubernetes — Disruptions and PodDisruptionBudgets](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/) — voluntary vs involuntary disruptions.
-20. [Kubernetes — EmptyDir volumes](https://kubernetes.io/docs/concepts/storage/volumes/#emptydir) — temporary files và lifecycle.
+1. [Alibaba Cloud ACK — Create a stateless Deployment](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/create-a-stateless-application-by-using-a-deployment) — replicas, stateless workloads, and deployment lifecycle.
+2. [Alibaba Cloud ACK — Zero-downtime rolling deployments](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/achieve-zero-downtime-rolling-deployments) — readiness probes, graceful termination, and connection draining.
+3. [Alibaba Cloud ALB — Configure session persistence](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-session-persistence-1) — stickiness, cookies, edition limits, and risks.
+4. [Alibaba Cloud ALB — Create and manage server groups](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group) — balancing, target health, and sticky traffic distribution.
+5. [Spring Session — Spring Boot with Redis](https://docs.spring.io/spring-session/reference/guides/boot-redis.html) — externalizing `HttpSession`, Redis repository, and cookies.
+6. [Spring Boot — Spring Session](https://docs.spring.io/spring-boot/reference/web/spring-session.html) — starter and servlet session auto-configuration.
+7. [Spring Session — Redis configurations](https://docs.spring.io/spring-session/reference/configuration/redis.html) — serialization, namespaces, and session expiration.
+8. [Alibaba Cloud Tair — Standard master-replica architecture](https://www.alibabacloud.com/help/en/redis/product-overview/standard-master-replica-instances) — HA, failover, and deployment modes.
+9. [Alibaba Cloud Tair — View endpoints](https://www.alibabacloud.com/help/en/redis/user-guide/view-endpoints) — connecting via DNS endpoint rather than IP/VIP.
+10. [Alibaba Cloud RDS — High-availability Edition](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition) — primary/secondary, failover, and connection impact.
+11. [Alibaba Cloud RDS — HA and disaster recovery](https://www.alibabacloud.com/help/en/rds/product-overview/high-availability-and-disaster-recovery) — multi-zone, backup, PITR, and cross-region recovery.
+12. [Alibaba Cloud OSS — Terms, atomicity and strong consistency](https://www.alibabacloud.com/help/en/oss/terms-2) — object consistency after PUT.
+13. [Alibaba Cloud OSS — Upload using presigned URLs](https://www.alibabacloud.com/help/en/oss/user-guide/upload-files-using-presigned-urls) — direct uploads, signatures, and expiry.
+14. [Alibaba Cloud OSS — Recover overwritten/deleted objects](https://www.alibabacloud.com/help/en/oss/can-i-recover-an-oss-object-after-the-object-is-deleted-or-overwritten) — versioning, lifecycle, and protection.
+15. [Alibaba Cloud ACK — NAS volume overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/nas-volume-overview-2/) — shared filesystems, PVCs, and file access.
+16. [Alibaba Cloud ApsaraMQ — Message duplicate delivery](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-4-x-series/getting-started/can-apsaramq-for-rocketmq-ensure-that-no-duplicate-messages-are-sent-to-consumers) — at-least-once delivery and idempotent consumption.
+17. [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — rolling updates, Pod replacement, and rollouts.
+18. [Kubernetes — Pod lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — termination grace and container lifecycle.
+19. [Kubernetes — Disruptions and PodDisruptionBudgets](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/) — voluntary vs. involuntary disruptions.
+20. [Kubernetes — EmptyDir volumes](https://kubernetes.io/docs/concepts/storage/volumes/#emptydir) — temporary files and lifecycle.

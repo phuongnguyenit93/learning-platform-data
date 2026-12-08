@@ -1,34 +1,34 @@
-# Dữ liệu tạm thời, dữ liệu bền vững và vòng đời vượt khỏi tiến trình
+# Transient Data, Persistent Data, and Lifecycles Beyond the Process
 
-> **Chương:** Dữ liệu bền vững  
-> **Định hướng:** Phân biệt dữ liệu chỉ tồn tại trong lúc chương trình chạy với dữ liệu phải còn được bảo toàn, tìm lại và sử dụng đúng sau khi tiến trình kết thúc, máy khởi động lại hoặc dịch vụ được triển khai phiên bản mới. Bài học kết nối bộ nhớ, hệ điều hành, tệp, cơ sở dữ liệu, mạng và tính đúng của chương trình.
+> **Chapter:** Persistent Data  
+> **Orientation:** Distinguish data that exists only while a program is running from data that must still be preserved, retrieved, and used correctly after a process exits, a machine restarts, or a service deploys a new version. This lesson connects memory, operating systems, files, databases, networks, and program correctness.
 
-Một ứng dụng quản lý thư viện có biến `borrowed_books = []`. Khi người dùng mượn sách, chương trình thêm phiếu vào danh sách. Mọi thứ hoạt động cho tới khi server khởi động lại: danh sách lại rỗng. Nếu ứng dụng nói với người dùng rằng đã ghi nhận phiếu mượn nhưng chỉ cất phiếu trong bộ nhớ của tiến trình, nó chưa thực hiện đúng lời hứa nghiệp vụ.
+A library management application has a variable `borrowed_books = []`. When a user borrows a book, the program appends a receipt to the list. Everything works until the server restarts: the list is empty again. If the application tells the user that the loan receipt has been recorded while storing it only in the process's memory, it has failed to keep its business promise.
 
-Vấn đề không đơn thuần là “dùng RAM hay ổ đĩa”. Một chương trình có thể gọi `write()` nhưng dữ liệu mới chỉ ở bộ đệm của hệ điều hành; một cơ sở dữ liệu có thể đã xác nhận transaction nhưng bản sao dự phòng chưa kịp cập nhật; một file có thể vẫn nằm trên đĩa nhưng không còn ai biết đường dẫn hoặc định dạng để đọc; một backup có thể tồn tại nhưng chưa từng được thử phục hồi.
+The issue is not simply "RAM versus disk." A program may call `write()` when the data is only in the operating system's buffer; a database may have acknowledged a transaction before its backup replica has updated; a file may still sit on disk without anyone knowing its path or format to read it; a backup may exist without ever having been tested for recovery.
 
-**Dữ liệu bền vững (*persistent data*)** là dữ liệu được hệ thống **duy trì qua những ranh giới vòng đời đã định**, chẳng hạn kết thúc tiến trình hoặc khởi động lại dịch vụ, dựa trên một hợp đồng lưu trữ, hoàn tất ghi, khôi phục và bảo vệ phù hợp. Không có cơ chế lưu trữ nào tự động bảo đảm dữ liệu tồn tại mãi mãi trong mọi sự cố.
+**Persistent data** is data that a system **maintains across defined lifecycle boundaries**, such as process termination or service restarts, based on an appropriate contract for storage, write completion, recovery, and protection. No storage mechanism automatically guarantees that data will exist forever across every possible failure.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **dữ liệu tạm thời**, **trạng thái của tiến trình** và **dữ liệu cần bền vững** theo yêu cầu nghiệp vụ.
-2. Giải thích khác biệt giữa **scope của biến**, **reachability của object**, **thời gian sống của tiến trình** và **thời gian lưu giữ bản ghi**.
-3. Theo dõi dữ liệu qua các tầng **bộ nhớ ứng dụng → bộ đệm runtime/OS → hệ thống tệp/DB → thiết bị lưu trữ**.
-4. Phân biệt **ghi vào file**, **flush bộ đệm** và các bước yêu cầu đồng bộ dữ liệu xuống lớp lưu trữ theo hợp đồng.
-5. Hiểu rằng **đóng file**, **đổi tên file nguyên tử** và **commit transaction** có những bảo đảm khác nhau.
-6. Nhận diện rủi ro khi tiến trình crash, máy mất điện, ổ đĩa hỏng, dữ liệu bị sửa sai hoặc mất kết nối DB.
-7. Chọn giữa **biến trong bộ nhớ, cache, file, SQLite, hệ quản trị DB, object storage hoặc hệ thống phân tán** theo nhu cầu.
-8. Giải thích **transaction, atomicity, consistency, isolation, durability**, log, checkpoint và khôi phục ở mức nhập môn.
-9. Phân biệt **dữ liệu bền vững** với **dữ liệu luôn sẵn sàng** và **dữ liệu đã có backup có thể phục hồi**.
-10. Thiết kế định danh, schema, versioning, quyền truy cập và vòng đời lưu giữ dữ liệu vượt khỏi một lần chạy chương trình.
-11. Phân tích container, volume, file tạm, crash recovery, backup và tình huống mất kết nối khi đang commit.
-12. Viết các ví dụ Python đơn giản, kiểm thử việc restart/crash theo hợp đồng và xác định những giới hạn còn phải xử lý trong môi trường thật.
+1. Distinguish **transient data**, **process state**, and **data requiring persistence** according to business requirements.
+2. Explain the differences between **variable scope**, **object reachability**, **process lifetime**, and **record retention period**.
+3. Trace data across the layers **application memory → runtime/OS buffer → filesystem/DB → storage device**.
+4. Distinguish **writing to a file**, **flushing buffers**, and the steps required to synchronize data down to the storage layer according to a contract.
+5. Understand that **closing a file**, **atomic file renaming**, and **committing a transaction** provide different guarantees.
+6. Identify risks during process crashes, power loss, disk failure, data corruption, or lost DB connections.
+7. Choose among **in-memory variables, caches, files, SQLite, DBMSs, object storage, or distributed systems** based on requirements.
+8. Explain **transaction, atomicity, consistency, isolation, durability**, logs, checkpoints, and recovery at an introductory level.
+9. Distinguish **persistent data** from **always-available data** and **backed-up, recoverable data**.
+10. Design identifiers, schemas, versioning, access permissions, and data retention lifecycles beyond a single program run.
+11. Analyze containers, volumes, temporary files, crash recovery, backups, and connection loss during commit.
+12. Write simple Python examples, test restarts/crashes against a contract, and identify the remaining limits to handle in production environments.
 
-## 2. Ba loại vòng đời: biến, tiến trình và dữ liệu nghiệp vụ
+## 2. Three Types of Lifecycles: Variables, Processes, and Business Data
 
-Xét:
+Consider:
 
 ```python
 def borrow_book(book_id: str) -> dict[str, str]:
@@ -40,103 +40,103 @@ borrowed = borrow_book("BK-127")
 assert borrowed["status"] == "BORROWED"
 ```
 
-Ở đây có ít nhất ba câu hỏi:
+There are at least three questions here:
 
-- Tên local `receipt` tồn tại trong **phạm vi hàm** bao lâu?
-- Đối tượng dict còn được tham chiếu và tồn tại trong **bộ nhớ tiến trình** bao lâu?
-- Phiếu mượn với ID `BK-127` phải còn được **hệ thống ghi nhận** đến lúc nào?
+- How long does the local name `receipt` exist within **function scope**?
+- How long does the dict object remain referenced and alive in **process memory**?
+- Until when must the loan receipt with ID `BK-127` remain **recorded by the system**?
 
-Đây không phải ba câu trả lời giống nhau. Sau khi hàm trả về, tên `receipt` hết phạm vi nhưng dict vẫn được biến `borrowed` tham chiếu. Khi tiến trình Python kết thúc, trạng thái bộ nhớ do tiến trình sở hữu thông thường không còn được dùng lại trực tiếp bằng lần chạy kế tiếp. Tuy vậy nghiệp vụ có thể yêu cầu phiếu mượn còn tồn tại nhiều tháng.
+These are not three identical answers. After the function returns, the name `receipt` goes out of scope, yet the dict is still referenced by the variable `borrowed`. When the Python process terminates, memory state owned by the process is normally no longer directly reusable by the next run. However, business requirements may dictate that the loan receipt must continue to exist for many months.
 
-### 2.1. Bốn mốc thời gian khác nhau
+### 2.1. Four Different Timelines
 
 ```text
-Phạm vi tên local:
-     |--- lời gọi hàm ---|
+Local name scope:
+     |--- function call ---|
 
-Thời gian sống object trong tiến trình:
-     |--------- còn reachable ---------|
+Object lifetime in process:
+     |--------- still reachable ---------|
 
-Thời gian chạy tiến trình:
-|------------------ tiến trình A ------------------| kết thúc
+Process runtime:
+|------------------ process A ------------------| terminates
 
-Thời gian lưu phiếu mượn:
-|-------- tạo --------|---- tiến trình B ----|----- lưu trữ / tra cứu ----->
+Loan receipt retention period:
+|-------- created --------|---- process B ----|----- storage / lookup ----->
 ```
 
-Một thiết kế **persistent** phải có cách chuyển và duy trì thông tin qua **ranh giới tiến trình A → tiến trình B**; không thể chỉ giữ pointer hoặc biến global trong A.
+A **persistent** design must have a way to transfer and maintain information across the **process A → process B boundary**; it cannot merely hold pointers or global variables inside A.
 
-### 2.2. Dữ liệu tạm thời không phải dữ liệu “không quan trọng”
+### 2.2. Transient Data Is Not "Unimportant" Data
 
-*Temporary/transient/ephemeral data* có thể gồm:
+*Temporary/transient/ephemeral data* may include:
 
-- Biến trung gian tính toán.
-- Buffer nhận một HTTP request.
-- Kết quả sắp xếp chưa được xác nhận.
-- Cache có thể tái tạo từ nguồn đáng tin.
-- Phiên xử lý tạm của một lần chạy.
+- Intermediate computation variables.
+- A buffer receiving an HTTP request.
+- Unconfirmed sorting results.
+- A cache that can be regenerated from an authoritative source.
+- A temporary processing session for a single run.
 
-Một buffer có thể chứa token hoặc dữ liệu nhạy cảm dù chỉ tồn tại trong chốc lát. **Tạm thời không đồng nghĩa không cần bảo vệ an ninh hoặc xử lý đúng**.
+A buffer may contain tokens or sensitive data even if it exists only for a brief moment. **Transient does not mean free from security protection or correctness requirements**.
 
-### 2.3. Không phải thứ gì “lưu xuống đĩa” đều cần giữ mãi
+### 2.3. Not Everything "Written to Disk" Needs to Be Kept Forever
 
-File tạm có thể được lưu trên thiết bị vật lý nhưng được chính sách dọn định kỳ xóa đi; bộ nhớ có thể được ánh xạ tới file; cache có thể được lưu trên SSD nhưng được phép xóa và tạo lại.
+Temporary files may be stored on a physical device while being deleted by a periodic cleanup policy; memory may be mapped to a file; a cache may be stored on an SSD yet still be allowed to be cleared and rebuilt.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Phương tiện:** RAM, SSD, HDD, bộ nhớ flash, dịch vụ object storage...
-- **Hợp đồng tồn tại:** phải giữ qua restart? qua crash? qua mất điện? trong bao lâu?
-- **Quyền sở hữu và điểm xóa:** ai quyết định khi nào dữ liệu không còn cần thiết?
+- **Medium:** RAM, SSD, HDD, flash memory, object storage services...
+- **Persistence contract:** must it survive a restart? a crash? a power loss? for how long?
+- **Ownership and deletion point:** who decides when the data is no longer needed?
 
-## 3. Dữ liệu tạm thời và dữ liệu bền vững: bảng đối chiếu
+## 3. Transient Data vs. Persistent Data: Comparison Table
 
-| Thuộc tính | Trạng thái tạm thời trong tiến trình | Dữ liệu bền vững theo hợp đồng |
+| Attribute | Transient state in a process | Persistent data under a contract |
 | --- | --- | --- |
-| Ví dụ | Biến local, object trong heap, buffer tạm. | File báo cáo, bản ghi DB, object lưu trữ. |
-| Mục tiêu | Hỗ trợ công việc hiện tại. | Tái sử dụng sau ranh giới vòng đời đã định. |
-| Tìm lại sau restart | Không tự có. | Cần định danh, đường dẫn/khóa/truy vấn. |
-| Chủ thể quản lý | Runtime/process. | Ứng dụng, filesystem, DB hoặc dịch vụ lưu trữ. |
-| Khi process chết | Trạng thái riêng trong RAM thường mất khỏi khả năng dùng lại trực tiếp. | Dữ liệu đã được lưu theo hợp đồng có thể được mở lại. |
-| Khi máy mất điện | Bộ nhớ dễ bay hơi mất trạng thái. | Phụ thuộc giao thức đồng bộ và phần cứng/lớp lưu trữ. |
-| Khi code đổi phiên bản | Biến cũ không tự được chuyển. | Có thể cần migration/schema compatibility. |
-| Khi xóa theo nghiệp vụ | Thường hết tham chiếu/công việc. | Có retention policy, quy tắc delete và backup. |
-| Rủi ro chính | Mất trạng thái khi dừng, race, cạn RAM. | Dữ liệu thiếu/rách, ghi nửa chừng, mất backup, lỗi schema, truy cập trái quyền. |
+| Examples | Local variables, objects on the heap, temporary buffers. | Report files, DB records, stored objects. |
+| Goal | Support current execution. | Reuse across defined lifecycle boundaries. |
+| Retrieval after restart | Not automatic. | Requires an identifier, path/key/query. |
+| Managing entity | Runtime/process. | Application, filesystem, DB, or storage service. |
+| When process dies | Private RAM state is usually lost from direct reuse. | Data saved under the contract can be reopened. |
+| When machine loses power | Volatile memory loses state. | Depends on sync protocol and hardware/storage layer. |
+| When code changes version | Old variables are not automatically converted. | May require migrations/schema compatibility. |
+| Business deletion | Usually when references/work end. | Has retention policies, delete rules, and backups. |
+| Primary risks | Losing state on stop, races, exhausting RAM. | Missing/corrupted data, partial writes, lost backups, schema errors, unauthorized access. |
 
-Một hệ thống tốt thường cần **cả hai**: giữ trạng thái tạm để tính toán nhanh, đồng thời duy trì nguồn dữ liệu bền vững cho những thông tin cần tồn tại lâu.
+A well-designed system usually needs **both**: keeping transient state for fast computation while maintaining a persistent data source for information that must survive long term.
 
-### 3.1. Cache không phải mặc nhiên là nguồn sự thật
+### 3.1. A Cache Is Not Defaultly the Source of Truth
 
-Giả sử một cache chứa tên và tồn kho sách đã đọc từ DB. Khi cache bị xóa hoặc process restart, hệ thống có thể đọc lại DB để tái tạo cache.
+Suppose a cache holds book titles and stock read from a DB. When the cache is cleared or the process restarts, the system can re-read the DB to rebuild the cache.
 
-Trong thiết kế ấy:
+In that design:
 
 \[
-\text{DB là nguồn sự thật} \quad \text{và} \quad \text{cache là bản sao có thể tái tạo}.
+\text{The DB is the source of truth} \quad \text{and} \quad \text{the cache is a rebuildable copy}.
 \]
 
-Nhưng nếu ứng dụng nhận phiếu mượn mới và **chỉ** cập nhật cache, dữ liệu chưa đi vào nguồn có thẩm quyền thì không thể nói phiếu mượn đã được ghi bền vững theo hợp đồng.
+But if the application receives a new loan receipt and **only** updates the cache without the data entering the authoritative source, one cannot say the loan receipt was recorded persistently under the contract.
 
-### 3.2. “Bền vững” là thuộc tính của một lời hứa cụ thể
+### 3.2. "Persistence" Is a Property of a Specific Promise
 
-Ví dụ:
+For example:
 
-> Sau khi API trả “đã mượn thành công”, một lần khởi động lại dịch vụ không được làm mất phiếu mượn đã xác nhận.
+> After the API returns "borrowed successfully," a service restart must not lose the confirmed loan receipt.
 
-Đây là **yêu cầu có thể kiểm thử**. Nó khác lời hứa rộng không thực tế như “không điều gì có thể làm dữ liệu biến mất”.
+This is a **testable requirement**. It differs from unrealistic broad promises like "nothing can ever make the data disappear."
 
-Một yêu cầu mạnh hơn có thể nói rõ số bản sao, địa điểm lưu trữ, cách ứng phó mất điện và mục tiêu khôi phục sau thảm họa. Hệ thống phải chọn cơ chế đáp ứng **mức độ đảm bảo đã cam kết**.
+A stronger requirement might specify the number of replicas, storage locations, how power loss is handled, and disaster recovery targets. The system must choose mechanisms that meet the **committed level of guarantee**.
 
-## 4. RAM, heap, stack và ranh giới tiến trình
+## 4. RAM, Heap, Stack, and Process Boundaries
 
-Một chương trình sử dụng nhiều loại bộ nhớ trong không gian địa chỉ ảo của tiến trình:
+A program uses multiple types of memory within the process's virtual address space:
 
-- **Stack:** thường giữ frame gọi hàm và dữ liệu theo quy ước thực thi; chi tiết do runtime/ABI quyết định.
-- **Heap:** thường chứa những object hoặc vùng cấp phát động.
-- **Vùng ánh xạ khác:** mã chương trình, thư viện, vùng dữ liệu global, memory mapping và vùng chia sẻ theo OS.
+- **Stack:** typically holds function call frames and execution-convention data; details are decided by the runtime/ABI.
+- **Heap:** typically holds objects or dynamically allocated regions.
+- **Other mapped regions:** program code, libraries, global data segments, memory mappings, and OS-managed shared regions.
 
-Các vùng trên phục vụ thực thi; **không phải cứ là biến global thì tự bền vững qua restart**.
+These regions serve execution; **being a global variable does not make it automatically persistent across restarts**.
 
-### 4.1. Ví dụ biến global chỉ sống trong tiến trình
+### 4.1. Example of a Global Variable Living Only in the Process
 
 ```python
 BORROWED: list[str] = []
@@ -150,85 +150,85 @@ borrow("BK-127")
 assert BORROWED == ["BK-127"]
 ```
 
-Ở lần chạy Python mới, phần khởi tạo module có thể tạo một list `BORROWED` mới và rỗng. Không có cơ chế tự lấy list trong bộ nhớ của lần chạy trước.
+In a new Python run, module initialization can create a fresh, empty `BORROWED` list. There is no mechanism that automatically retrieves the list from the previous run's memory.
 
-### 4.2. Garbage collection không phải persistence
+### 4.2. Garbage Collection Is Not Persistence
 
-Garbage collector (nếu runtime có) quản lý **khả năng thu hồi bộ nhớ của object** trong phạm vi mà runtime quản lý. Nó không tự chuyển mọi object còn reachable thành bản ghi trên ổ lưu trữ.
+A garbage collector (if the runtime has one) manages **the reclaimability of object memory** within the scope the runtime manages. It does not automatically turn every reachable object into a record on a storage drive.
 
-Ngược lại, một file đã được lưu đúng hợp đồng vẫn có thể còn sau khi object Python chứa đường dẫn file đã được GC thu hồi.
+Conversely, a file saved under a proper contract can still remain after the Python object holding the file path has been reclaimed by GC.
 
-### 4.3. Pointer không phải định danh dữ liệu bền vững
+### 4.3. A Pointer Is Not a Persistent Data Identifier
 
-Một địa chỉ bộ nhớ như `0x...` có ý nghĩa trong không gian địa chỉ và vòng đời thực thi cụ thể. Khi tiến trình mới khởi động, không được giả định một pointer cũ vẫn trỏ tới đối tượng nghiệp vụ cũ.
+A memory address such as `0x...` only has meaning within a specific address space and execution lifecycle. When a new process starts, you must not assume an old pointer still points to the same business entity.
 
-Muốn tìm phiếu mượn sau restart, hãy sử dụng **khóa bền vững** như `loan_id` và một hệ lưu trữ có thể truy vấn theo khóa ấy.
+To find a loan receipt after a restart, use a **persistent key** such as `loan_id` and a storage system queryable by that key.
 
-### 4.4. Shared memory không tự bền vững
+### 4.4. Shared Memory Is Not Automatically Persistent
 
-Hai process có thể chia sẻ vùng nhớ qua cơ chế OS, nhưng dữ liệu đó không mặc nhiên sống qua mọi restart hệ điều hành hoặc mất điện. Một số API ánh xạ bộ nhớ tới file hỗ trợ lưu lại dữ liệu; phải xem **vùng ánh xạ là private, shared hay file-backed** và các quy tắc flush/sync của API.
+Two processes can share a memory region through OS mechanisms, but that data does not by default survive every OS restart or power loss. Some memory-mapped file APIs help save data back; you must check whether **the mapping is private, shared, or file-backed** and follow the API's flush/sync rules.
 
-## 5. Một lần chạy chương trình chỉ là một giai đoạn của hệ thống
+## 5. A Single Program Run Is Only One Phase of the System
 
-Ứng dụng web có thể khởi động, nhận request, xử lý và dừng nhiều lần:
+A web application can start, handle requests, process data, and stop many times:
 
 ```mermaid
 flowchart LR
-    A["Deploy A: process khởi động"] --> B["Nhận phiếu mượn"]
-    B --> C["Ghi nguồn dữ liệu bền vững"]
-    C --> D["Process A dừng"]
-    D --> E["Deploy B: process mới"]
-    E --> F["Đọc lại phiếu theo khóa"]
+    A["Deploy A: process starts"] --> B["Receive loan receipt"]
+    B --> C["Write to persistent data source"]
+    C --> D["Process A stops"]
+    D --> E["Deploy B: new process"]
+    E --> F["Read receipt back by key"]
 ```
 
-Nếu thông tin chỉ được cất trong `BORROWED` trên heap của process A, bước F không có cách độc lập để khôi phục. Nếu thông tin được ghi vào storage có vòng đời tách khỏi A, process B có cơ hội nạp và tiếp tục sử dụng nó.
+If information is stored only in `BORROWED` on process A's heap, step F has no independent way to recover it. If information is written to storage whose lifecycle is decoupled from A, process B has the opportunity to load and continue using it.
 
-### 5.1. Phân biệt ba loại “khởi động lại”
+### 5.1. Distinguishing Three Types of "Restart"
 
-1. **Restart process:** process cũ kết thúc và process mới khởi chạy, OS/máy có thể không restart.
-2. **Restart máy/VM:** hệ điều hành khởi động lại; bộ nhớ dễ bay hơi và trạng thái runtime thường được tái khởi tạo.
-3. **Khôi phục sau hỏng thiết bị/khu vực:** một hoặc nhiều ổ/host/vùng hạ tầng có thể mất, cần bản sao/backup theo thiết kế.
+1. **Process restart:** the old process exits and a new process launches; the OS/machine might not restart.
+2. **Machine/VM restart:** the operating system reboots; volatile memory and runtime state are typically reinitialized.
+3. **Recovery from device/zone failure:** one or more drives/hosts/infrastructure zones may be lost, requiring replicas/backups by design.
 
-Một file có thể sống qua (1) và (2) nhưng **không chịu được (3)** nếu chỉ tồn tại trên một ổ đĩa bị hỏng.
+A file can survive (1) and (2) yet **fail to survive (3)** if it exists only on a single failed drive.
 
-### 5.2. Viết xong chương trình và đóng file chưa phải một hợp đồng đầy đủ
+### 5.2. Finishing the Program and Closing a File Is Not Yet a Complete Contract
 
-Khi process kết thúc bình thường, runtime/OS có thể thực hiện một số bước dọn tài nguyên; nhưng **crash, kill cưỡng bức, mất điện và các loại thiết bị** có hành vi khác. Một thiết kế cần xác định rõ **điểm xác nhận ghi thành công** và **những sự cố nằm trong phạm vi bảo đảm**.
+When a process exits normally, the runtime/OS may perform certain resource cleanup steps; however, **crashes, forced kills, power loss, and different device types** behave differently. A design must clearly define the **write-success acknowledgment point** and **which failures fall within the guarantee scope**.
 
-### 5.3. Dữ liệu đã tồn tại cần còn được hiểu và truy cập được
+### 5.3. Existing Data Must Remain Understandable and Accessible
 
-Process B phải biết:
+Process B must know:
 
-- Dữ liệu được lưu ở đâu?
-- Format/schema là gì?
-- Phiên bản dữ liệu có còn tương thích không?
-- Định danh để tìm bản ghi nào?
-- Quyền nào cho phép mở/giải mã dữ liệu?
-- Có bản ghi nào đang được ghi dở hoặc cần phục hồi?
+- Where is the data stored?
+- What is the format/schema?
+- Is the data version still compatible?
+- Which identifier locates a given record?
+- Which permissions allow opening/decrypting the data?
+- Are any records partially written or in need of recovery?
 
-**Tồn tại về mặt byte** là điều kiện cần nhưng chưa đủ cho **tính hữu dụng của dữ liệu sau restart**.
+**Byte-level existence** is a necessary condition, not a sufficient one, for **data usability after restart**.
 
-## 6. Từ object đến byte: serialization và encoding
+## 6. From Objects to Bytes: Serialization and Encoding
 
-Để lưu dữ liệu vượt khỏi tiến trình, ứng dụng thường chuyển cấu trúc dữ liệu thành **biểu diễn có thể ghi/đọc**: text, binary format hoặc các record theo schema.
+To save data beyond a process, an application typically converts data structures into a **readable/writable representation**: text, binary formats, or schema-governed records.
 
 ```text
-Object trong tiến trình
+Object in process
        |
        | encode / serialize
        v
-Byte stream hoặc bản ghi có schema
+Byte stream or schema-governed record
        |
-       | lưu bằng API file/DB/object store
+       | store via file/DB/object store API
        v
-Dữ liệu trên storage
+Data on storage
        |
-       | đọc, decode / deserialize
+       | read, decode / deserialize
        v
-Object trong tiến trình mới
+Object in new process
 ```
 
-### 6.1. JSON là biểu diễn, không phải cơ chế bền vững
+### 6.1. JSON Is a Representation, Not a Persistence Mechanism
 
 ```python
 import json
@@ -241,11 +241,11 @@ restored = json.loads(payload)
 assert restored == receipt
 ```
 
-Đoạn này chỉ chuyển dict ↔ chuỗi JSON **trong bộ nhớ**. Chưa hề có một hành động lưu dữ liệu sau khi process kết thúc.
+This snippet only converts dict ↔ JSON string **in memory**. Not a single action to save data after the process exits has occurred.
 
-### 6.2. Serialization phải có schema và quy tắc dữ liệu
+### 6.2. Serialization Must Have a Schema and Data Rules
 
-Ví dụ:
+For example:
 
 ```json
 {
@@ -257,29 +257,29 @@ Ví dụ:
 }
 ```
 
-Việc có `schema_version` giúp người đọc dữ liệu về sau nhận biết phiên bản cấu trúc. Hệ thống còn cần quy định:
+Having `schema_version` helps future readers identify the structural version. The system also needs rules specifying:
 
-- Trường nào bắt buộc, có thể `null` hay không?
-- ID có duy nhất không?
-- Timestamp dùng timezone và định dạng nào?
-- Giá trị số có đơn vị gì?
-- Bản ghi cũ thiếu trường mới được xử lý thế nào?
+- Which fields are required, and whether they can be `null`?
+- Are IDs unique?
+- Which timezone and format do timestamps use?
+- What units do numeric values have?
+- How are old records missing new fields handled?
 
-### 6.3. Binary format không tự tốt hơn JSON về mọi mặt
+### 6.3. Binary Formats Are Not Automatically Better Than JSON in Every Respect
 
-Định dạng binary có thể gọn hoặc nhanh hơn trong một số workload; JSON dễ đọc và thuận tiện giữa nhiều ngôn ngữ. **Độ bền dữ liệu** phụ thuộc storage và protocol ghi/khôi phục, không phải việc có dấu ngoặc nhọn hay không.
+Binary formats can be more compact or faster for certain workloads; JSON is human-readable and convenient across many languages. **Data durability** depends on the storage layer and write/recovery protocol, not on whether there are curly braces.
 
-### 6.4. Không tùy tiện deserialize dữ liệu không tin cậy
+### 6.4. Do Not Arbitrarily Deserialize Untrusted Data
 
-Một số định dạng serialization có thể chứa thông tin khiến quá trình khôi phục **thực thi mã hoặc tạo object nguy hiểm** tùy runtime. Ví dụ Python `pickle` **không phù hợp cho dữ liệu từ nguồn không tin cậy**.
+Some serialization formats can embed instructions that cause deserialization to **execute code or construct dangerous objects** depending on the runtime. For example, Python's `pickle` **is not suitable for data from untrusted sources**.
 
-Đối với dữ liệu đi từ client hoặc hệ ngoài, nên chọn định dạng và quy trình parse có kiểm tra schema, quyền và giới hạn tài nguyên phù hợp.
+For data coming from clients or external systems, choose a format and parsing pipeline with schema validation, permission checks, and appropriate resource limits.
 
-## 7. File là một mô hình lưu dữ liệu vượt vòng đời tiến trình
+## 7. Files as a Model for Storing Data Beyond Process Lifetime
 
-Một cách đơn giản nhất là ghi nội dung ra một **tệp được lưu trong hệ thống tệp** và đọc lại bằng một tiến trình khác.
+One of the simplest ways is to write content to a **file stored in a filesystem** and read it back from another process.
 
-### 7.1. Ghi và đọc văn bản
+### 7.1. Writing and Reading Text
 
 ```python
 from pathlib import Path
@@ -295,59 +295,59 @@ def load_message(path: Path) -> str:
         return stream.read()
 ```
 
-Hai hàm ở trên là **mẫu ứng dụng**, không được thực thi tự động khi đọc tài liệu. Nếu gọi `save_message` để ghi vào filesystem thích hợp, lần chạy chương trình sau có thể mở cùng đường dẫn bằng `load_message`.
+The two functions above are **application examples**, not executed automatically when reading this document. If you call `save_message` to write to an appropriate filesystem, a subsequent program run can open the same path with `load_message`.
 
-**Điều kiện quan trọng:** tệp nằm trên storage còn tồn tại, đường dẫn có thể truy cập được, quyền phù hợp và nội dung không bị mất/hỏng do sự cố ngoài mức bảo đảm.
+**Important conditions:** the file resides on surviving storage, the path is accessible, permissions are appropriate, and the content was not lost/corrupted due to a failure beyond the guarantee level.
 
-### 7.2. Chế độ mở file quyết định hành vi thay thế/ghép
+### 7.2. File Open Modes Govern Replacement/Appending Behavior
 
-Trong Python:
+In Python:
 
-| Chế độ | Ý nghĩa cơ bản | Rủi ro cần biết |
+| Mode | Basic meaning | Risks to know |
 | --- | --- | --- |
-| `"r"` | Đọc file có sẵn. | File không tồn tại hoặc không có quyền. |
-| `"w"` | Mở để ghi, thường cắt file hiện có về rỗng. | Có thể **mất nội dung cũ trước khi ghi xong nội dung mới**. |
-| `"a"` | Ghi nối vào cuối file theo giao thức tương ứng. | Có thể có bản ghi thiếu hoặc xen kẽ nếu nhiều writer. |
-| `"x"` | Tạo mới, thất bại nếu file đã tồn tại. | Hữu ích tránh ghi đè ngoài ý muốn, chưa giải quyết transaction nhiều file. |
-| `"rb"/"wb"` | Đọc/ghi byte nhị phân. | Người lập trình tự quản lý encoding và định dạng byte. |
+| `"r"` | Read an existing file. | File does not exist or lacks permission. |
+| `"w"` | Open for writing, typically truncating an existing file to empty. | May **lose old content before finishing writing new content**. |
+| `"a"` | Append to the end of the file under the corresponding protocol. | May produce incomplete or interleaved records with multiple writers. |
+| `"x"` | Create new, failing if the file already exists. | Useful to avoid unintended overwrites; does not solve multi-file transactions. |
+| `"rb"/"wb"` | Read/write binary bytes. | The programmer manages encoding and byte layout directly. |
 
-Một ứng dụng cần **thay toàn bộ file cấu hình mà vẫn giữ bản cũ nếu ghi thất bại** không nên ngây thơ mở `"w"` vào file đích rồi ghi lần lượt.
+An application that needs to **replace an entire configuration file while keeping the old version if writing fails** should not naively open the target file with `"w"` and write piece by piece.
 
-### 7.3. Tên đường dẫn cũng là một phần của hợp đồng lưu trữ
+### 7.3. The Path Name Is Also Part of the Storage Contract
 
 ```text
 data/loans.json
 ```
 
-Nếu `data/` là **đường dẫn tương đối**, vị trí file phụ thuộc thư mục làm việc hiện hành. Khi chạy từ một service manager, container hoặc thư mục triển khai khác, file có thể được tạo ở nơi không mong muốn.
+If `data/` is a **relative path**, the file's location depends on the current working directory. When run from a service manager, container, or different deployment directory, the file may be created in an unintended place.
 
-Trong hệ thống thực, cần cấu hình đường dẫn rõ ràng, quyền truy cập, dung lượng, nơi mount và chính sách backup. Không nên cho người dùng đưa đường dẫn tùy ý rồi nối trực tiếp vào vùng dữ liệu riêng của ứng dụng.
+In real systems, configure explicit paths, access permissions, capacity, mount locations, and backup policies. Never let users supply arbitrary paths and concatenate them directly into the application's private data area.
 
-### 7.4. Đóng file là bước quản lý tài nguyên
+### 7.4. Closing a File Is a Resource Management Step
 
-`with` giúp đóng file theo giao thức khi rời khối bình thường hoặc do ngoại lệ theo các quy tắc tương ứng. Nhưng **đóng đúng lúc** và **bảo đảm dữ liệu sống qua mất điện** là hai yêu cầu khác nhau.
+`with` closes the file according to protocol when exiting the block normally or via exception under the corresponding rules. However, **closing on time** and **guaranteeing data survives power loss** are two different requirements.
 
-Chúng ta cần xem thêm các lớp buffer.
+We need to inspect the buffering layers as well.
 
-## 8. Một lệnh `write` có thể đi qua những bộ đệm nào?
+## 8. Which Buffers Can a `write` Call Pass Through?
 
-Khi chương trình ghi dữ liệu, đường đi khái quát có thể là:
+When a program writes data, the conceptual path may look like this:
 
 ```mermaid
 flowchart TB
-    A["Object / chuỗi trong ứng dụng"] --> B["Buffer của runtime hoặc thư viện"]
-    B --> C["System call ghi / kernel"]
-    C --> D["Page cache hoặc buffer của OS"]
+    A["Object / string in application"] --> B["Runtime or library buffer"]
+    B --> C["Write system call / kernel"]
+    C --> D["OS page cache or buffer"]
     D --> E["Filesystem / block layer"]
-    E --> F["Controller / cache thiết bị"]
-    F --> G["Phương tiện lưu trữ"]
+    E --> F["Device controller / cache"]
+    F --> G["Storage medium"]
 ```
 
-Tùy cấu hình, thiết bị và API, có thể có những đường đi khác hoặc những tầng bị bỏ qua. Sơ đồ giúp nêu **ranh giới** chứ không cam kết mọi máy hoạt động đúng theo một trình tự đồng bộ cứng.
+Depending on configuration, hardware, and APIs, other paths may exist or layers may be bypassed. This diagram illustrates **boundaries**, not a promise that every machine operates in a single rigid synchronous sequence.
 
-### 8.1. Buffer của runtime
+### 8.1. Runtime Buffer
 
-Một lệnh `stream.write(...)` có thể ghi vào buffer của Python trước khi gửi tất cả bytes tới kernel. Hàm `flush()` trên stream cố đẩy dữ liệu từ **buffer của lớp stream** xuống tầng bên dưới theo hợp đồng API.
+A `stream.write(...)` call may write into Python's buffer before sending all bytes to the kernel. Calling `flush()` on the stream attempts to push data from the **stream-layer buffer** down to the underlying layer per the API contract.
 
 ```python
 def write_with_flush(path: str, content: str) -> None:
@@ -356,17 +356,17 @@ def write_with_flush(path: str, content: str) -> None:
         stream.flush()
 ```
 
-**`flush()` không phải lời hứa chung rằng bytes đã được ghi bền vững lên phương tiện vật lý**. Chúng có thể mới được kernel nhận hoặc đang nằm trong những bộ đệm khác.
+**`flush()` is not a general promise that bytes have been durably written to the physical medium**. They may have only been accepted by the kernel or still sit in other buffers.
 
-### 8.2. OS page cache
+### 8.2. OS Page Cache
 
-Hệ điều hành thường dùng bộ nhớ để cache nội dung file, cải thiện tốc độ đọc/ghi. Một lệnh ghi thành công có thể có nghĩa kernel đã chấp nhận bytes theo API, chưa có nghĩa mỗi byte đã vượt qua mọi tầng cache cần thiết để chịu được mất điện.
+Operating systems commonly use memory to cache file contents, improving read/write speed. A successful write call may mean the kernel accepted the bytes under the API, not yet that every byte has passed through every required cache layer to withstand power loss.
 
-Điều này không có nghĩa “OS nói dối”: API có **hợp đồng ngữ nghĩa cụ thể**. Chỉ là người lập trình phải yêu cầu mức bảo đảm mình thực sự cần, thay vì suy đoán từ tên `write`.
+This does not mean "the OS is lying": the API has **specific semantic contracts**. It simply means the programmer must request the level of guarantee actually needed rather than guessing from the name `write`.
 
-### 8.3. Đồng bộ xuống storage với `fsync`
+### 8.3. Synchronizing to Storage with `fsync`
 
-Trong Python trên nền tảng hỗ trợ, có thể yêu cầu:
+In Python on supported platforms, you can request:
 
 ```python
 import os
@@ -375,76 +375,76 @@ import os
 def write_and_request_sync(path: str, content: str) -> None:
     with open(path, "w", encoding="utf-8") as stream:
         stream.write(content)
-        stream.flush()          # Đẩy buffer của Python xuống tầng dưới.
-        os.fsync(stream.fileno())  # Yêu cầu OS đồng bộ theo API.
+        stream.flush()          # Push Python's buffer to the underlying layer.
+        os.fsync(stream.fileno())  # Request OS synchronization per the API.
 ```
 
-`os.fsync` yêu cầu đồng bộ các dữ liệu/metadata cần thiết theo hợp đồng của OS/filesystem. **Đây không phải bảo đảm tuyệt đối trước mọi lỗi phần cứng**: còn phụ thuộc controller, thiết bị có tuân thủ yêu cầu flush hay không, filesystem, nguồn điện và lỗi tiềm ẩn.
+`os.fsync` requests synchronizing the necessary data/metadata according to the OS/filesystem contract. **This is not an absolute guarantee against every hardware fault**: it still depends on the controller, whether the device honors flush requests, the filesystem, power supply, and latent faults.
 
-Đoạn mã cũng **không giải quyết ghi nguyên tử**: file đích có thể đã bị truncate bởi chế độ `"w"` trước khi nội dung mới được viết đầy đủ.
+The snippet also **does not solve atomic writes**: the target file may already have been truncated by `"w"` mode before the new content is completely written.
 
-### 8.4. File synchronization và directory metadata
+### 8.4. File Synchronization and Directory Metadata
 
-Khi tạo mới, đổi tên hoặc di chuyển file, **directory entry** liên quan có thể là một phần quan trọng của tính bền vững. Trên những nền tảng/ filesystem nhất định, để làm một thao tác thay thế file chịu được crash đúng mức, có thể cần đồng bộ **file mới và thư mục chứa tên file** theo giao thức hệ điều hành.
+When creating, renaming, or moving a file, the associated **directory entry** can be an important part of durability. On certain platforms/filesystems, making a file-replacement operation crash-consistent to the proper level may require syncing **both the new file and its containing directory** per the OS protocol.
 
-Không nên suy `fsync(file)` luôn đồng bộ mọi thao tác đổi tên vừa xảy ra. Ngược lại, cách `fsync` thư mục cũng **không khả dụng/đồng nghĩa trên mọi OS và filesystem**. Hãy xem tài liệu nền tảng và thử nghiệm cơ chế recovery cụ thể.
+Do not assume `fsync(file)` always synchronizes every rename operation that just occurred. Conversely, how you `fsync` a directory is **neither available nor identical across all OSes and filesystems**. Consult platform documentation and test the specific recovery mechanism.
 
-### 8.5. Độ bền có chi phí
+### 8.5. Durability Has a Cost
 
-Ép đồng bộ storage cho mỗi bản ghi riêng lẻ có thể tạo độ trễ. Cơ sở dữ liệu thường dùng log, batching, group commit và kỹ thuật quản lý buffer để cân bằng **throughput, độ trễ và mức bảo đảm**.
+Forcing storage synchronization on every individual record can introduce latency. Databases typically use logs, batching, group commit, and buffer-management techniques to balance **throughput, latency, and guarantee level**.
 
-Không nên “tối ưu” bằng cách bỏ tất cả bước đồng bộ khi nghiệp vụ đòi dữ liệu sống qua crash; cũng không cần dùng mức sync nặng nhất cho một cache hoàn toàn có thể tái tạo.
+Do not "optimize" by stripping away all sync steps when the business requires crash survival; equally, do not use the heaviest sync mode for a completely rebuildable cache.
 
-## 9. Crash consistency: tiến trình có thể dừng ở bất kỳ bước nào
+## 9. Crash Consistency: A Process Can Stop at Any Step
 
-Giả sử chương trình cần thay file `loans.json` có nội dung cũ bằng nội dung mới.
+Suppose the program needs to replace `loans.json`, which holds old content, with new content.
 
-### 9.1. Ghi đè trực tiếp có rủi ro
+### 9.1. Direct Overwriting Is Risky
 
 ```text
-File ban đầu:  [JSON hợp lệ phiên bản A]
+Initial file:  [Valid JSON version A]
 
-Bước 1:       mở file với "w" -> file bị cắt về rỗng
-Bước 2:       ghi nửa JSON phiên bản B
-Bước 3:       process crash
+Step 1:       open file with "w" -> file is truncated to empty
+Step 2:       write half of JSON version B
+Step 3:       process crashes
 
-Kết quả có thể: file rỗng hoặc JSON không đầy đủ
+Possible outcome: empty file or incomplete JSON
 ```
 
-Dù người lập trình định “lưu một bản JSON mới”, các thao tác vật lý và OS có thể được thực hiện qua nhiều bước. **Một lần ghi ở mức ứng dụng không mặc nhiên là một transaction nguyên tử**.
+Even though the programmer intends to "save a new JSON version," physical and OS operations can execute in multiple steps. **A single application-level write is not automatically an atomic transaction**.
 
-### 9.2. Ghi file tạm rồi thay tên
+### 9.2. Write a Temporary File, Then Replace the Name
 
-Một mẫu thường dùng:
+A common pattern:
 
-1. Tạo một file tạm **trong cùng thư mục/filesystem thích hợp**.
-2. Ghi đầy đủ nội dung mới.
-3. Flush và sync file tạm nếu yêu cầu durability.
-4. Dùng thao tác thay thế tên như `os.replace` theo hợp đồng hệ điều hành.
-5. Đồng bộ metadata thư mục khi nền tảng/filesystem và mức bảo đảm yêu cầu.
+1. Create a temporary file **in the same appropriate directory/filesystem**.
+2. Write the complete new content.
+3. Flush and sync the temporary file if durability is required.
+4. Use a name-replacement operation like `os.replace` per the OS contract.
+5. Sync directory metadata when required by the platform/filesystem and guarantee level.
 
 ```text
-Trước:
-  loans.json  -> bản A
+Before:
+  loans.json  -> version A
 
-Giai đoạn chuẩn bị:
-  loans.json  -> bản A
-  .tmp-abc    -> bản B đã ghi xong
+Preparation phase:
+  loans.json  -> version A
+  .tmp-abc    -> completed version B
 
-Sau thay thế:
-  loans.json  -> bản B
-  .tmp-abc    -> không còn tên cũ hoặc được dọn
+After replacement:
+  loans.json  -> version B
+  .tmp-abc    -> old name gone or cleaned up
 ```
 
-### 9.3. Atomic replacement và durability không đồng nghĩa
+### 9.3. Atomic Replacement and Durability Are Not Synonymous
 
-**Atomic replacement:** người đọc nhìn thấy trạng thái file theo ranh giới thao tác thay thế, tránh một số kiểu “đọc dở file mới” theo điều kiện filesystem/API.
+**Atomic replacement:** readers observe the file state across the boundary of the replacement operation, avoiding certain forms of "reading a half-written new file" depending on filesystem/API conditions.
 
-**Durability:** sau khi chương trình xác nhận, dữ liệu và tên file mới có thể được phục hồi qua sự cố trong phạm vi bảo đảm đã cam kết.
+**Durability:** after the program acknowledges completion, the new data and filename can be recovered across failures within the committed guarantee scope.
 
-Thao tác rename/replace có thể có tính nguyên tử khi đủ điều kiện, nhưng **không tự đảm bảo đã đồng bộ mọi dữ liệu/metadata với phương tiện lưu trữ**. Cũng không thể suy rằng mọi filesystem từ xa/cloud-mounted có ngữ nghĩa giống filesystem cục bộ.
+Rename/replace can be atomic when conditions hold, yet **does not automatically guarantee all data/metadata have been synced to the storage medium**. Nor can you assume all remote/cloud-mounted filesystems share local filesystem semantics.
 
-### 9.4. Mã Python minh họa mẫu thay thế file
+### 9.4. Python Code Illustrating the File-Replacement Pattern
 
 ```python
 import json
@@ -454,7 +454,7 @@ from pathlib import Path
 
 
 def save_json_snapshot(path: Path, value: object) -> None:
-    """Mẫu thay snapshot; mức crash durability phụ thuộc OS/filesystem."""
+    """Snapshot replacement pattern; crash durability depends on OS/filesystem."""
     path = Path(path)
     payload = json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8")
     temporary_name: str | None = None
@@ -474,8 +474,8 @@ def save_json_snapshot(path: Path, value: object) -> None:
 
         os.replace(temporary_name, path)
         temporary_name = None
-        # Để yêu cầu bảo đảm crash durability mạnh hơn, xem tài liệu
-        # về đồng bộ directory metadata của OS/filesystem cụ thể.
+        # For stronger crash durability guarantees, consult the documentation
+        # on syncing directory metadata for the specific OS/filesystem.
     finally:
         if temporary_name is not None:
             try:
@@ -484,27 +484,27 @@ def save_json_snapshot(path: Path, value: object) -> None:
                 pass
 ```
 
-Đây là ví dụ **không có concurrency control, validation đầu vào, backup hay bảo vệ quyền file**. Nếu hai tiến trình cùng ghi snapshot, mỗi tiến trình đều có thể thay toàn bộ snapshot bằng phiên bản của mình. Mẫu này không bảo đảm “không mất cập nhật” khi có nhiều writer.
+This example has **no concurrency control, input validation, backups, or file-permission protection**. If two processes write snapshots simultaneously, each can overwrite the entire snapshot with its own version. This pattern does not prevent "lost updates" with multiple writers.
 
-Nội dung khởi tạo trong `NamedTemporaryFile` được ghi trong thư mục cha của file đích nhằm tăng khả năng thao tác replace nằm trong cùng filesystem; tính nguyên tử vẫn phải dựa vào hợp đồng OS/filesystem cụ thể.
+Creating the `NamedTemporaryFile` in the target file's parent directory increases the likelihood that the replace operation stays on the same filesystem; atomicity still depends on the specific OS/filesystem contract.
 
-### 9.5. File tạm còn sót sau crash
+### 9.5. Leftover Temporary Files After a Crash
 
-Nếu chương trình chết trước bước replace, file tạm có thể còn tồn tại. Ứng dụng cần quy tắc **dọn file tạm an toàn**, không xóa nhầm file mà tiến trình khác đang sử dụng hoặc snapshot cần giữ.
+If the program dies before the replace step, temporary files may remain. The application needs a **safe temporary-file cleanup** rule that does not delete files actively used by another process or snapshots that should be preserved.
 
-Một thiết kế chặt chẽ có thể dùng tên duy nhất, metadata/lock, quy tắc kiểm tra thời điểm hoặc thư mục riêng cho từng lần ghi.
+A stricter design may use unique names, metadata/locks, timestamp checks, or separate per-write directories.
 
-### 9.6. Atomic file replacement không phải transaction nhiều file
+### 9.6. Atomic File Replacement Is Not a Multi-File Transaction
 
-Nếu nghiệp vụ cần đồng thời thay `books.json` và `loans.json`, hai lần `os.replace` riêng biệt **không tự tạo transaction nguyên tử cho cả cặp file**. Crash giữa hai lần có thể để một file ở phiên bản mới và file kia ở phiên bản cũ.
+If business logic needs to update `books.json` and `loans.json` together, two separate `os.replace` calls **do not form an atomic transaction across both files**. A crash between the two calls can leave one file at the new version and the other at the old version.
 
-Với bất biến trải nhiều bản ghi, cấu trúc, hoặc file, **cơ sở dữ liệu có transaction** thường thích hợp hơn cách tự dàn dựng nhiều file.
+For invariants spanning multiple records, structures, or files, **a transactional database** is usually more appropriate than hand-rolling multi-file coordination.
 
-## 10. Snapshot, append-only log và sự khác nhau về khôi phục
+## 10. Snapshots, Append-Only Logs, and Recovery Differences
 
-Hai cách lưu thường gặp:
+Two common storage approaches:
 
-### 10.1. Snapshot: lưu trạng thái hiện tại
+### 10.1. Snapshot: Storing the Current State
 
 ```json
 {
@@ -515,9 +515,9 @@ Hai cách lưu thường gặp:
 }
 ```
 
-Ưu điểm: dễ mở/đọc trạng thái gần hiện tại. Nhược điểm: khi trạng thái lớn, ghi lại toàn bộ có thể tốn tài nguyên; cập nhật đồng thời và crash consistency cần được thiết kế.
+Advantage: easy to open/read the near-current state. Disadvantage: when state grows large, rewriting the whole snapshot can be resource-heavy; concurrent updates and crash consistency must be designed.
 
-### 10.2. Append-only log: lưu các thay đổi
+### 10.2. Append-Only Log: Storing Changes
 
 ```text
 {"seq":1,"event":"LOAN_CREATED","loan_id":"LN-001","book_id":"BK-127"}
@@ -525,108 +525,108 @@ Hai cách lưu thường gặp:
 {"seq":3,"event":"LOAN_RETURNED","loan_id":"LN-002"}
 ```
 
-Mỗi dòng là một sự kiện trong mô hình **JSON Lines**. Có thể đọc lại từ đầu để tái tạo trạng thái theo quy tắc xử lý sự kiện.
+Each line is an event in the **JSON Lines** format. You can replay from the beginning to reconstruct state according to event-handling rules.
 
-Nhưng cần xác định:
+However, you must determine:
 
-- Một record được coi là **hoàn tất** ở ranh giới nào?
-- Nếu crash giữa chừng, xử lý **dòng cuối chưa đủ bytes** ra sao?
-- Nếu có hai writer, bảo đảm thứ tự và không xen record thế nào?
-- Nếu replay cùng sự kiện hai lần, có gây tác dụng phụ lặp không?
-- Log lớn được checkpoint, compact và backup thế nào?
+- At what boundary is a record considered **complete**?
+- If a crash happens mid-write, how is a **truncated trailing line** handled?
+- With two writers, how are ordering and non-interleaved records guaranteed?
+- If the same event is replayed twice, does it cause duplicate side effects?
+- How is a growing log checkpointed, compacted, and backed up?
 
-### 10.3. “Append” không phải transaction toàn năng
+### 10.3. "Append" Is Not an All-Powerful Transaction
 
-`"a"` và `O_APPEND` có những bảo đảm cập nhật vị trí ghi trên một số OS/filesystem, nhưng không nên suy rằng **một dòng JSON bất kỳ có kích thước tùy ý** chắc chắn được ghi toàn bộ, không bị rách, không cần đồng bộ, và được nhiều process phối hợp theo thứ tự nghiệp vụ.
+`"a"` and `O_APPEND` have write-position update guarantees on certain OSes/filesystems, but you must not assume **an arbitrary JSON line of arbitrary size** is guaranteed to be written completely, never torn, needing no sync, and ordered across multiple processes by business sequence.
 
-Muốn dùng log làm nguồn sự thật, cần thiết kế **framing, checksum, sequence number, recovery, locking và durability contract** phù hợp.
+To use a log as a source of truth, design appropriate **framing, checksums, sequence numbers, recovery, locking, and a durability contract**.
 
-### 10.4. Snapshot kết hợp log
+### 10.4. Combining Snapshots with Logs
 
-Một hệ thống có thể:
+A system can:
 
-1. Ghi những thay đổi vào log theo giao thức tin cậy.
-2. Thỉnh thoảng tạo snapshot của trạng thái đã xác nhận.
-3. Khi khởi động lại, tải snapshot rồi replay log từ một sequence phù hợp.
+1. Write changes to a log using a reliable protocol.
+2. Periodically create a snapshot of the confirmed state.
+3. On restart, load the snapshot and replay the log starting from an appropriate sequence number.
 
 ```text
-Snapshot ở seq=100
+Snapshot at seq=100
         |
         v
 Replay log seq=101 ... seq=127
         |
         v
-Trạng thái khôi phục sau restart
+Recovered state after restart
 ```
 
-Những ý tưởng này liên hệ với write-ahead log, event sourcing và recovery trong DB, nhưng **không đồng nghĩa mọi append-only text log tự có bảo đảm của database WAL**.
+These ideas relate to write-ahead logs, event sourcing, and DB recovery, yet **not every append-only text log automatically has the guarantees of a database WAL**.
 
-## 11. Ghi file an toàn cần cân nhắc quyền, lỗi và dung lượng
+## 11. Safe File Writing Requires Accounting for Permissions, Errors, and Capacity
 
-Ngay cả một thao tác file đơn giản có thể thất bại:
+Even a simple file operation can fail:
 
-- Thiếu quyền đọc/ghi hoặc đường dẫn không tồn tại.
-- Ổ lưu trữ đầy, quota hoặc inode cạn.
-- Thiết bị bị tháo khỏi hệ thống.
-- Lỗi I/O trong lúc ghi, flush, sync hoặc close.
-- Nhiều process cùng ghi/thay thế.
-- Dữ liệu không phù hợp định dạng hoặc encoding.
-- Ứng dụng ghi vào nhầm volume không được bảo toàn.
+- Insufficient read/write permissions or a missing path.
+- Storage full, quota exceeded, or inode exhaustion.
+- Device detached from the system.
+- I/O error during write, flush, sync, or close.
+- Multiple processes writing/replacing concurrently.
+- Data incompatible with the format or encoding.
+- Application writing to the wrong non-persistent volume.
 
-### 11.1. Không báo thành công trước khi biết bước ghi đã hoàn thành
+### 11.1. Do Not Report Success Before Knowing the Write Step Completed
 
-Ví dụ API gửi “Đã lưu báo cáo” trước khi việc ghi thực sự kết thúc sẽ dễ phá hợp đồng nếu bước ghi sau đó thất bại.
+For instance, an API returning "Report saved" before writing actually finishes will easily break its contract if the subsequent write fails.
 
-Điểm xác nhận phải được định nghĩa **dựa trên các thao tác đã thành công theo mức bảo đảm yêu cầu**, không chỉ vì dữ liệu đã được đưa vào queue trong RAM.
+The acknowledgment point must be defined **based on operations that succeeded at the required guarantee level**, not merely because data was placed into an in-RAM queue.
 
-### 11.2. Mã lỗi có thể xuất hiện khi đóng/flush
+### 11.2. Error Codes Can Appear During Close/Flush
 
-Một số lỗi được phát hiện **muộn hơn thao tác `write` đầu tiên**. Vì vậy cần chú ý các bước flush/sync/close và exception tương ứng nếu độ tin cậy dữ liệu quan trọng.
+Some errors are detected **later than the first `write` call**. Therefore, pay attention to flush/sync/close steps and their corresponding exceptions when data reliability matters.
 
-Đừng xử lý lỗi bằng `except Exception: pass` rồi vẫn trả “đã lưu” cho người dùng.
+Never handle errors with `except Exception: pass` and still return "saved" to the user.
 
-### 11.3. File locking và cạnh tranh ghi
+### 11.3. File Locking and Write Contention
 
-Hai process cùng sửa một file có thể tạo **lost update**:
+Two processes modifying the same file concurrently can cause a **lost update**:
 
 ```text
-Process A đọc version 1
-Process B đọc version 1
-Process A ghi version 2 (thêm phiếu A)
-Process B ghi version 2 (thêm phiếu B, thiếu phiếu A)
+Process A reads version 1
+Process B reads version 1
+Process A writes version 2 (adds receipt A)
+Process B writes version 2 (adds receipt B, missing receipt A)
 ```
 
-Ghi tạm rồi replace không giải quyết trường hợp này. Cần cơ chế **một writer**, file lock theo OS, compare-and-swap/version checks hoặc một DB được thiết kế cho concurrent updates.
+Writing a temporary file and replacing does not solve this case. You need a **single-writer** mechanism, OS file locks, compare-and-swap/version checks, or a DB designed for concurrent updates.
 
-### 11.4. Quyền của dữ liệu và đường dẫn
+### 11.4. Data and Path Permissions
 
-Khi file chứa thông tin người mượn:
+When files contain borrower information:
 
-- Giới hạn quyền tài khoản chạy service.
-- Không đưa token/secret vào file public.
-- Bảo vệ thư mục backup và bản sao tạm.
-- Kiểm tra đường dẫn đầu vào, tránh path traversal.
-- Có chính sách mã hóa phù hợp nếu dữ liệu nhạy cảm.
+- Restrict the permissions of the service account.
+- Do not place tokens/secrets into public files.
+- Protect backup directories and temporary copies.
+- Validate input paths to prevent path traversal.
+- Apply an appropriate encryption policy if data is sensitive.
 
-**Persistence tăng thời gian tồn tại của dữ liệu**, đồng thời có thể tăng khoảng thời gian thông tin nhạy cảm cần được bảo vệ.
+**Persistence increases how long data exists**, which can also extend the timeframe during which sensitive information must be protected.
 
-## 12. Cơ sở dữ liệu: lưu bản ghi có cấu trúc và truy vấn lại
+## 12. Databases: Storing Structured Records and Querying Them Back
 
-**Database** là một cách tổ chức và quản lý dữ liệu theo mô hình và giao thức truy cập xác định. Một **DBMS** (hệ quản trị cơ sở dữ liệu) có thể cung cấp:
+A **database** is a way of organizing and managing data under a defined data model and access protocol. A **DBMS** (database management system) can provide:
 
-- Bảng, chỉ mục và truy vấn.
-- Ràng buộc kiểu/giá trị/khóa theo mô hình.
-- Transaction và đồng bộ nhiều writer.
-- Cơ chế phục hồi sau lỗi theo cấu hình.
-- Công cụ backup, phân quyền, giám sát và quản trị.
+- Tables, indexes, and queries.
+- Type/value/key constraints per the model.
+- Transactions and coordination across multiple writers.
+- Crash-recovery mechanisms per configuration.
+- Tools for backups, authorization, monitoring, and administration.
 
-Điều này có thể phù hợp khi dữ liệu phải được truy vấn theo nhiều điều kiện và được cập nhật đồng thời bởi các request khác nhau.
+This is well suited when data must be queried by multiple conditions and updated concurrently by different requests.
 
-### 12.1. File và database không phải hai phương tiện vật lý tách biệt
+### 12.1. Files and Databases Are Not Two Disjoint Physical Media
 
-Một DBMS có thể lưu dữ liệu vào **file trên filesystem**, block device hoặc object storage theo kiến trúc của nó. Khác biệt lớn nằm ở **các abstraction và bảo đảm** mà DB cung cấp, chứ không phải “file nằm trên SSD còn database nằm ở nơi khác”.
+A DBMS may store data in **files on a filesystem**, block devices, or object storage depending on its architecture. The major difference lies in the **abstractions and guarantees** the DB provides, not "files sit on SSD while databases sit somewhere else."
 
-### 12.2. Một bảng bản ghi phiếu mượn
+### 12.2. A Table of Loan Records
 
 ```sql
 CREATE TABLE loans (
@@ -639,39 +639,39 @@ CREATE TABLE loans (
 );
 ```
 
-Ví dụ dùng cú pháp SQL gần với SQLite. Một hệ quản trị khác có thể hỗ trợ kiểu thời gian, identity hoặc constraint khác nhau.
+This example uses SQL syntax close to SQLite. Another DBMS may support different datetime types, identity columns, or constraints.
 
-**Lợi ích:** `loan_id` cho phép tìm lại một phiếu sau restart; `PRIMARY KEY` giúp hạn chế bản ghi trùng ID; `CHECK` mô tả tập trạng thái hợp lệ.
+**Benefits:** `loan_id` enables finding a receipt again after restart; `PRIMARY KEY` helps prevent duplicate IDs; `CHECK` expresses the valid set of statuses.
 
-### 12.3. Bảng là trạng thái bền vững, nhưng kết quả truy vấn chỉ tạm trong RAM
+### 12.3. Tables Are Persistent State, While Query Results Are Transient in RAM
 
 ```text
-DB: loans table với bản ghi LN-001
+DB: loans table with record LN-001
       |
       | SELECT ...
       v
-Python: list/dict kết quả trong RAM
+Python: result list/dict in RAM
       |
-      | process kết thúc
+      | process exits
       v
-Dict cũ không còn; bản ghi DB vẫn có thể được SELECT lại
+Old dict is gone; DB record can still be SELECTed again
 ```
 
-Không nên gộp **object biểu diễn kết quả query** với **bản ghi có thẩm quyền trong storage**. Sửa dict đã nhận từ DB không tự cập nhật record trừ khi ứng dụng thực hiện thao tác ghi được DB xác nhận theo API.
+Do not conflate an **object representing a query result** with the **authoritative record in storage**. Modifying a dict received from a DB does not automatically update the record unless the application executes a write operation acknowledged by the DB via its API.
 
-### 12.4. Database không tự sửa mô hình dữ liệu sai
+### 12.4. A Database Does Not Automatically Fix a Broken Data Model
 
-Nếu schema cho phép hai phiếu mượn cùng vượt tồn kho mà không có transaction/constraint đúng, hệ thống vẫn có thể ghi sai dù DB engine không hỏng.
+If a schema allows two loan receipts to exceed stock without proper transactions/constraints, the system can still record bad data even though the DB engine never crashed.
 
-**DB là công cụ để biểu đạt và bảo vệ bất biến**, không phải lời hứa tự phát hiện mọi quy tắc nghiệp vụ mà nhà phát triển chưa mô tả.
+**A DB is a tool for expressing and enforcing invariants**, not a promise to infer every business rule the developer has not described.
 
-## 13. SQLite: ví dụ file database sống qua restart
+## 13. SQLite: Example of a File Database Surviving Restarts
 
-**SQLite** là hệ quản trị cơ sở dữ liệu nhúng, thường lưu dữ liệu trong một file với những file phụ tùy journal mode và trạng thái vận hành.
+**SQLite** is an embedded DBMS that typically stores data in a single file along with auxiliary files depending on journal mode and operational state.
 
-Nó hữu ích để thấy mối quan hệ giữa **tiến trình, file, connection và transaction** mà không cần cài một server DB riêng cho ví dụ.
+It is useful for seeing the relationship between **processes, files, connections, and transactions** without installing a separate DB server for examples.
 
-### 13.1. Tạo DB và ghi một bản ghi
+### 13.1. Creating the DB and Writing a Record
 
 ```python
 import sqlite3
@@ -706,15 +706,15 @@ def create_loan(db_path: Path, loan_id: str, book_id: str) -> None:
             )
 ```
 
-Chú ý:
+Note:
 
-- `sqlite3.connect(db_path)` mở DB ở vị trí do `db_path` chỉ định.
-- `CREATE TABLE IF NOT EXISTS` giúp ví dụ không tạo bảng trùng khi khởi chạy lại, nhưng **không phải hệ thống migration** cho mọi thay đổi schema.
-- `?` và tuple tham số dùng **parameter binding**, tránh nối chuỗi SQL từ dữ liệu người dùng.
-- `with connection:` của module `sqlite3` quản lý **kết thúc transaction** theo hành vi tương ứng khi rời context, **không tự đóng connection**.
-- `closing(...)` bên ngoài mới gọi `connection.close()` khi rời khối.
+- `sqlite3.connect(db_path)` opens the DB at the location specified by `db_path`.
+- `CREATE TABLE IF NOT EXISTS` prevents the example from failing on duplicate table creation on restart, but **is not a migration system** for arbitrary schema changes.
+- `?` and parameter tuples use **parameter binding**, avoiding string concatenation of user data into SQL.
+- `with connection:` in the `sqlite3` module manages **ending the transaction** according to its corresponding behavior when exiting the context; it **does not automatically close the connection**.
+- Only the outer `closing(...)` calls `connection.close()` when leaving the block.
 
-### 13.2. Đọc ở một lần chạy sau
+### 13.2. Reading in a Subsequent Run
 
 ```python
 import sqlite3
@@ -731,96 +731,96 @@ def find_loan(db_path: Path, loan_id: str):
         return row
 ```
 
-Giả sử lần chạy A đã gọi `initialize_database(path)` và `create_loan(path,"LN-001","BK-127")` thành công với DB trên một storage còn tồn tại. Lần chạy B có thể gọi `find_loan(path,"LN-001")` để tìm lại dữ liệu **mà không cần process A còn chạy**.
+Suppose run A called `initialize_database(path)` and `create_loan(path,"LN-001","BK-127")` successfully with the DB on surviving storage. Run B can call `find_loan(path,"LN-001")` to retrieve the data **without needing process A to still be running**.
 
-### 13.3. File DB không nên bị copy tùy tiện khi đang ghi
+### 13.3. Do Not Arbitrarily Copy a DB File While Writing Is Active
 
-Tùy journal mode và hoạt động DB, trạng thái giao dịch có thể liên quan tới file journal hoặc WAL ngoài file DB chính. Chỉ sao chép **một file đang thay đổi** bằng lệnh copy thông thường có thể không tạo snapshot nhất quán.
+Depending on journal mode and DB activity, transactional state may involve journal or WAL files in addition to the main DB file. Simply copying **an actively changing file** with a normal copy command may fail to produce a consistent snapshot.
 
-Với SQLite nên dùng **cơ chế backup API/quy trình snapshot được tài liệu SQLite hỗ trợ**, hoặc một thủ tục bảo đảm không có writer và các file liên quan ở trạng thái phù hợp.
+With SQLite, use **the backup API/snapshot procedures documented by SQLite**, or a procedure ensuring no writers are active and related files are in an appropriate state.
 
-### 13.4. DB trên volume tạm vẫn có thể mất
+### 13.4. A DB on an Ephemeral Volume Can Still Be Lost
 
-Nếu `db_path` nằm trong một container writable layer bị xóa hoặc một ephemeral storage không được bảo toàn, dù SQLite đã commit thành công, dữ liệu có thể **không còn ở lần triển khai mới**. Tính bền vững phải được hiểu **cùng vị trí và vòng đời của phương tiện lưu trữ**.
+If `db_path` sits in a container writable layer that gets deleted or in ephemeral storage that is not preserved, even though SQLite committed successfully, the data may **be gone on a new deployment**. Persistence must be understood **together with the location and lifecycle of the storage medium**.
 
-### 13.5. SQLite có thể chịu nhiều reader nhưng vẫn cần chính sách writer
+### 13.5. SQLite Supports Multiple Readers Yet Still Needs a Writer Policy
 
-SQLite có cơ chế transaction và khóa để phối hợp các kết nối theo journal mode/configuration; không nên tự suy “vì là file DB nên mọi writer đều ghi cùng lúc không giới hạn”. Với workload write contention cao hoặc nhiều máy cần truy cập qua mạng, một server DB có thể phù hợp hơn.
+SQLite uses transactions and locks to coordinate connections according to journal mode/configuration; do not assume "because it's a file DB, all writers can write simultaneously without limits." For high write-contention workloads or multiple machines accessing over a network, a server DB may be more suitable.
 
-## 14. Transaction và ACID
+## 14. Transactions and ACID
 
-Một transaction là ranh giới nhóm thao tác thành một đơn vị logic theo quy tắc DB, giúp đưa hệ thống từ trạng thái hợp lệ này sang trạng thái hợp lệ khác.
+A transaction is a boundary grouping operations into a logical unit under DB rules, moving the system from one valid state to another valid state.
 
-**ACID** là tập đặc tính thường dùng để mô tả giao dịch:
+**ACID** is a set of properties commonly used to describe transactions:
 
-| Chữ cái | Thuộc tính | Câu hỏi chính |
+| Letter | Property | Core question |
 | --- | --- | --- |
-| **A – Atomicity** | Tính nguyên tử. | Nhóm thao tác được ghi nhận hoặc hoàn tác theo ranh giới transaction? |
-| **C – Consistency** | Tính nhất quán. | Những invariant/constraint được biểu đạt có được giữ khi transaction đúng kết thúc? |
-| **I – Isolation** | Tính cô lập. | Những transaction đồng thời thấy và ảnh hưởng lẫn nhau theo mức cô lập nào? |
-| **D – Durability** | Tính bền vững. | Sau khi transaction được xác nhận commit, kết quả tồn tại qua những lỗi trong phạm vi hợp đồng nào? |
+| **A – Atomicity** | Atomicity. | Is the group of operations recorded or undone as a whole at the transaction boundary? |
+| **C – Consistency** | Consistency. | Are expressed invariants/constraints preserved when a valid transaction finishes? |
+| **I – Isolation** | Isolation. | How do concurrent transactions see and affect one another under a given isolation level? |
+| **D – Durability** | Durability. | After a transaction is acknowledged as committed, across which contractually covered faults do results survive? |
 
-Đây là các **thuộc tính liên quan nhưng riêng biệt**, không nên dùng “ACID” như nhãn bảo đảm tuyệt đối ngoài mọi điều kiện.
+These are **related yet distinct properties**; "ACID" should not be treated as an unconditional absolute label.
 
-### 14.1. Atomicity: không giữ lại nửa nghiệp vụ
+### 14.1. Atomicity: Do Not Keep Half of a Business Operation
 
-Giả sử mượn sách cần:
+Suppose borrowing a book requires:
 
-1. Giảm số lượng sách khả dụng.
-2. Tạo phiếu mượn.
+1. Decrementing available stock.
+2. Creating a loan receipt.
 
-Nếu chỉ làm bước 1 rồi ứng dụng crash, DB không được để trạng thái “mất một quyển nhưng không có phiếu” theo mô hình nghiệp vụ cần đảm bảo.
+If only step 1 runs and then the application crashes, the DB must not retain a state of "one copy subtracted with no receipt" under the business model being enforced.
 
 ```text
 BEGIN TRANSACTION
     UPDATE stock ... WHERE available >= 1
-    nếu không cập nhật được: ROLLBACK
+    if no row updated: ROLLBACK
     INSERT INTO loans (...)
 COMMIT
 ```
 
-Nếu INSERT thất bại trước COMMIT, transaction cần được rollback theo quy tắc để không giữ phần trừ tồn kho.
+If INSERT fails before COMMIT, the transaction must be rolled back per rules so the stock deduction is not kept.
 
-### 14.2. Consistency: ràng buộc phải được đặc tả
+### 14.2. Consistency: Constraints Must Be Specified
 
-Ví dụ:
+For example:
 
 \[
 \text{available}\ge0
 \]
 
-và `loan_id` là duy nhất. DB có thể hỗ trợ `CHECK`, `PRIMARY KEY`, `UNIQUE`, khóa ngoại và transaction để bảo vệ những bất biến được khai báo/triển khai.
+and `loan_id` is unique. A DB can support `CHECK`, `PRIMARY KEY`, `UNIQUE`, foreign keys, and transactions to protect declared/implemented invariants.
 
-Nếu nghiệp vụ đòi “mỗi thành viên được mượn tối đa 5 sách” nhưng chương trình không kiểm tra và schema không bảo vệ điều đó, DB **không thể tự suy ra quy tắc này** chỉ từ tên bảng.
+If business logic demands "each member may borrow at most 5 books" yet the program never checks it and the schema never enforces it, the DB **cannot infer this rule automatically** merely from table names.
 
-### 14.3. Isolation: nhiều request cùng ghi
+### 14.3. Isolation: Multiple Concurrent Writers
 
-Hai transaction cùng đọc `available=1` rồi muốn tạo phiếu. Tùy cơ chế isolation và thao tác SQL, chúng có thể gây mất cập nhật, write conflict hoặc bị tuần tự hóa theo quy tắc engine.
+Two transactions both read `available=1` and want to create a receipt. Depending on the isolation mechanism and SQL operations, they can cause lost updates, write conflicts, or be serialized per engine rules.
 
-**Transaction không đồng nghĩa mặc định với serializable isolation**. Cần biết mức cô lập của DB, cách ghi có điều kiện và những lỗi concurrency có thể xảy ra.
+**Transactions do not mean serializable isolation by default**. You must know the DB's isolation level, how conditional writes work, and which concurrency anomalies can occur.
 
-### 14.4. Durability: commit là ranh giới trách nhiệm
+### 14.4. Durability: Commit Is a Boundary of Responsibility
 
-Sau khi DB trả commit thành công theo cấu hình durability của nó, ứng dụng có thể dựa vào bảo đảm tương ứng **trong mô hình lỗi mà DB/OS/storage đã công bố**.
+Once the DB returns commit success under its durability configuration, the application can rely on the corresponding guarantee **within the failure model published by the DB/OS/storage**.
 
-Không nên nói “commit đồng nghĩa dữ liệu tồn tại vĩnh viễn kể cả mọi ổ và vùng hạ tầng bị phá hủy”. Cũng không nên tùy tiện tắt cơ chế sync/log để tăng tốc mà vẫn hứa người dùng mức độ an toàn cũ.
+Do not say "commit means data lasts forever even if every drive and infrastructure region is destroyed." Nor should you casually disable sync/log mechanisms for speed while still promising users the old safety level.
 
-### 14.5. ACID không thay thế backup và access control
+### 14.5. ACID Does Not Replace Backups and Access Control
 
-Một transaction đúng vẫn có thể:
+A valid transaction can still be:
 
-- Bị một người có quyền thực hiện `DELETE` sai.
-- Bị mã độc phá hủy file DB.
-- Mất vì ổ đĩa vật lý hỏng không có bản sao.
-- Bị lộ vì tài khoản DB có quyền quá rộng.
+- Undone by an authorized user running a mistaken `DELETE`.
+- Destroyed by malware wiping the DB files.
+- Lost because a physical drive fails with no copy.
+- Exposed because a DB account has overly broad privileges.
 
-Đó là các vấn đề **backup/recovery, phân quyền, giám sát và vận hành**, không thể giải quyết chỉ bằng việc bật transaction.
+Those are **backup/recovery, authorization, monitoring, and operational** concerns that enabling transactions alone cannot solve.
 
-## 15. SQLite transaction với tồn kho và phiếu mượn
+## 15. SQLite Transactions with Stock and Loan Receipts
 
-Một ví dụ đầy đủ hơn cần cập nhật hai bảng trong **một transaction**. Cú pháp minh họa sau tương ứng SQLite.
+A fuller example updates two tables within **one transaction**. The syntax below matches SQLite.
 
-### 15.1. Thiết lập hai bảng
+### 15.1. Setting Up Two Tables
 
 ```sql
 CREATE TABLE book_stock (
@@ -836,7 +836,7 @@ CREATE TABLE loans (
 );
 ```
 
-### 15.2. Cập nhật có điều kiện
+### 15.2. Conditional Update
 
 ```sql
 UPDATE book_stock
@@ -844,9 +844,9 @@ SET available = available - 1
 WHERE book_id = ? AND available >= 1;
 ```
 
-Nếu không có hàng nào được cập nhật, thao tác mượn không đủ điều kiện hoặc không tìm thấy sách tương ứng. Không được tạo phiếu “thành công” mà bỏ qua kết quả update.
+If no row was updated, the loan lacks available stock or the book was not found. Never create a "successful" receipt while ignoring the update result.
 
-### 15.3. Python code điều phối transaction
+### 15.3. Python Code Coordinating the Transaction
 
 ```python
 import sqlite3
@@ -871,7 +871,7 @@ def borrow_one(db_path: Path, loan_id: str, book_id: str) -> None:
                 (book_id,),
             )
             if cursor.rowcount != 1:
-                raise OutOfStock("Không còn sách khả dụng")
+                raise OutOfStock("No copies available")
 
             conn.execute(
                 """
@@ -886,125 +886,125 @@ def borrow_one(db_path: Path, loan_id: str, book_id: str) -> None:
             raise
 ```
 
-Giải thích các giới hạn:
+Explanation of limits:
 
-- `isolation_level=None` sử dụng cơ chế quản lý transaction thủ công trong API sqlite3 cổ điển; ví dụ chủ động gọi `BEGIN IMMEDIATE`, `commit`, `rollback`. Các phiên bản Python mới có thêm chế độ điều khiển autocommit; khi dùng API khác cần đọc hợp đồng phiên bản.
-- `BEGIN IMMEDIATE` nhằm nhận quyền writer theo cơ chế SQLite; khi đang có writer cạnh tranh, thao tác có thể **chờ trong giới hạn hoặc trả lỗi database locked**. Không có bảo đảm mọi lần gọi đều thành công ngay.
-- Nếu INSERT tạo phiếu trùng `loan_id` hoặc lỗi khác, transaction được rollback trên đường ngoại lệ trong ví dụ.
-- Nếu lỗi xảy ra **ngay trong `BEGIN IMMEDIATE`** trước khi vào `try`, chưa có transaction đã bắt đầu thành công theo đường code này; connection vẫn được `closing` đóng.
-- Ví dụ không bao gồm retry, migration, thống kê lỗi, xử lý ngắt/mất điện và cấu hình durability thực tế.
+- `isolation_level=None` uses manual transaction management in the classic `sqlite3` API; the example explicitly issues `BEGIN IMMEDIATE`, `commit`, and `rollback`. Newer Python versions add autocommit controls; check version contracts when using newer APIs.
+- `BEGIN IMMEDIATE` acquires writer intent under SQLite's locking model; when a competing writer is active, it may **wait up to a timeout or raise a database-locked error**. There is no guarantee every call succeeds immediately.
+- If INSERT hits a duplicate `loan_id` or another error, the transaction is rolled back on the exception path in this example.
+- If an error occurs **inside `BEGIN IMMEDIATE` itself** before entering `try`, no transaction has been successfully started along this path; the connection is still closed by `closing`.
+- The example omits retries, migrations, error metrics, interrupt/power-loss handling, and real-world durability configuration.
 
-**Điểm chính:** dữ liệu được bảo vệ tại **cơ sở dữ liệu dùng chung**, không dựa vào một `Lock` trong một process web. Lỗi giữ bất biến tồn kho còn tùy transaction và schema đã thiết kế đúng.
+**Key takeaway:** data is protected at the **shared database**, not via an in-process `Lock` in one web worker. Preserving the stock invariant still depends on properly designed transactions and schemas.
 
-### 15.4. Kiểm thử sau restart
+### 15.4. Testing Across a Restart
 
-Một phép thử tích hợp có thể:
+An integration test can:
 
-1. Tạo DB trên một thư mục test chuyên dụng.
-2. Khởi tạo một sách với `available=1`.
-3. Gọi `borrow_one` thành công.
-4. Đóng connection và dừng lần chạy chương trình.
-5. Khởi động tiến trình khác, mở **cùng file DB**, kiểm tra `available=0` và phiếu tồn tại.
-6. Thử mượn lần nữa, xác minh không tạo thêm phiếu và số lượng không âm.
+1. Create a DB in a dedicated test directory.
+2. Initialize a book with `available=1`.
+3. Call `borrow_one` successfully.
+4. Close the connection and terminate the program run.
+5. Start another process, open the **same DB file**, and verify `available=0` and that the receipt exists.
+6. Attempt to borrow again, verifying no additional receipt is created and stock does not go negative.
 
-**Đọc lại sau restart** kiểm tra một ranh giới persistence quan trọng, nhưng **chưa đủ** để chứng minh chịu được mất điện, lỗi thiết bị hoặc mọi lịch concurrent.
+**Re-reading after restart** verifies an important persistence boundary, yet **is not enough** to prove survival under power loss, device faults, or all concurrent schedules.
 
-## 16. Write-Ahead Log (WAL), journal và recovery
+## 16. Write-Ahead Log (WAL), Journals, and Recovery
 
-Nhiều DB sử dụng kỹ thuật log hoặc journal để phục hồi sau crash. Một ý tưởng quan trọng của **write-ahead logging** là ghi thông tin phục hồi cần thiết theo thứ tự phù hợp **trước khi** những thay đổi tương ứng trở thành khó khôi phục trong phần dữ liệu chính.
+Many DBs use logging or journaling techniques to recover after crashes. A central idea of **write-ahead logging** is writing the necessary recovery information in the right order **before** corresponding changes become difficult to recover in the main data area.
 
-### 16.1. Mô hình khái quát
+### 16.1. High-Level Model
 
 ```text
-Transaction bắt đầu
+Transaction starts
       |
       v
-Tạo/ghi log record phục vụ redo/undo hoặc cơ chế phục hồi tương ứng
+Create/write log records for redo/undo or corresponding recovery mechanism
       |
       v
-Đồng bộ log theo yêu cầu commit/durability của hệ DB
+Sync log per DB commit/durability requirements
       |
       v
-Báo commit theo hợp đồng
+Report commit per contract
       |
       v
-Các data pages có thể được đưa về vùng lưu chính ở thời điểm khác
+Data pages can be flushed to main storage at another time
 ```
 
-Từng engine có thể dùng **redo log, undo log, rollback journal, WAL, MVCC** và checkpoint theo tổ hợp khác nhau. Không có một thuật toán duy nhất áp nguyên vẹn lên mọi DB.
+Different engines use **redo logs, undo logs, rollback journals, WAL, MVCC**, and checkpoints in various combinations. No single algorithm applies unchanged to every DB.
 
-### 16.2. Vì sao không cần ghi mọi data page ngay?
+### 16.2. Why Not Write Every Data Page Immediately?
 
-DB có thể gom nhiều thay đổi để ghi hiệu quả hơn. Nếu log và thứ tự ghi được quản lý đúng, lúc restart có thể dùng thông tin cần thiết để **hoàn thiện hoặc hoàn tác** các trạng thái chưa nhất quán theo cơ chế DB.
+A DB can batch changes to write more efficiently. If logs and write ordering are managed correctly, upon restart it can use the recorded information to **complete or undo** inconsistent states according to the DB's mechanism.
 
-Điều này giúp cân bằng hiệu năng và recovery, nhưng không tự bảo đảm dữ liệu ngoài phạm vi lỗi và cấu hình durability.
+This balances performance and recovery, though it does not guarantee data outside the configured fault scope and durability settings.
 
-### 16.3. Checkpoint
+### 16.3. Checkpoints
 
-**Checkpoint** là một bước đưa/ghi nhận trạng thái và mốc log để giảm lượng công việc cần replay hoặc quản lý kích thước log theo cơ chế cụ thể.
+A **checkpoint** is a step that writes/records state and log positions to reduce the amount of work needed on replay or manage log size under a specific mechanism.
 
-Không nên suy “xóa file WAL để tiết kiệm dung lượng” là cách quản trị hợp lệ khi DB đang chạy: những file phụ có thể chứa trạng thái cần thiết cho transaction/recovery.
+Never treat "deleting the WAL file to save space" as valid administration while a DB is running: auxiliary files can contain state required for active transactions/recovery.
 
-### 16.4. SQLite WAL không phải “mọi file log”
+### 16.4. SQLite WAL Is Not "Just Any Log File"
 
-SQLite có **WAL journal mode** với ngữ nghĩa riêng. Nó có thể tạo file `-wal` và `-shm` trong những điều kiện tương ứng. Việc chuyển/backup DB và file phụ phải theo API/hướng dẫn SQLite; không coi WAL như một text log có thể xóa tùy ý.
+SQLite has a **WAL journal mode** with specific semantics. It can create `-wal` and `-shm` files under corresponding conditions. Moving/backing up the DB and auxiliary files must follow SQLite's API/guidelines; do not treat WAL like a text log that can be deleted arbitrarily.
 
-### 16.5. Durability mode là lựa chọn vận hành
+### 16.5. Durability Mode Is an Operational Choice
 
-Một số hệ quản trị cho phép điều chỉnh thời điểm sync, replication acknowledgement hoặc batching. Chế độ nhanh hơn có thể đổi lấy **khả năng mất một số transaction vừa xác nhận** trong một số failure scenario.
+Some DBMSs allow tuning sync timing, replication acknowledgements, or batching. Faster modes may trade off **the possibility of losing some recently confirmed transactions** in certain failure scenarios.
 
-Để bảo vệ nghiệp vụ, cần ghi rõ:
+To protect the business, state explicitly:
 
-> “Tính bền vững đã kiểm thử với loại crash nào, ở mức cấu hình DB/OS/storage nào?”
+> "Which crash types and which DB/OS/storage configurations has durability been tested against?"
 
-Không dùng từ “đã commit” mà không kiểm tra **commit trả về theo chế độ nào và những giới hạn nào**.
+Do not say "committed" without checking **which mode commit returns under and with what limits**.
 
-## 17. Mất kết nối lúc commit: “không biết kết quả” khác “chắc chắn thất bại”
+## 17. Lost Connection During Commit: "Unknown Outcome" Differs from "Definitely Failed"
 
-Đây là một tình huống rất quan trọng trong chương trình có mạng.
+This is a critical scenario in networked programs.
 
-### 17.1. Kịch bản
+### 17.1. Scenario
 
 ```text
 Web server              Database server
     |                         |
     |---- BEGIN/UPDATE ------>|
     |---- COMMIT ------------>|
-    |                         | DB có thể đã commit
-    |<--- mất kết nối --------X
+    |                         | DB may have committed
+    |<--- connection lost ----X
     |
-    | Client nhận timeout
+    | Client gets timeout
 ```
 
-Web server không nhận được câu trả lời từ DB. Có ít nhất hai khả năng:
+The web server did not receive an answer from the DB. There are at least two possibilities:
 
-1. COMMIT chưa được thực hiện hoặc thất bại.
-2. COMMIT đã thành công nhưng phản hồi/connection bị mất.
+1. COMMIT was never executed or failed.
+2. COMMIT succeeded, but the response/connection was lost.
 
-**Timeout không chứng minh transaction đã rollback.**
+**A timeout does not prove the transaction rolled back.**
 
-### 17.2. Retry mù có thể tạo phiếu trùng
+### 17.2. Blind Retries Can Create Duplicate Receipts
 
-Nếu handler HTTP nhận timeout rồi lập tức tạo một phiếu mới với ID mới, có thể vô tình ghi **hai lần cùng một ý định mượn**.
+If an HTTP handler catches a timeout and immediately generates a new receipt with a fresh ID, it may accidentally record **the same borrow intent twice**.
 
-Một chiến lược là sử dụng **idempotency key** được client hoặc hệ thống tạo cho một yêu cầu nghiệp vụ và lưu bản ghi kết quả cùng transaction thích hợp.
+One strategy is using an **idempotency key** generated by the client or system for a business request and storing the outcome record within an appropriate transaction.
 
 ```text
 Request idempotency_key = REQ-202
      |
      v
-DB kiểm tra key đã được xử lý?
+DB checks whether key was processed?
      |
-     +-- Có: trả kết quả đã ghi nhận
+     +-- Yes: return recorded result
      |
-     +-- Chưa: thực hiện transaction và lưu trạng thái key/kết quả
+     +-- No: execute transaction and store key/outcome state
 ```
 
-Khả năng hoạt động khi concurrent requests đụng cùng key đòi **unique constraint hoặc cơ chế đồng bộ tại nguồn lưu trữ**; chỉ dùng một dict trong process web không bảo vệ được yêu cầu sau restart hay giữa nhiều server.
+Working correctly when concurrent requests hit the same key requires a **unique constraint or synchronization at the storage source**; using a dict in a web process alone will not protect requests across restarts or multiple servers.
 
-### 17.3. Ghi nhận kết quả theo transaction
+### 17.3. Recording Outcomes Atomically with the Transaction
 
-Một mẫu:
+A pattern:
 
 ```sql
 CREATE TABLE request_results (
@@ -1014,198 +1014,198 @@ CREATE TABLE request_results (
 );
 ```
 
-Nếu một yêu cầu đã thành công, record `request_key` và kết quả cần được ghi trong **ranh giới nhất quán** với thay đổi nghiệp vụ; chỉ lưu key trước hoặc sau tùy tiện có thể tạo trạng thái lệch khi crash.
+If a request succeeds, the `request_key` record and outcome should be written within a **consistent boundary** alongside the business change; saving the key arbitrarily before or after can produce inconsistent state on crash.
 
-### 17.4. Idempotency không có nghĩa một lần giao nhận vật lý
+### 17.4. Idempotency Does Not Mean Single Physical Delivery
 
-Hệ thống có thể **nhận và xử lý lại cùng một thông điệp** nhiều lần, nhưng bảo đảm **tác dụng nghiệp vụ cuối cùng** phù hợp một yêu cầu thông qua khóa, transaction và kiểm tra trạng thái.
+A system may **receive and re-process the same message** multiple times while guaranteeing the **final business effect** corresponds to one request through keys, transactions, and state checks.
 
-Không nên nói “hệ thống gửi đúng một packet” hoặc “callback chỉ chạy một lần”. Khái niệm exactly-once cần được xác định rõ **ở tầng tác dụng nào** và dựa trên giao thức nào.
+Do not claim "the system sends exactly one packet" or "the callback runs only once." "Exactly-once" must be defined clearly **at which layer of effect** and on top of which protocol.
 
-## 18. Durability, availability và recoverability là ba mục tiêu khác nhau
+## 18. Durability, Availability, and Recoverability Are Three Distinct Goals
 
-### 18.1. Durability: dữ liệu đã cam kết còn giữ được
+### 18.1. Durability: Committed Data Is Preserved
 
-Một hệ thống có durability phù hợp có thể phục hồi những transaction đã được xác nhận theo mô hình lỗi đã định.
+A system with suitable durability can recover acknowledged transactions under the defined failure model.
 
-**Không đồng nghĩa** ứng dụng luôn có thể đọc được ngay lập tức ở mọi thời điểm.
+**It does not mean** the application can always read it immediately at every moment.
 
-### 18.2. Availability: có thể phục vụ yêu cầu khi cần
+### 18.2. Availability: Able to Serve Requests When Needed
 
-Nếu DB lưu dữ liệu trên ổ còn nguyên nhưng service bị dừng 30 phút, dữ liệu có thể **vẫn bền vững** trong khi dịch vụ **không sẵn sàng**.
+If a DB stores data safely on intact disks while the service is down for 30 minutes, the data may **still be durable** while the service is **unavailable**.
 
-### 18.3. Recoverability: có đường phục hồi hữu dụng
+### 18.3. Recoverability: Having a Usable Path to Restore
 
-Nếu hệ thống bị xóa nhầm hàng nghìn bản ghi và chỉ có database hiện tại, transaction mới có thể rất bền vững nhưng bản ghi bị xóa vẫn không thể lấy lại nếu không có backup/history hợp lệ.
+If thousands of records are deleted by mistake and only the current database exists, new transactions may be very durable, yet the deleted records cannot be recovered without valid backups/history.
 
-**Backup/restore** giải quyết một phần bài toán recovery; **replication** thường phục vụ mục tiêu khác, dù có thể hỗ trợ phục hồi.
+**Backup/restore** solves part of recoverability; **replication** typically serves a different goal, though it can assist recovery.
 
-### 18.4. Tính nhất quán cũng tách biệt
+### 18.4. Consistency Is Also Separate
 
-Một record có thể được lưu rất bền nhưng **sai nghiệp vụ** (ví dụ tồn kho -1 nếu schema/logic không bảo vệ). Durability không chứng minh consistency.
+A record can be stored very durably yet **violate business logic** (for example, stock of -1 if schema/logic fails to protect it). Durability does not prove consistency.
 
-| Tình huống | Durability | Availability | Consistency/recovery |
+| Scenario | Durability | Availability | Consistency/recovery |
 | --- | --- | --- | --- |
-| DB đang bảo trì, data files còn an toàn. | Có thể vẫn đảm bảo. | Đang không sẵn sàng. | Cần kế hoạch khởi động lại. |
-| Đã commit sai số tiền. | Có thể bền vững. | Có thể sẵn sàng. | Cần sửa nghiệp vụ/audit/khôi phục. |
-| Một replica đang tụt hậu. | Tùy mức xác nhận dữ liệu. | Có thể vẫn đọc được. | Có thể đọc dữ liệu cũ theo consistency model. |
-| Backup có nhưng không kiểm thử restore. | Bản sao tồn tại. | Chưa biết. | Khả năng khôi phục chưa được chứng minh. |
+| DB under maintenance; data files intact. | May still hold. | Currently unavailable. | Needs restart plan. |
+| Committed a wrong monetary amount. | May be durable. | May be available. | Needs business fix/audit/recovery. |
+| A replica lags behind. | Depends on ack policy. | May still serve reads. | May return stale data per consistency model. |
+| Backups exist without restore tests. | Copies exist. | Unknown. | Recoverability is unproven. |
 
-### 18.5. Mục tiêu vận hành không phải là một nhãn “persistent=true”
+### 18.5. Operational Targets Are Not a Boolean Flag `"persistent=true"`
 
-Khi chọn giải pháp lưu trữ, hãy đặt mục tiêu cụ thể:
+When choosing a storage solution, set concrete targets:
 
-- Mất điện một máy có được làm mất transaction đã xác nhận không?
-- Dịch vụ phải phục hồi trong bao lâu?
-- Có chấp nhận mất các thay đổi chưa xác nhận hay không?
-- Hệ thống phải chịu được hỏng một ổ, một host hay một vùng địa lý?
-- Có cần ghi log lịch sử để sửa hành động nhầm?
+- May power loss on one machine lose acknowledged transactions?
+- How quickly must the service recover?
+- Is losing uncommitted changes acceptable?
+- Must the system survive losing one disk, one host, or one geographic region?
+- Is a history log required to undo mistaken actions?
 
-Mỗi câu dẫn tới **bảo đảm, chi phí và thiết kế** khác nhau.
+Each question leads to different **guarantees, costs, and designs**.
 
-## 19. Chọn nơi lưu: bộ nhớ, file, database, object storage
+## 19. Choosing Where to Store Data: Memory, Files, Databases, Object Storage
 
-Không có một loại storage đúng cho mọi dữ liệu.
+No single storage type is right for all data.
 
-| Nơi lưu | Phù hợp điển hình | Ranh giới cần chú ý |
+| Storage target | Typical fit | Boundaries to watch |
 | --- | --- | --- |
-| **Biến trong RAM tiến trình** | Kết quả tính tạm, request state, cache nhỏ. | Mất khả năng truy cập lại khi process kết thúc. |
-| **In-memory cache server** | Giảm độ trễ, chia sẻ cache giữa nhiều process. | Phải xem persistence mode, TTL, eviction và chính sách failover. |
-| **Tệp trên filesystem** | Cấu hình, log, báo cáo, snapshot nhỏ. | Concurrent updates, crash-consistent writes, backup/volume. |
-| **SQLite/file DB** | Dữ liệu quan hệ cho ứng dụng nhỏ/vừa, công cụ local/offline. | Writer contention, môi trường filesystem và backup API. |
-| **Server relational DB** | Transaction nhiều bảng, query/index, nhiều client. | Connection pool, isolation, replication, vận hành. |
-| **Document/key–value DB** | Mô hình truy cập phù hợp document/key, scale theo thiết kế. | Consistency, transaction, schema và failure model tùy hệ. |
-| **Object storage** | Ảnh, video, artifact lớn, file backup, immutable blobs. | API object, versioning, lifecycle, không tự transaction nhiều object. |
-| **Message queue/log broker** | Truyền và lưu tạm thông điệp/event theo chính sách. | Retention, acknowledgement, retry, duplicate, ordering. |
-| **Block volume** | Ổ lưu trữ gắn với VM/container/service. | Mount, snapshot, fs, durability và cơ chế attach/detach. |
+| **In-process RAM variables** | Temporary computations, request state, small caches. | Loses direct accessibility when process exits. |
+| **In-memory cache server** | Lower latency, sharing cache across processes. | Must check persistence mode, TTL, eviction, and failover policies. |
+| **Filesystem files** | Configs, logs, reports, small snapshots. | Concurrent updates, crash-consistent writes, backups/volumes. |
+| **SQLite/file DB** | Relational data for small/medium apps, local/offline tools. | Writer contention, filesystem environment, and backup API. |
+| **Server relational DB** | Multi-table transactions, queries/indexes, many clients. | Connection pooling, isolation, replication, operations. |
+| **Document/key–value DB** | Access patterns matching documents/keys, scaling by design. | Consistency, transactions, schema, and failure model vary by system. |
+| **Object storage** | Images, videos, large artifacts, backup files, immutable blobs. | Object APIs, versioning, lifecycle, no automatic multi-object transactions. |
+| **Message queue/log broker** | Passing and temporarily buffering messages/events per policy. | Retention, acknowledgement, retries, duplicates, ordering. |
+| **Block volume** | Storage drives attached to VMs/containers/services. | Mounting, snapshots, fs, durability, and attach/detach mechanics. |
 
-### 19.1. Chọn theo thao tác cần làm
+### 19.1. Choose by Required Operations
 
-- Cần **đọc/ghi theo khóa và transaction nhiều record**? Cân nhắc DB có khả năng tương ứng.
-- Cần **giữ ảnh/video và phân phối tải xuống**? Cân nhắc object storage và metadata trong DB.
-- Cần **ghi log thay đổi lớn theo thứ tự**? Cân nhắc log storage/broker với retention và replay phù hợp.
-- Cần **tính toán tạm cực nhanh**? RAM/cache có thể phù hợp hơn và không cần mức durability của transaction.
+- Need **keyed reads/writes and multi-record transactions**? Consider a DB with matching capabilities.
+- Need to **keep images/videos and serve downloads**? Consider object storage plus metadata in a DB.
+- Need to **append large ordered change logs**? Consider log storage/brokers with suitable retention and replay.
+- Need **ultra-fast temporary computation**? RAM/cache may fit better without needing transactional durability.
 
-### 19.2. “Database nhanh” hay “file nhanh” đều phụ thuộc workload
+### 19.2. Whether "Databases Are Fast" or "Files Are Fast" Depends on Workload
 
-Một file JSON có thể rất đơn giản cho 10 bản ghi, nhưng mỗi lần thay toàn bộ file khi có 10 triệu bản ghi sẽ trở thành vấn đề. DB có overhead quản trị nhưng có thể cung cấp index/transaction thay vì phải tự viết lại toàn bộ file.
+A JSON file can be dead simple for 10 records, yet rewriting the entire file at 10 million records becomes a bottleneck. A DB carries management overhead yet provides indexes/transactions instead of manually rewriting entire files.
 
-Ngược lại, **một tệp báo cáo bất biến** có thể đơn giản hơn tạo một bảng DB chỉ để giữ blob rồi xuất ra.
+Conversely, **an immutable report file** may be simpler than creating a DB table just to store a blob and export it.
 
-### 19.3. Tránh tạo hai nguồn sự thật không đồng bộ
+### 19.3. Avoid Creating Two Unsynchronized Sources of Truth
 
-Nếu tồn kho được ghi ở `stock.json` và `book_stock` trong DB, ứng dụng phải nói rõ **nơi nào là nguồn có thẩm quyền**, nơi nào là bản sao/cache và khi có xung đột thì quy tắc nào thắng.
+If stock is stored in both `stock.json` and the `book_stock` DB table, the application must state clearly **which is authoritative**, which is a copy/cache, and which rule wins on conflict.
 
-Không nên chỉ hy vọng hai nguồn “luôn giống nhau” nếu không có transaction/giao thức đồng bộ phù hợp.
+Never merely hope two sources "always match" without an appropriate transaction or sync protocol.
 
-## 20. Container, process restart và persistent volume
+## 20. Containers, Process Restarts, and Persistent Volumes
 
-Một container thường có filesystem riêng theo image và writable layer, cộng những vùng mount bên ngoài theo cấu hình.
+A container typically has its own image-based filesystem and writable layer, plus configured external mounts.
 
-### 20.1. Process trong container vẫn là process
+### 20.1. Processes Inside Containers Are Still Processes
 
-Object trong heap của tiến trình ứng dụng container không tự bền vững. Khi process kết thúc và khởi động lại, trạng thái RAM riêng của lần chạy cũ không tự tái hiện.
+Objects on the heap of an application process inside a container are not automatically persistent. When the process stops and restarts, private RAM state from the old run does not reappear on its own.
 
-### 20.2. Ghi vào container filesystem chưa đủ để bảo đảm qua redeploy
+### 20.2. Writing to the Container Filesystem Is Not Enough Across Redeploys
 
-Ví dụ:
+For example:
 
 ```text
 Container A:
-  /app/runtime/loans.db  <-- ở writable layer tạm của container A
+  /app/runtime/loans.db  <-- in container A's ephemeral writable layer
 
-Deploy mới:
+New deploy:
 Container B:
-  /app/runtime/loans.db  <-- có thể không có file cũ
+  /app/runtime/loans.db  <-- old file may be missing
 ```
 
-Khi container bị thay thế, writable layer của container cũ có thể không còn gắn vào container mới. **Restart cùng container** và **recreate/deploy container mới** là hai tình huống vòng đời khác nhau.
+When a container is replaced, the old container's writable layer may no longer be attached to the new container. **Restarting the same container** and **recreating/deploying a new container** are two different lifecycle events.
 
-### 20.3. Volume tách dữ liệu khỏi vòng đời container
+### 20.3. Volumes Decouple Data from Container Lifecycles
 
 ```mermaid
 flowchart LR
-    A["Container A: application process"] --> V["Persistent volume hoặc dịch vụ storage"]
-    V --> B["Container B: process sau redeploy"]
+    A["Container A: application process"] --> V["Persistent volume or storage service"]
+    V --> B["Container B: process after redeploy"]
 ```
 
-Nếu ứng dụng lưu DB/file ở **đường dẫn mount đúng**, container mới được gắn lại volume chứa dữ liệu theo cơ chế triển khai thì có thể đọc lại bản ghi.
+If the application saves the DB/files at the **correct mount path**, and the new container reattaches the data volume per the deployment setup, it can read records back.
 
-### 20.4. Volume không có nghĩa “không bao giờ mất”
+### 20.4. A Volume Does Not Mean "Never Lost"
 
-Volume vẫn có thể bị xóa do cấu hình/quyền, hỏng thiết bị, corruption hoặc mất trong sự cố hạ tầng. Cần xem:
+A volume can still be deleted due to misconfiguration/permissions, suffer hardware failure, corrupt, or be lost in an infrastructure outage. Check:
 
-- Chính sách xóa volume khi xóa workload.
-- Vùng storage, số bản sao và backup.
-- Khả năng attach/mount ở node khác.
-- Access mode và hỗ trợ nhiều writer.
-- Quy tắc snapshot/restore và encryption.
+- Volume deletion policy when deleting the workload.
+- Storage region, replica count, and backups.
+- Ability to attach/mount on another node.
+- Access modes and multi-writer support.
+- Snapshot/restore rules and encryption.
 
-### 20.5. Một volume không tự cho phép nhiều DB writers an toàn
+### 20.5. One Volume Does Not Automatically Allow Safe Multiple DB Writers
 
-Chia sẻ thư mục data của một DB instance giữa hai process DB server độc lập **có thể phá hỏng dữ liệu** nếu DB không hỗ trợ kiểu truy cập ấy. Việc nhiều container mount cùng volume không tương đương DB cluster có giao thức leader/election/replication.
+Sharing a single DB instance's data directory between two independent DB server processes **can corrupt data** if the DB does not support that access pattern. Multiple containers mounting the same volume is not equivalent to a DB cluster with leader/election/replication protocols.
 
-**Storage sharing và DB concurrency protocol là hai vấn đề khác nhau.**
+**Storage sharing and DB concurrency protocols are two separate concerns.**
 
-### 20.6. Tệp tạm và scratch space
+### 20.6. Temporary Files and Scratch Space
 
-Một container có thể dùng file tạm để giải nén, tạo báo cáo trung gian hoặc cache build. Những file ấy **được phép mất sau khi job kết thúc** theo thiết kế.
+A container may use temporary files to unpack archives, build intermediate reports, or cache builds. Those files **are permitted to disappear after the job ends** by design.
 
-Không phải mọi thư mục đều cần volume bền vững; phải phân loại dữ liệu theo hợp đồng trước khi cấp phát tài nguyên.
+Not every directory needs a persistent volume; classify data by contract before provisioning resources.
 
-## 21. Object storage: object bền vững không giống file có thể ghi từng byte
+## 21. Object Storage: Persistent Objects Differ from Byte-Editable Files
 
-Object storage cung cấp abstraction lưu trữ theo **bucket/container và object key** trong mô hình dịch vụ tương ứng.
+Object storage provides a storage abstraction organized by **bucket/container and object key** within its service model.
 
-Ví dụ:
+For example:
 
 ```text
 Bucket: library-reports
 Key:    reports/2026/11/LN-001.pdf
-Object: byte nội dung báo cáo
+Object: report content bytes
 ```
 
-Đây là **địa chỉ logic của object** trong ứng dụng, không phải đường dẫn file local mà một chương trình có thể tùy ý seek/append theo cùng API POSIX.
+This is a **logical object address** in the application, not a local file path that a program can arbitrarily seek/append using POSIX file APIs.
 
-### 21.1. Object key là định danh dữ liệu bền vững
+### 21.1. Object Keys Are Persistent Data Identifiers
 
-Một process tạo báo cáo rồi upload object. Process sau có thể dùng **key đã lưu** để tìm lại nội dung theo policy và quyền truy cập.
+One process generates a report and uploads the object. A later process can use the **stored key** to locate the content under applicable policies and permissions.
 
-Nhưng nếu object key chỉ nằm trong một biến local không được ghi ở đâu, file vẫn có thể tồn tại mà nghiệp vụ **không biết tìm nó thế nào**.
+But if the object key lived only in an unpersisted local variable, the file may still exist while the business logic **has no way to find it**.
 
-### 21.2. Object storage có chính sách riêng
+### 21.2. Object Storage Has Its Own Policies
 
-Cần xem:
+Check:
 
-- PUT/GET/LIST và khả năng đọc sau ghi.
-- Versioning hoặc retention.
-- Điều kiện overwrite, metadata và checksum.
-- Multipart upload và điểm hoàn tất.
-- Mã hóa và ACL/IAM.
-- Lifecycle policy tự chuyển lớp lưu trữ hoặc xóa theo tuổi.
+- PUT/GET/LIST and read-after-write behavior.
+- Versioning or retention.
+- Overwrite conditions, metadata, and checksums.
+- Multipart uploads and completion points.
+- Encryption and ACLs/IAM.
+- Lifecycle policies automatically transitioning storage tiers or deleting by age.
 
-Đừng mặc định mọi dịch vụ object storage có **cùng consistency model, cùng thời hạn giữ hoặc transaction nhiều object**.
+Do not assume every object storage service shares the **same consistency model, retention period, or multi-object transactions**.
 
-### 21.3. Upload thành công và DB metadata cần nhất quán
+### 21.3. Successful Uploads and DB Metadata Must Stay Consistent
 
-Giả sử API:
+Suppose an API:
 
-1. Upload ảnh bìa lên object storage.
-2. Ghi một row DB tham chiếu `object_key`.
+1. Uploads a cover image to object storage.
+2. Inserts a DB row referencing `object_key`.
 
-Nếu bước 1 thành công nhưng bước 2 lỗi, có thể tạo **orphan object**. Nếu làm ngược lại và upload lỗi, DB có thể trỏ tới object chưa tồn tại.
+If step 1 succeeds and step 2 fails, an **orphan object** may remain. If reversed and the upload fails, the DB may point to a nonexistent object.
 
-Đây là **giao dịch xuyên hai hệ thống**, thường không được giải quyết bởi một transaction SQL local. Có thể cần workflow bù trừ, trạng thái PENDING/READY, cleanup và retry/idempotency.
+This is a **cross-system operation**, typically not solved by a single local SQL transaction. It may require compensating workflows, PENDING/READY states, cleanup, and retries/idempotency.
 
-### 21.4. Không xem URL tải tạm là khóa lưu lâu
+### 21.4. Do Not Treat Temporary Download URLs as Long-Term Storage Keys
 
-Một URL tải có chữ ký thời hạn ngắn (*presigned URL*) có thể hết hạn, trong khi object vẫn tồn tại. Nên lưu **object key và metadata có thẩm quyền** rồi tạo URL truy cập theo quyền và thời điểm cần thiết.
+A short-lived signed download URL (*presigned URL*) can expire while the object itself still exists. Store the **authoritative object key and metadata**, then generate access URLs according to permissions and when needed.
 
-## 22. Replication: nhiều bản sao có giúp bền hơn?
+## 22. Replication: Do Multiple Replicas Increase Durability?
 
-**Replication** là việc duy trì dữ liệu ở nhiều bản sao/node theo một giao thức. Nó có thể cải thiện khả năng chịu lỗi phần cứng/node và tăng khả năng phục vụ, nhưng **không tự bảo đảm mọi bản sao đều đã nhận transaction tại một thời điểm**.
+**Replication** maintains data across multiple replicas/nodes using a protocol. It can improve hardware/node fault tolerance and increase serving capacity, yet **does not automatically guarantee every replica has received a transaction at a given instant**.
 
-### 22.1. Primary và replica
+### 22.1. Primary and Replicas
 
 ```text
              +--> Replica A
@@ -1213,142 +1213,142 @@ Primary -----|
              +--> Replica B
 ```
 
-Khi primary chấp nhận một lần ghi, replicas có thể cập nhật theo giao thức **synchronous, asynchronous hoặc kết hợp**.
+When the primary accepts a write, replicas can update via **synchronous, asynchronous, or hybrid** protocols.
 
-### 22.2. Asynchronous replication và độ trễ bản sao
+### 22.2. Asynchronous Replication and Replica Lag
 
-Nếu primary trả thành công trước khi replica nhận thay đổi, có thể xảy ra:
+If the primary returns success before a replica receives the change, the following can happen:
 
-1. Primary nhận commit.
-2. Client nhận phản hồi thành công.
-3. Primary gặp sự cố nghiêm trọng trước khi thay đổi đến replica.
-4. Hệ thống failover sang replica còn thiếu transaction.
+1. Primary commits.
+2. Client receives a success response.
+3. Primary suffers a severe failure before changes reach the replica.
+4. System fails over to a replica missing the transaction.
 
-Điều này cho thấy lời hứa “đã ghi ở primary” và “dữ liệu đã được bảo toàn ở nhiều node” là **hai mốc khác nhau**.
+This illustrates that "written on primary" and "safeguarded on multiple nodes" are **two different milestones**.
 
-### 22.3. Synchronous replication không miễn phí
+### 22.3. Synchronous Replication Is Not Free
 
-Nếu commit phải chờ nhiều node xác nhận theo giao thức, độ trễ có thể tăng và availability của ghi có thể giảm khi một số node/đường mạng không liên lạc được.
+If commit must wait for multiple nodes to acknowledge per protocol, latency can rise and write availability can drop when some nodes/network links become unreachable.
 
-Mục tiêu durability, availability và consistency đòi đánh đổi theo hệ thống và **failure model**, không có một chế độ “tốt nhất” cho mọi ứng dụng.
+Durability, availability, and consistency goals require trade-offs tailored to the system and **failure model**; there is no single "best" mode for every application.
 
-### 22.4. Read-after-write và replica lag
+### 22.4. Read-After-Write and Replica Lag
 
-Ứng dụng ghi một phiếu thành công ở primary, ngay sau đó đọc từ replica chưa cập nhật và thấy “không có phiếu”. Dữ liệu có thể vẫn đã tồn tại ở primary, nhưng **chính sách đọc** không bảo đảm đọc thấy ngay kết quả mới.
+An application writes a loan receipt successfully to the primary, immediately reads from an out-of-date replica, and sees "no receipt." The data may still exist on the primary, yet the **read policy** does not guarantee immediately seeing fresh results.
 
-Hệ thống phải xác định yêu cầu **read-your-writes, eventual consistency hay strong consistency** theo mô hình dịch vụ.
+The system must decide between **read-your-writes, eventual consistency, or strong consistency** according to the service model.
 
-### 22.5. Replication không phải backup
+### 22.5. Replication Is Not Backup
 
-Nếu admin xóa nhầm bảng và lệnh xóa được replication tới mọi replica, nhiều bản sao cùng chứa **trạng thái sai**. Replication có thể sao chép lỗi thao tác hoặc corruption tùy cơ chế.
+If an admin accidentally drops a table and the drop replicates to every replica, all copies share the **corrupted/wrong state**. Replication can propagate operational mistakes or corruption depending on the mechanism.
 
-Backup có version/history và chính sách tách biệt thường cần thiết để phục hồi trạng thái trước lỗi logic.
+Backups with versions/history and isolated policies are generally necessary to restore state from before a logical error.
 
-### 22.6. Quorum và đồng thuận cần hiểu theo hợp đồng
+### 22.6. Quorum and Consensus Must Be Understood by Contract
 
-Một số hệ thống dùng quorum/consensus để quyết định tính hợp lệ của ghi và failover. Nhưng không nên suy “ghi 2 trong 3 node” tự động tương đương dữ liệu sẽ không mất trong mọi kịch bản: cần xét cách chọn leader, epoch/term, khả năng đọc, crash, disk durability và đặc tả giao thức.
+Some systems use quorum/consensus to govern write validity and failover. Do not assume "writing to 2 of 3 nodes" automatically equals zero data loss in all scenarios: you must examine leader election, epochs/terms, read paths, crashes, disk durability, and the protocol specification.
 
-**Không tự thiết kế một quy tắc đếm bản sao đơn giản thay thế một giao thức phân tán đã được chứng minh/triển khai đúng.**
+**Never invent a simplistic copy-counting rule to replace a proven/properly implemented distributed protocol.**
 
-## 23. Backup và restore: giữ một đường quay về trạng thái hữu dụng
+## 23. Backup and Restore: Preserving a Path Back to Usable State
 
-**Backup** là bản sao/điểm phục hồi được tạo và duy trì theo chính sách, nhằm khôi phục dữ liệu khi nguồn chính bị mất, hỏng hoặc thay đổi sai.
+A **backup** is a copy/recovery point created and maintained under a policy to restore data when the primary source is lost, corrupted, or wrongly modified.
 
-Nhưng câu hỏi quan trọng không chỉ là “có file backup không?” mà còn là:
+Yet the critical question is not just "do we have a backup file?" but also:
 
-> “Có thể **thực sự khôi phục** những dữ liệu nghiệp vụ cần thiết trong thời gian và mức mất dữ liệu được chấp nhận không?”
+> "Can we **actually recover** the required business data within the acceptable time and data-loss budget?"
 
-### 23.1. Các hình thức backup
+### 23.1. Types of Backup
 
-| Hình thức | Ý tưởng | Điểm cần kiểm tra |
+| Type | Core idea | Points to check |
 | --- | --- | --- |
-| Full backup | Sao chép toàn bộ tập dữ liệu trong phạm vi nhất quán. | Thời gian, dung lượng, tính nhất quán snapshot. |
-| Incremental | Lưu thay đổi so với điểm backup đã xác định. | Phụ thuộc chuỗi backup, khả năng khôi phục khi thiếu một đoạn. |
-| Differential | Lưu thay đổi từ một full backup gốc theo mô hình cụ thể. | Dung lượng tăng dần, tính nhất quán với bản full. |
-| Point-in-time recovery | Kết hợp backup và log để phục hồi đến mốc thời gian/transaction phù hợp. | Log liên tục, thời gian phục hồi, cách chọn mốc đúng. |
-| Snapshot của storage | Chụp trạng thái block/filesystem theo cơ chế hạ tầng. | Application-consistency, metadata và hỗ trợ DB. |
+| Full backup | Copy the entire dataset within a consistent scope. | Time, storage size, snapshot consistency. |
+| Incremental | Store changes relative to a defined prior backup point. | Chain dependency, recovery if a segment is missing. |
+| Differential | Store changes since a base full backup under a specific model. | Growing size, consistency with the full backup. |
+| Point-in-time recovery | Combine backups and logs to restore to a chosen timestamp/transaction. | Continuous logs, restore duration, choosing the right point. |
+| Storage snapshot | Capture block/filesystem state via infrastructure mechanisms. | Application-consistency, metadata, DB support. |
 
-Các thuật ngữ và bảo đảm cụ thể phụ thuộc hệ thống. **Snapshot ổ đĩa ở một thời điểm không tự đảm bảo database đang hoạt động có trạng thái application-consistent** nếu cần flush/quiesce hoặc cơ chế backup riêng.
+Exact terminology and guarantees depend on the system. **A disk snapshot at an instant does not automatically guarantee a running database is in an application-consistent state** if flushing/quiescing or a dedicated backup mechanism is required.
 
-### 23.2. Backup không được coi là đúng chỉ vì lệnh sao chép trả thành công
+### 23.2. A Backup Is Not Valid Just Because the Copy Command Succeeded
 
-Một bản backup có thể:
+A backup can:
 
-- Bỏ sót file journal hoặc dữ liệu phụ.
-- Chứa một file đang được ghi dở.
-- Thiếu khóa giải mã.
-- Không có metadata/schema phiên bản cần thiết.
-- Bị hỏng nhưng chưa có checksum/test.
-- Bị xóa cùng source vì nằm cùng vị trí/quyền.
+- Omit journal or auxiliary files.
+- Contain a partially written file.
+- Lack decryption keys.
+- Lack required version metadata/schemas.
+- Be corrupted without checksums/verification.
+- Be deleted alongside the source due to shared location/permissions.
 
-Vì vậy cần **kiểm thử restore**, kiểm tra dữ liệu và theo dõi thời gian phục hồi.
+Therefore, **test restores**, verify the data, and track recovery duration.
 
-### 23.3. Restore drill
+### 23.3. Restore Drills
 
-Một kịch bản kiểm thử thực tế:
+A practical test scenario:
 
-1. Dựng môi trường phục hồi cô lập, không ghi đè dữ liệu sản xuất.
-2. Chọn backup cùng log cần thiết theo quy trình.
-3. Khôi phục DB/file/object về môi trường thử.
-4. Kiểm tra schema, khóa chính, số lượng record và các invariant nghiệp vụ.
-5. Thử chạy phiên bản ứng dụng tương thích.
-6. Đo thời gian từ lúc bắt đầu tới khi dịch vụ đọc/ghi được dữ liệu cần thiết.
+1. Provision an isolated recovery environment without overwriting production data.
+2. Select backups and necessary logs following documented procedures.
+3. Restore the DB/files/objects into the test environment.
+4. Check schemas, primary keys, record counts, and business invariants.
+5. Run a compatible application version against it.
+6. Measure elapsed time from start until the service can read/write required data.
 
-Test này kiểm tra **khả năng sử dụng** dữ liệu, không chỉ tổng bytes file backup.
+This test verifies data **usability**, not just backup byte sizes.
 
-### 23.4. Bản sao ngoài miền lỗi
+### 23.4. Copies Outside the Failure Domain
 
-Nếu backup nằm cùng một ổ đĩa hay cùng tài khoản có quyền xóa như dữ liệu chính, một hỏng ổ hoặc sự cố an ninh có thể phá cả hai.
+If backups sit on the same drive or under the same deletable account as primary data, one drive failure or security incident can destroy both.
 
-Một chính sách dự phòng có thể cần **bản sao ở failure domain khác**, quyền hạn độc lập, encryption và cơ chế chống sửa/xóa ngoài ý muốn phù hợp.
+A backup policy may require **copies in another failure domain**, separate permissions, encryption, and immutability/delete protection.
 
-### 23.5. Phải backup cả những thứ giúp đọc được dữ liệu
+### 23.5. Also Back Up Everything Needed to Read the Data
 
-Dữ liệu có thể được mã hóa. Nếu chỉ backup ciphertext mà mất khóa giải mã, không thể sử dụng bản backup. Nếu DB mới dùng schema không còn tương thích, ứng dụng có thể không đọc được cho tới khi có đường migration/rollback phù hợp.
+Data may be encrypted. Backing up ciphertext while losing decryption keys renders backups unreadable. If a newer DB schema is incompatible, the application may fail to read old backups until a compatible migration/rollback path exists.
 
-Không được lưu khóa/secret theo cách gây lộ hoặc đặt cả dữ liệu và khóa cùng nơi dễ mất; thiết kế khôi phục phải xem **bảo mật và khả năng truy cập hợp pháp** cùng lúc.
+Never store keys/secrets insecurely or place both data and keys together where both are easily lost; recovery design must consider **security and authorized accessibility** together.
 
-## 24. RPO, RTO và định nghĩa “khôi phục thành công”
+## 24. RPO, RTO, and Defining "Successful Recovery"
 
-Hai chỉ số phổ biến trong disaster recovery:
+Two common disaster recovery metrics:
 
-- **RPO — Recovery Point Objective:** lượng dữ liệu gần nhất có thể mất, thường biểu diễn dưới dạng khoảng thời gian so với sự cố.
-- **RTO — Recovery Time Objective:** khoảng thời gian mục tiêu để phục hồi dịch vụ tới mức hoạt động đã định sau sự cố.
+- **RPO — Recovery Point Objective:** maximum acceptable recent data loss, often expressed as a time interval prior to the incident.
+- **RTO — Recovery Time Objective:** target duration to restore the service to its defined operational level after an incident.
 
-### 24.1. Ví dụ RPO
+### 24.1. RPO Example
 
-Ứng dụng backup đầy đủ một lần mỗi 24 giờ, không có cơ chế log khôi phục bổ sung. Khi mất hoàn toàn dữ liệu chính, khoảng thay đổi kể từ backup cuối **có thể bị mất**; trong trường hợp xấu gần 24 giờ (hoặc hơn nếu backup trễ/hỏng).
+An application takes one full backup every 24 hours with no supplementary recovery logs. Upon total loss of primary data, changes since the last backup **can be lost**; in the worst case, nearly 24 hours (or more if backups ran late or failed).
 
-Nếu nghiệp vụ chỉ chấp nhận mất tối đa 5 phút dữ liệu, cấu hình backup mỗi ngày có thể **không đáp ứng** yêu cầu.
+If the business tolerates at most 5 minutes of data loss, a daily backup setup **fails to meet** the requirement.
 
-### 24.2. Ví dụ RTO
+### 24.2. RTO Example
 
-DB có backup an toàn nhưng cần 12 giờ để tải dữ liệu, chạy migration và đưa dịch vụ lên. Nếu cam kết RTO 1 giờ, thiết kế phục hồi chưa đủ dù bản backup không mất.
+The DB has safe backups yet takes 12 hours to download data, run migrations, and bring the service up. If the committed RTO is 1 hour, the recovery design is insufficient even though backups were intact.
 
-### 24.3. RPO không phải “phần trăm uptime”
+### 24.3. RPO Is Not "Uptime Percentage"
 
 \[
-\text{RPO: mức mất dữ liệu chấp nhận}\qquad
-\text{RTO: thời gian phục hồi mục tiêu}.
+\text{RPO: acceptable data loss}\qquad
+\text{RTO: target recovery time}.
 \]
 
-Uptime/availability đo một khía cạnh khác. Một hệ thống có availability cao vẫn có thể không đạt RPO nếu ghi vừa xác nhận bị mất khi failover.
+Uptime/availability measures a different dimension. A high-availability system can still miss RPO if recently confirmed writes are lost during failover.
 
-### 24.4. Các mục tiêu phải gắn với failure model
+### 24.4. Targets Must Align with a Failure Model
 
-RPO/RTO cần xác định loại sự cố: restart process, hỏng một disk, mất một host, mất vùng triển khai, tấn công ransomware hay xóa nhầm dữ liệu. Cơ chế phục hồi thích hợp có thể khác nhau.
+RPO/RTO must specify failure classes: process restart, single-disk failure, host loss, deployment region loss, ransomware attack, or accidental deletion. Appropriate recovery mechanisms vary accordingly.
 
-Ví dụ nhiều replica trong một vùng có thể giúp chịu lỗi một host nhưng chưa đủ nếu cả vùng gặp sự cố và dữ liệu cần được phục hồi sang vùng khác.
+For example, multiple replicas inside one region can survive a single-host failure yet fall short if the whole region fails and data must be restored to another region.
 
-### 24.5. Khôi phục theo thứ tự hợp lý
+### 24.5. Recovering in a Consistent Order
 
-Khi hệ thống có DB, object storage và message queue, không thể chỉ khôi phục từng nơi tùy ý rồi hy vọng các tham chiếu chéo luôn đúng. Cần một **mốc nhất quán hoặc quy trình đối soát** để hạn chế DB trỏ tới object chưa có, message bị xử lý lại sai hoặc event bị phát lặp.
+When a system combines a DB, object storage, and a message queue, you cannot restore each component independently and hope cross-references always align. You need a **consistent recovery point or reconciliation procedure** to prevent DB rows pointing to missing objects, mis-reprocessed messages, or duplicate events.
 
-## 25. Schema evolution: dữ liệu có thể sống lâu hơn phiên bản code
+## 25. Schema Evolution: Data Can Outlive Code Versions
 
-Một bản ghi tồn tại qua nhiều lần triển khai có thể được phiên bản code khác đọc, cập nhật hoặc di chuyển.
+A record persisting across multiple deployments can be read, updated, or migrated by different code versions.
 
-### 25.1. Khi code đổi mà record vẫn ở định dạng cũ
+### 25.1. When Code Changes While Old Records Remain
 
 Version 1:
 
@@ -1356,7 +1356,7 @@ Version 1:
 {"loan_id":"LN-001","book_id":"BK-127","status":"OPEN"}
 ```
 
-Version 2 muốn thêm:
+Version 2 wants to add:
 
 ```json
 {
@@ -1368,213 +1368,213 @@ Version 2 muốn thêm:
 }
 ```
 
-Nếu phiên bản mới giả định mọi record đều có `borrowed_at` mà không kiểm tra, nó có thể crash khi đọc dữ liệu cũ. Cần chiến lược **backward compatibility, default hợp lệ hoặc migration**.
+If the new version assumes every record has `borrowed_at` without checking, it can crash when reading old data. You need a strategy for **backward compatibility, valid defaults, or migrations**.
 
-### 25.2. Expand–migrate–contract
+### 25.2. Expand–Migrate–Contract
 
-Một cách triển khai thay schema theo giai đoạn:
+A phased approach to deploying schema changes:
 
-1. **Expand:** thêm trường/cột mới theo cách bản cũ chưa bị phá, cho phép dữ liệu thiếu khi cần.
-2. **Migrate:** backfill dữ liệu cũ và cập nhật code để đọc/ghi theo định dạng mới.
-3. **Contract:** sau khi các phiên bản và record đã tương thích, bỏ trường/cơ chế cũ.
+1. **Expand:** add new fields/columns without breaking old code, allowing missing values where needed.
+2. **Migrate:** backfill old data and update code to read/write the new format.
+3. **Contract:** once all code versions and records are compatible, remove old fields/mechanisms.
 
-Chiến lược cụ thể phụ thuộc DB, quy mô dữ liệu, việc nhiều phiên bản cùng chạy trong rolling deploy và chính sách rollback.
+Exact steps depend on the DB, data volume, multiple versions coexisting during rolling deploys, and rollback policies.
 
-### 25.3. Đổi tên cột không phải luôn là thay đổi vô hại
+### 25.3. Renaming a Column Is Not Always Harmless
 
-Nếu client cũ còn truy vấn trường `member_id` trong khi server mới chỉ lưu `borrower_id`, hệ thống có thể đứt tương thích. Cần xem API, query, event schema, backup, script và những bản triển khai còn chạy.
+If old clients still query `member_id` while the new server stores only `borrower_id`, compatibility breaks. Check APIs, queries, event schemas, backups, scripts, and any still-running deployments.
 
-### 25.4. Timestamp và đơn vị
+### 25.4. Timestamps and Units
 
-Dữ liệu thời gian cần chỉ rõ UTC/offset hoặc quy ước timezone. Một số tiền cần có đơn vị tiền tệ và quy tắc làm tròn; thời lượng mượn cần đơn vị ngày/giờ.
+Time data must clearly specify UTC/offsets or timezone conventions. Monetary values need currency units and rounding rules; loan durations need days/hours specified.
 
-Dữ liệu “bền vững” về byte nhưng **mơ hồ về ngữ nghĩa** có thể gây sai sau nhiều năm dù storage hoàn toàn không hỏng.
+Data that is byte-level "persistent" yet **semantically ambiguous** can cause bugs years later even when storage never failed.
 
-### 25.5. Stable identifier
+### 25.5. Stable Identifiers
 
-Một phiếu mượn nên có `loan_id` bền vững và không phụ thuộc địa chỉ bộ nhớ, thứ tự row trong kết quả query hay vị trí của nó trong list Python.
+A loan receipt should have a persistent `loan_id` independent of memory addresses, query row order, or position in a Python list.
 
-Các identifier có thể là số nguyên được cấp bởi DB, UUID hoặc khóa nghiệp vụ theo quy tắc. Mỗi lựa chọn cần xem **tính duy nhất, khả năng tái sử dụng, bảo mật, indexing và định dạng**.
+Identifiers can be DB-generated integers, UUIDs, or rule-based business keys. Each option requires evaluating **uniqueness, reusability, security, indexing, and formatting**.
 
-### 25.6. Dữ liệu được migration cũng phải có recovery plan
+### 25.6. Migrated Data Also Needs a Recovery Plan
 
-Migration có thể dài, chứa lỗi hoặc làm mất dữ liệu. Cần có bản backup/mốc phục hồi phù hợp, giám sát tiến trình, khả năng chạy lại an toàn và chiến lược rollback khi có thể.
+Migrations can be long-running, buggy, or destructive. Ensure appropriate backups/recovery points, progress monitoring, idempotent/safe re-runs, and rollback strategies where possible.
 
-**Đổi schema là thay đổi trạng thái lâu dài của hệ thống**, không chỉ sửa một class trong source code.
+**Changing a schema changes the long-term state of the system**, not just a class in source code.
 
-## 26. Vòng đời lưu giữ: tạo, sử dụng, lưu trữ, hết hạn và xóa
+## 26. Retention Lifecycle: Create, Use, Archive, Expire, and Delete
 
-**Persistence không có nghĩa phải giữ mọi dữ liệu vĩnh viễn.** Một chính sách tốt trả lời:
+**Persistence does not mean keeping all data forever.** A sound policy answers:
 
-- Ai tạo dữ liệu và ai là chủ sở hữu?
-- Dữ liệu cần phục vụ chức năng gì?
-- Giữ trong bao lâu?
-- Ai có quyền xem và sửa?
-- Khi nào chuyển sang archive?
-- Khi nào phải xóa?
-- Có bản sao/backup nào vẫn giữ nội dung sau khi xóa nguồn chính?
+- Who creates the data and who owns it?
+- What function does the data serve?
+- How long is it kept?
+- Who is authorized to view and modify it?
+- When does it move to archive?
+- When must it be deleted?
+- Do copies/backups still retain content after primary deletion?
 
-### 26.1. State machine dữ liệu nghiệp vụ
+### 26.1. Business Data State Machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> Created
-    Created --> Active: được sử dụng
-    Active --> Closed: nghiệp vụ hoàn tất
-    Closed --> Archived: chuyển lưu trữ
-    Archived --> Expired: hết retention
-    Expired --> Deleted: xóa theo policy
+    Created --> Active: actively used
+    Active --> Closed: workflow completed
+    Closed --> Archived: moved to archive
+    Archived --> Expired: retention elapsed
+    Expired --> Deleted: deleted per policy
     Deleted --> [*]
 ```
 
-Đây là ví dụ mô hình hóa, không phải mọi record phải đi qua đúng các trạng thái này. Một record có thể bị xóa sớm vì yêu cầu hợp lệ, hoặc bị giữ lâu hơn theo nghĩa vụ pháp lý/chính sách được phê duyệt.
+This is a modeling example; not every record must pass through these exact states. A record may be deleted early upon valid request, or retained longer under legal obligations or approved policies.
 
-### 26.2. TTL của cache khác retention của record
+### 26.2. Cache TTL Differs from Record Retention
 
-Cache item có TTL 10 phút có thể được **tái tạo từ DB** sau khi hết hạn. Phiếu mượn lưu trong DB có thể cần giữ nhiều năm theo yêu cầu nghiệp vụ.
+A cache item with a 10-minute TTL can be **regenerated from the DB** after expiring. A loan receipt stored in the DB may need to be retained for years under business requirements.
 
-Không nên đặt TTL 10 phút cho **nguồn dữ liệu chính** chỉ vì cache ứng dụng cũng dùng TTL đó.
+Never set a 10-minute TTL on the **authoritative data source** just because the application cache uses that TTL.
 
-### 26.3. Xóa bản ghi không bảo đảm mọi bản sao biến mất tức thì
+### 26.3. Deleting a Record Does Not Guarantee Every Copy Vanishes Instantly
 
-Một thao tác `DELETE` trong DB có thể loại bản ghi khỏi kết quả truy vấn thông thường nhưng:
+A `DELETE` statement in a DB removes the record from normal query results, yet:
 
-- Backup cũ có thể còn chứa bản ghi.
-- Replica có thể đồng bộ sau.
-- Storage engine có thể giữ version/log trong một thời gian.
-- Cache hoặc file export khác có thể chứa bản sao.
+- Old backups may still contain the record.
+- Replicas may lag in syncing.
+- The storage engine may retain old versions/logs for some time.
+- Caches or exported files may hold copies.
 
-Nếu ứng dụng có yêu cầu xóa dữ liệu cá nhân, cần thiết kế **quy trình xóa/giữ theo chính sách và luật áp dụng**, thay vì hứa rằng một câu SQL đơn lẻ đã xóa hoàn toàn mọi byte vật lý.
+If the application has personal-data deletion requirements, design a **policy- and law-compliant deletion/retention workflow** rather than promising a single SQL statement immediately erased every physical byte.
 
-### 26.4. Audit trail và quyền riêng tư
+### 26.4. Audit Trails and Privacy
 
-Log lịch sử có thể cần cho truy vết giao dịch, nhưng giữ vô hạn mọi payload nhạy cảm làm tăng rủi ro. Hãy phân biệt:
+History logs may be needed for transaction tracing, yet retaining every sensitive payload indefinitely increases risk. Distinguish:
 
-- Thông tin cần để kiểm toán.
-- Thông tin cần để khôi phục.
-- Thông tin có thể được ẩn danh hoặc giảm bớt.
-- Thông tin phải xóa khi hết mục đích giữ hợp lệ.
+- Information needed for auditing.
+- Information needed for recovery.
+- Information that can be anonymized or minimized.
+- Information that must be deleted once its valid retention purpose ends.
 
-### 26.5. Retention policy cũng phải được kiểm thử
+### 26.5. Retention Policies Must Also Be Tested
 
-Cần kiểm tra:
+Verify:
 
-- Bản ghi nào phải giữ và đến hạn nào?
-- Có xóa nhầm dữ liệu đang được dùng?
-- Archive có còn đọc được không?
-- Xóa/expire có xử lý cache, replica và backup theo chính sách không?
-- Có log kiểm toán thao tác xóa mà không làm lộ dữ liệu nhạy cảm không?
+- Which records must be retained and until when?
+- Is active data accidentally deleted?
+- Are archives still readable?
+- Does deletion/expiry handle caches, replicas, and backups per policy?
+- Are deletion actions audit-logged without leaking sensitive data?
 
-## 27. Mã hóa, xác thực và quyền truy cập dữ liệu lưu lâu
+## 27. Encryption, Authentication, and Access Control for Long-Lived Data
 
-Lưu dữ liệu bền vững làm tăng khả năng **dữ liệu tiếp tục tồn tại sau khi phiên làm việc kết thúc**, vì vậy phải thiết kế an ninh xuyên toàn vòng đời.
+Storing persistent data increases the chance **data outlives a working session**, so security must be designed across the entire lifecycle.
 
-### 27.1. Mã hóa khi truyền và khi lưu
+### 27.1. Encryption in Transit and at Rest
 
-- **In transit:** TLS hoặc đường truyền bảo vệ phù hợp giúp bảo vệ dữ liệu khi trao đổi với DB/storage server.
-- **At rest:** mã hóa lưu trữ hoặc mã hóa cấp ứng dụng có thể giảm rủi ro khi bản sao vật lý/thiết bị bị truy cập trái phép.
+- **In transit:** TLS or appropriate protected transport safeguards data exchanged with DB/storage servers.
+- **At rest:** storage-layer or application-level encryption reduces risk if physical copies/devices are accessed without authorization.
 
-Mã hóa không tự thay thế **authentication, authorization và audit**. Một ứng dụng đã được cấp quyền đọc có thể giải mã dữ liệu; lỗi phân quyền của ứng dụng vẫn có thể làm lộ thông tin.
+Encryption does not replace **authentication, authorization, and auditing**. An application granted read permission can decrypt data; authorization bugs in the application can still leak information.
 
-### 27.2. Quyền tối thiểu
+### 27.2. Least Privilege
 
-Service chỉ cần đọc báo cáo không nên có quyền xóa toàn bộ DB. Tài khoản chạy backup có thể cần đọc/snapshot nhưng không nhất thiết có quyền sửa dữ liệu sản xuất.
+A service that only reads reports should not have permission to drop the entire DB. A backup account may need read/snapshot privileges without needing permission to modify production data.
 
-Giới hạn quyền giúp thu nhỏ tác hại của lỗi ứng dụng và sự cố tài khoản.
+Limiting privileges contains the blast radius of application bugs and compromised credentials.
 
-### 27.3. Secrets không nên bị lưu trong source và log
+### 27.3. Secrets Must Not Be Stored in Source or Logs
 
-Tránh commit mật khẩu DB, token hoặc key vào repo, hình chụp màn hình và log có thể tồn tại rất lâu. Dùng cơ chế quản lý secret phù hợp và có chính sách rotate/revoke.
+Avoid committing DB passwords, tokens, or keys into repositories, screenshots, and long-lived logs. Use proper secret management with rotation and revocation policies.
 
-Một file log “tạm” được backup nhiều lần có thể tạo đường rò rỉ không ai dự tính.
+A "temporary" log file backed up repeatedly can create an unexpected leak path.
 
-### 27.4. Integrity và checksum
+### 27.4. Integrity and Checksums
 
-Checksum có thể giúp phát hiện thay đổi hoặc corruption theo phạm vi thuật toán; chữ ký số/MAC mật mã giúp xác minh tính xác thực trong mô hình có khóa bí mật/công khai thích hợp.
+Checksums help detect modifications or corruption within the algorithm's scope; digital signatures/cryptographic MACs verify authenticity under a model with appropriate secret/public keys.
 
-**Checksum thông thường không tự xác thực người gửi**, còn hash dữ liệu cũng không chứng minh source chính đáng nếu kẻ tấn công có thể thay đồng thời cả dữ liệu và hash.
+**Plain checksums do not authenticate the sender**, and hashing data does not prove a legitimate source if an attacker can replace both data and hash together.
 
-### 27.5. Mất khóa là một lỗi khôi phục
+### 27.5. Losing Keys Is a Recovery Failure
 
-Hệ thống có thể backup hoàn hảo hàng terabyte ciphertext nhưng không đọc được nếu mất khóa giải mã. Khóa cần có vòng đời riêng với kiểm soát truy cập và phương án khôi phục hợp pháp, phù hợp mức độ nhạy cảm và thiết kế.
+A system can flawlessly back up terabytes of ciphertext and still be unable to read it if decryption keys are lost. Keys need their own lifecycle with access control and lawful recovery plans matched to sensitivity and design.
 
-### 27.6. Không dùng pickle từ nguồn không tin cậy
+### 27.6. Do Not Use `pickle` from Untrusted Sources
 
-Để lưu dữ liệu Python nội bộ, một số người dùng `pickle` vì thuận tiện. Tuy nhiên dữ liệu pickle **không an toàn khi deserialize từ nguồn không tin cậy**: có thể thực thi hành vi nguy hiểm trong quá trình nạp object.
+To store internal Python data, some developers use `pickle` for convenience. However, pickled data **is unsafe when deserialized from untrusted sources**: it can execute dangerous behavior while loading objects.
 
-Đối với dữ liệu trao đổi lâu dài hoặc giữa các thành phần khác nhau, thường nên chọn **định dạng có schema và quy trình kiểm tra đầu vào** rõ ràng.
+For long-lived data or data exchanged across components, generally choose a **schema-defined format with clear input validation**.
 
-## 28. Hiệu năng: không thể ghi mọi thứ theo cách giống nhau
+## 28. Performance: Not Everything Can Be Written the Same Way
 
-Lưu trữ bền vững thường phải cân bằng:
+Persistent storage commonly balances:
 
-- Độ trễ của một thao tác ghi.
-- Thông lượng ghi/đọc.
-- Mức độ dữ liệu có thể mất khi có sự cố.
-- Mức độ nhất quán của các bản ghi.
-- Khả năng khôi phục và chi phí hạ tầng.
+- Write operation latency.
+- Read/write throughput.
+- Potential data loss on failure.
+- Record consistency level.
+- Recoverability and infrastructure cost.
 
-### 28.1. Bộ nhớ và storage có độ trễ rất khác nhau
+### 28.1. Memory and Storage Have Vastly Different Latencies
 
-Một phép truy cập cache/DRAM, một system call, một lần sync SSD, một truy vấn DB qua mạng và một thao tác object storage có **mô hình chi phí khác nhau**. Không nên đặt một con số “RAM nhanh hơn disk 100 lần” như định luật bất biến; độ trễ phụ thuộc thiết bị, workload, cache, batching, concurrency và cấu hình.
+A cache/DRAM access, a system call, an SSD sync, a networked DB query, and an object storage request have **different cost models**. Do not treat a figure like "RAM is 100x faster than disk" as an immutable law; latency depends on hardware, workload, caches, batching, concurrency, and configuration.
 
-### 28.2. Ghi theo lô
+### 28.2. Batching Writes
 
-Thay vì sync sau từng record nhỏ, DB có thể gom nhiều thay đổi vào một nhóm commit/log sync theo chính sách. Batching thường cải thiện throughput nhưng có thể tăng thời gian chờ của từng record và thay đổi rủi ro mất dữ liệu nếu acknowledgment được đưa ra trước khi các yêu cầu durability đã hoàn tất.
+Instead of syncing after every small record, a DB can group multiple changes into a batch commit/log sync per policy. Batching generally improves throughput yet can increase individual record wait times and alter data-loss risk if acknowledgment is returned before durability steps finish.
 
-**Phải biết điểm acknowledgment:** người dùng nhận “đã lưu” sau lúc request được xếp queue, sau khi DB transaction commit, hay sau khi bản sao từ xa xác nhận?
+**Know the acknowledgment point:** does the user receive "saved" after the request is queued, after the DB transaction commits, or after a remote replica acknowledges?
 
-### 28.3. Write-through, write-back và cache
+### 28.3. Write-Through, Write-Back, and Caches
 
-Theo mô hình khái quát:
+In general conceptual models:
 
-- **Write-through:** thay đổi được chuyển tới tầng dữ liệu có thẩm quyền theo giao thức trước khi xem là hoàn tất tại tầng đang xét.
-- **Write-back:** tầng cache có thể giữ thay đổi và đẩy xuống storage sau; cần chính sách flush, evict, crash recovery.
+- **Write-through:** changes are sent to the authoritative data tier per protocol before being considered complete at the layer in question.
+- **Write-back:** the cache layer may hold changes and flush to storage later; requires flush, eviction, and crash-recovery policies.
 
-Các thuật ngữ được dùng trong nhiều hệ thống với chi tiết khác nhau. Không được suy “cache nằm trên SSD” thì write-back tự trở thành durable.
+Terms are used across systems with varying details. Never assume "the cache is on SSD" automatically makes write-back durable.
 
-### 28.4. Index cũng cần được duy trì
+### 28.4. Indexes Also Require Maintenance
 
-DB index giúp truy vấn theo `loan_id` hoặc `book_id` nhanh hơn trong nhiều workload, nhưng mỗi lần ghi có thể phải cập nhật thêm index; index chiếm storage và cần được giữ nhất quán.
+DB indexes speed up queries by `loan_id` or `book_id` across many workloads, yet every write may also have to update indexes; indexes consume storage and must stay consistent.
 
-Tạo mọi index có thể nghĩ tới thường không tối ưu. Cần đo mẫu query, kích thước dữ liệu và tradeoff write/read.
+Creating every imaginable index is rarely optimal. Measure query patterns, data size, and read/write trade-offs.
 
-### 28.5. Compaction và dọn dữ liệu
+### 28.5. Compaction and Data Cleanup
 
-Một log hoặc DB dùng nhiều phiên bản có thể tích lũy record cũ, tombstone và file segment. Các hoạt động như compaction, vacuum hoặc retention có thể giảm storage usage nhưng tiêu tốn I/O và CPU.
+A log or multi-version DB can accumulate old records, tombstones, and segment files. Operations such as compaction, vacuuming, or retention sweeps reclaim storage while consuming I/O and CPU.
 
-**Giữ dữ liệu bền vững** cần có kế hoạch **quản lý dung lượng và chi phí dài hạn**, không chỉ chọn API ghi ban đầu.
+**Keeping data persistent** requires a plan for **long-term capacity and cost management**, not just choosing initial write APIs.
 
-### 28.6. Đọc dữ liệu cũng có vấn đề consistency
+### 28.6. Reads Also Face Consistency Issues
 
-Sau một lần ghi thành công, đọc từ cache/replica khác có thể trả trạng thái cũ nếu thiết kế chấp nhận eventual consistency. Không thể đánh giá độ tin cậy bằng **chỉ thời gian hoàn tất ghi**; phải đặc tả quan hệ giữa acknowledgment và những lần đọc tiếp theo.
+After a successful write, reading from a cache or another replica may return stale state if the design permits eventual consistency. Reliability cannot be evaluated by **write completion time alone**; you must specify the relationship between acknowledgment and subsequent reads.
 
-### 28.7. Benchmark phải đo đúng việc đã cam kết
+### 28.7. Benchmarks Must Measure What Was Actually Promised
 
-So sánh “10.000 lần gọi `write` trong RAM” với “10.000 transaction `COMMIT` sync xuống storage” không phải một benchmark cùng độ bền. Nếu thay durability mode để tăng tốc, phải công bố rõ **bảo đảm đã thay đổi**.
+Comparing "10,000 `write` calls in RAM" with "10,000 `COMMIT` transactions synced to storage" is not benchmarking equivalent durability. If you alter durability modes for speed, explicitly disclose **which guarantees changed**.
 
-Nên đo cả latency p50/p95/p99, throughput, kích thước write, cache hit, checkpoint duration, lỗi/quota và những scenario tải ghi/đọc cạnh tranh.
+Measure p50/p95/p99 latency, throughput, write sizes, cache hit rates, checkpoint duration, errors/quotas, and concurrent read/write contention scenarios.
 
-## 29. Quan sát hệ thống lưu trữ bền vững
+## 29. Observing Persistent Storage Systems
 
-Một dịch vụ không nên chỉ theo dõi “HTTP 200 bao nhiêu lần” để suy dữ liệu đã được bảo toàn.
+A service should not merely count "how many HTTP 200s occurred" to assume data was preserved.
 
-### 29.1. Chỉ số kỹ thuật hữu ích
+### 29.1. Useful Technical Metrics
 
-| Tầng | Metric hoặc tín hiệu |
+| Layer | Metric or signal |
 | --- | --- |
-| Ứng dụng | Số yêu cầu ghi đã nhận, đã xác nhận, thất bại, bị hủy; số lần retry. |
-| File I/O | Write/flush/fsync errors, thời gian đồng bộ, dung lượng/quota. |
-| Database | Commit/rollback, transaction latency, lock contention, WAL/journal size. |
-| Connection pool | Connections active/idle/waiting, timeout khi mượn. |
-| Replication | Replica lag, số bản sao xác nhận, failover trạng thái. |
-| Backup | Backup cuối thành công, tuổi backup, checksum, kết quả restore drill. |
-| Storage | Dung lượng còn lại, I/O errors, latency và tình trạng thiết bị theo hệ thống. |
-| Lifecycle | Số record quá hạn retention, orphan files/objects, migration progress. |
+| Application | Write requests received, acknowledged, failed, canceled; retry counts. |
+| File I/O | Write/flush/fsync errors, sync duration, disk capacity/quota. |
+| Database | Commits/rollbacks, transaction latency, lock contention, WAL/journal size. |
+| Connection pool | Active/idle/waiting connections, checkout timeouts. |
+| Replication | Replica lag, acknowledging replica count, failover state. |
+| Backup | Last successful backup, backup age, checksums, restore drill results. |
+| Storage | Remaining capacity, I/O errors, latency, and system device health. |
+| Lifecycle | Records past retention, orphan files/objects, migration progress. |
 
-### 29.2. Gắn một yêu cầu ghi với một identifier
+### 29.2. Correlating a Write Request with an Identifier
 
-Nếu request mượn sách có `request_id` hoặc idempotency key, log có thể liên hệ:
+If a loan request carries a `request_id` or idempotency key, logs can trace:
 
 ```text
 REQ-202 received
@@ -1583,33 +1583,33 @@ REQ-202 DB transaction committed
 REQ-202 response sent
 ```
 
-Nhưng cần lưu ý **log record không phải nguồn sự thật thay thế DB** nếu nó chỉ được ghi vào buffer, có thể thiếu khi crash hoặc không đồng bộ với transaction.
+However, note that **a log record is not a source of truth replacing the DB** if it is only buffered, may be lost on crash, or is out of sync with the transaction.
 
-### 29.3. Log lỗi không được làm lộ dữ liệu nhạy cảm
+### 29.3. Error Logs Must Not Leak Sensitive Data
 
-Log một lỗi query có thể vô tình chứa tên người dùng, thông tin đăng nhập hoặc payload. Hãy lưu những trường cần cho chẩn đoán theo nguyên tắc tối thiểu và quyền truy cập tương ứng.
+Logging a failed query can accidentally include usernames, credentials, or payloads. Record only fields necessary for diagnosis following least-privilege principles and appropriate log access control.
 
-### 29.4. Alert khi không còn đường phục hồi
+### 29.4. Alert When No Recovery Path Remains
 
-Backup job có thể thất bại liên tiếp trong khi giao diện quản trị vẫn cho thấy DB hoạt động bình thường. Nếu không cảnh báo về **tuổi của backup thành công gần nhất** và restore drill, sự cố chỉ lộ ra khi đã cần khôi phục.
+Backup jobs can fail repeatedly while admin dashboards still show the DB running normally. Without alerts on **age of the most recent successful backup** and restore drills, problems surface only when recovery is already urgent.
 
-### 29.5. Kiểm tra thường xuyên năng lực phục hồi
+### 29.5. Periodically Verify Recovery Capability
 
-Một quy trình vận hành có thể định kỳ:
+An operational procedure can periodically:
 
-1. Lấy backup từ nguồn được kiểm soát.
-2. Khôi phục ở môi trường độc lập.
-3. So sánh checksum/record count và invariant nghiệp vụ.
-4. Chạy smoke test trên dữ liệu đã phục hồi.
-5. Ghi RTO thực đo và khoảng dữ liệu có thể khôi phục.
+1. Fetch backups from a controlled source.
+2. Restore into an independent environment.
+3. Compare checksums/record counts and business invariants.
+4. Run smoke tests against the restored data.
+5. Record measured RTO and recoverable data window.
 
-Đó là cách biến tuyên bố “chúng tôi có backup” thành **bằng chứng khả năng khôi phục**.
+This turns the claim "we have backups" into **evidence of recoverability**.
 
-## 30. Tình huống tổng hợp: phiếu mượn sách phải tồn tại sau deploy
+## 30. Synthesis Case Study: Loan Receipts Must Survive Deploys
 
-Một nhóm triển khai phiên bản mới cho API thư viện. Phiếu mượn cũ không được biến mất, request trùng không được tạo phiếu mới, và client phải nhận trạng thái đúng.
+A team deploys a new version of the library API. Old loan receipts must not disappear, duplicate requests must not create new receipts, and clients must receive accurate state.
 
-### 30.1. Thiết kế ban đầu có lỗi
+### 30.1. Flawed Initial Design
 
 ```python
 LOANS: dict[str, str] = {}
@@ -1621,145 +1621,145 @@ def borrow(book_id: str) -> str:
     return loan_id
 ```
 
-Những vấn đề:
+Problems:
 
-- Restart tạo `LOANS` mới → mất khả năng đọc lại phiếu cũ.
-- Hai process có hai dict khác nhau → trạng thái phân kỳ.
-- `len(LOANS) + 1` không phải chiến lược cấp ID bền vững qua restart, xóa record hoặc concurrency.
-- Không có invariant tồn kho và transaction.
-- Không có chỗ để backup/khôi phục trạng thái đã xác nhận.
+- Restart creates a fresh `LOANS` → loses access to old receipts.
+- Two processes have two distinct dicts → state diverges.
+- `len(LOANS) + 1` is not a durable ID-allocation strategy across restarts, deletions, or concurrency.
+- No stock invariant or transactions.
+- Nowhere to back up/restore confirmed state.
 
-### 30.2. Yêu cầu nghiệp vụ
+### 30.2. Business Requirements
 
-Định nghĩa hợp đồng:
+Define the contract:
 
-1. Mỗi ý định mượn có **request key** duy nhất theo phía client/service.
-2. Hệ thống có record **`loan_id`** bền vững và trạng thái mượn.
-3. Tồn kho không âm.
-4. Sau khi API trả success, tiến trình mới phải truy vấn được phiếu theo DB đã cấu hình.
-5. Hai request trùng key trả cùng kết quả nghiệp vụ thay vì tạo hai phiếu.
-6. Nếu timeout làm client không biết commit đã xảy ra chưa, client có cách kiểm tra.
-7. Có backup, restore test và retention phù hợp.
+1. Each borrow intent has a unique **request key** per client/service.
+2. The system stores a persistent **`loan_id`** record and loan status.
+3. Stock is non-negative.
+4. After the API returns success, a new process must be able to query the receipt from the configured DB.
+5. Duplicate requests with the same key return the same business result instead of creating two receipts.
+6. If a timeout leaves the client unsure whether commit succeeded, the client has a way to check.
+7. Appropriate backups, restore tests, and retention exist.
 
-### 30.3. Phân lớp trách nhiệm
+### 30.3. Layering Responsibilities
 
 ```mermaid
 flowchart TD
-    U["HTTP client"] --> API["Ứng dụng xử lý request"]
-    API --> VALID["Kiểm tra quyền và dữ liệu"]
-    VALID --> TX["Transaction tại DB có thẩm quyền"]
-    TX --> STOCK["Cập nhật tồn kho có điều kiện"]
-    TX --> LOAN["Ghi phiếu + request key"]
-    TX --> COMMIT["Commit / acknowledgment theo cấu hình"]
-    COMMIT --> RES["Trả response hoặc truy vấn lại theo request key"]
-    TX --> REPL["Replication / backup theo policy"]
-    REPL --> RESTORE["Quy trình phục hồi đã kiểm thử"]
+    U["HTTP client"] --> API["Application request handler"]
+    API --> VALID["Check permissions and input data"]
+    VALID --> TX["Transaction at authoritative DB"]
+    TX --> STOCK["Conditional stock update"]
+    TX --> LOAN["Insert receipt + request key"]
+    TX --> COMMIT["Commit / acknowledgment per configuration"]
+    COMMIT --> RES["Return response or re-query by request key"]
+    TX --> REPL["Replication / backup per policy"]
+    REPL --> RESTORE["Tested recovery procedure"]
 ```
 
-Trong sơ đồ, replication và backup **không nhất thiết cùng xảy ra bên trong transaction**, và acknowledgment có thể đòi các mốc khác nhau tùy hệ DB. Chúng được vẽ như các trách nhiệm vận hành liên quan, không phải một lời hứa rằng mọi thao tác tự trở thành atomic.
+In this diagram, replication and backups **do not necessarily occur inside the transaction**, and acknowledgment may require different milestones depending on the DB. They are drawn as related operational responsibilities, not a promise that all operations are automatically atomic together.
 
-### 30.4. Transaction bảo vệ điều gì?
+### 30.4. What Does the Transaction Protect?
 
-Một transaction cần đảm bảo việc:
+A transaction ensures that:
 
-- Kiểm tra/giảm tồn kho theo điều kiện.
-- Tạo phiếu mượn.
-- Ghi idempotency key/kết quả nếu thiết kế yêu cầu.
+- Conditionally checking/decrementing stock,
+- Creating the loan receipt,
+- Recording the idempotency key/outcome if required by design
 
-được phối hợp đúng với nguồn dữ liệu có thẩm quyền, để không xuất hiện trạng thái “đã trừ sách nhưng không có phiếu” ở những điểm đã cam kết.
+are properly coordinated at the authoritative data source so no "book deducted without receipt" state occurs at committed boundaries.
 
-### 30.5. Process mới cần gì?
+### 30.5. What Does a New Process Need?
 
-Khi deploy:
+On deploy:
 
-1. Nhận cấu hình kết nối DB/storage bên ngoài vòng đời process.
-2. Đảm bảo schema version tương thích.
-3. Đọc lại những record đã xác nhận bằng `loan_id`.
-4. Không phụ thuộc cache heap trong process cũ.
-5. Chạy smoke test theo quyền và điều kiện dữ liệu hợp lệ.
+1. Receive DB/storage connection configuration outside the process lifecycle.
+2. Ensure compatible schema version.
+3. Read back confirmed records by `loan_id`.
+4. Do not depend on heap caches from old processes.
+5. Run smoke tests under valid permissions and data conditions.
 
-### 30.6. Một request mất response sau commit
+### 30.6. A Request Loses Its Response After Commit
 
-Client gửi request key `REQ-202`. DB có thể đã commit, nhưng kết nối mạng bị reset trước response.
+The client sends request key `REQ-202`. The DB may have committed, yet the TCP connection resets before the response arrives.
 
-Client không nên tự tạo key mới và gửi lại vô hạn; thay vào đó retry bằng **cùng key** hoặc dùng API tra trạng thái, với xử lý server bảo vệ key ở DB. Như vậy có thể tránh tạo tác dụng phụ trùng theo hợp đồng.
+The client must not generate a new key and retry endlessly; instead, retry with the **same key** or call a status-lookup API backed by server DB key protection. That avoids duplicate side effects under the contract.
 
-### 30.7. Mất một instance DB
+### 30.7. Losing a DB Instance
 
-Nếu DB nằm trên một ổ duy nhất và ổ hỏng hoàn toàn, dù transaction có commit chuẩn, dữ liệu có thể mất nếu không có replica hoặc backup hữu dụng theo thiết kế.
+If the DB sits on a single drive that fails completely, even clean transaction commits can lose data without a usable replica or backup per design.
 
-Kế hoạch vận hành phải xác định **mức sự cố cần chịu**, RPO/RTO, backup, và cách chuyển dịch vụ sang trạng thái phục hồi.
+The operational plan must specify the **required fault tolerance**, RPO/RTO, backups, and how the service switches to a recovered state.
 
-### 30.8. Một record cần xóa theo chính sách
+### 30.8. A Record Must Be Deleted Under Policy
 
-Khi phiếu mượn hết nghĩa vụ lưu giữ hợp lệ, hệ thống cần quy trình archive/delete phù hợp. Không nên giữ mãi mọi thông tin cá nhân chỉ vì “đã đầu tư hệ thống persistent storage”.
+Once a loan receipt's valid retention obligations expire, the system needs an appropriate archive/delete workflow. Do not retain all personal data forever simply because "we invested in persistent storage."
 
-### 30.9. Kiểm thử tổng hợp
+### 30.9. End-to-End Test Cases
 
-| Trường hợp | Kết quả cần kiểm tra |
+| Case | Outcome to verify |
 | --- | --- |
-| API mượn sách thành công. | Phiếu + tồn kho được commit đúng. |
-| Restart process ngay sau success. | Đọc lại được phiếu từ storage. |
-| Đổi phiên bản code. | Schema cũ được đọc/migrate an toàn. |
-| Hai request cùng mượn bản cuối. | Tối đa một ý định mượn hợp lệ thành công theo invariant. |
-| Retry cùng request key. | Không có tác dụng phụ trùng. |
-| Client mất response sau commit. | Có cách tra đúng trạng thái theo key. |
-| Hết dung lượng / DB bị khóa. | Báo lỗi thích hợp, không trả success giả. |
-| Backup và khôi phục. | Các record cần thiết và invariant còn đúng sau restore. |
-| Xóa record theo retention. | Dữ liệu được xử lý đúng các nơi có bản sao theo policy. |
+| API borrows book successfully. | Receipt + stock committed properly. |
+| Restart process immediately after success. | Receipt can be read back from storage. |
+| Change code version. | Old schema is read/migrated safely. |
+| Two requests try to borrow the last copy concurrently. | At most one valid borrow succeeds per invariant. |
+| Retry with the same request key. | No duplicate side effects. |
+| Client loses response after commit. | Client can look up true state by key. |
+| Disk full / DB locked. | Reports appropriate error; never returns false success. |
+| Backup and recovery. | Required records and invariants remain valid after restore. |
+| Record deletion per retention. | Data handled across copies according to policy. |
 
-## 31. Những nhầm lẫn phổ biến
+## 31. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Biến global tồn tại mãi.” | Nó thường chỉ sống trong tiến trình/runtime tương ứng. |
-| “Object còn reachable nghĩa là đã persistent.” | Reachability trong heap không đồng nghĩa storage. |
-| “`del` xóa object là xóa bản ghi DB.” | Xóa một tên Python không tự gửi `DELETE` tới DB. |
-| “JSON tự bền vững.” | JSON là encoding; cần thao tác lưu và recovery. |
-| “Gọi `write` xong là qua mất điện chắc chắn còn.” | Có nhiều tầng buffer và failure model. |
-| “`flush` chắc chắn ghi xuống chip lưu trữ.” | Flush của stream thường mới đẩy dữ liệu xuống tầng bên dưới. |
-| “`fsync` là bảo đảm chống mọi hỏng phần cứng.” | Nó phụ thuộc OS/filesystem/device và không thay thế backup. |
-| “`with file` là một transaction.” | Nó quản lý vòng đời file; không tự atomic nhiều bước ghi. |
-| “Đổi tên file nguyên tử nên chắc chắn bền qua crash.” | Atomicity và durability metadata/data là hai bảo đảm khác nhau. |
-| “Tạo file tạm rồi replace ngăn mọi lost update.” | Hai writer vẫn có thể ghi đè snapshot của nhau. |
-| “Append text log tự giống DB WAL.” | Cần framing, ordering, sync, recovery và concurrency control. |
-| “SQLite connection context manager tự đóng connection.” | Context manager của `sqlite3.Connection` không tự đóng; cần close riêng. |
-| “File DB không thể bị mất trong container.” | Còn phụ thuộc volume và vòng đời deployment/storage. |
-| “DB commit đồng nghĩa mọi replica đã nhận.” | Tùy replication/acknowledgment policy. |
-| “Transaction mặc định luôn serializable.” | Isolation phụ thuộc engine và cấu hình. |
-| “ACID tự đảm bảo mọi quy tắc nghiệp vụ.” | Invariant phải được mô tả và bảo vệ đúng. |
-| “Timeout nghĩa là DB chưa commit.” | Có thể commit đã thành công và phản hồi bị mất. |
-| “Retry với ID mới luôn an toàn.” | Có thể tạo tác dụng phụ trùng. |
-| “Có replica nghĩa là không cần backup.” | Replica có thể sao chép xóa nhầm và lỗi logic. |
-| “Có backup nghĩa là chắc chắn restore được.” | Phải thử restore, kiểm tra consistency và khóa giải mã. |
-| “Dữ liệu bền vững đồng nghĩa dịch vụ luôn online.” | Durability khác availability. |
-| “Sao chép file DB đang ghi là backup hợp lệ.” | Có thể cần API snapshot/backup riêng để nhất quán. |
-| “Địa chỉ file không thay đổi dù chạy ở đâu.” | Relative path phụ thuộc cwd; container mount/volume có thể khác. |
-| “Record có ID dạng `0x...` là tìm được ở process khác.” | Pointer là địa chỉ bộ nhớ theo ngữ cảnh; cần ID bền vững. |
-| “Thêm cột mới thì mọi bản ghi cũ có dữ liệu hợp lệ.” | Cần migration/default và tương thích schema. |
-| “Xóa một row nghĩa là xóa sạch mọi backup/log.” | Xóa logic và xóa tất cả bản sao khác nhau. |
-| “Mã hóa storage là đủ bảo mật mọi thứ.” | Còn phân quyền, khóa, log, runtime và ứng dụng. |
-| “Dữ liệu lưu lâu thì phải giữ vĩnh viễn.” | Retention/xóa theo mục đích và chính sách hợp lệ. |
-| “Storage càng nhanh thì correctness càng cao.” | Hiệu năng và tính đúng là các trục đánh giá riêng. |
+| "Global variables live forever." | They typically live only within their process/runtime. |
+| "A reachable object is persistent." | Heap reachability does not equal storage persistence. |
+| "`del` on an object deletes the DB record." | Removing a Python name does not send `DELETE` to the DB. |
+| "JSON is inherently persistent." | JSON is an encoding; storage operations and recovery are required. |
+| "Once `write` finishes, data is guaranteed to survive power loss." | Multiple buffer layers and failure models sit in between. |
+| "`flush` definitely writes down to storage chips." | Stream flushing typically only pushes data to the lower layer. |
+| "`fsync` guarantees survival against all hardware damage." | It depends on OS/filesystem/device and does not replace backups. |
+| "`with file` is a transaction." | It manages file handle lifetime; it does not make multi-step writes atomic. |
+| "Atomic rename guarantees crash durability." | Name atomicity and data/metadata durability are separate guarantees. |
+| "Writing a temp file then replacing prevents all lost updates." | Two writers can still overwrite each other's snapshots. |
+| "Appending a text log is automatically like a DB WAL." | Needs framing, ordering, syncing, recovery, and concurrency control. |
+| "SQLite connection context manager closes the connection." | `sqlite3.Connection` context manager does not auto-close; close separately. |
+| "A DB file cannot be lost inside a container." | Depends on volumes and deployment/storage lifecycles. |
+| "DB commit means every replica received it." | Depends on replication/acknowledgment policy. |
+| "Transactions are always serializable by default." | Isolation depends on engine and configuration. |
+| "ACID automatically enforces all business rules." | Invariants must be explicitly described and protected. |
+| "Timeout means the DB did not commit." | Commit may have succeeded while the response was lost. |
+| "Retrying with a new ID is always safe." | Can create duplicate side effects. |
+| "Having replicas means no backups are needed." | Replicas can propagate mistaken deletes and logic bugs. |
+| "Having backups guarantees restoring will work." | Must test restores, verify consistency, and retain decryption keys. |
+| "Persistent data means the service is always online." | Durability differs from availability. |
+| "Copying an active DB file is a valid backup." | May require dedicated snapshot/backup APIs for consistency. |
+| "File paths never change regardless of where code runs." | Relative paths depend on cwd; container mounts/volumes can differ. |
+| "A record with an ID like `0x...` can be found in another process." | Pointers are context-bound memory addresses; persistent IDs are required. |
+| "Adding a new column gives all old records valid data." | Needs migration/defaults and schema compatibility. |
+| "Deleting a row erases every backup/log." | Logical deletion and purging all copies differ. |
+| "Storage encryption solves all security." | Authorization, keys, logs, runtime, and application security still matter. |
+| "Long-lived data must be kept forever." | Retention/deletion follows valid purposes and policies. |
+| "Faster storage means higher correctness." | Performance and correctness are separate evaluation axes. |
 
-## 32. Bài tập thực hành có đáp án
+## 32. Practice Exercises with Answers
 
-Các câu hỏi tập trung vào **mô hình lỗi và ranh giới bảo đảm**, không yêu cầu chạy lệnh làm thay đổi dữ liệu thật. Nếu thực hành code file/DB, hãy dùng thư mục hoặc database test riêng, không dùng dữ liệu sản xuất.
+Questions focus on **failure models and guarantee boundaries** and do not require running commands on real data. If practicing file/DB code, use a dedicated test directory or database, never production data.
 
-### Bài 1 — Biến còn hay dữ liệu còn?
+### Exercise 1 — Variable Alive or Data Alive?
 
-Xét:
+Consider:
 
 ```python
 LOANS = []
 LOANS.append("LN-001")
 ```
 
-Sau khi Python process kết thúc và khởi động một process mới, có thể tin `LOANS` vẫn chứa `"LN-001"` không?
+After the Python process exits and a new process starts, can you trust `LOANS` still holds `"LN-001"`?
 
-**Đáp án:** không. List trong heap của process cũ không được tự chuyển sang process mới. Muốn dùng lại phải ghi vào nguồn lưu trữ có hợp đồng tồn tại qua restart rồi nạp lại.
+**Answer:** no. A list on the old process's heap is not automatically transferred to the new process. To reuse it, write it to a storage source with a cross-restart contract and load it back.
 
-### Bài 2 — Local scope khác object lifetime
+### Exercise 2 — Local Scope vs. Object Lifetime
 
 ```python
 def f():
@@ -1770,392 +1770,392 @@ def f():
 saved = f()
 ```
 
-Vì sao dict vẫn có thể được dùng qua `saved` sau khi `f()` kết thúc, nhưng vẫn chưa là persistent data?
+Why can the dict still be used via `saved` after `f()` exits, yet it is still not persistent data?
 
-**Đáp án:** `saved` giữ tham chiếu tới dict trong process đang chạy. Phạm vi local `value` kết thúc không hủy ngay dict; nhưng chưa có thao tác ghi storage để một process khác tìm lại sau restart.
+**Answer:** `saved` holds a reference to the dict in the running process. Exiting the local scope of `value` does not immediately destroy the dict; however, no storage write has occurred for another process to retrieve it after restart.
 
-### Bài 3 — GC và database
+### Exercise 3 — GC and Databases
 
-Bạn xóa tên Python `loan` bằng `del loan`. Một row trong bảng `loans` có tự biến mất không?
+You remove the Python name `loan` with `del loan`. Does a row in the `loans` table disappear automatically?
 
-**Đáp án:** không. Xóa tên Python thay đổi tham chiếu trong process; muốn xóa row trong DB phải thực hiện thao tác phù hợp với quyền, transaction và chính sách lưu giữ.
+**Answer:** no. Deleting a Python name alters a reference in the process; deleting a DB row requires an appropriate operation with permissions, transactions, and retention policies.
 
-### Bài 4 — Serialize chỉ trong RAM
+### Exercise 4 — In-RAM Serialization
 
-`json.dumps({"id": "LN-001"})` tạo một chuỗi JSON. Điều gì còn thiếu để phiếu có thể được tìm lại ở lần chạy sau?
+`json.dumps({"id": "LN-001"})` produces a JSON string. What is still missing so the receipt can be retrieved on a subsequent run?
 
-**Đáp án:** cần lưu biểu diễn vào storage có vòng đời phù hợp, có khóa/đường dẫn để tìm lại và cơ chế xác nhận ghi/khôi phục theo yêu cầu. JSON encoding không tự ghi file.
+**Answer:** storing the representation in storage with an appropriate lifecycle, a key/path to locate it, and write acknowledgment/recovery mechanisms as required. JSON encoding does not write files by itself.
 
-### Bài 5 — Ghi file bằng `"w"`
+### Exercise 5 — Writing a File with `"w"`
 
-Một file đang chứa JSON hợp lệ bản A. Chương trình mở file với `"w"` rồi crash trước khi ghi hết bản B. Điều gì có thể xảy ra?
+A file contains valid JSON version A. The program opens it with `"w"` and crashes before finishing writing version B. What can happen?
 
-**Đáp án:** file đã bị truncate hoặc chứa nội dung B không hoàn chỉnh, mất bản A. Muốn giảm rủi ro thay thế snapshot, cần giao thức ghi file tạm, sync/replace phù hợp và backup, cùng kiểm soát nhiều writer.
+**Answer:** the file is truncated or holds incomplete version B content, losing version A. To reduce snapshot-replacement risk, use a temporary-file write protocol, proper sync/replace, backups, and multi-writer concurrency control.
 
-### Bài 6 — `flush` và `fsync`
+### Exercise 6 — `flush` and `fsync`
 
-Giải thích ngắn sự khác nhau giữa `stream.flush()` và `os.fsync(stream.fileno())` trong Python.
+Briefly explain the difference between `stream.flush()` and `os.fsync(stream.fileno())` in Python.
 
-**Đáp án:** `flush` đẩy buffer của lớp stream xuống tầng dưới; `fsync` yêu cầu OS đồng bộ dữ liệu/metadata cần thiết theo API filesystem. Không cơ chế nào là lời hứa chống mọi hỏng thiết bị; và nếu đang thay tên file, có thể còn vấn đề directory metadata.
+**Answer:** `flush` pushes the stream-layer buffer down to the underlying layer; `fsync` asks the OS to synchronize required data/metadata per the filesystem API. Neither promises immunity against all hardware faults; and if renaming files, directory metadata may still matter.
 
-### Bài 7 — Close có nghĩa an toàn tuyệt đối?
+### Exercise 7 — Does Close Mean Total Safety?
 
-Một file được đóng đúng bằng `with`. Có thể kết luận file đã được backup và còn sau khi ổ bị phá hỏng không?
+A file is closed properly using `with`. Can we conclude it is backed up and will survive drive destruction?
 
-**Đáp án:** không. `with` quản lý vòng đời handle; backup và khả năng chịu lỗi thiết bị cần cơ chế riêng.
+**Answer:** no. `with` manages handle lifetime; backups and device fault tolerance require separate mechanisms.
 
-### Bài 8 — Atomic rename và durability
+### Exercise 8 — Atomic Rename and Durability
 
-`os.replace(temp, target)` có thể giúp người đọc thấy file cũ hoặc file mới trong điều kiện phù hợp. Có tự bảo đảm file mới tồn tại sau mất điện không?
+`os.replace(temp, target)` can ensure readers see either the old or new file under appropriate conditions. Does it automatically guarantee the new file survives power loss?
 
-**Đáp án:** không thể suy chung như vậy. Atomicity của thao tác tên file và đồng bộ dữ liệu/metadata bền vững qua crash là các thuộc tính khác nhau, phụ thuộc OS/filesystem và bước sync.
+**Answer:** you cannot generalize that. Atomicity of the filename operation and crash-durable synchronization of data/metadata are separate properties depending on the OS/filesystem and sync steps.
 
-### Bài 9 — Hai writer và lost update
+### Exercise 9 — Two Writers and Lost Updates
 
-Process A và B cùng đọc snapshot version 1. A ghi snapshot mới có phiếu A; B ghi snapshot mới có phiếu B, đều dùng file tạm rồi replace. Có thể mất phiếu nào?
+Processes A and B both read snapshot version 1. A writes a new snapshot including receipt A; B writes a new snapshot including receipt B, both using temp files and replace. Which receipt can be lost?
 
-**Đáp án:** có thể mất cập nhật của A nếu B thay snapshot bằng phiên bản không chứa A (hoặc ngược lại). Atomic replace không tự cung cấp optimistic concurrency control hoặc transaction nhiều writer.
+**Answer:** A's update can be lost if B replaces the snapshot with a version lacking A (or vice versa). Atomic replace does not automatically provide optimistic concurrency control or multi-writer transactions.
 
-### Bài 10 — Transaction nhiều file
+### Exercise 10 — Multi-File Transactions
 
-Bạn phải cùng lúc thay `books.json` và `loans.json`. Hai lệnh replace riêng có đảm bảo crash giữa hai lần không để trạng thái lệch không?
+You must replace `books.json` and `loans.json` together. Do two separate replace commands guarantee a crash between them will not leave an inconsistent state?
 
-**Đáp án:** không. Cần giao thức recovery/multi-file transaction riêng hoặc một DB có transaction phù hợp để bảo vệ invariant qua nhiều record.
+**Answer:** no. You need a dedicated recovery/multi-file transaction protocol or a database with suitable transactions to protect invariants across records.
 
-### Bài 11 — Append-only log
+### Exercise 11 — Append-Only Logs
 
-Ứng dụng chỉ thêm các dòng JSON vào file. Sau crash, dòng cuối chỉ còn `{"seq":103,"event":`. Có nên parse mọi dòng như bản ghi đã commit không?
+An application appends JSON lines to a file. After a crash, the last line reads only `{"seq":103,"event":`. Should every line be parsed as a committed record?
 
-**Đáp án:** không. Cần framing/validation, ranh giới record hoàn tất và recovery policy. Có thể bỏ/sửa phần đuôi không hoàn chỉnh theo giao thức được thiết kế, nhưng không được tự ý áp quy tắc lên mọi log.
+**Answer:** no. You need framing/validation, complete-record boundaries, and a recovery policy. An incomplete tail may be discarded or repaired per a designed protocol, but never apply ad hoc rules blindly across all logs.
 
-### Bài 12 — Snapshot và replay
+### Exercise 12 — Snapshot and Replay
 
-Snapshot ghi trạng thái đến event sequence 100; log có các event 101–130. Khi restart, phải áp log từ đâu để không nhân đôi những event đã nằm trong snapshot?
+A snapshot records state up to event sequence 100; the log contains events 101–130. On restart, where must log application start so events already in the snapshot are not duplicated?
 
-**Đáp án:** thông thường từ **101** trở đi theo mốc được snapshot xác nhận, với cơ chế kiểm tra sequence, checksum và quy tắc replay phù hợp. Không replay mù 1–130 vào snapshot seq=100.
+**Answer:** typically from **101** onward relative to the snapshot's confirmed watermark, with sequence checks, checksums, and appropriate replay rules. Do not blindly replay 1–130 onto snapshot seq=100.
 
-### Bài 13 — SQLite khác dict
+### Exercise 13 — SQLite vs. a Dict
 
-Bạn tạo row `LN-001` trong SQLite rồi đóng kết nối. Sau đó chạy Python script khác trên cùng DB file và truy vấn theo `loan_id`. Cái gì tạo khả năng đọc lại?
+You insert row `LN-001` in SQLite and close the connection. Then another Python script opens the same DB file and queries by `loan_id`. What makes reading it back possible?
 
-**Đáp án:** dữ liệu được DB lưu vào storage có vòng đời phù hợp, row có khóa bền vững và DB có cơ chế đọc/transaction. Dict ở process trước không cần còn sống.
+**Answer:** the DB stores data in storage with an appropriate lifecycle, the row has a persistent key, and the DB provides read/transaction mechanisms. The dict in the previous process does not need to stay alive.
 
-### Bài 14 — Context manager của sqlite3
+### Exercise 14 — `sqlite3` Context Manager
 
 ```python
 with sqlite3.connect("test.db") as conn:
     conn.execute("INSERT INTO ...")
 ```
 
-Giả sử câu lệnh hợp lệ và connection có transaction thích hợp. Khi rời `with`, `conn` chắc chắn bị đóng không?
+Suppose the statement is valid and the connection has an appropriate transaction. When exiting `with`, is `conn` guaranteed to be closed?
 
-**Đáp án:** không. Context manager của `sqlite3.Connection` quản lý kết thúc transaction theo chế độ tương ứng, **không tự đóng connection**. Cần gọi `close` hoặc dùng `contextlib.closing` khi muốn đóng có cấu trúc. Đoạn SQL minh họa không chạy được vì thiếu bảng/cột; câu hỏi chỉ xét vòng đời context manager.
+**Answer:** no. `sqlite3.Connection`'s context manager manages ending the transaction per its mode, **not closing the connection**. Call `close` or wrap with `contextlib.closing` for structured closure. The illustrative SQL snippet is not runnable without tables/columns; the question examines only context-manager lifetime.
 
-### Bài 15 — Parameter binding
+### Exercise 15 — Parameter Binding
 
-Vì sao ví dụ dùng:
+Why does the example use:
 
 ```python
 conn.execute("SELECT * FROM loans WHERE loan_id = ?", (loan_id,))
 ```
 
-thay vì ghép trực tiếp input vào SQL string?
+instead of concatenating input directly into the SQL string?
 
-**Đáp án:** parameter binding cho phép driver xử lý dữ liệu như **giá trị tham số**, giúp tránh SQL injection do nối chuỗi giá trị. Không thay thế kiểm tra quyền và validation, và không thể dùng placeholder thay thế mọi định danh bảng/cột.
+**Answer:** parameter binding lets the driver treat input as **parameter values**, helping prevent SQL injection from string concatenation. It does not replace authorization or validation, and placeholders cannot substitute for all table/column identifiers.
 
-### Bài 16 — Atomicity
+### Exercise 16 — Atomicity
 
-Transaction giảm tồn kho rồi tạo phiếu. Nếu tạo phiếu thất bại trước commit, điều gì cần xảy ra?
+A transaction decrements stock and then inserts a receipt. If inserting the receipt fails before commit, what must happen?
 
-**Đáp án:** rollback các thay đổi trong transaction theo DB contract để không giữ phần giảm tồn kho. Không được trả success khi chưa hoàn tất ranh giới nghiệp vụ.
+**Answer:** roll back changes in the transaction per the DB contract so the stock decrement is not kept. Never return success when the business boundary failed to complete.
 
-### Bài 17 — Consistency
+### Exercise 17 — Consistency
 
-DB cho phép `available=-1` vì không có check/conditional update đúng. Có được nói “DB sẽ tự ngăn vì ACID có chữ C”?
+The DB permits `available=-1` because no check constraint or conditional update was used. Can we claim "the DB will stop it automatically because ACID has C"?
 
-**Đáp án:** không. Consistency đòi các invariant được **mô tả và bảo vệ** bằng schema, logic transaction và điều kiện phù hợp. DB không suy ra mọi quy tắc kinh doanh từ tên trường.
+**Answer:** no. Consistency requires invariants to be **specified and enforced** via schema, transaction logic, and appropriate conditions. A DB does not deduce all business rules from column names.
 
-### Bài 18 — Isolation
+### Exercise 18 — Isolation
 
-Hai request cùng đọc `available=1` rồi đều tạo phiếu. Chỉ bọc mỗi request trong một transaction mặc định có chắc ngăn được mọi xung đột không?
+Two requests concurrently read `available=1` and both create receipts. Does simply wrapping each request in a default transaction guarantee preventing every conflict?
 
-**Đáp án:** không thể bảo đảm chung; còn phụ thuộc isolation level, loại truy vấn và cơ chế DB. Cần thao tác điều kiện/locking/constraint phù hợp và test tình huống cạnh tranh thực tế.
+**Answer:** no general guarantee; it depends on isolation level, query style, and DB mechanics. Use conditional updates/locking/constraints and test realistic contention scenarios.
 
-### Bài 19 — Durability
+### Exercise 19 — Durability
 
-Một transaction được DB xác nhận theo chế độ sync bình thường. Có bảo đảm nó còn qua mọi sự cố kể cả toàn bộ vùng lưu trữ mất và không có backup không?
+A transaction is acknowledged by the DB under normal sync mode. Does that guarantee it survives all failures including total loss of the storage region with no backups?
 
-**Đáp án:** không. Durability được hiểu theo **mô hình lỗi và hợp đồng DB/OS/storage**. Disaster recovery thường cần bản sao/backup khác failure domain.
+**Answer:** no. Durability is scoped to a **failure model and DB/OS/storage contract**. Disaster recovery typically requires replicas/backups in a different failure domain.
 
-### Bài 20 — WAL
+### Exercise 20 — WAL
 
-DB dùng write-ahead logging. Có được tự xóa file WAL đang hoạt động chỉ vì DB file chính đã tồn tại không?
+A DB uses write-ahead logging. May you manually delete the active WAL file just because the main DB file already exists?
 
-**Đáp án:** không. WAL có thể chứa thông tin cần thiết cho recovery hoặc trạng thái chưa checkpoint. Dùng API/quy trình quản trị chính thức, không thao tác file phụ tùy tiện.
+**Answer:** no. The WAL may hold information required for recovery or uncheckpointed state. Use official administrative APIs/procedures; never arbitrarily manipulate auxiliary files.
 
-### Bài 21 — Commit response bị mất
+### Exercise 21 — Lost Commit Response
 
-Server đã gửi COMMIT tới DB nhưng connection reset trước khi server nhận kết quả. Có được kết luận chắc chắn commit thất bại không?
+The server sent COMMIT to the DB, then the connection reset before receiving the result. Can you conclude the commit definitely failed?
 
-**Đáp án:** không. Có thể commit đã thành công hoặc chưa. Cần idempotency key, truy vấn trạng thái và xử lý kết quả không chắc chắn, không retry với một ý định nghiệp vụ mới mà không kiểm tra.
+**Answer:** no. Commit may have succeeded or failed. Use idempotency keys, status queries, and uncertainty handling rather than blindly retrying as a new business intent without checking.
 
-### Bài 22 — Idempotency
+### Exercise 22 — Idempotency
 
-Client gửi lại yêu cầu mượn sách `REQ-202` vì timeout. Server nên tạo hai phiếu khác nhau chỉ vì đã nhận hai lần không?
+A client resends loan request `REQ-202` after a timeout. Should the server create two separate receipts just because it received the request twice?
 
-**Đáp án:** không, nếu hợp đồng yêu cầu idempotent theo request key. Ghi nhận key/kết quả bằng transaction và ràng buộc chung để retry trả kết quả tương ứng mà không tạo tác dụng phụ trùng.
+**Answer:** no, if the contract requires idempotency by request key. Record keys/outcomes under shared transactions and constraints so retries return the corresponding outcome without duplicate side effects.
 
-### Bài 23 — Cache có thể mất
+### Exercise 23 — Expendable Cache
 
-Một cache chỉ giữ danh mục sách đọc từ DB. Khi cache hết hạn hoặc restart, ứng dụng đọc lại DB. Có cần cache phải bền vững như nguồn dữ liệu chính không?
+A cache only holds book catalog data read from the DB. When the cache expires or restarts, the application re-reads the DB. Must the cache be as durable as the primary data source?
 
-**Đáp án:** không nhất thiết. Nếu cache có thể tái tạo, mất cache có thể chỉ ảnh hưởng hiệu năng. Nhưng cần xem sự cố stampede/tải DB và bảo vệ dữ liệu tạm nhạy cảm.
+**Answer:** not necessarily. If the cache is rebuildable, losing it may affect only performance. Still, consider cache stampedes/DB load and protecting sensitive transient data.
 
-### Bài 24 — Hai nguồn sự thật
+### Exercise 24 — Two Sources of Truth
 
-Ứng dụng vừa ghi tồn kho trong `stock.json` vừa ghi bảng `book_stock`, không có transaction chung. Vì sao nguy hiểm?
+An application writes stock both to `stock.json` and to the `book_stock` table without a shared transaction. Why is this dangerous?
 
-**Đáp án:** lỗi giữa hai thao tác hoặc writer cạnh tranh có thể khiến hai nơi phân kỳ. Cần chỉ định nguồn có thẩm quyền, phần nào là cache/copy và một giao thức đồng bộ/recovery phù hợp.
+**Answer:** failures between operations or competing writers can cause the two places to diverge. Designate an authoritative source, clarify which is a cache/copy, and establish a sync/recovery protocol.
 
-### Bài 25 — Container và writable layer
+### Exercise 25 — Containers and Writable Layers
 
-Ứng dụng ghi SQLite DB vào `/app/data/loans.db` bên trong writable layer của container A, rồi hệ thống xóa A và tạo container B mới từ image gốc. Có chắc B có dữ liệu cũ không?
+An application writes a SQLite DB to `/app/data/loans.db` inside container A's writable layer, then the platform deletes A and creates a new container B from the base image. Is B guaranteed to have the old data?
 
-**Đáp án:** không. Cần xác định vị trí ấy có nằm trên persistent volume/mount hoặc dịch vụ storage tách khỏi container không. Recreate khác với restart process bên trong cùng một container.
+**Answer:** no. Check whether that path resides on a persistent volume/mount or external storage service decoupled from the container. Recreating differs from restarting a process inside the same container.
 
-### Bài 26 — Volume
+### Exercise 26 — Volumes
 
-Ứng dụng chuyển DB sang một persistent volume rồi cho rằng “không cần backup nữa”. Lập luận sai ở đâu?
+An application moves its DB onto a persistent volume and concludes "we no longer need backups." Where is the flaw in that reasoning?
 
-**Đáp án:** volume có thể bị xóa nhầm, corrupt, mất dữ liệu do lỗi thiết bị hoặc sự cố khu vực. Volume giải quyết một số ranh giới vòng đời container nhưng không thay thế backup/restore hoặc replication theo yêu cầu.
+**Answer:** a volume can be accidentally deleted, corrupted, or lost to hardware faults or regional outages. Volumes address container-lifecycle boundaries, not backup/restore or replication needs.
 
-### Bài 27 — Hai DB server dùng chung volume
+### Exercise 27 — Two DB Servers Sharing a Volume
 
-Hai container DB độc lập cùng mount một thư mục data, mỗi container tự cho mình là primary writer. Có an toàn chỉ vì chúng truy cập cùng volume không?
+Two independent DB containers mount the same data directory, each acting as a primary writer. Is it safe simply because they access the same volume?
 
-**Đáp án:** không. Cần giao thức cluster/lock/replication mà hệ DB hỗ trợ. Chia sẻ block/filesystem không tự tạo transaction concurrency an toàn giữa nhiều DB server.
+**Answer:** no. You need cluster/locking/replication protocols supported by that DBMS. Sharing block/filesystem storage does not automatically create safe multi-server transaction concurrency.
 
-### Bài 28 — Object metadata
+### Exercise 28 — Object Metadata
 
-Process upload báo cáo dưới key `reports/LN-001.pdf` rồi kết thúc, nhưng object key chỉ nằm trong biến local không được lưu. Object có thể vẫn tồn tại; vấn đề nghiệp vụ nào còn?
+A process uploads a report under key `reports/LN-001.pdf` and exits, holding the object key only in an unsaved local variable. The object may still exist; what business problem remains?
 
-**Đáp án:** không còn cách đáng tin để tìm đúng báo cáo theo `loan_id` nếu không có metadata/index/quy ước tìm kiếm phù hợp. Persistence của bytes không tự tạo **khả năng tra cứu và liên kết định danh**.
+**Answer:** there is no reliable way to look up the right report by `loan_id` without metadata/indexes/naming conventions. Byte persistence alone does not create **discoverability and identifier linkage**.
 
-### Bài 29 — Orphan object
+### Exercise 29 — Orphan Objects
 
-Upload object thành công nhưng ghi row tham chiếu trong DB thất bại. Tình trạng nào có thể xảy ra?
+Object upload succeeds, then inserting the referencing row in the DB fails. What situation can result?
 
-**Đáp án:** orphan object không có record nghiệp vụ tham chiếu. Cần workflow cleanup/bù trừ hoặc trạng thái tạm + retry đối soát, không mặc định hai hệ hỗ trợ transaction chung.
+**Answer:** an orphan object with no referencing business record. You need cleanup/compensating workflows or pending states plus reconciliation retries rather than assuming cross-system transactions.
 
-### Bài 30 — Replica lag
+### Exercise 30 — Replica Lag
 
-Ứng dụng ghi một record vào primary, ngay sau đó đọc replica chưa kịp nhận thay đổi nên không thấy record. Có nhất thiết DB đã làm mất dữ liệu không?
+An application writes a record to the primary and immediately reads from a replica that has not yet received the change, seeing nothing. Has the DB necessarily lost data?
 
-**Đáp án:** không. Có thể là đọc dữ liệu stale do asynchronous replication. Phải biết consistency model và lựa chọn nơi đọc để đảm bảo read-your-writes khi cần.
+**Answer:** no. It may be reading stale data from asynchronous replication. Know the consistency model and route reads appropriately when read-your-writes is required.
 
-### Bài 31 — Replication khác backup
+### Exercise 31 — Replication Differs from Backup
 
-Admin vô tình xóa bảng `loans` và thay đổi được replicate tới mọi node. Có ba replica thì có chắc phục hồi được bảng không?
+An admin accidentally drops the `loans` table, and the change replicates to every node. With three replicas, is the table guaranteed recoverable?
 
-**Đáp án:** không. Replication có thể đồng bộ lỗi logic; backup/version/history và restore plan phù hợp mới tạo đường quay lại trạng thái trước khi xóa.
+**Answer:** no. Replication propagates logical errors; appropriate backups/versions/history and a restore plan provide the path back to pre-deletion state.
 
-### Bài 32 — Mất primary trước khi replica nhận write
+### Exercise 32 — Primary Loss Before Replica Receives Write
 
-Primary trả success cho một ghi nhưng replication bất đồng bộ chưa chuyển write ấy sang replica. Primary bị mất hoàn toàn. Điều gì có thể xảy ra?
+The primary returns success for a write before asynchronous replication delivers it to a replica. The primary is permanently lost. What can happen?
 
-**Đáp án:** khi failover sang replica, transaction vừa xác nhận có thể không còn ở replica nếu hợp đồng acknowledgment cho phép trường hợp ấy. Cần xét synchronous/quorum mode hoặc chiến lược giảm RPO theo yêu cầu.
+**Answer:** upon failover to a replica, the recently confirmed transaction may be absent if the acknowledgment contract allows it. Consider synchronous/quorum modes or RPO-reduction strategies as required.
 
-### Bài 33 — Có backup nhưng không restore test
+### Exercise 33 — Backups Without Restore Tests
 
-Nhóm vận hành thấy job backup mỗi đêm trả status SUCCESS. Có được kết luận chắc chắn sẽ khôi phục DB được trong một giờ không?
+Ops sees nightly backup jobs returning status SUCCESS. Can you conclude with certainty the DB can be restored within one hour?
 
-**Đáp án:** không. Cần restore drill, kiểm tra dữ liệu, khóa giải mã, version compatibility và đo thời gian phục hồi. Trạng thái backup job không chứng minh RTO.
+**Answer:** no. You need restore drills, data verification, decryption keys, version compatibility checks, and measured recovery duration. A backup job status does not prove RTO.
 
-### Bài 34 — Tính RPO
+### Exercise 34 — Calculating RPO
 
-Hệ thống chỉ backup một lần mỗi 24 giờ; không có log hoặc replica để phục hồi những thay đổi mới hơn. Nếu lỗi xảy ra ngay trước backup tiếp theo, dữ liệu có thể mất của khoảng thời gian bao lâu?
+A system backs up only once every 24 hours, with no logs or replicas capturing newer changes. If a failure strikes right before the next backup, how much time's worth of data can be lost?
 
-**Đáp án:** gần 24 giờ thay đổi kể từ backup thành công gần nhất, trong giả định backup liên tục thành công đúng lịch. Nếu backup đã thất bại/trễ, mất mát còn có thể lớn hơn.
+**Answer:** nearly 24 hours of changes since the last successful backup, assuming previous backups succeeded on schedule. If earlier backups failed or were delayed, the loss can be even larger.
 
-### Bài 35 — RTO
+### Exercise 35 — RTO
 
-Bạn có backup đầy đủ nhưng cần 12 giờ để khôi phục dịch vụ; RTO được cam kết là 2 giờ. Hệ thống có đạt RTO không?
+You have full backups yet need 12 hours to restore the service; the committed RTO is 2 hours. Does the system meet RTO?
 
-**Đáp án:** không. Dữ liệu có thể phục hồi nhưng **thời gian phục hồi** vượt mục tiêu. Cần cải thiện cơ sở hạ tầng, quy trình và thử nghiệm.
+**Answer:** no. Data may be recoverable, yet **recovery time** exceeds the target. Infrastructure, procedures, and testing need improvement.
 
-### Bài 36 — RPO khác RTO
+### Exercise 36 — RPO vs. RTO
 
-Hãy phân loại:
+Classify the following:
 
-- “Cho phép mất tối đa 5 phút thay đổi.”
-- “Phải mở lại dịch vụ trong vòng 30 phút.”
+- "At most 5 minutes of changes may be lost."
+- "The service must reopen within 30 minutes."
 
-**Đáp án:** câu đầu là mục tiêu **RPO**; câu sau là mục tiêu **RTO**.
+**Answer:** the first is an **RPO** target; the second is an **RTO** target.
 
-### Bài 37 — Schema v1 → v2
+### Exercise 37 — Schema v1 → v2
 
-Bản ghi cũ không có `borrowed_at`. Code mới truy cập `row["borrowed_at"]` mà không kiểm tra. Nguy cơ?
+Old records lack `borrowed_at`. New code accesses `row["borrowed_at"]` without checking. What is the risk?
 
-**Đáp án:** lỗi đọc record cũ; cần migration/backfill/default hoặc code đọc tương thích, cùng kế hoạch rollback nếu triển khai nhiều phiên bản.
+**Answer:** failures when reading old records; you need migration/backfill/defaults or backward-compatible readers, plus a rollback plan when multiple versions coexist.
 
-### Bài 38 — Stable identifier
+### Exercise 38 — Stable Identifiers
 
-Một chương trình dùng `id(object)` của Python làm khóa phiếu mượn lưu vào DB để đọc ở process sau. Vì sao không phù hợp?
+A program uses Python's `id(object)` as the loan receipt key stored in a DB to read back in a later process. Why is this unsuitable?
 
-**Đáp án:** đó là định danh/địa chỉ object theo runtime/process, không phải khóa nghiệp vụ có tính ổn định xuyên restart. Dùng ID do DB hoặc cơ chế cấp phát bền vững hỗ trợ.
+**Answer:** that is a runtime/process-specific object identifier/address, not a business key stable across restarts. Use IDs allocated by the DB or a persistent allocation mechanism.
 
-### Bài 39 — Retention khác cache TTL
+### Exercise 39 — Retention vs. Cache TTL
 
-Cache danh mục có TTL 10 phút, còn phiếu mượn phải lưu nhiều năm. Có nên để record trong DB tự xóa sau 10 phút để “đồng bộ TTL” không?
+The catalog cache has a 10-minute TTL, while loan receipts must be kept for years. Should DB records auto-delete after 10 minutes to "stay in sync with TTL"?
 
-**Đáp án:** không. Cache và nguồn sự thật có vòng đời khác nhau; retention phải xuất phát từ yêu cầu nghiệp vụ/pháp lý, không sao chép TTL cache.
+**Answer:** no. Caches and sources of truth have different lifecycles; retention must derive from business/legal requirements, not copy cache TTLs.
 
-### Bài 40 — Xóa một record có đủ không?
+### Exercise 40 — Is Deleting One Row Enough?
 
-Ứng dụng chạy `DELETE FROM loans ...` thành công. Có thể nói mọi backup và mọi exported file cũ chứa bản ghi đã được xóa cùng lúc không?
+An application runs `DELETE FROM loans ...` successfully. Can you claim every backup and old exported file holding that record was simultaneously erased?
 
-**Đáp án:** không. Backup/log/replica/cache/export có vòng đời riêng. Cần chính sách xử lý/xóa dữ liệu ở toàn bộ nơi lưu phù hợp với nghĩa vụ và hợp đồng.
+**Answer:** no. Backups/logs/replicas/caches/exports have independent lifecycles. You need policies handling/deleting data across all storage locations matching obligations and contracts.
 
-### Bài 41 — Mã hóa và khóa
+### Exercise 41 — Encryption and Keys
 
-Nhóm backup dữ liệu đã mã hóa nhưng không backup/khôi phục được khóa giải mã hợp pháp. Backup có hữu ích không?
+A team backs up encrypted data yet cannot back up or recover valid decryption keys. Are the backups usable?
 
-**Đáp án:** về mặt byte có thể vẫn tồn tại, nhưng **không đọc lại được nội dung** nếu không có khóa. Khóa cần có chính sách lưu giữ, quản lý quyền và phương án khôi phục an toàn.
+**Answer:** bytes may remain intact, yet **content cannot be read back** without keys. Keys need retention policies, access governance, and secure recovery procedures.
 
-### Bài 42 — Một kiểu benchmark không công bằng
+### Exercise 42 — An Unfair Benchmark
 
-Nhóm A đo một triệu lần ghi vào list RAM; nhóm B đo một triệu transaction có sync xuống DB. Kết luận “RAM bền hơn DB vì nhanh hơn” sai ở đâu?
+Team A benchmarks one million appends to an in-RAM list; Team B benchmarks one million synced DB transactions. Where is the conclusion "RAM is more persistent than a DB because it's faster" wrong?
 
-**Đáp án:** benchmark so **hai mức độ bảo đảm khác nhau**. Tốc độ không chứng minh durability; phải so cùng yêu cầu và đo latency/throughput cùng failure model.
+**Answer:** the benchmark compares **two different guarantee levels**. Speed does not prove durability; compare equal requirements and measure latency/throughput alongside a failure model.
 
-### Bài 43 — File báo cáo tạm
+### Exercise 43 — Temporary Report Files
 
-Một pipeline tạo file trung gian để chuyển đổi ảnh, và có thể tạo lại từ file nguồn. Có bắt buộc file trung gian phải nằm trên storage được backup nhiều năm không?
+A pipeline writes intermediate files during image conversion that can be regenerated from source files. Must intermediate files reside on storage backed up for years?
 
-**Đáp án:** không. Nếu có thể tái tạo và hợp đồng cho phép, file tạm có thể nằm trên scratch/ephemeral storage; cần giới hạn dung lượng và dọn đúng lúc.
+**Answer:** no. If regenerable and allowed by contract, temporary files can reside on scratch/ephemeral storage; enforce capacity limits and timely cleanup.
 
-### Bài 44 — Process restart và crash test
+### Exercise 44 — Process Restarts vs. Crash Tests
 
-Bạn chạy thử: ghi DB, thoát chương trình bình thường, mở lại và đọc được. Điều gì **chưa được chứng minh**?
+You run a test: write to the DB, exit normally, reopen, and read back successfully. What has **not yet been proven**?
 
-**Đáp án:** chưa chứng minh chịu mất điện, lỗi storage, write contention, corruption, backup/restore hoặc mọi điều kiện crash. Test chỉ xác nhận một đường vòng đời có ý nghĩa.
+**Answer:** power-loss survival, storage failures, write contention, corruption resilience, backup/restore, or all crash conditions. The test confirms only one meaningful lifecycle path.
 
-### Bài 45 — Một lần ghi thành công nhưng HTTP response mất
+### Exercise 45 — Successful Write with Lost HTTP Response
 
-API đã commit phiếu mượn và gửi response, nhưng kết nối TCP đứt. Client không thấy thành công. Điều gì cần thiết kế để tránh phiếu trùng nếu client thử lại?
+An API commits a loan receipt and sends a response, then the TCP connection drops. The client never sees success. What should be designed to prevent duplicate receipts on retry?
 
-**Hướng giải:** client dùng cùng idempotency key; server lưu và kiểm tra key/kết quả ở DB theo ranh giới transaction, có thể cung cấp API truy vấn theo request ID. Không chọn ID mới rồi tạo phiếu mới khi chưa xác minh.
+**Solution direction:** the client reuses the same idempotency key; the server stores and checks keys/outcomes in the DB at the transaction boundary, optionally providing a lookup endpoint by request ID. Never invent a new ID and create another receipt without checking.
 
-### Bài 46 — Consistency khi khôi phục nhiều storage
+### Exercise 46 — Consistency Across Multi-Storage Restores
 
-DB backup từ 10:00, object storage snapshot từ 09:30. DB có row từ 09:45 trỏ tới object được upload 09:45. Sau restore, điều gì có thể sai?
+DB backup is from 10:00, object storage snapshot is from 09:30. The DB has a 09:45 row pointing to an object uploaded at 09:45. After restoring both, what can break?
 
-**Đáp án:** DB trỏ tới object chưa tồn tại trong snapshot object storage. Cần phối hợp mốc nhất quán hoặc quy trình đối soát, tái tải/bù trừ theo thiết kế.
+**Answer:** the DB points to an object absent in the object-storage snapshot. Coordinate consistent recovery points or design reconciliation, re-upload, or compensating workflows.
 
-### Bài 47 — Chọn nơi lưu
+### Exercise 47 — Choosing Storage Locations
 
-Ghép ba loại dữ liệu với nơi lưu phù hợp:
+Match three data types to appropriate storage:
 
-- Kết quả tính trung gian có thể tái tạo ngay.
-- Phiếu mượn cần transaction và tra cứu nhiều năm.
-- Tệp ảnh bìa lớn và metadata tìm kiếm.
+- Immediately regenerable intermediate calculation results.
+- Loan receipts needing transactions and multi-year queries.
+- Large cover image files and searchable metadata.
 
-**Hướng giải:** kết quả tạm trong RAM/cache; phiếu mượn trong DB transactional; ảnh trong object/file storage phù hợp với metadata trong DB. Quyết định thực tế còn phụ thuộc quy mô và cơ chế backup.
+**Solution direction:** transient results in RAM/cache; loan receipts in a transactional DB; images in suitable object/file storage with metadata in a DB. Actual decisions also depend on scale and backup schemes.
 
-### Bài 48 — Sự khác nhau giữa tồn tại và dùng được
+### Exercise 48 — Existing vs. Being Usable
 
-File bytes của một bản ghi năm trước vẫn nằm trên SSD, nhưng ứng dụng mới đã bỏ decoder, mất schema và không có khóa giải mã. Có nên coi dữ liệu đã được bảo toàn đủ theo yêu cầu nghiệp vụ?
+Record bytes from last year still sit on an SSD, yet the new application dropped the decoder, lost the schema, and lacks decryption keys. Should the data be considered sufficiently preserved for business needs?
 
-**Đáp án:** không. Dữ liệu tồn tại về mặt vật lý nhưng **không truy xuất/diễn giải hợp lệ**. Persistence có ích đòi định danh, schema, tương thích và quyền giải mã/đọc phù hợp.
+**Answer:** no. Data exists physically yet **cannot be validly accessed or interpreted**. Meaningful persistence requires persistent identifiers, schemas, compatibility, and decryption/read access.
 
-### Bài 49 — Định nghĩa mức cam kết
+### Exercise 49 — Defining Commitment Levels
 
-Một API trả `202 Accepted` ngay khi request được đưa vào queue RAM; worker ghi DB sau. Có được nói 202 bảo đảm DB đã commit không?
+An API returns `202 Accepted` as soon as a request enters an in-RAM queue; a worker writes to the DB later. Can you say 202 guarantees the DB has committed?
 
-**Đáp án:** không. `202 Accepted` thường chỉ cho biết request đã được chấp nhận để xử lý theo giao thức ứng dụng, không tự hứa commit. Nếu queue RAM có thể mất, cần nói rõ hợp đồng và cung cấp trạng thái theo ID hoặc dùng durable queue nếu nghiệp vụ yêu cầu.
+**Answer:** no. `202 Accepted` typically indicates only that the request was accepted for processing under the application protocol, not a commit promise. If the RAM queue can lose items, state the contract clearly, offer status polling by ID, or use a durable queue if required.
 
-### Bài 50 — Phân biệt bốn trường hợp
+### Exercise 50 — Distinguishing Four Cases
 
-Hãy phân loại:
+Classify:
 
-1. Chưa ghi DB, dữ liệu chỉ trong list RAM.
-2. Đã commit DB theo cấu hình phù hợp, process restart đọc lại được.
-3. DB còn nguyên nhưng service bị dừng.
-4. DB đã bị xóa nhầm; có backup lịch sử và restore đã kiểm thử.
+1. Not yet written to DB; data sits only in an in-RAM list.
+2. Committed to DB under proper settings; readable after process restart.
+3. DB intact while service is stopped.
+4. DB accidentally deleted; historical backups and verified restore exist.
 
-**Đáp án:** (1) trạng thái tạm, chưa persistent; (2) dữ liệu đã có cơ chế tồn tại qua restart theo hợp đồng; (3) durability có thể còn nhưng availability đang mất; (4) có đường recoverability nếu backup đủ và quy trình restore thành công.
+**Answer:** (1) transient state, not persistent; (2) data has a cross-restart persistence mechanism under its contract; (3) durability may remain while availability is lost; (4) recoverability path exists if backups suffice and restore succeeds.
 
-## 33. Bảng kiểm khi phát triển hệ thống lưu trữ dữ liệu
+## 33. Checklist When Developing Persistent Data Systems
 
-| Câu hỏi | Điều cần xác định |
+| Question | What to determine |
 | --- | --- |
-| Dữ liệu nào thực sự cần sống qua process restart? | Tách state tạm/cache với nguồn sự thật bền vững. |
-| Sự cố nào nằm trong hợp đồng durability? | Restart process, OS crash, mất điện, disk/host/vùng hỏng? |
-| Điểm ứng dụng được phép báo success ở đâu? | Sau write queue, flush, sync, DB commit hay replica ack? |
-| Dữ liệu có định danh bền vững không? | ID/key/đường dẫn ổn định, không dùng pointer/row position. |
-| Schema và encoding đã định nghĩa chưa? | Kiểu, trường bắt buộc, đơn vị, timezone, version. |
-| Có đọc được dữ liệu cũ không? | Migration, backward compatibility, rollout/rollback. |
-| File được ghi qua những buffer nào? | Biết `write`, `flush`, `fsync` và giới hạn phần cứng. |
-| Có cần thay snapshot nguyên tử không? | File tạm + replace theo đúng OS/filesystem. |
-| Có nhiều writer không? | Lock/version/transaction chống lost update. |
-| Nghiệp vụ có thay đổi nhiều record không? | Transaction bảo vệ tất cả bước cần thiết. |
-| DB isolation có đủ cho invariant không? | Kiểm tra concurrent requests, unique/check/conditional update. |
-| Connection context manager có đóng connection không? | Đọc API; riêng `sqlite3.Connection` context manager không tự close. |
-| Journal/WAL được quản lý đúng không? | Không tự xóa file phụ hoặc copy DB đang ghi sai cách. |
-| Dữ liệu nằm trên volume nào? | Không nhầm container writable layer với persistent volume. |
-| Có dùng nhiều hệ storage không? | Đối soát giao dịch liên hệ DB–object store–queue. |
-| Có đọc replica không? | Chọn consistency model và xử lý replica lag. |
-| Acknowledgment ghi có đòi nhiều bản sao không? | Xác định synchronous/asynchronous replication và RPO. |
-| Có backup độc lập không? | Failure domain khác, bảo vệ quyền và version/history. |
-| Đã thử restore chưa? | Kiểm tra dữ liệu, schema, ứng dụng và thời gian phục hồi. |
-| RPO/RTO đã rõ chưa? | Mức mất dữ liệu và thời gian ngừng dịch vụ chấp nhận. |
-| Có idempotency key cho retry không? | Không nhân đôi tác dụng phụ khi mất response sau commit. |
-| Có giới hạn dung lượng, quota, queue không? | Tránh disk full, runaway log và backlog vô hạn. |
-| Có retention/expiry/delete không? | Dữ liệu không được giữ vô hạn ngoài mục đích hợp lệ. |
-| Có bản sao chứa dữ liệu cá nhân không? | Backup/cache/log/export nằm trong chính sách lưu giữ. |
-| Có mã hóa và quản lý key an toàn không? | Không để backup không thể đọc vì mất key hoặc lộ key. |
-| Có metrics ghi/commit/sync/backup không? | Quan sát lỗi và khả năng phục hồi trước khi sự cố xảy ra. |
-| Có test restart/crash/concurrency không? | Không chỉ test một đường thoát bình thường. |
-| Có tài liệu giới hạn bảo đảm không? | Không hứa “không bao giờ mất” nếu chưa có failure model rõ. |
+| Which data must truly survive process restarts? | Separate transient state/caches from authoritative persistent sources. |
+| Which failures are inside the durability contract? | Process restart, OS crash, power loss, disk/host/region failure? |
+| Where may the application report success? | After write queue, flush, sync, DB commit, or replica ack? |
+| Does data have a stable persistent identifier? | Stable ID/key/path, not pointers/row positions. |
+| Are schema and encoding defined? | Types, required fields, units, timezones, versions. |
+| Can old data still be read? | Migrations, backward compatibility, rollout/rollback. |
+| Which buffers do file writes pass through? | Understand `write`, `flush`, `fsync`, and hardware limits. |
+| Are atomic snapshot replacements needed? | Temp file + replace appropriate for OS/filesystem. |
+| Are there multiple writers? | Locks/versions/transactions preventing lost updates. |
+| Does a business action span multiple records? | Transactions protecting all required steps. |
+| Is DB isolation sufficient for invariants? | Check concurrent requests, unique/check/conditional updates. |
+| Does connection context manager close the connection? | Read the API; `sqlite3.Connection` context manager does not auto-close. |
+| Are journals/WAL managed properly? | Never delete auxiliary files or wrongly copy live DBs. |
+| Which volume does data reside on? | Never confuse a container writable layer with a persistent volume. |
+| Are multiple storage systems involved? | Reconcile operations spanning DB–object store–queue. |
+| Do reads hit replicas? | Choose consistency models and handle replica lag. |
+| Do write acks require multiple copies? | Define synchronous/asynchronous replication and RPO. |
+| Are backups independent? | Different failure domains, protected permissions, and version/history. |
+| Have restores been tested? | Verify data, schemas, applications, and recovery duration. |
+| Are RPO/RTO clear? | Acceptable data loss and downtime. |
+| Are idempotency keys present for retries? | Avoid duplicate side effects when commit responses are lost. |
+| Are capacity, quota, and queue limits enforced? | Avoid disk full, runaway logs, and unbounded backlogs. |
+| Are retention/expiry/deletion policies in place? | Never keep data indefinitely beyond valid purposes. |
+| Do copies contain personal data? | Include backups/caches/logs/exports in retention policies. |
+| Are encryption and key management secure? | Prevent unreadable backups from lost keys or exposed keys. |
+| Are write/commit/sync/backup metrics tracked? | Observe failures and recoverability before incidents hit. |
+| Are restart/crash/concurrency tests written? | Do not test only clean shutdown paths. |
+| Are guarantee limits documented? | Never promise "never lost" without a clear failure model. |
 
-## 34. Tổng kết
+## 34. Summary
 
-**Dữ liệu tạm thời** phục vụ một lần thực thi; **dữ liệu bền vững** có hợp đồng để tồn tại, được định danh, được tìm lại và được sử dụng qua những ranh giới vòng đời đã định. Hai loại dữ liệu thường phối hợp trong cùng một ứng dụng.
+**Transient data** serves a single execution; **persistent data** has a contract to endure, be identified, be retrieved, and remain usable across defined lifecycle boundaries. Both types typically collaborate within the same application.
 
-Những kết luận quan trọng:
+Key takeaways:
 
-1. **Biến, object và process không phải là kho dữ liệu nghiệp vụ dài hạn.** Một object còn reachable trong RAM không tự trở thành record sống qua restart. Cần một nơi lưu và cơ chế tra cứu bền vững.
-2. **Serialization không phải persistence.** JSON, binary format hay schema quyết định cách biểu diễn, còn file/DB/storage và giao thức ghi/khôi phục quyết định khả năng lưu qua vòng đời.
-3. **Một lệnh `write` không tự đồng nghĩa dữ liệu đã chịu được mất điện.** Runtime buffer, OS page cache, filesystem và thiết bị có các ranh giới riêng. `flush`, `fsync`, close và atomic rename/replace có những bảo đảm khác nhau.
-4. **Ghi nguyên tử khác ghi bền vững và khác đồng bộ nhiều writer.** Thay file tạm giúp giảm rủi ro ghi dở theo điều kiện tương ứng, nhưng không tự chống lost update hay tạo transaction nhiều file.
-5. **Database transaction bảo vệ những bất biến đã được thiết kế.** ACID giúp nhóm thao tác, quản lý đồng thời và cam kết dữ liệu theo mức bảo đảm, nhưng DB không tự suy mọi luật nghiệp vụ và không tự thay thế backup.
-6. **Commit không chắc chắn khi mất kết nối là vấn đề phải thiết kế.** Timeout không chứng minh rollback; retry cần idempotency key, định danh và khả năng kiểm tra trạng thái để tránh tác dụng phụ trùng.
-7. **Storage vượt khỏi vòng đời container/process mới có ý nghĩa persistence cho ứng dụng triển khai lại.** Volume và object store có hợp đồng riêng; mọi loại storage vẫn cần xem failure domain và khả năng xóa/hỏng.
-8. **Replication, backup, durability, availability và recoverability không đồng nghĩa.** Nhiều replica có thể cùng nhận lệnh xóa nhầm; có backup nhưng không restore được vẫn chưa đáp ứng yêu cầu khôi phục.
-9. **Dữ liệu sống lâu cần tiếp tục hiểu được và bảo vệ được.** Khóa bền vững, schema migration, timezone/đơn vị, quyền truy cập, encryption key, retention và chính sách xóa là một phần của thiết kế.
-10. **Độ tin cậy phải được kiểm thử theo sự cố cụ thể.** Restart process chỉ là một phép thử; còn cần xem crash, concurrent writes, disk full, restore, replica lag, schema upgrade và các tình huống timeout.
+1. **Variables, objects, and processes are not long-term business data stores.** An object reachable in RAM does not automatically become a record surviving restarts. You need a storage destination and persistent lookup mechanism.
+2. **Serialization is not persistence.** JSON, binary formats, or schemas define representation; files/DBs/storage and write/recovery protocols govern persistence across lifecycles.
+3. **A `write` call does not automatically mean data withstands power loss.** Runtime buffers, OS page caches, filesystems, and devices have distinct boundaries. `flush`, `fsync`, close, and atomic rename/replace provide different guarantees.
+4. **Atomic writes differ from durable writes and multi-writer coordination.** Temp-file replacement reduces partial-write risk under matching conditions, yet does not automatically prevent lost updates or create multi-file transactions.
+5. **Database transactions protect designed invariants.** ACID groups operations, manages concurrency, and commits data at specified guarantee levels, yet DBs do not deduce unwritten business rules or replace backups.
+6. **Uncertain commits on connection loss must be designed for.** Timeouts do not prove rollbacks; retries require idempotency keys, identifiers, and state lookup to avoid duplicate side effects.
+7. **Only storage outside container/process lifecycles provides persistence across redeploys.** Volumes and object stores have distinct contracts; every storage tier still requires evaluating failure domains and deletion/corruption risk.
+8. **Replication, backups, durability, availability, and recoverability are not synonymous.** Multiple replicas can replicate a mistaken deletion; backups that cannot restore still fail recovery requirements.
+9. **Long-lived data must stay understandable and protected.** Persistent keys, schema migrations, timezones/units, access rights, encryption keys, retention, and deletion policies are all part of the design.
+10. **Reliability must be tested against concrete failure modes.** Process restarts are only one test; also evaluate crashes, concurrent writes, disk full, restores, replica lag, schema upgrades, and timeout scenarios.
 
-Một chuỗi tư duy phù hợp:
+A sound mental flow:
 
 ```text
-Yêu cầu nghiệp vụ
+Business requirements
       |
       v
-Dữ liệu nào cần giữ qua ranh giới nào?
+Which data must survive which boundaries?
       |
       v
-Định danh + schema + nguồn dữ liệu có thẩm quyền
+Identifiers + schema + authoritative data source
       |
       v
-Giao thức ghi + transaction + điểm xác nhận thành công
+Write protocol + transaction + acknowledgment point
       |
       v
-Khôi phục sau lỗi + backup/replica theo failure model
+Failure recovery + backups/replicas per failure model
       |
       v
-Kiểm thử restart/crash/restore + theo dõi + retention
+Restart/crash/restore tests + monitoring + retention
 ```
 
-Khi quyết định lưu một thông tin, hãy hỏi năm câu: **“Nó còn cần tồn tại sau khi tiến trình dừng không? Điểm nào cho phép nói đã lưu thành công? Nếu ghi nửa chừng hoặc nhận timeout thì trạng thái nào là hợp lệ? Khi triển khai phiên bản mới hoặc mất một nơi lưu, ai và bằng cách nào đọc lại được? Khi hết thời hạn cần giữ, dữ liệu cùng các bản sao được xử lý ra sao?”**
+Whenever deciding how to store information, ask five questions: **"Does it still need to exist after the process stops? At what point may success be reported? If written halfway or timed out, what states are valid? Across new code deploys or losing a storage location, who reads it back and how? When retention expires, how are the data and its copies handled?"**
 
-Trả lời tường minh những câu hỏi này giúp chuyển từ tư duy “biến còn trong RAM” sang thiết kế dữ liệu có **vòng đời, định danh, tính đúng và khả năng phục hồi**, liên kết trực tiếp kiến thức lập trình, hệ điều hành, mạng và cơ sở dữ liệu.
+Answering these questions explicitly shifts thinking from "variables in RAM" to designing data with **lifecycles, identity, correctness, and recoverability**, directly linking programming, operating systems, networking, and databases.

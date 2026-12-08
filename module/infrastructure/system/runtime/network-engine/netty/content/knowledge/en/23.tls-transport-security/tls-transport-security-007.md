@@ -1,153 +1,153 @@
-# Chọn giao thức TLS và cipher suite theo chính sách tương thích trong Netty
+# Choosing TLS Protocols and Cipher Suites by Compatibility Policy in Netty
 
-> **Chương:** TLS và bảo mật đường truyền  
+> **Chapter:** TLS and Transport Security  
 > **Module:** RUNTIME_NETWORK_ENGINE_NETTY  
-> **Ngữ cảnh:** Client/server TCP bất đồng bộ với Netty; TLS được triển khai qua `SslContext` và `SslHandler`, hoạt động trong pipeline cùng các codec, handler ứng dụng, EventLoop và cơ chế quản lý `ByteBuf`.
+> **Context:** Asynchronous TCP client/server with Netty; TLS is implemented via `SslContext` and `SslHandler`, operating in the pipeline alongside codecs, application handlers, EventLoop, and `ByteBuf` management.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **phiên bản TLS**, **cipher suite**, **nhóm trao đổi khóa**, **chứng chỉ số** và **thuật toán chữ ký**.
-2. Chọn tập phiên bản/cipher suite cho ba nhóm nhu cầu: mặc định hiện đại, tương thích có kiểm soát, và ngoại lệ dành cho client cũ.
-3. Giải thích vì sao chính sách thường ưu tiên **TLS 1.3**, còn **TLS 1.2** chỉ được bật khi cần tương thích, với cipher suite có **AEAD** và **ECDHE**.
-4. Cấu hình `SslContextBuilder`, `SslProvider`, `SslHandler`, handshake và xác minh danh tính máy chủ đúng cách trong Netty.
-5. Kiểm tra khả năng hỗ trợ thực tế của provider/JDK, đọc phiên bản và cipher suite **đã thương lượng**, phát hiện lỗi handshake và triển khai thay đổi theo từng giai đoạn.
-6. Tránh những cấu hình làm suy giảm bảo mật: bật lại TLS 1.0/1.1, dùng RSA key exchange tĩnh, tắt kiểm tra chứng chỉ hoặc tự tạo danh sách cipher không phù hợp provider.
+1. Distinguish **TLS version**, **cipher suite**, **key exchange group**, **digital certificate**, and **signature algorithm**.
+2. Choose version/cipher suite sets for three demand tiers: modern default, controlled compatibility, and legacy client exceptions.
+3. Explain why policies generally prefer **TLS 1.3**, enabling **TLS 1.2** only when needed for compatibility with cipher suites providing **AEAD** and **ECDHE**.
+4. Properly configure `SslContextBuilder`, `SslProvider`, `SslHandler`, handshakes, and server identity verification in Netty.
+5. Check actual provider/JDK support, inspect the **negotiated** version and cipher suite, detect handshake failures, and roll out changes in phases.
+6. Avoid security-weakening configurations: re-enabling TLS 1.0/1.1, using static RSA key exchange, disabling certificate verification, or crafting cipher lists incompatible with the provider.
 
-## 2. TLS bảo vệ điều gì trong ứng dụng Netty?
+## 2. What Does TLS Protect in a Netty Application?
 
-Khi xây dựng server TCP, HTTPS hoặc WebSocket Secure (`wss://`) bằng Netty, dữ liệu ứng dụng đi qua một lớp TLS trước khi thành byte trên đường truyền.
+When building a TCP, HTTPS, or WebSocket Secure (`wss://`) server with Netty, application data passes through a TLS layer before becoming wire bytes.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng Netty] --> B[Encoder / business handlers]
+    A[Netty Application] --> B[Encoders / business handlers]
     B --> C[SslHandler]
     C --> D[TCP transport]
-    D --> E[Mạng]
+    D --> E[Network]
     style C fill:#dbeafe,stroke:#2563eb
 ```
 
-Ở phía nhận, dữ liệu đi theo chiều ngược lại: TCP → `SslHandler` giải mã/xác minh bản ghi TLS → decoder/handler ứng dụng. `SslHandler` phải được thêm vào pipeline trước các codec giao thức ứng dụng trên đường dữ liệu nhận; đối với HTTPS, `SslHandler` nằm trước `HttpServerCodec`; với `wss://`, TLS handshake xảy ra **trước** HTTP Upgrade sang WebSocket.
+On the receiving path, data flows in reverse: TCP → `SslHandler` decrypts/verifies TLS records → application decoders/handlers. `SslHandler` must be added to the pipeline ahead of application protocol codecs on the inbound path; for HTTPS, `SslHandler` precedes `HttpServerCodec`; for `wss://`, the TLS handshake occurs **before** the HTTP Upgrade to WebSocket.
 
-TLS cung cấp:
+TLS provides:
 
-- **Bảo mật nội dung:** người quan sát mạng không đọc được plaintext của phiên truyền hợp lệ.
-- **Toàn vẹn:** thay đổi bản ghi TLS bị phát hiện bằng cơ chế xác thực.
-- **Xác thực danh tính:** client xác minh server qua chuỗi chứng chỉ và tên máy chủ; nếu dùng mTLS, server còn kiểm tra chứng chỉ client.
-- **Trao đổi khóa phiên:** phía client và server tạo khóa mã hóa phiên mà không gửi plaintext khóa đó qua mạng.
+- **Confidentiality:** network observers cannot read plaintext from a valid session.
+- **Integrity:** modifications to TLS records are detected via authentication mechanisms.
+- **Identity authentication:** the client verifies the server via certificate chain and hostname; with mTLS, the server also verifies the client certificate.
+- **Session key exchange:** client and server derive session encryption keys without sending those keys in plaintext over the network.
 
-TLS không tự thay thế xác thực người dùng, phân quyền, giới hạn tốc độ, bảo vệ khóa riêng hay kiểm tra dữ liệu đầu vào. Cipher mạnh cũng không cứu được một client đã **tắt xác minh chứng chỉ**.
+TLS does not automatically replace user authentication, authorization, rate limiting, private key protection, or input validation. Strong ciphers also cannot save a client that has **disabled certificate verification**.
 
-## 3. Hiểu đúng năm thành phần của chính sách TLS
+## 3. Understanding the Five Components of TLS Policy
 
-| Thành phần | Ví dụ | Quyết định điều gì? |
+| Component | Example | What Does It Determine? |
 | --- | --- | --- |
-| Phiên bản giao thức | `TLSv1.3`, `TLSv1.2` | Quy trình handshake và tập khả năng mật mã |
-| Cipher suite | `TLS_AES_128_GCM_SHA256` | Trong TLS 1.3: AEAD và hàm băm liên quan đến key schedule |
-| Trao đổi khóa/nhóm | X25519, secp256r1 | Cách tạo bí mật chung, hỗ trợ forward secrecy |
-| Chứng chỉ/thuật toán chữ ký | RSA hoặc ECDSA, SAN, chain | Chứng minh danh tính peer và độ tin cậy của chứng chỉ |
-| Chính sách ứng dụng | ALPN, SNI, mTLS, verify hostname | Dịch vụ được chọn và đối tượng được phép kết nối |
+| Protocol version | `TLSv1.3`, `TLSv1.2` | Handshake flow and set of cryptographic capabilities |
+| Cipher suite | `TLS_AES_128_GCM_SHA256` | In TLS 1.3: AEAD and hash function tied to key schedule |
+| Key exchange/group | X25519, secp256r1 | How shared secret is derived, supporting forward secrecy |
+| Certificate/signature algorithm | RSA or ECDSA, SAN, chain | Proving peer identity and certificate trustworthiness |
+| Application policy | ALPN, SNI, mTLS, hostname verification | Selected service and authorized peers |
 
-**Đặc biệt:** ý nghĩa của *cipher suite* thay đổi giữa TLS 1.2 và TLS 1.3.
+**Specifically:** the meaning of *cipher suite* differs between TLS 1.2 and TLS 1.3.
 
-### 3.1. Cipher suite của TLS 1.2
+### 3.1. TLS 1.2 Cipher Suites
 
-Ví dụ:
+Example:
 
 ```text
 TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
     │     │          │            │
     │     │          │            └── Hash/PRF: SHA-256
-    │     │          └─────────────── Mã hóa AEAD: AES-128-GCM
-    │     └────────────────────────── Xác thực handshake bằng chứng chỉ RSA
-    └──────────────────────────────── Trao đổi khóa ECDHE: khóa phiên tạm thời
+    │     │          └─────────────── AEAD Encryption: AES-128-GCM
+    │     └────────────────────────── Handshake authentication using RSA cert
+    └──────────────────────────────── ECDHE key exchange: ephemeral session keys
 ```
 
-Tên suite thường gói nhiều lựa chọn: trao đổi khóa, cơ chế xác thực, thuật toán mã hóa và hàm băm. `ECDHE` tạo bí mật phiên tạm thời, hỗ trợ **forward secrecy**: việc lộ khóa riêng của chứng chỉ server về sau không mặc nhiên làm giải mã được lưu lượng đã ghi lại trước đó, nếu các giả định an toàn khác được duy trì.
+Suite names bundle several choices: key exchange, authentication mechanism, encryption algorithm, and hash function. `ECDHE` creates ephemeral session secrets, providing **forward secrecy**: later compromise of the server certificate's private key does not automatically decrypt previously recorded traffic, provided other security assumptions hold.
 
-Không nhầm:
+Do not confuse:
 
-- `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`: dùng **ECDHE** cho key exchange, RSA để xác thực.
-- `TLS_RSA_WITH_AES_128_GCM_SHA256`: dùng **RSA key exchange tĩnh**; không có forward secrecy tương tự. Không chọn suite này cho cấu hình mới.
+- `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`: uses **ECDHE** for key exchange, RSA for authentication.
+- `TLS_RSA_WITH_AES_128_GCM_SHA256`: uses **static RSA key exchange**; lacks equivalent forward secrecy. Do not select this suite for new configurations.
 
-### 3.2. Cipher suite của TLS 1.3
+### 3.2. TLS 1.3 Cipher Suites
 
-Ví dụ:
+Example:
 
 ```text
 TLS_AES_128_GCM_SHA256
-    │       │       └── Hash của HKDF/key schedule
+    │       │       └── HKDF/key schedule hash
     │       └────────── AEAD: AES-GCM
-    └────────────────── Độ dài khóa AES: 128 bit
+    └────────────────── AES key length: 128-bit
 ```
 
-Tên TLS 1.3 cipher suite **không chứa** `ECDHE_RSA` hoặc `ECDHE_ECDSA`: phiên bản này chọn nhóm trao đổi khóa và thuật toán chữ ký ở những phần khác của handshake. Vì vậy không thể suy từ tên `TLS_AES_128_GCM_SHA256` rằng server đang dùng chứng chỉ RSA hay ECDSA.
+TLS 1.3 cipher suite names **do not include** `ECDHE_RSA` or `ECDHE_ECDSA`: this version negotiates key exchange groups and signature algorithms in separate handshake extensions. Therefore, you cannot infer from `TLS_AES_128_GCM_SHA256` whether the server uses an RSA or ECDSA certificate.
 
-TLS 1.3 sử dụng các chế độ AEAD hiện đại, loại bỏ nhiều thuật toán/cơ chế cũ khỏi quy trình chuẩn và có handshake khác TLS 1.2. Nó cũng có thể hỗ trợ resumption; **0-RTT early data** nếu được triển khai có rủi ro replay, cần chính sách riêng cho ứng dụng và không được tự động xem là an toàn với thao tác thay đổi trạng thái.
+TLS 1.3 uses modern AEAD modes, removes many legacy algorithms/mechanisms from the standard flow, and has a different handshake from TLS 1.2. It also supports resumption; **0-RTT early data**, if enabled, carries replay risks requiring explicit application policy and must never be automatically treated as safe for state-changing operations.
 
-## 4. Đặt chính sách tương thích theo đối tượng kết nối
+## 4. Setting Compatibility Policy by Target Clients
 
-Một dịch vụ không nên bật mọi phiên bản và cipher vì “client nào cũng kết nối được”. Hãy bắt đầu từ yêu cầu bảo mật, lập danh sách các client thực tế rồi định nghĩa tập được phép.
+A service should not enable every version and cipher just so "any client can connect." Start from security requirements, inventory actual clients, and define an allowed set.
 
-| Hồ sơ triển khai | Phiên bản được phép | Cipher suite | Khi nào dùng |
+| Deployment Profile | Allowed Versions | Cipher Suites | When to Use |
 | --- | --- | --- | --- |
-| **Hiện đại** | Chỉ TLS 1.3 | TLS 1.3 AEAD được provider hỗ trợ | Client/server do tổ chức kiểm soát, đã xác nhận tương thích |
-| **Tương thích kiểm soát** | TLS 1.3 + TLS 1.2 | TLS 1.3 AEAD; TLS 1.2 chỉ ECDHE + AEAD | Hệ thống public hoặc còn client hợp lệ chưa hỗ trợ TLS 1.3 |
-| **Ngoại lệ cần xử lý** | Tách endpoint/khách hàng, đánh giá riêng | Tập tối thiểu đáp ứng yêu cầu và lộ trình nâng cấp | Khách hàng có phiên bản runtime cũ chưa thể di chuyển ngay |
+| **Modern** | TLS 1.3 only | TLS 1.3 AEAD supported by provider | Organization-controlled clients/servers with verified compatibility |
+| **Controlled compatibility** | TLS 1.3 + TLS 1.2 | TLS 1.3 AEAD; TLS 1.2 ECDHE + AEAD only | Public systems or valid clients not yet supporting TLS 1.3 |
+| **Managed exceptions** | Separate endpoint/customers, assessed individually | Minimal set meeting requirements with upgrade roadmap | Customers on legacy runtimes unable to migrate immediately |
 
-**Chính sách mặc định nên là TLS 1.3; nếu cần TLS 1.2, bật thêm có chủ đích.** Không bật SSLv2/SSLv3, TLS 1.0 hay TLS 1.1 để “cứu” kết nối cũ. Trường hợp tổ chức có nghĩa vụ tương thích thiết bị lỗi thời, cần quyết định ngoại lệ ở cấp quản trị rủi ro, giới hạn phạm vi và lên lịch thay thế, không nới bảo mật cho mọi client.
+**The default policy should be TLS 1.3; enable TLS 1.2 purposefully if needed.** Never enable SSLv2/SSLv3, TLS 1.0, or TLS 1.1 to "rescue" old connections. If an organization must support obsolete devices, approve the exception at a risk-governance level, isolate its scope, and schedule retirement rather than weakening security for all clients.
 
-### 4.1. Vì sao TLS 1.2 vẫn có thể cần thiết?
+### 4.1. Why Might TLS 1.2 Still Be Needed?
 
-Mặc dù TLS 1.3 đã phổ biến, các client tích hợp lâu năm có thể dùng JDK, thư viện TLS, hệ điều hành hoặc proxy chưa hỗ trợ/không bật TLS 1.3. TLS 1.2 với ECDHE và AEAD vẫn có thể phù hợp khi được cấu hình và kiểm tra cẩn thận.
+Although TLS 1.3 is widespread, long-lived integrated clients may run on JDKs, TLS libraries, OSes, or proxies that lack or have not enabled TLS 1.3. TLS 1.2 with ECDHE and AEAD remains acceptable when configured and tested carefully.
 
-Không suy luận chỉ từ số phiên bản Java: khả năng TLS 1.3 phụ thuộc **bản cập nhật JDK, JSSE provider và cấu hình runtime**. Một client đi qua proxy TLS cũng có đặc điểm khác kết nối trực tiếp.
+Do not infer solely from Java version numbers: TLS 1.3 capability depends on **JDK updates, JSSE providers, and runtime configuration**. A client behind a TLS proxy also behaves differently from a direct connection.
 
-### 4.2. Những thuật toán nên loại bỏ
+### 4.2. Algorithms to Exclude
 
-Ở phía server, loại các lựa chọn sau khỏi allowlist thông thường:
+On the server side, exclude the following from standard allowlists:
 
-- **NULL, anonymous, EXPORT**: không có tính bảo mật hoặc xác thực phù hợp.
-- **RC4, DES, 3DES**: thuật toán cũ, không phù hợp cấu hình TLS hiện đại.
-- **RSA key exchange tĩnh**: không cung cấp forward secrecy như ECDHE.
-- **CBC suite cũ**: ưu tiên AEAD như AES-GCM hoặc ChaCha20-Poly1305; chỉ xem xét ngoại lệ khi đã có đánh giá riêng.
-- **Các bản TLS cũ hoặc “all supported ciphers”**: khả năng được runtime hỗ trợ không đồng nghĩa đủ an toàn để cho phép.
+- **NULL, anonymous, EXPORT:** lack adequate confidentiality or authentication.
+- **RC4, DES, 3DES:** legacy algorithms unsuitable for modern TLS configurations.
+- **Static RSA key exchange:** lacks forward secrecy provided by ECDHE.
+- **Legacy CBC suites:** prefer AEAD such as AES-GCM or ChaCha20-Poly1305; consider exceptions only after explicit assessment.
+- **Deprecated TLS versions or "all supported ciphers":** runtime support does not mean secure enough to allow.
 
-Không tự đổi chính sách thành “bất cứ cipher nào provider hỗ trợ” để khắc phục lỗi handshake.
+Never change policy to "whatever ciphers the provider supports" just to fix a handshake error.
 
-## 5. Tập cipher suite tham khảo
+## 5. Reference Cipher Suite Sets
 
 ### 5.1. TLS 1.3
 
-Các tên IANA thường thấy:
+Common IANA names:
 
-| Cipher suite | Đặc điểm | Gợi ý |
+| Cipher Suite | Characteristics | Recommendation |
 | --- | --- | --- |
-| `TLS_AES_128_GCM_SHA256` | AES-128-GCM, SHA-256 | Lựa chọn mặc định tốt cho nhiều môi trường |
-| `TLS_AES_256_GCM_SHA384` | AES-256-GCM, SHA-384 | Có thể dùng khi chính sách yêu cầu AES-256 |
-| `TLS_CHACHA20_POLY1305_SHA256` | ChaCha20-Poly1305 | Có lợi trên một số CPU không tăng tốc AES |
+| `TLS_AES_128_GCM_SHA256` | AES-128-GCM, SHA-256 | Solid default choice for many environments |
+| `TLS_AES_256_GCM_SHA384` | AES-256-GCM, SHA-384 | Use when policy mandates AES-256 |
+| `TLS_CHACHA20_POLY1305_SHA256` | ChaCha20-Poly1305 | Beneficial on CPUs without AES hardware acceleration |
 
-Không phải mọi SSL provider đều hỗ trợ đủ ba suite. Một số provider có thêm suite TLS 1.3 khác như AES-CCM, nhưng không nên coi đó là yêu cầu tương thích phổ quát.
+Not every SSL provider supports all three suites. Some providers include other TLS 1.3 suites such as AES-CCM, which should not be treated as universal compatibility requirements.
 
 ### 5.2. TLS 1.2
 
-Chọn các suite **ECDHE + AEAD** tương thích với loại chứng chỉ và provider. Ví dụ:
+Select **ECDHE + AEAD** suites compatible with your certificate type and provider. For example:
 
-| Cipher suite | Loại chứng chỉ thường dùng | Ghi chú |
+| Cipher Suite | Typical Certificate Type | Notes |
 | --- | --- | --- |
 | `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` | RSA | ECDHE + AES-128-GCM |
 | `TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384` | RSA | ECDHE + AES-256-GCM |
 | `TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256` | ECDSA | ECDHE + AES-128-GCM |
 | `TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384` | ECDSA | ECDHE + AES-256-GCM |
-| `TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256` | RSA | Tùy khả năng hỗ trợ của provider |
-| `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` | ECDSA | Tùy khả năng hỗ trợ của provider |
+| `TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256` | RSA | Depends on provider support |
+| `TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256` | ECDSA | Depends on provider support |
 
-Không bắt buộc bật **cả** RSA và ECDSA nếu server chỉ có một loại chứng chỉ; nhưng phải bảo đảm có giao giữa thuật toán chứng chỉ, thuật toán chữ ký mà client hỗ trợ và cipher suite. Việc dùng chứng chỉ ECDSA không làm một cipher `ECDHE_RSA` đột nhiên trở thành phù hợp.
+You do not have to enable **both** RSA and ECDSA if the server holds only one certificate type; however, ensure an intersection exists among certificate algorithm, client-supported signature algorithms, and cipher suites. Holding an ECDSA certificate does not suddenly make an `ECDHE_RSA` cipher usable.
 
-**Cẩn trọng về tên suite:** JDK/JSSE và OpenSSL-based provider có thể thể hiện tên hoặc danh mục hỗ trợ khác nhau. Đối chiếu tên được provider của Netty hỗ trợ, đừng đưa chuỗi từ một cấu hình reverse proxy khác vào Netty rồi giả định nó hoạt động.
+**Caution on suite names:** JDK/JSSE and OpenSSL-based providers may expose different names or supported lists. Cross-check exact names supported by Netty's provider rather than copying cipher strings from another reverse proxy into Netty assuming they work.
 
-## 6. TLS handshake thương lượng như thế nào?
+## 6. How Does the TLS Handshake Negotiate?
 
 ```mermaid
 sequenceDiagram
@@ -155,36 +155,36 @@ sequenceDiagram
     participant S as Netty Server (SslHandler)
     C->>S: ClientHello: versions, suites, groups, SNI, ALPN
     S->>C: ServerHello: version, suite, key share
-    S-->>C: Chứng chỉ và dữ liệu xác thực handshake
-    C-->>C: Kiểm tra chain, tên máy chủ và chính sách
-    C->>S: Kết thúc handshake / xác minh
-    Note over C,S: Chỉ khi handshake thành công mới truyền application data
+    S-->>C: Certificate and handshake authentication data
+    C-->>C: Verify chain, hostname, and policy
+    C->>S: Finish handshake / verification
+    Note over C,S: Application data flows only after handshake succeeds
 ```
 
-Sơ đồ là mô hình tổng quát. TLS 1.2 và TLS 1.3 có trình tự thông điệp và cơ chế mã hóa phần handshake khác nhau.
+The diagram is a generalized model. TLS 1.2 and TLS 1.3 differ in message sequence and handshake encryption mechanisms.
 
-Để handshake thành công, hai phía cần có **giao nhau** của các khả năng phù hợp:
+For the handshake to succeed, both sides need an **intersection** of compatible capabilities:
 
-- Phiên bản TLS do hai phía cho phép.
-- Cipher suite tương thích phiên bản được chọn.
-- Nhóm trao đổi khóa, thuật toán chữ ký, chứng chỉ và thông tin định danh phù hợp.
-- Chính sách tin cậy chứng chỉ, tên máy chủ, hạn sử dụng và mTLS (nếu áp dụng).
-- ALPN khi giao thức ứng dụng yêu cầu, ví dụ HTTP/2.
+- TLS versions permitted by both sides.
+- A cipher suite compatible with the selected version.
+- Compatible key exchange groups, signature algorithms, certificates, and identity data.
+- Certificate trust policy, hostname, validity period, and mTLS (if applicable).
+- ALPN when required by the application protocol, such as HTTP/2.
 
-Nếu handshake thất bại, nguyên nhân không nhất thiết là “thiếu cipher”. Chứng chỉ hết hạn, SAN không khớp host, chain thiếu intermediate hoặc client không tin CA cũng có thể gây lỗi.
+If a handshake fails, the cause is not necessarily "missing cipher." Expired certificates, SAN mismatches, missing intermediate chains, or untrusted CAs on the client can also cause failures.
 
-### 6.1. ALPN và SNI
+### 6.1. ALPN and SNI
 
-- **SNI (Server Name Indication):** client cung cấp tên server để endpoint có thể chọn chứng chỉ/ngữ cảnh TLS phù hợp, thường dùng khi nhiều hostname chung IP. Netty có `SniHandler` để lựa chọn cấu hình theo host.
-- **ALPN (Application-Layer Protocol Negotiation):** xác định giao thức ứng dụng như `h2` hoặc `http/1.1`. HTTP/2 qua TLS có yêu cầu và danh sách cipher không được phép riêng, nên một cipher “hợp lệ với TLS” chưa chắc phù hợp cấu hình HTTP/2.
+- **SNI (Server Name Indication):** the client provides the server name so the endpoint can pick the right certificate/TLS context, commonly used when multiple hostnames share an IP. Netty provides `SniHandler` for host-based configuration selection.
+- **ALPN (Application-Layer Protocol Negotiation):** selects the application protocol such as `h2` or `http/1.1`. HTTP/2 over TLS has specific protocol requirements and forbidden cipher lists, so a "TLS-valid" cipher may still be invalid for HTTP/2.
 
-SNI **không thay thế** kiểm tra hostname ở phía client. Trong TLS hiện hành, việc không bật hoặc bật cơ chế bảo vệ tên SNI cũng có tác động riêng về thông tin metadata trên mạng; không coi SNI là chứng cứ xác thực.
+SNI **does not replace** client-side hostname verification. In modern TLS, enabling or omitting SNI privacy extensions also has network metadata implications; never treat SNI as proof of authentication.
 
-## 7. Cấu hình server TLS trong Netty
+## 7. Server TLS Configuration in Netty
 
-### 7.1. Tạo SslContext dùng lại
+### 7.1. Creating a Reusable SslContext
 
-Trong Netty 4.1, server có thể tạo `SslContext` một lần rồi dùng cho nhiều connection. Ví dụ chọn provider JDK để minh họa API ổn định và dễ triển khai:
+In Netty 4.1, the server can build `SslContext` once and reuse it across connections. This example selects the JDK provider to illustrate a stable, easy-to-deploy API:
 
 ```java
 import io.netty.handler.ssl.SslContext;
@@ -227,18 +227,18 @@ final class ServerTlsPolicy {
 }
 ```
 
-Ở cấu hình production, nguồn chứng chỉ/khóa riêng có thể là file PEM, secret được mount vào container hoặc cơ chế quản lý khóa được chấp thuận. Tuyệt đối không commit khóa riêng vào repository.
+In production configurations, certificate/private key sources may be PEM files, container-mounted secrets, or approved key management mechanisms. Never commit private keys to a repository.
 
-**Ý nghĩa các lựa chọn:**
+**Meaning of the options:**
 
-- `.protocols("TLSv1.3", "TLSv1.2")` là **allowlist phiên bản**, không chỉ là gợi ý. Với môi trường TLS 1.3-only, chỉ cấu hình `TLSv1.3`.
-- `.ciphers(..., SupportedCipherSuiteFilter.INSTANCE)` loại những suite mà provider báo không hỗ trợ. Đó là bước lọc tương thích **chứ không phải chứng minh chính sách mạnh đã được giữ nguyên**.
-- `.sslProvider(SslProvider.JDK)` lựa chọn JSSE; khi chuyển sang provider native như `OPENSSL`, phải kiểm tra lại các tập cipher/protocol đã bật và hành vi của provider.
-- `SslContext` được tạo và dùng lại; mỗi kết nối cần `SslHandler`/`SSLEngine` riêng.
+- `.protocols("TLSv1.3", "TLSv1.2")` is a **version allowlist**, not merely a hint. For TLS 1.3-only environments, configure only `TLSv1.3`.
+- `.ciphers(..., SupportedCipherSuiteFilter.INSTANCE)` drops suites reported as unsupported by the provider. That is a compatibility filter **rather than proof that strong policy was preserved**.
+- `.sslProvider(SslProvider.JDK)` selects JSSE; when switching to a native provider like `OPENSSL`, re-verify enabled ciphers/protocols and provider behavior.
+- `SslContext` is created and reused; each connection requires its own `SslHandler`/`SSLEngine`.
 
-**Quan trọng:** bộ lọc `SupportedCipherSuiteFilter` có thể bỏ một phần allowlist. Nếu mục tiêu của dịch vụ là “bắt buộc TLS 1.3 với AES-256” mà provider không hỗ trợ, hệ thống phải **báo lỗi cấu hình hoặc từ chối khởi động**, không lặng lẽ chạy với tập cipher khác. Kiểm tra tập đã bật trong `SSLEngine` ở môi trường triển khai thực tế và viết kiểm thử xác nhận policy.
+**Important:** `SupportedCipherSuiteFilter` may silently drop part of your allowlist. If a service mandates "TLS 1.3 with AES-256" and the provider lacks support, the system must **raise a configuration error or refuse to start** rather than silently running with a different cipher set. Inspect the enabled set on `SSLEngine` in the actual deployment environment and write tests asserting policy.
 
-### 7.2. Đặt SslHandler đúng vị trí pipeline
+### 7.2. Placing SslHandler Properly in the Pipeline
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -262,7 +262,7 @@ final class SecureWebSocketInitializer
     protected void initChannel(SocketChannel ch) {
         ChannelPipeline pipeline = ch.pipeline();
 
-        // TLS nằm trước HTTP và WebSocket trên đường inbound.
+        // TLS precedes HTTP and WebSocket on the inbound path.
         pipeline.addLast("tls", serverTls.newHandler(ch.alloc()));
         pipeline.addLast("http", new HttpServerCodec());
         pipeline.addLast("httpAggregator",
@@ -270,16 +270,16 @@ final class SecureWebSocketInitializer
         pipeline.addLast("ws",
             new WebSocketServerProtocolHandler("/ws"));
 
-        // Các business handler được thêm sau đây.
+        // Business handlers are added after this.
     }
 }
 ```
 
-TLS handshake và ghi dữ liệu đều bất đồng bộ trên EventLoop. Không gọi `sync()` hoặc `await()` trên handshake future từ handler đang chạy trong EventLoop vì có thể chặn các kết nối khác.
+Both TLS handshakes and writes are asynchronous on the EventLoop. Never call `sync()` or `await()` on the handshake future inside a handler running on the EventLoop, as that can block other connections.
 
-### 7.3. Ghi nhận kết quả đã thương lượng
+### 7.3. Recording the Negotiated Result
 
-Cấu hình cho phép nhiều suite khác với suite thực tế được chọn. Sau handshake thành công, đọc phiên TLS **đã thương lượng** từ `SSLSession`:
+Configuring multiple permitted suites differs from which suite was actually selected. After a successful handshake, read the **negotiated** TLS session parameters from `SSLSession`:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -291,32 +291,32 @@ void observeHandshake(ChannelHandlerContext ctx, SslHandler tls) {
             String protocol = tls.engine().getSession().getProtocol();
             String cipher = tls.engine().getSession().getCipherSuite();
 
-            // Chỉ ghi metric/log đã được cho phép.
-            // Ví dụ: tls_handshake_success{protocol,cipher}++
+            // Record only permitted metrics/logs.
+            // E.g.: tls_handshake_success{protocol,cipher}++
             recordNegotiatedTls(protocol, cipher);
         } else {
-            // Chỉ log lỗi đã phân loại, không log khóa hoặc secret.
+            // Log only categorized error, never keys or secrets.
             recordHandshakeFailure(future.cause());
             ctx.close();
         }
     });
 }
 
-// Hàm recordNegotiatedTls/recordHandshakeFailure do ứng dụng cung cấp.
+// recordNegotiatedTls/recordHandshakeFailure are supplied by the application.
 ```
 
-Trong thực tế, đăng ký listener khi `SslHandler` đã có trong pipeline, xử lý lỗi theo chính sách ứng dụng và không để lỗi ghi metric làm hỏng EventLoop. Đừng xem `getEnabledProtocols()` là kết quả thương lượng: nó chỉ phản ánh tập protocol engine cho phép ở thời điểm kiểm tra.
+In practice, register the listener once `SslHandler` is in the pipeline, handle failures per application policy, and ensure metric-recording errors cannot break the EventLoop. Do not mistake `getEnabledProtocols()` for negotiated results: it only reflects what the engine allows at inspection time.
 
-## 8. Cấu hình client Netty: cipher mạnh phải đi kèm xác minh danh tính
+## 8. Netty Client Configuration: Strong Ciphers Must Accompany Identity Verification
 
-Server TLS an toàn chưa đủ nếu client chấp nhận mọi chứng chỉ hoặc không kiểm tra tên máy chủ. Một client HTTP/WebSocket/TCP dùng TLS thường cần:
+A secure TLS server is insufficient if the client accepts any certificate or skips hostname verification. A TLS-enabled HTTP/WebSocket/TCP client typically needs:
 
-1. Trust store phù hợp (CA công khai hoặc CA riêng đáng tin cậy).
-2. Kiểm tra chain, hiệu lực chứng chỉ và hostname/SAN.
-3. Phiên bản/cipher suite nằm trong allowlist và provider hỗ trợ.
-4. Tên máy chủ đích đúng với tên danh tính ứng dụng định kết nối.
+1. An appropriate trust store (public CAs or trusted private CA).
+2. Chain, certificate validity, and hostname/SAN verification.
+3. Protocols/cipher suites in the allowlist and supported by the provider.
+4. Target hostname matching the identity the application intends to contact.
 
-Ví dụ dùng JSSE provider:
+Example using the JSSE provider:
 
 ```java
 import io.netty.channel.Channel;
@@ -341,7 +341,7 @@ final class ClientTlsPolicy {
                 "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
                 "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
             ), SupportedCipherSuiteFilter.INSTANCE)
-            // Giữ cơ chế xác minh chứng chỉ mặc định của JDK.
+            // Keep default JDK certificate verification.
             .build();
     }
 
@@ -349,7 +349,7 @@ final class ClientTlsPolicy {
                        String dnsName, int port) {
         SslHandler handler = tls.newHandler(ch.alloc(), dnsName, port);
 
-        // Ví dụ cho JSSE: xác minh peer theo DNS name của endpoint.
+        // Example for JSSE: verify peer against endpoint DNS name.
         SSLParameters params = handler.engine().getSSLParameters();
         params.setEndpointIdentificationAlgorithm("HTTPS");
         handler.engine().setSSLParameters(params);
@@ -359,25 +359,25 @@ final class ClientTlsPolicy {
 }
 ```
 
-- `dnsName` phải là hostname dự kiến theo cấu hình ứng dụng, ví dụ `api.example.com`, không phải một tên suy từ nguồn không đáng tin cậy.
-- `newHandler(alloc, dnsName, port)` cung cấp thông tin peer host/port; với provider phù hợp, nó hỗ trợ thiết lập SNI. **SNI không tự động thay cho** `setEndpointIdentificationAlgorithm("HTTPS")` trong ví dụ JSSE.
-- Đừng dùng `InsecureTrustManagerFactory.INSTANCE` hay trust-all tùy biến trong môi trường thật; các cách đó bỏ kiểm tra chứng chỉ và mở đường cho tấn công người đứng giữa.
-- Nếu server dùng CA nội bộ, cấu hình trust store của tổ chức thay vì tắt xác minh. Với mTLS, bổ sung client key/certificate và cấu hình server yêu cầu client certificate một cách độc lập với cipher suite.
-- Thuật toán hostname verification `HTTPS` có thể được sử dụng cho nhiều giao thức TLS client dựa trên DNS name; nếu ứng dụng có chính sách định danh đặc biệt, phải làm rõ tiêu chí xác minh tương ứng.
+- `dnsName` must be the expected hostname from application configuration, e.g. `api.example.com`, not a name inferred from an untrusted source.
+- `newHandler(alloc, dnsName, port)` supplies peer host/port information; with a compatible provider, it supports SNI setup. **SNI does not automatically replace** `setEndpointIdentificationAlgorithm("HTTPS")` in the JSSE example.
+- Do not use `InsecureTrustManagerFactory.INSTANCE` or custom trust-all managers in real environments; those skip certificate checks and open the door to man-in-the-middle attacks.
+- If the server uses an internal CA, configure the organization's trust store instead of disabling verification. With mTLS, add client key/certificate and configure server client-auth independently of cipher suites.
+- The `HTTPS` hostname verification algorithm can be used for many DNS-based TLS client protocols; if the application has special identity policies, define corresponding verification criteria clearly.
 
-Đối với client Netty dùng provider khác JDK, cần kiểm tra khả năng endpoint identification của engine tương ứng và dùng phương án xác minh được thư viện/provider hỗ trợ; không giả định mọi provider hành xử giống JSSE.
+For Netty clients using a non-JDK provider, inspect that engine's endpoint identification capability and use the verification mechanism supported by the library/provider; never assume all providers behave like JSSE.
 
-## 9. Kiểm tra khả năng của JDK và SSL provider
+## 9. Checking JDK and SSL Provider Capabilities
 
-Danh sách trong code là **mong muốn chính sách**. Khả năng thực tế phụ thuộc:
+The lists in code represent **policy intent**. Actual capabilities depend on:
 
-- Bản JDK và phiên bản/cấu hình JSSE security provider.
-- Netty version, việc có dùng native provider `OPENSSL` hay không, và phiên bản thư viện mật mã native.
-- CPU và tính năng tăng tốc AES, chính sách mật mã của tổ chức, cấu hình hệ thống.
-- Loại chứng chỉ server, khóa riêng, nhóm trao đổi khóa và ALPN.
-- Các thuộc tính bảo mật JDK có thể vô hiệu hóa phiên bản/cipher dù API liệt kê tên của chúng.
+- The JDK build and JSSE security provider version/configuration.
+- The Netty version, whether the native `OPENSSL` provider is used, and the native cryptographic library version.
+- CPU and AES acceleration support, organizational cryptographic policies, and system configuration.
+- Server certificate type, private key, key exchange groups, and ALPN.
+- JDK security properties that can disable versions/ciphers even when APIs list their names.
 
-Có thể xem runtime đang hỗ trợ và đang bật những gì trên engine của một `SslHandler` **đã được thêm vào pipeline**:
+You can inspect what the runtime supports and has enabled on the engine of an `SslHandler` **already added to a pipeline**:
 
 ```java
 import io.netty.handler.ssl.SslHandler;
@@ -402,65 +402,65 @@ void inspectTls(Channel channel) {
 }
 ```
 
-Đoạn trên chỉ **đọc** engine có sẵn và không tự tạo hay giải phóng engine mới. Giữ việc đóng `SslHandler`/engine theo vòng đời pipeline của Netty; đặc biệt tránh tự giải phóng hai lần khi dùng native provider có reference counting. Kiểm tra tập đã bật khi khởi tạo và kiểm tra kết quả thương lượng sau handshake là hai phép xác minh bổ sung cho nhau.
+This snippet only **reads** the existing engine and does not create or release a new one. Keep closing of `SslHandler`/engine tied to Netty's pipeline lifecycle; especially avoid double-releasing when using reference-counted native providers. Checking enabled sets at initialization and checking negotiated outcomes after the handshake are complementary checks.
 
-Đừng đưa danh sách cipher dài vào log production mỗi lần có kết nối; chỉ lưu nhận dạng provider, tập đã bật sau khi khởi tạo và kết quả handshake dưới dạng metric có cardinality được kiểm soát.
+Do not log long cipher lists in production on every connection; log provider identification, enabled sets once at startup, and handshake results as bounded-cardinality metrics.
 
-### 9.1. Kiểm thử khả năng tương thích bằng kết nối thật
+### 9.1. Compatibility Testing with Real Connections
 
-Kiểm thử ít nhất ba nhóm:
+Test at least three groups:
 
-| Client mô phỏng | Kết quả mong đợi |
+| Simulated Client | Expected Outcome |
 | --- | --- |
-| Chỉ TLS 1.3, bộ cipher hiện đại hợp lệ | Handshake thành công và chọn TLS 1.3 |
-| Chỉ TLS 1.2, có ECDHE + AEAD hợp lệ | Thành công nếu endpoint cho phép TLS 1.2 |
-| Chỉ TLS 1.0/1.1 hoặc chỉ suite yếu | Bị từ chối theo chính sách |
-| TLS 1.2 hợp lệ nhưng chứng chỉ không tin cậy | Client từ chối |
-| TLS 1.3 hợp lệ nhưng SAN không khớp host | Client từ chối |
-| mTLS được yêu cầu nhưng client không có chứng chỉ phù hợp | Server từ chối |
-| ALPN yêu cầu HTTP/2 nhưng không có giao thức chung | Kết nối HTTP/2 không được thiết lập theo kỳ vọng |
+| TLS 1.3 only, valid modern ciphers | Handshake succeeds and selects TLS 1.3 |
+| TLS 1.2 only, valid ECDHE + AEAD | Succeeds if endpoint permits TLS 1.2 |
+| TLS 1.0/1.1 only, or weak suites only | Rejected per policy |
+| Valid TLS 1.2 but untrusted certificate | Client rejects |
+| Valid TLS 1.3 but SAN does not match host | Client rejects |
+| mTLS required but client lacks suitable cert | Server rejects |
+| ALPN requires HTTP/2 with no shared protocol | HTTP/2 connection is not established as expected |
 
-`EmbeddedChannel` hữu ích để kiểm tra vị trí handler và xử lý sự kiện pipeline; nhưng **không thay thế** test TLS handshake thực giữa client/server sử dụng các runtime và certificate gần production.
+`EmbeddedChannel` is useful for verifying handler ordering and pipeline event handling; however, it **does not replace** real TLS handshake testing between client and server using production-like runtimes and certificates.
 
-Ví dụ công cụ dòng lệnh để kiểm tra endpoint minh họa:
+Example CLI commands to test an illustrative endpoint:
 
 ```bash
-# Kiểm tra khả năng thương lượng TLS 1.3
+# Test TLS 1.3 negotiation capability
 openssl s_client -connect api.example.com:443 \
   -servername api.example.com -tls1_3 -brief
 
-# Kiểm tra khả năng thương lượng TLS 1.2
+# Test TLS 1.2 negotiation capability
 openssl s_client -connect api.example.com:443 \
   -servername api.example.com -tls1_2 -brief
 
-# Buộc một TLS 1.2 cipher để xác minh chính sách cho phép
+# Force a TLS 1.2 cipher to verify policy permits it
 openssl s_client -connect api.example.com:443 \
   -servername api.example.com -tls1_2 \
   -cipher 'ECDHE-RSA-AES128-GCM-SHA256' -brief
 ```
 
-Tên `-cipher` của OpenSSL cho TLS 1.2 có thể khác tên IANA trong Java. Với TLS 1.3, OpenSSL dùng tùy chọn `-ciphersuites` thay vì `-cipher`. Kiểm tra hostname và chain khi thử nghiệm bằng công cụ phải bật các tùy chọn xác minh thích hợp; kết quả bắt tay thành công đơn lẻ **không** đủ kết luận server có danh tính đúng.
+OpenSSL `-cipher` names for TLS 1.2 may differ from Java IANA names. For TLS 1.3, OpenSSL uses `-ciphersuites` rather than `-cipher`. Hostname and chain checks during CLI tests must enable appropriate verification flags; a single successful handshake alone is **not** enough to conclude the server has the right identity.
 
-Một bài test quan trọng là xác minh các giao thức không được phép **thực sự bị từ chối**, thay vì chỉ kiểm tra cấu hình đầu vào trong source code.
+A critical test is verifying that disallowed protocols **are actually rejected**, rather than only inspecting input lists in source code.
 
-## 10. Khi handshake lỗi: chẩn đoán theo tầng
+## 10. When Handshakes Fail: Layered Diagnostics
 
-### 10.1. Phân biệt nguyên nhân phổ biến
+### 10.1. Distinguishing Common Causes
 
-| Dấu hiệu | Nhóm nguyên nhân cần kiểm tra |
+| Indicator | Cause Category to Check |
 | --- | --- |
-| `protocol_version` hoặc “no appropriate protocol” | Không có phiên bản TLS được phép chung |
-| `handshake_failure`, “no cipher suites in common” | Cipher/group/chứng chỉ/signature không có giao chung hoặc bị policy chặn |
-| `unknown_ca`, “PKIX path building failed” | CA/trust store hoặc chuỗi chứng chỉ không hợp lệ |
-| `certificate_unknown`, hostname mismatch | SAN/hostname, hạn chứng chỉ, chain hoặc chính sách peer |
-| Bắt tay TLS thành công nhưng HTTP/2 không lên | ALPN hoặc chính sách cipher/protocol của HTTP/2 |
-| Chỉ lỗi với một nhóm thiết bị | Runtime TLS, SNI/ALPN, CA store, clock hoặc proxy TLS khác biệt |
+| `protocol_version` or "no appropriate protocol" | No mutually permitted TLS version |
+| `handshake_failure`, "no cipher suites in common" | No overlap in ciphers/groups/cert/signatures, or blocked by policy |
+| `unknown_ca`, "PKIX path building failed" | Invalid CA/trust store or certificate chain |
+| `certificate_unknown`, hostname mismatch | SAN/hostname, certificate validity, chain, or peer policy |
+| TLS handshake succeeds but HTTP/2 fails to start | ALPN or HTTP/2 cipher/protocol policy |
+| Fails only for a subset of devices | Differences in TLS runtime, SNI/ALPN, CA store, clock, or TLS proxy |
 
-Thông điệp lỗi trên các provider có thể không giống nhau, và một số alert là chung chung. Dùng cả log server/client, packet trace có kiểm soát và ma trận tương thích; tránh quy kết từ duy nhất một exception.
+Error messages vary across providers, and some alerts are generic. Combine server/client logs, controlled packet traces, and compatibility matrices; avoid concluding from a single exception string alone.
 
-### 10.2. Giới hạn thời gian handshake
+### 10.2. Bounding Handshake Time
 
-Một client có thể mở TCP connection rồi kéo dài TLS handshake. `SslHandler` có cấu hình timeout handshake để tránh giữ tài nguyên không giới hạn:
+A client can open a TCP connection and stall the TLS handshake. `SslHandler` provides a handshake timeout to avoid holding resources indefinitely:
 
 ```java
 SslHandler handler = serverTls.newHandler(channel.alloc());
@@ -468,71 +468,71 @@ handler.setHandshakeTimeoutMillis(10_000L);
 pipeline.addFirst("tls", handler);
 ```
 
-Thời hạn 10 giây là ví dụ, không phải giá trị tối ưu cho mọi mạng. Timeout cần được cân đối với mạng thực tế, giới hạn số connection, khả năng chịu tải, rate limiting và chính sách đóng channel khi handshake thất bại.
+Ten seconds is an example, not an optimal value for every network. Timeout values must balance actual network conditions, connection limits, load capacity, rate limiting, and channel-closing policies on handshake failure.
 
-## 11. Triển khai thay đổi policy không làm gián đoạn client hợp lệ
+## 11. Rolling Out Policy Changes Without Disrupting Valid Clients
 
-Khi nâng tối thiểu từ TLS 1.2 lên TLS 1.3-only, hoặc khi bỏ một số cipher TLS 1.2, nên thực hiện theo quy trình:
+When raising the minimum from TLS 1.2 to TLS 1.3-only, or removing certain TLS 1.2 ciphers, follow a structured process:
 
-1. **Kiểm kê:** ghi nhận phiên bản/cipher đã thương lượng, loại client, JDK/SDK, proxy TLS và tỷ lệ handshake thất bại. Phân biệt traffic của client trực tiếp với traffic qua load balancer.
-2. **Lập allowlist:** chọn phiên bản/cipher đủ mạnh, xác định ngoại lệ thật sự và thời hạn nâng cấp. Lưu policy bằng cấu hình có version control.
-3. **Thử nghiệm:** chạy client đại diện với phiên bản runtime cụ thể, certificate chain thật, SNI/ALPN và các ca handshake thất bại dự kiến.
-4. **Canary:** triển khai policy lên một nhóm endpoint/node nhỏ; đo tỷ lệ thành công, lỗi handshake, thời gian handshake và tác động CPU.
-5. **Mở rộng:** tăng dần phạm vi khi metric đạt mục tiêu; thay đổi load balancer/proxy đồng bộ với backend khi chúng cùng terminate hoặc tạo TLS.
-6. **Đóng ngoại lệ:** nâng client cũ, xóa khả năng đã hết hạn, lưu tài liệu về quyết định và các tiêu chí kiểm chứng.
+1. **Inventory:** record negotiated versions/ciphers, client types, JDK/SDKs, TLS proxies, and handshake failure rates. Separate direct client traffic from traffic arriving via load balancers.
+2. **Define allowlist:** pick sufficiently strong versions/ciphers, identify genuine exceptions, and set upgrade deadlines. Store policy in version-controlled configuration.
+3. **Test:** run representative clients with concrete runtime versions, real certificate chains, SNI/ALPN, and expected failure cases.
+4. **Canary:** deploy the policy to a small subset of endpoints/nodes; measure success rate, handshake errors, handshake duration, and CPU impact.
+5. **Expand:** widen rollout once metrics meet targets; synchronize load balancer/proxy changes with backends when both terminate or originate TLS.
+6. **Retire exceptions:** upgrade legacy clients, remove expired allowances, and document decisions and verification criteria.
 
-Nếu buộc phải tách endpoint cho một client cũ, hãy giới hạn truy cập, phạm vi dữ liệu và thời hạn tồn tại. Không làm yếu endpoint chính để giải quyết một trường hợp tương thích ít gặp.
+If forced to isolate an endpoint for a legacy client, restrict access, data scope, and lifetime. Do not weaken the main endpoint to solve an edge compatibility case.
 
-**Nhắc về kết nối đang mở:** thay đổi `SslContext` thông thường áp dụng cho **handshake mới**. Kết nối TLS đang hoạt động không tự đàm phán lại theo allowlist mới chỉ vì ứng dụng thay context. Khi đánh giá rollout, phân biệt các phiên hiện hữu với các lần kết nối mới.
+**Reminder about open connections:** changing `SslContext` normally applies to **new handshakes**. Active TLS connections do not automatically renegotiate under the new allowlist simply because the application swaps contexts. During rollout evaluation, distinguish existing sessions from new connections.
 
-## 12. Những sai lầm dễ gặp
+## 12. Common Pitfalls
 
-| Sai lầm | Vì sao không ổn | Cách sửa |
+| Pitfall | Why It Is Problematic | Remediation |
 | --- | --- | --- |
-| Chỉ cấu hình cipher, để TLS 1.0/1.1 tùy runtime | Có thể cho phép giao thức ngoài chính sách | Allowlist cả phiên bản và cipher |
-| Coi TLS 1.3 cipher là chuỗi `ECDHE_RSA...` | Hiểu sai cách TLS 1.3 mô tả mật mã | Tách cipher, nhóm khóa và chữ ký |
-| Dùng `TLS_RSA_WITH_AES_128_GCM_SHA256` vì có GCM | RSA key exchange tĩnh không có forward secrecy | Chọn ECDHE + AEAD cho TLS 1.2 |
-| Thấy trong `getSupportedCipherSuites()` thì mặc nhiên bật | Supported ≠ enabled ≠ negotiated | Kiểm tra cả ba và test handshake |
-| `SupportedCipherSuiteFilter` loại cipher cần thiết nhưng vẫn khởi động | Policy có thể bị suy yếu hoặc không còn khả năng kết nối | Validation fail-closed với yêu cầu bắt buộc |
-| Client tắt xác minh hostname/CA | Dễ bị MITM dù cipher mạnh | Trust store đúng và xác minh SAN/host |
-| Chọn cipher mà không xét loại chứng chỉ | Không có bộ xác thực phù hợp khi handshake | Kiểm tra RSA/ECDSA và signature algorithms |
-| Bật `sync()` trong EventLoop | Có thể chặn nhiều channel | Dùng `handshakeFuture().addListener(...)` |
-| Chỉ kiểm tra TCP connect | TLS handshake có thể vẫn thất bại | Test handshake, verify cert và protocol app |
-| Dùng chung một `SslHandler` cho các channel | Handler/engine có trạng thái riêng từng phiên | Dùng chung `SslContext`, tạo handler mới cho mỗi channel |
-| Dùng cipher suite mạnh nhưng private key bị rò | Xác thực endpoint vẫn có thể bị giả mạo | Bảo vệ/luân chuyển private key, theo dõi chứng chỉ |
+| Configuring ciphers only, leaving TLS 1.0/1.1 to runtime defaults | May permit non-compliant protocols | Allowlist both versions and ciphers |
+| Assuming TLS 1.3 ciphers look like `ECDHE_RSA...` | Misunderstands how TLS 1.3 separates cryptography | Separate cipher, key group, and signature algorithm |
+| Using `TLS_RSA_WITH_AES_128_GCM_SHA256` because it has GCM | Static RSA key exchange lacks forward secrecy | Choose ECDHE + AEAD for TLS 1.2 |
+| Seeing a cipher in `getSupportedCipherSuites()` and assuming it is enabled | Supported ≠ enabled ≠ negotiated | Check all three and test handshakes |
+| `SupportedCipherSuiteFilter` strips required ciphers yet server still starts | Policy may weaken or lose connectivity | Fail-closed validation for mandatory requirements |
+| Client disables hostname/CA verification | Vulnerable to MITM despite strong ciphers | Proper trust store and SAN/host verification |
+| Picking ciphers without checking certificate type | No matching authentication suite during handshake | Match RSA/ECDSA, signature algorithms, and suites |
+| Calling `sync()` inside EventLoop | Can block multiple channels | Use `handshakeFuture().addListener(...)` |
+| Testing only TCP connect | TLS handshake may still fail | Test handshake, cert verification, and app protocol |
+| Sharing one `SslHandler` across channels | Handler/engine holds per-session state | Share `SslContext`, create a new handler per channel |
+| Using strong cipher suites with a leaked private key | Endpoint authentication can still be spoofed | Protect/rotate private keys and monitor certificates |
 
-## 13. Ví dụ quyết định chính sách cho dịch vụ thật
+## 13. Example Policy Decision for a Real Service
 
-Giả sử một dịch vụ Netty cung cấp `wss://stream.example.com` cho dashboard nội bộ và vài hệ thống tích hợp.
+Suppose a Netty service exposes `wss://stream.example.com` for an internal dashboard and several integration systems.
 
-**Dữ liệu thu thập:** dashboard mới kết nối được bằng TLS 1.3; đối tác A vẫn cần TLS 1.2 nhưng dùng ECDHE_RSA + AES-GCM; đối tác B chỉ hỗ trợ TLS 1.0.
+**Collected data:** the new dashboard connects using TLS 1.3; Partner A still requires TLS 1.2 using ECDHE_RSA + AES-GCM; Partner B supports only TLS 1.0.
 
-**Quyết định:**
+**Decision:**
 
-- Endpoint chính bật **TLS 1.3 + TLS 1.2**, với allowlist AEAD đã nêu; đối tác A tiếp tục kết nối.
-- Không hỗ trợ TLS 1.0 trên endpoint chính; yêu cầu B nâng cấp. Nếu cần xử lý tạm, đưa vào quy trình ngoại lệ tách biệt với thời hạn và giảm phạm vi rủi ro.
-- Sau khi A nâng runtime, triển khai canary endpoint TLS 1.3-only rồi chuyển traffic.
-- Trong mỗi giai đoạn, đo `SSLSession.getProtocol()` và `getCipherSuite()` thực tế, cùng lỗi handshake và tỷ lệ reconnect.
+- The primary endpoint enables **TLS 1.3 + TLS 1.2** with the AEAD allowlist described above; Partner A continues connecting.
+- Do not enable TLS 1.0 on the primary endpoint; require Partner B to upgrade. If temporary mitigation is mandatory, place it behind an isolated exception workflow with an expiration date and reduced risk scope.
+- Once Partner A upgrades its runtime, roll out a TLS 1.3-only canary endpoint and migrate traffic.
+- In each phase, measure actual `SSLSession.getProtocol()` and `getCipherSuite()`, alongside handshake failures and reconnect rates.
 
-Như vậy “tương thích” là quyết định có dữ liệu, có giới hạn và có khả năng kiểm chứng, thay vì mở tất cả thuật toán mà runtime biết.
+Thus "compatibility" becomes a data-driven, bounded, verifiable decision rather than opening every algorithm the runtime happens to support.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. TLS 1.3 cipher `TLS_AES_128_GCM_SHA256` có cho biết server đang dùng chứng chỉ RSA hay ECDSA không? Vì sao?
-2. Điểm khác biệt bảo mật giữa `TLS_RSA_WITH_AES_128_GCM_SHA256` và `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` là gì?
-3. Vì sao `getSupportedCipherSuites()` không chứng minh một cipher đang được sử dụng?
-4. Trong Netty, khi tạo `SslHandler` cho HTTPS/WSS, nó cần nằm ở đâu trong pipeline?
-5. Client bật TLS 1.3 và AES-GCM nhưng tắt hostname verification thì còn rủi ro gì?
-6. Khi TLS 1.2 client thất bại handshake dù có chung cipher, bạn sẽ kiểm tra thêm những yếu tố nào?
-7. Làm sao kiểm tra rằng policy mới vẫn cho phép client hợp lệ và thực sự từ chối TLS 1.0/1.1?
-8. Vì sao nên dùng chung `SslContext` nhưng tạo `SslHandler` riêng cho mỗi `Channel`?
+1. Does the TLS 1.3 cipher `TLS_AES_128_GCM_SHA256` tell you whether the server uses an RSA or ECDSA certificate? Why or why not?
+2. What is the security difference between `TLS_RSA_WITH_AES_128_GCM_SHA256` and `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256`?
+3. Why does `getSupportedCipherSuites()` not prove a cipher is actively used?
+4. In Netty, when creating `SslHandler` for HTTPS/WSS, where must it sit in the pipeline?
+5. If a client enables TLS 1.3 and AES-GCM but disables hostname verification, what risk remains?
+6. When a TLS 1.2 client fails the handshake despite sharing a cipher, what additional factors should you inspect?
+7. How do you verify that a new policy still allows valid clients while genuinely rejecting TLS 1.0/1.1?
+8. Why should you share `SslContext` while creating a dedicated `SslHandler` for each `Channel`?
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- **RFC 8446:** *The Transport Layer Security (TLS) Protocol Version 1.3* — phiên bản TLS 1.3, handshake, AEAD, key schedule.
-- **RFC 5246:** *The Transport Layer Security (TLS) Protocol Version 1.2* — cấu trúc phiên bản TLS 1.2.
-- **RFC 9325:** *Recommendations for Secure Use of TLS and DTLS* — thực hành chọn phiên bản/cipher an toàn.
+- **RFC 8446:** *The Transport Layer Security (TLS) Protocol Version 1.3* — TLS 1.3 version, handshake, AEAD, key schedule.
+- **RFC 5246:** *The Transport Layer Security (TLS) Protocol Version 1.2* — TLS 1.2 protocol structure.
+- **RFC 9325:** *Recommendations for Secure Use of TLS and DTLS* — practices for choosing secure versions/ciphers.
 - **Netty 4.1 API:** `SslContextBuilder`, `SslProvider`, `SslHandler`, `SupportedCipherSuiteFilter`, `SniHandler`.
-- **Java JSSE:** `SSLEngine`, `SSLParameters` và `SSLSession` — kiểm tra cấu hình và xác minh danh tính peer.
+- **Java JSSE:** `SSLEngine`, `SSLParameters`, and `SSLSession` — inspecting configuration and verifying peer identity.
 
-> Chính sách minh họa cần được đối chiếu với JDK, Netty, crypto provider và yêu cầu bảo mật của môi trường chạy. Một cấu hình tốt phải được xác nhận bằng **handshake thật**, không chỉ qua danh sách đã nhập.
+> Illustrative policies must be validated against the JDK, Netty, crypto provider, and security requirements of the target runtime. A sound configuration must be verified through a **real handshake**, not merely by the lists entered in code.

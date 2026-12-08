@@ -1,21 +1,21 @@
-# JSSE, OpenSSL và điều kiện đóng gói native
+# JSSE, OpenSSL, and Native Packaging Conditions
 
-Một Netty server có thể sử dụng TLS mà không viết trực tiếp một dòng `SSLEngine.wrap()` hay `SSLEngine.unwrap()`. Thông thường ứng dụng cấu hình `SslContext`, đặt `SslHandler` ở đầu `ChannelPipeline` và để Netty mã hóa/giải mã dữ liệu đi qua kết nối. Nhưng lựa chọn **TLS provider** ảnh hưởng đáng kể đến cách ứng dụng được build, đưa vào Docker/container, triển khai đa nền tảng, giám sát native memory và xử lý lỗi khi khởi động.
+A Netty server can use TLS without writing a single direct call to `SSLEngine.wrap()` or `SSLEngine.unwrap()`. Typically, an application configures `SslContext`, places `SslHandler` at the head of `ChannelPipeline`, and lets Netty encrypt and decrypt traffic passing over the connection. Yet choosing a **TLS provider** strongly affects how an application is built, containerized into Docker, deployed across platforms, monitored for native memory, and diagnosed on startup failures.
 
-Trong Netty 4.x có hai họ triển khai thường cần phân biệt: **JSSE/JDK** dựa trên `javax.net.ssl.SSLEngine` của Java, và **OpenSSL-based provider** do Netty tích hợp qua JNI/tcnative (có thể sử dụng OpenSSL hoặc BoringSSL theo loại thư viện native). Một file JAR thêm vào classpath chưa chắc làm native provider hoạt động: hệ điều hành, CPU architecture, ABI, thư viện native, bản phát hành Netty và khả năng nạp JNI đều phải tương thích.
+In Netty 4.x, two implementation families must be distinguished: **JSSE/JDK** backed by Java's `javax.net.ssl.SSLEngine`, and **OpenSSL-based providers** integrated by Netty via JNI/tcnative (which may use OpenSSL or BoringSSL depending on the native artifact). Simply adding a JAR to the classpath does not guarantee the native provider works: operating system, CPU architecture, ABI, native libraries, Netty release, and JNI loading permissions must all align.
 
-Bài thuộc chương **TLS và bảo mật đường truyền** trong module `RUNTIME_NETWORK_ENGINE_NETTY`. Module xây dựng client/server mạng bất đồng bộ với Netty, tìm hiểu EventLoop, Channel, pipeline handler, codec và TCP/UDP; đặc biệt chú trọng `ByteBuf`, reference counting, backpressure, TLS, `EmbeddedChannel` và tránh chặn EventLoop. Bài này tập trung vào **JSSE, OpenSSL và điều kiện đóng gói native**: khi nào nên chọn từng provider, cách build/đóng gói an toàn, sử dụng `SslContext`/`SslHandler` đúng vòng đời, kiểm tra ALPN, SNI, hostname verification/mTLS và xác minh lựa chọn ở môi trường chạy thật.
+This lesson belongs to the **TLS and Transport Security** chapter in the `RUNTIME_NETWORK_ENGINE_NETTY` module. The module covers asynchronous network clients and servers with Netty, exploring `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP; with special emphasis on `ByteBuf`, reference counting, backpressure, TLS, `EmbeddedChannel`, and avoiding EventLoop blocking. Here we focus on **JSSE, OpenSSL, and native packaging conditions**: when to choose each provider, how to build and package safely, proper `SslContext`/`SslHandler` lifecycles, verifying ALPN, SNI, hostname verification/mTLS, and validating the choice in real runtime environments.
 
-## 1. TLS trong Netty nằm ở đâu?
+## 1. Where Does TLS Sit in Netty?
 
-TLS hoạt động trên kênh transport, dưới HTTP/WebSocket/custom protocol logic nhưng trên TCP bytes. Trong pipeline Netty, `SslHandler` phải thấy **ciphertext inbound** trước các decoder ứng dụng và phải xử lý **plaintext outbound** trước khi dữ liệu ra socket.
+TLS operates on the transport channel, below HTTP/WebSocket/custom protocol logic yet above raw TCP bytes. In a Netty pipeline, `SslHandler` must observe **inbound ciphertext** before application decoders and must process **outbound plaintext** before bytes reach the socket.
 
 ~~~text
                         Netty TCP Channel
                               |
 Encrypted TCP inbound         v
                         +------------+
-                        | SslHandler |  JSSE hoặc OpenSSL engine
+                        | SslHandler |  JSSE or OpenSSL engine
                         +------------+
                               |
                           plaintext
@@ -30,76 +30,76 @@ Encrypted TCP inbound         v
                       | Business logic|
                       +---------------+
 
-Outbound đi chiều ngược:
+Outbound flows in reverse:
 Business -> app encoder -> SslHandler -> encrypted TCP.
 ~~~
 
-Ví dụ đặt `SslHandler` đúng thứ tự:
+Example placing `SslHandler` in the right order:
 
 ~~~java
 SslHandler ssl = sslContext.newHandler(channel.alloc());
 channel.pipeline().addFirst("ssl", ssl);
 
-// Các protocol codec đứng SAU TLS ở inbound direction.
+// Protocol codecs sit AFTER TLS in the inbound direction.
 channel.pipeline().addLast("applicationDecoder", appDecoder);
 channel.pipeline().addLast("applicationHandler", appHandler);
 ~~~
 
-Đoạn trên minh họa thứ tự, các biến `sslContext`/`channel`/`appDecoder`/`appHandler` do ứng dụng cung cấp. Không đặt HTTP decoder trước `SslHandler` trên listener HTTPS; HTTP parser không hiểu TLS ciphertext.
+This snippet illustrates ordering, with `sslContext`/`channel`/`appDecoder`/`appHandler` supplied by the application. Never place an HTTP decoder before `SslHandler` on an HTTPS listener; HTTP parsers cannot understand TLS ciphertext.
 
-**TLS có handshake, record framing, encryption, peer certificate verification và close_notify; nó không đồng nghĩa application authentication/authorization.** TLS server certificate giúp client xác thực đúng server khi kiểm tra hostname và chain, nhưng một request hợp lệ qua TLS vẫn cần quyền truy cập riêng.
+**TLS provides handshakes, record framing, encryption, peer certificate verification, and `close_notify`; it is not equivalent to application authentication or authorization.** A TLS server certificate helps clients verify the right server when checking hostnames and chains, yet a valid request over TLS still requires separate access control.
 
-### Những đối tượng và trách nhiệm
+### Objects and Responsibilities
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `SslContext` | Cấu hình TLS và tài nguyên có thể được chia sẻ để tạo handler/engine cho nhiều Channel |
-| `SslContextBuilder` | Xây dựng context với certificate/key/trust, provider, protocols, ALPN |
-| `SslHandler` | Điều phối SSLEngine/TLS record trên ChannelPipeline |
-| `SSLEngine` | Giao diện TLS engine; implementation là JSSE hoặc Netty/native engine |
-| `SslProvider.JDK` | Chọn JDK/JSSE provider |
-| `SslProvider.OPENSSL` | Chọn OpenSSL-based provider khi native engine khả dụng |
-| `SslProvider.OPENSSL_REFCNT` | OpenSSL-based context có yêu cầu quản lý reference count |
-| `OpenSsl.isAvailable()` | Kiểm tra liệu native OpenSSL provider của Netty đang sử dụng được hay không |
-| `OpenSsl.unavailabilityCause()` | Lý do chẩn đoán nếu native provider không khả dụng |
-| `SslHandshakeCompletionEvent` | Sự kiện handshake thành công hoặc thất bại |
-| `ApplicationProtocolNegotiationHandler` | Điều phối pipeline sau ALPN, ví dụ HTTP/2 và HTTP/1.1 |
+| `SslContext` | Reusable TLS configuration and resources used to build handlers/engines for multiple Channels |
+| `SslContextBuilder` | Builds contexts with certificate/key/trust, provider, protocols, and ALPN |
+| `SslHandler` | Coordinates `SSLEngine`/TLS records on `ChannelPipeline` |
+| `SSLEngine` | TLS engine interface; implemented by JSSE or Netty/native engine |
+| `SslProvider.JDK` | Selects the JDK/JSSE provider |
+| `SslProvider.OPENSSL` | Selects the OpenSSL-based provider when native engine is available |
+| `SslProvider.OPENSSL_REFCNT` | OpenSSL-based context requiring explicit reference-count lifecycle management |
+| `OpenSsl.isAvailable()` | Checks whether Netty's native OpenSSL provider is usable |
+| `OpenSsl.unavailabilityCause()` | Diagnostic reason if the native provider is unavailable |
+| `SslHandshakeCompletionEvent` | Event signaling handshake success or failure |
+| `ApplicationProtocolNegotiationHandler` | Routes pipeline setup after ALPN, e.g., HTTP/2 vs. HTTP/1.1 |
 
-`SslContext` thường được khởi tạo ở startup và tái sử dụng; `SslHandler` được tạo **riêng cho từng Channel**. Không tạo một `SslHandler` dùng chung cho tất cả kết nối, vì nó giữ TLS session/engine state.
+`SslContext` is normally initialized at startup and reused; `SslHandler` is created **per Channel**. Never create a shared `SslHandler` across all connections, because it maintains per-connection TLS session/engine state.
 
-## 2. JSSE/JDK và OpenSSL có cùng vai trò nhưng khác triển khai
+## 2. JSSE/JDK and OpenSSL Share a Role Yet Differ in Implementation
 
-Netty không bắt buộc mọi dịch vụ phải dùng native TLS.
+Netty does not force every service to use native TLS.
 
-| Khía cạnh | JSSE / `SslProvider.JDK` | OpenSSL / `SslProvider.OPENSSL` |
+| Aspect | JSSE / `SslProvider.JDK` | OpenSSL / `SslProvider.OPENSSL` |
 |---|---|---|
-| Engine | Java `SSLEngine` từ JDK/security provider | Engine của Netty tích hợp thư viện native qua JNI/tcnative |
-| Phụ thuộc native Netty TLS | Không cần `netty-tcnative` | Cần native runtime phù hợp có thể nạp thành công |
-| Khả năng chạy đa nền tảng | Phụ thuộc bản JDK/platform, thường dễ triển khai | Phụ thuộc JAR classifier, OS, CPU, ABI, native deps |
-| Quản lý bản vá TLS | Chủ yếu theo JDK/provider được cài | Theo Netty/tcnative + OpenSSL/BoringSSL build được đóng gói |
-| Native memory | JDK vẫn có thể dùng native allocations; không bằng 0 | Thêm state native/allocator/SSL engine cần giám sát |
-| ALPN, TLS versions, cipher suites | Phụ thuộc JDK/security provider/version | Phụ thuộc bản native library và Netty |
-| Hiệu năng | Có thể rất tốt tùy JDK/hardware/workload | Có thể có lợi với một số workload; không bảo đảm nhanh hơn |
-| Quản lý triển khai | Ít biến số packaging ngoài JDK | Nhiều biến số runtime và supply chain |
-| Refcount | Không yêu cầu release native OpenSSL context như REFCNT variant | `OPENSSL_REFCNT` yêu cầu lifecycle rõ ràng |
+| Engine | Java `SSLEngine` from JDK/security provider | Netty engine integrating native library via JNI/tcnative |
+| Netty native TLS dependency | Does not require `netty-tcnative` | Requires a compatible native runtime that loads cleanly |
+| Cross-platform portability | Depends on JDK/platform, generally easier to deploy | Depends on JAR classifier, OS, CPU, ABI, native deps |
+| TLS patch management | Primarily follows installed JDK/provider | Follows packaged Netty/tcnative + OpenSSL/BoringSSL build |
+| Native memory | JDK may still allocate native memory; not zero | Adds native SSL state/allocator allocations needing monitoring |
+| ALPN, TLS versions, cipher suites | Depends on JDK/security provider/version | Depends on native library version and Netty |
+| Performance | Can be very fast depending on JDK/hardware/workload | Can benefit certain workloads; not guaranteed faster |
+| Deployment complexity | Fewer packaging variables beyond JDK | More runtime and supply-chain variables |
+| Refcount | Does not require releasing native OpenSSL context like REFCNT variant | `OPENSSL_REFCNT` requires explicit lifecycle release |
 
-### JSSE không đồng nghĩa toàn bộ cryptography viết bằng Java thuần
+### JSSE Does Not Mean Pure-Java Cryptography
 
-`JSSE` là API/framework TLS trong Java; underlying security providers có thể sử dụng các tối ưu phần cứng hoặc native code ở các lớp khác. Vì vậy không nên kết luận “JDK luôn chậm” hay “native luôn nhanh” dựa trên nhãn gọi.
+`JSSE` is Java's TLS API/framework; underlying security providers can leverage hardware acceleration or native intrinsics at lower layers. Thus you should never conclude "JDK is always slow" or "native is always fast" from the label alone.
 
-### OpenSSL trong Netty không phải chỉ gọi OpenSSL CLI
+### OpenSSL in Netty Does Not Shell Out to the OpenSSL CLI
 
-Khi nói `SslProvider.OPENSSL`, Netty đang dùng **native TLS engine** thông qua JNI, không phải chạy lệnh `openssl s_server` như một process phụ. Các API ứng dụng vẫn là `SslContext`/`SslHandler` và được Netty tích hợp vào EventLoop/pipeline.
+Using `SslProvider.OPENSSL` means Netty drives a **native TLS engine** via JNI, not spawning `openssl s_server` as a subprocess. Application APIs remain `SslContext`/`SslHandler` integrated into Netty's `EventLoop` and pipeline.
 
-### BoringSSL nằm ở đâu?
+### Where Does BoringSSL Fit?
 
-Một cách phân phối native TLS phổ biến là `netty-tcnative-boringssl-static`: nó đóng gói tcnative tích hợp **BoringSSL** trong artifact native được build sẵn cho platform tương ứng. Đây vẫn là giải pháp **native/JNI**, không phải thư viện Java thuần; “static” chỉ nói về cách đóng gói/linking của thành phần crypto, không làm cho mọi OS/CPU đều dùng được một binary.
+A common native TLS distribution is `netty-tcnative-boringssl-static`: it bundles tcnative linked with **BoringSSL** inside a prebuilt native artifact for a target platform. This remains a **native/JNI** solution, not a pure-Java library; "static" describes how the crypto library is linked/packaged, not that one binary runs on every OS/CPU.
 
-Không coi OpenSSL và BoringSSL là cùng một binary hay có cùng lifecycle cập nhật. Các lựa chọn phải được kiểm tra theo **đúng thư viện được nạp ở runtime**.
+Do not treat OpenSSL and BoringSSL as identical binaries or sharing the same update lifecycle. Always validate behavior against **the exact library loaded at runtime**.
 
-## 3. Chọn TLS provider bằng SslContextBuilder
+## 3. Selecting a TLS Provider with SslContextBuilder
 
-Ví dụ tạo server context với key/certificate chain do cấu hình cung cấp:
+Example creating a server context with configuration-supplied key and certificate chain:
 
 ~~~java
 import io.netty.handler.ssl.SslContext;
@@ -126,11 +126,11 @@ public final class ServerTls {
 }
 ~~~
 
-`certificateChainPem` cần chứa chain hợp lệ theo yêu cầu TLS và `privateKeyPem` là khóa riêng tương ứng. Các giá trị đường dẫn được cấp từ cấu hình deployment, không từ input của client. Khóa có thể được cung cấp qua keystore/HSM/secret management với API tương ứng; ví dụ PEM chỉ nhằm làm rõ provider selection.
+`certificateChainPem` must contain a valid chain per TLS requirements and `privateKeyPem` is the matching private key. File paths come from deployment configuration, never from client input. Keys may be supplied via keystores/HSMs/secret managers with appropriate APIs; the PEM example clarifies provider selection.
 
-**Không bỏ trống `sslProvider(...)` nếu hạ tầng phải có tính xác định.** Tùy Netty/config, builder có thể chọn provider mặc định dựa trên native availability. Một container được đóng gói khác có thể làm lựa chọn thay đổi. Với chính sách bảo mật/ALPN/compliance đã xác định, chọn provider rõ ràng và fail startup khi điều kiện chưa đủ.
+**Do not omit `sslProvider(...)` when infrastructure behavior must be deterministic.** Depending on Netty and config, the builder may default based on native availability. A differently packaged container could silently switch providers. When security, ALPN, or compliance policies are fixed, choose the provider explicitly and fail startup if prerequisites are missing.
 
-### Lựa chọn provider theo chính sách
+### Policy-Driven Provider Selection
 
 ~~~java
 import io.netty.handler.ssl.OpenSsl;
@@ -168,13 +168,13 @@ static SslProvider selectProvider(TlsMode mode) {
 }
 ~~~
 
-Trong production, fallback tự động chỉ nên có khi policy **cho phép** và khả năng cả hai provider đã được kiểm thử; đừng âm thầm fallback từ native sang JDK nếu việc đó đổi ALPN, cipher policy hoặc yêu cầu tuân thủ.
+In production, automatic fallback should exist only when policy **permits** it and both providers are thoroughly tested; never silently fall back from native to JDK if doing so alters ALPN, cipher policies, or compliance obligations.
 
-**Native available không đồng nghĩa mọi feature đều hỗ trợ.** `OpenSsl.isAvailable()` xác minh cơ chế native ở mức tổng quát. TLSv1.3, cipher suites, ALPN, OCSP, cipher ordering, hostname verification hoặc loại private key có thể cần kiểm tra thêm trên version thực tế.
+**Native availability does not guarantee every feature works.** `OpenSsl.isAvailable()` checks general native availability. TLSv1.3, cipher suites, ALPN, OCSP, cipher ordering, hostname verification, or private key types must still be checked against the exact runtime version.
 
-### Provider OPENSSL_REFCNT và ownership
+### `OPENSSL_REFCNT` Provider and Ownership
 
-`SslProvider.OPENSSL_REFCNT` là lựa chọn cho native SSL context có reference-counted lifecycle trong các Netty 4.x releases hỗ trợ. Khi dùng nó, hãy xác định ai **sở hữu context** và ai chịu trách nhiệm release sau khi tất cả Channel dùng context đã dừng.
+`SslProvider.OPENSSL_REFCNT` enables reference-counted native SSL contexts in supported Netty 4.x releases. When using it, define clearly who **owns the context** and who releases it once all dependent Channels have stopped.
 
 ~~~text
 Application owner
@@ -182,9 +182,9 @@ Application owner
        v
 Shared SslContext (OPENSSL_REFCNT)
        |
-       +--> SslHandler/SSLEngine của Channel A
-       +--> SslHandler/SSLEngine của Channel B
-       +--> SslHandler/SSLEngine của Channel C
+       +--> Channel A SslHandler/SSLEngine
+       +--> Channel B SslHandler/SSLEngine
+       +--> Channel C SslHandler/SSLEngine
        |
        v
 Stop accepting + drain/close Channels A/B/C
@@ -193,98 +193,98 @@ Stop accepting + drain/close Channels A/B/C
 Owner releases SslContext exactly once
 ~~~
 
-Không release shared context ngay sau `newHandler(...)` vì nhiều Channel có thể còn đang handshake/sử dụng context. Không cố gọi `release()` trên class không implement `ReferenceCounted`. Có thể dùng `ReferenceCountUtil.release(context)` khi lifecycle đã xác định; nó là helper an toàn với object không có reference count, nhưng **không sửa được lỗi release quá sớm**.
+Never release a shared context immediately after `newHandler(...)` while Channels may still be handshaking or using it. Do not attempt to call `release()` on classes that do not implement `ReferenceCounted`. You may use `ReferenceCountUtil.release(context)` once the lifecycle is clear; it safely no-ops for non-reference-counted objects, yet **cannot fix premature release bugs**.
 
-## 4. Native TLS khác native transport
+## 4. Native TLS Differs from Native Transport
 
-Trong cùng hệ sinh thái Netty có nhiều thứ mang chữ “native” nhưng thuộc lớp khác nhau:
+Within Netty's ecosystem, multiple components carry "native" in their names yet live at different layers:
 
-| Artifact/feature | Mục đích | Có bắt buộc dùng cùng nhau? |
+| Artifact / Feature | Purpose | Must Be Used Together? |
 |---|---|---|
-| `netty-tcnative` / `netty-tcnative-boringssl-static` | TLS engine qua JNI | Không phụ thuộc epoll/kqueue |
-| `netty-transport-native-epoll` | Transport EventLoop/Channel native Linux | Có thể dùng TLS JDK |
-| `netty-transport-native-kqueue` | Transport EventLoop/Channel native trên platform phù hợp | Có thể dùng TLS JDK |
-| `NioSocketChannel` / `NioEventLoopGroup` | Java NIO TCP transport | Vẫn có thể sử dụng native OpenSSL TLS |
-| `SslHandler` | TLS state trong pipeline | Dùng được với JSSE hoặc native TLS provider |
+| `netty-tcnative` / `netty-tcnative-boringssl-static` | TLS engine via JNI | Independent of epoll/kqueue |
+| `netty-transport-native-epoll` | Native Linux EventLoop/Channel transport | Can use JDK TLS |
+| `netty-transport-native-kqueue` | Native EventLoop/Channel transport on supported platforms | Can use JDK TLS |
+| `NioSocketChannel` / `NioEventLoopGroup` | Java NIO TCP transport | Can still use native OpenSSL TLS |
+| `SslHandler` | TLS state in pipeline | Works with either JSSE or native TLS provider |
 
-Một Netty server chạy `NioServerSocketChannel` trên Linux **vẫn có thể dùng `SslProvider.OPENSSL`** nếu tcnative đã được nạp. Ngược lại, server dùng epoll hoàn toàn có thể chọn `SslProvider.JDK`. **Đừng thêm epoll rồi kết luận OpenSSL đã sẵn sàng**; kiểm tra native SSL riêng.
+A Netty server running `NioServerSocketChannel` on Linux **can still use `SslProvider.OPENSSL`** if `tcnative` is loaded. Conversely, a server using `epoll` can cleanly use `SslProvider.JDK`. **Do not add `epoll` and assume OpenSSL is ready**; verify native SSL separately.
 
-## 5. Điều kiện để native provider hoạt động
+## 5. Conditions Required for the Native Provider to Work
 
-Một dependency khai báo trong Maven/Gradle là **điều kiện cần nhưng không đủ**. Native TLS cần toàn bộ chuỗi tương thích:
+Declaring a Maven/Gradle dependency is **necessary but not sufficient**. Native TLS requires the entire compatibility chain:
 
 ~~~text
 Maven / Gradle dependency
      |
      v
-netty-tcnative artifact đúng loại và version
+Correct netty-tcnative artifact type and version
      |
      v
-Runtime classpath thực sự chứa JNI resources
+Runtime classpath actually contains JNI resources
      |
      v
-OS + CPU architecture + ABI/libc phù hợp
+Matching OS + CPU architecture + ABI/libc
      |
      v
-Loader có quyền extract/load native binary
+Loader has permission to extract/load native binary
      |
      v
-Dependencies/native linker symbols khả dụng
+Required native dynamic linker symbols available
      |
      v
-Netty handler/tcnative ABI tương thích
+Compatible Netty handler / tcnative ABI
      |
      v
 OpenSsl.isAvailable() == true
      |
      v
-Selected TLS protocol/cipher/ALPN supported
+Selected TLS protocols/ciphers/ALPN supported
      |
      v
-SslContextBuilder.build() thành công
+SslContextBuilder.build() succeeds
      |
      v
-Real TLS handshake thành công
+Real TLS handshake succeeds
 ~~~
 
-### 5.1. Hệ điều hành và CPU architecture
+### 5.1. Operating System and CPU Architecture
 
-Một native binary build cho `linux-x86_64` không thể mặc nhiên chạy trên `linux-aarch_64`, macOS hoặc Windows. Hãy kiểm tra runtime `os.name`, `os.arch`, container architecture và classifier thực sự được xuất bản cho version tcnative chọn.
+A native binary built for `linux-x86_64` will not run natively on `linux-aarch_64`, macOS, or Windows. Check runtime `os.name`, `os.arch`, container architecture, and the exact classifiers published for your chosen `tcnative` version.
 
-Ví dụ matrix cần xác minh:
+Example matrix to verify:
 
-| Runtime | Những thứ cần khớp |
+| Runtime | Requirements That Must Match |
 |---|---|
-| Linux x86-64 | Linux native binary đúng architecture, libc/runtime ABI |
-| Linux ARM64 | Native binary cho AArch64/ARM64, không copy x86-64 |
-| macOS Intel | macOS artifact tương ứng, signing/loader constraints nếu có |
-| macOS Apple Silicon | macOS ARM64, không mặc nhiên dùng x86-64 nếu runtime native ARM64 |
-| Windows x86-64 | DLL phù hợp kiến trúc và runtime loader |
-| Linux musl/Alpine | Cần binary tương thích musl hoặc image/toolchain được hỗ trợ |
+| Linux x86-64 | Linux native binary for matching architecture, libc/runtime ABI |
+| Linux ARM64 | Native binary for AArch64/ARM64; never copy x86-64 |
+| macOS Intel | Corresponding macOS artifact, signing/loader constraints if any |
+| macOS Apple Silicon | macOS ARM64; do not rely on x86-64 under native ARM64 runtimes |
+| Windows x86-64 | Architecture-matching DLL and runtime loader |
+| Linux musl/Alpine | Requires musl-compatible binary or supported base image/toolchain |
 
-**Điểm rất hay gây lỗi:** image Docker `alpine` dùng musl libc, còn binary được build cho glibc. Dù artifact tên “static” và có chứa BoringSSL, nó vẫn có thể phụ thuộc ABI của hệ điều hành và không load được trong container hiện tại. Kiểm tra binary tương thích thực tế, hoặc chọn base image đã được kiểm thử.
+**Common failure trap:** `alpine` Docker images use `musl` libc, while standard binaries are built for `glibc`. Even when an artifact says "static" and embeds BoringSSL, it can still depend on OS ABI details and fail to load in the container. Test binary compatibility directly or use a verified base image.
 
-### 5.2. JVM architecture và native loader
+### 5.2. JVM Architecture and Native Loader
 
-JVM 64-bit không thể tùy tiện load native library 32-bit. User chạy process cũng cần quyền đọc/extract và hệ thống cần cho phép native loader sử dụng tệp thư viện. Những môi trường bị khóa `noexec` ở temp mount có thể gây lỗi nếu loader extract library vào đó rồi cố load. Cách cấu hình native library workdir/loader phải theo Netty version và policy bảo mật, không khắc phục bằng cách mở quyền nguy hiểm cho cả filesystem.
+A 64-bit JVM cannot arbitrarily load 32-bit native libraries. The process user also needs read/extract permissions, and the system must allow loading extracted shared libraries. Environments mounted `noexec` on temp directories can break loading when Netty extracts binaries there. Configure native library workdirs/loaders per your Netty version and security policy rather than opening dangerous permissions across the entire filesystem.
 
-### 5.3. Phiên bản Netty và netty-tcnative
+### 5.3. Netty and `netty-tcnative` Versions
 
-Không lấy số version của `netty-handler` rồi gán y hệt cho `netty-tcnative`. Hai dòng artifact có thể có versioning/release cadence khác nhau. Hãy chọn **bộ version được phát hành và kiểm thử tương thích**, pin trong dependency management, tránh nhiều bản tcnative khác nhau cùng nằm trên runtime classpath.
+Never blindly copy the `netty-handler` version onto `netty-tcnative`. The two artifacts follow distinct versioning and release cadences. Pick a **released and compatibility-tested version pair**, pin them in dependency management, and prevent multiple `tcnative` versions from appearing on the runtime classpath simultaneously.
 
-Đặc biệt khi Spring/Quarkus/Vert.x hoặc service platform đã mang Netty transitive dependencies, phải biết bản nào thực sự được tải ở runtime. Một native binary có thể load thành công nhưng chức năng API lại không khớp, gây lỗi khó chẩn đoán khi handshake.
+Especially when frameworks like Spring, Quarkus, or Vert.x pull Netty transitively, inspect which versions actually resolve at runtime. A native binary may load yet fail due to API mismatches during handshakes.
 
-### 5.4. Native dynamic dependencies
+### 5.4. Native Dynamic Dependencies
 
-Nếu dùng một biến thể liên kết động với OpenSSL hệ thống, cần tương thích với thư viện OpenSSL và native runtime mà loader sẽ tìm ở máy/container. Một số cách đóng gói khác tích hợp BoringSSL vào artifact để giảm phụ thuộc `libssl` bên ngoài, nhưng không xóa sạch yêu cầu OS/ABI và JNI.
+When using a variant dynamically linked against system OpenSSL, the host/container OpenSSL library and runtime dependencies must match what the loader expects. Other packaging variants embed BoringSSL to eliminate external `libssl` dependencies, though OS/ABI and JNI constraints still apply.
 
-**Không sửa lỗi load bằng cách download ngẫu nhiên `libssl.so` từ Internet**, bỏ vào `/usr/lib` hoặc vô hiệu hóa kiểm tra chữ ký/bảo mật. Chọn artifact có nguồn đáng tin cậy, bản vá hiện hành, provenance và version phù hợp với OS image.
+**Never fix load errors by downloading random `libssl.so` files from the Internet**, dropping them into `/usr/lib`, or disabling signature/security checks. Choose artifacts from trusted provenance with current patches and versions aligned to your OS image.
 
-## 6. Chọn artifact: tcnative và boringssl-static
+## 6. Choosing Artifacts: `tcnative` and `boringssl-static`
 
-### 6.1. Static BoringSSL distribution
+### 6.1. Static BoringSSL Distribution
 
-Một lựa chọn phổ biến:
+A common option:
 
 ~~~xml
 <dependencies>
@@ -298,15 +298,15 @@ Một lựa chọn phổ biến:
         <groupId>io.netty</groupId>
         <artifactId>netty-tcnative-boringssl-static</artifactId>
         <version>PINNED_COMPATIBLE_TCNATIVE_VERSION</version>
-        <!-- Để build system lựa chọn runtime platform classifier
-             được phát hành và kiểm thử khi cần. -->
+        <!-- Let the build system select a published and tested
+             runtime platform classifier when needed. -->
     </dependency>
 </dependencies>
 ~~~
 
-**Hai version ở đây cố ý là placeholder**, không phải các giá trị có thể paste để build. Trong dự án thực cần pin version thật, dùng dependency management theo Netty stack và artifact/classifier được phát hành cho OS/architecture mục tiêu. Một số cách phân phối sử dụng artifact chung tập hợp nhiều platform, cách khác dùng classifier riêng; kiểm tra nội dung thực của dependency đã resolve.
+**Both versions here are intentional placeholders**, not literal paste-ready values. Real projects must pin actual versions using dependency management aligned to the Netty stack and published artifacts/classifiers for the target OS/architecture. Some distributions use a multi-platform uber-artifact while others use per-platform classifiers; inspect the actual resolved dependency contents.
 
-Ví dụ một dependency platform-specific khi đã xác minh classifier có sẵn:
+Example platform-specific dependency once the classifier is verified:
 
 ~~~xml
 <dependency>
@@ -317,28 +317,28 @@ Ví dụ một dependency platform-specific khi đã xác minh classifier có s�
 </dependency>
 ~~~
 
-`linux-x86_64` ở đây chỉ minh họa một loại classifier thường gặp, **không** bảo đảm artifact/version đó có mọi classifier hay tương thích mọi Linux image. Nếu build image multi-arch, build/publish đúng image và dependency theo từng architecture hoặc dùng packaging đa platform đã được kiểm thử.
+`linux-x86_64` illustrates a common classifier and **does not** guarantee every version publishes every classifier or supports every Linux image. For multi-arch images, build/publish architecture-specific dependencies per image or use a verified multi-platform package.
 
-### 6.2. Dynamic OpenSSL distribution
+### 6.2. Dynamic OpenSSL Distribution
 
-Các artifact `netty-tcnative` không bundled BoringSSL theo kiểu static có thể cần native OpenSSL library và native dependencies ở host/container, tùy cách build và classifier. Nó có thể phù hợp tổ chức đã có chính sách vá OpenSSL cấp hệ điều hành, nhưng làm tăng trách nhiệm vận hành:
+`netty-tcnative` artifacts without statically bundled BoringSSL may require host/container native OpenSSL libraries and dependencies depending on build and classifier. This suits organizations enforcing OS-level OpenSSL patching, at the cost of extra operational checks:
 
-- Version OpenSSL trên host/container có tương thích JNI wrapper?
-- Bản vá CVE có được rollout cùng image/library không?
-- Loader có chọn đúng `libssl` và `libcrypto`?
-- Có conflict với các thư viện native khác trong process?
-- Build/runtime architectures có đồng nhất?
-- Có test handshake/ALPN/certificates sau mỗi lần cập nhật image?
+- Does the host/container OpenSSL version match the JNI wrapper?
+- Are CVE patches rolled out along with the image/library?
+- Does the loader resolve the intended `libssl` and `libcrypto`?
+- Are there conflicts with other native libraries in the same process?
+- Do build and runtime architectures align?
+- Are handshakes/ALPN/certificates tested after every base image update?
 
-Không suy luận “dynamic” có nghĩa lúc nào cũng dùng đúng OpenSSL của OS. Tài liệu build/packaging tcnative của phiên bản thực mới quyết định library nào được link và load.
+Never assume "dynamic" automatically picks up the OS OpenSSL cleanly. Consult the build/packaging documentation of your exact `tcnative` version to know what is linked and loaded.
 
-### 6.3. Chỉ dùng JSSE thì cần gì?
+### 6.3. What Is Needed When Using JSSE Only?
 
-Nếu chọn `SslProvider.JDK`, có thể triển khai với Netty handler trên JDK phù hợp mà **không cần netty-tcnative**. Đây thường là baseline tốt cho ứng dụng cần ít biến thể native hơn. Tuy nhiên vẫn cần JDK được vá, security providers đúng cấu hình, trust store/certificate hợp lệ và test ALPN/TLS versions.
+When choosing `SslProvider.JDK`, you can run Netty TLS handlers on an appropriate JDK **without `netty-tcnative`**. This is often a clean baseline for services wanting fewer native packaging variables. Still maintain a patched JDK, properly configured security providers, valid trust stores/certificates, and tests covering ALPN and TLS versions.
 
-## 7. Fat JAR, shading và resource META-INF/native
+## 7. Fat JARs, Shading, and `META-INF/native` Resources
 
-Các phương thức đóng gói thường gặp: Spring Boot executable JAR, shaded/uber-JAR, phân phối libs directory, Docker image lớp JAR, native-image. Một dependency xuất hiện ở compile classpath chưa bảo đảm loader tìm được native resource trong artifact cuối.
+Common packaging approaches include Spring Boot executable JARs, shaded/uber-JARs, lib directories, layered Docker images, and `native-image`. Seeing a dependency on the compile classpath does not guarantee the loader can locate native resources inside the final artifact.
 
 ~~~text
 Build-time dependency tree
@@ -358,40 +358,40 @@ Runtime classloader extracts native resource
 System.load / JNI loader
 ~~~
 
-### Những lỗi packaging thường gặp
+### Common Packaging Failures
 
-- Exclude nhầm `META-INF/native/**` để giảm dung lượng JAR.
-- “Minimize JAR” xóa các class/resource được nạp bằng reflection hoặc native loader.
-- Shading/relocation các package JNI-sensitive mà không có quy tắc hỗ trợ của Netty.
-- Chồng hai version `netty-tcnative` với binary resources trùng tên.
-- Đóng gói chỉ binary x86-64 rồi chạy ARM64.
-- Nested-JAR classloader/resource extraction không được test.
-- Chỉ thử trong IDE (dependency classpath đầy đủ) mà không thử artifact cuối.
-- Docker multi-stage build copy JAR nhưng quên native dependency hoặc OS runtime phù hợp.
-- Temp mount không cho extract/load native file do filesystem policy.
+- Accidentally excluding `META-INF/native/**` to shrink JAR size.
+- "Minimize JAR" stripping classes or resources loaded via reflection or native loaders.
+- Shading/relocating JNI-sensitive packages without Netty-supported relocation rules.
+- Colliding two `netty-tcnative` versions with identically named native binaries.
+- Packaging only x86-64 binaries and deploying onto ARM64.
+- Untested nested-JAR classloader/resource extraction.
+- Testing only inside an IDE (full dependency classpath) rather than the final artifact.
+- Multi-stage Docker builds copying the JAR while omitting native dependencies or OS libraries.
+- `noexec` temp mounts blocking extraction/loading of native files.
 
-**Không có một chỉ dẫn “shade mọi thứ rồi sẽ chạy”** cho tất cả framework. Hãy xây **final artifact đúng như production** rồi chạy smoke test `OpenSsl.isAvailable()` và handshake thật trong chính image đó.
+**There is no universal "shade everything and it works" recipe** across frameworks. Build **the exact production artifact** and run `OpenSsl.isAvailable()` plus a real handshake smoke test inside the target image.
 
-### Hướng tiếp cận an toàn với fat JAR
+### Safe Approach for Fat JARs
 
-1. Giữ dependency tree được kiểm soát, tránh trùng Netty versions.
-2. Không tự động loại bỏ `META-INF/native/**`.
-3. Xác nhận native resources còn trong artifact sau repackaging.
-4. Nếu cần relocation, dùng hướng dẫn tương thích của chính Netty/tcnative version.
-5. Chạy thử ứng dụng bằng lệnh/entrypoint giống production.
-6. Chạy lại trên từng architecture đích.
-7. Ghi nhận provenance/SBOM của binary native để có thể vá CVE.
-8. Đặt fallback policy rõ thay vì “chạy được với JDK thì bỏ qua native failure” ngoài ý muốn.
+1. Keep dependency trees controlled and avoid duplicate Netty versions.
+2. Never strip `META-INF/native/**` automatically.
+3. Inspect the final artifact after repackaging to confirm native resources remain intact.
+4. If relocation is necessary, follow guidance compatible with your exact Netty/tcnative version.
+5. Run the application using the exact production command/entrypoint.
+6. Test across every target architecture.
+7. Record provenance/SBOM for native binaries to track CVE patches.
+8. Define explicit fallback policies instead of accidentally ignoring native failures just because JDK works.
 
-### Điều kiện trích xuất native resource
+### Conditions for Extracting Native Resources
 
-Netty có thể giải nén native library từ classpath xuống một thư mục làm việc rồi dùng native loader để nạp. Một environment có filesystem read-only, mount `noexec` hoặc chặn native extraction có thể làm `OpenSsl.isAvailable()` trả false dù JAR hợp lệ.
+Netty can extract native libraries from the classpath into a working directory before loading them. Read-only filesystems, `noexec` mounts, or restricted containers can cause `OpenSsl.isAvailable()` to return `false` even when the JAR is valid.
 
-Khi giải quyết, chọn thư mục phù hợp quyền tối thiểu và chính sách container, kiểm tra hướng dẫn cấu hình workdir theo version. Không bật quyền root hoặc bỏ sandbox chỉ để tránh một lỗi packaging; ưu tiên image và loader setup được hỗ trợ.
+When resolving this, select a directory with least-privilege permissions consistent with container policy, consulting version-specific workdir configuration docs. Never grant root privileges or disable sandboxing just to bypass a packaging issue; prefer supported image and loader configurations.
 
-## 8. Docker/Kubernetes: image là một phần của TLS provider
+## 8. Docker/Kubernetes: The Image Is Part of the TLS Provider
 
-Một nguyên tắc quan trọng: “Build thành công trên laptop” không xác nhận native TLS chạy trên Kubernetes.
+A critical rule: "Builds cleanly on a laptop" does not verify native TLS on Kubernetes.
 
 ~~~text
 Developer laptop:
@@ -409,38 +409,38 @@ Production:
 => Native availability can be different.
 ~~~
 
-### Checklist cho container image
+### Container Image Checklist
 
-| Hạng mục | Cần kiểm tra |
+| Item | What to Verify |
 |---|---|
-| Base image | OS, libc, runtime libs phù hợp native binary |
-| Architecture | Image/manifest và dependency classifier đúng x86-64/ARM64 |
-| JDK runtime | Version/protocols/security policy đã được test |
-| Native resources | JAR/image chứa đúng JNI files |
-| Loader access | Đủ quyền đọc/extract, không vướng noexec |
-| Certificates | Secret mount đúng permission, đúng path |
-| Trust roots | Trust store đúng môi trường và được cập nhật |
-| Container memory | Cả heap, direct/native TLS context, allocator, stacks |
-| Seccomp/AppArmor | Không chặn hành vi loader cần thiết |
-| Supply chain | Pin digest, vulnerability scanning, SBOM |
-| Startup checks | Log provider, OpenSsl availability, ALPN/protocol support |
-| End-to-end check | TLS handshake với hostname/cert validation thực |
+| Base image | OS, libc, and runtime libs match native binary |
+| Architecture | Image/manifest and dependency classifier match x86-64/ARM64 |
+| JDK runtime | Version, protocols, and security policy tested |
+| Native resources | JAR/image includes the right JNI files |
+| Loader access | Read/extract permissions sufficient, no `noexec` block |
+| Certificates | Secret mounts have right permissions and paths |
+| Trust roots | Environment-appropriate trust store kept up to date |
+| Container memory | Heap, direct/native TLS contexts, allocators, thread stacks |
+| Seccomp/AppArmor | Does not block required loader operations |
+| Supply chain | Pinned digests, vulnerability scanning, SBOM |
+| Startup checks | Log provider, `OpenSsl` availability, ALPN/protocol support |
+| End-to-end check | Real TLS handshake with hostname/cert validation |
 
-### Không gắn cứng đường dẫn Windows/macOS vào Linux container
+### Never Hardcode Windows/macOS Paths Into Linux Containers
 
-Tệp chứng chỉ/key cần lấy từ deployment configuration hoặc secret mount với path trong filesystem container. Không commit private key vào source/JAR hoặc in nội dung PEM lên log. Với Secret Manager/HSM, kiểm tra Netty provider hỗ trợ loại `KeyManagerFactory`/engine nào; không phải mọi native provider hỗ trợ cùng key types hoặc hardware key handles.
+Certificate and key paths must come from deployment config or secret mounts inside the container filesystem. Never commit private keys to source/JARs or log PEM contents. With Secret Managers/HSMs, verify which `KeyManagerFactory`/engine types the Netty provider supports; not all native providers support the same key types or hardware handles.
 
-### Memory trong container
+### Memory Inside Containers
 
-`-Xmx` chỉ giới hạn heap Java, không bao gồm toàn bộ native memory của process. Nhiều TLS connections có thể tiêu thụ direct ByteBuf, native SSL state, TLS packet buffers, thread stack và allocator pools. Với memory limit pod quá thấp, ứng dụng có thể bị OOMKilled mà Java không báo `OutOfMemoryError: Java heap space`.
+`-Xmx` bounds only Java heap, not total native process memory. Large numbers of TLS connections consume direct `ByteBuf`, native SSL state, TLS packet buffers, thread stacks, and allocator pools. With tight pod memory limits, pods can be `OOMKilled` without Java ever throwing `OutOfMemoryError: Java heap space`.
 
-Phải đo **RSS/container working set**, heap, direct allocator, native engine, số active Channels và peak handshake concurrency. Nếu cần, giới hạn số kết nối/handshake đồng thời, request in-flight và outbound queues; chỉ đổi JSSE → OpenSSL không làm biến mất chi phí tài nguyên.
+Measure **RSS/container working set**, heap, direct allocator usage, native engine memory, active Channels, and peak handshake concurrency. Cap concurrent connections/handshakes, in-flight requests, and outbound queues as needed; switching JSSE → OpenSSL does not eliminate resource costs.
 
-## 9. ALPN, HTTP/2 và sự khác biệt giữa providers
+## 9. ALPN, HTTP/2, and Differences Across Providers
 
-HTTP/2 qua TLS thường sử dụng **ALPN** (Application-Layer Protocol Negotiation) để hai bên chọn `h2` hoặc `http/1.1` trong TLS handshake. Cả JDK JSSE và native provider có thể hỗ trợ ALPN, nhưng điều này phụ thuộc JDK/provider/native version.
+HTTP/2 over TLS uses **ALPN** (Application-Layer Protocol Negotiation) to pick `h2` or `http/1.1` during the TLS handshake. Both JDK JSSE and native providers can support ALPN depending on JDK, provider, and native version.
 
-Netty cho phép cấu hình `ApplicationProtocolConfig`:
+Netty supports configuring `ApplicationProtocolConfig`:
 
 ~~~java
 import io.netty.handler.codec.http2.Http2FrameCodecBuilder;
@@ -470,7 +470,7 @@ static SslContext h2ServerContext(
 }
 ~~~
 
-Đoạn code cấu hình negotiation, **chưa xây toàn bộ HTTP/2 pipeline**. Ở Netty, sau handshake có thể dùng `ApplicationProtocolNegotiationHandler` để chọn `Http2FrameCodec` hoặc `HttpServerCodec` đúng protocol:
+This snippet configures negotiation only and **does not build a full HTTP/2 pipeline**. In Netty, use `ApplicationProtocolNegotiationHandler` after the handshake to install `Http2FrameCodec` or `HttpServerCodec` for the selected protocol:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -495,7 +495,7 @@ final class AlpnRouter extends ApplicationProtocolNegotiationHandler {
                     Http2FrameCodecBuilder.forServer().build());
 
             // Production: add multiplexing + stream handlers
-            // ở vị trí phù hợp trước khi nhận request.
+            // in proper order before accepting requests.
             return;
         }
 
@@ -513,21 +513,21 @@ final class AlpnRouter extends ApplicationProtocolNegotiationHandler {
 }
 ~~~
 
-Đây là **mẫu chọn codec**, chưa phải full HTTP/2/HTTP/1.1 server: cần stream multiplexing, handlers và protocol policy phù hợp. `ApplicationProtocolNegotiationHandler` phải đứng sau `SslHandler` trên inbound path, và không được gửi HTTP response trước khi biết protocol đã được thương lượng.
+This is a **codec-selection sketch**, not a full HTTP/2/HTTP/1.1 server: stream multiplexing, handlers, and protocol policies are still required. `ApplicationProtocolNegotiationHandler` must follow `SslHandler` on the inbound path, and HTTP responses must never be sent before protocol negotiation finishes.
 
-### Không chỉ kiểm tra isAvailable
+### Do Not Check `isAvailable` Alone
 
-- JDK 17 có JSSE/ALPN tiêu chuẩn, nhưng provider/config cụ thể vẫn quyết định khả năng.
-- Native library cũ có thể thiếu version/protocol/cipher mà service yêu cầu.
-- Hai provider có thể có danh sách cipher suites, defaults và behavior khác nhau.
-- HTTP/2 có quy tắc TLS/cipher/h2 negotiation; không để fallback tạo connection “TLS có rồi thì cứ gửi HTTP/2” sai giao thức.
-- **ALPN negotiation success** không thay authorization và cũng không bảo đảm HTTP/2 codec được cài đúng.
+- JDK 17 includes standard JSSE/ALPN, yet actual providers and configs determine capabilities.
+- Older native libraries may lack TLS versions, protocols, or ciphers required by the service.
+- Providers differ in cipher suite lists, defaults, and behavioral quirks.
+- HTTP/2 imposes specific TLS/cipher/h2 negotiation rules; never let a fallback create a mismatched connection assuming "TLS works so send HTTP/2 anyway."
+- **ALPN negotiation success** neither substitutes for authorization nor guarantees the HTTP/2 codec was wired properly.
 
-Ví dụ nếu server yêu cầu HTTP/2-only nhưng `AlpnRouter` mặc định fallback `http/1.1`, policy đang cho phép một giao thức khác mong muốn. Dùng configuration rõ ràng và reject nếu protocol khác với yêu cầu của endpoint.
+For example, if a server requires HTTP/2-only yet `AlpnRouter` defaults to `http/1.1` fallback, policy permits an unintended protocol. Use explicit configuration and reject mismatched negotiated protocols.
 
-## 10. SNI: chọn chứng chỉ theo hostname, không theo IP socket
+## 10. SNI: Selecting Certificates by Hostname, Not Socket IP
 
-Khi một listener HTTPS phục vụ nhiều domain, server có thể dùng **SNI (Server Name Indication)** trong ClientHello để chọn `SslContext`/chứng chỉ phù hợp. Netty có `SniHandler` với domain mapping.
+When an HTTPS listener serves multiple domains, the server can inspect **SNI (Server Name Indication)** in `ClientHello` to select the right `SslContext`/certificate. Netty provides `SniHandler` with domain mapping.
 
 ~~~text
 Client connects TCP to 203.0.113.10:443
@@ -548,9 +548,9 @@ SniHandler
 TLS handshake / ALPN / application pipeline
 ~~~
 
-SNI **không phải authentication**, và client có thể tự khai báo SNI. Nó giúp server chọn chứng chỉ và cấu hình TLS cho domain, nhưng authorization của HTTP request vẫn phải được thực hiện theo authenticated identity/Host policy.
+SNI **is not authentication**, and clients can supply arbitrary SNI values. It lets the server select certificates and TLS settings per domain, while HTTP request authorization must still validate authenticated identity and `Host` policy.
 
-Một mẫu cấu hình:
+Example configuration:
 
 ~~~java
 import io.netty.handler.ssl.SniHandler;
@@ -570,18 +570,18 @@ static SniHandler newSniHandler(
 }
 ~~~
 
-Nếu dùng SNI, thường đặt `SniHandler` ở đầu pipeline **thay cho một `SslHandler` cố định ban đầu**, vì nó sẽ chọn context và lắp SSL handler trong quá trình xử lý ClientHello. Không lắp cả `SslHandler` cố định và `SniHandler` cho cùng TLS layer một cách chồng chéo.
+When using SNI, place `SniHandler` at the head of the pipeline **in place of an initial fixed `SslHandler`**, as it selects the context and replaces itself with the corresponding `SslHandler` after reading `ClientHello`. Never stack both a fixed `SslHandler` and `SniHandler` redundantly for the same TLS layer.
 
-**Vòng đời quan trọng:** mapping giữ các contexts nhiều Channel sử dụng. Nếu dùng `OPENSSL_REFCNT`, không release context trong mapping khi vẫn còn kết nối hoặc handshake sử dụng. Khi xoay chứng chỉ, tạo context mới, đổi mapping an toàn, drain references cũ và release theo ownership, không đổi private key đang dùng dưới chân engine.
+**Critical lifecycle rule:** the mapping holds contexts shared across many Channels. With `OPENSSL_REFCNT`, never release a context in the mapping while active connections or handshakes still use it. During certificate rotation, build a new context, swap the mapping safely, drain old references, and release by ownership rather than mutating keys underneath live engines.
 
-## 11. TLS client: trust chain và hostname verification
+## 11. TLS Client: Trust Chain and Hostname Verification
 
-Với HTTPS/TLS client, chỉ **mã hóa** dữ liệu mà không xác thực certificate/hostname có thể cho phép man-in-the-middle. Phải làm cả hai:
+For HTTPS/TLS clients, **encrypting** data without verifying certificate and hostname leaves connections open to man-in-the-middle attacks. Both checks are required:
 
-1. Xác minh certificate chain tới trust anchors phù hợp.
-2. Xác minh certificate đúng **DNS hostname đích** mà application định kết nối.
+1. Verify the certificate chain back to appropriate trust anchors.
+2. Verify the certificate matches the **target DNS hostname** the application intends to contact.
 
-Khi dùng Netty client context:
+When building a Netty client handler:
 
 ~~~java
 import io.netty.handler.ssl.SslContext;
@@ -596,7 +596,7 @@ static SslHandler createVerifiedClientHandler(
         String expectedDnsHost,
         int port) {
 
-    // peerHost hỗ trợ SNI/host-bound TLS behavior.
+    // peerHost supports SNI/host-bound TLS behavior.
     SslHandler handler = clientContext.newHandler(
             allocator, expectedDnsHost, port);
 
@@ -608,32 +608,32 @@ static SslHandler createVerifiedClientHandler(
 }
 ~~~
 
-`expectedDnsHost` phải là host mục tiêu do ứng dụng tin cậy hoặc đã chọn theo policy, không phải một hostname tùy ý lấy từ response. Khi kết nối tới IP nhưng yêu cầu certificate cho DNS host, phải truyền đúng expected DNS host và điều phối connect address riêng. Việc SNI và endpoint identification được hỗ trợ trên native engine có thể phụ thuộc Netty/version, nên cần **test bằng certificate sai hostname với đúng provider**.
+`expectedDnsHost` must be the trusted or policy-selected target host, never an arbitrary hostname extracted from a response. When connecting to an IP while expecting a DNS certificate, pass the expected DNS host and supply the connect address separately. SNI and endpoint identification support on native engines can vary by Netty/provider version, so **test mismatched hostnames on the exact target provider**.
 
-Ví dụ tạo client context:
+Example client context:
 
 ~~~java
 SslContext clientContext = SslContextBuilder
         .forClient()
-        .sslProvider(SslProvider.JDK) // Hoặc native đã kiểm chứng.
+        .sslProvider(SslProvider.JDK) // Or verified native provider.
         .protocols("TLSv1.3", "TLSv1.2")
         .build();
 ~~~
 
-`forClient()` không tự chứng minh “hostname verification đã được bật” trên mọi API và provider. Hãy thiết lập endpoint identification, giữ host context đúng và test chứng chỉ mismatch. Không tắt hostname verification để xử lý một certificate hết hạn hoặc sai SAN; sửa certificate/trust policy thay vì làm client tin mọi peer.
+`forClient()` does not prove "hostname verification is enabled" across all APIs and providers. Configure endpoint identification, preserve host context, and test certificate mismatches. Never disable hostname verification to work around an expired or wrong-SAN certificate; fix the certificate or trust policy.
 
-### Không dùng InsecureTrustManagerFactory trong production
+### Never Use `InsecureTrustManagerFactory` in Production
 
 ~~~java
-// CỐ Ý KHÔNG DÙNG TRONG PRODUCTION:
+// INTENTIONALLY OMITTED IN PRODUCTION:
 // .trustManager(InsecureTrustManagerFactory.INSTANCE)
 ~~~
 
-Việc tin mọi certificate làm TLS chỉ còn mã hóa mà không xác thực server. Một attacker kiểm soát đường mạng có thể mạo danh endpoint với certificate bất kỳ. Với hệ thống nội bộ, hãy dùng CA nội bộ hoặc pin/trust policy được quản lý, không dùng trust-all.
+Trusting every certificate reduces TLS to unauthenticated encryption, allowing network attackers to impersonate endpoints with arbitrary certificates. For internal systems, use an internal CA or managed pinning/trust policy rather than trust-all.
 
-## 12. mTLS: xác thực client certificate qua TLS
+## 12. mTLS: Authenticating Client Certificates Over TLS
 
-Với **mutual TLS**, server ngoài việc trình certificate của mình còn yêu cầu client trình certificate hợp lệ. Netty `SslContextBuilder` hỗ trợ `ClientAuth.REQUIRE` cho server:
+With **mutual TLS**, in addition to presenting its own certificate, the server requires clients to present a valid certificate. Netty's `SslContextBuilder` supports `ClientAuth.REQUIRE` on servers:
 
 ~~~java
 import io.netty.handler.ssl.ClientAuth;
@@ -659,7 +659,7 @@ static SslContext mtlsServer(
 }
 ~~~
 
-Phía client cần certificate/key của mình để server xác minh:
+The client requires its own certificate and key for server verification:
 
 ~~~java
 static SslContext mtlsClient(
@@ -678,15 +678,15 @@ static SslContext mtlsClient(
 }
 ~~~
 
-Phải **xác minh subject/SAN/issuer của client certificate và ánh xạ tới principal/quyền cụ thể**. `ClientAuth.REQUIRE` không có nghĩa mọi certificate do CA nội bộ cấp đều có quyền gọi mọi API. Cần policy về certificate revocation, expiry, rotation, authorization và audit, tùy môi trường.
+You must **verify the client certificate's subject/SAN/issuer and map it to specific principals and permissions**. `ClientAuth.REQUIRE` does not mean every certificate signed by an internal CA can call every API. Policies are needed for revocation, expiration, rotation, authorization, and auditing.
 
-Trong hệ thống rất lớn, mTLS handshake có thêm CPU/certificate validation cost. Giới hạn handshake concurrency, timeout và logging để tránh connection flood; không chặn EventLoop bằng truy vấn DB đồng bộ khi xác minh identity.
+In large systems, mTLS handshakes add CPU and certificate validation cost. Bound handshake concurrency, timeouts, and logging to mitigate connection floods; never block the EventLoop with synchronous DB queries during identity checks.
 
-## 13. Ví dụ Netty 4.x: TLS echo server với provider xác định
+## 13. Netty 4.x Example: TLS Echo Server with Explicit Provider
 
-Ví dụ dùng Java 17 và Netty 4.x, cố ý bind **loopback** để minh họa lựa chọn provider mà không mở dịch vụ công cộng. Phần khởi tạo lấy `SslContext` từ `ServerTls.create(...)` ở mục 3; mỗi Channel có `SslHandler` riêng. Echo xử lý **TCP byte stream**, không giả định ranh giới message.
+This example uses Java 17 and Netty 4.x, intentionally binding **loopback** to illustrate provider selection without exposing a public service. Startup acquires `SslContext` via `ServerTls.create(...)` from section 3; each Channel gets its own `SslHandler`. The echo handles a **TCP byte stream** without assuming message boundaries.
 
-### 13.1. Quan sát handshake bằng user event
+### 13.1. Observing Handshakes via User Events
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -701,12 +701,12 @@ final class HandshakeObserver extends ChannelInboundHandlerAdapter {
 
         if (event instanceof SslHandshakeCompletionEvent tls) {
             if (!tls.isSuccess()) {
-                // Production: metric handshake failures theo reason code;
-                // log có sampling, không ghi secret hoặc private key.
+                // Production: record handshake failure metrics by reason code;
+                // log with sampling, never log secrets or private keys.
                 ctx.close();
             } else {
-                // TLS đã handshake xong. Application auth/authorization
-                // vẫn là bước độc lập, không tự động cấp quyền.
+                // TLS handshake finished. Application auth/authorization
+                // remains an independent step, not automatically granted.
             }
         }
 
@@ -715,11 +715,11 @@ final class HandshakeObserver extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-`SslHandshakeCompletionEvent` là tín hiệu TLS handshake, không phải HTTP request hợp lệ hay xác thực application user. Khi có mTLS, certificate có thể được xác minh bởi trust manager, nhưng server vẫn phải ánh xạ certificate identity thành principal có quyền phù hợp.
+`SslHandshakeCompletionEvent` signals TLS handshake completion, not a valid HTTP request or authenticated application user. Even with mTLS, a certificate validated by a trust manager must still be mapped to a principal with appropriate permissions.
 
-**Không dùng `sslHandler.handshakeFuture().sync()` trong EventLoop callback.** Nó có thể block chính thread cần nhận/gửi TLS handshake records. Dùng listener hoặc event bất đồng bộ; chỉ thread startup/control mới nên chờ `sync()` khi cần.
+**Never call `sslHandler.handshakeFuture().sync()` inside an EventLoop callback.** That can block the very thread driving handshake I/O. Use asynchronous listeners or events; only startup/control threads should await `sync()` when needed.
 
-### 13.2. Echo bytes với reference counting đúng
+### 13.2. Byte Echo with Proper Reference Counting
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -734,19 +734,19 @@ final class TlsByteStreamEcho
     protected void channelRead0(
             ChannelHandlerContext ctx, ByteBuf inbound) {
 
-        // Auto-release inbound sau callback.
-        // Retained view sống độc lập đủ lâu cho outbound write.
+        // inbound is auto-released after callback.
+        // Retained view outlives callback for outbound write.
         ctx.writeAndFlush(inbound.retainedDuplicate())
                 .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
     }
 }
 ~~~
 
-TLS record boundaries không trở thành message boundaries của ứng dụng. Handler trên echo những bytes nhận được qua TLS; nếu muốn gửi gói ứng dụng có length prefix, hãy đặt frame decoder/encoder **sau `SslHandler`**.
+TLS record boundaries do not become application message boundaries. This handler echoes raw bytes received over TLS; to send length-prefixed application messages, place frame decoders/encoders **after `SslHandler`**.
 
-`SimpleChannelInboundHandler` auto-release inbound `ByteBuf`. `retainedDuplicate()` tăng reference để outbound write vẫn hợp lệ; không tự release retained view ngay sau `writeAndFlush` vì ownership đã chuyển cho Netty outbound pipeline.
+`SimpleChannelInboundHandler` auto-releases inbound `ByteBuf`. `retainedDuplicate()` increments the reference count so the outbound write remains valid; do not release the retained view right after `writeAndFlush`, because ownership transferred to the Netty outbound pipeline.
 
-### 13.3. Bootstrap, handshake timeout và shutdown context
+### 13.3. Bootstrap, Handshake Timeout, and Context Shutdown
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -776,8 +776,8 @@ public final class TlsEchoServer {
                     "Need certificate-chain.pem and private-key.pem");
         }
 
-        // Baseline JDK: không đòi netty-tcnative.
-        // Với native-required, gọi selectProvider(...) và fail-fast.
+        // JDK baseline: does not require netty-tcnative.
+        // For native-required, call selectProvider(...) and fail-fast.
         SslProvider provider = SslProvider.JDK;
 
         SslContext tlsContext = ServerTls.create(
@@ -812,7 +812,7 @@ public final class TlsEchoServer {
                         }
                     })
                     .bind("127.0.0.1", 8443)
-                    .sync()  // Chỉ chờ tại startup/main thread.
+                    .sync()  // Wait only on startup/main thread.
                     .channel();
 
             System.out.println("TLS echo: 127.0.0.1:8443");
@@ -822,29 +822,29 @@ public final class TlsEchoServer {
                 listener.close().sync();
             }
 
-            // Child Channels phải kết thúc trước khi release
-            // context native có refcount.
+            // Child Channels must finish before releasing
+            // ref-counted native contexts.
             clients.close().awaitUninterruptibly();
             boss.shutdownGracefully().sync();
             workers.shutdownGracefully().sync();
 
             // JDK/plain objects: no-op; OPENSSL_REFCNT:
-            // context owner release đúng một lần.
+            // context owner releases exactly once.
             ReferenceCountUtil.release(tlsContext);
         }
     }
 }
 ~~~
 
-Đây là **mẫu học tập**, không phải server production hoàn chỉnh. Nó chưa có application auth, connection/handshake quota, bounded application queue hoặc graceful business drain. `ChannelGroup.close().awaitUninterruptibly()` dùng ở startup/control thread, không đặt trong EventLoop callback.
+This is a **learning pattern**, not a complete production server. It omits application auth, connection/handshake quotas, bounded application queues, and graceful business draining. `ChannelGroup.close().awaitUninterruptibly()` runs on the startup/control thread, never inside an EventLoop callback.
 
-`SslContext` được tạo **một lần ở startup**, tái sử dụng bởi nhiều Channel. `SslHandler`/engine được tạo **riêng cho từng child Channel** vì chứa TLS session state và negotiated keys. Không khởi tạo context riêng cho mỗi accept; thao tác đó tốn CPU/native memory và khó cleanup.
+`SslContext` is built **once at startup** and reused by many Channels. `SslHandler`/engines are created **per child Channel** because they store TLS session state and negotiated keys. Never build a fresh context per accept; doing so wastes CPU/native memory and complicates cleanup.
 
-Nếu dùng `OPENSSL_REFCNT`, lifecycle phải được kiểm chứng theo đúng Netty version; `ReferenceCountUtil.release(context)` không tự giải quyết việc một Channel vẫn giữ tham chiếu. Với SNI mapping và hot reload certificate, có thể có nhiều generations của context cùng tồn tại; release từng generation khi không còn Channel nào dùng nó.
+With `OPENSSL_REFCNT`, verify lifecycle semantics against your exact Netty version; `ReferenceCountUtil.release(context)` does not protect you if a Channel still holds a reference. With SNI mappings and certificate hot-reload, multiple context generations may coexist; release each generation only once zero Channels remain on it.
 
-## 14. Handshake timeout, close_notify và hủy kết nối
+## 14. Handshake Timeouts, `close_notify`, and Connection Teardown
 
-TLS handshake có thể bị kéo dài bởi client mạng chậm, máy bị overload hoặc người gửi ác ý. Một TLS connection chưa hoàn tất vẫn tiêu thụ TCP socket, Channel, state và CPU.
+TLS handshakes can stall due to slow networks, overloaded hosts, or malicious clients. An incomplete TLS connection still consumes a TCP socket, Channel, state, and CPU.
 
 ~~~text
 TCP accept
@@ -855,7 +855,7 @@ Admission (global/per-source quota)
     v
 SslHandler handshake
     |
-    +---- fail / timeout ----> close Channel, trả quota lease
+    +---- fail / timeout ----> close Channel, return quota lease
     |
     +---- success ----------> protocol/ALPN, user authentication
     |
@@ -869,40 +869,40 @@ TLS close_notify / transport close
 ChannelInactive -> cleanup
 ~~~
 
-Nên có **giới hạn số concurrent handshakes**, timeout và rate limit trước khi thực hiện công việc như mTLS authorization hoặc query backend. `ssl.setHandshakeTimeoutMillis(10_000)` trong ví dụ chỉ là ngưỡng minh họa, cần điều chỉnh theo RTT và SLA. Không dùng timeout như một cách thay thế resource budgets.
+Enforce **concurrent handshake limits**, timeouts, and rate limits before performing heavy work like mTLS authorization or backend queries. `ssl.setHandshakeTimeoutMillis(10_000)` here is illustrative and should be tuned to RTT and SLAs. Never treat timeouts as a substitute for resource budgets.
 
-### TLS close_notify không phải chỉ TCP close
+### TLS `close_notify` Is Not Just TCP Close
 
-TLS có `close_notify` để báo kết thúc dữ liệu đã mã hóa. `SslHandler` quản lý TLS record/engine shutdown tùy Netty/provider; gọi `ctx.close()` ở application level không nên bị hiểu là luôn hoàn tất một close-notify exchange lý tưởng.
+TLS defines `close_notify` to signal the end of encrypted data. `SslHandler` manages TLS record/engine shutdown depending on Netty and provider behavior; calling `ctx.close()` at the application layer should not be assumed to always complete an ideal `close_notify` exchange.
 
-Với normal shutdown, hãy xác định hành vi drain, pending writes, close_notify flush deadline và peer read timeout. Với fatal security/protocol error có thể đóng nhanh hơn. Không tự ghi các bytes TLS alert trong business handler và không chờ TLS close future trên EventLoop.
+For normal shutdown, define behavior for draining, pending writes, `close_notify` flush deadlines, and peer read timeouts. For fatal security/protocol errors, connections can close faster. Never write raw TLS alert bytes from business handlers, and never wait synchronously on a TLS close future inside the EventLoop.
 
-### Error event không phải luôn một cuộc tấn công
+### Error Events Are Not Always Attacks
 
-Handshake failure có thể do certificate hết hạn, SAN sai, mTLS thiếu client cert, cipher/protocol mismatch, ALPN bất tương thích, plaintext gửi vào TLS port hoặc abrupt disconnect. Phân loại lỗi với metrics/log sampling; đừng coi mọi failure là malicious để rồi vô tình chặn client hợp lệ.
+Handshake failures can result from expired certificates, wrong SANs, missing mTLS client certs, cipher/protocol mismatches, incompatible ALPN, plaintext sent to a TLS port, or abrupt disconnects. Classify errors with metrics and sampled logs; do not treat every failure as malicious and accidentally block legitimate clients.
 
-## 15. Hiệu năng và memory: native có nhanh hơn JSSE không?
+## 15. Performance and Memory: Is Native Faster Than JSSE?
 
-**Không có câu trả lời chung.** Native OpenSSL/BoringSSL có thể mang lợi thế ở một số workload; JDK/JIT/hardware crypto hiện đại cũng có thể cho hiệu năng tốt. Các yếu tố quan trọng:
+**There is no universal answer.** Native OpenSSL/BoringSSL can offer advantages on some workloads; modern JDKs/JIT/hardware crypto can also perform very well. Key factors include:
 
-| Biến số | Ảnh hưởng |
+| Variable | Impact |
 |---|---|
-| TLS 1.2/1.3 và cipher | Đường code handshake/record khác nhau |
-| CPU hỗ trợ AES-NI/ARM crypto | AES-GCM vs ChaCha20 có trade-off khác |
-| RSA/ECDSA và certificate chain | Chi phí ký/xác minh handshake |
-| Số concurrent handshakes | CPU burst, native state, latency |
-| Connection lifetime | Chi phí handshake có được amortize không |
-| TLS record/message size | Nhiều record nhỏ tạo overhead |
-| JDK/provider/native version | Intrinsics, bugs, feature support |
-| Heap vs direct ByteBuf | Memory copy/allocator pressure |
-| EventLoop count | Lịch chạy và contention |
-| Network RTT/bandwidth | Bottleneck có thể không ở TLS |
-| ALPN/http2 multiplexing | Nhiều streams cùng connection |
-| mTLS/rotation | Trust validation và cert lifecycle |
+| TLS 1.2/1.3 and ciphers | Different handshake and record code paths |
+| CPU AES-NI/ARM crypto support | AES-GCM vs. ChaCha20 have different trade-offs |
+| RSA/ECDSA and certificate chain | Handshake signing/verification cost |
+| Concurrent handshakes | CPU bursts, native state, latency |
+| Connection lifetime | Whether handshake cost amortizes |
+| TLS record/message size | Many small records increase overhead |
+| JDK/provider/native versions | Intrinsics, bugs, feature support |
+| Heap vs. direct `ByteBuf` | Memory copy and allocator pressure |
+| EventLoop count | Scheduling and contention |
+| Network RTT/bandwidth | Bottleneck may not be TLS at all |
+| ALPN/http2 multiplexing | Multiple streams per connection |
+| mTLS/rotation | Trust validation and certificate lifecycle |
 
-Cần benchmark **cùng protocol, cipher, payload mix và môi trường**. Không so “JSSE trên laptop debug” với “OpenSSL trên production build”.
+Benchmark using **identical protocols, ciphers, payload mixes, and environments**. Never compare "JSSE on a debug laptop" against "OpenSSL in a production build."
 
-### Memory không chỉ có heap
+### Memory Is Not Just Heap
 
 ~~~text
 TLS server process memory
@@ -916,17 +916,17 @@ TLS server process memory
   +--> Application queues and backend buffers
 ~~~
 
-`-Xmx` không giới hạn toàn bộ native/direct memory. Trong container, process có thể bị OOMKilled khi RSS vượt memory limit dù Java heap chưa đầy. Theo dõi active TLS Channels, heap/direct/native allocations, allocator pools, RSS, EventLoop lag và outbound pending bytes.
+`-Xmx` does not cap native/direct memory. In containers, processes can be `OOMKilled` when RSS exceeds the memory limit even while Java heap remains mostly free. Monitor active TLS Channels, heap/direct/native allocations, allocator pools, RSS, EventLoop lag, and outbound pending bytes.
 
-### Backpressure vẫn cần sau khi bật TLS
+### Backpressure Is Still Required After Enabling TLS
 
-`Channel.isWritable()` và `WriteBufferWaterMark` có thể báo áp lực outbound Netty, nhưng không tự ngăn application tạo triệu `ByteBuf` trước khi kiểm tra. Dùng bounded producer queues và giới hạn request/work-in-flight. TLS records có overhead; số plaintext bytes, ciphertext bytes và bytes trong socket buffer là các số đo khác nhau.
+`Channel.isWritable()` and `WriteBufferWaterMark` signal Netty outbound buffer pressure, yet do not automatically stop the application from allocating millions of `ByteBuf`s before checking. Use bounded producer queues and cap in-flight requests/work. TLS records add overhead; plaintext bytes, ciphertext bytes, and socket buffer bytes are distinct measurements.
 
-**Không block EventLoop** bằng `handshakeFuture().sync()`, JDBC blocking hay file I/O khi khởi tạo SSL contexts per Channel. Với delegated tasks của JSSE, cấu hình executor/Netty API theo đúng version, có giới hạn và giữ handshake ordering.
+**Never block the EventLoop** with `handshakeFuture().sync()`, blocking JDBC, or file I/O when initializing per-Channel SSL contexts. For JSSE delegated tasks, configure executors/Netty APIs appropriately for your version with bounded queues while preserving handshake ordering.
 
-## 16. Công cụ chẩn đoán native TLS ở runtime
+## 16. Runtime Diagnostic Tools for Native TLS
 
-Để xác minh runtime chứ không chỉ Maven classpath, dùng `OpenSsl.isAvailable()` và `OpenSsl.unavailabilityCause()`.
+To verify the runtime rather than just the Maven classpath, use `OpenSsl.isAvailable()` and `OpenSsl.unavailabilityCause()`.
 
 ~~~java
 import io.netty.handler.ssl.OpenSsl;
@@ -955,31 +955,31 @@ public final class NativeTlsProbe {
 }
 ~~~
 
-Nên chạy probe **trong final image/JAR và entrypoint production**. Không chỉ chạy trong IDE, nơi classpath, OS và native loader environment có thể khác hoàn toàn. `OpenSsl.isAvailable()` kiểm tra provider chung, **chưa** chứng minh TLS 1.3, ALPN, cipher suite hoặc certificate/key cụ thể đều dùng được.
+Run this probe **inside the final image/JAR and production entrypoint**. Do not test only in the IDE, where classpath, OS, and native loader environments can differ completely. `OpenSsl.isAvailable()` verifies the overall provider, **not** that TLS 1.3, ALPN, specific cipher suites, or specific certificates/keys work.
 
-| Hiện tượng | Nguyên nhân có thể | Xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| `OpenSsl.isAvailable() == false` | JNI artifact thiếu/incompatible/loader error | Xem unavailability cause, classifier và image |
-| `UnsatisfiedLinkError` | Native binary hoặc dependency không load | Kiểm tra architecture, ABI, loader paths |
-| `GLIBC_... not found` | Image libc không khớp binary | Dùng image/native build tương thích |
-| Wrong ELF class/machine | JDK/native không cùng 32/64-bit hoặc CPU | Align architecture/image/classifier |
-| `Permission denied` khi load | File extraction/workdir/noexec restriction | Cấu hình workdir và quyền tối thiểu |
-| Classpath có nhiều Netty/tcnative versions | Linkage/ABI conflict | Pin/exclude dependencies rõ |
-| `SslContextBuilder.build()` thất bại | Key/cert/cipher/protocol/provider mismatch | Kiểm tra cấu hình và khả năng provider |
-| Native available trong IDE, false trong Docker | Artifact/image/runtime khác nhau | Test final artifact trong container |
-| TLS handshake báo `handshake_failure` | Cert/mTLS/cipher/protocol/ALPN mismatch | Test peer/provider thực, diagnostics sampled |
-| Native bật rồi RSS tăng mạnh | SSL state/queues/allocator/reference leak | Đo active Channels, direct/native/RSS và cleanup |
-| h2 không được negotiate | ALPN hoặc peer protocol config sai | Kiểm tra ALPN result và routing |
+| `OpenSsl.isAvailable() == false` | Missing/incompatible JNI artifact or loader error | Inspect unavailability cause, classifier, and image |
+| `UnsatisfiedLinkError` | Native binary or dependency failed to load | Check architecture, ABI, loader paths |
+| `GLIBC_... not found` | Image libc incompatible with binary | Use matching image or native build |
+| Wrong ELF class/machine | JDK/native mismatch in 32/64-bit or CPU | Align architecture, image, and classifier |
+| `Permission denied` on load | File extraction/workdir/`noexec` restriction | Configure workdir and minimal permissions |
+| Multiple Netty/tcnative versions on classpath | Linkage/ABI conflict | Pin/exclude dependencies cleanly |
+| `SslContextBuilder.build()` fails | Key/cert/cipher/protocol/provider mismatch | Check config and provider capabilities |
+| Native available in IDE, false in Docker | Different artifacts/images/runtimes | Test final artifact inside container |
+| TLS handshake reports `handshake_failure` | Cert/mTLS/cipher/protocol/ALPN mismatch | Test real peer/provider with sampled diagnostics |
+| RSS spikes after enabling native | SSL state/queues/allocator/reference leak | Measure active Channels, direct/native/RSS, and cleanup |
+| `h2` fails to negotiate | ALPN or peer protocol misconfiguration | Inspect ALPN result and routing |
 
-### Không sửa native load failure bằng cách nới lỏng TLS
+### Never Fix Native Load Failures by Weakening TLS
 
-Không tắt hostname verification, dùng trust-all, hạ xuống SSLv3/TLSv1, chuyển TLS listener thành plaintext hoặc tải `libssl.so` từ nguồn không xác thực. Phải sửa binary/ABI/loader hoặc policy fallback được phê duyệt và kiểm thử.
+Never disable hostname verification, use trust-all, downgrade to SSLv3/TLSv1, switch a TLS listener to plaintext, or pull `libssl.so` from untrusted sources. Fix the binary/ABI/loader issue or apply an approved, tested fallback policy.
 
-Nếu chỉ JDK provider được phép, **không cần** thêm tcnative để có TLS. Nếu native-required, fail-fast tại startup và báo rõ dependency/runtime issue thay vì fallback lặng lẽ.
+If only the JDK provider is permitted, you **do not need** `tcnative` for TLS. If native is required, fail fast at startup reporting the exact dependency/runtime issue instead of silently falling back.
 
-## 17. Kiểm thử chọn provider bằng JUnit 5
+## 17. Testing Provider Selection with JUnit 5
 
-Tách policy selection khỏi business server để xác minh dễ dàng:
+Separate policy selection from the business server for straightforward verification:
 
 ~~~java
 import io.netty.handler.ssl.OpenSsl;
@@ -991,14 +991,14 @@ import static org.junit.jupiter.api.Assertions.*;
 class TlsProviderSelectionTest {
 
     @Test
-    void jdkOnlyKhongCanNative() {
+    void jdkOnlyDoesNotRequireNative() {
         assertEquals(
                 SslProvider.JDK,
                 selectProvider(TlsMode.JDK_ONLY));
     }
 
     @Test
-    void nativeRequiredPhaiAvailableHoacFail() {
+    void nativeRequiredMustBeAvailableOrFail() {
         if (OpenSsl.isAvailable()) {
             assertEquals(
                     SslProvider.OPENSSL,
@@ -1011,7 +1011,7 @@ class TlsProviderSelectionTest {
     }
 
     @Test
-    void nativePreferredFallbackTheoPolicy() {
+    void nativePreferredFallsBackPerPolicy() {
         assertEquals(
                 OpenSsl.isAvailable()
                     ? SslProvider.OPENSSL
@@ -1021,9 +1021,9 @@ class TlsProviderSelectionTest {
 }
 ~~~
 
-`TlsMode` và `selectProvider(...)` là khai báo ở mục 3; khi đưa vào project cần đặt chúng trong class/helper có visibility phù hợp. Test trên xác minh policy, **không** chứng minh native engine handshake được với certificate thật.
+`TlsMode` and `selectProvider(...)` were declared in section 3; when integrating into a project, place them in a class/helper with suitable visibility. This test validates policy logic, **not** that the native engine can handshake with real certificates.
 
-### 17.1. Tạo JDK SslContext trong test
+### 17.1. Building a JDK SslContext in Tests
 
 ~~~java
 import io.netty.buffer.UnpooledByteBufAllocator;
@@ -1040,7 +1040,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class JdkTlsContextTest {
 
     @Test
-    void jdkProviderTaoServerEngine() throws Exception {
+    void jdkProviderBuildsServerEngine() throws Exception {
         SelfSignedCertificate cert =
                 new SelfSignedCertificate("localhost");
 
@@ -1066,11 +1066,11 @@ class JdkTlsContextTest {
 }
 ~~~
 
-`SelfSignedCertificate` chỉ thích hợp cho test/demo; test có thể phụ thuộc khả năng tạo certificate của JDK hoặc thư viện test/provider hiện diện. Trong production cần certificate chain/CA đúng và secret management. Đây là test xây context/engine, **chưa** chạy TLS handshake.
+`SelfSignedCertificate` is suitable only for tests/demos; tests using it may depend on JDK certificate-generation capabilities or available test providers. Production requires proper CA/certificate chains and secrets management. This tests context/engine construction and **does not** execute a TLS handshake.
 
-### 17.2. EmbeddedChannel test handshake state, không giả mạo đã test cryptography
+### 17.2. Testing Handshake State with EmbeddedChannel Without Pretending to Test Cryptography
 
-Có thể unit-test logic ứng dụng sau handshake bằng một gate:
+You can unit-test post-handshake application logic with a gate:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -1121,7 +1121,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class TlsReadyGateTest {
 
     @Test
-    void dataTruocHandshakeBiRelease() {
+    void dataBeforeHandshakeIsReleased() {
         EmbeddedChannel ch =
                 new EmbeddedChannel(new TlsReadyGate());
         ByteBuf input =
@@ -1137,7 +1137,7 @@ class TlsReadyGateTest {
     }
 
     @Test
-    void dataSauHandshakeDuocForward() {
+    void dataAfterHandshakeIsForwarded() {
         EmbeddedChannel ch =
                 new EmbeddedChannel(new TlsReadyGate());
 
@@ -1158,7 +1158,7 @@ class TlsReadyGateTest {
     }
 
     @Test
-    void handshakeFailureDongChannel() {
+    void handshakeFailureClosesChannel() {
         EmbeddedChannel ch =
                 new EmbeddedChannel(new TlsReadyGate());
 
@@ -1175,168 +1175,167 @@ class TlsReadyGateTest {
 }
 ~~~
 
-Test tự phát `SslHandshakeCompletionEvent`, nên **không** kiểm chứng wire TLS, native loader, cipher hoặc certificate verification. Nó kiểm tra application event handling/ownership. Trong pipeline thật, `SslHandler` thường chỉ đưa plaintext lên business handler sau handshake; gate ở đây bổ sung defense-in-depth và test lifecycle.
+These tests fire synthetic `SslHandshakeCompletionEvent` instances and therefore **do not** verify wire TLS, native loaders, ciphers, or certificate validation. They verify application event handling and ownership. In a real pipeline, `SslHandler` normally forwards plaintext to business handlers only after the handshake; this gate adds defense-in-depth and lifecycle testability.
 
-## 18. Integration test TLS thật: JDK và OpenSSL interop
+## 18. Real TLS Integration Tests: JDK and OpenSSL Interop
 
-Một test loopback cần:
+A loopback test should:
 
-1. Tạo server certificate có SAN đúng hostname thử nghiệm (`localhost`).
-2. Server dùng `SslContext` với provider cần kiểm tra.
-3. Client có trust roots tương ứng, **không dùng trust-all**.
-4. Client truyền expected DNS host vào `newHandler(alloc, host, port)` và bật `HTTPS` endpoint identification theo API/provider thực tế.
-5. Chờ `SslHandshakeCompletionEvent` hoặc handshake future bất đồng bộ.
-6. Sau success gửi application bytes và xác minh echo/HTTP response.
-7. Test wrong hostname, unknown CA, expired certificate, missing mTLS client cert — phải fail an toàn.
-8. Test ALPN chọn `h2`/`http/1.1` và pipeline routing sau handshake.
-9. Test SNI chọn certificate đúng khi listener đa domain.
-10. Test handshake timeout, abrupt disconnect và cleanup native context.
-11. Test hai chiều TLS 1.2/1.3, cipher mà policy cho phép.
-12. Chạy trong **final JAR/container**, trên OS/CPU architecture thực tế.
+1. Generate a server certificate with SAN matching the test hostname (`localhost`).
+2. Configure the server `SslContext` with the provider under test.
+3. Configure the client with matching trust roots—**never trust-all**.
+4. Pass the expected DNS host to client `newHandler(alloc, host, port)` and enable `HTTPS` endpoint identification per actual API/provider support.
+5. Wait asynchronously for `SslHandshakeCompletionEvent` or handshake future.
+6. After success, send application bytes and verify echo/HTTP responses.
+7. Test wrong hostname, unknown CA, expired certificate, and missing mTLS client cert—confirming safe failure.
+8. Test ALPN choosing `h2`/`http/1.1` and post-handshake pipeline routing.
+9. Test SNI selecting the right certificate on a multi-domain listener.
+10. Test handshake timeouts, abrupt disconnects, and native context cleanup.
+11. Test bidirectional TLS 1.2/1.3 and policy-allowed ciphers.
+12. Run inside the **final JAR/container** on the actual target OS/CPU architecture.
 
-| Server | Client | Ý nghĩa |
+| Server | Client | Purpose |
 |---|---|---|
-| JDK | JDK | Baseline về trust, hostname, cipher |
-| Native | JDK | Interop OpenSSL/BoringSSL ↔ JSSE |
-| JDK | Native | Khả năng native client ALPN/SNI/hostname |
-| Native | Native | Kiểm tra native engine cả hai hướng |
+| JDK | JDK | Baseline for trust, hostname, ciphers |
+| Native | JDK | OpenSSL/BoringSSL ↔ JSSE interoperability |
+| JDK | Native | Native client ALPN/SNI/hostname behavior |
+| Native | Native | Native engine in both directions |
 | JDK/native + mTLS | JDK/native client cert | Certificate validation + authorization |
-| JDK/native + h2 | h2-capable client | ALPN result và HTTP/2 frames |
-| Bất kỳ | Wrong hostname/cert | Fail handshake đúng chính sách |
-| Bất kỳ | Client handshake chậm | Timeout và release resources |
+| JDK/native + `h2` | `h2`-capable client | ALPN result and HTTP/2 frames |
+| Any | Wrong hostname/cert | Handshake fails per policy |
+| Any | Slow-handshaking client | Timeout and resource release |
 
-Không dùng `OpenSsl.isAvailable()` làm thay thế cho những bài test này. Nó chỉ là bước kiểm tra đầu tiên; nhiều lỗi xảy ra khi tạo context, chọn cipher, verify chain hoặc bắt đầu TLS handshake thật.
+Never use `OpenSsl.isAvailable()` as a substitute for these tests. It is only the first check; many failures occur during context construction, cipher selection, chain verification, or real TLS handshakes.
 
-## 19. FIPS, secret management và native-image
+## 19. FIPS, Secret Management, and `native-image`
 
-### FIPS không tự động có chỉ vì dùng OpenSSL
+### FIPS Is Not Automatic Just Because You Use OpenSSL
 
-Nếu yêu cầu tuân thủ FIPS/crypto module certification, phải có chứng cứ về **module/build được chứng nhận**, version, approved mode, cryptographic boundary và algorithm policy. `SslProvider.OPENSSL` hay một artifact BoringSSL không tự bảo đảm tuân thủ FIPS.
+If FIPS compliance or certified crypto modules are required, you need evidence of a **certified module/build**, exact version, approved mode, cryptographic boundaries, and algorithm policies. Neither `SslProvider.OPENSSL` nor a BoringSSL artifact automatically guarantees FIPS compliance.
 
-Không dùng tên provider làm bằng chứng compliance. Với security invariant, chọn cấu hình/crypto module đã được xác nhận trong kiến trúc, fail startup nếu môi trường không phù hợp và ghi nhận audit evidence.
+Never use a provider name as compliance proof. For strict security invariants, use an architecturally approved crypto module/configuration, fail startup if the environment does not match, and record audit evidence.
 
-### Private keys, trust và rotation
+### Private Keys, Trust, and Rotation
 
-- Không commit private key vào repository/JAR.
-- Không log PEM, keystore password, token.
-- Dùng secret mount/HSM/keystore có quyền tối thiểu.
-- Tránh nạp private key mỗi connection.
-- Khi certificate/CA rotation, tạo context mới, thay mapping ở thời điểm có kiểm soát.
-- Giữ context cũ cho các Channel đang sử dụng, sau khi drain mới release native reference.
-- Kiểm tra cross-tenant boundaries của SNI/authorization.
-- Xác minh SAN và trust path bằng integration tests trước khi rollout.
+- Never commit private keys to repositories or JARs.
+- Never log PEMs, keystore passwords, or tokens.
+- Use secret mounts, HSMs, or keystores with least-privilege permissions.
+- Avoid loading private keys per connection.
+- On certificate/CA rotation, build a new context and swap mappings in a controlled manner.
+- Retain old contexts for active Channels and release native references only after draining.
+- Check cross-tenant boundaries for SNI and authorization.
+- Verify SANs and trust paths via integration tests before rollout.
 
-### Native-image khác netty-tcnative
+### `native-image` Differs from `netty-tcnative`
 
-`netty-tcnative` cung cấp JNI TLS provider cho ứng dụng JVM. `native-image` (AOT binary) là cơ chế build ứng dụng thành executable OS, có các hạn chế/điều kiện khác về reflection, resources và JNI. Hai khái niệm **không đồng nghĩa**; muốn dùng native OpenSSL trong native-image phải kiểm tra thêm support/toolchain/runtime của framework và Netty version.
+`netty-tcnative` supplies a JNI TLS provider for JVM applications. `native-image` (AOT binaries) compiles an application into an OS executable with distinct reflection, resource, and JNI requirements. The two concepts are **not synonymous**; using native OpenSSL inside `native-image` requires verifying framework and Netty-version support, toolchains, and runtime behavior separately.
 
-## 20. Case study: đổi Docker base image làm native TLS biến mất
+## 20. Case Study: Changing the Docker Base Image Made Native TLS Disappear
 
-Một service Netty dùng OpenSSL-based provider trên Linux. Đội vận hành chuyển container base image từ Debian/Ubuntu sang Alpine nhằm giảm dung lượng. CI vẫn build JAR thành công, nhưng pod mới báo:
+A Netty service used the OpenSSL-based provider on Linux. Operations switched the container base image from Debian/Ubuntu to Alpine to reduce image size. CI built the JAR cleanly, yet new pods reported:
 
 ~~~text
 Netty native TLS available: false
 UnsatisfiedLinkError: native library could not be loaded
 ~~~
 
-Nguyên nhân có thể:
+Likely causes:
 
-1. JAR và Java classes đều còn.
-2. Base image mới dùng **musl**, còn native library cũ yêu cầu **glibc**.
-3. JNI loader không nạp được binary hoặc phụ thuộc runtime.
-4. Nếu service có native-required policy, startup fail; nếu fallback không kiểm soát, provider có thể đổi âm thầm sang JDK.
-5. Khác provider có thể kéo theo khác biệt về ALPN/cipher/CPU/RSS.
+1. The JAR and Java classes are all still intact.
+2. The new base image uses **musl**, whereas the native library requires **glibc**.
+3. The JNI loader cannot load the binary or its runtime dependencies.
+4. With a `native-required` policy, startup fails; with an uncontrolled fallback, the provider may silently flip to JDK.
+5. Changing providers can shift ALPN, cipher, CPU, and RSS behavior.
 
-Cách khắc phục:
+Remediation:
 
-- Xác định architecture/ABI/libc của image mới.
-- Chọn binary/classifier hợp lệ hoặc quay lại image đã kiểm chứng.
-- Test `OpenSsl.isAvailable()` và handshake/ALPN trong final image.
-- Pin dependency versions và SBOM/certificate resources.
-- Không copy ngẫu nhiên `libssl.so`/`libc.so` vào container.
-- Dùng canary và readiness check cho chức năng TLS thật; không chỉ test TCP port mở.
-- Nếu fallback JDK được phép, ghi lại provider thực tế và đo tính tương đương chức năng/hiệu năng.
+- Identify the architecture, ABI, and libc of the new image.
+- Select a compatible binary/classifier or revert to a verified base image.
+- Test `OpenSsl.isAvailable()` and real handshakes/ALPN inside the final image.
+- Pin dependency versions and track SBOM/certificate resources.
+- Never randomly copy `libssl.so`/`libc.so` into containers.
+- Use canary deployments and readiness checks verifying real TLS functionality, not merely an open TCP port.
+- If JDK fallback is permitted, record the active provider and benchmark functional/performance equivalence.
 
-**Bài học:** thay Docker base image cũng là thay điều kiện vận hành của TLS provider, không chỉ thay dung lượng image.
+**Lesson:** changing a Docker base image changes the runtime operating conditions of your TLS provider, not merely image disk size.
 
-## 21. Anti-pattern thường gặp
+## 21. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Có tcnative JAR thì cho rằng native luôn chạy | JNI loader/ABI có thể fail | `OpenSsl.isAvailable()` trong final runtime |
-| Dùng Linux x86-64 native lib cho ARM64 | Architecture mismatch | Platform artifact/image đúng |
-| Dùng binary glibc trên musl không kiểm tra | Native load failure | Image hoặc build phù hợp |
-| Shade JAR và xóa `META-INF/native` | Resource loading lỗi | Giữ resources và test artifact cuối |
-| Hai bản Netty/tcnative trên classpath | ABI/linkage conflict | Align dependency management |
-| Native optional nhưng để fallback mập mờ | Môi trường khác hành vi | Chọn JDK_ONLY/NATIVE_REQUIRED/PREFERRED |
-| Dùng `OPENSSL_REFCNT` rồi không release | Native context leak | Owner release sau khi đóng Channels |
-| Release context ngay trong `initChannel` | Use-after-release khi handshake | Shared context lifecycle rõ |
-| Tạo `SslContext` per-connection | Tốn CPU/memory, khó cleanup | Tạo một lần/bootstrap hoặc theo generation |
-| Chia sẻ `SslHandler` giữa các Channel | Trộn TLS session state | Handler mới cho mỗi Channel |
-| Đặt HTTP codec trước TLS | Decode ciphertext thành HTTP | `SslHandler` đầu inbound pipeline |
-| Dùng trust-all để chữa lỗi certificate | MITM | Trust chain + hostname verification |
-| Có SNI là nghĩ đã auth user | SNI do client khai báo | App authentication/authorization |
-| mTLS cert hợp lệ là cho mọi quyền | Role/tenant không được kiểm | Mapping principal và ACL |
-| Chỉ đo heap khi dùng native SSL | Bỏ sót direct/native/RSS | Giám sát process memory |
-| Chặn EventLoop bằng handshakeFuture.sync() | Stall hoặc deadlock | Async listener/event |
-| Tưởng epoll tự cung cấp native SSL | Sai tầng dependency | Tcnative riêng |
-| Chọn OPENSSL là mặc nhiên FIPS | Không có evidence compliance | Module certification và approved mode |
-| Coi TLS handshake là business ACK | Sai semantics | Response/idempotency ở application |
-| Hạ TLS xuống protocol cũ vì handshake fail | Mất bảo mật | Sửa client/provider/cert hợp lệ |
+| Having `tcnative` JAR means native always works | JNI loader/ABI may fail | Check `OpenSsl.isAvailable()` in the final runtime |
+| Using Linux x86-64 native lib on ARM64 | Architecture mismatch | Match platform artifact and image |
+| Using a glibc binary on musl unchecked | Native load failure | Use matching image or build |
+| Shading JAR and stripping `META-INF/native` | Resource loading failure | Keep native resources and test final artifact |
+| Two Netty/tcnative versions on classpath | ABI/linkage conflict | Align dependency management |
+| Optional native with ambiguous fallback | Inconsistent behavior across environments | Choose `JDK_ONLY`/`NATIVE_REQUIRED`/`NATIVE_PREFERRED` explicitly |
+| Using `OPENSSL_REFCNT` without releasing | Native context memory leak | Owner releases after closing dependent Channels |
+| Releasing context right inside `initChannel` | Use-after-release during handshake | Maintain clear shared context lifecycle |
+| Building `SslContext` per connection | Wastes CPU/memory, hard to clean up | Build once at startup or per generation |
+| Sharing `SslHandler` across Channels | Corrupts/mixes TLS session state | New handler per Channel |
+| Placing HTTP codec before TLS | Decodes ciphertext as HTTP | `SslHandler` at head of inbound pipeline |
+| Using trust-all to fix certificate errors | MITM vulnerability | Proper trust chain + hostname verification |
+| Treating SNI as user authentication | SNI is client-supplied | Proper app authentication and authorization |
+| Granting all permissions for any valid mTLS cert | Role/tenant boundaries bypassed | Map principals and enforce ACLs |
+| Monitoring only heap when using native SSL | Misses direct/native/RSS growth | Monitor full process memory |
+| Blocking EventLoop with `handshakeFuture.sync()` | Stalls or deadlocks | Async listeners/events |
+| Assuming `epoll` brings native SSL automatically | Wrong dependency layer | Manage `tcnative` independently |
+| Treating `OPENSSL` as automatic FIPS compliance | Lacks compliance evidence | Certified module and approved mode |
+| Treating TLS handshake as business ACK | Broken semantics | Application responses and idempotency |
+| Downgrading TLS to legacy protocols on handshake fail | Loses security | Fix client/provider/valid certificates |
 
-## 22. Checklist triển khai
+## 22. Deployment Checklist
 
-- Đã chọn `SslProvider` rõ ràng và có fallback policy hợp lệ?
-- Đã kiểm tra `OpenSsl.isAvailable()` trong chính image cuối?
-- Đã kiểm tra certificate/key/trust phù hợp provider, hỗ trợ TLSv1.2/TLSv1.3 theo policy?
-- Có test ALPN h2, hostname verification và SNI nếu sử dụng?
-- Có mTLS test client certificate nếu yêu cầu?
-- Native classifier đúng OS/arch/ABI/libc?
-- `META-INF/native` còn trong final shaded/fat JAR?
-- Netty/tcnative versions có được pin và kiểm thử tương thích?
-- Container filesystem/loader permissions có đúng chính sách an toàn?
-- Có test cross-provider handshake trong image thật?
-- Có khởi tạo `SslContext` ở startup và `SslHandler` riêng mỗi Channel?
-- `SslHandler` có đứng trước application codec?
-- Nếu `OPENSSL_REFCNT`, ai release shared context và vào thời điểm nào?
-- Có handshake timeout, concurrent handshake limit và connection admission?
-- EventLoop có tránh blocking certificate/DB/file I/O?
-- Có bounded outbound producer/queue và backpressure?
-- Có monitor RSS, heap/direct/native, EventLoop latency và handshake failures?
-- Có quy trình certificate rotation/CA update và rollback?
-- Có SBOM/CVE scanning cho OpenSSL/BoringSSL/native distribution?
-- Có test close_notify/shutdown, disconnect giữa handshake và reference cleanup?
-- Nếu yêu cầu FIPS, có evidence compliance cụ thể?
-- Có canary rollout và alert khi provider/ALPN khác cấu hình dự kiến?
-- Không dùng trust-all hoặc tắt hostname validation ở production?
+- Is `SslProvider` chosen explicitly with an approved fallback policy?
+- Was `OpenSsl.isAvailable()` verified inside the exact final image?
+- Are certificates/keys/trust matched to the provider and supporting policy TLSv1.2/TLSv1.3?
+- Are ALPN `h2`, hostname verification, and SNI tested if used?
+- Are mTLS client certificate tests present if required?
+- Does the native classifier match OS/arch/ABI/libc?
+- Does `META-INF/native` remain intact in the final shaded/fat JAR?
+- Are Netty/`tcnative` versions pinned and compatibility-tested?
+- Do container filesystem and loader permissions comply with security policy?
+- Have cross-provider handshakes been tested in the real image?
+- Is `SslContext` initialized at startup with a dedicated `SslHandler` per Channel?
+- Does `SslHandler` precede application codecs?
+- If using `OPENSSL_REFCNT`, who releases the shared context and when?
+- Are handshake timeouts, concurrent handshake limits, and connection admission in place?
+- Does the EventLoop avoid blocking certificate/DB/file I/O?
+- Are outbound producers/queues bounded with backpressure?
+- Are RSS, heap/direct/native memory, EventLoop lag, and handshake failures monitored?
+- Are certificate rotation/CA updates and rollbacks defined?
+- Is SBOM/CVE scanning active for OpenSSL/BoringSSL/native distributions?
+- Are `close_notify`/shutdown, mid-handshake disconnects, and reference cleanup tested?
+- If FIPS is required, is concrete compliance evidence documented?
+- Are canary rollouts and alerts configured if provider/ALPN diverges from expectations?
+- Are trust-all and disabled hostname validation excluded from production?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **JSSE trong Netty là gì?** TLS dựa trên Java `SSLEngine`/security provider.
-2. **OpenSSL provider trong Netty được tích hợp qua đâu?** JNI/tcnative.
-3. **Chọn JDK provider có cần netty-tcnative không?** Không.
-4. **`OpenSsl.isAvailable()` phản ánh điều gì?** Native TLS provider đang khả dụng ở runtime.
-5. **Native available có đủ xác minh TLS 1.3/ALPN/cert support không?** Không.
-6. **BoringSSL-static có chạy trên mọi OS/arch không?** Không, vẫn cần binary/ABI tương thích.
-7. **Vì sao Alpine có thể gây lỗi với artifact Linux cũ?** Khác biệt musl/glibc.
-8. **Vì sao fat JAR có thể làm lỗi JNI?** Native resources bị lọc, relocate hoặc pack sai.
-9. **Native epoll có tự bật native TLS không?** Không.
-10. **Một `SslHandler` dùng chung nhiều Channels được không?** Không; TLS engine giữ state riêng.
-11. **`SslContext` có nên được build mỗi lần accept không?** Thông thường không.
-12. **`OPENSSL_REFCNT` cần chú ý gì?** Context ownership/refcount và thời điểm release.
-13. **ALPN làm gì?** Chọn application protocol như `h2` trong TLS handshake.
-14. **SNI có phải user authentication không?** Không.
-15. **Tại sao phải xác minh hostname ngoài certificate chain?** Để certificate đúng endpoint mong đợi.
-16. **mTLS có thay thế authorization không?** Không.
-17. **Trust-all có thể dùng production không?** Không.
-18. **`-Xmx` có giới hạn hết native SSL memory không?** Không.
-19. **Handshake timeout có thay global connection quota không?** Không.
-20. **Có thể đợi handshakeFuture.sync() trong EventLoop callback không?** Không.
-21. **`NioSocketChannel` có thể dùng OPENSSL không?** Có, native transport và native TLS độc lập.
-22. **OpenSSL có tự bảo đảm FIPS compliance không?** Không.
-23. **Native-image có phải netty-tcnative không?** Không, đây là hai cơ chế riêng.
-24. **Để xác minh cuối cùng native TLS trong Docker cần gì?** Availability probe, build context và handshake thật.
-25. **TLS write future thành công có chứng minh business transaction đã commit không?** Không.
+1. **What is JSSE in Netty?** TLS backed by Java's `SSLEngine`/security providers.
+2. **How is the OpenSSL provider integrated in Netty?** Via JNI/tcnative.
+3. **Does choosing the JDK provider require `netty-tcnative`?** No.
+4. **What does `OpenSsl.isAvailable()` tell you?** Whether the native TLS provider is available at runtime.
+5. **Does native availability prove TLS 1.3/ALPN/cert support works?** No.
+6. **Does `boringssl-static` run on every OS/arch?** No, matching binary/ABI compatibility is still required.
+7. **Why can Alpine break older Linux artifacts?** Differences between musl and glibc.
+8. **Why can fat JARs break JNI?** Native resources may be filtered, relocated, or packed improperly.
+9. **Does native `epoll` automatically enable native TLS?** No.
+10. **Can one `SslHandler` be shared across multiple Channels?** No; the TLS engine holds per-session state.
+11. **Should `SslContext` be built on every accept?** Normally no.
+12. **What requires attention with `OPENSSL_REFCNT`?** Context ownership/refcount and release timing.
+13. **What does ALPN do?** Selects an application protocol like `h2` during the TLS handshake.
+14. **Is SNI user authentication?** No.
+15. **Why verify hostnames beyond the certificate chain?** To confirm the certificate belongs to the expected endpoint.
+16. **Does mTLS replace authorization?** No.
+17. **Can trust-all ever be used in production?** No.
+18. **Does `-Xmx` cap all native SSL memory?** No.
+19. **Does a handshake timeout replace global connection quotas?** No.
+20. **Can you wait on `handshakeFuture.sync()` inside an EventLoop callback?** No.
+21. **Can `NioSocketChannel` use `OPENSSL`?** Yes, native transport and native TLS are independent.
+22. **Does OpenSSL automatically guarantee FIPS compliance?** No.
+23. **Is `native-image` the same as `netty-tcnative`?** No, they are two distinct mechanisms.
+24. **What is required for final verification of native TLS in Docker?** Availability probe, context build, and a real handshake.
+25. **Does a successful TLS write future prove a business transaction committed?** No.
 
-**Ghi nhớ:** Netty TLS dùng `SslContext` + `SslHandler` bất kể provider. **JSSE/JDK** thường đơn giản về native packaging; **OpenSSL/BoringSSL qua tcnative** đòi native artifact, version, OS/CPU/ABI/libc, loader và final container image tương thích. Một Maven dependency không chứng minh native TLS hoạt động: hãy kiểm tra `OpenSsl.isAvailable()`, xây context, thử ALPN/hostname/mTLS và chạy handshake thật trong chính artifact production. Không release `OPENSSL_REFCNT` trước khi Channel đã drain, không chặn EventLoop, không dùng trust-all hoặc giảm TLS security để khắc phục lỗi packaging, và luôn đo cả heap/direct/native/RSS khi thay provider.
-
+**Key takeaway:** Netty TLS uses `SslContext` + `SslHandler` regardless of provider. **JSSE/JDK** usually simplifies native packaging; **OpenSSL/BoringSSL via tcnative** requires compatible native artifacts, versions, OS/CPU/ABI/libc, loaders, and final container images. A Maven dependency alone does not prove native TLS works: check `OpenSsl.isAvailable()`, build contexts, test ALPN/hostname/mTLS, and run real handshakes inside the exact production artifact. Never release `OPENSSL_REFCNT` before Channels drain, never block the EventLoop, never use trust-all or weaken TLS to work around packaging bugs, and always monitor heap, direct, native, and RSS memory when changing providers.

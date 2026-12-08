@@ -1,92 +1,92 @@
-# Ordering, replay và idempotent consumer
+# Ordering, Replay, and Idempotent Consumers
 
-API bất đồng bộ thường nhận request, ghi một message vào broker rồi xử lý ở worker hoặc service khác. Cách làm này giúp tách tải và giảm thời gian chờ, nhưng cũng đưa vào các vấn đề mà request/response đồng bộ ít gặp hơn: message có thể đến trễ, sai thứ tự, được giao nhiều lần, consumer có thể crash giữa chừng hoặc một operator có thể replay dữ liệu cũ để khôi phục hệ thống. Nếu consumer xử lý cùng một message nhiều lần hoặc áp dụng event cũ sau event mới, dữ liệu nghiệp vụ có thể sai, thanh toán bị thực hiện trùng hoặc trạng thái tài nguyên bị quay ngược.
+Asynchronous APIs typically accept a request, write a message to a broker, and process it in another worker or service. This decouples load and reduces response latency, but introduces challenges less common in synchronous request/response flows: messages can arrive late, out of order, or multiple times; consumers can crash mid-processing; or an operator may replay historical data to recover a system. If a consumer processes the same message repeatedly or applies an older event after a newer one, business data can become corrupted, payments can be duplicated, or resource state can revert backward.
 
-**Ordering, replay và idempotent consumer** là ba phần liên quan của thiết kế xử lý message đáng tin cậy. Ordering xác định thứ tự nào cần được giữ; replay là khả năng phát lại message để phục hồi hoặc tái xử lý; idempotent consumer bảo đảm một message được giao lại hoặc phát lại không tạo side effect trùng ngoài ý muốn.
+**Ordering, replay, and idempotent consumers** are three interconnected aspects of reliable message processing. Ordering defines which sequence invariants must be preserved; replay is the controlled re-delivery of messages for recovery or reprocessing; and idempotent consumers ensure that redelivered or replayed messages do not cause unintended duplicate side effects.
 
-Trong phạm vi `SECURITY_API_SECURITY`, message phải được xem là một đầu vào không tin cậy cho đến khi xác minh producer, tính toàn vẹn, schema, tenant và quyền thực hiện action. Đảm bảo idempotency không thay authorization; một event hợp lệ về chữ ký vẫn có thể đã hết hiệu lực nghiệp vụ hoặc không còn được phép áp dụng. Mỗi consumer cần kiểm tra nguồn, phạm vi và trạng thái trước khi thay đổi dữ liệu.
+Within `SECURITY_API_SECURITY`, a message must be treated as untrusted input until producer identity, integrity, schema, tenant, and action authorization are verified. Idempotency does not replace authorization; a validly signed event may already be expired under business rules or no longer permitted. Every consumer must validate source, scope, and state before modifying data.
 
-## 1. Vì sao message có thể đến trễ, trùng hoặc sai thứ tự?
+## 1. Why Can Messages Arrive Late, Duplicated, or Out of Order?
 
-Broker và consumer thường ưu tiên khả năng chịu lỗi và thông lượng. Khi có retry, nhiều partition, nhiều worker hoặc mạng chập chờn, thứ tự quan sát ở consumer có thể khác thứ tự phát sinh ở producer.
+Brokers and consumers typically prioritize fault tolerance and throughput. When retries, multiple partitions, multiple workers, or flaky networks are involved, the order observed at a consumer may differ from the order emitted by producers.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Producer gửi message nhưng không nhận được ACK do timeout, nên gửi lại dù broker đã nhận message đầu tiên.
-- Broker giao lại message khi consumer xử lý xong nhưng crash trước khi ACK/commit offset.
-- Nhiều consumer cùng xử lý các message thuộc một aggregate.
-- Message được đưa vào retry queue hoặc dead-letter queue rồi quay lại sau message mới hơn.
-- Consumer xử lý song song và hoàn tất theo thứ tự khác với thứ tự nhận.
-- Network partition, broker failover hoặc rebalance làm thay đổi thời điểm giao message.
-- Một operator replay event cũ để khôi phục dữ liệu hoặc sửa lỗi.
-- Producer gửi event từ nhiều instance, đồng hồ khác nhau hoặc transaction commit không theo thứ tự timestamp.
+- A producer sends a message, misses the ACK due to a timeout, and resends even though the broker already stored the first copy.
+- The broker redelivers a message when a consumer finishes processing but crashes before ACKing/committing the offset.
+- Multiple consumers concurrently process messages belonging to the same aggregate.
+- A message goes to a retry queue or dead-letter queue and returns after newer messages.
+- Consumers process messages in parallel and finish in a different order than received.
+- Network partitions, broker failovers, or rebalances alter delivery timing.
+- An operator replays older events to recover data or fix a bug.
+- Producers emit events from multiple instances with unsynchronized clocks or out-of-order transaction commits.
 
-Ví dụ một order có hai event:
+Example of an order with two events:
 
 ```text
 OrderCreated(version=1)
 OrderCancelled(version=2)
 ```
 
-Nếu consumer nhận `OrderCancelled` trước rồi mới nhận `OrderCreated`, một consumer chỉ ghi đè trạng thái theo event cuối cùng đến có thể đưa order từ `CANCELLED` trở lại `CREATED`. Đây là lỗi ordering; deduplication đơn thuần không giải quyết được vì cả hai event đều có ID khác nhau và đều hợp lệ.
+If a consumer receives `OrderCancelled` first and then `OrderCreated`, a naive consumer that simply overwrites state with whichever event arrived last could transition the order from `CANCELLED` back to `CREATED`. This is an ordering bug; deduplication alone cannot fix it because both events are valid and have distinct IDs.
 
-### 1.1. Phân biệt các khái niệm
+### 1.1. Distinguishing Key Concepts
 
-| Khái niệm | Ý nghĩa | Vấn đề cần giải quyết |
+| Concept | Meaning | Problem Solved |
 |---|---|---|
-| Delivery semantics | Broker/producer giao message một lần hay có thể nhiều lần | Duplicate delivery |
-| Processing semantics | Consumer áp dụng nghiệp vụ bao nhiêu lần | Side effect trùng hoặc mất |
-| Ordering | Quan hệ thứ tự giữa các message | Event cũ ghi đè event mới |
-| Replay | Phát lại message đã lưu hoặc đã xử lý | Phục hồi, backfill và xử lý lại có kiểm soát |
-| Idempotency | Thực hiện lại cùng operation không đổi kết quả ngoài ý muốn | An toàn khi retry/replay |
-| Authorization | Principal có được phép thực hiện action tại thời điểm xử lý không | Message hợp lệ nhưng hành động trái quyền |
+| Delivery semantics | Whether the broker/producer delivers a message once or possibly multiple times | Duplicate delivery |
+| Processing semantics | How many times a consumer applies the business logic | Duplicate or lost side effects |
+| Ordering | Sequence relationships among messages | Older events overwriting newer ones |
+| Replay | Re-delivering stored or previously processed messages | Recovery, backfill, and controlled reprocessing |
+| Idempotency | Re-executing the same operation does not alter outcome unexpectedly | Safety under retries/replays |
+| Authorization | Whether the principal is permitted to perform the action at processing time | Valid messages triggering unauthorized actions |
 
-Không nên gộp tất cả thành khái niệm “exactly once”. Broker có thể cung cấp tính năng exactly-once trong một phạm vi nhất định, nhưng side effect ngoài broker như database, email, payment provider hoặc HTTP callback vẫn cần thiết kế idempotency và transaction riêng.
+Avoid collapsing everything into the phrase "exactly once." A broker may provide exactly-once semantics within a narrow boundary, yet external side effects—databases, emails, payment providers, or HTTP callbacks—still require dedicated idempotency and transaction design.
 
-## 2. Chọn phạm vi ordering cần bảo đảm
+## 2. Choosing the Required Ordering Scope
 
-Không phải hệ thống nào cũng cần thứ tự toàn cục. Ordering toàn cục làm giảm khả năng song song và thường không cần thiết. Hãy xác định aggregate hoặc resource nào cần xử lý tuần tự.
+Not every system needs global ordering. Global ordering limits parallelism and is usually unnecessary. Identify which aggregate or resource actually needs sequential processing.
 
-Ví dụ:
+Examples:
 
-- Các event của cùng một order cần theo thứ tự version.
-- Các giao dịch của cùng một account có thể cần tuần tự để tính số dư.
-- Các event của hai customer độc lập có thể xử lý song song.
-- Email notification có thể không cần strict ordering nếu nội dung không gây thay đổi trạng thái.
+- Events for the same order must follow version order.
+- Transactions on the same account may require sequential ordering to compute balances.
+- Events for two independent customers can be processed in parallel.
+- Email notifications may not require strict ordering if they do not mutate state.
 
-### 2.1. Ordering toàn cục
+### 2.1. Global Ordering
 
-Global ordering có nghĩa mọi message trong một stream được xử lý theo một thứ tự duy nhất. Cách này dễ suy luận nhưng có thể yêu cầu một partition hoặc một consumer tuần tự, làm giảm throughput và tạo bottleneck. Chỉ dùng khi nghiệp vụ thật sự cần một trình tự duy nhất trên toàn hệ thống.
+Global ordering means every message in a stream is processed in a single strict sequence. While easy to reason about, it often requires a single partition or a single sequential consumer, reducing throughput and creating a bottleneck. Use it only when business logic genuinely requires one system-wide sequence.
 
-### 2.2. Ordering theo key/aggregate
+### 2.2. Per-Key / Per-Aggregate Ordering
 
-Phổ biến hơn là bảo đảm thứ tự trong cùng một key, ví dụ `orderId`, `accountId` hoặc `tenantId + resourceId`. Producer gửi cùng key vào cùng partition; broker giữ thứ tự trong partition; consumer xử lý tuần tự trong partition hoặc bảo đảm không xử lý đồng thời cùng key.
+More commonly, ordering is enforced per key, such as `orderId`, `accountId`, or `tenantId + resourceId`. Producers route the same key to the same partition; the broker preserves order within a partition; consumers process sequentially within a partition or prevent concurrent execution for the same key.
 
 ```text
 partition = hash(aggregate_id) % partition_count
 ```
 
-Đây là mô hình khái niệm. Cần dùng partitioning/keying mechanism của broker thực tế. Nếu số partition thay đổi, cách ánh xạ key có thể thay đổi; cần hiểu tác động đến ordering khi scale topic.
+This is a conceptual model. Use the actual partitioning/keying features of your broker. If partition counts change, key-to-partition mappings can shift; account for ordering impacts when scaling topics.
 
-### 2.3. Chọn key đúng
+### 2.3. Choosing the Right Key
 
-Key quá rộng như `tenantId` có thể dồn mọi event của tenant vào một partition, gây hotspot. Key quá hẹp như `eventId` khiến event của cùng order phân tán, không còn ordering theo order. Hãy chọn key theo aggregate có invariant cần bảo vệ.
+An overly broad key such as `tenantId` funnels all of a tenant's events into one partition, creating hotspots. An overly narrow key such as `eventId` scatters events for the same order, breaking per-order ordering. Choose keys matching the aggregate whose invariants must be protected.
 
-| Nghiệp vụ | Key có thể phù hợp |
+| Business Domain | Suitable Key |
 |---|---|
-| Vòng đời order | `orderId` |
-| Số dư account | `accountId` |
-| Trạng thái shipment | `shipmentId` hoặc `orderId` theo model |
-| Cấu hình tenant | `tenantId` nếu mọi thay đổi tenant cần tuần tự |
-| Notification độc lập | Có thể không cần ordering theo aggregate |
+| Order lifecycle | `orderId` |
+| Account balance | `accountId` |
+| Shipment status | `shipmentId` or `orderId` depending on model |
+| Tenant configuration | `tenantId` if all tenant changes must serialize |
+| Independent notifications | May not require aggregate ordering |
 
-Không chọn key dựa trên convenience nếu nó không phản ánh invariant nghiệp vụ. Nếu hai aggregate cần cập nhật nguyên tử cùng nhau, partition ordering đơn lẻ không giải quyết transaction phân tán; cần workflow/saga hoặc transaction boundary phù hợp.
+Never pick a key purely for convenience if it does not match the business invariant. If two aggregates must update atomically together, partition ordering alone does not give distributed transactions; use workflows/sagas or appropriate transaction boundaries.
 
-## 3. Định danh và metadata cho message
+## 3. Message Identification and Metadata
 
-Message cần đủ metadata để consumer xác minh nguồn, liên kết operation, phát hiện duplicate và xử lý ordering.
+Messages need sufficient metadata for consumers to verify origin, correlate operations, detect duplicates, and enforce ordering.
 
-Ví dụ schema khái niệm:
+Conceptual schema example:
 
 ```json
 {
@@ -114,77 +114,77 @@ Ví dụ schema khái niệm:
 }
 ```
 
-Đây là ví dụ minh họa. Chỉ đưa vào message các trường cần thiết; không gửi access token, API key, password, private key hoặc dữ liệu cá nhân không cần thiết. `tenantId`, `producer` và `aggregate.version` phải được tạo từ context tin cậy phía server, không lấy nguyên giá trị do client tự khai.
+This is an illustrative example. Include only necessary fields; never embed access tokens, API keys, passwords, private keys, or unnecessary personal data. `tenantId`, `producer`, and `aggregate.version` must be populated from trusted server-side context, never copied raw from client inputs.
 
-### 3.1. Message ID và event ID
+### 3.1. Message ID vs. Event ID
 
-`messageId` định danh một lần publish/envelope. `eventId` có thể định danh sự kiện nghiệp vụ gốc. Tùy kiến trúc, hai giá trị có thể giống nhau, nhưng cần quy định rõ:
+`messageId` identifies a single publish/envelope instance. `eventId` identifies the underlying business event. Depending on architecture, they may match, but rules must be explicit:
 
-- Retry publish cùng một event có giữ nguyên `eventId` không?
-- Một event có thể được đóng gói thành nhiều message cho nhiều topic không?
-- Consumer deduplicate theo event ID, message ID hay operation ID?
-- Replay tạo message mới hay giữ ID gốc?
+- Do retries of the same event preserve the same `eventId`?
+- Can one event be wrapped into multiple messages across multiple topics?
+- Do consumers deduplicate by event ID, message ID, or operation ID?
+- Does replay assign a new message ID or keep the original ID?
 
-Với deduplication nghiệp vụ, thường cần một định danh ổn định cho event/operation qua các lần delivery và replay. Nếu mỗi retry tạo ID mới, consumer không thể nhận ra đây là cùng một hành động.
+Business deduplication typically requires a stable identifier for the event or operation across deliveries and replays. If every retry generates a brand-new ID, consumers cannot recognize it as the same action.
 
-### 3.2. Aggregate version/sequence number
+### 3.2. Aggregate Version / Sequence Numbers
 
-Producer có thể gắn `aggregateVersion` tăng đơn điệu cho mỗi thay đổi trên aggregate. Consumer lưu version đã áp dụng và kiểm tra:
+Producers can attach a monotonically increasing `aggregateVersion` for each change to an aggregate. Consumers track the last applied version and check:
 
-- `incomingVersion == currentVersion + 1`: event kế tiếp, có thể áp dụng.
-- `incomingVersion <= currentVersion`: event cũ hoặc duplicate; cần xác định đã áp dụng hay cần audit.
-- `incomingVersion > currentVersion + 1`: có gap; cần chờ, retry, lấy snapshot hoặc yêu cầu replay phần thiếu.
+- `incomingVersion == currentVersion + 1`: next expected event; apply it.
+- `incomingVersion <= currentVersion`: stale or duplicate event; verify if already applied or audit.
+- `incomingVersion > currentVersion + 1`: gap detected; wait, retry, fetch a snapshot, or request missing replay.
 
-Version phải được cấp phát nguyên tử tại nơi sở hữu aggregate. Không dùng timestamp đơn thuần làm sequence number vì clock skew, precision và concurrent writer có thể làm timestamp không phản ánh thứ tự commit.
+Versions must be allocated atomically where the aggregate is owned. Never rely on timestamps alone as sequence numbers, as clock skew, precision limits, and concurrent writers can cause timestamps to disagree with commit order.
 
-## 4. Ordering tại producer và broker
+## 4. Ordering at the Producer and Broker
 
-Consumer không thể tự sửa mọi lỗi ordering nếu producer phát event không nhất quán. Producer nên tạo event sau khi thay đổi nghiệp vụ được commit và gắn version/sequence từ nguồn sự thật.
+Consumers cannot fix every ordering flaw if producers emit events inconsistently. Producers should create events only after business changes commit, with versions/sequences from the source of truth.
 
-### 4.1. Transactional outbox
+### 4.1. Transactional Outbox
 
-Nếu cập nhật database và publish message là hai thao tác riêng, có thể xảy ra:
+If database updates and message publishing are separate operations, failures cause divergence:
 
-- Database commit nhưng publish thất bại: consumer không biết thay đổi đã xảy ra.
-- Publish thành công nhưng database rollback: consumer nhận event cho thay đổi không tồn tại.
-- Producer timeout sau khi broker nhận message và gửi lại: duplicate publish.
+- Database commits, publish fails: consumers miss the change.
+- Publish succeeds, database rolls back: consumers receive an event for a nonexistent change.
+- Producer times out after broker receipt and retries: duplicate publish.
 
-Transactional Outbox giải quyết sự không nhất quán giữa database và broker bằng cách ghi business state và outbox record trong cùng transaction:
+Transactional Outbox resolves database-broker inconsistency by writing business state and the outbox record in the same transaction:
 
-1. Cập nhật aggregate và tăng version.
-2. Ghi outbox event với event ID, aggregate key và version.
-3. Commit transaction.
-4. Publisher đọc outbox và gửi message.
-5. Đánh dấu outbox record đã publish; nếu crash, có thể gửi lại.
-6. Consumer deduplicate vì publisher có thể giao lại cùng event.
+1. Update the aggregate and increment its version.
+2. Insert the outbox event with event ID, aggregate key, and version.
+3. Commit the transaction.
+4. Publisher reads the outbox and sends the message.
+5. Mark the outbox record published; if it crashes, it may resend.
+6. Consumers deduplicate because the publisher may redeliver the same event.
 
-Outbox thường cung cấp at-least-once publication, không tự động bảo đảm consumer chỉ xử lý một lần. Ordering của outbox publisher cũng cần được thiết kế: không publish version 8 trước version 7 cho cùng aggregate nếu consumer dựa vào thứ tự publish.
+An outbox typically provides at-least-once publication, not automatic single-execution at consumers. Outbox publisher ordering must also be designed: never publish version 8 before version 7 for the same aggregate if consumers rely on publish order.
 
-### 4.2. Publisher nhiều instance
+### 4.2. Multi-Instance Publishers
 
-Nếu nhiều publisher đọc cùng outbox, cần claim/lease hoặc partition theo aggregate để tránh gửi cùng một aggregate sai thứ tự. Có thể dùng sequence/locking, database advisory lock hoặc broker partition key tùy hệ thống. Claim phải có expiry để phục hồi khi publisher crash.
+If multiple publisher instances read the same outbox, use claims/leases or partition by aggregate so the same aggregate is not published out of order. Sequences/locking, database advisory locks, or broker partition keys can be used depending on the system. Claims must have expiries so another publisher can recover after a crash.
 
-Không giữ transaction database mở trong thời gian chờ broker lâu. Thường claim batch ngắn, publish, rồi cập nhật trạng thái; consumer idempotency xử lý trường hợp publisher crash sau khi publish nhưng trước khi đánh dấu thành công.
+Do not hold database transactions open while waiting on slow broker calls. Typically, claim a short batch, publish, and update status; consumer idempotency handles crashes between publishing and marking published.
 
-### 4.3. Broker partition và ordering guarantee
+### 4.3. Broker Partitions and Ordering Guarantees
 
-Đọc đúng guarantee của broker: thứ tự có thể chỉ được bảo đảm trong một partition/queue, không phải giữa các partition hoặc topic. Producer phải dùng key nhất quán; consumer không được xử lý song song message trong cùng partition theo cách làm đảo thứ tự nếu nghiệp vụ cần strict ordering.
+Check your broker's exact guarantees: ordering is often guaranteed only within a single partition or queue, not across partitions or topics. Producers must supply consistent keys, and consumers must not parallelize messages within a partition in ways that invert order if strict ordering is required.
 
-Khi rebalance, failover hoặc thay số partition, cần kiểm tra cách broker giữ offset và ordering. Đừng giả định thứ tự publish ở hai producer instance là thứ tự nghiệp vụ nếu producer không đồng bộ version/sequence.
+During rebalances, failovers, or partition count changes, verify how the broker preserves offsets and order. Never assume publish order across two independent producer instances matches business order unless producers synchronize versions/sequences.
 
-## 5. Consumer xử lý message đúng thứ tự
+## 5. Processing Messages in Order at the Consumer
 
-Có nhiều chiến lược. Chọn theo hậu quả của event cũ hoặc event thiếu.
+Several strategies exist. Choose based on the impact of stale or missing events.
 
-### 5.1. Tuần tự theo partition
+### 5.1. Sequential Per Partition
 
-Consumer xử lý lần lượt từng message trong partition, chỉ commit/ack sau khi xử lý xong. Cách này tận dụng ordering của broker nhưng có thể làm một message chậm chặn các message sau trong cùng partition (head-of-line blocking).
+Consumers process messages sequentially within a partition and commit/ack only after finishing. This leverages broker ordering, though one slow message can block subsequent messages in that partition (head-of-line blocking).
 
-Nếu cần concurrency, có thể chạy song song giữa các partition hoặc key, nhưng giữ tuần tự trong cùng aggregate. Phải bảo đảm một aggregate không bị hai worker xử lý đồng thời.
+For concurrency, run partitions or keys in parallel while keeping each aggregate sequential. Ensure two workers never process the same aggregate simultaneously.
 
-### 5.2. Optimistic version check
+### 5.2. Optimistic Version Checks
 
-Consumer có thể cập nhật dữ liệu với điều kiện version hiện tại đúng như kỳ vọng:
+Consumers can update state conditioned on the expected current version:
 
 ```sql
 UPDATE orders
@@ -194,54 +194,54 @@ WHERE id = 'order-8421'
   AND version = 6;
 ```
 
-Nếu số hàng cập nhật là 0, có thể do event đã cũ, có gap, object không tồn tại hoặc tenant scope không khớp. Consumer cần phân biệt các trường hợp bằng dữ liệu nội bộ và policy; không trả chi tiết nhạy cảm qua message response công khai.
+If 0 rows are updated, the event may be stale, have a gap, target a missing object, or violate tenant scope. Consumers must distinguish these cases using internal state and policy, without leaking sensitive details in public responses.
 
-Version check giúp ngăn event stale ghi đè state mới. Tuy nhiên, cần xác định cách xử lý khi update thất bại: retry có giới hạn, fetch snapshot, quarantine hoặc báo lỗi nghiệp vụ.
+Version checks prevent stale events from overwriting newer state. Still, define how failed updates behave: bounded retries, snapshot fetch, quarantine, or business error reporting.
 
-### 5.3. Buffer event đến sớm
+### 5.3. Buffering Early Arrivals
 
-Nếu nhận version 9 khi current version là 7, có thể buffer event 9 trong thời gian ngắn để chờ version 8. Buffer phải có giới hạn số event, dung lượng và thời gian. Nếu gap không được lấp đầy, chuyển sang resync/replay hoặc quarantine.
+If version 9 arrives while current version is 7, version 9 may be buffered briefly while waiting for version 8. Buffers must cap event count, memory size, and wait duration. If the gap is not filled in time, trigger resync/replay or quarantine.
 
-Không giữ message trong memory vô hạn để chờ một event bị mất. Bounded buffer và timeout bảo vệ tài nguyên.
+Never buffer messages in memory unboundedly waiting for a lost event. Bounded buffers and timeouts protect resources.
 
-### 5.4. Snapshot và state-based event
+### 5.4. Snapshots vs. State-Delta Events
 
-Một số event mô tả thay đổi (`OrderAddressChanged`), số khác mang snapshot trạng thái (`OrderSnapshotUpdated`). Event snapshot có thể cho phép bỏ qua version cũ nếu version mới hơn, nhưng chỉ khi snapshot đầy đủ và semantics được xác định. Event delta thường cần đúng thứ tự vì bỏ một event có thể làm sai trạng thái cuối.
+Some events carry changes (`OrderAddressChanged`), while others carry full state snapshots (`OrderSnapshotUpdated`). Snapshot events may allow skipping older versions if a newer version arrives, provided the snapshot is complete and semantics allow it. Delta events generally require strict sequence because dropping one corrupts the final state.
 
-Không áp dụng quy tắc “chỉ lấy event có timestamp mới nhất” cho mọi loại event. Với tài chính, inventory hoặc ledger, cần giữ đầy đủ từng movement và invariant; không thể bỏ event cũ chỉ vì có event mới hơn.
+Never apply a blanket "last-writer-wins by timestamp" rule to every event type. In finance, inventory, or ledgers, every movement and invariant matters; older events cannot simply be dropped because a newer one exists.
 
-## 6. Idempotent consumer là gì?
+## 6. What Is an Idempotent Consumer?
 
-Consumer idempotent có nghĩa xử lý lại cùng một logical operation không tạo thêm side effect ngoài kết quả đã được định nghĩa. Điều này rất quan trọng vì nhiều broker và hệ thống phân tán sử dụng at-least-once delivery.
+An idempotent consumer means processing the same logical operation multiple times produces no extra side effects beyond the defined outcome. This is critical because brokers and distributed systems commonly use at-least-once delivery.
 
-Ví dụ:
+Examples:
 
-- Nhận `payment.capture.requested` hai lần không được capture hai lần.
-- Nhận `invoice.created` lặp không tạo hai invoice.
-- Nhận webhook `subscription.cancelled` lặp không gửi nhiều lệnh hủy hoặc email ngoài ý muốn.
-- Replay `account.debited` không trừ số dư lần nữa.
+- Receiving `payment.capture.requested` twice must not capture funds twice.
+- Receiving duplicate `invoice.created` events must not create two invoices.
+- Receiving duplicate `subscription.cancelled` webhooks must not issue repeated cancellations or emails.
+- Replaying `account.debited` must not deduct the balance again.
 
-Idempotency không nhất thiết có nghĩa mọi lần gọi trả cùng response bytes. Nó có nghĩa cùng operation không lặp side effect và trạng thái cuối tuân theo contract. Có thể trả `already_processed`, kết quả đã lưu hoặc bỏ qua duplicate.
+Idempotency does not necessarily mean returning identical response bytes on every call. It means repeating the operation causes no duplicate side effects and leaves final state consistent with the contract. Consumers can return `already_processed`, cached results, or safely skip duplicates.
 
-### 6.1. Deduplication key
+### 6.1. Deduplication Keys
 
-Chọn một key ổn định như:
+Choose a stable key such as:
 
 ```text
 consumer_name + producer_id + event_id
 ```
 
-hoặc:
+or:
 
 ```text
 tenant_id + operation_id + action
 ```
 
-Key cần đủ scope để tránh collision giữa tenant/provider khác nhau. Không dùng payload hash đơn thuần nếu hai hành động hợp lệ có payload giống nhau. Không dùng delivery attempt ID vì mỗi lần retry sẽ khác.
+Keys must be scoped tightly enough to avoid collisions across tenants or providers. Never use a raw payload hash alone if two distinct valid actions can share identical payloads. Never use delivery attempt IDs since each retry receives a new one.
 
-### 6.2. Inbox/deduplication table
+### 6.2. Inbox / Deduplication Tables
 
-Một consumer có thể lưu event đã xử lý trong bảng inbox:
+A consumer can record processed events in an inbox table:
 
 ```sql
 CREATE TABLE consumer_inbox (
@@ -254,19 +254,19 @@ CREATE TABLE consumer_inbox (
 );
 ```
 
-Khi nhận message, trong cùng transaction:
+When receiving a message, inside the same transaction:
 
-1. Xác thực message và xác định producer/tenant.
-2. Insert inbox key.
-3. Nếu unique conflict, message đã được xử lý; không chạy side effect lần nữa.
-4. Nếu insert thành công, kiểm tra authorization, version và business invariant.
-5. Áp dụng thay đổi nghiệp vụ.
-6. Ghi outbox event nếu cần phát sinh message tiếp theo.
-7. Commit transaction rồi ACK/commit offset.
+1. Authenticate the message and verify producer/tenant.
+2. Insert the inbox key.
+3. On unique conflict, the message was already processed; do not execute side effects again.
+4. If insert succeeds, verify authorization, version, and business invariants.
+5. Apply business changes.
+6. Write outbox events if downstream messages must be emitted.
+7. Commit the transaction, then ACK/commit the offset.
 
-Inbox record và business update phải cùng transaction nếu cùng database. Nếu ghi inbox trước rồi xử lý business ở transaction khác, crash giữa hai bước có thể làm message bị coi là đã xử lý dù side effect chưa xảy ra. Ngược lại, nếu side effect commit rồi inbox chưa ghi, retry có thể lặp side effect.
+The inbox record and business update must share the same transaction when using the same database. If the inbox commits in a separate transaction beforehand, a crash in between marks the message processed without applying the side effect. Conversely, committing the side effect without the inbox record lets retries duplicate the side effect.
 
-### 6.3. Ví dụ pseudo-code
+### 6.3. Pseudo-Code Example
 
 ```java
 @Transactional
@@ -297,23 +297,23 @@ public ProcessResult consume(OrderCancelled event, VerifiedProducer producer) {
 }
 ```
 
-Đây là ví dụ khái niệm. Thứ tự insert inbox và kiểm tra version cần được thiết kế cùng transaction/retry policy. Nếu phát hiện ordering gap rồi rollback toàn transaction, inbox record cũng phải rollback để message có thể được thử lại. Không bắt exception rồi commit inbox như thể event đã xử lý thành công.
+This is a conceptual example. The ordering of inbox insertion and version checks must align with your transaction and retry policies. When an ordering gap rolls back the transaction, the inbox insert must also roll back so the message can be retried later. Never catch the exception and commit the inbox record as though the event succeeded.
 
-## 7. ACK, offset commit và transaction boundary
+## 7. ACK, Offset Commits, and Transaction Boundaries
 
-Consumer thường có ba bước: nhận message, thực hiện nghiệp vụ, ACK/commit offset. Thứ tự này quyết định rủi ro mất hoặc lặp message.
+Consumers typically follow three steps: receive message, execute business logic, and ACK/commit offset. Their ordering determines loss vs. duplication risk.
 
-### 7.1. ACK trước khi commit business transaction
+### 7.1. ACK Before Committing the Business Transaction
 
-Nếu ACK message rồi database transaction rollback hoặc process crash trước khi commit, broker nghĩ message đã hoàn tất và không giao lại. Kết quả là mất xử lý.
+If a consumer ACKs a message and the database transaction then rolls back or the process crashes before committing, the broker considers the message complete and will not redeliver it, resulting in lost work.
 
-### 7.2. Commit business trước ACK
+### 7.2. Commit Business State Before ACK
 
-Nếu database commit thành công nhưng consumer crash trước ACK, broker có thể giao lại. Đây là duplicate delivery; inbox/idempotency phải ngăn side effect trùng.
+If the database commits successfully and the consumer crashes before ACKing, the broker may redeliver. This is a duplicate delivery; inbox/idempotency logic must prevent duplicate side effects.
 
-### 7.3. Chọn thứ tự an toàn
+### 7.3. Choosing a Safe Ordering
 
-Với side effect nằm trong database cùng consumer, thường commit business state + inbox/outbox trong một transaction rồi mới ACK/commit offset. Nếu crash sau commit trước ACK, message được giao lại và dedup nhận ra đã xử lý.
+When side effects reside in the consumer's database, commit business state + inbox/outbox in one transaction before ACKing/committing the offset. If a crash occurs after commit and before ACK, redelivery is caught by deduplication.
 
 ```mermaid
 sequenceDiagram
@@ -326,191 +326,191 @@ sequenceDiagram
     C->>D: Apply business update + outbox
     D-->>C: Commit success
     C->>B: ACK / commit offset
-    Note over B,C: Nếu crash trước ACK, E có thể được giao lại
+    Note over B,C: If crash before ACK, E may be redelivered
     B->>C: Redeliver E
-    C->>D: Inbox key đã tồn tại
-    C-->>B: ACK duplicate, không lặp side effect
+    C->>D: Inbox key already exists
+    C-->>B: ACK duplicate, no repeated side effect
 ```
 
-Với external side effect như payment provider, email hoặc HTTP callback, database transaction không thể atomically commit cùng hệ thống ngoài. Dùng operation ID/idempotency key của provider, state machine, outbox và reconciliation. Không tuyên bố exactly-once end-to-end chỉ vì broker hỗ trợ transactional producer.
+For external side effects like payment providers, email, or HTTP callbacks, a database transaction cannot commit atomically with the external system. Use provider operation IDs/idempotency keys, state machines, outboxes, and reconciliation. Never claim end-to-end exactly-once simply because a broker supports transactional producers.
 
-## 8. Exactly-once và giới hạn thực tế
+## 8. "Exactly-Once" and Practical Limits
 
-“Exactly once” có thể chỉ đúng trong một phạm vi hẹp như transaction giữa broker và offset hoặc trong một stream processor. Khi message kích hoạt database write, payment, email và một API khác, các hệ thống có transaction boundary khác nhau.
+"Exactly once" only holds within narrow boundaries, such as a transaction between a broker and its offsets or inside a stream processor. When a message triggers database writes, payments, emails, and external APIs, different systems have separate transaction boundaries.
 
-Các bảo đảm thường gặp:
+Common guarantees:
 
-| Delivery model | Ý nghĩa | Yêu cầu ở consumer |
+| Delivery Model | Meaning | Consumer Requirement |
 |---|---|---|
-| At-most-once | Message không được giao lại; có thể mất khi lỗi | Chấp nhận khả năng mất hoặc có reconciliation |
-| At-least-once | Message được retry đến khi ACK; có thể duplicate | Idempotency/deduplication bắt buộc |
-| Exactly-once trong broker scope | Broker/stream transaction giới hạn duplicate trong phạm vi được hỗ trợ | Vẫn cần idempotency cho external side effect |
-| Effectively-once business processing | Duplicate được nhận diện và không lặp side effect | Stable operation ID, atomic inbox/state hoặc provider idempotency |
+| At-most-once | Messages are never redelivered; may be lost on failure | Accept loss risk or run reconciliation |
+| At-least-once | Messages are retried until ACKed; duplicates possible | Idempotency/deduplication mandatory |
+| Broker-scoped exactly-once | Broker/stream transactions limit duplicates within supported scope | Still requires idempotency for external side effects |
+| Effectively-once business processing | Duplicates detected and side effects never repeated | Stable operation IDs, atomic inbox/state, or provider idempotency |
 
-Thiết kế thực tế thường nhắm tới effectively-once business effect bằng at-least-once delivery và idempotent processing. Cần mô tả rõ phạm vi guarantee, retention của dedup key và hành vi khi store idempotency bị lỗi.
+Practical designs typically achieve effectively-once business outcomes through at-least-once delivery combined with idempotent processing. Document guarantee boundaries, dedup key retention, and failure behavior when the idempotency store is unavailable.
 
-## 9. Replay: mục đích hợp lệ và rủi ro
+## 9. Replay: Legitimate Uses and Risks
 
-Replay là phát lại message đã lưu hoặc đã nhận để khôi phục, backfill, sửa lỗi consumer hoặc xây lại projection. Đây là công cụ vận hành hữu ích nhưng có thể gây rủi ro nếu không kiểm soát.
+Replay means re-delivering stored or previously received messages for recovery, backfills, consumer bug fixes, or projection rebuilds. It is a powerful operational tool that carries serious risks if left uncontrolled.
 
-Use case hợp lệ:
+Legitimate use cases:
 
-- Khôi phục message sau consumer bug đã được sửa.
-- Xây lại read model/projection từ event log.
-- Backfill một field mới hoặc một consumer mới.
-- Replay message trong dead-letter queue sau khi xử lý nguyên nhân lỗi.
-- Đối soát dữ liệu giữa service sau sự cố.
+- Recovering messages after fixing a consumer bug.
+- Rebuilding read models/projections from an event log.
+- Backfilling a new field or initializing a new consumer.
+- Replaying dead-lettered messages after fixing the root cause.
+- Reconciling data across services after an outage.
 
-Rủi ro:
+Risks:
 
-- Side effect như capture payment, gửi email hoặc cấp quyền bị thực hiện lại.
-- Event cũ ghi đè trạng thái mới.
-- Message từ tenant này bị replay vào consumer/tenant khác.
-- Replay bypass authorization hoặc bỏ qua validation hiện tại.
-- Operator dùng công cụ replay không có approval/audit.
-- Replay số lượng lớn làm cạn database, worker hoặc downstream API.
-- Event schema cũ được parse sai bởi consumer version mới.
+- Side effects such as payment captures, emails, or permission grants execute again.
+- Older events overwrite newer state.
+- Messages from one tenant are replayed into another consumer or tenant.
+- Replay bypasses authorization or skips current validation rules.
+- Operators run replay tools without approval or auditing.
+- High-volume replays overload databases, workers, or downstream APIs.
+- Older event schemas are misparsed by newer consumer versions.
 
-Replay không đồng nghĩa replay attack. Replay vận hành là hành động có chủ đích, được authorize và có phạm vi; replay attack là gửi lại một message/request đã hợp lệ trước đó nhằm lặp hành động trái phép hoặc vượt freshness window. Cả hai đều cần event ID, timestamp, idempotency và policy rõ ràng, nhưng operational replay có thể có chế độ xử lý khác được kiểm soát.
+Operational replay is not the same as a replay attack. Operational replay is intentional, authorized, and scoped; a replay attack resends an earlier valid message/request to repeat an unauthorized action or bypass freshness checks. Both require event IDs, timestamps, idempotency, and clear policies, though operational replays may use dedicated controlled modes.
 
-## 10. Thiết kế replay có kiểm soát
+## 10. Designing Controlled Replay
 
-### 10.1. Tách replay tool khỏi public API
+### 10.1. Separate Replay Tooling from Public APIs
 
-Không cho client Internet tự gửi `replay=true`, thay offset hoặc gọi endpoint nội bộ để phát lại message tùy ý. Replay thường là thao tác vận hành có rủi ro cao, chỉ dành cho role/service được cấp quyền riêng.
+Never let Internet clients send `replay=true`, alter offsets, or call internal endpoints to arbitrarily replay messages. Replay is a high-risk operational action restricted to specifically authorized roles or services.
 
-Một replay request cần có:
+A replay request should specify:
 
-- Actor/operator hoặc automation identity.
-- Consumer và topic/stream được phép.
-- Khoảng thời gian, partition, offset hoặc event ID cụ thể.
-- Tenant/resource scope nếu áp dụng.
-- Lý do và incident/change reference.
-- Chế độ replay: rebuild projection, retry failed event hay re-run business command.
-- Batch size, rate limit, concurrency và deadline.
-- Approval/dual control khi replay có thể tạo side effect tài chính hoặc đặc quyền.
+- Actor/operator or automation identity.
+- Permitted consumer and topic/stream.
+- Specific time window, partition, offset, or event IDs.
+- Tenant/resource scope where applicable.
+- Reason and incident/change reference.
+- Replay mode: projection rebuild, retry failed events, or re-run business commands.
+- Batch size, rate limit, concurrency, and deadline.
+- Approval/dual control whenever replay can trigger financial or privileged side effects.
 
-Không nên cho operator chọn một topic production bất kỳ và replay toàn bộ bằng một nút duy nhất. Công cụ phải hiển thị phạm vi, số lượng ước tính, loại side effect và policy trước khi thực thi.
+Never give operators a single button to blindly replay an entire production topic. Tools should preview scope, estimated count, side-effect types, and applicable policies before execution.
 
-### 10.2. Replay mode và side effect
+### 10.2. Replay Modes and Side Effects
 
-Phân biệt các chế độ:
+Distinguish modes explicitly:
 
-| Chế độ | Mục đích | Side effect |
+| Mode | Purpose | Side Effects |
 |---|---|---|
-| Projection rebuild | Tạo lại read model từ event history | Chỉ ghi vào projection/rebuild target; không gửi payment/email |
-| Retry failed delivery | Thử lại event chưa được xử lý thành công | Có thể tạo side effect, cần idempotency |
-| Historical backfill | Tính toán dữ liệu mới từ event cũ | Ghi dữ liệu mới theo migration plan; không phát lại command cũ |
-| Business command replay | Thực hiện lại command nghiệp vụ | Rủi ro cao; cần approval, idempotency và state validation |
+| Projection rebuild | Reconstruct read models from event history | Writes only to projection/rebuild target; never sends payments/emails |
+| Retry failed delivery | Retry events never successfully processed | Can trigger side effects; requires idempotency |
+| Historical backfill | Compute new derived data from past events | Writes new data per migration plan; never re-executes old commands |
+| Business command replay | Re-execute business commands | High risk; requires approval, idempotency, and state validation |
 
-Nếu chỉ muốn xây lại read model, consumer nên chạy ở chế độ projection-only hoặc ghi vào một read model mới rồi swap sau khi xác minh. Không gọi lại payment provider hoặc gửi email chỉ vì event cũ xuất hiện trong stream.
+When merely rebuilding read models, run the consumer in projection-only mode or write into a fresh read model and swap after verification. Never re-invoke payment gateways or send emails simply because old events appear in the stream.
 
-### 10.3. Replay marker và provenance
+### 10.3. Replay Markers and Provenance
 
-Có thể gắn metadata như `replayRunId`, `replayedBy`, `replayedAt`, `sourceEventId` hoặc `replayReason` ở envelope/telemetry. Metadata này phải được tạo bởi replay service tin cậy, không lấy từ payload do client gửi. Consumer dùng nó để chọn policy đã định nghĩa, nhưng không được bỏ qua authentication/authorization hoặc integrity verification chỉ vì message được đánh dấu replay.
+Metadata such as `replayRunId`, `replayedBy`, `replayedAt`, `sourceEventId`, or `replayReason` can be attached at the envelope/telemetry layer. This metadata must be populated by a trusted replay service, never taken from client-supplied payloads. Consumers use it to select defined policies, but must never skip authentication, authorization, or integrity checks simply because a message is tagged as a replay.
 
-Giữ nguyên event ID gốc để deduplicate cùng logical event. Nếu cần định danh một lần chạy replay, dùng `replayRunId` riêng. Không thay event ID để né deduplication; điều đó có thể làm side effect chạy lại.
+Preserve the original event ID so deduplication recognizes the same logical event. To identify a specific replay execution, use a separate `replayRunId`. Never mutate the event ID to bypass deduplication, as that can cause side effects to run again.
 
-### 10.4. Rate limit và blast radius
+### 10.4. Rate Limits and Blast Radius
 
-Replay cần bounded batch, concurrency và throughput. Có thể replay từng tenant, partition hoặc khoảng thời gian; theo dõi downstream capacity và dừng tự động khi error/latency vượt ngưỡng. Cần có pause/resume và checkpoint để tiếp tục mà không lặp side effect.
+Replays need bounded batches, concurrency, and throughput. Replay per tenant, partition, or time slice; monitor downstream capacity and auto-halt if error rates or latencies exceed thresholds. Support pause/resume and checkpoints so replays can continue without repeating side effects.
 
-## 11. Authorization và trust boundary tại consumer
+## 11. Authorization and Trust Boundaries at the Consumer
 
-Broker authentication chỉ xác minh workload nào kết nối đến broker hoặc queue. Nó không tự chứng minh mọi message trong queue được phép thay đổi mọi object.
+Broker authentication only verifies which workload connected to the broker or queue. It does not prove every message in the queue is authorized to modify every object.
 
-Consumer cần xác minh:
+Consumers must verify:
 
-1. Producer/workload có được phép publish event type này vào topic/queue không?
-2. Message có integrity và schema version hợp lệ không?
-3. Tenant ID và resource reference có được xác minh từ producer context không?
-4. Event/command có thuộc phạm vi consumer xử lý không?
-5. Action còn hợp lệ theo trạng thái nghiệp vụ hiện tại không?
-6. Nếu message đại diện cho user action, delegation context có issuer, audience, scope và expiry hợp lệ không?
-7. Replay operator/service có quyền với consumer, tenant và event range không?
+1. Is the producer/workload authorized to publish this event type to this topic/queue?
+2. Are message integrity and schema version valid?
+3. Are the tenant ID and resource reference verified against producer context?
+4. Is the event/command within this consumer's processing scope?
+5. Is the action still valid under the current business state?
+6. If the message represents a user action, does the delegation context have a valid issuer, audience, scope, and expiry?
+7. Is the replay operator/service authorized for that consumer, tenant, and event range?
 
-Không tin `userId`, `role`, `tenantId` hoặc `isAdmin` chỉ vì chúng nằm trong message body. Nếu cần giữ user attribution, dùng signed delegation/token đã xác minh hoặc audit context được producer tin cậy phát hành. Trace/correlation ID chỉ phục vụ liên kết, không cấp quyền.
+Never trust `userId`, `role`, `tenantId`, or `isAdmin` simply because they appear in the message body. When user attribution is needed, use verified signed delegations/tokens or audit context issued by a trusted producer. Trace/correlation IDs are strictly for linking logs, never for granting permissions.
 
-### 11.1. Quyền publish và consume
+### 11.1. Publish and Consume Permissions
 
-Broker ACL nên giới hạn workload nào được publish/consume topic nào. Tách topic theo trust boundary và dữ liệu nhạy cảm khi cần. Tránh một service account có quyền đọc/ghi mọi topic. Tuy nhiên, broker ACL không thay policy ở consumer; một producer được phép gửi `order.updated` vẫn có thể gửi payload sai tenant hoặc event version cũ.
+Broker ACLs should restrict which workloads can publish or consume which topics. Split topics by trust boundary and data sensitivity when needed. Avoid service accounts with read/write access to all topics. Still, broker ACLs do not replace consumer policies; a producer allowed to emit `order.updated` could still send a cross-tenant payload or an outdated event version.
 
-### 11.2. Schema validation và payload integrity
+### 11.2. Schema Validation and Payload Integrity
 
-Validate event type, schema version, kích thước, required field và dữ liệu nghiệp vụ trước khi xử lý. Nếu message đi qua trust boundary hoặc broker không đảm bảo nguồn, dùng chữ ký/MAC hoặc cơ chế integrity phù hợp. Không deserialize payload không tin cậy thành polymorphic class tùy ý; giới hạn type registry và parser.
+Validate event type, schema version, size, required fields, and business data before processing. When messages cross trust boundaries or the broker does not guarantee origin, use signatures/MACs or appropriate integrity controls. Never deserialize untrusted payloads into arbitrary polymorphic classes; restrict type registries and parsers.
 
-## 12. Out-of-order event, duplicate và stale event
+## 12. Out-of-Order, Duplicate, and Stale Events
 
-Consumer cần phân biệt ba trường hợp:
+Consumers must distinguish three cases:
 
-- **Duplicate:** cùng event ID/operation đã được áp dụng.
-- **Stale:** event có version nhỏ hơn hoặc bằng version hiện tại, có thể đã được thay thế bởi state mới.
-- **Gap:** event đến có version lớn hơn version kế tiếp mong đợi.
+- **Duplicate:** the same event ID/operation has already been applied.
+- **Stale:** an event has a version less than or equal to the current version, likely superseded by newer state.
+- **Gap:** an incoming event has a version higher than the next expected version.
 
-Không xử lý cả ba trường hợp như duplicate đơn giản.
+Do not lump all three together as simple duplicates.
 
-| Điều kiện | Hành động tham khảo |
+| Condition | Reference Action |
 |---|---|
-| Event ID đã có trong inbox | ACK duplicate, không lặp side effect |
-| Version nhỏ hơn current và event đã được xử lý | ACK stale/duplicate, ghi metric |
-| Version nhỏ hơn current nhưng event ID chưa có | Điều tra replay/out-of-order; có thể bỏ qua nếu event semantics cho phép |
-| Version đúng kế tiếp | Áp dụng transactionally |
-| Version cao hơn kế tiếp | Buffer/retry/resync/quarantine theo policy |
-| Cùng version nhưng payload khác | Cảnh báo integrity/producer bug; không tự chọn một payload |
+| Event ID already in inbox | ACK duplicate, do not repeat side effects |
+| Version < current and event already processed | ACK stale/duplicate, record metric |
+| Version < current and event ID missing | Investigate replay/out-of-order; ignore if event semantics permit |
+| Version == current + 1 | Apply transactionally |
+| Version > current + 1 | Buffer/retry/resync/quarantine per policy |
+| Same version but different payload | Alert on integrity/producer bug; never pick one arbitrarily |
 
-Nếu event là snapshot đầy đủ, có thể áp dụng snapshot mới hơn và bỏ qua snapshot cũ theo contract. Nếu event là delta hoặc ledger entry, bỏ qua event có thể làm mất dữ liệu; cần phục hồi gap thay vì chỉ giữ state mới nhất.
+For full-snapshot events, newer snapshots may be applied while older ones are ignored per contract. For delta or ledger events, dropping an event causes data loss; recover the gap rather than keeping only the latest state.
 
-## 13. Dead-letter queue và poison message
+## 13. Dead-Letter Queues and Poison Messages
 
-Message có thể thất bại lặp lại do schema lỗi, dữ liệu không hợp lệ, dependency không sẵn sàng hoặc bug consumer. Sau số lần retry giới hạn, có thể chuyển sang dead-letter queue (DLQ) để điều tra.
+Messages can fail repeatedly due to bad schemas, invalid data, unavailable dependencies, or consumer bugs. After bounded retries, move them to a dead-letter queue (DLQ) for investigation.
 
-DLQ cần:
+DLQs must:
 
-- Giữ original event ID, producer, tenant, schema version và causation/correlation metadata.
-- Ghi reason code và số lần delivery; tránh lưu secret không cần thiết.
-- Có quyền đọc/replay riêng, audit operator và retention rõ.
-- Giới hạn payload size và access vì DLQ có thể chứa dữ liệu nhạy cảm.
-- Không tự động replay toàn bộ DLQ theo lịch mà không phân loại nguyên nhân.
+- Preserve original event ID, producer, tenant, schema version, and causation/correlation metadata.
+- Record reason codes and delivery counts; avoid storing unnecessary secrets.
+- Enforce dedicated read/replay permissions, operator auditing, and explicit retention.
+- Limit payload sizes and access, as DLQs may hold sensitive data.
+- Never automatically replay the entire DLQ on a timer without classifying root causes.
 
-Poison message là message luôn làm consumer fail. Nếu retry không có backoff/limit, nó có thể chặn partition hoặc tạo retry storm. Cần phân loại lỗi transient và permanent; lỗi schema/authentication thường không nên retry vô hạn. Với lỗi transient, retry có backoff và jitter; với lỗi vĩnh viễn, quarantine/DLQ và alert.
+A poison message is one that always fails consumer processing. Retrying without backoff or limits can stall partitions or cause retry storms. Separate transient from permanent errors; schema/authentication errors should generally not retry indefinitely. For transient errors, retry with backoff and jitter; for permanent errors, quarantine/DLQ and alert.
 
-Không bỏ qua message chỉ vì nó gây lỗi nếu message đại diện cho một movement tài chính hoặc event quan trọng. Cần quy trình reconciliation hoặc sửa dữ liệu để đảm bảo invariant.
+Never silently discard a failing message if it represents a financial movement or critical event. Run reconciliation or data remediation workflows to preserve invariants.
 
-## 14. Retention và vòng đời deduplication state
+## 14. Retention and Lifecycle of Deduplication State
 
-Inbox/deduplication record cần được giữ đủ lâu để bao phủ mọi khả năng redelivery, retry và operational replay được hỗ trợ. Nếu xóa dedup record quá sớm, replay event cũ có thể tạo side effect trùng.
+Inbox/deduplication records must be retained long enough to cover all supported redeliveries, retries, and operational replays. Purging dedup records too early allows replays of older events to repeat side effects.
 
-Thiết kế retention cần xem xét:
+Retention design must account for:
 
-- Broker retention và thời gian message có thể được replay.
-- Retry window của producer/provider.
-- DLQ retention và thời gian operator có thể replay.
-- Disaster recovery và restore từ backup.
-- Idempotency window của external provider.
-- Quy định lưu trữ dữ liệu và quyền riêng tư.
+- Broker retention and how far back messages can be replayed.
+- Producer/provider retry windows.
+- DLQ retention and operator replay horizons.
+- Disaster recovery and backup restores.
+- External provider idempotency windows.
+- Data retention and privacy obligations.
 
-Nếu event history được lưu nhiều năm nhưng inbox chỉ giữ vài ngày, replay lịch sử có thể không còn được deduplicate. Khi đó cần chế độ replay projection-only, một namespace consumer mới có chủ đích hoặc ledger kiểm tra side effect riêng. Không xóa inbox chỉ để giảm storage nếu chưa hiểu replay horizon.
+If event history is kept for years while the inbox keeps only a few days, historical replays will no longer be deduplicated. In that scenario, use projection-only replay modes, intentionally versioned consumer namespaces, or business ledgers that check side effects directly. Never purge inbox rows merely to save storage without understanding the replay horizon.
 
-Có thể partition/archive deduplication store theo thời gian và consumer, nhưng cần giữ unique semantics trong khoảng replay được phép. Với side effect tài chính, một ledger nghiệp vụ hoặc unique operation constraint có thể là lớp bảo vệ lâu dài hơn inbox ngắn hạn.
+Deduplication stores can be partitioned or archived by time and consumer, provided unique semantics hold across the permitted replay window. For financial side effects, a business ledger or unique operation constraint provides longer-lived protection than a short-term inbox.
 
-## 15. Schema evolution và replay dữ liệu lịch sử
+## 15. Schema Evolution and Replaying Historical Data
 
-Consumer mới có thể phải đọc message được phát từ nhiều tháng trước. Schema version cần được quản lý rõ:
+Newer consumers may need to read messages produced months earlier. Schema versions must be explicitly managed:
 
-- Message mang `schemaVersion` hoặc content type version.
-- Consumer hỗ trợ các version còn trong retention/replay window.
-- Có adapter chuyển schema cũ sang internal model hiện tại.
-- Không giả định field mới luôn tồn tại trong event cũ.
-- Không diễn giải lại semantics cũ chỉ bằng cách đổi tên field.
-- Kiểm thử replay với fixture đại diện cho các schema lịch sử.
+- Messages carry `schemaVersion` or versioned content types.
+- Consumers support versions still within the retention/replay window.
+- Adapters/upcasters convert older schemas into current internal models.
+- Never assume new fields exist in historical events.
+- Never reinterpret old semantics simply by renaming a field.
+- Test replays with fixtures representing historical schemas.
 
-Nếu event schema cũ có lỗi bảo mật, không tiếp tục tin dữ liệu chỉ vì nó đã được lưu trong broker. Xác minh producer/integrity theo khả năng hiện có, quarantine event không thể xác thực và áp policy hiện hành khi thực hiện side effect.
+If an older event schema had a security flaw, do not blindly trust the data simply because it already sits in the broker. Verify producer/integrity to the extent possible, quarantine unverifiable events, and apply current policies before executing side effects.
 
-Không thay đổi nội dung event cũ trong event store để “sửa” schema. Dùng upcaster/adapter hoặc migration có audit để giữ nguồn gốc dữ liệu.
+Never mutate historical event contents inside an event store just to "patch" schemas. Use audited upcasters/adapters or migrations to preserve data provenance.
 
-## 16. Ví dụ xử lý message idempotent với Spring
+## 16. Idempotent Message Handling Example with Spring
 
-Một cách tổ chức là tách listener khỏi application service. Listener chỉ xác thực envelope, chuyển message vào service transactional và ACK theo cấu hình container sau khi xử lý thành công.
+One pattern separates the listener from the transactional application service. The listener verifies the envelope, delegates to the transactional service, and ACKs via container configuration upon success.
 
 ```java
 @Component
@@ -560,124 +560,124 @@ class OrderEventConsumer {
 }
 ```
 
-Đây là ví dụ minh họa, không phải cấu hình Kafka hoàn chỉnh. Cần cấu hình ACK/offset commit phù hợp với transaction boundary, xử lý deserialization failure, retry/DLQ và rebalance. `messageVerifier` phải xác minh producer/integrity/schema; `authorization` và `tenantPolicy` phải dựa trên trust context đã xác minh. `inbox`, business update và outbox phải dùng cùng database transaction nếu muốn atomicity ở tầng database.
+This is an illustrative example, not a complete Kafka configuration. Configure ACK/offset commits to match transaction boundaries and handle deserialization failures, retries/DLQs, and rebalances. `messageVerifier` must verify producer, integrity, and schema; `authorization` and `tenantPolicy` must rely on verified trust context. `inbox`, business updates, and `outbox` must share the same database transaction for database-level atomicity.
 
-Không để exception ordering gap bị nuốt rồi ACK như thành công. Nếu consumer cần retry, transaction chứa inbox insert phải rollback; nếu cần quarantine, ghi trạng thái lỗi có chủ đích và audit trước khi ACK/DLQ theo policy.
+Never swallow an ordering gap exception and ACK as success. If the consumer should retry, the transaction containing the inbox insert must roll back; if it should quarantine, explicitly record error state and audit before ACKing/DLQing per policy.
 
-## 17. Kiểm thử ordering, replay và idempotency
+## 17. Testing Ordering, Replay, and Idempotency
 
-Test cần bao gồm delivery bình thường, duplicate, out-of-order, crash window và replay vận hành.
+Tests must cover normal delivery, duplicates, out-of-order arrivals, crash windows, and operational replays.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Cùng event ID được giao hai lần | Business side effect chỉ xảy ra một lần |
-| Crash sau DB commit trước ACK | Redelivery được nhận diện; không lặp side effect |
-| Crash trước DB commit | Transaction rollback; message có thể retry |
-| ACK trước business commit trong test lỗi | Test phát hiện nguy cơ mất message; production config không dùng thứ tự sai |
-| Version 2 đến trước version 1 | Consumer buffer/retry/resync hoặc áp dụng theo snapshot policy; không quay state về cũ |
-| Version gap không được lấp đầy | Có timeout, alert và quarantine/resync; không chờ vô hạn |
-| Cùng version nhưng payload khác | Bị cảnh báo/quarantine; không ghi đè tùy ý |
-| Replay event đã xử lý | Không tạo lại payment/email/permission side effect |
-| Replay projection-only | Chỉ rebuild projection, không gọi external side effect |
-| Replay từ DLQ | Có operator authorization, audit và idempotency |
-| Message sai producer hoặc signature | Bị từ chối trước business side effect |
-| Tenant ID giả mạo | Bị từ chối hoặc map theo context tin cậy |
-| Event type không thuộc consumer | Bị từ chối/quarantine theo policy |
-| Message schema cũ | Adapter xử lý đúng hoặc quarantine có lý do |
-| Inbox retention hết hạn rồi replay | Side effect vẫn được bảo vệ bằng policy/ledger hoặc replay bị giới hạn |
-| Retry storm/poison message | Retry budget, backoff và DLQ bảo vệ consumer |
-| Consumer rebalance/scale | Ordering theo aggregate vẫn được giữ |
-| Hai worker xử lý cùng aggregate | Lock/version constraint ngăn cập nhật đồng thời sai |
-| Operator replay sai tenant/range | Authorization chặn; không phát lại dữ liệu ngoài scope |
+| Same event ID delivered twice | Business side effect occurs only once |
+| Crash after DB commit before ACK | Redelivery recognized; no repeated side effect |
+| Crash before DB commit | Transaction rolls back; message can be retried |
+| ACK before business commit in failure test | Test exposes message-loss risk; production config avoids wrong order |
+| Version 2 arrives before version 1 | Consumer buffers/retries/resyncs or applies snapshot policy; state never regresses |
+| Version gap never fills | Timeout, alert, and quarantine/resync; no infinite wait |
+| Same version with different payload | Alerted/quarantined; never arbitrarily overwritten |
+| Replay already-processed event | Does not re-trigger payments, emails, or permission grants |
+| Projection-only replay | Rebuilds projection only; triggers no external side effects |
+| Replay from DLQ | Enforces operator authorization, auditing, and idempotency |
+| Wrong producer or invalid signature | Rejected prior to business side effects |
+| Spoofed tenant ID | Rejected or mapped via trusted context |
+| Event type not owned by consumer | Rejected/quarantined per policy |
+| Legacy schema message | Handled by adapter or quarantined with reason |
+| Replay after inbox retention expires | Side effects still guarded by policy/ledger or replay bounded |
+| Retry storm / poison message | Retry budget, backoff, and DLQ protect consumer |
+| Consumer rebalance/scaling | Per-aggregate ordering remains intact |
+| Two workers handle same aggregate | Lock/version constraint prevents conflicting concurrent writes |
+| Operator replays wrong tenant/range | Authorization blocks; no out-of-scope replay |
 
-### 17.1. Fault injection
+### 17.1. Fault Injection
 
-Chủ động tạo crash tại các điểm:
+Deliberately inject crashes at each boundary:
 
-1. Sau khi broker giao message nhưng trước khi bắt đầu transaction.
-2. Sau khi insert inbox nhưng trước business update.
-3. Sau business update nhưng trước outbox insert.
-4. Sau transaction commit nhưng trước ACK.
-5. Sau external provider đã thực hiện side effect nhưng trước khi consumer lưu kết quả.
+1. After broker delivery but before starting the transaction.
+2. After inserting into the inbox but before the business update.
+3. After the business update but before the outbox insert.
+4. After transaction commit but before ACK.
+5. After an external provider performs a side effect but before the consumer records the result.
 
-Xác minh mỗi điểm có kết quả rõ: rollback, retry, deduplication, provider idempotency hoặc reconciliation. Đây là cách phát hiện khoảng trống mà unit test happy path không thể thấy.
+Verify each point produces a deterministic outcome: rollback, retry, deduplication, provider idempotency, or reconciliation. This uncovers gaps that happy-path unit tests miss.
 
-### 17.2. Property/invariant tests
+### 17.2. Property / Invariant Tests
 
-Với nghiệp vụ tài chính hoặc inventory, kiểm tra invariant qua mọi thứ tự delivery:
+For financial or inventory domains, verify invariants across arbitrary delivery orders:
 
-- Số dư không bị trừ hai lần cho cùng operation ID.
-- Tổng debit/credit khớp ledger.
-- Version aggregate không giảm.
-- Một order không quay từ terminal state về trạng thái trước đó.
-- Một webhook/event chỉ tạo một fulfillment hoặc refund.
-- Mọi event áp dụng đều thuộc đúng tenant và producer được phép.
+- Balance is never debited twice for the same operation ID.
+- Sum of debits/credits matches the ledger.
+- Aggregate versions never decrease.
+- An order never regresses from a terminal state to an earlier state.
+- One webhook/event creates at most one fulfillment or refund.
+- Every applied event belongs to the right tenant and an authorized producer.
 
-Có thể sinh nhiều hoán vị message và duplicate để xác minh consumer bảo vệ invariant, thay vì chỉ kiểm tra một thứ tự lý tưởng.
+Generate multiple permutations and duplicates to verify the consumer preserves invariants rather than testing only an ideal sequence.
 
-## 18. Giám sát và runbook vận hành
+## 18. Monitoring and Operational Runbooks
 
-Theo dõi các chỉ số:
+Track these metrics:
 
-- Consumer lag và tuổi message cũ nhất.
-- Duplicate delivery và tỷ lệ dedup hit.
-- Ordering gap/stale event theo aggregate hoặc topic.
-- Retry count, retry delay và DLQ volume.
-- Thời gian xử lý, transaction rollback và ACK latency.
-- Inbox/outbox backlog và thời gian publish.
-- Số replay run, actor/operator, event range và throughput.
-- Side effect bị ngăn do idempotency hoặc provider duplicate.
-- Message bị từ chối do producer, signature, schema, tenant hoặc authorization.
-- Tỷ lệ event schema version cũ và consumer adapter usage.
+- Consumer lag and oldest message age.
+- Duplicate delivery counts and dedup hit rate.
+- Ordering gaps and stale events per aggregate or topic.
+- Retry counts, retry delays, and DLQ volume.
+- Processing latency, transaction rollbacks, and ACK latency.
+- Inbox/outbox backlog and publish latency.
+- Replay run count, actor/operator, event range, and throughput.
+- Side effects prevented by idempotency or provider duplicate checks.
+- Messages rejected due to producer, signature, schema, tenant, or authorization failures.
+- Share of legacy schema versions and consumer adapter usage.
 
-Runbook replay nên có các bước:
+A replay runbook should include:
 
-1. Xác định incident/root cause và consumer bị ảnh hưởng.
-2. Xác định event range, tenant, partition và schema version.
-3. Chọn projection rebuild, retry failed delivery hay business replay.
-4. Ước lượng số message và side effect có thể xảy ra.
-5. Xác minh operator permission/approval và tạo replay run ID.
-6. Chạy canary/batch nhỏ, quan sát deduplication, ordering và downstream load.
-7. Mở rộng theo batch có giới hạn; pause khi metric vượt ngưỡng.
-8. Đối soát kết quả và lưu audit report.
+1. Identify the incident/root cause and affected consumers.
+2. Determine event range, tenant, partition, and schema versions.
+3. Select projection rebuild, failed-delivery retry, or business replay.
+4. Estimate message volume and potential side effects.
+5. Verify operator permissions/approvals and generate a replay run ID.
+6. Run a small canary/batch and observe deduplication, ordering, and downstream load.
+7. Scale in bounded batches; pause if metrics breach thresholds.
+8. Reconcile outcomes and archive an audit report.
 
-Không dùng replay để che một lỗi dữ liệu chưa được hiểu. Nếu consumer bug đã làm sai ledger hoặc gửi payment trùng, cần reconciliation/compensation plan trước khi replay.
+Never use replay to paper over an ununderstood data bug. If a consumer bug corrupted a ledger or double-charged payments, run a reconciliation/compensation plan before replaying.
 
-## 19. Những lỗi triển khai thường gặp
+## 19. Common Implementation Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Giả định broker luôn giao đúng thứ tự toàn cục | Event của aggregate có thể đến sai thứ tự | Xác định ordering scope và partition key |
-| Dùng timestamp làm sequence duy nhất | Clock skew và concurrent write làm sai thứ tự | Aggregate version/sequence được cấp nguyên tử |
-| ACK trước khi business commit | Crash có thể làm mất xử lý | Commit inbox/state/outbox rồi ACK |
-| Chỉ dựa vào broker exactly-once | External side effect vẫn có thể lặp | Idempotency tại DB/provider và reconciliation |
-| Tạo event ID mới mỗi retry | Deduplication không nhận ra duplicate | Stable event/operation ID |
-| Ghi inbox tách transaction business | Có thể đánh dấu processed nhưng chưa cập nhật hoặc ngược lại | Atomic inbox + business state + outbox |
-| Replay bằng cách đổi event ID | Bypass dedup và lặp side effect | Giữ source event ID, dùng replayRunId riêng |
-| Replay mọi event vào consumer nghiệp vụ | Gửi lại payment/email hoặc command cũ | Chế độ projection-only và replay policy |
-| Buffer gap vô hạn | Cạn memory và giữ partition | Bounded buffer, timeout và resync |
-| DLQ tự động replay vô hạn | Poison message và retry storm | Phân loại lỗi, retry budget và operator workflow |
-| Tin tenant/user trong payload | Cross-tenant processing hoặc attribution giả | Verified producer/delegation và tenant mapping |
-| Dedup retention ngắn hơn replay horizon | Event cũ có thể tạo side effect trùng | Align retention hoặc giới hạn replay/ledger |
+| Assuming brokers guarantee global ordering | Aggregate events arrive out of order | Define ordering scope and partition keys |
+| Using timestamps as sole sequence | Clock skew and concurrent writes corrupt order | Atomically allocated aggregate version/sequence |
+| ACKing before business commit | Crash causes lost processing | Commit inbox/state/outbox, then ACK |
+| Relying only on broker exactly-once | External side effects can still repeat | DB/provider idempotency and reconciliation |
+| Generating new event ID on each retry | Deduplication fails to recognize duplicates | Stable event/operation ID |
+| Writing inbox outside business transaction | May mark processed without updating state or vice versa | Atomic inbox + business state + outbox |
+| Replaying by changing event IDs | Bypasses dedup and repeats side effects | Preserve source event ID, use separate `replayRunId` |
+| Replaying all events into business consumers | Resends payments/emails or stale commands | Projection-only mode and replay policies |
+| Unbounded gap buffering | Exhausts memory and stalls partitions | Bounded buffers, timeouts, and resync |
+| Auto-replaying DLQ indefinitely | Poison messages and retry storms | Error classification, retry budgets, and operator workflows |
+| Trusting payload tenant/user | Cross-tenant processing or spoofed attribution | Verified producer/delegation and tenant mapping |
+| Dedup retention shorter than replay horizon | Replayed old events repeat side effects | Align retention or bound replays/use ledgers |
 
-## 20. Checklist review ordering, replay và idempotent consumer
+## 20. Ordering, Replay, and Idempotent Consumer Review Checklist
 
-- [ ] Xác định aggregate/invariant cần ordering; không yêu cầu global ordering nếu không cần.
-- [ ] Producer dùng partition key nhất quán và sequence/version được cấp nguyên tử.
-- [ ] Message có stable event ID, producer ID, tenant, schema version và correlation/causation metadata.
-- [ ] Outbox ghi cùng transaction với business state; publisher xử lý duplicate và ordering.
-- [ ] Consumer xác minh producer, message integrity, schema, tenant và authorization trước side effect.
-- [ ] Consumer dùng inbox/deduplication key ổn định và atomic với business update.
-- [ ] Version check xử lý duplicate, stale và gap riêng biệt.
-- [ ] ACK/offset commit chỉ sau khi transaction bền vững theo semantics đã chọn.
-- [ ] External side effect dùng provider idempotency key, operation state hoặc reconciliation.
-- [ ] Replay tách khỏi public API, có operator permission, scope, reason, approval và audit.
-- [ ] Replay mode phân biệt projection rebuild, retry delivery, backfill và business command.
-- [ ] Replay giữ source event ID và có replayRunId riêng.
-- [ ] DLQ, retry, poison message và bounded queue có policy rõ.
-- [ ] Inbox/dedup retention bao phủ retry, DLQ, replay và disaster recovery horizon.
-- [ ] Schema evolution hỗ trợ message lịch sử hoặc quarantine có kiểm soát.
-- [ ] Có test duplicate, out-of-order, crash window, replay, tenant isolation và side effect.
-- [ ] Monitoring có lag, duplicate, ordering gap, DLQ, replay throughput và authorization failure.
+- [ ] Aggregates/invariants needing ordering are identified; global ordering is avoided unless required.
+- [ ] Producers use consistent partition keys and atomically allocated sequences/versions.
+- [ ] Messages include stable event ID, producer ID, tenant, schema version, and correlation/causation metadata.
+- [ ] Outbox writes share the transaction with business state; publishers handle duplicates and ordering.
+- [ ] Consumers verify producer, message integrity, schema, tenant, and authorization before side effects.
+- [ ] Consumers use stable inbox/deduplication keys atomic with business updates.
+- [ ] Version checks handle duplicates, stale events, and gaps distinctly.
+- [ ] ACKs/offset commits occur only after durable transactions per chosen semantics.
+- [ ] External side effects use provider idempotency keys, operation state, or reconciliation.
+- [ ] Replay is separated from public APIs and enforces operator permissions, scope, reason, approval, and auditing.
+- [ ] Replay modes separate projection rebuild, retry delivery, backfill, and business commands.
+- [ ] Replays preserve the source event ID and assign a separate `replayRunId`.
+- [ ] DLQs, retries, poison messages, and bounded queues have explicit policies.
+- [ ] Inbox/dedup retention covers retry, DLQ, replay, and disaster recovery horizons.
+- [ ] Schema evolution supports historical messages or controlled quarantine.
+- [ ] Tests cover duplicates, out-of-order delivery, crash windows, replays, tenant isolation, and side effects.
+- [ ] Monitoring tracks lag, duplicates, ordering gaps, DLQs, replay throughput, and authorization failures.
 
-Ordering xác định thứ tự nghiệp vụ cần được giữ; replay cho phép khôi phục hoặc tái xử lý có kiểm soát; idempotent consumer bảo vệ side effect khi message được giao lại. Khi kết hợp aggregate key/version, transactional outbox, inbox deduplication, transaction boundary rõ ràng, authorization tại consumer và replay workflow có audit, hệ thống bất đồng bộ có thể chịu retry và phục hồi mà không làm sai trạng thái hoặc lặp hành động nhạy cảm.
+Ordering defines which business sequences must be preserved; replay enables controlled recovery or reprocessing; idempotent consumers protect side effects when messages are redelivered. Combining aggregate keys/versions, transactional outboxes, inbox deduplication, clear transaction boundaries, consumer-side authorization, and audited replay workflows allows asynchronous systems to tolerate retries and recover cleanly without corrupting state or repeating sensitive actions.

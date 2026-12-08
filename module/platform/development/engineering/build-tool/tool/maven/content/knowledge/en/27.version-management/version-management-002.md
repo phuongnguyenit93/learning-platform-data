@@ -1,8 +1,8 @@
-# Tập trung phiên bản dự án và thư viện bằng properties trong Maven
+# Centralizing Project and Library Versions Using Properties in Maven
 
-## 1. Vấn đề: một phiên bản được lặp ở nhiều nơi
+## 1. The Problem: A Single Version Repeated in Multiple Places
 
-Một project Maven có thể dùng nhiều thư viện, plugin và module. Nếu mỗi `pom.xml` đều viết riêng các số phiên bản, việc nâng cấp nhanh chóng trở thành công việc tìm-và-thay-thế thiếu an toàn:
+A Maven project can use many libraries, plugins, and modules. If every `pom.xml` hardcodes version numbers independently, upgrading quickly becomes an unsafe find-and-replace chore:
 
 ~~~xml
 <dependency>
@@ -12,22 +12,22 @@ Một project Maven có thể dùng nhiều thư viện, plugin và module. Nế
 </dependency>
 ~~~
 
-Nếu cùng thư viện còn được khai báo ở năm module khác, dễ xảy ra chuyện module A dùng `3.17.0` còn module B dùng `3.16.0`. Khi phát hành một bộ nhiều module, dự án cũng có thể có parent version mới nhưng child vẫn trỏ tới artifact cũ. Plugin versions không nhất quán còn gây tình trạng CI/build trên các máy khác nhau.
+If the same library is declared in five other modules, it is easy for module A to end up using `3.17.0` while module B uses `3.16.0`. When releasing a multi-module suite, a project might also have a new parent version while a child still points to an old artifact. Inconsistent plugin versions also cause CI/build discrepancies across different machines.
 
-**Maven properties** là cách định nghĩa một giá trị ở một nơi rồi tham chiếu giá trị đó bằng `${...}` trong những vị trí POM hỗ trợ interpolation. Nhưng chỉ gom các chuỗi vào `<properties>` **không tự** giải quyết toàn bộ quản lý phiên bản. Phải hiểu rõ:
+**Maven properties** let you define a value in one place and reference it with `${...}` in POM locations that support interpolation. However, merely grouping strings into `<properties>` **does not automatically** solve all version management. You must clearly distinguish:
 
-- **Project version:** phiên bản GAV của artifact được build.
-- **Library/dependency version:** phiên bản thư viện ứng dụng phụ thuộc.
-- **Plugin version:** phiên bản công cụ Maven dùng để build.
-- **Parent/BOM version:** phiên bản của POM quản lý kế thừa hoặc dependency catalog.
-- **Resolved runtime dependency version:** phiên bản cuối cùng sau mediation/dependency management.
-- **Published POM version:** tọa độ mà consumer thấy khi install/deploy.
+- **Project version:** the GAV version of the artifact being built.
+- **Library/dependency version:** the version of a library the application depends on.
+- **Plugin version:** the version of a Maven tool used to build.
+- **Parent/BOM version:** the version of a POM managing inheritance or a dependency catalog.
+- **Resolved runtime dependency version:** the final version after mediation/dependency management.
+- **Published POM version:** the coordinates consumers see upon install/deploy.
 
-Mục tiêu của bài: thiết kế **single source of truth hợp lý** cho các phiên bản cần đồng bộ; sử dụng `<properties>`, `<dependencyManagement>`, `<pluginManagement>`, `${project.version}` và Maven CI-friendly `${revision}` đúng vai trò; kiểm chứng phiên bản thực tế bằng Maven CLI, bản JAR và test Java 17.
+Goal of this lesson: design a **sensible single source of truth** for versions that need to stay synchronized; use `<properties>`, `<dependencyManagement>`, `<pluginManagement>`, `${project.version}`, and Maven CI-friendly `${revision}` in their proper roles; and verify effective versions with the Maven CLI, built JARs, and Java 17 tests.
 
-## 2. Properties là giá trị được nội suy, không phải dependency
+## 2. Properties Are Interpolated Values, Not Dependencies
 
-Ví dụ:
+Example:
 
 ~~~xml
 <properties>
@@ -37,7 +37,7 @@ Ví dụ:
 </properties>
 ~~~
 
-Các property là những **cặp tên/giá trị**. Maven cho phép tham chiếu:
+Properties are **name/value pairs**. Maven allows referencing them:
 
 ~~~xml
 <dependency>
@@ -47,16 +47,16 @@ Các property là những **cặp tên/giá trị**. Maven cho phép tham chiế
 </dependency>
 ~~~
 
-Ở vị trí version của dependency, `${commons.lang3.version}` được nội suy thành `3.17.0`. Tuy nhiên **việc chỉ khai báo property không làm Maven tải thư viện**. Artifact phải thực sự xuất hiện trong `<dependencies>`, hoặc một plugin khác phải tham chiếu nó hợp lệ.
+In the dependency's version element, `${commons.lang3.version}` is interpolated to `3.17.0`. However, **merely declaring a property does not make Maven download the library**. The artifact must actually appear in `<dependencies>`, or another plugin must validly reference it.
 
-Phân biệt nhanh:
+Quick distinction:
 
 ~~~text
 <properties>
     <commons.lang3.version>3.17.0</commons.lang3.version>
 </properties>
          |
-         | nội suy
+         | interpolation
          v
 <dependency><version>${commons.lang3.version}</version></dependency>
          |
@@ -65,23 +65,23 @@ Phân biệt nhanh:
 org.apache.commons:commons-lang3:3.17.0
 ~~~
 
-Một property **không phải Maven profile**, không phải biến môi trường OS và không phải Java system property trong ứng dụng. Cách viết `${...}` là cú pháp POM/interpolation; ứng dụng Java không tự đọc biến này bằng `System.getenv()` nếu bạn chưa truyền hoặc lọc nó vào resource/JVM.
+A property is **not a Maven profile**, not an OS environment variable, and not an in-application Java system property. The `${...}` syntax is POM/interpolation syntax; a Java application will not automatically read this variable via `System.getenv()` unless you explicitly pass or filter it into a resource/JVM.
 
-## 3. Ba loại phiên bản phải quản lý riêng
+## 3. Three Kinds of Versions That Must Be Managed Separately
 
-| Nhóm | Ví dụ | Cơ chế quản lý phù hợp |
+| Category | Example | Appropriate Management Mechanism |
 | --- | --- | --- |
-| Version của artifact chính | `com.example:version-properties-demo:1.0.0-SNAPSHOT` | `<version>`; có thể dùng CI-friendly `${revision}` |
-| Version thư viện | `commons-lang3:3.17.0`, `junit-jupiter:5.11.4` | `<properties>` và `<dependencyManagement>` |
-| Version Maven plugins | compiler 3.13.0, surefire 3.5.2 | `<pluginManagement>` và version properties khi cần |
-| Parent POM version | parent nội bộ `1.0.0` | `<parent><version>...` hoặc CI-friendly khi phù hợp |
-| Imported BOM version | ví dụ BOM `x.y.z` | `<dependencyManagement>` với `type=pom`, `scope=import` |
+| Main artifact version | `com.example:version-properties-demo:1.0.0-SNAPSHOT` | `<version>`; may use CI-friendly `${revision}` |
+| Library version | `commons-lang3:3.17.0`, `junit-jupiter:5.11.4` | `<properties>` and `<dependencyManagement>` |
+| Maven plugin versions | compiler 3.13.0, surefire 3.5.2 | `<pluginManagement>` and version properties when needed |
+| Parent POM version | internal parent `1.0.0` | `<parent><version>...` or CI-friendly when appropriate |
+| Imported BOM version | e.g., BOM `x.y.z` | `<dependencyManagement>` with `type=pom`, `scope=import` |
 | Java target release | Java 17 | `<maven.compiler.release>17</maven.compiler.release>` |
-| Tool/runtime version | JDK, Maven executable | Maven Wrapper/CI image/toolchains, **không do một POM property tự cài đặt** |
+| Tool/runtime version | JDK, Maven executable | Maven Wrapper/CI image/toolchains, **not installed by a POM property** |
 
-**Không nên gộp những phiên bản không có quan hệ vào cùng một giá trị** chỉ vì tên chúng đều có chữ `version`. Ví dụ `junit.jupiter.version` và `commons.lang3.version` là hai sản phẩm độc lập; không dùng một property `<libraries.version>` cho cả hai.
+**Do not merge unrelated versions into the same value** just because their names contain the word `version`. For example, `junit.jupiter.version` and `commons.lang3.version` are two independent products; do not use a single `<libraries.version>` property for both.
 
-Tên property nên nêu rõ đối tượng, dùng quy ước nhất quán:
+Property names should clearly state their target using a consistent convention:
 
 ~~~xml
 <properties>
@@ -92,11 +92,11 @@ Tên property nên nêu rõ đối tượng, dùng quy ước nhất quán:
 </properties>
 ~~~
 
-Tránh tên quá chung như `version`, `lib.version`, `latest`, `foo` nếu dự án có nhiều dependency. Tên mang ngữ nghĩa giúp review PR nhận ra tác động của việc nâng cấp.
+Avoid overly generic names like `version`, `lib.version`, `latest`, or `foo` if the project has many dependencies. Meaningful names help PR reviewers spot the impact of an upgrade.
 
-## 4. Nội suy property trong dependency version
+## 4. Property Interpolation in Dependency Versions
 
-Với dependency trực tiếp:
+For a direct dependency:
 
 ~~~xml
 <properties>
@@ -112,29 +112,29 @@ Với dependency trực tiếp:
 </dependencies>
 ~~~
 
-Đây là cách **hợp lệ**. Maven model builder nội suy `${commons.lang3.version}` khi tạo model hiệu lực.
+This is **valid**. The Maven model builder interpolates `${commons.lang3.version}` when constructing the effective model.
 
-Nếu một thư viện xuất hiện ở nhiều child modules, việc copy lại cùng dòng `<version>${commons.lang3.version}</version>` tuy tốt hơn hardcode số, nhưng vẫn còn lặp **toàn bộ khai báo version**. `<dependencyManagement>` có thể loại bỏ phần lặp đó.
+If a library appears in multiple child modules, repeating `<version>${commons.lang3.version}</version>` is better than hardcoding the number, yet still duplicates **the version declaration itself**. `<dependencyManagement>` can eliminate that repetition.
 
-### 4.1. Property có thể chứa giá trị gì?
+### 4.1. What Values Can a Property Hold?
 
-Thông thường property version chứa một **phiên bản cố định** như `3.17.0`. Maven hỗ trợ cú pháp version requirements/ranges ở các vị trí thích hợp, nhưng dùng một range thay vì version xác định có thể khiến kết quả resolve biến động theo repository và thời gian.
+Normally, a version property holds a **fixed version** such as `3.17.0`. Maven supports version requirement/range syntax in appropriate places, but using a range instead of a pinned version can make resolution results fluctuate with repository state and time.
 
-Vì mục tiêu ở đây là **quản lý phiên bản có thể tái tạo**, ưu tiên phiên bản chính xác, được test/approve, thay vì để CI tự chọn “bất kỳ bản mới nhất”. Đừng coi `LATEST` hoặc `RELEASE` là policy nâng cấp an toàn.
+Because the goal here is **reproducible version management**, prefer exact, tested/approved versions instead of letting CI pick “whatever is latest”. Do not treat `LATEST` or `RELEASE` as a safe upgrade policy.
 
-### 4.2. `-D` có thể override property khi gọi Maven
+### 4.2. `-D` Can Override a Property When Invoking Maven
 
 ~~~bash
 mvn -B -Dcommons.lang3.version=3.16.0 clean verify
 ~~~
 
-Maven user property từ CLI có thể ghi đè POM property cùng tên cho lần chạy này. **Không sửa `pom.xml` trên disk**: lượt chạy sau không truyền `-D` sẽ trở về giá trị POM mặc định.
+A Maven user property from the CLI can override a same-named POM property for that invocation. **It does not edit `pom.xml` on disk**: the next run without `-D` reverts to the default POM value.
 
-Vì thế phải ghi lại những overrides trong CI logs/metadata không nhạy cảm nếu muốn tái hiện artifact. Build có cùng Git commit nhưng `-Dcommons.lang3.version` khác có thể resolve thư viện khác và tạo artifact khác.
+Therefore, you must log non-sensitive overrides in CI logs/metadata if you want to reproduce an artifact. Builds from the same Git commit with different `-Dcommons.lang3.version` values can resolve different libraries and produce different artifacts.
 
-## 5. Quản lý các phiên bản dependency tập trung bằng dependencyManagement
+## 5. Centralizing Dependency Versions with dependencyManagement
 
-Đặt trong parent POM hoặc một POM cần quản lý version:
+Placed in the parent POM or a POM managing versions:
 
 ~~~xml
 <dependencyManagement>
@@ -155,7 +155,7 @@ Vì thế phải ghi lại những overrides trong CI logs/metadata không nhạ
 </dependencyManagement>
 ~~~
 
-Sau đó một module cần Commons Lang thực sự thêm:
+Then a module that actually needs Commons Lang adds:
 
 ~~~xml
 <dependencies>
@@ -166,7 +166,7 @@ Sau đó một module cần Commons Lang thực sự thêm:
 </dependencies>
 ~~~
 
-Không cần viết lại `<version>`; Maven lấy version được quản lý. Với JUnit:
+No need to repeat `<version>`; Maven uses the managed version. For JUnit:
 
 ~~~xml
 <dependency>
@@ -175,13 +175,13 @@ Không cần viết lại `<version>`; Maven lấy version được quản lý. 
 </dependency>
 ~~~
 
-Trong ví dụ quản lý ở trên, scope `test` cũng được khai báo trong `dependencyManagement` và được áp dụng nếu dependency trực tiếp không override scope.
+In the management example above, scope `test` is also declared in `dependencyManagement` and is applied if the direct dependency does not override the scope.
 
-**Điểm dễ nhầm:** `<dependencyManagement>` chỉ **quản lý cách giải dependency khi dependency thực sự được sử dụng**, không tự thêm một dependency vào classpath. Nếu chỉ có dependencyManagement mà không có `<dependencies>`, Java source vẫn không tự import được Commons Lang.
+**Common pitfall:** `<dependencyManagement>` only **manages how a dependency is resolved when it is actually used**; it does not add a dependency to the classpath by itself. If you only have dependencyManagement without `<dependencies>`, Java source still cannot import Commons Lang.
 
-### 5.1. Tại sao vẫn cần property nếu đã có dependencyManagement?
+### 5.1. Why Still Use a Property If You Already Have dependencyManagement?
 
-Bạn có thể viết:
+You can write:
 
 ~~~xml
 <dependencyManagement>
@@ -195,21 +195,21 @@ Bạn có thể viết:
 </dependencyManagement>
 ~~~
 
-Đây cũng là một **single source of truth cho dependency đó** trong parent. Property tăng giá trị khi:
+This is also a **single source of truth for that dependency** in the parent. A property adds value when:
 
-- Cùng một version được dùng ở nhiều artifacts của cùng family.
-- Version cần được tham chiếu trong plugin config, báo cáo, filtered resource.
-- CI muốn override một tập dependency có chủ đích qua `-D`.
-- Một công cụ như Versions Maven Plugin cần cập nhật property trực tiếp.
-- Tổ chức có convention quản lý version names để audit.
+- The same version is shared across multiple artifacts of the same family.
+- The version must be referenced in plugin config, reports, or filtered resources.
+- CI needs to intentionally override a dependency set via `-D`.
+- A tool like Versions Maven Plugin needs to update the property directly.
+- The organization has a convention for managing version names for auditing.
 
-Không biến mọi dependency thành thêm một property nếu điều đó chỉ làm POM khó đọc. Có thể quản lý version thẳng trong dependencyManagement khi mỗi version chỉ có một chỗ sử dụng và không cần CLI override.
+Do not turn every dependency into an extra property if doing so only hurts POM readability. You can manage versions directly inside dependencyManagement when each version is used in only one place and needs no CLI override.
 
-## 6. Plugin versions: pluginManagement khác dependencyManagement
+## 6. Plugin Versions: pluginManagement Differs from dependencyManagement
 
-Maven Compiler, Surefire, Resources, JAR, Shade và các plugin khác **không phải dependencies của ứng dụng**. Chúng chạy trong Maven build environment.
+Maven Compiler, Surefire, Resources, JAR, Shade, and other plugins **are not application dependencies**. They execute in the Maven build environment.
 
-Dùng:
+Use:
 
 ~~~xml
 <build>
@@ -231,15 +231,15 @@ Dùng:
 </build>
 ~~~
 
-**`pluginManagement` quản lý versions/config của plugin**, tương tự nhưng **không giống** dependencyManagement. Nó không có nghĩa mọi plugin được liệt kê ở đây đều được tự kích hoạt tùy ý.
+**`pluginManagement` manages plugin versions/configurations**, analogous to—but **not identical to**—dependencyManagement. It does not mean every plugin listed there is automatically activated at will.
 
-Một plugin được default lifecycle binding gọi cho packaging tương ứng (như Compiler/Surefire/JAR trong `jar` packaging) có thể nhận version do pluginManagement quản lý. Với plugin không có binding mặc định, bạn vẫn cần khai báo goal/execution hoặc gọi goal trực tiếp.
+A plugin invoked by the default lifecycle binding for the given packaging (such as Compiler/Surefire/JAR in `jar` packaging) can pick up its version from pluginManagement. For plugins without a default binding, you still must declare a goal/execution or invoke the goal directly.
 
-Ví dụ một module muốn chạy Exec Plugin phải cấu hình trong `<build><plugins>` hoặc gọi goal qua CLI; một `<pluginManagement>` entry cho Exec Plugin không tự chạy chương trình ngoài.
+For instance, a module wishing to run Exec Plugin must configure it in `<build><plugins>` or invoke its goal via CLI; a `<pluginManagement>` entry for Exec Plugin will not execute an external program by itself.
 
-### 6.1. Vì sao không chỉ dùng `<properties>`?
+### 6.1. Why Not Use `<properties>` Alone?
 
-Một property như:
+A property such as:
 
 ~~~xml
 <properties>
@@ -247,25 +247,25 @@ Một property như:
 </properties>
 ~~~
 
-không buộc Maven dùng Surefire 3.5.2 nếu không có **một chỗ cấu hình plugin version tham chiếu property đó**. Property chỉ mang giá trị; `<pluginManagement>` hoặc `<plugins>` mới áp nó lên plugin.
+does not force Maven to use Surefire 3.5.2 unless **a plugin version configuration references that property**. A property only holds a value; `<pluginManagement>` or `<plugins>` applies it to the plugin.
 
-### 6.2. Phân biệt library/runtime và build tool
+### 6.2. Distinguishing Libraries/Runtime from Build Tools
 
-| Khai báo | Mục tiêu | Tác dụng |
+| Declaration | Target | Effect |
 | --- | --- | --- |
-| `<dependencies><dependency>` | Dependencies của project | Ảnh hưởng compile/test/runtime graphs |
-| `<dependencyManagement>` | Quản lý dependency metadata | Chọn version/scope cho dependencies được khai báo |
-| `<build><plugins>` | Plugins thực sự dùng | Chạy goals theo lifecycle hoặc explicit invocations |
-| `<pluginManagement>` | Quản lý plugin version/config | Áp dụng khi plugin được sử dụng |
-| `<properties>` | Giá trị chung | Nội suy vào những cấu hình trên khi được tham chiếu |
+| `<dependencies><dependency>` | Project dependencies | Affects compile/test/runtime graphs |
+| `<dependencyManagement>` | Manage dependency metadata | Selects version/scope for declared dependencies |
+| `<build><plugins>` | Plugins actually used | Runs goals via lifecycle or explicit invocations |
+| `<pluginManagement>` | Manage plugin versions/config | Applies when the plugin is used |
+| `<properties>` | Shared values | Interpolated into the above configs when referenced |
 
-**Không đặt Maven Compiler Plugin trong `<dependencies>` để “khóa compiler version”**. Và không đặt Commons Lang chỉ trong `<pluginManagement>` rồi mong Java code compile được.
+**Do not put Maven Compiler Plugin in `<dependencies>` to “lock the compiler version”.** Nor put Commons Lang only in `<pluginManagement>` expecting Java code to compile.
 
-## 7. Project version: không dùng tên property tùy ý trong `<project><version>` của Maven 3
+## 7. Project Version: Do Not Use Arbitrary Property Names in Maven 3 `<project><version>`
 
-Đây là ngoại lệ quan trọng nhất của bài.
+This is the most important exception in this lesson.
 
-Bạn có thể nghĩ rằng:
+You might think:
 
 ~~~xml
 <properties>
@@ -274,13 +274,13 @@ Bạn có thể nghĩ rằng:
 <version>${application.version}</version>
 ~~~
 
-sẽ hoạt động y hệt một dependency version. **Không nên dùng như mẫu quản lý project version của Maven 3**: Maven POM model có các ràng buộc đối với expression trong trường project version. Maven hỗ trợ đặc biệt cơ chế **CI-friendly versions** cho ba tên:
+would behave identically to a dependency version. **Do not use this as a project version management pattern in Maven 3**: the Maven POM model imposes constraints on expressions in the project version field. Maven specifically supports the **CI-friendly versions** mechanism for three names:
 
 - `${revision}`
 - `${sha1}`
 - `${changelist}`
 
-Ví dụ được Maven tài liệu hóa:
+Documented Maven example:
 
 ~~~xml
 <version>${revision}</version>
@@ -290,9 +290,9 @@ Ví dụ được Maven tài liệu hóa:
 </properties>
 ~~~
 
-Kể từ Maven 3.5.0-beta-1 đã có cơ chế CI-friendly, và với demo bài này dùng **Maven 3.9.x** để tránh phụ thuộc bản quá cũ.
+CI-friendly support has existed since Maven 3.5.0-beta-1, and this lesson's demo uses **Maven 3.9.x** to avoid relying on overly old releases.
 
-### 7.1. Dùng revision để tập trung project version
+### 7.1. Using revision to Centralize Project Version
 
 ~~~xml
 <project>
@@ -306,17 +306,17 @@ Kể từ Maven 3.5.0-beta-1 đã có cơ chế CI-friendly, và với demo bài
 </project>
 ~~~
 
-Đây là fragment, không phải POM XML độc lập. Với CLI:
+This is a fragment, not a standalone XML POM. Via CLI:
 
 ~~~bash
 mvn -Drevision=2.1.0-SNAPSHOT clean package
 ~~~
 
-Artifact có effective project version `2.1.0-SNAPSHOT` trong lượt build đó, nếu các cấu hình khác không đổi.
+The artifact gets effective project version `2.1.0-SNAPSHOT` for that build run, assuming other configurations remain unchanged.
 
-### 7.2. Khi cần changelist (SNAPSHOT/release)
+### 7.2. When changelist Is Needed (SNAPSHOT/release)
 
-Một pattern có thể là:
+One possible pattern:
 
 ~~~xml
 <version>${revision}${changelist}</version>
@@ -327,44 +327,44 @@ Một pattern có thể là:
 </properties>
 ~~~
 
-Khi build mặc định: `2.1.0-SNAPSHOT`. Khi bỏ changelist bằng CLI:
+Default build produces: `2.1.0-SNAPSHOT`. Clearing changelist via CLI:
 
 ~~~bash
 mvn -Dchangelist= clean package
 ~~~
 
-có thể tạo effective version `2.1.0`. Chỉ thao tác này **chưa phải toàn bộ quy trình release**: cần đảm bảo không có snapshot dependencies, publish đúng repository, tags/provenance/changelog và security gates.
+can produce effective version `2.1.0`. This operation alone **is not a complete release process**: you must verify there are no snapshot dependencies, publish to the right repository, and handle tags/provenance/changelog and security gates.
 
-`${sha1}` là placeholder thứ ba được hỗ trợ trong CI-friendly version strings; nó **không tự tính Git commit SHA**. Nếu cần giá trị từ CI, phải cấp vào đúng property theo quy trình của build.
+`${sha1}` is the third supported placeholder in CI-friendly version strings; it **does not automatically compute the Git commit SHA**. If a value from CI is needed, the build pipeline must supply it to the property.
 
-### 7.3. Không lồng property khác vào revision một cách tùy tiện
+### 7.3. Do Not Arbitrarily Nest Other Properties Inside revision
 
-Mẫu:
+Pattern:
 
 ~~~xml
 <revision>1.0.0-${build.number}-SNAPSHOT</revision>
 ~~~
 
-rồi `<version>${revision}</version>` **không phải cách Maven CI-friendly đảm bảo một level property expansion tùy ý**. Tài liệu Maven cảnh báo không dùng dạng tùy biến này rồi kỳ vọng nó nội suy như ý. Hãy cung cấp revision hoàn chỉnh từ CI, hoặc dùng `${revision}${sha1}${changelist}` theo cách Maven hỗ trợ.
+with `<version>${revision}</version>` **is not how Maven CI-friendly guarantees arbitrary one-level property expansion**. Maven documentation warns against using custom nested forms and expecting them to interpolate as intended. Provide the complete revision from CI, or use `${revision}${sha1}${changelist}` as supported by Maven.
 
-**Không coi `${revision}` là một Maven plugin.** Nó là một cơ chế xử lý phiên bản đặc biệt của Maven Core.
+**Do not treat `${revision}` as a Maven plugin.** It is a special version-handling mechanism in Maven Core.
 
-## 8. Ví dụ thực hành hoàn chỉnh: quản lý tất cả phiên bản trong một POM
+## 8. Complete Hands-On Example: Managing All Versions in One POM
 
-Ta xây một project Java 17 có:
+Let's build a Java 17 project featuring:
 
-- `project.version` dùng `${revision}`.
-- Commons Lang version dùng `${commons.lang3.version}`.
-- JUnit Jupiter version dùng `${junit.jupiter.version}`.
-- Compiler/Surefire/Resources/JAR plugins được pin qua version properties.
-- Dependency versions tập trung ở `<dependencyManagement>`.
-- Plugin versions tập trung ở `<pluginManagement>`.
-- Resource `.properties` được Maven filtering để ứng dụng hiển thị **effective project và library versions**.
-- Flatten Maven Plugin tạo POM xuất bản an toàn khi dùng CI-friendly version.
-- Exec Maven Plugin giúp chạy Java `main` với runtime dependencies do Maven resolve.
-- JUnit test chạy mà không hardcode project version để có thể thử CLI override.
+- `project.version` using `${revision}`.
+- Commons Lang version using `${commons.lang3.version}`.
+- JUnit Jupiter version using `${junit.jupiter.version}`.
+- Compiler/Surefire/Resources/JAR plugins pinned via version properties.
+- Dependency versions centralized in `<dependencyManagement>`.
+- Plugin versions centralized in `<pluginManagement>`.
+- A `.properties` resource filtered by Maven so the application displays **effective project and library versions**.
+- Flatten Maven Plugin generating a safe publishable POM when using CI-friendly versions.
+- Exec Maven Plugin to run Java `main` with Maven-resolved runtime dependencies.
+- JUnit tests that run without hardcoding the project version so CLI overrides can be tested.
 
-### 8.1. Cấu trúc project
+### 8.1. Project Structure
 
 ~~~text
 version-properties-demo/
@@ -378,9 +378,9 @@ version-properties-demo/
         └── java/com/example/versioning/AppTest.java
 ~~~
 
-`src/main/filtered-resources` là một **folder được chọn có chủ đích** để filter riêng một file dạng text. Ta không bật filtering cho mọi binary asset trong `src/main/resources`, tránh làm hỏng ảnh, font, zip, certificates hoặc các file không phải text.
+`src/main/filtered-resources` is an **intentionally chosen folder** for filtering a single text file. We do not enable filtering for all binary assets in `src/main/resources`, avoiding corrupting images, fonts, zip files, certificates, or non-text files.
 
-### 8.2. pom.xml hoàn chỉnh
+### 8.2. Complete pom.xml
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -515,11 +515,11 @@ version-properties-demo/
 </project>
 ~~~
 
-Đây là **POM đầy đủ** cho Maven 3.9.x. Một số plugin có phase binding mặc định theo `packaging=jar`; `pluginManagement` pin version cho chúng. `exec-maven-plugin` không bind thêm goal vào default lifecycle, nên **chỉ chạy khi gọi `mvn exec:java`**. `flatten-maven-plugin` có execution ở `process-resources` và `clean` như minh họa.
+This is a **complete POM** for Maven 3.9.x. Several plugins have default phase bindings for `packaging=jar`; `pluginManagement` pins their versions. `exec-maven-plugin` does not bind any goal to the default lifecycle, so it **only runs when invoking `mvn exec:java`**. `flatten-maven-plugin` has executions at `process-resources` and `clean` as shown.
 
-### 8.3. Đọc POM theo từng lớp
+### 8.3. Reading the POM Layer by Layer
 
-**Lớp một — project version:**
+**Layer one — project version:**
 
 ~~~xml
 <version>${revision}</version>
@@ -527,40 +527,40 @@ version-properties-demo/
 <revision>1.0.0-SNAPSHOT</revision>
 ~~~
 
-Maven resolve effective GAV của project thành `com.example:version-properties-demo:1.0.0-SNAPSHOT` khi không có CLI override.
+Maven resolves the project's effective GAV to `com.example:version-properties-demo:1.0.0-SNAPSHOT` when there is no CLI override.
 
-**Lớp hai — dependency versions:**
+**Layer two — dependency versions:**
 
 ~~~xml
 <commons.lang3.version>3.17.0</commons.lang3.version>
 <junit.jupiter.version>5.11.4</junit.jupiter.version>
 ~~~
 
-Các giá trị được dùng trong dependencyManagement. Child `<dependencies>` của POM không cần copy lại version.
+These values are used in dependencyManagement. The POM's `<dependencies>` entries do not need to repeat the versions.
 
-**Lớp ba — plugin versions:** các property `maven.*.plugin.version` được tham chiếu từ pluginManagement; Exec/Flatten được tham chiếu từ `<plugins>`. Không được tự động áp một property cho plugin nào đó nếu `<version>${...}</version>` không được khai báo.
+**Layer three — plugin versions:** the `maven.*.plugin.version` properties are referenced from pluginManagement; Exec/Flatten are referenced from `<plugins>`. No property is automatically applied to a plugin unless `<version>${...}</version>` is declared.
 
-**Lớp bốn — resource filtering:** file `version-info.properties` ở nguồn chứa placeholder và được Resources Plugin nội suy lúc build.
+**Layer four — resource filtering:** the source file `version-info.properties` contains placeholders and is interpolated by Resources Plugin at build time.
 
-**Lớp năm — publication POM:** Flatten Plugin ở `process-resources` tạo `.flattened-pom.xml`, với `resolveCiFriendliesOnly` nhằm giải `${revision}`, `${sha1}`, `${changelist}` và giữ lại phần POM còn lại, để install/deploy không phát hành một project version chưa resolve.
+**Layer five — publication POM:** Flatten Plugin at `process-resources` creates `.flattened-pom.xml`, with `resolveCiFriendliesOnly` to resolve `${revision}`, `${sha1}`, `${changelist}` while preserving the rest of the POM, so install/deploy does not publish an unresolved project version.
 
 ### 8.4. File src/main/filtered-resources/version-info.properties
 
-Tạo chính xác:
+Create exactly:
 
 ~~~properties
 project.version=${project.version}
 commons.lang3.version=${commons.lang3.version}
 ~~~
 
-Đây là **source template**, không phải content cuối trong `target/classes`. Với POM mặc định, sau khi Resources Plugin filter:
+This is the **source template**, not the final content in `target/classes`. With the default POM, after Resources Plugin filters it:
 
 ~~~properties
 project.version=1.0.0-SNAPSHOT
 commons.lang3.version=3.17.0
 ~~~
 
-Mọi giá trị trong demo đều là ASCII nên cách đọc file qua Java `Properties.load(InputStream)` là xác định. Nếu dùng version text có ký tự đặc biệt, phải hiểu syntax/escaping của `.properties`, đừng coi mọi chuỗi Unicode là an toàn khi nối trực tiếp.
+All values in the demo are ASCII, so reading the file via Java `Properties.load(InputStream)` is deterministic. If using version text with special characters, you must understand `.properties` syntax/escaping and not assume arbitrary Unicode strings are safe when concatenated directly.
 
 ### 8.5. File src/main/java/com/example/versioning/App.java
 
@@ -614,15 +614,15 @@ public final class App {
 }
 ~~~
 
-Điểm cần hiểu:
+Key points to understand:
 
-1. `StringUtils` là class thật của Commons Lang; Maven lấy nó theo dependency version đã resolve.
-2. `StringUtils.upperCase(..., Locale.ROOT)` giúp kết quả uppercase không phụ thuộc locale mặc định của máy.
-3. `App` không thể truy cập POM runtime trực tiếp; resource đã được **lọc tại build time** mang các version values.
-4. `getResourceAsStream` đọc resource từ classpath, nên chạy bằng Exec Maven Plugin khi đã compile được.
-5. Nếu resource thiếu, code ném exception thay vì âm thầm in `null`.
-6. `summary()` chỉ in phiên bản **không nhạy cảm**; không áp mẫu in này cho password/token.
-7. Vì dùng `\n` trong Java string, chuỗi kết quả có ba dòng trước khi `println` thêm newline cuối.
+1. `StringUtils` is a real class from Commons Lang; Maven retrieves it using the resolved dependency version.
+2. `StringUtils.upperCase(..., Locale.ROOT)` ensures the uppercase output does not depend on the machine's default locale.
+3. `App` cannot access the POM directly at runtime; the resource was **filtered at build time** to carry the version values.
+4. `getResourceAsStream` reads the resource from the classpath, so running via Exec Maven Plugin works once compiled.
+5. If the resource is missing, the code throws an exception instead of silently printing `null`.
+6. `summary()` prints only **non-sensitive** versions; do not apply this printing pattern to passwords/tokens.
+7. Because `\n` is used inside the Java string, the resulting string has three lines before `println` adds the trailing newline.
 
 ### 8.6. File src/test/java/com/example/versioning/AppTest.java
 
@@ -654,13 +654,13 @@ class AppTest {
 }
 ~~~
 
-Test 1 xác nhận Commons Lang thật sự tham gia xử lý chuỗi. Test 2 xác nhận filtering đã tạo nội dung không còn `${...}` chưa được nội suy và app đọc được resource trên classpath.
+Test 1 confirms Commons Lang actually participates in string processing. Test 2 confirms filtering produced content with no uninterpolated `${...}` left and that the app can read the resource on the classpath.
 
-Test **không hardcode** version `1.0.0-SNAPSHOT` hoặc `3.17.0`, nên vẫn qua khi chạy Maven với CLI overrides hợp lệ. Trong một sản phẩm cần kiểm soát release chặt chẽ, có thể thêm kiểm tra version policy riêng từ release metadata.
+The tests **do not hardcode** versions `1.0.0-SNAPSHOT` or `3.17.0`, so they still pass when running Maven with valid CLI overrides. In a product requiring strict release control, you can add a dedicated version policy check against release metadata.
 
-### 8.7. Build và chạy
+### 8.7. Build and Run
 
-Từ thư mục `version-properties-demo`:
+From the `version-properties-demo` directory:
 
 ~~~bash
 mvn -version
@@ -668,23 +668,23 @@ java -version
 mvn -B clean verify
 ~~~
 
-Với Maven 3.9+, Java 17+ và repository cần thiết, kết quả mong đợi:
+With Maven 3.9+, Java 17+, and the required repositories, expected results:
 
-- Maven resolve project version `1.0.0-SNAPSHOT`.
-- Resources Plugin tạo `target/classes/version-info.properties`.
-- Compiler Plugin compile `App.java` theo release 17.
-- Surefire chạy **2 JUnit 5 test methods**, kết quả pass.
-- Maven JAR Plugin tạo `target/version-properties-demo-1.0.0-SNAPSHOT.jar`.
-- Flatten Plugin tạo file `.flattened-pom.xml` dùng cho POM publication; nguồn `pom.xml` vẫn là POM developer chỉnh sửa.
-- Lệnh kết thúc với `BUILD SUCCESS` nếu tests/plugins chạy thành công.
+- Maven resolves project version `1.0.0-SNAPSHOT`.
+- Resources Plugin creates `target/classes/version-info.properties`.
+- Compiler Plugin compiles `App.java` targeting release 17.
+- Surefire runs **2 JUnit 5 test methods** and passes.
+- Maven JAR Plugin produces `target/version-properties-demo-1.0.0-SNAPSHOT.jar`.
+- Flatten Plugin creates `.flattened-pom.xml` for POM publication; source `pom.xml` remains the POM edited by developers.
+- The command finishes with `BUILD SUCCESS` if tests and plugins succeed.
 
-Để chạy chương trình mà không phải tự dựng `java -cp` và tìm từng JAR trong local Maven repository:
+To run the program without manually assembling `java -cp` and locating each JAR in the local Maven repository:
 
 ~~~bash
 mvn -q exec:java
 ~~~
 
-**Ba dòng stdout do `App` in**, khi dùng default properties:
+**Three lines of stdout printed by `App`**, when using default properties:
 
 ~~~text
 Project: 1.0.0-SNAPSHOT
@@ -692,9 +692,9 @@ Library: 3.17.0
 Normalized: MAVEN
 ~~~
 
-Nếu plugin/Maven in logs thêm, đó không phải một phần của ba dòng application stdout. Exec Plugin goal `exec:java` chạy Java main class trong Maven JVM với project dependencies trên classpath; demo không chứa `System.exit` hoặc tác vụ background. Vì không thêm `Main-Class` manifest và không gộp Commons Lang vào JAR, **không khẳng định `java -jar target/version-properties-demo-1.0.0-SNAPSHOT.jar` chạy độc lập**.
+If the plugin/Maven prints additional logs, those are not part of the three lines of application stdout. The Exec Plugin goal `exec:java` runs the Java main class inside the Maven JVM with project dependencies on the classpath; the demo contains no `System.exit` or background tasks. Because no `Main-Class` manifest is added and Commons Lang is not bundled into the JAR, **do not claim `java -jar target/version-properties-demo-1.0.0-SNAPSHOT.jar` runs standalone**.
 
-### 8.8. Kiểm tra version bằng Maven CLI
+### 8.8. Inspect Versions via Maven CLI
 
 ~~~bash
 mvn -q help:evaluate -Dexpression=project.version -DforceStdout
@@ -702,7 +702,7 @@ mvn -q help:evaluate -Dexpression=commons.lang3.version -DforceStdout
 mvn -q help:evaluate -Dexpression=junit.jupiter.version -DforceStdout
 ~~~
 
-Giá trị dự kiến lần lượt:
+Expected values respectively:
 
 ~~~text
 1.0.0-SNAPSHOT
@@ -710,18 +710,18 @@ Giá trị dự kiến lần lượt:
 5.11.4
 ~~~
 
-Đây là **ba lệnh độc lập**, nên ba dòng trên là các giá trị riêng được kỳ vọng, không phải stdout của một lệnh duy nhất. Với một số phiên bản Maven Help Plugin, console có thể có formatting/logs bổ sung; dùng `-DforceStdout` khi cần lấy kết quả expression.
+These are **three independent commands**, so the three lines above are the individual expected values, not the stdout of a single command. On some versions of Maven Help Plugin, the console may include extra formatting/logs; use `-DforceStdout` when extracting expression results.
 
-`help:evaluate` cho biết property được nội suy; nó **không chứng minh** cuối cùng dependency resolver đã chọn đúng cùng version nếu có dependencyManagement, conflicts, classifiers hoặc active profile khác. Muốn biết version resolved, xem thêm `dependency:tree`.
+`help:evaluate` shows the interpolated property; it **does not prove** the dependency resolver ultimately selected the exact same version if there is dependencyManagement, conflicts, classifiers, or other active profiles. To see the resolved version, check `dependency:tree` as well.
 
-### 8.9. Thử override project và library version cùng lúc
+### 8.9. Testing Project and Library Version Overrides Together
 
 ~~~bash
 mvn -B -Drevision=2.1.0-SNAPSHOT -Dcommons.lang3.version=3.16.0 clean verify
 mvn -q -Drevision=2.1.0-SNAPSHOT -Dcommons.lang3.version=3.16.0 exec:java
 ~~~
 
-**Stdout từ App** sau lượt build/exec đó:
+**Stdout from App** after that build/exec run:
 
 ~~~text
 Project: 2.1.0-SNAPSHOT
@@ -729,16 +729,16 @@ Library: 3.16.0
 Normalized: MAVEN
 ~~~
 
-Maven đã dùng:
-- `revision=2.1.0-SNAPSHOT` cho project version.
-- `commons.lang3.version=3.16.0` để resolve Commons Lang và lọc resource.
-- `junit.jupiter.version=5.11.4` từ POM vì không override nó.
+Maven used:
+- `revision=2.1.0-SNAPSHOT` for the project version.
+- `commons.lang3.version=3.16.0` to resolve Commons Lang and filter the resource.
+- `junit.jupiter.version=5.11.4` from the POM because it was not overridden.
 
-**Các `-D` ở đây chỉ áp dụng cho invocation tương ứng.** Chúng không ghi đè `pom.xml`. Sau đó, nếu chạy `mvn clean verify` không có `-D`, effective version quay về các defaults trong POM. Luôn dùng `clean` khi muốn không có resource/JAR cũ làm bằng chứng sai.
+**The `-D` flags here apply only to their respective invocations.** They do not overwrite `pom.xml`. Afterward, if you run `mvn clean verify` without `-D`, the effective versions revert to the defaults in the POM. Always use `clean` when you want to avoid stale resources/JARs producing misleading evidence.
 
-## 9. Property được kế thừa qua parent POM như thế nào?
+## 9. How Are Properties Inherited Through a Parent POM?
 
-Trong multi-module build, đặt properties chung trong parent POM để child modules **kế thừa** chúng. Ví dụ một parent:
+In a multi-module build, place shared properties in the parent POM so child modules **inherit** them. Example parent:
 
 ~~~xml
 <project>
@@ -756,7 +756,7 @@ Trong multi-module build, đặt properties chung trong parent POM để child m
 </project>
 ~~~
 
-Child khai báo:
+Child declares:
 
 ~~~xml
 <parent>
@@ -768,34 +768,34 @@ Child khai báo:
 <artifactId>application</artifactId>
 ~~~
 
-Đây là **hai mảnh POM** minh họa quan hệ parent/child, không phải hai POM độc lập đầy đủ. Maven CI-friendly support cho `${revision}` được tài liệu hóa cả ở parent version của child.
+These are **two POM fragments** illustrating the parent/child relationship, not two complete standalone POMs. Maven CI-friendly support for `${revision}` is also documented for the child's parent version.
 
-**Những điều cần nhớ:**
+**Points to remember:**
 
-- Parent chứa property; child kế thừa property theo quy tắc effective model.
-- Parent có thể đồng thời là aggregator qua `<modules>`, nhưng đó là **một vai trò khác**.
-- Parent không tự thêm dependency vào child nếu chỉ có dependencyManagement.
-- Khi child dùng `${commons.lang3.version}` trong đúng cấu hình, nó nhận giá trị đã được resolve trong effective model.
-- Child có thể định nghĩa lại property cùng tên; override phải có chủ đích.
-- CLI `-Dcommons.lang3.version=...` có thể ảnh hưởng nhiều modules trong cùng reactor, nên CI cần đánh giá tác động toàn hệ thống.
+- The parent holds the property; the child inherits it per effective model rules.
+- The parent can simultaneously be an aggregator via `<modules>`, but that is **a separate role**.
+- The parent does not automatically add dependencies to children if it only has dependencyManagement.
+- When a child uses `${commons.lang3.version}` in a valid config, it receives the resolved value in the effective model.
+- A child can redefine a property of the same name; overrides must be intentional.
+- CLI `-Dcommons.lang3.version=...` can affect multiple modules in the same reactor, so CI must evaluate system-wide impact.
 
-### 9.1. Parent không đồng nghĩa aggregator
+### 9.1. Parent Does Not Equal Aggregator
 
-Một parent POM dùng chung có thể được publish và kế thừa bởi nhiều repositories, dù nó không có `<modules>`. Ngược lại, aggregator có `<modules>` để thu thập modules vào reactor nhưng các child có thể kế thừa một parent khác.
+A shared parent POM can be published and inherited by many repositories even if it has no `<modules>`. Conversely, an aggregator has `<modules>` to collect modules into a reactor, while the children might inherit from a different parent.
 
-Vì vậy:
+Therefore:
 
-- **Inheritance** mang properties/dependencyManagement/pluginManagement xuống child.
-- **Aggregation** chỉ định tập modules cần build cùng nhau.
-- **Dependency** tạo quan hệ classpath/build graph giữa modules.
+- **Inheritance** passes properties/dependencyManagement/pluginManagement down to children.
+- **Aggregation** specifies the set of modules to build together.
+- **Dependency** creates classpath/build graph relationships between modules.
 
-Các khái niệm này không thể thay thế bằng một property duy nhất.
+These concepts cannot be replaced by a single property.
 
-## 10. Quản lý version cho sibling dependencies: dùng `${project.version}`
+## 10. Managing Versions for Sibling Dependencies: Using `${project.version}`
 
-Một multi-module release thường muốn các module được build theo cùng một project version.
+A multi-module release often wants modules built under the same project version.
 
-Giả sử:
+Suppose:
 
 ~~~text
 parent version: 1.2.0-SNAPSHOT
@@ -803,7 +803,7 @@ shared-api:     1.2.0-SNAPSHOT
 backend:        1.2.0-SNAPSHOT
 ~~~
 
-`backend` phụ thuộc vào `shared-api`. Trong child POM `backend`, Maven CI-friendly guide khuyến nghị:
+`backend` depends on `shared-api`. In the `backend` child POM, the Maven CI-friendly guide recommends:
 
 ~~~xml
 <dependency>
@@ -813,13 +813,13 @@ backend:        1.2.0-SNAPSHOT
 </dependency>
 ~~~
 
-Ở đây `${project.version}` là **effective version của current Maven project**. Nếu backend và shared-api cùng version, nó chọn đúng sibling artifact.
+Here `${project.version}` is the **effective version of the current Maven project**. If backend and shared-api share the same version, it selects the matching sibling artifact.
 
-**Không dùng `${revision}` thay cho `${project.version}` trong sibling dependency version theo hướng dẫn Maven CI-friendly multi-module**, vì có những giới hạn nội suy/kết hợp model khiến kiểu đó fail. Maven guide nêu rõ cách đúng là `${project.version}`.
+**Do not use `${revision}` instead of `${project.version}` in a sibling dependency version per the Maven CI-friendly multi-module guide**, because interpolation/model-assembly limitations cause that pattern to fail. The Maven guide explicitly states the correct approach is `${project.version}`.
 
-Nếu sibling không cùng version, đừng dùng `${project.version}`; nên khai báo/management đúng version của library đó, ví dụ `${shared.api.version}` trong dependencyManagement.
+If siblings do not share the same version, do not use `${project.version}`; declare/manage the library's actual version, e.g., `${shared.api.version}` in dependencyManagement.
 
-### 10.1. Mẫu sơ đồ
+### 10.1. Diagram Pattern
 
 ~~~text
 parent pom.xml
@@ -837,13 +837,13 @@ parent pom.xml
                 +--- dependency commons-lang3
 ~~~
 
-Reactor biết build `shared-api` trước `backend` vì có **actual dependency**. Chỉ lưu version trong property mà không khai báo dependency thì không tạo reactor sorting edge.
+The reactor knows to build `shared-api` before `backend` because of the **actual dependency**. Storing a version in a property without declaring a dependency does not create a reactor sorting edge.
 
-## 11. Có nên dùng `${project.version}` cho mọi dependency?
+## 11. Should `${project.version}` Be Used for Every Dependency?
 
-**Không.** `${project.version}` chỉ thích hợp khi dependency thật sự cùng release version với current project, thường là sibling modules trong cùng release train.
+**No.** `${project.version}` is only appropriate when the dependency genuinely shares the exact same release version as the current project—typically sibling modules in the same release train.
 
-Ví dụ sai về ý nghĩa:
+Semantically wrong example:
 
 ~~~xml
 <dependency>
@@ -853,27 +853,27 @@ Ví dụ sai về ý nghĩa:
 </dependency>
 ~~~
 
-Nếu project là `1.2.0-SNAPSHOT`, Maven sẽ cố tìm Commons Lang `1.2.0-SNAPSHOT`, không phải `3.17.0`. Đây là khác biệt giữa **project version** và **external library version**.
+If the project is `1.2.0-SNAPSHOT`, Maven will attempt to find Commons Lang `1.2.0-SNAPSHOT` instead of `3.17.0`. This is the difference between **project version** and **external library version**.
 
-Dùng:
+Use:
 
 ~~~xml
 <version>${commons.lang3.version}</version>
 ~~~
 
-hoặc quản lý qua dependencyManagement. Không đồng bộ phiên bản giữa các sản phẩm độc lập một cách máy móc.
+or manage it via dependencyManagement. Do not mechanically synchronize versions across independent products.
 
-### 11.1. Project version và Java runtime version khác nhau
+### 11.1. Project Version and Java Runtime Version Are Distinct
 
-`<revision>1.2.0-SNAPSHOT</revision>` là phiên bản artifact. `<maven.compiler.release>17</maven.compiler.release>` là target của Java compiler; hai giá trị không liên quan.
+`<revision>1.2.0-SNAPSHOT</revision>` is the artifact version. `<maven.compiler.release>17</maven.compiler.release>` is the Java compiler target; the two values are unrelated.
 
-Một POM chứa `<java.version>17</java.version>` **không tự cài JDK 17**. Maven vẫn cần chạy bằng JDK/toolchain thích hợp. Dùng `mvn -version` để xem Maven JVM, kiểm tra compiler toolchain nếu có và thử chạy compiled Java class trên runtime mục tiêu.
+A POM containing `<java.version>17</java.version>` **does not automatically install JDK 17**. Maven still needs to run with a suitable JDK/toolchain. Use `mvn -version` to inspect the Maven JVM, check compiler toolchains if any, and test running compiled Java classes on the target runtime.
 
-## 12. Dùng BOM để quản lý một nhóm thư viện có cùng compatibility matrix
+## 12. Using a BOM to Manage a Group of Libraries Sharing a Compatibility Matrix
 
-Một số ecosystem có **Bill of Materials (BOM)** để quản lý versions của một nhóm artifacts. Thay vì tự tạo hàng chục version properties cho các thư viện thuộc cùng một platform, có thể import BOM do project đó phát hành.
+Some ecosystems provide a **Bill of Materials (BOM)** to manage versions of a suite of artifacts. Instead of defining dozens of version properties for libraries in the same platform, you can import the BOM published by that project.
 
-Mảnh POM minh họa:
+Illustrative POM fragment:
 
 ~~~xml
 <properties>
@@ -893,7 +893,7 @@ Mảnh POM minh họa:
 </dependencyManagement>
 ~~~
 
-Một dependency test được BOM quản lý:
+A test dependency managed by the BOM:
 
 ~~~xml
 <dependency>
@@ -903,30 +903,30 @@ Một dependency test được BOM quản lý:
 </dependency>
 ~~~
 
-**BOM import không tự thêm JUnit vào test classpath**, chỉ cung cấp dependencyManagement. Module cần test vẫn phải khai báo dependency thực.
+**A BOM import does not automatically add JUnit to the test classpath**; it only supplies dependencyManagement. A module needing tests must still declare the actual dependency.
 
-### 12.1. BOM không giống parent
+### 12.1. A BOM Is Not a Parent
 
-- **Parent POM:** cơ chế kế thừa POM model/config/plugins/properties.
-- **BOM import:** đưa tập dependencyManagement của BOM vào dependency management của current POM, không kéo theo toàn bộ pluginManagement/config của BOM.
-- **Property:** giá trị như `${junit.bom.version}` để chọn bản BOM.
+- **Parent POM:** inheritance mechanism for POM model/config/plugins/properties.
+- **BOM import:** brings the BOM's dependencyManagement into the current POM's dependency management without pulling in all of the BOM's pluginManagement/config.
+- **Property:** a value like `${junit.bom.version}` to select the BOM release.
 
-Nếu dự án đã dùng Spring Boot starter parent hoặc một platform BOM, hãy xem các versions đã được quản lý trước khi tự thêm properties riêng. Overriding một library đơn lẻ có thể **phá compatibility matrix** của platform. Nên nâng BOM theo bộ trừ khi có lý do đã được kiểm thử.
+If a project already uses Spring Boot starter parent or a platform BOM, inspect the already-managed versions before adding separate properties. Overriding a single library can **break the platform's compatibility matrix**. Upgrade the BOM as a unit unless you have a tested reason.
 
-### 12.2. Chọn BOM hay properties riêng?
+### 12.2. Choosing a BOM vs. Individual Properties
 
-| Nhu cầu | Lựa chọn thường phù hợp |
+| Need | Typically Appropriate Choice |
 | --- | --- |
-| Một library độc lập | Một entry dependencyManagement, có thể thêm property |
-| Nhiều artifacts cùng family cần lockstep | BOM của nhà cung cấp nếu có |
-| Spring Boot/Spring Cloud/Quarkus ecosystem | Platform BOM/parent được khuyến nghị |
-| Plugin versions | pluginManagement, **không phải** BOM dependencies |
-| Project release version | `${revision}`/project.version, **không phải** BOM |
-| Thư viện có API không tương thích giữa versions | Theo compatibility matrix, integration tests |
+| One independent library | A dependencyManagement entry, optionally with a property |
+| Multiple artifacts of the same family needing lockstep | Vendor's BOM if available |
+| Spring Boot/Spring Cloud/Quarkus ecosystem | Recommended platform BOM/parent |
+| Plugin versions | pluginManagement, **not** BOM dependencies |
+| Project release version | `${revision}`/project.version, **not** a BOM |
+| Libraries with incompatible APIs across versions | Follow compatibility matrix and integration tests |
 
-## 13. Khi nào properties trùng tên bị ghi đè?
+## 13. When Are Same-Named Properties Overridden?
 
-Trong POM inheritance, parent có thể định nghĩa:
+In POM inheritance, the parent may define:
 
 ~~~xml
 <properties>
@@ -934,7 +934,7 @@ Trong POM inheritance, parent có thể định nghĩa:
 </properties>
 ~~~
 
-Child có thể định nghĩa lại:
+A child may redefine:
 
 ~~~xml
 <properties>
@@ -942,23 +942,23 @@ Child có thể định nghĩa lại:
 </properties>
 ~~~
 
-Tùy cấu hình được kế thừa/nội suy, child dùng giá trị của property override. Điều này là công cụ hữu ích cho module ngoại lệ, nhưng có thể phá tính nhất quán nếu không được review.
+Depending on the inherited/interpolated configuration, the child uses the overridden property value. This is useful for exception modules, but can break consistency if unreviewed.
 
-Các nguồn có thể tác động effective value:
+Sources that can affect the effective value:
 
-1. Properties trong parent POM.
-2. Properties trong child POM.
-3. Maven profiles được kích hoạt.
-4. Maven CLI user properties qua `-D`.
-5. Environment/system/settings properties khi được tham chiếu bằng tên tương ứng.
+1. Properties in the parent POM.
+2. Properties in the child POM.
+3. Activated Maven profiles.
+4. Maven CLI user properties via `-D`.
+5. Environment/system/settings properties when referenced by their corresponding names.
 
-**Không cần nhớ một quy tắc precedence “mọi loại property” bằng cảm tính**. Khi có nhiều sources hoặc profiles, hãy kiểm chứng **giá trị cuối** bằng `mvn help:evaluate` và POM hiệu lực bằng `mvn help:effective-pom`.
+**Do not rely on memorizing a gut-feeling precedence rule for “every property type”.** When multiple sources or profiles are involved, verify the **final value** with `mvn help:evaluate` and the effective POM with `mvn help:effective-pom`.
 
-Với CLI `-Dcommons.lang3.version=3.16.0`, Maven user property thường có ưu tiên rất cao khi nội suy project configuration. Đó là cơ chế thuận tiện cho CI nhưng cũng có thể làm build khác POM được commit.
+With CLI `-Dcommons.lang3.version=3.16.0`, a Maven user property generally has very high precedence when interpolating project configuration. This is convenient for CI, yet can make a build differ from the committed POM.
 
-### 13.1. Không nhầm tên property
+### 13.1. Do Not Confuse Property Names
 
-Các tên sau là **khác nhau**:
+The following names are **all different**:
 
 ~~~text
 commons.lang3.version
@@ -967,17 +967,17 @@ commons.lang.version
 commonsLang3Version
 ~~~
 
-Nếu POM khai báo một tên nhưng sử dụng tên khác, Maven có thể để lại `${...}` chưa resolve hoặc báo version không hợp lệ. Đừng “fix” bằng cách thay nhãn tùy ý trong dependency XML; hãy thống nhất convention và kiểm `help:evaluate`.
+If the POM defines one name but references another, Maven may leave `${...}` unresolved or report an invalid version. Do not “fix” it by arbitrarily swapping labels in dependency XML; standardize on a naming convention and check `help:evaluate`.
 
-### 13.2. Child override có thể thay đổi behavior của parent config
+### 13.2. Child Overrides Can Alter Parent Config Behavior
 
-Maven xử lý properties trong effective model theo inheritance/interpolation rules. Một plugin configuration được kế thừa từ parent và chứa `${commons.lang3.version}` có thể nhận giá trị child override.
+Maven processes properties in the effective model according to inheritance/interpolation rules. A plugin configuration inherited from the parent that contains `${commons.lang3.version}` can receive the child's overridden value.
 
-Vì thế một property name mang nghĩa rộng như `version` rất nguy hiểm: module con có thể vô tình thay đổi cấu hình plugin hoặc dependency ở những nơi khó thấy. Dùng tên rõ theo owner và review effective POM của module có thay đổi.
+For this reason, a broad property name like `version` is very dangerous: a child module can unintentionally change plugin or dependency configurations in hard-to-spot places. Use owner-specific names and review the effective POM of modified modules.
 
-## 14. PluginManagement có thể được parent kế thừa
+## 14. PluginManagement Can Be Inherited from a Parent
 
-Một parent có:
+A parent has:
 
 ~~~xml
 <properties>
@@ -1003,7 +1003,7 @@ Một parent có:
 </build>
 ~~~
 
-Các child kế thừa management phù hợp. Nhưng nếu một module cần một plugin ngoài default lifecycle, vẫn phải kích hoạt nó:
+Children inherit the applicable management. However, if a module needs a plugin outside the default lifecycle, it still must activate it:
 
 ~~~xml
 <build>
@@ -1016,27 +1016,27 @@ Các child kế thừa management phù hợp. Nhưng nếu một module cần m�
 </build>
 ~~~
 
-Trong ví dụ fragment trên, **chỉ khai báo Exec Plugin không tự chạy một goal**; phải có execution hoặc CLI. Fragment cũng cần có version được quản lý trong parent nếu không muốn plugin version thiếu. Sự khác biệt giữa **quản lý version** và **thực thi goal** rất quan trọng.
+In the fragment above, **merely declaring Exec Plugin does not run a goal automatically**; an execution or CLI invocation is required. The fragment also needs its version managed in the parent if you do not want a missing plugin version. The distinction between **version management** and **goal execution** is critical.
 
-### 14.1. Plugins không phải application dependencies
+### 14.1. Plugins Are Not Application Dependencies
 
-Không gộp plugin versions vào một `${commons.lang3.version}` chỉ vì plugin của bạn có dependency cùng thư viện. Maven plugin chạy trong **Maven plugin classpath**, còn application dependencies chạy trong **project classpath**. Hai classpaths và quy trình nâng cấp khác nhau.
+Do not lump plugin versions into `${commons.lang3.version}` just because your plugin happens to depend on the same library. Maven plugins run in the **Maven plugin classpath**, whereas application dependencies run in the **project classpath**. The two classpaths and upgrade processes are separate.
 
-Không dùng dependencyManagement để khóa plugin version: Maven có `<pluginManagement>` riêng.
+Do not use dependencyManagement to lock plugin versions: Maven has `<pluginManagement>` specifically for that.
 
-## 15. CI-friendly version khi install/deploy: vì sao cần Flatten Maven Plugin?
+## 15. CI-Friendly Versions on install/deploy: Why Flatten Maven Plugin Is Needed
 
-Khi chỉ chạy:
+When only running:
 
 ~~~bash
 mvn -B clean verify
 ~~~
 
-project version `${revision}` có thể được Maven nội suy để tạo artifact `target/...-1.0.0-SNAPSHOT.jar`. Nhưng **POM được publish** là metadata mà các Maven consumer khác sẽ đọc.
+project version `${revision}` can be interpolated by Maven to produce artifact `target/...-1.0.0-SNAPSHOT.jar`. However, the **published POM** is metadata that other Maven consumers will read.
 
-Nếu install/deploy POM chứa phiên bản CI-friendly `${revision}` còn chưa được giải một cách tiêu thụ được, một project khác tải artifact có thể gặp lỗi phân giải parent/artifact version. Tài liệu Maven CI-friendly khuyến nghị **Flatten Maven Plugin** để phát hành POM đã xử lý các placeholders.
+If an installed/deployed POM still contains an unresolved or unconsumable CI-friendly `${revision}`, another project downloading the artifact may encounter errors resolving the parent/artifact version. The Maven CI-friendly documentation recommends **Flatten Maven Plugin** to publish POMs with placeholders resolved.
 
-Trong demo, cấu hình:
+In the demo, configuration:
 
 ~~~xml
 <plugin>
@@ -1066,53 +1066,53 @@ Trong demo, cấu hình:
 </plugin>
 ~~~
 
-### 15.1. `resolveCiFriendliesOnly` có nghĩa gì?
+### 15.1. What Does `resolveCiFriendliesOnly` Mean?
 
-Theo Flatten Plugin, mode này chủ yếu giải **CI-friendly variables** `${revision}`, `${sha1}`, `${changelist}` và giữ lại các phần khác của POM. Không nhầm nó với mode flatten mặc định có thể rút gọn nhiều developer/build elements.
+Per Flatten Plugin, this mode primarily resolves the **CI-friendly variables** `${revision}`, `${sha1}`, `${changelist}` and preserves the rest of the POM. Do not confuse it with the default flatten mode, which can strip many developer/build elements.
 
-`<updatePomFile>true</updatePomFile>` làm MavenProject tham chiếu flattened POM cho bước install/deploy; đặc biệt quan trọng khi project có `packaging=pom` (parent/BOM), vì plugin mặc định không luôn thay POM file của packaging `pom` nếu không bật tham số này.
+`<updatePomFile>true</updatePomFile>` makes MavenProject point to the flattened POM for install/deploy; this is especially important when the project has `packaging=pom` (parent/BOM), because the plugin does not always swap the POM file for `pom` packaging by default unless this parameter is enabled.
 
-### 15.2. File `.flattened-pom.xml` là output, không phải nguồn chính
+### 15.2. `.flattened-pom.xml` Is Output, Not Primary Source
 
-Một lượt build có thể tạo:
+A build run may produce:
 
 ~~~text
 version-properties-demo/
-├── pom.xml                 # POM developer chỉnh sửa
-├── .flattened-pom.xml      # POM đã xử lý để publish
+├── pom.xml                 # POM edited by developers
+├── .flattened-pom.xml      # Processed POM for publishing
 └── target/
     └── version-properties-demo-1.0.0-SNAPSHOT.jar
 ~~~
 
-Không nên sửa `.flattened-pom.xml` bằng tay để quản lý version. Sửa `pom.xml` và rebuild. Có thể đưa generated flattened POM vào `.gitignore` theo convention; plugin `flatten:clean` được cấu hình dọn file khi thực thi clean phase.
+Do not manually edit `.flattened-pom.xml` to manage versions. Edit `pom.xml` and rebuild. You can add the generated flattened POM to `.gitignore` by convention; `flatten:clean` is configured to delete the file during the clean phase.
 
-### 15.3. Install và kiểm chứng
+### 15.3. Install and Verify
 
-Từ demo:
+From the demo:
 
 ~~~bash
 mvn -B clean install
 ~~~
 
-Nếu dependencies/plugins/repositories khả dụng, Maven tạo artifact, chạy tests, dùng Flatten Plugin và cài bản vào local repository. Artifact coordinate default:
+If dependencies/plugins/repositories are available, Maven builds the artifact, runs tests, invokes Flatten Plugin, and installs the artifact into the local repository. Default artifact coordinates:
 
 ~~~text
 com.example:version-properties-demo:1.0.0-SNAPSHOT
 ~~~
 
-Đây là **local installation**, không phải deploy lên môi trường ứng dụng, và cũng không tự đẩy artifact lên remote repository.
+This is a **local installation**, not a deployment to an application environment, and it does not push artifacts to a remote repository.
 
-Khi release thật, hãy kiểm tra POM đã install/deploy không còn placeholder CI-friendly chưa giải ở những vị trí cần phiên bản cụ thể, và một consumer tối giản có thể resolve artifact thành công.
+For a real release, verify that the installed/deployed POM has no unresolved CI-friendly placeholders in fields needing concrete versions, and that a minimal consumer can resolve the artifact successfully.
 
-### 15.4. Vì sao không chỉ sửa property revision sau khi build?
+### 15.4. Why Not Just Edit the revision Property After Building?
 
-Nếu `mvn verify` tạo JAR version `1.0.0-SNAPSHOT`, sau đó sửa `<revision>` thành `1.1.0-SNAPSHOT` và chạy `mvn install` mà không clean/verify tương ứng, có nguy cơ metadata/artifact/test không cùng bộ đầu vào.
+If `mvn verify` produces a `1.0.0-SNAPSHOT` JAR, and you then change `<revision>` to `1.1.0-SNAPSHOT` and run `mvn install` without a matching clean/verify, metadata, artifacts, and test results risk coming from mismatched inputs.
 
-Release pipeline nên **build, verify và publish cùng revision và dependency properties** trong một workflow có kiểm soát, ghi lại commit và checksum.
+A release pipeline should **build, verify, and publish with the exact same revision and dependency properties** in a controlled workflow, recording the commit and checksums.
 
-## 16. Parent POM và publication trong multi-module CI-friendly builds
+## 16. Parent POMs and Publication in Multi-Module CI-Friendly Builds
 
-Với parent:
+With a parent:
 
 ~~~xml
 <groupId>com.example.platform</groupId>
@@ -1121,41 +1121,41 @@ Với parent:
 <packaging>pom</packaging>
 ~~~
 
-và child có parent version `${revision}`, cả parent/child phải được phát hành bằng các POM **có thể tiêu thụ**. Vì parent POM là artifact riêng, nó cũng cần handling publication đúng.
+and children having parent version `${revision}`, both parent and children must be published with **consumable** POMs. Because the parent POM is its own artifact, it also needs proper publication handling.
 
-**Không chỉ flatten child JAR rồi quên parent** nếu consumer POM vẫn có parent relationship tới một POM chưa publish hoặc publish sai version. Trong multi-module, review:
+**Do not flatten only child JARs and forget the parent** if consumer POMs still reference a parent POM that is unpublished or published with the wrong version. In multi-module builds, review:
 
-1. Parent POM được build/installed/deployed ở version nào?
-2. Child `<parent>` được resolve thành version nào trong published POM?
-3. Dependencies giữa siblings dùng `${project.version}` đúng chưa?
-4. Flatten Plugin có được cấu hình/inherited đúng module nào không?
-5. `updatePomFile=true` có hiệu lực cho packaging `pom` khi cần không?
-6. `dependencyManagement`/BOM/versions trong POM được publish có còn resolve được không?
-7. Consumer build có thành công từ một local repo sạch không?
+1. Which version was the parent POM built/installed/deployed at?
+2. Which version does child `<parent>` resolve to in the published POM?
+3. Do sibling dependencies properly use `${project.version}`?
+4. Is Flatten Plugin configured/inherited by the right modules?
+5. Does `updatePomFile=true` take effect for `packaging=pom` when needed?
+6. Are `dependencyManagement`/BOM/versions in the published POM still resolvable?
+7. Does a consumer build succeed from a clean local repo?
 
-**Build reactor thành công không tự chứng minh published POM hợp lệ**. Reactor có thể resolve parent/siblings từ source trong cùng build, trong khi consumer ở repository khác chỉ thấy POM đã publish.
+**A passing reactor build does not automatically prove published POMs are valid.** The reactor can resolve parents/siblings from source within the same build, whereas consumers in another repository see only the published POMs.
 
-## 17. `project.version`, `pom.version`, `revision` và version resource
+## 17. `project.version`, `pom.version`, `revision`, and Version Resources
 
-Trong Maven:
+In Maven:
 
-- `${project.version}` là tham chiếu model tới effective project version.
-- `${revision}` là CI-friendly placeholder/property do bạn cấp giá trị.
-- `${pom.version}` là cách tham chiếu lịch sử/alias trong một số bối cảnh; cho source POM mới nên ưu tiên `${project.version}` vì rõ nghĩa.
-- `${commons.lang3.version}` là custom property của dependency.
-- `System.getProperty("project.version")` trong Java process **không tự** chứa Maven project version.
+- `${project.version}` is a model reference to the effective project version.
+- `${revision}` is a CI-friendly placeholder/property whose value you supply.
+- `${pom.version}` is a historical reference/alias in certain contexts; for new source POMs, prefer `${project.version}` for clarity.
+- `${commons.lang3.version}` is a custom dependency property.
+- `System.getProperty("project.version")` inside a Java process does **not automatically** hold the Maven project version.
 
-Đây là lý do demo dùng Maven Resources Plugin để tạo `version-info.properties` từ `${project.version}`. Nếu ứng dụng cần đọc version runtime, phải **chủ động đóng gói metadata** hoặc dùng manifest entries/plugin/resource filtering, không cho rằng Maven POM có sẵn trên runtime classpath.
+This is why the demo uses Maven Resources Plugin to generate `version-info.properties` from `${project.version}`. If an application needs to read its version at runtime, you must **explicitly package metadata** or use manifest entries/plugins/resource filtering rather than assuming the Maven POM is on the runtime classpath.
 
-### 17.1. Filtering cần được giới hạn
+### 17.1. Filtering Should Be Scoped
 
-Không nên bật `<filtering>true</filtering>` cho mọi `src/main/resources` nếu có hình ảnh, tệp chứng chỉ, `.zip`, binary protobuf hay assets khác. Maven filtering thay placeholders trong **text files**; làm điều đó trên binary có thể phá bytes.
+Do not enable `<filtering>true</filtering>` for all of `src/main/resources` if it contains images, certificate files, `.zip` archives, binary protobufs, or other assets. Maven filtering substitutes placeholders in **text files**; running it on binaries can corrupt bytes.
 
-Trong POM demo, tách `src/main/filtered-resources` để filter text và giữ `src/main/resources` không filter. Nếu một framework cũng dùng `${...}` trong resource runtime (chẳng hạn config templates), Maven filtering có thể vô tình thay chuỗi mà framework cần giữ. Nên chọn delimiter hoặc thư mục riêng theo project policy.
+In the demo POM, `src/main/filtered-resources` is separated for text filtering while `src/main/resources` stays unfiltered. If a framework also uses `${...}` inside runtime resources (such as config templates), Maven filtering might accidentally replace strings the framework expects to keep. Pick a custom delimiter or dedicated directory per project policy.
 
-## 18. Kiểm tra kết quả qua effective POM và dependency tree
+## 18. Verifying Results via Effective POM and Dependency Tree
 
-Sau mỗi thay đổi version property, ba loại bằng chứng rất hữu ích:
+After every version property change, three pieces of evidence are very useful:
 
 ~~~bash
 mvn help:effective-pom
@@ -1165,19 +1165,19 @@ mvn -q help:evaluate -Dexpression=project.version -DforceStdout
 
 ### 18.1. Effective POM
 
-`help:effective-pom` cho biết model sau inheritance, active profiles và interpolation/management theo cơ chế Maven. Dùng nó để tìm:
+`help:effective-pom` shows the model after inheritance, active profiles, and Maven interpolation/management. Use it to check:
 
-- Version project/parent.
-- Values của `commons.lang3.version`, `junit.jupiter.version`.
+- Project/parent versions.
+- Values of `commons.lang3.version`, `junit.jupiter.version`.
 - DependencyManagement entries.
-- Plugin versions trong pluginManagement và build/plugins.
-- Active profiles có thay version/config không.
+- Plugin versions in pluginManagement and build/plugins.
+- Whether active profiles altered versions/configs.
 
-Với multi-module, cần xem output cho **đúng module**, không chỉ nhìn một root snippet.
+In multi-module projects, check the output for the **specific module**, not just a root snippet.
 
-### 18.2. Dependency tree
+### 18.2. Dependency Tree
 
-`dependency:tree` giúp xem **resolved graph** bao gồm scope, transitives, mediation và conflict. Với demo, ở một nhánh có thể thấy:
+`dependency:tree` shows the **resolved graph** including scopes, transitives, mediation, and conflicts. In the demo, one branch may look like:
 
 ~~~text
 com.example:version-properties-demo:jar:1.0.0-SNAPSHOT
@@ -1186,71 +1186,71 @@ com.example:version-properties-demo:jar:1.0.0-SNAPSHOT
   ...
 ~~~
 
-Đây là **sơ đồ rút gọn các artifacts quan trọng**, không phải nguyên văn full Maven stdout. JUnit còn kéo các dependencies transitively khác.
+This is an **abbreviated diagram of key artifacts**, not verbatim full Maven stdout. JUnit pulls in additional transitive dependencies.
 
-Nếu có hai thư viện kéo `commons-lang3` versions khác nhau, chỉ nhìn property chưa đủ: Maven dependency mediation/dependencyManagement mới quyết định resolved version. Thay `${commons.lang3.version}` trong POM không biến tất cả transitives thành cùng một version nếu quản lý graph chưa đúng.
+If two libraries pull in different versions of `commons-lang3`, checking the property alone is insufficient: Maven dependency mediation/dependencyManagement decides the resolved version. Changing `${commons.lang3.version}` in the POM does not align all transitives to the same version unless graph management is properly configured.
 
-### 18.3. DependencyManagement ảnh hưởng cả transitive versions
+### 18.3. DependencyManagement Also Affects Transitive Versions
 
-Một dependencyManagement entry có thể kiểm soát version được sử dụng cho một dependency dù nó đến từ transitive paths theo Maven rules. Nhưng nó **không tự thêm bất kỳ class nào**.
+A dependencyManagement entry can control the version used for a dependency even when it arrives via transitive paths per Maven rules. However, it **does not add any classes by itself**.
 
-Với nhiều version conflicts, kiểm tra dependency tree và chọn version tương thích với mọi direct/transitive consumers. Khi cần, thêm dependencyManagement/exclusions có chủ đích; không sửa dependency tree bằng cách copy một property tới tất cả nơi cho giống nhau mà chưa test.
+When facing multiple version conflicts, inspect the dependency tree and select a version compatible with all direct/transitive consumers. When needed, intentionally add dependencyManagement/exclusions; do not try to fix the dependency tree by copying a single property everywhere without testing.
 
-## 19. Maven Versions Plugin: cập nhật property có kiểm soát
+## 19. Maven Versions Plugin: Controlled Property Updates
 
-MojoHaus **Versions Maven Plugin** cung cấp các goals để xem/đề xuất/nâng versions. Không nên nhầm với Maven Core. Một số goal tiêu biểu:
+MojoHaus **Versions Maven Plugin** provides goals to inspect/propose/bump versions. Do not confuse it with Maven Core. Representative goals:
 
-| Goal | Mục đích |
+| Goal | Purpose |
 | --- | --- |
-| `versions:display-dependency-updates` | Xem những dependency versions có cập nhật |
-| `versions:display-plugin-updates` | Xem versions plugin có thể cập nhật |
-| `versions:display-property-updates` | Báo cáo những properties liên quan version có thể nâng |
-| `versions:update-properties` | Cập nhật properties tới các versions mới theo cấu hình/rules |
-| `versions:set-property` | Đặt giá trị property theo `newVersion`; **không tự sanity-check compatibility** |
-| `versions:set` | Cập nhật project version theo cơ chế plugin |
-| `versions:update-child-modules` | Hỗ trợ đồng bộ parent references của child modules trong một số workflow |
+| `versions:display-dependency-updates` | View dependency versions with available updates |
+| `versions:display-plugin-updates` | View plugin versions that can be updated |
+| `versions:display-property-updates` | Report version-linked properties that can be bumped |
+| `versions:update-properties` | Update properties to newer versions per config/rules |
+| `versions:set-property` | Set a property value to `newVersion`; **does not auto sanity-check compatibility** |
+| `versions:set` | Update project version per plugin mechanism |
+| `versions:update-child-modules` | Help synchronize child module parent references in some workflows |
 
-Ví dụ **lệnh để thử trên branch riêng** (không tự động chạy khi bạn đọc bài):
+Example **command to try on a separate branch** (not run automatically as you read):
 
 ~~~bash
 mvn -N org.codehaus.mojo:versions-maven-plugin:2.22.0:set-property -Dproperty=commons.lang3.version -DnewVersion=3.16.0
 ~~~
 
-Lệnh này yêu cầu Versions Plugin sửa property trong POM. `set-property` **không tự chứng minh** dependency sẽ compile/test được sau khi đổi; theo tài liệu MojoHaus, goal này đặt version mà không có compatibility sanity checks như các goal update có lọc range.
+This command tells Versions Plugin to edit the property in the POM. `set-property` **does not prove** dependencies will compile/test after the change; per MojoHaus docs, this goal sets the version without compatibility sanity checks unlike range-filtered update goals.
 
-Sau đó:
+Afterward:
 
 ~~~bash
 mvn -B clean verify
 mvn dependency:tree
 ~~~
 
-Và xem Git diff để biết POM nào thay đổi, có backup file nào được tạo. **Đây là một ví dụ downgrade có chủ đích để dễ quan sát property change**, không phải lời khuyên dùng bản cũ hơn trong sản phẩm. Khi nâng cấp thật, chọn version đã được phê duyệt và đáp ứng security policy.
+And inspect `git diff` to see which POMs changed and whether backup files were created. **This is an intentional downgrade example to easily observe a property change**, not a recommendation to use older versions in production. For real upgrades, choose a version that is approved and meets security policy.
 
-### 19.1. Khác biệt giữa `-Dproperty=...` và `-Dcommons.lang3.version=...`
+### 19.1. Difference Between `-Dproperty=...` and `-Dcommons.lang3.version=...`
 
-- `mvn -Dcommons.lang3.version=3.16.0 verify`: **override giá trị trong một Maven invocation**, không sửa nguồn POM.
-- `mvn versions:set-property -Dproperty=commons.lang3.version -DnewVersion=3.16.0`: **công cụ chỉnh POM**, có thể tạo thay đổi được commit/review.
+- `mvn -Dcommons.lang3.version=3.16.0 verify`: **overrides the value for one Maven invocation**, without editing the source POM.
+- `mvn versions:set-property -Dproperty=commons.lang3.version -DnewVersion=3.16.0`: **edits the POM**, producing a change that can be committed/reviewed.
 
-Đừng nhầm hai công việc. Một release pipeline dùng `-D` mà không ghi metadata có thể khó tái tạo hơn một PR nâng property version đã review/test.
+Do not confuse the two tasks. A release pipeline using `-D` without recording metadata can be harder to reproduce than a PR updating a reviewed/tested property version.
 
-### 19.2. Không update mọi thứ lên latest trong một bước
+### 19.2. Do Not Update Everything to Latest in One Step
 
-Nâng hàng loạt library, compiler, Surefire, JDK target, parent/BOM cùng lúc làm khó xác định nguồn regression. Một quy trình hợp lý:
+Upgrading libraries, compiler, Surefire, JDK target, and parent/BOM all at once makes pinpointing regressions difficult. A sound workflow:
 
-1. Lấy reports các versions có cập nhật.
-2. Kiểm tra release notes, CVEs, API compatibility, JDK requirement.
-3. Chọn một nhóm thay đổi liên quan.
-4. Cập nhật property hoặc BOM/version management.
-5. Chạy unit/integration tests và packaging checks.
-6. Xem `dependency:tree`, effective POM và test reports.
-7. Review Git diff trước khi merge/publish.
+1. Generate update availability reports.
+2. Check release notes, CVEs, API compatibility, and JDK requirements.
+3. Pick a small related group of changes.
+4. Update the property or BOM/version management.
+5. Run unit/integration tests and packaging checks.
+6. Inspect `dependency:tree`, effective POM, and test reports.
+7. Review Git diff before merging/publishing.
 
-Không dùng Versions Plugin như “bảo đảm library mới nhất luôn an toàn”. Nó giúp thao tác version, không thay kiểm thử/QA.
+Do not treat Versions Plugin as a “guarantee that the latest library is always safe”. It manipulates versions; it does not replace testing/QA.
 
-## 20. Properties và version ranges không tạo reproducibility tự động
+## 20. Properties and Version Ranges Do Not Automatically Provide Reproducibility
 
-Một property trông gọn:
+A concise-looking property:
 
 ~~~xml
 <properties>
@@ -1258,26 +1258,26 @@ Một property trông gọn:
 </properties>
 ~~~
 
-nhưng giá trị này **là version range**, không phải một version chính xác. Maven resolver có thể chọn release khác khi repository metadata thay đổi. Từ cùng Git commit, hai lượt build có thể ra dependencies khác nhau.
+is actually **a version range**, not an exact version. The Maven resolver can select a different release when repository metadata changes. From the same Git commit, two build runs can pick different dependencies.
 
-Để release có thể tái hiện:
+For reproducible releases:
 
-- Pin phiên bản cụ thể cho dependencies/plugins.
-- Không dùng dynamic ranges trừ khi có lý do, audit và lock/resolve policy.
-- Hạn chế SNAPSHOT trong artifacts phát hành chính thức.
-- Pin Maven/JDK versions trong CI.
-- Ghi effective version overrides (`-D`) vào build metadata không nhạy cảm.
-- Chạy `mvn clean verify` và kiểm tra resolved graph.
-- Phát hành artifact cùng POM đã xử lý `${revision}`.
-- Lưu artifact checksum/SBOM/provenance theo policy.
+- Pin exact versions for dependencies/plugins.
+- Avoid dynamic ranges unless justified, audited, and backed by a lock/resolve policy.
+- Restrict SNAPSHOTs in official release artifacts.
+- Pin Maven/JDK versions in CI.
+- Record effective version overrides (`-D`) in non-sensitive build metadata.
+- Run `mvn clean verify` and inspect the resolved graph.
+- Publish artifacts alongside POMs with `${revision}` resolved.
+- Store artifact checksums/SBOM/provenance per policy.
 
-**Chuyển version từ số literal sang property không làm một dependency trở nên ít rủi ro hơn.** Giá trị được resolve vẫn cần được quản lý theo release và vulnerability policy.
+**Moving a version from a literal number into a property does not make a dependency less risky.** The resolved value still requires governance under release and vulnerability policies.
 
-## 21. Secrets không thuộc phiên bản, đừng lưu trong properties để tiện
+## 21. Secrets Do Not Belong in Versions—Do Not Store Them in Properties for Convenience
 
-`<properties>` thích hợp cho **non-secret build configuration**, ví dụ version dependencies, Java release hoặc feature flags không nhạy cảm. Nó **không** phải nơi lưu username/password/token chỉ vì cú pháp dễ dùng.
+`<properties>` is meant for **non-secret build configuration**, such as dependency versions, Java release, or non-sensitive feature flags. It is **not** a place to store usernames/passwords/tokens just for syntactic convenience.
 
-Không viết:
+Do not write:
 
 ~~~xml
 <properties>
@@ -1285,28 +1285,28 @@ Không viết:
 </properties>
 ~~~
 
-vào POM được commit. Maven repository credentials thuộc cấu hình Maven settings/secret management có quyền phù hợp; runtime application secrets thuộc runtime secret injection mechanism. Một `-Dpassword=...` cũng có thể xuất hiện trong process list/logs, nên không mặc định coi CLI là chỗ an toàn để đưa credential.
+into a committed POM. Maven repository credentials belong in properly secured Maven settings/secret management; runtime application secrets belong in runtime secret-injection mechanisms. A `-Dpassword=...` flag can also appear in process lists/logs, so never assume the CLI is a safe place to pass credentials.
 
-Khi demo lọc version vào resource, chỉ lọc các thông tin public/non-secret. Không lọc token/API key vào JAR rồi “xóa file sau build”: bytes có thể đã nằm trong artifact cuối.
+When demonstrating version filtering into resources, filter only public/non-secret information. Never filter tokens/API keys into a JAR and “delete the file after the build”: the bytes may already be inside the final artifact.
 
-## 22. Parent POM, BOM và version property xung đột
+## 22. Conflicting Parent POM, BOM, and Version Properties
 
-Ví dụ:
-- Corporate parent quản lý `commons-lang3:3.16.0`.
-- Module con định nghĩa `<commons.lang3.version>3.17.0</commons.lang3.version>`.
-- Imported BOM có thể cũng quản lý Commons Lang một bản khác.
-- CLI CI truyền `-Dcommons.lang3.version=3.18.0`.
+Example:
+- Corporate parent manages `commons-lang3:3.16.0`.
+- Child module defines `<commons.lang3.version>3.17.0</commons.lang3.version>`.
+- An imported BOM may also manage another version of Commons Lang.
+- CI CLI passes `-Dcommons.lang3.version=3.18.0`.
 
-Trong tình huống này, không đủ để nói “một tên property là single source of truth”. Cần xác định:
+In this situation, it is not enough to say “a property name is the single source of truth”. You must determine:
 
-1. DependencyManagement entry nào có hiệu lực trong module?
-2. BOM nào được import, version nào, thứ tự/precedence theo Maven model?
-3. CLI/active profile có override property nào không?
-4. Direct dependency có explicit version làm khác managed version không?
-5. Resolver đã chọn artifact nào cho compile/runtime/test?
-6. Có modules khác dùng parent version/property override khác không?
+1. Which `dependencyManagement` entry takes effect in the module?
+2. Which BOM is imported, at which version, and in what precedence order per the Maven model?
+3. Did CLI/active profiles override any properties?
+4. Does the direct dependency declare an explicit version that differs from the managed version?
+5. Which artifact did the resolver choose for compile/runtime/test?
+6. Do other modules use different parent versions or property overrides?
 
-Để kiểm chứng:
+To verify:
 
 ~~~bash
 mvn help:effective-pom
@@ -1314,21 +1314,21 @@ mvn dependency:tree
 mvn -q help:evaluate -Dexpression=commons.lang3.version -DforceStdout
 ~~~
 
-Đặc biệt với ecosystems có BOM compatibility matrix, đừng override riêng một dependency trong nhóm mà không hiểu tác động đến các dependencies khác.
+Especially in ecosystems with a BOM compatibility matrix, do not override an individual dependency within a group without understanding its impact on sibling dependencies.
 
-## 23. Nâng project version theo release: chọn cơ chế phù hợp
+## 23. Bumping Project Versions for Release: Choosing the Right Mechanism
 
-Có hai chiến lược điển hình:
+Two typical strategies:
 
-### 23.1. Version được viết literal trong POM
+### 23.1. Literal Version Written in the POM
 
 ~~~xml
 <version>1.0.0-SNAPSHOT</version>
 ~~~
 
-Thay đổi project version được thực hiện qua plugin/công cụ như Versions Plugin, rồi commit POM changes. Đây là mô hình truyền thống, dễ hiểu, không bắt buộc dùng Flatten Plugin chỉ vì có project version literal.
+Project version changes are executed via plugins/tools like Versions Plugin, then the POM changes are committed. This is the traditional, straightforward model and does not require Flatten Plugin just for having a literal project version.
 
-### 23.2. Version được đại diện bởi CI-friendly `${revision}`
+### 23.2. Version Represented by CI-Friendly `${revision}`
 
 ~~~xml
 <version>${revision}</version>
@@ -1337,234 +1337,234 @@ Thay đổi project version được thực hiện qua plugin/công cụ như Ve
 </properties>
 ~~~
 
-Release CI có thể cấp:
+Release CI can supply:
 
 ~~~bash
 mvn -B -Drevision=1.0.0 clean verify
 ~~~
 
-và tiếp tục install/deploy **cùng revision** trong pipeline với Flatten Plugin được cấu hình đúng. Nếu chỉ đổi revision ở một lệnh mà bước publish chạy revision khác, artifact/version metadata sẽ lệch.
+and proceed to install/deploy with **the exact same revision** in the pipeline with Flatten Plugin properly configured. Changing revision in one command while running publish with another revision causes artifact/version metadata mismatch.
 
-**Đừng coi version property như công cụ tự đánh tag Git, tự tăng version hoặc tự phát hành**. Cần thêm release policy, repository permissions, changelog, tests và provenance.
+**Do not mistake a version property for a tool that auto-tags Git, auto-increments versions, or auto-releases.** You still need release policies, repository permissions, changelogs, tests, and provenance.
 
-### 23.3. Khi nào dùng literal, khi nào dùng revision?
+### 23.3. When to Use Literal vs. revision?
 
-| Yêu cầu | Lựa chọn hợp lý |
+| Requirement | Sensible Choice |
 | --- | --- |
-| Library đơn giản, version đổi ít | Version literal hoặc workflow Versions Plugin |
-| CI cần tạo cùng source với release/snapshot version khác nhau | `${revision}` |
-| Multi-module release train muốn một revision cho cả reactor | `${revision}` + parent child references và `${project.version}` |
-| Publish POM tiêu thụ được với CI-friendly placeholders | Flatten Maven Plugin |
-| Các modules có versions độc lập | Version riêng theo module/management, không ép mọi module cùng `${revision}` |
-| Chỉ muốn đổi dependency version | `<properties>` + dependencyManagement, không cần đổi project version |
+| Simple library, infrequent version changes | Literal version or Versions Plugin workflow |
+| CI needs to build the same source as different release/snapshot versions | `${revision}` |
+| Multi-module release train wanting one revision across the reactor | `${revision}` + child parent references and `${project.version}` |
+| Publishing a consumable POM with CI-friendly placeholders | Flatten Maven Plugin |
+| Modules with independent versions | Per-module versions/management; do not force all onto `${revision}` |
+| Only needing to update a dependency version | `<properties>` + dependencyManagement, without changing project version |
 
-## 24. Lỗi thường gặp và cách chẩn đoán
+## 24. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| `${commons.lang3.version}` còn nguyên | Property sai tên/chưa được define, interpolation sai bối cảnh | Kiểm tra property spelling, `help:evaluate` |
-| `Dependency version is missing` | Dependency không có version và không match dependencyManagement | Thêm managed entry đúng GAV/type/classifier hoặc explicit version |
-| `Could not find artifact` với version lạ | Property được override sai hoặc range/SNAPSHOT khác | Xem effective POM, dependency tree |
-| Parent version không resolve | Dùng custom `${application.version}` trong project version | Dùng CI-friendly `${revision}` hoặc literal theo Maven version |
-| Sibling dependency fail dù parent revision đúng | Dùng `${revision}` ở sibling dependency hoặc GAV mismatch | Dùng `${project.version}` cho modules cùng version |
-| Library bị đổi ngoài ý muốn | CLI `-D`/child override/profile khác | Kiểm tra active profiles và effective property |
-| POM có property nhưng library không có | Chỉ define property/dependencyManagement, không thêm dependency | Thêm `<dependencies>` thực tế |
-| Compiler plugin version thay đổi | Version property không được nối vào pluginManagement/plugins | Pin compiler version trong plugin config |
-| JUnit không chạy | Surefire cũ/không phù hợp JUnit platform hoặc tests bị skip | Pin Surefire, kiểm reports và naming |
-| Java source dùng API mới nhưng runtime cũ | `maven.compiler.release` không đồng bộ môi trường | Kiểm tra JDK/toolchain/runtime matrix |
-| Publish artifact dùng `${revision}` consumer fail | POM publish chưa flatten đúng | Dùng flatten mode/goal, kiểm POM đã publish |
-| Root `packaging=pom` không dùng flattened POM | `updatePomFile` không bật/không hiệu lực | Cấu hình rõ khi phát hành parent/BOM |
-| `mvn -Drevision=...` không sửa POM trên disk | CLI override là transient | Dùng workflow cập nhật source nếu cần commit |
-| `versions:set-property` làm build fail | Version mới không tương thích | Review release notes, test, revert diff nếu cần |
-| Runtime `System.getProperty("revision")` là null | Maven property không tự gửi vào Java process | Dùng resource filtering/manifest/systemPropertyVariables |
-| File binary bị hỏng sau resources phase | Bật filtering toàn bộ assets | Chỉ lọc text, tách filtered-resources |
-| Build dùng hai JUnit versions | BOM/management/direct version conflict | Xem dependency tree, thống nhất compatibility matrix |
-| Artifact filename vẫn là version cũ | Target cũ hoặc invocation không truyền `-Drevision` | `mvn clean ...` và kiểm effective version |
-| CI chỉ đổi property nhưng cache trả artifact cũ | Repository/cache/SNAPSHOT policy | Pin versions, invalidate cache theo key chính xác |
-| Một module dùng dependency mới hơn module khác | Parent management không kế thừa hoặc child override | Xem effective POM từng module |
-| Maven lệnh `exec:java` không tìm App | Chưa compile, sai mainClass hoặc plugin config | Chạy `mvn clean verify`, kiểm class/package |
-| `java -jar` báo no main manifest | Demo không thiết lập executable manifest | Dùng `mvn exec:java` hoặc cấu hình packaging/manifest riêng |
-| Version range tự chọn bản khác | Dynamic version requirements | Pin version cụ thể, kiểm dependency tree |
-| Chỉ có `dependencyManagement` mà Maven tải dependency | Có transitive/direct usage ở đâu đó | Kiểm actual dependencies và scope |
+| `${commons.lang3.version}` stays literal | Misspelled/undefined property, wrong interpolation context | Check property spelling, `help:evaluate` |
+| `Dependency version is missing` | Dependency lacks version and fails to match dependencyManagement | Add managed entry with matching GAV/type/classifier or explicit version |
+| `Could not find artifact` with unexpected version | Property overridden wrongly or different range/SNAPSHOT | Check effective POM, dependency tree |
+| Parent version fails to resolve | Custom `${application.version}` used in project version | Use CI-friendly `${revision}` or literal per Maven version |
+| Sibling dependency fails despite valid parent revision | `${revision}` used in sibling dependency or GAV mismatch | Use `${project.version}` for modules sharing the same version |
+| Library changed unexpectedly | CLI `-D`/child override/different profile | Check active profiles and effective property |
+| POM has property but library is missing | Only defined property/dependencyManagement without adding dependency | Add actual `<dependencies>` entry |
+| Compiler plugin version drifted | Version property not wired into pluginManagement/plugins | Pin compiler version in plugin config |
+| JUnit does not run | Old Surefire/mismatch with JUnit platform or skipped tests | Pin Surefire, inspect reports and naming |
+| Java source uses newer APIs on older runtime | `maven.compiler.release` out of sync with environment | Check JDK/toolchain/runtime matrix |
+| Published artifact using `${revision}` fails for consumers | Published POM not flattened properly | Configure flatten mode/goal and inspect published POM |
+| Root `packaging=pom` does not publish flattened POM | `updatePomFile` not enabled/effective | Explicitly configure when publishing parent/BOM |
+| `mvn -Drevision=...` does not edit POM on disk | CLI override is transient | Use a source-updating workflow if commits are needed |
+| `versions:set-property` breaks the build | New version is incompatible | Review release notes, test, revert diff if needed |
+| Runtime `System.getProperty("revision")` is null | Maven property is not automatically forwarded to Java process | Use resource filtering/manifest/systemPropertyVariables |
+| Binary files corrupted after resources phase | Filtering enabled across all assets | Filter text only, isolate filtered-resources |
+| Build uses two JUnit versions | BOM/management/direct version conflict | Inspect dependency tree, align compatibility matrix |
+| Artifact filename still has old version | Stale target or invocation omitted `-Drevision` | Run `mvn clean ...` and check effective version |
+| CI changed property but cache returns old artifact | Repository/cache/SNAPSHOT policy | Pin versions, key cache accurately |
+| One module uses newer dependency than another | Parent management not inherited or child override | Inspect effective POM per module |
+| Maven `exec:java` cannot find App | Not compiled, wrong mainClass or plugin config | Run `mvn clean verify`, check class/package |
+| `java -jar` reports no main manifest | Demo does not configure an executable manifest | Use `mvn exec:java` or configure dedicated packaging/manifest |
+| Version range picks a different release | Dynamic version requirements | Pin concrete version, check dependency tree |
+| Only `dependencyManagement` exists yet Maven downloads dependency | Transitive/direct usage exists elsewhere | Check actual dependencies and scopes |
 
-**Không “sửa lỗi version” bằng cách copy một version literal vào mọi POM.** Thứ nhất xác định nguồn giá trị sai, thứ hai xác định nơi nó được tham chiếu, thứ ba xác nhận resolved artifact cuối.
+**Do not “fix version errors” by copying a literal version into every POM.** First find the source of the wrong value, second find where it is referenced, and third verify the final resolved artifact.
 
-## 25. Quy trình QA khi thay version trong dự án Maven
+## 25. QA Workflow When Changing Versions in a Maven Project
 
-### Bước 1 — Ghi rõ phạm vi thay đổi
+### Step 1 — State the Scope of Change Explicitly
 
-Ví dụ “nâng Commons Lang từ 3.16.0 lên 3.17.0” khác “nâng Maven project release từ 1.0.0-SNAPSHOT lên 1.1.0-SNAPSHOT”. Không sửa cả hai chỉ vì cùng chứa chữ `version`.
+For example, “upgrade Commons Lang from 3.16.0 to 3.17.0” is distinct from “bump Maven project release from 1.0.0-SNAPSHOT to 1.1.0-SNAPSHOT”. Do not edit both just because both contain the word `version`.
 
-### Bước 2 — Kiểm tra property source
+### Step 2 — Check the Property Source
 
 ~~~bash
 mvn -q help:evaluate -Dexpression=commons.lang3.version -DforceStdout
 mvn -q help:evaluate -Dexpression=project.version -DforceStdout
 ~~~
 
-### Bước 3 — Kiểm tra effective POM
+### Step 3 — Check the Effective POM
 
 ~~~bash
 mvn help:effective-pom
 ~~~
 
-Với multi-module, kiểm tra module bị ảnh hưởng; parent/source POM không phải lúc nào cũng phản ánh active profiles/CLI overrides.
+In multi-module projects, check the affected modules; parent/source POMs do not always reflect active profiles or CLI overrides.
 
-### Bước 4 — Kiểm tra resolved dependency graph
+### Step 4 — Check the Resolved Dependency Graph
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Xem artifact/group/version/scope thực sự, không chỉ tên property.
+Inspect actual artifact/group/version/scope, not just property names.
 
-### Bước 5 — Clean build và test
+### Step 5 — Clean Build and Test
 
 ~~~bash
 mvn -B clean verify
 ~~~
 
-Không skip unit/integration tests chỉ để build pass. Dùng compatibility tests cho public APIs hoặc transitive dependency updates.
+Do not skip unit/integration tests just to get a passing build. Use compatibility tests for public APIs or transitive dependency updates.
 
-### Bước 6 — Chạy artifact thật
+### Step 6 — Run the Real Artifact
 
-Với demo:
+For the demo:
 
 ~~~bash
 mvn -q exec:java
 ~~~
 
-Với ứng dụng thực tế, chạy đúng distribution (JAR/WAR/container) trên runtime target. Unit test dùng Maven classpath không chứng minh deployment packaging luôn đúng.
+For real applications, run the actual distribution (JAR/WAR/container) on the target runtime. Unit tests running on the Maven classpath do not prove deployment packaging is valid.
 
-### Bước 7 — Kiểm published POM
+### Step 7 — Check the Published POM
 
-Khi dùng `${revision}` và install/deploy, kiểm bản flattened/published POM đã giải CI-friendly placeholders và có dependency metadata hợp lệ. Có thể tạo một project consumer đơn giản để resolve artifact trong một local repository/cache sạch.
+When using `${revision}` and install/deploy, check that the flattened/published POM has resolved CI-friendly placeholders and valid dependency metadata. You can create a minimal consumer project to resolve the artifact in a clean local repository/cache.
 
-### Bước 8 — Review release/security
+### Step 8 — Release/Security Review
 
-- Kiểm dependency CVE và license changes.
-- Kiểm JDK/Maven plugin compatibility.
-- Ghi release notes/PR và effective overrides.
-- Lưu checksum/SBOM khi cần.
-- Không đưa secrets vào version resources.
-- Đảm bảo project, child và published POM versions đồng bộ.
+- Check dependency CVEs and license changes.
+- Check JDK/Maven plugin compatibility.
+- Document release notes/PR and effective overrides.
+- Store checksums/SBOMs when needed.
+- Never place secrets in version resources.
+- Ensure project, child, and published POM versions are synchronized.
 
-## 26. Bài tập tự kiểm tra
+## 26. Self-Check Exercises
 
-**Câu 1.** Khai báo `<commons.lang3.version>3.17.0</commons.lang3.version>` có tự thêm Commons Lang vào classpath không?
+**Q1.** Does declaring `<commons.lang3.version>3.17.0</commons.lang3.version>` automatically add Commons Lang to the classpath?
 
-**Đáp:** Không. Cần actual dependency ở `<dependencies>`; property chỉ là giá trị.
+**A:** No. An actual dependency in `<dependencies>` is required; a property is only a value.
 
-**Câu 2.** `<dependencyManagement>` khác `<dependencies>` thế nào?
+**Q2.** How does `<dependencyManagement>` differ from `<dependencies>`?
 
-**Đáp:** Management quản lý phiên bản/scope cho dependencies được sử dụng; actual dependencies mới đưa artifact vào graph/classpath.
+**A:** Management governs version/scope when a dependency is used; actual dependencies put the artifact into the graph/classpath.
 
-**Câu 3.** Đặt compiler version trong `<dependencyManagement>` có phải cách pin Maven Compiler Plugin không?
+**Q3.** Is putting the compiler version in `<dependencyManagement>` the right way to pin Maven Compiler Plugin?
 
-**Đáp:** Không. Dùng `<pluginManagement>` hoặc `<build><plugins>`.
+**A:** No. Use `<pluginManagement>` or `<build><plugins>`.
 
-**Câu 4.** `<project><version>${application.version}</version>` có là best practice Maven 3 cho project version không?
+**Q4.** Is `<project><version>${application.version}</version>` a Maven 3 best practice for project versions?
 
-**Đáp:** Không. Maven CI-friendly hỗ trợ ba tên `${revision}`, `${sha1}`, `${changelist}`; dùng revision/literal hoặc workflow được hỗ trợ.
+**A:** No. Maven CI-friendly supports three names—`${revision}`, `${sha1}`, `${changelist}`; use revision/literals or supported workflows.
 
-**Câu 5.** Tại sao không viết `<version>${revision}</version>` cho sibling dependency theo Maven CI-friendly guide?
+**Q5.** Why not write `<version>${revision}</version>` for a sibling dependency per the Maven CI-friendly guide?
 
-**Đáp:** Guide yêu cầu dùng `${project.version}` cho dependency giữa modules cùng version; `revision` có giới hạn trong bối cảnh này.
+**A:** The guide requires using `${project.version}` for dependencies between modules sharing the same version; `revision` has limitations in this context.
 
-**Câu 6.** Với `-Drevision=2.1.0-SNAPSHOT`, file `pom.xml` có được sửa không?
+**Q6.** With `-Drevision=2.1.0-SNAPSHOT`, is `pom.xml` modified?
 
-**Đáp:** Không. Đây là override của Maven invocation.
+**A:** No. That is an override for the Maven invocation only.
 
-**Câu 7.** Nếu project version là `2.1.0-SNAPSHOT`, version Commons Lang có nên là `${project.version}` không?
+**Q7.** If the project version is `2.1.0-SNAPSHOT`, should the Commons Lang version be `${project.version}`?
 
-**Đáp:** Không. Commons Lang có version độc lập, nên dùng property/bom/management riêng.
+**A:** No. Commons Lang has an independent version and should use its own property/BOM/management.
 
-**Câu 8.** `mvn clean verify` thành công có tự chứng minh POM được install/deploy tiêu thụ được không?
+**Q8.** Does a passing `mvn clean verify` prove the installed/deployed POM is consumable?
 
-**Đáp:** Không. Với CI-friendly `${revision}`, phải kiểm Flatten Plugin và published POM thực sự.
+**A:** No. With CI-friendly `${revision}`, you must check Flatten Plugin and the actual published POM.
 
-**Câu 9.** Vì sao demo dùng `<flattenMode>resolveCiFriendliesOnly</flattenMode>`?
+**Q9.** Why does the demo use `<flattenMode>resolveCiFriendliesOnly</flattenMode>`?
 
-**Đáp:** Để xử lý các CI-friendly version placeholders và giữ lại các cấu hình POM khác khi phát hành theo cơ chế này.
+**A:** To resolve CI-friendly version placeholders while preserving other POM configurations when publishing under this mechanism.
 
-**Câu 10.** `pluginManagement` có tự chạy mọi plugin được liệt kê không?
+**Q10.** Does `pluginManagement` automatically run every listed plugin?
 
-**Đáp:** Không. Plugin phải được lifecycle bind/khai báo/gọi goal theo cơ chế Maven.
+**A:** No. A plugin must be lifecycle-bound, declared, or explicitly invoked per Maven mechanics.
 
-**Câu 11.** Một BOM import có tự thêm tất cả các thư viện trong BOM vào classpath không?
+**Q11.** Does a BOM import automatically add all libraries in the BOM to the classpath?
 
-**Đáp:** Không. BOM cung cấp dependency management; module vẫn khai báo dependencies thực sự cần.
+**A:** No. A BOM supplies dependency management; modules still declare the dependencies they actually need.
 
-**Câu 12.** Java `System.getenv("revision")` có tự nhận `<revision>` từ POM không?
+**Q12.** Does Java `System.getenv("revision")` automatically read `<revision>` from the POM?
 
-**Đáp:** Không. Maven property không tự biến thành environment variable của Java app.
+**A:** No. Maven properties do not automatically become environment variables of the Java app.
 
-**Câu 13.** Tại sao khi đổi dependency property vẫn phải xem dependency tree?
+**Q13.** Why must you still inspect the dependency tree after changing a dependency property?
 
-**Đáp:** Vì transitive dependencies, management, scopes và mediation có thể khiến resolved graph khác điều ta tưởng từ property.
+**A:** Because transitive dependencies, management, scopes, and mediation can make the resolved graph differ from what you expect from the property alone.
 
-**Câu 14.** Khi Spring Boot BOM quản lý một nhóm library versions, có nên override mọi version bằng properties riêng không?
+**Q14.** When a Spring Boot BOM manages a group of library versions, should you override every version with separate properties?
 
-**Đáp:** Không mặc định. Nên tuân compatibility matrix của BOM/parent và chỉ override sau khi kiểm thử.
+**A:** Not by default. Follow the BOM/parent compatibility matrix and override only after testing.
 
-**Câu 15.** `versions:set-property` có đảm bảo bản mới compile/test được không?
+**Q15.** Does `versions:set-property` guarantee the new version compiles and passes tests?
 
-**Đáp:** Không. Nó sửa property, không phải công cụ chứng minh compatibility.
+**A:** No. It edits the property; it is not a compatibility verification tool.
 
-**Câu 16.** Bật resource filtering cho file PNG/ZIP có an toàn không?
+**Q16.** Is it safe to enable resource filtering for PNG/ZIP files?
 
-**Đáp:** Không. Nên filter text riêng và giữ binary assets nguyên bytes.
+**A:** No. Filter text files separately and keep binary assets untouched.
 
-**Câu 17.** Nếu CI dùng một library version khác POM committed, điều gì cần ghi lại?
+**Q17.** If CI uses a different library version than the committed POM, what should be recorded?
 
-**Đáp:** CLI/active profile overrides, resolved graph, artifact version, commit và build environment để tái tạo.
+**A:** CLI/active profile overrides, resolved graph, artifact version, commit, and build environment for reproducibility.
 
-**Câu 18.** `maven.compiler.release=17` có tự cài JDK 17 không?
+**Q18.** Does `maven.compiler.release=17` automatically install JDK 17?
 
-**Đáp:** Không. Build environment/toolchain cần JDK tương thích.
+**A:** No. The build environment/toolchain needs a compatible JDK.
 
-**Câu 19.** Nếu parent POM quản lý JUnit version nhưng child không khai báo JUnit, test code có tự dùng JUnit không?
+**Q19.** If the parent POM manages the JUnit version but a child does not declare JUnit, can test code automatically use JUnit?
 
-**Đáp:** Không. Child cần dependency hoặc cơ chế inherited actual dependencies hợp lệ.
+**A:** No. The child needs the dependency or valid inherited actual dependencies.
 
-**Câu 20.** Khi parent và child cùng release version, cách tham chiếu sibling dependency nào phù hợp?
+**Q20.** When parent and children share a release version, how should sibling dependencies be referenced?
 
-**Đáp:** Dùng `${project.version}` ở dependency version (hoặc quản lý tương đương), và đảm bảo GAV của sibling trùng với project version thực tế.
+**A:** Use `${project.version}` in the dependency version (or equivalent management), ensuring the sibling's GAV matches the actual project version.
 
-## 27. Checklist áp dụng cho project thật
+## 27. Checklist for Real Projects
 
-1. Tách rõ **project version**, dependency versions, plugin versions, Java release.
-2. Đặt tên properties rõ đối tượng, không lạm dụng tên `version` chung.
-3. Với dependency xuất hiện nhiều module, cân nhắc `<dependencyManagement>`.
-4. Với plugins, quản lý trong `<pluginManagement>`/`<plugins>`; không dùng dependencyManagement.
-5. Chỉ dùng dependencyManagement cho quản lý; module nào cần artifact phải khai báo dependency thực.
-6. Không ép thư viện bên ngoài dùng `${project.version}`.
-7. Với Maven 3 project version property, dùng `${revision}`/`${sha1}`/`${changelist}` theo CI-friendly guide.
-8. Dùng `${project.version}` cho sibling dependencies có cùng release version.
-9. Khi publish CI-friendly POM, cấu hình Flatten Plugin và kiểm POM consumer.
-10. Với packaging `pom`, xem `updatePomFile` và parent/BOM publication kỹ.
-11. Không đặt arbitrary nested expressions trong revision mà chưa xác minh hỗ trợ.
-12. Pin dependency/plugin versions thay vì dùng dynamic ranges thiếu policy.
-13. Không tự override BOM compatibility matrix ở nhiều artifacts.
-14. Parent properties nên nhất quán; child overrides phải được ghi nhận.
-15. Active profiles và CI `-D` phải có phạm vi/ghi nhận rõ ràng.
-16. Kiểm `help:evaluate` để xem property cuối.
-17. Kiểm `help:effective-pom` để xem cấu hình Maven cuối.
-18. Kiểm `dependency:tree` để thấy resolved artifact version và scopes.
-19. Chạy clean verify, tests và runtime/distribution checks sau đổi version.
-20. Chỉ filter text resources; không nhúng secrets vào artifacts.
-21. Khi dùng Versions Plugin, review diff và compatibility trước khi merge.
-22. Không coi local `install` là remote deploy hoặc production deployment.
-23. Giữ JDK/Maven/toolchain versions cố định trong CI.
-24. Kiểm POM published, dependency metadata và consumer resolution từ sạch.
-25. Duy trì release notes, SBOM/checksum/provenance theo chính sách.
-26. Không bỏ qua tests hoặc che Maven failures để tránh việc nâng cấp thất bại.
-27. Với multi-module, đảm bảo parent/child/sibling GAV đồng bộ.
-28. Với SNAPSHOT, có chính sách repository/cache và build reproducibility.
-29. Tách biệt cấu hình build-time version với runtime secrets/environment.
-30. Chỉ kết luận **version upgrade thành công** khi effective model, resolved dependencies, tests và artifact thực đều đúng.
+1. Clearly separate **project version**, dependency versions, plugin versions, and Java release.
+2. Name properties after their target; avoid abusing a generic `version` name.
+3. For dependencies shared across modules, consider `<dependencyManagement>`.
+4. For plugins, manage them in `<pluginManagement>`/`<plugins>`; do not use dependencyManagement.
+5. Use dependencyManagement only for management; modules needing the artifact must declare the actual dependency.
+6. Never force external libraries to use `${project.version}`.
+7. For Maven 3 project version properties, use `${revision}`/`${sha1}`/`${changelist}` per the CI-friendly guide.
+8. Use `${project.version}` for sibling dependencies sharing the same release version.
+9. When publishing CI-friendly POMs, configure Flatten Plugin and verify the consumer POM.
+10. For `packaging=pom`, carefully verify `updatePomFile` and parent/BOM publication.
+11. Never put arbitrary nested expressions inside revision without verified support.
+12. Pin exact dependency/plugin versions rather than using unpolicied dynamic ranges.
+13. Do not casually override a BOM's compatibility matrix across multiple artifacts.
+14. Keep parent properties consistent; explicitly document child overrides.
+15. Keep active profiles and CI `-D` overrides clearly scoped and logged.
+16. Check `help:evaluate` to see the final property value.
+17. Check `help:effective-pom` to see the final Maven configuration.
+18. Check `dependency:tree` to inspect resolved artifact versions and scopes.
+19. Run clean verify, tests, and runtime/distribution checks after version changes.
+20. Filter text resources only; never embed secrets into artifacts.
+21. When using Versions Plugin, review diffs and compatibility before merging.
+22. Never treat local `install` as remote deploy or production deployment.
+23. Keep JDK/Maven/toolchain versions fixed in CI.
+24. Verify the published POM, dependency metadata, and consumer resolution from a clean state.
+25. Maintain release notes, SBOM/checksum/provenance per policy.
+26. Do not skip tests or mask Maven failures to work around a failed upgrade.
+27. In multi-module builds, ensure parent/child/sibling GAVs stay synchronized.
+28. With SNAPSHOTs, enforce repository/cache and build reproducibility policies.
+29. Separate build-time version config from runtime secrets/environment.
+30. Declare a **version upgrade successful** only when effective model, resolved dependencies, tests, and actual artifacts are all verified.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Apache Maven — Introduction to the POM: Interpolation and Variables](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
 - [Apache Maven — POM Reference: Properties](https://maven.apache.org/pom.html)
@@ -1578,4 +1578,3 @@ Khi dùng `${revision}` và install/deploy, kiểm bản flattened/published POM
 - [MojoHaus Versions Maven Plugin — versions:set-property](https://www.mojohaus.org/versions/versions-maven-plugin/set-property-mojo.html)
 - [MojoHaus Exec Maven Plugin — exec:java](https://www.mojohaus.org/exec-maven-plugin/java-mojo.html)
 - [Apache Commons Lang 3.17.0 — StringUtils API](https://javadoc.io/static/org.apache.commons/commons-lang3/3.17.0/org/apache/commons/lang3/StringUtils.html)
-

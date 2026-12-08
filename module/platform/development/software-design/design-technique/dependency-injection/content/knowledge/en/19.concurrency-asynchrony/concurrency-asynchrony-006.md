@@ -1,36 +1,36 @@
-# Truyền ngữ cảnh tường minh và giới hạn của trạng thái theo luồng
+# Explicit Context Passing and the Limits of Thread-Bound State
 
-## 1. Một request có thể đi qua nhiều luồng
+## 1. A single request can span multiple threads
 
-Trong một ứng dụng Java, một yêu cầu có thể đi từ HTTP handler sang service, được đưa vào `ExecutorService`, tiếp tục qua `CompletableFuture` và hoàn tất ở một luồng khác. Trong suốt quá trình đó, các thành phần thường cần thông tin như **request ID**, **correlation ID**, **người dùng đã được xác thực** hoặc **thời hạn xử lý**.
+In a Java application, a request may travel from an HTTP handler to a service, get dispatched to an `ExecutorService`, continue across `CompletableFuture` stages, and finish on a different thread. Throughout that journey, components frequently need information such as **request ID**, **correlation ID**, **authenticated user**, or **processing deadline**.
 
-Một cách làm quen thuộc là lưu các giá trị ấy trong `ThreadLocal` để không phải truyền chúng qua tham số phương thức. Cách này chỉ an toàn trong những điều kiện rất cụ thể: dữ liệu gắn với **một luồng**, không tự động gắn với **một request**. Khi công việc được chuyển vào thread pool, callback hoặc một chuỗi bất đồng bộ, mối liên hệ “một request = một thread” thường không còn đúng.
+A familiar shortcut is storing those values in a `ThreadLocal` to avoid passing them through method parameters. That shortcut is only safe under very specific conditions: data is bound to **a thread**, not automatically bound to **a request**. Once work moves onto a thread pool, callback, or async pipeline, the "one request = one thread" assumption usually breaks down.
 
-Trong chương **Đồng thời và bất đồng bộ** của module **Dependency Injection (DI)**, ta học cách **truyền ngữ cảnh tường minh** để bảo đảm dữ liệu đi cùng công việc, thay vì tình cờ đi cùng luồng đang chạy. Trọng tâm vẫn là **Inversion of Control (IoC)**: service nhận các dependency cần thiết qua constructor, còn **ngữ cảnh của một lần xử lý** được cấp qua tham số ở ranh giới thực thi. Bài thực hành bằng Java thuần, kết hợp composition root, quản lý scope/vòng đời và kiểm thử trước khi sử dụng DI container.
+In the **Concurrency and Asynchrony** chapter of the **Dependency Injection (DI)** module, we learn **explicit context passing** to ensure data travels with the work rather than accidentally riding along with whichever thread happens to run it. The core remains **Inversion of Control (IoC)**: services receive required dependencies via constructors, while **per-operation context** is passed as parameters at the execution boundary. This lesson practices in plain Java, combining composition root, scope/lifecycle management, and testing before adopting a DI container.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **dependency của object** với **context của một thao tác**.
-2. Giải thích vì sao `ThreadLocal` và `InheritableThreadLocal` không tự động truyền context chính xác qua executor và chuỗi bất đồng bộ.
-3. Thiết kế `RequestContext` bất biến, truyền qua hàm, lambda và `CompletableFuture`.
-4. Kiểm soát việc dọn `ThreadLocal`, tài nguyên theo request, shutdown executor và vấn đề dùng chung nhiều luồng.
-5. Kiểm thử context passing bằng fake và executor đồng bộ, không cần DI container hoặc `sleep`.
+1. Distinguish **object dependencies** from **per-operation context**.
+2. Explain why `ThreadLocal` and `InheritableThreadLocal` do not automatically propagate context accurately across executors and async chains.
+3. Design an immutable `RequestContext` and pass it across functions, lambdas, and `CompletableFuture`s.
+4. Manage `ThreadLocal` cleanup, per-request resources, executor shutdown, and multithreaded sharing.
+5. Test context passing using fakes and a synchronous executor, without a DI container or `sleep`.
 
-## 2. Ba thứ khác nhau: dependency, context và thread state
+## 2. Three distinct things: dependency, context, and thread state
 
-Giả sử một `OrderService` cần ghi đơn hàng và xử lý một request có ID `req-42`. Ta có ba loại thông tin:
+Suppose an `OrderService` records orders and handles a request with ID `req-42`. There are three categories of information:
 
-| Loại | Ví dụ | Vòng đời và cách cấp phù hợp |
+| Category | Examples | Lifetime and appropriate provisioning |
 | --- | --- | --- |
-| **Dependency** | `OrderRepository`, `AuditSink`, `Executor` | Do composition root tạo/cấp qua constructor; có thể tồn tại qua nhiều request |
-| **Request/operation context** | `requestId`, `actorId`, `startedAt` | Được tạo ở ranh giới request và truyền vào từng thao tác liên quan |
-| **Thread state** | Giá trị lưu trong `ThreadLocal`, tên thread, trạng thái interrupt | Gắn với luồng đang thực thi; không mặc nhiên theo logic request khi chuyển luồng |
+| **Dependency** | `OrderRepository`, `AuditSink`, `Executor` | Created/supplied by composition root via constructor; can outlive many requests |
+| **Request/operation context** | `requestId`, `actorId`, `startedAt` | Created at the request boundary and passed into each relevant operation |
+| **Thread state** | Values stored in `ThreadLocal`, thread name, interrupt flag | Bound to the executing thread; does not automatically follow request logic across thread hops |
 
-Hai chữ “inject” có thể gây nhầm lẫn: **constructor injection** cung cấp cộng tác viên mà service cần trong suốt vòng đời của nó. **Truyền context tường minh** thường diễn ra qua tham số phương thức, vì context thay đổi theo mỗi request.
+The word "inject" can be misleading: **constructor injection** supplies the collaborators a service needs throughout its lifetime. **Explicit context passing** usually happens via method parameters because context changes with every request.
 
 ```java
 final class OrderService {
-    private final OrderRepository repository; // dependency ổn định
+    private final OrderRepository repository; // stable dependency
 
     OrderService(OrderRepository repository) {
         this.repository = java.util.Objects.requireNonNull(repository);
@@ -42,21 +42,21 @@ final class OrderService {
 }
 ```
 
-Đoạn này là **phác thảo API**; `OrderRepository` và `RequestContext` sẽ được định nghĩa đầy đủ ở phần 5. Cấu trúc quan trọng là: repository được inject ở constructor, còn context đi cùng lần gọi `place(...)`. Điều đó tránh việc một singleton service giữ request ID của request đầu tiên rồi vô tình dùng cho các request sau.
+This snippet is an **API sketch**; `OrderRepository` and `RequestContext` will be defined completely in Section 5. The key structure is: the repository is injected in the constructor, whereas the context accompanies each `place(...)` call. That prevents a singleton service from holding onto the first request's ID and accidentally reusing it on later requests.
 
-### 2.1. Ngữ cảnh không phải “túi chứa mọi thứ”
+### 2.1. Context is not a "bag for everything"
 
-Một `RequestContext` tốt chỉ chứa thông tin cần dùng xuyên các bước của **một hoạt động**, với ngữ nghĩa rõ ràng. Không nên biến nó thành `Map<String, Object>` dùng để truyền tất cả repository, HTTP client, connection, callback và đối tượng mutable. Việc đó che giấu dependency và khiến ranh giới quyền sở hữu tài nguyên khó xác định.
+A good `RequestContext` holds only the information needed across the steps of **one operation**, with clear semantics. Do not turn it into a `Map<String, Object>` used to pass every repository, HTTP client, connection, callback, and mutable object. Doing so hides dependencies and obscures resource ownership boundaries.
 
-Trong bài, context sẽ có `requestId`, `actorId` và `startedAt`. Các giá trị này được chốt tại đầu request. Chúng không phải “toàn bộ security context”; dữ liệu nhạy cảm và quyền truy cập phải được kiểm chứng bởi cơ chế xác thực/ủy quyền đáng tin cậy.
+In this lesson, the context carries `requestId`, `actorId`, and `startedAt`. These values are fixed at the start of the request. They are not a "complete security context"; sensitive data and permissions must be verified by trusted authentication/authorization mechanisms.
 
-## 3. ThreadLocal hoạt động thế nào và giới hạn ở đâu?
+## 3. How `ThreadLocal` works and where its limits lie
 
-`ThreadLocal<T>` cung cấp một ô giá trị riêng cho mỗi luồng sử dụng cùng một đối tượng `ThreadLocal`. Nếu luồng A gọi `set("A")` còn luồng B gọi `set("B")`, `get()` của từng luồng nhìn thấy giá trị tương ứng của nó. Đây là tính chất **cách ly theo luồng**, không phải cơ chế truyền tham số hoặc scope theo request.
+`ThreadLocal<T>` provides a separate slot for each thread accessing the same `ThreadLocal` instance. If Thread A calls `set("A")` and Thread B calls `set("B")`, each thread's `get()` sees its respective value. This is **per-thread isolation**, not a parameter-passing mechanism or per-request scope.
 
-### 3.1. Giá trị không tự chuyển sang worker thread
+### 3.1. Values do not automatically move to worker threads
 
-Ví dụ sau dùng `ThreadLocal` thường (không phải `InheritableThreadLocal`):
+The following example uses standard `ThreadLocal` (not `InheritableThreadLocal`):
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -68,7 +68,7 @@ public final class ThreadLocalDemo {
     public static void main(String[] args) throws Exception {
         ExecutorService worker = Executors.newSingleThreadExecutor();
         try {
-            REQUEST_ID.set("req-42"); // Ghi trong thread chạy main.
+            REQUEST_ID.set("req-42"); // Written on the main thread.
             try {
                 String seen = worker.submit(() -> {
                     return REQUEST_ID.get();
@@ -85,30 +85,30 @@ public final class ThreadLocalDemo {
 }
 ```
 
-Kết quả thông thường của chương trình này:
+Typical output of this program:
 
 ```text
 main: req-42
 worker: null
 ```
 
-**Lý do:** worker là một luồng khác, không có lời gọi `REQUEST_ID.set("req-42")`. Lời gọi `submit` chuyển **công việc** tới executor, không tự động sao chép giá trị của `ThreadLocal` thường.
+**Reason:** the worker is a different thread that never called `REQUEST_ID.set("req-42")`. Calling `submit` dispatches **work** to the executor without automatically copying ordinary `ThreadLocal` values.
 
-Nếu worker trước đó từng xử lý một request và không xóa `ThreadLocal`, `get()` có thể trả về **giá trị cũ** thay vì `null`. Trường hợp đó còn nguy hiểm hơn: log, trace hoặc logic có thể bị gắn nhầm request.
+If the worker previously processed a request and failed to clear `ThreadLocal`, `get()` could return **a stale value** instead of `null`. That case is even worse: logs, traces, or business logic can get attributed to the wrong request.
 
-### 3.2. Pool tái sử dụng luồng: rò rỉ thông tin giữa request
+### 3.2. Thread pool reuse: cross-request data leaks
 
-Một worker của thread pool có thể chạy:
+A thread pool worker can execute:
 
 ```text
 Thread "worker-1":
-  Task A: REQUEST_ID.set("req-A"); chạy xong nhưng quên remove()
-  Task B: không set REQUEST_ID; REQUEST_ID.get() -> "req-A"
+  Task A: REQUEST_ID.set("req-A"); finishes but forgets remove()
+  Task B: does not set REQUEST_ID; REQUEST_ID.get() -> "req-A"
 ```
 
-Đây là **context contamination**. Request B không hề thuộc request A nhưng có thể thừa hưởng giá trị do thread worker được tái sử dụng.
+This is **context contamination**. Request B has nothing to do with Request A, yet inherits its value because the worker thread was reused.
 
-Nếu thật sự phải dùng `ThreadLocal` trong một scope thực thi đồng bộ, tối thiểu phải quản lý theo mẫu:
+If you genuinely must use `ThreadLocal` within a synchronous execution scope, manage it at minimum with this pattern:
 
 ```java
 private static final ThreadLocal<String> REQUEST_ID = new ThreadLocal<>();
@@ -123,41 +123,41 @@ static void handleOnCurrentThread(String requestId, Runnable work) {
 }
 ```
 
-Đoạn trên là fragment đặt trong một class. `finally` chạy cả khi `work.run()` ném exception, giúp dọn giá trị trước khi thread nhận tác vụ tiếp theo. Tuy nhiên, **xóa trong finally không làm context tự lan truyền qua các thread khác**. Nếu có lời gọi bất đồng bộ, phải xử lý context tại ranh giới chuyển công việc.
+The snippet above is a fragment inside a class. `finally` runs even if `work.run()` throws an exception, clearing the value before the thread picks up the next task. However, **clearing in `finally` does not propagate context across other threads**. Whenever there is an async handoff, context must be handled explicitly at the work-transfer boundary.
 
-Nếu code có nhiều scope `ThreadLocal` lồng nhau, việc `remove()` vô điều kiện có thể xóa giá trị của scope ngoài. Khi sử dụng mô hình lồng nhau có chủ đích, phải **lưu và khôi phục giá trị trước đó** theo hợp đồng; việc này càng làm truyền context ngầm phức tạp hơn.
+If code has nested `ThreadLocal` scopes, calling `remove()` unconditionally can wipe out an outer scope's value. When nesting intentionally, you must **save and restore the previous value** per contract—which makes implicit context passing even more complex.
 
-### 3.3. InheritableThreadLocal cũng không giải quyết chuyện thread pool
+### 3.3. `InheritableThreadLocal` does not solve thread pools either
 
-`InheritableThreadLocal` có thể truyền giá trị từ thread cha sang thread con **khi thread con được tạo**, theo cơ chế kế thừa của Java. Nó không bảo đảm snapshot context được cập nhật **mỗi lần submit task**. Trong thread pool, các worker thường được tạo một lần rồi tái sử dụng:
+`InheritableThreadLocal` can copy values from a parent thread to a child thread **when the child thread is created**, per Java's inheritance mechanism. It does not ensure context snapshots are refreshed **each time a task is submitted**. In thread pools, workers are typically created once and reused:
 
-- Task mới có thể chạy trên thread được tạo từ trước.
-- Giá trị được kế thừa có thể là **giá trị tại lúc thread được tạo**, không phải giá trị của request hiện tại.
-- Một task khác có thể ghi đè trạng thái cục bộ rồi không khôi phục.
+- New tasks may run on a thread created long before.
+- Inherited values may reflect **values from thread creation time**, not the current request.
+- Another task might overwrite local state and fail to restore it.
 
-Ngay cả khi mô hình thread-per-task phù hợp, kế thừa ngầm vẫn khiến đường đi dữ liệu khó theo dõi. Không nên dùng `InheritableThreadLocal` làm cơ chế truyền request context mặc định cho executor.
+Even where a thread-per-task model fits, implicit inheritance makes data flow hard to trace. Do not use `InheritableThreadLocal` as a default request-context mechanism for executors.
 
-### 3.4. CompletableFuture không bảo đảm chạy trên một thread cố định
+### 3.4. `CompletableFuture` does not guarantee execution on a fixed thread
 
-Các phương thức của `CompletableFuture` có quy tắc lên lịch khác nhau:
+`CompletableFuture` methods have differing scheduling rules:
 
-- `supplyAsync(task, executor)` gửi task tới executor được chỉ định.
-- `thenApply(...)` không có hậu tố `Async` có thể chạy trên thread hoàn thành stage trước hoặc một thread khác tham gia quá trình hoàn thành theo quy tắc của `CompletableFuture`; không nên phụ thuộc vào một thread cụ thể.
-- `thenApplyAsync(fn)` không truyền executor thường dùng default asynchronous execution facility (thường là `ForkJoinPool.commonPool()` trong trường hợp tiêu chuẩn).
-- `thenApplyAsync(fn, executor)` gửi stage đó tới executor chỉ định.
+- `supplyAsync(task, executor)` dispatches the task to the specified executor.
+- `thenApply(...)` without the `Async` suffix may run on the thread that completed the previous stage or another thread participating in completion per `CompletableFuture` rules; never rely on a specific thread.
+- `thenApplyAsync(fn)` without an executor typically uses the default asynchronous execution facility (often `ForkJoinPool.commonPool()` under standard conditions).
+- `thenApplyAsync(fn, executor)` dispatches that stage to the specified executor.
 
-Vì thế, đặt một giá trị vào `ThreadLocal` của thread xử lý HTTP không đồng nghĩa các stage trên sẽ nhìn thấy nó. **Mỗi ranh giới bất đồng bộ đều phải được xem xét**, đặc biệt khi có callback do framework hoặc thư viện lên lịch.
+Consequently, setting a value in an HTTP thread's `ThreadLocal` does not mean any of these stages will see it. **Every asynchronous boundary must be inspected**, especially when frameworks or libraries schedule callbacks.
 
-## 4. Truyền ngữ cảnh tường minh: nguyên tắc thiết kế
+## 4. Explicit context passing: design principles
 
-Thay vì để code bên trong đọc một biến ẩn:
+Instead of letting inner code read a hidden variable:
 
 ```java
-// Không nên là cách duy nhất để xác định request hiện tại:
+// Should not be the sole way to identify the current request:
 String requestId = RequestIds.CURRENT.get();
 ```
 
-hãy nhận ngữ cảnh qua API:
+accept context via the API:
 
 ```java
 void audit(RequestContext context, String event) {
@@ -165,7 +165,7 @@ void audit(RequestContext context, String event) {
 }
 ```
 
-**Ngữ cảnh đi cùng lời gọi**, không phụ thuộc thread. Khi tạo một task bất đồng bộ, lambda có thể giữ tham chiếu tới object context **bất biến** của request:
+**Context travels with the call**, independent of threads. When creating an async task, the lambda can capture a reference to the request's **immutable** context object:
 
 ```java
 CompletableFuture.supplyAsync(
@@ -174,35 +174,35 @@ CompletableFuture.supplyAsync(
 );
 ```
 
-Lambda capture `context` và `orderId` khi task được tạo. Dù executor đưa task tới thread khác, hai tham chiếu vẫn được chuyển cho lambda như dữ liệu bình thường của Java. **Capture tham chiếu không tạo bản sao sâu**: nếu context chứa object mutable thì vẫn có nguy cơ race. Vì vậy, một **snapshot bất biến** thường dễ lý luận hơn.
+The lambda captures `context` and `orderId` when the task is constructed. Even if the executor dispatches the task to another thread, both references travel with the lambda as ordinary Java data. **Capturing a reference does not deep-copy**: if the context holds mutable objects, races remain possible. An **immutable snapshot** is therefore much easier to reason about.
 
-### 4.1. Chọn trường dữ liệu có ngữ nghĩa rõ
+### 4.1. Choosing fields with clear semantics
 
-| Trường | Mục đích | Lưu ý |
+| Field | Purpose | Notes |
 | --- | --- | --- |
-| `requestId` / `correlationId` | Đối chiếu các bước/log của một hoạt động | Gán tại ingress; không dùng như bằng chứng quyền truy cập |
-| `actorId` | Định danh chủ thể đã được xác thực | Phải xuất phát từ nguồn đáng tin cậy, không tin tùy tiện tham số client gửi |
-| `startedAt` / `deadline` | Quan sát thời điểm, áp dụng ngân sách thời gian | Sử dụng kiểu thời gian bất biến, xử lý timeout/cancellation riêng |
-| `locale` | Định dạng nội dung theo yêu cầu | Không dùng làm state toàn cục mutable |
-| `traceId` | Liên kết các hoạt động trong tracing | Có thể cần thư viện tracing quản lý propagation với hệ thống bên ngoài |
+| `requestId` / `correlationId` | Correlate steps/logs of an operation | Assigned at ingress; never treat as authorization proof |
+| `actorId` | Identify the authenticated principal | Must originate from a trusted source; never trust arbitrary client parameters |
+| `startedAt` / `deadline` | Observe start time, enforce time budgets | Use immutable time types; handle timeouts/cancellation explicitly |
+| `locale` | Format content per request | Never store as mutable global state |
+| `traceId` | Link operations in distributed tracing | May require a tracing library to propagate across external boundaries |
 
-Không nhất thiết đưa mọi trường vào mọi context. Chỉ giữ những trường thực sự cần cho luồng công việc; tránh đưa token, mật khẩu, dữ liệu nhạy cảm hoặc tham chiếu resource có thời gian sống ngắn vào một object được giữ lại lâu hơn request.
+Not every field belongs in every context. Keep only what the workflow actually needs; avoid placing tokens, passwords, sensitive data, or references to short-lived resources into objects that outlive the request.
 
-### 4.2. Immutable context không đồng nghĩa mọi thứ bên trong thread-safe
+### 4.2. Immutable context does not mean everything inside is thread-safe
 
-Một lớp có các trường `final String` và `final Instant` dễ được chia sẻ an toàn vì những giá trị đó bất biến. Nhưng `final List<String>` chỉ cố định tham chiếu đến list, **không** ngăn sửa nội dung list. Nếu cần danh sách hoặc map trong context, hãy chụp bản sao bất biến tại ranh giới (`List.copyOf`/`Map.copyOf` trên Java phù hợp) và lưu ý nội dung phần tử cũng phải an toàn.
+A class with `final String` and `final Instant` fields is easy to share safely because those values are immutable. Yet `final List<String>` fixes only the reference to the list, **not** preventing mutations to list contents. If lists or maps are needed in context, capture an immutable copy at the boundary (`List.copyOf`/`Map.copyOf` on suitable Java versions) and ensure elements themselves are safe.
 
-## 5. Ví dụ hoàn chỉnh: context đi qua hai stage bất đồng bộ
+## 5. Complete example: context flowing across two async stages
 
-Ta xây dựng ứng dụng xử lý đơn hàng mô phỏng. `AsyncOrderService` có ba dependency:
+We build a simulated order-processing app. `AsyncOrderService` has three dependencies:
 
-- `OrderProcessor` xử lý nghiệp vụ.
-- `AuditSink` ghi sự kiện quan sát.
-- `Executor` quyết định công việc chạy ở đâu.
+- `OrderProcessor` handles business logic.
+- `AuditSink` records observability events.
+- `Executor` decides where work runs.
 
-Ba dependency này thuộc vòng đời service và được **inject qua constructor**. `RequestContext` được tạo cho **mỗi request** và truyền vào phương thức `submit(...)`.
+These three dependencies belong to the service's lifetime and are **injected via constructor**. `RequestContext` is created **per request** and passed into `submit(...)`.
 
-### 5.1. Object graph và luồng thực thi
+### 5.1. Object graph and execution flow
 
 ```mermaid
 flowchart TB
@@ -211,27 +211,27 @@ flowchart TB
     Processor["OrderProcessor"]
     Audit["AuditSink"]
     Service["AsyncOrderService"]
-    Context["RequestContext bất biến"]
+    Context["Immutable RequestContext"]
     A["Stage A: process(context, orderId)"]
     B["Stage B: audit(context, result)"]
 
-    Root -->|"tạo"| Executor
-    Root -->|"tạo"| Processor
-    Root -->|"tạo"| Audit
+    Root -->|"creates"| Executor
+    Root -->|"creates"| Processor
+    Root -->|"creates"| Audit
     Root -->|"constructor injection"| Service
-    Service -.->|"sử dụng"| Executor
-    Service -.->|"sử dụng"| Processor
-    Service -.->|"sử dụng"| Audit
-    Root -->|"truyền khi gọi submit"| Context
+    Service -.->|"uses"| Executor
+    Service -.->|"uses"| Processor
+    Service -.->|"uses"| Audit
+    Root -->|"passes to submit()"| Context
     Context --> A
     Context --> B
     Service --> A
     A -->|"CompletableFuture"| B
 ```
 
-**Chú ý:** context không đi vào constructor của service. Một instance `AsyncOrderService` có thể xử lý nhiều yêu cầu độc lập; mỗi lần `submit` nhận context riêng.
+**Note:** context does not go into the service's constructor. One `AsyncOrderService` instance can handle many independent requests; each `submit` receives its own context.
 
-### 5.2. Mã `App.java` chạy bằng Java 11+
+### 5.2. `App.java` running on Java 11+
 
 ```java
 import java.time.Clock;
@@ -243,7 +243,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
-// Dữ liệu của một request: bất biến và không chứa resource có close().
+// Per-request data: immutable and holds no closeable resources.
 final class RequestContext {
     private final String requestId;
     private final String actorId;
@@ -275,7 +275,7 @@ final class RequestContext {
     }
 }
 
-// Cộng tác viên nghiệp vụ: context được truyền rõ ràng.
+// Business collaborator: context is passed explicitly.
 interface OrderProcessor {
     String process(RequestContext context, String orderId);
 }
@@ -312,7 +312,7 @@ final class AsyncOrderService {
             throw new IllegalArgumentException("orderId must not be blank");
         }
 
-        // Stage 1 chạy trên executor; lambda giữ context của lời gọi này.
+        // Stage 1 runs on executor; lambda captures this call's context.
         CompletableFuture<String> processed = CompletableFuture.supplyAsync(
             () -> {
                 audit.record(context, "order.start:" + orderId);
@@ -321,7 +321,7 @@ final class AsyncOrderService {
             executor
         );
 
-        // Stage 2 cũng có thể ở một thread khác, nhưng vẫn nhận đúng context.
+        // Stage 2 may run on another thread, yet still receives the right context.
         return processed.thenApplyAsync(result -> {
             audit.record(context, "order.success:" + orderId);
             return result;
@@ -331,7 +331,7 @@ final class AsyncOrderService {
 
 public final class App {
     public static void main(String[] args) throws InterruptedException {
-        // Composition root sở hữu executor và các dependency sống dài.
+        // Composition root owns the executor and long-lived dependencies.
         ExecutorService workers = Executors.newFixedThreadPool(2);
         try {
             OrderProcessor processor = new DemoOrderProcessor();
@@ -350,7 +350,7 @@ public final class App {
             CompletableFuture<String> a = service.submit(first, "O-101");
             CompletableFuture<String> b = service.submit(second, "O-102");
 
-            // Owner chờ các công việc hoàn tất trước khi đóng executor.
+            // Owner waits for tasks to finish before closing the executor.
             CompletableFuture.allOf(a, b).join();
             System.out.println(a.join());
             System.out.println(b.join());
@@ -364,14 +364,14 @@ public final class App {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac App.java
 java App
 ```
 
-Kết quả có thể có dạng:
+Output may look like:
 
 ```text
 req-101 | order.start:O-101 | thread=pool-1-thread-1
@@ -382,59 +382,59 @@ accepted:O-101 by user-A (req-101)
 accepted:O-102 by user-B (req-102)
 ```
 
-Tên thread và **thứ tự các dòng audit có thể thay đổi** giữa các lần chạy; không được viết test phụ thuộc vào thứ tự lập lịch cụ thể. Tuy nhiên, mỗi sự kiện luôn dùng **requestId của context tương ứng** vì context là tham số được capture, không phải lookup từ `ThreadLocal` của worker.
+Thread names and **the order of audit lines can vary** between runs; never write tests depending on a specific scheduling order. Nevertheless, every event always uses **the corresponding context's `requestId`** because the context is a captured parameter, not a lookup from the worker's `ThreadLocal`.
 
-### 5.3. Đọc rõ nơi DI và context passing diễn ra
+### 5.3. Identifying exactly where DI and context passing occur
 
-1. `App.main` tạo `ExecutorService`, `OrderProcessor` và `AuditSink`: đây là bước **lắp ghép dependency**.
-2. `new AsyncOrderService(processor, audit, workers)` là **constructor injection**; service không tự tạo thread pool hoặc truy xuất container.
-3. `new RequestContext(...)` diễn ra **theo từng lời gọi**; hai request khác nhau nhận hai context khác nhau.
-4. `submit(context, orderId)` chuyển dữ liệu context vào hai lambda; khi chạy ở thread nào thì mỗi lambda vẫn có tham chiếu đúng.
-5. `App.main` đợi `CompletableFuture.allOf(...).join()` trước khi shutdown executor để tránh đóng khi tác vụ còn cần nó.
+1. `App.main` creates `ExecutorService`, `OrderProcessor`, and `AuditSink`: this is **dependency wiring**.
+2. `new AsyncOrderService(processor, audit, workers)` is **constructor injection**; the service never creates its own thread pool or queries a container.
+3. `new RequestContext(...)` happens **per call**; two distinct requests get two distinct contexts.
+4. `submit(context, orderId)` passes the context data into both lambdas; whichever thread executes them, each lambda holds the right reference.
+5. `App.main` waits for `CompletableFuture.allOf(...).join()` before shutting down the executor to avoid closing it while tasks still need it.
 
-**Hợp đồng quan trọng:** ví dụ xem một lần `process` thành công khi trả về `String`, rồi ghi một audit success. Nếu `process` ném exception, stage `thenApplyAsync` **không được chạy** và future hoàn thành ngoại lệ. Việc ghi audit failure, cancel, retry hay timeout là yêu cầu bổ sung cần thiết kế riêng; ví dụ không ngầm tuyên bố đã xử lý chúng.
+**Important contract:** the example considers `process` successful when it returns a `String`, then records a success audit. If `process` throws an exception, the `thenApplyAsync` stage **does not run** and the future completes exceptionally. Failure auditing, cancellation, retries, or timeouts are additional requirements that must be designed explicitly; the example does not implicitly claim to handle them.
 
-## 6. Vòng đời context và tài nguyên khi xử lý bất đồng bộ
+## 6. Context and resource lifecycles in async processing
 
-Không nên hiểu “truyền context” là “mọi thứ trong request được phép sống đến lúc nào cũng được”. Những giá trị như `String requestId` và `Instant startedAt` có thể lưu trong snapshot bất biến để chạy sau; những resource như `Connection`, `InputStream` hoặc transaction thường **không** thể giữ sử dụng tùy ý sau khi request kết thúc.
+Do not interpret "passing context" as "everything in the request is allowed to live forever." Values like `String requestId` and `Instant startedAt` can live in an immutable snapshot to run later; resources like `Connection`, `InputStream`, or transactions generally **cannot** be held arbitrarily after the request finishes.
 
 ```text
-T0: HTTP handler mở transaction/request scope
-T1: handler submit async task, task capture RequestContext
-T2: handler trả về, transaction hoặc request scope đóng
-T3: task chạy và dùng RequestContext -> hợp lệ nếu context chỉ chứa dữ liệu bền
-T4: task dùng Connection cũ trong context -> có thể use-after-close
+T0: HTTP handler opens transaction/request scope
+T1: handler submits async task; task captures RequestContext
+T2: handler returns; transaction or request scope closes
+T3: task runs and uses RequestContext -> valid if context holds only durable data
+T4: task uses old Connection from context -> potential use-after-close
 ```
 
-Vì vậy:
+Therefore:
 
-- **Chỉ truyền dữ liệu cần thiết** qua ranh giới bất đồng bộ; ưu tiên dữ liệu bất biến hoặc snapshot.
-- **Không nhét resource request-scoped vào context sống lâu**. Nếu tác vụ thật sự cần kết nối, hãy tạo/mượn kết nối trong chính scope của tác vụ theo hợp đồng.
-- **Xác định owner của executor.** Trong ví dụ, composition root tạo và shutdown `ExecutorService`; `AsyncOrderService` chỉ mượn `Executor` và không tự gọi `shutdown()`.
-- **Phối hợp shutdown.** Dừng nhận tác vụ mới, đợi/cancel các tác vụ đang chạy theo chính sách, sau đó mới đóng dependency mà chúng sử dụng.
-- **Đặt thời hạn rõ.** Deadline là dữ liệu; kiểm tra deadline và thực thi cancellation/timeout là hành vi khác, không tự xảy ra chỉ vì context có một trường `deadline`.
+- **Pass only necessary data** across async boundaries; prefer immutable data or snapshots.
+- **Never stuff request-scoped resources into long-lived contexts.** If a task truly needs a connection, create or borrow one within the task's own scope per contract.
+- **Define the executor's owner.** In the example, the composition root creates and shuts down `ExecutorService`; `AsyncOrderService` only borrows `Executor` and never calls `shutdown()`.
+- **Coordinate shutdown.** Stop accepting new tasks, wait for or cancel running tasks per policy, then close the dependencies they use.
+- **Enforce deadlines explicitly.** A deadline is just data; checking the deadline and executing cancellation/timeouts are separate behaviors that do not happen automatically just because a context has a `deadline` field.
 
-### 6.1. Chú ý: `shutdownNow()` không bảo đảm mọi task dừng ngay
+### 6.1. Note: `shutdownNow()` does not guarantee all tasks stop immediately
 
-`ExecutorService.shutdownNow()` cố gắng ngắt các task đang chạy và trả về những task chưa bắt đầu; nếu task bỏ qua interrupt hoặc đang ở thư viện không đáp ứng interrupt, nó có thể còn tiếp tục. Đoạn `App` chỉ minh họa cơ chế shutdown cơ bản. Một server thực cần chính sách timeout, theo dõi completion và resource lifetime phù hợp, thay vì giả định gọi `shutdownNow()` là đã giải phóng an toàn mọi tài nguyên.
+`ExecutorService.shutdownNow()` attempts to interrupt running tasks and returns tasks that have not started; if a task ignores interrupts or is inside a library call that does not respond to interrupts, it may keep running. `App` only illustrates basic shutdown. A real server needs timeout policies, completion tracking, and proper resource lifetimes rather than assuming calling `shutdownNow()` safely released everything.
 
-### 6.2. Security context: tường minh nhưng phải đáng tin cậy
+### 6.2. Security context: explicit yet trustworthy
 
-Truyền `actorId` bằng một object chỉ mang thông tin **không tự xác thực chủ thể**. Trong hệ thống thật, thành phần ingress phải xác thực và xây dựng một context đáng tin cậy; business service vẫn cần kiểm tra quyền cho từng thao tác quan trọng. Không dùng ID do client tùy ý gửi làm bằng chứng ủy quyền, cũng không xuất token/credentials vào audit để “truyền cho chắc”.
+Passing `actorId` in an informational object **does not authenticate the principal**. In a real system, the ingress layer must authenticate and construct a trusted context; business services still must authorize sensitive operations. Never treat arbitrary client-sent IDs as authorization proof, and never print tokens/credentials into audit logs "just to pass them along."
 
-Đặc biệt, khi task chạy bất đồng bộ sau khi HTTP request hoàn tất, một framework security context gắn với request/thread có thể không còn hợp lệ. Nên truyền **thông tin tối thiểu đã được xác minh** phù hợp với tác vụ, hoặc tái thiết lập ngữ cảnh bảo mật qua cơ chế được framework hỗ trợ và kiểm chứng quyền tại ranh giới phù hợp.
+In particular, when a task runs asynchronously after the HTTP request ends, a framework security context tied to the request/thread may no longer be valid. Pass **minimal verified information** appropriate for the task, or re-establish security context via a framework-supported mechanism and check permissions at the proper boundary.
 
-## 7. Kiểm thử context passing không cần thread pool thật
+## 7. Testing context passing without a real thread pool
 
-Nhờ inject `Executor` qua constructor, ta có thể dùng một executor chạy trực tiếp trên thread test:
+Because `Executor` is injected via constructor, we can supply an executor that runs directly on the test thread:
 
 ```java
 Executor direct = Runnable::run;
 ```
 
-Điều này làm `supplyAsync(..., direct)` và `thenApplyAsync(..., direct)` thực thi ngay khi được gửi cho executor, giúp unit test **có tính xác định**, không cần `sleep` hay tranh chấp lịch chạy. Ta vẫn kiểm tra đúng API context passing, còn cơ chế lập lịch thread thật sẽ được kiểm chứng trong integration test riêng nếu cần.
+This executes `supplyAsync(..., direct)` and `thenApplyAsync(..., direct)` immediately upon submission, making unit tests **deterministic** without `sleep` or scheduling races. We still verify the context-passing API contract, while real thread scheduling is verified in separate integration tests if needed.
 
-Tạo file **`AppTest.java`** cùng thư mục với `App.java`:
+Create **`AppTest.java`** in the same directory as `App.java`:
 
 ```java
 import java.time.Instant;
@@ -514,49 +514,49 @@ public final class AppTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac App.java AppTest.java
 java AppTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-Đây là unit test cho **contract xử lý context**, không chứng minh rằng worker thread thật có thể chuyển, bị hủy hoặc giữ tài nguyên đúng khi shutdown. Những thuộc tính ấy cần test khác (chẳng hạn integration test với executor do test tạo và kiểm soát, barrier/latch thay vì sleep).
+This is a unit test for the **context-handling contract**; it does not prove real worker threads switch, cancel, or preserve resources properly at shutdown. Those properties need separate tests (such as integration tests with test-created controlled executors using barriers/latches instead of sleep).
 
-### 7.1. Nên kiểm thử gì thêm nếu có thread pool?
+### 7.1. What else to test when using a thread pool?
 
-| Mục tiêu | Cách kiểm thử gợi ý |
+| Goal | Suggested testing approach |
 | --- | --- |
-| Hai request chạy đồng thời không lẫn context | Gửi hai task với context khác nhau, ghi event theo requestId |
-| Không phụ thuộc `ThreadLocal` của caller | Set giá trị khác nhau trên caller và worker; xác minh kết quả vẫn theo tham số |
-| Dọn `ThreadLocal` trong code adapter cũ | Chạy hai task liên tiếp trên cùng worker, kiểm tra lần hai không thấy giá trị cũ |
-| Shutdown không đóng dependency quá sớm | Dùng `CountDownLatch` điều phối task đang chạy và thứ tự đóng |
-| Failure được truyền qua future | Fake processor ném exception; kiểm tra cause và skip các stage success |
-| Cancellation/timeout đúng hợp đồng | Test riêng sự khác nhau giữa hủy future, ngắt task và trạng thái thực của thao tác nền |
+| Two concurrent requests do not mix context | Submit two tasks with distinct contexts; record events keyed by requestId |
+| No dependence on caller's `ThreadLocal` | Set different values on caller and worker; assert output still matches parameters |
+| `ThreadLocal` cleanup in legacy adapter code | Run two sequential tasks on the same worker; assert the second sees no stale value |
+| Shutdown does not close dependencies prematurely | Use `CountDownLatch` to coordinate an active task and teardown order |
+| Failures propagate through futures | Fake processor throws exception; verify cause and skipped success stages |
+| Cancellation/timeout honors contract | Separately test the gap between future cancellation, task interruption, and real background work state |
 
-Tránh `Thread.sleep(100)` để “đợi thread chạy”: thời gian lập lịch khác nhau giữa máy và CI. `CountDownLatch`, `CyclicBarrier` hoặc các fake executor có thể điều khiển lịch chạy có tính xác định hơn.
+Avoid `Thread.sleep(100)` to "wait for threads to run": scheduling timings vary across machines and CI. `CountDownLatch`, `CyclicBarrier`, or fake executors control execution schedules more deterministically.
 
-## 8. Khi buộc phải làm việc với ThreadLocal/MDC của thư viện
+## 8. When forced to work with a library's `ThreadLocal`/MDC
 
-Trong thực tế, một thư viện logging có thể dùng **MDC (Mapped Diagnostic Context)** để thêm request ID vào dòng log, hoặc một framework sử dụng thread-bound transaction/security context. Không phải lúc nào ta cũng có quyền sửa API của thư viện để chuyển toàn bộ sang truyền tham số tường minh.
+In practice, a logging library may use **MDC (Mapped Diagnostic Context)** to attach request IDs to log lines, or a framework may use thread-bound transaction/security contexts. You cannot always modify library APIs to pass everything explicitly.
 
-Khi ấy có thể xây dựng một **adapter tại ranh giới bất đồng bộ**:
+In that case, build an **adapter at the async boundary**:
 
-1. Chụp **snapshot** những giá trị cần chuyển tại thời điểm submit.
-2. Trong worker, thiết lập thread-local state từ snapshot trước khi gọi task.
-3. Chạy task bên trong `try`.
-4. Trong `finally`, **khôi phục thread-local state trước đó** hoặc xóa theo hợp đồng, kể cả khi task ném exception.
-5. Không dùng giá trị MDC như nguồn dữ liệu nghiệp vụ hoặc chứng cứ ủy quyền; dữ liệu chính vẫn được truyền tường minh nếu có thể.
+1. Capture a **snapshot** of values needing transfer at submission time.
+2. Inside the worker, set thread-local state from the snapshot before invoking the task.
+3. Run the task inside `try`.
+4. Inside `finally`, **restore the previous thread-local state** or remove it per contract, even if the task throws.
+5. Never use MDC values as business data or authorization proof; primary data should still be passed explicitly wherever possible.
 
-### 8.1. Ví dụ wrapper cho một ThreadLocal cụ thể
+### 8.1. Example wrapper for a specific `ThreadLocal`
 
-Đây là helper minh họa cho code cũ dùng `ThreadLocal<String>`. Nó **không thay thế** việc truyền `RequestContext` qua API, và không tự động áp dụng cho mọi ThreadLocal khác.
+This helper illustrates bridging legacy code using `ThreadLocal<String>`. It **does not replace** passing `RequestContext` through APIs, and does not automatically apply to any other `ThreadLocal`.
 
 ```java
 import java.util.Objects;
@@ -585,7 +585,7 @@ final class LegacyRequestId {
 }
 ```
 
-Khi submit:
+When submitting:
 
 ```java
 executor.execute(
@@ -596,92 +596,92 @@ executor.execute(
 );
 ```
 
-Hai đoạn này là fragment: `executor`, `context` và `legacyLibraryCall()` do code gọi cung cấp. Context phải được capture **trước** khi task đi qua ranh giới. Wrapper đặt một scope tạm thời và khôi phục giá trị cũ trong worker, tránh ghi đè state do code bên ngoài đang quản lý.
+These two snippets are fragments: `executor`, `context`, and `legacyLibraryCall()` are supplied by the caller. Context must be captured **before** the task crosses the boundary. The wrapper establishes a temporary scope and restores the prior value on the worker, avoiding clobbering state managed by outer code.
 
-**Giới hạn quan trọng:** wrapper chỉ có hiệu lực cho **task được wrap**. Nếu `legacyLibraryCall()` tự khởi tạo một future khác hoặc gửi task tới executor khác mà không wrap, context lại mất. Trong ứng dụng có MDC, transaction và security context, mỗi loại có lifecycle/quy tắc propagation riêng; không nên viết một wrapper “copy tất cả ThreadLocal” mà không hiểu dữ liệu nào hợp lệ và an toàn để chuyển.
+**Important limitation:** the wrapper covers only **the wrapped task**. If `legacyLibraryCall()` spawns another future or submits to a different executor without wrapping, context is lost again. In apps with MDC, transactions, and security contexts, each has its own lifecycle/propagation rules; do not write a "copy all ThreadLocals" wrapper without understanding which data is valid and safe to transfer.
 
-### 8.2. Thread-bound transaction không thể được “chuyển” chỉ bằng set lại ID
+### 8.2. Thread-bound transactions cannot be "transferred" just by re-setting an ID
 
-Một transaction thực tế gắn với connection và trạng thái framework cụ thể, không phải chỉ là request ID trong `ThreadLocal`. Sao chép một ID sang worker không có nghĩa worker đã tham gia cùng transaction. Việc truyền trực tiếp connection/transaction đang mở sang task bất đồng bộ còn có thể vi phạm thread confinement hoặc scope của tài nguyên. Cần thiết kế ranh giới transaction phù hợp (ví dụ tạo transaction mới trong task nếu nghiệp vụ cho phép) thay vì tự mô phỏng propagation.
+A real transaction is tied to a connection and framework-specific state, not just a request ID in a `ThreadLocal`. Copying an ID to a worker does not enlist that worker in the same transaction. Passing an open connection/transaction directly to an async task can also violate thread confinement or resource scoping. Design proper transaction boundaries (such as starting a new transaction inside the task if business logic allows) rather than faking propagation.
 
-## 9. Những phương án khác và khi nào nên dùng
+## 9. Alternatives and when to use them
 
-| Cơ chế | Hữu ích khi | Giới hạn cần nhớ |
+| Mechanism | Useful when | Limitations to remember |
 | --- | --- | --- |
-| **Tham số `RequestContext` tường minh** | Business flow có nhiều bước và cần context nhất quán | Chữ ký phương thức dài hơn; cần giữ context nhỏ và có nghĩa |
-| **Constructor injection** | Cấp `Repository`, `Executor`, `AuditSink` sống qua nhiều lời gọi | Không nên inject context request vào singleton |
-| **ThreadLocal** | Scope đồng bộ gắn chặt với một thread/adapter thư viện | Không tự đi theo async task; phải dọn trong finally |
-| **InheritableThreadLocal** | Trường hợp giới hạn có thread con mới, hợp đồng kế thừa rõ | Không phù hợp làm cơ chế truyền ngữ cảnh theo mỗi lần submit vào pool |
-| **Executor wrapper/context decorator** | Cầu nối cho thư viện thread-bound như MDC | Phải capture/restore đúng; không tự bao phủ nested async |
-| **Framework context propagation** | Ứng dụng có tích hợp logging/tracing/reactive | Phụ thuộc framework, phiên bản và ranh giới thực thi |
-| **Scoped/structured concurrency mechanisms** | Dự án dùng JDK/framework hỗ trợ scope có cấu trúc | Semantics, khả năng sẵn có và cách propagation khác nhau; không thay thế ownership |
+| **Explicit `RequestContext` parameter** | Multi-step business flows needing consistent context | Longer method signatures; keep context small and meaningful |
+| **Constructor injection** | Supplying `Repository`, `Executor`, `AuditSink` across many calls | Do not inject request context into a singleton |
+| **`ThreadLocal`** | Synchronous scope tightly bound to one thread/library adapter | Does not follow async tasks automatically; must clear in `finally` |
+| **`InheritableThreadLocal`** | Narrow cases spawning fresh child threads with clear inheritance contract | Unsuitable as per-submission context propagation for pools |
+| **Executor wrapper/context decorator** | Bridging thread-bound libraries like MDC | Must capture/restore properly; does not cover nested async automatically |
+| **Framework context propagation** | Apps integrating logging/tracing/reactive stacks | Depends on framework, version, and execution boundaries |
+| **Scoped/structured concurrency mechanisms** | Projects on JDKs/frameworks supporting structured scopes | Semantics, availability, and propagation vary; does not replace ownership |
 
-Các nền tảng reactive có thể cung cấp **context riêng theo chuỗi tín hiệu** thay vì theo luồng. Điều đó giải quyết một phần bài toán truyền metadata, nhưng vẫn cần ranh giới rõ, xác thực dữ liệu và kiểm soát vòng đời. Tương tự, công cụ tracing có thể lan truyền trace context qua API hoặc protocol, không có nghĩa toàn bộ dữ liệu nghiệp vụ tự lan truyền.
+Reactive platforms may offer **per-signal-chain contexts** instead of thread-bound ones. That solves part of metadata propagation, yet still requires clear boundaries, data validation, and lifecycle control. Likewise, tracing tools propagate trace context across APIs or protocols, which does not mean all business data propagates automatically.
 
-## 10. Lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-| Dấu hiệu | Nguyên nhân/rủi ro | Hướng sửa |
+| Symptom | Cause/risk | Fix |
 | --- | --- | --- |
-| Singleton service lưu `currentRequestId` vào trường mutable | Hai request đồng thời ghi đè nhau | Truyền context qua tham số, giữ service stateless |
-| Set `ThreadLocal` ở HTTP thread rồi gọi `supplyAsync` | Worker khác thread nên không thấy context | Capture immutable context trong task hoặc adapter propagation rõ |
-| Quên `remove()` sau khi xử lý task | Worker tái sử dụng dữ liệu request cũ | `try/finally`, restore previous value nếu có nested scope |
-| Dùng `InheritableThreadLocal` để “sửa” executor | Copy khi tạo thread, không theo từng task | Truyền theo task hoặc cơ chế framework đúng contract |
-| Giả định `thenApply` chạy trên thread của stage trước | Không có bảo đảm thread cố định | Dữ liệu qua tham số; chỉ định executor khi cần |
-| Capture một `HashMap` context đang bị sửa | Race, thấy snapshot không nhất quán | Tạo object bất biến/snapshot trước khi submit |
-| Chèn DB connection/transaction vào context để async dùng sau | Resource có thể đã đóng hoặc không thread-safe | Tách scope tác vụ; mở resource phù hợp trong task |
-| Inject `RequestContext` trực tiếp vào singleton | Giữ context của một request qua nhiều request | Constructor inject dependency ổn định, phương thức nhận context |
-| Service tự `Executors.newFixedThreadPool` rồi không shutdown | Ownership bị giấu, dễ rò rỉ thread | Root cấp executor và quản lý vòng đời |
-| Test async bằng `sleep` | Flaky và phụ thuộc thời gian | Direct executor, latch/barrier, fake |
-| Log nguyên token/PII trong context | Lộ dữ liệu nhạy cảm | Chỉ truyền/log metadata cần thiết và kiểm soát quyền |
-| Sao chép MDC và giả định transaction cũng chuyển | Các thread-bound context có ngữ nghĩa khác nhau | Xử lý từng loại theo contract thư viện/framework |
+| Singleton service stores `currentRequestId` in a mutable field | Concurrent requests overwrite each other | Pass context via parameters; keep service stateless |
+| Setting `ThreadLocal` on HTTP thread then calling `supplyAsync` | Worker runs on another thread and misses context | Capture immutable context in task or use explicit propagation adapter |
+| Forgetting `remove()` after task finishes | Worker reuses stale request data | `try/finally`, restore previous value for nested scopes |
+| Using `InheritableThreadLocal` to "fix" an executor | Copies at thread creation, not per task | Pass per task or use framework mechanism with proper contract |
+| Assuming `thenApply` runs on the previous stage's thread | No fixed-thread guarantee | Pass data via parameters; supply explicit executor if needed |
+| Capturing a mutable `HashMap` context | Races, inconsistent snapshots | Create immutable object/snapshot before submitting |
+| Putting DB connection/transaction into context for later async use | Resource may be closed or non-thread-safe | Isolate task scope; open appropriate resources inside task |
+| Injecting `RequestContext` directly into singleton | Retains one request's context across requests | Constructor-inject stable dependencies; pass context to methods |
+| Service calls `Executors.newFixedThreadPool` and never shuts down | Hidden ownership, thread leaks | Root supplies executor and manages lifecycle |
+| Testing async with `sleep` | Flaky and timing-dependent | Direct executor, latches/barriers, fakes |
+| Logging raw tokens/PII inside context | Sensitive data exposure | Pass/log only required metadata and enforce access control |
+| Copying MDC and assuming transactions transferred too | Thread-bound contexts have distinct semantics | Handle each type per library/framework contract |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-**Bài 1 — Tìm lỗi theo luồng.** Một servlet filter gọi `CURRENT_USER.set(userId)`, sau đó controller submit task tới một fixed thread pool. Task gọi `CURRENT_USER.get()`. Trong trường hợp nào kết quả là `null`, sai user hoặc đúng user?
+**Exercise 1 — Trace by thread.** A servlet filter calls `CURRENT_USER.set(userId)`, then a controller submits a task to a fixed thread pool. The task calls `CURRENT_USER.get()`. Under what circumstances is the result `null`, the wrong user, or the right user?
 
-*Gợi ý:* phụ thuộc trạng thái của **worker thread**, không phụ thuộc user của caller. `null` nếu worker chưa set, giá trị cũ nếu worker còn state, và giá trị đúng chỉ khi có cơ chế thiết lập đúng trong worker. Kết quả đúng tình cờ không phải bảo đảm.
+*Hint:* It depends on the state of the **worker thread**, not the caller's user. `null` if the worker never set it, a stale value if the worker retained state, and the right value only if an explicit mechanism set it on the worker. Getting the right result by accident is no guarantee.
 
-**Bài 2 — Sửa API.** Cho `InvoiceService.process(String invoiceId)` bên trong đọc `RequestContextHolder.current()`. Hãy đổi chữ ký để caller truyền context và giữ `InvoiceRepository` qua constructor.
+**Exercise 2 — Fix the API.** Given `InvoiceService.process(String invoiceId)` internally reading `RequestContextHolder.current()`, change the signature so the caller passes context while keeping `InvoiceRepository` via constructor.
 
-*Gợi ý:* `InvoiceService(InvoiceRepository repo)` và `process(RequestContext context, String invoiceId)`. Đừng đặt context request vào trường của singleton service.
+*Hint:* `InvoiceService(InvoiceRepository repo)` and `process(RequestContext context, String invoiceId)`. Do not put request context into a field on the singleton service.
 
-**Bài 3 — Hai stage.** `CompletableFuture.supplyAsync` chạy processor, sau đó `thenApplyAsync` ghi audit ở executor khác. Làm thế nào bảo đảm cả hai bước có cùng correlation ID?
+**Exercise 3 — Two stages.** `CompletableFuture.supplyAsync` runs a processor, then `thenApplyAsync` writes audit on a different executor. How do you ensure both steps share the same correlation ID?
 
-*Gợi ý:* capture một object context bất biến trong cả hai lambda. Nếu audit adapter yêu cầu MDC, wrap riêng tại ranh giới executor phù hợp.
+*Hint:* Capture an immutable context object in both lambdas. If the audit adapter requires MDC, wrap separately at the appropriate executor boundary.
 
-**Bài 4 — Dọn ThreadLocal.** Một task ném exception trước khi gọi `CURRENT.remove()`; thread sau đó phục vụ request khác. Hãy viết lại đoạn code để không bị rò giá trị.
+**Exercise 4 — Clearing `ThreadLocal`.** A task throws an exception before calling `CURRENT.remove()`; the thread later serves another request. Rewrite the code so no value leaks.
 
-*Gợi ý:* dùng `try/finally` quanh phần công việc; nếu có scope lồng nhau thì lưu/khôi phục giá trị trước đó.
+*Hint:* Wrap the work in `try/finally`; if nested scopes exist, save and restore the prior value.
 
-**Bài 5 — Resource đã hết vòng đời.** Handler mở connection theo request rồi capture connection vào lambda `CompletableFuture`; handler kết thúc trước khi lambda dùng. Hãy xác định nguyên nhân và phương án ownership mới.
+**Exercise 5 — Expired resource.** A handler opens a per-request connection and captures it in a `CompletableFuture` lambda; the handler exits before the lambda uses it. Identify the cause and a new ownership plan.
 
-*Gợi ý:* truyền metadata/snapshot, không chuyển connection mượn; mở resource trong scope của task hoặc cấu trúc lại luồng đợi hoàn thành trước khi đóng owner.
+*Hint:* Pass metadata/snapshot instead of a borrowed connection; open the resource within the task's scope, or restructure to wait for completion before closing the owner.
 
-**Bài 6 — Test deterministic.** Viết test cho `AsyncOrderService` truyền hai context có request ID khác nhau, kiểm tra từng lời gọi processor và audit tương ứng, không cần sleep.
+**Exercise 6 — Deterministic test.** Write a test for `AsyncOrderService` passing two contexts with distinct request IDs, verifying each processor and audit call without sleep.
 
-*Gợi ý:* inject `Runnable::run` như một `Executor` trong unit test, rồi kiểm tra danh sách sự kiện theo thứ tự xác định.
+*Hint:* Inject `Runnable::run` as an `Executor` in the unit test, then assert the ordered list of recorded events deterministically.
 
-**Bài 7 — Tracing vs authorization.** Một request chứa header `X-Actor-Id` và `X-Trace-Id`. Có thể dùng hai giá trị này như nhau để xử lý nghiệp vụ không?
+**Exercise 7 — Tracing vs. authorization.** A request carries `X-Actor-Id` and `X-Trace-Id` headers. Can both values be treated the same way in business processing?
 
-*Gợi ý:* trace ID là metadata quan sát cần validate/phòng chống lạm dụng; actor ID cho ủy quyền phải đến từ cơ chế xác thực đáng tin cậy, không lấy nguyên văn header do client tùy ý cung cấp.
+*Hint:* Trace ID is observability metadata needing validation/abuse prevention; actor ID for authorization must come from a trusted authentication mechanism, never verbatim from arbitrary client headers.
 
-## 12. Checklist trước khi đưa xử lý bất đồng bộ vào hệ thống
+## 12. Checklist before introducing asynchronous processing
 
-1. **Dependency nào ổn định?** Repository, executor, logger đã được inject tại constructor chưa?
-2. **Context nào theo request?** Các trường cần thiết đã được truyền tường minh qua tham số chưa?
-3. **Context có bất biến không?** Có chứa `Map` mutable hoặc resource request-scoped không?
-4. **Mỗi ranh giới async đã được xét chưa?** `supplyAsync`, `thenApplyAsync`, callback framework, nested task?
-5. **Có phụ thuộc vào ThreadLocal không?** Nếu có, code nào set/restore/remove, và có đúng theo task không?
-6. **MDC/tracing/security propagation có đúng hợp đồng?** Không tự đồng nhất metadata logging với chứng cứ ủy quyền?
-7. **Scope/ownership có bao trùm thời gian chạy task không?** Có connection đã đóng hay executor shutdown quá sớm không?
-8. **Failure/cancellation/timeout đã được thiết kế chưa?** Future thành công, thất bại hay hủy có dẫn đến thao tác dọn và audit phù hợp?
-9. **Có kiểm thử tường minh bằng fake/direct executor không?** Test không phụ thuộc lịch chạy ngẫu nhiên?
-10. **Có kiểm thử tích hợp phần chuyển luồng khi cần không?** Dùng latch/barrier thay cho sleep để điều khiển race?
+1. **Which dependencies are stable?** Are repositories, executors, and loggers injected via constructor?
+2. **Which context is per-request?** Are needed fields passed explicitly via parameters?
+3. **Is the context immutable?** Does it hold any mutable `Map` or request-scoped resource?
+4. **Has every async boundary been checked?** `supplyAsync`, `thenApplyAsync`, framework callbacks, nested tasks?
+5. **Is there any `ThreadLocal` reliance?** If so, what code sets/restores/removes it, and is it scoped to the task?
+6. **Do MDC/tracing/security propagation match contracts?** Are logging metadata and authorization proof kept strictly separate?
+7. **Does scope/ownership span task execution time?** Could a connection close or executor shut down too early?
+8. **Have failure/cancellation/timeout been designed?** Do success, failure, and cancellation trigger appropriate cleanup and auditing?
+9. **Are there explicit tests using fakes/direct executors?** Do tests avoid relying on random scheduling?
+10. **Are thread-hopping integration tests added when needed?** Use latches/barriers instead of sleep to control races.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-**ThreadLocal gắn với luồng; request context gắn với công việc.** Trong thread pool và xử lý bất đồng bộ, hai phạm vi đó không đồng nhất. Giao tiếp giữa các stage sẽ dễ hiểu và an toàn hơn khi mang theo **một `RequestContext` nhỏ, bất biến, được truyền qua tham số**, thay vì trông chờ state ẩn của thread.
+**`ThreadLocal` is bound to a thread; request context is bound to work.** In thread pools and async processing, those two scopes are not identical. Cross-stage communication becomes clearer and safer when carrying **a small, immutable `RequestContext` passed via parameters**, rather than relying on hidden thread state.
 
-**Constructor injection** vẫn dùng cho các dependency ổn định như processor, audit và executor; **composition root** tạo và quản lý vòng đời của chúng. Ngữ cảnh theo request được tạo tại ingress và truyền qua các hàm/lambda bất đồng bộ. Nếu cần làm việc với MDC hoặc API legacy dựa vào `ThreadLocal`, hãy giới hạn nó ở adapter có quy tắc capture/restore rõ ràng và dọn trong `finally`.
+**Constructor injection** still serves stable dependencies such as processors, audit sinks, and executors; the **composition root** creates and manages their lifecycles. Per-request context is created at ingress and passed through async functions/lambdas. Whenever working with MDC or legacy `ThreadLocal`-based APIs, isolate it in an adapter with explicit capture/restore rules and `finally` cleanup.
 
-Những nguyên tắc này là nền tảng của DI và IoC trong hệ thống Java đồng thời: **tách việc sử dụng dependency khỏi việc tạo/lắp ghép đối tượng**, và tách **dữ liệu của một hoạt động** khỏi **thread tình cờ thực thi hoạt động ấy**. Khi chuyển sang DI container hoặc framework bất đồng bộ, các ranh giới scope, ownership, concurrency và kiểm thử vẫn cần được thiết kế tường minh.
+These principles form the foundation of DI and IoC in concurrent Java systems: **separate using dependencies from creating/wiring objects**, and separate **the data of an operation** from **the thread that happens to execute it**. When moving to a DI container or async framework, scope boundaries, ownership, concurrency, and testing must still be designed explicitly.

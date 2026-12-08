@@ -1,77 +1,77 @@
-# Đánh đổi giữa biểu thức pointcut ngắn và độ chính xác của phạm vi
+# Trade-offs Between Concise Pointcut Expressions and Scope Precision
 
-## 1. Vấn đề: viết ít ký tự có thật sự đơn giản hơn?
+## 1. The Problem: Is Writing Fewer Characters Truly Simpler?
 
-Trong **Aspect-Oriented Programming (AOP)**, một **pointcut** mô tả tập **join point** được chọn để áp dụng **advice**. Một join point là điểm trong mô hình thực thi mà công cụ AOP có thể can thiệp, chẳng hạn một lần thực thi phương thức hoặc một vị trí gọi phương thức, tùy cơ chế hỗ trợ.
+In **Aspect-Oriented Programming (AOP)**, a **pointcut** describes the set of **join points** selected to apply **advice**. A join point is a point in the execution model where the AOP tool can intercept, such as a method execution or a method call site, depending on the supported mechanism.
 
-Khi mới học pointcut, biểu thức thật ngắn thường có vẻ hấp dẫn:
+When first learning pointcuts, very short expressions look tempting:
 
 ```text
-Chọn tất cả phương thức thuộc nhóm Service.
+Select all methods belonging to the Service group.
 ```
 
-Chỉ một quy tắc có thể bao phủ hàng chục phương thức. Nhưng “tất cả Service” có thể gồm cả phương thức chẩn đoán, thao tác quản trị, getter, helper và những đường gọi không nằm trong chính sách. Khi thêm một phương thức mới, nó có thể bị aspect tác động mà không ai chủ động lựa chọn.
+A single rule can cover dozens of methods. Yet "all Services" may include diagnostic methods, administrative operations, getters, helpers, and call paths outside the policy. When a new method is added, it can be affected by the aspect without anyone deliberately choosing it.
 
-Ngược lại, một danh sách dài gồm các phương thức cụ thể có vẻ chính xác hơn, nhưng dễ **bỏ sót** phương thức mới, khó bảo trì và đòi hỏi cập nhật mỗi lần đổi tên hoặc chuyển kiểu.
+Conversely, a long list of specific methods looks more accurate, yet easily **misses** new methods, is hard to maintain, and requires updates on every rename or type move.
 
-Vì vậy, đánh đổi cần xem xét là:
+Thus, the trade-offs to weigh are:
 
-- **Độ ngắn và khả năng diễn đạt:** biểu thức có dễ đọc, dễ giải thích ý định không?
-- **Độ chính xác:** những điểm được chọn có đúng phạm vi cần thiết không?
-- **Độ bao phủ:** điểm nào thuộc chính sách nhưng bị bỏ qua?
-- **Tính ổn định:** thêm/chuyển/đổi tên phương thức có làm phạm vi thay đổi bất ngờ không?
-- **Chi phí thực thi và kiểm thử:** bao nhiêu lần advice được chạy, phải xác minh những gì?
-- **Tác động khi sai:** advice chỉ đo thời gian, hay có thể từ chối/đổi luồng nghiệp vụ?
+- **Conciseness and expressiveness:** Is the expression easy to read and explain its intent?
+- **Precision:** Do the selected points match the required scope accurately?
+- **Coverage:** Which points belong to the policy yet get missed?
+- **Stability:** Do adding/moving/renaming methods shift the scope unexpectedly?
+- **Execution and testing cost:** How many times does advice run, and what must be verified?
+- **Impact of errors:** Does advice merely measure duration, or can it reject/alter business flow?
 
-**Biểu thức ngắn không đồng nghĩa phạm vi chính xác; biểu thức dài cũng không tự động đúng.** Mục tiêu là một pointcut có ý nghĩa rõ, đủ bao phủ và có thể chứng minh tập khớp phù hợp với chính sách.
+**A short expression does not guarantee precise scope; a long expression is not automatically right either.** The goal is a pointcut with clear meaning, adequate coverage, and a verifiable matched set matching the policy.
 
-Bài này bàn về **AOP nói chung**. Những biểu thức kiểu AspectJ được dùng làm ví dụ cho **cú pháp một công cụ cụ thể**; chúng không phải cú pháp mặc định của mọi ngôn ngữ hay cơ chế AOP.
+This article discusses **general AOP**. AspectJ-style expressions are used as examples of **one concrete tool's syntax**; they are not default syntax for every AOP language or mechanism.
 
-## 2. Ba tập hợp phải phân biệt
+## 2. Three Sets That Must Be Distinguished
 
-Giả sử hệ thống có tập `U` gồm các join point **thực sự thuộc phạm vi mà công cụ có thể nhận diện/can thiệp**.
+Suppose the system has a set `U` of join points **that truly lie within the scope the tool can recognize/intercept**.
 
-Ta xác định:
+We define:
 
-- **`D` (desired):** tập điểm **phải** có advice theo yêu cầu.
-- **`S` (selected):** tập điểm mà pointcut **thực sự chọn**.
-- **`U` (universe):** các điểm có thể xem xét trong mô hình và phạm vi weaving đang dùng.
+- **`D` (desired):** the set of points that **must** receive advice per requirements.
+- **`S` (selected):** the set of points the pointcut **actually selects**.
+- **`U` (universe):** the points consider-able under the model and weaving scope in use.
 
-Khi so sánh `S` với `D`:
+When comparing `S` with `D`:
 
-| Kết quả | Ký hiệu | Ý nghĩa |
+| Outcome | Notation | Meaning |
 | --- | --- | --- |
-| Đúng và được chọn | `TP = S ∩ D` | Điểm cần áp dụng và đã được chọn |
-| Chọn thừa | `FP = S \ D` | Điểm không thuộc chính sách nhưng lại được chọn |
-| Bỏ sót | `FN = D \ S` | Điểm phải được chọn nhưng pointcut không chọn |
-| Đúng và không được chọn | `TN = U \ (S ∪ D)` | Điểm ngoài chính sách và không bị áp dụng |
+| True positive | `TP = S ∩ D` | Point needing advice and selected |
+| False positive | `FP = S \ D` | Point outside policy yet mistakenly selected |
+| False negative | `FN = D \ S` | Point that should be selected yet missed by pointcut |
+| True negative | `TN = U \ (S ∪ D)` | Point outside policy and not intercepted |
 
-Đây là **mô hình đánh giá phạm vi**, không phải thuật ngữ bắt buộc của một engine AOP.
+This is a **scope-evaluation model**, not mandatory terminology of any AOP engine.
 
-Hình dung:
+Visualization:
 
 ```text
-                   TẬP PHẢI CAN THIỆP (D)
+                  REQUIRED SET TO INTERCEPT (D)
                  +--------------------------+
-                 |  TP: chọn đúng           |
+                 |  TP: selected properly   |
                  |                          |
      +-----------+--------------------------+------+
-     |           | TẬP ĐƯỢC CHỌN (S)        |      |
+     |           | SELECTED SET (S)         |      |
      | FP:       |                          |      |
-     | chọn thừa |       TP                 | FN:  |
-     |           |                          | bỏ   |
-     +-----------+--------------------------+ sót  |
+     | over-     |       TP                 | FN:  |
+     | selected  |                          |missed|
+     +-----------+--------------------------+------+
                  |                          |      |
                  +--------------------------+------+
 ```
 
-Sơ đồ chỉ là minh họa bằng nhãn, không biểu diễn chính xác hình học các tập. Hãy dùng công thức tập hợp ở bảng để suy luận.
+The diagram is only a labeled illustration, not an exact geometric rendering of the sets. Use the set formulas in the table to reason accurately.
 
-Nếu `S = D`, phạm vi đúng theo yêu cầu đã mô hình hóa. Nếu `S` là tập con thực sự của `D`, có điểm bị bỏ sót. Nếu `S` chứa thêm điểm ngoài `D`, có chọn thừa. Một pointcut còn có thể mắc **cả hai lỗi cùng lúc**.
+If `S = D`, scope matches the modeled requirement. If `S` is a proper subset of `D`, points are missed. If `S` contains points outside `D`, there is over-selection. A pointcut can even suffer **both errors simultaneously**.
 
-### 2.1. Precision và recall cho phạm vi pointcut
+### 2.1. Precision and Recall for Pointcut Scope
 
-Có thể mượn hai thước đo để nói về chất lượng chọn điểm:
+We can borrow two metrics to talk about point-selection quality:
 
 \[
 \mathrm{precision} = \frac{TP}{TP + FP}
@@ -81,114 +81,114 @@ Có thể mượn hai thước đo để nói về chất lượng chọn điể
 \mathrm{recall} = \frac{TP}{TP + FN}
 \]
 
-- **Precision cao:** phần lớn điểm được chọn đều thật sự cần advice.
-- **Recall cao:** phần lớn điểm thật sự cần advice đã được chọn.
+- **High precision:** most selected points truly need advice.
+- **High recall:** most points that truly need advice were selected.
 
-Nếu mẫu chọn **mọi điểm trong vũ trụ** thì recall có thể rất cao, nhưng precision thấp do quá nhiều điểm thừa. Nếu mẫu chỉ chọn **một phương thức thật chắc chắn**, precision có thể cao nhưng recall thấp vì còn các phương thức khác phải được xử lý.
+If a pattern selects **every point in the universe**, recall can be very high while precision is low due to excessive extra points. If a pattern selects only **one guaranteed method**, precision can be high while recall is low because other required methods are left out.
 
-Trong tập rỗng khiến mẫu số bằng 0, không nên báo bừa một tỷ lệ: cần xác định quy ước báo cáo “không áp dụng/không đo được” và kiểm tra trực tiếp số lượng điểm.
+For empty sets where a denominator is zero, do not report an arbitrary ratio: establish a reporting convention of "not applicable / unmeasurable" and inspect point counts directly.
 
-**Lưu ý về mô hình:** `D` phải được xác định từ chính sách độc lập với pointcut đang kiểm tra. Nếu dùng chính pointcut làm “đáp án đúng”, số liệu trở nên vòng tròn và không phát hiện lỗi.
+**Model note:** `D` must be determined from policy independently of the pointcut under test. Using the pointcut itself as the "ground truth" makes metrics circular and hides errors.
 
-## 3. Một ví dụ nhỏ: một chính sách kiểm toán có ba điểm hợp lệ
+## 3. A Small Example: An Audit Policy with Three Valid Points
 
-Giả sử hệ thống có tám phương thức cần xem xét trong một phạm vi weaving đã xác minh:
+Suppose a system has eight methods to consider within a verified weaving scope:
 
-| STT | Kiểu và phương thức | Phải audit? | Lý do |
+| No. | Type and Method | Must Audit? | Reason |
 | ---: | --- | --- | --- |
-| 1 | `CheckoutService.checkout()` | Có | Thao tác quan trọng |
-| 2 | `CheckoutService.cancel()` | Có | Thao tác quan trọng |
-| 3 | `CheckoutService.calculatePreview()` | Không | Chỉ tính xem trước |
-| 4 | `CheckoutService.cleanup()` | Không | Công việc dọn dẹp nội bộ |
-| 5 | `InventoryService.commit()` | Có | Thay đổi dữ liệu thực |
-| 6 | `InventoryService.count()` | Không | Thao tác truy vấn |
-| 7 | `InventoryService.cancel()` | Không | Không phải ranh giới kiểm toán theo chính sách giả định |
-| 8 | `HealthProbe.check()` | Không | Chẩn đoán hệ thống |
+| 1 | `CheckoutService.checkout()` | Yes | Critical operation |
+| 2 | `CheckoutService.cancel()` | Yes | Critical operation |
+| 3 | `CheckoutService.calculatePreview()` | No | Preview calculation only |
+| 4 | `CheckoutService.cleanup()` | No | Internal cleanup work |
+| 5 | `InventoryService.commit()` | Yes | Modifies real data |
+| 6 | `InventoryService.count()` | No | Query operation |
+| 7 | `InventoryService.cancel()` | No | Not an audit boundary under the assumed policy |
+| 8 | `HealthProbe.check()` | No | System diagnostics |
 
-Tập mong muốn `D` gồm ba phương thức ở dòng 1, 2 và 5. Yêu cầu này là **giả định của bài**, không phải quy tắc chung rằng mọi phương thức mang các tên đó đều phải kiểm toán.
+The desired set `D` consists of the three methods in rows 1, 2, and 5. This requirement is an **assumption of the lesson**, not a universal rule that every method bearing those names must be audited.
 
-### 3.1. Mẫu rộng và ngắn
+### 3.1. Broad and Short Pattern
 
-Một mẫu “mọi phương thức trong kiểu kết thúc bằng Service” chọn bảy phương thức đầu.
+A pattern "every method in types ending with Service" selects the first seven methods.
 
 ```text
-S_broad = tất cả phương thức của các kiểu *Service
+S_broad = all methods of *Service types
 TP = 3, FP = 4, FN = 0
-precision = 3/7 ≈ 0,43
-recall    = 3/3 = 1,00
+precision = 3/7 ≈ 0.43
+recall    = 3/3 = 1.00
 ```
 
-Mẫu này **bao phủ đủ** nhưng **chọn thừa nhiều**. Nếu advice chỉ ghi một metric nhẹ, có thể chấp nhận mức độ rộng này trong một số trường hợp. Nếu advice kiểm tra quyền, từ chối thao tác hoặc thử lại, bốn điểm thừa có thể làm thay đổi hành vi ngoài mong muốn.
+This pattern **achieves full coverage** yet **over-selects heavily**. If advice only emits a lightweight metric, this breadth might be acceptable in some cases. If advice checks permissions, rejects operations, or retries, the four extra points can alter behavior unexpectedly.
 
-### 3.2. Mẫu hẹp theo danh sách rõ ràng
+### 3.2. Narrow Pattern by Explicit List
 
-Một pointcut chỉ chọn `CheckoutService.checkout()` và `CheckoutService.cancel()`:
+A pointcut selecting only `CheckoutService.checkout()` and `CheckoutService.cancel()`:
 
 ```text
 S_narrow = { CheckoutService.checkout, CheckoutService.cancel }
 TP = 2, FP = 0, FN = 1
-precision = 2/2 = 1,00
-recall    = 2/3 ≈ 0,67
+precision = 2/2 = 1.00
+recall    = 2/3 ≈ 0.67
 ```
 
-Tập đã chọn **rất chính xác** nhưng bỏ sót `InventoryService.commit()`. Với audit bắt buộc, thiếu sót này có thể nghiêm trọng hơn việc ghi vài dòng log thừa.
+The selected set is **very precise** yet misses `InventoryService.commit()`. For mandatory auditing, this omission can be far more serious than emitting a few extra log lines.
 
-### 3.3. Mẫu biểu đạt đúng ranh giới chính sách
+### 3.3. Pattern Expressing the Exact Policy Boundary
 
-Giả sử các phương thức phải audit được đánh dấu bằng metadata do chính sách quản lý, và công cụ AOP hỗ trợ chọn điểm bằng metadata ấy. Khi đó:
+Suppose methods requiring audit are tagged with policy-managed metadata, and the AOP tool supports selecting points by that metadata. Then:
 
 ```text
-S_policy = các method execution có dấu @Audited
+S_policy = method executions marked with @Audited
 TP = 3, FP = 0, FN = 0
-precision = 1,00
-recall    = 1,00
+precision = 1.00
+recall    = 1.00
 ```
 
-Mẫu thứ ba ngắn ở phía biểu thức chọn điểm, nhưng công sức đã được chuyển sang **quản trị metadata**: ai gắn dấu, ai xem xét thay đổi và có bảo đảm dấu xuất hiện trên mọi thao tác cần audit không? Một dấu gắn nhầm hoặc quên gắn vẫn tạo ra FP/FN. Không có cách chọn nào tự miễn phí về vận hành.
+The third pattern is short on the point-selection side, yet the effort has shifted to **metadata governance**: who attaches the marker, who reviews changes, and how do we ensure the marker appears on every operation requiring audit? A misplaced or forgotten marker still produces FP/FN. No selection strategy is operationally free.
 
-## 4. Sự đánh đổi thật sự: độ ngắn, độ bao phủ và tính ổn định
+## 4. The Real Trade-Offs: Conciseness, Coverage, and Stability
 
-Có thể nhìn các chiến lược phổ biến:
+We can compare common strategies:
 
-| Chiến lược | Điểm mạnh | Rủi ro | Khi nào cân nhắc |
+| Strategy | Strengths | Risks | When to Consider |
 | --- | --- | --- | --- |
-| Mẫu rộng theo package/tên kiểu | Gọn, bao phủ tự động khi có thành phần mới | Chọn thừa, bị ảnh hưởng bởi thay đổi tên/package | Telemetry chung ít tác động |
-| Danh sách chữ ký tường minh | Dễ thấy ngay từng điểm, phạm vi hẹp | Bỏ sót điểm mới, dài và tốn bảo trì | Chính sách nhạy cảm, số điểm ít và ổn định |
-| Mẫu theo quy ước đặt tên | Biểu thức ngắn, dễ áp dụng theo convention | Convention không chứng minh ngữ nghĩa | Quy ước được kiểm tra tự động |
-| Mẫu kết hợp điều kiện và loại trừ | Cân bằng độ phủ và phạm vi | Biểu thức logic phức tạp, ưu tiên toán tử khó đọc | Có biên giới rõ, trường hợp loại trừ cụ thể |
-| Metadata/annotation có ý nghĩa | Mục đích chính sách rõ, ít phụ thuộc tên | Phải quản lý độ chính xác của metadata | Hệ thống có quy trình quản trị |
-| Named pointcut kết hợp | Tái sử dụng, dễ đặt tên ý nghĩa | Vẫn có thể che giấu độ rộng thực tế | Chính sách lớn hoặc nhiều advice |
+| Broad pattern by package/type name | Compact, covers new components automatically | Over-selection, affected by name/package changes | General low-impact telemetry |
+| Explicit signature list | Every point immediately visible, narrow scope | Misses new points, long and costly to maintain | Sensitive policies, few and stable points |
+| Naming-convention pattern | Short expression, easy to apply by convention | Convention does not prove semantics | Conventions verified automatically |
+| Combined conditions and exclusions | Balances coverage and scope | Complex logic expressions, hard-to-read operator precedence | Clear boundaries, specific exclusion cases |
+| Meaningful metadata/annotations | Clear policy intent, less name-dependent | Must govern metadata accuracy | Systems with review governance |
+| Composed named pointcuts | Reusable, easy to assign meaningful names | Can still hide actual breadth | Large policies or multiple advices |
 
-Một biểu thức hai dòng có tên rõ và phạm vi kiểm thử được có thể **dễ bảo trì hơn** một biểu thức một dòng quá tổng quát. Ngược lại, liệt kê hàng trăm chữ ký không phải lúc nào cũng tốt hơn một quy tắc ngắn nhưng ổn định theo miền nghiệp vụ.
+A two-line expression with clear naming and testable scope can be **more maintainable** than an overly general one-line expression. Conversely, listing hundreds of signatures is not always better than a short rule anchored stably in the business domain.
 
-### 4.1. Số ký tự không phải thước đo độ phức tạp
+### 4.1. Character Count Is Not a Measure of Complexity
 
-Hai biểu thức cùng ngắn có thể khác rất nhiều:
+Two equally short expressions can differ substantially:
 
 ```text
-Chọn mọi phương thức.
-Chọn mọi điểm thao tác có dấu audit đã được quản trị.
+Select every method.
+Select every operation point carrying a governed audit marker.
 ```
 
-Câu đầu tiên ngắn vì **bỏ qua điều kiện biên**, câu thứ hai ngắn vì **ủy quyền tiêu chí rõ ràng** cho metadata và quy trình duy trì nó.
+The first is short because it **ignores boundary conditions**; the second is short because it **delegates explicit criteria** to metadata and its maintenance process.
 
-Do đó khi đánh giá phải tính cả chi phí để hiểu những điều kiện nằm **ngoài** chuỗi pointcut: metadata, quy ước tên, sơ đồ package, cấu hình weaving, thứ tự advice và thỏa thuận nhóm phát triển.
+Thus, evaluation must factor in the cost of understanding conditions sitting **outside** the pointcut string: metadata, naming conventions, package layout, weaving configuration, advice ordering, and team agreements.
 
-## 5. Phân biệt “pointcut đúng” với “advice thật sự chạy”
+## 5. Distinguishing "Correct Pointcut" from "Advice Actually Running"
 
-Tập `S` không chỉ là các tên khớp một biểu thức trên giấy. Một chương trình AOP thực sự chịu giới hạn bởi:
+The set `S` is not just names matching an expression on paper. A real AOP program is constrained by:
 
-1. **Mô hình join point:** công cụ hỗ trợ method execution, method call, field access hay loại nào?
-2. **Phạm vi weaving/interception:** những lớp và đường gọi nào được biến đổi hoặc đi qua đối tượng trung gian?
-3. **Ngữ nghĩa pointcut:** mẫu tĩnh, điều kiện động và thứ tự đánh giá.
-4. **Luồng advice:** lớp advice bao ngoài có thể không tiếp tục đến thao tác gốc.
-5. **Dữ liệu thực tế:** một điều kiện động có thể chỉ khớp một số invocation.
+1. **Join point model:** does the tool support method execution, method call, field access, or what kind?
+2. **Weaving/interception scope:** which classes and call paths are transformed or routed through proxies?
+3. **Pointcut semantics:** static patterns, dynamic conditions, and evaluation order.
+4. **Advice flow:** outer advice layers might not proceed to the underlying operation.
+5. **Runtime data:** a dynamic condition might match only certain invocations.
 
-Một pointcut có thể mô tả đúng chữ ký nhưng không có advice khi chạy nếu đường gọi đi trực tiếp qua target bên ngoài proxy. Một công cụ weaving khác có thể can thiệp tại phần thân phương thức. Vì vậy **độ chính xác của phạm vi** phải được xem xét cả ở mức **tập join point lý thuyết** lẫn **lần xuất hiện động thực tế**.
+A pointcut can describe the right signature yet produce no advice at runtime if calls go directly to the target outside a proxy. Another weaving tool may intercept inside method bodies. Therefore, **scope precision** must be viewed at both the **theoretical join point set** level and the **actual dynamic occurrence** level.
 
-### 5.1. Method call và method execution không thể hoán đổi tùy tiện
+### 5.1. Method Call and Method Execution Cannot Be Swapped Arbitrarily
 
-Một phương thức `pay()` có thể được gọi từ nhiều nơi:
+A `pay()` method can be called from multiple places:
 
 ```text
 CheckoutService.checkout() ---+
@@ -196,23 +196,23 @@ CheckoutService.checkout() ---+
 RetryService.retry() ---------+
 ```
 
-Một mẫu **method execution** hướng tới phần thực thi `pay()`; một mẫu **method call** xét các vị trí gọi tương ứng. Nếu chính sách nhằm đo mọi lần chạy phần thân thì chọn nhầm call pointcut có thể tạo tập điểm khác mong muốn. Nếu chính sách cần kiểm soát **chỉ lời gọi từ CheckoutService**, execution pointcut đơn độc có thể quá rộng.
+A **method execution** pattern targets the execution of `pay()`; a **method call** pattern inspects the corresponding call sites. If a policy aims to measure every run of the body, picking a call pointcut by mistake can yield an unexpected point set. If a policy must control **only calls from `CheckoutService`**, an execution pointcut alone can be too broad.
 
-Điều này độc lập với độ dài biểu thức: chỉ đổi một loại join point có thể thay đổi ý nghĩa rất lớn.
+This is independent of expression length: changing just one join point kind can drastically change meaning.
 
-## 6. Ví dụ cú pháp công cụ: độ rộng theo kiểu và phương thức
+## 6. Tool Syntax Examples: Breadth by Type and Method
 
-Phần dưới minh họa với **cú pháp AspectJ**. Đây là ngôn ngữ pointcut cụ thể cho Java, không phải cú pháp chung bắt buộc của AOP.
+The section below illustrates with **AspectJ syntax**. It is a specific pointcut language for Java, not mandatory general AOP syntax.
 
-Một biểu thức ngắn:
+A short expression:
 
 ```aspectj
 execution(* com.example..*Service.*(..))
 ```
 
-Có thể hiểu là chọn method execution theo mẫu kiểu `*Service`, phương thức bất kỳ, kiểu trả về bất kỳ và danh sách tham số bất kỳ trong phạm vi package phù hợp. Biểu thức ngắn vì có nhiều wildcard.
+This can be read as selecting method executions matching `*Service` type patterns, any method, any return type, and any parameter list within the matching package scope. The expression is short because it uses many wildcards.
 
-Một biểu thức cụ thể hơn:
+A more specific expression:
 
 ```aspectj
 execution(* com.example.checkout.CheckoutService.checkout(..))
@@ -220,56 +220,56 @@ execution(* com.example.checkout.CheckoutService.checkout(..))
 || execution(* com.example.inventory.InventoryService.commit(..))
 ```
 
-Mẫu này biểu đạt ba nhóm thực thi theo tên và kiểu rõ ràng. Nhưng cần kiểm tra **chữ ký overload**: `(..)` vẫn cho phép mọi danh sách tham số, nên nếu có nhiều overload cùng tên thì phạm vi có thể lớn hơn ba **chữ ký chính xác** dự kiến.
+This pattern expresses three execution groups explicitly by name and type. Still, check **overload signatures**: `(..)` still permits any parameter list, so if multiple overloads share a name, the scope can exceed the three **exact signatures** intended.
 
-Có thể thêm ràng buộc tham số khi cần:
+Parameter constraints can be added when needed:
 
 ```aspectj
 execution(* com.example.checkout.CheckoutService.checkout(java.lang.String))
 ```
 
-Một hướng khác dùng dấu đánh dấu nghiệp vụ được quản trị:
+Another direction uses a governed business marker:
 
 ```aspectj
 execution(* com.example..*.*(..))
 && @annotation(com.example.policy.Audited)
 ```
 
-Đây là ví dụ cú pháp của một công cụ hỗ trợ lựa chọn dựa trên annotation của phương thức tương ứng. Tên `com.example.policy.Audited` chỉ là giả định, cần có annotation và weaving phù hợp khi triển khai thật.
+This illustrates syntax of a tool supporting selection based on the method's annotation. `com.example.policy.Audited` is hypothetical and requires an actual annotation and suitable weaving when implemented.
 
-**Không nên sao chép nguyên văn các biểu thức trên vào bất kỳ công cụ AOP nào khác** rồi cho rằng wildcard, annotation matching hoặc loại join point có cùng ngữ nghĩa.
+**Do not copy the expressions above verbatim into any other AOP tool** assuming wildcards, annotation matching, or join point kinds share the same semantics.
 
-### 6.1. Wildcard rút ngắn ở vị trí nào?
+### 6.1. Where Do Wildcards Shorten Expressions?
 
-| Cấu phần trong mẫu AspectJ | Ý nghĩa phổ biến | Rủi ro |
+| Component in AspectJ Pattern | Common Meaning | Risk |
 | --- | --- | --- |
-| `*` ở kiểu trả về | Không ràng buộc kiểu trả về | Chọn cả `void`/giá trị khi chỉ muốn một kiểu |
-| `*Service` ở kiểu | Chọn theo hậu tố tên kiểu | Tên kiểu không luôn phản ánh chính sách |
-| `*` ở tên phương thức | Chọn mọi tên phương thức | Bao gồm cả helper/admin/getter |
-| `(..)` ở danh sách tham số | Không ràng buộc số và kiểu tham số | Chọn các overload không mong muốn |
-| `..` trong mẫu package | Mở phạm vi qua các cấp package phù hợp | Bao phủ namespace ngoài ý định |
-| `+` trong type pattern | Chọn kiểu và các subtype phù hợp | Phạm vi thay đổi khi thêm lớp con |
+| `*` in return type | Unconstrained return type | Picks both `void` and values when only one type is wanted |
+| `*Service` in type | Selects by type-name suffix | Type names do not always reflect policy |
+| `*` in method name | Selects all method names | Includes helpers, admin methods, getters |
+| `(..)` in parameter list | Unconstrained parameter count and types | Picks unwanted overloads |
+| `..` in package pattern | Expands scope across matching package levels | Covers unintended namespaces |
+| `+` in type pattern | Selects type and matching subtypes | Scope changes when subclasses are added |
 
-Những ký hiệu có ngữ nghĩa theo **vị trí trong ngữ pháp**, khác Java regex hay file glob. Ví dụ `(*)` theo mẫu chữ ký AspectJ yêu cầu một tham số kiểu bất kỳ; `(..)` chấp nhận số tham số bất kỳ, bao gồm 0. Nếu nhầm hai ký hiệu này, pointcut có thể bỏ sót ngay cả khi tên lớp và tên phương thức đúng.
+These symbols carry meaning by **grammatical position**, differing from Java regex or file globs. For example, `(*)` in AspectJ signature patterns requires one parameter of any type; `(..)` accepts any number of parameters, including zero. Confusing these two can make a pointcut miss targets even when class and method names match.
 
-### 6.2. Biểu thức ngắn nhưng dễ gây lỗi khi refactor
+### 6.2. Short Expressions Break Easily During Refactoring
 
-Các quy ước `*Service` và `com.example..` liên kết pointcut với **tên và cấu trúc package**. Khi đổi tên lớp, di chuyển thành phần hoặc sinh thêm lớp helper trong package, tập điểm có thể thay đổi mà không xuất hiện lỗi biên dịch.
+Conventions like `*Service` and `com.example..` couple pointcuts to **names and package structure**. Renaming a class, moving a component, or adding helper classes in a package can alter the point set without any compile error.
 
-Đặc biệt nguy hiểm là sự thay đổi **vẫn hợp cú pháp**. Công cụ không thể tự biết rằng `CleanupService` mới **không thuộc ranh giới audit** nếu biểu thức chỉ yêu cầu hậu tố `Service`.
+Especially dangerous are changes that **remain syntactically valid**. The tool cannot tell on its own that a new `CleanupService` **does not belong to the audit boundary** if the expression only checks the `Service` suffix.
 
-## 7. Logic AND/OR/NOT: tăng độ chính xác nhưng có chi phí đọc hiểu
+## 7. AND/OR/NOT Logic: Increasing Precision at a Readability Cost
 
-Một cách hạn chế FP là kết hợp điều kiện:
+One way to curb false positives is combining conditions:
 
 ```aspectj
 execution(* com.example..*Service.*(..))
 && !within(com.example.internal..*)
 ```
 
-Về ý tưởng, biểu thức vẫn chọn tập rộng theo `*Service` nhưng loại những join point được định nghĩa trong vùng `internal` được chỉ định. Điều này hữu ích khi **ranh giới loại trừ ổn định và có ý nghĩa**.
+Conceptually, the expression still selects broadly via `*Service` while excluding join points defined inside the specified `internal` region. This works well when **exclusion boundaries are stable and meaningful**.
 
-Nếu muốn ghép hai phạm vi rồi áp dụng cùng một điều kiện loại trừ:
+To combine two scopes and apply the same exclusion condition:
 
 ```aspectj
 (
@@ -279,31 +279,31 @@ Nếu muốn ghép hai phạm vi rồi áp dụng cùng một điều kiện lo�
 && !within(com.example.internal..*)
 ```
 
-Dấu ngoặc có tác dụng thực tế: nếu điều kiện loại trừ bị ghép vào **chỉ một nhánh OR** thì các điểm ngoài ý muốn ở nhánh còn lại vẫn có thể được chọn.
+Parentheses have practical impact: if the exclusion attaches to **only one OR branch**, unintended points in the other branch can still be selected.
 
-### 7.1. Khi nào nên tách named pointcut?
+### 7.1. When Should You Extract Named Pointcuts?
 
-Khi một biểu thức đã có nhiều phần `&&`, `||`, `!` và lọc theo loại/kiểu, việc đặt tên các tập con giúp giảm tải đọc hiểu:
+When an expression accumulates multiple `&&`, `||`, `!` clauses and type/kind filters, naming subsets reduces cognitive load:
 
 ```text
-businessOperations = các thao tác nghiệp vụ theo ranh giới đã quy định
-excludedOperations = các điểm nội bộ/không thuộc chính sách
+businessOperations = business operations within defined boundary
+excludedOperations = internal / out-of-policy points
 auditedOperations = businessOperations AND NOT excludedOperations
 ```
 
-Đây là **mã giả ngôn ngữ trung lập**, không phải cú pháp khai báo pointcut thực tế. Mục tiêu là đặt tên theo **nghĩa chính sách**, sau đó triển khai bằng cú pháp tương ứng của công cụ.
+This is **language-neutral pseudocode**, not actual pointcut declaration syntax. The goal is naming by **policy meaning**, then implementing in the tool's syntax.
 
-Tách tên giúp biểu thức dễ đọc hơn, nhưng không làm một quy tắc sai trở nên đúng. Cần kiểm tra tập khớp sau khi ghép named pointcut.
+Extracting names makes expressions easier to read, though it does not make a wrong rule right. Verify the matched set after composing named pointcuts.
 
-### 7.2. Dấu NOT có thể che giấu thiếu sót trong chính sách
+### 7.2. NOT Can Hide Gaps in Policy
 
-Giả sử loại mọi phương thức `get*` khỏi logging để giảm lưu lượng. Sau đó xuất hiện `getAndDelete()` thực hiện thay đổi dữ liệu. Nếu chỉ dựa vào tên, chính sách có thể **bỏ sót** thao tác nhạy cảm.
+Suppose you exclude all `get*` methods from logging to cut volume. Later, `getAndDelete()` is introduced and mutates data. Relying solely on names can make the policy **miss** sensitive operations.
 
-Do đó điều kiện loại trừ nên dựa vào ranh giới ngữ nghĩa đủ chắc, không chỉ dựa trên phỏng đoán rằng một tiền tố tên luôn mang nghĩa “đọc”.
+Therefore, exclusion conditions should rely on solid semantic boundaries, not guesses that a name prefix always means "read-only."
 
-## 8. Annotation và metadata: biểu thức ngắn nhưng chuyển gánh nặng sang thiết kế
+## 8. Annotations and Metadata: Short Expressions Shifting Effort to Design
 
-Một cách làm cho pointcut vừa ngắn vừa chính xác là gắn **dấu có ý nghĩa chính sách** lên các điểm cần can thiệp:
+One way to keep pointcuts both short and precise is placing **policy-meaningful markers** on target points:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -311,75 +311,75 @@ Một cách làm cho pointcut vừa ngắn vừa chính xác là gắn **dấu c
 @interface Audited {}
 ```
 
-Đây là **đoạn Java minh họa**, phải thêm các import của `java.lang.annotation` để dùng như mã độc lập. Công cụ AOP cũng phải hỗ trợ điều kiện chọn điểm tương ứng.
+This is an **illustrative Java snippet**; `java.lang.annotation` imports must be added for standalone use. The AOP tool must also support matching points by annotations.
 
-Về thiết kế:
+Design trade-offs:
 
-- **Ưu điểm:** ranh giới được thể hiện gần nơi khai báo thao tác; đổi tên phương thức không nhất thiết làm mất dấu.
-- **Nhược điểm:** người viết phương thức có thể quên gắn dấu; chính sách dùng metadata phải có quy trình review.
-- **Thách thức inheritance/interface:** dấu trên interface, lớp cha hay phương thức override có thể được xử lý khác nhau theo cách công cụ đọc metadata. Không nên đoán rằng dấu luôn được kế thừa tới mọi method execution.
-- **Thách thức thêm mới:** nếu một thao tác mới cần audit mà chưa được đánh dấu, pointcut có thể không phát hiện và tạo **false negative**.
+- **Pros:** boundaries live near the operation declaration; renaming methods does not necessarily lose the marker.
+- **Cons:** authors may forget to add the marker; metadata-driven policies require a review process.
+- **Inheritance/interface challenges:** markers on interfaces, superclasses, or overriding methods may be handled differently depending on how the tool reads metadata. Do not assume markers always inherit down to every method execution.
+- **Addition challenges:** if a new operation needs auditing yet lacks the marker, the pointcut fails to detect it and creates a **false negative**.
 
-Có thể coi việc dùng metadata là chuyển từ **quy tắc nhận diện suy đoán theo tên** sang **khai báo chủ đích**, nhưng vẫn phải kiểm soát tính đầy đủ và độ tin cậy của khai báo.
+Using metadata can be viewed as shifting from **name-guessing heuristics** to **explicit declaration**, yet declaration completeness and reliability still must be governed.
 
-### 8.1. Đặt metadata ở ranh giới nào?
+### 8.1. At Which Boundary Should Metadata Be Placed?
 
-Nếu chính sách liên quan đến một **thao tác nghiệp vụ được công khai**, dấu nên phản ánh ranh giới thực mà người gọi sử dụng. Nếu đặt dấu trên helper nội bộ, aspect có thể chạy nhiều lần cho một thao tác, tạo audit dư thừa.
+If a policy concerns a **public business operation**, markers should reflect the real boundary callers use. Placing markers on internal helpers can cause an aspect to fire multiple times for one operation, producing redundant audits.
 
-Mức độ đúng của metadata phải được xem xét cùng với mô hình join point: chọn **method execution** trên implementation có thể khác việc chọn **method call** ở các vị trí bên gọi.
+Metadata placement accuracy must be evaluated alongside the join point model: selecting **method execution** on implementations can differ from selecting **method call** at caller sites.
 
-## 9. Cân nhắc hậu quả theo loại advice
+## 9. Weighing Consequences by Advice Kind
 
-Cùng một sai lệch FP/FN có thể ít hoặc rất nghiêm trọng tùy advice.
+The exact same FP/FN error can be minor or severe depending on the advice.
 
-| Loại chính sách | Khi chọn thừa (FP) | Khi bỏ sót (FN) |
+| Policy Kind | On Over-Selection (FP) | On Omission (FN) |
 | --- | --- | --- |
-| Ghi metric hiệu năng | Overhead, tăng cardinality/noise | Thiếu số liệu cho thao tác cần đo |
-| Logging kỹ thuật | Log rác, có nguy cơ lộ dữ liệu | Không đủ dấu vết khi debug |
-| Kiểm toán bắt buộc | Audit sự kiện không thuộc chính sách, tăng chi phí | Thiếu bản ghi bắt buộc |
-| Kiểm tra quyền | Chặn nhầm chức năng hoặc tăng độ trễ | Đường truy cập cần bảo vệ có thể bị bỏ qua |
-| Retry | Thực thi lại thao tác không an toàn, tác dụng phụ trùng | Bỏ qua thao tác cần chống lỗi tạm thời |
-| Chuyển đổi ngoại lệ | Caller nhận lỗi bị đổi ngoài mong muốn | Mã lỗi không được chuẩn hóa như yêu cầu |
+| Performance metrics | Overhead, increased cardinality/noise | Missing metrics for operations that need measurement |
+| Technical logging | Log spam, risk of exposing data | Insufficient trace during debugging |
+| Mandatory auditing | Audits out-of-policy events, adds cost | Missing mandatory records |
+| Access control | Blocks valid features or adds latency | Protected access path may be bypassed |
+| Retry | Re-executes unsafe operations, duplicate side effects | Skips operations needing transient-error resilience |
+| Exception translation | Callers receive unexpectedly altered errors | Error codes not standardized as required |
 
-**Không có một “mức precision/recall tốt nhất” chung cho mọi aspect.** Một chính sách kiểm soát quyền có thể không chấp nhận bất kỳ FN nào ở các đường vào cần bảo vệ; một chính sách đo thời gian có thể chấp nhận vài FP nếu đủ nhẹ và có ngân sách tài nguyên.
+**There is no universal "best precision/recall level" for all aspects.** An authorization policy may tolerate zero FNs on protected entry points; a timing policy may tolerate a few FPs if lightweight and within resource budgets.
 
-Với những thao tác quan trọng, đừng giải quyết rủi ro bằng một wildcard rộng một cách máy móc. Cần bảo đảm **mọi đường thực thi bắt buộc** đều đi qua cơ chế can thiệp và không còn đường gọi ngoài phạm vi.
+For critical operations, never solve risks mechanically with a broad wildcard. Ensure **all mandatory execution paths** go through the interception mechanism with no out-of-scope bypasses remaining.
 
-## 10. Tập điểm tĩnh và số lần xuất hiện động không giống nhau
+## 10. Static Point Count vs. Dynamic Occurrence Count Differ
 
-Một mẫu khớp mười phương thức chưa chắc tốn chi phí hơn mẫu khớp hai phương thức.
+A pattern matching ten methods is not necessarily costlier than one matching two methods.
 
-Giả sử:
+Suppose:
 
-- Pointcut A chọn mười phương thức hiếm khi chạy.
-- Pointcut B chọn đúng hai phương thức được gọi hàng triệu lần mỗi phút.
+- Pointcut A selects ten rarely executed methods.
+- Pointcut B selects just two methods called millions of times per minute.
 
-Nếu cùng một advice tốn chi phí (c) trên mỗi lần chạy, chi phí gần đúng phụ thuộc vào **tần suất các invocation được advice thực sự xử lý**, không chỉ số lượng tên phương thức:
+If the same advice costs (c) per execution, approximate cost depends on **how frequently invocations actually handled by advice occur**, not just method-name count:
 
 \[
 \mathrm{overhead} \approx \sum_{j \in S} \mathrm{invocations}(j) \times \mathrm{costOfAdvice}(j)
 \]
 
-Công thức là mô hình đơn giản: chưa bao gồm chi phí đánh giá điều kiện động, khởi tạo/cấu hình, contention, ảnh hưởng cache, JIT hoặc I/O bất đồng bộ.
+This formula is a simplified model: it omits dynamic condition evaluation cost, initialization/configuration, contention, cache effects, JIT, or async I/O.
 
-Vì vậy nên đo hai khía cạnh:
+Therefore, measure two dimensions:
 
-1. **Coverage theo join-point shadow:** bao nhiêu vị trí/chữ ký cần được chọn; có FP/FN ở cấu trúc tĩnh không?
-2. **Coverage theo invocation thực tế:** những đường chạy được quan sát có qua advice đúng số lần, đúng ngữ cảnh hay không?
+1. **Coverage by join-point shadow:** how many static sites/signatures are selected; are there static FPs/FNs?
+2. **Coverage by actual invocations:** do observed execution paths pass through advice the right number of times and in the right context?
 
-Một pointcut có vẻ chính xác ở mức tên vẫn có thể tạo overhead lớn nếu đi qua thao tác rất nóng, hoặc tạo thiếu sót nếu invocation đi theo đường mà proxy không can thiệp được.
+A pointcut that looks accurate at the name level can still incur heavy overhead if it hits a very hot operation, or suffer omissions if invocations travel paths proxies cannot intercept.
 
-### 10.1. Điều kiện động làm tăng độ chính xác có thể tốn chi phí
+### 10.1. Dynamic Conditions Improving Precision Can Cost Runtime Overhead
 
-Một pointcut có thể kết hợp điều kiện cấu trúc và điều kiện theo kiểu đối tượng hay giá trị tham số ở runtime. Điều này có thể giảm FP theo **từng invocation** nhưng đòi hỏi đánh giá điều kiện khi chạy.
+A pointcut can combine structural conditions with runtime object-type or argument-value checks. This can reduce **per-invocation** FPs, yet requires runtime condition evaluation.
 
-Không nên đặt một phép gọi mạng hoặc truy vấn dữ liệu nặng vào logic chọn điểm chỉ để thu được một biểu thức nhìn “thật ngắn”. Độ chính xác phải được cân nhắc với khả năng đo lường và chi phí thực thi.
+Do not place network calls or heavy data queries inside point-selection logic just to keep an expression looking "super short." Precision must be balanced against measurability and runtime cost.
 
-## 11. Ví dụ Java 17 chạy được: tính TP, FP, FN cho ba quy tắc chọn
+## 11. Runnable Java 17 Example: Computing TP, FP, FN for Three Selection Rules
 
-Để thấy rõ đánh đổi, ta sẽ dùng **reflection của JDK** để mô phỏng quá trình phân loại các phương thức. Ví dụ này **không phải engine AOP** và không thực hiện weaving: nó chỉ tính xem ba quy tắc chọn theo metadata có khớp tập mong muốn hay không.
+To see the trade-offs clearly, we use **JDK reflection** to simulate classifying methods. This example is **not an AOP engine** and performs no weaving: it only computes whether three metadata-based selection rules match a desired set.
 
-Tạo tệp `PointcutScopeDemo.java`:
+Create file `PointcutScopeDemo.java`:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -480,14 +480,14 @@ public class PointcutScopeDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac PointcutScopeDemo.java
 java PointcutScopeDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 broad: selected=7, TP=3, FP=4, FN=0, precision=0.43, recall=1.00
@@ -495,215 +495,215 @@ narrow: selected=2, TP=2, FP=0, FN=1, precision=1.00, recall=0.67
 explicit: selected=3, TP=3, FP=0, FN=0, precision=1.00, recall=1.00
 ```
 
-### 11.1. Vì sao có kết quả đó?
+### 11.1. Why Does This Output Occur?
 
-- Danh sách phương thức gồm bốn phương thức của `CheckoutService`, ba của `InventoryService` và một của `HealthProbe`.
-- Chính sách minh họa coi ba phương thức có `@Audited` là tập mong muốn.
-- `broad` chọn toàn bộ bảy phương thức trong hai lớp có hậu tố `Service`, nên chọn đúng ba và thừa bốn.
-- `narrow` chỉ chọn `checkout` và `cancel` của `CheckoutService`; bỏ sót `InventoryService.commit`.
-- `explicit` đọc dấu `@Audited` đã gắn trên ba phương thức, nên khớp đúng theo tiêu chuẩn của ví dụ.
+- The method list contains four methods from `CheckoutService`, three from `InventoryService`, and one from `HealthProbe`.
+- The illustrative policy treats the three `@Audited` methods as the desired set.
+- `broad` selects all seven methods in the two classes ending in `Service`, hitting all three true targets plus four extras.
+- `narrow` selects only `checkout` and `cancel` on `CheckoutService`, missing `InventoryService.commit`.
+- `explicit` reads the `@Audited` marker placed on the three methods, matching the example's ground truth exactly.
 
-**Giới hạn đặc biệt của ví dụ:** `explicit` đạt kết quả hoàn hảo vì định nghĩa desired cũng lấy từ cùng một annotation. Trong hệ thống thật, **không được dùng cách này để chứng minh annotation đã được gắn đủ**. Đáp án đúng cần đến từ yêu cầu nghiệp vụ hoặc bản kiểm kê được kiểm chứng độc lập. Ví dụ chỉ chứng minh quan hệ giữa các tập lựa chọn đã định nghĩa, không chứng minh chính sách audit trên hệ thống thực đã được đáp ứng.
+**Special limitation of the example:** `explicit` achieves a perfect score because the `desired` definition comes from the exact same annotation. In real systems, **never use this method to prove annotations were placed completely**. Ground truth must come from business requirements or an independently verified inventory. The example only demonstrates relationships among defined selection sets; it does not prove real-system audit policy compliance.
 
-### 11.2. Chương trình Java thuần có gì khác pointcut AOP?
+### 11.2. How Does Plain Java Differ from AOP Pointcuts?
 
-- `Predicate<Method>` ở đây chỉ là một hàm kiểm tra `Method`, không định nghĩa advice hay weave join point.
-- `getDeclaredMethods()` chỉ trả những phương thức được khai báo trong các lớp được duyệt; không phải toàn bộ call sites hay mọi điểm runtime có thể can thiệp.
-- Mẫu hậu tố `Service` được thực hiện bằng `endsWith` của Java, **không phải parser wildcard của AspectJ**.
-- `@Audited` là metadata được đọc bằng reflection; việc một công cụ AOP thật nhận diện dấu trên các loại join point ra sao cần xác minh theo công cụ đó.
+- `Predicate<Method>` here is merely a function checking `Method`; it does not define advice or weave join points.
+- `getDeclaredMethods()` returns only methods declared in the scanned classes; it is not all call sites or every interceptable runtime point.
+- The `Service` suffix pattern uses Java's `endsWith`, **not AspectJ's wildcard parser**.
+- `@Audited` is metadata read via reflection; how a real AOP tool detects markers on various join point kinds must be verified against that tool.
 
-Điều nên mang sang AOP thực tế là **cách lập bảng yêu cầu và đo chọn thừa/bỏ sót**, chứ không sao chép bộ mô phỏng này thành một cơ chế weaving.
+What to carry over to real AOP is **how to build requirements tables and measure over-selection/omission**, rather than copying this simulator as a weaving mechanism.
 
-## 12. Độ chính xác còn thay đổi khi mã tiến hóa
+## 12. Precision Also Shifts as Code Evolves
 
-Một pointcut có thể đúng hoàn toàn hôm nay nhưng lệch sau một lần refactor.
+A pointcut that is completely accurate today can drift after one refactor.
 
-### 12.1. Thêm phương thức mới
+### 12.1. Adding New Methods
 
-Ban đầu `*Service.*(..)` bao phủ đúng các thao tác cần đo. Sau đó một kỹ sư thêm `DebugService.dumpRawState()`. Mẫu có thể tự chọn luôn phương thức mới, dù người viết chính sách chưa xem xét. Đây là **FP do mở rộng phạm vi tự động**.
+Initially `*Service.*(..)` covers the exact operations to measure. Later an engineer adds `DebugService.dumpRawState()`. The pattern can automatically select the new method without policy review. That is an **FP from automatic scope expansion**.
 
-Với danh sách tường minh, phương thức mới `InventoryService.adjustStock()` cần audit có thể bị bỏ qua. Đây là **FN do thiếu cập nhật**.
+With an explicit list, a new `InventoryService.adjustStock()` requiring auditing can be skipped. That is an **FN from missing updates**.
 
-### 12.2. Đổi tên hoặc di chuyển package
+### 12.2. Renaming or Moving Packages
 
-Một phương thức chuyển từ `com.example.business` sang `com.example.internal` có thể không còn khớp mẫu cũ, dù chức năng nghiệp vụ không đổi. Ngược lại, đổi tên một helper thành `*Service` có thể khiến nó bị áp dụng advice. Vì vậy việc refactor nên được xem như một thay đổi **có thể ảnh hưởng tới tập chọn**.
+Moving a method from `com.example.business` to `com.example.internal` can stop it from matching an old pattern even though business behavior did not change. Conversely, renaming a helper to `*Service` can cause advice to apply to it. Refactors should therefore be treated as changes **capable of altering the selected set**.
 
-### 12.3. Overload, override và phân cấp kiểu
+### 12.3. Overloading, Overriding, and Type Hierarchies
 
-Một mẫu cho `save(..)` có thể tự chọn overload mới `save(List<Item>)` dù chỉ overload `save(Item)` thuộc chính sách. Mẫu theo kiểu `BaseService+` có thể bao phủ subtype được thêm mới.
+A pattern for `save(..)` can automatically pick up a new `save(List<Item>)` overload even when only `save(Item)` belongs to the policy. A `BaseService+` type pattern can cover newly added subtypes.
 
-Với override, interface và phương thức sinh từ compiler, cách nhận diện declaring type và annotation có thể khác nhau theo mô hình AOP. Không nên suy từ chữ ký nhìn trong source rằng mọi cơ chế interception đều chọn cùng một điểm.
+With overrides, interfaces, and compiler-generated methods, declaring type and annotation recognition can differ across AOP models. Do not infer from source signatures that every interception mechanism selects the exact same points.
 
-### 12.4. Từ truy vết tĩnh tới kiểm thử hồi quy
+### 12.4. From Static Tracing to Regression Tests
 
-Muốn giảm rủi ro, nên có một báo cáo hoặc phép kiểm tra tái tạo được danh sách các join point khớp với pointcut quan trọng sau mỗi thay đổi. Khi số điểm thay đổi, nhóm phát triển phải thấy được điểm nào được thêm/bỏ và vì sao.
+To reduce risk, maintain a reproducible report or check listing join points matched by critical pointcuts after each change. Whenever point counts shift, the team should see which points were added/removed and why.
 
-Cần phân biệt việc so sánh **danh sách tĩnh** với việc xác minh **đường chạy thực tế**. Cả hai hữu ích vì một công cụ chỉ chặn lời gọi qua proxy có thể bỏ qua những đường gọi dù mẫu chữ ký khớp.
+Distinguish comparing **static lists** from verifying **actual runtime paths**. Both are helpful because a tool intercepting only proxy calls can still miss call paths even when signature patterns match.
 
-## 13. Khi nào chọn ngắn, khi nào chọn rõ từng điểm?
+## 13. When to Choose Short Patterns vs. Point-by-Point Explicitness?
 
-Không có công thức áp dụng chung. Có thể dựa vào **mức độ tác động** của advice:
+There is no one-size-fits-all formula. You can guide decisions by the **impact level** of advice:
 
-### 13.1. Chính sách quan sát kỹ thuật, chi phí thấp
+### 13.1. Low-Cost Technical Observation Policies
 
-Ví dụ đo thời gian hoặc đếm số lần gọi. Một mẫu tương đối rộng có thể hữu ích nếu:
+For instance, timing or call counting. A relatively broad pattern can be practical if:
 
-- Những điểm bổ sung không làm đổi kết quả hoặc ngoại lệ.
-- Overhead đã được đo và chấp nhận.
-- Dữ liệu nhạy cảm không bị log tự động.
-- Có khả năng loại trừ những hot path hoặc vùng mã đặc biệt.
-- Thêm phương thức mới được theo dõi trong báo cáo coverage.
+- Extra matched points do not alter return values or exceptions.
+- Overhead has been measured and accepted.
+- Sensitive data is not logged automatically.
+- Hot paths or special code areas can be excluded.
+- Newly added methods are tracked in coverage reports.
 
-Điều này **không có nghĩa** logging luôn an toàn: ghi tham số nhạy cảm, gọi `toString()` trên đối tượng lớn hoặc ghi log I/O nặng vẫn có thể tạo rủi ro.
+This **does not mean** logging is always safe: logging sensitive arguments, calling `toString()` on large objects, or heavy I/O logging can still create risks.
 
-### 13.2. Chính sách có tác động hành vi hoặc kiểm soát
+### 13.2. Behavior-Altering or Control Policies
 
-Với advice có thể từ chối thao tác, đổi kết quả/ngoại lệ, khởi tạo giao dịch hoặc thử lại, cần ưu tiên ranh giới có chủ đích và khả năng kiểm chứng:
+For advice that can reject operations, alter return values/exceptions, initiate transactions, or retry, prioritize intentional boundaries and verifiability:
 
-- Tập các thao tác được phê duyệt rõ ràng.
-- Định nghĩa những đường vào bắt buộc.
-- Kiểm thử FP và FN nghiêm ngặt.
-- Xác minh thứ tự khi nhiều aspect cùng khớp.
-- Đánh giá side effect nếu advice gọi lại phần nghiệp vụ.
-- Kiểm chứng hoạt động đúng trên cơ chế weaving thực tế, nhất là lời gọi nội bộ và các đường vào khác.
+- An explicitly approved set of operations.
+- Defined mandatory entry paths.
+- Strict FP and FN testing.
+- Verified ordering when multiple aspects match together.
+- Side-effect assessment if advice re-invokes business logic.
+- Verification on the actual weaving mechanism, especially internal self-calls and alternate entry paths.
 
-Một pointcut “đủ ngắn để nhớ” nhưng không thể giải thích bằng chính sách là điểm bắt đầu của rủi ro.
+A pointcut "short enough to memorize" yet unexplainable in policy terms is the starting point of risk.
 
-## 14. Tách độ phức tạp biểu thức khỏi độ phức tạp vận hành
+## 14. Separating Expression Complexity from Operational Complexity
 
-Giả sử hai thiết kế:
+Compare two designs:
 
-**Thiết kế A:** một biểu thức wildcard duy nhất, không có quy trình xác minh tự động. Người mới đọc chỉ biết nó chọn các lớp có hậu tố `Service`.
+**Design A:** one single wildcard expression, with no automated verification process. A new reader only knows it picks classes ending in `Service`.
 
-**Thiết kế B:** named pointcut `auditedOperations`, tập được chọn xác định bằng dấu đánh dấu có tài liệu, có kiểm thử bảo đảm các thao tác thuộc danh sách yêu cầu được gắn dấu và được weaving.
+**Design B:** named pointcut `auditedOperations`, whose selected set is defined by documented markers, with tests ensuring operations on the required list carry the marker and are woven.
 
-B có thể viết dài hơn về tổng hệ thống, nhưng **dễ kiểm chứng**. Ngược lại, với một chương trình chỉ có hai phương thức cố định, danh sách tường minh có thể thực tế hơn cả metadata và kiểm thử phức tạp.
+B may involve more lines across the system, yet it is **easy to verify**. Conversely, for a tiny program with only two fixed methods, an explicit list can be more practical than metadata plus complex tests.
 
-Một “biểu thức tối ưu” là biểu thức giảm **chi phí hiểu và duy trì toàn bộ chính sách**, không đơn thuần giảm độ dài chuỗi pointcut.
+An "optimal expression" is one that lowers **the cost of understanding and maintaining the entire policy**, not merely shrinking pointcut string length.
 
-### 14.1. Bốn câu hỏi khi review
+### 14.1. Four Questions During Code Review
 
-1. **Ý định:** ta muốn chọn nhóm thao tác nào, theo quy tắc nghiệp vụ hay kỹ thuật nào?
-2. **Phạm vi:** biểu thức chọn những điểm nào hôm nay, và sẽ tự chọn những điểm nào khi thêm mã?
-3. **Bỏ sót:** điểm nào phải chạy advice nhưng không nằm trong tập chọn?
-4. **Chứng cứ:** bảng ca kiểm thử và kết quả weaving/runtime nào chứng minh hai câu trả lời trên?
+1. **Intent:** which operation group are we targeting, under which business or technical rule?
+2. **Scope:** which points does the expression select today, and which will it automatically pick up as code is added?
+3. **Omissions:** which points must run advice yet lie outside the selected set?
+4. **Evidence:** which test table and weaving/runtime results prove the two answers above?
 
-Nếu không trả lời được, nên thay đổi ranh giới hoặc bổ sung chứng cứ trước khi rút ngắn biểu thức.
+If these cannot be answered, adjust boundaries or add evidence before shortening expressions.
 
-## 15. Quy trình thiết kế một pointcut có phạm vi chính xác
+## 15. Process for Designing a Scope-Accurate Pointcut
 
-### Bước 1 — Viết chính sách bằng ngôn ngữ nghiệp vụ
+### Step 1 — State the Policy in Business Language
 
-Ví dụ: “Ghi audit một lần cho mỗi thao tác xác nhận thay đổi đơn hàng; không ghi audit cho các phép tính xem trước.”
+Example: "Record one audit event for each operation confirming order changes; do not audit preview calculations."
 
-Cách viết này rõ hơn “chọn `*Service` và loại `get*`”, vì nó chỉ ra **lý do** lựa chọn, không chỉ dấu hiệu tên.
+This phrasing is clearer than "select `*Service` and exclude `get*`" because it states the **reason** for selection, not just name clues.
 
-### Bước 2 — Xác định loại join point
+### Step 2 — Determine the Join Point Kind
 
-Chọn điểm method call hay method execution? Với một thao tác lồng nhau, advice cần chạy ở boundary ngoài cùng hay trên mọi lời gọi nội bộ? Loại điểm là một phần của yêu cầu.
+Choose method call or method execution? For nested operations, should advice run at the outermost boundary or on every internal call? Point kind is part of the requirement.
 
-### Bước 3 — Liệt kê tập dương tính và âm tính
+### Step 3 — List Positive and Negative Sets
 
-Ghi một danh sách độc lập:
+Write down an independent list:
 
-- Những phương thức, đường gọi hoặc thao tác **bắt buộc** có advice.
-- Những thao tác **không được** có advice.
-- Trường hợp biên: overload, subclass, helper, self-invocation, public/private, async và lỗi.
+- Methods, call paths, or operations that **must** receive advice.
+- Operations that **must not** receive advice.
+- Edge cases: overloads, subclasses, helpers, self-invocation, public/private, async, and errors.
 
-Không nhất thiết phải kiểm kê mọi method trong hệ thống, nhưng điểm quan trọng phải có chứng cứ rõ.
+You do not necessarily have to inventory every method in the system, yet critical points need explicit evidence.
 
-### Bước 4 — Chọn tiêu chí tương đối ổn định
+### Step 4 — Choose Relatively Stable Criteria
 
-Ưu tiên tiêu chí gắn với hợp đồng được quản trị: nhóm chức năng, annotation, tên kiểu/package theo convention có kiểm thử, hoặc chữ ký tường minh khi cần.
+Prefer criteria tied to governed contracts: functional groups, annotations, tested type/package conventions, or explicit signatures when needed.
 
-### Bước 5 — Viết pointcut dễ đọc
+### Step 5 — Write a Readable Pointcut
 
-Kết hợp điều kiện bằng named pointcut, ghi ngoặc `AND/OR/NOT` rõ và chú thích lý do loại trừ. Tránh kéo dài vô hạn các ngoại lệ để cứu một wildcard quá rộng; khi đó có thể cần thay đổi cách xác định ranh giới.
+Combine conditions with named pointcuts, explicit `AND/OR/NOT` parentheses, and comments explaining exclusions. Avoid piling up endless exceptions to rescue an overly broad wildcard; when that happens, revisit how the boundary is defined.
 
-### Bước 6 — Kiểm tra kết quả khớp tĩnh
+### Step 6 — Check Static Match Results
 
-Nếu công cụ hỗ trợ thống kê/danh sách điểm weaving, so sánh với tập dương và âm. Một biểu thức hợp cú pháp nhưng **không khớp điểm nào** không phải thành công.
+If the tool provides weaving stats or point lists, compare them against positive and negative sets. A syntactically valid expression that **matches zero points** is not a success.
 
-### Bước 7 — Kiểm tra đường chạy động
+### Step 7 — Check Dynamic Execution Paths
 
-Thực thi các thao tác thật và kiểm tra advice chạy đúng lúc. Đặc biệt quan tâm lời gọi qua proxy, tự gọi phương thức, lớp nạp động, ngữ cảnh đa luồng và điều kiện phụ thuộc tham số.
+Execute real operations and verify advice runs at the right times. Pay special attention to proxy calls, self-calls, dynamically loaded classes, multithreaded contexts, and argument-dependent conditions.
 
-### Bước 8 — Đo overhead và kiểm soát thay đổi
+### Step 8 — Measure Overhead and Control Changes
 
-Với hot path, đo tần suất và chi phí advice; với chính sách quan trọng, bảo đảm các lần thay đổi source và weaving làm chạy lại kiểm thử coverage. Đừng cố loại hết FP bằng điều kiện runtime rất tốn kém mà không đo tác động.
+On hot paths, measure advice frequency and cost; for critical policies, ensure source and weaving changes re-run coverage tests. Do not try to eliminate every FP with expensive runtime checks without measuring impact.
 
-## 16. Những ca kiểm thử nên có
+## 16. Test Cases You Should Have
 
-| Ca | Mục tiêu | Lỗi phát hiện |
+| Case | Goal | Bug Caught |
 | --- | --- | --- |
-| Phương thức thuộc tập bắt buộc | Advice chạy đúng một lần tại boundary quy định | FN |
-| Phương thức ngoài chính sách | Advice không chạy | FP |
-| Overload mới | Chọn đúng chữ ký/kiểu tham số | FN hoặc FP do `(..)` |
-| Thêm lớp cùng hậu tố tên | Không mở phạm vi trái ý | FP do wildcard |
-| Đổi package/rename | Phạm vi vẫn phản ánh hợp đồng | FN/FP khi refactor |
-| Lời gọi nội bộ | Chạy đúng theo cơ chế weaving đã chọn | FN ở proxy boundary |
-| Hai aspect cùng chọn | Thứ tự và tác động đúng | Sai ngữ nghĩa dù điểm khớp |
-| Ngoại lệ từ nghiệp vụ | Advice giữ/đổi lỗi theo hợp đồng | Nuốt hoặc che lỗi |
-| Nhiều invocation đồng thời | Trạng thái theo lần gọi độc lập | Nhiễu context |
-| Phương thức trả future | Đo đúng ranh giới kết thúc | Nhầm method return với task completion |
+| Method in mandatory set | Advice runs exactly once at defined boundary | FN |
+| Out-of-policy method | Advice does not run | FP |
+| New overload | Selects right signature/parameter types | FN or FP due to `(..)` |
+| Adding class with same name suffix | Does not widen scope against intent | FP from wildcard |
+| Package move / rename | Scope still reflects contract | FN/FP on refactor |
+| Internal self-call | Behaves per chosen weaving mechanism | FN at proxy boundary |
+| Two aspects matching together | Correct order and effects | Semantic bug despite right point |
+| Business exception | Advice preserves/transforms error per contract | Swallowed or masked error |
+| Concurrent invocations | Per-call state stays independent | Context bleed |
+| Method returning a future | Measures proper completion boundary | Confusing method return with task completion |
 
-**Một bài kiểm thử chỉ xác nhận advice đã chạy ở ít nhất một nơi là chưa đủ.** Cần chứng minh những nơi không mong muốn không bị ảnh hưởng và những đường bắt buộc không bỏ sót.
+**A test confirming merely that advice ran in at least one place is insufficient.** Prove unwanted places stay unaffected and mandatory paths are not missed.
 
-## 17. Các sai lầm thường gặp
+## 17. Common Mistakes
 
-**“Biểu thức ngắn hơn tức là pointcut tốt hơn.”** Sai. Độ ngắn không đo được FP/FN, khả năng bảo trì hoặc hậu quả khi aspect chạy sai.
+**"A shorter expression means a better pointcut."** False. Brevity does not measure FP/FN, maintainability, or consequences when an aspect misfires.
 
-**“Dùng wildcard thật rộng để chắc chắn không bỏ sót.”** Có thể tăng recall nhưng tạo FP lớn. Với advice có tác dụng phụ, lỗi chọn thừa nguy hiểm.
+**"Use really broad wildcards to guarantee nothing is missed."** May raise recall yet creates large FPs. With side-effecting advice, over-selection errors are dangerous.
 
-**“Liệt kê mọi tên phương thức sẽ không bao giờ sai.”** Danh sách vẫn có thể thiếu phương thức mới, khớp quá rộng do overload hoặc sai loại join point.
+**"Listing every method name can never go wrong."** Lists can still miss new methods, overmatch via overloads, or target the wrong join point kind.
 
-**“`*Service` bảo đảm toàn bộ phương thức là nghiệp vụ.”** Không. Tên kiểu chỉ là quy ước; các helper hoặc thao tác quản trị có thể nằm trong cùng lớp.
+**"`*Service` guarantees all methods are business operations."** No. Type names are just conventions; helpers or admin operations can live in the same class.
 
-**“Annotation khiến phạm vi đúng tuyệt đối.”** Không. Dấu có thể thiếu, thừa, bị khai báo ở vị trí không được công cụ nhận diện hoặc không được weaving trên một đường chạy.
+**"Annotations make scope 100% accurate."** No. Markers can be missing, extra, declared where the tool does not inspect them, or left unwoven along an execution path.
 
-**“Chỉ cần kiểm thử kết quả trả về.”** Chưa đủ. Advice có thể chạy thừa mà không đổi giá trị nhưng gây log nhạy cảm, overhead hoặc thứ tự sai.
+**"Only testing return values is enough."** Not enough. Advice can run redundantly without changing return values yet cause sensitive logging, overhead, or wrong ordering.
 
-**“Pointcut khớp trên lý thuyết thì advice luôn chạy.”** Sai. Cần đúng mô hình join point, phạm vi weaving, đường gọi và điều kiện động.
+**"If a pointcut matches in theory, advice always runs."** False. You need the right join point model, weaving scope, call paths, and dynamic conditions.
 
-**“Mọi điểm được chọn đều tốn chi phí ngang nhau.”** Sai. Tần suất invocation, mức độ nóng, loại advice và chi phí đánh giá điều kiện có thể khác nhau rất lớn.
+**"Every selected point costs the same."** False. Invocation frequency, hotness, advice type, and condition-evaluation cost can vary enormously.
 
-**“Loại `get*` có nghĩa đã loại các thao tác chỉ đọc.”** Không thể suy luận ngữ nghĩa nghiệp vụ từ tiền tố; một phương thức có thể có side effect dù tên bắt đầu bằng `get`.
+**"Excluding `get*` means read-only operations are excluded."** You cannot infer business semantics from prefixes; a method can have side effects even if named `get...`.
 
-## 18. Bài tập tự đánh giá
+## 18. Self-Assessment Exercises
 
-**Bài 1.** Tập bắt buộc gồm bốn phương thức. Pointcut A chọn cả bốn cộng sáu phương thức khác. Hãy tính precision và recall.
+**Exercise 1.** The mandatory set contains four methods. Pointcut A selects all four plus six others. Calculate precision and recall.
 
-Có `TP=4`, `FP=6`, `FN=0`; precision bằng `4/10 = 0,40`, recall bằng `4/4 = 1,00`. Mẫu bao phủ đủ nhưng chọn thừa.
+`TP=4`, `FP=6`, `FN=0`; precision equals `4/10 = 0.40`, recall equals `4/4 = 1.00`. The pattern achieves full coverage yet over-selects.
 
-**Bài 2.** Pointcut B chỉ chọn ba trong bốn phương thức bắt buộc và không chọn thừa. Nó tốt hơn pointcut A không?
+**Exercise 2.** Pointcut B selects only three of the four mandatory methods with zero extras. Is it better than pointcut A?
 
-Precision của B bằng `1,00`, recall bằng `3/4 = 0,75`. Không thể quyết định chỉ bằng một con số; phải xem **hậu quả bỏ sót** và **hậu quả chọn thừa** theo chính sách. Nếu bốn phương thức đều bắt buộc kiểm toán, FN có thể không chấp nhận được.
+B's precision is `1.00` and recall is `3/4 = 0.75`. You cannot decide from one number alone; weigh **omission consequences** against **over-selection consequences** per policy. If all four methods require mandatory auditing, an FN may be unacceptable.
 
-**Bài 3.** Một biểu thức `*Service.*(..)` bất ngờ áp dụng advice cho helper mới. Nên sửa thế nào?
+**Exercise 3.** A `*Service.*(..)` expression unexpectedly applies advice to a new helper. How should it be fixed?
 
-Trước hết xác định helper có thuộc chính sách không, sau đó chọn ranh giới thích hợp: kiểu/package chính xác hơn, một dấu metadata được quản trị, named pointcut có điều kiện hợp lý hoặc danh sách điểm tường minh. Thêm ca âm tính để tránh tái phát.
+First determine whether the helper belongs to the policy, then pick an appropriate boundary: more exact type/package, a governed metadata marker, a named pointcut with sound conditions, or an explicit point list. Add negative test cases to prevent recurrence.
 
-**Bài 4.** Một mẫu hẹp chỉ chọn `save(String)`, nhưng chương trình thêm `save(List<Item>)` cũng cần kiểm toán. Vì sao có FN?
+**Exercise 4.** A narrow pattern selects only `save(String)`, yet the program adds `save(List<Item>)` which also needs auditing. Why did an FN happen?
 
-Mẫu ràng buộc chữ ký cũ; overload mới chưa thuộc tập khớp. Nếu muốn cả hai, sửa pointcut theo yêu cầu và kiểm thử, không mặc định mở thành `save(..)` nếu các overload khác có ý nghĩa khác.
+The pattern constrained the old signature; the new overload is not in the matched set. If both are wanted, update the pointcut per requirements and test, rather than blindly opening to `save(..)` if other overloads carry different meanings.
 
-**Bài 5.** Pointcut chọn đúng `checkout()` theo chữ ký nhưng một đường gọi không chạy advice. Cần kiểm tra gì?
+**Exercise 5.** A pointcut matches `checkout()` by signature, yet one call path runs no advice. What must be checked?
 
-Kiểm tra join point là call hay execution, phạm vi weaving, lời gọi có đi qua proxy không, điều kiện động có khớp không và advice bao ngoài có chặn chuyển tiếp không. Đó có thể là **lỗi coverage runtime** dù mẫu chữ ký đúng.
+Check whether the join point is call or execution, weaving scope, whether the call passes through a proxy, whether dynamic conditions match, and whether outer advice blocks proceeding. It can be a **runtime coverage bug** despite a correct signature pattern.
 
-**Bài 6.** Một chính sách logging có precision cao nhưng khiến ứng dụng chậm. Có mâu thuẫn không?
+**Exercise 6.** A logging policy has high precision yet slows the application down. Is there a contradiction?
 
-Không. Precision đo tỷ lệ chọn đúng, không đo **tần suất** các join point hay chi phí của advice. Một điểm được chọn đúng nhưng cực kỳ nóng vẫn có thể chiếm nhiều tài nguyên.
+No. Precision measures selection accuracy, not join point **frequency** or advice cost. An accurately selected yet extremely hot point can still consume substantial resources.
 
-## 19. Những nguyên tắc thực hành đáng giữ
+## 19. Practical Principles Worth Keeping
 
-1. **Bắt đầu từ chính sách, không bắt đầu từ wildcard.** Xác định tập cần can thiệp độc lập với biểu thức.
-2. **Xác định loại join point và phạm vi weaving.** Một mẫu tĩnh đúng chưa bảo đảm mọi đường chạy được bao phủ.
-3. **Tối ưu cả chọn đúng lẫn tránh chọn nhầm.** Luôn kiểm tra TP, FP, FN theo mức độ rủi ro.
-4. **Ưu tiên ranh giới có ý nghĩa và được quản trị.** Annotation, package convention và danh sách tường minh đều cần kiểm chứng.
-5. **Giữ biểu thức dễ giải thích.** Dùng điều kiện và named pointcut rõ ràng thay vì chỉ cố tiết kiệm ký tự.
-6. **Xem refactor là thay đổi có thể ảnh hưởng chính sách.** So sánh tập điểm được chọn trước/sau khi thay đổi.
-7. **Đo chi phí runtime.** Số join point tĩnh không phản ánh hoàn toàn overhead của advice.
-8. **Bảo vệ hành vi nghiệp vụ.** Với advice có thể ngăn, thử lại hoặc đổi lỗi, phạm vi sai có thể tạo side effect nghiêm trọng.
+1. **Start from policy, not from wildcards.** Define the target interception set independently of expressions.
+2. **Identify join point kind and weaving scope.** A right static pattern does not guarantee all runtime paths are covered.
+3. **Optimize both hitting targets and avoiding false hits.** Always weigh TP, FP, and FN against risk level.
+4. **Prefer meaningful, governed boundaries.** Annotations, package conventions, and explicit lists all require verification.
+5. **Keep expressions explainable.** Use clear conditions and named pointcuts instead of merely trying to save characters.
+6. **Treat refactors as policy-impacting changes.** Compare selected point sets before and after changes.
+7. **Measure runtime cost.** Static join point counts do not fully reflect advice overhead.
+8. **Protect business behavior.** For advice that can block, retry, or alter errors, wrong scope can trigger severe side effects.
 
-Một pointcut tốt là pointcut có **ranh giới đúng, có thể giải thích, kiểm thử được và ổn định đủ lâu trước thay đổi mã**. Độ ngắn chỉ là một thuộc tính phụ trợ. Giá trị thật của biểu thức đến từ khả năng biểu đạt đúng chính sách và chứng minh được điều gì sẽ xảy ra tại các join point khi hệ thống vận hành.
+A good pointcut has **accurate boundaries, explainability, testability, and reasonable stability across code changes**. Conciseness is merely a secondary trait. An expression's real value comes from accurately expressing policy and proving what happens at join points when the system runs.

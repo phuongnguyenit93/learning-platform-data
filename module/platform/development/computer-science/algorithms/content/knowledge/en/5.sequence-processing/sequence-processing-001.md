@@ -1,70 +1,70 @@
-# Duyệt một lần với trạng thái tích lũy
+# Single-Pass Scan with Accumulated State
 
-## 1. Ý tưởng cốt lõi
+## 1. Core Idea
 
-Nhiều bài toán xử lý dãy không cần lưu toàn bộ kết quả trung gian hay duyệt đi duyệt lại các phần tử. Ta có thể đi từ trái sang phải, **mỗi phần tử đúng một lần**, đồng thời giữ một lượng thông tin đã được rút gọn từ phần tiền tố đã xem. Thông tin đó gọi là **trạng thái tích lũy** (accumulated state).
+Many sequence processing problems do not require storing all intermediate results or repeatedly scanning elements. We can scan from left to right, visiting **each element exactly once**, while maintaining a compact summary of the prefix seen so far. That information is called **accumulated state**.
 
-Ví dụ: để biết tổng, giá trị nhỏ nhất, giá trị lớn nhất và số phần tử chẵn của một dãy, tại thời điểm đọc phần tử mới x, chỉ cần cập nhật:
+For example, to find the sum, minimum value, maximum value, and number of even elements in a sequence, at the moment we read a new element `x`, we only need to update:
 
-- total ← total + x;
-- minimum ← min(minimum, x);
-- maximum ← max(maximum, x);
-- evenCount ← evenCount + 1 nếu x chẵn.
+- `total` ← `total + x`;
+- `minimum` ← `min(minimum, x)`;
+- `maximum` ← `max(maximum, x)`;
+- `evenCount` ← `evenCount + 1` if `x` is even.
 
-Không cần tạo một mảng tổng trung gian. Sau khi đọc n phần tử, trạng thái chứa kết quả cuối cùng.
+There is no need to create an intermediate sum array. After reading `n` elements, the state holds the final result.
 
-Hình dung luồng xử lý:
+Visualizing the processing flow:
 
 ~~~text
-Dãy:           x0        x1        x2                 x(n-1)
+Sequence:      x0        x1        x2                 x(n-1)
                |         |         |                     |
-Trạng thái:  S0 -> update(S0,x0) -> ... -> update(...,x(n-1))
+State:       S0 -> update(S0,x0) -> ... -> update(...,x(n-1))
                                                    |
                                                    v
-                                              Kết quả
+                                                 Result
 ~~~
 
-Đây thường được gọi là **single pass**, **one-pass scan**, **running accumulation** hoặc **fold/reduce** khi phép cập nhật có dạng phù hợp. Điểm then chốt không chỉ là có một vòng for mà là biết **giữ đủ thông tin về phần quá khứ** để xử lý phần tương lai, không phải đọc lại những gì đã đi qua.
+This is commonly called a **single pass**, **one-pass scan**, **running accumulation**, or **fold/reduce** when the update operation has the appropriate form. The key point is not merely having a single `for` loop, but knowing how to **keep enough information about the past** to process the future without re-reading what has already been passed.
 
-## 2. Hợp đồng đầu vào, đầu ra và trạng thái
+## 2. Input, Output, and State Contract
 
-Trước khi thiết kế phép duyệt, xác định:
+Before designing the scan, determine:
 
-1. **Đầu vào:** dãy chứa kiểu gì, số phần tử n, thứ tự có ý nghĩa không, có thể rỗng hay null không, dữ liệu có thể trùng hoặc âm không?
-2. **Đầu ra:** cần một số, một chỉ số, một đoạn [l, r), một tập giá trị hay nhiều thống kê? Nếu có nhiều lời giải tốt ngang nhau, chọn lời giải nào?
-3. **Trạng thái:** sau khi duyệt tiền tố a[0..i), ta cần biết những gì để xử lý a[i] mà không quay lại?
-4. **Khởi tạo:** trạng thái khi chưa xem phần tử nào, hoặc sau phần tử đầu tiên, là gì?
-5. **Chuyển trạng thái:** với giá trị x mới, cập nhật trạng thái như thế nào?
-6. **Bất biến:** sau mỗi bước, từng biến trong trạng thái phải có ý nghĩa chính xác nào?
-7. **Kết thúc:** biến nào chính là đáp án, cần chuyển đổi hay kiểm tra bổ sung không?
+1. **Input:** what type does the sequence hold, how many elements `n`, does order matter, can it be empty or `null`, can the data contain duplicates or negative numbers?
+2. **Output:** is a single number, an index, a half-open range `[l, r)`, a set of values, or multiple statistics needed? If there are multiple equally good solutions, which one should be chosen?
+3. **State:** after scanning the prefix `a[0..i)`, what do we need to know to process `a[i]` without going back?
+4. **Initialization:** what is the state before any element is seen, or after the first element?
+5. **State transition:** given a new value `x`, how is the state updated?
+6. **Invariant:** after each step, what exact meaning must each variable in the state hold?
+7. **Termination:** which variable is the final answer, and is any conversion or extra check needed?
 
-Định nghĩa hình thức đơn giản: S₀ là trạng thái ban đầu, và với i từ 0 đến n−1,
+Simple formal definition: $S_0$ is the initial state, and for `i` from `0` to `n - 1`,
 
 ~~~text
 S(i+1) = update(S(i), a[i])
 answer = finish(S(n))
 ~~~
 
-Nếu số thao tác của update và finish đều O(1), thời gian O(n); nếu trạng thái có số biến cố định, bộ nhớ phụ O(1). **Một vòng lặp không tự động bảo đảm O(n)**: nếu mỗi lần cập nhật lại sắp xếp, sao chép hoặc quét cả tiền tố, tổng thời gian có thể lớn hơn O(n).
+If the number of operations in `update` and `finish` is O(1), the time complexity is O(n); if the state has a fixed number of variables, the auxiliary space is O(1). **A single loop does not automatically guarantee O(n)**: if each update sorts, copies, or scans the entire prefix again, total time can exceed O(n).
 
-Đối với xử lý trực tuyến (online), phần tử có thể đến lần lượt mà không cần biết toàn bộ dãy từ trước. Một thuật toán một lượt và bộ nhớ nhỏ thường thích hợp với luồng dữ liệu; tuy nhiên không phải mọi bài toán đều có thể trả lời chính xác bằng số biến cố định.
+For online processing, elements may arrive one by one without knowing the entire sequence in advance. A single-pass algorithm with small memory is often well-suited for data streams; however, not every problem can be answered accurately using a fixed number of variables.
 
-## 3. Ví dụ cơ bản: tích lũy nhiều thống kê
+## 3. Basic Example: Accumulating Multiple Statistics
 
-Cho dãy a khác null và không rỗng. Hãy trả về tổng, phần tử nhỏ nhất, lớn nhất, số lượng số chẵn và chỉ số đầu tiên của số chẵn (nếu không có thì −1).
+Given a non-null, non-empty sequence `a`. Return the sum, minimum element, maximum element, number of even elements, and the first index of an even element (or `-1` if none exists).
 
-Một trạng thái đủ gồm:
+A sufficient state consists of:
 
-| Biến | Ý nghĩa sau khi đã đọc ít nhất một phần tử |
+| Variable | Meaning after reading at least one element |
 | --- | --- |
-| sum | Tổng các giá trị trong tiền tố đã đọc |
-| min | Giá trị nhỏ nhất trong tiền tố |
-| max | Giá trị lớn nhất trong tiền tố |
-| evenCount | Số phần tử chẵn trong tiền tố |
-| firstEvenIndex | Chỉ số nhỏ nhất có phần tử chẵn; −1 nếu chưa gặp |
-| i | Chỉ số phần tử đang xử lý |
+| `sum` | Sum of values in the prefix read so far |
+| `min` | Minimum value in the prefix |
+| `max` | Maximum value in the prefix |
+| `evenCount` | Number of even elements in the prefix |
+| `firstEvenIndex` | Smallest index with an even element; `-1` if none encountered yet |
+| `i` | Index of the element currently being processed |
 
-Dùng tổng kiểu long để không tràn số nguyên 32-bit khi cộng nhiều phần tử kiểu int. Khởi tạo min và max từ phần tử đầu tiên, không khởi tạo chúng bằng 0: nếu mảng toàn số dương thì min=0 sẽ sai; nếu mảng toàn số âm thì max=0 sẽ sai.
+Use a `long` sum so 32-bit integer overflow does not occur when adding many `int` elements. Initialize `min` and `max` from the first element, not to `0`: if the array contains only positive numbers, `min = 0` would be wrong; if the array contains only negative numbers, `max = 0` would be wrong.
 
 ~~~text
 sum = 0
@@ -78,15 +78,15 @@ for i = 0 .. n-1:
     sum = sum + x
     min = min(min, x)
     max = max(max, x)
-    if x là số chẵn:
+    if x is even:
         evenCount = evenCount + 1
         if firstEvenIndex == -1:
             firstEvenIndex = i
 ~~~
 
-Ví dụ với a = [3, −2, 5, −7, 4, 4, −1]:
+Example with `a = [3, −2, 5, −7, 4, 4, −1]`:
 
-| Bước | x | sum | min | max | evenCount | firstEvenIndex |
+| Step | x | sum | min | max | evenCount | firstEvenIndex |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 0 | 3 | 3 | 3 | 3 | 0 | −1 |
 | 1 | −2 | 1 | −2 | 3 | 1 | 1 |
@@ -96,83 +96,83 @@ Ví dụ với a = [3, −2, 5, −7, 4, 4, −1]:
 | 5 | 4 | 7 | −7 | 5 | 3 | 1 |
 | 6 | −1 | 6 | −7 | 5 | 3 | 1 |
 
-Đầu ra là tổng 6, min −7, max 5, ba số chẵn và chỉ số số chẵn đầu tiên là 1 (đếm từ 0). Một lần duyệt đủ để tính đồng thời cả năm đại lượng; không nhất thiết phải có năm vòng lặp.
+The output is sum `6`, min `−7`, max `5`, three even numbers, and the first even index is `1` (0-based). One pass suffices to compute all five quantities simultaneously; five separate loops are unnecessary.
 
-**Bất biến:** sau khi xử lý xong vị trí i, sum bằng tổng a[0] + ... + a[i]; min/max là cực trị đúng của a[0..i]; evenCount đếm đúng các phần tử chẵn trong a[0..i]; firstEvenIndex là chỉ số nhỏ nhất thỏa điều kiện trong tiền tố hoặc −1. Phép cập nhật dựa trên giá trị cũ và a[i] giữ đúng từng mệnh đề, nên khi i=n−1, đó là các thống kê của toàn dãy.
+**Invariant:** after finishing position `i`, `sum` equals `a[0] + ... + a[i]`; `min`/`max` are the exact extrema of `a[0..i]`; `evenCount` accurately counts the even elements in `a[0..i]`; `firstEvenIndex` is the smallest index satisfying the condition in the prefix or `−1`. The update based on the old values and `a[i]` preserves each clause, so when `i = n − 1`, these are the statistics of the entire sequence.
 
-## 4. Thiết kế trạng thái: đủ thông tin, ít thông tin thừa
+## 4. State Design: Enough Information, Minimal Redundancy
 
-Để tìm được trạng thái tốt, hãy hỏi: “Nếu không được nhìn lại các phần tử đã đi qua, cần nhớ điều gì để quyết định khi gặp phần tử kế tiếp?”
+To find a good state, ask: "If I cannot look back at elements already passed, what do I need to remember to make decisions when encountering the next element?"
 
-Một vài mẫu thường gặp:
+Some common patterns:
 
-| Bài toán | Trạng thái tích lũy | Cập nhật khi gặp x | Bộ nhớ phụ |
+| Problem | Accumulated state | Update upon seeing `x` | Auxiliary space |
 | --- | --- | --- | --- |
-| Tổng toàn dãy | sum | sum += x | O(1) |
-| Đếm phần tử thỏa điều kiện P | count | Nếu P(x) thì count++ | O(1) |
-| Giá trị nhỏ nhất và vị trí đầu tiên | min, index | Nếu x < min thì ghi min, index | O(1) |
-| Trung bình số học | long sum, count | sum += x; count++ rồi chia khi kết thúc | O(1), với int và tổng phù hợp |
-| Dãy con tăng liên tiếp dài nhất | currentLength, bestLength, previous | So sánh x với previous, tăng hoặc đặt lại currentLength | O(1) |
-| Tổng đoạn con liên tiếp lớn nhất | bestEndingHere, bestSoFar | Mở rộng hoặc bắt đầu lại đoạn kết thúc ở x | O(1) |
-| Tần suất mỗi giá trị phân biệt | Bảng đếm theo khóa | Tăng bộ đếm ứng với x | O(k) với k khóa khác nhau |
+| Total sum of sequence | `sum` | `sum += x` | O(1) |
+| Count elements satisfying condition P | `count` | If `P(x)` then `count++` | O(1) |
+| Minimum value and its first position | `min`, `index` | If `x < min` then record `min`, `index` | O(1) |
+| Arithmetic mean | `long sum`, `count` | `sum += x; count++`, then divide at the end | O(1), with `int` and bounded sum |
+| Longest contiguous increasing subarray | `currentLength`, `bestLength`, `previous` | Compare `x` with `previous`, increment or reset `currentLength` | O(1) |
+| Maximum contiguous subarray sum | `bestEndingHere`, `bestSoFar` | Extend or restart the segment ending at `x` | O(1) |
+| Frequency of each distinct value | Key-based count map | Increment the counter for `x` | O(k) for `k` distinct keys |
 
-**Không phải trạng thái nào cũng O(1) bộ nhớ.** Với bài toán tần suất của các giá trị chưa biết trước, một Map có thể tăng đến O(k), k ≤ n. Nếu cần lưu tất cả tổng tiền tố để trả lời nhanh nhiều truy vấn đoạn [l, r), ta thường tạo mảng prefixSum O(n) bộ nhớ. Nếu chỉ cần tổng toàn dãy hoặc một tổng đang chạy, biến sum O(1) là đủ.
+**Not every state uses O(1) space.** For the frequency of unknown values, a `Map` can grow to O(k), where `k ≤ n`. If all prefix sums must be stored to quickly answer many range queries `[l, r)`, we usually build a `prefixSum` array using O(n) space. If only the total sum or a running sum is needed, a single `sum` variable in O(1) suffices.
 
-**Đừng giữ thiếu thông tin:** chỉ lưu tổng không đủ để tìm vị trí số chẵn đầu tiên; cần thêm chỉ số đầu tiên hoặc thông tin tương đương. Ngược lại, lưu cả tiền tố khi chỉ cần tổng là dư thừa. Thiết kế trạng thái chính là tìm một bản tóm tắt của quá khứ **đủ để bảo toàn các quyết định trong tương lai**.
+**Do not keep too little information:** storing only the sum is insufficient to find the position of the first even number; you must add the first index or equivalent information. Conversely, storing the entire prefix when only the sum is needed is wasteful. Designing state means finding a summary of the past that is **sufficient to preserve future decisions**.
 
-## 5. Trường hợp phức tạp hơn: tổng đoạn con liên tiếp lớn nhất
+## 5. A More Complex Case: Maximum Contiguous Subarray Sum
 
-Bài toán: cho mảng int không rỗng, tìm **đoạn con liên tiếp, không rỗng**, có tổng lớn nhất. Trả về tổng và ranh giới nửa mở [from, toExclusive), tức phần tử cuối là toExclusive−1.
+Problem: given a non-empty `int` array, find a **contiguous, non-empty subarray** with the largest sum. Return the sum and the half-open bounds `[from, toExclusive)`, meaning the last element is `toExclusive − 1`.
 
-Cách ngây thơ có thể thử mọi cặp đầu/cuối, rồi cộng lại từng đoạn, tốn tới O(n³). Dùng tổng tiền tố, có thể tính mỗi tổng đoạn O(1) sau tiền xử lý và thử O(n²) cặp. Nhưng ta có thể làm tốt hơn bằng một lượt duyệt với **quyết định giữ hay bỏ đoạn đang nối tới phần tử trước**.
+A naive approach might try every start/end pair and sum each subarray, taking up to O(n³). Using prefix sums, each subarray sum can be computed in O(1) after preprocessing, testing O(n²) pairs. However, we can do better in a single pass by **deciding whether to extend or discard the segment ending at the previous element**.
 
-Đặt:
+Let:
 
-- endingSum: tổng lớn nhất của một đoạn con không rỗng **kết thúc chính xác tại i**;
-- endingStart: chỉ số bắt đầu đoạn tương ứng;
-- bestSum: tổng lớn nhất của mọi đoạn đã hoàn toàn nằm trong tiền tố a[0..i];
-- bestFrom, bestTo: ranh giới của đoạn đạt bestSum.
+- `endingSum`: the maximum sum of a non-empty subarray **ending exactly at `i`**;
+- `endingStart`: the starting index of that corresponding subarray;
+- `bestSum`: the maximum sum of all subarrays completely contained within the prefix `a[0..i]`;
+- `bestFrom`, `bestTo`: the bounds of the subarray achieving `bestSum`.
 
-Với phần tử hiện tại x = a[i], mọi đoạn kết thúc tại i thuộc đúng một trong hai trường hợp:
+For the current element `x = a[i]`, every subarray ending at `i` falls into exactly one of two cases:
 
-1. Bắt đầu mới tại i, tổng bằng x.
-2. Nối x vào một đoạn kết thúc tại i−1, tốt nhất là đoạn có tổng endingSum cũ, cho tổng endingSum + x.
+1. Start fresh at `i`, with sum `x`.
+2. Append `x` to a subarray ending at `i − 1`; the best such choice has the previous `endingSum`, yielding `endingSum + x`.
 
-Do đó phương trình trạng thái của thuật toán Kadane là:
+Thus the state transition equations for Kadane's algorithm are:
 
 ~~~text
 bestEndingAt(i) = max(a[i], bestEndingAt(i-1) + a[i])
 bestInPrefix(i) = max(bestInPrefix(i-1), bestEndingAt(i))
 ~~~
 
-Các giá trị ban đầu tại i=0 đều bằng a[0]. Không khởi tạo bestSum = 0 nếu **không cho phép đoạn rỗng**: với mảng [−6, −2, −5], đáp án phải là −2, không phải 0.
+The initial values at `i = 0` are all based on `a[0]`. Do not initialize `bestSum = 0` if **empty subarrays are not allowed**: for `[−6, −2, −5]`, the answer must be `−2`, not `0`.
 
-Để có kết quả xác định khi nhiều đoạn có cùng tổng, ví dụ dưới đây quy định:
+To ensure deterministic results when multiple subarrays have the same sum, the example below specifies:
 
-- Khi có hai lựa chọn cùng tổng **và cùng điểm kết thúc**, giữ đoạn bắt đầu sớm hơn (nối vào đoạn cũ).
-- Khi có nhiều đoạn tốt nhất ở các điểm kết thúc khác nhau, giữ đoạn đã tìm thấy trước đó (điểm kết thúc sớm nhất).
+- When two choices have the same sum **and the same ending position**, keep the one starting earlier (extend the previous segment).
+- When multiple optimal segments end at different positions, keep the one found earlier (earliest ending position).
 
-Những quy tắc phá hòa này là một phần của hợp đồng đầu ra; nếu hệ thống muốn ưu tiên đoạn ngắn nhất hay chỉ số bắt đầu nhỏ nhất trên toàn dãy thì phải sửa cả quy tắc và phép kiểm thử.
+These tie-breaking rules are part of the output contract; if a system requires prioritizing the shortest segment or the globally smallest starting index, both the rules and tests must be updated.
 
-### Minh họa bằng tay
+### Hand-Traced Example
 
-Với a = [3, −2, 5, −7, 4, 4, −1]:
+With `a = [3, −2, 5, −7, 4, 4, −1]`:
 
-| i | x | endingSum | Đoạn đang kết thúc ở i | bestSum | Đoạn tốt nhất [from, to) |
+| i | x | endingSum | Segment ending at `i` | bestSum | Best segment `[from, to)` |
 | ---: | ---: | ---: | --- | ---: | --- |
-| 0 | 3 | 3 | [0, 1) | 3 | [0, 1) |
-| 1 | −2 | 1 | [0, 2) | 3 | [0, 1) |
-| 2 | 5 | 6 | [0, 3) | 6 | [0, 3) |
-| 3 | −7 | −1 | [0, 4) | 6 | [0, 3) |
-| 4 | 4 | 4 | [4, 5) | 6 | [0, 3) |
-| 5 | 4 | 8 | [4, 6) | 8 | [4, 6) |
-| 6 | −1 | 7 | [4, 7) | 8 | [4, 6) |
+| 0 | 3 | 3 | `[0, 1)` | 3 | `[0, 1)` |
+| 1 | −2 | 1 | `[0, 2)` | 3 | `[0, 1)` |
+| 2 | 5 | 6 | `[0, 3)` | 6 | `[0, 3)` |
+| 3 | −7 | −1 | `[0, 4)` | 6 | `[0, 3)` |
+| 4 | 4 | 4 | `[4, 5)` | 6 | `[0, 3)` |
+| 5 | 4 | 8 | `[4, 6)` | 8 | `[4, 6)` |
+| 6 | −1 | 7 | `[4, 7)` | 8 | `[4, 6)` |
 
-Kết quả là tổng **8**, đoạn [4, 6) chứa hai phần tử 4, 4. Cũng như thống kê cơ bản, chỉ cần một số biến được cập nhật khi mỗi phần tử đi qua.
+The result is sum **8**, with segment `[4, 6)` containing the two elements `4, 4`. Just like basic statistics, only a few variables need to be updated as each element passes by.
 
-## 6. Cài đặt Java 17+ chạy được
+## 6. Runnable Java 17+ Implementation
 
-Lưu toàn bộ chương trình sau vào tệp **OnePassAccumulator.java**:
+Save the entire program below to the file **OnePassAccumulator.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -278,14 +278,14 @@ public final class OnePassAccumulator {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac OnePassAccumulator.java
 java OnePassAccumulator
 ~~~
 
-Stdout dự kiến chính xác trên Java 17+:
+Expected exact stdout on Java 17+:
 
 ~~~text
 Summary: Summary[sum=6, min=-7, max=5, evenCount=3, firstEvenIndex=1]
@@ -295,134 +295,134 @@ Large sum: 4294967294
 Unchanged: [3, -2, 5, -7, 4, 4, -1]
 ~~~
 
-Record trong Java tự cung cấp cách biểu diễn toString theo tên record và tên các thành phần, vì vậy các dòng Summary[...] và BestSlice[...] hiển thị như trên. Ví dụ Large sum dùng hai giá trị Integer.MAX_VALUE (2.147.483.647); tổng 4.294.967.294 vượt giới hạn int nhưng vừa trong long. Nhờ dùng long ngay từ đầu, không có phép cộng int bị tràn trước khi chuyển kiểu.
+Java `record` types automatically provide a `toString` representation using the record name and component names, which is why the `Summary[...]` and `BestSlice[...]` lines print as shown above. The `Large sum` example uses two `Integer.MAX_VALUE` (`2,147,483,647`) values; the sum `4,294,967,294` exceeds the `int` limit but fits in `long`. By using `long` from the start, no `int` addition overflows before type conversion.
 
-**Lưu ý về số lượt duyệt:** mỗi lời gọi summarize hoặc maxSubarray duyệt mảng đúng một lần. Trong hàm main hai phương thức được gọi riêng để minh họa, nên để tính **cả hai loại kết quả** chương trình duyệt mảng hai lượt. Nếu ứng dụng cần cả hai cùng lúc và muốn đúng một lượt tổng cộng, có thể gộp các biến trạng thái và cập nhật chúng trong một vòng lặp; không được nhầm “mỗi thuật toán một lượt” với “toàn chương trình một lượt”.
+**Note on pass count:** each call to `summarize` or `maxSubarray` scans the array exactly once. In `main`, the two methods are called separately for demonstration, so to compute **both types of results**, the program scans the array twice. If an application needs both at the same time and wants strictly one pass overall, the state variables can be merged and updated in a single loop; do not confuse "each algorithm is single-pass" with "the whole program is single-pass".
 
-## 7. Vì sao thuật toán đúng?
+## 7. Why Is the Algorithm Correct?
 
-### 7.1. Bất biến cho thống kê
+### 7.1. Invariant for Statistics
 
-Sau khi xử lý các phần tử từ 0 tới i:
+After processing elements `0` through `i`:
 
-- sum là tổng chính xác của các phần tử đó theo kiểu long;
-- min/max là cực trị của tiền tố không rỗng;
-- evenCount là số giá trị có phần dư chia 2 bằng 0;
-- firstEvenIndex là vị trí đầu tiên có giá trị chẵn, hoặc −1 nếu chưa xuất hiện.
+- `sum` is the exact sum of those elements in `long`;
+- `min`/`max` are the extrema of the non-empty prefix;
+- `evenCount` is the number of values divisible by `2` with remainder `0`;
+- `firstEvenIndex` is the first position with an even value, or `−1` if none has appeared yet.
 
-Trước vòng lặp, sum, evenCount và firstEvenIndex phù hợp với tiền tố rỗng; min/max đã được gán giá trị a[0] để tránh khởi tạo sai với số âm/dương. Mỗi phép cập nhật giữ đúng nghĩa của biến. Quy nạp theo i cho thấy khi hết dãy, các biến tương ứng chính xác với kết quả cần trả.
+Before the loop, `sum`, `evenCount`, and `firstEvenIndex` match the empty prefix; `min`/`max` are initialized to `a[0]` to avoid incorrect initialization with negative/positive numbers. Each update preserves the exact meaning of its variable. Induction on `i` shows that at the end of the sequence, the variables match the required outputs exactly.
 
-### 7.2. Bất biến cho Kadane
+### 7.2. Invariant for Kadane's Algorithm
 
-Sau khi xử lý a[i]:
+After processing `a[i]`:
 
-1. endingSum bằng **giá trị lớn nhất** trong tất cả các đoạn con không rỗng kết thúc tại i; endingStart là một điểm bắt đầu đạt giá trị này theo quy tắc phá hòa.
-2. bestSum bằng **giá trị lớn nhất** trong tất cả các đoạn con không rỗng nằm trong a[0..i]; [bestFrom, bestTo) là một đoạn thực sự đạt tổng ấy.
+1. `endingSum` equals the **maximum value** among all non-empty subarrays ending at `i`; `endingStart` is a starting point achieving this value according to the tie-breaking rule.
+2. `bestSum` equals the **maximum value** among all non-empty subarrays contained in `a[0..i]`; `[bestFrom, bestTo)` is an actual subarray achieving that sum.
 
-**Cơ sở i=0:** chỉ có một đoạn không rỗng [0, 1), tổng a[0], nên cả hai mệnh đề đúng.
+**Base case `i = 0`:** there is only one non-empty subarray `[0, 1)` with sum `a[0]`, so both clauses hold.
 
-**Bước quy nạp:** mọi đoạn kết thúc tại i hoặc chỉ gồm a[i], hoặc là một đoạn kết thúc tại i−1 nối thêm a[i]. Theo bất biến cũ, lựa chọn nối tốt nhất có tổng endingSum(cũ) + a[i]. Lấy max của hai trường hợp tạo ra endingSum mới đúng. bestSum mới bằng max giữa kết quả tốt nhất trong tiền tố trước và kết quả tốt nhất kết thúc tại i, nên cũng đúng. Cập nhật chỉ khi giá trị tốt hơn, giữ được quy tắc phá hòa đã công bố.
+**Inductive step:** any subarray ending at `i` either consists solely of `a[i]`, or is a subarray ending at `i − 1` extended by `a[i]`. By the prior invariant, the best extension choice has sum `endingSum(old) + a[i]`. Taking the maximum of the two cases yields the correct new `endingSum`. The new `bestSum` equals the maximum between the best result in the previous prefix and the best result ending at `i`, so it is also correct. Updating only when the value is strictly better preserves the stated tie-breaking rule.
 
-**Kết thúc:** chỉ số i tăng đúng một đơn vị cho đến n−1, vòng lặp chấm dứt sau n−1 lượt kể từ phần tử thứ hai. Bất biến tại cuối dãy bảo đảm kết quả tối ưu trên toàn bộ mảng. Đây là lập luận vừa về tính đúng vừa về kết thúc, không chỉ kiểm tra vài ví dụ.
+**Termination:** index `i` increases by one up to `n − 1`, and the loop terminates after `n − 1` iterations starting from the second element. The invariant at the end of the sequence guarantees the optimal result over the entire array. This argument establishes both correctness and termination, rather than merely checking a few examples.
 
-## 8. Phân tích thời gian và bộ nhớ
+## 8. Time and Space Analysis
 
-Với n = values.length > 0:
+With `n = values.length > 0`:
 
-| Thuật toán | Số lượt đọc theo vòng lặp | Thời gian | Bộ nhớ phụ |
+| Algorithm | Loop read count | Time | Auxiliary space |
 | --- | --- | --- | --- |
-| summarize | n phần tử | Θ(n) | Θ(1) |
-| maxSubarray | n phần tử tổng cộng (phần tử đầu được đọc khi khởi tạo) | Θ(n) | Θ(1) |
-| Gộp hai trạng thái trong một vòng | n phần tử | Θ(n) | Θ(1) |
+| `summarize` | `n` elements | Θ(n) | Θ(1) |
+| `maxSubarray` | `n` elements total (first element read during initialization) | Θ(n) | Θ(1) |
+| Combining both states in one loop | `n` elements | Θ(n) | Θ(1) |
 
-Tại mỗi bước có số hữu hạn phép cộng, so sánh, gán và kiểm tra chẵn, không phụ thuộc n. Với mô hình RAM và truy cập mảng O(1), toàn bộ thao tác là tuyến tính. Cần xem việc tạo record kết quả là O(1) và không tính bộ nhớ của chính mảng đầu vào vào bộ nhớ phụ.
+Each step performs a finite number of additions, comparisons, assignments, and parity checks, independent of `n`. Under the RAM model with O(1) array access, the entire operation is linear. Creating the result record is O(1), and the space of the input array itself is not counted toward auxiliary space.
 
-Nếu yêu cầu biết min hoặc max của **một mảng bất kỳ** với không có thông tin tiền xử lý, về nguyên tắc cần xem tất cả n giá trị ở trường hợp tệ nhất: một giá trị chưa đọc có thể là cực trị mới. Do đó một lượt duyệt tuyến tính là phù hợp với cận dưới Ω(n) cho tác vụ này trong mô hình truy cập phần tử.
+If we need the `min` or `max` of **an arbitrary array** with no preprocessing information, in principle all `n` values must be examined in the worst case: any unread value could be a new extremum. Thus a linear single-pass scan matches the Ω(n) lower bound for this task in the element-access model.
 
-**Một lượt duyệt không đồng nghĩa xử lý dòng thời gian thực luôn có độ trễ thấp.** Thời gian thực tế còn phụ thuộc kích thước dữ liệu, cache, đọc I/O, JVM và chi phí cập nhật. Phát biểu Θ(n) mô tả tốc độ tăng với n theo giả định đã chọn, không mô tả số mili giây cố định.
+**A single pass does not mean real-time stream processing always has low latency.** Actual runtime also depends on data size, cache, I/O reads, JVM behavior, and update cost. The Θ(n) statement describes the growth rate with `n` under the chosen assumptions, not a fixed number of milliseconds.
 
-## 9. Những điều kiện biên phải quyết định trước
+## 9. Boundary Conditions to Decide Upfront
 
-- **Mảng rỗng:** tổng và số đếm có thể quy ước là 0; nhưng min/max và đoạn con không rỗng không tồn tại. Trong hợp đồng của hai phương thức Java trên, mọi mảng rỗng gây IllegalArgumentException. Nếu API cần chấp nhận rỗng, hãy đổi kiểu kết quả hoặc quy ước đầu ra một cách nhất quán, chẳng hạn Optional cho min/max.
-- **Mảng null:** code dùng Objects.requireNonNull nên ném NullPointerException. Đây là hành vi rõ ràng khác với mảng rỗng.
-- **Toàn số âm:** Kadane khởi tạo từ a[0], nên chọn phần tử âm lớn nhất (gần 0 nhất), ví dụ [−6, −2, −5] trả −2.
-- **Toàn số 0 hoặc nhiều đáp án ngang nhau:** cần xác định cách phá hòa. Code giữ điểm kết thúc sớm nhất; khi cùng điểm kết thúc và tổng bằng nhau, ưu tiên điểm bắt đầu sớm hơn.
-- **Giá trị trùng:** nếu cần vị trí đầu tiên của giá trị đạt min/max, chỉ cập nhật vị trí khi x < min hoặc x > max, không phải khi bằng; ký hiệu < so với ≤ ảnh hưởng trực tiếp đến hợp đồng.
-- **Tràn số:** kiểu int có thể tràn khi cộng nhiều phần tử. long khắc phục cho tổng của mảng int với kích thước Java khả thi; nếu dữ liệu là long hoặc bài toán không có giới hạn tổng phù hợp, cần xét BigInteger hoặc chính sách tràn rõ ràng.
-- **Thứ tự:** tính tổng/min/max không phụ thuộc vào thứ tự phần tử về mặt toán học, nhưng tìm đoạn con liên tiếp, đếm chuỗi và chỉ số đầu tiên **phụ thuộc** vào thứ tự. Không được xáo dãy rồi kỳ vọng cùng ranh giới đoạn.
-- **Sửa đầu vào:** cả hai phương thức chỉ đọc mảng. Nếu dãy bị luồng khác thay đổi đồng thời khi duyệt, ý nghĩa của kết quả không còn dựa trên một snapshot nhất quán; hợp đồng nên yêu cầu đầu vào không bị sửa trong lúc thực thi.
+- **Empty array:** sum and counts can be defined as `0`, whereas `min`/`max` and non-empty subarrays do not exist. In the contract of the two Java methods above, any empty array throws `IllegalArgumentException`. If an API must accept empty arrays, change the return type or output convention consistently, such as `Optional` for `min`/`max`.
+- **Null array:** the code uses `Objects.requireNonNull`, so it throws `NullPointerException`. This behavior is explicitly distinct from an empty array.
+- **All negative numbers:** Kadane initializes from `a[0]`, so it selects the largest negative element (closest to `0`), e.g., `[−6, −2, −5]` returns `−2`.
+- **All zeros or multiple tied answers:** a tie-breaking policy must be defined. The code keeps the earliest end; when both end and sum are tied, it prefers the earliest start.
+- **Duplicate values:** if the first position of the `min`/`max` value is needed, update the position only when `x < min` or `x > max`, not on equality; `<` versus `≤` directly affects the contract.
+- **Numeric overflow:** `int` can overflow when summing many elements. `long` prevents this for sums of `int` arrays of feasible Java size; if the data consists of `long` values or the problem lacks an appropriate sum bound, consider `BigInteger` or an explicit overflow policy.
+- **Order:** computing sum/`min`/`max` does not mathematically depend on element order, whereas finding contiguous subarrays, counting streaks, and finding first indices **do depend** on order. You cannot shuffle the sequence and expect the same segment boundaries.
+- **Input mutation:** both methods only read the array. If another thread concurrently modifies the sequence during the scan, the result's meaning is no longer based on a consistent snapshot; the contract should require that the input not be modified during execution.
 
-## 10. Khi nào một lượt với O(1) trạng thái là không đủ?
+## 10. When Is a Single Pass with O(1) State Insufficient?
 
-Không phải cứ cần tính một kết quả từ dãy là có cách một lượt, bộ nhớ hằng số, trả lời chính xác trong mọi trường hợp. Số trạng thái cần giữ phụ thuộc vào **thông tin của quá khứ mà phần tương lai có thể hỏi lại**.
+Not every sequence computation has a single-pass, constant-space exact solution in all cases. The amount of state needed depends on **what past information the future might ask about again**.
 
-Một số ví dụ:
+Some examples:
 
-1. **Tìm các giá trị khác nhau trong miền không giới hạn:** chỉ lưu tổng và min/max không đủ; thường cần set/hash map có kích thước tăng theo số giá trị phân biệt.
-2. **In tất cả tổng tiền tố sau khi đọc toàn bộ luồng:** nếu phải lưu để trả lời truy vấn ngẫu nhiên sau này, cần giữ mảng prefix sums hoặc lưu ra ngoài. Nếu được in ngay khi tính thì vẫn có thể một lượt với O(1) bộ nhớ nội bộ.
-3. **Trung vị chính xác của luồng tùy ý:** không có phép cộng dồn đơn giản tương tự tổng; các cấu trúc duy trì thứ tự thường phải giữ nhiều giá trị hoặc thông tin bổ sung.
-4. **Cửa sổ trượt độ dài k:** khi phần tử ở đầu cửa sổ rời khỏi phạm vi, có thể cần deque, bộ đếm hoặc cấu trúc lưu thông tin của k phần tử, tùy phép toán.
-5. **Truy vấn thay đổi dữ liệu sau khi duyệt:** một trạng thái tổng cuối cùng không đủ để hỗ trợ mọi truy vấn cập nhật/đoạn; cần cấu trúc dữ liệu khác.
+1. **Finding distinct values in an unbounded domain:** storing only sum and `min`/`max` is insufficient; a set or hash map whose size grows with the number of distinct values is usually needed.
+2. **Printing all prefix sums after reading the entire stream:** if they must be stored to answer random queries later, an array of prefix sums or external storage is needed. If they can be printed immediately as computed, a single pass with O(1) internal memory is still possible.
+3. **Exact median of an arbitrary stream:** there is no simple running accumulation like a sum; order-maintaining structures generally must retain many values or extra information.
+4. **Sliding window of length `k`:** as the element at the front of the window leaves the range, a deque, frequency counter, or structure storing info about `k` elements may be needed depending on the operation.
+5. **Queries that modify data after scanning:** a single final accumulated state cannot support arbitrary updates and range queries; a different data structure is required.
 
-Ngược lại, một số bài toán khó hơn nhìn bề ngoài vẫn cho phép trạng thái nhỏ nếu tìm được bất biến phù hợp: tổng đoạn con tốt nhất của Kadane chỉ cần thông tin tốt nhất kết thúc tại vị trí trước, và một kết quả tốt nhất toàn cục.
+Conversely, some problems that look harder on the surface still permit a small state if the right invariant is found: Kadane's maximum subarray sum only needs the best subarray ending at the previous position and one global best result.
 
-## 11. Kiểm thử theo hợp đồng và theo bất biến
+## 11. Contract-Based and Invariant-Based Testing
 
-Với phương thức summarize:
+For `summarize`:
 
-| Đầu vào | Kết quả kiểm tra |
+| Input | Expected result |
 | --- | --- |
-| [3, −2, 5, −7, 4, 4, −1] | sum=6, min=−7, max=5, evenCount=3, firstEvenIndex=1 |
-| [−3, −1] | sum=−4, min=−3, max=−1, evenCount=0, firstEvenIndex=−1 |
-| [2] | sum=2, min=2, max=2, evenCount=1, firstEvenIndex=0 |
-| [Integer.MAX_VALUE, Integer.MAX_VALUE] | sum=4294967294 (long) |
-| [] | IllegalArgumentException |
-| null | NullPointerException |
+| `[3, −2, 5, −7, 4, 4, −1]` | `sum=6`, `min=−7`, `max=5`, `evenCount=3`, `firstEvenIndex=1` |
+| `[−3, −1]` | `sum=−4`, `min=−3`, `max=−1`, `evenCount=0`, `firstEvenIndex=−1` |
+| `[2]` | `sum=2`, `min=2`, `max=2`, `evenCount=1`, `firstEvenIndex=0` |
+| `[Integer.MAX_VALUE, Integer.MAX_VALUE]` | `sum=4294967294` (`long`) |
+| `[]` | `IllegalArgumentException` |
+| `null` | `NullPointerException` |
 
-Với maxSubarray:
+For `maxSubarray`:
 
-| Đầu vào | Tổng lớn nhất | Đoạn [from, toExclusive) |
+| Input | Maximum sum | Segment `[from, toExclusive)` |
 | --- | ---: | --- |
-| [3, −2, 5, −7, 4, 4, −1] | 8 | [4, 6) |
-| [−6, −2, −5] | −2 | [1, 2) |
-| [5] | 5 | [0, 1) |
-| [0, 0] | 0 | [0, 1) theo quy tắc phá hòa |
-| [2, −1, 2] | 3 | [0, 3) |
-| [] | Ngoại lệ | IllegalArgumentException |
+| `[3, −2, 5, −7, 4, 4, −1]` | 8 | `[4, 6)` |
+| `[−6, −2, −5]` | −2 | `[1, 2)` |
+| `[5]` | 5 | `[0, 1)` |
+| `[0, 0]` | 0 | `[0, 1)` by tie-breaking rule |
+| `[2, −1, 2]` | 3 | `[0, 3)` |
+| `[]` | Exception | `IllegalArgumentException` |
 
-Ngoài các trường hợp mẫu, kiểm tra **tính chất**:
+Beyond sample cases, test **properties**:
 
-- Với mọi đầu vào hợp lệ, summarize.sum phải bằng tổng tính bằng kiểu long; min ≤ mọi phần tử ≤ max; evenCount thuộc [0, n]; firstEvenIndex = −1 nếu và chỉ nếu không có số chẵn.
-- Đối với maxSubarray, 0 ≤ from < toExclusive ≤ n; tổng các phần tử trong đoạn được trả bằng trường sum; không tồn tại đoạn không rỗng nào có tổng lớn hơn.
-- Cả hai phương thức không thay đổi nội dung mảng đầu vào.
+- For every valid input, `summarize.sum` must equal the sum computed in `long`; `min ≤ every element ≤ max`; `evenCount` is in `[0, n]`; `firstEvenIndex = −1` if and only if there are no even numbers.
+- For `maxSubarray`, `0 ≤ from < toExclusive ≤ n`; the sum of elements in the returned slice equals the `sum` field; no non-empty subarray has a larger sum.
+- Neither method modifies the contents of the input array.
 
-Với mảng ngẫu nhiên **ngắn**, có thể dùng phép thử mọi đoạn con O(n²) hoặc O(n³) làm oracle, so sánh tổng lớn nhất để phát hiện lỗi Kadane. Oracle chậm vẫn hữu ích khi kích thước kiểm thử nhỏ. Khi kiểm tra thêm ranh giới đoạn, phải áp dụng **cùng quy tắc phá hòa**; nếu không, hai kết quả khác vị trí nhưng có cùng tổng tối ưu đều có thể đúng theo hợp đồng khác nhau.
+On **short** random arrays, an O(n²) or O(n³) brute-force check over all subarrays can serve as an oracle to compare the maximum sum and catch bugs in Kadane's algorithm. A slow oracle remains useful when test sizes are small. When checking segment boundaries as well, the **exact same tie-breaking rule** must be applied; otherwise, two results at different positions with the same optimal sum may both be valid under different contracts.
 
-## 12. Những lỗi triển khai thường gặp
+## 12. Common Implementation Mistakes
 
-1. **Không định nghĩa trạng thái sau mỗi bước.** Có biến nhưng không biết đại diện cho tiền tố hay cho đoạn kết thúc tại i, dẫn đến cập nhật sai. Hãy viết bất biến thành một câu chính xác trước khi code.
-2. **Khởi tạo min/max bằng 0.** Với dãy toàn dương hoặc toàn âm sẽ trả cực trị sai. Khởi tạo từ phần tử đầu tiên hoặc định nghĩa trường hợp rỗng riêng.
-3. **Cho phép đoạn rỗng ngoài ý muốn.** Kadane với bestSum = 0 trả sai cho toàn số âm khi yêu cầu đoạn không rỗng.
-4. **Cập nhật trạng thái sai thứ tự.** Nếu dùng endingSum mới trong công thức cần endingSum cũ ở các nhánh khác, có thể đếm hai lần cùng phần tử. Dùng biến tạm hoặc cập nhật theo thứ tự đã chứng minh.
-5. **Mất chỉ số khi đặt lại đoạn.** Khi bắt đầu đoạn mới tại i, phải cập nhật endingStart = i; khi best mới được cải thiện, lưu cả hai ranh giới.
-6. **Tràn số do chọn kiểu hẹp.** Chuyển sang long *sau khi* phép cộng int đã tràn không cứu được kết quả. Dùng biến cộng dồn long ngay từ đầu.
-7. **Lẫn bài toán toàn dãy với bài toán đoạn liên tiếp.** Tổng lớn nhất của một đoạn liên tiếp không giống tổng các phần tử dương được chọn tùy ý.
-8. **Cho rằng có một for là O(n).** Nếu thân vòng lặp gọi hàm tính lại tổng tiền tố dài i, tổng thời gian là Θ(n²), dù chỉ viết một for bên ngoài.
-9. **Giữ thừa dữ liệu.** Lưu mọi prefix sum khi chỉ cần tổng cuối khiến bộ nhớ tăng O(n) không cần thiết.
-10. **Không kiểm thử mảng rỗng, null, toàn âm, một phần tử và hòa tổng.** Những trường hợp này thường làm lộ lỗi khởi tạo và quy tắc phá hòa.
+1. **Failing to define the state after each step.** Having variables without knowing whether they represent the prefix or a segment ending at `i` leads to incorrect updates. Write the invariant in one precise sentence before coding.
+2. **Initializing `min`/`max` to `0`.** This returns wrong extrema on all-positive or all-negative sequences. Initialize from the first element or define the empty case separately.
+3. **Unintentionally allowing empty subarrays.** Kadane with `bestSum = 0` returns the wrong answer for all-negative arrays when a non-empty subarray is required.
+4. **Updating state in the wrong order.** Using the new `endingSum` in a formula that needs the old `endingSum` in other branches can double-count an element. Use temporary variables or update in a proven order.
+5. **Losing indices when resetting a segment.** When starting a new segment at `i`, `endingStart = i` must be updated; when a new best is achieved, save both boundaries.
+6. **Overflow due to choosing a narrow type.** Casting to `long` *after* an `int` addition has already overflowed cannot save the result. Use a `long` accumulator from the beginning.
+7. **Confusing whole-sequence sum with contiguous segment sum.** The maximum sum of a contiguous subarray is not the sum of arbitrarily chosen positive elements.
+8. **Assuming a single `for` loop means O(n).** If the loop body calls a function that recomputes a prefix sum of length `i`, total time is Θ(n²) even though only one outer `for` loop is written.
+9. **Storing unnecessary data.** Keeping all prefix sums when only the final sum is needed unnecessarily increases memory to O(n).
+10. **Failing to test empty arrays, `null`, all-negative arrays, single-element arrays, and tied sums.** These cases commonly expose initialization and tie-breaking bugs.
 
-## 13. Checklist thiết kế một thuật toán tích lũy một lượt
+## 13. Checklist for Designing a Single-Pass Accumulation Algorithm
 
-- [ ] Đã xác định rõ đầu ra, điều kiện đầu vào và chính sách cho dãy rỗng/null.
-- [ ] Mỗi biến trạng thái có định nghĩa liên quan trực tiếp đến tiền tố đã đọc.
-- [ ] Trạng thái ban đầu đúng và không đánh mất trường hợp biên.
-- [ ] Phép cập nhật chỉ dùng trạng thái cũ và phần tử mới, không phụ thuộc dữ liệu đã bỏ qua mà chưa lưu.
-- [ ] Có bất biến được chứng minh từ khởi tạo qua từng lần cập nhật đến kết thúc.
-- [ ] Các chỉ số đoạn, vị trí đầu tiên và quy tắc phá hòa được định nghĩa rõ.
-- [ ] Chọn kiểu số đủ rộng, hiểu chính sách tràn và ranh giới [l, r).
-- [ ] Chi phí cập nhật thật sự O(1) nếu tuyên bố toàn thuật toán O(n).
-- [ ] Đo lường bộ nhớ tính trên trạng thái phụ, phân biệt với bộ nhớ mảng đầu vào.
-- [ ] Đã thử dãy mẫu, dãy rỗng, một phần tử, toàn âm/toàn 0, cực trị số và các trường hợp ngang nhau.
-- [ ] Nếu cần nhiều kết quả, xác định có thể gộp trạng thái trong **cùng một lượt duyệt** hay không.
+- [ ] Clearly defined output, input constraints, and policy for empty/`null` sequences.
+- [ ] Every state variable has a definition directly tied to the prefix read so far.
+- [ ] Initial state is correct and does not break edge cases.
+- [ ] Updates use only the old state and the new element, without depending on discarded data that was not saved.
+- [ ] An invariant is proven from initialization through every update to termination.
+- [ ] Segment indices, first positions, and tie-breaking rules are clearly defined.
+- [ ] Numeric types are wide enough, with overflow policy and `[l, r)` boundaries understood.
+- [ ] Update cost is genuinely O(1) if claiming O(n) overall time.
+- [ ] Space measurement accounts for auxiliary state, distinct from input array memory.
+- [ ] Tested sample sequences, empty arrays, single-element arrays, all-negative/all-zero arrays, numeric extremes, and tied cases.
+- [ ] If multiple results are needed, determined whether states can be combined in **the same single pass**.
 
-**Điều cần nhớ:** duyệt một lần hiệu quả nhờ xây dựng trạng thái chứa đúng phần thông tin của quá khứ cần cho tương lai. Bất biến cho biết *vì sao* cập nhật đúng; phân tích chi phí cho biết *vì sao* thuật toán mở rộng tuyến tính; kiểm thử xác nhận cài đặt bám sát hợp đồng.
+**Key takeaway:** a single pass is effective because it builds a state holding just the part of the past needed for the future. The invariant tells you *why* the updates are correct; cost analysis tells you *why* the algorithm scales linearly; testing confirms that the implementation adheres to its contract.

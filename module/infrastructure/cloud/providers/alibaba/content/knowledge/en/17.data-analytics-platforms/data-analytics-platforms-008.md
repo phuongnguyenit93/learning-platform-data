@@ -1,105 +1,105 @@
-# DataWorks và điều phối workflow dữ liệu
+# DataWorks and Data Workflow Orchestration
 
-## 1. Bài toán: dữ liệu có nhưng báo cáo sáng nay vẫn sai
+## 1. The Problem: Data Exists, Yet This Morning's Report Is Still Wrong
 
-Một nền tảng thương mại điện tử trên **Alibaba Cloud** ghi giao dịch vào **ApsaraDB RDS MySQL**, giữ file/nhật ký thô ở **Object Storage Service (OSS)**, chạy ứng dụng trên **ECS/ACK** và xử lý sự kiện qua **Function Compute/EventBridge**. Đội phân tích muốn nhận báo cáo doanh thu **ngày hôm qua** trước 08:00 mỗi sáng. Dữ liệu cần được đồng bộ, làm sạch, tính tổng, kiểm chất lượng và phục vụ dashboard từ **MaxCompute/Hologres**.
+An e-commerce platform on **Alibaba Cloud** stores transactions in **ApsaraDB RDS MySQL**, retains raw files/logs in **Object Storage Service (OSS)**, runs applications on **ECS/ACK**, and processes events via **Function Compute/EventBridge**. Analytics needs **yesterday's** revenue report ready before 08:00 every morning. Data must be synchronized, cleansed, aggregated, quality-checked, and served to dashboards from **MaxCompute/Hologres**.
 
-Nếu chỉ cấu hình vài cron job độc lập, các tình huống sau dễ xảy ra:
+If you merely wire up a handful of independent cron jobs, the following failures happen easily:
 
-- Bước tổng hợp bắt đầu lúc 02:10 nhưng **RDS → ODS** còn chạy đến 02:25; dashboard hiển thị kết quả thiếu.
-- Bảng `dws_daily_sales` ghi đè nhầm partition của **hôm nay** thay vì **ngày nghiệp vụ hôm qua**.
-- Một job thất bại và được chạy lại, nhưng dữ liệu được **append lần thứ hai**.
-- Tác vụ đồng bộ kết nối vào RDS qua mạng riêng không thông vì **resource group chưa bind VPC/vSwitch** hoặc chưa được whitelist.
-- Hàng trăm tác vụ cùng chạy lúc 00:00 làm **resource group** quá tải, kéo dài toàn bộ **critical path**.
-- Không có **owner, SLA, data quality rule hoặc cảnh báo** nên người dùng phát hiện dữ liệu sai trước đội vận hành.
+- The aggregation step kicks off at 02:10 while **RDS → ODS** is still running until 02:25; dashboards show incomplete figures.
+- `dws_daily_sales` overwrites **today's** partition instead of **yesterday's business date**.
+- A failed job is retried, yet data gets **appended a second time**.
+- A sync task fails to reach private RDS because its **resource group is not bound to the VPC/vSwitch** or lacks a whitelist entry.
+- Hundreds of tasks start simultaneously at 00:00, saturating the **resource group** and delaying the entire **critical path**.
+- Missing **owners, SLAs, data quality rules, or alerts** leave end users discovering bad numbers before operations does.
 
-**DataWorks** giúp phát triển và điều phối pipeline theo **DAG (Directed Acyclic Graph)**, gắn lịch chạy, quan hệ phụ thuộc, tham số thời gian, data integration, chất lượng dữ liệu, triển khai và vận hành trên một nền tảng quản lý. Nó **không tự thay thế** compute/storage engines: MaxCompute, RDS, Hologres, EMR và những nguồn khác vẫn chịu trách nhiệm thực thi/lưu dữ liệu theo tích hợp và quyền đã cấu hình.
+**DataWorks** lets you develop and orchestrate pipelines as **DAGs (Directed Acyclic Graphs)**, managing schedules, dependencies, time parameters, data integration, data quality, deployments, and operations on one managed platform. It **does not replace** compute or storage engines: MaxCompute, RDS, Hologres, EMR, and other systems still execute queries and store data according to configured integrations and permissions.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, bài thuộc chương **Nền tảng dữ liệu và phân tích**, liên kết các kỹ năng tài khoản/RAM, VPC/ECS, OSS/database, container/serverless, tích hợp sự kiện, giám sát, bảo mật và kiểm soát chi phí.
+In the **CLOUD_PROVIDERS_ALIBABA** module, this lesson belongs to the **Data and Analytics Platforms** chapter, tying together accounts/RAM, VPC/ECS, OSS/databases, containers/serverless, event integration, monitoring, security, and cost control.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-1. Giải thích DataWorks, Data Studio, Data Integration, **workflow**, **node/task**, **periodic instance** và Operation Center.
-2. Dựng DAG cho pipeline RDS → ODS → DWD → DWS → ADS, có nhánh Data Quality trước xuất báo cáo.
-3. Phân biệt **scheduled workflow**, standalone scheduled node và manual workflow; dùng **Zero-Load Node** hợp lý.
-4. Cấu hình **schedule**, **same-cycle/previous-cycle dependencies**, cross-cycle và tài nguyên thực thi.
-5. Sử dụng **`$bizdate`/`${yyyymmdd}`** và **`$cyctime`/`$[yyyymmddhh24miss]`** đúng thời gian nghiệp vụ.
-6. Tổ chức workspace môi trường phát triển/production, data sources, RAM roles và **serverless resource group** có VPC access.
-7. Viết ví dụ **MaxCompute SQL** có partition theo business date, hỗ trợ backfill và idempotency.
-8. Triển khai **submit/commit → deploy → monitor**, kiểm soát quyền và rollback.
-9. Xử lý failed/stuck instances, data backfill, upstream delays, resource saturation, quality failures và alert SLA.
-10. Thiết kế thử nghiệm an toàn, CI/change management, FinOps và runbook vận hành.
+1. Explain DataWorks, Data Studio, Data Integration, **workflows**, **nodes/tasks**, **periodic instances**, and Operation Center.
+2. Build a DAG for an RDS → ODS → DWD → DWS → ADS pipeline gated by Data Quality before publishing reports.
+3. Distinguish **scheduled workflows**, standalone scheduled nodes, and manual workflows; apply **Zero-Load Nodes** appropriately.
+4. Configure **schedules**, **same-cycle/previous-cycle dependencies**, cross-cycle dependencies, and execution resources.
+5. Use **`$bizdate`/`${yyyymmdd}`** and **`$cyctime`/`$[yyyymmddhh24miss]`** accurately for business dates.
+6. Organize dev/prod workspaces, data sources, RAM roles, and **serverless resource groups** with VPC connectivity.
+7. Write sample **MaxCompute SQL** partitioned by business date supporting idempotency and backfills.
+8. Execute **submit/commit → deploy → monitor**, controlling permissions and rollbacks.
+9. Handle failed/stuck instances, data backfills, upstream delays, resource saturation, quality failures, and SLA alerts.
+10. Design safe testing, CI/change management, FinOps, and operational runbooks.
 
-**Phạm vi:** Ví dụ dùng **DataWorks mới (new Data Studio)**, MaxCompute SQL, RDS/OSS và Hologres như một hệ thống dữ liệu điển hình. Các tên workspace, node, project, bảng, thời điểm và ngưỡng là **giả định**. Tên menu/feature có thể khác giữa **new** và **legacy Data Studio**, Region, DataWorks edition và engine/version. Không dùng production credentials hoặc chạy backfill trên dữ liệu thật trong bài.
+**Scope:** Examples use **new DataWorks (new Data Studio)**, MaxCompute SQL, RDS/OSS, and Hologres as a representative data stack. Workspace, node, project, and table names, timestamps, and thresholds are **hypothetical**. Menu labels and features vary between **new** and **legacy Data Studio**, Regions, DataWorks editions, and engines/versions. Never use production credentials or run backfills on live data during exercises.
 
-## 2. DataWorks nằm ở đâu trong hệ sinh thái dữ liệu Alibaba Cloud?
+## 2. Where Does DataWorks Fit in the Alibaba Cloud Data Ecosystem?
 
-| Thành phần | Vai trò chính | DataWorks làm gì? |
-| --- | --- | --- |
-| **ApsaraDB RDS** | Dữ liệu giao dịch ứng dụng | Kết nối để đồng bộ từ bảng nghiệp vụ |
-| **OSS** | File/object thô và lưu trữ dài hạn | Dữ liệu input/output theo connector hỗ trợ |
-| **MaxCompute** | Data warehouse/compute SQL quy mô lớn | Tạo node SQL, gắn scheduling, theo dõi instance |
-| **Hologres** | Phân tích tương tác/OLAP, serving | Kết nối/tạo node theo loại hỗ trợ, chuẩn bị bảng dashboard |
-| **E-MapReduce (EMR)** | Spark/Hive và big data engines | Orchestrate job đã tích hợp |
-| **Data Integration** | Đồng bộ batch hoặc real-time giữa nguồn và đích | Cấu hình source, target, mappings, network và task chạy |
-| **Data Studio** | Soạn node/SQL/script và workflow | Vẽ DAG, dependencies, parameters, debug, commit |
-| **Operation Center** | Quản lý task instances, logs, retry/backfill | Chẩn đoán trễ và vận hành sau deploy |
-| **Data Quality** | Rule kiểm độ đầy đủ/đúng đắn | Kiểm tra dữ liệu và cảnh báo/chặn downstream theo policy |
-| **Serverless resource group** | Tài nguyên DataWorks quản lý cho sync/schedule/service | Chạy một phần các task/điều phối, có CU/billing và mạng riêng |
-| **RAM/VPC/CloudMonitor/SLS** | Security, network, observability | Cấp quyền, kết nối nguồn và quan sát vận hành |
+| Component | Primary Role | What DataWorks Does |
+|---|---|---|
+| **ApsaraDB RDS** | Application transaction data | Connects to sync operational tables |
+| **OSS** | Raw files/objects and long-term storage | Reads/writes inputs/outputs via supported connectors |
+| **MaxCompute** | Large-scale data warehouse / SQL compute | Authors SQL nodes, attaches schedules, tracks instances |
+| **Hologres** | Interactive analytics / OLAP serving | Connects/creates supported nodes, prepares dashboard tables |
+| **E-MapReduce (EMR)** | Spark/Hive and big-data engines | Orchestrates integrated jobs |
+| **Data Integration** | Batch or real-time sync between sources and sinks | Configures sources, targets, mappings, networking, and sync jobs |
+| **Data Studio** | Authors nodes/SQL/scripts and workflows | Draws DAGs, dependencies, parameters, debugs, commits |
+| **Operation Center** | Manages task instances, logs, retries/backfills | Diagnoses delays and operates deployed pipelines |
+| **Data Quality** | Rules checking completeness/accuracy | Validates data and alerts/blocks downstream per policy |
+| **Serverless resource group** | DataWorks-managed compute for sync/scheduling/services | Runs tasks/orchestration; carries CUs/billing and private networking |
+| **RAM/VPC/CloudMonitor/SLS** | Security, networking, observability | Grants access, reaches sources, observes operations |
 
-**Điểm cần nhớ:** DataWorks là tầng **quản lý vòng đời và điều phối**, còn SQL `SELECT ...` của MaxCompute chạy bằng compute/billing của **MaxCompute**. Không suy rằng mua DataWorks sẽ được miễn phí MaxCompute/RDS/Hologres hoặc network traffic.
+**Key point:** DataWorks is the **lifecycle and orchestration layer**, whereas MaxCompute `SELECT ...` statements consume **MaxCompute** compute and billing. Never assume purchasing DataWorks makes MaxCompute, RDS, Hologres, or network traffic free.
 
-## 3. Các khái niệm về DAG, task và instance
+## 3. Concepts: DAGs, Tasks, and Instances
 
 ~~~mermaid
 flowchart LR
-    SRC1["RDS orders"] --> SYNC["A: Đồng bộ orders → ODS"]
-    SRC2["OSS events"] --> RAW["B: Kiểm tra file đầu vào"]
-    SYNC --> DWD["C: DWD chuẩn hóa orders"]
+    SRC1["RDS orders"] --> SYNC["A: Sync orders → ODS"]
+    SRC2["OSS events"] --> RAW["B: Validate input files"]
+    SYNC --> DWD["C: DWD standardize orders"]
     RAW --> DWD
-    DWD --> DWS["D: DWS doanh thu theo ngày"]
+    DWD --> DWS["D: DWS daily revenue"]
     DWS --> QC["E: Data Quality validation"]
-    QC --> ADS["F: Xuất ADS/Hologres"]
-    ADS --> BI["Dashboard sẵn trước 08:00"]
+    QC --> ADS["F: Publish ADS/Hologres"]
+    ADS --> BI["Dashboard ready before 08:00"]
 ~~~
 
-Đây là **DAG logic**, không khẳng định RDS/OSS là các scheduling nodes. Các mũi tên `A → C`/`B → C` là **quan hệ phụ thuộc tác vụ**; `D → E → F` bảo đảm dữ liệu đạt tiêu chí rồi mới xuất bản.
+This is a **logical DAG**, not a claim that RDS/OSS are scheduling nodes themselves. Arrows `A → C` and `B → C` represent **task dependencies**; `D → E → F` ensures data passes quality criteria before publication.
 
-| Thuật ngữ | Định nghĩa | Ví dụ |
-| --- | --- | --- |
-| **Workflow** | Nhóm các nodes và edges mô tả một luồng nghiệp vụ | `daily_order_sales` |
-| **Node/Task** | Đơn vị code/sync/check hay control | `ods_orders_sync`, `dws_sales_sql` |
-| **Directed edge** | Downstream chỉ chạy khi prerequisite đạt theo rules | `ods_orders_sync → dwd_clean` |
-| **DAG** | Graph có hướng **không có chu trình** | Không cho `A → B → C → A` |
-| **Task definition** | Cấu hình/code/lịch và dependencies | Node chạy mỗi ngày 02:00 |
-| **Periodic/recurring instance** | Lần thực thi cụ thể theo chu kỳ và business date | Instance xử lý `20261128` |
-| **Manual instance** | Lần chạy thủ công theo yêu cầu | Smoke test một ngày |
-| **Backfill instance** | Lần chạy bù historical date | Rerun partition `20261120` |
-| **Scheduling time** | Thời điểm *dự kiến* đủ yếu tố lịch (không phải lúc thật bắt đầu) | 02:00:00 ngày 29/11 |
-| **Business date** | Ngày dữ liệu được tính, thường **T-1** | 28/11 nếu chạy 29/11 |
-| **Resource group** | Tài nguyên/thực thi DataWorks được cấu hình | Serverless CU group gắn VPC |
-| **Operation Center** | Xem instances, statuses/logs và can thiệp có quyền | Đọc nguyên nhân failed/pending |
+| Term | Definition | Example |
+|---|---|---|
+| **Workflow** | Group of nodes and edges modeling a business pipeline | `daily_order_sales` |
+| **Node/Task** | Unit of code, sync, check, or control | `ods_orders_sync`, `dws_sales_sql` |
+| **Directed edge** | Downstream runs only once prerequisite satisfies rules | `ods_orders_sync → dwd_clean` |
+| **DAG** | Directed graph with **no cycles** | Forbids `A → B → C → A` |
+| **Task definition** | Code/config, schedule, and dependencies | Node scheduled daily at 02:00 |
+| **Periodic/recurring instance** | Specific scheduled run for a cycle and business date | Instance processing `20261128` |
+| **Manual instance** | On-demand manual run | Smoke test for one date |
+| **Backfill instance** | Historical catch-up run | Rerun partition `20261120` |
+| **Scheduling time** | *Target* trigger time (not actual start time) | 02:00:00 on Nov 29 |
+| **Business date** | Data date being processed, usually **T-1** | Nov 28 when running Nov 29 |
+| **Resource group** | Configured DataWorks execution compute | Serverless CU group bound to VPC |
+| **Operation Center** | Inspects instances, statuses/logs, and runs authorized interventions | Diagnoses failed/pending causes |
 
-**Node đã tồn tại trong Data Studio chưa đồng nghĩa có lịch chạy production.** Chỉ sau **submit/commit và deploy** cùng scheduling đã được bật, production scheduler mới vận hành theo cấu hình.
+**A node existing in Data Studio does not mean it runs in production.** Only after **submit/commit and deploy** with scheduling enabled does the production scheduler execute per config.
 
-## 4. Scheduled workflow, standalone node và manual workflow
+## 4. Scheduled Workflows, Standalone Nodes, and Manual Workflows
 
-| Cách tổ chức | Khi dùng | Điều kiện quan trọng |
-| --- | --- | --- |
-| **Scheduled workflow** | Pipeline lặp lại hằng ngày/giờ, nhiều nodes chung mục tiêu | Có lịch và dependencies trên workflow/nodes, deploy |
-| **Standalone scheduled node** | SQL/job độc lập nhưng vẫn cần định kỳ | Tự cấu hình scheduling time và upstream dependencies |
-| **Manual workflow/task** | Phân tích ad hoc, test, migration/backfill theo phép | Không tự chạy định kỳ chỉ vì đã được tạo |
-| **Zero-Load Node** | Mốc bắt đầu/hợp nhất các nhánh không có code | Trả success khi đến lịch, **không sinh dữ liệu** |
-| **SUB_PROCESS** | Tái sử dụng sub-workflow chuẩn hóa | Sub-workflow có điều kiện **không phụ thuộc ngoài**, được gọi thụ động |
+| Organization Pattern | When to Use | Key Conditions |
+|---|---|---|
+| **Scheduled workflow** | Recurring daily/hourly multi-node pipelines sharing a goal | Schedule and dependencies set on workflow/nodes and deployed |
+| **Standalone scheduled node** | Independent recurring SQL/job | Configures its own scheduling time and upstream dependencies |
+| **Manual workflow/task** | Ad-hoc analysis, testing, authorized migrations/backfills | Never runs automatically just because it exists |
+| **Zero-Load Node** | Start marker or fan-in control point containing no code | Returns success at schedule time; **produces no data** |
+| **SUB_PROCESS** | Reusable standardized sub-workflow | Sub-workflow must have **no external dependencies** and runs passively when called |
 
-Tài liệu **Scheduled workflow orchestration** cập nhật 21/09/2026 mô tả workflow canvas trong **new Data Studio**. Nếu Console chỉ hiển thị đường vào **Data Development** của phiên bản cũ, hướng dẫn nút bấm của new Data Studio sẽ không hoàn toàn khớp. Không trộn hướng dẫn UI của hai thế hệ vào cùng một automation script.
+**Scheduled workflow orchestration** docs updated September 21, 2026 describe the workflow canvas in **new Data Studio**. If your Console still opens legacy **Data Development**, new Data Studio button instructions will not match verbatim. Never mix UI workflows from both generations in one automation script.
 
-### 4.1. Workflow là nhóm logic, không phải database transaction
+### 4.1. A Workflow Is a Logical Grouping, Not a Database Transaction
 
-Ví dụ node C ghi xong 10 triệu rows, node D thất bại thì DataWorks **không rollback** node C như một transaction đa engine. Phải thiết kế từng node idempotent và có checkpoint/data quality gates, không dựa vào DAG để cung cấp ACID trên các nguồn.
+If Node C writes 10 million rows and Node D fails, DataWorks **does not roll back** Node C like a multi-engine distributed transaction. Make every node idempotent with checkpoints and data quality gates instead of relying on the DAG for cross-engine ACID.
 
-### 4.2. Zero-Load Node sử dụng đúng mục đích
+### 4.2. Using Zero-Load Nodes Properly
 
 ~~~mermaid
 flowchart TB
@@ -111,17 +111,17 @@ flowchart TB
     C --> OUT["aggregate_sales"]
 ~~~
 
-**Zero-Load Node** không tiêu tốn tài nguyên tính toán theo tài liệu DataWorks; nó dùng để **giữ điểm phụ thuộc và lịch**, không tự kiểm file OSS/RDS có dữ liệu. Nếu dữ liệu ngoài DataWorks vừa được upload thủ công, scheduler **không biết lúc nào file thật sự sẵn sàng** chỉ từ Zero-Load Node; phải có kiểm tra tồn tại/completeness riêng.
+Per DataWorks documentation, a **Zero-Load Node** consumes no compute resources; it serves to **anchor dependencies and schedules**, not to verify whether OSS or RDS actually received files. If an external system uploads files to OSS outside DataWorks, the scheduler **does not know when files are truly ready** from a Zero-Load Node alone; add explicit existence/completeness checks.
 
-### 4.3. SUB_PROCESS nên được áp dụng cẩn thận
+### 4.3. Applying `SUB_PROCESS` Carefully
 
-Theo new Data Studio, có thể đặt sub-workflow là **Can be cited**, rồi main workflow dùng `SUB_PROCESS`. Sub-workflow không tự sinh periodic instances và không có dependencies bên ngoài; nó chỉ chạy khi caller gọi. Với workflow quá lớn (chẳng hạn trên 100 nodes), tách theo domain và tái sử dụng xử lý chung để giảm complexity; nhưng kiểm owner/permission và lịch chung, không chia nhỏ tùy tiện làm mất traceability.
+In new Data Studio, a sub-workflow can be marked **Can be cited** and invoked by a main workflow via `SUB_PROCESS`. Sub-workflows do not spawn periodic instances on their own and cannot hold external dependencies; they run only when invoked by a caller. For massive workflows (e.g., over 100 nodes), split by domain and reuse shared steps to cut complexity—while checking owners, permissions, and shared schedules so you do not fragment traceability.
 
-## 5. Kiến trúc tham chiếu end-to-end
+## 5. End-to-End Reference Architecture
 
 ~~~mermaid
 flowchart TB
-    subgraph SOURCE["Nguồn dữ liệu"]
+    subgraph SOURCE["Data Sources"]
       RDS["RDS MySQL orders"]
       OSS["OSS raw file events"]
       EVT["EventBridge / FC / ACK APIs"]
@@ -154,98 +154,98 @@ flowchart TB
     OPS -. "monitor/repair" .-> STUDIO
 ~~~
 
-Đường kẻ mô tả **logic tích hợp**, không có nghĩa mọi traffic MaxCompute đều đi qua cùng VPC resource group hoặc tất cả data engines được cấp phát bên trong DataWorks. Mỗi engine có **access control, network, quota, compute/billing** riêng.
+Lines represent **logical integration**, not a guarantee that all MaxCompute traffic passes through that VPC resource group or that all data engines live inside DataWorks. Each engine enforces its own **access control, networking, quotas, and compute/billing**.
 
-### 5.1. Tách control plane và data plane
+### 5.1. Separating the Control Plane from the Data Plane
 
-- **Control plane:** Data Studio lưu code/schedule/dependencies, Operation Center điều phối và theo dõi status.
-- **Data plane:** Data Integration copy bytes; MaxCompute/EMR/Hologres xử lý query và lưu data; network VPC kết nối nguồn.
-- **Security plane:** RAM workspace permissions, engine-specific roles, data source secrets, VPC SG/whitelist, audit và retention.
-- **Ops/FinOps:** alerts, intelligent baseline, runbook, compute/storage/resource-group/scheduling fee.
+- **Control plane:** Data Studio stores code/schedules/dependencies; Operation Center orchestrates and tracks status.
+- **Data plane:** Data Integration copies bytes; MaxCompute/EMR/Hologres run queries and store data; VPC networking reaches sources.
+- **Security plane:** RAM workspace permissions, engine roles, datasource secrets, VPC SGs/whitelists, auditing, and retention.
+- **Ops/FinOps:** alerts, intelligent baselines, runbooks, and compute/storage/resource-group/scheduling charges.
 
-Khi một node SQL lỗi `Permission denied`, không kết luận DataWorks scheduler có vấn đề; khi một node `Waiting for resources`, không sửa SQL vội. Cần xác định đúng **tầng lỗi**.
+When a SQL node fails with `Permission denied`, do not blame the DataWorks scheduler; when a node sits `Waiting for resources`, do not rewrite SQL first. Isolate the **exact fault layer**.
 
-## 6. Chuẩn bị workspace, data sources và compute engine
+## 6. Preparing Workspaces, Data Sources, and Compute Engines
 
-Một lab an toàn nên có **DataWorks workspace sandbox** và **MaxCompute project** được cấp quyền ở Region tương thích, cùng RDS/OSS dữ liệu giả. Tách development và production theo chế độ workspace/edition được hỗ trợ.
+A safe lab needs an authorized **DataWorks sandbox workspace** and **MaxCompute project** in a compatible Region alongside synthetic RDS/OSS data. Separate development and production using supported workspace isolation modes.
 
-| Tài nguyên | Cấu hình nên kiểm tra | Lý do |
-| --- | --- | --- |
-| RAM user/role | Có quyền vào DataWorks workspace và thao tác nodes, nhưng không dùng root | Least privilege |
-| DataWorks workspace | Region, workspace mode, members, dev/prod separation | Không sửa dữ liệu thật khi học |
-| MaxCompute project | Project/endpoint/SQL dialect, quota và partition table | Engine thực thi SQL |
-| RDS MySQL | Private endpoint, database account read-only, whitelist | Sync dữ liệu nguồn |
-| OSS | Bucket/prefix chứa file test, permissions | Input/file archive |
-| Data source connection | Connector engine/instance, credential reference | Node có thể truy xuất nguồn |
-| Serverless resource group | CU spec, Region/AZ, VPC/vSwitch, workspace binding | Network và tài nguyên chạy task |
-| Operation Center | Scheduling enabled, owners, notifications | Production run có thể quan sát |
+| Resource | Configuration to Check | Reason |
+|---|---|---|
+| RAM user/role | Access to DataWorks workspace and node operations, never root | Least privilege |
+| DataWorks workspace | Region, workspace mode, members, dev/prod isolation | Prevents modifying live data while learning |
+| MaxCompute project | Project/endpoint/SQL dialect, quotas, partitioned tables | SQL execution engine |
+| RDS MySQL | Private endpoint, read-only DB account, whitelist | Source sync |
+| OSS | Test bucket/prefix, permissions | Input/file archive |
+| Data source connection | Engine/instance connector, credential reference | Allows nodes to access sources |
+| Serverless resource group | CU spec, Region/AZ, VPC/vSwitch, workspace binding | Network reachability and task execution capacity |
+| Operation Center | Scheduling enabled, owners, notifications | Production observability |
 
-### 6.1. Tách quyền platform, engine và data
+### 6.1. Separating Platform, Engine, and Data Permissions
 
-Một người có thể được phép **xem workflow** trong DataWorks nhưng không có quyền **SELECT** trên bảng MaxCompute. DataWorks role quản lý nodes/workflows; **MaxCompute/RDS/Hologres/OSS** có cơ chế quyền dữ liệu riêng. Tạo service account/role cho task chỉ có quyền đọc/ghi các data sources/tables cần thiết, không gắn `AdministratorAccess` toàn account.
+Someone allowed to **view workflows** in DataWorks does not automatically hold `SELECT` on MaxCompute tables. DataWorks roles govern nodes/workflows; **MaxCompute, RDS, Hologres, and OSS** enforce their own data permissions. Create scoped task service accounts/roles limited to needed sources/tables—never attach account-wide `AdministratorAccess`.
 
-### 6.2. Vòng đời secrets
+### 6.2. Secret Lifecycle
 
-Không nhúng RDS username/password, RAM AccessKey hay OSS signature vào SQL, node parameters, Git hoặc SLS. Dùng data source credential settings/secret management được hỗ trợ, giới hạn ai có quyền xem/sửa data source, rotation và audit. Script output/logs phải mask thông tin nhạy cảm.
+Never embed RDS usernames/passwords, RAM AccessKeys, or OSS signatures in SQL, node parameters, Git, or SLS. Use supported datasource credential storage/secrets management, restrict who can view/edit datasources, and enforce rotation and auditing. Task logs/outputs must mask sensitive values.
 
-## 7. Resource group và VPC networking
+## 7. Resource Groups and VPC Networking
 
-**Serverless resource groups** là hướng DataWorks khuyến nghị cho người dùng mới. Theo tài liệu cập nhật 2026, nhóm này hợp nhất năng lực scheduling, Data Integration và DataService vốn trước đây nằm ở các **legacy exclusive resource groups**. Người dùng cũ có thể còn các resource groups legacy, vì vậy không sao chép runbook mua exclusive group sang workspace mới không có lựa chọn đó.
+**Serverless resource groups** are DataWorks's recommended model for new users. Per 2026 docs, they consolidate scheduling, Data Integration, and DataService compute previously split across **legacy exclusive resource groups**. Existing accounts may still hold legacy groups, so never copy exclusive-group purchase runbooks onto new workspaces lacking that option.
 
-### 7.1. Các bước kiểm tra đường mạng
+### 7.1. Network Verification Steps
 
-1. Chọn **resource group cùng Region** với workspace theo điều kiện sản phẩm; mua/cấp quota/billing được phê duyệt.
-2. **Bind resource group vào workspace** và cấu hình **VPC/vSwitch** kết nối được tới RDS/data source.
-3. Nếu data source ở **VPC khác**, bổ sung CEN/peering/VPN/Express Connect theo điều kiện mạng, route hai chiều và DNS; không tự suy hai VPC đã có private path.
-4. RDS whitelist phải có **CIDR hoặc nguồn IP thực của resource group** theo hướng dẫn network của loại group đó; SG/network policy không chặn DB port.
-5. Dùng **Test Connectivity** trong data source settings và, khi có, chạy một sync job thử có giới hạn.
-6. Kiểm cả **development** và **production resource group** nếu khác nhau; đường dev thông không chứng minh production thông.
+1. Pick a **resource group in the same Region** as the workspace per product rules, with approved quotas/billing.
+2. **Bind the resource group to the workspace** and configure **VPC/vSwitches** reaching RDS/sources.
+3. If sources reside in **another VPC**, add CEN/peering/VPN/Express Connect, bidirectional routes, and DNS—never assume two VPCs have private paths automatically.
+4. Add the **resource group's CIDR or actual egress IPs** to the RDS whitelist per that group type's networking guide; ensure SGs/network ACLs permit the DB port.
+5. Run **Test Connectivity** in datasource settings and execute a small bounded sync test when available.
+6. Verify **both development and production resource groups** if separate; dev reachability does not prove prod reachability.
 
-### 7.2. Phân biệt scheduling resources và engine compute
+### 7.2. Scheduling Resources vs. Engine Compute
 
-Một node MaxCompute SQL được DataWorks lên lịch có thể cần DataWorks **scheduling resources** nhưng SQL statement chạy trên **MaxCompute computing resources**. Với Data Integration, job đồng bộ có thể cần DataWorks resource group trực tiếp thực hiện copy. Do đó bảng bill có thể gồm **DataWorks subscription/scheduling fees + resource group CU + MaxCompute CU/compute/storage + network**.
+A scheduled MaxCompute SQL node consumes DataWorks **scheduling resources** while the SQL runs on **MaxCompute computing resources**. For Data Integration, the DataWorks resource group performs the data copy directly. Bills can therefore combine **DataWorks subscription/scheduling fees + resource group CUs + MaxCompute CU/compute/storage + networking**.
 
-### 7.3. Quy hoạch CU và cạnh tranh tài nguyên
+### 7.3. CU Planning and Resource Contention
 
-Tài liệu serverless resource group nêu **1 CU = 1 CPU core + 4 GiB memory**, có tùy chọn Subscription/Pay-as-you-go và giới hạn theo billing method. Ví dụ nếu 30 batch sync jobs đồng loạt bắt đầu lúc 02:00, một group nhỏ có thể khiến jobs xếp hàng dù MaxCompute SQL engine còn capacity. Cần staggering, resource group sizing, concurrency caps và alert cho **waiting for resources**.
+Serverless resource group docs specify **1 CU = 1 CPU core + 4 GiB memory**, available via Subscription or Pay-as-you-go subject to billing limits. If 30 batch sync jobs start simultaneously at 02:00, an undersized group queues tasks even if MaxCompute still has spare capacity. Stagger schedules, size resource groups properly, cap concurrency, and alert on **`waiting for resources`**.
 
-**Không cố định giá/CU hoặc quota trong bài**: giá và hỗ trợ thay đổi theo Region/edition/billing; dùng Cost Management/Billing Console của account để đánh giá trước khi mua.
+**Never hardcode CU prices or quotas in guides**: pricing and support vary by Region, edition, and billing plan; check Cost Management/Billing Console before purchasing.
 
-## 8. Data Integration: nguồn RDS, đích MaxCompute ODS
+## 8. Data Integration: RDS Source, MaxCompute ODS Target
 
-DataWorks **Data Integration** cho phép tạo batch/real-time synchronization tasks với connector hỗ trợ. Với pipeline đơn hàng hằng ngày, có thể bắt đầu bằng **batch sync RDS → MaxCompute ODS** trong sandbox.
+DataWorks **Data Integration** builds batch/real-time synchronization tasks over supported connectors. For daily orders, you can start with **RDS → MaxCompute ODS batch synchronization** in a sandbox.
 
-### 8.1. Quy trình tạo batch synchronization
+### 8.1. Creating a Batch Synchronization Task
 
-1. Đăng ký **RDS data source** (private endpoint, port, account read-only trên bảng lab), chọn **MaxCompute destination**.
-2. Cấu hình serverless resource group và network VPC/whitelist cho đường nguồn-đích.
-3. Chọn **batch synchronization**, table `shop_lab.orders`; giới hạn rows/cột cần đồng bộ, lọc theo checkpoint hoặc business date phù hợp.
-4. Map kiểu dữ liệu cẩn thận: MySQL `DECIMAL` → MaxCompute DECIMAL, `DATETIME` → datetime/string theo engine, nullable, charsets.
-5. Chọn đích `ods_orders` có partition `ds` theo business date (hoặc staging table + insert into partition).
-6. Test data preview và thử một batch nhỏ, so row counts/checksums và bad records.
-7. Submit/commit và deploy task theo flow của Data Studio; configure auto schedule/dependency.
-8. Theo dõi Operation Center instances và Data Integration logs; đặt dirty data handling/row count alert.
+1. Register the **RDS datasource** (private endpoint, port, read-only account on lab tables) and select **MaxCompute** as destination.
+2. Configure the serverless resource group and VPC/whitelist connectivity across source and target.
+3. Choose **batch synchronization** for `shop_lab.orders`; scope required rows/columns and filter by checkpoint or business date.
+4. Map types carefully: MySQL `DECIMAL` → MaxCompute `DECIMAL`, `DATETIME` → engine-compatible datetime/string, preserving nullability and charsets.
+5. Target `ods_orders` partitioned by business date `ds` (or staging table + partition insert).
+6. Preview data and run a small batch, reconciling row counts, checksums, and bad records.
+7. Submit/commit and deploy in Data Studio; configure auto-scheduling and dependencies.
+8. Monitor Operation Center instances and Data Integration logs; configure dirty-data thresholds and row-count alerts.
 
-**Chú ý về đồng bộ incremental:** lọc `updated_at >= t0 AND updated_at < t1` chỉ đúng khi có timestamp được duy trì nhất quán, timezone rõ, xử lý late updates/deletes và ranh giới checkpoint không mất dữ liệu. Với yêu cầu CDC near-real-time, chọn connector/solution **full + incremental** hoặc real-time theo loại nguồn hỗ trợ; không tự coi batch sync mỗi giờ là CDC chính xác tuyệt đối.
+**Note on incremental sync:** filtering `updated_at >= t0 AND updated_at < t1` only works when timestamps update reliably, timezones are clear, late updates/deletes are handled, and checkpoint boundaries never lose rows. For near-real-time CDC, choose **full + incremental** or real-time CDC connectors where supported—never assume hourly batch syncs equal exact CDC.
 
-### 8.2. Full, incremental và snapshot consistency
+### 8.2. Full, Incremental, and Snapshot Consistency
 
-| Chiến lược | Dùng khi | Rủi ro |
-| --- | --- | --- |
-| **Full snapshot** | Bảng nhỏ, data ít cập nhật | Tải RDS và thời gian copy/đọc |
-| **Incremental theo watermark** | Bảng lớn có `updated_at`/ID thay đổi tin cậy | Late data, deletes, cập nhật ngoài cửa sổ |
-| **CDC/binlog** | Cần theo dõi inserts/updates/deletes | Log retention, order, schema evolution, connector limits |
-| **Hybrid full + incremental** | Nạp ban đầu và đồng bộ liên tục | Phải bảo đảm checkpoint/cutover |
+| Strategy | When to Use | Risks |
+|---|---|---|
+| **Full snapshot** | Small, rarely updated tables | Source RDS load and copy duration |
+| **Incremental by watermark** | Large tables with trustworthy `updated_at`/IDs | Late data, deletes, out-of-window commits |
+| **CDC/binlog** | Tracking inserts/updates/deletes | Log retention, ordering, schema evolution, connector limits |
+| **Hybrid full + incremental** | Initial load plus continuous sync | Must maintain checkpoint/cutover consistency |
 
-Mô hình **ODS** cần định nghĩa snapshot hay change stream. Trên DWD không được mặc định dữ liệu incremental mỗi ngày là toàn bộ tập đơn hàng của ngày đó nếu nguồn gửi late updates.
+Define whether **ODS** models snapshots or change streams. In DWD, never assume daily incremental loads capture every order touched that day if upstream sends late updates.
 
-### 8.3. Xử lý dirty data
+### 8.3. Handling Dirty Data
 
-Chọn dirty data threshold phù hợp; nếu vượt ngưỡng phải fail/alert và không âm thầm đẩy data sai xuống downstream. “Sync job success” chỉ chứng minh tool hoàn thành theo policy đã đặt, chưa chắc row count/amount đúng nghiệp vụ.
+Set explicit dirty-data thresholds; fail and alert on breaches rather than silently pushing bad data downstream. "Sync job success" only proves the tool stayed within configured policy—not that business counts and amounts match.
 
-## 9. Thiết kế DAG bán hàng T+1
+## 9. Designing a T+1 Sales DAG
 
-Đề bài: sau 00:00 ngày T, chạy pipeline xử lý đơn hàng của **ngày T-1**, dashboard sẵn trước 08:00 ngày T.
+Requirement: after 00:00 on day T, process **day T-1** orders so dashboards are ready before 08:00 on day T.
 
 ~~~mermaid
 flowchart TD
@@ -261,69 +261,69 @@ flowchart TD
     A --> DASH["BI Dashboard"]
 ~~~
 
-### 9.1. Trách nhiệm của từng node
+### 9.1. Responsibilities of Each Node
 
 | Node | Input | Output | Idempotency |
-| --- | --- | --- | --- |
-| `start_daily` | Lịch daily 02:00 | Không sinh data | Zero-load |
-| `sync_rds_orders` | RDS orders, extraction window | MaxCompute ODS staging | Checkpoint/upsert hoặc overwrite target đúng phân vùng |
-| `check_oss_input` | OSS file manifest/ready marker | Trạng thái file batch đã đủ | Không xóa file khi đọc |
-| `ods_orders_partition` | Staging | ODS `ds=${bizdate}` | Insert overwrite vào partition |
-| `dwd_order_valid` | ODS và reference data | DWD cleaned `ds` | Partition overwrite + dedup |
+|---|---|---|---|
+| `start_daily` | Daily 02:00 schedule | Emits no data | Zero-load |
+| `sync_rds_orders` | RDS orders, extraction window | MaxCompute ODS staging | Checkpoint/upsert or targeted partition overwrite |
+| `check_oss_input` | OSS file manifest/ready marker | Confirms batch files complete | Read-only check without deleting files |
+| `ods_orders_partition` | Staging | ODS `ds=${bizdate}` | `INSERT OVERWRITE` partition |
+| `dwd_order_valid` | ODS and reference data | Cleansed DWD `ds` | Partition overwrite + dedup |
 | `dws_sales_daily` | DWD | Sales aggregation `ds` | Partition overwrite |
-| `quality_sales` | DWS | Pass/alert/block | Rule mạnh cho invariant quan trọng |
-| `ads_sales_publish` | DWS validated | ADS/Hologres serving | Upsert/swap partition theo staging, kiểm rollback |
+| `quality_sales` | DWS | Pass/alert/block | Strong rules on critical invariants |
+| `ads_sales_publish` | Validated DWS | ADS/Hologres serving | Staging upsert/partition swap with rollback |
 
-**Không** đặt `quality_sales` chỉ như một Zero-Load Node: Zero-Load không kiểm chất lượng. Để chặn downstream khi dữ liệu không đạt, liên kết **Data Quality monitoring node/rules** với task được hỗ trợ và chọn **Strong/Weak/blocking semantics** theo tài liệu, hoặc tạo validation task thực thi SQL trả failure theo cơ chế được hỗ trợ.
+**Do not implement `quality_sales` merely as a Zero-Load Node**: Zero-Load performs no quality checks. To block downstream publication on bad data, bind **Data Quality monitoring nodes/rules** to the data-producing task with **Strong/Weak blocking semantics** per docs, or use a validation task returning failure via supported node APIs.
 
-### 9.2. Không tạo dependency cycle
+### 9.2. Avoiding Dependency Cycles
 
-Một node `quality_sales` phụ thuộc `dws_sales_daily`, còn `ads_sales_publish` phụ thuộc `quality_sales`; không được đồng thời cấu hình `dws_sales_daily` phụ thuộc ngược `ads_sales_publish`. Trước deploy, xem DAG graph, upstream/downstream và lineage; **cycle** làm luồng không thể được lập lịch hợp lệ.
+If `quality_sales` depends on `dws_sales_daily` and `ads_sales_publish` depends on `quality_sales`, you must not simultaneously make `dws_sales_daily` depend back on `ads_sales_publish`. Inspect the DAG graph, upstreams/downstreams, and lineage before deploying; **cycles** make workflows unschedulable.
 
-## 10. Điều kiện để một scheduled instance thực sự chạy
+## 10. Conditions Required for a Scheduled Instance to Run
 
-Đối với một **auto-triggered node**, có nhiều điều kiện đồng thời:
+For an **auto-triggered node**, multiple conditions must hold simultaneously:
 
 ~~~text
-Node đã commit và deploy production
-  ∧ Scheduling đã bật, hiệu lực ngày phù hợp
-  ∧ Đã tới scheduled time (theo timezone/schedule của workspace)
-  ∧ Upstream instances thuộc dependency đã thành công
-  ∧ Có resource group / engine capacity và data source truy cập được
-  → Scheduler có thể đưa node vào chạy
+Node committed and deployed to production
+  ∧ Scheduling enabled within valid effective dates
+  ∧ Scheduled time reached (per workspace timezone/schedule)
+  ∧ Required upstream dependency instances succeeded
+  ∧ Resource group / engine capacity and data sources reachable
+  → Scheduler dispatches the node to run
 ~~~
 
-**Có lịch 02:00 không có nghĩa job bắt đầu chính xác 02:00.** Nếu upstream chưa hoàn tất hoặc resource group hết CU, task có thể đợi. `scheduled time` vẫn là mốc cấu hình; không đổi sang “actual start time” khi tham số thời gian được resolve.
+**Having a 02:00 schedule does not guarantee execution begins at 02:00.** Upstream delays or exhausted resource group CUs make tasks wait. `scheduled time` remains the configured trigger time; never swap it for "actual start time" when resolving date parameters.
 
-### 10.1. Scheduling cycle
+### 10.1. Scheduling Cycles
 
-DataWorks hỗ trợ **minute, hour, day, week, month, year** theo điều kiện mới; tài liệu 23/10/2026 nêu minute schedule có thể đạt granularity 1 phút. Các task **weekly/monthly/yearly** có thể tạo **dry-run instances** trên ngày không thực sự chạy, để duy trì dependency graph. Cần biết đây là **no-op control** chứ không phải node đã xuất dữ liệu mới.
+DataWorks supports **minute, hour, day, week, month, and year** schedules; October 23, 2026 docs specify minute granularity down to 1 minute. **Weekly/monthly/yearly** tasks can generate **dry-run instances** on non-scheduled days to preserve DAG links. Recognize these as **no-op control instances**, not nodes producing fresh data.
 
-### 10.2. Task definition khác periodic instance
+### 10.2. Task Definition vs. Periodic Instance
 
-Nếu `dws_sales_daily` có lịch hằng ngày, task definition là một; nhưng sẽ phát sinh instances theo từng ngày nghiệp vụ, mỗi instance có `instanceId`, state, scheduled time, runtime, logs, retries, parameters. **Rerun một instance** không tương đương deploy phiên bản code mới cho toàn bộ task.
+If `dws_sales_daily` runs daily, there is one task definition, yet it spawns separate instances per business date—each with its own `instanceId`, state, scheduled time, runtime, logs, retries, and parameters. **Rerunning an instance** does not deploy new code across the entire task definition.
 
-### 10.3. Sự khác nhau giữa development test và production schedule
+### 10.3. Development Tests vs. Production Schedules
 
-Run/debug trong Data Studio thường dùng parameter overrides của môi trường dev. Sau commit nhưng chưa **deploy**, Operation Center có thể vẫn chạy **phiên bản production cũ**. Nếu test tay thành công nhưng lịch không thấy, hãy kiểm **release/deployment status** trước khi nghi scheduler lỗi.
+Running/debugging in Data Studio typically uses dev parameter overrides. After committing without **deploying**, Operation Center keeps running the **older production version**. If manual dev tests pass while scheduled runs miss changes, check **release/deployment status** before blaming the scheduler.
 
-## 11. Scheduling dependency: cùng chu kỳ, trước chu kỳ và khác tần suất
+## 11. Scheduling Dependencies: Same-Cycle, Previous-Cycle, and Cross-Cycle
 
-Một cạnh `A → B` được hiểu là **instance B phải đợi instance A phù hợp** hoàn tất thành công. Điều khó không phải vẽ mũi tên mà là xác định **instance A của ngày/giờ nào**.
+An edge `A → B` means **instance B waits for the corresponding instance A** to succeed. The hard part is not drawing arrows, but mapping **which day/hour's instance A** instance B waits on.
 
-### 11.1. Same-cycle dependency
+### 11.1. Same-Cycle Dependency
 
-| Instance | Chạy dự kiến | Business date | Phụ thuộc |
-| --- | --- | --- | --- |
-| `sync_orders_20261128` | 29/11 02:00 | 28/11 | Source ready |
-| `dwd_orders_20261128` | 29/11 sau upstream | 28/11 | **Cùng cycle** `sync_orders_20261128` |
-| `dws_sales_20261128` | 29/11 sau DWD | 28/11 | **Cùng cycle** `dwd_orders_20261128` |
+| Instance | Target Run | Business Date | Dependency |
+|---|---|---|---|
+| `sync_orders_20261128` | Nov 29 02:00 | Nov 28 | Source ready |
+| `dwd_orders_20261128` | Nov 29 post-upstream | Nov 28 | **Same-cycle** `sync_orders_20261128` |
+| `dws_sales_20261128` | Nov 29 post-DWD | Nov 28 | **Same-cycle** `dwd_orders_20261128` |
 
-Đây là dependency phổ biến cho T+1: DWD ngày 28/11 phải chờ ODS ngày **28/11**, không lấy ODS ngày 27/11 hoặc 29/11.
+This is standard for T+1: Nov 28 DWD waits for Nov **28** ODS—never Nov 27 or Nov 29 ODS.
 
-### 11.2. Previous-cycle dependency
+### 11.2. Previous-Cycle Dependency
 
-Một job **tăng lũy kế** ngày D có thể cần kết quả của ngày D-1:
+A **cumulative** job on day D may need day D-1's output:
 
 ~~~text
 dws_balance(D-1) → dws_balance(D)
@@ -331,11 +331,11 @@ dws_balance(D-1) → dws_balance(D)
   previous cycle      current cycle
 ~~~
 
-Không dùng previous-cycle dependency để tạo ra dependency **nhầm một ngày**, như `ads_sales(D)` phụ thuộc `dws_sales(D-1)` nếu ADS cần doanh thu đúng ngày D. Chọn previous-cycle chỉ khi logic thật sự dùng trạng thái kỳ trước và có cơ chế khởi tạo ngày đầu.
+Never misuse previous-cycle dependencies to introduce an accidental **off-by-one-day dependency**, such as making `ads_sales(D)` depend on `dws_sales(D-1)` when ADS needs day D's revenue. Use previous-cycle only when logic genuinely builds on the prior cycle's state with an initial-day bootstrap plan.
 
-### 11.3. Cross-cycle: hourly upstream → daily downstream
+### 11.3. Cross-Cycle: Hourly Upstream → Daily Downstream
 
-Giả sử `ods_hourly_events` chạy 24 lần/ngày và `daily_aggregates` chạy 02:00 hôm sau. Daily task phải đợi **đủ tập hourly instances** thuộc business window trước khi tổng hợp. Tài liệu DataWorks nêu cross-cycle dependencies có quy tắc mapping theo period/cycle; phải dùng dependency settings có hỗ trợ và kiểm trên **Instance DAG**:
+Suppose `ods_hourly_events` runs 24 times daily and `daily_aggregates` runs at 02:00 next day. The daily task must wait for **all hourly instances** covering its business window before aggregating. DataWorks cross-cycle docs define period/cycle mapping rules; configure supported dependency settings and verify in the **Instance DAG**:
 
 ~~~text
 ods_hourly(00h) ─┐
@@ -344,37 +344,37 @@ ods_hourly(01h) ─┤
 ods_hourly(23h) ─┘
 ~~~
 
-Không kết luận dựa trên “daily node phụ thuộc hourly node” mà mặc định nó chờ **đúng 24** theo kỳ bạn nghĩ. Phải xem instance mapping, timezone, effective date và các **dry-run instances** trong UI. Khi nguồn chạy real-time bên ngoài scheduler, nó có thể không tạo auto-triggered instances tương ứng để DataWorks tự nhận biết dữ liệu sẵn.
+Never assume that wiring "daily node depends on hourly node" automatically waits for **the exact 24 instances** you expect. Verify instance mappings, timezones, effective dates, and **dry-run instances** in the UI. When sources run in real time outside the scheduler, they may not emit auto-triggered instances for DataWorks to wait on.
 
-### 11.4. Dry-run và Zero-Load Node
+### 11.4. Dry-Run and Zero-Load Nodes
 
-Một weekly task được lập lịch thứ Hai có thể có **dry-run instances** các ngày khác nhằm giữ mối liên hệ DAG; một **Zero-Load Node** trả success mà không làm dữ liệu. Vì vậy downstream không được suy `upstream status=SUCCESS` có nghĩa **dữ liệu thật đã được cập nhật** khi upstream là dry-run/no-op. Thêm freshness check hoặc marker/data quality rule nếu cần.
+A weekly task scheduled on Mondays can spawn **dry-run instances** on other weekdays to preserve DAG continuity; a **Zero-Load Node** succeeds without generating data. Downstream tasks must therefore never assume `upstream status=SUCCESS` proves **fresh data arrived** when upstreams are dry-run/no-ops. Add freshness checks, markers, or data quality rules where needed.
 
-### 11.5. Dependency tự nhận diện từ table lineage
+### 11.5. Auto-Parsed Dependencies from Table Lineage
 
-DataWorks có thể gợi ý dependency từ **table lineage/code**, nhưng không thể phát hiện chính xác mọi tình huống:
+DataWorks can suggest dependencies from **table lineage/code**, yet misses cases such as:
 
-- SQL đọc file OSS qua external logic; lineage có thể không có.
-- Dynamic SQL tạo tên bảng runtime khiến hệ thống không parse được.
-- Bảng do bên thứ ba cập nhật thủ công, không có auto-triggered task.
-- SQL ghi bảng A nhưng node khai báo output B.
-- Có dependency nghiệp vụ **không đọc/ghi bảng**, ví dụ dữ liệu chỉ xuất bản khi pháp chế duyệt.
+- SQL reading OSS files via external paths lacking static lineage.
+- Dynamic SQL constructing runtime table names unparseable statically.
+- Tables updated externally by third parties without auto-triggered tasks.
+- SQL writing Table A while node metadata declares output B.
+- Business gates **not tied to table I/O**, such as waiting for legal sign-off before publishing.
 
-**Bước an toàn:** xem lại auto-parsed upstream inputs/outputs rồi bổ sung dependencies thủ công theo từng asset/partition; không phê duyệt DAG chỉ vì công cụ vẽ tự động.
+**Safe practice:** review auto-parsed upstream inputs/outputs and add explicit dependencies per asset/partition; never approve a DAG blindly from auto-wiring.
 
-## 12. Scheduling parameters: T+1 business date khác thời gian chạy
+## 12. Scheduling Parameters: T+1 Business Date Differs from Execution Time
 
-Đây là nguồn lỗi dữ liệu thường gặp nhất trong workflow định kỳ.
+This is the single most common source of recurring pipeline data bugs.
 
-| Khái niệm | Ví dụ | Ý nghĩa |
-| --- | --- | --- |
-| **Scheduled time** | 29/11/2026 02:00:00 | Thời gian tác vụ được **lập lịch** |
-| **Business date** | 28/11/2026 | Ngày nghiệp vụ dùng để tính partition T+1 |
-| **Actual start** | 29/11/2026 03:17:42 | Bắt đầu thật sau khi đợi upstream/resources |
-| **Actual end** | 29/11/2026 03:24:11 | Kết thúc thật |
-| **Run date** | Ngày scheduler dự định tạo instance | Không nên lấy từ máy host khi rerun |
+| Concept | Example | Meaning |
+|---|---|---|
+| **Scheduled time** | 29/11/2026 02:00:00 | Time the task was **scheduled** |
+| **Business date** | 28/11/2026 | Business date driving T+1 partitions |
+| **Actual start** | 29/11/2026 03:17:42 | Real start after upstream/resource waits |
+| **Actual end** | 29/11/2026 03:24:11 | Real completion time |
+| **Run date** | Date scheduler generated instance | Never derive from host clock during reruns |
 
-Ví dụ khi chạy ngày **29/11/2026**:
+Example when running on **November 29, 2026**:
 
 ~~~text
 $bizdate                  → 20261128
@@ -382,43 +382,43 @@ ${yyyymmdd}               → 20261128
 $cyctime                  → 20261129020000
 $[yyyymmddhh24miss]      → 20261129020000
 
-Code downstream muốn xuất ds=20261128,
-không được lấy CURRENT_DATE() nếu workflow có thể bị chạy muộn.
+Downstream code writing ds=20261128
+must NEVER call CURRENT_DATE() if workflows can run late.
 ~~~
 
-**Lưu ý cú pháp:** `${...}` ở đây là **biểu thức định nghĩa parameter dựa trên business date** và `$[...]` là biểu thức dựa trên **scheduled time**. Trong node code, cũng có cú pháp `${parameterName}` là **placeholder của parameter được khai báo trong Scheduling Settings**. Ví dụ khai báo `pt=$bizdate`, rồi SQL dùng `${pt}`. Hai ngữ cảnh trông giống nhau nhưng không nên nhầm bước **gán giá trị trong UI** với bước **gọi biến trong SQL**.
+**Syntax note:** `${...}` here denotes **parameter-definition expressions anchored on business date**, while `$[...]` denotes expressions anchored on **scheduled time**. Inside node code, `${parameterName}` is a **placeholder referencing a parameter declared in Scheduling Settings**—e.g., declaring `pt=$bizdate` and referencing `${pt}` in SQL. Although visually similar, never confuse **assigning values in the UI** with **substituting variables in SQL**.
 
-### 12.1. Bảng so sánh chính xác
+### 12.1. Exact Comparison Table
 
-| Cú pháp giá trị parameter | Mốc gốc | Độ chính xác | Dùng cho |
-| --- | --- | --- | --- |
-| `$bizdate` | Ngày nghiệp vụ | Ngày, `yyyymmdd` | T+1 partitions |
-| `${yyyymmdd}` | Business date | Ngày | Định dạng ngày nghiệp vụ |
-| `${yyyymmdd-1}` | Business date trừ 1 ngày | Ngày | Nhu cầu đọc một kỳ cũ hơn |
-| `$cyctime` | Giờ lập lịch | Giây, `yyyymmddhh24miss` | Hourly/minute windows |
-| `$[yyyymmddhh24miss]` | Giờ lập lịch | Giây | Window scheduling |
-| `$[hh24]` | Giờ lập lịch | Giờ | Hour partition |
-| `CURRENT_DATE()` trong SQL engine | Clock của engine khi thật chạy | Phụ thuộc engine timezone | Chỉ dùng khi ý nghĩa là *actual execution date* |
+| Parameter Value Syntax | Time Base | Precision | Used For |
+|---|---|---|---|
+| `$bizdate` | Business date | Day, `yyyymmdd` | T+1 partitions |
+| `${yyyymmdd}` | Business date | Day | Formatted business date |
+| `${yyyymmdd-1}` | Business date minus 1 day | Day | Reading one period earlier |
+| `$cyctime` | Scheduled time | Second, `yyyymmddhh24miss` | Hourly/minute windows |
+| `$[yyyymmddhh24miss]` | Scheduled time | Second | Window scheduling |
+| `$[hh24]` | Scheduled time | Hour | Hour partitions |
+| `CURRENT_DATE()` in SQL engine | Engine clock at actual runtime | Engine timezone-dependent | Only when meaning *actual execution date* |
 
-**Không tự gán `pt=$[yyyymmdd]` cho báo cáo T+1** nếu yêu cầu `ds` của hôm qua. Kịch bản chạy muộn qua nửa đêm còn khiến `CURRENT_DATE()` khác business date hơn nữa.
+**Never set `pt=$[yyyymmdd]` for T+1 reports** expecting yesterday's `ds`. Late runs crossing midnight make `CURRENT_DATE()` drift even further from business date.
 
-### 12.2. Backfill làm giá trị parameters thay đổi thế nào?
+### 12.2. How Backfills Alter Parameter Values
 
-Với một backfill **business date 15/03/2025**, theo tài liệu DataWorks tháng 10/2026:
+For a backfill targeting **business date March 15, 2025**, per October 2026 DataWorks docs:
 
 - `$bizdate` / `${yyyymmdd}` → `20250315`.
-- Mốc gốc của `$[...]` (scheduled time) khi backfill có thể được suy từ **business date + 1 day**, ví dụ `20250316` với scheduled-time format.
-- Các giờ/phút cụ thể dựa trên scheduling settings của node.
+- The base of `$[...]` (scheduled time) during backfills derives from **business date + 1 day**, e.g., `20250316` in scheduled-time formats.
+- Exact hour/minute components follow the node's scheduling settings.
 
-**Không suy `scheduled time` khi backfill bằng thời điểm bạn nhấn nút Start**. Chỉ dựa vào **parameter preview** và giá trị trong actual instance để quyết định partition đích.
+**Never equate backfill `scheduled time` with the wall-clock time you clicked Start.** Always check **parameter preview** and actual instance parameters to verify target partitions.
 
-### 12.3. Tránh lỗi timezone
+### 12.3. Avoiding Timezone Bugs
 
-RDS `DATETIME`, MaxCompute partition `ds=yyyymmdd`, EventBridge UTC timestamps và DataWorks workspace schedule timezone có thể dùng các mốc khác nhau. Chọn một chuẩn (ví dụ **Asia/Ho_Chi_Minh cho ngày kinh doanh** và UTC cho event timestamps), mô tả conversion, kiểm DST nếu region khác và không trộn string local time với UTC timestamp khi join dữ liệu.
+RDS `DATETIME`, MaxCompute `ds=yyyymmdd` partitions, EventBridge UTC timestamps, and DataWorks workspace scheduling timezones may use different bases. Standardize (e.g., **Asia/Ho_Chi_Minh for business dates** and UTC for event instants), document conversions, test DST where multi-region applies, and never join local-time strings against UTC timestamps blindly.
 
-## 13. Mẫu node MaxCompute SQL theo business date
+## 13. MaxCompute SQL Node Patterns by Business Date
 
-Ví dụ này giả định project MaxCompute lab đã có bảng:
+Assume a lab MaxCompute project contains:
 
 ~~~text
 ods_orders(ds STRING partition; order_id STRING, user_id STRING,
@@ -431,25 +431,25 @@ dws_sales_daily(ds STRING partition; paid_orders BIGINT,
                 gross_revenue DECIMAL(18,2))
 ~~~
 
-Đây là **mô tả schema logic**, không phải DDL `CREATE TABLE` thực thi. Thực tế dùng DDL theo MaxCompute version, khai báo `PARTITIONED BY (ds STRING)` và types phù hợp; hạn chế độ chính xác số tiền và xử lý hoàn tiền theo nghiệp vụ.
+This is a **logical schema description**, not executable `CREATE TABLE` DDL. In practice, write DDL for your MaxCompute version with `PARTITIONED BY (ds STRING)` and proper decimal/refund semantics.
 
-### 13.1. Cài scheduling parameter cho node
+### 13.1. Configuring the Scheduling Parameter on a Node
 
-Trong **Scheduling Properties → Scheduling Parameters**, khai báo:
+Under **Scheduling Properties → Scheduling Parameters**, set:
 
 ~~~text
 Parameter name: pt
 Parameter value: $bizdate
 
-Khi DataWorks tạo instance T+1 vào 29/11/2026:
+When DataWorks spawns the T+1 instance on 2026-11-29:
   ${pt} → 20261128
 ~~~
 
-Trong SQL:
+In SQL:
 
 ~~~sql
--- MaxCompute SQL minh họa, chạy khi bảng lab đã được tạo.
--- Node DWD: giả sử ODS có thể có nhiều cập nhật một order trong cùng ds.
+-- Illustrative MaxCompute SQL; runs once lab tables exist.
+-- DWD node: assumes ODS can hold multiple updates per order within one ds.
 INSERT OVERWRITE TABLE dwd_orders_clean PARTITION (ds='${pt}')
 SELECT order_id, user_id, status, amount
 FROM (
@@ -464,12 +464,12 @@ FROM (
 WHERE rn = 1;
 ~~~
 
-Đây là **dedup theo `updated_at`**, nhưng nếu hai updates cùng timestamp hoặc CDC batch thiếu một số updates, cần thêm **deterministic tie-breaker/change sequence/LSN**. Không dùng mã này để chứng minh snapshot cuối ngày đúng tuyệt đối khi nguồn có late-arriving events.
+This deduplicates by `updated_at`, yet if two updates share a timestamp or CDC batches drop events, add a **deterministic tie-breaker/change sequence/LSN**. Never treat this snippet as an absolute end-of-day guarantee if sources emit late-arriving events.
 
-### 13.2. Node DWS doanh thu theo ngày
+### 13.2. Daily Revenue DWS Node
 
 ~~~sql
--- Mẫu SQL theo MaxCompute partition, không chứa credential.
+-- MaxCompute partition SQL sample; contains no credentials.
 INSERT OVERWRITE TABLE dws_sales_daily PARTITION (ds='${pt}')
 SELECT
     COUNT(DISTINCT CASE WHEN status = 'PAID' THEN order_id ELSE NULL END)
@@ -484,21 +484,21 @@ FROM dwd_orders_clean
 WHERE ds = '${pt}';
 ~~~
 
-**Lưu ý về semantics:** Query đang tính tổng **đơn có trạng thái PAID trong snapshot partition `ds=${pt}`**. Nó **không** nhất thiết bằng “mọi khoản tiền thực nhận ngày đó” nếu paid timestamp khác ngày tạo đơn, hoàn tiền về sau hoặc currency đa loại. Đặt tên metric và logic business một cách minh bạch; nếu doanh thu cần theo `paid_at`, xử lý partition theo event/payment business date đúng.
+**Semantics note:** This query sums **orders in `PAID` status within snapshot partition `ds=${pt}`**. It does **not** automatically equal "cash collected that day" if payment time differs from order creation date, refunds occur later, or multiple currencies exist. Name metrics transparently; if revenue tracks `paid_at`, partition by the proper payment business date.
 
-### 13.3. Vì sao dùng `INSERT OVERWRITE PARTITION` cho T+1?
+### 13.3. Why Use `INSERT OVERWRITE PARTITION` for T+1?
 
-Nếu rerun `dws_sales_daily(ds=20261128)` nhiều lần, thao tác **overwrite đúng partition** tránh cộng dồn duplicate rows do `INSERT INTO` append. Tuy nhiên:
+When rerunning `dws_sales_daily(ds=20261128)`, **overwriting the exact partition** avoids appending duplicate rows as `INSERT INTO` would. However:
 
-- Một rerun có thể ghi **kết quả khác** nếu dữ liệu nguồn thay đổi sau late-arriving updates.
-- Nếu upstream bị thiếu dữ liệu, overwrite có thể làm **mất snapshot đúng trước đó**; cần kiểm quality/commit hoặc staging/swap.
-- Không được dùng `INSERT OVERWRITE` trên toàn bảng nếu chỉ muốn ghi một partition.
-- Nếu destination là Hologres/RDS, cần idempotent `UPSERT`, staging table/transaction hoặc versioned publishing thay vì áp dụng cú pháp MaxCompute nguyên xi.
+- Reruns can produce **different outputs** if late updates altered source partitions.
+- If an upstream failed or returned empty, overwriting can **wipe a previously valid snapshot**; enforce quality gates or staging/swap patterns.
+- Never run table-wide `INSERT OVERWRITE` when intending to update a single partition.
+- If targeting Hologres/RDS, use idempotent `UPSERT`, staging tables/transactions, or versioned publishing rather than MaxCompute syntax.
 
-### 13.4. Node quality có thể dùng SQL kiểm chứng, nhưng không tự chặn downstream
+### 13.4. Quality SQL Checks Data, Yet Does Not Block Downstream Automatically
 
 ~~~sql
--- Query kiểm thử (chỉ đọc); để tự chặn downstream phải cấu hình DQC rule.
+-- Read-only validation query; configure a DQC rule to block downstream automatically.
 SELECT
     COUNT(*) AS rows_checked,
     SUM(CASE WHEN order_id IS NULL THEN 1 ELSE 0 END) AS null_order_ids,
@@ -507,11 +507,11 @@ FROM dwd_orders_clean
 WHERE ds = '${pt}';
 ~~~
 
-Chỉ trả về một hàng số liệu **không** có nghĩa scheduling node thất bại khi dữ liệu không đạt. Liên kết SQL với **Data Quality monitoring rule/node**, đặt ngưỡng, **Strong/Weak policy**, hoặc tạo validation task trả **failure** theo node API nếu điều kiện sai.
+Returning a metric row **does not** fail the scheduling node when data breaks expectations. Bind SQL to a **Data Quality monitoring rule/node** with thresholds and **Strong/Weak policies**, or run a validation task returning a **failure** exit status per node API when invariants fail.
 
-## 14. Data Quality: tách hoàn tất kỹ thuật khỏi đúng dữ liệu
+## 14. Data Quality: Separating Technical Completion from Valid Data
 
-Data Quality trong DataWorks có cấu trúc:
+DataWorks Data Quality follows this structure:
 
 ~~~text
 Rule template → Rule instance → Monitor/Data scope
@@ -519,186 +519,186 @@ Rule template → Rule instance → Monitor/Data scope
               → Rule result (pass/warn/block)
 ~~~
 
-Tài liệu Data Quality năm 2026 hỗ trợ **table-level và field-level rule templates**, kiểm những nguồn được liệt kê như MaxCompute, EMR, Hologres, AnalyticDB và các hệ được tích hợp. **Không mặc định mọi data source có cùng kiểu rule và trigger.**
+2026 Data Quality docs support **table-level and field-level rule templates** across listed sources including MaxCompute, EMR, Hologres, AnalyticDB, and other integrated systems. **Never assume every datasource supports identical rule types and triggers.**
 
-| Quy tắc | Ví dụ | Hành động |
-| --- | --- | --- |
-| **Completeness** | `COUNT(*) > 0` cho partition hôm qua | Strong: chặn publish khi thiếu |
-| **Uniqueness** | `COUNT(DISTINCT order_id) = COUNT(*)` | Strong trên bảng DWD đã dedup |
-| **Nullness** | `order_id` không null | Strong |
-| **Validity** | `amount >= 0`, `status` trong enum | Strong/Weak tùy nghiệp vụ |
-| **Freshness** | Partition mới nhất >= ngày nghiệp vụ cần | Alert hoặc block |
-| **Volume drift** | Row count hôm qua chênh không quá x% baseline | Cảnh báo để điều tra ngày khuyến mãi |
-| **Reconciliation** | Tổng tiền đầu ra khớp nguồn theo tolerance | Strong trước publish tài chính |
+| Rule | Example | Action |
+|---|---|---|
+| **Completeness** | `COUNT(*) > 0` for yesterday's partition | Strong: block publish if empty |
+| **Uniqueness** | `COUNT(DISTINCT order_id) = COUNT(*)` | Strong on deduplicated DWD |
+| **Nullness** | `order_id` non-null | Strong |
+| **Validity** | `amount >= 0`, `status` in enum | Strong/Weak per business rule |
+| **Freshness** | Latest partition >= target business date | Alert or block |
+| **Volume drift** | Row count within ±x% of baseline | Warn to investigate promo spikes |
+| **Reconciliation** | Output monetary sum matches source within tolerance | Strong prior to financial publish |
 
-### 14.1. Strong vs Weak
+### 14.1. Strong vs. Weak Rules
 
-- **Strong rule** có thể **chặn downstream** khi thất bại theo policy/association được cấu hình.
-- **Weak rule** có thể gửi cảnh báo nhưng cho downstream tiếp tục theo policy.
+- **Strong rules** can **block downstream nodes** on failure per configured policy/association.
+- **Weak rules** emit alerts while allowing downstream execution to continue per policy.
 
-Không coi “Data Quality enabled” là toàn bộ downstream tự chặn. Cần bảo đảm **monitor được gắn với đúng scheduled node/partition**, rule status/enable và blocking policy. Các **Zero-Load/dry-run nodes** không sinh data, tài liệu nêu chúng không dùng để trigger data quality checks theo cách của data-producing node.
+Never assume "Data Quality enabled" automatically blocks all downstreams. Confirm **the monitor is bound to the exact scheduled node/partition**, rule status is active, and blocking policy is enabled. **Zero-Load/dry-run nodes** emit no data; docs note they cannot trigger quality checks the way data-producing nodes do.
 
-### 14.2. Chọn ngưỡng theo nghiệp vụ
+### 14.2. Setting Business-Aware Thresholds
 
-Trong ngày sale, row counts có thể tăng 10 lần nhưng dữ liệu vẫn đúng. Nếu dùng fixed upper bound, pipeline sẽ bị false positive và fail SLA. Nên đặt hard invariants (IDs unique, key not null) tách khỏi statistical drift alerts (traffic volume, average basket size); có baseline theo ngày trong tuần/lịch khuyến mãi.
+On flash-sale days, row counts can jump 10x legitimately. A naive fixed upper bound creates false positives and breaks SLAs. Separate hard invariants (unique IDs, non-null keys) from statistical drift alerts (traffic volume, average basket size), calibrating baselines by weekday and promotional calendars.
 
-## 15. Commit và deploy: không giống một lần chạy thử
+## 15. Commit and Deploy: Not the Same as a Manual Test Run
 
-Một thay đổi pipeline có vòng đời riêng:
+Pipeline changes follow a lifecycle:
 
 ~~~mermaid
 flowchart LR
     DEV["Data Studio dev: edit code + schedule"] --> TEST["Test / parameter preview"]
     TEST --> COMMIT["Submit / Commit"]
-    COMMIT --> REVIEW["Review / Approval theo workspace"]
+    COMMIT --> REVIEW["Review / Approval per workspace"]
     REVIEW --> DEPLOY["Deploy production"]
     DEPLOY --> OPS["Operation Center auto-triggered instances"]
     OPS --> VALID["Monitor result / validate data"]
 ~~~
 
-| Bước | Ý nghĩa | Lỗi thường gặp |
-| --- | --- | --- |
-| **Edit** | Sửa code/node/configuration trong dev | Chưa khai báo data source/parameter |
-| **Test/Run** | Chạy kiểm tra một trường hợp | Chỉ kiểm một date, chưa bảo đảm scheduling |
-| **Commit** | Tạo phiên bản thay đổi để deploy | Code mới chưa được deploy |
-| **Deploy** | Áp dụng task/code/schedule vào production | Sai role/resource group/destination |
-| **Operation Center** | Theo dõi instances theo schedule thật | Không tự theo dõi nếu thiếu alert |
-| **Rollback** | Trở lại code/config version trước theo quy trình | Data output đã ghi phải xử lý riêng |
+| Step | Meaning | Common Pitfall |
+|---|---|---|
+| **Edit** | Modify code/node/settings in dev | Missing datasource/parameter declaration |
+| **Test/Run** | Test a single case | Testing one date does not verify scheduling |
+| **Commit** | Snapshot a change version for deployment | Committed code is not yet deployed |
+| **Deploy** | Push task/code/schedule to production | Wrong role/resource group/destination |
+| **Operation Center** | Observe real scheduled instances | Silent failures if alerts are missing |
+| **Rollback** | Revert code/config version per procedure | Already-written output data must be handled separately |
 
-**Không deploy khi chỉ có “SQL chạy thành công”**: phải kiểm DAG dependencies, output partition, data quality, authorizations, resource group, cost và expected next instance. Thay đổi lịch thời gian cũng có thể làm tạo/thiếu instances khác với lịch cũ.
+**Never deploy merely because "SQL succeeded"**: verify DAG dependencies, output partitions, data quality, permissions, resource groups, costs, and expected next instances. Changing schedules can also spawn or skip instances differently from old schedules.
 
-### 15.1. Development vs production
+### 15.1. Development vs. Production
 
-Ở workspace chế độ phù hợp, dev và prod có thể có project/data source/resource group/permissions khác nhau. SQL test dev thành công nhưng prod lỗi vì:
+In isolated workspace modes, dev and prod use distinct projects, datasources, resource groups, and permissions. SQL passing in dev fails in prod when:
 
-- Production MaxCompute project không có table hoặc quyền ghi.
-- Prod RDS whitelist chưa thêm nguồn resource group.
-- Parameter defaults trong dev và actual runtime prod khác.
-- Secret/OSS bucket/path của dev không tồn tại trong prod.
-- Code commit chưa publish.
+- Production MaxCompute lacks the table or write grants.
+- Prod RDS whitelist omits the prod resource group.
+- Dev parameter defaults differ from prod runtime values.
+- Dev secrets, OSS buckets, or paths do not exist in prod.
+- Committed code was never deployed.
 
-Kiểm **environment mapping** trong release checklist, không gán quyền quá rộng để “fix nhanh”.
+Check **environment mappings** in release checklists instead of widening permissions to "fix fast."
 
-### 15.2. Versioning và traceability
+### 15.2. Versioning and Traceability
 
-Trong node metadata, ghi owner, change request, SQL version, schema version, data contract, upstream table IDs và rollback guidance. Nếu có CI/repository integration ở edition hỗ trợ, coi DataWorks **deployed version** là source of runtime truth; không chỉ nhìn file SQL trong Git.
+Record owner, change request, SQL version, schema version, data contract, upstream table IDs, and rollback steps in node metadata. Even with Git/CI integration on supported editions, treat DataWorks' **deployed version** as runtime truth—never look solely at Git SQL files.
 
-## 16. Operation Center: quản lý thực thi và sự cố
+## 16. Operation Center: Managing Execution and Incidents
 
-**Operation Center** là nơi xem scheduled task definitions và **instances thực**. Tài liệu DataWorks cập nhật 08/10/2026 nêu khả năng tìm auto-triggered nodes, manually triggered nodes, real-time nodes, inspect logs, rerun/recover và intelligent baseline.
+**Operation Center** displays scheduled task definitions and **live instances**. DataWorks docs updated October 8, 2026 describe inspecting auto-triggered nodes, manually triggered nodes, real-time nodes, logs, reruns/recovery, and intelligent baselines.
 
-### 16.1. Luồng điều tra một instance thất bại
+### 16.1. Investigating a Failed Instance
 
-1. Vào Operation Center của **đúng Region/workspace/environment**.
-2. Mở **Auto Triggered Tasks/Instances** hoặc màn tương đương ở new UI.
-3. Tìm task theo tên/node ID, chọn đúng **business date** và phiên bản instance.
-4. Xem **Instance DAG**: upstream đã thành công hay vẫn Pending? Node có ở trạng thái Waiting for resources?
-5. Mở **run logs** và engine-specific job logs (MaxCompute/Data Integration).
-6. Đọc error code và statement/step lỗi, phân loại network/auth/SQL/dependency/data quality/quota.
-7. Nếu lỗi sửa được tạm thời, chỉ **Rerun** với idempotency/partition boundary đã xác nhận.
-8. Nếu lỗi do code, sửa Data Studio, test/commit/deploy phiên bản mới, sau đó cân nhắc rerun/backfill đúng nghiệp vụ.
-9. Xác minh downstream và quality results trước khi tuyên bố báo cáo đã được phục hồi.
+1. Open Operation Center in the **exact Region, workspace, and environment**.
+2. Go to **Auto Triggered Tasks/Instances** (or equivalent screen in the new UI).
+3. Filter by task/node ID and pick the exact **business date** and instance version.
+4. Inspect the **Instance DAG**: did an upstream fail/stall, or is this node `Waiting for resources`?
+5. Open **run logs** and engine-specific logs (MaxCompute / Data Integration).
+6. Classify the error code and failing step: network, auth, SQL, dependency, data quality, or quota.
+7. If transient, **Rerun** only after confirming idempotency and partition scope.
+8. If code-related, fix in Data Studio, test/commit/deploy the new version, and then rerun/backfill properly.
+9. Verify downstream tasks and quality results before declaring reports recovered.
 
-### 16.2. Các trạng thái nên hiểu
+### 16.2. Key Instance States
 
-| Nhóm trạng thái | Diễn giải | Hành động |
-| --- | --- | --- |
-| **Waiting for scheduled time** | Chưa đến giờ trigger | Kiểm schedule/timezone |
-| **Waiting for upstream** | Prerequisites chưa thành công | Kiểm upstream instance DAG |
-| **Waiting for resources** | Resource group hoặc engine quota không đáp ứng | Xem CU, queue, worker concurrency |
-| **Running** | Đang thực thi | Xem logs/traces và timeout |
-| **Failed** | Engine/task báo lỗi | Classify, fix, controlled rerun |
-| **Success** | Thao tác đã hoàn thành theo code | **Chưa** đồng nghĩa dữ liệu đúng |
-| **Dry-run** | Node được scheduler cho qua không thực thi logic thật | Không dựa vào nó để xác nhận fresh data |
-| **Frozen/Suspended** | Đã bị tạm dừng hoặc đóng băng theo O&M | Kiểm owner và change ticket |
+| State Group | Interpretation | Action |
+|---|---|---|
+| **Waiting for scheduled time** | Trigger time not yet reached | Verify schedule/timezone |
+| **Waiting for upstream** | Prerequisites incomplete | Inspect upstream instance DAG |
+| **Waiting for resources** | Resource group or engine quota exhausted | Check CUs, queues, worker concurrency |
+| **Running** | Currently executing | Monitor logs/traces and timeouts |
+| **Failed** | Engine/task reported error | Classify, fix, controlled rerun |
+| **Success** | Code completed without error | **Does not** prove data is accurate |
+| **Dry-run** | Skipped execution per schedule logic | Never treat as fresh data output |
+| **Frozen/Suspended** | Paused or frozen by O&M | Check owner and change ticket |
 
-Các nhãn trạng thái thực tế thay đổi theo Operation Center UI và node type. Phân biệt **node definition status** với **instance state** trước khi hành động.
+Exact state labels vary by Operation Center UI and node type. Distinguish **node definition state** from **instance state** before acting.
 
-## 17. Data backfill: chạy bù partition lịch sử
+## 17. Data Backfill: Recomputing Historical Partitions
 
-**Backfill** cho phép chạy task theo dải **business dates** cần tính lại, thường sau khi sửa logic hoặc xử lý late-arriving data. Tài liệu DataWorks cập nhật 29/10/2026 mô tả `Backfill data` và **Backfill Instances**.
+**Backfill** executes tasks across a range of **business dates**, typically after logic fixes or late-arriving data. DataWorks docs updated October 29, 2026 cover `Backfill data` and **Backfill Instances**.
 
 ~~~text
-Tác vụ daily normally:
-  Chạy 29/11/2026 → pt=20261128
+Normal daily job:
+  Runs 2026-11-29 → pt=20261128
 
-Ngày 30/11 phát hiện thiếu nguồn của 25/11:
+On 2026-11-30, missing source data from 2026-11-25 is discovered:
   Backfill business dates 20261124 .. 20261126
-  → tạo instances có pt tương ứng:
+  → creates instances with matching pt:
      20261124, 20261125, 20261126
-  → chạy theo task/dependency options và quyền đã duyệt.
+  → executes per task/dependency options and approved permissions.
 ~~~
 
-### 17.1. Điều kiện trước khi nhấn Backfill
+### 17.1. Pre-Backfill Checks
 
-- Xác nhận **business date range** và `pt` preview; không nhập **execution date** nhầm business date.
-- Xem **root task và downstream scope**: backfill một node có thể cần chạy lại downstream để số liệu đồng nhất.
-- Kiểm **operation permissions** trên cả dependency chain. Tài liệu mới nêu task trung gian thiếu quyền có thể thành **dry run**, khiến luồng tưởng như hoàn thành nhưng data không cập nhật.
-- Xác nhận `INSERT OVERWRITE PARTITION`/idempotent upsert, không append duplicate.
-- Có quota/CU/compute/DB budget cho nhiều ngày, không làm nghẽn daily pipeline hiện tại.
-- Nếu dashboard đang phục vụ dữ liệu cũ, quyết định publish theo staging và atomic swap/version.
-- Lưu bảng đối soát số rows, amounts, checksums, lineage và rollback plan.
+- Confirm **business date range** and `pt` preview; never confuse **execution date** with business date.
+- Check **root task and downstream scope**: backfilling one node often requires rerunning downstream nodes for consistency.
+- Verify **operation permissions** along the whole dependency chain. Newer docs note intermediate tasks lacking permissions may turn into **dry runs**, making the pipeline look complete while skipping data updates.
+- Confirm `INSERT OVERWRITE PARTITION` or idempotent upserts so reruns do not duplicate rows.
+- Budget CUs/compute/DB load across multi-day runs so backfills do not starve daily pipelines.
+- When dashboards read live tables, stage outputs and swap/version atomically.
+- Record row counts, amounts, checksums, lineage, and rollback plans.
 
-### 17.2. Rerun và Backfill không hoàn toàn giống nhau
+### 17.2. Rerun vs. Backfill
 
-| Hành động | Mục tiêu | Lưu ý |
-| --- | --- | --- |
-| **Rerun instance** | Chạy lại một instance cụ thể | Code/version/data có thể thay đổi theo policy |
-| **Backfill dates** | Tạo/rerun instances cho nhiều business dates | Mapping `$bizdate`/`$cyctime`, scope DAG |
-| **Deploy changed node** | Thay version/config cho future runs | Không tự tính lại partitions lịch sử |
-| **Reprocess source** | Nạp lại dữ liệu từ RDS/OSS/CDC | Có thể cần reset checkpoint hoặc de-dup |
-| **Rollback publish** | Trả dashboard về dataset trước | Không tự undo nguồn đã bị overwrite |
+| Action | Goal | Note |
+|---|---|---|
+| **Rerun instance** | Re-execute one specific instance | Code/version/data may shift per policy |
+| **Backfill dates** | Spawn/rerun instances across multiple business dates | Maps `$bizdate`/`$cyctime` across DAG scope |
+| **Deploy changed node** | Update code/config for future runs | Does not recompute past partitions automatically |
+| **Reprocess source** | Re-ingest from RDS/OSS/CDC | May require resetting checkpoints or deduplication |
+| **Rollback publish** | Revert dashboard to prior dataset | Does not undo overwritten source tables |
 
-### 17.3. Hạn chế chạy song song backfill và daily khi output overlap
+### 17.3. Avoid Overlapping Concurrent Daily and Backfill Writes
 
-Nếu daily job và backfill cùng ghi `dws_sales_daily(ds=20261128)`, kết quả phụ thuộc lần hoàn thành cuối. Dùng **concurrency control / partition locks / staging run IDs** hoặc tách cửa sổ vận hành để ngăn conflicting writes. DataWorks scheduler không tự cấp multi-engine ACID cho mọi bảng.
+If a daily job and a backfill write `dws_sales_daily(ds=20261128)` simultaneously, whoever finishes last wins. Use **concurrency controls, partition locks, staging run IDs**, or isolated operating windows to avoid conflicting writes. The DataWorks scheduler does not automatically enforce cross-engine ACID on every table.
 
-## 18. Alerts, intelligent baseline và SLA dữ liệu
+## 18. Alerts, Intelligent Baselines, and Data SLAs
 
-Một pipeline doanh nghiệp không chỉ cần biết “job failed” mà cần biết **có kịp 08:00 không**.
+Enterprise pipelines need to know not only if a job failed, but **whether it will finish by 08:00**.
 
-| Loại cảnh báo | Điều kiện mẫu | Hành động |
-| --- | --- | --- |
-| Task failure | Instance failed/SQL error | Notify owner, inspect logs |
-| Task not finished | Chưa Success trước mốc 06:30 | Cảnh báo trước deadline BI |
-| Resource wait | Chờ resource group > 15 phút | Scale/stagger jobs theo policy |
-| Data Quality | Rows=0, nulls, duplicate/amount mismatch | Block publish hoặc alert |
-| Baseline | Critical path dự đoán trễ deadline 08:00 | Intelligent baseline early warning |
-| Source freshness | RDS sync watermark chậm > 60 phút | Source ingestion owner |
-| Cost anomaly | CU/MaxCompute bill tăng khác thường | Điều tra retry/backfill/query scans |
-| Governance | Node không có owner/SLA/lineage | Giao trách nhiệm trước production |
+| Alert Type | Sample Condition | Action |
+|---|---|---|
+| Task failure | Instance failed / SQL error | Notify owner, inspect logs |
+| Task unfinished | Not Success by 06:30 | Warn ahead of BI deadline |
+| Resource wait | Waiting for resource group > 15 min | Scale/stagger jobs per policy |
+| Data Quality | Zero rows, nulls, duplicate/amount mismatch | Block publish or alert |
+| Baseline | Critical path projected to miss 08:00 | Intelligent baseline early warning |
+| Source freshness | RDS sync watermark lags > 60 min | Escalate to source ingestion owner |
+| Cost anomaly | Unusual CU/MaxCompute bill jump | Investigate retries/backfills/query scans |
+| Governance | Node missing owner/SLA/lineage | Assign accountability before production |
 
-DataWorks **Intelligent Baseline/Monitoring** theo tài liệu 2026 có cảnh báo, phân tích gợi ý (bao gồm tính năng AI analysis tại một số edition), nhưng **bật monitoring không đồng nghĩa hệ thống tự sửa**. Hành động rerun, sửa code hay chuyển resource group vẫn cần người có quyền/approval xác nhận theo runbook.
+Per 2026 docs, DataWorks **Intelligent Baseline/Monitoring** provides early warnings and diagnostic suggestions (including AI analysis in select editions), yet **enabling monitoring does not auto-heal pipelines**. Reruns, code fixes, and resource group scaling still require authorized human review per runbook.
 
-### 18.1. Phân biệt deadline với schedule
+### 18.1. Deadline vs. Schedule
 
 ~~~text
 Pipeline scheduled: 02:00
-Source sync:        02:10-03:00
-DWD/DWS:            03:00-05:20
-Quality gate:       05:20-05:40
+Source sync:        02:10–03:00
+DWD/DWS:            03:00–05:20
+Quality gate:       05:20–05:40
 Publish dashboard:  05:45
 Business deadline:  08:00
-Alert lead-time:    60-120 phút trước deadline
+Alert lead-time:    60–120 min before deadline
 ~~~
 
-**Ví dụ thời gian trên là giả định.** SLA tính theo **availability của dữ liệu đã kiểm chứng** trước deadline, không phải số giờ kể từ khi Zero-Load Node báo Success.
+**Timings above are hypothetical.** SLAs measure **verified data availability** before the deadline—not hours elapsed since a Zero-Load Node succeeded.
 
-### 18.2. Critical path và slack
+### 18.2. Critical Path and Slack
 
-Trong DAG nhiều nhánh, tổng thời gian hoàn tất do **nhánh lâu nhất** quyết định, không phải tổng tất cả durations.
+In a multi-branch DAG, total completion time is governed by the **longest chain**, not the sum of all task durations.
 
 \[
 \text{Finish time} \approx
-\max(\text{độ dài các đường từ start đến publish})
+\max(\text{lengths of paths from start to publish})
 +\text{resource waiting overhead}.
 \]
 
-Nếu nhánh OSS readiness kéo dài từ 02:00 đến 07:30, tối ưu SQL DWD từ 20 xuống 10 phút có thể **không** giúp kịp SLA. Baseline và Instance DAG giúp nhận diện đúng đường găng.
+If the OSS readiness branch runs from 02:00 to 07:30, shaving DWD SQL from 20 to 10 minutes will **not** save the SLA. Baselines and the Instance DAG pinpoint the true critical path.
 
-## 19. Cross-workflow dependency và dữ liệu ngoài hệ thống
+## 19. Cross-Workflow Dependencies and External Data
 
-Pipeline thực tế không nằm trong một workflow duy nhất:
+Real pipelines span multiple workflows:
 
 ~~~mermaid
 flowchart LR
@@ -708,24 +708,24 @@ flowchart LR
     FIN --> PUB["BI publish"]
 ~~~
 
-Với scheduled nodes khác workflow, có thể cấu hình **upstream outputs/inputs** hoặc dependencies phù hợp theo DataWorks workspace/project version. Cần khai báo đúng producer/output và kiểm instance mapping; không tự tạo placeholder tên bảng tùy ý rồi coi scheduler đã biết data ready.
+Across scheduled nodes in different workflows, configure **upstream outputs/inputs** or cross-workflow dependencies per your DataWorks workspace/project version. Declare accurate producers/outputs and verify instance mappings—never invent arbitrary placeholder table names assuming the scheduler tracks readiness.
 
-### 19.1. Dependency vào dữ liệu không được scheduler sinh ra
+### 19.1. Depending on Data Produced Outside the Scheduler
 
-Nếu một hệ thống bên ngoài đặt file trên OSS lúc 01:30 mỗi ngày, DataWorks không tự nhận biết file “đã sẵn sàng” chỉ từ một scheduled root node. Có thể:
+If an external system drops files onto OSS at 01:30 daily, DataWorks cannot verify file readiness via a scheduled root node alone. Options:
 
-- Có **ready marker/manifest** sau khi producer hoàn tất.
-- Tạo file validation task được hỗ trợ trong workflow để kiểm count/checksum, trả failure nếu thiếu.
-- Dùng event-driven activation/service integration nếu loại task/edition hỗ trợ.
-- Thiết kế **timeout** và alert để không chờ vô hạn.
+- Write a **ready marker/manifest** once the producer finishes.
+- Add a supported file-validation task in the workflow checking counts/checksums and failing if missing.
+- Use event-driven triggers/integrations where supported by task type/edition.
+- Set **timeouts** and alerts so jobs never hang forever.
 
-### 19.2. Tránh false dependency
+### 19.2. Avoiding False Dependencies
 
-Nếu `report_daily` chỉ đọc bảng `dim_store` được cập nhật hằng tháng, cấu hình report đợi node `dim_store_daily` không tồn tại có thể làm DAG blocked. Phân biệt bảng tĩnh/periodically updated, external sources và actual upstream owner; khi cần, dùng Zero-Load Node làm mốc lịch nhưng vẫn kiểm freshness nghiệp vụ.
+If `report_daily` reads `dim_store` which updates monthly, wiring it to wait for a nonexistent `dim_store_daily` node blocks the DAG. Distinguish static/slowly updated tables, external sources, and true upstream owners; use Zero-Load Nodes for schedule alignment while still verifying business freshness.
 
-## 20. Tổ chức workflow để dễ kiểm soát thay đổi
+## 20. Organizing Workflows for Change Control
 
-Một nhóm dữ liệu lớn có thể chọn cấu trúc:
+Large data teams often structure projects like:
 
 ~~~text
 workspace: retail-analytics-sandbox
@@ -743,78 +743,78 @@ workspace: retail-analytics-sandbox
     common_quality_checks
 ~~~
 
-Đây là cấu trúc **minh họa**, không phải bắt buộc về thư mục project. Nên chia theo **business domain, owner, data contract, failure boundary và release cadence**:
+This structure is **illustrative**, not a mandatory folder hierarchy. Organize by **business domain, owner, data contract, failure boundary, and release cadence**:
 
-- Workflow có owner, mục đích, input/output, timezone, business date, SLA, runbook.
-- Các task lớn được phân rã nhưng tránh quá nhiều nodes cực nhỏ gây scheduling overhead.
-- Task cần dữ liệu chung có **producer** rõ, không copy cùng SQL logic tại 20 nơi.
-- Node names ổn định và dễ tra cứu trong Operation Center; không đặt chỉ `node1`, `test3`.
-- Thay đổi upstream schema phải thông báo downstream consumers và có compatibility tests.
+- Each workflow documents owner, purpose, inputs/outputs, timezone, business date, SLA, and runbook.
+- Decompose giant tasks sensibly without fragmenting into hundreds of tiny nodes that add scheduling overhead.
+- Shared datasets have one clear **producer** rather than duplicating SQL logic in 20 places.
+- Give nodes stable, searchable names in Operation Center—never `node1` or `test3`.
+- Notify downstream consumers and run compatibility tests before changing upstream schemas.
 
-## 21. Workflows gần thời gian thực và batch: khác bài toán
+## 21. Near-Real-Time vs. Batch Workflows: Different Problems
 
-Một **batch workflow** có thể cập nhật DWS mỗi ngày, phù hợp doanh thu T+1. Nhưng một hệ thống cần dashboard gần thời gian thực có thể dùng **Data Integration real-time sync** tới Hologres/stream processing, rồi workflow batch để **reconciliation/backfill**.
+A **batch workflow** updates DWS daily for T+1 revenue. By contrast, near-real-time dashboards use **Data Integration real-time sync** into Hologres or stream processing, paired with a batch workflow for **reconciliation/backfill**.
 
-| Khả năng | Daily batch workflow | Near-real-time pipeline |
-| --- | --- | --- |
-| Cập nhật | Theo chu kỳ giờ/ngày | Liên tục hoặc độ trễ thấp |
-| Nguồn | Snapshot/extract RDS, OSS files | CDC/binlog/event stream theo connector |
-| SLA | Dữ liệu sẵn vào 08:00 | Lag tính giây/phút theo thiết kế |
-| Fail/retry | Rerun partition theo business date | Resume checkpoints, replay, duplicate handling |
-| Compute cost | Dồn theo lịch, có thể mua reserved/subscription | Tài nguyên duy trì liên tục |
-| Chất lượng | Partition checks/batch reconciliations | Stream validation + batch reconciliation |
-| Phù hợp | Finance/reports cuối ngày | Operations dashboard/live alert |
+| Capability | Daily Batch Workflow | Near-Real-Time Pipeline |
+|---|---|---|
+| Update cadence | Hourly/daily cycles | Continuous or low-latency |
+| Source | RDS snapshots/extracts, OSS files | CDC/binlog/event streams per connector |
+| SLA | Data ready by 08:00 | Seconds/minutes lag per design |
+| Fail/retry | Rerun partition by business date | Resume checkpoints, replay, deduplication |
+| Compute cost | Burst at schedule times; subscribable | Always-on continuous resources |
+| Quality | Partition checks / batch reconciliations | Stream validation + batch reconciliation |
+| Best suited for | Finance / end-of-day reports | Operational dashboards / live alerts |
 
-**Đừng dùng DAG scheduler như một message broker**. DataWorks là nền tảng điều phối; với event processing nhỏ và yêu cầu millisecond/second, EventBridge/MNS/Kafka/FC/streaming engine có thể phù hợp hơn, sau đó materialize dữ liệu cho workflow phân tích.
+**Do not use a DAG scheduler as a message broker.** DataWorks handles orchestration; for millisecond/second event routing, EventBridge/MNS/Kafka/FC/streaming engines fit better, materializing outputs for downstream analytical workflows.
 
-## 22. Lab 1: tạo scheduled workflow tối giản trong new Data Studio
+## 22. Lab 1: Creating a Minimal Scheduled Workflow in New Data Studio
 
-**Mục tiêu:** tạo DAG gồm `start` → `count_orders` trong Data Studio mới và xác minh luồng development → production. Bài có thể làm bằng sơ đồ trên giấy nếu chưa được cấp workspace có billing.
+**Objective:** build a DAG of `start` → `count_orders` in new Data Studio and verify the development → production flow. You may complete this as a paper design if no billable workspace is provisioned.
 
-### 22.1. Điều kiện
+### 22.1. Prerequisites
 
-- Có **DataWorks workspace sandbox** và **MaxCompute project lab** ở Region được hỗ trợ.
-- RAM user được cấp role Develop hoặc role workspace phù hợp, có quyền commit/deploy theo chính sách.
-- Có serverless resource group được bind vào workspace và scheduling được bật.
-- Được phép tạo bảng/SQL node trên project sandbox; có owner/budget.
+- Authorized **DataWorks sandbox workspace** and **MaxCompute lab project** in a supported Region.
+- RAM user holding Develop or appropriate workspace role with commit/deploy rights per policy.
+- Serverless resource group bound to the workspace with scheduling enabled.
+- Permission to create tables/SQL nodes in the sandbox project with an owner and budget.
 
-### 22.2. Tạo workflow
+### 22.2. Creating the Workflow
 
-1. Mở **DataWorks Console → Workspaces → Data Studio**; xác định đang dùng **new Data Studio** chứ không phải legacy Data Development.
-2. Từ Project Directory chọn **Create Workflow**, đặt tên `wf_daily_orders_lab`, chọn **Periodic Scheduling**.
-3. Thêm **Zero-Load Node** tên `start_orders_lab`.
-4. Thêm một **MaxCompute SQL node** tên `count_orders_lab`.
-5. Vẽ cạnh `start_orders_lab → count_orders_lab`.
-6. Tạo SQL read-only trong node; ví dụ `SELECT COUNT(*) AS cnt FROM <bảng_lab_đã_có>;` và thay placeholder bằng tên bảng thực sandbox.
-7. Cấu hình lịch daily **02:00** và timezone đúng workspace/workflow, effective date phù hợp.
-8. Cấu hình node resource/compute/data source phù hợp, chọn upstream dependencies nếu UI yêu cầu.
-9. Chạy **test/smoke test** một lần trong dev; kiểm SQL success, count và logs.
-10. **Commit/submit**, review nếu có, **deploy** theo approval; kiểm Operation Center có scheduled node/instances và next run.
-11. Nếu được phép, chỉ cho workflow chạy ở lịch sandbox hoặc kích hoạt **test** trong phạm vi được duyệt; không bật production workflow thật từ bài.
+1. Open **DataWorks Console → Workspaces → Data Studio**, confirming **new Data Studio** rather than legacy Data Development.
+2. From Project Directory, choose **Create Workflow**, name it `wf_daily_orders_lab`, and select **Periodic Scheduling**.
+3. Add a **Zero-Load Node** named `start_orders_lab`.
+4. Add a **MaxCompute SQL node** named `count_orders_lab`.
+5. Draw the edge `start_orders_lab → count_orders_lab`.
+6. Write read-only SQL—e.g., `SELECT COUNT(*) AS cnt FROM <existing_lab_table>;` replacing the placeholder with an existing sandbox table.
+7. Set the daily schedule to **02:00** matching workspace timezone and effective dates.
+8. Configure node compute/datasources and upstream dependencies as required by the UI.
+9. Run a dev **test/smoke test**, verifying SQL success, counts, and logs.
+10. **Commit/submit**, review if required, and **deploy** per approvals; confirm the scheduled node and next run appear in Operation Center.
+11. If permitted, run only in sandbox schedules or approved test triggers—never enable real production schedules from a lab.
 
-**Lưu ý kỹ thuật:** Theo tài liệu new Data Studio, **scheduling time của nodes nằm trong scheduled workflow có thể được quản lý thống nhất tại workflow**, không chỉnh riêng trong một node như standalone task. Nếu menu khác hướng dẫn, đối chiếu loại workflow và UI version trước khi thực hiện.
+**Technical note:** per new Data Studio docs, **scheduling times for nodes inside a scheduled workflow can be managed centrally at the workflow level** rather than per-node as in standalone tasks. If menus differ, check workflow type and UI version first.
 
-### 22.3. Kết quả cần lưu
+### 22.3. Evidence to Retain
 
-| Kiểm chứng | Bằng chứng |
-| --- | --- |
-| Zero-Load + SQL node trên canvas | DAG không có cycle |
-| SQL debug thành công | Logs và rows đọc chỉ ở sandbox |
-| Scheduling parameter preview đúng | Business date theo T+1 nếu có |
-| Commit/deploy thành công | Deployed version trong production view |
-| Node hiển thị trong Operation Center | Task ID, owner, schedule |
-| Trigger theo lịch đúng | Instance status/logs, không chỉ editor preview |
+| Check | Evidence |
+|---|---|
+| Zero-Load + SQL node on canvas | Cycle-free DAG |
+| SQL debug succeeded | Logs and read-only sandbox counts |
+| Scheduling parameter preview accurate | T+1 business date resolved if configured |
+| Commit/deploy succeeded | Deployed version visible in production view |
+| Node visible in Operation Center | Task ID, owner, schedule |
+| Scheduled trigger succeeded | Instance status/logs, not editor preview alone |
 
-## 23. Lab 2: đồng bộ dữ liệu giả RDS → MaxCompute ODS
+## 23. Lab 2: Syncing Synthetic Data from RDS → MaxCompute ODS
 
-**Mục tiêu:** dùng **Data Integration** để đồng bộ một bảng RDS MySQL nhỏ vào ODS, bảo đảm network/permissions/type mapping và kiểm data completeness.
+**Objective:** use **Data Integration** to sync a small RDS MySQL table into ODS, ensuring network, permissions, type mapping, and completeness checks.
 
-### 23.1. Tập dữ liệu giả
+### 23.1. Synthetic Dataset
 
-Trong **RDS MySQL sandbox đã có bảng lab riêng**, giả định một bảng `orders_lab` có schema:
+In an **isolated RDS MySQL sandbox**, assume a lab table `orders_lab`:
 
 ~~~sql
--- DDL mẫu để đọc hiểu; chỉ thực hiện trên RDS sandbox được cấp quyền.
+-- Sample DDL for study; run only on an authorized RDS sandbox.
 CREATE TABLE orders_lab (
     order_id VARCHAR(32) NOT NULL PRIMARY KEY,
     customer_id VARCHAR(32) NOT NULL,
@@ -824,244 +824,244 @@ CREATE TABLE orders_lab (
 );
 ~~~
 
-Chỉ nhập **vài chục dòng giả**, không sao chép dữ liệu khách hàng thật. Bảng đích MaxCompute `ods_orders_lab` có các fields tương ứng và partition `ds` hoặc một staging table theo thiết kế.
+Insert only **a few dozen synthetic rows**—never copy real customer data. The target MaxCompute table `ods_orders_lab` holds matching fields plus partition `ds` (or a staging table).
 
-### 23.2. Các bước
+### 23.2. Steps
 
-1. Đăng ký RDS MySQL data source với **private endpoint**, tài khoản SQL chỉ có SELECT trên `orders_lab`.
-2. Kiểm **serverless resource group** bind VPC/vSwitch, RDS whitelist và `Test Connectivity` thành công.
-3. Đăng ký MaxCompute destination và kiểm quyền ghi project/table sandbox.
-4. Tạo **Data Integration batch synchronization node**; chọn `orders_lab` làm source.
-5. Map `order_id/customer_id`, `DECIMAL(18,2)`, `status`, `updated_at` sang types MaxCompute phù hợp.
-6. Giới hạn batch nhỏ, thiết lập destination staging/partition theo policy ghi đè/upsert được hỗ trợ.
-7. Chạy test preview, xử lý dirty data, so `COUNT(*)` và **sum(amount)** nguồn-đích trong phạm vi snapshot xác định.
-8. Đặt node upstream của DWD và lịch T+1; commit, deploy chỉ sau permission/owner approval.
-9. Trong Operation Center, xác minh dữ liệu đúng **business date**, không phải giờ chạy hoặc ngày bàn phím máy thử.
+1. Register the RDS MySQL datasource using its **private endpoint** and a `SELECT`-only SQL user on `orders_lab`.
+2. Verify **serverless resource group** VPC/vSwitch binding, RDS whitelist, and passing **Test Connectivity**.
+3. Register the MaxCompute destination and verify sandbox project/table write permissions.
+4. Create a **Data Integration batch synchronization node** reading `orders_lab`.
+5. Map `order_id/customer_id`, `DECIMAL(18,2)`, `status`, and `updated_at` to matching MaxCompute types.
+6. Bound the batch size and configure target staging/partition overwrite or upsert policies as supported.
+7. Preview data, configure dirty-data limits, and reconcile `COUNT(*)` and **`SUM(amount)`** between source and target within a fixed snapshot.
+8. Wire the node upstream of DWD on a T+1 schedule; commit and deploy only after owner approval.
+9. In Operation Center, confirm data lands in the right **business date** rather than runtime or workstation date.
 
-### 23.3. Những lỗi dự kiến
+### 23.3. Expected Failure Modes
 
-| Lỗi | Cần xem |
-| --- | --- |
+| Error | What to Check |
+|---|---|
 | Source connection timeout | VPC/routing, resource group network binding, whitelist, SG |
-| `Access denied` đọc RDS | Database account/grants, không phải RAM role duy nhất |
-| Decimal bị làm tròn | Source/destination precision và mapping |
-| MaxCompute write permission denied | Project/table policy và execution identity |
-| Dirty data vượt threshold | Null, type mismatch, encoding, malformed row |
-| Đích thiếu rows | Source snapshot consistency, extraction filter, partial job failure |
-| Lặp rows sau rerun | Destination write mode, key/dedup/overwrite strategy |
+| `Access denied` reading RDS | Database account/grants—not RAM role alone |
+| Decimals rounded | Source/target precision and column mappings |
+| MaxCompute write permission denied | Project/table policy and execution identity |
+| Dirty data exceeds threshold | Nulls, type mismatches, encoding, malformed rows |
+| Missing target rows | Source snapshot consistency, extraction filters, partial job failure |
+| Duplicate rows on rerun | Destination write mode, key/dedup/overwrite strategy |
 
-**Không giả định batch đồng bộ một bảng đang cập nhật liên tục tạo ảnh chụp ACID cùng thời điểm**; cần cơ chế snapshot isolation/CDC để bảo đảm kết quả theo nhu cầu.
+**Never assume batch-syncing a live mutating table captures a point-in-time ACID snapshot**; use snapshot isolation or CDC where consistency requires it.
 
-## 24. Lab 3: thực hành business date, dependency và backfill bằng mô phỏng
+## 24. Lab 3: Practicing Business Date, Dependencies, and Backfills by Simulation
 
-**Mục tiêu:** tính đúng partition cho một workflow T+1 mà không cần chạy trên Alibaba Cloud.
+**Objective:** compute target partitions accurately for a T+1 workflow without incurring Alibaba Cloud spend.
 
-### 24.1. Tình huống 1: chạy đúng lịch
+### 24.1. Scenario 1: On-Schedule Run
 
-Workflow `daily_sales` dự kiến chạy lúc **02:00 ngày 29/11/2026**, xử lý giao dịch ngày 28/11:
+Workflow `daily_sales` is scheduled at **02:00 on November 29, 2026**, processing November 28 transactions:
 
-| Cấu hình | Giá trị |
-| --- | --- |
+| Configuration | Value |
+|---|---|
 | `pt=$bizdate` | `20261128` |
 | `run_at=$cyctime` | `20261129020000` |
-| SQL partition output | `ds='20261128'` |
+| SQL output partition | `ds='20261128'` |
 | Data Quality target | Partition `20261128` |
-| ADS/dashboard date | 28/11/2026 |
+| ADS/dashboard date | 2026-11-28 |
 
-### 24.2. Tình huống 2: upstream trễ
+### 24.2. Scenario 2: Delayed Upstream
 
-RDS sync chưa xong đến **03:17 ngày 29/11**. DataWorks node DWD/DWS chạy muộn:
+RDS sync delays until **03:17 on November 29**. DataWorks runs DWD/DWS late:
 
-- `pt` **vẫn là `20261128`** vì dựa trên business date của instance.
-- `run_at` **vẫn là scheduled time `20261129020000`**, không đổi sang 03:17.
-- Nếu code dùng `CURRENT_DATE()` sẽ chỉ may mắn giống ngày 29/11, vẫn khác ngày dữ liệu cần xử lý.
-- Nếu job kéo dài qua 00:00 ngày 30/11, sự khác biệt càng lớn.
+- `pt` **remains `20261128`** because it binds to the instance's business date.
+- `run_at` **remains scheduled time `20261129020000`**, unchanged by the 03:17 start.
+- Code using `CURRENT_DATE()` would emit `20261129`, targeting the wrong day.
+- If the delay crosses 00:00 on November 30, the drift widens to two days.
 
-### 24.3. Tình huống 3: backfill ngày cũ
+### 24.3. Scenario 3: Backfilling an Older Date
 
-Ngày thực hiện là **01/12/2026**; người vận hành chọn backfill **business date `20261125`**:
+Today is **December 1, 2026**; the operator launches a backfill for **business date `20261125`**:
 
 ~~~text
 Backfill requested business date: 20261125
   pt=$bizdate             → 20261125
-  $[yyyymmdd]             → 20261126 (mốc lập lịch mô phỏng)
+  $[yyyymmdd]             → 20261126 (simulated scheduled date)
   Output partition        → ds='20261125'
-  Actual button-click day → 20261201 (không phải partition target)
+  Actual button-click day → 20261201 (NOT the target partition)
 ~~~
 
-Đây là quy tắc mặc định theo docs; với lịch hourly hoặc custom parameters phải preview theo task type. **Bài tập:** Vì sao `INSERT INTO ...` thay vì `INSERT OVERWRITE PARTITION` có thể nhân đôi số rows khi backfill? Nếu upstream source đã sửa dữ liệu lịch sử, làm sao xác minh output mới đúng trước khi publish?
+This follows default doc rules; for hourly schedules or custom parameters, preview per task type. **Exercise:** Why can `INSERT INTO ...` instead of `INSERT OVERWRITE PARTITION` double rows during a backfill? If the upstream source corrected historical rows, how do you validate new outputs prior to publication?
 
-### 24.4. Bài tập dependency
+### 24.4. Dependency Exercise
 
-Thiết kế DAG:
+Design the DAG:
 
 ~~~text
 hourly A(00..23) → daily B → quality C → publish D
 ~~~
 
-Hãy xác định **business window** của B, những hourly instances nào phải thành công, và phản ứng nếu A(13h) thất bại. Kết luận mong đợi: không cho B và D chạy chỉ vì 23/24 giờ đã thành công; sửa nguồn hoặc kiểm policy về dữ liệu thiếu, sau đó retry/upstream backfill có kiểm soát.
+Identify B's **business window**, which hourly instances must succeed, and how to respond if `A(13h)` fails. Expected takeaway: never let B and D proceed simply because 23/24 hours passed; fix the source or follow missing-data policy, then retry/backfill upstream cleanly.
 
-## 25. Lab 4: phát hiện lỗi và đặt baseline cho báo cáo 08:00
+## 25. Lab 4: Failure Detection and Baselines for an 08:00 Report
 
-**Mục tiêu:** tạo runbook theo thời gian chạy pipeline; nếu có workspace sandbox, thực hành trong Operation Center mà không cố tình phá production.
+**Objective:** build a pipeline timeline runbook; if you have a sandbox workspace, practice in Operation Center without intentionally breaking production.
 
-### 25.1. Diễn tập trên giấy
+### 25.1. Tabletop Exercise
 
-Giả định pipeline:
+Assumed pipeline:
 
-| Node | Lịch bình thường | Duration | Deadline |
-| --- | --- | --- | --- |
-| `sync_orders` | 02:00 | 50 phút | 03:15 |
-| `dwd_clean` | Sau sync | 35 phút | 04:15 |
-| `dws_sales` | Sau DWD | 45 phút | 05:30 |
-| `quality_check` | Sau DWS | 15 phút | 06:00 |
-| `ads_publish` | Sau quality | 20 phút | 06:30 |
-| Dashboard | Sau publish | 10 phút | **08:00** |
+| Node | Normal Schedule | Duration | Deadline |
+|---|---|---|---|
+| `sync_orders` | 02:00 | 50 min | 03:15 |
+| `dwd_clean` | After sync | 35 min | 04:15 |
+| `dws_sales` | After DWD | 45 min | 05:30 |
+| `quality_check` | After DWS | 15 min | 06:00 |
+| `ads_publish` | After quality | 20 min | 06:30 |
+| Dashboard | After publish | 10 min | **08:00** |
 
-Ngày xảy ra sự cố, `sync_orders` chờ resource group đến 03:20 rồi mới chạy, mất 50 phút. Hãy tính earliest finish của từng node, xác định **đủ slack tới deadline hay không**, đặt cảnh báo ở mốc 04:00 và quyết định có cần trì hoãn job không quan trọng để dành CU cho pipeline chính.
+During an incident, `sync_orders` waits for the resource group until 03:20 before running for 50 minutes. Compute earliest finish times for each node, determine **whether slack remains before the deadline**, place a warning alert at 04:00, and decide whether to defer non-critical jobs to free CUs for the main pipeline.
 
-### 25.2. Thực hành trong Operation Center
+### 25.2. Practice in Operation Center
 
-1. Tìm một instance sandbox của pipeline, quan sát dependency graph và owner.
-2. Xem node **Waiting for upstream** và **Waiting for resource** khác nhau thế nào.
-3. Đọc run logs của Data Integration/MaxCompute và error code.
-4. Tạo **monitoring rule** với trạng thái error/not completed nếu edition và quyền cho phép.
-5. Tạo **Intelligent Baseline** với guaranteed task `ads_publish` và committed time ví dụ 08:00.
-6. Xác minh cảnh báo đi đúng người trực và không chứa dữ liệu nhạy cảm.
-7. Thử dry-run alert theo khả năng console; không intentionally fail trên dữ liệu chung.
-8. Ghi recovery plan: rerun chính xác instance nào, có cần backfill downstream và lúc nào publish dashboard.
+1. Open a sandbox pipeline instance and inspect its dependency graph and owner.
+2. Observe how **Waiting for upstream** differs from **Waiting for resource**.
+3. Inspect Data Integration/MaxCompute run logs and error codes.
+4. Create a **monitoring rule** on error/unfinished status if edition and permissions permit.
+5. Configure an **Intelligent Baseline** guarding `ads_publish` against an 08:00 committed time.
+6. Confirm alerts reach the right on-call owner without exposing sensitive data.
+7. Run dry-run alert tests if supported; never intentionally fail shared pipelines.
+8. Write the recovery plan: exact instances to rerun, whether downstream backfills are needed, and when to publish dashboards.
 
-### 25.3. Giải bài toán deadline
+### 25.3. Solving the Deadline Math
 
-Nếu `sync_orders` bắt đầu 03:20 và chạy 50 phút, nó xong 04:10. Lần lượt DWD xong 04:45, DWS xong 05:30, Quality xong 05:45, Publish xong 06:05 và Dashboard xong 06:15 (bỏ qua resource wait khác). Vẫn trước 08:00, nhưng độ an toàn còn phụ thuộc **data freshness, retries, network và job variance**; không nên coi success=06:15 là lý do bỏ monitoring.
+If `sync_orders` starts at 03:20 and takes 50 minutes, it ends at 04:10. DWD finishes at 04:45, DWS at 05:30, Quality at 05:45, Publish at 06:05, and Dashboard at 06:15 (assuming zero further resource waits). That still meets 08:00, yet safety margins depend on **data freshness, retries, networking, and runtime variance**—finishing at 06:15 is no excuse to drop monitoring.
 
-## 26. Lab 5: thiết kế pipeline chất lượng dữ liệu có blocking gate
+## 26. Lab 5: Designing a Data Quality Pipeline with a Blocking Gate
 
-**Mục tiêu:** phân biệt Data Quality rule với chỉ một SQL statement trả về số liệu. Đây là bài thiết kế; chỉ bật rule trên bảng sandbox khi được phép.
+**Objective:** contrast Data Quality rules with plain SQL metric queries. This is a design exercise; enable rules only on authorized sandbox tables.
 
-### 26.1. Quy tắc
+### 26.1. Rules
 
-| Quality dimension | Mục tiêu | Severity |
-| --- | --- | --- |
-| Row count | Partition `ds=${pt}` phải có rows | Strong/block |
-| Duplicates | `order_id` unique sau DWD | Strong/block |
-| Null key | `order_id`/`user_id` không null | Strong/block |
-| Amount validity | `amount >= 0`, currency policy | Strong/block |
-| Sudden volume change | Rows lệch >30% so baseline cùng thứ trong tuần | Weak/alert; điều chỉnh dịp sale |
-| Revenue reconciliation | DWS amount khớp đối soát nguồn theo rule | Strong/block trước publish |
+| Quality Dimension | Target | Severity |
+|---|---|---|
+| Row count | Partition `ds=${pt}` must be non-empty | Strong/block |
+| Duplicates | `order_id` unique after DWD | Strong/block |
+| Null keys | `order_id`/`user_id` non-null | Strong/block |
+| Amount validity | `amount >= 0`, valid currency policy | Strong/block |
+| Sudden volume shift | Rows deviate >30% vs. same-weekday baseline | Weak/alert; adjust for sales events |
+| Revenue reconciliation | DWS amounts match source reconciliation rules | Strong/block prior to publish |
 
-### 26.2. Các bước
+### 26.2. Steps
 
-1. Trong **Data Quality**, tạo rule từ template tương ứng trên **MaxCompute/Hologres** table được hỗ trợ.
-2. Đặt monitoring data scope là **partition `ds=${pt}`** (đúng business date).
-3. Liên kết monitor với **scheduled node sinh data**, không dùng Zero-Load Node làm đại diện data.
-4. Đặt Strong/Weak policy; cấu hình owner/alert recipients và downstream block theo edition.
-5. Với data giả, thử một partition có duplicate/null key được tạo trong sandbox; quan sát quality rule failure.
-6. Đảm bảo `ads_publish` **không** lấy partition lỗi; nếu dựa trên quality monitoring rather than explicit node edge, xác minh integration đã block theo policy.
-7. Sửa nguồn/logic; rerun đúng partition và verify quality pass trước khi publish.
+1. In **Data Quality**, create rules from templates targeting supported **MaxCompute/Hologres** tables.
+2. Scope monitoring strictly to **partition `ds=${pt}`** (matching business date).
+3. Bind monitors to **data-producing scheduled nodes**, never Zero-Load Nodes.
+4. Configure Strong/Weak severity, owners, alert recipients, and downstream blocking per edition.
+5. With synthetic data, populate a sandbox partition with intentional duplicates/null keys and observe the rule failure.
+6. Confirm `ads_publish` **does not** consume the failed partition; if relying on quality monitors rather than explicit node edges, verify blocking integration works.
+7. Fix source/logic, rerun the partition, and confirm passing quality prior to publish.
 
-**Không** cho phép người có role chỉ xem dashboard tùy tiện tắt strong rule để chạy qua; thay đổi policy quality là change cần review như thay SQL sản xuất.
+**Never** let dashboard-only viewers disable strong rules just to push runs through; altering quality policies requires formal review like production SQL changes.
 
-## 27. Ma trận kiểm thử điều phối workflow
+## 27. Workflow Orchestration Verification Matrix
 
-| ID | Kịch bản | Kỳ vọng |
-| --- | --- | --- |
-| D01 | Workflow canvas có cycle | Bị phát hiện/sửa trước deploy |
-| D02 | Zero-Load Node chạy | Trả success, **không sinh data** |
-| D03 | SQL node dev chạy thành công | Không tự lịch production nếu chưa deploy |
-| D04 | Commit xong nhưng chưa deploy | Operation Center vẫn dùng deployed version hiện tại |
-| D05 | Workflow daily scheduling 02:00 | Instance tạo theo lịch/effective date |
-| D06 | Upstream chưa Success lúc 02:00 | Downstream chờ, không đọc data chưa xong |
-| D07 | Upstream thất bại | Downstream bị chặn theo dependency |
-| D08 | Cross-cycle hourly→daily | Mapping các hourly instances đúng business window |
-| D09 | Weekly task ngày không lịch | Có thể có dry-run instance, không phải dữ liệu mới |
-| D10 | Business date T+1 | `pt=$bizdate` là ngày hôm qua |
-| D11 | Upstream chạy muộn sau nửa đêm | Parameters giữ mốc instance, không lấy system clock |
-| D12 | Backfill 20261125 | Chỉ ghi partition `ds=20261125` |
-| D13 | Rerun SQL DWS | Không duplicate rows nhờ idempotent partition write |
-| D14 | RDS private data source | Resource group VPC/whitelist/SG thông |
-| D15 | RDS account thiếu SELECT | Task fail auth, không sửa bằng thêm SG |
-| D16 | MaxCompute account thiếu INSERT | Node fail permission, sửa engine IAM |
-| D17 | Data Integration dirty rows | Alert/fail theo threshold, không âm thầm bỏ qua |
-| D18 | Data Quality strong rule fail | Publish bị block theo policy được cấu hình |
-| D19 | Weak rule drift fail | Có alert; downstream behavior theo rule policy |
-| D20 | Resource group thiếu CU | Task waiting for resources, có alert |
-| D21 | Cạn MaxCompute quota | Engine queue/fail khác scheduler resource queue |
-| D22 | Backfill thiếu quyền intermediate task | Có thể xảy ra dry-run; không coi kết quả là đủ |
-| D23 | Data source ở VPC khác | Cần route/CEN/VPN và whitelist hai đầu |
-| D24 | Cutover dev→prod có schema khác | Smoke test/approval phát hiện trước publish |
-| D25 | Task success nhưng output rows=0 | Quality/freshness check phát hiện |
-| D26 | Source RDS update late | CDC/watermark/backfill policy bảo đảm đúng partitions |
-| D27 | `ads_publish` trễ so SLA 08:00 | Intelligent Baseline cảnh báo đúng owner |
-| D28 | Đổi SQL có rollback | Phục hồi version và đối soát data đã ghi |
-| D29 | Backfill chồng daily cùng partition | Có lock/staging/concurrency control |
-| D30 | Scale scheduled sync jobs 10x | CU/network/DB impact trong budget và SLA |
+| ID | Scenario | Expected Behavior |
+|---|---|---|
+| D01 | Workflow canvas contains a cycle | Caught/fixed before deployment |
+| D02 | Zero-Load Node executes | Returns success, **produces no data** |
+| D03 | Dev SQL node runs successfully | Does not schedule in prod until deployed |
+| D04 | Committed yet undeployed | Operation Center still runs prior deployed version |
+| D05 | Daily workflow scheduled 02:00 | Instances spawn per schedule/effective dates |
+| D06 | Upstream incomplete at 02:00 | Downstream waits, avoiding partial reads |
+| D07 | Upstream fails | Downstream blocked per dependency |
+| D08 | Cross-cycle hourly → daily | Maps hourly instances accurately to daily business window |
+| D09 | Weekly task on unscheduled day | May spawn dry-run instance; no new data |
+| D10 | T+1 business date | `pt=$bizdate` equals yesterday |
+| D11 | Upstream finishes past midnight | Parameters stay locked to instance schedule, not system clock |
+| D12 | Backfill `20261125` | Writes only partition `ds=20261125` |
+| D13 | Rerun DWS SQL | No duplicate rows thanks to idempotent partition writes |
+| D14 | Private RDS datasource | Resource group VPC/whitelist/SG pass connectivity |
+| D15 | RDS user lacks `SELECT` | Auth failure; do not "fix" by widening SGs |
+| D16 | MaxCompute account lacks `INSERT` | Engine permission failure; fix engine IAM |
+| D17 | Data Integration dirty rows | Alerts/fails at threshold instead of silent drops |
+| D18 | Data Quality strong rule fails | Publish blocked per configured policy |
+| D19 | Weak drift rule fails | Alerts while behavior follows rule policy |
+| D20 | Resource group lacks CUs | Task waits for resources and triggers alert |
+| D21 | MaxCompute quota exhausted | Engine queues/fails separately from scheduler queue |
+| D22 | Backfill lacks permission on intermediate task | Can turn into dry-run; never treat as valid output |
+| D23 | Datasource in another VPC | Requires routing/CEN/VPN and whitelists on both ends |
+| D24 | Dev→prod schema mismatch at cutover | Smoke tests/approvals catch prior to publish |
+| D25 | Task succeeds with 0 output rows | Caught by quality/freshness checks |
+| D26 | Late RDS source updates | CDC/watermarks/backfills keep partitions accurate |
+| D27 | `ads_publish` late vs. 08:00 SLA | Intelligent Baseline alerts the right owner |
+| D28 | SQL rollback performed | Version reverted and already-written data reconciled |
+| D29 | Backfill overlaps daily run on same partition | Guarded by locks/staging/concurrency controls |
+| D30 | Scaling scheduled sync jobs 10× | CU/network/DB impact stays within budget and SLA |
 
-**Bằng chứng nghiệm thu:** task ID, instance ID, business date, scheduled time, actual start/end, runtime version, data source type, resource group, SQL/quality output, errors, retries, downstream status và chi phí. Không chỉ chụp màn hình workflow xanh.
+**Acceptance evidence:** task ID, instance ID, business date, scheduled time, actual start/end, runtime version, datasource type, resource group, SQL/quality outputs, errors, retries, downstream status, and cost—never merely a screenshot of green nodes.
 
-## 28. Troubleshooting: từ lỗi scheduler đến lỗi dữ liệu
+## 28. Troubleshooting: From Scheduler Errors to Data Bugs
 
-| Triệu chứng | Lớp lỗi có khả năng | Hướng kiểm |
-| --- | --- | --- |
-| Task không sinh instance | Chưa deploy, scheduling disabled, effective date | Workflow release/scheduling settings |
-| Task có instance nhưng Pending | Chưa tới scheduled time hoặc upstream chưa hoàn tất | Instance DAG, dependency mapping |
-| Task Waiting for resources | Serverless resource group thiếu CU/engine quota | Resource group metrics, engine queue |
-| Data Integration connect timeout | VPC/vSwitch/routing/SG/RDS whitelist | Test connectivity từ đúng resource group |
-| MySQL `Access denied` | Database user password/SQL grants | Data source auth |
-| MaxCompute permission denied | Engine project/table policy | Execution identity, role |
-| SQL `Table not found` | Sai project/schema/partition hoặc deploy mapping | Correct environment/project/table |
-| SQL chạy nhưng sai partition | Dùng scheduled time thay business date | Parameter preview `$bizdate`/`${pt}` |
-| SQL success nhưng rows=0 | Filter sai, source empty/late, wrong ds | Source count, lineage, freshness |
-| Downstream chạy trước data ready | Dependency thiếu/sai hoặc external data không có readiness gate | DAG, manifest/quality marker |
-| Quality blocked | Strong rules không đạt ngưỡng | Rule details, input data, exceptions |
-| Quality alert không đến người trực | Subscription/notification thiếu | Monitoring rules, channels, owner |
-| Backfill ra ngày sai | Selected business date/parameter mapping sai | Preview instance parameters trước submit |
-| Backfill partial missing | Thiếu quyền intermediate task, dry run hoặc failure | Backfill Instance DAG, operations permission |
-| Dashboard chậm dù task success | Hologres serving/index/query/caching | Serving engine và publish/swap |
-| Chi phí tăng | Backfill/duplicate jobs, DataWorks CUs, MaxCompute scan | Billing breakdown và resource metrics |
+| Symptom | Likely Fault Layer | What to Check |
+|---|---|---|
+| Task spawns no instances | Undeployed, scheduling disabled, effective dates | Workflow release and scheduling settings |
+| Instance stuck Pending | Pre-schedule time or unfinished upstreams | Instance DAG, dependency mappings |
+| Task Waiting for resources | Serverless resource group out of CUs or engine quota | Resource group metrics, engine queues |
+| Data Integration connect timeout | VPC/vSwitch/routing/SG/RDS whitelist | Test connectivity from the exact resource group |
+| MySQL `Access denied` | DB password or SQL grants | Datasource authentication |
+| MaxCompute permission denied | Engine project/table policy | Execution identity and roles |
+| SQL `Table not found` | Wrong project/schema/partition or deploy mapping | Environment/project/table bindings |
+| SQL runs on wrong partition | Used scheduled time instead of business date | Parameter preview for `$bizdate`/`${pt}` |
+| SQL succeeds with 0 rows | Bad filter, empty/late source, wrong `ds` | Source counts, lineage, freshness |
+| Downstream runs before data ready | Missing/bad dependency or external data lacks readiness gate | DAG, manifests/quality markers |
+| Quality blocked | Strong rules breached threshold | Rule details, input data, exceptions |
+| Quality alert missed on-call | Missing subscriptions/channels | Monitoring rules, channels, owners |
+| Backfill targets wrong day | Misconfigured business date/parameter mapping | Preview instance parameters before submitting |
+| Backfill partially missing | Missing intermediate permissions, dry-runs, or crashes | Backfill Instance DAG and operation rights |
+| Dashboard slow despite task success | Hologres serving/indexes/queries/caching | Serving engine and publish/swap steps |
+| Cost jumps | Backfills/duplicates, DataWorks CUs, MaxCompute scans | Billing breakdown and resource metrics |
 
-### 28.1. Runbook theo thứ tự điều tra
+### 28.1. Ordered Investigation Runbook
 
-1. **Chốt sự cố:** UTC timestamp, Region/workspace, workflow/node/instance ID, business date, người trực và SLA.
-2. **Kiểm pipeline scope:** data consumer nào bị ảnh hưởng và deadline, có dữ liệu cũ an toàn để phục vụ không?
-3. **Kiểm deploy/schedule:** node đã ở production chưa, scheduling enabled, effective date/timezone?
-4. **Mở Instance DAG:** upstream nào blocking, có dry-run, previous-cycle dependency mapping sai?
-5. **Phân biệt resource wait với engine error:** DataWorks serverless CU group hay MaxCompute/RDS/Hologres?
-6. **Mở logs:** lấy message/error code, credential/permissions, VPC/network, data source schema, bad rows.
-7. **Kiểm business date/partition** bằng resolved params, không suy từ actual start time.
-8. **Kiểm Data Quality và freshness:** Success có dữ liệu đúng/chưa, mạnh/yếu rule đang active?
-9. **Quyết định hành động nhỏ nhất:** rerun exact instance, sửa source, scale group, backfill phạm vi nhỏ hay rollback deploy.
-10. **Kiểm idempotency/destination conflict** trước khi chạy lại; bảo vệ daily pipeline khỏi backfill overlap.
-11. **Đối soát output và phục hồi downstream**, kiểm thời điểm dashboard đã dùng dataset mới.
-12. Ghi root cause, evidence, correction, owner và cảnh báo/contract cần bổ sung.
+1. **Log incident context:** UTC timestamp, Region/workspace, workflow/node/instance ID, business date, on-call owner, and SLA.
+2. **Assess consumer impact:** which consumers/deadlines are affected, and can safe prior snapshots serve meanwhile?
+3. **Check deploy/schedule:** is the latest version deployed with scheduling active and valid dates/timezones?
+4. **Open Instance DAG:** identify blocking upstreams, dry-runs, or broken previous-cycle mappings.
+5. **Separate resource waits from engine errors:** DataWorks serverless CU group vs. MaxCompute/RDS/Hologres.
+6. **Read logs:** error codes, credentials/permissions, VPC/network, datasource schemas, bad rows.
+7. **Verify business date/partitions** from resolved instance parameters—never infer from actual start time.
+8. **Check Data Quality and freshness:** did `Success` write valid data under active strong/weak rules?
+9. **Pick the smallest safe action:** rerun the exact instance, fix source, scale groups, targeted backfill, or roll back deploy.
+10. **Check idempotency/destination conflicts** before rerunning; isolate backfills from daily pipelines.
+11. **Reconcile outputs and recover downstreams**, confirming dashboards display the new dataset.
+12. Record root cause, evidence, fix, owner, and missing alerts/contracts.
 
-**Không** chữa mọi lỗi bằng nút **Rerun all downstream**. Việc làm đó có thể ghi trùng, tiêu thụ CU rất lớn, gây tải RDS hoặc tạo dữ liệu lệch giữa nhiều hệ thống.
+**Never** solve every failure by clicking **Rerun all downstream**. Doing so can duplicate writes, burn massive CUs, overload RDS, or desynchronize systems.
 
-## 29. Idempotency, checkpoint và phân vùng: điều kiện để rerun an toàn
+## 29. Idempotency, Checkpoints, and Partitioning: Prerequisites for Safe Reruns
 
-Workflow scheduler mặc định không bảo đảm **exactly-once data effects** khi nhiều engines/queues đồng thời tham gia.
+Workflow schedulers do not guarantee **exactly-once data effects** across multiple independent engines and queues.
 
-### 29.1. Ba cấp idempotency
+### 29.1. Three Idempotency Tiers
 
-| Cấp | Ví dụ | Phạm vi |
-| --- | --- | --- |
-| **Input ingestion** | Dùng source offset/primary key/CDC sequence để dedup | Không nhập cùng event 2 lần |
-| **Transform** | `INSERT OVERWRITE PARTITION ds=${pt}` hoặc upsert deterministic keys | Rerun không append trùng |
-| **Serving/publish** | Staging table + validated version + atomic swap/upsert có điều kiện | Dashboard không thấy dữ liệu trung gian |
+| Tier | Example | Scope |
+|---|---|---|
+| **Input ingestion** | Deduplicate by source offset/PK/CDC sequence | Prevents ingesting the same event twice |
+| **Transform** | `INSERT OVERWRITE PARTITION ds=${pt}` or deterministic key upserts | Prevents reruns appending duplicate rows |
+| **Serving/publish** | Staging table + validated version + atomic swap/conditional upsert | Prevents dashboards seeing half-written tables |
 
-Một pipeline có thể idempotent tại MaxCompute DWS nhưng **không idempotent ở Hologres publish** nếu exporter cứ `INSERT INTO ads_sales` trên mỗi retry. Xác minh **từng node**, không chỉ DAG.
+A pipeline can be idempotent in MaxCompute DWS yet **non-idempotent in Hologres publishing** if the exporter simply runs `INSERT INTO ads_sales` on every retry. Verify **every node**, not just the DAG.
 
-### 29.2. Checkpoint và watermark
+### 29.2. Checkpoints and Watermarks
 
-Nếu RDS source phát CDC:
+When RDS emits CDC:
 
-- **Checkpoint/LSN/binlog position** đại diện phần dữ liệu đã đọc, không nhất thiết đã commit tất cả ở đích.
-- **Watermark** đại diện mốc event time/updated time được coi là đã xử lý; late-arriving events phải được xác định policy.
-- **Business date** của DataWorks T+1 là phạm vi partition cần tính, không tự thay thế checkpoint trong streaming engine.
+- **Checkpoint/LSN/binlog position** marks what was read, not necessarily what committed at every target.
+- **Watermark** marks the event/update-time boundary considered processed; late events need explicit rules.
+- DataWorks T+1 **business date** scopes target partitions, not streaming engine checkpoints.
 
-Khi mất response sau khi ghi đích, cần replay idempotent theo **source primary key + event/change sequence**. Không ack source message trước khi đảm bảo output và checkpoint theo cơ chế được hỗ trợ.
+When responses drop after target writes, replay idempotently by **source primary key + event/change sequence**. Never ack source messages before confirming durable output and checkpoints per supported semantics.
 
-### 29.3. Đối soát trước và sau rerun
+### 29.3. Pre- and Post-Rerun Reconciliation
 
 ~~~text
 For each business date partition:
@@ -1072,164 +1072,164 @@ For each business date partition:
   quality_rules_status
   ads_published_version + timestamp
 
-Chỉ đánh dấu "restored" sau khi cả data và dashboard đã qua test.
+Mark "restored" only after both data and dashboards pass checks.
 ~~~
 
-## 30. Bảo mật, quyền và governance trong DataWorks
+## 30. Security, Permissions, and Governance in DataWorks
 
-DataWorks orchestration có thể liên quan nhiều hệ thống chứa dữ liệu nhạy cảm. Cần **least privilege theo từng lớp**:
+DataWorks orchestration spans multiple systems holding sensitive data. Enforce **least privilege at every layer**:
 
-| Lớp | Quyền cần quản lý | Ví dụ |
-| --- | --- | --- |
-| Alibaba Cloud RAM | Truy cập DataWorks, resource groups, engine API | Developer chỉ phát triển nodes |
-| DataWorks workspace | Member/Develop/Workspace Administrator/Deploy/Operation permissions | Operator được rerun nhưng không sửa SQL nếu policy yêu cầu |
-| Data source identity | Kết nối RDS/OSS/Hologres bằng account có scope | RDS read-only cho ingestion |
-| MaxCompute project/table | SQL execution và SELECT/INSERT privileges | DWD job chỉ sửa đúng phân vùng/table |
-| Network VPC/SG | Source private endpoint reachable | Không mở RDS public 0.0.0.0/0 |
-| Secrets/KMS | Credential storage/rotation/decryption | Không in SQL password vào logs |
-| Data Quality | Rule strong/weak, disable/modify rights | Hạn chế ai được tắt blocking gate |
-| Production operations | Rerun/backfill/freeze/kill/instance management | Có ticket/approval và audit |
-| Data consumers | Column/row access, masking, retention, classification | BI không được đọc PII thô |
+| Layer | Permissions to Govern | Example |
+|---|---|---|
+| Alibaba Cloud RAM | Access to DataWorks, resource groups, engine APIs | Developers edit dev nodes only |
+| DataWorks workspace | Member/Develop/Workspace Admin/Deploy/Operation permissions | Operators rerun without editing SQL if policy requires |
+| Data source identity | Scoped accounts connecting to RDS/OSS/Hologres | Read-only RDS account for ingestion |
+| MaxCompute project/table | SQL execution and `SELECT`/`INSERT` privileges | DWD job writes only its target table/partitions |
+| Network VPC/SG | Reachable private source endpoints | Never open RDS `0.0.0.0/0` publicly |
+| Secrets/KMS | Credential storage/rotation/decryption | Never print SQL passwords in logs |
+| Data Quality | Strong/weak rules, disable/modify rights | Restrict who can disable blocking gates |
+| Production operations | Rerun/backfill/freeze/kill/instance management | Requires tickets/approvals and auditing |
+| Data consumers | Column/row access, masking, retention, classification | BI blocked from raw PII |
 
-### 30.1. Tách develop, deploy và operate
+### 30.1. Separating Develop, Deploy, and Operate
 
-Một mô hình phù hợp:
+Recommended model:
 
-- **Developer:** đọc metadata, sửa code node ở dev, test với data giả.
-- **Reviewer:** duyệt SQL, dependency, schedule, Data Quality và tác động chi phí.
-- **Release manager:** deploy production và rollback code/config theo quyền.
-- **Data operator:** xem Operation Center, rerun/backfill theo runbook và lịch trực.
-- **Data owner/DBA:** quản lý quyền nguồn RDS, data contracts và quality invariants.
-- **Security/FinOps:** giám sát role policies, network/secret và billing.
+- **Developer:** reads metadata, edits dev nodes, tests with synthetic data.
+- **Reviewer:** reviews SQL, dependencies, schedules, Data Quality, and cost impact.
+- **Release manager:** deploys to production and rolls back code/configs per authorization.
+- **Data operator:** monitors Operation Center and executes runbook reruns/backfills on call.
+- **Data owner/DBA:** manages RDS source grants, data contracts, and quality invariants.
+- **Security/FinOps:** audits role policies, network/secrets, and billing.
 
-Không dùng tài khoản root để phát triển hay vận hành. Nếu task fail vì không đủ `SELECT`, cấp đúng quyền trên table thay vì mở `AliyunDataWorksFullAccess` hoặc quyền admin toàn dịch vụ.
+Never use the root account for development or operations. If a task fails missing `SELECT`, grant `SELECT` on that exact table rather than attaching `AliyunDataWorksFullAccess` or service-wide admin.
 
-### 30.2. Quản lý dữ liệu cá nhân
+### 30.2. Managing Personal Data
 
-Sao chép bảng `orders` có thể chứa customer email, phone, shipping address; cần **data minimization** trong Data Integration mapping, masking/tokenization, retention policy, access audit và quy tắc tuân thủ vùng dữ liệu. Log không chứa raw connection strings, tokens, signed OSS URLs hoặc SQL literals có dữ liệu nhạy cảm.
+Syncing `orders` can expose customer emails, phones, and shipping addresses; enforce **data minimization** in Data Integration mappings, masking/tokenization, retention policies, access audits, and data residency rules. Logs must never capture raw connection strings, tokens, signed OSS URLs, or sensitive SQL literals.
 
-### 30.3. Chống SQL injection qua dynamic parameter
+### 30.3. Preventing SQL Injection via Dynamic Parameters
 
-DataWorks scheduling parameter replacement thường là **textual substitution**. Nếu một node nhận untrusted input rồi đưa `${param}` trực tiếp vào SQL string, có thể tạo câu lệnh không an toàn. Chỉ nhận **ngày theo định dạng kiểm tra nghiêm** (`yyyymmdd`), identifier từ allowlist hoặc dùng parameterized API nếu engine hỗ trợ. Không cho webhook public gửi trực tiếp SQL/partition name tùy ý.
+DataWorks parameter substitution typically performs **textual substitution**. Passing untrusted inputs directly into `${param}` inside SQL creates injection vulnerabilities. Accept only **strictly validated date formats** (`yyyymmdd`), allowlisted identifiers, or parameterized APIs where engines support them. Never let public webhooks feed arbitrary SQL or partition names.
 
-### 30.4. Audit và lineage
+### 30.4. Auditing and Lineage
 
-Ghi rõ **node owner, input/output datasets, data classification, schema version, SLA, code version, request/instance ID và change ticket**. DataWorks có metadata/lineage features tùy edition; lineage auto-parsed không phải bằng chứng toàn bộ dữ liệu đều đã được quản lý. Định kỳ reconcile data source catalog với các bảng thực dùng.
+Document **node owner, input/output datasets, data classification, schema version, SLA, code version, request/instance IDs, and change tickets**. DataWorks offers metadata/lineage features depending on edition; auto-parsed lineage alone does not prove complete data governance. Periodically reconcile datasource catalogs against active tables.
 
-## 31. Hiệu năng: tránh nghẽn vì lịch, dependency và compute
+## 31. Performance: Avoiding Bottlenecks in Schedules, Dependencies, and Compute
 
-Một workflow chậm có thể do ít nhất bốn nguyên nhân:
+A workflow slows down for at least four reasons:
 
-1. **Upstream gate chậm:** node A không xong, node B không được chạy.
-2. **Scheduler/resource group wait:** DataWorks thiếu CU/scheduling slots.
-3. **Engine compute chậm:** SQL MaxCompute scan quá lớn, skew join, không partition pruning.
-4. **External data source chậm:** RDS query/OSS API network or read-only replica lag.
+1. **Slow upstream gate:** Node A hasn't finished, holding Node B back.
+2. **Scheduler/resource group wait:** DataWorks lacks CUs/scheduling slots.
+3. **Slow engine compute:** MaxCompute SQL scans too much, skews joins, or misses partition pruning.
+4. **Slow external datasource:** RDS queries, OSS APIs, or read-only replica lag.
 
-| Nơi nghẽn | Biện pháp | Điều không nên làm |
-| --- | --- | --- |
-| Tất cả sync bắt đầu 02:00 | Stagger schedules, ưu tiên critical path | Scale resource vô hạn |
-| RDS full CPU khi Data Integration chạy | Incremental sync, source indexes, read replica nếu được duyệt | Tăng sync parallelism |
-| MaxCompute scan cả table | Partition pruning theo `ds`, optimize SQL | Tăng DataWorks scheduler CU để chữa SQL |
-| DWS phụ thuộc quá nhiều nodes | Tách domain, giảm false dependencies, readiness markers | Bỏ dependency thật |
-| Downstream stuck vì quality fail | Điều tra rule/data, ngăn publish sai | Disable strong rule không audit |
-| Backfill nhiều ngày gây nghẽn | Batch dates, concurrency cap, run ngoài peak | Chạy 365 ngày song song |
-| Hologres publish chậm | Index/distribution key, query/serving tuning | Tối ưu upstream không liên quan |
+| Bottleneck | Remedy | Avoid |
+|---|---|---|
+| All syncs start at 02:00 | Stagger schedules, prioritize critical path | Unlimited resource scaling |
+| RDS hits 100% CPU during Data Integration | Incremental syncs, source indexes, approved read replicas | Raising sync parallelism |
+| MaxCompute scans entire tables | `ds` partition pruning, optimize SQL | Adding DataWorks scheduler CUs to "fix" SQL |
+| DWS depends on excessive nodes | Split domains, drop false edges, use readiness markers | Dropping genuine dependencies |
+| Downstream blocked on quality failure | Fix rules/data, prevent bad publish | Disabling strong rules unaudited |
+| Multi-day backfills saturate resources | Batch dates, cap concurrency, run off-peak | Launching 365 days in parallel |
+| Hologres publish slow | Tune indexes/distribution keys/serving queries | Optimizing unrelated upstreams |
 
-### 31.1. Tối ưu critical path
+### 31.1. Optimizing the Critical Path
 
-Dùng Operation Center DAG durations để xác định node nằm trên đường găng. Nếu nhánh DWD mất 3 giờ nhưng nhánh OSS readiness mất 4 giờ, tối ưu DWD còn 2 giờ có thể không thay đổi giờ publish. Ưu tiên task có **ít slack nhất** và dependencies ảnh hưởng SLA.
+Use Operation Center DAG durations to locate critical-path nodes. If DWD takes 3 hours while OSS readiness takes 4 hours, optimizing DWD down to 2 hours may not move the publish time. Prioritize tasks with **minimal slack** impacting the SLA.
 
-### 31.2. Tránh false parallelism
+### 31.2. Avoiding False Parallelism
 
-Chạy nhiều nodes song song chỉ khi độc lập thật. Nếu hai nodes cùng overwrite một partition hoặc phụ thuộc cùng một mutable table, tăng song song có thể tạo race condition. Tách bảng staging hoặc dùng versioned partitions/swap, không dựa vào tốc độ để đổi đúng đắn.
+Run nodes in parallel only when truly independent. Two nodes concurrently overwriting the same partition or mutating the same table create race conditions. Separate staging tables or use versioned partitions/swaps rather than trading correctness for speed.
 
-## 32. FinOps: DataWorks, resource group và data engines tính phí riêng
+## 32. FinOps: DataWorks, Resource Groups, and Data Engines Bill Separately
 
-Tài liệu DataWorks **serverless resource group billing** cập nhật 13/10/2026 mô tả nhiều loại phí, gồm **resource usage CU** và **task scheduling fee** cho periodic tasks đã publish. Ngoài DataWorks, MaxCompute/Hologres/RDS/OSS còn có phí riêng.
+DataWorks **serverless resource group billing** docs updated October 13, 2026 detail charges including **resource usage CUs** and **task scheduling fees** for published periodic tasks. MaxCompute, Hologres, RDS, and OSS bill separately on top of DataWorks.
 
 ~~~text
-Chi phí data platform ≈
-    DataWorks edition / features khi áp dụng
-  + DataWorks serverless resource group CU usage hoặc subscription
-  + periodic task scheduling fees cho scheduled production nodes
+Data platform cost ≈
+    DataWorks edition / features where applicable
+  + DataWorks serverless resource group CU usage or subscription
+  + periodic task scheduling fees for scheduled production nodes
   + MaxCompute SQL compute + storage
   + Hologres instance / query / storage
   + RDS source instance + read traffic
   + OSS storage / requests / transfer
-  + network cross-AZ/Region, NAT khi phát sinh
-  + monitoring/logging/data-quality/ETL phụ trợ
+  + cross-AZ/Region network and NAT where incurred
+  + auxiliary monitoring/logging/data-quality/ETL
   + wasted retries / duplicate runs / large backfills
 ~~~
 
-**Đây là mô hình thành phần chi phí, không phải báo giá.** Billing method, DataWorks edition, Region và giờ chạy ảnh hưởng tổng tiền. Dùng Cost Management/Billing Console và tài liệu pricing đang áp dụng.
+**This is a cost component model, not a price quote.** Billing methods, DataWorks editions, Regions, and runtimes shape total spend. Consult Cost Management/Billing Console and current pricing docs.
 
-### 32.1. Ước tính peak CU (minh họa)
+### 32.1. Illustrative Peak CU Estimate
 
-Giả định có 12 batch sync tasks dùng trung bình **2 DataWorks CU** mỗi task lúc chạy đồng thời, cộng 4 scheduler/validation workloads dùng **1 CU**:
+Suppose 12 concurrent batch sync tasks average **2 DataWorks CUs** each, alongside 4 scheduler/validation tasks using **1 CU**:
 
 \[
-12\times 2+4\times1=28\ \text{CU đồng thời (ước lượng)}.
+12\times 2+4\times1=28\ \text{concurrent CUs (estimated)}.
 \]
 
-Nếu resource group chỉ cấp 16 CU trong khoảng này, tasks có thể **queue/wait** tùy cơ chế và slot requirement thực, khiến SLA trễ. Không dùng số 28 như quota bắt buộc vì CU allocation thay đổi theo node type/execution engine/edition. Thử stagger six sync tasks trước và six tasks sau để giảm peak, nhưng kiểm lại critical path.
+If the resource group caps at 16 CUs during that window, tasks **queue/wait** depending on slot mechanics, risking the SLA. Never treat 28 as a universal quota since CU consumption varies by node type, engine, and edition. Staggering six sync tasks followed by the other six lowers peak CUs—verify against the critical path afterward.
 
-### 32.2. Số nodes ảnh hưởng phí scheduling
+### 32.2. Node Count Affects Scheduling Fees
 
-Một workflow có hàng trăm nodes periodic có thể sinh nhiều task instances/ngày; tùy pricing, **scheduling fees** không chỉ tính một lần theo workflow. Cân nhắc gộp những bước cực nhỏ khi không mất observability, chứ không tự tách mỗi `SELECT` thành một node chỉ để tạo nhiều DAG edges.
+Workflows split into hundreds of tiny periodic nodes spawn massive daily task instances; depending on pricing, **scheduling fees** apply per task/instance rather than once per workflow. Consolidate trivial sequential steps where observability remains intact instead of splitting every `SELECT` into its own DAG node.
 
-### 32.3. Chi phí backfill 90 ngày
+### 32.3. Cost of a 90-Day Backfill
 
-Một query DWS bình thường chạy mỗi ngày một lần; backfill 90 business dates có thể tạo **90 lần compute hoặc nhiều hơn** nếu kéo theo nhiều upstream/downstream nodes. Trước khi ấn run, dự toán số instances, MaxCompute scan bytes/CU, DataWorks CU và chi phí lưu/ghi lại Hologres/OSS. Đặt giới hạn concurrency và budget alerts.
+A daily DWS query runs once per day; a 90-business-date backfill triggers **90× compute or more** when upstream/downstream chains rerun together. Before triggering, estimate instance counts, MaxCompute scan bytes/CUs, DataWorks CUs, and Hologres/OSS rewrite costs. Enforce concurrency caps and budget alerts.
 
-## 33. High availability, recovery và bảo toàn dữ liệu
+## 33. High Availability, Recovery, and Data Preservation
 
-### 33.1. Điều phối không thay backup
+### 33.1. Orchestration Does Not Replace Backups
 
-Operation Center có thể rerun workflow, nhưng không khôi phục được **nguồn RDS đã mất** nếu không có backup/PITR. MaxCompute partitions có thể bị overwritten sai, Hologres serving table có thể bị drop, OSS source có lifecycle riêng. Phải có backup/restore policy cho từng engine và RPO/RTO dữ liệu.
+Operation Center can rerun workflows, yet cannot restore a **lost RDS source** without backups/PITR. MaxCompute partitions can be overwritten erroneously, Hologres serving tables dropped, and OSS objects expired. Maintain engine-specific backup/restore policies and data RPO/RTO targets.
 
-### 33.2. Tình huống một Region/engine có sự cố
+### 33.2. When a Region or Engine Experiences an Outage
 
-Nếu Region đặt DataWorks/MaxCompute bị gián đoạn, không mặc định workflow được tự chạy ở Region khác. Cần:
+If the Region hosting DataWorks/MaxCompute fails, workflows will not auto-failover to another Region on their own. Plan:
 
-- Xác định data residency và ứng dụng nào cần tiếp tục phục vụ dữ liệu cũ.
-- Backup/export dữ liệu ở Region khác theo chính sách và tính năng sản phẩm.
-- Có workflow/compute/data source ở DR Region được chuẩn bị, không chỉ tên task cũ.
-- Xác minh RAM permissions, VPC connectivity, destination endpoints, triggers và data quality.
-- Replay các partitions còn thiếu theo checkpoint và idempotency.
+- Data residency rules and whether apps keep serving stale snapshots temporarily.
+- Cross-Region backups/exports per policy and product support.
+- Pre-provisioned DR workflows, compute, and datasources in the target Region—not just exported task names.
+- Verified RAM permissions, VPC connectivity, target endpoints, triggers, and data quality rules.
+- Checkpointed, idempotent partition replay for missing windows.
 
-### 33.3. Recovery chain
+### 33.3. Recovery Chain
 
 ~~~text
-Khôi phục nguồn RDS/OSS
-   → xác minh snapshot/checkpoint
-   → backfill ODS đúng business date
-   → chạy lại DWD/DWS idempotent
-   → Data Quality pass
-   → publish ADS/Hologres version mới
-   → đối soát dashboard và ghi RPO/RTO thực tế
+Restore RDS/OSS sources
+   → verify snapshots/checkpoints
+   → backfill ODS for exact business dates
+   → rerun DWD/DWS idempotently
+   → pass Data Quality gates
+   → publish new ADS/Hologres version
+   → reconcile dashboards and record actual RPO/RTO
 ~~~
 
-### 33.4. Tách SLA “dữ liệu mới” khỏi SLA “dashboard còn truy cập”
+### 33.4. Separating "Data Freshness SLA" from "Dashboard Uptime SLA"
 
-Một dashboard có thể vẫn hiển thị snapshot hôm qua dù pipeline hôm nay thất bại. Đây là tình trạng **service available nhưng data stale**. SLA cần có **data freshness indicator** và business date hiển thị rõ, không chỉ HTTP 200 hoặc BI query success.
+A dashboard can still serve yesterday's snapshot with HTTP 200 while today's pipeline is broken—**service available yet data stale**. Track a **data freshness indicator** displaying exact business dates rather than relying on HTTP 200 or BI query success.
 
-## 34. Case study: báo cáo doanh thu T+1 của doanh nghiệp bán lẻ
+## 34. Case Study: Retail Enterprise T+1 Revenue Reporting
 
-**Bối cảnh giả định:** hệ thống nhận 2 triệu đơn/tháng trên RDS MySQL; ứng dụng chạy ECS/ACK, file/ảnh ở OSS, worker sự kiện qua Function Compute. Đội BI cần báo cáo doanh thu, số đơn và tỷ lệ hoàn tiền theo ngày trước **08:00 giờ Việt Nam**. MaxCompute là kho ODS/DWD/DWS; Hologres phục vụ dashboard.
+**Hypothetical context:** a platform processes 2 million orders/month in RDS MySQL, runs apps on ECS/ACK, stores media/invoices on OSS, and processes events via Function Compute. BI needs daily revenue, order counts, and refund rates ready before **08:00 Vietnam time**. MaxCompute serves ODS/DWD/DWS; Hologres serves dashboards.
 
-### 34.1. Data contract
+### 34.1. Data Contract
 
-| Dataset | Grain | Primary/business key | Freshness SLA | Owner |
-| --- | --- | --- | --- | --- |
-| RDS `orders` | Một dòng/trạng thái đơn | `order_id`, `updated_at` | Theo hệ thống nguồn | App/DBA |
+| Dataset | Grain | Primary/Business Key | Freshness SLA | Owner |
+|---|---|---|---|---|
+| RDS `orders` | One row / order state | `order_id`, `updated_at` | Source operational SLA | App/DBA |
 | ODS `orders_snapshot` | Snapshot `ds` | `order_id`, `ds` | 03:00 | Ingestion |
-| DWD `orders_clean` | Một đơn/partition | `order_id`, `ds` | 04:30 | Data engineering |
-| DWS `sales_daily` | Một ngày và dimension cần báo cáo | `ds`, store/channel | 06:00 | Analytics |
-| ADS/Hologres `sales_dashboard` | Data mart theo ngày | `ds`, dimension | **08:00** | BI/data owner |
+| DWD `orders_clean` | One order / partition | `order_id`, `ds` | 04:30 | Data engineering |
+| DWS `sales_daily` | One day × reporting dimensions | `ds`, store/channel | 06:00 | Analytics |
+| ADS/Hologres `sales_dashboard` | Daily data mart | `ds`, dimensions | **08:00** | BI/data owner |
 
-Data contract còn quy định timezone, currency, nullability, handling late updates/refunds, retention và quality rules. **DWS amount = PAID status** không tự đồng nghĩa tiền thực nhận; lựa chọn metric phải do finance/data owner phê duyệt.
+The contract also defines timezones, currency, nullability, late updates/refunds, retention, and quality rules. **`DWS amount = PAID status`** does not automatically equal net cash received; finance/data owners must approve metric formulas.
 
-### 34.2. Luồng và lịch
+### 34.2. Flow and Schedule
 
 ~~~mermaid
 flowchart TD
@@ -1244,170 +1244,170 @@ flowchart TD
     PUB --> BI["08:00 — BI dashboard SLA"]
 ~~~
 
-### 34.3. Thiết kế failure handling
+### 34.3. Failure-Handling Design
 
-- Nếu **RDS sync** thất bại, DWD/DWS không chạy với dữ liệu cũ để giả vờ completed; alert theo SLA.
-- Nếu **ODS có duplicate orders**, DWD dedup theo source sequence và kiểm business key.
-- Nếu **quality rule fail**, giữ bản Hologres đã xác minh trước đó, đánh dấu dashboard là *stale* và không publish partition sai.
-- Nếu **DataWorks resource group chờ CU**, tạm dừng non-critical sync jobs, stagger và mở rộng group theo approval; không tăng concurrency vào RDS đang quá tải.
-- Nếu **backfill sau sửa logic**, chạy từng business date với `INSERT OVERWRITE PARTITION` và reconcile before publish.
-- Nếu **Hologres publish** thất bại giữa chừng, dùng staging/versioned publish hoặc transaction được engine hỗ trợ để tránh dashboard thấy nửa dataset.
+- If **RDS sync** fails, block DWD/DWS from running against stale snapshots to fake completion; fire SLA alerts.
+- If **ODS contains duplicate orders**, DWD deduplicates by source sequence and checks business keys.
+- If **quality rules fail**, retain the last verified Hologres snapshot, flag the dashboard *stale*, and block bad partitions.
+- If the **DataWorks resource group waits for CUs**, pause non-critical syncs, stagger jobs, and scale per approval—never raise concurrency against an overloaded RDS.
+- If **backfilling after a logic fix**, run targeted dates with `INSERT OVERWRITE PARTITION` and reconcile before publishing.
+- If **Hologres publish** crashes mid-run, use staging/versioned publishing or engine-supported transactions so dashboards never read partial data.
 
-### 34.4. Khả năng kiểm soát và nghiệm thu
+### 34.4. Controls and Acceptance
 
-Một ngày business date `20261128` chỉ được coi hoàn thành khi:
+Business date `20261128` is considered complete only when:
 
-1. ODS watermark/row count đủ theo snapshot policy.
-2. DWD data quality pass: không null key, không duplicate, amount hợp lệ.
-3. DWS amount/count reconciliation đạt tolerance.
-4. Hologres ADS version `20261128` published và BI truy vấn đúng version.
-5. Operation Center instances thành công, không có downstream bị chạy bằng dry-run giả.
-6. Dashboard hiển thị timestamp **ngày dữ liệu** và thời điểm cập nhật cuối.
-7. SLA 08:00 được đo và có postmortem nếu trễ, dù báo cáo sau đó đã chạy xong.
+1. ODS watermarks/row counts satisfy snapshot policies.
+2. DWD quality passes: zero null keys, zero duplicates, valid amounts.
+3. DWS amount/count reconciliations pass tolerance.
+4. Hologres ADS version `20261128` is published and BI queries the right version.
+5. Operation Center instances succeeded with no fake dry-run downstreams.
+6. Dashboards display both **data business date** and last-updated timestamp.
+7. The 08:00 SLA is measured, triggering a postmortem if breached even if the run eventually finishes.
 
-### 34.5. Chọn lịch theo critical path
+### 34.5. Scheduling by Critical Path
 
-Nếu deadline 08:00 và tổng critical path p95 là 4 giờ, cần start đủ sớm và giữ margin cho retry, source delay và quality checks. Không đặt start lúc 04:00 chỉ vì average runtime đúng 4 giờ; tail latency sẽ làm nhiều ngày vượt SLA.
+With an 08:00 deadline and a 4-hour p95 critical path, start early enough to absorb retries, source delays, and quality gates. Never schedule at 04:00 simply because average runtime is 4 hours—tail latency will regularly miss the SLA.
 
-## 35. Checklist triển khai production
+## 35. Production Deployment Checklist
 
-- [ ] Workspace đúng Region/mode (new vs legacy Data Studio), owner và release process được xác nhận.
-- [ ] Có DAG **không chu trình**, node names rõ, dependencies cùng/kỳ trước/cross-cycle đúng.
-- [ ] Đã phân biệt scheduled task definition, recurring instance, manual instance và backfill instance.
-- [ ] Có Zero-Load Node chỉ dùng cho control; external readiness được kiểm tra bằng validation thực.
-- [ ] Parameter `pt=$bizdate`/`$cyctime` có preview đúng cho T+1 và backfill.
-- [ ] SQL ghi **đúng partition**, có idempotent rerun và source late-data policy.
-- [ ] Data Integration data types, source snapshot/CDC, dirty data thresholds, row-count checks được kiểm.
-- [ ] Resource group dùng model được DataWorks workspace hỗ trợ; VPC/vSwitch/whitelist thông trên cả dev/prod.
-- [ ] Có RAM role/DB account ít quyền, TLS/secret rotation và audit.
-- [ ] SQL MaxCompute/Hologres quyền table/project, partition pruning và cost estimation đạt yêu cầu.
-- [ ] Data Quality rules linked đúng source node/partition và Strong/Weak semantics được test.
-- [ ] Task code/scheduling đã commit và **deploy**, Operation Center nhận phiên bản mới.
-- [ ] Deadline SLA/Intelligent Baseline, alerts và owner escalation có hiệu lực.
-- [ ] Runbook phân loại network, dependency, resource wait, engine SQL, quality và backfill.
-- [ ] Rerun/backfill policy có window/concurrency cap, không ghi trùng hoặc chồng partitions.
-- [ ] Có staging/snapshot/atomic publishing và rollback cho dashboard.
-- [ ] Chỉ số data freshness và quality được hiển thị tách khỏi task success.
-- [ ] Bills DataWorks scheduling/CU, MaxCompute, RDS, OSS, Hologres và network được dự toán/alert.
-- [ ] Backup/DR, retention, recovery drill và data residency theo policy.
+- [ ] Verified workspace Region/mode (new vs. legacy Data Studio), owners, and release process.
+- [ ] Cycle-free DAG, clear node names, accurate same/previous/cross-cycle dependencies.
+- [ ] Distinguished scheduled task definitions, recurring instances, manual instances, and backfill instances.
+- [ ] Zero-Load Nodes used strictly for control; external readiness validated explicitly.
+- [ ] `pt=$bizdate`/`$cyctime` parameters previewed cleanly for both T+1 and backfills.
+- [ ] SQL writes to **exact partitions** with idempotent reruns and late-data handling.
+- [ ] Data Integration type mappings, snapshot/CDC consistency, dirty-data caps, and row-count checks verified.
+- [ ] Resource groups match workspace-supported models; VPC/vSwitch/whitelist verified across both dev and prod.
+- [ ] Least-privilege RAM roles and DB accounts, TLS, secret rotation, and auditing active.
+- [ ] MaxCompute/Hologres SQL grants, partition pruning, and cost estimates validated.
+- [ ] Data Quality rules bound to actual source nodes/partitions with tested Strong/Weak semantics.
+- [ ] Task code and schedules committed and **deployed**; Operation Center running the latest version.
+- [ ] Deadline SLAs / Intelligent Baselines, alerts, and owner escalation paths active.
+- [ ] Runbooks classify network, dependency, resource-wait, engine SQL, quality, and backfill errors.
+- [ ] Rerun/backfill policies enforce window/concurrency caps without duplicate writes or overlapping partitions.
+- [ ] Staging/snapshot/atomic publishing and dashboard rollbacks tested.
+- [ ] Data freshness and quality metrics surfaced independently of task exit status.
+- [ ] DataWorks scheduling/CU, MaxCompute, RDS, OSS, Hologres, and network costs budgeted with alerts.
+- [ ] Backup/DR, retention, restore drills, and data residency aligned to policy.
 
-## 36. Những sai lầm cần tránh
+## 36. Mistakes to Avoid
 
-| Sai lầm | Hậu quả | Cách đúng |
-| --- | --- | --- |
-| “DataWorks thay thế MaxCompute và RDS” | Sai trách nhiệm thực thi và billing | DataWorks điều phối, data engine thực thi/lưu trữ |
-| “Kéo mũi tên DAG là đủ bảo đảm dữ liệu đúng” | Upstream Success nhưng source thiếu data | Quality/freshness validation |
-| “Node ở Data Studio đã tự chạy production” | Không có periodic instance | Commit + deploy + scheduling enabled |
-| “Scheduled time là actual execution time” | T+1 partition sai khi trễ | Dùng instance scheduled time/business date |
-| “`$bizdate` và `$cyctime` giống nhau” | Off-by-one day | Phân biệt T-1 và thời điểm lập lịch |
-| “Khi backfill dùng `CURRENT_DATE()`” | Ghi dữ liệu lịch sử vào partition hôm nay | Parameter theo business date của backfill |
-| “Đổi SQL dev là prod đã đổi” | Production vẫn dùng code cũ | Kiểm deployed version trong Operation Center |
-| “DataStudio mới và legacy UI dùng cùng nút bấm” | Không tìm được menu, làm nhầm workflow | Kiểm phiên bản Data Studio |
-| “Zero-Load Node xác nhận OSS file sẵn” | Downstream chạy thiếu source | Thêm manifest/checkpoint/validation |
-| “Task weekly dry-run success nghĩa có data mới” | Báo cáo dùng dữ liệu cũ | Phân biệt no-op với data-producing node |
-| “Tạo dependency tới data real-time là scheduler biết freshness” | Scheduler không có instance tương ứng | Readiness/sync checkpoint check |
-| “Các hourly nodes chạy xong một số là đủ cho daily” | Aggregation thiếu data | Cross-cycle instance mapping đúng |
-| “Một resource group dev thông thì prod cũng thông” | Prod sync timeout | Kiểm cả hai VPC/whitelist/group |
-| “RAM DataWorks role đủ để đọc RDS/MaxCompute” | Engine SQL/DB access denied | Cấp quyền riêng tại data source/engine |
-| “Tăng scheduling CU chữa mọi SQL chậm” | MaxCompute query vẫn scan cả bảng | Query/partition tuning đúng engine |
-| “Task Success là data quality pass” | Dashboard sai | DQC rules + reconciliation |
-| “Strong rule tự được kích hoạt khi tạo” | Không block như kỳ vọng | Link monitor/node/partition và policy |
-| “Backfill cả năm song song là vô hại” | Quá tải RDS/engine, chi phí lớn | Chia windows, concurrency/budget caps |
-| “Rerun luôn an toàn vì DAG deterministic” | Append duplicates / overwrite sai | Idempotent outputs, checkpoint, locks |
-| “Chỉ nhìn HTTP dashboard 200 là đạt SLA” | Dữ liệu stale nhưng website vẫn hoạt động | Data freshness SLA theo business date |
-| “AI Intelligent Monitoring sẽ tự sửa mọi lỗi” | Runbook/approval bị bỏ qua | Xem recommendations, xác nhận hành động |
-| “Serverless nghĩa mọi thứ chỉ trả phí khi query” | Scheduling fees/CU và engine costs bị bỏ sót | FinOps từ DataWorks đến compute/storage |
+| Mistake | Consequence | Right Approach |
+|---|---|---|
+| "DataWorks replaces MaxCompute and RDS" | Misallocated execution and billing | DataWorks orchestrates; data engines execute and store |
+| "Drawing DAG arrows guarantees valid data" | Upstream succeeds with missing source rows | Add quality and freshness validation |
+| "A node in Data Studio auto-runs in prod" | No periodic instances created | Commit + deploy + enable scheduling |
+| "Scheduled time equals actual execution time" | Wrong T+1 partitions on delays | Use instance scheduled time / business date |
+| "`$bizdate` and `$cyctime` are identical" | Off-by-one-day bugs | Distinguish T-1 business date from schedule time |
+| "Use `CURRENT_DATE()` during backfills" | Writes historical data into today's partition | Parameterize by backfill business date |
+| "Editing dev SQL updates production" | Production keeps running old code | Verify deployed versions in Operation Center |
+| "New Data Studio and legacy UI share buttons" | Wrong menus and workflows | Verify Data Studio version first |
+| "Zero-Load Node confirms OSS files are ready" | Downstream reads missing inputs | Add manifests, checkpoints, or validation nodes |
+| "Weekly dry-run Success means fresh data" | Reports serve stale numbers | Separate no-ops from data-producing nodes |
+| "Wiring dependencies to real-time feeds tracks freshness" | Scheduler lacks matching instances | Check readiness/sync checkpoints explicitly |
+| "Some hourly nodes finishing suffices for daily" | Daily aggregates drop hours | Configure exact cross-cycle instance mappings |
+| "Dev resource group works so prod will work" | Prod sync times out | Test both dev and prod VPCs/whitelists/groups |
+| "DataWorks RAM role grants RDS/MaxCompute reads" | Engine SQL/DB access denied | Grant data permissions at each engine/source |
+| "Adding scheduling CUs fixes slow SQL" | MaxCompute still scans full tables | Tune queries/partitions in the compute engine |
+| "Task Success equals Data Quality Pass" | Broken dashboards | Add DQC rules and reconciliation |
+| "Creating a Strong rule auto-enables blocking" | Downstream still runs on bad data | Bind monitor/node/partition and blocking policy |
+| "Backfilling a whole year in parallel is harmless" | Overloads RDS/engines and spikes bills | Batch windows with concurrency/budget caps |
+| "Reruns are always safe because DAGs are deterministic" | Appends duplicates or corrupts overwrites | Design idempotent outputs, checkpoints, locks |
+| "Dashboard HTTP 200 meets SLA" | Website works while serving stale data | Track business-date data freshness SLAs |
+| "AI Intelligent Monitoring auto-fixes everything" | Bypasses runbooks and approvals | Review recommendations and approve O&M actions |
+| "Serverless means pay only during queries" | Overlooks scheduling fees/CUs and engine bills | Track FinOps end-to-end across all layers |
 
-## 37. Câu hỏi tự kiểm tra
+## 37. Self-Check Questions
 
-**1. DataWorks khác MaxCompute ở điểm nào?** DataWorks chủ yếu cung cấp development/integration/orchestration/operation/governance; MaxCompute là engine lưu trữ và thực thi SQL/data warehouse.
+**1. How does DataWorks differ from MaxCompute?** DataWorks primarily handles development, integration, orchestration, operations, and governance; MaxCompute is the distributed SQL/data warehouse storage and compute engine.
 
-**2. Một workflow có chu trình `A → B → A` hợp lệ không?** Không, DAG không được có directed cycles.
+**2. Is a workflow containing cycle `A → B → A` valid?** No—DAGs prohibit directed cycles.
 
-**3. Node và instance khác nhau thế nào?** Node là định nghĩa code/config; instance là một lần chạy gắn ngày/giờ và trạng thái cụ thể.
+**3. How do a node and an instance differ?** A node is the code/schedule definition; an instance is one execution tied to a specific date/time and state.
 
-**4. Vì sao `start` thường là Zero-Load Node?** Nó gom dependencies và mốc lịch, không chạy data transformation.
+**4. Why is `start` often a Zero-Load Node?** It anchors dependencies and schedules without running data transformations.
 
-**5. Zero-Load Node Success có chứng minh file OSS tồn tại không?** Không, cần kiểm nguồn thật.
+**5. Does a Zero-Load Node reporting Success prove OSS files exist?** No; validate real sources separately.
 
-**6. Workflow scheduled trên new Data Studio khác standalone node về cấu hình lịch?** Nodes trong workflow có thể dùng scheduling time chung của workflow; standalone node cấu hình riêng.
+**6. How does a scheduled workflow differ from a standalone node for scheduling in new Data Studio?** Workflow nodes can share centralized workflow-level schedules; standalone nodes configure schedules individually.
 
-**7. Khi nào có thể dùng SUB_PROCESS?** Khi tái sử dụng sub-workflow có điều kiện isolation và được gọi thụ động bởi main workflow.
+**7. When should you use `SUB_PROCESS`?** When reusing an isolated sub-workflow without external dependencies invoked passively by a parent workflow.
 
-**8. `same-cycle` phụ thuộc gì?** Downstream kỳ D đợi upstream tương ứng cùng kỳ D.
+**8. What does `same-cycle` dependency mean?** Downstream period D waits for the matching upstream instance in period D.
 
-**9. Khi nào dùng previous-cycle?** Khi logic kỳ D thật sự dùng kết quả kỳ D-1, ví dụ số dư lũy kế.
+**9. When is `previous-cycle` used?** When period D logic genuinely depends on period D-1 outputs, such as cumulative balances.
 
-**10. Hourly → daily phải kiểm gì?** Mapping hourly instances với daily business window và dry-run/no-op behavior.
+**10. What must be verified for hourly → daily dependencies?** Mapping all hourly instances to the daily business window plus dry-run/no-op behavior.
 
-**11. Ngày 29/11/2026 chạy báo cáo T+1 lúc 02:00, `$bizdate` là gì?** `20261128`.
+**11. On November 29, 2026 at 02:00, what is `$bizdate` for a T+1 job?** `20261128`.
 
-**12. Trong lần chạy đó `$cyctime` là gì?** `20261129020000` theo lịch đã đặt.
+**12. In that same run, what is `$cyctime`?** `20261129020000` per the configured schedule.
 
-**13. Nếu job thật bắt đầu 04:00, `$cyctime` có đổi không?** Không; vẫn là scheduled-time của instance.
+**13. If that job actually starts at 04:00, does `$cyctime` change?** No; it remains the instance's scheduled time.
 
-**14. `pt=$bizdate` dùng thế nào trong SQL?** Đăng ký parameter trong Scheduling Settings, SQL sử dụng `${pt}`.
+**14. How is `pt=$bizdate` referenced inside SQL?** Declare the parameter in Scheduling Settings, then reference `${pt}` in SQL.
 
-**15. Backfill business date `20261125` sẽ ghi partition nào?** `ds=20261125`, với SQL dựa trên `${pt}`; phải preview.
+**15. Which partition does a backfill for business date `20261125` write?** `ds=20261125` via `${pt}`; always verify with preview.
 
-**16. Vì sao cần `INSERT OVERWRITE PARTITION` khi rerun daily aggregation?** Để tránh append trùng trên partition đó; vẫn phải kiểm source completeness và staging.
+**16. Why use `INSERT OVERWRITE PARTITION` when rerunning daily aggregates?** To avoid appending duplicate rows into that partition—paired with source completeness checks and staging.
 
-**17. Tại sao `COUNT(*) > 0` không đủ đảm bảo quality?** Có thể có duplicates/nulls/invalid amounts và lệch tổng tiền.
+**17. Why is `COUNT(*) > 0` insufficient for data quality?** Rows can still contain duplicates, nulls, invalid amounts, or mismatched totals.
 
-**18. Strong vs Weak quality rule khác gì?** Strong có thể block downstream theo policy; Weak thường alert/cho qua theo policy.
+**18. How do Strong and Weak quality rules differ?** Strong rules can block downstream execution per policy; Weak rules alert while allowing execution to continue.
 
-**19. RDS private sync timeout thì kiểm gì?** Network binding resource group, VPC/vSwitch/SG/routing/whitelist và endpoint trước.
+**19. What do you check first when private RDS sync times out?** Resource group network binding, VPC/vSwitches/SGs/routing/whitelists, and private endpoints.
 
-**20. DataWorks workspace role có tự cấp MaxCompute `INSERT`?** Không, cần engine table/project permissions.
+**20. Does a DataWorks workspace role grant MaxCompute `INSERT` automatically?** No; engine table/project permissions are separate.
 
-**21. Vì sao DataWorks task có thể Waiting for resources dù MaxCompute đang rảnh?** DataWorks scheduler/resource group CU có thể thiếu, độc lập với SQL engine compute.
+**21. Why can a DataWorks task sit Waiting for resources even when MaxCompute is idle?** DataWorks scheduler/resource group CUs may be saturated independently of SQL engine compute.
 
-**22. Commit code có tự xuất hiện ở production runtime không?** Không; phải deploy theo workflow release.
+**22. Does committing code update production runs automatically?** No; you must deploy the workflow release.
 
-**23. Operation Center giải quyết vấn đề gì?** Theo dõi task/instance DAG/logs, chẩn đoán, rerun/backfill và alerts.
+**23. What problem does Operation Center solve?** Monitoring task/instance DAGs and logs, diagnosing failures, running controlled reruns/backfills, and managing alerts.
 
-**24. Khi task Success nhưng dashboard sai cần làm gì?** Xem partition/parameters, Data Quality, reconciliation, publish version và freshness.
+**24. When tasks report Success yet dashboards are wrong, what do you check?** Partitions/parameters, Data Quality, reconciliation, published versions, and freshness.
 
-**25. Tại sao backfill có thể dry-run một task trung gian?** Có thể do thiếu operation permission theo quy tắc backfill, cần xem permissions/instance graph.
+**25. Why might a backfill turn an intermediate task into a dry-run?** Often due to missing operation permissions per backfill rules; inspect permissions and the instance graph.
 
-**26. Có nên chạy rerun toàn bộ DAG sau mỗi lỗi?** Không; phải xác định phạm vi, idempotency và tác động tới DB/cost.
+**26. Should you click Rerun all downstream after every failure?** No; bound the scope, check idempotency, and guard DB load/costs.
 
-**27. Một DAG có 3 nhánh, thời gian SLA phụ thuộc vào gì?** Nhánh đường găng lâu nhất cùng resource wait/quality/publish.
+**27. For a 3-branch DAG, what dictates SLA duration?** The longest critical path plus resource waits, quality checks, and publishing.
 
-**28. Intelligent Monitoring tự động áp dụng mọi sửa lỗi không?** Không; theo tài liệu cần xác nhận O&M actions.
+**28. Does Intelligent Monitoring auto-apply every fix?** No; per docs, human confirmation of O&M actions is required.
 
-**29. Khi dữ liệu nguồn đến trễ và cập nhật đơn quá khứ, cần làm gì?** Watermark/CDC/late-data policy và backfill partition đúng theo data contract.
+**29. When late source data updates past orders, what must happen?** Apply watermark/CDC/late-data policies and backfill target partitions per contract.
 
-**30. DataWorks bill có thể gồm những gì?** Edition/feature khi áp dụng, scheduling fees và serverless resource group CU, cộng engine compute/storage/network riêng.
+**30. What items can appear on a DataWorks-centered bill?** Edition/feature fees, scheduling fees, serverless resource group CUs, plus separate engine compute/storage/network costs.
 
-## 38. Tài liệu chính thức và nguồn tham khảo
+## 38. Official Documentation and References
 
-Các tài liệu sau được đối chiếu với **Alibaba Cloud DataWorks documentation công bố/cập nhật trong năm 2026**. Điều kiện edition, tên menu new/legacy Studio, node types và quota/billing thay đổi theo Region/account; luôn kiểm tra lại tại thời điểm triển khai.
+References below align with **Alibaba Cloud DataWorks documentation published/updated in 2026**. Edition capabilities, new vs. legacy Studio menus, node types, and quotas/billing vary by Region and account; verify before deployment.
 
-1. [DataWorks – Scheduled workflow orchestration](https://www.alibabacloud.com/help/en/dataworks/user-guide/workflow) – workflow mới, DAG canvas, SUB_PROCESS, Zero-Load Node; cập nhật 21/09/2026.
-2. [DataWorks – Node development in Data Studio](https://www.alibabacloud.com/help/en/dataworks/user-guide/node-development-of-data-studio/) – tạo scheduled nodes, chọn node types, workflow/standalone.
-3. [DataWorks – Configure node scheduling](https://www.alibabacloud.com/help/en/dataworks/user-guide/node-scheduling/) – scheduling time, dependencies, runtime policies và parameters; cập nhật 23/10/2026.
-4. [DataWorks – Scheduling times and cycles](https://www.alibabacloud.com/help/en/dataworks/user-guide/detailed-description-of-scheduling-cycle-of-data-studio) – recurring instances, weekly/monthly dry-run, cross-cycle.
-5. [DataWorks – Scheduling dependency guide](https://www.alibabacloud.com/help/en/dataworks/user-guide/scheduling-dependency-configuration-guide-new) – same/previous cycle, dependency behavior và lineage.
-6. [DataWorks – Zero-Load Nodes](https://www.alibabacloud.com/help/en/dataworks/user-guide/create-and-use-a-zero-load-node) – scheduler controls, no-op, workflow start.
-7. [DataWorks – Scheduling settings](https://www.alibabacloud.com/help/en/dataworks/user-guide/configure-scheduling-settings) – bật scheduling, default resource/rerun policies.
-8. [DataWorks – Scheduling parameter formats](https://www.alibabacloud.com/help/en/dataworks/user-guide/supported-formats-for-scheduling-parameters) – `$bizdate`, `$cyctime`, `${...}`, `$[...]`; cập nhật 2026.
-9. [DataWorks – Configure and use scheduling parameters](https://www.alibabacloud.com/help/en/dataworks/user-guide/configure-and-use-scheduling-parameters) – khai báo parameter, node SQL placeholder, smoke test.
-10. [DataWorks – Scheduling parameter FAQ](https://www.alibabacloud.com/help/en/dataworks/scheduling-parameters) – runtime delay/backfill/date boundary.
-11. [DataWorks – Data Integration overview](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-integration-overview) – batch/real-time sync và lifecycle.
-12. [DataWorks – Batch synchronization FAQ](https://www.alibabacloud.com/help/en/dataworks/batch-synchronization) – network, whitelist, dirty data, task failure/concurrency.
-13. [DataWorks – Serverless resource groups](https://www.alibabacloud.com/help/en/dataworks/user-guide/resource-group-management) – resource model mới và legacy migration.
-14. [DataWorks – Create and use serverless resource group](https://www.alibabacloud.com/help/en/dataworks/user-guide/adding-and-using-serverless-resource-groups) – CU, VPC/network, workspace binding.
-15. [DataWorks – Network connectivity solutions](https://www.alibabacloud.com/help/en/dataworks/user-guide/network-connectivity-scheme) – resource group ↔ data source private networking.
+1. [DataWorks – Scheduled workflow orchestration](https://www.alibabacloud.com/help/en/dataworks/user-guide/workflow) – new workflows, DAG canvas, `SUB_PROCESS`, Zero-Load Nodes; updated 21/09/2026.
+2. [DataWorks – Node development in Data Studio](https://www.alibabacloud.com/help/en/dataworks/user-guide/node-development-of-data-studio/) – creating scheduled nodes, node types, workflow vs. standalone.
+3. [DataWorks – Configure node scheduling](https://www.alibabacloud.com/help/en/dataworks/user-guide/node-scheduling/) – scheduling times, dependencies, runtime policies, parameters; updated 23/10/2026.
+4. [DataWorks – Scheduling times and cycles](https://www.alibabacloud.com/help/en/dataworks/user-guide/detailed-description-of-scheduling-cycle-of-data-studio) – recurring instances, weekly/monthly dry-runs, cross-cycle.
+5. [DataWorks – Scheduling dependency guide](https://www.alibabacloud.com/help/en/dataworks/user-guide/scheduling-dependency-configuration-guide-new) – same/previous cycle, dependency behavior, and lineage.
+6. [DataWorks – Zero-Load Nodes](https://www.alibabacloud.com/help/en/dataworks/user-guide/create-and-use-a-zero-load-node) – scheduler controls, no-ops, workflow start.
+7. [DataWorks – Scheduling settings](https://www.alibabacloud.com/help/en/dataworks/user-guide/configure-scheduling-settings) – enabling scheduling, default resource/rerun policies.
+8. [DataWorks – Scheduling parameter formats](https://www.alibabacloud.com/help/en/dataworks/user-guide/supported-formats-for-scheduling-parameters) – `$bizdate`, `$cyctime`, `${...}`, `$[...]`; updated 2026.
+9. [DataWorks – Configure and use scheduling parameters](https://www.alibabacloud.com/help/en/dataworks/user-guide/configure-and-use-scheduling-parameters) – declaring parameters, SQL placeholders, smoke tests.
+10. [DataWorks – Scheduling parameter FAQ](https://www.alibabacloud.com/help/en/dataworks/scheduling-parameters) – runtime delays/backfills/date boundaries.
+11. [DataWorks – Data Integration overview](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-integration-overview) – batch/real-time sync and lifecycle.
+12. [DataWorks – Batch synchronization FAQ](https://www.alibabacloud.com/help/en/dataworks/batch-synchronization) – networking, whitelists, dirty data, task failure/concurrency.
+13. [DataWorks – Serverless resource groups](https://www.alibabacloud.com/help/en/dataworks/user-guide/resource-group-management) – new resource model and legacy migration.
+14. [DataWorks – Create and use serverless resource group](https://www.alibabacloud.com/help/en/dataworks/user-guide/adding-and-using-serverless-resource-groups) – CUs, VPC/network, workspace binding.
+15. [DataWorks – Network connectivity solutions](https://www.alibabacloud.com/help/en/dataworks/user-guide/network-connectivity-scheme) – resource group ↔ datasource private networking.
 16. [DataWorks – Data Quality](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-quality/) – templates, rules, monitors, Strong/Weak blocking.
 17. [DataWorks – Configure quality monitoring rules](https://www.alibabacloud.com/help/en/dataworks/user-guide/monitoring-rules) – table/column rules, scopes, alerts.
-18. [DataWorks – Quality monitoring node](https://www.alibabacloud.com/help/en/dataworks/user-guide/quality-monitoring) – gắn quality check vào data workflows.
-19. [DataWorks – Operation Center overview](https://www.alibabacloud.com/help/en/dataworks/user-guide/overview-of-operation-center) – auto/manual/real-time instances và diagnostics.
-20. [DataWorks – Backfill data instances](https://www.alibabacloud.com/help/en/dataworks/user-guide/backfill-data-for-an-auto-triggered-node-and-view-data-backfill-instances-of-the-node) – backfill business date, permissions, dry-run; cập nhật 29/10/2026.
-21. [DataWorks – Task monitoring](https://www.alibabacloud.com/help/en/dataworks/user-guide/monitor/) – intelligent baseline, global/custom monitoring rules.
-22. [DataWorks – Intelligent Monitoring](https://www.alibabacloud.com/help/en/dataworks/user-guide/intelligent-duty) – AI diagnostics and work items, con người xác nhận O&M action; cập nhật 26/10/2026.
-23. [DataWorks – Serverless resource group billing](https://www.alibabacloud.com/help/en/dataworks/new-resource-group-overview) – CU pricing concepts, scheduling fees; cập nhật 13/10/2026.
-24. [DataWorks – Batch operations and release](https://www.alibabacloud.com/help/en/dataworks/user-guide/perform-operations-on-multiple-dataworks-objects-at-a-time) – commit vs production deployment và rights.
-25. [DataWorks – Data Quality rule configuration](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-quality) – scope, data source types và rule associations.
+18. [DataWorks – Quality monitoring node](https://www.alibabacloud.com/help/en/dataworks/user-guide/quality-monitoring) – embedding quality checks into data workflows.
+19. [DataWorks – Operation Center overview](https://www.alibabacloud.com/help/en/dataworks/user-guide/overview-of-operation-center) – auto/manual/real-time instances and diagnostics.
+20. [DataWorks – Backfill data instances](https://www.alibabacloud.com/help/en/dataworks/user-guide/backfill-data-for-an-auto-triggered-node-and-view-data-backfill-instances-of-the-node) – business-date backfills, permissions, dry-runs; updated 29/10/2026.
+21. [DataWorks – Task monitoring](https://www.alibabacloud.com/help/en/dataworks/user-guide/monitor/) – intelligent baselines, global/custom monitoring rules.
+22. [DataWorks – Intelligent Monitoring](https://www.alibabacloud.com/help/en/dataworks/user-guide/intelligent-duty) – AI diagnostics and work items requiring human confirmation for O&M actions; updated 26/10/2026.
+23. [DataWorks – Serverless resource group billing](https://www.alibabacloud.com/help/en/dataworks/new-resource-group-overview) – CU pricing concepts, scheduling fees; updated 13/10/2026.
+24. [DataWorks – Batch operations and release](https://www.alibabacloud.com/help/en/dataworks/user-guide/perform-operations-on-multiple-dataworks-objects-at-a-time) – commit vs. production deployment and rights.
+25. [DataWorks – Data Quality rule configuration](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-quality) – scope, datasource types, and rule associations.
 
-**Tổng kết:** DataWorks giúp biến các bước **đồng bộ → làm sạch → tổng hợp → kiểm chất lượng → xuất bản** thành một DAG có **lịch, phụ thuộc, phiên chạy, tham số business date, owner, cảnh báo và khả năng phục hồi**. Thành công không chỉ là node màu xanh trong Operation Center: phải chứng minh **đúng partition theo ngày nghiệp vụ, source completeness, data quality, SLA và dữ liệu phục vụ người dùng**. Hãy kết hợp quyền RAM/engine, VPC resource group, idempotent writes, backfill an toàn và FinOps để vận hành workflow dữ liệu trên Alibaba Cloud một cách tin cậy.
+**Summary:** DataWorks turns **sync → cleanse → aggregate → quality check → publish** into a structured DAG with **schedules, dependencies, tracked runs, business-date parameters, owners, alerts, and recovery**. Success means more than green nodes in Operation Center: you must prove **accurate business-date partitions, source completeness, data quality, SLA adherence, and consumer-ready data**. Combine RAM/engine permissions, VPC resource groups, idempotent writes, safe backfills, and FinOps to run reliable data workflows on Alibaba Cloud.

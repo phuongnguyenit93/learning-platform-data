@@ -1,607 +1,607 @@
-# Xác định trách nhiệm khôi phục pipeline khi kiểm tra thất bại
+# Defining Pipeline Recovery Accountability When Checks Fail
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Pipeline CI/CD là một phần của quy trình phát triển và phát hành. Khi một kiểm tra thất bại, nhóm cần xác định nhanh đó là lỗi sản phẩm, lỗi kiểm thử, lỗi hạ tầng, lỗi cấu hình hay sự cố từ dịch vụ phụ thuộc. Nếu không có trách nhiệm rõ ràng, cảnh báo có thể bị bỏ qua, nhiều nhóm cùng điều tra một vấn đề, hoặc mọi người cho rằng nhóm khác sẽ khôi phục pipeline. Điều này kéo dài thời gian phản hồi và làm giảm niềm tin vào cổng chất lượng.
+A CI/CD pipeline is part of the development and release workflow. When a check fails, the team must quickly determine whether the fault lies in the product, tests, infrastructure, configuration, or a dependent service. Without clear accountability, alerts get ignored, multiple teams investigate the same issue in duplicate, or everyone assumes someone else will fix the pipeline. That drags out feedback cycles and erodes trust in quality gates.
 
-Trong chiến lược VALIDATION_TESTING_STRATEGY, trách nhiệm khôi phục pipeline cần được xác định trước khi sự cố xảy ra. Mỗi bước kiểm tra cần có chủ sở hữu, người tiếp nhận khi thất bại, quyền quyết định đối với việc chặn hoặc tiếp tục phát hành và quy trình bàn giao khi nguyên nhân nằm ngoài phạm vi của nhóm đang xử lý. Khôi phục pipeline không chỉ là làm cho trạng thái chuyển sang xanh; cần sửa nguyên nhân, xác minh lại các kiểm tra liên quan và lưu bằng chứng rằng quyết định tiếp tục là an toàn.
+Within the `VALIDATION_TESTING_STRATEGY` strategy, pipeline recovery accountability must be established before incidents occur. Every check needs an owner, an initial responder upon failure, decision authority over blocking or proceeding with release, and a handoff workflow when the root cause falls outside the initial responder's scope. Pipeline recovery is not merely turning status green; it requires fixing root causes, re-verifying relevant checks, and storing evidence that advancing is safe.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt trách nhiệm sở hữu pipeline, test, mã nguồn, hạ tầng và quyết định phát hành.
-- Xác định người tiếp nhận và người chịu trách nhiệm cuối cùng cho từng loại kiểm tra.
-- Phân loại lỗi pipeline và chọn quy trình triage phù hợp.
-- Tổ chức quy trình khôi phục từ phát hiện, điều tra, xử lý đến xác minh.
-- Xây dựng ma trận trách nhiệm, cơ chế escalation và runbook.
-- Quyết định khi nào cần sửa lỗi, chạy lại, cách ly test hoặc tạm dừng pipeline.
-- Ghi nhận rủi ro và quản lý ngoại lệ mà không làm mất tín hiệu chất lượng.
-- Đo lường thời gian khôi phục và độ tin cậy của pipeline.
+- Distinguish ownership across pipelines, tests, source code, infrastructure, and release decisions.
+- Identify initial responders and ultimate accountable owners for each check category.
+- Classify pipeline failures and select the right triage workflow.
+- Structure recovery workflows spanning detection, investigation, remediation, and verification.
+- Build responsibility matrices, escalation paths, and runbooks.
+- Decide when to fix, re-run, quarantine tests, or pause the pipeline.
+- Record risks and manage exceptions without losing quality signals.
+- Measure recovery time and pipeline reliability.
 
-## 1. Vì sao cần xác định trách nhiệm khôi phục?
+## 1. Why Define Recovery Accountability?
 
-Một pipeline có thể bao gồm kiểm tra mã nguồn, build, unit test, contract test, integration test, security scan, kiểm thử giao diện, đóng gói artifact, triển khai và xác minh sau triển khai. Các bước này có thể do nhiều nhóm sở hữu hoặc phụ thuộc vào nhiều hệ thống dùng chung.
+A pipeline may encompass source checks, builds, unit tests, contract tests, integration tests, security scans, UI tests, artifact packaging, deployments, and post-deploy verification. These steps may span multiple owning teams or rely on shared systems.
 
-Khi một bước thất bại, người nhìn thấy cảnh báo đầu tiên không nhất thiết là người có đủ quyền hoặc kiến thức để sửa. Ví dụ:
+When a step fails, the first person seeing the alert is not always the person with the access or expertise to fix it. For example:
 
-- Unit test thất bại do thay đổi logic: nhóm sở hữu mã nguồn cần điều tra.
-- Integration test không kết nối được database: nhóm nền tảng hoặc người sở hữu môi trường có thể cần xử lý.
-- Contract verification thất bại sau khi API thay đổi: nhóm provider và consumer cần phối hợp.
-- Security scan phát hiện lỗ hổng: nhóm sở hữu thành phần cần đánh giá, còn nhóm bảo mật hỗ trợ phân loại rủi ro.
-- Runner hết dung lượng: nhóm vận hành CI cần khôi phục tài nguyên.
-- Test giao diện thất bại vì selector lỗi thời: nhóm sở hữu test hoặc giao diện cần cập nhật.
-- Deployment check không đạt: nhóm vận hành dịch vụ hoặc release owner cần đánh giá trạng thái triển khai.
+- Unit test fails due to logic change: the code-owning team investigates.
+- Integration test cannot reach database: platform or environment owners may need to intervene.
+- Contract verification fails after an API change: provider and consumer teams must coordinate.
+- Security scan detects a vulnerability: component owners assess while security helps triage risk.
+- Runner runs out of disk: CI operations reclaims or restores resources.
+- UI test fails on an outdated selector: test or UI owners update it.
+- Deployment check fails: service operators or release owners evaluate deployment health.
 
-Nếu không xác định ownership, nhóm có thể gặp các vấn đề:
+Without clear ownership, teams suffer:
 
-- Không ai nhận xử lý cảnh báo vì trách nhiệm không rõ.
-- Người sửa mã bị giao điều tra hạ tầng mà không có quyền truy cập.
-- Nhóm nền tảng bị yêu cầu sửa assertion nghiệp vụ mà không hiểu mục tiêu test.
-- Pipeline bị retry nhiều lần để che lỗi.
-- Test bị tắt hoặc bỏ qua mà không có người chịu rủi ro.
-- Một nhánh phát hành tiếp tục dù cổng kiểm tra quan trọng chưa đạt.
-- Không có người xác nhận pipeline đã phục hồi đúng cách.
+- Alerts sit unclaimed because responsibility is ambiguous.
+- Developers get asked to debug infrastructure without permissions.
+- Platform teams get asked to fix business assertions without domain context.
+- Pipelines get retried repeatedly to mask errors.
+- Tests get disabled or skipped with nobody owning the risk.
+- A release branch advances despite critical gates failing.
+- Nobody confirms the pipeline actually recovered properly.
 
-Trách nhiệm rõ ràng giúp rút ngắn thời gian tìm đúng người, giảm thời gian gián đoạn và bảo đảm mọi ngoại lệ có chủ sở hữu.
+Clear accountability shortens time-to-right-person, minimizes disruption, and ensures every exception has an owner.
 
-## 2. Các loại ownership trong CI/CD
+## 2. Ownership Roles in CI/CD
 
-Một pipeline không nhất thiết chỉ có một chủ sở hữu. Cần phân biệt trách nhiệm đối với dịch vụ pipeline, nội dung kiểm tra, thành phần được kiểm tra và quyết định phát hành.
+A pipeline does not necessarily have a single owner. Separate responsibilities across pipeline infrastructure, test content, tested components, and release decisions.
 
-### 2.1. Chủ sở hữu pipeline
+### 2.1. Pipeline Owner
 
-Chủ sở hữu pipeline hoặc CI platform team chịu trách nhiệm về khả năng hoạt động của nền tảng chạy pipeline, chẳng hạn:
+The pipeline owner or CI platform team owns the availability of the pipeline execution platform, including:
 
-- Runner, agent, executor và môi trường build.
-- Scheduler, queue và khả năng cấp phát tài nguyên.
-- Credentials và tích hợp với kho mã, registry hoặc artifact store.
-- Plugin, action, template và phiên bản công cụ dùng chung.
-- Khả năng truy cập mạng và dịch vụ CI phụ trợ.
-- Log, metric, trace và lưu trữ artifact.
-- Tính sẵn sàng, backup và khôi phục cấu hình pipeline dùng chung.
+- Runners, agents, executors, and build environments.
+- Schedulers, queues, and resource allocation.
+- Credentials and integrations with SCM, registries, and artifact stores.
+- Shared plugins, actions, templates, and tool versions.
+- Network access and auxiliary CI services.
+- Logs, metrics, traces, and artifact storage.
+- Availability, backups, and recovery of shared pipeline configurations.
 
-Nhóm này xử lý sự cố thuộc nền tảng CI. Họ không mặc nhiên sở hữu mọi lỗi test chỉ vì test chạy trong pipeline.
+This team handles CI platform incidents. They do not automatically own every test failure just because the test executed inside the pipeline.
 
-### 2.2. Chủ sở hữu test và bộ kiểm thử
+### 2.2. Test and Suite Owner
 
-Test owner hoặc nhóm QA/engineering chịu trách nhiệm về mục tiêu và độ tin cậy của kiểm tra:
+The test owner or QA/engineering team owns the intent and reliability of checks:
 
-- Test đang bảo vệ yêu cầu hoặc rủi ro nào.
-- Dữ liệu, fixture, mock và môi trường cần thiết.
-- Assertion và điều kiện đạt/trượt.
-- Khả năng tái lập, tính độc lập và chẩn đoán.
-- Sửa test khi yêu cầu hoặc giao diện thay đổi hợp lệ.
-- Phân tích flaky test và duy trì bộ kiểm thử.
-- Xác nhận test mới thực sự phát hiện lỗi cần bảo vệ.
+- Which requirement or risk a test protects.
+- Required data, fixtures, mocks, and environments.
+- Assertions and pass/fail criteria.
+- Reproducibility, independence, and diagnosability.
+- Updating tests when requirements or interfaces legitimately change.
+- Analyzing flaky tests and maintaining test suites.
+- Confirming new tests genuinely catch the bugs they target.
 
-Test owner cần phối hợp với nhóm phát triển khi kết quả phản ánh lỗi sản phẩm. Họ cũng cần phối hợp với CI owner nếu lỗi nằm ở cách thực thi hoặc tài nguyên chạy test.
+Test owners collaborate with development when results indicate product bugs, and with CI owners when faults lie in execution mechanics or runner resources.
 
-### 2.3. Chủ sở hữu mã nguồn và thành phần
+### 2.3. Source Code and Component Owner
 
-Component owner hoặc code owner chịu trách nhiệm về hành vi của thành phần:
+The component owner or code owner owns component behavior:
 
-- Phân tích lỗi sản phẩm do thay đổi mã.
-- Sửa logic, cấu hình hoặc migration thuộc thành phần.
-- Bảo đảm unit, component và integration test phù hợp.
-- Đánh giá tác động tới consumer và dịch vụ phụ thuộc.
-- Cung cấp hướng dẫn tái hiện và xác nhận bản sửa.
-- Duy trì tương thích của API hoặc sự kiện thuộc phạm vi sở hữu.
+- Analyzing product bugs introduced by code changes.
+- Fixing component logic, configuration, or migrations.
+- Ensuring adequate unit, component, and integration tests.
+- Assessing impact on consumers and dependent services.
+- Providing reproduction steps and verifying fixes.
+- Maintaining compatibility of owned APIs or events.
 
-Người tạo pull request thường là đầu mối ban đầu vì họ biết thay đổi vừa thực hiện. Tuy nhiên, trách nhiệm sửa lâu dài có thể thuộc nhóm sở hữu thành phần theo quy ước code ownership.
+The pull request author is usually the initial point of contact since they just authored the change, though long-term remediation follows code ownership conventions.
 
-### 2.4. Chủ sở hữu môi trường và phụ thuộc
+### 2.4. Environment and Dependency Owner
 
-Nhóm platform, SRE, database, network hoặc nhóm tích hợp có thể chịu trách nhiệm về:
+Platform, SRE, database, networking, or integration teams may own:
 
-- Môi trường test, namespace, cluster và dịch vụ nền.
-- Database, broker, cache, storage và kết nối.
-- DNS, firewall, TLS, certificate và network policy.
-- Secret, service identity và quyền truy cập.
-- Hệ thống ngoài hoặc sandbox do nhóm quản lý.
-- Giới hạn tài nguyên, quota và khả năng phục hồi.
+- Test environments, namespaces, clusters, and backing services.
+- Databases, brokers, caches, storage, and connectivity.
+- DNS, firewalls, TLS, certificates, and network policies.
+- Secrets, service identities, and access permissions.
+- Internally managed external sandboxes or systems.
+- Resource limits, quotas, and resilience.
 
-Cần chỉ định rõ nhóm chịu trách nhiệm cho từng phụ thuộc quan trọng. Nếu một dịch vụ do nhà cung cấp ngoài vận hành, nhóm nội bộ vẫn cần có người điều phối sự cố và đánh giá tác động.
+Assign clear owners for every critical dependency. When an external vendor operates a service, an internal owner must still coordinate incidents and impact assessment.
 
-### 2.5. Chủ sở hữu quyết định phát hành
+### 2.5. Release Decision Owner
 
-Release owner, product owner hoặc người được ủy quyền chịu trách nhiệm quyết định phát hành theo chính sách:
+The release owner, product owner, or delegate owns release decisions per policy:
 
-- Xác định các cổng kiểm tra bắt buộc.
-- Đánh giá kết quả chưa đạt và rủi ro còn lại.
-- Phê duyệt ngoại lệ trong phạm vi quyền hạn.
-- Quyết định hoãn, tiếp tục, rollback hoặc giới hạn rollout.
-- Bảo đảm người chịu rủi ro được thông báo.
-- Ghi nhận quyết định và thời hạn của ngoại lệ.
+- Defining mandatory check gates.
+- Evaluating unresolved failures and residual risks.
+- Approving exceptions within authorized limits.
+- Deciding to delay, proceed, roll back, or cap rollouts.
+- Ensuring risk bearers are notified.
+- Recording decisions and exception expirations.
 
-Người điều phối release không tự sửa lỗi test hoặc hạ mức độ nghiêm trọng của phát hiện bảo mật. Họ chịu trách nhiệm quyết định dựa trên bằng chứng và ý kiến của đúng chủ sở hữu chuyên môn.
+Release coordinators do not personally patch test bugs or downgrade security findings; they decide based on evidence and specialist owners' input.
 
-## 3. Nguyên tắc phân công trách nhiệm
+## 3. Principles for Assigning Accountability
 
-Một mô hình trách nhiệm hiệu quả cần tuân theo một số nguyên tắc.
+An effective accountability model follows several core principles.
 
-### 3.1. Một đầu mối chịu trách nhiệm cuối cùng cho mỗi phạm vi
+### 3.1. One Accountable Point per Scope
 
-Mỗi pipeline, stage hoặc nhóm kiểm tra cần có một owner chính. Có thể có nhiều người thực hiện, nhưng cần biết ai chịu trách nhiệm bảo đảm phạm vi đó được duy trì và sự cố được xử lý.
+Every pipeline, stage, or check group needs one primary accountable owner. Multiple people may execute work, yet it must be clear who ensures the scope stays healthy and incidents resolve.
 
-### 3.2. Người phát hiện không nhất thiết là người sửa
+### 3.2. Detector Need Not Be Fixer
 
-CI có thể phát hiện lỗi và tạo thông báo, nhưng không nên mặc định CI team phải sửa mọi lỗi. Người tiếp nhận cần phân loại và chuyển đúng owner theo loại lỗi.
+CI detects defects and fires alerts, yet the CI team should not fix every defect by default. Responders triage and route to the proper owner by failure category.
 
-### 3.3. Ownership theo thành phần và theo kiểm tra phải liên kết
+### 3.3. Component Ownership and Test Ownership Must Link
 
-Một integration test có thể được sở hữu bởi nhóm test platform, nhưng nó kiểm tra một API do nhóm dịch vụ khác phát triển. Khi test thất bại, test owner xác nhận oracle và khả năng tái hiện; component owner điều tra hành vi dịch vụ; CI owner kiểm tra môi trường chạy nếu có dấu hiệu hạ tầng.
+An integration test might be owned by a test-platform team while exercising an API built by a service team. On failure, the test owner confirms the oracle and reproducibility; the component owner investigates service behavior; the CI owner inspects execution infrastructure if infrastructure symptoms appear.
 
-### 3.4. Quyền quyết định phải tương xứng với trách nhiệm
+### 3.4. Authority Must Match Accountability
 
-Người có trách nhiệm khôi phục cần có quyền truy cập log, artifact, môi trường và công cụ cần thiết. Người phê duyệt ngoại lệ phải có thẩm quyền chấp nhận rủi ro. Không giao trách nhiệm cho một nhóm mà không cung cấp quyền hoặc kênh escalation.
+Those accountable for recovery need access to logs, artifacts, environments, and tools. Exception approvers need authority to accept risk. Never assign accountability without granting matching permissions or escalation channels.
 
-### 3.5. Không dùng trạng thái xanh làm mục tiêu duy nhất
+### 3.5. Green Status Is Not the Sole Goal
 
-Pipeline xanh chỉ có ý nghĩa khi các kiểm tra bắt buộc đã chạy và đạt, hoặc ngoại lệ đã được phê duyệt theo quy trình. Tắt test, bỏ qua stage hoặc retry đến khi pass có thể làm xanh giao diện nhưng không khôi phục bằng chứng chất lượng.
+A green pipeline only has value when mandatory checks executed and passed, or exceptions were formally approved per policy. Disabling tests, skipping stages, or retrying until pass turns dashboards green without restoring quality evidence.
 
-## 4. Ma trận trách nhiệm RACI
+## 4. RACI Responsibility Matrix
 
-RACI giúp xác định ai thực hiện, ai chịu trách nhiệm cuối cùng, ai cần được tham vấn và ai cần được thông báo.
+RACI clarifies who executes, who holds final accountability, who must be consulted, and who stays informed.
 
-- **R — Responsible:** trực tiếp thực hiện công việc.
-- **A — Accountable:** chịu trách nhiệm cuối cùng và ra quyết định trong phạm vi được giao.
-- **C — Consulted:** cung cấp chuyên môn hoặc được tham vấn.
-- **I — Informed:** được thông báo về tiến độ và kết quả.
+- **R — Responsible:** directly performs the work.
+- **A — Accountable:** holds ultimate accountability and decision authority within scope.
+- **C — Consulted:** provides domain input or is consulted.
+- **I — Informed:** updated on progress and outcomes.
 
-Ví dụ ma trận cho một tổ chức có nhóm phát triển, QA, CI platform, SRE và release owner:
+Example matrix for an organization with developers, QA, CI platform, SRE, and release owners:
 
-| Hoạt động | Developer/Component Owner | Test Owner/QA | CI Platform | SRE/Dependency Owner | Release Owner |
+| Activity | Developer / Component Owner | Test Owner / QA | CI Platform | SRE / Dependency Owner | Release Owner |
 |---|---|---|---|---|---|
-| Phân loại lỗi logic trong mã | A/R | C | I | I | I |
-| Phân tích assertion hoặc fixture sai | C | A/R | C | I | I |
-| Khôi phục runner hoặc scheduler | I | C | A/R | C | I |
-| Khôi phục database test hoặc broker | C | C | C | A/R | I |
-| Sửa contract không tương thích | A/R hoặc phối hợp provider/consumer | R/C | I | I | I |
-| Xử lý lỗ hổng bảo mật | R | C | C | C | A hoặc người có thẩm quyền bảo mật |
-| Quyết định cách ly test | C | A/R | C | I | I nếu ảnh hưởng gate phát hành |
-| Phê duyệt ngoại lệ release gate | C | C | C | C | A/R |
-| Xác nhận pipeline đã phục hồi | R theo phạm vi | R theo phạm vi | R theo phạm vi | R theo phạm vi | A cho quyết định phát hành |
-| Rà soát nguyên nhân lặp lại | R | R | R | R | A hoặc người điều phối được chỉ định |
+| Triage code logic defect | A/R | C | I | I | I |
+| Analyze faulty assertion or fixture | C | A/R | C | I | I |
+| Restore runner or scheduler | I | C | A/R | C | I |
+| Restore test database or broker | C | C | C | A/R | I |
+| Fix incompatible contract | A/R or provider/consumer sync | R/C | I | I | I |
+| Address security vulnerability | R | C | C | C | A or security authority |
+| Decide to quarantine a test | C | A/R | C | I | I if impacting release gate |
+| Approve release gate exception | C | C | C | C | A/R |
+| Confirm pipeline recovery | R within scope | R within scope | R within scope | R within scope | A for release decision |
+| Review recurring root causes | R | R | R | R | A or designated coordinator |
 
-Ma trận phải được điều chỉnh theo tổ chức. Không nên gán nhiều A cho cùng một hoạt động nếu không xác định rõ ai có quyền quyết định cuối cùng. Một sự cố có thể có nhiều nhóm R ở các phần việc khác nhau, nhưng cần một incident coordinator hoặc owner điều phối tổng thể.
+Tailor the matrix to your organization. Never assign multiple `A`s to the same activity without clarifying who holds final say. An incident may span multiple `R` teams on different tasks, yet needs one incident coordinator or overall owner.
 
-## 5. Phân loại kiểm tra thất bại trước khi khôi phục
+## 5. Classifying Failures Before Recovery
 
-Không nên bắt đầu bằng cách chạy lại toàn bộ pipeline. Trước tiên cần xác định loại thất bại và phạm vi ảnh hưởng.
+Do not start by blindly re-running the entire pipeline. First identify the failure category and blast radius.
 
-| Loại thất bại | Dấu hiệu thường gặp | Owner đầu tiên |
+| Failure Category | Common Signs | First Owner |
 |---|---|---|
-| Lỗi sản phẩm | Assertion phản ánh kết quả khác yêu cầu; có thể tái hiện trên build mới. | Component owner hoặc người tạo thay đổi. |
-| Lỗi test | Fixture sai, assertion lỗi, selector lỗi thời hoặc giả định không còn đúng. | Test owner. |
-| Flaky test | Cùng build và điều kiện gần tương đương nhưng kết quả lúc đạt lúc trượt. | Test owner phối hợp component/platform owner tùy nguyên nhân. |
-| Lỗi runner/CI | Runner mất kết nối, queue treo, hết dung lượng, image build lỗi. | CI platform owner. |
-| Lỗi môi trường | Database, broker, sandbox hoặc namespace không sẵn sàng. | Environment/dependency owner. |
-| Lỗi cấu hình/secret | Thiếu biến môi trường, token hết hạn, certificate sai hoặc quyền không đủ. | Owner của cấu hình, identity hoặc secret tương ứng. |
-| Lỗi công cụ hoặc scan | Phiên bản scanner, rule set hoặc plugin bị lỗi; kết quả không thể phân tích. | Tool/CI owner, phối hợp security owner nếu cần. |
-| Lỗi ngoài hệ thống | Nhà cung cấp hoặc dịch vụ ngoài gián đoạn, rate limit hoặc thay đổi API. | Integration/dependency owner. |
-| Hủy hoặc timeout do tài nguyên | Job bị kill, quá giới hạn CPU/memory hoặc timeout. | Owner tài nguyên hoặc CI platform, phối hợp component owner. |
+| Product defect | Assertion shows output diverges from requirements; reproduces on fresh build. | Component owner or change author. |
+| Test defect | Bad fixture, broken assertion, stale selector, or outdated assumption. | Test owner. |
+| Flaky test | Same build and roughly equivalent conditions flip pass/fail. | Test owner with component/platform owner depending on cause. |
+| Runner/CI failure | Disconnected runner, hung queue, full disk, image build failure. | CI platform owner. |
+| Environment failure | Database, broker, sandbox, or namespace unavailable. | Environment/dependency owner. |
+| Config/secret failure | Missing env var, expired token, bad cert, insufficient permissions. | Owner of corresponding config, identity, or secret. |
+| Tool or scanner failure | Broken scanner version, ruleset, or plugin; unparseable output. | Tool/CI owner, with security owner if needed. |
+| External failure | Third-party outage, rate limit, or API change. | Integration/dependency owner. |
+| Resource kill or timeout | Job killed, CPU/memory cap exceeded, or timeout. | Resource or CI platform owner with component owner. |
 
-Phân loại ban đầu là giả thuyết, có thể thay đổi khi có bằng chứng. Nếu chưa xác định được nguyên nhân, chỉ định một người điều phối để thu thập dữ liệu và chuyển việc; không để sự cố ở trạng thái “không rõ owner”.
+Initial classification is a hypothesis subject to change as evidence arrives. If root cause is unclear, assign a coordinator to gather facts and route—never leave incidents in an "unowned" state.
 
-## 6. Quy trình khôi phục pipeline
+## 6. Pipeline Recovery Workflow
 
-Một quy trình chung có thể áp dụng cho phần lớn sự cố:
+A general workflow fits most incidents:
 
 ~~~mermaid
 flowchart TD
-    A[Kiểm tra thất bại] --> B[Tạo thông báo và lưu bằng chứng]
-    B --> C[Phân loại sơ bộ và xác định phạm vi]
-    C --> D[Gán incident owner và component owner]
-    D --> E[Điều tra nguyên nhân]
-    E --> F{Đã xác định nguyên nhân?}
-    F -->|Chưa| G[Thu thập thêm log, artifact và tái hiện]
+    A[Check fails] --> B[Emit alert and preserve evidence]
+    B --> C[Initial triage and scope blast radius]
+    C --> D[Assign incident owner and component owner]
+    D --> E[Investigate root cause]
+    E --> F{Root cause identified?}
+    F -->|No| G[Collect more logs, artifacts, and reproduce]
     G --> E
-    F -->|Rồi| H[Khắc phục hoặc áp dụng biện pháp giảm thiểu]
-    H --> I[Chạy lại kiểm tra mục tiêu]
-    I --> J{Đạt và bằng chứng đủ?}
-    J -->|Không| E
-    J -->|Có| K[Chạy các gate liên quan]
-    K --> L{Rủi ro còn lại được xử lý?}
-    L -->|Không| M[Giữ gate hoặc escalation]
-    L -->|Có| N[Ghi nhận phục hồi và quyết định tiếp tục]
+    F -->|Yes| H[Remediate or apply mitigation]
+    H --> I[Re-run targeted checks]
+    I --> J{Passed with sufficient evidence?}
+    J -->|No| E
+    J -->|Yes| K[Run related gates]
+    K --> L{Residual risks handled?}
+    L -->|No| M[Hold gate or escalate]
+    L -->|Yes| N[Record recovery and decide to proceed]
 ~~~
 
-### 6.1. Phát hiện và tạo incident
+### 6.1. Detection and Incident Creation
 
-Khi kiểm tra thất bại, hệ thống hoặc người trực cần ghi nhận:
+When a check fails, the system or on-call responder records:
 
-- Pipeline, stage và job ID.
-- Repository, branch, commit và pull request hoặc release.
-- Test hoặc rule thất bại.
-- Thời điểm bắt đầu và kết thúc.
-- Log, artifact, trace và kết quả lần chạy đầu.
-- Các lần retry và kết quả từng lần.
-- Môi trường, runner và phiên bản công cụ.
-- Phạm vi bị chặn: một pull request, nhánh chính hay release.
+- Pipeline, stage, and job ID.
+- Repository, branch, commit, and pull request or release.
+- Failing test or rule.
+- Start and end timestamps.
+- Logs, artifacts, traces, and attempt 1 results.
+- Retry attempts and individual results.
+- Environment, runner, and tool versions.
+- Blocked scope: single PR, main branch, or release.
 
-Nếu thất bại ảnh hưởng nhánh chính hoặc release đang chờ, cần tạo incident hoặc ticket có mức ưu tiên tương ứng. Một lỗi đơn lẻ ở pull request không nhất thiết cần quy trình incident nghiêm trọng, nhưng vẫn cần owner xử lý.
+If failure blocks the main branch or a pending release, open a correspondingly prioritized incident or ticket. An isolated PR failure need not trigger a major incident process, yet still requires an owner.
 
-### 6.2. Chỉ định owner và xác nhận tiếp nhận
+### 6.2. Assigning and Acknowledging Ownership
 
-Thông báo cần gửi đến nhóm sở hữu phù hợp, kèm đường dẫn trực tiếp tới log và hướng dẫn tái hiện. Owner cần xác nhận tiếp nhận trong thời gian phản hồi đã thống nhất.
+Send alerts to the owning team with direct links to logs and reproduction steps. Owners must acknowledge within agreed response times.
 
-Nếu không có phản hồi, dùng escalation path đã công bố: người trực, trưởng nhóm, owner dịch vụ hoặc incident coordinator. Không chỉ gửi thông báo vào một kênh chung rồi giả định có người theo dõi.
+If unacknowledged, trigger the published escalation path: on-call responder, team lead, service owner, or incident coordinator. Never toss alerts into a generic channel assuming someone is watching.
 
-### 6.3. Triage và điều tra
+### 6.3. Triage and Investigation
 
-Owner kiểm tra:
+The owner checks:
 
-1. Thất bại có bắt đầu sau commit hoặc thay đổi cấu hình nào không?
-2. Cùng test có thất bại ở local hoặc môi trường khác không?
-3. Test có thể chạy lại độc lập với cùng dữ liệu không?
-4. Runner và các phụ thuộc có health bình thường không?
-5. Có thay đổi về phiên bản, secret, quyền hoặc network không?
-6. Log cho thấy lỗi xảy ra ở ứng dụng, test harness hay nền tảng?
-7. Các job khác có cùng lỗi hoặc chỉ một test/nhánh bị ảnh hưởng?
+1. Did the failure start after a specific commit or config change?
+2. Does the same test fail locally or in another environment?
+3. Can the test re-run independently with the same data?
+4. Are runners and dependencies healthy?
+5. Were there version, secret, permission, or network changes?
+6. Do logs point to application code, test harness, or platform?
+7. Are other jobs failing identically or just one test/branch?
 
-Cần giữ lại bằng chứng trước khi dọn môi trường. Không xóa namespace, container hoặc dữ liệu cần thiết cho việc điều tra cho đến khi đã lưu đủ thông tin.
+Preserve evidence before wiping environments. Never delete namespaces, containers, or diagnostic data until required evidence is saved.
 
-### 6.4. Khắc phục và giảm thiểu
+### 6.4. Remediation and Mitigation
 
-Tùy nguyên nhân, hành động có thể gồm:
+Depending on root cause, actions include:
 
-- Sửa mã nguồn hoặc cấu hình sản phẩm.
-- Sửa assertion, fixture hoặc test data.
-- Khôi phục runner, queue hoặc dung lượng.
-- Khôi phục database, broker hoặc sandbox.
-- Cấp lại secret hoặc certificate theo quy trình.
-- Roll back thay đổi công cụ CI gây lỗi.
-- Cập nhật hợp đồng hoặc đồng bộ phiên bản provider/consumer.
-- Cách ly tạm thời một test flaky theo quy trình được phê duyệt.
-- Chặn phát hành và mở escalation nếu chưa thể khôi phục an toàn.
+- Fixing product source code or configuration.
+- Fixing assertions, fixtures, or test data.
+- Restoring runners, queues, or disk capacity.
+- Restoring databases, brokers, or sandboxes.
+- Rotating or re-issuing secrets or certificates per process.
+- Rolling back a faulty CI tool update.
+- Updating contracts or aligning provider/consumer versions.
+- Temporarily quarantining a flaky test under an approved process.
+- Holding the release and escalating if safe recovery is not yet possible.
 
-Biện pháp giảm thiểu cần có owner, thời hạn và rủi ro được ghi nhận. Ví dụ, tạm thời chuyển một test sang job riêng có thể giúp các kiểm tra khác tiếp tục chạy, nhưng không có nghĩa rủi ro của test đó đã được giải quyết.
+Mitigations require an owner, expiration, and documented risk. Moving a test temporarily to a separate job lets other checks run, yet does not resolve the underlying risk that test guarded.
 
-### 6.5. Xác minh sau khắc phục
+### 6.5. Post-Fix Verification
 
-Không nên chỉ nhìn thấy pipeline chạy xanh sau một lần retry. Cần xác minh:
+Never stop just because a single retry turned the pipeline green. Verify:
 
-- Kiểm tra thất bại ban đầu đã đạt trong điều kiện phù hợp.
-- Test có thể chạy lại độc lập hoặc theo suite theo yêu cầu.
-- Các kiểm tra liên quan đến thay đổi đã chạy.
-- Không có stage bắt buộc nào bị bỏ qua.
-- Artifact được tạo từ đúng commit và cấu hình.
-- Kết quả scan và các gate bảo mật vẫn hợp lệ.
-- Rủi ro còn lại và ngoại lệ đã được phê duyệt nếu có.
+- The originally failing check passes under proper conditions.
+- The test re-runs cleanly standalone or in suite as required.
+- All checks tied to the change ran.
+- No mandatory stages were skipped.
+- Artifacts built from the exact commit and config.
+- Scan results and security gates remain valid.
+- Residual risks and exceptions hold approvals, if any.
 
-Với lỗi hạ tầng, cần xác minh runner hoặc dịch vụ đã ổn định. Với lỗi sản phẩm, cần xác minh test phát hiện được lỗi trước sửa nếu có thể và pass trên bản sửa.
+For infrastructure issues, confirm runner or service stability. For product defects, verify the test reproduces the failure pre-fix when feasible and passes on the fix.
 
-## 7. Trách nhiệm theo loại pipeline stage
+## 7. Accountability by Pipeline Stage
 
-Mỗi stage nên có owner chính, tiêu chí thành công và quy trình khi thất bại.
+Every stage needs a primary owner, success criteria, and failure workflow.
 
-| Stage | Mục tiêu | Owner chính khi thất bại | Phối hợp |
+| Stage | Goal | Primary Failure Owner | Collaborators |
 |---|---|---|---|
-| Checkout/source fetch | Lấy đúng mã nguồn và submodule. | CI platform hoặc SCM owner. | Developer nếu quyền repository sai. |
-| Build/compile | Tạo artifact từ mã nguồn. | Component/build owner. | CI platform nếu runner hoặc toolchain lỗi. |
-| Unit test | Xác minh logic đơn vị. | Component owner/test owner theo loại lỗi. | Developer của thay đổi. |
-| Static analysis/lint | Kiểm tra quy tắc mã và chất lượng tĩnh. | Code owner hoặc quality/tool owner. | Security/architecture nếu rule cần giải thích. |
-| Contract test | Xác minh giao tiếp consumer/provider. | Consumer/provider owner theo phía sai lệch. | Test owner và nhóm tích hợp. |
-| Integration test | Xác minh các thành phần phối hợp. | Owner của thành phần hoặc môi trường liên quan. | QA, database, broker hoặc platform. |
-| E2E/UAT automation | Xác minh hành trình người dùng. | Test owner và component owner. | UX/business owner khi kỳ vọng chưa rõ. |
-| Security scan | Phát hiện rủi ro bảo mật. | Security owner cùng component owner. | CI/tool owner nếu scanner lỗi. |
-| Package/artifact publish | Đóng gói và lưu artifact đúng. | Build/release platform owner. | Component owner nếu metadata hoặc package sai. |
-| Deploy/smoke test | Triển khai và xác minh sau triển khai. | Service/release owner. | SRE, platform và component owner. |
+| Checkout/source fetch | Fetch exact source and submodules. | CI platform or SCM owner. | Developer if repo permissions fail. |
+| Build/compile | Produce artifacts from source. | Component/build owner. | CI platform if runner or toolchain breaks. |
+| Unit tests | Verify unit logic. | Component owner / test owner by fault type. | Change author. |
+| Static analysis/lint | Enforce code and quality rules. | Code owner or quality/tool owner. | Security/architecture if rules need context. |
+| Contract tests | Verify consumer/provider contracts. | Consumer/provider owner on mismatch side. | Test owner and integration team. |
+| Integration tests | Verify collaborating components. | Owning component or environment team. | QA, database, broker, or platform. |
+| E2E/UAT automation | Verify user journeys. | Test owner and component owner. | UX/business owner when expectations unclear. |
+| Security scan | Detect security risks. | Security owner with component owner. | CI/tool owner if scanner breaks. |
+| Package/artifact publish | Package and store artifact properly. | Build/release platform owner. | Component owner if metadata/package wrong. |
+| Deploy/smoke test | Deploy and verify post-deploy health. | Service/release owner. | SRE, platform, and component owner. |
 
-Một stage có thể có nhiều loại lỗi. Ví dụ, integration test thất bại vì assertion sai thì test owner xử lý; thất bại vì database test không sẵn sàng thì environment owner xử lý. Tên stage không tự quyết định nguyên nhân.
+A single stage can experience multiple failure categories. Integration tests failing over bad assertions go to the test owner; failing over an unavailable test database go to the environment owner. Stage names alone do not dictate root cause.
 
-## 8. Quy định thời gian phản hồi và escalation
+## 8. Response Time Targets and Escalation
 
-Thời gian phản hồi cần dựa trên mức độ ảnh hưởng, không chỉ dựa trên loại test. Một pipeline của nhánh chính đang chặn nhiều nhóm có mức ưu tiên khác với một test không ổn định ở nhánh thử nghiệm.
+Response targets should reflect blast radius rather than test type alone. A main-branch pipeline blocking multiple teams has higher urgency than an unstable test on an experimental branch.
 
-### 8.1. Phân mức ảnh hưởng
+### 8.1. Severity Tiers
 
-| Mức | Ví dụ | Hướng phản hồi |
+| Tier | Example | Response Approach |
 |---|---|---|
-| P1 – Nghiêm trọng | Nhánh chính bị chặn, release quan trọng không thể tiếp tục, nghi ngờ lỗ hổng hoặc rủi ro dữ liệu. | Kích hoạt incident owner, thông báo nhóm liên quan và điều phối liên tục đến khi có phương án an toàn. |
-| P2 – Cao | Một nhóm hoặc luồng phát hành quan trọng bị chặn, có ảnh hưởng rộng nhưng còn đường làm việc thay thế. | Gán owner ngay, theo dõi tiến độ và escalation nếu vượt thời gian phản hồi. |
-| P3 – Trung bình | Một test hoặc pipeline nhánh tính năng thất bại, chưa ảnh hưởng rộng. | Tạo ticket, gán owner và xử lý theo SLA nhóm. |
-| P4 – Thấp | Cảnh báo không chặn, lỗi báo cáo hoặc vấn đề tối ưu không ảnh hưởng kiểm soát. | Đưa vào backlog có ưu tiên và người phụ trách. |
+| P1 – Critical | Main branch blocked, critical release halted, suspected vulnerability or data risk. | Engage incident owner, notify affected teams, coordinate continuously until safe resolution. |
+| P2 – High | A team or key release stream blocked; wide impact though workarounds exist. | Assign owner immediately, track progress, escalate if response window breaches. |
+| P3 – Medium | Single feature-branch test or pipeline failing without broad impact. | File ticket, assign owner, handle within team SLA. |
+| P4 – Low | Non-blocking warning, report glitch, or optimization with no control gap. | Prioritize in backlog with an assigned owner. |
 
-Các mốc thời gian cụ thể phải được tổ chức thống nhất, chẳng hạn thời gian xác nhận tiếp nhận, thời gian cập nhật tiến độ và thời gian mục tiêu khôi phục. Không nên tự đặt một SLA chung cho mọi tổ chức mà không xét quy mô và mức độ quan trọng của hệ thống.
+Exact response SLAs—acknowledgment time, update cadence, and target recovery time—must be agreed internally. Avoid adopting one rigid SLA across organizations without weighing scale and system criticality.
 
-### 8.2. Escalation path
+### 8.2. Escalation Path
 
-Một đường escalation nên nêu rõ:
+An escalation path should specify:
 
-1. Người nhận cảnh báo đầu tiên.
-2. Owner của stage hoặc test.
-3. Owner của thành phần hoặc phụ thuộc liên quan.
-4. Incident coordinator khi nhiều nhóm cần phối hợp.
-5. Trưởng nhóm hoặc service owner nếu không có phản hồi hoặc vượt thời gian.
-6. Release owner hoặc người có thẩm quyền khi quyết định phát hành bị ảnh hưởng.
+1. Initial alert recipient.
+2. Stage or test owner.
+3. Component or dependency owner.
+4. Incident coordinator when cross-team sync is required.
+5. Team lead or service owner if unacknowledged or past SLA.
+6. Release owner or approver when release decisions are impacted.
 
-Escalation là cơ chế đưa quyết định và nguồn lực đến đúng cấp, không phải công cụ đổ lỗi. Cần ghi rõ điều kiện kích hoạt và thông tin phải bàn giao.
+Escalation routes decisions and resources to the right authority—it is not a blame tool. Document triggers and required handoff context.
 
-## 9. Quy tắc chạy lại, retry và cách ly
+## 9. Rules for Reruns, Retries, and Quarantine
 
-Chạy lại có thể giúp phân biệt lỗi tạm thời với lỗi có thể tái hiện, nhưng không được thay thế điều tra.
+Reruns help distinguish transient glitches from deterministic failures, yet never replace investigation.
 
-### 9.1. Khi nào nên chạy lại?
+### 9.1. When to Rerun
 
-Có thể chạy lại khi:
+Reruns are appropriate when:
 
-- Có bằng chứng runner hoặc dịch vụ ngoài gặp sự cố tạm thời.
-- Test được thiết kế có thể retry an toàn.
-- Cần xác nhận một kết quả không ổn định.
-- Môi trường vừa được khôi phục và cần xác minh.
+- Evidence points to a transient runner or external outage.
+- Tests are designed to retry safely.
+- Confirming suspected flakiness.
+- Verifying a freshly restored environment.
 
-Khi chạy lại, lưu cả kết quả lần đầu và lần sau. Nếu lần đầu thất bại nhưng lần sau đạt, cần phân loại là tín hiệu cần điều tra, không tự động coi là pass sạch.
+When rerunning, preserve both attempt 1 and rerun results. If attempt 1 failed and rerun passed, flag it for investigation rather than treating it as a clean pass.
 
-### 9.2. Khi nào không nên retry tự động?
+### 9.2. When Never to Auto-Retry
 
-Không nên retry mù quáng khi:
+Never retry blindly when:
 
-- Test có thể tạo giao dịch hoặc tác dụng phụ không idempotent.
-- Lỗi có thể là vi phạm bảo mật hoặc dữ liệu.
-- Assertion thất bại rõ ràng do kết quả sản phẩm sai.
-- Retry có thể che race condition hoặc flaky test.
-- Nhà cung cấp đã áp dụng rate limit và retry làm tình trạng nặng hơn.
-- Kết quả của lần đầu cần được giữ lại để điều tra.
+- Tests can trigger non-idempotent transactions or side effects.
+- Failures may represent security or data-integrity breaches.
+- Assertions clearly failed on wrong product output.
+- Retries could mask race conditions or flaky tests.
+- Upstream providers are rate-limiting and retries worsen load.
+- Attempt 1 state must be preserved for debugging.
 
-### 9.3. Cách ly test có kiểm soát
+### 9.3. Controlled Test Quarantine
 
-Nếu test flaky đang gây nhiễu pipeline, có thể cách ly tạm thời nhưng cần:
+If a flaky test disrupts pipelines, quarantine it temporarily with:
 
-- Mã test và lý do cách ly.
-- Rủi ro mà test đang bảo vệ.
-- Owner và thời hạn xử lý.
-- Pipeline hoặc job riêng tiếp tục chạy test nếu có thể.
-- Biện pháp kiểm soát thay thế trong thời gian cách ly.
-- Điều kiện đưa test trở lại gate bắt buộc.
-- Review và phê duyệt theo mức rủi ro.
+- Test ID and quarantine rationale.
+- Risk guarded by that test.
+- Owner and fix deadline.
+- A separate pipeline or job continuing to run the test, if possible.
+- Compensating controls while quarantined.
+- Criteria to reinstate into mandatory gates.
+- Risk-appropriate review and approval.
 
-Không được âm thầm xóa test, bỏ stage hoặc biến retry thành cách duy nhất để vượt gate.
+Never silently delete tests, drop stages, or rely on retries as the sole path through gates.
 
-## 10. Runbook cho sự cố pipeline
+## 10. Pipeline Incident Runbooks
 
-Runbook cần đủ cụ thể để người trực có thể xử lý bước đầu mà không phải hỏi lại toàn bộ thông tin.
+Runbooks must be specific enough for an on-call responder to execute initial triage without asking for basic context.
 
-### 10.1. Nội dung runbook tối thiểu
+### 10.1. Minimum Runbook Contents
 
-- Tên pipeline, stage và mục đích kiểm tra.
-- Owner chính, người thay thế và kênh liên hệ.
-- Mức độ nghiêm trọng và điều kiện escalation.
-- Link dashboard, log, artifact và lịch sử chạy.
-- Cách xác định commit, branch, build và runner.
-- Các bước kiểm tra health của dịch vụ phụ thuộc.
-- Cách tái hiện test thất bại.
-- Hướng dẫn khôi phục an toàn và xác minh sau khôi phục.
-- Quy trình rollback hoặc dừng phát hành.
-- Cách ghi nhận ngoại lệ và thời hạn.
-- Các thao tác bị cấm hoặc cần phê duyệt.
+- Pipeline name, stage, and check purpose.
+- Primary owner, backup, and contact channels.
+- Severity classification and escalation triggers.
+- Links to dashboards, logs, artifacts, and run history.
+- How to identify commit, branch, build, and runner.
+- Dependency health-check steps.
+- How to reproduce the failing test.
+- Safe recovery and post-recovery verification steps.
+- Rollback or release-halt procedures.
+- Exception logging and expiration process.
+- Prohibited actions or actions requiring approval.
 
-### 10.2. Mẫu ghi nhận sự cố
+### 10.2. Incident Record Template
 
 ~~~text
 Incident ID:
 Pipeline / Stage / Job:
 Repository / Branch / Commit:
-Thời điểm phát hiện:
-Mức độ ảnh hưởng:
-Kiểm tra thất bại:
-Owner tiếp nhận:
+Detected at:
+Impact severity:
+Failing check:
+Responding owner:
 Incident coordinator:
-Loại lỗi sơ bộ:
-Bằng chứng và liên kết log:
-Phạm vi đang bị chặn:
-Hành động đã thực hiện:
-Kết quả chạy lại:
-Nguyên nhân đã xác nhận:
-Rủi ro còn lại:
-Quyết định phát hành:
-Người phê duyệt ngoại lệ (nếu có):
-Thời điểm khôi phục:
-Follow-up / hành động phòng ngừa:
+Provisional failure type:
+Evidence and log links:
+Blocked scope:
+Actions taken:
+Rerun results:
+Confirmed root cause:
+Residual risk:
+Release decision:
+Exception approver (if any):
+Restored at:
+Follow-up / preventive actions:
 ~~~
 
-### 10.3. Kiểm tra sau khôi phục
+### 10.3. Post-Recovery Closure Checks
 
-Runbook cần có tiêu chí đóng incident:
+Runbooks need incident closure criteria:
 
-- Nguyên nhân đã được xác định hoặc có biện pháp giảm thiểu được chấp nhận.
-- Pipeline và phụ thuộc hoạt động ổn định.
-- Các kiểm tra bắt buộc đã chạy lại trên đúng commit.
-- Không có gate bị bỏ qua ngoài ngoại lệ được phê duyệt.
-- Artifact và kết quả gắn với đúng phiên bản.
-- Release owner đã nhận thông tin và quyết định.
-- Ticket theo dõi nguyên nhân gốc hoặc hành động dài hạn đã được tạo.
+- Root cause confirmed or acceptable mitigation in place.
+- Pipeline and dependencies operating stably.
+- Mandatory checks re-run on the exact commit.
+- No gates bypassed outside approved exceptions.
+- Artifacts and results tied to the exact version.
+- Release owner informed and decision logged.
+- Follow-up ticket created for root cause or long-term prevention.
 
-Nếu chỉ khôi phục tạm thời, incident không nên đóng như một vấn đề đã giải quyết hoàn toàn. Cần phân biệt trạng thái “dịch vụ đã hoạt động lại” với “nguyên nhân gốc đã được khắc phục”.
+If only a temporary workaround was applied, never close the incident as fully resolved. Separate "pipeline moving again" from "root cause eliminated."
 
-## 11. Ví dụ 1: Unit test thất bại sau thay đổi mã
+## 11. Example 1: Unit Test Fails After Code Change
 
-Một pull request thay đổi quy tắc tính phí giao hàng. Unit test cho một vùng địa lý thất bại vì tổng phí thực tế khác mong đợi.
+A pull request modifies shipping fee rules. A unit test for one geographic region fails because the actual total differs from expected.
 
-Quy trình:
+Workflow:
 
-1. CI tạo thông báo chứa test, commit và assertion thất bại.
-2. Developer tạo thay đổi là đầu mối ban đầu và component owner tiếp nhận.
-3. Test owner xác nhận fixture và kỳ vọng vẫn đúng với yêu cầu hiện hành.
-4. Developer kiểm tra logic tính phí và phát hiện điều kiện miễn phí vận chuyển bị áp dụng sai.
-5. Developer sửa mã và bổ sung hoặc cập nhật test cho điều kiện biên.
-6. Chạy test thất bại, nhóm test liên quan và các kiểm tra hồi quy phù hợp.
-7. CI ghi nhận kết quả trên commit mới; release gate chỉ tiếp tục khi các kiểm tra bắt buộc đạt.
+1. CI fires an alert listing test, commit, and failing assertion.
+2. The PR author acts as first responder while component owners take ownership.
+3. The test owner verifies fixtures and expectations still match current requirements.
+4. The developer inspects fee logic and spots a misapplied free-shipping condition.
+5. The developer fixes the code and adds/updates boundary tests.
+6. Run the failed test, related group, and relevant regression checks.
+7. CI records results on the new commit; the release gate proceeds only once mandatory checks pass.
 
-Trong trường hợp này, CI platform không cần sửa runner vì pipeline đã thực thi đúng. Ownership thuộc nhóm mã nguồn và test owner phối hợp xác nhận oracle.
+Here, CI platform does nothing to runners because the pipeline behaved properly. Ownership stays with code owners and test owners aligning on the oracle.
 
-## 12. Ví dụ 2: Integration test thất bại vì môi trường
+## 12. Example 2: Integration Test Fails Due to Environment
 
-Pipeline integration test không thể kết nối database test. Nhiều job ở các repository khác nhau cùng thất bại với lỗi connection refused.
+Integration pipelines fail to reach the test database; jobs across multiple repositories fail with `connection refused`.
 
-Quy trình:
+Workflow:
 
-1. CI platform hoặc người trực nhận thấy nhiều pipeline có cùng dấu hiệu.
-2. Incident coordinator mở sự cố ảnh hưởng môi trường dùng chung.
-3. Database/environment owner kiểm tra health, network, quota và trạng thái dịch vụ.
-4. Test owner xác nhận lỗi xảy ra trước khi test thực hiện assertion nghiệp vụ.
-5. Environment owner khôi phục database hoặc network policy.
-6. Chạy smoke test kết nối và một integration test đại diện.
-7. Chạy lại các job bị ảnh hưởng trên đúng commit; giữ log thất bại ban đầu.
-8. Tạo follow-up để xử lý nguyên nhân như health check, autoscaling, quota hoặc cảnh báo.
+1. CI platform or on-call responder notices matching symptoms across pipelines.
+2. An incident coordinator opens a shared-environment incident.
+3. Database/environment owners check health, networking, quotas, and service status.
+4. Test owners confirm failures occur before tests reach business assertions.
+5. Environment owners restore the database or network policy.
+6. Run connectivity smoke checks and a representative integration test.
+7. Re-run impacted jobs on exact commits while preserving original failure logs.
+8. File follow-ups for health checks, autoscaling, quotas, or alerting.
 
-Không nên yêu cầu từng developer sửa test của họ nếu nhiều pipeline cùng thất bại trước khi bắt đầu kiểm tra nghiệp vụ. Tín hiệu lỗi đồng loạt giúp xác định phạm vi môi trường dùng chung.
+Never ask individual developers to debug their tests when multiple pipelines fail simultaneously prior to business logic. Correlated signals pinpoint shared-environment scope.
 
-## 13. Ví dụ 3: Contract test thất bại do thay đổi API
+## 13. Example 3: Contract Test Fails After API Change
 
-Provider đổi tên một trường response nhưng chưa cập nhật consumer. Consumer contract verification thất bại.
+A provider renames a response field without updating consumers. Consumer contract verification fails.
 
-Trách nhiệm cần chia theo hai phía:
+Accountability splits across both sides:
 
-- Consumer owner xác nhận trường nào thực sự được sử dụng và hợp đồng hiện tại còn đúng không.
-- Provider owner xác định thay đổi API là chủ ý hay lỗi tương thích.
-- Test owner kiểm tra contract và provider verification có phản ánh đúng tương tác không.
-- Release owner quyết định hoãn phát hành nếu phiên bản mới không tương thích với consumer được hỗ trợ.
+- Consumer owner confirms which field is actually used and whether the current contract holds.
+- Provider owner determines whether the API change was intentional or a compatibility regression.
+- Test owner checks whether contracts and provider verification accurately reflect interactions.
+- Release owner holds release if the new version breaks supported consumers.
 
-Nhóm có thể khôi phục bằng cách giữ trường cũ trong giai đoạn chuyển tiếp, cập nhật consumer theo kế hoạch hoặc phát hành phiên bản API mới. Không nên xóa contract hoặc bỏ qua verification chỉ để pipeline đạt.
+Recovery options include retaining the legacy field during transition, scheduling consumer updates, or versioning the API. Never delete contracts or skip verification just to pass the pipeline.
 
-## 14. Quyết định tiếp tục, chặn hoặc ngoại lệ
+## 14. Deciding to Proceed, Block, or Waive
 
-Không phải mọi thất bại đều có cùng tác động, nhưng mọi quyết định bỏ qua gate cần được quản lý.
+Not every failure carries equal impact, yet every gate waiver must be governed.
 
-### 14.1. Khi cần chặn
+### 14.1. When to Block
 
-Nên giữ pipeline hoặc release gate khi:
+Hold pipeline or release gates when:
 
-- Có lỗi chức năng ảnh hưởng luồng cốt lõi.
-- Có nguy cơ mất dữ liệu, giao dịch sai hoặc truy cập trái quyền.
-- Kiểm tra bảo mật bắt buộc chưa đạt.
-- Không xác định được độ tin cậy của artifact hoặc nguồn mã.
-- Test quan trọng chưa chạy hoặc kết quả không hợp lệ.
-- Môi trường triển khai chưa sẵn sàng hoặc không có khả năng rollback cần thiết.
+- Functional defects hit core flows.
+- Risk of data loss, wrong transactions, or unauthorized access exists.
+- Mandatory security checks fail.
+- Artifact or source integrity is unverified.
+- Critical tests failed to run or produced invalid results.
+- Target environment is unready or lacks required rollback paths.
 
-### 14.2. Khi có thể xem xét ngoại lệ
+### 14.2. When Exceptions Can Be Considered
 
-Ngoại lệ chỉ nên được cân nhắc khi:
+Exceptions should only be considered when:
 
-- Nguyên nhân đã được phân loại và bằng chứng cho thấy không phải lỗi sản phẩm thuộc phạm vi gate.
-- Có biện pháp giảm thiểu và giới hạn tác động.
-- Người có thẩm quyền chấp nhận rủi ro.
-- Có người sở hữu, thời hạn và điều kiện hết hiệu lực.
-- Có kiểm tra thay thế hoặc kế hoạch xác minh sau đó.
-- Ngoại lệ được ghi nhận và truy vết.
+- Root cause is classified and evidence shows it is not a product defect inside the gate's scope.
+- Mitigations and blast-radius caps exist.
+- An authorized owner accepts the risk.
+- Owner, expiration, and termination conditions are set.
+- Compensating checks or follow-up verification plans exist.
+- The exception is recorded and traceable.
 
-Không nên cho phép ngoại lệ đối với rủi ro nghiêm trọng chỉ vì deadline. Nếu cần quyết định đặc biệt, phải có người có thẩm quyền và bằng chứng rõ ràng.
+Never grant exceptions on critical risks merely for deadlines. Exceptional decisions require authorized sign-off and clear evidence.
 
-### 14.3. Hồ sơ ngoại lệ
+### 14.3. Exception Record
 
 ~~~text
-Gate / Test bị ảnh hưởng:
-Lý do không đạt:
-Nguyên nhân đã xác nhận:
-Rủi ro nếu tiếp tục:
-Phạm vi và thời hạn ngoại lệ:
-Biện pháp giảm thiểu:
-Kiểm tra thay thế:
-Người chịu rủi ro:
-Người phê duyệt:
-Điều kiện hết hiệu lực:
-Kế hoạch khắc phục:
+Affected Gate / Test:
+Reason for Failure:
+Confirmed Root Cause:
+Risk if Proceeding:
+Exception Scope and Duration:
+Mitigations:
+Compensating Checks:
+Risk Bearer:
+Approver:
+Expiration Condition:
+Remediation Plan:
 ~~~
 
-Ngoại lệ nên hết hiệu lực theo thời gian hoặc theo sự kiện, ví dụ khi test được sửa, môi trường được khôi phục hoặc phiên bản phát hành tiếp theo bắt đầu. Không để ngoại lệ vô thời hạn trong cấu hình pipeline.
+Exceptions should expire by time or event—such as when the test is fixed, environment restored, or next release starts. Never leave permanent exceptions embedded in pipeline configs.
 
-## 15. Giao tiếp và cập nhật trong lúc khôi phục
+## 15. Communication and Updates During Recovery
 
-Khi pipeline ảnh hưởng nhiều nhóm, cập nhật ngắn và nhất quán giúp mọi người biết trạng thái và tránh làm trùng công việc.
+When pipeline outages impact multiple teams, concise, consistent updates keep everyone aligned and prevent duplicate effort.
 
-Một bản cập nhật nên nêu:
+An update should state:
 
-- Phạm vi bị ảnh hưởng.
-- Owner đang xử lý.
-- Nguyên nhân đã biết và điều còn chưa rõ.
-- Hành động tiếp theo.
-- Quyết định tạm thời đối với gate hoặc release.
-- Thời điểm cập nhật tiếp theo theo mức độ sự cố.
+- Impacted scope.
+- Active owner.
+- Known root cause vs. open unknowns.
+- Next actions.
+- Interim gate or release stance.
+- Next update time based on severity.
 
-Tránh thông báo chỉ ghi “CI đỏ” hoặc “đang xem”. Cần chỉ rõ pipeline, commit, stage và người tiếp nhận. Khi bàn giao ca trực, ghi lại trạng thái, bằng chứng, lệnh đã chạy, thay đổi đã thực hiện và bước tiếp theo.
+Avoid vague notices like "CI is red" or "looking into it." Specify pipeline, commit, stage, and responder. During shift handoffs, document current status, evidence, commands run, changes applied, and next steps.
 
-Giao tiếp nên tập trung vào sự kiện và bằng chứng, không quy kết cá nhân. Mục tiêu là khôi phục dịch vụ và cải thiện hệ thống để cùng loại sự cố ít lặp lại hơn.
+Keep communication focused on facts and evidence, avoiding personal blame. The goal is restoring service and hardening systems so similar failures recur less often.
 
-## 16. Đo lường khả năng khôi phục pipeline
+## 16. Measuring Pipeline Recovery Capability
 
-Một số chỉ số giúp đánh giá quy trình ownership và phục hồi:
+Several metrics evaluate ownership and recovery processes:
 
-| Chỉ số | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | How to Use |
 |---|---|---|
-| Mean time to acknowledge (MTTA) | Thời gian từ cảnh báo đến khi có owner xác nhận. | Đánh giá khả năng tiếp nhận và định tuyến. |
-| Mean time to restore (MTTR) | Thời gian từ khi pipeline bị ảnh hưởng đến khi khôi phục theo tiêu chí đã định. | Đánh giá hiệu quả điều tra và xử lý. |
-| Time to assign owner | Thời gian xác định nhóm/người chịu trách nhiệm. | Phát hiện khoảng trống ownership. |
-| Failure classification accuracy | Tỷ lệ phân loại ban đầu phù hợp với nguyên nhân đã xác nhận. | Cải thiện triage và runbook. |
-| Flaky rerun rate | Tỷ lệ thất bại ban đầu nhưng đạt khi chạy lại. | Nhận diện test không ổn định hoặc môi trường chập chờn. |
-| Repeat incident rate | Tỷ lệ sự cố lặp lại cùng nguyên nhân. | Đánh giá hành động phòng ngừa. |
-| Gate bypass/exception rate | Tỷ lệ pipeline có gate bị bỏ qua hoặc ngoại lệ. | Theo dõi rủi ro và chất lượng quản trị. |
-| Pipeline availability | Tỷ lệ thời gian pipeline có thể thực thi các job cần thiết. | Đánh giá sức khỏe nền tảng CI. |
+| Mean time to acknowledge (MTTA) | Time from alert to owner acknowledgment. | Evaluate alert routing and intake. |
+| Mean time to restore (MTTR) | Time from pipeline impact to recovery per defined criteria. | Evaluate investigation and fix efficiency. |
+| Time to assign owner | Time to identify the accountable team/person. | Spot ownership gaps. |
+| Failure classification accuracy | Share of initial classifications matching confirmed root cause. | Improve triage and runbooks. |
+| Flaky rerun rate | Share of initial failures passing on rerun. | Spot unstable tests or flaky environments. |
+| Repeat incident rate | Rate of incidents recurring from the same root cause. | Evaluate preventive actions. |
+| Gate bypass/exception rate | Share of pipelines with waived or bypassed gates. | Monitor risk and governance health. |
+| Pipeline availability | Percentage of time pipelines can run required jobs. | Assess CI platform health. |
 
-Cần định nghĩa rõ thời điểm bắt đầu và kết thúc của từng chỉ số. Ví dụ, MTTR có thể tính đến lúc runner hoạt động lại hoặc đến lúc tất cả kiểm tra bắt buộc trên commit bị ảnh hưởng đã hoàn tất; hai định nghĩa này đo hai kết quả khác nhau.
+Define exact start and stop timestamps per metric. For example, MTTR might stop when runners come back online or when all mandatory checks finish on affected commits—those two definitions measure different outcomes.
 
-Không nên tối ưu MTTR bằng cách đóng incident sớm hoặc bỏ qua test. Kết quả cần được đọc cùng tỷ lệ lỗi lọt qua, số lần tái diễn và mức độ đầy đủ của bằng chứng.
+Never game MTTR by closing incidents prematurely or skipping tests. Read recovery metrics alongside escaped defects, recurrence counts, and evidence completeness.
 
-## 17. Cải tiến sau sự cố
+## 17. Post-Incident Improvement
 
-Sau khi pipeline được khôi phục, sự cố có ảnh hưởng đáng kể hoặc lặp lại cần được xem xét để ngăn tái diễn.
+Once the pipeline recovers, high-impact or recurring incidents warrant review to prevent recurrence.
 
-Một buổi review sau sự cố nên trả lời:
+A post-incident review should answer:
 
-- Điều gì đã xảy ra và ảnh hưởng đến ai?
-- Hệ thống phát hiện sự cố nhanh đến đâu?
-- Cảnh báo có đến đúng owner không?
-- Bằng chứng và runbook có đủ không?
-- Có khoảng trống quyền truy cập hoặc quyền quyết định không?
-- Vì sao nguyên nhân không được phát hiện sớm hơn?
-- Biện pháp nào sẽ giảm khả năng xảy ra hoặc giảm tác động?
-- Ai chịu trách nhiệm và thời hạn hoàn thành?
+- What happened and who was impacted?
+- How quickly did monitoring detect the incident?
+- Did alerts reach the right owner?
+- Were evidence and runbooks sufficient?
+- Were there access or decision-authority gaps?
+- Why wasn't the cause caught earlier?
+- Which controls reduce likelihood or blast radius?
+- Who owns each action and by when?
 
-Hành động phòng ngừa có thể gồm:
+Preventive actions may include:
 
-- Thêm health check hoặc cảnh báo cho runner và dịch vụ phụ thuộc.
-- Tự động định tuyến lỗi theo stage, test tag hoặc owner metadata.
-- Cải thiện log và lưu artifact khi job thất bại.
-- Bổ sung test hồi quy cho lỗi đã xác nhận.
-- Cải thiện cô lập dữ liệu và môi trường.
-- Tài liệu hóa cách khôi phục và kiểm tra quyền truy cập.
-- Thêm cơ chế circuit breaker hoặc giới hạn retry khi phù hợp.
-- Điều chỉnh lịch trực, escalation và phân công dự phòng.
+- Adding health checks or alerts for runners and backing services.
+- Auto-routing failures by stage, test tags, or owner metadata.
+- Improving logging and artifact retention on job failure.
+- Adding regression tests for confirmed bugs.
+- Strengthening data and environment isolation.
+- Documenting recovery steps and auditing permissions.
+- Adding circuit breakers or retry caps where appropriate.
+- Refining on-call schedules, escalations, and backup coverage.
 
-Không nên chỉ ghi “cần cẩn thận hơn”. Hành động cần cụ thể, có owner, thời hạn và tiêu chí xác nhận hoàn tất.
+Avoid vague takeaways like "be more careful." Actions need specifics, owners, deadlines, and verification criteria.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Pitfalls
 
-- **Cho rằng CI team sở hữu mọi lỗi pipeline:** nhiều lỗi thuộc mã nguồn, test, môi trường hoặc phụ thuộc.
-- **Không chỉ định owner cho từng stage:** cảnh báo bị bỏ lại trong kênh chung.
-- **Chỉ định nhiều người chịu trách nhiệm cuối cùng:** không rõ ai có quyền quyết định.
-- **Retry đến khi pass:** che lỗi và làm mất bằng chứng ban đầu.
-- **Tắt test để mở khóa release:** tạo khoảng trống kiểm soát không có người chấp nhận rủi ro.
-- **Đóng incident khi runner hoạt động lại:** có thể còn test bắt buộc chưa chạy hoặc nguyên nhân chưa được kiểm soát.
-- **Không lưu log và artifact:** mất bằng chứng để tái hiện.
-- **Không có người thay thế khi owner vắng mặt:** sự cố chờ đến khi người duy nhất quay lại.
-- **Escalation không có điều kiện:** thông báo quá nhiều hoặc không đến đúng cấp.
-- **Không quản lý ngoại lệ có thời hạn:** bỏ qua gate trở thành trạng thái mặc định.
-- **Đổ lỗi cá nhân:** làm giảm khả năng báo cáo sớm và học hỏi từ sự cố.
-- **Không theo dõi hành động phòng ngừa:** cùng loại lỗi tiếp tục lặp lại.
+- **Assuming the CI team owns every pipeline failure:** many stem from code, tests, environments, or dependencies.
+- **Lacking stage owners:** alerts sit unclaimed in shared channels.
+- **Assigning multiple accountable owners:** blurs who holds final decision authority.
+- **Retrying until pass:** masks defects and wipes initial evidence.
+- **Disabling tests to unblock releases:** creates unowned control gaps.
+- **Closing incidents once runners restart:** mandatory checks may still be unverified or root causes unaddressed.
+- **Dropping logs and artifacts:** erases reproduction evidence.
+- **No backups when primary owners are away:** incidents stall waiting for one individual.
+- **Conditionless escalations:** floods channels or fails to reach decision makers.
+- **Unbounded exceptions:** bypassing gates becomes the default state.
+- **Blaming individuals:** discourages early reporting and systemic learning.
+- **Not tracking preventive actions:** identical failures keep recurring.
 
-## 19. Checklist xác định trách nhiệm khôi phục
+## 19. Pipeline Recovery Accountability Checklist
 
-- [ ] Mỗi pipeline và stage có owner chính và người thay thế.
-- [ ] Test quan trọng có test owner và liên kết với yêu cầu/rủi ro.
-- [ ] Thành phần, môi trường và phụ thuộc có owner được công bố.
-- [ ] Release gate có người có thẩm quyền quyết định tiếp tục hoặc chặn.
-- [ ] Ma trận RACI không mơ hồ về trách nhiệm cuối cùng.
-- [ ] Cảnh báo chứa pipeline, stage, commit, job và liên kết bằng chứng.
-- [ ] Có quy trình phân loại lỗi và gán incident owner.
-- [ ] Có SLA phản hồi, escalation path và cơ chế bàn giao.
-- [ ] Runbook mô tả bước điều tra, khôi phục và xác minh.
-- [ ] Retry giữ lại kết quả lần đầu và không che lỗi.
-- [ ] Quarantine hoặc bypass có owner, lý do, thời hạn và phê duyệt.
-- [ ] Sau khắc phục, các gate bắt buộc được chạy lại trên đúng phiên bản.
-- [ ] Incident có tiêu chí đóng và hành động phòng ngừa.
-- [ ] Có đo lường MTTA, MTTR, lỗi lặp lại và tỷ lệ ngoại lệ.
-- [ ] Trách nhiệm được rà soát khi kiến trúc, nhóm hoặc pipeline thay đổi.
+- [ ] Every pipeline and stage has a primary owner and backup.
+- [ ] Critical tests have test owners linked to requirements/risks.
+- [ ] Components, environments, and dependencies have published owners.
+- [ ] Release gates have authorized decision makers to proceed or block.
+- [ ] RACI matrix leaves zero ambiguity over ultimate accountability.
+- [ ] Alerts include pipeline, stage, commit, job, and evidence links.
+- [ ] Triage and incident-owner assignment processes exist.
+- [ ] Response SLAs, escalation paths, and handoffs are defined.
+- [ ] Runbooks detail investigation, recovery, and verification steps.
+- [ ] Retries preserve attempt 1 outcomes without hiding faults.
+- [ ] Quarantines or bypasses carry owners, reasons, expirations, and approvals.
+- [ ] Post-fix, mandatory gates re-run against the exact version.
+- [ ] Incidents define closure criteria and preventive follow-ups.
+- [ ] MTTA, MTTR, recurrence, and exception rates are tracked.
+- [ ] Ownership is reviewed when architecture, teams, or pipelines change.
 
-## Kết luận
+## Conclusion
 
-Khôi phục pipeline khi kiểm tra thất bại cần ownership rõ theo nền tảng CI, test, thành phần, môi trường và quyết định phát hành. Mỗi stage phải có đầu mối tiếp nhận, người chịu trách nhiệm cuối cùng, đường escalation và runbook phù hợp. Khi sự cố xảy ra, nhóm cần lưu bằng chứng, phân loại nguyên nhân, giao đúng owner, khắc phục và xác minh lại các gate bắt buộc trước khi tiếp tục. Retry, quarantine và ngoại lệ chỉ là biện pháp có kiểm soát, có thời hạn và có người chấp nhận rủi ro. Đo lường thời gian tiếp nhận, thời gian khôi phục và tỷ lệ sự cố lặp lại giúp cải thiện quy trình, tăng độ tin cậy của CI/CD và giảm gián đoạn phát triển.
+Recovering pipelines when checks fail requires clear ownership spanning CI platform, tests, components, environments, and release decisions. Every stage needs an initial responder, ultimate accountable owner, escalation path, and tailored runbook. During incidents, teams must preserve evidence, classify causes, route to the right owner, remediate, and re-verify mandatory gates before advancing. Retries, quarantines, and exceptions serve only as controlled, time-boxed measures with explicit risk acceptance. Tracking acknowledgment times, recovery times, and recurrence rates strengthens processes, raises CI/CD reliability, and minimizes development disruption.

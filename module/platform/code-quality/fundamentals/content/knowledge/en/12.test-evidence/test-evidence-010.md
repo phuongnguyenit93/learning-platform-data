@@ -1,63 +1,63 @@
-# Kiểm thử không ổn định và nguyên nhân cần điều tra
+# Flaky Tests and Causes Requiring Investigation
 
-Một bản thay đổi Java vượt qua toàn bộ kiểm thử trên máy lập trình viên. Cùng commit đó lên CI lại thất bại ở một test liên quan đến thời gian. Người phát triển bấm chạy lại, test chuyển sang màu xanh, rồi nhóm kết luận “chắc CI chậm”. Vài ngày sau, lỗi quay lại. Thực tế, **việc một lần chạy lại thành công không giải thích được vì sao lần trước thất bại**.
+A Java change passes every test on a developer's machine. On CI, the exact same commit fails on a time-related test. The developer clicks rerun, the test turns green, and the team concludes “CI must have been slow”. Days later, the defect returns. In reality, **a successful rerun does not explain why the previous run failed**.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu các thuộc tính làm mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Ở chương **Bằng chứng kiểm thử**, bài này tập trung vào **kiểm thử không ổn định (flaky test)** và cách điều tra có hệ thống. Một bài kiểm thử chỉ là bằng chứng hữu ích khi nhóm hiểu **điều kiện thực thi, kết quả mong đợi, cách quan sát và những yếu tố có thể khiến kết quả thay đổi**.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the properties that make source code **reliable, understandable, and easy to change**. In the **Test Evidence** chapter, this lesson focuses on **flaky tests** and systematic investigation. A test is useful evidence only when the team understands **execution conditions, expected outcomes, observation methods, and factors capable of altering results**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện kiểm thử không ổn định và phân biệt nó với lỗi được tái hiện ổn định, thay đổi môi trường có chủ đích hoặc lỗi triển khai thực sự.
-- Phân loại nguyên nhân thường gặp: thời gian, xử lý bất đồng bộ, cạnh tranh luồng, trạng thái dùng chung, thứ tự test, ngẫu nhiên, dữ liệu và hệ thống bên ngoài.
-- Viết Java/JUnit 5 kiểm thử thời gian bằng `Clock.fixed` và chờ thao tác bất đồng bộ bằng tín hiệu hoàn thành thay vì ngủ tùy ý.
-- Thu thập **bằng chứng đủ để điều tra**, gồm đầu vào, môi trường, phiên bản, lần chạy, dấu vết và đặc điểm khác biệt.
-- Quyết định khi nào cần sửa test, sửa mã sản phẩm, sửa hạ tầng hoặc tạm cách ly test; tránh dùng retry để che giấu lỗi.
+- Identify flaky tests and distinguish them from stably reproducible defects, intentional environment changes, or genuine product bugs.
+- Classify common causes: time, asynchronous handling, thread contention, shared state, test ordering, randomness, data, and external systems.
+- Write Java/JUnit 5 tests handling time with `Clock.fixed` and awaiting async work via completion signals instead of arbitrary sleeps.
+- Collect **sufficient evidence for investigation**, including inputs, environment, versions, runs, traces, and differing characteristics.
+- Decide when to fix the test, fix production code, fix infrastructure, or temporarily quarantine a test; avoid using retries to hide bugs.
 
-## 1. Flaky test là gì?
+## 1. What is a flaky test?
 
-Một **flaky test** là bài kiểm thử có thể **đạt hoặc không đạt giữa những lần chạy được kỳ vọng là tương đương**, trong khi phần mã và hợp đồng hành vi đang kiểm tra không có thay đổi có chủ đích giải thích sự khác biệt. Triệu chứng thường gặp là cùng commit, cùng dữ liệu kiểm tra và cùng bộ cấu hình được công bố, nhưng kết quả lúc xanh lúc đỏ.
+A **flaky test** is a test that can **pass or fail across runs expected to be equivalent**, with no intentional change to the code or behavioral contract under test explaining the difference. The classic symptom is the same commit, same test data, and same published configuration yielding alternating green and red results.
 
-Định nghĩa này cần được dùng cẩn thận:
+This definition requires careful application:
 
-- Hai lần chạy tưởng là giống nhau có thể khác **múi giờ, biến môi trường, thứ tự test, tải CPU, dữ liệu còn sót, phiên bản phụ thuộc hoặc trạng thái dịch vụ đối tác**.
-- Một test chập chờn có thể phản ánh **lỗi thật của sản phẩm**, ví dụ race condition hoặc logic thiếu tính nguyên tử, chứ không nhất thiết là test viết sai.
-- Nếu quy tắc nghiệp vụ hoặc đầu vào đã thay đổi, kết quả khác nhau **không tự động** là flakiness.
-- Một test luôn thất bại với cùng điều kiện thường là **lỗi có thể tái hiện**, chưa phải dấu hiệu không ổn định.
+- Two seemingly identical runs may differ in **timezone, environment variables, test ordering, CPU load, leftover data, dependency versions, or partner service state**.
+- An intermittent test can reflect a **real product defect**, such as a race condition or non-atomic logic, rather than necessarily a badly written test.
+- If business rules or inputs changed, differing outcomes are **not automatically** flakiness.
+- A test that consistently fails under identical conditions is a **reproducible defect**, not flakiness.
 
-Hãy phân biệt **triệu chứng** với **chẩn đoán**: “test không ổn định” mô tả kết quả đã quan sát; “do `Thread.sleep`”, “do dữ liệu dùng chung” hay “do mã xử lý song song” mới là giả thuyết về nguyên nhân cần kiểm chứng.
+Distinguish **symptom** from **diagnosis**: “flaky test” describes observed results; “caused by `Thread.sleep`”, “caused by shared data”, or “caused by concurrent product code” are hypotheses needing verification.
 
-### Vì sao kiểm thử không ổn định làm giảm chất lượng?
+### Why do flaky tests degrade quality?
 
-| Hậu quả | Cơ chế gây ra | Rủi ro cho dự án |
+| Consequence | Mechanism | Project risk |
 | --- | --- | --- |
-| Mất niềm tin vào CI | Một test đỏ đôi khi tự xanh khi chạy lại | Nhóm bắt đầu bỏ qua cả lỗi thật |
-| Phản hồi chậm | Nhiều lần chạy lại và điều tra thủ công | Thời gian phát triển, review, phát hành kéo dài |
-| Che giấu hồi quy | Retry làm kết quả cuối cùng xanh | Lỗi mới lọt qua kiểm soát |
-| Gây khó khăn khi bảo trì | Không biết thay đổi nào làm test hỏng | Ngại refactor và thay dependency |
-| Không xác định được tác động | Test thất bại nhưng log thiếu ngữ cảnh | Không phân biệt bug sản phẩm với lỗi môi trường |
+| Loss of trust in CI | Red tests occasionally turn green on rerun | Team begins ignoring real failures too |
+| Slow feedback | Repeated reruns and manual triage | Development, review, and release drag out |
+| Masked regressions | Retries turn the final status green | New bugs slip past checks |
+| Harder maintenance | Unclear which change broke tests | Hesitation to refactor or update dependencies |
+| Unclear impact | Failures lack log context | Inability to tell product bugs from environment glitches |
 
-Một báo cáo “98% test pass” có thể che giấu một số ít test quan trọng không đáng tin cậy. **Độ tin cậy của bằng chứng không chỉ phụ thuộc số lượng test đạt**, mà còn phụ thuộc độ ổn định, tính đại diện và khả năng giải thích các lần thất bại.
+A “98% tests passed” report can hide a handful of critical unreliable tests. **Evidence trustworthiness depends not just on pass counts**, but also on stability, representativeness, and explainability of failures.
 
-## 2. Nhận diện mô hình thất bại
+## 2. Recognizing failure patterns
 
-Khi gặp một test đỏ rồi xanh trở lại, đừng vội khẳng định nguyên nhân. Hãy ghi lại **điều kiện và hình dạng của lỗi**.
+When a test turns red and then green again, do not jump to conclusions about the cause. Record the **conditions and shape of the failure**.
 
-| Quan sát | Giả thuyết nên kiểm tra | Điều chưa được kết luận |
+| Observation | Hypothesis to test | What is NOT yet concluded |
 | --- | --- | --- |
-| Chạy riêng luôn đạt, chạy cả suite đôi khi thất bại | Trạng thái giữa test, thứ tự, chạy song song | Chưa biết test nào gây nhiễm trạng thái |
-| Chỉ đỏ ở gần nửa đêm | Phụ thuộc ngày hoặc múi giờ mặc định | Chưa chắc lỗi nằm trong test thay vì code nghiệp vụ |
-| Đỏ chủ yếu trên CI tải cao | Timeout, chờ cố định, cuộc đua đồng bộ | Không được mặc định mọi thất bại là “CI chậm” |
-| Chỉ đỏ ở Windows | Phân biệt hoa/thường, đường dẫn, line ending, locale | Không tự động chứng minh Windows sai |
-| Đỏ sau khi chạy một test khác | Static state, tệp chung, database chưa dọn | Phải xác nhận thứ tự gây lỗi |
-| Đỏ khi phụ thuộc dịch vụ thật | Mạng, rate limit, dữ liệu, timeout, lỗi đối tác | Có thể là sự cố tích hợp thật cần xử lý |
-| Cùng seed nhưng kết quả vẫn thay đổi | Trạng thái ngoài seed, thứ tự luồng, dữ liệu dùng chung | Seed cố định không kiểm soát mọi nguồn biến động |
+| Passes alone, fails intermittently in full suite | Cross-test state, ordering, parallel execution | Which test is polluting state |
+| Fails only near midnight | Dependency on current date or default timezone | Whether bug sits in test vs. business code |
+| Fails mostly on heavily loaded CI | Timeouts, fixed waits, synchronization races | Cannot assume every failure is “slow CI” |
+| Fails only on Windows | Case sensitivity, file paths, line endings, locale | Does not automatically prove Windows is at fault |
+| Fails after another specific test runs | Static state, shared file, uncleaned database | Must confirm the exact causal ordering |
+| Fails when relying on real services | Network, rate limits, data, timeouts, partner errors | Might be a real integration incident needing handling |
+| Same seed still produces changing outcomes | State outside the seed, thread order, shared data | Fixed seed does not control all sources of variance |
 
-Các dấu hiệu này **gợi ý hướng điều tra**, không phải bảng chẩn đoán tự động. Cần tái hiện có kiểm soát và thu thập dấu vết tương ứng.
+These signals **suggest investigation directions**, not automatic diagnosis tables. Reproduce under controlled conditions and gather matching traces.
 
-## 3. Nguồn bất định thứ nhất: thời gian thực
+## 3. First source of non-determinism: wall-clock time
 
-Một test kiểm tra mã ưu đãi trước khi hết hạn có thể viết như sau:
+A test checking a promo code before expiration might be written as:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -77,13 +77,13 @@ class FlakyExpiryTest {
 }
 ~~~
 
-Ý định là kiểm tra mã vẫn còn hiệu lực khi chưa tới hạn. Nhưng `Thread.sleep(10)` chỉ yêu cầu luồng ngủ **ít nhất trong một khoảng dự kiến**, không bảo đảm sau đúng 10 mili giây test sẽ chạy tiếp. JVM có thể bị tạm dừng bởi garbage collection, máy CI có thể bận hoặc hệ điều hành có thể lập lịch trễ. Khi thời gian thực vượt 30 mili giây, kiểm thử thất bại dù quy tắc `now < expiresAt` hoàn toàn đúng.
+The intent is to check the code stays valid before expiration. Yet `Thread.sleep(10)` only asks the thread to sleep **at least for the requested duration**, with no guarantee it resumes after exactly 10 ms. The JVM may pause for garbage collection, the CI machine may be busy, or the OS may schedule late. Once elapsed time exceeds 30 ms, the test fails even though `now < expiresAt` is completely right.
 
-**Nguyên nhân cốt lõi:** thời gian vừa là **dữ liệu đầu vào nghiệp vụ**, vừa bị ẩn trong quá trình thực thi test. Test không kiểm soát chính điều kiện quyết định kết quả.
+**Root cause:** time acts both as **business input data** and as something hidden inside test execution. The test does not control the very condition deciding its outcome.
 
-### Đưa đồng hồ thành phụ thuộc
+### Making the clock an explicit dependency
 
-Một thành phần có thể đọc thời gian từ `Clock` được truyền vào constructor:
+A component can read time from a `Clock` passed into its constructor:
 
 ~~~java
 import java.time.Clock;
@@ -104,7 +104,7 @@ public final class CouponValidity {
 }
 ~~~
 
-Trong chương trình thật, điểm khởi tạo có thể dùng `new CouponValidity(Clock.systemUTC())`. Trong test, dùng `Clock.fixed` để chọn **một thời điểm xác định**:
+In production wiring, startup can use `new CouponValidity(Clock.systemUTC())`. In tests, use `Clock.fixed` to pick **a deterministic instant**:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -147,27 +147,27 @@ class CouponValidityTest {
 }
 ~~~
 
-Bây giờ thời gian là **đầu vào kiểm soát được**, và các test xác minh quy tắc tại đúng những mốc quan trọng: **trước, bằng và sau hạn**. Chúng không phụ thuộc vào tốc độ máy hoặc thời điểm lịch của ngày chạy test.
+Now time is a **controlled input**, and tests verify the rule at exact critical moments: **before, at, and after expiration**. They no longer depend on machine speed or what calendar day tests run.
 
-Nếu quy tắc dùng ngày địa phương, hãy làm rõ `ZoneId` và loại ngày/giờ phù hợp. Chỉ cố định `Instant` trong test không giải quyết được việc ứng dụng ngầm sử dụng múi giờ mặc định ở nơi khác.
+If rules use local calendar dates, specify `ZoneId` and matching date/time types explicitly. Fixing `Instant` in tests alone does not fix an application silently using the default system timezone elsewhere.
 
-## 4. Nguồn bất định thứ hai: chờ bất đồng bộ sai cách
+## 4. Second source of non-determinism: awaiting async work incorrectly
 
-Một test gửi công việc sang luồng khác rồi chờ một khoảng cố định thường trông như sau:
+A test submitting work to another thread and sleeping a fixed interval often looks like:
 
 ~~~java
-// Minh họa mẫu dễ bị lỗi: tác vụ hoàn thành nhanh hay chậm
-// còn phụ thuộc lịch chạy của executor.
+// Fragile pattern illustration: task completion speed
+// depends on executor scheduling.
 executor.submit(() -> processOrder(orderId));
 Thread.sleep(50);
 assertTrue(orderWasProcessed(orderId));
 ~~~
 
-Test đang **đoán** rằng 50 mili giây là đủ. Khi máy chậm, tác vụ chưa xong nên test đỏ; tăng lên 500 mili giây chỉ đẩy xác suất lỗi xuống và làm test chậm hơn, chưa xác định được điều kiện hoàn thành.
+The test **guesses** 50 ms is enough. On a slow machine, the task is unfinished and the test turns red; raising it to 500 ms merely lowers failure probability and slows tests without observing real completion.
 
-### Chờ theo tín hiệu hoàn thành
+### Waiting on a completion signal
 
-Với API trả về `Future` hoặc `CompletableFuture`, có thể chờ chính tác vụ đó với **giới hạn thời gian**. Ví dụ JUnit 5 tự chứa:
+For APIs returning `Future` or `CompletableFuture`, wait on the task itself with a **timeout**. Self-contained JUnit 5 example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -193,15 +193,15 @@ class AsyncResultTest {
 }
 ~~~
 
-`Future.get(timeout, unit)` chờ tới khi tác vụ **thực sự hoàn thành**, trả lỗi hoặc hết hạn chờ. Giá trị hai giây ở đây là **giới hạn bảo vệ test khỏi treo vô hạn**, không phải yêu cầu ngủ đúng hai giây trước khi kiểm tra. Khi tác vụ xong sớm, test tiếp tục ngay.
+`Future.get(timeout, unit)` waits until the task **actually finishes**, throws an error, or times out. Two seconds here is a **safety cap against hanging forever**, not a delay sleeping two full seconds before checking. When the task finishes early, the test proceeds immediately.
 
-Trong hệ thống có callback hoặc sự kiện, `CountDownLatch`, `CompletableFuture`, cơ chế await có điều kiện hoặc một giao diện nhận kết quả rõ ràng có thể phù hợp. Điều kiện chờ phải gắn với **sự kiện có ý nghĩa**, ví dụ “đơn hàng được ghi nhận”, chứ không chỉ “đã qua một khoảng thời gian”.
+In callback- or event-driven systems, `CountDownLatch`, `CompletableFuture`, conditional await utilities, or an explicit result interface can fit. Wait conditions must tie to **a meaningful event**, e.g., “order recorded”, not merely “some time passed”.
 
-**Chú ý:** chờ theo tín hiệu không tự sửa được race condition trong sản phẩm. Nếu sản phẩm thực sự xử lý sai thứ tự hoặc mất cập nhật, một test đồng bộ tốt có thể giúp **tái hiện chính xác lỗi thật**, thay vì khiến lỗi bị che bởi chờ tùy ý.
+**Note:** waiting on a signal does not fix race conditions inside production code. If production actually misorders operations or loses updates, a well-synchronized test helps **reproduce the real bug accurately** instead of hiding it behind arbitrary sleeps.
 
-## 5. Nguồn bất định thứ ba: trạng thái và thứ tự chạy test
+## 5. Third source of non-determinism: shared state and test execution order
 
-Ví dụ sau minh họa một lớp kiểm thử dùng trạng thái `static`:
+The following illustrates a test class sharing `static` state:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -226,11 +226,11 @@ class SharedStateTest {
 }
 ~~~
 
-Nếu `addsStock()` chạy trước `startsWithNoStock()` trong cùng JVM và bản đồ chưa được dọn, test thứ hai thất bại. Nếu thứ tự ngược lại, cả hai có thể đạt. Trong tình huống chạy song song, `HashMap` còn không phải cấu trúc an toàn cho các thao tác truy cập đồng thời tùy ý.
+If `addsStock()` runs before `startsWithNoStock()` in the same JVM without clearing the map, the second test fails. In the reverse order, both pass. Under parallel execution, `HashMap` is not even thread-safe for concurrent modifications.
 
-Đây không phải “JUnit chạy sai thứ tự”. Bài test thứ hai đang ngầm phụ thuộc vào một **tiền điều kiện chưa được thiết lập**: kho hàng phải rỗng.
+This is not “JUnit running tests in the wrong order”. The second test implicitly depends on an **unestablished precondition**: inventory must be empty.
 
-### Tạo fixture độc lập cho từng test
+### Creating independent fixtures per test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -261,141 +261,141 @@ class IsolatedStateTest {
 }
 ~~~
 
-Ví dụ này dựa vào **vòng đời mặc định per-method của JUnit Jupiter**: mỗi phương thức test dùng một instance riêng, và `@BeforeEach` tạo bản đồ mới. Nếu dự án thay `@TestInstance(PER_CLASS)` và chạy test song song trên cùng instance, việc chia sẻ trường cần được xem xét lại. Điều quan trọng là **mỗi bài test sở hữu fixture của mình**, không phải chỉ dựa vào việc gọi `clear()` trên một cấu trúc `static` vẫn bị nhiều test dùng chung.
+This example relies on **JUnit Jupiter's default per-method lifecycle**: each test method gets its own instance, and `@BeforeEach` creates a fresh map. If a project switches to `@TestInstance(PER_CLASS)` and runs tests in parallel on one instance, field sharing must be re-examined. What matters is that **each test owns its own fixture**, rather than relying on `clear()` on a `static` structure still shared across tests.
 
-Với database thật, cô lập thường cần **schema hoặc database riêng**, transaction rollback phù hợp, dữ liệu có định danh duy nhất, hoặc quy trình dọn dẹp được kiểm chứng. Với filesystem, dùng thư mục tạm riêng cho mỗi test (ví dụ `@TempDir` trong JUnit 5). Với cổng mạng, không giả định một cổng cố định luôn rảnh. Với biến môi trường và `System.setProperty`, cần nhớ đây là trạng thái có phạm vi rộng hơn một đối tượng test.
+For real databases, isolation usually requires **dedicated schemas or databases**, appropriate transaction rollbacks, uniquely identified data, or verified cleanup routines. For filesystems, use a separate temporary directory per test (such as `@TempDir` in JUnit 5). For network ports, never assume a hardcoded port is always free. For environment variables and `System.setProperty`, remember these are state scoped wider than a single test object.
 
-### Cẩn trọng với kiểm thử chạy song song
+### Be careful with parallel test execution
 
-Vấn đề thứ tự không chỉ nằm ở fixture. Nếu test chạy song song và cùng chỉnh một đối tượng hoặc tài nguyên chung, kết quả có thể tùy thuộc vào **interleaving** — thứ tự xen kẽ các thao tác từ nhiều luồng.
+Ordering issues are not limited to fixtures. If tests run in parallel and mutate a shared object or resource, results can depend on **interleaving** across threads.
 
-Không nên mặc định chữa bằng cách **tắt toàn bộ kiểm thử song song**. Điều đó có thể giảm triệu chứng nhưng cũng che một rò rỉ trạng thái hoặc race condition đáng sửa. Có những tài nguyên buộc phải chạy tuần tự; khi đó hãy đánh dấu và cô lập **phạm vi thực sự cần tuần tự**, đồng thời ghi rõ lý do.
+Do not default to **disabling all parallel testing** as a fix. That can suppress symptoms while hiding a state leak or race condition worth fixing. Some resources genuinely require sequential access; mark and isolate **only the scope that truly needs serialization**, and document why.
 
-## 6. Các nguyên nhân khác: môi trường, dữ liệu, ngẫu nhiên và hệ thống ngoài
+## 6. Other causes: environment, data, randomness, and external systems
 
-Ngoài ba nhóm chính, rất nhiều test không ổn định vì dựa vào điều kiện bên ngoài mà không công bố:
+Beyond the main three groups, many tests flake by relying on unstated external conditions:
 
-| Nguồn thay đổi | Ví dụ | Cách làm rõ hoặc kiểm soát |
+| Source of variation | Example | How to clarify or control |
 | --- | --- | --- |
-| **Múi giờ/locale** | Parse `01/02/2026` theo định dạng mặc định | Chỉ định `Locale`, `ZoneId` và định dạng được hỗ trợ |
-| **Thứ tự collection** | Test so sánh chuỗi kết quả dựa vào thứ tự `HashMap` | Quy định thứ tự nếu là hợp đồng; sắp xếp trước khi so sánh hoặc so sánh như tập |
-| **Dữ liệu kiểm thử** | Dùng chung mã khách hàng/đơn hàng với test khác | Fixture riêng, định danh độc lập, dọn dẹp có kiểm chứng |
-| **Filesystem** | Đường dẫn cứng, thư mục cũ hoặc khác biệt hoa/thường | Thư mục tạm riêng, chuẩn đường dẫn và quyền phù hợp |
-| **Ngẫu nhiên** | Test sinh dữ liệu khác nhau mỗi lần nhưng không lưu seed | Seed có thể tái hiện; lưu cả seed và dữ liệu gây lỗi |
-| **Mạng và dịch vụ ngoài** | Timeout, DNS, rate limit hoặc dữ liệu API bên thứ ba thay đổi | Fake/contract test cho logic; integration test riêng với điều kiện vận hành rõ |
-| **Phiên bản hạ tầng** | JDK, DB, thư viện, cấu hình JVM khác giữa local và CI | Ghi phiên bản và chạy lại trên môi trường tương đương |
-| **Tài nguyên máy** | Tranh CPU, kết nối cạn, đĩa gần đầy | Ghi tình trạng tài nguyên; điều tra timeout và giới hạn |
-| **Bộ nhớ đệm và thứ tự khởi tạo** | Cache từ ca trước làm thay đổi kết quả | Tạo cache mới, xóa theo giao thức an toàn hoặc dùng khóa dữ liệu riêng |
+| **Timezone/locale** | Parsing `01/02/2026` using defaults | Specify `Locale`, `ZoneId`, and supported formats |
+| **Collection ordering** | Comparing formatted output dependent on `HashMap` order | Define ordering if contractual; sort before comparing or compare as sets |
+| **Test data** | Sharing customer/order IDs with other tests | Own fixtures, independent IDs, verified cleanup |
+| **Filesystem** | Hardcoded paths, stale directories, or case sensitivity | Dedicated temp dirs, canonical paths, proper permissions |
+| **Randomness** | Generating different data each run without saving seed | Reproducible seeds; save both seed and failing input |
+| **Network and external services** | Timeouts, DNS, rate limits, or shifting third-party API data | Fakes/contract tests for logic; isolated integration tests with clear ops conditions |
+| **Infrastructure versions** | Differing JDK, DB, library, or JVM configs locally vs. CI | Record versions and reproduce in matching environments |
+| **Machine resources** | CPU contention, exhausted pools, full disks | Log resource metrics; investigate timeouts and limits |
+| **Caches and initialization order** | Cached entries from prior test altering results | Create fresh caches, clear via safe protocol, or key data uniquely |
 
-### Ngẫu nhiên có seed cố định có giải quyết hết không?
+### Does a fixed random seed solve everything?
 
-Không. Ví dụ `new Random(12345L)` giúp chuỗi giá trị do chính đối tượng đó tạo ra có thể được lặp lại khi giữ cùng thuật toán. Nhưng kết quả vẫn có thể khác nếu mã cũng dựa vào thời gian, thứ tự luồng, dữ liệu service ngoài hoặc số lần gọi hàm sinh ngẫu nhiên thay đổi.
+No. For instance, `new Random(12345L)` keeps the sequence produced by that object repeatable under the same algorithm. Yet outcomes can still vary if code also relies on time, thread ordering, external service data, or changes in how many random draws occur.
 
-Khi test property-based hoặc fuzzing phát hiện lỗi, nên ghi lại **seed, đầu vào thu nhỏ (nếu công cụ có hỗ trợ), phiên bản công cụ và lệnh tái hiện**. Seed chỉ là một phần của hồ sơ bằng chứng.
+When property-based testing or fuzzing finds a bug, record the **seed, shrunk input (if supported), tool version, and reproduction command**. The seed is only one part of the evidence record.
 
-### Test dùng hệ thống thật có luôn là flaky test kém chất lượng?
+### Is a test using real systems always a low-quality flaky test?
 
-Không. Một bài kiểm thử tích hợp gọi dịch vụ thật có thể thất bại vì hệ thống ngoài thực sự đang không đáp ứng **mức dịch vụ mà sản phẩm phải xử lý**. Đây có thể là tín hiệu quan trọng về khả năng phục hồi.
+No. An integration test calling a real service might fail because the external system genuinely failed to meet **service levels the product is supposed to handle**. That can be a crucial signal about resilience.
 
-Vấn đề là **mục tiêu test** phải rõ: nếu unit test logic định dạng số tiền phụ thuộc mạng Internet, đó thường là phụ thuộc không cần thiết. Nếu test đang chứng minh quy trình thanh toán end-to-end, sự cố mạng hoặc đối tác lại là phần môi trường cần quan sát, phân loại và có cách báo lỗi phù hợp.
+What matters is keeping **test intent clear**: if a unit test for monetary formatting depends on the public Internet, that is usually an unnecessary dependency. If a test proves an end-to-end payment workflow, network or partner incidents are environmental realities to observe, classify, and report appropriately.
 
-## 7. Thu thập bằng chứng trước khi thay đổi
+## 7. Gather evidence before changing anything
 
-Khi một test không ổn định, đầu ra “Failed” hoặc “Passed” không đủ để kết luận nguyên nhân. Cần có **bản ghi điều tra** phản ánh cả lần thất bại và các lần chạy lại.
+When a test flakes, “Failed” or “Passed” alone cannot identify the root cause. Keep an **investigation record** capturing both failures and reruns.
 
-| Trường thông tin | Vì sao cần | Ví dụ minh họa |
+| Field | Why it is needed | Illustrative example |
 | --- | --- | --- |
-| Test và tình huống | Biết chính xác hành vi nào được kiểm tra | `CouponValidityTest.invalidAtExactExpiry` |
-| Commit/build | Xác nhận mã nào đã chạy | SHA hoặc mã CI run |
-| Môi trường | So sánh JDK, OS, timezone, locale, dependency | JDK 17, Linux, UTC |
-| Đầu vào hoặc seed | Tái tạo tình huống quyết định | `expiresAt=...12:00:00Z` |
-| Actual và expected | Thấy sai lệch cụ thể | expected=false, actual=true |
-| Stack trace/log liên quan | Định vị điểm phát sinh | Assertion, timeout, lỗi DB |
-| Thứ tự và chế độ thực thi | Phát hiện chia sẻ trạng thái | Chạy riêng/suite, tuần tự/song song |
-| Thời gian và tài nguyên | Phát hiện áp lực và race | Độ trễ, CPU, thời gian chờ |
-| Kết quả nhiều lần | Mô tả mức không ổn định đã quan sát | 3 fail trên 20 lần chạy |
+| Test and scenario | Identify exact behavior checked | `CouponValidityTest.invalidAtExactExpiry` |
+| Commit/build | Pin exact code executed | SHA or CI run ID |
+| Environment | Compare JDK, OS, timezone, locale, dependencies | JDK 17, Linux, UTC |
+| Input or seed | Recreate deciding conditions | `expiresAt=...12:00:00Z` |
+| Actual vs. expected | See exact deviation | expected=false, actual=true |
+| Relevant stack trace/logs | Locate origin | Assertion, timeout, DB error |
+| Ordering and execution mode | Spot shared state | Solo vs. suite, sequential vs. parallel |
+| Timing and resources | Spot contention and races | Latency, CPU, wait duration |
+| Multi-run outcome | Quantify observed instability | 3 failures out of 20 runs |
 
-**Ví dụ:** 3 lần thất bại trong 20 lần thử tương đương **15% thất bại quan sát được trong mẫu đó**. Đây không phải xác suất thất bại thực của mọi môi trường hay mọi lần chạy tương lai; mẫu nhỏ, thứ tự chạy và cấu hình có thể làm kết quả thay đổi. Ghi con số kèm **điều kiện thử** sẽ hữu ích hơn nói “thi thoảng fail”.
+**Example:** 3 failures in 20 attempts equals a **15% failure rate observed in that sample**. That is not the true failure probability across all environments or future runs; small samples, execution order, and configurations shift outcomes. Recording the count alongside **trial conditions** beats saying “fails sometimes”.
 
-Khi lưu log, cần **khử thông tin nhạy cảm**, không đưa token, mật khẩu hoặc dữ liệu thật của khách hàng vào báo cáo lỗi. Dấu vết phải đủ tái hiện nhưng vẫn tuân thủ ranh giới bảo mật dữ liệu.
+When storing logs, **redact sensitive info**, keeping tokens, passwords, and real customer data out of bug reports. Traces must suffice for reproduction while respecting data security boundaries.
 
-## 8. Quy trình điều tra có hệ thống
+## 8. Systematic investigation workflow
 
-Có thể áp dụng quy trình sau cho một test thất bại không thường xuyên:
+Apply this workflow to an intermittently failing test:
 
-1. **Giữ lại lần thất bại đầu tiên.** Lưu kết quả, stack trace, log và mã CI run trước khi chạy lại. Không chỉ chụp kết quả cuối cùng sau retry.
-2. **Xác định phạm vi.** Lỗi xảy ra ở một test, một nhóm test hay cả suite? Chỉ ở một OS/JDK? Chỉ khi chạy song song hoặc khi có tải?
-3. **Kiểm tra giả định “cùng điều kiện”.** So sánh cấu hình, dữ liệu, time zone, biến môi trường, phiên bản dependency, thứ tự test, fixture và tài nguyên chung.
-4. **Tái hiện có kiểm soát.** Chạy test riêng, chạy cùng nhóm test nghi ngờ, đổi thứ tự, bật/tắt song song hoặc chạy lặp lại; mỗi phép thử chỉ nên thay đổi một yếu tố chính để rút ra kết luận.
-5. **Khoanh vùng theo nguồn biến động.** Đọc nơi gọi `now()`, `sleep()`, bộ sinh số ngẫu nhiên, biến `static`, cache, mạng, filesystem, DB và các callback không có điểm chờ.
-6. **Kiểm tra có phải bug sản phẩm không.** Nếu thao tác song song có thể làm mất dữ liệu thật hoặc một kết quả nghiệp vụ sai, cần sửa logic đồng thời hoặc hợp đồng, không chỉ sửa test.
-7. **Sửa đúng nguyên nhân.** Ví dụ dùng `Clock.fixed`, fixture riêng, tín hiệu hoàn thành, cô lập nguồn dữ liệu, hoặc bổ sung bảo vệ transaction/đồng bộ cho hành vi thật.
-8. **Xác nhận và lưu bằng chứng sau sửa.** Chạy lại những tình huống từng fail, chạy suite liên quan và ghi nhận môi trường/lệnh kiểm tra. Tiếp tục giám sát nếu lỗi trước đó hiếm gặp.
+1. **Preserve the first failure.** Save outcomes, stack traces, logs, and CI run IDs before rerunning. Do not keep only the final post-retry result.
+2. **Determine scope.** Does failure hit one test, a group, or the whole suite? Only one OS/JDK? Only under parallel runs or load?
+3. **Challenge the “same conditions” assumption.** Compare configs, data, timezones, environment variables, dependency versions, test ordering, fixtures, and shared resources.
+4. **Reproduce under control.** Run solo, run with suspected neighbor tests, invert order, toggle parallelism, or repeat; vary one major factor per experiment to draw clean conclusions.
+5. **Isolate by variance source.** Inspect calls to `now()`, `sleep()`, RNGs, `static` fields, caches, network, filesystem, DB, and unawaited callbacks.
+6. **Check if it is a product bug.** If concurrent operations can lose real data or produce wrong business outcomes, fix concurrency logic or contracts—not just the test.
+7. **Fix the true cause.** For instance, inject `Clock.fixed`, isolate fixtures, await completion signals, isolate data sources, or add transaction/synchronization safeguards for real behavior.
+8. **Verify and document post-fix evidence.** Re-run previously failing scenarios and related suites, noting environment and commands. Continue monitoring if the defect was rare.
 
-Trong quá trình này, **mỗi lần chạy lại nên trả lời một câu hỏi**: “nếu chỉ thay đổi thứ tự test, lỗi có biến mất không?”, “nếu đồng hồ cố định, kết quả còn dao động không?”, “nếu chạy với nhiều luồng, có xuất hiện lỗi?”.
+Throughout this process, **each rerun should answer a specific question**: “If only test order changes, does the failure vanish?”, “With a fixed clock, do results still fluctuate?”, “With multiple threads, does the failure appear?”
 
-Lặp lại test hàng trăm lần có thể giúp làm lộ lỗi hiếm, nhưng chỉ **chạy nhiều lần rồi thấy xanh** chưa chứng minh nguyên nhân đã được loại bỏ. Bằng chứng mạnh hơn là một thay đổi hợp lý theo giả thuyết và quan sát tương ứng trước/sau trong điều kiện kiểm soát.
+Repeating a test hundreds of times can expose rare bugs, yet **running many times and seeing green** does not prove the root cause was eliminated. Stronger evidence is a hypothesis-driven fix backed by matching before/after observations under controlled conditions.
 
-## 9. Sửa test hay sửa sản phẩm?
+## 9. Fix the test or fix the product?
 
-Một nguyên tắc quan trọng là **không mặc định coi mọi flake là lỗi của test**.
+A core principle is **never assuming every flake is a test bug**.
 
-| Tình huống | Vấn đề nằm ở đâu? | Hướng giải quyết |
+| Scenario | Where does the problem lie? | Resolution direction |
 | --- | --- | --- |
-| Test ngủ 50 ms rồi kiểm tra tác vụ hoàn thành | Cách đồng bộ của test | Chờ Future/latch/tín hiệu thực |
-| Test lấy ngày hiện tại nhưng kỳ vọng ngày cố định | Dữ liệu/đồng hồ chưa được kiểm soát | Truyền `Clock`, cố định ngày và múi giờ |
-| Test A để dữ liệu lại làm test B fail | Fixture hoặc trạng thái chia sẻ | Cô lập dữ liệu, đóng tài nguyên, làm sạch đúng phạm vi |
-| Hai yêu cầu rút tiền đồng thời làm số dư âm | Bug tính nhất quán của sản phẩm | Bảo vệ transaction/đồng bộ, thêm kiểm thử hồi quy |
-| Adapter trả dữ liệu không có thứ tự trong khi hợp đồng yêu cầu thứ tự | Có thể là bug sản phẩm | Quy định `ORDER BY` hoặc sắp xếp đúng ranh giới |
-| Test áp đặt thứ tự lên tập dữ liệu vốn **không có cam kết thứ tự** | Kỳ vọng của test sai | So sánh theo tập/multiset phù hợp |
-| Dịch vụ ngoài hết thời gian chờ | Có thể là hạ tầng, tích hợp hoặc sản phẩm thiếu xử lý | Phân loại theo SLO/hợp đồng và kiểm tra cơ chế phục hồi |
+| Test sleeps 50 ms then checks task completion | Test synchronization | Wait on Future/latch/real signal |
+| Test reads current date while expecting a fixed date | Uncontrolled data/clock | Inject `Clock`, pin date and timezone |
+| Test A leaves data causing Test B to fail | Shared fixture or state | Isolate data, close resources, clean up at right scope |
+| Two concurrent withdrawals push balance negative | Product consistency bug | Protect transaction/synchronization, add regression test |
+| Adapter returns unordered data when contract mandates order | Likely product bug | Add `ORDER BY` or sort at the proper boundary |
+| Test enforces ordering on an **unordered** collection contract | Wrong test expectation | Compare as set/multiset as appropriate |
+| External service times out | Infrastructure, integration, or missing product handling | Classify by SLO/contract and test recovery mechanisms |
 
-Thực tế có thể có **nhiều nguyên nhân đồng thời**. Ví dụ, test có timeout quá ngắn *và* sản phẩm có khóa tranh chấp làm độ trễ không chấp nhận được. Không nên điều chỉnh timeout để che một vấn đề hiệu năng thực tế nếu sản phẩm đã cam kết giới hạn thời gian.
+In practice, **multiple causes can coexist**. For example, a test may have too short a timeout *while* production code also suffers lock contention causing unacceptable latency. Never stretch timeouts to mask a real performance defect if the product commits to latency bounds.
 
-## 10. Retry, quarantine và việc bảo vệ độ tin cậy của CI
+## 10. Retries, quarantine, and protecting CI trustworthiness
 
-**Retry** có thể giúp thu thập thêm bằng chứng, nhất là khi lỗi hiếm, nhưng không nên được dùng như cách xóa dấu vết thất bại. Nếu hệ thống CI tự chạy lại, báo cáo cần giữ:
+**Retries** help gather evidence, especially for rare failures, yet must never erase failure history. If CI auto-retries, reports should preserve:
 
-- Kết quả **lần chạy đầu tiên**.
-- Số lần retry và kết quả từng lần.
-- Loại lỗi, thông tin môi trường và liên kết log.
-- Trạng thái theo dõi nguyên nhân, không chỉ trạng thái xanh cuối cùng.
+- The **first run** outcome.
+- Retry count and outcome of each attempt.
+- Error type, environment metadata, and log links.
+- Root-cause tracking status, not just the final green badge.
 
-**Quarantine** (tạm cách ly test khỏi bộ chặn phát hành) đôi khi cần thiết khi một test đang gây chặn toàn bộ pipeline và đã được xác nhận là không đáng tin cậy. Đây là **biện pháp quản lý rủi ro tạm thời**, không phải sửa lỗi:
+**Quarantine** (temporarily removing a test from release-blocking gates) is sometimes necessary when one test blocks all pipelines and is confirmed unreliable. This is a **temporary risk-management measure**, not a fix:
 
-| Điều kiện quản lý | Cách thực hiện có trách nhiệm |
+| Governance condition | Responsible execution |
 | --- | --- |
-| Có lý do cách ly rõ ràng | Ghi lỗi và bằng chứng flakiness |
-| Có người hoặc nhóm chịu trách nhiệm | Chỉ định chủ sở hữu điều tra |
-| Có thời hạn xem lại | Đặt mốc khắc phục hoặc đánh giá tiếp |
-| Không làm mất thông tin | Tiếp tục chạy và lưu kết quả test ngoài luồng chặn nếu khả thi |
-| Đánh giá mức độ rủi ro | Không âm thầm bỏ bảo vệ cho chức năng tiền, quyền, an toàn hoặc dữ liệu quan trọng |
+| Clear quarantine reason | Record error and flakiness evidence |
+| Assigned owner or team | Assign investigation owner |
+| Review deadline | Set remediation or reassessment milestone |
+| No loss of visibility | Keep running and logging test results non-blockingly if feasible |
+| Risk assessment | Never silently drop protection for billing, auth, safety, or critical data |
 
-Nếu test quan trọng đang bắt được một race condition của hệ thống thật, việc cách ly có thể khiến lỗi nghiêm trọng lọt qua. Cần phân loại rủi ro và có sự chấp thuận phù hợp trước khi thay đổi cổng chất lượng của dự án.
+If an important test is catching a real system race condition, quarantining it can let severe defects escape. Triage risk and secure proper approval before altering quality gates.
 
-**Không được “sửa” test bằng cách xóa assertion có ý nghĩa, thay expected cho khớp actual sai, hoặc tăng timeout vô hạn.** Những thay đổi như vậy có thể làm giảm bằng chứng thay vì cải thiện sản phẩm.
+**Never “fix” a test by deleting meaningful assertions, changing expected to match wrong actuals, or setting infinite timeouts.** Such edits destroy evidence instead of improving the product.
 
-## 11. Thiết kế test ổn định ngay từ đầu
+## 11. Designing stable tests from the start
 
-Một số thực hành giúp tránh nhiều nguồn flakiness:
+Several practices prevent common sources of flakiness:
 
-**Thiết lập trạng thái đầy đủ trong từng test.** Đầu vào, fixture, quyền, dữ liệu và đồng hồ phải được kiểm soát hoặc ghi rõ. Một test không nên “tình cờ” dùng dữ liệu còn sót từ test trước.
+**Set up full state inside each test.** Inputs, fixtures, permissions, data, and clocks must be controlled or explicitly declared. A test should never “accidentally” rely on data left over from an earlier test.
 
-**Giới hạn phụ thuộc ngoài.** Unit test nên có ranh giới rõ và dùng fake/stub cho I/O khi thích hợp; integration test dành để chứng minh adapter và hệ thống ngoài hoạt động đúng theo hợp đồng. Không mock mọi thứ, nhưng cũng không để một phép tính thuần túy đòi hỏi mạng.
+**Limit external dependencies.** Unit tests need clear boundaries with fakes/stubs for I/O where appropriate; integration tests prove adapters and external systems uphold contracts. Don't mock everything, yet don't make a pure formatting function require network access.
 
-**Chờ theo điều kiện có thể quan sát.** Với xử lý bất đồng bộ, đợi Future hoặc tín hiệu hoàn thành, có timeout hữu hạn và thông tin chẩn đoán khi hết hạn.
+**Wait on observable conditions.** For async processing, wait on Futures or completion signals with bounded timeouts and diagnostic messages on expiry.
 
-**Chọn dữ liệu không nhập nhằng.** Dùng mã định danh riêng, timezone/locale tường minh, thứ tự được xác định khi đó là hợp đồng, seed tái hiện và khoảng biên được kiểm soát.
+**Choose unambiguous data.** Use unique IDs, explicit timezones/locales, deterministic ordering when contractual, reproducible seeds, and controlled boundary ranges.
 
-**Quản lý vòng đời tài nguyên.** Đóng executor, client, file stream, transaction và dọn trạng thái test đúng phạm vi. Với Java, có thể dùng `try-with-resources` cho tài nguyên triển khai `AutoCloseable` hoặc xử lý cleanup trong `finally`.
+**Manage resource lifecycles.** Close executors, clients, file streams, and transactions, and clean test state at the right scope. In Java, use `try-with-resources` for `AutoCloseable` resources or handle cleanup in `finally`.
 
-**Kiểm tra hành vi thay vì chi tiết ngẫu nhiên.** Nếu hợp đồng nói “danh sách chứa A và B” nhưng không nói thứ tự, không nên buộc kết quả bằng đúng chuỗi `"[A, B]"`. Ngược lại, nếu thứ tự có nghĩa nghiệp vụ, test phải kiểm tra điều đó.
+**Test behavior rather than incidental details.** If the contract says “list contains A and B” without specifying order, do not assert the exact string `"[A, B]"`. Conversely, if order has business meaning, the test must assert it.
 
-**Thiết kế cho chẩn đoán.** Assertion nên thể hiện expected/actual có ý nghĩa, log lỗi có correlation ID, thời điểm hoặc seed khi cần, và cho phép nhận biết lỗi đến từ test, adapter hay hệ thống thật.
+**Design for diagnosability.** Assertions should report meaningful expected/actual values, error logs should carry correlation IDs, timestamps, or seeds when relevant, and failures should point clearly to test, adapter, or real system.
 
-## 12. Bài tập tình huống
+## 12. Case study exercise
 
-Xét bộ kiểm thử cho một kho lưu trữ đơn hàng tối giản:
+Consider a test suite for a minimal order store:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -420,26 +420,26 @@ class OrderStoreTest {
 }
 ~~~
 
-**Câu hỏi A.** Test nào có thể thất bại khi đổi thứ tự chạy? Tại sao?
+**Question A.** Which test can fail when execution order changes? Why?
 
-**Câu hỏi B.** Thay `ORDERS.clear()` bằng một lệnh trong `@BeforeEach` có đủ an toàn khi các test dùng chung danh sách `static` và chạy song song không?
+**Question B.** Is adding `ORDERS.clear()` inside `@BeforeEach` safe when tests share a `static` list and run in parallel?
 
-**Câu hỏi C.** Làm sao viết lại bộ test để giảm phụ thuộc thứ tự mà vẫn xác minh hành vi lưu đơn?
+**Question C.** How would you rewrite the suite to remove order dependency while still verifying order storage?
 
-**Câu hỏi D.** Nếu test chỉ đỏ khi chạy trên CI, bạn sẽ thu thập tối thiểu những bằng chứng nào trước khi kết luận do hạ tầng?
+**Question D.** If the test fails only on CI, what minimum evidence will you collect before blaming infrastructure?
 
-### Gợi ý đáp án
+### Reference answers
 
-**A.** `startsEmpty()` có thể thất bại nếu `savesOrder()` đã chạy trước và danh sách chưa được dọn. `savesOrder()` cũng có thể thất bại nếu có dữ liệu còn sót từ lần chạy khác trong cùng JVM. Chạy song song còn khiến hành vi truy cập `ArrayList` dùng chung không có bảo đảm thread-safe.
+**A.** `startsEmpty()` can fail if `savesOrder()` ran first and the list was not cleared. `savesOrder()` can also fail if leftover data exists from another run in the same JVM. Parallel runs also make unsynchronized `ArrayList` access non-thread-safe.
 
-**B.** Không. `@BeforeEach` xóa một danh sách `static` dùng chung có thể làm test này can thiệp vào test khác ngay giữa lúc kiểm tra. Nó tạo thêm biến động chứ không giải quyết quyền sở hữu dữ liệu.
+**B.** No. `@BeforeEach` clearing a shared `static` list can let one test wipe data mid-flight while another test is asserting. It adds new races instead of fixing data ownership.
 
-**C.** Cho mỗi test một `List<String>` hoặc một instance `OrderStore` mới trong fixture, khởi tạo đúng dữ liệu từng test. Nếu test phải dùng database, cung cấp phạm vi dữ liệu/transaction độc lập và xác nhận chiến lược cleanup.
+**C.** Give each test its own `List<String>` or a fresh `OrderStore` instance in its fixture, seeded with that test's exact data. If tests must use a database, provide isolated data/transaction scopes and verified cleanup.
 
-**D.** Ghi commit, CI run, JDK/OS, timezone/locale, log và assertion expected–actual, thứ tự test, chế độ chạy song song, dữ liệu ban đầu, tình trạng tài nguyên và kết quả chạy riêng/chạy cả suite. Chỉ sau khi so sánh các điều kiện đó mới có cơ sở khoanh vùng hạ tầng hay phụ thuộc chia sẻ.
+**D.** Record commit, CI run, JDK/OS, timezone/locale, logs and expected–actual assertions, test order, parallel mode, initial data, resource state, and solo vs. suite run outcomes. Only after comparing those conditions can you isolate infrastructure or shared dependencies.
 
-## Ghi nhớ
+## Key takeaways
 
-**Kiểm thử không ổn định là một tín hiệu cần điều tra, không phải một ngoại lệ nên được bỏ qua.** Nó có thể bắt nguồn từ test viết không xác định, dữ liệu hoặc hạ tầng thiếu cô lập, nhưng cũng có thể phát hiện **lỗi đồng thời hoặc quy tắc thật trong sản phẩm**.
+**A flaky test is a signal needing investigation, not an exception to ignore.** It may stem from non-deterministic tests, unisolated data or infrastructure, or it may expose **a real concurrency or business-rule defect in the product**.
 
-Để bằng chứng kiểm thử đáng tin cậy, hãy kiểm soát **thời gian, dữ liệu, thứ tự, tài nguyên và điểm hoàn thành của thao tác bất đồng bộ**; giữ **dấu vết của lần thất bại đầu tiên**; xác minh giả thuyết bằng phép thử có kiểm soát; và sửa đúng nguyên nhân. **Chạy lại để thấy xanh không đồng nghĩa đã chứng minh hệ thống đúng.**
+To keep test evidence trustworthy, control **time, data, ordering, resources, and async completion points**; preserve **traces of the first failure**; verify hypotheses through controlled experiments; and fix the true root cause. **Rerunning to see green does not mean you proved the system works.**

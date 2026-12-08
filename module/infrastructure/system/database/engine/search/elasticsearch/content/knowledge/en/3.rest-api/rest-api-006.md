@@ -1,32 +1,32 @@
-# Định dạng NDJSON trong Bulk API và Multi Search API
+# NDJSON Format in the Bulk API and Multi Search API
 
-## 1. Vì sao cần NDJSON khi làm việc với Elasticsearch?
+## 1. Why Is NDJSON Needed When Working with Elasticsearch?
 
-Trong chương **REST API** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, ta đã biết Elasticsearch cung cấp HTTP API để tạo chỉ mục, lưu document, tìm kiếm toàn văn và phân tích dữ liệu. Khi một ứng dụng cần **ghi nhiều document** hoặc **thực hiện nhiều truy vấn tìm kiếm** trong cùng một lần gửi HTTP, cách truyền một JSON object duy nhất không còn thuận tiện.
+In the **REST API** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, we saw that Elasticsearch exposes an HTTP API for indexing, storing documents, full-text search, and data analysis. When an application needs to **write multiple documents** or **execute multiple search queries** in a single HTTP request, passing one standalone JSON object is no longer convenient.
 
-Elasticsearch sử dụng **NDJSON (Newline Delimited JSON)** cho hai nhóm API quan trọng:
+Elasticsearch uses **NDJSON (Newline Delimited JSON)** for two important API groups:
 
-- **Bulk API (`_bulk`):** gửi nhiều thao tác ghi, cập nhật hoặc xóa document trong một HTTP request.
-- **Multi Search API (`_msearch`):** gửi nhiều truy vấn tìm kiếm độc lập trong một HTTP request, rồi nhận tập kết quả theo thứ tự tương ứng.
+- **Bulk API (`_bulk`):** sends multiple index, create, update, or delete document operations in one HTTP request.
+- **Multi Search API (`_msearch`):** sends multiple independent search queries in one HTTP request and receives results in matching order.
 
-NDJSON giúp phía máy chủ đọc request theo từng dòng và xử lý các cặp thông tin mà không nhất thiết phải dựng một cây JSON lớn cho toàn bộ payload. Đây là **định dạng truyền tải của request**, không phải kiểu dữ liệu của index hay một ngôn ngữ truy vấn mới.
+NDJSON lets the server read the request line by line and process pairs of entries without necessarily building one huge JSON parse tree for the entire payload. It is a **request transport format**, not an index data type or a new query language.
 
-Trong lộ trình học Elasticsearch, kiến thức NDJSON kết nối trực tiếp với các phần **mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search** và xử lý lỗi. Ví dụ, `_bulk` có thể đẩy hàng nghìn document để thực nghiệm indexing; `_msearch` có thể lấy danh sách kết quả, gợi ý và thống kê trong một lượt gọi từ giao diện tìm kiếm.
+In the Elasticsearch learning path, NDJSON knowledge connects directly to **mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search**, and error handling. For instance, `_bulk` can ingest thousands of documents to experiment with indexing; `_msearch` can fetch result lists, suggestions, and statistics in one round-trip from a search UI.
 
-### Mục tiêu sau bài học
+### Lesson Objectives
 
-1. Nhận biết chính xác cấu trúc NDJSON, điểm khác biệt với JSON array và yêu cầu xuống dòng cuối.
-2. Tạo được request `_bulk` gồm `index`, `create`, `update` và `delete` theo đúng số dòng.
-3. Tạo được request `_msearch` bằng các cặp **header/body**, kể cả khi header rỗng.
-4. Phân tích phản hồi và lỗi **theo từng thao tác** hoặc **từng truy vấn con**.
-5. Gửi tệp NDJSON an toàn qua `curl`, tránh lỗi encoding, xuống dòng hoặc mất byte trong quá trình truyền.
-6. Chọn cách chia lô, thử lại và giới hạn tài nguyên phù hợp với ứng dụng thực tế.
+1. Accurately recognize NDJSON structure, how it differs from a JSON array, and the trailing newline requirement.
+2. Construct `_bulk` requests containing `index`, `create`, `update`, and `delete` with the right line counts.
+3. Construct `_msearch` requests using **header/body** pairs, including empty headers.
+4. Analyze responses and errors **per operation** or **per sub-search**.
+5. Send NDJSON files safely via `curl`, avoiding encoding, newline, or byte-corruption bugs during transmission.
+6. Choose batch sizes, retry strategies, and resource limits suited to real applications.
 
-## 2. NDJSON là gì?
+## 2. What Is NDJSON?
 
-NDJSON là một chuỗi các giá trị JSON độc lập được ngăn cách bằng ký tự xuống dòng (newline). Trong hai API đang học, mỗi dòng nội dung cần là **một JSON object hợp lệ**, viết trên **một dòng vật lý**.
+NDJSON is a sequence of independent JSON values separated by newline characters. In these two APIs, each content line must be **one valid JSON object**, written on **one physical line**.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```ndjson
 {"id":101,"name":"Tai nghe Bluetooth"}
@@ -34,9 +34,9 @@ Ví dụ hợp lệ:
 {"id":103,"name":"Chuột không dây"}
 ```
 
-Đây là **ba JSON object**, mỗi object nằm riêng trên một dòng. Toàn bộ payload **không** phải một JSON array.
+These are **three JSON objects**, each on its own line. The entire payload is **not** a JSON array.
 
-Cấu trúc JSON array dưới đây là JSON hợp lệ, nhưng **không phải định dạng request** mà `_bulk` và `_msearch` yêu cầu:
+The JSON array below is valid JSON, yet **not the request format** required by `_bulk` and `_msearch`:
 
 ```json
 [
@@ -45,7 +45,7 @@ Cấu trúc JSON array dưới đây là JSON hợp lệ, nhưng **không phải
 ]
 ```
 
-Tương tự, JSON object bị chia thành nhiều dòng theo kiểu pretty-print sẽ làm hỏng ranh giới NDJSON:
+Likewise, a JSON object split across multiple lines via pretty-printing breaks NDJSON line boundaries:
 
 ```text
 {
@@ -54,53 +54,53 @@ Tương tự, JSON object bị chia thành nhiều dòng theo kiểu pretty-prin
 }
 ```
 
-Với NDJSON, bốn dòng trên không được gộp thành một object khi Elasticsearch đọc theo từng dòng; parser sẽ hiểu sai hoặc trả lỗi.
+With NDJSON, those four lines are not combined into one object when Elasticsearch reads line by line; the parser will misinterpret them or return an error.
 
-### 2.1. Quy tắc truyền tải cần nhớ
+### 2.1. Transmission Rules to Remember
 
-| Quy tắc | Giải thích |
+| Rule | Explanation |
 | --- | --- |
-| Mỗi dòng là một JSON object | Không đặt dấu phẩy giữa các dòng; không bọc toàn bộ trong `[ ]` |
-| Một object nằm trọn trên một dòng | Tránh pretty-print và xuống dòng thật bên trong object |
-| Dòng cuối **phải kết thúc bằng newline** | Cả Bulk và Multi Search yêu cầu kết thúc payload bằng `\n`; `\r\n` cũng được chấp nhận |
-| Dùng UTF-8 | Nên lưu tệp UTF-8 **không BOM**, nhất là khi có tiếng Việt |
-| Content-Type phù hợp | Gửi `Content-Type: application/x-ndjson`; các API cũng hỗ trợ `application/json` nhưng NDJSON rõ nghĩa hơn |
-| Giữ nguyên byte của tệp | Dùng `curl --data-binary @file.ndjson` thay cho cách gửi có thể thay đổi hoặc loại bỏ ký tự xuống dòng |
-| Không thêm dòng trống tùy tiện | Dòng trống có thể phá vỡ cặp action/source hoặc header/body |
+| Each line is one JSON object | Do not place commas between lines; do not wrap everything in `[ ]` |
+| One object fits entirely on one line | Avoid pretty-printing and literal newlines inside an object |
+| The final line **must end with a newline** | Both Bulk and Multi Search require the payload to terminate with `\n`; `\r\n` is also accepted |
+| Use UTF-8 | Save files as UTF-8 **without BOM**, especially with Vietnamese text |
+| Appropriate Content-Type | Send `Content-Type: application/x-ndjson`; APIs also accept `application/json`, though NDJSON is clearer |
+| Preserve exact file bytes | Use `curl --data-binary @file.ndjson` instead of flags that may alter or strip newlines |
+| Do not insert arbitrary blank lines | Blank lines can break action/source or header/body pairing |
 
-Một chuỗi JSON có thể biểu diễn ký tự xuống dòng **bên trong giá trị** bằng escape `\n`; escape này không làm tách dòng NDJSON. Ngược lại, ký tự xuống dòng vật lý bên trong dấu ngoặc kép sẽ làm JSON không hợp lệ.
+A JSON string can represent a newline **inside a value** using the `\n` escape sequence; this escape does not split an NDJSON line. By contrast, a literal newline inside double quotes makes the JSON invalid.
 
-### 2.2. Cách đọc một request NDJSON
+### 2.2. How an NDJSON Request Is Parsed
 
-Có thể hình dung việc phân tích request theo chuỗi dòng:
+You can visualize request parsing line by line:
 
 ```mermaid
 flowchart LR
-  A["HTTP request body"] --> B["Tách theo newline"]
-  B --> C["Parse JSON của từng dòng"]
-  C --> D{"API nào?"}
-  D -->|"Bulk"| E["Action metadata + dữ liệu thao tác"]
+  A["HTTP request body"] --> B["Split by newline"]
+  B --> C["Parse each line as JSON"]
+  C --> D{"Which API?"}
+  D -->|"Bulk"| E["Action metadata + operation data"]
   D -->|"Multi Search"| F["Search header + search body"]
-  E --> G["Xử lý các thao tác ghi"]
-  F --> H["Thực hiện các truy vấn tìm kiếm"]
+  E --> G["Process write operations"]
+  F --> H["Execute search queries"]
 ```
 
-Điểm khác nhau nằm ở **ngữ nghĩa các dòng**, không phải bản thân cú pháp JSON.
+The difference lies in the **semantics of the lines**, not the JSON syntax itself.
 
-## 3. Chuẩn bị môi trường thực hành
+## 3. Preparing the Lab Environment
 
-Các ví dụ giả định Elasticsearch đang chạy cục bộ tại `http://localhost:9200` và cho phép gọi HTTP trực tiếp (lab đã cấu hình phù hợp). Với môi trường bảo mật, hãy dùng **HTTPS và phương thức xác thực được cấp**; không nên tắt bảo mật chỉ để chạy ví dụ.
+Examples assume Elasticsearch is running locally at `http://localhost:9200` with direct HTTP allowed (a pre-configured lab). In secured environments, use **HTTPS and your assigned authentication method**; do not disable security just to run examples.
 
-Có thể dùng terminal Linux/macOS với `curl` hoặc Windows PowerShell với `curl.exe`. Trên Windows PowerShell 5.1, gọi `curl.exe` giúp tránh nhầm với alias `curl` dành cho `Invoke-WebRequest`.
+You can use a Linux/macOS terminal with `curl` or Windows PowerShell with `curl.exe`. On Windows PowerShell 5.1, calling `curl.exe` avoids colliding with the `curl` alias for `Invoke-WebRequest`.
 
-Kiểm tra kết nối:
+Verify connectivity:
 
 ```powershell
 curl.exe "http://localhost:9200/"
 curl.exe "http://localhost:9200/_cluster/health?pretty"
 ```
 
-Để có kết quả tìm kiếm và aggregation nhất quán với ví dụ, tạo index `products` trước:
+To ensure consistent search and aggregation results with the examples, create the `products` index first:
 
 ```http
 PUT /products
@@ -117,60 +117,60 @@ PUT /products
 }
 ```
 
-Ở đây `name` và `description` dùng `text` để tìm kiếm toàn văn; `category` dùng `keyword` cho lọc/aggregation; `price` và `stock` dùng kiểu số. Nếu index `products` đã tồn tại và mapping khác, hãy chọn một index thử nghiệm mới hoặc kiểm tra mapping trước khi thực hiện.
+Here, `name` and `description` use `text` for full-text search; `category` uses `keyword` for filtering/aggregations; `price` and `stock` use numeric types. If a `products` index already exists with a different mapping, pick a new test index or inspect its mapping before proceeding.
 
-Lệnh HTTP tương đương trên PowerShell:
+Equivalent HTTP command in PowerShell:
 
 ```powershell
 $indexJson = '{"mappings":{"properties":{"name":{"type":"text"},"description":{"type":"text"},"category":{"type":"keyword"},"price":{"type":"long"},"stock":{"type":"integer"}}}}'
 Invoke-RestMethod -Method Put -Uri "http://localhost:9200/products" -ContentType "application/json" -Body $indexJson
 ```
 
-Các đoạn `http` trong bài minh họa cú pháp REST API theo phong cách Kibana Dev Tools; các đoạn `powershell` và `bash` minh họa lệnh terminal.
+`http` blocks in this lesson illustrate REST API syntax in Kibana Dev Tools style; `powershell` and `bash` blocks show terminal commands.
 
-## 4. Bulk API: cách các dòng NDJSON biểu diễn thao tác ghi
+## 4. Bulk API: How NDJSON Lines Represent Write Operations
 
-Endpoint thường dùng:
+Common endpoint:
 
 ```http
 POST /_bulk
 ```
 
-Có thể chỉ định index mặc định trên đường dẫn:
+You can specify a default index in the path:
 
 ```http
 POST /products/_bulk
 ```
 
-Một request Bulk là chuỗi các **action**. Tùy loại action, Elasticsearch sẽ đọc thêm một dòng dữ liệu ngay sau dòng metadata.
+A Bulk request is a sequence of **actions**. Depending on the action type, Elasticsearch reads an additional data line immediately after the metadata line.
 
-| Action | Dòng thứ nhất | Dòng thứ hai | Ý nghĩa |
+| Action | First line | Second line | Meaning |
 | --- | --- | --- | --- |
-| `index` | `{"index":{"_index":"products","_id":"101"}}` | Toàn bộ `_source` document | Tạo mới hoặc thay thế document theo ID |
-| `create` | `{"create":{"_index":"products","_id":"102"}}` | Toàn bộ `_source` document | Chỉ tạo nếu ID chưa tồn tại; nếu trùng thường trả xung đột |
-| `update` | `{"update":{"_index":"products","_id":"101"}}` | Object có `doc`, `script`, `upsert`... | Cập nhật document hiện có theo yêu cầu cụ thể |
-| `delete` | `{"delete":{"_index":"products","_id":"102"}}` | **Không có** | Xóa document theo ID |
+| `index` | `{"index":{"_index":"products","_id":"101"}}` | Full document `_source` | Create or replace document by ID |
+| `create` | `{"create":{"_index":"products","_id":"102"}}` | Full document `_source` | Create only if ID does not exist; duplicates typically return conflict |
+| `update` | `{"update":{"_index":"products","_id":"101"}}` | Object with `doc`, `script`, `upsert`, etc. | Update existing document as specified |
+| `delete` | `{"delete":{"_index":"products","_id":"102"}}` | **None** | Delete document by ID |
 
-Lưu ý rằng `_index` là tên index chứa document, còn `_id` là định danh document. Khi đã dùng đường dẫn `/products/_bulk`, có thể bỏ `_index` ở từng metadata line nếu tất cả cùng gửi đến `products`.
+Note that `_index` is the index containing the document and `_id` is the document identifier. When using the `/products/_bulk` path, `_index` can be omitted from each metadata line if all actions target `products`.
 
-### 4.1. Sơ đồ số dòng Bulk
+### 4.1. Bulk Line Layout Diagram
 
 ```text
-Dòng 1: {"index":{...}}     ← action metadata
-Dòng 2: {"name":"...",...}  ← document source
-Dòng 3: {"update":{...}}    ← action metadata
-Dòng 4: {"doc":{...}}       ← update body
-Dòng 5: {"delete":{...}}    ← action metadata; không có dòng dữ liệu
-Dòng 6: {"create":{...}}    ← action metadata
-Dòng 7: {"name":"...",...}  ← document source
-Dòng cuối kết thúc bằng newline
+Line 1: {"index":{...}}     ← action metadata
+Line 2: {"name":"...",...}  ← document source
+Line 3: {"update":{...}}    ← action metadata
+Line 4: {"doc":{...}}       ← update body
+Line 5: {"delete":{...}}    ← action metadata; no data line
+Line 6: {"create":{...}}    ← action metadata
+Line 7: {"name":"...",...}  ← document source
+Final line ends with newline
 ```
 
-**Không thể suy ra số thao tác Bulk chỉ bằng cách chia đôi số dòng**, vì `delete` chỉ chiếm một dòng. Đây là khác biệt quan trọng so với `_msearch`.
+**You cannot deduce the number of Bulk operations merely by dividing the line count by two**, because `delete` occupies only one line. This is an important difference from `_msearch`.
 
-### 4.2. Ví dụ sai cần nhận biết
+### 4.2. Invalid Examples to Recognize
 
-Sai vì có dấu phẩy giữa hai object và bọc trong array:
+Invalid because there is a comma between objects and an outer array:
 
 ```json
 [
@@ -179,18 +179,18 @@ Sai vì có dấu phẩy giữa hai object và bọc trong array:
 ]
 ```
 
-Sai vì `delete` bị gắn thêm dòng dữ liệu:
+Invalid because `delete` has an extra data line attached:
 
 ```ndjson
 {"delete":{"_index":"products","_id":"101"}}
-{"name":"Dòng này không thuộc delete"}
+{"name":"This line does not belong to delete"}
 ```
 
-Elasticsearch sẽ cố diễn giải dòng thứ hai như action metadata tiếp theo, dẫn đến lỗi. Để tránh sai, cần lập danh sách action và tự kiểm tra từng cặp dòng trước khi gửi.
+Elasticsearch will attempt to parse the second line as the next action metadata, causing an error. To avoid mistakes, list your actions and check each line pair before sending.
 
-## 5. Thực hành: nạp document bằng Bulk API
+## 5. Hands-On: Loading Documents via the Bulk API
 
-Tạo tệp `bulk-products.ndjson` có **chính xác** nội dung dưới đây; đảm bảo có newline sau dấu `}` ở dòng cuối:
+Create a file `bulk-products.ndjson` with the **exact** content below; make sure there is a newline after the closing `}` on the last line:
 
 ```ndjson
 {"index":{"_index":"products","_id":"101"}}
@@ -201,11 +201,11 @@ Tạo tệp `bulk-products.ndjson` có **chính xác** nội dung dưới đây;
 {"name":"Tai nghe chụp tai","description":"Micro chống ồn, âm thanh rõ","category":"audio","price":990000,"stock":8}
 ```
 
-Payload này có **sáu dòng nội dung và ba action**: hai `index`, một `create`.
+This payload has **six content lines and three actions**: two `index` actions and one `create` action.
 
-### 5.1. Gửi file bằng cURL
+### 5.1. Sending the File with cURL
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 curl -sS \
@@ -214,19 +214,19 @@ curl -sS \
   'http://localhost:9200/_bulk?refresh=wait_for'
 ```
 
-Trên Windows PowerShell, để tránh khó khăn khi xuống dòng lệnh, có thể viết thành một dòng:
+On Windows PowerShell, to avoid line-continuation issues, write it on one line:
 
 ```powershell
 curl.exe -sS -H "Content-Type: application/x-ndjson" --data-binary "@bulk-products.ndjson" "http://localhost:9200/_bulk?refresh=wait_for"
 ```
 
-Dấu `@` trong đối số của `--data-binary` bảo cURL đọc nội dung từ tệp. Không dùng dạng gửi JSON string thông thường nếu nó làm thay đổi ranh giới các dòng.
+The `@` prefix in `--data-binary` instructs cURL to read content from the file. Do not use standard JSON string flags if they alter line boundaries.
 
-Tham số `refresh=wait_for` phục vụ **thực hành**: yêu cầu đợi refresh liên quan để những thao tác ghi hoàn tất có thể được nhìn thấy trong tìm kiếm. Đây không phải chỉ thị phải refresh ngay lập tức trong mọi trường hợp. Với tải nhập dữ liệu lớn, cần cân nhắc chính sách refresh để tránh giảm throughput.
+The `refresh=wait_for` parameter is for **hands-on practice**: it waits for a relevant refresh so completed writes become visible in search. It is not a directive to force an immediate refresh in every situation. For large ingestion workloads, evaluate refresh policies carefully to avoid hurting throughput.
 
-### 5.2. Phân tích phản hồi Bulk
+### 5.2. Analyzing the Bulk Response
 
-Phản hồi minh họa (rút gọn, các trường/thời gian thực tế có thể khác):
+Illustrative response (condensed; actual fields/timings may differ):
 
 ```json
 {
@@ -261,21 +261,21 @@ Phản hồi minh họa (rút gọn, các trường/thời gian thực tế có 
 }
 ```
 
-- `took` biểu diễn thời gian xử lý phía Elasticsearch theo đơn vị mili giây.
-- `errors` cho biết có ít nhất một action thất bại hay không; nếu `false` thì các action trong request đã không báo lỗi xử lý tương ứng.
-- `items` trả kết quả **theo đúng thứ tự action trong request**, giúp ánh xạ lỗi về document gốc.
-- Mỗi item có `status`, và nếu thất bại thường có thêm thông tin `error`.
+- `took` represents server-side Elasticsearch processing time in milliseconds.
+- `errors` indicates whether at least one action failed; if `false`, the actions in the request reported no processing errors.
+- `items` returns results **in the exact order of actions in the request**, making it easy to map errors back to source documents.
+- Each item includes `status`, and on failure typically includes `error` details.
 
-**Cực kỳ quan trọng:** HTTP request Bulk có thể trả mã HTTP thành công dù **một số thao tác bên trong thất bại**. Không được coi HTTP 200 là bằng chứng rằng mọi document đều được lưu; luôn đọc `errors` và kiểm tra từng phần tử `items` khi cần.
+**Critically important:** A Bulk HTTP request can return a successful HTTP status code even when **some internal operations fail**. Never treat HTTP 200 as proof that every document was saved; always read `errors` and inspect each element of `items` as needed.
 
-### 5.3. Kiểm tra document sau khi nạp
+### 5.3. Verifying Documents After Ingestion
 
 ```powershell
 curl.exe "http://localhost:9200/products/_count?pretty"
 curl.exe "http://localhost:9200/products/_search?q=category:audio&pretty"
 ```
 
-Nếu đây là index mới chỉ chứa ba document mẫu và cả ba action thành công, `_count` dự kiến là **3**, còn truy vấn `category:audio` phù hợp với hai sản phẩm `101` và `103`. Dùng Query DSL sẽ rõ ràng hơn khi phát triển ứng dụng:
+If this is a fresh index containing only the three sample documents and all three actions succeeded, `_count` is expected to be **3**, while the `category:audio` query matches the two products `101` and `103`. Using Query DSL is clearer when building applications:
 
 ```http
 GET /products/_search
@@ -288,9 +288,9 @@ GET /products/_search
 }
 ```
 
-## 6. Bulk update và delete: số dòng không còn cố định theo cặp
+## 6. Bulk Update and Delete: Line Count Is No Longer Always Paired
 
-Tạo tệp thứ hai có tên `bulk-changes.ndjson`:
+Create a second file named `bulk-changes.ndjson`:
 
 ```ndjson
 {"update":{"_index":"products","_id":"101"}}
@@ -298,9 +298,9 @@ Tạo tệp thứ hai có tên `bulk-changes.ndjson`:
 {"delete":{"_index":"products","_id":"102"}}
 ```
 
-Dòng 1 yêu cầu cập nhật document `101`; dòng 2 cung cấp phần dữ liệu muốn thay đổi, ở đây là `stock`. Dòng 3 xóa document `102` và **không có dòng kế tiếp dành cho delete**.
+Line 1 requests updating document `101`; line 2 supplies the fields to modify, here `stock`. Line 3 deletes document `102` and **has no subsequent line for delete**.
 
-Gửi request:
+Send the request:
 
 ```bash
 curl -sS -H 'Content-Type: application/x-ndjson' \
@@ -308,15 +308,15 @@ curl -sS -H 'Content-Type: application/x-ndjson' \
   'http://localhost:9200/_bulk?refresh=wait_for'
 ```
 
-Sau khi thành công, document `101` có `stock=10`; document `102` bị xóa; document `103` vẫn tồn tại. Nếu xóa một ID không có sẵn, item `delete` có thể trả `404/not_found`; ứng dụng cần phân biệt trường hợp này với lỗi hệ thống.
+Upon success, document `101` has `stock=10`, document `102` is deleted, and document `103` still exists. Deleting a non-existent ID can return `404/not_found` for that `delete` item; applications should distinguish that from system errors.
 
-Có thể dùng `script` trong body của `update` để thực hiện phép cập nhật như tăng số đếm. Tuy nhiên, lặp lại một phép tăng khi retry có thể làm tăng **hai lần**. Phải hiểu tính lặp lại của thao tác trước khi thiết kế logic thử lại.
+A `script` can be used inside an `update` body for operations like incrementing counters. However, repeating an increment on retry can increment **twice**. Understand operation repeatability before designing retry logic.
 
-## 7. Bulk không phải giao dịch toàn bộ: xử lý lỗi và thử lại
+## 7. Bulk Is Not an All-or-Nothing Transaction: Error Handling and Retries
 
-Một request Bulk được tối ưu để giảm chi phí nhiều lần gọi HTTP và phối hợp gửi các thao tác, nhưng **không bảo đảm atomicity cho toàn bộ request** theo kiểu “thành công tất cả hoặc rollback tất cả”. Một phần document có thể ghi thành công trong khi phần khác lỗi.
+A Bulk request is optimized to reduce HTTP round-trip overhead and coordinate dispatching operations, yet **it does not guarantee atomicity across the entire request** in an “all succeed or all roll back” sense. Part of a batch can succeed while other parts fail.
 
-Ví dụ phản hồi có lỗi ở một item:
+Example response with an item error:
 
 ```json
 {
@@ -345,70 +345,70 @@ Ví dụ phản hồi có lỗi ở một item:
 }
 ```
 
-Ví dụ này minh họa việc `create` trùng ID có thể thất bại dù thao tác `index` khác vẫn thành công. Thông báo thực tế và trường bổ sung phụ thuộc phiên bản Elasticsearch.
+This example shows how a duplicate-ID `create` can fail while another `index` operation succeeds. Exact messages and extra fields depend on the Elasticsearch version.
 
-### 7.1. Các mã trạng thái cần phân biệt
+### 7.1. Status Codes to Distinguish
 
-| Mã/hiện tượng | Ví dụ nguyên nhân | Cách xử lý thường gặp |
+| Code / symptom | Example cause | Typical handling |
 | --- | --- | --- |
-| `200`, `201` theo item | Cập nhật, xóa hoặc tạo thành công | Ghi nhận thành công theo item |
-| `400` | Mapping/type sai, document hoặc payload không hợp lệ | Sửa dữ liệu hay mapping; không retry vô hạn |
-| `404` | Update/delete document không có sẵn hoặc index không có | Kiểm tra yêu cầu nghiệp vụ và ID; phân biệt not-found với lỗi dịch vụ |
-| `409` | `create` trùng ID hoặc xung đột phiên bản | Kiểm tra trùng lặp, concurrency và chiến lược upsert/định danh |
-| `429` | Từ chối vì quá tải tài nguyên hoặc hàng đợi | Retry có giới hạn với exponential backoff và jitter |
-| `503` hoặc lỗi tạm thời | Node/shard chưa sẵn sàng, dịch vụ gián đoạn | Kiểm tra trạng thái cluster rồi retry có kiểm soát |
-| Request trả lỗi `413` | Payload vượt giới hạn HTTP request | Giảm kích thước lô |
-| Timeout hoặc mất kết nối | Chưa rõ thao tác đã được thực hiện hay chưa | Xác minh trạng thái, áp dụng chiến lược ghi idempotent trước khi thử lại |
+| `200`, `201` per item | Update, delete, or create succeeded | Record per-item success |
+| `400` | Wrong mapping/type, invalid document or payload | Fix data or mapping; do not retry indefinitely |
+| `404` | Updating/deleting non-existent document or missing index | Check business rules and ID; separate not-found from service error |
+| `409` | `create` duplicate ID or version conflict | Check duplicates, concurrency, and upsert/ID strategy |
+| `429` | Rejected due to resource overload or queue saturation | Bounded retry with exponential backoff and jitter |
+| `503` or transient error | Node/shard not ready, service disruption | Check cluster health, then perform controlled retry |
+| Request returns `413` | Payload exceeds HTTP request limit | Reduce batch size |
+| Timeout or dropped connection | Unclear whether operations executed | Verify state and apply idempotent write strategy before retrying |
 
-Lỗi mức request khác với lỗi mức item. Nếu HTTP request bị từ chối trước khi xử lý thì có thể không có `items`; nếu một số item lỗi sau khi xử lý thì cần đọc từng phần tử `items` để biết chính xác.
+Request-level errors differ from item-level errors. If the HTTP request is rejected before processing, `items` may be absent; if some items fail during processing, iterate `items` to identify the exact failures.
 
-### 7.2. Quy trình retry thực tế
+### 7.2. Practical Retry Workflow
 
-1. Gán cho mỗi action một định danh trong ứng dụng để tìm lại payload gốc và vị trí trong `items`.
-2. Đọc phản hồi; chỉ đưa các item cần thử lại vào lô mới, với action và source tương ứng.
-3. Phân loại lỗi **tạm thời** (như `429`, lỗi hạ tầng) và lỗi **cố định** (như mapping sai); đặt số lần retry tối đa, thời gian chờ tăng dần và ghi log.
-4. Với timeout không rõ đã ghi thành công hay chưa, phải xem xét **tính idempotent** của action. `index` cùng một `_id` và cùng dữ liệu có thể đưa `_source` về trạng thái giống nhau khi gửi lại, nhưng `create` có thể trả `409`; `update` bằng script tăng số có thể tạo tác dụng phụ thêm lần nữa.
-5. Đưa các item lỗi kéo dài vào luồng xử lý riêng (ví dụ dead-letter queue hoặc báo cáo nhập liệu), tránh làm mất dữ liệu hoặc chặn toàn bộ pipeline.
+1. Assign each action an application correlation key to map back to its original payload and position in `items`.
+2. Parse the response; enqueue only the retry-eligible items into a new batch with their corresponding action and source.
+3. Separate **transient** errors (like `429`, infrastructure errors) from **permanent** errors (like invalid mappings); enforce max retry limits, increasing delays, and logging.
+4. For timeouts where write completion is uncertain, evaluate action **idempotency**. Re-sending `index` with the same `_id` and data converges `_source` to the same state, whereas `create` may return `409`, and a script `update` incrementing a value may apply a second side effect.
+5. Route persistently failing items to a separate stream (such as a dead-letter queue or ingestion report) to avoid losing data or blocking the entire pipeline.
 
-**Không retry toàn bộ Bulk một cách mù quáng** sau khi đã thấy lỗi một phần. Đặc biệt, hãy lưu ý thao tác update theo script, xung đột phiên bản và các thay đổi đồng thời từ ứng dụng khác.
+**Never blindly retry an entire Bulk batch** after seeing partial errors. Pay particular attention to scripted updates, version conflicts, and concurrent modifications from other applications.
 
-### 7.3. Chọn kích thước lô
+### 7.3. Choosing Batch Size
 
-Không có một số lượng document “đúng cho mọi hệ thống”. Một lô quá nhỏ tăng overhead HTTP; một lô quá lớn tiêu tốn bộ nhớ, tăng độ trễ, làm khó retry và có thể vượt giới hạn kích thước request. Nên bắt đầu với lô vừa phải, đo cả **số document**, **số byte**, throughput indexing, CPU/heap, thời gian phản hồi và tỷ lệ `429`, rồi điều chỉnh.
+There is no single document count “right for every system.” Too small a batch increases HTTP overhead; too large a batch consumes excessive memory, increases latency, complicates retries, and risks exceeding request size limits. Start with a moderate batch size and measure **document count**, **byte size**, indexing throughput, CPU/heap, latency, and `429` rates, then tune accordingly.
 
-Việc chạy nhiều Bulk request đồng thời có thể cải thiện throughput cho đến khi cluster bị bão hòa. Luôn áp dụng **backpressure**, giới hạn số request đồng thời và quan sát trạng thái shard/heap. Nếu dùng Java Elasticsearch Client hay Spring Data Elasticsearch để nạp dữ liệu, vẫn phải kiểm tra phản hồi từng item và thiết kế retry với cùng nguyên tắc.
+Running multiple concurrent Bulk requests can improve throughput until the cluster saturates. Always apply **backpressure**, bound concurrency, and watch shard and heap metrics. Even when using the Java Elasticsearch Client or Spring Data Elasticsearch for ingestion, inspect per-item responses and apply the same retry principles.
 
-## 8. Multi Search API: một request chứa nhiều truy vấn độc lập
+## 8. Multi Search API: One Request Containing Multiple Independent Queries
 
-Bulk xử lý **thao tác ghi**; Multi Search (msearch) xử lý **truy vấn đọc**. Đây là khác biệt quan trọng về mục đích, dù cả hai đều dùng NDJSON.
+Bulk handles **write operations**; Multi Search (`msearch`) handles **read queries**. That is the key distinction in purpose, even though both use NDJSON.
 
-Endpoint phổ biến:
+Common endpoint:
 
 ```http
 POST /_msearch
 ```
 
-Hoặc đặt index mặc định ở path:
+Or specify a default index in the path:
 
 ```http
 POST /products/_msearch
 ```
 
-Msearch đọc **các cặp hai dòng**:
+Msearch reads **two-line pairs**:
 
-1. **Header line:** một JSON object mô tả ngữ cảnh truy vấn, ví dụ `{"index":"products"}`; nếu index mặc định đã được cung cấp trên path, có thể dùng header rỗng `{}`.
-2. **Body line:** một JSON object chứa search request body, tức là Query DSL, `size`, `sort`, `aggs` và các trường hợp lệ khác của search body.
+1. **Header line:** a JSON object describing query context, e.g., `{"index":"products"}`; if a default index is already provided in the path, an empty header `{}` can be used.
+2. **Body line:** a JSON object containing the search request body—Query DSL, `size`, `sort`, `aggs`, and other valid search body fields.
 
 ```text
-Dòng 1: {"index":"products"}     ← header tìm kiếm 1
-Dòng 2: {"query":{...}}           ← body tìm kiếm 1
-Dòng 3: {"index":"products"}     ← header tìm kiếm 2
-Dòng 4: {"query":{...}}           ← body tìm kiếm 2
+Line 1: {"index":"products"}     ← search 1 header
+Line 2: {"query":{...}}           ← search 1 body
+Line 3: {"index":"products"}     ← search 2 header
+Line 4: {"query":{...}}           ← search 2 body
 ...
-Dòng cuối kết thúc bằng newline
+Final line ends with newline
 ```
 
-Nếu không cần tùy chọn header riêng và path đã cho biết index, **vẫn phải giữ dòng header**:
+If no custom header options are needed and the path already specifies the index, **you must still keep the header line**:
 
 ```ndjson
 {}
@@ -417,23 +417,23 @@ Nếu không cần tùy chọn header riêng và path đã cho biết index, **v
 {"query":{"term":{"category":"audio"}}}
 ```
 
-Dòng `{}` rỗng về thuộc tính nhưng **không được xóa**: thiếu nó sẽ lệch toàn bộ cách ghép cặp.
+The `{}` line has no properties, yet **must not be omitted**: omitting it shifts and breaks every pair alignment.
 
-### 8.1. Header và body không phải cùng một JSON object
+### 8.1. Header and Body Are Separate JSON Objects
 
-| Nơi đặt tham số | Ví dụ | Ý nghĩa |
+| Where parameter goes | Example | Meaning |
 | --- | --- | --- |
-| Header | `{"index":"products"}` | Chọn index cho truy vấn tương ứng |
-| Header | `{"index":"products","search_type":"query_then_fetch"}` | Cấu hình một số tùy chọn thực thi search |
-| Body | `{"query":{"match":{"name":"tai nghe"}}}` | Truy vấn toàn văn |
-| Body | `{"size":0,"aggs":{"by_category":{"terms":{"field":"category"}}}}` | Trả aggregation mà không cần hits |
-| Body | `{"sort":[{"price":"asc"}],"size":5}` | Sắp xếp và giới hạn kết quả |
+| Header | `{"index":"products"}` | Selects the index for that query |
+| Header | `{"index":"products","search_type":"query_then_fetch"}` | Configures certain search execution options |
+| Body | `{"query":{"match":{"name":"tai nghe"}}}` | Full-text query |
+| Body | `{"size":0,"aggs":{"by_category":{"terms":{"field":"category"}}}}` | Returns aggregations without hits |
+| Body | `{"sort":[{"price":"asc"}],"size":5}` | Sorts and limits results |
 
-Không đặt toàn bộ các truy vấn dưới khóa `searches` trong một JSON object, và không đặt `index` như một trường tùy ý bên trong phần `query`. Elasticsearch diễn giải từng header trước khi xử lý body đi kèm.
+Do not nest all queries under a `searches` key inside one JSON object, and do not place `index` as an arbitrary field inside `query`. Elasticsearch parses each header before processing its accompanying body.
 
-## 9. Thực hành: hai truy vấn trong một Multi Search request
+## 9. Hands-On: Two Queries in One Multi Search Request
 
-Giả sử `products` đã được nạp từ mục Bulk và không còn document `102` sau ví dụ cập nhật/xóa. Tạo tệp `product-searches.ndjson` chứa bốn dòng sau:
+Assume `products` was loaded from the Bulk section and document `102` was removed in the update/delete example. Create `product-searches.ndjson` with these four lines:
 
 ```ndjson
 {"index":"products"}
@@ -442,11 +442,11 @@ Giả sử `products` đã được nạp từ mục Bulk và không còn docume
 {"query":{"bool":{"filter":[{"term":{"category":"audio"}},{"range":{"price":{"lte":2000000}}}]}},"size":0,"aggs":{"avg_audio_price":{"avg":{"field":"price"}}}}
 ```
 
-**Truy vấn 1** tìm toàn văn “tai nghe” trên `name` và trả tối đa năm hits. Elasticsearch sẽ dùng analyzer phù hợp với mapping để xử lý trường `text`; xếp hạng phụ thuộc nội dung và cấu hình relevance scoring.
+**Query 1** performs a full-text search for “tai nghe” on `name` and returns up to five hits. Elasticsearch applies the analyzer configured by the mapping for the `text` field; ranking depends on content and relevance scoring configuration.
 
-**Truy vấn 2** lấy các document thuộc danh mục `audio` và có giá không quá 2.000.000, sau đó tính giá trung bình qua `avg` aggregation. `size:0` bỏ qua danh sách hits nhưng vẫn cho phép trả kết quả tổng hợp. Vì `category` có mapping `keyword`, dùng `term` cho giá trị chính xác.
+**Query 2** selects documents in category `audio` priced at most 2,000,000, then computes the average price via an `avg` aggregation. `size:0` omits hit lists while still returning aggregate results. Because `category` is mapped as `keyword`, `term` is used for exact matching.
 
-Gửi request:
+Send the request:
 
 ```bash
 curl -sS \
@@ -455,17 +455,17 @@ curl -sS \
   'http://localhost:9200/_msearch'
 ```
 
-Hoặc trên PowerShell:
+Or in PowerShell:
 
 ```powershell
 curl.exe -sS -H "Content-Type: application/x-ndjson" --data-binary "@product-searches.ndjson" "http://localhost:9200/_msearch"
 ```
 
-### 9.1. Đọc phản hồi theo thứ tự
+### 9.1. Reading Responses in Order
 
-Msearch trả một object có trường `responses` là array. Mỗi phần tử tương ứng **theo thứ tự gửi** với một cặp header/body; request thứ nhất ở `responses[0]`, request thứ hai ở `responses[1]`.
+Msearch returns an object with a `responses` array. Each element corresponds **in submission order** to one header/body pair; the first request is `responses[0]`, and the second is `responses[1]`.
 
-Ví dụ minh họa được rút gọn để làm rõ cấu trúc, không phải phản hồi Elasticsearch nguyên văn:
+Illustrative example condensed for structural clarity, not verbatim Elasticsearch output:
 
 ```json
 {
@@ -490,20 +490,20 @@ Ví dụ minh họa được rút gọn để làm rõ cấu trúc, không phả
 }
 ```
 
-Nếu index chỉ có hai sản phẩm `audio` như ví dụ và giá chưa thay đổi, giá trung bình là **(1.490.000 + 990.000) / 2 = 1.240.000**. Thứ tự hits của truy vấn toàn văn có thể thay đổi theo điểm relevance, nên không nên hard-code thứ tự ID.
+If the index contains only the two `audio` products from the example with unchanged prices, the average price is **(1,490,000 + 990,000) / 2 = 1,240,000**. Hit ordering in full-text queries can vary by relevance score, so never hardcode ID order.
 
-### 9.2. Tại sao Msearch khác một truy vấn `bool`?
+### 9.2. How Is Msearch Different from a `bool` Query?
 
-- Một truy vấn `bool` tạo **một** tập kết quả theo tổ hợp các điều kiện; các điều kiện đóng góp vào một quá trình lọc/xếp hạng.
-- Một request `_msearch` tạo **nhiều** truy vấn độc lập với cấu hình, filter, sort và aggregations riêng; phản hồi có nhiều kết quả riêng.
-- Ví dụ giao diện thương mại điện tử: truy vấn A lấy 10 sản phẩm khớp từ khóa; truy vấn B lấy sản phẩm mới; truy vấn C trả phân bố sản phẩm theo thương hiệu. Msearch gom chúng trong một lần trao đổi HTTP.
-- Msearch có thể tiết kiệm overhead của nhiều lần request, nhưng không khiến mọi truy vấn trở nên rẻ hơn. Các truy vấn nặng vẫn tốn tài nguyên và có thể chạy đồng thời tùy thiết lập/hạn mức của cluster.
+- A `bool` query produces **one** result set by combining clauses; clauses contribute to a single filtering/ranking pass.
+- An `_msearch` request executes **multiple** independent queries with their own configurations, filters, sorts, and aggregations; the response contains multiple separate results.
+- E-commerce example: Query A retrieves 10 products matching keywords; Query B fetches newest products; Query C returns brand counts. Msearch batches them in one HTTP round-trip.
+- Msearch can save HTTP request overhead, but does not make individual queries cheaper. Expensive queries still consume resources and may execute concurrently subject to cluster settings/quotas.
 
-## 10. Lỗi Multi Search và tính độc lập của các truy vấn
+## 10. Multi Search Errors and Query Independence
 
-Giống Bulk, không nên chỉ dựa vào mã HTTP bên ngoài để kết luận mọi truy vấn con đã thành công. Một truy vấn có thể lỗi do index không tồn tại, field hoặc cú pháp truy vấn không hợp lệ, thiếu tài nguyên hoặc timeout, trong khi truy vấn khác thành công.
+Just like Bulk, do not rely solely on the outer HTTP status code to assume every sub-query succeeded. One query can fail due to a missing index, invalid field or query syntax, resource exhaustion, or timeout while another succeeds.
 
-Ví dụ **minh họa cấu trúc** phản hồi có một truy vấn lỗi:
+Illustrative **structural example** of a response containing one failed query:
 
 ```json
 {
@@ -523,39 +523,39 @@ Ví dụ **minh họa cấu trúc** phản hồi có một truy vấn lỗi:
 }
 ```
 
-Trong thực tế, đối tượng lỗi có thể chứa các trường khác. Khi xử lý phản hồi:
+In reality, the error object may include additional fields. When processing responses:
 
-1. Đánh số truy vấn từ lúc xây payload, lưu loại truy vấn hoặc mục tiêu UI tương ứng.
-2. Duyệt từng phần tử `responses[i]` và kiểm tra `status`/`error` theo từng truy vấn.
-3. Hiển thị dữ liệu thành công ở phần giao diện tương ứng; lỗi của một ô thống kê không nhất thiết làm hỏng toàn bộ danh sách kết quả.
-4. Với lỗi tạm thời, retry có kiểm soát; với lỗi cấu hình hoặc syntax, sửa truy vấn.
-5. Không suy luận rằng mọi kết quả đều đến từ **một snapshot giao dịch đồng nhất** khi dữ liệu liên tục thay đổi. Msearch nhóm request qua HTTP, không biến nhiều phép đọc thành một giao dịch ACID.
+1. Index each query when assembling the payload, tracking its query type or target UI widget.
+2. Iterate `responses[i]` and inspect `status`/`error` for every query.
+3. Render successful data in corresponding UI sections; one failed stat widget need not break the entire results page.
+4. For transient errors, apply controlled retries; for config or syntax errors, fix the query.
+5. Do not assume all results come from **a single consistent transactional snapshot** when data is continuously changing. Msearch batches requests over HTTP; it does not turn multiple reads into an ACID transaction.
 
-Nếu ứng dụng yêu cầu tính nhất quán thời điểm giữa nhiều truy vấn, hãy nghiên cứu các cơ chế phù hợp như point-in-time khi được API hỗ trợ, cách quản lý làm mới index và quy tắc nghiệp vụ. Đừng xem một request Msearch là đủ để bảo đảm đồng nhất tuyệt đối.
+If an application requires point-in-time consistency across multiple queries, evaluate mechanisms such as point-in-time APIs where supported, refresh management, and business rules. Never assume a single Msearch call guarantees strict cross-query snapshot isolation.
 
-## 11. So sánh nhanh Bulk và Multi Search
+## 11. Quick Comparison: Bulk vs. Multi Search
 
-| Tiêu chí | Bulk API (`_bulk`) | Multi Search API (`_msearch`) |
+| Criterion | Bulk API (`_bulk`) | Multi Search API (`_msearch`) |
 | --- | --- | --- |
-| Mục tiêu | Ghi, cập nhật, xóa nhiều document | Thực hiện nhiều truy vấn tìm kiếm |
-| Loại thao tác | `index`, `create`, `update`, `delete` | Nhiều search body chứa Query DSL/aggregation |
-| Cấu trúc dòng | Action metadata; thêm source/body trừ `delete` | Luôn là cặp header + body |
-| Dòng trống header | Không có khái niệm tương tự | Có thể dùng `{}` làm header |
-| Kết quả chính | `items` và `errors` | `responses` |
-| Điều cần kiểm tra | `status`/`error` của **từng action** | `status`/`error` của **từng search** |
-| Tính toàn bộ | Không atomic cho toàn lô | Không có snapshot giao dịch chung chỉ vì gọi cùng request |
-| Tối ưu | Giảm overhead nạp dữ liệu, tăng throughput có kiểm soát | Giảm overhead nhiều lời gọi tìm kiếm |
-| Sai lầm thường gặp | Quên source line, thêm source sau `delete`, retry cả lô mù quáng | Quên header `{}`, ghép sai dòng, coi mọi subsearch đều thành công |
+| Goal | Write, update, delete multiple documents | Execute multiple search queries |
+| Operation types | `index`, `create`, `update`, `delete` | Multiple search bodies with Query DSL/aggregations |
+| Line structure | Action metadata; followed by source/body except for `delete` | Always header + body pairs |
+| Empty header line | No equivalent concept | `{}` can serve as an empty header |
+| Main result fields | `items` and `errors` | `responses` |
+| What to check | `status`/`error` of **each action** | `status`/`error` of **each search** |
+| Atomicity | Not atomic across the batch | No shared transactional snapshot merely from batching |
+| Optimization | Reduces ingestion overhead, boosts throughput with control | Reduces overhead of multiple search calls |
+| Common pitfalls | Missing source line, adding source after `delete`, retrying entire batch blindly | Forgetting `{}` header, misaligned lines, assuming every sub-search succeeded |
 
-Cả hai API đều cần **dòng cuối kết thúc bằng newline** và đều thường dùng `Content-Type: application/x-ndjson`.
+Both APIs require **the final line to end with a newline** and commonly use `Content-Type: application/x-ndjson`.
 
-## 12. Những lỗi thường gặp khi tạo và gửi NDJSON
+## 12. Common Mistakes When Creating and Sending NDJSON
 
-### 12.1. Thiếu newline cuối tệp
+### 12.1. Missing Trailing Newline
 
-Editor có thể lưu đoạn text cuối mà không thêm `\n`. Một số request sẽ bị Elasticsearch từ chối với thông báo liên quan tới phần kết thúc NDJSON. Hãy bật tùy chọn “insert final newline” trong editor và kiểm tra byte cuối.
+Editors may save the final line without adding `\n`. Requests may be rejected by Elasticsearch with errors referencing the end of NDJSON input. Enable “insert final newline” in your editor and verify the last byte.
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 $path = (Resolve-Path ".\bulk-products.ndjson").Path
@@ -563,17 +563,17 @@ $bytes = [System.IO.File]::ReadAllBytes($path)
 ($bytes.Length -gt 0) -and ($bytes[$bytes.Length - 1] -eq 10)
 ```
 
-Kết quả `True` nghĩa là byte cuối là LF (mã 10). Nếu file dùng CRLF, byte cuối vẫn là LF. Kiểm tra này **chỉ kiểm tra newline cuối**, chưa xác minh toàn bộ payload có đúng cú pháp.
+Returning `True` means the final byte is LF (code 10). If the file uses CRLF, the last byte is still LF. This check **only verifies the trailing newline**; it does not validate syntax across the entire payload.
 
-### 12.2. File lưu bằng UTF-8 có BOM hoặc encoding khác
+### 12.2. Saving Files with UTF-8 BOM or Wrong Encoding
 
-Với tiếng Việt, nên lưu NDJSON ở **UTF-8 không BOM**. BOM ở đầu tệp có thể khiến dòng JSON đầu tiên không được parser nhận như mong đợi. Chú ý rằng Windows PowerShell 5.1 và PowerShell phiên bản mới có cách mặc định hóa encoding khác nhau khi ghi tệp. Nếu tạo file bằng editor, nên kiểm tra định dạng mã hóa ở thanh trạng thái và lưu lại theo UTF-8 không BOM.
+With Vietnamese text, save NDJSON as **UTF-8 without BOM**. A leading BOM can prevent the parser from recognizing the first JSON line as expected. Note that Windows PowerShell 5.1 and newer PowerShell versions have different default file-writing encodings. When editing files in an IDE/editor, check the encoding indicator in the status bar and save as UTF-8 without BOM.
 
-### 12.3. Dùng pretty-print hoặc serialization sai
+### 12.3. Pretty-Printing or Incorrect Serialization
 
-Ví dụ, trình serializer tạo JSON có thụt dòng thì khi dùng cho NDJSON, một object có thể chiếm nhiều dòng. Cần serialize **từng object** thành **một dòng JSON compact**, nối các dòng bằng `\n` và thêm `\n` ở cuối payload.
+If a serializer formats JSON with indentation, an object spans multiple lines in NDJSON. Serialize **each object** as **one compact JSON line**, join lines with `\n`, and append a trailing `\n`.
 
-Pseudo-code xây một Msearch payload:
+Pseudocode to build an Msearch payload:
 
 ```text
 lines = []
@@ -583,11 +583,11 @@ for each search:
 payload = join(lines, "\n") + "\n"
 ```
 
-Đối với Bulk, thuật toán cần phân biệt action có source/body hay không; không áp dụng quy tắc cố định “mỗi action luôn có hai dòng”.
+For Bulk, the algorithm must check whether each action takes a source/body line; never assume a fixed rule of “every action is always two lines.”
 
-### 12.4. Dùng `-d @file` thay cho `--data-binary @file`
+### 12.4. Using `-d @file` Instead of `--data-binary @file`
 
-Khi đọc file gửi lên Elasticsearch, dùng `--data-binary` để giữ nguyên nội dung, bao gồm ký tự xuống dòng:
+When sending files to Elasticsearch, use `--data-binary` to preserve exact content including newlines:
 
 ```bash
 curl -H 'Content-Type: application/x-ndjson' \
@@ -595,13 +595,13 @@ curl -H 'Content-Type: application/x-ndjson' \
   'http://localhost:9200/_bulk'
 ```
 
-Các cách gửi dữ liệu dạng form hoặc text có thể làm thay đổi byte payload. Việc có Content-Type đúng **không sửa được** một payload đã bị thay đổi ký tự phân tách.
+Form or text data flags can strip or alter payload bytes. Having the right Content-Type **cannot fix** a payload whose delimiter characters were corrupted.
 
-### 12.5. Không khớp số dòng header/body của Msearch
+### 12.5. Mismatched Header/Body Line Counts in Msearch
 
-Với `_msearch`, mỗi truy vấn cần hai dòng. Có thể kiểm tra sơ bộ số dòng nội dung sau khi loại bỏ newline kết thúc: số dòng phải chẵn và mỗi dòng phải là object JSON hợp lệ. Với `_bulk`, đếm dòng chẵn/lẻ **không đủ**, do `delete` chỉ có một dòng.
+For `_msearch`, each query requires two lines. A quick sanity check after stripping the trailing newline is that the line count must be even and every line must be a valid JSON object. For `_bulk`, checking even/odd line counts is **insufficient** because `delete` has only one line.
 
-Trên PowerShell, kiểm tra định dạng JSON từng dòng trong tệp thử nghiệm:
+In PowerShell, validate JSON format line by line in a test file:
 
 ```powershell
 $path = (Resolve-Path ".\product-searches.ndjson").Path
@@ -610,33 +610,33 @@ $lines.Count % 2 -eq 0
 foreach ($line in $lines) { $null = $line | ConvertFrom-Json }
 ```
 
-Kiểm tra này chưa xác minh header có đúng thuộc tính hay body chứa Query DSL hợp lệ; đó là việc của các bước validation khác và phản hồi Elasticsearch.
+This check does not validate whether headers contain valid properties or bodies contain valid Query DSL; that is handled by separate validation and Elasticsearch's response.
 
-### 12.6. Payload quá lớn hoặc có quá nhiều tìm kiếm đồng thời
+### 12.6. Oversized Payloads or Excessive Concurrent Searches
 
-Mỗi request đều tiêu thụ tài nguyên ở coordinator và các shard liên quan. Bulk quá lớn có thể bị từ chối hoặc tạo áp lực heap; Multi Search chứa nhiều truy vấn đắt đỏ cũng có thể gây hàng đợi và timeout. Đo hiệu năng với dữ liệu thực, giới hạn đồng thời và không coi gộp nhiều thao tác vào một HTTP request là biện pháp tối ưu mặc định trong mọi tình huống.
+Every request consumes resources on the coordinating node and involved shards. Oversized Bulk requests can be rejected or create heap pressure; Multi Search requests packed with expensive queries can cause queuing and timeouts. Benchmark on realistic data, bound concurrency, and do not treat batching as an unconditional default optimization in every scenario.
 
-## 13. Áp dụng trong Java và Spring Data Elasticsearch
+## 13. Applying in Java and Spring Data Elasticsearch
 
-Ở tầng ứng dụng, thông thường bạn không cần ghép NDJSON thủ công nếu **client đang dùng đã hỗ trợ Bulk/Msearch**. Java API Client có các builder/request type cho bulk và msearch; Spring Data Elasticsearch cũng có các API thao tác document, tìm kiếm và thực hiện bulk theo khả năng phiên bản. Nên kiểm tra API phù hợp với phiên bản thư viện và Elasticsearch server.
+At the application layer, you generally do not need to assemble raw NDJSON manually when **your client supports Bulk/Msearch**. The Java API Client provides builders and request types for bulk and msearch; Spring Data Elasticsearch also provides document, search, and bulk APIs depending on the version. Always verify the exact API for your library and Elasticsearch server versions.
 
-Dù client tự serialize, các nguyên tắc vẫn giữ nguyên:
+Even when the client handles serialization, the core principles remain:
 
-- `Bulk`: phân chia batch theo số thao tác và kích thước byte; theo dõi lỗi item, retry an toàn và đảm bảo định danh document.
-- `Msearch`: ánh xạ vị trí kết quả với từng truy vấn ban đầu; kiểm tra lỗi trên mỗi response và giới hạn các truy vấn nặng.
-- `Mapping`: chuẩn hóa kiểu trường từ đầu để bulk không thất bại vì sai kiểu và để tìm kiếm/aggregation trả kết quả đúng.
-- `Analyzer và relevance scoring`: quyết định cách `match` phân tích từ khóa và xếp hạng hits; NDJSON chỉ bao bọc search body.
-- `Vector search`: nếu phiên bản Elasticsearch và mapping hỗ trợ, có thể đặt truy vấn vector/kNN hợp lệ trong từng search body của Msearch. Các giới hạn và cú pháp phải được đối chiếu với client/server thực tế.
+- `Bulk`: size batches by operation count and byte size; inspect item errors, retry safely, and enforce deterministic document IDs.
+- `Msearch`: map result positions back to original queries; check errors on every response and bound heavy queries.
+- `Mapping`: standardize field types up front so bulk ingestion does not fail on type mismatches and searches/aggregations behave correctly.
+- `Analyzers and relevance scoring`: govern how `match` tokenizes keywords and scores hits; NDJSON merely wraps each search body.
+- `Vector search`: if your Elasticsearch version and mapping support it, valid vector/kNN queries can be placed inside individual Msearch search bodies. Verify limits and syntax against your actual client/server.
 
-**Lưu ý bảo mật:** Không chèn API key, mật khẩu, thông tin cá nhân hay document nhạy cảm vào ví dụ công khai, log toàn bộ request hoặc repository. Khi chạy thật, bảo vệ kết nối HTTP bằng HTTPS và cấp quyền truy cập tối thiểu cho tài khoản ghi/tìm kiếm.
+**Security note:** Do not embed API keys, passwords, personal data, or sensitive documents in public examples, full request logs, or repositories. In production, protect HTTP connections with HTTPS and grant least-privilege access to write/search accounts.
 
-## 14. Bài tập thực hành và tiêu chí tự kiểm tra
+## 14. Practice Exercises and Self-Check Criteria
 
-**Bài tập A — Bulk có nhiều loại action.** Từ index `products`, tạo một NDJSON request lần lượt: tạo document `104`, cập nhật `stock` của `101` và xóa `103`. Đếm số dòng nội dung cần có và giải thích vì sao không nhất thiết là sáu dòng. Sau khi chạy, xem `errors` và từng `items` để khẳng định thao tác nào thành công.
+**Exercise A — Bulk with Mixed Action Types.** Using the `products` index, create an NDJSON request to: create document `104`, update `stock` of `101`, and delete `103`. Count the required content lines and explain why it is not necessarily six lines. After executing, inspect `errors` and each element of `items` to confirm which actions succeeded.
 
-**Bài tập B — Msearch cho trang danh mục.** Tạo tệp gồm ba cặp header/body để lấy: (1) năm sản phẩm phù hợp với cụm “tai nghe”; (2) sản phẩm `category=audio` được sắp theo `price` tăng dần; (3) số sản phẩm theo `category` bằng `terms` aggregation. Xác minh rằng `responses` có ba phần tử, mỗi phần tử ứng với một truy vấn gốc.
+**Exercise B — Msearch for a Category Page.** Create a file with three header/body pairs to retrieve: (1) five products matching “tai nghe”; (2) `category=audio` products sorted by ascending `price`; (3) product counts per `category` using a `terms` aggregation. Verify that `responses` has three elements, each matching its original query.
 
-**Bài tập C — Tìm lỗi NDJSON.** Cho payload sau, hãy chỉ ra những điểm khiến nó không chạy đúng:
+**Exercise C — Spot the NDJSON Bugs.** Given the following payload, identify everything preventing it from running properly:
 
 ```text
 {"index":{"_id":"105"}}
@@ -645,20 +645,20 @@ Dù client tự serialize, các nguyên tắc vẫn giữ nguyên:
   "price":350000
 }
 {"delete":{"_id":"104"}}
-{"name":"Dòng dư"}
+{"name":"Extra line"}
 ```
 
-Gợi ý: có object bị pretty-print, body của action `delete` không được xuất hiện; cần có index mặc định trên đường dẫn nếu metadata không chỉ định `_index` và phải có newline cuối.
+Hint: one object is pretty-printed, a body line must not follow a `delete` action, a default index must be supplied in the path if metadata omits `_index`, and a trailing newline is required.
 
-**Bài tập D — Retry.** Tưởng tượng lô Bulk có 50 action: 47 thành công, 2 bị `429`, 1 bị `400` do sai kiểu `price`. Hãy mô tả cách giữ liên kết giữa action và lỗi, action nào có thể thử lại, action nào phải đưa sang luồng sửa dữ liệu, và vì sao không nên gửi lại toàn bộ 50 thao tác.
+**Exercise D — Retries.** Imagine a Bulk batch of 50 actions: 47 succeed, 2 return `429`, and 1 returns `400` due to an invalid `price` type. Describe how to maintain the link between actions and errors, which actions can be retried, which must be routed to a data-correction pipeline, and why you should not resend all 50 operations.
 
-### Câu hỏi ghi nhớ
+### Review Questions
 
-1. Tại sao `_bulk` và `_msearch` dùng NDJSON mà không dùng một JSON array thông thường?
-2. Tại sao `delete` trong Bulk chỉ có một dòng, còn một truy vấn trong Msearch luôn có hai dòng?
-3. Tại sao phải dùng `--data-binary` khi truyền tệp NDJSON bằng cURL?
-4. Tại sao HTTP 200 không đủ để kết luận mọi thao tác Bulk hoặc mọi truy vấn Msearch đều thành công?
-5. Khi nào `create` có thể thất bại nếu gửi lại cùng payload, dù `index` với cùng `_id` có thể ghi đè?
-6. Gộp ba truy vấn tìm kiếm trong một `_msearch` có giúp chúng đọc cùng một snapshot giao dịch không?
+1. Why do `_bulk` and `_msearch` use NDJSON instead of a standard JSON array?
+2. Why does `delete` in Bulk take only one line while a query in Msearch always takes two lines?
+3. Why must `--data-binary` be used when sending an NDJSON file with cURL?
+4. Why is HTTP 200 insufficient to conclude that all Bulk actions or all Msearch queries succeeded?
+5. When can `create` fail if the same payload is re-sent, even though `index` with the same `_id` overwrites?
+6. Does batching three search queries in one `_msearch` cause them to read from a single transactional snapshot?
 
-**Điểm cốt lõi:** NDJSON là giao ước **mỗi object một dòng**. Trong `_bulk`, dòng metadata mô tả action và có thể đi kèm dòng dữ liệu; trong `_msearch`, mỗi search được biểu diễn bằng cặp header/body. Đúng định dạng mới là điều kiện đầu tiên; để chạy ổn định còn phải kiểm tra kết quả từng item, xử lý lỗi và điều tiết tải theo tài nguyên cluster.
+**Core takeaway:** NDJSON is the **one-object-per-line** convention. In `_bulk`, metadata lines specify actions and may be paired with data lines; in `_msearch`, each search is represented by a header/body pair. Valid formatting is only the first step; reliable operation also requires inspecting per-item results, handling errors properly, and throttling load to match cluster capacity.

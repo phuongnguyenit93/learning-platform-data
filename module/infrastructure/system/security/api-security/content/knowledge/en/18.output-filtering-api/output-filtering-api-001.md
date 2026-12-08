@@ -1,16 +1,16 @@
-# Response schema chỉ trả field được phép
+# Response schemas only return permitted fields
 
-Một API có thể xác thực người gọi đúng, kiểm tra quyền đọc đối tượng đúng nhưng vẫn làm lộ dữ liệu nếu response trả quá nhiều thuộc tính. Ví dụ, endpoint hồ sơ chỉ cần trả tên hiển thị và ảnh đại diện nhưng lại serialize toàn bộ entity `User`, bao gồm email riêng tư, số điện thoại, trạng thái xác minh, ghi chú nội bộ hoặc thông tin quản trị. Client có thể đọc các trường này ngay cả khi giao diện không hiển thị chúng.
+An API can authenticate the caller properly and authorize reading the object properly, yet still leak data if the response returns too many attributes. For example, a profile endpoint only needs to return a display name and avatar, yet serializes the entire `User` entity, including private email, phone number, verification status, internal notes, or administrative information. Clients can read these fields even when the UI does not display them.
 
-**Output filtering** là quá trình giới hạn dữ liệu được đưa vào response theo hợp đồng API, quyền của người gọi và ngữ cảnh nghiệp vụ. Response schema cần mô tả rõ những field được phép xuất hiện; server phải tạo response theo allowlist và chỉ đưa dữ liệu cần thiết vào đó. Không nên xem việc ẩn field trên frontend hoặc việc client bỏ qua field không dùng là biện pháp bảo vệ.
+**Output filtering** is the process of restricting the data included in a response according to the API contract, the caller's permissions, and the business context. The response schema must clearly describe which fields are permitted to appear; the server must construct responses using an allowlist and include only the necessary data. Hiding fields on the frontend or relying on the client to ignore unused fields should not be treated as a protection control.
 
-Trong API Security, bảo vệ output là một phần của property-level authorization và data minimization. Quyền đọc một object không đồng nghĩa với quyền đọc mọi thuộc tính của object đó. Mỗi endpoint cần xác định field nào được trả, cho principal nào, trong tình huống nào và qua kênh nào.
+In API Security, protecting output is part of property-level authorization and data minimization. Permission to read an object does not mean permission to read every attribute of that object. Each endpoint must define which fields are returned, to which principal, in which situation, and over which channel.
 
-## 1. Vì sao cần lọc response?
+## 1. Why is response filtering needed?
 
-Nhiều framework có thể tự động chuyển object thành JSON hoặc XML. Nếu controller trả trực tiếp entity hoặc model nội bộ, serializer có thể đưa ra mọi thuộc tính công khai, kể cả những trường không được thiết kế cho consumer.
+Many frameworks can automatically convert objects into JSON or XML. If a controller returns an internal entity or model directly, the serializer may expose every public attribute, including fields not designed for the consumer.
 
-Ví dụ entity tài khoản có thể chứa:
+For example, an account entity might contain:
 
 ```java
 public class UserAccount {
@@ -29,52 +29,52 @@ public class UserAccount {
 }
 ```
 
-Endpoint `GET /api/me` có thể chỉ cần `id`, `username` và `displayName`. Nếu trả entity trực tiếp, thay đổi nội bộ trong tương lai như thêm `mfaSecret` hoặc `internalNote` có thể vô tình mở rộng response. Đây là rủi ro overexposure, thường liên quan đến Broken Object Property Level Authorization (BOPLA).
+The `GET /api/me` endpoint may only need `id`, `username`, and `displayName`. If the entity is returned directly, future internal changes such as adding `mfaSecret` or `internalNote` can accidentally expand the response. This is an overexposure risk, commonly associated with Broken Object Property Level Authorization (BOPLA).
 
-Output filtering giúp:
+Output filtering helps:
 
-- Giảm lượng dữ liệu cá nhân, bí mật và dữ liệu nội bộ được tiết lộ.
-- Ngăn client suy ra thông tin qua các field không được phép đọc.
-- Giữ response ổn định khi entity hoặc database thay đổi.
-- Tạo hợp đồng rõ ràng cho consumer và công cụ sinh client.
-- Giảm dữ liệu truyền qua mạng, cache, log, analytics và các hệ thống downstream.
-- Hỗ trợ phân quyền field theo vai trò, tenant, quan hệ sở hữu và mục đích truy cập.
+- Reduce the amount of personal data, secrets, and internal data exposed.
+- Prevent clients from inferring information through fields they are not permitted to read.
+- Keep responses stable when entities or databases change.
+- Establish a clear contract for consumers and client generation tools.
+- Reduce data transmitted over the network, caches, logs, analytics, and downstream systems.
+- Support field-level authorization by role, tenant, ownership relationship, and access purpose.
 
-## 2. Phân loại field trước khi thiết kế response schema
+## 2. Classify fields before designing the response schema
 
-Trước khi tạo response DTO, cần xác định mức độ nhạy cảm và đối tượng được phép đọc từng field. Một field có thể được phép với chủ tài khoản nhưng bị ẩn với người xem hồ sơ công khai; một field khác chỉ được phép với nhân viên hỗ trợ hoặc quản trị viên có quyền chuyên biệt.
+Before creating a response DTO, determine the sensitivity level and which actors are permitted to read each field. One field may be allowed for the account owner but hidden from public profile viewers; another field may only be allowed for support staff or administrators with specialized permissions.
 
-| Nhóm dữ liệu | Ví dụ | Cách xử lý response |
+| Data group | Examples | Response handling |
 | --- | --- | --- |
-| Công khai | Tên hiển thị, ảnh đại diện công khai, mô tả sản phẩm | Trả theo schema công khai đã định nghĩa. |
-| Cá nhân thông thường | Email, số điện thoại, địa chỉ | Chỉ trả khi consumer và principal có mục đích/quyền phù hợp; có thể che một phần. |
-| Nhạy cảm | Số giấy tờ, dữ liệu tài chính, lịch sử giao dịch, vị trí chính xác | Giới hạn theo quyền cụ thể và nhu cầu nghiệp vụ; ghi audit khi cần. |
-| Bí mật xác thực | Password hash, MFA secret, refresh token, API key | Không trả trong response API thông thường. |
-| Nội bộ | Risk score, ghi chú nhân viên, policy decision, debug metadata | Chỉ dùng nội bộ hoặc endpoint vận hành riêng có quyền kiểm soát. |
-| Quản trị | Role, permission, trạng thái khóa, tenant ownership | Chỉ trả qua chức năng quản trị và theo đúng phạm vi được cấp. |
+| Public | Display name, public avatar, product description | Return according to the defined public schema. |
+| General personal | Email, phone number, address | Return only when the consumer and principal have an appropriate purpose/permission; may be partially masked. |
+| Sensitive | Government ID number, financial data, transaction history, precise location | Restrict by specific permissions and business need; audit log when required. |
+| Authentication secrets | Password hash, MFA secret, refresh token, API key | Do not return in normal API responses. |
+| Internal | Risk score, staff notes, policy decision, debug metadata | Use internally only or in dedicated operational endpoints with access controls. |
+| Administrative | Role, permission, lock status, tenant ownership | Return only through administrative functions and strictly within the granted scope. |
 
-Không nên chỉ dựa vào tên field để quyết định. Ví dụ `status` có thể là trạng thái đơn hàng được công khai, nhưng `accountStatus` có thể tiết lộ thông tin điều tra nội bộ. Cần xét ý nghĩa, đối tượng nhận và hậu quả nếu dữ liệu bị lộ.
+Do not decide based solely on the field name. For example, `status` might be a public order status, whereas `accountStatus` could reveal internal investigation information. Consider the meaning, the recipient, and the consequences if the data is exposed.
 
-### 2.1. Tách quyền đọc field khỏi quyền đọc object
+### 2.1. Separate field read permissions from object read permissions
 
-Authorization ở cấp object trả lời người gọi có được xem bản ghi hay không. Property-level authorization trả lời người gọi được xem những thuộc tính nào của bản ghi.
+Object-level authorization answers whether the caller is allowed to view a record. Property-level authorization answers which attributes of that record the caller is allowed to view.
 
-Ví dụ:
+For example:
 
-| Principal | Object | Field được phép đọc |
+| Principal | Object | Fields allowed to read |
 | --- | --- | --- |
-| Chủ tài khoản | Hồ sơ của chính mình | Tên, email, số điện thoại và các tùy chọn cá nhân cần cho ứng dụng. |
-| Người xem công khai | Hồ sơ công khai | Tên hiển thị và ảnh đại diện công khai. |
-| Nhân viên hỗ trợ | Hồ sơ trong phạm vi phụ trách | Thông tin liên hệ cần thiết; không mặc nhiên xem bí mật xác thực hoặc dữ liệu tài chính. |
-| Quản trị viên tenant | Thành viên thuộc tenant | Field quản lý thành viên theo quyền được cấp; không xem dữ liệu ngoài tenant. |
+| Account owner | Own profile | Name, email, phone number, and personal preferences needed for the application. |
+| Public viewer | Public profile | Display name and public avatar. |
+| Support staff | Profile within assigned scope | Necessary contact information; do not by default view authentication secrets or financial data. |
+| Tenant administrator | Members belonging to the tenant | Member management fields according to granted permissions; do not view data outside the tenant. |
 
-Một principal có thể được phép đọc object nhưng chỉ được xem một phần field. Nếu endpoint trả mọi field rồi dựa vào UI để ẩn bớt, quyền đọc thực tế đã bị cấp quá rộng.
+A principal may be allowed to read an object yet only view a subset of its fields. If the endpoint returns every field and relies on the UI to hide some, actual read access has been granted too broadly.
 
-## 3. Dùng response DTO theo allowlist
+## 3. Use allowlist-based response DTOs
 
-Biện pháp nền tảng là không trả entity hoặc model persistence trực tiếp từ endpoint công khai. Hãy tạo response DTO riêng, chỉ khai báo các field cần thiết cho use case.
+The foundational measure is not returning entities or persistence models directly from public endpoints. Create a dedicated response DTO that declares only the fields needed for the use case.
 
-Ví dụ endpoint hồ sơ cá nhân:
+Example of a personal profile endpoint:
 
 ```java
 public record MyProfileResponse(
@@ -99,13 +99,13 @@ public MyProfileResponse getMyProfile(
 }
 ```
 
-DTO này chỉ chứa field được endpoint công bố. Khi entity được bổ sung `passwordHash`, `mfaSecret`, `role` hoặc `internalNote`, những thuộc tính mới không tự xuất hiện trong JSON.
+This DTO contains only the fields published by the endpoint. When `passwordHash`, `mfaSecret`, `role`, or `internalNote` is added to the entity, the new attributes do not automatically appear in JSON.
 
-Ví dụ giả định JWT đã được resource server xác minh và `sub` ánh xạ đúng sang định danh user. Nếu hệ thống dùng claim khác hoặc principal riêng, hãy lấy user ID từ principal đã xác thực qua một mapper tin cậy. Không nhận `userId` tùy ý từ query/body để thay thế identity của endpoint `/me`.
+The example assumes the JWT has been verified by the resource server and `sub` maps properly to the user identifier. If the system uses another claim or a custom principal, obtain the user ID from the authenticated principal through a trusted mapper. Do not accept an arbitrary `userId` from query/body parameters to replace the identity of the `/me` endpoint.
 
-### 3.1. Tách DTO theo use case
+### 3.1. Separate DTOs by use case
 
-Không nên tạo một DTO lớn dùng chung cho hồ sơ cá nhân, hồ sơ công khai, màn hình hỗ trợ và màn hình quản trị. Các use case có mục đích khác nhau và được phép hiển thị các field khác nhau.
+Do not create one large DTO shared across personal profiles, public profiles, support screens, and admin screens. Different use cases have different purposes and are permitted to display different fields.
 
 ```java
 public record PublicProfileResponse(
@@ -130,11 +130,11 @@ public record SupportProfileResponse(
 ) {}
 ```
 
-Các DTO khác nhau làm rõ hợp đồng và giảm nguy cơ một endpoint vô tình trả field chỉ dành cho endpoint khác. Nếu response quản trị cần dữ liệu bổ sung, hãy đặt quyền riêng cho endpoint và DTO đó.
+Distinct DTOs clarify the contract and reduce the risk of an endpoint accidentally returning fields intended only for another endpoint. If an administrative response requires additional data, assign dedicated permissions to that endpoint and DTO.
 
-### 3.2. Mapping tường minh
+### 3.2. Explicit mapping
 
-Mapping thủ công có thể phù hợp với response nhạy cảm vì reviewer nhìn thấy rõ field nào được xuất ra. Nếu dùng MapStruct hoặc thư viện mapping, cần cấu hình allowlist, tránh tự động copy mọi field cùng tên từ entity.
+Manual mapping can be suitable for sensitive responses because reviewers can clearly see which fields are emitted. If using MapStruct or a mapping library, configure an allowlist and avoid automatically copying all fields with matching names from the entity.
 
 ```java
 public PublicProfileResponse toPublicProfile(UserAccount user) {
@@ -145,13 +145,13 @@ public PublicProfileResponse toPublicProfile(UserAccount user) {
 }
 ```
 
-Không nên tạo một response từ entity rồi cố gắng xóa field nhạy cảm ở bước cuối. Cách denylist dễ bỏ sót khi entity có field mới; allowlist chỉ đưa các field đã được duyệt vào response.
+Do not build a response from an entity and then try to strip sensitive fields at the final step. A denylist approach easily misses new fields added to the entity; an allowlist puts only approved fields into the response.
 
-## 4. Lọc field theo principal và ngữ cảnh
+## 4. Filter fields by principal and context
 
-Một số endpoint có response thay đổi theo quyền. Có thể dùng mapper hoặc projection nhận principal và policy để quyết định field nào được đưa vào DTO.
+Some endpoints vary their responses based on permissions. A mapper or projection can accept the principal and policy to decide which fields are included in the DTO.
 
-Ví dụ màn hình hồ sơ nội bộ có thể trả email đã che cho nhân viên hỗ trợ, nhưng chỉ trả email đầy đủ cho chủ tài khoản hoặc nhân viên có quyền xem thông tin liên hệ:
+For example, an internal profile screen might return a masked email to support staff, while returning the full email only to the account owner or staff authorized to view contact details:
 
 ```java
 public record AccountView(
@@ -177,19 +177,19 @@ public AccountView toAccountView(
 }
 ```
 
-Đây là ví dụ minh họa. Trong API thực tế, cần xác định rõ `null` có nghĩa là field bị ẩn hay giá trị thực sự không tồn tại. Nếu consumer cần phân biệt hai trường hợp, có thể dùng các response schema riêng, field optional hoặc một cấu trúc biểu diễn trạng thái rõ ràng. Không trả `null` một cách mơ hồ nếu điều đó làm lộ sự tồn tại của field hoặc gây hiểu nhầm.
+This is an illustrative example. In a real API, clearly define whether `null` means the field is hidden or the value truly does not exist. If consumers need to distinguish the two cases, use separate response schemas, optional fields, or a structure that explicitly represents the state. Do not return `null` ambiguously if doing so reveals the existence of a field or causes confusion.
 
-### 4.1. Field có quyền đọc nhưng không được công bố trong mọi response
+### 4.1. Fields permitted to read are not published in every response
 
-Một field có thể được phép đọc trong một use case nhưng không cần thiết trong use case khác. Ví dụ, nhân viên hỗ trợ được phép xem email để xử lý ticket, nhưng danh sách user dùng cho dashboard không cần trả email. Quyền đọc không buộc API phải trả field đó ở mọi response.
+A field may be permitted in one use case yet unnecessary in another. For example, support staff may be allowed to view an email address to resolve a ticket, while a user list for a dashboard does not need to return email addresses. Read permission does not obligate the API to return that field in every response.
 
-Data minimization nên là nguyên tắc mặc định: chỉ trả dữ liệu tối thiểu để consumer hoàn thành nhiệm vụ. Nếu consumer cần thêm field, hãy xác định use case và quyền tương ứng, sau đó mở rộng contract có chủ đích.
+Data minimization should be the default principle: return only the minimum data needed for the consumer to complete its task. If a consumer needs an additional field, determine the use case and corresponding permissions, then intentionally extend the contract.
 
-## 5. Truy vấn dữ liệu theo đúng projection
+## 5. Query data with the right projection
 
-Lọc ở response DTO giúp tránh serialize thừa, nhưng đôi khi database vẫn tải toàn bộ entity và dữ liệu nhạy cảm vào memory. Với endpoint danh sách hoặc báo cáo lớn, nên chọn projection chỉ lấy các cột cần thiết.
+Filtering at the response DTO layer prevents excessive serialization, but sometimes the database still loads the entire entity and sensitive data into memory. For large list endpoints or reports, choose a projection that fetches only the required columns.
 
-Ví dụ với Spring Data JPA:
+Example with Spring Data JPA:
 
 ```java
 public interface PublicUserProjection {
@@ -210,15 +210,15 @@ public interface UserRepository extends JpaRepository<UserAccount, UUID> {
 }
 ```
 
-Projection giảm dữ liệu được đọc từ database và giúp tách read model khỏi entity. Tuy nhiên, projection không tự thực hiện authorization: query vẫn phải giới hạn theo tenant, ownership hoặc policy cần thiết. Không dùng projection công khai nếu endpoint yêu cầu field khác hoặc quyền khác.
+Projections reduce the data read from the database and help decouple read models from entities. However, projections do not perform authorization by themselves: queries must still restrict by tenant, ownership, or required policies. Do not reuse a public projection if an endpoint requires different fields or different permissions.
 
-Với truy vấn danh sách, tránh N+1 query khi mapper đọc quan hệ lồng nhau. Có thể dùng projection, fetch join có kiểm soát hoặc batch loading. Cần bảo đảm tối ưu hiệu năng không khiến query tải thêm dữ liệu nhạy cảm ngoài nhu cầu.
+For list queries, avoid N+1 queries when mappers read nested relationships. Use projections, controlled fetch joins, or batch loading. Ensure performance optimizations do not cause queries to load more sensitive data than needed.
 
-## 6. Kiểm soát object lồng nhau, collection và phân trang
+## 6. Control nested objects, collections, and pagination
 
-Response có thể chứa quan hệ lồng nhau như order/customer/items/payment, project/members/documents hoặc user/roles. Mỗi object con có thể có quyền đọc và field allowlist riêng.
+Responses can contain nested relationships such as order/customer/items/payment, project/members/documents, or user/roles. Each child object may have its own read permissions and field allowlist.
 
-Ví dụ response đơn hàng cho khách hàng có thể gồm:
+For example, an order response for a customer might include:
 
 ```json
 {
@@ -237,25 +237,25 @@ Ví dụ response đơn hàng cho khách hàng có thể gồm:
 }
 ```
 
-Response này không cần trả `supplierCost`, `fraudScore`, `internalNote`, thông tin tài khoản nhân viên hoặc token thanh toán. Không serialize toàn bộ graph entity rồi trông chờ annotation tự loại bỏ mọi trường nhạy cảm.
+This response does not need to return `supplierCost`, `fraudScore`, `internalNote`, staff account information, or payment tokens. Do not serialize the entire entity graph and hope annotations automatically strip every sensitive field.
 
-### 6.1. Mỗi phần tử trong collection phải được lọc
+### 6.1. Every element in a collection must be filtered
 
-Endpoint trả danh sách cần bảo đảm tất cả phần tử đều nằm trong phạm vi object authorization và được ánh xạ qua schema phù hợp. Không chỉ kiểm tra quyền trên collection cha rồi trả mọi bản ghi con.
+Endpoints returning lists must ensure all elements fall within object authorization scope and are mapped through an appropriate schema. Do not check permission only on the parent collection and then return every child record.
 
-Với bulk response hoặc export, áp dụng cùng policy như endpoint đọc từng object. Một báo cáo có thể chứa hàng nghìn bản ghi; cần kiểm tra quyền trên từng tenant/object và field, đồng thời giới hạn số lượng, kích thước và thời gian xử lý.
+For bulk responses or exports, apply the same policy as single-object read endpoints. A report can contain thousands of records; verify permissions per tenant/object and per field, and enforce limits on count, size, and processing time.
 
-### 6.2. Pagination và metadata
+### 6.2. Pagination and metadata
 
-Metadata phân trang cũng có thể tiết lộ thông tin. Ví dụ `totalElements` có thể cho biết số lượng tài khoản hoặc đơn hàng của tenant khác nếu count query không có cùng filter với query dữ liệu. `nextCursor` có thể chứa ID nội bộ hoặc thông tin truy vấn.
+Pagination metadata can also disclose information. For example, `totalElements` can reveal the number of accounts or orders belonging to another tenant if the count query does not share the same filters as the data query. `nextCursor` might contain internal IDs or query details.
 
-Count, cursor và page token phải được tạo từ cùng phạm vi authorization với dữ liệu. Cursor nên được ký hoặc mã hóa nếu chứa thông tin cần bảo vệ; server vẫn phải xác minh quyền khi client gửi cursor trở lại. Không xem cursor khó đoán là bằng chứng authorization.
+Counts, cursors, and page tokens must be generated from the same authorization scope as the data. Cursors should be signed or encrypted if they contain protected information; the server must still verify permissions when the client sends the cursor back. Do not treat an opaque or hard-to-guess cursor as proof of authorization.
 
-## 7. Response schema trong OpenAPI
+## 7. Response schemas in OpenAPI
 
-Response schema là hợp đồng công khai cho consumer. Nó cần liệt kê field được phép, kiểu dữ liệu, nullability, định dạng và ý nghĩa. Với JSON Schema/OpenAPI 3.1, có thể dùng `additionalProperties: false` để thể hiện object không cho phép field ngoài schema.
+The response schema is the public contract for consumers. It must list permitted fields, data types, nullability, formats, and semantics. With JSON Schema/OpenAPI 3.1, `additionalProperties: false` can be used to express that an object does not allow fields outside the schema.
 
-Ví dụ:
+For example:
 
 ```yaml
 openapi: 3.1.0
@@ -299,41 +299,41 @@ components:
       bearerFormat: JWT
 ```
 
-Schema trên minh họa response allowlist. Nếu `email` chỉ xuất hiện với một số principal, contract cần mô tả điều kiện đó rõ ràng hoặc tách response theo use case/role. OpenAPI mô tả hợp đồng nhưng không tự lọc response ở runtime; implementation phải tạo đúng schema.
+The schema above illustrates a response allowlist. If `email` appears only for certain principals, the contract should document that condition clearly or split responses by use case/role. OpenAPI describes the contract but does not automatically filter responses at runtime; the implementation must produce the exact schema.
 
-### 7.1. Schema nghiêm ngặt và khả năng tương thích
+### 7.1. Strict schemas and compatibility
 
-`additionalProperties: false` giúp phát hiện field ngoài hợp đồng trong kiểm thử và validation. Tuy nhiên, cần đánh giá cách consumer xử lý schema khi API mở rộng. Với response nhạy cảm, việc kiểm soát chặt field thường hữu ích để tránh lộ dữ liệu ngoài dự kiến. Khi thêm field mới, phải xác định ai được đọc và liệu có cần version hoặc permission mới.
+`additionalProperties: false` helps detect out-of-contract fields during testing and validation. However, evaluate how consumers handle the schema when the API evolves. For sensitive responses, strict field control is often useful to prevent unintended data exposure. When adding a new field, determine who may read it and whether a new version or permission is needed.
 
-Không đưa field nội bộ vào OpenAPI công khai chỉ để consumer “không dùng đến”. Một field đã công bố có thể được consumer lưu lại hoặc sử dụng sau này; việc loại bỏ về sau có thể gây breaking change và vẫn không xóa được dữ liệu đã bị thu thập.
+Do not include internal fields in public OpenAPI specs simply expecting consumers "not to use them". A published field can be stored or used by consumers later; removing it afterward can cause a breaking change and still fails to erase data that has already been collected.
 
-## 8. Các cách lọc không nên dùng làm lớp bảo vệ chính
+## 8. Filtering approaches not to use as a primary defense
 
-### 8.1. Chỉ ẩn field ở frontend
+### 8.1. Hiding fields only on the frontend
 
-Frontend có thể không hiển thị `internalNote`, nhưng nếu response chứa field đó thì người dùng vẫn có thể xem qua browser devtools, proxy hoặc script. Mọi quyết định về dữ liệu được phép đọc phải thực hiện ở server.
+The frontend might not display `internalNote`, yet if the response includes that field, users can still view it via browser devtools, proxies, or scripts. Every decision about readable data must be enforced on the server.
 
-### 8.2. Trả entity rồi dùng annotation một cách tùy tiện
+### 8.2. Returning entities and relying loosely on annotations
 
-Các annotation như `@JsonIgnore`, `@JsonView` hoặc `@JsonProperty(access = READ_ONLY)` có thể hỗ trợ serialization, nhưng dễ bị cấu hình sai khi entity được dùng ở nhiều endpoint hoặc cả chiều input lẫn output. `@JsonIgnore` có thể ảnh hưởng cả deserialize; `READ_ONLY` không thay thế authorization theo principal.
+Annotations such as `@JsonIgnore`, `@JsonView`, or `@JsonProperty(access = READ_ONLY)` can assist with serialization, but they are easily misconfigured when an entity is reused across multiple endpoints or for both input and output. `@JsonIgnore` can affect deserialization as well; `READ_ONLY` does not replace principal-based authorization.
 
-Có thể dùng annotation như lớp phòng vệ bổ sung cho field tuyệt đối không được công bố, nhưng response DTO riêng vẫn nên là ranh giới chính giữa domain/persistence và API contract.
+Annotations can be used as an extra defense layer for fields that must never be published, yet dedicated response DTOs should remain the primary boundary between domain/persistence and the API contract.
 
-### 8.3. Xóa field sau khi serialize
+### 8.3. Removing fields after serialization
 
-Không nên serialize toàn bộ object rồi dùng regex, map mutation hoặc bộ lọc chuỗi để xóa tên field nhạy cảm. Cách này dễ lỗi với nested object, tên field trùng, kiểu dữ liệu và response format khác. Dữ liệu cũng đã có thể xuất hiện trong log hoặc bộ nhớ trung gian trước khi bị xóa.
+Do not serialize the entire object and then use regex, map mutation, or string filters to strip sensitive field names. This approach breaks easily with nested objects, duplicate field names, different data types, and other response formats. Data may also have already appeared in logs or intermediate memory before removal.
 
-### 8.4. Dùng denylist thay allowlist
+### 8.4. Using a denylist instead of an allowlist
 
-Denylist kiểu “trả tất cả trừ password và secret” có nguy cơ bỏ sót field mới như `recoveryCode`, `riskScore`, `privateMetadata` hoặc `internalComment`. Allowlist chỉ xuất những field đã được xác định cho endpoint và principal.
+A denylist like "return everything except password and secret" risks missing new fields such as `recoveryCode`, `riskScore`, `privateMetadata`, or `internalComment`. An allowlist emits only fields explicitly defined for the endpoint and principal.
 
-## 9. Bảo vệ output ngoài response body
+## 9. Protect output outside the response body
 
-Output không chỉ là JSON body. HTTP status, headers, cookies, file download, redirect, cache và error message cũng có thể làm lộ thông tin.
+Output is not just the JSON body. HTTP status codes, headers, cookies, file downloads, redirects, caches, and error messages can also leak information.
 
-### 9.1. Error response
+### 9.1. Error responses
 
-Không trả stack trace, SQL query, đường dẫn file nội bộ, tên bảng, secret hoặc chi tiết cấu hình trong response lỗi. Dùng error schema ổn định gồm code, message an toàn và correlation ID.
+Do not return stack traces, SQL queries, internal file paths, table names, secrets, or configuration details in error responses. Use a stable error schema containing a code, a safe message, and a correlation ID.
 
 ```json
 {
@@ -343,56 +343,56 @@ Không trả stack trace, SQL query, đường dẫn file nội bộ, tên bản
 }
 ```
 
-Thông tin chi tiết để debug nên được ghi vào log có kiểm soát, gắn correlation ID và không chứa credential hoặc payload nhạy cảm nguyên vẹn. Với tài nguyên cần che giấu sự tồn tại, có thể trả cùng một error shape cho trường hợp không tồn tại và trường hợp caller không được phép.
+Detailed debugging information should be written to controlled logs, tagged with a correlation ID, and free of raw credentials or intact sensitive payloads. For resources whose existence must be concealed, return the same error shape for both non-existent resources and unauthorized callers.
 
-### 9.2. Headers và cookies
+### 9.2. Headers and cookies
 
-Không đưa token, secret hoặc dữ liệu cá nhân vào response header không cần thiết. Cookie phiên cần các thuộc tính phù hợp như `HttpOnly`, `Secure`, `SameSite` và phạm vi `Path`/`Domain` hẹp. Không phản chiếu header tùy ý do client gửi vào response.
+Do not place tokens, secrets, or personal data into unnecessary response headers. Session cookies need appropriate attributes such as `HttpOnly`, `Secure`, `SameSite`, and narrow `Path`/`Domain` scopes. Do not reflect arbitrary client-sent headers into the response.
 
-Header `Server`, debug header hoặc header nội bộ có thể tiết lộ phiên bản và topology; chỉ công bố khi có lý do vận hành rõ ràng. CORS không phải output authorization: cho phép browser đọc response từ origin nào không quyết định người gọi có quyền đọc field nào.
+The `Server` header, debug headers, or internal headers can expose versions and topology; publish them only when there is a clear operational reason. CORS is not output authorization: allowing a browser to read a response from a given origin does not determine which fields the caller is permitted to read.
 
-### 9.3. Cache và dữ liệu theo người dùng
+### 9.3. Caching and user-specific data
 
-Response chứa dữ liệu cá nhân hoặc dữ liệu phụ thuộc principal/tenant cần chính sách cache phù hợp. Có thể dùng `Cache-Control: no-store` cho dữ liệu nhạy cảm. Nếu cho phép cache, cache key và phạm vi cache phải tách biệt theo identity/tenant và mọi lần đọc vẫn cần bảo đảm authorization.
+Responses containing personal data or principal/tenant-dependent data require appropriate cache policies. `Cache-Control: no-store` can be used for sensitive data. If caching is permitted, cache keys and cache scopes must be partitioned by identity/tenant, and every read must still ensure authorization.
 
-Không dựa vào URL giống nhau để chia sẻ cache response giữa nhiều user nếu body phụ thuộc quyền. CDN hoặc reverse proxy cấu hình sai có thể trả response của Alice cho Bob dù backend đã kiểm tra quyền đúng.
+Do not rely on identical URLs to share cached responses across multiple users when the body depends on permissions. A misconfigured CDN or reverse proxy could return Alice's response to Bob even when the backend checks permissions properly.
 
-### 9.4. File download và export
+### 9.4. File downloads and exports
 
-Endpoint tải file cần kiểm tra quyền trên object và nội dung file trước khi stream hoặc phát hành signed URL. Tên file, `Content-Disposition`, MIME type và metadata cũng cần được kiểm soát để không lộ path nội bộ hoặc dữ liệu nhạy cảm. Export phải áp dụng allowlist field tương tự response API và có giới hạn kích thước, số bản ghi cùng thời gian lưu file.
+File download endpoints must check permissions on the object and file contents before streaming or issuing a signed URL. Filenames, `Content-Disposition`, MIME types, and metadata must also be controlled so internal paths or sensitive data are not exposed. Exports must apply a field allowlist similar to API responses and enforce limits on file size, record count, and file retention time.
 
-## 10. GraphQL và API có field selection
+## 10. GraphQL and APIs with field selection
 
-GraphQL cho phép client chọn field trong query, nhưng việc client chỉ yêu cầu field nào không thay thế authorization. Resolver cần kiểm tra quyền đọc field nhạy cảm và quyền trên từng object. Nếu resolver trả nguyên entity hoặc một object có nhiều thuộc tính, schema có thể vô tình làm lộ field khi được thêm vào query.
+GraphQL allows clients to select fields in a query, yet the client requesting only specific fields does not replace authorization. Resolvers must check read permissions on sensitive fields and on each object. If a resolver returns a raw entity or an object with many attributes, the schema may accidentally expose fields when added to a query.
 
-Với GraphQL:
+For GraphQL:
 
-- Áp dụng authorization trong resolver hoặc lớp policy/service dùng chung, không chỉ ẩn field trong UI.
-- Kiểm tra quyền trên object và nested relation; không cho phép truy vấn node ID để vượt tenant boundary.
-- Giới hạn query depth, complexity, alias và số phần tử để tránh resource exhaustion.
-- DataLoader phải giữ đúng security context và không chia sẻ kết quả cache giữa principal/tenant không tương thích.
-- Tránh lỗi GraphQL trả stack trace hoặc chi tiết resolver nội bộ cho client production.
+- Enforce authorization in resolvers or a shared policy/service layer, rather than merely hiding fields in the UI.
+- Check permissions on objects and nested relations; do not allow querying node IDs to cross tenant boundaries.
+- Limit query depth, complexity, aliases, and element counts to prevent resource exhaustion.
+- DataLoaders must preserve the proper security context and not share cached results across incompatible principals/tenants.
+- Prevent GraphQL errors from returning stack traces or internal resolver details to production clients.
 
-Với REST có query parameter như `?fields=id,name,email`, chỉ hỗ trợ field selection nếu server có allowlist và kiểm tra quyền từng field. Không chuyển chuỗi field tùy ý thành reflection hoặc serialize toàn bộ entity theo tên thuộc tính do client chọn.
+For REST APIs with query parameters such as `?fields=id,name,email`, support field selection only if the server enforces an allowlist and checks permissions per field. Do not pass arbitrary field strings into reflection or serialize the entire entity by client-chosen property names.
 
-## 11. Kiểm thử response schema và rò rỉ field
+## 11. Test response schemas and field leaks
 
-Kiểm thử cần xác minh cả field được phép xuất hiện lẫn field bị cấm. Một test chỉ kiểm tra `displayName` có trong JSON không phát hiện được việc response đồng thời chứa `passwordHash`.
+Testing must verify both fields that are permitted to appear and fields that are prohibited. A test checking only that `displayName` is present in JSON will not detect that the response also contains `passwordHash`.
 
-| Trường hợp | Kiểm tra | Kết quả mong đợi |
+| Case | Check | Expected result |
 | --- | --- | --- |
-| Hồ sơ cá nhân | Response của chủ tài khoản | Chỉ có field trong schema cá nhân và theo quyền hiện tại. |
-| Hồ sơ công khai | Response cho anonymous/public caller | Không có email, phone, tenant ID hoặc field nội bộ. |
-| Nhân viên hỗ trợ | Response trong phạm vi phụ trách | Chỉ có field cần cho tác vụ hỗ trợ; dữ liệu nhạy cảm được che hoặc loại bỏ. |
-| Cross-tenant | Caller truy cập object tenant khác | Không có body hoặc field tiết lộ dữ liệu ngoài phạm vi. |
-| Nested object | Order/customer/payment/items | Mỗi object con chỉ có field được phép; không lộ entity graph. |
-| Collection/count | Danh sách và pagination metadata | Dữ liệu, count và cursor cùng tuân thủ phạm vi authorization. |
-| Error | Lỗi 4xx/5xx | Không có stack trace, SQL, path hoặc secret. |
-| Cache | Hai principal gọi cùng URL | Không nhận response cache thuộc principal khác. |
-| Export/download | Tải file hoặc báo cáo | Kiểm tra object/field authorization và không lộ metadata nội bộ. |
-| Schema drift | Entity được thêm field mới | Field mới không tự xuất hiện trong response. |
+| Personal profile | Account owner's response | Contains only fields in the personal schema and current permissions. |
+| Public profile | Response for anonymous/public caller | No email, phone, tenant ID, or internal fields. |
+| Support staff | Response within assigned scope | Contains only fields needed for support tasks; sensitive data is masked or removed. |
+| Cross-tenant | Caller accesses another tenant's object | No body or fields disclosing out-of-scope data. |
+| Nested object | Order/customer/payment/items | Each child object contains only permitted fields; no entity graph leakage. |
+| Collection/count | Lists and pagination metadata | Data, counts, and cursors all obey the authorization scope. |
+| Error | 4xx/5xx errors | No stack traces, SQL, paths, or secrets. |
+| Cache | Two principals calling the same URL | Neither receives a cached response belonging to the other principal. |
+| Export/download | File downloads or reports | Checks object/field authorization and does not leak internal metadata. |
+| Schema drift | New field added to an entity | The new field does not automatically appear in responses. |
 
-### 11.1. Ví dụ test không lộ field nhạy cảm
+### 11.1. Example test ensuring sensitive fields are not exposed
 
 ```java
 @Test
@@ -411,36 +411,36 @@ void publicProfileDoesNotExposePrivateFields() throws Exception {
 }
 ```
 
-Test minh họa kiểm tra cả field cần có và field không được xuất hiện. Với response có field tùy quyền, cần thêm test cho từng principal/role và từng trạng thái object. Có thể so sánh response với schema OpenAPI trong contract test, đồng thời kiểm tra field nhạy cảm bằng assertion denylist như một lớp regression bổ sung; thiết kế runtime vẫn nên dựa trên allowlist DTO.
+The illustrative test verifies both required fields and prohibited fields. For responses with permission-dependent fields, add tests for each principal/role and each object state. Responses can be compared against the OpenAPI schema in contract tests, while also checking sensitive fields with denylist assertions as an additional regression layer; runtime design should still rely on allowlist DTOs.
 
-## 12. Logging, observability và dữ liệu downstream
+## 12. Logging, observability, and downstream data
 
-Response có thể bị sao chép vào access log, tracing, analytics, cache, event hoặc hệ thống hỗ trợ khách hàng. Lọc body ở controller nhưng middleware ghi toàn bộ response có thể vẫn làm lộ dữ liệu.
+Responses can be copied into access logs, tracing, analytics, caches, events, or customer support systems. Filtering the body in the controller while middleware logs the entire response can still leak data.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Không ghi toàn bộ response body mặc định; chỉ log metadata hoặc field đã được duyệt.
-- Redact header `Authorization`, cookie và các trường bí mật trước khi tracing/logging.
-- Kiểm soát quyền truy cập log, trace, analytics và bản export; audit việc truy cập dữ liệu nhạy cảm.
-- Truyền data classification hoặc metadata cần thiết để downstream biết dữ liệu nào được phép lưu/chia sẻ.
-- Dùng retention và deletion policy nhất quán cho bản sao dữ liệu, cache và export.
-- Theo dõi response size, loại field được trả theo endpoint và lỗi schema để phát hiện response bất thường.
+- Do not log full response bodies by default; log only metadata or approved fields.
+- Redact the `Authorization` header, cookies, and secret fields before tracing/logging.
+- Control access to logs, traces, analytics, and exports; audit access to sensitive data.
+- Propagate data classification or required metadata so downstream systems know which data may be stored/shared.
+- Apply consistent retention and deletion policies for data copies, caches, and exports.
+- Monitor response sizes, returned field types per endpoint, and schema errors to detect abnormal responses.
 
-Không đưa raw email, user ID hoặc resource ID làm label metrics có cardinality cao. Dùng route template, status class và nhóm dữ liệu phù hợp; định danh chi tiết lưu trong event store có phân quyền nếu cần điều tra.
+Do not place raw emails, user IDs, or resource IDs into high-cardinality metric labels. Use route templates, status classes, and appropriate data categories; store detailed identifiers in an access-controlled event store if needed for investigation.
 
-## 13. Checklist thiết kế response schema an toàn
+## 13. Secure response schema design checklist
 
-- [ ] Endpoint có response DTO riêng và không serialize trực tiếp entity/persistence model.
-- [ ] Mỗi field được phân loại theo độ nhạy cảm và mục đích sử dụng.
-- [ ] Allowlist field được xác định theo principal, object, action và ngữ cảnh.
-- [ ] Quyền đọc object và quyền đọc từng property được kiểm tra riêng.
-- [ ] Mapping chỉ đưa field được duyệt vào response; field mới trong entity không tự xuất hiện.
-- [ ] Nested object, collection, count, cursor và export tuân thủ cùng phạm vi authorization.
-- [ ] OpenAPI/JSON Schema mô tả response rõ ràng và được kiểm tra trong CI.
-- [ ] Error response, headers, cookies, cache và file download không làm lộ dữ liệu nội bộ.
-- [ ] GraphQL resolver/field selection có authorization và query complexity limit phù hợp.
-- [ ] Log, trace và analytics không ghi response hoặc credential nhạy cảm nguyên vẹn.
-- [ ] Test xác minh field cần có và field cấm phải vắng mặt cho từng nhóm principal.
-- [ ] Có regression test để entity/schema drift không vô tình mở rộng response.
+- [ ] Endpoints have dedicated response DTOs and do not serialize entities/persistence models directly.
+- [ ] Every field is classified by sensitivity level and intended use.
+- [ ] Field allowlists are defined by principal, object, action, and context.
+- [ ] Object read permissions and per-property read permissions are checked separately.
+- [ ] Mapping includes only approved fields in the response; new entity fields do not appear automatically.
+- [ ] Nested objects, collections, counts, cursors, and exports follow the same authorization scope.
+- [ ] OpenAPI/JSON Schema describes responses clearly and is verified in CI.
+- [ ] Error responses, headers, cookies, caches, and file downloads do not expose internal data.
+- [ ] GraphQL resolvers/field selection enforce authorization and appropriate query complexity limits.
+- [ ] Logs, traces, and analytics do not record intact sensitive responses or credentials.
+- [ ] Tests verify required fields are present and prohibited fields are absent for each principal group.
+- [ ] Regression tests ensure entity/schema drift does not accidentally expand responses.
 
-Response schema an toàn phải thể hiện rõ dữ liệu nào được phép rời khỏi service cho từng use case. Dùng DTO allowlist, mapping tường minh, kiểm tra property-level authorization và kiểm thử field bị cấm giúp API chỉ trả dữ liệu cần thiết cho đúng principal, đồng thời hạn chế rò rỉ qua response body, lỗi, cache, log và các kênh xuất dữ liệu khác.
+A secure response schema must make clear what data is permitted to leave the service for each use case. Using allowlist DTOs, explicit mapping, property-level authorization checks, and prohibited-field testing ensures the API returns only necessary data to the right principal, while limiting leaks through response bodies, errors, caches, logs, and other output channels.

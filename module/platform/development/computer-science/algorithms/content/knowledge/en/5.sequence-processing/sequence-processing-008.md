@@ -1,232 +1,232 @@
-# Cửa sổ trượt có độ dài thay đổi và điều kiện đơn điệu
+# Variable-Size Sliding Window and Monotonic Conditions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện khi nào có thể dùng **cửa sổ trượt độ dài thay đổi** (variable-size sliding window) để xử lý một đoạn liên tiếp trong dãy.
-2. Phát biểu chính xác **điều kiện đơn điệu** giúp hai con trỏ chỉ di chuyển về phía trước mà vẫn tìm đủ đáp án.
-3. Thiết kế và chứng minh ba mẫu bài: **đoạn dài nhất thỏa giới hạn**, **đoạn ngắn nhất đạt ngưỡng**, và **đếm số đoạn thỏa ràng buộc**.
-4. Cài đặt Java 17+ có thể chạy được, sử dụng tổng cửa sổ và bảng tần suất.
-5. Phân biệt **độ phức tạp $O(n)$ của toàn bộ quá trình** với số vòng lặp `while` bên trong; biết lúc nào dữ liệu âm hoặc điều kiện không đơn điệu làm kỹ thuật sai.
+1. Recognize when a **variable-size sliding window** can be used to process a contiguous segment in a sequence.
+2. State precisely the **monotonic condition** that allows two pointers to move strictly forward while still finding all answers.
+3. Design and prove three problem patterns: **longest valid subarray within a limit**, **shortest subarray meeting a threshold**, and **counting subarrays satisfying a constraint**.
+4. Implement runnable Java 17+ solutions using window sums and frequency maps.
+5. Distinguish **$O(n)$ overall time** from inner `while` loops; recognize when negative values or non-monotonic conditions cause the technique to fail.
 
-## 1. Cửa sổ trượt độ dài thay đổi là gì?
+## 1. What Is a Variable-Size Sliding Window?
 
-Cho dãy $a[0],a[1],\ldots,a[n-1]$. Một **cửa sổ** là đoạn liên tiếp $a[L..R]$, bao gồm cả hai đầu, có độ dài:
+Given a sequence $a[0], a[1], \ldots, a[n-1]$, a **window** is a contiguous segment $a[L..R]$, both ends inclusive, with length:
 
 \[
 \operatorname{length}(L,R)=R-L+1.
 \]
 
-Ta duy trì hai chỉ số:
+We maintain two indices:
 
-- `R` (right): mở rộng cửa sổ bằng cách nhận thêm phần tử ở bên phải.
-- `L` (left): thu hẹp cửa sổ bằng cách bỏ phần tử ở bên trái.
+- `R` (right): expands the window by including one more element on the right.
+- `L` (left): shrinks the window by dropping an element on the left.
 
-Với cửa sổ không rỗng, điều kiện chỉ số là $0\le L\le R<n$. Ta cũng có thể dùng **cửa sổ rỗng** khi $L=R+1$, độ dài bằng 0. Trạng thái phụ thường gồm `sum`, `frequency map`, số phần tử phân biệt hoặc thống kê cập nhật được khi thêm/bớt một phần tử.
+For a non-empty window, index bounds are $0 \le L \le R < n$. We can also represent an **empty window** with $L = R + 1$, having length `0`. Auxiliary state typically includes `sum`, a `frequency map`, distinct element count, or statistics updatable when adding/removing one element.
 
-Hình dung:
+Visualization:
 
 ```text
-Dãy:       2   1   3   2   4   1
-Chỉ số:    0   1   2   3   4   5
+Sequence:  2   1   3   2   4   1
+Index:     0   1   2   3   4   5
                   L       R
-Cửa sổ:          [3, 2, 4]
-Mở rộng:                         R tăng sang phải
-Thu hẹp:           L tăng sang phải, bỏ phần tử đầu cửa sổ
+Window:          [3, 2, 4]
+Expand:                        R moves right
+Shrink:           L moves right, dropping the front element
 ```
 
-Ví dụ trên biểu diễn cửa sổ $L=2,R=4$, tổng $3+2+4=9$, độ dài $3$. Ta **không cần tính lại tổng từ đầu**: khi đưa $a[R+1]$ vào, cộng giá trị đó; khi bỏ $a[L]$, trừ giá trị đó. Nếu mỗi thao tác cập nhật mất $O(1)$, việc di chuyển hai con trỏ tối đa $n$ bước mỗi con trỏ sẽ dẫn đến tổng thời gian $O(n)$.
+The example above shows window $L=2, R=4$, sum $3+2+4=9$, length `3`. We **do not recompute the sum from scratch**: when bringing $a[R+1]$ in, add that value; when dropping $a[L]$, subtract that value. If each update takes $O(1)$, moving each pointer at most $n$ steps results in $O(n)$ total time.
 
-**Nhưng không phải mọi bài toán đoạn con đều dùng được cách này.** Điểm quyết định là tính chất đơn điệu của điều kiện trên cửa sổ và khả năng duy trì trạng thái đúng khi mở rộng/thu hẹp.
+**However, not every subarray problem works this way.** What decides applicability is whether the window condition is monotonic and whether state can be maintained accurately on expansion/shrinking.
 
-### Ba kiểu yêu cầu thường gặp
+### Three Common Query Types
 
-| Đầu ra cần tìm | Ví dụ | Khi điều kiện đơn điệu thích hợp |
+| Desired output | Example | When a monotonic condition applies |
 | --- | --- | --- |
-| **Dài nhất còn hợp lệ** | Đoạn dài nhất có tổng không quá ngân sách $B$ khi các phần tử không âm | Mở rộng bên phải; nếu vi phạm thì thu từ trái cho đến khi hợp lệ; cập nhật độ dài lớn nhất |
-| **Ngắn nhất đạt ngưỡng** | Đoạn ngắn nhất có tổng ít nhất $S>0$ khi các phần tử không âm | Mở rộng cho đến khi đủ ngưỡng; khi hợp lệ thì ghi nhận và tiếp tục thu từ trái |
-| **Đếm tất cả đoạn hợp lệ** | Số đoạn có không quá $K$ giá trị phân biệt | Với mỗi đầu phải $R$, nếu tập vị trí đầu hợp lệ tạo thành một đoạn liên tiếp, có thể cộng trực tiếp số vị trí đầu hợp lệ |
+| **Longest still valid** | Longest subarray with sum at most budget $B$ when elements are non-negative | Expand right; if violated, shrink from left until valid; update max length |
+| **Shortest meeting threshold** | Shortest subarray with sum at least $S > 0$ when elements are non-negative | Expand until threshold is met; while valid, record answer and keep shrinking from left |
+| **Count all valid subarrays** | Number of subarrays with at most $K$ distinct values | For each right end $R$, if valid starts form a contiguous suffix, add the number of valid starts directly |
 
-Một **đoạn con liên tiếp** (contiguous subarray/subsequence theo cách gọi trong ngữ cảnh này) không phải một tập con tùy ý. Ví dụ `[2,4]` lấy từ các vị trí không liền nhau trong `[2,1,4]` không phải cửa sổ liên tiếp.
+A **contiguous subarray** (contiguous segment) is not an arbitrary subsequence or subset. For example, `[2, 4]` taken from non-adjacent positions in `[2, 1, 4]` is not a contiguous window.
 
-## 2. “Điều kiện đơn điệu” có nghĩa chính xác là gì?
+## 2. What Exactly Does "Monotonic Condition" Mean?
 
-Gọi $P(L,R)$ là mệnh đề “cửa sổ $a[L..R]$ hợp lệ”. Với một đầu phải cố định $R$, điều ta cần là việc thay đổi $L$ theo **một chiều** làm tính hợp lệ chuyển trạng thái theo **một hướng có thể dự đoán**; đồng thời phần tử mới ở bên phải không làm các vị trí đầu từng bị loại trở nên cần thiết trở lại đối với bài toán đang giải.
+Let $P(L, R)$ be the predicate "window $a[L..R]$ is valid." For a fixed right endpoint $R$, what we need is that changing $L$ in **one direction** flips validity in **one predictable direction**, and adding a new element on the right never makes previously discarded start positions necessary again for the problem being solved.
 
-Ví dụ, giả sử tất cả $a[i]\ge0$:
+For example, suppose all $a[i] \ge 0$:
 
-- Khi **tăng $R$**, tổng cửa sổ **không giảm**.
-- Khi **tăng $L$** (bỏ phần tử trái), tổng cửa sổ **không tăng**.
+- When **increasing $R$**, the window sum is **non-decreasing**.
+- When **increasing $L$** (dropping the left element), the window sum is **non-increasing**.
 
-Từ đó xuất hiện hai dạng đơn điệu khác nhau:
+From this emerge two distinct forms of monotonicity:
 
-**Dạng A: $P(L,R): \operatorname{sum}(L,R)\le B$ với $B\ge0$.**
+**Form A: $P(L, R): \operatorname{sum}(L, R) \le B$ with $B \ge 0$.**
 
-Với $R$ cố định, nếu cửa sổ từ $L$ đã hợp lệ, mọi cửa sổ bắt đầu **muộn hơn** (bỏ nhiều phần tử đầu) cũng hợp lệ. Các vị trí đầu hợp lệ tạo thành một **hậu tố** của tập vị trí bắt đầu $0,1,\ldots,R$:
+For fixed $R$, if the window starting at $L$ is valid, every window starting **later** (dropping more leading elements) is also valid. Valid start positions form a **suffix** of $\{0, 1, \ldots, R\}$:
 
 ```text
-Các vị trí L ứng với một R cố định:
+Start positions L for a fixed R:
 0  1  2  3  4  5
 X  X  X  ✓  ✓  ✓
          ^
-         L nhỏ nhất hợp lệ
+         Smallest valid L
 ```
 
-Do đó, có thể di chuyển `L` sang phải cho đến khi cửa sổ hợp lệ; cửa sổ còn lại là **dài nhất kết thúc ở $R$**. Với bài đếm, số cửa sổ không rỗng hợp lệ kết thúc ở $R$ bằng $R-L+1$.
+Thus we can advance `L` rightward until the window becomes valid; the remaining window is the **longest ending at $R$**. For counting, the number of non-empty valid windows ending at $R$ is $R - L + 1$.
 
-**Dạng B: $P(L,R): \operatorname{sum}(L,R)\ge S$ với $S>0$.**
+**Form B: $P(L, R): \operatorname{sum}(L, R) \ge S$ with $S > 0$.**
 
-Với $R$ cố định, nếu một cửa sổ đã đạt ngưỡng thì việc mở rộng nó về **bên trái** (thêm các số không âm) cũng đạt ngưỡng. Các vị trí đầu hợp lệ tạo thành một **tiền tố**:
+For fixed $R$, once a window meets the threshold, extending it **leftward** (adding non-negative numbers) also meets the threshold. Valid start positions form a **prefix**:
 
 ```text
-Các vị trí L ứng với một R cố định:
+Start positions L for a fixed R:
 0  1  2  3  4  5
 ✓  ✓  ✓  X  X  X
       ^
-      L lớn nhất còn hợp lệ, tức cửa sổ ngắn nhất đạt ngưỡng
+      Largest valid L, i.e., shortest window meeting threshold
 ```
 
-Ta liên tục ghi nhận ứng viên rồi thu trái **trong khi còn đạt ngưỡng**. Cửa sổ hợp lệ cuối cùng trước khi rơi xuống dưới ngưỡng là cửa sổ ngắn nhất kết thúc ở $R$.
+We repeatedly record the candidate and shrink from the left **while still meeting the threshold**. The last valid window before dropping below the threshold is the shortest ending at $R$.
 
-**Không được dùng cùng một điều kiện `while` cho mọi bài.** Với bài “dài nhất và không vượt $B$”, thu cửa sổ khi **không hợp lệ**. Với bài “ngắn nhất và đạt $S$”, thu cửa sổ khi **đang hợp lệ** để tìm đoạn còn ngắn hơn.
+**Never use the same `while` condition for both problems.** For "longest not exceeding $B$", shrink when **invalid**. For "shortest reaching $S$", shrink while **valid** to search for an even shorter segment.
 
-Tính đơn điệu của **điều kiện cửa sổ** không đòi hỏi dãy đầu vào đã sắp xếp. Chẳng hạn `[2,1,3,2,4,1]` không tăng dần, nhưng tất cả phần tử không âm nên tổng vẫn thay đổi đơn điệu khi thêm/bớt từ hai đầu.
+Monotonicity of the **window condition** does not require the input sequence to be sorted. For instance, `[2, 1, 3, 2, 4, 1]` is not sorted, yet because all elements are non-negative, the sum still changes monotonically when adding/removing at either end.
 
-## 3. Mẫu A — Đoạn dài nhất có tổng không vượt ngân sách
+## 3. Pattern A — Longest Subarray Within a Sum Budget
 
-**Bài toán:** cho mảng `a` gồm các số nguyên **không âm**, và ngân sách $B\ge0$. Tìm độ dài lớn nhất của đoạn con liên tiếp **không rỗng** có tổng $\le B$. Nếu không có đoạn không rỗng thỏa điều kiện hoặc mảng rỗng, trả 0.
+**Problem:** given an array `a` of **non-negative** integers and a budget $B \ge 0$, find the maximum length of a **non-empty** contiguous subarray with sum $\le B$. If no non-empty subarray qualifies or the array is empty, return `0`.
 
-Đặc tả này chấp nhận cả phần tử bằng 0; tổng cần lưu bằng `long` để tránh tràn khi cộng nhiều giá trị `int`.
+This specification allows zero elements; the sum should use `long` to avoid overflow when adding many `int` values.
 
-### Giả mã
+### Pseudocode
 
 ```text
 LONGEST_AT_MOST(a, B):
-    yêu cầu: a không null; mọi a[i] >= 0; B >= 0
+    require: a is non-null; every a[i] >= 0; B >= 0
     L <- 0
     sum <- 0
     best <- 0
 
-    for R <- 0 đến n - 1:
-        sum <- sum + a[R]             // mở rộng phải
+    for R <- 0 to n - 1:
+        sum <- sum + a[R]             // expand right
         while sum > B:
-            sum <- sum - a[L]         // bỏ phần tử trái cũ
+            sum <- sum - a[L]         // drop old left element
             L <- L + 1
-        best <- max(best, R - L + 1)  // lúc này hợp lệ
+        best <- max(best, R - L + 1)  // now valid
 
     return best
 ```
 
-### Vết thực thi
+### Execution Trace
 
-Với `a = [2,1,3,2,4,1]` và $B=7$:
+With `a = [2, 1, 3, 2, 4, 1]` and $B = 7$:
 
-| $R$ | Phần tử thêm | Tổng ngay sau thêm | Hành động thu trái | Cửa sổ hợp lệ sau khi thu | Độ dài | `best` |
+| $R$ | Added element | Sum right after add | Left-shrink action | Valid window after shrink | Length | `best` |
 | ---: | ---: | ---: | --- | --- | ---: | ---: |
-| 0 | 2 | 2 | Không | `[2]` | 1 | 1 |
-| 1 | 1 | 3 | Không | `[2,1]` | 2 | 2 |
-| 2 | 3 | 6 | Không | `[2,1,3]` | 3 | 3 |
-| 3 | 2 | 8 | Bỏ 2 | `[1,3,2]`, tổng 6 | 3 | 3 |
-| 4 | 4 | 10 | Bỏ 1 rồi bỏ 3 | `[2,4]`, tổng 6 | 2 | 3 |
-| 5 | 1 | 7 | Không | `[2,4,1]` | 3 | 3 |
+| 0 | 2 | 2 | None | `[2]` | 1 | 1 |
+| 1 | 1 | 3 | None | `[2, 1]` | 2 | 2 |
+| 2 | 3 | 6 | None | `[2, 1, 3]` | 3 | 3 |
+| 3 | 2 | 8 | Drop 2 | `[1, 3, 2]`, sum 6 | 3 | 3 |
+| 4 | 4 | 10 | Drop 1 then drop 3 | `[2, 4]`, sum 6 | 2 | 3 |
+| 5 | 1 | 7 | None | `[2, 4, 1]` | 3 | 3 |
 
-**Đáp án: 3.** Cửa sổ có thể dài 3 ở nhiều vị trí; bài toán chỉ yêu cầu độ dài nên không cần quy tắc chọn giữa các cửa sổ cùng độ dài. Nếu yêu cầu **vị trí** hoặc **nội dung đoạn**, phải bổ sung quy tắc hòa, ví dụ lấy đoạn xuất hiện sớm nhất.
+**Answer: 3.** Windows of length `3` occur at multiple positions; the problem asks only for length, so no tie-breaking rule among equal-length windows is needed. If **positions** or **slice contents** were required, a tie-breaking rule such as picking the earliest window would have to be added.
 
-### Vì sao đúng?
+### Why Is It Correct?
 
-Bất biến sau khi kết thúc vòng `while` cho mỗi $R$:
+Invariant after the `while` loop ends for each $R$:
 
-1. `sum` đúng bằng tổng $a[L]+\cdots+a[R]$ (hoặc 0 khi cửa sổ rỗng).
-2. Cửa sổ hiện tại thỏa tổng $\le B$.
-3. $L$ là **vị trí bắt đầu nhỏ nhất còn hợp lệ** của đoạn kết thúc tại $R$.
+1. `sum` equals $a[L] + \cdots + a[R]$ (or `0` when the window is empty).
+2. The current window satisfies sum $\le B$.
+3. $L$ is the **smallest valid start position** for a segment ending at $R$.
 
-Điều 3 có thể chứng minh quy nạp: ở bước $R-1$, mọi vị trí bắt đầu nhỏ hơn $L$ đều cho tổng vượt $B$. Khi thêm phần tử mới $a[R]\ge0$, chúng vẫn vượt $B$, nên không cần quay `L` về trái. Nếu tổng mới vượt $B$, việc tăng `L` lần lượt loại các vị trí đầu không hợp lệ; đến khi dừng, vị trí mới là nhỏ nhất hợp lệ.
+Clause 3 can be proved by induction: at step $R - 1$, every start position smaller than $L$ already produced a sum exceeding $B$. Upon adding $a[R] \ge 0$, they still exceed $B$, so `L` never needs to move left. If the new sum exceeds $B$, advancing `L` discards invalid starts one by one; when it stops, the new position is the smallest valid start.
 
-Cửa sổ bắt đầu sớm nhất trong các cửa sổ hợp lệ kết thúc tại $R$ cũng là cửa sổ **dài nhất** trong số đó. Tính `best` trên tất cả đầu phải $R$ vì thế tìm ra độ dài tối ưu toàn cục.
+The earliest-starting valid window ending at $R$ is also the **longest** among them. Taking the maximum over all right endpoints $R$ therefore finds the global optimal length.
 
-**Khi $B=0$:** các đoạn chỉ chứa số 0 vẫn hợp lệ. Ví dụ `[0,0,5]` cho kết quả 2. Không được giả định cứ $B=0$ thì đáp án bằng 0.
+**When $B = 0$:** subarrays containing only zeros are still valid. For example, `[0, 0, 5]` gives `2`. Do not assume $B = 0$ automatically yields `0`.
 
-## 4. Mẫu B — Đoạn ngắn nhất có tổng đạt ngưỡng
+## 4. Pattern B — Shortest Subarray Meeting a Sum Threshold
 
-**Bài toán:** cho mảng `a` có các số nguyên không âm và ngưỡng $S>0$. Tìm độ dài **nhỏ nhất** của đoạn con liên tiếp không rỗng có tổng $\ge S$. Nếu không có, trả `-1`.
+**Problem:** given an array `a` of non-negative integers and threshold $S > 0$, find the **minimum** length of a non-empty contiguous subarray with sum $\ge S$. If none exists, return `-1`.
 
-Điều kiện $S>0$ bảo đảm cửa sổ rỗng có tổng 0 **không đạt ngưỡng**; nhờ đó vòng thu trái sẽ dừng trước khi vượt ra ngoài đoạn đang xét. Nếu nghiệp vụ cho phép $S\le0$, cần định nghĩa rõ có chấp nhận cửa sổ rỗng hay không và dùng một thuật toán/hợp đồng phù hợp.
+The condition $S > 0$ guarantees that an empty window of sum `0` **does not meet the threshold**, ensuring the left-shrinking loop stops before moving past the current segment. If a use case allows $S \le 0$, define clearly whether empty windows are accepted and use an appropriate algorithm/contract.
 
-### Giả mã
+### Pseudocode
 
 ```text
 SHORTEST_AT_LEAST(a, S):
-    yêu cầu: a không null; mọi a[i] >= 0; S > 0
+    require: a is non-null; every a[i] >= 0; S > 0
     L <- 0
     sum <- 0
-    best <- +vo_cung
+    best <- +infinity
 
-    for R <- 0 đến n - 1:
+    for R <- 0 to n - 1:
         sum <- sum + a[R]
 
-        while sum >= S:                       // cửa sổ đang hợp lệ
-            best <- min(best, R - L + 1)       // ghi nhận trước
+        while sum >= S:                       // window is currently valid
+            best <- min(best, R - L + 1)       // record first
             sum <- sum - a[L]
-            L <- L + 1                         // thử cửa sổ ngắn hơn
+            L <- L + 1                         // try a shorter window
 
-    if best == +vo_cung:
+    if best == +infinity:
         return -1
     return best
 ```
 
-### Vết thực thi
+### Execution Trace
 
-Với `a = [2,3,1,2,4,3]` và $S=7$:
+With `a = [2, 3, 1, 2, 4, 3]` and $S = 7$:
 
-- Khi $R=3$, cửa sổ `[2,3,1,2]` có tổng 8, độ dài 4. Ghi nhận 4, bỏ 2 còn tổng 6 nên dừng thu.
-- Khi $R=4$, thêm 4 được cửa sổ `[3,1,2,4]` tổng 10, dài 4. Bỏ 3 còn `[1,2,4]` tổng 7, dài 3; ghi nhận 3. Bỏ 1 còn tổng 6 nên dừng.
-- Khi $R=5$, thêm 3 được `[2,4,3]` tổng 9, dài 3. Bỏ 2 còn `[4,3]` tổng 7, dài **2**; ghi nhận 2. Bỏ 4 còn tổng 3 nên dừng.
+- At $R = 3$, window `[2, 3, 1, 2]` has sum `8`, length `4`. Record `4`, drop `2` leaving sum `6`, so stop shrinking.
+- At $R = 4$, adding `4` gives `[3, 1, 2, 4]` sum `10`, length `4`. Drop `3` leaving `[1, 2, 4]` sum `7`, length `3`; record `3`. Drop `1` leaving sum `6`, stop.
+- At $R = 5$, adding `3` gives `[2, 4, 3]` sum `9`, length `3`. Drop `2` leaving `[4, 3]` sum `7`, length **2**; record `2`. Drop `4` leaving sum `3`, stop.
 
-Kết quả cuối: **2**, tương ứng đoạn `[4,3]`.
+Final result: **2**, corresponding to `[4, 3]`.
 
-### Vì sao đúng?
+### Why Is It Correct?
 
-Với một $R$ cố định, khi tổng đã đạt $S$, bỏ dần phần tử không âm bên trái có thể giữ tổng đạt ngưỡng hoặc làm tổng giảm xuống dưới ngưỡng; một khi dưới ngưỡng, bỏ thêm sẽ không thể làm nó tăng trở lại. Vì vậy, vòng `while` xét lần lượt các cửa sổ hợp lệ kết thúc ở $R$, từ dài đến ngắn, và dừng ngay sau cửa sổ hợp lệ ngắn nhất.
+For a fixed $R$, once the sum reaches $S$, dropping non-negative elements on the left either keeps the sum above the threshold or drops it below; once below, dropping more can never raise it back up. Hence the `while` loop examines valid windows ending at $R$ from longest to shortest, stopping right after the shortest valid window.
 
-Một đoạn hợp lệ với đầu phải sớm hơn đã được xét ở những vòng trước; một đoạn kết thúc sau sẽ được xét ở vòng tương ứng. Những vị trí `L` đã bị loại ở các bước trước không thể tạo ra **đáp án ngắn hơn** bằng cách kéo dài đầu phải: chúng đã thuộc một cửa sổ hợp lệ có đầu phải sớm hơn hoặc đã được xét khi thu trái. Do đó, giá trị nhỏ nhất của tất cả ứng viên được cập nhật là đáp án toàn cục.
+Valid subarrays ending earlier were already checked in earlier iterations; those ending later will be checked in their respective iterations. Any `L` discarded in earlier steps cannot produce a **shorter answer** by extending the right end: it was already part of a valid window ending earlier or already tested while shrinking. Thus the minimum across all recorded candidates is the global optimum.
 
-Khác với mẫu A, với mẫu B việc thu trái **khi điều kiện đang đúng** là cần thiết để không bỏ lỡ cửa sổ ngắn nhất. Nếu dừng ngay sau khi tìm được một cửa sổ đạt ngưỡng, thuật toán chỉ tìm được một nghiệm hợp lệ, không bảo đảm tối ưu.
+Unlike Pattern A, shrinking **while the condition is true** is essential in Pattern B so the shortest window is not missed. Stopping immediately upon finding one qualifying window yields only a valid solution, with no optimality guarantee.
 
-## 5. Mẫu C — Đếm cửa sổ có không quá $K$ giá trị phân biệt
+## 5. Pattern C — Counting Windows with at Most $K$ Distinct Values
 
-**Bài toán:** cho dãy số nguyên bất kỳ, kể cả âm và trùng nhau, cùng $K\ge0$. Đếm số **đoạn con liên tiếp không rỗng** có **không quá $K$ giá trị khác nhau**.
+**Problem:** given an arbitrary integer sequence (including negative numbers and duplicates) and $K \ge 0$, count the number of **non-empty contiguous subarrays** containing **at most $K$ distinct values**.
 
-Ở đây không phụ thuộc dấu của phần tử. Ta duy trì bảng tần suất `freq[value]` và số khóa có tần suất dương:
+This does not depend on element signs. Maintain a frequency map `freq[value]` and the number of keys with positive counts:
 
-- Thêm `a[R]`: tăng tần suất của giá trị ấy.
-- Nếu có hơn $K$ giá trị phân biệt, bỏ từng `a[L]` khỏi bảng; tần suất về 0 thì xóa khóa.
-- Khi còn không quá $K$ khóa, tất cả cửa sổ bắt đầu tại các vị trí $L,L+1,\ldots,R$ đều hợp lệ, vì bỏ thêm phần tử không thể làm tăng số giá trị phân biệt.
+- Add `a[R]`: increment that value's frequency.
+- If there are more than $K$ distinct values, drop `a[L]` one by one from the map; remove the key when its count hits `0`.
+- Once at most $K$ keys remain, every window starting at $L, L+1, \ldots, R$ is valid, because dropping elements cannot increase the number of distinct values.
 
-Tại một $R$ cố định, số cửa sổ hợp lệ kết thúc ở $R$ bằng:
+For a fixed $R$, the number of valid windows ending at $R$ equals:
 
 \[
 R-L+1.
 \]
 
-Cộng số này qua tất cả $R$ sẽ đếm mỗi cửa sổ **đúng một lần**, bởi mỗi cửa sổ có đúng một chỉ số kết thúc. Vì số cửa sổ có thể đạt $n(n+1)/2$, đáp án nên dùng `long`.
+Summing this across all $R$ counts every valid window **exactly once**, since every window has a unique ending index. Because the number of windows can reach $n(n+1)/2$, the answer should use `long`.
 
-### Giả mã
+### Pseudocode
 
 ```text
 COUNT_AT_MOST_K_DISTINCT(a, K):
-    yêu cầu: a không null; K >= 0
+    require: a is non-null; K >= 0
     L <- 0
     answer <- 0
-    freq <- bản đồ tần suất rỗng
+    freq <- empty frequency map
 
-    for R <- 0 đến n - 1:
-        tăng freq[a[R]] thêm 1
+    for R <- 0 to n - 1:
+        increment freq[a[R]] by 1
 
-        while số khóa trong freq > K:
-            giảm freq[a[L]] đi 1
-            nếu tần suất trở thành 0:
-                xóa khóa
+        while number of keys in freq > K:
+            decrement freq[a[L]] by 1
+            if frequency becomes 0:
+                remove key
             L <- L + 1
 
         answer <- answer + (R - L + 1)
@@ -234,19 +234,19 @@ COUNT_AT_MOST_K_DISTINCT(a, K):
     return answer
 ```
 
-Ví dụ `a=[1,2,1,2,3]`, $K=2$:
+Example `a = [1, 2, 1, 2, 3]`, $K = 2$:
 
-| $R$ | Giá trị thêm | Cửa sổ dài nhất hợp lệ kết thúc tại $R$ | Số đoạn được cộng |
+| $R$ | Added value | Longest valid window ending at $R$ | Added subarrays |
 | ---: | ---: | --- | ---: |
 | 0 | 1 | `[1]` | 1 |
-| 1 | 2 | `[1,2]` | 2 |
-| 2 | 1 | `[1,2,1]` | 3 |
-| 3 | 2 | `[1,2,1,2]` | 4 |
-| 4 | 3 | `[2,3]` sau khi thu trái | 2 |
+| 1 | 2 | `[1, 2]` | 2 |
+| 2 | 1 | `[1, 2, 1]` | 3 |
+| 3 | 2 | `[1, 2, 1, 2]` | 4 |
+| 4 | 3 | `[2, 3]` after shrinking left | 2 |
 
-Tổng: $1+2+3+4+2=\boxed{12}$ đoạn có không quá 2 giá trị phân biệt.
+Total: $1+2+3+4+2=\boxed{12}$ subarrays with at most `2` distinct values.
 
-**Đếm đúng $K$ giá trị phân biệt.** Với $K\ge1$:
+**Counting exactly $K$ distinct values.** For $K \ge 1$:
 
 \[
 \operatorname{exactlyK}(a,K)
@@ -254,19 +254,19 @@ Tổng: $1+2+3+4+2=\boxed{12}$ đoạn có không quá 2 giá trị phân biệt
 -\operatorname{atMostK}(a,K-1).
 \]
 
-Các cửa sổ có không quá $K-1$ giá trị phân biệt là tập con của những cửa sổ có không quá $K$ giá trị; phép trừ giữ lại chính xác những cửa sổ có đúng $K$ giá trị. Trong ví dụ, `atMost(2)=12`, `atMost(1)=5` (chỉ năm cửa sổ một phần tử), nên `exactly(2)=7`.
+Windows with at most $K - 1$ distinct values are a subset of windows with at most $K$ distinct values; subtraction leaves exactly those with $K$ distinct values. In the example, `atMost(2) = 12` and `atMost(1) = 5` (just the five single-element windows), so `exactly(2) = 7`.
 
-Với $K=0$, không có đoạn **không rỗng** nào có đúng 0 giá trị phân biệt. Ta có thể định nghĩa đáp án đúng 0 là 0; ví dụ chương trình bên dưới yêu cầu $K\ge1$ cho hàm `exactlyKDistinct` để công thức gọi $K-1$ luôn thuộc miền hợp lệ. Bảng tần suất vẫn xử lý được số âm vì các giá trị được dùng làm **khóa**, không dùng để tính tổng.
+When $K = 0$, no **non-empty** subarray has exactly `0` distinct values. We can define the answer for `0` as `0`; the program example below requires $K \ge 1$ for `exactlyKDistinct` so that the call with $K - 1$ stays in the valid domain. The frequency map still handles negative numbers because values act as **keys**, not summands.
 
-### Bất biến quan trọng khi dùng bản đồ tần suất
+### Critical Invariant When Using a Frequency Map
 
-Sau mỗi lần cập nhật cửa sổ, mọi khóa trong `freq` phải có giá trị dương và đúng bằng số lần xuất hiện của khóa ấy trong $a[L..R]$. Nếu xóa một phần tử mà không giảm tần suất, hoặc để lại khóa có giá trị 0, `freq.size()` có thể sai, khiến thuật toán đếm không chính xác.
+After each window update, every key in `freq` must have a positive count equal to its exact occurrence count in $a[L..R]$. Removing an element without decrementing, or leaving zero-count keys in the map, corrupts `freq.size()` and produces wrong counts.
 
-Các kỹ thuật `atMost(K)` và `exactly(K)` không giới hạn ở “phân biệt”: chúng có thể áp dụng cho những tiêu chí đơn điệu khác, **nếu** ta chứng minh tập cửa sổ hợp lệ lồng nhau và có thể duy trì trạng thái khi tăng hai con trỏ.
+The `atMost(K)` and `exactly(K)` techniques are not limited to "distinct values": they apply to other monotonic criteria **if** you prove valid windows are nested and state can be maintained as both pointers advance.
 
-## 6. Java 17+ — Ba mẫu trong một chương trình
+## 6. Java 17+ — All Three Patterns in One Program
 
-Tệp **`SlidingWindowDemo.java`** sau là chương trình đầy đủ, biên dịch và chạy bằng Java 17 trở lên. Hai phương thức liên quan đến **tổng** kiểm tra dữ liệu không âm, còn phương thức đếm giá trị phân biệt chấp nhận số âm. Code không sửa mảng đầu vào.
+The file **`SlidingWindowDemo.java`** below is a complete program that compiles and runs on Java 17 or later. The two **sum** methods enforce non-negative data, while the distinct-value counting method accepts negative numbers. The code does not modify the input array.
 
 ```java
 import java.util.HashMap;
@@ -399,14 +399,14 @@ public class SlidingWindowDemo {
 }
 ```
 
-Lưu đúng tên tệp `SlidingWindowDemo.java`, sau đó chạy:
+Save with exact filename `SlidingWindowDemo.java`, then run:
 
 ```bash
 javac SlidingWindowDemo.java
 java SlidingWindowDemo
 ```
 
-Kết quả chuẩn chính xác:
+Expected exact output:
 
 ```text
 Longest sum <= 7: 3
@@ -415,123 +415,123 @@ At most 2 distinct: 12
 Exactly 2 distinct: 7
 ```
 
-**Giải thích những điểm dễ sai trong code:**
+**Explanation of tricky points in the code:**
 
-- `left` và `right` là chỉ số, tăng một chiều; không phải hai vòng lặp duyệt độc lập tất cả cặp chỉ số.
-- Với `longestSumAtMost`, chỉ cập nhật `best` **sau khi** cửa sổ đã được thu về hợp lệ.
-- Với `shortestSumAtLeast`, phải cập nhật `best` **trước khi** loại phần tử trái và thử rút ngắn.
-- Khi ngân sách $B\ge0$ và mọi phần tử không âm, `longestSumAtMost` có thể thu đến cửa sổ rỗng; lúc này tổng 0 không vượt ngân sách nên vòng `while` dừng và không đọc ngoài mảng.
-- Với ngưỡng $S>0$, `shortestSumAtLeast` cũng không tiếp tục thu trái sau khi cửa sổ đã rỗng: tổng rỗng 0 nhỏ hơn $S$.
-- `HashMap` phải xóa khóa khi tần suất về 0 để `freq.size()` thực sự là số giá trị phân biệt.
-- Toán tử `1L` trong phép đếm buộc phép cộng/chuyển kiểu phù hợp với kết quả `long`. Nếu dùng `int` cho tổng số cửa sổ, kết quả có thể tràn khi $n$ lớn.
-- Hai phương thức dùng tổng kiểm tra tính không âm ngay trong quá trình duyệt; với đầu vào không hợp lệ, chúng ném ngoại lệ. Việc kiểm tra sớm toàn bộ mảng trước vòng lặp cũng được nếu muốn tách kiểm tra dữ liệu và thuật toán.
-- Dùng kiểu `long` cho `sum` giúp an toàn khi cộng nhiều số nguyên `int` không âm trong mảng Java khả thi; không cần giả định tổng vừa trong `int`.
+- `left` and `right` are monotonically advancing indices; not two nested loops scanning all pairs independently.
+- In `longestSumAtMost`, update `best` only **after** the window has been shrunk back to valid.
+- In `shortestSumAtLeast`, update `best` **before** dropping the left element and trying to shorten further.
+- When budget $B \ge 0$ and all elements are non-negative, `longestSumAtMost` can shrink down to an empty window; at that point sum `0` does not exceed the budget, so the `while` loop stops and never reads out of bounds.
+- With threshold $S > 0$, `shortestSumAtLeast` also stops shrinking once the window is empty: empty sum `0` is strictly less than $S$.
+- `HashMap` must remove keys when frequency hits `0` so `freq.size()` accurately reflects the distinct value count.
+- The `1L` literal in the count calculation forces `long` arithmetic for the result. Using `int` for the total subarray count can overflow for large $n$.
+- Both sum methods verify non-negativity on the fly and throw an exception on invalid input. Pre-validating the entire array before the loop is also fine if separating validation from the algorithm.
+- Using `long` for `sum` safely handles sums of many non-negative `int` values in feasible Java arrays without assuming the sum fits in `int`.
 
-## 7. Tại sao có vòng while lồng nhau mà vẫn là $O(n)$?
+## 7. Why Is It Still $O(n)$ Despite Nested `while` Loops?
 
-Nhìn bề ngoài, vòng `while` nằm trong vòng `for` có thể gợi ý thời gian $O(n^2)$. Nhưng trong thuật toán này:
+At first glance, a `while` loop inside a `for` loop may suggest $O(n^2)$ time. However, in this algorithm:
 
-- `right` đi từ 0 đến $n-1$, tăng đúng $n$ lần.
-- `left` **không bao giờ giảm** và mỗi lần lặp `while` lại tăng ít nhất 1; trên toàn bộ hàm nó tăng tối đa $n$ lần.
-- Mỗi phần tử được thêm vào cửa sổ tối đa một lần và được bỏ ra khỏi cửa sổ tối đa một lần.
+- `right` goes from `0` to $n - 1$, advancing $n$ times.
+- `left` **never decreases** and each `while` iteration advances it by at least `1`; over the entire function it advances at most $n$ times.
+- Each element enters the window at most once and leaves the window at most once.
 
-Do đó tổng số lần cập nhật thêm/bỏ trên **toàn bộ chuỗi** là $O(n)$, dù một vòng `for` có thể thu nhiều lần. Với cập nhật tổng bằng phép cộng/trừ hằng số thời gian, hai bài toán tổng ở trên có:
+Thus the total number of add/remove updates across the **entire sequence** is $O(n)$, even though a single `for` iteration may shrink multiple times. With constant-time sum updates, the two sum problems above have:
 
-| Phương thức | Thời gian | Bộ nhớ phụ |
+| Method | Time | Auxiliary space |
 | --- | --- | --- |
 | `longestSumAtMost` | $O(n)$ | $O(1)$ |
 | `shortestSumAtLeast` | $O(n)$ | $O(1)$ |
-| `atMostKDistinct` | Kỳ vọng $O(n)$ với thao tác bảng băm có chi phí trung bình $O(1)$ | $O(\min(n,K+1))$ khóa trong bảng |
-| `exactlyKDistinct` | Kỳ vọng $O(n)$ do gọi `atMostKDistinct` hai lần | $O(\min(n,K+1))$ khóa |
+| `atMostKDistinct` | Expected $O(n)$ assuming $O(1)$ average hash map ops | $O(\min(n, K+1))$ keys in map |
+| `exactlyKDistinct` | Expected $O(n)$ from two calls to `atMostKDistinct` | $O(\min(n, K+1))$ keys |
 
-Phân tích bảng băm là theo giả định thao tác tra cứu/cập nhật trung bình $O(1)$. Nếu cần bảo đảm worst-case bất kể chất lượng băm hoặc đầu vào đối kháng, phải xét cấu trúc từ điển thay thế hay chặn riêng của triển khai cụ thể; không được coi mọi thao tác `HashMap` luôn $O(1)$ trong mọi trường hợp.
+The hash map analysis assumes $O(1)$ average-case lookup/update. If worst-case guarantees are needed regardless of hash quality or adversarial input, an alternative dictionary structure or implementation-specific bound must be considered; `HashMap` operations should not be assumed unconditionally $O(1)$ in every scenario.
 
-Cách đếm số lần di chuyển con trỏ là một dạng **phân tích khấu hao** trên toàn chuỗi. Mỗi vòng `while` có thể chạy nhiều lần, nhưng tổng các lượt của nó không vượt số lần `left` có thể tiến, tức $n$. Đây là lý do không được chỉ nhìn cấu trúc lồng vòng lặp rồi kết luận bậc hai.
+Counting total pointer moves is a form of **amortized analysis** over the full sequence. Each `while` loop may run multiple steps, yet its total iterations cannot exceed how far `left` can move, namely $n$. That is why one cannot judge complexity as quadratic just from loop nesting.
 
-## 8. Khi nào điều kiện không đơn điệu và cửa sổ trượt thất bại?
+## 8. When Does Monotonicity Break and Sliding Window Fail?
 
-### 8.1. Tổng có số âm: phần tử thêm vào có thể làm tổng giảm
+### 8.1. Sums with Negative Numbers: Entering Elements Can Decrease the Sum
 
-Khi mảng có số âm, việc tăng `R` có thể **giảm** tổng; việc tăng `L` có thể **tăng** tổng (nếu bỏ số âm). Hai quan hệ đơn điệu trong mục 2 không còn bảo đảm.
+When an array has negative numbers, increasing `R` can **decrease** the sum, and increasing `L` can **increase** the sum (by dropping a negative number). The two monotonic properties in Section 2 no longer hold.
 
-**Phản ví dụ cho đoạn dài nhất có tổng $\le B$.**
+**Counterexample for longest subarray with sum $\le B$.**
 
-`a = [8,-4]`, $B=5$. Nếu dùng `LONGEST_AT_MOST` mà bỏ điều kiện không âm:
+`a = [8, -4]`, $B = 5$. If `LONGEST_AT_MOST` is run without the non-negativity requirement:
 
-1. Gặp 8, tổng 8 > 5; thuật toán loại 8, cửa sổ trở thành rỗng.
-2. Gặp -4, chỉ xét cửa sổ `[-4]` dài 1.
-3. Nhưng đoạn `[8,-4]` có tổng 4 $\le5$ và dài **2**.
+1. Upon seeing `8`, sum `8 > 5`; the algorithm drops `8`, making the window empty.
+2. Upon seeing `-4`, it only checks window `[-4]` of length `1`.
+3. Yet `[8, -4]` has sum `4` $\le 5$ and length **2**.
 
-Thuật toán sai vì nó loại vị trí bắt đầu 0 quá sớm. Khi số -4 xuất hiện, một cửa sổ trước đó không hợp lệ **trở nên hợp lệ**; con trỏ trái chỉ tiến không thể khôi phục vị trí đã bỏ.
+The algorithm fails because it discarded start position `0` too early. When `-4` arrives, a previously invalid window **becomes valid**; a strictly advancing left pointer cannot recover discarded positions.
 
-**Phản ví dụ cho đoạn ngắn nhất có tổng $\ge S$.**
+**Counterexample for shortest subarray with sum $\ge S$.**
 
-`a = [1,-1,5]`, $S=5$. Khi nhận phần tử 5, toàn bộ cửa sổ có tổng 5 và độ dài 3. Thuật toán ghi 3 rồi bỏ số 1, làm tổng còn 4 nên dừng thu. Nó bỏ lỡ cửa sổ `[5]` dài **1**, vì muốn đến đó còn phải bỏ -1, điều sẽ làm tổng tăng lên 5. Đây chính là điều không được phép xảy ra khi ta dựa vào tính đơn điệu.
+`a = [1, -1, 5]`, $S = 5$. When element `5` arrives, the whole window has sum `5` and length `3`. The algorithm records `3` and drops `1`, lowering the sum to `4` and stopping. It misses `[5]` of length **1**, because reaching it requires dropping `-1` as well, which increases the sum back to `5`. That violates the monotonicity assumption.
 
-**Hướng thay thế:** với bài ngắn nhất có tổng ít nhất $S$ và phần tử có thể âm, một kỹ thuật là **tổng tiền tố + hàng đợi hai đầu đơn điệu (monotonic deque)**, có thể đạt $O(n)$ với thiết kế đúng. Với các điều kiện khác, cần cấu trúc dữ liệu/phương pháp khác (tổng tiền tố, nhị phân hóa đáp án khi có điều kiện, cây hoặc bảng chỉ mục…). Không áp dụng máy móc cửa sổ trượt nếu chưa chứng minh điều kiện liên tục/đơn điệu.
+**Alternative directions:** for shortest subarray with sum at least $S$ when elements may be negative, one technique is **prefix sums + monotonic deque**, which can achieve $O(n)$ when designed properly. For other conditions, different structures/methods are needed (prefix sums, binary searching the answer when applicable, trees, or index maps). Never apply sliding window mechanically without proving continuity/monotonicity.
 
-### 8.2. Điều kiện phụ thuộc thứ tự hoặc lịch sử không thể cập nhật đơn giản
+### 8.2. Conditions Depending on Order or Non-Trivially Updatable History
 
-Ví dụ “đoạn có **chính xác** $K$ giá trị phân biệt” không luôn hợp lệ chỉ bằng cách nhìn một cửa sổ rồi co cho đến khi đạt đúng $K$: sau khi co có thể đi từ hơn $K$ xuống dưới $K$, và nhiều điểm bắt đầu hợp lệ có thể bị bỏ qua nếu chỉ đếm một cửa sổ. Ta giải bài **đếm chính xác** bằng hiệu hai bài **đếm không quá** $K$ và $K-1$, mỗi bài có điều kiện đơn điệu phù hợp.
+For example, "subarrays with **exactly** $K$ distinct values" does not work by watching one window and shrinking until it hits $K$: shrinking can jump from $> K$ straight below $K$, or multiple valid starts can be skipped if only one window is counted. We solve **exact** counting via the difference of two **at most** counts ($K$ and $K - 1$), each of which obeys a suitable monotonic condition.
 
-Tương tự, một điều kiện trên tỷ lệ, trung bình, tích (nhất là có số 0 và số âm) hoặc sự xuất hiện theo thứ tự đặc biệt cần được kiểm chứng riêng. Không phải cứ dùng hai con trỏ là có thể thu cửa sổ đúng bằng cách bỏ một phần tử.
+Similarly, conditions on ratios, averages, products (especially with zeros and negatives), or order-sensitive patterns must be verified individually. Two pointers do not automatically allow shrinking by dropping one element.
 
-### 8.3. Đừng nhầm hai khái niệm có chữ “đơn điệu”
+### 8.3. Do Not Confuse Two Concepts Containing the Word "Monotonic"
 
-- **Điều kiện đơn điệu của cửa sổ:** thay đổi ranh giới theo hướng nhất định cho phép nhận biết các đầu cửa sổ hợp lệ tạo thành vùng liên tiếp, hỗ trợ tiến `left` một chiều.
-- **Hàng đợi đơn điệu (monotonic deque):** một cấu trúc dữ liệu giữ phần tử hoặc chỉ số theo thứ tự giá trị để truy vấn min/max hay xử lý tổng tiền tố.
+- **Monotonic window condition:** moving boundaries in a fixed direction guarantees valid starts form a contiguous region, allowing `left` to advance one-way.
+- **Monotonic deque:** a data structure keeping elements or indices in sorted value order to query min/max or process prefix sums.
 
-Hai ý tưởng có thể phối hợp, nhưng không đồng nghĩa. Bài này tập trung vào **điều kiện đơn điệu** và hai con trỏ; việc dùng deque phải có bất biến và phân tích riêng.
+The two ideas can work together, but they are not synonymous. This lesson focuses on **monotonic conditions** and two pointers; using a deque requires its own invariants and analysis.
 
-## 9. Checklist thiết kế một bài cửa sổ trượt
+## 9. Checklist for Designing a Sliding Window Solution
 
-Trước khi viết code, tự trả lời:
+Before coding, answer:
 
-1. **Đối tượng đầu ra** là độ dài, vị trí, giá trị, một cửa sổ, hay số lượng cửa sổ? Có yêu cầu không rỗng không?
-2. **Cửa sổ** có bắt buộc liên tiếp không? Dữ liệu có âm, 0, trùng lặp, rỗng, `null` không?
-3. **Điều kiện hợp lệ** có thật sự đơn điệu khi mở rộng/phá bỏ đầu cửa sổ theo giả định dữ liệu không?
-4. Với mỗi `right`, ta muốn cửa sổ **dài nhất**, **ngắn nhất** hay **đếm tất cả**? Từ đó xác định thu khi `invalid` hay thu khi `valid`.
-5. **Trạng thái duy trì** là gì: tổng, tần suất, số loại, min/max? Thêm/bỏ có cập nhật đúng và đủ nhanh không?
-6. **Bất biến** sau mỗi lần thu là gì? Vì sao không cần giảm `left`?
-7. **Trường hợp biên:** $n=0$, $K=0$, $B=0$, $S\le0$, không có nghiệm, nhiều nghiệm cùng độ dài, ngưỡng lớn hơn tổng toàn dãy?
-8. **Kiểu số và độ phức tạp:** tổng có cần `long` không, số cửa sổ có cần `long` không, bảng băm có giả định hiệu năng gì?
-9. **Kiểm thử đối chiếu:** trên dãy nhỏ, có thể duyệt mọi $O(n^2)$ cửa sổ bằng cách đơn giản và so kết quả với phương pháp tối ưu không?
+1. Is the **output** a length, position, value, a window, or a count of windows? Is non-emptiness required?
+2. Must the **window** be contiguous? Can data contain negatives, zeros, duplicates, empty arrays, or `null`?
+3. Is the **validity condition** genuinely monotonic under expansion/shrinking given the data assumptions?
+4. For each `right`, do we want the **longest**, **shortest**, or **count of all** windows? That dictates shrinking when `invalid` vs. shrinking while `valid`.
+5. What **state is maintained**: sum, frequencies, distinct count, min/max? Do add/remove update it accurately and fast enough?
+6. What is the **invariant** after each shrink step? Why does `left` never need to move backward?
+7. **Edge cases:** $n = 0$, $K = 0$, $B = 0$, $S \le 0$, no solution, tied lengths, threshold larger than total array sum?
+8. **Numeric types and complexity:** does sum need `long`, does window count need `long`, what performance assumptions does a hash map make?
+9. **Differential testing:** on small arrays, can we brute-force all $O(n^2)$ windows and compare results against the optimized method?
 
-### Những lỗi cài đặt thường gặp
+### Common Implementation Mistakes
 
-- Cập nhật `best` khi cửa sổ **chưa** được sửa về hợp lệ trong bài “dài nhất không vượt ngưỡng”.
-- Chỉ thu một lần bằng `if` thay cho `while`; một phần tử mới có thể khiến phải loại **nhiều** phần tử trái.
-- Với bài “ngắn nhất đạt ngưỡng”, không cập nhật đáp án **trước** khi thu, dẫn đến bỏ qua cửa sổ vừa hợp lệ.
-- Lệch chỉ số: dùng $R-L$ thay cho $R-L+1$ khi cả hai đầu đều được tính.
-- Quên xóa khóa tần suất bằng 0, khiến số giá trị phân biệt bị đếm sai.
-- Dùng dữ liệu âm cho logic dựa trên tổng không âm, hoặc nhập ngưỡng $S\le0$ vào thuật toán giả định $S>0$.
-- Dùng `int` cho tổng hoặc số lượng cửa sổ có thể vượt giới hạn số nguyên 32 bit.
-- Nhầm “đếm tất cả cửa sổ” với “chỉ đếm cửa sổ dài nhất kết thúc ở mỗi `right`”. Khi tính `atMost`, phải cộng $R-L+1$, không chỉ cộng 1.
-- Khẳng định $O(n^2)$ chỉ vì có vòng `while` lồng vòng `for`, bỏ qua việc hai con trỏ tăng tổng cộng tối đa $2n$ lần.
+- Updating `best` before shrinking the window back to valid in "longest within threshold".
+- Shrinking only once with `if` instead of `while`; one new element can force dropping **multiple** left elements.
+- In "shortest meeting threshold", failing to update the answer **before** shrinking, skipping the window that just became valid.
+- Off-by-one error: writing $R - L$ instead of $R - L + 1$ when both ends are inclusive.
+- Forgetting to delete keys with frequency `0`, causing distinct counts to be wrong.
+- Passing negative values to non-negative sum logic, or passing $S \le 0$ into an algorithm assuming $S > 0$.
+- Using `int` for sums or window counts that can exceed 32-bit integer limits.
+- Confusing "count all windows" with "count only the longest window ending at `right`." When computing `atMost`, add $R - L + 1$, not `1`.
+- Claiming $O(n^2)$ merely from seeing a `while` inside a `for`, overlooking that the two pointers advance at most $2n$ times combined.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Bài 1 — Dài nhất.** Với `a = [0,0,5,0]` và $B=0$, đoạn dài nhất có tổng không vượt $B$ dài bao nhiêu? Vì sao phải cho phép phần tử 0 trong lập luận đơn điệu?
+**Exercise 1 — Longest.** With `a = [0, 0, 5, 0]` and $B = 0$, how long is the longest subarray with sum $\le B$? Why must zeros be allowed in the monotonicity argument?
 
-**Bài 2 — Ngắn nhất.** Với `a = [2,3,1,2,4,3]` và $S=7$, liệt kê các lần cập nhật `best` khi $R=3,4,5$. Kết quả tối ưu là gì?
+**Exercise 2 — Shortest.** With `a = [2, 3, 1, 2, 4, 3]` and $S = 7$, list the updates to `best` at $R = 3, 4, 5$. What is the optimal result?
 
-**Bài 3 — Đếm đoạn.** Cho `a=[1,2,1,2,3]`. Tính số đoạn có **không quá** 2 giá trị phân biệt, số đoạn có **không quá** 1 giá trị phân biệt, và số đoạn có **đúng** 2 giá trị phân biệt.
+**Exercise 3 — Counting.** Given `a = [1, 2, 1, 2, 3]`, compute the number of subarrays with **at most** 2 distinct values, **at most** 1 distinct value, and **exactly** 2 distinct values.
 
-**Bài 4 — Phản ví dụ.** Xét `a=[8,-4]` và $B=5$. Giải thích vì sao quy trình “tổng vượt $B$ thì thu trái ngay” làm mất nghiệm tối ưu.
+**Exercise 4 — Counterexample.** Consider `a = [8, -4]` and $B = 5$. Explain why "shrink left whenever sum exceeds $B$" loses the optimal solution.
 
-**Bài 5 — Độ phức tạp.** Trong chương trình duyệt dãy dài $n$, tại sao vòng `while` bên trong `for` không khiến số lần tăng `left` vượt $n$? Nếu dùng bảng tần suất băm, cần giả định gì để nói thời gian kỳ vọng $O(n)$?
+**Exercise 5 — Complexity.** In a program scanning an array of length $n$, why does the `while` loop inside `for` never cause `left` to increment more than $n$ times? If a hash frequency map is used, what assumption is required to state $O(n)$ expected time?
 
-**Bài 6 — Chính xác K.** Tại sao không thể chỉ viết `while (distinct != K)` rồi tăng một biến đếm ở mỗi `right` để đếm đúng $K$ giá trị phân biệt? Hãy nêu cách chuyển bài toán thành hai điều kiện “không quá”.
+**Exercise 6 — Exact K.** Why can't you just write `while (distinct != K)` and increment a counter at each `right` to count subarrays with exactly $K$ distinct values? State how to transform the problem into two "at most" conditions.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **2**, là đoạn `[0,0]`. Thêm/bớt số 0 không đổi tổng nhưng vẫn **không phá** tính đơn điệu không giảm/không tăng.
-2. Ở $R=3$, ghi 4. Ở $R=4$, xét 4 rồi 3. Ở $R=5$, xét 3 rồi 2. Nhỏ nhất là **2** với đoạn `[4,3]`.
-3. `atMost(2)=12`, `atMost(1)=5`, nên `exactly(2)=12-5=7`.
-4. Phần tử 8 bị loại ngay khi đứng một mình; khi -4 xuất hiện, đoạn `[8,-4]` có tổng 4 và độ dài 2. Vì tổng có thể giảm khi mở rộng phải nên bỏ đầu cũ không an toàn.
-5. `left` chỉ tăng và luôn trong phạm vi từ 0 đến $n$; tổng số lần tăng nhiều nhất $n$. Với HashMap, cần giả định thao tác cập nhật/tra cứu có chi phí trung bình hằng số.
-6. Một `right` có thể có **nhiều** đầu trái tạo đoạn đúng $K$; điều kiện `distinct != K` không bảo đảm vùng hợp lệ được đếm đầy đủ. Sử dụng `exactlyK = atMostK - atMost(K-1)`.
+1. **2**, corresponding to `[0, 0]`. Adding/removing `0` leaves the sum unchanged and **does not break** non-decreasing/non-increasing monotonicity.
+2. At $R = 3$, record `4`. At $R = 4$, try `4` then `3`. At $R = 5$, try `3` then `2`. Minimum is **2** with `[4, 3]`.
+3. `atMost(2) = 12`, `atMost(1) = 5`, so `exactly(2) = 12 - 5 = 7`.
+4. Element `8` is dropped immediately when alone; when `-4` arrives, `[8, -4]` has sum `4` and length `2`. Because the sum can drop when expanding right, discarding earlier starts is unsafe.
+5. `left` only increases and remains within `0` to $n$; total increments are at most $n$. With `HashMap`, you must assume constant expected time for updates and lookups.
+6. One `right` can have **multiple** left ends yielding exactly $K$ distinct values; `distinct != K` fails to count the entire valid range. Use `exactlyK = atMostK - atMost(K - 1)`.
 
-## Ghi nhớ
+## Key Takeaways
 
-Cửa sổ trượt độ dài thay đổi đạt hiệu quả khi **tính hợp lệ của cửa sổ có cấu trúc đơn điệu** và trạng thái có thể cập nhật lúc thêm/bỏ phần tử. Với các số **không âm**, bài **dài nhất có tổng $\le B$** thu trái khi **vượt ngưỡng**; bài **ngắn nhất có tổng $\ge S>0$** thu trái khi **đã đạt ngưỡng** để thử ngắn hơn. Với bài đếm có **không quá $K$ giá trị phân biệt**, mỗi đầu phải đóng góp đúng $R-L+1$ cửa sổ. Thời gian tuyến tính đến từ việc mỗi con trỏ chỉ tiến một chiều; khi điều kiện đơn điệu bị phá (ví dụ bởi số âm), phải đổi hướng tiếp cận và chứng minh lại tính đúng.
+A variable-size sliding window is effective when **window validity is monotonic** and state can be updated on element insertion/removal. For **non-negative** numbers, **longest with sum $\le B$** shrinks from the left when **exceeding the limit**; **shortest with sum $\ge S > 0$** shrinks from the left while **meeting the threshold** to try shorter windows. When counting windows with **at most $K$ distinct values**, each right end contributes $R - L + 1$ windows. Linear time comes from each pointer moving strictly in one direction; when monotonicity is broken (such as by negative numbers), change the approach and re-prove correctness.

@@ -1,60 +1,60 @@
-# So sánh chuỗi, mảng ký tự, mảng byte và dãy bit theo nhu cầu
+# Choosing Among Strings, Character Arrays, Byte Arrays, and Bit Sequences
 
-Một đoạn văn bản, một gói tin mạng và một tập hợp cờ bật/tắt đều có thể được lưu dưới dạng **một dãy các đơn vị nhỏ**. Tuy nhiên, chọn sai đơn vị biểu diễn sẽ gây khó khăn khi lập chỉ mục, cắt ghép, so sánh, sửa dữ liệu hoặc truyền giữa các hệ thống. Ví dụ, ký tự tiếng Việt có thể cần nhiều byte trong UTF-8; một cờ đúng/sai về mặt thông tin chỉ cần một bit; còn một chuỗi hiển thị thành một ký tự có thể gồm nhiều mã Unicode.
+A piece of text, a network packet, and a collection of on/off flags can all be stored as **a sequence of small units**. Yet choosing the wrong unit of representation complicates indexing, slicing, comparing, mutating, or transmitting data across systems. For instance, a Vietnamese character can take multiple bytes in UTF-8; a true/false flag requires only one bit of information; and a sequence displayed as one character can comprise multiple Unicode code points.
 
-Bài học thuộc chương **Chuỗi và dãy bit** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mục tiêu là chọn đúng giữa **chuỗi ký tự** (*string*), **mảng ký tự** (*character array*), **mảng byte** (*byte array*) và **dãy bit** (*bit sequence/bitset*) theo ngữ nghĩa dữ liệu, thao tác thường gặp, bất biến và chi phí thời gian/bộ nhớ. Các khái niệm này bổ sung cho nền tảng mảng, mảng động, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị: những cấu trúc đó có thể sử dụng chuỗi làm khóa, mảng byte làm vùng đệm hoặc dãy bit để đánh dấu trạng thái.
+This lesson belongs to the **Strings and Bit Sequences** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The goal is to choose properly among a **string**, a **character array**, a **byte array**, and a **bit sequence / bitset** based on data semantics, common operations, invariants, and time/space costs. These concepts complement foundations across arrays, dynamic arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs: those structures often use strings as keys, byte arrays as buffers, or bit sequences to track state.
 
-## 1. Đặt đúng câu hỏi: dữ liệu cần biểu diễn là gì?
+## 1. Ask the Right Question: What Data Needs to Be Represented?
 
-| Lựa chọn | Đơn vị logic thường dùng | Mục tiêu chính | Ví dụ | Lưu ý thiết yếu |
+| Option | Typical logical unit | Primary purpose | Examples | Essential caveat |
 | --- | --- | --- | --- | --- |
-| **Chuỗi (string)** | Văn bản; API có thể lập chỉ mục theo code point hoặc code unit | Lưu, tìm, ghép, chuẩn hóa và hiển thị văn bản | Tên “Cà phê”, mã sản phẩm dạng chữ | “Ký tự” không nhất thiết tương đương một byte hay một ký tự hiển thị. |
-| **Mảng ký tự (char array)** | Các đơn vị kiểu **char** theo ngôn ngữ | Cài đặt bộ đệm ký tự có thể sửa, xử lý theo vị trí | **char[]** trong Java, **char[]** trong C | **char** có thể là byte, đơn vị mã UTF-16 hoặc kiểu khác. |
-| **Mảng byte (byte array)** | Byte 8 bit trong ngữ cảnh hệ thống hiện đại | Chứa dữ liệu nhị phân, byte mã hóa, gói tin, ảnh, tệp | **bytes**, **bytearray**, **Uint8Array** | Byte không tự mang ý nghĩa ký tự; muốn xem là văn bản phải biết encoding. |
-| **Dãy bit/bitset** | Một bit 0/1 | Lưu nhiều cờ, tập membership có miền hữu hạn, thao tác bit | Trạng thái đã thăm, mặt nạ quyền, bitmap | Cần quy ước thứ tự bit, độ dài logic và cách đóng gói vào byte/word. |
+| **String** | Text; APIs may index by code point or code unit | Store, search, concatenate, normalize, and display text | Name "Cà phê", alphanumeric product codes | A "character" does not necessarily equal one byte or one displayed character. |
+| **Character array (char array)** | Language-specific **char** units | Implement mutable character buffers, position-based edits | Java `char[]`, C `char[]` | `char` may be a byte, a UTF-16 code unit, or another unit. |
+| **Byte array** | 8-bit byte in modern system contexts | Hold binary data, encoded bytes, packets, images, files | `bytes`, `bytearray`, `Uint8Array` | Bytes carry no inherent text meaning; interpreting as text requires knowing the encoding. |
+| **Bit sequence / bitset** | Single 0/1 bit | Store many flags, finite-domain set membership, bitwise ops | Visited flags, permission masks, bitmaps | Requires bit-ordering convention, logical length, and byte/word packing rules. |
 
-Một cách lựa chọn sơ bộ:
+Initial rule of thumb:
 
-- **Người dùng đọc và nhập văn bản?** Bắt đầu từ **string**.
-- **Cần sửa một bộ đệm các đơn vị ký tự theo vị trí?** Cân nhắc **char array** hoặc một trình xây dựng chuỗi, nhưng phải xác định **đơn vị ký tự**.
-- **Giao tiếp với tệp, socket, API nhị phân, mã hóa hoặc nén?** Dùng **byte array/buffer** ở ranh giới I/O.
-- **Chỉ cần trạng thái 0/1 cho hàng triệu mục?** Cân nhắc **bitset**.
+- **Users read and enter text?** Start with **string**.
+- **Need to edit a buffer of character units by position?** Consider **char array** or a string builder, while clearly defining the **character unit**.
+- **Interfacing with files, sockets, binary APIs, encryption, or compression?** Use **byte array/buffer** at the I/O boundary.
+- **Only need 0/1 states for millions of items?** Consider **bitset**.
 
-Không có kiểu nào “tốt nhất” trong mọi tình huống. Cần đo đúng loại kích thước, tần suất truy cập và yêu cầu sửa đổi trước khi so sánh.
+No single type is "best" everywhere. Measure exact sizes, access frequencies, and mutability requirements before comparing.
 
-## 2. Bốn lớp dễ bị nhầm: ký tự hiển thị, mã Unicode, đơn vị mã và byte
+## 2. Four Easily Confused Layers: Perceived Character, Unicode Code, Code Unit, and Byte
 
-Văn bản Unicode có nhiều cấp độ biểu diễn:
+Unicode text spans multiple layers of representation:
 
-1. **Grapheme cluster** (*cụm ký tự hiển thị*): đơn vị mà người dùng thường cảm nhận là một ký tự, có thể gồm nhiều code point.
-2. **Unicode code point** (*điểm mã*): số định danh như U+0065 cho chữ **e** hoặc U+0301 cho dấu sắc kết hợp.
-3. **Code unit** (*đơn vị mã*): đơn vị của một encoding, chẳng hạn 8 bit ở UTF-8 hoặc 16 bit ở UTF-16.
-4. **Byte**: đơn vị dữ liệu được lưu/truyền; một code point có thể tương ứng nhiều byte.
+1. **Grapheme cluster**: unit a user typically perceives as one character; may span multiple code points.
+2. **Unicode code point**: identifier such as U+0065 for `e` or U+0301 for combining acute accent.
+3. **Code unit**: storage unit of an encoding, such as 8 bits in UTF-8 or 16 bits in UTF-16.
+4. **Byte**: unit stored or transmitted; one code point can correspond to multiple bytes.
 
-Ví dụ hai chuỗi có thể hiển thị cùng chữ **é**:
+Example of two strings that can both render as **é**:
 
 ~~~text
-Biểu diễn A:       U+00E9                   (1 code point)
+Representation A:  U+00E9                   (1 code point)
                    é
-UTF-8:             C3 A9                    (2 byte)
+UTF-8:             C3 A9                    (2 bytes)
 
-Biểu diễn B:       U+0065 U+0301            (2 code point)
-                   e + dấu sắc kết hợp
-UTF-8:             65 CC 81                 (3 byte)
+Representation B:  U+0065 U+0301            (2 code points)
+                   e + combining acute accent
+UTF-8:             65 CC 81                 (3 bytes)
 
-Khi hiển thị theo quy tắc Unicode phù hợp,
-hai dãy có thể trông giống nhau dù số code point và byte khác nhau.
+Rendered under compliant Unicode rules,
+both sequences can look identical despite differing in code points and bytes.
 ~~~
 
-Tương tự, một số emoji gồm nhiều code point nối bằng ký tự đặc biệt, và một emoji lá cờ có thể gồm hai *regional indicator*. Bởi vậy:
+Likewise, certain emojis combine multiple code points via special joiners, and a flag emoji can consist of two *regional indicators*. Thus:
 
 \[
-\text{số ký tự hiển thị}\ne\text{số code point}\ne\text{số code unit}\ne\text{số byte}
+\text{perceived character count}\ne\text{code point count}\ne\text{code unit count}\ne\text{byte count}
 \]
 
-trong nhiều tình huống. Sự khác biệt này ảnh hưởng trực tiếp tới **độ dài**, **cắt đoạn**, **đảo chuỗi**, **giới hạn số ký tự** và **tọa độ con trỏ của trình soạn thảo**.
+in many cases. This discrepancy directly impacts **length**, **slicing**, **string reversal**, **character limits**, and **editor cursor coordinates**.
 
-### Ví dụ Python: code point và byte
+### Python Example: Code Points and Bytes
 
 ~~~python
 import unicodedata
@@ -73,90 +73,90 @@ assert unicodedata.normalize("NFC", composed) == (
 )
 ~~~
 
-Trong Python, **len(str)** tính số code point theo biểu diễn chuỗi của ngôn ngữ; đây **không phải** số cụm ký tự hiển thị. Việc phân đoạn grapheme theo tiêu chuẩn Unicode cần thuật toán/thư viện thích hợp, nhất là với dấu kết hợp, emoji và các hệ chữ phức tạp.
+In Python, **len(str)** counts code points under the language's string representation; this is **not** the number of perceived grapheme clusters. Standard Unicode grapheme segmentation requires an appropriate algorithm/library, especially with combining marks, emojis, and complex scripts.
 
-## 3. Hình dạng lưu trữ của bốn loại dữ liệu
+## 3. Storage Shape of the Four Data Types
 
 ~~~text
 1) STRING: "Aé"
-   Ngữ nghĩa: văn bản
-   UTF-8 khi mã hóa thành byte: [41][C3][A9]
+   Semantics: text
+   UTF-8 when encoded to bytes: [41][C3][A9]
 
-2) MẢNG KÝ TỰ (đơn vị tùy ngôn ngữ)
-   Ký tự/đơn vị mã:            ['A']['é']
-   Có thể là char, code unit hoặc đối tượng ký tự.
+2) CHARACTER ARRAY (language-dependent unit)
+   Characters / code units:     ['A']['é']
+   May be char, code unit, or character object.
 
-3) MẢNG BYTE
-   Giá trị byte:                [0x41][0xC3][0xA9]
-   Chỉ trở thành văn bản sau khi được giải mã bằng UTF-8.
+3) BYTE ARRAY
+   Byte values:                 [0x41][0xC3][0xA9]
+   Only becomes text once decoded using UTF-8.
 
-4) DÃY BIT của ba byte trên
+4) BIT SEQUENCE of the three bytes above
    [01000001][11000011][10101001]
-   Là 24 bit; bản thân các bit không tự nói chúng là văn bản.
+   24 bits; the bits themselves do not declare they are text.
 ~~~
 
-Chuỗi **"Aé"** được biểu diễn trong bộ nhớ bằng cách nào phụ thuộc runtime và kiểu string; không phải mọi string lưu UTF-8, và có kiểu lưu thông tin bổ sung như độ dài/capacity. Hình chỉ minh họa **phép mã hóa UTF-8 ra byte**, không khẳng định sơ đồ bộ nhớ nội bộ của mọi string.
+How `"Aé"` sits in memory depends on runtime and string type; not every string stores UTF-8, and some store extra metadata like length/capacity. The diagram illustrates **UTF-8 encoding into bytes**, not a claim about every string's internal memory layout.
 
-Mảng ký tự cũng không đồng nghĩa mảng byte:
+Character arrays are also not synonymous with byte arrays:
 
-- Trong **C**, **char** là một đơn vị byte của ngôn ngữ; C không mặc định biến **char[]** thành các Unicode code point.
-- Trong **Java**, **char** là đơn vị **UTF-16 16 bit**; một code point ngoài BMP thường cần **hai char** (*surrogate pair*).
-- Trong **Python**, không có kiểu **char** nguyên thủy tương đương C/Java; có thể dùng **str** độ dài 1, **list[str]**, hoặc một kiểu buffer phù hợp.
-- Trong **JavaScript**, **String** được quan sát qua các đơn vị mã UTF-16 với một số API; không phải phần tử **s[i]** nào cũng là ký tự người dùng nhìn thấy.
+- In **C**, `char` is a language byte unit; C does not automatically turn `char[]` into Unicode code points.
+- In **Java**, `char` is a **16-bit UTF-16 unit**; non-BMP code points typically require **two chars** (*surrogate pair*).
+- In **Python**, there is no primitive `char` type like C/Java; one uses length-1 `str`, `list[str]`, or an appropriate buffer type.
+- In **JavaScript**, `String` is exposed via UTF-16 code units in many APIs; not every `s[i]` element is a complete user-perceived character.
 
-## 4. Chuỗi: chọn khi ngữ nghĩa là văn bản
+## 4. Strings: Choose When Semantics Are Textual
 
-**String** thường là lựa chọn mặc định cho tên người dùng, thông điệp, nhãn hiển thị, đường dẫn văn bản, câu truy vấn và những giá trị cần quy tắc xử lý ngôn ngữ.
+**Strings** are the default choice for user names, messages, UI labels, textual paths, query text, and values subject to language processing rules.
 
-Các khả năng thường cần:
+Commonly needed capabilities:
 
-- **So sánh** hai chuỗi theo quy tắc xác định.
-- **Tìm** ký tự hoặc chuỗi con.
-- **Ghép** và xây dựng chuỗi.
-- **Cắt** theo vị trí/ranh giới phù hợp.
-- **Chuẩn hóa Unicode**, tìm kiếm không phân biệt hoa thường hoặc so sánh theo locale.
+- **Comparing** two strings under defined rules.
+- **Searching** for characters or substrings.
+- **Concatenating** and building strings.
+- **Slicing** at valid positions/boundaries.
+- **Unicode normalization**, case-insensitive search, or locale-aware sorting.
 
-### Tính bất biến và cách xây chuỗi
+### Immutability and Building Strings
 
-Python **str**, Java **String** và JavaScript **String** đều là kiểu văn bản bất biến ở cấp chuỗi: không thể thay trực tiếp một vị trí trong đối tượng chuỗi có sẵn. Một thao tác “sửa” thường tạo giá trị chuỗi khác.
+Python `str`, Java `String`, and JavaScript `String` are immutable at the string level: you cannot mutate one index of an existing string object directly. An "edit" generally yields a new string value.
 
 ~~~python
 name = "Data"
 name = name + " Structures"
 assert name == "Data Structures"
 
-# name[0] = "d"  # TypeError: str không hỗ trợ gán từng vị trí.
+# name[0] = "d"  # TypeError: str does not support item assignment.
 ~~~
 
-Nếu phải ghép **rất nhiều đoạn**, việc liên tục tạo bản sao nội dung có thể gây chi phí lớn. Thường nên gom các phần rồi ghép một lần:
+When joining **very many segments**, repeatedly copying contents can incur heavy cost. Usually it is better to collect parts and join once:
 
 ~~~python
-pieces = ["Mảng", " · ", "Stack", " · ", "Queue"]
+pieces = ["Array", " · ", "Stack", " · ", "Queue"]
 title = "".join(pieces)
-assert title == "Mảng · Stack · Queue"
+assert title == "Array · Stack · Queue"
 ~~~
 
-Với tổng độ dài kết quả **L**, một cách cài đặt nối mới bằng việc sao chép toàn bộ nội dung ở **mỗi lượt** có thể tốn **Θ(L²)** cho chuỗi gồm nhiều phần ngắn tăng dần. Dùng builder hoặc **join** thường cần thời gian **O(L)** để tạo kết quả cuối, ngoài chi phí tạo các phần tử ban đầu. Một số runtime có tối ưu nối chuỗi, nên khi dự đoán độ trễ cần kiểm tra đúng API/cách cài đặt.
+For total output length **L**, a naive concatenation strategy that copies the entire prefix on **every step** can cost **Θ(L²)** across growing fragments. Using a builder or **join** typically takes **O(L)** time to produce the final string, excluding initial fragment creation costs. Some runtimes apply concatenation optimizations, so inspect the exact API/implementation when predicting latency.
 
-### So sánh chuỗi cần đúng loại “bằng nhau”
+### String Comparison Requires the Right Kind of "Equality"
 
-| Mục tiêu | Cách so sánh phù hợp | Điểm cần chú ý |
+| Goal | Appropriate comparison | Watch out for |
 | --- | --- | --- |
-| Đúng cùng dãy code point/code unit theo quy tắc kiểu chuỗi | So sánh bằng nhau mặc định của kiểu | Có thể xem hai chuỗi Unicode tương đương về hiển thị là khác nhau. |
-| Coi các dạng Unicode tương đương chuẩn hóa là cùng văn bản | Chuẩn hóa hai phía theo cùng một dạng như NFC rồi so sánh | Cần nhất quán khi lưu khóa và tra cứu. |
-| Không phân biệt hoa thường | Áp dụng quy tắc so khớp phù hợp, ví dụ Unicode case folding | **lower()** chưa đủ cho mọi quy tắc ngôn ngữ. |
-| Sắp xếp theo quy ước một ngôn ngữ | Bộ so sánh/collation theo locale | Thứ tự code point/byte không phải thứ tự từ điển của mọi ngôn ngữ. |
-| So sánh bí mật hoặc mã xác thực | API so sánh byte có tính chất thời gian thích hợp | Đây là ngữ nghĩa dữ liệu nhị phân và bảo mật, không phải so sánh từ vựng. |
+| Exact match of code point/code unit sequence per string type | Type's default equality comparison | May treat canonically equivalent Unicode strings as unequal. |
+| Treat canonically equivalent Unicode forms as identical text | Normalize both sides to the same form such as NFC before comparing | Must stay consistent across key storage and lookup. |
+| Case-insensitive match | Apply suitable matching rules, e.g., Unicode case folding | `lower()` alone is insufficient for all language rules. |
+| Sort per a language's conventions | Locale-aware comparator/collator | Code point/byte order differs from dictionary order in many languages. |
+| Compare secrets or auth tokens | Byte-comparison API with appropriate timing properties | Binary/security semantics, not lexical text comparison. |
 
-Khi dùng string làm **khóa bảng băm** hoặc **khóa của cây tìm kiếm**, quy tắc bằng nhau và so sánh phải nhất quán với chính sách chuẩn hóa. Chẳng hạn nếu hệ thống xem “é” dạng ghép và dạng tách là cùng một tên, cần chuẩn hóa **trước khi lưu và tra cứu** hoặc định nghĩa rõ lớp so khớp; nếu không, map có thể chứa hai khóa nhìn giống nhau.
+When using strings as **hash-table keys** or **search-tree keys**, equality and comparison rules must match your normalization policy. For instance, if the system treats precomposed and decomposed `"é"` as the same name, normalize **before storing and querying** or define a custom matcher; otherwise a map can end up holding two visually identical keys.
 
-## 5. Mảng ký tự: chọn khi cần quản lý từng đơn vị lưu trữ
+## 5. Character Arrays: Choose When Managing Individual Storage Units
 
-**Mảng ký tự** hữu ích khi bài toán yêu cầu chỉnh sửa theo vị trí, dùng một buffer cố định, tương tác với API cấp thấp hoặc xử lý **đơn vị mã** cụ thể. Nó cũng được dùng làm bộ đệm xây chuỗi trong một số cài đặt.
+**Character arrays** are useful when a problem requires positional edits, fixed buffers, low-level API interop, or manipulating specific **code units**. They also back string builders in some implementations.
 
 ~~~text
 char array / buffer:
-chỉ mục:     0      1      2      3       4
+index:       0      1      2      3       4
           ┌──────┬──────┬──────┬──────┬───────┐
           │ 'H'  │ 'o'  │ 'c'  │  ?   │   ?   │
           └──────┴──────┴──────┴──────┴───────┘
@@ -164,9 +164,9 @@ chỉ mục:     0      1      2      3       4
             └── length=3 ──────┘  capacity=5
 ~~~
 
-Nếu dùng độ dài logic **length = 3**, các ô dự phòng không phải nội dung chuỗi. Nếu dùng quy ước **kết thúc bằng byte NUL** trong C, cần một ô chứa **'\0'** sau nội dung. Hai quy ước **độ dài tường minh** và **kết thúc bằng dấu** cần được phân biệt.
+With logical **length = 3**, spare slots are not string content. Under C's **NUL-terminated** convention, an extra slot after content holds `'\0'`. Keep **explicit length** and **sentinel termination** clearly separate.
 
-### C: mảng char và dấu kết thúc NUL
+### C: char Arrays and NUL Terminators
 
 ~~~c
 #include <stdio.h>
@@ -174,71 +174,71 @@ Nếu dùng độ dài logic **length = 3**, các ô dự phòng không phải n
 
 int main(void) {
     char label[] = "Hoc";      /* {'H','o','c','\0'} */
-    printf("%zu\n", strlen(label));  /* 3 byte trước NUL */
+    printf("%zu\n", strlen(label));  /* 3 bytes before NUL */
 
     char raw[3] = {'H', 'o', 'c'};
-    /* raw không có NUL kết thúc: không truyền raw cho strlen
-       hoặc printf("%s", raw) như một C string hợp lệ. */
+    /* raw has no trailing NUL: do not pass raw to strlen
+       or printf("%s", raw) as a valid C string. */
 
     unsigned char packet[4] = {0x00, 0x41, 0xFF, 0x7F};
-    printf("%zu\n", sizeof packet);  /* 4 đơn vị byte C */
+    printf("%zu\n", sizeof packet);  /* 4 C byte units */
     return 0;
 }
 ~~~
 
-Trong C, **strlen** đếm số **byte char trước byte 0**, không đếm số code point Unicode hay số ký tự hiển thị. Nếu chuỗi UTF-8 chứa tiếng Việt, một code point có thể chiếm nhiều byte. C string kết thúc ở NUL đầu tiên, nên dữ liệu nhị phân có byte 0 phải được xử lý bằng **độ dài tường minh** thay vì chỉ dựa vào **strlen**.
+In C, `strlen` counts **char bytes before the zero byte**, not Unicode code points or perceived characters. In UTF-8 Vietnamese text, one code point can span multiple bytes. C strings stop at the first NUL, so binary data containing `0` bytes must be handled with **explicit length** rather than relying solely on `strlen`.
 
-**Bất biến với buffer kiểu C string:** phải có đủ capacity cho **nội dung + ký tự NUL**, và mọi phép ghi/ghép phải bảo đảm không vượt phạm vi. Với char array không dùng NUL, bất biến có thể là **0 ≤ length ≤ capacity**, còn phần tử tại chỉ mục **length** không nhất thiết là NUL.
+**Invariant for C-string buffers:** capacity must cover **content + NUL byte**, and every write/append must stay in bounds. For counted non-NUL char arrays, the invariant can be **0 ≤ length ≤ capacity**, where index `length` is not necessarily NUL.
 
-### Java: char[] là các đơn vị UTF-16
+### Java: `char[]` Holds UTF-16 Units
 
 ~~~java
-String text = "A\uD83D\uDE0A";   // Chữ A và emoji 😊.
+String text = "A\uD83D\uDE0A";   // Letter A and emoji 😊.
 char[] units = text.toCharArray();
 
-System.out.println(text.length());              // 3 UTF-16 code unit.
-System.out.println(units.length);                // 3 char.
-System.out.println(text.codePointCount(0, text.length())); // 2 code point.
+System.out.println(text.length());              // 3 UTF-16 code units.
+System.out.println(units.length);                // 3 chars.
+System.out.println(text.codePointCount(0, text.length())); // 2 code points.
 ~~~
 
-Việc cắt một **surrogate pair** ở giữa có thể làm mất khả năng biểu diễn code point ban đầu khi xử lý văn bản. Từ “mảng char” không bảo đảm mỗi phần tử là một ký tự có thể hiển thị độc lập.
+Splitting a **surrogate pair** mid-pair loses the ability to represent the original code point when processing text. Calling something a "char array" does not guarantee each slot holds an independent visible character.
 
-**Đổi lấy khả năng sửa:** mảng ký tự có thể cần tự quản lý kích thước, chỗ trống, dấu kết thúc, tính hợp lệ của encoding và vòng đời buffer. Nó phù hợp khi đó là những yêu cầu đã được định nghĩa; xử lý văn bản đa ngôn ngữ ở cấp ứng dụng thường nên bắt đầu bằng kiểu string và API Unicode.
+**Price of mutability:** character arrays require manual management of size, spare space, terminators, encoding validity, and buffer lifetime. Use them when those requirements are explicit; application-level multilingual text processing should generally start with string types and Unicode APIs.
 
-## 6. Mảng byte: biểu diễn truyền tải, lưu trữ và dữ liệu nhị phân
+## 6. Byte Arrays: Transport, Storage, and Binary Data
 
-**Byte array** là lựa chọn trực tiếp cho dữ liệu mà mỗi phần tử là một octet/byte: ảnh, âm thanh, gói tin, mã hóa, nén, hash digest, định dạng tệp và các bản tin cần kích thước chính xác theo byte.
+**Byte arrays** are the direct representation whenever elements are octets/bytes: images, audio, packets, encryption, compression, hash digests, file formats, and messages needing exact byte sizes.
 
-Một dãy byte có thể là UTF-8, UTF-16, một phần của tệp PNG hoặc chỉ là các giá trị ngẫu nhiên. **Kiểu byte array không tự lưu thông tin đó**. Khi chuyển giữa văn bản và byte, phải xác định encoding:
+A byte sequence could be UTF-8, UTF-16, part of a PNG file, or random values. **The byte array type does not store that interpretation**. Converting between text and bytes requires naming the encoding:
 
 ~~~text
-Văn bản Unicode    -- encode UTF-8 -->    byte array
-     "é"                                [0xC3, 0xA9]
+Unicode text       -- encode UTF-8 -->    byte array
+     "é"                                  [0xC3, 0xA9]
 
-Văn bản Unicode    <-- decode UTF-8 --    byte array
+Unicode text       <-- decode UTF-8 --    byte array
 
-Encoding và decoding là thao tác có ngữ nghĩa,
-không phải chỉ đổi tên kiểu biến.
+Encoding and decoding are semantic operations,
+not merely renaming variable types.
 ~~~
 
 ~~~python
 text = "Cà phê"
-payload = text.encode("utf-8")  # bytes: chuỗi byte bất biến.
+payload = text.encode("utf-8")  # bytes: immutable byte sequence.
 assert isinstance(payload, bytes)
 assert payload.decode("utf-8") == text
 
-mutable = bytearray(payload)     # Bộ đệm byte có thể thay đổi.
+mutable = bytearray(payload)     # Mutable byte buffer.
 mutable[0] = ord("c")
 assert mutable.decode("utf-8") == "cà phê"
 
 binary = bytes([0x00, 0xFF, 0x41])
 assert len(binary) == 3
-# binary.decode("utf-8")  -> UnicodeDecodeError vì 0xFF không hợp lệ.
+# binary.decode("utf-8")  -> UnicodeDecodeError because 0xFF is invalid.
 ~~~
 
-**Không phải mọi byte array đều giải mã được bằng UTF-8.** Đối với đầu vào không hợp lệ, API decoding có thể ném lỗi, thay thế bằng ký tự U+FFFD hoặc bỏ qua byte tùy chính sách. Việc bỏ qua/thay thế có thể làm mất thông tin; với dữ liệu cần khôi phục chính xác, phải chọn chiến lược rõ ràng.
+**Not every byte array decodes cleanly as UTF-8.** On invalid inputs, decoding APIs may raise an error, substitute `U+FFFD`, or skip bytes per policy. Skipping/replacing discards information; when lossless recovery matters, choose an explicit strategy.
 
-### Vì sao cắt byte có thể làm hỏng văn bản?
+### Why Slicing Bytes Can Corrupt Text
 
 ~~~python
 encoded = "é".encode("utf-8")
@@ -248,61 +248,61 @@ first_byte = encoded[:1]
 # first_byte.decode("utf-8") -> UnicodeDecodeError.
 ~~~
 
-Byte **0xC3** là byte đầu của một mã UTF-8 nhiều byte; cắt sau byte đó tạo ra một dãy UTF-8 chưa hoàn chỉnh. Khi cần cắt **văn bản** theo ký tự, hãy thao tác ở cấp Unicode hoặc dùng bộ giải mã tăng dần và ranh giới code point hợp lệ, thay vì tùy ý cắt trên byte.
+Byte `0xC3` starts a multi-byte UTF-8 sequence; slicing right after it leaves an incomplete UTF-8 sequence. To slice **text** by characters, work at the Unicode level or use an incremental decoder and valid code point boundaries rather than cutting raw bytes arbitrarily.
 
-Ngược lại, khi giao thức yêu cầu **đúng 4 byte đầu** của header, cắt theo byte mới là chính xác. Mỗi giao thức cần định nghĩa độ dài và thứ tự byte (*endianness*) của các trường số nguyên nhiều byte, song đó là quy tắc của định dạng nhị phân chứ không phải của string.
+Conversely, when a protocol asks for **the exact first 4 bytes** of a header, slicing by byte is right. Protocols also specify lengths and **endianness** for multi-byte integer fields—rules belonging to binary formats, not strings.
 
-## 7. Dãy bit: đóng gói nhiều cờ trong ít bộ nhớ
+## 7. Bit Sequences: Packing Many Flags in Compact Memory
 
-Một dãy bit là **một chuỗi có thứ tự các giá trị 0 hoặc 1**. Có thể cài đặt bằng:
+A bit sequence is **an ordered sequence of 0 or 1 values**. It can be implemented using:
 
-- Một mảng các boolean hoặc byte: dễ truy cập, nhưng thường dùng ít nhất một byte hoặc nhiều hơn cho mỗi cờ.
-- Một **bitset đóng gói**: gom nhiều bit vào mỗi byte/word.
-- Một số nguyên dùng làm **bitmask**: tiện cho tập cờ nhỏ, khi giới hạn số bit phù hợp.
-- Một định dạng nén/bitmap chuyên dụng khi tập rất lớn và phân bố thưa/đậm đặc thay đổi.
+- An array of booleans or bytes: easy to access, though typically using at least one byte or more per flag.
+- A **packed bitset**: packing multiple bits into each byte/word.
+- An integer used as a **bitmask**: handy for small flag sets within integer width limits.
+- A specialized compressed/bitmap format when sets are huge and sparse/dense runs vary.
 
-Ví dụ 10 cờ:
+Example of 10 flags:
 
 ~~~text
-Chỉ mục bit:       9 8 7 6 5 4 3 2 1 0
-Giá trị:           0 0 1 0 0 1 0 0 1 1
+Bit index:         9 8 7 6 5 4 3 2 1 0
+Value:             0 0 1 0 0 1 0 0 1 1
 
-Lưu dưới dạng bitset đóng gói cần ceil(10 / 8) = 2 byte,
-chưa kể metadata của container.
+Packed as a bitset requires ceil(10 / 8) = 2 bytes,
+excluding container metadata.
 ~~~
 
-Với **U** cờ, phần dữ liệu bit đóng gói cần:
+For **U** flags, packed bit payload needs:
 
 \[
-B_{\text{packed}}=\left\lceil\frac{U}{8}\right\rceil\ \text{byte}.
+B_{\text{packed}}=\left\lceil\frac{U}{8}\right\rceil\ \text{bytes}.
 \]
 
-Ví dụ, **1.000.000 cờ** cần tối thiểu **125.000 byte** dữ liệu bit (khoảng 122 KiB), so với khoảng **1.000.000 byte** nếu mỗi cờ chiếm đúng một byte. Đó là mức tiết kiệm **8 lần ở phần dữ liệu thô**; kích thước đối tượng, bộ đệm, căn chỉnh và metadata sẽ làm số liệu thực tế khác đi.
+For instance, **1,000,000 flags** take at least **125,000 data bytes** (~122 KiB), compared to ~**1,000,000 bytes** at one byte per flag. That is an **8x savings on raw bit data**; object headers, buffers, alignment, and metadata alter exact total footprints.
 
-### Quy ước thứ tự bit
+### Bit-Ordering Convention
 
-Nếu bit thứ **i** dùng byte thứ **i // 8** và vị trí **i % 8** tính từ bit thấp nhất (*least significant bit*, LSB), thì:
+If bit `i` sits in byte `i // 8` at offset `i % 8` from the least significant bit (LSB), then:
 
 ~~~text
-bit index:          7 6 5 4 3 2 1 0
-byte khi bit 0 và 3 bật:   0 0 0 0 1 0 0 1   = 0x09
+bit index:            7 6 5 4 3 2 1 0
+byte with bits 0 & 3: 0 0 0 0 1 0 0 1   = 0x09
 ~~~
 
-Đây là **một quy ước cụ thể**. Một định dạng khác có thể đánh số từ bit cao nhất (*MSB-first*). Đừng nhầm **thứ tự bit bên trong byte** với **thứ tự byte của số nguyên nhiều byte** (*endianness*); hai quy ước có thể độc lập.
+This is **one specific convention**. Another format may number from the most significant bit (*MSB-first*). Do not confuse **bit order within a byte** with **byte order of multi-byte integers** (*endianness*); those two conventions are independent.
 
-### Cài đặt bitset bằng bytearray
+### Implementing a Bitset with bytearray
 
 ~~~python
 class BitSet:
     def __init__(self, universe_size):
         if universe_size < 0:
-            raise ValueError("universe_size phải không âm")
+            raise ValueError("universe_size must be non-negative")
         self._size = universe_size
         self._bytes = bytearray((universe_size + 7) // 8)
 
     def _position(self, index):
         if not (0 <= index < self._size):
-            raise IndexError("bit index ngoài miền")
+            raise IndexError("bit index out of range")
         return divmod(index, 8)
 
     def set(self, index):
@@ -328,62 +328,62 @@ visited.clear(3)
 assert not visited.contains(3)
 ~~~
 
-Với word/byte truy cập trực tiếp, **set**, **clear**, **contains** đều O(1) trong mô hình RAM cho một chỉ mục hợp lệ. Tạo bitset toàn số 0 tốn **O(U/8)** byte lưu trữ và công việc khởi tạo theo số byte cấp phát, không phải O(1) cho toàn bộ mảng. Đếm mọi bit bật có thể dùng phép **popcount** trên từng word để tiết kiệm thời gian thực tế; chi phí quét các word vẫn tăng theo số word cần đọc.
+With direct word/byte access, `set`, `clear`, and `contains` are O(1) in the RAM model for a valid index. Allocating an all-zero bitset takes **O(U/8)** storage bytes and initialization work proportional to allocated bytes, not O(1) for the entire array. Counting all set bits can leverage **popcount** per word for practical speed; scanning words still scales with word count.
 
-### Vì sao không phải lúc nào bitset cũng tiết kiệm?
+### Why Bitsets Are Not Always Space-Saving
 
-Nếu miền khóa **0 đến U - 1** rất lớn nhưng chỉ có **k** phần tử hoạt động với **k ≪ U**, bitset thường vẫn dùng **Θ(U) bit**. **Hash set** chỉ lưu khóa đang có có thể phù hợp hơn khi miền cực thưa, dù mỗi khóa có overhead lớn. Nếu cần duyệt các phần tử theo thứ tự, một danh sách/mảng đã sắp xếp hoặc cấu trúc bitmap nén có thể có lợi tùy tải.
+If index domain **0 to U - 1** is huge while only **k** elements are active with **k ≪ U**, a bitset still takes **Θ(U) bits**. A **hash set** storing only present keys often fits better on ultra-sparse domains, despite higher per-key overhead. If ordered traversal is needed, sorted arrays/lists or compressed bitmaps may help depending on workload.
 
-## 8. Chi phí thao tác: so sánh trên đúng đơn vị kích thước
+## 8. Operation Costs: Comparing Against the Right Size Unit
 
-Đặt:
+Let:
 
-- **n**: số phần tử logic đang xét, tùy loại có thể là code unit, ký tự trong một kiểu mảng, byte hoặc bit.
-- **L**: số byte của biểu diễn đã mã hóa.
-- **k**: số đơn vị được sao chép hoặc xử lý.
-- **w**: số bit trong một word máy khi triển khai bitset theo word.
+- `n`: number of logical elements considered; depending on type, could be code units, chars in an array, bytes, or bits.
+- `L`: byte count of the encoded representation.
+- `k`: number of units copied or processed.
+- `w`: bits per machine word in a word-backed bitset.
 
-| Tác vụ | String | Mảng ký tự | Mảng byte | Bitset đóng gói |
+| Task | String | Character array | Byte array | Packed bitset |
 | --- | --- | --- | --- | --- |
-| Đọc một **đơn vị lưu trữ** theo chỉ mục | Thường O(1) với API chỉ mục code unit/code point có hỗ trợ trực tiếp; tùy encoding/kiểu | O(1) cho phần tử mảng | O(1) cho byte | O(1) cho một bit với byte/word và mask |
-| Quét toàn bộ nội dung | O(n) theo đơn vị nội bộ; xử lý Unicode phức tạp có thể cần hơn một bước cho mỗi cụm hiển thị | O(n) | O(L) | O(U/w) phép xử lý word nếu dùng thuật toán theo word; quét từng bit là O(U) |
-| Tạo bản sao k đơn vị | Thường O(k), tùy API và kiểu | O(k) | O(k) | O(ceil(k/w)) word nếu sao chép theo word |
-| Thay một đơn vị tại chỗ | Không có API ghi tại chỗ với string bất biến | O(1) khi ghi hợp lệ | O(1) nếu mutable | O(1) bằng phép mask |
-| Chèn/xóa giữa dãy liên tục | Thường tạo chuỗi mới, có thể O(n) | O(n) nếu phải dời phần tử | O(L) nếu phải dời byte | O(U/w) hoặc O(U) tùy cài đặt và độ dịch bit |
-| Bộ nhớ dữ liệu cơ bản | Phụ thuộc encoding và runtime | n × kích thước đơn vị char | L byte | ceil(U/8) byte |
+| Read one **storage unit** by index | Usually O(1) for APIs directly indexing code units/code points; varies by encoding/type | O(1) per array element | O(1) per byte | O(1) per bit via byte/word + mask |
+| Scan entire content | O(n) in internal units; complex Unicode may take extra steps per cluster | O(n) | O(L) | O(U/w) word ops with word algorithms; O(U) bit-by-bit |
+| Copy k units | Usually O(k), depending on API and type | O(k) | O(k) | O(ceil(k/w)) words when word-copied |
+| Replace one unit in place | No in-place write API for immutable strings | O(1) when write is valid | O(1) if mutable | O(1) via mask ops |
+| Insert/delete in middle of contiguous sequence | Usually creates new string, potentially O(n) | O(n) if elements shift | O(L) if bytes shift | O(U/w) or O(U) depending on layout and bit shifting |
+| Core data memory | Depends on encoding and runtime | n × char-unit size | L bytes | ceil(U/8) bytes |
 
-Đây là **mức độ khái quát**, không phải cam kết cho mọi API. Ví dụ, string mã hóa UTF-8 có thể cần lần từ đầu để tìm *code point* thứ i nếu không có bảng chỉ mục; thao tác trên một *grapheme cluster* cần quy tắc Unicode bổ sung. Trong Python, **str indexing** trả code point và thường O(1) theo mô hình cài đặt thông dụng, nhưng không có nghĩa truy cập *ký tự hiển thị* thứ i cũng O(1).
+These are **general complexity levels**, not guarantees for every API. For example, UTF-8 strings may require scanning from the start to find the `i`-th *code point* without an offset table; *grapheme cluster* operations need additional Unicode rules. In Python, `str` indexing returns a code point in O(1) under common implementations, which does not mean accessing the `i`-th *perceived character* is O(1).
 
-Đối với **bitset**, thao tác AND/OR/XOR trên toàn bộ hai dãy cùng kích thước có thể thực hiện theo word, tốn O(U/w) phép toán word. Nếu chỉ bật một cờ đã biết vị trí, không cần duyệt cả dãy.
+For **bitsets**, whole-sequence AND/OR/XOR across two equal-sized sequences runs word-by-word in O(U/w) word operations. Turning on a single known flag does not require scanning the sequence.
 
-## 9. Bất biến và lỗi đặc trưng của từng biểu diễn
+## 9. Invariants and Characteristic Bugs of Each Representation
 
-| Biểu diễn | Bất biến phải giữ | Lỗi điển hình |
+| Representation | Invariant to uphold | Typical bug |
 | --- | --- | --- |
-| **String Unicode** | Nội dung hợp lệ theo hợp đồng kiểu; so sánh/chuẩn hóa nhất quán nếu làm khóa | Cắt nhầm grapheme; dùng byte length làm số ký tự; so sánh theo byte khi cần collation. |
-| **Char array + length** | **0 ≤ length ≤ capacity**, đơn vị ký tự đúng kiểu, các đoạn được chọn hợp lệ | Vượt biên; lẫn code unit với code point; quên cập nhật length. |
-| **C string NUL-terminated** | Có NUL kết thúc trong vùng lưu trữ hợp lệ; không dùng NUL giữa nội dung nếu API cần đọc hết | Gọi strlen trên buffer không có NUL; quên dành một ô kết thúc. |
-| **Byte array** | **0 ≤ length ≤ capacity**; byte trong miền; encoding/format được xác định bên ngoài | Giải mã sai encoding; cắt giữa mã UTF-8; nhầm thứ tự byte. |
-| **Bitset** | **0 ≤ index < U**; thống nhất bit order; các bit đệm cuối được xử lý đúng | Sai shift/mask; nhầm MSB/LSB; đọc bit đệm như cờ hợp lệ. |
+| **Unicode string** | Valid content per type contract; consistent comparison/normalization if used as keys | Splitting graphemes; using byte length as char count; byte comparison where collation is needed. |
+| **Char array + length** | **0 ≤ length ≤ capacity**, valid typed char units, valid sliced segments | Out-of-bounds access; mixing code units with code points; forgetting to update `length`. |
+| **NUL-terminated C string** | Valid NUL within allocated bounds; no embedded NUL if API expects whole data | Calling `strlen` on non-NUL buffer; forgetting to reserve 1 slot for terminator. |
+| **Byte array** | **0 ≤ length ≤ capacity**; byte values in range; encoding/format defined externally | Decoding with wrong encoding; cutting mid-UTF-8; wrong endianness. |
+| **Bitset** | **0 ≤ index < U**; consistent bit order; trailing padding bits handled properly | Wrong shift/mask; mixing MSB/LSB; treating padding bits as enabled flags. |
 
-Với bitset có **U** không chia hết cho 8, byte cuối chứa những **bit đệm** không thuộc miền logic. Ví dụ U = 10 thì cần 2 byte, nhưng chỉ 10/16 bit hợp lệ. Khi đếm, so sánh hoặc ghi dữ liệu ra giao thức, cần bảo đảm **sáu bit đệm** còn lại không bị hiểu là cờ đã bật. Một quy ước thông dụng là giữ chúng bằng 0 hoặc mask chúng đi trong những thao tác cần thiết.
+When **U** is not divisible by 8 in a bitset, the last byte holds **padding bits** outside the logical domain. For example, U = 10 needs 2 bytes, yet only 10/16 bits are valid. When counting, comparing, or serializing to a protocol, ensure those **six padding bits** are never interpreted as active flags. Keeping them zeroed or masking them out where needed is standard practice.
 
-## 10. Bài toán thực tế 1: nhập tên và tìm kiếm tiếng Việt
+## 10. Practical Case 1: Vietnamese Name Input and Search
 
-Một ứng dụng nhận tên hiển thị, ví dụ **“Cà phê”**, cho phép nhập lại và so sánh tên. Dữ liệu này là **văn bản Unicode**, nên nên dùng **string**, không dùng byte array làm kiểu xử lý chính.
+An application accepts display names such as **“Cà phê”**, allowing re-entry and name matching. This data is **Unicode text**, so use **string**, not byte array, as the primary processing type.
 
-Quy trình hợp lý:
+Sensible pipeline:
 
-1. Nhận dữ liệu từ API; nếu dữ liệu truyền đến là byte, **decode** theo encoding đã thỏa thuận (thường UTF-8).
-2. Xác định yêu cầu so sánh: phân biệt dấu/hoa thường hay không, có cần chuẩn hóa Unicode không.
-3. Áp dụng quy tắc chuẩn hóa nhất quán khi **lưu** và **tra cứu**.
-4. Chỉ **encode** trở lại byte khi xuất tệp hoặc gửi mạng.
+1. Accept API input; if received as bytes, **decode** using the agreed encoding (usually UTF-8).
+2. Define comparison rules: accent/case sensitivity and whether Unicode normalization is needed.
+3. Apply consistent normalization when **storing** and **querying**.
+4. **Encode** back to bytes only when writing files or sending over the network.
 
 ~~~python
 import unicodedata
 
 def canonical_key(text):
-    # Chuẩn hóa tương đương Unicode, không bỏ dấu.
+    # Canonical Unicode normalization without stripping accents.
     return unicodedata.normalize("NFC", text).casefold()
 
 first = "Café"
@@ -392,13 +392,13 @@ second = "Cafe\u0301"
 assert canonical_key(first) == canonical_key(second)
 ~~~
 
-**Lưu ý:** đây là ví dụ về **so khớp không phân biệt kiểu chữ sau NFC**, chưa phải **collation theo tiếng Việt** và cũng không tự xử lý mọi quy tắc nghiệp vụ về tên. Nếu một hệ thống không muốn coi hoa/thường là như nhau, đừng tự ý áp dụng casefold.
+**Note:** this illustrates **case-insensitive matching after NFC**, not **Vietnamese collation**, nor does it cover every business rule for names. If a system distinguishes uppercase and lowercase, never apply `casefold` automatically.
 
-Nếu cần cho con trỏ di chuyển theo **ký tự hiển thị** hoặc giới hạn “tối đa 20 ký tự người dùng thấy”, hãy dùng cơ chế xử lý grapheme. **len(text) ≤ 20** không đủ bảo đảm quy tắc này trong mọi trường hợp.
+If cursor movement must step by **perceived character** or limits enforce "at most 20 user-visible characters", use grapheme segmentation. Checking `len(text) <= 20` is insufficient in general.
 
-## 11. Bài toán thực tế 2: tệp/gói tin có phần đầu và payload
+## 11. Practical Case 2: File/Packet with Header and Payload
 
-Giả sử một định dạng đơn giản có:
+Suppose a simple binary format has:
 
 ~~~text
 Byte offset:
@@ -407,34 +407,34 @@ Byte offset:
 │ magic  │ length │ flags  │ payload (UTF-8) │
 └────────┴────────┴────────┴─────────────────┘
 
-magic = 0xA5; length = số byte payload, 0..255.
+magic = 0xA5; length = payload byte count, 0..255.
 flags: bit 0 = compressed, bit 1 = urgent.
 ~~~
 
-Ở đây:
+Here:
 
-- **Toàn bộ gói tin** là **mảng byte**, vì giao thức quy định kích thước chính xác theo byte.
-- **Payload** là **văn bản** sau khi giải mã UTF-8 (giả sử quy tắc giao thức như vậy).
-- **flags** là một **bitmask** có hai bit mang ý nghĩa riêng.
-- **length** là số byte payload, không phải số code point hay ký tự hiển thị.
+- **The whole packet** is a **byte array**, since the protocol specifies exact byte boundaries.
+- **Payload** becomes **text** after UTF-8 decoding (assuming protocol rules).
+- **flags** is a **bitmask** where two bits carry distinct meanings.
+- **length** is the payload byte count, not code point or perceived-character count.
 
 ~~~python
 def parse_packet(packet):
     if len(packet) < 3:
-        raise ValueError("Thiếu header")
+        raise ValueError("Missing header")
     if packet[0] != 0xA5:
-        raise ValueError("Magic không hợp lệ")
+        raise ValueError("Invalid magic")
 
     length = packet[1]
     flags = packet[2]
     if len(packet) != 3 + length:
-        raise ValueError("Sai độ dài payload")
+        raise ValueError("Payload length mismatch")
 
     data = packet[3:]
     return {
         "compressed": bool(flags & 0b00000001),
         "urgent": bool(flags & 0b00000010),
-        "payload": data,  # Giữ là bytes cho đến khi xử lý theo flags.
+        "payload": data,  # Keep as bytes until processed according to flags.
     }
 
 
@@ -446,17 +446,17 @@ assert parsed["urgent"] and not parsed["compressed"]
 assert parsed["payload"].decode("utf-8") == "Hi!"
 ~~~
 
-Khi **compressed = True**, payload có thể là dữ liệu nén nên **không được decode UTF-8 ngay**. Cần giải nén bằng thuật toán mà giao thức quy định, kiểm tra kết quả rồi mới giải mã thành văn bản nếu thực sự là văn bản. Ví dụ này nhấn mạnh **cùng một dãy byte có ý nghĩa phụ thuộc metadata và hợp đồng giao thức**.
+When `compressed = True`, `payload` holds compressed bytes and **must not be UTF-8 decoded immediately**. Decompress using the protocol's algorithm, validate the result, and only then decode to text if text is expected. This underscores that **the exact same byte sequence's meaning depends on metadata and protocol contract**.
 
-## 12. Bài toán thực tế 3: đánh dấu đỉnh đã thăm trong đồ thị
+## 12. Practical Case 3: Marking Visited Vertices in a Graph
 
-Khi duyệt BFS/DFS một đồ thị có các đỉnh được đánh số **0 đến V-1**, ta cần đánh dấu mỗi đỉnh **đã thăm hay chưa**.
+When running BFS/DFS on a graph with vertices numbered **0 to V-1**, we track whether each vertex is **visited or unvisited**.
 
-Ba lựa chọn:
+Three options:
 
-- **list[bool]**: dễ đọc và thuận tiện khi **V** vừa phải; mỗi phần tử có overhead theo cách lưu của ngôn ngữ.
-- **bytearray(V)**: một byte cho mỗi cờ, có thể cập nhật trực tiếp.
-- **bitset(V)**: khoảng **ceil(V/8)** byte cho phần dữ liệu bit, phù hợp khi **V** lớn và ID đỉnh dày.
+- **list[bool]**: readable and convenient for moderate `V`; each item has language-dependent storage overhead.
+- **bytearray(V)**: one byte per flag, updatable in place.
+- **bitset(V)**: ~`ceil(V/8)` bytes for bit payload, suitable when `V` is large and vertex IDs are dense.
 
 ~~~python
 from collections import deque
@@ -464,9 +464,9 @@ from collections import deque
 def reachable_count(adjacency, start):
     vertex_count = len(adjacency)
     if not (0 <= start < vertex_count):
-        raise IndexError("Đỉnh bắt đầu không hợp lệ")
+        raise IndexError("Invalid start vertex")
 
-    visited = BitSet(vertex_count)  # Dùng lớp ở mục 7.
+    visited = BitSet(vertex_count)  # Using the class from section 7.
     waiting = deque([start])
     visited.set(start)
     count = 0
@@ -485,16 +485,16 @@ graph = [[1, 2], [0, 3], [0], [1], []]
 assert reachable_count(graph, 0) == 4
 ~~~
 
-Với danh sách kề hợp lệ và mỗi đỉnh được đưa vào queue tối đa một lần, BFS vẫn có độ phức tạp **O(V + E)** thời gian. Thay **visited** từ mảng boolean sang bitset chủ yếu thay đổi **cách lưu trạng thái** và có thể giảm bộ nhớ; không làm BFS thành O(1). Các thao tác bit đòi hỏi phép mask/shift nên có thể có hằng số thời gian khác.
+With valid adjacency lists where each vertex is enqueued at most once, BFS still takes **O(V + E)** time. Switching `visited` from a boolean array to a bitset mainly alters **state storage** and potentially shrinks RAM; it does not make BFS O(1). Bit operations execute masks/shifts, which may shift constant factors.
 
-Nếu **ID đỉnh rất thưa** như 10, 1.000.000 và 1.000.000.000, cấp bitset đến ID lớn nhất có thể lãng phí. Khi đó nên **ánh xạ ID về chỉ mục liên tục**, hoặc dùng set/map tùy đặc tả.
+If **vertex IDs are very sparse** such as 10, 1,000,000, and 1,000,000,000, sizing a bitset up to the max ID is wasteful. In that case, **remap IDs to contiguous indices** or use a set/map per specification.
 
-## 13. Bài toán thực tế 4: kiểm tra cạnh bằng bitmap
+## 13. Practical Case 4: Testing Edges via a Bitmap
 
-Đồ thị có **V** đỉnh có thể lưu trạng thái tồn tại cạnh trong **ma trận kề**. Nếu mỗi ô là boolean một byte, phần dữ liệu cần khoảng **V² byte**; nếu đóng gói từng ô thành một bit, cần khoảng **ceil(V²/8) byte**. Điều này đặc biệt hữu ích khi đồ thị **dày** và thường xuyên kiểm tra cạnh **u → v**.
+A graph with `V` vertices can store edge existence in an **adjacency matrix**. Using a 1-byte boolean per cell takes ~`V²` bytes for data; packing each cell into one bit takes ~`ceil(V²/8)` bytes. This shines when graphs are **dense** and edge checks `u → v` are frequent.
 
 ~~~text
-V = 4, chỉ mục cặp đỉnh (u, v) = u*V + v.
+V = 4, pair index (u, v) = u*V + v.
 
         v=0 v=1 v=2 v=3
 u=0      0   1   0   0
@@ -502,84 +502,84 @@ u=1      1   0   1   0
 u=2      0   0   0   1
 u=3      0   0   0   0
 
-Biểu diễn logic có 16 cờ -> chỉ 2 byte dữ liệu bit.
+Logical representation has 16 flags -> only 2 bytes of bit data.
 ~~~
 
-Nhưng với đồ thị **thưa**, một ma trận bit vẫn tốn Θ(V²) bit, trong khi **danh sách kề** cần O(V + E) đơn vị lưu trữ phù hợp. Danh sách kề thường tiết kiệm hơn nếu E rất nhỏ so với V². Quyết định còn phụ thuộc tần suất **hỏi có cạnh hay không**, **liệt kê láng giềng**, **thêm/xóa cạnh**, và có cần tính giao của các tập láng giềng bằng phép AND trên word hay không.
+However, on **sparse** graphs, a bit matrix still uses Θ(V²) bits, while **adjacency lists** take O(V + E) appropriate storage units. Adjacency lists are far leaner when E is tiny compared to V². The decision also hinges on the frequency of **edge existence checks**, **neighbor enumeration**, **edge insertion/deletion**, and whether word-level AND intersections of neighbor sets are needed.
 
-**Điểm kết nối với cấu trúc dữ liệu:** bitset là một phương thức **biểu diễn tập/ma trận**, chứ không thay thế ý nghĩa đỉnh, cạnh, bất biến đồ thị hay thuật toán duyệt.
+**Connection to data structures:** a bitset is a **representation technique for sets/matrices**, not a replacement for vertex/edge semantics, graph invariants, or traversal algorithms.
 
-## 14. Mảng byte và bitmask trong API: thiết kế ranh giới rõ ràng
+## 14. Byte Arrays and Bitmasks in APIs: Design Clear Boundaries
 
-Một nguyên tắc quan trọng là **không dùng một kiểu duy nhất cho mọi tầng xử lý**. Ví dụ với hệ thống thông báo:
+An important principle is **never force a single type across all processing layers**. For example, in a messaging pipeline:
 
 ~~~text
-Người dùng nhập        "Thông báo mới"       (string/Unicode)
+User types             "New notification"    (string/Unicode)
         │
         ▼ encode UTF-8
-Gửi qua socket         byte array             (đúng định dạng byte)
+Sent over socket       byte array            (exact byte format)
         │
         ▼ header: flags byte
-Các tùy chọn           bitmask/bitset         (mỗi bit một điều kiện)
+Options                bitmask/bitset        (one bit per flag)
         │
-        ▼ decode UTF-8 khi cần hiển thị
-Ứng dụng nhận          string/Unicode
+        ▼ decode UTF-8 for display
+Receiving app          string/Unicode
 ~~~
 
-Tương tự, **mã khóa** của bảng băm có thể là string hay bytes tùy giao thức. Nếu hai khóa **"A"** và **b"A"** nhìn tương tự nhưng là hai kiểu/giá trị khác nhau trong ứng dụng, cần quy tắc chuyển đổi rõ ràng. Với lưu trữ lâu dài, nên quy định encoding, normalization và tính ổn định của khóa để tránh không tìm lại được dữ liệu.
+Similarly, a hash table's **key** might be `str` or `bytes` depending on protocol. Because `"A"` and `b"A"` look similar yet are distinct types/values in code, enforce strict conversion rules. For durable storage, specify encoding, normalization, and key stability so persisted data never becomes unfindable.
 
-Các cấu trúc **stack/queue** có thể vận chuyển cả string lẫn byte array; chúng quy định **thứ tự lấy phần tử**, không quyết định payload là văn bản hay nhị phân. **Heap** có thể dùng string làm nhãn nhưng so sánh ưu tiên theo số; **cây** có thể sắp xếp khóa string theo comparator đã chọn. Việc chọn **kiểu dữ liệu** và chọn **cấu trúc tổ chức** là hai quyết định phối hợp với nhau.
+Structures like **stacks and queues** can hold either strings or byte arrays; they govern **retrieval order**, not whether payloads are textual or binary. **Heaps** may carry string labels while comparing numeric priorities; **trees** sort string keys under a chosen comparator. Choosing **element representation** and choosing **container structure** are two complementary decisions.
 
-## 15. Các sai lầm thường gặp
+## 15. Common Mistakes
 
-| Nhận định sai | Hậu quả | Cách hiểu đúng |
+| False claim | Consequence | Accurate view |
 | --- | --- | --- |
-| “Một ký tự luôn bằng một byte.” | Cắt sai UTF-8, kiểm tra độ dài sai | Một code point có thể cần nhiều byte; một ký tự hiển thị có thể có nhiều code point. |
-| “**len(string)** luôn bằng số chữ người dùng thấy.” | Giới hạn ký tự và thao tác con trỏ sai | Đếm grapheme riêng khi nghiệp vụ cần. |
-| “Mảng char trong Java chứa mỗi Unicode ký tự trên một ô.” | Tách surrogate pair | **char** là UTF-16 code unit. |
-| “**char[]** trong C luôn là C string.” | Đọc vượt biên khi không có NUL | Char array có thể là buffer thô; C string cần dấu NUL kết thúc. |
-| “Bytes là văn bản.” | Decode sai encoding, gặp lỗi dữ liệu nhị phân | Bytes là dãy octet; phải biết encoding/format. |
-| “Cắt 10 byte đầu của UTF-8 luôn tạo 10 ký tự.” | Cắt giữa code point | Cắt văn bản tại ranh giới Unicode thích hợp. |
-| “Bitset luôn nhỏ hơn mọi cấu trúc tập hợp.” | Lãng phí khi miền khóa lớn, thưa | So sánh chi phí **miền U** với **số mục đang có k**. |
-| “Không cần biết thứ tự bit.” | Truyền dữ liệu sai vị trí cờ | Quy định MSB-first/LSB-first và độ dài logic. |
-| “String bất biến nên mọi thao tác ghép đều O(1).” | Ghép vòng lặp nhiều lần gây bản sao lớn | Xem xét builder/join và tổng kích thước kết quả. |
-| “So sánh theo byte là đủ cho thứ tự từ điển.” | Thứ tự sắp xếp gây ngạc nhiên | Chọn collation theo locale nếu nghiệp vụ cần. |
-| “Bitset làm thuật toán đồ thị nhanh hơn về Big-O.” | Đánh giá sai độ phức tạp duyệt | Bitset chủ yếu đổi cách lưu và hằng số; phân tích thuật toán vẫn dựa trên V, E. |
+| "One character always equals one byte." | Broken UTF-8 cuts, wrong length checks | A code point can take multiple bytes; a perceived character can span multiple code points. |
+| "`len(string)` always equals user-visible character count." | Wrong length caps and cursor jumps | Count graphemes separately when business rules require it. |
+| "A Java `char` array holds one Unicode character per slot." | Splits surrogate pairs | `char` is a UTF-16 code unit. |
+| "`char[]` in C is always a C string." | Out-of-bounds reads without NUL | A char array can be a raw buffer; C strings require a terminating NUL. |
+| "Bytes are text." | Decoding with wrong encoding, crashes on binary data | Bytes are octets; encoding/format must be known. |
+| "Taking the first 10 UTF-8 bytes always yields 10 characters." | Cuts mid-code-point | Slice text on valid Unicode boundaries. |
+| "Bitsets are always smaller than any set structure." | Memory waste on huge sparse key domains | Compare **universe U** against **active count k**. |
+| "Bit order doesn't matter." | Misread flag positions across systems | Specify MSB-first/LSB-first and logical bit length. |
+| "Strings are immutable, so concatenation is always O(1)." | Repeated loops create huge copies | Check builders/`join` and total output length. |
+| "Byte comparison suffices for dictionary sorting." | Surprising sort order | Pick locale collation when domain requires it. |
+| "Bitsets improve graph algorithm Big-O." | Misjudged traversal complexity | Bitsets mainly change storage and constants; traversal analysis still rests on V, E. |
 
-## 16. Quy trình chọn kiểu dữ liệu theo nhu cầu
+## 16. Step-by-Step Process for Choosing a Representation
 
-Hãy đi qua sáu câu hỏi sau trước khi triển khai:
+Walk through six questions before implementing:
 
-1. **Ngữ nghĩa đầu vào:** đây là văn bản hiển thị, các đơn vị ký tự của một encoding, byte của một giao thức hay chỉ các cờ 0/1?
-2. **Đơn vị đo kích thước:** cần biết code point, grapheme, code unit, byte hay bit? Định nghĩa rõ khi viết API và kiểm tra giới hạn.
-3. **Thao tác trọng tâm:** tìm kiếm văn bản, sửa trong vùng nhớ cố định, chuyển file/mạng, bật/tắt bit, hay kiểm tra membership?
-4. **Quyền sửa và chia sẻ bộ nhớ:** dữ liệu cần bất biến hay mutable? Slice là bản sao hay view? Có aliasing với vùng đệm khác không?
-5. **Kích thước và phân bố:** độ dài byte trung bình, số cờ U, mật độ bit bật, số lần append/scan và tính cục bộ khi truy cập là bao nhiêu?
-6. **Hợp đồng tương tác:** encoding, Unicode normalization, byte order, bit order, length/capacity và cách báo lỗi đã được xác định chưa?
+1. **Input semantics:** is this display text, character units of an encoding, protocol bytes, or 0/1 flags?
+2. **Size unit:** do you need code points, graphemes, code units, bytes, or bits? State it clearly in APIs and bounds checks.
+3. **Core operations:** text search, in-place fixed-buffer edits, file/network I/O, toggling bits, or membership tests?
+4. **Mutability and sharing:** should data be immutable or mutable? Are slices copies or views? Any aliasing with other buffers?
+5. **Scale and distribution:** average byte length, flag count U, set-bit density, append/scan counts, and access locality?
+6. **Interop contract:** have encoding, Unicode normalization, byte order, bit order, length/capacity, and error handling been specified?
 
-Có thể dùng bảng quyết định ngắn:
+Quick decision table:
 
-| Nhu cầu chính | Lựa chọn ưu tiên | Điều cần xác minh thêm |
+| Primary need | Preferred choice | What else to verify |
 | --- | --- | --- |
-| Tên, câu, văn bản tiếng Việt/Unicode | **String** | Chuẩn hóa, phân đoạn grapheme, so khớp và hiển thị. |
-| Sửa một buffer các code unit đã xác định | **Mảng ký tự/builder** | Kiểu char, length/capacity, tính hợp lệ của encoding. |
-| Gửi/nhận gói tin, lưu file nhị phân | **Mảng byte** | Định dạng, encoding khi có văn bản, byte order. |
-| Lưu nhiều cờ với ID 0..U-1 dày | **Bitset** | Bit order, U, padding, độ chênh giữa dữ liệu và metadata. |
-| Tập ID cực thưa | **Hash set / tập hợp phù hợp** | Chi phí mỗi khóa, phân bố và nhu cầu duyệt theo thứ tự. |
-| Tìm kiếm và sắp xếp theo ngôn ngữ | **String + comparator/collator** | Quy tắc locale, Unicode, khóa chuẩn hóa. |
-| Ma trận cạnh đồ thị dày, truy vấn cạnh thường xuyên | **Bitmap/ma trận bit** | O(V²) bit và cách đánh số đỉnh. |
+| Names, sentences, Vietnamese/Unicode text | **String** | Normalization, grapheme segmentation, matching, and rendering. |
+| Mutating a buffer of known code units | **Character array / builder** | Char unit type, length/capacity, encoding validity. |
+| Sending/receiving packets, binary files | **Byte array** | Framing format, encoding if text is embedded, byte order. |
+| Storing many flags with dense IDs `0..U-1` | **Bitset** | Bit order, U, padding, payload vs. metadata size ratio. |
+| Ultra-sparse ID set | **Hash set / suitable set** | Per-key overhead, distribution, ordered-traversal needs. |
+| Language-aware search and sorting | **String + comparator/collator** | Locale rules, Unicode, normalized keys. |
+| Dense graph adjacency with frequent edge checks | **Bitmap / bit matrix** | O(V²) bits and vertex numbering scheme. |
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-1. Hai văn bản trông giống “é” có nhất thiết có cùng byte UTF-8 và cùng số code point không? Minh họa bằng NFC và dạng kết hợp.
-2. Vì sao **strlen** trong C không thể dùng làm hàm đếm ký tự tiếng Việt và cũng không phù hợp để đo độ dài một payload nhị phân có byte 0?
-3. Một chuỗi Java chứa chữ **A** và emoji **😊** có bao nhiêu UTF-16 code unit, bao nhiêu code point? Hai con số có cần bằng nhau không?
-4. Nếu yêu cầu đọc **16 byte đầu của gói tin**, nên dùng string hay byte array? Nếu yêu cầu đọc **16 ký tự hiển thị đầu của thông điệp** thì sao?
-5. Với **U = 1.000.000** cờ, phần dữ liệu bitset cần bao nhiêu byte? Vì sao kích thước đối tượng thực tế có thể lớn hơn?
-6. Nếu đỉnh đồ thị được đánh số ngẫu nhiên đến hàng tỷ nhưng chỉ có vài nghìn đỉnh, dùng bitset trực tiếp theo ID có thể gặp vấn đề gì?
-7. Khi nào phép **a[1:4]** trong một thư viện tạo bản sao, khi nào tạo view? Tại sao điều đó ảnh hưởng đến khả năng sửa nguồn?
-8. Vì sao so sánh string bằng byte UTF-8 có thể không đáp ứng yêu cầu sắp xếp theo từ điển tiếng Việt?
-9. Nếu một dãy bit có 10 cờ đóng gói trong hai byte, sáu bit còn lại trong byte cuối phải được xử lý thế nào?
-10. Vì sao thay mảng boolean bằng bitset cho **visited** của BFS không tự làm toàn bộ thuật toán trở thành O(V/8)?
+1. Must two texts appearing as `"é"` always have the same UTF-8 bytes and code point count? Illustrate with NFC and combining form.
+2. Why cannot C's `strlen` count Vietnamese characters or measure a binary payload containing `0` bytes?
+3. How many UTF-16 code units and how many code points does a Java string containing `A` and emoji `😊` have? Need those two counts be equal?
+4. If asked to read **the first 16 bytes of a packet**, should you use a string or a byte array? What if asked to read **the first 16 visible characters of a message**?
+5. With `U = 1,000,000` flags, how many bytes does the bitset payload require? Why can actual object size be larger?
+6. If graph vertices are randomly numbered up to billions yet only a few thousand exist, what problem arises when indexing a bitset directly by vertex ID?
+7. When does `a[1:4]` in a library create a copy versus a view? Why does that affect source mutability?
+8. Why can comparing strings by raw UTF-8 bytes fail Vietnamese dictionary sorting requirements?
+9. If a bit sequence holds 10 flags packed into two bytes, how must the remaining six bits in the last byte be handled?
+10. Why does replacing a boolean array with a bitset for BFS `visited` not automatically make the entire algorithm O(V/8)?
 
-**Ghi nhớ:** **string** mô tả *văn bản*, **mảng ký tự** mô tả *các đơn vị char/code unit trong một buffer*, **mảng byte** mô tả *dữ liệu nhị phân theo byte*, còn **bitset** mô tả *các trạng thái 0/1 được đóng gói*. Chọn kiểu theo **ngữ nghĩa** trước, rồi phân tích **đơn vị truy cập, quyền sửa, bất biến, độ dài, bộ nhớ và độ phức tạp**. Các chuyển đổi giữa văn bản, byte và bit phải có quy ước tường minh; nếu không, một dữ liệu trông giống nhau có thể được chương trình hiểu theo những cách rất khác nhau.
+**Takeaways:** **strings** model *text*, **character arrays** model *char/code-unit buffers*, **byte arrays** model *byte-level binary data*, and **bitsets** model *packed 0/1 states*. Choose the type by **semantics** first, then analyze **access unit, mutability, invariants, length, memory, and complexity**. Conversions among text, bytes, and bits require explicit conventions; otherwise identical-looking data can be interpreted by programs in drastically different ways.

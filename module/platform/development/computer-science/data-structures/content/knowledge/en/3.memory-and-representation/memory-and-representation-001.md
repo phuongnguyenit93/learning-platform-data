@@ -1,104 +1,104 @@
-# Lưu trữ liên tiếp và lưu trữ bằng các nút liên kết
+# Contiguous Storage and Linked-Node Storage
 
-> **Chương:** Bộ nhớ và biểu diễn  
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Memory and Representation  
+> **Course:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Một cấu trúc dữ liệu có thể cung cấp cùng một tập thao tác nhưng được tổ chức trong bộ nhớ theo những cách rất khác nhau. Ví dụ, một dãy `[A, B, C]` có thể nằm trong ba ô kế tiếp nhau của một vùng nhớ, hoặc được biểu diễn bằng ba nút rời rạc nối với nhau qua các tham chiếu. Người sử dụng vẫn thấy cùng thứ tự `A → B → C`, nhưng chi phí truy cập, thêm, xóa và mức sử dụng bộ nhớ có thể khác biệt đáng kể.
+A data structure can provide the same set of operations while being organized in memory in very different ways. For example, a sequence `[A, B, C]` can reside in three consecutive slots of a memory region, or be represented by three separate nodes connected via references. The user still sees the same order `A → B → C`, but access, insertion, deletion costs, and memory usage can differ significantly.
 
-Bài này xây dựng nền tảng để lựa chọn biểu diễn cho **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**. Trọng tâm là mối quan hệ giữa vị trí dữ liệu trong bộ nhớ, cách tìm phần tử, bất biến biểu diễn, thời gian thực thi và bộ nhớ phụ.
+This lesson builds the foundation for choosing representations for **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**. The focus is on the relationship between data placement in memory, how elements are located, representation invariants, execution time, and auxiliary memory.
 
-## 1. Phân biệt dữ liệu trừu tượng với cách biểu diễn
+## 1. Distinguishing Abstract Data from Representation
 
-**Cấu trúc dữ liệu trừu tượng** (*abstract data type*, ADT) mô tả các giá trị và thao tác được phép quan sát. **Biểu diễn trong bộ nhớ** quyết định những giá trị đó được lưu bằng ô nhớ, chỉ số, nút và tham chiếu ra sao.
+An **abstract data type** (*abstract data type*, ADT) describes the observable values and permitted operations. **In-memory representation** determines how those values are stored using memory slots, indices, nodes, and references.
 
-Chẳng hạn một queue được đặc tả bằng hai thao tác cốt lõi:
+For instance, a queue is specified by two core operations:
 
-- `enqueue(x)`: thêm `x` vào cuối.
-- `dequeue()`: lấy và loại bỏ phần tử ở đầu.
+- `enqueue(x)`: appends `x` to the end.
+- `dequeue()`: retrieves and removes the element at the front.
 
-Queue có thể được cài đặt bằng **mảng vòng** hoặc **danh sách liên kết có con trỏ đầu và cuối**. Cả hai phải duy trì thứ tự FIFO (*first in, first out*); không có yêu cầu queue bắt buộc phải dùng một kiểu lưu trữ nhất định.
+A queue can be implemented using a **circular array** or a **linked list with head and tail pointers**. Both must maintain FIFO (*first in, first out*) order; there is no requirement that a queue must use a specific storage layout.
 
-Phân biệt ba mức độ sau sẽ tránh nhiều nhầm lẫn:
+Distinguishing the following three levels avoids much confusion:
 
-| Mức độ | Mô tả | Ví dụ |
+| Level | Description | Example |
 |---|---|---|
-| **ADT / hành vi** | Phần tử nào được trả về, thao tác nào được hỗ trợ. | Queue trả phần tử được thêm sớm nhất. |
-| **Biểu diễn logic** | Các trường và quan hệ cấu thành cấu trúc. | `head`, `tail`, `size`; hay mảng `data` cùng chỉ số đầu. |
-| **Bố trí vật lý** | Những ô nhớ hoặc đối tượng thực tế nằm ở đâu; có liên tiếp không. | Dãy slot liên tiếp, hoặc các đối tượng nút do bộ cấp phát đặt tại nhiều vị trí. |
+| **ADT / Behavior** | Which element is returned, which operations are supported. | A queue returns the earliest added element. |
+| **Logical Representation** | The fields and relationships constituting the structure. | `head`, `tail`, `size`; or an array `data` with a head index. |
+| **Physical Layout** | Where the actual memory slots or objects reside; whether they are contiguous. | A sequence of contiguous slots, or node objects placed by an allocator at various locations. |
 
-Trong ngữ cảnh bài này, “**lưu trữ liên tiếp**” (*contiguous storage*) chỉ một vùng các slot có vị trí liền nhau theo cách biểu diễn đang xét. “**Lưu trữ bằng nút liên kết**” (*linked-node storage*) chỉ các phần tử có thông tin liên kết tới nút khác. **Một danh sách liên kết không nhất thiết có các nút nằm xa nhau về địa chỉ**, và một mảng tham chiếu liên tiếp không đồng nghĩa toàn bộ đối tượng được tham chiếu cũng nằm liên tiếp.
+In the context of this lesson, “**contiguous storage**” (*contiguous storage*) refers to a region of slots whose positions are adjacent according to the representation under consideration. “**Linked-node storage**” (*linked-node storage*) refers to elements containing linking information to other nodes. **A linked list does not necessarily have nodes located far apart in memory addresses**, and a contiguous array of references does not imply that all referenced objects also reside contiguously.
 
-## 2. Lưu trữ liên tiếp hoạt động thế nào?
+## 2. How Does Contiguous Storage Work?
 
-### 2.1. Định vị phần tử bằng phép tính địa chỉ
+### 2.1. Locating Elements via Address Calculation
 
-Giả sử một mảng kiểu dữ liệu có kích thước cố định `w` byte cho mỗi phần tử, bắt đầu tại địa chỉ `base`. Phần tử ở chỉ số `i` (đếm từ 0) có vị trí:
+Suppose an array of a data type has a fixed size of `w` bytes per element, starting at address `base`. The element at index `i` (0-based) has the position:
 
 ```text
 address(A[i]) = base + i × w
 ```
 
-Ví dụ minh họa với `base = 1000` và `w = 4 byte`:
+An illustrative example with `base = 1000` and `w = 4 byte`:
 
 ```text
-Chỉ số:       0         1         2         3
-Giá trị:    [10]      [20]      [30]      [40]
-Địa chỉ:    1000      1004      1008      1012
-             └──────── các slot kề nhau ────────┘
+Index:        0         1         2         3
+Value:      [10]      [20]      [30]      [40]
+Address:    1000      1004      1008      1012
+             └──────── adjacent slots ─────────┘
 
-A[2] nằm tại địa chỉ 1000 + 2 × 4 = 1008
+A[2] is located at address 1000 + 2 × 4 = 1008
 ```
 
-Công thức này giải thích vì sao **truy cập theo chỉ số** của một mảng thực sự liên tiếp được xem là `O(1)`: không phải đi qua các phần tử trước để tìm `A[i]`. Nó cũng cho phép CPU đọc trước (*prefetch*) và sử dụng cache hiệu quả khi duyệt tuần tự, vì các phần tử gần nhau về địa chỉ.
+This formula explains why **indexed access** on a truly contiguous array is considered `O(1)`: there is no need to traverse preceding elements to find `A[i]`. It also allows the CPU to prefetch (*prefetch*) and use the cache effectively during sequential traversal, because elements are close together in memory addresses.
 
-Kết luận `O(1)` giả định truy cập bộ nhớ cơ bản có chi phí hằng số trong mô hình phân tích. Thời gian thực tế vẫn chịu tác động của cache, kích thước phần tử, mức độ tranh chấp bộ nhớ và hệ thống phần cứng.
+The `O(1)` conclusion assumes basic memory access has constant cost in the analysis model. Actual execution time is still affected by cache behavior, element size, memory contention, and hardware architecture.
 
-### 2.2. Mảng kích thước cố định và mảng động
+### 2.2. Fixed-Size Arrays and Dynamic Arrays
 
-**Mảng kích thước cố định** có `capacity = C` slot được cấp trước. Chỉ số hợp lệ thường là `0 ≤ i < C`. Nếu chỉ dùng `n` slot đầu, ta cần phân biệt:
+A **fixed-size array** has `capacity = C` pre-allocated slots. Valid indices are typically `0 ≤ i < C`. If only the first `n` slots are used, we must distinguish:
 
-- `size = n`: số phần tử logic đang được sử dụng.
-- `capacity = C`: số slot hiện có thể chứa mà không cấp lại bộ đệm.
-- Bất biến cơ bản: `0 ≤ size ≤ capacity`.
+- `size = n`: the number of logical elements currently in use.
+- `capacity = C`: the number of slots currently available without reallocating the buffer.
+- Fundamental invariant: `0 ≤ size ≤ capacity`.
 
-**Mảng động** (*dynamic array*) giữ một bộ đệm liên tiếp nhưng tự mở rộng khi `size == capacity`. Một chính sách điển hình là cấp dung lượng mới lớn khoảng gấp đôi rồi **sao chép/chuyển** các phần tử hoặc các tham chiếu sang bộ đệm mới:
+A **dynamic array** (*dynamic array*) maintains a contiguous buffer but automatically expands when `size == capacity`. A typical policy is to allocate a new capacity roughly double the old one and then **copy/move** the elements or references to the new buffer:
 
 ```text
-Trước append(D):
+Before append(D):
 size = 3, capacity = 3
 [ A | B | C ]
 
-Sau khi cần mở rộng (ví dụ capacity mới = 6):
+After expansion is needed (e.g., new capacity = 6):
 size = 4, capacity = 6
 [ A | B | C | D | _ | _ ]
-      ↑ vùng đệm mới có thể nằm ở địa chỉ khác
+      ↑ the new buffer may reside at a different address
 ```
 
-Khi còn chỗ, thêm cuối chỉ cần ghi một phần tử và tăng `size`: `O(1)`. Khi cần mở rộng, phải xử lý `n` phần tử hiện có: **lần thêm đó** có thể tốn `O(n)`.
+When space remains, appending at the end only requires writing one element and incrementing `size`: `O(1)`. When expansion is needed, `n` existing elements must be processed: **that specific append** can take `O(n)`.
 
-Nếu dung lượng tăng theo cấp số nhân (chẳng hạn nhân đôi), `n` lần thêm cuối từ mảng rỗng chỉ gây tổng số phần tử cần sao chép ở những lần mở rộng là `O(n)`. Vì thế, `append` có chi phí **khấu hao** (*amortized*) `O(1)` cho mỗi lần thêm, dù không phải mọi lần đều `O(1)` trong trường hợp xấu nhất.
+If capacity grows exponentially (such as doubling), `n` appends starting from an empty array only incur a total of `O(n)` element copies across all expansions. Therefore, `append` has an **amortized** (*amortized*) cost of `O(1)` per insertion, even though not every single call is `O(1)` in the worst case.
 
-> **Lưu ý:** Mảng động có thể thay đổi địa chỉ bộ đệm khi mở rộng; mã lưu con trỏ thô vào slot của bộ đệm cũ phải đặc biệt chú ý hiệu lực con trỏ. Trong ngôn ngữ quản lý bộ nhớ, việc di chuyển vật lý đối tượng còn phụ thuộc runtime, nhưng không làm thay đổi thứ tự logic của mảng.
+> **Note:** A dynamic array may change its buffer address upon expansion; code holding raw pointers into slots of the old buffer must pay special attention to pointer validity. In memory-managed languages, physical object movement also depends on the runtime, though it does not alter the logical order of the array.
 
-### 2.3. Chèn và xóa giữa mảng
+### 2.3. Inserting and Deleting in the Middle of an Array
 
-Giả sử đang có `[A, B, C, D]` và muốn chèn `X` trước `C`:
+Suppose we have `[A, B, C, D]` and want to insert `X` before `C`:
 
 ```text
-Trước: [ A | B | C | D | _ ]
-                    └── dịch C, D sang phải
-Sau:   [ A | B | X | C | D ]
+Before: [ A | B | C | D | _ ]
+                    └── shift C, D to the right
+After:  [ A | B | X | C | D ]
 ```
 
-Dù đã dư `capacity`, các phần tử từ vị trí chèn đến cuối vẫn phải dịch để giữ thứ tự. Chèn/xóa ở đầu hoặc giữa mảng thường là `O(n)`, còn xóa cuối là `O(1)` nếu không phải thực hiện thao tác bổ sung tốn nhiều thời gian.
+Even with spare `capacity`, elements from the insertion point to the end must still be shifted to preserve order. Inserting or deleting at the front or middle of an array is typically `O(n)`, while deleting at the end is `O(1)` if no expensive auxiliary operation is required.
 
-Việc truy cập theo chỉ số `O(1)` **không kéo theo** chèn/xóa ở chỉ số đó `O(1)`: tìm đúng vị trí và sắp xếp lại nội dung bộ đệm là hai công việc khác nhau.
+Having `O(1)` indexed access **does not imply** `O(1)` insertion or deletion at that index: finding the position and rearranging the buffer contents are two separate tasks.
 
-## 3. Lưu trữ bằng nút liên kết hoạt động thế nào?
+## 3. How Does Linked-Node Storage Work?
 
-### 3.1. Nút chứa dữ liệu và liên kết
+### 3.1. Nodes Containing Data and Links
 
-Danh sách liên kết đơn (*singly linked list*) thường có:
+A singly linked list (*singly linked list*) typically has:
 
 ```text
 head
@@ -107,7 +107,7 @@ head
     0x8000            0x1A40            0xB200
 ```
 
-Các địa chỉ giả lập trong sơ đồ cố ý không tăng đều. Mỗi nút giữ một giá trị và một tham chiếu tới nút kế tiếp; `head` trỏ tới nút đầu. Để đi tới phần tử chỉ số `i`, phải đi theo `next` từ `head` qua tối đa `i` liên kết:
+The mock addresses in the diagram intentionally do not increase uniformly. Each node holds a value and a reference to the next node; `head` points to the first node. To reach the element at index `i`, we must follow `next` from `head` across at most `i` links:
 
 ```text
 node = head
@@ -116,120 +116,120 @@ for _ in range(i):
 return node.value
 ```
 
-Vì vậy, lấy phần tử thứ `i` tốn `O(i + 1)`, và trong trường hợp xấu nhất `O(n)`. Không có phép `base + i × w` áp dụng trực tiếp cho mọi nút khi bố trí rời rạc.
+Therefore, retrieving the `i`-th element takes `O(i + 1)`, and `O(n)` in the worst case. No `base + i × w` calculation applies directly across all nodes when they are scattered in memory.
 
-Danh sách liên kết kép (*doubly linked list*) thêm liên kết `prev` để đi ngược và xóa một nút đã biết trong `O(1)`, đổi lại tốn thêm một tham chiếu trên mỗi nút và cần cập nhật nhiều liên kết hơn.
+A doubly linked list (*doubly linked list*) adds a `prev` link to traverse backward and delete a known node in `O(1)`, at the cost of an extra reference per node and more links to update.
 
-### 3.2. Chèn, xóa bằng đổi liên kết
+### 3.2. Insertion and Deletion by Relinking
 
-Giả sử đã có **tham chiếu tới nút B** và muốn chèn `X` sau B:
+Suppose we already have a **reference to node B** and want to insert `X` after B:
 
 ```text
-Trước: A ──▶ B ──▶ C
-Sau:   A ──▶ B ──▶ X ──▶ C
+Before: A ──▶ B ──▶ C
+After:  A ──▶ B ──▶ X ──▶ C
 ```
 
-Trong danh sách liên kết đơn:
+In a singly linked list:
 
 ```text
 x.next = b.next
 b.next = x
 ```
 
-Sau khi đã xác định `b` và có nút `x`, chỉ cần thay một số hữu hạn liên kết: **`O(1)`**, giả sử thao tác cấp phát một nút có chi phí hằng số. Nếu đầu vào chỉ là chỉ số `k` hoặc giá trị cần tìm, phải tính thêm thời gian duyệt đến nút trước vị trí đó: tổng cộng có thể vẫn là **`O(n)`**.
+Once `b` is identified and node `x` is ready, only a constant number of links need to be updated: **`O(1)`**, assuming node allocation has constant cost. If the input is only an index `k` or a value to search for, the traversal time to reach the preceding node must be included: the total may still be **`O(n)`**.
 
-Đối với xóa phần tử ngay sau B, thao tác cơ bản là `b.next = b.next.next`; nhưng phải xử lý trường hợp `b.next` không tồn tại, cập nhật `tail` nếu xóa nút cuối và giải phóng/bỏ tham chiếu tới nút bị xóa theo mô hình quản lý bộ nhớ.
+To delete the element immediately after B, the basic operation is `b.next = b.next.next`; however, one must handle the case where `b.next` does not exist, update `tail` if the last node is deleted, and free or drop references to the removed node according to the memory management model.
 
-**Điều kiện chính xác để xóa `O(1)` rất quan trọng:** trong danh sách liên kết đơn, biết riêng nút cần xóa chưa luôn đủ; thường cần biết **nút đứng trước**. Với danh sách liên kết kép, có thể gỡ một nút đã biết trực tiếp bằng `prev`/`next` nếu thao tác được phép.
+**The exact precondition for `O(1)` deletion is crucial:** in a singly linked list, knowing only the node to delete is not always sufficient; one usually needs the **preceding node**. With a doubly linked list, a known node can be unlinked directly using `prev`/`next` if the operation is permitted.
 
-### 3.3. Đầu, cuối và bất biến liên kết
+### 3.3. Head, Tail, and Link Invariants
 
-Một danh sách liên kết đơn có thể lưu thêm `tail` và `size` để hỗ trợ nối cuối nhanh. Các bất biến điển hình là:
+A singly linked list may additionally store `tail` and `size` to support fast appending. Typical invariants are:
 
 ```text
 size >= 0
 
-size == 0  =>  head == null và tail == null
-size > 0   =>  head != null và tail != null
+size == 0  =>  head == null and tail == null
+size > 0   =>  head != null and tail != null
                 tail.next == null
 
-Đi theo next từ head đến null:
-    gặp đúng size nút, không có chu trình
-    nút cuối cùng chính là tail
+Following next from head to null:
+    encounters exactly size nodes, with no cycles
+    the last node is tail
 ```
 
-Nếu chỉ có `head`, muốn nối cuối phải tìm nút cuối: `O(n)`. Nếu có `tail` hợp lệ, nối cuối: `O(1)`. Nhưng với **danh sách liên kết đơn** dù có `tail`, xóa phần tử cuối vẫn thường tốn `O(n)`, vì phải tìm nút ngay trước `tail`. Không nên suy từ chữ “linked list” ra một mức chi phí chung cho mọi thao tác.
+If only `head` is stored, appending requires finding the last node: `O(n)`. With a valid `tail`, appending is `O(1)`. However, in a **singly linked list**, even with `tail`, deleting the last element still typically takes `O(n)`, because we must find the node immediately preceding `tail`. One should not infer a single uniform cost for all operations merely from the term “linked list”.
 
-## 4. So sánh chi phí thao tác
+## 4. Comparing Operation Costs
 
-Bảng sau so sánh **mảng động duy trì thứ tự** và **danh sách liên kết đơn có cả `head`, `tail`, `size`**. `n` là số phần tử hiện có; các chi phí cập nhật danh sách liên kết giả định đã có tham chiếu cần thiết.
+The following table compares an **order-maintaining dynamic array** and a **singly linked list with `head`, `tail`, and `size`**. `n` is the current number of elements; linked-list update costs assume the required reference is already available.
 
-| Thao tác | Mảng động | Danh sách liên kết đơn | Điều kiện và lý do |
+| Operation | Dynamic Array | Singly Linked List | Conditions and Rationale |
 |---|---|---|---|
-| Lấy phần tử ở chỉ số `i` | `O(1)` | `O(n)` xấu nhất | Mảng tính vị trí trực tiếp; danh sách cần đi theo `next`. |
-| Duyệt đủ `n` phần tử | `O(n)` | `O(n)` | Số phần tử đọc giống nhau, nhưng hành vi cache khác. |
-| Tìm giá trị trong dãy chưa sắp xếp | `O(n)` | `O(n)` | Trường hợp xấu nhất phải xem mọi phần tử. |
-| Thêm vào đầu | `O(n)` | `O(1)` | Mảng phải dịch phần tử; danh sách đổi `head`. |
-| Thêm vào cuối | `O(1)` khấu hao, `O(n)` ở lần cần mở rộng | `O(1)` | Danh sách có `tail`; mảng có thể phải cấp lại bộ đệm. |
-| Chèn **sau vị trí đã biết** | `O(n)` xấu nhất | `O(1)` | Mảng dịch đuôi; danh sách đổi liên kết. |
-| Chèn tại **chỉ số `k`** | `O(n)` xấu nhất | `O(n)` xấu nhất | Danh sách còn phải tìm nút trước `k`. |
-| Xóa đầu | `O(n)` | `O(1)` | Mảng dịch trái; danh sách dời `head`. |
-| Xóa cuối | `O(1)` khi không thu nhỏ bộ đệm | `O(n)` xấu nhất | Danh sách đơn phải tìm nút đứng trước `tail`. |
-| Xóa **sau nút đã biết** | `O(n)` xấu nhất | `O(1)` | Có thể nối bỏ nút kế tiếp trong danh sách. |
-| Bộ nhớ lưu `n` phần tử | `O(n)` tổng thể; có thể dư `capacity - n` slot | `O(n)` tổng thể; thêm trường `next`/metadata mỗi nút | Hằng số bộ nhớ có thể rất khác nhau. |
+| Access element at index `i` | `O(1)` | `O(n)` worst case | Array computes position directly; list must follow `next`. |
+| Traverse all `n` elements | `O(n)` | `O(n)` | Same number of elements read, but different cache behavior. |
+| Search value in unsorted sequence | `O(n)` | `O(n)` | Worst case must inspect every element. |
+| Insert at front | `O(n)` | `O(1)` | Array must shift elements; list updates `head`. |
+| Append at end | `O(1)` amortized, `O(n)` on expansion | `O(1)` | List has `tail`; array may need to reallocate buffer. |
+| Insert **after a known position** | `O(n)` worst case | `O(1)` | Array shifts tail; list updates links. |
+| Insert at **index `k`** | `O(n)` worst case | `O(n)` worst case | List must also find the node before `k`. |
+| Delete at front | `O(n)` | `O(1)` | Array shifts left; list advances `head`. |
+| Delete at end | `O(1)` when not shrinking buffer | `O(n)` worst case | Singly list must find the node before `tail`. |
+| Delete **after a known node** | `O(n)` worst case | `O(1)` | Can bypass the next node in the list. |
+| Memory to store `n` elements | `O(n)` overall; may have `capacity - n` unused slots | `O(n)` overall; adds `next` field/metadata per node | Memory constant factors can differ widely. |
 
-**Cách đọc bảng:** Hai thao tác cùng là `O(n)` vẫn có thể chênh lệch đáng kể về thời gian thực tế. Bảng độ phức tạp không tự mô tả tính cục bộ bộ nhớ, mức phân mảnh hay chi phí cấp phát. Đồng thời, việc một linked list chèn sau nút đã biết trong `O(1)` không có nghĩa “chèn ở vị trí bất kỳ” luôn là `O(1)`.
+**How to read the table:** Two operations both rated `O(n)` can still differ substantially in actual runtime. A complexity table by itself does not describe memory locality, fragmentation, or allocation overhead. Likewise, the fact that a linked list inserts after a known node in `O(1)` does not mean “inserting at an arbitrary position” is always `O(1)`.
 
-Nếu dùng **danh sách liên kết kép** và đã có chính nút cần xóa, việc gỡ nút có thể là `O(1)`; nếu phải tìm nút qua khóa hoặc chỉ số, tổng thao tác vẫn có thể là `O(n)`.
+If using a **doubly linked list** and already holding the node to delete, unlinking the node can be `O(1)`; if the node must first be located by key or index, the total operation may still be `O(n)`.
 
-## 5. Hiệu năng thực tế: cache, cấp phát và chi phí bộ nhớ
+## 5. Practical Performance: Cache, Allocation, and Memory Overhead
 
-### 5.1. Tính cục bộ bộ nhớ (*locality*)
+### 5.1. Memory Locality (*Locality*)
 
-Bộ nhớ đệm CPU thường truyền dữ liệu theo từng **cache line**, không nhất thiết mỗi lần chỉ lấy đúng một phần tử. Khi các phần tử nằm sát nhau:
+CPU caches typically transfer data in **cache lines**, not necessarily fetching just a single element each time. When elements are stored contiguously:
 
-- Đọc tuần tự có khả năng tận dụng nhiều phần tử trong cùng cache line.
-- Bộ tiền nạp phần cứng có thể dự đoán mẫu truy cập tuần tự.
-- Ít phải truy cập tới các vị trí bộ nhớ rời rạc hơn đối với cùng một dãy giá trị.
+- Sequential reads can utilize multiple elements within the same cache line.
+- Hardware prefetchers can predict sequential access patterns.
+- Fewer accesses to scattered memory locations are needed for the same sequence of values.
 
-Ngược lại, một danh sách liên kết có thể cần lấy `next` của nút hiện tại **trước khi biết địa chỉ của nút sau** (*pointer chasing*). Nếu các nút phân tán trong bộ nhớ, mỗi lần duyệt có thể gặp thêm cache miss và độ trễ. Vì vậy, ngay cả khi cùng duyệt `O(n)`, một mảng số nguyên liên tiếp thường nhanh hơn nhiều so với danh sách các nút được cấp phát riêng lẻ.
+Conversely, a linked list may need to fetch `next` of the current node **before knowing the address of the following node** (*pointer chasing*). If nodes are scattered across memory, each traversal step can incur additional cache misses and latency. Thus, even though both are `O(n)` traversals, a contiguous array of integers is often much faster than a list of individually allocated nodes.
 
-Đây là xu hướng hiệu năng, **không phải định lý rằng mọi mảng luôn nhanh hơn mọi danh sách liên kết**. Kết quả còn phụ thuộc kiểu dữ liệu, bộ cấp phát, cách truy cập và môi trường chạy.
+This is a performance trend, **not a theorem that every array is always faster than every linked list**. Actual results depend on data types, the allocator, access patterns, and the runtime environment.
 
-### 5.2. Chi phí cấp phát và phân mảnh
+### 5.2. Allocation Overhead and Fragmentation
 
-**Vùng liên tiếp** cần đủ dung lượng phù hợp cho bộ đệm. Mảng động đôi khi cấp lại một vùng lớn khi tăng dung lượng, có thể tạo ra một lần thêm chậm hơn bình thường. Phần dung lượng dự trữ chưa dùng chiếm bộ nhớ, nhưng đổi lại giảm số lần cấp phát.
+A **contiguous region** requires enough suitable space for the buffer. A dynamic array occasionally reallocates a large region when growing, which can make a single append slower than usual. Reserved unused capacity consumes memory, in exchange for fewer allocations.
 
-**Nút liên kết** thường được cấp phát từng nút, giảm nhu cầu có một vùng lớn cho toàn bộ dãy, nhưng mỗi nút có thể đi kèm:
+**Linked nodes** are typically allocated individually, reducing the need for one large contiguous region for the entire sequence, but each node may incur:
 
-- Tham chiếu `next` (và `prev` với danh sách kép).
-- Chi phí metadata/alignment của đối tượng và bộ cấp phát.
-- Khả năng phân mảnh hoặc rải rác trong bộ nhớ, làm kém locality.
+- A `next` reference (and `prev` for doubly linked lists).
+- Object and allocator metadata/alignment overhead.
+- Potential memory fragmentation or scattering, degrading locality.
 
-Trên hệ thống dùng con trỏ 64 bit, **một trường con trỏ** thường chiếm 8 byte, nhưng không được suy rằng “mỗi nút chỉ tốn thêm đúng 8 byte”. Kích thước thực tế còn tùy kiểu giá trị, căn chỉnh, runtime, allocator và cách bố trí đối tượng.
+On a 64-bit pointer system, **one pointer field** typically takes 8 bytes, but one must not deduce that “each node only costs an extra 8 bytes”. Actual size depends on the value type, alignment, runtime, allocator, and object layout.
 
-### 5.3. Tham chiếu và đối tượng trong Python
+### 5.3. References and Objects in Python
 
-Phân biệt mô hình thuật toán với chi tiết ngôn ngữ:
+Distinguish the algorithmic model from language-specific details:
 
 ```python
-numbers = [10, 20, 30]  # list: dãy tham chiếu, không phải mảng int 32-bit thô
+numbers = [10, 20, 30]  # list: sequence of references, not a raw 32-bit int array
 
 from array import array
-packed = array("i", [10, 20, 30])  # vùng phần tử C signed int liên tiếp
+packed = array("i", [10, 20, 30])  # contiguous region of C signed int elements
 
 print(numbers[1])        # 20
 print(packed[1])         # 20
-print(packed.itemsize)   # số byte cho một phần tử kiểu 'i' trên máy này
+print(packed.itemsize)   # bytes per 'i' element on this machine
 ```
 
-Trong **CPython**, phần slot của `list` được lưu như một mảng tham chiếu liên tiếp; bản thân các đối tượng `int` có thể nằm ở những vị trí khác. `array.array` lại lưu các giá trị số tương ứng trực tiếp trong vùng đệm liên tiếp theo kiểu phần tử đã chọn. Kích thước kiểu `"i"` cần xem `itemsize` thay vì mặc định mọi môi trường đều là 4 byte.
+In **CPython**, the slots of a `list` are stored as a contiguous array of references; the `int` objects themselves may reside elsewhere. `array.array`, on the other hand, stores the corresponding numeric values directly in a contiguous buffer according to the chosen element type. The size of type `"i"` should be checked via `itemsize` rather than assuming it is 4 bytes in every environment.
 
-Với danh sách liên kết cài bằng các đối tượng Python, các tham chiếu `next` liên kết những đối tượng lại với nhau; biểu diễn này gần với mô hình nút nhưng chi phí đối tượng Python không tương đương một `struct` nhỏ trong C. Vì vậy, không so sánh byte/ phần tử giữa các ngôn ngữ bằng cùng một con số cố định.
+For linked lists implemented with Python objects, `next` references link those objects together; this representation mirrors the node model, but Python object overhead is not equivalent to a small C `struct`. Therefore, do not compare bytes per element across languages using a single fixed number.
 
-## 6. Ví dụ thực hành: queue bằng nút liên kết
+## 6. Practical Example: A Queue with Linked Nodes
 
-Để thấy rõ khi nào thay liên kết mang lại `O(1)`, ta cài đặt queue bằng danh sách liên kết đơn có `head`, `tail` và `size`. Kiểu dữ liệu này không áp đặt dung lượng tối đa; mỗi lần thêm thành công tạo một nút.
+To see clearly when relinking gives `O(1)`, let us implement a queue using a singly linked list with `head`, `tail`, and `size`. This data type imposes no maximum capacity; each successful insertion creates a node.
 
 ```python
 from __future__ import annotations
@@ -290,12 +290,12 @@ assert [q.dequeue(), q.dequeue()] == ["C", "D"]
 assert len(q) == 0
 ```
 
-Mã trên dùng cú pháp Python 3.10+ (với `dataclass(slots=True)`). Việc loại bỏ nút đầu chỉ thay `head`, rồi đặt `tail = None` nếu hàng đợi trở nên rỗng. Không có bước dịch toàn bộ các phần tử.
+The code above uses Python 3.10+ syntax (with `dataclass(slots=True)`). Removing the head node only updates `head`, and sets `tail = None` if the queue becomes empty. There is no step that shifts all remaining elements.
 
-### 6.1. Theo dõi biểu diễn trước và sau
+### 6.1. Tracing the Representation Before and After
 
 ```text
-Ban đầu: head = null, tail = null, size = 0
+Initially: head = null, tail = null, size = 0
 
 enqueue(A):
     head ──▶ [A | null] ◀── tail, size = 1
@@ -303,139 +303,139 @@ enqueue(A):
 enqueue(B):
     head ──▶ [A | next] ──▶ [B | null] ◀── tail, size = 2
 
-dequeue() trả về A:
+dequeue() returns A:
     head ──▶ [B | null] ◀── tail, size = 1
 
-dequeue() trả về B:
+dequeue() returns B:
     head = null, tail = null, size = 0
 ```
 
-**Bất biến cần duy trì** là: `size = 0` khi và chỉ khi `head = tail = None`; khi có phần tử, các nút đi từ `head` tới `tail` tạo thành một chuỗi không chu trình, gồm đúng `size` nút, và `tail.next = None`.
+**The invariant to maintain** is: `size = 0` if and only if `head = tail = None`; when non-empty, the nodes reachable from `head` to `tail` form an acyclic chain of exactly `size` nodes, and `tail.next = None`.
 
-**Hậu điều kiện của `enqueue(x)`:** dãy queue trừu tượng sau bằng dãy trước nối thêm `[x]`. **Hậu điều kiện của `dequeue()` khi không rỗng:** trả về phần tử đầu cũ, và dãy sau bằng dãy cũ bỏ phần tử đầu. Khi rỗng, thao tác ném `IndexError` mà không thay đổi trạng thái.
+**Postcondition of `enqueue(x)`:** the resulting abstract queue sequence equals the previous sequence with `[x]` appended. **Postcondition of `dequeue()` when non-empty:** returns the old front element, and the resulting sequence equals the old sequence without its first element. When empty, the operation raises `IndexError` without modifying state.
 
-**Chi phí:** `enqueue` và `dequeue` là `O(1)` theo số phần tử `n`, với giả định chi phí cấp phát một nút được xem là hằng số; `len` là `O(1)`. Bộ nhớ lưu nội dung `n` nút là `O(n)`, kèm overhead liên kết và đối tượng.
+**Cost:** `enqueue` and `dequeue` are `O(1)` in the number of elements `n`, assuming allocating one node has constant cost; `len` is `O(1)`. Memory for storing `n` node contents is `O(n)`, plus link and object overhead.
 
-Mã phục vụ minh họa, chưa triển khai kiểm tra bất biến bằng cách duyệt hết chuỗi. Nếu thêm hàm kiểm tra `O(n)` vào cuối **mọi** thao tác, chi phí chạy của thao tác khi bật kiểm tra cũng sẽ tăng lên `O(n)`.
+The code serves as an illustration and does not perform an invariant check by traversing the entire chain. If an `O(n)` check function were added at the end of **every** operation, the runtime cost of operations with checking enabled would also rise to `O(n)`.
 
-## 7. Mô hình hóa thay đổi bộ nhớ và các tình huống lỗi
+## 7. Modeling Memory Changes and Failure Cases
 
-### 7.1. Thứ tự cập nhật liên kết
+### 7.1. Link Update Order
 
-Để thêm `X` sau `B`, trình tự an toàn là:
+To insert `X` after `B`, the safe sequence is:
 
 ```text
 new.next = B.next
 B.next = new
 ```
 
-Nếu làm ngược lại:
+If done in reverse order:
 
 ```text
 B.next = new
 new.next = B.next
 ```
 
-thì dòng thứ hai có thể khiến `new.next` trỏ về chính `new`, tạo chu trình và làm mất đường đi tới phần còn lại của danh sách. Một lỗi rất nhỏ ở thứ tự gán có thể phá **bất biến không chu trình** và làm vòng lặp duyệt bị kẹt.
+then the second line can make `new.next` point to `new` itself, creating a cycle and losing the path to the rest of the list. A tiny mistake in assignment order can break the **acyclic invariant** and cause traversal loops to hang.
 
-Với danh sách kép, thêm hoặc gỡ nút còn phải cập nhật đồng bộ cả `prev` và `next`. Với mảng động, thay vì liên kết, lỗi thường gặp là sai chỉ số, dịch sai hướng, hoặc không cập nhật `size` khi chèn/xóa.
+With a doubly linked list, inserting or removing a node also requires keeping both `prev` and `next` synchronized. With a dynamic array, instead of links, common bugs are off-by-one indices, shifting in the wrong direction, or forgetting to update `size` on insertion/deletion.
 
-### 7.2. Vòng đời đối tượng và liên kết còn hiệu lực
+### 7.2. Object Lifetime and Valid Links
 
-Trong ngôn ngữ quản lý bộ nhớ thủ công (như C), giải phóng một nút mà vẫn để nút khác tham chiếu tới địa chỉ của nó gây nguy cơ **con trỏ treo** (*dangling pointer*) và truy cập vùng nhớ không còn hợp lệ. Quên giải phóng các nút không còn dùng có thể gây rò rỉ bộ nhớ.
+In manually memory-managed languages (such as C), freeing a node while another node still references its address creates the risk of a **dangling pointer** (*dangling pointer*) and accessing invalid memory. Forgetting to free unused nodes can cause memory leaks.
 
-Trong ngôn ngữ có bộ gom rác, vòng đời đối tượng được quản lý tự động nhưng sai liên kết vẫn làm cấu trúc hỏng: một chu trình ngoài dự kiến có thể khiến việc duyệt không dừng; một tham chiếu giữ lại có thể làm đối tượng tiếp tục tồn tại. Cần phân biệt **đúng đắn về cấu trúc** với **quản lý vòng đời bộ nhớ**.
+In garbage-collected languages, object lifetimes are managed automatically, but broken links still corrupt the structure: an unintended cycle can prevent traversal from terminating; a retained reference can keep an object alive. **Structural correctness** must be distinguished from **memory lifetime management**.
 
-### 7.3. Tính ổn định khi thay đổi dung lượng
+### 7.3. Stability Under Capacity Changes
 
-Ở một mảng động, khi bộ đệm phải cấp lại, vị trí vật lý của slot có thể thay đổi. Ở danh sách liên kết, thêm nút vào giữa thường không đòi di chuyển nội dung những nút hiện có. Tuy vậy, điều này không đồng nghĩa mọi địa chỉ vật lý của đối tượng luôn cố định trong mọi runtime (chẳng hạn runtime có cơ chế di chuyển đối tượng).
+In a dynamic array, when the buffer must be reallocated, the physical locations of slots can change. In a linked list, inserting a node in the middle usually does not require moving the contents of existing nodes. However, this does not mean all physical object addresses remain fixed in every runtime (for instance, runtimes with compacting/moving collectors).
 
-Đối với iterator, reference hay con trỏ đang giữ, phải tuân theo **quy tắc hiệu lực** của ngôn ngữ và container cụ thể; không được suy luận từ sơ đồ trừu tượng rằng mọi iterator vẫn hợp lệ sau thao tác thay đổi cấu trúc.
+For held iterators, references, or pointers, one must follow the **validity rules** of the specific language and container; do not deduce from an abstract diagram that every iterator remains valid after a structural modification.
 
-## 8. Lựa chọn cách biểu diễn cho từng bài toán
+## 8. Choosing a Representation for Each Problem
 
-### 8.1. Stack và queue
+### 8.1. Stack and Queue
 
-- **Stack:** mảng động hỗ trợ `push`/`pop` cuối hiệu quả; danh sách liên kết đơn cũng có thể thêm/xóa đầu trong `O(1)`. Mảng thường có locality tốt hơn; danh sách không cần tăng một bộ đệm liên tiếp lớn.
-- **Queue:** xóa đầu một mảng thường làm dịch `O(n)`, nhưng **mảng vòng** với chỉ số `head`/`tail` xử lý `enqueue`/`dequeue` trong `O(1)`, giống queue liên kết có `head` và `tail`. Kết luận “queue dùng mảng thì dequeue luôn `O(n)`” là sai vì bỏ qua mảng vòng.
-- Queue trên mảng vòng dung lượng cố định phù hợp khi cần giới hạn bộ nhớ và tránh cấp phát nút trên mỗi lần thêm. Queue liên kết phù hợp khi số phần tử biến động và cần không phụ thuộc một capacity cố định, trong giới hạn bộ nhớ sẵn có.
+- **Stack:** a dynamic array supports `push`/`pop` at the end efficiently; a singly linked list can also push/pop at the front in `O(1)`. Arrays usually have better locality; lists do not need to grow a large contiguous buffer.
+- **Queue:** removing from the front of a naive array typically shifts `O(n)` elements, but a **circular array** with `head`/`tail` indices handles `enqueue`/`dequeue` in `O(1)`, just like a linked queue with `head` and `tail`. Concluding “an array-based queue always has `O(n)` dequeue” is false because it overlooks circular arrays.
+- A fixed-capacity circular array queue fits when memory bounds are needed and per-insertion node allocation should be avoided. A linked queue fits when the element count varies and should not depend on a fixed capacity, within available memory limits.
 
-### 8.2. Heap và cây tìm kiếm
+### 8.2. Heaps and Search Trees
 
-- **Binary heap** thường được biểu diễn bằng mảng: nút ở chỉ số `i` có con ở `2i + 1` và `2i + 2` (đánh số từ 0), cha ở `(i - 1) // 2` với `i > 0`. Tính chất gần hoàn chỉnh của heap giúp bỏ các con trỏ tới con; các thao tác điều chỉnh heap thường đi qua chiều cao `O(log n)`.
-- **Cây tìm kiếm nhị phân (BST)** thường dùng nút với liên kết `left`, `right` vì hình dạng nhánh thay đổi theo chèn/xóa và không nhất thiết gần hoàn chỉnh. Thêm các trường `parent`, độ cao hoặc màu tùy biến thể. BST chỉ đạt tìm kiếm `O(log n)` trong trường hợp xấu nhất nếu có điều kiện cân bằng thích hợp; dùng nút liên kết không tự mang lại giới hạn ấy.
-- Cây cũng có thể được cài bằng chỉ số vào mảng/pool nút; “cây” là quan hệ logic cha–con, không bắt buộc mỗi nút phải là một lần cấp phát độc lập.
+- A **binary heap** is typically represented by an array: the node at index `i` has children at `2i + 1` and `2i + 2` (0-based), and parent at `(i - 1) // 2` for `i > 0`. The near-complete shape of a heap eliminates child pointers; heapify operations typically traverse `O(log n)` height.
+- A **binary search tree (BST)** typically uses nodes with `left` and `right` links because branch shapes change with insertions/deletions and are not necessarily near-complete. Additional fields like `parent`, height, or color are added depending on the variant. A BST only achieves `O(log n)` worst-case search with proper balancing conditions; using linked nodes does not automatically grant that bound.
+- Trees can also be implemented using indices into an array or node pool; a “tree” is a logical parent–child relationship and does not require each node to be an independent heap allocation.
 
-### 8.3. Bảng băm và đồ thị
+### 8.3. Hash Tables and Graphs
 
-- **Bảng băm địa chỉ mở** (*open addressing*) thường dùng một mảng bucket/slot để dò tìm; locality có thể tốt nhưng cần quản lý slot trống, slot đã xóa và hệ số tải. **Separate chaining** lưu nhiều phần tử trên mỗi bucket bằng các chuỗi hay container khác; chuỗi đó có thể dùng nút liên kết, mảng động hoặc cấu trúc khác.
-- **Đồ thị:** “danh sách kề” (*adjacency list*) nghĩa là mỗi đỉnh lưu tập đỉnh/cạnh kề. Tập này **có thể là mảng động** hoặc danh sách nút liên kết; tên “list” trong “adjacency list” không bắt buộc chọn linked list. Nếu cần quét láng giềng của một đỉnh, mảng các đỉnh kề thường có lợi về locality.
-- Khi cần dữ liệu đồ thị rất lớn và phần lớn thời gian dùng để quét cạnh, biểu diễn nén như **CSR (Compressed Sparse Row)** lưu offset và các chỉ số láng giềng trong các mảng liên tiếp; đổi lại chèn/xóa cạnh động thường phức tạp hoặc tốn kém hơn.
+- An **open addressing hash table** (*open addressing*) typically uses a single array of buckets/slots for probing; locality can be good, but empty slots, deleted slots, and load factor must be managed. **Separate chaining** stores multiple elements per bucket using chains or other containers; each chain may use linked nodes, dynamic arrays, or another structure.
+- **Graphs:** “adjacency list” (*adjacency list*) means each vertex stores its set of adjacent vertices or edges. This set **can be a dynamic array** or a linked list; the word “list” in “adjacency list” does not mandate a linked list. If scanning a vertex's neighbors is frequent, an array of adjacent vertices often benefits from locality.
+- For very large graphs where most time is spent scanning edges, compressed representations such as **CSR (Compressed Sparse Row)** store offsets and neighbor indices in contiguous arrays; in exchange, dynamic edge insertion/deletion is typically more complex or expensive.
 
-### 8.4. Những tình huống điển hình
+### 8.4. Typical Scenarios
 
-| Nhu cầu thực tế | Biểu diễn thường phù hợp | Lý do |
+| Practical Need | Typically Suitable Representation | Rationale |
 |---|---|---|
-| Đọc ngẫu nhiên phần tử thứ `i` liên tục | Mảng / mảng động | Truy cập theo chỉ số `O(1)`, locality tốt. |
-| Lưu hàng triệu giá trị số để duyệt tuần tự | Vùng số liên tiếp, mảng kiểu cố định | Hạn chế overhead tham chiếu/đối tượng cho từng phần tử. |
-| Thêm/xóa đầu liên tục, không cần truy cập chỉ số | Danh sách liên kết, hoặc deque tối ưu | Tránh dịch `O(n)` của mảng đơn giản. |
-| Duy trì hàng đợi có giới hạn rõ ràng | Mảng vòng | FIFO `O(1)`, bộ nhớ cấp phát trước. |
-| Xóa/di chuyển một mục đã có tham chiếu nút, ví dụ trong LRU cache | Danh sách liên kết kép kết hợp bảng băm | Bảng băm tìm nút theo khóa, danh sách kép tháo/nối nút `O(1)` kỳ vọng theo hợp đồng. |
-| Cần priority queue dạng binary heap | Mảng động | Quan hệ cha–con biểu diễn bằng chỉ số, ít overhead con trỏ. |
-| Nhiều lượt duyệt láng giềng trên đồ thị ít thay đổi | Danh sách kề bằng mảng, hoặc CSR | Khả năng quét nhanh, dữ liệu tập trung. |
+| Frequent random reads of the `i`-th element | Array / dynamic array | `O(1)` indexed access, good locality. |
+| Storing millions of numeric values for sequential scans | Contiguous numeric buffer, fixed-type array | Minimizes per-element reference/object overhead. |
+| Frequent front insertions/deletions without indexed access | Linked list, or optimized deque | Avoids `O(n)` shifting of a simple array. |
+| Maintaining a bounded queue | Circular array | `O(1)` FIFO, pre-allocated memory. |
+| Removing/moving an item given a node reference, e.g., in an LRU cache | Doubly linked list combined with hash table | Hash table locates node by key, doubly linked list detaches/attaches node in expected `O(1)` per contract. |
+| Need a binary-heap priority queue | Dynamic array | Parent–child relationships expressed via indices, minimal pointer overhead. |
+| Many neighbor traversals on a mostly static graph | Array-based adjacency list, or CSR | Fast scanning, concentrated data. |
 
-**Tiêu chí lựa chọn:** thao tác nào diễn ra nhiều nhất, có cần tìm theo chỉ số không, đã có tham chiếu nút hay phải tìm từ đầu, tần suất thay đổi kích thước, giới hạn bộ nhớ, và mức độ quan trọng của cache. Nên cân nhắc cả chi phí duy trì bất biến, xử lý lỗi và độ phức tạp cài đặt.
+**Selection criteria:** which operations occur most frequently, whether indexed lookup is required, whether node references are already held or must be searched from the start, resize frequency, memory constraints, and how critical cache performance is. One should also weigh invariant maintenance, error handling, and implementation complexity.
 
-## 9. Phân tích một quyết định thiết kế
+## 9. Analyzing a Design Decision
 
-Giả sử ứng dụng thu thập `n` mẫu nhiệt độ theo thời gian. Cứ mỗi giây thêm một giá trị, mỗi phút quét toàn bộ dữ liệu để tính thống kê; thỉnh thoảng người dùng yêu cầu giá trị thứ `k`.
+Suppose an application collects `n` temperature samples over time. Every second a value is appended; every minute all data is scanned to compute statistics; occasionally the user requests the `k`-th value.
 
-1. **Hành vi mong muốn:** `append`, duyệt tuần tự và truy cập theo chỉ số. Không cần chèn/xóa giữa chuỗi.
-2. **Đánh giá mảng động:** `append` khấu hao `O(1)`; truy cập thứ `k` là `O(1)`; duyệt `O(n)` với locality tốt.
-3. **Đánh giá danh sách liên kết:** thêm cuối là `O(1)` nếu giữ `tail`, nhưng truy cập thứ `k` là `O(n)`; nhiều nút rời rạc tăng chi phí cấp phát và có thể gây cache miss khi quét.
-4. **Lựa chọn:** dùng mảng động; nếu mẫu là số có cùng kiểu và cần tiết kiệm bộ nhớ, cân nhắc mảng kiểu cố định hoặc buffer số liên tiếp.
+1. **Desired behavior:** `append`, sequential traversal, and indexed access. No middle insertion/deletion needed.
+2. **Dynamic array evaluation:** amortized `O(1)` `append`; `O(1)` `k`-th access; `O(n)` traversal with good locality.
+3. **Linked list evaluation:** appending at the end is `O(1)` if `tail` is kept, but `k`-th access is `O(n)`; many scattered nodes increase allocation overhead and can cause cache misses during scans.
+4. **Choice:** use a dynamic array; if samples are homogeneous numbers and memory savings matter, consider a fixed-type array or contiguous numeric buffer.
 
-Ngược lại, nếu ứng dụng duy trì một danh sách tác vụ đang chạy mà mỗi tác vụ đã có **tham chiếu trực tiếp tới nút của chính nó**, và thường xuyên phải rút nút khỏi giữa hoặc chuyển nút lên đầu, danh sách liên kết kép có thể phù hợp. Nếu chỉ biết mã tác vụ, cần cấu trúc tra cứu kèm theo (ví dụ bảng băm) để tránh bước tìm `O(n)`.
+Conversely, if the application maintains a list of running tasks where each task already holds a **direct reference to its own node**, and frequently needs to pull a node out of the middle or move it to the front, a doubly linked list may be appropriate. If only a task ID is known, an auxiliary lookup structure (such as a hash table) is needed to avoid an `O(n)` search step.
 
-## 10. Sai lầm thường gặp
+## 10. Common Misconceptions
 
-| Khẳng định dễ gây nhầm | Cách hiểu chính xác |
+| Misleading Claim | Accurate Understanding |
 |---|---|
-| “Mảng có phần tử nằm cạnh nhau nên mọi đối tượng cũng cạnh nhau.” | Với mảng tham chiếu như `list` trong CPython, **các slot tham chiếu** cạnh nhau; các đối tượng được trỏ tới có thể nằm ở nơi khác. |
-| “Linked list chèn/xóa ở đâu cũng `O(1)`.” | Chỉ đúng với các thao tác đã có sẵn nút/nút đứng trước thích hợp; tìm vị trí có thể `O(n)`. |
-| “Mảng động `append` luôn `O(1)`.” | `O(1)` **khấu hao** khi tăng dung lượng theo cấp số nhân; một lần mở rộng có thể `O(n)`. |
-| “Độ phức tạp `O(n)` của hai cách duyệt nghĩa là chạy nhanh như nhau.” | Cache locality, cấp phát và overhead đối tượng khiến hằng số khác nhau đáng kể. |
-| “Queue dùng mảng nên xóa đầu là `O(n)`.” | Mảng vòng dời chỉ số đầu thay vì dời mọi phần tử, đạt `O(1)` khi cài đúng. |
-| “Có `tail` thì danh sách đơn xóa cuối `O(1)`.” | Cần tìm nút trước `tail`, thường `O(n)` nếu không có liên kết ngược. |
-| “Đồ thị có danh sách kề nghĩa là mỗi đỉnh dùng linked list.” | Danh sách kề là mô hình chứa các láng giềng; có thể dùng mảng, linked list hoặc CSR. |
-| “Thay đổi liên kết trong nút không ảnh hưởng tới các nút khác.” | Sai thứ tự cập nhật có thể làm mất đoạn còn lại, tạo chu trình hoặc khiến `head`/`tail` sai. |
+| “Arrays have adjacent elements so all objects are adjacent too.” | In reference arrays like CPython's `list`, **the reference slots** are adjacent; the pointed-to objects may reside elsewhere. |
+| “Linked lists insert/delete anywhere in `O(1)`.” | Only true when the appropriate node or predecessor is already in hand; finding the position can be `O(n)`. |
+| “Dynamic array `append` is always `O(1)`.” | `O(1)` **amortized** under exponential growth; an expansion step can be `O(n)`. |
+| “Two traversals both being `O(n)` means they run at the same speed.” | Cache locality, allocation, and object overhead make constant factors differ significantly. |
+| “An array-based queue has `O(n)` dequeue.” | A circular array advances a head index instead of shifting all elements, achieving `O(1)` when implemented properly. |
+| “With `tail`, a singly linked list deletes the last node in `O(1)`.” | Finding the node before `tail` is still needed, typically `O(n)` without a backward link. |
+| “Graph adjacency list means every vertex uses a linked list.” | An adjacency list is a model holding neighbors; it can use arrays, linked lists, or CSR. |
+| “Changing a link in a node does not affect other nodes.” | Wrong update order can drop the rest of the list, create a cycle, or invalidate `head`/`tail`. |
 
-## 11. Câu hỏi tự luyện và gợi ý
+## 11. Practice Questions and Hints
 
-**Bài 1 — Tính địa chỉ.** Một mảng giá trị có kích thước cố định 8 byte, bắt đầu tại `base = 4096`. Địa chỉ phần tử ở chỉ số `7` là bao nhiêu? Thao tác này cần duyệt qua mấy phần tử trước đó?
+**Exercise 1 — Address Calculation.** An array of fixed 8-byte values starts at `base = 4096`. What is the address of the element at index `7`? How many preceding elements must this operation traverse?
 
-*Gợi ý:* `4096 + 7 × 8 = 4152`; không cần duyệt phần tử trước, nên truy cập theo chỉ số `O(1)`.
+*Hint:* `4096 + 7 × 8 = 4152`; no preceding elements need to be traversed, so indexed access is `O(1)`.
 
-**Bài 2 — Truy cập giữa dãy.** Với `n = 100000`, yêu cầu lấy ngẫu nhiên phần tử thứ `k` hàng nghìn lần mỗi giây. Vì sao mảng động thường phù hợp hơn danh sách liên kết, kể cả khi cả hai đều có thể lưu đủ dữ liệu?
+**Exercise 2 — Mid-Sequence Access.** With `n = 100000`, the system needs to randomly read the `k`-th element thousands of times per second. Why is a dynamic array usually more suitable than a linked list, even when both can hold all the data?
 
-*Gợi ý:* Mảng tính vị trí trực tiếp `O(1)`; linked list đi từ `head` tới `k` trong `O(k)` và có thể gặp nhiều lần truy cập bộ nhớ rời rạc.
+*Hint:* An array computes the position directly in `O(1)`; a linked list walks from `head` to `k` in `O(k)` and may incur many scattered memory accesses.
 
-**Bài 3 — Xóa cuối danh sách.** Cho danh sách liên kết đơn có `head` và `tail`. Có thể xóa nút cuối trong `O(1)` chỉ với hai tham chiếu này không? Nếu đổi sang danh sách liên kết kép thì điều gì thay đổi?
+**Exercise 3 — Deleting the End of a List.** Given a singly linked list with `head` and `tail`, can the last node be deleted in `O(1)` using only these two references? What changes if we switch to a doubly linked list?
 
-*Gợi ý:* Danh sách đơn thông thường vẫn phải tìm nút trước `tail`: `O(n)`. Danh sách kép có thể lấy `tail.prev` để gỡ đuôi trong `O(1)`, với điều kiện bất biến liên kết ngược được duy trì.
+*Hint:* A standard singly linked list still must find the node before `tail`: `O(n)`. A doubly linked list can use `tail.prev` to unlink the tail in `O(1)`, provided the backward link invariant is maintained.
 
-**Bài 4 — Bộ nhớ và thao tác.** Một nhóm cho rằng luôn nên dùng linked list vì “không cần cấp mảng lớn, chèn rất nhanh”. Đưa ra một phản ví dụ có mô hình thao tác cụ thể.
+**Exercise 4 — Memory and Operations.** A team claims they should always use a linked list because “it doesn't need a large array allocation and inserts are very fast.” Give a counterexample with a concrete workload.
 
-*Gợi ý:* Dữ liệu log chỉ thêm cuối, quét toàn bộ và truy cập theo chỉ số; mảng động thường có locality và truy cập ngẫu nhiên tốt hơn, trong khi `append` vẫn `O(1)` khấu hao.
+*Hint:* Append-only log data with full scans and indexed reads; a dynamic array usually has better locality and random access, while `append` remains amortized `O(1)`.
 
-**Bài 5 — Bảo toàn bất biến.** Sau khi `dequeue()` lấy phần tử duy nhất của một linked queue, lập trình viên chỉ đặt `head = None` và giảm `size = 0`, nhưng quên đặt `tail = None`. Nêu bất biến nào bị vi phạm và một lỗi có thể xảy ra ở lần `enqueue` tiếp theo.
+**Exercise 5 — Preserving Invariants.** After `dequeue()` removes the sole element of a linked queue, a developer only sets `head = None` and decrements `size = 0`, forgetting to set `tail = None`. State which invariant is violated and one bug that can happen on the next `enqueue`.
 
-*Gợi ý:* Trạng thái rỗng yêu cầu `head = tail = None`. Nếu `tail` vẫn trỏ nút cũ, `enqueue` có thể nối nút mới sau một nút không còn nằm trong queue, làm `head` vẫn rỗng và mất khả năng tiếp cận phần tử mới.
+*Hint:* The empty state requires `head = tail = None`. If `tail` still points to the old node, `enqueue` may attach the new node after a node no longer in the queue, leaving `head` empty and losing reachability to the new element.
 
-**Bài 6 — Heap.** Vì sao binary heap thường tiết kiệm liên kết hơn so với một cây nhị phân tổng quát? Khi nào việc tìm theo chỉ số cha–con hiệu quả?
+**Exercise 6 — Heaps.** Why does a binary heap typically save links compared to a general binary tree? When is parent–child index calculation effective?
 
-*Gợi ý:* Heap nhị phân có hình dạng gần hoàn chỉnh; đánh số theo thứ tự mức cho phép suy chỉ số cha/con bằng công thức, không cần lưu `left`/`right` riêng cho từng nút.
+*Hint:* A binary heap has a near-complete shape; level-order numbering lets parent/child indices be computed via formulas without storing separate `left`/`right` pointers per node.
 
 ---
 
-**Điểm cần nắm:** Lưu trữ liên tiếp đánh đổi chi phí dịch chuyển hoặc cấp lại bộ đệm để lấy truy cập theo chỉ số và tính cục bộ bộ nhớ tốt; lưu trữ bằng nút liên kết đánh đổi thêm tham chiếu, cấp phát và truy cập tuần tự để đổi liên kết nhanh **khi đã có vị trí phù hợp**. Chọn cách biểu diễn dựa trên thao tác thực tế, bất biến cấu trúc và chi phí thời gian lẫn bộ nhớ, thay vì chỉ dựa vào tên cấu trúc dữ liệu.
+**Key Takeaway:** Contiguous storage trades shifting or buffer reallocation costs for `O(1)` indexed access and good memory locality; linked-node storage trades extra references, allocations, and sequential access for fast relinking **once the appropriate position is in hand**. Choose a representation based on actual operations, structural invariants, and both time and memory costs—rather than by the data structure's name alone.

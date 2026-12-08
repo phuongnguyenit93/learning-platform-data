@@ -1,38 +1,38 @@
-# Cây rope cho chuỗi dài và các thao tác ghép–cắt
+# Ropes for Long Strings and Split–Concatenate Operations
 
-**Rope** là cấu trúc dữ liệu biểu diễn một chuỗi dài bằng nhiều đoạn văn bản nhỏ được tổ chức trong một cây cân bằng. Thay vì lưu toàn bộ văn bản trong một mảng ký tự liên tục và phải dịch nhiều ký tự khi chèn/xóa ở giữa, rope lưu các đoạn (*chunks*) tại những nút của cây và lưu thêm độ dài chuỗi con ở mỗi nút. Nhờ metadata độ dài này, cấu trúc có thể tìm vị trí, cắt chuỗi tại một chỉ số và ghép hai phần theo thứ tự trong thời gian kỳ vọng O(log c), với c là số chunk.
+A **rope** is a data structure that represents a long string using many small text segments organized in a balanced tree. Instead of storing the entire text in a contiguous character array and shifting many characters on middle insertions/deletions, a rope stores segments (*chunks*) at tree nodes and additionally stores subtree string length at each node. Thanks to this length metadata, the structure can locate positions, split a string at an index, and concatenate two parts in order in O(log c) expected time, where c is the number of chunks.
 
-Bài thuộc chương **Cây tăng cường** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta sẽ tìm hiểu cách rope biểu diễn chuỗi, vì sao cần trường `subtree_length`, cách định vị ký tự theo độ dài cây con, các thao tác split/concat/insert/delete/slice, rồi cài đặt một rope bằng implicit treap có chunk. Phần cuối so sánh rope với chuỗi và mảng thông thường, phân tích ảnh hưởng của kích thước chunk, tính cân bằng, bộ nhớ và các giới hạn khi dùng văn bản Unicode.
+This lesson belongs to the **Augmented Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We will explore how a rope represents a string, why the `subtree_length` field is needed, how to locate a character by subtree length, split/concat/insert/delete/slice operations, and then implement a rope using a chunked implicit treap. The final sections compare ropes with regular strings and arrays, and analyze the effects of chunk size, balance, memory, and limitations when working with Unicode text.
 
-## 1. Vấn đề khi chỉnh sửa chuỗi dài
+## 1. The problem with editing long strings
 
-Giả sử một trình soạn thảo đang giữ văn bản dài hàng triệu ký tự. Người dùng thường xuyên:
+Suppose an editor holds text millions of characters long. Users frequently:
 
-- Chèn một đoạn mới ở giữa tài liệu.
-- Xóa một vùng văn bản.
-- Cắt tài liệu thành hai phần tại vị trí con trỏ.
-- Ghép hai tài liệu hoặc hai vùng văn bản.
-- Đọc một ký tự hoặc lấy một đoạn con.
+- Insert a new segment in the middle of the document.
+- Delete a text region.
+- Split the document into two parts at the cursor position.
+- Concatenate two documents or two text regions.
+- Read a character or extract a substring.
 
-Với chuỗi bất biến như `str` trong Python, một thao tác nối thường tạo ra chuỗi mới và sao chép nội dung cần thiết. Với mảng ký tự có thể sửa tại chỗ, chèn hoặc xóa giữa mảng vẫn phải dịch các phần tử phía sau.
+With immutable strings like Python `str`, concatenation typically creates a new string and copies the required contents. With a mutable character array, inserting or deleting in the middle still requires shifting trailing elements.
 
-Ví dụ chèn `XYZ` vào vị trí 2:
+For example, inserting `XYZ` at index 2:
 
 ~~~text
-Trước:  A B C D E F
-Chèn:       X Y Z
-Sau:    A B X Y Z C D E F
-                  <--- các ký tự phía sau phải dịch nếu dùng mảng liên tục
+Before: A B C D E F
+Insert:     X Y Z
+After:  A B X Y Z C D E F
+                  <--- trailing characters must shift if using a contiguous array
 ~~~
 
-Rope giảm lượng dịch chuyển bằng cách giữ các đoạn văn bản riêng và thay đổi liên kết giữa các nút trong cây.
+A rope reduces shifting by keeping separate text segments and modifying links between tree nodes.
 
-## 2. Rope lưu chuỗi theo các chunk
+## 2. Ropes store strings in chunks
 
-Thay vì một chuỗi duy nhất, rope chia văn bản thành các chunk:
+Instead of a single string, a rope splits text into chunks:
 
 ~~~text
-Văn bản: "Cấu trúc dữ liệu rất hữu ích"
+Text: "Cấu trúc dữ liệu rất hữu ích"
 
 Rope:
              root
@@ -42,36 +42,36 @@ Rope:
                   "dữ liệu "  "rất hữu ích"
 ~~~
 
-Hình minh họa chỉ thể hiện ý tưởng phân đoạn. Trong một rope cân bằng, các chunk được đặt trong cây có cấu trúc sao cho việc tìm vị trí không cần duyệt từ đầu qua từng chunk.
+The diagram only illustrates the segmentation idea. In a balanced rope, chunks are placed in a tree structured so that locating a position does not require traversing chunks one by one from the start.
 
-Có hai cách tổ chức phổ biến:
+There are two common ways to organize it:
 
-- **Leaf-oriented rope:** các lá giữ chunk văn bản; nút trong giữ metadata như tổng độ dài cây con.
-- **Chunked implicit tree:** mỗi nút giữ một chunk cùng hai cây con; metadata độ dài bao gồm cả chunk tại nút.
+- **Leaf-oriented rope:** leaves hold text chunks; internal nodes hold metadata such as total subtree length.
+- **Chunked implicit tree:** each node holds one chunk along with two subtrees; length metadata includes the chunk at the node.
 
-Bài này cài đặt cách thứ hai bằng **implicit treap**. Nó vẫn là một rope: thứ tự văn bản được xác định bởi thứ tự duyệt giữa cây con trái, chunk tại nút và cây con phải; không cần lưu khóa ký tự riêng.
+This lesson implements the second approach using an **implicit treap**. It is still a rope: text order is determined by inorder traversal of left subtree, chunk at the node, and right subtree; no separate character keys need to be stored.
 
-## 3. Metadata tăng cường: độ dài cây con
+## 3. Augmented metadata: subtree length
 
-Mỗi nút lưu:
+Each node stores:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `chunk` | Đoạn văn bản tại nút |
-| `left`, `right` | Hai cây con theo thứ tự chuỗi |
-| `priority` | Rank ngẫu nhiên để duy trì treap cân bằng theo kỳ vọng |
-| `subtree_length` | Tổng số ký tự trong cây con, gồm cả chunk của nút |
+| `chunk` | Text segment at the node |
+| `left`, `right` | Two subtrees in string order |
+| `priority` | Random rank to keep the treap balanced in expectation |
+| `subtree_length` | Total characters in the subtree, including the node's chunk |
 
-Bất biến quan trọng:
+Key invariant:
 
 \[
 subtree\_length(v)=
 subtree\_length(v.left)+|v.chunk|+subtree\_length(v.right).
 \]
 
-Quy ước cây rỗng có độ dài 0.
+By convention, an empty tree has length 0.
 
-Ví dụ:
+Example:
 
 ~~~text
                  node "de"
@@ -80,22 +80,22 @@ Ví dụ:
           node "abc"    node "fg"
           length = 3    length = 2
 
-Tổng = 3 + 2 + 2 = 7
+Total = 3 + 2 + 2 = 7
 ~~~
 
-Nhờ `subtree_length`, ta có thể biết vị trí ký tự nằm ở cây con trái, chunk hiện tại hay cây con phải mà không phải đếm lại toàn bộ ký tự.
+Thanks to `subtree_length`, we can tell whether a character position lies in the left subtree, the current chunk, or the right subtree without recounting all characters.
 
-## 4. Vì sao đây là cây tăng cường?
+## 4. Why is this an augmented tree?
 
-Một cây tìm kiếm hoặc treap thông thường duy trì quan hệ cấu trúc như thứ tự khóa và heap order. Rope cần thêm thông tin tổng hợp từ các nút con:
+An ordinary search tree or treap maintains structural relationships such as key order and heap order. A rope needs additional aggregate information from child nodes:
 
-- `subtree_length` được tính từ độ dài hai cây con và chunk hiện tại.
-- Sau mỗi phép quay, split hoặc merge, ta cập nhật lại metadata của những nút trên đường thay đổi.
-- Mọi thao tác định vị dựa vào metadata phải dùng giá trị đã được cập nhật chính xác.
+- `subtree_length` is computed from the lengths of both subtrees and the current chunk.
+- After every rotation, split, or merge, we recompute metadata of nodes on the modified path.
+- Every positioning operation relying on metadata must use accurately updated values.
 
-Nếu quên cập nhật `subtree_length` sau khi đổi liên kết, cây có thể vẫn có hình dạng hợp lệ nhưng việc tìm vị trí và cắt chuỗi sẽ trả kết quả sai.
+If you forget to update `subtree_length` after changing links, the tree may still have a valid shape, yet locating positions and splitting strings will return wrong results.
 
-Hàm cập nhật metadata cốt lõi:
+Core metadata update function:
 
 ~~~python
 def update(node):
@@ -107,20 +107,20 @@ def update(node):
         )
 ~~~
 
-Đây là ví dụ điển hình của **augmentation**: bổ sung thông tin vào nút để hỗ trợ truy vấn nhanh hơn.
+This is a classic example of **augmentation**: adding information to nodes to support faster queries.
 
-## 5. Định vị một ký tự bằng độ dài cây con
+## 5. Locating a character using subtree length
 
-Giả sử cần đọc ký tự ở vị trí `index` (0-based). Tại nút hiện tại, đặt:
+Suppose we need to read the character at position `index` (0-based). At the current node, let:
 
 - `L = subtree_length(left)`.
 - `C = len(chunk)`.
 
-Có ba trường hợp:
+There are three cases:
 
-1. Nếu `index < L`, ký tự nằm trong cây con trái; đi trái.
-2. Nếu `L <= index < L + C`, ký tự nằm trong chunk hiện tại tại offset `index - L`.
-3. Nếu `index >= L + C`, ký tự nằm trong cây con phải; trừ `L + C` khỏi index rồi đi phải.
+1. If `index < L`, the character lies in the left subtree; go left.
+2. If `L <= index < L + C`, the character lies in the current chunk at offset `index - L`.
+3. If `index >= L + C`, the character lies in the right subtree; subtract `L + C` from index and go right.
 
 ~~~text
                  chunk "de"
@@ -128,166 +128,166 @@ Có ba trường hợp:
                  /          \
               "abc"         "fg"
 
-Vị trí toàn cục:
+Global positions:
 0 1 2 | 3 4 | 5 6
 a b c | d e | f g
       L=3   C=2
 ~~~
 
-Mỗi bước đi xuống một mức cây. Nếu cây cân bằng, `char_at(index)` tốn O(log c) kỳ vọng, với c là số chunk.
+Each step descends one tree level. If the tree is balanced, `char_at(index)` takes O(log c) expected time, where c is the number of chunks.
 
-## 6. Cắt chuỗi tại một vị trí: split
+## 6. Splitting a string at a position: split
 
-`split(k)` chia rope thành hai rope:
+`split(k)` divides the rope into two ropes:
 
-- Rope trái chứa các ký tự trong `[0,k)`.
-- Rope phải chứa các ký tự trong `[k,n)`.
+- Left rope contains characters in `[0,k)`.
+- Right rope contains characters in `[k,n)`.
 
-Khi đi xuống cây, ta dùng `subtree_length` để xác định điểm cắt:
+While descending the tree, we use `subtree_length` to locate the split point:
 
-- Cắt trong cây con trái: đệ quy split trái, rồi ghép phần còn lại với nút hiện tại.
-- Cắt trong cây con phải: đệ quy split phải sau khi trừ độ dài phần trái và chunk hiện tại.
-- Cắt đúng ranh giới chunk: tách liên kết tại nút.
-- Cắt bên trong chunk: chia chuỗi chunk thành hai đoạn nhỏ rồi ghép mỗi đoạn vào cây tương ứng.
+- Split inside left subtree: recursively split left, then attach the remainder to the current node.
+- Split inside right subtree: recursively split right after subtracting the left length and current chunk length.
+- Split right on a chunk boundary: detach links at the node.
+- Split inside a chunk: divide the chunk string into two smaller segments and attach each to the corresponding tree.
 
 ~~~text
-Trước:
+Before:
        ["abc"] + ["defg"] + ["hi"]
 
 split(5):
 
-Trái:  "abcde"
-Phải:  "fghi"
+Left:  "abcde"
+Right: "fghi"
 
-Chunk "defg" được tách thành "de" và "fg".
+Chunk "defg" is split into "de" and "fg".
 ~~~
 
-Với cây cân bằng và chunk đã được lưu, thao tác split chỉ đi theo một đường từ root xuống, sau đó ghép lại các phần bị tách. Chi phí cấu trúc là O(log c) kỳ vọng.
+With a balanced tree and stored chunks, split follows a single path down from the root, then reattaches split pieces. Structural cost is O(log c) expected time.
 
-## 7. Ghép hai rope: concat
+## 7. Concatenating two ropes: concat
 
-`concat(left, right)` tạo chuỗi mới bằng toàn bộ nội dung left đứng trước toàn bộ nội dung right:
+`concat(left, right)` creates a new string with all of left's contents preceding all of right's contents:
 
 \[
 text(concat(A,B))=text(A)+text(B).
 \]
 
-Với treap ngầm định, ta có thể merge hai cây theo thứ tự chuỗi:
+With an implicit treap, we can merge two trees in string order:
 
-- Mọi ký tự trong cây A đứng trước mọi ký tự trong cây B.
-- So sánh priority của hai root.
-- Root có priority lớn hơn trở thành root kết quả.
-- Chỉ cần merge đệ quy vào một nhánh phù hợp và cập nhật `subtree_length`.
+- Every character in tree A precedes every character in tree B.
+- Compare priorities of the two roots.
+- The root with higher priority becomes the resulting root.
+- Recursively merge into the appropriate branch and update `subtree_length`.
 
 ~~~text
-Trước:
+Before:
 
    Rope A              Rope B
   "Hello "            "world"
 
-Sau concat(A, B):
+After concat(A, B):
 
           merged root
              /   \
           Rope A  Rope B
 
-Nội dung: "Hello world"
+Content: "Hello world"
 ~~~
 
-Merge hai treap độc lập có chi phí O(log c) kỳ vọng, trong đó c là tổng số chunk. Phép ghép không cần sao chép toàn bộ ký tự; nó thay đổi liên kết cây.
+Merging two independent treaps takes O(log c) expected time, where c is the total number of chunks. Concatenation does not need to copy all characters; it changes tree links.
 
-## 8. Chèn và xóa một đoạn
+## 8. Inserting and deleting a range
 
-Chèn văn bản `text` tại vị trí `k` có thể mô tả bằng ba bước:
+Inserting `text` at position `k` can be described in three steps:
 
 1. `left, right = split(root, k)`.
-2. Xây cây cho các chunk của văn bản mới.
+2. Build a tree for the chunks of the new text.
 3. `root = merge(merge(left, inserted), right)`.
 
-Xóa đoạn `[l,r)`:
+Deleting range `[l,r)`:
 
-1. Tách `left` và `rest` tại l.
-2. Tách `removed` và `right` từ `rest` tại độ dài r-l.
-3. Ghép `left` với `right`.
-4. Nếu cần trả nội dung đã xóa, duyệt `removed` để tạo chuỗi kết quả.
+1. Split `left` and `rest` at l.
+2. Split `removed` and `right` from `rest` at length r-l.
+3. Merge `left` with `right`.
+4. If the deleted content must be returned, traverse `removed` to construct the result string.
 
 ~~~text
-Trước:  "Cây rope hỗ trợ chỉnh sửa"
+Before: "Cây rope hỗ trợ chỉnh sửa"
 
-Xóa [4, 9):
-       "rope "
+Delete [4, 9):
+        "rope "
 
-Sau:    "Cây hỗ trợ chỉnh sửa"
+After:  "Cây hỗ trợ chỉnh sửa"
 ~~~
 
-Phần thay đổi cấu trúc có chi phí kỳ vọng O(log c). Nếu API cần trả lại đoạn đã xóa dài d ký tự, việc tạo chuỗi kết quả cần thêm O(d).
+The structural modification has O(log c) expected cost. If the API needs to return the deleted segment of d characters, building the result string adds O(d).
 
-## 9. Lấy một đoạn con mà không thay đổi rope
+## 9. Extracting a substring without modifying the rope
 
-`slice(l,r)` trả nội dung `[l,r)` mà không sửa cây gốc. Ta dùng độ dài cây con để bỏ qua các nhánh không giao với khoảng cần lấy:
+`slice(l,r)` returns the content of `[l,r)` without modifying the original tree. We use subtree lengths to skip branches that do not intersect the target range:
 
-- Nếu khoảng nằm hoàn toàn trước chunk hiện tại, chỉ đi cây trái.
-- Nếu khoảng nằm hoàn toàn sau chunk hiện tại, chỉ đi cây phải với offset đã điều chỉnh.
-- Nếu khoảng giao chunk, chỉ lấy phần giao của chunk.
-- Nếu khoảng giao cả hai phía, duyệt các nhánh tương ứng.
+- If the range lies completely before the current chunk, go only left.
+- If the range lies completely after the current chunk, go only right with adjusted offsets.
+- If the range intersects the chunk, take only the intersecting slice of the chunk.
+- If the range spans both sides, traverse the corresponding branches.
 
-Để trả một chuỗi Python, cuối cùng ta phải ghép các phần được lấy lại. Nếu kết quả dài d ký tự và đi qua q chunk, chi phí đầu ra ít nhất là O(d); phần tìm các chunk biên thêm O(log c) kỳ vọng.
+To return a Python string, we finally concatenate the collected pieces. If the result is d characters long and crosses q chunks, output cost is at least O(d); locating boundary chunks adds O(log c) expected time.
 
-`slice` không nhất thiết là O(log c) vì nó phải tạo ra nội dung kết quả. Chi phí O(log c + d) là cách mô tả phù hợp cho thao tác trả về chuỗi con có độ dài d.
+`slice` is not necessarily O(log c) because it must materialize the output content. O(log c + d) is the proper description for returning a substring of length d.
 
-## 10. Chọn kích thước chunk
+## 10. Choosing chunk size
 
-Rope không tạo một nút cho từng ký tự. Mỗi nút giữ một chunk gồm nhiều ký tự, thường có kích thước mục tiêu B.
+A rope does not create one node per character. Each node holds a chunk of multiple characters, typically with a target size B.
 
-Số chunk xấp xỉ:
+Approximate number of chunks:
 
 \[
 c=\left\lceil\frac{n}{B}\right\rceil.
 \]
 
-Nếu B quá nhỏ:
+If B is too small:
 
-- Số nút tăng.
-- Metadata, con trỏ và chi phí cân bằng cây tăng.
-- Truy vấn đi qua nhiều nút hơn.
+- Node count increases.
+- Metadata, pointers, and tree balancing overhead increase.
+- Queries traverse more nodes.
 
-Nếu B quá lớn:
+If B is too large:
 
-- Chèn/xóa bên trong chunk phải sao chép hoặc cắt chuỗi con dài hơn.
-- Chunk có thể tạo bản sao lớn khi chỉnh sửa cục bộ.
-- Bộ nhớ cho phần cuối chunk có thể bị lãng phí.
+- Inserting/deleting inside a chunk must copy or slice longer substrings.
+- Chunks can create large copies on local edits.
+- Memory at the tail of a chunk can be wasted.
 
-Kích thước chunk là lựa chọn kỹ thuật phụ thuộc workload, encoding và runtime. Giá trị vài trăm hoặc vài nghìn ký tự có thể là điểm bắt đầu để đo benchmark, không phải quy tắc cố định.
+Chunk size is an engineering choice depending on workload, encoding, and runtime. Values of a few hundred or a few thousand characters can serve as a starting point for benchmarking, not a fixed rule.
 
-## 11. Một cách cân bằng rope: implicit treap
+## 11. One way to balance a rope: implicit treap
 
-Có nhiều cách xây cây cân bằng cho rope:
+There are several ways to build a balanced tree for a rope:
 
-- AVL tree: giữ chiều cao O(log c) worst case.
-- Red-Black Tree: giữ chiều cao O(log c) worst case.
-- Weight-balanced tree: cân bằng dựa trên kích thước cây con.
-- B-tree/B+ tree: mỗi nút có nhiều nhánh, thường hữu ích cho dữ liệu lớn và lưu trữ ngoài bộ nhớ.
-- Implicit treap: dùng random priority để có chiều cao O(log c) theo kỳ vọng.
+- AVL tree: guarantees O(log c) worst-case height.
+- Red-Black Tree: guarantees O(log c) worst-case height.
+- Weight-balanced tree: balances based on subtree size.
+- B-tree/B+ tree: each node has high branching factor, often useful for large data and external storage.
+- Implicit treap: uses random priorities for O(log c) expected height.
 
-Bài này chọn **implicit treap** vì split và concat tự nhiên, dễ minh họa cách metadata độ dài hỗ trợ vị trí. “Implicit” nghĩa là thứ tự phần tử được suy ra từ vị trí trong phép duyệt inorder, không cần khóa số nguyên riêng cho từng chunk.
+This lesson chooses an **implicit treap** because split and concat are natural and clearly illustrate how length metadata supports positioning. “Implicit” means element order is inferred from position in inorder traversal, without needing separate integer keys for each chunk.
 
-Mỗi nút có random priority phục vụ heap order; trường `subtree_length` phục vụ định vị. Hai trường có vai trò khác nhau.
+Each node has a random priority for heap order; the `subtree_length` field serves positioning. The two fields play different roles.
 
-## 12. Bất biến của implicit treap rope
+## 12. Invariants of an implicit treap rope
 
-Để rope hoạt động đúng, cần duy trì:
+For a rope to work properly, it must maintain:
 
-1. **Sequence order:** duyệt inorder theo thứ tự `left`, `chunk`, `right` phải tạo ra đúng văn bản.
-2. **Heap order:** priority của nút cha không nhỏ hơn priority của các con (max-heap).
-3. **Length augmentation:** `subtree_length` bằng tổng độ dài cây trái, chunk và cây phải.
-4. **Chunk validity:** mỗi chunk không rỗng; rope rỗng được biểu diễn bằng root `None`.
-5. **Ownership:** một nút chỉ thuộc một cây đang hoạt động; khi concat/split kiểu destructive, không giữ hai root cùng sở hữu một cây con.
+1. **Sequence order:** inorder traversal in `left`, `chunk`, `right` order must reconstruct the exact text.
+2. **Heap order:** parent priority is no smaller than child priorities (max-heap).
+3. **Length augmentation:** `subtree_length` equals the sum of left length, chunk length, and right length.
+4. **Chunk validity:** every chunk is non-empty; an empty rope is represented by root `None`.
+5. **Ownership:** a node belongs to only one active tree; with destructive concat/split, do not let two roots share ownership of a subtree.
 
-Sau mọi thao tác thay đổi liên kết, phải cập nhật length từ dưới lên. Các phép merge và split trong phần cài đặt làm việc này ở những nút trên đường thay đổi.
+After every operation that modifies links, length must be updated bottom-up. The merge and split functions in the implementation do this at nodes along the modified path.
 
-## 13. Cài đặt node và các hàm merge/split
+## 13. Implementing nodes and merge/split functions
 
-Đoạn mã dưới đây là lõi của rope. Mỗi node giữ một chunk; `subtree_length` là metadata tăng cường. Rank ngẫu nhiên được sinh một lần và giữ cố định trong vòng đời node.
+The code below is the core of the rope. Each node holds a chunk; `subtree_length` is augmented metadata. Random rank is generated once and stays fixed over the node's lifetime.
 
 ~~~python
 import random
@@ -320,7 +320,7 @@ def _update(node):
 
 
 def _merge(left, right):
-    """Ghép hai treap theo thứ tự: toàn bộ left đứng trước right."""
+    """Merge two treaps in order: all of left precedes right."""
     if left is None:
         return right
     if right is None:
@@ -337,7 +337,7 @@ def _merge(left, right):
 
 
 def _split(root, count_left, make_node):
-    """Trả (first count_left characters, phần còn lại)."""
+    """Return (first count_left characters, remainder)."""
     if root is None:
         return None, None
 
@@ -372,7 +372,7 @@ def _split(root, count_left, make_node):
         _update(root)
         return root, remainder
 
-    # Điểm cắt nằm bên trong chunk hiện tại.
+    # Split point falls inside the current chunk.
     offset = count_left - left_length
     left_chunk = make_node(root.chunk[:offset])
     right_chunk = make_node(root.chunk[offset:])
@@ -382,11 +382,11 @@ def _split(root, count_left, make_node):
     return first, remainder
 ~~~
 
-`_split` có thể chia một chunk thành hai chunk mới nếu điểm cắt nằm giữa chunk. Mỗi cây kết quả vẫn giữ thứ tự chuỗi; `_merge` cập nhật lại length trên đường đi.
+`_split` can divide one chunk into two new chunks if the split point falls inside a chunk. Each resulting tree still preserves string order; `_merge` updates lengths along the path.
 
-## 14. Xây rope từ văn bản bằng Cartesian tree
+## 14. Building a rope from text via Cartesian tree
 
-Ta chia chuỗi đầu vào thành các chunk liên tiếp. Mỗi chunk trở thành một node có priority ngẫu nhiên. Có thể dựng treap Cartesian trong O(c) bằng stack đơn điệu theo priority, sau đó cập nhật `subtree_length` theo thứ tự hậu tự.
+We split the input string into consecutive chunks. Each chunk becomes a node with a random priority. We can build a Cartesian treap in O(c) using a monotonic stack on priority, then update `subtree_length` in postorder.
 
 ~~~python
 def _build_cartesian(nodes):
@@ -406,7 +406,7 @@ def _build_cartesian(nodes):
 
     root = stack[0]
 
-    # Cập nhật metadata theo hậu tự, không cần đệ quy.
+    # Update metadata in postorder without recursion.
     work = [(root, False)]
     while work:
         node, expanded = work.pop()
@@ -422,19 +422,19 @@ def _build_cartesian(nodes):
     return root
 ~~~
 
-Cartesian tree giữ thứ tự inorder theo thứ tự chunk ban đầu và heap order theo priority. Đây là cách dựng nhanh một implicit treap từ dãy node đã có priority.
+The Cartesian tree preserves inorder sequence matching the initial chunk order and heap order by priority. This is a fast way to construct an implicit treap from a sequence of nodes that already have priorities.
 
-## 15. Lớp Rope hoàn chỉnh
+## 15. Complete Rope class
 
-Lớp dưới đây dùng chỉ số ký tự 0-based và khoảng nửa mở `[start,end)`. `split` và `concat` là thao tác **chuyển quyền sở hữu**: `split` làm rope gốc rỗng và trả hai rope mới; `concat` chuyển cây của rope phải vào rope trái rồi làm rope phải rỗng. Quy ước này tránh hai đối tượng cùng sửa một cây con.
+The class below uses 0-based character indices and half-open intervals `[start,end)`. `split` and `concat` are **ownership-transfer** operations: `split` empties the original rope and returns two new ropes; `concat` moves the right rope's tree into the left rope and empties the right rope. This convention prevents two objects from concurrently mutating the same subtree.
 
 ~~~python
 class Rope:
     def __init__(self, text="", chunk_size=256, seed=None):
         if not isinstance(text, str):
-            raise TypeError("Rope nhận văn bản kiểu str")
+            raise TypeError("Rope accepts text of type str")
         if chunk_size < 1:
-            raise ValueError("chunk_size phải >= 1")
+            raise ValueError("chunk_size must be >= 1")
 
         self.chunk_size = chunk_size
         self._rng = random.Random(seed)
@@ -453,7 +453,7 @@ class Rope:
 
     def _make_node(self, chunk):
         if not chunk:
-            raise ValueError("Chunk không được rỗng")
+            raise ValueError("Chunk must not be empty")
         return _RopeNode(chunk, self._new_priority())
 
     def _build_text(self, text):
@@ -471,15 +471,15 @@ class Rope:
 
     def _check_boundary(self, index):
         if not 0 <= index <= len(self):
-            raise IndexError("Vị trí phải nằm trong [0, len(rope)]")
+            raise IndexError("Position must lie in [0, len(rope)]")
 
     def _check_range(self, start, end):
         if not 0 <= start <= end <= len(self):
-            raise IndexError("Cần 0 <= start <= end <= len(rope)")
+            raise IndexError("Need 0 <= start <= end <= len(rope)")
 
     def char_at(self, index):
         if not 0 <= index < len(self):
-            raise IndexError("Chỉ số ký tự nằm ngoài rope")
+            raise IndexError("Character index outside rope")
 
         node = self.root
         while node is not None:
@@ -494,7 +494,7 @@ class Rope:
                 index -= chunk_end
                 node = node.right
 
-        raise AssertionError("subtree_length không nhất quán")
+        raise AssertionError("inconsistent subtree_length")
 
     def _to_string_root(self, root):
         parts = []
@@ -566,9 +566,9 @@ class Rope:
 
     def concat(self, other):
         if not isinstance(other, Rope):
-            raise TypeError("concat cần một Rope khác")
+            raise TypeError("concat requires another Rope")
         if other is self:
-            raise ValueError("Không thể concat một rope với chính nó")
+            raise ValueError("Cannot concat a rope with itself")
 
         self.root = _merge(self.root, other.root)
         other.root = None
@@ -577,7 +577,7 @@ class Rope:
     def insert(self, index, text):
         self._check_boundary(index)
         if not isinstance(text, str):
-            raise TypeError("Nội dung chèn phải là str")
+            raise TypeError("Inserted content must be str")
         if not text:
             return
 
@@ -607,9 +607,9 @@ class Rope:
         return None
 ~~~
 
-Mặc định, `delete` chỉ bỏ đoạn khỏi cây và trả `None`, nên phần cấu trúc tốn O(log c) kỳ vọng. Truyền `return_removed=True` nếu cần tạo và nhận chuỗi đã xóa; khi đó phải cộng thêm O(d) để duyệt và sao chép d ký tự.
+By default, `delete` just drops the segment from the tree and returns `None`, so the structural part takes O(log c) expected time. Pass `return_removed=True` if you need to build and return the deleted string; then you must add O(d) to traverse and copy d characters.
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~python
 rope = Rope("Hello world", chunk_size=4, seed=7)
@@ -631,128 +631,128 @@ assert str(right) == "world"
 
 left.concat(right)
 assert str(left) == "Helloworld"
-assert len(right) == 0  # concat đã chuyển cây từ right sang left.
+assert len(right) == 0  # concat transferred the tree from right to left.
 ~~~
 
-Lớp minh họa các thao tác cốt lõi và quyền sở hữu cây. Trong một thư viện production, có thể chọn API bất biến (*persistent rope*) để giữ phiên bản cũ; khi đó split/concat cần chia sẻ cấu trúc có kiểm soát hoặc sao chép đường đi thay đổi.
+The class illustrates core operations and tree ownership. In a production library, an immutable (*persistent rope*) API might be chosen to preserve old versions; then split/concat need controlled structural sharing or path copying along modified nodes.
 
-## 16. Độ phức tạp theo số chunk
+## 16. Complexity in terms of chunk count
 
-Gọi:
+Let:
 
-- n là tổng số ký tự.
-- B là kích thước chunk mục tiêu.
-- c là số chunk, xấp xỉ ceil(n/B).
-- d là độ dài chuỗi kết quả khi slice hoặc nội dung xóa được trả về.
+- n be the total number of characters.
+- B be the target chunk size.
+- c be the number of chunks, approximately ceil(n/B).
+- d be the length of the result string when slice or deleted content is returned.
 
-Với implicit treap có priority ngẫu nhiên độc lập:
+With an implicit treap having independent random priorities:
 
-| Thao tác | Chi phí kỳ vọng |
+| Operation | Expected cost |
 | --- | --- |
-| Lấy độ dài `len(rope)` | O(1) |
-| Đọc ký tự `char_at(i)` | O(log c) |
-| Cắt cấu trúc `split(i)` | O(log c) |
-| Ghép hai rope `concat` | O(log c) |
-| Chèn chuỗi dài m | O(m + log(c + q)) với q chunk mới |
-| Xóa `[l,r)` nếu bỏ nội dung xóa | O(log c) |
-| Xóa và trả chuỗi đã xóa dài d | O(log c + d) |
-| Lấy `slice(l,r)` dài d | O(log c + d) |
-| Chuyển toàn bộ thành `str` | O(n) |
-| Xây từ văn bản dài n | O(n) |
+| Get length `len(rope)` | O(1) |
+| Read character `char_at(i)` | O(log c) |
+| Structural split `split(i)` | O(log c) |
+| Concatenate two ropes `concat` | O(log c) |
+| Insert string of length m | O(m + log(c + q)) with q new chunks |
+| Delete `[l,r)` discarding deleted content | O(log c) |
+| Delete and return deleted string of length d | O(log c + d) |
+| Extract `slice(l,r)` of length d | O(log c + d) |
+| Convert whole rope to `str` | O(n) |
+| Build from text of length n | O(n) |
 
-Các thao tác split/merge đi theo chiều cao treap, O(log c) kỳ vọng. Việc tạo hoặc xuất nội dung văn bản vẫn cần thời gian tỷ lệ với số ký tự được sao chép. Vì vậy không nên mô tả `slice` trả về một chuỗi mới là O(log c) thuần túy.
+Split/merge operations traverse treap height, O(log c) expected. Materializing or outputting text content still takes time proportional to the number of copied characters. Thus, `slice` returning a new string should not be described as purely O(log c).
 
-Để bảo toàn giả định ngẫu nhiên khi ghép hai rope được xây độc lập, hãy dùng seed độc lập hoặc để bộ sinh tự chọn seed. Hai rope được tạo với cùng seed và cùng chuỗi thao tác có thể có các dãy random bits tương quan; điều đó không phù hợp với giả định priority độc lập trong phân tích kỳ vọng.
+To preserve randomness assumptions when concatenating two independently built ropes, use independent seeds or let the generator choose its own seed. Two ropes created with the same seed and same operation sequence may have correlated random bit streams; that does not fit the independent-priority assumption in expected-time analysis.
 
-Với random priority, worst case của chiều cao cây là O(c), nên các thao tác đi theo đường cây cũng có worst case O(c). AVL hoặc Red-Black rope có thể bảo đảm chiều cao O(log c) worst case.
+With random priorities, worst-case tree height is O(c), so path-traversing operations also have worst-case O(c). An AVL or Red-Black rope can guarantee O(log c) worst-case height.
 
-Bộ nhớ gồm n ký tự được giữ trong các chunk và O(c) nút/metadata, tức O(n + c); vì mỗi chunk không rỗng nên c <= n khi n > 0, tổng vẫn là O(n). Cấu trúc thực tế có thêm overhead cho object và con trỏ, nên hệ số bộ nhớ thường cao hơn một chuỗi liên tục.
+Memory consists of n characters held in chunks and O(c) nodes/metadata, i.e., O(n + c); since every chunk is non-empty, c <= n when n > 0, so the total remains O(n). Actual structures incur extra object and pointer overhead, so the memory constant factor is usually higher than a contiguous string.
 
-## 17. Rope so với string và mảng động
+## 17. Rope vs. strings and dynamic arrays
 
-| Tiêu chí | String bất biến | Mảng ký tự động | Rope |
+| Criterion | Immutable string | Dynamic character array | Rope |
 | --- | --- | --- | --- |
-| Đọc ký tự theo chỉ số | O(1) | O(1) | O(log c) kỳ vọng |
-| Lấy đoạn con mới dài d | O(d) | O(d) để sao chép | O(log c + d) |
-| Nối hai chuỗi | Thường O(n + m) khi tạo kết quả | Có thể O(n + m) | O(log c) kỳ vọng nếu chuyển quyền sở hữu |
-| Chèn giữa | Thường tạo chuỗi mới O(n + m) | O(n) do dịch phần tử | O(m + log c) kỳ vọng |
-| Xóa giữa | Thường tạo chuỗi mới O(n) | O(n) do dịch phần tử | O(log c), cộng O(d) nếu trả nội dung xóa |
-| Bộ nhớ | Nội dung liên tục | Nội dung và capacity | Chunk + node + metadata |
-| Tính liên tục bộ nhớ | Cao | Cao | Thấp hơn |
+| Read character by index | O(1) | O(1) | O(log c) expected |
+| Extract new substring of length d | O(d) | O(d) to copy | O(log c + d) |
+| Concatenate two strings | Typically O(n + m) creating result | Can be O(n + m) | O(log c) expected with ownership transfer |
+| Middle insertion | Typically creates new string O(n + m) | O(n) due to shifting | O(m + log c) expected |
+| Middle deletion | Typically creates new string O(n) | O(n) due to shifting | O(log c), plus O(d) if returning deleted text |
+| Memory | Contiguous content | Content and capacity | Chunks + nodes + metadata |
+| Memory contiguity | High | High | Lower |
 
-Rope không thắng ở mọi thao tác. Đọc một ký tự trong chuỗi thường O(1), còn rope phải đi qua cây O(log c). Rope phát huy lợi thế khi có nhiều chỉnh sửa giữa chuỗi dài, ghép/cắt tài liệu và cần tránh sao chép toàn bộ văn bản sau mỗi thao tác.
+A rope does not win at every operation. Reading a character in a string is typically O(1), whereas a rope must traverse the tree in O(log c). Ropes shine when there are many edits in the middle of long strings, document splits/concats, and a need to avoid copying the entire text after every edit.
 
-## 18. Unicode, encoding và vị trí ký tự
+## 18. Unicode, encoding, and character positions
 
-Trong Python, `len(str)` và chỉ số chuỗi đếm **Unicode code point**, không phải byte UTF-8 và cũng không nhất thiết là ký tự hiển thị mà người dùng nhìn thấy. Một ký tự hiển thị có thể gồm nhiều code point, ví dụ chữ cái kết hợp dấu.
+In Python, `len(str)` and string indices count **Unicode code points**, not UTF-8 bytes and not necessarily visible characters perceived by users. One visible character can consist of multiple code points, such as a base letter plus combining diacritics.
 
-Vì rope trong bài lưu Python `str`, `char_at(i)`, `split(i)` và `slice(l,r)` dùng chỉ số code point. Nếu trình soạn thảo cần thao tác theo:
+Since the rope in this lesson stores Python `str`, `char_at(i)`, `split(i)`, and `slice(l,r)` use code point indices. If an editor needs to operate by:
 
-- **Byte:** lưu chunk dưới dạng `bytes` và tính subtree length theo byte.
-- **Grapheme cluster:** tiền xử lý/segment văn bản thành cụm ký tự hiển thị và lưu số cụm trong metadata.
-- **UTF-16 code unit:** cần quy ước riêng nếu giao tiếp với API dùng chỉ số UTF-16.
+- **Byte:** store chunks as `bytes` and compute subtree length in bytes.
+- **Grapheme cluster:** preprocess/segment text into user-perceived character clusters and store cluster counts in metadata.
+- **UTF-16 code unit:** separate conventions are needed when interfacing with APIs using UTF-16 indices.
 
-Không được trộn đơn vị độ dài. Nếu metadata đếm code point nhưng con trỏ giao diện gửi byte offset, split sẽ cắt sai vị trí.
+Never mix length units. If metadata counts code points while a UI cursor sends byte offsets, split will cut at the wrong position.
 
-## 19. Giới hạn và lỗi thường gặp
+## 19. Limitations and common mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Quên cập nhật `subtree_length` sau merge/split | Đọc, cắt hoặc chèn sai vị trí | Gọi update từ dưới lên sau khi đổi con |
-| Chỉ lưu chiều cao mà không lưu độ dài cây con | Không định vị được offset ký tự trong O(log c) | Augment mỗi nút bằng tổng độ dài |
-| Tạo một node cho mỗi ký tự | Overhead node/con trỏ rất lớn | Gom ký tự thành chunk |
-| Chunk quá lớn | Chỉnh sửa bên trong chunk phải sao chép nhiều ký tự | Đo workload và chọn B hợp lý |
-| Chunk quá nhỏ | Nhiều node và chi phí cân bằng | Tăng B để giảm số chunk |
-| Dùng cây không cân bằng | Các thao tác có thể suy giảm thành O(c) | Dùng AVL, Red-Black, weight-balanced hoặc treap |
-| Nhầm số chunk c với số ký tự n | Phân tích sai độ phức tạp | Tách rõ c ≈ ceil(n/B) và chi phí sao chép ký tự |
-| Cho rằng slice luôn O(log c) | Bỏ qua việc tạo chuỗi kết quả | Cộng thêm O(d) cho d ký tự đầu ra |
-| Chia sẻ node giữa hai rope có thể sửa độc lập | Một thao tác làm hỏng rope còn lại | Quy định ownership hoặc dùng persistent tree |
-| Trộn byte offset với code point offset | Cắt sai Unicode | Chọn một đơn vị độ dài thống nhất |
-| Dùng random priority như bảo đảm worst case | Có thể gặp cây cao O(c) | Phân biệt expected và worst case |
+| Forgetting to update `subtree_length` after merge/split | Reading, splitting, or inserting at wrong position | Call update bottom-up after changing children |
+| Storing only height without subtree length | Cannot locate character offset in O(log c) | Augment each node with total length |
+| Creating one node per character | Huge node/pointer overhead | Group characters into chunks |
+| Chunk too large | In-chunk edits must copy many characters | Measure workload and pick reasonable B |
+| Chunk too small | Many nodes and balancing overhead | Increase B to reduce chunk count |
+| Using an unbalanced tree | Operations can degrade to O(c) | Use AVL, Red-Black, weight-balanced, or treap |
+| Confusing chunk count c with character count n | Wrong complexity analysis | Separate c ≈ ceil(n/B) and character copy cost |
+| Assuming slice is always O(log c) | Ignores constructing the output string | Add O(d) for d output characters |
+| Sharing nodes between two independently mutable ropes | One edit corrupts the other rope | Enforce ownership or use a persistent tree |
+| Mixing byte offsets with code point offsets | Corrupts Unicode slicing | Pick one consistent length unit |
+| Treating random priority as a worst-case guarantee | Can encounter a tree of height O(c) | Distinguish expected vs. worst case |
 
-### Kiểm thử biên
+### Boundary testing
 
-Nên kiểm tra:
+You should test:
 
-- Rope rỗng; split tại 0 và tại len.
-- Chunk chỉ có một ký tự; split đúng đầu/cuối chunk và giữa chunk.
-- Insert/delete tại đầu, giữa và cuối.
-- Delete đoạn rỗng `[i,i)`.
-- Concat với rope rỗng.
-- Slice toàn bộ, slice rỗng và slice chỉ một ký tự.
-- Nhiều thao tác nối, cắt, chèn, xóa liên tiếp.
-- Unicode có dấu kết hợp và emoji nhiều code point.
+- Empty rope; splitting at 0 and at len.
+- Single-character chunk; splitting right at start/end of chunk and inside a chunk.
+- Insert/delete at start, middle, and end.
+- Deleting an empty range `[i,i)`.
+- Concatenating with an empty rope.
+- Full-rope slice, empty slice, and single-character slice.
+- Many consecutive concats, splits, inserts, and deletes.
+- Unicode with combining marks and multi-code-point emoji.
 
-## 20. Quy trình chọn và sử dụng rope
+## 20. Workflow for choosing and using a rope
 
-Khi quyết định dùng rope:
+When deciding to use a rope:
 
-1. **Đánh giá kích thước:** chuỗi có đủ dài để chi phí cây và chunk đáng giá không?
-2. **Đánh giá workload:** có nhiều insert/delete/split/concat ở giữa hay chủ yếu đọc tuần tự?
-3. **Chọn đơn vị vị trí:** byte, code point, code unit hay grapheme cluster.
-4. **Chọn kích thước chunk:** đo số chunk, chi phí sao chép trong chunk và overhead node.
-5. **Chọn cây cân bằng:** treap cho expected O(log c), AVL/Red-Black cho worst-case O(log c), B-tree cho node nhiều nhánh.
-6. **Duy trì augmentation:** sau mỗi thay đổi cấu trúc, cập nhật `subtree_length`.
-7. **Định nghĩa ownership:** split/concat destructive hay persistent; tránh chia sẻ cây con có thể sửa ngoài ý muốn.
-8. **Phân tích đầu ra:** slice hoặc delete trả chuỗi mới phải tính chi phí O(d) để tạo nội dung.
-9. **Benchmark workload thật:** so sánh với string/list đơn giản trước khi chọn rope cho ứng dụng.
+1. **Assess size:** is the string long enough to justify tree and chunk overhead?
+2. **Assess workload:** are there many middle inserts/deletes/splits/concats or mostly sequential reads?
+3. **Choose position unit:** byte, code point, code unit, or grapheme cluster.
+4. **Choose chunk size:** measure chunk count, in-chunk copy cost, and node overhead.
+5. **Choose balanced tree:** treap for expected O(log c), AVL/Red-Black for worst-case O(log c), B-tree for high-fanout nodes.
+6. **Maintain augmentation:** after every structural change, update `subtree_length`.
+7. **Define ownership:** destructive or persistent split/concat; avoid accidentally sharing mutable subtrees.
+8. **Analyze output:** slice or delete returning a new string must account for O(d) materialization cost.
+9. **Benchmark real workload:** compare against simple strings/lists before choosing a rope for the application.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Rope giải quyết hạn chế nào của chuỗi/mảng khi chèn hoặc xóa ở giữa?
-2. Vì sao rope chia văn bản thành chunk thay vì tạo một node cho mỗi ký tự?
-3. `subtree_length` của một nút được tính từ những thành phần nào?
-4. Làm thế nào dùng độ dài cây con để tìm ký tự tại một index?
-5. `split(k)` phải trả về những đoạn nào theo quy ước nửa mở?
-6. Vì sao split có thể cần chia một chunk thành hai chunk mới?
-7. `concat(A,B)` phải bảo toàn thứ tự nội dung như thế nào?
-8. Vì sao implicit treap phù hợp để triển khai rope có split/merge?
-9. Random priority và subtree_length có hai vai trò khác nhau ra sao?
-10. Vì sao split/concat có O(log c) kỳ vọng nhưng worst case O(c) trong treap?
-11. Khi slice trả về d ký tự, vì sao cần cộng O(d) vào chi phí?
-12. Chunk quá lớn và quá nhỏ gây ra những chi phí nào?
-13. Khi nào AVL hoặc Red-Black rope phù hợp hơn treap?
-14. Vì sao cần quy định ownership khi concat hoặc split?
-15. Chỉ số Python `str` đếm code point hay grapheme cluster?
+1. What limitation of strings/arrays does a rope solve when inserting or deleting in the middle?
+2. Why does a rope split text into chunks instead of creating one node per character?
+3. Which components make up a node's `subtree_length`?
+4. How is subtree length used to find the character at an index?
+5. Which segments must `split(k)` return under the half-open convention?
+6. Why might split need to divide one chunk into two new chunks?
+7. How must `concat(A,B)` preserve content order?
+8. Why is an implicit treap suitable for implementing a rope with split/merge?
+9. What are the two distinct roles of random priority and subtree_length?
+10. Why do split/concat take O(log c) expected time yet O(c) worst case in a treap?
+11. When slice returns d characters, why must O(d) be added to the cost?
+12. What costs do overly large and overly small chunks cause?
+13. When is an AVL or Red-Black rope more suitable than a treap?
+14. Why must ownership be specified when concatenating or splitting?
+15. Do Python `str` indices count code points or grapheme clusters?
 
-**Ghi nhớ:** rope lưu chuỗi thành các **chunk trong cây cân bằng**. Metadata `subtree_length` cho phép định vị ký tự và điểm cắt theo độ dài cây con. Với implicit treap, split và concat có thời gian **O(log c) kỳ vọng**, trong đó c là số chunk; chèn chuỗi còn phải tính chi phí tạo nội dung mới, còn slice trả d ký tự cần O(d) để xuất kết quả. Rope phù hợp với văn bản dài có nhiều thao tác ghép–cắt–chèn–xóa; chuỗi hoặc mảng liên tục vẫn tốt hơn khi chủ yếu đọc ký tự ngẫu nhiên hoặc xử lý văn bản nhỏ.
+**Key takeaway:** a rope stores a string as **chunks in a balanced tree**. `subtree_length` metadata enables locating characters and split points by subtree length. With an implicit treap, split and concat take **O(log c) expected time**, where c is the number of chunks; inserting a string must also count creating the new content, and slicing d characters takes O(d) to output the result. Ropes suit long texts with many concat–split–insert–delete operations; contiguous strings or arrays remain better when mainly doing random character reads or handling small texts.

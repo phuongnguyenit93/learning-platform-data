@@ -1,178 +1,178 @@
-# Hợp, giao, hiệu và kiểm tra quan hệ tập con
+# Union, Intersection, Difference, and Subset Testing
 
-## 1. Vì sao cần các phép toán tập hợp?
+## 1. Why Do We Need Set Operations?
 
-Giả sử một ứng dụng học tập cần giải quyết các câu hỏi:
+Suppose a learning application needs to answer these questions:
 
-- Có **những học viên nào** tham gia ít nhất một trong hai nhóm?
-- Những học viên nào **đồng thời** tham gia cả hai nhóm?
-- Ai ở nhóm A **nhưng không** ở nhóm B?
-- Mọi quyền mà một hành động yêu cầu có nằm trong **tập quyền người dùng được cấp** không?
+- **Which students** belong to at least one of the two groups?
+- Which students belong **simultaneously** to both groups?
+- Who is in group A **but not** in group B?
+- Are all permissions required by an action included in the **set of permissions granted to the user**?
 
-Các câu hỏi này tương ứng với **hợp** (*union*), **giao** (*intersection*), **hiệu** (*difference*) và **quan hệ tập con** (*subset*). Cấu trúc dữ liệu **tập hợp** (*set*) biểu diễn một tập các phần tử **không lặp**; cấu trúc **ánh xạ** (*map/dictionary*) liên kết **khóa duy nhất** với giá trị và cho phép áp dụng nhiều ý tưởng tập hợp lên các khóa.
+These questions correspond to **union**, **intersection**, **difference**, and **subset** checks. The **set** data structure represents a collection of **non-repeating** elements; the **map/dictionary** structure associates **unique keys** with values and enables applying many set ideas to keys.
 
-Trong chương **Tập hợp và ánh xạ** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, việc hiểu các phép toán này giúp lựa chọn đúng giữa tập băm, tập có thứ tự, mảng sắp xếp và dãy bit. Các đánh đổi này liên quan tới bất biến, thao tác và chi phí thời gian–bộ nhớ, tương tự khi chọn mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap hay cách biểu diễn đồ thị.
+In the **Sets and Maps** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, understanding these operations helps you choose properly among hash sets, ordered sets, sorted arrays, and bit sequences. These trade-offs involve invariants, operations, and time–space costs, much like choosing among arrays, linked lists, stacks, queues, hash tables, trees, heaps, or graph representations.
 
-**Mục tiêu sau bài học:**
+**Lesson objectives:**
 
-1. Viết và giải thích đúng các phép `A ∪ B`, `A ∩ B`, `A \ B` và `A ⊆ B`.
-2. Phân biệt tập con, tập con thực sự, bằng nhau và hai tập rời nhau.
-3. Cài đặt bằng `set`/`frozenset` của Python và hiểu sự khác nhau giữa **tạo kết quả mới** với **sửa tập hiện có**.
-4. Phân tích thời gian, bộ nhớ theo biểu diễn: bảng băm, dữ liệu đã sắp xếp, cây và bitset.
-5. Áp dụng các phép tập hợp vào kiểm tra quyền, thay đổi dữ liệu, danh sách kề đồ thị và khóa của map.
+1. Write and explain `A ∪ B`, `A ∩ B`, `A \ B`, and `A ⊆ B` accurately.
+2. Distinguish subset, proper subset, equality, and disjoint sets.
+3. Implement using Python `set`/`frozenset` and understand the difference between **creating a new result** and **mutating an existing set**.
+4. Analyze time and space by representation: hash tables, sorted data, trees, and bitsets.
+5. Apply set operations to permission checks, data diffs, graph adjacency lists, and map keys.
 
-## 2. Mô hình toán học: phần tử, tập hợp và miền giá trị
+## 2. Mathematical Model: Elements, Sets, and Universe
 
-Một tập `A` gồm các phần tử thỏa một điều kiện nào đó. Ký hiệu:
+A set `A` consists of elements satisfying some condition. Notation:
 
-- `x ∈ A`: phần tử `x` thuộc tập `A`.
-- `x ∉ A`: phần tử `x` không thuộc tập `A`.
-- `∅`: tập rỗng.
-- `|A|`: số phần tử **phân biệt** của `A`, còn gọi là lực lượng tập hợp.
-- `U`: **tập vũ trụ** (*universe*), miền những phần tử đang được xét.
+- `x ∈ A`: element `x` belongs to set `A`.
+- `x ∉ A`: element `x` does not belong to set `A`.
+- `∅`: the empty set.
+- `|A|`: number of **distinct** elements in `A`, also called set cardinality.
+- `U`: the **universe**, the domain of elements under consideration.
 
-Ví dụ:
+Example:
 
 \[
 A=\{1,2,3,5\},\quad B=\{3,4,5,8\},\quad
 U=\{1,2,3,4,5,6,7,8\}.
 \]
 
-Ta có `3 ∈ A`, `4 ∉ A`, `|A| = 4` và `|B| = 4`.
+We have `3 ∈ A`, `4 ∉ A`, `|A| = 4`, and `|B| = 4`.
 
-Tập hợp **không mang số lần xuất hiện**. Ví dụ `{1, 1, 2}` và `{1, 2}` biểu diễn cùng tập. Trong một tập, phần tử `1` chỉ tồn tại **một lần**. Muốn lưu số lượng mỗi giá trị, cần **multiset/bag** hoặc map `giá trị → số lần xuất hiện`.
+A set **carries no occurrence counts**. For instance, `{1, 1, 2}` and `{1, 2}` represent the same set. Within a set, element `1` exists only **once**. To store counts per value, you need a **multiset/bag** or a `value → count` map.
 
-Về mặt toán học, tập hợp **không có thứ tự phần tử**. Mặc dù một implementation có thể xuất phần tử theo một thứ tự cụ thể, thứ tự duyệt không phải là bản chất của `∪`, `∩`, `\` hay `⊆`.
+Mathematically, a set has **no element ordering**. Although an implementation may emit elements in some particular order, iteration order is not the essence of `∪`, `∩`, `\`, or `⊆`.
 
-### 2.1. Bảng đối chiếu kết quả
+### 2.1. Result Comparison Table
 
-| Phép toán | Ký hiệu | Kết quả với `A`, `B` bên trên |
+| Operation | Notation | Result for `A`, `B` above |
 | --- | --- | --- |
-| Hợp | `A ∪ B` | `{1, 2, 3, 4, 5, 8}` |
-| Giao | `A ∩ B` | `{3, 5}` |
-| Hiệu A trừ B | `A \ B` | `{1, 2}` |
-| Hiệu B trừ A | `B \ A` | `{4, 8}` |
-| Hiệu đối xứng | `A △ B` | `{1, 2, 4, 8}` |
+| Union | `A ∪ B` | `{1, 2, 3, 4, 5, 8}` |
+| Intersection | `A ∩ B` | `{3, 5}` |
+| Difference A minus B | `A \ B` | `{1, 2}` |
+| Difference B minus A | `B \ A` | `{4, 8}` |
+| Symmetric difference | `A △ B` | `{1, 2, 4, 8}` |
 
-Trong ví dụ, `A` **không** là tập con của `B` vì `1 ∈ A` nhưng `1 ∉ B`. Tương tự, `B` không là tập con của `A` vì `4 ∈ B` nhưng `4 ∉ A`.
+In the example, `A` is **not** a subset of `B` because `1 ∈ A` yet `1 ∉ B`. Similarly, `B` is not a subset of `A` because `4 ∈ B` yet `4 ∉ A`.
 
-## 3. Hợp: lấy mọi phần tử xuất hiện ở ít nhất một tập
+## 3. Union: Taking Every Element Present in at Least One Set
 
-**Định nghĩa:**
+**Definition:**
 
 \[
 A\cup B=\{x\mid x\in A\ \lor\ x\in B\}.
 \]
 
-Điều kiện `∨` là **hoặc** theo logic: một phần tử thuộc kết quả nếu nó có trong A, trong B **hoặc cả hai**.
+The condition `∨` is logical **or**: an element belongs to the result if it is in A, in B, **or in both**.
 
-Với `A = {1,2,3,5}` và `B = {3,4,5,8}`:
+With `A = {1,2,3,5}` and `B = {3,4,5,8}`:
 
 ```text
 A:            1  2  3  5
 B:                  3  4  5  8
-Hợp A ∪ B:    1  2  3  4  5  8
+Union A ∪ B:  1  2  3  4  5  8
 ```
 
-Hai số `3` và `5` cùng có mặt trong A, B nhưng **không bị lặp** trong kết quả.
+The numbers `3` and `5` appear in both A and B, yet are **not duplicated** in the result.
 
-### Những tính chất nên nhớ
+### Properties to Remember
 
-1. **Giao hoán:** `A ∪ B = B ∪ A`.
-2. **Kết hợp:** `(A ∪ B) ∪ C = A ∪ (B ∪ C)`.
-3. **Lũy đẳng:** `A ∪ A = A`.
-4. **Phần tử trung hòa:** `A ∪ ∅ = A`.
-5. **Tập phủ:** `A ⊆ A ∪ B` và `B ⊆ A ∪ B`.
+1. **Commutative:** `A ∪ B = B ∪ A`.
+2. **Associative:** `(A ∪ B) ∪ C = A ∪ (B ∪ C)`.
+3. **Idempotent:** `A ∪ A = A`.
+4. **Identity element:** `A ∪ ∅ = A`.
+5. **Covering:** `A ⊆ A ∪ B` and `B ⊆ A ∪ B`.
 
-Đặc biệt, hợp **không làm tăng số phần tử bằng tổng số lượng** nếu hai tập giao nhau:
+In particular, union **does not increase element count by the sum of sizes** if the two sets overlap:
 
 \[
 |A\cup B|=|A|+|B|-|A\cap B|.
 \]
 
-Với ví dụ: `4 + 4 - 2 = 6` phần tử. Trừ `|A ∩ B|` để tránh đếm trùng những phần tử nằm trong cả hai.
+In the example: `4 + 4 - 2 = 6` elements. Subtracting `|A ∩ B|` avoids double-counting elements present in both sets.
 
-## 4. Giao: lấy phần tử thuộc đồng thời cả hai tập
+## 4. Intersection: Taking Elements Belonging to Both Sets Simultaneously
 
-**Định nghĩa:**
+**Definition:**
 
 \[
 A\cap B=\{x\mid x\in A\ \land\ x\in B\}.
 \]
 
-Điều kiện `∧` là **và**: chỉ những phần tử đồng thời có trong hai tập mới được giữ lại.
+The condition `∧` is **and**: only elements simultaneously present in both sets are kept.
 
-Với ví dụ ban đầu, `A ∩ B = {3,5}`.
+With the initial example, `A ∩ B = {3,5}`.
 
-**Tính chất:**
+**Properties:**
 
-- `A ∩ B = B ∩ A`: giao hoán.
-- `(A ∩ B) ∩ C = A ∩ (B ∩ C)`: kết hợp.
-- `A ∩ A = A`: lũy đẳng.
+- `A ∩ B = B ∩ A`: commutative.
+- `(A ∩ B) ∩ C = A ∩ (B ∩ C)`: associative.
+- `A ∩ A = A`: idempotent.
 - `A ∩ ∅ = ∅`.
-- `A ∩ B ⊆ A` và `A ∩ B ⊆ B`.
+- `A ∩ B ⊆ A` and `A ∩ B ⊆ B`.
 
-### 4.1. Hai tập rời nhau
+### 4.1. Disjoint Sets
 
-Hai tập **rời nhau** (*disjoint*) khi:
+Two sets are **disjoint** when:
 
 \[
 A\cap B=\varnothing.
 \]
 
-Ví dụ `{2,4,6}` và `{1,3,5}` rời nhau. **Rời nhau khác với không bằng nhau**: hai tập có thể khác nhau nhưng vẫn có phần tử chung, như A và B trong ví dụ chính.
+For example, `{2,4,6}` and `{1,3,5}` are disjoint. **Disjoint differs from unequal**: two sets can be unequal yet still share elements, like A and B in the main example.
 
-### 4.2. Ứng dụng giao vào bài toán
+### 4.2. Applying Intersection to a Problem
 
-Cho `registered` là tập người đã đăng ký và `paid` là tập người đã thanh toán. Khi cần danh sách người **vừa đăng ký vừa thanh toán**, dùng `registered ∩ paid`. Nếu chỉ cần kiểm tra **có người trùng hay không**, có thể dùng phép kiểm tra rời nhau mà không cần lưu trọn tập kết quả.
+Let `registered` be the set of registered people and `paid` be the set of people who have paid. To get the list of people **both registered and paid**, use `registered ∩ paid`. If you only need to check **whether there is any overlap**, a disjointness test can be used without storing the whole result set.
 
-## 5. Hiệu: phần tử trong A nhưng không trong B
+## 5. Difference: Elements in A but Not in B
 
-**Định nghĩa:**
+**Definition:**
 
 \[
 A\setminus B=\{x\mid x\in A\ \land\ x\notin B\}.
 \]
 
-Với ví dụ:
+With the example:
 
 \[
 A\setminus B=\{1,2\},\qquad B\setminus A=\{4,8\}.
 \]
 
-**Hiệu nói chung không giao hoán:** `A \ B ≠ B \ A`.
+**Difference is not commutative in general:** `A \ B ≠ B \ A`.
 
-Một vài đẳng thức cơ bản:
+Some basic identities:
 
 - `A \ ∅ = A`.
 - `A \ A = ∅`.
 - `∅ \ A = ∅`.
 - `A \ B = A \ (A ∩ B)`.
-- `A = (A \ B) ∪ (A ∩ B)` và hai tập ở vế phải rời nhau.
+- `A = (A \ B) ∪ (A ∩ B)` and the two sets on the right-hand side are disjoint.
 
-Ví dụ thực tế: `before` là tập ID đang tồn tại trước khi đồng bộ, `after` là tập ID ở bản mới.
+Practical example: `before` is the set of IDs present before synchronization, and `after` is the set of IDs in the new snapshot.
 
-- `after \ before`: **ID được thêm**.
-- `before \ after`: **ID bị xóa**.
-- `before ∩ after`: **ID vẫn tồn tại ở cả hai phiên bản**.
+- `after \ before`: **added IDs**.
+- `before \ after`: **deleted IDs**.
+- `before ∩ after`: **IDs still present in both versions**.
 
-**Lưu ý:** cùng một ID xuất hiện ở cả hai phiên bản **không có nghĩa nội dung bản ghi không đổi**. Để kiểm tra trường dữ liệu thay đổi, cần so sánh giá trị tương ứng trong map hoặc cơ sở dữ liệu.
+**Note:** the same ID appearing in both versions **does not mean the record contents are unchanged**. To check changed data fields, compare the corresponding values in a map or database.
 
-### 5.1. Hiệu đối xứng: thay đổi thành viên theo hai chiều
+### 5.1. Symmetric Difference: Bidirectional Membership Changes
 
-**Hiệu đối xứng** (*symmetric difference*) lấy các phần tử chỉ thuộc **đúng một trong hai** tập:
+**Symmetric difference** takes elements belonging to **exactly one of the two** sets:
 
 \[
 A\triangle B=(A\setminus B)\cup(B\setminus A).
 \]
 
-Với ví dụ, `A △ B = {1,2,4,8}`. Trong bài toán đồng bộ ID, đây là tập các ID có **trạng thái tồn tại thay đổi**, nhưng không cho biết ID nào thêm và ID nào xóa trừ khi đối chiếu lại hướng hiệu.
+In the example, `A △ B = {1,2,4,8}`. In an ID synchronization problem, this is the set of IDs whose **existence status changed**, though it does not tell which IDs were added and which were removed without checking directional differences.
 
-## 6. Quan hệ tập con, tập con thực sự và bằng nhau
+## 6. Subset, Proper Subset, and Equality
 
-### 6.1. Tập con không chặt: `A ⊆ B`
+### 6.1. Non-Strict Subset: `A ⊆ B`
 
-**Định nghĩa:**
+**Definition:**
 
 \[
 A\subseteq B
@@ -180,44 +180,44 @@ A\subseteq B
 \forall x\ (x\in A\Rightarrow x\in B).
 \]
 
-Mọi phần tử của A phải có trong B. **Không bắt buộc B có phần tử nhiều hơn A**.
+Every element of A must be in B. **B is not required to have more elements than A.**
 
-Ví dụ:
+Example:
 
 ```text
 C = {1, 3}
 A = {1, 2, 3, 5}
 
-C ⊆ A        đúng
-A ⊆ A        đúng
-∅ ⊆ A        đúng
+C ⊆ A        true
+A ⊆ A        true
+∅ ⊆ A        true
 ```
 
-Điều kiện **tập rỗng là tập con của mọi tập** đúng vì không có phần tử nào của tập rỗng vi phạm mệnh đề `x ∈ A ⇒ x ∈ B`. Đây còn gọi là đúng một cách *hiển nhiên* (*vacuous truth*).
+The rule **the empty set is a subset of every set** holds because no element of the empty set violates `x ∈ A ⇒ x ∈ B`. This is also called *vacuous truth*.
 
-### 6.2. Tập con thực sự: `A ⊂ B`
+### 6.2. Proper Subset: `A ⊂ B`
 
-Theo **quy ước dùng trong bài này**, ký hiệu `A ⊂ B` nghĩa là **tập con thực sự** (*proper subset*):
+By the **convention used in this lesson**, `A ⊂ B` means **proper subset**:
 
 \[
 A\subset B\quad\Longleftrightarrow\quad
 A\subseteq B\ \land\ A\ne B.
 \]
 
-Vậy `C ⊂ A`, nhưng `A ⊂ A` **sai**. Chú ý một số tài liệu dùng dấu `⊂` để chỉ quan hệ tập con không chặt; khi cần tránh mơ hồ, nên viết rõ `A ⊊ B` cho tập con thực sự.
+Thus `C ⊂ A`, whereas `A ⊂ A` is **false**. Note that some texts use `⊂` for non-strict subset; to avoid ambiguity, write `A ⊊ B` explicitly for proper subset.
 
-Với tập hữu hạn:
+For finite sets:
 
 \[
 A\subset B\quad\Longleftrightarrow\quad
 A\subseteq B\ \land\ |A|<|B|.
 \]
 
-Với tập vô hạn, phép so sánh kích thước không giúp nhận diện mọi quan hệ tập con thực sự. Ví dụ `{2,4,6,...}` là tập con thực sự của các số nguyên dương, dù cả hai đều vô hạn đếm được.
+For infinite sets, comparing sizes does not capture every proper subset relation. For example, `{2,4,6,...}` is a proper subset of positive integers, even though both are countably infinite.
 
-### 6.3. Ba cách tương đương để kiểm tra tập con
+### 6.3. Three Equivalent Ways to Test Subset
 
-Với mọi tập hợp A và B:
+For all sets A and B:
 
 \[
 A\subseteq B
@@ -229,22 +229,22 @@ A\cap B=A
 A\cup B=B.
 \]
 
-Trong thuật toán, cách trực tiếp nhất thường là: **duyệt mọi phần tử của A, kiểm tra từng phần tử có thuộc B không**. Nếu gặp một phần tử thiếu thì có thể **trả kết quả sai ngay** mà không cần xây tập giao hay hiệu.
+Algorithmically, the most direct approach is usually: **iterate every element of A and check whether each belongs to B**. Upon encountering one missing element, you can **return false immediately** without constructing an intersection or difference set.
 
-### 6.4. Bằng nhau và quan hệ hai chiều
+### 6.4. Equality and Two-Way Inclusion
 
 \[
 A=B\quad\Longleftrightarrow\quad
 A\subseteq B\ \land\ B\subseteq A.
 \]
 
-Hai tập bằng nhau **không cần cùng thứ tự duyệt**. Với tập hữu hạn, `A ⊆ B` và `|A| = |B|` cũng đủ để kết luận `A = B`.
+Two equal sets **do not need the same iteration order**. For finite sets, `A ⊆ B` and `|A| = |B|` also suffice to conclude `A = B`.
 
-Ví dụ `{1,2,3} = {3,2,1}` theo nghĩa tập hợp, dù danh sách `[1,2,3]` và `[3,2,1]` là hai dãy có thứ tự khác nhau.
+For instance, `{1,2,3} = {3,2,1}` in set terms, even though lists `[1,2,3]` and `[3,2,1]` are two sequences with different orders.
 
-## 7. Bảng chân trị và những luật biến đổi hữu ích
+## 7. Truth Table and Useful Transformation Laws
 
-Để hiểu một phần tử `x` thuộc kết quả hay không, chỉ cần xét hai trạng thái `x ∈ A` và `x ∈ B`:
+To tell whether an element `x` belongs to a result, consider the two states `x ∈ A` and `x ∈ B`:
 
 | `x ∈ A` | `x ∈ B` | `x ∈ A∪B` | `x ∈ A∩B` | `x ∈ A\B` | `x ∈ A△B` |
 | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -253,9 +253,9 @@ Ví dụ `{1,2,3} = {3,2,1}` theo nghĩa tập hợp, dù danh sách `[1,2,3]` v
 | 1 | 0 | 1 | 0 | 1 | 1 |
 | 1 | 1 | 1 | 1 | 0 | 0 |
 
-Các đẳng thức giúp tối ưu hoặc kiểm tra biểu thức tập hợp:
+Identities useful for optimizing or verifying set expressions:
 
-**Phân phối:**
+**Distributive:**
 
 \[
 A\cap(B\cup C)=(A\cap B)\cup(A\cap C)
@@ -265,69 +265,69 @@ A\cap(B\cup C)=(A\cap B)\cup(A\cap C)
 A\cup(B\cap C)=(A\cup B)\cap(A\cup C).
 \]
 
-**Hiệu và giao:**
+**Difference and intersection:**
 
 \[
 A\setminus(B\cup C)=(A\setminus B)\cap(A\setminus C).
 \]
 
-**Định luật De Morgan**, khi đã định rõ tập vũ trụ `U` và phần bù `A^c = U\setminus A`:
+**De Morgan's laws**, once the universe `U` and complement `A^c = U\setminus A` are specified:
 
 \[
 (A\cup B)^c=A^c\cap B^c,\qquad
 (A\cap B)^c=A^c\cup B^c.
 \]
 
-**Không được dùng phần bù mà không có miền `U`**. Với miền người dùng đã đăng ký, “người không thuộc A” có nghĩa là `U \ A`, không phải mọi đối tượng có thể tưởng tượng trong hệ thống.
+**Never take a complement without specifying universe `U`.** Given the universe of registered users, "users not in A" means `U \ A`, not every imaginable object in the system.
 
-### Chứng minh ngắn bằng phần tử
+### Short Element-Wise Proof
 
-Muốn chứng minh `A \ B = ∅` tương đương `A ⊆ B`:
+To prove `A \ B = ∅` is equivalent to `A ⊆ B`:
 
-1. Nếu `A \ B = ∅`, không có phần tử nào thuộc A mà vắng mặt ở B. Vậy mọi phần tử của A đều thuộc B, tức `A ⊆ B`.
-2. Ngược lại, nếu `A ⊆ B` thì mọi phần tử thuộc A đều có trong B; không thể có phần tử thuộc `A \ B`. Do đó `A \ B = ∅`.
+1. If `A \ B = ∅`, no element belongs to A while being absent from B. Hence every element of A belongs to B, i.e., `A ⊆ B`.
+2. Conversely, if `A ⊆ B`, every element in A is also in B; there cannot be any element in `A \ B`. Therefore `A \ B = ∅`.
 
-Kiểu chứng minh bằng **điều kiện thành viên** thường đơn giản hơn so với vẽ sơ đồ Venn cho những biểu thức nhiều tập.
+This **membership-condition proof style** is often simpler than drawing Venn diagrams for multi-set expressions.
 
-## 8. Thực hành Python: `set`, `frozenset` và các toán tử
+## 8. Python Practice: `set`, `frozenset`, and Operators
 
-Python cung cấp `set` để lưu tập **khả biến** và `frozenset` cho tập **bất biến về thành viên**. Các phần tử trong cả hai loại phải **hashable** theo quy tắc của Python.
+Python provides `set` for **mutable** sets and `frozenset` for **membership-immutable** sets. Elements in both types must be **hashable** under Python's rules.
 
 ```python
 A = {1, 2, 3, 5}
 B = {3, 4, 5, 8}
 C = {1, 3}
 
-print(sorted(A | B))          # [1, 2, 3, 4, 5, 8]  hợp
-print(sorted(A & B))          # [3, 5]              giao
-print(sorted(A - B))          # [1, 2]              hiệu A \ B
-print(sorted(B - A))          # [4, 8]              hiệu B \ A
-print(sorted(A ^ B))          # [1, 2, 4, 8]        hiệu đối xứng
+print(sorted(A | B))          # [1, 2, 3, 4, 5, 8]  union
+print(sorted(A & B))          # [3, 5]              intersection
+print(sorted(A - B))          # [1, 2]              difference A \ B
+print(sorted(B - A))          # [4, 8]              difference B \ A
+print(sorted(A ^ B))          # [1, 2, 4, 8]        symmetric difference
 
-print(C <= A)                 # True: tập con
-print(C < A)                  # True: tập con thực sự
+print(C <= A)                 # True: subset
+print(C < A)                  # True: proper subset
 print(A <= A)                 # True
 print(A < A)                  # False
-print(A == {5, 3, 2, 1})     # True: không quan tâm thứ tự
-print(A.isdisjoint({6, 7}))   # True: giao rỗng
+print(A == {5, 3, 2, 1})     # True: order ignored
+print(A.isdisjoint({6, 7}))   # True: empty intersection
 ```
 
-Trong ví dụ, `sorted(...)` chỉ để **in kết quả có thứ tự dễ kiểm chứng**; bản thân `set` không phải là một dãy được sắp xếp.
+In the example, `sorted(...)` is solely to **print results in an easily verifiable order**; a `set` itself is not a sorted sequence.
 
-### 8.1. Toán tử và phương thức tương ứng
+### 8.1. Corresponding Operators and Methods
 
-| Mục đích | Toán tử giữa các set | Phương thức |
+| Purpose | Operator between sets | Method |
 | --- | --- | --- |
-| Hợp | `A \| B` | `A.union(B)` |
-| Giao | `A & B` | `A.intersection(B)` |
-| Hiệu | `A - B` | `A.difference(B)` |
-| Hiệu đối xứng | `A ^ B` | `A.symmetric_difference(B)` |
-| Tập con | `A <= B` | `A.issubset(B)` |
-| Tập con thực sự | `A < B` | `A < B` |
-| Tập cha | `A >= B` | `A.issuperset(B)` |
-| Hai tập rời nhau | Không cần tạo giao | `A.isdisjoint(B)` |
+| Union | `A \| B` | `A.union(B)` |
+| Intersection | `A & B` | `A.intersection(B)` |
+| Difference | `A - B` | `A.difference(B)` |
+| Symmetric difference | `A ^ B` | `A.symmetric_difference(B)` |
+| Subset | `A <= B` | `A.issubset(B)` |
+| Proper subset | `A < B` | `A < B` |
+| Superset | `A >= B` | `A.issuperset(B)` |
+| Disjoint sets | No need to build intersection | `A.isdisjoint(B)` |
 
-**Khác biệt về tham số:** các phương thức như `union`, `intersection`, `difference` và `issubset` có thể nhận **iterable** phù hợp, ví dụ list hoặc generator, còn các toán tử nhị phân `|`, `&`, `-`, `^` thường yêu cầu toán hạng thuộc họ set/set-like hỗ trợ chúng.
+**Parameter difference:** methods such as `union`, `intersection`, `difference`, and `issubset` accept any appropriate **iterable** such as a list or generator, whereas binary operators `|`, `&`, `-`, `^` generally require operands from the set/set-like family supporting them.
 
 ```python
 A = {1, 2}
@@ -335,13 +335,13 @@ A = {1, 2}
 print(A.union([2, 3]))       # {1, 2, 3}
 print(A.issubset([1, 2, 3]))  # True
 
-# A | [2, 3]                 # TypeError: list không là toán hạng set
+# A | [2, 3]                 # TypeError: list is not a set operand
 print(A | set([2, 3]))       # {1, 2, 3}
 ```
 
-### 8.2. Tạo tập mới khác với sửa tập hiện có
+### 8.2. Creating a New Set vs. Modifying an Existing Set
 
-Các biểu thức `A | B`, `A & B`, `A - B` thường tạo **một set kết quả mới**, không cập nhật tập A.
+Expressions `A | B`, `A & B`, `A - B` normally create **a new result set** without mutating A.
 
 ```python
 original = {1, 2}
@@ -349,26 +349,26 @@ other = {2, 3}
 
 merged = original | other
 print(sorted(merged))        # [1, 2, 3]
-print(sorted(original))      # [1, 2]: không thay đổi
+print(sorted(original))      # [1, 2]: unchanged
 
-original.update(other)       # Cập nhật ngay trong original
+original.update(other)       # Updates original in place
 print(sorted(original))      # [1, 2, 3]
 ```
 
-Các phương thức cập nhật tại chỗ:
+In-place update methods:
 
-- `A.update(B)` hoặc `A |= B`: thêm mọi phần tử từ B.
-- `A.intersection_update(B)` hoặc `A &= B`: chỉ giữ phần tử chung.
-- `A.difference_update(B)` hoặc `A -= B`: bỏ những phần tử thuộc B.
-- `A.symmetric_difference_update(B)` hoặc `A ^= B`: đảo trạng thái thành viên theo B.
+- `A.update(B)` or `A |= B`: adds all elements from B.
+- `A.intersection_update(B)` or `A &= B`: keeps only common elements.
+- `A.difference_update(B)` or `A -= B`: removes elements belonging to B.
+- `A.symmetric_difference_update(B)` or `A ^= B`: toggles membership against B.
 
-Với `frozenset`, không có các phương thức cập nhật thành viên; tạo tập mới từ kết quả nếu cần.
+With `frozenset`, there are no membership-mutating methods; create a new set from the result if needed.
 
-### 8.3. Tập rỗng và phần tử trùng lặp
+### 8.3. Empty Set and Duplicate Elements
 
 ```python
 empty_set = set()
-not_a_set = {}                       # Đây là dict rỗng!
+not_a_set = {}                       # This is an empty dict!
 print(type(empty_set).__name__)     # set
 print(type(not_a_set).__name__)     # dict
 
@@ -381,50 +381,50 @@ print(empty_set < {1, 2})           # True
 print(empty_set < empty_set)        # False
 ```
 
-Điều này ảnh hưởng trực tiếp tới kiểm tra **tập con thực sự**: hai tập rỗng **bằng nhau**, nên không tập nào là tập con thực sự của tập kia.
+This directly impacts **proper subset** checks: two empty sets are **equal**, so neither is a proper subset of the other.
 
-## 9. Thiết kế thuật toán kiểm tra tập con
+## 9. Designing a Subset-Checking Algorithm
 
-Cho tập `A` và `B`. Muốn biết `A ⊆ B`, có một giải pháp trực tiếp:
+Given sets `A` and `B`. To know if `A ⊆ B`, there is a direct solution:
 
 ```text
 IS_SUBSET(A, B):
-    for mỗi phần tử x trong A:
-        if x không thuộc B:
+    for each element x in A:
+        if x not in B:
             return false
     return true
 ```
 
-**Bất biến vòng lặp:** trước mỗi lần kiểm tra phần tử tiếp theo, mọi phần tử của A đã xét đều thuộc B. Gặp một phần tử không thuộc B là đủ để kết luận **không phải tập con**. Nếu vòng lặp kết thúc mà không gặp phản ví dụ, mọi phần tử A đã thỏa điều kiện, nên trả đúng.
+**Loop invariant:** before checking the next element, every element of A already inspected belongs to B. Finding one element not in B suffices to conclude **not a subset**. If the loop finishes without a counterexample, all elements of A satisfied the condition, so return true.
 
-### 9.1. Tối ưu đơn giản khi có kích thước tập
+### 9.1. Simple Optimization When Sizes Are Available
 
-Với hai tập **hữu hạn**:
+For two **finite** sets:
 
 ```text
 if |A| > |B|:
     return false
 ```
 
-Một tập hữu hạn có nhiều phần tử hơn không thể là tập con của tập có ít phần tử hơn. Điều kiện này là **bộ lọc nhanh**, không thay thế kiểm tra thành viên.
+A finite set with more elements cannot be a subset of a set with fewer elements. This condition is a **fast filter**, not a replacement for membership checks.
 
-Ví dụ `A = {1, 2}` và `B = {3, 4, 5}` có `|A| < |B|` nhưng `A ⊆ B` vẫn **sai**.
+For example, `A = {1, 2}` and `B = {3, 4, 5}` have `|A| < |B|`, yet `A ⊆ B` is still **false**.
 
-### 9.2. Hàm Python dùng kết quả và phản ví dụ
+### 9.2. Python Function Returning Both Result and Counterexample
 
 ```python
 def subset_with_witness(required, available):
     """
-    required, available: set hữu hạn.
-    Trả (is_subset, missing_element).
-    Khi đúng, missing_element là None.
+    required, available: finite sets.
+    Return (is_subset, missing_element).
+    When true, missing_element is None.
     """
     if len(required) > len(available):
-        # Cách đơn giản: vẫn tìm một phần tử thiếu để giải thích kết quả.
+        # Simple way: still find one missing element to explain the result.
         for item in required:
             if item not in available:
                 return False, item
-        raise AssertionError("Kích thước tập mâu thuẫn")
+        raise AssertionError("Inconsistent set sizes")
 
     for item in required:
         if item not in available:
@@ -442,51 +442,51 @@ print(missing)                  # export
 print(required <= granted)      # False
 ```
 
-Trong chương trình cần quyền thực sự, `None` có thể là một phần tử của tập; nếu muốn tránh nhập nhằng giữa “không có phản ví dụ” và phần tử `None`, nên trả một cấu trúc có cờ `ok` riêng như ví dụ hoặc dùng đối tượng sentinel riêng.
+In real permission-checking code, `None` might be a set element; to avoid ambiguity between "no counterexample" and element `None`, return a struct with a dedicated `ok` flag like the example or use a separate sentinel object.
 
-**Vì sao không luôn tạo `required - granted`?** Nếu chỉ cần biết có đủ quyền hay không, thuật toán kiểm tra từng phần tử có thể **dừng ngay ở phần tử thiếu đầu tiên**, không phải tạo thêm một tập mới. Nếu cần **danh sách đầy đủ các quyền còn thiếu**, phép hiệu sẽ phù hợp hơn.
+**Why not always compute `required - granted`?** If you only need to know whether permissions suffice, checking element-by-element can **stop immediately at the first missing element**, avoiding allocating a new set. If a **complete list of missing permissions** is needed, set difference is more suitable.
 
-## 10. Độ phức tạp: phụ thuộc cách lưu tập
+## 10. Complexity: Depends on How the Set Is Stored
 
-Đặt `a = |A|`, `b = |B|` và `u` là kích thước miền chỉ số hữu hạn nếu dùng bitset. Một phép toán tập hợp trên giấy không ấn định thuật toán duy nhất; chi phí phụ thuộc cấu trúc nền.
+Let `a = |A|`, `b = |B|`, and `u` be the finite index-universe size if using a bitset. A set operation on paper does not dictate a single algorithm; cost depends on the underlying structure.
 
-### 10.1. Tập băm (*hash set*)
+### 10.1. Hash Set
 
-Hash set ánh xạ phần tử qua hàm hash vào bảng có cơ chế xử lý va chạm. Với điều kiện hash phân bố hợp lý và bảng duy trì mức tải phù hợp, kiểm tra thành viên, chèn hoặc xóa một phần tử thường **`O(1)` kỳ vọng**, không phải cam kết hằng số trong mọi trường hợp.
+A hash set maps elements via a hash function into a table with collision handling. With well-distributed hashes and appropriate load management, membership check, insertion, or deletion of one element is usually **`O(1)` expected**, not a constant-time guarantee in every case.
 
-Giả sử dùng một hash set làm kết quả:
+Suppose we use a hash set as the result:
 
-- **Hợp:** chép hoặc duyệt mọi phần tử A, sau đó thêm từng phần tử B; **`O(a+b)` kỳ vọng**.
-- **Giao:** duyệt tập nhỏ hơn và kiểm tra thành viên trong tập kia; **`O(min(a,b))` kỳ vọng**, cộng bộ nhớ cho kết quả.
-- **Hiệu A \ B:** duyệt A rồi kiểm tra từng phần tử trong B; **`O(a)` kỳ vọng** nếu B có tra cứu thành viên kỳ vọng hằng số.
-- **Kiểm tra A ⊆ B:** duyệt A và kiểm tra từng phần tử trong B; **`O(a)` kỳ vọng**, có thể kết thúc sớm.
-- **Kiểm tra rời nhau:** duyệt tập nhỏ hơn và tra cứu ở tập kia; **`O(min(a,b))` kỳ vọng**, có thể kết thúc ngay khi thấy phần tử chung.
+- **Union:** copy or iterate all elements of A, then add each element of B; **`O(a+b)` expected**.
+- **Intersection:** iterate the smaller set and check membership in the other set; **`O(min(a,b))` expected**, plus space for the result.
+- **Difference A \ B:** iterate A and check each element in B; **`O(a)` expected** if B supports expected constant-time membership checks.
+- **Checking A ⊆ B:** iterate A and check each element in B; **`O(a)` expected**, can terminate early.
+- **Disjoint check:** iterate the smaller set and look up in the other; **`O(min(a,b))` expected**, can terminate as soon as a common element is seen.
 
-Các mức trên là **thuật toán tham chiếu**, không nhất thiết trùng từng chi tiết của mọi thư viện. Khi hash xấu hoặc nhiều va chạm đối kháng, thao tác tra cứu một phần tử có thể tệ hơn, thậm chí `O(n)` ở cách cài đơn giản, khiến tổng thời gian suy giảm.
+These bounds reflect **reference algorithms** and do not necessarily match every detail of every library. With poor hashes or adversarial collisions, single-element lookups can degrade, even to `O(n)` in simple implementations, degrading total time.
 
-### 10.2. Danh sách đã sắp xếp
+### 10.2. Sorted Lists
 
-Nếu `A` và `B` đều được lưu thành **dãy đã sắp xếp, không trùng phần tử**, có thể dùng **hai con trỏ** đi từ trái sang phải:
+If both `A` and `B` are stored as **sorted sequences without duplicate elements**, **two pointers** can advance left to right:
 
 ```text
-left[i] và right[j]
+left[i] and right[j]
 
-Nếu hai giá trị bằng nhau:
-    giao: đưa giá trị vào kết quả
-    tăng cả i và j
-Nếu left[i] nhỏ hơn right[j]:
-    hiệu A\B: phần tử này thuộc A nhưng không có ở B
-    tăng i
-Nếu left[i] lớn hơn right[j]:
-    hiệu B\A: phần tử này thuộc B nhưng không có ở A
-    tăng j
+If the two values are equal:
+    intersection: emit value to result
+    increment both i and j
+If left[i] < right[j]:
+    difference A\B: this element belongs to A but not B
+    increment i
+If left[i] > right[j]:
+    difference B\A: this element belongs to B but not A
+    increment j
 ```
 
-Toàn bộ quá trình quét có chi phí `O(a+b)` thời gian. **Điều kiện tiên quyết** là dữ liệu đã được sắp xếp theo **cùng một thứ tự so sánh**. Nếu dữ liệu chưa sắp xếp, chi phí sắp xếp trước đó phải được tính vào bài toán.
+The entire scan takes `O(a+b)` time. **Prerequisite:** the data is already sorted under the **same comparison order**. If unsorted, prior sorting cost must be included in the problem.
 
 ```python
 def intersect_sorted_unique(left, right):
-    """Hai dãy tăng dần, không trùng phần tử."""
+    """Both sequences are ascending, with no duplicate elements."""
     i = j = 0
     result = []
 
@@ -507,44 +507,44 @@ print(intersect_sorted_unique([1, 2, 3, 5], [3, 4, 5, 8]))
 # [3, 5]
 ```
 
-Nếu đầu vào **có trùng lặp**, mã trên có thể đưa một phần tử vào kết quả nhiều lần; phải loại trùng hoặc thay đổi vòng lặp để bảo toàn ngữ nghĩa **tập hợp**.
+If inputs **contain duplicates**, the code above may emit an element multiple times; deduplicate or adjust the loop to preserve **set** semantics.
 
-### 10.3. Cây tìm kiếm cân bằng (*ordered set*)
+### 10.3. Balanced Search Tree (*Ordered Set*)
 
-Một tập có thứ tự thường có thể được cài bằng **cây tìm kiếm tự cân bằng**. Tra cứu, chèn và xóa từng phần tử là **`O(log n)` trường hợp xấu nhất** với bất biến cân bằng được duy trì. Duyệt `a` phần tử và tra ở cây chứa `b` phần tử cho thời gian khoảng `O(a log(b+1))` để kiểm tra tập con, không tính chi phí tạo cây ban đầu.
+An ordered set can typically be implemented with a **self-balancing search tree**. Lookup, insertion, and deletion of an element are **`O(log n)` worst-case** when the balance invariant is maintained. Iterating `a` elements and looking up in a tree of `b` elements takes roughly `O(a log(b+1))` to check subset, excluding initial tree construction.
 
-Lợi ích riêng là **duyệt tăng dần, truy vấn theo khoảng, phần tử gần nhất**. Không phải lúc nào cây cũng nhanh hơn hash set: nút cây có con trỏ/metadata, thường tốn overhead và có tính cục bộ bộ nhớ khác.
+Distinctive benefits are **ascending iteration, range queries, and nearest-element lookups**. Trees are not always faster than hash sets: tree nodes have pointers/metadata, often incurring overhead and different memory locality.
 
-### 10.4. Bảng so sánh lựa chọn
+### 10.4. Selection Comparison Table
 
-| Biểu diễn | Tra thành viên | Giao hai tập | Bộ nhớ nổi bật | Phù hợp khi |
+| Representation | Membership check | Intersection of two sets | Notable memory | Suitable when |
 | --- | --- | --- | --- | --- |
-| Hash set | `O(1)` kỳ vọng | `O(min(a,b))` kỳ vọng nếu kiểm tra trên tập còn lại | Bảng có capacity dư, bucket/metadata, đối tượng phần tử | Tra cứu, thêm/xóa thường xuyên |
-| Dãy đã sắp xếp | `O(log n)` tìm nhị phân | `O(a+b)` bằng hai con trỏ | Vùng mảng liên tiếp, ít metadata | Đọc/quét nhiều; dữ liệu ít thay đổi |
-| Cây cân bằng | `O(log n)` | Có thể duyệt/tra từng phần tử hoặc merge hai iterator đã sắp xếp | Nút, con trỏ, metadata cân bằng | Cần thứ tự và truy vấn khoảng |
-| Bitset trên miền `u` phần tử | `O(1)` theo từ máy | `O(ceil(u/w))` thao tác từ | Gần `u` bit + bit đệm | Miền chỉ số dày đặc, ổn định |
+| Hash set | `O(1)` expected | `O(min(a,b))` expected by checking against the other set | Table with spare capacity, buckets/metadata, element objects | Frequent lookups, insertions/deletions |
+| Sorted sequence | `O(log n)` binary search | `O(a+b)` via two pointers | Contiguous array buffer, low metadata | Heavy reads/scans; rarely changing data |
+| Balanced tree | `O(log n)` | Iterate/look up elements or merge two sorted iterators | Nodes, pointers, balance metadata | Need ordering and range queries |
+| Bitset over universe of `u` elements | `O(1)` word-wise | `O(ceil(u/w))` word operations | Near `u` bits + padding bits | Dense, stable index universe |
 
-Độ phức tạp trong bảng giả định **chi phí xử lý một khóa hoặc một từ máy có độ rộng cố định là hằng số**. Với khóa chuỗi rất dài, việc tính hash hay so sánh khóa còn có chi phí theo độ dài khóa; với số nguyên có độ rộng tùy ý, phép toán bitwise cũng có chi phí theo kích thước biểu diễn.
+Complexities in the table assume **processing one key or one fixed-width machine word is constant-time**. With very long string keys, hashing or comparing keys adds cost proportional to key length; with arbitrary-width integers, bitwise operations also incur cost proportional to representation size.
 
-## 11. Bitset: hợp, giao và tập con bằng phép toán bit
+## 11. Bitset: Union, Intersection, and Subset via Bitwise Operations
 
-Khi miền là các chỉ số `0,1,...,u-1` và `u` không quá lớn, có thể dành **một bit cho mỗi phần tử**:
+When the universe consists of indices `0,1,...,u-1` and `u` is not too large, we can dedicate **one bit per element**:
 
 ```text
-Miền:        7  6  5  4  3  2  1  0
-A = {0,2,5} 0  0  1  0  0  1  0  1   = 00100101
-B = {2,3,5} 0  0  1  0  1  1  0  0   = 00101100
+Universe:     7  6  5  4  3  2  1  0
+A = {0,2,5}   0  0  1  0  0  1  0  1   = 00100101
+B = {2,3,5}   0  0  1  0  1  1  0  0   = 00101100
 ```
 
-Trên các từ có cùng ánh xạ chỉ số:
+On words sharing the same index mapping:
 
-- **Hợp**: phép **OR** (`|`).
-- **Giao**: phép **AND** (`&`).
-- **Hiệu A \ B**: `A & ~B`, có mặt nạ giới hạn miền khi cần.
-- **Hiệu đối xứng**: phép **XOR** (`^`).
-- **Tập con A ⊆ B**: `(A & B) == A` hoặc `(A & ~B) == 0` trong miền được quy định.
+- **Union**: bitwise **OR** (`|`).
+- **Intersection**: bitwise **AND** (`&`).
+- **Difference A \ B**: `A & ~B`, masked to the universe bounds when needed.
+- **Symmetric difference**: bitwise **XOR** (`^`).
+- **Subset A ⊆ B**: `(A & B) == A` or `(A & ~B) == 0` within the defined universe.
 
-Ví dụ dùng số nguyên Python làm bitmask trên miền tám phần tử:
+Example using Python integers as an 8-element bitmask:
 
 ```python
 U_SIZE = 8
@@ -554,7 +554,7 @@ def encode_set(items):
     mask = 0
     for x in items:
         if not 0 <= x < U_SIZE:
-            raise ValueError(f"Phần tử {x} ngoài miền")
+            raise ValueError(f"Element {x} out of range")
         mask |= 1 << x
     return mask
 
@@ -572,17 +572,17 @@ print((A & B) == A)                            # False
 print((encode_set({2, 5}) & B) == encode_set({2, 5}))  # True
 ```
 
-**Tại sao cần `U_MASK`?** Python `int` có độ rộng tùy ý và phép `~` không tạo ra một “từ 8 bit” mà trả về số nguyên theo ngữ nghĩa không giới hạn bit dấu. Khi thực hiện phần bù `~A`, phải giới hạn bằng `U_MASK` nếu muốn **phần bù trong miền 0..7**.
+**Why is `U_MASK` needed?** Python `int` has arbitrary width, and `~` does not produce an "8-bit word" but returns an integer with unlimited sign-bit semantics. When taking complement `~A`, mask with `U_MASK` if you want the **complement within universe 0..7**.
 
-Nếu bitset dài hơn một từ `w` bit, các phép AND/OR/XOR cần áp dụng **theo từng từ tương ứng** và xử lý bit đệm ở từ cuối. Tập con có thể kiểm tra bằng cách xác nhận **không có từ nào chứa bit của A đang tắt ở B**. Mô hình này có chi phí `O(ceil(u/w))` cho phép toán cả dãy và vùng dữ liệu gần `u/8` byte, nhưng có thể lãng phí khi miền cực lớn và các phần tử đang có rất thưa.
+If a bitset spans multiple `w`-bit words, AND/OR/XOR must be applied **word-by-corresponding-word**, handling padding bits in the final word. Subset can be checked by verifying **no word has a bit set in A that is cleared in B**. This model costs `O(ceil(u/w))` for whole-array operations and roughly `u/8` bytes of space, though it can be wasteful when the universe is huge and active elements are very sparse.
 
-**Giới hạn quan trọng:** dùng một số nguyên Python lớn để mô phỏng bitset là một lựa chọn thuật toán, **không chứng minh** mọi phép toán trên số nguyên dài hàng triệu bit đều `O(1)`. Trong cài đặt bitset trên mảng từ cố định, mỗi phép toán từ máy mới có thể được xem là đơn vị `O(1)`.
+**Important limitation:** using a huge Python integer to simulate a bitset is an algorithmic choice, **not proof** that operations on million-bit integers are `O(1)`. Only in a bitset implemented over fixed-width word arrays can each machine-word operation be treated as an `O(1)` unit.
 
-## 12. Kết nối với map: phép tập hợp trên các khóa
+## 12. Connecting with Maps: Set Operations on Keys
 
-**Map/dictionary** lưu các cặp `key → value`, trong đó mỗi khóa xuất hiện tối đa một lần. Tập khóa của map là một **tập hợp**, nhưng map còn lưu **giá trị gắn với từng khóa**.
+A **map/dictionary** stores `key → value` pairs, where each key appears at most once. The set of keys of a map is a **set**, while the map also stores **values attached to each key**.
 
-Ví dụ có hai phiên bản trạng thái công việc:
+For example, two snapshots of task statuses:
 
 ```python
 before = {
@@ -614,13 +614,13 @@ changed_values = {
 print(sorted(changed_values)) # ['api']
 ```
 
-Ở đây phép **giao khóa** xác định những công việc còn tồn tại ở cả hai phiên bản; bước **so sánh giá trị** mới phát hiện công việc `api` đổi từ `pending` sang `done`.
+Here, **key intersection** identifies tasks present in both snapshots; the **value comparison** step then detects that task `api` changed from `pending` to `done`.
 
-### 12.1. Hợp khóa không định nghĩa quy tắc hợp giá trị
+### 12.1. Key Union Does Not Define Value Merging Rules
 
-Nếu hai map chứa cùng khóa `"api"` nhưng **giá trị khác nhau**, chỉ viết “hợp hai tập khóa” chưa đủ để biết giá trị nào được giữ.
+If two maps share key `"api"` with **different values**, writing "union of two key sets" does not specify which value should be kept.
 
-Trong Python 3.9+, toán tử `dict | dict` thực hiện phép **gộp ánh xạ**, thường lấy giá trị ở **toán hạng bên phải** khi khóa trùng:
+In Python 3.9+, `dict | dict` performs a **mapping merge**, normally taking the value from the **right-hand operand** on duplicate keys:
 
 ```python
 left = {"x": 1, "shared": "old"}
@@ -631,11 +631,11 @@ print(merged)
 # {'x': 1, 'shared': 'new', 'y': 2}
 ```
 
-Đây **không phải** phép hợp tập hợp đơn thuần trên các cặp `(key,value)`. Ở ứng dụng thật, chính sách xử lý khóa trùng có thể là ưu tiên bản mới, ưu tiên bản cũ, từ chối xung đột hoặc kết hợp giá trị theo quy tắc riêng.
+This is **not** a plain set union over `(key,value)` pairs. In real applications, duplicate-key resolution policies may prefer the newer version, prefer the older version, reject conflicts, or combine values by custom rules.
 
-### 12.2. Quan hệ tập con trên khóa và yêu cầu nghiệp vụ
+### 12.2. Subset Relation on Keys and Business Requirements
 
-Giả sử một hàm cần các khóa `required_keys`. Điều kiện **đủ trường** là:
+Suppose a function requires keys `required_keys`. The **sufficient fields** check is:
 
 ```python
 required_keys = {"id", "timestamp"}
@@ -646,13 +646,13 @@ missing = required_keys.difference(payload.keys())
 print(missing)                         # set()
 ```
 
-Điều kiện này **chỉ** xác nhận khóa tồn tại, không kiểm tra kiểu hoặc giá trị hợp lệ. Nếu `timestamp` phải là số không âm, vẫn cần bước validate độc lập. Sự khác biệt giữa **map key set** và **map values** rất quan trọng trong xử lý dữ liệu.
+This condition **only** verifies that keys exist, not types or valid values. If `timestamp` must be non-negative, an independent validation step is still needed. The distinction between **map key set** and **map values** is crucial in data processing.
 
-## 13. Tình huống ứng dụng
+## 13. Application Scenarios
 
-### 13.1. Kiểm tra quyền truy cập
+### 13.1. Access Permission Checking
 
-Cho `required` là tập quyền một thao tác cần và `granted` là tập quyền tài khoản đang có:
+Let `required` be the permissions an operation needs and `granted` be the permissions the account holds:
 
 ```python
 required = {"read", "export"}
@@ -662,13 +662,13 @@ allowed = required.issubset(granted)
 print(allowed)                 # True
 ```
 
-**Bất biến nghiệp vụ:** chỉ cho phép khi **mọi quyền bắt buộc** đều thuộc tập quyền được cấp. Dùng giao không rỗng (`required & granted`) sẽ sai nếu chỉ có **một** trong nhiều quyền cần thiết.
+**Domain invariant:** allow only when **every required permission** belongs to the granted permission set. Checking for non-empty intersection (`required & granted`) is wrong if the user holds only **one** of several required permissions.
 
-Nếu `required = ∅`, điều kiện tập con là đúng về toán học. Hệ thống bảo mật có thể còn các điều kiện khác như xác thực, trạng thái tài khoản, tài nguyên hoặc chính sách từ chối mặc định; tập con chỉ mô hình hóa **một phần** của quyết định.
+If `required = ∅`, the subset condition is mathematically true. Security systems may also enforce other conditions such as authentication, account status, resource ownership, or default-deny policies; subset checks model **only one part** of the decision.
 
-### 13.2. Bạn chung và hàng xóm chung trong đồ thị
+### 13.2. Mutual Friends and Common Neighbors in Graphs
 
-Một đồ thị vô hướng có thể lưu danh sách kề của mỗi đỉnh bằng set nếu cần tra cứu cạnh nhanh. **Giao hai tập láng giềng** là các đỉnh kề với cả hai đỉnh:
+An undirected graph can store each vertex's adjacency list as a set if fast edge lookup is needed. **The intersection of two neighbor sets** gives vertices adjacent to both vertices:
 
 ```python
 neighbors = {
@@ -686,11 +686,11 @@ is_neighbor = "C" in neighbors["A"]
 print(is_neighbor)             # True
 ```
 
-Nếu đồ thị được lưu bằng **list hàng xóm**, giao hai danh sách không tự trở thành phép giao tập hợp trừ khi chuyển sang set hoặc dùng thuật toán phù hợp. Chuyển từng list sang set có chi phí thời gian và bộ nhớ; lựa chọn phải dựa trên **tần suất truy vấn hàng xóm chung**, khả năng trùng cạnh và yêu cầu về thứ tự.
+If the graph is stored using **neighbor lists**, intersecting two lists does not automatically behave like set intersection unless converted to sets or handled by a suitable algorithm. Converting each list to a set has time and memory cost; the choice must depend on **common-neighbor query frequency**, duplicate-edge possibility, and ordering needs.
 
-### 13.3. Phát hiện bản ghi thêm, xóa khi đồng bộ
+### 13.3. Detecting Added and Removed Records During Sync
 
-Hai tập ID `snapshot_before` và `snapshot_after` cho phép:
+Two ID sets `snapshot_before` and `snapshot_after` enable:
 
 ```python
 snapshot_before = {11, 12, 15}
@@ -705,29 +705,29 @@ print(sorted(removed_ids))      # [11]
 print(sorted(kept_ids))         # [12, 15]
 ```
 
-Để phát hiện sửa nội dung **ID vẫn tồn tại**, phải đối chiếu thêm map `id → record`, hash nội dung hoặc phiên bản dữ liệu. Chỉ có tập ID không đủ nhận biết thay đổi bên trong bản ghi.
+To detect content edits for **IDs that still exist**, you must compare `id → record` maps, content hashes, or record versions. Having only ID sets is insufficient to detect internal record changes.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-### 14.1. Nhầm phép giao với kiểm tra đủ mọi phần tử
+### 14.1. Confusing Intersection with Checking All Required Elements
 
-`required & granted` chỉ liệt kê quyền **trùng nhau**. Nếu kết quả không rỗng, điều đó chứng minh tồn tại **ít nhất một** quyền chung, không chứng minh mọi quyền bắt buộc đều được cấp. Dùng `required <= granted`.
+`required & granted` only lists **overlapping** permissions. If the result is non-empty, it proves **at least one** common permission exists, not that all required permissions are granted. Use `required <= granted`.
 
-### 14.2. Nhầm tập con với tập con thực sự
+### 14.2. Confusing Subset with Proper Subset
 
-`A <= A` luôn đúng. `A < A` luôn sai. Không dùng `<` nếu bài toán cho phép hai tập bằng nhau.
+`A <= A` is always true. `A < A` is always false. Do not use `<` if the problem permits the two sets to be equal.
 
-### 14.3. Đổi thứ tự toán hạng của hiệu
+### 14.3. Swapping Operands of Difference
 
-`A - B` và `B - A` thường khác nhau. Khi đối chiếu hai phiên bản, ghi tên biến rõ `added`, `removed` và kiểm tra chiều trừ bằng ví dụ nhỏ.
+`A - B` and `B - A` generally differ. When comparing two versions, name variables clearly as `added`, `removed` and verify subtraction direction with a small example.
 
-### 14.4. Đếm phần tử trùng như trong multiset
+### 14.4. Counting Duplicates as in a Multiset
 
-`set([1,1,2])` chỉ có hai phần tử. Nếu bài toán tính **số lần** học viên tham dự hoặc số hàng có cùng ID, hãy dùng map tần suất/`collections.Counter` thay vì bỏ trùng bằng set.
+`set([1,1,2])` has only two elements. If the problem counts **how many times** a student attended or how many rows share an ID, use a frequency map/`collections.Counter` instead of deduplicating with a set.
 
-### 14.5. Đưa phần tử không hashable vào Python `set`
+### 14.5. Putting Unhashable Elements into a Python `set`
 
-`list` và `dict` khả biến không thể làm phần tử `set` thông thường. Một tuple chỉ hashable nếu các phần tử bên trong nó phù hợp.
+Mutable `list` and `dict` cannot serve as standard `set` elements. A tuple is hashable only if its inner elements are hashable as well.
 
 ```python
 ok = {(1, "A"), (2, "B")}
@@ -736,11 +736,11 @@ print(len(ok))               # 2
 # bad = {[1, 2]}             # TypeError: unhashable type: 'list'
 ```
 
-Khóa hoặc phần tử của hash set không nên thay đổi theo cách làm thay đổi **hash/equality** trong thời gian chúng đang nằm trong cấu trúc. Nếu không, bất biến tra cứu có thể bị phá vỡ.
+Keys or elements of a hash set must not be mutated in a way that alters **hash/equality** while inside the structure. Otherwise, lookup invariants can break.
 
-### 14.6. Thay đổi set ngay trong khi duyệt nó
+### 14.6. Modifying a Set While Iterating Over It
 
-Sửa kích thước một `set` Python trong vòng lặp trực tiếp có thể phát sinh `RuntimeError`. Nếu cần lọc, hãy tạo một tập mới hoặc duyệt trên snapshot:
+Changing the size of a Python `set` inside a direct loop can raise `RuntimeError`. To filter, build a new set or iterate over a snapshot:
 
 ```python
 items = {1, 2, 3, 4, 5}
@@ -748,33 +748,33 @@ items = {x for x in items if x % 2 == 0}
 print(sorted(items))        # [2, 4]
 ```
 
-### 14.7. Dựa vào thứ tự in của `set`
+### 14.7. Relying on the Print Order of a `set`
 
-Set không phải một dãy có thứ tự theo hợp đồng của Python. Không kiểm thử bằng cách so chuỗi in ra của set nếu thứ tự không có ý nghĩa. Dùng so sánh tập trực tiếp hoặc `sorted(...)` cho phần tử so sánh được.
+A set is not an ordered sequence under Python's contract. Do not write tests comparing the string representation of a set when order is meaningless. Use direct set comparison or `sorted(...)` for comparable elements.
 
-### 14.8. Lẫn lộn phép tập hợp với phép trên map
+### 14.8. Confusing Set Operations with Map Operations
 
-`set(map_a) | set(map_b)` chỉ hợp **các khóa**. Nó không quyết định giá trị nào thắng khi khóa trùng. Đừng dùng kết quả khóa để suy ra bản ghi nào đã đổi nội dung.
+`set(map_a) | set(map_b)` only takes the union of **keys**. It does not decide which value wins when keys collide. Do not use key results alone to infer which records changed content.
 
-### 14.9. Không xác định miền khi lấy phần bù
+### 14.9. Omitting the Universe When Taking a Complement
 
-“Không thuộc tập A” phải hiểu trong **miền U** đã xác định: `U - A`. Trong bitset độ dài hữu hạn, cần giới hạn phép NOT để không tạo các bit ngoài miền.
+"Not in set A" must be understood within a defined **universe U**: `U - A`. In finite-length bitsets, mask bitwise NOT so bits outside the universe are not set.
 
-### 14.10. Khẳng định thao tác trên hash set luôn `O(1)`
+### 14.10. Claiming Hash Set Operations Are Always `O(1)`
 
-`O(1)` là chi phí **kỳ vọng** trong mô hình hash tốt và mức tải thích hợp. Xử lý khóa dài, va chạm hoặc đối thủ cố ý tạo đầu vào xấu có thể làm chi phí lớn hơn. Đo thực tế và xem yêu cầu trường hợp xấu trước khi chọn.
+`O(1)` is an **expected** cost under good hashing and appropriate load factors. Processing long keys, collisions, or adversarial inputs can yield higher costs. Measure empirically and review worst-case requirements before choosing.
 
-## 15. Kiểm thử và xác nhận các bất biến
+## 15. Testing and Verifying Invariants
 
-Các phép toán tập hợp có nhiều **tính chất đại số** có thể dùng làm kiểm thử thuộc tính (*property-based testing*):
+Set operations have many **algebraic properties** usable for property-based testing:
 
-1. `A | B == B | A` và `A & B == B & A`.
+1. `A | B == B | A` and `A & B == B & A`.
 2. `A | A == A`; `A & A == A`.
 3. `A - A == set()`.
 4. `(A - B).isdisjoint(B)`.
-5. `(A & B) <= A` và `(A & B) <= B`.
+5. `(A & B) <= A` and `(A & B) <= B`.
 6. `(A - B) | (A & B) == A`.
-7. `A <= B` khi và chỉ khi `not (A - B)`.
+7. `A <= B` if and only if `not (A - B)`.
 8. `len(A | B) == len(A) + len(B) - len(A & B)`.
 
 ```python
@@ -796,54 +796,54 @@ check_set_laws({1}, set())
 check_set_laws({1, 2}, {1, 2})
 ```
 
-**Trường hợp biên nên thử:** hai tập rỗng; một tập rỗng; hai tập bằng nhau; hai tập rời nhau; một tập con thực sự; tập có phần tử trùng ở **đầu vào trước khi chuyển thành set**; và khóa có cùng hash nhưng khác giá trị nếu tự cài bảng băm.
+**Edge cases to test:** two empty sets; one empty set; two equal sets; two disjoint sets; a proper subset; inputs containing **duplicates before converting to a set**; and keys with identical hashes yet different values if implementing a hash table yourself.
 
-Nếu tự cài hash set, ngoài các tính chất trên còn phải kiểm tra **bất biến xử lý va chạm**, xóa/đánh dấu ô trống, resize, số phần tử và tính nhất quán giữa hàm hash với equality.
+If implementing a hash set yourself, beyond these laws you must also test **collision-handling invariants**, deletion/slot marking, resizing, element count, and consistency between the hash function and equality.
 
-## 16. Quy trình lựa chọn cách biểu diễn
+## 16. Representation Selection Process
 
-Khi gặp bài toán cần hợp, giao, hiệu hoặc kiểm tra tập con:
+When encountering a problem needing union, intersection, difference, or subset checks:
 
-1. **Xác định ngữ nghĩa:** cần phần tử duy nhất hay cần cả số lần xuất hiện? Nếu cần tần suất, dùng multiset/map đếm.
-2. **Xác định miền:** khóa là ID liên tiếp trong miền nhỏ, chuỗi hay đối tượng? Có cần thứ tự hay truy vấn khoảng?
-3. **Xác định thao tác chủ đạo:** kiểm tra thành viên, giao hai tập lớn, xác định ID mới/xóa, hay liên tục thêm/xóa phần tử?
-4. **Xác định mức độc lập và khả biến:** có cần snapshot, có khóa/đối tượng bị sửa, có dùng lại dữ liệu giữa nhiều thành phần không?
-5. **Ước lượng độ phức tạp:** theo `a`, `b`, số lượng truy vấn, chi phí hash/so sánh và miền `u` nếu dùng bitset.
-6. **Tính bộ nhớ thực:** bảng băm có capacity dự phòng, cây có node, bitset có bit đệm; kết quả giao/hợp/hiệu cũng cần chỗ nếu xây tập mới.
-7. **Dùng các luật đại số để kiểm thử:** đặc biệt các trường hợp `∅`, hai tập bằng nhau, tập con thực sự và hai tập rời nhau.
+1. **Determine semantics:** do you need unique elements or occurrence counts as well? If counts are needed, use a multiset/count map.
+2. **Determine domain:** are keys contiguous IDs in a small universe, strings, or objects? Are ordering or range queries required?
+3. **Identify dominant operations:** membership checks, intersecting two large sets, finding added/deleted IDs, or continuous insertions/deletions?
+4. **Determine independence and mutability:** are snapshots needed, can keys/objects mutate, is data shared across components?
+5. **Estimate complexity:** in terms of `a`, `b`, query count, hash/comparison costs, and universe `u` if using a bitset.
+6. **Account for actual memory:** hash tables have spare capacity, trees have nodes, bitsets have padding bits; union/intersection/difference results also need space if constructing a new set.
+7. **Use algebraic laws for testing:** especially `∅`, equal sets, proper subsets, and disjoint sets.
 
-Một **hash set** thường thuận tiện khi dữ liệu phân biệt, thêm/xóa nhiều và tra cứu kỳ vọng nhanh. **Dãy đã sắp xếp** phù hợp khi dữ liệu ít đổi và cần quét/giao theo thứ tự. **Cây cân bằng** phù hợp khi có yêu cầu thứ tự hay truy vấn khoảng. **Bitset** phù hợp với miền dày đặc, cố định và các phép toán hàng loạt. Không có cấu trúc tốt nhất cho mọi dữ liệu.
+A **hash set** is usually convenient when data is distinct, additions/deletions are frequent, and fast expected lookups matter. A **sorted sequence** suits rarely changing data needing ordered scans/intersections. A **balanced tree** suits ordering or range-query requirements. A **bitset** suits dense, fixed universes and bulk bitwise operations. No single structure is best for all data.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Bài 1 — Tính bằng tay.** Cho `A = {2,4,5,7}`, `B = {1,4,6,7}`. Tính `A ∪ B`, `A ∩ B`, `A \ B`, `B \ A` và `A △ B`. Kiểm chứng công thức `|A∪B|`.
+**Exercise 1 — Manual computation.** Given `A = {2,4,5,7}`, `B = {1,4,6,7}`. Compute `A ∪ B`, `A ∩ B`, `A \ B`, `B \ A`, and `A △ B`. Verify the `|A∪B|` formula.
 
-**Bài 2 — Tập con hay không?** Cho `C = {2,5}`, `A = {2,4,5,7}` và `E = ∅`. Các mệnh đề `C ⊆ A`, `C ⊂ A`, `A ⊂ A`, `E ⊆ C` và `E ⊂ E` đúng hay sai?
+**Exercise 2 — Subset or not?** Given `C = {2,5}`, `A = {2,4,5,7}`, and `E = ∅`. Are `C ⊆ A`, `C ⊂ A`, `A ⊂ A`, `E ⊆ C`, and `E ⊂ E` true or false?
 
-**Bài 3 — Phản ví dụ.** Hãy tìm hai tập hữu hạn có `|A| < |B|` nhưng `A ⊆ B` **sai**. Từ đó giải thích vì sao chỉ so kích thước không đủ để kiểm tra tập con.
+**Exercise 3 — Counterexample.** Find two finite sets with `|A| < |B|` yet `A ⊆ B` is **false**. Explain why comparing sizes alone is insufficient for subset checking.
 
-**Bài 4 — Phát hiện thay đổi.** Bản trước có các ID `{10,11,15,20}`, bản mới có `{11,20,21}`. Xác định ID thêm, ID xóa và ID chung. Có thể biết ID `11` đã đổi giá trị chỉ từ hai tập ID không?
+**Exercise 4 — Change detection.** The prior snapshot has IDs `{10,11,15,20}`, and the new snapshot has `{11,20,21}`. Determine added IDs, removed IDs, and common IDs. Can you tell whether ID `11` changed value from the two ID sets alone?
 
-**Bài 5 — Python API.** Dùng `set` và các toán tử để kiểm tra một tập quyền `required = {"read", "write"}` có phải tập con của `granted = {"read", "export"}` không. In danh sách quyền còn thiếu theo thứ tự từ điển.
+**Exercise 5 — Python API.** Use `set` and operators to check whether `required = {"read", "write"}` is a subset of `granted = {"read", "export"}`. Print the list of missing permissions in lexicographical order.
 
-**Bài 6 — Tập có thứ tự.** Hai dãy tăng dần không trùng là `[1,3,5,8]` và `[2,3,6,8]`. Dùng hai con trỏ tính giao và giải thích vì sao mỗi con trỏ chỉ tăng, không giảm.
+**Exercise 6 — Ordered sets.** Two strictly ascending duplicate-free sequences are `[1,3,5,8]` and `[2,3,6,8]`. Use two pointers to compute the intersection and explain why each pointer only advances and never moves backward.
 
-**Bài 7 — Bitset.** Với miền `U = {0,1,...,7}`, `A = {0,2,5}` và `B = {2,3,5}`, mã hóa bằng bitmask 8 bit. Tính mask của hợp, giao và hiệu A \ B.
+**Exercise 7 — Bitset.** With universe `U = {0,1,...,7}`, `A = {0,2,5}`, and `B = {2,3,5}`, encode as 8-bit bitmasks. Compute masks for union, intersection, and difference A \ B.
 
-**Bài 8 — Chi phí.** Nếu A có 1.000 phần tử và B có 1.000.000 phần tử trong hash set, cách nào thường hiệu quả để tính giao? Tại sao nên duyệt tập nhỏ hơn?
+**Exercise 8 — Cost.** If A has 1,000 elements and B has 1,000,000 elements in hash sets, what is an efficient way to compute the intersection? Why iterate over the smaller set?
 
-**Bài 9 — Map.** Hai map có cùng khóa `"user-1"` nhưng giá trị khác nhau. Việc lấy giao tập khóa trả lời điều gì và **không** trả lời điều gì? Hãy đề xuất cách phát hiện trường hợp giá trị thay đổi.
+**Exercise 9 — Map.** Two maps share key `"user-1"` with different values. What does intersecting their key sets answer, and what does it **not** answer? Propose how to detect cases where values changed.
 
-**Bài 10 — Chọn cấu trúc.** Xét hai ứng dụng: (a) xử lý tập các đỉnh có ID liên tiếp từ 0 tới 10.000.000, cần giao rất nhiều tập trạng thái; (b) lưu vài nghìn ID nằm rải rác trên miền vài tỷ ID. Hãy so sánh bitset và hash set theo chi phí bộ nhớ và thao tác.
+**Exercise 10 — Choosing a structure.** Consider two applications: (a) processing vertex sets with contiguous IDs from 0 to 10,000,000 with heavy intersection of state sets; (b) storing a few thousand IDs scattered across a universe of several billion IDs. Compare bitset and hash set in memory and operation cost.
 
-### Gợi ý đối chiếu
+### Reference Hints
 
-- **Bài 1:** `A∪B = {1,2,4,5,6,7}`, `A∩B = {4,7}`, `A\B = {2,5}`, `B\A = {1,6}`, `A△B = {1,2,5,6}`. `|A∪B| = 4+4-2 = 6`.
-- **Bài 2:** đúng, đúng, sai, đúng, sai.
-- **Bài 4:** thêm `{21}`, xóa `{10,15}`, chung `{11,20}`; không đủ thông tin để biết giá trị của `11` có đổi hay không.
-- **Bài 5:** không đủ quyền; tập quyền thiếu là `{"write"}`.
-- **Bài 7:** `A = 0b00100101`, `B = 0b00101100`, hợp `0b00101101`, giao `0b00100100`, hiệu A \ B `0b00000001`.
+- **Exercise 1:** `A∪B = {1,2,4,5,6,7}`, `A∩B = {4,7}`, `A\B = {2,5}`, `B\A = {1,6}`, `A△B = {1,2,5,6}`. `|A∪B| = 4+4-2 = 6`.
+- **Exercise 2:** true, true, false, true, false.
+- **Exercise 4:** added `{21}`, removed `{10,15}`, common `{11,20}`; not enough information to know whether `11`'s value changed.
+- **Exercise 5:** insufficient permissions; missing permission set is `{"write"}`.
+- **Exercise 7:** `A = 0b00100101`, `B = 0b00101100`, union `0b00101101`, intersection `0b00100100`, difference A \ B `0b00000001`.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Hợp** `A ∪ B` lấy phần tử thuộc **ít nhất một** tập; **giao** `A ∩ B` lấy phần tử thuộc **cả hai**; **hiệu** `A \ B` lấy phần tử thuộc A **nhưng không** thuộc B; **tập con** `A ⊆ B` nghĩa là **mọi phần tử A đều nằm trong B**. Quan hệ tập con **cho phép bằng nhau**, còn tập con thực sự thì không. Khi lập trình, `set` mang ngữ nghĩa **không trùng phần tử**, `map` mang thêm **giá trị theo khóa**, nên phép tập hợp trên khóa không tự giải quyết xung đột giá trị. Thời gian và bộ nhớ của các phép toán phụ thuộc vào **hash set, dãy sắp xếp, cây cân bằng hay bitset**; hãy chọn cách biểu diễn theo bất biến, loại truy vấn và đặc điểm miền dữ liệu.
+**Union** `A ∪ B` takes elements in **at least one** set; **intersection** `A ∩ B` takes elements in **both**; **difference** `A \ B` takes elements in A **but not** in B; **subset** `A ⊆ B` means **every element of A lies in B**. Subset **permits equality**, whereas proper subset does not. In programming, `set` carries **duplicate-free element** semantics and `map` adds **values per key**, so set operations on keys do not automatically resolve value conflicts. Time and space of operations depend on **hash set, sorted sequence, balanced tree, or bitset**; select the representation based on invariants, query types, and domain characteristics.

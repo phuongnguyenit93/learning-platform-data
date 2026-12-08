@@ -1,36 +1,36 @@
-# Maven Home, thư mục người dùng và các vị trí cấu hình
+# Maven Home, User Directory, and Configuration Locations
 
-Khi một dự án Maven chạy được trên máy A nhưng không chạy được trên máy B, nguyên nhân thường nằm ở **Maven được khởi chạy từ đâu**, **Maven đang đọc cấu hình của người dùng nào** hoặc **cấu hình nào được áp dụng cho dự án**. Ba vị trí dễ nhầm nhất là thư mục cài Maven (Maven Home), thư mục riêng của người dùng (thường là `~/.m2`) và thư mục `.mvn` nằm trong dự án.
+When a Maven project runs on machine A but fails on machine B, the cause often lies in **where Maven is launched from**, **which user's configuration Maven is reading**, or **which configuration applies to the project**. The three most commonly confused locations are the Maven installation directory (Maven Home), the user-specific directory (usually `~/.m2`), and the `.mvn` directory inside the project.
 
-Bài này tập trung vào cách nhận diện từng vị trí, vai trò của các tệp cấu hình, cách Maven sử dụng chúng và cách kiểm tra đường dẫn thực tế. Ví dụ chủ yếu áp dụng cho Maven 3.9.x; những điểm khác ở Maven 4 được nêu riêng.
+This article focuses on identifying each location, the roles of configuration files, how Maven uses them, and how to inspect the actual paths. Examples mainly apply to Maven 3.9.x; differences in Maven 4 are noted separately.
 
-## 1. Ba phạm vi cấu hình cần phân biệt
+## 1. Three Configuration Scopes to Distinguish
 
-| Phạm vi | Vị trí điển hình | Vai trò |
+| Scope | Typical location | Role |
 | --- | --- | --- |
-| **Installation / Maven Home** | `/opt/apache-maven-3.9.x` hoặc `C:\tools\apache-maven-3.9.x` | Nơi chứa chương trình Maven, script `bin/mvn`, thư viện và cấu hình **global** trong `conf/settings.xml`. |
-| **User / User Home** | `${user.home}/.m2`, thường là `~/.m2` | Cấu hình riêng của người chạy Maven, như `settings.xml`, `toolchains.xml`, và bộ nhớ đệm dependency trong `repository/`. |
-| **Project** | `pom.xml` và `.mvn/` dưới thư mục gốc dự án | Khai báo dự án và các tùy chọn chạy Maven có thể chia sẻ trong Git; thư mục `.mvn/wrapper/` lưu cấu hình Maven Wrapper. |
+| **Installation / Maven Home** | `/opt/apache-maven-3.9.x` or `C:\tools\apache-maven-3.9.x` | Holds the Maven program, `bin/mvn` scripts, libraries, and **global** configuration in `conf/settings.xml`. |
+| **User / User Home** | `${user.home}/.m2`, typically `~/.m2` | Per-user configuration such as `settings.xml`, `toolchains.xml`, and the dependency cache in `repository/`. |
+| **Project** | `pom.xml` and `.mvn/` under the project root | Project definition and Maven invocation options shareable via Git; `.mvn/wrapper/` stores Maven Wrapper configuration. |
 
-Một máy có thể cài **nhiều bản Maven**, nhiều người dùng trên máy có **nhiều thư mục `.m2` khác nhau**, còn mỗi repository Git có thể có `.mvn` riêng. Đây là ba khái niệm độc lập.
+One machine can have **multiple Maven installations**, multiple OS users on the machine have **separate `.m2` directories**, and each Git repository can have its own `.mvn`. These are three independent concepts.
 
-Sơ đồ ví dụ:
+Example layout:
 
 ```text
-/opt/apache-maven-3.9.x/            <- Maven Home (bản Maven đã cài)
+/opt/apache-maven-3.9.x/            <- Maven Home (installed Maven distribution)
 ├── bin/mvn
 ├── conf/settings.xml               <- global settings
 └── lib/
 
 /home/lan/.m2/                       <- User Maven directory
-├── settings.xml                    <- user settings (nếu có)
-├── toolchains.xml                  <- mô tả JDK/toolchain (nếu có)
-└── repository/                     <- local repository mặc định
+├── settings.xml                    <- user settings (if present)
+├── toolchains.xml                  <- JDK/toolchain descriptors (if present)
+└── repository/                     <- default local repository
 
 /home/lan/work/demo-app/             <- Project
 ├── pom.xml
-├── mvnw                            <- wrapper script cho Linux/macOS
-├── mvnw.cmd                        <- wrapper script cho Windows
+├── mvnw                            <- wrapper script for Linux/macOS
+├── mvnw.cmd                        <- wrapper script for Windows
 └── .mvn/
     ├── maven.config
     ├── jvm.config
@@ -38,78 +38,78 @@ Sơ đồ ví dụ:
     └── wrapper/maven-wrapper.properties
 ```
 
-Các tệp tùy chọn trong sơ đồ không nhất thiết xuất hiện ở mọi dự án. Maven vẫn chạy được nếu không có `~/.m2/settings.xml` hoặc thư mục `.mvn`.
+Optional files in the diagram do not necessarily exist in every project. Maven still runs without `~/.m2/settings.xml` or a `.mvn` directory.
 
-## 2. Maven Home: thư mục cài đặt Maven
+## 2. Maven Home: The Maven Installation Directory
 
-**Maven Home** là thư mục gốc của một bản phân phối Apache Maven. Ví dụ, nếu giải nén Maven vào `C:\tools\apache-maven-3.9.x` thì script khởi chạy thường nằm tại `C:\tools\apache-maven-3.9.x\bin\mvn.cmd`, còn cấu hình toàn cục ở `C:\tools\apache-maven-3.9.x\conf\settings.xml`.
+**Maven Home** is the root directory of an Apache Maven distribution. For example, if Maven is extracted into `C:\tools\apache-maven-3.9.x`, the launcher script is usually at `C:\tools\apache-maven-3.9.x\bin\mvn.cmd`, and the global configuration is at `C:\tools\apache-maven-3.9.x\conf\settings.xml`.
 
-Các thành phần thường gặp:
+Common components:
 
-- `bin/`: chương trình/script `mvn`, `mvn.cmd` và các script hỗ trợ.
-- `conf/settings.xml`: **global settings**, mặc định ở cấp bản cài Maven.
-- `lib/`, `boot/`: các thư viện Maven cần để vận hành. Không chỉnh sửa tùy tiện.
-- `maven.home`: thuộc tính hệ thống Maven dùng để chỉ thư mục cài thực sự trong phiên chạy.
+- `bin/`: `mvn`, `mvn.cmd`, and helper scripts.
+- `conf/settings.xml`: **global settings**, scoped to the Maven installation by default.
+- `lib/`, `boot/`: libraries Maven needs to operate. Do not modify arbitrarily.
+- `maven.home`: Maven system property referring to the actual installation directory in the running session.
 
-### Xác định Maven thực sự đang chạy
+### Identifying Which Maven Is Actually Running
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 command -v mvn
 mvn -version
 ```
 
-Trên Windows PowerShell:
+In Windows PowerShell:
 
 ```powershell
 Get-Command mvn
 mvn -version
 ```
 
-Trên Windows Command Prompt:
+In Windows Command Prompt:
 
 ```bat
 where mvn
 mvn -version
 ```
 
-Trong kết quả `mvn -version`, tìm dòng **Maven home:** để biết thư mục của phiên Maven đang chạy; đồng thời xem các dòng **Java version** và **Java home** để biết JVM được sử dụng. Đường dẫn và phiên bản hiển thị phụ thuộc máy, vì vậy không nên ghi nhớ một kết quả mẫu cố định.
+In the `mvn -version` output, look for the **Maven home:** line to find the directory of the running Maven instance; also inspect **Java version** and **Java home** to see the JVM in use. Displayed paths and versions depend on the machine, so do not memorize a fixed sample output.
 
-Biến môi trường `MAVEN_HOME` thường được các script hoặc IDE dùng để tham chiếu nơi cài Maven. `M2_HOME` có thể xuất hiện trong hướng dẫn cũ, nhưng không nên xem nó là điều kiện bắt buộc cho mọi bản Maven hiện đại. `PATH` quyết định lệnh `mvn` nào được shell tìm thấy trước; vì thế việc đặt `MAVEN_HOME` đúng **chưa bảo đảm** đang thực thi bản Maven mong muốn. Luôn kiểm tra bằng `mvn -version`.
+The `MAVEN_HOME` environment variable is often used by scripts or IDEs to reference the Maven installation path. `M2_HOME` may appear in older guides, though it should not be treated as mandatory for all modern Maven versions. `PATH` determines which `mvn` command the shell finds first; thus setting `MAVEN_HOME` properly **does not guarantee** the intended Maven version is executed. Always verify with `mvn -version`.
 
-**Phân biệt với JDK:** `JAVA_HOME` trỏ tới JDK, trong khi Maven Home trỏ tới bản cài Maven. Chúng phục vụ hai mục đích khác nhau. Nếu sử dụng Maven Wrapper (`./mvnw` hoặc `mvnw.cmd`), dự án có thể khởi chạy một bản Maven riêng do Wrapper tải về, không nhất thiết là bản được tìm thấy bằng `mvn` trên `PATH`.
+**Distinguish from JDK:** `JAVA_HOME` points to the JDK, whereas Maven Home points to the Maven installation. They serve two different purposes. If using Maven Wrapper (`./mvnw` or `mvnw.cmd`), the project may launch a separate Maven distribution downloaded by the Wrapper, not necessarily the one found by `mvn` on `PATH`.
 
-## 3. Thư mục người dùng: `${user.home}/.m2`
+## 3. User Directory: `${user.home}/.m2`
 
-`user.home` là thuộc tính hệ thống Java chỉ thư mục home của tài khoản đang chạy Maven. Giá trị này thường tương ứng với:
+`user.home` is a Java system property indicating the home directory of the account running Maven. This value typically corresponds to:
 
-| Hệ điều hành | Vị trí thường gặp |
+| Operating System | Typical location |
 | --- | --- |
-| Linux | `/home/ten-nguoi-dung/.m2` |
-| macOS | `/Users/ten-nguoi-dung/.m2` |
-| Windows | `C:\Users\ten-nguoi-dung\.m2`, thường tương đương `%USERPROFILE%\.m2` |
+| Linux | `/home/username/.m2` |
+| macOS | `/Users/username/.m2` |
+| Windows | `C:\Users\username\.m2`, usually equivalent to `%USERPROFILE%\.m2` |
 
-Đây là **giá trị mặc định**, không phải đường dẫn cứng cho mọi máy. Máy CI, container, tiến trình chạy bằng tài khoản dịch vụ hoặc cấu hình JVM đặc biệt có thể dùng home khác tài khoản bạn đang đăng nhập. Ký hiệu `~` là cách shell biểu diễn home; trong cấu hình Maven/XML nên dùng đúng cú pháp thuộc tính `${user.home}` hoặc đường dẫn tuyệt đối khi cần.
+These are **defaults**, not hardcoded paths for every machine. CI runners, containers, processes running under service accounts, or custom JVM settings may use a different home than your interactive login account. `~` is shell shorthand for home; inside Maven/XML configuration, use the proper `${user.home}` property syntax or an absolute path when needed.
 
-Bên trong `.m2`, những mục quan trọng nhất là:
+Inside `.m2`, the most important entries are:
 
-- `settings.xml`: cấu hình riêng của người dùng, ví dụ mirror, proxy, repository, profile, thông tin xác thực.
-- `repository/`: **local repository** mặc định, nơi Maven lưu artifact đã tải và artifact được cài bằng các goal như `install`; đây không phải thư mục mã nguồn dự án.
-- `toolchains.xml`: mô tả các JDK/công cụ được plugin chọn khi build, để có thể dùng JDK biên dịch khác với JDK đang chạy Maven.
-- `wrapper/dists/`: vị trí Maven Wrapper thường lưu các bản phân phối Maven đã tải về (có thể thay đổi theo cấu hình Wrapper).
+- `settings.xml`: user-specific configuration, such as mirrors, proxies, repositories, profiles, and credentials.
+- `repository/`: default **local repository**, where Maven caches downloaded artifacts and stores artifacts installed by goals like `install`; this is not the project source directory.
+- `toolchains.xml`: describes JDKs/tools selectable by plugins during builds so compilation can use a different JDK than the one running Maven.
+- `wrapper/dists/`: location where Maven Wrapper typically stores downloaded Maven distributions (configurable via Wrapper settings).
 
-Không phải tất cả các tệp/thư mục đều tồn tại ngay sau khi cài Maven. `settings.xml` là tệp **tùy chọn**; nếu vắng mặt, Maven dùng cấu hình mặc định và các nguồn cấu hình khác.
+Not all of these files/directories exist immediately after installing Maven. `settings.xml` is **optional**; if absent, Maven uses defaults and other configuration sources.
 
-### Local repository không phải Maven Home
+### Local Repository Is Not Maven Home
 
-Mặc định local repository ở:
+By default, the local repository is located at:
 
 ```text
 ${user.home}/.m2/repository
 ```
 
-Ví dụ dependency `org.slf4j:slf4j-api:2.0.17` có thể được lưu theo cấu trúc nhóm/tên/phiên bản:
+For example, dependency `org.slf4j:slf4j-api:2.0.17` may be stored following the group/artifact/version layout:
 
 ```text
 .m2/repository/org/slf4j/slf4j-api/2.0.17/
@@ -118,9 +118,9 @@ Ví dụ dependency `org.slf4j:slf4j-api:2.0.17` có thể được lưu theo c�
     ...
 ```
 
-Maven dùng thư mục này làm cache và nơi lưu artifact cục bộ; các repository từ xa như Maven Central hoặc repository manager của doanh nghiệp là nguồn cung cấp artifact khác. Đổi `MAVEN_HOME` **không đồng nghĩa** đổi local repository. Cũng không nên đưa cả `.m2/repository` vào Git của dự án.
+Maven uses this directory as a local artifact cache and store; remote repositories such as Maven Central or an enterprise repository manager are separate artifact sources. Changing `MAVEN_HOME` **does not** change the local repository. Nor should `.m2/repository` be committed to the project's Git repository.
 
-Muốn đổi local repository cho **một người dùng**, chỉnh `${user.home}/.m2/settings.xml`:
+To change the local repository for **one user**, edit `${user.home}/.m2/settings.xml`:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -128,36 +128,36 @@ Muốn đổi local repository cho **một người dùng**, chỉnh `${user.hom
 </settings>
 ```
 
-Thay `/data/maven-cache` bằng đường dẫn tuyệt đối phù hợp và có quyền ghi; trên Windows có thể dùng `D:/maven-cache`. Muốn thay tạm thời cho **một lệnh** mà không sửa `settings.xml`:
+Replace `/data/maven-cache` with a suitable writable absolute path; on Windows, you can use `D:/maven-cache`. To override temporarily for **a single command** without editing `settings.xml`:
 
 ```bash
 mvn -Dmaven.repo.local=/data/maven-cache clean verify
 ```
 
-Lệnh trên chỉ là ví dụ cho hệ thống có thư mục `/data/maven-cache`; người dùng Windows thay bằng đường dẫn trên máy mình. Không nhầm `-Dmaven.repo.local` với `MAVEN_HOME`.
+The command above is only an example for a system with `/data/maven-cache`; Windows users should substitute a path on their machine. Do not confuse `-Dmaven.repo.local` with `MAVEN_HOME`.
 
-## 4. Hai tệp `settings.xml`: global và user
+## 4. Two `settings.xml` Files: Global and User
 
-Trong Maven 3, có hai vị trí chuẩn:
+In Maven 3, there are two standard locations:
 
-1. **Global settings:** `${maven.home}/conf/settings.xml`, dùng làm cấu hình cấp bản cài.
-2. **User settings:** `${user.home}/.m2/settings.xml`, dùng làm cấu hình cấp tài khoản.
+1. **Global settings:** `${maven.home}/conf/settings.xml`, serving as installation-level configuration.
+2. **User settings:** `${user.home}/.m2/settings.xml`, serving as account-level configuration.
 
-Maven kết hợp cấu hình hai nơi; khi có thuộc tính xung đột, **user settings được ưu tiên** theo quy tắc ghép settings. Đây không phải phép ghi đè toàn bộ tệp: các phần được hợp nhất theo ngữ nghĩa của chúng. Bởi vậy, không nên đoán kết quả chỉ bằng cách nhìn một tệp; hãy kiểm tra **effective settings**.
+Maven merges configurations from both places; when properties conflict, **user settings take precedence** according to settings merge rules. This is not a whole-file replacement: sections are merged according to their semantics. Therefore, do not guess the outcome by looking at a single file; inspect **effective settings**.
 
-`settings.xml` phù hợp để chứa:
+`settings.xml` is suited for:
 
-- `<localRepository>`: nơi lưu artifact cục bộ.
-- `<mirrors>`: chuyển yêu cầu repository tới mirror/repository manager.
-- `<proxies>`: cấu hình proxy cho mạng.
-- `<servers>`: dữ liệu truy cập repository/server theo `id`, không đưa mật khẩu thật vào `pom.xml`.
-- `<profiles>` và `<activeProfiles>`: một số tùy chọn repository và property phụ thuộc môi trường.
+- `<localRepository>`: local artifact storage location.
+- `<mirrors>`: redirecting repository requests to a mirror/repository manager.
+- `<proxies>`: network proxy configuration.
+- `<servers>`: repository/server credentials keyed by `id`, keeping real passwords out of `pom.xml`.
+- `<profiles>` and `<activeProfiles>`: environment-dependent repository options and properties.
 
-Những khai báo mang tính **bản chất dự án** như coordinates, dependencies, plugin, lifecycle, thông tin phát hành nên ở `pom.xml` hoặc POM cha được dùng chung, thay vì giấu trong settings chỉ có trên một máy.
+Declarations intrinsic to the **project itself** such as coordinates, dependencies, plugins, lifecycle, and release metadata belong in `pom.xml` or a shared parent POM, rather than hidden in machine-local settings.
 
-### Ví dụ: người phát triển truy cập repository nội bộ
+### Example: Developer Accessing an Internal Repository
 
-Ví dụ cấu hình trong `~/.m2/settings.xml`, với URL và tên biến môi trường mang tính minh họa:
+Example configuration in `~/.m2/settings.xml`, with illustrative URL and environment variable names:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -179,161 +179,161 @@ Ví dụ cấu hình trong `~/.m2/settings.xml`, với URL và tên biến môi 
 </settings>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `mirrorOf=central` yêu cầu Maven dùng mirror này thay cho repository có id `central`. Muốn thay các repository khác cần cân nhắc lại mẫu `mirrorOf`.
-- `servers/server/id` phải khớp với id repository/mirror cần xác thực; ở ví dụ là `company-mirror`.
-- `${env.COMPANY_MAVEN_USER}` và `${env.COMPANY_MAVEN_TOKEN}` lấy giá trị từ môi trường tại thời điểm chạy. URL `repo.example.com` chỉ là ví dụ, phải thay bằng endpoint thực tế.
-- Không commit `settings.xml` chứa credential vào repository. Với CI, dùng cơ chế quản lý bí mật của nền tảng CI.
+- `mirrorOf=central` instructs Maven to use this mirror instead of the repository with id `central`. To mirror other repositories as well, reconsider the `mirrorOf` pattern.
+- `servers/server/id` must match the id of the repository/mirror requiring authentication; here, `company-mirror`.
+- `${env.COMPANY_MAVEN_USER}` and `${env.COMPANY_MAVEN_TOKEN}` read values from the environment at runtime. The URL `repo.example.com` is only an example and must be replaced with the real endpoint.
+- Do not commit a `settings.xml` containing credentials to a repository. For CI, use the CI platform's secrets management.
 
-Nếu không có mirror nội bộ, proxy hay nhu cầu riêng, phần cấu hình trên **không cần thiết**.
+If you have no internal mirror, proxy, or custom requirements, the configuration above is **unnecessary**.
 
-### Chỉ định tệp settings khác khi chạy
+### Specifying a Different Settings File at Runtime
 
 ```bash
-# Thay user settings cho lần chạy này
+# Override user settings for this run
 mvn -s /path/to/custom-settings.xml validate
 
-# Thay global settings cho lần chạy này (tùy CLI Maven)
+# Override global settings for this run (depending on Maven CLI)
 mvn -gs /path/to/global-settings.xml validate
 ```
 
-`-s` (`--settings`) và `-gs` (`--global-settings` trong Maven 3) giúp chọn tệp cụ thể. Maven cần dự án/POM phù hợp để chạy goal `validate`; các đường dẫn trong ví dụ cần thay bằng tệp có thật.
+`-s` (`--settings`) and `-gs` (`--global-settings` in Maven 3) select specific files. Maven needs a valid project/POM to run the `validate` goal; the example paths must be replaced with real files.
 
-**Ghi chú phiên bản:** Maven 4 có thể đọc thêm `.mvn/settings.xml` ở gốc dự án. Tệp settings chia sẻ theo dự án này chỉ chấp nhận những mục phù hợp phạm vi dự án; Maven bỏ qua các cấu hình gắn với cá nhân như `localRepository` và thông tin xác thực. Với Maven 3, không mặc định cho rằng `.mvn/settings.xml` thay được `~/.m2/settings.xml`.
+**Version note:** Maven 4 can also read `.mvn/settings.xml` at the project root. This project-shared settings file accepts only project-appropriate entries; Maven ignores user-bound settings such as `localRepository` and credentials. On Maven 3, do not assume `.mvn/settings.xml` replaces `~/.m2/settings.xml`.
 
-## 5. `pom.xml` và `.mvn/`: cấu hình theo dự án
+## 5. `pom.xml` and `.mvn/`: Project-Level Configuration
 
-`pom.xml` là **Project Object Model**. Nó mô tả dự án cần build: `groupId`, `artifactId`, `version`, dependencies, plugins, modules, repositories, build profiles… Tệp này thuộc mã nguồn dự án và thường được commit vào Git.
+`pom.xml` is the **Project Object Model**. It describes the project to build: `groupId`, `artifactId`, `version`, dependencies, plugins, modules, repositories, build profiles… This file belongs to the project source code and is normally committed to Git.
 
-Thư mục **`.mvn/`** nằm ở gốc dự án hoặc gốc dự án nhiều module, chứa các tệp tác động đến *cách khởi chạy Maven* cho dự án:
+The **`.mvn/`** directory sits at the project root or multi-module root and contains files affecting *how Maven starts* for the project:
 
-| Tệp | Tác dụng | Ví dụ |
+| File | Effect | Example |
 | --- | --- | --- |
-| `.mvn/maven.config` | Các **tham số dòng lệnh Maven** dùng chung. | `-B` (batch mode), `--fail-at-end`. |
-| `.mvn/jvm.config` | Các **tùy chọn JVM chạy Maven**, không phải goal Maven. | `-Xmx1g`, `-Dfile.encoding=UTF-8`. |
-| `.mvn/extensions.xml` | Khai báo core extensions cần tải và khởi tạo Maven. | Extension được cấu hình bằng Maven coordinates. |
-| `.mvn/wrapper/maven-wrapper.properties` | Chọn bản phân phối Maven mà **Wrapper** tải/sử dụng. | `distributionUrl`. |
+| `.mvn/maven.config` | Shared **Maven CLI arguments**. | `-B` (batch mode), `--fail-at-end`. |
+| `.mvn/jvm.config` | **JVM options for running Maven**, not Maven goals. | `-Xmx1g`, `-Dfile.encoding=UTF-8`. |
+| `.mvn/extensions.xml` | Declares core extensions to load into Maven startup. | Extensions configured by Maven coordinates. |
+| `.mvn/wrapper/maven-wrapper.properties` | Selects the Maven distribution downloaded/used by the **Wrapper**. | `distributionUrl`. |
 
-Ví dụ `.mvn/maven.config` trong Maven 3.9+:
+Example `.mvn/maven.config` in Maven 3.9+:
 
 ```text
 -B
 --fail-at-end
 ```
 
-Mỗi tham số nằm trên một dòng. Lưu ý: bắt đầu từ Maven 3.9.0, các đối số trong `maven.config` phải được đặt riêng từng dòng; việc viết nhiều đối số trên cùng một dòng như ở một số ví dụ Maven cũ dễ gây lỗi.
+Each argument sits on its own line. Note: starting with Maven 3.9.0, arguments in `maven.config` must each be placed on a separate line; putting multiple arguments on one line as in some older Maven examples causes errors.
 
-Ví dụ `.mvn/jvm.config`:
+Example `.mvn/jvm.config`:
 
 ```text
 -Xmx1g
 -Dfile.encoding=UTF-8
 ```
 
-`-Xmx1g` giới hạn heap tối đa cho JVM chạy Maven; nó **không tự động** đặt heap cho mọi tiến trình test hoặc ứng dụng Java được plugin khởi tạo riêng. Các lựa chọn JVM trong `MAVEN_OPTS` và `.mvn/jvm.config` có thể tác động cùng một phiên; khi trùng tùy chọn, thứ tự ưu tiên phụ thuộc phiên bản Maven, nên kiểm tra phiên bản và tài liệu tương ứng thay vì suy đoán.
+`-Xmx1g` caps the maximum heap for the JVM running Maven; it **does not automatically** set heap for test processes or Java applications forked separately by plugins. JVM options in `MAVEN_OPTS` and `.mvn/jvm.config` can apply to the same session; when options overlap, precedence depends on the Maven version, so check your version and its documentation instead of guessing.
 
-**Không nhầm `.mvn` với `.m2`**: `.mvn` thuộc **repository dự án**, thường chia sẻ qua Git; `.m2` thuộc **tài khoản người dùng**, thường không chia sẻ.
+**Do not confuse `.mvn` with `.m2`**: `.mvn` belongs to the **project repository** and is usually shared via Git; `.m2` belongs to the **user account** and is usually not shared.
 
-## 6. Maven Wrapper và quan hệ với các thư mục
+## 6. Maven Wrapper and Its Relationship to These Directories
 
-Maven Wrapper gồm script ở gốc dự án (`mvnw`, `mvnw.cmd`) và cấu hình trong `.mvn/wrapper/maven-wrapper.properties`. Khi chạy:
+Maven Wrapper consists of scripts at the project root (`mvnw`, `mvnw.cmd`) and configuration in `.mvn/wrapper/maven-wrapper.properties`. When running:
 
 ```bash
 ./mvnw -version
 ./mvnw clean verify
 ```
 
-trên Linux/macOS, hoặc trong PowerShell ở Windows:
+on Linux/macOS, or in Windows PowerShell:
 
 ```powershell
 .\mvnw.cmd -version
 .\mvnw.cmd clean verify
 ```
 
-Wrapper dùng phiên bản Maven được mô tả bởi `distributionUrl`; nếu cần, nó tải bản phân phối đó trước khi thực thi. Bản tải về thường được lưu dưới `~/.m2/wrapper/dists`, chứ không tự thay đổi bản `mvn` cài sẵn trên `PATH`. Với các loại Wrapper mới như `only-script`, dự án có thể **không có** `maven-wrapper.jar`; thiếu JAR không mặc nhiên là lỗi.
+The Wrapper uses the Maven version described by `distributionUrl`; if needed, it downloads that distribution before executing. Downloads are typically stored under `~/.m2/wrapper/dists`, without modifying any `mvn` already installed on `PATH`. With newer Wrapper types like `only-script`, the project may **not contain** `maven-wrapper.jar`; the absence of the JAR is not an error by itself.
 
-Wrapper giúp đồng nhất **phiên bản Maven** giữa máy phát triển và CI, nhưng vẫn cần JDK phù hợp. Nó cũng không biến user settings của người A thành user settings của người B. Hai người chạy cùng `mvnw` có thể vẫn dùng mirror, credential hoặc local repository khác nhau vì có `~/.m2/settings.xml` khác nhau.
+The Wrapper standardizes the **Maven version** across developer machines and CI, but still requires a suitable JDK. Nor does it turn user A's user settings into user B's user settings. Two people running the same `mvnw` can still use different mirrors, credentials, or local repositories because they have different `~/.m2/settings.xml` files.
 
-Khi cần đối chiếu, chạy lần lượt `mvn -version` và `./mvnw -version` (hoặc `.\mvnw.cmd -version`) **trong cùng dự án**. Hai lệnh có thể in phiên bản và Maven Home khác nhau; đó là dữ liệu xác định bản thực thi, không phải bằng chứng lỗi.
+When comparing, run `mvn -version` and `./mvnw -version` (or `.\mvnw.cmd -version`) **in the same project**. The two commands may print different versions and Maven Home paths; that is diagnostic data identifying the executed binary, not evidence of an error.
 
-## 7. Biến môi trường liên quan và vị trí của chúng
+## 7. Related Environment Variables and Their Locations
 
-| Biến/thuộc tính | Điều khiển điều gì? | Cần nhớ |
+| Variable / property | What does it control? | Remember |
 | --- | --- | --- |
-| `PATH` | Cách shell tìm lệnh `mvn`. | Có nhiều bản Maven thì thứ tự thư mục trên `PATH` rất quan trọng. |
-| `MAVEN_HOME` | Tham chiếu bản cài Maven trong một số script/công cụ. | Không phải tên của `~/.m2`; luôn xác nhận bằng `mvn -version`. |
-| `JAVA_HOME` | JDK mà Maven launcher sử dụng khi được cấu hình theo JDK này. | Khác Maven Home; kiểm tra `Java home` ở `mvn -version`. |
-| `MAVEN_OPTS` | Tùy chọn JVM chạy Maven. | Ví dụ `-Xmx1g`; không đặt goal `verify` ở đây. |
-| `MAVEN_ARGS` | Tham số cho Maven CLI từ Maven 3.9.0+. | Ví dụ `-B`; khác với JVM option. |
-| `maven.repo.local` | Thuộc tính xác định local repository cho phiên build. | Có thể truyền bằng `-Dmaven.repo.local=...`. |
-| `user.home` | Home do JVM xác định. | Là cơ sở cho `${user.home}/.m2` mặc định. |
+| `PATH` | How the shell finds the `mvn` command. | When multiple Maven installations exist, directory order in `PATH` matters. |
+| `MAVEN_HOME` | References the Maven installation in certain scripts/tools. | Not a name for `~/.m2`; always confirm with `mvn -version`. |
+| `JAVA_HOME` | JDK used by the Maven launcher when configured to use this variable. | Different from Maven Home; verify `Java home` in `mvn -version`. |
+| `MAVEN_OPTS` | JVM options for running Maven. | E.g. `-Xmx1g`; do not put goals like `verify` here. |
+| `MAVEN_ARGS` | Arguments for the Maven CLI since Maven 3.9.0+. | E.g. `-B`; distinct from JVM options. |
+| `maven.repo.local` | Property specifying the local repository for a build session. | Can be passed via `-Dmaven.repo.local=...`. |
+| `user.home` | Home determined by the JVM. | Base path for the default `${user.home}/.m2`. |
 
-Nếu IDE dùng Maven đi kèm hoặc Maven Wrapper trong khi terminal dùng bản cài toàn hệ thống, cấu hình “Maven Home” trong IDE có thể khác `command -v mvn`. Khi chẩn đoán, kiểm tra **công cụ thực thi đang được IDE/CI chọn**, thay vì chỉ nhìn một biến môi trường.
+If an IDE uses its bundled Maven or Maven Wrapper while the terminal uses a system-wide installation, the "Maven Home" setting in the IDE may differ from `command -v mvn`. When diagnosing, inspect the **actual executable chosen by the IDE/CI**, rather than looking at a single environment variable.
 
-## 8. Kiểm tra cấu hình hiệu lực theo thứ tự
+## 8. Checking Effective Configuration in Order
 
-Giả sử bạn vừa thay mirror hoặc thư mục local repository nhưng Maven vẫn tải artifact từ vị trí cũ. Thực hiện quy trình sau trong thư mục dự án:
+Suppose you just changed a mirror or local repository directory, yet Maven still downloads artifacts from the old location. Follow this procedure inside the project directory:
 
-**Bước 1 — Xác định Maven và JDK được dùng.**
+**Step 1 — Identify the Maven and JDK being used.**
 
 ```bash
 mvn -version
 ```
 
-Nếu dự án có Wrapper, thử thêm `./mvnw -version` (Linux/macOS) hoặc `.\mvnw.cmd -version` (Windows PowerShell). Xác nhận đúng Maven Home, phiên bản Maven và Java home.
+If the project has a Wrapper, also test `./mvnw -version` (Linux/macOS) or `.\mvnw.cmd -version` (Windows PowerShell). Confirm the exact Maven Home, Maven version, and Java home.
 
-**Bước 2 — Xác định home của tài khoản chạy Maven.**
+**Step 2 — Identify the home of the account running Maven.**
 
-- Linux/macOS: `echo "$HOME"` thường cho biết home của shell hiện tại.
-- Windows PowerShell: `$env:USERPROFILE` thường cho biết thư mục hồ sơ người dùng.
-- Nếu chạy bằng CI, container hoặc JVM có thiết lập riêng, hai giá trị trên có thể không trùng với thuộc tính Java `user.home`. Khi đó cần xem môi trường/tiến trình chạy Maven thực tế.
+- Linux/macOS: `echo "$HOME"` usually shows the current shell's home.
+- Windows PowerShell: `$env:USERPROFILE` usually shows the user profile directory.
+- When running in CI, a container, or a JVM with custom properties, these values may not match Java's `user.home` property. In that case, inspect the actual Maven execution environment/process.
 
-**Bước 3 — Xác định tệp settings có hiệu lực.**
+**Step 3 — Identify the effective settings.**
 
 ```bash
 mvn help:effective-settings
 ```
 
-Goal này hiển thị cấu hình sau khi Maven tổng hợp các nguồn settings tương ứng. Maven Help Plugin có thể cần được tải ở lần chạy đầu nếu chưa có trong local repository. Mật khẩu được ẩn theo mặc định, nhưng vẫn nên rà soát thông tin nhạy cảm trước khi chia sẻ log.
+This goal displays the configuration after Maven merges all applicable settings sources. The Maven Help Plugin may need to be downloaded on the first run if not yet in the local repository. Passwords are masked by default, though you should still review for sensitive data before sharing logs.
 
-Đối chiếu `localRepository`, `mirrors`, `servers` và `activeProfiles` với kỳ vọng. Nếu lệnh build có thêm `-s` hoặc `-gs`, nhớ dùng **cùng các tham số đó** khi kiểm tra; nếu không, bạn đang so sánh hai phiên cấu hình khác nhau.
+Compare `localRepository`, `mirrors`, `servers`, and `activeProfiles` against expectations. If your build command passes `-s` or `-gs`, pass **those same flags** when checking; otherwise, you are comparing two different configuration sessions.
 
-**Bước 4 — Phân biệt cấu hình dự án với cấu hình người dùng.**
+**Step 4 — Separate project configuration from user configuration.**
 
-- Kiểm tra `pom.xml` khi dependency/plugin/repository khai báo ở mức dự án có vấn đề.
-- Kiểm tra `.mvn/maven.config` khi Maven luôn nhận thêm flag.
-- Kiểm tra `.mvn/jvm.config`/`MAVEN_OPTS` khi JVM báo thiếu heap hoặc có lỗi khởi động.
-- Kiểm tra `.mvn/wrapper/maven-wrapper.properties` khi Wrapper chọn sai bản Maven.
-- Kiểm tra `~/.m2/settings.xml` và global `conf/settings.xml` khi mirror, proxy, credential hoặc local repository không đúng.
+- Check `pom.xml` when project-level dependencies/plugins/repositories have issues.
+- Check `.mvn/maven.config` when Maven always receives extra flags.
+- Check `.mvn/jvm.config`/`MAVEN_OPTS` when the JVM reports insufficient heap or startup errors.
+- Check `.mvn/wrapper/maven-wrapper.properties` when the Wrapper selects the wrong Maven version.
+- Check `~/.m2/settings.xml` and global `conf/settings.xml` when mirrors, proxies, credentials, or local repository are wrong.
 
-**Bước 5 — Chỉ sửa đúng cấp cấu hình.** Thay user settings nếu vấn đề chỉ xảy ra ở một người; thay dự án khi quy tắc build cần được chia sẻ; thay global settings khi quản trị viên thực sự muốn áp dụng cho bản Maven cài đó. Chạy lại lệnh build và đối chiếu kết quả.
+**Step 5 — Edit only the appropriate configuration level.** Edit user settings if the issue affects one user; edit project configuration when build rules should be shared; edit global settings when an administrator truly intends to apply changes to that Maven installation. Re-run the build command and compare results.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-1. **Đặt `settings.xml` vào sai chỗ.** Với Maven 3, `project/.mvn/settings.xml` không phải đường dẫn user settings mặc định; dùng `~/.m2/settings.xml` hoặc chỉ định `-s`. Maven 4 có hỗ trợ project settings nhưng giới hạn loại cấu hình.
-2. **Chỉ đổi `MAVEN_HOME` rồi tưởng `mvn` tự đổi phiên bản.** Shell vẫn có thể lấy script từ bản Maven khác trên `PATH` hoặc IDE/Wrapper dùng bản riêng.
-3. **Lẫn `JAVA_HOME` và Maven Home.** JDK dùng để chạy Maven là sản phẩm khác với bản phân phối Maven.
-4. **Sửa `conf/settings.xml` rồi chuyển máy.** Đây là cấu hình của bản cài cụ thể; khi nâng cấp/giải nén Maven sang thư mục mới, chỉnh sửa cũ không tự đi theo.
-5. **Cho rằng `.m2/repository` chứa cấu hình Maven.** Nó chủ yếu là nơi lưu artifact; mirror, proxy và credential được cấu hình qua settings.
-6. **Dùng `~` hoặc đường dẫn tương đối trong `localRepository`.** Hãy dùng đường dẫn tuyệt đối hoặc biểu thức thuộc tính Maven được hỗ trợ như `${user.home}`; tránh giả định XML tự mở rộng ký hiệu shell.
-7. **Sai id ở `servers`.** Thông tin xác thực gắn theo id của repository/mirror; id không khớp thường gây lỗi xác thực dù đã nhập tài khoản.
-8. **Đưa secret vào `pom.xml` hoặc Git.** Thông tin theo tài khoản nên nằm trong user settings/secret của CI; không đưa token vào cấu hình dự án công khai.
-9. **Xóa toàn bộ `~/.m2` để sửa mọi lỗi.** Việc này có thể xóa cấu hình, toolchains và cache, khiến các bản build phải tải lại rất nhiều artifact. Chỉ xử lý artifact/cache cụ thể khi đã xác định vấn đề.
-10. **So sánh kết quả ở hai môi trường khác nhau.** Terminal, IDE, container và CI có thể chạy bằng người dùng, JDK hoặc bản Maven khác nhau.
+1. **Putting `settings.xml` in the wrong place.** In Maven 3, `project/.mvn/settings.xml` is not a default user settings path; use `~/.m2/settings.xml` or pass `-s`. Maven 4 supports project settings, but restricts allowed configuration types.
+2. **Changing only `MAVEN_HOME` and expecting `mvn` to switch versions.** The shell may still pick up a script from another Maven on `PATH`, or the IDE/Wrapper may use its own distribution.
+3. **Confusing `JAVA_HOME` with Maven Home.** The JDK used to run Maven is a separate product from the Maven distribution.
+4. **Editing `conf/settings.xml` and then switching machines.** That is configuration for a specific installation; when upgrading/extracting Maven into a new directory, previous edits do not carry over automatically.
+5. **Assuming `.m2/repository` holds Maven configuration.** It primarily stores artifacts; mirrors, proxies, and credentials are configured via settings.
+6. **Using `~` or relative paths in `localRepository`.** Use absolute paths or supported Maven property expressions like `${user.home}`; avoid assuming XML automatically expands shell shorthand.
+7. **Wrong `id` in `servers`.** Credentials bind to the repository/mirror `id`; a mismatched id causes authentication failures even when valid credentials are entered.
+8. **Putting secrets into `pom.xml` or Git.** Account-specific credentials belong in user settings or CI secrets; never place tokens in public project configuration.
+9. **Deleting all of `~/.m2` to fix every error.** This can wipe configuration, toolchains, and caches, forcing builds to re-download massive numbers of artifacts. Target only specific artifacts/caches once the issue is identified.
+10. **Comparing outputs from two different environments.** Terminal, IDE, containers, and CI may run as different users, JDKs, or Maven versions.
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Self-Check
 
-**Tình huống A:** Hai lập trình viên clone cùng một dự án có `pom.xml` và `mvnw` giống nhau; một người tải dependency qua repository nội bộ, người kia tải trực tiếp từ Maven Central. Hãy kiểm tra `~/.m2/settings.xml`, mirror và tài khoản chạy Maven trên từng máy trước khi kết luận `pom.xml` khác nhau.
+**Scenario A:** Two developers clone the same project with identical `pom.xml` and `mvnw`; one downloads dependencies via an internal repository, while the other downloads directly from Maven Central. Inspect `~/.m2/settings.xml`, mirrors, and the account running Maven on each machine before concluding `pom.xml` differs.
 
-**Tình huống B:** Muốn tất cả thành viên cùng dùng `-B` khi build dự án, đặt cờ này trong `.mvn/maven.config`. Muốn đặt heap cho JVM chạy Maven, sử dụng `.mvn/jvm.config` hoặc cấu hình JVM tương ứng, không đặt `-Xmx` thành Maven goal.
+**Scenario B:** To make all team members use `-B` when building the project, put this flag in `.mvn/maven.config`. To set heap for the JVM running Maven, use `.mvn/jvm.config` or the corresponding JVM configuration; do not pass `-Xmx` as a Maven goal.
 
-**Tình huống C:** Khi chạy `mvn` thấy Maven Home tại `C:\tools\apache-maven-A`, còn `.\mvnw.cmd` cho Maven Home khác. Đây có thể là hành vi bình thường: `mvn` dùng bản trên `PATH`, Wrapper dùng bản phân phối được cấu hình trong dự án.
+**Scenario C:** Running `mvn` shows Maven Home at `C:\tools\apache-maven-A`, while `.\mvnw.cmd` reports a different Maven Home. This can be normal behavior: `mvn` uses the installation on `PATH`, while the Wrapper uses the distribution configured in the project.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Apache Maven – Configuring Maven](https://maven.apache.org/configure.html): `MAVEN_OPTS`, `MAVEN_ARGS`, `.mvn/maven.config`, `.mvn/jvm.config`, extensions.
 - [Apache Maven – Settings Reference](https://maven.apache.org/settings.html): global/user settings, mirror, proxy, server, profile, local repository.
-- [Apache Maven – Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains.html): `toolchains.xml` và JDK toolchains.
-- [Apache Maven Wrapper](https://maven.apache.org/tools/wrapper/): Wrapper, `distributionUrl` và bộ nhớ đệm bản phân phối.
-- [Apache Maven Help Plugin – effective-settings](https://maven.apache.org/plugins/maven-help-plugin/effective-settings-mojo.html): xem cấu hình settings thực sự được tổng hợp.
+- [Apache Maven – Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains.html): `toolchains.xml` and JDK toolchains.
+- [Apache Maven Wrapper](https://maven.apache.org/tools/wrapper/): Wrapper, `distributionUrl`, and distribution cache.
+- [Apache Maven Help Plugin – effective-settings](https://maven.apache.org/plugins/maven-help-plugin/effective-settings-mojo.html): viewing the actual merged settings configuration.

@@ -1,105 +1,105 @@
-# Giá trị rỗng, nút canh gác và quy ước biểu diễn rỗng
+# Null Values, Sentinel Nodes, and Empty-State Conventions
 
-Một cấu trúc dữ liệu không chỉ cần biểu diễn các phần tử **đang có** mà còn phải biểu diễn chính xác tình huống **chưa có phần tử nào**. Mảng rỗng có thể có độ dài bằng 0, danh sách liên kết rỗng có thể dùng **head = null**, queue có thể giữ một **nút canh gác** (*sentinel/dummy node*), còn bảng băm có thể phân biệt ô **chưa từng dùng** với ô **đã xóa**. Nếu nhầm các trạng thái này, chương trình có thể truy cập sai bộ nhớ, làm mất nút, kết thúc tìm kiếm quá sớm hoặc báo “không tồn tại” dù dữ liệu vẫn còn.
+A data structure must represent not only its **present elements**, but also accurately represent the situation where **no elements exist yet**. An empty array can have length 0, an empty linked list can use **head = null**, a queue may hold a **sentinel/dummy node**, and a hash table may distinguish **never-used** slots from **deleted** slots. Confusing these states can cause a program to access invalid memory, drop nodes, terminate searches prematurely, or report “not found” even when data is present.
 
-Bài học thuộc chương **Bộ nhớ và biểu diễn** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mục tiêu là hiểu cách chọn **quy ước biểu diễn rỗng**, duy trì **bất biến** và đánh giá **chi phí thời gian, bộ nhớ** khi cài đặt mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Các ví dụ dùng Python để minh họa ý tưởng; tên trường và kiểu dữ liệu cụ thể có thể khác ở C/C++, Java hoặc những ngôn ngữ khác.
+This lesson belongs to the **Memory and Representation** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The goal is understanding how to choose **empty-state conventions**, uphold **invariants**, and evaluate **time and space costs** when implementing arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Examples use Python to illustrate ideas; specific field names and data types may differ in C/C++, Java, or other languages.
 
-## 1. “Rỗng” có nhiều nghĩa, cần nói rõ đang rỗng ở cấp nào
+## 1. “Empty” Has Multiple Meanings—Specify the Level
 
-| Khái niệm | Ý nghĩa | Ví dụ | Có đồng nghĩa với các khái niệm còn lại không? |
+| Concept | Meaning | Example | Equivalent to the Other Concepts? |
 | --- | --- | --- | --- |
-| **Cấu trúc rỗng** | Số phần tử logic bằng 0 | Mảng **[]**, stack có **size = 0** | Không. Vùng chứa vẫn có thể đã được cấp phát. |
-| **Tham chiếu rỗng** | Không trỏ đến một đối tượng/nút | **head = None** trong danh sách liên kết đơn | Không. Một đối tượng container có thể tồn tại dù head rỗng. |
-| **Giá trị dữ liệu rỗng/null** | Bản thân dữ liệu hợp lệ mang giá trị null, nếu API cho phép | Map lưu khóa “K1” với giá trị **None** | Không. Có mục với giá trị null khác với không có mục. |
-| **Không có mục/khóa** | Yêu cầu tra cứu không tìm được mục | Không có khóa “K2” trong map | Không. Kết quả trống cần mã hóa sao cho không nhập nhằng với dữ liệu hợp lệ. |
-| **Nút/giá trị canh gác** (*sentinel*) | Đối tượng hoặc dấu hiệu đặc biệt biểu diễn ranh giới, không phải phần tử dữ liệu | Nút **dummy head** của linked list | Không. Sentinel thường **tồn tại cả khi cấu trúc không rỗng**. |
-| **Ô đã xóa** (*tombstone*) | Vị trí từng có mục nhưng đã bị xóa; phải giữ thông tin cho thuật toán tìm kiếm | Slot **DELETED** trong hash table dùng địa chỉ mở | Khác ô chưa từng được dùng (**EMPTY**). |
+| **Empty structure** | Logical element count equals 0 | Array **[]**, stack with **size = 0** | No. Storage may still remain allocated. |
+| **Null reference** | Points to no object/node | **head = None** in a singly linked list | No. A container object can exist even when `head` is null. |
+| **Null data value** | Valid data itself holds a null value, if API permits | Map storing key “K1” with value **None** | No. Having an entry with a null value differs from having no entry. |
+| **Missing entry/key** | Lookup fails to find an entry | Key “K2” absent from map | No. Absent results must be encoded unambiguously against valid data. |
+| **Sentinel node/value** (*sentinel*) | Special object or marker representing a boundary, not a data element | **Dummy head** node of a linked list | No. A sentinel typically **exists even when the structure is non-empty**. |
+| **Deleted slot** (*tombstone*) | Position that once held an entry but was deleted; must retain info for search | **DELETED** slot in an open-addressing hash table | Differs from a never-used slot (**EMPTY**). |
 
-Chẳng hạn, một **mảng động rỗng** vẫn có thể giữ vùng nhớ chứa được 8 phần tử để phục vụ các lần thêm sau: **size = 0, capacity = 8**. Câu “mảng rỗng thì không cấp phát bộ nhớ” vì vậy không luôn đúng.
+For instance, an **empty dynamic array** can still retain memory for 8 elements to serve future appends: **size = 0, capacity = 8**. Saying “an empty array allocates no memory” is therefore not always true.
 
-Tương tự, một **nút canh gác** có thể vẫn hiện diện khi danh sách logic không có phần tử. **Rỗng về dữ liệu** không nhất thiết đồng nghĩa **không tồn tại nút vật lý**.
+Similarly, a **sentinel node** can still exist when the logical list has zero elements. **Empty of data** does not necessarily mean **zero physical nodes exist**.
 
-## 2. Hợp đồng của trạng thái rỗng
+## 2. The Empty-State Contract
 
-Trước khi chọn biểu diễn cụ thể, cần định nghĩa cách API xử lý các tình huống biên:
+Before choosing a concrete representation, define how the API handles boundary cases:
 
-1. **Kiểm tra rỗng:** điều kiện nào tương đương “không có phần tử”? Ví dụ **size == 0**, **head is None** hoặc **sentinel.next is sentinel**.
-2. **Thao tác không hợp lệ trên cấu trúc rỗng:** **pop**, **dequeue**, **peek**, **min** có ném lỗi, trả về kết quả tùy chọn (*optional/result*) hay dùng cơ chế khác?
-3. **Giá trị hợp lệ:** cấu trúc có cho phép lưu **null/None**, số 0, chuỗi rỗng hoặc những giá trị trông giống “dấu hiệu rỗng” không?
-4. **Chuyển trạng thái:** sau khi thêm phần tử đầu tiên và xóa phần tử cuối cùng, các trường **head**, **tail**, **size** hoặc liên kết đến sentinel phải trở về bất biến nào?
-5. **Vòng đời bộ nhớ:** xóa một phần tử có giải phóng tham chiếu để bộ thu gom rác xử lý, hay cần giải phóng vùng nhớ thủ công? Có bộ nhớ đệm được giữ lại không?
+1. **Emptiness check:** what condition equates to “no elements”? E.g., **size == 0**, **head is None**, or **sentinel.next is sentinel**.
+2. **Invalid operations on an empty structure:** do **pop**, **dequeue**, **peek**, and **min** throw an error, return an optional result (*optional/result*), or use another mechanism?
+3. **Valid values:** does the structure permit storing **null/None**, 0, empty strings, or values resembling an “empty marker”?
+4. **State transitions:** after inserting the first element and deleting the last element, what invariants must **head**, **tail**, **size**, or sentinel links return to?
+5. **Memory lifecycle:** does deleting an element release references for the garbage collector, or require manual freeing? Is buffer memory retained?
 
-**Quy tắc thiết kế:** một biểu diễn rỗng nên có nghĩa **duy nhất, kiểm tra được** và **không xung đột với dữ liệu hợp lệ**. Ví dụ dùng số **0** để báo “không có sản phẩm” sẽ sai nếu số 0 là một mã hợp lệ; dùng **None** để báo “không tìm thấy” sẽ nhập nhằng nếu dictionary cho phép lưu giá trị None.
+**Design rule:** an empty representation should have a **unique, testable meaning** and **never conflict with valid data**. For example, using **0** to signal “no product” breaks if 0 is a valid ID; using **None** to signal “not found” becomes ambiguous if the dictionary allows storing `None` values.
 
-## 3. Ba cách biểu diễn ranh giới thường gặp
+## 3. Three Common Ways to Represent Boundaries
 
-### 3.1. Tham chiếu rỗng (null reference)
+### 3.1. Null References
 
-Danh sách liên kết đơn có thể dùng:
+A singly linked list can use:
 
 ~~~text
-Danh sách rỗng:                head ──► null
+Empty list:                    head ──► null
 
-Danh sách có ba phần tử:       head ──► [A|next] ──► [B|next] ──► [C|null]
+List with three elements:      head ──► [A|next] ──► [B|next] ──► [C|null]
 ~~~
 
-Ưu điểm: biểu diễn gọn, **không tốn một nút canh gác**. Nhược điểm: nhiều thao tác cần xử lý riêng trường hợp **head == null** hoặc xóa đúng nút đầu/cuối.
+Advantage: compact representation, **no extra sentinel node needed**. Disadvantage: many operations need special branches for **head == null** or deleting the head/tail node.
 
-Một danh sách liên kết có thể giữ thêm **tail**. Khi rỗng, quy ước thông dụng là **head = tail = null**; sau khi xóa phần tử cuối, không được để **tail** trỏ đến nút đã tách khỏi danh sách.
+A linked list may also keep **tail**. When empty, the common convention is **head = tail = null**; after deleting the last element, **tail** must never be left pointing to the detached node.
 
-### 3.2. Kích thước và phạm vi hợp lệ (size/length)
+### 3.2. Size and Valid Range (`size`/`length`)
 
-Với mảng hoặc bộ đệm, **size** thường là số mục logic đang tồn tại, còn **capacity** là số chỗ có thể dùng mà chưa cần cấp phát lại.
+For arrays or buffers, **size** is typically the number of active logical items, while **capacity** is the number of slots usable without reallocation.
 
 ~~~text
 capacity = 5, size = 3
 ┌────┬────┬────┬──────────┬──────────┐
-│ A  │ B  │ C  │ chưa dùng│ chưa dùng│
+│ A  │ B  │ C  │ unused   │ unused   │
 └────┴────┴────┴──────────┴──────────┘
   0    1    2       3          4
 
-Chỉ các vị trí [0, size) là phần tử logic.
+Only positions [0, size) are logical elements.
 ~~~
 
-Nếu mảng cho phép lưu **None** như một phần tử hợp lệ, thì **buffer[0] is None** không đủ để kết luận mảng rỗng: phải xem **size**. Với dữ liệu có độ dài thay đổi, trường **size** thường giúp phân tách “phần tử hợp lệ” khỏi “dung lượng dự phòng”.
+If an array permits storing **None** as a valid element, then **buffer[0] is None** is insufficient to conclude the array is empty: one must check **size**. For variable-length data, the **size** field separates “valid elements” from “reserve capacity.”
 
-### 3.3. Nút canh gác (sentinel/dummy node)
+### 3.3. Sentinel / Dummy Nodes
 
-Ta tạo **một nút đặc biệt không được tính là phần tử dữ liệu**, dùng làm mốc đầu/cuối hoặc vị trí giới hạn vòng lặp. Ví dụ:
+We allocate **a special node not counted as a data element**, serving as a head/tail anchor or loop boundary. For example:
 
 ~~~text
-Danh sách đơn có dummy head:
+Singly linked list with dummy head:
 
 head/dummy ──► [S|next] ──► [A|next] ──► [B|null]
                   │
-                  └── S không phải phần tử; size = 2.
+                  └── S is not an element; size = 2.
 
-Danh sách rỗng:
+Empty list:
 head/dummy ──► [S|null]             size = 0.
 ~~~
 
-Nút **S** luôn tồn tại, giúp thao tác chèn/xóa tại đầu có một **nút đứng trước** để cập nhật liên kết. Đổi lại cần thêm một nút bộ nhớ và phải bảo đảm không đưa nút canh gác vào kết quả duyệt.
+Node **S** always exists, giving front insertions/deletions a **preceding node** whose link can be updated. The trade-off is one extra node of memory and ensuring the sentinel is never included in traversal outputs.
 
-Trong tài liệu, các từ **sentinel**, **dummy node** và **nút canh gác** đôi khi được dùng gần nghĩa; tuy nhiên cách cài đặt cụ thể có thể phân biệt *dummy head* (nút giả ở đầu) và *sentinel vòng* (nút nối lại chính nó ở trạng thái rỗng). Cần kiểm tra **bất biến thực tế**, không chỉ dựa vào tên gọi.
+In literature, **sentinel** and **dummy node** are sometimes used interchangeably; however, specific implementations may distinguish a *dummy head* (placeholder at the front) from a *circular sentinel* (a node linking to itself when empty). Always inspect the **actual invariants**, not just the name.
 
-## 4. Vì sao nút canh gác giảm số nhánh xử lý đặc biệt?
+## 4. Why Do Sentinel Nodes Reduce Special-Case Branches?
 
-Xét việc **xóa phần tử có khóa k** trong danh sách liên kết đơn. Không có nút giả, nếu phần tử cần xóa nằm ngay ở đầu, chương trình phải sửa **head**; còn nếu nằm giữa, chương trình sửa **previous.next**.
+Consider **deleting an element with key `k`** in a singly linked list. Without a dummy node, if the target sits at the front, the program must update **head**; if in the middle, it updates **previous.next**.
 
 ~~~text
-Không có dummy:
-    xóa A:  head = head.next             (trường hợp đầu)
-    xóa B:  A.next = B.next              (trường hợp giữa)
+Without dummy:
+    delete A:  head = head.next             (front case)
+    delete B:  A.next = B.next              (middle case)
 
-Có dummy:
+With dummy:
     S ──► A ──► B ──► C
-    xóa A:  S.next = A.next
-    xóa B:  A.next = B.next
+    delete A:  S.next = A.next
+    delete B:  A.next = B.next
 ~~~
 
-Với dummy head, việc xóa phần tử dữ liệu đầu tiên trở thành **cùng một kiểu cập nhật liên kết** như khi xóa phần tử sau bất kỳ nút nào. Điều này thường đơn giản hóa vòng lặp và giảm nguy cơ bỏ quên trường hợp danh sách rỗng.
+With a dummy head, deleting the first data element uses the **exact same link update** as deleting the element after any node. This usually simplifies loops and lowers the chance of forgetting the empty-list case.
 
-Một đoạn Python mô tả thao tác này:
+A Python snippet demonstrating this:
 
 ~~~python
 class Node:
@@ -110,7 +110,7 @@ class Node:
 
 class SinglyLinkedList:
     def __init__(self):
-        self._sentinel = Node()  # Nút giả, không tính vào dữ liệu.
+        self._sentinel = Node()  # Dummy node, excluded from data.
         self._size = 0
 
     def prepend(self, value):
@@ -137,7 +137,7 @@ class SinglyLinkedList:
 
 
 items = SinglyLinkedList()
-items.prepend(None)  # None là dữ liệu hợp lệ ở đây.
+items.prepend(None)  # None is valid data here.
 items.prepend("A")
 assert items.to_list() == ["A", None]
 assert items.remove_first("A")
@@ -146,25 +146,25 @@ assert items.remove_first(None)
 assert items.to_list() == []
 ~~~
 
-Trong ví dụ trên, **None** có thể là giá trị dữ liệu. Thuật toán kết thúc dựa vào **tham chiếu next = None**, còn nút giả được nhận diện bằng **vị trí/vai trò**, nên không nhầm nút giả với phần tử có giá trị None.
+In the example above, **None** can be a data value. The algorithm terminates based on **`next` reference == None**, while the dummy node is distinguished by **position/role**, preventing confusion between the dummy node and an element holding `None`.
 
-**Độ phức tạp:** thêm đầu O(1); tìm rồi xóa phần tử theo giá trị O(n) trường hợp xấu vì phải duyệt; thao tác nối lại liên kết sau khi tìm được nút trước là O(1). Nút canh gác làm đơn giản các trường hợp biên, **không tự biến việc tìm kiếm thành O(1)**.
+**Complexity:** prepending is O(1); searching and removing by value is O(n) worst case due to traversal; relinking after locating the predecessor is O(1). A sentinel simplifies edge cases; **it does not turn search into O(1)**.
 
-## 5. Queue dùng nút giả: xử lý đúng phần tử đầu tiên và cuối cùng
+## 5. Queues with Dummy Nodes: Handling First and Last Elements Properly
 
-Một **queue FIFO** có thể dùng danh sách liên kết đơn với một nút giả cố định ở đầu, cùng con trỏ **tail** trỏ tới nút cuối cùng nếu có. Khi queue rỗng, **dummy.next is None**, **tail is dummy** và **size = 0**.
+A **FIFO queue** can use a singly linked list with a fixed dummy node at the front, plus a **tail** pointer referencing the last node if present. When empty, **dummy.next is None**, **tail is dummy**, and **size = 0**.
 
 ~~~text
-Rỗng:    dummy ──next──► null
-          ▲
-          └── tail
+Empty:     dummy ──next──► null
+             ▲
+             └── tail
 
-Có A, B: dummy ─► [A] ─► [B] ─► null
-                              ▲
-                              tail
+With A, B: dummy ─► [A] ─► [B] ─► null
+                             ▲
+                             tail
 ~~~
 
-Ví dụ cài đặt hoàn chỉnh:
+Complete implementation example:
 
 ~~~python
 class Node:
@@ -188,11 +188,11 @@ class LinkedQueue:
     def dequeue(self):
         first = self._dummy.next
         if first is None:
-            raise IndexError("dequeue trên queue rỗng")
+            raise IndexError("dequeue on empty queue")
 
         self._dummy.next = first.next
         if self._tail is first:
-            # Vừa xóa phần tử cuối: đuôi quay về nút giả.
+            # Just removed the last element: tail returns to dummy node.
             self._tail = self._dummy
         self._size -= 1
         return first.value
@@ -202,31 +202,31 @@ class LinkedQueue:
 
 
 queue = LinkedQueue()
-queue.enqueue(None)  # Hợp lệ: None là payload.
+queue.enqueue(None)  # Valid: None is payload.
 queue.enqueue("B")
 assert queue.dequeue() is None
 assert queue.dequeue() == "B"
 assert len(queue) == 0
-queue.enqueue("C")   # Vẫn hoạt động sau khi queue trở lại rỗng.
+queue.enqueue("C")   # Still works after the queue returns to empty.
 assert queue.dequeue() == "C"
 ~~~
 
-**Các bất biến phải giữ sau mỗi thao tác:**
+**Invariants that must hold after every operation:**
 
-- **size = 0** khi và chỉ khi **dummy.next is None**; khi đó **tail is dummy**.
-- Nếu **size > 0**, **dummy.next** trỏ đến phần tử đầu, **tail** trỏ đến phần tử dữ liệu cuối và **tail.next is None**.
-- **size** đếm số nút dữ liệu, không đếm dummy; các nút dữ liệu tạo thành chuỗi hữu hạn đến null.
+- **size = 0** if and only if **dummy.next is None**; in that case **tail is dummy**.
+- If **size > 0**, **dummy.next** points to the first element, **tail** points to the last data element, and **tail.next is None**.
+- **size** counts data nodes, excluding the dummy; data nodes form a finite chain ending at null.
 
-Nếu quên đặt **tail = dummy** sau khi xóa phần tử cuối, lượt enqueue sau có thể nối phần tử mới vào **một nút đã nằm ngoài queue**, khiến phần tử trở nên không thể truy cập từ **dummy.next**. Đây là lỗi bất biến liên kết, không phải lỗi về giá trị dữ liệu.
+If one forgets to set **tail = dummy** after deleting the last element, the next enqueue can attach the new element to **a node no longer in the queue**, rendering the element unreachable from **dummy.next**. This is a link-invariant bug, not a data-value bug.
 
-Với tail được duy trì đúng, **enqueue và dequeue đều O(1)**; bộ nhớ là O(n) cho n phần tử cộng **một nút giả O(1)**. Cài đặt bằng deque/mảng vòng cũng có thể đạt O(1) hoặc O(1) phân bổ với đặc tính bộ nhớ khác.
+With `tail` properly maintained, **enqueue and dequeue are both O(1)**; space is O(n) for `n` elements plus **one O(1) dummy node**. Implementations using a deque or circular array can also achieve O(1) or amortized O(1) with different memory characteristics.
 
-## 6. Sentinel vòng trong danh sách liên kết đôi
+## 6. Circular Sentinels in Doubly Linked Lists
 
-Với danh sách liên kết đôi, ta có thể dùng **một sentinel duy nhất** và cho các tham chiếu **next, prev** tạo thành một vòng. Khi rỗng, sentinel tự trỏ về chính nó:
+For a doubly linked list, we can use a **single sentinel** whose **next and prev** references form a cycle. When empty, the sentinel points to itself:
 
 ~~~text
-Danh sách liên kết đôi rỗng:
+Empty doubly linked list:
 
            ┌───────────────┐
            │               │
@@ -235,22 +235,22 @@ Danh sách liên kết đôi rỗng:
         next = self
         prev = self
 
-Danh sách có A, B:
+List with A, B:
 
         ┌───────────────────────────┐
         ▼                           │
     [ SENTINEL ] ⇄ [ A ] ⇄ [ B ] ───┘
 ~~~
 
-Với cách biểu diễn này:
+With this representation:
 
-- **Rỗng:** **sentinel.next is sentinel** và **sentinel.prev is sentinel**.
-- **Phần tử đầu:** **sentinel.next**.
-- **Phần tử cuối:** **sentinel.prev**.
-- **Duyệt:** bắt đầu từ **sentinel.next**, dừng khi nút hiện tại **is sentinel**.
-- **Chèn/xóa nút đã biết:** cập nhật các liên kết ở hai phía, vẫn hoạt động khi thêm mục đầu tiên hoặc xóa mục cuối cùng.
+- **Empty:** **sentinel.next is sentinel** and **sentinel.prev is sentinel**.
+- **First element:** **sentinel.next**.
+- **Last element:** **sentinel.prev**.
+- **Traversal:** start at **sentinel.next**, stop when the current node **is sentinel**.
+- **Insert/delete known node:** update links on both sides; works identically when inserting the first item or deleting the last item.
 
-Ví dụ mã giả khi chèn nút **X** ngay trước nút **position**, trong đó **position** có thể là sentinel:
+Pseudocode for inserting node **X** right before node **position**, where **position** may be the sentinel:
 
 ~~~text
 before = position.prev
@@ -260,19 +260,19 @@ before.next = X
 position.prev = X
 ~~~
 
-Khi danh sách rỗng, **before = position = sentinel**, nhưng bốn bước vẫn tạo được vòng hợp lệ có một phần tử. Bất biến cơ bản cần duy trì là:
+When the list is empty, **before = position = sentinel**, yet these four steps still form a valid one-element cycle. The fundamental invariant to preserve is:
 
 \[
-\forall x\ \text{trong vòng},\quad x.next.prev=x,\qquad x.prev.next=x.
+\forall x\ \text{in the cycle},\quad x.next.prev=x,\qquad x.prev.next=x.
 \]
 
-Thao tác thay liên kết tại vị trí đã biết là O(1). Đổi lại, mỗi nút dữ liệu giữ thêm tham chiếu **prev**, sentinel chiếm một nút riêng và vòng lặp phải có **điều kiện dừng bằng định danh sentinel**. Duyệt sai điều kiện có thể tạo vòng lặp vô hạn.
+Relinking at a known position is O(1). In return, each data node keeps an extra **prev** reference, the sentinel occupies one node, and loops must check **termination by sentinel identity**. Wrong termination conditions can cause infinite loops.
 
-Không nên viết **node.value == SENTINEL_VALUE** để kiểm tra điểm dừng nếu người dùng có thể lưu cùng giá trị ấy. Khi có sentinel dạng nút, dùng **định danh đối tượng/tham chiếu** để phân biệt, ví dụ **node is sentinel** trong Python.
+Do not write **node.value == SENTINEL_VALUE** to check the stopping point if users can store that same value. With a sentinel node, check **object/reference identity**, such as **node is sentinel** in Python.
 
-## 7. Null, sentinel và cây
+## 7. Null, Sentinels, and Trees
 
-Trong cây nhị phân thông thường, mỗi nút có thể lưu **left** và **right**; con chưa tồn tại được biểu diễn bằng **None**:
+In standard binary trees, each node can store **left** and **right**; absent children are represented by **None**:
 
 ~~~text
        8
@@ -282,9 +282,9 @@ Trong cây nhị phân thông thường, mỗi nút có thể lưu **left** và 
  null 5 null null
 ~~~
 
-**Cây rỗng** có thể được biểu diễn bằng **root = None**. Tuy nhiên, “nút có khóa bằng None” và “nhánh không có nút” là hai tình huống khác nhau nếu API chấp nhận None làm khóa: việc thiếu con được quyết định bởi **tham chiếu con**, không phải trường **key** của một nút đang tồn tại.
+An **empty tree** can be represented by **root = None**. However, “a node whose key equals None” and “a branch with no node” are different cases if the API accepts `None` as a key: the absence of a child is determined by the **child reference**, not by an existing node's **key** field.
 
-Trong một số **cây đỏ-đen (red-black tree)**, các nhánh không có nút dữ liệu dùng **NIL sentinel**. NIL là nút kỹ thuật thường được xem là **màu đen** khi kiểm tra bất biến màu; nó không mang khóa dữ liệu hợp lệ và không được tính là đỉnh dữ liệu thực.
+In some **red-black trees**, branches without data nodes use a **NIL sentinel**. NIL is a technical node typically colored **black** when checking color invariants; it carries no valid data key and is not counted as a real data vertex.
 
 ~~~text
            [8: BLACK]
@@ -293,116 +293,116 @@ Trong một số **cây đỏ-đen (red-black tree)**, các nhánh không có n�
        /    \         /    \
       NIL  NIL       NIL   NIL
 
-NIL: nút canh gác cho nhánh lá rỗng.
+NIL: sentinel node for empty leaf branches.
 ~~~
 
-Một triển khai có thể dùng **cùng một đối tượng NIL** cho nhiều lá rỗng, nhưng các chi tiết về **parent** của NIL và quá trình xóa phụ thuộc thiết kế thuật toán. Không nên mặc định mọi cây đỏ-đen đều có cấu trúc con trỏ NIL giống nhau.
+An implementation may share **a single NIL object** across many empty leaves, though details of NIL's **parent** pointer and deletion logic depend on algorithm design. Never assume all red-black trees share identical NIL pointer structures.
 
-**Lợi ích:** những bước duyệt hoặc cân bằng có thể kiểm tra màu NIL theo một quy ước thống nhất. **Đổi lại:** phải duy trì quy tắc NIL không phải nút dữ liệu và không dereference trường khóa như thể nó là nút bình thường.
+**Benefit:** traversal or balancing steps can check NIL's color under a unified convention. **Trade-off:** one must enforce that NIL is not a data node and never dereference its key field as if it were an ordinary node.
 
-Ở **cây tìm kiếm nhị phân (BST)**, trường hợp rỗng hay nhánh thiếu cần được kiểm tra khi tìm/chèn/xóa. Với cây cân bằng, việc chọn **None** hay **NIL** là một phần của thiết kế cài đặt; độ phức tạp O(log n) cho tìm/chèn/xóa (khi giữ cân bằng) đến từ **bất biến chiều cao**, không đến từ riêng việc dùng sentinel.
+In a **binary search tree (BST)**, empty or missing-branch cases must be checked during search/insert/delete. In balanced trees, choosing **None** vs. **NIL** is an implementation design detail; O(log n) search/insert/delete (when balanced) stems from **height invariants**, not merely from using a sentinel.
 
-## 8. Mảng, stack, queue vòng và heap: rỗng dựa vào size
+## 8. Arrays, Stacks, Circular Queues, and Heaps: Emptiness via Size
 
-Các cấu trúc dựa trên mảng thường có cách nhận diện rỗng đáng tin cậy nhất là **số phần tử logic**.
+Array-backed structures most reliably detect emptiness using the **logical element count**.
 
-| Cấu trúc | Quy ước rỗng thông dụng | Điều phải kiểm tra trước khi đọc/lấy phần tử |
+| Structure | Common Empty Convention | Precondition Before Reading/Popping |
 | --- | --- | --- |
-| Mảng động | **size = 0**, có thể **capacity > 0** | **0 ≤ index < size**. |
-| Stack trên mảng | **size = 0**; vị trí đỉnh nếu có là **size - 1** | **size > 0** trước **peek/pop**. |
-| Queue mảng vòng | **size = 0**, kèm **head** và quy tắc cập nhật **tail** | **size > 0** trước **dequeue/peek**; đầy khi **size = capacity** nếu chọn quy ước này. |
-| Binary heap | **size = 0**, không có nút gốc dữ liệu | **size > 0** trước khi xem/lấy cực trị. |
+| Dynamic array | **size = 0**, possibly **capacity > 0** | **0 ≤ index < size**. |
+| Array-based stack | **size = 0**; top position if any is **size - 1** | **size > 0** before **peek/pop**. |
+| Circular array queue | **size = 0**, plus **head** and **tail** update rule | **size > 0** before **dequeue/peek**; full when **size = capacity** under this convention. |
+| Binary heap | **size = 0**, no data root node | **size > 0** before peeking/extracting extreme. |
 
-Ví dụ stack dùng mảng có **capacity = 4**:
+Example of an array-backed stack with **capacity = 4**:
 
 ~~~text
-Ban đầu:        size=0     [ ? | ? | ? | ? ]
-Sau push(None): size=1     [None| ? | ? | ? ]
-Sau push("A"):  size=2     [None| A | ? | ? ]
-Đỉnh lúc này là vị trí size - 1 = 1.
+Initially:       size=0     [ ? | ? | ? | ? ]
+After push(None):size=1     [None| ? | ? | ? ]
+After push("A"): size=2     [None| A | ? | ? ]
+Top is now at position size - 1 = 1.
 ~~~
 
-Dấu **?** ở đây chỉ vùng chưa dùng hoặc nội dung không cần quan tâm. Trong ngôn ngữ cho phép, cả **None** lẫn số 0 đều có thể là phần tử hợp lệ; không thể dùng **buffer[top] is None** để phát hiện stack rỗng.
+The **?** denotes unused slots or don't-care contents. In languages that permit it, both **None** and 0 can be valid elements; one cannot use **buffer[top] is None** to detect an empty stack.
 
-### Queue vòng và sự nhập nhằng giữa rỗng với đầy
+### Circular Queues and Ambiguity Between Empty and Full
 
-Nếu chỉ lưu hai chỉ số **head** (vị trí lấy) và **tail** (vị trí thêm kế tiếp), trong một cách cài đặt mảng vòng **head == tail** có thể xảy ra cả khi **rỗng** lẫn khi **đầy**. Có ba quy ước phổ biến:
+If storing only two indices **head** (pop position) and **tail** (next push position), in a circular array implementation **head == tail** can occur both when **empty** and when **full**. There are three common conventions:
 
-1. **Theo dõi size:** rỗng khi **size == 0**, đầy khi **size == capacity**.
-2. **Dành trống một ô:** rỗng khi **head == tail**; đầy khi **(tail + 1) % capacity == head**. Với mảng có **capacity = C**, chỉ chứa tối đa **C - 1** phần tử.
-3. **Dùng cờ trạng thái bổ sung:** phân biệt đầy/rỗng khi hai chỉ số bằng nhau.
+1. **Track `size`:** empty when **size == 0**, full when **size == capacity**.
+2. **Leave one slot empty:** empty when **head == tail**; full when **(tail + 1) % capacity == head**. With array **capacity = C**, at most **C - 1** elements fit.
+3. **Use an extra status flag:** distinguish full/empty when both indices are equal.
 
-Không trộn các quy ước trên trong cùng một cài đặt. Chẳng hạn nếu đã dành trống một ô mà vẫn báo sức chứa là **C** phần tử thì API sẽ không nhất quán với bộ nhớ thực tế.
+Never mix these conventions within one implementation. For example, leaving one slot empty while advertising capacity as **C** elements makes the API inconsistent with actual storage.
 
-### Heap và “nút gốc rỗng”
+### Heaps and the “Empty Root Node”
 
-Binary heap thường lưu các phần tử trong mảng. Khi heap rỗng, **size = 0**; khái niệm “root” không trỏ đến một phần tử dữ liệu. Phần tử tại chỉ mục 0 chỉ là gốc **khi size > 0**. Việc cấp sẵn một mảng dung lượng 100 không có nghĩa heap đang có 100 nút.
+Binary heaps typically store elements in an array. When the heap is empty, **size = 0**; “root” does not point to any data element. Index 0 is the root **only when size > 0**. Pre-allocating an array of capacity 100 does not mean the heap contains 100 nodes.
 
-Heap có thể lưu các giá trị bằng nhau; giá trị ưu tiên “vô cực” hoặc “âm vô cực” đôi khi được dùng trong **chứng minh thuật toán hoặc một cài đặt đặc biệt**, nhưng không nên dùng làm dấu hiệu rỗng nếu miền dữ liệu có thể chứa giá trị ấy.
+Heaps can store equal values; priority values like “infinity” or “negative infinity” are sometimes used in **algorithm proofs or specialized implementations**, yet should not serve as empty markers if the data domain could contain those values.
 
-## 9. Bảng băm: ô trống và ô đã xóa không giống nhau
+## 9. Hash Tables: Empty Slots and Deleted Slots Are Not Identical
 
-Với **bảng băm nối chuỗi** (*separate chaining*), mỗi bucket có thể là danh sách rỗng. Một bucket **rỗng** nghĩa là hiện không chứa mục nào; bucket vẫn có thể được biểu diễn bằng null, một list rỗng hoặc một danh sách có dummy head.
+In **separate chaining** hash tables, each bucket can be an empty list. An **empty** bucket means it currently holds no entries; it can still be represented by null, an empty list, or a dummy-headed list.
 
-Với **bảng băm địa chỉ mở** (*open addressing*), đặc biệt là phương pháp dò tuyến tính, ta thường cần **ít nhất ba trạng thái** cho mỗi slot:
+In **open addressing** hash tables, especially with linear probing, each slot typically needs **at least three states**:
 
-| Trạng thái | Ý nghĩa | Có làm kết thúc tìm kiếm thất bại ngay được không? |
+| State | Meaning | Can It Immediately Terminate a Failed Search? |
 | --- | --- | --- |
-| **EMPTY** | Slot chưa từng được lấp trong chuỗi dò hiện hành, theo quy tắc của thuật toán | **Có thể**, khi gặp EMPTY trong quá trình dò tìm với bất biến phù hợp. |
-| **OCCUPIED** | Slot chứa mục còn hiệu lực | Chỉ kết thúc thành công nếu khóa phù hợp. |
-| **DELETED** (*tombstone*) | Slot đã bị xóa; có thể từng nằm giữa đường dò đến một mục khác | **Không**; phải tiếp tục dò. |
+| **EMPTY** | Slot has never been filled in the current probe chain, per algorithm rules | **Yes**, when encountering EMPTY during probing under proper invariants. |
+| **OCCUPIED** | Slot contains a currently valid entry | Only succeeds if the key matches. |
+| **DELETED** (*tombstone*) | Slot was deleted; may have lain along the probe path to another entry | **No**; probing must continue. |
 
-Giả sử các khóa **A**, **B**, **C** cùng có vị trí băm ban đầu là 2 và sử dụng dò tuyến tính:
+Suppose keys **A**, **B**, and **C** all hash initially to slot 2 under linear probing:
 
 ~~~text
-Chỉ mục:         0       1       2       3       4       5
-Trước xóa:     EMPTY   EMPTY   [A]     [B]     [C]     EMPTY
-Sau xóa B:     EMPTY   EMPTY   [A]   DELETED   [C]     EMPTY
+Index:           0       1       2       3       4       5
+Before delete: EMPTY   EMPTY   [A]     [B]     [C]     EMPTY
+After delete B:EMPTY   EMPTY   [A]   DELETED   [C]     EMPTY
 
-Tìm C: kiểm tra 2 (A), 3 (DELETED), 4 (C) -> tìm thấy.
+Search C: check 2 (A), 3 (DELETED), 4 (C) -> found.
 ~~~
 
-Nếu đánh dấu slot 3 thành **EMPTY** ngay khi xóa B mà không khôi phục hợp lệ chuỗi dò, thuật toán có thể dừng ở slot 3 và báo **không có C** dù C vẫn ở slot 4. Tombstone bảo vệ **bất biến đường dò**.
+If slot 3 were marked **EMPTY** immediately upon deleting B without restoring probe chain validity, the algorithm could stop at slot 3 and report **C absent** even though C sits at slot 4. Tombstones protect the **probe-path invariant**.
 
-**Chèn mới** có thể tái sử dụng một slot DELETED, nhưng phải tiếp tục kiểm tra theo chiến lược phù hợp để tránh tạo **khóa trùng** nếu khóa đã tồn tại ở phía sau. Khi tombstone tích lũy nhiều, việc dò có thể chậm; có thể cần **rehash** hoặc cơ chế xử lý khác để làm sạch.
+**New insertions** may reuse a DELETED slot, but must continue checking per the probing strategy to prevent **duplicate keys** if the key already exists further down. When many tombstones accumulate, probing slows down; **rehashing** or another cleanup mechanism may be needed.
 
-Một số biến thể xử lý xóa bằng **dịch chuyển cụm** thay vì tombstone; lựa chọn nào cũng phải bảo đảm các đường dò còn hợp lệ. Chi tiết này là **biểu diễn nội bộ**, không phải một giá trị dữ liệu mà API map nên trả về.
+Some variants handle deletion via **cluster shifting** instead of tombstones; either choice must ensure probe chains stay valid. This detail is an **internal representation**, not a data value that a map API should expose.
 
-### “Không có khóa” khác “khóa có giá trị None”
+### “No Key” Differs from “Key with Value None”
 
 ~~~python
 inventory = {"SP-01": None}
 
-assert "SP-01" in inventory       # Khóa tồn tại.
-assert "SP-02" not in inventory   # Khóa không tồn tại.
+assert "SP-01" in inventory       # Key exists.
+assert "SP-02" not in inventory   # Key does not exist.
 
 assert inventory.get("SP-01") is None
 assert inventory.get("SP-02") is None
-# Hai kết quả get giống nhau nhưng ý nghĩa tồn tại khóa khác nhau.
+# Both get results look identical, yet key existence differs.
 
-# Khi cần phân biệt hai trạng thái bằng một lần lookup:
+# When needing to distinguish both states in a single lookup:
 MISSING = object()
 result = inventory.get("SP-02", MISSING)
 assert result is MISSING
 ~~~
 
-**MISSING = object()** là một *sentinel value* riêng biệt, được so sánh bằng **is** (định danh đối tượng). Nếu dùng **None** làm mặc định “không tìm thấy”, trong ví dụ này hai trạng thái sẽ nhập nhằng. Trong các API khác, kiểu **Option/Maybe/Result**, cờ **found** đi kèm giá trị hoặc lỗi riêng là các cách giải quyết tương đương về mặt ý nghĩa.
+**MISSING = object()** is a distinct *sentinel value*, compared using **is** (object identity). Using **None** as the default “not found” marker here would conflate the two states. In other APIs, **Option/Maybe/Result** types, a **found** flag paired with a value, or distinct errors solve the same ambiguity semantically.
 
-## 10. Đồ thị: không có đỉnh, không có cạnh và không có hàng xóm
+## 10. Graphs: No Vertices, No Edges, and No Neighbors
 
-Trong đồ thị, phải phân biệt ba mức rỗng:
+In graphs, distinguish three levels of emptiness:
 
-1. **Đồ thị rỗng:** tập đỉnh **V = ∅**, nên tập cạnh **E = ∅**.
-2. **Đồ thị có đỉnh nhưng không có cạnh:** **V ≠ ∅, E = ∅**; mọi đỉnh đều cô lập.
-3. **Một đỉnh không có láng giềng:** tập kề của đỉnh đó rỗng, trong khi đồ thị vẫn có thể có cạnh ở các đỉnh khác.
+1. **Empty graph:** vertex set **V = ∅**, hence edge set **E = ∅**.
+2. **Graph with vertices but no edges:** **V ≠ ∅, E = ∅**; every vertex is isolated.
+3. **A vertex with no neighbors:** that vertex's adjacency set is empty, while other vertices may still have edges.
 
 ~~~text
-Đồ thị G1: V = {},        E = {}           (không có đỉnh)
-Đồ thị G2: V = {A, B},    E = {}           (hai đỉnh cô lập)
-Đồ thị G3: V = {A, B, C}, E = {(A, B)}     (C không có láng giềng)
+Graph G1: V = {},        E = {}           (no vertices)
+Graph G2: V = {A, B},    E = {}           (two isolated vertices)
+Graph G3: V = {A, B, C}, E = {(A, B)}     (C has no neighbors)
 ~~~
 
-Với **danh sách kề**, việc ghi **C: []** nghĩa là “C là đỉnh đã biết, không có láng giềng”. **Không có khóa C** trong dictionary danh sách kề có thể có nghĩa “C không phải đỉnh của đồ thị”, nếu đó là quy ước được chọn. Không nên dùng một phép **get(C, [])** rồi mặc nhiên kết luận cả hai tình huống giống nhau nếu thuật toán cần phân biệt đỉnh không tồn tại và đỉnh cô lập.
+In an **adjacency list**, recording **C: []** means “C is a known vertex with zero neighbors.” **Absence of key C** in the adjacency dictionary can mean “C is not a vertex of the graph,” if that convention is chosen. Do not blindly write **get(C, [])** and treat both situations identically if the algorithm must distinguish nonexistent vertices from isolated vertices.
 
 ~~~python
 adjacency = {"A": ["B"], "B": [], "C": []}
@@ -412,81 +412,81 @@ assert "D" not in adjacency
 
 def neighbors(vertex):
     if vertex not in adjacency:
-        raise KeyError(f"Đỉnh {vertex} không tồn tại")
+        raise KeyError(f"Vertex {vertex} does not exist")
     return adjacency[vertex]
 ~~~
 
-Với **ma trận kề**, ô 0 hoặc False thường biểu diễn **không có cạnh** ở đồ thị không trọng số, nhưng với **đồ thị trọng số**, trọng số **0 có thể là một cạnh hợp lệ**. Khi ấy phải dùng bit/cờ hiện diện, một giá trị đặc biệt **không thuộc miền trọng số hợp lệ**, hoặc kiểu **Optional** để phân biệt “không có cạnh” với “cạnh trọng số 0”.
+In an **adjacency matrix**, 0 or `False` commonly denotes **no edge** in unweighted graphs, whereas in **weighted graphs**, a weight of **0 can be a valid edge**. One must then use a presence bit/flag, a special value **outside the valid weight domain**, or an **Optional** type to separate “no edge” from “zero-weight edge.”
 
-Với BFS/DFS, **queue/stack rỗng** có thể báo thuật toán đã xử lý xong những đỉnh đang chờ. Điều đó **không đồng nghĩa đồ thị rỗng**; thuật toán có thể đã duyệt xong một thành phần liên thông của một đồ thị còn nhiều đỉnh chưa được thăm.
+In BFS/DFS, an **empty queue/stack** signals the algorithm finished processing pending vertices. That **does not mean the graph is empty**; the algorithm may simply have finished traversing one connected component of a graph with unvisited vertices remaining.
 
-## 11. Chọn quy ước biểu diễn rỗng: những tiêu chí thực tế
+## 11. Choosing an Empty-State Convention: Practical Criteria
 
-| Tiêu chí | Tham chiếu null | Dựa vào size/cờ | Nút canh gác |
+| Criterion | Null Reference | Size / Flag Based | Sentinel Node |
 | --- | --- | --- | --- |
-| **Bộ nhớ cố định** | Không cần nút giả | Có thể cần biến đếm/cờ | Thường thêm một nút hoặc một đối tượng đặc biệt |
-| **Đơn giản hóa thao tác biên** | Thường cần nhánh riêng khi đầu/cuối rỗng | Tốt cho mảng, buffer, heap | Tốt cho cập nhật liên kết tại đầu/cuối |
-| **Hỗ trợ dữ liệu null hợp lệ** | Có thể, nếu kiểm tra **tham chiếu của nút** chứ không kiểm tra giá trị | Có, dùng phạm vi **[0, size)** | Có, nếu sentinel phân biệt bằng **định danh/vị trí** |
-| **Rủi ro thường gặp** | Dereference null, quên cập nhật head/tail | Sai lệch size, nhầm đầy/rỗng, truy cập slot chưa hợp lệ | Đếm nhầm sentinel, lặp vô hạn, phá liên kết vòng |
-| **Ảnh hưởng đến Big-O** | Phụ thuộc thao tác và cấu trúc | Phụ thuộc thao tác và cấu trúc | Thường giảm nhánh kiểm tra, không đổi bậc tăng trưởng |
+| **Fixed memory** | Needs no dummy node | May need counters/flags | Usually adds one node or special object |
+| **Simplifying edge operations** | Usually needs branches when front/back is empty | Good for arrays, buffers, heaps | Good for link updates at front/back |
+| **Supporting valid null data** | Possible if checking **node reference** rather than value | Yes, using range **[0, size)** | Yes, if sentinel is distinguished by **identity/position** |
+| **Common risks** | Null dereference, forgetting `head`/`tail` updates | `size` mismatch, confusing full/empty, accessing invalid slots | Counting sentinel, infinite loops, breaking circular links |
+| **Impact on Big-O** | Depends on operation and structure | Depends on operation and structure | Usually reduces conditional branches, leaves growth order unchanged |
 
-Đánh giá bộ nhớ nên tính cả **metadata**: con trỏ **head/tail**, độ dài **size**, dung lượng **capacity**, nút sentinel, cờ trạng thái bucket và các tham chiếu con. Chẳng hạn trong một linked list ngắn chỉ có một phần tử, thêm một sentinel có thể tạo tỷ lệ overhead đáng kể; với hàng triệu phần tử, overhead của **một** sentinel thường nhỏ so với tham chiếu trên từng nút.
+Memory evaluation should include **metadata**: **head/tail** pointers, **size**, **capacity**, sentinel nodes, bucket state flags, and child references. For example, in a tiny linked list with one element, adding a sentinel creates noticeable relative overhead; with millions of elements, **one** sentinel's overhead is negligible compared to per-node references.
 
-Cũng cần hiểu **vòng đời đối tượng**. Sau khi xóa một nút, nếu vẫn giữ tham chiếu đến nó từ tail, biến tạm, chỉ mục phụ hoặc callback, nút có thể chưa được bộ thu gom rác giải phóng. Trong ngôn ngữ quản lý bộ nhớ thủ công, truy cập tham chiếu đến nút đã giải phóng có thể gây lỗi nghiêm trọng. Vì vậy cập nhật **bất biến liên kết** phải đi cùng chiến lược quản lý bộ nhớ phù hợp.
+Also understand **object lifetimes**. After deleting a node, if references remain from `tail`, temporary variables, secondary indices, or callbacks, the node may not be freed by the garbage collector. In manually managed languages, accessing a freed node's reference can cause severe bugs. Updating **link invariants** must therefore pair with proper memory management.
 
-## 12. Các lỗi điển hình và cách phòng tránh
+## 12. Common Bugs and Prevention
 
-| Lỗi | Nguyên nhân | Biện pháp |
+| Bug | Cause | Remedy |
 | --- | --- | --- |
-| **pop** stack rỗng vẫn đọc **buffer[-1]** | Dùng chỉ số âm hoặc chỉ số cũ thay vì kiểm tra size | Kiểm tra **size > 0**; xác định rõ hành vi khi rỗng. |
-| Xóa phần tử cuối của queue nhưng **tail** vẫn là nút cũ | Bỏ quên chuyển trạng thái về rỗng | Bảo đảm **size = 0 ⇒ tail = dummy/head thích hợp**. |
-| Duyệt danh sách sentinel vòng không bao giờ dừng | Kiểm tra null thay vì kiểm tra về lại sentinel | Dừng bằng **current is sentinel**. |
-| Đếm nút giả là dữ liệu | Duyệt từ chính sentinel và thêm cả giá trị giả | Duyệt từ **sentinel.next**, kết thúc tại sentinel/null theo đúng loại danh sách. |
-| Tra cứu trả None bị hiểu là “không có khóa” | Miền giá trị cho phép None | Dùng **containsKey**, cờ found, kiểu Optional hai tầng hoặc sentinel riêng. |
-| Xóa slot bảng băm địa chỉ mở rồi đổi thành EMPTY | Làm đứt chuỗi dò của các khóa phía sau | Dùng **DELETED** hoặc thuật toán xóa có khôi phục bất biến dò. |
-| Cạnh trọng số 0 bị coi là không có cạnh | Lấy 0 làm dấu hiệu rỗng trong ma trận trọng số | Tách **has_edge** khỏi trọng số hoặc dùng kiểu Optional. |
-| Queue vòng báo rỗng khi đã đầy | Dùng **head == tail** mà không giữ thêm size/cờ | Chọn nhất quán một quy ước đầy/rỗng. |
-| Đọc nút NIL như nút mang khóa | Nhầm sentinel kỹ thuật với nút dữ liệu | Không duyệt NIL như phần tử, kiểm tra tham chiếu/định danh. |
+| **pop** on empty stack still reads **buffer[-1]** | Using negative or stale index without checking `size` | Check **size > 0**; define empty behavior explicitly. |
+| Removing last queue element yet **tail** keeps old node | Forgetting transition back to empty state | Enforce **size = 0 ⇒ tail = appropriate dummy/head**. |
+| Traversing circular sentinel list never terminates | Checking null instead of checking return to sentinel | Stop via **current is sentinel**. |
+| Counting dummy node as data | Starting traversal at sentinel and including dummy value | Start at **sentinel.next**, end at sentinel/null per list type. |
+| Lookup returning `None` misread as “key absent” | Value domain allows `None` | Use **containsKey**, found flag, two-level Optional, or dedicated sentinel. |
+| Marking deleted open-addressing slot as EMPTY | Breaks probe chain for subsequent keys | Use **DELETED** or deletion algorithms restoring probe invariants. |
+| Weight-0 edge treated as no edge | Using 0 as empty marker in weighted matrix | Separate **has_edge** from weight or use Optional. |
+| Circular queue reports empty when full | Using **head == tail** without extra size/flag | Consistently pick one full/empty convention. |
+| Reading NIL node as a key-bearing node | Confusing technical sentinel with data node | Never treat NIL as an element; check reference/identity. |
 
-## 13. Kiểm tra bất biến bằng các chuỗi thao tác ngắn
+## 13. Verifying Invariants with Short Operation Sequences
 
-Không cần chạy chương trình trên hàng triệu mục mới thấy lỗi biểu diễn rỗng. Những **chuỗi thao tác rất ngắn** thường bộc lộ lỗi nhanh hơn:
+You do not need millions of items to uncover empty-representation bugs. **Very short operation sequences** often expose them faster:
 
 ~~~text
-Trường hợp A (linked list/queue):
-  khởi tạo rỗng -> thêm A -> xóa A -> thêm B -> lấy B
-  Kiểm tra: head/tail/sentinel/size phải nhất quán ở mỗi bước.
+Case A (linked list/queue):
+  init empty -> add A -> remove A -> add B -> get B
+  Check: head/tail/sentinel/size must stay consistent at every step.
 
-Trường hợp B (stack/mảng):
-  khởi tạo rỗng -> thêm None -> lấy None -> lấy lần nữa
-  Kiểm tra: dữ liệu None hợp lệ, lượt lấy cuối xử lý underflow đúng.
+Case B (stack/array):
+  init empty -> push None -> pop None -> pop again
+  Check: None is valid data, final pop handles underflow properly.
 
-Trường hợp C (hash table địa chỉ mở):
-  chèn các khóa gây collision -> xóa khóa ở giữa đường dò
-  -> tìm khóa ở cuối đường dò -> chèn khóa mới
-  Kiểm tra: tìm không dừng nhầm tại tombstone, không tạo khóa trùng.
+Case C (open-addressing hash table):
+  insert colliding keys -> delete key mid-probe-chain
+  -> lookup key at end of chain -> insert new key
+  Check: lookup does not stop early at tombstone, no duplicate keys created.
 
-Trường hợp D (doubly linked list với sentinel vòng):
-  rỗng -> chèn một nút -> xóa nút đó -> duyệt
-  Kiểm tra: sentinel.next và sentinel.prev đều quay về sentinel.
+Case D (doubly linked list with circular sentinel):
+  empty -> insert one node -> delete that node -> traverse
+  Check: sentinel.next and sentinel.prev both return to sentinel.
 
-Trường hợp E (đồ thị):
-  không đỉnh -> thêm đỉnh A cô lập -> thêm cạnh A-B
-  -> xóa cạnh -> xóa đỉnh
-  Kiểm tra: phân biệt đỉnh không tồn tại, đỉnh cô lập và cạnh vắng mặt.
+Case E (graph):
+  no vertices -> add isolated vertex A -> add edge A-B
+  -> remove edge -> remove vertex
+  Check: distinguish nonexistent vertex, isolated vertex, and absent edge.
 ~~~
 
-Khi viết kiểm thử, hãy xác minh cả **kết quả quan sát được** (thứ tự phần tử, giá trị trả về, lỗi khi rỗng) lẫn **bất biến nội bộ** (size, head/tail, liên kết hai chiều, trạng thái slot). Một kết quả “đúng” ở bước hiện tại chưa đủ nếu cấu trúc bị hỏng và chỉ lỗi ở lần thao tác tiếp theo.
+When writing tests, verify both **observable outputs** (element order, return values, empty errors) and **internal invariants** (`size`, `head`/`tail`, bidirectional links, slot states). A “passing” result on the current step is insufficient if the structure was left corrupted and only fails on the subsequent operation.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Một mảng có **size = 0, capacity = 16** có rỗng không? Có nhất thiết chưa sử dụng bộ nhớ không?
-2. Vì sao việc lưu **None** như dữ liệu hợp lệ khiến cách kiểm tra “nút có value None nghĩa là rỗng” trở nên sai?
-3. Trong queue có dummy head, phải làm gì với **tail** sau khi xóa phần tử dữ liệu cuối cùng?
-4. Danh sách liên kết đôi dùng sentinel vòng có thể dùng **next = null** làm điều kiện dừng duyệt không?
-5. Vì sao bảng băm địa chỉ mở phải phân biệt **DELETED** với **EMPTY**?
-6. Đồ thị có ba đỉnh và không cạnh có phải đồ thị không có đỉnh không?
-7. Nếu một cạnh có trọng số 0, ma trận dùng 0 để chỉ “không có cạnh” sẽ gây lỗi gì?
-8. Nút canh gác có làm giảm độ phức tạp tìm kiếm theo giá trị từ O(n) xuống O(1) không?
+1. Is an array with **size = 0, capacity = 16** empty? Does it necessarily use zero memory?
+2. Why does storing **None** as valid data break a check like “a node with value None means empty”?
+3. In a queue with a dummy head, what must happen to **tail** after deleting the last data element?
+4. Can a doubly linked list with a circular sentinel use **next = null** as its traversal stopping condition?
+5. Why must an open-addressing hash table distinguish **DELETED** from **EMPTY**?
+6. Is a graph with three vertices and zero edges the same as a graph with no vertices?
+7. If an edge has weight 0, what bug occurs in a matrix using 0 to denote “no edge”?
+8. Does a sentinel node reduce search-by-value complexity from O(n) to O(1)?
 
-**Ghi nhớ:** “Rỗng” là **một trạng thái logic**, còn null, size = 0, sentinel và tombstone là những **quy ước biểu diễn cụ thể** phục vụ các mục đích khác nhau. Thiết kế tốt phải xác định rõ **miền giá trị hợp lệ**, **bất biến khi chuyển từ rỗng sang có dữ liệu và ngược lại**, cùng **chi phí bộ nhớ và thao tác**. Một quy ước nhất quán giúp cấu trúc vừa đúng ở trường hợp biên vừa dễ phân tích, kiểm thử và mở rộng.
+**Takeaway:** “Empty” is **a logical state**, whereas null, `size = 0`, sentinels, and tombstones are **concrete representation conventions** serving different purposes. Good design explicitly defines the **valid value domain**, **invariants transitioning between empty and non-empty states**, and **time and space costs**. A consistent convention keeps the structure correct at boundary cases and easy to analyze, test, and extend.

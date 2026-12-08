@@ -1,31 +1,31 @@
-# Mô hình đồ thị phụ thuộc và thuộc tính `depends`
+# Dependency Graph Model and the `depends` Attribute
 
-Trong Apache Ant, một dự án thường được chia thành nhiều target như `clean`, `init`, `compile`, `test` và `package`. Những target này có quan hệ với nhau: muốn kiểm thử thì cần biên dịch trước, muốn đóng gói thì cần có các lớp đã biên dịch và những tài nguyên cần thiết.
+In Apache Ant, a project is typically divided into multiple targets such as `clean`, `init`, `compile`, `test`, and `package`. These targets have relationships with one another: testing requires compilation first, and packaging requires the compiled classes and needed resources.
 
-Thuộc tính `depends` mô tả quan hệ đó trong `build.xml`. Ant dựa vào các khai báo này để xác định target nào phải được thực hiện trước target đang được yêu cầu. Khi dự án có nhiều target và nhiều tầng phụ thuộc, ta có thể biểu diễn chúng thành **đồ thị phụ thuộc**.
+The `depends` attribute describes those relationships in `build.xml`. Ant relies on these declarations to determine which targets must be executed before the requested target. When a project has many targets and multiple levels of dependencies, they can be represented as a **dependency graph**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa và cú pháp của `depends`.
-- Đọc đồ thị phụ thuộc và xác định thứ tự thực hiện các target.
-- Phân biệt phụ thuộc trực tiếp, phụ thuộc bắc cầu và phụ thuộc dùng chung.
-- Nhận biết lỗi phụ thuộc vòng hoặc tên target được khai báo sai.
-- Thiết kế chuỗi target rõ ràng cho quy trình build Java.
+- Explain the meaning and syntax of `depends`.
+- Read a dependency graph and determine the execution order of targets.
+- Distinguish direct dependencies, transitive dependencies, and shared dependencies.
+- Recognize circular dependency errors or incorrectly declared target names.
+- Design a clear target chain for a Java build workflow.
 
-## 1. Vì sao cần mô hình phụ thuộc?
+## 1. Why do we need a dependency model?
 
-Giả sử một dự án Java có quy trình như sau:
+Suppose a Java project has the following workflow:
 
-1. Tạo thư mục chứa kết quả build.
-2. Biên dịch mã nguồn Java.
-3. Chạy kiểm thử.
-4. Đóng gói ứng dụng thành tệp JAR.
+1. Create directories to hold build outputs.
+2. Compile Java source code.
+3. Run tests.
+4. Package the application into a JAR file.
 
-Các bước này có thứ tự logic. Không thể kiểm thử nếu chưa có lớp đã biên dịch; cũng không thể đóng gói các lớp nếu bước biên dịch chưa tạo ra chúng.
+These steps follow a logical order. You cannot run tests without compiled classes, nor can you package classes if the compilation step has not produced them yet.
 
-Ant không suy đoán thứ tự đó từ tên target hoặc vị trí target trong file. Người viết buildfile khai báo quan hệ bằng `depends`, để Ant biết target nào cần chạy trước.
+Ant does not infer this order from target names or from the order targets appear in the file. The buildfile author declares relationships using `depends` so Ant knows which targets must run first.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="demo" default="package">
@@ -49,31 +49,31 @@ Ví dụ:
 </project>
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ant package
 ```
 
-Ant thực hiện các target theo chuỗi phụ thuộc:
+Ant executes the targets along the dependency chain:
 
 ```text
 init -> compile -> test -> package
 ```
 
-Bạn chỉ yêu cầu `package`, nhưng Ant tự xác định và thực hiện các target cần thiết trước nó.
+You only requested `package`, yet Ant automatically determines and executes the targets required before it.
 
-## 2. Cú pháp thuộc tính `depends`
+## 2. Syntax of the `depends` attribute
 
-`depends` là thuộc tính của phần tử `<target>`. Cú pháp cơ bản:
+`depends` is an attribute of the `<target>` element. Basic syntax:
 
 ```xml
 <target name="target-hien-tai" depends="target-phu-thuoc-1,target-phu-thuoc-2">
-    <!-- Các task của target hiện tại -->
+    <!-- Tasks of the current target -->
 </target>
 ```
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="compile" depends="init">
@@ -81,9 +81,9 @@ Ví dụ:
 </target>
 ```
 
-Khai báo trên có nghĩa target `compile` phụ thuộc vào target `init`. Ant phải xử lý `init` trước khi thực hiện các task trong `compile`.
+This declaration means that target `compile` depends on target `init`. Ant must process `init` before executing the tasks inside `compile`.
 
-Nếu một target cần nhiều target khác chạy trước, liệt kê tên chúng bằng dấu phẩy:
+If a target requires multiple other targets to run first, list their names separated by commas:
 
 ```xml
 <target name="package" depends="compile,test,copy-resources">
@@ -91,9 +91,9 @@ Nếu một target cần nhiều target khác chạy trước, liệt kê tên c
 </target>
 ```
 
-Trong ví dụ, `package` phụ thuộc trực tiếp vào ba target `compile`, `test` và `copy-resources`. Các tên trong `depends` phải là tên target đã được khai báo trong dự án hoặc được đưa vào qua cơ chế import phù hợp. Không ghi tên task như `javac` hoặc `copy` vào `depends`.
+In this example, `package` directly depends on three targets: `compile`, `test`, and `copy-resources`. Names in `depends` must be target names already declared in the project or brought in through an appropriate import mechanism. Do not put task names like `javac` or `copy` in `depends`.
 
-`depends` nhận danh sách tên target phân cách bằng dấu phẩy, không phải một câu lệnh hoặc biểu thức điều kiện. Có thể xuống dòng để buildfile dễ đọc nếu vẫn giữ nguyên giá trị thuộc tính:
+`depends` takes a comma-separated list of target names, not a statement or conditional expression. You can wrap lines to keep the buildfile readable as long as the attribute value stays intact:
 
 ```xml
 <target name="package"
@@ -103,16 +103,16 @@ Trong ví dụ, `package` phụ thuộc trực tiếp vào ba target `compile`, 
 </target>
 ```
 
-## 3. Đọc đồ thị phụ thuộc
+## 3. Reading a dependency graph
 
-Đồ thị phụ thuộc gồm các **đỉnh** và **cạnh**:
+A dependency graph consists of **nodes** (vertices) and **edges**:
 
-- Mỗi đỉnh đại diện cho một target.
-- Mỗi cạnh biểu diễn quan hệ phụ thuộc giữa hai target.
+- Each node represents a target.
+- Each edge represents a dependency relationship between two targets.
 
-Trong bài này, sơ đồ dùng mũi tên theo chiều **target tiên quyết → target cần nó**. Vì vậy, nếu `package` khai báo `depends="compile"`, cạnh được vẽ là `compile → package`.
+In this lesson, diagrams use arrows pointing from **prerequisite target → dependent target**. Thus, if `package` declares `depends="compile"`, the edge is drawn as `compile → package`.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="init">
@@ -132,17 +132,17 @@ Ví dụ:
 </target>
 ```
 
-Đồ thị:
+Graph:
 
 ```text
 init  --->  compile  --->  test  --->  package
 ```
 
-Khi đọc từ trái sang phải, mỗi target được thực hiện trước target ở bên phải. `init` là target tiên quyết của `compile`; `compile` là target tiên quyết của `test`; `test` là target tiên quyết của `package`.
+Reading from left to right, each target executes before the target to its right. `init` is the prerequisite target of `compile`; `compile` is the prerequisite target of `test`; `test` is the prerequisite target of `package`.
 
-### 3.1. Phụ thuộc trực tiếp
+### 3.1. Direct dependencies
 
-Nếu target `A` khai báo `depends="B"`, thì `B` là phụ thuộc trực tiếp của `A`.
+If target `A` declares `depends="B"`, then `B` is a direct dependency of `A`.
 
 ```xml
 <target name="compile" depends="init">
@@ -150,17 +150,17 @@ Nếu target `A` khai báo `depends="B"`, thì `B` là phụ thuộc trực ti�
 </target>
 ```
 
-Ở đây:
+Here:
 
-- Target đang xét: `compile`.
-- Phụ thuộc trực tiếp: `init`.
-- Quan hệ theo chiều mũi tên của sơ đồ: `init → compile`.
+- Target under consideration: `compile`.
+- Direct dependency: `init`.
+- Relationship in the diagram arrow direction: `init → compile`.
 
-Phụ thuộc trực tiếp được ghi ngay trong thuộc tính `depends` của target.
+Direct dependencies are written directly in the target's `depends` attribute.
 
-### 3.2. Phụ thuộc bắc cầu
+### 3.2. Transitive dependencies
 
-Một target có thể phụ thuộc vào target khác thông qua nhiều tầng. Ví dụ:
+A target can depend on another target across multiple levels. Example:
 
 ```xml
 <target name="init">
@@ -180,13 +180,13 @@ Một target có thể phụ thuộc vào target khác thông qua nhiều tầng
 </target>
 ```
 
-Target `package` phụ thuộc trực tiếp vào `test`. Tuy nhiên, để thực hiện `test`, Ant cần `compile`; để thực hiện `compile`, Ant cần `init`. Do đó, `init` và `compile` cũng nằm trong tập phụ thuộc cần thiết để chạy `package`, dù chúng không xuất hiện trực tiếp trong `depends` của `package`.
+Target `package` depends directly on `test`. However, to execute `test`, Ant needs `compile`; and to execute `compile`, Ant needs `init`. Therefore, `init` and `compile` are also in the set of dependencies needed to run `package`, even though they do not appear directly in `package`'s `depends`.
 
-Đây là **phụ thuộc bắc cầu**. Khi yêu cầu một target, Ant xét toàn bộ chuỗi phụ thuộc của target đó, không chỉ danh sách được ghi ngay trên target.
+These are **transitive dependencies**. When a target is requested, Ant evaluates its entire dependency chain, not just the list written directly on that target.
 
-### 3.3. Nhiều phụ thuộc trực tiếp và nhánh dùng chung
+### 3.3. Multiple direct dependencies and shared branches
 
-Một target có thể cần nhiều nhánh công việc trước khi chạy. Ví dụ, bước đóng gói cần cả lớp đã biên dịch và tài nguyên đã được sao chép:
+A target may require multiple branches of work before running. For example, the packaging step needs both compiled classes and copied resources:
 
 ```xml
 <target name="init">
@@ -208,7 +208,7 @@ Một target có thể cần nhiều nhánh công việc trước khi chạy. V�
 </target>
 ```
 
-Đồ thị phụ thuộc:
+Dependency graph:
 
 ```text
                   +--> compile --------+
@@ -218,24 +218,24 @@ init -------------+                    +--> package
                   +--> copy-resources -+
 ```
 
-`package` cần cả `compile` và `copy-resources`. Cả hai target này đều cần `init`. Khi gọi `ant package`, Ant xử lý `init` trước, rồi lần lượt xử lý các nhánh phụ thuộc theo thứ tự được khai báo, sau đó mới thực hiện `package`.
+`package` needs both `compile` and `copy-resources`. Both of these targets need `init`. When invoking `ant package`, Ant processes `init` first, then processes each dependency branch in the declared order, and finally executes `package`.
 
-Trong cùng một lần gọi Ant, một target chỉ được thực hiện tối đa một lần. Vì vậy, `init` không chạy hai lần chỉ vì nó được yêu cầu qua cả nhánh `compile` và nhánh `copy-resources`.
+Within a single Ant invocation, a target is executed at most once. Therefore, `init` does not run twice just because it is required through both the `compile` branch and the `copy-resources` branch.
 
-## 4. Thứ tự thực hiện các target
+## 4. Target execution order
 
-Ant xử lý target theo nguyên tắc:
+Ant processes targets according to these rules:
 
-1. Xác định target mà người dùng yêu cầu (hoặc target mặc định nếu chạy `ant` không ghi tên target).
-2. Xét các target được liệt kê trong `depends` của target đó.
-3. Xử lý phụ thuộc của từng target trước khi thực hiện target đang xét.
-4. Khi các phụ thuộc đã được xử lý, thực hiện các task bên trong target.
+1. Identify the target requested by the user (or the default target if running `ant` without specifying a target name).
+2. Inspect the targets listed in that target's `depends`.
+3. Process each target's dependencies before executing the current target.
+4. Once its dependencies have been processed, execute the tasks inside the target.
 
-### 4.1. Thứ tự các mục trong `depends`
+### 4.1. Order of items in `depends`
 
-Khi có nhiều phụ thuộc, Ant xử lý chúng theo thứ tự được liệt kê trong `depends`, sau khi xử lý các phụ thuộc bắc cầu của từng mục.
+When there are multiple dependencies, Ant processes them in the order listed in `depends`, after processing the transitive dependencies of each item.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="prepare-db">
@@ -251,9 +251,9 @@ Ví dụ:
 </target>
 ```
 
-Khi gọi `ant build`, thứ tự giữa hai phụ thuộc trực tiếp theo khai báo là `prepare-db`, rồi `prepare-ui`, sau đó mới đến `build`.
+When calling `ant build`, the declared order between the two direct dependencies is `prepare-db`, then `prepare-ui`, and finally `build`.
 
-Nếu đổi thành:
+If changed to:
 
 ```xml
 <target name="build" depends="prepare-ui,prepare-db">
@@ -261,11 +261,11 @@ Nếu đổi thành:
 </target>
 ```
 
-thì thứ tự hai target phụ thuộc được đảo lại. Chỉ nên dựa vào thứ tự này khi các bước thật sự độc lập hoặc khi bạn chủ động muốn một thứ tự cụ thể. Nếu target `prepare-ui` cần kết quả của `prepare-db`, hãy khai báo quan hệ phụ thuộc trực tiếp bằng `depends`, thay vì chỉ dựa vào vị trí trong danh sách.
+the order of the two dependent targets is reversed. You should rely on this list order only when the steps are genuinely independent or when you intentionally want a specific sequence. If target `prepare-ui` needs the output of `prepare-db`, declare that direct dependency with `depends` instead of relying solely on position in the list.
 
-### 4.2. Thứ tự task bên trong một target
+### 4.2. Order of tasks inside a target
 
-`depends` xác định thứ tự giữa các target. Còn bên trong một target, các task được thực hiện theo thứ tự xuất hiện trong nội dung target.
+`depends` determines the order between targets. Inside a target, tasks are executed in the order they appear in the target's body.
 
 ```xml
 <target name="prepare">
@@ -276,23 +276,23 @@ thì thứ tự hai target phụ thuộc được đảo lại. Chỉ nên dựa
 </target>
 ```
 
-Khi target `prepare` chạy, Ant thực hiện lần lượt bốn task theo thứ tự trong file. Không cần khai báo `depends` giữa các task này.
+When the `prepare` target runs, Ant executes the four tasks sequentially in file order. There is no need to declare `depends` between these tasks.
 
-Hãy phân biệt hai cấp độ:
+Distinguish between the two levels:
 
 ```text
-Đồ thị target:
+Target graph:
 init -> compile -> package
 
-Các task trong target compile:
+Tasks inside target compile:
 echo -> javac -> copy
 ```
 
-Đồ thị target điều phối các nhóm công việc; thứ tự task điều phối thao tác bên trong từng nhóm.
+The target graph orchestrates groups of work; task order orchestrates operations inside each group.
 
-## 5. Target được yêu cầu và target mặc định
+## 5. Requested target and default target
 
-Thuộc tính `default` của `<project>` chỉ định target mặc định khi người dùng chạy Ant mà không ghi tên target.
+The `default` attribute on `<project>` specifies the default target when a user runs Ant without naming a target.
 
 ```xml
 <project name="demo" default="package">
@@ -306,29 +306,29 @@ Thuộc tính `default` của `<project>` chỉ định target mặc định khi
 </project>
 ```
 
-Với buildfile trên:
+With the buildfile above:
 
-| Lệnh | Target được yêu cầu | Kết quả |
+| Command | Requested target | Result |
 |---|---|---|
-| `ant` | `package` | Ant chạy `compile` trước rồi chạy `package`. |
-| `ant compile` | `compile` | Ant chỉ chạy target `compile` và phụ thuộc của nó (nếu có). |
-| `ant package` | `package` | Ant chạy `compile` rồi `package`. |
+| `ant` | `package` | Ant runs `compile` first, then `package`. |
+| `ant compile` | `compile` | Ant runs only target `compile` and its dependencies (if any). |
+| `ant package` | `package` | Ant runs `compile`, then `package`. |
 
-Ant không tự động chạy mọi target chỉ vì chúng được khai báo trong `build.xml`. Chỉ target được yêu cầu và các target phụ thuộc của nó mới tham gia lần chạy đó.
+Ant does not automatically run all targets just because they are declared in `build.xml`. Only the requested target and its dependencies participate in that run.
 
-Bạn cũng có thể yêu cầu nhiều target từ dòng lệnh:
+You can also request multiple targets from the command line:
 
 ```bash
 ant clean package
 ```
 
-Ant xử lý các target được yêu cầu theo thứ tự liệt kê, đồng thời giải quyết phụ thuộc của từng target. Nếu một target đã được thực hiện trong cùng lần gọi, Ant không chạy lại target đó chỉ vì nó được yêu cầu thêm lần nữa qua một nhánh khác.
+Ant processes the requested targets in the listed order while resolving each target's dependencies. If a target has already executed during the same invocation, Ant does not run it again simply because it is requested again via another branch.
 
-## 6. Đồ thị phụ thuộc phải không có chu trình
+## 6. Dependency graphs must be acyclic
 
-Quan hệ phụ thuộc của target cần tạo thành một đồ thị có hướng không chu trình (Directed Acyclic Graph — DAG). Điều đó có nghĩa không được tồn tại một chuỗi phụ thuộc quay trở lại chính target ban đầu.
+Target dependency relationships must form a Directed Acyclic Graph (DAG). This means there must not be a dependency chain that loops back to the starting target itself.
 
-Ví dụ khai báo sai:
+Example of an invalid declaration:
 
 ```xml
 <target name="compile" depends="test">
@@ -344,7 +344,7 @@ Ví dụ khai báo sai:
 </target>
 ```
 
-Đồ thị tương ứng:
+Corresponding graph:
 
 ```text
 compile -> test -> package
@@ -352,15 +352,15 @@ compile -> test -> package
    +------------------+
 ```
 
-`compile` cần `test`, `test` cần `package`, còn `package` lại cần `compile`. Ant không thể tìm ra target nào có thể bắt đầu mà vẫn tôn trọng toàn bộ quan hệ đó. Khi phát hiện phụ thuộc vòng, Ant báo lỗi circular dependency và dừng xử lý build.
+`compile` requires `test`, `test` requires `package`, and `package` requires `compile`. Ant cannot find any target that can start while respecting all of those relationships. When detecting a circular dependency, Ant reports a circular dependency error and stops processing the build.
 
-Để sửa, hãy xác định thứ tự nghiệp vụ đúng. Một quy trình thường hợp lý là:
+To fix it, determine the correct logical workflow order. A typical sensible flow is:
 
 ```text
 init -> compile -> test -> package
 ```
 
-Sau đó khai báo:
+Then declare:
 
 ```xml
 <target name="compile" depends="init">...</target>
@@ -368,23 +368,23 @@ Sau đó khai báo:
 <target name="package" depends="test">...</target>
 ```
 
-Không nên cố khắc phục lỗi bằng cách xóa tùy tiện một phụ thuộc. Hãy kiểm tra xem target nào thật sự cần kết quả của target nào và chỉ giữ các quan hệ cần thiết.
+Do not try to fix the error by arbitrarily deleting a dependency. Check which target genuinely needs which target's output and keep only the required relationships.
 
-## 7. Các lỗi thường gặp khi dùng `depends`
+## 7. Common errors when using `depends`
 
-| Lỗi | Vì sao xảy ra | Cách xử lý |
+| Error | Why it happens | How to fix |
 |---|---|---|
-| Ghi tên task trong `depends` | `depends` chỉ nhận tên target. | Tạo target bao quanh task rồi tham chiếu tên target đó. |
-| Gõ sai tên target | Tên trong `depends` không khớp target đã khai báo. | Kiểm tra chính tả và tên target, kể cả các buildfile được import. |
-| Quên khai báo phụ thuộc | Target cần dữ liệu từ target khác nhưng không có quan hệ `depends`. | Khai báo phụ thuộc trực tiếp để Ant có thể tự xác định thứ tự. |
-| Tạo chu trình phụ thuộc | Một target quay lại phụ thuộc chính nó qua một hoặc nhiều target trung gian. | Vẽ đồ thị và loại bỏ quan hệ phụ thuộc sai theo đúng thứ tự nghiệp vụ. |
-| Cho rằng Ant chạy mọi target | Chỉ target được yêu cầu và các phụ thuộc của nó được xử lý. | Chọn target cụ thể hoặc cấu hình `default` phù hợp. |
-| Dựa vào thứ tự target trong file | Vị trí khai báo target không thay thế quan hệ phụ thuộc. | Dùng `depends` để biểu diễn rõ quan hệ cần thiết. |
-| Lặp lại nhiều công việc trong các target | Nhiều target có cùng bước chuẩn bị nhưng không được tổ chức hợp lý. | Tách bước dùng chung thành target riêng và cho các target cần nó cùng phụ thuộc. |
+| Putting a task name in `depends` | `depends` only accepts target names. | Create a target wrapping the task and reference that target's name. |
+| Misspelling a target name | The name in `depends` does not match any declared target. | Check spelling and target names, including imported buildfiles. |
+| Forgetting to declare a dependency | A target needs data from another target without a `depends` relationship. | Declare the direct dependency so Ant can determine the order automatically. |
+| Creating a dependency cycle | A target depends back on itself through one or more intermediate targets. | Draw the graph and remove the wrong dependency according to the actual workflow order. |
+| Assuming Ant runs every target | Only the requested target and its dependencies are processed. | Specify a target explicitly or configure an appropriate `default`. |
+| Relying on target order in the file | Target declaration position does not replace dependency relationships. | Use `depends` to explicitly express required relationships. |
+| Repeating the same work in multiple targets | Multiple targets share the same setup step without proper organization. | Extract the shared step into a separate target and make the dependent targets depend on it. |
 
-### 7.1. Phụ thuộc vào target không tồn tại
+### 7.1. Depending on a nonexistent target
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="compile" depends="init-build">
@@ -392,20 +392,20 @@ Ví dụ:
 </target>
 ```
 
-Nếu buildfile không có target `init-build` và cũng không có target tương ứng được đưa vào từ buildfile khác, Ant không thể giải quyết phụ thuộc này. Hãy kiểm tra tên target trong `depends` và tên trong khai báo `<target name="...">`.
+If the buildfile has no `init-build` target and no corresponding target imported from another buildfile, Ant cannot resolve this dependency. Check the target name in `depends` against the name in `<target name="...">`.
 
-### 7.2. Target phụ thuộc nhưng không tạo dữ liệu cần thiết
+### 7.2. Depending on a target that does not produce required data
 
-Khai báo `depends` đúng cú pháp chưa đảm bảo quy trình đúng. Ví dụ `package` phụ thuộc `compile`, nhưng task trong `compile` lại ghi kết quả vào thư mục khác với thư mục mà task `jar` sử dụng. Khi đó thứ tự target hợp lệ nhưng dữ liệu đầu ra không khớp.
+Syntactically valid `depends` declarations do not guarantee a correct workflow. For instance, `package` depends on `compile`, but the task in `compile` writes its output to a different directory than the one used by the `jar` task. In that case, the target order is valid, yet the output data does not match.
 
-Khi thiết kế buildfile, hãy kiểm tra cả hai điều:
+When designing a buildfile, verify both:
 
-- Quan hệ target có thể hiện đúng thứ tự công việc không?
-- Đầu ra của target trước có đúng là đầu vào mà target sau cần không?
+- Do the target relationships reflect the true work order?
+- Is the output of the preceding target actually the input expected by the following target?
 
-## 8. Cách thiết kế đồ thị phụ thuộc dễ bảo trì
+## 8. Designing a maintainable dependency graph
 
-Một buildfile dễ hiểu thường chia quy trình thành các target có trách nhiệm rõ ràng. Ví dụ:
+A readable buildfile typically divides the workflow into targets with clear responsibilities. Example:
 
 ```xml
 <project name="sample-app" default="package" basedir=".">
@@ -439,30 +439,30 @@ Một buildfile dễ hiểu thường chia quy trình thành các target có tr�
 </project>
 ```
 
-Đồ thị chính:
+Main graph:
 
 ```text
-clean       (được gọi riêng khi cần xóa kết quả)
+clean       (invoked separately when outputs need to be removed)
 
 init -> compile -> test -> package
 ```
 
-Một số nguyên tắc hữu ích:
+Several useful principles:
 
-1. **Mỗi target có một nhiệm vụ rõ ràng.** Ví dụ `compile` chỉ tập trung biên dịch; `package` tập trung đóng gói.
-2. **Khai báo phụ thuộc ở nơi cần thiết.** Nếu `test` cần lớp đã biên dịch, `test` nên phụ thuộc `compile`.
-3. **Tách bước dùng chung.** Nếu `compile` và `copy-resources` đều cần thư mục đầu ra, hãy tạo target `init` dùng chung.
-4. **Tránh phụ thuộc vòng.** Xác định luồng công việc theo một chiều từ bước chuẩn bị đến bước tạo sản phẩm.
-5. **Không dùng target để gom mọi thao tác không liên quan.** Các target nhỏ, có ý nghĩa giúp người khác hiểu và gọi từng giai đoạn dễ dàng.
-6. **Đặt tên nhất quán.** Những tên như `clean`, `init`, `compile`, `test`, `package` thường dễ hiểu trong dự án Java.
+1. **Each target has one clear job.** For instance, `compile` focuses only on compiling; `package` focuses on packaging.
+2. **Declare dependencies where needed.** If `test` needs compiled classes, `test` should depend on `compile`.
+3. **Extract shared steps.** If both `compile` and `copy-resources` need output directories, create a shared `init` target.
+4. **Avoid circular dependencies.** Keep workflow direction one-way from preparation through artifact creation.
+5. **Do not use a target to bundle unrelated operations.** Small, meaningful targets help others understand and invoke individual stages easily.
+6. **Use consistent naming.** Names like `clean`, `init`, `compile`, `test`, and `package` are immediately clear in Java projects.
 
-Target `clean` trong ví dụ không nằm trên chuỗi phụ thuộc của `package`, vì đóng gói không nhất thiết phải xóa toàn bộ kết quả build trước. Người dùng có thể chủ động gọi `ant clean` khi muốn dọn dẹp. Nếu quy trình yêu cầu xóa trước khi build, có thể thiết kế target riêng như `clean-build` phụ thuộc `clean` và `package`, nhưng cần cân nhắc việc build lại toàn bộ có phải hành vi mặc định mong muốn hay không.
+In this example, `clean` is not on the dependency chain of `package`, because packaging does not necessarily need to delete all prior build outputs first. Users can explicitly call `ant clean` when they want to clean up. If a workflow requires deleting before building, you can design a dedicated target such as `clean-build` depending on `clean` and `package`, while considering whether a full rebuild is really the desired default behavior.
 
-## 9. Bài thực hành
+## 9. Practice exercises
 
-### Bài 1: Đọc một đồ thị tuyến tính
+### Exercise 1: Reading a linear graph
 
-Cho các target:
+Given the targets:
 
 ```xml
 <target name="init">
@@ -482,9 +482,9 @@ Cho các target:
 </target>
 ```
 
-Hãy vẽ đồ thị phụ thuộc, sau đó xác định thứ tự target khi chạy `ant package` và `ant compile`.
+Draw the dependency graph, then determine the target execution order when running `ant package` and `ant compile`.
 
-### Bài 2: Đọc đồ thị có nhánh dùng chung
+### Exercise 2: Reading a graph with a shared branch
 
 ```xml
 <target name="init">
@@ -504,14 +504,14 @@ Hãy vẽ đồ thị phụ thuộc, sau đó xác định thứ tự target khi
 </target>
 ```
 
-Hãy trả lời:
+Answer:
 
-1. `package` có những phụ thuộc trực tiếp nào?
-2. `init` có phải phụ thuộc trực tiếp của `package` không?
-3. Khi chạy `ant package`, target `init` có chạy hai lần vì xuất hiện ở hai nhánh không?
-4. Nếu đổi `depends="compile,resources"` thành `depends="resources,compile"`, thứ tự hai nhánh thay đổi thế nào?
+1. What are the direct dependencies of `package`?
+2. Is `init` a direct dependency of `package`?
+3. When running `ant package`, does `init` execute twice because it appears in two branches?
+4. If `depends="compile,resources"` is changed to `depends="resources,compile"`, how does the order of the two branches change?
 
-### Bài 3: Tìm và sửa chu trình
+### Exercise 3: Finding and fixing a cycle
 
 ```xml
 <target name="compile" depends="test">
@@ -527,14 +527,14 @@ Hãy trả lời:
 </target>
 ```
 
-Hãy vẽ chu trình, giải thích vì sao Ant không thể thực hiện build và sửa các quan hệ để có thứ tự hợp lý `compile`, `test`, `package`.
+Draw the cycle, explain why Ant cannot perform the build, and fix the relationships to achieve the sensible order `compile`, `test`, `package`.
 
-### Đáp án gợi ý
+### Suggested answers
 
-- Bài 1: đồ thị `init → compile → test → package`. Chạy `ant package` thực hiện cả bốn target theo thứ tự đó; chạy `ant compile` chỉ cần `init` rồi `compile`.
-- Bài 2: `package` phụ thuộc trực tiếp vào `compile` và `resources`; `init` là phụ thuộc bắc cầu. `init` chỉ chạy một lần trong cùng lần gọi Ant. Thay thứ tự danh sách sẽ đổi thứ tự xử lý hai nhánh trực tiếp nếu không có thêm quan hệ phụ thuộc ràng buộc thứ tự đó.
-- Bài 3: chu trình là `compile → test → package → compile` theo chiều quan hệ phụ thuộc đã khai báo. Có thể sửa thành `test depends="compile"` và `package depends="test"`, đồng thời bỏ phụ thuộc ngược từ `compile` đến `test`.
+- Exercise 1: graph `init → compile → test → package`. Running `ant package` executes all four targets in that order; running `ant compile` only requires `init` followed by `compile`.
+- Exercise 2: `package` directly depends on `compile` and `resources`; `init` is a transitive dependency. `init` runs only once in the same Ant invocation. Changing the list order swaps the processing order of the two direct branches if there are no additional dependency constraints between them.
+- Exercise 3: the cycle is `compile → test → package → compile` along the declared dependency edges. This can be fixed with `test depends="compile"` and `package depends="test"`, while removing the reverse dependency from `compile` to `test`.
 
-## Kết luận
+## Conclusion
 
-Thuộc tính `depends` cho Ant biết các target cần được thực hiện trước target đang xét. Khi biểu diễn các target thành đồ thị, mỗi target là một đỉnh và mỗi quan hệ tiên quyết là một cạnh. Ant giải quyết cả phụ thuộc trực tiếp lẫn phụ thuộc bắc cầu, xử lý các phụ thuộc theo thứ tự khai báo và chỉ thực hiện một target tối đa một lần trong một lần gọi build. Hãy bảo đảm đồ thị không có chu trình, tên target hợp lệ và quan hệ phụ thuộc phản ánh đúng dữ liệu mà từng bước cần.
+The `depends` attribute tells Ant which targets must execute before the target being evaluated. When targets are represented as a graph, each target is a node and each prerequisite relationship is an edge. Ant resolves both direct and transitive dependencies, processes dependencies in the declared order, and executes a target at most once within a single build invocation. Make sure the graph is acyclic, target names are valid, and dependencies accurately reflect the data each step requires.

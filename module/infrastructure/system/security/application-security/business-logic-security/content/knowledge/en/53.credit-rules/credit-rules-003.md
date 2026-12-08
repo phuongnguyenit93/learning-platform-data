@@ -1,36 +1,36 @@
-# Credit consumption — Tiêu thụ credit an toàn
+# Credit consumption — Safe credit consumption
 
-## 1. Credit consumption là gì?
+## 1. What is credit consumption?
 
-Trong một hệ thống dùng credit, **credit consumption** là quá trình ghi nhận và khấu trừ quyền sử dụng khi người dùng thực hiện một nghiệp vụ có tính phí: chạy tác vụ, gọi dịch vụ, tạo báo cáo, gửi thông báo hoặc sử dụng một tài nguyên giới hạn.
+In a credit-based system, **credit consumption** is the process of recording and deducting usage entitlements when a user performs a billable action: running a job, calling a service, generating a report, sending notifications, or consuming a metered resource.
 
-Credit trong bài này là đơn vị quyền sử dụng của ứng dụng, không mặc nhiên là tiền hoặc hạn mức vay. Dù quy đổi theo cách nào, tiêu thụ credit vẫn phải tuân thủ những quy tắc nghiệp vụ rõ ràng. Một API trả về `200 OK` không chứng minh hệ thống đã thu đúng credit; một phép trừ số học đúng cũng không chứng minh đã thu đúng người, đúng giá và đúng số lần.
+Credits in this lesson are application usage entitlement units, not automatically money or a loan limit. Regardless of how they are converted, credit consumption must still adhere to clear business rules. An API returning `200 OK` does not prove the system charged the right credits; correct arithmetic subtraction also does not prove it charged the right party, at the right price, and the right number of times.
 
-Trong chương **Credit Rules** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, mục tiêu là bảo vệ cơ chế tiêu thụ credit khỏi lạm dụng logic. Những vấn đề trọng tâm gồm sửa giá từ phía client, bỏ qua bước kiểm tra, tiêu thụ credit của đối tượng khác, gửi yêu cầu trùng và khai thác xử lý đồng thời.
+In the **Credit Rules** chapter of module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, the objective is to protect the credit consumption mechanism against logic abuse. Core concerns include client-side price tampering, bypassing checks, consuming another principal's credits, sending duplicate requests, and exploiting concurrency.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt credit khả dụng, credit đang giữ chỗ và credit đã tiêu thụ.
-- Diễn đạt các bất biến nghiệp vụ cho một lần tiêu thụ.
-- Chọn giữa khấu trừ trực tiếp và giữ chỗ rồi quyết toán.
-- Thiết kế quyền theo đối tượng, transaction và idempotency cho luồng tính phí.
-- Xây dựng tình huống kiểm thử có khả năng phát hiện lỗ hổng logic.
+- Distinguish available credits, reserved credits, and consumed credits.
+- Express business invariants for a consumption operation.
+- Choose between direct deduction and reserve-then-settle.
+- Design object-level authorization, transactions, and idempotency for charging flows.
+- Construct test scenarios capable of detecting business logic vulnerabilities.
 
-## 2. Mô hình số dư và các bất biến cần bảo vệ
+## 2. Balance model and invariants to protect
 
-### 2.1. Ba đại lượng khác nhau
+### 2.1. Three distinct quantities
 
-Một tài khoản credit có thể được biểu diễn bằng:
+A credit account can be represented by:
 
-| Đại lượng | Ý nghĩa | Ví dụ |
+| Quantity | Meaning | Example |
 |---|---|---|
-| `available` | Credit còn được phép phân bổ cho yêu cầu mới | 70 |
-| `reserved` | Credit đã dành cho công việc đang xử lý | 30 |
-| `consumed` | Credit đã quyết toán là sử dụng thực tế | 100 |
+| `available` | Credits still allowed to be allocated to new requests | 70 |
+| `reserved` | Credits earmarked for in-progress work | 30 |
+| `consumed` | Credits settled as actual usage | 100 |
 
-Trong ví dụ, người dùng không thể tạo một tác vụ cần 80 credit vì chỉ còn 70 credit khả dụng, dù 30 credit giữ chỗ chưa được tiêu thụ chính thức.
+In the example, the user cannot start a task requiring 80 credits because only 70 available credits remain, even though the 30 reserved credits have not yet been formally consumed.
 
-Để dễ theo dõi, trước tiên giả sử một tài khoản được cấp đúng 200 credit, chưa có cấp thêm, hoàn credit, điều chỉnh hoặc hết hạn:
+To keep things easy to follow, first assume an account was granted exactly 200 credits, with no additional grants, credit returns, adjustments, or expirations:
 
 ```text
 available + reserved + consumed = 200
@@ -39,9 +39,9 @@ reserved >= 0
 consumed >= 0
 ```
 
-Đây là mô hình đơn giản phục vụ giải thích. Trong hệ thống có hoàn credit hoặc hết hạn, cần xác định `consumed` là số tiêu thụ gộp hay tiêu thụ ròng, đồng thời đưa các loại biến động vào phương trình đối soát. Không áp dụng phương trình đơn giản trên cho mọi sản phẩm.
+This is a simplified model for explanation. In systems with credit returns or expirations, define whether `consumed` represents gross or net consumption and include all movement types in the reconciliation equation. Do not apply the simple equation above to every product.
 
-Ví dụ, nếu dùng tiêu thụ gộp và hoàn credit bằng một bút toán cấp lại, phương trình có thể là:
+For example, if using gross consumption and returning credits via a re-grant entry, the equation can be:
 
 ```text
 available + reserved
@@ -53,25 +53,25 @@ available + reserved
   - expirations
 ```
 
-Mỗi biến phải có định nghĩa thống nhất. Không vừa giảm `gross_consumption` vừa tăng `credit_returns` cho cùng một lần hoàn, vì như vậy sẽ cộng lại credit hai lần.
+Every variable must have a consistent definition. Do not both reduce `gross_consumption` and increase `credit_returns` for the same refund, as that would credit the balance back twice.
 
-### 2.2. Bất biến ở cấp nghiệp vụ
+### 2.2. Business-level invariants
 
-Các bất biến dưới đây quan trọng hơn tên bảng hoặc framework:
+The invariants below matter more than table or framework names:
 
-1. **Đúng chủ thể:** chỉ tài khoản được phép trả phí cho tài nguyên đó mới bị ghi nợ.
-2. **Đúng giá:** số credit phải thu được tính từ quy tắc do máy chủ kiểm soát.
-3. **Đủ credit:** một yêu cầu chỉ được chấp nhận khi còn đủ credit khả dụng, trừ khi sản phẩm có chính sách nợ rõ ràng.
-4. **Một sự kiện tính phí có một hiệu lực tài chính:** retry không tạo thêm lần khấu trừ cho cùng sự kiện.
-5. **Đúng trạng thái:** chỉ công việc hoặc reservation đang ở trạng thái hợp lệ mới được quyết toán, giải phóng hay hoàn credit.
-6. **Nhất quán:** số dư, bút toán và trạng thái nghiệp vụ không thể được commit riêng rẽ khi chúng phải thay đổi cùng nhau.
-7. **Có thể truy vết:** mỗi lần khấu trừ liên kết được với công việc, tài khoản, chính sách giá và căn cứ sử dụng.
+1. **Right principal:** only an account authorized to pay for that resource may be debited.
+2. **Right price:** credits to charge are calculated from server-controlled rules.
+3. **Sufficient credit:** a request is accepted only when enough available credits remain, unless the product has an explicit debt/overdraft policy.
+4. **One billable event has one financial effect:** retries do not create additional deductions for the same event.
+5. **Right state:** only jobs or reservations in a valid state may be settled, released, or refunded.
+6. **Consistency:** balances, ledger entries, and business state cannot commit separately when they must change together.
+7. **Traceability:** every deduction links to the job, account, pricing policy, and usage basis.
 
-Các bất biến này phải được thực thi tại dịch vụ hoặc tầng dữ liệu có thẩm quyền. Ẩn nút trên giao diện hoặc kiểm tra số dư bằng JavaScript không bảo vệ được chúng.
+These invariants must be enforced at an authoritative service or data layer. Hiding UI buttons or checking balances in JavaScript does not protect them.
 
-## 3. Mối đe dọa và ranh giới tin cậy
+## 3. Threats and trust boundaries
 
-Giả sử ứng dụng cho phép chạy một tác vụ tạo báo cáo. Cách thiết kế nguy hiểm là để client gửi toàn bộ thông tin tính phí:
+Suppose an application allows running a report-generation job. A dangerous design lets the client supply all billing details:
 
 ```http
 POST /reports
@@ -87,9 +87,9 @@ Content-Type: application/json
 }
 ```
 
-Người gọi có thể sửa mọi trường trong request. Nếu backend tin `totalCredits`, họ có thể mua miễn phí. Nếu backend tin `payerAccountId`, họ có thể đẩy chi phí sang tài khoản khác. Nếu backend tin `approved`, họ có thể vượt qua quy trình phê duyệt.
+The caller can alter every field in the request. If the backend trusts `totalCredits`, they can buy for free. If the backend trusts `payerAccountId`, they can shift charges onto another account. If the backend trusts `approved`, they can bypass the approval workflow.
 
-API nên chỉ nhận dữ liệu đầu vào cần thiết của công việc, chẳng hạn:
+The API should accept only the inputs required for the job itself, such as:
 
 ```http
 POST /projects/project-A/report-jobs
@@ -102,49 +102,49 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ phải tự thực hiện các bước sau:
+The server must perform these steps itself:
 
-- Xác thực người gọi và xác định tenant từ ngữ cảnh đáng tin cậy.
-- Kiểm tra người gọi có quyền tạo báo cáo trong `project-A`.
-- Xác định tài khoản trả phí hợp lệ cho dự án và quyền sử dụng tài khoản đó.
-- Kiểm tra phê duyệt trên dữ liệu lưu trong hệ thống nếu nghiệp vụ yêu cầu.
-- Đọc chính sách giá áp dụng và tính credit cần giữ hoặc khấu trừ.
-- Ghi nhận thay đổi theo transaction và chính sách chống trùng.
+- Authenticate the caller and determine the tenant from trusted context.
+- Verify the caller has permission to create reports in `project-A`.
+- Determine the valid payer account for the project and authorization to use that account.
+- Check approval against persisted system data if the business requires it.
+- Read the applicable pricing policy and calculate credits to reserve or deduct.
+- Record the changes under a transaction and deduplication policy.
 
-Một số sản phẩm cho phép người dùng chọn tài khoản thanh toán. Khi đó `payerAccountId` vẫn có thể là đầu vào, nhưng chỉ là lựa chọn cần kiểm tra quyền, không phải bằng chứng được phép ghi nợ.
+Some products let users choose a payment account. In that case, `payerAccountId` can still be an input, but only as a selection requiring authorization verification, not proof of permission to debit.
 
-| Dữ liệu | Mức độ tin cậy | Cách sử dụng an toàn |
+| Data | Trust level | Safe usage |
 |---|---|---|
-| Số lượng do client nhập | Chưa đáng tin | Kiểm tra kiểu, giới hạn, quyền và tính chi phí phía máy chủ |
-| Giá hoặc tổng credit do client nhập | Không phải nguồn giá có thẩm quyền | Bỏ qua hoặc từ chối nếu API không hỗ trợ các trường này |
-| Mã tài nguyên trong URL | Chưa chứng minh quyền sở hữu | Kiểm tra tài nguyên thuộc tenant và người gọi có quyền |
-| Usage do worker gửi | Cần xác thực nguồn và chống giả mạo | Đối chiếu với job, giới hạn và sự kiện tính phí |
-| Idempotency key | Do client kiểm soát | Chỉ dùng để nhận diện retry trong phạm vi đã xác định |
-| Chính sách giá đã được máy chủ chốt | Dữ liệu nghiệp vụ có thẩm quyền | Lưu phiên bản và căn cứ để kiểm toán |
+| Client-entered quantity | Untrusted | Validate type, bounds, permissions, and compute cost server-side |
+| Client-entered price or total credits | Not an authoritative pricing source | Ignore or reject if API does not support these fields |
+| Resource ID in URL | Does not prove ownership | Verify resource belongs to tenant and caller has permission |
+| Usage sent by worker | Needs source authentication and anti-spoofing | Reconcile against job, caps, and billable event |
+| Idempotency key | Client-controlled | Use only to identify retries within the defined scope |
+| Server-locked pricing policy | Authoritative business data | Store version and basis for auditing |
 
-Việc ước tính giá trên giao diện vẫn hữu ích cho trải nghiệm. Tuy nhiên, hiển thị giá và cho phép ghi nợ là hai trách nhiệm khác nhau.
+UI price estimation remains helpful for user experience. However, displaying prices and authorizing debits are two separate responsibilities.
 
-## 4. Tính lượng credit phải tiêu thụ
+## 4. Calculating credits to consume
 
-### 4.1. Kiểm tra đầu vào trước khi tính phí
+### 4.1. Validating inputs before charging
 
-Một quy tắc đơn giản:
+A simple rule:
 
 ```text
 requiredCredits = quantity × unitCost
 ```
 
-vẫn có thể bị phá nếu thiếu giới hạn:
+can still be broken if bounds are missing:
 
-- `quantity = -10` làm phép trừ biến thành cộng credit.
-- `quantity = 0` có thể mở đường chạy công việc có chi phí nền mà không bị thu phí.
-- Giá trị quá lớn có thể làm tràn kiểu số.
-- Số thập phân không được hỗ trợ có thể bị cắt hoặc làm tròn khác nhau giữa các tầng.
-- Đơn vị không nhất quán, như giây so với phút, có thể làm sai chi phí nhiều lần.
+- `quantity = -10` turns subtraction into adding credits.
+- `quantity = 0` can open a path to run background-cost jobs without being charged.
+- Extremely large values can cause numeric overflow.
+- Unsupported decimals may be truncated or rounded differently across layers.
+- Inconsistent units, such as seconds versus minutes, can miscalculate costs by multiples.
 
-Với credit nguyên, nên dùng kiểu số nguyên có giới hạn phù hợp và phép tính phát hiện tràn. Nếu sản phẩm cho phép credit lẻ, cần quy định độ chính xác và cách làm tròn bằng kiểu thập phân chính xác; tránh dùng số dấu phẩy động nhị phân làm nguồn tính phí.
+For integer credits, use appropriately bounded integer types and overflow-detecting arithmetic. If the product allows fractional credits, define precision and rounding rules using exact decimal types; avoid binary floating-point numbers as a billing source.
 
-Ví dụ Java minh họa cho một loại tác vụ chỉ nhận số lượng nguyên dương:
+A Java example illustrating a task type that accepts only positive integers:
 
 ```java
 record CreditCost(long quantity, long unitCost, long total) {}
@@ -162,13 +162,13 @@ CreditCost calculateCost(long quantity, long unitCost) {
 }
 ```
 
-`unitCost` trong ví dụ phải lấy từ chính sách giá của máy chủ. Khi phép nhân bị tràn, tầng xử lý lỗi phải từ chối thao tác và không tạo tác vụ. Giá bằng 0 chỉ hợp lệ nếu chính sách sản phẩm thực sự cho phép miễn phí; khi đó vẫn cần chống trùng và áp dụng hạn mức tài nguyên thích hợp.
+`unitCost` in the example must come from the server's pricing policy. When multiplication overflows, the error handler must reject the operation and not create the job. A price of 0 is only valid if product policy genuinely allows free usage; even then, deduplication and appropriate resource quotas are still required.
 
-### 4.2. Chốt giá tại thời điểm xác định
+### 4.2. Locking prices at a defined point
 
-Nếu một job được giữ chỗ theo giá 5 credit/đơn vị nhưng quyết toán theo giá 8 credit/đơn vị sau khi bảng giá đổi, người dùng có thể bị thu vượt số đã chấp nhận.
+If a job is reserved at 5 credits/unit but settled at 8 credits/unit after a price list change, the user could be charged beyond what they accepted.
 
-Một chính sách dễ giải thích là lưu tại thời điểm chấp nhận job:
+An explainable policy is to persist at job acceptance time:
 
 ```text
 pricing_version = "report-price-v3"
@@ -178,59 +178,59 @@ requested_quantity = 10
 reserved_credits = 50
 ```
 
-Khi quyết toán, dùng chính sách giá đã chốt và lượng sử dụng thực tế được xác minh. Nếu nghiệp vụ chọn giá tại thời điểm sử dụng, phải thiết kế riêng cơ chế thông báo, giữ chỗ và giới hạn để bảo đảm người dùng không bị thu vượt điều kiện đã chấp nhận.
+At settlement, use the locked pricing policy and verified actual usage. If the business chooses pricing at usage time, design explicit notification, reservation, and cap mechanisms so users are not charged beyond accepted terms.
 
-Không cộng gộp các loại credit khác nhau chỉ vì cùng là số. Credit khuyến mại có thể bị giới hạn tính năng hoặc hết hạn trước credit mua. Quy tắc chọn nguồn credit phải rõ ràng, chẳng hạn dùng lô hợp lệ có hạn hết sớm nhất, đồng thời lưu dấu vết lượng đã lấy từ từng lô.
+Do not lump different credit types together merely because both are numbers. Promotional credits may have feature restrictions or expire sooner than purchased credits. Source-selection rules must be explicit, such as consuming the earliest-expiring eligible lot first, while recording how much was taken from each lot.
 
-## 5. Hai cách tổ chức tiêu thụ credit
+## 5. Two ways to structure credit consumption
 
-### 5.1. Khấu trừ trực tiếp trong transaction
+### 5.1. Direct deduction inside a transaction
 
-Cách này phù hợp khi số credit biết trước và kết quả nghiệp vụ nằm trong cùng cơ sở dữ liệu, có thể commit cùng lúc với khấu trừ.
+This approach fits when the credit amount is known upfront and the business outcome lives in the same database, able to commit together with the deduction.
 
-Ví dụ: mở khóa một tài liệu đã có sẵn với giá 20 credit. Một transaction có thể đồng thời tạo quyền truy cập, giảm credit và ghi bút toán. Nếu một bước thất bại, toàn bộ transaction rollback.
+Example: unlocking an existing document priced at 20 credits. One transaction can simultaneously grant access, deduct credits, and write the ledger entry. If any step fails, the entire transaction rolls back.
 
-Nếu mở khóa đã tồn tại, cần trả về kết quả theo chính sách sản phẩm thay vì tiếp tục khấu trừ. Một ràng buộc duy nhất cho quyền truy cập có thể hỗ trợ ngăn hai request đồng thời mua cùng quyền hai lần.
+If the unlock already exists, return the outcome according to product policy rather than deducting again. A unique constraint on the access entitlement helps prevent two concurrent requests from buying the same access twice.
 
-### 5.2. Giữ chỗ rồi quyết toán
+### 5.2. Reserve then settle
 
-Cách này phù hợp với tác vụ dài, gọi nhà cung cấp bên ngoài hoặc chỉ biết lượng dùng thực tế sau khi hoàn tất.
+This approach fits long-running jobs, external provider calls, or cases where actual usage is only known upon completion.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> RESERVED: Đủ credit và được phép
-    RESERVED --> SETTLED: Có kết quả tính phí hợp lệ
-    RESERVED --> RELEASED: Xác nhận không còn nghĩa vụ tính phí
-    RESERVED --> EXPIRY_REVIEW: Quá hạn chờ xử lý
-    EXPIRY_REVIEW --> SETTLED: Xác minh đã sử dụng
-    EXPIRY_REVIEW --> RELEASED: Xác minh có thể giải phóng
+    [*] --> RESERVED: Sufficient credit and authorized
+    RESERVED --> SETTLED: Valid chargeable result
+    RESERVED --> RELEASED: Confirmed no billing obligation remains
+    RESERVED --> EXPIRY_REVIEW: Wait timeout exceeded
+    EXPIRY_REVIEW --> SETTLED: Usage verified
+    EXPIRY_REVIEW --> RELEASED: Verified safe to release
     SETTLED --> [*]
     RELEASED --> [*]
 ```
 
-Trong mô hình đơn giản này, một reservation chỉ được kết thúc một lần. Hoàn credit sau quyết toán là nghiệp vụ mới có tham chiếu đến lần quyết toán cũ, không phải chuyển ngược reservation về `RESERVED`.
+In this simple model, a reservation terminates only once. Refunding credits after settlement is a new operation referencing the prior settlement, not transitioning the reservation back to `RESERVED`.
 
-Tên `EXPIRY_REVIEW` thể hiện một lựa chọn thiết kế: hết thời gian chờ chưa đủ chứng minh không có chi phí. Nếu worker đã sử dụng tài nguyên nhưng callback bị chậm, tự động giải phóng toàn bộ credit có thể tạo ra sử dụng miễn phí.
+The name `EXPIRY_REVIEW` reflects a design choice: exceeding a timeout alone does not prove zero cost was incurred. If a worker already consumed resources while its callback was delayed, automatically releasing all credits could enable free usage.
 
-### 5.3. Ví dụ số dư
+### 5.3. Balance example
 
-Tài khoản ban đầu có 100 credit. Job cần giữ tối đa 30 credit; khi hoàn tất chỉ dùng 24 credit.
+An account starts with 100 credits. A job needs to reserve up to 30 credits; upon completion it uses only 24 credits.
 
-| Mốc | `available` | `reserved` | `consumed` | Diễn giải |
+| Milestone | `available` | `reserved` | `consumed` | Explanation |
 |---|---:|---:|---:|---|
-| Ban đầu | 100 | 0 | 0 | Chưa có công việc |
-| Giữ chỗ | 70 | 30 | 0 | Dành 30 credit cho job |
-| Quyết toán | 76 | 0 | 24 | Tiêu thụ 24 và trả lại 6 chưa dùng |
+| Initial | 100 | 0 | 0 | No work yet |
+| Reserve | 70 | 30 | 0 | Earmark 30 credits for the job |
+| Settle | 76 | 0 | 24 | Consume 24 and return 6 unused |
 
-Nếu job được xác nhận chưa phát sinh phần sử dụng phải tính phí, giải phóng reservation sẽ đưa số dư về `100 / 0 / 0`. Nếu job thất bại nhưng đã phát sinh 12 credit được phép tính theo chính sách, có thể quyết toán 12 và trả lại 18.
+If the job is confirmed to have incurred no chargeable usage, releasing the reservation restores balances to `100 / 0 / 0`. If the job fails after incurring 12 chargeable credits per policy, 12 can be settled and 18 returned.
 
-Không nên suy ra số credit phải thu chỉ từ tên trạng thái kỹ thuật như `FAILED`. Trạng thái hoàn thành của job và nghĩa vụ tính phí cần được liên kết bằng quy tắc nghiệp vụ cụ thể.
+Do not infer the credits to charge solely from a technical status name like `FAILED`. Job completion status and billing obligation must be linked by concrete business rules.
 
-## 6. Transaction và xử lý đồng thời
+## 6. Transactions and concurrency handling
 
-### 6.1. Lỗi kiểm tra rồi mới trừ
+### 6.1. Check-then-deduct bugs
 
-Đoạn xử lý sau có thể sai khi nhiều request chạy cùng lúc:
+The following flow can fail when multiple requests run concurrently:
 
 ```text
 balance = readAvailable(accountId)
@@ -239,13 +239,13 @@ if balance >= cost:
     writeAvailable(accountId, balance - cost)
 ```
 
-Nếu số dư là 50 và hai request cùng cần 40, cả hai có thể đọc thấy 50 và đều được chấp nhận. Tùy cách cập nhật, hệ thống có thể tạo số dư âm hoặc chỉ ghi nhận một lần trừ trong khi đã cho dùng hai lần.
+If the balance is 50 and two requests each require 40, both may read 50 and both get accepted. Depending on the update style, the system may create a negative balance or record only one deduction while allowing use twice.
 
-Khóa trong một tiến trình Java không đủ nếu dịch vụ chạy nhiều instance. Quyết định cấp credit phải được phối hợp tại nơi lưu trạng thái có thẩm quyền hoặc bằng một cơ chế phân bổ tương đương có bảo đảm rõ ràng.
+In-process Java locks are insufficient if the service runs multiple instances. Credit allocation decisions must coordinate at the authoritative state store or via an equivalent distributed mechanism with clear guarantees.
 
-### 6.2. Cập nhật có điều kiện
+### 6.2. Conditional updates
 
-SQL sau minh họa ý tưởng giữ chỗ trên một hàng tài khoản:
+The following SQL illustrates reserving on an account row:
 
 ```sql
 BEGIN;
@@ -258,8 +258,8 @@ WHERE tenant_id = :tenant_id
   AND status = 'ACTIVE'
   AND available >= :amount;
 
--- Ứng dụng bắt buộc kiểm tra số hàng cập nhật bằng 1.
--- Nếu không bằng 1: ROLLBACK, không tạo job được chấp nhận.
+-- Application must verify affected row count equals 1.
+-- If not equal to 1: ROLLBACK, do not accept job creation.
 
 INSERT INTO credit_reservation (
     tenant_id, id, account_id, job_id, amount, status, pricing_version
@@ -276,35 +276,35 @@ INSERT INTO credit_ledger (
     -:amount, :amount, 0
 );
 
--- Tạo bản ghi job, lưu kết quả idempotency và outbox nếu cần,
--- cũng trong transaction này.
+-- Create job record, save idempotency result and outbox if needed,
+-- also inside this transaction.
 
 COMMIT;
 ```
 
-Đây là mã minh họa, chưa phải script triển khai. Nó giả định `amount` đã được kiểm tra hợp lệ, quyền ghi nợ đã được xác minh, tài khoản có khóa định danh duy nhất và cơ sở dữ liệu hỗ trợ transaction cùng cập nhật hàng có điều kiện. Cách khóa, mức cô lập và lỗi có thể retry cần được kiểm chứng trên hệ quản trị thực tế.
+This is illustrative code, not a deployment script. It assumes `amount` has been validated, debit permission has been verified, the account has a unique identifier key, and the database supports transactions and conditional row updates. Locking behavior, isolation levels, and retryable errors must be verified on the actual database engine.
 
-Các điểm bắt buộc của cách tiếp cận:
+Mandatory aspects of this approach:
 
-- Không coi `UPDATE` không lỗi là đã trừ thành công; phải kiểm tra số hàng bị tác động.
-- Reservation, ledger, job và dữ liệu chống trùng phải commit cùng thay đổi số dư khi chúng nằm trong cùng cơ sở dữ liệu.
-- Nếu có lỗi sau bước cập nhật số dư, phải rollback toàn bộ transaction.
-- Ràng buộc dữ liệu như số dư không âm và khóa duy nhất là lớp bảo vệ bổ sung cho quy tắc trong ứng dụng.
-- Nếu cần đọc nhiều dữ liệu rồi quyết định, phải chọn khóa hoặc mức cô lập phù hợp; bọc `SELECT` và `UPDATE` trong transaction một cách máy móc chưa đủ.
+- Never treat an error-free `UPDATE` as a successful deduction; verify the affected row count.
+- Reservation, ledger, job, and deduplication records must commit together with balance changes when in the same database.
+- If an error occurs after the balance update step, roll back the entire transaction.
+- Data constraints such as non-negative balances and unique keys provide an extra layer of defense for application rules.
+- If multiple records must be read before deciding, choose appropriate locking or isolation; mechanically wrapping `SELECT` and `UPDATE` in a transaction is not enough.
 
-Kiểm tra quyền cũng có thể bị thay đổi đồng thời, chẳng hạn dự án bị chuyển tài khoản trả phí trong lúc request đang chạy. Nếu yêu cầu bảo mật đòi hỏi quyết định dựa trên quan hệ mới nhất, transaction phải bảo vệ hoặc kiểm tra lại phiên bản của quan hệ đó trước khi ghi nợ.
+Authorization checks can also race with concurrent changes—for example, a project switching its payer account while a request is in flight. If security requirements demand decisions based on the latest relationship, the transaction must protect or re-verify the version of that relationship before debiting.
 
-### 6.3. Quyết toán phải bảo vệ trạng thái reservation
+### 6.3. Settlement must protect reservation state
 
-Không thể chỉ cộng/trừ số dư mà bỏ qua trạng thái nguồn. Một thao tác quyết toán cần:
+You cannot merely add/subtract balances while ignoring the source state. A settlement operation needs to:
 
-1. Xác thực nguồn báo usage và đối chiếu reservation với job, tenant, tài khoản.
-2. Khóa reservation hoặc dùng cập nhật trạng thái có điều kiện để chỉ một thao tác có quyền kết thúc nó.
-3. Xác minh `0 <= actualCost <= reservedAmount` trong mô hình không cho vượt giữ chỗ.
-4. Giảm `reserved` theo toàn bộ số giữ chỗ, tăng `consumed` theo `actualCost`, trả phần dư vào `available`.
-5. Ghi ledger, trạng thái kết thúc và kết quả xử lý trong cùng transaction.
+1. Authenticate the usage report source and reconcile the reservation with job, tenant, and account.
+2. Lock the reservation or use a conditional state update so only one operation can terminate it.
+3. Verify `0 <= actualCost <= reservedAmount` in models that forbid exceeding the reservation.
+4. Decrease `reserved` by the entire reserved amount, increase `consumed` by `actualCost`, and return the surplus to `available`.
+5. Record the ledger, terminal state, and processing outcome in the same transaction.
 
-Với `r = reservedAmount` và `c = actualCost`, biến động là:
+With `r = reservedAmount` and `c = actualCost`, the deltas are:
 
 ```text
 available_delta = r - c
@@ -312,23 +312,23 @@ reserved_delta  = -r
 consumed_delta  = c
 ```
 
-Nếu hai callback cùng quyết toán, chỉ một callback được chuyển trạng thái. Callback còn lại đọc kết quả đã lưu và không ghi thêm bút toán.
+If two settlement callbacks arrive, only one may transition the state. The other reads the stored outcome and writes no additional entries.
 
-Nếu callback quyết toán chạy đua với yêu cầu hủy, cả hai phải tranh quyền thay đổi cùng trạng thái reservation bằng cơ chế nguyên tử. Thao tác thua phải kiểm tra kết quả hiện tại và áp dụng chính sách; không tiếp tục cộng lại credit dựa trên trạng thái đã đọc trước đó.
+If a settlement callback races with a cancellation request, both must contend to update the same reservation state atomically. The losing operation must inspect the current outcome and apply policy; it must never proceed to credit funds back based on an earlier read.
 
-## 7. Idempotency: retry mà không bị trừ hai lần
+## 7. Idempotency: retrying without double-charging
 
-### 7.1. Phạm vi của idempotency key
+### 7.1. Scope of an idempotency key
 
-Một idempotency key nên có phạm vi xác định, chẳng hạn:
+An idempotency key should have a well-defined scope, such as:
 
 ```text
 (tenant_id, authenticated_subject_id, operation_type, idempotency_key)
 ```
 
-Tùy sản phẩm, chủ thể trong phạm vi có thể là người dùng hoặc client dịch vụ đã xác thực. Điều quan trọng là tránh va chạm giữa tenant và giữa các loại thao tác, đồng thời không để key trở thành cách đọc kết quả của người khác.
+Depending on the product, the principal in scope may be an authenticated user or service client. What matters is avoiding collisions across tenants and across operation types, while preventing a key from becoming a way to read someone else's outcomes.
 
-Bản ghi chống trùng thường lưu:
+A deduplication record typically stores:
 
 ```text
 scope
@@ -341,88 +341,88 @@ created_at
 retention_until
 ```
 
-Fingerprint phải được tính từ đầu vào nghiệp vụ đã chuẩn hóa, gồm các lựa chọn có ảnh hưởng đến kết quả như dự án, loại tác vụ và số lượng. Không nên băm nguyên chuỗi JSON rồi coi mọi khác biệt về thứ tự trường là yêu cầu khác.
+The fingerprint must be computed from canonicalized business inputs, including choices affecting the outcome such as project, task type, and quantity. Do not hash raw JSON strings and treat whitespace or property-order differences as different requests.
 
-### 7.2. Hành vi mong đợi
+### 7.2. Expected behavior
 
-| Tình huống | Hành vi |
+| Scenario | Behavior |
 |---|---|
-| Key mới, request hợp lệ | Thực hiện một thao tác và lưu kết quả |
-| Cùng key, cùng nội dung, thao tác đã xong | Trả kết quả tương ứng đã lưu sau kiểm tra quyền |
-| Cùng key, cùng nội dung, đang xử lý | Trả trạng thái đang xử lý hoặc tham chiếu thao tác |
-| Cùng key, nội dung khác | Từ chối xung đột, không khấu trừ thêm |
-| Key thuộc phạm vi tenant khác | Không truy cập hoặc tiết lộ kết quả của phạm vi đó |
+| New key, valid request | Execute one operation and store result |
+| Same key, same content, operation finished | Return corresponding stored result after permission check |
+| Same key, same content, in progress | Return in-progress status or operation reference |
+| Same key, different content | Reject conflict, do not deduct further |
+| Key belongs to another tenant's scope | Neither access nor reveal outcomes from that scope |
 
-Ví dụ `409 Conflict` có thể dùng cho trường hợp cùng key nhưng khác nội dung. Mã lỗi cụ thể là hợp đồng API; tính chất cần bảo đảm là không phát sinh hiệu lực mới khi một retry hợp lệ tới sau lần commit trước.
+For example, `409 Conflict` can be used when the same key has different content. Specific error codes are an API contract choice; the property to guarantee is that no new effect occurs when a valid retry arrives after a previous commit.
 
-### 7.3. Khóa duy nhất mới bảo vệ được request đồng thời
+### 7.3. Only a unique key protects concurrent requests
 
-Luồng `SELECT key -> không tồn tại -> INSERT key` vẫn có race condition. Cần ràng buộc duy nhất trong nơi lưu trữ có thẩm quyền hoặc cơ chế tương đương để chỉ một request chiếm được key.
+A `SELECT key -> not found -> INSERT key` flow still suffers from race conditions. A unique constraint in the authoritative store or an equivalent mechanism is required so only one request claims the key.
 
-Đối với nghiệp vụ nằm trong một cơ sở dữ liệu, một cách tổ chức là:
+For business logic inside a single database, one organization pattern is:
 
 ```text
 BEGIN
-  chiếm idempotency key bằng thao tác được bảo vệ bởi unique constraint
-  kiểm tra quyền và điều kiện nghiệp vụ
-  giữ hoặc khấu trừ credit
-  ghi ledger và job
-  lưu kết quả/tham chiếu kết quả cho key
+  claim idempotency key via operation protected by unique constraint
+  verify permissions and business conditions
+  reserve or deduct credits
+  write ledger and job
+  store result/result reference for the key
 COMMIT
 ```
 
-Nếu request trùng chạm unique constraint, cách rollback, chờ và đọc kết quả phải được xử lý theo semantics của cơ sở dữ liệu. Không tiếp tục các câu lệnh còn lại trong một transaction đã lỗi.
+If a duplicate request hits the unique constraint, rollback, waiting, and reading the result must follow database semantics. Never continue issuing remaining statements inside a failed transaction.
 
-Nếu ứng dụng commit một bản ghi `PROCESSING` trước rồi mới thực hiện nghiệp vụ, cần thêm cơ chế phục hồi cho trường hợp tiến trình chết giữa chừng. Một bản ghi `PROCESSING` tồn tại vĩnh viễn không phải thiết kế idempotency hoàn chỉnh.
+If the application commits a `PROCESSING` record first and performs business work afterward, add a recovery mechanism in case the process dies mid-way. A `PROCESSING` record that stays stuck forever is not a complete idempotency design.
 
-### 7.4. Chống trùng theo nghiệp vụ, không chỉ theo key
+### 7.4. Business-level deduplication, not just key-level
 
-Người gọi có thể gửi cùng một sự kiện tính phí với nhiều key khác nhau. Vì vậy, ngoài key của request, cần nhận diện **sự kiện nghiệp vụ cần tính phí**.
+Callers can submit the same billable event with multiple different keys. Therefore, beyond request keys, identify **the billable business event**.
 
-Ví dụ:
+Example:
 
 ```text
 UNIQUE (tenant_id, billable_event_id, charge_type)
 ```
 
-`billable_event_id` phải liên kết đến sự kiện mà máy chủ kiểm soát và đã kiểm tra. Không coi một chuỗi tùy ý do client gửi là bằng chứng sự kiện tồn tại.
+`billable_event_id` must link to a server-controlled and verified event. Do not treat an arbitrary client-supplied string as proof that an event exists.
 
-Với một job có nhiều phần sử dụng hợp lệ, mỗi phần cần mã sự kiện riêng, chẳng hạn mã đoạn hoặc khoảng sử dụng. Không đặt khóa duy nhất chỉ trên `job_id` nếu nghiệp vụ thực sự cho phép tính nhiều phần độc lập.
+For a job with multiple legitimate usage increments, each increment needs its own event ID, such as a segment or usage-interval ID. Do not place a unique constraint on `job_id` alone if the business legitimately permits charging multiple independent parts.
 
-Việc tạo hai job mới có đầu vào giống hệt nhau có thể là hai lần mua hợp lệ. Không dùng hash nội dung báo cáo làm khóa chống trùng toàn cục nếu sản phẩm không quy định chỉ được mua một lần.
+Creating two new jobs with identical inputs may be two legitimate purchases. Do not use a hash of report inputs as a global deduplication key unless the product strictly allows buying it only once.
 
-Thời gian lưu idempotency key phải bao phủ khoảng retry được cam kết. Sau khi xóa key, retry cũ có thể bị xem là yêu cầu mới; các ràng buộc sự kiện tính phí và dữ liệu kiểm toán cần có vòng đời phù hợp với nghiệp vụ, không phụ thuộc hoàn toàn vào cache ngắn hạn.
+Idempotency key retention must cover the committed retry window. After keys are purged, old retries may look like new requests; billable-event constraints and audit data need lifecycles matching the business, not relying solely on short-lived caches.
 
-## 8. Tác vụ bên ngoài, outbox và usage đáng tin cậy
+## 8. External tasks, outbox, and reliable usage
 
-### 8.1. Khoảng trống giữa commit và gửi việc
+### 8.1. The gap between commit and dispatching work
 
-Nếu ứng dụng gọi worker trước khi commit giữ chỗ, worker có thể chạy dù transaction bị rollback. Nếu commit xong nhưng chết trước khi gửi việc, người dùng bị giữ credit mà job không được chạy.
+If the application invokes a worker before committing the reservation, the worker might run even if the transaction rolls back. If it commits first and crashes before dispatching work, the user has credits held while the job never runs.
 
-Một cách khắc phục khoảng trống này là ghi một sự kiện outbox cùng transaction với reservation và job:
+One way to close this gap is writing an outbox event in the same transaction as the reservation and job:
 
 ```text
-Transaction cơ sở dữ liệu:
-  giữ credit
-  tạo job
-  ghi ledger
-  ghi outbox JobAccepted
-  lưu kết quả idempotency
+Database transaction:
+  reserve credits
+  create job
+  write ledger
+  write JobAccepted outbox
+  save idempotency result
   commit
 
-Tiến trình phát sự kiện:
-  đọc outbox đã commit
-  gửi JobAccepted
-  ghi nhận trạng thái phát
+Event publisher process:
+  read committed outbox
+  send JobAccepted
+  record delivery status
 ```
 
-Outbox không làm việc giao nhận trở thành đúng một lần. Nếu tiến trình chết sau khi gửi nhưng trước khi đánh dấu, sự kiện có thể được gửi lại. Worker phải chống trùng theo `job_id` hoặc mã lệnh phù hợp; nếu gọi nhà cung cấp, cần sử dụng khả năng chống trùng của nhà cung cấp khi có.
+An outbox does not make delivery strictly once. If the process crashes after sending but before marking sent, the event may be redelivered. Workers must deduplicate by `job_id` or an appropriate command ID; when calling external providers, use provider-side deduplication where supported.
 
-Không giữ transaction khóa số dư trong suốt một lời gọi mạng dài. Hãy lưu ý định đã được chấp nhận rồi điều phối công việc qua trạng thái có thể phục hồi.
+Do not hold a balance-locking transaction open across a long network call. Persist the accepted intent and coordinate work through recoverable states.
 
-### 8.2. Usage event cần liên kết với công việc được chấp nhận
+### 8.2. Usage events must link to an accepted job
 
-Một usage event có thể mang:
+A usage event may carry:
 
 ```json
 {
@@ -435,159 +435,159 @@ Một usage event có thể mang:
 }
 ```
 
-Backend không được chỉ nhìn thấy `reservationId` hợp lệ rồi quyết toán. Nó còn phải kiểm tra nguồn gửi được phép báo usage cho job đó, event chưa được xử lý, đơn vị đo đúng, số lượng hợp lệ và execution thuộc công việc được cấp quyền.
+The backend must not merely see a valid `reservationId` and settle. It must also check that the sender is authorized to report usage for that job, the event has not been processed, the unit matches, the quantity is valid, and the execution belongs to the authorized job.
 
-Trường `actualQuantity` do trình duyệt gửi không đủ làm căn cứ tính phí cho lượng tài nguyên do máy chủ thực hiện. Ngay cả thông điệp nội bộ cũng cần xác thực nguồn và kiểm tra quan hệ đối tượng.
+An `actualQuantity` sent by a browser is insufficient basis for charging server-executed resource consumption. Even internal messages need source authentication and object-relationship verification.
 
-Khi dùng inbox chống trùng sự kiện, việc đánh dấu event đã xử lý và cập nhật số dư phải có tính nguyên tử với nhau. Đánh dấu trước rồi lỗi khấu trừ sẽ bỏ sót thu phí; khấu trừ trước rồi lỗi đánh dấu có thể thu lặp.
+When using an inbox to deduplicate events, marking the event processed and updating balances must be atomic with each other. Marking first then failing deduction drops a charge; deducting first then failing to mark enables double-charging.
 
-### 8.3. Phân biệt usage cộng dồn và usage gia tăng
+### 8.3. Distinguishing cumulative usage from incremental usage
 
-Nếu nguồn gửi tổng lượng dùng hiện tại là 10, rồi gửi lại 10, rồi gửi 13, không được cộng thành 33. Với meter cộng dồn đơn điệu và cùng một kỳ đo, hệ thống có thể lưu mốc đã chấp nhận và chỉ tính phần tăng `10`, `0`, `3`.
+If a source reports current total usage as 10, then sends 10 again, then sends 13, do not sum them into 33. For a monotonic cumulative meter within the same measurement period, the system can store the accepted high-water mark and bill only the increments `10`, `0`, `3`.
 
-Nếu nguồn gửi từng phần gia tăng `10` và `3`, mỗi phần phải có mã sự kiện ổn định để chống trùng. Không áp dụng cách lấy số lớn nhất của meter cộng dồn cho meter gia tăng.
+If a source emits individual incremental chunks `10` and `3`, each chunk must have a stable event ID for deduplication. Do not apply the cumulative-meter max-value approach to incremental meters.
 
-Sự kiện sửa sai, reset meter hoặc đổi kỳ cần hợp đồng riêng. Khi cùng `eventId` xuất hiện với nội dung khác, nên ghi nhận xung đột và ngăn tự động tính thêm; không tùy ý chọn thông điệp đến sau làm sự thật.
+Corrections, meter resets, or period rollovers need separate contracts. When the same `eventId` appears with different content, record a conflict and block automatic extra billing; do not arbitrarily treat the later message as truth.
 
-## 9. Vượt dự toán, hủy và hết hạn
+## 9. Overruns, cancellations, and expirations
 
-### 9.1. Khi lượng dùng thực tế vượt giữ chỗ
+### 9.1. When actual usage exceeds the reservation
 
-Không âm thầm trừ phần vượt từ `available` mà bỏ qua chính sách đã cam kết. Có thể chọn một trong các cơ chế sau:
+Do not silently deduct overruns from `available` while bypassing committed policy. Choose one of the following mechanisms:
 
-| Cơ chế | Cách thực hiện | Điều kiện cần bảo vệ |
+| Mechanism | How it works | Conditions to protect |
 |---|---|---|
-| Giới hạn cứng | Worker dừng trước khi vượt lượng được cấp | Việc thực thi phải tôn trọng ngân sách đã cấp |
-| Giữ chỗ bổ sung | Xin thêm credit trước khi chạy phần tiếp theo | Mỗi lần bổ sung có mã thao tác riêng và kiểm tra số dư nguyên tử |
-| Hạn mức nợ | Cho phép vượt đến mức đã được cấp | Kiểm tra tổng nghĩa vụ với hạn mức và quyền dùng nợ |
+| Hard cap | Worker stops before exceeding granted amount | Execution must respect allocated budget |
+| Top-up reservation | Request additional credits before running the next part | Each top-up has its own operation ID and atomic balance check |
+| Overdraft limit | Allow overrun up to an approved limit | Check total obligation against limit and overdraft permission |
 
-Với dịch vụ chỉ báo usage sau khi tài nguyên đã dùng, chỉ kiểm tra số dư lúc nhận callback không thể ngăn phần dùng vượt. Cần giới hạn thực thi hoặc dự phòng ngân sách theo mức rủi ro sản phẩm chấp nhận.
+For services that only report usage after resources are spent, checking balance only upon callback cannot prevent overruns. Enforce execution limits or budget buffers according to acceptable product risk.
 
-Nếu usage đã vượt mà không được phép, không được cắt nhỏ số liệu để làm như chỉ dùng đúng reservation. Cần giữ bằng chứng usage, ngăn phát sinh thêm và đưa phần chênh lệch vào xử lý ngoại lệ theo chính sách.
+If unauthorized usage overrun occurs, never truncate numbers to pretend only the reservation was spent. Preserve usage evidence, block further generation, and route the variance into policy-governed exception handling.
 
-### 9.2. Hủy không đồng nghĩa với hoàn toàn bộ
+### 9.2. Cancellation does not equal full refund
 
-Người dùng có thể yêu cầu hủy trong lúc worker vẫn chạy. Nếu hệ thống lập tức giải phóng reservation nhưng không dừng worker, họ có thể vừa lấy lại credit vừa nhận kết quả.
+A user may request cancellation while the worker is still running. If the system immediately releases the reservation without stopping the worker, the user could both reclaim credits and receive the output.
 
-Luồng hủy cần xác định:
+The cancellation flow must specify:
 
-- Điểm nào còn cho phép hủy trước khi phát sinh chi phí.
-- Worker đã dừng hoặc còn có khả năng tạo thêm usage hay không.
-- Phần sử dụng đã phát sinh được tính theo quy tắc nào.
-- Kết quả có được phép công bố sau khi hủy hay không.
-- Ai có quyền quyết định trạng thái cuối cùng khi callback và yêu cầu hủy đến đồng thời.
+- Up to what point cancellation is permitted before costs accrue.
+- Whether the worker has stopped or can still generate more usage.
+- Which rule bills usage already incurred.
+- Whether output may be published after cancellation.
+- Who decides the final state when callback and cancellation arrive concurrently.
 
-Không quyết toán từ callback đến muộn sau khi reservation đã `RELEASED` bằng cách bỏ qua state machine. Trường hợp đó cần được nhận diện, lưu bằng chứng và xử lý theo quy trình phục hồi hoặc điều chỉnh được cấp quyền.
+Never settle a late callback after a reservation is already `RELEASED` by bypassing the state machine. That case must be detected, evidenced, and handled via an authorized recovery or adjustment workflow.
 
-### 9.3. Hết hạn reservation và hết hạn lô credit
+### 9.3. Reservation expiration and credit-lot expiration
 
-Hai khái niệm này khác nhau:
+These two concepts differ:
 
-- Reservation hết hạn là hết khoảng thời gian được giữ ngân sách cho một công việc.
-- Lô credit hết hạn là quyền sử dụng của nguồn credit đó không còn hiệu lực theo chính sách.
+- Reservation expiration is the end of the window holding budget for a job.
+- Credit-lot expiration is when the usage entitlement of that credit source ceases to be valid per policy.
 
-Nếu credit khuyến mại đã hết hạn trong lúc job đang chạy, phần dư khi giải phóng không mặc nhiên trở thành credit mới với hạn dùng mới. Cần giữ nguồn gốc từng lô và áp dụng chính sách hết hạn khi hoàn lại. Nếu không, người dùng có thể liên tục giữ chỗ rồi hủy để kéo dài tuổi thọ credit.
+If promotional credits expired while the job was running, the released surplus must not automatically turn into fresh credits with a new expiration date. Track the origin of each lot and apply expiration rules when returning; otherwise, users can repeatedly reserve and cancel to extend credit lifespan.
 
-## 10. Quyền theo đối tượng và quyền thao tác đặc biệt
+## 10. Object-level permissions and special operational privileges
 
-Quyền gọi API không thay thế quyền trên tài khoản bị ghi nợ. Một người có vai trò `MEMBER` vẫn có thể chỉ được dùng credit trong một dự án cụ thể.
+Permission to call an API does not replace permission on the debited account. A user with the `MEMBER` role might still only be allowed to spend credits within a specific project.
 
-Ví dụ kiểm tra quyền cần trả lời được các câu hỏi:
+Authorization checks must answer:
 
 ```text
-Người gọi thuộc tenant nào?
-Người gọi có được thực hiện tác vụ trong dự án này không?
-Dự án này được phép dùng tài khoản credit nào?
-Người gọi có quyền tiêu thụ từ tài khoản đó không?
-Tác vụ này có cần phê duyệt hoặc còn trong hạn mức cá nhân không?
+Which tenant does the caller belong to?
+Is the caller permitted to run tasks in this project?
+Which credit account is this project permitted to use?
+Is the caller permitted to consume from that account?
+Does this task require approval or stay within personal limits?
 ```
 
-Truy vấn theo `account_id` hoặc `reservation_id` phải kèm phạm vi tenant và quan hệ sở hữu phù hợp. Không suy ra quyền chỉ vì mã định danh khó đoán hoặc vì tài nguyên có thật.
+Lookups by `account_id` or `reservation_id` must include tenant scope and appropriate ownership relationships. Do not infer permission solely because an ID is hard to guess or the resource exists.
 
-Nếu vừa có số dư tổng vừa có hạn mức theo người dùng hoặc dự án, cần bảo vệ cả hai khi phân bổ. Hai request không được cùng vượt hạn mức cá nhân dù tổng tài khoản vẫn đủ. Khi khóa nhiều hàng, nên chọn thứ tự nhất quán và xử lý retry lỗi đồng thời có giới hạn.
+If both an overall balance and per-user or per-project quotas exist, protect both during allocation. Two requests must not together exceed a personal quota even if the account total suffices. When locking multiple rows, pick a consistent order and handle concurrency retries with bounded limits.
 
-Các thao tác hỗ trợ như miễn phí, hoàn credit, điều chỉnh số dư hoặc bỏ qua phê duyệt phải có quyền riêng. Không mở một cờ `skipCreditCheck` cho request công khai hoặc vô tình bind trường nội bộ từ JSON vào entity.
+Support operations such as complimentary grants, credit refunds, balance adjustments, or approval overrides must have distinct permissions. Never expose a `skipCreditCheck` flag to public requests or accidentally bind internal fields from JSON into entities.
 
-Với hoàn credit, cần liên kết đến lần thu gốc, giới hạn tổng hoàn không vượt phần được hoàn và chống trùng thao tác hoàn. Quyền quản trị không làm mất nhu cầu lưu lý do, chủ thể thực hiện và dấu vết kiểm toán.
+For credit refunds, link to the original charge, cap total refunds at the refundable portion, and deduplicate refund operations. Admin privileges do not remove the need to record reason, actor, and audit trail.
 
-## 11. Ledger, đối soát và quan sát vận hành
+## 11. Ledger, reconciliation, and operational visibility
 
-### 11.1. Ghi biến động thay vì chỉ lưu số dư cuối
+### 11.1. Record movements rather than only final balances
 
-Số dư hiện tại giúp xử lý nhanh nhưng không giải thích được vì sao tài khoản giảm 24 credit. Ledger ghi các biến động có thể truy vết:
+Current balances allow fast processing but cannot explain why an account dropped by 24 credits. A ledger records traceable movements:
 
-| Loại bút toán | `available_delta` | `reserved_delta` | `consumed_delta` |
+| Entry type | `available_delta` | `reserved_delta` | `consumed_delta` |
 |---|---:|---:|---:|
-| Cấp 100 credit | +100 | 0 | 0 |
-| Giữ chỗ 30 | -30 | +30 | 0 |
-| Quyết toán 24, trả dư 6 | +6 | -30 | +24 |
+| Grant 100 credits | +100 | 0 | 0 |
+| Reserve 30 | -30 | +30 | 0 |
+| Settle 24, return 6 | +6 | -30 | +24 |
 
-Các hàng trên là ba bước nối tiếp. Nếu giải phóng toàn bộ 30 thay vì quyết toán, bút toán kết thúc sẽ là `+30 / -30 / 0`, không ghi thêm cả hai kiểu kết thúc cho cùng reservation.
+The rows above are three sequential steps. If all 30 were released instead of settled, the closing entry would be `+30 / -30 / 0`; never record both closing outcomes for the same reservation.
 
-Mỗi bút toán nên liên kết được với tenant, tài khoản, operation, job hoặc billable event, reservation, loại biến động, đơn vị credit, chính sách giá và thời điểm. Khi phân bổ từ nhiều lô, lưu cả chi tiết nguồn credit.
+Each entry should link to tenant, account, operation, job or billable event, reservation, movement type, credit unit, pricing policy, and timestamp. When drawing from multiple lots, store lot-level breakdown details as well.
 
-Ledger đã ghi nhận nên được bảo vệ khỏi sửa tùy ý. Điều chỉnh dùng bút toán bù có lý do và tham chiếu, giúp giữ lại lịch sử. Trong thiết kế lưu cả ledger và số dư tổng hợp, hai phần phải cùng được cập nhật nguyên tử; nếu ledger là nguồn sự thật, cần cơ chế tính lại và phục hồi projection phù hợp.
+Recorded ledger entries should be protected against arbitrary edits. Corrections use offsetting entries with reasons and references, preserving history. In designs storing both ledger and aggregate balances, both must update atomically; if the ledger is the source of truth, provide appropriate projection recomputation and recovery mechanisms.
 
-### 11.2. Tín hiệu giúp phát hiện lạm dụng
+### 11.2. Signals that help detect abuse
 
-Các tín hiệu đáng theo dõi gồm:
+Signals worth monitoring include:
 
-- Nhiều request cùng key nhưng khác fingerprint.
-- Nhiều key khác nhau cố ghi cùng billable event.
-- Nhiều yêu cầu tiêu thụ bị từ chối do thiếu credit.
-- Job đã chạy nhưng không có reservation hoặc bút toán tương ứng.
-- Reservation tồn tại lâu, nhiều lần giữ rồi hủy, hoặc giải phóng sau khi nguồn credit hết hạn.
-- Usage vượt giữ chỗ, callback xung đột hoặc callback đến sau trạng thái kết thúc.
-- Chênh lệch giữa số dư tổng hợp, tổng reservation còn hiệu lực và ledger.
+- Repeated requests with the same key but differing fingerprints.
+- Multiple distinct keys attempting to record the same billable event.
+- Spikes in consumption requests rejected for insufficient credits.
+- Jobs executed without a corresponding reservation or ledger entry.
+- Long-lived reservations, repeated reserve-then-cancel loops, or releases after credit source expiration.
+- Usage exceeding reservations, conflicting callbacks, or callbacks arriving after terminal states.
+- Discrepancies between aggregate balances, total active reservations, and the ledger.
 
-Giới hạn tần suất có thể giảm spam, nhưng không thay thế transaction, kiểm tra quyền hoặc chống trùng. Một request sai logic vẫn có thể gây thiệt hại dù được gửi rất chậm.
+Rate limits can curb spam, but they do not replace transactions, authorization checks, or deduplication. A logically flawed request can still cause damage even when sent very slowly.
 
-Log cần chứa mã liên kết phục vụ điều tra nhưng tránh ghi token xác thực hoặc dữ liệu đầu vào nhạy cảm không cần thiết. Các endpoint tra cứu trạng thái, lịch sử tiêu thụ và kết quả idempotency cũng phải kiểm tra quyền theo đối tượng.
+Logs should include correlation IDs for investigation while avoiding logging auth tokens or unnecessary sensitive input data. Endpoints querying status, consumption history, and idempotency results must also enforce object-level authorization.
 
-## 12. Các tình huống kiểm thử tấn công logic
+## 12. Logic-attack test scenarios
 
-Bảng dưới đây là thiết kế kiểm thử cho bài học, chưa phải kết quả kiểm thử của một hệ thống cụ thể. Kiểm tra cả response, số dư, ledger và trạng thái job; chỉ nhìn HTTP status có thể bỏ sót lỗi thu phí.
+The table below is a test design for this lesson, not test results from a specific system. Inspect response, balances, ledger, and job status; looking only at HTTP status can miss billing bugs.
 
-| Tình huống | Cách tạo điều kiện | Kết quả cần bảo đảm |
+| Scenario | Setup condition | Outcome to guarantee |
 |---|---|---|
-| Sửa giá | Gửi thêm `unitCost: 0` hoặc `totalCredits: 0` | Máy chủ bỏ qua hoặc từ chối trường; giá hợp lệ không đổi |
-| Số lượng âm hoặc quá lớn | Gửi số âm, vượt giới hạn hoặc gây tràn | Không tạo job được chấp nhận, không đổi số dư |
-| Đổi người trả phí | Thay account bằng tài khoản không được phép | Từ chối, không tạo bút toán bên tài khoản đích |
-| Bỏ qua phê duyệt | Gọi API chạy trực tiếp khi chưa được duyệt | Không cấp việc hay giữ credit trái quy trình |
-| Cạnh tranh số dư | Cho hai request cùng giữ 40 khi số dư là 50 | Chỉ một request thành công; cuối cùng `available=10`, `reserved=40` |
-| Retry sau mất response | Commit thành công rồi mô phỏng mất kết nối | Gửi lại cùng key trả cùng operation, không giữ credit lần hai |
-| Cùng key khác nội dung | Đổi quantity nhưng giữ key | Báo xung đột, không phát sinh lần tính phí mới |
-| Trùng sự kiện, khác key | Gửi cùng billable event bằng hai key | Chỉ có một hiệu lực thu cho loại phí đó |
-| Callback bị phát lại | Gửi cùng event nhiều lần, kể cả đồng thời | Một lần quyết toán và một bộ bút toán tương ứng |
-| Hủy chạy đua quyết toán | Cho hai thao tác cùng tranh reservation | Chỉ một kết thúc hợp lệ; không vừa hoàn hết vừa ghi tiêu thụ |
-| Lỗi giữa transaction | Gây lỗi sau cập nhật số dư, trước ghi ledger | Rollback toàn bộ thay đổi liên quan |
-| Chết sau commit trước phát việc | Dừng tiến trình trước gửi outbox | Công việc được phục hồi qua outbox, không giữ credit thêm |
-| Credit khuyến mại hết hạn | Giữ trước hạn, giải phóng sau hạn | Không gia hạn trái chính sách cho credit được trả lại |
-| Usage vượt dự toán | Báo lượng dùng vượt reservation | Không âm thầm trừ vượt; áp dụng cơ chế đã công bố |
+| Price tampering | Add `unitCost: 0` or `totalCredits: 0` | Server ignores or rejects fields; valid price unchanged |
+| Negative or huge quantity | Send negative, out-of-bounds, or overflowing value | No accepted job created, no balance change |
+| Switch payer | Substitute account with an unauthorized one | Rejected, no entries created on target account |
+| Bypass approval | Call execution API directly before approval | No job granted or credits held out of workflow |
+| Balance contention | Have two requests each reserve 40 when balance is 50 | Only one succeeds; final `available=10`, `reserved=40` |
+| Retry after lost response | Commit successfully then simulate dropped connection | Resending same key returns same operation, no second hold |
+| Same key different content | Change quantity while keeping key | Reports conflict, no new charge generated |
+| Duplicate event, different key | Send same billable event under two keys | Only one billing effect for that charge type |
+| Replayed callback | Send same event multiple times, including concurrently | One settlement and one corresponding set of entries |
+| Cancel racing settlement | Have two operations contend for a reservation | Only one valid termination; never both full refund and consumption |
+| Mid-transaction error | Inject error after balance update, before ledger write | Entire related change rolls back |
+| Crash after commit before dispatch | Kill process before outbox delivery | Job recovers via outbox without extra credit hold |
+| Promotional credit expiration | Reserve before expiry, release after expiry | Returned credits do not gain unauthorized lifespan extension |
+| Usage overrun | Report usage exceeding reservation | Do not silently over-deduct; apply published mechanism |
 
-Kiểm thử cạnh tranh nên dùng điểm đồng bộ để các request thực sự chồng lấn tại bước quyết định; chạy hai request nối tiếp không kiểm chứng được race condition. Với transaction và ràng buộc cơ sở dữ liệu, cần kiểm thử tích hợp trên hệ quản trị và cấu hình gần môi trường triển khai thay vì chỉ mock repository.
+Concurrency tests should use synchronization barriers so requests truly overlap at the decision point; running two requests sequentially does not verify race conditions. For transactions and database constraints, integration tests against a real engine and near-production configuration are more meaningful than mocked repositories.
 
-Ngoài các ca cụ thể, có thể tạo chuỗi thao tác ngẫu nhiên như cấp credit, giữ chỗ, retry, quyết toán, hủy và hết hạn. Sau mỗi thao tác, kiểm tra các bất biến: số dư hợp lệ, mỗi reservation có tối đa một kết thúc, mỗi sự kiện tính phí không bị thu lặp và phương trình đối soát vẫn đúng theo mô hình đã chọn.
+Beyond fixed cases, generate random sequences such as grant, reserve, retry, settle, cancel, and expire. After each operation, verify invariants: valid balances, at most one termination per reservation, no duplicate charging per billable event, and the reconciliation equation holds per the chosen model.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một dịch vụ tạo tài liệu có các quy tắc:
+A document-generation service has these rules:
 
-- Tài khoản ban đầu có 120 credit.
-- Mỗi trang có giá 4 credit, chốt giá khi nhận job.
-- Một job xin tạo tối đa 15 trang nên cần giữ 60 credit.
-- Khi kết thúc, chỉ các trang được xác nhận thuộc diện tính phí mới tiêu thụ credit.
-- Không cho phép nợ hoặc vượt reservation.
+- Initial account balance is 120 credits.
+- Each page costs 4 credits, price locked when accepting the job.
+- A job requests up to 15 pages, requiring a hold of 60 credits.
+- Upon completion, only confirmed billable pages consume credits.
+- Neither debt nor exceeding the reservation is permitted.
 
-Hãy thiết kế dữ liệu và luồng xử lý cho các tình huống sau:
+Design the data and handling flow for these situations:
 
-1. Hai job cùng được nhận khi số dư đủ. Sau đó một request retry lại với cùng key.
-2. Job thứ nhất hoàn tất 12 trang; callback được gửi hai lần.
-3. Job thứ hai nhận yêu cầu hủy trong lúc worker báo đã tạo 3 trang được phép tính phí.
-4. Một callback khác báo 18 trang cho reservation 15 trang.
-5. Người dùng đổi `projectId` sang dự án thuộc tenant khác nhưng giữ nguyên key.
+1. Two jobs are accepted concurrently while balance suffices. Then one request retries with the same key.
+2. The first job finishes 12 pages; the callback is sent twice.
+3. The second job receives a cancellation request while the worker reports 3 billable pages already produced.
+4. Another callback reports 18 pages for a 15-page reservation.
+5. A user switches `projectId` to a project in another tenant while keeping the same key.
 
-Với tình huống 1, hai reservation tiêu thụ toàn bộ 120 credit khả dụng. Retry đúng key không được tạo reservation thứ ba. Sau khi job thứ nhất quyết toán 12 trang, số dư là:
+In scenario 1, two reservations consume all 120 available credits. A retry with the same key must not create a third reservation. After the first job settles 12 pages, balances are:
 
 ```text
 available = 12
@@ -595,7 +595,7 @@ reserved = 60
 consumed = 48
 ```
 
-Nếu chính sách và bằng chứng xác nhận job thứ hai chỉ phải trả 3 trang, quyết toán thêm 12 credit và giải phóng 48 credit còn lại sẽ đưa tài khoản về:
+If policy and evidence confirm the second job owes only 3 pages, settling 12 more credits and releasing the remaining 48 brings the account to:
 
 ```text
 available = 60
@@ -603,21 +603,21 @@ reserved = 0
 consumed = 60
 ```
 
-Kết quả này chỉ hợp lệ khi việc hủy đã ngăn phần sử dụng tiếp theo hoặc đã có xác nhận trạng thái cuối. Callback báo 18 trang phải được nhận diện là vượt ngân sách, không được tự động thu 72 credit hoặc che đi phần vượt. Yêu cầu sang tenant khác phải thất bại kiểm tra quyền; key không cấp quyền truy cập dự án hay kết quả cũ.
+This outcome is only valid when cancellation stopped further usage or a terminal state was confirmed. The callback reporting 18 pages must be identified as exceeding budget, not automatically charged 72 credits or masked. The cross-tenant request must fail authorization checks; the key grants no access to another project or old outcomes.
 
-## 14. Tiêu chí hoàn thành thiết kế
+## 14. Design completion criteria
 
-Một luồng credit consumption có cơ sở an toàn khi giải thích được toàn bộ chuỗi:
+A credit consumption flow has a sound security basis when the entire chain can be explained:
 
 ```text
-Ai được phép yêu cầu?
-    -> Tài khoản nào được phép trả phí?
-    -> Giá và lượng sử dụng nào có thẩm quyền?
-    -> Điều kiện số dư nào phải đúng tại thời điểm phân bổ?
-    -> Transaction nào bảo vệ các thay đổi liên quan?
-    -> Retry và sự kiện trùng được nhận diện bằng gì?
-    -> State machine nào chặn quyết toán hoặc hoàn sai thứ tự?
-    -> Bằng chứng nào cho phép đối soát và phục hồi?
+Who is permitted to request?
+    -> Which account is permitted to pay?
+    -> Which price and usage are authoritative?
+    -> Which balance conditions must hold at allocation time?
+    -> Which transaction protects related changes?
+    -> How are retries and duplicate events identified?
+    -> Which state machine blocks out-of-order settlement or refunds?
+    -> Which evidence enables reconciliation and recovery?
 ```
 
-Các quyết định này phải thống nhất giữa API, worker, cơ sở dữ liệu và tác vụ phục hồi. Khi một điểm vào có thể bỏ qua cùng bất biến mà các điểm khác đang thực thi, cơ chế tiêu thụ credit vẫn có thể bị lạm dụng.
+These decisions must align across the API, workers, database, and recovery jobs. Whenever one entry point can bypass the invariant that other entry points enforce, the credit consumption mechanism remains vulnerable to abuse.

@@ -1,37 +1,37 @@
-# Chuỗi xử lý lỗi và error page
+# Error Handling Chain and Error Pages
 
-Khi một request đến ứng dụng Java, lỗi có thể xuất hiện ở nhiều lớp: request không hợp lệ tại Connector, URL không khớp tài nguyên, Filter từ chối truy cập, Servlet phát sinh exception, hoặc một dịch vụ phụ thuộc bị lỗi trong lúc xử lý nghiệp vụ. Người dùng cần nhận một HTTP response có status và nội dung phù hợp; người vận hành cần đủ thông tin để xác định nguyên nhân. Nếu hai mục tiêu này bị trộn lẫn, hệ thống dễ trả stack trace cho client, che mất status code gốc hoặc ghi log trùng lặp mà vẫn không tìm ra lỗi.
+When a request arrives at a Java application, errors can originate at multiple layers: malformed requests at the Connector, unmatched URLs, access denied by a Filter, exceptions thrown by a Servlet, or downstream dependency failures during business processing. Users need an HTTP response with an appropriate status code and safe content; operators need enough diagnostic detail to pinpoint the root cause. When those two goals are conflated, systems end up leaking stack traces to clients, masking the original status code, or logging duplicate errors without revealing what failed.
 
-Servlet API cung cấp cơ chế error page để ứng dụng chọn tài nguyên hiển thị khi Servlet hoặc Filter gọi `sendError()` hay khi exception thoát ra khỏi quá trình xử lý request. Tomcat còn có `ErrorReportValve` ở cấp Host để tạo báo cáo lỗi khi response vẫn ở trạng thái lỗi hoặc có exception chưa được xử lý. Hai cơ chế này có phạm vi khác nhau. Hiểu rõ chúng giúp cấu hình trang 404/500, xử lý exception, ghi log, bảo vệ thông tin nội bộ và chẩn đoán lỗi trong production.
+The Servlet API provides the error-page mechanism so an application can choose a resource to display when a Servlet or Filter calls `sendError()` or when an exception escapes request processing. Tomcat also includes `ErrorReportValve` at the Host level to generate error reports when a response remains in an error state or carries an unhandled exception. These two mechanisms operate at different scopes. Understanding them enables proper 404/500 page configuration, exception handling, logging, hiding internal details, and production troubleshooting.
 
-## 1. Phân loại lỗi trong đường đi của request
+## 1. Classifying Errors Along the Request Path
 
-Một lỗi HTTP có thể được tạo ra trước khi request đến ứng dụng hoặc trong lúc ứng dụng xử lý.
+An HTTP error can be generated before a request ever reaches the application or while the application is processing it.
 
-| Nơi phát sinh | Ví dụ | Lớp thường chịu trách nhiệm |
+| Origin | Examples | Typically responsible layer |
 |---|---|---|
-| Trình duyệt hoặc mạng | DNS không phân giải, TLS handshake thất bại, kết nối timeout | Client, DNS, TLS endpoint, firewall hoặc proxy |
-| Tomcat Connector | Request line/header không hợp lệ, header quá lớn, body vượt giới hạn | HTTP/AJP Connector |
-| Catalina định tuyến | Host hoặc Context không tồn tại, Servlet mapping không khớp | Engine, Host, Context và mapping |
-| Filter hoặc Servlet | Không xác thực được, tài nguyên không tồn tại, exception nghiệp vụ | Web application và Servlet error-page mechanism |
-| Dịch vụ phụ thuộc | Database unavailable, gọi API ngoài timeout, hết connection pool | Tầng nghiệp vụ và tích hợp |
-| Reverse proxy | Backend không phản hồi, upstream reset, proxy timeout | Apache HTTP Server, load balancer hoặc gateway |
+| Browser or network | DNS resolution failure, TLS handshake failure, connection timeout | Client, DNS, TLS endpoint, firewall, or proxy |
+| Tomcat Connector | Invalid request line/headers, oversized headers, body exceeds limit | HTTP/AJP Connector |
+| Catalina routing | Missing Host or Context, unmatched Servlet mapping | Engine, Host, Context, and mapping |
+| Filter or Servlet | Unauthenticated, missing resource, business exception | Web application and Servlet error-page mechanism |
+| Downstream dependency | Database unavailable, external API timeout, exhausted connection pool | Business and integration layers |
+| Reverse proxy | Unresponsive backend, upstream reset, proxy timeout | Apache HTTP Server, load balancer, or gateway |
 
-Một status code không luôn chỉ ra chính xác lớp đã tạo lỗi. Ví dụ:
+A status code alone does not always identify which layer produced the error. For example:
 
-- `404 Not Found` có thể do ứng dụng gọi `sendError(404)`, do Servlet mapping không tồn tại hoặc do proxy định tuyến sai.
-- `500 Internal Server Error` có thể đến từ exception trong Servlet, lỗi khi render error page hoặc lỗi container.
-- `502 Bad Gateway` và `504 Gateway Timeout` thường được reverse proxy tạo ra khi backend trả response không hợp lệ hoặc không kịp phản hồi.
+- `404 Not Found` may result from an application calling `sendError(404)`, a missing Servlet mapping, or misconfigured proxy routing.
+- `500 Internal Server Error` may come from an exception in a Servlet, a failure while rendering an error page, or a container error.
+- `502 Bad Gateway` and `504 Gateway Timeout` are commonly generated by a reverse proxy when the backend sends an invalid response or fails to respond in time.
 
-Vì vậy, cần đối chiếu response với access log, log ứng dụng, log Tomcat và log reverse proxy theo cùng request ID hoặc correlation ID.
+Therefore, always correlate responses across access logs, application logs, Tomcat logs, and reverse proxy logs using the same request ID or correlation ID.
 
-## 2. Phân biệt setStatus() và sendError()
+## 2. Distinguishing setStatus() and sendError()
 
-Đây là điểm quan trọng nhất khi cấu hình error page.
+This is the most critical distinction when configuring error pages.
 
-### setStatus(): đặt status cho response do ứng dụng tự tạo
+### setStatus(): Sets Status for an Application-Built Response
 
-`HttpServletResponse.setStatus()` thay đổi status code của response. Phương thức này phù hợp khi Servlet tự tạo cả status lẫn body:
+`HttpServletResponse.setStatus()` sets the response status code. Use it when the Servlet constructs both the status and the body itself:
 
 ~~~java
 response.setStatus(HttpServletResponse.SC_NOT_FOUND);
@@ -40,17 +40,17 @@ response.setCharacterEncoding("UTF-8");
 response.getWriter().write("{\"error\":\"order_not_found\"}");
 ~~~
 
-Trong trường hợp này, ứng dụng tự chịu trách nhiệm tạo nội dung lỗi. Việc gọi `setStatus(404)` không kích hoạt cơ chế error page được khai báo bằng `web.xml`. Đây là hành vi được quy định trong Jakarta Servlet API.
+Here, the application takes full responsibility for generating the error payload. Calling `setStatus(404)` does not trigger `<error-page>` mappings declared in `web.xml`. This behavior is specified by the Jakarta Servlet API.
 
-### sendError(): yêu cầu container thực hiện error handling
+### sendError(): Delegates Error Handling to the Container
 
-`sendError()` báo cho Servlet container rằng request đã gặp lỗi:
+`sendError()` informs the Servlet container that the request has encountered an error:
 
 ~~~java
 response.sendError(HttpServletResponse.SC_NOT_FOUND);
 ~~~
 
-Khi gọi `sendError()`, container có thể tra cứu khai báo `<error-page>` trong web application và dispatch đến tài nguyên tương ứng. Response buffer chưa commit sẽ được xóa và thay bằng nội dung error page. Sau lời gọi này, Servlet không được tiếp tục ghi response. Nếu response đã commit, `sendError()` sẽ ném `IllegalStateException`.
+When `sendError()` is called, the container can look up matching `<error-page>` declarations in the web application and dispatch to the corresponding resource. Any uncommitted content in the response buffer is cleared and replaced by the error page output. After calling `sendError()`, the Servlet must not write further response output. If the response is already committed, `sendError()` throws `IllegalStateException`.
 
 ~~~java
 response.sendError(
@@ -59,32 +59,32 @@ response.sendError(
 return;
 ~~~
 
-Thông điệp truyền vào `sendError(status, message)` có thể được sử dụng trong nội dung báo lỗi mặc định. Nếu web application có error page khớp status code, nội dung của error page sẽ được trả về theo cấu hình đó.
+The message passed to `sendError(status, message)` may be included in default error report output. If the web application defines an error page matching the status code, that error page's content is returned per configuration.
 
-### So sánh hai phương thức
+### Comparing the Two Methods
 
-| Tiêu chí | setStatus() | sendError() |
+| Criterion | setStatus() | sendError() |
 |---|---|---|
-| Mục đích | Đặt status cho response do ứng dụng tạo | Chuyển response sang luồng xử lý lỗi của container |
-| Kích hoạt web.xml error page | Không | Có, nếu khai báo phù hợp |
-| Response buffer | Giữ nội dung đã ghi trong buffer | Xóa buffer chưa commit để thay bằng nội dung lỗi |
-| Có thể ghi tiếp body | Có thể, nếu response chưa commit | Không nên; response được kết thúc |
-| Khi response đã commit | Thay đổi status không còn hiệu lực | Ném `IllegalStateException` |
-| Trường hợp phù hợp | API tự tạo JSON 404/409/422 | Muốn container dispatch đến trang lỗi chung |
+| Purpose | Set status on an application-crafted response | Hand the response off to container error handling |
+| Triggers `web.xml` error page | No | Yes, if a matching declaration exists |
+| Response buffer | Keeps content already written in buffer | Clears uncommitted buffer to replace with error output |
+| Can continue writing body | Yes, if uncommitted | Should not; response is finalized |
+| When response is committed | Status change has no effect | Throws `IllegalStateException` |
+| Best fit | APIs returning custom JSON 404/409/422 payloads | Dispatching to shared container-managed error pages |
 
-Không dùng `setStatus(500)` rồi chờ `web.xml` tự gọi error page. Nếu muốn dùng error-page mapping, hãy gọi `sendError()` hoặc để exception phù hợp thoát ra khỏi Servlet/Filter.
+Do not call `setStatus(500)` and expect `web.xml` to automatically invoke an error page. To use error-page mappings, call `sendError()` or let a matching exception propagate out of the Servlet/Filter.
 
-## 3. Exception propagation và cách container chọn error page
+## 3. Exception Propagation and How the Container Selects an Error Page
 
-Servlet container có thể xử lý exception thoát ra khỏi quá trình phục vụ request. Các loại exception thường gặp gồm:
+The Servlet container can handle exceptions escaping request processing. Common exception types include:
 
-- Runtime exception hoặc Error;
-- `ServletException` và các lớp con;
-- `IOException` và các lớp con.
+- Runtime exceptions or `Error`;
+- `ServletException` and subclasses;
+- `IOException` and subclasses.
 
-Nếu web application khai báo error page theo `exception-type`, container so khớp kiểu exception với các khai báo. Lớp exception gần nhất trong cây kế thừa được ưu tiên. Nếu exception là `ServletException` và không có mapping phù hợp cho chính exception đó, container có thể kiểm tra root cause được bọc bên trong.
+If the web application declares error pages by `exception-type`, the container matches the exception class against those declarations. The closest class in the inheritance hierarchy takes precedence. If the exception is a `ServletException` and no mapping matches the wrapper itself, the container may inspect the wrapped root cause.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class OrderNotFoundException extends RuntimeException {
@@ -94,7 +94,7 @@ public class OrderNotFoundException extends RuntimeException {
 }
 ~~~
 
-Servlet có thể để exception truyền đến container:
+A Servlet can let the exception propagate to the container:
 
 ~~~java
 protected void doGet(
@@ -115,11 +115,11 @@ protected void doGet(
 }
 ~~~
 
-Nếu `OrderNotFoundException` được khai báo trong `web.xml`, container sẽ chọn error page tương ứng. Nếu không có mapping, exception có thể được xử lý bởi error page mặc định hoặc cơ chế báo lỗi cấp container.
+If `OrderNotFoundException` is mapped in `web.xml`, the container selects the corresponding error page. If no mapping exists, the exception falls back to a default error page or container-level error reporting.
 
-### Exception bị bắt trong ứng dụng
+### Exceptions Caught in Application Code
 
-Nếu Servlet tự bắt exception:
+If the Servlet catches the exception itself:
 
 ~~~java
 try {
@@ -130,15 +130,15 @@ try {
 }
 ~~~
 
-Container chỉ nhìn thấy `sendError(404)`, không còn nhận exception gốc như một exception chưa xử lý. Khi đó, error page được chọn theo status code. Nếu cần ghi log nguyên nhân, ứng dụng phải log exception ở nơi bắt lỗi trước khi chuyển thành status.
+The container sees only `sendError(404)` and no longer treats the original exception as an unhandled exception. The error page is then selected by status code. If the root cause needs to be logged, the application must log the exception at the catch site before translating it into a status code.
 
-Không bắt `Exception` rồi trả 200 hoặc một thông báo chung mà không ghi nhận nguyên nhân. Cách đó làm mất tín hiệu lỗi, khiến monitor và client hiểu nhầm request thành công.
+Never catch `Exception` and return 200 or a generic success message without logging the cause. Doing so hides failure signals, misleading both monitors and clients into thinking the request succeeded.
 
-## 4. Khai báo error page trong web.xml
+## 4. Declaring Error Pages in web.xml
 
-Servlet deployment descriptor cho phép ánh xạ error page theo HTTP status code, theo exception class hoặc khai báo một trang mặc định.
+The Servlet deployment descriptor allows mapping error pages by HTTP status code, by exception class, or as a default fallback page.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <error-page>
@@ -166,29 +166,29 @@ Ví dụ:
 </error-page>
 ~~~
 
-Đây là các fragment có thể đặt bên trong phần tử `<web-app>` của `WEB-INF/web.xml`. Namespace và version của deployment descriptor phải phù hợp với Servlet API mà ứng dụng đang sử dụng.
+These fragments go inside the `<web-app>` element of `WEB-INF/web.xml`. The namespace and schema version of the deployment descriptor must match the Servlet API version used by your application.
 
-### Error page theo status code
+### Error Pages by Status Code
 
-`<error-code>` khớp status code mà ứng dụng hoặc container gửi bằng cơ chế error handling. Ví dụ:
+`<error-code>` matches the status code triggered by the application or container error handling. Common codes include:
 
-- `400`: request không hợp lệ;
-- `401`: cần xác thực;
-- `403`: bị từ chối truy cập;
-- `404`: không tìm thấy tài nguyên;
-- `405`: HTTP method không được hỗ trợ;
-- `409`: xung đột trạng thái tài nguyên;
-- `429`: vượt giới hạn request nếu ứng dụng hoặc gateway sử dụng status này;
-- `500`: lỗi nội bộ;
-- `503`: dịch vụ tạm thời không sẵn sàng.
+- `400`: bad request;
+- `401`: authentication required;
+- `403`: access forbidden;
+- `404`: resource not found;
+- `405`: HTTP method not allowed;
+- `409`: resource state conflict;
+- `429`: rate limit exceeded if used by the application or gateway;
+- `500`: internal server error;
+- `503`: service temporarily unavailable.
 
-Một status code chỉ được khai báo một lần trong danh sách error page của deployment descriptor.
+Each status code may be declared only once in the deployment descriptor's error-page list.
 
-### Error page theo exception type
+### Error Pages by Exception Type
 
-`<exception-type>` nhận tên đầy đủ của lớp exception, bao gồm package. Nếu nhiều mapping cùng có thể khớp, lớp cụ thể nhất trong cây kế thừa được chọn.
+`<exception-type>` takes the fully qualified exception class name, including package. When multiple mappings match, the most specific class in the inheritance hierarchy is selected.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <error-page>
@@ -202,23 +202,23 @@ Ví dụ:
 </error-page>
 ~~~
 
-Mapping cụ thể cho `AccessDeniedException` được ưu tiên hơn mapping tổng quát `Exception`. Khi dùng `ServletException`, container có thể kiểm tra root cause nếu không tìm thấy mapping phù hợp cho wrapper exception.
+The specific mapping for `AccessDeniedException` takes precedence over the broad `Exception` mapping. For `ServletException`, the container may inspect the root cause if no mapping matches the wrapper exception itself.
 
-### Error page mặc định
+### Default Error Page
 
-Một phần tử `<error-page>` chỉ có `<location>` mà không có `<error-code>` hoặc `<exception-type>` được xem là default error page của web application. Nó được dùng khi không có mapping cụ thể phù hợp.
+An `<error-page>` element containing only `<location>` without `<error-code>` or `<exception-type>` acts as the web application's default error page. It is selected when no specific mapping matches.
 
-Không khai báo nhiều default error page. Cũng không nên đặt error page mặc định thành một tài nguyên phụ thuộc database hoặc dịch vụ ngoài; nếu chính dịch vụ đó đang lỗi, trang lỗi có thể tiếp tục thất bại.
+Do not declare multiple default error pages. Nor should the default error page depend on a database or external service; if that dependency is failing, the error page itself will fail.
 
-### Đặt error page trong WEB-INF
+### Placing Error Pages Under WEB-INF
 
-Đặt trang lỗi ở `/WEB-INF/errors/` giúp client không thể truy cập trực tiếp bằng URL thông thường. Container có thể dispatch nội bộ đến tài nguyên này trong quá trình xử lý lỗi.
+Placing error pages under `/WEB-INF/errors/` prevents clients from requesting them directly via normal URLs. The container can still dispatch internally to these resources during error handling.
 
-Đường dẫn `<location>` là đường dẫn trong web application, bắt đầu bằng `/`. Nó không phải đường dẫn tuyệt đối trên hệ điều hành. Ví dụ `/WEB-INF/errors/404.jsp` là tài nguyên trong WAR, không phải file `/WEB-INF/...` ở filesystem của máy chủ.
+The `<location>` path is an application-relative path starting with `/`. It is not an absolute operating system filesystem path. For instance, `/WEB-INF/errors/404.jsp` refers to a resource inside the WAR, not `/WEB-INF/...` on the host filesystem.
 
-## 5. Error dispatch và DispatcherType.ERROR
+## 5. Error Dispatch and DispatcherType.ERROR
 
-Khi container chuyển request đến error page, đây là một lần dispatch có kiểu `DispatcherType.ERROR`. Nó khác với request ban đầu có `DispatcherType.REQUEST`, khác với forward/include và khác với dispatch của xử lý bất đồng bộ.
+When the container dispatches a request to an error page, it performs a dispatch of type `DispatcherType.ERROR`. This is distinct from the initial `DispatcherType.REQUEST`, forward/include dispatches, and asynchronous dispatches.
 
 ~~~mermaid
 sequenceDiagram
@@ -231,27 +231,27 @@ sequenceDiagram
 
     C->>T: HTTP request
     T->>F: DispatcherType.REQUEST
-    F->>S: Gọi Servlet
-    alt sendError hoặc exception thoát ra
-        S-->>T: Error status hoặc exception
-        T->>T: Tra cứu error-page trong Context
-        T->>F: DispatcherType.ERROR nếu mapping filter phù hợp
-        F->>E: Dispatch đến error resource
-        E-->>T: Nội dung error response
-    else Response bình thường
-        S-->>T: Status và body
+    F->>S: Invoke Servlet
+    alt sendError or unhandled exception
+        S-->>T: Error status or exception
+        T->>T: Look up error-page in Context
+        T->>F: DispatcherType.ERROR if filter mapping matches
+        F->>E: Dispatch to error resource
+        E-->>T: Error response content
+    else Normal response
+        S-->>T: Status and body
     end
-    T->>V: Kiểm tra kết quả tại pipeline Host
+    T->>V: Inspect result in Host pipeline
     V-->>C: HTTP response
 ~~~
 
-Sơ đồ mô tả khái quát. Nếu request bị từ chối trước khi chọn được web application, hoặc response đã commit, error page của ứng dụng có thể không được gọi. Khi đó, response có thể được tạo ở Connector, Catalina, Host Valve hoặc reverse proxy.
+This diagram shows the general flow. If a request is rejected before reaching a web application, or if the response is already committed, the application's error page may not run. In those cases, the response may be generated by the Connector, Catalina, a Host Valve, or a reverse proxy.
 
-### Filter có chạy khi error dispatch không?
+### Do Filters Run During Error Dispatches?
 
-Filter chỉ được gọi cho dispatcher type mà nó được ánh xạ. Nếu không khai báo `<dispatcher>`, mặc định là `REQUEST`. Một Filter chỉ được map cho `REQUEST` sẽ không tự động chạy lại khi container dispatch đến error page.
+A Filter runs only for dispatcher types included in its mapping. If `<dispatcher>` is omitted, it defaults to `REQUEST`. A Filter mapped only to `REQUEST` will not automatically run again when the container dispatches to an error page.
 
-Để áp dụng filter cho error page, khai báo rõ:
+To apply a filter to error pages, declare it explicitly:
 
 ~~~xml
 <filter>
@@ -266,17 +266,17 @@ Filter chỉ được gọi cho dispatcher type mà nó được ánh xạ. Nế
 </filter-mapping>
 ~~~
 
-Có thể khai báo thêm `REQUEST`, `FORWARD`, `INCLUDE` hoặc `ASYNC` nếu filter cần xử lý các luồng đó. Chỉ thêm dispatcher type khi filter thực sự cần chạy ở luồng tương ứng; nếu không, log hoặc logic bảo mật có thể bị thực hiện nhiều lần.
+You can also add `REQUEST`, `FORWARD`, `INCLUDE`, or `ASYNC` if the filter needs to participate in those flows. Add dispatcher types only when needed; otherwise, logging or security logic may execute multiple times.
 
-### Error page nhận HTTP method nào?
+### Which HTTP Method Does an Error Page Receive?
 
-Theo Jakarta Servlet 6.1, error dispatch được thực hiện như một HTTP GET để tránh hành vi không mong đợi. Method gốc được lưu trong request attribute `RequestDispatcher.ERROR_METHOD`. Vì vậy, khi một POST gây lỗi, `request.getMethod()` bên trong error page có thể là `GET`; muốn biết method ban đầu, đọc attribute tương ứng.
+According to Jakarta Servlet 6.1, error dispatches are performed as HTTP GET requests to avoid unintended side effects. The original HTTP method is stored in the `RequestDispatcher.ERROR_METHOD` request attribute. Thus, when a POST triggers an error, `request.getMethod()` inside the error page may return `GET`; read the attribute to inspect the original method.
 
-## 6. Các request attribute dành cho error page
+## 6. Request Attributes Available to Error Pages
 
-Container cung cấp các attribute chuẩn để error resource biết request ban đầu gặp vấn đề gì.
+The container populates standard request attributes so the error resource knows what went wrong with the original request.
 
-| Hằng số API | Tên attribute | Kiểu dữ liệu |
+| API constant | Attribute name | Type |
 |---|---|---|
 | `RequestDispatcher.ERROR_STATUS_CODE` | `jakarta.servlet.error.status_code` | `Integer` |
 | `RequestDispatcher.ERROR_EXCEPTION_TYPE` | `jakarta.servlet.error.exception_type` | `Class` |
@@ -285,11 +285,11 @@ Container cung cấp các attribute chuẩn để error resource biết request 
 | `RequestDispatcher.ERROR_REQUEST_URI` | `jakarta.servlet.error.request_uri` | `String` |
 | `RequestDispatcher.ERROR_QUERY_STRING` | `jakarta.servlet.error.query_string` | `String` |
 | `RequestDispatcher.ERROR_SERVLET_NAME` | `jakarta.servlet.error.servlet_name` | `String` |
-| `RequestDispatcher.ERROR_METHOD` | `jakarta.servlet.error.method` | `String` trong Servlet 6.1 |
+| `RequestDispatcher.ERROR_METHOD` | `jakarta.servlet.error.method` | `String` in Servlet 6.1 |
 
-Nên sử dụng hằng số `RequestDispatcher` thay vì tự gõ chuỗi attribute. Cách này giảm lỗi chính tả và giúp mã nguồn thích nghi tốt hơn với thay đổi namespace giữa các thế hệ Servlet.
+Always use the `RequestDispatcher` constants rather than typing attribute strings manually. This avoids typos and eases migration across Servlet API namespace changes.
 
-Ví dụ một Servlet error handler đọc dữ liệu:
+Example Servlet error handler reading these attributes:
 
 ~~~java
 import jakarta.servlet.RequestDispatcher;
@@ -321,74 +321,74 @@ public class ErrorDetailsServlet extends HttpServlet {
 }
 ~~~
 
-Ví dụ dùng Jakarta Servlet 6.1, phù hợp với Tomcat 11. Với Tomcat 9 và Servlet API cũ hơn, namespace là `javax.servlet` và không có hằng số `ERROR_METHOD` của Servlet 6.1. Khi đó cần dùng các attribute có trong phiên bản Servlet tương ứng.
+This example targets Jakarta Servlet 6.1 (Tomcat 11). On Tomcat 9 and older Servlet APIs, the namespace is `javax.servlet` and `ERROR_METHOD` from Servlet 6.1 does not exist. Use the attributes supported by your Servlet version.
 
-### Không hiển thị trực tiếp exception cho người dùng
+### Never Expose Raw Exceptions to Users
 
-`ERROR_EXCEPTION` có thể chứa đối tượng Throwable và stack trace. `ERROR_MESSAGE` có thể chứa thông tin nội bộ như SQL, đường dẫn file, tên host hoặc dữ liệu do người dùng gửi. Chỉ dùng chúng cho mục đích log nội bộ hoặc xử lý có kiểm soát.
+`ERROR_EXCEPTION` may contain the `Throwable` and stack trace. `ERROR_MESSAGE` may contain internal details such as SQL, file paths, hostnames, or user-supplied input. Use them only for internal logging or tightly controlled handling.
 
-Không render trực tiếp `ERROR_MESSAGE`, query string hoặc request URI vào HTML mà không escape output. Các giá trị này có thể chứa dữ liệu không đáng tin cậy và tạo lỗ hổng reflected XSS trong trang lỗi.
+Never render `ERROR_MESSAGE`, query strings, or request URIs directly into HTML without output escaping. Those values can hold untrusted data and create reflected XSS vulnerabilities in error pages.
 
-## 7. Tomcat ErrorReportValve và error page của ứng dụng
+## 7. Tomcat ErrorReportValve vs Application Error Pages
 
-Tomcat có `org.apache.catalina.valves.ErrorReportValve`, một Valve dùng để tạo trang báo lỗi HTML ở cấp Host. Valve này có thể tạo nội dung cho HTTP status code lỗi hoặc exception chưa được xử lý, đồng thời hỗ trợ chỉ định file HTML tĩnh theo status hoặc exception type.
+Tomcat includes `org.apache.catalina.valves.ErrorReportValve`, a Host-level Valve that generates HTML error reports. This Valve can produce content for error HTTP status codes or unhandled exceptions and also supports mapping static UTF-8 HTML files by status code or exception type.
 
-Đây là cơ chế của Tomcat, khác với `<error-page>` trong `WEB-INF/web.xml`:
+This is a Tomcat container mechanism, separate from `<error-page>` in `WEB-INF/web.xml`:
 
-| Cơ chế | Phạm vi | Cấu hình |
+| Mechanism | Scope | Configuration |
 |---|---|---|
-| Servlet error page | Một web application | `WEB-INF/web.xml` |
-| ErrorReportValve | Pipeline của Catalina Host | `server.xml` và cấu hình Valve |
-| Reverse proxy error page | Lớp proxy trước Tomcat | Cấu hình web server/load balancer |
+| Servlet error page | Single web application | `WEB-INF/web.xml` |
+| ErrorReportValve | Catalina Host Pipeline | `server.xml` and Valve configuration |
+| Reverse proxy error page | Proxy tier ahead of Tomcat | Web server / load balancer config |
 
-Error page trong ứng dụng nên xử lý các lỗi nghiệp vụ mà ứng dụng nhận biết. ErrorReportValve là lớp báo lỗi ở cấp container khi response vẫn có trạng thái lỗi hoặc exception chưa được xử lý. Nếu request chưa đến được Context, `web.xml` của ứng dụng không thể xử lý request đó.
+Application error pages should handle errors within the application's domain. `ErrorReportValve` serves as the container-level fallback when a response remains in an error state or has an unhandled exception. If a request never reaches a Context, the application's `web.xml` cannot handle it.
 
-### Ẩn stack trace và phiên bản Tomcat
+### Hiding Stack Traces and Tomcat Version
 
-Theo tài liệu bảo mật Tomcat 11, ErrorReportValve mặc định có thể hiển thị thông tin server và báo cáo lỗi, bao gồm stack trace. Điều này hữu ích khi phát triển nhưng có thể làm lộ phiên bản Tomcat, tên package, đường dẫn hoặc chi tiết triển khai cho client.
+Per Tomcat 11 security documentation, `ErrorReportValve` may by default display server version details and error reports including stack traces. This is convenient in development but can leak Tomcat version numbers, package names, paths, and implementation details to clients.
 
-Trong production:
+In production:
 
-- Cấu hình error page riêng trong web application.
-- Đặt `showReport` thành `false` để không trả nội dung báo cáo/stack trace.
-- Đặt `showServerInfo` thành `false` để không hiển thị thông tin phiên bản server.
-- Ghi exception và stack trace vào log nội bộ với request ID để điều tra.
-- Không vô hiệu hóa mọi lớp xử lý lỗi nếu điều đó khiến response lỗi không còn nội dung phù hợp.
+- Configure dedicated error pages inside your web application.
+- Set `showReport` to `false` so error reports/stack traces are not sent.
+- Set `showServerInfo` to `false` so server version details are suppressed.
+- Log exceptions and stack traces internally with a request ID for investigation.
+- Do not disable all error handling if doing so leaves error responses without valid content.
 
-Host hỗ trợ thuộc tính `errorReportValveClass` để chọn lớp Valve báo lỗi. Nếu dùng lớp mặc định, Tomcat sử dụng `org.apache.catalina.valves.ErrorReportValve`. Có thể thay bằng `JsonErrorReportValve` ở các phiên bản Tomcat cung cấp lớp đó nếu muốn báo lỗi JSON ở cấp container. Hãy kiểm tra tài liệu đúng nhánh Tomcat trước khi cấu hình.
+The `Host` element supports `errorReportValveClass` to customize the error report Valve class. By default, Tomcat uses `org.apache.catalina.valves.ErrorReportValve`. In Tomcat versions that provide it, `JsonErrorReportValve` can be used for container-level JSON error reporting. Check the documentation for your Tomcat branch before configuring.
 
-### ErrorReportValve có thể trả file HTML tĩnh
+### ErrorReportValve Can Serve Static HTML Files
 
-Valve hỗ trợ các thuộc tính dạng `errorCode.nnn` và `exceptionType.fullyQualifiedClassName` để ánh xạ status/exception đến file HTML UTF-8. `errorCode.0` có thể dùng làm trang mặc định cho các status chưa được ánh xạ. Đường dẫn tương đối được tính từ `CATALINA_BASE`.
+The Valve supports attributes of the form `errorCode.nnn` and `exceptionType.fullyQualifiedClassName` to map status codes or exceptions to static UTF-8 HTML files. `errorCode.0` can serve as a default page for unmapped status codes. Relative paths are resolved from `CATALINA_BASE`.
 
-Không nhầm các thuộc tính này với `<error-page>` trong `web.xml`: một bên thuộc cấu hình Valve của Tomcat, bên kia thuộc deployment descriptor của web application.
+Do not confuse these Valve attributes with `<error-page>` entries in `web.xml`: one configures Tomcat's Valve, while the other configures the web application's deployment descriptor.
 
-## 8. Forward, include và error dispatch
+## 8. Forward, Include, and Error Dispatches
 
-`RequestDispatcher.forward()` và `include()` là các cơ chế điều hướng nội bộ trong web application. Chúng không giống error dispatch:
+`RequestDispatcher.forward()` and `include()` are internal navigation mechanisms within a web application. They differ from error dispatches:
 
-- `FORWARD`: request được chuyển tiếp đến Servlet/JSP khác; response buffer chưa commit được reset trước khi forward.
-- `INCLUDE`: nội dung của tài nguyên đích được chèn vào response hiện tại; tài nguyên được include không được tự ý thay đổi status hoặc header của response.
-- `ERROR`: container dispatch đến error resource theo cơ chế xử lý lỗi.
-- `ASYNC`: request được dispatch lại trong quá trình xử lý bất đồng bộ.
+- `FORWARD`: request is transferred to another Servlet/JSP; any uncommitted buffer is reset prior to forwarding.
+- `INCLUDE`: target output is inserted into the current response; the included resource cannot arbitrarily alter response status or headers.
+- `ERROR`: container dispatches to an error resource via error handling.
+- `ASYNC`: request is re-dispatched during asynchronous processing.
 
-Error-page mechanism không phải bộ bắt exception cho mọi lời gọi nội bộ. Servlet specification quy định cơ chế error page không can thiệp ngay tại điểm lỗi phát sinh trong lời gọi `RequestDispatcher` hoặc `Filter.doFilter()`. Nếu Servlet đích của một RequestDispatcher ném RuntimeException, ServletException hoặc IOException, exception được truyền về Servlet gọi. Thành phần gọi có thể bắt và xử lý tại ranh giới đó; nếu exception tiếp tục thoát khỏi quá trình xử lý request bên ngoài, container có thể xử lý request như một lỗi chưa được xử lý.
+The error-page mechanism is not a try/catch block for every internal call. The Servlet specification states that error-page handling does not intercept errors immediately at the boundary of a `RequestDispatcher` or `Filter.doFilter()` call. If a `RequestDispatcher` target Servlet throws a `RuntimeException`, `ServletException`, or `IOException`, that exception propagates back to the calling Servlet. The caller can catch and handle it there; if the exception escapes the outer request processing, the container handles the request as an unhandled error.
 
-Không gọi `sendError()` sau khi response đã commit, chẳng hạn sau khi đã flush nội dung lớn ra client. Trong streaming response, lỗi có thể chỉ được ghi log và kết nối bị đóng; server không thể thay toàn bộ response đã gửi bằng một trang lỗi mới.
+Never call `sendError()` after the response has committed, such as after flushing substantial output to the client. In streaming responses, errors mid-stream can only be logged and the connection closed; the server cannot replace bytes already transmitted with a new error page.
 
-## 9. Lỗi trong xử lý bất đồng bộ
+## 9. Errors in Asynchronous Processing
 
-Với Servlet asynchronous processing, request có thể tiếp tục trên thread khác sau khi Servlet gọi `startAsync()`. Error handling cần được thiết kế riêng:
+With Servlet asynchronous processing, a request can continue on another thread after the Servlet calls `startAsync()`. Error handling requires dedicated design:
 
-- Exception phát sinh trong thread do ứng dụng tự tạo phải được ứng dụng bắt và xử lý.
-- `AsyncListener.onError()` nhận thông báo lỗi của chu kỳ async.
-- `AsyncListener.onTimeout()` được gọi khi async request hết thời gian.
-- `AsyncContext.dispatch()` đưa request trở lại luồng dispatch của container; lỗi trong quá trình dispatch có thể đi vào error handling của Servlet.
-- Khi không thể tiếp tục xử lý, ứng dụng cần gọi `complete()` hoặc thực hiện quy trình kết thúc async phù hợp.
+- Exceptions thrown inside application-created threads must be caught and handled by the application.
+- `AsyncListener.onError()` receives notifications of async cycle errors.
+- `AsyncListener.onTimeout()` is invoked when an async request expires.
+- `AsyncContext.dispatch()` returns the request to container dispatch flow; errors during that dispatch can enter Servlet error handling.
+- When processing cannot continue, the application must call `complete()` or perform the proper async termination flow.
 
-Khi timeout xảy ra, container gọi các listener. Nếu không listener nào gọi `complete()` hoặc `dispatch()`, container thực hiện error dispatch với status 500; sau đó container hoàn tất async nếu error page không tiếp tục dispatch hoặc complete. Vì vậy, listener cần có quyết định kết thúc rõ ràng.
+When a timeout occurs, the container invokes registered listeners. If no listener calls `complete()` or `dispatch()`, the container performs an error dispatch with status 500, and then completes the async cycle unless the error page dispatches or completes otherwise. Listeners should therefore make explicit termination decisions.
 
-Ví dụ:
+Example:
 
 ~~~java
 AsyncContext async = request.startAsync();
@@ -396,7 +396,7 @@ AsyncContext async = request.startAsync();
 async.addListener(new AsyncListener() {
     @Override
     public void onComplete(AsyncEvent event) {
-        // Ghi nhận request async đã hoàn tất.
+        // Record that the async request completed.
     }
 
     @Override
@@ -414,23 +414,23 @@ async.addListener(new AsyncListener() {
     @Override
     public void onError(AsyncEvent event) {
         Throwable error = event.getThrowable();
-        // Ghi log error với correlation ID.
+        // Log error with correlation ID.
     }
 
     @Override
     public void onStartAsync(AsyncEvent event) {
-        // Đăng ký lại listener nếu chu kỳ async mới được bắt đầu.
+        // Re-register listener if a new async cycle begins.
     }
 });
 ~~~
 
-Đây là ví dụ minh họa callback. Trong mã thực tế, cần xử lý trường hợp response đã commit, tránh gọi `sendError()` sau khi client đã nhận một phần dữ liệu và bảo đảm async lifecycle được hoàn tất đúng cách.
+This snippet illustrates callback structure. Production code must handle committed responses, avoid calling `sendError()` after partial data has been sent, and ensure the async lifecycle completes cleanly once.
 
-## 10. Thiết kế error page cho HTML và API
+## 10. Designing Error Responses for HTML and APIs
 
-Trang lỗi HTML và lỗi API có nhu cầu khác nhau. Một trang HTML có thể hiển thị tiêu đề, hướng dẫn quay lại hoặc mã tham chiếu hỗ trợ. API thường cần JSON có cấu trúc ổn định để client có thể xử lý.
+Browser HTML pages and API error responses have different requirements. An HTML error page can show a title, navigation links, or a support reference code. APIs typically require structured JSON with a stable schema so clients can parse errors programmatically.
 
-Ví dụ JSON error response:
+Example JSON error response:
 
 ~~~json
 {
@@ -443,119 +443,119 @@ Ví dụ JSON error response:
 }
 ~~~
 
-Các trường trong ví dụ mang tính minh họa. `detail` không nên chứa SQL, stack trace, internal hostname hoặc exception message chưa được kiểm soát.
+Fields shown are illustrative. `detail` must never include SQL, stack traces, internal hostnames, or unsanitized exception messages.
 
-Một ứng dụng phục vụ cả browser và API có thể:
+An application serving both browser views and APIs can:
 
-- dùng error page HTML cho route giao diện;
-- dùng error handler JSON cho `/api/*`;
-- dùng một mã `traceId` hoặc `requestId` chung cho response và log;
-- giữ nguyên HTTP status code đúng với nguyên nhân;
-- đặt `Content-Type` phù hợp, ví dụ `text/html` hoặc `application/problem+json`;
-- không trả status 200 chỉ vì error page render thành công.
+- serve HTML error pages for UI routes;
+- serve JSON error handlers for `/api/*`;
+- include a shared `traceId` or `requestId` in both the response and server logs;
+- preserve the HTTP status code matching the root cause;
+- set an appropriate `Content-Type`, such as `text/html` or `application/problem+json`;
+- avoid returning status 200 merely because the error page rendered successfully.
 
-Nếu dùng một `<error-page>` chung, error Servlet/JSP cần xem request path và `Accept` header để chọn nội dung phù hợp. Với API có yêu cầu schema ổn định, xử lý lỗi ở tầng framework hoặc Servlet chuyên biệt thường dễ kiểm soát hơn.
+If using a single shared `<error-page>`, the error Servlet/JSP must inspect the request path and `Accept` header to pick the right format. For APIs requiring strict schemas, handling errors in a framework exception handler or dedicated Servlet is usually easier to control.
 
-## 11. Bảo mật khi trả error page
+## 11. Security Principles for Error Pages
 
-Trang lỗi là một phần của bề mặt tấn công. Cần tuân thủ các nguyên tắc sau:
+Error pages are part of your attack surface. Follow these rules:
 
-1. **Không trả stack trace:** Stack trace có thể tiết lộ package, class, đường dẫn, framework và phiên bản thư viện.
-2. **Không trả thông tin hạ tầng:** Tránh hiển thị hostname nội bộ, JDBC URL, SQL, tên database, đường dẫn filesystem hoặc biến môi trường.
-3. **Escape dữ liệu động:** Mọi URI, query string, message hoặc input hiển thị trong HTML phải được encode theo ngữ cảnh.
-4. **Không lộ bí mật trong log:** Không ghi password, session ID, bearer token hoặc authorization header khi ghi exception.
-5. **Giữ nguyên status code:** Error page 404 phải trả 404, error page 500 phải trả 500.
-6. **Không tạo redirect loop:** Trang lỗi nên là tài nguyên đơn giản, không phụ thuộc route đang lỗi hoặc đăng nhập vào chính ứng dụng.
-7. **Giữ trang lỗi nhẹ:** Không truy vấn database hoặc gọi API ngoài chỉ để render lỗi.
-8. **Không tiết lộ sự tồn tại của tài khoản:** Với lỗi xác thực, thông điệp cần tuân theo chính sách chống user enumeration.
-9. **Không cache nội dung nhạy cảm:** Xem xét `Cache-Control: no-store` cho error page có thông tin theo người dùng.
-10. **Tách client message và server detail:** Client nhận mã lỗi và trace ID; log nội bộ lưu nguyên nhân cùng stack trace.
+1. **Never return stack traces:** stack traces reveal packages, class names, file paths, frameworks, and library versions.
+2. **Never expose infrastructure details:** omit internal hostnames, JDBC URLs, SQL, database names, filesystem paths, and environment variables.
+3. **Escape dynamic data:** any URI, query string, message, or input rendered into HTML must be contextually encoded.
+4. **Keep secrets out of logs:** never log passwords, session IDs, bearer tokens, or authorization headers alongside exceptions.
+5. **Preserve the HTTP status code:** a 404 error page must return 404; a 500 error page must return 500.
+6. **Avoid redirect loops:** error pages should be simple resources that do not depend on failing routes or require login.
+7. **Keep error pages lightweight:** avoid querying databases or calling external APIs just to render an error.
+8. **Prevent user enumeration:** authentication error messages must follow anti-enumeration policies.
+9. **Avoid caching sensitive responses:** consider `Cache-Control: no-store` for error pages containing user-specific details.
+10. **Separate client messages from server details:** return an error code and trace ID to the client; record the root cause and stack trace internally.
 
-Một error page tốt giúp người dùng hiểu bước tiếp theo, đồng thời giữ lại dữ liệu đủ để đội vận hành điều tra ở phía server.
+A well-designed error page gives users clear next steps while preserving full diagnostic context for operations teams on the server side.
 
-## 12. Ghi log và theo dõi lỗi
+## 12. Error Logging and Monitoring
 
-Error page chỉ giải quyết nội dung response. Nó không thay thế log và monitoring.
+An error page only addresses response presentation; it does not replace logging and monitoring.
 
-Một bản ghi lỗi hữu ích thường có:
+A useful error log entry typically includes:
 
-- timestamp và timezone;
+- timestamp and timezone;
 - severity/level;
-- trace ID hoặc correlation ID;
-- HTTP method và route đã chuẩn hóa;
+- trace ID or correlation ID;
+- HTTP method and normalized route;
 - status code;
-- tên Servlet hoặc thành phần xử lý;
-- exception class và stack trace;
-- thời gian xử lý;
-- node/instance ID và môi trường;
-- thông tin dependency liên quan nếu có.
+- Servlet or component name;
+- exception class and stack trace;
+- processing duration;
+- node/instance ID and environment;
+- relevant dependency details if applicable.
 
-Không ghi toàn bộ request body hoặc cookie vào log theo mặc định. Chọn trường dữ liệu đủ để điều tra và đã được đánh giá quyền riêng tư.
+Do not log full request bodies or cookies by default. Choose fields sufficient for investigation after privacy review.
 
-### Kết hợp access log và application log
+### Combining Access Logs and Application Logs
 
-AccessLogValve giúp xác định request đã đến Tomcat hay chưa, status code và thời gian xử lý. Application log giúp hiểu exception hoặc lỗi nghiệp vụ xảy ra ở đâu. Log reverse proxy giúp xác định backend timeout, reset hoặc lỗi trước khi request đến Tomcat.
+`AccessLogValve` confirms whether a request reached Tomcat, along with its status code and duration. Application logs pinpoint where an exception or business error occurred. Reverse proxy logs identify backend timeouts, resets, or upstream errors before Tomcat received the request.
 
-Khi điều tra một request lỗi, hãy đối chiếu:
+When investigating a failed request, correlate:
 
-1. Trace ID từ response hoặc header request.
-2. Access log của reverse proxy.
-3. AccessLogValve của Tomcat.
-4. Log ứng dụng và stack trace.
-5. Log Connector/Catalina nếu lỗi xảy ra trước khi vào Servlet.
+1. Trace ID from the response or request header.
+2. Reverse proxy access logs.
+3. Tomcat `AccessLogValve` logs.
+4. Application logs and stack traces.
+5. Connector/Catalina logs if the error occurred prior to entering a Servlet.
 
-Nếu không có correlation ID, có thể tạm đối chiếu timestamp, method, URI đã chuẩn hóa, status và node. Tránh dùng query string chứa dữ liệu nhạy cảm làm khóa tra cứu.
+If no correlation ID is available, match on timestamp, method, normalized URI, status, and node. Avoid using query strings containing sensitive data as lookup keys.
 
-## 13. Các tình huống lỗi thường gặp
+## 13. Common Error Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Nơi kiểm tra |
+| Symptom | Possible cause | Where to check |
 |---|---|---|
-| 404 nhưng error page ứng dụng không xuất hiện | Dùng `setStatus(404)`, request chưa vào Context, hoặc error page mapping sai | Servlet code, web.xml, Connector/Host |
-| 500 nhưng không thấy exception trong log | Exception bị catch và bỏ qua, logger không ghi, hoặc lỗi ở proxy/container | Application log, catalina log, proxy log |
-| Trang lỗi hiển thị status 200 | Error Servlet/JSP ghi response nhưng ứng dụng thay đổi status | Status trong error handler và response commit |
-| Error page lặp vô hạn | Error page tự phát sinh lỗi hoặc dispatch về route lỗi | Error resource, Filter mapping, redirect |
-| 403 thay vì 404 | Security constraint/filter từ chối trước khi resource được kiểm tra | Authentication, authorization, security filter |
-| 502 hoặc 504 | Reverse proxy không kết nối hoặc chờ Tomcat quá lâu | Proxy error log, Connector, thread pool |
-| Stack trace hiển thị cho client | ErrorReportValve hoặc error page trả chi tiết exception | `showReport`, custom error page |
-| Trang lỗi không chạy filter audit | Filter không map `DispatcherType.ERROR` | `filter-mapping` trong web.xml |
-| POST lỗi nhưng error page thấy GET | Error dispatch dùng GET theo Servlet spec | `RequestDispatcher.ERROR_METHOD` trong Servlet 6.1 |
-| API nhận HTML thay vì JSON | Error page chung chỉ render HTML | Content negotiation và route mapping |
-| Error page không render khi response streaming | Response đã commit trước khi lỗi xảy ra | Buffering, streaming code, log |
-| JSP error page lại phát sinh 500 | JSP phụ thuộc resource hỏng hoặc lỗi compile/render | JSP compilation, dependency, error page log |
+| 404 returned without application error page | Used `setStatus(404)`, request never reached Context, or wrong error-page mapping | Servlet code, `web.xml`, Connector/Host |
+| 500 returned but no exception in logs | Exception caught and ignored, logger misconfigured, or error from proxy/container | Application logs, Catalina logs, proxy logs |
+| Error page returns status 200 | Error Servlet/JSP wrote response or code overrode status | Status in error handler and response commit state |
+| Infinite error-page loop | Error page itself throws an error or dispatches back to a failing route | Error resource, Filter mappings, redirects |
+| 403 instead of 404 | Security constraint/filter rejects request before resource lookup | Authentication, authorization, security filters |
+| 502 or 504 | Reverse proxy cannot reach Tomcat or waits too long | Proxy error logs, Connector, thread pool |
+| Stack trace visible to client | `ErrorReportValve` or custom error page outputs exception details | `showReport`, custom error page |
+| Audit filter skipped on error page | Filter not mapped to `DispatcherType.ERROR` | `<filter-mapping>` in `web.xml` |
+| Failed POST shows as GET in error page | Error dispatch uses GET per Servlet spec | `RequestDispatcher.ERROR_METHOD` in Servlet 6.1 |
+| API receives HTML instead of JSON | Shared error page renders only HTML | Content negotiation and route mapping |
+| Error page fails to render during streaming | Response committed before error occurred | Buffering, streaming code, logs |
+| JSP error page itself throws 500 | JSP depends on broken resource or fails compilation/rendering | JSP compilation, dependencies, error page logs |
 
-## 14. Quy trình chẩn đoán một response lỗi
+## 14. Step-by-Step Error Response Diagnosis
 
-Khi nhận được một status code bất thường, hãy kiểm tra theo trình tự:
+When observing an unexpected status code, check in order:
 
-1. **Xác định response được tạo ở đâu:** Client, reverse proxy, Tomcat Connector, Host/Context hay ứng dụng.
-2. **Kiểm tra status và body:** Dùng `curl -i` hoặc công cụ tương đương để xem status, header và `Content-Type`.
-3. **Kiểm tra access log:** Xác nhận request có đến Tomcat không và Tomcat ghi status nào.
-4. **Kiểm tra log ứng dụng:** Tìm exception, trace ID, tên Servlet/Filter và thời gian phát sinh.
-5. **Kiểm tra cách tạo lỗi:** Xem code đang dùng `sendError()`, `setStatus()` hay throw exception.
-6. **Kiểm tra mapping:** Xác nhận error-code/exception-type và location tồn tại trong WAR.
-7. **Kiểm tra dispatcher:** Nếu cần Filter khi error page chạy, xác nhận filter có dispatcher `ERROR`.
-8. **Kiểm tra response commit:** Nếu body đã flush, container không thể thay bằng error page khác.
-9. **Kiểm tra lớp container:** Nếu request chưa vào ứng dụng, xem Connector, Catalina và ErrorReportValve.
-10. **Kiểm tra reverse proxy:** Nếu proxy trả 502/503/504, xác định upstream và timeout.
+1. **Identify where the response originated:** client, reverse proxy, Tomcat Connector, Host/Context, or application.
+2. **Inspect status and body:** use `curl -i` or equivalent to check status, headers, and `Content-Type`.
+3. **Check access logs:** confirm whether the request reached Tomcat and what status Tomcat logged.
+4. **Check application logs:** locate exceptions, trace ID, Servlet/Filter names, and timestamps.
+5. **Inspect how the error was raised:** check whether code uses `sendError()`, `setStatus()`, or throws an exception.
+6. **Verify mappings:** confirm `<error-code>`/`<exception-type>` and that `<location>` exists inside the WAR.
+7. **Check dispatchers:** if a Filter must run on error pages, confirm it includes the `ERROR` dispatcher.
+8. **Check response commit:** if the body already flushed, the container cannot swap in an error page.
+9. **Check container layer:** if the request never entered the application, inspect Connector, Catalina, and `ErrorReportValve`.
+10. **Check reverse proxy:** if the proxy returned 502/503/504, inspect upstream connectivity and timeouts.
 
-Ví dụ:
+Example:
 
 ~~~bash
 curl -i https://app.example.com/shop/orders/42
 ~~~
 
-Lệnh này giúp quan sát status và response headers. Nó không cho biết toàn bộ nguyên nhân; cần kết hợp log trên các lớp.
+This shows the status and response headers. It does not reveal the full root cause on its own; combine it with logs across all layers.
 
-## 15. Thực hành cấu hình error page cho ứng dụng
+## 15. Practical Configuration Example for Application Error Pages
 
-Giả sử một web application có context path `/shop` và cần:
+Suppose a web application with context path `/shop` needs:
 
-- Trang 404 riêng khi không tìm thấy tài nguyên.
-- Trang 403 khi người dùng không có quyền.
-- Trang 500 chung cho exception chưa được xử lý.
-- Ghi trace ID trong log và hiển thị mã tham chiếu cho người dùng.
+- A dedicated 404 page when resources are missing.
+- A 403 page when the user lacks permissions.
+- A shared 500 page for unhandled exceptions.
+- Trace ID logging with a reference code shown to the user.
 
-### Bước 1: Khai báo mapping trong web.xml
+### Step 1: Declare Mappings in web.xml
 
 ~~~xml
 <error-page>
@@ -579,7 +579,7 @@ Giả sử một web application có context path `/shop` và cần:
 </error-page>
 ~~~
 
-### Bước 2: Dùng sendError khi cần container dispatch
+### Step 2: Use sendError When Container Dispatch Is Desired
 
 ~~~java
 if (!authorizationService.canRead(user, order)) {
@@ -588,9 +588,9 @@ if (!authorizationService.canRead(user, order)) {
 }
 ~~~
 
-### Bước 3: Đọc status và trace ID trong error resource
+### Step 3: Read Status and Trace ID in the Error Resource
 
-Ví dụ Servlet error handler:
+Example Servlet error handler:
 
 ~~~java
 Integer status = (Integer) request.getAttribute(
@@ -605,34 +605,34 @@ response.setCharacterEncoding("UTF-8");
 response.getWriter().write(errorJson(status, traceId));
 ~~~
 
-Trong thực tế, hãy dùng JSON serializer để encode dữ liệu thay vì nối chuỗi thủ công. Trace ID nên được tạo ở filter hoặc middleware đầu request và lưu trong request attribute/MDC. Khi error dispatch chạy, bảo đảm mã tham chiếu vẫn có thể được đọc và được ghi vào log.
+In production, use a JSON serializer to encode fields rather than manual string concatenation. The trace ID should be initialized in an early filter or middleware and stored in a request attribute/MDC. Ensure that during error dispatches the reference ID remains readable and logged.
 
-### Bước 4: Kiểm thử
+### Step 4: Verify
 
-- Gọi URL không tồn tại và xác nhận status 404 cùng đúng body.
-- Gọi tài nguyên bị từ chối và xác nhận status 403.
-- Gây exception có kiểm soát và xác nhận status 500.
-- Kiểm tra response không chứa stack trace hoặc thông tin nội bộ.
-- Xác nhận error filter chạy đúng một lần khi dispatcher là ERROR.
-- Kiểm tra access log và application log có cùng trace ID.
-- Kiểm tra API trả JSON, giao diện browser trả HTML nếu đó là yêu cầu thiết kế.
+- Request a nonexistent URL and verify status 404 and the expected body.
+- Request a forbidden resource and verify status 403.
+- Trigger a controlled exception and verify status 500.
+- Confirm responses contain no stack traces or internal infrastructure details.
+- Confirm the error filter runs exactly once under `ERROR` dispatch.
+- Confirm access logs and application logs share the same trace ID.
+- Confirm APIs return JSON and browser views return HTML if designed that way.
 
-## 16. Những nguyên tắc cần nhớ
+## 16. Key Principles to Remember
 
-- `setStatus()` chỉ đặt status; `sendError()` yêu cầu container thực hiện error handling.
-- Error page trong `web.xml` thuộc phạm vi một web application.
-- Error page có thể được chọn theo status code, exception type hoặc làm default.
-- Exception mapping ưu tiên lớp gần nhất trong cây kế thừa; `ServletException` có thể được kiểm tra root cause.
-- Error dispatch có `DispatcherType.ERROR`; Filter phải được map rõ dispatcher này.
-- Request attribute `RequestDispatcher.ERROR_*` cung cấp thông tin về lỗi gốc.
-- Error dispatch dùng GET; Servlet 6.1 cung cấp `RequestDispatcher.ERROR_METHOD` để đọc method ban đầu.
-- ErrorReportValve là cơ chế cấp Host của Tomcat, khác với error page trong web.xml.
-- Không để stack trace, phiên bản Tomcat, SQL hoặc bí mật xuất hiện trong response công khai.
-- Error page cần nhẹ, độc lập với dependency đang lỗi và giữ nguyên HTTP status.
-- Ghi log nội bộ với trace ID; dùng access log và proxy log để lần theo toàn bộ request.
-- Nếu response đã commit hoặc request chưa vào Context, error page của ứng dụng có thể không còn được gọi.
+- `setStatus()` only sets the status; `sendError()` invokes container error handling.
+- Error pages in `web.xml` are scoped to a single web application.
+- Error pages can be matched by status code, exception type, or as a default fallback.
+- Exception mappings prefer the nearest class in the inheritance tree; `ServletException` can fall back to its root cause.
+- Error dispatches run as `DispatcherType.ERROR`; Filters must explicitly map this dispatcher type.
+- `RequestDispatcher.ERROR_*` request attributes provide metadata about the original failure.
+- Error dispatches use GET; Servlet 6.1 provides `RequestDispatcher.ERROR_METHOD` to inspect the original HTTP method.
+- `ErrorReportValve` is a Tomcat Host-level mechanism, distinct from `web.xml` error pages.
+- Never expose stack traces, Tomcat versions, SQL, or secrets in public error responses.
+- Keep error pages lightweight, independent of failing dependencies, and faithful to the HTTP status code.
+- Log details internally with a trace ID; correlate access logs and proxy logs across the full request path.
+- Once a response is committed or if a request never entered a Context, application error pages cannot be invoked.
 
-## Tài liệu tham khảo
+## References
 
 - [Jakarta Servlet Specification 6.1 - Error Handling (Sections 10.9.1–10.9.3)](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html)
 - [Jakarta Servlet 6.1 API - HttpServletResponse](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpServletResponse.html)

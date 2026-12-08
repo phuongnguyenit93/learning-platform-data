@@ -1,83 +1,83 @@
-# Kết hợp số liệu với rà soát định tính và bằng chứng hành vi
+# Combining Metrics With Qualitative Reviews and Behavioral Evidence
 
-Một nhóm phát triển tuyên bố chức năng tính phí vận chuyển đã “đạt chất lượng” vì **100% dòng mã được kiểm thử chạy qua**. Tuy nhiên, khách đặt đơn hàng đúng ngưỡng miễn phí vận chuyển lại vẫn bị tính phí. Nhóm khác có chỉ số độ phức tạp khá cao, nhưng những phương thức liên quan đều xử lý các trạng thái nghiệp vụ đã được mô hình hóa rõ ràng và có bài kiểm thử về những chuyển đổi quan trọng. Nếu chỉ nhìn vào một con số, người review có thể kết luận sai về cả hai nhóm.
+A development team declares its shipping-fee calculation "meets quality" because **100% of lines were executed by tests**. Yet customers placing orders right at the free-shipping threshold still get charged. Another team shows relatively high complexity scores, yet those methods cleanly model explicit business state transitions backed by thorough transition tests. Looking only at a single number can mislead reviewers about both teams.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở chương **Chỉ số chất lượng**, bài này tập trung vào cách sử dụng **số liệu định lượng**, **rà soát định tính** và **bằng chứng hành vi** như ba nguồn thông tin bổ sung cho nhau, thay vì biến một chỉ số thành thước đo duy nhất cho “mã tốt”.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we explore the properties that determine whether source code is **reliable, understandable, and easy to change**. In the **Quality Metrics** chapter, this lesson focuses on using **quantitative metrics**, **qualitative reviews**, and **behavioral evidence** as three complementary sources of insight, rather than turning one metric into the sole yardstick for "good code."
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **chất lượng cần đạt** với **chỉ số thay thế (proxy)** đang dùng để quan sát một khía cạnh của chất lượng.
-- Đọc một số chỉ số thường gặp: độ bao phủ kiểm thử, độ phức tạp, trùng lặp, mức độ thay đổi, cảnh báo phân tích tĩnh, lỗi thoát ra môi trường thực tế.
-- Nhận diện những kết luận **không thể** rút ra chỉ từ điểm số hoặc tỉ lệ phần trăm.
-- Sử dụng code/design review để giải thích nguyên nhân, tác động và khả năng thay đổi của một đoạn mã.
-- Dùng kiểm thử có kỳ vọng độc lập, kiểm thử ranh giới, kiểm thử tích hợp và dữ liệu vận hành để xác minh hành vi quan trọng.
-- Tạo một quyết định cải tiến **có truy vết** từ mục tiêu → chỉ số → giả thuyết → kiểm chứng → hành động → kết quả.
+- Distinguish **desired quality outcomes** from **proxy metrics** used to observe one aspect of quality.
+- Read common metrics: test coverage, complexity, duplication, change frequency, static analysis warnings, and escaped production defects.
+- Recognize conclusions that **cannot** be drawn from scores or percentages alone.
+- Use code/design reviews to explain causes, impacts, and modifiability of code.
+- Use tests with independent expectations, boundary checks, integration tests, and operational telemetry to verify critical behaviors.
+- Build a **traceable** improvement decision from goal → metric → hypothesis → verification → action → outcome.
 
-## 1. Vì sao chất lượng không có một con số đại diện?
+## 1. Why Does Quality Lack a Single Representative Number?
 
-Chất lượng mã nguồn gồm nhiều thuộc tính có thể ảnh hưởng và đôi khi đánh đổi lẫn nhau: **tính đúng đắn, dễ đọc, dễ sửa, khả năng kiểm thử, an toàn, hiệu năng, độ tin cậy và tính tương thích**. Một tính năng có thể rất dễ hiểu nhưng chưa xử lý đồng thời đúng; một hàm chạy nhanh có thể khó sửa hoặc không kiểm soát được dữ liệu đầu vào.
+Code quality spans multiple attributes that interact and sometimes trade off: **correctness, readability, modifiability, testability, security, performance, reliability, and compatibility**. A feature may be crystal clear yet mishandle concurrency; a fast function may be fragile to edit or lack input validation.
 
-Số liệu giúp biến một số hiện tượng thành điều có thể quan sát và so sánh. Nhưng mọi chỉ số đều **chọn một phạm vi đo cụ thể**:
+Metrics make certain phenomena observable and comparable. Yet every metric **selects one narrow measurement scope**:
 
-| Thuộc tính muốn quan tâm | Chỉ số có thể hỗ trợ | Điều chỉ số không tự chứng minh |
+| Attribute of interest | Supporting metrics | What the metric does not prove on its own |
 | --- | --- | --- |
-| Khả năng kiểm thử | Line/branch coverage, mutation score | Kỳ vọng trong test đúng với nghiệp vụ; tất cả trạng thái được xét |
-| Khả năng hiểu | Cyclomatic/cognitive complexity, kích thước phương thức | Tên và mô hình nghiệp vụ có rõ; lý do thiết kế có đúng |
-| Khả năng thay đổi | Trùng lặp, coupling, change frequency, thời gian sửa lỗi | Chi phí thật của một thay đổi tương lai hoặc mức độ phù hợp của kiến trúc |
-| Mức rủi ro lỗi | Static-analysis findings, lỗi sản xuất, sự cố lặp lại | Mọi cảnh báo là bug thật; việc không có cảnh báo nghĩa là an toàn |
-| Hiệu năng | Latency, throughput, phân bổ bộ nhớ | Kết quả đúng hoặc tuân thủ hợp đồng ở mọi đầu vào |
-| Độ tin cậy vận hành | Error rate, số sự cố, thời gian phục hồi | Không có lỗi tiềm ẩn hoặc mọi tính năng được sử dụng đầy đủ |
+| Testability | Line/branch coverage, mutation score | Test expectations match business rules; all states were considered |
+| Understandability | Cyclomatic/cognitive complexity, method size | Naming and domain model clarity; soundness of design rationale |
+| Modifiability | Duplication, coupling, change frequency, fix time | True cost of upcoming edits or architectural fit |
+| Defect risk | Static-analysis findings, production bugs, recurring incidents | Every warning is a real bug; zero warnings means safe |
+| Performance | Latency, throughput, memory allocations | Correct results or contract compliance across inputs |
+| Operational reliability | Error rates, incident counts, recovery times | Absence of latent bugs or full feature exercise |
 
-Một chỉ số chỉ có giá trị khi trả lời được: **đo điều gì, trong phạm vi nào, với cách tính nào, nhằm hỗ trợ quyết định gì?**
+A metric has value only when you can state: **what it measures, in what scope, by what formula, and which decision it informs**.
 
-### Chỉ số là tín hiệu, không phải phán quyết
+### Metrics Are Signals, Not Verdicts
 
-Có thể xem quy trình suy luận theo ba tầng:
+Think of reasoning across three layers:
 
 ~~~text
-SỐ LIỆU                 RÀ SOÁT ĐỊNH TÍNH            BẰNG CHỨNG HÀNH VI
-"Có điều gì bất thường?" -> "Vì sao có thể xảy ra?" -> "Hệ thống thực sự làm gì?"
+METRICS                 QUALITATIVE REVIEW          BEHAVIORAL EVIDENCE
+"Is anything unusual?" -> "Why might it happen?" -> "What does the system actually do?"
          |                         |                         |
          +-------------------------+-------------------------+
                                    |
                                    v
-                     QUYẾT ĐỊNH CÓ NGỮ CẢNH
-                   (sửa gì, vì sao, kiểm tra thế nào)
+                      CONTEXT-AWARE DECISION
+                   (what to fix, why, how to verify)
 ~~~
 
-Ví dụ, **branch coverage thấp** có thể dẫn đến giả thuyết “đường xử lý lỗi thiếu test”. Reviewer đọc mã sẽ biết các nhánh đó có phải điều kiện nghiệp vụ quan trọng không. Sau đó, một bài kiểm thử mô phỏng lỗi hạ tầng mới xác minh liệu hệ thống có rollback và trả đúng lỗi hay không.
+For example, **low branch coverage** prompts the hypothesis "error-handling paths lack tests." A reviewer reading the code learns whether those branches represent critical business conditions. Then tests simulating infrastructure failures verify whether the system actually rolls back and surfaces the right error.
 
-Nếu chỉ dừng ở con số, nhóm mới biết **một tín hiệu** chứ chưa có đủ **bằng chứng về hành vi**.
+Stopping at the raw number gives you **a signal**, never sufficient **behavioral evidence**.
 
-## 2. Đọc số liệu kèm định nghĩa và mẫu đo
+## 2. Read Metrics Alongside Definitions and Measurement Scope
 
-Không nên so sánh hai báo cáo trước khi xác nhận **mẫu số, phạm vi và thời điểm đo**.
+Never compare two reports before confirming **denominators, scope, and measurement timing**.
 
-| Chỉ số | Ý nghĩa tổng quát | Cần xem thêm gì? |
+| Metric | General meaning | What else to inspect |
 | --- | --- | --- |
-| **Line coverage** | Tỷ lệ dòng có thể đo được đã được thực thi bởi test | Công cụ tính dòng như thế nào; những tệp nào được tính/loại trừ |
-| **Branch coverage** | Tỷ lệ hướng quyết định trong mô hình công cụ đã được thực thi | Nhánh nào chưa chạy; cấu trúc `if`, `switch`, điều kiện logic |
-| **Mutation score** | Tỷ lệ biến thể mã do công cụ tạo ra bị test phát hiện trong tập mutant được tính | Mutant tương đương, timeout, loại trừ, quy tắc của công cụ |
-| **Cyclomatic complexity** | Đặc điểm đồ thị luồng điều khiển và số đường độc lập | Phương thức cụ thể, quyết định nghiệp vụ, quy tắc đo của tool |
-| **Cognitive complexity** | Ước lượng gánh nặng hiểu luồng, thường có xét lồng nhau | Ngữ nghĩa tên, trách nhiệm và mức rõ ràng của quy tắc |
-| **Duplication** | Lượng mã giống nhau theo phép nhận diện của công cụ | Đó là lặp logic có hại hay các ví dụ/định nghĩa cần tách biệt |
-| **Change frequency / churn** | Tần suất hoặc lượng thay đổi trong một giai đoạn | Thành phần đang có tính năng mới hay đang sửa lỗi liên tiếp |
-| **Static-analysis findings** | Số lượng cảnh báo theo rule và phạm vi scan | Severity, confidence, trạng thái xác minh, cách cấu hình |
-| **Lỗi thoát ra sản xuất** | Lỗi được phát hiện sau khi phát hành trong phạm vi theo dõi | Mức sử dụng, độ dài kỳ quan sát, cách phân loại, khả năng phát hiện |
+| **Line coverage** | Fraction of measurable lines executed by tests | How the tool counts lines; which files are included/excluded |
+| **Branch coverage** | Fraction of decision branches executed in the tool's model | Which branches stayed unexecuted; `if`, `switch`, boolean logic |
+| **Mutation score** | Fraction of tool-generated code mutants caught by tests | Equivalent mutants, timeouts, exclusions, tool rules |
+| **Cyclomatic complexity** | Control-flow graph traits and independent paths | Specific methods, business decisions, tool counting rules |
+| **Cognitive complexity** | Estimate of reading effort, typically weighting nesting | Naming semantics, responsibilities, rule clarity |
+| **Duplication** | Code similarity detected by tool heuristics | Harmful logic duplication vs. intentional distinct examples/defs |
+| **Change frequency / churn** | Rate or volume of edits over a period | Active feature work vs. repeated bug-fix churn |
+| **Static-analysis findings** | Warning counts per active ruleset and scan scope | Severity, confidence, verification status, configuration |
+| **Escaped production bugs** | Bugs found post-release within tracking scope | Usage volume, observation window, classification, detection |
 
-### Ví dụ về mẫu số
+### Example on Denominators
 
-Giả sử một công cụ đo được **90 trên 100 dòng** và ghi “90% line coverage”. Điều này không phải “90% yêu cầu được kiểm tra” hoặc “90% chương trình đúng”. Mười dòng chưa được chạy có thể là các trường hợp lỗi quan trọng; 90 dòng đã chạy cũng có thể chứa một phép tính sai mà test không kiểm tra kết quả.
+Suppose a tool measures **90 out of 100 lines** and reports "90% line coverage." That does not mean "90% of requirements tested" or "90% of the program is correct." The 10 unexecuted lines may hold critical error paths; the 90 executed lines may calculate wrong answers that tests never asserted.
 
-Tương tự, “giảm một nửa số cảnh báo” chưa có nghĩa giảm một nửa lỗi nếu nhóm thay đổi rule, loại trừ nhiều thư mục hơn hoặc chuyển các cảnh báo vào baseline. **Số liệu chỉ có thể so sánh khi định nghĩa và phạm vi đo tương đối ổn định**, hoặc những thay đổi về cách đo được ghi rõ.
+Similarly, "cutting warnings in half" does not mean cutting bugs in half if rules changed, directories were excluded, or warnings moved into a baseline. **Metrics are comparable only when definitions and scopes stay fairly stable**, or measurement changes are explicitly annotated.
 
-## 3. Coverage trả lời “đã chạy qua?”, không trả lời “đã đúng?”
+## 3. Coverage Answers "Was It Executed?", Not "Is It Correct?"
 
-Đây là giới hạn thường bị hiểu sai nhất của chỉ số kiểm thử.
+This is the most commonly misunderstood limit of test metrics.
 
-Một test như sau có thể **thực thi hàm** nhưng hầu như không kiểm tra kết quả:
+A test like this **executes the method** while barely checking anything:
 
 ~~~java
 @Test
@@ -86,20 +86,20 @@ void invokesShippingPolicy() {
 }
 ~~~
 
-Dòng mã trong hàm được gọi có thể được ghi nhận là đã thực thi, nhưng bài test không có assertion xác minh hành vi mong đợi.
+Lines inside the method get marked executed, yet the test has zero assertions checking expected behavior.
 
-Ngay cả khi các nhánh đã được đi qua và test có assertion, **giá trị biên** vẫn có thể bị bỏ sót. Cần nhìn tiếp vào yêu cầu nghiệp vụ.
+Even when branches execute and assertions exist, **boundary values** can still be missed. You must check business requirements directly.
 
-### Ví dụ Java: sai đúng một dấu so sánh
+### Java Example: Off by One Comparison Operator
 
-Giả sử chính sách giao hàng **đã được nhóm sản phẩm xác nhận cho ví dụ này**:
+Suppose the shipping policy **confirmed by the product team for this example** is:
 
-- Đơn hàng giao tiêu chuẩn có tổng tiền **từ 500.000 VND trở lên** được miễn phí vận chuyển.
-- Đơn giao nhanh **không** thuộc chính sách miễn phí này.
-- Tổng tiền âm là đầu vào không hợp lệ.
-- Phương thức chỉ quyết định đủ điều kiện; không thu tiền và không thay đổi đơn hàng.
+- Standard-delivery orders with subtotal **from 500,000 VND and up** get free shipping.
+- Express orders do **not** qualify for this free-shipping rule.
+- Negative subtotals are invalid input.
+- The method only decides eligibility; it neither charges money nor mutates the order.
 
-Phiên bản triển khai sau có một lỗi nhỏ nhưng ảnh hưởng đúng tại ranh giới:
+This implementation contains a subtle flaw right at the boundary:
 
 ~~~java
 public final class FreeShippingPolicy {
@@ -115,23 +115,23 @@ public final class FreeShippingPolicy {
         if (express) {
             return false;
         }
-        return subtotalVnd > THRESHOLD_VND; // BUG: bỏ sót đúng ngưỡng.
+        return subtotalVnd > THRESHOLD_VND; // BUG: misses exact threshold.
     }
 }
 ~~~
 
-Giả sử bộ test chỉ có các tình huống:
+Suppose the test suite covers only these scenarios:
 
-| Ca test | Subtotal | Giao nhanh? | Kỳ vọng | Kết quả của mã trên |
+| Test case | Subtotal | Express? | Expected | Code output above |
 | --- | ---: | --- | --- | --- |
-| Đơn thường trên ngưỡng | 600.000 | Không | `true` | `true` |
-| Đơn thường dưới ngưỡng | 400.000 | Không | `false` | `false` |
-| Đơn giao nhanh trên ngưỡng | 600.000 | Có | `false` | `false` |
-| Tổng tiền âm | -1 | Không | Ném `IllegalArgumentException` | Ném ngoại lệ |
+| Standard above threshold | 600,000 | No | `true` | `true` |
+| Standard below threshold | 400,000 | No | `false` | `false` |
+| Express above threshold | 600,000 | Yes | `false` | `false` |
+| Negative subtotal | -1 | No | Throws `IllegalArgumentException` | Throws exception |
 
-Những test này có thể làm **mọi câu lệnh và hướng quyết định cơ bản** trong hàm được thực thi, tùy quy tắc của công cụ coverage. Nhưng chúng **chưa kiểm tra đúng 500.000 VND**. Vì thế, coverage cao — thậm chí đạt tối đa theo mô hình đo được — vẫn có thể đi kèm lỗi nghiệp vụ thật.
+These tests can execute **every statement and basic decision outcome** in the method depending on the coverage tool's rules. Yet they **never check exactly 500,000 VND**. High coverage—even maximum measurable coverage—can still coexist with a real business bug.
 
-Một ca mới làm lộ sai khác:
+One new test exposes the discrepancy:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -145,17 +145,17 @@ class FreeShippingBoundaryTest {
 }
 ~~~
 
-Với bản triển khai `>`, bài kiểm thử này **thất bại**. Quy tắc cần `>=`:
+Against the `>` implementation, this test **fails**. The rule requires `>=`:
 
 ~~~java
 return subtotalVnd >= THRESHOLD_VND;
 ~~~
 
-Đây là một thay đổi rất nhỏ về số ký tự, nhưng quan trọng về hợp đồng. Chỉ số coverage không nói được rằng dấu `>` là sai; **yêu cầu và test giá trị biên** mới xác định điều đó.
+This is a tiny one-character edit, yet critical to the contract. Coverage could never tell you `>` was wrong; **requirements and boundary-value tests** catch that.
 
-### Kiểm thử sau sửa
+### Testing After the Fix
 
-Một bảng kiểm thử có thể tự chứa các trường hợp quan trọng bằng JUnit 5:
+A self-contained JUnit 5 table can lock down the key cases:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -191,311 +191,311 @@ class FreeShippingPolicyTest {
 }
 ~~~
 
-Lưu ý: để bộ test này đạt, **phải áp dụng sửa `>=` vào `FreeShippingPolicy` ở trên**. Các ví dụ được tách thành đoạn mã giải thích trình tự “phát hiện lỗi → viết test → sửa → kiểm chứng”; không nên ghép phiên bản có lỗi với test sau sửa rồi kỳ vọng toàn bộ test xanh.
+Note: for this suite to pass, **the `>=` fix must be applied to `FreeShippingPolicy` above**. The snippets show the sequence "spot bug → write test → fix → verify"; do not run post-fix tests against the buggy code expecting all tests green.
 
-Giới hạn của ví dụ: trong hệ thống thực tế cần xác nhận `subtotalVnd` đã gồm hay chưa gồm thuế/giảm giá; trạng thái express có những loại nào; giá trị tổng có thể tràn số ở khâu tính trước không. Những câu hỏi này cần **rà soát ngữ nghĩa**, không thể được trả lời chỉ bằng công cụ coverage.
+Example limitations: in a real system, check whether `subtotalVnd` is pre- or post-tax/discounts, what express delivery variants exist, and whether upstream totals can overflow. Those require **semantic review**, which coverage tools cannot perform.
 
-## 4. Mutation testing tăng sức mạnh kiểm chứng, nhưng không tự định nghĩa đúng sai
+## 4. Mutation Testing Strengthens Verification Without Defining Truth
 
-**Mutation testing** tạo những biến thể nhỏ của mã, chẳng hạn đổi `>=` thành `>`, thay một hằng số hoặc đảo điều kiện, rồi kiểm tra xem test có phát hiện thay đổi hành vi hay không.
+**Mutation testing** applies small code mutations—changing `>=` to `>`, tweaking constants, flipping conditions—and checks whether tests detect the behavioral shift.
 
-Một **mutant bị tiêu diệt (killed)** khi test thất bại phù hợp với sự thay đổi. Một **mutant sống sót (survived)** là tín hiệu rằng bộ test chưa phân biệt được biến thể đó trong các tình huống đã chạy.
+A mutant is **killed** when tests fail appropriately on the change. A **survived** mutant signals that tests did not distinguish that variant across tested scenarios.
 
-Trong ví dụ chính sách vận chuyển, nếu bộ test không có ca đúng ngưỡng, biến thể đổi dấu so sánh có thể sống sót. Thêm test ranh giới có thể khiến biến thể bị phát hiện.
+In our shipping policy, without an exact-threshold test, flipping the comparison operator can survive. Adding the boundary test kills it.
 
-Ví dụ một báo cáo minh họa có **35 mutant bị phát hiện**, **5 mutant sống sót** và **10 mutant được loại khỏi mẫu vì timeout hoặc điều kiện loại trừ được công bố**:
+Illustrative report with **35 detected mutants**, **5 surviving mutants**, and **10 excluded due to timeouts or documented rules**:
 
-| Kết quả | Số lượng |
+| Outcome | Count |
 | --- | ---: |
 | Killed | 35 |
 | Survived | 5 |
-| Loại trừ/không có kết quả hợp lệ | 10 |
+| Excluded / no valid outcome | 10 |
 
-Nếu cách tính của công cụ lấy `killed / (killed + survived)` cho **40 mutant có kết quả hợp lệ**, mutation score của mẫu này là **87,5%**. Mười mutant bị loại phải được ghi riêng; **không được âm thầm loại bỏ nhiều trường hợp khó rồi coi điểm số là đầy đủ**.
+If the tool computes `killed / (killed + survived)` across the **40 valid mutants**, mutation score is **87.5%**. The ten excluded mutants must be tracked separately; **never silently drop tough cases and treat the remaining percentage as complete**.
 
-Các lưu ý:
+Caveats:
 
-- Một số mutant có thể **tương đương về hành vi quan sát được** trong phạm vi hợp đồng, nên không có test hợp lệ nào phân biệt được.
-- Các công cụ khác nhau tạo và lọc mutant theo các quy tắc khác nhau.
-- Mutation score cao cũng có thể chỉ chứng minh test nhạy với những biến thể công cụ tạo, **không chứng minh kết quả mong đợi đã đúng về nghiệp vụ**.
-- Mutation testing có chi phí chạy lớn, nên có thể ưu tiên **vùng logic quan trọng**, thay vì áp cùng một ngưỡng trên toàn bộ dự án.
+- Some mutants are **observationally equivalent** under the contract, so no valid test can distinguish them.
+- Tools differ on how they generate and filter mutants.
+- High mutation scores only prove tests react to tool-generated edits; **they never prove expected outputs match business requirements**.
+- Mutation testing is computationally expensive, so target **critical logic areas** instead of enforcing one threshold everywhere.
 
-**Coverage và mutation score bổ sung cho nhau:** một chỉ số nói mã/nhánh nào được chạy, chỉ số kia đặt thêm câu hỏi test có phản ứng khi logic bị thay đổi không. Cả hai vẫn cần một nguồn kỳ vọng độc lập.
+**Coverage and mutation scores complement each other:** one tells what ran, the other asks whether tests notice faulty logic changes. Both still depend on an independent oracle.
 
-## 5. Độ phức tạp và trùng lặp là tín hiệu để review có mục tiêu
+## 5. Complexity and Duplication Are Signals for Targeted Reviews
 
-Một công cụ có thể báo:
+A tool might report:
 
 ~~~text
 OrderService.approve(): cognitive complexity = 28
-InvoiceCalculator.calculate(): 43 dòng
+InvoiceCalculator.calculate(): 43 lines
 PaymentHandler: duplicated blocks = 3
 ~~~
 
-Những giá trị trên có thể giúp nhóm ưu tiên đọc kỹ, nhưng không tự đưa ra thiết kế đúng.
+These figures help prioritize reading closely, without prescribing the right design automatically.
 
-### Cần hỏi gì khi độ phức tạp cao?
+### What to Ask When Complexity Is High?
 
-- Những nhánh có đại diện cho **các quy tắc nghiệp vụ thực sự khác nhau** không?
-- Người đọc phải giữ bao nhiêu điều kiện trong đầu cùng lúc? Có nhiều mức lồng nhau không?
-- Có các tham số điều khiển làm hành vi thay đổi âm thầm không?
-- Quy tắc có thể biểu diễn bằng **bảng quyết định**, trạng thái có tên hoặc phương thức mang ý định rõ hơn không?
-- Nếu tách phương thức, người bảo trì có tìm ra luồng chính dễ hơn hay phải chuyển qua quá nhiều helper?
+- Do branches represent **genuinely distinct business rules**?
+- How many conditions must a reader juggle simultaneously? Is nesting deep?
+- Are there control flags altering behavior subtly?
+- Could rules read cleaner as a **decision table**, named states, or intention-revealing methods?
+- If split, will maintainers trace the main flow more easily or jump across too many tiny helpers?
 
-Một hàm xử lý nhiều loại trạng thái có thể có điểm cyclomatic cao vì **bài toán thật phức tạp**. Việc chia hàm thành nhiều đoạn chỉ để giảm điểm từng phương thức có thể làm tổng mức khó hiểu tăng lên. Cần review trách nhiệm và tính nhất quán của mô hình trước khi refactor.
+A multi-state handler can score high cyclomatic complexity because **the domain problem itself is complex**. Splitting it purely to cut per-method scores can raise overall comprehension effort. Review responsibilities and model coherence before refactoring.
 
-### Cần hỏi gì khi có mã trùng lặp?
+### What to Ask When Duplication Appears?
 
-Hai đoạn code giống nhau có thể:
+Two similar blocks may:
 
-- Cùng thực hiện **một quy tắc** được nhân bản không cần thiết, có nguy cơ sửa một nơi mà quên nơi khác.
-- Chỉ giống cấu trúc hiện tại nhưng phục vụ **hai chính sách sẽ thay đổi độc lập**, nên việc trừu tượng hóa thành một hàm chung có thể tạo phụ thuộc không mong muốn.
+- Express **one shared rule** duplicated needlessly, risking edits updating one spot and missing another.
+- Share surface syntax while serving **two policies that evolve independently**, where merging creates unwanted coupling.
 
-Vì vậy, tỉ lệ duplication nên giúp **chọn nơi xem xét**, không dùng làm lý do duy nhất để gộp mã. Người review phải trả lời *hai đoạn có cùng trách nhiệm và cùng lý do thay đổi không?*
+Therefore, duplication metrics should **pick places to inspect**, never serve as the sole reason to merge code. Reviewers must answer *do both blocks share the same responsibility and reason to change?*
 
-## 6. Tần suất thay đổi và sự cố cho biết nơi nào đáng chú ý
+## 6. Change Frequency and Incidents Show Where Attention Pays Off
 
-Một thành phần được sửa nhiều lần có thể là nơi **đang phát triển tính năng tích cực**, chứ không hẳn là mã kém chất lượng. Nhưng nếu thành phần đó cũng có độ phức tạp cao, nhiều lỗi hồi quy và phụ thuộc chằng chịt, nó có thể là một **hotspot bảo trì**.
+Frequently edited code may simply be **under active feature development**, not necessarily poor quality. Yet if high churn overlaps with high complexity, recurring regressions, and tangled dependencies, it may be a **maintenance hotspot**.
 
-Ví dụ số liệu minh họa cho **cùng kỳ quan sát đã được xác định trước**:
+Illustrative metrics across an **explicitly defined observation window**:
 
-| Thành phần | Line coverage | Max cognitive complexity | Lần thay đổi trong 30 ngày | Sự cố ghi nhận trong 90 ngày |
+| Component | Line coverage | Max cognitive complexity | Edits in 30 days | Incidents in 90 days |
 | --- | ---: | ---: | ---: | ---: |
-| Thanh toán | 95% | 29 | 18 | 2 |
-| Giao diện cấu hình nội bộ | 72% | 8 | 2 | 0 |
+| Payments | 95% | 29 | 18 | 2 |
+| Internal config UI | 72% | 8 | 2 | 0 |
 
-Không nên lập tức kết luận:
+Do not jump to concluding:
 
-> “Thanh toán chất lượng hơn vì coverage cao hơn.”
+> "Payments is higher quality because coverage is higher."
 
-Cũng không nên nói:
+Nor say:
 
-> “Giao diện cấu hình an toàn vì chưa có sự cố.”
+> "Internal config UI is safe because it had zero incidents."
 
-Những điều cần làm rõ:
+Clarify:
 
-1. **Tác động:** Thanh toán có thể ảnh hưởng dữ liệu/tài chính nghiêm trọng hơn giao diện cấu hình.
-2. **Ngữ cảnh thay đổi:** 18 lần thay đổi là phát triển có kế hoạch hay sửa đi sửa lại cùng một lỗi?
-3. **Phạm vi đo:** Coverage có tính cả những mã xử lý lỗi và cạnh tranh đồng thời không?
-4. **Độ tin cậy của sự cố:** Hai sự cố có nguồn gốc từ thành phần này không? Có đủ quan sát để biết giao diện cấu hình thực sự không lỗi không?
-5. **Thiết kế:** Điểm complexity 29 là do thiếu phân tách trách nhiệm hay do nhiều trạng thái nghiệp vụ được xử lý đúng ở một chỗ?
+1. **Impact:** payments affect money and critical data far more severely than an internal UI.
+2. **Edit context:** were 18 edits planned feature growth or repeated fixes for the same bug?
+3. **Measurement scope:** does coverage include error handling and concurrent paths?
+4. **Incident reliability:** did both incidents originate inside Payments? Is Internal config UI observed enough to know it is bug-free?
+5. **Design:** does score 29 reflect mixed responsibilities or legitimate domain states cleanly handled in one place?
 
-Đối với ví dụ này, nhóm có thể **ưu tiên review và kiểm thử những đường thanh toán rủi ro cao**, mặc dù coverage đang cao hơn. Đó là một quyết định dựa trên **mức tác động + tín hiệu thay đổi + bằng chứng hành vi còn thiếu**, không phải một cuộc thi điểm số.
+Here, a team would rightly **prioritize reviewing and testing high-risk payment paths** despite higher coverage. That decision combines **impact + change signals + missing behavioral evidence**, not a scoreboard contest.
 
-### Không so sánh sự cố thiếu mẫu số
+### Do Not Compare Incidents Without Denominators
 
-Nếu một API nhận một triệu yêu cầu còn API khác nhận một trăm yêu cầu, cùng “một sự cố” có thể phản ánh hai tình huống rất khác. Khi phù hợp, cần ghi:
+If one API handles a million requests and another handles a hundred, "one incident" means very different things. Record when appropriate:
 
-- Số lượng yêu cầu hoặc lượng sử dụng liên quan.
-- Khoảng thời gian và phiên bản triển khai.
-- Định nghĩa thế nào là một lỗi/sự cố.
-- Mức nghiêm trọng và tác động của sự cố.
-- Khả năng phát hiện, mức độ đầy đủ của telemetry.
+- Relevant request or usage volume.
+- Timeframe and deployed versions.
+- Definition of a defect/incident.
+- Severity and user impact.
+- Detection capability and telemetry completeness.
 
-Việc “không có bug được báo” có thể đơn giản là **chưa có đủ người sử dụng hoặc chưa quan sát được sai lệch**.
+"Zero reported bugs" can simply mean **too few users or blind spots in monitoring**.
 
-## 7. Rà soát định tính phải tạo nhận định có thể kiểm chứng
+## 7. Qualitative Reviews Must Produce Testable Findings
 
-Một code review tốt không chỉ nói “mã xấu”, “mã quá dài” hoặc “nên tách hàm”. Nó cần liên kết **đặc điểm quan sát được**, **rủi ro cụ thể** và **đề xuất kiểm chứng**.
+Good code reviews go beyond "bad code," "too long," or "extract a function." They link **observed code traits**, **concrete risks**, and **verification steps**.
 
-Ví dụ comment review thiếu thông tin:
+Unhelpful review comment:
 
-> “Phương thức quá phức tạp. Refactor đi.”
+> "Method is too complex. Refactor this."
 
-Một nhận định hữu ích hơn:
+More actionable comment:
 
-> “Phương thức kiểm tra quyền và ghi thanh toán trong cùng một nhánh, đồng thời trả về sớm trước bước ghi audit. Nếu bị từ chối ở đường thứ ba, sự kiện có thể không được ghi nhận. Cần xác nhận audit có phải hợp đồng bắt buộc với mọi yêu cầu bị từ chối không; nếu có, bổ sung test cho đường này rồi tách trách nhiệm để giảm nguy cơ bỏ sót.”
+> "This method checks authorization and records payment in the same branch while returning early before audit logging. If rejected on the third path, no audit event is written. Confirm whether auditing is mandatory for rejected attempts; if so, add a test for that path and separate responsibilities so it cannot be skipped."
 
-Nhận định thứ hai:
+The second comment:
 
-- Chỉ ra **vị trí và cơ chế** của rủi ro.
-- Không tự khẳng định một quy tắc chưa được xác nhận.
-- Đề xuất test có thể chứng minh hoặc bác bỏ giả thuyết.
-- Gắn refactor với **hành vi cần bảo vệ**, không chỉ với điểm số.
+- Pinpoints **location and failure mechanism**.
+- Does not assume an unverified rule.
+- Proposes a concrete test to confirm or refute the hypothesis.
+- Ties refactoring to **behavior to protect**, not just scores.
 
-### Checklist review định tính
+### Qualitative Review Checklist
 
-| Góc nhìn | Câu hỏi cần trả lời |
+| Perspective | Question to answer |
 | --- | --- |
-| **Ý định** | Tên và cấu trúc có thể hiện khái niệm nghiệp vụ không? |
-| **Đúng đắn** | Các bất biến, giá trị biên và đường lỗi có được bảo vệ không? |
-| **Phụ thuộc** | Các nguồn thời gian, I/O, cấu hình và trạng thái chia sẻ có rõ không? |
-| **Đóng gói** | Người gọi có thể bỏ qua quy tắc bằng getter, setter hoặc collection có thể sửa không? |
-| **Ranh giới** | Quyền truy cập, transaction, dữ liệu và trách nhiệm lỗi nằm đúng tầng không? |
-| **Khả năng kiểm thử** | Test có thể kiểm soát nguồn bất định và quan sát kết quả có ý nghĩa không? |
-| **Thay đổi** | Nếu chính sách đổi, phải sửa những nơi nào; có rủi ro sửa lệch không? |
-| **Giải thích quyết định** | Có tài liệu hoặc ADR cho lý do khó suy ra từ mã không? |
+| **Intent** | Do names and structure express domain concepts clearly? |
+| **Correctness** | Are invariants, boundaries, and error paths protected? |
+| **Dependencies** | Are time, I/O, config, and shared state explicit? |
+| **Encapsulation** | Can callers bypass rules via getters, setters, or mutable collections? |
+| **Boundaries** | Do authorization, transactions, data, and errors sit in the right layers? |
+| **Testability** | Can tests control nondeterminism and assert meaningful outcomes? |
+| **Modifiability** | If a policy changes, where must edits land; is drift likely? |
+| **Decision rationale** | Are non-obvious choices documented via comments or ADRs? |
 
-Review nên được tiến hành **theo ngữ cảnh và mục tiêu cụ thể**, tránh biến thành danh sách dài các góp ý thẩm mỹ không có ảnh hưởng tới người sử dụng hoặc chi phí bảo trì.
+Conduct reviews **with context and concrete goals**, avoiding long lists of cosmetic nits that neither help users nor reduce maintenance cost.
 
-## 8. Bằng chứng hành vi bổ sung điều gì cho số liệu?
+## 8. What Does Behavioral Evidence Add Beyond Metrics?
 
-**Bằng chứng hành vi** là quan sát có thể kiểm tra được về việc hệ thống thực hiện hay từ chối một hành vi trong những điều kiện xác định.
+**Behavioral evidence** consists of verifiable observations of the system performing or rejecting behaviors under defined conditions.
 
-| Loại bằng chứng | Có thể xác minh điều gì? | Giới hạn cần ghi rõ |
+| Evidence type | What it verifies | Limits to note |
 | --- | --- | --- |
-| **Unit test có assertion** | Quy tắc nhỏ trả kết quả đúng với input đã chọn | Không tự chứng minh các adapter thật hoặc toàn bộ nghiệp vụ |
-| **Kiểm thử biên / bảng quyết định** | Các ranh giới và tổ hợp đã đặc tả | Bảng có thể thiếu quy tắc; test không bao phủ vô hạn đầu vào |
-| **Property-based testing** | Bất biến đúng cho nhiều dữ liệu được sinh | Cần xác định invariant đúng và vùng sinh phù hợp |
-| **Mutation testing** | Test nhận ra một số biến đổi logic đã thử | Chỉ đo các mutant có liên quan, không tự xác nhận oracle |
-| **Integration/contract test** | Các tầng thật trao đổi đúng theo hợp đồng | Cấu hình và dữ liệu thử có thể khác production |
-| **Concurrency test** | Một số lịch chạy/cạnh tranh được thử | Không chứng minh tất cả interleaving có thể xảy ra |
-| **Canary/telemetry sản xuất** | Hành vi và lỗi được quan sát dưới một phần tải thực | Chỉ những gì được ghi nhận; có độ trễ, sampling và yếu tố nhiễu |
-| **Đánh giá người dùng/đối chiếu yêu cầu** | Kết quả có đáp ứng mục tiêu và tình huống thực tế không | Cần xác định đối tượng, phương pháp và nguồn kỳ vọng |
+| **Unit tests with assertions** | Small rules return right values on chosen inputs | Does not prove real adapters or full flows |
+| **Boundary / decision-table tests** | Specified thresholds and combinations | Tables may miss rules; finite inputs cannot cover infinite spaces |
+| **Property-based testing** | Invariants hold across generated inputs | Requires valid invariants and appropriate generators |
+| **Mutation testing** | Tests catch selected logic edits | Covers only generated mutants; never validates oracles |
+| **Integration/contract tests** | Real layers communicate per contract | Test configs/data may differ from production |
+| **Concurrency tests** | Selected interleavings/races exercised | Does not exhaustively prove all possible schedules |
+| **Production canary/telemetry** | Live behavior and errors under real traffic slices | Limited to logged events; subject to lag, sampling, noise |
+| **User review / requirement reconciliation** | Outputs satisfy real needs and scenarios | Requires clear participants, methods, and expectations |
 
-### Một bằng chứng cần đủ ngữ cảnh
+### Evidence Needs Full Context
 
-Không nên chỉ lưu dòng “test passed”. Có thể ghi:
+Never log just "tests passed." Record:
 
 ~~~text
-Yêu cầu: Giao tiêu chuẩn miễn phí khi subtotal >= 500000 VND
-Phạm vi: FreeShippingPolicy.isEligible()
-Đầu vào kiểm tra: 499999, 500000, 500001; express=true
-Kỳ vọng: false, true, true; express không miễn phí
-Phiên bản: <commit đã xác nhận>
-Môi trường: JDK/test runner đã công bố
-Kết quả: Đạt sau khi sửa điều kiện biên
-Chưa kiểm tra: nguồn tính subtotal, giảm giá, API end-to-end
+Requirement: Standard delivery free when subtotal >= 500000 VND
+Scope: FreeShippingPolicy.isEligible()
+Test inputs: 499999, 500000, 500001; express=true
+Expected: false, true, true; express stays paid
+Revision: <verified commit>
+Environment: declared JDK/test runner
+Outcome: Passed after fixing boundary condition
+Not yet tested: subtotal calculation, discounts, end-to-end API
 ~~~
 
-Đây là một **bản ghi minh họa**. Phần quan trọng là làm rõ **điều đã chứng minh** và **điều chưa chứng minh**. Khi test thất bại, log expected/actual, đầu vào và đường đi giúp nhóm xử lý thay vì chỉ biết một điểm coverage thay đổi.
+This is an **illustrative record**. What matters is separating **what is proven** from **what remains unproven**. When tests fail, expected/actual logs, inputs, and traces help teams fix bugs instead of staring at a shifting coverage number.
 
-## 9. Triangulation: kết hợp ba nguồn để ra quyết định
+## 9. Triangulation: Combining Three Sources to Decide
 
-**Triangulation** trong ngữ cảnh này là xem cùng một vấn đề qua nhiều cách quan sát độc lập tương đối: số liệu chỉ ra vùng nghi ngờ, review giải thích khả năng xảy ra, và test/quan sát thực tế kiểm tra giả thuyết.
+**Triangulation** here means inspecting one question through relatively independent lenses: metrics flag suspects, reviews explain plausibility, and tests/telemetry test the hypothesis.
 
-Một ví dụ theo từng bước:
+Step-by-step example:
 
-| Bước | Quan sát | Câu hỏi tiếp theo |
+| Step | Observation | Next question |
 | --- | --- | --- |
-| 1. Số liệu | Phương thức xử lý hoàn tiền có nhiều nhánh và đã sửa 12 lần | Những trường hợp nào hay thay đổi và có hậu quả lớn? |
-| 2. Review | Một nhánh retry có thể ghi hoàn tiền trước khi ghi idempotency key | Retry sau timeout có thể hoàn tiền trùng không? |
-| 3. Bằng chứng | Integration test mô phỏng timeout sau ghi và yêu cầu lặp lại | Có tạo hai giao dịch thật hay không? |
-| 4. Kết luận | Nếu lỗi được tái hiện, bổ sung ràng buộc và thiết kế khôi phục | Sửa ở đâu để bảo vệ trạng thái nhất quán? |
-| 5. Kiểm chứng lại | Test hồi quy, kiểm tra lỗi và telemetry sau phát hành | Lỗi gốc đã được khắc phục và có tác dụng phụ mới không? |
+| 1. Metrics | Refund method has many branches and 12 edits | Which scenarios change often and carry high impact? |
+| 2. Review | A retry branch writes the refund before saving the idempotency key | Can post-timeout retries issue duplicate refunds? |
+| 3. Behavioral evidence | Integration test simulates post-write timeout plus retry | Does it create two actual transactions? |
+| 4. Conclusion | If reproduced, add constraint and recovery flow | Where should fixes go to protect state consistency? |
+| 5. Re-verification | Regression tests, error checks, post-release telemetry | Is the root bug gone without new side effects? |
 
-Những con số như “12 lần sửa” hoặc “độ phức tạp cao” chỉ làm rõ **tại sao nên xem**. **Kịch bản và bằng chứng** mới giúp kết luận phải thay đổi phần nào.
+Counts like "12 edits" or "high complexity" explain **why to look**. **Scenarios and behavioral evidence** determine what actually needs changing.
 
-Với lỗi không thể tái hiện, không nên mặc định kết luận không tồn tại. Hãy ghi tình trạng **chưa đủ bằng chứng**, tiếp tục tìm phạm vi, thu thập dấu vết và ưu tiên theo rủi ro nếu tác động tiềm tàng lớn.
+When a suspected bug cannot yet be reproduced, do not declare it non-existent. Mark **insufficient evidence**, narrow scope, gather traces, and prioritize by potential impact if stakes are high.
 
-## 10. Tách “mức chắc chắn” khỏi “mức tác động”
+## 10. Separate "Certainty" From "Impact"
 
-Một công cụ tĩnh có thể đưa ra cảnh báo `HIGH severity / LOW confidence`. Cảnh báo khác về import thừa có thể là `LOW severity / HIGH confidence`.
+Static tools can emit `HIGH severity / LOW confidence` warnings alongside `LOW severity / HIGH confidence` unused-import notices.
 
-Đây là hai chiều riêng:
+These are two separate axes:
 
-- **Severity / tác động:** nếu vấn đề thật, hậu quả là gì?
-- **Confidence / bằng chứng:** công cụ hoặc nhóm chắc đến mức nào rằng nhận định đúng?
-- **Priority:** cần điều tra/sửa trong thời điểm nào, xét thêm tác động, mức phơi lộ, tần suất sử dụng, rủi ro và hạn phát hành?
+- **Severity / impact:** if real, how severe are the consequences?
+- **Confidence / evidence:** how sure is the tool or team that the finding is real?
+- **Priority:** how urgently should we investigate/fix, factoring impact, exposure, usage, risk, and release dates?
 
-Không nên cộng hoặc nhân các nhãn định tính để tạo một “điểm tổng” rồi dùng như phán quyết tự động. Ví dụ, lỗi nguy cơ lộ dữ liệu có confidence thấp vẫn đáng điều tra sớm. Một import dư thừa có confidence cao có thể được formatter xử lý mà không chen trước những vấn đề bảo vệ dữ liệu.
+Never add or multiply qualitative labels into an automated "priority score." A low-confidence data-exposure risk warrants early checks, while a high-confidence unused import can wait for auto-formatting without jumping ahead of data-protection work.
 
-Sau khi review, nhóm nên ghi trạng thái:
+After review, record explicit statuses:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `CONFIRMED` | Có bằng chứng phù hợp xác nhận lỗi hoặc vi phạm hợp đồng |
-| `FALSE_POSITIVE` | Đã có cơ sở bác bỏ finding trong phạm vi đã đánh giá |
-| `NEEDS_MORE_EVIDENCE` | Chưa đủ dữ liệu để xác nhận hoặc bác bỏ |
-| `FIXED_AND_VERIFIED` | Đã sửa và có kiểm chứng tương ứng |
-| `ACCEPTED_RISK` | Rủi ro đã được đánh giá và chấp nhận bởi người có thẩm quyền |
+| `CONFIRMED` | Solid evidence confirms a defect or contract violation |
+| `FALSE_POSITIVE` | Evidence refutes the finding within evaluated scope |
+| `NEEDS_MORE_EVIDENCE` | Insufficient data yet to confirm or refute |
+| `FIXED_AND_VERIFIED` | Fixed with matching verification |
+| `ACCEPTED_RISK` | Evaluated and formally accepted by authorized owner |
 
-**Một cảnh báo không còn xuất hiện sau khi tắt rule không phải là một lỗi đã được sửa.** Việc giảm “số cảnh báo mở” chỉ mang ý nghĩa tích cực nếu biết cảnh báo đã được xử lý thế nào.
+**A warning vanishing after disabling a rule is not a fixed defect.** Fewer "open warnings" counts as progress only when you know how findings were resolved.
 
-## 11. Đặt quality gate theo rủi ro, không chạy theo chỉ tiêu tuyệt đối
+## 11. Risk-Based Quality Gates Over Rigid Quotas
 
-**Quality gate** là tập điều kiện giúp quyết định khi nào một bản thay đổi cần được sửa, review thêm hoặc có thể tiếp tục quy trình phát hành. Gate tốt làm rõ **bằng chứng tối thiểu** cho các thay đổi quan trọng mà không biến chỉ số thành trò chơi tối ưu hóa điểm.
+A **quality gate** defines conditions deciding whether a change needs fixes, deeper review, or can ship. Good gates clarify **minimum evidence** for high-stakes edits without turning metrics into score-gaming contests.
 
-Một chính sách **minh họa**, không phải ngưỡng bắt buộc cho mọi dự án:
+An **illustrative policy**, not a universal mandate:
 
-| Trường hợp | Cách xử lý có thể phù hợp |
+| Situation | Appropriate handling |
 | --- | --- |
-| Logic thanh toán mới thiếu test ở ranh giới hoặc đường lỗi quan trọng | Yêu cầu bổ sung test có assertion đúng hợp đồng trước khi merge |
-| Lỗi bảo mật mức tác động cao đã được xác nhận | Chặn phát hành đến khi sửa/giảm thiểu theo quy trình rủi ro |
-| Cảnh báo severity cao nhưng chưa đủ chứng cứ | Yêu cầu triage có người chịu trách nhiệm, không tự đánh dấu “fixed” |
-| Coverage giảm nhỏ do thêm adapter chỉ định tuyến | Xem phạm vi và loại kiểm thử thay vì chặn máy móc |
-| Formatter phát hiện lỗi định dạng đơn giản | Sửa tự động, không tạo một quy trình phê duyệt phức tạp |
-| Độ phức tạp tăng do quy tắc mới được xác nhận | Review bảng quyết định và khả năng kiểm thử trước khi quyết định refactor |
+| New payment logic lacks boundary or key failure tests | Require contract-backed assertion tests before merging |
+| Confirmed high-impact security flaw | Block release until fixed or mitigated per risk policy |
+| High-severity warning lacking evidence | Require assigned triage; never auto-mark "fixed" |
+| Small coverage dip from adding a routing adapter | Review scope and test type instead of blocking blindly |
+| Formatter spots minor layout nits | Auto-fix without heavy approval overhead |
+| Complexity rises due to confirmed new business rules | Review decision table and testability before forcing refactors |
 
-Nếu một mục tiêu được đặt thành “coverage ít nhất 90%”, nhóm có thể vô tình thêm test chỉ gọi hàm để đạt ngưỡng, loại trừ tệp khó hoặc tránh viết mã ở vùng thiếu test. Đây là một ví dụ của hiện tượng **chỉ số bị tối ưu vì chính nó**, khiến chỉ số ngày càng xa mục tiêu chất lượng.
+Enforcing "at least 90% coverage everywhere" tempts teams into dummy invocation tests, excluding tricky files, or avoiding untested modules—classic **optimizing a metric for its own sake**, drifting away from real quality.
 
-Gate nên đi kèm **điều kiện ngoại lệ có bằng chứng**, phạm vi áp dụng, chủ sở hữu và quy trình review ngưỡng. Những rủi ro cao không nên được miễn chỉ vì một chỉ số khác đang xanh.
+Gates need **evidence-backed exceptions**, explicit scopes, owners, and threshold reviews. High risks must never be waived simply because another metric looks green.
 
-## 12. Thiết lập một vòng cải tiến đo được
+## 12. Establishing a Measurable Improvement Loop
 
-Một cách thực hành cho nhóm phát triển:
+A practical engineering loop:
 
-1. **Xác định mục tiêu có ý nghĩa.** Ví dụ “giảm lỗi tính phí sai ở giá trị biên” hoặc “giảm thời gian sửa lỗi trên luồng hoàn tiền”, thay vì mục tiêu đơn thuần “điểm chất lượng tăng”.
-2. **Chọn chỉ số liên quan.** Có thể theo dõi coverage nhánh, mutation ở logic chính sách, số lỗi hồi quy hoặc thời gian review; tránh thu mọi metric chỉ vì công cụ có sẵn.
-3. **Ghi baseline và phạm vi.** Chốt commit, thời gian, rule, file loại trừ, công cụ và cách tính để có cơ sở so sánh.
-4. **Rà soát vùng có tín hiệu rủi ro.** Đọc mã, xác nhận chính sách, đánh giá độ phức tạp, tác dụng phụ, phụ thuộc và điểm thiếu test.
-5. **Viết giả thuyết kiểm chứng được.** Ví dụ “đường refund sau timeout có thể gọi gateway hai lần cho một yêu cầu”.
-6. **Tạo bằng chứng hành vi.** Dùng test biên, integration, test song song có kiểm soát hoặc dữ liệu vận hành phù hợp. Expected phải dựa trên yêu cầu chứ không sao chép thuật toán.
-7. **Thay đổi có giới hạn và ghi nhận quyết định.** Sửa nguyên nhân, không chỉ xóa cảnh báo; ghi lại tác động và rủi ro còn lại.
-8. **Đo lại cùng định nghĩa và so sánh có ngữ cảnh.** Điểm complexity giảm không đủ nếu độ trễ hoặc số lỗi thực tế tăng; thay đổi có thể cần theo dõi qua nhiều bản phát hành.
-9. **Học từ kết quả.** Nếu metric không hỗ trợ quyết định hoặc dễ bị thao túng, thay metric/gate; nếu test không phát hiện lỗi, bổ sung oracle và trường hợp thực tế.
+1. **Pick a meaningful goal.** E.g., "eliminate boundary pricing errors" or "cut fix time on refunds," not "raise quality score."
+2. **Select relevant metrics.** Branch coverage, policy mutation score, regression bugs, or review time—skip collecting metrics just because tools emit them.
+3. **Record baselines and scope.** Lock commit, window, rules, exclusions, tools, and formulas for fair comparison.
+4. **Inspect risk signals.** Read code, confirm rules, check complexity, side effects, dependencies, and missing tests.
+5. **Write testable hypotheses.** E.g., "refund retry after timeout can hit the gateway twice for one request."
+6. **Produce behavioral evidence.** Boundary, integration, controlled concurrency tests, or operational data—with requirements-based expectations.
+7. **Make scoped edits and document choices.** Fix root causes instead of silencing warnings; record impacts and residual risks.
+8. **Re-measure consistently and check context.** Lower complexity fails if latency or live bugs rise; watch across multiple releases.
+9. **Learn from results.** Drop or swap metrics that fail to guide decisions or invite gaming; strengthen oracles and realism if tests miss bugs.
 
-Trong các bước trên, “số liệu trước và sau” là **dấu hiệu**, không đủ để khẳng định quan hệ nguyên nhân–kết quả. Một giảm sút số bug có thể do lưu lượng ít hơn, tính năng ít được sử dụng hoặc thay đổi cách báo lỗi. Cần đối chiếu các yếu tố khác trước khi tuyên bố cải tiến thành công.
+Throughout, "before and after numbers" are **clues**, never standalone causal proof. Fewer bugs could come from lower traffic, less usage, or changed logging. Cross-check context before claiming victory.
 
-## 13. Một mẫu báo cáo cân bằng
+## 13. Balanced Report Template
 
-Thay vì bảng chỉ ghi điểm số, báo cáo ngắn cho một thành phần có thể ghi:
+Instead of a bare score table, a short component report can record:
 
-| Mục | Nội dung minh họa |
+| Field | Illustrative entry |
 | --- | --- |
-| **Mục tiêu** | Tránh tính phí giao hàng sai tại ngưỡng miễn phí |
-| **Chỉ số hiện có** | Line/branch coverage cao nhưng chưa có test giá trị chính xác 500.000 VND |
-| **Đánh giá định tính** | Biểu thức dùng `>`, trong khi hợp đồng yêu cầu “từ ... trở lên” |
-| **Bằng chứng hành vi** | Test tại 500.000 VND thất bại trước sửa, đạt sau khi đổi `>=` |
-| **Đã thay đổi** | Sửa toán tử; bổ sung ca dưới, đúng và trên ngưỡng |
-| **Đã kiểm chứng** | Unit test chính sách; chưa kiểm chứng nguồn subtotal trong tích hợp |
-| **Rủi ro còn lại** | Cách tính subtotal, các chương trình giảm giá, nhiều đơn vị tiền |
-| **Hành động tiếp theo** | Xác nhận hợp đồng về tổng tiền và thêm integration test cho checkout |
+| **Goal** | Prevent miscalculating shipping fees at the free threshold |
+| **Existing metrics** | High line/branch coverage, yet zero tests at exact 500,000 VND |
+| **Qualitative review** | Code uses `>`, whereas contract specifies "from ... and up" |
+| **Behavioral evidence** | Test at 500,000 VND failed pre-fix and passed after switching to `>=` |
+| **Changed** | Updated operator; added below, exact, and above-threshold cases |
+| **Verified** | Policy unit tests; upstream subtotal integration not yet verified |
+| **Residual risks** | Subtotal computation, discount stacking, multiple currencies |
+| **Next action** | Confirm subtotal contract and add checkout integration tests |
 
-Báo cáo này có thể dài hơn một dòng “Coverage: 100%”, nhưng **hữu ích hơn cho quyết định kỹ thuật**: nó phân biệt điều đã biết, điều đã sửa và điều vẫn chưa kiểm tra.
+This report takes more lines than "Coverage: 100%," yet is **far more useful for engineering decisions**: it separates what is known, what was fixed, and what stays unverified.
 
-Với dự án lớn, báo cáo có thể đặt link tới PR, test report, dashboard và quyết định thiết kế thay vì sao chép tất cả nội dung. Điều cốt lõi là **khả năng truy vết**.
+In larger projects, link PRs, test reports, dashboards, and ADRs rather than duplicating everything. The heart of it is **traceability**.
 
-## 14. Bài tập tình huống
+## 14. Case Study Exercise
 
-Nhóm phụ trách ba module Java cung cấp các số liệu minh họa:
+A team owning three Java modules provides illustrative figures:
 
-| Module | Line coverage | Max cognitive complexity | Lượt thay đổi trong 30 ngày | Lỗi sản xuất trong 90 ngày |
+| Module | Line coverage | Max cognitive complexity | Edits in 30 days | Production bugs in 90 days |
 | --- | ---: | ---: | ---: | ---: |
-| A — Xử lý hoàn tiền | 96% | 31 | 16 | 2 |
-| B — Hiển thị lịch sử đơn | 70% | 9 | 3 | 0 |
-| C — Đồng bộ dữ liệu đối tác | 82% | 22 | 11 | 1 |
+| A — Refund processing | 96% | 31 | 16 | 2 |
+| B — Order history view | 70% | 9 | 3 | 0 |
+| C — Partner data sync | 82% | 22 | 11 | 1 |
 
-Đội phát triển còn có các quan sát:
+Additional observations:
 
-- A chưa có bài kiểm thử cạnh tranh giữa hai lệnh hoàn tiền cùng yêu cầu; các thay đổi gần đây sửa lỗi liên quan retry.
-- B nhận rất ít lưu lượng vì chức năng mới thử nghiệm nội bộ.
-- C có integration test với đối tác giả lập, nhưng không kiểm tra timeout sau khi phía đối tác đã xử lý yêu cầu thành công.
+- Module A lacks concurrency tests for two simultaneous refund commands on one request; recent edits fixed retry bugs.
+- Module B receives tiny traffic as a newly piloted internal feature.
+- Module C has integration tests against a mock partner, yet never tests timeouts occurring *after* the partner finished processing.
 
-**Câu hỏi A.** Có thể xếp hạng chất lượng A, B, C chỉ dựa trên coverage không? Vì sao?
+**Question A.** Can you rank quality across A, B, and C using coverage alone? Why or why not?
 
-**Câu hỏi B.** Với A, đâu là giả thuyết rủi ro cần được xác nhận? Nên dùng bằng chứng hành vi nào?
+**Question B.** For A, what risk hypothesis needs checking, and what behavioral evidence is needed?
 
-**Câu hỏi C.** Với B, “không có lỗi sản xuất trong 90 ngày” có chứng minh module đủ tin cậy không?
+**Question C.** For B, does "zero production bugs in 90 days" prove the module is reliable?
 
-**Câu hỏi D.** Với C, nếu một test mock đối tác trả timeout ngay lập tức nhưng không mô phỏng việc đối tác đã xử lý xong, test đó có đủ để chứng minh retry an toàn không?
+**Question D.** For C, if a mocked partner returns an immediate timeout without simulating completed partner processing, is that test enough to prove retries are safe?
 
-**Câu hỏi E.** Hãy đề xuất một cách báo cáo ngắn gọn cho Prime hoặc người review để phân biệt **tín hiệu**, **giả thuyết**, **bằng chứng** và **quyết định tiếp theo**.
+**Question E.** Draft a short report for a lead or reviewer distinguishing **signals**, **hypotheses**, **evidence**, and **next decisions**.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**A.** Không. Coverage thể hiện phạm vi mã được chạy, không phản ánh trực tiếp tính đúng đắn, tác động nghiệp vụ hoặc tình huống chưa kiểm tra. A có coverage cao nhất nhưng đang có rủi ro quan trọng về hoàn tiền đồng thời; B có lưu lượng quá thấp để kết luận từ số lỗi bằng không; C cần kiểm tra các tình huống lỗi tích hợp.
+**A.** No. Coverage tracks executed code, not correctness, business impact, or untested scenarios. A has the highest coverage yet carries urgent concurrent-refund risk; B has too little traffic to infer safety from zero bugs; C has integration failure gaps.
 
-**B.** Giả thuyết: hai lần xử lý cùng yêu cầu hoặc retry sau timeout có thể ghi nhận **hai lần hoàn tiền**. Cần review idempotency, transaction và ranh giới với gateway; thiết lập integration/concurrency test kiểm tra không phát sinh hai giao dịch cho cùng một yêu cầu logic. Expected phải xuất phát từ chính sách giao dịch đã xác nhận.
+**B.** Hypothesis: concurrent execution or post-timeout retries can record **duplicate refunds**. Review idempotency, transactions, and gateway boundaries; build integration/concurrency tests ensuring one logical request never creates two transactions, deriving expectations from confirmed transaction policy.
 
-**C.** Không. Khi chức năng ít được sử dụng, số lỗi quan sát bằng 0 có thể thiếu ý nghĩa. Cần xem test hành vi thực tế, dữ liệu thử, khả năng quan sát và mức độ sử dụng trước khi kết luận.
+**C.** No. Low-usage features often show zero logged bugs without proving safety. Inspect real behavioral tests, test data, observability, and traffic exposure before concluding.
 
-**D.** Chưa đủ. Nếu đối tác đã hoàn thành nhưng phản hồi bị mất, client có thể gửi lại cùng yêu cầu và gây tác dụng phụ trùng. Test phải mô phỏng được tình huống **thành công ở phía đối tác nhưng timeout ở phía gọi**, và xác minh cơ chế nhận diện yêu cầu lặp lại hoặc đối soát trạng thái.
+**D.** Insufficient. If the partner completed work before the response dropped, a client retry risks duplicate side effects. Tests must simulate **partner success followed by caller timeout** and verify deduplication or status reconciliation.
 
-**E.** Một báo cáo có thể viết: “A: coverage 96%, complexity 31, 16 lần thay đổi/30 ngày — đây là tín hiệu nên review; giả thuyết lặp hoàn tiền khi retry; hiện chưa có test đồng thời; ưu tiên xác nhận cơ chế idempotency trước phát hành.” Tương tự, ghi rõ B cần thêm quan sát khi tăng lưu lượng và C cần bổ sung test timeout sau thành công. **Đừng coi trạng thái chưa đủ bằng chứng là đã an toàn hoặc đã có lỗi.**
+**E.** A concise report might say: "A: 96% coverage, complexity 31, 16 edits/30d—review signal; hypothesis of duplicate refunds on retries; concurrency tests missing; prioritize verifying idempotency pre-release." Similarly state B needs observation as traffic grows and C needs post-success timeout tests. **Never equate missing evidence with proven safety or proven bugs.**
 
-## Ghi nhớ
+## Key Takeaways
 
-**Chỉ số chất lượng là tín hiệu, rà soát định tính giúp giải thích, bằng chứng hành vi giúp kiểm tra điều hệ thống thực sự làm.** Coverage cao không chứng minh quy tắc đúng; complexity thấp không bảo đảm dễ bảo trì; ít sự cố không đồng nghĩa không có rủi ro.
+**Quality metrics are signals, qualitative reviews explain why, and behavioral evidence checks what the system actually does.** High coverage never proves rules right; low complexity never guarantees maintainability; zero incidents never means zero risk.
 
-Để dùng số liệu có trách nhiệm, hãy luôn hỏi **đang đo gì, trong phạm vi nào, công cụ dựa trên giả định gì, hành vi quan trọng nào chưa được kiểm chứng và quyết định nào sẽ thay đổi sau khi có bằng chứng**. Mục tiêu cuối cùng không phải tối đa hóa một điểm số, mà là **giảm rủi ro thực, cải thiện khả năng hiểu và sửa mã, đồng thời giữ những cam kết hành vi mà người dùng cần**.
+To use metrics responsibly, always ask **what is measured, in what scope, what assumptions the tool makes, which vital behaviors lack verification, and which decision changes once evidence arrives**. The real goal is never maximizing a scoreboard, but **lowering real risks, improving comprehension and editability, and honoring behavioral promises users depend on**.

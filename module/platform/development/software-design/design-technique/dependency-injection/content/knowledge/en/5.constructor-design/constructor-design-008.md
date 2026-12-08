@@ -1,46 +1,46 @@
-# Phụ thuộc tùy chọn và lựa chọn giá trị mặc định có chủ đích
+# Optional Dependencies and Intentional Default Choices
 
-Trong **Dependency Injection (DI)**, constructor thường biểu đạt những gì một đối tượng **cần để hoạt động đúng**. Tuy nhiên, không phải cộng tác viên nào cũng luôn bắt buộc: một dịch vụ có thể ghi thêm metric khi hệ thống giám sát được bật, có thể bổ sung thông tin bằng một dịch vụ tùy chọn, hoặc sử dụng một chính sách mặc định khi người gọi không cung cấp cấu hình riêng.
+In **Dependency Injection (DI)**, a constructor usually expresses what an object **needs to function properly**. However, not every collaborator is always mandatory: a service might record extra metrics when monitoring is enabled, enrich information with an optional service, or use a default policy when callers do not supply custom configuration.
 
-Điểm khó không nằm ở cách viết một tham số có thể nhận `null`. Điểm khó là **xác định khi nào việc thiếu một phụ thuộc thật sự hợp lệ và nếu thiếu thì đối tượng phải cư xử như thế nào**. Một giá trị mặc định không được lựa chọn cẩn thận có thể làm chương trình tiếp tục chạy nhưng âm thầm bỏ qua một trách nhiệm quan trọng.
+The hard part is not how to write a nullable parameter. The hard part is **deciding when the absence of a dependency is genuinely valid and how the object must behave when it is absent**. A carelessly chosen default can let the program keep running while silently skipping an important responsibility.
 
-Bài này thuộc phần **Thiết kế constructor** của module **Dependency Injection**. Ta sẽ thực hành bằng Java thuần: phân biệt phụ thuộc bắt buộc và tùy chọn, thiết kế overload và đối tượng mặc định, giữ rõ ranh giới của *composition root*, kiểm thử các trường hợp có và không có phụ thuộc, rồi xem xét scope và vòng đời trước khi sử dụng DI container.
+This lesson belongs to the **Constructor Design** part of the **Dependency Injection** module. We will practice in plain Java: distinguishing required vs. optional dependencies, designing overloads and default objects, keeping *composition root* boundaries clear, testing both with and without dependencies, and examining scope and lifecycle before using a DI container.
 
-## 1. Thế nào là một phụ thuộc *thật sự* tùy chọn?
+## 1. What Makes a Dependency *Truly* Optional?
 
-Một dependency là **bắt buộc** nếu thiếu nó thì đối tượng không thể thực hiện đúng hợp đồng đã công bố. Một dependency chỉ nên gọi là **tùy chọn** khi sự vắng mặt của nó đã có **ngữ nghĩa hợp lệ, xác định trước**.
+A dependency is **required** if without it the object cannot fulfill its declared contract properly. A dependency should be called **optional** only when its absence already has **valid, well-defined semantics**.
 
-Ví dụ, một `OrderService` có thể cần:
+For example, an `OrderService` might need:
 
-- `OrderRepository` để lưu đơn hàng: **bắt buộc**. Nếu không lưu được đơn thì thao tác đặt hàng thất bại; thay repository bằng đối tượng bỏ qua thao tác `save` sẽ tạo ra kết quả sai.
-- `MetricsRecorder` để đếm số đơn được đặt: **có thể tùy chọn** nếu hợp đồng sản phẩm chấp nhận chạy khi không thu thập metric. Khi không bật đo lường, hành vi mặc định có thể là *không ghi metric*.
-- `AuditTrail` để ghi nhật ký kiểm toán theo yêu cầu pháp lý: **bắt buộc** nếu hệ thống yêu cầu mọi đơn đều phải được ghi dấu vết. Dùng `NoOpAuditTrail` khi không cấu hình audit là che giấu lỗi cấu hình, không phải tính linh hoạt của DI.
+- `OrderRepository` to save orders: **required**. If the order cannot be saved, placing the order fails; replacing the repository with an object that ignores `save` produces wrong results.
+- `MetricsRecorder` to count placed orders: **potentially optional** if the product contract allows running without collecting metrics. When measurement is disabled, the default behavior can be *do not record metrics*.
+- `AuditTrail` to write audit logs for regulatory compliance: **required** if the system requires every order to leave an audit trail. Using `NoOpAuditTrail` when audit is unconfigured hides a configuration error rather than providing DI flexibility.
 
-Tính tùy chọn là **quyết định về hợp đồng và nghiệp vụ**, không phải thuộc tính của kiểu Java. Cùng một `Notifier` có thể là tùy chọn trong công cụ nội bộ nhưng bắt buộc trong hệ thống yêu cầu gửi thông báo xác nhận theo giao dịch.
+Optionality is a **contract and business decision**, not a property of a Java type. The very same `Notifier` might be optional in an internal utility yet required in a system obligated to send transaction confirmations.
 
-| Tình huống | Có thể thiếu dependency? | Hành vi cần làm rõ |
+| Situation | Can the dependency be absent? | Behavior to clarify |
 | --- | --- | --- |
-| Không cấu hình công cụ đo hiệu năng trong môi trường học tập | Có, nếu đo lường không thuộc hợp đồng bắt buộc | Bỏ qua việc ghi metric một cách chủ đích |
-| Không có repository để lưu đơn | Không | Từ chối tạo `OrderService` ngay lúc lắp ghép |
-| Không cấu hình cổng thanh toán cho chức năng thanh toán thật | Không | Báo lỗi cấu hình thay vì giả vờ thanh toán thành công |
-| Không có bộ làm giàu dữ liệu phụ trợ | Có thể | Trả dữ liệu gốc; hợp đồng phải cho biết thông tin làm giàu có thể vắng mặt |
-| Không có hệ thống ghi nhật ký kiểm toán bắt buộc | Không | Không khởi chạy chức năng cần audit khi chưa cấu hình |
+| Performance metrics unconfigured in a learning environment | Yes, if measurement is not part of the required contract | Intentionally skip recording metrics |
+| No repository to persist orders | No | Reject creating `OrderService` right at wiring time |
+| Payment gateway unconfigured for real checkout | No | Fail with a configuration error instead of faking a successful charge |
+| Secondary data enricher unavailable | Possibly | Return base data; contract must state enrichment info may be absent |
+| Mandatory audit logging system missing | No | Do not start audit-requiring features when unconfigured |
 
-**Câu hỏi quyết định:** “Nếu dependency vắng mặt, hành vi nào vẫn đúng theo hợp đồng?” Nếu không thể trả lời cụ thể, chưa nên đánh dấu phụ thuộc là tùy chọn.
+**Decision question:** "If the dependency is absent, what behavior remains valid under the contract?" If you cannot answer concretely, do not mark the dependency optional yet.
 
-## 2. Vì sao `null` không phải một thiết kế mặc định tốt?
+## 2. Why `null` Is Not a Good Default Design
 
-Một cách dễ viết nhưng khó hiểu khi sử dụng là cho phép tham số constructor bằng `null`:
+Easy to write yet confusing to use is letting a constructor parameter be `null`:
 
 ```java
-// Minh họa cách thiết kế dễ gây mơ hồ.
+// Illustrates a design prone to ambiguity.
 final class OrderService {
     private final OrderRepository repository;
     private final MetricsRecorder metrics;
 
     OrderService(OrderRepository repository, MetricsRecorder metrics) {
         this.repository = repository;
-        this.metrics = metrics; // null có được chấp nhận hay là lỗi?
+        this.metrics = metrics; // Is null accepted or an error?
     }
 
     void place(Order order) {
@@ -52,32 +52,32 @@ final class OrderService {
 }
 ```
 
-Thiết kế trên đặt một quy tắc cấu hình quan trọng vào câu lệnh `if (metrics != null)` sâu trong nghiệp vụ. Người gọi phải đoán `null` là “tắt metric”, “chưa cấu hình”, hay một lỗi lập trình. Nếu có nhiều phương thức, kiểm tra `null` có thể lặp lại hoặc bị bỏ sót.
+This design embeds an important configuration rule inside an `if (metrics != null)` branch deep in business logic. Callers must guess whether `null` means "metrics disabled," "unconfigured," or a programming bug. Across multiple methods, `null` checks get duplicated or forgotten.
 
-Một biến thể cũng đáng cân nhắc:
+Another variant worth examining:
 
 ```java
-// Đỡ lặp kiểm tra null, nhưng API vẫn dùng null để mã hóa ý nghĩa.
+// Avoids repeating null checks, yet the API still uses null to encode intent.
 this.metrics = metrics == null ? MetricsRecorder.NO_OP : metrics;
 ```
 
-Đoạn trên có thể hoạt động đúng về mặt kỹ thuật, nhưng nếu ai đó vô tình truyền `null` do wiring sai, lỗi ấy bị chuyển thành “tắt đo lường”. Tốt hơn là **có một đường chọn mặc định rõ ràng** và **từ chối `null` ở constructor nhận đầy đủ tham số**.
+That snippet may work technically, yet if someone accidentally passes `null` due to miswiring, that bug gets silently turned into "metrics off." It is better to **have an explicit default path** and **reject `null` in the full-argument constructor**.
 
-## 3. Hai constructor: có mặc định và có cấu hình tường minh
+## 3. Two Constructors: One Default and One Explicitly Configured
 
-Nếu **vắng mặt metric là một chế độ hợp lệ**, có thể dùng constructor overload để nói rõ hai cách tạo đối tượng:
+If **the absence of metrics is a valid mode**, constructor overloading can clearly express both ways to instantiate the object:
 
 ```java
 final class OrderService {
     private final OrderRepository repository;
     private final MetricsRecorder metrics;
 
-    // Chế độ mặc định được công bố: không ghi metric.
+    // Published default mode: do not record metrics.
     OrderService(OrderRepository repository) {
         this(repository, MetricsRecorder.NO_OP);
     }
 
-    // Chế độ cấu hình cụ thể: yêu cầu metrics khác null.
+    // Explicitly configured mode: requires non-null metrics.
     OrderService(OrderRepository repository, MetricsRecorder metrics) {
         this.repository = java.util.Objects.requireNonNull(
                 repository, "repository");
@@ -92,27 +92,27 @@ final class OrderService {
 }
 ```
 
-Ở ví dụ này, `MetricsRecorder.NO_OP` là implementation của hợp đồng `MetricsRecorder` có tác dụng không làm gì; ta sẽ định nghĩa đầy đủ ở phần thực hành. Hai constructor diễn đạt hai lựa chọn:
+In this example, `MetricsRecorder.NO_OP` is an implementation of `MetricsRecorder` that does nothing; we will define it fully in the hands-on section. The two constructors express two choices:
 
 ```java
-// Có chủ đích chọn chế độ không thu thập metric.
+// Intentionally chooses mode without metric collection.
 OrderService withoutMetrics = new OrderService(repository);
 
-// Có chủ đích cung cấp cộng tác viên thu thập metric.
+// Intentionally supplies a metric-collecting collaborator.
 OrderService withMetrics = new OrderService(repository, metricsRecorder);
 ```
 
-Phần xử lý nghiệp vụ `place` chỉ tương tác với **hợp đồng `MetricsRecorder`**, không cần rẽ nhánh theo `null`. Nếu truyền `null` vào constructor hai tham số, chương trình báo lỗi ngay lúc tạo object. Nếu `repository` vắng mặt, **cả hai constructor** đều từ chối khởi tạo.
+Business logic in `place` interacts solely with the **`MetricsRecorder` contract**, needing no `null` branching. Passing `null` to the two-argument constructor fails right at object creation. If `repository` is missing, **both constructors** refuse instantiation.
 
-### Vì sao ưu tiên một constructor làm điểm chuẩn?
+### Why Prefer One Canonical Constructor?
 
-Constructor một tham số gọi `this(repository, MetricsRecorder.NO_OP)`; constructor hai tham số là nơi **duy nhất** kiểm tra tham số và gán các trường `final`. Đây là dạng **constructor chaining**, giúp tránh nhân đôi logic khởi tạo và bảo đảm các đường tạo đối tượng tuân cùng bất biến.
+The one-argument constructor calls `this(repository, MetricsRecorder.NO_OP)`; the two-argument constructor is the **only place** validating arguments and assigning `final` fields. This is **constructor chaining**, which avoids duplicating initialization logic and ensures all construction paths uphold the same invariants.
 
-Nếu một lớp có ba hoặc bốn dependency tùy chọn, việc tạo overload cho mọi tổ hợp sẽ phình to nhanh chóng. Khi đó nên cân nhắc đối tượng cấu hình, builder hoặc để composition root cung cấp đầy đủ các dependency, thay vì tạo hàng loạt constructor với thứ tự tham số khó nhớ.
+If a class has three or four optional dependencies, creating overloads for every combination explodes quickly. In that case, consider a configuration object, a builder, or letting the composition root supply all dependencies instead of adding dozens of constructors with hard-to-remember argument orders.
 
-## 4. Mẫu Null Object: một mặc định có hành vi rõ ràng
+## 4. The Null Object Pattern: A Default with Clear Behavior
 
-**Null Object** là một implementation thỏa cùng interface với cộng tác viên thật, nhưng đại diện cho hành vi “không thực hiện tác vụ phụ”. Ví dụ:
+A **Null Object** is an implementation conforming to the same interface as a real collaborator, representing "do not perform the side task." For example:
 
 ```java
 @FunctionalInterface
@@ -123,24 +123,24 @@ interface MetricsRecorder {
 }
 ```
 
-`NO_OP` có thể được dùng ở mọi nơi chấp nhận `MetricsRecorder`; caller và service không cần nhánh `if` để phân biệt chế độ. Implementation này **không giữ trạng thái**, nên việc dùng chung instance là phù hợp với riêng ví dụ này.
+`NO_OP` can be used anywhere a `MetricsRecorder` is accepted; callers and services need no `if` branches to distinguish modes. This implementation **holds no state**, so sharing a single instance is appropriate for this specific example.
 
-Tuy nhiên, **Null Object chỉ an toàn khi “không làm gì” là một kết quả hợp lệ**. Không nên tạo `NoOpPaymentGateway` giả vờ trả về thanh toán thành công hoặc `NoOpAuditTrail` âm thầm bỏ qua dấu vết bắt buộc. Với dependency quan trọng, cách thiết kế đúng là **fail fast**: yêu cầu cung cấp đối tượng hợp lệ trước khi thực hiện nghiệp vụ.
+However, **a Null Object is safe only when "do nothing" is a valid outcome**. Never build a `NoOpPaymentGateway` that pretends payments succeeded or a `NoOpAuditTrail` that silently drops mandatory audit records. For critical dependencies, the right design is **fail fast**: demand a valid object before running business logic.
 
-So sánh một số lựa chọn mặc định:
+Comparing several default options:
 
-| Cách mặc định | Khi nào thích hợp | Rủi ro nếu dùng sai |
+| Default approach | When appropriate | Risk if misused |
 | --- | --- | --- |
-| `MetricsRecorder.NO_OP` | Ghi metric được phép tắt hoàn toàn | Tưởng rằng ứng dụng luôn thu thập số liệu |
-| Implementation bảo thủ, ví dụ `RetryPolicy.noRetry()` | Không retry là chính sách hợp lệ đã thống nhất | Bỏ lỡ yêu cầu retry bắt buộc; chính sách không phù hợp với loại lỗi |
-| Chọn timeout cụ thể ở nơi cấu hình | Tồn tại giá trị hợp lý và được công bố | Giá trị mặc định lỗi thời hoặc khác biệt giữa môi trường |
-| Không có mặc định, bắt buộc tiêm | Thiếu dependency khiến hợp đồng sai | Cần wiring đầy đủ trước khi chạy, nhưng lỗi được phát hiện sớm |
+| `MetricsRecorder.NO_OP` | Recording metrics is permitted to be completely disabled | Assuming the app is always collecting metrics |
+| Conservative implementation, e.g., `RetryPolicy.noRetry()` | No retry is an agreed valid policy | Missing mandatory retry behavior; policy unsuitable for error type |
+| Selecting a concrete timeout at configuration site | A reasonable, published value exists | Default becomes outdated or diverges across environments |
+| No default, injection required | Missing dependency violates the contract | Requires complete wiring before running, though errors surface early |
 
-Các lựa chọn trong bảng không có cách nào mặc nhiên đúng cho mọi hệ thống. Cần dựa vào hợp đồng và các yêu cầu vận hành.
+None of the options in the table is universally right for every system. Base your choice on the contract and operational requirements.
 
-## 5. Ví dụ Java 17 hoàn chỉnh: hai cách lắp ghép và kiểm thử
+## 5. Complete Java 17 Example: Two Wiring Modes and Tests
 
-Ví dụ sau có thể chạy độc lập bằng JDK 17 trở lên. `OrderRepository` luôn bắt buộc; `MetricsRecorder` có một chế độ mặc định được định nghĩa rõ; các test double dùng Java thuần kiểm tra cả hai chế độ và lỗi khởi tạo.
+The following example runs standalone with JDK 17 or later. `OrderRepository` is always required; `MetricsRecorder` has a clearly defined default mode; plain Java test doubles verify both modes and construction failures.
 
 ```java
 import java.util.ArrayList;
@@ -165,7 +165,7 @@ interface OrderRepository {
 interface MetricsRecorder {
     void increment(String metricName);
 
-    // Được phép không ghi metric nếu hệ thống chọn chế độ này.
+    // Permitted not to record metrics if the system chooses this mode.
     MetricsRecorder NO_OP = metricName -> { };
 }
 
@@ -194,33 +194,33 @@ public class Main {
         List<Order> saved = new ArrayList<>();
         List<String> metrics = new ArrayList<>();
 
-        // Test double: lưu vào danh sách thay vì database thật.
+        // Test double: saves to a list instead of a real database.
         OrderRepository repository = saved::add;
 
-        // Chế độ có thu thập metric: truyền cộng tác viên từ ngoài.
+        // Metric-collecting mode: pass collaborator from outside.
         OrderService observed = new OrderService(repository, metrics::add);
         observed.place(new Order("O-101", 2));
 
-        // Chế độ mặc định được chọn qua overload: không thu thập metric.
+        // Default mode chosen via overload: no metrics collected.
         OrderService quiet = new OrderService(repository);
         quiet.place(new Order("O-102", 1));
 
         check(saved.equals(List.of(
                 new Order("O-101", 2), new Order("O-102", 1))),
-                "Hai đơn phải được lưu");
+                "Both orders must be saved");
         check(metrics.equals(List.of("orders.placed")),
-                "Chỉ lời gọi có recorder thật mới ghi metric");
+                "Only the call with a real recorder should emit a metric");
 
-        // Truyền null tường minh vào overload hai tham số là lỗi cấu hình.
+        // Explicitly passing null to the two-argument overload is a configuration error.
         boolean rejectedNull = false;
         try {
             new OrderService(repository, null);
         } catch (NullPointerException expected) {
             rejectedNull = true;
         }
-        check(rejectedNull, "Constructor phải từ chối metrics null");
+        check(rejectedNull, "Constructor must reject null metrics");
 
-        // Lỗi lưu đơn xảy ra trước khi ghi metric.
+        // Order save failure happens before recording metrics.
         List<String> metricsAfterFailure = new ArrayList<>();
         OrderRepository failingRepository = order -> {
             throw new IllegalStateException("Storage unavailable");
@@ -233,9 +233,9 @@ public class Main {
         } catch (IllegalStateException expected) {
             storageFailed = true;
         }
-        check(storageFailed, "Lỗi lưu đơn phải được truyền ra");
+        check(storageFailed, "Save error must propagate");
         check(metricsAfterFailure.isEmpty(),
-                "Không ghi metric khi lưu đơn thất bại");
+                "Must not record metric when order save fails");
 
         System.out.println("PASS");
     }
@@ -248,40 +248,40 @@ public class Main {
 }
 ```
 
-Lưu mã vào `Main.java` và chạy:
+Save into `Main.java` and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-Ví dụ kiểm tra bốn hành vi riêng biệt: repository bắt buộc vẫn lưu đơn trong cả hai chế độ; recorder được tiêm ghi nhận metric; lựa chọn mặc định không ghi metric; truyền `null` tường minh không được hiểu là “hãy tự chọn một chế độ”. Đồng thời, khi repository báo lỗi, service không tiến đến bước ghi metric.
+The example verifies four distinct behaviors: the required repository still saves orders in both modes; the injected recorder records metrics; the default option emits no metrics; explicitly passing `null` is not treated as "pick a mode automatically." Additionally, when the repository throws an error, the service never proceeds to record a metric.
 
-**Giới hạn cần hiểu:** nếu việc lưu thành công nhưng `metrics.increment(...)` ném ngoại lệ, phương thức `place` cũng ném ngoại lệ dù đơn đã được lưu. Việc đo lường có được phép làm thất bại thao tác hay không là một **chính sách lỗi khác**, cần quyết định riêng. Không nên âm thầm nuốt mọi ngoại lệ trong `OrderService` chỉ vì `MetricsRecorder` được gọi là tùy chọn. Nếu yêu cầu thu thập số liệu theo kiểu *best effort*, có thể thiết kế một adapter có chính sách xử lý lỗi rõ ràng tại ranh giới đo lường và kiểm thử chính sách đó.
+**Limit to understand:** if saving succeeds yet `metrics.increment(...)` throws an exception, `place` also throws even though the order was saved. Whether metric recording is allowed to fail an operation is a **separate error policy** that must be decided independently. Do not silently swallow all exceptions inside `OrderService` merely because `MetricsRecorder` is called optional. If *best-effort* metric collection is required, design an adapter with an explicit error-handling policy at the metrics boundary and test that policy.
 
-## 6. Mặc định ở constructor hay ở composition root?
+## 6. Defaults in the Constructor or in the Composition Root?
 
-Hai vị trí đều có thể hợp lý nhưng mang mức độ cam kết khác nhau.
+Both locations can be valid, carrying different levels of commitment.
 
-### Cách A: constructor công bố mặc định ổn định
+### Approach A: Constructor Publishes a Stable Default
 
 ```java
-// Caller không cần biết chi tiết recorder khi chấp nhận chế độ mặc định.
+// Caller need not know recorder details when accepting the default mode.
 OrderService service = new OrderService(repository);
 ```
 
-Phù hợp khi **không ghi metric là một chế độ mặc định ổn định, được tài liệu hóa**, và mọi caller dùng constructor một tham số đều có thể chấp nhận. Constructor overload là một phần API công khai: nếu sau này đổi mặc định từ `NO_OP` sang recorder thật, những nơi đang gọi overload một tham số có thể thay đổi hành vi dù không sửa mã của họ.
+Suitable when **not recording metrics is a stable, documented default mode** acceptable to every caller using the one-argument constructor. A constructor overload is part of the public API: if the default later switches from `NO_OP` to a real recorder, call sites invoking the one-argument overload change behavior even without editing their code.
 
-### Cách B: composition root quyết định mọi chế độ
+### Approach B: Composition Root Decides Every Mode
 
 ```java
-// Minh họa wiring: productionRecorder đã được tạo ở lớp khởi động.
+// Wiring illustration: productionRecorder was created in bootstrap layer.
 MetricsRecorder recorder = metricsEnabled
         ? productionRecorder
         : MetricsRecorder.NO_OP;
@@ -289,36 +289,36 @@ MetricsRecorder recorder = metricsEnabled
 OrderService service = new OrderService(repository, recorder);
 ```
 
-Ở phương án này, `OrderService` chỉ cần constructor hai tham số và luôn đòi `MetricsRecorder` không null. Cấu hình **bật/tắt metric** nằm tại *composition root* (thường là `main`, bootstrap hoặc cấu hình ứng dụng), nơi biết môi trường triển khai. Nó đặc biệt phù hợp nếu từng môi trường phải quyết định chế độ một cách tường minh.
+In this approach, `OrderService` needs only the two-argument constructor and always demands a non-null `MetricsRecorder`. The **toggle for enabling/disabling metrics** lives in the *composition root* (typically `main`, bootstrap, or app configuration), which knows the deployment environment. This fits especially well when each environment must choose its mode explicitly.
 
 ```mermaid
 flowchart TD
-    Config["Cấu hình ứng dụng"] --> Root["Composition root"]
-    Root -->|"tạo"| Repo["OrderRepository"]
-    Root --> Choice{"Bật đo lường?"}
-    Choice -->|"Có"| Real["MetricsRecorder thật"]
-    Choice -->|"Không"| NoOp["MetricsRecorder.NO_OP"]
+    Config["Application config"] --> Root["Composition root"]
+    Root -->|"create"| Repo["OrderRepository"]
+    Root --> Choice{"Enable metrics?"}
+    Choice -->|"Yes"| Real["Real MetricsRecorder"]
+    Choice -->|"No"| NoOp["MetricsRecorder.NO_OP"]
     Repo --> Service["OrderService"]
     Real --> Service
     NoOp --> Service
 ```
 
-**Quy tắc thực dụng:** nếu lựa chọn mặc định là một cam kết thuộc API của đối tượng, constructor overload có thể tốt. Nếu lựa chọn phụ thuộc vào môi trường, tenant, chính sách vận hành hoặc cấu hình triển khai, nên đưa quyết định ấy về composition root và tiêm dependency đã được chọn.
+**Practical rule:** if a default choice is an API-level commitment of the object itself, a constructor overload can work well. If the choice depends on environment, tenant, operational policy, or deployment settings, move that decision to the composition root and inject the chosen dependency.
 
-Không nên đặt logic đọc biến môi trường, tạo kết nối mạng hoặc chọn triển khai theo profile ngay trong constructor nghiệp vụ:
+Do not place logic that reads environment variables, opens network connections, or picks implementations by profile inside a business constructor:
 
 ```java
-// Không nên để service tự quyết định phụ thuộc từ môi trường chạy.
+// Avoid letting the service decide dependencies from the runtime environment.
 this.metrics = System.getenv("ENABLE_METRICS") != null
         ? new NetworkMetricsRecorder(/* ... */)
         : MetricsRecorder.NO_OP;
 ```
 
-`NetworkMetricsRecorder` ở đây chỉ là tên minh họa. Cách viết này khiến `OrderService` phụ thuộc vào môi trường, implementation cụ thể và vòng đời tài nguyên; cũng làm unit test khó kiểm soát. Nếu một mặc định cần mở kết nối, cấp phát executor hoặc đóng tài nguyên, **composition root** thường là nơi thích hợp hơn để tạo và sở hữu nó.
+`NetworkMetricsRecorder` here is an illustrative name. Writing it this way couples `OrderService` to the environment, a concrete implementation, and resource lifecycles, while making unit tests hard to control. If a default requires opening connections, allocating executors, or closing resources, the **composition root** is usually a far better place to create and own it.
 
-## 7. Phân biệt mặc định của *dependency* và mặc định của *giá trị cấu hình*
+## 7. Distinguishing Defaults for *Dependencies* from Defaults for *Configuration Values*
 
-Không phải mọi tham số có giá trị mặc định đều là một dependency có thể tiêm. Ví dụ `Duration timeout`, số lần thử lại, ngôn ngữ hiển thị hoặc kích cỡ batch thường là **giá trị cấu hình**. Chúng vẫn cần thiết kế rõ, nhưng không nhất thiết phải tạo interface chỉ để biểu diễn giá trị.
+Not every parameter with a default value is an injectable dependency. For example, `Duration timeout`, retry counts, display language, or batch size are typically **configuration values**. They still need clear design, yet you do not need to create interfaces just to represent values.
 
 ```java
 import java.time.Duration;
@@ -338,97 +338,97 @@ record ClientOptions(Duration timeout, int maxRetries) {
 }
 ```
 
-Đây là đoạn minh họa một kiểu cấu hình độc lập, không phải phần cần ghép vào `Main.java` ở mục 5. `ClientOptions.defaults()` cho biết **chính xác** timeout là ba giây và số lần retry mặc định bằng không. Các giá trị chỉ là ví dụ; ứng dụng thật phải chọn theo đặc tính dịch vụ và thỏa thuận vận hành, chứ không nên sao chép tùy tiện.
+This snippet illustrates a standalone configuration type, not something to paste into `Main.java` in section 5. `ClientOptions.defaults()` states **precisely** that the timeout is three seconds and default retries are zero. These values are examples only; real applications must pick numbers based on service characteristics and operational SLAs rather than copying blindly.
 
-Nếu một client nhận `ClientOptions` trong constructor, có thể dùng overload `new Client(options)` hoặc `new Client(ClientOptions.defaults())`; điều quan trọng là giá trị mặc định được đặt tên, kiểm tra tính hợp lệ và dễ thay thế bằng cấu hình chủ động.
+If a client accepts `ClientOptions` in its constructor, you can offer `new Client(options)` or `new Client(ClientOptions.defaults())`; what matters is that default values are named, validated, and easily replaced by explicit configuration.
 
-### Khi nào dùng đối tượng cấu hình hoặc builder?
+### When to Use a Configuration Object or Builder?
 
-Nếu có nhiều tham số cùng biểu đạt *một nhóm cấu hình*, một record như `ClientOptions` giúp loại bỏ constructor kiểu `Client(Duration, int, boolean, int, ...)` khó đọc. Builder có thể hữu ích khi số lựa chọn lớn, nhiều trường thực sự tùy chọn và cần cú pháp đặt tên cho từng cấu hình. Tuy nhiên, builder không làm cho dependency bắt buộc trở thành tùy chọn: lúc `build()` vẫn phải kiểm tra đầy đủ các điều kiện bắt buộc.
+When multiple parameters together describe *one configuration group*, a record like `ClientOptions` avoids hard-to-read constructors like `Client(Duration, int, boolean, int, ...)`. A builder can help when there are many options, several genuinely optional fields, and named setters improve readability. Yet a builder does not turn required dependencies into optional ones: `build()` must still validate all required conditions.
 
-Nên tránh tạo một “options bag” chứa đủ loại repository, connection pool, event publisher, timeout và boolean không liên quan. Những dependency có trách nhiệm riêng cần được biểu diễn minh bạch; nhóm cấu hình chỉ có ích khi các giá trị thực sự thuộc cùng một khái niệm.
+Avoid creating an "options bag" stuffed with unrelated repositories, connection pools, event publishers, timeouts, and booleans. Dependencies with distinct responsibilities should be declared transparently; configuration objects help only when values genuinely belong to one concept.
 
-## 8. `Optional<T>`, `null` và các overload: lựa chọn nào dễ đọc?
+## 8. `Optional<T>`, `null`, and Overloads: Which Is Most Readable?
 
-Trong Java, `Optional<T>` diễn đạt một giá trị *có thể có hoặc không* ở một số API. Nó không tự động là lựa chọn tốt nhất cho mọi tham số hoặc trường dependency.
+In Java, `Optional<T>` expresses a value that *may or may not be present* in certain APIs. It is not automatically the best choice for every constructor parameter or dependency field.
 
-| Cách biểu diễn | Ưu điểm | Điều cần xem xét |
+| Representation | Advantages | Trade-offs |
 | --- | --- | --- |
-| Constructor overload `OrderService(repo)` và `OrderService(repo, recorder)` | API tường minh về chế độ mặc định, dễ đọc tại nơi gọi | Số overload có thể tăng nhanh nếu có nhiều lựa chọn |
-| Constructor đầy đủ `OrderService(repo, recorder)` và tiêm `NO_OP` tại composition root | Không có trạng thái thiếu dependency, wiring rõ | Nơi lắp ghép phải chọn mọi chế độ |
-| Tham số `Optional<MetricsRecorder>` | Diễn đạt khả năng không có bằng kiểu | Caller phải tạo `Optional`; làm API dài; vẫn cần định nghĩa hành vi vắng mặt |
-| Cho phép `null` | Ít mã ở nơi gọi | Dễ nhầm giá trị thiếu với lỗi wiring; hợp đồng kém rõ ràng |
-| Setter để bổ sung sau khi tạo | Có thể thay đổi cấu hình lúc chạy | Đối tượng có thể chưa được cấu hình; khó kiểm soát dùng chung và đồng thời |
+| Overloads `OrderService(repo)` and `OrderService(repo, recorder)` | Explicit API for default mode, readable at call sites | Overload count grows rapidly if many options exist |
+| Full constructor `OrderService(repo, recorder)` injecting `NO_OP` at composition root | No missing-dependency state, clear wiring | Wiring site must select every mode |
+| `Optional<MetricsRecorder>` parameter | Type system expresses possible absence | Callers must wrap in `Optional`; verbose API; still must define absent behavior |
+| Allowing `null` | Less code at call sites | Easy to confuse absent value with miswiring; weaker contract clarity |
+| Setter to add after creation | Can reconfigure at runtime | Object may be left unconfigured; harder to reason about sharing and concurrency |
 
-Không cần cấm tuyệt đối `Optional` trong constructor, nhưng khi một mặc định hợp lệ đã được biểu diễn bằng Null Object hoặc overload, `Optional<MetricsRecorder>` thường không giúp mã dễ hiểu hơn. Đặc biệt, **`Optional.empty()` không nói hành vi mặc định là gì**; nó chỉ biểu diễn rằng giá trị vắng mặt.
+You do not have to ban `Optional` from constructors outright, yet when a valid default is already represented by a Null Object or an overload, `Optional<MetricsRecorder>` rarely improves clarity. Specifically, **`Optional.empty()` does not say what the default behavior is**; it only states that the value is absent.
 
-Ngược lại, khi sự **vắng mặt chính là dữ liệu của miền nghiệp vụ** (ví dụ một kết quả tìm kiếm có thể không tồn tại), `Optional` thường có ý nghĩa riêng. Đừng nhầm việc mô hình hóa dữ liệu có thể thiếu với cách quản lý một cộng tác viên tùy chọn trong constructor.
+Conversely, when **absence itself is domain data** (for example, a search result that may not exist), `Optional` has its own natural purpose. Do not confuse modeling potentially absent domain data with managing an optional collaborator in a constructor.
 
-## 9. Scope, vòng đời và lỗi mặc định âm thầm
+## 9. Scope, Lifecycle, and Silent Default Pitfalls
 
-DI tách việc **sử dụng** dependency khỏi việc **tạo và lắp ghép** nó, nhưng riêng constructor overload hoặc Null Object không quyết định được scope và vòng đời của mọi implementation.
+DI separates **using** a dependency from **creating and wiring** it, yet constructor overloading or a Null Object alone does not determine the scope and lifecycle of every implementation.
 
-1. **No-Op không trạng thái:** `MetricsRecorder.NO_OP` trong ví dụ không giữ dữ liệu nên có thể chia sẻ an toàn; đây không phải kết luận áp dụng cho mọi implementation của interface.
-2. **Implementation có tài nguyên:** recorder sử dụng socket, HTTP client, thread pool hoặc file có thể cần quy tắc đóng rõ ràng. Nếu composition root tạo nó, composition root thường cũng chịu trách nhiệm điều phối việc đóng sau khi các service ngừng sử dụng.
-3. **Phụ thuộc có trạng thái theo request:** không nên giấu nó trong một trường singleton chỉ vì có overload mặc định. Có thể cần truyền theo lời gọi hoặc tạo theo scope phù hợp.
-4. **Default có thể làm thay đổi hành vi quan sát được:** thay `NO_OP` bằng recorder thật có thể phát sinh I/O, tăng độ trễ hoặc xuất hiện lỗi mới. Hãy xem việc đổi mặc định như một thay đổi hợp đồng đáng kiểm thử.
+1. **Stateless No-Op:** `MetricsRecorder.NO_OP` in the example holds no data so it can be shared safely; that conclusion does not apply automatically to every implementation of the interface.
+2. **Resource-holding implementations:** a recorder using sockets, an HTTP client, a thread pool, or files may need explicit closing rules. If the composition root creates it, the composition root is usually responsible for coordinating shutdown after services stop using it.
+3. **Per-request stateful dependencies:** do not hide one in a singleton field just because a default overload exists. It may need to be passed per call or created in an appropriate scope.
+4. **Defaults can change observable behavior:** swapping `NO_OP` for a real recorder can introduce I/O, latency, or new failure modes. Treat changing a default as an observable contract change worth testing.
 
-Quan trọng hơn, **“tùy chọn” không đồng nghĩa “được phép thất bại âm thầm”**. Một dependency có thể tùy chọn *khi khởi tạo*, nhưng sau khi người gọi chủ động bật nó, việc lỗi ghi metric có phải làm thất bại request hay không vẫn cần chính sách riêng. Tương tự, thiếu một dependency bắt buộc phải được phát hiện sớm thay vì thay bằng implementation giả chỉ để ứng dụng khởi chạy.
+More importantly, **"optional" does not mean "allowed to fail silently."** A dependency may be optional *at construction*, yet once a caller intentionally enables it, whether a metric-recording error should fail the request still requires an explicit policy. Likewise, a missing required dependency should fail early rather than being replaced with a dummy implementation just to let the app boot.
 
-## 10. Những lỗi thiết kế cần tránh
+## 10. Design Mistakes to Avoid
 
-### 10.1. Dùng No-Op để che lỗi cấu hình
+### 10.1. Using a No-Op to Mask Misconfiguration
 
 ```java
-// SAI nếu lưu đơn là trách nhiệm bắt buộc của dịch vụ.
+// WRONG if saving orders is a mandatory responsibility of the service.
 OrderRepository noOpRepository = order -> { };
 OrderService service = new OrderService(noOpRepository);
 ```
 
-Lệnh `place` có vẻ thành công nhưng đơn không hề được lưu. Đây không phải mặc định an toàn cho repository. Đừng biến lỗi thiếu dependency quan trọng thành thành công giả.
+`place` appears to succeed yet the order is never saved. That is not a safe default for a repository. Never turn missing critical dependencies into fake successes.
 
-### 10.2. Mặc định phụ thuộc vào môi trường nhưng giấu trong constructor
+### 10.2. Environment-Dependent Defaults Hidden in Constructors
 
-Một service tự đọc `System.getenv(...)`, tự tạo adapter và thay đổi chế độ theo biến môi trường khiến kết quả kiểm thử, vòng đời tài nguyên và wiring khó quan sát. Đưa việc chọn adapter về composition root.
+A service reading `System.getenv(...)` itself, creating adapters, and switching modes based on environment variables makes test results, resource lifecycles, and wiring hard to observe. Move adapter selection to the composition root.
 
-### 10.3. Chấp nhận `null` để tiết kiệm một overload
+### 10.3. Accepting `null` to Save One Overload
 
-Nếu cần hai cách tạo hợp lệ, dùng hai cách gọi có ý nghĩa rõ ràng. Constructor hai tham số nên từ chối `null` để phát hiện lỗi gán giá trị từ bên ngoài.
+If two valid construction modes are needed, provide two expressive ways to construct the object. The two-argument constructor should reject `null` to catch misassignments from outside.
 
-### 10.4. Tạo quá nhiều constructor chỉ để mô tả mọi tổ hợp
+### 10.4. Creating Too Many Constructors Just to Cover Every Combination
 
-Ví dụ một service có ba lựa chọn độc lập `metrics`, `tracing`, `cache` sẽ có nhiều tổ hợp bật/tắt. Không nên vội tạo constructor cho từng tổ hợp. Có thể giữ một constructor đầy đủ và để composition root truyền implementation phù hợp; hoặc nhóm các **giá trị cấu hình** liên quan thành một kiểu chuyên biệt.
+For instance, a service with three independent flags `metrics`, `tracing`, and `cache` yields many on/off combinations. Do not rush to write a constructor for every combination. Keep a single full constructor and let the composition root pass the appropriate implementations, or group related **configuration values** into a dedicated type.
 
-### 10.5. Đổi mặc định mà không cập nhật kiểm thử và tài liệu
+### 10.5. Changing Defaults Without Updating Tests and Docs
 
-Việc thay đổi mặc định có thể ảnh hưởng trực tiếp hành vi của hàng chục chỗ khởi tạo service. Hãy đặt tên rõ giá trị mặc định, kiểm thử một đường mặc định và một đường tùy chỉnh; khi hợp đồng thay đổi, cập nhật nơi sử dụng và tài liệu.
+Changing a default can directly alter the behavior of dozens of service instantiation sites. Name default values clearly, test both a default path and a custom path; whenever the contract changes, update call sites and documentation.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Phân loại dependency.** `CheckoutService` có `PaymentGateway`, `AuditTrail` theo yêu cầu bắt buộc, và `PerformanceMetrics` có thể tắt. Hãy chọn cái nào được phép có mặc định No-Op. Giải thích bằng hợp đồng của hệ thống, không dựa vào việc có interface hay không.
+**Exercise 1 — Classify dependencies.** `CheckoutService` has mandatory `PaymentGateway` and `AuditTrail`, plus `PerformanceMetrics` that can be disabled. Choose which is allowed to have a No-Op default. Explain in terms of the system contract rather than whether an interface exists.
 
-**Bài 2 — Refactor constructor.** Một `ExportService` nhận `DocumentRepository` và `MetricsRecorder`, nhưng hiện chấp nhận `null` cho cả hai. Hãy yêu cầu repository bắt buộc, thêm overload lựa chọn `MetricsRecorder.NO_OP`, và kiểm tra tham số bằng `Objects.requireNonNull` ở constructor đầy đủ.
+**Exercise 2 — Refactor a constructor.** An `ExportService` receives `DocumentRepository` and `MetricsRecorder`, currently accepting `null` for both. Make the repository mandatory, add an overload selecting `MetricsRecorder.NO_OP`, and validate parameters with `Objects.requireNonNull` in the full constructor.
 
-**Bài 3 — Lựa chọn nơi đặt mặc định.** Một deployment bật metric, deployment khác tắt metric; cả hai dùng chung mã `OrderService`. Hãy so sánh việc cho `OrderService` đọc cấu hình môi trường với việc để composition root chọn recorder rồi tiêm vào service. Giải thích tác động lên unit test và vòng đời tài nguyên.
+**Exercise 3 — Choose where the default lives.** One deployment enables metrics while another disables them; both share the same `OrderService` code. Compare letting `OrderService` read environment config vs. letting the composition root choose the recorder and inject it. Explain the impact on unit tests and resource lifecycles.
 
-**Bài 4 — Kiểm thử lỗi metric.** Với ví dụ ở mục 5, tạo một `MetricsRecorder` luôn ném `IllegalStateException`. Quan sát rằng repository đã lưu đơn trước khi lỗi được ném. Đề xuất chính sách xử lý đúng với yêu cầu nghiệp vụ của một ứng dụng giả định và quyết định lớp nào nên thực thi chính sách đó.
+**Exercise 4 — Test metric failures.** Using the section 5 example, create a `MetricsRecorder` that always throws `IllegalStateException`. Observe that the repository already saved the order before the exception was thrown. Propose an appropriate error-handling policy for a hypothetical application and decide which layer should enforce it.
 
-## 12. Tự kiểm tra hiểu bài
+## 12. Comprehension Self-Check
 
-**Câu 1.** Vì sao `repository` không nên tùy chọn trong `OrderService`? Vì hành vi đặt đơn cam kết lưu dữ liệu; thiếu repository thì hợp đồng không thực hiện được.
+**Question 1.** Why should `repository` not be optional in `OrderService`? Because placing an order promises to persist data; without a repository, the contract cannot be fulfilled.
 
-**Câu 2.** `MetricsRecorder.NO_OP` có phải là DI không? Bản thân nó là một implementation. Việc cung cấp instance này từ bên ngoài, hoặc chọn nó qua constructor overload rồi ủy quyền cho constructor đầy đủ, là một cách tổ chức dependency; DI cốt lõi nằm ở việc service sử dụng cộng tác viên được cung cấp thay vì tự tạo adapter hạ tầng.
+**Question 2.** Is `MetricsRecorder.NO_OP` itself DI? By itself it is an implementation. Supplying this instance from outside, or selecting it via a constructor overload that delegates to the full constructor, is a way of organizing dependencies; the core of DI lies in the service using a provided collaborator instead of creating infrastructure adapters itself.
 
-**Câu 3.** Một default được dùng trong mọi môi trường có thể thay đổi mà không ảnh hưởng caller không? Không chắc. Đổi mặc định có thể thay đổi I/O, lỗi phát sinh, hiệu năng hoặc kết quả nên cần xem như thay đổi hành vi quan sát được.
+**Question 3.** Can a default used across all environments be changed without affecting callers? Not safely assumed. Changing a default can change I/O, thrown errors, latency, or outputs, so treat it as a change to observable behavior.
 
-**Câu 4.** Có nên dùng `Optional<AuditTrail>` để giải quyết việc thiếu audit bắt buộc? Không. `Optional` chỉ thể hiện giá trị có thể vắng mặt; nó không biến việc thiếu một cộng tác viên bắt buộc thành hợp lệ.
+**Question 4.** Should `Optional<AuditTrail>` be used to handle a missing required audit trail? No. `Optional` only represents a value that may be absent; it does not make a missing mandatory collaborator valid.
 
-**Câu 5.** Nếu metric là tùy chọn, `metrics.increment` có được phép ném lỗi không? Đây là quyết định riêng về chính sách lỗi. Constructor lựa chọn chế độ có/không đo lường không tự quy định ứng dụng phải làm gì khi recorder đang bật nhưng bị lỗi.
+**Question 5.** If metrics are optional, is `metrics.increment` allowed to throw errors? That is a separate error-policy decision. A constructor choosing enabled/disabled measurement modes does not automatically define what the application should do when an enabled recorder fails.
 
-## Ghi nhớ
+## Takeaways
 
-- **Phụ thuộc tùy chọn** chỉ thật sự tùy chọn khi hệ thống định nghĩa được một hành vi hợp lệ, cụ thể lúc không cung cấp nó.
-- **Dependency bắt buộc** phải được kiểm tra khi khởi tạo; không dùng `null` hoặc No-Op để che đi việc thiếu chức năng thiết yếu.
-- **Constructor overload** có thể công bố một mặc định ổn định; **Null Object** giúp biểu diễn chế độ “không làm gì” khi chế độ ấy có nghĩa nghiệp vụ rõ ràng.
-- Nếu chế độ phụ thuộc vào môi trường hoặc cấu hình triển khai, để **composition root** chọn implementation rồi tiêm vào service sẽ giữ ranh giới lắp ghép minh bạch hơn.
-- Mặc định phải xét đến **hợp đồng, hành vi lỗi, scope, vòng đời và tác động khi thay đổi**. Constructor tốt giúp người đọc nhận ra đâu là điều bắt buộc và đâu là lựa chọn có chủ đích, trước cả khi sử dụng DI container.
+- An **optional dependency** is truly optional only when the system defines a concrete, valid behavior when it is omitted.
+- **Required dependencies** must be validated upon initialization; never use `null` or No-Op to mask missing essential functionality.
+- **Constructor overloads** can publish a stable default; **Null Object** expresses a "do nothing" mode when that mode has clear business meaning.
+- If a mode depends on environment or deployment settings, letting the **composition root** choose the implementation and inject it keeps wiring boundaries transparent.
+- Defaults must account for **contracts, failure behavior, scope, lifecycle, and impact of change**. A good constructor helps readers see what is mandatory and what is an intentional choice, even before using a DI container.

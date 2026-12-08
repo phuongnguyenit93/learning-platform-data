@@ -1,156 +1,156 @@
 # Database migration safety
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Database migration safety là việc thay đổi cấu trúc, dữ liệu và các ràng buộc của cơ sở dữ liệu mà vẫn duy trì những điều kiện nghiệp vụ phải luôn đúng. Trong chương Deployment Operations của module bảo mật logic nghiệp vụ (Business Logic Security), một migration chỉ được xem là an toàn khi việc triển khai không tạo ra cách bỏ qua phê duyệt, sửa giá trái phép, truy cập nhầm đối tượng hoặc thực hiện cùng một tác động nhiều lần.
+Database migration safety is changing database structures, data, and constraints while preserving business conditions that must always remain true. Within the Deployment Operations chapter of the Business Logic Security module, a migration is considered safe only when deployment creates no path to bypass approval, tamper with prices, access wrong objects, or execute the same effect multiple times.
 
-Ví dụ, hệ thống đang chuyển từ cờ `approved` sang quy trình phê duyệt nhiều trạng thái. Nếu migration gán mặc định `APPROVED` cho dữ liệu chưa xác định, việc triển khai đã biến các yêu cầu chưa được duyệt thành hợp lệ. DDL có thể chạy thành công, ứng dụng có thể vẫn trả HTTP 200, nhưng quy tắc bảo mật đã bị phá vỡ.
+For example, a system is migrating from an `approved` boolean flag to a multi-state approval workflow. If the migration defaults undetermined records to `APPROVED`, deployment turns unapproved requests into valid ones. DDL may succeed and the application may still return HTTP 200, yet the security rule has been broken.
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Xác định các business invariant cần bảo toàn trước, trong và sau migration.
-- Thiết kế thay đổi theo expand–migrate–contract cho giai đoạn chạy nhiều phiên bản.
-- Backfill dữ liệu có kiểm soát trước các yêu cầu đồng thời, retry và thay đổi quyền.
-- Phân biệt rollback ứng dụng, sửa tiếp về phía trước và phục hồi dữ liệu.
-- Đặt điều kiện dừng, tín hiệu giám sát và tình huống kiểm thử tấn công logic.
+- Identify business invariants to preserve before, during, and after migration.
+- Design changes using expand–migrate–contract for mixed-version periods.
+- Perform controlled data backfills against concurrent requests, retries, and permission changes.
+- Distinguish application rollback, rolling forward, and data recovery.
+- Define stop criteria, monitoring signals, and logic-attack test scenarios.
 
-Các ví dụ SQL bên dưới dùng PostgreSQL và có mục đích minh họa. Trước khi áp dụng, cần đối chiếu cú pháp, phiên bản, cách khóa và đặc điểm bảng thực tế của hệ thống. Ví dụ không phải một migration hoàn chỉnh để chạy trực tiếp trên mọi cơ sở dữ liệu.
+The SQL examples below use PostgreSQL and are illustrative. Before applying them, verify syntax, version, locking behavior, and actual table characteristics in your system. Examples are not complete migrations ready to run verbatim on every database.
 
-## 2. Migration thay đổi cả bề mặt tấn công
+## 2. Migrations also change the attack surface
 
-Migration có thể là thêm cột, chuyển kiểu dữ liệu, sửa constraint, thay cách định danh tenant, thay bảng lưu quyền hoặc chuyển nơi lưu idempotency key. Mỗi thay đổi đều có thể tác động tới cách hệ thống quyết định một hành động có hợp lệ hay không.
+A migration may add columns, convert data types, alter constraints, change tenant identification, replace permission tables, or relocate idempotency key storage. Every change can affect how the system decides whether an action is valid.
 
-| Thay đổi | Invariant liên quan | Kịch bản lạm dụng cần chặn |
-| --- | --- | --- |
-| Chuyển biểu diễn giá | Số tiền thanh toán khớp báo giá đã được chấp nhận | Lợi dụng sai số làm tròn hoặc sai đơn vị để trả ít hơn |
-| Thêm `tenant_id` | Người dùng chỉ thao tác được đối tượng thuộc phạm vi được cấp | Tận dụng dòng chưa có tenant để truy cập chéo tổ chức |
-| Thay trạng thái phê duyệt | Chỉ yêu cầu đã được duyệt mới được thực thi | Dùng giá trị mặc định hoặc fallback để vượt bước duyệt |
-| Chuyển bảng idempotency | Một thao tác chỉ gây một tác động nghiệp vụ | Gửi lại yêu cầu đúng lúc khóa đang được di chuyển |
-| Bổ sung reservation tồn kho | Tổng lượng giữ chỗ không vượt khả dụng | Gửi nhiều yêu cầu đồng thời trong khoảng chưa có ràng buộc |
-| Hợp nhất bảng quyền | Quyền theo đối tượng không bị mở rộng ngoài ý muốn | Khai thác ánh xạ vai trò thiếu phạm vi đối tượng |
+| Change | Related invariant | Abuse scenario to block |
+|---|---|---|
+| Changing price representation | Payment amount matches accepted quote | Exploiting rounding errors or unit mismatches to pay less |
+| Adding `tenant_id` | Users act only on objects within granted scope | Exploiting rows lacking tenant to access across organizations |
+| Changing approval states | Only approved requests execute | Using defaults or fallbacks to bypass approval |
+| Moving idempotency tables | One operation causes at most one business effect | Resending requests right as keys are migrating |
+| Adding inventory reservations | Total reserved never exceeds available | Sending concurrent requests in the window before constraints exist |
+| Merging permission tables | Object-level permissions do not expand unintendedly | Exploiting role mappings missing object scope |
 
-Các request nguy hiểm thường trùng với những khoảng chuyển tiếp: một phần dữ liệu đã được chuyển, một phần chưa; bản ứng dụng cũ và mới cùng ghi; hoặc constraint chưa được bật đầy đủ. Đây là những trạng thái cần được thiết kế rõ, không thể coi là chi tiết tạm thời.
+Dangerous requests frequently coincide with transition intervals: part of the data has migrated and part has not; old and new application versions write simultaneously; or constraints are not yet fully enforced. These states must be designed explicitly, not treated as temporary details.
 
-## 3. Viết invariant trước khi viết DDL
+## 3. Write invariants before writing DDL
 
-### 3.1. Bắt đầu từ điều kiện nghiệp vụ
+### 3.1. Start from business conditions
 
-Giả sử hệ thống xử lý yêu cầu hoàn tiền. Các invariant có thể là:
+Suppose a system processes refund requests. Its invariants might be:
 
-1. Yêu cầu hoàn tiền và khoản thanh toán gốc phải thuộc cùng tenant.
-2. Tổng tiền đã hoàn và đang được giữ để hoàn không vượt quá số tiền được phép hoàn.
-3. Chỉ yêu cầu ở trạng thái `APPROVED` mới có thể chuyển sang `EXECUTING`.
-4. Người phê duyệt phải có quyền tại thời điểm phê duyệt; một yêu cầu rủi ro cao không được tự phê duyệt.
-5. Cùng một idempotency key trong cùng phạm vi phải trả về cùng kết quả hoặc bị từ chối nếu payload khác.
-6. Một yêu cầu đã thực thi không được quay lại trạng thái cho phép chi tiền lần nữa.
+1. A refund request and its original payment must belong to the same tenant.
+2. Total refunded and reserved-for-refund amounts must not exceed the refundable amount.
+3. Only requests in `APPROVED` state may transition to `EXECUTING`.
+4. The approver must hold authorization at approval time; high-risk requests must not be self-approved.
+5. The same idempotency key within the same scope must return the same result or reject if the payload differs.
+6. An already-executed request must never return to a state allowing disbursement again.
 
-Với mỗi invariant, cần chỉ rõ thành phần bảo vệ nó. Constraint hỗ trợ điều kiện dữ liệu cục bộ; transaction hoặc khóa bảo vệ cập nhật cạnh tranh; kiểm tra quyền bảo vệ hành động; audit trail cung cấp bằng chứng. Không phải mọi quy tắc đều có thể biểu diễn bằng một `CHECK`.
+For each invariant, specify which component enforces it. Constraints assist local data conditions; transactions or locks protect concurrent updates; authorization checks protect actions; audit trails provide evidence. Not every rule can be expressed via a `CHECK` constraint.
 
-Ví dụ, `CHECK (amount_minor > 0)` có thể chặn số tiền âm hoặc bằng không nếu kết hợp với `NOT NULL`. Nó không tự chứng minh rằng tổng tiền hoàn của nhiều dòng chưa vượt hạn mức, hoặc người phê duyệt có quyền.
+For example, `CHECK (amount_minor > 0)` can block negative or zero amounts when combined with `NOT NULL`. It cannot by itself prove that the sum of refunds across multiple rows stays within the limit, or that the approver had permission.
 
-### 3.2. Biến invariant thành điều kiện triển khai
+### 3.2. Turn invariants into deployment criteria
 
-| Invariant | Bằng chứng trước khi chuyển đọc | Điều kiện dừng hoặc chặn contract |
-| --- | --- | --- |
-| Không truy cập chéo tenant | Không còn dòng cần phục vụ bị thiếu tenant; ánh xạ có nguồn tin cậy | Bất kỳ yêu cầu truy cập chéo tenant nào được cho phép |
-| Không bỏ qua phê duyệt | Mọi trạng thái mới đều có ánh xạ xác định và bằng chứng tương ứng | Dòng được đánh dấu đã duyệt nhưng không có bằng chứng hợp lệ |
-| Không thực thi trùng | Không có khóa trùng trong phạm vi chuẩn; retry dùng chung cơ chế claim | Phát hiện một thao tác tạo hai tác động |
-| Không sai số tiền | Từng giao dịch giữ đúng đơn vị, tiền tệ và quy tắc làm tròn | Xuất hiện chênh lệch không có quy tắc giải thích |
-| Không mất cập nhật | Đường ghi cũ và mới cùng tuân thủ giao thức chuyển đổi | Backfill ghi đè giá trị mới hoặc dữ liệu hai biểu diễn lệch nhau |
+| Invariant | Evidence before switching reads | Condition to halt or block contract |
+|---|---|---|
+| No cross-tenant access | No active rows missing tenant; mappings have trusted provenance | Any cross-tenant access request is allowed |
+| No approval bypass | Every new state has deterministic mapping and matching evidence | Row marked approved lacks valid evidence |
+| No duplicate execution | No duplicate keys in normalized scope; retries share claim mechanism | One operation found producing two effects |
+| Accurate amounts | Every transaction preserves unit, currency, and rounding rules | Unexplained discrepancy appears |
+| No lost updates | Old and new write paths obey transition protocol | Backfill overwrites newer values or dual representations diverge |
 
-Một số sai lệch về hiệu năng có thể dùng ngưỡng vận hành đã thống nhất. Các vi phạm như lộ dữ liệu chéo tenant hay chi tiền trùng không được che đi bằng tỷ lệ thành công tổng thể cao.
+Performance deviations may use agreed operational thresholds. Violations like cross-tenant data exposure or duplicate payouts must never be masked by a high overall success rate.
 
-## 4. Mô hình an toàn: expand–migrate–contract
+## 4. Safe pattern: expand–migrate–contract
 
-### 4.1. Expand: thêm khả năng mà vẫn giữ tương thích
+### 4.1. Expand: add capability while maintaining compatibility
 
-Ở bước expand, thêm cấu trúc mới nhưng chưa xóa cấu trúc đang được sử dụng. Ứng dụng mới phải hiểu dữ liệu cũ và mới, đồng thời ứng dụng cũ vẫn phải hoạt động trong phạm vi đã cam kết.
+In the expand step, add new structures without removing structures still in use. New code must understand both old and new data, while old code continues operating within its committed scope.
 
-Các thay đổi thường gặp:
+Common changes include:
 
-- Thêm cột nullable khi chưa thể xác định giá trị an toàn cho toàn bộ dữ liệu cũ.
-- Thêm bảng ánh xạ hoặc bảng lưu phiên bản chuyển đổi.
-- Thêm index và constraint theo chiến lược phù hợp với lượng dữ liệu, loại khóa và phiên bản DB.
-- Triển khai đường ghi có khả năng duy trì hai biểu diễn trong cùng transaction nếu chúng nằm trong cùng DB.
+- Adding nullable columns when safe values cannot yet be determined for all historical rows.
+- Adding mapping tables or transition-version tracking tables.
+- Adding indexes and constraints using strategies suited to data volume, lock types, and DB version.
+- Deploying write paths capable of maintaining both representations in the same transaction when in the same DB.
 
-Nullable ở tầng lưu trữ không có nghĩa là được phép thực thi nghiệp vụ khi giá trị còn thiếu. Chẳng hạn, `tenant_id IS NULL` phải khiến truy cập bị từ chối hoặc đối tượng bị cách ly theo chính sách; không được hiểu là thuộc mọi tenant.
+Nullable at the storage layer does not mean business execution is allowed when values are missing. For example, `tenant_id IS NULL` must reject access or quarantine the object per policy—never treat it as belonging to every tenant.
 
-### 4.2. Migrate: chuyển dữ liệu và kiểm chứng
+### 4.2. Migrate: transfer data and verify
 
-Chạy backfill theo lô, theo dõi tiến độ, xác minh từng nhóm invariant và đối chiếu dữ liệu. Trong thời gian này, mọi đường ghi đang hoạt động phải tuân thủ giao thức chuyển đổi; nếu không, dữ liệu có thể tiếp tục lệch sau mỗi lần backfill.
+Run batched backfills, track progress, verify each invariant group, and reconcile data. Meanwhile, every active write path must obey the transition protocol; otherwise data continues diverging after each backfill pass.
 
-Sau khi dữ liệu đạt điều kiện, chuyển đường đọc sang biểu diễn mới theo từng phạm vi có kiểm soát. Có thể so sánh quyết định cũ và mới ở chế độ shadow trước khi cho quyết định mới điều khiển tác động thật. Shadow chỉ được đọc và ghi nhận chênh lệch, không được gửi lệnh thanh toán hay phát sinh side effect lần hai.
+Once data meets criteria, switch read paths to the new representation within controlled scopes. Old and new decisions can be compared in shadow mode before letting the new decision drive real effects. Shadow mode may only read and record discrepancies; it must never issue payment commands or produce a second side effect.
 
-### 4.3. Contract: loại bỏ đường cũ sau khi hết phụ thuộc
+### 4.3. Contract: remove old paths once dependencies are gone
 
-Chỉ xóa cột, giá trị trạng thái hoặc đường ghi cũ khi:
+Remove old columns, state values, or write paths only when:
 
-- Không còn phiên bản ứng dụng, worker, consumer hay job định kỳ phụ thuộc chúng.
-- Đã xử lý request đang chạy, tác vụ chờ và thông điệp cũ có thể được gửi lại.
-- Dữ liệu và constraint mới đã được xác minh.
-- Khoảng thời gian rollback ứng dụng theo kế hoạch đã kết thúc hoặc có phương án tương thích khác.
-- Khóa chống trùng, lịch sử phê duyệt và bằng chứng audit vẫn được giữ theo chính sách.
+- No application version, worker, consumer, or scheduled job depends on them.
+- In-flight requests, pending tasks, and potentially redelivered old messages have been handled.
+- New data and constraints are verified.
+- The planned application rollback window has closed or another compatibility plan exists.
+- Deduplication keys, approval history, and audit evidence remain retained per policy.
 
 ```mermaid
 flowchart LR
-    A[Schema ban đầu] --> B[Expand cấu trúc mới]
-    B --> C[Triển khai đường ghi tương thích]
-    C --> D[Backfill có kiểm soát]
-    D --> E[Đối chiếu invariant và chuyển đọc]
-    E --> F[Loại hết phụ thuộc phiên bản cũ]
-    F --> G[Contract cấu trúc cũ]
+    A[Initial schema] --> B[Expand new structures]
+    B --> C[Deploy compatible write paths]
+    C --> D[Controlled backfill]
+    D --> E[Reconcile invariants and switch reads]
+    E --> F[Remove all old-version dependencies]
+    F --> G[Contract old structures]
 ```
 
-Không gộp việc thêm cột, chuyển toàn bộ dữ liệu, chuyển ứng dụng và xóa cột cũ thành một lần thay đổi khó dừng. Từng bước phải có điều kiện vào, điều kiện hoàn thành và cách xử lý khi phát hiện sai lệch.
+Never merge adding columns, migrating all data, switching applications, and dropping old columns into one hard-to-stop change. Each step needs entry criteria, completion criteria, and handling for detected discrepancies.
 
-## 5. Tính tương thích giữa các phiên bản
+## 5. Cross-version compatibility
 
-### 5.1. Kiểm tra cả đường đọc và đường ghi
+### 5.1. Check both read and write paths
 
-Một ứng dụng cũ có thể đọc được cột mới nhưng vẫn làm sai nghiệp vụ khi ghi. Ví dụ, nó cập nhật `approved = false` mà không cập nhật trạng thái mới, khiến hai biểu diễn mô tả hai quyết định khác nhau.
+An old application may still read new columns yet corrupt business state on writes. For example, it updates `approved = false` without updating the new state column, leaving two representations expressing contradictory decisions.
 
-| Thành phần | Schema mở rộng | Dữ liệu đã backfill | Sau contract |
-| --- | --- | --- | --- |
-| API phiên bản cũ | Phải đọc và ghi an toàn qua giao thức tương thích | Không được làm lệch biểu diễn mới | Không còn được chạy nếu phụ thuộc cấu trúc đã xóa |
-| API phiên bản chuyển tiếp | Hiểu giá trị chưa chuyển; duy trì biểu diễn cần thiết | Có thể chuyển đọc khi đủ điều kiện | Chỉ tiếp tục chạy nếu không phụ thuộc cấu trúc cũ |
-| API phiên bản cuối | Chỉ triển khai khi schema tối thiểu đã sẵn sàng | Dùng biểu diễn mới | Hoạt động với schema đã thu gọn |
-| Worker hoặc consumer cũ | Phải được kiểm kê và kiểm soát tương tự API | Không được thực thi lại thao tác đã hoàn thành | Dừng hoặc nâng cấp trước contract |
+| Component | Expanded schema | Backfilled data | Post-contract |
+|---|---|---|---|
+| Old application version | Must read/write safely via compatibility protocol | Must not skew the new representation | Must no longer run if depending on removed structures |
+| Transitional application version | Understands unmigrated values; maintains needed representations | Can switch reads once criteria met | Continues running only if independent of old structures |
+| Final application version | Deploy only once minimum schema is ready | Uses new representation | Operates on contracted schema |
+| Old worker or consumer | Must be inventoried and controlled like APIs | Must not re-execute completed operations | Stop or upgrade prior to contract |
 
-Tương thích không chỉ là việc câu SQL còn chạy. Nó bao gồm cách hiểu trạng thái, tenant, đơn vị tiền, phạm vi idempotency key và quyền cần có để chuyển trạng thái.
+Compatibility is more than SQL statements still running. It encompasses interpretation of states, tenants, currency units, idempotency key scopes, and permissions required for state transitions.
 
-### 5.2. Tránh fallback mở quyền
+### 5.2. Avoid permission-opening fallbacks
 
-Các fallback sau làm migration trở thành lỗ hổng logic:
+These fallbacks turn migrations into logic vulnerabilities:
 
 ```text
-Không có tenant_id        -> bỏ điều kiện lọc tenant
-Không hiểu trạng thái mới -> xem như đã được phê duyệt
-Không có giá mới          -> dùng giá client gửi
-Không thấy khóa ở kho mới -> thực hiện giao dịch ngay
+Missing tenant_id           -> drop tenant filter
+Unknown new state           -> treat as approved
+Missing new price           -> use client-sent price
+Key missing in new store    -> execute transaction immediately
 ```
 
-Giá trị không xác định phải dẫn tới xử lý được định nghĩa trước: từ chối tác động nhạy cảm, giữ ở trạng thái chờ hoặc cách ly để đối soát. Nếu vẫn cần phục vụ một số thao tác đọc, chúng phải tuân thủ cùng phạm vi quyền và không suy rộng quyền từ dữ liệu thiếu.
+Unknown values must trigger predefined handling: reject sensitive effects, hold in a pending state, or quarantine for reconciliation. If some read operations must still be served, they must obey the same permission scopes and never broaden access from missing data.
 
-Feature flag hỗ trợ chọn đường đọc hoặc chia giai đoạn triển khai. Nó không thay thế kiểm tra quyền, transaction hay constraint; tắt cờ cũng không thể tự sửa dữ liệu đã ghi sai.
+Feature flags help choose read paths or phase deployments. They do not replace authorization checks, transactions, or constraints; turning off a flag cannot repair already-corrupted writes.
 
-## 6. Ví dụ: chuyển trạng thái phê duyệt mà không mở cửa bỏ qua bước duyệt
+## 6. Example: migrating approval states without opening a bypass
 
-### 6.1. Thiết kế ánh xạ dựa trên bằng chứng
+### 6.1. Evidence-based mapping design
 
-Giả sử bảng `refund_requests` có `approved` kiểu boolean. Thiết kế mới có các trạng thái `PENDING`, `APPROVED`, `REJECTED`, `EXECUTING`, `EXECUTED` và `REVIEW_REQUIRED`.
+Suppose `refund_requests` has a boolean `approved`. The new design has states `PENDING`, `APPROVED`, `REJECTED`, `EXECUTING`, `EXECUTED`, and `REVIEW_REQUIRED`.
 
-Không thể suy toàn bộ trạng thái mới từ một boolean:
+The full new state cannot be inferred from a boolean alone:
 
-- `approved = false` có thể là đang chờ hoặc đã bị từ chối.
-- `approved = true` chưa cho biết yêu cầu đã được thực thi hay chưa.
-- `NULL` không cung cấp bằng chứng phê duyệt.
+- `approved = false` could mean pending or rejected.
+- `approved = true` does not tell whether the request already executed.
+- `NULL` supplies no approval evidence.
 
-Nếu bảng lịch sử xác nhận đã thực thi, trạng thái phải phản ánh kết quả đó. Nếu có phê duyệt hợp lệ nhưng chưa thực thi, có thể ánh xạ sang `APPROVED`. Dữ liệu thiếu bằng chứng phải vào `REVIEW_REQUIRED`, một trạng thái không được phép chi tiền. Không dùng tài khoản chạy migration làm người phê duyệt giả.
+If the history table confirms execution occurred, the state must reflect that outcome. If valid approval exists without execution, it may map to `APPROVED`. Records lacking evidence must enter `REVIEW_REQUIRED`, a state forbidden from disbursing funds. Never use the migration runner account as a synthetic approver.
 
-### 6.2. Thêm cột và giới hạn miền giá trị
+### 6.2. Adding columns and restricting value domains
 
 ```sql
--- PostgreSQL: ví dụ bước expand, chưa phải toàn bộ quy trình triển khai.
+-- PostgreSQL: expand-step example, not a full deployment procedure.
 ALTER TABLE refund_requests
     ADD COLUMN approval_state text;
 
@@ -162,11 +162,11 @@ ALTER TABLE refund_requests
     )) NOT VALID;
 ```
 
-Trong PostgreSQL, `NOT VALID` với loại constraint phù hợp cho phép trì hoãn kiểm tra toàn bộ dòng cũ, trong khi các lần insert hoặc update sau đó phải tuân thủ constraint. Việc thêm constraint vẫn cần khóa; đây không phải cam kết rằng thao tác không gây chờ.
+In PostgreSQL, `NOT VALID` on eligible constraint types defers scanning all existing rows while enforcing the constraint on subsequent inserts or updates. Adding the constraint still acquires locks; this is not a guarantee against blocking.
 
-`CHECK` trên không cấm `NULL`: biểu thức trả về unknown không bị coi là vi phạm. Nó cũng chỉ giới hạn tập giá trị, không bảo vệ thứ tự chuyển trạng thái và không xác minh người phê duyệt.
+The `CHECK` above does not forbid `NULL`: an expression evaluating to unknown is not treated as a violation. It also only restricts the value set—it does not enforce transition ordering or verify approvers.
 
-Khi dữ liệu đã được chuyển và mọi writer đều cung cấp trạng thái đúng:
+Once data is migrated and all writers supply valid states:
 
 ```sql
 ALTER TABLE refund_requests
@@ -180,11 +180,11 @@ ALTER TABLE refund_requests
     VALIDATE CONSTRAINT refund_approval_state_present;
 ```
 
-Chỉ thêm constraint yêu cầu có giá trị khi ứng dụng cũ đã được nâng cấp, đã dừng hoặc có lớp tương thích điền đúng giá trị. Nếu còn writer cũ ghi `NULL`, việc siết constraint sẽ làm các đường ghi đó lỗi. Việc chuyển tiếp sang `NOT NULL`, nếu cần, phải được đánh giá riêng về khóa và khả năng tối ưu của phiên bản DB đang dùng.
+Add presence constraints only after old applications are upgraded, stopped, or wrapped with a compatibility layer populating valid values. If an old writer still writes `NULL`, tightening the constraint will fail those write paths. Transitioning to `NOT NULL`, if needed, must be evaluated separately for locking and optimizer behavior on your DB version.
 
-### 6.3. Giữ state machine trong transaction nghiệp vụ
+### 6.3. Enforcing the state machine inside business transactions
 
-Một cập nhật có điều kiện có thể hỗ trợ chuyển trạng thái nguyên tử:
+A conditional update can support atomic state transitions:
 
 ```sql
 UPDATE refund_requests
@@ -196,31 +196,31 @@ WHERE id = :refund_id
   AND version = :expected_version;
 ```
 
-Đoạn SQL giả định đã có `tenant_id` và `version` với quy tắc sử dụng thống nhất. Các tham số phải được bind; `tenant_id` phải lấy từ ngữ cảnh đã xác thực và kiểm tra quyền, không tin trực tiếp vào trường client gửi.
+This SQL assumes `tenant_id` and `version` exist with consistent usage rules. Parameters must be bound; `tenant_id` must come from authenticated and authorized context, never trusted directly from client fields.
 
-Ứng dụng phải xác nhận đúng một dòng được cập nhật. Không có dòng nào được cập nhật là tín hiệu trạng thái hoặc phiên bản không còn phù hợp, hoặc đối tượng nằm ngoài phạm vi; không được tự chuyển sang lệnh cập nhật ít điều kiện hơn để “thử lại”.
+The application must verify that exactly one row was updated. Zero updated rows signals that the state or version is no longer valid, or the object is out of scope; never fall back to a less restrictive update to "retry".
 
-Trong transaction đầy đủ, hệ thống còn phải kiểm tra hạn mức hoàn tiền, claim idempotency key và ghi bản ghi tác động cần thực hiện. Một câu `UPDATE` này chưa đủ để chống vượt hạn mức trên nhiều yêu cầu khác nhau.
+In a complete transaction, the system must also check refund limits, claim the idempotency key, and persist intended-effect records. This single `UPDATE` alone does not prevent exceeding limits across separate concurrent requests.
 
-Lệnh gọi nhà cung cấp thanh toán cần giao thức chịu retry riêng, chẳng hạn outbox kết hợp idempotency key ổn định phía nhà cung cấp và đối soát kết quả. Giữ transaction DB mở trong lúc gọi mạng không tạo ra tính nguyên tử giữa hai hệ thống.
+Calls to payment providers require a retry-safe protocol, such as outbox paired with stable provider idempotency keys and outcome reconciliation. Keeping a DB transaction open during network calls does not create atomicity across two systems.
 
-## 7. Backfill an toàn trước cập nhật đồng thời
+## 7. Backfilling safely against concurrent updates
 
-### 7.1. Những thuộc tính cần có
+### 7.1. Required properties
 
-Backfill là một writer có khả năng ảnh hưởng hàng triệu đối tượng. Nó cần:
+A backfill is a writer capable of touching millions of objects. It requires:
 
-- Chạy theo lô đủ nhỏ, có giới hạn thời gian và có thể tạm dừng.
-- Có checkpoint hoặc điều kiện chọn dòng cho phép chạy lại.
-- Không ghi đè quyết định mới của ứng dụng.
-- Có cách đưa dòng mâu thuẫn vào luồng đối soát.
-- Ghi nhận số dòng đã chuyển, bỏ qua, thất bại và bị cách ly.
+- Small, time-bounded batches that can be paused.
+- Checkpoints or row-selection predicates allowing safe reruns.
+- No overwriting newer application decisions.
+- Routing conflicting rows to reconciliation.
+- Tracking counts of migrated, skipped, failed, and quarantined rows.
 
-Không phân trang công việc dài bằng `OFFSET` khi dữ liệu có thể thay đổi. Có thể dùng keyset theo khóa ổn định hoặc hàng đợi công việc. Checkpoint chỉ chứng minh đã đi qua một khoảng khóa; nó không chứng minh mọi dòng trong khoảng đã được chuyển thành công. Cần quét lại các dòng chưa chuyển và đối chiếu sai lệch sau lượt chính.
+Never paginate long jobs with `OFFSET` while data mutates. Use stable keyset pagination or work queues. Checkpoints only prove a key range was visited; they do not prove every row in that range migrated successfully. Re-scan unmigrated rows and reconcile discrepancies after the main pass.
 
-### 7.2. Cập nhật có điều kiện
+### 7.2. Conditional updates
 
-Ví dụ worker tính được trạng thái mới từ dữ liệu đã đọc ở phiên bản `observed_version`:
+For example, a worker computes the new state from data read at `observed_version`:
 
 ```sql
 UPDATE refund_requests
@@ -233,29 +233,29 @@ WHERE id = :refund_id
   AND version = :observed_version;
 ```
 
-Ví dụ giả định `migration_version` đã được thêm trong bước expand, mọi writer có liên quan đều tăng `version`, và quy tắc ánh xạ đã được xác định. Nếu cập nhật trả về 0 dòng, worker phải đọc lại và đánh giá lại hoặc đưa vào đối soát. Nó không được cưỡng chế ghi giá trị được suy ra từ ảnh chụp cũ.
+This assumes `migration_version` was added during expand, all relevant writers increment `version`, and mapping rules are defined. If the update affects 0 rows, the worker must re-read and re-evaluate or route to reconciliation—never force-write values derived from a stale snapshot.
 
-Nếu nguồn suy ra trạng thái nằm ở bảng khác, chỉ kiểm tra phiên bản của `refund_requests` có thể chưa đủ. Giao thức phải bảo vệ cả bằng chứng liên quan bằng transaction, khóa phù hợp, phiên bản nguồn hoặc mốc chụp đã được kiểm soát. Nếu ứng dụng cũ không tăng `version`, optimistic locking theo cột này chưa bảo vệ được migration.
+If state derivation sources live in other tables, checking `refund_requests`'s version alone may be insufficient. The protocol must protect related evidence via transactions, appropriate locks, source versions, or controlled snapshots. If old code does not increment `version`, optimistic locking on this column cannot protect the migration.
 
-### 7.3. Dual-write không tự đồng nghĩa với nhất quán
+### 7.3. Dual-write does not automatically equal consistency
 
-Khi hai biểu diễn nằm trong cùng DB, cập nhật chúng trong cùng transaction và thống nhất một nguồn chân lý ở mỗi giai đoạn. Kiểm tra tất cả writer: API, batch job, consumer, công cụ hỗ trợ và luồng quản trị.
+When both representations reside in the same DB, update them in the same transaction and agree on one source of truth per phase. Check every writer: APIs, batch jobs, consumers, support tools, and admin flows.
 
-Nếu hai biểu diễn nằm ở hai hệ thống khác nhau, thao tác “ghi nơi A rồi ghi nơi B” có thể dừng ở giữa. Cần giao thức sao chép có khả năng retry, kiểm soát thứ tự, đối soát và điều kiện chặn sử dụng dữ liệu chưa đồng bộ. Không tuyên bố tính nguyên tử chỉ vì hai lệnh ghi được gọi liên tiếp trong cùng hàm.
+If two representations live in different systems, "write A then write B" can fail mid-way. You need retryable replication, ordering controls, reconciliation, and gates blocking use of unsynchronized data. Never claim atomicity simply because two writes are invoked consecutively in one function.
 
-Tránh trigger đồng bộ hai chiều và code ứng dụng cùng tự sửa giá trị khi chưa có quy tắc ưu tiên. Chúng có thể tạo vòng cập nhật, che lỗi nguồn hoặc khiến một trạng thái cũ ghi đè trạng thái mới.
+Avoid bidirectional sync triggers combined with application code mutating values without precedence rules. They can cause update loops, mask source errors, or let an old state overwrite a new one.
 
-## 8. Bảo toàn quyền theo đối tượng và ranh giới tenant
+## 8. Preserving object-level permissions and tenant boundaries
 
-### 8.1. Tenant phải có nguồn xác định đáng tin cậy
+### 8.1. Tenants must have trusted provenance
 
-Khi thêm `tenant_id`, không lấy tenant từ request gần nhất hoặc gán mọi dòng thiếu tenant cho tenant mặc định để hoàn tất backfill. Dùng quan hệ sở hữu đã được xác minh, chẳng hạn khoản thanh toán gốc, tài khoản hợp đồng hoặc ánh xạ tổ chức có lịch sử rõ ràng.
+When adding `tenant_id`, never pull the tenant from the latest request or assign every tenantless row to a default tenant just to finish backfill. Use verified ownership relationships, such as the original payment, contract account, or audited organization mapping.
 
-Nếu một dòng có nhiều nguồn mâu thuẫn, cách ly dòng đó và chặn tác động nhạy cảm cho tới khi có quyết định hợp lệ. Migration không được tự đoán quyền sở hữu để đạt tỷ lệ hoàn thành 100%.
+If a row has conflicting sources, quarantine it and block sensitive effects until validly resolved. Migrations must never guess ownership to achieve 100% completion.
 
-### 8.2. Ràng buộc quan hệ theo tenant
+### 8.2. Tenant-scoped relational constraints
 
-Giả sử `payments` có khóa duy nhất `(tenant_id, id)`. Quan hệ từ yêu cầu hoàn tiền có thể được bảo vệ bằng khóa ngoại ghép:
+Suppose `payments` has a unique key `(tenant_id, id)`. Refund request linkage can be enforced with a composite foreign key:
 
 ```sql
 ALTER TABLE refund_requests
@@ -265,71 +265,71 @@ ALTER TABLE refund_requests
     NOT VALID;
 ```
 
-Trước khi chạy, khóa duy nhất ở bảng được tham chiếu phải tồn tại theo yêu cầu của DB. Với khóa ngoại ghép dùng cách xử lý NULL mặc định, thành phần NULL có thể làm việc kiểm tra quan hệ không bảo vệ được dòng như mong muốn. Vì vậy, phải xử lý NULL và bổ sung yêu cầu có giá trị cho các cột bắt buộc tại đúng giai đoạn.
+Before running this, the unique key on the referenced table must exist per DB requirements. With composite foreign keys using default NULL handling, a NULL component can bypass referential checks unexpectedly. Therefore, resolve NULLs and add presence requirements on mandatory columns at the proper phase.
 
-Khóa ngoại ghép bảo vệ tính nhất quán tenant giữa hai bảng. Nó không chứng minh người dùng hiện tại có quyền hoàn tiền trên đối tượng đó. Tầng ứng dụng vẫn phải kiểm tra danh tính, quyền theo đối tượng, trạng thái và hạn mức; nếu có RLS thì cần kiểm chứng chính sách trong giai đoạn chuyển tiếp.
+A composite foreign key enforces tenant consistency between two tables. It does not prove the current user has permission to refund that object. The application layer must still check identity, object permissions, state, and limits; if using RLS, verify policies throughout transition phases.
 
-Tài khoản backfill có thể được cấp quyền rộng để chuyển dữ liệu. Quyền đó không được sử dụng để mô phỏng quyền của người dùng hoặc biến hành động sửa dữ liệu thành một lần phê duyệt nghiệp vụ.
+Backfill accounts may hold broad privileges to move data. Those privileges must never impersonate user permissions or turn a data fix into a business approval.
 
-## 9. Bảo toàn idempotency trong migration
+## 9. Preserving idempotency during migrations
 
-### 9.1. Giữ nguyên ngữ nghĩa của khóa
+### 9.1. Preserve key semantics
 
-Một khóa chống trùng thường cần phạm vi rõ ràng, chẳng hạn `(tenant_id, operation_type, idempotency_key)`. Bản ghi đi kèm có thể chứa fingerprint của payload, trạng thái xử lý, mã đối tượng nghiệp vụ và kết quả đã trả.
+A deduplication key typically needs an explicit scope such as `(tenant_id, operation_type, idempotency_key)`. The associated record may store payload fingerprint, processing state, business object ID, and returned result.
 
-Khi migration thay bảng hoặc cách tính fingerprint, cần bảo toàn:
+When migrating tables or fingerprint calculation, preserve:
 
-- Phạm vi khóa, quy tắc chuẩn hóa và định danh thao tác.
-- Liên kết giữa khóa và payload gốc.
-- Phân biệt đang xử lý, đã thành công và kết quả cần đối soát.
-- Kết quả có thể trả lại khi retry.
-- Thời hạn lưu khóa theo khoảng retry thực tế, khả năng replay và chính sách nghiệp vụ.
+- Key scope, normalization rules, and operation identifiers.
+- Binding between key and original payload.
+- Distinction among in-progress, succeeded, and reconciliation-needed outcomes.
+- Replayable results for retries.
+- Key retention aligned with real retry windows, replay needs, and business policy.
 
-Giữ cùng chuỗi khóa nhưng đổi phạm vi từ theo tenant sang theo người dùng có thể cho phép cùng thao tác chạy lại qua một người dùng khác. Đổi cách chuẩn hóa payload cũng có thể khiến yêu cầu cũ bị hiểu như một tác vụ mới.
+Keeping the same key string while changing scope from per-tenant to per-user can let the same operation execute again via another user. Changing payload canonicalization can also make an old request appear as a new task.
 
-### 9.2. Tránh hai cơ chế claim độc lập
+### 9.2. Avoid two independent claim mechanisms
 
-Tình huống nguy hiểm:
+Dangerous scenario:
 
-1. Phiên bản cũ kiểm tra và claim trong bảng cũ.
-2. Phiên bản mới kiểm tra và claim trong bảng mới.
-3. Cùng một request đến hai phiên bản khi dữ liệu chưa đồng bộ.
-4. Cả hai đều thấy chưa có khóa và cùng thực thi.
+1. Old version checks and claims in the old table.
+2. New version checks and claims in the new table.
+3. The same request hits both versions while data is out of sync.
+4. Both see no existing key and both execute.
 
-Giải pháp phải có một điểm phân xử nguyên tử chung trong suốt giai đoạn chuyển đổi. Có thể giữ bảng cũ làm nơi claim cho cả hai phiên bản cho tới khi đủ điều kiện chuyển, hoặc nâng cấp mọi writer sang một giao thức chung trước khi đổi kho. Nếu chưa thể bảo đảm điều đó, cần dừng có kiểm soát nhóm tác động liên quan trong lúc chuyển.
+The solution requires a single atomic arbitration point throughout transition. Either keep the old table as the claim point for both versions until ready to switch, or upgrade all writers to a shared protocol before switching stores. If neither is achievable, apply a controlled pause on affected effects during the switch.
 
-Chỉ “đọc cả hai bảng” không giải quyết được race nếu hai phiên bản vẫn claim độc lập. Constraint duy nhất bảo vệ những writer cùng đi qua constraint đó; nó không phối hợp tự động giữa hai bảng hoặc hai DB.
+Merely "reading both tables" does not solve the race if two versions still claim independently. Unique constraints protect writers passing through that same constraint; they do not coordinate automatically across two tables or two DBs.
 
-Khi tạo unique index trên dữ liệu đã có, phải xử lý các bản ghi trùng theo ý nghĩa nghiệp vụ. Không xóa ngẫu nhiên một bản ghi khóa trùng vì nó có thể là bằng chứng của một lần chi tiền đã xảy ra.
+When building a unique index over existing data, resolve duplicates by business meaning. Never randomly delete duplicate key rows, as one may be evidence of a disbursement that already happened.
 
-## 10. Bảo toàn số tiền và các giới hạn tổng hợp
+## 10. Preserving monetary amounts and aggregate limits
 
-Migration tiền tệ cần xác định đơn vị nguồn và đích, loại tiền, độ chính xác và quy tắc làm tròn. Không mặc định mọi loại tiền đều có hai chữ số thập phân hoặc mọi số tiền đều có thể nhân 100 rồi ép kiểu.
+Currency migrations must define source and target units, currencies, precision, and rounding rules. Never assume every currency has two decimal places or every amount can be multiplied by 100 and cast.
 
-Nếu chuyển từ số thập phân sang đơn vị nhỏ nhất dạng số nguyên:
+When converting decimals to integer minor units:
 
-- Suy ra số chữ số thập phân từ cấu hình tiền tệ được chấp nhận của hệ thống.
-- Xác định cách xử lý giá trị nguồn không biểu diễn được chính xác ở đơn vị đích.
-- Kiểm tra overflow, số âm, giá trị đặc biệt và NULL theo kiểu nguồn.
-- Đối chiếu từng giao dịch, từng loại tiền và tổng liên quan; tổng toàn hệ thống có thể che các sai lệch bù trừ nhau.
-- Giữ nguyên báo giá hoặc điều khoản đã được chấp nhận khi quy tắc nghiệp vụ yêu cầu; không tính lại từ giá sản phẩm hiện tại.
+- Derive decimal digits from the system's accepted currency configuration.
+- Define handling for source values not exactly representable in the target unit.
+- Check overflow, negative numbers, special values, and NULLs per source type.
+- Reconcile per transaction, per currency, and across relevant totals; system-wide sums can hide offsetting errors.
+- Preserve accepted quotes or terms when business rules require, rather than recomputing from current catalog prices.
 
-Với hạn mức tổng hợp, thêm `CHECK` trên một dòng không ngăn hai transaction cùng tiêu phần hạn mức còn lại. Hệ thống cần một cơ chế đồng bộ thích hợp, chẳng hạn khóa dòng ngân sách chung hoặc cập nhật có điều kiện trên số dư đã chuẩn hóa, và phải kiểm tra số dòng bị tác động. Nếu chọn isolation có thể gây lỗi serialization, luồng retry phải giữ cùng định danh thao tác và không phát sinh side effect lần hai.
+For aggregate limits, adding a single-row `CHECK` does not stop two transactions from spending the remaining limit simultaneously. The system needs proper synchronization—such as locking a shared budget row or conditional updates on normalized balances—and must check affected row counts. If choosing isolation levels prone to serialization failures, retries must keep the same operation ID and emit no duplicate side effects.
 
-Migration cần giữ cơ chế đó hoạt động xuyên suốt các phiên bản. Nếu writer mới dùng reservation nhưng writer cũ vẫn trừ trực tiếp, tổng hạn mức có thể bị sử dụng hai lần dù mỗi đường ghi riêng lẻ có vẻ hợp lệ.
+Migrations must keep that mechanism working across versions. If new writers use reservations while old writers deduct directly, total limits can be consumed twice even though each individual write path appears valid.
 
-## 11. An toàn vận hành: khóa, tải và quyền thực thi
+## 11. Operational safety: locks, load, and execution privileges
 
-### 11.1. Tránh để migration tạo ra chuỗi lỗi nghiệp vụ
+### 11.1. Prevent migrations from triggering cascading business failures
 
-DDL hoặc backfill giữ khóa lâu có thể làm request chờ, timeout và bị client gửi lại. Nếu cơ chế retry hoặc idempotency yếu, một vấn đề vận hành có thể biến thành giao dịch trùng.
+Long-held DDL or backfill locks cause requests to queue, time out, and be retried by clients. When retry or idempotency handling is weak, an operational issue turns into duplicate transactions.
 
-Cần đặt giới hạn chờ khóa, thời gian chạy và kích thước lô phù hợp với ngân sách vận hành. Quan sát connection pool, thời gian transaction, deadlock, hàng đợi, WAL hoặc transaction log và replication lag. Không chọn một kích thước lô cố định cho mọi môi trường; điều chỉnh theo lượng dữ liệu, kiểu cập nhật và tải thực tế.
+Set lock timeouts, statement timeouts, and batch sizes aligned with operational budgets. Monitor connection pools, transaction durations, deadlocks, queues, WAL/transaction logs, and replication lag. Never hardcode one batch size for every environment; tune for data volume, update patterns, and live load.
 
-Ví dụ PostgreSQL cho một thao tác tạo index đồng thời:
+PostgreSQL example for concurrent index creation:
 
 ```sql
--- Ví dụ chạy ngoài transaction block do công cụ migration mở sẵn.
+-- Example run outside any transaction block pre-opened by migration tooling.
 SET lock_timeout = '3s';
 SET statement_timeout = '15min';
 
@@ -338,116 +338,116 @@ CREATE UNIQUE INDEX CONCURRENTLY idempotency_scope_unique_idx
        (tenant_id, operation_type, idempotency_key);
 ```
 
-Các thời gian trên chỉ minh họa. `CREATE INDEX CONCURRENTLY` không được chạy trong transaction block và vẫn có thể chờ hoặc thất bại. Khi lỗi, cần kiểm tra trạng thái index và xử lý theo runbook trước khi chạy lại; không coi việc có tên index là bằng chứng index hợp lệ.
+These timeouts are illustrative. `CREATE INDEX CONCURRENTLY` cannot run inside a transaction block and can still wait or fail. On failure, inspect index state and follow the runbook before retrying; never treat an index name existing as proof the index is valid.
 
-Unique index trong ví dụ chỉ có ý nghĩa như mong muốn khi các trường phạm vi bắt buộc đã được kiểm soát NULL. Nếu dữ liệu trùng đang tồn tại hoặc writer còn tạo bản ghi không hợp lệ, việc tạo index có thể thất bại. Chỉ chuyển đường nghiệp vụ dựa vào index sau khi xác minh nó đã sẵn sàng và mọi writer sử dụng cùng phạm vi.
+This unique index is only as sound as NULL control on required scope columns. If duplicates exist or writers still emit invalid rows, index creation can fail. Switch business paths to rely on the index only after verifying it is ready and all writers share the same scope.
 
-### 11.2. Quản lý tiến trình và quyền migration
+### 11.2. Managing migration runs and privileges
 
-- Dùng danh tính triển khai có quyền phù hợp với thay đổi, tách khỏi tài khoản phục vụ request thông thường.
-- Ghi nhận phiên bản migration, checksum nội dung, người hoặc tiến trình thực thi và mốc bắt đầu/kết thúc.
-- Có cơ chế điều phối để hai tiến trình không chạy cùng một migration ngoài ý muốn.
-- Không sửa ngầm lịch sử migration đã áp dụng; tạo migration sửa tiếp khi cần.
-- Thiết kế cách kiểm tra và tiếp tục sau khi tiến trình dừng giữa chừng.
+- Use a deployment identity scoped to the migration, separate from normal request-serving accounts.
+- Record migration version, content checksum, executing actor/process, and start/end timestamps.
+- Coordinate execution so two processes cannot run the same migration concurrently.
+- Never silently edit applied migration history; write a new forward migration when needed.
+- Design inspection and resumption after mid-run interruption.
 
-Khóa điều phối migration chỉ ngăn các tiến trình migration chạy trùng. Nó không tự khóa các request nghiệp vụ và không thay thế giao thức bảo vệ concurrent writes.
+Migration coordination locks only prevent duplicate migration runners. They do not lock business requests or replace concurrent-write protection protocols.
 
-Không tự động chạy migration dài hoặc phá vỡ tương thích mỗi khi một replica ứng dụng khởi động. Nếu framework có cơ chế migration lúc startup, cần kiểm soát rõ ai thực thi, cách khóa và tác động tới readiness của các replica.
+Never run long or compatibility-breaking migrations automatically whenever an application replica boots. If frameworks support startup migrations, explicitly govern who executes them, locking, and impact on replica readiness.
 
-### 11.3. Đọc từ replica khi vừa chuyển dữ liệu
+### 11.3. Reading from replicas right after migrating data
 
-Replication lag có thể khiến một request thấy trạng thái cũ sau khi primary đã chuyển. Không dùng việc “chưa thấy” bản ghi trên replica làm bằng chứng đủ để thực thi thanh toán, hoàn tiền hoặc claim idempotency key.
+Replication lag can show old state on a replica after the primary migrated. Never treat "not yet visible" on a replica as sufficient permission to execute payments, refunds, or claim idempotency keys.
 
-Các quyết định nhạy cảm cần dựa vào cơ chế nhất quán đã được thiết kế, thường là transaction trên nguồn ghi có thẩm quyền. Dashboard báo backfill hoàn tất trên primary cũng chưa chứng minh mọi replica hoặc cache đã sẵn sàng cho đường đọc mới.
+Sensitive decisions must rely on designed consistency mechanisms, typically transactions on the authoritative write source. A dashboard showing backfill completion on primary also does not prove every replica or cache is ready for new read paths.
 
-## 12. Quan sát tính đúng đắn, không chỉ tình trạng dịch vụ
+## 12. Observing correctness, not just service health
 
-Theo dõi hai nhóm tín hiệu song song:
+Track two signal groups in parallel:
 
-| Nhóm | Tín hiệu tiêu biểu | Ý nghĩa |
-| --- | --- | --- |
-| Sức khỏe vận hành | Thời gian chờ khóa, latency, lỗi DB, replication lag | Migration có làm hệ thống chậm hoặc mất khả dụng không |
-| Tiến độ dữ liệu | Dòng chưa chuyển, lô thất bại, tốc độ backfill | Công việc có tiến triển và có thể hoàn thành không |
-| Tính nhất quán | Hai biểu diễn lệch nhau, thiếu tenant, khóa trùng | Giao thức chuyển đổi có giữ cùng ý nghĩa không |
-| Invariant nghiệp vụ | Hoàn tiền vượt hạn mức, chuyển trạng thái sai, tác động trùng | Có phát sinh vi phạm bảo mật logic hay không |
-| Quyết định quyền | Chênh lệch cho phép/từ chối giữa logic cũ và mới | Có mở rộng hoặc thu hẹp quyền ngoài dự kiến không |
+| Group | Typical signals | Meaning |
+|---|---|---|
+| Operational health | Lock wait time, latency, DB errors, replication lag | Is the migration slowing or breaking availability? |
+| Data progress | Unmigrated rows, failed batches, backfill throughput | Is work advancing and able to finish? |
+| Consistency | Divergent dual representations, missing tenants, duplicate keys | Is the transition protocol preserving meaning? |
+| Business invariants | Over-limit refunds, invalid state transitions, duplicate effects | Have logic security violations occurred? |
+| Authorization decisions | Allow/deny deltas between old and new logic | Did permissions expand or narrow unexpectedly? |
 
-Audit của migration nên có mã migration, mã đối tượng, lý do ánh xạ, phiên bản nguồn và kết quả xử lý. Với dữ liệu nhạy cảm, ghi định danh hoặc thông tin tối thiểu cần thiết theo chính sách thay vì đưa toàn bộ payload vào log.
+Migration audits should record migration ID, object ID, mapping reason, source version, and processing result. For sensitive data, log identifiers or minimal policy-compliant info rather than full payloads.
 
-Backfill không nên kích hoạt email phê duyệt, webhook chi tiền hoặc sự kiện “đã duyệt” chỉ vì một cột thay đổi. Nếu hệ thống có CDC hoặc trigger, cần phân biệt cập nhật kỹ thuật với chuyển trạng thái nghiệp vụ, đồng thời bảo đảm phân biệt đó không trở thành cách để request thông thường vượt kiểm soát.
+Backfills must not fire approval emails, payout webhooks, or "approved" events merely because a column changed. If the system uses CDC or triggers, distinguish technical updates from business state transitions while ensuring normal requests cannot abuse that distinction to bypass controls.
 
-## 13. Kế hoạch dừng và phục hồi
+## 13. Stop and recovery planning
 
-### 13.1. Phân biệt ba quyết định
+### 13.1. Distinguishing three decisions
 
-| Quyết định | Khi có thể phù hợp | Giới hạn cần hiểu |
-| --- | --- | --- |
-| Rollback ứng dụng | Schema còn tương thích; dữ liệu mới vẫn được bản cũ hiểu đúng | Không tự đảo dữ liệu và không thu hồi tác động bên ngoài |
-| Roll-forward | Cần sửa mapping, bổ sung constraint hoặc khắc phục tương thích | Phải biết dòng nào bị ảnh hưởng và bảo vệ invariant khi sửa |
-| Phục hồi dữ liệu | Dữ liệu bị mất hoặc hỏng ngoài khả năng sửa tại chỗ | Cần đối soát các giao dịch hợp lệ và side effect từ sau mốc phục hồi |
+| Decision | When appropriate | Limitations to understand |
+|---|---|---|
+| Application rollback | Schema remains compatible; new data is still understood accurately by old build | Does not reverse data or revoke external effects |
+| Roll-forward | Need to fix mappings, add constraints, or resolve compatibility | Must know affected rows and preserve invariants during fixes |
+| Data recovery | Data lost or corrupted beyond in-place repair | Must reconcile valid transactions and side effects after recovery point |
 
-Down migration kiểu xóa cột mới không phải phương án phục hồi đầy đủ. Sau khi contract, bản ứng dụng cũ có thể không còn chạy được. Sau khi đã gửi tiền, khôi phục một backup DB cũng không làm nhà cung cấp tự thu hồi số tiền đó.
+Down migrations that drop new columns are not complete recovery plans. Post-contract, old application builds may fail to start. Once money is disbursed, restoring a DB backup does not make the provider claw back those funds.
 
-### 13.2. Runbook tối thiểu khi invariant bị vi phạm
+### 13.2. Minimal runbook when an invariant is violated
 
-1. Dừng backfill hoặc DDL đang gây ảnh hưởng bằng cách được chuẩn bị; xác định transaction đã commit hay chưa.
-2. Chặn có mục tiêu tác động nhạy cảm bị ảnh hưởng, như thực thi hoàn tiền, trong khi giữ các chức năng an toàn nếu có thể.
-3. Giữ audit, bản ghi idempotency và bằng chứng từ nhà cung cấp để tránh mất khả năng đối soát.
-4. Xác định phạm vi đối tượng, tenant, phiên bản ứng dụng và khoảng thời gian có rủi ro.
-5. Chọn rollback ứng dụng, roll-forward hoặc phục hồi dữ liệu theo trạng thái tương thích thực tế.
-6. Đối soát với hệ thống bên ngoài và sửa dữ liệu bằng thao tác có dấu vết.
-7. Chỉ mở lại tác động khi các invariant và cơ chế chống trùng đã được xác nhận.
+1. Stop the offending backfill or DDL via prepared controls; check which transactions committed.
+2. Target-block affected sensitive effects, such as refund execution, while keeping safe functionality if possible.
+3. Preserve audits, idempotency records, and provider evidence to avoid losing reconciliation capability.
+4. Identify affected objects, tenants, app versions, and risk window.
+5. Choose application rollback, roll-forward, or data recovery based on actual compatibility state.
+6. Reconcile with external systems and fix data via audited operations.
+7. Reopen effects only after invariants and deduplication controls are verified.
 
-Kế hoạch backup cần được kiểm chứng bằng khả năng phục hồi trong môi trường phù hợp. Có file backup hoặc thông báo sao lưu thành công chưa chứng minh rằng dữ liệu và lịch sử giao dịch có thể được khôi phục đúng theo mục tiêu vận hành.
+Backup plans must be tested via real restores in an appropriate environment. Having backup files or success notifications does not prove data and transaction history can be restored within operational targets.
 
-## 14. Kiểm thử các khoảng chuyển tiếp và hành vi lạm dụng
+## 14. Testing transition intervals and abuse behaviors
 
-Đây là các tình huống cần thiết kế cho migration; không chỉ kiểm tra trạng thái cuối cùng của schema. Dùng dữ liệu thử phù hợp, có dòng lịch sử bất thường và tải đồng thời đại diện cho môi trường vận hành.
+These scenarios are test designs for migrations—not just checking final schema state. Use realistic test data containing anomalous legacy rows and concurrent load representative of production.
 
-| Tình huống | Hành động mô phỏng | Kết quả bắt buộc |
-| --- | --- | --- |
-| Dữ liệu chưa có tenant | Truy cập bằng tài khoản tenant khác | Không đọc được dữ liệu và không thực thi được thao tác |
-| Boolean phê duyệt thiếu bằng chứng | Chạy ánh xạ rồi gửi yêu cầu thực thi | Không được tự nâng thành trạng thái có thể chi tiền |
-| Hai phiên bản ứng dụng cùng tồn tại | Gửi retry cùng khóa tới hai phiên bản | Chỉ một tác động; retry nhận kết quả nhất quán |
-| Backfill dùng ảnh chụp cũ | Ứng dụng sửa dòng trước khi worker ghi | Worker không ghi đè thay đổi mới; có xử lý xung đột |
-| Thay quyền giữa chừng | Thu hồi quyền trước một bước phê duyệt mới | Bước mới tuân thủ quyền hiện tại và chính sách đã định |
-| Lỗi giữa lô | Dừng tiến trình sau một số transaction đã commit | Chạy lại không làm sai mapping hoặc phát sinh side effect trùng |
-| Giá trị tiền khó chuyển | Dữ liệu sát giới hạn, nhiều tiền tệ, phần lẻ đặc biệt | Không overflow hay làm tròn ngoài quy tắc đã chấp nhận |
-| Thông điệp cũ được replay | Consumer nhận lại sự kiện sau chuyển kho khóa | Không thực thi lại giao dịch đã hoàn thành |
-| Primary đã ghi, replica chậm | Retry trong thời gian replica chưa bắt kịp | Không lấy việc thiếu dữ liệu trên replica làm quyền thực thi mới |
-| Rollback trước contract | Chạy bản ứng dụng đã chọn để phục hồi | Hiểu được dữ liệu đã chuyển và không mở quyền ngoài ý muốn |
-| Writer cũ sau khi siết constraint | Thử đường ghi còn phụ thuộc cấu trúc cũ | Bị ngăn triển khai hoặc được xử lý tương thích có chủ đích |
-| Unique index tạo thất bại | Dữ liệu trùng hoặc tiến trình bị ngắt | Không chuyển sang giả định rằng uniqueness đã được bảo vệ |
+| Scenario | Simulated action | Required outcome |
+|---|---|---|
+| Data missing tenant | Access via another tenant's account | Cannot read data and cannot execute operation |
+| Boolean approval lacking evidence | Run mapping then submit execution request | Must not auto-promote to a payout-eligible state |
+| Two app versions coexisting | Retry same key against both versions | At most one effect; retries return consistent outcome |
+| Backfill uses stale snapshot | Application modifies row before worker writes | Worker does not overwrite newer change; conflict handled |
+| Mid-flight permission change | Revoke permission before a new approval step | New step obeys current permissions and defined policy |
+| Mid-batch failure | Halt process after some transactions commit | Rerun produces no wrong mappings or duplicate side effects |
+| Tricky monetary values | Boundary amounts, multiple currencies, odd fractions | No overflow or rounding outside accepted rules |
+| Old message replayed | Consumer receives event after key store switch | Does not re-execute already-completed transaction |
+| Primary wrote, replica lagging | Retry while replica lags behind | Missing row on replica never grants new execution permission |
+| Rollback before contract | Run chosen recovery application build | Understands migrated data and opens no unintended permissions |
+| Old writer after tightening constraints | Attempt write path depending on old structure | Blocked from deployment or handled compatibly by design |
+| Unique index creation fails | Duplicate rows or interrupted run | Never proceed assuming uniqueness is enforced |
 
-Cần phân biệt giữ hiệu lực của một phê duyệt cũ và quyền tạo một phê duyệt mới. Việc thu hồi quyền có làm mất hiệu lực phê duyệt trước đó hay không là chính sách nghiệp vụ cần được xác định; migration không được tự đặt ra chính sách mới bằng cách xóa hoặc viết lại lịch sử.
+Distinguish preserving validity of an existing approval from permission to create a new approval. Whether revoking permissions invalidates prior approvals is a business policy that must be defined; migrations must not invent new policy by deleting or rewriting history.
 
-Với các transaction bảo vệ hạn mức, kiểm thử phải chạy nhiều request đồng thời trên cùng đối tượng giới hạn. Kiểm thử tuần tự không thể hiện được race làm cả hai request cùng sử dụng một phần ngân sách.
+For limit-protecting transactions, tests must run concurrent requests against the same constrained object. Sequential tests do not reveal races letting both requests spend the same budget slice.
 
-## 15. Ví dụ trình tự triển khai một thay đổi phê duyệt
+## 15. Example rollout sequence for an approval change
 
-Một kế hoạch cụ thể cho hệ thống hoàn tiền có thể gồm:
+A concrete plan for a refund system might include:
 
-1. **Chuẩn bị:** thống nhất invariant, quy tắc ánh xạ, trạng thái cách ly, nguồn tenant, phạm vi khóa chống trùng và tiêu chí dừng.
-2. **Expand:** thêm cấu trúc mới; đánh giá khóa và tải; giữ schema phục vụ được ứng dụng hiện tại.
-3. **Nâng cấp writer:** triển khai phiên bản chuyển tiếp đến API, worker, job và consumer; xác minh mọi đường ghi duy trì dữ liệu cần thiết.
-4. **Backfill:** chạy theo lô, xử lý xung đột, ghi nguồn ánh xạ; không phát sinh lệnh thanh toán hoặc phê duyệt giả.
-5. **Đối chiếu:** kiểm tra thiếu tenant, trạng thái không có bằng chứng, số tiền và khóa trùng; chạy shadow cho quyết định đọc có thể so sánh an toàn.
-6. **Chuyển đọc:** mở từng phạm vi phù hợp, theo dõi cả lỗi vận hành và vi phạm invariant; giữ khả năng chuyển lại nếu dữ liệu còn tương thích.
-7. **Siết ràng buộc:** validate constraint, chặn giá trị thiếu và xác minh cơ chế uniqueness đã hoạt động; chỉ thực hiện khi writer tương thích.
-8. **Kết thúc phụ thuộc cũ:** xử lý tác vụ chờ, thông điệp replay và phương án rollback; xác nhận không còn thành phần dùng cấu trúc cũ.
-9. **Contract:** xóa phần cũ trong một thay đổi riêng có điều kiện rõ ràng; tiếp tục giữ lịch sử và khóa chống trùng theo chính sách.
+1. **Prepare:** agree on invariants, mapping rules, quarantine state, tenant provenance, dedup key scope, and stop criteria.
+2. **Expand:** add new structures; assess locks and load; keep schema serving current application.
+3. **Upgrade writers:** deploy transitional version to APIs, workers, jobs, and consumers; verify all write paths maintain required data.
+4. **Backfill:** run in batches, handle conflicts, record mapping provenance; emit zero fake payments or approvals.
+5. **Reconcile:** check missing tenants, un-evidenced states, amounts, and duplicate keys; run shadow for safely comparable read decisions.
+6. **Switch reads:** roll out per scope, monitor operational errors and invariant violations; preserve rollback capability while data remains compatible.
+7. **Tighten constraints:** validate constraints, forbid missing values, and verify uniqueness is active; do this only when writers comply.
+8. **Retire old dependencies:** resolve pending tasks, replays, and rollback window; confirm no component relies on old structures.
+9. **Contract:** drop old parts in a separate change with explicit criteria; retain history and dedup keys per policy.
 
-Nếu không thể xây dựng giai đoạn tương thích an toàn, một khoảng dừng ghi có kiểm soát có thể là lựa chọn phù hợp. Khi đó phải chặn đầy đủ API, worker, job và consumer liên quan, xử lý transaction đang chạy, rồi xác minh trước khi mở lại. Chỉ ẩn nút trên giao diện không tạo ra khoảng dừng ghi đáng tin cậy.
+If no safe compatibility phase can be built, a controlled write pause may be appropriate. That requires blocking all related APIs, workers, jobs, and consumers, draining in-flight transactions, and verifying before reopening. Simply hiding a UI button does not create a reliable write pause.
 
-## 16. Những sai lầm cần nhận diện
+## 16. Mistakes to watch for
 
-- **Gán mặc định có quyền:** dùng `APPROVED`, tenant chung hoặc vai trò quản trị để lấp dữ liệu thiếu.
-- **Xem NULL là ngoại lệ cho phép:** bỏ điều kiện quyền hoặc điều kiện trạng thái khi backfill chưa xong.
-- **Chỉ kiểm kê API:** bỏ sót job định kỳ, consumer và công cụ vận hành vẫn ghi theo schema cũ.
-- **Tin backfill một lượt:** không phát hiện dữ liệu bị writer cũ làm lệch sau khi đã chuyển.
-- **Tách kho chống trùng quá sớm:** mỗi phiên bản claim một nơi và cùng gây tác động.
-- **Sửa lịch sử để đẹp dữ liệu:** tạo bằng chứng phê duyệt giả hoặc xóa khóa chứa dấu vết giao dịch.
-- **Dùng dashboard xanh làm bằng chứng:** chỉ nhìn HTTP success và bỏ qua chi tiền trùng, sai tenant hoặc chênh lệch giá.
-- **Coi rollback là xóa cột:** không tính đến dữ liệu mới, thông điệp chờ và tác động ở hệ thống bên ngoài.
+- **Defaulting to authorized:** filling missing rows with `APPROVED`, a shared tenant, or an admin role.
+- **Treating NULL as an allowed exception:** skipping permission or state checks before backfill finishes.
+- **Inventorying only APIs:** missing cron jobs, consumers, and ops tools still writing to the old schema.
+- **Trusting a single-pass backfill:** failing to catch data skewed afterward by old writers.
+- **Splitting dedup stores prematurely:** each version claims in a different place and both cause effects.
+- **Rewriting history to look clean:** fabricating approval evidence or deleting key trails of transactions.
+- **Using green dashboards as proof:** watching only HTTP success while missing duplicate payouts, cross-tenant leaks, or price drift.
+- **Equating rollback with dropping columns:** ignoring new data, queued messages, and external system effects.
 
-Database migration safety trong bảo mật logic nghiệp vụ đòi hỏi chứng minh rằng mỗi giai đoạn triển khai đều giữ được quyền, trạng thái hợp lệ, giới hạn tài nguyên và tính chống trùng. Schema cuối cùng đúng chỉ là một phần của yêu cầu; đường đi từ dữ liệu cũ sang dữ liệu mới cũng phải bảo vệ được các quy tắc đó.
+Database migration safety in business logic security requires proving that every deployment stage preserves authorization, valid states, resource limits, and deduplication. A correct final schema is only half the requirement; the path from old data to new data must also enforce those rules.

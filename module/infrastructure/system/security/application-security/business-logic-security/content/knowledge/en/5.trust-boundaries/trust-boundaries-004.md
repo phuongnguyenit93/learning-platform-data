@@ -1,107 +1,107 @@
-# Tenant to tenant boundary — Ranh giới tin cậy giữa các tenant
+# Tenant to tenant boundary
 
-## 1. Một request hợp lệ vẫn có thể đi sai tổ chức
+## 1. A valid request can still hit the wrong organization
 
-Trong chương **Trust Boundaries** của module **Business Logic Security** (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), ranh giới giữa các tenant xác định dữ liệu, quyền và tác động nghiệp vụ của tổ chức nào được phép liên quan tới một request.
+In the **Trust Boundaries** chapter of the **Business Logic Security** (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`) module, the boundary between tenants defines which organization's data, permissions, and business effects may be involved in a request.
 
-**Tenant** là một phạm vi nghiệp vụ mà hệ thống quản lý tách biệt, chẳng hạn một công ty, cửa hàng hoặc tổ chức khách hàng. Một người dùng có thể là thành viên của nhiều tenant; một tenant có thể có nhiều người dùng và dịch vụ thực hiện công việc.
+A **tenant** is a business scope managed separately by the system, such as a company, store, or customer organization. A user can belong to multiple tenants; a tenant can have multiple users and services performing work.
 
-Giả sử người dùng thuộc tenant A gọi:
+Suppose a user belonging to tenant A calls:
 
 ```text
 POST /orders/order-of-tenant-B/approve
 ```
 
-Request có thể có token hợp lệ, JSON đúng cấu trúc và người dùng có vai trò approver ở tenant A. Nếu ứng dụng tải đơn chỉ bằng `orderId` rồi kiểm tra một role chung, người đó có thể duyệt đơn tenant B.
+The request may carry a valid token, well-formed JSON, and the user holds the approver role in tenant A. If the application loads the order solely by `orderId` and checks a generic role, that user could approve tenant B's order.
 
-Không cần khai thác cú pháp SQL hoặc đánh cắp tài khoản tenant B. Lỗi nằm ở việc một quyền hợp lệ trong phạm vi A bị sử dụng trong phạm vi B.
+No SQL syntax exploit or stolen tenant B account is needed. The flaw lies in a valid permission in scope A being exercised in scope B.
 
-Mục tiêu cần bảo vệ là:
+The objective to protect is:
 
-> Mỗi thao tác phải sử dụng danh tính, quyền, dữ liệu và tài nguyên thuộc đúng tenant đã được phép; mọi sự liên kết giữa các đối tượng phải giữ đúng phạm vi, trừ những luồng chia sẻ hoặc quản trị liên tenant được định nghĩa riêng.
+> Every operation must use identity, permissions, data, and resources belonging to the exact permitted tenant; all linkages between objects must preserve that scope, except for separately defined cross-tenant sharing or administration flows.
 
-Ranh giới này áp dụng cho cả **đọc**, **ghi**, **tính toán**, **trả kết quả** và **tác động bên ngoài**.
+This boundary applies to **reads**, **writes**, **calculations**, **returned results**, and **external effects**.
 
-## 2. Ranh giới tenant là một bảo đảm nghiệp vụ
+## 2. Tenant boundary is a business guarantee
 
-### 2.1. Không đồng nhất tenant với tài khoản người dùng
+### 2.1. Do not equate tenant with user account
 
-Một người có thể có:
+One person may hold:
 
 ```text
-Tại tenant A:
+In tenant A:
     role = APPROVER
-    scope = chi nhánh X
+    scope = branch X
 
-Tại tenant B:
+In tenant B:
     role = VIEWER
-    scope = bộ phận Y
+    scope = department Y
 ```
 
-Việc người đó được phép chọn tenant B không làm quyền approver của tenant A đi theo.
+Being allowed to select tenant B does not carry tenant A's approver permission along with it.
 
-Cần phân biệt:
+Distinguish between:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| Principal | Danh tính đã được xác thực |
-| Membership | Quan hệ thành viên với một tenant |
-| Active tenant | Tenant mà request hoặc command đang hoạt động trong phạm vi |
-| Permission trong tenant | Hành động được phép trong phạm vi đó |
-| Quyền trên đối tượng | Khả năng thực hiện hành động trên tài nguyên cụ thể |
-| Chủ sở hữu tenant của tài nguyên | Phạm vi nghiệp vụ thực sự của dữ liệu |
+| Principal | Authenticated identity |
+| Membership | Membership relationship with a tenant |
+| Active tenant | Tenant within whose scope the request or command is operating |
+| Permission in tenant | Action permitted within that scope |
+| Object-level permission | Ability to perform an action on a specific resource |
+| Owning tenant of resource | True business scope of the data |
 
-Một token hoặc phiên đăng nhập có thể chứng minh danh tính. Quyền chọn tenant và quyền trên tài nguyên vẫn cần được kiểm tra theo hợp đồng phân quyền.
+A token or login session can prove identity. Tenant selection rights and resource permissions still must be checked per the authorization contract.
 
-### 2.2. Dùng chung hạ tầng không đồng nghĩa dùng chung quyền
+### 2.2. Shared infrastructure does not mean shared permissions
 
-Nhiều tenant có thể dùng chung ứng dụng, database, cache, hàng đợi hoặc kho đối tượng. Tách dữ liệu logic cần được duy trì ở mọi đường truy cập liên quan.
+Multiple tenants may share applications, databases, caches, queues, or object stores. Logical data isolation must be maintained across all relevant access paths.
 
-Ngược lại, dùng database riêng cho mỗi tenant cũng chưa giải quyết toàn bộ vấn đề. Một bộ định tuyến chọn nhầm database, một connection dùng lại sai ngữ cảnh hoặc một job gửi kết quả sai người vẫn có thể vượt ranh giới.
+Conversely, using a separate database per tenant does not solve the entire problem. A router picking the wrong database, a reused connection with stale context, or a job sending results to the wrong recipient can still cross the boundary.
 
-Cách bố trí vật lý ảnh hưởng cơ chế thực thi, nhưng không thay thế mô hình quyền và ánh xạ tài nguyên.
+Physical layout affects enforcement mechanisms, but does not replace permission models and resource mapping.
 
-### 2.3. Phạm vi cần được bảo vệ bao gồm gì?
+### 2.3. What scopes need protection?
 
-| Loại tài sản | Ví dụ vượt ranh giới |
+| Asset category | Boundary violation example |
 | --- | --- |
-| Dữ liệu đọc | Hiển thị đơn, số dư hoặc hồ sơ tenant khác |
-| Trạng thái nghiệp vụ | Duyệt, hủy hoặc xác nhận đơn ngoài quyền |
-| Quyền và thành viên | Gán role hoặc mời người vào tenant khác |
-| Giá và chính sách | Áp dụng bảng giá hoặc hạn mức của tenant khác |
-| Tài nguyên tệp | Tải file đính kèm, báo cáo hoặc hóa đơn tenant khác |
-| Dữ liệu suy ra | Tổng doanh thu, số lượng đơn, gợi ý tìm kiếm chứa dữ liệu chéo |
-| Tác động ngoài hệ thống | Gửi email, webhook, hoàn tiền hoặc giữ chỗ theo cấu hình sai tenant |
-| Bằng chứng | Gắn phê duyệt hoặc kết quả thanh toán tenant A vào đối tượng tenant B |
+| Read data | Displaying orders, balances, or profiles of another tenant |
+| Business state | Approving, cancelling, or confirming out-of-scope orders |
+| Permissions and membership | Assigning roles or inviting users into another tenant |
+| Pricing and policies | Applying price lists or limits of another tenant |
+| File resources | Downloading attachments, reports, or invoices of another tenant |
+| Inferred data | Total revenue, order counts, search suggestions containing cross-tenant data |
+| External effects | Sending emails, webhooks, refunds, or reservations under the wrong tenant config |
+| Evidence | Attaching tenant A's approval or payment outcome to tenant B's object |
 
-Ngay cả khi response không trả dữ liệu nhạy cảm, một tác động sai phạm vi vẫn là vi phạm.
+Even when the response returns no sensitive data, an out-of-scope effect is still a violation.
 
-## 3. Phát biểu các bất biến về tenant
+## 3. Stating tenant invariants
 
-Gọi `T` là tenant hoạt động đã được kiểm tra quyền cho một command.
+Let `T` be the active tenant authorized for a command.
 
-### 3.1. Bất biến về danh tính và quyền
+### 3.1. Identity and permission invariant
 
 ```text
-Command được chấp nhận
-⇒ principal được phép hoạt động trong T
-   ∧ permission được đánh giá trong T
-   ∧ principal được phép thực hiện action trên resource cụ thể
+Command accepted
+⇒ principal is permitted to operate in T
+   ∧ permission is evaluated in T
+   ∧ principal is permitted to perform action on the specific resource
 ```
 
-Có membership là điều kiện cần trong nhiều mô hình, nhưng không đủ cho mọi hành động.
+Membership is a necessary condition in many models, yet insufficient for every action.
 
-### 3.2. Bất biến về đối tượng gốc
+### 3.2. Root object invariant
 
 ```text
 resource.tenantId = T
 ```
 
-Cần kiểm tra trên đối tượng từ nguồn có thẩm quyền. Một `tenantId` trong body không thể tự xác nhận rằng đối tượng thuộc tenant đó.
+Check against the object from an authoritative source. A `tenantId` in the body cannot verify that the object belongs to that tenant.
 
-### 3.3. Bất biến về các đối tượng liên kết
+### 3.3. Linked objects invariant
 
-Với một luồng không cho phép liên kết chéo tenant:
+For a flow that disallows cross-tenant linking:
 
 ```text
 order.tenantId
@@ -111,97 +111,97 @@ order.tenantId
 = T
 ```
 
-Chỉ kiểm tra tenant của đơn rồi lấy payment hoặc file bằng ID không có scope vẫn có thể để lộ một cửa khác.
+Checking only the order's tenant and then fetching payments or files by an unscoped ID can still leave another door open.
 
-Không phải mọi dữ liệu trong hệ thống đều thuộc tenant. Một danh mục công khai dùng chung có thể là dữ liệu toàn cục. Cần phân loại rõ dữ liệu toàn cục và dữ liệu của tenant, tránh dùng lý do “dữ liệu dùng chung” để bỏ qua scope một cách tùy tiện.
+Not all data in a system belongs to a tenant. A shared public catalog might be global data. Clearly classify global data versus tenant data, avoiding arbitrarily skipping scope under the excuse of "shared data."
 
-### 3.4. Bất biến về kết quả và tác động
+### 3.4. Result and effect invariant
 
 ```text
-Kết quả trả về, cache, file xuất,
-message, notification và webhook
-phải gắn với đúng T và người nhận được phép.
+Returned results, caches, exported files,
+messages, notifications, and webhooks
+must be bound to the exact T and permitted recipients.
 ```
 
-Một truy vấn đúng có thể bị làm sai ở bước cuối nếu kết quả được cache hoặc gửi theo một khóa không chứa tenant.
+A correct query can be undermined at the last step if results are cached or sent under a key omitting tenant.
 
-### 3.5. Bất biến về các luồng có chia sẻ
+### 3.5. Shared-flow invariant
 
-Nếu nghiệp vụ thật sự cho phép hai tenant trao đổi dữ liệu, cần một quan hệ chia sẻ hoặc ủy quyền rõ ràng:
+If the business genuinely allows two tenants to exchange data, an explicit sharing or delegation relationship is required:
 
 ```text
 sourceTenant
 targetTenant
-resource hoặc tập dữ liệu được chia sẻ
-action được phép
-điều kiện và thời hạn
-nguồn thẩm quyền
+shared resource or dataset
+permitted actions
+conditions and expiration
+authoritative source
 ```
 
-“Có thể dùng ID của nhau” không phải một mô hình chia sẻ. Ngoại lệ cần có điều kiện riêng và không làm các endpoint thông thường mất ranh giới.
+"Able to use each other's IDs" is not a sharing model. Exceptions require their own conditions and must not strip normal endpoints of their boundaries.
 
-## 4. Xác định tenant từ nguồn nào?
+## 4. From which source is tenant determined?
 
-### 4.1. Phân biệt lựa chọn phạm vi và bằng chứng được phép
+### 4.1. Distinguish scope preference from permitted evidence
 
-Tenant có thể xuất hiện trong URL, subdomain, header hoặc một lựa chọn trên giao diện. Các giá trị đó có thể chỉ là **yêu cầu chọn phạm vi**.
+Tenant may appear in a URL, subdomain, header, or UI selection. Those values may only be a **scope selection request**.
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```text
-1. Xác thực principal.
-2. Đọc tenant mà request muốn chọn.
-3. Kiểm tra principal được phép hoạt động trong tenant đó.
-4. Xây dựng ngữ cảnh tenant tin cậy.
-5. Tải đối tượng và kiểm tra quyền hành động trong ngữ cảnh này.
+1. Authenticate principal.
+2. Read the tenant the request wants to select.
+3. Verify principal is allowed to operate in that tenant.
+4. Construct trusted tenant context.
+5. Load object and check action permission in this context.
 ```
 
-Không bỏ bước 3 chỉ vì header tên là `X-Tenant-Id`, hoặc vì giao diện chỉ hiển thị một danh sách tenant hợp lệ.
+Do not skip step 3 just because the header is named `X-Tenant-Id`, or because the UI only shows a list of valid tenants.
 
-### 4.2. Claim trong token cũng cần đúng ngữ nghĩa
+### 4.2. Token claims also need the right semantics
 
-Nếu tenant là claim trong một token được chấp nhận, hệ thống vẫn cần biết claim đó khẳng định điều gì:
+If tenant is a claim inside an accepted token, the system still needs to know what that claim asserts:
 
-- Token có bị ràng buộc vào một tenant duy nhất không?
-- Claim thể hiện tenant hiện hành hay chỉ một danh sách membership?
-- Token dành cho dịch vụ nhận nào?
-- Quyền đã thay đổi hoặc bị thu hồi được phản ánh theo chính sách nào?
+- Is the token bound to a single tenant?
+- Does the claim represent the active tenant or merely a membership list?
+- Which receiving service is the token intended for?
+- Under what policy are changed or revoked permissions reflected?
 
-Một token hợp lệ cho dịch vụ khác hoặc một claim không được thiết kế để cấp quyền không nên bị diễn giải thành quyền toàn bộ trên tenant.
+A token valid for another service or a claim not designed to grant authority must not be interpreted as full rights across a tenant.
 
-### 4.3. Nếu có nhiều nguồn tenant, phải kiểm tra sự nhất quán
+### 4.3. If multiple tenant sources exist, check consistency
 
-Ví dụ:
+For example:
 
 ```text
-URL chọn tenant A.
-Token hoặc context chỉ cho tenant A.
-Body lại gửi tenantId = B.
+URL selects tenant A.
+Token or context only allows tenant A.
+Body sends tenantId = B.
 ```
 
-Máy chủ không được tùy tiện dùng URL để authorization nhưng dùng body để ghi dữ liệu.
+The server must not arbitrarily use the URL for authorization while using the body for writing data.
 
-Có thể không nhận tenant trong body của một số command, hoặc yêu cầu nó khớp ngữ cảnh nếu hợp đồng cần trường đó. Trong mọi trường hợp, phải có một nguồn có thẩm quyền và một quy tắc xử lý mâu thuẫn.
+It can omit tenant from the body of some commands, or require it to match context if the contract requires the field. In all cases, there must be one authoritative source and one conflict-handling rule.
 
-Không tự chuyển sang tenant mặc định khi thiếu scope trong một thao tác cần tenant. Một mặc định thuận tiện có thể biến lỗi ngữ cảnh thành thao tác trên nhầm tổ chức.
+Do not fall back to a default tenant when scope is missing in a tenant-requiring operation. A convenient default can turn a context error into an operation on the wrong organization.
 
-### 4.4. Gateway không làm header bên ngoài trở thành đáng tin một cách tự động
+### 4.4. A gateway does not make external headers automatically trustworthy
 
-Nếu một tầng trung gian tạo header nội bộ, cần bảo đảm đường vào và cơ chế xác thực nội bộ ngăn client tự giả header đó hoặc đi vòng tới backend.
+If an intermediary generates internal headers, ingress paths and internal authentication must prevent clients from spoofing those headers or bypassing directly to the backend.
 
-Dịch vụ nhận vẫn cần xác thực nguồn ngữ cảnh và diễn giải đúng scope. Chỉ đặt tên header là “internal” không tạo ra ranh giới tin cậy.
+The receiving service still needs to authenticate the context source and interpret scope correctly. Simply naming a header "internal" does not create a trust boundary.
 
-## 5. Phân quyền trong tenant phải đi cùng quyền trên đối tượng
+## 5. In-tenant authorization must go with object-level authorization
 
-Ví dụ sau chưa đủ:
+The following example is insufficient:
 
 ```text
-actor có role APPROVER
+actor has role APPROVER
 → loadOrder(orderId)
 → approve()
 ```
 
-Một luồng rõ hơn:
+A clearer flow:
 
 ```text
 context = authenticateAndAuthorizeTenantSelection(request)
@@ -219,31 +219,31 @@ order.approve(expectedContentRevision)
 saveWithinConsistencyBoundary(order)
 ```
 
-Điều kiện còn có thể gồm chi nhánh, người tạo, hạn mức, trạng thái và phiên bản nội dung.
+Conditions may also include branch, creator, limits, state, and content revision.
 
-Khi tạo mới, tenant của bản ghi phải đến từ ngữ cảnh đã được kiểm tra hoặc từ một quy trình đặc biệt có thẩm quyền. Người gọi không được chỉ định tenant khác để “nhờ” backend ghi hộ.
+When creating new records, the record's tenant must come from the verified context or from an authoritative special workflow. Callers must not specify another tenant to "have" the backend write on someone else's behalf.
 
-Với thao tác theo lô, cần xác định toàn bộ ID có nằm trong scope không. Chính sách có thể từ chối cả lô hoặc xử lý từng phần được cho phép, nhưng kết quả không được tiết lộ thông tin về các đối tượng ngoài quyền.
+For batch operations, determine whether all IDs lie within scope. Policy may reject the whole batch or process permitted items, provided results do not disclose information about unauthorized objects.
 
-Đối với cập nhật và xóa, điều kiện tenant phải nằm trong câu lệnh tác động hoặc cơ chế bảo vệ tương đương, không chỉ ở một lần đọc không được bảo vệ trước đó.
+For updates and deletes, the tenant condition must be in the mutating statement or equivalent guard, not solely in an unprotected prior read.
 
-## 6. Mô hình dữ liệu phải giữ được phạm vi liên kết
+## 6. Data models must preserve linkage scope
 
-### 6.1. Khóa có tenant giúp biểu đạt danh tính đầy đủ
+### 6.1. Tenant-keyed identifiers express full identity
 
-Giả sử mã đơn chỉ duy nhất trong từng tenant. Cùng `order-100` có thể tồn tại ở A và B.
+Suppose order IDs are unique only within each tenant. The same `order-100` can exist in A and B.
 
-Khi đó, danh tính đầy đủ là:
+Then the full identity is:
 
 ```text
 (tenantId, orderId)
 ```
 
-Ngay cả khi dùng ID duy nhất toàn cục, nó vẫn không thay thế authorization. Một ID khó đoán giảm khả năng đoán ngẫu nhiên, nhưng người dùng có thể biết ID qua log, liên kết, tài liệu hoặc các luồng được phép khác.
+Even when using globally unique IDs, they still do not replace authorization. An unpredictable ID reduces random guessing, yet users can learn IDs via logs, links, documents, or other authorized flows.
 
-### 6.2. Dùng khóa ngoại ghép để bảo vệ quan hệ cùng tenant
+### 6.2. Use composite foreign keys to protect same-tenant relationships
 
-Ví dụ dưới dùng ba bảng đều chứa dữ liệu thuộc tenant:
+The example below uses three tables all holding tenant-owned data:
 
 ```sql
 CREATE TABLE tenant_product (
@@ -279,13 +279,13 @@ CREATE TABLE order_line (
 );
 ```
 
-Khóa ngoại ghép ngăn một dòng thuộc tenant A tham chiếu tới một đơn hoặc sản phẩm chỉ tồn tại ở tenant B.
+Composite foreign keys prevent a line belonging to tenant A from referencing an order or product that exists only in tenant B.
 
-Tuy nhiên, constraint không xác định người gọi có quyền thao tác trên tenant nào. Nếu ứng dụng gán sai tenant cho toàn bộ bản ghi, dữ liệu vẫn có thể thỏa khóa ngoại mà request lại trái quyền. Authorization ở tầng ứng dụng vẫn cần thiết.
+However, constraints do not determine which tenant the caller is allowed to act on. If the application assigns the wrong tenant to the entire record, the data can satisfy foreign keys while the request is still unauthorized. Application-layer authorization remains necessary.
 
-### 6.3. JOIN phải giữ tenant ở từng quan hệ
+### 6.3. JOINs must preserve tenant across every relation
 
-Một truy vấn dễ gây trộn:
+An error-prone query:
 
 ```sql
 SELECT o.order_id, l.line_id, l.quantity
@@ -296,9 +296,9 @@ WHERE o.tenant_id = :tenant_id
   AND o.order_id = :order_id;
 ```
 
-Nếu A và B cùng có `order-100`, điều kiện JOIN không phân biệt dòng hàng của hai tenant. Các bản ghi có thể hoàn toàn hợp lệ theo constraint của từng tenant, nhưng truy vấn vẫn ghép sai.
+If both A and B have `order-100`, the JOIN condition does not distinguish line items of the two tenants. Records may completely satisfy each tenant's constraints, yet the query still mixes them.
 
-Cần giữ cả phạm vi trong quan hệ:
+Scope must be maintained across relationships:
 
 ```sql
 SELECT o.order_id, l.line_id, l.quantity, p.name
@@ -313,11 +313,11 @@ WHERE o.tenant_id = :tenant_id
   AND o.order_id = :order_id;
 ```
 
-Nguyên tắc này áp dụng cho JOIN, subquery, kiểm tra tồn tại, truy vấn tổng hợp và điều kiện cập nhật.
+This principle applies to JOINs, subqueries, existence checks, aggregate queries, and update conditions.
 
-### 6.4. Ghi dữ liệu cũng cần scope
+### 6.4. Writes also require scope
 
-Một phần lệnh xác nhận có thể là:
+Part of a confirmation command might be:
 
 ```sql
 UPDATE purchase_order
@@ -329,26 +329,26 @@ WHERE tenant_id = :tenant_id
   AND status = 'APPROVED';
 ```
 
-Ứng dụng phải kiểm tra số dòng bị tác động và bổ sung các điều kiện nghiệp vụ cần thiết, chẳng hạn phê duyệt đúng contentRevision. Mẫu SQL chỉ minh họa scope, trạng thái nguồn và version.
+The application must check affected row count and add necessary business conditions, such as approving the exact contentRevision. The SQL sample illustrates only scope, source state, and version.
 
-Không được bỏ tenant khỏi update chỉ vì một truy vấn trước đó đã đọc đúng đơn. Cơ chế cần giữ đúng quan hệ từ authorization tới dữ liệu thực sự bị tác động.
+Do not omit tenant from updates merely because an earlier query read the right order. Mechanisms must preserve the link from authorization to the data actually modified.
 
-### 6.5. Phòng vệ ở cơ sở dữ liệu
+### 6.5. Database-level defenses
 
-Tùy hệ quản trị và cách triển khai, có thể có:
+Depending on the DBMS and deployment, options include:
 
-- Quyền theo schema hoặc database.
-- Chính sách ở cấp hàng, thường gọi là row-level security.
-- Role thực thi bị giới hạn.
-- Constraint và khóa ngoại có scope tenant.
+- Schema- or database-level permissions.
+- Row-level policies, commonly called row-level security.
+- Restricted runtime roles.
+- Tenant-scoped constraints and foreign keys.
 
-Những cơ chế này bổ sung cho ứng dụng, nhưng phải kiểm tra đúng role thực tế mà ứng dụng sử dụng. Một role có quyền bỏ qua chính sách hoặc tài khoản quản trị rộng có thể làm kiểm thử bằng một role hạn chế trở nên không đại diện.
+These complement the application, yet must be tested under the exact runtime role the application uses. A policy-bypassing role or broad administrative account can make testing with a restricted role unrepresentative.
 
-Ngữ cảnh tenant mà database sử dụng cũng phải đến từ một nguồn đã được kiểm tra quyền. Một chính sách đọc biến phiên không tự ngăn ứng dụng đặt biến phiên thành tenant bất kỳ.
+The tenant context used by the database must also come from an authorized source. A policy reading a session variable does not stop the application from setting that session variable to an arbitrary tenant.
 
-## 7. Thiết kế repository Java buộc người gọi mang scope
+## 7. Java repository design forcing callers to carry scope
 
-Một API repository như `findOrder(orderId)` dễ được tái sử dụng ở nơi quên tenant. Có thể biểu đạt khóa đầy đủ bằng kiểu dữ liệu riêng.
+A repository API like `findOrder(orderId)` is easily reused where tenant is forgotten. Full identity can be expressed with a dedicated type.
 
 ```java
 import java.sql.Connection;
@@ -408,59 +408,59 @@ final class OrderQueries {
 }
 ```
 
-Cách sử dụng ở tầng ứng dụng:
+Usage at the application layer:
 
 ```text
-trustedContext = kiểm tra danh tính và quyền chọn tenant
+trustedContext = check identity and tenant selection permission
 key = ScopedOrderKey(trustedContext.tenantId, request.orderId)
 order = OrderQueries.find(connection, key)
-đánh giá quyền hành động trên order
-thực hiện command trong transaction thích hợp
+evaluate action permission on order
+execute command within appropriate transaction
 ```
 
-Các giới hạn phải hiểu đúng:
+Limitations to understand accurately:
 
-- `ScopedOrderKey` buộc truyền tenant, nhưng không chứng minh tenant đó đã được phép. Tầng ứng dụng phải tạo nó từ ngữ cảnh tin cậy.
-- Prepared statement ngăn dữ liệu tham số bị diễn giải thành cú pháp SQL; nó không thay thế authorization.
-- Truy vấn này chỉ đọc snapshot. Nó không tự cung cấp khóa, chống TOCTOU hoặc bảo vệ chuyển trạng thái.
-- Một repository có scope đúng không sửa được cache, message hoặc file xuất thiếu scope ở các tầng sau.
+- `ScopedOrderKey` forces passing tenant, yet does not prove that tenant is permitted. The application layer must construct it from trusted context.
+- Prepared statements prevent parameter data from being interpreted as SQL syntax; they do not replace authorization.
+- This query only reads a snapshot. It does not provide locking, TOCTOU protection, or state-transition protection.
+- A properly scoped repository cannot fix unscoped caches, messages, or exported files in later layers.
 
-Có thể thêm kiểm tra nhất quán ở domain hoặc service như một lớp phòng vệ, nhưng không dùng nó để bỏ điều kiện tenant trong truy vấn.
+Consistency checks can be added in the domain or service as defense-in-depth, without using them to drop tenant conditions from queries.
 
-## 8. Ngữ cảnh tenant không được rò giữa request, luồng hoặc connection
+## 8. Tenant context must not leak across requests, threads, or connections
 
-### 8.1. Tránh một biến tenant toàn cục có thể thay đổi
+### 8.1. Avoid mutable global tenant variables
 
-Một biến dùng chung như `currentTenant` có thể bị request B thay đổi trong lúc request A đang chạy.
+A shared variable like `currentTenant` can be overwritten by request B while request A is running.
 
-Với phiên giao diện có nhiều tab, một tab chuyển tenant cũng không nên làm request đang xử lý ở tab khác bị đổi phạm vi ngầm.
+In multi-tab UI sessions, switching tenants in one tab must not silently alter the scope of an in-flight request in another tab.
 
-Mỗi command cần có ngữ cảnh scope rõ ràng, bất biến trong thời gian thực thi và được kiểm tra quyền. Nếu cần đổi tenant, đó là một lựa chọn mới được xác thực, không phải sửa một biến mà mọi công việc đang đọc.
+Each command needs an explicit, immutable scope context for its execution lifetime, checked for permissions. Switching tenants is a newly authenticated selection, not mutating a variable read by all work.
 
-### 8.2. Thread-local không tự lan truyền đúng sang tác vụ bất đồng bộ
+### 8.2. Thread-locals do not automatically propagate cleanly to async tasks
 
-Nếu dùng ngữ cảnh gắn với luồng:
+If using thread-bound context:
 
-- Phải đặt và xóa theo vòng đời request, kể cả khi có exception.
-- Không giả định thread pool sẽ chỉ chạy một tenant.
-- Không giả định thread mới hoặc callback tự nhận đúng ngữ cảnh.
-- Không lấy giá trị còn sót làm tenant mặc định.
+- Set and clear along the request lifecycle, including on exceptions.
+- Do not assume a thread pool runs only one tenant.
+- Do not assume new threads or callbacks automatically receive the right context.
+- Do not treat leftover values as a default tenant.
 
-Truyền một context bất biến rõ ràng tới phần công việc cần nó thường giúp thấy được nguồn scope. Nếu framework có cơ chế lan truyền ngữ cảnh, vẫn cần kiểm thử với cách thực thi bất đồng bộ thực tế.
+Passing an explicit immutable context to the work that needs it usually makes scope provenance visible. If a framework provides context propagation, still test it under actual async execution.
 
-### 8.3. Connection pool có vòng đời khác request
+### 8.3. Connection pools have lifecycles distinct from requests
 
-Nếu quyền hoặc chính sách database phụ thuộc vào biến phiên, một connection được tái sử dụng có thể mang ngữ cảnh tenant cũ.
+If database permissions or policies depend on session variables, a reused connection may carry stale tenant context.
 
-Cần bảo đảm việc thiết lập, sử dụng và dọn ngữ cảnh theo đúng transaction hoặc phạm vi được thiết kế. Những cơ chế chỉ có hiệu lực cục bộ trong transaction, nếu hệ quản trị hỗ trợ, có thể giúp giới hạn vòng đời; vẫn cần kiểm tra rollback và đường trả connection về pool.
+Ensure setting, using, and clearing context aligns with the designed transaction or scope. Mechanisms scoped locally to a transaction, if supported by the DBMS, help bound lifetime; still verify rollback and connection-pool return paths.
 
-Mọi đường truy cập qua ORM, JDBC trực tiếp, migration hoặc job phải được xét. Một cấu hình lọc tenant trên một loại truy vấn không tự áp dụng cho mọi câu SQL khác.
+Every access path via ORM, direct JDBC, migrations, or jobs must be examined. A tenant-filter configuration on one query style does not automatically apply to all other SQL statements.
 
-## 9. Cache, tìm kiếm và dữ liệu tổng hợp cũng là các cửa truy cập
+## 9. Caches, search, and aggregated data are also access doors
 
-### 9.1. Cache key cần biểu đạt đúng phạm vi
+### 9.1. Cache keys must express exact scope
 
-Khóa dễ sai:
+Error-prone keys:
 
 ```text
 order:{orderId}
@@ -468,9 +468,9 @@ price:{productId}
 permissions:{principalId}
 ```
 
-Các khóa đó có thể trộn dữ liệu hoặc quyền giữa tenant nếu ID hoặc permission có scope tenant.
+Those keys can mix data or permissions across tenants if IDs or permissions are tenant-scoped.
 
-Một thiết kế có thể bắt đầu bằng:
+A design might start with:
 
 ```text
 tenant:{tenantId}:order:{orderId}
@@ -478,248 +478,248 @@ tenant:{tenantId}:product:{productId}:pricing:{pricingVersion}
 tenant:{tenantId}:principal:{principalId}:permissions:{permissionVersion}
 ```
 
-Tenant thường là điều kiện cần, chưa chắc đủ. Nếu response còn phụ thuộc vào người xem, quyền trường dữ liệu, tiền tệ hoặc chính sách, cache phải phản ánh các chiều liên quan hoặc tiếp tục kiểm tra quyền trước khi trả dữ liệu.
+Tenant is often a necessary condition, not necessarily sufficient. If responses also depend on viewer, field permissions, currency, or policy, the cache must reflect the relevant dimensions or continue checking permissions before returning data.
 
-Không đưa bí mật hoặc token vào khóa chỉ để làm nó “đủ khác biệt”.
+Do not stuff secrets or tokens into keys merely to make them "distinct enough."
 
-### 9.2. Cache hit vẫn cần đúng quyền
+### 9.2. Cache hits still require right permissions
 
-Dữ liệu đã cache không trở thành công khai. Một người có membership trong tenant nhưng không được xem một đơn cụ thể vẫn cần bị từ chối.
+Cached data does not become public. A user holding tenant membership who is not authorized to view a specific order must still be denied.
 
-Negative cache cũng cần scope. Kết quả “không tìm thấy” ở A không nên làm che mất đối tượng hợp lệ ở B có cùng mã.
+Negative caches also need scope. A "not found" result in A must not mask a valid object in B sharing the same ID.
 
-Invalidation phải nhắm đúng tenant và đối tượng. Xóa hoặc cập nhật nhầm khóa có thể vừa gây lỗi tính đúng vừa làm lộ dữ liệu của một bản sao cũ.
+Invalidation must target the exact tenant and object. Deleting or updating the wrong key can cause correctness bugs while exposing stale data.
 
-### 9.3. Tìm kiếm và thống kê không được chỉ lọc màn hình chi tiết
+### 9.3. Search and analytics must not filter only the detail screen
 
-Một API chi tiết có thể được bảo vệ tốt nhưng các đường sau vẫn rò:
+A detail API may be well protected while these paths still leak:
 
 ```text
-gợi ý tìm kiếm
-số lượng kết quả
-facet hoặc nhóm phân loại
-tổng doanh thu
-danh sách gần đây
-endpoint kiểm tra mã đã tồn tại
+search suggestions
+result counts
+facets or category buckets
+total revenue
+recent lists
+ID-existence check endpoints
 ```
 
-Bộ lọc tenant và quyền cần được áp dụng khi tạo tập dữ liệu có thể quan sát, không chỉ sau khi đã tính một tổng trên toàn hệ thống.
+Tenant and permission filters must be applied when constructing observable datasets, not only after computing a system-wide total.
 
-Với chỉ mục tìm kiếm hoặc projection, document cần giữ tenant và dữ liệu quyền cần thiết theo thiết kế. Kiểm tra cả truy vấn, cập nhật và xóa khỏi chỉ mục.
+For search indexes or projections, documents must retain tenant and necessary permission data per design. Verify querying, updating, and removing from the index.
 
-Một kết quả không trả tên khách hàng nhưng cho biết chính xác doanh thu tenant khác vẫn là dữ liệu vượt ranh giới.
+A result omitting customer names while revealing the exact revenue of another tenant is still cross-boundary data leakage.
 
-## 10. Giữ scope khi đi qua dịch vụ và hàng đợi
+## 10. Preserving scope across services and queues
 
-### 10.1. Không làm mất tenant sau API đầu tiên
+### 10.1. Do not lose tenant after the first API
 
-Một luồng có thể đi qua nhiều thành phần:
+A flow may traverse multiple components:
 
 ```mermaid
 flowchart LR
-    C[Client chọn tenant] --> A[API xác thực và kiểm tra scope]
+    C[Client selects tenant] --> A[API authenticates and checks scope]
     A --> S[Application service]
     S --> D[Database]
     S --> O[Outbox]
     O --> Q[Queue]
-    Q --> W[Worker kiểm tra ngữ cảnh]
-    W --> P[Tác động đúng tenant]
-    S --> K[Cache có scope]
+    Q --> W[Worker checks context]
+    W --> P[Effect in exact tenant]
+    S --> K[Scoped cache]
 ```
 
-Mỗi bước cần giữ được quan hệ giữa command, tenant và tài nguyên. Không được dựa vào giả định “đã vào mạng nội bộ thì mọi message đều đúng”.
+Each step must preserve the relationship between command, tenant, and resource. Do not rely on the assumption that "once inside the internal network, every message is valid."
 
-### 10.2. Message cần có ngữ cảnh và nguồn có thẩm quyền
+### 10.2. Messages need context and an authoritative source
 
-Tùy luồng, một message có thể mang:
+Depending on the flow, a message may carry:
 
 ```text
-commandId hoặc eventId
+commandId or eventId
 producer
 tenantId
 resourceId
 resourceRevision
-loại hành động hoặc sự kiện
-actor khởi tạo và tham chiếu thẩm quyền nếu cần
+action or event type
+initiating actor and authority reference if needed
 correlationId
-payload nghiệp vụ có phiên bản
+versioned business payload
 ```
 
-Sự hiện diện của `tenantId` không chứng minh nguồn phát có quyền tạo command cho tenant đó.
+The presence of `tenantId` does not prove the emitting source is authorized to create commands for that tenant.
 
-Dịch vụ nhận cần xác thực producer, loại message, scope được phép phát và ánh xạ tới tài nguyên. Một nhà tích hợp của tenant A không được tự chọn tenant B chỉ bằng cách sửa payload.
+The receiving service must verify the producer, message type, permitted emit scope, and resource mapping. An integration belonging to tenant A must not arbitrarily pick tenant B simply by altering the payload.
 
-Nếu dùng chữ ký hoặc token nội bộ, cần kiểm tra đúng nguồn, bên nhận và ý nghĩa quyền của bằng chứng theo giao thức đã chọn. Kênh truyền xác thực nguồn không tự thay thế quyền nghiệp vụ của command.
+If using internal signatures or tokens, verify the source, recipient, and permission meaning of the evidence per the chosen protocol. Source authentication at transport does not replace command business authorization.
 
-### 10.3. Phân biệt danh tính dịch vụ và actor nghiệp vụ
+### 10.3. Distinguish service identity from business actor
 
-Worker có thể có quyền kỹ thuật truy cập nhiều tenant để phục vụ công việc. Điều đó không làm mọi message trở thành quyền sử dụng toàn bộ năng lực của worker.
+A worker may hold technical privileges to access multiple tenants to do its job. That does not turn every message into authority to use the worker's full capabilities.
 
-Ví dụ một dịch vụ xuất báo cáo có thể đọc nhiều tenant. Nếu nó nhận `tenantId = B` từ một request của A mà không kiểm tra thẩm quyền, nó trở thành **confused deputy**: thành phần có quyền rộng bị sử dụng để làm việc ngoài quyền của người khởi tạo.
+For example, a report-exporting service can read multiple tenants. If it accepts `tenantId = B` from a request originating in A without checking authority, it becomes a **confused deputy**: a broad-privilege component used to act beyond the initiator's authority.
 
-Cần giới hạn mỗi lần thực thi bằng scope đã được xác minh của command. Actor gốc, tenant và bằng chứng quyết định phải được giữ riêng với danh tính worker.
+Each execution must be bounded by the command's verified scope. Original actor, tenant, and decision evidence must be kept separate from the worker's identity.
 
-### 10.4. Thiết lập context mới cho từng message
+### 10.4. Establish fresh context per message
 
-Không sử dụng tenant còn sót từ message trước. Message thiếu hoặc mâu thuẫn scope phải được xử lý như lỗi, không tự chuyển sang tenant mặc định.
+Do not use leftover tenant from a previous message. Messages missing or conflicting in scope must be handled as errors, not fallen back to a default tenant.
 
-Nếu worker xử lý một danh sách tenant theo một nhiệm vụ quản trị hợp lệ, mỗi phần việc cần có scope và kết quả riêng. Một lỗi ở tenant trước không được làm ngữ cảnh rò sang tenant sau.
+If a worker processes a list of tenants for a valid administrative task, each item needs its own scope and outcome. An error in a prior tenant must not leak context to the next tenant.
 
-Với command chờ lâu, cần tuân theo chính sách kiểm tra quyền tại thời điểm tiếp nhận hay tại thời điểm thực thi. Một boolean `authorized` trong message không giải thích được quyền nào, cho ai và còn hiệu lực đến khi nào.
+For long-queued commands, follow policy on checking permissions at intake time versus execution time. An `authorized` boolean inside a message does not explain which permissions, for whom, or until when they remain valid.
 
-### 10.5. Dedupe và idempotency cũng có scope
+### 10.5. Deduplication and idempotency are also scoped
 
-Ví dụ phạm vi idempotency:
+Example idempotency scope:
 
 ```text
 (tenantId, actorId, operation, idempotencyKey)
 ```
 
-Dấu vân tay command cần có tài nguyên và nội dung quan trọng. Cùng chuỗi khóa ở hai tenant không được làm tenant B nhận response đã lưu của A.
+The command fingerprint must include the resource and material content. The same key string in two tenants must not cause tenant B to receive tenant A's stored response.
 
-Định danh event cũng cần có một hợp đồng duy nhất rõ ràng. Nếu eventId chỉ duy nhất trong từng tenant hoặc producer, khóa khử trùng phải bao gồm scope tương ứng. Nếu eventId duy nhất toàn cục, vẫn cần đối chiếu tenant và đối tượng trước khi áp dụng.
+Event identifiers also need a clear uniqueness contract. If `eventId` is unique only per tenant or producer, the deduplication key must include the corresponding scope. If `eventId` is globally unique, still match tenant and object before applying.
 
-Không cho một event đã xác thực của A cập nhật đối tượng B chỉ vì resourceId trùng hoặc vì handler tải đối tượng không có tenant.
+Do not allow an authenticated event from A to update an object in B merely because `resourceId` collides or the handler loads objects without tenant.
 
-## 11. File, báo cáo và thông báo phải đi đúng người nhận
+## 11. Files, reports, and notifications must reach the right recipient
 
-### 11.1. Kho đối tượng có prefix không tự cung cấp authorization
+### 11.1. Prefixed object storage does not automatically provide authorization
 
-Một đường dẫn như:
+A path such as:
 
 ```text
 tenants/A/orders/100/invoice.pdf
 ```
 
-giúp tổ chức dữ liệu, nhưng không đủ để ngăn người dùng yêu cầu đường dẫn của B.
+helps organize data, yet is insufficient to prevent a user from requesting B's path.
 
-Trước khi trả file hoặc tạo quyền tải, máy chủ cần kiểm tra:
-
-```text
-file thuộc tenant nào
-gắn với tài nguyên nghiệp vụ nào
-người gọi có quyền xem tài nguyên hoặc file đó không
-phạm vi và thời hạn tải là gì
-```
-
-Không nhận một object key bất kỳ rồi tạo URL tải bằng credential dịch vụ có quyền rộng.
-
-Nếu dùng URL có quyền truy cập được ký, cần xem nó như một năng lực có phạm vi và thời hạn; người giữ URL có thể sử dụng trong điều kiện của cơ chế đó. Việc cấp URL ban đầu phải đi qua kiểm tra quyền, và vòng đời phải phù hợp với chính sách truy cập.
-
-### 11.2. Báo cáo bất đồng bộ có ít nhất ba điểm kiểm tra
-
-Một luồng export thường gồm:
+Before serving a file or issuing download access, the server must check:
 
 ```text
-Tạo yêu cầu
-→ worker đọc dữ liệu
-→ tạo file
-→ người dùng tải file
+which tenant owns the file
+which business resource it is attached to
+whether the caller is allowed to view that resource or file
+what the download scope and expiration are
 ```
 
-Cần bảo vệ:
+Do not take an arbitrary object key and generate a download URL using broad service credentials.
 
-1. **Khi tạo yêu cầu:** actor được phép xuất loại dữ liệu và scope đã chọn.
-2. **Khi thực thi:** worker dùng đúng tenant và chính sách thẩm quyền cho command đang chờ.
-3. **Khi tải:** người nhận được phép lấy đúng file theo chính sách hiện hành hoặc cơ chế cấp quyền đã được định nghĩa.
+If using signed access URLs, treat them as a scoped, time-limited capability; whoever holds the URL can use it under that mechanism's conditions. Initial URL issuance must go through authorization checks, and its lifecycle must align with access policy.
 
-Export job cần lưu scope bất biến của nó. Không lấy tenant mới đang được người dùng chọn trên giao diện để xử lý một job cũ.
+### 11.2. Asynchronous reports have at least three check points
 
-File kết quả phải liên kết với job, tenant và quyền truy cập phù hợp. Một endpoint tải chỉ cần `exportId` nhưng không kiểm tra scope có thể làm hỏng toàn bộ luồng truy vấn đúng trước đó.
-
-### 11.3. Email và webhook là tác động có tenant
-
-Người nhận hoặc endpoint đích cần được lấy từ cấu hình và dữ liệu có thẩm quyền trong tenant tương ứng.
-
-Ví dụ sai:
+An export flow typically consists of:
 
 ```text
-Đọc đúng hóa đơn tenant A.
-Lấy cấu hình email bằng customerId không có scope.
-Gửi hóa đơn tới người nhận của tenant B.
+Create request
+→ worker reads data
+→ generate file
+→ user downloads file
 ```
 
-Tương tự, dùng nhầm credential, webhook endpoint hoặc tài khoản thanh toán của một tenant khác có thể gây rò dữ liệu hoặc tác động tài chính sai.
+Protect:
 
-Cần kiểm tra cả ánh xạ cấu hình tích hợp với tenant, không chỉ tenant của đối tượng nghiệp vụ.
+1. **On request creation:** actor is allowed to export the chosen data type and scope.
+2. **On execution:** worker uses the exact tenant and authority policy for the pending command.
+3. **On download:** recipient is allowed to fetch the exact file per current policy or defined grant mechanism.
 
-### 11.4. Log và công cụ tra cứu cũng là nơi trả dữ liệu
+The export job must persist its immutable scope. Do not take a new tenant currently selected by the user in the UI to process an old job.
 
-Lưu tenant trong log giúp điều tra, nhưng công cụ xem log hoặc audit cần giới hạn quyền đọc tương ứng. Có trường tenant không đồng nghĩa đã có cơ chế lọc truy cập.
+The output file must be linked to the job, tenant, and appropriate access permissions. A download endpoint needing only `exportId` without checking scope can undermine the entire preceding properly scoped query flow.
 
-Không để response lỗi, thông báo tác vụ hoặc đường dẫn log vô tình trả chi tiết tài nguyên của tenant khác. Dữ liệu chẩn đoán có thể cần cho người vận hành có thẩm quyền, nhưng không phải mọi người dùng đều có quyền xem.
+### 11.3. Emails and webhooks are tenant-scoped effects
 
-## 12. Các ngoại lệ liên tenant phải có hợp đồng riêng
+Recipients or target endpoints must be pulled from authoritative configuration and data within the corresponding tenant.
 
-### 12.1. Chia sẻ nghiệp vụ có chủ đích
+Wrong example:
 
-Một mô hình nhà cung cấp và khách hàng có thể cần chia sẻ đơn, hóa đơn hoặc tiến độ. Khi đó cần xác định:
+```text
+Read exact invoice of tenant A.
+Fetch email config using unscoped customerId.
+Send invoice to tenant B's recipient.
+```
 
-| Thành phần | Ví dụ câu hỏi |
+Similarly, picking the wrong credential, webhook endpoint, or payment account of another tenant can cause data leaks or erroneous financial effects.
+
+Verify the mapping of integration configurations to tenant, not only the tenant of the business object.
+
+### 11.4. Logs and lookup tools are also data output channels
+
+Recording tenant in logs helps investigation, yet log-viewing or audit tools need corresponding read access restrictions. Having a tenant field does not mean an access-filtering mechanism is in place.
+
+Do not let error responses, task notifications, or log paths accidentally return resource details of another tenant. Diagnostic data may be necessary for authorized operators, yet not every user is allowed to see it.
+
+## 12. Cross-tenant exceptions must have dedicated contracts
+
+### 12.1. Intentional business sharing
+
+A supplier-and-customer model may need to share orders, invoices, or progress. In that case, define:
+
+| Component | Example questions |
 | --- | --- |
-| Bên sở hữu | Tenant nào sở hữu bản ghi nguồn? |
-| Bên được chia sẻ | Tenant hoặc đối tác nào được xem? |
-| Dữ liệu được phép | Toàn bộ đơn hay chỉ một phần thông tin? |
-| Hành động | Chỉ xem, phản hồi, xác nhận hay được thay đổi? |
-| Hiệu lực | Khi nào bắt đầu, hết hạn hoặc bị thu hồi? |
-| Bằng chứng | Ai hoặc quy trình nào tạo quan hệ chia sẻ? |
-| Bản sao | Dữ liệu đã xuất hoặc cache được xử lý thế nào khi thu hồi? |
+| Owner | Which tenant owns the source record? |
+| Shared party | Which tenant or partner is allowed to view? |
+| Permitted data | Entire order or only a subset of fields? |
+| Actions | View only, respond, confirm, or modify? |
+| Validity | When does it start, expire, or get revoked? |
+| Evidence | Who or which workflow created the sharing relationship? |
+| Copies | How are exported data or caches handled upon revocation? |
 
-Có thể dùng một view hoặc đối tượng trao đổi riêng với các trường được cho phép. Không nên biến quyền xem tiến độ thành quyền truy cập trực tiếp mọi bảng nguồn của bên kia.
+A dedicated view or exchange object with permitted fields can be used. Viewing progress should not become direct access to all of the other party's source tables.
 
-Quan hệ “là đối tác” không phải quyền toàn bộ. Một luồng chuyển giao còn cần chính sách cho phép ở phía nguồn và chấp nhận ở phía đích theo mô hình nghiệp vụ.
+Being "a partner" is not blanket permission. A handoff flow also needs an allow policy on the source side and acceptance on the target side per the business model.
 
-### 12.2. Quản trị nền tảng và hỗ trợ
+### 12.2. Platform administration and support
 
-Quản trị tenant A không tự có quyền với B. Một nhân viên nền tảng có thể được cấp scope hỗ trợ nhiều tenant, nhưng đây phải là một năng lực riêng được kiểm soát.
+Administering tenant A does not grant rights over B. A platform staff member may be granted multi-tenant support scope, yet this must be a separate controlled capability.
 
-Một phiên hỗ trợ có thể ràng buộc:
+A support session can bind:
 
 ```text
-principal nhân viên
+staff principal
 targetTenant
 resourceScope
 allowedActions
-lý do hoặc case
-thời hạn
-nguồn cấp quyền
+reason or case
+expiration
+granting source
 ```
 
-Không dùng `isAdmin = true` để bỏ điều kiện tenant ở mọi repository.
+Do not use `isAdmin = true` to drop tenant conditions across all repositories.
 
-Ngay cả khi actor được phép hoạt động trên nhiều tenant, mỗi command vẫn cần xác định đang tác động lên tenant nào. Audit phải giữ danh tính gốc và tenant đích; không giả thành một người dùng của tenant để làm mất dấu thao tác hỗ trợ.
+Even when an actor is permitted to operate across multiple tenants, each command must specify which tenant it is acting on. Audits must retain the original identity and target tenant; do not impersonate a tenant user in a way that erases traces of support actions.
 
-### 12.3. Tác vụ toàn hệ thống
+### 12.3. System-wide tasks
 
-Một job đối soát hoặc quản trị có thể cần duyệt nhiều tenant. Nên có API hoặc đường thực thi được nhận diện rõ cho công việc đó, với permission và output phù hợp.
+A reconciliation or admin job may need to scan multiple tenants. There should be an explicitly identified API or execution path for that job, with appropriate permissions and outputs.
 
-Không mở một tham số `ignoreTenantFilter=true` cho mọi caller chỉ để tiện dùng lại repository.
+Do not expose an `ignoreTenantFilter=true` parameter to arbitrary callers merely for repository reuse convenience.
 
-Kết quả tổng hợp toàn hệ thống cũng là dữ liệu có phạm vi truy cập riêng. Nó không nên được trả về qua endpoint của một tenant thông thường.
+System-wide aggregated results are also data with their own access scope. They should not be returned through a regular tenant endpoint.
 
-### 12.4. Di chuyển dữ liệu giữa tenant
+### 12.4. Moving data between tenants
 
-Chuyển một đơn hoặc hồ sơ từ A sang B không nên được hiểu là cập nhật duy nhất cột `tenant_id`.
+Moving an order or record from A to B should not be treated as updating a single `tenant_id` column.
 
-Cần xét các quan hệ liên quan:
+Consider related associations:
 
 ```text
-chủ sở hữu và quyền
-dòng hàng, thanh toán và bằng chứng phê duyệt
-file
-message và tác vụ đang chờ
-cache và chỉ mục tìm kiếm
-lịch sử và dữ liệu đối soát
-cấu hình tích hợp
+owners and permissions
+line items, payments, and approval evidence
+files
+pending messages and jobs
+caches and search indexes
+history and reconciliation data
+integration configurations
 ```
 
-Nếu nghiệp vụ không hỗ trợ chuyển quyền sở hữu, hãy giữ invariant đó thay vì cho phép một thao tác quản trị chung. Nếu có hỗ trợ, cần một quy trình với trạng thái, điều kiện và dữ liệu được chuyển rõ ràng.
+If the business does not support ownership transfer, preserve that invariant instead of allowing a generic admin action. If supported, a workflow with explicit states, preconditions, and migrated data is required.
 
-## 13. Kiểm thử ranh giới tenant bằng dữ liệu đối xứng
+## 13. Testing tenant boundaries with symmetric data
 
-### 13.1. Bộ dữ liệu nên cố ý có ID trùng theo scope
+### 13.1. Datasets should intentionally have colliding IDs per scope
 
-Chuẩn bị hai tenant A và B, mỗi bên có:
+Prepare two tenants A and B, each with:
 
 ```text
 orderId = order-100
@@ -727,87 +727,87 @@ productId = product-10
 customerId = customer-20
 ```
 
-Nội dung cụ thể khác nhau để dễ nhận ra nếu bị trộn. Cách này giúp phát hiện truy vấn hoặc cache bỏ tenant mà bộ dữ liệu dùng ID duy nhất toàn cục có thể không làm lộ.
+Keep concrete contents distinct so mixing is immediately recognizable. This uncovers queries or caches missing tenant that datasets with globally unique IDs might not reveal.
 
-Thêm một người:
-
-```text
-Có quyền approve ở A.
-Chỉ có quyền view ở B.
-```
-
-Và một người khác chỉ thuộc B. Như vậy có thể kiểm tra cả membership lẫn sự rò quyền giữa hai membership.
-
-### 13.2. Ma trận tình huống
-
-| Tình huống | Kết quả cần chứng minh |
-| --- | --- |
-| Actor A gửi orderId chỉ thuộc B | Không đọc hoặc tác động đối tượng ngoài scope |
-| URL chọn A nhưng body gửi B | Không dùng hai nguồn tenant cho authorization và ghi dữ liệu khác nhau |
-| Header chọn B nhưng actor không có quyền chọn B | Không tạo context tin cậy từ header |
-| Actor là approver ở A, viewer ở B | Không duyệt B bằng role của A |
-| Cùng ID đơn ở A và B | Trả đúng đối tượng và không ghép dòng hàng chéo |
-| Gắn payment, file hoặc approval của B vào đơn A | Quan hệ bị từ chối ở lớp phù hợp |
-| Batch trộn ID trong và ngoài scope | Hành vi đúng hợp đồng, không lộ hoặc sửa đối tượng ngoài quyền |
-| List đã lọc tenant nhưng count hoặc facet chưa lọc | Kết quả tổng hợp không chứa dữ liệu B |
-| Cache được nạp bởi A rồi B gọi cùng ID | Không nhận response hoặc permission của A |
-| Negative cache từ A rồi B truy vấn | Không che đối tượng hợp lệ của B |
-| Hai request tenant khác nhau chạy đồng thời | Không dùng chung context có thể thay đổi |
-| Request A lỗi rồi connection hoặc thread được tái sử dụng cho B | Không còn ngữ cảnh hoặc chính sách của A |
-| Message thiếu tenant hoặc tenant mâu thuẫn tài nguyên | Không dùng default hoặc context của message trước |
-| Producer chỉ được phép cho A gửi payload chọn B | Dịch vụ không dùng quyền rộng để thực hiện hộ |
-| Hai tenant dùng cùng idempotencyKey hoặc eventId trong scope cục bộ | Không trộn kết quả hoặc bỏ nhầm tác động hợp lệ |
-| Export tạo ở A rồi người dùng chuyển giao diện sang B | Job và file vẫn giữ scope được phép của A |
-| Người ngoài scope đoán exportId hoặc object key | Không được cấp nội dung hoặc quyền tải |
-| Cấu hình thông báo có ID trùng giữa tenant | Email, webhook và credential đi đúng tenant |
-| Phiên hỗ trợ hết hạn hoặc sai tenant đích | Không vượt quyền bằng cờ quản trị |
-| Thu hồi quan hệ chia sẻ | Đường đọc và bản sao xử lý đúng chính sách hiệu lực |
-| Một tác vụ sửa chữa hoặc đối soát chạy nhiều tenant | Không trộn đối tượng, tổng hợp hoặc tác động giữa các phần việc |
-
-### 13.3. Kiểm tra sau commit và ở đầu ra cuối
-
-Không chỉ kiểm tra response của endpoint. Với một lệnh ghi, cần đọc lại dữ liệu của cả A và B, cùng outbox, audit và tác động liên quan.
-
-Với export hoặc thông báo, cần kiểm tra file thật và người nhận thật trong môi trường kiểm thử. Một truy vấn đúng không chứng minh kết quả cuối được gửi đúng.
-
-Các trường hợp cạnh tranh và tái sử dụng connection cần được chạy trên cơ chế thực tế hoặc một môi trường tích hợp đại diện. Mock repository không phát hiện được một biến phiên database còn sót.
-
-Đối với hành vi ngoài quyền, phản hồi cần theo chính sách tránh tiết lộ tài nguyên có tồn tại hay không. Không nên trả chi tiết trạng thái tenant B chỉ để giải thích vì sao actor A bị từ chối.
-
-### 13.4. Dùng kiểm thử biến đổi scope
-
-Một kỹ thuật hữu ích là giữ nguyên command hợp lệ rồi thay từng thành phần:
+Add one user:
 
 ```text
-giữ tenant A, thay resourceId sang B
-giữ resourceId A, thay childId sang B
-giữ actor, đổi active tenant
-giữ key, đổi tenant
-giữ tenant, đổi role scope
-giữ message, đổi producer hoặc resource mapping
+Has approve permission in A.
+Has only view permission in B.
 ```
 
-Sau mỗi thay đổi, kiểm tra không chỉ việc từ chối mà cả việc không tạo tác động trên tenant ngoài quyền.
+And another user belonging only to B. That tests both membership and permission leakage between two memberships.
 
-Đối với dữ liệu dùng chung hoặc chia sẻ hợp lệ, tạo các trường hợp riêng để chứng minh chính sách ngoại lệ hoạt động đúng, tránh sửa lỗi bằng cách chặn mọi tương tác mà nghiệp vụ thật sự cần.
+### 13.2. Scenario matrix
 
-## 14. Hồ sơ ranh giới tenant cho một luồng nghiệp vụ
-
-Với mỗi luồng như xác nhận đơn, hoàn tiền hoặc xuất báo cáo, hãy ghi rõ:
-
-| Thành phần | Câu hỏi cần trả lời |
+| Scenario | Outcome to prove |
 | --- | --- |
-| Điểm vào | Tenant được đề nghị ở đâu và nguồn nào có thẩm quyền? |
-| Danh tính | Ai khởi tạo và ai thực thi? |
-| Quyền chọn tenant | Membership hoặc ủy quyền nào cho phép chọn scope? |
-| Quyền hành động | Actor có quyền gì trên đối tượng trong scope đó? |
-| Dữ liệu | Bảng, quan hệ, file và projection nào thuộc tenant? |
-| Ràng buộc | Khóa, khóa ngoại, policy dữ liệu và guard nào giữ phạm vi? |
-| Lan truyền | Context đi qua service, queue và worker như thế nào? |
-| Bản sao | Cache và chỉ mục dùng key, bộ lọc và invalidation nào? |
-| Tác động | Credential, người nhận và endpoint ngoài được chọn theo tenant nào? |
-| Ngoại lệ | Chia sẻ, hỗ trợ hoặc job toàn hệ thống được cấp quyền thế nào? |
-| Vòng đời | Thu hồi quyền, chuyển scope và dữ liệu đang chờ được xử lý ra sao? |
-| Bằng chứng | Kiểm thử và audit nào cho thấy hai tenant không bị trộn? |
+| Actor A sends orderId belonging only to B | Neither reads nor modifies out-of-scope object |
+| URL selects A while body sends B | Does not use two different tenant sources for authz and data write |
+| Header selects B when actor lacks permission to select B | Does not create trusted context from header |
+| Actor is approver in A, viewer in B | Cannot approve B using A's role |
+| Same order ID in A and B | Returns exact object and does not join cross-tenant line items |
+| Attach B's payment, file, or approval to A's order | Relationship rejected at the appropriate layer |
+| Batch mixes in-scope and out-of-scope IDs | Behavior matches contract, neither exposes nor edits unauthorized objects |
+| List filtered by tenant while count or facet is unfiltered | Aggregated results contain no data from B |
+| Cache populated by A then B requests same ID | Does not receive A's response or permissions |
+| Negative cache from A then B queries | Does not hide B's valid object |
+| Two requests for different tenants run concurrently | Do not share mutable context |
+| Request A fails then connection or thread is reused for B | No leftover context or policy from A |
+| Message missing tenant or tenant conflicts with resource | Does not use default or previous message's context |
+| Producer permitted only for A sends payload selecting B | Service does not use broad privileges to act on its behalf |
+| Two tenants use same local-scoped idempotencyKey or eventId | Does not mix results or wrongly skip valid effects |
+| Export created in A then user switches UI to B | Job and file retain A's permitted scope |
+| Out-of-scope user guesses exportId or object key | Not granted content or download access |
+| Notification configs share colliding IDs across tenants | Emails, webhooks, and credentials go to exact tenant |
+| Expired support session or wrong target tenant | Cannot bypass permissions via admin flag |
+| Sharing relationship revoked | Read paths and copies handle per validity policy |
+| Repair or reconciliation job runs across multiple tenants | Does not mix objects, aggregates, or effects across items |
 
-Ranh giới tenant được giữ khi mọi bước đều duy trì cùng một ý nghĩa về phạm vi. Một điều kiện `tenant_id` ở đầu request có giá trị khi quyền, quan hệ dữ liệu, bản sao và tác động cuối cùng tiếp tục tôn trọng phạm vi đó.
+### 13.3. Verify post-commit and at final outputs
+
+Do not check only the endpoint response. For a write command, re-read data of both A and B, along with outbox, audit, and related effects.
+
+For exports or notifications, check actual files and actual recipients in the test environment. A correct query does not prove the final output was delivered properly.
+
+Concurrency and connection-reuse cases must run on realistic mechanisms or a representative integration environment. Mock repositories cannot catch a leftover database session variable.
+
+For unauthorized attempts, responses should follow policy to avoid revealing whether a resource exists. Do not return details of tenant B's state merely to explain why actor A was rejected.
+
+### 13.4. Use scope-mutation testing
+
+A useful technique is keeping a valid command and mutating one component at a time:
+
+```text
+keep tenant A, change resourceId to B
+keep resourceId A, change childId to B
+keep actor, change active tenant
+keep key, change tenant
+keep tenant, change role scope
+keep message, change producer or resource mapping
+```
+
+After each mutation, verify not only rejection, but also that no effect occurred on the unauthorized tenant.
+
+For legitimately shared data or valid sharing, create dedicated tests proving the exception policy works properly, avoiding fixing bugs by blocking interactions the business truly needs.
+
+## 14. Tenant boundary profile for a business flow
+
+For each flow such as order confirmation, refund, or report export, document:
+
+| Component | Question to answer |
+| --- | --- |
+| Entry point | Where is tenant proposed and which source is authoritative? |
+| Identity | Who initiates and who executes? |
+| Tenant selection right | Which membership or delegation permits choosing the scope? |
+| Action permission | What permissions does the actor have on objects within that scope? |
+| Data | Which tables, relationships, files, and projections belong to the tenant? |
+| Constraints | Which keys, foreign keys, data policies, and guards enforce scope? |
+| Propagation | How does context travel across services, queues, and workers? |
+| Copies | Which keys, filters, and invalidations do caches and indexes use? |
+| Effects | According to which tenant are credentials, recipients, and external endpoints chosen? |
+| Exceptions | How are sharing, support, or system-wide jobs authorized? |
+| Lifecycle | How are permission revocation, scope changes, and pending data handled? |
+| Evidence | Which tests and audits demonstrate two tenants cannot be mixed? |
+
+The tenant boundary is preserved when every step maintains the exact same meaning of scope. A `tenant_id` condition at the start of a request holds value only when permissions, data relationships, copies, and final effects continue to respect that scope.

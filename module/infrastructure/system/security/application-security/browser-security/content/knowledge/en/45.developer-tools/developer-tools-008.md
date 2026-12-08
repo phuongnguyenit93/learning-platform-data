@@ -1,53 +1,53 @@
-# Xóa dữ liệu nhạy cảm bằng Developer Tools
+# Clearing Sensitive Data Using Developer Tools
 
-## 1. Vì sao cần biết cách xóa dữ liệu nhạy cảm?
+## 1. Why Know How to Clear Sensitive Data?
 
-Trong quá trình phát triển và kiểm thử ứng dụng web, browser có thể lưu nhiều dữ liệu ngoài những gì đang hiển thị trên trang: cookie phiên đăng nhập, token, thông tin người dùng, dữ liệu form, bản ghi IndexedDB, Cache Storage, response HTTP cache, log Console và nội dung request/response trong Network panel. Một phần dữ liệu được ứng dụng chủ động lưu; phần khác do browser, service worker hoặc công cụ giám sát giữ lại để hỗ trợ hoạt động.
+During web application development and testing, browsers may retain far more data than what is visible on the page: login session cookies, tokens, user details, form data, `IndexedDB` records, Cache Storage, HTTP cache responses, Console logs, and request/response contents in the Network panel. Some data is stored intentionally by the application; other data is kept by the browser, service workers, or monitoring tools to support operation.
 
-Khi dùng chung máy kiểm thử, chuyển tài khoản, xử lý sự cố hoặc chuẩn bị bàn giao môi trường, dữ liệu còn sót có thể làm lộ thông tin hoặc khiến lần kiểm thử tiếp theo dùng nhầm trạng thái cũ. Developer Tools cho phép quan sát và xóa nhiều loại dữ liệu theo origin, đồng thời giúp xác nhận ứng dụng đã thực sự xóa những gì.
+When sharing test machines, switching accounts, handling incidents, or preparing an environment for handoff, leftover data can leak information or cause subsequent test runs to accidentally reuse stale state. Developer Tools lets you inspect and clear many types of data per origin while also verifying what the application actually deleted.
 
-Tuy nhiên, thao tác xóa trong DevTools có phạm vi cụ thể. Xóa danh sách request trong Network chỉ xóa nội dung đang hiển thị trong panel; nó không thu hồi request đã gửi, không xóa log server và không tự xóa cookie hay IndexedDB. Xóa site data cũng không xóa mọi bản sao của dữ liệu ở backend, analytics, proxy, backup hoặc hệ thống logging.
+However, clearing actions in DevTools have specific scopes. Clearing the request list in Network clears only what is displayed in the panel; it does not revoke sent requests, delete server logs, or automatically clear cookies or `IndexedDB`. Clearing site data also does not delete copies of data residing on the backend, analytics, proxies, backups, or logging systems.
 
-Bài học này hướng dẫn xác định đúng nơi dữ liệu được lưu, chọn thao tác xóa phù hợp và kiểm tra lại kết quả. Hãy thực hành trong môi trường local/staging với dữ liệu giả. Nếu đang điều tra sự cố bảo mật, cần tuân theo quy trình bảo toàn chứng cứ trước khi xóa log hoặc trạng thái liên quan.
+This lesson guides you through identifying where data is stored, choosing the right clearing action, and verifying the result. Practice in a local/staging environment with dummy data. If investigating a security incident, follow evidence-preservation procedures before clearing related logs or state.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt dữ liệu trong DevTools panel với dữ liệu được browser lưu.
-- Xóa Network log và Console output đúng phạm vi.
-- Xóa cookie, localStorage, sessionStorage và IndexedDB theo origin.
-- Xóa Cache Storage và quản lý Service Worker.
-- Phân biệt site data với HTTP cache, history, downloads và saved passwords.
-- Dùng Application → Storage để kiểm tra và xóa dữ liệu của site.
-- Xác minh ứng dụng không tự tạo lại dữ liệu nhạy cảm sau khi xóa.
-- Thiết kế logout và account-switch flow có xóa client state phù hợp.
-- Nhận biết dữ liệu vẫn tồn tại ở server-side systems sau khi browser đã xóa.
+- Distinguish data shown in DevTools panels from data stored by the browser.
+- Clear Network logs and Console output within the right scope.
+- Clear cookies, `localStorage`, `sessionStorage`, and `IndexedDB` by origin.
+- Clear Cache Storage and manage Service Workers.
+- Distinguish site data from HTTP cache, history, downloads, and saved passwords.
+- Use Application → Storage to inspect and clear site data.
+- Verify the application does not recreate sensitive data after deletion.
+- Design logout and account-switch flows that clear client state properly.
+- Recognize data that persists in server-side systems after browser deletion.
 
-## 2. Xác định dữ liệu đang nằm ở đâu
+## 2. Identifying Where Data Resides
 
-Trước khi xóa, cần phân loại dữ liệu. Mỗi nơi có thao tác và phạm vi khác nhau:
+Before clearing, classify the data. Each location has different actions and scope:
 
-| Nơi lưu/hiển thị | Ví dụ | Công cụ/thao tác |
+| Storage / Display Location | Examples | Tool / Action |
 | --- | --- | --- |
-| Network panel | Request URL, headers, payload, response preview | Clear network log; đóng DevTools; tránh export HAR chứa bí mật |
-| Console panel | Log, object, token vô tình được in ra | Clear console; tắt Preserve log; sửa logging source |
-| Cookies | Session ID, refresh cookie, preference | Application → Storage → Cookies |
-| Web Storage | localStorage, sessionStorage | Application → Local Storage/Session Storage hoặc Clear site data |
-| IndexedDB | Cache nghiệp vụ, offline records, user profile | Application → IndexedDB hoặc Clear site data |
-| Cache Storage | Response do service worker/app cache | Application → Cache Storage |
-| Service Worker | Script điều khiển request/offline behavior | Application → Service Workers → Unregister |
-| HTTP cache | CSS, JS, image và response cacheable | Network → Disable cache/Empty cache and hard reload hoặc browser settings |
-| Browser history/downloads | URL đã mở, tên file đã tải | Browser history/download UI hoặc privacy settings |
-| Backend/observability | Account record, API log, APM trace | API/admin workflow và retention controls của hệ thống |
+| Network panel | Request URLs, headers, payloads, response previews | Clear network log; close DevTools; avoid exporting HARs containing secrets |
+| Console panel | Logs, objects, tokens accidentally printed | Clear console; disable Preserve log; fix logging source |
+| Cookies | Session IDs, refresh cookies, preferences | Application → Storage → Cookies |
+| Web Storage | `localStorage`, `sessionStorage` | Application → Local Storage/Session Storage or Clear site data |
+| IndexedDB | Business caches, offline records, user profiles | Application → IndexedDB or Clear site data |
+| Cache Storage | Responses cached by service worker/app | Application → Cache Storage |
+| Service Worker | Script controlling requests/offline behavior | Application → Service Workers → Unregister |
+| HTTP cache | CSS, JS, images, and cacheable responses | Network → Disable cache / Empty cache and hard reload or browser settings |
+| Browser history/downloads | Visited URLs, downloaded filenames | Browser history/downloads UI or privacy settings |
+| Backend/observability | Account records, API logs, APM traces | API/admin workflows and system retention controls |
 
-### 2.1 Một dữ liệu có thể có nhiều bản sao
+### 2.1 One Piece of Data Can Have Multiple Copies
 
-Ví dụ access token có thể xuất hiện trong memory của JavaScript, localStorage, request Authorization header, Console log và APM trace nếu ứng dụng ghi sai. Xóa localStorage không xóa biến token đang nằm trong memory của tab hiện tại. Clear Network panel không thu hồi token ở backend.
+For example, an access token may exist in JavaScript memory, `localStorage`, request `Authorization` headers, Console logs, and APM traces if logged improperly. Clearing `localStorage` does not remove the token variable currently sitting in the active tab's memory. Clearing the Network panel does not revoke the token on the backend.
 
-Hãy bắt đầu bằng câu hỏi: dữ liệu nào cần xóa, nó được lưu ở đâu, ai có quyền truy cập và hệ thống nào có thể đã nhận một bản sao? Câu trả lời quyết định phạm vi thao tác.
+Start by asking: what data needs deletion, where is it stored, who has access, and which systems may have received a copy? The answers determine the scope of action.
 
-### 2.2 Origin và phạm vi storage
+### 2.2 Origin and Storage Scope
 
-Web Storage, IndexedDB và nhiều API storage được phân vùng theo origin, thường gồm scheme, host và port. Ví dụ:
+Web Storage, `IndexedDB`, and many storage APIs are scoped by origin, typically consisting of scheme, host, and port. For example:
 
 ```text
 https://app.example.test
@@ -56,215 +56,215 @@ http://app.example.test
 https://files.example.test
 ```
 
-được xem là các origin khác nhau. Xóa dữ liệu của một origin không có nghĩa đã xóa dữ liệu của origin khác. Một số browser còn partition storage theo top-level site hoặc context; dữ liệu bên thứ ba có thể nằm trong partition riêng.
+are treated as different origins. Clearing data for one origin does not mean another origin's data was cleared. Some browsers also partition storage by top-level site or context; third-party data may live in a separate partition.
 
-## 3. Chuẩn bị trước khi xóa
+## 3. Preparation Before Clearing
 
-Trước khi thao tác:
+Before taking action:
 
-1. Xác nhận đang ở đúng browser profile và đúng origin.
-2. Xác định đây là local/staging hay production.
-3. Ghi lại loại dữ liệu và mục tiêu cần xóa.
-4. Nếu cần tái hiện lỗi, lưu request ID và metadata không nhạy cảm trước khi clear.
-5. Không copy token, cookie hoặc password vào ticket/chat để làm bằng chứng.
-6. Kiểm tra có tab khác hoặc service worker đang ghi lại dữ liệu hay không.
+1. Confirm you are in the right browser profile and right origin.
+2. Identify whether this is local/staging or production.
+3. Note the data types and targets to clear.
+4. If bug reproduction is needed, save request IDs and non-sensitive metadata before clearing.
+5. Do not copy tokens, cookies, or passwords into tickets/chats as evidence.
+6. Check whether other tabs or service workers are actively rewriting data.
 
-### 3.1 Dùng dữ liệu giả khi kiểm thử
+### 3.1 Use Dummy Data When Testing
 
-Tạo tài khoản thử nghiệm và giá trị canary không cấp quyền, ví dụ `DEVTOOLS_CANARY_42`. Không đưa access token, session cookie hoặc dữ liệu khách hàng thật vào lab. Có thể kiểm tra thao tác xóa bằng cách tìm chuỗi canary trong storage và xác nhận nó không còn sau khi clear.
+Create test accounts and unprivileged canary values, such as `DEVTOOLS_CANARY_42`. Do not put real access tokens, session cookies, or customer data into labs. You can verify clearing operations by searching for the canary string in storage and confirming it is gone afterward.
 
-### 3.2 Lưu ý khi dùng profile chia sẻ
+### 3.2 Notes on Shared Profiles
 
-Browser profile có thể chứa dữ liệu của nhiều website và nhiều tài khoản. Tránh dùng nút xóa toàn bộ browsing data nếu mục tiêu chỉ là xóa dữ liệu của một origin. Với máy dùng chung, ưu tiên profile kiểm thử riêng và quy trình teardown rõ ràng.
+Browser profiles can contain data from many websites and accounts. Avoid using buttons that wipe all browsing data if the goal is only to clear data for a single origin. On shared machines, prefer dedicated test profiles and clear teardown procedures.
 
-## 4. Xóa danh sách request trong Network panel
+## 4. Clearing the Request List in the Network Panel
 
-Network panel hiển thị các request được ghi nhận trong phiên DevTools. Mỗi entry có thể chứa URL, request headers, cookies, query string, request payload, response body, timing và initiator.
+The Network panel displays requests captured during a DevTools session. Each entry can contain URLs, request headers, cookies, query strings, request payloads, response bodies, timings, and initiators.
 
-### 4.1 Clear Network log
+### 4.1 Clear Network Log
 
-Trong Chrome DevTools:
+In Chrome DevTools:
 
-1. Mở DevTools bằng F12 hoặc Ctrl+Shift+I.
-2. Chọn tab **Network**.
-3. Dừng hoặc hoàn tất thao tác đang kiểm thử nếu cần giữ metadata để phân tích.
-4. Nhấn nút Clear network log (biểu tượng xóa ở thanh công cụ Network).
-5. Xác nhận danh sách request hiện tại đã trống.
+1. Open DevTools with F12 or Ctrl+Shift+I.
+2. Select the **Network** tab.
+3. Stop or complete the operation under test if you need to keep metadata for analysis.
+4. Click the Clear network log button (the clear icon on the Network toolbar).
+5. Confirm the current request list is empty.
 
-Thao tác này xóa các entry đang hiển thị trong Network panel. Nó không xóa dữ liệu đã gửi tới server, browser storage, cookie, cache hoặc server access log.
+This clears entries currently shown in the Network panel. It does not delete data already sent to the server, browser storage, cookies, caches, or server access logs.
 
-### 4.2 Preserve log
+### 4.2 Preserve Log
 
-Tùy chọn **Preserve log** giữ lại request khi trang điều hướng hoặc reload. Nếu bật, request cũ có thể tiếp tục xuất hiện sau navigation khiến người kiểm thử tưởng rằng dữ liệu chưa được xóa.
+The **Preserve log** option keeps requests when the page navigates or reloads. If enabled, old requests can continue appearing after navigation, making testers think data was not cleared.
 
-- Tắt Preserve log khi muốn bắt đầu một phiên quan sát sạch.
-- Clear network log trước khi tái hiện.
-- Kiểm tra lại sau navigation để phân biệt request mới với entry được giữ lại.
+- Turn off Preserve log when starting a clean observation session.
+- Clear the network log before reproducing.
+- Recheck after navigation to distinguish new requests from retained entries.
 
-### 4.3 Disable cache không phải xóa cache
+### 4.3 Disable Cache Is Not Clearing Cache
 
-Checkbox **Disable cache** trong Network panel khiến browser bỏ qua HTTP cache trong khi DevTools đang mở theo hành vi của browser. Nó hữu ích khi kiểm thử tải tài nguyên mới, nhưng không phải thao tác xóa toàn bộ cache đã lưu.
+The **Disable cache** checkbox in the Network panel causes the browser to bypass the HTTP cache while DevTools is open according to browser behavior. It is useful for testing fresh resource loading, but it does not clear all stored caches.
 
-Để xóa HTTP cache, dùng thao tác Empty cache and hard reload hoặc privacy settings của browser. Cách xóa và phạm vi có thể thay đổi theo phiên bản.
+To clear the HTTP cache, use Empty cache and hard reload or browser privacy settings. Deletion methods and scope may vary by browser version.
 
-### 4.4 HAR export có thể chứa dữ liệu nhạy cảm
+### 4.4 HAR Exports Can Contain Sensitive Data
 
-Export HAR có thể bao gồm URL, query, request/response headers, cookie và payload. Không chia sẻ HAR thô nếu chưa kiểm tra và loại bỏ dữ liệu nhạy cảm. Bật tùy chọn sanitize khi công cụ hỗ trợ, sau đó vẫn rà soát file export trước khi gửi.
+HAR exports can include URLs, queries, request/response headers, cookies, and payloads. Do not share raw HAR files without inspecting and stripping sensitive data. Enable sanitization options when supported by the tool, then still review the exported file before sending.
 
-## 5. Xóa nội dung trong Console
+## 5. Clearing Content in the Console
 
-Console thường hiển thị log ứng dụng, warning, exception, object và giá trị được developer in ra. Nếu code vô tình gọi `console.log(token)` hoặc in toàn bộ request object, bí mật có thể xuất hiện tại đây.
+The Console commonly shows application logs, warnings, exceptions, objects, and values printed by developers. If code accidentally runs `console.log(token)` or prints an entire request object, secrets can appear here.
 
 ### 5.1 Clear Console
 
-1. Chọn tab **Console**.
-2. Nhấn Clear console hoặc dùng phím tắt tương ứng với browser.
-3. Tắt **Preserve log** nếu không muốn log tiếp tục tồn tại qua navigation.
-4. Reload hoặc thực hiện lại thao tác để quan sát log mới.
+1. Select the **Console** tab.
+2. Click Clear console or use the browser's shortcut.
+3. Turn off **Preserve log** if you do not want logs to persist across navigations.
+4. Reload or repeat the action to observe fresh logs.
 
-Clear Console chỉ xóa nội dung đang hiển thị trong panel. Nó không sửa source code, không xóa log được gửi tới telemetry và không xóa dữ liệu mà ứng dụng lưu ở storage.
+Clear Console clears only the content displayed in the panel. It does not fix source code, delete logs sent to telemetry, or delete data stored by the application in storage.
 
-### 5.2 Lệnh console.clear()
+### 5.2 The `console.clear()` Statement
 
-Trong JavaScript, `console.clear()` yêu cầu Console được làm sạch:
+In JavaScript, `console.clear()` requests clearing the Console:
 
 ```javascript
 console.clear();
 ```
 
-Đây là thao tác giao diện hỗ trợ debug, không phải biện pháp xóa secret an toàn. Browser có thể giữ lại log khi Preserve log bật hoặc theo hành vi riêng của DevTools.
+This is a UI helper for debugging, not a secure secret-erasure mechanism. Browsers may retain logs when Preserve log is on or per DevTools-specific behavior.
 
-### 5.3 Ngăn dữ liệu nhạy cảm xuất hiện trở lại
+### 5.3 Preventing Sensitive Data from Reappearing
 
-Không log:
+Do not log:
 
-- Password, OTP, access/refresh token hoặc session ID.
-- Cookie header, Authorization header và private key.
-- Toàn bộ request/response object khi có thể chứa credential.
-- Form body hoặc profile cá nhân không cần thiết.
+- Passwords, OTPs, access/refresh tokens, or session IDs.
+- `Cookie` headers, `Authorization` headers, and private keys.
+- Full request/response objects when they may contain credentials.
+- Form bodies or unnecessary personal profiles.
 
-Thay vào đó, log request ID, route template, status code, duration và error code. Redaction cần được thực hiện trước khi log được chuyển sang collector/APM.
+Instead, log request IDs, route templates, status codes, durations, and error codes. Redaction must happen before logs are forwarded to collectors/APM.
 
-## 6. Xóa dữ liệu bằng Application → Storage
+## 6. Clearing Data via Application → Storage
 
-Tab **Application** là nơi thuận tiện để kiểm tra nhiều loại site data.
+The **Application** tab is a convenient place to inspect many types of site data.
 
-Trong Chrome DevTools:
+In Chrome DevTools:
 
-1. Chọn **Application**.
-2. Mở nhóm **Storage**.
-3. Kiểm tra dung lượng và loại storage đang được sử dụng.
-4. Chọn **Clear site data** để xóa dữ liệu site được browser hỗ trợ trong phạm vi hiện tại.
-5. Reload trang và kiểm tra ứng dụng có tạo lại dữ liệu hay không.
+1. Select **Application**.
+2. Open the **Storage** group.
+3. Inspect storage usage and active storage types.
+4. Click **Clear site data** to clear browser-supported site data within the current scope.
+5. Reload the page and check whether the application recreates the data.
 
-Các mục được hiển thị có thể thay đổi theo browser/version. Tùy chọn clear thường bao gồm cookie, local/session storage, IndexedDB, Cache Storage và một số loại site data khác. HTTP cache, browser history, download history, saved passwords và dữ liệu server-side có thể cần thao tác riêng.
+Displayed items may vary by browser/version. Clear options typically cover cookies, local/session storage, `IndexedDB`, Cache Storage, and other site data types. HTTP cache, browser history, download history, saved passwords, and server-side data may require separate actions.
 
-### 6.1 Chọn đúng origin
+### 6.1 Selecting the Right Origin
 
-Application panel hiển thị storage theo origin hoặc storage partition. Kiểm tra host, scheme và port trước khi xóa. Nếu ứng dụng dùng nhiều subdomain, xóa `app.example.test` không tự động xóa `files.example.test`.
+The Application panel displays storage per origin or storage partition. Verify host, scheme, and port before clearing. If the app uses multiple subdomains, clearing `app.example.test` does not automatically clear `files.example.test`.
 
-### 6.2 Kiểm tra lại sau Clear site data
+### 6.2 Rechecking After Clear Site Data
 
-Sau khi clear:
+After clearing:
 
-- Mở lại các mục Cookies, Local Storage, Session Storage, IndexedDB và Cache Storage.
-- Xác nhận dữ liệu mục tiêu không còn.
-- Reload trang và theo dõi Network để xem app có gọi API khôi phục state hay không.
-- Kiểm tra Service Worker nếu offline cache vẫn phục vụ nội dung cũ.
+- Reopen Cookies, Local Storage, Session Storage, IndexedDB, and Cache Storage.
+- Confirm target data is gone.
+- Reload the page and watch Network to see whether the app calls APIs that restore state.
+- Inspect Service Workers if offline caches still serve old content.
 
-Clear site data là thao tác mạnh đối với origin đã chọn. Nó có thể đăng xuất user, xóa offline data hoặc làm mất trạng thái chưa đồng bộ. Chỉ thực hiện khi phạm vi xóa đã rõ.
+Clear site data is a broad action for the selected origin. It can log the user out, wipe offline data, or lose unsynced state. Perform it only when deletion scope is clear.
 
-## 7. Xóa Cookies trong Application panel
+## 7. Clearing Cookies in the Application Panel
 
-Cookie có thể giữ session ID, refresh credential, CSRF token hoặc preference. Trong Application → Storage → Cookies:
+Cookies can hold session IDs, refresh credentials, CSRF tokens, or preferences. Under Application → Storage → Cookies:
 
-1. Chọn origin/domain tương ứng.
-2. Xem danh sách cookie và thuộc tính.
-3. Chọn cookie mục tiêu.
-4. Dùng Delete hoặc Clear để xóa cookie đã chọn/theo origin.
-5. Reload và kiểm tra response Set-Cookie có tạo lại cookie hay không.
+1. Select the relevant origin/domain.
+2. View the cookie list and attributes.
+3. Select the target cookie.
+4. Use Delete or Clear to remove selected/origin cookies.
+5. Reload and check whether `Set-Cookie` responses recreate the cookie.
 
-### 7.1 Cookie HttpOnly
+### 7.1 `HttpOnly` Cookies
 
-`HttpOnly` ngăn JavaScript truy cập cookie qua `document.cookie`, nhưng không làm cookie vô hình với mọi công cụ quản trị browser. DevTools có thể hiển thị và cho phép xóa cookie trong Application panel. Đây là thao tác browser-side; server session vẫn có thể còn hiệu lực nếu backend chưa revoke.
+`HttpOnly` stops JavaScript from accessing a cookie via `document.cookie`, but does not make the cookie invisible to all browser administration tools. DevTools can display and allow deleting cookies in the Application panel. This is a browser-side action; server sessions may remain valid if the backend has not revoked them.
 
-### 7.2 Cookie scope
+### 7.2 Cookie Scope
 
-Cookie được xác định bởi các thuộc tính như name, domain/host, path và partition context. Một cookie cùng tên có thể tồn tại ở path hoặc scope khác. Khi kiểm tra cookie còn sót, xem toàn bộ danh sách và thuộc tính thay vì chỉ tìm theo tên.
+Cookies are identified by attributes including name, domain/host, path, and partition context. A cookie with the same name can exist under a different path or scope. When checking for leftover cookies, review the entire list and attributes rather than searching by name alone.
 
-### 7.3 Xóa cookie không tương đương logout server-side
+### 7.3 Deleting Cookies Is Not Server-Side Logout
 
-Xóa cookie khiến browser không gửi giá trị đó trong request tiếp theo. Nếu server vẫn chấp nhận session ID đã bị lộ, attacker có thể tiếp tục dùng bản sao của session. Logout an toàn cần endpoint revoke/invalidate session ở server, sau đó xóa cookie ở browser với đúng scope.
+Deleting a cookie stops the browser from sending that value in subsequent requests. If the server still accepts the exposed session ID, an attacker can keep using a copy of the session. Secure logout requires a server-side endpoint to revoke/invalidate the session, followed by deleting cookies in the browser with the matching scope.
 
-### 7.4 Cookie có thể được tạo lại
+### 7.4 Cookies Can Be Recreated
 
-Sau khi xóa, reload hoặc gọi API có thể nhận Set-Cookie mới. Nếu cookie xuất hiện trở lại, xác định request/response tạo nó và kiểm tra luồng đăng nhập, refresh hoặc session bootstrap.
+After deletion, reloading or calling an API can receive a fresh `Set-Cookie`. If a cookie reappears, identify the request/response creating it and inspect login, refresh, or session-bootstrap flows.
 
-## 8. Xóa localStorage và sessionStorage
+## 8. Clearing `localStorage` and `sessionStorage`
 
-Trong Application panel:
+In the Application panel:
 
-1. Mở **Local Storage** hoặc **Session Storage**.
-2. Chọn origin.
-3. Xem key/value cần xóa.
-4. Chọn một row để delete hoặc dùng Clear all cho storage tương ứng.
-5. Reload và kiểm tra ứng dụng không còn đọc được giá trị cũ.
+1. Open **Local Storage** or **Session Storage**.
+2. Select the origin.
+3. View keys/values to delete.
+4. Select a row to delete or use Clear all for that storage.
+5. Reload and verify the application can no longer read old values.
 
-### 8.1 Xóa qua Console
+### 8.1 Clearing via Console
 
-Trong Console của đúng origin:
+In the Console of the exact origin:
 
 ```javascript
-// Xóa toàn bộ localStorage của origin hiện tại.
+// Clear all localStorage for the current origin.
 localStorage.clear();
 
-// Xóa toàn bộ sessionStorage của tab/browsing context hiện tại.
+// Clear all sessionStorage for the current tab/browsing context.
 sessionStorage.clear();
 
-// Chỉ xóa một key nếu biết chính xác key cần bỏ.
+// Delete only one key if you know the exact key to remove.
 localStorage.removeItem("profile-cache");
 sessionStorage.removeItem("draft-form");
 ```
 
-Các lệnh này chỉ tác động storage của origin hiện tại. Không chạy từ một tab khác rồi kỳ vọng xóa dữ liệu của origin ứng dụng. Nếu cần xóa một key cụ thể, ưu tiên `removeItem()` để giữ các dữ liệu khác.
+These commands affect only the current origin's storage. Do not run them from a different tab expecting to clear the application origin's data. When removing a specific key, prefer `removeItem()` to preserve other data.
 
-### 8.2 Khác biệt giữa localStorage và sessionStorage
+### 8.2 Differences Between `localStorage` and `sessionStorage`
 
-| Thuộc tính | localStorage | sessionStorage |
+| Property | `localStorage` | `sessionStorage` |
 | --- | --- | --- |
-| Phạm vi | Origin | Origin và tab/top-level browsing context |
-| Thời gian tồn tại | Qua reload và thường qua lần mở browser | Thường kết thúc khi tab/window đóng |
-| Chia sẻ giữa tab | Các tab cùng origin có thể truy cập cùng storage area | Mỗi tab có storage area riêng; tab mở bằng opener có một số quy tắc khởi tạo đặc biệt |
-| API xóa | `clear()`, `removeItem()` | `clear()`, `removeItem()` |
+| Scope | Origin | Origin and tab/top-level browsing context |
+| Lifetime | Across reloads and usually across browser restarts | Usually ends when the tab/window closes |
+| Cross-tab sharing | Tabs of the same origin can access the same storage area | Each tab has its own storage area; tabs opened with opener have special initialization rules |
+| Deletion API | `clear()`, `removeItem()` | `clear()`, `removeItem()` |
 
-Đừng giả định đóng tab là đã xóa mọi dữ liệu nhạy cảm. localStorage tồn tại lâu hơn; IndexedDB và Cache Storage cũng không tự mất khi tab đóng.
+Do not assume closing a tab deletes all sensitive data. `localStorage` persists longer; `IndexedDB` and Cache Storage do not disappear when a tab closes either.
 
-### 8.3 Memory của JavaScript vẫn có thể giữ dữ liệu
+### 8.3 JavaScript Memory Can Still Hold Data
 
-`localStorage.clear()` không xóa biến JavaScript đã đọc trước đó:
+`localStorage.clear()` does not erase JavaScript variables already read earlier:
 
 ```javascript
 const token = localStorage.getItem("access-token");
 localStorage.clear();
 
-// Biến token vẫn còn trong memory của runtime hiện tại.
+// The token variable still exists in the current runtime's memory.
 console.log(Boolean(token));
 ```
 
-Sau logout, ứng dụng cần xóa state trong memory, dừng timer/refresh loop, hủy request phù hợp và điều hướng sang trạng thái đã đăng xuất. Reload hoặc đóng tab có thể kết thúc runtime hiện tại, nhưng không thu hồi credential phía server.
+After logout, the application must clear in-memory state, stop timers/refresh loops, abort in-flight requests as appropriate, and navigate to a logged-out state. Reloading or closing the tab ends the current runtime, but does not revoke credentials on the server side.
 
-## 9. Xóa IndexedDB
+## 9. Clearing `IndexedDB`
 
-IndexedDB lưu dữ liệu có cấu trúc và có thể chứa offline records, bản nháp, cache API hoặc profile. Trong Application → IndexedDB:
+`IndexedDB` stores structured data and can contain offline records, drafts, API caches, or profiles. Under Application → IndexedDB:
 
-1. Mở database của origin.
-2. Chọn object store cần kiểm tra.
-3. Xem record và xác định dữ liệu mục tiêu.
-4. Xóa record cụ thể nếu chỉ cần loại bỏ một mục.
-5. Xóa database nếu muốn reset toàn bộ state của database đó.
-6. Reload và kiểm tra ứng dụng có tạo database hoặc record mới không.
+1. Expand the origin's database.
+2. Select the object store to inspect.
+3. Browse records and locate target data.
+4. Delete specific records if only certain items need removal.
+5. Delete the database if you want to reset that database's entire state.
+6. Reload and check whether the application creates new databases or records.
 
-### 9.1 Xóa database qua Console
+### 9.1 Deleting a Database via Console
 
 ```javascript
 function deleteDatabase(name) {
@@ -281,31 +281,31 @@ function deleteDatabase(name) {
 await deleteDatabase("app-cache");
 ```
 
-Tên database phải lấy từ Application panel hoặc tài liệu ứng dụng. Không đoán tên và không xóa database của origin khác.
+Database names must be taken from the Application panel or application documentation. Do not guess names and do not delete databases of other origins.
 
-### 9.2 Blocked deletion
+### 9.2 Blocked Deletion
 
-IndexedDB có thể giữ connection đang mở từ tab hiện tại, tab khác hoặc worker. Khi có connection chưa đóng, thao tác delete có thể phát `blocked` và chưa hoàn tất. Đóng các tab/worker liên quan hoặc để ứng dụng xử lý sự kiện `versionchange` để đóng connection.
+`IndexedDB` may hold open connections from the current tab, other tabs, or workers. When unclosed connections exist, deletion can fire `blocked` and remain incomplete. Close related tabs/workers or have the application handle `versionchange` events to close connections.
 
-Không báo xóa thành công chỉ vì đã gọi `deleteDatabase()`. Chờ `onsuccess`, xử lý `onerror` và kiểm tra lại danh sách database.
+Do not report deletion as successful merely because `deleteDatabase()` was called. Wait for `onsuccess`, handle `onerror`, and recheck the database list.
 
-### 9.3 Xóa database có thể làm mất dữ liệu chưa đồng bộ
+### 9.3 Deleting a Database Can Lose Unsynced Data
 
-Ứng dụng offline có thể lưu thay đổi chưa gửi server trong IndexedDB. Xóa database có thể làm mất các thay đổi đó. Trước khi clear, kiểm tra trạng thái đồng bộ và chính sách khôi phục; chỉ dùng thao tác này khi dữ liệu có thể tái tạo hoặc đã được xử lý.
+Offline apps may store changes not yet sent to the server in `IndexedDB`. Deleting the database can lose those changes. Before clearing, inspect sync status and recovery policy; use this action only when data can be regenerated or has already been handled.
 
-## 10. Xóa Cache Storage
+## 10. Clearing Cache Storage
 
-Cache Storage thường được dùng bởi Service Worker hoặc ứng dụng web để lưu response cho offline behavior. Nó khác HTTP cache của browser.
+Cache Storage is commonly used by Service Workers or web apps to store responses for offline behavior. It differs from the browser's HTTP cache.
 
-Trong Application → Cache Storage:
+Under Application → Cache Storage:
 
-1. Chọn cache name.
-2. Kiểm tra request/response đang được lưu.
-3. Xóa entry cụ thể hoặc xóa cache.
-4. Kiểm tra các cache name còn lại.
-5. Reload và xem service worker có tạo lại cache hay không.
+1. Select a cache name.
+2. Inspect stored requests/responses.
+3. Delete specific entries or delete the cache.
+4. Check remaining cache names.
+5. Reload and see whether the service worker recreates caches.
 
-### 10.1 Xóa cache bằng Console
+### 10.1 Clearing Caches via Console
 
 ```javascript
 async function clearAppCaches() {
@@ -318,30 +318,30 @@ const removedCacheNames = await clearAppCaches();
 console.log("Deleted Cache Storage entries:", removedCacheNames.length);
 ```
 
-Đoạn mã xóa mọi Cache Storage cache của origin hiện tại. Chỉ chạy trong profile kiểm thử khi đã xác nhận không cần giữ offline data. Trong ứng dụng thật, nên xóa đúng cache name hoặc dùng versioned cache cleanup của ứng dụng.
+This snippet deletes all Cache Storage caches for the current origin. Run it only in test profiles once you have confirmed offline data does not need to be retained. In real apps, delete specific cache names or use the app's versioned cache cleanup.
 
-### 10.2 Xóa Cache Storage không xóa HTTP cache
+### 10.2 Clearing Cache Storage Does Not Clear HTTP Cache
 
-Một response có thể được lưu trong Cache Storage và HTTP cache cùng lúc. Xóa một nơi không bảo đảm nơi kia đã trống. Khi điều tra nội dung cũ, kiểm tra cả Application → Cache Storage, Network cache behavior và response headers như `Cache-Control`.
+A response can be stored in both Cache Storage and the HTTP cache simultaneously. Clearing one does not guarantee the other is empty. When investigating stale content, check Application → Cache Storage, Network cache behavior, and response headers such as `Cache-Control`.
 
-## 11. Unregister Service Worker
+## 11. Unregistering Service Workers
 
-Service Worker có thể intercept request, trả response từ Cache Storage và tiếp tục hoạt động khi không có tab hiển thị. Khi xóa site data hoặc thay đổi cache, cần kiểm tra worker:
+A Service Worker can intercept requests, return responses from Cache Storage, and remain active when no tab is visible. When clearing site data or changing caches, check workers:
 
-1. Mở Application → Service Workers.
-2. Xem registration, scope và trạng thái worker.
-3. Chọn **Unregister** nếu muốn gỡ registration của origin trong môi trường kiểm thử.
-4. Reload trang để kiểm tra worker có được đăng ký lại hay không.
+1. Open Application → Service Workers.
+2. Check registration, scope, and worker state.
+3. Click **Unregister** if you want to remove the origin's registration in a test environment.
+4. Reload the page to check whether the worker re-registers.
 
-### 11.1 Unregister không tự động xóa mọi cache
+### 11.1 Unregister Does Not Automatically Clear All Caches
 
-Gỡ registration Service Worker không nên được coi là thao tác xóa Cache Storage. Hãy kiểm tra và xóa cache riêng nếu mục tiêu là xóa dữ liệu offline. Các tab đang được worker kiểm soát có thể tiếp tục ở trạng thái cũ cho đến khi được reload/đóng và vòng đời worker hoàn tất.
+Unregistering a Service Worker should not be treated as clearing Cache Storage. Inspect and clear caches separately if the goal is removing offline data. Tabs already controlled by the worker may remain in their old state until reloaded/closed and the worker lifecycle finishes.
 
-### 11.2 Ứng dụng có thể đăng ký lại worker
+### 11.2 The Application May Re-Register the Worker
 
-Nếu code ứng dụng vẫn gọi `navigator.serviceWorker.register()`, worker có thể xuất hiện lại sau reload. Để kiểm tra teardown, tìm registration source và xác nhận app không tự khởi tạo lại trong môi trường test.
+If app code still calls `navigator.serviceWorker.register()`, the worker can reappear after reload. To verify teardown, locate the registration source and confirm the app does not reinitialize it in the test environment.
 
-### 11.3 Unregister worker bằng Console
+### 11.3 Unregistering Workers via Console
 
 ```javascript
 const registrations = await navigator.serviceWorker.getRegistrations();
@@ -352,103 +352,103 @@ const results = await Promise.all(
 console.log("Unregistered:", results.filter(Boolean).length);
 ```
 
-Lệnh trên tác động các registration trong phạm vi origin hiện tại. Nó không xóa Cache Storage, IndexedDB hoặc cookie. Kiểm tra kết quả và reload để xác nhận.
+This command affects registrations within the current origin's scope. It does not clear Cache Storage, `IndexedDB`, or cookies. Check the results and reload to verify.
 
-## 12. Xóa HTTP cache
+## 12. Clearing the HTTP Cache
 
-HTTP cache lưu response theo quy tắc caching của HTTP và browser. Nó thường chứa CSS, JavaScript, ảnh, font hoặc response GET cacheable. Cache này khác Cache Storage do ứng dụng/service worker quản lý.
+The HTTP cache stores responses per HTTP and browser caching rules. It typically holds CSS, JavaScript, images, fonts, or cacheable GET responses. This cache differs from Cache Storage managed by the application/service worker.
 
-### 12.1 Empty cache and hard reload
+### 12.1 Empty Cache and Hard Reload
 
-Trong Chrome, có thể:
+In Chrome, you can:
 
-1. Mở DevTools.
-2. Nhấn giữ hoặc click phải nút Reload của browser.
-3. Chọn **Empty cache and hard reload** nếu tùy chọn xuất hiện.
+1. Open DevTools.
+2. Click-and-hold or right-click the browser's Reload button.
+3. Select **Empty cache and hard reload** if the option appears.
 
-Thao tác này hữu ích khi cần kiểm thử tài nguyên được tải lại. Nó không xóa cookie, localStorage, IndexedDB hoặc log server.
+This is useful when testing fresh resource downloads. It does not delete cookies, `localStorage`, `IndexedDB`, or server logs.
 
-### 12.2 Disable cache
+### 12.2 Disable Cache
 
-Network → **Disable cache** thường chỉ có hiệu lực khi DevTools mở. Nó bỏ qua HTTP cache trong lần kiểm thử tiếp theo, nhưng không đồng nghĩa dữ liệu cache đã được xóa khỏi profile.
+Network → **Disable cache** normally applies only while DevTools is open. It bypasses the HTTP cache on subsequent test loads, but does not mean cached data has been wiped from the profile.
 
 ### 12.3 Cache-Control
 
-Server quyết định khả năng cache bằng response headers. Với response chứa thông tin riêng tư hoặc credential, cân nhắc:
+The server determines cacheability via response headers. For responses containing private information or credentials, consider:
 
 ```http
 Cache-Control: no-store
 ```
 
-`no-store` yêu cầu cache không lưu response theo semantics HTTP caching. Nó không xóa các bản sao đã lưu trước đó và không thay thế xóa Cache Storage do JavaScript quản lý.
+`no-store` instructs caches not to store the response per HTTP caching semantics. It does not delete previously stored copies and does not replace clearing Cache Storage managed by JavaScript.
 
-## 13. History, downloads và dữ liệu browser profile
+## 13. History, Downloads, and Browser Profile Data
 
-Application → Storage không phải nơi quản lý mọi dữ liệu browser. Các mục sau có thể cần thao tác trong browser settings:
+Application → Storage does not manage all browser data. The following items may need actions in browser settings:
 
-| Dữ liệu | Nơi quản lý thường gặp |
+| Data | Common Management Location |
 | --- | --- |
-| Browsing history | History page hoặc Clear browsing data |
+| Browsing history | History page or Clear browsing data |
 | Download history | Downloads page |
-| File đã tải xuống | Filesystem; xóa file bằng công cụ hệ điều hành |
+| Downloaded files | Filesystem; delete files using OS tools |
 | Saved passwords/passkeys | Password manager/browser settings |
 | Autofill/form data | Privacy/autofill settings |
 | Site permissions | Site settings |
-| Cached images/files | Clear browsing data hoặc browser cache controls |
+| Cached images/files | Clear browsing data or browser cache controls |
 
-Xóa download history không xóa file đã tải khỏi filesystem. Xóa file trong filesystem cũng không nhất thiết xóa entry lịch sử download. Hai việc có phạm vi khác nhau.
+Deleting download history does not delete downloaded files from the filesystem. Deleting files from the filesystem does not necessarily remove download history entries either. The two have different scopes.
 
-### 13.1 Clear browsing data theo thời gian
+### 13.1 Clear Browsing Data by Time Range
 
-Browser thường cho phép chọn khoảng thời gian như last hour, last 24 hours, last 7 days hoặc all time và chọn loại dữ liệu cần xóa. Đọc kỹ checkbox trước khi xác nhận; chọn sai có thể xóa password đã lưu, history hoặc dữ liệu của nhiều website.
+Browsers usually let you pick a time range such as last hour, last 24 hours, last 7 days, or all time, and choose which data types to delete. Read checkboxes carefully before confirming; selecting the wrong ones can wipe saved passwords, history, or data across many websites.
 
-### 13.2 Profile riêng cho kiểm thử
+### 13.2 Dedicated Profiles for Testing
 
-Một browser profile chuyên dụng giúp giới hạn dữ liệu lẫn giữa dự án và tài khoản. Khi kết thúc phiên test, có thể xóa site data hoặc bỏ profile kiểm thử theo chính sách môi trường. Không cần dùng profile cá nhân để thử các tình huống logout, storage reset hoặc cookie scope.
+A dedicated browser profile helps isolate data between projects and accounts. When a test session finishes, you can clear site data or discard the test profile per environment policy. There is no need to use a personal profile to test logout, storage resets, or cookie scopes.
 
-## 14. Dữ liệu phía server không thể xóa bằng DevTools
+## 14. Server-Side Data Cannot Be Cleared with DevTools
 
-DevTools chỉ quản lý dữ liệu mà browser profile hoặc trang hiện tại có quyền quan sát/thao tác. Khi request đã tới server, một số bản sao có thể tồn tại ở:
+DevTools manages only data that the browser profile or current page can observe or manipulate. Once a request reaches the server, copies may exist in:
 
-- Database nghiệp vụ và object storage.
-- Session store, token store và cache phía backend.
-- Access log của web server, reverse proxy, CDN và WAF.
-- APM trace, error reporting, analytics và session replay.
-- Message queue, event stream, data warehouse và SIEM.
-- Snapshot, backup, archive và export.
+- Business databases and object storage.
+- Backend session stores, token stores, and caches.
+- Access logs on web servers, reverse proxies, CDNs, and WAFs.
+- APM traces, error reporting, analytics, and session replay.
+- Message queues, event streams, data warehouses, and SIEMs.
+- Snapshots, backups, archives, and exports.
 
-Xóa cookie hoặc localStorage không xóa các bản sao này. Xóa Network log cũng không thu hồi request đã gửi. Nếu cần xóa dữ liệu tài khoản, dùng API hoặc quy trình quản trị được ứng dụng cung cấp; nếu cần xóa log, phải theo retention policy và quy trình của hệ thống logging.
+Deleting cookies or `localStorage` does not erase these copies. Clearing Network logs does not recall sent requests either. To delete account data, use APIs or administrative workflows provided by the application; to delete logs, follow the logging system's retention policy and procedures.
 
-### 14.1 Revoke session và token
+### 14.1 Revoking Sessions and Tokens
 
-Logout đúng nghĩa thường cần:
+Proper logout typically requires:
 
-1. Gọi endpoint logout/revoke bằng session hiện tại.
-2. Backend invalidate session hoặc refresh token family theo policy.
-3. Backend gửi cookie hết hạn với đúng name, path và domain scope.
-4. Frontend xóa token/state trong memory và các storage do ứng dụng quản lý.
-5. Frontend xóa cache chứa dữ liệu riêng tư và dừng tác vụ nền.
-6. Điều hướng tới trang đã đăng xuất và xác nhận request tiếp theo không còn dùng credential cũ.
+1. Calling the logout/revoke endpoint with the active session.
+2. Backend invalidating the session or refresh token family per policy.
+3. Backend sending expired cookies matching the exact name, path, and domain scope.
+4. Frontend clearing tokens/state in memory and application-managed storage.
+5. Frontend clearing caches holding private data and stopping background tasks.
+6. Navigating to a logged-out page and confirming subsequent requests no longer use old credentials.
 
-Nếu chỉ xóa cookie trong DevTools, session phía server có thể còn hiệu lực. Nếu chỉ xóa access token ở browser, token đã bị sao chép vẫn có thể dùng tới khi hết hạn hoặc bị revoke.
+Clearing cookies only in DevTools can leave the server-side session valid. Clearing access tokens only in the browser still allows copied tokens to be used until they expire or are revoked.
 
-### 14.2 Xóa dữ liệu người dùng
+### 14.2 Deleting User Data
 
-Yêu cầu xóa dữ liệu tài khoản cần được xử lý ở backend theo quy trình sản phẩm/pháp lý. Backend có thể cần xóa hoặc ẩn dữ liệu trong database, object storage, search index và hệ thống downstream; backup có thể tuân theo chu kỳ retention riêng.
+Account data deletion requests must be processed on the backend per product/legal workflows. The backend may need to delete or anonymize data across databases, object storage, search indexes, and downstream systems; backups may follow separate retention cycles.
 
-Không dùng DevTools để giả định một yêu cầu xóa dữ liệu đã hoàn tất. Kiểm tra trạng thái API/admin workflow và xác nhận phạm vi dữ liệu đã xử lý theo chính sách.
+Do not use DevTools to assume a data deletion request is complete. Verify status through dedicated API/admin workflows and confirm processed data scope per policy.
 
-### 14.3 Bảo toàn chứng cứ khi điều tra sự cố
+### 14.3 Preserving Evidence During Incident Investigation
 
-Nếu đang điều tra token leakage, account compromise hoặc hành vi bất thường, không xóa log/Network evidence một cách vội vàng. Ghi lại request ID, timestamp, actor và metadata không nhạy cảm theo incident process. Bảo toàn log ở hệ thống có thẩm quyền, revoke credential khi cần và hạn chế quyền truy cập vào dữ liệu lộ.
+If investigating token leakage, account compromise, or anomalous behavior, do not rush to wipe logs or Network evidence. Record request IDs, timestamps, actors, and non-sensitive metadata per the incident process. Preserve logs in authorized systems, revoke credentials when needed, and restrict access to exposed data.
 
-## 15. Thiết kế logout và cleanup ở ứng dụng
+## 15. Designing Logout and Cleanup in the Application
 
-DevTools hữu ích để kiểm tra, nhưng ứng dụng phải có cleanup logic nhất quán. Một logout flow không nên chỉ xóa một key rồi để các bản sao khác tiếp tục tồn tại.
+DevTools is helpful for testing, but the application must have consistent cleanup logic. A logout flow should not delete one key while leaving other copies intact.
 
-### 15.1 Xóa các key do ứng dụng sở hữu
+### 15.1 Deleting Application-Owned Keys
 
-Nếu ứng dụng chỉ dùng một số key đã định nghĩa, xóa rõ từng key:
+If the application uses a defined set of keys, delete each explicitly:
 
 ```javascript
 function clearClientAuthState() {
@@ -459,11 +459,11 @@ function clearClientAuthState() {
 }
 ```
 
-Tên key chỉ là ví dụ. Ứng dụng cần quản lý danh sách key thực tế và tránh xóa dữ liệu không thuộc quyền sở hữu của module đang logout.
+Key names are illustrative. The application must track its actual keys and avoid deleting data not owned by the module logging out.
 
-### 15.2 Xóa cache riêng tư
+### 15.2 Clearing Private Caches
 
-Nếu app lưu response riêng tư trong Cache Storage, dùng cache name được version hóa và xóa đúng cache:
+If the app stores private responses in Cache Storage, use versioned cache names and delete the right cache:
 
 ```javascript
 async function clearPrivateCache() {
@@ -471,32 +471,32 @@ async function clearPrivateCache() {
 }
 ```
 
-Không xóa cache tĩnh dùng chung nếu không cần; điều đó có thể làm app tải lại toàn bộ asset và ảnh hưởng offline experience.
+Do not delete shared static caches unnecessarily; doing so can force the app to re-download all assets and harm offline experience.
 
-### 15.3 Dừng worker và tác vụ nền
+### 15.3 Stopping Workers and Background Tasks
 
-Logout cần xem xét:
+Logout should account for:
 
-- Web Worker đang giữ dữ liệu trong memory.
-- Service Worker đang quản lý cache hoặc background sync.
-- Timer refresh token và polling.
-- WebSocket/EventSource đang mở.
-- Request đang chạy và retry queue.
-- BroadcastChannel/storage event giữa các tab.
+- Web Workers holding data in memory.
+- Service Workers managing caches or background sync.
+- Token refresh timers and polling.
+- Open WebSockets/EventSources.
+- In-flight requests and retry queues.
+- `BroadcastChannel`/`storage` events across tabs.
 
-Thông báo logout giữa các tab chỉ nên truyền sự kiện như `LOGOUT`; không gửi token hoặc cookie qua channel. Mỗi tab cần xóa state trong memory và dừng request tiếp theo.
+Cross-tab logout notifications should transmit only event signals such as `LOGOUT`; never send tokens or cookies over the channel. Each tab must clear in-memory state and stop subsequent requests.
 
-### 15.4 Cookie cần được xóa ở server
+### 15.4 Cookies Must Be Cleared by the Server
 
-JavaScript không thể xóa cookie `HttpOnly` bằng `document.cookie`. Server nên trả `Set-Cookie` hết hạn với cùng cookie name và scope thích hợp. Nếu có cookie cùng tên ở path/domain khác, cần xử lý đúng từng cookie.
+JavaScript cannot delete `HttpOnly` cookies using `document.cookie`. The server should return expired `Set-Cookie` headers with the matching cookie name and appropriate scope. If cookies with the same name exist under different paths/domains, each must be handled properly.
 
-## 16. Lab: tạo dữ liệu canary rồi xóa bằng DevTools
+## 16. Lab: Creating Canary Data and Clearing It with DevTools
 
-Lab chạy trên origin local/staging với dữ liệu giả. Không dùng credential thật.
+Run the lab on a local/staging origin with dummy data. Do not use real credentials.
 
-### 16.1 Tạo dữ liệu thử nghiệm
+### 16.1 Creating Test Data
 
-Mở Console tại một trang local có HTTPS hoặc localhost, rồi chạy:
+Open the Console on a local HTTPS or localhost page and run:
 
 ```javascript
 localStorage.setItem("lab-secret", "DEVTOOLS_CANARY_42");
@@ -525,23 +525,23 @@ await cache.put(
 );
 ```
 
-### 16.2 Xác nhận dữ liệu tồn tại
+### 16.2 Confirming Data Exists
 
-1. Application → Local Storage: tìm key `lab-secret`.
-2. Application → Session Storage: tìm key `lab-session`.
-3. Application → IndexedDB → `devtools-lab` → `records`: tìm record `sample-1`.
-4. Application → Cache Storage → `devtools-lab-cache`: xem entry `/lab-canary`.
-5. Network và Console: quan sát request/log của lab nếu đã tạo.
+1. Application → Local Storage: find key `lab-secret`.
+2. Application → Session Storage: find key `lab-session`.
+3. Application → IndexedDB → `devtools-lab` → `records`: find record `sample-1`.
+4. Application → Cache Storage → `devtools-lab-cache`: inspect entry `/lab-canary`.
+5. Network and Console: observe lab requests/logs if generated.
 
-### 16.3 Xóa từng loại
+### 16.3 Clearing Each Type
 
-- Xóa hai key Web Storage trong Application panel.
-- Xóa database `devtools-lab` sau khi đóng connection.
-- Xóa cache `devtools-lab-cache`.
-- Clear Network log và Console output.
-- Reload rồi kiểm tra các mục không còn.
+- Delete both Web Storage keys in the Application panel.
+- Delete the `devtools-lab` database after closing connections.
+- Delete the `devtools-lab-cache` cache.
+- Clear Network logs and Console output.
+- Reload and verify none of the items remain.
 
-Có thể dùng Console để xác minh:
+You can use the Console to verify:
 
 ```javascript
 console.log(localStorage.getItem("lab-secret"));
@@ -549,94 +549,94 @@ console.log(sessionStorage.getItem("lab-session"));
 console.log(await caches.keys());
 ```
 
-Kết quả mong đợi là `null`, `null` và danh sách cache không còn `devtools-lab-cache`. Kiểm tra IndexedDB trong Application panel để xác nhận database đã bị xóa.
+Expected results are `null`, `null`, and a cache list without `devtools-lab-cache`. Check IndexedDB in the Application panel to confirm the database was deleted.
 
-### 16.4 Thử Clear site data
+### 16.4 Testing Clear Site Data
 
-Tạo lại dữ liệu canary, sau đó dùng Application → Storage → Clear site data. Reload trang và kiểm tra lại từng loại storage. Nếu dữ liệu xuất hiện lại, xác định code khởi tạo hoặc service worker đang seed dữ liệu.
+Recreate the canary data, then use Application → Storage → Clear site data. Reload the page and recheck each storage type. If data reappears, locate the initialization code or service worker seeding the data.
 
-## 17. Quy trình kiểm tra sau khi xóa
+## 17. Post-Deletion Verification Workflow
 
-Một thao tác xóa chỉ hoàn tất khi đã xác minh kết quả và hiểu dữ liệu có được tạo lại hay không:
+A clearing action is complete only after verifying the result and knowing whether data is recreated:
 
-1. Xác định origin và profile trước khi xóa.
-2. Clear đúng storage/panel theo mục tiêu.
-3. Reload hoặc mở tab mới trong cùng profile.
-4. Kiểm tra Application panel không còn cookie/storage/cache mục tiêu.
-5. Kiểm tra Service Worker registration và Cache Storage.
-6. Quan sát Network để xem API có khôi phục state hay `Set-Cookie` tạo cookie mới.
-7. Kiểm tra Console không còn log cũ được Preserve log giữ lại.
-8. Đăng xuất/đăng nhập bằng tài khoản test khác để xác nhận không rò state giữa user.
-9. Nếu cần server-side deletion, xác minh qua API/admin workflow riêng.
+1. Identify origin and profile before clearing.
+2. Clear the targeted storage/panel.
+3. Reload or open a new tab in the same profile.
+4. Verify the Application panel no longer contains target cookies/storage/caches.
+5. Check Service Worker registrations and Cache Storage.
+6. Watch Network to see whether APIs restore state or `Set-Cookie` sets fresh cookies.
+7. Check Console to ensure old logs are not retained by Preserve log.
+8. Log out/log in with another test account to confirm no state leaks between users.
+9. If server-side deletion is required, verify through separate API/admin workflows.
 
-### 17.1 Phân biệt dữ liệu đã xóa và dữ liệu được tạo lại
+### 17.1 Distinguishing Deleted Data from Recreated Data
 
-Nếu key biến mất ngay sau Clear site data nhưng xuất hiện sau reload, có thể ứng dụng đã tải state từ backend hoặc chạy initialization code. Điều này không nhất thiết là thao tác xóa thất bại. Kiểm tra thời điểm xuất hiện, initiator và request liên quan để xác định nguồn tái tạo.
+If a key disappears immediately after Clear site data yet reappears after reload, the application may have fetched state from the backend or run initialization code. This does not necessarily mean clearing failed. Check the timestamp of reappearance, initiator, and related requests to find the regeneration source.
 
-### 17.2 Kiểm tra tab khác
+### 17.2 Checking Other Tabs
 
-localStorage và một số cookie có thể dùng chung giữa các tab cùng origin. Một tab khác có thể ghi lại dữ liệu sau khi tab hiện tại đã xóa. Đóng hoặc reload các tab test, dừng worker và kiểm tra lại sau khi môi trường ổn định.
+`localStorage` and certain cookies can be shared across tabs of the same origin. Another tab may rewrite data after the current tab cleared it. Close or reload test tabs, stop workers, and recheck once the environment stabilizes.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-| Nhầm lẫn | Thực tế | Cách kiểm tra |
+| Misconception | Reality | How to Verify |
 | --- | --- | --- |
-| Clear Network log xóa request khỏi server | Chỉ xóa entry trong panel. | Kiểm tra server log/request ID ở hệ thống có thẩm quyền. |
-| Clear Console xóa log telemetry | Chỉ làm sạch Console UI. | Kiểm tra logger/collector và source code. |
-| Xóa localStorage sẽ xóa token trong memory | Biến JavaScript vẫn còn trong runtime. | Kiểm tra logout state và reload/close tab. |
-| Xóa cookie là logout hoàn toàn | Session phía server có thể còn hiệu lực. | Gọi revoke/logout và thử credential cũ trong test. |
-| Unregister Service Worker xóa Cache Storage | Cache Storage là nơi lưu riêng. | Kiểm tra Application → Cache Storage. |
-| Disable cache xóa HTTP cache | Nó thường chỉ bỏ qua cache khi DevTools mở. | Dùng Empty cache and hard reload hoặc browser settings. |
-| Clear site data xóa mọi thứ trên browser | History, downloads, saved passwords và server data có thể còn. | Kiểm tra từng nơi theo mục tiêu. |
-| Xóa download history xóa file | File vẫn nằm trên filesystem. | Kiểm tra thư mục download. |
-| Xóa ở một origin xóa cả subdomain | Origin/storage partition khác nhau. | Kiểm tra scheme, host, port và partition. |
-| Xóa browser data thu hồi token đã lộ | Bản sao token có thể vẫn được dùng. | Revoke token/session ở backend. |
+| Clear Network log deletes requests from server | Clears only entries in the panel. | Check server logs/request IDs in authorized systems. |
+| Clear Console deletes telemetry logs | Cleans only the Console UI. | Check loggers/collectors and source code. |
+| Clearing `localStorage` clears tokens in memory | JavaScript variables remain in runtime. | Test logout state and reload/close tab. |
+| Deleting cookies is complete logout | Server-side session may remain active. | Call revoke/logout and test old credentials in test env. |
+| Unregistering a Service Worker clears Cache Storage | Cache Storage is a separate store. | Check Application → Cache Storage. |
+| Disable cache clears HTTP cache | Usually only bypasses cache while DevTools is open. | Use Empty cache and hard reload or browser settings. |
+| Clear site data deletes everything in browser | History, downloads, saved passwords, and server data may remain. | Check each location per goal. |
+| Deleting download history deletes files | Files remain on the filesystem. | Check the downloads directory. |
+| Clearing one origin clears subdomains too | Origins/storage partitions differ. | Check scheme, host, port, and partition. |
+| Clearing browser data revokes leaked tokens | Copied tokens may still be usable. | Revoke tokens/sessions on the backend. |
 
-## 19. Checklist review Xóa dữ liệu nhạy cảm
+## 19. Review Checklist for Clearing Sensitive Data
 
-- [ ] Đã xác định đúng browser profile, origin và storage partition.
-- [ ] Network log đã được clear nếu có request metadata nhạy cảm hiển thị.
-- [ ] Preserve log được kiểm tra và tắt khi không cần giữ lịch sử điều hướng.
-- [ ] Console output đã được clear và source code không log credential.
-- [ ] Cookies đã được kiểm tra theo name, domain/host, path và partition.
-- [ ] Session cookie HttpOnly được xóa qua browser/server flow phù hợp.
-- [ ] localStorage và sessionStorage đã được kiểm tra.
-- [ ] IndexedDB record/database đã được xóa và xác nhận không bị blocked.
-- [ ] Cache Storage đã được xóa đúng cache.
-- [ ] Service Worker đã được unregister nếu mục tiêu yêu cầu; cache được xử lý riêng.
-- [ ] HTTP cache được xử lý bằng thao tác phù hợp.
-- [ ] History, downloads, saved passwords và file trên filesystem được phân biệt rõ.
-- [ ] Ứng dụng không tự tái tạo dữ liệu ngoài dự kiến sau reload.
-- [ ] Logout đã revoke session/token phía server.
-- [ ] Backend/logging/backup deletion được xử lý qua quy trình riêng khi cần.
-- [ ] Dữ liệu canary không còn ở các vị trí browser đã kiểm tra.
+- [ ] Identified the exact browser profile, origin, and storage partition.
+- [ ] Network logs cleared if sensitive request metadata was displayed.
+- [ ] Preserve log checked and turned off when navigation history is no longer needed.
+- [ ] Console output cleared and source code does not log credentials.
+- [ ] Cookies checked by name, domain/host, path, and partition.
+- [ ] `HttpOnly` session cookies cleared via appropriate browser/server flow.
+- [ ] `localStorage` and `sessionStorage` inspected.
+- [ ] `IndexedDB` records/databases deleted and verified unblocked.
+- [ ] Cache Storage cleared for the right caches.
+- [ ] Service Workers unregistered if required by goal; caches handled separately.
+- [ ] HTTP cache handled with the appropriate action.
+- [ ] History, downloads, saved passwords, and filesystem files clearly distinguished.
+- [ ] Application does not unexpectedly recreate data after reload.
+- [ ] Logout revoked sessions/tokens on the server side.
+- [ ] Backend/logging/backup deletion handled via separate processes when needed.
+- [ ] Canary data no longer present in any checked browser location.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Clear Network log khác Clear site data như thế nào?
-2. Vì sao request đã gửi không thể bị thu hồi bằng cách clear Network panel?
-3. Preserve log ảnh hưởng ra sao tới việc quan sát request sau navigation?
-4. Vì sao HAR export có thể chứa credential?
-5. `HttpOnly` ngăn JavaScript làm gì và DevTools có thể làm gì với cookie?
-6. localStorage khác sessionStorage ở phạm vi và vòng đời nào?
-7. Vì sao xóa localStorage không xóa biến token trong memory?
-8. IndexedDB delete có thể bị blocked trong trường hợp nào?
-9. Cache Storage khác HTTP cache ở điểm nào?
-10. Unregister Service Worker có tự xóa Cache Storage không?
-11. Vì sao xóa cookie không thay thế server-side session revocation?
-12. Clear site data có xóa browser history và file đã download không?
-13. Cần làm gì khi dữ liệu xuất hiện lại sau khi reload?
-14. Vì sao không nên clear log trong khi đang bảo toàn chứng cứ sự cố?
+1. How does Clear Network log differ from Clear site data?
+2. Why can sent requests not be recalled by clearing the Network panel?
+3. How does Preserve log affect observing requests after navigation?
+4. Why can HAR exports contain credentials?
+5. What does `HttpOnly` prevent JavaScript from doing, and what can DevTools do with cookies?
+6. How do `localStorage` and `sessionStorage` differ in scope and lifecycle?
+7. Why does clearing `localStorage` not remove token variables in memory?
+8. In what situations can `IndexedDB` deletion be blocked?
+9. How does Cache Storage differ from the HTTP cache?
+10. Does unregistering a Service Worker automatically clear Cache Storage?
+11. Why does deleting cookies not replace server-side session revocation?
+12. Does Clear site data delete browser history and downloaded files?
+13. What should be done when data reappears after reload?
+14. Why should logs not be cleared while preserving incident evidence?
 
-## 21. Tổng kết
+## 21. Summary
 
-Developer Tools giúp quan sát và xóa nhiều loại dữ liệu browser theo origin: cookie, localStorage, sessionStorage, IndexedDB, Cache Storage và Service Worker state. Network và Console panel cũng có thể giữ URL, payload, response preview hoặc log nhạy cảm trong giao diện debug. Mỗi thao tác có phạm vi riêng: clear panel không xóa browser storage; xóa Cache Storage không xóa HTTP cache; unregister Service Worker không tự bảo đảm cache đã bị xóa.
+Developer Tools lets you inspect and clear many types of browser data per origin: cookies, `localStorage`, `sessionStorage`, `IndexedDB`, Cache Storage, and Service Worker state. Network and Console panels can also retain sensitive URLs, payloads, response previews, or logs in the debugging UI. Each action has its own scope: clearing panels does not clear browser storage; clearing Cache Storage does not clear the HTTP cache; unregistering a Service Worker does not guarantee caches were deleted.
 
-Trước khi clear, xác định đúng profile, origin, loại dữ liệu và nguy cơ mất state chưa đồng bộ. Sau khi xóa, reload và kiểm tra dữ liệu có được tạo lại từ code, service worker hoặc backend hay không. Dùng canary data trong lab để xác minh mà không đưa credential thật vào môi trường kiểm thử.
+Before clearing, confirm the exact profile, origin, data types, and risk of losing unsynced state. After clearing, reload and check whether data is recreated by code, service workers, or the backend. Use canary data in labs to verify without putting real credentials into test environments.
 
-DevTools không xóa được bản sao ở backend, APM, CDN, SIEM, backup hoặc filesystem. Logout cần revoke session/token phía server, xóa cookie đúng scope và dọn state phía client. Khi xử lý incident, bảo toàn chứng cứ theo quy trình trước khi xóa. Xóa dữ liệu nhạy cảm hiệu quả đòi hỏi xác định đúng nơi lưu, xóa đúng lớp và xác minh kết quả ở từng hệ thống liên quan.
+DevTools cannot delete copies on the backend, APM, CDN, SIEM, backups, or filesystem. Logout must revoke sessions/tokens on the server side, clear cookies with matching scope, and clean up client-side state. When handling incidents, preserve evidence per procedure before clearing. Effectively clearing sensitive data requires identifying exact storage locations, clearing the right layers, and verifying results across every related system.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
 - [Chrome DevTools: View and edit storage](https://developer.chrome.com/docs/devtools/storage/)
 - [Chrome DevTools: Network panel](https://developer.chrome.com/docs/devtools/network/)

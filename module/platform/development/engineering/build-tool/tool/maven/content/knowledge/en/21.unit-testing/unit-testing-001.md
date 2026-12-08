@@ -1,8 +1,8 @@
-# Maven Surefire Plugin và quan hệ với phase test
+# Maven Surefire Plugin and Its Relationship to the test Phase
 
-Trong một dự án Maven, `mvn test` là yêu cầu chạy **phase `test` của default lifecycle**. Đối với packaging `jar` thông thường, Maven thực hiện các bước chuẩn bị trước đó — biên dịch code chính, xử lý test resources, biên dịch test source — rồi gọi **goal `surefire:test` của Maven Surefire Plugin** để tìm, chạy và báo cáo kết quả unit tests.
+In a Maven project, `mvn test` is a request to run the **`test` phase of the default lifecycle**. For standard `jar` packaging, Maven executes the preceding steps — compiling main code, processing test resources, compiling test sources — and then invokes the **`surefire:test` goal of the Maven Surefire Plugin** to discover, run, and report unit test results.
 
-**Điểm mấu chốt:** `test` là **phase**; `surefire:test` là **plugin goal**. Cả hai liên quan trực tiếp nhưng **không đồng nghĩa**. Gọi `mvn surefire:test` trực tiếp không tự động thực hiện toàn bộ phase `test-compile` trước nó; nếu file test vừa thay đổi, có thể chưa được biên dịch lại.
+**Key point:** `test` is a **phase**; `surefire:test` is a **plugin goal**. The two are directly related, but **they are not synonymous**. Calling `mvn surefire:test` directly does not automatically execute the entire `test-compile` phase before it; if a test file was just modified, it might not have been recompiled yet.
 
 ```text
 mvn clean test
@@ -17,100 +17,100 @@ mvn clean test
            +--> test-compile            compiler:testCompile
            +--> test                    surefire:test
                                              |
-                                             +-- nhận test classpath
-                                             +-- scan test classes
-                                             +-- chọn provider/TestEngine
-                                             +-- chạy test methods
-                                             +-- ghi XML/text reports
-                                             +-- báo kết quả cho Maven
+                                             +-- receives test classpath
+                                             +-- scans test classes
+                                             +-- selects provider/TestEngine
+                                             +-- runs test methods
+                                             +-- writes XML/text reports
+                                             +-- reports results to Maven
 ```
 
-Đây là sơ đồ khái niệm: Maven còn có nhiều phase không hiển thị, và POM có thể bind thêm goals tùy dự án. Bài sử dụng **Java 17+, Maven 3.x, Maven Surefire Plugin 3.6.1 và JUnit Jupiter 5.11.4** làm bộ ví dụ có version tường minh. Với plugin/framework phiên bản khác, kiểm tra tài liệu tương ứng trước khi suy rộng hành vi.
+This is a conceptual diagram: Maven also has many phases not shown, and a POM can bind additional goals depending on the project. This lesson uses **Java 17+, Maven 3.x, Maven Surefire Plugin 3.6.1, and JUnit Jupiter 5.11.4** as an explicitly versioned example set. For other plugin/framework versions, check the corresponding documentation before generalizing behavior.
 
-Mục tiêu sau bài: hiểu lifecycle, tạo test chạy được bằng JUnit 5, xác minh Surefire thực sự đã chạy tests, đọc reports, lọc/chạy lại/skip tests đúng ý nghĩa, phân biệt Surefire với Failsafe và xử lý những lỗi thường gặp trong CI.
+Goals after this lesson: understand the lifecycle, create runnable tests with JUnit 5, verify that Surefire actually ran tests, read reports, filter/rerun/skip tests appropriately, distinguish Surefire from Failsafe, and troubleshoot common CI errors.
 
-## 1. Phase, goal, plugin và framework khác nhau ra sao?
+## 1. How do phase, goal, plugin, and framework differ?
 
-| Thành phần | Ví dụ | Trách nhiệm |
+| Component | Example | Responsibility |
 | --- | --- | --- |
-| Phase | `test` | Một mốc trong default lifecycle của Maven. |
-| Plugin | `maven-surefire-plugin` | Artifact Maven cung cấp các goals để thực thi tests. |
-| Goal | `surefire:test` | Hành động thực tế mà plugin cung cấp. |
-| Test framework | JUnit Jupiter | API `@Test`, assertions và engine phát hiện/thực thi test methods. |
-| Provider | Surefire/JUnit Platform provider | Cầu nối giữa Surefire và framework engine. |
-| Test dependency | `junit-jupiter` với `scope=test` | Thư viện cần cho test source và test runtime. |
-| Report | `target/surefire-reports/TEST-*.xml` | Dữ liệu kết quả do test execution ghi cho CI hoặc công cụ báo cáo. |
+| Phase | `test` | A milestone in Maven's default lifecycle. |
+| Plugin | `maven-surefire-plugin` | A Maven artifact that provides goals for executing tests. |
+| Goal | `surefire:test` | The actual action provided by a plugin. |
+| Test framework | JUnit Jupiter | `@Test` API, assertions, and the engine that discovers/executes test methods. |
+| Provider | Surefire/JUnit Platform provider | The bridge between Surefire and the framework engine. |
+| Test dependency | `junit-jupiter` with `scope=test` | Library needed for test sources and test runtime. |
+| Report | `target/surefire-reports/TEST-*.xml` | Result data written by test execution for CI or reporting tools. |
 
-Surefire **không phải compiler**. Nó không tự biến một file `.java` thành `.class`; việc đó do Compiler Plugin ở phase `test-compile` xử lý. Surefire cũng **không phải JUnit**: JUnit cung cấp `@Test` và assertions, Surefire kết nối với engine của JUnit để chạy các bài kiểm thử trong quy trình Maven.
+Surefire is **not a compiler**. It does not turn a `.java` file into `.class` by itself; that is handled by the Compiler Plugin in the `test-compile` phase. Surefire is also **not JUnit**: JUnit provides `@Test` and assertions, while Surefire connects to JUnit's engine to run tests within the Maven workflow.
 
-### 1.1. Hai lệnh nhìn giống nhau nhưng khác việc
+### 1.1. Two commands that look similar but do different things
 
-Lệnh phase:
+Phase command:
 
 ```bash
 mvn test
 ```
 
-Maven chạy các phase từ trước đến `test` trong default lifecycle, nên thường có `compiler:testCompile` trước `surefire:test`.
+Maven runs the phases leading up to `test` in the default lifecycle, so `compiler:testCompile` typically runs before `surefire:test`.
 
-Lệnh goal trực tiếp:
+Direct goal command:
 
 ```bash
 mvn org.apache.maven.plugins:maven-surefire-plugin:3.6.1:test
 ```
 
-Chỉ yêu cầu một goal cụ thể; nó **không bảo đảm** đã compile main/test source mới. Dạng rút gọn:
+This only requests a specific goal; it **does not guarantee** that newly edited main/test sources were compiled. The shorthand form:
 
 ```bash
 mvn surefire:test
 ```
 
-cũng là gọi goal trực tiếp nhưng plugin prefix và version được resolve theo cấu hình Maven. Đây là nguồn nhầm lẫn thường gặp khi tests không phản ánh source vừa sửa.
+is also a direct goal invocation, with the plugin prefix and version resolved according to Maven configuration. This is a common source of confusion when tests do not reflect recently edited sources.
 
-**Quy tắc:** muốn build đúng lifecycle thì dùng `mvn test` hoặc `mvn clean test`; chỉ gọi riêng `surefire:test` khi bạn có chủ đích chạy trên output/classes đã chuẩn bị.
+**Rule:** if you want a proper lifecycle build, use `mvn test` or `mvn clean test`; only invoke `surefire:test` directly when you intentionally want to run against already-prepared outputs/classes.
 
-## 2. Surefire được gọi ở đâu trong default lifecycle?
+## 2. Where is Surefire invoked in the default lifecycle?
 
-Với project `<packaging>jar</packaging>` theo bindings tiêu chuẩn, các phase gần unit test:
+For a `<packaging>jar</packaging>` project with standard bindings, the phases near unit testing are:
 
-| Phase | Goal thông dụng | Kết quả |
+| Phase | Common goal | Result |
 | --- | --- | --- |
-| `validate` | Goal kiểm tra nếu POM cấu hình | Kiểm tra các điều kiện đầu vào. |
-| `process-resources` | `resources:resources` | Xử lý main resources. |
-| `compile` | `compiler:compile` | Biên dịch `src/main/java` vào `target/classes`. |
-| `process-test-resources` | `resources:testResources` | Xử lý `src/test/resources`. |
-| `test-compile` | `compiler:testCompile` | Biên dịch `src/test/java` vào `target/test-classes`. |
-| **`test`** | **`surefire:test`** | Phát hiện và chạy unit tests. |
-| `package` | `jar:jar` với packaging jar | Đóng gói sản phẩm sau khi tests qua. |
-| `verify` | Goals đã bind, nếu có | Thực hiện các checks bổ sung sau package. |
+| `validate` | Validation goal if configured in POM | Checks input conditions. |
+| `process-resources` | `resources:resources` | Processes main resources. |
+| `compile` | `compiler:compile` | Compiles `src/main/java` into `target/classes`. |
+| `process-test-resources` | `resources:testResources` | Processes `src/test/resources`. |
+| `test-compile` | `compiler:testCompile` | Compiles `src/test/java` into `target/test-classes`. |
+| **`test`** | **`surefire:test`** | Discovers and runs unit tests. |
+| `package` | `jar:jar` for jar packaging | Packages the artifact after tests pass. |
+| `verify` | Bound goals, if any | Performs additional checks after packaging. |
 
-Không phải mọi packaging (`pom`, `war`, `maven-plugin`...) đều bind các goal giống `jar`. `<executions>` của POM, plugins trong parent và profiles có thể bổ sung/điều chỉnh. Ngay cả khi phase `test` được chạy, **không thể kết luận có tests thực sự chạy** nếu discovery bị lọc hoặc tests bị skip.
+Not all packaging types (`pom`, `war`, `maven-plugin`, etc.) bind the same goals as `jar`. POM `<executions>`, plugins in parent POMs, and profiles can add or adjust bindings. Even when the `test` phase runs, **you cannot conclude that tests actually ran** if discovery was filtered or tests were skipped.
 
-### 2.1. So sánh những lệnh quan trọng
+### 2.1. Comparing key commands
 
-| Lệnh | Compile main | Compile tests | Chạy Surefire |
+| Command | Compiles main | Compiles tests | Runs Surefire |
 | --- | --- | --- | --- |
-| `mvn compile` | Có | Chưa | Chưa |
-| `mvn test-compile` | Có | Có | Chưa |
-| `mvn test` | Có | Có | Có |
-| `mvn package` | Có | Có | Có, trước khi đóng JAR |
-| `mvn verify` | Có | Có | Có, cùng các goal được bind ở giai đoạn sau |
-| `mvn surefire:test` | Không tự đi qua các phase trước | Không tự compile lại test | Có thể chạy test classes đã có |
-| `mvn clean test` | Xóa build output cũ rồi compile | Có | Có |
+| `mvn compile` | Yes | Not yet | Not yet |
+| `mvn test-compile` | Yes | Yes | Not yet |
+| `mvn test` | Yes | Yes | Yes |
+| `mvn package` | Yes | Yes | Yes, before packaging the JAR |
+| `mvn verify` | Yes | Yes | Yes, along with goals bound to later phases |
+| `mvn surefire:test` | Does not automatically run prior phases | Does not automatically recompile tests | Can run existing test classes |
+| `mvn clean test` | Deletes old build output then compiles | Yes | Yes |
 
-Bảng giả định dự án Java jar thông thường, không skip và không có cấu hình đặc biệt. **`mvn package` không phải lệnh “bỏ qua test để đóng gói”**; default lifecycle cần đi qua phase test. Nếu Surefire báo test failure, lệnh package có thể dừng trước khi tạo artifact mới.
+This table assumes a typical Java jar project with no skips and no special configuration. **`mvn package` is not a "skip tests to package" command**; the default lifecycle goes through the `test` phase first. If Surefire reports a test failure, `package` typically stops before creating a new artifact.
 
-### 2.2. Tại sao `mvn test-compile` chưa chạy tests?
+### 2.2. Why does `mvn test-compile` not run tests yet?
 
-`compiler:testCompile` chỉ biên dịch test code. Một file `PriceCalculatorTest.class` có thể xuất hiện trong `target/test-classes` mà chưa có test method nào chạy. Để kiểm tra phương thức `@Test`, phải gọi phase `test` hoặc goal Surefire trên test output hợp lệ.
+`compiler:testCompile` only compiles test code. A `PriceCalculatorTest.class` file can appear in `target/test-classes` without any test method having run. To execute `@Test` methods, you must invoke the `test` phase or the Surefire goal against valid test output.
 
-### 2.3. Có cần tự bind `surefire:test` không?
+### 2.3. Do you need to manually bind `surefire:test`?
 
-Trong Maven project `jar`, **không cần** thêm execution tự bind `surefire:test` vào phase `test` nếu chỉ muốn behavior mặc định. Một số cấu hình vô tình làm test chạy **hai lần**, ví dụ một lần do packaging binding, một lần do custom execution trùng phase.
+In a `jar` Maven project, you **do not need** to add a custom execution binding `surefire:test` to the `test` phase if you only want default behavior. Some configurations accidentally make tests run **twice** — for example, once from the packaging binding and once from a custom execution on the same phase.
 
-Nếu muốn đổi version, timeout, include/exclude patterns, fork options... thì cấu hình plugin theo POM, nhưng để lifecycle quyết định khi nào gọi nó.
+If you want to change the version, timeout, include/exclude patterns, fork options, etc., configure the plugin in the POM, but let the lifecycle decide when to invoke it.
 
-## 3. Cấu trúc source/test mặc định trong Maven
+## 3. Default source/test layout in Maven
 
 ```text
 project-root/
@@ -128,18 +128,18 @@ project-root/
     └── surefire-reports/
 ```
 
-- `src/main/java`: mã ứng dụng.
-- `src/test/java`: code test dùng framework như JUnit/TestNG.
-- `src/test/resources`: fixtures và dữ liệu cần cho test, được đưa vào test resources path theo cấu hình.
-- `target/classes`: main classes do Compiler Plugin tạo.
-- `target/test-classes`: test classes do Compiler Plugin tạo.
-- `target/surefire-reports`: reports do Surefire tạo.
+- `src/main/java`: application code.
+- `src/test/java`: test code using a framework such as JUnit or TestNG.
+- `src/test/resources`: fixtures and data needed by tests, placed on the test resources path according to configuration.
+- `target/classes`: main classes generated by the Compiler Plugin.
+- `target/test-classes`: test classes generated by the Compiler Plugin.
+- `target/surefire-reports`: reports generated by Surefire.
 
-`target` không phải nguồn code; nên để Maven tạo lại bằng `mvn clean ...`. Đừng commit artifacts dưới `target` hoặc dùng sự tồn tại của report cũ làm bằng chứng rằng invocation hiện tại đã chạy tests.
+`target` is not source code; let Maven regenerate it via `mvn clean ...`. Do not commit artifacts under `target` or use the existence of an old report as proof that the current invocation ran tests.
 
-### 3.1. `scope=test` có nghĩa gì?
+### 3.1. What does `scope=test` mean?
 
-JUnit Jupiter là **test library** nên thường được khai báo:
+JUnit Jupiter is a **test library**, so it is usually declared as:
 
 ```xml
 <dependency>
@@ -150,9 +150,9 @@ JUnit Jupiter là **test library** nên thường được khai báo:
 </dependency>
 ```
 
-Đây là **một đoạn dưới `<dependencies>`** chứ không phải POM đầy đủ. Scope test cung cấp JUnit API/engine và các phần liên quan cho test compile/test runtime, không tự đưa chúng vào main runtime dependency graph.
+This is a **snippet under `<dependencies>`**, not a complete POM. The `test` scope provides the JUnit API/engine and related parts for test compilation and test runtime without placing them into the main runtime dependency graph.
 
-Surefire lại là **build plugin**:
+Surefire, on the other hand, is a **build plugin**:
 
 ```xml
 <plugin>
@@ -162,11 +162,11 @@ Surefire lại là **build plugin**:
 </plugin>
 ```
 
-Đây là đoạn dưới `<build><plugins>`. Hai artifact thuộc **hai vai trò khác nhau**: JUnit định nghĩa tests; Surefire thực thi tests trong Maven. Chỉ thêm JUnit nhưng dùng Surefire quá cũ/không phù hợp có thể dẫn đến `Tests run: 0`; chỉ thêm Surefire mà không có framework/engine cũng không tạo test methods.
+This is a snippet under `<build><plugins>`. The two artifacts serve **different roles**: JUnit defines tests; Surefire executes tests within Maven. Adding only JUnit with an outdated/unsuitable Surefire version can result in `Tests run: 0`; adding only Surefire without a framework/engine will not create test methods either.
 
-## 4. Maven Surefire Plugin tìm test nào?
+## 4. Which tests does the Maven Surefire Plugin find?
 
-Default includes của Surefire sử dụng các pattern theo tên test class:
+Surefire's default includes use test class name patterns:
 
 ```text
 **/Test*.java
@@ -175,22 +175,22 @@ Default includes của Surefire sử dụng các pattern theo tên test class:
 **/*TestCase.java
 ```
 
-Ví dụ:
+Examples:
 
-| Tên file | Mặc định được Surefire xem xét? |
+| File name | Considered by Surefire by default? |
 | --- | --- |
-| `TestCalculator.java` | Có. |
-| `CalculatorTest.java` | Có. |
-| `CalculatorTests.java` | Có. |
-| `CalculatorTestCase.java` | Có. |
-| `CalculatorSpec.java` | Không theo các pattern trên. |
-| `CalculatorIT.java` | Không theo các pattern trên; hay dùng với Failsafe. |
+| `TestCalculator.java` | Yes. |
+| `CalculatorTest.java` | Yes. |
+| `CalculatorTests.java` | Yes. |
+| `CalculatorTestCase.java` | Yes. |
+| `CalculatorSpec.java` | No, under the patterns above. |
+| `CalculatorIT.java` | No, under the patterns above; commonly used with Failsafe. |
 
-Surefire **không chạy source file `.java` trực tiếp**; plugin quét test output classes đã biên dịch, ánh xạ theo naming patterns rồi nhờ provider/engine tìm test methods hợp lệ. Một class đúng tên nhưng không có `@Test` cũng có thể không chạy test method nào.
+Surefire **does not run `.java` source files directly**; the plugin scans compiled test output classes, matches them against naming patterns, and delegates to the provider/engine to find valid test methods. A class with a matching name but no `@Test` methods might also run zero test methods.
 
-### 4.1. Tùy biến includes và excludes
+### 4.1. Customizing includes and excludes
 
-Đoạn cấu hình trong plugin Surefire:
+Configuration snippet inside the Surefire plugin:
 
 ```xml
 <configuration>
@@ -204,11 +204,11 @@ Surefire **không chạy source file `.java` trực tiếp**; plugin quét test 
 </configuration>
 ```
 
-Nếu chủ động ghi includes, bạn cần **liệt kê tất cả naming patterns còn muốn hỗ trợ**, không mặc định Surefire luôn thêm tất cả patterns mặc định vào sau. Với tests được loại qua excludes hoặc framework tags, việc thiếu coverage thực tế là nguy cơ nên báo cáo minh bạch.
+If you explicitly specify `includes`, you should **list all naming patterns you still want supported**, rather than assuming Surefire always appends all default patterns afterward. For tests removed via excludes or framework tags, missing actual coverage is a risk that should be reported transparently.
 
-### 4.2. JUnit Jupiter yêu cầu annotation và engine
+### 4.2. JUnit Jupiter requires annotations and an engine
 
-Với Jupiter, method test thường dùng:
+With Jupiter, a test method typically uses:
 
 ```java
 @Test
@@ -217,21 +217,21 @@ void calculatesPrice() {
 }
 ```
 
-Đây là **method minh họa bên trong một class test**, không phải chương trình Java độc lập. Import phải đúng `org.junit.jupiter.api.Test` và `org.junit.jupiter.api.Assertions`; TestEngine phải hiện diện trên runtime test classpath. Các phiên bản Surefire khác nhau có quy tắc provider selection khác nhau; dòng Surefire **3.6.x dùng JUnit Platform làm cơ chế chung** cho các framework được hỗ trợ.
+This is an **illustrative method inside a test class**, not a standalone Java program. Imports must match `org.junit.jupiter.api.Test` and `org.junit.jupiter.api.Assertions`; a TestEngine must be present on the runtime test classpath. Different Surefire versions have different provider selection rules; the Surefire **3.6.x line uses JUnit Platform as a common mechanism** for supported frameworks.
 
-### 4.3. Các nested test classes
+### 4.3. Nested test classes
 
-JUnit Jupiter hỗ trợ `@Nested`, nhưng Surefire class scanner có cơ chế loại trừ một số nested class theo cấu hình mặc định, chẳng hạn pattern liên quan `$`. Nếu nested tests không xuất hiện, cần kiểm tra phiên bản Surefire, engine và excludes thay vì chỉ xem Java annotation.
+JUnit Jupiter supports `@Nested`, while Surefire's class scanner has a default exclusion mechanism for certain nested classes, such as patterns involving `$`. If nested tests do not appear, check the Surefire version, engine, and excludes rather than looking only at the Java annotation.
 
-## 5. Lab chạy được: Java 17, JUnit Jupiter và Surefire
+## 5. Runnable lab: Java 17, JUnit Jupiter, and Surefire
 
-Lab gồm một project Maven đơn với logic tính giá, chương trình Java có `main` và bốn JUnit Jupiter tests. Nó sử dụng:
+The lab consists of a single Maven project with price calculation logic, a Java program with `main`, and four JUnit Jupiter tests. It uses:
 - JDK 17+.
-- Maven 3.x tương thích với Maven Compiler Plugin 3.14.1 và Surefire 3.6.1.
-- JUnit Jupiter 5.11.4 qua Maven Central hoặc mirror thích hợp.
-- Không cần database, server hoặc credentials.
+- Maven 3.x compatible with Maven Compiler Plugin 3.14.1 and Surefire 3.6.1.
+- JUnit Jupiter 5.11.4 via Maven Central or a suitable mirror.
+- No database, server, or credentials required.
 
-### 5.1. Cây thư mục
+### 5.1. Directory tree
 
 ```text
 surefire-unit-lab/
@@ -260,9 +260,9 @@ New-Item -ItemType Directory -Force -Path "surefire-unit-lab/src/test/java/dev/t
 Set-Location surefire-unit-lab
 ```
 
-Tạo đúng những file ở các mục sau. Tất cả lệnh Maven/Java tiếp theo giả định bạn đang đứng tại `surefire-unit-lab`. Mỗi code block Java được đánh dấu là **toàn bộ file nguồn** nếu không ghi rõ là snippet.
+Create the exact files shown in the following sections. All subsequent Maven/Java commands assume you are inside `surefire-unit-lab`. Each Java code block represents a **complete source file** unless explicitly marked as a snippet.
 
-### 5.2. POM hoàn chỉnh: `pom.xml`
+### 5.2. Complete POM: `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -317,11 +317,11 @@ Tạo đúng những file ở các mục sau. Tất cả lệnh Maven/Java tiế
 </project>
 ```
 
-Maven Compiler Plugin dùng `maven.compiler.release=17`; JUnit Jupiter chỉ tham gia test classpath; Surefire 3.6.1 được ghim version. `failIfNoTests=true` là **chính sách chủ đích của lab** để gây lỗi khi không tìm thấy test nào. Trong multi-module project có parent `pom` hoặc module không có test theo thiết kế, không nên áp đặt flag này lên tất cả modules vô điều kiện.
+Maven Compiler Plugin uses `maven.compiler.release=17`; JUnit Jupiter only participates in the test classpath; Surefire 3.6.1 is version-pinned. `failIfNoTests=true` is an **intentional lab policy** to fail the build when no tests are found. In a multi-module project with a `pom` parent or modules that have no tests by design, you should not unconditionally enforce this flag across all modules.
 
-Không thêm custom execution `surefire:test` ở đây vì packaging jar đã có binding Surefire ở phase test.
+Do not add a custom `surefire:test` execution here because `jar` packaging already binds Surefire to the `test` phase.
 
-### 5.3. File Java chính: `PriceCalculator.java`
+### 5.3. Main Java file: `PriceCalculator.java`
 
 ```java
 package dev.training.tests;
@@ -337,9 +337,9 @@ public final class PriceCalculator {
 }
 ```
 
-`Math.multiplyExact` là Java standard API, báo `ArithmeticException` khi phép nhân vượt phạm vi `int`. Kiểm tra số âm khiến input như quantity -1 báo `IllegalArgumentException`.
+`Math.multiplyExact` is a Java standard API that throws `ArithmeticException` when multiplication overflows the `int` range. Negative number checks cause inputs such as quantity `-1` to throw `IllegalArgumentException`.
 
-### 5.4. File `App.java` để chạy Java riêng
+### 5.4. `App.java` file for running standalone Java
 
 ```java
 package dev.training.tests;
@@ -355,9 +355,9 @@ public final class App {
 }
 ```
 
-`App.main` giúp phân biệt **chạy ứng dụng Java** với **Surefire chạy tests**. Không cần JUnit trên runtime classpath của `App`.
+`App.main` helps distinguish **running the Java application** from **Surefire running tests**. JUnit is not needed on `App`'s runtime classpath.
 
-### 5.5. File test: `PriceCalculatorTest.java`
+### 5.5. Test file: `PriceCalculatorTest.java`
 
 ```java
 package dev.training.tests;
@@ -395,37 +395,37 @@ class PriceCalculatorTest {
 }
 ```
 
-Đây là **bốn JUnit Jupiter test methods**. Class name `PriceCalculatorTest` khớp default `**/*Test.java`. Methods không cần `public` vì Jupiter hỗ trợ package-private test methods. Không có `main` trong test class; Jupiter engine sẽ thực thi qua Surefire provider.
+These are **four JUnit Jupiter test methods**. The class name `PriceCalculatorTest` matches the default `**/*Test.java`. The methods do not need `public` because Jupiter supports package-private test methods. There is no `main` in the test class; the Jupiter engine executes them via the Surefire provider.
 
-Các tình huống được kiểm tra là phép nhân bình thường, số lượng bằng 0, số lượng âm và tràn số nguyên. Output/exception được kiểm tra bằng assertions; test không cần in ra console để được tính là pass.
+The tested scenarios are normal multiplication, zero quantity, negative quantity, and integer overflow. Outputs/exceptions are verified with assertions; tests do not need to print to the console to count as passing.
 
-### 5.6. Biên dịch và chạy test
+### 5.6. Compile and run tests
 
 ```bash
 mvn -version
 mvn -B -ntp clean test
 ```
 
-Khi môi trường đáp ứng yêu cầu, Maven đi qua `compile`, `test-compile` và `test`. Surefire tìm `PriceCalculatorTest` và Jupiter engine chạy bốn methods, tất cả pass.
+When the environment meets requirements, Maven proceeds through `compile`, `test-compile`, and `test`. Surefire locates `PriceCalculatorTest` and the Jupiter engine runs the four methods, all passing.
 
-Một dòng tóm tắt **theo nội dung thống kê kỳ vọng** có dạng:
+A summary line representing the **expected statistical content** looks like:
 
 ```text
 Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Đây **không phải toàn bộ stdout chính xác**, vì Maven có thể thêm `[INFO]`, tên class, thông tin thời gian, plugin goal headings và các dòng khác.
+This is **not the exact full stdout**, as Maven may add `[INFO]`, class names, timing info, plugin goal headings, and other lines.
 
-Điểm cần xác minh trong log:
-- Goal `compiler:testCompile` đã được thực hiện.
-- Goal `surefire:test` đã thực hiện sau testCompile.
-- Bốn tests đã được tính trong thống kê.
-- Không có failure/error.
-- Kết quả lệnh Maven thành công.
+Points to verify in the log:
+- Goal `compiler:testCompile` was executed.
+- Goal `surefire:test` executed after `testCompile`.
+- Four tests were counted in the statistics.
+- There are no failures/errors.
+- The Maven command succeeded.
 
-Nếu có `BUILD SUCCESS` nhưng test count bằng 0, không nên kết luận bài thực hành đã kiểm thử đúng; phải kiểm tra test discovery và skip flags.
+If you get `BUILD SUCCESS` with a test count of 0, do not conclude that the exercise tested properly; inspect test discovery and skip flags.
 
-### 5.7. Chạy Java `main` độc lập
+### 5.7. Run Java `main` standalone
 
 Linux/macOS:
 
@@ -439,17 +439,17 @@ Windows PowerShell:
 java -cp target\classes dev.training.tests.App
 ```
 
-**Stdout chính xác của Java application:**
+**Exact stdout of the Java application:**
 
 ```text
 375
 ```
 
-Lệnh này không gọi JUnit test methods. Nó chạy `App.main()`; chỉ cần `target/classes` do Maven Compiler Plugin tạo. Khi chạy từ thư mục khác, điều chỉnh relative classpath.
+This command does not invoke JUnit test methods. It runs `App.main()`; it only needs `target/classes` produced by the Maven Compiler Plugin. When running from another directory, adjust the relative classpath.
 
-### 5.8. Test reports được lưu ở đâu?
+### 5.8. Where are test reports stored?
 
-Sau lượt Surefire, thư mục mặc định:
+After a Surefire run, the default directory is:
 
 ```text
 target/surefire-reports/
@@ -457,7 +457,7 @@ target/surefire-reports/
     TEST-dev.training.tests.PriceCalculatorTest.xml
 ```
 
-Tên files là convention thường gặp; cấu hình tùy chọn như `reportNameSuffix` và `reportsDirectory` có thể làm khác. File XML chứa dữ liệu test suite/test case giúp CI có thể tổng hợp; file text hỗ trợ người đọc nhanh.
+File names follow common conventions; optional configurations such as `reportNameSuffix` and `reportsDirectory` can change them. The XML file contains test suite/test case data for CI aggregation; the text file helps humans read results quickly.
 
 Linux/macOS:
 
@@ -471,45 +471,45 @@ PowerShell:
 Get-ChildItem -Path target/surefire-reports
 ```
 
-Một report còn lại từ lần chạy cũ **không chứng minh lượt hiện tại đã thực thi tests**. Dùng `mvn clean test` khi cần kiểm chứng mới và đối chiếu timestamp, test count, log goal thực tế.
+A leftover report from an earlier run **does not prove that the current run executed tests**. Use `mvn clean test` when fresh verification is needed and cross-check timestamps, test counts, and actual goal logs.
 
-## 6. Chạy một test class hoặc một method với -Dtest
+## 6. Running a single test class or method with -Dtest
 
-Để chọn một class:
+To select one class:
 
 ```bash
 mvn -B -ntp test -Dtest=PriceCalculatorTest
 ```
 
-Để chọn một method (trên shell có hỗ trợ cú pháp):
+To select one method (in shells that support the syntax):
 
 ```bash
 mvn -B -ntp test "-Dtest=PriceCalculatorTest#multipliesPriceAndQuantity"
 ```
 
-Khi chỉ chọn method này trong lab, kết quả kỳ vọng là một test method được thực thi. Không đồng nghĩa ba methods còn lại đã được kiểm tra. `-Dtest` là test selector của Surefire, không phải Java compiler flag.
+When selecting only this method in the lab, the expected result is one executed test method. It does not mean the other three methods were verified. `-Dtest` is a Surefire test selector, not a Java compiler flag.
 
-Khi muốn lọc pattern:
+To filter with a pattern:
 
 ```bash
 mvn -B -ntp test "-Dtest=*CalculatorTest"
 ```
 
-Dấu nháy giúp tránh một số thao tác glob của shell. Kết quả chính xác còn phụ thuộc tên class, includes/excludes và provider.
+Quotes help prevent shell globbing. The exact result also depends on class names, includes/excludes, and the provider.
 
-### 6.1. Trường hợp -Dtest không khớp
+### 6.1. Case where -Dtest does not match
 
-Ví dụ:
+Example:
 
 ```bash
 mvn test -Dtest=NonExistingTest
 ```
 
-Surefire có thể báo lỗi **không tìm thấy test được yêu cầu** theo chính sách `failIfNoSpecifiedTests`. Không thêm `-DfailIfNoSpecifiedTests=false` chỉ để làm CI xanh: nếu selector sai, có thể bạn vừa bỏ qua phần kiểm thử quan trọng.
+Surefire can report an error that **no requested tests were found** according to the `failIfNoSpecifiedTests` policy. Do not add `-DfailIfNoSpecifiedTests=false` just to make CI green: if the selector is wrong, you may have just skipped important testing.
 
-### 6.2. Lọc bằng JUnit Jupiter tags
+### 6.2. Filtering with JUnit Jupiter tags
 
-Có thể đánh dấu một method:
+You can tag a method:
 
 ```java
 @Test
@@ -519,53 +519,53 @@ void multipliesPriceAndQuantity() {
 }
 ```
 
-Đây là **đoạn thay thế method trong `PriceCalculatorTest.java`**, không phải Java class độc lập. Sau khi thật sự thêm tag, Surefire/JUnit Platform hỗ trợ filters như:
+This is a **method replacement snippet in `PriceCalculatorTest.java`**, not a standalone Java class. After actually adding the tag, Surefire/JUnit Platform supports filters such as:
 
 ```bash
 mvn test -Dgroups=fast
 ```
 
-Không kết luận tất cả tests đã chạy khi chủ động lọc theo tag. Tham số nhóm/tag cần đối chiếu phiên bản Surefire/JUnit Platform và cấu hình trong POM.
+Do not conclude that all tests ran when actively filtering by tag. Check group/tag parameters against the Surefire/JUnit Platform version and POM configuration.
 
-## 7. Tests fail: Surefire ảnh hưởng build thế nào?
+## 7. Failing tests: how does Surefire affect the build?
 
-Trong `PriceCalculatorTest.java`, tạm thay:
+In `PriceCalculatorTest.java`, temporarily change:
 
 ```java
 assertEquals(375, calculator.total(125, 3));
 ```
 
-thành:
+to:
 
 ```java
 assertEquals(376, calculator.total(125, 3));
 ```
 
-rồi chạy:
+then run:
 
 ```bash
 mvn clean test
 ```
 
-Giá trị thực là 375, nên assertion mong đợi 376 thất bại. Surefire ghi **test failure** vào report; Maven thường hiển thị **BUILD FAILURE** và trả exit code khác 0. Dòng thống kê có thể cho biết một failure trong bốn tests, nhưng stack trace/log tiền tố/timing tùy phiên bản.
+The actual value is 375, so the assertion expecting 376 fails. Surefire records a **test failure** in the report; Maven typically displays **BUILD FAILURE** and returns a non-zero exit code. The summary line may show one failure out of four tests, while stack traces, log prefixes, and timing vary by version.
 
-**Khôi phục `assertEquals(375, ...)` sau khi thực hành** rồi chạy lại `mvn clean test`. Bài học không yêu cầu duy trì một bài kiểm thử cố ý fail.
+**Restore `assertEquals(375, ...)` after practicing** and re-run `mvn clean test`. The lesson does not require keeping an intentionally failing test.
 
-### 7.1. Compilation failure và test failure không giống nhau
+### 7.1. Compilation failure and test failure are not the same
 
-| Giai đoạn | Ví dụ lỗi | Công cụ chịu trách nhiệm |
+| Stage | Error example | Responsible tool |
 | --- | --- | --- |
-| `compile` | Source chính sai cú pháp | Maven Compiler Plugin. |
-| `test-compile` | Thiếu import JUnit/API không tìm thấy | Maven Compiler Plugin với test classpath. |
-| `test` | Assertion sai | JUnit engine qua Surefire. |
-| `test` | Provider/engine không load được | Surefire/JUnit Platform/test runtime. |
-| `package` | JAR packaging lỗi sau tests qua | Maven JAR Plugin hoặc plugin packaging khác. |
+| `compile` | Syntax error in main source | Maven Compiler Plugin. |
+| `test-compile` | Missing JUnit import / API not found | Maven Compiler Plugin with test classpath. |
+| `test` | Assertion mismatch | JUnit engine via Surefire. |
+| `test` | Provider/engine failed to load | Surefire/JUnit Platform/test runtime. |
+| `package` | JAR packaging error after tests pass | Maven JAR Plugin or another packaging plugin. |
 
-Khi build thất bại, xem **tên goal xuất hiện ngay trước error**, không đoán mọi `BUILD FAILURE` đều từ unit tests.
+When a build fails, look at the **goal name appearing right before the error**, rather than assuming every `BUILD FAILURE` comes from unit tests.
 
-### 7.2. testFailureIgnore là một rủi ro
+### 7.2. testFailureIgnore is a risk
 
-Cấu hình:
+Configuration:
 
 ```xml
 <configuration>
@@ -573,11 +573,11 @@ Cấu hình:
 </configuration>
 ```
 
-có thể khiến Maven tiếp tục dù Surefire phát hiện tests thất bại. Đây là **cấu hình nguy hiểm nếu dùng làm release gate** mà không có kiểm soát khác. Mặc định thông thường là thất bại build khi tests fail; nên giữ chính sách đó cho CI phát hành.
+can make Maven continue even when Surefire detects failing tests. This is a **dangerous configuration if used as a release gate** without other controls. The normal default is to fail the build when tests fail; keep that policy for release CI.
 
-## 8. -DskipTests và -Dmaven.test.skip=true
+## 8. -DskipTests and -Dmaven.test.skip=true
 
-Hai tùy chọn không tương đương:
+These two options are not equivalent:
 
 ```bash
 mvn clean package -DskipTests
@@ -587,53 +587,53 @@ mvn clean package -DskipTests
 mvn clean package -Dmaven.test.skip=true
 ```
 
-| Tùy chọn | Biên dịch test source | Surefire thực thi tests |
+| Option | Compiles test sources | Surefire executes tests |
 | --- | --- | --- |
-| Không truyền flag | Có | Có. |
-| `-DskipTests` | **Vẫn biên dịch** test source trong luồng Maven thông thường. | **Bỏ qua** test execution. |
-| `-Dmaven.test.skip=true` | **Bỏ qua biên dịch tests** theo Maven Compiler Plugin. | Bỏ qua Surefire/Failsafe tests tương ứng. |
+| No flag passed | Yes | Yes. |
+| `-DskipTests` | **Still compiles** test sources in standard Maven flow. | **Skips** test execution. |
+| `-Dmaven.test.skip=true` | **Skips compiling tests** according to Maven Compiler Plugin. | Skips Surefire/Failsafe tests accordingly. |
 
-Surefire, Failsafe và Compiler Plugin có hỗ trợ property `maven.test.skip`. Trong project có các plugins tùy chỉnh, đừng giả định một flag sẽ tắt mọi quality checks; chúng có thể có cấu hình khác.
+Surefire, Failsafe, and the Compiler Plugin support the `maven.test.skip` property. In projects with custom plugins, do not assume one flag disables all quality checks; they may have separate configurations.
 
-**Nguy cơ:** `mvn package -DskipTests` có thể đóng gói JAR mà chưa kiểm tra nghiệp vụ bằng unit tests. Chỉ sử dụng khi pipeline thật sự có lượt test riêng đã qua và có gate tương ứng.
+**Risk:** `mvn package -DskipTests` can package a JAR without verifying business logic with unit tests. Only use it when the pipeline genuinely has a separate passing test run and an appropriate gate.
 
-### 8.1. Xác minh bằng log thay vì tin vào dòng BUILD SUCCESS
+### 8.1. Verify via logs instead of trusting BUILD SUCCESS
 
-Với `-DskipTests`, Maven có thể vẫn chạy `compiler:testCompile` nhưng Surefire bỏ test execution. Với `maven.test.skip=true`, test source compilation thường được Compiler Plugin bỏ qua. Hãy xem goal logs để biết phần nào đã chạy; không lấy một file `target/test-classes` còn lại từ lượt cũ làm bằng chứng.
+With `-DskipTests`, Maven may still run `compiler:testCompile` while Surefire skips test execution. With `maven.test.skip=true`, test source compilation is typically skipped by the Compiler Plugin. Inspect the goal logs to see what actually ran; do not treat a `target/test-classes` file left over from a previous run as evidence.
 
-Khi hoàn tất thực hành:
+When finished practicing:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-để quay về luồng kiểm thử bình thường.
+to return to the normal testing workflow.
 
-## 9. Surefire khác Failsafe ở đâu?
+## 9. How does Surefire differ from Failsafe?
 
-**Surefire**: chạy unit tests ở phase `test`, khi test failure thường làm build dừng sớm.
+**Surefire**: runs unit tests in the `test` phase, where a test failure typically stops the build early.
 
-**Failsafe**: dùng cho integration tests ở các phase sau khi package; thường chạy ở `integration-test` và kiểm tra kết quả tại `verify`. Mô hình này cho phép cleanup ở `post-integration-test` có cơ hội chạy trước khi Maven kết luận build thất bại vì integration tests.
+**Failsafe**: used for integration tests in post-package phases; usually runs in `integration-test` and checks results in `verify`. This model allows cleanup in `post-integration-test` a chance to run before Maven marks the build failed due to integration tests.
 
 ```text
 test                   surefire:test  (unit tests)
   |
-package                đóng gói ứng dụng
+package                packages the application
   |
-pre-integration-test   thiết lập môi trường nếu được bind
+pre-integration-test   sets up environment if bound
   |
-integration-test       failsafe:integration-test nếu được bind
+integration-test       failsafe:integration-test if bound
   |
-post-integration-test  dọn môi trường nếu được bind
+post-integration-test  cleans up environment if bound
   |
-verify                 failsafe:verify nếu được bind
+verify                 failsafe:verify if bound
 ```
 
-Nếu dự án có Failsafe, thường nên dùng `mvn verify` thay vì chỉ `mvn integration-test`, vì dừng trước `post-integration-test`/`verify` có thể làm thiếu cleanup và không kiểm tra đầy đủ test results.
+If a project uses Failsafe, you should usually run `mvn verify` instead of only `mvn integration-test`, because stopping before `post-integration-test`/`verify` can skip cleanup and fail to check test results completely.
 
-### 9.1. Quy ước đặt tên integration tests
+### 9.1. Naming conventions for integration tests
 
-Failsafe thường chọn các classes theo pattern:
+Failsafe typically selects classes matching patterns:
 
 ```text
 **/IT*.java
@@ -641,9 +641,9 @@ Failsafe thường chọn các classes theo pattern:
 **/*ITCase.java
 ```
 
-Surefire mặc định lại chọn các file kiểu `*Test.java`, `Test*.java`, `*Tests.java` hoặc `*TestCase.java`. Chỉ đổi tên thành `DatabaseIT.java` **không tự chạy Failsafe**: còn cần khai báo plugin/bind goals phù hợp.
+Surefire by default selects files such as `*Test.java`, `Test*.java`, `*Tests.java`, or `*TestCase.java`. Simply renaming a file to `DatabaseIT.java` **does not automatically run Failsafe**: you must also declare the plugin and bind the appropriate goals.
 
-Đoạn ví dụ cấu hình Failsafe **nếu dự án có integration tests**:
+Example Failsafe configuration snippet **if the project has integration tests**:
 
 ```xml
 <plugin>
@@ -661,11 +661,11 @@ Surefire mặc định lại chọn các file kiểu `*Test.java`, `Test*.java`,
 </plugin>
 ```
 
-Đây là đoạn trong `<build><plugins>`, **không bắt buộc trong lab unit tests**. Với hệ thống thật còn phải thiết kế startup/shutdown database/server và tách cách thức kiểm thử phù hợp.
+This is a snippet for `<build><plugins>`, **not required in the unit test lab**. For real systems, you must also design database/server startup/shutdown and isolate tests appropriately.
 
-## 10. Forked JVM, argLine và parallel tests
+## 10. Forked JVM, argLine, and parallel tests
 
-Surefire có thể chạy tests trong JVM fork riêng với Maven, tùy cấu hình `forkCount`, `reuseForks`, `argLine`.
+Surefire can run tests in a forked JVM separate from Maven, depending on `forkCount`, `reuseForks`, and `argLine` settings.
 
 ```xml
 <plugin>
@@ -680,20 +680,20 @@ Surefire có thể chạy tests trong JVM fork riêng với Maven, tùy cấu h�
 </plugin>
 ```
 
-Đây là snippet cấu hình tùy chọn, **không cần thêm vào POM lab**. `argLine` ảnh hưởng forked JVM, không tự đổi Maven JVM. Nếu dùng JaCoCo hoặc Java agents, cần ghép `argLine` theo tài liệu plugin vì ghi đè tham số có thể làm mất agent arguments.
+This is an optional configuration snippet, **not needed in the lab POM**. `argLine` affects the forked JVM, not the Maven JVM itself. If using JaCoCo or Java agents, combine `argLine` per plugin documentation because overwriting the parameter can drop agent arguments.
 
-**`mvn -T 4`** chủ yếu yêu cầu Maven chạy song song **reactor modules**, không tự làm bốn JUnit methods của một class chạy song song. JUnit Jupiter có cấu hình parallel riêng; cần kiểm thử thread safety của fixtures và shared state trước khi bật.
+**`mvn -T 4`** primarily asks Maven to run **reactor modules** in parallel; it does not automatically run four JUnit methods of a single class in parallel. JUnit Jupiter has its own parallel configuration; verify thread safety of fixtures and shared state before enabling it.
 
-Cân nhắc:
-- Test methods không nên phụ thuộc thứ tự chạy.
-- Không giữ mutable static state hoặc một file chung không khóa.
-- Dùng temp resources và teardown hợp lý.
-- Không dựa vào timezone, OS locale hay network bất định.
-- Forking giúp phân tách một số side effects nhưng tăng chi phí khởi tạo JVM.
+Considerations:
+- Test methods should not depend on execution order.
+- Do not hold mutable static state or an unlocked shared file.
+- Use temporary resources and proper teardown.
+- Do not rely on timezone, OS locale, or non-deterministic networking.
+- Forking helps isolate certain side effects but increases JVM startup overhead.
 
-## 11. System properties, tài nguyên test và secrets
+## 11. System properties, test resources, and secrets
 
-Surefire hỗ trợ cấu hình system properties cho JVM test:
+Surefire supports configuring system properties for the test JVM:
 
 ```xml
 <configuration>
@@ -704,34 +704,34 @@ Surefire hỗ trợ cấu hình system properties cho JVM test:
 </configuration>
 ```
 
-Đây là một phần trong Surefire plugin configuration. Test Java có thể đọc:
+This is part of the Surefire plugin configuration. Java tests can read:
 
 ```java
 String region = System.getProperty("app.region", "unknown");
 ```
 
-Đây là một dòng Java minh họa, không phải file Java độc lập.
+This is an illustrative Java line, not a standalone Java file.
 
-**Không đưa credentials thật vào POM hoặc dòng lệnh `-Dpassword=...` rồi chia sẻ logs**. Logs, Surefire reports (nhất là `system-out`), stack traces và output của `mvn -X` có thể chứa đường dẫn, tokens, tên hệ thống hoặc dữ liệu nhạy cảm. Với project nội bộ, sử dụng secret manager/CI mechanisms được phê duyệt, cấp quyền tối thiểu và kiểm duyệt log trước khi chia sẻ.
+**Do not put real credentials into the POM or command line `-Dpassword=...` and then share logs.** Logs, Surefire reports (especially `system-out`), stack traces, and `mvn -X` output may contain paths, tokens, system names, or sensitive data. For internal projects, use approved secret managers/CI mechanisms, apply least privilege, and review logs before sharing.
 
-## 12. Surefire không tự làm coverage
+## 12. Surefire does not measure coverage on its own
 
-Một test pass chỉ chứng minh assertions trong test đã được thực thi thành công, không có nghĩa code coverage 100%.
+Passing tests only prove that the assertions inside those tests succeeded; they do not mean 100% code coverage.
 
-| Công cụ | Nhiệm vụ |
+| Tool | Responsibility |
 | --- | --- |
-| Maven Compiler Plugin | Biên dịch main/test sources. |
-| JUnit Jupiter | Cung cấp annotations, assertions và engine. |
-| Maven Surefire Plugin | Phát hiện/chạy unit tests, ghi reports. |
-| JaCoCo Maven Plugin | Coverage instrumentation và report khi cấu hình. |
+| Maven Compiler Plugin | Compiles main/test sources. |
+| JUnit Jupiter | Provides annotations, assertions, and engine. |
+| Maven Surefire Plugin | Discovers/runs unit tests and writes reports. |
+| JaCoCo Maven Plugin | Coverage instrumentation and reporting when configured. |
 | Maven Failsafe Plugin | Integration test execution/verification. |
-| Maven Surefire Report Plugin | Trình bày dữ liệu reports theo định dạng riêng. |
+| Maven Surefire Report Plugin | Presents report data in dedicated formats. |
 
-Ví dụ bốn tests của lab có thể pass nhưng chưa kiểm thử mọi điều kiện nghiệp vụ khi phần mềm phát triển thêm. Coverage cũng không chứng minh thiếu bug; cần assertions có ý nghĩa, integration tests và các checks khác tùy sản phẩm.
+For example, the four tests in the lab may pass without covering every business condition as the software grows. Coverage does not prove the absence of bugs either; meaningful assertions, integration tests, and other checks are needed depending on the product.
 
-## 13. Surefire với JPMS Java 9+
+## 13. Surefire with Java 9+ JPMS
 
-Với project có `module-info.java` và JDK 9+, Surefire hỗ trợ module-path-related execution thông qua `useModulePath` và cơ chế tương thích với JUnit/test runtime.
+For projects with `module-info.java` and JDK 9+, Surefire supports module-path-related execution via `useModulePath` and compatibility mechanisms with JUnit/test runtime.
 
 ```xml
 <configuration>
@@ -739,19 +739,19 @@ Với project có `module-info.java` và JDK 9+, Surefire hỗ trợ module-path
 </configuration>
 ```
 
-Đây là snippet Surefire, không nên thêm vô điều kiện nếu chưa biết project dùng JPMS. Có thể gặp:
-- Test code không đọc được named module.
-- Framework reflection bị `InaccessibleObjectException`.
-- Test package không được `opens`/`exports` phù hợp.
-- Provider/JUnit engine không được quan sát trên module path.
+This is a Surefire snippet and should not be added unconditionally if you do not know whether the project uses JPMS. You may encounter:
+- Test code unable to read a named module.
+- Framework reflection throwing `InaccessibleObjectException`.
+- Test package not properly `opens`/`exports`ed.
+- Provider/JUnit engine not observable on the module path.
 
-Không mặc định tắt JPMS bằng `useModulePath=false` để “chữa” lỗi mà chưa hiểu việc đổi classpath/module-path làm thay đổi semantics. Đối chiếu tài liệu **Surefire – Java Modularity (JPMS) in Tests**, module descriptors và JDK version.
+Do not default to disabling JPMS with `useModulePath=false` to "fix" errors without understanding how switching between classpath and module-path changes semantics. Consult **Surefire – Java Modularity (JPMS) in Tests**, module descriptors, and the JDK version.
 
-Lab chính không có `module-info.java` để giữ trọng tâm ở **quan hệ phase test và Surefire**.
+The main lab omits `module-info.java` to keep focus on the **relationship between the `test` phase and Surefire**.
 
-## 14. Khi dùng Maven reactor nhiều module
+## 14. Using a multi-module Maven reactor
 
-Với aggregator:
+With an aggregator:
 
 ```text
 project/
@@ -764,168 +764,168 @@ project/
     └── src/test/java/...
 ```
 
-Chạy `mvn test` ở root khiến reactor xử lý các modules liên quan và Surefire chạy ở những project có binding/tests thích hợp. Mỗi module thường có report directory riêng:
+Running `mvn test` at the root causes the reactor to process the relevant modules and Surefire to run in projects with appropriate bindings/tests. Each module typically has its own report directory:
 
 ```text
 core/target/surefire-reports/
 api/target/surefire-reports/
 ```
 
-CI có thể thu thập:
+CI can collect:
 
 ```text
 **/target/surefire-reports/TEST-*.xml
 ```
 
-Đây là **glob pattern**, không phải shell command. Nếu CI chỉ đọc report root, nó có thể bỏ sót kết quả từ child modules.
+This is a **glob pattern**, not a shell command. If CI only reads reports at the root, it may miss results from child modules.
 
-Để chạy subset Maven modules:
+To run a subset of Maven modules:
 
 ```bash
 mvn -pl :api -am test
 ```
 
-`-pl` chọn module, `-am` yêu cầu upstream reactor projects. Cần lưu ý phase hiện tại có đủ artifacts cho downstream dependency resolution hay không; đôi khi phải build/install ở phase khác hoặc cấu hình module/project phù hợp.
+`-pl` selects the module; `-am` requests upstream reactor projects. Note whether the current phase provides sufficient artifacts for downstream dependency resolution; sometimes you must build/install at another phase or configure modules/projects accordingly.
 
-**Cảnh báo `failIfNoTests=true`:** module `pom` hoặc một module chỉ chứa cấu hình có thể không có tests theo thiết kế. Nên đặt cờ này ở modules cần policy đó thay vì thừa kế gây lỗi toàn reactor.
+**Warning about `failIfNoTests=true`:** a `pom` module or a configuration-only module may have no tests by design. Place this flag on modules that need the policy rather than inheriting it to fail the entire reactor.
 
-## 15. Chẩn đoán “Tests run: 0”
+## 15. Diagnosing "Tests run: 0"
 
-Khi `mvn test` báo thành công nhưng không chạy test, lần lượt kiểm tra:
+When `mvn test` reports success without running tests, check in order:
 
-1. **File test nằm đúng chỗ?** `src/test/java` thay vì `src/main/java`?
-2. **Tên class khớp Surefire includes?** `PriceCalculatorTest`, `TestPriceCalculator`...?
-3. **Test class đã được biên dịch?** Xem log `compiler:testCompile` và `target/test-classes`.
-4. **Import đúng framework?** `org.junit.jupiter.api.Test` hay import nhầm annotation?
-5. **Có JUnit TestEngine thích hợp?** Kiểm tra `junit-jupiter` trong test scope.
-6. **Surefire version tương thích?** Dòng cũ có thể không chạy Jupiter đúng mặc định.
-7. **Có skip/filter?** `skipTests`, `maven.test.skip`, `-Dtest`, `groups`, `excludes` hoặc `@Disabled`?
-8. **Có đúng module/POM?** Với multi-module, root `packaging=pom` có thể không có tests.
-9. **JPMS/fork/engine config đúng?** Nếu dùng module-info hoặc custom classpath.
-10. **Report có thuộc lượt build mới?** Dùng `clean test` để loại dữ liệu cũ.
+1. **Is the test file in the right place?** `src/test/java` rather than `src/main/java`?
+2. **Does the class name match Surefire includes?** `PriceCalculatorTest`, `TestPriceCalculator`, etc.?
+3. **Was the test class compiled?** Check `compiler:testCompile` logs and `target/test-classes`.
+4. **Are framework imports correct?** `org.junit.jupiter.api.Test` or a wrong annotation import?
+5. **Is the appropriate JUnit TestEngine present?** Check `junit-jupiter` in test scope.
+6. **Is the Surefire version compatible?** Older lines may not run Jupiter properly by default.
+7. **Are there skips/filters?** `skipTests`, `maven.test.skip`, `-Dtest`, `groups`, `excludes`, or `@Disabled`?
+8. **Is it the right module/POM?** In multi-module builds, a root `packaging=pom` may have no tests.
+9. **Are JPMS/fork/engine configs valid?** If using `module-info` or custom classpaths.
+10. **Do reports belong to the latest build?** Use `clean test` to eliminate stale data.
 
-Không sửa bằng cách thêm nhiều dependency/framework ngẫu nhiên. Ghi nhận test count thật và tìm nguyên nhân chính xác trước khi cho phép CI tiếp tục.
+Do not fix by adding random dependencies or frameworks. Record the real test count and find the exact cause before letting CI continue.
 
-## 16. Các lỗi khác và cách xử lý
+## 16. Other errors and how to handle them
 
-| Lỗi/triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Error/symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `package org.junit.jupiter.api does not exist` | Test compile không thấy JUnit API. | Kiểm tra test dependency scope/GAV và repository. |
-| `No tests matching pattern` | `-Dtest` sai tên. | Xem class/method, package, compiled tests. |
-| `BUILD FAILURE` ở `test-compile` | Test source không compile. | Sửa Java code/test dependencies, không sửa assertion đơn thuần. |
-| Surefire report có failures | Assertion mismatch. | Đọc report class/method và root cause. |
-| Forked JVM exited unexpectedly | JVM crash, `System.exit`, OOM, native library, agent... | Đọc dump, fork logs, JVM args; không suy luận duy nhất do plugin. |
-| Test pass local, fail CI | JDK/locale/filesystem/timezone/network khác. | Pin môi trường và loại dependencies ngoài không cần thiết. |
-| Tests chạy hai lần | Custom execution trùng mặc định. | Kiểm tra POM/effective executions. |
-| Test class `OrderIT` không chạy `mvn test` | Không khớp Surefire includes. | Dùng Failsafe cho IT và bind phù hợp. |
-| Report thiếu khi tests không chạy | `skipTests`, filters, config report hoặc failed fork. | Xem log goal, output thực và reportsDirectory. |
-| Plugin resolution fail | Surefire artifact/dependencies không tải được. | Kiểm tra plugin repository/mirror, credentials và Maven/JDK compatibility. |
-| `mvn surefire:test` không phản ánh test mới | Chưa compile test source mới. | Chạy `mvn test` hoặc `mvn clean test`. |
+| `package org.junit.jupiter.api does not exist` | Test compilation cannot see JUnit API. | Check test dependency scope/GAV and repository. |
+| `No tests matching pattern` | Wrong name in `-Dtest`. | Inspect class/method, package, compiled tests. |
+| `BUILD FAILURE` in `test-compile` | Test source fails to compile. | Fix Java code/test dependencies, not just assertions. |
+| Surefire report shows failures | Assertion mismatch. | Read class/method report and root cause. |
+| Forked JVM exited unexpectedly | JVM crash, `System.exit`, OOM, native library, agent, etc. | Read dumps, fork logs, JVM args; do not assume it is solely the plugin. |
+| Tests pass locally, fail in CI | Different JDK/locale/filesystem/timezone/network. | Pin environment and remove unnecessary external dependencies. |
+| Tests run twice | Custom execution duplicating the default binding. | Check POM/effective executions. |
+| `OrderIT` class does not run on `mvn test` | Does not match Surefire includes. | Use Failsafe for ITs and bind appropriately. |
+| Missing report when tests did not run | `skipTests`, filters, report config, or failed fork. | Check goal logs, actual output, and `reportsDirectory`. |
+| Plugin resolution failure | Surefire artifact/dependencies could not be downloaded. | Check plugin repositories/mirrors, credentials, and Maven/JDK compatibility. |
+| `mvn surefire:test` does not reflect new tests | New test source not compiled yet. | Run `mvn test` or `mvn clean test`. |
 
-### 16.1. Vì sao lỗi compilation không phải lỗi Surefire?
+### 16.1. Why is a compilation error not a Surefire error?
 
-JUnit API import chỉ được compiler kiểm tra ở `test-compile`. Nếu thiếu dependency JUnit, Maven có thể dừng trước `surefire:test`. Phải sửa `<dependencies>` hoặc version/scope, không cố set `testFailureIgnore=true`.
+JUnit API imports are checked by the compiler during `test-compile`. If the JUnit dependency is missing, Maven can stop before `surefire:test`. Fix `<dependencies>` or version/scope instead of setting `testFailureIgnore=true`.
 
-### 16.2. Vì sao báo cáo Surefire XML quan trọng?
+### 16.2. Why are Surefire XML reports important?
 
-Dòng console có thể bị rút ngắn trên CI; XML reports giúp biết từng test case, failure/skip, thời gian và các thuộc tính tương ứng. Nếu report có nội dung nhạy cảm từ stdout/stack trace, phải bảo vệ quyền đọc báo cáo thay vì chỉ che console.
+Console output may be truncated in CI; XML reports show each test case, failure/skip, duration, and relevant attributes. If reports contain sensitive content from stdout/stack traces, protect report access permissions rather than only masking console output.
 
-### 16.3. Vì sao `mvn -DskipTests package` không phải “QA PASS”?
+### 16.3. Why is `mvn -DskipTests package` not "QA PASS"?
 
-Vì đã yêu cầu bỏ qua test execution. Build có thể thành công mà không có kiểm chứng từ JUnit assertions. QA thực tế phải xem pipeline có lượt test riêng đã chạy và kết quả còn hợp lệ với commit/artifact được phát hành hay không.
+Because you instructed Maven to skip test execution. The build can succeed without verification from JUnit assertions. Actual QA requires checking whether the pipeline has a separate passing test run valid for the commit/artifact being released.
 
-## 17. Checklist CI cho unit tests bằng Surefire
+## 17. CI checklist for unit tests with Surefire
 
-- [ ] Ghim Maven/JDK versions hoặc dùng Maven Wrapper/Toolchains.
-- [ ] Ghim Maven Compiler Plugin và Surefire Plugin versions.
-- [ ] Test framework/engine có mặt trong `scope=test`.
-- [ ] Test code có đúng source root, package, class name và `@Test`.
-- [ ] Dùng `mvn -B -ntp clean test` hoặc `clean verify` ở job phù hợp.
-- [ ] Xác nhận Surefire goal đã thực thi, test count đạt kỳ vọng.
-- [ ] Không bật skip/ignore-failure cho release gate mà không có phương án kiểm thử bù.
-- [ ] Thu thập XML reports của mọi Maven module.
-- [ ] Giữ log/reports không lộ credentials.
-- [ ] Tests có dữ liệu deterministic và cleanup đúng.
-- [ ] Tách integration tests và setup/teardown sang Failsafe.
-- [ ] Theo dõi lỗi flaky giữa developer/CI, không chỉ rerun cho xanh.
-- [ ] Kiểm tra coverage riêng nếu cần chính sách coverage.
-- [ ] Không dùng test report còn lại từ build khác để chứng minh job hiện tại thành công.
+- [ ] Pin Maven/JDK versions or use Maven Wrapper/Toolchains.
+- [ ] Pin Maven Compiler Plugin and Surefire Plugin versions.
+- [ ] Test framework/engine is present in `scope=test`.
+- [ ] Test code has the proper source root, package, class name, and `@Test`.
+- [ ] Use `mvn -B -ntp clean test` or `clean verify` in the appropriate job.
+- [ ] Verify the Surefire goal executed and test counts meet expectations.
+- [ ] Do not enable skip/ignore-failure on a release gate without compensating verification.
+- [ ] Collect XML reports from every Maven module.
+- [ ] Keep logs/reports free of leaked credentials.
+- [ ] Tests use deterministic data and clean up properly.
+- [ ] Separate integration tests and setup/teardown into Failsafe.
+- [ ] Track flaky failures between developer environments and CI instead of only rerunning until green.
+- [ ] Check coverage separately if a coverage policy is required.
+- [ ] Do not use leftover test reports from another build to prove the current job succeeded.
 
-## 18. Câu hỏi ôn tập và đáp án
+## 18. Review questions and answers
 
-**Câu 1.** Trong `mvn test`, `test` là gì?
+**Question 1.** In `mvn test`, what is `test`?
 
-**Đáp án:** Là **default lifecycle phase**. Với packaging jar tiêu chuẩn, nó có goal `surefire:test` được bind vào.
+**Answer:** It is a **default lifecycle phase**. With standard jar packaging, the `surefire:test` goal is bound to it.
 
-**Câu 2.** Maven Compiler Plugin và Surefire khác nhau ra sao?
+**Question 2.** How do the Maven Compiler Plugin and Surefire differ?
 
-**Đáp án:** Compiler Plugin biên dịch main/test source. Surefire chạy test classes qua framework engine sau khi biên dịch.
+**Answer:** The Compiler Plugin compiles main/test sources. Surefire runs compiled test classes through the framework engine.
 
-**Câu 3.** `mvn test-compile` có tự thực thi JUnit tests không?
+**Question 3.** Does `mvn test-compile` execute JUnit tests automatically?
 
-**Đáp án:** Không. Nó chỉ biên dịch test source, chưa đi đến phase `test`.
+**Answer:** No. It only compiles test sources and has not reached the `test` phase.
 
-**Câu 4.** Vì sao `mvn surefire:test` có thể chạy test cũ?
+**Question 4.** Why can `mvn surefire:test` run old tests?
 
-**Đáp án:** Đó là gọi goal trực tiếp; không tự chạy `compiler:testCompile` trên source mới.
+**Answer:** It is a direct goal invocation; it does not automatically run `compiler:testCompile` on new sources.
 
-**Câu 5.** Dự án lab có mấy JUnit Jupiter test methods?
+**Question 5.** How many JUnit Jupiter test methods does the lab project have?
 
-**Đáp án:** **4**, kiểm tra phép nhân thường, quantity 0, quantity âm và overflow.
+**Answer:** **4**, testing normal multiplication, quantity 0, negative quantity, and overflow.
 
-**Câu 6.** Stdout của lệnh `java -cp target/classes dev.training.tests.App` là gì?
+**Question 6.** What is the stdout of `java -cp target/classes dev.training.tests.App`?
 
-**Đáp án:** `375`. Đây là stdout ứng dụng, **không phải thống kê Surefire**.
+**Answer:** `375`. This is application stdout, **not Surefire statistics**.
 
-**Câu 7.** Class `PriceCalculatorSpec` có được Surefire mặc định chọn không?
+**Question 7.** Is class `PriceCalculatorSpec` selected by Surefire by default?
 
-**Đáp án:** Không theo default patterns nêu trong bài; cần cấu hình includes hoặc đổi tên.
+**Answer:** Not under the default patterns described in the lesson; you need to configure `includes` or rename it.
 
-**Câu 8.** `mvn package` có chạy tests không?
+**Question 8.** Does `mvn package` run tests?
 
-**Đáp án:** Có, với project jar/binding mặc định không skip, vì `package` đi qua `test` trước.
+**Answer:** Yes, for a jar project with default bindings and no skip flags, because `package` goes through `test` first.
 
-**Câu 9.** Phân biệt `-DskipTests` và `-Dmaven.test.skip=true`.
+**Question 9.** Distinguish `-DskipTests` from `-Dmaven.test.skip=true`.
 
-**Đáp án:** `skipTests` thường bỏ chạy tests nhưng vẫn compile test source; `maven.test.skip=true` yêu cầu cả Compiler/Surefire bỏ test compilation/execution.
+**Answer:** `skipTests` skips running tests while still compiling test sources; `maven.test.skip=true` tells both Compiler and Surefire to skip test compilation and execution.
 
-**Câu 10.** Chỉ chạy một method trong lab bằng lệnh nào?
+**Question 10.** Which command runs only one method in the lab?
 
-**Đáp án:** `mvn test "-Dtest=PriceCalculatorTest#multipliesPriceAndQuantity"`.
+**Answer:** `mvn test "-Dtest=PriceCalculatorTest#multipliesPriceAndQuantity"`.
 
-**Câu 11.** Vì sao Surefire report không phải coverage report?
+**Question 11.** Why is a Surefire report not a coverage report?
 
-**Đáp án:** Surefire ghi test results; coverage instrumentation/reporting cần công cụ khác như JaCoCo.
+**Answer:** Surefire records test results; coverage instrumentation and reporting require another tool such as JaCoCo.
 
-**Câu 12.** Vì sao không nên dừng pipeline ở `mvn integration-test` khi có Failsafe?
+**Question 12.** Why shouldn't a pipeline stop at `mvn integration-test` when using Failsafe?
 
-**Đáp án:** Có thể bỏ phase teardown/verify cần thiết; thường dùng `mvn verify`.
+**Answer:** It can skip necessary teardown/verify phases; typically `mvn verify` should be used.
 
-**Câu 13.** `mvn -T 4` có nghĩa bốn unit tests chạy song song không?
+**Question 13.** Does `mvn -T 4` mean four unit tests run in parallel?
 
-**Đáp án:** Không. `-T` điều khiển Maven reactor parallelism, JUnit test parallelism có cơ chế riêng.
+**Answer:** No. `-T` controls Maven reactor parallelism; JUnit test parallelism has its own mechanism.
 
-**Câu 14.** Test class tên đúng nhưng `Tests run: 0`. Kiểm tra gì?
+**Question 14.** A test class has the right name, yet `Tests run: 0`. What should you check?
 
-**Đáp án:** Test compile output, `@Test`, JUnit engine, Surefire includes, skip/filter flags và Maven module đang chạy.
+**Answer:** Test compile output, `@Test`, JUnit engine, Surefire includes, skip/filter flags, and which Maven module is running.
 
-**Câu 15.** Điều gì xảy ra nếu cố sửa assertion thành `assertEquals(376, 375)`?
+**Question 15.** What happens if an assertion is changed to `assertEquals(376, 375)`?
 
-**Đáp án:** Jupiter báo assertion failure; Surefire ghi failure và Maven thường kết thúc build với exit code khác 0.
+**Answer:** Jupiter reports an assertion failure; Surefire records the failure and Maven typically ends the build with a non-zero exit code.
 
-**Câu 16.** Có nên bật `failIfNoTests=true` trên mọi module `pom` không?
+**Question 16.** Should `failIfNoTests=true` be enabled on every `pom` module?
 
-**Đáp án:** Không. Aggregator chỉ chứa cấu hình có thể không có tests theo thiết kế; áp policy theo module phù hợp.
+**Answer:** No. Configuration-only aggregators may have no tests by design; apply the policy to appropriate modules.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official references
 
-- [Apache Maven – Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): liên hệ phase `test` và goal `surefire:test` theo packaging.
-- [Apache Maven Surefire Plugin – Introduction](https://maven.apache.org/surefire/maven-surefire-plugin/): tổng quan test execution/reports.
-- [Apache Maven Surefire Plugin – `surefire:test` goal](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html): parameters `test`, `skipTests`, `failIfNoTests`, `forkCount` và `argLine`.
-- [Apache Maven Surefire Plugin – JUnit Platform](https://maven.apache.org/surefire/maven-surefire-plugin/examples/junit-platform.html): JUnit Jupiter/TestEngine/provider trong Surefire 3.6.x.
+- [Apache Maven – Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): relationship between the `test` phase and `surefire:test` goal by packaging.
+- [Apache Maven Surefire Plugin – Introduction](https://maven.apache.org/surefire/maven-surefire-plugin/): overview of test execution and reports.
+- [Apache Maven Surefire Plugin – `surefire:test` goal](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html): parameters `test`, `skipTests`, `failIfNoTests`, `forkCount`, and `argLine`.
+- [Apache Maven Surefire Plugin – JUnit Platform](https://maven.apache.org/surefire/maven-surefire-plugin/examples/junit-platform.html): JUnit Jupiter/TestEngine/provider in Surefire 3.6.x.
 - [Apache Maven Surefire Plugin – Inclusion/Exclusion](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html): default class naming patterns.
-- [Apache Maven Surefire Plugin – Skipping Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/skipping-tests.html): hai cơ chế skip.
-- [Apache Maven Surefire Plugin – Single Test](https://maven.apache.org/surefire/maven-surefire-plugin/examples/single-test.html): `-Dtest` chọn test class/method.
-- [Apache Maven Failsafe Plugin – Introduction](https://maven.apache.org/surefire/maven-failsafe-plugin/): integration tests và verify/cleanup phases.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): Jupiter API, TestEngine, assertions và Maven integration.
-- [Apache Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/): main/test compilation và `--release`.
+- [Apache Maven Surefire Plugin – Skipping Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/skipping-tests.html): the two skip mechanisms.
+- [Apache Maven Surefire Plugin – Single Test](https://maven.apache.org/surefire/maven-surefire-plugin/examples/single-test.html): `-Dtest` for selecting test classes/methods.
+- [Apache Maven Failsafe Plugin – Introduction](https://maven.apache.org/surefire/maven-failsafe-plugin/): integration tests and verify/cleanup phases.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): Jupiter API, TestEngine, assertions, and Maven integration.
+- [Apache Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/): main/test compilation and `--release`.

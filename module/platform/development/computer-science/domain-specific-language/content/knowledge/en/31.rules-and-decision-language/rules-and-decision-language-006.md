@@ -1,10 +1,10 @@
-# Giải thích kết quả
+# Result Explanation
 
-Trong một hệ thống sử dụng ngôn ngữ miền đặc thù cho luật và quyết định (Rule and Decision DSL), engine thường nhận dữ liệu đầu vào, đánh giá một tập điều kiện, áp dụng quy tắc ưu tiên và trả về quyết định. Kết quả có thể là phê duyệt hay từ chối một giao dịch, phân loại một hồ sơ, xác định mức phí, chọn một workflow hoặc đưa ra hành động tiếp theo. Tuy nhiên, chỉ trả về một giá trị như `APPROVED`, `REJECTED` hoặc `RISK_HIGH` thường chưa đủ để người dùng và người vận hành hiểu điều gì đã xảy ra.
+In a system using a Domain-Specific Language for rules and decisions (Rule and Decision DSL), the engine typically receives input data, evaluates a set of conditions, applies priority rules, and returns a decision. The outcome may be approving or rejecting a transaction, classifying an application, determining a fee, selecting a workflow, or issuing a follow-up action. However, simply returning a value such as `APPROVED`, `REJECTED`, or `RISK_HIGH` is often insufficient for users and operators to understand what happened.
 
-**Giải thích kết quả** (*result explanation* hoặc *decision explainability*) là khả năng trình bày có cấu trúc cách engine đi đến kết quả: dữ kiện nào được sử dụng, luật nào được đánh giá, điều kiện nào đúng hoặc sai, quy tắc nào được kích hoạt, cách xử lý xung đột diễn ra ra sao và yếu tố nào quyết định kết quả cuối cùng. Giải thích tốt giúp người dùng hiểu quyết định, chuyên gia nghiệp vụ kiểm tra chính sách, developer gỡ lỗi DSL và auditor truy vết một lần thực thi cụ thể.
+**Result explanation** (or **decision explainability**) is the ability to present in a structured way how the engine arrived at an outcome: which facts were used, which rules were evaluated, which conditions were true or false, which rules were activated, how conflicts were resolved, and which factors determined the final outcome. Good explanations help end users understand decisions, domain experts verify policies, developers debug the DSL, and auditors trace a specific execution.
 
-Ví dụ một DSL xét duyệt đơn hàng:
+Example of an order-approval DSL:
 
 ~~~text
 decision OrderApproval(order) {
@@ -25,26 +25,26 @@ decision OrderApproval(order) {
 }
 ~~~
 
-Giả sử đầu vào có tổng tiền 1.500, khách hàng thuộc nhóm `TRUSTED` và điểm rủi ro là 25. Engine có thể kích hoạt hai rule đầu, nhưng kết quả cuối cùng phụ thuộc semantics của decision DSL: các rule có được áp dụng đồng thời không, priority được xử lý thế nào, `requireManagerApproval` có dừng quá trình không và `approve` có ghi đè trạng thái trước đó không. Một lời giải thích hữu ích cần thể hiện chính xác đường đi đó thay vì chỉ nói “đơn hàng cần phê duyệt”.
+Suppose the input has a total of 1,500, a customer in the `TRUSTED` group, and a risk score of 25. The engine may activate the first two rules, yet the final outcome depends on the decision DSL's semantics: whether rules apply concurrently, how priority is handled, whether `requireManagerApproval` halts processing, and whether `approve` overwrites an earlier state. A useful explanation must accurately reflect that path rather than simply stating "the order requires approval".
 
-Giải thích kết quả không chỉ là log văn bản. Nó là dữ liệu có cấu trúc gắn với một execution cụ thể, có thể được hiển thị thành câu chữ, bảng, timeline hoặc trace. Cần phân biệt giải thích với kết quả nghiệp vụ, diagnostic của chương trình, log kỹ thuật và audit record; các loại dữ liệu này liên quan nhưng phục vụ mục đích khác nhau.
+Result explanation is not just plain text logs. It is structured data tied to a specific execution, which can be rendered as prose, tables, timelines, or traces. Explanations must be distinguished from business results, program diagnostics, technical logs, and audit records; these data types are related but serve different purposes.
 
-## 1. Giải thích kết quả là gì?
+## 1. What Is Result Explanation?
 
-Trong DSL luật và quyết định, engine thực hiện một quá trình đánh giá. Quá trình này có thể gồm:
+In a rule and decision DSL, the engine performs an evaluation process. This process may include:
 
-- Nhận và chuẩn hóa input.
-- Tạo tập facts hoặc context.
-- Xác định những rule có thể áp dụng.
-- Đánh giá từng điều kiện.
-- Kích hoạt rule phù hợp.
-- Giải quyết xung đột giữa các rule.
-- Thực hiện action hoặc tạo candidate decision.
-- Kết hợp kết quả trung gian thành kết quả cuối.
+- Receiving and normalizing inputs.
+- Constructing the fact set or context.
+- Identifying applicable rules.
+- Evaluating each condition.
+- Activating matching rules.
+- Resolving conflicts between rules.
+- Executing actions or generating candidate decisions.
+- Combining intermediate outcomes into a final outcome.
 
-Giải thích kết quả mô tả những bước có ý nghĩa trong quá trình đó và liên kết chúng với kết quả cuối cùng.
+Result explanation describes the meaningful steps in that process and links them to the final outcome.
 
-Một explanation record có thể chứa:
+An explanation record may contain:
 
 ~~~text
 DecisionExplanation
@@ -64,101 +64,101 @@ DecisionExplanation
   traceReference
 ~~~
 
-Đây là mô hình khái niệm. Một hệ thống có thể lưu các phần chi tiết ở nhiều record hoặc event khác nhau, nhưng cần giữ được mối liên kết với execution và version chương trình.
+This is a conceptual model. A system may store detailed parts in separate records or events, provided it maintains links to the execution and program version.
 
-### Explanation trả lời những câu hỏi nào?
+### Which Questions Does an Explanation Answer?
 
-Một người đọc có thể cần biết:
+A reader may need to know:
 
-- Quyết định cuối cùng là gì?
-- Những luật nào được đánh giá?
-- Luật nào khớp và luật nào không khớp?
-- Điều kiện nào làm một luật khớp hoặc không khớp?
-- Dữ liệu nào được dùng để đánh giá?
-- Có luật nào bị bỏ qua vì điều kiện, scope hoặc policy không?
-- Nếu nhiều luật cùng khớp, engine chọn hoặc kết hợp chúng thế nào?
-- Action nào được thực hiện và kết quả của action là gì?
-- Có fallback, default hoặc manual review nào được áp dụng không?
-- Kết quả được tạo bởi phiên bản DSL và policy nào?
-- Có dữ liệu nào không thể đánh giá hoặc bị thiếu không?
+- What is the final decision?
+- Which rules were evaluated?
+- Which rules matched and which did not match?
+- Which conditions caused a rule to match or not match?
+- Which data was used in evaluation?
+- Were any rules skipped due to conditions, scope, or policy?
+- If multiple rules matched together, how did the engine select or combine them?
+- Which actions were executed and what were their results?
+- Was any fallback, default, or manual review applied?
+- Which DSL and policy versions produced the outcome?
+- Was any data unevaluable or missing?
 
-Không phải mọi người dùng đều cần tất cả chi tiết. Người dùng nghiệp vụ thường cần lý do chính và bước tiếp theo; developer cần trace chi tiết; auditor cần provenance, version và bằng chứng có thể kiểm chứng.
+Not every user needs every detail. Business users typically need the primary reasons and next steps; developers need detailed traces; auditors need provenance, versions, and verifiable evidence.
 
-## 2. Phân biệt explanation, result, diagnostic, log và audit
+## 2. Distinguishing Explanation, Result, Diagnostic, Log, and Audit
 
-Các khái niệm này thường bị dùng lẫn nhau, nhưng nên có ranh giới rõ.
+These concepts are often conflated, yet should have clear boundaries.
 
-| Loại dữ liệu | Mục đích | Ví dụ |
+| Data Type | Purpose | Example |
 |---|---|---|
-| Decision result | Trả kết quả nghiệp vụ cho caller. | `REQUIRES_REVIEW`. |
-| Explanation | Diễn giải vì sao kết quả được tạo ra. | `HighValueOrder` khớp vì tổng tiền là 1.500. |
-| Diagnostic | Báo vấn đề trong chương trình hoặc dữ liệu. | Rule tham chiếu field không tồn tại. |
-| Runtime log | Ghi sự kiện vận hành và lỗi kỹ thuật. | Action `loadCustomer` mất 42 ms. |
-| Audit record | Ghi hoạt động cần truy cứu và trách nhiệm. | Principal A chạy decision version 12 lúc... |
-| Trace | Chuỗi sự kiện theo thời gian hoặc quan hệ nhân quả. | Evaluate condition → activate rule → resolve conflict. |
+| Decision result | Return business outcome to caller. | `REQUIRES_REVIEW`. |
+| Explanation | Explain why the outcome was produced. | `HighValueOrder` matched because order total is 1,500. |
+| Diagnostic | Report issues in the program or data. | Rule references a nonexistent field. |
+| Runtime log | Record operational events and technical errors. | Action `loadCustomer` took 42 ms. |
+| Audit record | Record activities requiring accountability and traceability. | Principal A ran decision version 12 at... |
+| Trace | Chronological or causal sequence of events. | Evaluate condition → activate rule → resolve conflict. |
 
-### Result không thay thế explanation
+### Result Does Not Replace Explanation
 
-Một API có thể trả `REQUIRES_REVIEW` nhưng không cho biết lý do. Nếu caller cần hiển thị hoặc hỗ trợ người dùng, cần một explanation contract riêng hoặc một response chứa cả outcome và explanation reference.
+An API may return `REQUIRES_REVIEW` without giving a reason. If the caller needs to display or assist users, a dedicated explanation contract or a response containing both the outcome and an explanation reference is required.
 
-### Explanation không thay thế diagnostic
+### Explanation Does Not Replace Diagnostics
 
-Một rule có thể không được đánh giá do chương trình lỗi, thiếu dữ liệu hoặc không resolve được symbol. Đây có thể là execution diagnostic, không nên biến thành một lý do nghiệp vụ giả như “điều kiện không khớp”.
+A rule may not be evaluated due to a program error, missing data, or an unresolved symbol. This may be an execution diagnostic and must not be turned into a fabricated business reason such as "condition did not match".
 
-### Log không nhất thiết là explanation
+### Logs Are Not Necessarily Explanations
 
-Log thường phản ánh chi tiết triển khai như thread, SQL, retry và latency. Nó có thể quá kỹ thuật, khó tổng hợp và chứa dữ liệu không phù hợp để hiển thị cho người dùng cuối.
+Logs typically reflect implementation details such as threads, SQL, retries, and latency. They may be too technical, hard to aggregate, and contain data unsuitable for display to end users.
 
-### Audit không nhất thiết lưu mọi biểu thức
+### Audits Do Not Necessarily Store Every Expression
 
-Audit tập trung vào ai, cái gì, khi nào, trên dữ liệu và phiên bản nào, cùng bằng chứng cần thiết. Explanation có thể được tái tạo từ trace, nhưng nếu dữ liệu đầu vào thay đổi hoặc policy không còn tồn tại, việc tái tạo có thể không chính xác. Hệ thống có yêu cầu audit cần lưu snapshot hoặc bằng chứng đủ để xác minh kết quả lịch sử.
+Audits focus on who, what, when, on which data and version, along with required evidence. Explanations can be reconstructed from traces, though if input data changes or the policy no longer exists, reconstruction may be inaccurate. Systems with audit requirements must store snapshots or sufficient evidence to verify historical outcomes.
 
-## 3. Vì sao DSL luật và quyết định cần giải thích kết quả?
+## 3. Why Do Rule and Decision DSLs Need Result Explanations?
 
-### Tạo niềm tin vào quyết định
+### Building Trust in Decisions
 
-Khi engine đưa ra quyết định có ảnh hưởng đến khách hàng, nhân viên hoặc quy trình, người nhận cần biết cơ sở chính. Một kết quả không có lý do có thể khó được chấp nhận, đặc biệt khi kết quả bất lợi.
+When an engine produces a decision affecting customers, employees, or workflows, recipients need to know the main basis. An outcome without reasons can be hard to accept, especially when adverse.
 
-### Hỗ trợ chuyên gia nghiệp vụ
+### Supporting Domain Experts
 
-Chuyên gia có thể kiểm tra một rule có phản ánh đúng policy không, điều kiện có quá rộng hay quá hẹp không và priority có dẫn đến kết quả ngoài dự kiến không.
+Experts can verify whether a rule accurately reflects policy, whether conditions are too broad or narrow, and whether priorities lead to unexpected outcomes.
 
-### Gỡ lỗi rule
+### Debugging Rules
 
-Nếu một hồ sơ bị từ chối ngoài dự kiến, trace có thể chỉ ra rule nào đã match, fact nào có giá trị khác mong đợi hoặc rule ưu tiên cao hơn đã thắng.
+If an application is rejected unexpectedly, traces can reveal which rule matched, which fact held an unexpected value, or which higher-priority rule prevailed.
 
-### Quản lý thay đổi policy
+### Managing Policy Changes
 
-Khi một phiên bản DSL mới tạo kết quả khác, explanation có thể giúp so sánh hai execution và xác định rule hoặc điều kiện nào làm kết quả thay đổi.
+When a new DSL version produces different outcomes, explanations help compare two executions and pinpoint which rule or condition changed the outcome.
 
-### Tuân thủ và kiểm toán
+### Compliance and Auditing
 
-Một số lĩnh vực cần chứng minh quyết định được tạo theo policy đã phê duyệt và dữ liệu nào được dùng. Explanation có cấu trúc giúp cung cấp bằng chứng có thể truy vết.
+Certain sectors require proving that decisions were made according to approved policies and specific input data. Structured explanations help provide traceable evidence.
 
-### Hỗ trợ vận hành và khiếu nại
+### Supporting Operations and Appeals
 
-Support team có thể giải thích kết quả cho người dùng mà không cần đọc source code hoặc log nội bộ. Với quy trình có khiếu nại, explanation giúp xác định điểm cần xem xét lại.
+Support teams can explain outcomes to users without reading source code or internal logs. For appeal workflows, explanations help identify what needs reconsideration.
 
-### Phát hiện bias và lỗi dữ liệu
+### Detecting Bias and Data Errors
 
-Việc xem các feature/fact có ảnh hưởng đến quyết định giúp nhóm quản trị phát hiện dữ liệu sai, policy bất hợp lý hoặc trường hợp một yếu tố được dùng ngoài ý định. Explanation hỗ trợ kiểm tra nhưng tự nó không chứng minh hệ thống công bằng hay không có bias.
+Reviewing which features/facts influenced decisions helps governance teams uncover bad data, unreasonable policies, or unintended factor usage. Explanations assist inspection, though by themselves they do not prove a system is fair or unbiased.
 
-## 4. Những tầng giải thích trong một rule engine
+## 4. Explanation Layers in a Rule Engine
 
-Một hệ thống có thể tạo explanation ở nhiều mức chi tiết.
+A system can generate explanations at multiple levels of detail.
 
-### Mức quyết định
+### Decision Level
 
-Hiển thị outcome cuối và một vài lý do chính:
+Displays the final outcome and a few primary reasons:
 
 ~~~text
-Kết quả: Cần quản lý phê duyệt
-Lý do chính: Giá trị đơn hàng vượt ngưỡng 1.000.
+Result: Manager approval required
+Primary reason: Order total exceeds the 1,000 threshold.
 ~~~
 
-### Mức rule
+### Rule Level
 
-Cho biết các rule được đánh giá, match hoặc không match:
+Shows which rules were evaluated, matched, or did not match:
 
 ~~~text
 HighValueOrder: MATCHED
@@ -166,9 +166,9 @@ TrustedCustomer: MATCHED
 FraudAlert: NOT_MATCHED
 ~~~
 
-### Mức điều kiện
+### Condition Level
 
-Hiển thị từng predicate và giá trị hai vế:
+Displays each predicate and the values on both sides:
 
 ~~~text
 order.total >= 1000
@@ -176,25 +176,25 @@ actual: 1500 >= 1000
 result: true
 ~~~
 
-### Mức fact và dữ liệu
+### Fact and Data Level
 
-Cho biết giá trị đã được lấy từ đâu, có được biến đổi hay không, thời điểm và độ tin cậy của nguồn.
+Shows where values came from, whether they were transformed, timestamps, and source reliability.
 
-### Mức execution trace
+### Execution Trace Level
 
-Hiển thị thứ tự đánh giá, activation, action, conflict resolution, retry và các bước kết thúc.
+Shows evaluation order, activations, actions, conflict resolution, retries, and termination steps.
 
-### Mức kỹ thuật
+### Technical Level
 
-Bao gồm rule node ID, source location, symbol ID, evaluator operation, correlation ID và metadata cần cho developer.
+Includes rule node IDs, source locations, symbol IDs, evaluator operations, correlation IDs, and metadata needed by developers.
 
-Các tầng này có thể được yêu cầu độc lập. Không nên luôn thu thập và trả toàn bộ trace chi tiết cho mọi request nếu chi phí hoặc dữ liệu nhạy cảm không cho phép.
+These layers can be requested independently. Detailed traces should not always be collected and returned for every request if cost or sensitive data forbids it.
 
-## 5. Mô hình rule evaluation
+## 5. Rule Evaluation Model
 
-Để giải thích kết quả, trước hết cần mô hình hóa cách engine đánh giá rule.
+To explain results, we must first model how the engine evaluates rules.
 
-Một rule thường gồm:
+A rule typically consists of:
 
 ~~~text
 Rule
@@ -208,34 +208,34 @@ Rule
   version
 ~~~
 
-Engine có thể thực hiện các bước:
+The engine may perform the following steps:
 
-1. Xác định rule thuộc decision hoặc scope hiện tại.
-2. Kiểm tra rule có enabled và hợp lệ không.
-3. Chuẩn bị facts và context cần thiết.
-4. Đánh giá condition.
-5. Ghi kết quả match/no-match hoặc evaluation error.
-6. Nếu match, tạo activation hoặc candidate result.
-7. Đưa activation vào agenda hoặc conflict set nếu engine dùng cơ chế đó.
-8. Chọn activation theo strategy.
-9. Thực thi action hoặc cập nhật decision state.
-10. Xác định điều kiện dừng và kết quả cuối.
+1. Identify rules belonging to the current decision or scope.
+2. Check whether the rule is enabled and valid.
+3. Prepare required facts and context.
+4. Evaluate the condition.
+5. Record match/no-match result or evaluation error.
+6. If matched, create an activation or candidate result.
+7. Place the activation in the agenda or conflict set if the engine uses one.
+8. Select an activation according to strategy.
+9. Execute the action or update decision state.
+10. Determine termination conditions and the final outcome.
 
-### Match và execute là hai trạng thái khác nhau
+### Match and Execute Are Two Distinct States
 
-Một rule có thể match nhưng action chưa được thực thi vì activation bị loại, bị ưu tiên thấp hơn, bị hủy hoặc decision đã dừng. Explanation phải phân biệt `MATCHED` với `FIRED`/`EXECUTED`.
+A rule can match yet its action may not execute because the activation was eliminated, had lower priority, was cancelled, or the decision halted. Explanations must distinguish `MATCHED` from `FIRED`/`EXECUTED`.
 
-### Rule không match
+### Non-Matching Rules
 
-Một rule không match có thể vì condition trả false, rule không nằm trong scope, thiếu fact, rule bị disable hoặc không được đánh giá do short-circuit. Những nguyên nhân này khác nhau và không nên gộp vào một trạng thái `NOT_MATCHED` mơ hồ.
+A rule may fail to match because its condition returned `false`, the rule was out of scope, facts were missing, the rule was disabled, or it was not evaluated due to short-circuiting. These causes differ and must not be lumped into an ambiguous `NOT_MATCHED` state.
 
-### Evaluation error
+### Evaluation Errors
 
-Nếu biểu thức lỗi, ví dụ chia cho 0 hoặc reference không hợp lệ, đó là `EVALUATION_ERROR`, không phải false. Nếu engine dùng three-valued logic hoặc unknown value, semantics cần được ghi rõ.
+If an expression errors—such as division by zero or an invalid reference—that is `EVALUATION_ERROR`, not `false`. If the engine uses three-valued logic or unknown values, semantics must be documented clearly.
 
-## 6. Mô hình kết quả đánh giá rule
+## 6. Rule Evaluation Result Model
 
-Một evaluation record có thể chứa:
+An evaluation record may contain:
 
 ~~~text
 RuleEvaluation
@@ -252,30 +252,30 @@ RuleEvaluation
   error
 ~~~
 
-Các trạng thái gợi ý:
+Suggested statuses:
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `NOT_EVALUATED` | Rule chưa được đánh giá. |
-| `SKIPPED` | Rule bị bỏ qua do scope, disabled, guard hoặc short-circuit. |
-| `MATCHED` | Điều kiện trả true. |
-| `NOT_MATCHED` | Điều kiện được đánh giá và trả false. |
-| `UNKNOWN` | Không đủ dữ liệu để kết luận theo semantics của DSL. |
-| `EVALUATION_ERROR` | Có lỗi khi đánh giá điều kiện. |
-| `ACTIVATED` | Rule match và tạo activation/candidate. |
-| `FIRED` | Action của rule đã được thực thi. |
-| `CANCELLED` | Activation hoặc rule execution bị hủy. |
-| `SUPPRESSED` | Kết quả bị policy hoặc conflict strategy loại khỏi tác động cuối. |
+| `NOT_EVALUATED` | Rule has not been evaluated. |
+| `SKIPPED` | Rule was skipped due to scope, disabled state, guard, or short-circuit. |
+| `MATCHED` | Condition returned true. |
+| `NOT_MATCHED` | Condition was evaluated and returned false. |
+| `UNKNOWN` | Insufficient data to conclude per DSL semantics. |
+| `EVALUATION_ERROR` | Error occurred while evaluating condition. |
+| `ACTIVATED` | Rule matched and created an activation/candidate. |
+| `FIRED` | Rule action was executed. |
+| `CANCELLED` | Activation or rule execution was cancelled. |
+| `SUPPRESSED` | Outcome was excluded from final impact by policy or conflict strategy. |
 
-Tên trạng thái thực tế có thể khác. Điều quan trọng là không nhập nhằng trạng thái điều kiện, trạng thái activation và trạng thái action.
+Actual status names may differ. The key is never conflating condition state, activation state, and action state.
 
-### Vì sao cần skip reason?
+### Why Is a Skip Reason Needed?
 
-Nếu rule `FraudAlert` không được đánh giá vì decision đã dừng ở bước trước, không thể kết luận rằng hồ sơ không có dấu hiệu gian lận. Explanation nên nói rõ rule chưa được chạy do execution policy, thay vì hiển thị “FraudAlert không match”.
+If rule `FraudAlert` was not evaluated because the decision stopped at an earlier step, one cannot conclude the application shows no signs of fraud. Explanations should explicitly state the rule was not run due to execution policy, rather than displaying "FraudAlert did not match".
 
-## 7. Giải thích điều kiện và biểu thức
+## 7. Explaining Conditions and Expressions
 
-Một condition có thể là biểu thức đơn giản hoặc tổ hợp nhiều predicate.
+A condition can be a simple expression or a combination of multiple predicates.
 
 ~~~text
 when order.total >= 1000
@@ -283,7 +283,7 @@ when order.total >= 1000
   and order.country in allowedCountries;
 ~~~
 
-Explanation ở mức điều kiện có thể biểu diễn cây đánh giá:
+Condition-level explanation can represent the evaluation tree:
 
 ~~~text
 AND
@@ -295,33 +295,33 @@ AND
     └── VN in [VN, SG, TH] -> true
 ~~~
 
-### Short-circuit evaluation
+### Short-Circuit Evaluation
 
-Với `A and B`, nếu `A` false và DSL quy định short-circuit, engine có thể không đánh giá `B`. Explanation cần hiển thị `B` là `NOT_EVALUATED` do short-circuit, không phải `false`.
+With `A and B`, if `A` is `false` and the DSL specifies short-circuiting, the engine may skip evaluating `B`. Explanations must show `B` as `NOT_EVALUATED` due to short-circuiting, not `false`.
 
-Tương tự, với `A or B`, nếu `A` true, `B` có thể không được đánh giá.
+Similarly, with `A or B`, if `A` is `true`, `B` may not be evaluated.
 
-### Nested conditions
+### Nested Conditions
 
-Điều kiện có thể lồng `not`, `and`, `or`, function call và property access. Trace nên giữ cấu trúc cây hoặc quan hệ cha–con để người đọc hiểu nguyên nhân tổng hợp.
+Conditions can nest `not`, `and`, `or`, function calls, and property accesses. Traces should preserve the tree structure or parent–child relationships so readers understand composite causes.
 
-### Function trong condition
+### Functions in Conditions
 
-Nếu condition gọi function như `isTrusted(customer)`, explanation có thể hiển thị function result và các input liên quan. Nếu function đọc hệ thống bên ngoài, cần lưu nguồn dữ liệu hoặc action trace thích hợp.
+If a condition calls a function like `isTrusted(customer)`, explanations can show the function result and relevant inputs. If the function reads external systems, record the data source or appropriate action trace.
 
-### Side effects trong expression
+### Side Effects in Expressions
 
-Tốt nhất nên giữ expression thuần và action riêng biệt. Nếu function trong condition có tác dụng phụ, việc đánh giá lại để giải thích có thể tạo hành vi khác. Explanation nên lấy từ execution trace gốc thay vì chạy lại biểu thức.
+It is best to keep expressions pure and actions separate. If a function in a condition has side effects, re-evaluating it to build an explanation can produce different behavior. Explanations should come from the original execution trace rather than re-running expressions.
 
-### Unknown và null
+### Unknown and Null
 
-Nếu dữ liệu thiếu, null hoặc không xác định, DSL cần quy định condition trả false, unknown hay error. Explanation phải giữ đúng trạng thái này. Không được biến “không có dữ liệu” thành “điều kiện không thỏa” nếu semantics phân biệt chúng.
+If data is missing, `null`, or undetermined, the DSL must specify whether the condition returns `false`, `unknown`, or an error. Explanations must preserve that exact status. "No data" must not be turned into "condition failed" if semantics distinguish them.
 
-## 8. Facts và nguồn dữ liệu được sử dụng
+## 8. Facts and Data Sources Used
 
-Rule engine thường đánh giá rule trên facts, input hoặc context. Explanation cần chỉ ra dữ liệu nào thực sự ảnh hưởng đến kết quả.
+Rule engines typically evaluate rules over facts, inputs, or contexts. Explanations must show which data actually influenced the outcome.
 
-Một fact record có thể gồm:
+A fact record may include:
 
 ~~~text
 FactReference
@@ -335,61 +335,61 @@ FactReference
   sensitivity
 ~~~
 
-### Input trực tiếp
+### Direct Inputs
 
-Giá trị do caller truyền vào, ví dụ tổng tiền, loại khách hàng hoặc ngày giao dịch.
+Values passed in by the caller, such as order total, customer type, or transaction date.
 
-### Dữ liệu truy vấn
+### Queried Data
 
-Giá trị được lấy từ database, service hoặc provider. Explanation cần ghi nguồn và thời điểm quan sát để người xem hiểu dữ liệu có thể đã thay đổi sau execution.
+Values retrieved from databases, services, or providers. Explanations must record the source and observation time so viewers understand data may have changed after execution.
 
-### Derived fact
+### Derived Facts
 
-Một fact có thể được tính từ các fact khác, ví dụ `customerRisk = combine(history, velocity, signals)`. Explanation nên thể hiện nguồn gốc và phép biến đổi ở mức phù hợp.
+A fact may be computed from other facts, such as `customerRisk = combine(history, velocity, signals)`. Explanations should show provenance and transformations at an appropriate level.
 
-### Fact được suy ra từ rule
+### Facts Inferred by Rules
 
-Một rule có thể tạo fact mới, rồi fact đó kích hoạt rule khác. Trace cần liên kết fact được tạo với rule/action đã tạo ra nó.
+One rule can create a new fact, which then activates another rule. Traces must link created facts to the rule/action that produced them.
 
-### Data lineage
+### Data Lineage
 
-Lineage mô tả nguồn gốc và đường biến đổi của dữ liệu. Nó giúp trả lời một kết quả phụ thuộc vào nguồn nào, qua phép tính nào và bằng phiên bản dữ liệu nào.
+Lineage describes the origin and transformation path of data. It helps answer which sources, computations, and data versions a result depends on.
 
-### Không phải mọi input đều là reason
+### Not Every Input Is a Reason
 
-Một request có thể chứa hàng trăm field nhưng chỉ vài field ảnh hưởng đến quyết định. Explanation nên ưu tiên facts thực sự được tham chiếu trong các điều kiện hoặc action đóng góp, tránh hiển thị toàn bộ payload.
+A request may contain hundreds of fields while only a few affect the decision. Explanations should prioritize facts actually referenced in contributing conditions or actions, avoiding dumping the entire payload.
 
-## 9. Giải thích kết quả khi nhiều rule cùng match
+## 9. Explaining Outcomes When Multiple Rules Match
 
-Trong rule engine, nhiều rule có thể cùng match. Kết quả phụ thuộc conflict resolution strategy và semantics của DSL.
+In a rule engine, multiple rules may match simultaneously. The result depends on the conflict resolution strategy and DSL semantics.
 
 ### Priority
 
-Rule có priority cao hơn có thể được thực thi trước. Cần xác định số lớn hơn hay nhỏ hơn có ưu tiên cao hơn, cách xử lý bằng điểm và hành vi khi bằng priority.
+Rules with higher priority may execute first. Specify whether larger or smaller numbers have higher priority, tie-breaking rules, and behavior on equal priorities.
 
-### Salience hoặc agenda ordering
+### Salience or Agenda Ordering
 
-Một số engine tạo agenda chứa các activation và chọn activation theo salience, recency, specificity hoặc chiến lược khác. Explanation nên ghi tiêu chí nào quyết định thứ tự.
+Some engines build an agenda containing activations and choose activations by salience, recency, specificity, or another strategy. Explanations should record which criterion determined ordering.
 
-### First match wins
+### First Match Wins
 
-Engine có thể dừng sau rule đầu tiên khớp theo thứ tự được xác định. Trong trường hợp này, các rule phía sau có thể `NOT_EVALUATED`, không phải `NOT_MATCHED`.
+The engine may stop after the first matching rule in a defined order. In this case, subsequent rules may be `NOT_EVALUATED`, not `NOT_MATCHED`.
 
-### All matching rules
+### All Matching Rules
 
-Engine có thể chạy mọi rule khớp rồi kết hợp action/result. Cần quy định cách merge kết quả, xử lý action conflict và thứ tự thực thi.
+The engine may run all matching rules and combine actions/results. Specify how results are merged, how action conflicts are handled, and execution order.
 
-### Mutual exclusion
+### Mutual Exclusion
 
-Một nhóm rule có thể được định nghĩa loại trừ lẫn nhau. Nếu nhiều rule cùng match, engine cần báo ambiguity hoặc áp dụng tie-breaker đã công bố.
+A group of rules may be defined as mutually exclusive. If multiple rules match simultaneously, the engine must report ambiguity or apply a published tie-breaker.
 
-### Rule groups và activation groups
+### Rule Groups and Activation Groups
 
-Một group có thể giới hạn số rule được firing hoặc chỉ cho một rule trong nhóm chạy. Explanation cần thể hiện group membership và lý do một activation bị hủy/suppressed.
+A group can limit how many rules fire or allow only one rule in the group to run. Explanations must show group membership and why an activation was cancelled/suppressed.
 
-### Conflict resolution record
+### Conflict Resolution Record
 
-Ví dụ:
+Example:
 
 ~~~text
 ConflictResolution
@@ -402,13 +402,13 @@ ConflictResolution
     - TrustedCustomer: decision already requires review
 ~~~
 
-Record này giúp phân biệt rule nào match với rule nào thực sự đóng góp vào kết quả.
+This record distinguishes which rules matched from which rule actually contributed to the outcome.
 
-## 10. Giải thích kết quả trong decision table
+## 10. Explaining Outcomes in Decision Tables
 
-Decision table thường có hàng là rule, cột là input condition và output action/result. Explanation cần chỉ ra hàng nào match và cột nào làm hàng đó match.
+Decision tables typically have rows as rules and columns as input conditions and output actions/results. Explanations must indicate which row matched and which columns made that row match.
 
-Ví dụ:
+Example:
 
 | Rule | Amount | Customer | Risk | Decision |
 |---|---:|---|---:|---|
@@ -424,26 +424,26 @@ customer = Trusted
 risk = 25
 ~~~
 
-R1 và R2 cùng match, R3 không match. Nếu table dùng `FIRST` hit policy theo thứ tự dòng, R1 có thể quyết định kết quả. Nếu dùng `COLLECT`, engine có thể trả nhiều output hoặc cần aggregation. Explanation phải ghi rõ hit policy.
+R1 and R2 both match; R3 does not match. If the table uses the `FIRST` hit policy by row order, R1 may determine the outcome. If it uses `COLLECT`, the engine may return multiple outputs or require aggregation. Explanations must state the hit policy explicitly.
 
-### Hit policies
+### Hit Policies
 
-Các decision table thường có những chiến lược như:
+Decision tables typically have strategies such as:
 
-- **Unique:** tối đa một rule được match.
-- **Any:** nhiều rule có thể match nhưng output phải tương đương theo quy tắc.
-- **First:** chọn rule đầu tiên theo thứ tự bảng.
-- **Priority:** chọn output có mức ưu tiên cao nhất.
-- **Collect:** thu thập kết quả từ mọi rule match.
-- **Rule order:** trả kết quả theo thứ tự rule.
+- **Unique:** at most one rule may match.
+- **Any:** multiple rules may match, but outputs must be equivalent per rules.
+- **First:** select the first rule in table order.
+- **Priority:** select the output with the highest priority.
+- **Collect:** gather results from all matching rules.
+- **Rule order:** return results in rule order.
 
-Tên và chi tiết hit policy phụ thuộc DSL/engine. Explanation cần hiển thị policy thực tế được áp dụng, không chỉ liệt kê các row match.
+Hit policy names and details depend on the DSL/engine. Explanations must show the actual applied policy, not merely list matching rows.
 
 ### Aggregation
 
-Với collect, engine có thể sum, min, max, count hoặc union các output. Explanation nên chỉ ra các output thành phần và phép tổng hợp.
+With `collect`, the engine may `sum`, `min`, `max`, `count`, or union outputs. Explanations should show component outputs and the aggregation operation.
 
-Ví dụ:
+Example:
 
 ~~~text
 Matched discounts: [5, 10, 3]
@@ -451,25 +451,25 @@ Aggregation: SUM
 Final discount: 18
 ~~~
 
-## 11. Kết quả tổng hợp và decision state
+## 11. Aggregated Results and Decision State
 
-Một decision có thể được xây dựng qua nhiều bước, không chỉ bằng một rule.
+A decision can be built across multiple steps rather than by a single rule.
 
-Ví dụ trạng thái:
+Example state progression:
 
 ~~~text
 PENDING -> VALIDATED -> APPROVED -> FULFILLMENT_READY
 ~~~
 
-Engine có thể duy trì state accumulator hoặc decision context. Explanation cần cho biết trạng thái trước/sau, rule hoặc action gây chuyển trạng thái và điều kiện chuyển đổi.
+The engine may maintain a state accumulator or decision context. Explanations must report before/after states, the rule or action causing transitions, and transition conditions.
 
-### Accumulator
+### Accumulators
 
-Nhiều rule có thể cập nhật cùng một accumulator như score, set flags hoặc list reasons. Cần ghi lại mỗi contribution và phép tính để có thể giải thích tổng cuối.
+Multiple rules can update the same accumulator such as scores, flag sets, or reason lists. Record each contribution and calculation so the final total can be explained.
 
-### Score aggregation
+### Score Aggregation
 
-Ví dụ:
+Example:
 
 ~~~text
 score = 0
@@ -479,25 +479,25 @@ TrustedHistory contributes -15
 final score = 50
 ~~~
 
-Explanation nên ghi từng contribution, nguồn và tổng sau mỗi bước. Nếu score có cap, floor hoặc normalization, các phép biến đổi đó cũng cần được thể hiện.
+Explanations should record each contribution, its source, and the running total at each step. If scores have caps, floors, or normalization, those transformations must also be shown.
 
-### Override
+### Overrides
 
-Một rule có thể override kết quả trước đó. Explanation cần nêu giá trị trước, giá trị sau, rule thực hiện override và policy cho phép hành động đó.
+A rule may override an earlier result. Explanations must state the prior value, new value, overriding rule, and the policy permitting that action.
 
-### Default decision
+### Default Decisions
 
-Nếu không có rule nào match, engine có thể dùng default outcome. Cần hiển thị `DEFAULT_APPLIED` và cấu hình default, không nên tạo một lý do giả như một rule đã match.
+If no rule matches, the engine may use a default outcome. Display `DEFAULT_APPLIED` and the default configuration rather than fabricating a reason as if a rule matched.
 
-### Manual review
+### Manual Review
 
-Một decision có thể chuyển sang manual review khi dữ liệu thiếu, rule xung đột hoặc confidence thấp. Explanation nên nói rõ điều kiện chuyển review và thông tin người xử lý cần xem.
+A decision may route to manual review when data is missing, rules conflict, or confidence is low. Explanations should specify the review trigger condition and what reviewers need to inspect.
 
-## 12. Reason code và reason hierarchy
+## 12. Reason Codes and Reason Hierarchy
 
-Reason code là mã ổn định đại diện cho một lý do nghiệp vụ. Nó giúp API, report, UI và hệ thống downstream dùng cùng một taxonomy.
+A reason code is a stable identifier representing a business reason. It allows APIs, reports, UIs, and downstream systems to share a common taxonomy.
 
-Ví dụ:
+Example:
 
 ~~~text
 HIGH_VALUE_ORDER
@@ -507,13 +507,13 @@ MISSING_REQUIRED_DOCUMENT
 MANUAL_REVIEW_REQUIRED
 ~~~
 
-### Vì sao cần reason code?
+### Why Are Reason Codes Needed?
 
-Không nên dùng nguyên văn câu giải thích làm machine-readable contract vì wording có thể thay đổi, cần dịch hoặc điều chỉnh theo người dùng. Reason code ổn định giúp thống kê và tích hợp.
+Do not use verbatim explanation sentences as machine-readable contracts because wording can change, require translation, or be tailored to users. Stable reason codes support analytics and integration.
 
-### Reason hierarchy
+### Reason Hierarchy
 
-Reason có thể được tổ chức thành nhóm:
+Reasons can be organized into groups:
 
 ~~~text
 ELIGIBILITY
@@ -529,21 +529,21 @@ POLICY
   REQUIRES_MANAGER_APPROVAL
 ~~~
 
-Hierarchy giúp UI nhóm lý do và hỗ trợ báo cáo. Cần tránh thay đổi code hoặc meaning mà không version hóa contract.
+Hierarchies help UIs group reasons and support reporting. Avoid changing codes or meanings without versioning the contract.
 
-### Primary và contributing reasons
+### Primary and Contributing Reasons
 
-Một kết quả có thể có một lý do chính và nhiều lý do đóng góp. Ví dụ quyết định `REJECTED` có primary reason là `RISK_THRESHOLD_EXCEEDED`, trong khi các reason khác chỉ cung cấp ngữ cảnh.
+An outcome may have one primary reason and multiple contributing reasons. For example, a `REJECTED` decision has primary reason `RISK_THRESHOLD_EXCEEDED`, while other reasons provide context.
 
-### Reason không phải rule ID
+### Reasons Are Not Rule IDs
 
-Rule ID định danh implementation/policy element; reason code mô tả lý do nghiệp vụ. Một reason có thể được tạo bởi nhiều rule khác nhau qua các version. Giữ hai identity riêng giúp thay đổi implementation mà không phá contract hiển thị.
+A rule ID identifies an implementation/policy element; a reason code describes a business reason. A reason may be produced by different rules across versions. Keeping the two identities separate lets implementations change without breaking display contracts.
 
-## 13. Tạo explanation trong DSL
+## 13. Authoring Explanations in a DSL
 
-DSL có thể cho phép tác giả rule khai báo reason code và message template cùng với rule.
+A DSL can let rule authors declare reason codes and message templates alongside rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule HighValueOrder {
@@ -559,45 +559,45 @@ rule HighValueOrder {
 }
 ~~~
 
-Đây là cú pháp minh họa. Một implementation cần xác định message template, parameter binding, localization và cách xử lý khi expression chứa dữ liệu nhạy cảm.
+This is illustrative syntax. An implementation must define message templates, parameter binding, localization, and handling when expressions contain sensitive data.
 
-### Explanation metadata trong rule
+### Explanation Metadata in Rules
 
-Một rule có thể khai báo:
+A rule may declare:
 
 - Reason code.
-- Nhóm lý do.
-- Message template hoặc message key.
-- Parameters được phép đưa vào message.
-- Mức độ hiển thị.
-- Audience được phép xem.
-- Liên kết tới policy documentation.
-- Version của explanation contract.
+- Reason category.
+- Message template or message key.
+- Parameters allowed in the message.
+- Visibility level.
+- Authorized audiences.
+- Link to policy documentation.
+- Explanation contract version.
 
-### Không nên hard-code mọi câu chữ vào engine
+### Do Not Hardcode All Prose into the Engine
 
-Engine nên tạo structured reason và parameter. UI hoặc presentation layer có thể dịch, định dạng số và tạo câu chữ theo audience. Điều này tránh trộn logic nghiệp vụ với ngôn ngữ hiển thị.
+The engine should produce structured reasons and parameters. The UI or presentation layer can translate, format numbers, and construct prose by audience. This avoids mixing business logic with display language.
 
-### Reason có thể phát sinh từ tổ hợp nhiều rule
+### Reasons Can Arise from Rule Combinations
 
-Một lý do tổng hợp có thể phụ thuộc nhiều rule. Ví dụ `MANUAL_REVIEW_REQUIRED` có thể được tạo khi một rule yêu cầu review hoặc khi hai rule tạo kết quả xung đột. Explanation cần lưu contribution source để người đọc truy ngược được.
+A composite reason may depend on multiple rules. For instance, `MANUAL_REVIEW_REQUIRED` may be emitted when one rule requests review or when two rules produce conflicting results. Explanations must store contribution sources so readers can trace back.
 
-## 14. Thiết kế message và ngôn ngữ giải thích
+## 14. Designing Explanation Messages and Language
 
-Một explanation thân thiện cần nói rõ sự kiện và ý nghĩa, tránh thuật ngữ nội bộ không cần thiết.
+A friendly explanation clearly states facts and meaning while avoiding unnecessary internal jargon.
 
-So sánh:
+Comparison:
 
-| Cách diễn đạt | Vấn đề hoặc ưu điểm |
+| Phrasing | Issue or Advantage |
 |---|---|
-| `Rule HVO_01 fired.` | Hữu ích cho developer nhưng không nói lý do nghiệp vụ. |
-| `Tổng đơn hàng là 1.500, vượt ngưỡng tự động phê duyệt 1.000.` | Nêu dữ liệu và ngưỡng có ý nghĩa. |
-| `Decision node 0x8A3 returned false.` | Chi tiết nội bộ, khó hiểu với người dùng. |
-| `Hồ sơ chưa đủ thông tin xác minh nên cần bổ sung tài liệu.` | Nêu trạng thái và bước tiếp theo. |
+| `Rule HVO_01 fired.` | Useful for developers, but gives no business reason. |
+| `Order total is 1,500, exceeding the 1,000 auto-approval limit.` | States meaningful data and threshold. |
+| `Decision node 0x8A3 returned false.` | Internal detail, hard for users to understand. |
+| `Application lacks verification info, so additional documents are needed.` | States status and next step. |
 
-### Message template
+### Message Templates
 
-Một message template có thể dùng key và parameter:
+A message template can use keys and parameters:
 
 ~~~text
 messageKey: decision.high_value_order
@@ -606,25 +606,25 @@ parameters:
   threshold: 1000
 ~~~
 
-Presentation layer có thể tạo câu phù hợp với locale. Không nên lưu một câu tiếng Việt duy nhất nếu hệ thống cần hỗ trợ nhiều ngôn ngữ.
+The presentation layer can generate sentences suited to the locale. Do not store only a single-language string if the system must support multiple languages.
 
-### Hiển thị giá trị
+### Displaying Values
 
-Giá trị số cần format theo locale, currency và precision. `1500.00 USD` có thể được hiển thị khác nhau tùy locale. Tuy nhiên, structured record vẫn cần giữ giá trị typed để không mất độ chính xác.
+Numeric values must be formatted by locale, currency, and precision. `1500.00 USD` may render differently per locale. However, structured records must retain typed values to preserve accuracy.
 
-### Tránh câu chữ kết luận quá mức
+### Avoid Overstating Conclusions
 
-Nếu engine chỉ phát hiện tín hiệu rủi ro, explanation nên nói “có dấu hiệu cần xem xét” thay vì khẳng định hành vi gian lận. Explanation phải phản ánh đúng mức độ bằng chứng mà rule cung cấp.
+If an engine only detects a risk signal, the explanation should say "shows indicators requiring review" rather than asserting fraud. Explanations must reflect the exact level of evidence provided by rules.
 
-### Nêu bước tiếp theo
+### State Next Steps
 
-Khi kết quả cần hành động, có thể nêu rõ tài liệu cần bổ sung, nhóm cần phê duyệt hoặc bước kiểm tra tiếp theo. Hành động đề xuất phải đến từ policy đã định nghĩa, không được tự suy diễn ngoài kết quả engine.
+When an outcome requires action, clearly specify documents to add, groups needed to approve, or follow-up checks. Suggested actions must come from defined policies, never inferred beyond engine outputs.
 
-## 15. Giải thích rule không match
+## 15. Explaining Non-Matching Rules
 
-Việc giải thích vì sao rule không match thường khó hơn giải thích vì sao rule match, nhất là khi có nhiều điều kiện.
+Explaining why a rule did not match is often harder than explaining why a rule matched, especially with multiple conditions.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule TrustedCustomerDiscount {
@@ -657,33 +657,33 @@ Overall: false
 Primary failed condition: customer.ageInMonths >= 12
 ~~~
 
-### Tất cả điều kiện hay chỉ điều kiện đầu tiên?
+### All Conditions or Only the First Condition?
 
-Nếu DSL dùng short-circuit, engine có thể chỉ đánh giá đến điều kiện đủ để xác định kết quả. Muốn hiển thị mọi điều kiện, không nên tự chạy lại các expression nếu chúng có side effect hoặc đọc dữ liệu thay đổi. Có thể thiết kế một chế độ explain evaluation riêng chỉ cho expression thuần, hoặc ghi trace đầy đủ trong lần chạy gốc.
+If the DSL uses short-circuiting, the engine may evaluate only up to the condition sufficient to determine the result. To display all conditions, do not re-run expressions blindly if they have side effects or read changing data. A dedicated explain evaluation mode for pure expressions can be designed, or a full trace captured during the original run.
 
-### Missing data
+### Missing Data
 
-Nếu `customer.ageInMonths` không có, explanation cần thể hiện `UNKNOWN` hoặc `MISSING_INPUT` theo semantics. Không nên trình bày như thể giá trị là 0.
+If `customer.ageInMonths` is absent, explanations must show `UNKNOWN` or `MISSING_INPUT` per semantics. Do not present it as if the value were 0.
 
-### Scope và disabled rule
+### Scope and Disabled Rules
 
-Rule có thể không được đánh giá do scope, date window, tenant, feature flag hoặc trạng thái disabled. Đây là skip reason, không phải failed condition.
+A rule may not be evaluated due to scope, date windows, tenant, feature flags, or disabled status. These are skip reasons, not failed conditions.
 
-## 16. Giải thích rule đã match nhưng không tạo kết quả cuối
+## 16. Explaining Rules That Matched Without Producing the Final Outcome
 
-Một rule có thể match nhưng không đóng góp vào outcome cuối cùng.
+A rule can match without contributing to the final outcome.
 
-Các trường hợp thường gặp:
+Common cases:
 
-- Activation bị rule priority cao hơn vượt qua.
-- Decision dùng first-hit policy và đã dừng trước đó.
-- Rule thuộc nhóm mutual exclusion và bị loại.
-- Action bị cancel do execution kết thúc.
-- Kết quả được aggregate nhưng contribution bằng 0 hoặc bị giới hạn.
-- Một rule khác override output.
-- Rule match trong nhánh không được chọn.
+- Activation was overridden by a higher-priority rule.
+- Decision used a first-hit policy and stopped earlier.
+- Rule belonged to a mutual exclusion group and was eliminated.
+- Action was cancelled because execution ended.
+- Output was aggregated, yet contribution was 0 or capped.
+- Another rule overrode the output.
+- Rule matched in an unselected branch.
 
-Explanation nên tách các trạng thái:
+Explanations should separate statuses:
 
 ~~~text
 conditionStatus = MATCHED
@@ -692,13 +692,13 @@ executionStatus = SUPPRESSED
 contributionStatus = NOT_INCLUDED
 ~~~
 
-Nếu chỉ hiển thị `MATCHED`, người dùng có thể hiểu nhầm rằng rule đó đã quyết định kết quả. Nếu chỉ hiển thị `NOT_MATCHED`, trace sẽ sai sự thật.
+Showing only `MATCHED` misleads users into thinking that rule decided the outcome. Showing only `NOT_MATCHED` makes the trace factually wrong.
 
-## 17. Giải thích kết quả trong forward chaining
+## 17. Explaining Outcomes in Forward Chaining
 
-Forward chaining bắt đầu từ facts đã biết rồi áp dụng rule để suy ra facts hoặc hành động mới. Fact mới có thể kích hoạt rule tiếp theo.
+Forward chaining starts from known facts and applies rules to infer new facts or actions. New facts can activate subsequent rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule VerifyCustomer {
@@ -718,28 +718,28 @@ rule ApproveCredit {
 }
 ~~~
 
-Một trace có thể là:
+A trace might read:
 
-1. Fact `documentsVerified = true` tồn tại.
-2. `VerifyCustomer` match và tạo fact `verified = true`.
-3. Fact mới kích hoạt `EligibleForCredit`.
-4. Rule match vì income là 2.500.
-5. Fact `creditEligible = true` được tạo.
-6. `ApproveCredit` match và action được thực thi.
+1. Fact `documentsVerified = true` exists.
+2. `VerifyCustomer` matches and creates fact `verified = true`.
+3. The new fact activates `EligibleForCredit`.
+4. The rule matches because income is 2,500.
+5. Fact `creditEligible = true` is created.
+6. `ApproveCredit` matches and its action executes.
 
-### Fact provenance
+### Fact Provenance
 
-Mỗi derived fact nên lưu nguồn tạo: rule ID, execution ID, input facts và action. Nếu một fact được nhiều rule hỗ trợ, có thể lưu nhiều provenance path.
+Each derived fact should store its creation source: rule ID, execution ID, input facts, and action. If a fact is supported by multiple rules, multiple provenance paths can be stored.
 
-### Truth maintenance
+### Truth Maintenance
 
-Nếu fact nguồn bị rút lại hoặc thay đổi, engine có thể cần rút các fact dẫn xuất phụ thuộc. Explanation cần thể hiện fact nào bị invalidated và rule nào không còn được hỗ trợ.
+If a source fact is retracted or changed, the engine may need to retract dependent derived facts. Explanations must show which facts were invalidated and which rules lost support.
 
-## 18. Giải thích kết quả trong backward chaining
+## 18. Explaining Outcomes in Backward Chaining
 
-Backward chaining bắt đầu từ goal hoặc query rồi tìm các rule có thể chứng minh goal đó.
+Backward chaining starts from a goal or query and finds rules capable of proving that goal.
 
-Ví dụ goal `customerEligible` có thể được chứng minh bởi:
+For example, goal `customerEligible` can be proved by:
 
 ~~~text
 customerEligible if
@@ -751,7 +751,7 @@ customerVerified if
     and identityMatched;
 ~~~
 
-Explanation có thể trình bày cây chứng minh:
+Explanations can present a proof tree:
 
 ~~~text
 Goal: customerEligible -> PROVED
@@ -761,21 +761,21 @@ Goal: customerEligible -> PROVED
 └── incomeAboveThreshold -> PROVED
 ~~~
 
-Nếu goal không được chứng minh, cần phân biệt:
+If the goal is not proved, distinguish between:
 
-- Có bằng chứng phủ định.
-- Không có đủ dữ liệu.
-- Không có rule nào hỗ trợ goal.
-- Có chu kỳ suy luận chưa được giải quyết.
-- Search bị dừng do giới hạn tài nguyên.
+- Counter-evidence exists.
+- Insufficient data.
+- No rule supports the goal.
+- Unresolved reasoning cycle.
+- Search halted due to resource limits.
 
-“Không chứng minh được” không luôn đồng nghĩa “đã chứng minh là sai”. Explanation phải theo logic của engine, đặc biệt nếu DSL dùng non-monotonic reasoning hoặc negation-as-failure.
+"Unproved" does not always mean "proved false". Explanations must follow engine logic, especially if the DSL uses non-monotonic reasoning or negation-as-failure.
 
-## 19. Giải thích kết quả trong decision table và DMN-style decision
+## 19. Explaining Outcomes in Decision Tables and DMN-Style Decisions
 
-Decision model thường tách input data, decision node, decision table và output. Explanation nên liên kết kết quả node với các input node và rule row đã sử dụng.
+Decision models typically separate input data, decision nodes, decision tables, and outputs. Explanations should link node outcomes to used input nodes and rule rows.
 
-Một decision graph có thể là:
+A decision graph may look like:
 
 ~~~text
 Application
@@ -787,41 +787,41 @@ ApplicantRisk -----> Eligibility
 CreditLimit <-------- Decision
 ~~~
 
-### Decision dependency
+### Decision Dependencies
 
-Nếu `CreditLimit` phụ thuộc `ApplicantRisk` và `Eligibility`, explanation cần cho biết output nào được tính trước, giá trị nào được truyền vào và dependency nào làm kết quả thay đổi.
+If `CreditLimit` depends on `ApplicantRisk` and `Eligibility`, explanations must indicate which output was computed first, which values were passed in, and which dependency changed the outcome.
 
-### Hit policy explanation
+### Hit Policy Explanation
 
-Với decision table, cần lưu hit policy, các row match, output từng row và cách aggregation/selection.
+For decision tables, store the hit policy, matched rows, each row's output, and the aggregation/selection method.
 
-### Decision requirement graph
+### Decision Requirements Graph
 
-Một decision có thể phụ thuộc nhiều input và decision khác. Trace graph giúp người đọc đi từ kết quả cuối ngược về các nguồn dữ liệu và rule row.
+A decision can depend on multiple inputs and other decisions. A trace graph lets readers walk backward from the final outcome to data sources and rule rows.
 
-### Reuse decision result
+### Reusing Decision Results
 
-Nếu một decision node được dùng bởi nhiều node khác, cần định danh execution/call context để giải thích kết quả trong đúng đường đi, tránh ghép nhầm output của hai lần đánh giá.
+If a decision node is used by multiple other nodes, identify execution/call contexts to explain results along the exact path, avoiding mixing up outputs from two separate evaluations.
 
-## 20. Giải thích kết quả có dữ liệu thiếu hoặc không chắc chắn
+## 20. Explaining Outcomes with Missing or Uncertain Data
 
-Một quyết định có thể không đủ thông tin để kết luận.
+A decision may lack sufficient information to conclude.
 
-Các trạng thái dữ liệu có thể gồm:
+Data statuses may include:
 
-- `PRESENT`: có giá trị hợp lệ.
-- `MISSING`: không có dữ liệu.
-- `NULL`: dữ liệu hiện diện nhưng giá trị null.
-- `INVALID`: dữ liệu không đúng schema/kiểu.
-- `STALE`: dữ liệu quá cũ theo freshness policy.
-- `UNKNOWN`: chưa thể xác định.
-- `REDACTED`: giá trị bị ẩn theo quyền truy cập.
+- `PRESENT`: valid value present.
+- `MISSING`: no data provided.
+- `NULL`: data present with `null` value.
+- `INVALID`: data violates schema/type.
+- `STALE`: data too old per freshness policy.
+- `UNKNOWN`: cannot yet be determined.
+- `REDACTED`: value hidden per access permissions.
 
-### Three-valued logic
+### Three-Valued Logic
 
-Nếu DSL hỗ trợ `TRUE`, `FALSE` và `UNKNOWN`, truth table của `and`, `or`, `not` cần được định nghĩa. Explanation cần ghi kết quả từng operand để người đọc hiểu vì sao tổng thể là unknown.
+If the DSL supports `TRUE`, `FALSE`, and `UNKNOWN`, truth tables for `and`, `or`, and `not` must be defined. Explanations must record each operand's result so readers understand why the overall expression is unknown.
 
-Ví dụ:
+Example:
 
 ~~~text
 customer.isVerified == true   -> UNKNOWN (missing data)
@@ -832,17 +832,17 @@ decision                      -> MANUAL_REVIEW
 
 ### Confidence
 
-Một số engine dùng confidence hoặc probability. Explanation cần phân biệt confidence của nguồn dữ liệu, score do rule tính và xác suất đã được hiệu chuẩn. Không nên trình bày một score như xác suất nếu mô hình không định nghĩa như vậy.
+Some engines use confidence or probability. Explanations must distinguish data source confidence, rule-computed scores, and calibrated probabilities. Do not present a score as a probability unless the model defines it as such.
 
-### Data freshness
+### Data Freshness
 
-Nếu dữ liệu được lấy từ nguồn cập nhật chậm, explanation có thể ghi timestamp và freshness status. Một quyết định dựa trên dữ liệu cũ có thể cần cảnh báo hoặc yêu cầu đánh giá lại.
+If data comes from a slowly updated source, explanations can include timestamps and freshness statuses. A decision based on stale data may warrant a warning or re-evaluation request.
 
-## 21. Giải thích action và side effect
+## 21. Explaining Actions and Side Effects
 
-Rule có thể thực hiện action như gửi thông báo, cập nhật trạng thái, tạo task hoặc gọi service. Explanation cần cho biết action đã được yêu cầu, bắt đầu, thành công, thất bại hay bị hủy.
+Rules can perform actions like sending notifications, updating state, creating tasks, or calling services. Explanations must show whether an action was requested, started, succeeded, failed, or cancelled.
 
-Một action record có thể gồm:
+An action record may include:
 
 ~~~text
 ActionExecution
@@ -857,27 +857,27 @@ ActionExecution
   retryCount
 ~~~
 
-### Match không đảm bảo action thành công
+### Matching Does Not Guarantee Action Success
 
-Rule có thể match nhưng service call thất bại. Outcome nghiệp vụ có thể vẫn là `PENDING` hoặc chuyển sang `ERROR`. Explanation cần phân biệt lý do rule được kích hoạt với kết quả thực thi action.
+A rule may match while a service call fails. The business outcome may remain `PENDING` or transition to `ERROR`. Explanations must separate why a rule activated from action execution outcomes.
 
-### Retry
+### Retries
 
-Nếu action retry, trace nên ghi từng attempt hoặc ít nhất số lần thử, lỗi transient và kết quả cuối. Không nên hiển thị một action thành công ngay từ lần đầu nếu thực tế phải retry ba lần.
+If an action retries, traces should record each attempt or at least attempt count, transient errors, and the final result. Do not make an action look like it succeeded on the first try if it actually retried three times.
 
 ### Idempotency
 
-Nếu action có side effect và được retry, cần ghi idempotency key hoặc operation identity theo policy. Explanation không cần lộ secret key nhưng nên thể hiện operation được deduplicate nếu điều đó ảnh hưởng kết quả.
+If an effectful action is retried, record the idempotency key or operation identity per policy. Explanations need not expose secret keys, but should indicate deduplication if it affected the outcome.
 
 ### Compensation
 
-Trong workflow hoặc rule process, action sau có thể thất bại và hệ thống chạy compensation. Explanation nên liên kết compensation với action gốc và ghi kết quả hoàn tác, thay vì xóa action ban đầu khỏi trace.
+In workflows or rule processes, a later action may fail and trigger compensation. Explanations should link compensation to the original action and record the rollback result, rather than erasing the original action from the trace.
 
-## 22. Explanation trace và event model
+## 22. Explanation Traces and Event Models
 
-Một cách xây dựng explanation đáng tin cậy là ghi execution event có cấu trúc trong lúc engine chạy.
+One reliable way to build explanations is emitting structured execution events while the engine runs.
 
-Ví dụ event:
+Example events:
 
 ~~~text
 DecisionStarted
@@ -891,38 +891,38 @@ ActionCompleted
 DecisionCompleted
 ~~~
 
-Mỗi event có thể chứa:
+Each event may contain:
 
-- Event ID và execution ID.
+- Event ID and execution ID.
 - Parent/cause event ID.
-- Decision và rule identity/version.
-- Timestamp hoặc logical sequence number.
+- Decision and rule identity/version.
+- Timestamp or logical sequence number.
 - Source location.
-- Status và reason code.
+- Status and reason code.
 - Input/output summary.
 - Data provenance reference.
 
-### Event sequence
+### Event Sequence
 
-Sequence number giúp xác định thứ tự trong một execution. Timestamp đơn thuần có thể không đủ khi nhiều event xảy ra gần nhau hoặc đồng hồ giữa process không đồng bộ.
+Sequence numbers determine ordering within an execution. Timestamps alone may be insufficient when events occur close together or clocks across processes are unsynchronized.
 
 ### Causality
 
-Cause/parent link cho biết event nào kích hoạt event tiếp theo. Trong forward chaining, một `FactAsserted` có thể là nguyên nhân tạo `RuleActivated`. Trong distributed decision, trace context có thể liên kết service call và callback.
+Cause/parent links show which event triggered the next event. In forward chaining, a `FactAsserted` can cause `RuleActivated`. In distributed decisions, trace context links service calls and callbacks.
 
-### Event sourcing và explanation
+### Event Sourcing and Explanation
 
-Nếu engine lưu event đầy đủ, explanation có thể được tổng hợp từ event stream. Tuy nhiên, event sourcing không tự động bảo đảm explanation dễ hiểu; cần một projection layer tổng hợp event kỹ thuật thành reason và narrative.
+If the engine stores full events, explanations can be synthesized from the event stream. However, event sourcing does not automatically make explanations readable; a projection layer is needed to aggregate technical events into reasons and narratives.
 
-### Trace granularity
+### Trace Granularity
 
-Ghi mọi phép toán có thể tạo lượng dữ liệu rất lớn. Có thể cung cấp nhiều trace level: summary, rule-level, condition-level và full execution. Mức ghi cần được chọn theo nhu cầu và policy dữ liệu.
+Recording every operation can generate huge data volumes. Multiple trace levels can be provided: summary, rule-level, condition-level, and full execution. Capture levels should match needs and data policies.
 
-## 23. Thiết kế API trả explanation
+## 23. Designing APIs to Return Explanations
 
-API nên tách outcome ổn định khỏi presentation text và trace chi tiết.
+APIs should separate stable outcomes from presentation text and detailed traces.
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -931,7 +931,7 @@ Ví dụ response:
   "decisionVersion": "12",
   "outcome": {
     "code": "REQUIRES_REVIEW",
-    "label": "Cần quản lý phê duyệt"
+    "label": "Manager approval required"
   },
   "reasons": [
     {
@@ -951,159 +951,159 @@ Ví dụ response:
 }
 ~~~
 
-Đây là ví dụ hợp đồng API minh họa. Schema thực tế cần định nghĩa rõ field bắt buộc, kiểu, version và cách phân trang trace.
+This is an illustrative API contract. Actual schemas must define required fields, types, versions, and trace pagination.
 
-### Outcome code
+### Outcome Code
 
-Outcome code nên ổn định và machine-readable. Label có thể được dịch hoặc thay đổi cách diễn đạt.
+Outcome codes should be stable and machine-readable. Labels can be translated or rephrased.
 
-### Reason code và parameters
+### Reason Codes and Parameters
 
-Reason code là identity của lý do; parameters chứa dữ liệu có kiểu để presentation layer tạo message. Cần xác định parameter nào được phép trả ra ngoài.
+The reason code is the reason's identity; parameters hold typed data for the presentation layer to format messages. Specify which parameters may be returned externally.
 
-### Trace reference
+### Trace References
 
-Trace chi tiết có thể được truy xuất qua endpoint riêng để response chính không quá lớn. Trace reference cần có authorization và retention policy.
+Detailed traces can be fetched via a separate endpoint to keep primary responses small. Trace references require authorization and retention policies.
 
-### Detail level
+### Detail Level
 
-Caller có thể yêu cầu mức summary hoặc detailed nếu được cấp quyền. Không nên cho client tùy ý yêu cầu mọi dữ liệu nội bộ nếu điều đó có thể làm lộ policy hoặc thông tin nhạy cảm.
+Callers can request `summary` or `detailed` levels if authorized. Clients should not arbitrarily request all internal data if doing so exposes policies or sensitive information.
 
-### API versioning
+### API Versioning
 
-Thay đổi taxonomy reason, cấu trúc trace hoặc semantics outcome cần có versioning. Client không nên phải parse câu chữ để xác định logic.
+Changes to reason taxonomies, trace structures, or outcome semantics require versioning. Clients should not have to parse prose to determine logic.
 
-## 24. Trình bày explanation cho nhiều đối tượng
+## 24. Presenting Explanations to Different Audiences
 
-Một execution có thể cần nhiều dạng explanation khác nhau.
+A single execution may need different forms of explanation.
 
-### Người dùng cuối
+### End Users
 
-Ưu tiên kết quả, lý do chính, thông tin cần bổ sung và bước tiếp theo. Không hiển thị rule ID, internal variable hoặc chi tiết triển khai không cần thiết.
+Prioritize the outcome, main reasons, information needed, and next steps. Do not display rule IDs, internal variables, or unnecessary implementation details.
 
-Ví dụ:
+Example:
 
 ~~~text
-Đơn hàng cần quản lý phê duyệt vì tổng giá trị 1.500 vượt ngưỡng tự động 1.000.
-Bạn có thể gửi yêu cầu phê duyệt để tiếp tục xử lý.
+Order requires manager approval because the total value of 1,500 exceeds the automatic limit of 1,000.
+You can submit an approval request to continue processing.
 ~~~
 
-### Chuyên gia nghiệp vụ
+### Domain Experts
 
-Hiển thị rule match, failed conditions, priority, policy version và dữ liệu liên quan để kiểm tra tính đúng đắn của quy tắc.
+Show matched rules, failed conditions, priority, policy version, and relevant data to verify rule correctness.
 
-### Developer
+### Developers
 
-Hiển thị source location, rule/node ID, condition tree, fact binding, execution order, activation và lỗi runtime.
+Show source locations, rule/node IDs, condition trees, fact bindings, execution order, activations, and runtime errors.
 
-### Auditor/compliance reviewer
+### Auditors / Compliance Reviewers
 
-Hiển thị principal, execution time, decision version, input provenance, policy version, reason codes, approval và evidence integrity.
+Show principal, execution time, decision version, input provenance, policy version, reason codes, approvals, and evidence integrity.
 
-### Operator/support
+### Operators / Support
 
-Hiển thị action status, service dependency, retry, timeout và correlation ID cần cho điều tra vận hành.
+Show action statuses, service dependencies, retries, timeouts, and correlation IDs needed for operational investigation.
 
-### Một trace, nhiều projection
+### One Trace, Multiple Projections
 
-Có thể lưu một structured trace chuẩn rồi tạo các projection theo audience. Cách này tránh duy trì nhiều nguồn explanation không đồng bộ.
+A canonical structured trace can be stored and then projected per audience. This avoids maintaining multiple out-of-sync explanation sources.
 
-## 25. Bảo mật và quyền truy cập explanation
+## 25. Security and Access Control for Explanations
 
-Explanation có thể tiết lộ dữ liệu cá nhân, điều kiện chống gian lận, ngưỡng nội bộ hoặc logic chính sách. Không phải mọi người được xem cùng một mức chi tiết.
+Explanations can reveal personal data, anti-fraud conditions, internal thresholds, or policy logic. Not everyone should see the same level of detail.
 
-### Data minimization
+### Data Minimization
 
-Chỉ thu thập và hiển thị dữ liệu cần thiết để giải thích. Nếu chỉ cần biết `incomeBelowThreshold`, không nhất thiết phải hiển thị toàn bộ hồ sơ thu nhập.
+Collect and display only data needed to explain. If knowing `incomeBelowThreshold` suffices, there is no need to expose the entire income profile.
 
 ### Redaction
 
-Giá trị nhạy cảm có thể được che hoặc thay bằng category. Structured trace vẫn có thể giữ reference đến evidence được bảo vệ riêng.
+Sensitive values can be masked or replaced with categories. Structured traces can still retain references to separately protected evidence.
 
-### Role-based access
+### Role-Based Access
 
-Người dùng cuối có thể xem reason code và message; chuyên gia policy xem điều kiện; developer xem trace kỹ thuật; auditor xem provenance theo quyền. Authorization phải được kiểm tra ở server, không chỉ ẩn field trong UI.
+End users see reason codes and messages; policy experts see conditions; developers see technical traces; auditors see provenance per permissions. Authorization must be enforced on the server, not merely hidden in the UI.
 
-### Policy confidentiality
+### Policy Confidentiality
 
-Trong một số hệ thống, hiển thị toàn bộ rule hoặc threshold có thể giúp người dùng thao túng kết quả. Có thể cung cấp lý do ở mức đủ minh bạch mà không tiết lộ chi tiết chống gian lận. Quyết định mức công bố cần dựa trên policy và yêu cầu pháp lý, không được tùy tiện làm explanation sai lệch.
+In some systems, exposing all rules or thresholds lets users game outcomes. Reasons can provide sufficient transparency without revealing anti-fraud internals. Disclosure levels must follow policy and legal requirements, never falsifying explanations.
 
-### Tenant isolation
+### Tenant Isolation
 
-Execution, trace và evidence của tenant này không được truy cập từ tenant khác. Trace ID khó đoán không thay thế authorization.
+Executions, traces, and evidence of one tenant must not be accessible from another tenant. Unpredictable trace IDs do not substitute for authorization.
 
-### Retention và deletion
+### Retention and Deletion
 
-Explanation có thể chứa dữ liệu cá nhân hoặc thông tin nghiệp vụ. Cần retention, deletion và legal hold phù hợp. Có thể lưu reason code lâu hơn raw input nếu chính sách cho phép.
+Explanations may contain personal data or business information. Appropriate retention, deletion, and legal holds are required. Reason codes may be kept longer than raw inputs if policy permits.
 
 ### Integrity
 
-Với quyết định quan trọng, có thể ký hoặc hash execution evidence để phát hiện chỉnh sửa. Integrity metadata cần gắn với version và phạm vi dữ liệu được bảo vệ.
+For critical decisions, execution evidence can be signed or hashed to detect tampering. Integrity metadata must bind to versions and the protected data scope.
 
-## 26. Tính tái lập và replay quyết định
+## 26. Reproducibility and Decision Replay
 
-Một explanation có giá trị khi có thể xác định quyết định được tạo từ dữ liệu và policy nào.
+An explanation is valuable when it is clear which data and policy produced the decision.
 
-### Pin decision version
+### Pin Decision Version
 
-Mỗi execution cần ghi decision/rule version, language version và engine version. Nếu rule được sửa sau đó, explanation lịch sử vẫn phải chỉ đến version đã thực thi.
+Each execution must record decision/rule versions, language version, and engine version. If rules are edited later, historical explanations must still point to the executed version.
 
-### Pin input snapshot
+### Pin Input Snapshot
 
-Ghi nhận input đã chuẩn hóa hoặc reference đến snapshot có thể truy xuất. Không nên chỉ lưu request ID nếu dữ liệu nguồn có thể thay đổi hoặc bị xóa.
+Record normalized inputs or references to retrievable snapshots. Storing only a request ID is insufficient if source data can change or be deleted.
 
-### External data
+### External Data
 
-Nếu rule đọc dữ liệu từ service ngoài, cần ghi value/version/time hoặc evidence reference phù hợp. Replay gọi lại service hiện tại có thể cho kết quả khác.
+If rules read data from external services, record appropriate values/versions/timestamps or evidence references. Replaying by calling current services may produce different outcomes.
 
-### Clock và randomness
+### Clock and Randomness
 
-Rule có thể phụ thuộc thời gian, random value hoặc sequence. Nếu cần tái lập, ghi clock instant, timezone, random seed hoặc giá trị đã sinh. Không nên giả định replay dùng đồng hồ hiện tại sẽ tái tạo kết quả lịch sử.
+Rules may depend on time, random values, or sequences. For reproducibility, record clock instants, timezones, random seeds, or generated values. Do not assume replaying with the current clock recreates historical results.
 
-### Engine semantics
+### Engine Semantics
 
-Engine version có thể thay đổi thứ tự rule, type coercion hoặc behavior. Replay cần đúng semantics version hoặc một compatibility layer có chủ đích.
+Engine versions can change rule ordering, type coercion, or behavior. Replay requires the exact semantics version or an intentional compatibility layer.
 
-### Replay không phải lúc nào cũng an toàn
+### Replay Is Not Always Safe
 
-Nếu rule action gửi email, thu tiền hoặc cập nhật hệ thống, chạy lại execution có thể tạo side effect lặp. Có thể cung cấp dry-run/replay mode chỉ đánh giá và không thực thi action, hoặc dùng sandbox cùng idempotency controls.
+If rule actions send emails, charge payments, or mutate systems, re-running an execution can duplicate side effects. Provide a dry-run/replay mode that evaluates without executing actions, or use a sandbox with idempotency controls.
 
-## 27. So sánh explanation giữa hai phiên bản decision
+## 27. Comparing Explanations Across Two Decision Versions
 
-Khi policy thay đổi, tổ chức có thể muốn biết cùng một input sẽ cho kết quả khác ra sao.
+When a policy changes, organizations may want to know how the same input behaves differently.
 
-Quy trình:
+Process:
 
-1. Giữ nguyên input snapshot.
-2. Chạy decision version cũ ở chế độ replay/dry-run.
-3. Chạy version mới với cùng semantics đầu vào.
-4. So sánh outcome, matched rules, reason codes và contribution.
-5. Xác định rule hoặc threshold tạo khác biệt.
+1. Keep the input snapshot fixed.
+2. Run the old decision version in replay/dry-run mode.
+3. Run the new version with the same input semantics.
+4. Compare outcomes, matched rules, reason codes, and contributions.
+5. Identify which rule or threshold caused the difference.
 
-Ví dụ:
+Example:
 
-| Thành phần | Version 11 | Version 12 |
+| Component | Version 11 | Version 12 |
 |---|---|---|
-| HighValueOrder threshold | 1.500 | 1.000 |
-| Rule matched | Không | Có |
+| HighValueOrder threshold | 1,500 | 1,000 |
+| Rule matched | No | Yes |
 | Outcome | APPROVED | REQUIRES_REVIEW |
 | Primary reason | AUTO_APPROVAL | HIGH_VALUE_ORDER |
 
-### Counterfactual explanation
+### Counterfactual Explanations
 
-Counterfactual giải thích thay đổi tối thiểu nào có thể làm kết quả khác. Ví dụ: “Nếu tổng đơn hàng thấp hơn 1.000, rule yêu cầu quản lý sẽ không match.”
+Counterfactuals explain what minimal change would produce a different outcome. For example: "If the order total were below 1,000, the manager-approval rule would not match."
 
-Counterfactual cần được tính dựa trên semantics và constraint thực tế. Không nên đề xuất thay đổi dữ liệu giả tạo hoặc không thể kiểm soát như thể đó là hướng dẫn chắc chắn để đạt kết quả mong muốn.
+Counterfactuals must be computed based on real semantics and constraints. Do not suggest artificial or uncontrollable data changes as guaranteed instructions to achieve a desired outcome.
 
-### What-if analysis
+### What-If Analysis
 
-What-if cho phép thay đổi input giả định và chạy lại decision trong môi trường an toàn. Kết quả cần được đánh dấu simulation, không nhầm với quyết định chính thức.
+What-if allows modifying hypothetical inputs and re-running decisions safely. Results must be labeled as simulations, not mistaken for official decisions.
 
-## 28. Giải thích score và mô hình quyết định kết hợp
+## 28. Explaining Scores and Hybrid Decision Models
 
-Một DSL có thể kết hợp rule-based logic với score hoặc mô hình dự đoán.
+A DSL can combine rule-based logic with scores or predictive models.
 
-Ví dụ:
+Example:
 
 ~~~text
 score RiskScore(application) {
@@ -1120,57 +1120,57 @@ decision RiskOutcome(application) {
 }
 ~~~
 
-Explanation cần tách:
+Explanations must separate:
 
-- Score đầu vào hoặc baseline.
-- Contribution của từng rule/feature.
-- Các phép biến đổi, clamp hoặc normalization.
-- Ngưỡng quyết định.
-- Rule quyết định outcome cuối.
+- Initial score or baseline.
+- Contribution of each rule/feature.
+- Transformations, clamping, or normalization.
+- Decision thresholds.
+- The rule determining the final outcome.
 
-### Contribution không đồng nghĩa causation
+### Contribution Does Not Imply Causation
 
-Một feature có contribution trong score không tự động chứng minh nó là nguyên nhân duy nhất của kết quả. Explanation nên nói “đóng góp vào score” hoặc “được sử dụng bởi rule” thay vì tuyên bố quan hệ nhân quả nếu hệ thống không chứng minh được.
+A feature contributing to a score does not automatically prove it is the sole cause of the outcome. Explanations should say "contributed to the score" or "used by rule" rather than claiming causality unless proven by the system.
 
-### Score calibration
+### Score Calibration
 
-Nếu score được trình bày như probability, cần có calibration phù hợp. Nếu chỉ là điểm heuristic, UI phải gọi là score và giải thích thang đo.
+If a score is presented as a probability, proper calibration is required. If it is merely a heuristic score, the UI must call it a score and explain the scale.
 
-### Feature attribution
+### Feature Attribution
 
-Nếu có mô hình bên ngoài, explanation có thể lấy attribution từ model service. Cần ghi model version và phương pháp attribution; không tự suy ra feature importance từ output cuối.
+If external models exist, explanations can pull attribution from the model service. Record model versions and attribution methods; do not infer feature importance solely from the final output.
 
-## 29. Explainability cho quyết định bất lợi và khiếu nại
+## 29. Explainability for Adverse Decisions and Appeals
 
-Khi outcome gây bất lợi, explanation cần đủ cụ thể để người nhận hiểu vấn đề và biết cách yêu cầu xem xét.
+When an outcome is adverse, explanations must be specific enough for recipients to understand the issue and know how to request review.
 
-Một explanation hữu ích nên:
+A useful explanation should:
 
-- Nêu outcome bằng ngôn ngữ rõ ràng.
-- Đưa ra reason code ổn định.
-- Mô tả yếu tố hoặc điều kiện chính đã ảnh hưởng.
-- Phân biệt dữ liệu thiếu với dữ liệu không đạt điều kiện.
-- Chỉ ra thông tin có thể cập nhật hoặc quy trình xem xét lại nếu có.
-- Ghi nhận version và thời điểm quyết định.
-- Cho phép người có thẩm quyền xem trace chi tiết.
+- State the outcome in clear language.
+- Provide stable reason codes.
+- Describe key influencing factors or conditions.
+- Distinguish missing data from unmet criteria.
+- Indicate updatable information or appeal workflows if available.
+- Record decision version and timestamp.
+- Allow authorized personnel to inspect detailed traces.
 
-### Không đưa ra lý do giả
+### Do Not Provide Fabricated Reasons
 
-Nếu decision engine từ chối vì một rule kỹ thuật bị cấu hình sai, không nên trình bày như thể khách hàng vi phạm một tiêu chí nghiệp vụ. Cần tách business rejection khỏi execution failure và chuyển lỗi kỹ thuật đến quy trình phù hợp.
+If the decision engine rejects due to a misconfigured technical rule, do not present it as if the customer violated a business criterion. Separate business rejections from execution failures and route technical errors appropriately.
 
-### Human review
+### Human Review
 
-Một người có thẩm quyền có thể xem lại dữ liệu và policy. Explanation nên cung cấp evidence, không áp đặt rằng kết quả tự động là không thể thay đổi.
+An authorized reviewer can inspect data and policy. Explanations should provide evidence rather than implying automated outcomes are unchangeable.
 
-### Correction và appeal
+### Correction and Appeals
 
-Nếu người dùng có thể sửa dữ liệu hoặc khiếu nại, explanation nên chỉ ra kênh và loại thông tin cần cung cấp. Không tiết lộ chi tiết có thể làm lộ cơ chế chống gian lận vượt quá policy cho phép.
+If users can correct data or appeal, explanations should indicate channels and required information. Do not expose details that reveal anti-fraud mechanisms beyond policy limits.
 
-## 30. Thiết kế explanation DSL có version
+## 30. Designing a Versioned Explanation DSL
 
-Reason code và message contract cần được quản lý như một phần public interface của decision DSL.
+Reason codes and message contracts should be managed as part of the public interface of the decision DSL.
 
-Một cấu trúc khái niệm:
+A conceptual structure:
 
 ~~~text
 explanationDefinition HighValueOrderReason {
@@ -1186,138 +1186,138 @@ explanationDefinition HighValueOrderReason {
 }
 ~~~
 
-### Reason schema
+### Reason Schema
 
-Mỗi reason cần định nghĩa code, category, parameter types, audience, localization key và semantics. Thay đổi parameter bắt buộc có thể là breaking change với client.
+Each reason must define code, category, parameter types, audience, localization key, and semantics. Changing required parameters can be a breaking change for clients.
 
-### Message catalog
+### Message Catalog
 
-Message text có thể được quản lý trong resource bundle riêng. Reason code liên kết với message key; locale resolver chọn bản dịch phù hợp.
+Message text can be managed in separate resource bundles. Reason codes map to message keys; locale resolvers pick appropriate translations.
 
-### Backward compatibility
+### Backward Compatibility
 
-Nếu đổi message wording nhưng giữ code và parameters, API client có thể tiếp tục hoạt động. Nếu thay đổi ý nghĩa reason code, nên tạo code mới hoặc version contract.
+Changing message wording while keeping codes and parameters lets API clients continue working. If a reason code's meaning changes, create a new code or version the contract.
 
-### Deprecated reasons
+### Deprecated Reasons
 
-Reason cũ có thể được đánh dấu deprecated nhưng vẫn cần đọc được trong historical record. Không tái sử dụng code cũ cho ý nghĩa mới.
+Old reasons can be marked deprecated while remaining readable in historical records. Do not reuse old codes for new meanings.
 
-### Unknown reason code
+### Unknown Reason Codes
 
-Consumer cũ có thể nhận code mới. Cần fallback hiển thị an toàn như label chung hoặc message key, đồng thời giữ raw code để telemetry và support.
+Older consumers may receive new codes. Provide safe display fallbacks such as generic labels or message keys, while keeping the raw code for telemetry and support.
 
-## 31. Hiệu năng và chi phí thu thập explanation
+## 31. Performance and Cost of Collecting Explanations
 
-Ghi explanation chi tiết có thể tốn CPU, memory và storage, đặc biệt khi decision đánh giá hàng nghìn rule.
+Recording detailed explanations can consume CPU, memory, and storage, especially when decisions evaluate thousands of rules.
 
-### Trace level
+### Trace Levels
 
-Có thể cung cấp:
+Can provide:
 
-- Summary: outcome và primary reasons.
-- Rule: trạng thái từng rule.
-- Condition: từng predicate và operand result.
-- Full: mọi event, fact lineage, activation và action.
+- Summary: outcome and primary reasons.
+- Rule: status of each rule.
+- Condition: each predicate and operand result.
+- Full: all events, fact lineage, activations, and actions.
 
-### Lazy detail
+### Lazy Detail
 
-Engine có thể lưu trace compact hoặc reference đến event store, chỉ tải condition detail khi người có quyền yêu cầu. Tuy nhiên, nếu không ghi dữ liệu lúc execution, không thể luôn tái tạo chính xác sau này.
+The engine can store compact traces or references to an event store, loading condition details only when authorized users request them. However, if data is not captured at execution time, exact later reconstruction may not always be possible.
 
 ### Sampling
 
-Sampling có thể dùng cho telemetry hiệu năng, nhưng không phù hợp nếu mọi quyết định cần explanation hoặc audit. Cần phân biệt sampling observability với lưu explanation bắt buộc.
+Sampling can be used for performance telemetry, but is unsuitable when every decision requires explanation or audit. Separate observability sampling from mandatory explanation persistence.
 
 ### Aggregation
 
-Với rule chạy lặp trên nhiều record, có thể tổng hợp số lần match và reason counts thay vì lưu toàn bộ payload. Với từng quyết định cá nhân, cần giữ identity và evidence theo yêu cầu nghiệp vụ.
+For rules running repeatedly across many records, match counts and reason counts can be aggregated rather than storing full payloads. For individual decisions, preserve identity and evidence per business requirements.
 
-### Storage tiers
+### Storage Tiers
 
-Summary có thể lưu lâu hơn full trace; raw input có thể có retention ngắn hơn; audit metadata có thể được giữ theo policy. Cần bảo đảm trace reference không trỏ đến dữ liệu đã bị xóa mà API vẫn hứa có thể truy cập.
+Summaries may be retained longer than full traces; raw inputs may have shorter retention; audit metadata can follow policy. Ensure trace references do not point to purged data when APIs promise accessibility.
 
-## 32. Observability và correlation
+## 32. Observability and Correlation
 
-Explanation thường liên quan đến nhiều service hoặc execution bất đồng bộ. Cần ID để nối các sự kiện.
+Explanations often span multiple services or asynchronous executions. IDs are needed to connect events.
 
-Các identity hữu ích:
+Useful identifiers:
 
-- `executionId`: một lần chạy decision.
-- `decisionId` và `decisionVersion`: định danh chương trình.
-- `ruleId` và `ruleVersion`: định danh rule.
-- `traceId`: liên kết distributed trace.
-- `correlationId`: liên kết các hoạt động cùng nghiệp vụ.
-- `causationId`: xác định event/action gây ra bước hiện tại.
-- `factId`: định danh fact hoặc snapshot data.
-- `actionExecutionId`: định danh một lần thực thi action.
+- `executionId`: a single decision run.
+- `decisionId` and `decisionVersion`: program identifiers.
+- `ruleId` and `ruleVersion`: rule identifiers.
+- `traceId`: links distributed traces.
+- `correlationId`: links activities in the same business flow.
+- `causationId`: identifies the event/action that caused the current step.
+- `factId`: identifies facts or data snapshots.
+- `actionExecutionId`: identifies one action execution.
 
-### Structured logging
+### Structured Logging
 
-Log nên chứa identity và event code, không chỉ message tự do. Điều này giúp truy vấn execution, tổng hợp lỗi và liên kết với explanation record.
+Logs should include identifiers and event codes, not just free-form messages. This enables querying executions, aggregating errors, and linking to explanation records.
 
 ### Metrics
 
-Các metrics có thể gồm:
+Metrics may include:
 
-- Số execution theo outcome/reason.
-- Tỷ lệ rule match và không match.
-- Tần suất evaluation error.
-- Thời gian đánh giá theo decision/rule.
-- Số activation bị suppress.
-- Kích thước trace và storage cost.
-- Tỷ lệ execution có explanation đầy đủ.
-- Số request bị từ chối do authorization.
+- Execution counts by outcome/reason.
+- Rule match and non-match rates.
+- Evaluation error frequency.
+- Evaluation latency by decision/rule.
+- Suppressed activation counts.
+- Trace sizes and storage costs.
+- Rate of executions with complete explanations.
+- Requests denied due to authorization.
 
-### Không dùng metric label có cardinality vô hạn
+### Avoid Unbounded Cardinality Metric Labels
 
-Execution ID hoặc user ID không nên trở thành metric label nếu tạo cardinality rất lớn. Dùng trace/log cho identity chi tiết và metric label cho dimension có giới hạn.
+Execution IDs or user IDs should not become metric labels if they create huge cardinality. Use traces/logs for fine-grained IDs and metric labels for bounded dimensions.
 
-## 33. Kiểm thử explanation
+## 33. Testing Explanations
 
-Một decision đúng nhưng explanation sai vẫn có thể làm người dùng hiểu sai. Vì vậy, explanation cần được kiểm thử như một output có contract.
+A correct decision with a wrong explanation can still mislead users. Therefore, explanations must be tested as contracted outputs.
 
-### Rule trace test
+### Rule Trace Tests
 
-Với input cố định, xác nhận rule nào được đánh giá, match, fire, skip hoặc error.
+Given fixed inputs, verify which rules were evaluated, matched, fired, skipped, or errored.
 
-### Condition trace test
+### Condition Trace Tests
 
-Kiểm tra operand values, short-circuit, null/unknown và overall result.
+Verify operand values, short-circuiting, null/unknown, and overall results.
 
-### Conflict resolution test
+### Conflict Resolution Tests
 
-Tạo nhiều rule cùng match và xác nhận priority, hit policy, agenda order hoặc mutual exclusion được giải thích chính xác.
+Create inputs where multiple rules match and verify priority, hit policy, agenda order, or mutual exclusion are explained accurately.
 
-### Reason code test
+### Reason Code Tests
 
-Xác nhận outcome gắn đúng primary/contributing reasons, parameters đủ kiểu và code ổn định.
+Verify outcomes attach the right primary/contributing reasons, parameters are properly typed, and codes are stable.
 
-### Negative explanation test
+### Negative Explanation Tests
 
-Kiểm tra rule không match, rule bị skip, action bị cancel và rule match nhưng không đóng góp cuối cùng.
+Test non-matching rules, skipped rules, cancelled actions, and rules that matched without contributing to the final result.
 
-### Data lineage test
+### Data Lineage Tests
 
-Xác nhận fact derived có nguồn và phép biến đổi đúng, external data có timestamp/version.
+Verify derived facts show correct sources and transformations, and external data carries timestamps/versions.
 
-### Security test
+### Security Tests
 
-Xác nhận role khác nhau nhận detail khác nhau, secret được redacted và tenant isolation được giữ.
+Verify different roles receive appropriate detail levels, secrets are redacted, and tenant isolation is preserved.
 
-### Replay test
+### Replay Tests
 
-Chạy lại với cùng version/input snapshot và xác nhận outcome cùng explanation semantics, kể cả khi clock hoặc external dependency được mô phỏng.
+Re-run with the same version/input snapshot and verify outcome and explanation semantics, including when clocks or external dependencies are mocked.
 
-### Contract test
+### Contract Tests
 
-Kiểm tra JSON schema, reason code catalog, localization fallback và client xử lý unknown reason.
+Check JSON schemas, reason code catalogs, localization fallbacks, and client handling of unknown reasons.
 
-### Snapshot/golden test
+### Snapshot/Golden Tests
 
-Lưu explanation mẫu để phát hiện thay đổi ngoài ý muốn. Không nên so sánh câu chữ duy nhất nếu localization hoặc wording được phép thay đổi; cần so sánh structured reason và trace semantics.
+Save sample explanations to catch unintended changes. Do not compare exact prose if localization or wording may vary; compare structured reasons and trace semantics.
 
-## 34. Ví dụ Java: biểu diễn explanation có cấu trúc
+## 34. Java Example: Representing Structured Explanations
 
-Một implementation có thể dùng kiểu dữ liệu riêng cho outcome, reason và rule evaluation.
+An implementation can use dedicated data types for outcomes, reasons, and rule evaluations.
 
 ~~~java
 enum EvaluationStatus {
@@ -1356,9 +1356,9 @@ record DecisionExplanation(
 ) {}
 ~~~
 
-Đây là mô hình minh họa. Trong hệ thống thực tế, `Map<String, Object>` có thể được thay bằng typed value model hoặc JSON value schema để tránh mất kiểu và kiểm soát serialization tốt hơn.
+This is an illustrative model. In production systems, `Map<String, Object>` can be replaced by a typed value model or JSON value schema to preserve types and better control serialization.
 
-### Ghi evaluation trong lúc chạy
+### Recording Evaluations at Runtime
 
 ~~~java
 final class ExplanationCollector {
@@ -1383,13 +1383,13 @@ final class ExplanationCollector {
 }
 ~~~
 
-Collector nên thuộc execution context hoặc được truyền rõ ràng, tránh static mutable state dùng chung giữa nhiều decision execution. Với engine concurrent, mỗi execution cần collector hoặc event stream độc lập.
+The collector should belong to the execution context or be passed explicitly, avoiding shared static mutable state across concurrent executions. In concurrent engines, each execution needs an independent collector or event stream.
 
-### Tách execution khỏi presentation
+### Separating Execution from Presentation
 
-Engine ghi `HIGH_VALUE_ORDER` cùng parameter typed. Presentation service chọn message tiếng Việt hoặc tiếng Anh, format tiền tệ và áp dụng quyền redaction. Cách này giúp logic quyết định không phụ thuộc giao diện hoặc locale.
+The engine records `HIGH_VALUE_ORDER` along with typed parameters. A presentation service selects Vietnamese or English messages, formats currencies, and applies redaction rules. This keeps decision logic independent of UI or locale.
 
-## 35. Ví dụ explanation hoàn chỉnh
+## 35. Complete Explanation Example
 
 Input:
 
@@ -1427,7 +1427,7 @@ decision OrderApproval(order) {
 }
 ~~~
 
-Một execution trace minh họa:
+An illustrative execution trace:
 
 ~~~text
 Decision: OrderApproval@12
@@ -1459,98 +1459,98 @@ Primary reason: HIGH_VALUE_ORDER
 User-facing explanation:
 
 ~~~text
-Đơn hàng ORD-1042 cần quản lý phê duyệt vì tổng giá trị 1.500 USD vượt ngưỡng tự động 1.000 USD.
-Hồ sơ khách hàng thuộc nhóm tin cậy, nhưng theo chính sách hiện tại, rule xử lý đơn giá trị cao có mức ưu tiên cao hơn.
+Order ORD-1042 requires manager approval because the total of 1,500 USD exceeds the 1,000 USD automatic limit.
+The customer is in the trusted tier, but under current policy, the high-value order rule has higher priority.
 ~~~
 
-Ví dụ này minh họa vì sao explanation phải thể hiện cả rule match và conflict resolution. Nếu chỉ hiển thị “khách hàng tin cậy” hoặc “đơn hàng giá trị cao”, người đọc có thể không hiểu vì sao kết quả cuối là review thay vì approve.
+This example illustrates why explanations must show both rule matching and conflict resolution. Showing only "trusted customer" or "high-value order" would leave readers wondering why the final outcome was review instead of approval.
 
-## 36. Những lỗi thiết kế thường gặp
+## 36. Common Design Mistakes
 
-**Chỉ lưu outcome cuối.** Không thể biết rule nào hoặc dữ liệu nào dẫn đến kết quả; cần lưu structured reason và trace phù hợp.
+**Storing only the final outcome.** Impossible to know which rules or data led to the outcome; store structured reasons and appropriate traces.
 
-**Coi mọi rule match là rule đã firing.** Match, activation, execute và contribute là các trạng thái khác nhau.
+**Treating every matched rule as fired.** Match, activation, execution, and contribution are distinct states.
 
-**Coi rule không match là rule chưa được đánh giá.** Short-circuit, scope, disabled và evaluation error cần trạng thái riêng.
+**Treating non-matching rules as unevaluated.** Short-circuiting, scope, disabled state, and evaluation errors need separate statuses.
 
-**Chạy lại expression để tạo explanation.** Expression có thể phụ thuộc thời gian, random, external service hoặc side effect; explanation nên lấy từ execution gốc.
+**Re-running expressions to generate explanations.** Expressions may depend on time, randomness, external services, or side effects; explanations should come from the original execution.
 
-**Chỉ lưu câu chữ tự do.** Message khó thống kê, dịch và giữ tương thích; cần reason code cùng parameters có kiểu.
+**Storing only free-form prose.** Messages are hard to aggregate, translate, and keep compatible; use reason codes with typed parameters.
 
-**Không ghi conflict resolution.** Khi nhiều rule cùng match, danh sách match không giải thích được vì sao một rule thắng.
+**Not recording conflict resolution.** When multiple rules match together, a match list cannot explain why one rule won.
 
-**Biến missing data thành false.** Điều này làm sai semantics và có thể tạo quyết định bất lợi không có cơ sở.
+**Turning missing data into false.** This corrupts semantics and can create unfounded adverse decisions.
 
-**Không ghi version của decision.** Policy thay đổi khiến explanation lịch sử không thể tái lập hoặc xác minh.
+**Not recording decision versions.** Policy changes make historical explanations impossible to reproduce or verify.
 
-**Đưa toàn bộ input vào explanation.** Có thể lộ dữ liệu nhạy cảm và làm người đọc khó tìm lý do thực sự.
+**Dumping entire inputs into explanations.** Leaks sensitive data and makes real reasons harder to find.
 
-**Tiết lộ quá nhiều policy detail.** Explanation cho người dùng cuối có thể vô tình lộ ngưỡng hoặc logic chống gian lận. Cần audience-based access.
+**Exposing too many policy details.** End-user explanations can inadvertently leak thresholds or anti-fraud logic. Audience-based access is required.
 
-**Dùng reason code làm rule ID.** Implementation thay đổi sẽ phá contract hiển thị và báo cáo.
+**Using reason codes as rule IDs.** Implementation changes will break display and reporting contracts.
 
-**Không phân biệt action failure với decision outcome.** Rule có thể match nhưng action thất bại; không nên báo decision thành công.
+**Conflating action failures with decision outcomes.** A rule may match while its action fails; do not report the decision as successful.
 
-**Không giữ provenance của derived fact.** Không thể truy ngược dữ liệu hoặc rule tạo ra fact được sử dụng.
+**Not retaining provenance of derived facts.** Cannot trace back data or rules that created used facts.
 
-**Không kiểm thử explanation.** Outcome có thể đúng nhưng message hoặc reason sai, gây hiểu lầm và rủi ro vận hành.
+**Not testing explanations.** Outcomes can be right while messages or reasons are wrong, causing misunderstandings and operational risk.
 
-## 37. Quy trình thiết kế giải thích kết quả cho DSL luật và quyết định
+## 37. Workflow for Designing Result Explanations in a Rule and Decision DSL
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may include:
 
-1. **Xác định audience:** người dùng cuối, chuyên gia nghiệp vụ, developer, operator và auditor.
-2. **Định nghĩa outcome contract:** outcome code, status và semantics của default/manual review/error.
-3. **Mô hình hóa rule lifecycle:** evaluated, skipped, matched, activated, fired, suppressed và cancelled.
-4. **Định nghĩa condition trace:** operand result, short-circuit, unknown/null và evaluation error.
-5. **Theo dõi facts:** input, external data, derived facts, source, version và timestamp.
-6. **Ghi conflict resolution:** priority, agenda, hit policy, group và aggregation.
-7. **Thiết kế reason taxonomy:** primary/contributing reason, category, code và typed parameters.
-8. **Tách message khỏi logic:** localization, formatting và audience projection.
-9. **Thiết kế execution events:** sequence, parent/cause, trace ID và source location.
-10. **Xác định API:** summary, detailed trace, pagination, versioning và authorization.
-11. **Thiết kế security:** redaction, data minimization, policy confidentiality và retention.
-12. **Bảo đảm replay:** pin decision/engine version, input snapshot, external data và clock.
-13. **Kiểm thử:** positive/negative rules, conflict, missing data, reason contract, security và replay.
-14. **Đo lường:** trace cost, explanation coverage, latency, storage và lỗi hiển thị.
+1. **Identify audiences:** end users, domain experts, developers, operators, and auditors.
+2. **Define outcome contract:** outcome codes, statuses, and semantics for defaults, manual review, and errors.
+3. **Model rule lifecycle:** evaluated, skipped, matched, activated, fired, suppressed, and cancelled.
+4. **Define condition traces:** operand results, short-circuiting, unknown/null, and evaluation errors.
+5. **Track facts:** inputs, external data, derived facts, sources, versions, and timestamps.
+6. **Record conflict resolution:** priority, agenda, hit policy, groups, and aggregations.
+7. **Design reason taxonomy:** primary/contributing reasons, categories, codes, and typed parameters.
+8. **Separate messages from logic:** localization, formatting, and audience projections.
+9. **Design execution events:** sequence, parent/cause, trace ID, and source location.
+10. **Define APIs:** summary, detailed trace, pagination, versioning, and authorization.
+11. **Design security:** redaction, data minimization, policy confidentiality, and retention.
+12. **Ensure replay:** pin decision/engine versions, input snapshots, external data, and clocks.
+13. **Test:** positive/negative rules, conflicts, missing data, reason contracts, security, and replay.
+14. **Measure:** trace cost, explanation coverage, latency, storage, and display errors.
 
-## 38. Checklist cho một decision explanation
+## 38. Checklist for a Decision Explanation
 
-Trước khi phát hành explanation cho một quyết định, cần xác nhận:
+Before releasing explanations for a decision, verify:
 
-- Outcome code và label có rõ ràng không?
-- Decision/rule/engine version có được ghi lại không?
-- Rule nào được đánh giá, match, skip hoặc lỗi?
-- Có phân biệt match, activation, firing và contribution không?
-- Condition trace có thể giải thích operand và short-circuit không?
-- Missing, null và unknown có giữ đúng semantics không?
-- Facts có source, timestamp và provenance cần thiết không?
-- Conflict resolution và hit policy có được ghi lại không?
-- Primary và contributing reasons có đúng không?
-- Reason code có ổn định và parameters có kiểu không?
-- Message có phù hợp audience và locale không?
-- Action status có phân biệt success, failure, retry và cancellation không?
-- Dữ liệu nhạy cảm đã được redacted theo quyền chưa?
-- Trace có liên kết execution/correlation ID không?
-- Có thể tái lập hoặc xác minh kết quả lịch sử không?
-- Explanation có phân biệt business rejection với technical failure không?
-- Có kiểm thử cho rule không match và rule bị suppress không?
+- Are outcome codes and labels clear?
+- Are decision/rule/engine versions recorded?
+- Which rules were evaluated, matched, skipped, or errored?
+- Are match, activation, firing, and contribution distinguished?
+- Can condition traces explain operands and short-circuiting?
+- Do missing, null, and unknown preserve proper semantics?
+- Do facts have required sources, timestamps, and provenance?
+- Are conflict resolution and hit policies recorded?
+- Are primary and contributing reasons accurate?
+- Are reason codes stable and parameters typed?
+- Are messages suited to audience and locale?
+- Do action statuses distinguish success, failure, retry, and cancellation?
+- Is sensitive data redacted according to permissions?
+- Do traces link execution/correlation IDs?
+- Can historical outcomes be reproduced or verified?
+- Does the explanation distinguish business rejection from technical failure?
+- Are there tests for non-matching rules and suppressed rules?
 
-## 39. Kết quả cần có sau khi thiết kế giải thích kết quả
+## 39. Deliverables After Designing Result Explanation
 
-Một cơ chế explanation hoàn chỉnh cho DSL luật và quyết định thường cung cấp:
+A complete explanation mechanism for a rule and decision DSL typically provides:
 
-- **Outcome contract:** kết quả machine-readable, status và semantics của decision.
-- **Rule evaluation model:** trạng thái evaluated, skipped, matched, activated, fired, suppressed và error.
-- **Condition trace:** cây biểu thức, operand values, short-circuit và unknown handling.
-- **Fact provenance:** nguồn dữ liệu, derived fact, version, timestamp và freshness.
-- **Conflict resolution record:** priority, agenda, hit policy, rule group và aggregation.
-- **Reason taxonomy:** reason code, category, primary/contributing role và typed parameters.
-- **Presentation layer:** message templates, localization, formatting và audience-specific projection.
-- **Execution trace:** event sequence, causality, action status, source location và correlation.
-- **API contract:** summary, detailed trace, versioning, pagination và authorization.
-- **Security policy:** data minimization, redaction, policy confidentiality, tenant isolation và retention.
-- **Replay evidence:** decision version, engine version, input snapshot, external data và clock context.
-- **Test/observability strategy:** trace correctness, reason contract, privacy, replay, coverage, latency và storage cost.
+- **Outcome contract:** machine-readable results, statuses, and decision semantics.
+- **Rule evaluation model:** evaluated, skipped, matched, activated, fired, suppressed, and error statuses.
+- **Condition trace:** expression trees, operand values, short-circuiting, and unknown handling.
+- **Fact provenance:** data sources, derived facts, versions, timestamps, and freshness.
+- **Conflict resolution record:** priority, agenda, hit policy, rule groups, and aggregation.
+- **Reason taxonomy:** reason codes, categories, primary/contributing roles, and typed parameters.
+- **Presentation layer:** message templates, localization, formatting, and audience-specific projections.
+- **Execution trace:** event sequence, causality, action status, source locations, and correlation.
+- **API contract:** summary, detailed trace, versioning, pagination, and authorization.
+- **Security policy:** data minimization, redaction, policy confidentiality, tenant isolation, and retention.
+- **Replay evidence:** decision version, engine version, input snapshot, external data, and clock context.
+- **Test/observability strategy:** trace correctness, reason contracts, privacy, replay, coverage, latency, and storage costs.
 
-Giải thích kết quả giúp biến output của rule engine thành một quyết định có thể hiểu, kiểm tra và truy vết. Để explanation đáng tin cậy, engine cần ghi nhận quá trình đánh giá ngay trong execution: dữ liệu được dùng, condition result, rule activation, conflict resolution, action status và reason code. Các trạng thái match, skip, fire và contribute phải được phân biệt; dữ liệu thiếu phải giữ đúng semantics; decision version và input provenance cần được pin để giải thích lịch sử. Presentation layer có thể tạo nhiều cách diễn đạt cho từng audience nhưng phải dựa trên cùng structured explanation. Khi kết hợp reason taxonomy ổn định, trace có quan hệ nhân quả, kiểm soát quyền truy cập và kiểm thử độc lập, DSL luật và quyết định có thể cung cấp kết quả minh bạch hơn mà vẫn bảo vệ dữ liệu và logic chính sách cần được giữ kín.
+Result explanation turns rule engine outputs into understandable, inspectable, and traceable decisions. For explanations to be trustworthy, the engine must capture evaluation processes during execution: data used, condition results, rule activations, conflict resolution, action statuses, and reason codes. Match, skip, fire, and contribute states must be distinguished; missing data must preserve semantics; decision versions and input provenance must be pinned for historical explanation. The presentation layer can generate tailored renderings for each audience, provided all draw from the same structured explanation. Combining a stable reason taxonomy, causal traces, access controls, and independent testing enables rule and decision DSLs to deliver transparent results while protecting sensitive data and confidential policy logic.

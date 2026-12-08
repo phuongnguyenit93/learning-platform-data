@@ -1,35 +1,35 @@
-# ChannelInboundHandler và ChannelOutboundHandler
+# ChannelInboundHandler and ChannelOutboundHandler
 
-> **Chương:** Pipeline  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server bất đồng bộ với Netty, vận dụng EventLoop, Channel, pipeline handler, codec và các transport TCP/UDP; quản lý ByteBuf, reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** Pipeline  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous clients/servers with Netty using EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; managing ByteBuf, reference counting, backpressure, TLS, testing with EmbeddedChannel, and avoiding blocking the EventLoop.
 
-Trong Netty, `ChannelPipeline` là chuỗi xử lý gắn với một `Channel`. Những dữ liệu đọc từ socket đi **vào** pipeline; những thao tác gửi dữ liệu hoặc điều khiển socket đi **ra** pipeline. Hai giao diện cốt lõi đại diện cho hai hướng đó là **`ChannelInboundHandler`** và **`ChannelOutboundHandler`**.
+In Netty, `ChannelPipeline` is the processing chain attached to a `Channel`. Data read from the socket flows **into** the pipeline; operations that send data or control the socket flow **out** of the pipeline. The two core interfaces representing these two directions are **`ChannelInboundHandler`** and **`ChannelOutboundHandler`**.
 
-Phân biệt đúng chúng không chỉ giúp chọn chỗ đặt decoder hoặc encoder. Nó còn quyết định **handler nào được gọi, lúc nào cần chuyển tiếp sự kiện, ai sở hữu `ByteBuf`, write và flush khác nhau thế nào**, vì sao một số callback làm nghẽn EventLoop và cách kiểm thử những tình huống này mà không mở kết nối mạng.
+Properly distinguishing them does more than tell you where to place a decoder or encoder. It also determines **which handler gets invoked, when an event needs forwarding, who owns a `ByteBuf`, how write and flush differ**, why certain callbacks stall the EventLoop, and how to test these scenarios without opening network connections.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác nhau giữa sự kiện **inbound** và thao tác **outbound**, cùng hướng đi của chúng trong `ChannelPipeline`.
-2. Nhận biết callback chính của `ChannelInboundHandler`: `channelRegistered`, `channelActive`, `channelRead`, `channelReadComplete`, `channelWritabilityChanged`, `userEventTriggered` và `channelInactive`.
-3. Nhận biết các thao tác của `ChannelOutboundHandler`: `bind`, `connect`, `disconnect`, `close`, `deregister`, `read`, `write` và `flush`.
-4. Phân biệt `ChannelInboundHandlerAdapter`, `ChannelOutboundHandlerAdapter`, `ChannelDuplexHandler` và `SimpleChannelInboundHandler<I>`.
-5. Dùng `ChannelHandlerContext` để forward đúng sự kiện, hiểu khác biệt giữa `ctx.writeAndFlush(...)` và `channel.writeAndFlush(...)`.
-6. Chuyển quyền sở hữu `ByteBuf` an toàn, xử lý `ChannelPromise`, write bất đồng bộ và backpressure.
-7. Xây dựng pipeline có framing, decoder, encoder, business handler và kiểm thử bằng `EmbeddedChannel`.
+1. Explain the difference between **inbound** events and **outbound** operations, along with their traversal directions in `ChannelPipeline`.
+2. Identify the main callbacks of `ChannelInboundHandler`: `channelRegistered`, `channelActive`, `channelRead`, `channelReadComplete`, `channelWritabilityChanged`, `userEventTriggered`, and `channelInactive`.
+3. Identify the operations of `ChannelOutboundHandler`: `bind`, `connect`, `disconnect`, `close`, `deregister`, `read`, `write`, and `flush`.
+4. Distinguish `ChannelInboundHandlerAdapter`, `ChannelOutboundHandlerAdapter`, `ChannelDuplexHandler`, and `SimpleChannelInboundHandler<I>`.
+5. Use `ChannelHandlerContext` to forward events properly, and understand the difference between `ctx.writeAndFlush(...)` and `channel.writeAndFlush(...)`.
+6. Safely transfer `ByteBuf` ownership, handle `ChannelPromise`, asynchronous writes, and backpressure.
+7. Build a pipeline with framing, decoders, encoders, and business handlers, and test it with `EmbeddedChannel`.
 
-## 2. Hai hướng đi trong một pipeline
+## 2. Two Directions in One Pipeline
 
-Giả sử các handler được thêm theo thứ tự:
+Suppose handlers are added in the following order:
 
 ~~~text
 HEAD -> [FrameDecoder] -> [StringDecoder] -> [StringEncoder]
      -> [OutboundDecorator] -> [BusinessHandler] -> TAIL
 ~~~
 
-- **Inbound:** dữ liệu do transport đọc từ socket đi từ **HEAD sang TAIL**; Netty tìm các context có khả năng xử lý inbound. Trong ví dụ, `FrameDecoder` xử lý khung, `StringDecoder` đổi byte thành chuỗi, `BusinessHandler` nhận chuỗi; `StringEncoder` và `OutboundDecorator` không xử lý inbound chỉ vì chúng đứng giữa.
-- **Outbound:** thao tác được khởi phát từ một vị trí pipeline đi từ **TAIL ngược về HEAD**. Nếu gọi `ctx.writeAndFlush(String)` trong `BusinessHandler`, Netty đi ngược qua `OutboundDecorator` rồi `StringEncoder` trước khi gửi dữ liệu xuống socket.
+- **Inbound:** data read by the transport from the socket travels from **HEAD to TAIL**; Netty finds contexts capable of handling inbound. In the example, `FrameDecoder` handles framing, `StringDecoder` converts bytes to strings, and `BusinessHandler` receives strings; `StringEncoder` and `OutboundDecorator` do not handle inbound merely because they sit in between.
+- **Outbound:** an operation initiated from a pipeline position travels from **TAIL back toward HEAD**. If `ctx.writeAndFlush(String)` is called in `BusinessHandler`, Netty traverses backward through `OutboundDecorator` and then `StringEncoder` before sending data to the socket.
 
 ~~~mermaid
 flowchart TB
@@ -43,45 +43,45 @@ flowchart TB
     FRAME -->|Frame ByteBuf| DECODE
     DECODE -->|String| BUSINESS
     BUSINESS -->|ctx.writeAndFlush String| DECORATE
-    DECORATE -->|String biến đổi| ENCODE
+    DECORATE -->|Transformed String| ENCODE
     ENCODE -->|ByteBuf outbound| SOCKET
 ~~~
 
-**Không phải mọi event đi qua mọi handler.** Pipeline có thể chứa handler chỉ inbound, chỉ outbound hoặc **duplex** (cả hai); Netty chọn những context phù hợp với loại thao tác đang được lan truyền.
+**Not every event passes through every handler.** A pipeline can contain inbound-only, outbound-only, or **duplex** (both) handlers; Netty selects contexts matching the type of operation being propagated.
 
-### Inbound và outbound không đồng nghĩa đọc hay ghi đồng bộ
+### Inbound and Outbound Do Not Mean Synchronous Read or Write
 
-| Hướng | Ví dụ | Ý nghĩa |
+| Direction | Example | Meaning |
 | --- | --- | --- |
-| Inbound | `channelRead(ctx, msg)` | Có message từ transport hoặc handler trước đẩy tới; callback đang chạy trong pipeline. |
-| Inbound | `channelActive(ctx)` | Channel được báo hoạt động; không đồng nghĩa TLS handshake đã hoàn tất. |
-| Inbound | `channelWritabilityChanged(ctx)` | Netty báo sự thay đổi khả năng ghi, dù sự kiện này liên quan dữ liệu outbound. |
-| Outbound | `write(ctx, msg, promise)` | Yêu cầu ghi message; có thể chưa flush hoặc chưa chuyển ngay xuống kernel. |
-| Outbound | `flush(ctx)` | Yêu cầu đẩy các write đã tích lũy qua các outbound handler xuống transport. |
-| Outbound | `connect(ctx, address, local, promise)` | Yêu cầu thiết lập kết nối; **kết quả** được thông báo qua future. |
-| Outbound | `read(ctx)` | Yêu cầu thực hiện một lượt đọc qua pipeline; tuy tên là “read”, đây là một **outbound operation**. |
+| Inbound | `channelRead(ctx, msg)` | A message arrived from the transport or a previous handler; the callback is executing in the pipeline. |
+| Inbound | `channelActive(ctx)` | The Channel is reported active; does not mean the TLS handshake has finished. |
+| Inbound | `channelWritabilityChanged(ctx)` | Netty notifies a change in writability, even though this event relates to outbound data. |
+| Outbound | `write(ctx, msg, promise)` | Requests writing a message; may not yet be flushed or pushed down to the kernel. |
+| Outbound | `flush(ctx)` | Requests pushing accumulated writes through outbound handlers down to the transport. |
+| Outbound | `connect(ctx, address, local, promise)` | Requests establishing a connection; the **result** is notified via a future. |
+| Outbound | `read(ctx)` | Requests performing a read through the pipeline; despite the name “read”, this is an **outbound operation**. |
 
-Điểm dễ nhầm là `channelRead` là **inbound event**, trong khi `ctx.read()` khởi tạo **outbound operation** yêu cầu transport đọc tiếp. Cũng như vậy, `channelWritabilityChanged` là **inbound notification**, còn `write` là outbound operation.
+A common point of confusion is that `channelRead` is an **inbound event**, whereas `ctx.read()` initiates an **outbound operation** asking the transport to read more. Likewise, `channelWritabilityChanged` is an **inbound notification**, whereas `write` is an outbound operation.
 
-## 3. ChannelInboundHandler: phản ứng với điều gì?
+## 3. ChannelInboundHandler: What Does It React To?
 
-`ChannelInboundHandler` mở rộng `ChannelHandler` để xử lý các sự kiện được Netty gửi từ nguồn I/O hoặc các handler trước.
+`ChannelInboundHandler` extends `ChannelHandler` to handle events delivered by Netty from I/O sources or prior handlers.
 
-| Callback | Khi nào xuất hiện / mục đích | Lưu ý khi override |
+| Callback | When it appears / purpose | Notes when overriding |
 | --- | --- | --- |
-| `channelRegistered(ctx)` | Channel được đăng ký vào EventLoop. | Không suy rằng socket đã connect; thường forward. |
-| `channelUnregistered(ctx)` | Channel không còn đăng ký với EventLoop. | Không đồng nghĩa mọi kết nối đã đóng hoặc group đã shutdown. |
-| `channelActive(ctx)` | Channel chuyển sang active theo transport. | Thường bắt đầu công việc cần kết nối; với TLS phải đợi handshake nếu cần bảo mật. |
-| `channelInactive(ctx)` | Channel chuyển sang inactive. | Cleanup state gắn với kết nối, xử lý task/cancel có kiểm soát. |
-| `channelRead(ctx, msg)` | Nhận một message inbound. | **Phải quyết định forward, tiêu thụ hay giải phóng message.** |
-| `channelReadComplete(ctx)` | Netty kết thúc một đợt đọc. | **Không có nghĩa** kết thúc một message TCP nghiệp vụ. |
-| `channelWritabilityChanged(ctx)` | `Channel.isWritable()` thay đổi. | Dùng theo dõi backpressure; mặc định nên forward. |
-| `userEventTriggered(ctx, evt)` | Nhận sự kiện tùy chỉnh, chẳng hạn `IdleStateEvent` hoặc sự kiện TLS. | Quyết định xử lý tại chỗ hay forward. |
-| `exceptionCaught(ctx, cause)` | Thông báo lỗi được lan truyền trong pipeline; callback này thuộc hợp đồng `ChannelHandler` dùng chung. | Xử lý lỗi có chủ đích; không nuốt và bỏ mặc tài nguyên. |
+| `channelRegistered(ctx)` | Channel is registered to an EventLoop. | Do not assume the socket is connected; usually forward. |
+| `channelUnregistered(ctx)` | Channel is no longer registered to an EventLoop. | Does not mean all connections closed or the group shut down. |
+| `channelActive(ctx)` | Channel becomes active per transport. | Usually starts connection work; with TLS, wait for handshake if security is required. |
+| `channelInactive(ctx)` | Channel becomes inactive. | Clean up per-connection state; cancel/handle tasks in a controlled manner. |
+| `channelRead(ctx, msg)` | Receives an inbound message. | **Must decide whether to forward, consume, or release the message.** |
+| `channelReadComplete(ctx)` | Netty finishes a read batch. | **Does not mean** the end of a business TCP message. |
+| `channelWritabilityChanged(ctx)` | `Channel.isWritable()` changes. | Used to track backpressure; should forward by default. |
+| `userEventTriggered(ctx, evt)` | Receives custom events, such as `IdleStateEvent` or TLS events. | Decide whether to handle locally or forward. |
+| `exceptionCaught(ctx, cause)` | Error notification propagated in the pipeline; belongs to the shared `ChannelHandler` contract. | Handle errors intentionally; do not swallow and abandon resources. |
 
-Tên các callback có chữ "channel" nhưng không có nghĩa cần viết toàn bộ logic vận hành bên trong callback. **Handler nên xử lý ngắn**, không gọi API blocking, vì nó thường chạy trên một EventLoop đang phục vụ nhiều Channel.
+Although callback names contain the word "channel", that does not mean you should put all operational logic inside the callback. **Handlers should stay short** and avoid blocking API calls, because they typically run on an EventLoop serving multiple Channels.
 
-### Ví dụ inbound handler chỉ quan sát, không tiêu thụ
+### Example Inbound Handler That Only Observes Without Consuming
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -101,7 +101,7 @@ final class InboundLoggingHandler extends ChannelInboundHandlerAdapter {
             ByteBuf bytes = (ByteBuf) msg;
             System.out.println("Inbound bytes: " + bytes.readableBytes());
         }
-        ctx.fireChannelRead(msg); // Chuyển quyền xử lý về phía tail.
+        ctx.fireChannelRead(msg); // Transfer processing ownership toward tail.
     }
 
     @Override
@@ -116,26 +116,26 @@ final class InboundLoggingHandler extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-Trong ví dụ này, handler **không gọi `release()`** vì đã chuyển message cho context kế tiếp. Callback của adapter thường đã forward theo mặc định; khi override, có thể gọi `super.channelRead(ctx, msg)` **hoặc** `ctx.fireChannelRead(msg)`, **không gọi cả hai** nếu không muốn phát lại cùng một message hai lần.
+In this example, the handler **does not call `release()`** because it forwarded the message to the next context. Adapter callbacks generally forward by default; when overriding, you may call `super.channelRead(ctx, msg)` **or** `ctx.fireChannelRead(msg)`, **not both**, unless you intend to emit the same message twice.
 
-## 4. ChannelOutboundHandler: can thiệp vào thao tác gửi
+## 4. ChannelOutboundHandler: Intercepting Send Operations
 
-`ChannelOutboundHandler` không nhận message từ socket theo đường inbound. Nó chặn các lệnh outbound để mã hóa, điều chỉnh, ghi metric, từ chối hay chuyển tiếp.
+`ChannelOutboundHandler` does not receive messages from the socket along the inbound path. It intercepts outbound commands to encode, modify, record metrics, reject, or forward them.
 
-| Phương thức | Vai trò | Nguyên tắc |
+| Method | Role | Principle |
 | --- | --- | --- |
-| `bind(ctx, localAddress, promise)` | Yêu cầu bind địa chỉ local. | Forward `ctx.bind(localAddress, promise)` nếu không chủ động xử lý. |
-| `connect(ctx, remote, local, promise)` | Yêu cầu TCP connect. | Forward đủ tham số/promise; kết nối có thể thất bại bất đồng bộ. |
-| `disconnect(ctx, promise)` | Yêu cầu disconnect Channel hỗ trợ thao tác đó. | Semantics khác nhau theo transport. |
-| `close(ctx, promise)` | Yêu cầu đóng Channel. | Không chặn event loop để đợi hoàn tất. |
-| `deregister(ctx, promise)` | Yêu cầu hủy đăng ký EventLoop. | Khác `close()` và khác inbound `channelUnregistered`. |
-| `read(ctx)` | Yêu cầu transport đọc; hữu ích với manual-read mode. | Forward khi handler không có lý do kiểm soát đọc. |
-| `write(ctx, msg, promise)` | Nhận message outbound, có thể biến đổi hoặc chặn. | **Không làm mất message hay để promise treo.** |
-| `flush(ctx)` | Đẩy các write đã được xếp qua các handler. | Quên forward có thể khiến dữ liệu không ra socket. |
+| `bind(ctx, localAddress, promise)` | Requests binding a local address. | Forward `ctx.bind(localAddress, promise)` if not handling directly. |
+| `connect(ctx, remote, local, promise)` | Requests TCP connect. | Forward all parameters/promise; connection can fail asynchronously. |
+| `disconnect(ctx, promise)` | Requests disconnecting a Channel that supports it. | Semantics vary by transport. |
+| `close(ctx, promise)` | Requests closing the Channel. | Do not block the event loop waiting for completion. |
+| `deregister(ctx, promise)` | Requests deregistering from EventLoop. | Different from `close()` and inbound `channelUnregistered`. |
+| `read(ctx)` | Requests transport to read; useful in manual-read mode. | Forward when the handler has no reason to control reads. |
+| `write(ctx, msg, promise)` | Receives outbound message; can transform or block it. | **Do not lose the message or leave the promise hanging.** |
+| `flush(ctx)` | Pushes queued writes through handlers. | Forgetting to forward can prevent data from reaching the socket. |
 
-`ChannelOutboundHandlerAdapter` đã cung cấp cách triển khai forwarding mặc định. Bạn thường chỉ override `write`, `flush` hoặc `connect` đúng mục đích, thay vì triển khai mọi callback từ đầu.
+`ChannelOutboundHandlerAdapter` already provides default forwarding implementations. You usually only override `write`, `flush`, or `connect` as needed, rather than implementing every callback from scratch.
 
-### Ví dụ outbound handler quan sát write/flush
+### Example Outbound Handler Observing Write/Flush
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -147,7 +147,7 @@ final class OutboundMetricsHandler extends ChannelOutboundHandlerAdapter {
     public void write(
             ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
         System.out.println("Write: " + msg.getClass().getSimpleName());
-        ctx.write(msg, promise); // Giữ nguyên message và promise.
+        ctx.write(msg, promise); // Preserve both message and promise.
     }
 
     @Override
@@ -158,54 +158,54 @@ final class OutboundMetricsHandler extends ChannelOutboundHandlerAdapter {
 }
 ~~~
 
-Nếu override `write(...)` rồi chỉ ghi log mà **quên `ctx.write(msg, promise)`**, request ghi bị mắc tại handler. Với message có reference count, điều đó có thể gây leak; với promise, caller có thể chờ mãi. Nếu từ chối ghi một cách có chủ ý, phải **release message nếu còn sở hữu** và **hoàn tất promise thất bại**.
+If you override `write(...)`, only log, and **forget `ctx.write(msg, promise)`**, the write request stalls at that handler. For reference-counted messages, this can cause a leak; for promises, callers can wait indefinitely. If intentionally rejecting a write, you must **release the message if still owned** and **fail the promise**.
 
-## 5. Adapter, SimpleChannelInboundHandler và ChannelDuplexHandler
+## 5. Adapters, SimpleChannelInboundHandler, and ChannelDuplexHandler
 
-| Loại handler | Sử dụng khi | Quy tắc đáng chú ý |
+| Handler type | When to use | Notable rule |
 | --- | --- | --- |
-| `ChannelInboundHandlerAdapter` | Cần quan sát/xử lý inbound callbacks và tự kiểm soát message. | `channelRead` mặc định forward; override phải chọn forward hoặc release. |
-| `ChannelOutboundHandlerAdapter` | Cần chặn outbound `write/flush/connect/close`. | Mặc định forward; override phải duy trì `promise` và ownership. |
-| `SimpleChannelInboundHandler<I>` | Cần **tiêu thụ** message thuộc một kiểu, ví dụ `String` hoặc `ByteBuf`. | Mặc định **auto-release** message được chấp nhận sau `channelRead0`. |
-| `ChannelDuplexHandler` | Cùng handler cần quan sát hoặc điều phối inbound **và** outbound. | Vẫn phải forward đúng hướng và quản lý state đúng phạm vi. |
-| `ByteToMessageDecoder`, `MessageToByteEncoder`, `MessageToMessageCodec` | Chuyển đổi giao thức và framing. | Là các handler chuyên dụng; đọc hợp đồng buffer ownership trước khi tự release. |
+| `ChannelInboundHandlerAdapter` | Need to observe/process inbound callbacks and manage message ownership manually. | `channelRead` forwards by default; overrides must choose forward or release. |
+| `ChannelOutboundHandlerAdapter` | Need to intercept outbound `write/flush/connect/close`. | Forwards by default; overrides must preserve `promise` and ownership. |
+| `SimpleChannelInboundHandler<I>` | Need to **consume** messages of a specific type, e.g., `String` or `ByteBuf`. | By default **auto-releases** accepted messages after `channelRead0`. |
+| `ChannelDuplexHandler` | Same handler needs to observe or coordinate both inbound **and** outbound. | Must still forward in the right direction and scope state properly. |
+| `ByteToMessageDecoder`, `MessageToByteEncoder`, `MessageToMessageCodec` | Protocol conversion and framing. | Specialized handlers; read buffer ownership contracts before manually releasing. |
 
-Ví dụ một duplex handler đo lưu lượng hai chiều có thể override `channelRead` và `write` trong cùng class. Nhưng **duplex không bắt buộc**: tách logging, framing, TLS, authentication và business logic thành handler riêng thường dễ kiểm thử, thay đổi thứ tự và tái sử dụng hơn.
+For example, a duplex handler measuring bidirectional traffic can override `channelRead` and `write` in the same class. However, **duplex is not mandatory**: separating logging, framing, TLS, authentication, and business logic into separate handlers is often easier to test, reorder, and reuse.
 
-### Handler là hành vi, context là vị trí
+### Handler Is Behavior, Context Is Position
 
-Một instance `ChannelHandler` là mã xử lý; `ChannelHandlerContext` (`ctx`) biểu thị **một vị trí cụ thể** của instance đó trong pipeline một Channel. Dù cùng object handler được chia sẻ giữa nhiều Channel khi thật sự `@Sharable`, mỗi vị trí vẫn có context riêng. Vì thế, `ctx.write(...)` bắt đầu outbound traversal từ context hiện tại, không từ toàn pipeline.
+A `ChannelHandler` instance is the processing code; `ChannelHandlerContext` (`ctx`) represents **a specific position** of that instance in one Channel's pipeline. Even when the same handler object is shared across multiple Channels when genuinely `@Sharable`, each position still has its own context. Thus, `ctx.write(...)` starts outbound traversal from the current context, not from the whole pipeline.
 
-## 6. Đường truyền sự kiện và khác biệt ctx/channel
+## 6. Event Propagation Paths and the Difference Between ctx and channel
 
-Xét pipeline có các context theo thứ tự:
+Consider a pipeline with contexts in order:
 
 ~~~text
 HEAD -> A: inbound -> B: outbound -> C: inbound
      -> D: outbound -> E: inbound -> TAIL
 ~~~
 
-**Inbound từ socket** sẽ đi qua `A → C → E`. **Outbound bắt đầu từ Channel/pipeline (tail)** sẽ đi qua `D → B`.
+**Inbound from the socket** traverses `A → C → E`. **Outbound starting from Channel/pipeline (tail)** traverses `D → B`.
 
-Nếu `C` gọi `ctx.writeAndFlush(response)` thì outbound chỉ đi **ngược từ C** qua `B` rồi tới head: `D` **không được gọi**.
+If `C` calls `ctx.writeAndFlush(response)`, outbound only goes **backward from C** through `B` to head: `D` **is not invoked**.
 
-Nếu `E` gọi `ctx.writeAndFlush(response)`, outbound đi qua `D → B`. Nếu gọi `ctx.channel().writeAndFlush(response)`, Netty khởi hành từ tail và đi qua `D → B` dù lời gọi được khởi phát ở C hay E.
+If `E` calls `ctx.writeAndFlush(response)`, outbound passes through `D → B`. If `ctx.channel().writeAndFlush(response)` is called, Netty starts at the tail and passes through `D → B` regardless of whether the call originated in C or E.
 
-| Lệnh | Hướng bắt đầu | Khi nào sử dụng |
+| Call | Starting direction | When to use |
 | --- | --- | --- |
-| `ctx.fireChannelRead(msg)` | Handler inbound **sau context hiện tại**. | Forward dữ liệu vào pipeline. |
-| `ctx.fireChannelActive()` | Handler inbound sau context hiện tại. | Forward sự kiện active. |
-| `ctx.fireUserEventTriggered(evt)` | Handler inbound sau context hiện tại. | Forward event tùy chỉnh khi chưa tiêu thụ. |
-| `ctx.writeAndFlush(msg)` | Handler outbound **trước context hiện tại**. | Response từ handler nghiệp vụ sau encoder. |
-| `ctx.channel().writeAndFlush(msg)` | Bắt đầu từ tail pipeline. | Chủ động muốn qua toàn bộ outbound chain. |
-| `ctx.pipeline().writeAndFlush(msg)` | Bắt đầu từ tail pipeline. | Tương tự ở cấp pipeline. |
-| `ctx.read()` | Yêu cầu read theo hướng outbound từ context hiện tại. | Đọc thủ công hoặc điều tiết inbound. |
+| `ctx.fireChannelRead(msg)` | Inbound handler **after current context**. | Forwarding data into the pipeline. |
+| `ctx.fireChannelActive()` | Inbound handler **after current context**. | Forwarding active event. |
+| `ctx.fireUserEventTriggered(evt)` | Inbound handler **after current context**. | Forwarding custom event when not consumed. |
+| `ctx.writeAndFlush(msg)` | Outbound handler **before current context**. | Response from business handler placed after encoders. |
+| `ctx.channel().writeAndFlush(msg)` | Starts from pipeline tail. | Intentionally traversing the entire outbound chain. |
+| `ctx.pipeline().writeAndFlush(msg)` | Starts from pipeline tail. | Similar at the pipeline level. |
+| `ctx.read()` | Outbound read request from current context. | Manual reading or inbound throttling. |
 
-**Đừng dùng `ctx.pipeline().fireChannelRead(msg)` trong chính callback `channelRead` để forward bình thường.** Nó bắt đầu lại từ đầu pipeline; handler hiện tại có thể lại nhận cùng message và tạo vòng lặp. Dùng `ctx.fireChannelRead(msg)`.
+**Do not use `ctx.pipeline().fireChannelRead(msg)` inside `channelRead` for normal forwarding.** It restarts from the head of the pipeline; the current handler may receive the same message again and create a loop. Use `ctx.fireChannelRead(msg)`.
 
-## 7. Thứ tự codec: vì sao encoder thường nằm trước business handler?
+## 7. Codec Ordering: Why Are Encoders Usually Placed Before the Business Handler?
 
-Pipeline TCP dạng dòng có thể cấu hình:
+A line-based TCP pipeline can be configured as:
 
 ~~~java
 channel.pipeline()
@@ -215,32 +215,32 @@ channel.pipeline()
     .addLast("business", new BusinessHandler());
 ~~~
 
-Đầu vào từ socket là `ByteBuf`, `LineBasedFrameDecoder` tách frame theo `\n`, `StringDecoder` tạo `String`, và `BusinessHandler` xử lý chuỗi. Khi `BusinessHandler` gọi `ctx.writeAndFlush("OK\n")`, outbound traversal đi ngược qua `StringEncoder` để biến `String` thành `ByteBuf`, rồi đến transport.
+Input from the socket is `ByteBuf`, `LineBasedFrameDecoder` splits frames by `\n`, `StringDecoder` produces `String`, and `BusinessHandler` processes the string. When `BusinessHandler` calls `ctx.writeAndFlush("OK\n")`, outbound traversal goes backward through `StringEncoder` to turn `String` into `ByteBuf`, and then to the transport.
 
-Nếu đặt `StringEncoder` **sau** `BusinessHandler`, lời gọi `ctx.writeAndFlush(String)` trong business sẽ **bỏ qua encoder**, vì outbound chỉ đi ngược về head. Kết quả có thể là outbound message sai kiểu. Bạn có thể chủ ý gọi `channel.writeAndFlush(...)` để bắt đầu từ tail, nhưng thiết kế pipeline nên làm rõ vị trí handler và đường đi của dữ liệu thay vì trộn hai quy tắc.
+If `StringEncoder` is placed **after** `BusinessHandler`, calling `ctx.writeAndFlush(String)` in business will **skip the encoder**, because outbound only moves backward toward head. The result may be an outbound message of the wrong type. You could intentionally call `channel.writeAndFlush(...)` to start from tail, but pipeline design should keep handler positions and data paths clear instead of mixing two conventions.
 
-### TCP không có ranh giới message
+### TCP Has No Message Boundaries
 
-TCP là luồng byte. Một lần `channelRead` có thể nhận nửa request, nhiều request gộp hoặc một phần frame dài. `channelReadComplete` chỉ báo kết thúc **một đợt đọc**, không bảo đảm message nghiệp vụ kết thúc. Bởi vậy:
+TCP is a byte stream. One `channelRead` can receive half a request, multiple coalesced requests, or part of a long frame. `channelReadComplete` only signals the end of **one read batch**, not that a business message has finished. Therefore:
 
-- Giao thức theo dòng dùng `LineBasedFrameDecoder` và giới hạn độ dài.
-- Giao thức có length field dùng `LengthFieldBasedFrameDecoder` với max frame length hợp lý.
-- Giao thức HTTP dùng codec HTTP thích hợp; không tự tách theo số lần socket read.
-- UDP dùng `DatagramPacket` với semantics gói tin, không tự dùng TCP stream frame decoder cho datagram.
+- Line-based protocols use `LineBasedFrameDecoder` with a length limit.
+- Length-field protocols use `LengthFieldBasedFrameDecoder` with a reasonable max frame length.
+- HTTP protocols use appropriate HTTP codecs; do not split based on socket read count.
+- UDP uses `DatagramPacket` with packet semantics; do not apply TCP stream frame decoders to datagrams.
 
-## 8. Quyền sở hữu ByteBuf: forward, consume và release
+## 8. ByteBuf Ownership: Forward, Consume, and Release
 
-`ByteBuf` là đối tượng thường có **reference count**. Trong pipeline, mọi handler phải có hợp đồng ownership rõ ràng.
+`ByteBuf` is an object that commonly uses **reference counting**. In a pipeline, every handler must have a clear ownership contract.
 
-| Tình huống | Handler nên làm | Điều không được làm |
+| Scenario | What the handler should do | What not to do |
 | --- | --- | --- |
-| Chỉ quan sát inbound rồi chuyển tiếp | `ctx.fireChannelRead(msg)`. | Không `release(msg)` sau khi forward. |
-| Tiêu thụ `ByteBuf`, không forward | Sử dụng dữ liệu rồi `release()` trong `finally`. | Không để buffer mất tham chiếu mà chưa release. |
-| Dùng `SimpleChannelInboundHandler<ByteBuf>` để echo cùng buffer | `ctx.writeAndFlush(msg.retain())`. | Không thêm `msg.release()` thủ công trong `channelRead0` khi auto-release đang bật. |
-| Chuyển message sang handler/task bất đồng bộ | Copy hoặc `retain` trước; release đúng lúc không còn dùng. | Không dùng `ByteBuf` đã bị auto-release sau callback. |
-| Outbound handler chặn `write`, không forward | Release message đang sở hữu và fail `ChannelPromise`. | Không return lặng lẽ khiến promise treo. |
+| Observe inbound only, then forward | `ctx.fireChannelRead(msg)`. | Do not `release(msg)` after forwarding. |
+| Consume `ByteBuf`, do not forward | Use the data, then `release()` in `finally`. | Do not let the buffer lose references without releasing. |
+| Use `SimpleChannelInboundHandler<ByteBuf>` to echo the same buffer | `ctx.writeAndFlush(msg.retain())`. | Do not add manual `msg.release()` inside `channelRead0` when auto-release is enabled. |
+| Pass message to another handler/async task | Copy or `retain` first; release properly once no longer used. | Do not use a `ByteBuf` that was auto-released after the callback. |
+| Outbound handler intercepts `write`, does not forward | Release owned message and fail `ChannelPromise`. | Do not silently return leaving the promise hanging. |
 
-### Adapter tiêu thụ dữ liệu: release thủ công
+### Consuming Adapter: Manual Release
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -251,14 +251,14 @@ final class ConsumingHandler extends ChannelInboundHandlerAdapter {
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object msg) {
         if (!(msg instanceof ByteBuf)) {
-            ctx.fireChannelRead(msg); // Chuyển tiếp kiểu không xử lý.
+            ctx.fireChannelRead(msg); // Forward unhandled types.
             return;
         }
 
         ByteBuf data = (ByteBuf) msg;
         try {
-            System.out.println("Nhận " + data.readableBytes() + " byte");
-            // Xử lý đầy đủ tại đây; không forward ByteBuf.
+            System.out.println("Received " + data.readableBytes() + " bytes");
+            // Handle fully here; do not forward ByteBuf.
         } finally {
             data.release();
         }
@@ -266,7 +266,7 @@ final class ConsumingHandler extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-### SimpleChannelInboundHandler: auto-release
+### SimpleChannelInboundHandler: Auto-Release
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -276,16 +276,16 @@ import io.netty.channel.SimpleChannelInboundHandler;
 final class ByteBufEchoHandler extends SimpleChannelInboundHandler<ByteBuf> {
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
-        // Sau callback, SimpleChannelInboundHandler tự release msg.
-        // Outbound cần giữ reference cho tới khi ghi xong.
+        // After the callback, SimpleChannelInboundHandler auto-releases msg.
+        // Outbound needs to hold a reference until writing completes.
         ctx.writeAndFlush(msg.retain());
     }
 }
 ~~~
 
-Với `refCnt=1` ban đầu, `retain()` tăng lên 2; auto-release sau callback giảm xuống 1; phía outbound sở hữu reference còn lại và sẽ giải phóng theo hợp đồng Netty. Nếu chuyển message cho một thành phần tự viết, phải kiểm tra nó có release đúng hay không. Với `SimpleChannelInboundHandler<String>`, `String` không reference-counted nên phần tự release không giải phóng bộ nhớ native, nhưng vẫn cần hiểu ownership khi thay đổi kiểu message.
+With an initial `refCnt=1`, `retain()` increments it to 2; auto-release after the callback decrements it to 1; the outbound path owns the remaining reference and releases it per Netty's contract. If passing the message to a custom component, verify whether it releases properly. For `SimpleChannelInboundHandler<String>`, `String` is not reference-counted so auto-release does not free native memory, but understanding ownership still matters when changing message types.
 
-### Outbound handler từ chối một message
+### Outbound Handler Rejecting a Message
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -301,9 +301,9 @@ final class RejectLargeBuffers extends ChannelOutboundHandlerAdapter {
             ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
         if (msg instanceof ByteBuf
                 && ((ByteBuf) msg).readableBytes() > MAX_BYTES) {
-            ReferenceCountUtil.release(msg); // Không còn forward.
+            ReferenceCountUtil.release(msg); // No longer forwarding.
             promise.tryFailure(new IllegalArgumentException(
-                "Outbound buffer vượt " + MAX_BYTES + " byte"));
+                "Outbound buffer exceeds " + MAX_BYTES + " bytes"));
             return;
         }
         ctx.write(msg, promise);
@@ -311,52 +311,52 @@ final class RejectLargeBuffers extends ChannelOutboundHandlerAdapter {
 }
 ~~~
 
-Đây là ví dụ **giới hạn kích thước của một message** khi đi ngang handler, **không thay thế** giới hạn tổng outbound queue. Trong decoder/encoder thật, thông điệp có thể đổi kiểu trước hoặc sau handler; xác định điểm đặt giới hạn cho đúng loại dữ liệu, và không release lại buffer đã chuyển quyền sở hữu.
+This is an example of **limiting the size of a single message** passing through the handler, **not a replacement** for limiting the total outbound queue. In real decoders/encoders, messages may change type before or after the handler; choose the placement matching the expected data type, and do not re-release a buffer whose ownership has already been transferred.
 
-## 9. Write, flush và ChannelPromise
+## 9. Write, Flush, and ChannelPromise
 
-`write` xếp một thao tác ghi vào đường outbound; `flush` thúc đẩy dữ liệu pending đi tiếp. `writeAndFlush` kết hợp cả hai. Các thao tác trả về `ChannelFuture` để quan sát **kết quả bất đồng bộ**, không phải xác nhận rằng peer đã xử lý request.
+`write` enqueues a write operation onto the outbound path; `flush` pushes pending data onward. `writeAndFlush` combines both. These operations return a `ChannelFuture` to observe the **asynchronous outcome**, not confirmation that the peer has processed the request.
 
 ~~~java
-// Trong handler hoặc đoạn mã quản lý Channel:
+// Inside a handler or Channel management code:
 ctx.write(part1);
 ctx.write(part2);
 
 ChannelFuture future = ctx.writeAndFlush(part3);
 future.addListener(result -> {
     if (!result.isSuccess()) {
-        System.err.println("Ghi thất bại: " + result.cause());
+        System.err.println("Write failed: " + result.cause());
         result.channel().close();
     }
 });
 ~~~
 
-Mã này giả sử `part1`, `part2` và `part3` là các message hợp lệ của outbound pipeline, ví dụ `String` khi có `StringEncoder` đúng vị trí. Các dữ liệu được viết trước `writeAndFlush(part3)` cũng được flush theo thứ tự mà pipeline/transport áp dụng.
+This code assumes `part1`, `part2`, and `part3` are valid messages for the outbound pipeline, such as `String` when `StringEncoder` is in the proper position. Data written before `writeAndFlush(part3)` is also flushed according to the order enforced by the pipeline/transport.
 
-`ChannelPromise` là future **có thể được hoàn tất** bởi pipeline hoặc transport, được truyền vào các outbound callback:
+`ChannelPromise` is a future that **can be completed** by the pipeline or transport, passed into outbound callbacks:
 
 ~~~java
 @Override
 public void write(
         ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
-    ctx.write(msg, promise); // Chuyển nguyên promise của caller.
+    ctx.write(msg, promise); // Pass through the caller's original promise.
 }
 ~~~
 
-**Hai trường hợp quan trọng:**
+**Two important cases:**
 
-1. **Forward thành công:** chuyển `msg` và `promise` tiếp cho outbound handler trước. Không tự gọi `promise.setSuccess()` khi dữ liệu còn đang được ghi.
-2. **Từ chối một cách có chủ ý:** giải phóng message chưa chuyển quyền sở hữu và gọi `promise.tryFailure(cause)` để caller quan sát lỗi.
+1. **Successful forwarding:** pass `msg` and `promise` onward to the preceding outbound handler. Do not call `promise.setSuccess()` yourself while data is still being written.
+2. **Intentional rejection:** release the message whose ownership has not been transferred and call `promise.tryFailure(cause)` so the caller can observe the failure.
 
-Không dùng `future.sync()`, `future.await()` hoặc `Thread.sleep(...)` trong handler của chính EventLoop; một lời chờ có thể làm tắc các Channel khác, thậm chí gây deadlock/`BlockingOperationException`.
+Do not use `future.sync()`, `future.await()`, or `Thread.sleep(...)` inside handlers on the EventLoop itself; waiting can stall other Channels and even cause deadlocks or `BlockingOperationException`.
 
-### Thay đổi message trong outbound handler
+### Transforming Messages in an Outbound Handler
 
-Khi outbound handler biến `String` thành `String` mới, ví dụ thêm prefix, nó có thể forward object mới và cùng promise mà không cần giải phóng `String` cũ. Khi biến đổi `ByteBuf` hoặc `DatagramPacket` reference-counted, phải đọc kỹ hợp đồng encoder và xử lý buffer cũ đúng cách để tránh leak hoặc double-release.
+When an outbound handler turns a `String` into a new `String`, such as adding a prefix, it can forward the new object with the same promise without releasing the old `String`. When transforming reference-counted `ByteBuf` or `DatagramPacket` objects, carefully read the encoder contract and handle the old buffer properly to avoid leaks or double-release.
 
-## 10. Handler nhận sự kiện và chủ động phát sự kiện
+## 10. Handlers Receiving Events and Proactively Firing Events
 
-`ChannelInboundHandlerAdapter` thường tự forward callback nếu không override. Khi override, trách nhiệm của người viết là **tiếp tục**, **tiêu thụ** hoặc **chặn hợp lệ**:
+`ChannelInboundHandlerAdapter` normally auto-forwards callbacks when not overridden. When overriding, it is the author's responsibility to **continue**, **consume**, or **validly block**:
 
 ~~~java
 @Override
@@ -368,7 +368,7 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx) {
 
 @Override
 public void userEventTriggered(ChannelHandlerContext ctx, Object evt) {
-    // Ví dụ: IdleStateEvent, SslHandshakeCompletionEvent, protocol custom event.
+    // Example: IdleStateEvent, SslHandshakeCompletionEvent, custom protocol event.
     ctx.fireUserEventTriggered(evt);
 }
 
@@ -378,20 +378,20 @@ public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
 }
 ~~~
 
-Ba phương thức trên là các **đoạn minh họa bên trong một handler**, không phải một class Java độc lập. Khi lỗi đã được một handler xử lý triệt để (ví dụ trả response lỗi và đóng), có thể không cần forward nữa. Nếu chưa xử lý, phải forward để handler chuyên quản lý lỗi phía sau có cơ hội phản ứng.
+The three methods above are **illustrative snippets inside a handler**, not a standalone Java class. When an error has been completely handled by one handler (e.g., sending an error response and closing), there may be no need to forward further. If not handled, forward it so a dedicated error-management handler downstream has a chance to react.
 
-**Không gọi `ctx.pipeline().fireExceptionCaught(...)` để forward bình thường từ một handler đang xử lý lỗi**. Nên dùng `ctx.fireExceptionCaught(...)` để tránh khởi động lại event từ head và lặp lại chuỗi lỗi không mong muốn.
+**Do not call `ctx.pipeline().fireExceptionCaught(...)` for normal forwarding from a handler currently handling an error.** Use `ctx.fireExceptionCaught(...)` to avoid restarting the event from head and repeating the error chain unintentionally.
 
-## 11. Một ví dụ end-to-end với EmbeddedChannel
+## 11. An End-to-End Example with EmbeddedChannel
 
-Ví dụ dưới đây có thể kiểm tra **cả hai chiều** mà không bind TCP port:
+The example below tests **both directions** without binding a TCP port:
 
-- Inbound: ghép hai nửa `"pi"` và `"ng\n"`, frame decoder nhận đúng một dòng, StringDecoder tạo `"ping"`.
-- Business handler tạo `"OK:PING\n"`.
-- Outbound decorator thêm `"[netty] "`, StringEncoder tạo `ByteBuf`.
-- Bài kiểm tra lấy `ByteBuf` outbound, so sánh nội dung rồi release.
+- Inbound: combines two halves `"pi"` and `"ng\n"`, frame decoder extracts one line, StringDecoder produces `"ping"`.
+- Business handler produces `"OK:PING\n"`.
+- Outbound decorator prepends `"[netty] "`, StringEncoder produces `ByteBuf`.
+- The test reads the outbound `ByteBuf`, compares its content, and then releases it.
 
-### Mã minh họa Java (Netty 4.x)
+### Java Demonstration Code (Netty 4.x)
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -425,7 +425,7 @@ public final class InboundOutboundPipelineDemo {
             if (msg instanceof String) {
                 ctx.write("[netty] " + msg, promise);
             } else {
-                ctx.write(msg, promise); // Forward kiểu không xử lý.
+                ctx.write(msg, promise); // Forward unhandled types.
             }
         }
     }
@@ -433,7 +433,7 @@ public final class InboundOutboundPipelineDemo {
     static void expectOutbound(EmbeddedChannel ch, String expected) {
         ByteBuf out = ch.readOutbound();
         if (out == null) {
-            throw new AssertionError("Không có phản hồi outbound");
+            throw new AssertionError("No outbound response");
         }
         try {
             String actual = out.toString(StandardCharsets.UTF_8);
@@ -442,7 +442,7 @@ public final class InboundOutboundPipelineDemo {
                     "Expected: " + expected + ", actual: " + actual);
             }
         } finally {
-            out.release(); // Người gọi readOutbound() nhận quyền sở hữu.
+            out.release(); // Caller of readOutbound() receives ownership.
         }
     }
 
@@ -456,20 +456,20 @@ public final class InboundOutboundPipelineDemo {
         );
 
         try {
-            // TCP có thể chia message làm nhiều phần.
+            // TCP can split a message into multiple parts.
             ch.writeInbound(Unpooled.copiedBuffer(
                 "pi", StandardCharsets.UTF_8));
             Object early = ch.readOutbound();
             if (early != null) {
                 ReferenceCountUtil.release(early);
-                throw new AssertionError("Phản hồi quá sớm khi frame chưa đủ");
+                throw new AssertionError("Responded too early before frame completed");
             }
 
             ch.writeInbound(Unpooled.copiedBuffer(
                 "ng\n", StandardCharsets.UTF_8));
             expectOutbound(ch, "[netty] OK:PING\n");
 
-            // Một lần nhận có thể chứa nhiều frame.
+            // One read can contain multiple frames.
             ch.writeInbound(Unpooled.copiedBuffer(
                 "hello\nworld\n", StandardCharsets.UTF_8));
             expectOutbound(ch, "[netty] OK:HELLO\n");
@@ -478,7 +478,7 @@ public final class InboundOutboundPipelineDemo {
             Object unexpected = ch.readOutbound();
             if (unexpected != null) {
                 ReferenceCountUtil.release(unexpected);
-                throw new AssertionError("Có phản hồi ngoài dự kiến");
+                throw new AssertionError("Unexpected outbound response");
             }
             System.out.println("Pipeline inbound/outbound PASS");
         } finally {
@@ -488,21 +488,21 @@ public final class InboundOutboundPipelineDemo {
 }
 ~~~
 
-**Cách đọc thứ tự handler trong ví dụ:** `StringEncoder` **đứng trước** `OutboundDecorator` và `ReplyHandler`. Khi `ReplyHandler` gọi `ctx.writeAndFlush(String)`, outbound traversal đi ngược qua decorator để thêm prefix, rồi encoder biến String thành `ByteBuf`. Nếu đổi thứ tự encoder/decorator, decorator có thể nhận `ByteBuf` thay vì `String` và không thêm được prefix.
+**How to read the handler order in the example:** `StringEncoder` **stands before** `OutboundDecorator` and `ReplyHandler`. When `ReplyHandler` calls `ctx.writeAndFlush(String)`, outbound traversal goes backward through the decorator to add the prefix, then the encoder converts the String into a `ByteBuf`. If you swap the encoder/decorator order, the decorator may receive a `ByteBuf` instead of a `String` and fail to add the prefix.
 
-Mã được viết để minh họa pipeline, không cần import `ServerBootstrap` hoặc khởi tạo một EventLoopGroup mạng. `EmbeddedChannel` vẫn cần được đóng và release các message đang tồn khi test kết thúc. Việc gọi `readOutbound()` khiến test trở thành bên sở hữu `ByteBuf` được lấy ra, vì vậy phải gọi `release()` ngay cả khi phép so sánh thất bại.
+The code is written to illustrate the pipeline without needing to import `ServerBootstrap` or initialize a network EventLoopGroup. `EmbeddedChannel` still must be closed and remaining messages released when the test finishes. Calling `readOutbound()` makes the test the owner of the retrieved `ByteBuf`, so `release()` must be called even when assertions fail.
 
-### Điều gì cần kiểm tra khi test thất bại?
+### What to Check When the Test Fails?
 
-1. **Không có phản hồi:** kiểm tra business handler có nhận `String` chưa; codec có đúng thứ tự và frame đã kết thúc bằng `\n` chưa.
-2. **Phản hồi chưa encode:** kiểm tra `StringEncoder` có nằm **trước** context gọi `ctx.writeAndFlush` không.
-3. **Sai prefix:** kiểm tra vị trí outbound decorator so với encoder và business handler.
-4. **Leak buffer:** kiểm tra mọi message lấy từ `readOutbound()` có release; không giữ `ByteBuf` từ callback sau khi auto-release.
-5. **Hai phản hồi thiếu/mất:** kiểm tra logic frame decoder và số lượng outbound message, không giả định một socket read bằng một message.
+1. **No response:** check whether the business handler received a `String`; whether codecs are in the right order and frames end with `\n`.
+2. **Response not encoded:** check whether `StringEncoder` is **before** the context calling `ctx.writeAndFlush`.
+3. **Wrong prefix:** check the position of the outbound decorator relative to the encoder and business handler.
+4. **Buffer leak:** check that every message retrieved from `readOutbound()` is released; do not retain `ByteBuf` from callbacks after auto-release.
+5. **Two responses missing/lost:** check frame decoder logic and outbound message count; do not assume one socket read equals one message.
 
-## 12. Đưa pipeline vào TCP server thật
+## 12. Moving the Pipeline into a Real TCP Server
 
-Khi đưa pipeline của `EmbeddedChannel` vào ứng dụng TCP, đặt handler trong `ChannelInitializer<SocketChannel>` ở `ServerBootstrap.childHandler(...)`. Ví dụ:
+When moving an `EmbeddedChannel` pipeline into a TCP application, place the handlers inside `ChannelInitializer<SocketChannel>` at `ServerBootstrap.childHandler(...)`. Example:
 
 ~~~java
 import io.netty.channel.ChannelInitializer;
@@ -524,58 +524,58 @@ new ChannelInitializer<SocketChannel>() {
 };
 ~~~
 
-`CloseOnExceptionHandler` là handler do ứng dụng tự viết, ví dụ kế thừa `ChannelInboundHandlerAdapter`, log lỗi ở mức phù hợp rồi gọi `ctx.close()`. Trên TCP server thật còn cần chọn đúng `EventLoopGroup`, transport (NIO/epoll/kqueue/io_uring), bind port và graceful shutdown group. **Những phần đó không làm thay đổi hợp đồng inbound/outbound** của pipeline.
+`CloseOnExceptionHandler` is an application-written handler, e.g., extending `ChannelInboundHandlerAdapter`, logging errors at an appropriate level and calling `ctx.close()`. On a real TCP server you also need to pick the proper `EventLoopGroup`, transport (NIO/epoll/kqueue/io_uring), bind port, and graceful group shutdown. **Those parts do not change the inbound/outbound contract** of the pipeline.
 
-### Gắn TLS ở đâu?
+### Where to Attach TLS?
 
-Nếu dùng TLS, `SslHandler` phải tham gia luồng **mã hóa trước khi byte đi ra socket**, và **giải mã trước khi dữ liệu mã hóa đến application codec**. Thông thường đặt `SslHandler` gần đầu pipeline, trước các framing/codec ứng dụng. Bước bắt tay TLS, SNI, ALPN và hostname verification có chính sách riêng; `channelActive` của TCP không chứng minh TLS đã hoàn tất.
+If using TLS, `SslHandler` must participate in **encrypting before bytes go out to the socket**, and **decrypting before encrypted data reaches application codecs**. Normally `SslHandler` is placed near the head of the pipeline, before application framing/codecs. TLS handshake steps, SNI, ALPN, and hostname verification have their own policies; TCP `channelActive` does not prove TLS has completed.
 
 ~~~text
 HEAD -> [SslHandler] -> [FrameDecoder] -> [StringDecoder]
      -> [StringEncoder] -> [BusinessHandler] -> TAIL
 ~~~
 
-Sơ đồ giả sử giao thức dòng chạy *bên trong TLS*. Khi gửi response, outbound từ business đi qua StringEncoder rồi SslHandler để mã hóa trước transport. Tương tự, inbound encrypted bytes đến SslHandler trước khi được giải mã thành dữ liệu mà frame decoder hiểu.
+The diagram assumes the line protocol runs *inside TLS*. When sending a response, outbound from business passes through StringEncoder and then SslHandler to encrypt before the transport. Similarly, inbound encrypted bytes reach SslHandler before being decrypted into data that the frame decoder understands.
 
-## 13. Backpressure và không chặn EventLoop
+## 13. Backpressure and Not Blocking the EventLoop
 
-Netty có thể nhận dữ liệu nhanh hơn phía peer đọc hoặc nhanh hơn tầng business xử lý. Trong tình huống này, chỉ tăng số handler không giải quyết vấn đề. Hai tín hiệu hữu ích:
+Netty can receive data faster than the peer reads or faster than the business layer processes it. In this situation, simply adding more handlers does not solve the problem. Two useful signals:
 
-- `Channel.isWritable()`: trạng thái writable dựa trên pending outbound bytes/watermarks và các yếu tố điều khiển khác.
-- `channelWritabilityChanged(ctx)`: **inbound event** khi writable state thay đổi; handler có thể tạm dừng producer hoặc giảm tốc đọc.
+- `Channel.isWritable()`: writability state based on pending outbound bytes/watermarks and other control factors.
+- `channelWritabilityChanged(ctx)`: **inbound event** when writable state changes; handlers can pause producers or slow down reading.
 
 ~~~java
 @Override
 public void channelWritabilityChanged(ChannelHandlerContext ctx) {
     boolean writable = ctx.channel().isWritable();
     if (!writable) {
-        pauseUpstream(ctx.channel()); // Hàm do ứng dụng cài.
+        pauseUpstream(ctx.channel()); // Application-implemented function.
     } else {
-        resumeUpstream(ctx.channel()); // Hàm do ứng dụng cài.
+        resumeUpstream(ctx.channel()); // Application-implemented function.
     }
     ctx.fireChannelWritabilityChanged();
 }
 ~~~
 
-Đoạn này là minh họa nằm trong một handler; `pauseUpstream` và `resumeUpstream` không phải API của Netty. Có thể cân nhắc `Channel.config().setAutoRead(false)` để ngừng đọc tự động và bật lại khi đã giảm nghẽn, nhưng phải xem xét giao thức: nếu tạm dừng đọc toàn bộ làm mất khả năng nhận ACK/control message cần thiết, ứng dụng có thể tự gây deadlock. Watermark của Netty **không giới hạn** mọi queue tùy biến do ứng dụng tạo ra.
+This snippet is an illustration inside a handler; `pauseUpstream` and `resumeUpstream` are not Netty APIs. You may consider `Channel.config().setAutoRead(false)` to pause automatic reads and re-enable them when congestion eases, but consider the protocol: if pausing all reads prevents receiving necessary ACK/control messages, the application can deadlock itself. Netty watermarks **do not cap** custom queues created by the application.
 
-### Không làm việc blocking trong channelRead hoặc write
+### Do Not Do Blocking Work in channelRead or write
 
-Những thao tác sau nên tránh trong EventLoop:
+The following operations should be avoided on the EventLoop:
 
 ~~~java
-// Anti-pattern bên trong một handler I/O:
+// Anti-pattern inside an I/O handler:
 Thread.sleep(2_000);
 blockingDatabaseCall();
 blockingHttpClient.send(request);
-ctx.writeAndFlush(response).sync();  // Đợi kết quả ngay trong EventLoop.
+ctx.writeAndFlush(response).sync();  // Waiting for result right inside EventLoop.
 ~~~
 
-Thay bằng API bất đồng bộ hoặc executor riêng có giới hạn số tác vụ/hàng đợi. Nếu cần xử lý `ByteBuf` sau khi callback kết thúc, sao chép hoặc `retain` một reference có chủ đích; worker phải release trong mọi nhánh (thành công, lỗi, hủy). Khi gửi kết quả về Channel, dùng `ctx.executor()`/`channel.eventLoop()` để bảo đảm state theo handler/Channel được xử lý đúng thứ tự.
+Replace them with asynchronous APIs or a dedicated executor with bounded task/queue capacity. If you need to process a `ByteBuf` after the callback finishes, copy or deliberately `retain` a reference; the worker must release in every branch (success, error, cancellation). When sending results back to the Channel, use `ctx.executor()`/`channel.eventLoop()` to ensure per-handler/Channel state is handled in proper order.
 
-## 14. Khi nào dùng ChannelDuplexHandler?
+## 14. When to Use ChannelDuplexHandler?
 
-`ChannelDuplexHandler` gộp inbound và outbound callback vào một handler. Nó phù hợp với logic cần quan sát **hai chiều cho cùng một Channel**, chẳng hạn đo số message đã đọc và đã ghi:
+`ChannelDuplexHandler` combines inbound and outbound callbacks into one handler. It fits logic that needs to observe **both directions for the same Channel**, such as counting messages read and written:
 
 ~~~java
 import io.netty.channel.ChannelDuplexHandler;
@@ -608,101 +608,102 @@ final class PerChannelTrafficMetrics extends ChannelDuplexHandler {
 }
 ~~~
 
-Handler này có mutable state theo Channel nên **tạo instance riêng cho mỗi Channel**, không đánh dấu `@Sharable` rồi tái sử dụng trên nhiều EventLoop. Đối với metric dùng chung giữa nhiều Channel, có thể dùng một shared stateless handler và cấu trúc đếm thread-safe (ví dụ `LongAdder`), hoặc lưu trạng thái trên `Channel.attr(...)`.
+This handler has per-Channel mutable state, so **create a separate instance for each Channel**; do not mark it `@Sharable` and reuse it across multiple EventLoops. For metrics shared across multiple Channels, use a shared stateless handler with thread-safe counters (such as `LongAdder`), or store state on `Channel.attr(...)`.
 
-**Không nhầm số lần write với số byte đã ra mạng.** `write(...)` là một thao tác trong pipeline, có thể bị encoder tách thành nhiều buffer hoặc bị chặn trước transport. Muốn đo thông lượng thực, phải chọn vị trí quan sát hợp lý và kết hợp metrics của transport.
+**Do not confuse write count with bytes sent onto the wire.** `write(...)` is an operation in the pipeline that may be split into multiple buffers by an encoder or blocked before transport. To measure true throughput, pick an appropriate observation point and combine with transport metrics.
 
-## 15. Handler lifecycle, ngoại lệ và cleanup
+## 15. Handler Lifecycle, Exceptions, and Cleanup
 
-`handlerAdded(ctx)` và `handlerRemoved(ctx)` thuộc vòng đời **vị trí handler trong pipeline**. Chúng khác với `channelRegistered`, `channelUnregistered`, `channelActive` và `channelInactive`, vốn thuộc các trạng thái của Channel.
+`handlerAdded(ctx)` and `handlerRemoved(ctx)` belong to the lifecycle of **a handler's position in the pipeline**. They differ from `channelRegistered`, `channelUnregistered`, `channelActive`, and `channelInactive`, which belong to Channel states.
 
-Ví dụ:
+Example:
 
 ~~~text
-Tạo Channel + pipeline
+Create Channel + pipeline
   |
   +-- addLast(handler)        → handlerAdded
   +-- register EventLoop     → channelRegistered
   +-- TCP connect / bind     → channelActive
-  +-- nhận/ghi dữ liệu       → channelRead / write / flush
-  +-- remove(handler)        → handlerRemoved (có thể khi Channel vẫn active)
+  +-- read/write data        → channelRead / write / flush
+  +-- remove(handler)        → handlerRemoved (possible while Channel is still active)
   +-- Channel inactive       → channelInactive
   +-- deregister EventLoop   → channelUnregistered
 ~~~
 
-Đây là **diễn tiến điển hình**, không phải thứ tự bất biến trong mọi trường hợp (chẳng hạn handler thêm vào sau khi kết nối active, connect thất bại hoặc Channel đóng trước khi active).
+This is a **typical progression**, not an invariant order in all cases (for instance, a handler added after the connection is active, connect fails, or Channel closes before becoming active).
 
-Nếu handler giữ buffer tích lũy, timer, subscription hoặc task bất đồng bộ, cleanup nên được tổ chức rõ ràng ở `channelInactive`, `handlerRemoved` hoặc cả hai theo ownership, và phải **idempotent** (gọi hai lần không release buffer hai lần). `channelUnregistered` không tự chứng minh toàn bộ outbound message đã tới peer.
+If a handler holds accumulated buffers, timers, subscriptions, or asynchronous tasks, cleanup should be clearly organized in `channelInactive`, `handlerRemoved`, or both according to ownership, and must be **idempotent** (calling twice does not release a buffer twice). `channelUnregistered` alone does not prove all outbound messages have reached the peer.
 
-### Xử lý lỗi trong pipeline
+### Handling Errors in the Pipeline
 
 ~~~java
 final class CloseOnExceptionHandler extends ChannelInboundHandlerAdapter {
     @Override
     public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-        System.err.println("Lỗi pipeline: " + cause);
+        System.err.println("Pipeline error: " + cause);
         ctx.close();
     }
 }
 ~~~
 
-Đặt handler xử lý lỗi ở vị trí downstream phù hợp để nhận các lỗi được forward tới nó. Một handler có thể giải quyết một loại lỗi nhất định tại chỗ, hoặc gọi `ctx.fireExceptionCaught(cause)` để chuyển tiếp. Không mặc định chỉ cần `exceptionCaught` là mọi future outbound tự hoàn tất theo ý ứng dụng; thao tác write/connect vẫn cần listener để xử lý thất bại.
+Place the error-handling handler at an appropriate downstream position to receive errors forwarded to it. A handler may resolve a specific error type locally, or call `ctx.fireExceptionCaught(cause)` to pass it on. Do not assume `exceptionCaught` alone automatically completes outbound futures as desired; write/connect operations still need listeners to handle failures.
 
-## 16. Các lỗi thường gặp
+## 16. Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra và sửa |
+| Symptom | Common cause | How to inspect and fix |
 | --- | --- | --- |
-| Không có response outbound sau khi business gọi `ctx.writeAndFlush(String)` | Encoder đặt **sau** context business nên bị bỏ qua. | In `pipeline.names()`; đặt encoder trước business hoặc cố ý write từ tail. |
-| Handler phía sau không nhận `channelRead` | Handler trước override nhưng quên `ctx.fireChannelRead(msg)`. | Forward hoặc tiêu thụ/release có chủ đích. |
-| Callback inbound chạy hai lần | Vừa gọi `super.channelRead(...)` vừa `ctx.fireChannelRead(...)`. | Chỉ chọn một cách forward. |
-| `IllegalReferenceCountException` | Auto-release trong `SimpleChannelInboundHandler` nhưng vẫn dùng `ByteBuf` sau callback, hoặc release trùng. | Xác định ownership, copy/retain đúng thời điểm, test refCnt. |
-| Cảnh báo ByteBuf leak | Handler chặn message mà không forward/release; task bất đồng bộ bỏ quên buffer. | Dùng `ReferenceCountUtil.release(...)` khi không forward; cleanup mọi nhánh. |
-| Outbound future không hoàn tất | Override `write(...)` nhưng không forward hoặc fail promise. | Chuyển `ctx.write(msg, promise)` hoặc release và `promise.tryFailure(...)`. |
-| Ghi có vẻ thành công nhưng peer không nhận | Có thể chưa flush, peer chậm/đã đóng hoặc application-level ACK chưa có. | Kiểm tra flush, future, timeout, TCP peer và protocol ACK. |
-| Không giải mã được một message dài | Coi một `channelRead` là một message TCP hoàn chỉnh. | Dùng frame decoder giới hạn kích thước và codec đúng giao thức. |
-| CPU cao/latency bất thường | Blocking call ở handler, busy loop hoặc outbound queue không kiểm soát. | Đo thời gian callback, offload work, giới hạn queue và áp dụng backpressure. |
-| TLS lỗi khi đổi vị trí handler | `SslHandler` không còn nằm đúng chỗ trước codec ứng dụng. | Vẽ inbound/outbound, xác minh TLS handshake và dữ liệu mã hóa. |
-| Handler nhận outbound sai kiểu | Đặt decorator sau/before encoder chưa đúng với kiểu message kỳ vọng. | Xác định kiểu tại mỗi vị trí, kiểm thử bằng EmbeddedChannel. |
-| Một kết nối làm sai state của kết nối khác | Tái sử dụng handler có mutable state và gắn `@Sharable` không an toàn. | Tạo handler mỗi Channel hoặc dùng shared state thread-safe có chủ đích. |
-| Close trên child làm toàn bộ service dừng | Handler gọi shutdown `EventLoopGroup` dùng chung. | Chỉ đóng Channel hiện tại; owner ứng dụng mới dừng group. |
+| No outbound response after business calls `ctx.writeAndFlush(String)` | Encoder placed **after** business context and therefore skipped. | Print `pipeline.names()`; place encoder before business or deliberately write from tail. |
+| Downstream handler does not receive `channelRead` | Upstream handler overrode it and forgot `ctx.fireChannelRead(msg)`. | Forward or intentionally consume/release. |
+| Inbound callback runs twice | Called both `super.channelRead(...)` and `ctx.fireChannelRead(...)`. | Pick only one way to forward. |
+| `IllegalReferenceCountException` | Auto-release in `SimpleChannelInboundHandler` while still using `ByteBuf` after callback, or duplicate release. | Determine ownership, copy/retain at the right time, test refCnt. |
+| ByteBuf leak warning | Handler intercepted message without forwarding/releasing; async task leaked buffer. | Call `ReferenceCountUtil.release(...)` when not forwarding; clean up all branches. |
+| Outbound future never completes | Overrode `write(...)` without forwarding or failing promise. | Forward `ctx.write(msg, promise)` or release and `promise.tryFailure(...)`. |
+| Write appears successful but peer does not receive | Might not be flushed, peer is slow/closed, or application-level ACK missing. | Check flush, future, timeouts, TCP peer, and protocol ACK. |
+| Cannot decode a long message | Assumed one `channelRead` equals one complete TCP message. | Use a size-bounded frame decoder and protocol-appropriate codec. |
+| High CPU / abnormal latency | Blocking calls in handler, busy loop, or uncontrolled outbound queue. | Measure callback duration, offload work, bound queues, and apply backpressure. |
+| TLS fails after moving handler positions | `SslHandler` is no longer in the right spot before application codecs. | Diagram inbound/outbound, verify TLS handshake and encrypted data. |
+| Handler receives wrong outbound type | Placed decorator after/before encoder mismatching expected message type. | Identify type at each position; test with EmbeddedChannel. |
+| One connection corrupts another connection's state | Reused handler with mutable state and unsafely marked `@Sharable`. | Create handler per Channel or use intentional thread-safe shared state. |
+| Closing child stops entire service | Handler shut down shared `EventLoopGroup`. | Close only current Channel; application owner shuts down the group. |
 
-## 17. Bài tập thực hành và tình huống ứng dụng
+## 17. Practice Exercises and Application Scenarios
 
-**Bài tập 1 — đọc hướng lan truyền.** Với pipeline `A: inbound → B: outbound → C: inbound → D: outbound → E: inbound`, xác định handler nhận (a) dữ liệu inbound, (b) `channel.writeAndFlush(...)`, (c) `ctx.writeAndFlush(...)` gọi từ C, (d) `ctx.fireChannelRead(...)` gọi từ A. Giải thích vì sao D không nhận trường hợp (c).
+**Exercise 1 — Trace propagation directions.** Given pipeline `A: inbound → B: outbound → C: inbound → D: outbound → E: inbound`, identify which handlers receive (a) inbound data, (b) `channel.writeAndFlush(...)`, (c) `ctx.writeAndFlush(...)` called from C, and (d) `ctx.fireChannelRead(...)` called from A. Explain why D does not receive case (c).
 
-**Bài tập 2 — thay đổi thứ tự codec.** Chạy `InboundOutboundPipelineDemo`, sau đó đặt `StringEncoder` **sau** `ReplyHandler`. Quan sát kiểu message outbound hoặc lỗi; giải thích nguyên nhân và khôi phục đúng thứ tự.
+**Exercise 2 — Change codec order.** Run `InboundOutboundPipelineDemo`, then place `StringEncoder` **after** `ReplyHandler`. Observe the outbound message type or error; explain the cause and restore the correct order.
 
-**Bài tập 3 — quyền sở hữu ByteBuf.** Viết một `SimpleChannelInboundHandler<ByteBuf>` echo lại cùng buffer; thử bỏ `retain()` và dùng leak detector/`EmbeddedChannel` để tìm lỗi. Khôi phục phiên bản đúng, bảo đảm buffer outbound được release trong mọi nhánh.
+**Exercise 3 — ByteBuf ownership.** Write a `SimpleChannelInboundHandler<ByteBuf>` that echoes the same buffer; try removing `retain()` and use the leak detector/`EmbeddedChannel` to catch the bug. Restore the correct version, ensuring the outbound buffer is released in every branch.
 
-**Bài tập 4 — write promise.** Thêm `RejectLargeBuffers` vào pipeline ở vị trí nhận được `ByteBuf` outbound. Gửi message vượt giới hạn, dùng listener kiểm tra future thất bại, rồi xác nhận buffer đã được release.
+**Exercise 4 — Write promise.** Add `RejectLargeBuffers` to the pipeline at a position receiving outbound `ByteBuf`s. Send an oversized message, use a listener to verify the future fails, and verify the buffer was released.
 
-**Bài tập 5 — backpressure.** Tạo handler theo dõi `channelWritabilityChanged`; thiết lập `WRITE_BUFFER_WATER_MARK` thích hợp và mô phỏng client nhận chậm trên TCP thật. Khi isWritable chuyển false, tạm dừng upstream producer. Không dựa vào `EmbeddedChannel` để kết luận send buffer kernel đã đầy.
+**Exercise 5 — Backpressure.** Create a handler observing `channelWritabilityChanged`; configure an appropriate `WRITE_BUFFER_WATER_MARK` and simulate a slow-reading client over real TCP. When `isWritable` turns false, pause the upstream producer. Do not rely on `EmbeddedChannel` to conclude kernel send buffers are full.
 
-**Bài tập 6 — giao thức UDP/TLS.** So sánh việc nhận `DatagramPacket` với TCP `ByteBuf` qua decoder; mô tả vì sao UDP không cần length-field framing cho ranh giới datagram nhưng vẫn cần kiểm tra độ dài/giao thức. Vẽ pipeline TLS đúng hướng từ `SslHandler` tới decoder ứng dụng rồi ngược về encoder/TLS.
+**Exercise 6 — UDP/TLS protocols.** Compare receiving `DatagramPacket` against TCP `ByteBuf` through a decoder; explain why UDP does not need length-field framing for datagram boundaries yet still needs length/protocol validation. Diagram a TLS pipeline in the right direction from `SslHandler` to application decoders and back through encoders/TLS.
 
-### Câu hỏi đánh giá nhanh
+### Quick Review Questions
 
-1. **Inbound đi theo hướng nào?** HEAD → TAIL, qua các context hỗ trợ inbound.
-2. **Outbound đi theo hướng nào?** Từ điểm phát thao tác ngược về HEAD, qua các context hỗ trợ outbound.
-3. **`channelWritabilityChanged` thuộc hướng nào?** Là inbound event, dù nó nói về khả năng ghi.
-4. **`ctx.read()` thuộc hướng nào?** Outbound operation yêu cầu đọc.
-5. **`ctx.writeAndFlush` và `channel.writeAndFlush` khác gì?** Khác điểm bắt đầu tìm outbound handler: context hiện tại so với tail.
-6. **Vì sao phải gọi `ctx.fireChannelRead(msg)`?** Khi handler không tiêu thụ message, phải tiếp tục inbound chain để handler sau xử lý.
-7. **Trong `SimpleChannelInboundHandler<ByteBuf>`, khi echo nguyên buffer cần làm gì?** `retain()` trước khi write, vì inbound được auto-release sau callback theo mặc định.
-8. **Override `write(...)` nhưng không forward thì phải làm gì?** Release message mình còn sở hữu và fail promise.
-9. **`ChannelFuture` ghi thành công có bảo đảm peer xử lý request không?** Không; cần xác nhận ở giao thức ứng dụng nếu có yêu cầu.
-10. **Có nên thực hiện blocking JDBC/HTTP trong `channelRead` không?** Không; offload hoặc dùng API bất đồng bộ, quản lý giới hạn queue và ownership.
+1. **Which direction does inbound travel?** HEAD → TAIL, through contexts supporting inbound.
+2. **Which direction does outbound travel?** Backward from the operation's origin toward HEAD, through contexts supporting outbound.
+3. **Which direction does `channelWritabilityChanged` belong to?** It is an inbound event, even though it reports writability.
+4. **Which direction does `ctx.read()` belong to?** An outbound operation requesting reads.
+5. **How do `ctx.writeAndFlush` and `channel.writeAndFlush` differ?** In where the search for outbound handlers starts: the current context vs. the tail.
+6. **Why must you call `ctx.fireChannelRead(msg)`?** When a handler does not consume the message, it must continue the inbound chain so downstream handlers process it.
+7. **In `SimpleChannelInboundHandler<ByteBuf>`, what must you do when echoing the same buffer?** Call `retain()` before writing, because inbound is auto-released after the callback by default.
+8. **What must you do when overriding `write(...)` without forwarding?** Release any message you still own and fail the promise.
+9. **Does a successful write `ChannelFuture` guarantee the peer processed the request?** No; an application-level confirmation is required if confirmation is needed.
+10. **Should you run blocking JDBC/HTTP inside `channelRead`?** No; offload or use asynchronous APIs, managing queue limits and ownership.
 
-**Tiêu chí hoàn thành:** Bạn xác định chính xác đường đi inbound/outbound trên pipeline bất kỳ, cài một handler quan sát và một handler biến đổi outbound đúng contract, đọc được future write/flush, biết ai release `ByteBuf` và có test `EmbeddedChannel` bao phủ fragmented input cùng outbound encoding.
+**Completion criteria:** You can accurately trace inbound/outbound paths on any pipeline, install an observing handler and an outbound transforming handler per contract, interpret write/flush futures, know who releases `ByteBuf`, and have `EmbeddedChannel` tests covering fragmented input and outbound encoding.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Netty 4.2 — `ChannelInboundHandler`](https://netty.io/4.2/api/io/netty/channel/ChannelInboundHandler.html): callback inbound và hợp đồng chuyển tiếp event.
-- [Netty 4.2 — `ChannelOutboundHandler`](https://netty.io/4.2/api/io/netty/channel/ChannelOutboundHandler.html): thao tác outbound, `write` và `ChannelPromise`.
-- [Netty 4.2 — `ChannelPipeline`](https://netty.io/4.2/api/io/netty/channel/ChannelPipeline.html): hướng inbound/outbound và cách gọi từ context.
-- [Netty 4.2 — `ChannelHandlerContext`](https://netty.io/4.2/api/io/netty/channel/ChannelHandlerContext.html): `fireChannelRead`, `write`, `flush`, `read` và các cách khởi phát.
-- [Netty 4.2 — `ChannelInboundHandlerAdapter`](https://netty.io/4.2/api/io/netty/channel/ChannelInboundHandlerAdapter.html), [`ChannelOutboundHandlerAdapter`](https://netty.io/4.2/api/io/netty/channel/ChannelOutboundHandlerAdapter.html) và [`ChannelDuplexHandler`](https://netty.io/4.2/api/io/netty/channel/ChannelDuplexHandler.html).
-- [Netty 4.2 — `SimpleChannelInboundHandler`](https://netty.io/4.2/api/io/netty/channel/SimpleChannelInboundHandler.html), [`ByteBuf`](https://netty.io/4.2/api/io/netty/buffer/ByteBuf.html) và [`ReferenceCountUtil`](https://netty.io/4.2/api/io/netty/util/ReferenceCountUtil.html).
-- [Netty 4.2 — `EmbeddedChannel`](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html) và [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html): kiểm thử pipeline và các ví dụ handler.
+- [Netty 4.2 — `ChannelInboundHandler`](https://netty.io/4.2/api/io/netty/channel/ChannelInboundHandler.html): inbound callbacks and event-forwarding contracts.
+- [Netty 4.2 — `ChannelOutboundHandler`](https://netty.io/4.2/api/io/netty/channel/ChannelOutboundHandler.html): outbound operations, `write`, and `ChannelPromise`.
+- [Netty 4.2 — `ChannelPipeline`](https://netty.io/4.2/api/io/netty/channel/ChannelPipeline.html): inbound/outbound direction and invoking from contexts.
+- [Netty 4.2 — `ChannelHandlerContext`](https://netty.io/4.2/api/io/netty/channel/ChannelHandlerContext.html): `fireChannelRead`, `write`, `flush`, `read`, and invocation entry points.
+- [Netty 4.2 — `ChannelInboundHandlerAdapter`](https://netty.io/4.2/api/io/netty/channel/ChannelInboundHandlerAdapter.html), [`ChannelOutboundHandlerAdapter`](https://netty.io/4.2/api/io/netty/channel/ChannelOutboundHandlerAdapter.html), and [`ChannelDuplexHandler`](https://netty.io/4.2/api/io/netty/channel/ChannelDuplexHandler.html).
+- [Netty 4.2 — `SimpleChannelInboundHandler`](https://netty.io/4.2/api/io/netty/channel/SimpleChannelInboundHandler.html), [`ByteBuf`](https://netty.io/4.2/api/io/netty/buffer/ByteBuf.html), and [`ReferenceCountUtil`](https://netty.io/4.2/api/io/netty/util/ReferenceCountUtil.html).
+- [Netty 4.2 — `EmbeddedChannel`](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html) and [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html): pipeline testing and handler examples.
 
-> **Kết luận:** `ChannelInboundHandler` giúp nhận và xử lý sự kiện từ transport đi vào ứng dụng; `ChannelOutboundHandler` giúp kiểm soát các thao tác từ ứng dụng đi ra transport. Chọn đúng loại handler, giữ thứ tự codec hợp lý, forward/release đúng message và không chặn EventLoop là nền tảng cho Netty TCP/UDP an toàn, dễ kiểm thử và mở rộng.
+> **Conclusion:** `ChannelInboundHandler` receives and processes events flowing from the transport into the application; `ChannelOutboundHandler` controls operations flowing from the application out to the transport. Picking the right handler type, keeping sensible codec order, forwarding/releasing messages properly, and never blocking the EventLoop form the foundation for safe, testable, and scalable Netty TCP/UDP systems.
+

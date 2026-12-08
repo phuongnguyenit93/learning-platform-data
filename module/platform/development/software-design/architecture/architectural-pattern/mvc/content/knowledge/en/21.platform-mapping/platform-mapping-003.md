@@ -1,54 +1,54 @@
-# Áp dụng MVC với JavaFX và ranh giới của FXML
+# Applying MVC with JavaFX and the Boundaries of FXML
 
-## 1. JavaFX có thể tổ chức theo MVC như thế nào?
+## 1. How Can JavaFX Be Organized with MVC?
 
-JavaFX cung cấp các thành phần giao diện như `Stage`, `Scene`, `Node`, control và cơ chế binding property. FXML cho phép mô tả cây giao diện bằng XML; `FXMLLoader` đọc cấu trúc đó, tạo các node và kết nối chúng với controller. Những cơ chế này có thể được tổ chức theo Model–View–Controller (MVC) để giao diện, điều phối tương tác và nghiệp vụ giữ các trách nhiệm riêng.
+JavaFX provides UI components such as `Stage`, `Scene`, `Node`, controls, and property binding mechanisms. FXML lets you describe the UI tree in XML; `FXMLLoader` reads that structure, creates the nodes, and connects them to a controller. These mechanisms can be organized according to Model–View–Controller (MVC) so that UI, interaction coordination, and business logic keep separate responsibilities.
 
-Trong một ứng dụng quản lý sách:
+In a library management application:
 
-- **Model** biểu diễn dữ liệu và quy tắc nghiệp vụ. Trong ứng dụng phân tầng, Controller thường gọi Application Service; Service phối hợp Domain Model và Repository để thực hiện use case.
-- **View** là cây node JavaFX, layout, control và style. FXML thường mô tả phần cấu trúc của View.
-- **Controller** nhận sự kiện từ View, đọc input, gọi use case, chuyển kết quả thành trạng thái hiển thị và cập nhật View.
+- **Model** represents data and business rules. In a layered application, the Controller typically calls an Application Service; the Service coordinates the Domain Model and Repository to execute the use case.
+- **View** is the JavaFX node tree, layouts, controls, and styles. FXML usually describes the structural part of the View.
+- **Controller** receives events from the View, reads input, invokes use cases, converts results into display state, and updates the View.
 
-Luồng tương tác điển hình:
+Typical interaction flow:
 
 ~~~mermaid
 flowchart TD
-    U[Người dùng] --> V[View: FXML và JavaFX Nodes]
+    U[User] --> V[View: FXML and JavaFX Nodes]
     V -->|Action / input| C[JavaFX Controller]
     C -->|Command / use case| S[Application Service]
-    S --> M[Domain Model và Repository]
+    S --> M[Domain Model and Repository]
     M --> S
-    S -->|Kết quả / lỗi có nghĩa| C
-    C -->|Cập nhật property và control| V
+    S -->|Result / meaningful error| C
+    C -->|Update properties and controls| V
 ~~~
 
-JavaFX không bắt buộc một kiến trúc MVC duy nhất. `FXMLLoader` chỉ hỗ trợ nạp View và kết nối controller; nó không tự tạo ranh giới nghiệp vụ. Cách tổ chức MVC đến từ việc thiết kế class, dependency và luồng dữ liệu của ứng dụng.
+JavaFX does not enforce a single MVC architecture. `FXMLLoader` only assists with loading the View and wiring the controller; it does not create business boundaries by itself. MVC organization comes from how you design classes, dependencies, and data flow in the application.
 
-## 2. FXML là gì và không phải là gì?
+## 2. What FXML Is and What It Is Not
 
-FXML là định dạng XML mô tả object graph, thường là cây node giao diện JavaFX. Một file FXML có thể khai báo layout, control, thuộc tính, liên kết `fx:id`, controller và các event handler.
+FXML is an XML format describing an object graph, typically a JavaFX UI node tree. An FXML file can declare layouts, controls, properties, `fx:id` bindings, a controller, and event handlers.
 
-FXML phù hợp để mô tả:
+FXML is suited for describing:
 
-- Cấu trúc `VBox`, `HBox`, `BorderPane`, `GridPane` và các layout khác.
-- TextField, Button, Label, TableView, Menu và control tương tác.
-- Thuộc tính như spacing, padding, prompt text, text và style class.
-- `fx:id` để controller truy cập node được inject.
-- Event handler như `onAction="#handleSave"` để chuyển sự kiện đến controller.
+- `VBox`, `HBox`, `BorderPane`, `GridPane`, and other layout structures.
+- TextField, Button, Label, TableView, Menu, and interactive controls.
+- Properties such as spacing, padding, prompt text, text, and style classes.
+- `fx:id` so the controller can access injected nodes.
+- Event handlers such as `onAction="#handleSave"` to forward events to the controller.
 
-FXML không nên trở thành nơi chứa:
+FXML should not become the place for:
 
-- Quy tắc nghiệp vụ như tính giá, duyệt đơn hoặc kiểm tra quyền.
-- Truy vấn database, gọi HTTP client hoặc đọc secret.
-- Quy trình điều phối nhiều use case.
-- Logic phức tạp phụ thuộc trạng thái miền.
+- Business rules such as pricing calculations, order approval, or permission checks.
+- Database queries, HTTP client calls, or reading secrets.
+- Orchestrating workflows across multiple use cases.
+- Complex logic dependent on domain state.
 
-FXML là phần khai báo View. Controller là điểm nối giữa View và use case. Model/Service bảo vệ quy tắc và trạng thái nghiệp vụ. Việc đặt một đoạn mã trong controller hay FXML không tự làm nó trở thành logic trình bày; cần xét trách nhiệm mà đoạn mã đang thực hiện.
+FXML is the declarative part of the View. The Controller is the bridge between the View and use cases. The Model/Service protects business rules and state. Putting a piece of code in the controller or FXML does not automatically make it presentation logic; you must consider the responsibility that code performs.
 
-## 3. Cấu trúc package gợi ý
+## 3. Suggested Package Structure
 
-Một cấu trúc nhỏ có thể tách theo chức năng và tầng:
+A small structure can split by feature and layer:
 
 ~~~text
 src/main/java/
@@ -73,13 +73,13 @@ src/main/resources/
     book-form.css
 ~~~
 
-Đây là cách phân chia minh họa, không phải cấu trúc thư mục bắt buộc. Với ứng dụng lớn, có thể tổ chức theo feature như `books`, `members`, `loans`, bên trong mỗi feature vẫn tách domain/application/ui/infrastructure theo mức cần thiết.
+This is an illustrative breakdown, not a mandatory directory structure. For larger applications, you can organize by features such as `books`, `members`, and `loans`, separating domain/application/ui/infrastructure within each feature as needed.
 
-Điểm cần giữ là class miền không phụ thuộc `javafx.scene.*` hoặc FXML; Controller không trực tiếp chứa SQL; FXML không tham chiếu đến repository hoặc service để tự thực hiện nghiệp vụ.
+The key is that domain classes do not depend on `javafx.scene.*` or FXML; Controllers do not directly contain SQL; and FXML does not reference repositories or services to execute business logic directly.
 
-## 4. Tạo View bằng FXML
+## 4. Creating a View with FXML
 
-Ví dụ `book-form.fxml` mô tả form tạo sách:
+Example `book-form.fxml` describing a create-book form:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -95,28 +95,28 @@ Ví dụ `book-form.fxml` mô tả form tạo sách:
     <padding>
         <Insets top="16" right="16" bottom="16" left="16" />
     </padding>
-    <Label text="Tạo sách mới" styleClass="page-title" />
-    <TextField fx:id="titleField" promptText="Tiêu đề sách" />
+    <Label text="Create New Book" styleClass="page-title" />
+    <TextField fx:id="titleField" promptText="Book title" />
     <Label fx:id="titleErrorLabel" styleClass="field-error" />
     <TextField fx:id="isbnField" promptText="ISBN" />
     <Label fx:id="isbnErrorLabel" styleClass="field-error" />
-    <Button text="Lưu" onAction="#handleSave" />
+    <Button text="Save" onAction="#handleSave" />
     <Label fx:id="statusLabel" />
 </VBox>
 ~~~
 
-`fx:controller` chỉ định class controller gắn với file FXML. Mỗi `fx:id` tương ứng với một field có tên phù hợp trong controller. `onAction="#handleSave"` yêu cầu FXMLLoader kết nối event của Button với phương thức handler được đánh dấu `@FXML`.
+`fx:controller` specifies the controller class bound to the FXML file. Each `fx:id` corresponds to a matching field name in the controller. `onAction="#handleSave"` tells FXMLLoader to connect the Button's event to the handler method annotated with `@FXML`.
 
-Không cần viết `fx:id` cho mọi node. Chỉ đặt ID cho node mà controller hoặc cơ chế binding cần truy cập. Các thuộc tính bố cục thuần túy có thể nằm trong FXML để tránh làm controller phải thiết lập từng chi tiết giao diện.
+You do not need to put `fx:id` on every node. Only assign IDs to nodes that the controller or binding mechanism needs to access. Pure layout properties can stay in FXML to avoid forcing the controller to configure every UI detail manually.
 
-## 5. Controller nhận sự kiện và gọi use case
+## 5. Controller Receiving Events and Invoking Use Cases
 
-Controller thường có hai nhóm dependency:
+A controller typically has two groups of dependencies:
 
-- Dependency do FXMLLoader inject như `TextField`, `Label` và `Button` qua `@FXML`.
-- Dependency ứng dụng như `CreateBookUseCase`, được cung cấp qua constructor hoặc factory.
+- Dependencies injected by FXMLLoader, such as `TextField`, `Label`, and `Button` via `@FXML`.
+- Application dependencies such as `CreateBookUseCase`, supplied through a constructor or factory.
 
-Ví dụ hợp đồng use case:
+Example use case contract:
 
 ~~~java
 public record CreateBookCommand(String title, String isbn) {}
@@ -127,7 +127,7 @@ public interface CreateBookUseCase {
 
 public class DuplicateIsbnException extends RuntimeException {
     public DuplicateIsbnException() {
-        super("ISBN đã tồn tại");
+        super("ISBN already exists");
     }
 }
 ~~~
@@ -180,21 +180,21 @@ public final class BookFormController {
         String title = titleField.getText();
         String isbn = isbnField.getText();
 
-        // Kiểm tra đơn giản để phản hồi sớm ngay trên form.
+        // Simple check for immediate feedback right on the form.
         if (title == null || title.isBlank()) {
-            titleErrorLabel.setText("Vui lòng nhập tiêu đề.");
+            titleErrorLabel.setText("Please enter a title.");
             return;
         }
         if (isbn == null || isbn.isBlank()) {
-            isbnErrorLabel.setText("Vui lòng nhập ISBN.");
+            isbnErrorLabel.setText("Please enter an ISBN.");
             return;
         }
 
         try {
             createBook.create(new CreateBookCommand(title.trim(), isbn.trim()));
-            statusLabel.setText("Đã tạo sách thành công.");
+            statusLabel.setText("Book created successfully.");
         } catch (DuplicateIsbnException exception) {
-            isbnErrorLabel.setText("ISBN này đã được sử dụng.");
+            isbnErrorLabel.setText("This ISBN is already in use.");
         }
     }
 
@@ -206,23 +206,23 @@ public final class BookFormController {
 }
 ~~~
 
-Đoạn mã giả định use case đã được triển khai và ném `DuplicateIsbnException` khi ISBN bị trùng. Controller kiểm tra rỗng để phản hồi nhanh, nhưng use case và Domain Model vẫn phải kiểm tra invariant vì cùng chức năng có thể được gọi từ API, import hoặc tác vụ nền.
+The snippet assumes the use case is implemented and throws `DuplicateIsbnException` when an ISBN collides. The Controller performs blank checks for fast feedback, but the use case and Domain Model must still enforce invariants because the same feature could be invoked from an API, import, or background job.
 
-Controller không tự tạo `CreateBookUseCase`, không biết database nào được dùng và không tự thực hiện câu SQL. Nó chuyển input thành command, gọi use case và ánh xạ kết quả có ý nghĩa thành trạng thái hiển thị.
+The Controller does not instantiate `CreateBookUseCase`, does not know which database is used, and does not execute SQL queries itself. It translates input into a command, calls the use case, and maps meaningful outcomes into display state.
 
-## 6. FXMLLoader và thời điểm inject controller
+## 6. FXMLLoader and When Controller Injection Happens
 
-Khi nạp FXML, FXMLLoader thực hiện các bước chính:
+When loading FXML, FXMLLoader performs these main steps:
 
-1. Đọc file FXML và tạo các node trong cây giao diện.
-2. Tạo controller được chỉ định bởi `fx:controller`.
-3. Inject các node có `fx:id` vào field tương ứng được đánh dấu `@FXML`.
-4. Gọi phương thức `initialize()` sau khi các field FXML đã được inject.
-5. Trả về root node để ứng dụng gắn vào Scene hoặc container.
+1. Reads the FXML file and constructs the nodes in the UI tree.
+2. Instantiates the controller specified by `fx:controller`.
+3. Injects nodes with `fx:id` into matching fields annotated with `@FXML`.
+4. Calls the `initialize()` method after all `@FXML` fields have been injected.
+5. Returns the root node for the application to attach to a Scene or container.
 
-Vì constructor chạy trước khi các field `@FXML` được inject, không truy cập `titleField`, `statusLabel` hoặc node khác trong constructor. Hãy dùng constructor để nhận dependency ứng dụng; dùng `initialize()` để cấu hình control, binding và listener cần node đã được inject.
+Because the constructor runs before `@FXML` fields are injected, do not access `titleField`, `statusLabel`, or other nodes in the constructor. Use the constructor to receive application dependencies; use `initialize()` to configure controls, bindings, and listeners that require injected nodes.
 
-Ví dụ nạp FXML:
+Example loading FXML:
 
 ~~~java
 FXMLLoader loader = new FXMLLoader(
@@ -233,11 +233,11 @@ stage.setScene(scene);
 stage.show();
 ~~~
 
-Nếu file không tồn tại, `getResource(...)` có thể trả `null` và việc nạp sẽ thất bại. Hãy kiểm tra resource path và bảo đảm FXML được đóng gói vào classpath/module path.
+If the file does not exist, `getResource(...)` may return `null` and loading will fail. Check the resource path and ensure the FXML is packaged on the classpath/module path.
 
-## 7. Tiêm dependency cho Controller qua controllerFactory
+## 7. Injecting Dependencies into Controllers via controllerFactory
 
-Mặc định, nếu FXML khai báo `fx:controller`, FXMLLoader cần cách tạo controller phù hợp; cách mặc định thường yêu cầu constructor không tham số. Khi controller cần constructor injection, cung cấp `controllerFactory`.
+By default, if FXML declares `fx:controller`, FXMLLoader needs a way to instantiate the controller; the default mechanism usually requires a no-argument constructor. When a controller requires constructor injection, supply a `controllerFactory`.
 
 ~~~java
 FXMLLoader loader = new FXMLLoader(
@@ -248,43 +248,43 @@ loader.setControllerFactory(controllerType -> {
         return new BookFormController(createBookUseCase);
     }
     throw new IllegalArgumentException(
-            "Controller chưa được đăng ký: " + controllerType.getName());
+            "Unregistered controller: " + controllerType.getName());
 });
 
 Parent root = loader.load();
 ~~~
 
-`createBookUseCase` được tạo ở composition root hoặc lấy từ DI container của ứng dụng. Factory quyết định controller nào được tạo và dependency nào được cung cấp. Với nhiều màn hình, nên dùng một factory/DI container có cấu hình rõ thay vì viết nhiều nhánh rải rác.
+`createBookUseCase` is constructed in the composition root or retrieved from the application's DI container. The factory decides which controller is created and which dependencies are supplied. With many screens, use an explicitly configured factory/DI container rather than scattered conditional branches.
 
-Nếu dùng Spring, Guice hoặc container khác, controllerFactory có thể ủy quyền việc tạo bean cho container. Cần chọn scope phù hợp: controller gắn với một màn hình thường nên là instance riêng cho lần nạp màn hình đó, tránh dùng singleton controller chứa state của từng form.
+If using Spring, Guice, or another container, `controllerFactory` can delegate bean creation to the container. Choose an appropriate scope: a controller bound to a screen should normally be a separate instance per load of that screen, avoiding singleton controllers that hold per-form state.
 
-Không đồng thời khai báo `fx:controller` trong FXML và gọi `loader.setController(...)` cho cùng lần nạp. Nếu tự gọi `setController`, bỏ `fx:controller` khỏi FXML; nếu giữ `fx:controller`, dùng `controllerFactory` để kiểm soát việc tạo.
+Do not simultaneously declare `fx:controller` in FXML and call `loader.setController(...)` for the same load. If you call `setController` manually, omit `fx:controller` from FXML; if you keep `fx:controller`, use `controllerFactory` to control instantiation.
 
-## 8. Ranh giới của FXML và Controller
+## 8. Boundaries Between FXML and Controller
 
-FXML và Controller cùng thuộc presentation layer nhưng có vai trò khác nhau:
+FXML and Controller both belong to the presentation layer, but have different roles:
 
-| Trách nhiệm | Nơi phù hợp |
+| Responsibility | Appropriate Place |
 |---|---|
-| Khai báo layout, control, label, style class | FXML |
-| Khai báo `fx:id` và nối event handler | FXML |
-| Đọc input từ control và chuyển thành command | Controller |
-| Hiển thị lỗi theo trường hoặc trạng thái loading | Controller/View |
-| Bind property đơn giản và định dạng hiển thị | FXML hoặc Controller tùy độ phức tạp |
-| Điều phối use case | Application Service được Controller gọi |
-| Kiểm tra invariant và chuyển trạng thái miền | Domain Model/Application layer |
-| Truy vấn database hoặc gọi dịch vụ ngoài | Repository/gateway ở infrastructure |
-| Xác thực và phân quyền | Security/application policy ở server-side boundary |
+| Declaring layouts, controls, labels, style classes | FXML |
+| Declaring `fx:id` and wiring event handlers | FXML |
+| Reading input from controls and converting to commands | Controller |
+| Displaying field errors or loading state | Controller/View |
+| Simple property binding and display formatting | FXML or Controller depending on complexity |
+| Orchestrating use cases | Application Service invoked by Controller |
+| Checking invariants and domain state transitions | Domain Model/Application layer |
+| Querying databases or calling external services | Repositories/gateways in infrastructure |
+| Authentication and authorization | Security/application policy at server-side boundary |
 
-Không đặt truy vấn hoặc quy tắc nghiệp vụ trong `onAction` của FXML. Event handler chỉ nên trỏ đến phương thức controller có tên diễn đạt thao tác, ví dụ `handleSave`, `handleSearch` hoặc `handleCancel`.
+Do not place queries or business rules inside `onAction` in FXML. Event handlers should only point to controller methods whose names express the interaction, such as `handleSave`, `handleSearch`, or `handleCancel`.
 
-Controller cũng không nên trở thành một “God Controller”. Nếu một màn hình có nhiều thao tác phức tạp, chuyển điều phối nghiệp vụ vào use case riêng, tách mapper hoặc presentation model, và để controller giữ vai trò cầu nối.
+The Controller should also not become a "God Controller." If a screen has complex operations, move business orchestration into dedicated use cases, extract mappers or presentation models, and keep the controller as a bridge.
 
-## 9. Model không nên phụ thuộc JavaFX Property
+## 9. Models Should Not Depend on JavaFX Properties
 
-JavaFX cung cấp `StringProperty`, `IntegerProperty`, `BooleanProperty`, `ObservableList` và nhiều loại observable khác. Chúng hữu ích cho binding giao diện, nhưng không có nghĩa mọi Domain Entity nên dùng các kiểu này.
+JavaFX provides `StringProperty`, `IntegerProperty`, `BooleanProperty`, `ObservableList`, and other observable types. They are useful for UI binding, but that does not mean every Domain Entity should use these types.
 
-Ví dụ, có thể giữ Domain Model thuần Java:
+For example, you can keep the Domain Model in pure Java:
 
 ~~~java
 public final class Book {
@@ -301,14 +301,14 @@ public final class Book {
 
     public void rename(String newTitle) {
         if (newTitle == null || newTitle.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không hợp lệ");
+            throw new IllegalArgumentException("Invalid title");
         }
         this.title = newTitle.trim();
     }
 }
 ~~~
 
-Ở presentation layer, có thể tạo View Model dùng JavaFX property:
+At the presentation layer, you can create a View Model using JavaFX properties:
 
 ~~~java
 import javafx.beans.property.SimpleStringProperty;
@@ -327,11 +327,11 @@ public final class BookRowViewModel {
 }
 ~~~
 
-Controller hoặc mapper chuyển Domain Model thành View Model. Cách tách này giúp Domain Model không phụ thuộc JavaFX, dễ kiểm thử và có thể dùng lại ở REST API hoặc batch job. Với ứng dụng nhỏ, có thể bind trực tiếp một DTO đơn giản; hãy tránh để framework UI lan vào toàn bộ mô hình miền khi không có nhu cầu rõ ràng.
+The Controller or a mapper converts the Domain Model into the View Model. This separation keeps the Domain Model independent of JavaFX, easy to test, and reusable in a REST API or batch job. For small applications, you can bind a simple DTO directly; avoid letting the UI framework leak across the entire domain model without a clear need.
 
-## 10. Binding dữ liệu cho TableView
+## 10. Data Binding for TableView
 
-Với màn hình danh sách, Controller có thể nhận `ObservableList` hoặc View Model và gắn dữ liệu vào TableView. Ví dụ:
+For list screens, the Controller can receive an `ObservableList` or View Model and attach the data to a TableView. For example:
 
 ~~~java
 @FXML
@@ -355,35 +355,35 @@ private void showBooks(List<Book> books) {
 }
 ~~~
 
-Ví dụ cần các import JavaFX collection/control và `java.util.List`. `cellValueFactory` xác định property dùng để hiển thị trong cột. Việc lấy danh sách sách nên được thực hiện qua use case; `showBooks` chỉ chuyển dữ liệu thành dạng trình bày và cập nhật control.
+The example requires JavaFX collection/control imports and `java.util.List`. `cellValueFactory` specifies the property displayed in the column. Fetching the book list should occur through a use case; `showBooks` only converts data into presentation form and updates the control.
 
-Không để TableView giữ trực tiếp một tập Entity có thể bị chỉnh sửa tùy ý nếu điều đó làm lộ trạng thái miền. Khi người dùng chọn một dòng và nhấn Xóa, Controller lấy ID từ row model rồi gọi use case; Service tải đối tượng và kiểm tra quyền/trạng thái trước khi thay đổi.
+Do not let TableView directly hold a mutable set of Entities if doing so exposes domain state to arbitrary edits. When the user selects a row and clicks Delete, the Controller retrieves the ID from the row model and invokes the use case; the Service loads the object and checks permissions/state before mutating it.
 
-## 11. CSS và tài nguyên giao diện
+## 11. CSS and UI Resources
 
-CSS JavaFX điều khiển phong cách của node như màu sắc, font, khoảng cách và trạng thái pseudo-class. Có thể đặt style class trong FXML:
+JavaFX CSS controls node styling such as colors, fonts, spacing, and pseudo-class states. Style classes can be placed in FXML:
 
 ~~~xml
-<Label text="Tiêu đề sách" styleClass="field-label" />
+<Label text="Book title" styleClass="field-label" />
 <Label fx:id="titleErrorLabel" styleClass="field-error" />
 ~~~
 
-Rồi gắn stylesheet vào Scene hoặc root:
+Then attach the stylesheet to the Scene or root:
 
 ~~~java
 scene.getStylesheets().add(
         getClass().getResource("book-form.css").toExternalForm());
 ~~~
 
-CSS nên mô tả diện mạo và trạng thái trực quan. Không đặt quy tắc nghiệp vụ trong stylesheet. Có thể dùng pseudo-class hoặc style class để thể hiện trạng thái lỗi/disabled, còn Controller hoặc View Model quyết định trạng thái đó dựa trên kết quả use case.
+CSS should describe appearance and visual state. Do not place business rules in stylesheets. Pseudo-classes or style classes can indicate error/disabled states, while the Controller or View Model determines those states based on use case results.
 
-Đường dẫn FXML, CSS, ảnh và icon nên được nạp như classpath/module resources. Không ghép đường dẫn file từ input người dùng. Với ứng dụng modular, package chứa controller cần được mở cho `javafx.fxml` để FXMLLoader truy cập các field và method `@FXML` bằng reflection.
+Paths for FXML, CSS, images, and icons should be loaded as classpath/module resources. Do not construct file paths from user input. For modular applications, packages containing controllers must be opened to `javafx.fxml` so FXMLLoader can access `@FXML` fields and methods via reflection.
 
-## 12. Xử lý tác vụ lâu bằng Task và Service
+## 12. Handling Long Tasks with Task and Service
 
-JavaFX có một Application Thread chịu trách nhiệm xử lý event và cập nhật scene graph. Không chạy truy vấn database, gọi HTTP hoặc xử lý tệp lớn đồng bộ trên thread này, vì giao diện sẽ bị đứng cho đến khi công việc hoàn tất.
+JavaFX has an Application Thread responsible for processing events and updating the scene graph. Do not run database queries, HTTP calls, or large file processing synchronously on this thread, because the UI will freeze until the work completes.
 
-Dùng `Task` để chạy công việc nền và cập nhật giao diện trong callback được thực thi trên JavaFX Application Thread:
+Use `Task` to run background work and update the UI in callbacks executed on the JavaFX Application Thread:
 
 ~~~java
 Task<BookDetails> task = new Task<>() {
@@ -396,28 +396,28 @@ Task<BookDetails> task = new Task<>() {
 task.setOnSucceeded(event -> {
     BookDetails details = task.getValue();
     titleLabel.setText(details.title());
-    statusLabel.setText("Đã tải dữ liệu.");
+    statusLabel.setText("Data loaded.");
 });
 
 task.setOnFailed(event -> {
-    statusLabel.setText("Không thể tải dữ liệu.");
+    statusLabel.setText("Unable to load data.");
     logger.warn("Load book failed", task.getException());
 });
 
 executor.execute(task);
 ~~~
 
-Ví dụ giả định `bookQuery`, `bookId`, `titleLabel`, `statusLabel`, `logger` và `executor` đã được cung cấp. `call()` chạy trên worker thread; các handler `setOnSucceeded` và `setOnFailed` được gọi trên JavaFX Application Thread nên có thể cập nhật control an toàn. Không gọi `titleLabel.setText(...)` trực tiếp bên trong `call()`.
+This example assumes `bookQuery`, `bookId`, `titleLabel`, `statusLabel`, `logger`, and `executor` are provided. `call()` runs on a worker thread; the `setOnSucceeded` and `setOnFailed` handlers execute on the JavaFX Application Thread so controls can be updated safely. Do not call `titleLabel.setText(...)` directly inside `call()`.
 
-Với tác vụ có thể tái sử dụng và cần trạng thái READY/SCHEDULED/RUNNING/SUCCEEDED/FAILED, JavaFX `Service` có thể quản lý việc tạo và chạy `Task`. Dù dùng `Task` hay `Service`, cần xử lý hủy tác vụ, lỗi và trường hợp màn hình đã đóng trước khi kết quả về.
+For reusable tasks requiring READY/SCHEDULED/RUNNING/SUCCEEDED/FAILED states, JavaFX `Service` can manage creating and running `Task` instances. Whether using `Task` or `Service`, handle task cancellation, errors, and cases where the screen has closed before results arrive.
 
-## 13. Điều hướng giữa các màn hình
+## 13. Navigation Between Screens
 
-Không nên để Controller của màn hình A tự tìm và thao tác trực tiếp vào mọi node của màn hình B. Cách này tạo coupling giữa các View và khiến việc thay layout trở nên khó khăn.
+Do not let the Controller of screen A locate and directly manipulate nodes of screen B. This couples Views together and makes layout changes difficult.
 
-Có thể dùng một thành phần điều hướng hoặc screen coordinator chịu trách nhiệm nạp FXML, tạo controller và thay Scene/root. Controller chỉ phát yêu cầu điều hướng sau khi use case hoàn tất.
+You can use a navigator component or screen coordinator responsible for loading FXML, creating controllers, and swapping the Scene/root. Controllers only issue navigation requests after a use case completes.
 
-Ví dụ hợp đồng:
+Example contract:
 
 ~~~java
 public interface Navigator {
@@ -426,24 +426,24 @@ public interface Navigator {
 }
 ~~~
 
-`Navigator` là abstraction của presentation/application boundary. Implementation biết FXML resource, Stage hoặc Scene hiện tại; controller chỉ yêu cầu chuyển màn hình. Với ứng dụng nhỏ, có thể dùng một lớp `ViewLoader` hoặc `ScreenManager` thay vì xây dựng navigation framework lớn.
+`Navigator` is an abstraction at the presentation/application boundary. Its implementation knows the FXML resources and current Stage or Scene; the controller simply requests a screen transition. For small applications, a `ViewLoader` or `ScreenManager` class can be used instead of building a heavy navigation framework.
 
-## 14. Kiểm thử MVC JavaFX
+## 14. Testing JavaFX MVC
 
-Cần kiểm tra riêng các trách nhiệm:
+Responsibilities should be verified separately:
 
-| Phạm vi | Nội dung cần kiểm tra |
+| Scope | What to Verify |
 |---|---|
-| Domain Model | Invariant và hành vi nghiệp vụ không phụ thuộc JavaFX |
-| Application Service | Use case, transaction và quy tắc phối hợp |
-| Controller | Input được chuyển thành command đúng; kết quả/lỗi được ánh xạ thành trạng thái View |
-| FXML loading | File hợp lệ, controller được tạo, `fx:id` được inject và handler được kết nối |
-| View binding | Property và collection hiển thị đúng trong control |
-| End-to-end UI | Người dùng thao tác qua màn hình và nhận kết quả đúng |
+| Domain Model | Invariants and business behavior independent of JavaFX |
+| Application Service | Use cases, transactions, and orchestration rules |
+| Controller | Input is translated into the right command; results/errors map to View state |
+| FXML loading | Valid file, controller created, `fx:id` injected, and handlers wired |
+| View binding | Properties and collections render properly in controls |
+| End-to-end UI | Users interact across screens and receive the expected outcome |
 
-Controller có thể unit test bằng cách tiêm fake/mock use case và một abstraction cho phần cập nhật View. Nếu controller trực tiếp sử dụng control JavaFX, test có thể khởi tạo JavaFX toolkit và nạp FXML bằng FXMLLoader để xác minh injection cùng event wiring.
+Controllers can be unit tested by injecting a fake/mock use case and an abstraction for View updates. If a controller directly manipulates JavaFX controls, tests can initialize the JavaFX toolkit and load FXML via FXMLLoader to verify injection and event wiring.
 
-Ví dụ test nạp FXML:
+Example FXML loading test:
 
 ~~~java
 FXMLLoader loader = new FXMLLoader(
@@ -457,13 +457,13 @@ assertNotNull(root);
 assertNotNull(controller);
 ~~~
 
-Đây là kiểm tra tích hợp tối thiểu cho resource và controller construction; để kiểm tra thao tác nút hoặc binding thực tế, cần khởi tạo JavaFX toolkit và chạy tương tác trên JavaFX Application Thread. Môi trường CI headless có thể cần cấu hình toolkit/display ảo hoặc dùng test framework JavaFX phù hợp.
+This is a minimal integration test for resources and controller construction; to test actual button actions or bindings, initialize the JavaFX toolkit and run interactions on the JavaFX Application Thread. Headless CI environments may need virtual display/toolkit configuration or an appropriate JavaFX test framework.
 
-Không nên kiểm tra mọi chi tiết pixel trong unit test Controller. Test layout/visual regression thuộc lớp UI test riêng; test controller tập trung vào điều phối và ánh xạ trạng thái.
+Do not verify every pixel detail in Controller unit tests. Layout/visual regression tests belong in a separate UI test layer; controller tests focus on coordination and state mapping.
 
-## 15. Java Module System và quyền truy cập FXML
+## 15. Java Module System and FXML Access Permissions
 
-Nếu ứng dụng dùng Java Platform Module System, FXMLLoader cần quyền truy cập reflective vào package controller. `module-info.java` thường cần khai báo các module JavaFX và mở package UI cho `javafx.fxml`:
+If the application uses the Java Platform Module System, FXMLLoader needs reflective access to controller packages. `module-info.java` typically needs to declare JavaFX modules and open the UI package to `javafx.fxml`:
 
 ~~~java
 module com.example.library {
@@ -475,25 +475,25 @@ module com.example.library {
 }
 ~~~
 
-`opens` cho phép FXMLLoader truy cập các thành phần `@FXML` không public trong package được chỉ định. Nếu thiếu khai báo này, ứng dụng modular có thể gặp lỗi reflective access khi nạp FXML. Chỉ mở package cần thiết; không mở toàn bộ module một cách tùy tiện.
+`opens` allows FXMLLoader to access non-public `@FXML` members in the specified package. Without this declaration, modular applications may encounter reflective access errors when loading FXML. Only open necessary packages; do not open the entire module indiscriminately.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-- **Đặt nghiệp vụ trong FXML handler hoặc Controller:** các quy tắc có thể bị bỏ qua khi use case được gọi từ nơi khác.
-- **Để Controller tự tạo Service:** khó thay thế dependency và kiểm thử.
-- **Truy cập field `@FXML` trong constructor:** các node chưa được FXMLLoader inject ở thời điểm đó.
-- **Dùng `fx:controller` đồng thời với `setController`:** hai cơ chế tạo controller xung đột trong cùng lần nạp.
-- **Không dùng controllerFactory khi cần constructor injection:** FXMLLoader mặc định không biết dependency ứng dụng phải lấy từ đâu.
-- **Dùng singleton controller cho nhiều cửa sổ:** state và node của các màn hình có thể bị dùng chung ngoài ý muốn.
-- **Đưa JavaFX Property vào Domain Model chỉ để binding:** làm miền phụ thuộc framework UI.
-- **Chạy truy vấn hoặc HTTP đồng bộ trên JavaFX Application Thread:** giao diện bị treo.
-- **Cập nhật control từ background thread:** vi phạm quy tắc thread của JavaFX và có thể gây lỗi khó tái hiện.
-- **Để controller màn hình này truy cập node của màn hình khác:** tạo coupling và khó thay đổi giao diện.
-- **Đặt dữ liệu người dùng hoặc secret trong resource public:** có thể làm lộ nội dung qua URL tĩnh.
-- **Quên `opens ... to javafx.fxml` trong ứng dụng modular:** FXMLLoader không thể inject field hoặc gọi handler cần thiết.
+- **Putting business logic in FXML handlers or Controllers:** rules can be bypassed when the use case is invoked elsewhere.
+- **Letting Controllers instantiate Services directly:** makes replacing dependencies and testing difficult.
+- **Accessing `@FXML` fields in constructors:** nodes have not yet been injected by FXMLLoader at that point.
+- **Using `fx:controller` together with `setController`:** two controller creation mechanisms conflict during the same load.
+- **Not using controllerFactory when constructor injection is needed:** FXMLLoader by default does not know where to obtain application dependencies.
+- **Using a singleton controller for multiple windows:** state and nodes across screens may be unintentionally shared.
+- **Putting JavaFX Properties into the Domain Model solely for binding:** couples the domain to the UI framework.
+- **Running synchronous queries or HTTP calls on the JavaFX Application Thread:** freezes the UI.
+- **Updating controls from a background thread:** violates JavaFX threading rules and can cause hard-to-reproduce errors.
+- **Letting one screen's controller access another screen's nodes:** creates coupling and makes UI changes harder.
+- **Placing user data or secrets in public resources:** can expose contents via static URLs.
+- **Forgetting `opens ... to javafx.fxml` in modular applications:** FXMLLoader cannot inject fields or invoke required handlers.
 
-## 17. Kết luận
+## 17. Conclusion
 
-JavaFX có thể triển khai MVC bằng cách dùng FXML mô tả View, Controller nhận sự kiện và điều phối use case, còn Model/Application layer giữ dữ liệu cùng quy tắc nghiệp vụ. `FXMLLoader` tạo node, tạo controller, inject field `@FXML` rồi gọi `initialize()`; `controllerFactory` cho phép cung cấp dependency qua constructor.
+JavaFX can implement MVC by using FXML to describe the View, Controllers to receive events and coordinate use cases, and the Model/Application layer to hold data and business rules. `FXMLLoader` constructs nodes, creates the controller, injects `@FXML` fields, and then calls `initialize()`; `controllerFactory` enables supplying dependencies through constructors.
 
-Giữ FXML ở vai trò khai báo giao diện, Controller ở vai trò chuyển tiếp giữa giao diện và use case, và Model không phụ thuộc JavaFX. Dùng property binding cho trạng thái trình bày, `Task` hoặc `Service` cho công việc nền, navigation coordinator cho điều hướng và test riêng cho controller, FXML cùng UI. Những ranh giới này giúp giao diện dễ thay đổi, nghiệp vụ dễ kiểm thử và ứng dụng JavaFX không bị khóa vào cấu trúc của một màn hình.
+Keep FXML focused on declarative UI, Controllers acting as intermediaries between UI and use cases, and the Model independent of JavaFX. Use property binding for presentation state, `Task` or `Service` for background work, a navigation coordinator for screen transitions, and separate tests for controllers, FXML, and UI. These boundaries keep the UI easy to change, business logic easy to test, and JavaFX applications free from lock-in to a single screen's structure.

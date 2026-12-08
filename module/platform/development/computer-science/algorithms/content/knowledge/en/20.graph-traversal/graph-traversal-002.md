@@ -1,67 +1,67 @@
-# Duyệt theo chiều rộng (BFS)
+# Breadth-First Search (BFS)
 
-## 1. BFS là gì?
+## 1. What is BFS?
 
-**Breadth-First Search (BFS), hay duyệt theo chiều rộng**, là thuật toán duyệt đồ thị bằng cách khám phá các đỉnh theo từng lớp tính từ một hoặc nhiều đỉnh xuất phát. Thuật toán sử dụng **hàng đợi FIFO (First In, First Out)**: đỉnh vào hàng đợi trước được lấy ra xử lý trước. Cấu trúc ấy khác với stack/đệ quy thường dùng trong DFS, và chính nó tạo nên tính chất khoảng cách quan trọng của BFS.
+**Breadth-First Search (BFS)** is a graph traversal algorithm that explores vertices layer by layer starting from one or more source vertices. The algorithm uses a **FIFO (First In, First Out) queue**: vertices added to the queue earlier are popped and processed earlier. That structure differs from the stack/recursion commonly used in DFS, and it is what gives BFS its important distance property.
 
-Những bài toán điển hình:
+Typical problems:
 
-- Kiểm tra một đỉnh có **đi tới được** từ đỉnh nguồn không.
-- Liệt kê các đỉnh có thể đi tới và tính **số cạnh ít nhất** từ nguồn tới từng đỉnh.
-- Tìm và khôi phục **một đường đi ngắn nhất** trong đồ thị không trọng số.
-- Duyệt các **thành phần liên thông** của đồ thị vô hướng, bao gồm đỉnh cô lập.
-- Tìm khoảng cách tới **nguồn gần nhất** khi có nhiều điểm xuất phát (multi-source BFS).
-- Tìm đường trên lưới, mê cung hoặc không gian trạng thái mà mỗi chuyển động tốn cùng một đơn vị.
-- Kiểm tra đồ thị vô hướng có hai phía, phân lớp đỉnh, lan truyền theo thời gian từng bước.
+- Check whether a vertex is **reachable** from a source vertex.
+- List reachable vertices and compute the **minimum number of edges** from the source to each vertex.
+- Find and reconstruct **a shortest path** in an unweighted graph.
+- Traverse the **connected components** of an undirected graph, including isolated vertices.
+- Find the distance to the **nearest source** when there are multiple starting points (multi-source BFS).
+- Find paths on a grid, maze, or state space where every move costs one unit.
+- Check whether an undirected graph is bipartite, assign vertex levels, or simulate step-by-step propagation over time.
 
-BFS bảo đảm đường ngắn nhất **tính theo số cạnh** trên đồ thị không trọng số hoặc đồ thị có mọi cạnh cùng chi phí dương. Nếu cạnh có trọng số khác nhau, đường ít cạnh nhất có thể **đắt hơn** một đường nhiều cạnh; BFS thông thường không thay thế Dijkstra hay thuật toán xử lý trọng số.
+BFS guarantees the shortest path **by edge count** on unweighted graphs or graphs where every edge has the same positive cost. If edges have different weights, a path with fewer edges can be **more expensive** than a path with more edges; standard BFS does not replace Dijkstra or weighted shortest-path algorithms.
 
-### Hình dung bằng các lớp
+### Visualizing by Layers
 
-Từ một đỉnh xuất phát s:
+From a starting vertex s:
 
 ~~~text
-Lop 0: chinh s
-Lop 1: cac dinh ke s chua tham
-Lop 2: cac dinh moi can hai canh tu s
-Lop 3: cac dinh moi can ba canh tu s
+Layer 0: s itself
+Layer 1: unvisited neighbors of s
+Layer 2: new vertices requiring two edges from s
+Layer 3: new vertices requiring three edges from s
 ...
 ~~~
 
-BFS lần lượt giải quyết các lớp 0, 1, 2... Hàng đợi giữ các đỉnh đã phát hiện nhưng chưa kiểm tra xong láng giềng. Vì chỉ có một đơn vị chi phí trên mỗi cạnh, các đỉnh ở lớp d luôn được xử lý trước khi thuật toán bắt đầu lấy ra các đỉnh thuộc lớp d+1.
+BFS resolves layers 0, 1, 2... in order. The queue holds vertices that have been discovered but whose neighbors have not yet been fully checked. Because every edge costs one unit, vertices at layer d are always processed before the algorithm begins popping vertices at layer d+1.
 
-Đừng nhầm **duyệt hết đồ thị** với **BFS từ một nguồn**: nếu đồ thị không liên thông thì một BFS chỉ tới được một phần của đồ thị.
+Do not confuse **traversing the entire graph** with **single-source BFS**: if the graph is disconnected, a single BFS only reaches one part of the graph.
 
-## 2. Biểu diễn đồ thị để duyệt
+## 2. Graph Representation for Traversal
 
-Một đồ thị G=(V,E) gồm tập đỉnh V và tập cạnh E. Thông thường các đỉnh được gán chỉ số 0..n-1 với n=|V|. BFS cần phép toán “tìm các đỉnh kề của u”.
+A graph G=(V,E) consists of vertex set V and edge set E. Vertices are usually indexed 0..n-1 with n=|V|. BFS needs the operation "find the neighbors of u."
 
-**Danh sách kề (adjacency list):** với mỗi u, lưu tập hoặc danh sách các v có cạnh u→v. Đây là cách phù hợp với đồ thị thưa, tiết kiệm O(V+E) bộ nhớ. Mỗi đỉnh chỉ bị xử lý một lần, nên tổng số cạnh kề được duyệt là O(E), tính cả hai bản ghi của cạnh vô hướng.
+**Adjacency list:** for each u, store the set or list of v having an edge u→v. This suits sparse graphs and takes O(V+E) memory. Each vertex is processed at most once, so the total number of adjacent entries scanned is O(E), including both entries of an undirected edge.
 
-**Ma trận kề (adjacency matrix):** matrix[u][v] cho biết có cạnh hay không. Cần O(V²) bộ nhớ; muốn tìm mọi láng giềng của u có thể phải quét cả V cột. Khi duyệt toàn bộ đồ thị, BFS bằng ma trận thường có O(V²) thời gian.
+**Adjacency matrix:** matrix[u][v] indicates whether an edge exists. It requires O(V²) memory; finding all neighbors of u may require scanning all V columns. When traversing the entire graph, matrix-based BFS typically takes O(V²) time.
 
-### Cạnh có hướng và vô hướng
+### Directed and Undirected Edges
 
-Với cạnh **vô hướng** (u,v), khi tạo adjacency list phải thêm:
+For an **undirected** edge (u,v), when building the adjacency list you must add:
 
 ~~~text
 adj[u].add(v)
 adj[v].add(u)
 ~~~
 
-Với cạnh **có hướng** u→v, chỉ thêm v vào adj[u] trừ khi có thêm cạnh v→u trong input. BFS luôn tôn trọng hướng cạnh. Chẳng hạn đồ thị chỉ chứa 0→1 thì BFS từ 0 tới được 1, còn BFS từ 1 không tới được 0.
+For a **directed** edge u→v, only add v to adj[u] unless edge v→u also exists in the input. BFS always respects edge direction. For example, if a graph only contains 0→1, BFS from 0 reaches 1, while BFS from 1 does not reach 0.
 
-BFS trên đồ thị có hướng cho biết **reachability** từ nguồn, không tự động tìm **thành phần liên thông mạnh (SCC)**. Để tìm SCC có thể dùng Kosaraju hoặc Tarjan; phải phân biệt với component của đồ thị vô hướng.
+BFS on a directed graph reveals **reachability** from the source; it does not automatically find **strongly connected components (SCCs)**. To find SCCs, use Kosaraju or Tarjan; do not confuse them with undirected connected components.
 
-### Đồ thị dùng xuyên suốt bài
+### Graph Used Throughout This Lesson
 
-Ta xét 7 đỉnh 0..6 và 6 cạnh vô hướng được thêm theo thứ tự:
+Consider 7 vertices 0..6 and 6 undirected edges added in order:
 
 ~~~text
 (0,1) (0,2) (1,3) (2,3) (2,4) (4,5)
 ~~~
 
-Danh sách kề tương ứng:
+Corresponding adjacency list:
 
 ~~~text
 0: [1,2]
@@ -73,22 +73,22 @@ Danh sách kề tương ứng:
 6: []
 ~~~
 
-Đỉnh 6 cô lập. Đồ thị có hai thành phần: {0,1,2,3,4,5} và {6}. BFS từ 0 sẽ không nhìn thấy đỉnh 6 nếu không có vòng lặp ngoài duyệt các nguồn khác.
+Vertex 6 is isolated. The graph has two components: {0,1,2,3,4,5} and {6}. BFS from 0 will not see vertex 6 without an outer loop iterating over other sources.
 
-**Thứ tự láng giềng có tác động tới thứ tự BFS**, nhưng không làm thay đổi khoảng cách ngắn nhất. Nếu cần kết quả có thứ tự chính xác, hãy nêu rõ thứ tự xây adjacency list hoặc sắp danh sách kề.
+**Neighbor order affects BFS visit order**, but does not change shortest distances. If a specific order is required, specify how the adjacency list is built or sort the adjacency lists.
 
-## 3. Các biến trạng thái của BFS
+## 3. State Variables of BFS
 
-Một triển khai thông dụng giữ:
+A standard implementation maintains:
 
-- **queue:** hàng đợi FIFO các đỉnh đã phát hiện và đang chờ mở rộng.
-- **visited[v]:** true nếu đỉnh v đã được phát hiện.
-- **distance[v]:** số cạnh ít nhất từ nguồn đến v; có thể dùng -1 để biểu diễn chưa tới được.
-- **parent[v]:** đỉnh dẫn đến lần phát hiện đầu tiên v; dùng để dựng lại một đường đi ngắn nhất.
+- **queue:** FIFO queue of vertices that are discovered and waiting to be expanded.
+- **visited[v]:** true if vertex v has been discovered.
+- **distance[v]:** minimum number of edges from source to v; -1 can represent unreachable.
+- **parent[v]:** the vertex that led to the first discovery of v; used to reconstruct a shortest path.
 
-Có thể dùng distance[v] khác -1 **thay cho** visited[v] riêng để tránh lưu thừa một mảng.
+You can use `distance[v] != -1` **instead of** a separate `visited[v]` array to avoid storing an extra array.
 
-Thuật toán:
+Algorithm:
 
 ~~~text
 bfs(adj, source):
@@ -114,15 +114,15 @@ bfs(adj, source):
     return distance, parent
 ~~~
 
-**Điểm quan trọng:** đánh dấu visited hoặc gán distance **ngay khi thêm v vào queue**, không đợi tới khi v được lấy ra. Điều này bảo đảm mỗi đỉnh chỉ được enqueue một lần, parent không bị ghi đè bởi nhiều láng giềng, và queue không phình to vì các đỉnh trùng.
+**Crucial point:** mark visited or assign distance **right when adding v to the queue**, without waiting until v is popped. This guarantees each vertex is enqueued once, `parent` is not overwritten by multiple neighbors, and the queue does not bloat with duplicate vertices.
 
-Ví dụ đồ thị có vòng 0–1–2–0. Nếu cứ gặp một cạnh lại enqueue mà không kiểm tra visited, thuật toán có thể quay vòng mãi; nếu đánh dấu khi dequeue nhưng không kiểm tra trạng thái đã phát hiện, cùng một đỉnh có thể bị thêm nhiều lần.
+For example, consider a cycle 0–1–2–0. If you enqueue on every edge without checking visited, the algorithm can loop forever; if you mark on dequeue without checking discovered state, the same vertex can be added multiple times.
 
-BFS thông thường là thuật toán **lặp**, không cần dùng đệ quy. Trong Java, ArrayDeque<Integer> cung cấp addLast và removeFirst với ngữ nghĩa hàng đợi; dùng Stack hay push/pop ở cùng một đầu sẽ không còn là BFS theo lớp.
+Standard BFS is an **iterative** algorithm and does not require recursion. In Java, `ArrayDeque<Integer>` provides `addLast` and `removeFirst` with queue semantics; using a `Stack` or pushing/popping at the same end is no longer layered BFS.
 
-## 4. Mô phỏng queue, distance và parent
+## 4. Tracing Queue, Distance, and Parent
 
-BFS bắt đầu từ 0 trên đồ thị 7 đỉnh:
+BFS starting from 0 on the 7-vertex graph:
 
 ~~~text
 queue = [0]
@@ -130,18 +130,18 @@ distance[0] = 0
 parent[0] = -1
 ~~~
 
-Các bước dequeue:
+Dequeue steps:
 
-| Đỉnh lấy ra | Đỉnh mới được phát hiện | Queue sau khi xử lý | Ghi nhận |
+| Popped Vertex | Newly Discovered Vertices | Queue After Processing | Recorded |
 | --- | --- | --- | --- |
 | 0 | 1,2 | [1,2] | d[1]=1, d[2]=1 |
 | 1 | 3 | [2,3] | d[3]=2 |
 | 2 | 4 | [3,4] | d[4]=2 |
-| 3 | không có | [4] | — |
+| 3 | none | [4] | — |
 | 4 | 5 | [5] | d[5]=3 |
-| 5 | không có | [] | — |
+| 5 | none | [] | — |
 
-Kết quả với đúng thứ tự adjacency list ở trên:
+Result with the exact adjacency list order above:
 
 ~~~text
 order    = [0,1,2,3,4,5]
@@ -149,23 +149,23 @@ distance = [0,1,1,2,2,3,-1]
 parent   = [-1,0,0,1,2,4,-1]
 ~~~
 
-Các lớp là:
+The layers are:
 
 ~~~text
-Lop 0: [0]
-Lop 1: [1,2]
-Lop 2: [3,4]
-Lop 3: [5]
+Layer 0: [0]
+Layer 1: [1,2]
+Layer 2: [3,4]
+Layer 3: [5]
 Unreachable: [6]
 ~~~
 
-Đỉnh 3 được phát hiện qua 1 trước khi BFS kiểm tra cạnh 2–3; vì vậy parent[3]=1. Nhưng đường 0→2→3 cũng dài hai cạnh và cũng là đường ngắn nhất. Nếu đổi thứ tự láng giềng, parent[3] có thể đổi; distance[3]=2 vẫn giữ nguyên.
+Vertex 3 is discovered via 1 before BFS inspects edge 2–3; hence `parent[3]=1`. However, the path 0→2→3 also has length two edges and is also a shortest path. If neighbor order changes, `parent[3]` can change; `distance[3]=2` stays the same.
 
-**Thứ tự thăm là một kết quả phụ thuộc tie-breaking**, trong khi khoảng cách và tập reachable là kết quả toán học của đồ thị và nguồn.
+**Visit order depends on tie-breaking**, whereas distances and the reachable set are mathematical properties of the graph and source.
 
-### Lưu mức bằng kích thước queue
+### Tracking Levels Using Queue Size
 
-Một cách thay thế cho distance khi chỉ cần duyệt theo tầng:
+An alternative to `distance` when you only need level-by-level traversal:
 
 ~~~text
 level = 0
@@ -178,40 +178,40 @@ while queue not empty:
     level++
 ~~~
 
-Điểm tinh tế là lấy queue.size() **trước** khi bắt đầu mức và chỉ xử lý đúng số đỉnh đó. Các đỉnh được thêm trong quá trình xử lý phải thuộc mức **tiếp theo**. Tuy nhiên, nếu đã lưu distance, cách gán distance[v]=distance[u]+1 thường đơn giản hơn.
+The subtle point is capturing `queue.size()` **before** starting the level and processing only that many vertices. Vertices added during processing belong to the **next** level. However, if `distance` is already stored, assigning `distance[v]=distance[u]+1` is usually simpler.
 
-## 5. Tại sao BFS bảo đảm khoảng cách ngắn nhất?
+## 5. Why Does BFS Guarantee Shortest Distances?
 
-Giả sử mỗi cạnh có chi phí một đơn vị. Ta xét số cạnh trên đường từ s tới v.
+Suppose every edge costs one unit. Consider the number of edges on paths from s to v.
 
-**Cơ sở:** source có distance=0, không có đường nào ít hơn 0 cạnh.
+**Base case:** `source` has `distance=0`, and no path has fewer than 0 edges.
 
-**Bước quy nạp theo lớp:** giả sử tất cả đỉnh ở lớp nhỏ hơn hoặc bằng d đã được phát hiện với khoảng cách chính xác. Khi BFS lấy ra u với distance[u]=d, mỗi láng giềng chưa được phát hiện v nhận distance[v]=d+1. Điều đó tạo ra một đường đi thật sự dài d+1 cạnh. Nếu v có đường ngắn hơn, độ dài của đường ấy tối đa d; các đỉnh theo đường ngắn hơn phải đã được khám phá qua các lớp trước, nên v đã được đánh dấu, mâu thuẫn với việc v mới được phát hiện.
+**Inductive step by layers:** assume all vertices in layers less than or equal to d have been discovered with exact distances. When BFS pops u with `distance[u]=d`, each undiscovered neighbor v receives `distance[v]=d+1`. That corresponds to an actual path of length d+1 edges. If v had a shorter path, its length would be at most d; the vertices along that shorter path would have been explored in earlier layers, so v would already be marked, contradicting that v is newly discovered.
 
-Do FIFO giữ thứ tự lớp không giảm, thuật toán không bỏ qua một đường ít cạnh hơn khi lần đầu gán distance. Vì thế **distance[v] được gán ở lần enqueue đầu tiên là tối ưu**.
+Because FIFO maintains non-decreasing layer order, the algorithm never skips a path with fewer edges when first assigning distance. Thus **`distance[v]` assigned on the first enqueue is optimal**.
 
-Một cách nhìn khác: mọi đường đi từ s tới một đỉnh cách d+1 cạnh phải có đỉnh ngay trước ở khoảng cách tối đa d. BFS đã mở rộng toàn bộ đỉnh lớp ≤d trước khi mở rộng lớp lớn hơn, nên v không thể chỉ được phát hiện lần đầu ở khoảng cách >d+1.
+Another perspective: any path from s to a vertex d+1 edges away must have its immediately preceding vertex at distance at most d. BFS has already expanded all vertices in layers ≤d before expanding larger layers, so v cannot first be discovered at distance >d+1.
 
-**Tính kết thúc:** với V hữu hạn, mỗi đỉnh được enqueue tối đa một lần, mỗi lần dequeue xử lý hữu hạn cạnh kề, nên vòng lặp kết thúc. Nếu còn một đỉnh reachable chưa được phát hiện, xét một đường đi từ source tới nó: điểm đầu đã được thăm, mỗi lần mở rộng cạnh tới đỉnh tiếp theo sẽ đưa đỉnh ấy vào queue, dẫn đến mâu thuẫn.
+**Termination:** with finite V, each vertex is enqueued at most once and each dequeue processes finitely many incident edges, so the loop terminates. If any reachable vertex remained undiscovered, consider a path from `source` to it: the start is visited, and each edge expansion along the path must enqueue the next vertex, a contradiction.
 
-Chứng minh này **không áp dụng nguyên xi** khi mỗi cạnh có trọng số khác nhau. Ví dụ s→t một cạnh chi phí 100, s→a chi phí 1, a→t chi phí 1. BFS ưu tiên đường s→t vì chỉ có một cạnh, mặc dù tổng chi phí 100 lớn hơn 2 của s→a→t. Để tối ưu tổng trọng số, dùng thuật toán trọng số thích hợp.
+This proof **does not carry over verbatim** when edges have varying weights. For example, direct edge s→t with cost 100, and s→a cost 1, a→t cost 1. BFS favors s→t because it has only one edge, even though total cost 100 exceeds 2 for s→a→t. To optimize total weight, use an appropriate weighted algorithm.
 
-## 6. Khôi phục một đường đi ngắn nhất
+## 6. Reconstructing a Shortest Path
 
-Mỗi khi BFS lần đầu phát hiện v từ u, ghi:
+Whenever BFS first discovers v from u, record:
 
 ~~~text
 distance[v] = distance[u] + 1
 parent[v] = u
 ~~~
 
-Sau khi BFS kết thúc, để tìm một path từ source tới target:
+After BFS finishes, to find a path from `source` to `target`:
 
-1. Nếu distance[target]=-1, không có đường đi: trả danh sách rỗng hoặc thông báo unreachable.
-2. Nếu reachable, bắt đầu tại target và lần lượt lấy parent[v] cho tới -1.
-3. Đảo danh sách vì quá trình này thu các đỉnh từ đích về nguồn.
+1. If `distance[target]=-1`, there is no path: return an empty list or report unreachable.
+2. If reachable, start at `target` and follow `parent[v]` repeatedly until reaching -1.
+3. Reverse the list because this process collects vertices from target back to source.
 
-Ví dụ target=5:
+Example for `target=5`:
 
 ~~~text
 parent[5]=4
@@ -219,18 +219,18 @@ parent[4]=2
 parent[2]=0
 parent[0]=-1
 
-Truy vet nguoc: [5,4,2,0]
-Dao thu tu:     [0,2,4,5]
-So canh:         3
+Backtrack:     [5,4,2,0]
+Reversed:      [0,2,4,5]
+Edge count:    3
 ~~~
 
-Với target=6, distance[6]=-1 và path rỗng. Với target=source, distance=0 và path chỉ có [source]; **đừng** dùng điều kiện parent[target]==-1 để kết luận không reachable vì chính source cũng có parent=-1.
+For `target=6`, `distance[6]=-1` and the path is empty. For `target=source`, `distance=0` and the path contains only `[source]`; **do not** use `parent[target]==-1` to conclude unreachable because `source` itself also has `parent=-1`.
 
-Bảng parent tạo một **cây BFS** trên các đỉnh reachable, chứa một đường ngắn nhất tới mỗi đỉnh (trừ nguồn). Nếu có nhiều đường cùng độ dài, nó chỉ giữ một đường. Muốn **đếm hoặc liệt kê toàn bộ các đường ngắn nhất**, cần lưu thêm thông tin và không thể dựa vào một parent duy nhất.
+The `parent` array forms a **BFS tree** over reachable vertices, storing one shortest path to each vertex (except the source). If multiple paths have the same length, it keeps only one. To **count or enumerate all shortest paths**, you must store additional information and cannot rely on a single parent.
 
-## 7. Duyệt toàn bộ đồ thị và thành phần liên thông
+## 7. Traversing the Whole Graph and Connected Components
 
-Nếu chỉ chạy BFS từ source=0 thì đỉnh 6 cô lập không xuất hiện. Để xử lý mọi đỉnh của **đồ thị vô hướng**, thêm một vòng ngoài:
+Running BFS only from `source=0` leaves the isolated vertex 6 unvisited. To process every vertex of an **undirected graph**, add an outer loop:
 
 ~~~text
 visited[v] = false for all vertices
@@ -255,25 +255,25 @@ for start in vertices:
     components.add(component)
 ~~~
 
-Mỗi lượt BFS mở rộng đúng một thành phần liên thông vô hướng vì mọi đỉnh trong thành phần có đường đi tới nhau; các đỉnh của thành phần khác không có cạnh nối. Với đồ thị mẫu, kết quả là:
+Each BFS pass expands exactly one undirected connected component because all vertices within a component have paths to one another; vertices in other components have no connecting edges. On the sample graph, the result is:
 
 ~~~text
 [[0,1,2,3,4,5],[6]]
 ~~~
 
-Đỉnh cô lập tạo thành một thành phần gồm một đỉnh. Đồ thị rỗng có danh sách thành phần rỗng; khái niệm “đồ thị rỗng có liên thông không” có thể phụ thuộc quy ước, nên bài toán liên thông Boolean phải nêu rõ quy ước đó.
+An isolated vertex forms a single-vertex component. An empty graph has an empty component list; whether "an empty graph is connected" depends on convention, so any boolean connectivity problem must state its convention clearly.
 
-**Chú ý đồ thị có hướng:** vòng ngoài này không cho SCC. SCC là một tập đỉnh trong đó mọi cặp đỉnh có đường đi theo hướng cả hai chiều. BFS reachable thông thường chỉ xác nhận được một chiều. Không được đổi nhãn kết quả thành “SCC” nếu chưa dùng thuật toán phù hợp.
+**Directed graph warning:** this outer loop does not yield SCCs. An SCC is a set of vertices where every pair has directed paths in both directions. Standard BFS reachability only confirms one direction. Never relabel the output as "SCC" unless you used an appropriate algorithm.
 
-## 8. BFS đa nguồn (multi-source BFS)
+## 8. Multi-Source BFS
 
-Khi có nhiều nguồn xuất phát và tất cả cạnh có cùng chi phí, ta thường muốn:
+When there are multiple starting sources and all edges have equal cost, we often want:
 
 ~~~text
-distance[v] = min(distance(s,v)) voi moi s thuoc sources
+distance[v] = min(distance(s,v)) for all s in sources
 ~~~
 
-Thay vì chạy từng BFS rồi lấy min, **seed tất cả nguồn vào queue ở lớp 0**:
+Instead of running one BFS per source and taking the minimum, **seed all sources into the queue at layer 0**:
 
 ~~~text
 distance[v] = -1 for all v
@@ -288,32 +288,32 @@ for s in sources:
 run the usual FIFO BFS
 ~~~
 
-Đây là một lần BFS duy nhất. Khi khoảng cách tới v được gán lần đầu, v đã được khám phá từ nguồn gần nhất theo số cạnh. Nếu hai nguồn cùng gần, nguồn nào có đường được mở rộng trước có thể được chọn làm cha/nguồn sở hữu; **khoảng cách tối thiểu không thay đổi**.
+This is a single BFS pass. When `v`'s distance is assigned for the first time, `v` has been discovered from the nearest source by edge count. If two sources are equidistant, whichever source's wave expands first can be chosen as parent/owner; **the minimum distance does not change**.
 
-Với đồ thị mẫu và nguồn [0,5]:
+With the sample graph and sources `[0,5]`:
 
 ~~~text
 source 0, source 5: distance=0
-dinh 1,2 cach 0 mot canh
-dinh 4 cach 5 mot canh
-dinh 3 cach nguon gan nhat hai canh
-dinh 6 khong reachable
+vertices 1,2 are 1 edge from 0
+vertex 4 is 1 edge from 5
+vertex 3 is 2 edges from nearest source
+vertex 6 is unreachable
 
 distance = [0,1,1,2,1,0,-1]
 ~~~
 
-**Không chạy BFS từ 0 tới hết rồi mới từ 5 trên cùng visited mà không cho phép cập nhật.** Cách ấy có thể giữ khoảng cách từ 0 dù nguồn 5 gần hơn. Đa nguồn đúng bắt đầu đồng thời từ mọi nguồn.
+**Do not run BFS from 0 to completion and then from 5 reusing the same `visited` without allowing updates.** That could preserve distances from 0 even when source 5 is closer. Proper multi-source BFS starts simultaneously from all sources.
 
-Nếu các nguồn có thời điểm khởi hành khác nhau hoặc cạnh có trọng số khác nhau, việc đặt mọi source distance=0 có thể không biểu diễn đúng câu hỏi; cần mô hình hóa chi phí và chọn thuật toán khác.
+If sources start at different times or edges have different weights, setting every source to `distance=0` may not model the problem accurately; you must model the costs and choose a suitable algorithm.
 
-## 9. BFS trên lưới và mê cung
+## 9. BFS on Grids and Mazes
 
-Một lưới R×C là một **đồ thị ngầm**. Mỗi ô đi được là một đỉnh; hai ô có cạnh nếu theo quy định có thể di chuyển trực tiếp từ ô này sang ô kia. Không cần tạo danh sách kề đầy đủ; chỉ sinh các ô láng giềng khi dequeue một ô.
+An R×C grid is an **implicit graph**. Each walkable cell is a vertex; two cells share an edge if the rules allow moving directly from one to the other. You do not need to build a full adjacency list; just generate neighbor cells when dequeuing a cell.
 
-Bốn hướng phổ biến:
+Standard four directions:
 
 ~~~text
-dr = [ 1, 0,-1, 0]   // xuong, phai, len, trai
+dr = [ 1, 0,-1, 0]   // down, right, up, left
 dc = [ 0, 1, 0,-1]
 
 for k in 0..3:
@@ -327,9 +327,9 @@ for k in 0..3:
         queue.add((nr,nc))
 ~~~
 
-**Phải kiểm tra trong biên trước khi truy cập grid[nr][nc].** Với mỗi bước chi phí 1, BFS tìm được số bước ít nhất. Nếu ô có chi phí khác nhau, hoặc có phép dịch chuyển đặc biệt với chi phí khác 1, cần xem lại đồ thị trạng thái/thuật toán.
+**You must check bounds before accessing `grid[nr][nc]`.** With unit-cost steps, BFS finds the minimum number of steps. If cells have different costs, or special teleport moves have costs other than 1, reconsider the state graph and algorithm.
 
-Ví dụ lưới ba hàng, bốn cột:
+Example 3-row, 4-column grid:
 
 ~~~text
 S..#
@@ -337,77 +337,77 @@ S..#
 ...T
 ~~~
 
-S ở (0,0), T ở (2,3), dấu # là tường. Với thứ tự thử hướng **xuống, phải, lên, trái**, một đường ngắn nhất là:
+S is at (0,0), T is at (2,3), and `#` denotes walls. Trying directions in order **down, right, up, left**, a shortest path is:
 
 ~~~text
 (0,0) -> (1,0) -> (2,0) -> (2,1) -> (2,2) -> (2,3)
 ~~~
 
-Đường gồm **6 ô và 5 bước**. Chênh lệch Manhattan giữa hai ô đầu/cuối là |2-0|+|3-0|=5 nên không có đường đi bốn hướng nào ít hơn 5 bước; đường trên đạt đúng cận dưới.
+The path has **6 cells and 5 steps**. The Manhattan distance between start and end is |2-0|+|3-0|=5, so no four-directional path can take fewer than 5 steps; the path above achieves that lower bound.
 
-Nếu điểm đầu hoặc cuối bị chặn, trả -1 và path rỗng; nếu S=T và không bị chặn, số bước bằng 0 và path chứa đúng một ô. Nếu đi 8 hướng hoặc cấm đi chéo xuyên góc tường, quy tắc sinh láng giềng phải nêu rõ.
+If the start or target is blocked, return -1 and an empty path; if S=T and unblocked, the step count is 0 and the path contains one cell. If 8 directions are allowed or diagonal corner-cutting across walls is forbidden, neighbor-generation rules must be stated explicitly.
 
-## 10. BFS trên không gian trạng thái ngầm
+## 10. BFS on Implicit State Spaces
 
-Không phải bài BFS nào cũng có tập đỉnh được liệt kê sẵn. Có thể xem mỗi **cấu hình hợp lệ** là một đỉnh:
+Not every BFS problem has vertices listed explicitly. Each **valid configuration** can be treated as a vertex:
 
-- Giá trị nguyên x có phép biến đổi x→x+1, x→x-1, x→2x trong một miền hữu hạn.
-- Vị trí nhân vật trên lưới kèm trạng thái đã nhặt chìa khóa.
-- Trạng thái bài ghép hình, xâu ký tự, cấu hình đèn bật/tắt.
-- Vị trí robot kèm hướng quay, số bước nhảy còn lại hoặc loại phương tiện đang dùng.
+- An integer x with transitions x→x+1, x→x-1, x→2x within a finite domain.
+- A character's grid position paired with which keys have been collected.
+- Board puzzle states, strings, or toggleable light configurations.
+- A robot's position paired with facing direction, remaining jumps, or current vehicle type.
 
-Mỗi thao tác hợp lệ là một cạnh. Nếu **mỗi thao tác tốn cùng một đơn vị**, BFS tìm số thao tác ít nhất tới trạng thái đích.
+Each valid operation is an edge. If **each operation costs one unit**, BFS finds the minimum number of operations to reach a target state.
 
-### Khóa visited phải đủ thông tin
+### The Visited Key Must Capture Enough Information
 
-Giả sử mê cung có cửa chỉ mở khi đã lấy được chìa. Hai lần đến cùng ô (r,c) có thể khác nhau:
+Suppose a maze has doors that only open after picking up a key. Two visits to the same cell `(r,c)` can differ:
 
 ~~~text
 (r,c,hasKey=false)
 (r,c,hasKey=true)
 ~~~
 
-Chúng có tập bước đi tiếp theo khác nhau. Nếu chỉ đánh dấu visited[r][c], lượt tới sau có chìa có thể bị bỏ nhầm, khiến thuật toán không tìm được đường hợp lệ. Khóa của trạng thái cần gồm vị trí **và** thông tin ảnh hưởng tương lai, ví dụ (row,col,hasKey).
+They have different sets of valid next moves. If you only mark `visited[r][c]`, a later visit carrying the key can be wrongly skipped, causing the algorithm to miss valid paths. The state key must include position **and** future-affecting information, e.g., `(row,col,hasKey)`.
 
-Với K chìa khóa độc lập, có thể dùng bitmask K bit, làm số state tiềm năng tới R×C×2^K. BFS không còn O(RC) nếu mỗi ô có nhiều trạng thái công cụ khác nhau; phải phân tích không gian thực sự được duyệt.
+With K independent keys, a K-bit bitmask can be used, expanding the potential state space to R×C×2^K. BFS is no longer O(RC) if each cell has multiple tool states; you must analyze the actual explored state space.
 
-### BFS hai đầu
+### Bidirectional BFS
 
-Khi tìm đường giữa một nguồn và một đích, và **có thể sinh chuyển trạng thái theo cả hai chiều phù hợp**, bidirectional BFS mở rộng từ hai phía và tìm điểm gặp. Nó có thể giảm số trạng thái phải thăm trên không gian phân nhánh lớn, nhưng cần đúng cơ chế giao hai frontier, đồ thị ngược tương ứng với cạnh có hướng, và điều kiện dừng giữ tính tối ưu. Không được tùy tiện chạy hai BFS rồi cộng hai khoảng cách đến các điểm khác nhau.
+When finding a path between one source and one target, and **state transitions can be generated appropriately in both directions**, bidirectional BFS expands from both ends and looks for a meeting point. It can reduce the number of visited states in high-branching spaces, but requires proper frontier intersection, a reversed graph for directed edges, and a stopping condition that preserves optimality. Never arbitrarily run two BFS passes and add distances to different points.
 
-## 11. Độ phức tạp thời gian và bộ nhớ
+## 11. Time and Space Complexity
 
-Với danh sách kề, BFS chuẩn có:
+With an adjacency list, standard BFS has:
 
 ~~~text
-Thoi gian: O(V + E)
-Bo nho phu: O(V) cho queue, distance, parent/visited
-Bo nho de luu danh sach ke: O(V + E)
+Time: O(V + E)
+Auxiliary space: O(V) for queue, distance, parent/visited
+Space to store adjacency list: O(V + E)
 ~~~
 
-Lý do: mỗi đỉnh vào queue tối đa một lần, nên có tối đa V lượt dequeue. Khi dequeue một đỉnh u, BFS duyệt danh sách láng giềng của u. Tổng độ dài các danh sách kề là E trên đồ thị có hướng hoặc 2E trên đồ thị vô hướng. Cộng với khởi tạo các mảng V phần tử ta có O(V+E).
+Reason: each vertex enters the queue at most once, so there are at most V dequeues. When dequeuing a vertex u, BFS iterates over u's neighbor list. The total length of all adjacency lists is E for a directed graph or 2E for an undirected graph. Adding initialization of V-element arrays gives O(V+E).
 
-Đồ thị không liên thông với vòng ngoài duyệt mọi thành phần vẫn tốn O(V+E), vì **visited toàn cục** bảo đảm một đỉnh không bị mở rộng hai lần; không phải O(V×(V+E)).
+A disconnected graph with an outer loop traversing all components still takes O(V+E), because **global `visited`** ensures no vertex is expanded twice; it is not O(V×(V+E)).
 
-Với ma trận kề, quét V ô trên mỗi hàng cho tối đa V đỉnh có thể tốn O(V²). Với lưới R×C và 4 láng giềng mỗi ô, thời gian/bộ nhớ phụ là O(RC), không tính các trạng thái mở rộng như hasKey.
+With an adjacency matrix, scanning V cells per row for up to V vertices can take O(V²). For an R×C grid with 4 neighbors per cell, time/auxiliary space is O(RC), excluding expanded state dimensions such as `hasKey`.
 
-### Chi phí output
+### Output Cost
 
-Lần theo parent cho một đường dài d cạnh tốn O(d+1) thời gian và O(d+1) bộ nhớ để lưu các đỉnh. Nếu có nhiều truy vấn đích trên cùng nguồn, chạy BFS một lần O(V+E), rồi mỗi truy vấn chỉ cần O(1) để lấy distance và O(d+1) nếu cần xuất path.
+Tracing `parent` for a d-edge path takes O(d+1) time and O(d+1) space to store vertices. If there are multiple target queries from the same source, run BFS once in O(V+E), then each query takes O(1) to look up distance and O(d+1) if outputting the path.
 
-Lưu tất cả path trong queue là không cần thiết và dễ tốn O(length of path) cho mỗi lần mở rộng. Mảng parent lưu một quan hệ tiền nhiệm trên từng đỉnh, đủ dựng một đường ngắn nhất.
+Storing full paths inside the queue is unnecessary and easily costs O(length of path) per expansion. The `parent` array stores one predecessor per vertex, sufficient to reconstruct one shortest path.
 
-### Thực tế Java
+### Java Practicalities
 
-ArrayDeque<Integer> có boxing đối tượng Integer; với đồ thị cực lớn, overhead GC có thể đáng kể. Queue mảng int cùng head/tail đôi khi hiệu quả hơn nhưng cần cài đặt ranh giới chính xác. BFS tránh stack đệ quy sâu nên thường phù hợp với đồ thị lớn hơn kiểu DFS đệ quy nếu bộ nhớ queue cho phép.
+`ArrayDeque<Integer>` incurs `Integer` object boxing; for huge graphs, GC overhead can be noticeable. An `int` array queue with `head/tail` pointers can be more efficient, though bounds must be handled carefully. BFS avoids deep recursion stacks and therefore generally handles larger graphs than recursive DFS, provided queue memory suffices.
 
-Nếu đồ thị có V đỉnh nhưng số trạng thái ngầm tăng theo bitmask, chi phí không được ghi nhầm thành O(V+E) của đồ thị vật lý ban đầu. V và E ở đây phải là **số trạng thái và chuyển trạng thái thực sự** của mô hình đã chọn.
+If a graph has V physical vertices but the implicit state count grows with a bitmask, do not misstate complexity as O(V+E) of the original physical graph. Here V and E must refer to the **actual states and transitions** of the chosen model.
 
-## 12. Java 17 – chương trình hoàn chỉnh
+## 12. Java 17 – Complete Program
 
-Tệp Java dưới đây trình bày bốn thao tác: BFS đơn nguồn, BFS đa nguồn, liệt kê các thành phần vô hướng, và tìm đường ngắn nhất trên lưới. Mọi ví dụ dùng **chỉ số đỉnh bắt đầu từ 0**. Các đầu vào được thiết kế để kết quả có thứ tự ổn định.
+The Java file below demonstrates four operations: single-source BFS, multi-source BFS, listing undirected components, and finding the shortest path on a grid. All examples use **0-based vertex indexing**. Inputs are structured so outputs have deterministic order.
 
-Lưu toàn bộ mã vào **BfsTraversalDemo.java**:
+Save the full code in **BfsTraversalDemo.java**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -424,7 +424,7 @@ public class BfsTraversalDemo {
 
     record GridResult(int steps, List<String> path) {}
 
-    // Tao danh sach ke cho do thi VO HUONG.
+    // Build adjacency list for an UNDIRECTED graph.
     static List<List<Integer>> undirectedGraph(
             int n, int[][] edges) {
         if (n < 0) {
@@ -517,7 +517,7 @@ public class BfsTraversalDemo {
         return List.copyOf(reversed);
     }
 
-    // Chi goi ham nay cho do thi VO HUONG.
+    // Call this ONLY for an UNDIRECTED graph.
     static List<List<Integer>> connectedComponentsUndirected(
             List<List<Integer>> graph) {
         Objects.requireNonNull(graph, "graph");
@@ -549,8 +549,8 @@ public class BfsTraversalDemo {
         return List.copyOf(components);
     }
 
-    // '#' la tuong, cac o con lai deu co the di qua.
-    // Thu hang xom theo thu tu: xuong, phai, len, trai.
+    // '#' is a wall, all other cells are walkable.
+    // Try neighbors in order: down, right, up, left.
     static GridResult shortestGridPath(
             char[][] grid, int sr, int sc, int tr, int tc) {
         Objects.requireNonNull(grid, "grid");
@@ -665,14 +665,14 @@ public class BfsTraversalDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac BfsTraversalDemo.java
 java BfsTraversalDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact Stdout:**
 
 ~~~text
 BFS order = [0, 1, 2, 3, 4, 5]
@@ -687,42 +687,42 @@ grid path = [(0,0), (1,0), (2,0), (2,1), (2,2), (2,3)]
 invalid source: source out of range
 ~~~
 
-### Giải thích kết quả và hợp đồng API
+### Output Explanation and API Contract
 
-- BfsResult.order chứa thứ tự **dequeue**. Với thứ tự thêm cạnh trên, kết quả là [0,1,2,3,4,5].
-- BfsResult.distance dùng -1 cho unreachable. Đỉnh nguồn có distance=0 và parent=-1; đỉnh 6 có distance=-1 và parent=-1, nên restorePath phải kiểm tra **distance**.
-- BFS từ 0 tạo parent[3]=1, dù cũng có một đường ngắn nhất tới 3 qua 2.
-- connectedComponentsUndirected chỉ dành cho graph **vô hướng** như được tạo trong main; không phải thuật toán SCC.
-- Multi-source gán đồng thời khoảng cách 0 cho 0 và 5; đỉnh 4 vì thế chỉ cách nguồn gần nhất một cạnh.
-- GridPath có 5 bước trên 6 ô, đúng với cận dưới Manhattan. Mọi ô khác ký tự '#' đều được coi là có thể đi.
-- Nguồn 7 nằm ngoài miền [0,6], nên bfs ném IllegalArgumentException và main in thông báo.
+- `BfsResult.order` contains the **dequeue** order. With the edge addition order above, the result is `[0,1,2,3,4,5]`.
+- `BfsResult.distance` uses `-1` for unreachable. The source vertex has `distance=0` and `parent=-1`; vertex 6 has `distance=-1` and `parent=-1`, so `restorePath` must check **`distance`**.
+- BFS from 0 yields `parent[3]=1`, even though there is also a shortest path to 3 through 2.
+- `connectedComponentsUndirected` is only for **undirected** graphs like the one built in `main`; it is not an SCC algorithm.
+- Multi-source simultaneously assigns distance 0 to 0 and 5; vertex 4 is therefore only one edge away from the nearest source.
+- `GridPath` takes 5 steps across 6 cells, matching the Manhattan lower bound. Every cell other than `'#'` is treated as walkable.
+- Source 7 is outside `[0,6]`, so `bfs` throws `IllegalArgumentException` and `main` prints the message.
 
-**Giới hạn đáng chú ý:** BFS và multiSourceBfs giả định danh sách kề được truyền vào đã chứa các chỉ số đỉnh hợp lệ; builder undirectedGraph có kiểm tra mọi cạnh, nhưng một graph được tự dựng từ nguồn không tin cậy nên được kiểm tra riêng trước khi duyệt. BfsResult chứa mảng int[] có thể bị sửa bởi người gọi; ví dụ chỉ đọc các mảng. Muốn API bất biến, trả bản sao của mảng khi truy cập hoặc cung cấp view không sửa được.
+**Notable limitations:** `bfs` and `multiSourceBfs` assume the passed adjacency list already contains valid vertex indices; the `undirectedGraph` builder validates every edge, while a graph constructed from an untrusted source should be validated separately before traversal. `BfsResult` holds `int[]` arrays that could be mutated by callers; the example only reads the arrays. For an immutable API, return defensive copies on access or expose an unmodifiable view.
 
-Các nguồn trùng nhau được seed một lần; nguồn rỗng trả mảng distance toàn -1. Đồ thị rỗng có component rỗng nhưng bfs(graph,0) sẽ từ chối nguồn 0. GridPath kiểm tra lưới hình chữ nhật và tọa độ; nếu ô đích không tới được, trả -1 bước và path rỗng.
+Duplicate sources are seeded once; empty sources return an all-`-1` distance array. An empty graph has empty components, though `bfs(graph,0)` rejects source 0. `GridPath` checks rectangular grids and coordinates; if the target cell is unreachable, it returns `-1` steps and an empty path.
 
-## 13. So sánh BFS với DFS, Dijkstra và 0–1 BFS
+## 13. Comparing BFS with DFS, Dijkstra, and 0–1 BFS
 
-| Thuật toán | Cách ưu tiên mở rộng | Bảo đảm tối ưu | Phạm vi tiêu biểu |
+| Algorithm | Expansion Priority | Optimality Guarantee | Typical Scope |
 | --- | --- | --- | --- |
-| BFS | Queue FIFO | Số cạnh ít nhất khi mọi cạnh cùng chi phí | Đồ thị không trọng số |
-| DFS | Stack hoặc đệ quy | Không tối ưu khoảng cách nói chung | Duyệt sâu, chu trình, nhiều bài cấu trúc |
-| Multi-source BFS | Queue, mọi nguồn lớp 0 | Khoảng cách tới nguồn gần nhất | Lan truyền và khoảng cách |
-| 0–1 BFS | Deque hai đầu | Tổng chi phí nhỏ nhất với cạnh có trọng số 0 hoặc 1 | Đồ thị trọng số nhị phân |
-| Dijkstra | Priority queue theo distance | Tổng chi phí nhỏ nhất với trọng số không âm | Đồ thị trọng số |
-| Bellman–Ford | Relax cạnh lặp lại | Xử lý cạnh âm nếu không có chu trình âm reachable gây mất nghiệm hữu hạn | Đồ thị có cạnh âm |
+| BFS | FIFO queue | Minimum edges when all edges have equal cost | Unweighted graphs |
+| DFS | Stack or recursion | Not distance-optimal in general | Deep search, cycles, structural problems |
+| Multi-source BFS | Queue, all sources at layer 0 | Distance to nearest source | Propagation and distances |
+| 0–1 BFS | Double-ended deque | Minimum total cost with 0 or 1 edge weights | Binary-weighted graphs |
+| Dijkstra | Priority queue by distance | Minimum total cost with non-negative weights | Weighted graphs |
+| Bellman–Ford | Repeated edge relaxation | Handles negative edges if no reachable negative cycle destroys finite solutions | Graphs with negative edges |
 
-DFS có thể đi một nhánh rất sâu trước khi quay lại một nhánh dẫn tới đích gần hơn. BFS xét lớp khoảng cách nên phù hợp với bài hỏi số bước tối thiểu.
+DFS can go very deep down one branch before backtracking to a branch that leads to a closer target. BFS visits by distance layers and thus fits problems asking for minimum steps.
 
-**0–1 BFS** không phải BFS FIFO thông thường: cạnh chi phí 0 đưa vào **đầu deque**, cạnh chi phí 1 đưa vào **cuối deque**, và phải cập nhật distance khi tìm được đường tốt hơn. Nếu mọi cạnh có trọng số 2,5,100..., 0–1 BFS cũng không phải thuật toán phù hợp.
+**0–1 BFS** is not standard FIFO BFS: 0-cost edges push to the **front of the deque**, 1-cost edges push to the **back of the deque**, and distances must be updated when a better path is found. If edges have weights like 2, 5, 100..., 0–1 BFS is not the right algorithm either.
 
-Dijkstra dùng độ ưu tiên theo tổng chi phí chứ không theo số cạnh. Bellman–Ford có thể nhận diện ảnh hưởng của chu trình âm trong miền reachable; khi có chu trình âm có thể lặp trước đích, “đường đi ngắn nhất” theo tổng trọng số có thể không có giá trị hữu hạn.
+Dijkstra prioritizes by total cost rather than edge count. Bellman–Ford can detect the impact of negative cycles in the reachable region; when a repeatable negative cycle precedes the target, a "shortest path" by total weight may have no finite minimum.
 
-## 14. Các biến thể quan trọng
+## 14. Important Variants
 
-### Đếm số đường đi ngắn nhất
+### Counting Shortest Paths
 
-Nếu muốn biết có bao nhiêu đường ngắn nhất từ source tới v, có thể duy trì ways[v]:
+If you want to know how many shortest paths exist from `source` to `v`, you can maintain `ways[v]`:
 
 ~~~text
 distance[source] = 0
@@ -739,122 +739,122 @@ while queue not empty:
             ways[v] += ways[u]
 ~~~
 
-Điều kiện thứ hai cộng thêm các đường ngắn nhất qua một cha khác có cùng độ dài. Không enqueue v lần nữa; chỉ tăng ways. Nếu đồ thị có **cạnh song song**, công thức đếm những chuỗi cạnh khác nhau; nếu đề đếm đường theo chuỗi đỉnh, cần loại trùng cạnh tương ứng. Số đường có thể rất lớn, nên dùng BigInteger hoặc modulo đúng yêu cầu.
+The second condition adds shortest paths arriving through another parent at the same depth. Do not enqueue `v` again; only increment `ways`. If the graph has **parallel edges**, this formula counts distinct edge sequences; if the problem counts paths by vertex sequence, duplicate edges must be deduplicated accordingly. The path count can grow very large, so use `BigInteger` or a required modulus.
 
-Nếu đề chỉ hỏi một đường, parent[v] là đủ; muốn đếm tất cả thì một parent duy nhất **không đủ**.
+If the problem only asks for one path, `parent[v]` suffices; to count all paths, a single `parent` is **insufficient**.
 
-### Kiểm tra đồ thị hai phía
+### Bipartite Graph Check
 
-Với đồ thị **vô hướng**, gán màu 0/1 cho mỗi đỉnh, dùng BFS:
+For an **undirected** graph, assign colors 0/1 to each vertex using BFS:
 
-1. Chọn một đỉnh chưa tô màu ở một thành phần, tô màu 0 và enqueue.
-2. Với cạnh u–v, nếu v chưa màu thì gán color[v]=1-color[u].
-3. Nếu v đã màu mà color[v]==color[u], đồ thị **không hai phía**.
-4. Nếu không có xung đột ở mọi thành phần, đồ thị hai phía.
+1. Pick an uncolored vertex in a component, color it 0, and enqueue it.
+2. For an edge u–v, if v is uncolored, assign `color[v]=1-color[u]`.
+3. If v is already colored and `color[v]==color[u]`, the graph is **not bipartite**.
+4. If no conflict occurs across all components, the graph is bipartite.
 
-Một self-loop làm xung đột ngay vì đỉnh không thể có màu khác chính nó; một chu trình lẻ cũng làm xung đột. Phải xét **mọi thành phần**, không chỉ thành phần chứa source=0.
+A self-loop causes an immediate conflict because a vertex cannot differ in color from itself; an odd cycle also causes a conflict. You must check **all components**, not just the component containing `source=0`.
 
-### Dừng BFS sớm ở một đích
+### Stopping BFS Early at One Target
 
-Nếu chỉ cần distance hoặc một path tới target, có thể dừng **ngay khi target được khám phá và enqueue lần đầu**, vì lúc ấy distance đã tối ưu; dừng khi target được dequeue cũng đúng. Nhưng nếu đang tính khoảng cách tới mọi đỉnh, duyệt toàn bộ thành phần hoặc đếm tất cả đường đi ngắn nhất, dừng sớm có thể làm thiếu thông tin.
+If you only need the distance or one path to `target`, you can stop **as soon as `target` is first discovered and enqueued**, because its distance is already optimal; stopping when `target` is dequeued is also correct. However, if computing distances to all vertices, traversing the full component, or counting all shortest paths, early termination can omit needed information.
 
-Khi đếm các đường ngắn nhất tới target, cần xử lý đầy đủ các cạnh từ các đỉnh ở lớp distance[target]-1, vì chúng có thể đóng góp thêm đường cùng độ dài.
+When counting all shortest paths to `target`, you must finish processing all edges from vertices in layer `distance[target]-1`, as they can contribute additional paths of the same length.
 
-### Bắt đầu từ nhiều điểm và truy vấn nhiều đích
+### Multiple Starting Points and Multiple Target Queries
 
-Với cùng một source và nhiều đích, chạy BFS một lần và tra distance[target] O(1) mỗi truy vấn; khôi phục path tốn theo chiều dài. Với nhiều nguồn cần tìm **nguồn gần nhất**, dùng multi-source BFS một lần. Với nhiều cặp nguồn–đích độc lập, có thể cần nhiều BFS hoặc thuật toán tiền xử lý khác tùy kích thước và cấu trúc đồ thị.
+With one source and many targets, run BFS once and look up `distance[target]` in O(1) per query; path reconstruction takes time proportional to path length. With multiple sources asking for the **nearest source**, run multi-source BFS once. With many independent source–target pairs, you may need multiple BFS runs or another preprocessing method depending on graph size and structure.
 
-## 15. Những sai sót phổ biến
+## 15. Common Pitfalls
 
-| Sai sót | Hậu quả | Cách tránh |
+| Pitfall | Consequence | How to Avoid |
 | --- | --- | --- |
-| Dùng stack thay queue | Duyệt sâu, không giữ thứ tự lớp | Dùng FIFO |
-| Đánh dấu visited khi dequeue | Enqueue trùng, tốn bộ nhớ | Đánh dấu ngay khi enqueue |
-| Không khởi tạo distance[source]=0 | Sai khoảng cách gốc | Seed nguồn trước vòng while |
-| Gán mọi distance=0 | Không nhận ra unreachable | Dùng -1 cho chưa thăm |
-| Ghi lại parent mỗi khi gặp cạnh | Parent/path có thể không nhất quán | Chỉ gán khi phát hiện lần đầu |
-| Dựa vào parent=-1 để kết luận unreachable | Nhầm chính source | Kiểm tra distance |
-| Quên đảo path từ đích về nguồn | Path ngược | Reverse |
-| Bỏ qua đỉnh cô lập | Thiếu component | Vòng ngoài trên mọi đỉnh khi cần |
-| Thêm cạnh ngược vào đồ thị có hướng | Reachability giả | Tôn trọng hướng cạnh |
-| Dùng BFS làm SCC | Nhóm đỉnh sai | Tarjan/Kosaraju |
-| Dùng BFS FIFO cho trọng số tùy ý | Tối ưu số cạnh thay vì chi phí | Chọn thuật toán trọng số phù hợp |
-| Chạy nhiều nguồn tuần tự với visited chung | Không có khoảng cách tới nguồn gần nhất | Seed đồng thời tất cả nguồn |
-| Dùng visited chỉ theo vị trí khi có chìa khóa | Bỏ sót trạng thái khác | Đưa hasKey vào state |
-| Truy cập grid trước khi kiểm tra biên | Lỗi chỉ số mảng | Kiểm tra r,c trước |
-| Xem số ô trên path là số bước | Lệch 1 | Số bước = số cạnh = số ô - 1 |
-| Dừng sớm khi đếm mọi đường ngắn nhất | Đếm thiếu | Xử lý đủ lớp tiền nhiệm |
-| Đưa toàn bộ path vào từng mục queue | Cấp phát lớn không cần thiết | Lưu parent cho từng đỉnh |
+| Using a stack instead of a FIFO queue | Depth-first traversal, loses layer order | Use FIFO |
+| Marking visited on dequeue | Duplicate enqueues, wasted memory | Mark immediately on enqueue |
+| Not initializing `distance[source]=0` | Wrong root distance | Seed source before `while` loop |
+| Initializing all `distance=0` | Cannot distinguish unreachable vertices | Use `-1` for unvisited |
+| Overwriting `parent` on every encountered edge | `parent`/path may become inconsistent | Assign only on first discovery |
+| Relying on `parent=-1` to detect unreachable | Misclassifies `source` itself | Check `distance` |
+| Forgetting to reverse the target-to-source path | Reversed path | Reverse |
+| Ignoring isolated vertices | Missing components | Outer loop over all vertices when needed |
+| Adding reverse edges to a directed graph | False reachability | Respect edge direction |
+| Using BFS as SCC | Wrong vertex grouping | Tarjan/Kosaraju |
+| Using FIFO BFS for arbitrary weights | Minimizes edge count instead of cost | Choose appropriate weighted algorithm |
+| Running multiple sources sequentially with shared `visited` | Does not yield distance to nearest source | Seed all sources simultaneously |
+| Using position-only `visited` when keys exist | Misses distinct states | Include `hasKey` in state |
+| Accessing grid before bounds check | Array index out-of-bounds error | Check `r,c` first |
+| Treating cell count on path as step count | Off by 1 | Steps = edges = cells - 1 |
+| Stopping early when counting all shortest paths | Undercounts paths | Process full predecessor layer |
+| Storing entire path in each queue item | Unnecessary large allocations | Store `parent` per vertex |
 
-Kiểm tra tính nhất quán sau khi chạy: với mỗi v reachable trừ nguồn, parent[v] phải là một láng giềng hợp lệ có distance[parent[v]]=distance[v]-1; order không chứa đỉnh lặp và khoảng cách của queue không giảm theo thời điểm dequeue.
+Post-run consistency check: for every reachable `v` except `source`, `parent[v]` must be a valid neighbor with `distance[parent[v]]=distance[v]-1`; `order` has no duplicates and queue distances are non-decreasing at dequeue time.
 
-## 16. Kiểm thử theo thuộc tính và trường hợp biên
+## 16. Property-Based Testing and Edge Cases
 
-**Tính chất chung:**
+**General properties:**
 
-- Với source hợp lệ, distance[source]=0; source luôn reachable.
-- Mọi đỉnh trong order xuất hiện đúng một lần.
-- Nếu parent[v]=u thì có cạnh u→v và distance[v]=distance[u]+1.
-- Nếu distance[v]=-1 thì không có đường đi từ source tới v theo hướng cạnh.
-- Với một cạnh vô hướng (u,v) mà cả hai reachable, độ chênh |distance[u]-distance[v]| không vượt 1.
-- Thay thứ tự adjacency có thể đổi order/parent nhưng không đổi distance.
-- Mỗi path trả về bắt đầu từ source, kết thúc tại target, đi qua các cạnh hợp lệ và có số cạnh bằng distance[target].
-- Nếu không tới được target, trả path rỗng.
+- For a valid `source`, `distance[source]=0`; `source` is always reachable.
+- Every vertex in `order` appears exactly once.
+- If `parent[v]=u`, then edge `u→v` exists and `distance[v]=distance[u]+1`.
+- If `distance[v]=-1`, there is no directed path from `source` to `v`.
+- For an undirected edge `(u,v)` where both are reachable, `|distance[u]-distance[v]|` never exceeds 1.
+- Changing adjacency order can change `order/parent` but never changes `distance`.
+- Each returned path starts at `source`, ends at `target`, uses valid edges, and has edge count equal to `distance[target]`.
+- If `target` is unreachable, return an empty path.
 
 **Multi-source:**
 
-- Mọi nguồn phân biệt có khoảng cách 0.
-- Khoảng cách của v bằng min khoảng cách từ mọi nguồn tới v.
-- Nguồn trùng lặp không làm thay đổi khoảng cách.
-- Sources rỗng thì không có đỉnh nào reachable từ một nguồn được seed.
+- Every distinct source has distance 0.
+- Vertex `v`'s distance equals the minimum distance from all sources to `v`.
+- Duplicate sources do not change distances.
+- With empty `sources`, no vertex is reachable from any seeded source.
 
-**Lưới:**
+**Grid:**
 
-- Mỗi ô trong path ở trong biên và khác tường.
-- Hai ô liên tiếp cách nhau đúng một bước theo quy tắc di chuyển.
-- Path có k ô thì số bước là k-1 khi reachable.
-- Start=target cho 0 bước; đường bị chặn trả -1 và path rỗng.
-- Thay thứ tự hướng có thể đổi path nhưng không đổi số bước.
+- Every cell in the path is in bounds and not a wall.
+- Two consecutive cells are separated by one valid move under the movement rules.
+- A path of `k` cells has `k-1` steps when reachable.
+- `start=target` yields 0 steps; blocked paths return `-1` and an empty path.
+- Changing direction order can change the path but not the step count.
 
-### Bảng ca mẫu
+### Sample Test Cases Table
 
-| Ca | Kết quả |
+| Case | Result |
 | --- | --- |
-| BFS từ 0 trên đồ thị 7 đỉnh | distance [0,1,1,2,2,3,-1] |
-| Path 0→5 | [0,2,4,5] |
-| Path 0→6 | Không tới được, [] |
-| Components vô hướng | [[0,1,2,3,4,5],[6]] |
-| Multi-source [0,5] | [0,1,1,2,1,0,-1] |
-| Một đỉnh 0 không có cạnh | distance [0], path [0] |
-| Đồ thị rỗng, components | [] |
-| Đồ thị rỗng, bfs(0) | Từ chối source ngoài miền |
-| Một self-loop tại 0 | Không enqueue 0 lần hai |
-| Hai cạnh song song 0–1 | Distance của 1 vẫn là 1 |
-| Đồ thị có hướng 0→1 | BFS từ 1 không tới 0 |
-| Lưới 3×4 trong bài | 5 bước, path như stdout |
-| Lưới start=target | 0 bước |
-| Lưới không có đường | -1 và path [] |
-| BFS với nguồn 7 trên đồ thị 7 đỉnh | IllegalArgumentException |
+| BFS from 0 on 7-vertex graph | `distance` `[0,1,1,2,2,3,-1]` |
+| Path 0→5 | `[0,2,4,5]` |
+| Path 0→6 | Unreachable, `[]` |
+| Undirected components | `[[0,1,2,3,4,5],[6]]` |
+| Multi-source `[0,5]` | `[0,1,1,2,1,0,-1]` |
+| Single vertex 0, no edges | `distance` `[0]`, path `[0]` |
+| Empty graph, components | `[]` |
+| Empty graph, `bfs(0)` | Rejects out-of-range source |
+| Self-loop at 0 | Does not enqueue 0 twice |
+| Two parallel edges 0–1 | Distance of 1 remains 1 |
+| Directed graph 0→1 | BFS from 1 does not reach 0 |
+| 3×4 grid in lesson | 5 steps, path as in stdout |
+| Grid `start=target` | 0 steps |
+| Grid with no path | `-1` and path `[]` |
+| BFS with source 7 on 7-vertex graph | `IllegalArgumentException` |
 
-**Đối chứng độc lập:** với đồ thị nhỏ, so distance của BFS từ từng source với ma trận khoảng cách được tính bằng Floyd–Warshall (khởi tạo cạnh chi phí 1, đường chéo 0, không có cạnh là vô cực). Trên lưới nhỏ, có thể duyệt mọi đường đi đơn và so số bước tối thiểu; không dùng brute force cho lưới lớn. Khi có nhiều path ngắn nhất, chỉ kiểm tra **độ dài và tính hợp lệ**, không ép một parent/path duy nhất nếu đề không quy định thứ tự láng giềng.
+**Independent cross-check:** on small graphs, compare BFS distances from each source with the distance matrix computed by Floyd–Warshall (initialize edge cost 1, diagonal 0, no-edge as infinity). On small grids, you can enumerate all simple paths and compare minimum steps; never brute-force large grids. When multiple shortest paths exist, verify only **length and validity**, without enforcing a single `parent/path` unless neighbor order is specified.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-1. Tự dựng danh sách kề và mô phỏng queue từng bước trên đồ thị mẫu. Nêu các lớp, distance và parent. Tại sao đỉnh 3 không được enqueue hai lần?
-2. Đảo thứ tự hai cạnh (0,1) và (0,2). Theo đó thứ tự dequeue và parent[3] thay đổi thế nào? Vì sao khoảng cách tối ưu giữ nguyên?
-3. Chuyển các cạnh mẫu thành **cạnh có hướng** u→v. Chạy BFS từ 0 và từ 5, so sánh reachable; không gọi kết quả là SCC.
-4. Viết hàm trả danh sách các đỉnh theo **từng lớp** dưới dạng List<List<Integer>>, dựa trên distance hoặc kích thước queue ở đầu mỗi lượt.
-5. Mở rộng đồ thị vô hướng bằng một đỉnh cô lập và một self-loop. Viết BFS có vòng ngoài để đếm component, kiểm tra mọi đỉnh được đặt đúng một nhóm.
-6. Sửa multi-source BFS để lưu **nguồn sở hữu gần nhất** của mỗi đỉnh. Khi có hai nguồn cùng khoảng cách, quy định tie-breaking và kiểm thử.
-7. Thêm đường đi 8 hướng trên lưới. Giải thích khi nào được đi chéo qua góc tường, và việc thay tập cạnh có thể đổi số bước tối ưu.
-8. Tạo một mê cung có chìa khóa và cửa. Chứng minh vì sao visited[row][col] thiếu thông tin; thiết kế visited[row][col][hasKey].
-9. Đếm số đường ngắn nhất từ đỉnh 0 tới 3 trong đồ thị hình thoi 0→1,0→2,1→3,2→3. Viết biến ways[] và giải thích xử lý cạnh song song.
-10. Dùng BFS tô màu để xác định đồ thị chu trình 3 đỉnh và chu trình 4 đỉnh có hai phía không.
-11. So sánh BFS với Dijkstra trên đồ thị có cạnh trực tiếp chi phí 100 và đường hai cạnh chi phí 1+1. Phân biệt tối ưu số cạnh và tổng trọng số.
-12. Với một nguồn và 100 truy vấn đích, phân tích lợi ích của chạy một BFS rồi truy xuất distance/path so với chạy BFS 100 lần.
-13. Viết bộ test ngẫu nhiên trên đồ thị nhỏ để so BFS từ mọi nguồn với Floyd–Warshall; kiểm tra cả đồ thị có hướng và vô hướng.
-14. Đếm số lần enqueue và dequeue trên đồ thị có nhiều cạnh song song. Chứng minh mỗi số không vượt lượng đỉnh reachable nếu mark on enqueue.
-15. Mở rộng state lưới bằng 10 bit chìa khóa. Ước lượng số state tiềm năng R×C×2^10 và bộ nhớ queue/visited.
-16. Nếu yêu cầu xuất **tất cả đường ngắn nhất**, thiết kế cách lưu nhiều cha hợp lệ và thảo luận chi phí xuất kết quả có thể tăng rất nhanh.
+1. Build the adjacency list yourself and trace the queue step by step on the sample graph. List layers, `distance`, and `parent`. Why is vertex 3 not enqueued twice?
+2. Swap the order of edges `(0,1)` and `(0,2)`. How do dequeue order and `parent[3]` change? Why do optimal distances remain unchanged?
+3. Turn the sample edges into **directed edges** `u→v`. Run BFS from 0 and from 5, and compare reachability; do not call the result SCCs.
+4. Write a function returning vertices **by level** as `List<List<Integer>>`, using `distance` or queue size at the start of each pass.
+5. Extend the undirected graph with an isolated vertex and a self-loop. Write BFS with an outer loop to count components, verifying each vertex is placed in exactly one group.
+6. Modify multi-source BFS to store the **nearest owning source** of each vertex. When two sources tie in distance, define tie-breaking and test it.
+7. Add 8-directional grid movement. Explain when diagonal movement across wall corners is permitted, and how changing the edge set can alter optimal step counts.
+8. Create a maze with keys and doors. Prove why `visited[row][col]` lacks state; design `visited[row][col][hasKey]`.
+9. Count the number of shortest paths from vertex 0 to 3 in the diamond graph `0→1,0→2,1→3,2→3`. Write the `ways[]` logic and explain how parallel edges are handled.
+10. Use BFS coloring to determine whether a 3-vertex cycle and a 4-vertex cycle are bipartite.
+11. Compare BFS against Dijkstra on a graph with a direct edge of cost 100 and a two-edge path of cost 1+1. Distinguish minimizing edge count from total weight.
+12. Given one source and 100 target queries, analyze the benefit of running one BFS and querying `distance/path` versus running BFS 100 times.
+13. Write a randomized test suite on small graphs comparing BFS from all sources against Floyd–Warshall; test both directed and undirected graphs.
+14. Count enqueues and dequeues on a graph with many parallel edges. Prove neither exceeds the number of reachable vertices when marking on enqueue.
+15. Extend grid state with a 10-bit key mask. Estimate the potential state space `R×C×2^10` and queue/visited memory.
+16. If asked to output **all shortest paths**, design how to store multiple valid parents and discuss why output cost can grow rapidly.
 
-**Kết luận:** BFS duyệt bằng **queue FIFO**, đánh dấu đỉnh ngay khi enqueue và khám phá các lớp khoảng cách không giảm. Với đồ thị không trọng số, lần phát hiện đầu cho khoảng cách ít cạnh nhất; parent giúp dựng một đường đi ngắn nhất. Muốn duyệt cả đồ thị vô hướng phải xét các thành phần, còn muốn tìm nguồn gần nhất phải seed nhiều nguồn đồng thời. Khi cạnh có trọng số hoặc trạng thái phụ thuộc lịch sử, phải chọn mô hình trạng thái và thuật toán phù hợp.
+**Conclusion:** BFS traverses using a **FIFO queue**, marks vertices immediately on enqueue, and explores non-decreasing distance layers. For unweighted graphs, first discovery yields minimum-edge distance; `parent` reconstructs a shortest path. Traversing a whole undirected graph requires iterating over components, and finding nearest sources requires seeding multiple sources simultaneously. When edges are weighted or state depends on history, choose an appropriate state model and algorithm.

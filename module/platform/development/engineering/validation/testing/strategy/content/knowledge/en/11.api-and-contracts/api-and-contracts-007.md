@@ -1,397 +1,397 @@
-# Xác định bằng chứng còn cần từ tích hợp thật hoặc luồng đầu cuối
+# Identifying Evidence Still Needed from Real Integration or End-to-End Flows
 
-Trong chiến lược kiểm thử xác thực (**VALIDATION_TESTING_STRATEGY**), unit test và contract test có thể cung cấp bằng chứng nhanh về logic cục bộ và thỏa thuận giao tiếp. Tuy nhiên, chúng không luôn chứng minh rằng các thành phần thực sự hoạt động cùng nhau trong môi trường triển khai. Khi một thay đổi đi qua nhiều dịch vụ, cơ sở dữ liệu, hàng đợi, cấu hình hoặc giao diện người dùng, nhóm cần xác định phần bằng chứng còn thiếu và quyết định có cần kiểm thử tích hợp thật hay kiểm thử đầu cuối (end-to-end – E2E) hay không.
+In the validation testing strategy (**VALIDATION_TESTING_STRATEGY**), unit tests and contract tests provide fast evidence of local logic and communication agreements. However, they do not always prove that components actually work together in a deployed environment. When a change spans multiple services, databases, queues, configurations, or user interfaces, teams must identify what evidence is missing and decide whether real integration testing or end-to-end (E2E) testing is needed.
 
-Mục tiêu không phải là chạy E2E cho mọi tình huống. Nhóm cần chỉ ra câu hỏi nào chưa được trả lời bởi bằng chứng hiện có, rủi ro nào có thể xảy ra tại ranh giới thực tế và tầng kiểm thử nào có thể cung cấp bằng chứng đáng tin cậy nhất. Bài học này hướng dẫn cách nhận diện khoảng trống bằng chứng, đánh giá giới hạn của kiểm thử mô phỏng, chọn kiểm thử tích hợp hoặc E2E theo rủi ro và ghi nhận cơ sở cho quyết định.
+The goal is not to run E2E for every scenario. Teams must pinpoint which questions remain unanswered by existing evidence, which risks can occur at real boundaries, and which test layer provides the most reliable evidence. This lesson guides how to spot evidence gaps, assess the limits of simulated tests, choose integration or E2E tests by risk, and document the rationale behind decisions.
 
-## 1. Hiểu bằng chứng mà mỗi tầng kiểm thử cung cấp
+## 1. Understanding the Evidence Each Test Layer Provides
 
-Một kết quả kiểm thử chỉ hỗ trợ kết luận trong phạm vi điều kiện và môi trường đã được kiểm tra. Khi xem xét một luồng nghiệp vụ, cần biết mỗi tầng đã chứng minh điều gì và phần nào vẫn là giả định.
+A test result supports conclusions only within the conditions and environment tested. When reviewing a business flow, know what each layer has proven and what remains an assumption.
 
-### 1.1. Unit test chứng minh logic cục bộ
+### 1.1. Unit Tests Prove Local Logic
 
-Unit test thường xác minh một hàm, lớp hoặc đơn vị logic với các phụ thuộc được kiểm soát. Nó phù hợp để kiểm tra:
+Unit tests typically verify a function, class, or logic unit with controlled dependencies. They are suitable for checking:
 
-- Quy tắc nghiệp vụ, phép tính và chuyển trạng thái.
-- Giá trị biên, dữ liệu không hợp lệ và trường hợp lỗi.
-- Nhánh điều kiện, xử lý ngoại lệ và kết quả trả về.
-- Quy tắc xác thực và phân quyền được thực hiện trong đơn vị đó.
+- Business rules, calculations, and state transitions.
+- Boundary values, invalid data, and error cases.
+- Conditional branches, exception handling, and return values.
+- Validation and authorization rules enforced within that unit.
 
-Nếu unit test của CheckoutService dùng mock cho PaymentGateway, test có thể chứng minh dịch vụ tạo yêu cầu thanh toán với tham số đúng. Nó không chứng minh rằng API của nhà cung cấp thật chấp nhận yêu cầu, chứng thư và cấu hình mạng đúng, hoặc callback thực tế được xử lý thành công.
+If a `CheckoutService` unit test mocks `PaymentGateway`, it can prove the service constructs payment requests with the right parameters. It does not prove that the real provider's API accepts the request, certificates and network configuration are right, or real callbacks are processed successfully.
 
-### 1.2. Contract test chứng minh hai phía tuân thủ thỏa thuận
+### 1.2. Contract Tests Prove Two Sides Follow an Agreement
 
-Contract test kiểm tra producer và consumer tuân thủ schema hoặc giao diện đã thống nhất. Nó có thể xác minh:
+Contract tests check that producers and consumers conform to an agreed schema or interface. They can verify:
 
-- Tên trường, kiểu dữ liệu và trường bắt buộc.
-- Cấu trúc request, response hoặc thông điệp.
-- Mã phản hồi và cách biểu diễn lỗi.
-- Các thay đổi tương thích hoặc không tương thích của hợp đồng.
+- Field names, data types, and required fields.
+- Request, response, or message structures.
+- Response codes and error representations.
+- Compatible or incompatible contract changes.
 
-Contract test hữu ích để phát hiện sai lệch giao diện trước khi triển khai chung. Tuy nhiên, hợp đồng hợp lệ không chứng minh dịch vụ thật đang chạy, cấu hình định tuyến đúng, quyền truy cập hợp lệ hoặc toàn bộ chuỗi xử lý hoàn tất.
+Contract tests help detect interface drift before joint deployment. However, a valid contract does not prove the real service is running, routing is configured properly, access permissions are valid, or the entire processing chain completes.
 
-### 1.3. Integration test chứng minh các thành phần phối hợp tại ranh giới
+### 1.3. Integration Tests Prove Components Coordinate at Boundaries
 
-Integration test xác minh hai hay nhiều thành phần thực sự trao đổi dữ liệu hoặc phối hợp qua một ranh giới. Tùy mục tiêu, nó có thể dùng cơ sở dữ liệu, message broker, service nội bộ hoặc adapter thật trong môi trường thử nghiệm.
+Integration tests verify that two or more components actually exchange data or coordinate across a boundary. Depending on the goal, they can use a real database, message broker, internal service, or real adapter in a test environment.
 
-Ví dụ, integration test có thể chứng minh:
+For example, integration tests can prove:
 
-- Repository ghi và đọc dữ liệu qua cơ sở dữ liệu thật.
-- Producer phát thông điệp có thể được broker nhận.
-- Consumer xử lý thông điệp và cập nhật trạng thái.
-- API gateway chuyển request đến đúng service.
-- Transaction rollback khi một bước ghi dữ liệu thất bại.
+- Repositories write and read data through a real database.
+- Producers emit messages that the broker can receive.
+- Consumers process messages and update state.
+- API gateways route requests to the right service.
+- Transactions roll back when a write step fails.
 
-Một integration test thường tập trung vào một hoặc một số ranh giới cụ thể, vì vậy dễ chẩn đoán hơn một luồng E2E lớn.
+An integration test usually targets one or a few specific boundaries, making root-cause diagnosis easier than a large E2E flow.
 
-### 1.4. End-to-end test chứng minh hành trình xuyên suốt
+### 1.4. End-to-End Tests Prove Complete Journeys
 
-E2E test kiểm tra một luồng từ điểm bắt đầu đến kết quả mà người dùng hoặc hệ thống bên ngoài có thể quan sát. Nó có thể đi qua giao diện, API, nhiều dịch vụ, cơ sở dữ liệu và các tích hợp.
+E2E tests verify a flow from start to finish against an outcome observable by a user or external system. They can traverse UI, APIs, multiple services, databases, and integrations.
 
-Ví dụ, một E2E test thanh toán có thể xác minh người dùng tạo đơn, thanh toán qua sandbox, nhận kết quả và nhìn thấy trạng thái đơn được cập nhật. Test này giúp phát hiện lỗi do phối hợp nhiều thành phần, cấu hình hoặc ánh xạ dữ liệu mà unit test riêng lẻ không thể phát hiện.
+For example, a payment E2E test can verify a user creates an order, pays through a sandbox, receives the result, and sees the order status updated. This test catches defects from multi-component coordination, configuration, or data mapping that isolated unit tests cannot detect.
 
-E2E test không tự động chứng minh mọi nhánh nghiệp vụ hoặc mọi trường hợp lỗi. Một luồng thành công duy nhất không đủ bao phủ callback trùng, timeout, quyền sai hoặc dữ liệu biên.
+E2E tests do not automatically prove every business branch or every error condition. A single happy-path flow cannot cover duplicate callbacks, timeouts, wrong permissions, or boundary values.
 
-### 1.5. So sánh phạm vi bằng chứng
+### 1.5. Comparing Evidence Scope
 
-| Tầng | Bằng chứng chính | Điều chưa được chứng minh tự động |
+| Layer | Primary Evidence | What Is Not Automatically Proven |
 |---|---|---|
-| Unit test | Logic và trạng thái của đơn vị nhỏ. | Giao tiếp với phụ thuộc thật, cấu hình triển khai và hành vi xuyên hệ thống. |
-| Contract test | Hai phía tuân thủ schema hoặc giao diện. | Dịch vụ thật sẵn sàng, mạng và cấu hình hoạt động, luồng hoàn tất. |
-| Integration test | Các thành phần phối hợp qua ranh giới cụ thể. | Toàn bộ hành trình người dùng hoặc mọi tích hợp trong hệ thống. |
-| End-to-end test | Một hành trình xuyên suốt trong môi trường xác định. | Mọi tổ hợp dữ liệu, tải, trạng thái và lỗi có thể xảy ra. |
+| Unit test | Logic and state of a small unit. | Communication with real dependencies, deployment config, and cross-system behavior. |
+| Contract test | Both sides conform to a schema or interface. | Real service availability, working network and config, full flow completion. |
+| Integration test | Components coordinate across specific boundaries. | Full user journey or every integration in the system. |
+| End-to-end test | One complete journey in a defined environment. | Every data combination, load condition, state, and possible error. |
 
-Các tầng bổ sung bằng chứng cho nhau. Nhóm cần liên kết kết quả với mục tiêu và rủi ro cụ thể, thay vì coi số lượng tầng đã chạy là thước đo đầy đủ.
+Layers reinforce one another with complementary evidence. Teams must tie results to concrete goals and risks rather than treating the number of executed layers as a complete metric.
 
-## 2. Nhận diện khoảng trống bằng chứng
+## 2. Identifying Evidence Gaps
 
-Trước khi quyết định thêm integration test hoặc E2E test, hãy lập danh sách các kết luận mà nhóm cần đưa ra và bằng chứng hiện có cho từng kết luận.
+Before deciding to add integration tests or E2E tests, list the conclusions the team needs to make and the existing evidence supporting each conclusion.
 
-### 2.1. Bắt đầu từ luồng nghiệp vụ và ranh giới
+### 2.1. Start from Business Flows and Boundaries
 
-Phân rã luồng thành các bước và xác định thành phần tham gia. Với mỗi bước, ghi:
+Decompose the flow into steps and identify participating components. For each step, note:
 
-- Đầu vào và đầu ra.
-- Thành phần gửi và nhận dữ liệu.
-- Nơi dữ liệu được lưu hoặc thay đổi.
-- Cấu hình, quyền và phụ thuộc bên ngoài.
-- Hành vi cần xảy ra khi thành công và khi lỗi.
+- Inputs and outputs.
+- Components sending and receiving data.
+- Where data is stored or mutated.
+- Configurations, permissions, and external dependencies.
+- Expected behavior on success and failure.
 
-Ví dụ luồng đặt hàng có thể gồm giao diện web, order API, cơ sở dữ liệu, payment service, nhà cung cấp thanh toán, callback handler và message broker. Một unit test của order API không chứng minh toàn bộ chuỗi đó phối hợp đúng.
+For example, an ordering flow might involve the web UI, order API, database, payment service, payment provider, callback handler, and message broker. A unit test of the order API does not prove that entire chain coordinates properly.
 
-### 2.2. Hỏi bằng chứng hiện tại đang dựa trên giả định nào
+### 2.2. Ask What Assumptions Existing Evidence Relies On
 
-Với từng kết luận, hãy hỏi:
+For each conclusion, ask:
 
-1. Phụ thuộc nào đang được mock, stub hoặc fake?
-2. Dữ liệu có đi qua giao thức và schema thật không?
-3. Có sử dụng cấu hình và quyền tương đương môi trường mục tiêu không?
-4. Có kiểm tra việc lưu, đọc lại và tính nhất quán dữ liệu không?
-5. Có thành phần bất đồng bộ, retry hoặc callback chưa được thực thi thật không?
-6. Có kiểm tra kết quả từ góc nhìn người dùng hoặc consumer cuối không?
-7. Nếu một dịch vụ thật ngừng hoạt động hoặc phản hồi chậm, hành vi có được xác minh không?
+1. Which dependencies are mocked, stubbed, or faked?
+2. Does data traverse real protocols and real schemas?
+3. Are configurations and permissions equivalent to the target environment?
+4. Are persistence, read-back, and data consistency checked?
+5. Are asynchronous components, retries, or callbacks left unexecuted in reality?
+6. Is the outcome verified from the end user's or final consumer's perspective?
+7. If a real service stops responding or responds slowly, is the behavior verified?
 
-Câu trả lời giúp nhận diện khoảng trống. Ví dụ, test đang dùng mock cho repository nên chưa có bằng chứng về SQL, transaction và mapping. Khi đó, integration test với cơ sở dữ liệu thử nghiệm có thể phù hợp hơn một E2E test toàn hệ thống.
+The answers reveal gaps. For example, if tests mock the repository, there is no evidence for SQL, transactions, and mapping. In that case, an integration test with a test database fits better than a full-system E2E test.
 
-### 2.3. Phân loại khoảng trống
+### 2.3. Categorizing Gaps
 
-| Loại khoảng trống | Ví dụ | Bằng chứng có thể cần |
+| Gap Type | Example | Potentially Needed Evidence |
 |---|---|---|
-| Giao tiếp | Producer gửi sai header hoặc consumer không giải mã được payload. | Contract test và integration test với broker hoặc service thật. |
-| Persistence | Dữ liệu trong bộ nhớ đúng nhưng migration hoặc transaction thực tế lỗi. | Integration test với cơ sở dữ liệu tương thích. |
-| Cấu hình | URL, credential, timeout hoặc feature flag khác môi trường mục tiêu. | Integration test triển khai với cấu hình đại diện; smoke test sau deploy. |
-| Bất đồng bộ | Callback trễ, sự kiện trùng hoặc xử lý sai thứ tự. | Integration test với broker/callback thực và kịch bản retry có kiểm soát. |
-| Phân quyền xuyên hệ thống | Gateway xác thực nhưng service downstream kiểm tra sai quyền. | Integration test qua ranh giới xác thực; E2E đại diện theo vai trò. |
-| Hành trình người dùng | API thành công nhưng giao diện không hiển thị kết quả đúng. | E2E test từ giao diện đến trạng thái cuối. |
-| Vận hành | Health check, routing hoặc khả năng khôi phục không đúng sau triển khai. | Kiểm tra trên môi trường triển khai, smoke test và kiểm thử phục hồi phù hợp. |
+| Communication | Producer sends wrong header or consumer fails to decode payload. | Contract test and integration test with real broker or service. |
+| Persistence | In-memory data works, yet real migrations or transactions fail. | Integration test with a compatible database. |
+| Configuration | URLs, credentials, timeouts, or feature flags differ from target environment. | Deployment integration test with representative config; post-deploy smoke test. |
+| Asynchronous | Delayed callbacks, duplicate events, or out-of-order handling. | Integration test with real broker/callback and controlled retry scenarios. |
+| Cross-system authorization | Gateway authenticates, yet downstream service enforces wrong permissions. | Integration test across auth boundary; representative role-based E2E. |
+| User journey | API succeeds, yet UI fails to display the right result. | E2E test from UI to final state. |
+| Operations | Health checks, routing, or recovery fail after deployment. | Checks in deployed environment, smoke tests, and appropriate recovery testing. |
 
-Không phải mọi khoảng trống đều cần E2E. Hãy chọn tầng gần nhất có thể chứng minh rủi ro đang xét.
+Not every gap requires E2E. Choose the closest layer capable of proving the risk under evaluation.
 
-## 3. Khi nào cần tích hợp thật?
+## 3. When Is Real Integration Needed?
 
-Tích hợp thật có nghĩa là kiểm tra với thành phần thực hoặc một triển khai tương thích đủ đại diện cho ranh giới đang đánh giá. Điều này không nhất thiết yêu cầu dùng production. Có thể dùng container, sandbox, môi trường staging hoặc dịch vụ thử nghiệm được quản lý.
+Real integration means testing with actual components or a compatible deployment sufficiently representative of the boundary being evaluated. This does not necessarily require using production. Containers, sandboxes, staging environments, or managed test services can be used.
 
-### 3.1. Cần integration test khi phụ thuộc thật có thể thay đổi kết quả
+### 3.1. Integration Tests Are Needed When Real Dependencies Can Alter Outcomes
 
-Cân nhắc integration test khi:
+Consider integration tests when:
 
-- Câu lệnh SQL, transaction, index hoặc constraint có ảnh hưởng đến hành vi.
-- Serialization, protocol hoặc mapping dữ liệu có nguy cơ sai.
-- Cấu hình kết nối, quyền truy cập hoặc routing có thể làm giao tiếp thất bại.
-- Message broker, queue hoặc consumer có cơ chế retry và xử lý trùng.
-- Nhiều service phối hợp qua API hoặc sự kiện.
-- Một test double không mô phỏng được đặc tính quan trọng của phụ thuộc.
+- SQL statements, transactions, indexes, or constraints affect behavior.
+- Serialization, protocols, or data mappings carry failure risk.
+- Connection configuration, access permissions, or routing can cause communication failures.
+- Message brokers, queues, or consumers implement retry and deduplication mechanisms.
+- Multiple services coordinate via APIs or events.
+- A test double cannot simulate key characteristics of a dependency.
 
-Ví dụ, mock repository có thể xác nhận phương thức save được gọi, nhưng không chứng minh dữ liệu được ghi vào đúng bảng hoặc transaction rollback khi lỗi. Integration test với cơ sở dữ liệu thử nghiệm cung cấp bằng chứng trực tiếp hơn cho rủi ro này.
+For example, a mock repository can verify that `save` was called, yet cannot prove data is written to the right table or a transaction rolls back on error. An integration test with a test database provides more direct evidence for that risk.
 
-### 3.2. Chọn phụ thuộc thật có mục tiêu
+### 3.2. Selecting Real Dependencies with Focus
 
-Không cần khởi chạy toàn bộ hệ thống nếu chỉ một ranh giới đang có rủi ro. Hãy xác định thành phần tối thiểu cần thật:
+You do not need to boot the entire system if only one boundary carries risk. Identify the minimal set of components that must be real:
 
-- Cơ sở dữ liệu thật cho kiểm tra persistence.
-- Broker thật hoặc môi trường broker tương thích cho luồng message.
-- Service nội bộ thật cho xác minh giao tiếp và xác thực.
-- Nhà cung cấp sandbox cho kiểm tra hợp đồng và callback.
-- Adapter hoặc filesystem thật cho kiểm tra thao tác tài nguyên.
+- Real database for persistence checks.
+- Real broker or compatible broker environment for message flows.
+- Real internal service for communication and authentication checks.
+- Provider sandbox for contract and callback checks.
+- Real adapter or filesystem for resource-operation checks.
 
-Những phụ thuộc không liên quan vẫn có thể được thay thế bằng test double. Cách này giữ phạm vi kiểm tra đủ gần thực tế nhưng giảm độ phức tạp và thời gian chạy.
+Unrelated dependencies can still be replaced with test doubles. This keeps test scope realistic enough while reducing complexity and execution time.
 
-### 3.3. Xác định mức độ đại diện của môi trường
+### 3.3. Defining Environment Representativeness
 
-Integration test chỉ có giá trị trong điều kiện đã thiết lập. Ghi rõ:
+An integration test is valid only under the conditions established. Document:
 
-- Phiên bản dịch vụ, database, broker và runtime.
-- Cấu hình kết nối, timeout, retry và quyền.
-- Schema hoặc artifact đang được kiểm tra.
-- Dữ liệu ban đầu và cách dọn dữ liệu sau test.
-- Những phần được mô phỏng hoặc thay thế.
-- Khác biệt quan trọng so với môi trường production.
+- Versions of services, databases, brokers, and runtimes.
+- Connection, timeout, retry, and permission configurations.
+- Schemas or artifacts under test.
+- Initial data and post-test cleanup mechanisms.
+- Parts that are simulated or substituted.
+- Significant differences compared to production.
 
-Nếu staging dùng phiên bản database hoặc cấu hình khác production, kết quả cần được diễn giải trong phạm vi đó. Với rủi ro có ảnh hưởng lớn, cần bổ sung kiểm tra trên môi trường gần production hoặc kiểm tra sau triển khai.
+If staging runs a different database version or config than production, interpret results within that boundary. For high-impact risks, add checks in a production-like environment or post-deployment checks.
 
-### 3.4. Kiểm tra cả thành công và lỗi tại ranh giới
+### 3.4. Testing Both Success and Failure at Boundaries
 
-Một tích hợp hoạt động trong trường hợp thành công vẫn có thể thất bại khi timeout, mất kết nối hoặc nhận dữ liệu sai. Hãy chọn các kịch bản lỗi theo rủi ro:
+An integration that works on the happy path can still fail on timeouts, dropped connections, or malformed data. Choose failure scenarios by risk:
 
-- Phụ thuộc không phản hồi hoặc phản hồi chậm.
-- Phản hồi lỗi 4xx hoặc 5xx.
-- Payload thiếu trường hoặc sai định dạng.
-- Kết nối bị ngắt giữa giao dịch.
-- Thông điệp được gửi lặp hoặc đến sai thứ tự.
-- Quyền truy cập hết hạn hoặc không hợp lệ.
-- Retry tạo tác dụng phụ trùng lặp.
+- Dependency unresponsive or responding slowly.
+- 4xx or 5xx error responses.
+- Payloads missing fields or using wrong formats.
+- Connection dropped mid-transaction.
+- Duplicate or out-of-order messages.
+- Expired or invalid access credentials.
+- Retries producing duplicate side effects.
 
-Không cần kiểm tra mọi mã lỗi ở mọi tầng. Ưu tiên các tình huống có hậu quả lớn hoặc từng gây sự cố.
+You do not need to test every error code at every layer. Prioritize scenarios with severe consequences or prior incident history.
 
-## 4. Khi nào cần end-to-end test?
+## 4. When Is End-to-End Testing Needed?
 
-E2E test phù hợp khi nhóm cần bằng chứng về một hành trình hoàn chỉnh, nhất là khi nhiều ranh giới cùng góp phần tạo ra kết quả mà người dùng quan sát.
+E2E tests are appropriate when teams need evidence of a complete journey, especially when multiple boundaries jointly produce the outcome observed by the user.
 
-### 4.1. Khi lỗi có thể xuất hiện từ sự phối hợp nhiều thành phần
+### 4.1. When Defects Can Emerge from Multi-Component Coordination
 
-Cân nhắc E2E test khi:
+Consider E2E tests when:
 
-- Một luồng quan trọng đi qua nhiều dịch vụ hoặc giao diện.
-- Ánh xạ dữ liệu giữa các thành phần có thể sai.
-- Cấu hình, xác thực hoặc feature flag ảnh hưởng hành vi toàn luồng.
-- Kết quả cuối phụ thuộc vào nhiều bước đồng bộ và bất đồng bộ.
-- Một lỗi ở giao diện, API hoặc service downstream có thể làm hỏng hành trình người dùng.
-- Cần xác nhận sản phẩm triển khai thực sự có thể thực hiện một tác vụ quan trọng.
+- A critical flow spans multiple services or user interfaces.
+- Data mapping between components can go wrong.
+- Configuration, authentication, or feature flags affect end-to-end behavior.
+- Final outcomes depend on multiple synchronous and asynchronous steps.
+- A failure in the UI, API, or downstream service could break the user journey.
+- You need confirmation that the deployed product can actually perform a critical task.
 
-Ví dụ, unit test xác minh logic tạo đơn, integration test xác minh lưu đơn và phát sự kiện, nhưng chỉ E2E test mới chứng minh người dùng có thể hoàn tất hành trình từ giao diện đến màn hình xác nhận với các thành phần được kết nối.
+For example, unit tests verify order-creation logic, integration tests verify order persistence and event emission, yet only an E2E test proves a user can complete the journey from the UI to the confirmation screen with connected components.
 
-### 4.2. Chọn ít luồng nhưng có giá trị cao
+### 4.2. Selecting Few High-Value Flows
 
-E2E test thường chậm và nhạy với môi trường. Hãy chọn một số hành trình đại diện dựa trên:
+E2E tests are typically slow and environment-sensitive. Choose a small set of representative journeys based on:
 
-- Tần suất sử dụng và tầm quan trọng với người dùng.
-- Hậu quả nếu hành trình thất bại.
-- Số lượng ranh giới và phụ thuộc tham gia.
-- Lịch sử lỗi lọt qua các tầng thấp hơn.
-- Khả năng tái lập và quan sát kết quả.
-- Mức độ cần thiết cho quyết định phát hành.
+- Usage frequency and importance to users.
+- Consequences if the journey fails.
+- Number of boundaries and participating dependencies.
+- History of defects escaping lower layers.
+- Reproducibility and observability of outcomes.
+- Necessity for release decisions.
 
-Ví dụ, một hệ thống thương mại điện tử có thể chọn đăng nhập, tìm sản phẩm, đặt hàng và thanh toán làm luồng E2E chính. Các biến thể giá trị biên của thuế hoặc giảm giá nên được kiểm tra sâu hơn ở unit test, thay vì tạo hàng trăm E2E test tương tự.
+For example, an e-commerce system may pick login, product search, checkout, and payment as core E2E flows. Edge-case variations in tax or discount calculations belong deeper in unit tests rather than creating hundreds of similar E2E tests.
 
-### 4.3. Xác định điểm bắt đầu và kết thúc rõ ràng
+### 4.3. Defining Clear Start and End Points
 
-Một E2E test cần nêu:
+An E2E test must state:
 
-- Ai hoặc thành phần nào khởi tạo luồng.
-- Điều kiện và dữ liệu ban đầu.
-- Các hệ thống được đi qua.
-- Kết quả quan sát được ở cuối.
-- Thời gian chờ tối đa và cách xử lý bước bất đồng bộ.
-- Cách dọn dữ liệu và khôi phục trạng thái sau test.
+- Who or what component initiates the flow.
+- Preconditions and initial data.
+- Systems traversed.
+- Observable outcome at the end.
+- Maximum wait times and how asynchronous steps are handled.
+- How data is cleaned up and state restored after the test.
 
-Ví dụ: người dùng có quyền mua đăng nhập bằng tài khoản thử nghiệm, tạo đơn từ sản phẩm còn hàng, thanh toán trên sandbox và nhìn thấy đơn ở trạng thái PAID trong trang lịch sử đơn hàng. Kết quả cuối cần được xác nhận bằng giao diện hoặc API công khai phù hợp, không dựa vào truy cập trực tiếp cấu trúc nội bộ nếu đó không phải mục tiêu.
+Example: an authorized buyer logs in with a test account, places an order for an in-stock product, pays on sandbox, and sees the order in `PAID` status on the order history page. Final outcomes must be verified via the UI or appropriate public APIs, avoiding direct inspection of internal structures unless that is explicitly the goal.
 
-### 4.4. Không dùng E2E để thay thế mọi kiểm thử khác
+### 4.4. Do Not Use E2E to Replace All Other Tests
 
-Một E2E test thành công chỉ xác minh một kịch bản cụ thể. Nó thường không hiệu quả để kiểm tra hàng trăm giá trị biên, mọi quyền hoặc tất cả mã lỗi. Khi E2E thất bại, nguyên nhân cũng có thể nằm ở nhiều thành phần nên việc chẩn đoán khó hơn.
+A passing E2E test verifies only one specific scenario. It is usually inefficient for testing hundreds of boundary values, every permission, or all error codes. When E2E fails, the root cause may lie across many components, making diagnosis harder.
 
-Hãy dùng unit test cho logic chi tiết, integration test cho ranh giới và E2E cho hành trình có rủi ro cao. Cấu trúc này giúp nhóm có bằng chứng ở nhiều mức mà không phụ thuộc vào một bộ E2E quá lớn.
+Use unit tests for detailed logic, integration tests for boundaries, and E2E for high-risk journeys. This structure gives teams multi-layered evidence without depending on an oversized E2E suite.
 
-## 5. Quy trình quyết định bằng chứng bổ sung
+## 5. Decision Process for Supplementary Evidence
 
-Có thể dùng quy trình sau khi review kế hoạch kiểm thử hoặc chuẩn bị phát hành.
+Use the following process when reviewing test plans or preparing for release.
 
-### Bước 1: Liệt kê kết luận cần đưa ra
+### Step 1: List Conclusions Needed
 
-Viết các kết luận dưới dạng hành vi có thể xác minh, ví dụ:
+Write conclusions as verifiable behaviors, for example:
 
-- Đơn hàng được lưu đúng và chỉ tạo một lần.
-- Payment service gửi yêu cầu với đúng số tiền.
-- Nhà cung cấp trả callback được xác minh và xử lý.
-- Trạng thái đơn hàng được cập nhật sau thanh toán.
-- Người dùng nhìn thấy trạng thái cuối chính xác.
+- The order is persisted properly and created only once.
+- The payment service sends requests with the right amount.
+- Provider callbacks are verified and processed.
+- Order status updates after payment.
+- The user sees the accurate final status.
 
-### Bước 2: Gắn bằng chứng hiện có với từng kết luận
+### Step 2: Map Existing Evidence to Each Conclusion
 
-Liên kết mục tiêu với unit test, contract test, integration test, E2E test, review hoặc quan sát vận hành hiện có. Ghi rõ test dùng phụ thuộc thật hay test double.
+Link each objective to existing unit tests, contract tests, integration tests, E2E tests, reviews, or operational observations. Specify whether tests use real dependencies or test doubles.
 
-### Bước 3: Tìm giả định chưa được kiểm chứng
+### Step 3: Find Unverified Assumptions
 
-Đánh dấu những kết luận đang dựa trên giả định như:
+Flag conclusions relying on assumptions such as:
 
-- Mock được cho là tương đương với nhà cung cấp thật.
-- Schema được cho là giống giữa staging và production.
-- Callback được giả định luôn đến một lần và đúng thứ tự.
-- Feature flag được giả định đã bật đúng nhóm.
-- Dữ liệu thử nghiệm được giả định đại diện cho dữ liệu thực.
+- Mocks are assumed equivalent to the real provider.
+- Schemas are assumed identical between staging and production.
+- Callbacks are assumed to always arrive once and in order.
+- Feature flags are assumed enabled for the right group.
+- Test data is assumed representative of real data.
 
-### Bước 4: Đánh giá hậu quả và khả năng xảy ra
+### Step 4: Assess Consequence and Likelihood
 
-Ưu tiên khoảng trống liên quan đến tiền, dữ liệu, bảo mật, quyền truy cập, giao dịch hoặc hành trình cốt lõi. Xem xét lịch sử lỗi và mức độ khó phát hiện sau triển khai.
+Prioritize gaps involving money, data integrity, security, access permissions, transactions, or core journeys. Factor in defect history and how hard bugs are to detect post-deployment.
 
-### Bước 5: Chọn tầng bổ sung tối thiểu đủ chứng minh
+### Step 5: Select the Minimal Additional Layer Sufficient for Proof
 
-- Nếu khoảng trống nằm ở logic, bổ sung unit test.
-- Nếu nằm ở giao tiếp, schema hoặc persistence, bổ sung contract hoặc integration test phù hợp.
-- Nếu nằm ở phối hợp nhiều dịch vụ hoặc trải nghiệm người dùng, bổ sung E2E test đại diện.
-- Nếu chỉ xuất hiện trong môi trường triển khai, bổ sung smoke test hoặc kiểm tra trên môi trường gần production.
-- Nếu liên quan đến tải hoặc phục hồi, thiết kế kiểm thử phi chức năng chuyên biệt.
+- If the gap lies in logic, add unit tests.
+- If it lies in communication, schemas, or persistence, add appropriate contract or integration tests.
+- If it lies in multi-service coordination or user experience, add a representative E2E test.
+- If it appears only in deployment environments, add smoke tests or checks in a production-like environment.
+- If it relates to load or recovery, design specialized non-functional tests.
 
-### Bước 6: Xác định điều kiện môi trường và dữ liệu
+### Step 6: Define Environment and Data Conditions
 
-Ghi phiên bản phụ thuộc, cấu hình, dữ liệu, tài khoản, quyền và cách tái lập. Nếu không thể dùng tích hợp thật, hãy ghi rõ phần mô phỏng và giới hạn của bằng chứng.
+Record dependency versions, configurations, data, accounts, permissions, and reproduction steps. If real integration is impossible, explicitly document simulated parts and evidence limitations.
 
-### Bước 7: Ghi quyết định và rủi ro còn lại
+### Step 7: Record Decisions and Remaining Risks
 
-Nêu rõ kiểm thử nào được thêm, mục tiêu nào được bao phủ, ai chịu trách nhiệm, khi nào chạy và phần nào vẫn chưa được xác minh. Nếu chấp nhận khoảng trống, quyết định cần đúng thẩm quyền và có điều kiện xem xét lại.
+State which tests were added, which objectives are covered, who owns them, when they run, and what remains unverified. When accepting a gap, the decision must carry proper authority and conditions for re-evaluation.
 
-## 6. Ví dụ: bằng chứng cho luồng thanh toán
+## 6. Example: Evidence for a Payment Flow
 
-Giả sử hệ thống có checkout API, cơ sở dữ liệu đơn hàng, payment service, nhà cung cấp thanh toán và callback handler. Bộ kiểm thử hiện tại có unit test cho tính tiền, contract test cho request thanh toán và một số integration test dùng mock.
+Suppose a system has a checkout API, an order database, a payment service, a payment provider, and a callback handler. The current suite has unit tests for amount calculation, contract tests for payment requests, and some integration tests using mocks.
 
-Nhóm có thể rà soát như sau:
+The team can review as follows:
 
-| Kết luận cần chứng minh | Bằng chứng hiện có | Khoảng trống | Bằng chứng bổ sung |
+| Conclusion to Prove | Existing Evidence | Gap | Supplementary Evidence |
 |---|---|---|---|
-| Tổng tiền được tính đúng | Unit test với giá trị biên. | Không có khoảng trống đáng kể ở logic tính toán. | Duy trì unit test; không cần lặp toàn bộ ở E2E. |
-| Request thanh toán có schema đúng | Contract test. | Chưa chứng minh cấu hình và credential cho sandbox hoạt động. | Integration test gọi sandbox với tài khoản thử nghiệm. |
-| Đơn hàng và giao dịch được lưu nhất quán | Unit test dùng repository mock. | Chưa kiểm tra transaction, constraint và mapping thật. | Integration test với database tương thích. |
-| Callback được xác minh và xử lý | Unit test cho logic chữ ký và trạng thái. | Chưa kiểm tra endpoint, routing và payload qua HTTP thực. | Integration test gửi callback đến handler đang chạy. |
-| Callback trùng không tạo giao dịch lặp | Unit test cho idempotency. | Chưa xác minh tính duy nhất và trạng thái trong kho dữ liệu. | Integration test gửi callback lặp và đọc lại dữ liệu. |
-| Người dùng hoàn tất thanh toán | Chưa có. | Chưa có bằng chứng xuyên suốt từ giao diện đến kết quả cuối. | Một E2E test trên staging hoặc môi trường tương đương. |
-| Hành vi khi nhà cung cấp timeout | Stub mô phỏng timeout. | Chưa xác minh timeout, retry và cấu hình thực tế. | Integration test có kiểm soát hoặc môi trường sandbox hỗ trợ lỗi; kiểm tra phục hồi theo rủi ro. |
+| Total amount is calculated properly | Unit tests with boundary values. | No significant gap in calculation logic. | Keep unit tests; no need to repeat all variants in E2E. |
+| Payment request has valid schema | Contract tests. | Has not proved sandbox configuration and credentials work. | Integration test calling sandbox with test account. |
+| Order and transaction persist consistently | Unit tests with mocked repository. | Has not verified real transactions, constraints, and mapping. | Integration test with a compatible database. |
+| Callback is verified and processed | Unit tests for signature and state logic. | Has not tested endpoint, routing, and payload over real HTTP. | Integration test sending callback to running handler. |
+| Duplicate callbacks do not create duplicate transactions | Unit tests for idempotency. | Has not verified uniqueness and state in the data store. | Integration test sending repeated callbacks and reading back data. |
+| User completes payment | None yet. | No end-to-end evidence from UI to final outcome. | One E2E test on staging or equivalent environment. |
+| Behavior when provider times out | Stub simulating timeout. | Has not verified real timeout, retry, and configuration. | Controlled integration test or fault-supporting sandbox; test recovery by risk. |
 
-Từ ma trận này, nhóm không cần chạy lại toàn bộ biến thể tính tiền ở E2E. Phần còn thiếu chủ yếu nằm ở database, callback thật, cấu hình sandbox và hành trình người dùng.
+From this matrix, the team does not need to re-run all pricing calculation variants in E2E. Remaining gaps lie mainly in the database, real callbacks, sandbox config, and the user journey.
 
-Một kế hoạch kiểm thử có thể gồm:
+A test plan could include:
 
-1. Giữ unit test cho quy tắc tính tiền, xác thực và idempotency.
-2. Chạy integration test với database thật để xác minh transaction và dữ liệu.
-3. Chạy integration test với sandbox để xác minh request, callback và xử lý lỗi.
-4. Chạy một E2E test thanh toán thành công từ giao diện đến trạng thái đơn.
-5. Chạy thêm một E2E hoặc integration scenario cho lỗi có hậu quả cao, chẳng hạn thanh toán thất bại hoặc callback đến trễ.
-6. Ghi rõ những điều sandbox không thể mô phỏng và theo dõi rủi ro còn lại khi triển khai.
+1. Retain unit tests for pricing rules, validation, and idempotency.
+2. Run integration tests against a real database to verify transactions and data.
+3. Run integration tests against sandbox to verify requests, callbacks, and error handling.
+4. Run one happy-path payment E2E test from UI to order status.
+5. Run one additional E2E or integration scenario for a high-consequence failure, such as payment failure or delayed callback.
+6. Document what sandbox cannot simulate and monitor remaining risks during deployment.
 
-## 7. Đánh giá chất lượng bằng chứng tích hợp và E2E
+## 7. Evaluating Integration and E2E Evidence Quality
 
-Một test được chạy thành công chưa chắc cung cấp bằng chứng mạnh. Cần đánh giá chất lượng của điều kiện kiểm thử và cách quan sát kết quả.
+A passing test does not automatically provide strong evidence. Evaluate the quality of test conditions and how outcomes are observed.
 
-### 7.1. Môi trường có đại diện không?
+### 7.1. Is the Environment Representative?
 
-Kiểm tra phiên bản dịch vụ, schema, cấu hình, mạng, quyền, dữ liệu và cách triển khai. Ghi khác biệt có thể ảnh hưởng kết quả. Môi trường thử nghiệm không cần giống production ở mọi chi tiết, nhưng phải tương thích với rủi ro đang kiểm tra.
+Check service versions, schemas, configuration, networking, permissions, data, and deployment setup. Note differences that could skew results. A test environment need not mirror production in every detail, yet must remain compatible with the risks being tested.
 
-### 7.2. Test có quan sát đúng kết quả không?
+### 7.2. Does the Test Observe the Right Outcome?
 
-Một E2E test chỉ kiểm tra trang web hiển thị thông báo “thành công” có thể bỏ sót việc dữ liệu chưa được lưu. Với luồng quan trọng, nên xác nhận kết quả ở một ranh giới có ý nghĩa, chẳng hạn trạng thái đơn qua API công khai hoặc một xác nhận nghiệp vụ độc lập.
+An E2E test that only checks whether a web page shows a "success" banner might miss that data was never persisted. For critical flows, verify outcomes at a meaningful boundary, such as order status via a public API or an independent business check.
 
-Tránh phụ thuộc vào database nội bộ trong E2E nếu mục tiêu là hành vi người dùng và việc truy cập đó làm test gắn chặt với triển khai. Có thể dùng integration test riêng để xác minh persistence.
+Avoid coupling E2E directly to internal databases if the goal is user behavior and doing so ties tests tightly to implementation. Use separate integration tests to verify persistence.
 
-### 7.3. Test có ổn định và tái lập được không?
+### 7.3. Is the Test Stable and Reproducible?
 
-Dữ liệu dùng chung, thời gian chờ cố định, thứ tự chạy và phụ thuộc không ổn định có thể tạo flaky test. Hãy dùng dữ liệu riêng cho mỗi lần chạy, đồng bộ theo điều kiện trạng thái thay vì sleep tùy ý, dọn dẹp sau test và ghi log đủ để điều tra.
+Shared data, fixed sleep durations, execution ordering, and unstable dependencies create flaky tests. Use isolated data per run, synchronize on state conditions rather than arbitrary sleeps, clean up after tests, and log enough detail for investigation.
 
-### 7.4. Test có tạo ra tín hiệu chẩn đoán hữu ích không?
+### 7.4. Does the Test Produce Useful Diagnostic Signals?
 
-Khi thất bại, cần biết thành phần, request hoặc bước nào gây lỗi. Có thể lưu trace ID, log đã lọc thông tin nhạy cảm, response code và dấu mốc thời gian. Không đưa credential, token hoặc dữ liệu cá nhân vào log kiểm thử.
+When failures happen, you must know which component, request, or step failed. Store trace IDs, sanitized logs, response codes, and timestamps. Never put credentials, tokens, or personal data into test logs.
 
-### 7.5. Kết quả có gắn với đúng phiên bản không?
+### 7.5. Are Results Linked to the Right Version?
 
-Ghi commit, build, image digest, phiên bản dịch vụ và cấu hình quan trọng. Nếu artifact hoặc cấu hình thay đổi sau khi kiểm thử, hãy đánh giá lại bằng chứng nào cần chạy lại.
+Record commits, builds, image digests, service versions, and key configurations. If artifacts or configs change after testing, re-evaluate which evidence must be re-run.
 
-## 8. Quản lý giới hạn khi không thể tích hợp thật
+## 8. Managing Limitations When Real Integration Is Not Possible
 
-Đôi khi nhóm không thể gọi dịch vụ production hoặc sandbox không sẵn sàng. Khi đó, có thể dùng test double hoặc mô phỏng có kiểm soát, nhưng cần ghi rõ giới hạn.
+Sometimes teams cannot call production services or sandboxes are unavailable. In those cases, test doubles or controlled simulations can be used, provided limitations are clearly recorded.
 
-Một báo cáo tốt nên phân biệt:
+A good report distinguishes:
 
-- Đã xác minh bằng phụ thuộc thật.
-- Đã xác minh bằng sandbox hoặc môi trường tương thích.
-- Đã xác minh bằng mock, stub hoặc fake.
-- Chưa xác minh do thiếu môi trường, quyền hoặc dữ liệu.
+- Verified with real dependencies.
+- Verified with a sandbox or compatible environment.
+- Verified with mocks, stubs, or fakes.
+- Unverified due to missing environment, permissions, or data.
 
-Nếu phải dùng mô phỏng, hãy xác nhận rằng nó phản ánh các đặc tính cần thiết như schema, lỗi, độ trễ hoặc retry. Không nên suy rộng kết quả mock thành bằng chứng rằng nhà cung cấp thật hoạt động đúng.
+When simulation is required, ensure it mirrors essential characteristics such as schemas, errors, latency, or retries. Do not extrapolate mock results into proof that the real provider works properly.
 
-Với khoảng trống quan trọng, cần xác định phương án tiếp theo: chờ môi trường, dùng kiểm thử thay thế có giới hạn, thực hiện kiểm tra sau triển khai có kiểm soát hoặc xin quyết định chấp nhận rủi ro. Quyết định phải ghi người phụ trách, thời hạn và điều kiện kích hoạt.
+For significant gaps, determine the next action: wait for the environment, run bounded substitute tests, perform controlled post-deployment checks, or request risk acceptance. Decisions must record the owner, deadline, and trigger conditions.
 
-## 9. Mẫu ghi nhận khoảng trống bằng chứng
+## 9. Evidence Gap Record Template
 
-Có thể dùng mẫu sau để review một luồng hoặc một bản phát hành:
+The following template can be used when reviewing a flow or release:
 
 ~~~text
-Tên luồng / tính năng:
-Phiên bản / artifact:
-Mục tiêu và rủi ro cần xác minh:
+Flow / feature name:
+Version / artifact:
+Objective and risks to verify:
 
-Các thành phần và ranh giới:
+Components and boundaries:
 - Producer / caller:
 - Consumer / callee:
 - Database / broker / provider:
-- Cấu hình và quyền liên quan:
+- Related configuration and permissions:
 
-Bằng chứng hiện có:
+Existing evidence:
 - Unit test:
 - Contract test:
 - Integration test:
 - End-to-end test:
-- Kiểm tra vận hành:
+- Operational checks:
 
-Giả định hoặc phần đang mô phỏng:
-Khoảng trống bằng chứng:
-Hậu quả nếu khoảng trống không được kiểm tra:
+Assumptions or simulated parts:
+Evidence gaps:
+Consequences if gap goes untested:
 
-Bằng chứng bổ sung được chọn:
-- Tầng kiểm thử:
-- Phụ thuộc thật hoặc môi trường:
-- Dữ liệu và cấu hình:
-- Kết quả mong đợi:
+Selected supplementary evidence:
+- Test layer:
+- Real dependency or environment:
+- Data and configuration:
+- Expected outcome:
 
-Người phụ trách:
-Thời hạn:
-Rủi ro còn lại:
-Quyết định / người chấp nhận (nếu có):
+Owner:
+Deadline:
+Residual risk:
+Decision / approver (if any):
 ~~~
 
-## 10. Những sai lầm thường gặp
+## 10. Common Pitfalls
 
-- **Cho rằng contract test đã chứng minh tích hợp thật:** contract test xác minh thỏa thuận, không chứng minh cấu hình, mạng và dịch vụ đang hoạt động.
-- **Cho rằng mock thành công nghĩa là nhà cung cấp thật thành công:** mock chỉ cung cấp phản hồi được lập trình trước.
-- **Dùng E2E cho mọi trường hợp:** làm pipeline chậm, khó chẩn đoán và tăng flaky test.
-- **Chỉ kiểm tra luồng thành công:** bỏ sót timeout, retry, callback trùng và phục hồi.
-- **Không kiểm tra persistence thật:** kết quả trong bộ nhớ không chứng minh transaction và dữ liệu được lưu đúng.
-- **Dùng môi trường không đại diện mà không ghi giới hạn:** người đọc có thể suy rộng kết luận vượt quá bằng chứng.
-- **Không gắn kết quả với phiên bản:** khó biết artifact đang triển khai có đúng artifact đã kiểm tra hay không.
-- **Thêm test nhưng không xác định khoảng trống:** tăng chi phí mà không làm rõ rủi ro được giảm.
-- **Không quản lý phần chưa xác minh:** khoảng trống có thể bị quên khi chuyển sang quyết định phát hành.
+- **Assuming contract tests prove real integration:** contract tests verify agreements, not live configuration, networking, and running services.
+- **Assuming mock success means real provider success:** mocks only return pre-programmed responses.
+- **Using E2E for everything:** slows pipelines, complicates diagnosis, and increases flakiness.
+- **Testing only the happy path:** misses timeouts, retries, duplicate callbacks, and recovery.
+- **Skipping real persistence checks:** in-memory results do not prove transactions and data are persisted accurately.
+- **Using non-representative environments without stating limits:** readers may over-extrapolate conclusions beyond the evidence.
+- **Not tying results to versions:** hard to tell whether the deployed artifact matches the tested artifact.
+- **Adding tests without identifying gaps:** raises cost without clarifying which risk was reduced.
+- **Leaving unverified parts unmanaged:** gaps can be forgotten when moving to release decisions.
 
-## 11. Danh sách rà soát trước khi kết luận đủ bằng chứng
+## 11. Pre-Sign-Off Evidence Review Checklist
 
-- [ ] Các kết luận cần chứng minh được mô tả thành hành vi cụ thể.
-- [ ] Mỗi kết luận được liên kết với test và tầng kiểm thử hiện có.
-- [ ] Các phụ thuộc đang được mock hoặc mô phỏng được nhận diện.
-- [ ] Khoảng trống về giao tiếp, persistence, cấu hình, bất đồng bộ và hành trình người dùng đã được xem xét.
-- [ ] Integration test được chọn cho ranh giới cần xác minh với phụ thuộc thật.
-- [ ] E2E test được giới hạn ở hành trình quan trọng và có điểm bắt đầu/kết thúc rõ ràng.
-- [ ] Trường hợp lỗi có hậu quả lớn được cân nhắc cùng với luồng thành công.
-- [ ] Môi trường, phiên bản, dữ liệu và cấu hình có thể tái lập được ghi rõ.
-- [ ] Kết quả có thể quan sát, chẩn đoán và liên kết với artifact.
-- [ ] Giới hạn của sandbox, mock hoặc môi trường được nêu rõ.
-- [ ] Khoảng trống còn lại có người phụ trách, thời hạn và quyết định phù hợp.
+- [ ] Conclusions needing proof are expressed as concrete behaviors.
+- [ ] Each conclusion is linked to existing tests and test layers.
+- [ ] Mocked or simulated dependencies are identified.
+- [ ] Gaps in communication, persistence, configuration, async flows, and user journeys are reviewed.
+- [ ] Integration tests are selected for boundaries needing verification with real dependencies.
+- [ ] E2E tests are limited to critical journeys with clear start and end points.
+- [ ] High-consequence failure cases are considered alongside happy paths.
+- [ ] Reproducible environments, versions, data, and configurations are documented.
+- [ ] Results are observable, diagnosable, and linked to artifacts.
+- [ ] Limitations of sandboxes, mocks, or environments are clearly stated.
+- [ ] Remaining gaps have owners, deadlines, and appropriate decisions.
 
-## Kết luận
+## Conclusion
 
-Để xác định có cần tích hợp thật hoặc kiểm thử đầu cuối, nhóm cần bắt đầu từ kết luận cần chứng minh và bằng chứng đang có. Unit test xác minh logic; contract test xác minh thỏa thuận; integration test xác minh các ranh giới thực; E2E test xác minh hành trình quan trọng xuyên suốt. Bổ sung kiểm thử ở nơi còn khoảng trống có ý nghĩa, ghi rõ giới hạn môi trường và liên kết kết quả với đúng phiên bản giúp nhóm có cơ sở đáng tin cậy cho quyết định phát hành mà không tạo thêm các kiểm tra trùng lặp.
+To determine whether real integration or end-to-end testing is needed, teams must start from the conclusions that require proof and the evidence already in hand. Unit tests verify logic; contract tests verify agreements; integration tests verify real boundaries; E2E tests verify critical end-to-end journeys. Adding tests where meaningful gaps exist, documenting environment limits, and tying results to exact versions give teams a reliable basis for release decisions without creating redundant tests.

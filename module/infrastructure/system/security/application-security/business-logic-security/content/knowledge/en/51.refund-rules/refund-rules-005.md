@@ -1,107 +1,107 @@
-# Refund idempotency — Hoàn tiền an toàn khi yêu cầu bị gửi lại
+# Refund idempotency — Safe refunds when requests are resent
 
-Một yêu cầu hoàn tiền có thể đã được nhà cung cấp thực hiện nhưng response chưa về tới hệ thống. Nếu backend coi timeout là thất bại rồi tạo một refund mới, khách hàng có thể nhận tiền hai lần. Tình huống tương tự xuất hiện khi người dùng bấm lại, nhân viên hỗ trợ thao tác cùng lúc với tác vụ tự động, worker xử lý lại message hoặc webhook được phát lại.
+A refund request may already have been executed by the provider while the response never reached the system. If the backend treats a timeout as a failure and creates a new refund, the customer could receive money twice. Similar situations occur when a user clicks again, support staff act simultaneously with an automated job, a worker reprocesses a message, or a webhook is redelivered.
 
-Trong chương **Refund Rules**, idempotency của hoàn tiền là khả năng nhận diện cùng một ý định hoàn tiền và giữ cho các lần xử lý lại không tạo thêm hiệu ứng tài chính. Đây là yêu cầu về logic nghiệp vụ, không chỉ là việc thêm một header vào HTTP request.
+In the **Refund Rules** chapter, refund idempotency is the ability to recognize the same refund intent and ensure repeated processing produces no additional financial effect. This is a business logic requirement, not merely adding a header to an HTTP request.
 
-## 1. Idempotency bảo vệ điều gì?
+## 1. What does idempotency protect?
 
-### 1.1. Một ý định, nhiều lần truyền tải
+### 1.1. One intent, many deliveries
 
-Giả sử hồ sơ trả hàng R được duyệt hoàn 300.000 VND. Một người gọi gửi lại cùng yêu cầu năm lần vì kết nối kém. Kết quả mong muốn là một ý định hoàn 300.000 VND, không phải năm khoản hoàn.
+Suppose return case R is approved for a 300,000 VND refund. A caller resends the same request five times due to poor connectivity. The desired outcome is one 300,000 VND refund intent, not five refunds.
 
-Cần phân biệt:
+Distinguish:
 
-- **Lần gọi API**: một lần gửi request, có thể thất bại hoặc mất response.
-- **Ý định hoàn tiền**: quyết định hoàn một khoản theo căn cứ nghiệp vụ cụ thể.
-- **Operation hoàn tiền**: một thao tác tài chính để thực hiện toàn bộ hoặc một phần ý định.
-- **Delivery hoặc sự kiện**: một lần truyền thông tin về operation.
-- **Bản ghi tài chính**: khoản hoàn đã thực sự được xác nhận và ghi nhận.
+- **API call**: a single request transmission, which may fail or lose its response.
+- **Refund intent**: a decision to refund an amount based on a specific business basis.
+- **Refund operation**: a financial operation executing all or part of an intent.
+- **Delivery or event**: one transmission of information about an operation.
+- **Financial record**: a refund actually confirmed and recorded.
 
-Một ý định có thể cần nhiều operation, chẳng hạn hoàn về hai khoản capture gốc. Retry phải tiếp tục đúng ý định và operation còn thiếu, không khởi tạo lại tất cả.
+One intent may require multiple operations, such as refunding to two original captures. Retries must resume the exact intent and remaining operations, never re-initializing everything.
 
-### 1.2. Không cấm mọi khoản hoàn giống nhau
+### 1.2. Do not forbid all similar refunds
 
-Hai khoản hoàn cùng số tiền trên một giao dịch chưa chắc là trùng. Khách có thể trả hai sản phẩm khác nhau, mỗi sản phẩm được hoàn 100.000 VND.
+Two refunds of the same amount on one transaction are not necessarily duplicates. A customer might return two distinct items, each refunded 100,000 VND.
 
-Vì vậy, khóa chống trùng không nên chỉ là:
+Therefore, the deduplication key should not be simply:
 
 ```text
 captureId + amount
 ```
 
-Cần nhận diện căn cứ nghiệp vụ của từng khoản. Ngược lại, đổi idempotency key không được làm một căn cứ hoàn đã được thực hiện trở thành một quyền nhận tiền mới.
+The business basis of each item must be identified. Conversely, changing the idempotency key must not turn an already-executed refund basis into a new right to receive money.
 
-### 1.3. Phạm vi của ví dụ
+### 1.3. Scope of the examples
 
-Bài dùng mô hình:
+This lesson uses the model:
 
-- Hoàn về giao dịch thanh toán gốc theo phân bổ được máy chủ phê duyệt.
-- Số tiền lưu theo đơn vị nhỏ nhất cùng tiền tệ đã xác định.
-- Mỗi quyền hoàn được phê duyệt có một định danh nghiệp vụ bền vững.
-- Những thao tác tài chính chưa rõ kết quả vẫn giữ ngân sách liên quan.
-- Transaction local không bao phủ trực tiếp nhà cung cấp bên ngoài.
+- Refunds go back to the original payment transaction per server-approved allocation.
+- Amounts are stored in the smallest unit with a defined currency.
+- Each approved refund right has a durable business identifier.
+- Financial operations with unclear outcomes still hold the related budget.
+- Local transactions do not directly encompass external providers.
 
-Các quy tắc về tranh chấp, thời hạn hoàn hoặc chuyển sang phương thức khác phụ thuộc nghiệp vụ và tích hợp. Chúng cần được định nghĩa riêng, không được dùng retry như cách bỏ qua điều kiện.
+Rules on disputes, refund windows, or switching to another method depend on business and integration requirements. They must be defined separately, never bypassed via retries.
 
-## 2. Một timeline tạo ra hoàn tiền trùng
+## 2. A timeline that produces duplicate refunds
 
-Giả sử khách đã trả 1.000.000 VND và được duyệt hoàn 300.000 VND:
+Suppose a customer paid 1,000,000 VND and was approved for a 300,000 VND refund:
 
 ```text
-T1  Backend tạo refund operation O1.
-T2  Backend gửi yêu cầu tới nhà cung cấp.
-T3  Nhà cung cấp đã hoàn 300.000 VND.
-T4  Kết nối đứt trước khi backend nhận response.
-T5  Backend đánh dấu O1 thất bại và trả lỗi.
-T6  Client gửi lại với request mới.
-T7  Backend tạo O2, tiếp tục hoàn 300.000 VND.
-T8  Callback của O1 đến; tổng thực tế đã hoàn là 600.000 VND.
+T1  Backend creates refund operation O1.
+T2  Backend sends request to provider.
+T3  Provider refunds 300,000 VND.
+T4  Connection drops before backend receives response.
+T5  Backend marks O1 failed and returns error.
+T6  Client resends with a new request.
+T7  Backend creates O2, refunds another 300,000 VND.
+T8  Callback for O1 arrives; actual total refunded is 600,000 VND.
 ```
 
-Một phép kiểm tra “tổng đã hoàn trong database chưa vượt mức” ở T6 vẫn có thể cho qua vì O1 chưa được ghi nhận thành công. Nếu phần 300.000 VND của O1 được giữ như ngân sách chưa rõ kết quả, hệ thống sẽ không cấp lại quyền đó cho O2.
+A check saying "total refunded in database has not exceeded limit" at T6 would still pass because O1 had not yet been recorded as succeeded. If O1's 300,000 VND is held as unknown-outcome budget, the system will not grant that right again to O2.
 
-Hai bảo vệ cần phối hợp:
+Two protections must work together:
 
-1. Cùng ý định được ánh xạ về đối tượng đã tồn tại.
-2. Phần ngân sách chưa được giải quyết không bị xem như còn trống.
+1. Same intent maps to the already-existing object.
+2. Unresolved budget is not treated as available.
 
-Chỉ có một trong hai vẫn chưa đủ cho mọi tình huống.
+Having only one of the two is still insufficient for all scenarios.
 
-## 3. Các định danh cần tách biệt
+## 3. Identifiers that must be kept separate
 
-| Định danh | Mục đích | Ví dụ phạm vi |
+| Identifier | Purpose | Example scope |
 | --- | --- | --- |
-| API idempotency key | Nhận diện người gọi đang gửi lại cùng request có ý nghĩa | Tenant, không gian người gọi, loại lệnh |
-| Business refund key | Nhận diện một quyền hoàn được phê duyệt | Hồ sơ trả hàng và quyền hoàn cụ thể |
-| Refund intent ID | Theo dõi một ý định hoàn trong ứng dụng | Định danh nội bộ ổn định |
-| Refund operation ID | Nhận diện một thao tác về một nguồn tiền gốc | Một allocation của intent |
-| Provider idempotency key | Giúp nhà cung cấp nhận diện lần gửi lại cùng operation | Theo phạm vi hợp đồng của nhà cung cấp |
-| Provider refund reference | Nhận diện khoản hoàn bên ngoài | Provider, account, môi trường |
-| Event ID | Nhận diện thông báo được nhận | Phạm vi sự kiện của tích hợp |
-| Ledger/journal identity | Ngăn ghi nhận một hiệu ứng tài chính nhiều lần | Operation và loại phát sinh |
+| API idempotency key | Identify a caller resending the same meaningful request | Tenant, caller namespace, command type |
+| Business refund key | Identify an approved refund right | Specific return case and refund right |
+| Refund intent ID | Track a refund intent inside the application | Stable internal identifier |
+| Refund operation ID | Identify one operation against one original funding source | One allocation of an intent |
+| Provider idempotency key | Help the provider recognize retries of the same operation | Per provider's contract scope |
+| Provider refund reference | Identify the external refund | Provider, account, environment |
+| Event ID | Identify a received notification | Integration's event scope |
+| Ledger/journal identity | Prevent recording one financial effect multiple times | Operation and entry kind |
 
-Không dùng event ID làm định danh của ý định hoàn: một operation có thể sinh nhiều event. Không dùng correlation ID của request làm provider key nếu correlation ID thay đổi ở mỗi lần gửi.
+Do not use event ID as the refund intent identifier: one operation may emit multiple events. Do not use a request's correlation ID as the provider key if the correlation ID changes on every send.
 
-### 3.1. API key không thay thế business key
+### 3.1. API keys do not replace business keys
 
-Một nhân viên và một job tự động có thể dùng hai API key khác nhau nhưng cùng xử lý hồ sơ trả hàng R. Nếu chỉ chống lặp theo key do client chọn, cả hai vẫn có thể tạo refund.
+A staff member and an automated job might use two different API keys while both processing return case R. If deduplication relies solely on the client-chosen key, both could still create refunds.
 
-Business refund key phải xuất phát từ quyền hoàn mà hệ thống đã phê duyệt. Ví dụ, một hồ sơ trả hàng có thể có các quyền hoàn riêng theo nhóm hàng hoặc đợt xử lý. Định danh cần đủ cụ thể để cho phép những khoản hợp lệ khác nhau, đồng thời không cho thực hiện lại cùng quyền.
+The business refund key must derive from the refund right approved by the system. For example, a return case might have separate refund rights per item group or batch. The identifier must be specific enough to allow distinct valid items while preventing re-execution of the same right.
 
-Không mặc định mọi thay đổi revision phê duyệt đều cấp quyền hoàn mới. Nếu sửa phần mô tả của một quyết định cũ mà hệ thống sinh business key mới, người dùng có thể nhận lại cùng khoản tiền.
+Do not assume every approval revision change grants a new refund right. If editing a description on an old decision makes the system generate a new business key, the user could receive the same money again.
 
-### 3.2. Provider key gắn với operation, không gắn với lần gửi
+### 3.2. Provider keys bind to the operation, not the send attempt
 
-Khi tạo operation O1, hệ thống chọn một provider idempotency key phù hợp rồi lưu bất biến. Mọi lần gửi lại O1 đều dùng cùng key và cùng nội dung có ý nghĩa.
+When creating operation O1, the system selects an appropriate provider idempotency key and saves it immutably. Every resend of O1 uses the same key and the same meaningful content.
 
-Không tạo UUID mới mỗi lần worker gọi mạng. Không tự đổi key sau timeout. Cũng không đổi công thức tạo key theo phiên bản triển khai rồi áp công thức mới cho operation đang chờ.
+Do not generate a new UUID each time a worker makes a network call. Do not change keys after a timeout. Nor change the key-generation formula across deployments and apply the new formula to pending operations.
 
-Nếu operation có nội dung cần thay đổi, phải đi qua quy trình nghiệp vụ xác định đó là sửa ý định chưa gửi, hủy an toàn hay tạo operation mới. Không sửa request dưới cùng key rồi hy vọng nhà cung cấp chọn đúng.
+If an operation's content must change, go through a business workflow determining whether it is editing an unsent intent, safely cancelling, or creating a new operation. Do not modify the request under the same key and hope the provider picks right.
 
-## 4. Nguồn có thẩm quyền và quyền thao tác
+## 4. Authoritative sources and action permissions
 
-Một request tạo ý định có thể chỉ cần:
+An intent-creation request may need only:
 
 ```http
 POST /refund-cases/case_701/refund-intents
@@ -113,42 +113,42 @@ Content-Type: application/json
 }
 ```
 
-Backend lấy số tiền, tiền tệ, giao dịch gốc và cách phân bổ từ quyết định phê duyệt có thẩm quyền. Nếu nghiệp vụ cho người có quyền đề xuất hoàn một phần, số tiền đề xuất vẫn phải nằm trong quyền hoàn và ngân sách còn lại.
+The backend pulls amount, currency, original transaction, and allocation from the authoritative approval decision. If business rules allow an authorized actor to propose a partial refund, the proposed amount must still lie within the refund right and remaining budget.
 
-| Dữ liệu | Nguồn quyết định |
+| Data | Authoritative source |
 | --- | --- |
-| Actor và tenant | Ngữ cảnh xác thực đã kiểm tra |
-| Quyền hoàn, hạn mức và căn cứ | Hồ sơ nghiệp vụ cùng quyết định phê duyệt |
-| Capture gốc và merchant account | Liên kết thanh toán nội bộ đã xác lập |
-| Tiền tệ và số tiền từng allocation | Chính sách và phân bổ phía máy chủ |
-| Điểm đến khoản hoàn | Giao dịch/phương thức gốc hoặc quy trình ngoại lệ được phép |
-| Operation ID và provider key | Backend tạo và lưu trước khi gọi ra ngoài |
-| Kết quả hoàn | Bằng chứng từ tích hợp hoặc đối soát được xác minh |
+| Actor and tenant | Verified authentication context |
+| Refund right, limits, and basis | Business case and approval decision |
+| Original capture and merchant account | Established internal payment link |
+| Currency and per-allocation amounts | Server-side policy and allocation |
+| Refund destination | Original transaction/method or permitted exception flow |
+| Operation ID and provider key | Created and saved by backend before outbound calls |
+| Refund outcome | Verified integration or reconciliation evidence |
 
-Idempotency key không phải token xác thực. Người biết key vẫn phải có quyền xem hoặc yêu cầu thao tác với đối tượng.
+An idempotency key is not an authentication token. Someone who knows the key must still have permission to view or act on the object.
 
-Khi trả lại kết quả đã lưu, backend cần kiểm tra quyền hiện tại của người gọi. Không để một endpoint “lấy kết quả theo key” làm lộ thông tin tài chính của người khác.
+When returning a stored result, the backend must check the caller's current permissions. Do not let a "fetch result by key" endpoint leak another person's financial data.
 
-Không chấp nhận tài khoản nhận tiền mới từ một request retry. Hoàn về tài khoản tùy ý là thay đổi quan trọng về nghiệp vụ và rủi ro; nếu được phép, nó cần quy trình riêng, không được coi như cùng request cũ.
+Do not accept a new recipient account from a retry request. Refunding to an arbitrary account is a major business and risk change; if permitted, it requires a separate workflow, never treated as the same old request.
 
-## 5. Bất biến về quyền hoàn và ngân sách
+## 5. Invariants on refund rights and budgets
 
-### 5.1. Một quyền hoàn chỉ tạo một ý định tương ứng
+### 5.1. One refund right creates only one corresponding intent
 
-Trong mô hình của bài:
+In this lesson's model:
 
 ```text
-Với mỗi businessRefundKey:
-  có tối đa một RefundIntent có thẩm quyền thực hiện quyền đó
+For each businessRefundKey:
+  there is at most one authoritative RefundIntent executing that right
 ```
 
-Intent có thể chứa lịch sử thất bại và các bước khôi phục. Không xóa intent thất bại rồi tạo mới để tránh phải giải quyết một operation chưa rõ kết quả.
+An intent may hold failure history and recovery steps. Do not delete a failed intent and create a new one just to avoid resolving an unknown-outcome operation.
 
-Nếu nghiệp vụ cho phép nhiều đợt hoàn từ một hồ sơ, từng đợt cần quyền và định danh riêng. Không áp UNIQUE chỉ theo returnCaseId nếu điều đó chặn các đợt hoàn hợp lệ.
+If business rules allow multiple refund installments from one case, each installment needs its own right and identifier. Do not apply UNIQUE solely on returnCaseId if doing so blocks valid installments.
 
-### 5.2. Ngân sách trên giao dịch gốc
+### 5.2. Budget on the original transaction
 
-Với một capture trong mô hình đơn giản:
+For a capture in the simple model:
 
 ```text
 confirmedRefundedMinor >= 0
@@ -158,49 +158,49 @@ confirmedRefundedMinor + reservedRefundMinor
 <= refundableLimitMinor
 ```
 
-Trong đó:
+Where:
 
-- `confirmedRefundedMinor`: tiền hoàn đã được xác nhận.
-- `reservedRefundMinor`: tiền dành cho operation chưa được giải quyết dứt điểm.
-- `refundableLimitMinor`: mức được hoàn theo dữ liệu capture và chính sách áp dụng.
+- `confirmedRefundedMinor`: confirmed refunded money.
+- `reservedRefundMinor`: money held for unresolved operations.
+- `refundableLimitMinor`: refundable cap per capture data and applicable policy.
 
-Giới hạn phải xem trên toàn bộ intent dùng chung capture, không chỉ một API endpoint. Một refund thủ công và một refund tự động vẫn cạnh tranh cùng ngân sách.
+Limits must be evaluated across all intents sharing a capture, not just one API endpoint. A manual refund and an automated refund still contend for the same budget.
 
-Ví dụ:
+Example:
 
 ```text
-Giới hạn được hoàn:               1.000.000 VND
-Đã hoàn được xác nhận:              200.000 VND
-Đang giữ cho operation chưa rõ:     300.000 VND
-Còn được cấp cho operation mới:     500.000 VND
+Refundable limit:                   1,000,000 VND
+Confirmed refunded:                   200,000 VND
+Reserved for unknown operation:       300,000 VND
+Available for new operation:          500,000 VND
 ```
 
-Không cộng lại 300.000 VND vào số còn trống chỉ vì worker hết lease hoặc client nhận timeout.
+Do not add the 300,000 VND back to available funds merely because a worker's lease expired or the client received a timeout.
 
-### 5.3. Ngân sách nghiệp vụ khác ngân sách giao dịch
+### 5.3. Business budget differs from transaction budget
 
-Một capture có thể còn 800.000 VND để hoàn, nhưng hồ sơ trả hàng chỉ được duyệt 300.000 VND. Khoản hoàn phải vừa đáp ứng quyền nghiệp vụ vừa đáp ứng phần được hoàn của capture.
+A capture may still have 800,000 VND refundable, while the return case is approved for only 300,000 VND. The refund must satisfy both the business entitlement and the capture's refundable portion.
 
-Cần bảo vệ cả hai phạm vi khi nhiều yêu cầu đồng thời tranh cùng quyền hoặc cùng giao dịch gốc. Khóa hồ sơ trả hàng không tự bảo vệ capture dùng chung với hồ sơ khác.
+Protect both scopes when multiple concurrent requests contend for the same right or original transaction. Locking only the return case does not protect a capture shared with another case.
 
-Trong hệ thống có tranh chấp hoặc điều chỉnh tài chính khác, cách xác định phần còn được hoàn phải xét các ảnh hưởng tương ứng và tránh trừ lặp cùng một khoản. Công thức đơn giản ở đây không tự thay thế mô hình đó.
+In systems with disputes or other financial adjustments, determining remaining refundable funds must factor in those effects without double-subtracting the same item. The simple formula here does not replace that model.
 
-### 5.4. Chuyển ngân sách đúng một lần
+### 5.4. Transitioning budget exactly once
 
-Khi operation thành công, phần giữ chỗ được chuyển thành tiền đã hoàn trong cùng transaction:
+When an operation succeeds, the reserved portion moves to refunded within the same transaction:
 
 ```text
 reservedRefundMinor -= operation.amountMinor
 confirmedRefundedMinor += operation.amountMinor
 ```
 
-Điều kiện là kết quả đã được xác minh và khớp operation. Event lặp không được chạy phép chuyển này lần nữa.
+The condition is that the outcome has been verified and matches the operation. Duplicate events must not run this transition again.
 
-Khi có bằng chứng đủ chắc chắn operation kết thúc mà không hoàn tiền, mới giải phóng reservation. Không giải phóng chỉ vì hết số lần retry hoặc không nhận callback.
+Release the reservation only when sufficiently conclusive evidence shows the operation ended without refunding. Do not release solely because retries were exhausted or no callback arrived.
 
-## 6. Mô hình dữ liệu và ràng buộc
+## 6. Data model and constraints
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
 RefundEntitlement
@@ -230,18 +230,18 @@ RefundJournal
   operation_id, entry_kind, amount_minor, currency
 
 Inbox / Outbox
-  định danh sự kiện, trạng thái xử lý và dữ liệu truyền tải
+  event identifiers, processing state, and delivery payload
 ```
 
-Ràng buộc quan trọng có thể gồm:
+Important constraints may include:
 
-- Duy nhất business refund key trong phạm vi tenant.
-- Duy nhất API key theo không gian người gọi và loại lệnh.
-- Duy nhất provider refund reference trong phạm vi provider/account/môi trường.
-- Duy nhất phát sinh xác nhận hoàn của một operation theo mô hình journal.
-- Khóa ngoại bảo vệ quan hệ intent, operation, capture và tenant.
+- Unique business refund key within tenant scope.
+- Unique API key per caller namespace and command type.
+- Unique provider refund reference within provider/account/environment scope.
+- Unique refund-confirmation entry per operation in the journal model.
+- Foreign keys protecting intent, operation, capture, and tenant relationships.
 
-Ví dụ chỉ mục, giả định các bảng và cột không null cần thiết đã được định nghĩa; chỉ mục có điều kiện dưới đây dùng cú pháp PostgreSQL:
+Index examples, assuming necessary tables and non-null columns are defined; the partial index below uses PostgreSQL syntax:
 
 ```sql
 CREATE UNIQUE INDEX uq_refund_business_key
@@ -262,43 +262,43 @@ CREATE UNIQUE INDEX uq_refund_journal_effect
 ON refund_journal (operation_id, entry_kind);
 ```
 
-Ràng buộc journal cuối giả định một operation chỉ có một phát sinh cho mỗi loại tương ứng. Nếu mô hình cho phép nhiều phần xác nhận độc lập trong một operation, cần định danh phát sinh đủ cụ thể; không dùng ràng buộc này để làm mất giao dịch hợp lệ.
+The final journal constraint assumes an operation has only one entry per corresponding kind. If the model allows multiple independent confirmation parts within one operation, identify entries specifically enough; do not use this constraint to drop valid transactions.
 
-Chỉ mục duy nhất là lớp bảo vệ khi cạnh tranh, không thay thế việc kiểm tra quyền, fingerprint và trạng thái.
+Unique indexes are a concurrency protection layer, not a replacement for permission, fingerprint, and state checks.
 
-## 7. Tạo ý định và giữ ngân sách trong transaction
+## 7. Creating intents and reserving budget in a transaction
 
-### 7.1. Thứ tự xử lý khái niệm
+### 7.1. Conceptual processing order
 
-Một luồng tạo intent có thể thực hiện:
+An intent-creation flow may execute:
 
 ```text
-1. Xác thực actor, tenant và định dạng request.
-2. Chuẩn hóa nội dung có ý nghĩa để tạo request fingerprint.
-3. Bắt đầu transaction.
-4. Nhận quyền xử lý API key bằng ràng buộc duy nhất.
-   - Có kết quả cùng fingerprint: kiểm tra quyền và trả kết quả đã lưu.
-   - Cùng key khác fingerprint: từ chối xung đột.
-5. Khóa quyền hoàn/hồ sơ liên quan; kiểm tra quyền thao tác.
-6. Tìm intent theo business refund key.
-   - Đã có cùng ý nghĩa: liên kết request hiện tại tới intent đó.
-   - Có nội dung xung đột: không tạo thêm, trả lỗi hoặc yêu cầu đối soát.
-7. Với intent mới: kiểm tra approval revision và trạng thái còn cho thực hiện.
-8. Khóa hoặc cập nhật có điều kiện các ngân sách capture theo thứ tự ổn định.
-9. Tạo intent, các operation, provider key và reservation.
-10. Ghi outbox cùng kết quả API.
-11. Commit; trả định danh intent.
+1. Authenticate actor, tenant, and request format.
+2. Normalize meaningful content to compute request fingerprint.
+3. Begin transaction.
+4. Claim API key via unique constraint.
+   - Result exists with matching fingerprint: verify permission and return saved result.
+   - Same key with different fingerprint: reject conflict.
+5. Lock related refund right/case; verify action permissions.
+6. Look up intent by business refund key.
+   - Exists with same meaning: link current request to that intent.
+   - Conflicting content: do not create another, return error or require reconciliation.
+7. For a new intent: verify approval revision and eligible execution state.
+8. Lock or conditionally update capture budgets in a stable order.
+9. Create intent, operations, provider keys, and reservations.
+10. Write outbox alongside API result.
+11. Commit; return intent identifier.
 ```
 
-Bước nhận quyền xử lý key không phải SELECT rồi tin rằng không có request khác. Nó phải chịu ràng buộc duy nhất và có cách xử lý transaction đang giữ cùng key.
+Claiming the key is not a SELECT followed by assuming no other request exists. It must rely on a unique constraint and handle transactions concurrently holding the same key.
 
-Nếu không thể bảo đảm quyền trên đối tượng, không trả thông tin từ kết quả cũ. Việc kiểm tra key không được tạo đường bỏ qua kiểm tra quyền.
+If object-level permissions cannot be verified, do not return information from the old result. Key lookup must never create a bypass around permission checks.
 
-Nếu cùng key được dùng cho hồ sơ khác, fingerprint phải bao phủ đối tượng trong URL và làm xung đột được phát hiện. Không chỉ băm body rỗng rồi coi hai lệnh trên hai hồ sơ là giống nhau.
+If the same key is used for a different case, the fingerprint must cover the object in the URL so the conflict is caught. Do not hash only an empty body and treat two commands on two different cases as identical.
 
-### 7.2. Ví dụ giữ ngân sách có điều kiện
+### 7.2. Conditional budget reservation example
 
-Giả định dữ liệu có ràng buộc không âm, cùng tiền tệ và tham số đã được giới hạn theo miền giá trị nghiệp vụ:
+Assuming data has non-negativity, same-currency constraints, and parameters bounded to business domains:
 
 ```sql
 UPDATE capture_refund_balances
@@ -318,15 +318,15 @@ WHERE capture_id = :capture_id
          - reserved_refund_minor;
 ```
 
-Phải kiểm tra đúng một hàng được cập nhật. Nếu không, đọc lại hoặc trả xung đột theo hợp đồng; không tiếp tục gửi lệnh ra nhà cung cấp.
+Check that exactly one row is updated. Otherwise, re-read or return a conflict per contract; do not proceed to send commands to the provider.
 
-Tạo operation và giữ ngân sách nằm trong cùng transaction local. Nếu tạo operation hoặc outbox thất bại, reservation cũng rollback. Nếu có nhiều capture, phải bảo đảm toàn bộ phân bổ được xử lý nhất quán theo mô hình đã chọn.
+Creating operations and reserving budget happen in the same local transaction. If creating operations or writing outbox fails, the reservation rolls back too. With multiple captures, ensure all allocations are handled consistently under the chosen model.
 
-Quyền hoàn nghiệp vụ cũng cần được giữ hoặc chuyển sang trạng thái đang thực hiện trong transaction này. Kiểm tra giới hạn capture không tự chặn hai intent tiêu cùng một quyền hoàn.
+The business refund right must also be reserved or moved to in-progress within this transaction. Checking capture limits does not by itself stop two intents from consuming the same refund right.
 
-### 7.3. Hợp đồng phản hồi cho thao tác bất đồng bộ
+### 7.3. Response contract for asynchronous operations
 
-Một lựa chọn dễ giải thích là lệnh tạo trả:
+An easily explainable choice is for the creation command to return:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -339,146 +339,146 @@ Content-Type: application/json
 }
 ```
 
-Response này xác nhận ý định đã được nhận bền vững, chưa chứng minh tiền đã về khách. Trạng thái hiện tại được đọc qua tài nguyên intent.
+This response confirms the intent was durably accepted, not that money has reached the customer. Current status is read via the intent resource.
 
-Trong hợp đồng này, retry cùng API key trả lại phản hồi tạo đã lưu sau kiểm tra quyền. Lệnh với key mới nhưng cùng business key có thể trả tài nguyên intent đã có theo hợp đồng API. Không tạo intent mới chỉ để mỗi key có một ID khác nhau.
+Under this contract, retrying with the same API key returns the saved creation response after permission checks. A command with a new key yet the same business key may return the existing intent resource per API contract. Do not create a new intent just so each key gets a different ID.
 
-Cần quy định rõ phản hồi nào được lưu và trường hợp nào cho retry. Lỗi xác thực hoặc request không hợp lệ không mặc nhiên là một ý định hoàn đã được chấp nhận.
+Clearly specify which responses are saved and which cases allow retries. Authentication errors or invalid requests are not automatically accepted refund intents.
 
-## 8. Gửi ra nhà cung cấp và quản lý kết quả chưa rõ
+## 8. Dispatching to providers and managing unclear outcomes
 
-### 8.1. Lưu trước, gửi sau
+### 8.1. Persist first, dispatch later
 
-Worker lấy operation đã commit và gửi cùng provider key được lưu:
+Workers pick up committed operations and send them using the stored provider key:
 
 ```text
 operation O1
   capture = C1
-  amount = 300.000 VND
-  providerKey = key đã chọn khi tạo O1
+  amount = 300,000 VND
+  providerKey = key selected when creating O1
 
-Mọi lần delivery của O1:
-  cùng account và môi trường
-  cùng capture, amount, currency, destination policy
-  cùng providerKey
+Every delivery of O1:
+  same account and environment
+  same capture, amount, currency, destination policy
+  same providerKey
 ```
 
-Lease của worker giúp phân công xử lý nội bộ nhưng không tự bảo đảm chỉ một request tới nhà cung cấp. Nếu lease hết hạn trong khi worker cũ vẫn chạy, worker mới có thể gửi cùng lúc. Cơ chế nhận việc, kiểm soát phiên bản và provider idempotency cần phối hợp; việc đổi worker không được đổi operation.
+Worker leases coordinate internal processing yet do not by themselves guarantee only one request reaches the provider. If a lease expires while the old worker is still running, a new worker could send concurrently. Work claiming, version control, and provider idempotency must work together; switching workers must not alter the operation.
 
-Không giữ khóa cơ sở dữ liệu dài trong khi chờ mạng. Lưu trạng thái và phần ngân sách trước, gọi bên ngoài, rồi xác nhận trong transaction riêng.
+Do not hold long database locks while waiting on the network. Save state and budget reservation first, call externally, then confirm in a separate transaction.
 
-### 8.2. State machine cho một operation
+### 8.2. State machine for an operation
 
 ```mermaid
 stateDiagram-v2
     [*] --> PREPARED
-    PREPARED --> IN_FLIGHT: Worker gửi operation ổn định
-    IN_FLIGHT --> PENDING: Nhà cung cấp đang xử lý
-    IN_FLIGHT --> UNKNOWN: Mất kết quả hoặc timeout
-    IN_FLIGHT --> SUCCEEDED: Bằng chứng hoàn tiền hợp lệ
-    IN_FLIGHT --> FAILED_NO_EFFECT: Kết thúc chắc chắn không hoàn
-    PENDING --> SUCCEEDED: Xác nhận hoàn tiền
-    PENDING --> FAILED_NO_EFFECT: Xác nhận kết thúc không hoàn
-    PENDING --> UNKNOWN: Không xác định được tình trạng
-    UNKNOWN --> SUCCEEDED: Tra cứu hoặc callback hợp lệ
-    UNKNOWN --> FAILED_NO_EFFECT: Đủ bằng chứng không còn hiệu ứng
+    PREPARED --> IN_FLIGHT: Worker sends stable operation
+    IN_FLIGHT --> PENDING: Provider processing
+    IN_FLIGHT --> UNKNOWN: Lost outcome or timeout
+    IN_FLIGHT --> SUCCEEDED: Valid refund evidence
+    IN_FLIGHT --> FAILED_NO_EFFECT: Confirmed definitely no refund
+    PENDING --> SUCCEEDED: Refund confirmed
+    PENDING --> FAILED_NO_EFFECT: Confirmed ended without refund
+    PENDING --> UNKNOWN: Cannot determine status
+    UNKNOWN --> SUCCEEDED: Valid query or callback
+    UNKNOWN --> FAILED_NO_EFFECT: Sufficient evidence of no effect
 ```
 
-PREPARED, IN_FLIGHT, PENDING và UNKNOWN còn giữ reservation theo mô hình của bài. SUCCEEDED chuyển reservation thành tiền đã hoàn. FAILED_NO_EFFECT chỉ giải phóng khi điều kiện không có hiệu ứng đã thực sự được xác nhận.
+PREPARED, IN_FLIGHT, PENDING, and UNKNOWN all keep the reservation in this lesson's model. SUCCEEDED moves the reservation to refunded. FAILED_NO_EFFECT releases only once no-effect conditions are truly confirmed.
 
-Tên trạng thái không tạo ra sự chắc chắn. Nếu tích hợp vẫn có thể hoàn thành sau một trạng thái bên ngoài mang tên “failed”, adapter không được tùy tiện ánh xạ nó thành FAILED_NO_EFFECT.
+Status names do not create certainty. If an integration can still complete after an external status named "failed," adapters must not arbitrarily map it to FAILED_NO_EFFECT.
 
-### 8.3. Không suy diễn từ timeout
+### 8.3. Do not infer from timeouts
 
-Khi không biết kết quả, có thể:
+When the outcome is unknown, you can:
 
-- Tra cứu operation hoặc refund reference theo khả năng nhà cung cấp.
-- Retry cùng nội dung và key nếu hợp đồng còn bảo đảm phù hợp.
-- Chờ callback trong trạng thái đã lưu.
-- Đưa vào đối soát khi không thể kết luận tự động.
+- Query the operation or refund reference per provider capabilities.
+- Retry with the same content and key if the contract still provides appropriate guarantees.
+- Wait for callbacks in the persisted state.
+- Escalate to reconciliation when automated conclusion is impossible.
 
-Không gửi operation mới chỉ vì muốn cho người dùng một kết quả nhanh. Giới hạn retry là giới hạn nỗ lực vận hành, không phải bằng chứng tiền chưa được hoàn.
+Do not dispatch a new operation merely to give the user a fast answer. Retry limits cap operational effort; they are not proof that funds were not refunded.
 
-### 8.4. Key của nhà cung cấp có thể không tồn tại mãi
+### 8.4. Provider keys may not live forever
 
-Phạm vi, thời hạn lưu và phản ứng khi dùng lại key phụ thuộc tích hợp. Sau khi hết thời hạn bảo vệ, gửi lại cùng key không tự bảo đảm nhà cung cấp sẽ nhận diện operation cũ.
+Scope, retention period, and behavior on key reuse depend on the integration. After the protection window expires, resending the same key does not guarantee the provider recognizes the old operation.
 
-Trước khi gửi tiếp một operation lâu ngày chưa rõ kết quả, cần đối chiếu giao dịch, reference và lịch sử theo khả năng nhà cung cấp. Nếu không thể chứng minh an toàn, giữ trạng thái đối soát và yêu cầu xử lý có thẩm quyền thay vì giả định không có refund.
+Before continuing to resend a long-standing unknown-outcome operation, reconcile transactions, references, and history per provider capabilities. If safety cannot be proven, hold in reconciliation and require authorized handling rather than assuming no refund occurred.
 
-Nếu nhà cung cấp không hỗ trợ idempotency hoặc định danh tra cứu đủ mạnh, local outbox không thể một mình bảo đảm hiệu ứng tài chính chỉ xảy ra một lần. Cần thiết kế giới hạn tự động gửi lại và quy trình khôi phục phù hợp với khả năng thực tế.
+If the provider lacks sufficiently strong idempotency or lookup identifiers, a local outbox alone cannot guarantee monetary effects occur once. Design automated retry caps and recovery workflows matched to real capabilities.
 
-## 9. Áp dụng kết quả và webhook không lặp hiệu ứng
+## 9. Applying outcomes and webhooks without repeating effects
 
-### 9.1. Xác minh kết quả đúng operation
+### 9.1. Verifying outcomes against the exact operation
 
-Dù kết quả đến từ response, webhook hay job tra cứu, cần đối chiếu:
+Whether an outcome comes from a response, webhook, or polling job, cross-check:
 
-- Provider, account và môi trường.
-- Refund reference và liên kết tới capture gốc.
-- Operation nội bộ hoặc tham chiếu ổn định đã biết.
-- Số tiền, tiền tệ và ý nghĩa trạng thái.
-- Dữ liệu đang giữ ngân sách và lịch sử đã áp dụng.
+- Provider, account, and environment.
+- Refund reference and link to the original capture.
+- Internal operation or known stable reference.
+- Amount, currency, and status semantics.
+- Held budget data and already-applied history.
 
-Không lấy `refundIntentId` trong metadata tùy ý làm bằng chứng duy nhất. Dữ liệu đối chiếu phải đi qua liên kết do backend kiểm soát.
+Do not treat `refundIntentId` in arbitrary metadata as sole proof. Reconciliation data must flow through backend-controlled links.
 
-Callback có chữ ký đúng nhưng khác số tiền không được chạy phép chuyển ngân sách của operation như thể đã khớp. Cần ghi nhận bằng chứng, xác định thực tế tài chính và đối soát sai lệch.
+A validly signed callback with a different amount must not execute the operation's budget transition as if it matched. Record the evidence, establish the financial reality, and reconcile the discrepancy.
 
-### 9.2. Chuyển trạng thái thành công một lần
+### 9.2. Transitioning to succeeded once
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
-Bắt đầu transaction
-  khóa operation và ngân sách capture theo giao thức chung
-  nếu cùng hiệu ứng đã được áp dụng: trả kết quả hiện tại
-  xác minh bằng chứng và quan hệ với operation
-  ghi journal có định danh duy nhất
-  chuyển reservation thành confirmed refund
-  đánh dấu operation SUCCEEDED
-  tính lại trạng thái tổng hợp của intent
-  đánh dấu event đã áp dụng và ghi outbox cần thiết
+Begin transaction
+  lock operation and capture budget under shared protocol
+  if same effect already applied: return current result
+  verify evidence and relationship to operation
+  write journal with unique identifier
+  convert reservation to confirmed refund
+  mark operation SUCCEEDED
+  recompute aggregate intent state
+  mark event applied and write necessary outbox
 Commit
 ```
 
-Thao tác “nếu đã thành công thì bỏ qua” phải nằm dưới cơ chế cạnh tranh phù hợp. Hai worker cùng đọc chưa thành công rồi cùng cộng tiền vẫn là lỗi nếu không có khóa hoặc ràng buộc cuối cùng.
+The "if already succeeded, skip" check must sit under proper concurrency control. Two workers both reading not-yet-succeeded and both crediting money is still a bug without locks or final constraints.
 
-Event lặp cần được nhận diện cả ở mức event và ở mức refund tài chính. Hai event ID khác nhau có thể cùng thông báo một refund; chống trùng theo event ID không đủ.
+Duplicate events must be caught at both the event level and the financial-refund level. Two different event IDs can both report one refund; deduplicating by event ID is insufficient.
 
-### 9.3. Không lùi kết quả tài chính đã biết
+### 9.3. Do not regress known financial outcomes
 
-Một event PENDING đến sau SUCCEEDED không được làm operation quay lại chờ. Một thông báo lỗi cũ không được giải phóng ngân sách đã chuyển sang confirmed.
+A PENDING event arriving after SUCCEEDED must not send the operation back to pending. A stale error notification must not release budget already moved to confirmed.
 
-Nếu có sự kiện mới làm thay đổi thực tế tài chính theo hợp đồng của phương thức thanh toán, phải mô hình thành nghiệp vụ tương ứng, không xóa lịch sử refund đã xảy ra bằng cách đổi một cột thành “chưa hoàn”.
+If a new event alters financial reality under the payment method's contract, model it as its own business operation, rather than erasing refund history by flipping a column back to "unrefunded."
 
-### 9.4. Xử lý bằng chứng ngoài dự kiến
+### 9.4. Handling unexpected evidence
 
-Có thể xuất hiện refund được thao tác ở dashboard nhà cung cấp mà ứng dụng chưa biết. Hệ thống phải ghi nhận và đối soát thực tế đó, cập nhật khả năng hoàn theo mô hình thích hợp.
+A refund may appear that was triggered on the provider dashboard unbeknownst to the application. The system must record and reconcile that reality, updating refund capacity under the appropriate model.
 
-Không bỏ qua khoản tiền đã thực sự ra ngoài để giữ cho tổng nội bộ “đẹp”. Cũng không tự gán nó vào một operation chỉ vì cùng số tiền. Sai lệch cần được bảo toàn nguồn gốc và xử lý có dấu vết.
+Do not ignore money that actually left just to keep internal totals "clean." Nor automatically attach it to an operation merely because the amount matches. Discrepancies must preserve provenance and be handled traceably.
 
-## 10. Chuẩn hóa ý nghĩa request trước khi chống lặp
+## 10. Normalizing request meaning before deduplication
 
-### 10.1. Những gì cần được bao phủ
+### 10.1. What must be covered
 
-Fingerprint của lệnh cần phản ánh những dữ kiện thay đổi ý nghĩa:
+The command fingerprint should reflect facts that change meaning:
 
 ```text
-loại và phiên bản lệnh
-đối tượng nghiệp vụ trong URL
-business refund key hoặc quyền hoàn liên quan
-approval revision cần đối chiếu
-tập allocation và capture đích
+command type and version
+business object in the URL
+business refund key or related refund right
+approval revision to match
+set of allocations and target captures
 amount, currency, destination policy
-các tùy chọn có ảnh hưởng tới hiệu ứng
+options affecting the outcome
 ```
 
-Không dùng chuỗi JSON thô làm định nghĩa duy nhất của “cùng nội dung”. Thứ tự trường và cách biểu diễn có thể khác nhưng ý nghĩa giống nhau. Ngược lại, bỏ một trường ảnh hưởng điểm đến tiền khỏi fingerprint có thể làm hai yêu cầu khác nhau bị coi là giống.
+Do not use raw JSON strings as the sole definition of "same content." Field ordering and representation can differ while meaning is identical. Conversely, omitting a field affecting money destination from the fingerprint can make two distinct requests appear identical.
 
-Máy chủ cần chuẩn hóa danh sách allocation theo quy tắc xác định, kiểm tra dòng trùng và xây dựng biểu diễn ổn định. Không để client tự gửi fingerprint rồi dùng nó thay kiểm tra.
+The server must canonicalize allocation lists by deterministic rules, check for duplicate lines, and build a stable representation. Do not let the client send its own fingerprint and use it in place of checks.
 
-### 10.2. Ví dụ Java về ý nghĩa của một allocation
+### 10.2. Java example of an allocation's meaning
 
-Đoạn mã dưới minh họa một giá trị miền để so sánh nội dung, không triển khai hash, API hay transaction. Các định danh và chính sách phải do backend xác thực trước khi xây dựng giá trị.
+The snippet below illustrates a domain value for comparing content, without implementing hashing, APIs, or transactions. Identifiers and policies must be validated by the backend before constructing the value.
 
 ```java
 import java.util.Objects;
@@ -524,188 +524,188 @@ public final class RefundMeaningRules {
 }
 ```
 
-Record equality giúp minh họa “cùng ý nghĩa” trên giá trị đã chuẩn hóa. Code không tự xác thực quyền hoàn, tiền tệ được hỗ trợ hoặc điểm đến hợp lệ. Tên trường và constructor không thay thế chính sách nghiệp vụ.
+Record equality illustrates "same meaning" over normalized values. The code does not itself validate refund permissions, supported currencies, or valid destinations. Field names and constructors do not replace business policies.
 
-Nếu lưu một digest, cần biểu diễn canonical được định nghĩa ổn định và cơ chế digest phù hợp. Việc so sánh còn phải theo đúng phạm vi tenant và lệnh; hai giá trị bằng nhau không cho phép đọc kết quả của người khác.
+If storing a digest, define a stable canonical representation and appropriate digest mechanism. Comparisons must also stay scoped to tenant and command; two equal values do not authorize reading someone else's result.
 
-Đừng thêm timestamp lần gửi, correlation ID mới hoặc API key mới vào ý nghĩa nghiệp vụ khiến mọi lần retry trở thành khác nhau. Ngược lại, nếu thay số tiền hoặc allocation, đó phải là khác biệt được phát hiện.
+Do not include send timestamp, a new correlation ID, or a new API key in the business meaning, which would make every retry look different. Conversely, changing amount or allocations must be detected as a difference.
 
-## 11. Những điểm tiến trình có thể dừng và cách khôi phục
+## 11. Failure points and how to recover
 
-| Điểm dừng | Trạng thái có thể có | Cách khôi phục cần giữ bất biến |
+| Failure point | Possible state | Recovery preserving invariants |
 | --- | --- | --- |
-| Trước transaction tạo intent | Chưa có quyền thực hiện được lưu | Retry có thể tạo hoặc tìm intent theo business key |
-| Sau commit nhưng trước khi worker gửi | Intent, operation và reservation đã tồn tại | Worker xử lý operation đó, không tạo operation mới |
-| Sau khi gửi nhưng trước khi biết kết quả | Nhà cung cấp có thể đã hoàn | Giữ reservation, tra cứu hoặc retry an toàn cùng operation |
-| Sau response thành công nhưng trước local commit | Bên ngoài đã hoàn, local chưa ghi nhận | Khôi phục bằng cùng operation và bằng chứng, ghi journal một lần |
-| Sau local commit nhưng trước response cho client | Intent đã tồn tại hoặc đã hoàn | API replay trả tài nguyên đã có, không hoàn thêm |
-| Sau ghi journal nhưng transaction rollback | Các ghi local trong transaction chưa có hiệu lực | Retry transaction và đối chiếu kết quả ngoài, không cộng lặp |
-| Sau consumer xử lý nhưng trước khi ack message | Message có thể được gửi lại | Consumer idempotent trên operation và hiệu ứng |
-| Sau mất lease khi cuộc gọi cũ còn chạy | Có thể hai worker cùng gửi | Cùng key/nội dung và cơ chế nhận việc; không cấp quyền tài chính mới |
+| Before intent-creation transaction | No execution right persisted yet | Retry can create or find intent by business key |
+| After commit but before worker sends | Intent, operation, and reservation already exist | Worker processes that operation, does not create a new one |
+| After sending but before knowing outcome | Provider may have refunded | Keep reservation, query or safely retry same operation |
+| After success response but before local commit | External refunded, local unrecorded | Recover using same operation and evidence, write journal once |
+| After local commit but before client response | Intent already exists or succeeded | API replay returns existing resource, does not refund more |
+| After writing journal but transaction rolls back | Local writes in transaction have no effect | Retry transaction and reconcile external outcome, no double credit |
+| After consumer handles but before acking message | Message may be redelivered | Consumer idempotent on operation and effect |
+| After losing lease while old call still runs | Two workers might both send | Same key/content and work-claiming; no new financial right granted |
 
-Các bảng local tham gia một thay đổi phải được commit nhất quán. Nếu journal nằm ở một dịch vụ khác, không còn một transaction chung: cần operation ID ổn định, consumer chống lặp và trạng thái phản ánh phần chưa hoàn tất.
+Local tables participating in a change must commit consistently. If the journal lives in another service, there is no single shared transaction: stable operation IDs, idempotent consumers, and states reflecting partial completion are needed.
 
-Một refund đã hoàn thành ở nhà cung cấp không thể được “rollback” bằng rollback database. Bất kỳ sửa sai tài chính nào phải là một nghiệp vụ riêng có thẩm quyền.
+A refund completed at the provider cannot be "rolled back" by rolling back a database. Any financial correction must be a separate authorized business operation.
 
-## 12. Hoàn nhiều phần, nguồn tiền hỗn hợp và thao tác hàng loạt
+## 12. Multi-part refunds, mixed funding sources, and batch operations
 
-### 12.1. Không chạy lại phần đã thành công
+### 12.1. Do not re-run succeeded parts
 
-Một intent hoàn 500.000 VND được phân bổ:
+An intent to refund 500,000 VND is allocated as:
 
 ```text
-Operation O1: 300.000 VND về capture C1
-Operation O2: 200.000 VND về capture C2
+Operation O1: 300,000 VND to capture C1
+Operation O2: 200,000 VND to capture C2
 ```
 
-Nếu O1 thành công còn O2 chưa rõ kết quả, intent phải thể hiện trạng thái hoàn một phần hoặc đang đối soát phù hợp. Retry không được tạo lại O1, cũng không giải phóng ngân sách O2 để thử thêm một operation tương đương.
+If O1 succeeds while O2's outcome is unclear, the intent must reflect partially refunded or reconciling status appropriately. Retries must not recreate O1, nor release O2's budget to try another equivalent operation.
 
-Trạng thái tổng hợp của intent được suy ra từ các operation và allocation, không từ kết quả của lần gọi cuối cùng. Một operation thất bại không làm mọi operation trước đó trở thành chưa từng thực hiện.
+The intent's overall state is derived from its operations and allocations, not from the last call's outcome. One failed operation does not make all preceding operations undone.
 
-Nếu operation cũ đã được xác nhận kết thúc không có hiệu ứng và chính sách cho phép thử theo cách khác, có thể tạo operation kế nhiệm trong cùng intent. Cần lưu quan hệ thay thế, cấp ngân sách đúng và ngăn operation cũ tiếp tục được gửi. Không tạo lại toàn bộ quyền hoàn như một hồ sơ mới.
+If an old operation is confirmed ended with no effect and policy permits trying another way, a successor operation may be created within the same intent. Record the replacement link, allocate budget properly, and prevent the old operation from being dispatched again. Do not recreate the entire refund right as a new case.
 
-### 12.2. Ví, gift card và tiền ngoài hệ thống
+### 12.2. Wallets, gift cards, and external funds
 
-Khi đơn thanh toán bằng nhiều nguồn, quy tắc hoàn phải xác định bao nhiêu về ví, bao nhiêu về giao dịch ngoài. Mỗi allocation có định danh ổn định và hiệu ứng chống lặp riêng.
+When an order is paid with multiple sources, refund rules must specify how much returns to the wallet and how much to external transactions. Each allocation has a stable identifier and separate duplicate-prevention effect.
 
-Ví dụ một thông báo refund lặp không được vừa cộng lại số dư ví vừa gửi thêm tiền về thẻ. Nếu các nguồn nằm ở nhiều dịch vụ, cần theo dõi từng phần cùng intent và xử lý phần chưa hoàn tất; không có một transaction local bao trùm tất cả.
+For example, a duplicate refund notification must not both credit the wallet balance again and send extra money to the card. If sources live across multiple services, track each part under the same intent and handle incomplete parts; no single local transaction spans everything.
 
-“Bù trừ” không có nghĩa tự động rút lại tiền khách đã nhận từ một nguồn để sửa lỗi nguồn khác. Các hành động tài chính tiếp theo phải được chính sách cho phép.
+"Offsetting" does not mean automatically clawing back money a customer already received from one source to fix an error on another. Subsequent financial actions must be permitted by policy.
 
-### 12.3. Batch refund
+### 12.3. Batch refunds
 
-Một API xử lý nhiều hồ sơ cần quy định atomic toàn batch hay kết quả từng phần. Trong cả hai cách, từng quyền hoàn vẫn cần business key và operation ổn định.
+An API handling multiple cases must specify whether it is all-or-nothing atomic or yields per-item outcomes. In either approach, each refund right still needs a stable business key and operation.
 
-Retry một batch có các phần đã thành công phải trả hoặc tiếp tục các phần đó theo trạng thái đã lưu, không tạo refund mới cho mọi dòng. Batch key không thay thế định danh của từng hiệu ứng.
+Retrying a batch where some parts already succeeded must return or resume those parts per stored state, rather than creating new refunds for every line. A batch key does not replace individual effect identifiers.
 
-Nếu cho retry một tập con, định danh từng phần phải được giữ. Không đổi thứ tự danh sách rồi coi đó là toàn bộ ý định mới để vượt chống trùng.
+If retrying a subset is allowed, per-part identifiers must be preserved. Do not reorder the list and treat it as a brand-new intent to bypass deduplication.
 
-## 13. Hết hạn key, thay đổi phê duyệt và hủy
+## 13. Key expiration, approval changes, and cancellations
 
-### 13.1. Cache chống lặp có thể hết hạn, quyền hoàn thì không được quên
+### 13.1. Deduplication caches can expire; refund rights must not be forgotten
 
-API result có thể có chính sách lưu hữu hạn. Khi một key cũ không còn trong cache, business refund key, intent, operation và lịch sử tài chính vẫn cần đủ để không cấp lại cùng quyền hoàn.
+API results may have a finite retention policy. Once an old key leaves the cache, the business refund key, intent, operation, and financial history must still suffice to avoid re-granting the same refund right.
 
-Không dùng việc xóa cache như cách “mở khóa cho khách thử lại”. Với operation UNKNOWN, xóa cache cũng không làm khoản tiền đó trở thành chưa gửi.
+Do not use cache eviction as a way to "unlock retries for the customer." For UNKNOWN operations, clearing the cache also does not make those funds unsent.
 
-Khi chuyển dữ liệu hoặc triển khai phiên bản mới, cần bảo toàn định danh nghiệp vụ, provider key đã chọn và phạm vi chống trùng. Một migration làm đổi các định danh này có thể khiến yêu cầu cũ được phát lại như nghiệp vụ mới.
+During data migrations or new version rollouts, preserve business identifiers, chosen provider keys, and deduplication scopes. A migration that changes those identifiers can cause old requests to replay as new business operations.
 
-### 13.2. Phê duyệt thay đổi không tự xóa nghĩa vụ đã thực hiện
+### 13.2. Approval changes do not erase executed obligations
 
-Nếu đã hoàn 300.000 VND rồi quyết định được điều chỉnh lên 400.000 VND, chính sách có thể chỉ cho hoàn thêm 100.000 VND. Không cấp lại toàn bộ 400.000 VND dưới revision mới mà bỏ qua lịch sử 300.000 VND.
+If 300,000 VND has already been refunded and the decision is revised upward to 400,000 VND, policy may allow refunding only an additional 100,000 VND. Do not re-grant the full 400,000 VND under the new revision while ignoring the 300,000 VND history.
 
-Nếu sửa quyết định từ 300.000 xuống 200.000 VND khi operation chưa rõ kết quả, không thể giả định 300.000 VND chưa ra ngoài. Cần đối soát và quy trình xử lý chênh lệch, không sửa trực tiếp operation đang gửi.
+If revising a decision from 300,000 down to 200,000 VND while the operation is unknown, you cannot assume 300,000 VND has not left. Reconcile and run discrepancy handling rather than editing the in-flight operation directly.
 
-Quyền hoàn bổ sung phải phản ánh phần mới thực sự được phê duyệt, có liên kết với lịch sử. Revision chỉ là cơ chế kiểm soát thay đổi; nó không tự chứng minh được nhận tiền thêm.
+Additional refund rights must reflect only the newly approved delta, linked to history. A revision is merely a change-control mechanism; it does not by itself prove eligibility for extra payout.
 
-### 13.3. Hủy phải phối hợp với đường gửi
+### 13.3. Cancellations must coordinate with the dispatch path
 
-Một operation PREPARED có thể được hủy an toàn nếu hệ thống bảo đảm chưa gửi và không còn worker nào được phép gửi nó. Cần phối hợp trạng thái, version, cơ chế nhận việc và outbox; không chỉ xóa message trong một hàng đợi.
+A PREPARED operation can be cancelled safely if the system guarantees it has not been sent and no worker can still send it. Coordinate state, version, work-claiming, and outbox; do not merely delete a message from a queue.
 
-Với operation IN_FLIGHT, PENDING hoặc UNKNOWN, lệnh hủy nội bộ chưa chắc hủy được hiệu ứng bên ngoài. Không giải phóng ngân sách khi chưa có bằng chứng đủ chắc chắn.
+For IN_FLIGHT, PENDING, or UNKNOWN operations, a local cancel command may not stop external effects. Do not release budget without sufficiently conclusive evidence.
 
-Nếu refund đến muộn sau lệnh hủy, vẫn ghi nhận thực tế tài chính và xử lý theo chính sách. Không bỏ qua callback vì màn hình đã hiển thị “đã hủy”.
+If a refund arrives late after cancellation, still record the financial reality and handle per policy. Do not ignore the callback just because the screen displays "cancelled."
 
-## 14. Kiểm thử tình huống tấn công logic
+## 14. Testing logic attack scenarios
 
-Mục tiêu là kiểm tra dữ liệu đã commit, lượng ngân sách, số operation và các hiệu ứng tài chính; không chỉ kiểm tra hai response có giống nhau hay không.
+The objective is to inspect committed data, budget amounts, operation counts, and financial effects; not merely check whether two HTTP responses look identical.
 
-| Tình huống | Kết quả và bất biến cần quan sát |
+| Scenario | Outcomes and invariants to observe |
 | --- | --- |
-| Gửi lại cùng key và cùng nội dung sau khi mất response | Trả về intent cũ, không tạo reservation hoặc operation mới |
-| Hai request cùng key đến đồng thời | Một kết quả có thẩm quyền, không thực hiện hai lần |
-| Cùng key nhưng đổi amount, capture hoặc điểm đến | Phát hiện xung đột, không gửi nội dung mới |
-| Cùng key và body nhưng đổi hồ sơ trong URL | Đối tượng nằm trong fingerprint, không trả nhầm kết quả |
-| Hai key khác nhau cùng thực hiện một quyền hoàn | Cùng business key dẫn tới intent đã có |
-| Nhân viên và job tự động cùng hoàn một hồ sơ | Phạm vi actor khác nhau không tạo hai quyền nhận tiền |
-| Hai hồ sơ hợp lệ khác nhau cùng số tiền trên một capture | Không gộp nhầm; cả hai vẫn phải tuân ngân sách chung |
-| Hai yêu cầu tranh phần ngân sách cuối của capture | Không cấp vượt mức cho phép |
-| Gửi lại sau khi operation bị timeout | Vẫn cùng operation/key và giữ ngân sách chưa rõ |
-| Worker mất lease trong khi cuộc gọi cũ còn chạy | Worker mới không tạo operation hoặc key khác |
-| Nhà cung cấp thành công nhưng local commit lỗi | Khôi phục ghi nhận một lần, không hoàn lại lần nữa |
-| Webhook và response cùng xác nhận | Chuyển reservation thành confirmed đúng một lần |
-| Hai event ID cùng tham chiếu một refund | Không cộng tiền đã hoàn hai lần |
-| Webhook PENDING cũ đến sau SUCCEEDED | Không lùi trạng thái hoặc cấp lại reservation |
-| Webhook xác thực nhưng khác amount/currency/account | Không áp dụng mù quáng; đưa sai lệch vào đối soát |
-| O1 thành công, O2 chưa rõ trong intent nhiều phần | Retry không chạy lại O1 hoặc clone O2 |
-| API key hết thời gian lưu rồi request cũ quay lại | Business key và lịch sử vẫn ngăn tạo quyền hoàn mới |
-| Tăng revision phê duyệt sau khi đã hoàn một phần | Chỉ phần quyền bổ sung hợp lệ được cấp |
-| Hủy đồng thời với worker chuẩn bị gửi | Hoặc hủy an toàn, hoặc tiếp tục giữ trạng thái chưa chắc chắn; không giải phóng sai |
-| Người không có quyền biết idempotency key | Không đọc được kết quả hoặc thực hiện refund |
-| Đổi tài khoản nhận tiền trong request retry | Không thay điểm đến dưới cùng ý định |
-| Job quản trị bỏ qua API phổ thông | Vẫn giữ quyền hoàn, ngân sách và lịch sử chống trùng |
+| Resend same key and content after lost response | Returns old intent, creates no new reservation or operation |
+| Two requests with same key arrive concurrently | One authoritative result, not executed twice |
+| Same key but changed amount, capture, or destination | Conflict detected, new content not dispatched |
+| Same key and body but changed case in URL | Target object included in fingerprint, wrong result not returned |
+| Two different keys executing the same refund right | Same business key resolves to existing intent |
+| Staff and automated job both refund one case | Different actor scopes do not create two payout rights |
+| Two distinct valid cases with same amount on one capture | Not wrongly merged; both still obey shared budget |
+| Two requests competing for capture's last remaining budget | Does not grant past permitted limit |
+| Resend after operation timeout | Keeps same operation/key and retains unknown budget |
+| Worker loses lease while old call still runs | New worker does not create another operation or key |
+| Provider succeeds yet local commit fails | Recovers recording once, does not refund again |
+| Webhook and response both confirm | Moves reservation to confirmed exactly once |
+| Two event IDs reference one refund | Does not add refunded money twice |
+| Stale PENDING webhook arrives after SUCCEEDED | Does not regress state or re-allocate reservation |
+| Authentic webhook with mismatched amount/currency/account | Not applied blindly; discrepancy routed to reconciliation |
+| O1 succeeds, O2 unknown in multi-part intent | Retry does not re-run O1 or clone O2 |
+| API key retention expires then old request returns | Business key and history still prevent new refund right |
+| Approval revision increased after partial refund | Only valid supplemental right is granted |
+| Cancel racing with worker preparing to send | Either cancelled safely or kept in uncertain state; never wrongly released |
+| Unauthorized user knows idempotency key | Cannot read result or execute refund |
+| Change payout account in retry request | Does not alter destination under same intent |
+| Admin job bypasses regular API | Still enforces refund right, budget, and deduplication history |
 
-Để kiểm thử cạnh tranh có ý nghĩa, đồng bộ các luồng tại điểm giành key, quyền hoàn hoặc ngân sách. Không chỉ gửi hai request gần nhau rồi hy vọng chúng cùng vượt qua bước đọc.
+For meaningful concurrency tests, synchronize threads right at key claiming, refund-right claiming, or budget claiming. Do not merely fire two requests close together and hope they both pass the read step.
 
-Các bất biến có thể được kiểm tra sau mỗi chuỗi thao tác:
+Invariants that can be verified after every command sequence:
 
 ```text
-mỗi businessRefundKey có tối đa một intent tương ứng
-mỗi operation giữ nguyên nội dung và provider key qua các lần gửi
+each businessRefundKey has at most one corresponding intent
+each operation keeps identical content and provider key across sends
 confirmedRefunded + reservedRefund <= refundableLimit
-mỗi hiệu ứng đã xác nhận được ghi nhận một lần
-UNKNOWN không tự giải phóng reservation
-intent nhiều phần không quên những phần đã thành công
+each confirmed effect is recorded once
+UNKNOWN does not automatically release reservation
+multi-part intents do not forget already-succeeded parts
 ```
 
-Có thể thử chuỗi:
+A sequence to test:
 
 ```text
-tạo intent
-→ worker gửi
+create intent
+→ worker sends
 → timeout
-→ client retry với cùng key
-→ nhân viên thử lại bằng key khác
-→ callback thành công
-→ callback được phát lại
-→ message cũ được giao lại
+→ client retries with same key
+→ staff retries with different key
+→ success callback
+→ replayed callback
+→ redelivered stale message
 ```
 
-Kết quả mong muốn là cùng một ý định được tiếp tục và ghi nhận, không tạo thêm quyền hoàn.
+The expected result is that the exact same intent continues and is recorded, creating no additional refund rights.
 
-Kiểm thử tích hợp cần xác nhận cách nhà cung cấp xử lý retry và key theo hợp đồng. Một mock luôn trả thành công cho mọi key có thể không bộc lộ lỗi khi hết thời hạn chống lặp hoặc khi cùng key khác nội dung.
+Integration tests must verify how the provider handles retries and keys per contract. A mock that always returns success for every key may fail to expose bugs when deduplication expires or when the same key carries different content.
 
-## 15. Quan sát và khôi phục vận hành
+## 15. Observability and operational recovery
 
-Dữ liệu theo dõi hữu ích gồm:
+Useful monitoring data includes:
 
-- Intent, entitlement, business key và operation liên quan.
-- Tenant, capture gốc, provider account và môi trường.
-- Amount, currency và allocation đã phê duyệt.
-- Số lần gửi, thời điểm gửi, provider reference và trạng thái hiện tại.
-- Reservation được giữ, chuyển hoặc giải phóng bởi chuyển trạng thái nào.
-- Kết quả so sánh fingerprint và các xung đột được phát hiện.
-- Bằng chứng dùng để kết luận SUCCEEDED hoặc FAILED_NO_EFFECT.
+- Intent, entitlement, business key, and related operations.
+- Tenant, original capture, provider account, and environment.
+- Approved amount, currency, and allocations.
+- Attempt count, send timestamps, provider reference, and current status.
+- Which state transition held, settled, or released the reservation.
+- Fingerprint comparison results and detected conflicts.
+- Evidence used to conclude SUCCEEDED or FAILED_NO_EFFECT.
 
-Không ghi secret hoặc dữ liệu thanh toán nhạy cảm vào log. Việc ghi “đã hoàn thành công” cần tương ứng với kết quả đã được xác minh và transaction đã commit.
+Do not log secrets or sensitive payment data. Logging "refund succeeded" must correspond to a verified result and committed transaction.
 
-Có thể cảnh báo khi operation UNKNOWN tồn tại quá lâu, intent chỉ hoàn một phần, cùng quyền hoàn liên tục được yêu cầu bằng key mới hoặc số dư reservation không khớp operation đang giữ.
+Alert when UNKNOWN operations persist too long, intents remain partially refunded, the same refund right is repeatedly requested with new keys, or reservation balances mismatch held operations.
 
-Nếu nhà cung cấp trả hai refund reference thực sự khác nhau cho cùng operation, không coi chúng là hai event trùng rồi bỏ một khoản. Đây là sai lệch tài chính cần ghi nhận riêng và điều tra. Ràng buộc journal cho hiệu ứng dự kiến phải giúp phát hiện bất thường, không được làm mất bằng chứng dòng tiền thực tế.
+If the provider returns two genuinely distinct refund references for the same operation, do not treat them as two duplicate events and ignore one. This is a financial discrepancy requiring separate recording and investigation. Journal constraints for expected effects must help surface anomalies, never drop real cash-flow evidence.
 
-Một quy trình khôi phục nên:
+A recovery procedure should:
 
-1. Xác định đúng intent và operation, giữ nguyên định danh đã có.
-2. Đối chiếu request đã gửi, account, reference và kết quả tại nhà cung cấp.
-3. Chỉ áp dụng một kết luận khi có bằng chứng đủ chắc chắn.
-4. Cập nhật ngân sách, journal và trạng thái theo transaction hoặc giao thức liên dịch vụ đã định nghĩa.
-5. Lưu người thực hiện và lý do nếu cần quyết định thủ công.
+1. Identify the exact intent and operation, keeping existing identifiers unchanged.
+2. Reconcile sent requests, account, reference, and outcomes at the provider.
+3. Apply a conclusion only with sufficiently conclusive evidence.
+4. Update budget, journal, and status under the defined transaction or cross-service protocol.
+5. Record the operator and reason if a manual decision is needed.
 
-Không sửa trực tiếp số tiền đã hoàn hoặc xóa operation để hàng đợi chạy lại cho thuận tiện. Cách đó có thể biến một sự cố vận hành thành hoàn trùng.
+Do not directly edit refunded amounts or delete operations just so queues re-run conveniently. That can turn an operational incident into a duplicate refund.
 
-## 16. Tự kiểm tra thiết kế
+## 16. Design self-check
 
-Trước khi coi luồng hoàn tiền là idempotent, cần trả lời rõ:
+Before considering a refund flow idempotent, clearly answer:
 
-1. Một ý định hoàn được nhận diện bằng gì, ngoài key tùy chọn của client?
-2. Hai actor hoặc hai key khác nhau có thể tiêu cùng một quyền hoàn không?
-3. Provider key được chọn lúc nào và có thay đổi khi retry hoặc triển khai phiên bản mới không?
-4. Ngân sách nào ngăn hai operation dùng chung capture vượt giới hạn?
-5. Khi timeout, phần tiền chưa rõ kết quả được giữ ở đâu?
-6. Bằng chứng nào cho phép giải phóng reservation hoặc tạo operation kế nhiệm?
-7. Event ID và refund reference được chống trùng ở những lớp nào?
-8. Intent nhiều phần có tiếp tục đúng phần còn thiếu hay chạy lại mọi phần?
-9. Sau khi cache hết hạn, hệ thống còn biết quyền nào đã được thực hiện không?
-10. Những đường thủ công, batch và job nền có giữ cùng bất biến không?
+1. How is a refund intent identified, beyond the client's optional key?
+2. Can two actors or two different keys consume the same refund right?
+3. When is the provider key chosen, and can it change on retry or new deployment?
+4. Which budget prevents two operations sharing a capture from exceeding the limit?
+5. On timeout, where are the unknown-outcome funds held?
+6. What evidence permits releasing a reservation or creating a successor operation?
+7. At which layers are event IDs and refund references deduplicated?
+8. Does a multi-part intent resume only missing parts or re-run every part?
+9. After cache expiration, does the system still know which rights were executed?
+10. Do manual paths, batches, and background jobs enforce the same invariants?
 
-Hoàn tiền idempotent đòi hỏi một chuỗi định danh ổn định và các quyết định giữ ngân sách đúng thời điểm. Khi retry luôn quay lại đúng ý định, operation chưa rõ vẫn được theo dõi và kết quả được áp dụng một lần, lỗi mạng hoặc việc phát lại request sẽ không trở thành quyền nhận thêm tiền ngoài phê duyệt.
+Idempotent refunds require a chain of stable identifiers and timely budget-reservation decisions. When retries always return to the exact intent, unknown operations remain tracked, and outcomes apply once, network failures or request replays will not turn into unauthorized extra payouts.

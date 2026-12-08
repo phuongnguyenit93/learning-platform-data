@@ -1,58 +1,58 @@
-# Bảng địa chỉ trực tiếp cho miền khóa nhỏ
+# Direct-Address Table for Small Key Universes
 
-Khi khóa là số nguyên và miền giá trị có giới hạn nhỏ, ta có thể dùng chính khóa làm chỉ số của một mảng để lưu trạng thái hoặc dữ liệu đi kèm. Cách tổ chức này gọi là **bảng địa chỉ trực tiếp** (direct-address table). Mỗi khóa có một ô riêng, vì vậy việc tìm, thêm hoặc xóa theo khóa chỉ cần truy cập trực tiếp vào ô tương ứng.
+When keys are integers within a small bounded range, we can use the key itself as an array index to store presence state or associated data. This organization is called a **direct-address table**. Each key has its own dedicated slot, so searching, inserting, or deleting by key only requires directly accessing the corresponding slot.
 
-Bảng địa chỉ trực tiếp rất đơn giản và có thời gian thao tác hằng số trong mô hình truy cập mảng, nhưng số ô phụ thuộc vào toàn bộ miền khóa có thể có, không chỉ số khóa thực sự đang được lưu. Vì vậy, cấu trúc này phù hợp khi miền khóa nhỏ và tương đối dày; nó có thể lãng phí bộ nhớ nghiêm trọng khi các khóa thưa hoặc nằm trong một khoảng số nguyên rất rộng.
+A direct-address table is very simple and provides constant-time operations under the array-access model, but the number of slots depends on the entire universe of possible keys, not just the number of keys actually stored. Therefore, this structure works well when the key universe is small and relatively dense; it can waste substantial memory when keys are sparse or span a very wide integer range.
 
-Bài học thuộc module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách đọc bất biến và đánh giá độ phức tạp thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp. Bảng địa chỉ trực tiếp là một ứng dụng của mảng: dùng phép ánh xạ đơn giản để đổi bộ nhớ theo miền khóa lấy thao tác truy cập nhanh và có chi phí dự đoán được.
+This lesson belongs to the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training how to read invariants and evaluate time and space complexity to choose suitable structures. A direct-address table is an application of arrays: using a simple mapping to trade memory proportional to the key universe for fast, predictable access costs.
 
-## 1. Miền khóa và ý tưởng địa chỉ trực tiếp
+## 1. Key Universe and the Direct-Addressing Idea
 
-Gọi **U** là tập tất cả khóa hợp lệ mà hệ thống có thể nhận. Nếu khóa là số nguyên trong khoảng từ 0 đến U - 1, ta có thể cấp phát một mảng có U ô:
+Let **U** be the set of all valid keys the system can accept. If keys are integers from 0 to U - 1, we can allocate an array of U slots:
 
 ~~~text
 table[0 ... U - 1]
 ~~~
 
-Khóa x được lưu tại ô table[x]. Khi cần tìm khóa x, chương trình đọc đúng ô đó. Khi thêm, chương trình ghi vào ô đó; khi xóa, chương trình đánh dấu ô là trống.
+Key x is stored at slot `table[x]`. To search for key x, the program reads that exact slot. To insert, it writes to that slot; to delete, it marks the slot empty.
 
-Không cần hàm băm để tìm vị trí và cũng không có va chạm giữa hai khóa hợp lệ: hai khóa nguyên khác nhau luôn có chỉ số mảng khác nhau. Đây là điểm khác biệt căn bản so với bảng băm, nơi nhiều khóa có thể ánh xạ vào cùng một vị trí và cần cơ chế xử lý va chạm.
+No hash function is needed to locate positions, and there are no collisions between two valid keys: two distinct integer keys always have distinct array indices. This is a fundamental difference from hash tables, where multiple keys can map to the same slot and require collision resolution.
 
-### 1.1. Miền khóa tổng quát
+### 1.1. General Key Universe
 
-Khóa không nhất thiết bắt đầu từ 0. Nếu khóa nằm trong đoạn nguyên đóng [L, H], số vị trí cần cấp phát là:
+Keys do not have to start at 0. If keys lie in the closed integer interval [L, H], the number of slots to allocate is:
 
 ~~~text
 U = H - L + 1
 index(x) = x - L
 ~~~
 
-Ví dụ, nếu khóa hợp lệ từ 100 đến 105, mảng có 6 ô. Khóa 100 được lưu ở chỉ số 0, khóa 101 ở chỉ số 1, ..., khóa 105 ở chỉ số 5. Phép trừ L chuyển miền khóa thực tế về miền chỉ số bắt đầu từ 0.
+For example, if valid keys range from 100 to 105, the array has 6 slots. Key 100 is stored at index 0, key 101 at index 1, ..., key 105 at index 5. Subtracting L shifts the actual key universe to a zero-based index range.
 
-Điều kiện trước khi truy cập là L ≤ x ≤ H. Khóa ngoài miền phải được từ chối, xử lý ở một cấu trúc khác hoặc làm thay đổi miền đã cấp phát theo chính sách rõ ràng. Không được dùng chỉ số âm hoặc vượt kích thước mảng.
+The precondition before access is L ≤ x ≤ H. Out-of-universe keys must be rejected, handled in a separate structure, or trigger a resize of the allocated universe according to a clear policy. Negative indices or indices exceeding the array size must never be used.
 
-### 1.2. Một ô đại diện cho một khóa
+### 1.2. One Slot Represents One Key
 
-Mỗi ô có ý nghĩa gắn với đúng một khóa. Nếu cần lưu giá trị đi kèm, ô chứa giá trị đó; nếu chỉ cần ghi nhận sự tồn tại, ô có thể là một bit hoặc một giá trị Boolean.
+Each slot corresponds to exactly one key. If associated values must be stored, the slot holds that value; if only presence needs to be recorded, the slot can be a single bit or a Boolean value.
 
-Ví dụ:
+Example:
 
-| Khóa | Chỉ số mảng | Giá trị lưu |
+| Key | Array Index | Stored Value |
 |---:|---:|---|
 | 100 | 0 | "An" |
 | 102 | 2 | "Bình" |
 | 105 | 5 | "Chi" |
 
-Các ô ứng với khóa 101, 103 và 104 đang trống. Không cần tìm kiếm tuần tự để biết khóa 102 có tồn tại hay không: chỉ cần đọc ô số 2.
+The slots corresponding to keys 101, 103, and 104 are empty. No sequential search is needed to know whether key 102 exists: simply read slot 2.
 
-## 2. Cài đặt như một tập hợp
+## 2. Implementing as a Set
 
-Nếu mục tiêu chỉ là kiểm tra một số nguyên đã xuất hiện hay chưa, mỗi ô có thể là một bit:
+If the goal is solely to check whether an integer has appeared, each slot can be a single bit:
 
-- 0 nghĩa là khóa chưa có trong tập.
-- 1 nghĩa là khóa đã có trong tập.
+- 0 means the key is not in the set.
+- 1 means the key is in the set.
 
-Với miền khóa [L, H], các thao tác được mô tả như sau:
+With key universe [L, H], the operations are described as follows:
 
 ~~~text
 create_set(L, H):
@@ -73,28 +73,28 @@ remove(x):
     present[x - L] = false
 ~~~
 
-Thao tác add có tính lặp an toàn: thêm một khóa đã có vẫn giữ ô ở trạng thái true. Thao tác remove cũng có thể gọi nhiều lần; xóa một khóa vốn không tồn tại không làm thay đổi trạng thái tập hợp.
+The `add` operation is idempotent: adding a key already present leaves the slot true. The `remove` operation can also be called repeatedly; removing an absent key does not change the set state.
 
-### 2.1. Ví dụ từng bước
+### 2.1. Step-by-Step Example
 
-Xét miền khóa từ 0 đến 9. Ban đầu tất cả ô đều bằng false. Lần lượt thêm các khóa 2, 5 và 8:
+Consider the key universe from 0 to 9. Initially all slots are false. Sequentially insert keys 2, 5, and 8:
 
-| Chỉ số / khóa | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+| Index / Key | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Ban đầu | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Sau add(2), add(5), add(8) | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | 0 |
+| Initial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| After add(2), add(5), add(8) | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | 0 |
 
-Kết quả:
+Results:
 
-- contains(5) trả về true vì ô số 5 đang bật.
-- contains(4) trả về false vì ô số 4 đang tắt.
-- remove(5) đặt ô số 5 về 0; sau đó contains(5) trả về false.
+- `contains(5)` returns true because slot 5 is set.
+- `contains(4)` returns false because slot 4 is unset.
+- `remove(5)` sets slot 5 back to 0; afterward `contains(5)` returns false.
 
-Mỗi thao tác chỉ truy cập một vị trí, bất kể tập đang chứa 3 khóa hay 9 khóa.
+Each operation accesses only one position, regardless of whether the set holds 3 keys or 9 keys.
 
-## 3. Cài đặt như một ánh xạ khóa - giá trị
+## 3. Implementing as a Key-Value Map
 
-Nếu mỗi khóa gắn với một bản ghi, bảng địa chỉ trực tiếp có thể dùng một mảng các ô chứa giá trị:
+If each key is associated with a record, a direct-address table can use an array of value-holding slots:
 
 ~~~text
 create_map(L, H):
@@ -117,31 +117,31 @@ delete(x):
     values[x - L] = EMPTY
 ~~~
 
-Ở đây, EMPTY là dấu hiệu cho biết ô chưa có giá trị. Nếu mọi giá trị hợp lệ đều có thể là null hoặc một giá trị đặc biệt, không được dùng chính giá trị đó làm dấu trống. Hãy lưu thêm một mảng Boolean hoặc bitmap để phân biệt ô trống với ô đang chứa một giá trị hợp lệ.
+Here, `EMPTY` is a marker indicating the slot holds no value. If any valid value could be `null` or a special sentinel value, do not use that same value as the empty marker. Maintain an additional Boolean array or bitmap to distinguish empty slots from slots holding a valid value.
 
-### 3.1. Cập nhật một khóa đã có
+### 3.1. Updating an Existing Key
 
-Trong ánh xạ, put(x, value) thường ghi đè giá trị cũ tại khóa x. Nếu nghiệp vụ muốn giữ nhiều bản ghi có cùng khóa, ô có thể chứa một danh sách hoặc bộ đếm thay vì một giá trị đơn. Bảng địa chỉ trực tiếp vẫn đảm nhiệm việc định vị theo khóa; cấu trúc bên trong ô phụ trách cách lưu nhiều giá trị.
+In a map, `put(x, value)` normally overwrites the old value at key x. If domain requirements call for keeping multiple records per key, each slot can hold a list or counter instead of a single value. The direct-address table still handles locating by key; the structure inside the slot handles storing multiple values.
 
-Ví dụ, nếu khóa là mã trạng thái từ 0 đến 5, mỗi ô có thể lưu số lượng sự kiện của trạng thái đó. Khi nhận sự kiện có trạng thái x, chương trình tăng counter[x]. Cần xác định rõ bộ đếm có thể tràn hay không và chính sách xử lý khi vượt giới hạn.
+For example, if keys are status codes from 0 to 5, each slot can store the event count for that status. When receiving an event with status x, the program increments `counter[x]`. Make sure to define clearly whether counters can overflow and the policy when limits are exceeded.
 
-## 4. Bất biến cần giữ
+## 4. Invariants to Maintain
 
-Bảng địa chỉ trực tiếp đơn giản nhưng vẫn cần bảo vệ một số điều kiện:
+A direct-address table is simple, yet still requires preserving several conditions:
 
-1. **Ánh xạ ổn định:** một khóa hợp lệ luôn ánh xạ tới đúng chỉ số x - L trong suốt vòng đời của bảng.
-2. **Chỉ số hợp lệ:** mọi thao tác đọc hoặc ghi đều kiểm tra miền khóa trước khi truy cập mảng.
-3. **Một ô cho một khóa:** ô tại chỉ số x - L chỉ chứa trạng thái hoặc giá trị gắn với khóa x.
-4. **Trạng thái trống rõ ràng:** chương trình phân biệt được ô chưa có dữ liệu với ô chứa một giá trị hợp lệ.
-5. **Cập nhật nhất quán:** thêm, ghi đè và xóa đều dùng cùng quy tắc ánh xạ và dấu hiệu trống.
+1. **Stable mapping:** a valid key always maps to the exact index x - L throughout the table's lifetime.
+2. **Valid indices:** every read or write checks the key universe before accessing the array.
+3. **One slot per key:** the slot at index x - L holds only the state or value associated with key x.
+4. **Clear empty state:** the program can distinguish an unoccupied slot from a slot holding a valid value.
+5. **Consistent updates:** insertion, overwriting, and deletion all use the same mapping rule and empty marker.
 
-Nếu L hoặc H thay đổi, vị trí của khóa trong mảng có thể thay đổi. Vì vậy, thay đổi miền khóa thường cần tạo bảng mới và chuyển dữ liệu theo ánh xạ mới; không nên chỉ sửa L rồi tiếp tục dùng mảng cũ.
+If L or H changes, key positions in the array can shift. Therefore, changing the key universe generally requires creating a new table and migrating data according to the new mapping; do not simply edit L and continue using the old array.
 
-### 4.1. Khóa âm và miền có độ lệch
+### 4.1. Negative Keys and Shifted Universes
 
-Với khóa nguyên âm, chẳng hạn từ -20 đến 20, công thức index(x) = x - L vẫn hoạt động:
+With negative integer keys, such as from -20 to 20, the formula `index(x) = x - L` still works:
 
-| Khóa x | Chỉ số x - (-20) |
+| Key x | Index x - (-20) |
 |---:|---:|
 | -20 | 0 |
 | -1 | 19 |
@@ -149,118 +149,118 @@ Với khóa nguyên âm, chẳng hạn từ -20 đến 20, công thức index(x)
 | 7 | 27 |
 | 20 | 40 |
 
-Mảng cần 41 ô. Điều quan trọng là tính chỉ số bằng kiểu số đủ rộng để phép trừ và phép tính H - L + 1 không bị tràn trước khi kiểm tra giới hạn.
+The array requires 41 slots. Importantly, compute the index using a sufficiently wide numeric type so that the subtraction and `H - L + 1` do not overflow before bounds checking.
 
-## 5. Độ phức tạp thời gian và bộ nhớ
+## 5. Time and Space Complexity
 
-Gọi U = H - L + 1 là kích thước miền khóa, n là số khóa đang được lưu và B là số bit dùng cho mỗi ô:
+Let U = H - L + 1 be the key universe size, n be the number of stored keys, and B be the number of bits used per slot:
 
-| Thao tác | Độ phức tạp | Giải thích |
+| Operation | Complexity | Explanation |
 |---|---:|---|
-| Khởi tạo bảng | O(U) | Tạo và khởi tạo U ô |
-| contains / get | O(1) | Tính chỉ số rồi đọc một ô |
-| add / put | O(1) | Tính chỉ số rồi ghi một ô |
-| remove / delete | O(1) | Tính chỉ số rồi đánh dấu ô trống |
-| Duyệt toàn bộ miền | O(U) | Kiểm tra từng ô |
-| Bộ nhớ | O(U) ô | Dành chỗ cho mọi khóa trong miền, kể cả khóa chưa được lưu |
+| Table initialization | O(U) | Allocate and initialize U slots |
+| contains / get | O(1) | Compute index and read one slot |
+| add / put | O(1) | Compute index and write one slot |
+| remove / delete | O(1) | Compute index and mark slot empty |
+| Scan entire universe | O(U) | Inspect every slot |
+| Space | O(U) slots | Reserve space for every key in the universe, including unstored keys |
 
-Thời gian O(1) của thao tác là thời gian truy cập mảng theo mô hình thông thường và giả định phép tính chỉ số là hằng số. Nếu ô chứa danh sách nhiều giá trị, thao tác bên trong danh sách có thể phát sinh thêm chi phí.
+The O(1) operation time refers to array access time under the standard model and assumes index arithmetic is constant-time. If a slot stores a list of multiple values, operations inside that list may incur extra cost.
 
-Nếu chỉ cần membership, bitmap dùng xấp xỉ U bit thay vì U ô Boolean hoặc U tham chiếu. Với một mảng giá trị, bộ nhớ xấp xỉ U × kích thước mỗi ô, chưa tính chi phí quản lý và căn chỉnh của ngôn ngữ hoặc môi trường chạy.
+If only membership is needed, a bitmap uses roughly U bits instead of U Boolean slots or U references. With a value array, memory is roughly U × size per slot, excluding language or runtime management and alignment overhead.
 
-Điểm cần chú ý là bộ nhớ phụ thuộc U, không phải n. Nếu chỉ có 100 khóa nhưng miền có một tỷ giá trị, một bảng trực tiếp có thể phải dành chỗ cho một tỷ ô. Khi U lớn hơn rất nhiều so với n, cấu trúc thưa thường hợp lý hơn.
+Notably, memory depends on U, not n. If there are only 100 keys while the universe has one billion values, a direct table would have to reserve space for one billion slots. When U is vastly larger than n, a sparse structure is usually more sensible.
 
-## 6. Khi nào bảng địa chỉ trực tiếp hiệu quả?
+## 6. When Is a Direct-Address Table Effective?
 
-Bảng địa chỉ trực tiếp phù hợp khi:
+A direct-address table fits when:
 
-- Khóa là số nguyên hoặc có thể ánh xạ một cách tự nhiên sang số nguyên.
-- Miền khóa nhỏ, biết trước hoặc có giới hạn rõ ràng.
-- Phần lớn miền được sử dụng, hoặc chi phí dành chỗ cho các ô trống vẫn chấp nhận được.
-- Ứng dụng cần thao tác tìm, thêm và xóa có độ trễ thấp, dễ dự đoán.
-- Không cần lưu khóa trong từng ô vì chỉ số đã thể hiện khóa.
+- Keys are integers or can be naturally mapped to integers.
+- The key universe is small, known beforehand, or clearly bounded.
+- Most of the universe is used, or the cost of reserving empty slots is acceptable.
+- The application requires low, predictable latency for lookup, insertion, and deletion.
+- Keys do not need to be stored inside each slot because the index itself identifies the key.
 
-Các ví dụ thực tế:
+Practical examples:
 
-- Lưu trạng thái cho mã lỗi trong một miền mã nhỏ.
-- Theo dõi các ngày trong một khoảng lịch cố định bằng chỉ số ngày.
-- Đánh dấu các mã sản phẩm liên tục trong một lô nhỏ.
-- Đếm số lần xuất hiện của các giá trị điểm thi từ 0 đến 100.
-- Duy trì tập các trạng thái giao thức có số lượng mã hữu hạn.
+- Storing state for error codes in a small code range.
+- Tracking days within a fixed calendar interval by day index.
+- Flagging contiguous product codes in a small batch.
+- Counting occurrences of integer exam scores from 0 to 100.
+- Maintaining a set of protocol states with a finite number of codes.
 
-Ví dụ với điểm thi nguyên từ 0 đến 100, có thể tạo mảng 101 bộ đếm. Khi nhận điểm s, tăng counts[s]. Để tìm số thí sinh đạt điểm 90, đọc trực tiếp counts[90]. Nếu muốn liệt kê tất cả mức điểm có người đạt, duyệt 101 ô.
+For example, with integer exam scores from 0 to 100, we can create an array of 101 counters. Upon receiving score s, increment `counts[s]`. To find how many examinees scored 90, read `counts[90]` directly. To list all achieved score levels, scan the 101 slots.
 
-## 7. Khi nào nên chọn cấu trúc khác?
+## 7. When to Choose Another Structure?
 
-Nếu miền khóa rất rộng nhưng chỉ có ít khóa thực sự xuất hiện, bảng địa chỉ trực tiếp lãng phí bộ nhớ. Một số lựa chọn khác:
+If the key universe is very wide while few keys actually appear, a direct-address table wastes memory. Some alternatives:
 
-| Cấu trúc | Bộ nhớ điển hình | Tìm kiếm | Khi phù hợp |
+| Structure | Typical Memory | Search | When Suitable |
 |---|---|---|---|
-| Bảng địa chỉ trực tiếp | O(U) | O(1) worst-case | Miền khóa nhỏ, dày |
-| Hash map | O(n) kỳ vọng | O(1) trung bình/kỳ vọng | Khóa thưa, miền lớn hoặc không liên tục |
-| Cây tìm kiếm cân bằng | O(n) | O(log n) | Cần thứ tự khóa và duyệt theo khoảng |
-| Mảng đã sắp xếp | O(n) | O(log n) | Dữ liệu ít thay đổi, cần tìm kiếm có thứ tự |
-| Bitmap | O(U) bit | O(1) | Chỉ cần membership trên miền nhỏ hoặc vừa |
+| Direct-address table | O(U) | O(1) worst-case | Small, dense key universe |
+| Hash map | O(n) expected | O(1) average/expected | Sparse keys, large or non-contiguous universe |
+| Balanced search tree | O(n) | O(log n) | Need key ordering and range queries |
+| Sorted array | O(n) | O(log n) | Rarely changing data, need ordered search |
+| Bitmap | O(U) bits | O(1) | Only membership needed on small or medium universe |
 
-### 7.1. Miền lớn và thưa
+### 7.1. Large and Sparse Universes
 
-Giả sử khóa là mã giao dịch nguyên nằm trong khoảng từ 1 đến 10^12, nhưng chỉ có vài chục nghìn mã đang hoạt động. Cấp phát một ô cho mỗi giá trị trong miền là không khả thi. Hash map lưu các khóa thực sự có mặt và thường có bộ nhớ theo n. Cây cân bằng cũng chỉ lưu các nút đang tồn tại và còn hỗ trợ truy vấn theo thứ tự.
+Suppose keys are integer transaction IDs ranging from 1 to 10^12, yet only tens of thousands of IDs are active. Allocating a slot for every value in the universe is infeasible. A hash map stores only the keys actually present and typically uses memory proportional to n. A balanced tree also stores only existing nodes and additionally supports ordered queries.
 
-### 7.2. Nén tọa độ
+### 7.2. Coordinate Compression
 
-Nếu tập khóa tĩnh và đã biết trước, có thể sắp xếp các khóa khác nhau rồi ánh xạ chúng thành chỉ số liên tiếp từ 0 đến n - 1. Kỹ thuật này gọi là **nén tọa độ** (coordinate compression).
+If the key set is static and known in advance, we can sort the distinct keys and map them to consecutive indices from 0 to n - 1. This technique is called **coordinate compression**.
 
-Ví dụ, tập khóa {-1000000, 7, 900000000} được ánh xạ thành:
+For example, the key set {-1000000, 7, 900000000} maps to:
 
-| Khóa gốc | Chỉ số nén |
+| Original Key | Compressed Index |
 |---:|---:|
 | -1000000 | 0 |
 | 7 | 1 |
 | 900000000 | 2 |
 
-Sau bước ánh xạ, có thể dùng mảng nhỏ ba ô để lưu dữ liệu. Tuy nhiên, hệ thống vẫn cần một cơ chế tìm khóa gốc tương ứng với chỉ số nén. Nếu dùng tìm kiếm nhị phân trên danh sách đã sắp xếp, việc tra khóa tốn O(log n); nếu dùng bảng băm cho ánh xạ, thời gian tra cứu là O(1) kỳ vọng và cần bộ nhớ phụ. Khi khóa mới xuất hiện ngoài tập đã nén, cần xây dựng lại hoặc dùng cấu trúc bổ sung.
+After mapping, a small 3-slot array can store the data. However, the system still needs a mechanism to find the compressed index for a given original key. Using binary search on the sorted list takes O(log n); using a hash table for the mapping takes O(1) expected time and requires extra memory. When a new key appears outside the compressed set, rebuilding or an auxiliary structure is required.
 
-Nén tọa độ khác với bảng địa chỉ trực tiếp ở cách tạo miền chỉ số: direct addressing dùng toàn bộ miền giá trị có thể có, còn coordinate compression chỉ cấp chỉ số cho các khóa phân biệt đã biết.
+Coordinate compression differs from a direct-address table in how the index space is formed: direct addressing uses the entire universe of possible values, whereas coordinate compression assigns indices only to the known distinct keys.
 
-## 8. So sánh với bảng băm
+## 8. Comparison with Hash Tables
 
-Cả bảng địa chỉ trực tiếp và bảng băm đều hỗ trợ tìm khóa nhanh, nhưng cơ chế định vị khác nhau:
+Both direct-address tables and hash tables support fast key lookup, but their locating mechanisms differ:
 
-- Bảng địa chỉ trực tiếp dùng phép tính chỉ số xác định, không có va chạm giữa khóa khác nhau trong miền.
-- Bảng băm tính hàm băm từ khóa, có thể xảy ra va chạm và cần chaining hoặc open addressing.
-- Bảng trực tiếp dành bộ nhớ theo U; bảng băm thường dành bộ nhớ theo số khóa n cùng hệ số tải.
-- Bảng trực tiếp có thời gian truy cập O(1) worst-case trong mô hình mảng; bảng băm thường có O(1) kỳ vọng hoặc trung bình và có thể suy giảm trong trường hợp xấu tùy triển khai.
+- A direct-address table uses deterministic index arithmetic with no collisions between distinct keys in the universe.
+- A hash table computes a hash function of the key, can experience collisions, and requires chaining or open addressing.
+- A direct table allocates memory by U; a hash table typically allocates memory by the number of keys n along with a load factor.
+- A direct table has O(1) worst-case access time in the array model; a hash table typically has O(1) expected or average time and can degrade in the worst case depending on implementation.
 
-Nếu khóa là số nguyên liên tục trong miền nhỏ, dùng bảng trực tiếp thường đơn giản hơn việc thiết kế hàm băm. Nếu khóa là chuỗi, UUID hoặc số nguyên có miền rất lớn và thưa, bảng băm linh hoạt hơn.
+If keys are contiguous integers in a small universe, using a direct table is usually simpler than designing a hash function. If keys are strings, UUIDs, or integers from a huge, sparse universe, a hash table is more flexible.
 
-## 9. Các lỗi triển khai thường gặp
+## 9. Common Implementation Pitfalls
 
-### Truy cập ngoài miền
+### Out-of-Universe Access
 
-Không kiểm tra khóa trước khi dùng làm chỉ số có thể gây lỗi truy cập bộ nhớ hoặc ghi nhầm vùng nhớ. Luôn kiểm tra L ≤ x ≤ H trước phép truy cập.
+Failing to check a key before using it as an index can cause invalid memory access or overwrite the wrong memory region. Always check L ≤ x ≤ H before accessing.
 
-### Tính kích thước miền bị tràn
+### Overflow When Computing Universe Size
 
-Biểu thức H - L + 1 có thể tràn kiểu số nguyên nếu L và H nằm gần giới hạn kiểu dữ liệu. Hãy tính bằng kiểu đủ rộng, kiểm tra U có thể cấp phát và từ chối cấu hình vượt khả năng bộ nhớ.
+The expression `H - L + 1` can overflow integer types if L and H lie near type limits. Compute it using a sufficiently wide type, verify U can be allocated, and reject configurations exceeding memory capacity.
 
-### Dùng một giá trị hợp lệ làm dấu trống
+### Using a Valid Value as the Empty Marker
 
-Nếu -1 là một giá trị có thể lưu, không thể dùng -1 để đại diện ô trống. Dùng bitmap trạng thái hoặc một kiểu dữ liệu có trạng thái optional rõ ràng.
+If -1 is a storable value, -1 cannot represent an empty slot. Use a presence bitmap or a data type with an explicit optional state.
 
-### Nhầm số ô với số phần tử
+### Confusing Slot Count with Element Count
 
-Mảng có U ô không có nghĩa là tập hiện có U phần tử. Số phần tử thực tế là số ô đang được đánh dấu có dữ liệu. Nếu cần lấy số phần tử trong O(1), có thể duy trì một biến count và cập nhật nó chỉ khi trạng thái hiện diện của ô thay đổi.
+An array of U slots does not mean the set currently holds U elements. The actual element count is the number of slots marked as holding data. If O(1) element count is needed, maintain a `count` variable and update it only when a slot's presence state changes.
 
-### Duyệt miền quá rộng
+### Scanning an Overly Wide Universe
 
-Tìm kiếm một khóa là O(1), nhưng liệt kê toàn bộ khóa hiện có bằng cách quét mảng vẫn tốn O(U). Nếu cần liệt kê thường xuyên và U lớn hơn nhiều so với n, hãy lưu thêm danh sách các chỉ số đang hoạt động hoặc chọn cấu trúc thưa; chi phí bộ nhớ và cập nhật phụ sẽ tăng.
+Looking up a single key is O(1), but enumerating all existing keys by scanning the array still takes O(U). If frequent enumeration is needed and U is much larger than n, additionally maintain a list of active indices or choose a sparse structure; extra memory and update costs will increase.
 
-### Thay đổi miền mà không chuyển dữ liệu
+### Changing the Universe Without Migrating Data
 
-Nếu mở rộng miền bằng cách cấp phát mảng mới, cần sao chép ô theo đúng ánh xạ mới. Chỉ thay cận L hoặc H trong metadata sẽ khiến dữ liệu cũ bị đọc nhầm vị trí.
+If expanding the universe by allocating a new array, slots must be copied according to the new mapping. Changing only bounds L or H in metadata will cause old data to be read at wrong positions.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-Bảng địa chỉ trực tiếp ánh xạ khóa vào một ô mảng bằng phép tính chỉ số, thường là index(x) = x - L. Khi miền khóa [L, H] nhỏ, thao tác tìm, thêm, cập nhật và xóa đều có thời gian O(1) trong mô hình truy cập mảng. Cấu trúc không có va chạm giữa các khóa hợp lệ và rất dễ cài đặt.
+A direct-address table maps a key to an array slot via index arithmetic, typically `index(x) = x - L`. When the key universe [L, H] is small, lookup, insertion, update, and deletion all take O(1) time in the array-access model. The structure has no collisions among valid keys and is very easy to implement.
 
-Đổi lại, bộ nhớ là O(U) với U = H - L + 1, kể cả các khóa chưa từng xuất hiện. Vì vậy, hãy đánh giá độ rộng miền và mật độ khóa trước khi chọn. Miền nhỏ, dày phù hợp với bảng trực tiếp; miền lớn, thưa thường phù hợp với hash map hoặc cây; tập khóa tĩnh, thưa có thể được nén tọa độ để dùng mảng nhỏ hơn.
+In return, space is O(U) with U = H - L + 1, even for keys that never appear. Therefore, evaluate universe width and key density before choosing it. Small, dense universes suit direct tables; large, sparse universes usually suit hash maps or trees; static, sparse key sets can be coordinate-compressed to use a smaller array.

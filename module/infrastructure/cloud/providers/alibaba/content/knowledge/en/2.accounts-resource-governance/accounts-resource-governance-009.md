@@ -1,196 +1,196 @@
-# Cloud Config và đánh giá cấu hình tài nguyên trên Alibaba Cloud
+# Cloud Config and Resource Configuration Evaluation on Alibaba Cloud
 
-Một hệ thống triển khai trên **Alibaba Cloud** có thể vận hành tốt lúc ban đầu nhưng dần xuất hiện sai lệch cấu hình: nhóm bảo mật bị mở cổng ngoài dự kiến, ECS thiếu bảo vệ xóa, bucket OSS cho phép quyền truy cập quá rộng, hoặc tài nguyên thiếu tag để phân bổ chi phí. Việc kiểm tra thủ công từng màn hình console khó duy trì khi số tài nguyên, region và tài khoản tăng.
+A system deployed on **Alibaba Cloud** may operate properly at launch yet gradually accumulate configuration drift: security groups get unexpected open ports, ECS lacks deletion protection, OSS buckets permit overly broad access, or resources lack tags for cost allocation. Manually checking each console screen becomes unsustainable as resources, regions, and accounts grow.
 
-**Cloud Config** là dịch vụ kiểm kê và đánh giá cấu hình tài nguyên. Dịch vụ ghi nhận trạng thái cấu hình của các loại tài nguyên được hỗ trợ, theo dõi những thay đổi và áp dụng các **rule** để xác định tài nguyên có đáp ứng yêu cầu đã định hay không.
+**Cloud Config** is a service for resource inventory and configuration evaluation. It records configuration states for supported resource types, tracks changes, and applies **rules** to determine whether resources meet defined requirements.
 
-Đây là bài học thuộc chương **Tài khoản và quản trị tài nguyên** của mô-đun **CLOUD_PROVIDERS_ALIBABA**. Trong hành trình xây dựng và vận hành ứng dụng trên Alibaba Cloud — từ tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu tới container, serverless và tích hợp sự kiện — Cloud Config hỗ trợ thiết lập chuẩn kiểm soát cấu hình, xác định sai lệch, giám sát liên tục và cung cấp dữ liệu cho kiểm toán cũng như quản trị chi phí.
+This lesson belongs to the **Accounts and Resource Governance** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Along the journey of building and operating applications on Alibaba Cloud—from accounts, RAM, VPC, ECS, OSS, and databases to containers, serverless, and event integration—Cloud Config helps establish configuration control baselines, identify drift, monitor continuously, and supply data for auditing and cost governance.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau khi học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích Cloud Config thu thập thông tin gì và phân biệt **lịch sử cấu hình**, **rule**, **lần đánh giá** và **kết quả tuân thủ**.
-2. Chọn đúng **monitoring scope**, **rule type**, **trigger**, **effective scope** và **tham số kiểm tra** cho một yêu cầu quản trị cụ thể.
-3. Đọc kết quả `Compliant`, `Non-compliant`, `Not Applicable` và `Ignored`; xác định nguyên nhân và cách đánh giá lại.
-4. Thiết lập bộ quy tắc cơ sở cho ECS, OSS và tag; mở rộng tới **compliance package** và **account group** khi quản trị nhiều tài khoản.
-5. Thiết kế quy trình phản ứng với sai lệch: cảnh báo, ghi nhận ngoại lệ, khắc phục có kiểm soát, xác minh kết quả và báo cáo.
-6. Nhận diện giới hạn về loại tài nguyên được hỗ trợ, độ trễ quan sát, quyền truy cập và chi phí của các dịch vụ tích hợp.
+1. Explain what Cloud Config collects and distinguish **configuration history**, **rule**, **evaluation**, and **compliance result**.
+2. Choose the right **monitoring scope**, **rule type**, **trigger**, **effective scope**, and **evaluation parameters** for a specific governance requirement.
+3. Interpret `Compliant`, `Non-compliant`, `Not Applicable`, and `Ignored` results; determine root causes and how to re-evaluate.
+4. Set up baseline rules for ECS, OSS, and tags; scale to **compliance packages** and **account groups** for multi-account governance.
+5. Design a drift response workflow: alerting, recording exceptions, controlled remediation, verification, and reporting.
+6. Recognize limits regarding supported resource types, observation latency, access permissions, and costs of integrated services.
 
-## 2. Cloud Config nằm ở đâu trong kiến trúc quản trị?
+## 2. Where Does Cloud Config Fit in Governance Architecture?
 
-Có thể hình dung Cloud Config như một vòng **phát hiện → đánh giá → xử lý → xác minh**:
+Cloud Config can be pictured as a **detect → evaluate → remediate → verify** loop:
 
 ```mermaid
 flowchart TD
-    A["ECS · VPC · OSS · RDS · tài nguyên khác"] --> B["Cloud Config: theo dõi cấu hình được hỗ trợ"]
-    B --> C["Danh mục tài nguyên + lịch sử cấu hình"]
+    A["ECS · VPC · OSS · RDS · other resources"] --> B["Cloud Config: monitor supported configurations"]
+    B --> C["Resource inventory + configuration history"]
     C --> D["Rule / compliance package"]
-    D --> E{"Kết quả đánh giá"}
-    E -->|Compliant| F["Ghi nhận trạng thái đạt chuẩn"]
-    E -->|Non-compliant| G["Điều tra, thông báo, phân công xử lý"]
-    E -->|Not Applicable / Ignored| H["Xem lại phạm vi hoặc ngoại lệ"]
-    G --> I["Khắc phục bằng thay đổi có kiểm soát"]
-    I --> J["Đánh giá lại"]
+    D --> E{"Evaluation result"}
+    E -->|Compliant| F["Record compliant status"]
+    E -->|Non-compliant| G["Investigate, notify, assign owner"]
+    E -->|Not Applicable / Ignored| H["Review scope or exception"]
+    G --> I["Remediate via controlled change"]
+    I --> J["Re-evaluate"]
     J --> E
-    E --> K["Báo cáo và dữ liệu kiểm toán"]
+    E --> K["Reports and audit data"]
 ```
 
-Cloud Config tham gia **quản trị cấu hình**, nhưng không thay thế các lớp kiểm soát sau:
+Cloud Config participates in **configuration governance**, but does not replace the following control layers:
 
-| Công cụ/lớp | Câu hỏi chính | Vai trò điển hình |
+| Tool/layer | Primary question | Typical role |
 | --- | --- | --- |
-| **RAM** | Ai được phép thực hiện thao tác nào? | Xác thực, phân quyền principal và tài nguyên |
-| **Cloud Config** | Cấu hình tài nguyên hiện tại có đáp ứng quy định không? | Inventory, lịch sử cấu hình, đánh giá rule, remediation |
-| **ActionTrail** | Ai đã gọi API gì và vào thời điểm nào? | Dấu vết hoạt động và điều tra thay đổi |
-| **CloudMonitor** | Tài nguyên và ứng dụng đang hoạt động ra sao? | Metric, cảnh báo, sự kiện |
-| **Security Center / công cụ bảo mật** | Có lỗ hổng hoặc hoạt động đáng ngờ không? | Phát hiện và bảo vệ an ninh theo năng lực sản phẩm |
-| **Terraform / IaC / CI** | Hạ tầng được khai báo và triển khai như thế nào? | Thiết lập cấu hình mong muốn, review và tái lập thay đổi |
+| **RAM** | Who is allowed to perform which action? | Authentication, principal and resource authorization |
+| **Cloud Config** | Does the current resource configuration meet standards? | Inventory, config history, rule evaluation, remediation |
+| **ActionTrail** | Who called which API and when? | Activity audit trail and change investigation |
+| **CloudMonitor** | How are resources and applications performing? | Metrics, alerts, events |
+| **Security Center / security tools** | Are there vulnerabilities or suspicious activities? | Security detection and protection per product capabilities |
+| **Terraform / IaC / CI** | How is infrastructure declared and deployed? | Define desired config, peer review, and reproducible changes |
 
-Ví dụ: một rule báo rằng ECS production thiếu **deletion protection**. Cloud Config xác định **trạng thái sai lệch**; ActionTrail giúp tìm chuỗi thao tác liên quan; đội vận hành khắc phục qua cơ chế thay đổi được duyệt; Cloud Config đánh giá lại để kiểm tra trạng thái mới.
+For example: a rule reports that a production ECS instance lacks **deletion protection**. Cloud Config identifies the **non-compliant state**; ActionTrail helps trace the related operations; the operations team remediates through an approved change; Cloud Config re-evaluates to verify the new state.
 
-### Những đối tượng cần phân biệt
+### Objects to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Resource** | Đối tượng Alibaba Cloud được kiểm kê | Một ECS instance có `InstanceId` riêng |
-| **Resource type** | Loại đối tượng được giám sát | ECS Instance, OSS Bucket |
-| **Configuration item** | Thông tin cấu hình dịch vụ thu thập cho tài nguyên | Vùng, trạng thái, tag, thuộc tính mạng |
-| **Monitoring scope** | Những *loại* tài nguyên Cloud Config sẽ theo dõi | Tất cả loại được hỗ trợ hoặc tập tùy chọn |
-| **Rule** | Điều kiện xác định cấu hình đạt/không đạt | ECS có bật deletion protection |
-| **Trigger** | Điều kiện chạy đánh giá | Thay đổi cấu hình, lịch định kỳ, thao tác đánh giá lại |
-| **Effective scope** | Nhóm tài nguyên mà rule có hiệu lực | ECS thuộc một region hoặc có tag phù hợp |
-| **Evaluation result** | Kết quả của rule đối với tài nguyên | `Compliant` hoặc `Non-compliant` |
-| **Compliance package** | Bộ rule phục vụ cùng một mục tiêu | Baseline ECS production |
-| **Account group** | Tập tài khoản thành viên trong Resource Directory | Nhóm tài khoản production |
+| **Resource** | Inventoried Alibaba Cloud object | An ECS instance with its own `InstanceId` |
+| **Resource type** | Category of monitored object | ECS Instance, OSS Bucket |
+| **Configuration item** | Service configuration data collected for a resource | Region, status, tags, network attributes |
+| **Monitoring scope** | Which *types* of resources Cloud Config monitors | All supported types or a custom subset |
+| **Rule** | Condition determining compliant/non-compliant status | ECS has deletion protection enabled |
+| **Trigger** | Condition launching evaluation | Configuration change, periodic schedule, manual re-evaluation |
+| **Effective scope** | Subset of resources to which the rule applies | ECS in a specific region or carrying a matching tag |
+| **Evaluation result** | Rule outcome for a resource | `Compliant` or `Non-compliant` |
+| **Compliance package** | Set of rules serving one objective | Production ECS baseline |
+| **Account group** | Collection of member accounts in Resource Directory | Production account group |
 
-**Điểm quan trọng:** một tài nguyên có thể đạt một rule nhưng vi phạm rule khác. Kết quả của **một lần kiểm tra** phải luôn được đọc cùng *rule*, *resource ID*, *account/region*, *thời điểm đánh giá* và *phạm vi áp dụng*.
+**Key point:** A resource can pass one rule while violating another. Any **single evaluation** result must always be read together with its *rule*, *resource ID*, *account/region*, *evaluation timestamp*, and *effective scope*.
 
-## 3. Bật dịch vụ và thiết lập phạm vi giám sát
+## 3. Enabling the Service and Setting Monitoring Scope
 
-### 3.1 Điều kiện ban đầu
+### 3.1 Initial Prerequisites
 
-Để thực hành trong một tài khoản lab:
+To practice in a lab account:
 
-- Có quyền truy cập Alibaba Cloud Console và quyền phù hợp để kích hoạt/xem Cloud Config, tạo và quản lý rule.
-- Có ít nhất một tài nguyên được Cloud Config hỗ trợ, ví dụ ECS instance hoặc OSS bucket trong tài khoản lab.
-- Có một bộ yêu cầu kiểm soát cụ thể; ví dụ: ECS cần tag `environment`, ECS production phải bật bảo vệ xóa, OSS bucket không cho phép public write.
-- Có người chịu trách nhiệm xử lý sai lệch và quyền sửa tài nguyên tương ứng khi đến bước khắc phục.
+- Access to Alibaba Cloud Console and appropriate permissions to enable/view Cloud Config and create/manage rules.
+- At least one Cloud Config–supported resource, such as an ECS instance or OSS bucket in the lab account.
+- A concrete set of control requirements; for instance: ECS needs the `environment` tag, production ECS must have deletion protection enabled, OSS buckets must prohibit public write.
+- Someone responsible for handling drift and permissions to modify the corresponding resources during remediation.
 
-Vào **Cloud Config Console** và kích hoạt dịch vụ (`Enable Now` khi giao diện yêu cầu). Theo tài liệu Alibaba Cloud, quá trình kích hoạt tạo service-linked role **`AliyunServiceRoleForConfig`**, cho phép dịch vụ đọc cấu hình các tài nguyên. Danh sách tài nguyên ban đầu có thể cần **2–10 phút** để được thu thập.
+Go to the **Cloud Config Console** and activate the service (`Enable Now` when prompted). According to Alibaba Cloud documentation, activation creates the service-linked role **`AliyunServiceRoleForConfig`**, allowing the service to read resource configurations. Initial resource discovery may take **2–10 minutes**.
 
-Service-linked role dùng cho Cloud Config có thể có quyền cần thiết để chuyển dữ liệu tới OSS, Simple Log Service hoặc SMQ/MNS khi bạn bật delivery. Quyền **đọc cấu hình** để giám sát không đồng nghĩa Cloud Config tự ý sửa hạ tầng; thao tác remediation là luồng riêng với cơ chế quyền và cấu hình tương ứng.
+The service-linked role for Cloud Config may hold permissions needed to deliver data to OSS, Simple Log Service, or SMQ/MNS when you enable delivery. Permission to **read configurations** for monitoring does not mean Cloud Config arbitrarily edits infrastructure; remediation is a separate workflow with its own permissions and settings.
 
-### 3.2 Monitoring scope: giám sát *loại tài nguyên*
+### 3.2 Monitoring Scope: Monitoring *Resource Types*
 
-Cloud Config hỗ trợ hai cách chọn phạm vi:
+Cloud Config supports two scope selection options:
 
-| Cách cấu hình | Tác dụng | Khi nên dùng |
+| Configuration option | Effect | When to use |
 | --- | --- | --- |
-| **All Supported Resource Types** | Theo dõi mọi loại tài nguyên hiện được hỗ trợ; các loại mới được hỗ trợ có thể tự bổ sung | Thiết lập baseline kiểm kê, muốn quan sát bao quát |
-| **Custom Resource Types** | Chỉ theo dõi các loại được chọn | Một giai đoạn thử nghiệm với phạm vi có kiểm soát |
+| **All Supported Resource Types** | Monitors all currently supported resource types; newly supported types can be added automatically | Establishing inventory baseline; wanting broad visibility |
+| **Custom Resource Types** | Monitors only selected types | Pilot phase with controlled scope |
 
-**Không nhầm monitoring scope với effective scope của rule.** Monitoring scope quyết định loại tài nguyên nào có dữ liệu cấu hình được thu thập. Effective scope quyết định rule cụ thể đánh giá tài nguyên nào trong tập khả dụng, ví dụ chỉ ECS của production.
+**Do not confuse monitoring scope with a rule's effective scope.** Monitoring scope decides which resource types have configuration data collected. Effective scope decides which specific resources among those available a rule evaluates—such as production ECS only.
 
-Nếu loại tài nguyên bị loại khỏi monitoring scope, Cloud Config ngừng ghi nhận thay đổi của loại đó trong thời gian không giám sát. Lịch sử đã lưu vẫn còn, nhưng không thể coi khoảng trống là bằng chứng rằng cấu hình không thay đổi. Khi đưa loại tài nguyên trở lại, dịch vụ tiếp tục theo dõi từ thời điểm đó.
+If a resource type is removed from the monitoring scope, Cloud Config stops recording changes for that type while unmonitored. Historical data already saved remains, but the gap cannot be treated as proof that configurations did not change. When re-added, the service resumes tracking from that point forward.
 
-### 3.3 Giới hạn dữ liệu và độ trễ
+### 3.3 Data Limits and Latency
 
-Cloud Config chỉ theo dõi **dịch vụ và resource type đã hỗ trợ**; việc không thấy tài nguyên không đủ để kết luận tài nguyên không tồn tại. Ngoài ra:
+Cloud Config tracks only **supported services and resource types**; not seeing a resource is insufficient proof that the resource does not exist. Furthermore:
 
-- Lịch sử bắt đầu từ thời điểm Cloud Config theo dõi tài nguyên, không tự dựng lại toàn bộ cấu hình trước khi kích hoạt.
-- Tài liệu Cloud Config công bố cơ chế phát hiện thay đổi theo **khoảng 10 phút**. Một giá trị thay đổi rồi quay lại trong cùng chu kỳ có thể không được ghi nhận.
-- Rule theo lịch có thể chưa chạy sau khi bạn sửa tài nguyên; rule theo thay đổi cũng phụ thuộc vào việc thay đổi đã được ghi nhận. Khi cần xác minh ngay, dùng **Re-evaluate** cho rule đang `Active`.
-- Kết quả Cloud Config là ảnh chụp tại thời điểm đánh giá; các kiểm soát đòi hỏi phản ứng tức thời cần thêm bảo vệ trực tiếp bằng RAM, mạng, chính sách dịch vụ và cảnh báo thời gian thực phù hợp.
+- History begins when Cloud Config starts monitoring a resource; it does not retroactively reconstruct configurations from before activation.
+- Cloud Config documentation specifies a change detection interval of **around 10 minutes**. A value that changes and reverts within the same cycle may not be captured.
+- Scheduled rules may not yet have run after you modify a resource; change-triggered rules also depend on the change being ingested. When immediate verification is needed, run **Re-evaluate** on an `Active` rule.
+- Cloud Config results are point-in-time evaluation snapshots; controls requiring instantaneous blocking need direct protection via RAM, networking, service policies, and appropriate real-time alerts.
 
-Như vậy, Cloud Config rất hữu ích để **giám sát cấu hình liên tục và kiểm toán**, nhưng không nên xem là tường lửa hay bộ ngăn chặn thao tác không hợp lệ trước khi chúng xảy ra.
+Thus, Cloud Config is valuable for **continuous configuration monitoring and auditing**, rather than serving as a firewall or pre-execution blocker of invalid actions.
 
-## 4. Rule hoạt động như thế nào?
+## 4. How Do Rules Work?
 
-Một rule đặt câu hỏi dạng: **“Với loại tài nguyên X, thuộc tính Y có thỏa điều kiện Z không?”**. Rule có tên, nguồn logic, tham số, mức rủi ro, trigger và phạm vi áp dụng.
+A rule asks: **"For resource type X, does attribute Y satisfy condition Z?"** A rule has a name, logic source, parameters, risk level, trigger, and effective scope.
 
-Ví dụ yêu cầu nội bộ:
+Internal requirement example:
 
-> “Mọi ECS instance có tag `environment=prod` phải bật tính năng deletion protection.”
+> "Every ECS instance tagged `environment=prod` must have deletion protection enabled."
 
-Ta cần làm rõ:
+We must clarify:
 
 1. **Resource type:** ECS Instance.
-2. **Điều kiện kiểm tra:** tính năng bảo vệ xóa đã bật hay chưa.
-3. **Effective scope:** chỉ ECS thuộc production (ví dụ dựa trên tag nhất quán).
-4. **Trigger:** đánh giá khi thay đổi cấu hình hoặc theo lịch, tùy khả năng template và mục tiêu quan sát.
-5. **Đầu ra:** trạng thái tuân thủ của từng instance.
-6. **Hành động:** thông báo chủ sở hữu, cập nhật cấu hình theo quy trình và đánh giá lại.
+2. **Evaluation condition:** Whether deletion protection is enabled.
+3. **Effective scope:** Production ECS only (e.g., based on consistent tagging).
+4. **Trigger:** Evaluate on configuration change or schedule, depending on template support and observation goals.
+5. **Output:** Compliance status of each instance.
+6. **Action:** Notify owner, update configuration per change workflow, and re-evaluate.
 
-### 4.1 Ba cách xây dựng rule
+### 4.1 Three Ways to Build Rules
 
-| Cách | Nội dung | Ví dụ sử dụng |
+| Approach | Content | Usage example |
 | --- | --- | --- |
-| **Managed rule / Rule template** | Alibaba Cloud cung cấp logic kiểm tra dựng sẵn, bạn cấu hình tham số và phạm vi | Kiểm tra tag bắt buộc, ECS deletion protection, OSS bucket public write |
-| **Custom conditional rule** | Tự định nghĩa thuộc tính + toán tử + giá trị mong muốn qua giao diện, không phải viết Function Compute | Bắt buộc một thuộc tính tài nguyên có giá trị được quy định |
-| **Custom function rule** | Dùng Function Compute để thực thi logic kiểm tra tự viết | Quy tắc nhiều điều kiện hoặc logic không được template/condition hỗ trợ |
+| **Managed rule / Rule template** | Alibaba Cloud provides pre-built check logic; you configure parameters and scope | Required tags check, ECS deletion protection, OSS bucket public write |
+| **Custom conditional rule** | Define attribute + operator + expected value via UI without writing Function Compute | Require a resource attribute to match a specified value |
+| **Custom function rule** | Use Function Compute to execute custom check logic | Multi-condition rules or logic unsupported by templates/conditions |
 
-Không phải mọi thuộc tính đều có sẵn cho custom conditional rule và không phải loại tài nguyên nào cũng có cùng khả năng áp dụng. Đối với custom function rule, cần thiết kế xử lý trường dữ liệu thiếu, payload lớn, quyền truy xuất cấu hình và việc trả kết quả đánh giá đúng giao thức Cloud Config. Kiểm tra tài liệu hiện hành trước khi triển khai logic production.
+Not every attribute is available for custom conditional rules, and not all resource types offer identical capabilities. For custom function rules, handle missing fields, large payloads, configuration read permissions, and returning evaluation results in the exact Cloud Config protocol. Check current documentation before deploying custom logic to production.
 
-Một số managed rule có thể tham khảo trong thư viện rule:
+Several managed rules available for reference in the rule library:
 
-- `required-tags`: kiểm tra yêu cầu tag được khai báo; cần cấu hình tham số theo mẫu được cung cấp.
-- `ecs-instance-deletion-protection-enabled`: kiểm tra deletion protection của ECS.
-- `oss-bucket-public-write-prohibited`: kiểm tra bucket không cho phép public write.
-- `ecs-running-instance-no-public-ip`: kiểm tra trường hợp ECS đang chạy và có public IPv4.
+- `required-tags`: checks declared tag requirements; configure parameters per the provided template.
+- `ecs-instance-deletion-protection-enabled`: checks ECS deletion protection.
+- `oss-bucket-public-write-prohibited`: checks that a bucket prohibits public write.
+- `ecs-running-instance-no-public-ip`: checks running ECS instances with public IPv4 addresses.
 
-Tên rule, các tham số và điều kiện cụ thể phải được xác nhận trên **Rule template list** trong tài khoản đang dùng. Không tự phỏng đoán rằng một rule kiểm tra mọi loại tag, mọi trạng thái của ECS hoặc mọi loại truy cập OSS.
+Exact rule names, parameters, and conditions must be confirmed in the **Rule template list** inside your active account. Never guess that a rule checks all tag keys, all ECS states, or all OSS access modes.
 
-### 4.2 Trigger và phạm vi áp dụng
+### 4.2 Triggers and Effective Scope
 
-**Trigger** trả lời “khi nào đánh giá?”, còn **effective scope** trả lời “đánh giá ai?”.
+**Trigger** answers "when to evaluate?", while **effective scope** answers "who to evaluate?".
 
-| Trigger | Cơ chế | Trường hợp phù hợp |
+| Trigger | Mechanism | Suitable scenarios |
 | --- | --- | --- |
-| **Configuration Change** | Đánh giá khi Cloud Config ghi nhận thay đổi cấu hình liên quan | Phát hiện drift trong các thuộc tính được theo dõi |
-| **Periodic** | Chạy theo chu kỳ đã cấu hình | Kiểm tra định kỳ cả khi không có thay đổi được phát hiện |
-| **Manual Re-evaluate** | Người vận hành chạy lại rule | Kiểm tra sau khắc phục hoặc sau cập nhật rule |
+| **Configuration Change** | Evaluates when Cloud Config detects relevant configuration changes | Detect drift in monitored attributes |
+| **Periodic** | Runs on a configured interval | Periodic checks even when no change was detected |
+| **Manual Re-evaluate** | Operator reruns the rule on demand | Verify after remediation or rule updates |
 
-Một rule dựng sẵn có thể được giới hạn bằng **resource type, excluded resource IDs, region, resource group hoặc tag** tùy khả năng của rule. Đặt phạm vi quá hẹp làm sót tài nguyên; đặt quá rộng có thể áp policy cho môi trường chưa sẵn sàng.
+A built-in rule can be scoped by **resource type, excluded resource IDs, region, resource group, or tags** depending on the rule's capabilities. Setting scope too narrow misses resources; setting it too wide may apply policies to unready environments.
 
-Ví dụ, nếu một rule chỉ áp dụng cho ECS có tag `environment=prod` thì **ECS bị thiếu tag `environment` có thể không được đưa vào phạm vi rule đó**. Vì vậy, nên có *rule riêng kiểm tra tag bắt buộc trên toàn bộ ECS* trước khi dùng tag để khoanh vùng những rule của production.
+For example, if a rule applies only to ECS instances tagged `environment=prod`, then **an ECS instance missing the `environment` tag may fall outside that rule's scope**. Therefore, maintain a *separate rule checking required tags across all ECS instances* before using tags to scope production-only rules.
 
-### 4.3 Kết quả tuân thủ
+### 4.3 Compliance Results
 
-| Trạng thái | Ý nghĩa thực hành | Hướng xử lý |
+| Status | Practical meaning | Action |
 | --- | --- | --- |
-| **Compliant** | Tài nguyên đạt điều kiện của rule đã chạy | Theo dõi các lần đánh giá tiếp theo |
-| **Non-compliant** | Tài nguyên không đáp ứng điều kiện | Xem chi tiết, xác nhận ảnh hưởng, khắc phục hoặc ghi ngoại lệ |
-| **Not Applicable** | Điều kiện/rule không phù hợp với tài nguyên cụ thể | Xem lại resource type, phạm vi và cách giải thích mẫu rule |
-| **Ignored** | Kết quả đã được người vận hành chủ động bỏ qua | Kiểm tra ai chấp nhận ngoại lệ, lý do và thời hạn |
+| **Compliant** | Resource satisfies the evaluated rule conditions | Continue monitoring future evaluations |
+| **Non-compliant** | Resource fails the conditions | Inspect details, confirm impact, remediate or log an exception |
+| **Not Applicable** | Condition/rule does not apply to the specific resource | Review resource type, scope, and template interpretation |
+| **Ignored** | Result was deliberately ignored by an operator | Verify who approved the exception, rationale, and expiration |
 
-**`Ignored` không có nghĩa tài nguyên đã được sửa hoặc trở thành `Compliant`.** Không gộp `Not Applicable` và `Ignored` vào số tài nguyên đạt chuẩn khi lập báo cáo nội bộ.
+**`Ignored` does not mean the resource was fixed or became `Compliant`.** Do not lump `Not Applicable` and `Ignored` into compliant counts in internal reporting.
 
-Trong **Rules → chọn rule → Result**, có thể xem số lượng và danh sách đánh giá. Ở trang tài nguyên **Resources → Global Resources → chọn resource**, bạn có thể kiểm tra cấu hình chính, lịch sử thay đổi và **Compliance Timeline** để xác định các lần kiểm tra theo thời gian.
+Under **Rules → select rule → Result**, you can view evaluation counts and lists. On the resource page **Resources → Global Resources → select resource**, inspect core attributes, change history, and the **Compliance Timeline** to review checks over time.
 
-## 5. Thiết kế bộ chính sách cấu hình cho một ứng dụng
+## 5. Designing a Configuration Policy Suite for an Application
 
-Giả sử doanh nghiệp có nền tảng `orders` dùng **VPC, ECS, OSS và RDS**. Hệ thống có môi trường `dev` và `prod`; bộ phận bảo mật yêu cầu giới hạn bề mặt truy cập, trong khi vận hành cần tránh xóa nhầm và kiểm soát chi phí theo nhóm.
+Suppose an enterprise has an `orders` platform using **VPC, ECS, OSS, and RDS**. The system has `dev` and `prod` environments; security requires limiting public exposure, while operations needs to prevent accidental deletion and track costs by team.
 
-Bắt đầu bằng **control matrix**: biến yêu cầu kinh doanh thành điều kiện máy kiểm tra được, có chủ sở hữu và cách xử lý.
+Start with a **control matrix**: turn business requirements into machine-evaluable conditions with owners and handling procedures.
 
-| ID nội bộ | Kiểm soát | Phạm vi đề xuất | Mức ưu tiên | Cách triển khai |
+| Internal ID | Control | Suggested scope | Priority | Implementation |
 | --- | --- | --- | --- | --- |
-| `GOV-001` | ECS phải có tag `environment` | Mọi ECS thuộc phạm vi quản trị | Trung bình | Managed rule `required-tags`, tham số phù hợp |
-| `GOV-002` | ECS production bật deletion protection | ECS production | Cao | Managed rule `ecs-instance-deletion-protection-enabled` |
-| `SEC-001` | OSS bucket không cấp quyền public write | OSS bucket thuộc hệ thống | Rất cao | Managed rule `oss-bucket-public-write-prohibited` |
-| `NET-001` | ECS đang chạy không dùng public IPv4 trực tiếp, trừ ngoại lệ duyệt | Tập ECS backend production | Cao | Rule `ecs-running-instance-no-public-ip` kết hợp thiết kế load balancer |
-| `GOV-003` | Tài nguyên có tag `cost_center` để đối soát chi phí | Các resource type hỗ trợ kiểm tra tag | Trung bình | Rule phù hợp cho từng loại tài nguyên |
-| `OPS-001` | Cấu hình tài nguyên theo tiêu chuẩn backup/HA của tổ chức | RDS hoặc resource type liên quan được hỗ trợ | Cao | Chọn template phù hợp; nếu không có, dùng custom condition/function |
+| `GOV-001` | ECS must carry `environment` tag | All governed ECS | Medium | Managed rule `required-tags`, appropriate parameters |
+| `GOV-002` | Production ECS enables deletion protection | Production ECS | High | Managed rule `ecs-instance-deletion-protection-enabled` |
+| `SEC-001` | OSS buckets prohibit public write | System OSS buckets | Critical | Managed rule `oss-bucket-public-write-prohibited` |
+| `NET-001` | Running ECS avoids direct public IPv4 unless approved exception | Prod backend ECS fleet | High | Rule `ecs-running-instance-no-public-ip` paired with load balancer design |
+| `GOV-003` | Resources carry `cost_center` tag for billing reconciliation | Tag-checkable resource types | Medium | Appropriate rules per resource type |
+| `OPS-001` | Resources meet org backup/HA standards | RDS or related supported resource types | High | Choose matching template; if unavailable, use custom condition/function |
 
-*Bảng là đề xuất thiết kế nội bộ*, không phải policy mặc định Alibaba Cloud. Cần rà soát từng managed rule, vùng hỗ trợ và danh sách thuộc tính thực tế trước khi áp dụng. Với kiểm soát phức hợp, có thể cần nhiều rule thay vì một rule duy nhất.
+*The table is an internal design proposal*, not a default Alibaba Cloud policy. Review each managed rule, regional support, and actual attribute list before deploying. Complex controls may require multiple rules instead of a single rule.
 
-### 5.1 Chính sách và cấu hình kiểm tra là hai lớp khác nhau
+### 5.1 Policy and Check Configuration Are Two Different Layers
 
-Ví dụ chuẩn nội bộ được lưu ở hệ thống tài liệu hoặc Git:
+Example internal standard stored in documentation or Git:
 
 ```yaml
-# Ví dụ đặc tả nội bộ, KHÔNG phải schema của Cloud Config API.
+# Internal specification example, NOT a Cloud Config API schema.
 baseline: orders-prod
 ownerTeam: platform
 resources:
@@ -214,11 +214,11 @@ response:
     remediation: fix-in-next-approved-window
 ```
 
-Từ đặc tả này, nhóm vận hành ánh xạ thành **rule thực tế**, tham số, effective scope và danh sách ngoại lệ. Cách tiếp cận này giúp người kiểm toán hiểu yêu cầu gốc và tránh lệ thuộc vào tên riêng của một template.
+From this specification, operations maps requirements to **actual rules**, parameters, effective scopes, and exception lists. This approach helps auditors understand the original intent without locking into one template's naming.
 
-### 5.2 Chuẩn hóa tag và quan hệ tài khoản
+### 5.2 Standardizing Tags and Account Relationships
 
-Để giảm nguy cơ kiểm tra sai phạm vi, thống nhất tag như:
+To reduce risk of mis-scoping checks, standardize tags such as:
 
 ```text
 environment = dev | stg | prod
@@ -228,58 +228,58 @@ cost_center = commerce
 managed_by  = terraform | manual
 ```
 
-Tag hỗ trợ lọc và phân bổ chi phí theo quy trình của doanh nghiệp; **tag không phải quyền RAM**. Tài nguyên không có tag phải được phát hiện bằng rule tag bắt buộc và xử lý như một phần công việc quản trị. Nếu có nhiều tài khoản, lưu thêm account ID và region khi xuất báo cáo để phân biệt resource cùng tên.
+Tags assist filtering and cost allocation per enterprise processes; **tags are not RAM permissions**. Untagged resources must be flagged by required-tag rules and handled as part of governance. Across multiple accounts, retain account ID and region when exporting reports to distinguish identically named resources.
 
-## 6. Thực hành trên Console: đánh giá ECS theo tag và bảo vệ xóa
+## 6. Console Practice: Evaluating ECS by Tag and Deletion Protection
 
-Thực hành nên triển khai trong **tài khoản lab**, với ECS thử nghiệm có thể thay đổi tag và thuộc tính kiểm soát. Có thể chỉ thực hiện đến bước **xem kết quả** nếu tài khoản không cho phép sửa tài nguyên.
+Practice should take place in a **lab account** using test ECS instances whose tags and control attributes can be modified safely. You may stop at **viewing results** if the account restricts resource modifications.
 
-### Bước 1. Kiểm kê tài nguyên
+### Step 1. Inventory Resources
 
-1. Vào **Cloud Config → Resources → Global Resources**.
-2. Tìm ECS instance theo ID hoặc lọc theo resource type, region.
-3. Ghi nhận `account`, `resource ID`, `region`, tag hiện có, thời điểm tạo và trạng thái tài nguyên.
-4. Mở chi tiết ECS để xem phần **Core configuration information** và lịch sử cấu hình.
+1. Go to **Cloud Config → Resources → Global Resources**.
+2. Search for ECS instances by ID or filter by resource type and region.
+3. Record `account`, `resource ID`, `region`, existing tags, creation time, and resource state.
+4. Open ECS details to inspect **Core configuration information** and configuration history.
 
-Ví dụ bảng theo dõi của người học:
+Example learner tracking table:
 
-| Account | Region | Resource ID | Tag `environment` | Deletion protection |
+| Account | Region | Resource ID | `environment` tag | Deletion protection |
 | --- | --- | --- | --- | --- |
-| `lab-orders` | `ap-southeast-1` | `<instance-id-1>` | `prod` | Bật |
-| `lab-orders` | `ap-southeast-1` | `<instance-id-2>` | Chưa có | Tắt |
+| `lab-orders` | `ap-southeast-1` | `<instance-id-1>` | `prod` | Enabled |
+| `lab-orders` | `ap-southeast-1` | `<instance-id-2>` | Missing | Disabled |
 
-Các giá trị `<instance-id-*>` là **placeholder**, không phải ID tài nguyên tồn tại thực. Thuộc tính deletion protection là trạng thái bạn cần quan sát ở ECS và đối chiếu với rule phù hợp.
+Values `<instance-id-*>` are **placeholders**, not real existing resource IDs. Deletion protection is the attribute you observe on ECS and cross-check against the corresponding rule.
 
-### Bước 2. Tạo rule kiểm tra tag bắt buộc
+### Step 2. Create a Required-Tag Rule
 
-1. Vào **Compliance & Audit → Rules → Create Rule**.
-2. Chọn **Based on managed rule**.
-3. Tìm `required-tags` và đọc mô tả, loại tài nguyên hỗ trợ cùng tham số của template.
-4. Cấu hình một điều kiện tag cần kiểm tra, ví dụ khóa `environment`; nếu template yêu cầu giá trị, chọn theo chính sách và kiểu kiểm tra phù hợp.
-5. Chọn resource type **ECS Instance**; giữ phạm vi đủ rộng để tài nguyên thiếu tag vẫn được xét.
-6. Đặt tên rule dễ tra cứu, ví dụ `orders-ecs-required-environment`, chọn mức rủi ro và trigger phù hợp.
-7. Kiểm tra màn hình xác nhận rồi tạo rule.
+1. Go to **Compliance & Audit → Rules → Create Rule**.
+2. Select **Based on managed rule**.
+3. Search for `required-tags` and read its description, supported resource types, and template parameters.
+4. Configure one tag condition to check, such as key `environment`; if the template requires values, choose per policy and matching check mode.
+5. Select resource type **ECS Instance**; keep scope wide enough so untagged resources are still evaluated.
+6. Give the rule an easily searchable name, such as `orders-ecs-required-environment`, and choose appropriate risk level and trigger.
+7. Review the confirmation screen and create the rule.
 
-Không giả định `required-tags` mặc nhiên kiểm tra nhiều khóa cùng lúc. Nếu template và tham số chỉ kiểm tra một cặp key/value, hãy tạo các rule bổ sung cho `project` và `cost_center` hoặc sử dụng cơ chế kiểm tra được hỗ trợ khác.
+Do not assume `required-tags` checks multiple keys simultaneously by default. If the template and parameters check one key/value pair at a time, create additional rules for `project` and `cost_center` or use another supported checking mechanism.
 
-### Bước 3. Đọc kết quả ban đầu
+### Step 3. Read Initial Results
 
-Trong trang rule, chọn tab **Result**. Với ví dụ giả định:
+On the rule page, open the **Result** tab. For the hypothetical example:
 
-- `<instance-id-1>` có tag hợp lệ → được kỳ vọng là `Compliant`.
-- `<instance-id-2>` thiếu tag cần kiểm tra → được kỳ vọng là `Non-compliant`.
-- Nếu một tài nguyên được gắn trạng thái `Not Applicable`, cần kiểm tra loại tài nguyên hoặc các điều kiện áp dụng thay vì mặc định xem là vi phạm.
+- `<instance-id-1>` has a valid tag → expected `Compliant`.
+- `<instance-id-2>` lacks the required tag → expected `Non-compliant`.
+- If a resource shows `Not Applicable`, inspect resource type or applicability conditions rather than assuming a violation.
 
-Kết quả thực tế phụ thuộc **đúng tham số và scope** đã đặt, tình trạng tài nguyên, độ trễ thu thập và rule đã được thực thi hay chưa.
+Actual outcomes depend on **exact parameters and scope**, resource state, ingestion latency, and whether the rule has run yet.
 
-### Bước 4. Khắc phục và đánh giá lại
+### Step 4. Remediate and Re-Evaluate
 
-1. Mở tài nguyên ECS không đạt yêu cầu trong console ECS.
-2. Thêm hoặc sửa tag `environment` theo danh mục giá trị hợp lệ của doanh nghiệp.
-3. Quay lại rule trên Cloud Config và chạy **Re-evaluate**, với điều kiện rule đang `Active`.
-4. Kiểm tra kết quả mới và mở **Compliance Timeline** để xem thời điểm đánh giá.
+1. Open the non-compliant ECS resource in the ECS console.
+2. Add or update the `environment` tag using the company's allowed value list.
+3. Return to the rule in Cloud Config and run **Re-evaluate**, provided the rule is `Active`.
+4. Check the updated outcome and open the **Compliance Timeline** to verify the evaluation timestamp.
 
-Ví dụ dòng nhật ký vận hành **do nhóm tự thiết kế**, không phải JSON của Cloud Config API:
+Example **team-designed** operational log entry (not Cloud Config API JSON):
 
 ```json
 {
@@ -295,47 +295,47 @@ Ví dụ dòng nhật ký vận hành **do nhóm tự thiết kế**, không ph�
 }
 ```
 
-Đối với rule **`ecs-instance-deletion-protection-enabled`**, có thể làm tương tự để đánh giá ECS. Không tự động bật bảo vệ xóa cho toàn bộ tài nguyên nếu chính sách vòng đời của dự án có những máy thử nghiệm cần giải phóng thường xuyên; xác định effective scope trước.
+For **`ecs-instance-deletion-protection-enabled`**, follow the same pattern to evaluate ECS. Do not blindly turn on deletion protection for all resources if project lifecycles include test machines needing frequent release; define the effective scope first.
 
-### Bước 5. Phân biệt ba tình huống
+### Step 5. Distinguish Three Scenarios
 
-| Tình huống | Cách xử lý đúng |
+| Situation | Proper handling |
 | --- | --- |
-| ECS thiếu tag sau khi tạo | Sửa tag và đánh giá lại |
-| ECS đã có tag nhưng rule chưa cập nhật | Kiểm tra rule `Active`, trigger, thời điểm đánh giá, chạy `Re-evaluate` |
-| ECS cùng tên không hiện trên Cloud Config | Kiểm tra account, region, resource ID, resource type được hỗ trợ, monitoring scope và thời gian đồng bộ |
+| ECS lacks a tag after creation | Fix the tag and re-evaluate |
+| ECS already has the tag, yet rule result is stale | Check rule `Active` state, trigger, last evaluation time, and run `Re-evaluate` |
+| Similarly named ECS does not appear in Cloud Config | Check account, region, resource ID, supported resource type, monitoring scope, and sync delay |
 
-## 7. Compliance package: quản trị một bộ kiểm soát
+## 7. Compliance Packages: Governing a Suite of Controls
 
-Khi có nhiều rule, gom chúng thành **compliance package** cho cùng mục tiêu: ví dụ `orders-prod-baseline` gồm kiểm tra tag, bảo vệ xóa ECS và chính sách OSS. Cloud Config có các **compliance package template** dựng sẵn; bạn cũng có thể kết hợp rule được chọn.
+Once you have multiple rules, group them into a **compliance package** targeting a common goal—for example, `orders-prod-baseline` combining tag checks, ECS deletion protection, and OSS policies. Cloud Config offers built-in **compliance package templates**; you can also bundle selected rules.
 
-Quy trình:
+Workflow:
 
-1. Xác định rủi ro cần kiểm soát và các resource type có liên quan.
-2. Tạo compliance package từ template phù hợp hoặc chọn tập rule.
-3. Kiểm tra tham số của từng rule, effective scope và mức rủi ro trước khi áp dụng.
-4. Xem **Rule Result** để biết rule nào có tài nguyên không đạt.
-5. Xem **Resource Result** để biết tài nguyên nào vi phạm rule nào.
-6. Nếu đang ở chế độ nhiều tài khoản, xem thêm **Member Result** để tìm tài khoản có sai lệch.
-7. Ghi nhận chủ sở hữu xử lý, ngoại lệ và thời điểm xác minh.
+1. Identify risks to control and relevant resource types.
+2. Create a compliance package from a suitable template or choose a set of rules.
+3. Verify each rule's parameters, effective scope, and risk level before applying.
+4. Check **Rule Result** to see which rules have non-compliant resources.
+5. Check **Resource Result** to see which resources violate which rules.
+6. In multi-account mode, also check **Member Result** to locate accounts with drift.
+7. Record remediation owners, exceptions, and verification timestamps.
 
-Tài liệu Cloud Config cho biết package mới chạy đánh giá ban đầu; các lần sau phụ thuộc trigger của từng rule hoặc yêu cầu đánh giá lại. Việc tạo compliance package **không đảm bảo mọi tài nguyên đều đạt**, mà tạo cơ chế theo dõi có hệ thống.
+Cloud Config documentation states a new package runs an initial evaluation; subsequent runs depend on each rule's trigger or manual re-evaluation requests. Creating a compliance package **does not guarantee all resources are compliant**, rather it establishes systematic tracking.
 
-### Đo tỷ lệ tuân thủ mà không làm sai số liệu
+### Measuring Compliance Rate Without Skewing Numbers
 
-Một chỉ số đơn giản cho **một rule và một thời điểm báo cáo**:
+A simple metric for **one rule at one reporting point**:
 
 ```text
-Tỷ lệ tuân thủ = compliant / (compliant + non-compliant) × 100%
+Compliance rate = compliant / (compliant + non-compliant) × 100%
 ```
 
-Ví dụ: 18 tài nguyên đạt, 2 tài nguyên không đạt, 3 `Not Applicable`, 1 `Ignored`. Tỷ lệ theo công thức này là **18 / 20 = 90%**. Cần báo cáo **riêng** 3 tài nguyên không áp dụng và 1 tài nguyên bị bỏ qua, vì không thuộc mẫu số của công thức nội bộ đã chọn.
+Example: 18 compliant resources, 2 non-compliant, 3 `Not Applicable`, 1 `Ignored`. The rate under this formula is **18 / 20 = 90%**. Report the 3 not-applicable and 1 ignored resources **separately**, as they fall outside this chosen denominator.
 
-Không lấy `Total resources evaluated` tích lũy theo thời gian làm mẫu số “số tài nguyên hiện tại”, vì chỉ số tích lũy của trang rule có thể bao gồm tài nguyên đã bị giải phóng. Khi tổng hợp nhiều rule, tránh cộng số lần vi phạm thành “số tài nguyên duy nhất” nếu một tài nguyên có thể vi phạm nhiều rule.
+Do not use cumulative `Total resources evaluated` over time as the denominator for "current resource count," because cumulative stats on rule pages may include released resources. When aggregating multiple rules, avoid summing violation counts as "unique resource count" since one resource can fail multiple rules.
 
-## 8. Quản trị nhiều tài khoản bằng account group
+## 8. Multi-Account Governance Using Account Groups
 
-Với ứng dụng production quy mô lớn, tài nguyên có thể trải trên nhiều Alibaba Cloud account. Cloud Config hỗ trợ **account group** từ **Resource Directory** để ban quản trị hoặc delegated administrator xem dữ liệu và áp dụng baseline trên nhiều thành viên.
+For large-scale production applications, resources may span multiple Alibaba Cloud accounts. Cloud Config supports **account groups** sourced from **Resource Directory** so administrators or delegated administrators can view data and apply baselines across multiple members.
 
 ```mermaid
 flowchart TB
@@ -344,167 +344,167 @@ flowchart TB
     AG --> A["Account: orders-prod"]
     AG --> B["Account: payments-prod"]
     AG --> C["Account: shared-services"]
-    AG --> Rules["Compliance package / rules của nhóm"]
-    Rules --> Results["Kết quả theo rule, resource, member"]
+    AG --> Rules["Group compliance packages / rules"]
+    Rules --> Results["Results by rule, resource, member"]
 ```
 
-**Account group** khác với **resource group**:
+**Account groups** differ from **resource groups**:
 
-- **Account group** tập hợp nhiều tài khoản thành viên để Cloud Config quản trị tập trung.
-- **Resource group** tổ chức tài nguyên theo một phạm vi quản trị trong Alibaba Cloud.
-- **Tags** mô tả đặc tính tài nguyên và có thể tham gia lọc effective scope.
+- **Account group** gathers multiple member accounts for centralized Cloud Config governance.
+- **Resource group** organizes resources within an Alibaba Cloud governance scope inside an account.
+- **Tags** describe resource attributes and can participate in effective scope filtering.
 
-Theo tài liệu Cloud Config, có thể tạo account group gồm toàn bộ thành viên, nhóm tùy chỉnh hoặc nhóm theo folder của Resource Directory. Thành viên trong nhóm tùy chỉnh **không tự được thêm vào** chỉ vì tổ chức có tài khoản mới; cần chú ý đồng bộ danh sách thành viên theo loại group.
+According to Cloud Config documentation, you can create account groups containing all members, custom member lists, or members organized by Resource Directory folders. Members in a custom group **are not added automatically** merely because a new account joins the organization; synchronize membership lists per group type.
 
-Trong chế độ nhiều tài khoản, rule hoặc compliance package tạo trong account group có thể áp dụng cho các tài nguyên của tài khoản thành viên. Trước khi áp dụng, phải thống nhất baseline toàn tổ chức và xác minh quản trị viên có quyền/ủy quyền phù hợp.
+In multi-account mode, rules or compliance packages created inside an account group can apply to member account resources. Before applying, align on organization-wide baselines and verify administrators hold proper permissions/delegation.
 
-Một số tổ chức nên sử dụng các account group `prod` và `nonprod` khác nhau để áp dụng **baseline nghiêm ngặt và vòng đời ngoại lệ khác nhau**, nhưng vẫn có các rule nền tảng chung về tag và an toàn truy cập.
+Some organizations should use separate `prod` and `nonprod` account groups to apply **stricter baselines and different exception lifecycles**, while sharing foundational rules for tagging and access security.
 
-## 9. Xử lý sai lệch: thông báo, ngoại lệ, khắc phục
+## 9. Handling Drift: Alerting, Exceptions, Remediation
 
-### 9.1 Từ kết quả tới hành động
+### 9.1 From Result to Action
 
-Đối với một `Non-compliant`, nên thu thập ít nhất:
+For a `Non-compliant` finding, collect at minimum:
 
 - Account ID/alias, region, resource type, resource ID.
-- Rule ID/name, các tham số và effective scope tại thời điểm kiểm tra.
-- Trạng thái hiện tại, thời điểm kiểm tra, cấu hình liên quan và lý do không đạt.
-- Mức độ ảnh hưởng, chủ tài nguyên, thông tin change ticket và hạn khắc phục.
-- Kết quả sau khi sửa, người xác minh, bằng chứng đánh giá lại.
+- Rule ID/name, parameters, and effective scope at check time.
+- Current status, evaluation timestamp, relevant configuration, and failure reason.
+- Impact severity, resource owner, change ticket info, and remediation deadline.
+- Post-fix result, verifier, and re-evaluation evidence.
 
-Cloud Config hỗ trợ xem **configuration history** và **compliance timeline**. Khi cần biết ai thực hiện thay đổi, đối chiếu thêm các sự kiện liên quan từ **ActionTrail**; khi cần cảnh báo, cấu hình luồng delivery/CloudMonitor theo sản phẩm.
+Cloud Config lets you view **configuration history** and **compliance timelines**. When needing to know who made a change, correlate related events in **ActionTrail**; when needing alerts, configure delivery/CloudMonitor channels per product capabilities.
 
-### 9.2 Remediation tự động hoặc thủ công
+### 9.2 Automated or Manual Remediation
 
-Cloud Config hỗ trợ hai hướng remediation chính:
+Cloud Config supports two primary remediation approaches:
 
-| Cơ chế | Công nghệ liên quan | Thích hợp |
+| Mechanism | Related technology | Best suited for |
 | --- | --- | --- |
-| **Template remediation** | **Operation Orchestration Service (OOS)**, áp dụng với một số rule template được hỗ trợ | Hành động sửa cấu hình chuẩn hóa, ít nhánh điều kiện |
-| **Custom remediation** | **Function Compute**, logic do nhóm tự triển khai | Quy trình sửa tùy chỉnh, cần kiểm soát điều kiện nghiệp vụ |
+| **Template remediation** | **Operation Orchestration Service (OOS)**, available for certain supported rule templates | Standardized config fixes with few conditional branches |
+| **Custom remediation** | **Function Compute**, team-implemented logic | Custom remediation workflows needing business-rule checks |
 
-Remediation có thể được cấu hình để chạy tự động theo điều kiện. **Việc bật auto-remediation là quyết định thay đổi hạ tầng thực sự**: ví dụ đưa ACL của bucket về `Private` có thể làm gián đoạn hệ thống đang chủ ý cung cấp tài nguyên công khai; dừng ECS có public IP có thể ngắt dịch vụ.
+Remediation can be configured to execute automatically under conditions. **Enabling auto-remediation is an actual infrastructure-changing decision**: for example, resetting a bucket ACL to `Private` can break a system intentionally serving public assets; stopping an ECS with a public IP can cause an outage.
 
-Cách triển khai an toàn cho môi trường học tập và giai đoạn đưa vào production:
+Safe rollout approach for learning environments and moving to production:
 
-1. Bật rule ở chế độ **quan sát và ghi nhận**, đối chiếu kết quả.
-2. Thử remediation ở lab/staging với tài nguyên dùng cho thử nghiệm.
-3. Xác định rõ điều kiện chạy, hành vi khi lặp lại, quyền RAM tối thiểu và cách khôi phục.
-4. Quy định rule nào được tự sửa, rule nào cần phê duyệt thay đổi trước khi chạy.
-5. Theo dõi kết quả thực thi remediation, đánh giá lại và phát hiện sai lệch tái diễn.
+1. Enable rules in **observe-and-record** mode and verify results.
+2. Test remediation in lab/staging on test resources.
+3. Explicitly define execution conditions, idempotency on repeated runs, least-privilege RAM permissions, and rollback procedures.
+4. Define which rules may auto-remediate and which require change approval before running.
+5. Monitor remediation execution outcomes, re-evaluate, and detect recurring drift.
 
-Một số remediation template chỉ có cho **rule dựng sẵn cụ thể**; không thể giả định mọi rule đều hỗ trợ OOS hoặc các thao tác khắc phục giống nhau.
+Some remediation templates exist only for **specific built-in rules**; never assume every rule supports OOS or identical fix actions.
 
-### 9.3 Quản lý ngoại lệ `Ignored`
+### 9.3 Managing `Ignored` Exceptions
 
-Có thể có ngoại lệ được chấp nhận, ví dụ ECS ở một môi trường diễn tập tạm thời cần cấu hình khác chuẩn. Với ngoại lệ như vậy, nên ghi rõ:
+There may be approved exceptions, such as an ECS in a temporary drill environment requiring non-standard settings. For such exceptions, document clearly:
 
 ```yaml
-# Phiếu ngoại lệ nội bộ, KHÔNG phải API request.
+# Internal exception ticket, NOT an API request.
 exceptionId: EXC-2026-014
 resourceId: <instance-id>
 ruleName: ecs-running-instance-no-public-ip
-reason: "Môi trường diễn tập có public IP tạm thời"
+reason: "Temporary public IP for drill environment"
 ownerTeam: platform
 approvedBy: security-lead
 expiresAt: "2026-12-31"
-followUp: "Xóa public IP và đánh giá lại rule"
+followUp: "Remove public IP and re-evaluate rule"
 ```
 
-Cloud Config có thao tác **Ignore Evaluation Result** và API hỗ trợ đặt thời hạn bỏ qua trong những trường hợp được hỗ trợ. Cần kiểm tra thời hạn và chính sách ngoại lệ, tránh để `Ignored` vĩnh viễn trở thành cách che giấu các cấu hình không an toàn. Khi đánh giá lại, các tài nguyên đã bị ignore có thể **không được đánh giá lại theo mặc định**, trừ khi chọn tùy chọn bao gồm chúng hoặc khôi phục kết quả trước.
+Cloud Config provides **Ignore Evaluation Result** and API support for setting ignore expiration dates in supported cases. Monitor expiration dates and exception policies so permanent `Ignored` entries do not mask unsafe configurations. During re-evaluation, ignored resources may **be skipped by default** unless you choose the option to include them or restore results beforehand.
 
-## 10. Xuất dữ liệu, cảnh báo và chi phí
+## 10. Data Delivery, Alerts, and Costs
 
-Cloud Config có khả năng chuyển dữ liệu cấu hình, lịch sử thay đổi và sự kiện không tuân thủ tới dịch vụ liên quan, tùy loại delivery:
+Cloud Config can forward configuration data, change history, and non-compliance events to integrated services, depending on delivery type:
 
-| Đích | Dùng để | Điều cần chuẩn bị |
+| Destination | Used for | Prerequisites |
 | --- | --- | --- |
-| **Simple Log Service (SLS)** | Truy vấn, phân tích và đối chiếu lịch sử/sự kiện | Logstore, quyền ghi, retention, dự toán lưu trữ/truy vấn |
-| **Object Storage Service (OSS)** | Lưu snapshot hoặc dữ liệu phục vụ kiểm toán | Bucket phù hợp, chính sách bảo vệ dữ liệu, lifecycle và retention |
-| **Simple Message Queue (formerly MNS)** | Đẩy sự kiện vào hệ thống xử lý tự động | Topic, subscriber, chống xử lý trùng sự kiện |
-| **CloudMonitor event alert** | Thông báo khi có sự kiện không tuân thủ được gửi tới CloudMonitor | Bật non-compliance event delivery và cấu hình cảnh báo |
+| **Simple Log Service (SLS)** | Query, analyze, and correlate history/events | Logstore, write permissions, retention, storage/query estimates |
+| **Object Storage Service (OSS)** | Store snapshots or audit evidence | Suitable bucket, data protection policy, lifecycle, and retention |
+| **Simple Message Queue (formerly MNS)** | Push events into automated handlers | Topic, subscribers, duplicate-event idempotency |
+| **CloudMonitor event alert** | Notify when non-compliance events reach CloudMonitor | Enable non-compliance event delivery and configure alert rules |
 
-Không bắt buộc bật tất cả đích delivery. Tùy yêu cầu, nhóm có thể chỉ dùng dashboard của Cloud Config; khi cần kiểm toán tập trung hay tự động phân công ticket mới thêm kênh chuyển dữ liệu.
+Enabling every delivery target is not mandatory. Depending on needs, teams may rely solely on the Cloud Config dashboard; add delivery channels when centralized auditing or automated ticketing is required.
 
-**Chi phí:** tài liệu Alibaba Cloud (cập nhật tháng 6/2026) cho biết bản thân Cloud Config miễn phí trong giai đoạn **public preview** cho tài khoản hợp lệ. Tuy nhiên các dịch vụ dùng kèm như Function Compute, SLS, OSS hoặc MNS có cơ chế tính phí riêng. Vì chính sách thương mại có thể thay đổi, cần kiểm tra tài liệu **Billing** hiện hành trước khi dự toán production.
+**Costs:** Alibaba Cloud documentation (updated June 2026) notes Cloud Config itself is free during **public preview** for eligible accounts. However, companion services such as Function Compute, SLS, OSS, or MNS have their own billing models. Because commercial terms may change, consult current **Billing** documentation before budgeting production.
 
-Một dashboard quản trị có thể theo dõi các chỉ số:
+A governance dashboard can track metrics such as:
 
-- Số tài nguyên được theo dõi theo account, region, resource type.
-- Số rule đang `Active`, số rule chưa có dữ liệu đánh giá.
-- Số tài nguyên `Non-compliant` theo mức rủi ro, người phụ trách và tuổi của sự cố.
-- Số ngoại lệ `Ignored` sắp hết hạn.
-- Thời gian trung bình từ phát hiện đến khắc phục và đánh giá lại.
-- Mức sử dụng SLS/OSS/Function Compute phục vụ kiểm toán và remediation.
+- Number of monitored resources by account, region, and resource type.
+- Number of `Active` rules and rules without evaluation data yet.
+- Number of `Non-compliant` resources by risk level, owner, and finding age.
+- Number of `Ignored` exceptions nearing expiration.
+- Mean time from detection to remediation and re-evaluation.
+- SLS/OSS/Function Compute usage supporting auditing and remediation.
 
-## 11. Lỗi thường gặp và cách phân tích
+## 11. Common Issues and Analysis
 
-| Dấu hiệu | Nguyên nhân cần kiểm tra | Hành động |
+| Symptom | Causes to check | Action |
 | --- | --- | --- |
-| Không thấy một ECS/RDS/OSS trong Global Resources | Chưa kích hoạt, đang đồng bộ, sai account, resource type không được hỗ trợ hoặc nằm ngoài monitoring scope | Kiểm tra account/region/ID và danh sách loại được hỗ trợ; xem thời gian đồng bộ |
-| Có tài nguyên nhưng chưa có kết quả | Rule chưa chạy, `Inactive`, không đúng scope hoặc trigger chưa xảy ra | Kiểm tra trạng thái rule, effective scope, chạy `Re-evaluate` |
-| Rule báo `Not Applicable` ngoài dự tính | Resource type hoặc điều kiện của rule không phù hợp | Đọc lại mô tả template và phạm vi áp dụng |
-| ECS thiếu tag nhưng rule production không phát hiện | Rule chỉ xét tài nguyên đã mang tag `environment=prod` | Bổ sung rule kiểm tra tag trên phạm vi rộng |
-| Đã sửa tag nhưng kết quả vẫn cũ | Chưa có lần đánh giá mới hoặc đang dùng kết quả cache/old timeline | Kiểm tra thời điểm đánh giá, chạy lại rule |
-| Một tài nguyên `Ignored` không được cập nhật | Re-evaluate mặc định bỏ qua tài nguyên ignored | Khôi phục kết quả hoặc chọn đánh giá lại cả tài nguyên ignored |
-| Bản báo cáo account group thiếu tài khoản | Sai group, loại group tùy chỉnh chưa thêm thành viên, thiếu quyền quản trị | Kiểm tra Resource Directory và thành viên account group |
-| Remediation gây gián đoạn ứng dụng | Hành động sửa thay đổi cấu hình mà ứng dụng phụ thuộc | Dừng tự động hóa, khôi phục theo runbook, rà soát rule và phạm vi |
-| Compliance rate có vẻ tăng bất thường | Đếm cả `Not Applicable`/`Ignored` là đạt, hoặc bỏ sót rule ngoài scope | Xác định lại mẫu số và báo cáo trạng thái riêng |
-| Chi phí log tăng sau khi bật Cloud Config | Delivery tới SLS/OSS/MNS hoặc custom Function Compute phát sinh sử dụng | Kiểm tra retention, bộ lọc sự kiện, số lần invoke và bảng giá dịch vụ liên quan |
+| An ECS/RDS/OSS is missing in Global Resources | Not activated, still syncing, wrong account, unsupported resource type, or outside monitoring scope | Check account/region/ID and supported type list; check sync timing |
+| Resource appears, yet has no evaluation result | Rule hasn't run, `Inactive`, outside scope, or trigger hasn't fired | Check rule status, effective scope, run `Re-evaluate` |
+| Rule reports `Not Applicable` unexpectedly | Resource type or rule applicability condition doesn't match | Re-read template description and applicability scope |
+| ECS lacks tag, yet production rule didn't flag it | Rule only evaluates resources already tagged `environment=prod` | Add a broader required-tag rule |
+| Tag was fixed, yet result remains stale | No new evaluation ran or viewing cached/old timeline | Check evaluation timestamp and re-run rule |
+| An `Ignored` resource did not update | Re-evaluate skips ignored resources by default | Restore result or choose to re-evaluate ignored resources too |
+| Account group report misses an account | Wrong group, custom group missing newly added member, insufficient admin rights | Check Resource Directory and account group membership |
+| Remediation disrupted an application | Fix action altered a configuration the app depended on | Halt automation, restore per runbook, review rule and scope |
+| Compliance rate looks artificially high | Counting `Not Applicable`/`Ignored` as compliant, or rules missing scope | Redefine denominator and report statuses separately |
+| Log costs jumped after enabling Cloud Config | Delivery to SLS/OSS/MNS or custom Function Compute incurred usage | Check retention, event filters, invocation counts, and service pricing |
 
-Trình tự điều tra gợi ý:
+Suggested investigation sequence:
 
 ```text
-Tài nguyên có tồn tại?
-  -> Đúng account, region và ID?
-  -> Resource type được Cloud Config hỗ trợ và đang monitor?
-  -> Rule Active, đúng loại tài nguyên và effective scope?
-  -> Trigger đã xảy ra hoặc đã Re-evaluate?
-  -> Kết quả mới nhất thuộc thời điểm nào?
-  -> Nếu Non-compliant: nguyên nhân, tác động và người chịu trách nhiệm?
-  -> Khắc phục / ngoại lệ -> đánh giá lại -> lưu bằng chứng.
+Does the resource exist?
+  -> Right account, region, and ID?
+  -> Resource type supported by Cloud Config and in monitoring scope?
+  -> Rule Active, right resource type and effective scope?
+  -> Did trigger fire or was Re-evaluate run?
+  -> What timestamp is the latest result from?
+  -> If Non-compliant: root cause, impact, and accountable owner?
+  -> Remediate / log exception -> re-evaluate -> archive evidence.
 ```
 
-## 12. Bài tập tình huống
+## 12. Scenario Practice Exercise
 
-**Bối cảnh:** công ty vận hành `orders` tại Singapore với ECS ứng dụng, OSS lưu chứng từ và RDS lưu dữ liệu. Tài khoản `prod` và `dev` thuộc cùng Resource Directory. Quy định nội bộ yêu cầu:
+**Context:** A company runs `orders` in Singapore with application ECS instances, OSS storing documents, and RDS storing data. Accounts `prod` and `dev` belong to the same Resource Directory. Internal policy requires:
 
-- ECS phải có tag `environment` và `cost_center`.
-- ECS production phải bật deletion protection.
-- OSS không được cho phép public write.
-- Các sai lệch nghiêm trọng phải đến được nhóm bảo mật để xử lý.
-- Mỗi tháng phải có số liệu tỷ lệ tuân thủ và tình trạng ngoại lệ.
+- ECS must have `environment` and `cost_center` tags.
+- Production ECS must enable deletion protection.
+- OSS must not allow public write.
+- Critical findings must reach the security team for handling.
+- Monthly metrics must report compliance rate and exception status.
 
-**Yêu cầu thực hiện:**
+**Requirements:**
 
-1. Vẽ luồng Cloud Config từ theo dõi resource type đến rule evaluation, cảnh báo, remediation và đánh giá lại. Chỉ ra chỗ dùng RAM và ActionTrail.
-2. Chọn monitoring scope phù hợp; giải thích hậu quả nếu loại ECS bị bỏ khỏi phạm vi giám sát một tuần.
-3. Lập ít nhất **ba rule** có tên, resource type, effective scope, trigger, mức rủi ro và người xử lý. Giải thích cách bắt được ECS **thiếu** tag `environment`.
-4. Đề xuất cấu trúc account group và compliance package để tổng hợp `prod`, nhưng không vô tình áp baseline production cho `dev`.
-5. Đọc bảng kết quả giả định dưới đây và tính tỷ lệ tuân thủ theo công thức bài học:
+1. Diagram the Cloud Config flow from resource type monitoring through rule evaluation, alerting, remediation, and re-evaluation. Indicate where RAM and ActionTrail are used.
+2. Select an appropriate monitoring scope; explain the consequence if ECS is excluded from monitoring scope for one week.
+3. Define at least **three rules** specifying name, resource type, effective scope, trigger, risk level, and handler. Explain how to catch ECS instances **missing** the `environment` tag.
+4. Propose an account group and compliance package structure to aggregate `prod` without accidentally applying production baselines to `dev`.
+5. Read the hypothetical result table below and compute the compliance rate using the lesson formula:
 
    | Rule | Compliant | Non-compliant | Not Applicable | Ignored |
    | --- | ---: | ---: | ---: | ---: |
    | `ecs-instance-deletion-protection-enabled` | 14 | 4 | 2 | 1 |
 
-6. Với một OSS bucket `Non-compliant`, mô tả quy trình điều tra trước khi sửa ACL; nêu khi nào cần phê duyệt thay đổi và bằng chứng nào phải lưu.
-7. Lập kế hoạch cảnh báo và báo cáo hằng tháng, chỉ ra dịch vụ tích hợp có thể phát sinh chi phí.
+6. For a `Non-compliant` OSS bucket, describe the investigation workflow before changing the ACL; state when change approval is required and what evidence must be saved.
+7. Draft a monthly alerting and reporting plan, noting which integrated services may incur charges.
 
-**Gợi ý kiểm tra bài 5:** tỷ lệ theo công thức đã định là `14 / (14 + 4) × 100% ≈ 77,8%`. Cần báo riêng **2 Not Applicable** và **1 Ignored**; không suy ra rằng mọi tài nguyên thuộc hệ thống đều đã được đánh giá.
+**Check hint for question 5:** The rate under the defined formula is `14 / (14 + 4) × 100% ≈ 77.8%`. Report **2 Not Applicable** and **1 Ignored** separately; do not conclude that every resource in the system was evaluated.
 
-**Tiêu chí hoàn thành:** giải thích được ranh giới giữa cấu hình tài nguyên và kết quả đánh giá; chọn đúng phạm vi rule; không che khuất tài nguyên thiếu tag; phân biệt cảnh báo với remediation; quản lý ngoại lệ có thời hạn; có quy trình kiểm tra lại sau khi sửa.
+**Completion criteria:** Explains boundary between resource config and evaluation results; chooses right rule scope; does not hide untagged resources; distinguishes alerting from remediation; manages time-bound exceptions; includes post-fix re-verification workflow.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-Các liên kết dưới đây là tài liệu Alibaba Cloud dùng để đối chiếu tính năng và hướng dẫn thực hành; các bước console hoặc khả năng hỗ trợ có thể thay đổi theo phiên bản dịch vụ.
+The links below are Alibaba Cloud documentation for verifying features and hands-on steps; console steps or support capabilities may vary by service version.
 
-1. [What is Cloud Config?](https://www.alibabacloud.com/help/en/cloud-config/latest/what-is-cloud-config) — mục tiêu, kiến trúc, giới hạn quan sát và tích hợp.
-2. [Activate Cloud Config](https://www.alibabacloud.com/help/en/cloud-config/latest/activate-the-configuration-audit-service) và [AliyunServiceRoleForConfig](https://www.alibabacloud.com/help/en/cloud-config/latest/manage-the-service-linked-role-for-cloud-config) — kích hoạt và quyền dịch vụ.
-3. [Monitoring scope overview](https://www.alibabacloud.com/help/en/cloud-config/latest/monitoring-scope-overview) — phạm vi resource type và lịch sử khi ngừng theo dõi.
-4. [Definition and execution of rules](https://www.alibabacloud.com/help/en/cloud-config/latest/rule-definition-and-implementation) — rule, trigger và kết quả.
-5. [Create a rule based on a managed rule](https://www.alibabacloud.com/help/en/cloud-config/latest/create-a-rule-based-on-a-managed-rule), [Custom conditional rules](https://www.alibabacloud.com/help/en/cloud-config/latest/custom-rules-based-on-conditions) và [Custom function rules](https://www.alibabacloud.com/help/en/cloud-config/latest/custom-rule-functions) — ba cách cấu hình rule.
-6. [View the compliance evaluation results](https://www.alibabacloud.com/help/en/cloud-config/latest/view-the-compliance-evaluation-results) và [Run an on-demand evaluation](https://www.alibabacloud.com/help/en/cloud-config/latest/manually-re-evaluate-resources) — xem trạng thái và đánh giá lại.
-7. [View the compliance timeline](https://www.alibabacloud.com/help/en/cloud-config/latest/global-resources-view-the-compliance-timeline-of-a-resource) — đọc lịch sử kiểm tra.
-8. [Create a compliance package](https://www.alibabacloud.com/help/en/cloud-config/latest/create-a-compliance-package) và [Create an account group](https://www.alibabacloud.com/help/en/cloud-config/latest/create-an-account-group) — áp dụng baseline và quản trị nhiều tài khoản.
-9. [Remediation overview](https://www.alibabacloud.com/help/en/cloud-config/latest/remediation-settings-overview) — OOS, Function Compute và lưu ý tránh gián đoạn.
-10. [Compliance Report](https://www.alibabacloud.com/help/en/cloud-config/latest/compliance-report), [CloudMonitor non-compliance alerts](https://www.alibabacloud.com/help/en/cloud-config/latest/419303) và [Cloud Config Billing](https://www.alibabacloud.com/help/en/cloud-config/latest/billings-methods) — báo cáo, cảnh báo và chi phí.
+1. [What is Cloud Config?](https://www.alibabacloud.com/help/en/cloud-config/latest/what-is-cloud-config) — goals, architecture, observation limits, and integrations.
+2. [Activate Cloud Config](https://www.alibabacloud.com/help/en/cloud-config/latest/activate-the-configuration-audit-service) and [AliyunServiceRoleForConfig](https://www.alibabacloud.com/help/en/cloud-config/latest/manage-the-service-linked-role-for-cloud-config) — activation and service permissions.
+3. [Monitoring scope overview](https://www.alibabacloud.com/help/en/cloud-config/latest/monitoring-scope-overview) — resource type scope and history when monitoring stops.
+4. [Definition and execution of rules](https://www.alibabacloud.com/help/en/cloud-config/latest/rule-definition-and-implementation) — rules, triggers, and results.
+5. [Create a rule based on a managed rule](https://www.alibabacloud.com/help/en/cloud-config/latest/create-a-rule-based-on-a-managed-rule), [Custom conditional rules](https://www.alibabacloud.com/help/en/cloud-config/latest/custom-rules-based-on-conditions), and [Custom function rules](https://www.alibabacloud.com/help/en/cloud-config/latest/custom-rule-functions) — three ways to configure rules.
+6. [View the compliance evaluation results](https://www.alibabacloud.com/help/en/cloud-config/latest/view-the-compliance-evaluation-results) and [Run an on-demand evaluation](https://www.alibabacloud.com/help/en/cloud-config/latest/manually-re-evaluate-resources) — viewing status and re-evaluating.
+7. [View the compliance timeline](https://www.alibabacloud.com/help/en/cloud-config/latest/global-resources-view-the-compliance-timeline-of-a-resource) — reading evaluation history.
+8. [Create a compliance package](https://www.alibabacloud.com/help/en/cloud-config/latest/create-a-compliance-package) and [Create an account group](https://www.alibabacloud.com/help/en/cloud-config/latest/create-an-account-group) — applying baselines and multi-account governance.
+9. [Remediation overview](https://www.alibabacloud.com/help/en/cloud-config/latest/remediation-settings-overview) — OOS, Function Compute, and outage-avoidance notes.
+10. [Compliance Report](https://www.alibabacloud.com/help/en/cloud-config/latest/compliance-report), [CloudMonitor non-compliance alerts](https://www.alibabacloud.com/help/en/cloud-config/latest/419303), and [Cloud Config Billing](https://www.alibabacloud.com/help/en/cloud-config/latest/billings-methods) — reports, alerts, and pricing.

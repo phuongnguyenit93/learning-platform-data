@@ -1,57 +1,57 @@
-# Điểm khác biệt cốt lõi khi tiếp cận Maven, Ant và Gradle
+# Core Differences in Approach Among Maven, Ant, and Gradle
 
-## 1. Cùng giải một bài toán, nhưng bắt đầu từ ba câu hỏi khác nhau
+## 1. Solving the Same Problem, Starting from Three Different Questions
 
-Một dự án Java thường cần lấy mã nguồn, biên dịch thành `.class`, chạy kiểm thử, đóng gói JAR/WAR và có thể xuất bản artifact để dự án khác sử dụng. JDK cung cấp trình biên dịch và công cụ chạy Java; **Ant, Maven và Gradle điều phối các công việc build** đó theo những mô hình khác nhau.
+A Java project typically needs to take source code, compile it into `.class` files, run tests, package a JAR/WAR, and optionally publish an artifact for other projects to consume. The JDK provides the Java compiler and runtime tools; **Ant, Maven, and Gradle orchestrate those build tasks** using different models.
 
-- **Ant hỏi “cần thực hiện những bước nào?”** Người viết mô tả các tác vụ cụ thể, quan hệ trước–sau và đường dẫn đầu vào/đầu ra. Nó gần với một chương trình tự động hóa các lệnh build.
-- **Maven hỏi “đây là loại dự án nào và cần đi qua những giai đoạn chuẩn nào?”** Người viết khai báo mô hình dự án trong POM; vòng đời, quy ước thư mục và plugin quyết định cách thực hiện công việc.
-- **Gradle hỏi “mô hình dự án gồm những thành phần và tác vụ phụ thuộc nhau ra sao?”** Người viết cấu hình dự án bằng DSL Groovy/Kotlin, áp dụng plugin và tùy biến đồ thị tác vụ; Gradle quyết định tác vụ cần thực thi cho lệnh được yêu cầu.
+- **Ant asks "which steps need to be executed?"** The author defines concrete tasks, before–after relationships, and input/output paths. It is close to a build-command automation program.
+- **Maven asks "what kind of project is this and which standard stages must it go through?"** The author declares a project model in the POM; the lifecycle, directory conventions, and plugins determine how the work gets done.
+- **Gradle asks "what components make up the project model and how do its tasks depend on each other?"** The author configures the project using a Groovy/Kotlin DSL, applies plugins, and customizes the task graph; Gradle determines which tasks to execute for the requested command.
 
-Đây là **ba mức trừu tượng và cách tổ chức build**, không chỉ là so sánh XML với Groovy/Kotlin, và cũng không phải bảng xếp hạng công cụ “mới hơn thì luôn tốt hơn”.
+These represent **three levels of abstraction and build organization**, not merely XML versus Groovy/Kotlin, and not a ranking where "newer is always better."
 
-## 2. Bảng đối chiếu bản chất
+## 2. Structural Comparison Table
 
-| Góc nhìn | Ant | Maven | Gradle |
+| Perspective | Ant | Maven | Gradle |
 |---|---|---|---|
-| Đơn vị tư duy chính | `target` gồm những `task` cụ thể | POM, vòng đời `lifecycle`, `phase` và `plugin goal` | Project, plugin và đồ thị `task` |
-| Tệp build thường gặp | `build.xml` | `pom.xml` | `build.gradle` hoặc `build.gradle.kts` |
-| Cách mô tả công việc | Chủ động viết cách chạy từng bước | Khai báo dự án và cấu hình các plugin được ràng buộc vào vòng đời | Khai báo/cấu hình các task và plugin bằng DSL |
-| Quy ước thư mục Java | Không áp đặt cấu trúc dự án Java đầy đủ | Mặc định `src/main/java`, `src/test/java`, `target/` | Plugin Java mặc định dùng `src/main/java`, `src/test/java`, `build/` |
-| Lệnh đóng gói điển hình | `ant jar` nếu có target `jar` | `mvn package` với dự án đóng gói JAR | `./gradlew build` hoặc `assemble` khi áp dụng plugin Java |
-| Phụ thuộc thư viện | Cần cấu hình classpath hoặc tích hợp Ivy/công cụ khác | Khai báo dependency/scope; Maven giải quyết phụ thuộc bắc cầu qua repository | Khai báo dependency/configuration; Gradle giải quyết phụ thuộc qua repository |
-| Mở rộng | Viết target/task hoặc dùng Ant task bổ sung | Cấu hình/viết plugin, profile, execution | Plugin, task tùy biến, convention plugin, cấu hình nhiều dự án |
-| Build gia tăng và cache | Có kiểm tra thời điểm tệp ở một số task; phần lớn cần tự tổ chức | Plugin có thể tránh việc không cần thiết; không mặc định có cùng mô hình cache của Gradle | Hỗ trợ theo dõi input/output, up-to-date check, build cache khi task/plugin tương thích |
+| Primary mental unit | `target` composed of concrete `task`s | POM, `lifecycle`, `phase`, and `plugin goal` | Project, plugin, and `task` graph |
+| Typical build file | `build.xml` | `pom.xml` | `build.gradle` or `build.gradle.kts` |
+| How work is described | Explicitly scripting how each step runs | Declaring the project and configuring plugins bound to a lifecycle | Declaring/configuring tasks and plugins via DSL |
+| Java directory convention | Does not enforce a full Java project layout | Defaults to `src/main/java`, `src/test/java`, `target/` | Java plugin defaults to `src/main/java`, `src/test/java`, `build/` |
+| Typical packaging command | `ant jar` if a `jar` target exists | `mvn package` for a JAR-packaged project | `./gradlew build` or `assemble` when Java plugin is applied |
+| Library dependencies | Requires configuring classpath or integrating Ivy/other tools | Declares dependencies/scopes; Maven resolves transitive dependencies via repositories | Declares dependencies/configurations; Gradle resolves dependencies via repositories |
+| Extensibility | Writing targets/tasks or using extra Ant tasks | Configuring/writing plugins, profiles, executions | Plugins, custom tasks, convention plugins, multi-project setups |
+| Incremental builds & caching | File timestamp checks in some tasks; mostly manually organized | Plugins can skip redundant work; does not default to Gradle's caching model | Supports input/output tracking, up-to-date checks, and build cache when tasks/plugins are compatible |
 
-Các dòng trên mô tả **hành vi điển hình theo cấu hình/plugin**, không phải giới hạn tuyệt đối. Ant có thể quản lý phụ thuộc bằng Ivy; Maven có thể tùy biến mạnh bằng plugin; Gradle có thể chạy tác vụ rất đơn giản hoặc mô hình build phức tạp.
+The rows above describe **typical behavior given standard configurations/plugins**, not absolute limits. Ant can manage dependencies via Ivy; Maven can be heavily customized via plugins; Gradle can run very simple scripts or complex build models.
 
-## 3. Đọc đúng ngôn ngữ của từng công cụ
+## 3. Reading Each Tool's Language Properly
 
-### Ant: target là công thức thực hiện
+### Ant: Targets as Execution Recipes
 
-Một tệp Ant mô tả các target như `compile`, `test`, `jar`. Quan hệ `depends` xác định target nào cần hoàn tất trước. Bên trong target là các tác vụ như `mkdir`, `javac`, `copy`, `jar`, `junit` (nếu đã cấu hình hỗ trợ).
+An Ant file defines targets such as `compile`, `test`, and `jar`. The `depends` attribute specifies which targets must finish first. Inside each target are tasks such as `mkdir`, `javac`, `copy`, `jar`, and `junit` (if support is configured).
 
-Ví dụ, `jar` phụ thuộc `compile`: yêu cầu `ant jar` sẽ chạy `compile` trước rồi mới đóng gói. Ant **không tự suy ra** rằng mọi dự án Java phải có giai đoạn `test` hoặc `package`; tác giả tệp build xác định các target đó. Điều này hữu ích khi cần điều phối các bước tùy ý, nhưng tính nhất quán giữa các dự án tùy thuộc người thiết kế.
+For example, `jar` depends on `compile`: invoking `ant jar` runs `compile` first and then packages. Ant **does not automatically infer** that every Java project must have a `test` or `package` stage; the build file author defines those targets. This is useful when orchestrating arbitrary workflows, though consistency across projects depends on the designer.
 
-### Maven: phase mô tả mốc của vòng đời, plugin goal thực hiện công việc
+### Maven: Phases Describe Lifecycle Milestones, Plugin Goals Do the Work
 
-POM khai báo định danh artifact (`groupId`, `artifactId`, `version`), cách đóng gói (`packaging`), dependency và cấu hình plugin. Maven có các vòng đời chuẩn, trong đó vòng đời `default` chứa những phase như `validate`, `compile`, `test`, `package`, `verify`, `install`, `deploy`.
+The POM declares artifact identity (`groupId`, `artifactId`, `version`), packaging type (`packaging`), dependencies, and plugin configurations. Maven has standard lifecycles, where the `default` lifecycle contains phases like `validate`, `compile`, `test`, `package`, `verify`, `install`, and `deploy`.
 
-Khi chạy `mvn package`, Maven đi qua các phase cần thiết đến `package`; với packaging `jar`, các goal của plugin liên quan được gắn vào những phase phù hợp để biên dịch, kiểm thử và đóng gói. **Phase không tự biên dịch Java**; plugin goal thực hiện thao tác thật. Một phase không có goal được gắn vào có thể không làm gì.
+When running `mvn package`, Maven walks through the required phases up to `package`; with `jar` packaging, relevant plugin goals are bound to appropriate phases to compile, test, and package. **Phases do not compile Java by themselves**; plugin goals perform the real actions. A phase with no bound goals may do nothing.
 
-`mvn install` đưa artifact vào **kho Maven cục bộ** (`~/.m2/repository`); `mvn deploy` xuất bản tới kho từ xa khi đã cấu hình. “Deploy” ở đây không có nghĩa tự khởi chạy ứng dụng trên máy chủ.
+`mvn install` places the artifact into the **local Maven repository** (`~/.m2/repository`); `mvn deploy` publishes to a configured remote repository. "Deploy" here does not mean automatically starting the application on a server.
 
-### Gradle: plugin cung cấp mô hình và task, đồ thị quyết định trình tự
+### Gradle: Plugins Provide the Model and Tasks, the Graph Determines Order
 
-Tệp Gradle là DSL dựa trên Groovy hoặc Kotlin. Plugin `java` cung cấp các task như `compileJava`, `test`, `jar`, `assemble`, `check`, `build`. Trong mô hình Java thông thường, `build` nối các công việc đóng gói và kiểm tra theo quan hệ phụ thuộc; `assemble` hướng tới sản phẩm build, còn `check` hướng tới xác minh.
+A Gradle file is a Groovy- or Kotlin-based DSL. The `java` plugin supplies tasks such as `compileJava`, `test`, `jar`, `assemble`, `check`, and `build`. In the standard Java model, `build` wires packaging and verification tasks via dependency edges; `assemble` targets build outputs, while `check` targets verification.
 
-Gradle có **giai đoạn cấu hình** (xác định project, plugin, task và quan hệ) và **giai đoạn thực thi** (chạy các task được chọn). Vì vậy, không nên đặt thao tác có tác dụng phụ hoặc công việc tốn kém trực tiếp trong phần cấu hình chỉ vì muốn nó xảy ra khi chạy `build`; hãy đặt công việc đó trong task phù hợp.
+Gradle has a **configuration phase** (evaluating projects, plugins, tasks, and task relationships) and an **execution phase** (running selected tasks). Therefore, avoid placing side effects or expensive work directly in configuration blocks just to make them run during `build`; place that work inside an appropriate task instead.
 
-Với task hỗ trợ khai báo input/output đúng, Gradle có thể xác định task đã cập nhật và tận dụng build cache. Khả năng này **không bảo đảm Gradle luôn nhanh hơn Maven hoặc Ant**: hiệu quả còn phụ thuộc phiên bản, plugin, I/O, số module, cấu hình cache và máy chạy CI.
+When tasks properly declare inputs and outputs, Gradle can determine whether a task is up to date and leverage the build cache. This capability **does not guarantee Gradle is always faster than Maven or Ant**: real performance also depends on versions, plugins, I/O, module count, cache setup, and CI hardware.
 
-## 4. Thực hành: cùng một chương trình Java, ba cấu hình build
+## 4. Practice: Same Java Program, Three Build Configurations
 
-Đặt các ví dụ trong **ba thư mục dự án riêng**, mỗi thư mục có cùng tệp `src/main/java/demo/App.java`. Dùng JDK 17+, phiên bản Ant/Maven/Gradle tương thích; máy cần có công cụ tương ứng hoặc Gradle Wrapper. Các dự án dưới đây không có dependency ngoài và không có bài test, để chỉ quan sát đường đi biên dịch → JAR.
+Place the examples in **three separate project directories**, each containing the same `src/main/java/demo/App.java` file. Use JDK 17+ and compatible Ant/Maven/Gradle versions; your machine needs the respective tools or Gradle Wrapper. These projects have no external dependencies and no tests so we can observe only the compile → JAR path.
 
 ```java
 package demo;
@@ -63,7 +63,7 @@ public class App {
 }
 ```
 
-**Ant — `build.xml`:** tác giả viết rõ target và vị trí đầu ra.
+**Ant — `build.xml`:** the author explicitly writes targets and output paths.
 
 ```xml
 <project name="demo-ant" default="jar">
@@ -88,9 +88,9 @@ public class App {
 </project>
 ```
 
-Chạy `ant jar` rồi `java -cp dist/demo-ant.jar demo.App`. Nếu muốn xóa đầu ra cũ trước, chạy `ant clean jar`. Target `jar` không tự chạy kiểm thử vì ví dụ chưa khai báo target/test dependency.
+Run `ant jar`, then `java -cp dist/demo-ant.jar demo.App`. To clear previous outputs first, run `ant clean jar`. The `jar` target does not automatically run tests because the example declares no test target or dependencies.
 
-**Maven — `pom.xml`:** khai báo tọa độ, packaging mặc định JAR và cấu hình trình biên dịch; vòng đời chuẩn xử lý thứ tự.
+**Maven — `pom.xml`:** declares coordinates, default JAR packaging, and compiler configuration; the standard lifecycle handles ordering.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -119,9 +119,9 @@ Chạy `ant jar` rồi `java -cp dist/demo-ant.jar demo.App`. Nếu muốn xóa 
 </project>
 ```
 
-Chạy `mvn package` rồi `java -cp target/demo-maven-1.0.0.jar demo.App`. `target/` là thư mục đầu ra mặc định. Lần đầu Maven có thể cần tải plugin từ repository. Trong dự án thực, `package` còn đi qua phase kiểm thử; ví dụ này không có test.
+Run `mvn package`, then `java -cp target/demo-maven-1.0.0.jar demo.App`. `target/` is the default output directory. On the first run, Maven may need to download plugins from a repository. In a real project, `package` also runs through the test phase; this example has no tests.
 
-**Gradle — `build.gradle` (Groovy DSL):** áp dụng plugin Java để nhận các task chuẩn, rồi cấu hình toolchain và tên JAR.
+**Gradle — `build.gradle` (Groovy DSL):** applies the Java plugin to get standard tasks, then configures the toolchain and JAR name.
 
 ```groovy
 plugins {
@@ -142,46 +142,46 @@ tasks.named('jar') {
 }
 ```
 
-Chạy `./gradlew build` nếu dự án có Gradle Wrapper (hoặc `gradle build` khi đã cài Gradle), rồi `java -cp build/libs/demo-gradle-1.0.0.jar demo.App`. Trên Windows có thể chạy `gradlew.bat build` từ Command Prompt. `build/libs/` là vị trí JAR mặc định của plugin Java; cấu hình `toolchain` yêu cầu Gradle tìm được JDK 17 thích hợp.
+Run `./gradlew build` if the project has Gradle Wrapper (or `gradle build` when Gradle is installed), then `java -cp build/libs/demo-gradle-1.0.0.jar demo.App`. On Windows, you can run `gradlew.bat build` from Command Prompt. `build/libs/` is the Java plugin's default JAR location; the `toolchain` setting requires Gradle to locate an appropriate JDK 17.
 
-**Kết quả khi chạy `demo.App` của cả ba JAR:**
+**Output when running `demo.App` across all three JARs:**
 
 ```text
 Build tools: OK
 ```
 
-Lệnh `java -cp ... demo.App` cố ý chỉ rõ main class. Các cấu hình minh họa **chưa thêm thuộc tính `Main-Class` vào manifest**, nên đừng mặc định `java -jar ...` sẽ chạy được.
+The `java -cp ... demo.App` command intentionally specifies the main class. These sample configurations **have not added a `Main-Class` attribute to the manifest**, so do not assume `java -jar ...` will work.
 
-Điều đáng chú ý là cùng một mã Java không quyết định công cụ build: Ant mô tả cách tạo JAR, Maven dựa vào packaging/vòng đời/plugin, còn Gradle dựa vào plugin Java và đồ thị task. Đường dẫn và tên artifact khác nhau vì các quy ước/cấu hình build.
+Notice that the same Java source does not dictate the build tool: Ant describes how to build the JAR, Maven relies on packaging/lifecycle/plugins, and Gradle relies on the Java plugin and task graph. Output paths and artifact names differ due to each build's conventions and configuration.
 
-## 5. Quản lý phụ thuộc: khác biệt ảnh hưởng trực tiếp đến dự án thật
+## 5. Dependency Management: Differences That Directly Affect Real Projects
 
-Với thư viện bên ngoài, một dòng khai báo dependency trong Maven thường cung cấp tọa độ `groupId:artifactId:version` cùng scope như `compile`, `test`, `runtime`. Maven tìm artifact trong các repository đã cấu hình, dựng đồ thị phụ thuộc bắc cầu và áp dụng quy tắc hòa giải phiên bản. Với Gradle, dependency nằm trong cấu hình như `implementation`, `api`, `testImplementation` hoặc `runtimeOnly` (tùy plugin); Gradle cũng có repository, đồ thị phụ thuộc và quy tắc chọn phiên bản, nhưng **ngữ nghĩa configuration không đồng nhất với Maven scope**.
+For external libraries, a dependency entry in Maven typically provides `groupId:artifactId:version` coordinates along with a scope such as `compile`, `test`, or `runtime`. Maven locates the artifact in configured repositories, constructs the transitive dependency graph, and applies version mediation rules. In Gradle, dependencies belong to configurations such as `implementation`, `api`, `testImplementation`, or `runtimeOnly` (depending on the plugin); Gradle also has repositories, a dependency graph, and version resolution rules, though **configuration semantics are not identical to Maven scopes**.
 
-Ant lõi chủ yếu làm việc với classpath và các tệp JAR đã chỉ định; muốn tải, quản lý và giải quyết phụ thuộc bắc cầu một cách hệ thống, dự án thường tích hợp Apache Ivy hoặc công cụ bổ sung. Do đó, sự khác biệt không nằm ở chỗ “Ant không thể dùng thư viện”, mà ở **mức hỗ trợ quản lý dependency có sẵn trong mô hình build**.
+Core Ant primarily operates on classpaths and specified JAR files; to download, manage, and resolve transitive dependencies systematically, projects typically integrate Apache Ivy or additional tooling. Therefore, the difference is not that "Ant cannot use libraries," but rather the **level of built-in dependency management support in the build model**.
 
-Dù chọn Maven hay Gradle, cần phân biệt ba đối tượng:
+Whether choosing Maven or Gradle, distinguish three things:
 
-- **Dependency artifact:** thư viện mà một dự án cần để biên dịch/chạy/kiểm thử.
-- **Build output:** các tệp sinh ra trong `target/`, `build/` hoặc thư mục tự cấu hình; có thể xóa rồi xây dựng lại.
-- **Artifact repository:** kho lưu và phân phối artifact có định danh/phiên bản, như Maven Central hoặc kho nội bộ; khác với thư mục output và khác với build cache.
+- **Dependency artifact:** a library a project needs to compile, run, or test.
+- **Build output:** files generated in `target/`, `build/`, or a custom directory; can be deleted and rebuilt.
+- **Artifact repository:** a storage and distribution service for versioned/identified artifacts, such as Maven Central or an internal repository; distinct from output directories and distinct from a build cache.
 
-Để CI có kết quả dễ tái lập, hãy cố định phiên bản plugin/dependency cần thiết, dùng Maven Wrapper hoặc Gradle Wrapper khi phù hợp, thống nhất JDK/toolchain và cấu hình repository đáng tin cậy. Cache có thể giúp nhanh hơn nhưng không thay thế kiểm soát phiên bản.
+For reproducible CI results, pin required plugin/dependency versions, use Maven Wrapper or Gradle Wrapper where appropriate, standardize the JDK/toolchain, and configure reliable repositories. Caching speeds things up, but never replaces version control.
 
-## 6. Cách chọn và những nhầm lẫn thường gặp
+## 6. Choosing a Tool and Common Misconceptions
 
-**Nên nghĩ tới Ant** khi cần một chuỗi thao tác riêng, có nhiều bước sao chép, chuyển đổi tệp, tích hợp công cụ cũ hoặc duy trì hệ thống đã dùng Ant. Đổi lại, nhiều quy ước build và quan hệ kiểm thử/đóng gói phải được tác giả thiết lập tường minh.
+**Consider Ant** when you need a custom sequence of operations with heavy file copying, transformation, legacy tool integration, or maintaining an existing Ant-based system. In return, many build conventions and test/packaging relationships must be established explicitly by the author.
 
-**Nên nghĩ tới Maven** khi muốn dự án Java theo cấu trúc thống nhất, một vòng đời quen thuộc cho nhóm/CI, quản lý phụ thuộc tập trung trong POM và dễ tận dụng hệ plugin sẵn có. Maven cũng hỗ trợ dự án nhiều module qua reactor; không nên hiểu rằng Maven chỉ phù hợp dự án đơn.
+**Consider Maven** when you want a Java project with a uniform structure, a familiar lifecycle for teams/CI, centralized dependency management in the POM, and straightforward access to an existing plugin ecosystem. Maven also supports multi-module projects via its reactor; do not assume Maven is only for single-module projects.
 
-**Nên nghĩ tới Gradle** khi cần điều phối nhiều loại tác vụ, tùy biến sâu, cấu hình project lớn/nhiều module hoặc muốn sử dụng các tính năng build gia tăng và cache có điều kiện. Đổi lại, nhóm cần quản lý chất lượng build script, plugin và ranh giới cấu hình/thực thi để tránh logic khó theo dõi.
+**Consider Gradle** when you need to orchestrate diverse task types, deep customization, large/multi-module project setups, or conditional incremental builds and caching. In return, the team must govern build script quality, plugins, and the configuration/execution boundary to avoid hard-to-trace logic.
 
-Một số lỗi suy luận cần tránh:
+Common reasoning errors to avoid:
 
-1. **Nhầm target, phase và task:** `ant jar` gọi target do dự án định nghĩa; `mvn package` chạy đến phase chuẩn; `gradle build` chạy một task trong đồ thị. Không mặc định cả ba đều hiểu cùng một lệnh `build` hoặc `package`.
-2. **Tưởng Maven/Gradle tự thay JDK:** công cụ build vẫn cần trình biên dịch/toolchain phù hợp với phiên bản Java của mã nguồn.
-3. **Cho rằng XML là nguyên nhân chính của khác biệt:** Ant và Maven đều dùng XML nhưng khác nhau về *các bước do người viết điều phối* và *vòng đời theo mô hình dự án*. Gradle dùng DSL, song các task và plugin mới là phần quyết định behavior build.
-4. **Nhầm đóng gói với xuất bản hoặc triển khai:** tạo JAR, đưa artifact vào local/remote repository và chạy ứng dụng trên môi trường production là các công việc khác nhau.
-5. **Kết luận công cụ nào luôn nhanh, dễ hoặc linh hoạt hơn:** điều này phụ thuộc loại dự án, plugin, cấu hình, năng lực nhóm, chiến lược cache và yêu cầu tích hợp.
+1. **Confusing target, phase, and task:** `ant jar` runs a project-defined target; `mvn package` runs up to a standard phase; `gradle build` executes a task in the graph. Do not assume all three share the same meaning for `build` or `package`.
+2. **Assuming Maven/Gradle replaces the JDK:** build tools still require a compiler/toolchain matching the source code's Java version.
+3. **Thinking XML is the main difference:** Ant and Maven both use XML, yet differ between *author-orchestrated steps* and *model-driven lifecycles*. Gradle uses a DSL, yet tasks and plugins are what govern build behavior.
+4. **Confusing packaging with publishing or deployment:** building a JAR, pushing an artifact to a local/remote repository, and running an app in production are distinct operations.
+5. **Declaring one tool universally faster, easier, or more flexible:** that depends on project type, plugins, configuration, team expertise, caching strategy, and integration requirements.
 
-**Cách đọc một dự án lạ:** nếu thấy `build.xml`, hãy tìm target mặc định và `depends`; nếu thấy `pom.xml`, hãy đọc packaging, dependency, plugin và phase CI gọi; nếu thấy `build.gradle(.kts)`, hãy đọc plugin, task, dependency, quan hệ task và wrapper. Hãy chạy lệnh build chuẩn của chính repository đó và kiểm tra artifact/kiểm thử thực tế trước khi quyết định đổi công cụ.
+**How to read an unfamiliar project:** if you see `build.xml`, check the default target and `depends`; if you see `pom.xml`, read packaging, dependencies, plugins, and the phase CI invokes; if you see `build.gradle(.kts)`, read plugins, tasks, dependencies, task relationships, and the wrapper. Run the repository's standard build command and verify actual artifacts/tests before deciding to switch tools.

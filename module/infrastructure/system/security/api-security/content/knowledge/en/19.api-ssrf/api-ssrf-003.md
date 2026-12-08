@@ -1,24 +1,24 @@
-# Allowlist scheme, host, port và destination
+# Allowlisting Schemes, Hosts, Ports, and Destinations
 
-Server-side request forgery (SSRF) xảy ra khi API lấy URL hoặc thông tin đích từ dữ liệu do client kiểm soát rồi tự thực hiện kết nối mạng. Ví dụ thường gặp là API tải ảnh theo URL, nhập dữ liệu từ một địa chỉ web, tạo bản xem trước tài liệu, kiểm tra webhook hoặc gọi callback. Nếu server có thể truy cập mạng nội bộ, cloud metadata, control plane hoặc dịch vụ quản trị, kẻ tấn công có thể lợi dụng API làm cầu nối tới những đích mà họ không thể truy cập trực tiếp.
+Server-side request forgery (SSRF) occurs when an API takes a URL or destination information from client-controlled data and initiates a network connection itself. Common examples include APIs that fetch images by URL, import data from a web address, generate document previews, test webhooks, or invoke callbacks. If the server can access internal networks, cloud metadata, control planes, or administrative services, an attacker can leverage the API as a bridge to destinations they cannot reach directly.
 
-Một lớp phòng thủ quan trọng là allowlist destination: chỉ cho phép kết nối tới scheme, hostname, port và phạm vi đích đã được phê duyệt. Allowlist phải được áp dụng sau khi parse và chuẩn hóa URL, kiểm tra DNS/IP và kiểm soát redirect; đồng thời tầng mạng cần giới hạn egress để request không thể đi tới mạng nội bộ ngoài nhu cầu. Chỉ kiểm tra URL bằng regex hoặc chỉ chặn một vài IP riêng là chưa đủ.
+A critical defense layer is destination allowlisting: permitting connections only to approved schemes, hostnames, ports, and destination scopes. Allowlisting must be applied after parsing and normalizing the URL, checking DNS/IPs, and controlling redirects; simultaneously, the network layer must restrict egress so requests cannot reach internal networks unnecessarily. Validating URLs with regex or blocking only a few private IPs is not enough.
 
-## 1. Xác định bề mặt SSRF trong API
+## 1. Identifying the SSRF Surface in APIs
 
-SSRF có thể xuất hiện ở bất kỳ chức năng nào khiến backend chủ động kết nối tới địa chỉ do người gọi lựa chọn hoặc ảnh hưởng:
+SSRF can appear in any feature where the backend actively connects to an address chosen or influenced by the caller:
 
-- Tải ảnh/avatar, video, PDF hoặc tài liệu từ URL.
-- Tạo thumbnail, preview, screenshot hoặc trích xuất metadata từ trang web.
-- Import dữ liệu từ URL, RSS feed, CSV hoặc tài liệu từ xa.
-- Kiểm tra callback URL, webhook endpoint hoặc tích hợp đối tác.
-- Gửi request tới dịch vụ bên thứ ba theo tham số do client cung cấp.
-- Xử lý URL trong HTML, SVG, CSS, XML hoặc tài liệu có tham chiếu tài nguyên bên ngoài.
-- Gọi dịch vụ chuyển đổi, render, scan hoặc phân tích nội dung có khả năng tự tải URL lồng nhau.
+- Downloading images/avatars, videos, PDFs, or documents from a URL.
+- Generating thumbnails, previews, screenshots, or extracting metadata from web pages.
+- Importing data from URLs, RSS feeds, CSVs, or remote documents.
+- Testing callback URLs, webhook endpoints, or partner integrations.
+- Sending requests to third-party services based on client-supplied parameters.
+- Processing URLs inside HTML, SVG, CSS, XML, or documents with external resource references.
+- Calling conversion, rendering, scanning, or content-analysis services capable of fetching nested URLs.
 
-Một endpoint có thể không trả response của request outbound cho client mà vẫn có SSRF dạng blind. Kết quả có thể được quan sát qua thời gian phản hồi, log, DNS lookup, callback tới máy chủ của kẻ tấn công hoặc tác động lên dịch vụ nội bộ.
+An endpoint may not return the outbound request's response to the client and still suffer from blind SSRF. Outcomes can be observed through response timing, logs, DNS lookups, callbacks to an attacker-controlled server, or side effects on internal services.
 
-### Ví dụ luồng dễ bị tấn công
+### Example of a Vulnerable Flow
 
 ~~~http
 POST /api/image-preview
@@ -29,247 +29,247 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu server lấy trực tiếp giá trị imageUrl rồi gọi HTTP client, người dùng có thể thay bằng địa chỉ nội bộ hoặc metadata endpoint. Rủi ro không nằm ở việc client có đăng nhập hay không; nó nằm ở quyền truy cập mạng của backend và việc server có kiểm soát destination trước khi kết nối hay không.
+If the server takes imageUrl directly and invokes an HTTP client, a user can replace it with an internal address or metadata endpoint. The risk is not whether the client is authenticated; it lies in the backend's network access privileges and whether the server validates the destination before connecting.
 
-## 2. Allowlist phải bao phủ toàn bộ destination
+## 2. Allowlists Must Cover the Entire Destination
 
-Một URL không chỉ có hostname. Chính sách nên xem destination là tổ hợp các thành phần:
+A URL is more than just a hostname. Policy should treat a destination as a combination of components:
 
-| Thành phần | Cần kiểm soát | Ví dụ chính sách |
+| Component | What to Control | Policy Example |
 |---|---|---|
-| Scheme | Giao thức được phép | Chỉ cho phép https |
-| Host | Tên miền hoặc IP đích | Chỉ host chính xác đã đăng ký |
-| Port | Cổng TCP được phép | Chỉ 443 hoặc cổng riêng đã phê duyệt |
-| DNS/IP | Địa chỉ mà hostname phân giải tới | Chỉ địa chỉ global unicast được phép |
-| Redirect | Đích sau mỗi lần chuyển hướng | Tắt redirect tự động hoặc xác minh lại từng hop |
-| Path/method | Endpoint và hành động được phép | Chỉ POST tới callback path đã đăng ký |
-| Egress route | Đường mạng outbound | Chỉ đi qua egress proxy/firewall được quản lý |
+| Scheme | Permitted protocols | Allow https only |
+| Host | Target domain or IP | Only registered exact hosts |
+| Port | Permitted TCP ports | Only 443 or explicitly approved ports |
+| DNS/IP | Addresses the hostname resolves to | Only permitted global unicast addresses |
+| Redirect | Destination after each redirect | Disable auto-redirects or reverify every hop |
+| Path/method | Permitted endpoints and actions | Only POST to the registered callback path |
+| Egress route | Outbound network path | Route only through managed egress proxies/firewalls |
 
-Allowlist theo host là cần thiết nhưng có thể chưa đủ. Một host được phép có thể cung cấp open redirect, endpoint proxy hoặc nội dung khiến một dịch vụ khác tiếp tục tải URL ngoài dự kiến. Với tích hợp có rủi ro cao, giới hạn cả path, HTTP method và loại request.
+Host-based allowlisting is necessary but may be insufficient on its own. An allowed host might expose an open redirect, a proxy endpoint, or content that causes another service to fetch unintended URLs. For high-risk integrations, restrict path, HTTP method, and request type as well.
 
-Ưu tiên destination được đăng ký trước trong cấu hình server hoặc bản ghi tích hợp đã được xác minh. Nếu nghiệp vụ cho phép người dùng tự nhập URL, cần quy trình xác minh và kiểm soát chặt hơn; không coi URL do user cung cấp là đáng tin chỉ vì user đã đăng nhập.
+Prefer destinations pre-registered in server configuration or verified integration records. If business logic allows users to input URLs themselves, apply stricter verification and controls; never treat a user-supplied URL as trustworthy simply because the user is logged in.
 
-## 3. Chỉ cho phép scheme cần thiết
+## 3. Allow Only Necessary Schemes
 
-Scheme quyết định cách client xử lý destination và có thể mở rộng bề mặt truy cập ngoài HTTP.
+The scheme dictates how the client handles the destination and can expand the attack surface beyond HTTP.
 
-Với API fetch tài nguyên Internet thông thường, ưu tiên chỉ cho phép:
+For general internet-fetching APIs, prefer allowing only:
 
 ~~~text
 https
 ~~~
 
-Chỉ hỗ trợ http nếu có nhu cầu nghiệp vụ rõ ràng và đã đánh giá rủi ro downgrade, nghe lén hoặc sửa nội dung trên đường truyền. Không chấp nhận scheme không cần thiết như:
+Support http only if there is a clear business need and risks of downgrade, eavesdropping, or in-transit tampering have been evaluated. Reject unnecessary schemes such as:
 
-- file: có thể truy cập file cục bộ nếu client hỗ trợ.
-- ftp: mở thêm giao thức và hành vi xác thực/truyền dữ liệu.
-- gopher: từng được dùng để tạo request tới dịch vụ nội bộ theo cú pháp đặc thù.
-- jar:, data:, javascript: hoặc scheme riêng do thư viện hỗ trợ: có thể kích hoạt cơ chế xử lý không mong muốn.
-- Các scheme custom hoặc protocol handler được cài thêm trong runtime.
+- file: can access local files if supported by the client.
+- ftp: introduces additional protocols and authentication/transfer behaviors.
+- gopher: historically used to craft requests to internal services with custom syntax.
+- jar:, data:, javascript:, or library-supported special schemes: can trigger unexpected processing mechanisms.
+- Custom schemes or protocol handlers registered in the runtime.
 
-Không chỉ kiểm tra URL bắt đầu bằng chuỗi "https://". Hãy parse URL bằng thư viện URI/URL đáng tin cậy, lấy scheme đã parse, chuẩn hóa chữ hoa/thường theo quy tắc giao thức và so khớp với allowlist chính xác. Từ chối URL tương đối, URL thiếu scheme hoặc URI parser không xác định được host một cách rõ ràng.
+Do not check only that the URL starts with the string "https://". Parse the URL with a reliable URI/URL library, extract the parsed scheme, normalize casing per protocol rules, and match strictly against the allowlist. Reject relative URLs, URLs missing a scheme, or cases where the URI parser cannot unambiguously determine the host.
 
-Không tự thêm https vào URL thiếu scheme theo kiểu đoán. Việc tự sửa đầu vào có thể khiến các parser khác nhau hiểu destination khác nhau.
+Do not guess and prepend https to URLs missing a scheme. Silently mutating input can cause different parsers to interpret the destination differently.
 
-## 4. Chuẩn hóa và allowlist hostname
+## 4. Hostname Normalization and Allowlisting
 
-### 4.1. So khớp hostname chính xác
+### 4.1. Exact Hostname Matching
 
-Nếu chỉ cho phép dịch vụ ảnh tại images.example.test, allowlist nên chứa đúng hostname đó. Không dùng phép so khớp con chuỗi như:
+If only an image service at images.example.test is allowed, the allowlist should contain that exact hostname. Do not use substring matching such as:
 
 ~~~text
 host.contains("example.test")
 ~~~
 
-Cách này có thể chấp nhận attacker-example.test hoặc example.test.attacker.invalid.
+This could accept attacker-example.test or example.test.attacker.invalid.
 
-Nếu thực sự cần cho phép subdomain, so khớp theo ranh giới nhãn DNS:
+If subdomains truly must be allowed, match on DNS label boundaries:
 
 ~~~text
 host == "example.test"
 OR host.endsWith(".example.test")
 ~~~
 
-Quy tắc suffix chỉ đúng sau khi hostname được parse và canonicalize. Không áp dụng trực tiếp lên URL thô. Wildcard subdomain làm tăng rủi ro nếu người khác có thể tạo subdomain, chiếm subdomain bị bỏ quên hoặc điều khiển DNS. Ưu tiên host cụ thể cho từng đối tác.
+Suffix rules are valid only after the hostname is parsed and canonicalized. Never apply them directly to raw URLs. Wildcard subdomains increase risk if others can create subdomains, claim abandoned subdomains, or control DNS. Prefer specific hosts per partner.
 
-### 4.2. Chuẩn hóa hostname trước khi so khớp
+### 4.2. Normalize Hostnames Before Matching
 
-Tên miền có thể được viết với chữ hoa/thường, dấu chấm cuối, Unicode/IDN hoặc các biểu diễn khác nhau. Trước khi so sánh, cần:
+Domain names can be written with mixed case, trailing dots, Unicode/IDN, or varying representations. Before comparing:
 
-1. Parse URI bằng parser chuẩn; không tự tách host bằng phép cắt chuỗi.
-2. Lấy hostname đã parse, từ chối userinfo và authority mơ hồ.
-3. Chuẩn hóa hostname theo quy tắc DNS: chữ thường, xử lý trailing dot nhất quán.
-4. Với tên miền quốc tế hóa, chuyển sang ASCII A-label bằng IDNA với profile phù hợp và dùng cùng một cách chuẩn hóa ở lúc đăng ký lẫn lúc kiểm tra.
-5. So khớp với allowlist canonical đã lưu.
-6. Từ chối ký tự điều khiển, khoảng trắng bất thường, backslash hoặc dạng authority mà parser không xử lý rõ ràng.
+1. Parse the URI using a standard parser; never extract the host via string slicing.
+2. Extract the parsed hostname, rejecting userinfo and ambiguous authorities.
+3. Normalize the hostname per DNS rules: lowercase, consistent trailing-dot handling.
+4. For internationalized domain names, convert to ASCII A-labels using IDNA with an appropriate profile and apply the exact same normalization at both registration and validation time.
+5. Compare against the stored canonical allowlist.
+6. Reject control characters, unusual whitespace, backslashes, or authority forms that the parser does not handle cleanly.
 
-Không tự viết bộ parser URL bằng regex. Không dùng một parser để kiểm tra nhưng dùng parser khác để kết nối nếu hai parser có thể diễn giải URL khác nhau.
+Never write a custom URL parser with regex. Never use one parser to validate and a different parser to connect if the two can interpret a URL differently.
 
-### 4.3. Từ chối userinfo và URL mơ hồ
+### 4.3. Reject Userinfo and Ambiguous URLs
 
-URL có thể chứa thông tin user/password trước dấu @:
+URLs can contain username/password credentials before an @ sign:
 
 ~~~text
 https://trusted.example.test@attacker.invalid/path
 ~~~
 
-Hostname thực là attacker.invalid. Một phép kiểm tra chuỗi đơn giản có thể nhầm trusted.example.test là host. Từ chối URL có userinfo nếu nghiệp vụ không cần xác thực kiểu này.
+The real hostname is attacker.invalid. A naive string check might mistake trusted.example.test for the host. Reject URLs containing userinfo if business logic does not require this authentication style.
 
-Cũng cần từ chối hoặc xử lý rõ các trường hợp:
+Also reject or explicitly handle:
 
-- Nhiều dấu @ hoặc authority bất thường.
-- Hostname có percent-encoding hoặc ký tự phân cách không chuẩn.
-- Backslash được parser này coi như dấu slash nhưng parser khác coi là ký tự host.
-- IPv4 viết ở dạng số nguyên, octal, hexadecimal hoặc dạng rút gọn không chuẩn.
-- IPv6 literal có zone identifier như %eth0 nếu không có nhu cầu rõ ràng.
-- Fragment không cần thiết; fragment thường không gửi lên server nhưng có thể tạo khác biệt trong xử lý ở client.
+- Multiple @ signs or abnormal authorities.
+- Hostnames with percent-encoding or non-standard delimiters.
+- Backslashes treated as slashes by one parser but as host characters by another.
+- IPv4 written as integers, octal, hexadecimal, or non-standard shorthand.
+- IPv6 literals with zone identifiers such as %eth0 unless clearly needed.
+- Unnecessary fragments; fragments are normally not sent to servers but can cause client-side processing differences.
 
-Đừng cố sửa các URL mơ hồ thành URL "có vẻ hợp lệ". Từ chối chúng giúp tránh parser differential và bypass allowlist.
+Do not attempt to repair ambiguous URLs into "valid-looking" URLs. Rejecting them prevents parser differentials and allowlist bypasses.
 
-### 4.4. Cẩn thận với wildcard và domain do khách hàng quản lý
+### 4.4. Be Careful with Wildcards and Customer-Managed Domains
 
-Nếu allowlist là *.customer.example, cần biết ai có quyền tạo và xóa subdomain. Một subdomain đã bị bỏ quên, CNAME tới dịch vụ bên thứ ba hoặc domain có thể được đăng ký lại có thể bị chiếm. Không cấp quyền outbound rộng cho toàn bộ domain chỉ vì domain gốc thuộc đối tác.
+If the allowlist is *.customer.example, know who has permission to create and delete subdomains. Abandoned subdomains, CNAMEs pointing to third-party services, or re-registrable domains can be taken over. Do not grant broad outbound access to an entire domain solely because the root domain belongs to a partner.
 
-Với webhook, nên lưu URL endpoint sau quy trình đăng ký, xác minh quyền kiểm soát domain và phê duyệt tích hợp. Khi domain hoặc endpoint thay đổi, cần xác minh lại và ghi audit.
+For webhooks, store endpoint URLs after a registration process involving domain control verification and integration approval. When a domain or endpoint changes, revalidate and record an audit event.
 
-## 5. Giới hạn port
+## 5. Port Restrictions
 
-Port quyết định dịch vụ nào trên host sẽ nhận request. Chỉ allowlist hostname nhưng cho phép mọi port có thể biến API thành công cụ quét hoặc truy cập dịch vụ quản trị.
+The port determines which service on the host receives the request. Allowlisting a hostname while permitting all ports can turn the API into a scanning tool or grant access to administrative services.
 
-Ví dụ, với HTTPS Internet thông thường:
+For example, for standard internet HTTPS:
 
 ~~~text
 443
 ~~~
 
-Chính sách có thể từ chối mọi port khác, kể cả khi hostname hợp lệ. Nếu đối tác yêu cầu port riêng, thêm port cụ thể vào cấu hình tích hợp và chỉ áp dụng cho đúng host đó.
+Policy can reject all other ports, even when the hostname is valid. If a partner requires a custom port, record that specific port in the integration configuration and apply it only to that host.
 
-Quy tắc cần làm rõ:
+Rules to clarify:
 
-- Port mặc định của scheme được xử lý nhất quán; với HTTPS thường là 443.
-- Nếu URL ghi port tường minh, so khớp với port allowlist.
-- Từ chối port 0, port ngoài phạm vi hợp lệ và các port không được phê duyệt.
-- Không cho client tùy ý chọn port theo request.
-- Không dùng một allowlist port toàn cục rộng cho mọi hostname nếu mỗi đối tác có yêu cầu khác nhau.
+- Handle default scheme ports consistently; for HTTPS, typically 443.
+- If the URL specifies an explicit port, match it against the port allowlist.
+- Reject port 0, out-of-range ports, and unapproved ports.
+- Do not let clients choose ports dynamically per request.
+- Do not use one broad global port allowlist for all hostnames if partners have distinct requirements.
 
-Không nên giả định chỉ port thấp hoặc port cao là nguy hiểm. Dịch vụ nội bộ có thể chạy ở bất kỳ port nào; chính sách nên là allowlist port cần thiết, không phải danh sách deny vài port phổ biến.
+Do not assume only low ports or high ports are dangerous. Internal services can run on any port; policy should be an allowlist of required ports, not a denylist of a few well-known ports.
 
-## 6. Kiểm tra DNS và địa chỉ IP đích
+## 6. Validating DNS and Destination IP Addresses
 
-Allowlist hostname không đảm bảo hostname luôn trỏ tới địa chỉ an toàn. DNS có thể trả về IP nội bộ, thay đổi giữa các lần lookup hoặc bị kiểm soát bởi bên thứ ba.
+Hostname allowlisting does not guarantee the hostname always points to a safe address. DNS can return internal IPs, change between lookups, or be controlled by a third party.
 
-### 6.1. Chặn địa chỉ không được phép
+### 6.1. Block Disallowed Addresses
 
-Sau khi chuẩn hóa hostname và xác nhận host nằm trong allowlist, phân giải tất cả bản ghi A và AAAA cần dùng. Từ chối destination nếu bất kỳ địa chỉ đích nào thuộc vùng không được phép theo chính sách.
+After normalizing the hostname and confirming the host is on the allowlist, resolve all needed A and AAAA records. Reject the destination if any target address falls into a disallowed range under policy.
 
-Các nhóm cần chặn đối với fetch Internet thông thường gồm:
+Categories to block for general internet fetches include:
 
-- IPv4 private (RFC 1918).
-- Loopback, link-local, unspecified và multicast.
-- Shared address space và các dải special-purpose không định tuyến công khai.
-- IPv6 loopback, link-local, unique-local và multicast.
-- IPv4-mapped IPv6 có thể biểu diễn địa chỉ IPv4 bị cấm.
-- Địa chỉ metadata của cloud và các địa chỉ quản trị/hạ tầng đặc biệt.
-- Các IP nội bộ, VPN, service network hoặc dải egress không được phê duyệt của tổ chức.
+- Private IPv4 (RFC 1918).
+- Loopback, link-local, unspecified, and multicast.
+- Shared address space and non-publicly-routable special-purpose ranges.
+- IPv6 loopback, link-local, unique-local, and multicast.
+- IPv4-mapped IPv6 capable of representing forbidden IPv4 addresses.
+- Cloud metadata addresses and special infrastructure/management addresses.
+- Internal organizational IPs, VPNs, service networks, or unapproved egress ranges.
 
-Nên dùng thư viện/nguồn phân loại IP được duy trì theo IANA special-purpose registries và chính sách mạng của tổ chức. Không chỉ kiểm tra ba dải RFC 1918 rồi coi mọi IP còn lại là an toàn. Phải kiểm tra cả IPv4 lẫn IPv6; không bỏ qua AAAA chỉ vì môi trường thường dùng IPv4.
+Use a library/classification source maintained against IANA special-purpose registries and organizational network policies. Do not check only the three RFC 1918 ranges and assume all other IPs are safe. Validate both IPv4 and IPv6; never skip AAAA solely because the environment typically uses IPv4.
 
-Với use case chỉ cần truy cập một tập destination cố định, cách an toàn hơn là allowlist chính xác các IP/host được phê duyệt và kiểm soát egress. Không cho phép IP literal tùy ý trừ khi địa chỉ đó được đăng ký rõ ràng.
+For use cases needing only a fixed set of destinations, it is safer to allowlist exact approved IPs/hosts and control egress. Do not allow arbitrary IP literals unless explicitly registered.
 
-### 6.2. Kiểm tra toàn bộ kết quả DNS
+### 6.2. Check All DNS Results
 
-Nếu một hostname trả về nhiều A/AAAA records, phải đánh giá toàn bộ địa chỉ có thể được client chọn. Không chỉ kiểm tra địa chỉ đầu tiên rồi để HTTP client tự chọn một địa chỉ khác.
+If a hostname returns multiple A/AAAA records, evaluate every address the client might select. Do not inspect only the first address and let the HTTP client pick another.
 
-CNAME chain cũng cần được xem xét. Host được allowlist có thể là alias trỏ tới một hostname khác; cuối cùng cần đánh giá IP mà kết nối sẽ sử dụng. Giới hạn số bước CNAME và xử lý lỗi/loop DNS theo cách fail closed.
+CNAME chains must also be considered. An allowlisted host may be an alias pointing to another hostname; ultimately, evaluate the IP that the connection will use. Limit CNAME depth and handle DNS errors/loops in a fail-closed manner.
 
-Nếu bất kỳ địa chỉ có thể được sử dụng nào không đạt policy, từ chối request hoặc chỉ kết nối tới tập địa chỉ đã xác minh theo một cơ chế pinning an toàn. Không để client âm thầm chọn một địa chỉ khác ngoài tập đã kiểm tra.
+If any usable address fails policy, reject the request or connect only to the verified address set via a safe pinning mechanism. Never let the client silently choose an address outside the validated set.
 
-### 6.3. Chống DNS rebinding và TOCTOU
+### 6.3. Prevent DNS Rebinding and TOCTOU
 
-DNS rebinding xảy ra khi hostname ban đầu phân giải tới IP công khai để vượt qua kiểm tra, rồi trả về IP nội bộ ở lần phân giải tiếp theo khi HTTP client thực sự kết nối. Đây là vấn đề time-of-check/time-of-use (TOCTOU).
+DNS rebinding occurs when a hostname initially resolves to a public IP to pass validation, then returns an internal IP on the subsequent resolution when the HTTP client actually connects. This is a time-of-check/time-of-use (TOCTOU) issue.
 
-Luồng không an toàn:
+Unsafe flow:
 
-1. Ứng dụng resolve hostname.
-2. Kiểm tra IP trả về là public.
-3. Ứng dụng gọi HTTP client bằng hostname.
-4. HTTP client tự resolve lại và kết nối tới IP nội bộ.
+1. Application resolves hostname.
+2. Checks that the returned IP is public.
+3. Application invokes HTTP client using the hostname.
+4. HTTP client re-resolves and connects to an internal IP.
 
-Để giảm rủi ro:
+To mitigate risk:
 
-- Dùng resolver/HTTP transport có khả năng kết nối tới chính IP đã xác minh, trong khi vẫn giữ hostname gốc cho TLS SNI, certificate verification và HTTP Host.
-- Hoặc chuyển outbound qua egress proxy kiểm tra DNS và IP ngay tại thời điểm mở kết nối.
-- Không để HTTP client resolve lại hostname theo một đường không được kiểm soát sau khi ứng dụng đã kiểm tra.
-- Kiểm tra lại địa chỉ khi tạo kết nối mới; không cho connection pool tái sử dụng một kết nối đã vượt khỏi chính sách hoặc đổi đích không rõ ràng.
-- Dùng DNS resolver tin cậy và giới hạn cache theo chính sách; cache dài không thay thế kiểm tra tại connect time.
+- Use a resolver/HTTP transport capable of connecting to the exact verified IP while retaining the original hostname for TLS SNI, certificate verification, and HTTP Host.
+- Or route outbound traffic through an egress proxy that performs DNS and IP validation right when opening the connection.
+- Do not let the HTTP client re-resolve the hostname through an uncontrolled path after the application has validated it.
+- Revalidate addresses when creating new connections; never let a connection pool reuse a connection that fell out of policy or ambiguously changed targets.
+- Use a trusted DNS resolver and bound caching by policy; long caching does not replace connect-time validation.
 
-Việc pin IP phải giữ nguyên kiểm tra TLS với hostname được yêu cầu. Không tắt hostname verification hoặc bỏ xác minh certificate để "làm cho IP pinning hoạt động".
+IP pinning must preserve TLS validation against the requested hostname. Never disable hostname verification or skip certificate checks to "make IP pinning work".
 
-## 7. Xử lý redirect an toàn
+## 7. Safe Redirect Handling
 
-Một URL ban đầu được allowlist có thể trả về redirect tới destination khác:
+An initially allowlisted URL can return a redirect to a different destination:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: http://169.254.169.254/
 ~~~
 
-Nếu HTTP client tự động follow redirect, kiểm tra ban đầu không còn bảo vệ request tiếp theo.
+If the HTTP client follows redirects automatically, initial checks no longer protect subsequent requests.
 
-Có hai lựa chọn:
+Two options exist:
 
-1. **Tắt redirect tự động:** phù hợp nhất khi nghiệp vụ không cần redirect.
-2. **Cho phép redirect có kiểm soát:** đọc Location, parse lại URL, kiểm tra scheme/host/port/DNS/IP và policy path/method cho từng hop trước khi kết nối tiếp.
+1. **Disable automatic redirects:** best suited when business logic does not need redirects.
+2. **Allow controlled redirects:** read Location, re-parse the URL, validate scheme/host/port/DNS/IP, and check path/method policies for every hop before connecting further.
 
-Nếu cho phép redirect:
+If allowing redirects:
 
-- Đặt số hop tối đa nhỏ.
-- Không cho phép downgrade từ HTTPS xuống HTTP.
-- Không giữ Authorization, Cookie, Proxy-Authorization hoặc credential của request trước khi chuyển sang host khác.
-- Không chuyển tiếp body nhạy cảm sang destination mới.
-- Kiểm tra relative redirect bằng cách resolve với base URI rồi áp dụng đầy đủ allowlist.
-- Chặn vòng lặp và redirect tới scheme không được phép.
-- Áp dụng DNS/IP validation và kết nối pinning ở từng hop.
+- Enforce a small maximum hop count.
+- Disallow downgrading from HTTPS to HTTP.
+- Do not retain Authorization, Cookie, Proxy-Authorization, or credentials from the previous request when moving to a different host.
+- Do not forward sensitive request bodies to a new destination.
+- Resolve relative redirects against the base URI and apply the full allowlist.
+- Block loops and redirects to disallowed schemes.
+- Apply DNS/IP validation and connection pinning on every hop.
 
-Không coi redirect giữa hai hostname cùng domain là an toàn nếu subdomain có thể do bên khác kiểm soát.
+Do not assume redirects between two hostnames in the same domain are safe if subdomains may be controlled by another party.
 
-## 8. Kiểm soát egress ở tầng mạng
+## 8. Egress Controls at the Network Layer
 
-Application allowlist giúp xác định request nghiệp vụ được phép, còn network egress policy giới hạn nơi workload có thể kết nối. Hai lớp cần phối hợp.
+Application allowlists define which business requests are permitted, while network egress policies constrain where workloads can connect. Both layers must work together.
 
-- Chạy service fetcher trong network segment riêng, không có quyền truy cập trực tiếp database hoặc management plane nếu không cần.
-- Chặn outbound tới private, loopback, link-local, metadata, control-plane và service network.
-- Chỉ mở egress tới proxy hoặc destination cần thiết.
-- Egress proxy nên kiểm tra host, port, DNS resolution và IP ngay trước khi kết nối.
-- Không cho request do client điều khiển tự chọn proxy qua query/header.
-- Kiểm soát biến môi trường HTTP_PROXY, HTTPS_PROXY, ALL_PROXY và NO_PROXY; không để input bên ngoài thay đổi routing.
-- Chặn UDP hoặc giao thức khác nếu fetcher chỉ cần HTTPS/TCP.
-- Tách workload xử lý URL khỏi workload chứa credential hoặc quyền truy cập nhạy cảm.
+- Run fetcher services in a dedicated network segment with no direct access to databases or management planes unless needed.
+- Block outbound traffic to private, loopback, link-local, metadata, control-plane, and service networks.
+- Open egress only to required proxies or destinations.
+- Egress proxies should inspect host, port, DNS resolution, and IP immediately before connecting.
+- Do not let client-controlled requests pick proxies via queries/headers.
+- Control HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, and NO_PROXY environment variables; do not allow external input to alter routing.
+- Block UDP or other protocols if the fetcher only needs HTTPS/TCP.
+- Separate workloads processing URLs from workloads holding sensitive credentials or privileged access.
 
-Network policy có thể chặn một lớp SSRF ngay cả khi một endpoint quên kiểm tra URL. Tuy nhiên, egress proxy cũng cần cấu hình đúng; nếu proxy cho phép CONNECT tới mọi host/port thì nó có thể trở thành đường vòng.
+Network policies can block an entire class of SSRF even if an endpoint forgets to validate a URL. However, the egress proxy itself must also be properly configured; if it permits CONNECT to any host/port, it can become a bypass path.
 
-## 9. Giới hạn request và dữ liệu trả về
+## 9. Request and Response Limits
 
-Destination hợp lệ không có nghĩa response của nó an toàn hoặc rẻ để xử lý. Một host allowlist có thể trả file rất lớn, response chậm, redirect chain dài hoặc nội dung khiến parser tiêu hao CPU.
+A valid destination does not mean its response is safe or cheap to process. An allowlisted host can return huge files, slow responses, long redirect chains, or CPU-intensive parser payloads.
 
-Với mọi outbound fetch, giới hạn:
+For every outbound fetch, enforce limits on:
 
-- Connect timeout, TLS handshake timeout và tổng request deadline.
-- Read timeout và thời gian không có dữ liệu.
-- Tổng response bytes, kể cả sau giải nén.
-- Số redirect và số lần retry.
-- Content-Type và định dạng thực tế cần xử lý.
-- Số lượng phần tử, độ sâu parser và thời gian parse.
-- HTTP method và header được phép.
-- Số request đồng thời theo user, tenant và global capacity.
+- Connect timeout, TLS handshake timeout, and overall request deadline.
+- Read timeout and idle time with no data.
+- Total response bytes, including after decompression.
+- Redirect count and retry count.
+- Accepted Content-Type and actual file format to process.
+- Element count, parser depth, and parsing time.
+- Permitted HTTP methods and headers.
+- Concurrent requests per user, tenant, and global capacity.
 
-Không chuyển tiếp toàn bộ header của request inbound. Đặc biệt không gửi Authorization, Cookie, session ID, API key hoặc internal service token tới destination do người dùng chọn. Nếu cần xác thực với đối tác, dùng credential được gắn với đúng integration record và audience/host đã đăng ký.
+Do not forward all inbound request headers. In particular, never send Authorization, Cookie, session IDs, API keys, or internal service tokens to a user-selected destination. When authenticating to partners, use credentials bound to the specific integration record and registered audience/host.
 
-Không trả nguyên response body từ destination về client nếu body có thể chứa dữ liệu nội bộ, header nhạy cảm hoặc thông tin kỹ thuật. Chỉ trích xuất dữ liệu cần thiết, validate schema và áp dụng output filtering.
+Do not return raw response bodies from destinations to clients if bodies may include internal data, sensitive headers, or technical details. Extract only needed fields, validate schemas, and apply output filtering.
 
-## 10. Thiết kế destination registry thay vì nhận URL tự do
+## 10. Designing a Destination Registry Instead of Accepting Free-Form URLs
 
-Với tích hợp lâu dài, nên lưu destination được phê duyệt trong registry phía server:
+For long-term integrations, store approved destinations in a server-side registry:
 
 ~~~json
 {
@@ -283,7 +283,7 @@ Với tích hợp lâu dài, nên lưu destination được phê duyệt trong r
 }
 ~~~
 
-Client chỉ gửi integration ID và tài nguyên cần lấy:
+Clients send only the integration ID and the resource to fetch:
 
 ~~~http
 POST /api/integrations/partner-image-service/fetch
@@ -295,25 +295,25 @@ Content-Type: application/json
 }
 ~~~
 
-Server tra cứu cấu hình tin cậy, kiểm tra principal có quyền sử dụng integration, ghép path an toàn và thực hiện request. Không nhận một URL tùy ý rồi cố xác minh trong từng request nếu nghiệp vụ có thể dùng destination registry.
+The server looks up the trusted configuration, checks that the principal is authorized to use the integration, builds the path safely, and executes the request. Avoid accepting arbitrary URLs and attempting per-request validation when business logic can use a destination registry.
 
-Nếu bắt buộc nhận URL đầy đủ, kiểm tra URL với policy của đúng integration/tenant. Không cho một tenant sửa allowlist dùng chung hoặc đăng ký host có thể truy cập nội bộ. Việc thêm destination cần xác minh quyền kiểm soát domain, owner, mục đích, port, path và thời hạn phê duyệt.
+If full URLs must be accepted, validate them against the specific integration/tenant policy. Do not let one tenant modify a shared allowlist or register hosts capable of reaching internal targets. Adding destinations must verify domain control, owner, purpose, port, path, and approval expiration.
 
-### 10.1. Xây dựng URL từ path đã kiểm tra
+### 10.1. Constructing URLs from Validated Paths
 
-Không nối chuỗi tùy tiện:
+Avoid arbitrary string concatenation:
 
 ~~~java
 String target = baseUrl + request.path();
 ~~~
 
-Nếu path chứa //attacker.invalid, encoded separator hoặc path traversal, kết quả có thể khác dự kiến. Dùng URI builder, kiểm tra path segment, từ chối absolute URI trong trường path và xác minh kết quả cuối cùng vẫn nằm trong origin đã đăng ký.
+If the path contains //attacker.invalid, encoded separators, or path traversal, the outcome can differ from expectations. Use a URI builder, validate path segments, reject absolute URIs inside the path field, and confirm the final result stays within the registered origin.
 
-Nếu destination yêu cầu query parameter, allowlist tên parameter và kiểm tra giá trị; không cho client ghi đè host, port hoặc scheme qua một cấu trúc URL lồng nhau.
+If the destination requires query parameters, allowlist parameter names and validate values; do not let clients override host, port, or scheme through nested URL structures.
 
-## 11. Ví dụ thiết kế trong Java/Spring
+## 11. Design Example in Java/Spring
 
-Đoạn dưới minh họa cách tạo HTTP client không tự động follow redirect và có timeout:
+The snippet below illustrates creating an HTTP client that does not automatically follow redirects and enforces a timeout:
 
 ~~~java
 HttpClient httpClient = HttpClient.newBuilder()
@@ -322,9 +322,9 @@ HttpClient httpClient = HttpClient.newBuilder()
         .build();
 ~~~
 
-Cấu hình này chỉ xử lý redirect và connect timeout. Nó **không tự tạo SSRF protection**: ứng dụng vẫn phải parse URL, xác minh scheme/host/port, kiểm tra DNS/IP và bảo đảm transport kết nối tới địa chỉ đã được xác minh.
+This configuration handles only redirects and connect timeout. It **does not provide SSRF protection on its own**: the application still must parse the URL, verify scheme/host/port, validate DNS/IPs, and ensure the transport connects to the validated address.
 
-Có thể tách policy thành các thành phần rõ ràng:
+Policy can be separated into distinct components:
 
 ~~~java
 public interface DestinationPolicy {
@@ -338,9 +338,9 @@ public interface SafeOutboundClient {
 }
 ~~~
 
-ValidatedDestination nên là kiểu dữ liệu chỉ được tạo bởi policy sau khi kiểm tra thành công. Không cung cấp constructor công khai cho controller hoặc deserialize nó trực tiếp từ JSON. HTTP client chỉ nhận đối tượng đã xác minh, không nhận chuỗi URL tùy ý.
+ValidatedDestination should be a type constructible only by the policy after successful validation. Do not expose public constructors to controllers or deserialize it directly from JSON. The HTTP client should accept only the verified object, never arbitrary URL strings.
 
-Một luồng xử lý tổng quát:
+A general processing flow:
 
 ~~~java
 public PreviewResponse createPreview(
@@ -365,81 +365,81 @@ public PreviewResponse createPreview(
 }
 ~~~
 
-Các thành phần phải bảo đảm:
+The components must ensure:
 
-- requireUsableIntegration kiểm tra quyền chức năng, tenant và trạng thái tích hợp.
-- buildFromApprovedBaseAndPath không cho path thay đổi authority.
-- DestinationPolicy chuẩn hóa và kiểm tra toàn bộ destination, DNS/IP và port.
-- SafeOutboundClient dùng IP đã xác minh hoặc egress proxy có policy, giữ TLS hostname verification và không follow redirect tự động.
-- parseWithLimits giới hạn response bytes, content type, parser depth và thời gian xử lý.
+- requireUsableIntegration checks feature permission, tenant, and integration status.
+- buildFromApprovedBaseAndPath prevents the path from changing the authority.
+- DestinationPolicy normalizes and validates the entire destination, DNS/IP, and port.
+- SafeOutboundClient uses the verified IP or a policy-enforcing egress proxy, preserves TLS hostname verification, and does not follow redirects automatically.
+- parseWithLimits caps response bytes, content type, parser depth, and processing time.
 
-Đây là cấu trúc minh họa, không phải implementation hoàn chỉnh có thể copy nguyên xi. Các chi tiết DNS pinning, IP range classification và connection pooling phụ thuộc HTTP transport và hạ tầng; nên dùng thư viện được duy trì hoặc egress proxy chuyên dụng thay vì tự viết socket resolver.
+This is an illustrative structure, not a production-ready implementation to copy verbatim. Details of DNS pinning, IP range classification, and connection pooling depend on the HTTP transport and infrastructure; use maintained libraries or a dedicated egress proxy rather than writing custom socket resolvers.
 
-## 12. Logging, audit và xử lý lỗi
+## 12. Logging, Auditing, and Error Handling
 
-Ghi lại đủ thông tin để điều tra nhưng không làm lộ credential hoặc dữ liệu nhạy cảm:
+Record enough information for investigation without exposing credentials or sensitive data:
 
-- Principal/client/tenant ID đã xác minh.
-- Integration ID và destination policy ID.
-- Scheme, hostname canonical, port và kết quả allowlist.
-- IP đã xác minh ở mức phù hợp với chính sách log.
-- Redirect bị chặn, DNS result bị từ chối và lý do policy.
-- Request ID, thời gian kết nối, bytes nhận, timeout và status outbound.
-- Người tạo/sửa destination registry, thời điểm, lý do và phê duyệt.
+- Verified principal/client/tenant ID.
+- Integration ID and destination policy ID.
+- Scheme, canonical hostname, port, and allowlist outcome.
+- Verified IP at a granularity appropriate for logging policies.
+- Blocked redirects, rejected DNS results, and policy reasons.
+- Request ID, connection duration, bytes received, timeouts, and outbound status.
+- Who created/modified the destination registry, when, why, and approvals.
 
-Không log raw Authorization, cookie, API key, URL chứa userinfo, query token hoặc signed URL. Query string có thể chứa thông tin cá nhân hoặc secret; cần redact trước khi log.
+Do not log raw Authorization headers, cookies, API keys, URLs containing userinfo, query tokens, or signed URLs. Query strings can contain personal data or secrets; redact them before logging.
 
-Response cho client nên tổng quát, ví dụ 400 cho URL không hợp lệ hoặc 403 khi integration không được phép. Không trả IP nội bộ, DNS record, tên service, network topology, stack trace hoặc chi tiết rule firewall. Lỗi DNS/connection timeout có thể được ghi nhận nội bộ với request ID để điều tra.
+Client responses should be generic, such as 400 for invalid URLs or 403 when an integration is unauthorized. Never return internal IPs, DNS records, service names, network topology, stack traces, or firewall rule details. DNS/connection timeout errors can be recorded internally alongside the request ID for investigation.
 
-## 13. Kiểm thử allowlist và SSRF
+## 13. Testing Allowlists and SSRF
 
-Kiểm thử phải xác minh destination thực tế mà server kết nối tới, không chỉ kiểm tra kết quả validator. Dùng DNS/test server và mạng giả lập trong môi trường kiểm thử được kiểm soát.
+Testing must verify the actual destination the server connects to, not only the validator's return value. Use mock DNS/test servers and simulated networks in a controlled test environment.
 
-| Nhóm | Đầu vào/tình huống | Kết quả mong đợi |
+| Category | Input/Scenario | Expected Result |
 |---|---|---|
-| Scheme | https được allowlist | Được tiếp tục nếu các kiểm tra khác đạt |
-| Scheme không hỗ trợ | file, ftp, gopher, data hoặc scheme custom | Bị từ chối trước khi kết nối |
-| Host chính xác | Host đã đăng ký | Chỉ được phép trong policy tương ứng |
-| Host suffix giả | trusted.example.attacker.invalid | Bị từ chối |
-| Userinfo | trusted.example@attacker.invalid | Bị từ chối hoặc parse thành host thật rồi từ chối |
-| Host Unicode/IDN | Dạng Unicode và A-label tương ứng | Chuẩn hóa nhất quán, chỉ khớp entry đã đăng ký |
-| Host trailing dot/case | EXAMPLE.TEST. | Canonicalize theo một quy tắc và so khớp chính xác |
-| Authority mơ hồ | Backslash, percent-encoding hoặc nhiều dấu @ | Bị từ chối |
-| IP literal | Private/loopback/link-local IPv4 hoặc IPv6 | Bị từ chối |
-| IPv4 dạng thay thế | Integer, octal, hexadecimal hoặc dạng rút gọn | Bị từ chối hoặc chuẩn hóa rồi áp IP policy |
-| Port | Port 443 đã duyệt | Được phép nếu host cũng hợp lệ |
-| Port không duyệt | Port 22, 2375, 8080 hoặc port khác không được đăng ký | Bị từ chối |
-| DNS A/AAAA | Host resolve tới public IP | Chỉ kết nối tới IP đã xác minh |
-| Mixed DNS answer | Một public IP và một private IP | Fail closed hoặc chỉ dùng tập IP được pin theo policy |
-| CNAME | Alias kết thúc ở IP nội bộ | Bị từ chối |
-| DNS rebinding | IP thay đổi giữa validation và connect | Transport/proxy ngăn kết nối tới IP chưa xác minh |
-| Redirect | Host allowlist redirect sang host khác | Redirect bị tắt hoặc destination mới được kiểm tra đầy đủ |
-| Redirect downgrade | HTTPS redirect sang HTTP | Bị từ chối |
-| Proxy | Client gửi header/URL yêu cầu proxy khác | Không thay đổi egress route |
-| Response size | Destination trả body quá lớn hoặc gzip bomb | Bị dừng theo giới hạn |
-| Timeout | Destination kết nối/chờ response quá lâu | Request bị timeout, giải phóng tài nguyên |
-| Credential forwarding | Destination do client chọn | Không nhận Authorization/cookie/internal token của inbound request |
-| Path manipulation | Path chứa absolute URL, encoded slash hoặc traversal | Không thể đổi authority hoặc thoát path allowlist |
+| Scheme | Allowlisted https | Proceeds if other checks pass |
+| Unsupported scheme | file, ftp, gopher, data, or custom scheme | Rejected before connecting |
+| Exact host | Registered host | Allowed only under its corresponding policy |
+| Spoofed suffix host | trusted.example.attacker.invalid | Rejected |
+| Userinfo | trusted.example@attacker.invalid | Rejected or parsed to real host and rejected |
+| Unicode/IDN host | Unicode form and corresponding A-label | Normalized consistently; matches only registered entry |
+| Trailing dot/case host | EXAMPLE.TEST. | Canonicalized consistently and matched exactly |
+| Ambiguous authority | Backslashes, percent-encoding, or multiple @ signs | Rejected |
+| IP literal | Private/loopback/link-local IPv4 or IPv6 | Rejected |
+| Alternative IPv4 forms | Integer, octal, hexadecimal, or shorthand | Rejected or normalized then checked against IP policy |
+| Port | Approved port 443 | Allowed if host is also valid |
+| Unapproved port | Port 22, 2375, 8080, or other unregistered port | Rejected |
+| DNS A/AAAA | Host resolves to public IP | Connects only to verified IP |
+| Mixed DNS answer | One public IP and one private IP | Fail closed or use only pinned IP set per policy |
+| CNAME | Alias ending at internal IP | Rejected |
+| DNS rebinding | IP changes between validation and connect | Transport/proxy blocks connection to unverified IP |
+| Redirect | Allowlisted host redirects to another host | Redirects disabled or new destination fully checked |
+| Redirect downgrade | HTTPS redirects to HTTP | Rejected |
+| Proxy | Client sends headers/URL requesting another proxy | Does not alter egress route |
+| Response size | Destination returns oversized body or gzip bomb | Stopped at limit |
+| Timeout | Destination takes too long to connect/respond | Request times out; resources freed |
+| Credential forwarding | Client-chosen destination | Does not receive inbound Authorization/cookie/internal token |
+| Path manipulation | Path contains absolute URL, encoded slash, or traversal | Cannot change authority or escape path allowlist |
 
-Ngoài test unit cho parser và policy, cần integration test qua HTTP client thật, DNS resolver, connection pool và egress proxy đang dùng. Kiểm tra rằng địa chỉ được xác minh chính là địa chỉ nhận kết nối. Thực hiện negative test với cả IPv4 và IPv6.
+Beyond unit tests for parsers and policies, run integration tests across the actual HTTP client, DNS resolver, connection pool, and egress proxy in use. Verify that the validated address is the exact address receiving the connection. Perform negative tests with both IPv4 and IPv6.
 
-## 14. Checklist thiết kế trước khi phát hành
+## 14. Pre-Release Design Checklist
 
-- [ ] Endpoint outbound đã được nhận diện trong inventory và có mục đích nghiệp vụ rõ ràng.
-- [ ] Ưu tiên destination registry; URL tự do chỉ được nhận khi thật sự cần.
-- [ ] Scheme được allowlist, mặc định chỉ HTTPS.
-- [ ] Hostname được parse, canonicalize và so khớp chính xác; không dùng substring.
-- [ ] IDN, trailing dot, userinfo, backslash, percent-encoding và authority mơ hồ được xử lý rõ.
-- [ ] Port chỉ gồm port cần thiết cho đúng destination.
-- [ ] DNS A/AAAA và CNAME chain được kiểm tra; private, loopback, link-local, metadata và special-purpose IP bị chặn.
-- [ ] Chống DNS rebinding bằng IP pinning ở connect time hoặc egress proxy có kiểm tra.
-- [ ] TLS certificate và hostname verification luôn được giữ.
-- [ ] Redirect tự động bị tắt hoặc từng hop được xác minh lại đầy đủ.
-- [ ] HTTP method, path, header, request body và credential forwarding bị giới hạn.
-- [ ] Response bytes, decompression, parser depth, timeout, concurrency và retry có giới hạn.
-- [ ] Egress firewall/proxy chặn mạng nội bộ và chỉ mở destination cần thiết.
-- [ ] Destination registry có owner, quy trình xác minh, phê duyệt, audit và thu hồi.
-- [ ] Log không chứa raw token, cookie, API key hoặc signed URL.
-- [ ] Có test IPv4/IPv6, mixed DNS, CNAME, redirect, DNS rebinding và địa chỉ nội bộ.
+- [ ] Outbound endpoints are inventoried and have a clear business purpose.
+- [ ] Destination registry is preferred; free-form URLs are accepted only when strictly necessary.
+- [ ] Schemes are allowlisted, defaulting to HTTPS only.
+- [ ] Hostnames are parsed, canonicalized, and matched exactly; no substring checks.
+- [ ] IDN, trailing dots, userinfo, backslashes, percent-encoding, and ambiguous authorities are handled explicitly.
+- [ ] Ports include only those required for the specific destination.
+- [ ] DNS A/AAAA and CNAME chains are checked; private, loopback, link-local, metadata, and special-purpose IPs are blocked.
+- [ ] DNS rebinding is mitigated via connect-time IP pinning or a validating egress proxy.
+- [ ] TLS certificate and hostname verification are always preserved.
+- [ ] Automatic redirects are disabled or every hop is fully revalidated.
+- [ ] HTTP methods, paths, headers, request bodies, and credential forwarding are restricted.
+- [ ] Response bytes, decompression, parser depth, timeouts, concurrency, and retries are bounded.
+- [ ] Egress firewall/proxy blocks internal networks and opens only needed destinations.
+- [ ] Destination registry has owners, verification procedures, approvals, audits, and revocation.
+- [ ] Logs exclude raw tokens, cookies, API keys, or signed URLs.
+- [ ] Tests cover IPv4/IPv6, mixed DNS, CNAME, redirects, DNS rebinding, and internal addresses.
 
-Allowlist SSRF cần xác định rõ scheme, host, port và destination được phép, sau đó bảo đảm request thực tế không thể đi tới địa chỉ khác qua DNS, redirect hoặc proxy. Kiểm soát ở ứng dụng quyết định destination nào phù hợp với nghiệp vụ; kiểm soát egress giới hạn mạng mà workload có thể chạm tới; giới hạn response và parser bảo vệ tài nguyên khi destination hợp lệ vẫn trả nội dung độc hại. Kết hợp các lớp này mới tạo được ranh giới outbound đáng tin cậy cho API.
+SSRF allowlisting must clearly define permitted schemes, hosts, ports, and destinations, then ensure actual requests cannot reach other addresses via DNS, redirects, or proxies. Application controls determine which destinations fit business logic; egress controls constrain which networks workloads can reach; response and parser limits protect resources when valid destinations still return malicious content. Combining these layers establishes a reliable outbound boundary for APIs.

@@ -1,405 +1,405 @@
-# Lời giải khả thi hiện có và cận cho nhánh chưa xét
+# Current Feasible Solution and Bound for Unexplored Branches
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong **nhánh và cận** (*branch and bound*), ta không cố liệt kê đến tận cùng mọi lời giải có thể có. Thay vào đó, thuật toán duy trì một **lời giải đầy đủ đã biết là hợp lệ**, gọi là **incumbent** (nghiệm tốt nhất hiện có), và tính một **cận toán học** cho mỗi nhánh chưa xét hết. Nếu cận chứng minh rằng **không lời giải nào trong nhánh ấy có thể tốt hơn incumbent**, ta loại cả nhánh mà vẫn giữ được tính tối ưu.
+In **branch and bound**, we do not attempt to enumerate every possible solution to the very end. Instead, the algorithm maintains a **complete solution already known to be valid**, called the **incumbent** (the best solution found so far), and computes a **mathematical bound** for each branch that has not yet been fully explored. If the bound proves that **no solution in that branch can be better than the incumbent**, we prune the entire branch while preserving optimality.
 
-Đây là kỹ thuật đặc biệt hữu ích cho các bài toán tối ưu tổ hợp như **ba lô 0/1, người du lịch (TSP), phân công công việc, lập lịch và chọn tập con có ràng buộc**.
+This technique is especially useful for combinatorial optimization problems such as **0/1 knapsack, the Traveling Salesperson Problem (TSP), job assignment, scheduling, and constrained subset selection**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **nghiệm khả thi**, **incumbent**, **trạng thái/nhánh chưa xét**, **cận dưới**, **cận trên** và **cận tối ưu toàn cục**.
-2. Chọn đúng chiều so sánh khi **cực tiểu hóa** hoặc **cực đại hóa** và chứng minh điều kiện cắt nhánh an toàn.
-3. Khởi tạo một incumbent hợp lệ, cập nhật incumbent khi gặp nghiệm tốt hơn và hiểu vì sao một nghiệm tham lam **không cần tối ưu** vẫn có ích.
-4. Thiết kế cận **lạc quan nhưng phải đúng chiều** bằng cách bỏ bớt ràng buộc (relaxation), đặc biệt cận **ba lô phân số** cho ba lô 0/1.
-5. Cài đặt branch-and-bound bằng DFS với trạng thái **đã quyết định**, **số tài nguyên đã dùng**, **giá trị tích lũy**, cận của phần chưa quyết định và thao tác hoàn tác.
-6. Hiểu tính đúng, trường hợp không có nghiệm khả thi, nhiều nghiệm đồng hạng, sai số số thực và điều kiện dừng.
-7. Phân tích vì sao worst-case vẫn **theo hàm mũ**, dù cắt nhánh có thể giảm lượng tìm kiếm đáng kể.
-8. Chạy một chương trình **Java 17+** đầy đủ, khôi phục tập phần tử tối ưu, kiểm tra chi phí và đọc thống kê số nút đã xét/bị cắt.
-9. Tự thiết kế các bộ kiểm thử và tránh những cắt nhánh “có vẻ hợp lý” nhưng làm mất nghiệm tối ưu.
+1. Distinguish between a **feasible solution**, an **incumbent**, an **unexplored state/branch**, a **lower bound**, an **upper bound**, and a **global optimal bound**.
+2. Choose the correct comparison direction when **minimizing** or **maximizing** and prove the safe pruning condition.
+3. Initialize a valid incumbent, update the incumbent when a better solution is found, and understand why a greedy solution that **does not need to be optimal** is still useful.
+4. Design a bound that is **optimistic yet in the right direction** by removing constraints (relaxation), especially the **fractional knapsack** bound for 0/1 knapsack.
+5. Implement branch-and-bound using DFS with **decided** state, **resources used**, **accumulated value**, the bound of the undecided part, and undo operations.
+6. Understand correctness, the case with no feasible solution, multiple tied optima, floating-point error, and termination conditions.
+7. Analyze why the worst case remains **exponential**, even though pruning can significantly reduce the search space.
+8. Run a complete **Java 17+** program, reconstruct the optimal subset of items, verify its cost, and inspect statistics on visited/pruned nodes.
+9. Design your own test suites and avoid "plausible-looking" pruning rules that lose the optimal solution.
 
 ---
 
-## 1. Nhánh và cận giải quyết vấn đề gì?
+## 1. What Problem Does Branch and Bound Solve?
 
-Một bài toán tối ưu tổ hợp thường có rất nhiều lựa chọn rời rạc. Ví dụ có n món hàng, mỗi món chỉ được **lấy hoặc không lấy**, thì có `2^n` tập con. Nếu mục tiêu là tìm tập có tổng giá trị lớn nhất trong giới hạn khối lượng, việc thử hết các tập con mất thời gian theo hàm mũ.
+A combinatorial optimization problem typically has a huge number of discrete choices. For example, with n items where each item can only be **taken or skipped**, there are `2^n` subsets. If the goal is to find the subset with the largest total value within a weight limit, trying all subsets takes exponential time.
 
-Một hướng đơn giản là **quay lui**:
+A simple approach is **backtracking**:
 
 ```text
-choose  -> chọn một quyết định
-explore -> thử các lựa chọn kế tiếp
-undo    -> hoàn tác để thử nhánh khác
+choose  -> pick a decision
+explore -> try subsequent choices
+undo    -> backtrack to try another branch
 ```
 
-Nhánh và cận bổ sung hai thông tin quyết định:
+Branch and bound adds two decisive pieces of information:
 
-- **Nghiệm khả thi tốt nhất hiện có:** cho biết ngưỡng chất lượng cần vượt qua.
-- **Cận của mỗi nhánh chưa xét hết:** cho biết **giới hạn tốt nhất mà nhánh đó còn có thể đạt**.
+- **Best feasible solution currently known:** gives the quality threshold that must be surpassed.
+- **Bound of each partially explored branch:** gives the **best limit that the branch can still possibly achieve**.
 
-Nhờ vậy, ta tránh đi sâu vào những nhánh được **chứng minh chắc chắn** là không thể cải thiện nghiệm hiện có.
+As a result, we avoid going deep into branches that are **strictly proven** incapable of improving the current solution.
 
-### 1.1. Ba loại thông tin khác nhau
+### 1.1. Three Different Types of Information
 
-Giả sử cần **cực đại hóa** tổng lợi ích.
+Suppose we need to **maximize** total profit.
 
-1. Một tập đã chọn có giá trị 50 và thỏa mọi ràng buộc là **nghiệm khả thi**. Vì nó thực sự đạt giá trị 50, tối ưu toàn cục phải **ít nhất là 50**.
-2. Một nhánh mới có **cận trên 46** nghĩa là mọi cách hoàn tất nhánh ấy đều có giá trị **không vượt quá 46**. Nhánh này không thể tốt hơn nghiệm 50; có thể cắt.
-3. Một nhánh khác có **cận trên 70** có thể chứa nghiệm tốt hơn 50, nhưng không bảo đảm sẽ tìm được nghiệm 70; nhánh ấy vẫn cần được xét hoặc được chứng minh vô ích theo cách khác.
+1. A selected subset with value 50 that satisfies all constraints is a **feasible solution**. Because it actually achieves value 50, the global optimum must be **at least 50**.
+2. A new branch with **upper bound 46** means every way of completing that branch has value **at most 46**. This branch cannot beat the solution of 50; it can be pruned.
+3. Another branch with **upper bound 70** might contain a solution better than 50, but there is no guarantee it will find a solution of 70; that branch still needs to be explored or proven useless in another way.
 
-**Incumbent là nghiệm thực, cận là phát biểu về khả năng.** Không được dùng một giá trị cận lạc quan như thể đã có một lời giải đạt đúng giá trị đó.
+**An incumbent is an actual solution; a bound is a statement about possibility.** You must never treat an optimistic bound value as if an actual solution achieving that exact value already exists.
 
-### 1.2. Một sai lầm mang tính bản chất
+### 1.2. A Fundamental Mistake
 
-Một nhánh được ước lượng sẽ đem lại **tối đa khoảng 46** nhưng con số ấy chỉ là **dự đoán thống kê**, chưa phải **cận trên được chứng minh**, thì cắt nhánh khi incumbent=50 có thể làm mất nghiệm đạt 80.
+If a branch is estimated to yield **at most around 46**, but that number is only a **statistical prediction** rather than a **proven upper bound**, then pruning when incumbent=50 could discard a solution achieving 80.
 
-Kỹ thuật này chỉ **bảo đảm tối ưu** khi cận thực sự đúng đối với **mọi lời giải hợp lệ có thể hoàn tất từ nhánh**.
+This technique only **guarantees optimality** when the bound truly holds for **every valid completion possible from the branch**.
 
 ---
 
-## 2. Nghiệm khả thi và incumbent là gì?
+## 2. What Are a Feasible Solution and an Incumbent?
 
-**Nghiệm khả thi** (*feasible solution*) là một **lời giải hoàn chỉnh** thỏa tất cả điều kiện của bài toán.
+A **feasible solution** is a **complete solution** that satisfies all conditions of the problem.
 
-Ví dụ ba lô có sức chứa 8:
+Example knapsack with capacity 8:
 
 ```text
-Món A: khối lượng 2, giá trị 3
-Món B: khối lượng 3, giá trị 4
-Món C: khối lượng 4, giá trị 5
-Món D: khối lượng 5, giá trị 8
+Item A: weight 2, value 3
+Item B: weight 3, value 4
+Item C: weight 4, value 5
+Item D: weight 5, value 8
 ```
 
-Một tập `{A,D}` có khối lượng `2+5=7≤8` và giá trị `3+8=11` nên là **nghiệm khả thi**. Tập `{B,D}` có khối lượng `3+5=8` và giá trị `4+8=12` cũng khả thi, và tốt hơn nếu mục tiêu là cực đại hóa giá trị.
+The subset `{A,D}` has weight `2+5=7≤8` and value `3+8=11`, so it is a **feasible solution**. The subset `{B,D}` has weight `3+5=8` and value `4+8=12`, which is also feasible and better if the goal is to maximize value.
 
-**Incumbent** là nghiệm khả thi **tốt nhất mà thuật toán đã tìm được cho tới thời điểm hiện tại**. Nó gồm ít nhất hai phần:
+The **incumbent** is the **best feasible solution the algorithm has found so far**. It consists of at least two parts:
 
-- **Giá trị mục tiêu** hiện tốt nhất, ví dụ 11 rồi được cập nhật thành 12.
-- **Dữ liệu của lời giải thật** đạt giá trị đó: những món nào được chọn, đường đi nào được dùng, lịch công việc nào đã xếp, v.v.
+- The current best **objective value**, for instance 11 and later updated to 12.
+- The **actual solution data** achieving that value: which items were selected, which path was taken, which job schedule was assigned, etc.
 
-Trong một triển khai chỉ hỏi giá trị tối ưu, có thể chỉ lưu giá trị; nhưng nếu cần trả lời giải cụ thể, phải lưu trạng thái/chỉ số tương ứng.
+In an implementation that only asks for the optimal value, you might store only the value; however, if a concrete solution must be returned, you must store the corresponding state/indices.
 
-### 2.1. Tính đơn điệu của incumbent
+### 2.1. Monotonicity of the Incumbent
 
-- Với **cực tiểu hóa**, giá trị incumbent chỉ có thể **giảm** khi tìm được nghiệm khả thi tốt hơn.
-- Với **cực đại hóa**, giá trị incumbent chỉ có thể **tăng**.
+- For **minimization**, the incumbent value can only **decrease** when a better feasible solution is found.
+- For **maximization**, the incumbent value can only **increase**.
 
-Đây là bất biến quan trọng: thuật toán không bao giờ được **thay incumbent bằng một nghiệm kém hơn**.
+This is an important invariant: the algorithm must never **replace the incumbent with a worse solution**.
 
-### 2.2. Khởi tạo incumbent bằng cách nào?
+### 2.2. How to Initialize the Incumbent?
 
-Có ba cách quen thuộc:
+There are three common ways:
 
-1. **Dùng nghiệm tầm thường luôn hợp lệ.** Trong ba lô 0/1 với khối lượng dương, giới hạn không âm và được phép không lấy gì, tập rỗng là nghiệm khả thi có giá trị 0.
-2. **Dùng một heuristic/greedy để tìm nghiệm đầy đủ hợp lệ.** Nghiệm này không cần tối ưu; chỉ cần **đúng ràng buộc**. Nghiệm càng tốt, càng nhiều nhánh có thể được cắt sớm.
-3. **Chưa có nghiệm khả thi.** Khi đó, đối với bài cực tiểu có thể dùng sentinel `+∞`, còn đối với bài cực đại dùng `−∞`, nhưng phải kèm **cờ chưa có nghiệm** và không được giả rằng sentinel là giá trị của một lời giải thật.
+1. **Use an always-valid trivial solution.** In 0/1 knapsack with positive weights, non-negative capacity, and taking nothing allowed, the empty set is a feasible solution with value 0.
+2. **Use a heuristic/greedy method to find a valid complete solution.** This solution does not need to be optimal; it only needs to **satisfy the constraints**. The better the solution, the more branches can be pruned early.
+3. **No feasible solution yet.** In that case, for minimization you can use the sentinel `+∞`, and for maximization `−∞`, but this must be accompanied by a **no-solution-yet flag** and you must never assume the sentinel is the value of an actual solution.
 
-Ví dụ trong TSP có cạnh thiếu, có thể không tồn tại chu trình Hamilton nào. Không thể tự nhận “tour hiện có chi phí 0” là incumbent khi thực tế tour ấy không hợp lệ.
+For example, in TSP with missing edges, there may not exist any Hamiltonian cycle. You cannot arbitrarily claim "the current tour has cost 0" as the incumbent when in fact no valid tour exists.
 
-### 2.3. Vì sao một nghiệm tham lam chưa tối ưu vẫn hữu ích?
+### 2.3. Why Is a Suboptimal Greedy Solution Still Useful?
 
-Với ba lô ở trên, một heuristic sắp các món theo tỷ số `giá trị/khối lượng` rồi chọn món vừa sức có thể tìm `{D,A}`, giá trị **11**.
+For the knapsack above, a heuristic that sorts items by `value/weight` ratio and picks items that fit can find `{D,A}` with value **11**.
 
-Nghiệm ấy là **khả thi**, dù tối ưu là **12**. Nhờ biết chắc đã đạt 11, ta được quyền loại mọi nhánh có cận trên `≤11`. Khi sau đó tìm được nghiệm 12, ngưỡng cắt trở nên mạnh hơn: mọi nhánh có cận trên `≤12` có thể bị bỏ qua nếu chỉ cần **một** nghiệm tối ưu.
+That solution is **feasible**, even though the optimum is **12**. Because we know for sure we have already achieved 11, we are allowed to discard any branch with upper bound `≤11`. When the solution of 12 is found later, the pruning threshold becomes stronger: any branch with upper bound `≤12` can be skipped if only **one** optimal solution is needed.
 
-**Vai trò của heuristic:** cung cấp **incumbent tốt**, không cung cấp chứng minh tối ưu. **Vai trò của cận:** chứng minh nhánh không thể đánh bại incumbent, không tự xây ra nghiệm.
+**Role of a heuristic:** provides a **good incumbent**, not an optimality proof. **Role of a bound:** proves a branch cannot beat the incumbent, not to construct a solution on its own.
 
 ---
 
-## 3. Cận dưới và cận trên: phải chọn đúng chiều
+## 3. Lower Bound and Upper Bound: Choosing the Right Direction
 
-Gọi `F(N)` là tập các lời giải đầy đủ **khả thi** có thể hoàn tất từ trạng thái/nút N.
+Let `F(N)` be the set of all **feasible** complete solutions that can be completed from state/node N.
 
-Với mục tiêu `f(x)`:
+For objective function `f(x)`:
 
-### 3.1. Bài toán cực tiểu (minimization)
+### 3.1. Minimization Problems
 
-Một **cận dưới hợp lệ** `LB(N)` phải thỏa:
-
-\[
-LB(N)\le f(x)\quad\text{với mọi }x\in F(N).
-\]
-
-Nếu incumbent hiện có giá trị `U` — đây là một **cận trên toàn cục** của giá trị tối ưu do đã có nghiệm khả thi — thì:
+A **valid lower bound** `LB(N)` must satisfy:
 
 \[
-\boxed{LB(N)\ge U\ \Longrightarrow\ \text{có thể cắt N}.}
+LB(N)\le f(x)\quad\text{for all }x\in F(N).
 \]
 
-Vì mọi nghiệm trong N có chi phí `≥LB(N)≥U`, không nghiệm nào có **chi phí thấp hơn U**.
-
-Ví dụ đang giải TSP cực tiểu:
-
-- Đã có một tour hợp lệ chi phí **80** → incumbent=80.
-- Một nhánh chưa xét có cận dưới đã chứng minh **84** → không thể tạo tour chi phí nhỏ hơn 84 → cắt.
-- Một nhánh khác có cận dưới **65** → **chưa đủ thông tin để cắt**, dù thực tế nhánh đó có thể chỉ chứa những tour rất đắt.
-
-### 3.2. Bài toán cực đại (maximization)
-
-Một **cận trên hợp lệ** `UB(N)` phải thỏa:
+If the current incumbent has value `U` — which is a **global upper bound** on the optimal value since a feasible solution already exists — then:
 
 \[
-f(x)\le UB(N)\quad\text{với mọi }x\in F(N).
+\boxed{LB(N)\ge U\ \Longrightarrow\ \text{can prune N}.}
 \]
 
-Nếu incumbent có giá trị `L` — một **cận dưới toàn cục** của giá trị tối ưu — thì:
+Because every solution in N has cost `≥LB(N)≥U`, no solution has **cost strictly less than U**.
+
+Example solving a minimization TSP:
+
+- Already found a valid tour of cost **80** → incumbent=80.
+- An unexplored branch has a proven lower bound of **84** → cannot produce a tour cheaper than 84 → prune.
+- Another branch has a lower bound of **65** → **not enough information to prune**, even though in reality that branch might only contain very expensive tours.
+
+### 3.2. Maximization Problems
+
+A **valid upper bound** `UB(N)` must satisfy:
 
 \[
-\boxed{UB(N)\le L\ \Longrightarrow\ \text{có thể cắt N}.}
+f(x)\le UB(N)\quad\text{for all }x\in F(N).
 \]
 
-Vì mọi nghiệm trong N có giá trị `≤UB(N)≤L`, không nghiệm nào vượt qua giá trị tốt nhất đã biết.
+If the incumbent has value `L` — a **global lower bound** on the optimal value — then:
 
-Ví dụ ba lô:
+\[
+\boxed{UB(N)\le L\ \Longrightarrow\ \text{can prune N}.}
+\]
+
+Because every solution in N has value `≤UB(N)≤L`, no solution beats the best value already known.
+
+Knapsack example:
 
 - Incumbent=11.
-- Nhánh có cận trên 10 → cắt.
-- Nhánh có cận trên 13 → chưa thể cắt; tối đa **có thể** đạt 13, nhưng có thể thực tế chỉ đạt 11 hoặc 12.
+- Branch with upper bound 10 → prune.
+- Branch with upper bound 13 → cannot prune yet; at most it **could** reach 13, though in reality it might only reach 11 or 12.
 
-### 3.3. Bảng ghi nhớ
+### 3.3. Reference Table
 
-| Tiêu chí | Cực tiểu | Cực đại |
+| Criterion | Minimization | Maximization |
 | --- | --- | --- |
-| Giá trị incumbent | Giá trị của nghiệm khả thi **nhỏ nhất** đã biết | Giá trị của nghiệm khả thi **lớn nhất** đã biết |
-| Cận cần cho một nhánh | **Cận dưới** `LB(N)` | **Cận trên** `UB(N)` |
-| Nhánh còn cơ hội cải thiện khi | `LB(N)<incumbent` | `UB(N)>incumbent` |
-| Đủ điều kiện cắt (chỉ cần một nghiệm tối ưu) | `LB(N)≥incumbent` | `UB(N)≤incumbent` |
-| Khi incumbent cải thiện | Giảm | Tăng |
-| Giá trị cực trị toàn cục được incumbent chặn | `OPT≤incumbent` | `OPT≥incumbent` |
+| Incumbent value | Value of the **smallest** known feasible solution | Value of the **largest** known feasible solution |
+| Bound needed for a branch | **Lower bound** `LB(N)` | **Upper bound** `UB(N)` |
+| Branch still has a chance to improve when | `LB(N)<incumbent` | `UB(N)>incumbent` |
+| Sufficient condition to prune (only one optimal solution needed) | `LB(N)≥incumbent` | `UB(N)≤incumbent` |
+| When incumbent improves | Decreases | Increases |
+| Global optimum bounded by incumbent | `OPT≤incumbent` | `OPT≥incumbent` |
 
-**Chú ý với dấu bằng:** nếu chỉ cần **giá trị tối ưu và một nghiệm tối ưu**, ta có thể cắt khi bằng nhau vì nhánh chỉ có thể **hòa**, không thể cải thiện. Nếu bài yêu cầu **liệt kê mọi nghiệm tối ưu** hoặc tối ưu thêm một tiêu chí phụ, cắt tất cả nhánh hòa có thể làm **mất các nghiệm cần trả**. Khi đó phải điều chỉnh điều kiện cắt và cách so sánh.
+**Note on equality:** if only **the optimal value and one optimal solution** are needed, we can prune on equality because the branch can only **tie**, not improve. If the problem requires **listing all optimal solutions** or optimizing an additional secondary criterion, pruning all tied branches may **lose required solutions**. In that case, you must adjust the pruning condition and comparison logic.
 
 ---
 
-## 4. Mô hình nhánh và cận: search tree và trạng thái
+## 4. Branch and Bound Model: Search Tree and State
 
-Một nút N trong cây tìm kiếm biểu diễn **tập các quyết định đã cố định**, ví dụ:
+A node N in the search tree represents **a set of fixed decisions**, for example:
 
 ```text
-Nút gốc: chưa quyết định món nào.
+Root node: no item decided yet.
 
-Nhánh trái: lấy món A.
-Nhánh phải: không lấy món A.
+Left branch: take item A.
+Right branch: skip item A.
 
-Ở mỗi nhánh lại quyết định món B, rồi C, rồi D.
+In each branch, decide item B, then C, then D.
 ```
 
-Mỗi nút có thể lưu:
+Each node may store:
 
-- **Quyết định đã chọn hoặc đã loại.**
-- **Mức sâu/index:** số món hoặc công việc đã được quyết định.
-- **Chi phí/lợi ích đã tích lũy.**
-- **Tài nguyên đã dùng:** khối lượng ba lô, thời gian, số vị trí công việc, v.v.
-- **Trạng thái có còn khả thi không?**
-- **Cận lạc quan:** tối đa hoặc tối thiểu có thể đạt trong mọi phần tiếp nối.
-- **Thông tin truy vết:** để khôi phục một nghiệm thực sự.
+- **Chosen or excluded decisions.**
+- **Depth/index:** number of items or jobs already decided.
+- **Accumulated cost/profit.**
+- **Resources used:** knapsack weight, time, number of job slots, etc.
+- **Is the state still feasible?**
+- **Optimistic bound:** maximum or minimum achievable across all completions.
+- **Backtracking/reconstruction info:** to recover an actual solution.
 
-### 4.1. Ba lý do cắt nhánh khác nhau
+### 4.1. Three Different Reasons to Prune
 
-**A. Không khả thi:** nhánh đã vi phạm một điều kiện **không thể sửa bằng các quyết định còn lại**. Ví dụ ba lô 0/1 chỉ có khối lượng dương, tổng khối lượng đã lấy vượt sức chứa; dù chọn/không chọn các món sau, tổng khối lượng không thể giảm.
+**A. Infeasibility:** the branch has already violated a condition that **cannot be repaired by remaining decisions**. For example, in 0/1 knapsack with only positive weights, if total selected weight exceeds capacity, no matter how subsequent items are chosen or skipped, total weight cannot decrease.
 
-**B. Bị incumbent đánh bại bởi cận:** nhánh còn có thể hợp lệ, nhưng **ngay cả trường hợp tốt nhất có thể** cũng không thắng được nghiệm đã biết.
+**B. Beaten by incumbent via bound:** the branch may still be valid, but **even in the best possible case** it cannot beat the already-known solution.
 
-**C. Bị trội bởi trạng thái khác:** nếu hai trạng thái có cùng khả năng tiếp nối và một trạng thái đã có chi phí/lợi ích kém hơn, có thể bỏ trạng thái bị trội; điều này đòi hỏi **chứng minh tính tương đương của thông tin tương lai**.
+**C. Dominated by another state:** if two states have the same future completion possibilities and one state already has a worse cost/profit, the dominated state can be discarded; this requires **proving equivalence of future information**.
 
-Bài này tập trung vào **B**, đồng thời phân biệt với **A** và **C** để tránh trộn lẫn các lý do cắt.
+This lesson focuses on **B**, while distinguishing it from **A** and **C** so different pruning reasons are not conflated.
 
-### 4.2. Có thể cắt ngay tại nút, không phải chờ đến lá
+### 4.2. Pruning Directly at a Node Without Waiting for Leaves
 
-Nếu nút N có cận không thể thắng incumbent, **toàn bộ cây con** bên dưới N bị bỏ qua. Thuật toán không cần sinh các con và cháu để rồi loại từng nghiệm một.
+If node N has a bound that cannot beat the incumbent, the **entire subtree** under N is skipped. The algorithm does not need to generate children and grandchildren only to reject them one by one.
 
-Đây là lợi ích lớn của branch-and-bound so với việc chỉ kiểm tra tính hợp lệ sau khi sinh đủ lời giải.
+This is the major advantage of branch-and-bound over checking validity only after generating complete solutions.
 
 ---
 
-## 5. Khung giả mã chung
+## 5. General Pseudocode Skeleton
 
-Một skeleton cho bài **cực tiểu**:
+A skeleton for a **minimization** problem:
 
 ```text
 bestFound = false
 incumbent = +INF
 
-nếu tìm được nghiệm khả thi S0:
+if a feasible solution S0 is found:
     bestFound = true
     incumbent = objective(S0)
     bestSolution = S0
 
 SEARCH(node):
-    if node chắc chắn không thể hoàn tất thành nghiệm hợp lệ:
+    if node definitely cannot be completed into a valid solution:
         return
 
     lower = VALID_LOWER_BOUND(node)
 
     if bestFound and lower >= incumbent:
-        return    // Cắt bằng cận; không thể cải thiện
+        return    // Prune by bound; cannot improve
 
-    if node là một nghiệm đầy đủ:
+    if node is a complete solution:
         if !bestFound or objective(node) < incumbent:
             bestFound = true
             incumbent = objective(node)
             bestSolution = snapshot(node)
         return
 
-    for mỗi quyết định tiếp theo hợp lệ:
+    for each valid next decision:
         APPLY(decision)
         SEARCH(child)
         UNDO(decision)
 ```
 
-Đối với **cực đại**, đổi:
+For **maximization**, change:
 
-- `incumbent=-INF` khi chưa có nghiệm.
-- Dùng `upper=VALID_UPPER_BOUND(node)`.
-- Cắt khi `upper<=incumbent`.
-- Cập nhật khi giá trị nghiệm **lớn hơn** incumbent.
+- `incumbent=-INF` when no solution exists yet.
+- Use `upper=VALID_UPPER_BOUND(node)`.
+- Prune when `upper<=incumbent`.
+- Update when the solution value is **greater than** incumbent.
 
-### 5.1. Thứ tự các thao tác
+### 5.1. Order of Operations
 
-Một thứ tự thường hợp lý:
+A generally sensible order:
 
-1. Kiểm tra trạng thái có **bất khả thi chắc chắn** không.
-2. Tính **cận** của nhánh.
-3. Nếu đã có incumbent và cận không thể cải thiện, **cắt**.
-4. Nếu tới lá/nghiệm hoàn chỉnh, kiểm tra và **cập nhật incumbent**.
-5. Nếu chưa tới lá, **phân nhánh** rồi đi tiếp.
+1. Check whether the state is **definitely infeasible**.
+2. Compute the **bound** of the branch.
+3. If an incumbent exists and the bound cannot improve it, **prune**.
+4. If at a leaf/complete solution, check and **update incumbent**.
+5. If not yet at a leaf, **branch** and continue.
 
-Một số bài có thể cập nhật incumbent ngay ở **nút bên trong** nếu trạng thái đang có đã là một nghiệm hoàn chỉnh hợp lệ. Ví dụ ba lô 0/1: tập món đã chọn ở bất kỳ nút nào cũng có thể hoàn tất bằng cách **không chọn mọi món còn lại**, nên nó biểu diễn một nghiệm khả thi. Tuy nhiên, việc cập nhật sớm chỉ an toàn khi nghiệm phần này thực sự có thể được coi là **lời giải đầy đủ hợp lệ**, không được áp dụng máy móc cho TSP còn thiếu thành phố.
+Some problems can update the incumbent right at an **internal node** if the current state is already a valid complete solution. For example, in 0/1 knapsack: the subset selected at any node can be completed by **skipping all remaining items**, so it represents a feasible solution. However, early updates are only safe when this partial solution can genuinely be treated as a **valid complete solution**, and must not be applied mechanically to a TSP still missing cities.
 
-### 5.2. Không gán cận thành nghiệm
+### 5.2. Do Not Assign the Bound as a Solution
 
-Dòng:
+The line:
 
 ```text
 incumbent = VALID_UPPER_BOUND(node)
 ```
 
-**là sai cho cực đại** nếu chưa có một lời giải khả thi đạt giá trị cận ấy. Giá trị cận chỉ là **trần lý thuyết**; nó có thể dựa trên bài toán nới lỏng cho phép các lựa chọn không hợp lệ trong bài gốc.
+**is wrong for maximization** if there is not yet a feasible solution achieving that bound value. The bound value is only a **theoretical ceiling**; it may be based on a relaxed problem that permits choices invalid in the original problem.
 
-Trong ba lô 0/1, cận có thể tính bằng cách lấy **một phần của một món**; nhưng nghiệm thật không được lấy lẻ món. Không được lưu phần giá trị lẻ ấy làm incumbent.
-
----
-
-## 6. Thế nào là một cận hợp lệ và một cận mạnh?
-
-Một **cận hợp lệ** (*valid bound*) là cận đúng chiều cho **mọi** cách hoàn tất nhánh. Một **cận mạnh** (*tight bound*) là cận gần với giá trị tốt nhất thực tế có thể đạt trong nhánh.
-
-### 6.1. Cận lạc quan từ bài toán nới lỏng
-
-Một cách thiết kế quan trọng là **relaxation**: bỏ bớt một số ràng buộc để nhận bài toán **dễ giải hơn**, có miền nghiệm **rộng hơn hoặc bằng** miền nghiệm gốc của nhánh.
-
-- Với **cực tiểu**, cho phép thêm các lời giải có thể làm chi phí tốt nhất **nhỏ đi** → tối ưu của bài nới lỏng là **cận dưới**.
-- Với **cực đại**, cho phép thêm các lời giải có thể làm lợi ích tốt nhất **lớn lên** → tối ưu của bài nới lỏng là **cận trên**.
-
-Ví dụ cực đại ba lô 0/1: bài gốc chỉ được lấy **toàn bộ hoặc không lấy** mỗi món; bài toán nới lỏng cho phép lấy **một phần món**. Vì được phép nhiều lựa chọn hơn, giá trị tối ưu phân số **không thấp hơn** giá trị 0/1 tối ưu.
-
-Đó là lý do dùng nghiệm **ba lô phân số** làm cận trên hợp lệ.
-
-### 6.2. Cận quá lỏng vẫn đúng nhưng ít hiệu quả
-
-Giả sử incumbent cực đại là 100:
-
-- Nhánh thực ra đạt tốt nhất 80.
-- Cận trên A = 1.000 → đúng nhưng **không cắt được**.
-- Cận trên B = 105 → đúng, vẫn chưa cắt.
-- Cận trên C = 98 → đúng và **cắt được**.
-
-Không phải cận càng khó tính càng tốt. Một cận mạnh nhưng tính quá chậm trên mỗi nút có thể làm tổng thời gian tăng. Phải cân bằng **chi phí tính cận** với **số nút tiết kiệm được**.
-
-### 6.3. Cận sai chiều là lỗi nghiêm trọng
-
-Đối với cực tiểu, dùng một **chi phí tour được xây tham lam** làm “cận dưới cho nhánh” là sai: tour tham lam hợp lệ thường cho **cận trên**, vì nó chỉ chứng minh rằng ta có một cách làm chi phí ấy.
-
-Đối với cực đại, một tập ba lô tham lam hợp lệ cũng cho **cận dưới của OPT**, không tự cho cận trên. Nếu cắt nhánh bằng những giá trị này như thể chúng là cận đối diện, có thể mất nghiệm tốt hơn.
+In 0/1 knapsack, the bound may be computed by taking **a fraction of an item**; yet a real solution cannot take a fractional item. You must not store that fractional value as the incumbent.
 
 ---
 
-## 7. Ví dụ cực đại: ba lô 0/1
+## 6. What Makes a Bound Valid and Tight?
 
-Ta giải bài toán:
+A **valid bound** is one that points in the right direction for **every** way of completing the branch. A **tight bound** is one that is close to the actual best value achievable in the branch.
+
+### 6.1. Optimistic Bounds from Relaxation
+
+An important design technique is **relaxation**: removing some constraints to obtain an **easier** problem whose feasible region is **at least as large as** the branch's original feasible region.
+
+- For **minimization**, allowing extra solutions that may make the best cost **smaller** → the optimum of the relaxed problem is a **lower bound**.
+- For **maximization**, allowing extra solutions that may make the best profit **larger** → the optimum of the relaxed problem is an **upper bound**.
+
+Example maximizing 0/1 knapsack: the original problem only allows taking **all or none** of each item; the relaxed problem allows taking **a fraction of an item**. Because more choices are allowed, the fractional optimal value is **no lower than** the 0/1 optimal value.
+
+That is why the **fractional knapsack** solution is used as a valid upper bound.
+
+### 6.2. An Overly Loose Bound Is Still Correct but Less Effective
+
+Suppose the maximization incumbent is 100:
+
+- The branch actually achieves at best 80.
+- Upper bound A = 1,000 → correct, but **cannot prune**.
+- Upper bound B = 105 → correct, still does not prune.
+- Upper bound C = 98 → correct and **can prune**.
+
+It is not true that a harder-to-compute bound is always better. A tight bound that is too slow to compute at each node can increase total runtime. You must balance **bound computation cost** against **number of nodes saved**.
+
+### 6.3. A Wrong-Direction Bound Is a Serious Bug
+
+For minimization, using a **greedily constructed tour cost** as a "lower bound for a branch" is wrong: a valid greedy tour usually gives an **upper bound**, because it only proves that we have a way to achieve that cost.
+
+For maximization, a valid greedy knapsack subset likewise gives a **lower bound on OPT**, not automatically an upper bound. If you prune branches using these values as if they were the opposite bound, you can lose better solutions.
+
+---
+
+## 7. Maximization Example: 0/1 Knapsack
+
+We solve the problem:
 
 \[
 \max \sum_{i=0}^{n-1}v_i x_i
 \]
 
-với ràng buộc:
+subject to:
 
 \[
 \sum_{i=0}^{n-1}w_i x_i\le C,\qquad x_i\in\{0,1\}.
 \]
 
-Giả thiết trong ví dụ:
+Assumptions in the example:
 
-- `w_i` là số nguyên **dương**.
-- `v_i` là số nguyên **không âm**.
+- `w_i` are **positive** integers.
+- `v_i` are **non-negative** integers.
 - `C≥0`.
-- Mỗi món được lấy **tối đa một lần**.
-- Tập rỗng hợp lệ, đạt giá trị 0.
-- Nếu nhiều tập có cùng lợi ích tối ưu, chỉ cần **một** tập.
+- Each item can be taken **at most once**.
+- The empty set is valid, achieving value 0.
+- If multiple subsets have the same optimal profit, only **one** subset is needed.
 
-### 7.1. Dữ liệu minh họa
+### 7.1. Sample Data
 
-| Món | Chỉ số gốc | Khối lượng | Giá trị | Giá trị / khối lượng |
+| Item | Original index | Weight | Value | Value / weight |
 | --- | ---: | ---: | ---: | ---: |
-| A | 0 | 2 | 3 | 1,5 |
-| B | 1 | 3 | 4 | 1,333… |
-| C | 2 | 4 | 5 | 1,25 |
-| D | 3 | 5 | 8 | 1,6 |
+| A | 0 | 2 | 3 | 1.5 |
+| B | 1 | 3 | 4 | 1.333… |
+| C | 2 | 4 | 5 | 1.25 |
+| D | 3 | 5 | 8 | 1.6 |
 
-Sức chứa:
+Capacity:
 
 \[
 C=8.
 \]
 
-Một nghiệm khả thi là chọn D và A:
+One feasible solution is picking D and A:
 
 \[
 w(D)+w(A)=5+2=7\le8,\qquad
 v(D)+v(A)=8+3=11.
 \]
 
-Vậy incumbent có thể khởi tạo bằng **11** và tập `{D,A}`.
+Thus the incumbent can be initialized to **11** and subset `{D,A}`.
 
-Nhưng tập `{D,B}`:
+However, subset `{D,B}`:
 
 \[
 w(D)+w(B)=5+3=8,\qquad
 v(D)+v(B)=8+4=12,
 \]
 
-còn tốt hơn. Tối ưu thật là **12**; ví dụ sẽ dùng nhánh và cận để tìm và chứng minh điều này.
+is even better. The true optimum is **12**; the example will use branch and bound to find and prove this.
 
 ---
 
-## 8. Cận trên bằng ba lô phân số
+## 8. Upper Bound via Fractional Knapsack
 
-Giả sử ở một nút ta đã quyết định một số món: một vài món **được lấy**, một vài món **bị loại**. Chỉ các món **chưa quyết định** mới có thể được thêm.
+Suppose at a node we have decided some items: some items are **taken**, some items are **excluded**. Only **undecided** items can be added.
 
-Gọi:
+Let:
 
-- `currentWeight`: tổng khối lượng đã lấy.
-- `currentValue`: tổng giá trị đã lấy.
+- `currentWeight`: total weight already taken.
+- `currentValue`: total value already taken.
 - `remainingCapacity=C-currentWeight`.
-- `R`: tập món chưa quyết định.
+- `R`: set of undecided items.
 
-Nếu cho phép lấy **một phần** món trong R, lời giải phân số có thể tốt bằng hoặc tốt hơn lời giải 0/1. Giá trị tối ưu của bài phân số cộng với `currentValue` là một **cận trên hợp lệ**.
+If we allow taking a **fraction** of items in R, the fractional solution can be as good as or better than any 0/1 solution. The optimal value of the fractional problem plus `currentValue` is a **valid upper bound**.
 
-### 8.1. Vì sao sắp theo tỷ số giá trị/khối lượng?
+### 8.1. Why Sort by Value/Weight Ratio?
 
-Để giải bài **ba lô phân số**, sắp các món chưa quyết định theo tỷ số:
+To solve **fractional knapsack**, sort the undecided items by ratio:
 
 \[
 \frac{v_i}{w_i}
 \]
 
-từ **cao xuống thấp**, lấy toàn bộ các món vừa sức, rồi nếu còn chút sức chứa thì lấy **một phần** của món tiếp theo. Với trọng số không âm và khối lượng dương, đây là thuật toán tối ưu của relaxation phân số.
+from **highest to lowest**, take whole items while they fit, and then if some capacity remains, take a **fraction** of the next item. With non-negative values and positive weights, this is the optimal algorithm for the fractional relaxation.
 
-**Điều quan trọng:** nếu chỉ lấy các món còn lại **theo một thứ tự tùy ý**, giá trị phân số tìm được có thể **thấp hơn** mức tối ưu của relaxation. Khi đó nó **không chắc** là cận trên của bài 0/1 và việc cắt nhánh có thể sai.
+**Important:** if you take remaining items **in an arbitrary order**, the resulting fractional value can be **lower** than the optimum of the relaxation. Then it is **not guaranteed** to be an upper bound for the 0/1 problem and pruning can be wrong.
 
-### 8.2. Cận trên ở nút gốc
+### 8.2. Upper Bound at the Root Node
 
-Sắp các món theo tỷ số giảm:
+Sort items by descending ratio:
 
 ```text
 D: weight 5, value 8, ratio 1.6
@@ -408,39 +408,39 @@ B: weight 3, value 4, ratio 1.333...
 C: weight 4, value 5, ratio 1.25
 ```
 
-Với sức chứa 8:
+With capacity 8:
 
-1. Lấy hết D: khối lượng 5, giá trị 8, còn sức chứa 3.
-2. Lấy hết A: khối lượng 7, giá trị 11, còn sức chứa 1.
-3. Chỉ còn 1 đơn vị sức chứa, lấy **1/3 của B**: giá trị thêm `4/3`.
+1. Take all of D: weight 5, value 8, remaining capacity 3.
+2. Take all of A: weight 7, value 11, remaining capacity 1.
+3. Only 1 unit of capacity remains, take **1/3 of B**: added value `4/3`.
 
-Cận phân số:
+Fractional bound:
 
 \[
 UB_{\mathrm{fractional}}=8+3+\frac43
 =\frac{37}{3}\approx12.333\ldots
 \]
 
-Mọi nghiệm 0/1 có giá trị nguyên đều không vượt giá trị này. Vì vậy:
+Every 0/1 solution with integer values does not exceed this value. Therefore:
 
 \[
 OPT_{\mathrm{0/1}}\le12.333\ldots
 \quad\Rightarrow\quad OPT_{\mathrm{0/1}}\le12.
 \]
 
-Trong chương trình Java, ta dùng **cận nguyên làm tròn lên của relaxation**:
+In the Java program, we use the **ceiling-rounded integer bound of the relaxation**:
 
 \[
 UB_{\mathrm{int}}=\lceil12.333\ldots\rceil=13.
 \]
 
-Nó **lỏng hơn** cận chính xác ở trên nhưng vẫn là **cận trên an toàn** vì đã làm tròn **lên**, không làm tròn xuống. Với incumbent=11, 13 vẫn lớn hơn 11 nên chưa được cắt nút gốc.
+It is **looser** than the exact bound above, yet still a **safe upper bound** because it rounds **up**, not down. With incumbent=11, 13 is still greater than 11, so the root node cannot be pruned yet.
 
-### 8.3. Vì sao cố tình làm tròn lên thay vì dùng double?
+### 8.3. Why Intentionally Round Up Instead of Using double?
 
-Trong lập trình, so sánh số thực gần ranh giới tối ưu có thể bị ảnh hưởng bởi sai số làm tròn. Nếu một cận trên bị làm tròn **xuống quá thấp**, thuật toán có thể cắt sai một nhánh chứa nghiệm tốt.
+In programming, floating-point comparisons near the optimal boundary can be affected by rounding error. If an upper bound is rounded **too low**, the algorithm may wrongly prune a branch containing a good solution.
 
-Với khối lượng và giá trị là số nguyên nhỏ/vừa, ta có thể tính **trần của đóng góp phân số** bằng số nguyên:
+With small/medium integer weights and values, we can compute the **ceiling of the fractional contribution** using integers:
 
 \[
 \left\lceil\frac{r\cdot v}{w}\right\rceil
@@ -448,102 +448,102 @@ Với khối lượng và giá trị là số nguyên nhỏ/vừa, ta có thể 
 \left\lfloor\frac{r\cdot v+w-1}{w}\right\rfloor,
 \]
 
-trong đó r là sức chứa còn lại. Code Java dùng `long` cho tích `r·v` và kiểm tra miền input để phép tính không tràn. Đây là **ước lượng trên**, nên khi so với incumbent vẫn an toàn.
+where r is the remaining capacity. The Java code uses `long` for the product `r·v` and validates input bounds so the calculation does not overflow. This is an **upper estimate**, so comparing against the incumbent remains safe.
 
-**Không làm tròn xuống** đóng góp phân số rồi gọi đó là cận trên: phép làm tròn xuống có thể cho con số **nhỏ hơn** giá trị tối ưu 0/1 ở một số tình huống hoặc khi ghép nhiều phép làm tròn sai cách. Muốn làm chặt hơn nữa có thể dùng số hữu tỷ chính xác hoặc áp dụng thêm tính nguyên của giá trị tối ưu với một phép chứng minh rõ ràng.
+**Do not round down** the fractional contribution and call it an upper bound: rounding down can yield a number **smaller** than the 0/1 optimal value in some situations or when combining multiple roundings improperly. If you want a tighter bound, you can use exact rationals or additionally apply the integrality of the optimal value with an explicit proof.
 
-### 8.4. Cận phải tôn trọng các quyết định đã cố định
+### 8.4. The Bound Must Respect Fixed Decisions
 
-Tại một nút, những món đã **loại** không được xuất hiện lại trong relaxation; những món đã **lấy** phải được giữ trong `currentWeight` và `currentValue`. Chỉ phần **chưa quyết định** mới có thể bị lấy phân số.
+At a node, **excluded** items must not reappear in the relaxation; **taken** items must remain in `currentWeight` and `currentValue`. Only the **undecided** portion may be taken fractionally.
 
-Nếu tính cận bằng cách bỏ qua cả quyết định đã loại hoặc buộc lấy món khác không đúng, cận có thể trở nên quá lỏng hoặc **không còn bao phủ mọi nghiệm của nhánh**. Trong chương trình, sắp các món **một lần theo tỷ số giảm**, rồi quyết định từng món theo thứ tự ấy; phần còn lại của mảng là các món chưa quyết định.
+If a bound is computed while ignoring excluded decisions or forcing wrong items, the bound can become too loose or **fail to cover all solutions of the branch**. In the program, items are sorted **once by descending ratio**, and items are decided one by one in that order; the suffix of the array is the undecided items.
 
 ---
 
-## 9. Minh họa việc cập nhật incumbent và cắt nhánh
+## 9. Illustrating Incumbent Updates and Pruning
 
-Nhắc lại:
+Recall:
 
-- Sức chứa 8.
-- Greedy tìm `{D,A}` có giá trị **11**, khối lượng **7**.
-- Cận gốc theo relaxation là `13` (làm tròn lên).
+- Capacity 8.
+- Greedy finds `{D,A}` with value **11**, weight **7**.
+- Root bound from relaxation is `13` (rounded up).
 
-DFS thử nhánh **lấy món** trước, rồi mới thử nhánh **bỏ món**.
+DFS tries the **take item** branch first, then the **skip item** branch.
 
-### 9.1. Bắt đầu từ món D
+### 9.1. Starting from Item D
 
-Nhánh lấy D có:
+The branch taking D has:
 
 ```text
-Đã lấy: D
-Khối lượng: 5
-Giá trị: 8
-Món còn lại: A, B, C
-Sức chứa còn: 3
+Taken: D
+Weight: 5
+Value: 8
+Remaining items: A, B, C
+Remaining capacity: 3
 ```
 
-Relaxation có thể lấy hết A (giá trị 3), rồi phân số B (giá trị 4/3):
+The relaxation can take all of A (value 3), then a fraction of B (value 4/3):
 
 \[
 UB\le8+3+\left\lceil\frac{1\cdot4}{3}\right\rceil=13.
 \]
 
-Do `13>11`, chưa thể cắt; thuật toán tiếp tục tìm kiếm.
+Since `13>11`, it cannot prune yet; the algorithm continues searching.
 
-### 9.2. Nhánh lấy D rồi lấy A
+### 9.2. Branch Taking D Then Taking A
 
-Lúc này:
+At this point:
 
 ```text
-Đã lấy: D,A
-Khối lượng: 7
-Giá trị: 11
-Sức chứa còn: 1
+Taken: D,A
+Weight: 7
+Value: 11
+Remaining capacity: 1
 ```
 
-Không thể lấy nguyên B hoặc C; các nhánh ấy không tạo nghiệm tốt hơn 11. Cận làm tròn lên của các nút trước khi quyết định hết có thể vẫn lỏng, nên code vẫn đi qua một vài trạng thái rồi mới cắt.
+Neither B nor C can be taken whole; those branches cannot produce a solution better than 11. The ceiling-rounded bound at nodes before all decisions are made may still be loose, so the code visits a few states before pruning.
 
-Điều này **không phải lỗi**: cận an toàn có thể chưa đủ chặt để cắt sớm nhất có thể.
+This is **not a bug**: a safe bound may simply not be tight enough to prune at the earliest possible moment.
 
-### 9.3. Nhánh lấy D, bỏ A, lấy B
+### 9.3. Branch Taking D, Skipping A, Taking B
 
-Bỏ A nhưng lấy B cho:
+Skipping A but taking B gives:
 
 \[
 w(D)+w(B)=5+3=8,\qquad v(D)+v(B)=8+4=12.
 \]
 
-DFS đến một nghiệm hoàn chỉnh với các món khác được bỏ. **Incumbent cập nhật từ 11 lên 12** và lưu tập `{B,D}` theo chỉ số gốc `[1,3]`.
+DFS reaches a complete solution with the remaining items skipped. **The incumbent updates from 11 to 12** and saves subset `{B,D}` with original indices `[1,3]`.
 
-Từ đây, mọi nhánh có **cận trên ≤12** đều có thể bị loại nếu chỉ cần một nghiệm tối ưu.
+From this point on, any branch with **upper bound ≤12** can be discarded if only one optimal solution is needed.
 
-### 9.4. Kết quả của thuật toán minh họa
+### 9.4. Result of the Demonstration Algorithm
 
-Với quy tắc sắp theo tỷ số, thử lấy trước, chỉ cập nhật khi **tốt hơn nghiêm ngặt**, và cận làm tròn lên bằng số nguyên:
+With the rule of sorting by ratio, trying take first, updating only on **strict improvement**, and integer ceiling-rounded bound:
 
 ```text
-Nghiệm khởi tạo bằng greedy: giá trị 11
-Giá trị tối ưu được tìm:   12
-Khối lượng nghiệm tối ưu:  8
-Chỉ số gốc được chọn:     [1, 3]
+Greedy initial solution: value 11
+Optimal value found:     12
+Optimal solution weight: 8
+Selected original indices: [1, 3]
 ```
 
-Ví dụ code bên dưới còn đếm **10 nút DFS đã ghé** và **3 nút được cắt do cận**. Đây là số đếm của **cách cài và thứ tự duyệt cụ thể**, không phải tính chất bất biến của mọi chương trình branch-and-bound giải cùng bộ dữ liệu.
+The code example below also counts **10 visited DFS nodes** and **3 nodes pruned by bound**. These counts belong to this **specific implementation and traversal order**, not an invariant property of every branch-and-bound program solving the same dataset.
 
 ---
 
-## 10. Java 17+: branch-and-bound hoàn chỉnh cho ba lô 0/1
+## 10. Java 17+: Complete Branch-and-Bound for 0/1 Knapsack
 
-Chương trình đầy đủ có tên **`KnapsackBranchBoundDemo.java`**. Nó:
+The complete program is named **`KnapsackBranchBoundDemo.java`**. It:
 
-- Nhận hai mảng `weights` và `values`, cùng sức chứa `capacity`.
-- Kiểm tra mảng không null, cùng độ dài, mỗi khối lượng dương, mỗi giá trị không âm, sức chứa không âm.
-- Giới hạn n≤30 để **minh họa**, nhưng vẫn cảnh báo worst-case theo hàm mũ.
-- Sắp món theo tỷ số lợi ích/khối lượng **giảm**, phá hòa bằng **chỉ số input ban đầu**.
-- Khởi tạo incumbent bằng **một nghiệm tham lam khả thi**, không mặc định đó là nghiệm tối ưu.
-- Dùng **cận trên của ba lô phân số**, tính bằng **số nguyên long và làm tròn lên**.
-- Duyệt **nhánh lấy trước, nhánh bỏ sau**, lưu lựa chọn hiện thời và snapshot nghiệm tốt nhất.
-- Trả giá trị tối ưu, khối lượng nghiệm, các **chỉ số input gốc**, cùng thống kê.
+- Accepts two arrays `weights` and `values`, plus `capacity`.
+- Validates non-null arrays, equal length, positive weights, non-negative values, non-negative capacity.
+- Caps `n≤30` for **demonstration**, while still warning about exponential worst-case time.
+- Sorts items by **descending** profit/weight ratio, breaking ties by **initial input index**.
+- Initializes the incumbent with **a feasible greedy solution**, without assuming it is optimal.
+- Uses the **fractional knapsack upper bound**, computed in **long integer arithmetic rounded up**.
+- Traverses the **take branch first, skip branch second**, tracking current selections and snapshotting the best solution.
+- Returns the optimal value, solution weight, **original input indices**, and statistics.
 
 ```java
 import java.util.Arrays;
@@ -798,14 +798,14 @@ public final class KnapsackBranchBoundDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ```bash
 javac KnapsackBranchBoundDemo.java
 java KnapsackBranchBoundDemo
 ```
 
-**Đầu ra chuẩn chính xác:**
+**Exact standard output:**
 
 ```text
 Weights: [2, 3, 4, 5]
@@ -821,29 +821,29 @@ Zero capacity optimum: 0
 No item fits optimum: 0
 ```
 
-### 10.1. Vì sao có hai lần sắp xếp trong ví dụ?
+### 10.1. Why Are There Two Sorts in the Example?
 
-Ở đây **chỉ phép sắp thứ hai theo tỷ số** là cần thiết để tạo cận ba lô phân số. Nếu muốn mã ngắn hơn, có thể **xóa hoàn toàn lời gọi `Arrays.sort(items, Comparator...)` đầu tiên** vì nó không thay đổi kết quả cuối: lần sắp thứ hai đặt các món theo tỷ số và chỉ số gốc đã định nghĩa.
+Here **only the second sort by ratio** is needed to construct the fractional knapsack bound. If you want shorter code, you can **completely remove the first `Arrays.sort(items, Comparator...)` call** because it does not change the final result: the second sort orders items by the defined ratio and original index.
 
-Lời gọi sort đầu tiên chỉ để minh họa rằng một thứ tự sắp không liên quan sẽ bị **thay thế** bởi comparator chính; chương trình chạy đúng nhưng làm thừa công. Trong code production, nên dùng **duy nhất sort theo tỷ số** như phần so sánh `Long.compare(right,left)` bên dưới.
+The first sort call is only there to illustrate that an unrelated ordering gets **overwritten** by the main comparator; the program runs correctly but does redundant work. In production code, use **only the sort by ratio** like the `Long.compare(right,left)` comparison below it.
 
-### 10.2. Vì sao comparator không dùng phép chia double?
+### 10.2. Why Doesn't the Comparator Use double Division?
 
-Nếu so sánh hai tỷ số `v_a/w_a` và `v_b/w_b`, với `w_a,w_b>0`, ta có thể so sánh:
+To compare two ratios `v_a/w_a` and `v_b/w_b`, with `w_a,w_b>0`, we can compare:
 
 \[
-v_a\cdot w_b\quad\text{và}\quad v_b\cdot w_a.
+v_a\cdot w_b\quad\text{and}\quad v_b\cdot w_a.
 \]
 
-Code dùng `long` cho các tích `int×int` để tránh tràn `int` và tránh trường hợp hai tỷ số rất gần nhau bị nhận nhầm thứ tự do sai số `double`.
+The code uses `long` for the `int×int` products to avoid `int` overflow and prevent two very close ratios from being misordered due to `double` precision error.
 
-Trong một hệ thống cho phép `long` cực lớn ở cả tử và mẫu, các tích chéo có thể vượt `long`; khi đó cần dùng `BigInteger` hoặc phép so sánh phân số chính xác khác. Ví dụ này chỉ nhận trọng số và giá trị `int`.
+In a system that allows huge `long` values in both numerator and denominator, cross products may overflow `long`; in that case, use `BigInteger` or another exact fraction comparison. This example only accepts `int` weights and values.
 
-### 10.3. Cận nguyên và trường hợp hòa
+### 10.3. Integer Bound and Tie Cases
 
-Cận tính bằng **làm tròn lên** phần lợi ích phân số, nên có thể hơi cao hơn giá trị tốt nhất thực sự. Nó vẫn là **cận trên**, chỉ có thể làm thuật toán xét thêm nhánh chứ không làm mất nghiệm tối ưu.
+The bound is computed by **rounding up** the fractional profit contribution, so it may be slightly higher than the true best value. It remains an **upper bound**, which can only cause the algorithm to explore extra branches without losing the optimal solution.
 
-Điều kiện:
+The condition:
 
 ```java
 if (optimistic <= bestValue) {
@@ -852,70 +852,70 @@ if (optimistic <= bestValue) {
 }
 ```
 
-hợp lệ vì bài yêu cầu **một** tập tối ưu. Nếu muốn **tất cả** tập tối ưu hoặc nghiệm thứ cấp có trọng số nhỏ nhất khi bằng giá trị, cần thiết kế lại điều kiện cắt và cập nhật kết quả.
+is valid because the problem requires **one** optimal subset. If you want **all** optimal subsets or a secondary tie-break such as smallest weight on equal value, you need to redesign the pruning condition and result update logic.
 
-### 10.4. Nghiệm tham lam được lưu thế nào?
+### 10.4. How Is the Greedy Solution Saved?
 
-`initializeGreedyIncumbent` xây một lựa chọn cụ thể trong `bestChosen[]` và tính:
+`initializeGreedyIncumbent` builds a concrete selection in `bestChosen[]` and computes:
 
-- `bestWeight`: tổng khối lượng của lựa chọn.
-- `bestValue`: tổng giá trị.
-- `greedyInitialValue`: snapshot giá trị incumbent ban đầu để báo cáo.
+- `bestWeight`: total weight of the selection.
+- `bestValue`: total value.
+- `greedyInitialValue`: snapshot of the initial incumbent value for reporting.
 
-Khi DFS tìm ra một tập tốt hơn, nó thay `bestValue`, `bestWeight` và chép `chosen[]` vào `bestChosen[]`. Mảng trả `originalIndices` được sắp lại theo **chỉ số input ban đầu** để người gọi không nhầm với thứ tự sắp theo tỷ số.
+When DFS finds a better subset, it replaces `bestValue`, `bestWeight`, and copies `chosen[]` into `bestChosen[]`. The returned `originalIndices` array is re-sorted by **initial input index** so callers do not confuse it with the ratio-sorted order.
 
-### 10.5. Bảo đảm số học của code
+### 10.5. Arithmetic Guarantees of the Code
 
-Vì số món được giới hạn ≤30, từng giá trị là `int≥0` và từng khối lượng là `int>0`:
+Because the number of items is capped at ≤30, each value is `int≥0`, and each weight is `int>0`:
 
-- Tổng giá trị tối đa của 30 món dưới khoảng `30(2^{31}-1)`, nhỏ hơn rất nhiều `Long.MAX_VALUE`.
-- Tích `free × item.value` và tích chéo giữa hai số `int≥0` cũng nằm trong phạm vi `long` có dấu.
-- Biểu thức `numerator + weight - 1` vẫn nằm trong `long` với các giới hạn đã cho.
-- `usedWeight` không vượt `capacity≤Integer.MAX_VALUE` vì nhánh lấy món chỉ được gọi sau khi kiểm tra sức chứa.
+- The maximum total value of 30 items is under about `30(2^{31}-1)`, much smaller than `Long.MAX_VALUE`.
+- The product `free × item.value` and cross products between two `int≥0` values also fit within signed `long`.
+- The expression `numerator + weight - 1` still fits within `long` under the given bounds.
+- `usedWeight` never exceeds `capacity≤Integer.MAX_VALUE` because the take branch is only called after checking capacity.
 
-Nếu bỏ ràng buộc số món hoặc nâng miền trọng số/giá trị thành `long`, phải **kiểm toán lại tràn số**, không tự dùng chứng minh an toàn số học của phiên bản này.
+If you lift the item count limit or widen weights/values to `long`, you must **re-audit for overflow**, rather than assuming the arithmetic safety proof of this version still holds.
 
-### 10.6. Giới hạn bộ nhớ của nghiệm
+### 10.6. Memory Limits of the Solution
 
-Chương trình chỉ lưu:
+The program only stores:
 
-- Mảng món đã sắp.
-- Mảng `chosen[]` đang duyệt.
-- Mảng `bestChosen[]` cho incumbent.
-- Các biến đếm và stack đệ quy.
+- The sorted item array.
+- The `chosen[]` array currently being explored.
+- The `bestChosen[]` array for the incumbent.
+- Counter variables and the recursion stack.
 
-Nó **không lưu toàn bộ cây tìm kiếm**. Do đó bộ nhớ làm việc khoảng `O(n)`, nhưng **thời gian worst-case vẫn tăng theo hàm mũ**. Giới hạn n≤30 là hàng rào ví dụ, **không hứa** mọi đầu vào n=30 sẽ chạy nhanh.
+It **does not store the entire search tree**. Therefore working memory is about `O(n)`, yet **worst-case time still grows exponentially**. The `n≤30` limit is a demo guardrail, **not a promise** that every input with `n=30` will run fast.
 
 ---
 
-## 11. Chứng minh cận ba lô phân số là an toàn
+## 11. Proving the Fractional Knapsack Bound Is Safe
 
-Để bảo đảm branch-and-bound đúng, điều quan trọng nhất là chứng minh `upperBound` **không thấp hơn** lợi ích của bất kỳ phần tiếp nối 0/1 hợp lệ nào.
+To guarantee branch-and-bound is correct, the most important step is proving `upperBound` is **no lower than** the profit of any valid 0/1 completion.
 
-Giả sử ở một nút N đã:
+Suppose at a node N we have:
 
-- Chọn một số món, tổng khối lượng W và lợi ích V.
-- Loại một số món.
-- Còn các món chưa quyết định R.
-- Còn sức chứa `C-W≥0`.
+- Chosen some items with total weight W and profit V.
+- Excluded some items.
+- Remaining undecided items R.
+- Remaining capacity `C-W≥0`.
 
-Mọi nghiệm hợp lệ hoàn tất từ N có tập món thêm `T⊆R` và:
+Every valid solution completed from N adds a subset `T⊆R` with:
 
 \[
 \sum_{i\in T}w_i\le C-W.
 \]
 
-Nghiệm `T` cũng là một lựa chọn hợp lệ của bài **ba lô phân số** trên R, vì bài phân số cho phép mỗi phần tử có hệ số trong `[0,1]`, bao gồm hai giá trị 0 và 1. Do đó:
+Solution `T` is also a valid choice for the **fractional knapsack** problem over R, because the fractional problem allows each element to have a coefficient in `[0,1]`, which includes both 0 and 1. Hence:
 
 \[
-\max_{\text{0/1 hoàn tất}}(V+\sum_{i\in T}v_i)
+\max_{\text{0/1 completions}}(V+\sum_{i\in T}v_i)
 \le
-V+\max_{\text{phân số}} \sum_{i\in R} v_i y_i.
+V+\max_{\text{fractional}} \sum_{i\in R} v_i y_i.
 \]
 
-Với `v_i≥0,w_i>0`, thuật toán lấy theo tỷ số giảm cho tối ưu của relaxation phân số. Nếu lấy toàn bộ các món cho tới khi không còn đủ chỗ, rồi lấy một phần của món kế tiếp, ta thu **cận trên thực** của mọi nghiệm 0/1.
+With `v_i≥0,w_i>0`, taking items in descending ratio order gives the optimum of the fractional relaxation. Taking whole items until no room remains, and then a fraction of the next item, yields a **true upper bound** for all 0/1 solutions.
 
-Code thay phần lợi ích phân số cuối cùng bằng **giá trị nguyên làm tròn lên**, nên kết quả không nhỏ hơn cận thực:
+The code replaces the final fractional profit part with its **ceiling-rounded integer value**, so the result is no smaller than the true bound:
 
 \[
 UB_{\mathrm{code}}(N)
@@ -923,249 +923,249 @@ UB_{\mathrm{code}}(N)
 \ge\max_{x\in F(N)}f(x).
 \]
 
-Vì vậy, khi `UB_code(N)≤bestValue`, mọi nghiệm hợp lệ trong N đều có giá trị `≤bestValue`. Cắt N là **an toàn**.
+Therefore, when `UB_code(N)≤bestValue`, all valid solutions in N have value `≤bestValue`. Pruning N is **safe**.
 
-### 11.1. Vì sao phải sort các món theo tỷ số trước?
+### 11.1. Why Must Items Be Sorted by Ratio First?
 
-Phương pháp “lấy phần tử phân số đầu tiên không vừa” chỉ tính đúng **giá trị tối ưu phân số** nếu các món trong suffix đã được sắp theo `v/w` giảm. Nếu không sort, việc chọn một món tỷ số thấp trước có thể tiêu thụ sức chứa, khiến kết quả phân số tìm được thấp hơn một nghiệm 0/1 đang ẩn ở phần còn lại.
+The method of "taking a fraction of the first item that does not fit" only computes the **fractional optimal value** if items in the suffix are sorted by descending `v/w`. If unsorted, picking a low-ratio item first can consume capacity, making the computed fractional value lower than a 0/1 solution hidden in the remaining suffix.
 
-Do đó, chỉ thay comparator hoặc chỉ bỏ sort vì “không ảnh hưởng kết quả DFS” có thể **phá chứng minh cận**. Thứ tự phân nhánh có thể tùy ý **nếu bạn thay công thức cận bằng một cận vẫn hợp lệ**; riêng công thức fractional-greedy yêu cầu trình tự tỷ số đúng.
+Thus, changing the comparator or removing the sort because "it shouldn't affect DFS output" can **break the bound proof**. Branching order can be arbitrary **if you replace the bound formula with another still-valid bound**; specifically, the fractional-greedy formula requires proper ratio ordering.
 
-### 11.2. Cận có thể bằng incumbent dù vẫn còn nghiệm tối ưu khác
+### 11.2. Bound Can Equal Incumbent Even When Another Optimal Solution Exists
 
-Giả sử incumbent=12 và một nhánh có `UB=12`. Nhánh có thể chứa **một** nghiệm mới cũng đạt 12, nhưng không có nghiệm nào đạt **lớn hơn 12**.
+Suppose incumbent=12 and a branch has `UB=12`. The branch might contain **a** new solution also achieving 12, but no solution achieving **more than 12**.
 
-Nếu mục tiêu là **một nghiệm tối ưu**, cắt được. Nếu cần **đếm tất cả** nghiệm giá trị 12 hoặc chọn nghiệm có một tiêu chí phụ, phải xem nhánh hòa có còn cần xét hay không.
+If the goal is **one optimal solution**, pruning is allowed. If you need to **count all** solutions of value 12 or select a solution with a secondary criterion, you must check whether tied branches still need to be explored.
 
-### 11.3. Không được tính cận dựa trên nghiệm tham lam 0/1
+### 11.3. Never Compute the Bound Based on a 0/1 Greedy Solution
 
-Một tập món tham lam 0/1 là **một nghiệm khả thi**, nên giá trị của nó **không lớn hơn** tối ưu 0/1; đây là **cận dưới** cho bài cực đại. Không được dùng trực tiếp nó làm cận trên để cắt nhánh.
+A 0/1 greedy subset is **a feasible solution**, so its value is **no larger than** the 0/1 optimum; it is a **lower bound** for maximization. You must not directly use it as an upper bound to prune branches.
 
-Ta dùng **hai vai trò khác nhau**:
+We use **two distinct roles**:
 
-- Greedy 0/1 → cung cấp **incumbent khả thi**.
-- Fractional knapsack → cung cấp **cận trên cho phần chưa xét**.
+- Greedy 0/1 → provides a **feasible incumbent**.
+- Fractional knapsack → provides an **upper bound for the unexplored part**.
 
 ---
 
-## 12. Chứng minh tính đúng của toàn bộ branch-and-bound
+## 12. Proving Correctness of the Whole Branch-and-Bound Algorithm
 
-Đặt tập nghiệm tối ưu của bài là `X^*`. Ta cần chứng minh rằng sau khi thuật toán duyệt xong, nó lưu một nghiệm khả thi đạt giá trị tối ưu.
+Let the optimal solution set of the problem be `X^*`. We need to prove that after the algorithm finishes traversing, it holds a feasible solution achieving the optimal value.
 
-### 12.1. Bất biến incumbent
+### 12.1. Incumbent Invariant
 
-Ở mọi thời điểm, incumbent phải là **một nghiệm hoàn chỉnh khả thi**. Trong ví dụ ba lô:
+At all times, the incumbent must be **a feasible complete solution**. In the knapsack example:
 
-- Seed greedy chọn những món vừa sức, nên khối lượng không vượt C.
-- Mỗi lần cập nhật tại lá, mảng `chosen[]` mô tả các quyết định lấy/bỏ của **tất cả món**, không lấy một món quá một lần.
-- Nhánh lấy chỉ được thực hiện khi khối lượng mới không vượt C.
-- Vì vậy mọi snapshot vào `bestChosen[]` đều là nghiệm khả thi.
+- The greedy seed picks items that fit, so weight does not exceed C.
+- Each update at a leaf uses `chosen[]`, which describes include/exclude decisions for **all items**, taking no item more than once.
+- The include branch is taken only when the new weight does not exceed C.
+- Hence every snapshot into `bestChosen[]` is a feasible solution.
 
-Giá trị của incumbent không giảm vì chỉ cập nhật khi `earnedValue>bestValue`.
+The incumbent value never decreases because it only updates when `earnedValue>bestValue`.
 
-### 12.2. Bất biến cận
+### 12.2. Bound Invariant
 
-Tại mọi nút N:
+At every node N:
 
 \[
 UB(N)\ge\max_{x\in F(N)}f(x).
 \]
 
-Bất biến này được bảo đảm bởi chứng minh relaxation ở mục 11. Dù cận hơi lỏng do làm tròn lên, nó vẫn đúng.
+This invariant is guaranteed by the relaxation proof in Section 11. Even though the bound is slightly looser due to rounding up, it still holds.
 
-### 12.3. An toàn của bước cắt
+### 12.3. Safety of Pruning
 
-Nếu một nút bị cắt khi:
+If a node is pruned when:
 
 \[
 UB(N)\le incumbent,
 \]
 
-thì mọi nghiệm trong N có giá trị `≤incumbent`. Vì incumbent đã đạt được bởi một nghiệm thật, bỏ N **không thể bỏ mất một nghiệm tốt hơn**.
+then every solution in N has value `≤incumbent`. Because `incumbent` is already achieved by an actual solution, discarding N **cannot lose a better solution**.
 
-Nếu nút bị bỏ vì không khả thi, rõ ràng không có nghiệm hợp lệ nào bên dưới. Những nút còn lại được DFS mở rộng và xét từng quyết định, nên không mất nghiệm nào ngoài các nhánh đã được chứng minh không cần.
+If a node is skipped due to infeasibility, clearly there are no valid solutions underneath it. Remaining nodes are expanded by DFS decision by decision, so no solution is lost except branches proven unnecessary.
 
-### 12.4. Kết thúc và tính tối ưu
+### 12.4. Termination and Optimality
 
-Cây có hữu hạn n quyết định nhị phân. Mỗi lời gọi tăng index, nên sau hữu hạn bước DFS kết thúc.
+The tree has finitely many (`n`) binary decisions. Every recursive call increments `index`, so DFS terminates after finitely many steps.
 
-Giả sử vẫn tồn tại một nghiệm khả thi có giá trị **lớn hơn** incumbent cuối cùng. Theo cây phân nhánh, nghiệm ấy nằm trên một đường từ gốc đến lá. Nó không thể nằm trong nhánh cắt do bất khả thi, vì bản thân là nghiệm hợp lệ. Nó cũng không thể nằm trong nhánh cắt do cận, vì cận ở thời điểm cắt đã chứng minh mọi nghiệm trong nhánh không tốt hơn incumbent tại thời điểm đó; incumbent về sau chỉ tăng. Vậy đường ấy phải được khám phá tới lá và cập nhật incumbent — mâu thuẫn.
+Suppose there still exists a feasible solution with value **greater than** the final incumbent. By the branching tree, that solution lies on a path from root to leaf. It cannot lie in a branch pruned for infeasibility, because it is itself a valid solution. Nor can it lie in a branch pruned by bound, because the bound at the time of pruning proved every solution in the branch was no better than the incumbent at that time, and the incumbent only increases afterward. Thus that path must have been explored to a leaf and updated the incumbent — a contradiction.
 
-Do đó incumbent cuối cùng đạt **giá trị tối ưu toàn cục**.
-
----
-
-## 13. Chọn thứ tự duyệt: DFS, breadth-first và best-first
-
-Các chiến lược duyệt khác nhau **không thay đổi điều kiện cắt đúng**, nhưng có thể thay đổi rất lớn lượng công việc thực tế.
-
-### 13.1. DFS: đi sâu trước
-
-Ưu điểm:
-
-- Dễ cài bằng đệ quy.
-- Chỉ cần lưu đường đi đang duyệt, thường `O(depth)` bộ nhớ ngoài dữ liệu bài.
-- Dễ tìm một nghiệm hoàn chỉnh sớm, đặc biệt nếu ưu tiên nhánh **có triển vọng**.
-
-Nhược điểm:
-
-- Có thể mắc lâu trong một nhánh chất lượng kém.
-- Nếu incumbent ban đầu yếu, cận chưa đủ mạnh để cắt sớm.
-
-Chương trình Java dùng **DFS, lấy món trước, bỏ món sau**, và seed greedy để có incumbent ban đầu.
-
-### 13.2. Best-first branch-and-bound
-
-Có thể đặt các nút chưa xét vào một **priority queue**:
-
-- **Cực tiểu:** ưu tiên nút có **cận dưới nhỏ nhất**.
-- **Cực đại:** ưu tiên nút có **cận trên lớn nhất**.
-
-Ý tưởng là xét trước các nhánh còn **khả năng cải thiện** tốt nhất, với hy vọng sớm tìm incumbent tốt hoặc xác lập khoảng tối ưu nhỏ.
-
-Ưu điểm: có thể giúp phát hiện/phủ định các nhánh hứa hẹn nhanh; dễ theo dõi một **cận toàn cục của frontier**.
-
-Nhược điểm: phải lưu nhiều nút đang chờ, có thể dùng **bộ nhớ rất lớn**. Một node cũng phải lưu đủ trạng thái/cha để tiếp tục mở rộng.
-
-**Không đồng nhất:** best-first dùng cận để **xếp lịch khám phá**, còn điều kiện **cắt đúng** vẫn dựa trên so sánh cận và incumbent.
-
-### 13.3. BFS: theo độ sâu
-
-BFS mở rộng các nút cùng mức trước. Nó dễ tổ chức theo số quyết định đã chốt nhưng có thể phải lưu số lượng rất lớn các nút cùng một mức. Đối với bài tối ưu tổ hợp, BFS thường không có lợi thế phổ quát so với DFS hay best-first, trừ khi cấu trúc bài toán hoặc yêu cầu đầu ra phù hợp.
-
-### 13.4. Chọn nhánh có triển vọng trước
-
-Với ba lô, thử **lấy món tỷ số lợi ích/khối lượng cao** trước có thể đưa đến một nghiệm mạnh sớm. Với TSP, thử cạnh ngắn trước có thể giúp tìm một tour có chi phí thấp, làm incumbent tốt hơn.
-
-Đây là **heuristic thứ tự duyệt**, không phải chứng minh rằng những lựa chọn đầu tiên là tối ưu. Dù nhánh “xấu” được xét sau, nó vẫn phải được giữ lại nếu cận chưa đủ để cắt.
+Therefore the final incumbent achieves the **global optimal value**.
 
 ---
 
-## 14. Cận toàn cục, chứng nhận tối ưu và khoảng chênh
+## 13. Choosing Traversal Order: DFS, Breadth-First, and Best-First
 
-Trong branch-and-bound, ngoài incumbent, ta có thể theo dõi cận của **tập các nút chưa xử lý** (*frontier / open nodes*).
+Different traversal strategies **do not change the correct pruning condition**, but they can dramatically change the actual amount of work done.
 
-### 14.1. Cực tiểu
+### 13.1. DFS: Going Deep First
 
-Giả sử incumbent khả thi có chi phí U, và các nút chưa xét có cận dưới `LB(N)`. Đặt:
+Pros:
+
+- Easy to implement recursively.
+- Only needs to store the current path, typically `O(depth)` memory beyond problem data.
+- Tends to find a complete solution early, especially if **promising** branches are prioritized.
+
+Cons:
+
+- Can get stuck for a long time in a poor-quality branch.
+- If the initial incumbent is weak, bounds may not be strong enough to prune early.
+
+The Java program uses **DFS, take item first, skip item second**, and a greedy seed for the initial incumbent.
+
+### 13.2. Best-First Branch-and-Bound
+
+Unexplored nodes can be placed in a **priority queue**:
+
+- **Minimization:** prioritize the node with the **smallest lower bound**.
+- **Maximization:** prioritize the node with the **largest upper bound**.
+
+The idea is to explore the branches with the best **potential for improvement** first, hoping to find a strong incumbent early or tighten the optimality gap quickly.
+
+Pros: can quickly discover or refute promising branches; easy to track a **global frontier bound**.
+
+Cons: must store many waiting nodes, potentially using **very large memory**. Each node must also store enough state/parent data to resume expansion.
+
+**Do not conflate:** best-first uses bounds to **schedule exploration**, while the **correct pruning** condition still relies on comparing a node's bound against the incumbent.
+
+### 13.3. BFS: Level by Level
+
+BFS expands nodes at the same depth first. It is easy to organize by number of fixed decisions, but can end up storing a huge number of nodes at the same level. For combinatorial optimization, BFS rarely has a general advantage over DFS or best-first unless the problem structure or output requirements call for it.
+
+### 13.4. Trying Promising Branches First
+
+For knapsack, trying **high value/weight ratio items first** can lead to a strong solution early. For TSP, trying short edges first can help find a low-cost tour, improving the incumbent.
+
+This is a **traversal-ordering heuristic**, not a proof that early choices are optimal. Even though "worse" branches are visited later, they must still be kept if the bound is not strong enough to prune them.
+
+---
+
+## 14. Global Bound, Optimality Certificate, and Gap
+
+In branch-and-bound, besides the incumbent, we can track the bound of the **set of unprocessed nodes** (*frontier / open nodes*).
+
+### 14.1. Minimization
+
+Suppose a feasible incumbent has cost U, and unprocessed nodes have lower bounds `LB(N)`. Set:
 
 \[
 L_{\mathrm{frontier}}=\min_{N\in frontier}LB(N).
 \]
 
-Mọi nghiệm tốt hơn incumbent hiện tại, nếu tồn tại, phải nằm trong một nhánh còn mở. Vì thế:
+Any solution better than the current incumbent, if one exists, must lie in an open branch. Hence:
 
 \[
 OPT\ge \min(U,L_{\mathrm{frontier}}),\qquad OPT\le U.
 \]
 
-Nếu `L_frontier≥U` (hoặc frontier rỗng), không nhánh nào có thể tốt hơn incumbent; **U đã tối ưu**.
+If `L_frontier≥U` (or the frontier is empty), no branch can beat the incumbent; **U is optimal**.
 
-Ví dụ:
+Example:
 
 ```text
-Tour hiện có: cost U=80 (hợp lệ)
-Frontier có các cận dưới: 75, 88, 96
-=> Chưa thể kết luận tối ưu, vì nhánh LB=75 còn hy vọng.
+Current tour: cost U=80 (valid)
+Frontier has lower bounds: 75, 88, 96
+=> Cannot conclude optimality yet, because branch LB=75 still has hope.
 
-Sau khi xử lý nhánh LB=75:
-Frontier còn các LB: 88, 96
-=> Tất cả LB >= 80, có thể kết luận U=80 tối ưu.
+After processing branch LB=75:
+Frontier remaining LBs: 88, 96
+=> All LB >= 80, can conclude U=80 is optimal.
 ```
 
-### 14.2. Cực đại
+### 14.2. Maximization
 
-Giả sử incumbent khả thi đạt L, còn các nút mở có cận trên `UB(N)`. Đặt:
+Suppose a feasible incumbent achieves L, and open nodes have upper bounds `UB(N)`. Set:
 
 \[
 U_{\mathrm{frontier}}=\max_{N\in frontier}UB(N).
 \]
 
-Ta có:
+We have:
 
 \[
 L\le OPT\le\max(L,U_{\mathrm{frontier}}).
 \]
 
-Nếu `U_frontier≤L` (hoặc frontier rỗng), incumbent đã đạt tối ưu.
+If `U_frontier≤L` (or the frontier is empty), the incumbent has reached optimality.
 
-### 14.3. Khoảng chênh tuyệt đối khi dừng sớm
+### 14.3. Absolute Gap on Early Stopping
 
-Trong một số ứng dụng cần dừng theo giới hạn thời gian thay vì chứng minh tối ưu:
+In some applications that must stop under a time limit rather than proving optimality:
 
-- **Cực tiểu:** đã có nghiệm chi phí U và cận dưới toàn cục hợp lệ L, khoảng chênh tuyệt đối tối đa là `U-L≥0` (sau khi bảo đảm L≤U).
-- **Cực đại:** đã có nghiệm giá trị L và cận trên toàn cục hợp lệ U, khoảng chênh tối đa là `U-L≥0`.
+- **Minimization:** given a solution of cost U and a valid global lower bound L, the maximum absolute gap is `U-L≥0` (after ensuring L≤U).
+- **Maximization:** given a solution of value L and a valid global upper bound U, the maximum gap is `U-L≥0`.
 
-Những con số này giúp công bố mức chưa chắc chắn. Nhưng **không được tự gọi incumbent là tối ưu chính xác** khi cận trên/dưới còn khoảng cách.
+These numbers allow reporting the level of uncertainty. However, **never call the incumbent an exact optimum** while a gap remains between the upper and lower bounds.
 
-Nếu không có nghiệm khả thi nào, chưa thể công bố một incumbent hữu hạn hoặc tỷ lệ gap theo nghiệm hiện có; nếu frontier còn mở, bài toán có thể vẫn chưa biết là khả thi hay bất khả thi.
+If no feasible solution exists yet, you cannot report a finite incumbent or a relative gap against a current solution; if the frontier is still open, it may not even be known yet whether the problem is feasible or infeasible.
 
-### 14.4. Quy ước khi frontier rỗng
+### 14.4. Convention When the Frontier Is Empty
 
-Khi không còn nút chưa xét:
+When no unexplored nodes remain:
 
-- Nếu **đã có incumbent hợp lệ**, nghiệm ấy tối ưu (mọi nhánh còn lại đều đã xét/cắt đúng).
-- Nếu **chưa có nghiệm**, bài toán **không khả thi** theo những ràng buộc đã được bao phủ.
+- If **a valid incumbent exists**, that solution is optimal (all other branches were explored or properly pruned).
+- If **no solution exists**, the problem is **infeasible** under the covered constraints.
 
-Không được dùng công thức `min/max` trên tập rỗng mà quên định nghĩa trường hợp kết thúc này.
+Never apply `min/max` formulas over an empty set without defining this termination case.
 
 ---
 
-## 15. Những điều kiện khiến cận sai
+## 15. Conditions That Make a Bound Wrong
 
-### 15.1. Cắt bằng chi phí đã tích lũy trong bài có phần chi phí âm
+### 15.1. Pruning by Accumulated Cost When Negative Costs Exist
 
-Trong cực tiểu với các chi phí cộng **không âm**, nếu chi phí đường đi đã chọn đã ≥ incumbent, và mọi phần tiếp nối không thể làm tổng giảm, có thể cắt.
+In minimization with **non-negative** additive costs, if the cost of the chosen path is already ≥ incumbent and no extension can reduce the total, pruning is valid.
 
-Nhưng nếu những quyết định tương lai có **chi phí âm hoặc phần thưởng âm**, tổng chi phí hoàn chỉnh có thể **nhỏ hơn** chi phí hiện tại. Ví dụ:
+However, if future decisions can have **negative costs or negative penalties (rewards)**, the complete cost can be **smaller** than the current cost. Example:
 
 ```text
-Incumbent cực tiểu = 10
-Chi phí đã tích lũy = 12
-Một quyết định tương lai có chi phí = -5
-Tổng hoàn chỉnh = 7 < 10
+Minimization incumbent = 10
+Accumulated cost = 12
+A future decision has cost = -5
+Complete total = 7 < 10
 ```
 
-Cắt chỉ vì `12≥10` sẽ **sai**. Cần cận dưới đúng có tính đến mọi khả năng giảm chi phí.
+Pruning just because `12≥10` would be **wrong**. You need a valid lower bound that accounts for all possibilities of cost reduction.
 
-### 15.2. Cắt bằng lợi ích đã tích lũy trong bài cực đại
+### 15.2. Pruning by Accumulated Profit in Maximization
 
-Ở cực đại, nếu đã đạt 11 và một nhánh hiện có lợi ích 8, không được bỏ chỉ vì `8<11`. Những quyết định còn lại có thể đem thêm 20 lợi ích, đạt 28.
+In maximization, if you have achieved 11 and a branch currently has profit 8, do not discard it just because `8<11`. Remaining decisions might add 20 profit, reaching 28.
 
-Ta cần **cận trên cho toàn bộ phần tiếp nối**, không phải so trực tiếp giá trị hiện tại.
+You need an **upper bound for the entire continuation**, not a direct comparison against the current value.
 
-### 15.3. Cận bỏ qua một ràng buộc theo hướng sai
+### 15.3. Bound Dropping a Constraint in the Wrong Direction
 
-Nới lỏng bài toán có thể tạo cận đúng nếu bỏ ràng buộc theo hướng **mở rộng miền nghiệm**. Nhưng nếu cách tính “cận” vô tình **giới hạn thêm** lựa chọn, nghiệm tối ưu của bài đơn giản hóa có thể thấp hơn tối ưu gốc trong cực đại hoặc cao hơn trong cực tiểu, khiến cắt nhánh sai.
+Relaxing a problem produces a valid bound if dropping constraints **expands the feasible region**. But if a "bound" calculation accidentally **restricts** choices further, the optimum of the simplified problem can be lower than the original optimum in maximization or higher in minimization, causing wrong pruning.
 
-Ví dụ dùng một heuristic 0/1 chọn được 11 và gán “UB=11” cho bài ba lô có optimum 12 là **sai cận**.
+For example, using a 0/1 heuristic that picks 11 and setting "UB=11" for a knapsack whose optimum is 12 is an **invalid bound**.
 
-### 15.4. Sai số số thực
+### 15.4. Floating-Point Error
 
-Một cận trên cực đại bị **làm tròn xuống** hoặc một cận dưới cực tiểu bị **làm tròn lên** quá mức có thể cắt sai. Đối với các phép tính số thực:
+A maximization upper bound **rounded down** or a minimization lower bound **rounded up** excessively can cause wrong pruning. For floating-point calculations:
 
-- Chọn cách làm tròn bảo thủ đúng chiều.
-- Nếu cần, dùng số hữu tỷ/số nguyên chính xác.
-- Kiểm tra biên tràn và NaN.
-- Với bài số nguyên, tận dụng tính nguyên của mục tiêu bằng một phép biến đổi có chứng minh.
+- Choose conservative rounding in the safe direction.
+- If needed, use exact rationals or integers.
+- Check for overflow and NaN.
+- For integer problems, exploit integrality of the objective with a proven transformation.
 
-### 15.5. Phá hòa không đúng yêu cầu
+### 15.5. Breaking Ties Against Requirements
 
-Nếu cần **mọi nghiệm tối ưu**, cắt khi cận bằng incumbent có thể làm thiếu các nghiệm hòa. Nếu cần chọn nghiệm có **chi phí phụ thấp nhất** sau khi tối ưu tiêu chí chính, so sánh chỉ theo một scalar của tiêu chí chính cũng có thể loại nhầm nghiệm tốt hơn về tiêu chí phụ.
+If **all optimal solutions** are required, pruning when the bound equals the incumbent can miss tied solutions. If you need the solution with the **lowest secondary cost** after optimizing the primary criterion, comparing only by a single primary scalar can also wrongly discard solutions better on the secondary criterion.
 
-Cần xác định mục tiêu và cách phá hòa **trước khi thiết kế cận**.
+Define the objective and tie-breaking rules **before designing the bound**.
 
 ---
 
-## 16. Ứng dụng: bài toán người du lịch cực tiểu
+## 16. Application: Minimization Traveling Salesperson Problem
 
-Với TSP trên một đồ thị có hướng hoặc vô hướng, lời giải khả thi là **một chu trình Hamilton thật**: bắt đầu, thăm các đỉnh yêu cầu theo ràng buộc rồi quay về điểm đầu qua các cạnh hợp lệ.
+For TSP on a directed or undirected graph, a feasible solution is **an actual Hamiltonian cycle**: starting at a vertex, visiting all required vertices subject to constraints, and returning to the starting point via valid edges.
 
-Một tour tham lam kiểu **nearest neighbor** có thể cung cấp một incumbent nhanh nếu nó thực sự đi đủ đỉnh và quay về được. Nó không nhất thiết tối ưu, và trên đồ thị có cạnh thiếu có thể mắc kẹt; không được nhận một hành trình không hoàn chỉnh làm incumbent.
+A greedy tour like **nearest neighbor** can provide a quick incumbent if it actually visits every vertex and manages to return. It is not guaranteed to be optimal, and on a graph with missing edges it may get stuck; never accept an incomplete path as an incumbent.
 
-### 16.1. Cận dưới cần chứng minh
+### 16.1. Lower Bound Requiring Proof
 
-Với TSP **đối xứng, không âm, đồ thị đầy đủ** và một đường đi một phần từ gốc tới đỉnh u, còn tập đỉnh R chưa thăm, một dạng cận dưới trực quan (khi `R` không rỗng) là:
+For **symmetric, non-negative, complete-graph** TSP with a partial path from the root to vertex u and unvisited vertex set R, an intuitive lower bound (when `R` is non-empty) is:
 
 \[
 LB=
@@ -1175,186 +1175,186 @@ costSoFar
 +\min_{r\in R}w[r][start].
 \]
 
-Trong đó:
+Where:
 
-- `MST(R)` là chi phí cây khung nhỏ nhất nối các đỉnh chưa thăm R theo trọng số vô hướng.
-- `min w[u][r]` là chi phí ít nhất có thể dùng để đi từ đầu mút hiện tại sang một đỉnh chưa thăm.
-- `min w[r][start]` là chi phí ít nhất có thể đi từ một đỉnh chưa thăm về điểm xuất phát.
+- `MST(R)` is the cost of the minimum spanning tree connecting the unvisited vertices R with undirected weights.
+- `min w[u][r]` is the minimum possible cost to go from the current endpoint to an unvisited vertex.
+- `min w[r][start]` is the minimum possible cost to go from an unvisited vertex back to the start.
 
-**Vì sao là cận dưới?** Trong mọi tour hợp lệ hoàn tất đường đi hiện tại, đoạn đi qua tất cả R phải chứa một cách nối các đỉnh R; những cạnh nội bộ của tour đó tạo một cây nối R nên có chi phí không nhỏ hơn `MST(R)`. Ngoài ra phải có cạnh từ u vào R và cạnh từ R về start. Do đó mọi tour hoàn chỉnh phải tốn ít nhất tổng ba thành phần cộng chi phí đã đi.
+**Why is it a lower bound?** In every valid tour completing the current path, the segment passing through all of R must connect the vertices of R; the internal edges of that tour form a tree spanning R, so their cost is at least `MST(R)`. In addition, there must be an edge from u into R and an edge from R back to start. Therefore every complete tour must cost at least the sum of these three components plus the cost spent so far.
 
-Khi `R` chỉ có một đỉnh, quy ước `MST(R)=0`, hai cạnh nối vẫn bắt buộc. Khi `R` rỗng, cận là `costSoFar+w[u][start]` nếu cạnh đóng tour tồn tại, không được tiếp tục dùng phép min trên tập rỗng.
+When `R` has only one vertex, `MST(R)=0` by convention, and the two connecting edges are still required. When `R` is empty, the bound is `costSoFar+w[u][start]` if the closing edge exists; do not continue taking minimums over an empty set.
 
-**Giới hạn:** công thức ở đây dành cho TSP đối xứng có những giả thiết đã nêu; không dùng nguyên `MST` vô hướng làm cận dưới cho TSP **có hướng** hoặc bài có ràng buộc thời gian/tải trọng mà không chứng minh lại.
+**Limitation:** this formula applies to symmetric TSP under the stated assumptions; do not use an undirected `MST` as-is for a lower bound on **directed** TSP or problems with time windows/capacity constraints without proving it anew.
 
-### 16.2. Ví dụ dùng incumbent và cận
+### 16.2. Example Using Incumbent and Bound
 
 ```text
-Đã có tour hợp lệ: chi phí 95.
-Nhánh A: cận dưới 100 -> cắt.
-Nhánh B: cận dưới 93  -> chưa thể cắt.
-Nhánh C: cận dưới 70  -> chưa thể cắt.
+Valid tour already found: cost 95.
+Branch A: lower bound 100 -> prune.
+Branch B: lower bound 93  -> cannot prune yet.
+Branch C: lower bound 70  -> cannot prune yet.
 ```
 
-Nếu sau đó tìm được tour hợp lệ chi phí **82**, incumbent giảm thành 82. Khi đó nhánh B với cận dưới 93 cũng bị cắt; nhánh C vẫn chưa đủ điều kiện cắt.
+If a valid tour of cost **82** is found later, the incumbent drops to 82. Then branch B with lower bound 93 is also pruned; branch C still cannot be pruned yet.
 
-**Đây là lý do incumbent và bound tác động lẫn nhau:** incumbent tốt hơn làm ngưỡng cắt mạnh hơn; cận chặt hơn giúp bỏ nhiều nhánh; thứ tự duyệt tốt giúp tìm incumbent mạnh sớm.
+**This is why incumbent and bound interact:** a better incumbent strengthens the pruning threshold; a tighter bound discards more branches; a good traversal order helps find a strong incumbent early.
 
 ---
 
-## 17. Ứng dụng: phân công công việc cho người thực hiện
+## 17. Application: Job Assignment to Workers
 
-Giả sử có n người và n việc. Mỗi người phải nhận **đúng một việc**, mỗi việc giao cho **đúng một người**, và `cost[i][j]` là chi phí người i làm việc j. Mục tiêu là **cực tiểu tổng chi phí**.
+Suppose there are n workers and n jobs. Each worker must receive **exactly one job**, each job is assigned to **exactly one worker**, and `cost[i][j]` is the cost of worker i doing job j. The goal is to **minimize total cost**.
 
-Một nút quyết định đã giao xong k người đầu, còn tập công việc chưa dùng. Phần chi phí đã chọn là `currentCost`.
+A decision node has assigned the first k workers, leaving a set of unused jobs. The accumulated cost so far is `currentCost`.
 
-Một cận dưới đơn giản:
+A simple lower bound:
 
 \[
 LB(N)=currentCost+
-\sum_{\text{người }i\text{ chưa giao}}
-\min_{\text{việc }j\text{ chưa dùng}}cost[i][j].
+\sum_{\text{unassigned worker }i}
+\min_{\text{unused job }j}cost[i][j].
 \]
 
-Vì sao đúng?
+Why is this valid?
 
-- Mỗi người còn lại cuối cùng phải nhận **một** việc chưa dùng.
-- Chi phí của họ không thể nhỏ hơn **mức nhỏ nhất trong những việc chưa dùng**.
-- Cộng những mức tối thiểu này tạo **cận dưới** cho mọi cách phân công hoàn chỉnh.
+- Each remaining worker must eventually receive **one** unused job.
+- Their cost cannot be smaller than the **minimum among the unused jobs**.
+- Summing these minimums yields a **lower bound** for all complete assignments.
 
-Có thể cận này chọn **cùng một công việc** làm rẻ nhất cho nhiều người, dù nghiệm thật không được giao một việc cho hai người. Điều đó khiến cận **lạc quan**, nhưng vẫn hợp lệ: bài cận **bỏ bớt** ràng buộc các người phải nhận công việc khác nhau.
+This bound may pick the **same job** as the cheapest for multiple workers, even though a real solution cannot assign one job to two workers. That makes the bound **optimistic**, yet still valid: the bound problem **relaxes** the constraint that workers must receive distinct jobs.
 
-Nếu đã có phân công khả thi chi phí 25 và một nút có cận dưới 28, ta cắt nút đó. Nếu cận dưới 20, chưa cắt được vì có thể vẫn tồn tại một phân công hoàn chỉnh tốt hơn 25.
+If a feasible assignment of cost 25 already exists and a node has lower bound 28, we prune that node. If the lower bound is 20, we cannot prune because a complete assignment better than 25 might still exist.
 
-**Chú ý:** nếu ma trận có những cặp người–việc bị cấm, phải tính min trên **các lựa chọn còn hợp lệ**. Nếu một người không có việc hợp lệ nào còn lại, có thể xác định nhánh không khả thi. Nếu chỉ dùng giá trị sentinel vô hạn rồi cộng thiếu kiểm soát, code có thể tràn hoặc tạo cận giả.
+**Note:** if the matrix has forbidden worker–job pairs, compute the min over **still-valid choices**. If a worker has no valid jobs remaining, the branch can be identified as infeasible. If you simply use an infinite sentinel value and add carelessly, the code can overflow or produce bogus bounds.
 
 ---
 
-## 18. Nhánh và cận so với quay lui, tham lam và quy hoạch động
+## 18. Branch and Bound vs. Backtracking, Greedy, and Dynamic Programming
 
-| Phương pháp | Ý tưởng chính | Bảo đảm tối ưu trong bài tổng quát? |
+| Method | Core idea | Guarantees optimality in general? |
 | --- | --- | --- |
-| Vét cạn | Xem mọi phương án, chọn tốt nhất | Có, nếu liệt kê đúng hết và tính mục tiêu đúng |
-| Quay lui | Xây nghiệm từng bước, hoàn tác, cắt nhánh vi phạm điều kiện | Có khi vẫn xét mọi nghiệm khả thi cần thiết |
-| Tham lam | Chọn quyết định “tốt ngay” theo quy tắc | Chỉ khi có chứng minh greedy đúng |
-| Quy hoạch động | Gộp trạng thái con có cấu trúc lặp | Có khi trạng thái/chuyển đúng và đủ |
-| Nhánh và cận | Kết hợp nghiệm khả thi tốt nhất với cận cho nhánh chưa xét | Có khi cận hợp lệ, phân nhánh bao phủ nghiệm và thuật toán hoàn tất |
+| Brute force | Inspect every candidate, pick best | Yes, if all are listed properly and objective is computed correctly |
+| Backtracking | Build solution step by step, undo, prune constraint violations | Yes, if all necessary feasible solutions are still explored |
+| Greedy | Pick the "locally best" decision by a rule | Only when a greedy correctness proof exists |
+| Dynamic programming | Merge subproblems with overlapping structure | Yes, when states/transitions are correct and sufficient |
+| Branch and bound | Combine best feasible solution with bounds for unexplored branches | Yes, when bounds are valid, branching covers solutions, and search completes |
 
-**Quan hệ:** branch-and-bound có thể được xây trên một bộ khung backtracking và bổ sung điều kiện cắt dựa trên incumbent/bound. Nó cũng có thể kết hợp DP, dominance, memoization hoặc relaxations mạnh.
+**Relationship:** branch-and-bound can be built on top of a backtracking skeleton by adding pruning conditions based on incumbent/bound. It can also be combined with DP, dominance, memoization, or strong relaxations.
 
-### 18.1. Vì sao không thể gộp mọi trạng thái giống DP?
+### 18.1. Why Can't All States Be Merged Like DP?
 
-Nếu hai trạng thái có cùng “đỉnh hiện tại” nhưng khác tập đã thăm, chúng có thể có những phần tiếp nối khác nhau. Gộp sai trạng thái làm mất nghiệm.
+If two states share the same "current vertex" but have different visited sets, they can have different valid continuations. Merging states incorrectly loses solutions.
 
-Để dùng dominance hoặc memoization, phải chứng minh hai trạng thái có **cùng thông tin tương lai** và chỉ khác một giá trị tích lũy có thể so sánh. Đây là điều kiện sâu hơn việc thấy hai nút có tên đỉnh hoặc độ sâu giống nhau.
+To use dominance or memoization, you must prove two states have the **same future information** and differ only in a comparable accumulated value. This is a deeper condition than merely seeing two nodes with the same vertex name or depth.
 
-### 18.2. Khi nào dùng branch-and-bound?
+### 18.2. When to Use Branch-and-Bound?
 
-Phù hợp khi:
+Suitable when:
 
-- Không gian nghiệm là tập rời rạc rất lớn, nhưng có thể xây một **cây quyết định**.
-- Có thể tìm **một nghiệm khả thi tốt** đủ nhanh.
-- Có **cận lạc quan tính được rẻ** và đủ chặt để cắt nhiều nhánh.
-- Cần **bảo đảm tối ưu** hơn là chỉ cần một heuristic.
+- The solution space is a huge discrete set, yet a **decision tree** can be constructed.
+- A **good feasible solution** can be found quickly enough.
+- A **cheaply computable optimistic bound** exists that is tight enough to prune many branches.
+- **Guaranteed optimality** is needed rather than just a heuristic.
 
-Không nên kỳ vọng branch-and-bound luôn nhanh: trong bài toán khó, cận có thể quá lỏng và thuật toán vẫn phải xét gần như toàn bộ cây.
+Do not expect branch-and-bound to always be fast: on hard problems, bounds may be too loose and the algorithm still has to inspect nearly the entire tree.
 
 ---
 
-## 19. Phân tích thời gian và bộ nhớ
+## 19. Time and Memory Analysis
 
-### 19.1. Cận xấu nhất
+### 19.1. Worst-Case Bounds
 
-Với ba lô 0/1, nếu quyết định lấy/bỏ cho n món, cây nhị phân đầy đủ có tối đa:
+For 0/1 knapsack, with take/skip decisions for n items, the full binary tree has at most:
 
 \[
 1+2+\cdots+2^n=2^{n+1}-1
 \]
 
-nút. Cận có thể không cắt được nhiều nhánh trong dữ liệu xấu nhất.
+nodes. The bound may fail to prune many branches on worst-case data.
 
-Trong chương trình Java:
+In the Java program:
 
-- Sort n món theo tỷ số: `O(n\log(n+1))`.
-- Mỗi lời gọi DFS tính cận bằng cách quét tối đa n món còn lại: `O(n)`.
-- Số nút DFS worst-case: `O(2^n)`.
+- Sorting n items by ratio: `O(n\log(n+1))`.
+- Each DFS call computes the bound by scanning up to n remaining items: `O(n)`.
+- Worst-case DFS nodes: `O(2^n)`.
 
-Do đó một cận trên an toàn cho thời gian:
+Therefore a safe upper bound on time is:
 
 \[
 \boxed{O(n2^n)}.
 \]
 
-Bộ nhớ:
+Memory:
 
-- Mảng món, `chosen[]` và `bestChosen[]`: `O(n)`.
-- Stack đệ quy sâu tối đa n: `O(n)`.
-- Tổng bộ nhớ làm việc ngoài input: `O(n)`, không lưu tất cả các nút của cây.
+- Item array, `chosen[]`, and `bestChosen[]`: `O(n)`.
+- Recursion stack of depth at most n: `O(n)`.
+- Total working memory beyond input: `O(n)`, without storing all tree nodes.
 
-Best-first branch-and-bound có thể dùng nhiều bộ nhớ hơn vì phải lưu frontier của nhiều nút cùng lúc.
+Best-first branch-and-bound can use much more memory because it must keep a frontier of many nodes simultaneously.
 
-### 19.2. Không có bảo đảm thời gian đa thức cho mọi đầu vào
+### 19.2. No Polynomial-Time Guarantee for All Inputs
 
-Việc chạy nhanh trên một số ví dụ không chứng minh thuật toán có độ phức tạp tốt nhất đa thức. TSP, ba lô và nhiều bài tối ưu tổ hợp thuộc lớp bài toán khó trong trường hợp tổng quát. Hiệu quả thực tế phụ thuộc:
+Running quickly on some examples does not prove the algorithm has polynomial worst-case complexity. TSP, knapsack, and many combinatorial optimization problems belong to hard problem classes in general. Practical efficiency depends on:
 
-- Sức mạnh của incumbent ban đầu.
-- Độ chặt của bound.
-- Thứ tự chọn biến và nhánh.
-- Mức độ hạn chế của các ràng buộc.
-- Chi phí tính bound tại mỗi nút.
-- Khả năng phát hiện dominance và nhánh bất khả thi.
+- Strength of the initial incumbent.
+- Tightness of the bound.
+- Variable and branch ordering.
+- Tightness of the constraints.
+- Cost of computing the bound at each node.
+- Ability to detect dominance and infeasible branches.
 
-Mẫu Java giới hạn n≤30 để học, nhưng ngay cả 30 quyết định có thể tạo tới khoảng **hơn một tỷ lá** nếu cận quá lỏng. Không dùng giới hạn đó như bảo đảm hoàn thành trong thời gian ngắn.
+The Java sample caps `n≤30` for learning, yet even 30 decisions can generate up to **over a billion leaves** if bounds are too loose. Do not treat that cap as a guarantee of finishing quickly.
 
 ---
 
-## 20. Kiểm thử đúng đắn
+## 20. Correctness Testing
 
-Không chỉ so kết quả với một giá trị mẫu; cần kiểm tra **nghiệm khôi phục thực sự hợp lệ** và **giá trị cận đủ bảo thủ**.
+Do not merely compare results against a single sample value; verify that the **reconstructed solution is genuinely valid** and the **bound values are sufficiently conservative**.
 
-### 20.1. Các test cơ bản cho Java
+### 20.1. Basic Tests for Java
 
-| Input | Kết quả mong đợi |
+| Input | Expected result |
 | --- | --- |
-| `weights=[2,3,4,5],values=[3,4,5,8],C=8` | Giá trị tối ưu **12**, chọn chỉ số `[1,3]` trong code mẫu |
-| `weights=[],values=[],C=0` | Nghiệm rỗng, giá trị 0 |
-| `weights=[2,3],values=[5,7],C=0` | Không lấy món nào, giá trị 0 |
-| `weights=[2,3],values=[5,7],C=1` | Không món nào vừa, giá trị 0 |
-| `weights=[1],values=[5],C=1` | Chọn món 0, giá trị 5 |
-| `weights=[1,1],values=[5,5],C=1` | Giá trị 5; có nhiều tập tối ưu |
-| `weights=[3,4],values=[0,0],C=10` | Giá trị tối ưu 0 |
-| `weights=[2,2],values=[4,5],C=2` | Chọn món giá trị 5, tổng 5 |
-| `weights=[2],values=[5],C=-1` | Báo lỗi vì sức chứa âm |
-| Mảng weights/values khác độ dài | Báo lỗi input |
-| Có khối lượng 0 hoặc âm | Code mẫu báo lỗi input |
-| Có giá trị âm | Code mẫu báo lỗi input theo hợp đồng |
-| n>30 | Code mẫu từ chối theo giới hạn demo |
+| `weights=[2,3,4,5],values=[3,4,5,8],C=8` | Optimal value **12**, selected indices `[1,3]` in sample code |
+| `weights=[],values=[],C=0` | Empty solution, value 0 |
+| `weights=[2,3],values=[5,7],C=0` | Take nothing, value 0 |
+| `weights=[2,3],values=[5,7],C=1` | No item fits, value 0 |
+| `weights=[1],values=[5],C=1` | Pick item 0, value 5 |
+| `weights=[1,1],values=[5,5],C=1` | Value 5; multiple optimal subsets exist |
+| `weights=[3,4],values=[0,0],C=10` | Optimal value 0 |
+| `weights=[2,2],values=[4,5],C=2` | Pick item of value 5, total 5 |
+| `weights=[2],values=[5],C=-1` | Throws error due to negative capacity |
+| `weights`/`values` arrays of different lengths | Throws input error |
+| Weight 0 or negative | Sample code throws input error |
+| Negative value | Sample code throws input error per contract |
+| `n>30` | Sample code rejects per demo limit |
 
-**Nhớ:** trong bài ba lô, tập rỗng là nghiệm hợp lệ. Nhưng trong TSP chu trình với n>1, không có tour thì **không thể** trả 0 như một nghiệm hợp lệ.
+**Remember:** in knapsack, the empty set is a valid solution. However, in cyclic TSP with `n>1`, when no tour exists you **cannot** return 0 as a valid solution.
 
-### 20.2. Thuộc tính của kết quả tối ưu ba lô
+### 20.2. Properties of an Optimal Knapsack Result
 
-Giả sử kết quả trả `bestValue`, `totalWeight` và `originalIndices`:
+Suppose the result returns `bestValue`, `totalWeight`, and `originalIndices`:
 
-1. Mỗi chỉ số nằm trong `[0,n)`.
-2. Không có chỉ số nào xuất hiện hai lần.
-3. Tổng `weights[id]` của các chỉ số bằng `totalWeight`.
+1. Every index lies in `[0,n)`.
+2. No index appears twice.
+3. Sum of `weights[id]` for the indices equals `totalWeight`.
 4. `totalWeight≤capacity`.
-5. Tổng `values[id]` của các chỉ số bằng `bestValue`.
-6. `bestValue≥greedyInitialValue` vì incumbent chỉ cải thiện.
+5. Sum of `values[id]` for the indices equals `bestValue`.
+6. `bestValue≥greedyInitialValue` because the incumbent only improves.
 7. `prunedNodes≤visitedNodes`.
-8. Giá trị `bestValue` bằng đáp án vét cạn nếu n đủ nhỏ để kiểm chứng.
+8. `bestValue` matches the brute-force answer when n is small enough to verify.
 
-### 20.3. Oracle vét cạn cho n nhỏ
+### 20.3. Brute-Force Oracle for Small n
 
-Với n≤20 hoặc nhỏ hơn tùy tốc độ:
+For `n≤20` or smaller depending on speed:
 
 ```text
 BRUTE_FORCE_01_KNAPSACK(items, C):
     best = 0
-    for mask từ 0 tới (1<<n)-1:
-        weight = sum(weights[i] nếu bit i bật)
-        value  = sum(values[i] nếu bit i bật)
+    for mask from 0 to (1<<n)-1:
+        weight = sum(weights[i] if bit i is set)
+        value  = sum(values[i] if bit i is set)
 
         if weight <= C:
             best = max(best, value)
@@ -1362,119 +1362,119 @@ BRUTE_FORCE_01_KNAPSACK(items, C):
     return best
 ```
 
-Bài thử ngẫu nhiên nên tạo nhiều bộ có:
+Randomized tests should generate diverse cases with:
 
-- Khối lượng nhỏ, nhiều bộ vừa sức.
-- Giá trị bằng nhau hoặc bằng 0.
-- Sức chứa 0 hoặc thấp hơn tất cả khối lượng.
-- Sức chứa rất lớn để lấy tất cả món.
-- Nhiều món có tỷ số gần nhau.
-- Nhiều nghiệm cùng giá trị.
+- Small weights where many subsets fit.
+- Equal or zero values.
+- Capacity 0 or smaller than all weights.
+- Very large capacity where all items fit.
+- Many items with close ratios.
+- Multiple solutions with the same value.
 
-So `bestValue` của branch-and-bound với brute force. Nếu khác, nguyên nhân thường là **cận sai chiều, cắt sai hoặc cập nhật/truy vết incumbent sai**.
+Compare `bestValue` of branch-and-bound with brute force. If they differ, the cause is usually **wrong bound direction, wrong pruning, or buggy incumbent update/tracking**.
 
-### 20.4. Kiểm tra tính an toàn của bound bằng oracle
+### 20.4. Verifying Bound Safety with an Oracle
 
-Ở mỗi nút giả lập của dữ liệu nhỏ:
+At each simulated node on small data:
 
-1. Cố định tất cả quyết định trong tiền tố.
-2. Liệt kê mọi cách lấy/bỏ các món **còn lại** mà không vượt sức chứa.
-3. Tính giá trị tối ưu thật `trueBestCompletion` của nhánh.
-4. Khẳng định `upperBound(node)≥trueBestCompletion`.
+1. Fix all decisions in the prefix.
+2. Enumerate every way to take/skip the **remaining** items without exceeding capacity.
+3. Compute the true optimal value `trueBestCompletion` of the branch.
+4. Assert `upperBound(node)≥trueBestCompletion`.
 
-Đây là một kiểm thử rất mạnh cho **tính admissible của cận**. Nếu phát hiện dù chỉ một nút mà `upperBound<trueBestCompletion`, điều kiện cắt có thể không an toàn; phải sửa công thức cận trước khi dùng cho bài toán tối ưu.
-
----
-
-## 21. Những lỗi thường gặp
-
-1. **Nhầm một cận lạc quan với một nghiệm khả thi.** Cận có thể dùng phần tử phân số hoặc bỏ ràng buộc nên không tạo được lời giải thật.
-2. **Dùng cận trên để cắt bài cực tiểu** hoặc cận dưới để cắt bài cực đại, mà không chứng minh đó là cận cần thiết.
-3. **Cắt bài cực tiểu khi `LB≤incumbent`** — ngược dấu; đúng là `LB≥incumbent`.
-4. **Cắt bài cực đại khi `UB≥incumbent`** — ngược dấu; đúng là `UB≤incumbent`.
-5. **Khởi tạo incumbent bằng một giá trị không có nghiệm thật**, ví dụ TSP có cạnh thiếu nhưng đặt incumbent=0.
-6. **Cho rằng heuristic phải tối ưu mới được dùng làm incumbent.** Không cần; chỉ cần khả thi và lưu lời giải thật.
-7. **Không cải thiện incumbent khi tìm thấy nghiệm tốt hơn** hoặc cập nhật bằng nghiệm không thỏa ràng buộc.
-8. **Tính bound quá yếu** nên phải duyệt gần như mọi nút, rồi kết luận branch-and-bound “sai”.
-9. **Tính bound quá đắt** khiến tổng thời gian tệ hơn một cận đơn giản.
-10. **Dùng giá trị greedy 0/1 làm cận trên ba lô**, dù nó chỉ là một nghiệm khả thi và có thể thấp hơn tối ưu.
-11. **Không sort theo tỷ số trước khi dùng fractional-greedy bound**, khiến giá trị tính ra có thể không phải cận trên.
-12. **Làm tròn cận trên xuống vì tiện**, dẫn đến nguy cơ mất nhánh có nghiệm tốt.
-13. **Bỏ qua quyết định đã cố định khi tính bound**, làm cận không còn phản ánh đúng tập phần tiếp nối.
-14. **Cắt nhánh dựa trên chi phí đã đi khi tương lai có thể giảm tổng**, ví dụ còn chi phí âm.
-15. **Không hoàn tác trạng thái**, khiến một nhánh dùng quyết định của nhánh trước.
-16. **Lưu tham chiếu đến mảng đang thay đổi thay vì snapshot incumbent**, nên lời giải cuối không khớp giá trị đã ghi.
-17. **Trả giá trị bound như giá trị tối ưu** khi frontier vẫn còn nhánh có thể cải thiện.
-18. **Quên xử lý nhánh không khả thi và trường hợp chưa có incumbent**.
-19. **Cắt khi bằng incumbent dù đề yêu cầu tất cả nghiệm tối ưu** hoặc quy tắc phụ.
-20. **Dùng số thực không kiểm soát và phép cộng tràn số**, làm bất đẳng thức bound không còn đáng tin.
-21. **Xem số nút bị cắt nhiều là chứng minh đúng**; chỉ có tính hợp lệ của bound và quy tắc phân nhánh mới đảm bảo đúng.
-22. **Đồng nhất “chưa tìm được nghiệm” với “không tồn tại nghiệm”** khi frontier còn chưa xét.
-23. **Không kiểm tra nghiệm được trả**, dẫn đến giá trị đúng nhưng tập chọn/đường đi bị sai.
-24. **Đánh giá sai độ phức tạp** vì chỉ đếm số nút mà quên chi phí tính cận ở mỗi nút.
+This is a very strong test for **bound admissibility**. If even a single node is found where `upperBound<trueBestCompletion`, the pruning condition can be unsafe; fix the bound formula before using it for optimization.
 
 ---
 
-## 22. Bài tập tự kiểm tra
+## 21. Common Mistakes
 
-**Bài 1 — Chiều cắt.** Một bài cực tiểu có incumbent=50. Hai nhánh có cận dưới 52 và 43. Nhánh nào được cắt? Giải thích.
-
-**Bài 2 — Cực đại.** Một bài cực đại có incumbent=80, các nút có UB lần lượt 79, 80, 95. Nếu chỉ cần một nghiệm tối ưu, các nút nào có thể cắt?
-
-**Bài 3 — Greedy và cận.** Với ba lô khối lượng `[2,3,4,5]`, giá trị `[3,4,5,8]`, sức chứa 8, chọn một nghiệm khả thi có giá trị 11. Vì sao 11 không phải cận trên của bài?
-
-**Bài 4 — Relaxation phân số.** Sắp các món bài 3 theo tỷ số giá trị/khối lượng giảm. Tính giá trị fractional knapsack ở gốc và cận nguyên làm tròn lên. Cận nào chặt hơn?
-
-**Bài 5 — Tập tối ưu.** Tìm một tập món tối ưu trong bài 3, ghi chỉ số gốc, khối lượng và giá trị.
-
-**Bài 6 — An toàn của bound.** Giả sử `UB(node)=12` và incumbent cực đại=12. Có được cắt khi chỉ cần một nghiệm tối ưu không? Nếu cần liệt kê mọi tập cùng giá trị 12 thì sao?
-
-**Bài 7 — Cận sai.** Cho một nhánh ba lô có nghiệm tốt nhất thật là 15 nhưng một heuristic chỉ tìm được 10. Tại sao không được gán `UB(node)=10` rồi cắt nếu incumbent=12?
-
-**Bài 8 — Chi phí âm.** Trong bài cực tiểu, incumbent=10, costSoFar=12, nhưng còn khả năng cộng −5. Có thể cắt chỉ vì 12≥10 không? Cần gì để cắt đúng?
-
-**Bài 9 — Phân công.** Với bài phân công n người–n việc, hãy nêu một cận dưới đơn giản khi đã phân công k người. Vì sao việc lấy min chi phí riêng cho từng người còn lại không vi phạm điều kiện “cận dưới”, dù có thể chọn cùng một việc trong tính toán?
-
-**Bài 10 — Chứng minh.** Phát biểu hai bất biến: incumbent luôn khả thi và cận đúng chiều. Dùng chúng để chứng minh một nhánh bị cắt không thể chứa nghiệm tốt hơn incumbent hiện có.
-
-**Bài 11 — Khoảng chênh.** Một bài cực tiểu có incumbent khả thi U=120; tất cả nhánh mở có cận dưới nhỏ nhất là 108. Hãy nêu khoảng chứa OPT. Khi nào kết luận nghiệm 120 tối ưu?
-
-**Bài 12 — Chiến lược duyệt.** So sánh DFS và best-first về bộ nhớ và thứ tự xem nhánh. Thay đổi thứ tự duyệt có làm phép chứng minh cắt nhánh mất hiệu lực không?
-
-**Bài 13 — Độ phức tạp.** Bài ba lô có n quyết định lấy/bỏ. Vì sao worst-case là `O(n2^n)` với code dùng bound quét suffix, dù nhiều ví dụ thực tế ít nút hơn nhiều?
-
-**Bài 14 — Kiểm thử cận.** Hãy thiết kế một oracle brute-force trên n nhỏ để kiểm tra không có trạng thái nào mà cận trên của code thấp hơn nghiệm 0/1 tốt nhất thật của nhánh.
-
-**Bài 15 — Hai nghiệm bằng nhau.** Có hai tập món khác nhau cùng đạt lợi ích tối ưu 20, nhưng một tập nhẹ hơn. Nếu đề yêu cầu “giá trị tối đa, rồi **nhẹ nhất** khi hòa”, điều kiện cắt `UB≤bestValue` có cần xem lại không?
-
-### Đáp án gợi ý
-
-1. Cắt nhánh LB=52 vì không thể giảm dưới incumbent=50. Không cắt LB=43; nó vẫn có thể chứa nghiệm có chi phí dưới 50.
-2. Cắt UB=79 và UB=80. Không cắt UB=95 vì còn khả năng đạt trên 80.
-3. `{A,D}` hợp lệ và đạt 11, nhưng `{B,D}` đạt 12. Nghiệm greedy chỉ chứng minh `OPT≥11`, không chứng minh `OPT≤11`.
-4. Sắp D (1,6), A (1,5), B (4/3), C (1,25). Lấy D+A đầy đủ (giá trị 11) rồi lấy 1/3 B (thêm 4/3) cho `37/3≈12,333`. Cận 13 sau làm tròn lên yếu hơn nhưng vẫn an toàn.
-5. Chọn chỉ số gốc `[1,3]`: khối lượng `3+5=8`, giá trị `4+8=12`.
-6. Có, nếu chỉ cần một nghiệm tối ưu. Nếu cần mọi nghiệm có cùng giá trị 12, cắt dấu bằng có thể làm mất nghiệm.
-7. Heuristic tạo nghiệm giá trị 10 chỉ là cận **dưới** cho optimum của nhánh; true optimum 15 vượt cả incumbent=12, nên “UB=10” sẽ cắt sai.
-8. Không. Tổng hoàn chỉnh có thể là `12-5=7<10`. Cần cận dưới tính được cho mọi phần tiếp nối, kể cả các chi phí âm.
-9. `currentCost + sum_i min_j cost[i][j]` trên người chưa giao và việc chưa dùng. Việc tạm cho nhiều người chọn cùng việc chỉ **nới lỏng** ràng buộc, có thể cho chi phí quá thấp nhưng không cao hơn lời giải hợp lệ.
-10. Incumbent luôn là giá trị của nghiệm thật. Với cực đại, `UB(N)≥f(x)` cho mọi hoàn tất x. Nếu `UB(N)≤incumbent`, không x nào tốt hơn; lập luận tương tự cho cực tiểu.
-11. `108≤OPT≤120` (giả sử 108 là cận dưới hợp lệ nhỏ nhất của các nhánh còn mở và đã xét đúng các nhánh cắt). Chứng minh 120 tối ưu khi mọi nhánh mở đều có LB≥120 hoặc đã được xử lý/cắt đúng.
-12. DFS thường dùng ít bộ nhớ, đi sâu; best-first ưu tiên nút có cận triển vọng nhất và có thể lưu rất nhiều nút. Thứ tự duyệt không làm điều kiện cắt mất hiệu lực nếu cận và incumbent đều hợp lệ.
-13. Có tối đa `O(2^n)` nút và tính một bound có thể quét `O(n)` món, tổng `O(n2^n)`. Bộ nhớ DFS `O(n)` ngoài dữ liệu.
-14. Với từng tiền tố quyết định, vét cạn mọi cách lấy/bỏ phần còn lại, chỉ giữ các hoàn tất vừa sức và tìm lợi ích thật tối ưu. Khẳng định `upperBound(node)≥trueBestCompletion`.
-15. **Có.** Nếu chỉ so tiêu chí lợi ích và cắt khi UB bằng bestValue, ta có thể bỏ nghiệm cùng lợi ích nhưng nhẹ hơn. Cần điều kiện hòa giữ nhánh còn cơ hội cải thiện tiêu chí phụ hoặc xây cận/so sánh theo mục tiêu từ điển hai tiêu chí.
+1. **Confusing an optimistic bound with a feasible solution.** A bound may use fractional items or drop constraints and therefore fail to yield a real solution.
+2. **Using an upper bound to prune minimization** or a lower bound to prune maximization without proving it is the required bound.
+3. **Pruning minimization when `LB≤incumbent`** — wrong inequality direction; the right rule is `LB≥incumbent`.
+4. **Pruning maximization when `UB≥incumbent`** — wrong inequality direction; the right rule is `UB≤incumbent`.
+5. **Initializing the incumbent with a value lacking an actual solution**, such as setting incumbent=0 in a TSP with missing edges.
+6. **Assuming a heuristic must be optimal to initialize the incumbent.** It does not; it only needs to be feasible and store the actual solution.
+7. **Failing to update the incumbent when a better solution is found** or updating it with a solution that violates constraints.
+8. **Computing a bound too weak**, causing nearly all nodes to be explored and concluding branch-and-bound is "wrong".
+9. **Computing a bound too expensive**, making total runtime worse than a simpler bound.
+10. **Using a 0/1 greedy value as the knapsack upper bound**, even though it is only a feasible solution and can be lower than the optimum.
+11. **Not sorting by ratio before using the fractional-greedy bound**, causing the computed value not to be an upper bound.
+12. **Rounding an upper bound down out of convenience**, risking the loss of branches containing good solutions.
+13. **Ignoring fixed decisions when computing the bound**, making the bound no longer reflect the true continuation set.
+14. **Pruning based on accumulated cost when future steps can reduce the total**, e.g., negative costs remain.
+15. **Not undoing state**, causing one branch to inherit decisions from a previous branch.
+16. **Storing a reference to a mutable array instead of snapshotting the incumbent**, so the final solution does not match the recorded value.
+17. **Returning the bound value as the optimal value** while the frontier still has branches capable of improving.
+18. **Forgetting to handle infeasible branches and the no-incumbent-yet case**.
+19. **Pruning on equality with the incumbent even when all optimal solutions** or secondary criteria are required.
+20. **Using unchecked floating-point arithmetic and overflowing additions**, making bound inequalities unreliable.
+21. **Treating high pruned-node counts as a proof of correctness**; only bound validity and branching completeness guarantee correctness.
+22. **Equating "no solution found yet" with "no solution exists"** while the frontier is still unexplored.
+23. **Failing to validate the returned solution**, resulting in the right value paired with an invalid selection/path.
+24. **Misjudging complexity** by counting only nodes and forgetting the cost of computing the bound at each node.
 
 ---
 
-## Ghi nhớ
+## 22. Self-Check Exercises
 
-**Nhánh và cận** chỉ cắt nhánh khi có **chứng minh** rằng không lời giải nào trong nhánh còn khả năng thắng **nghiệm khả thi tốt nhất hiện có (incumbent)**.
+**Exercise 1 — Pruning direction.** A minimization problem has incumbent=50. Two branches have lower bounds 52 and 43. Which branch is pruned? Explain.
 
-- **Cực tiểu:** incumbent là một **cận trên toàn cục**, còn mỗi nhánh cần một **cận dưới**; cắt khi `LB(N)≥incumbent`.
-- **Cực đại:** incumbent là một **cận dưới toàn cục**, còn mỗi nhánh cần một **cận trên**; cắt khi `UB(N)≤incumbent`.
-- **Incumbent phải là nghiệm thật và khả thi**; heuristic/greedy có thể giúp khởi tạo nó nhưng không tự chứng minh tối ưu.
-- **Cận phải đúng chiều với mọi phần tiếp nối**. Một cận nới lỏng như ba lô phân số có thể quá lạc quan nhưng vẫn an toàn; cận sai có thể loại mất nghiệm tối ưu.
-- **Cập nhật incumbent càng sớm và tính cận càng chặt** thường giúp giảm lượng tìm kiếm, nhưng worst-case vẫn có thể theo hàm mũ.
-- Nếu cần **mọi nghiệm hòa** hoặc tối ưu thêm tiêu chí phụ, không được mặc định cắt khi cận **bằng** incumbent.
-- Khi tất cả các nhánh đã xét hoặc được cắt đúng, nghiệm khả thi tốt nhất còn giữ là **nghiệm tối ưu toàn cục**. Khi dừng sớm, cần báo cả incumbent và cận còn mở thay vì tuyên bố tối ưu khi chưa chứng minh.
+**Exercise 2 — Maximization.** A maximization problem has incumbent=80, and nodes have UB 79, 80, 95 respectively. If only one optimal solution is needed, which nodes can be pruned?
+
+**Exercise 3 — Greedy and bound.** For knapsack weights `[2,3,4,5]`, values `[3,4,5,8]`, capacity 8, choose a feasible solution with value 11. Why is 11 not an upper bound for the problem?
+
+**Exercise 4 — Fractional relaxation.** Sort the items in Exercise 3 by descending value/weight ratio. Compute the fractional knapsack value at the root and the ceiling-rounded integer bound. Which bound is tighter?
+
+**Exercise 5 — Optimal subset.** Find an optimal subset in Exercise 3, noting original indices, weight, and value.
+
+**Exercise 6 — Bound safety.** Suppose `UB(node)=12` and maximization incumbent=12. Can we prune when only one optimal solution is needed? What if all subsets with value 12 must be listed?
+
+**Exercise 7 — Invalid bound.** A knapsack branch has a true best solution of 15, but a heuristic only finds 10. Why can't we set `UB(node)=10` and prune if incumbent=12?
+
+**Exercise 8 — Negative costs.** In minimization, incumbent=10, costSoFar=12, yet −5 can still be added. Can we prune merely because `12≥10`? What is needed to prune correctly?
+
+**Exercise 9 — Assignment.** For n-worker–n-job assignment, state a simple lower bound after assigning k workers. Why does taking the minimum cost separately for each remaining worker not violate the "lower bound" condition even if the calculation picks the same job twice?
+
+**Exercise 10 — Proof.** State the two invariants: the incumbent is always feasible and the bound points in the right direction. Use them to prove a pruned branch cannot contain a solution better than the current incumbent.
+
+**Exercise 11 — Gap.** A minimization problem has feasible incumbent U=120; the smallest lower bound among all open branches is 108. State the interval containing OPT. When can we conclude 120 is optimal?
+
+**Exercise 12 — Traversal strategy.** Compare DFS and best-first regarding memory and branch inspection order. Does changing traversal order invalidate the pruning proof?
+
+**Exercise 13 — Complexity.** A knapsack has n take/skip decisions. Why is the worst case `O(n2^n)` for code using suffix-scanning bounds, even though many practical examples visit far fewer nodes?
+
+**Exercise 14 — Bound testing.** Design a brute-force oracle for small n to verify there is no state where the code's upper bound is lower than the branch's true best 0/1 solution.
+
+**Exercise 15 — Two tied solutions.** Two different item subsets both achieve optimal profit 20, but one is lighter. If the specification asks for "maximum value, then **lightest** on ties," does the pruning condition `UB≤bestValue` need to be reconsidered?
+
+### Suggested Answers
+
+1. Prune the LB=52 branch because it cannot drop below incumbent=50. Do not prune LB=43; it might still contain a solution costing under 50.
+2. Prune UB=79 and UB=80. Do not prune UB=95 because exceeding 80 is still possible.
+3. `{A,D}` is valid and achieves 11, yet `{B,D}` achieves 12. The greedy solution only proves `OPT≥11`, not `OPT≤11`.
+4. Order D (1.6), A (1.5), B (4/3), C (1.25). Take D+A completely (value 11), then 1/3 of B (adding 4/3) for `37/3≈12.333`. Bound 13 after rounding up is looser, yet still safe.
+5. Select original indices `[1,3]`: weight `3+5=8`, value `4+8=12`.
+6. Yes, if only one optimal solution is needed. If all solutions with value 12 are needed, pruning on equality can lose solutions.
+7. A heuristic producing a solution of value 10 is only a **lower** bound on the branch's optimum; the true optimum 15 beats even incumbent=12, so "UB=10" would wrongly prune.
+8. No. Complete total could be `12-5=7<10`. You need a lower bound valid for all completions, including negative costs.
+9. `currentCost + sum_i min_j cost[i][j]` over unassigned workers and unused jobs. Temporarily letting multiple workers pick the same job only **relaxes** constraints, which can give a cost too low, never higher than a valid solution.
+10. Incumbent is always the value of a real solution. For maximization, `UB(N)≥f(x)` for all completions x. If `UB(N)≤incumbent`, no x is better; symmetric reasoning holds for minimization.
+11. `108≤OPT≤120` (assuming 108 is the smallest valid lower bound across open branches and pruned branches were handled properly). 120 is proven optimal when all open branches have `LB≥120` or have been processed/safely pruned.
+12. DFS typically uses little memory and goes deep; best-first prioritizes the node with the most promising bound and may store very many nodes. Traversal order does not invalidate pruning conditions if bounds and incumbent are valid.
+13. There are up to `O(2^n)` nodes and computing one bound can scan `O(n)` items, totaling `O(n2^n)`. DFS memory is `O(n)` beyond input data.
+14. For each decision prefix, brute-force every take/skip combination of the remainder, keep only completions that fit capacity, and find the true optimal profit. Assert `upperBound(node)≥trueBestCompletion`.
+15. **Yes.** If comparing only profit and pruning when UB equals bestValue, you can discard a lighter solution with the same profit. You need a tie condition that keeps branches able to improve the secondary criterion, or build bounds/comparisons for the two-criteria lexicographic objective.
+
+---
+
+## Key Takeaways
+
+**Branch and bound** only prunes a branch when there is a **proof** that no solution in that branch can beat the **best currently known feasible solution (incumbent)**.
+
+- **Minimization:** the incumbent is a **global upper bound**, while each branch needs a **lower bound**; prune when `LB(N)≥incumbent`.
+- **Maximization:** the incumbent is a **global lower bound**, while each branch needs an **upper bound**; prune when `UB(N)≤incumbent`.
+- **The incumbent must be a real, feasible solution**; heuristics/greedy methods can help initialize it without proving optimality.
+- **The bound must point in the right direction for all completions.** A relaxed bound like fractional knapsack can be overly optimistic yet remain safe; an invalid bound can discard the optimal solution.
+- **Updating the incumbent earlier and computing tighter bounds** usually reduces search effort, but worst-case runtime can still be exponential.
+- If **all tied solutions** or secondary optimization criteria are needed, do not blindly prune when the bound **equals** the incumbent.
+- Once all branches have been explored or properly pruned, the remaining best feasible solution is the **global optimal solution**. When stopping early, report both the incumbent and the remaining open bound instead of claiming optimality without proof.

@@ -1,14 +1,14 @@
-# Không cho client quyết định tenant bằng CORS
+# Do Not Let Clients Decide the Tenant via CORS
 
-Trong ứng dụng multi-tenant, một API thường phục vụ nhiều tổ chức trên cùng hệ thống. Mỗi tenant có thể có dữ liệu, người dùng, cấu hình và domain frontend riêng. CORS (Cross-Origin Resource Sharing) thường được cấu hình để chỉ cho phép frontend của tenant gọi API từ trình duyệt. Tuy nhiên, **CORS không xác thực người dùng và không quyết định người dùng thuộc tenant nào**.
+In multi-tenant applications, a single API often serves multiple organizations on the same system. Each tenant may have its own data, users, configurations, and frontend domain. CORS (Cross-Origin Resource Sharing) is commonly configured to allow only a tenant's frontend to call the API from a browser. However, **CORS does not authenticate users and does not decide which tenant a user belongs to**.
 
-`Origin` cho biết trang web nào khởi tạo request trong ngữ cảnh trình duyệt. Trình duyệt dùng CORS để quyết định JavaScript có được đọc response cross-origin hay không. `Origin` không phải credential, không chứng minh quyền sở hữu tenant và không đáng tin như một nguồn authorization. Một client ngoài trình duyệt có thể tự đặt header `Origin`; một request có thể được gửi tới server dù trình duyệt sau đó không cho JavaScript đọc response.
+`Origin` indicates which web page initiated the request in a browser context. Browsers use CORS to decide whether JavaScript may read a cross-origin response. `Origin` is not a credential, does not prove tenant ownership, and is untrustworthy as an authorization source. A non-browser client can set the `Origin` header itself; a request can be sent to the server even if the browser subsequently prevents JavaScript from reading the response.
 
-Vì vậy, không dùng CORS allowlist, `Origin` hoặc một giá trị tenant suy ra từ `Origin` làm cơ chế phân quyền. Tenant phải được xác định theo một quy tắc server-side có kiểm soát, sau đó server xác thực principal và kiểm tra membership, role, object scope cùng quyền nghiệp vụ trong tenant đó.
+Therefore, do not use a CORS allowlist, `Origin`, or a tenant value derived from `Origin` as an authorization mechanism. The tenant must be determined by a controlled server-side rule, after which the server authenticates the principal and checks membership, roles, object scope, and business permissions within that tenant.
 
-## 1. CORS giải quyết vấn đề gì?
+## 1. What problem does CORS solve?
 
-Origin của một trang web được xác định bởi bộ ba scheme, host và port. Ví dụ:
+A web page's origin is defined by the tuple of scheme, host, and port. For example:
 
 ```text
 https://app.example.com
@@ -16,9 +16,9 @@ https://tenant-a.example.com
 http://localhost:3000
 ```
 
-Ba origin trên khác nhau. Một trang ở `https://app.example.com` gọi API tại `https://api.example.com` là request cross-origin dù hai host cùng thuộc một domain gốc.
+These three origins are distinct. A page at `https://app.example.com` calling an API at `https://api.example.com` is a cross-origin request even though both hosts belong to the same root domain.
 
-Same-Origin Policy của trình duyệt hạn chế JavaScript đọc response từ origin khác. CORS là cơ chế server công bố origin nào được phép đọc response và trong điều kiện nào. Ví dụ response:
+The browser's Same-Origin Policy restricts JavaScript from reading responses from another origin. CORS is the mechanism by which the server advertises which origins are allowed to read responses and under what conditions. Example response:
 
 ```http
 HTTP/1.1 200 OK
@@ -29,28 +29,28 @@ Content-Type: application/json
 {"items": []}
 ```
 
-Trình duyệt kiểm tra `Access-Control-Allow-Origin` để quyết định có cho script ở origin yêu cầu đọc response hay không. CORS không phải firewall cho API và không phải bước xác minh danh tính người gọi.
+The browser checks `Access-Control-Allow-Origin` to decide whether to allow scripts at the requesting origin to read the response. CORS is not a firewall for the API and is not a step that verifies the caller's identity.
 
-## 2. CORS không phải authentication hoặc authorization
+## 2. CORS is not authentication or authorization
 
-Ba cơ chế trả lời các câu hỏi khác nhau:
+The three mechanisms answer different questions:
 
-| Cơ chế | Câu hỏi | Ví dụ |
+| Mechanism | Question | Example |
 |---|---|---|
-| CORS | JavaScript từ origin nào được trình duyệt cho phép đọc response? | `https://app.tenant-a.example` được phép đọc response API |
-| Authentication | Ai đang gọi API? | Access token xác định user `user-42` |
-| Tenant authorization | User có quyền truy cập tenant nào và dữ liệu nào? | `user-42` là member của `tenant-a`, được phép đọc order thuộc tenant đó |
+| CORS | Which origin's JavaScript does the browser allow to read the response? | `https://app.tenant-a.example` is allowed to read API responses |
+| Authentication | Who is calling the API? | Access token identifies user `user-42` |
+| Tenant authorization | Which tenants and data is the user allowed to access? | `user-42` is a member of `tenant-a`, allowed to read orders belonging to that tenant |
 
-Một origin nằm trong CORS allowlist chỉ có nghĩa trình duyệt được phép đọc response theo policy CORS. Nó không có nghĩa mọi người dùng từ origin đó đều được truy cập mọi tenant. Ngược lại, một request không được CORS cho phép vẫn có thể được gửi tới server bởi curl, backend service, ứng dụng di động hoặc một số loại request từ trình duyệt.
+An origin being in the CORS allowlist only means the browser is permitted to read responses under CORS policy. It does not mean every user from that origin may access every tenant. Conversely, a request not permitted by CORS can still be sent to the server by curl, backend services, mobile apps, or certain browser request types.
 
-Nếu server dựa vào CORS để cho phép thao tác nhạy cảm, client ngoài trình duyệt có thể bỏ qua hoàn toàn giới hạn đó. API vẫn phải yêu cầu authentication và authorization cho từng endpoint.
+If the server relies on CORS to permit sensitive operations, non-browser clients can bypass that restriction completely. The API must still require authentication and authorization for every endpoint.
 
-## 3. Vì sao không được lấy tenant từ `Origin`?
+## 3. Why must you not derive the tenant from `Origin`?
 
-Một cách triển khai sai thường có dạng:
+An insecure implementation often looks like this:
 
 ```java
-// Không an toàn: Origin không phải bằng chứng tenant membership.
+// Insecure: Origin is not proof of tenant membership.
 String origin = request.getHeader("Origin");
 Tenant tenant = tenantRepository.findByFrontendOrigin(origin)
     .orElseThrow(AccessDeniedException::new);
@@ -58,66 +58,66 @@ Tenant tenant = tenantRepository.findByFrontendOrigin(origin)
 return orderService.listOrders(tenant.getId());
 ```
 
-Đoạn code trên coi `Origin` là căn cứ chọn tenant. Điều này có nhiều vấn đề:
+This code treats `Origin` as the basis for selecting the tenant. This creates multiple problems:
 
-- Client không phải trình duyệt có thể tự gửi `Origin: https://tenant-a.example.com`.
-- Một người dùng hợp lệ của tenant A có thể thử đổi `Origin` thành tenant B.
-- `Origin` có thể vắng mặt ở request không phải browser hoặc ở một số luồng cùng origin.
-- Giá trị `null` có thể xuất hiện với opaque origin như sandboxed document hoặc một số scheme đặc biệt.
-- Domain frontend có thể dùng chung cho nhiều tenant; origin không xác định được user membership.
-- Một tenant có thể có nhiều frontend origin, custom domain hoặc ứng dụng đối tác.
+- Non-browser clients can send `Origin: https://tenant-a.example.com` directly.
+- A legitimate user of tenant A can try changing `Origin` to tenant B.
+- `Origin` may be absent on non-browser requests or in certain same-origin flows.
+- The value `null` can appear with opaque origins such as sandboxed documents or certain special schemes.
+- A frontend domain may be shared by multiple tenants; the origin does not determine user membership.
+- A single tenant may have multiple frontend origins, custom domains, or partner applications.
 
-Ngay cả khi trình duyệt chuẩn tự quản lý `Origin` và JavaScript không thể tùy ý sửa header này, server không thể giả định mọi caller đều là trình duyệt chuẩn. Header là dữ liệu request, không phải credential có chữ ký.
+Even though standard browsers manage `Origin` themselves and JavaScript cannot arbitrarily modify this header, the server cannot assume every caller is a standard browser. Headers are request data, not signed credentials.
 
-`Origin` có thể được dùng để áp dụng CORS policy hoặc làm một tín hiệu phụ trong kiểm soát luồng browser. Không dùng nó làm nguồn duy nhất để chọn tenant, cấp role, bỏ qua token hay quyết định quyền trên object.
+`Origin` may be used to apply CORS policy or as a secondary signal in browser flow controls. Never use it as the sole source to select a tenant, grant roles, bypass tokens, or decide object permissions.
 
-## 4. Không đồng nhất CORS allowlist với danh sách tenant
+## 4. Do not equate a CORS allowlist with a tenant list
 
-Hai tập dữ liệu có thể liên quan nhưng có ý nghĩa khác nhau:
+Two datasets may be related but carry different meanings:
 
-| Dữ liệu | Mục đích | Có cấp quyền truy cập dữ liệu không? |
+| Data | Purpose | Grants data access permission? |
 |---|---|---|
-| Tenant registry | Quản lý tenant, trạng thái, domain và cấu hình | Không tự cấp quyền cho user |
-| Tenant membership | Xác định user/service thuộc tenant và vai trò nào | Là đầu vào của authorization |
-| CORS origin allowlist | Xác định browser origin được đọc response | Không |
-| Custom domain mapping | Ánh xạ hostname đã xác minh tới tenant hoặc frontend | Không tự chứng minh caller có quyền |
-| OAuth client registration | Nhận diện ứng dụng/client và redirect/origin được đăng ký | Không tự cấp quyền trên mọi tenant |
+| Tenant registry | Manages tenants, status, domains, and config | Does not automatically grant user access |
+| Tenant membership | Identifies which tenant and role a user/service belongs to | Input to authorization |
+| CORS origin allowlist | Identifies which browser origins may read responses | No |
+| Custom domain mapping | Maps verified hostnames to a tenant or frontend | Does not prove caller permission by itself |
+| OAuth client registration | Identifies registered apps/clients and redirects/origins | Does not automatically grant access across tenants |
 
-Ví dụ, `https://portal.customer-a.com` có thể là frontend origin được phép đọc response của API tenant A. Điều đó không có nghĩa bất kỳ ai mở trang web này đều được đọc dữ liệu tenant A. Người dùng vẫn phải đăng nhập và được kiểm tra membership. Nếu user thuộc tenant B nhưng gọi route tenant A, server phải từ chối dù browser origin được CORS cho phép.
+For example, `https://portal.customer-a.com` may be the frontend origin allowed to read API responses for tenant A. That does not mean anyone opening that web page is allowed to read tenant A's data. Users must still log in and have membership verified. If a user belongs to tenant B but calls tenant A's route, the server must deny access even if the browser origin is allowed by CORS.
 
-Không tái sử dụng một bảng `allowed_origins` như bảng authorization. Cấu hình CORS có thể tham chiếu metadata domain của tenant, nhưng quyết định membership và quyền phải đến từ policy riêng.
+Do not reuse an `allowed_origins` table as an authorization table. CORS configuration may reference tenant domain metadata, but membership and permission decisions must come from a separate policy.
 
-## 5. Quy trình xác định tenant an toàn
+## 5. Safe process for determining the tenant
 
-Tenant context cần được xác định bằng một quy tắc rõ ràng và có thể xác minh. Các cách thường gặp:
+The tenant context must be determined by an explicit, verifiable rule. Common approaches:
 
-- Tenant nằm trong path, ví dụ `/tenants/{tenantId}/orders`.
-- Tenant nằm trong subdomain/hostname đã được xác minh, ví dụ `tenant-a.api.example.com`.
-- Tenant được chọn trong request body/header như một selector, nhưng server phải kiểm tra user có membership hợp lệ.
-- Tenant được gắn trong token/claim do authorization server phát hành và resource server đã xác minh.
-- Tenant được suy ra từ resource đã tra cứu trong phạm vi user có quyền, thay vì tin ID do client gửi.
+- Tenant in the path, for example `/tenants/{tenantId}/orders`.
+- Tenant in a verified subdomain/hostname, for example `tenant-a.api.example.com`.
+- Tenant selected in a request body/header as a selector, provided the server checks the user has valid membership.
+- Tenant embedded in a token/claim issued by the authorization server and verified by the resource server.
+- Tenant derived from a looked-up resource within the user's authorized scope, rather than trusting a client-sent ID.
 
-Không có cách nào tự động an toàn chỉ vì tenant được đặt ở path, host hay claim. Điểm quan trọng là server xác minh nguồn gốc và quyền đối với tenant đó.
+No approach is automatically safe just because the tenant is placed in the path, host, or claim. The key is that the server verifies both the source and permissions for that tenant.
 
-### Luồng xử lý đề xuất
+### Recommended processing flow
 
 ```mermaid
 flowchart TD
-    A[Nhận request] --> B[Kiểm tra host và route theo cấu hình server]
-    B --> C[Xác thực token hoặc session]
-    C --> D[Đọc tenant selector từ route/host/claim đã xác minh]
-    D --> E[Kiểm tra tenant tồn tại và đang hoạt động]
-    E --> F[Kiểm tra principal có membership/role phù hợp]
-    F --> G[Kiểm tra quyền trên object và hành động]
-    G --> H[Thực thi nghiệp vụ trong tenant context]
-    H --> I[Trả response; CORS chỉ quyết định browser có đọc được hay không]
+    A[Receive request] --> B[Validate host and route per server config]
+    B --> C[Authenticate token or session]
+    C --> D[Read tenant selector from verified route/host/claim]
+    D --> E[Verify tenant exists and is active]
+    E --> F[Verify principal has matching membership/role]
+    F --> G[Check object and action permissions]
+    G --> H[Execute business logic within tenant context]
+    H --> I[Return response; CORS only decides if browser may read it]
 ```
 
-Thứ tự chi tiết có thể khác theo kiến trúc, nhưng CORS không được thay thế bước authentication hoặc authorization. Với preflight `OPTIONS`, server có thể xử lý CORS trước khi yêu cầu user token; request nghiệp vụ thực tế vẫn phải qua các bước xác thực và phân quyền.
+Exact ordering can vary by architecture, but CORS must not replace authentication or authorization. For `OPTIONS` preflight, the server may handle CORS before requiring a user token; the actual business request must still pass authentication and authorization.
 
-## 6. Tenant trong path: selector không phải quyền
+## 6. Tenant in the path: a selector is not permission
 
-Ví dụ:
+Example:
 
 ```http
 GET /api/v1/tenants/tenant-a/orders
@@ -125,9 +125,9 @@ Authorization: Bearer <access-token>
 Origin: https://portal.customer-a.com
 ```
 
-`tenant-a` trong path là tenant selector. Server phải xác minh token, sau đó kiểm tra user có membership và quyền đọc order của tenant A hay không. Không được coi việc caller biết hoặc đoán được tenant ID là bằng chứng quyền truy cập.
+`tenant-a` in the path is a tenant selector. The server must verify the token, then check whether the user has membership and permission to read tenant A's orders. Knowing or guessing a tenant ID must never be treated as proof of access permission.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 public Page<OrderResponse> listOrders(
@@ -144,28 +144,28 @@ public Page<OrderResponse> listOrders(
 }
 ```
 
-Repository cần luôn lọc theo tenant context đã được kiểm tra. Không tải order theo ID toàn cục rồi chỉ kiểm tra tenant ở giao diện. Với thao tác trên một object, query có thể kết hợp cả `orderId` và `tenantId` để giảm nguy cơ IDOR/cross-tenant access.
+Repositories must always filter by the verified tenant context. Do not load an order by global ID and check the tenant only in the UI. For single-object operations, queries can combine both `orderId` and `tenantId` to reduce the risk of IDOR/cross-tenant access.
 
-## 7. Tenant trong subdomain hoặc custom domain
+## 7. Tenant in a subdomain or custom domain
 
-Một số sản phẩm dùng `tenant-a.api.example.com` hoặc custom domain của khách hàng để định tuyến tenant. Server có thể ánh xạ hostname tới tenant, nhưng phải xác minh hostname là domain đã được tenant đăng ký và chứng minh quyền sở hữu theo quy trình quản lý domain.
+Some products use `tenant-a.api.example.com` or customer custom domains for tenant routing. The server can map the hostname to a tenant, but it must verify that the hostname is a domain registered by the tenant with proven ownership under a domain management process.
 
-Một quy trình phù hợp có thể gồm:
+A suitable process may include:
 
-1. Chuẩn hóa hostname theo quy tắc DNS/URI; xử lý chữ thường, port và dấu chấm cuối một cách nhất quán.
-2. Kiểm tra host nằm trong danh sách domain do hệ thống quản lý hoặc mapping đã được xác minh.
-3. Nếu là custom domain, yêu cầu tenant chứng minh quyền sở hữu trước khi kích hoạt mapping.
-4. Chỉ chấp nhận host được cấu hình cho environment và trạng thái tenant hiện tại.
-5. Xác thực user/client như bình thường.
-6. Kiểm tra membership và quyền của principal trong tenant được ánh xạ.
+1. Normalize the hostname per DNS/URI rules; handle case, port, and trailing dot consistently.
+2. Verify the host is in the system-managed domain list or a verified mapping.
+3. For custom domains, require the tenant to prove ownership before activating the mapping.
+4. Accept only hosts configured for the current environment and tenant status.
+5. Authenticate the user/client normally.
+6. Check the principal's membership and permissions within the mapped tenant.
 
-Không lấy `Host` hoặc `X-Forwarded-Host` tùy ý làm tenant context. Khi có reverse proxy, forwarded host chỉ được tin từ proxy đã xác minh và phải được kiểm tra với domain registry. Chống Host Header Injection và đảm bảo backend không thể bị gọi trực tiếp để giả mạo forwarded host.
+Do not accept arbitrary `Host` or `X-Forwarded-Host` values as tenant context. When behind a reverse proxy, forwarded hosts may only be trusted from verified proxies and must be checked against the domain registry. Defend against Host Header Injection and ensure the backend cannot be called directly to spoof forwarded hosts.
 
-Custom domain mapping giúp định tuyến và chọn CORS policy phù hợp; nó không biến domain thành credential của người dùng.
+Custom domain mapping assists with routing and selecting the right CORS policy; it does not turn a domain into a user credential.
 
-## 8. Tenant claim trong access token
+## 8. Tenant claims in access tokens
 
-Một số hệ thống phát hành token chứa tenant claim. Ví dụ:
+Some systems issue tokens containing a tenant claim. Example:
 
 ```json
 {
@@ -178,31 +178,31 @@ Một số hệ thống phát hành token chứa tenant claim. Ví dụ:
 }
 ```
 
-Resource server chỉ được dùng claim sau khi xác minh chữ ký, issuer, audience, expiry và các điều kiện token profile. Claim tenant phải được phát hành bởi authorization server dựa trên membership đã xác minh; không nhận một JWT do client tự tạo hoặc chỉ decode payload mà không xác minh chữ ký.
+Resource servers may use claims only after verifying signature, issuer, audience, expiry, and token profile conditions. Tenant claims must be issued by the authorization server based on verified membership; never accept a self-signed JWT from a client or decode payloads without verifying signatures.
 
-Nếu user có thể làm việc trong nhiều tenant, token có thể đại diện cho tenant đang được chọn tại thời điểm phát hành. Khi request chỉ được phép truy cập tenant trong claim, server phải so sánh tenant selector với claim theo policy. Nếu token không có tenant claim, server có thể kiểm tra membership server-side. Không cho client tự thay claim bằng header `X-Tenant-Id` rồi tin giá trị đó.
+If a user can work across multiple tenants, the token may represent the tenant active at issuance time. When a request is only allowed to access the tenant in the claim, the server must compare the tenant selector against the claim per policy. If the token has no tenant claim, the server can check membership server-side. Never let clients override a claim via an `X-Tenant-Id` header and trust that value.
 
-Token claim có thể cũ nếu membership hoặc role bị thu hồi. Với quyền nhạy cảm, cần cân nhắc token lifetime, introspection, authorization lookup hoặc cơ chế cập nhật quyền có hiệu lực nhanh.
+Token claims can become stale if membership or roles are revoked. For sensitive permissions, consider token lifetimes, introspection, authorization lookups, or mechanisms for rapid permission updates.
 
-## 9. Header `X-Tenant-ID` chỉ là selector
+## 9. The `X-Tenant-ID` header is only a selector
 
-Một số API dùng header:
+Some APIs use a header:
 
 ```http
 X-Tenant-ID: tenant-a
 ```
 
-Header này có thể thuận tiện khi client chọn tenant hiện hành, nhưng giá trị vẫn do caller cung cấp. Server phải xác thực principal và kiểm tra membership trước khi tạo tenant context.
+This header can be convenient when a client selects the active tenant, yet the value is still supplied by the caller. The server must authenticate the principal and verify membership before creating a tenant context.
 
-Không làm như sau:
+Do not do this:
 
 ```java
-// Không an toàn: header được dùng như bằng chứng quyền.
+// Insecure: header is treated as proof of permission.
 UUID tenantId = UUID.fromString(request.getHeader("X-Tenant-ID"));
 return orderRepository.findByTenantId(tenantId);
 ```
 
-Hãy xử lý như một selector:
+Treat it as a selector:
 
 ```java
 UUID requestedTenant = tenantHeaderParser.requireValid(request);
@@ -215,11 +215,11 @@ authorizationPolicy.require(principal, tenant, "orders:read");
 return orderService.listOrders(tenant, principal);
 ```
 
-`TenantContext` chỉ được tạo sau khi xác minh. Có thể dùng một immutable request-scoped context để các service phía sau nhận tenant đã được xác thực, nhưng không cho controller hoặc code tùy ý tự gán context từ header.
+`TenantContext` must only be created after verification. An immutable request-scoped context can pass the verified tenant to downstream services, without letting controllers or code arbitrarily set the context from headers.
 
-## 10. CORS policy theo tenant vẫn chỉ là browser policy
+## 10. Per-tenant CORS policies remain browser-only policies
 
-Trong hệ thống có custom frontend domain, server có thể tra cứu origin được phép theo tenant để tạo response CORS. Ví dụ:
+In systems with custom frontend domains, the server can look up allowed origins per tenant to build CORS responses. For example:
 
 ```text
 Tenant A:
@@ -230,15 +230,15 @@ Tenant B:
   https://app.customer-b.net
 ```
 
-Khi request có `Origin`, CORS layer kiểm tra exact origin có nằm trong danh sách phù hợp hay không. Nếu được phép, server trả `Access-Control-Allow-Origin` bằng origin cụ thể đó và thêm `Vary: Origin` khi response thay đổi theo Origin.
+When a request has `Origin`, the CORS layer checks whether the exact origin is in the appropriate list. If allowed, the server returns `Access-Control-Allow-Origin` set to that specific origin and adds `Vary: Origin` when responses vary by Origin.
 
-Tuy nhiên, kết quả CORS không được truyền thành quyền tenant. Request từ `https://portal.customer-a.com` vẫn cần token hợp lệ và membership trong tenant A nếu thao tác nhắm tới tenant A. Nếu user thuộc tenant B, CORS không làm user trở thành member tenant A.
+However, the CORS result must never be propagated as tenant permission. Requests from `https://portal.customer-a.com` still require a valid token and membership in tenant A if targeting tenant A. If the user belongs to tenant B, CORS does not make that user a member of tenant A.
 
-Nếu origin được ánh xạ tới tenant, mapping chỉ nên dùng để xác định CORS response hoặc kiểm tra tính nhất quán của frontend context. Authorization vẫn phải kiểm tra principal, tenant và object độc lập.
+If an origin is mapped to a tenant, the mapping should only determine the CORS response or validate frontend context consistency. Authorization must still independently verify principal, tenant, and object.
 
-## 11. Credentialed CORS và cookie session
+## 11. Credentialed CORS and cookie sessions
 
-Nếu frontend dùng cookie/session cross-origin, response thường cần:
+If the frontend uses cross-origin cookies/sessions, the response typically needs:
 
 ```http
 Access-Control-Allow-Origin: https://portal.customer-a.com
@@ -246,15 +246,15 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Khi cho phép credentials, không dùng `Access-Control-Allow-Origin: *`. Server phải trả một origin cụ thể đã được kiểm tra. Browser cũng có các quy tắc cookie như `SameSite`, `Secure` và domain/path; CORS không tự làm cookie được gửi hoặc an toàn.
+When allowing credentials, do not use `Access-Control-Allow-Origin: *`. The server must return a specific verified origin. Browsers also enforce cookie rules such as `SameSite`, `Secure`, and domain/path; CORS does not automatically cause cookies to be sent or make them safe.
 
-Credentialed CORS làm tăng tầm quan trọng của CSRF protection vì browser có thể tự đính kèm cookie theo quy tắc của nó. CORS không phải CSRF defense đầy đủ. Cần dùng `SameSite` phù hợp, CSRF token hoặc custom request header theo mô hình ứng dụng, kiểm tra Origin/Referer như lớp bổ sung và không thực hiện thao tác thay đổi trạng thái qua GET.
+Credentialed CORS increases the importance of CSRF protection because browsers can attach cookies automatically per their rules. CORS is not a complete CSRF defense. Use appropriate `SameSite`, CSRF tokens or custom request headers per application model, Origin/Referer checks as an additional layer, and never perform state-changing operations via GET.
 
-Đặc biệt, một request simple hoặc form submission có thể được gửi dù JavaScript không đọc được response. Vì vậy, không dựa vào việc CORS chặn response để ngăn thao tác trái phép.
+In particular, a simple request or form submission can still be sent even if JavaScript cannot read the response. Therefore, never rely on CORS blocking response reads to prevent unauthorized actions.
 
-## 12. Preflight không phải kiểm tra quyền
+## 12. Preflight is not a permission check
 
-Trình duyệt gửi preflight `OPTIONS` khi request cross-origin cần kiểm tra method/header theo CORS. Ví dụ:
+The browser sends an `OPTIONS` preflight when a cross-origin request needs method/header validation under CORS. Example:
 
 ```http
 OPTIONS /api/v1/tenants/tenant-a/orders HTTP/1.1
@@ -263,7 +263,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization, content-type, x-tenant-id
 ```
 
-Server trả các header CORS phù hợp:
+The server returns appropriate CORS headers:
 
 ```http
 HTTP/1.1 204 No Content
@@ -274,44 +274,44 @@ Access-Control-Max-Age: 600
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-Preflight chỉ xác nhận browser có thể gửi request theo quy tắc CORS. Nó không xác thực token, không xác minh user membership và không chứng minh caller có quyền `orders:create`. Một số preflight không mang cookie hoặc bearer credential của request thực tế; không nên bắt preflight đi qua cùng logic authorization nghiệp vụ như request POST.
+Preflight only confirms the browser may send the request under CORS rules. It does not verify tokens, confirm user membership, or prove the caller has `orders:create`. Some preflight requests do not carry cookies or bearer credentials from the actual request; preflight should not pass through the same business authorization logic as a POST request.
 
-Request `POST` sau preflight phải tự xác thực và phân quyền. Client ngoài trình duyệt có thể bỏ qua preflight hoàn toàn.
+The `POST` request following preflight must perform its own authentication and authorization. Non-browser clients can skip preflight altogether.
 
-## 13. Không phản chiếu Origin tùy ý
+## 13. Do not reflect Origin arbitrarily
 
-Một cấu hình nguy hiểm là:
+A dangerous configuration is:
 
 ```java
 response.setHeader("Access-Control-Allow-Origin", request.getHeader("Origin"));
 response.setHeader("Access-Control-Allow-Credentials", "true");
 ```
 
-Đoạn code trên phản chiếu mọi origin mà caller gửi. Nếu browser gửi cookie, một website độc hại có thể được phép đọc response chứa dữ liệu của người dùng đang đăng nhập.
+This code reflects every origin sent by the caller. If the browser sends cookies, a malicious website can be permitted to read responses containing a logged-in user's data.
 
-Hãy so sánh exact origin với allowlist đã được quản lý. Không dùng kiểm tra chuỗi đơn giản như `endsWith("example.com")` vì có thể chấp nhận `evil-example.com` hoặc hostname có cấu trúc đánh lừa. Parse origin thành scheme/host/port, chuẩn hóa và so khớp chính xác theo policy.
+Compare the exact origin against a managed allowlist. Do not use naive string checks like `endsWith("example.com")` because they can accept `evil-example.com` or deceptive hostnames. Parse origins into scheme/host/port, normalize, and match strictly per policy.
 
-Không cho phép wildcard rộng, `null` origin hoặc mọi subdomain chỉ để giảm công việc vận hành. Nếu cần wildcard subdomain, phải có quy tắc domain boundary chính xác, kiểm soát việc cấp subdomain và đánh giá nguy cơ subdomain takeover. Chỉ cho phép các scheme/port cần thiết.
+Do not allow broad wildcards, `null` origins, or all subdomains merely to reduce operational effort. If subdomain wildcards are necessary, establish strict domain boundary rules, control subdomain provisioning, and assess subdomain takeover risks. Allow only required schemes/ports.
 
-## 14. CORS và CSRF trong ứng dụng multi-tenant
+## 14. CORS and CSRF in multi-tenant applications
 
-CORS và CSRF liên quan tới browser nhưng xử lý rủi ro khác nhau:
+CORS and CSRF both involve browsers but address different risks:
 
-| Cơ chế | Mục tiêu | Không bảo vệ khỏi |
+| Mechanism | Purpose | Does not protect against |
 |---|---|---|
-| CORS | Giới hạn JavaScript browser đọc response cross-origin | Client server-side giả mạo header; mọi thao tác CSRF |
-| CSRF token | Chứng minh request thay đổi trạng thái có token chống giả mạo gắn với phiên | User bị XSS hoặc credential bị đánh cắp |
-| SameSite cookie | Giới hạn một số trường hợp cookie được gửi cross-site | Mọi kiểu cross-site hoặc same-site request |
-| Authentication | Xác định principal | Principal không có quyền trên tenant/object |
-| Tenant authorization | Giới hạn principal trong tenant và tài nguyên được cấp | XSS trong origin đã được tin cậy nếu attacker hành động bằng phiên user |
+| CORS | Limits browser JavaScript from reading cross-origin responses | Server-side clients spoofing headers; all CSRF operations |
+| CSRF token | Proves a state-changing request carries an anti-forgery token bound to the session | Users hit by XSS or stolen credentials |
+| SameSite cookie | Restricts certain cases of cookies being sent cross-site | All cross-site or same-site requests |
+| Authentication | Identifies the principal | Principal lacking permission on tenant/object |
+| Tenant authorization | Confines principal to granted tenant and resources | XSS on a trusted origin if attacker acts via user session |
 
-Nếu dùng cookie authentication, hãy đánh giá CSRF cho mọi endpoint thay đổi trạng thái. `Origin` check có thể là một tín hiệu bổ sung, nhưng không nên là cơ chế duy nhất nếu request có thể đến từ client không phải browser hoặc header bị bỏ qua trong một luồng hợp lệ.
+If using cookie authentication, evaluate CSRF on every state-changing endpoint. An `Origin` check can be an additional signal, but should not be the sole mechanism if requests can arrive from non-browser clients or headers are omitted in legitimate flows.
 
-Với bearer token lưu trong JavaScript và gửi qua `Authorization`, CSRF truyền thống có thể ít phù hợp hơn vì browser không tự động gắn header đó vào mọi request; tuy vậy XSS và token theft vẫn là rủi ro. Không dùng CORS để thay thế bảo vệ token hoặc XSS.
+With bearer tokens stored in JavaScript and sent via `Authorization`, traditional CSRF may be less applicable because browsers do not automatically attach that header to ordinary cross-site requests; however, XSS and token theft remain risks. Never use CORS as a substitute for token or XSS protection.
 
-## 15. Ví dụ cấu hình Spring Security CORS
+## 15. Example Spring Security CORS configuration
 
-Ví dụ cấu hình allowlist exact origin:
+Example configuring an exact-origin allowlist:
 
 ```java
 @Bean
@@ -346,13 +346,13 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là ví dụ cơ bản, cần dependency và import Spring Security phù hợp. CORS phải được xử lý trước các bước authentication có thể chặn preflight. `OPTIONS permitAll` không có nghĩa mọi thao tác API được phép; nó chỉ tránh yêu cầu user authentication cho preflight. Request nghiệp vụ vẫn cần authorization ở service.
+This is a basic example and requires appropriate Spring Security dependencies and imports. CORS must be processed before authentication steps that could block preflight. `OPTIONS permitAll` does not mean all API operations are permitted; it only avoids requiring user authentication for preflight. Actual business requests still require authorization in the service layer.
 
-Trong production multi-tenant, danh sách origin có thể được tải từ cấu hình đã xác minh hoặc domain registry. Nếu dùng `CorsConfigurationSource` động, cần cache có TTL/invalidation, giới hạn số origin và không phản chiếu origin chưa được kiểm tra. Không truy vấn một mapping tùy ý từ `Origin` rồi dùng kết quả đó làm tenant authorization.
+In multi-tenant production, the origin list can be loaded from verified configuration or a domain registry. If using a dynamic `CorsConfigurationSource`, cache with TTL/invalidation, limit the number of origins, and never reflect unverified origins. Do not query an arbitrary mapping from `Origin` and treat that result as tenant authorization.
 
-## 16. Ví dụ tenant authorization độc lập với CORS
+## 16. Example tenant authorization independent of CORS
 
-Một service có thể tách các bước:
+A service can separate these steps:
 
 ```java
 @GetMapping("/api/v1/tenants/{tenantId}/orders")
@@ -371,81 +371,81 @@ public Page<OrderResponse> getOrders(
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- CORS layer quyết định origin browser có được đọc response hay không.
-- Spring Security xác thực JWT và tạo principal.
-- Tenant service xác minh tenant tồn tại và active.
-- Membership/permission service xác minh user có quyền trong tenant.
-- Repository chỉ truy vấn dữ liệu trong tenant đã được kiểm tra.
+- The CORS layer decides whether a browser origin can read the response.
+- Spring Security verifies the JWT and establishes the principal.
+- Tenant service verifies the tenant exists and is active.
+- Membership/permission service verifies the user has permissions within the tenant.
+- Repository queries only data within the verified tenant.
 
-Trong code thực tế, có thể dùng method security, policy engine hoặc tenant context immutable. Dù chọn cách nào, không lấy `tenantId` từ `Origin` và không bỏ qua membership chỉ vì request đến từ frontend domain đã allowlist.
+In production code, method security, a policy engine, or an immutable tenant context can be used. Whichever approach is chosen, never derive `tenantId` from `Origin` and never skip membership checks merely because the request came from an allowlisted frontend domain.
 
-## 17. Xử lý nhiều frontend origin cho một tenant
+## 17. Handling multiple frontend origins for a tenant
 
-Một tenant có thể có nhiều frontend:
+One tenant may have multiple frontends:
 
-- Portal chính và trang quản trị.
-- Ứng dụng staging/preview.
-- Domain cũ trong thời gian migration.
-- Ứng dụng đối tác được tích hợp.
+- Main portal and administrative site.
+- Staging/preview applications.
+- Legacy domains during migration.
+- Integrated partner applications.
 
-Không nên cho phép toàn bộ `*.customer-a.com` nếu tenant có thể tự tạo subdomain hoặc một subdomain có thể bị takeover. Lưu exact origin gồm scheme, host và port; xác minh domain ownership; có trạng thái active/revoked và ngày hết hạn cho domain tạm thời.
+Do not allow all of `*.customer-a.com` if the tenant can create arbitrary subdomains or a subdomain could be taken over. Store exact origins including scheme, host, and port; verify domain ownership; track active/revoked status and expiration dates for temporary domains.
 
-Origin staging không nên tự động được phép gọi API production. Tách allowlist theo environment. Khi domain bị gỡ, xóa mapping CORS và cache liên quan; đồng thời kiểm tra custom host mapping và certificate để tránh domain cũ vẫn được phục vụ.
+Staging origins must not automatically be permitted to call production APIs. Separate allowlists by environment. When a domain is removed, delete its CORS mapping and related caches; also inspect custom host mappings and certificates to prevent stale domains from continuing to be served.
 
-Một origin được phép cho tenant A không nên tự động được dùng cho tenant B chỉ vì cùng tổ chức. Nhưng ngay cả origin được gắn tenant A cũng không cấp membership cho user trong tenant A.
+An origin allowed for tenant A must not automatically be usable for tenant B solely because they belong to the same organization. Even an origin bound to tenant A grants no membership to users within tenant A.
 
-## 18. Caching CORS response đúng cách
+## 18. Caching CORS responses properly
 
-Nếu `Access-Control-Allow-Origin` thay đổi theo request `Origin`, response cần có `Vary: Origin` để cache trung gian không dùng response của origin này cho origin khác.
+If `Access-Control-Allow-Origin` varies by request `Origin`, the response needs `Vary: Origin` so intermediate caches do not serve one origin's response to another origin.
 
-Với preflight, response có thể phụ thuộc vào:
+For preflight, responses may depend on:
 
 - `Origin`
 - `Access-Control-Request-Method`
 - `Access-Control-Request-Headers`
 
-Do đó, cần `Vary` tương ứng nếu response được cache. `Access-Control-Max-Age` cho phép browser cache kết quả preflight trong thời gian nhất định; khi policy thay đổi, thời gian cache dài có thể làm browser tiếp tục dùng quyết định cũ tới khi hết hạn.
+Therefore, include the corresponding `Vary` headers if the response is cached. `Access-Control-Max-Age` lets browsers cache preflight results for a set duration; when policy changes, long cache durations may cause browsers to continue using stale decisions until expiry.
 
-Đối với response chứa dữ liệu tenant/user, cache policy phải được thiết kế độc lập với CORS. `Vary: Origin` không phân vùng dữ liệu theo user hoặc tenant. Cần cache key phù hợp hoặc `Cache-Control: private/no-store` theo độ nhạy cảm. Không để CDN cache response có credentials hoặc dữ liệu riêng tư dùng chung cho nhiều principal.
+For responses containing tenant/user data, cache policies must be designed independently of CORS. `Vary: Origin` does not partition data by user or tenant. Proper cache keys or `Cache-Control: private/no-store` are needed depending on sensitivity. Never let a CDN cache responses with credentials or private data shared across principals.
 
-## 19. Những lỗi triển khai thường gặp
+## 19. Common implementation mistakes
 
-| Cấu hình/lỗi | Rủi ro | Cách sửa |
+| Configuration/mistake | Risk | Fix |
 |---|---|---|
-| Dùng `Origin` để chọn tenant | Caller giả mạo tenant bằng header | Dùng tenant selector có kiểm tra membership server-side |
-| Origin allowlist được coi là authorization | Bất kỳ user nào từ origin hợp lệ có thể bị cấp quyền quá rộng | Authentication và tenant/object authorization độc lập |
-| Phản chiếu mọi Origin | Website độc hại có thể đọc response credentialed | Exact allowlist và không phản chiếu tùy ý |
-| `Access-Control-Allow-Origin: *` cùng credentials | Cấu hình không hợp lệ theo browser và thể hiện policy quá rộng | Trả origin cụ thể đã kiểm tra |
-| Chỉ kiểm tra preflight | Client ngoài browser bỏ qua preflight | Kiểm tra request thực tế ở server |
-| Bỏ CSRF vì đã cấu hình CORS | Cookie tự động được gửi trong một số request cross-site | CSRF token, SameSite và kiểm soát request thay đổi trạng thái |
-| Tin `X-Tenant-ID` không kiểm tra | Cross-tenant data access | Xác thực principal và membership/permission |
-| Tin `X-Forwarded-Host` từ mọi peer | Host spoofing và tenant mapping sai | Chỉ tin proxy được xác minh, kiểm tra domain registry |
-| Dùng wildcard subdomain rộng | Subdomain takeover hoặc origin ngoài ý muốn | Exact origin, ownership verification và lifecycle |
-| Cache không có `Vary: Origin` | CORS response bị dùng sai origin | Thêm Vary và kiểm tra cache key |
+| Using `Origin` to select tenant | Caller spoofs tenant via header | Use a tenant selector with server-side membership verification |
+| Treating Origin allowlist as authorization | Any user from a valid origin may get overly broad access | Independent authentication and tenant/object authorization |
+| Reflecting every Origin | Malicious website can read credentialed responses | Exact allowlist and no arbitrary reflection |
+| `Access-Control-Allow-Origin: *` with credentials | Invalid configuration per browser and indicates overly broad policy | Return a specific verified origin |
+| Checking only preflight | Non-browser clients skip preflight | Validate actual requests on the server |
+| Dropping CSRF because CORS is configured | Cookies are sent automatically in certain cross-site requests | CSRF token, SameSite, and state-changing request controls |
+| Trusting `X-Tenant-ID` without verification | Cross-tenant data access | Authenticate principal and verify membership/permissions |
+| Trusting `X-Forwarded-Host` from any peer | Host spoofing and incorrect tenant mapping | Trust only verified proxies, validate against domain registry |
+| Using broad subdomain wildcards | Subdomain takeover or unintended origins | Exact origin, ownership verification, and lifecycle |
+| Caching without `Vary: Origin` | CORS responses served to the wrong origin | Add Vary and verify cache keys |
 
-## 20. Kiểm thử CORS và tenant authorization
+## 20. Testing CORS and tenant authorization
 
-Test cần phân biệt hành vi của browser với hành vi của API server. CORS được thực thi bởi browser; gọi API bằng curl không mô phỏng quyết định browser có cho JavaScript đọc response hay không.
+Tests must distinguish browser behavior from API server behavior. CORS is enforced by browsers; calling an API with curl does not simulate the browser's decision on whether JavaScript can read the response.
 
-| Nhóm test | Tình huống | Kết quả mong đợi |
+| Test group | Scenario | Expected outcome |
 |---|---|---|
-| Allowed origin | Browser từ origin trong allowlist gọi API | CORS headers đúng; request vẫn qua authz |
-| Disallowed origin | Browser từ origin ngoài allowlist | Browser không được đọc response; server vẫn xử lý auth/authz theo policy |
-| Forged Origin | curl gửi `Origin` của tenant A nhưng token không thuộc tenant A | Không được truy cập tenant A |
-| Missing Origin | Client server-side không gửi Origin | Authorization vẫn hoạt động bình thường |
-| Tenant path tampering | User tenant A đổi path sang tenant B | Bị từ chối nếu không có membership/quyền |
-| Tenant header tampering | Đổi `X-Tenant-ID` sang tenant khác | Bị từ chối; không đọc dữ liệu chéo tenant |
-| Host tampering | Gửi Host/X-Forwarded-Host không được đăng ký | Host bị từ chối hoặc không tạo tenant context |
-| Token claim | Token sai issuer/audience/expiry hoặc tenant claim không khớp | Authentication/authorization từ chối |
-| Preflight | OPTIONS với method/header được hoặc không được phép | CORS response đúng; không cấp quyền nghiệp vụ |
-| Credentialed CORS | Cookie session và exact allowed origin | Credentials chỉ được browser xử lý theo policy; CSRF vẫn được kiểm tra |
-| CSRF | Cross-site request thay đổi trạng thái bằng cookie | Bị chặn bởi CSRF control phù hợp |
-| Cache | Hai origin/tenant nhận response khác nhau | Không dùng nhầm CORS/data response từ cache |
-| Object scope | User cùng tenant nhưng không có quyền trên order cụ thể | Bị từ chối theo object authorization |
+| Allowed origin | Browser from allowlisted origin calls API | Correct CORS headers; request still passes authz |
+| Disallowed origin | Browser from non-allowlisted origin | Browser cannot read response; server still processes auth/authz per policy |
+| Forged Origin | curl sends tenant A's `Origin` with a token not belonging to tenant A | No access to tenant A |
+| Missing Origin | Server-side client omits Origin | Authorization still works normally |
+| Tenant path tampering | Tenant A user changes path to tenant B | Denied if lacking membership/permission |
+| Tenant header tampering | Change `X-Tenant-ID` to another tenant | Denied; no cross-tenant data read |
+| Host tampering | Send unregistered Host/X-Forwarded-Host | Host rejected or no tenant context created |
+| Token claim | Token with wrong issuer/audience/expiry or mismatched tenant claim | Authentication/authorization denies |
+| Preflight | OPTIONS with allowed or disallowed method/header | Accurate CORS response; grants no business permissions |
+| Credentialed CORS | Cookie session and exact allowed origin | Credentials handled by browser per policy; CSRF still enforced |
+| CSRF | Cross-site state-changing request using cookies | Blocked by appropriate CSRF controls |
+| Cache | Two origins/tenants receiving different responses | Cached CORS/data responses never mixed up |
+| Object scope | Same-tenant user lacking permission on specific order | Denied by object authorization |
 
-Ví dụ test server-side với MockMvc có thể gửi `Origin` giả để chứng minh nó không thay đổi tenant authorization:
+Example server-side test with MockMvc sending a spoofed `Origin` to prove it does not alter tenant authorization:
 
 ```java
 mockMvc.perform(get("/api/v1/tenants/{tenantId}/orders", tenantB)
@@ -454,27 +454,27 @@ mockMvc.perform(get("/api/v1/tenants/{tenantId}/orders", tenantB)
     .andExpect(status().isForbidden());
 ```
 
-Test trên xác minh server không dùng Origin làm bằng chứng membership. Ngoài ra cần browser integration test để xác nhận CORS headers thực sự được browser thực thi. Một test MockMvc đơn lẻ không mô phỏng Same-Origin Policy.
+This test verifies the server does not use Origin as proof of membership. Browser integration tests are also required to confirm CORS headers are actually enforced by browsers. A standalone MockMvc test does not simulate the Same-Origin Policy.
 
-## 21. Checklist thiết kế multi-tenant không dựa vào CORS
+## 21. Multi-tenant design checklist without relying on CORS
 
-- [ ] CORS chỉ được dùng để kiểm soát browser đọc response cross-origin.
-- [ ] `Origin` không được dùng làm credential, user identity hoặc bằng chứng tenant membership.
-- [ ] CORS allowlist được quản lý riêng với tenant membership và authorization policy.
-- [ ] Tenant selector từ path, host, header hoặc token được xác minh server-side.
-- [ ] Host/custom domain được xác minh ownership và chỉ tin forwarded host từ proxy đáng tin.
-- [ ] Access token được xác minh chữ ký, issuer, audience, expiry và claim theo profile.
-- [ ] User/service principal có membership và permission phù hợp trong tenant.
-- [ ] Query và object access luôn được ràng buộc tenant; có kiểm tra object-level.
-- [ ] Preflight không bị coi là authentication hoặc authorization.
-- [ ] Request thực tế luôn kiểm tra auth và quyền dù CORS đã cho phép origin.
-- [ ] Credentialed CORS dùng exact origin; không dùng wildcard với credentials.
-- [ ] Cookie authentication có CSRF protection, SameSite và Secure phù hợp.
-- [ ] Không phản chiếu Origin tùy ý hoặc dùng wildcard subdomain không kiểm soát.
-- [ ] Dynamic CORS mapping có cache invalidation, environment separation và audit.
-- [ ] Cache response có `Vary: Origin` khi cần; dữ liệu tenant được cache theo principal/tenant hoặc không cache.
-- [ ] Test bao gồm forged Origin, missing Origin, tenant tampering, custom host và browser CORS behavior.
+- [ ] CORS is used solely to control browser cross-origin response reading.
+- [ ] `Origin` is never used as a credential, user identity, or proof of tenant membership.
+- [ ] CORS allowlists are managed separately from tenant membership and authorization policies.
+- [ ] Tenant selectors from path, host, header, or token are verified server-side.
+- [ ] Hosts/custom domains have verified ownership and forwarded hosts are trusted only from trusted proxies.
+- [ ] Access tokens have signature, issuer, audience, expiry, and claims verified per profile.
+- [ ] User/service principals have valid membership and permissions in the tenant.
+- [ ] Queries and object access are always tenant-bound with object-level checks.
+- [ ] Preflight is not treated as authentication or authorization.
+- [ ] Actual requests always check auth and permissions even when CORS permits the origin.
+- [ ] Credentialed CORS uses exact origins; never wildcards with credentials.
+- [ ] Cookie authentication has appropriate CSRF protection, SameSite, and Secure attributes.
+- [ ] No arbitrary Origin reflection or uncontrolled subdomain wildcards.
+- [ ] Dynamic CORS mappings have cache invalidation, environment separation, and auditing.
+- [ ] Cached responses include `Vary: Origin` when needed; tenant data is cached per principal/tenant or not cached.
+- [ ] Tests cover forged Origin, missing Origin, tenant tampering, custom hosts, and browser CORS behavior.
 
-## Kết luận
+## Conclusion
 
-CORS là chính sách của trình duyệt về việc JavaScript từ origin nào được đọc response. Nó không chứng minh ai đang gọi API và không cấp quyền vào tenant. Hãy xem tenant trong path, host, header hoặc token là selector/context cần xác minh; xác thực principal, kiểm tra membership và permission, rồi ràng buộc mọi truy vấn vào tenant cùng object scope. CORS allowlist có thể tham chiếu domain của tenant để tạo response browser phù hợp, nhưng phải tách biệt với authorization. Khi kết hợp CORS đúng cách với authentication, tenant authorization, object-level checks và CSRF protection, API multi-tenant không bị phụ thuộc vào một header mà caller có thể tự tạo.
+CORS is a browser policy governing which origin's JavaScript may read responses. It does not prove who is calling the API and grants no access to a tenant. Treat the tenant in the path, host, header, or token as a selector/context requiring verification; authenticate the principal, check membership and permissions, and bind every query to the tenant and object scope. CORS allowlists may reference tenant domains to emit suitable browser responses, but must remain separate from authorization. Combining proper CORS with authentication, tenant authorization, object-level checks, and CSRF protection prevents multi-tenant APIs from relying on a header any caller can fabricate.

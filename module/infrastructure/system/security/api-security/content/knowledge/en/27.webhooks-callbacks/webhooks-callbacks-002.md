@@ -1,19 +1,19 @@
-# Timestamp, nonce và replay protection
+# Timestamp, Nonce, and Replay Protection
 
-Trong chương **Webhook và callback** của module `SECURITY_API_SECURITY`, xác minh chữ ký chỉ giải quyết câu hỏi payload có được tạo bởi bên giữ secret và có bị sửa hay không. Nó chưa chứng minh request là mới. Một attacker có thể ghi lại một webhook hợp lệ rồi gửi lại nhiều lần để lặp thao tác như cộng số dư, tạo đơn hàng, phát hành quyền hoặc chuyển trạng thái giao dịch.
+In the **Webhooks and Callbacks** chapter of module `SECURITY_API_SECURITY`, signature verification alone only answers whether a payload was created by the party holding the secret and whether it was tampered with. It does not prove the request is fresh. An attacker can record a valid webhook and replay it multiple times to repeat operations such as crediting balances, creating orders, issuing entitlements, or transitioning transaction states.
 
-**Replay attack** là việc gửi lại một request hoặc thông điệp đã được chấp nhận trước đó. Để giảm rủi ro, webhook thường kết hợp timestamp, nonce, chữ ký ràng buộc các giá trị đó và cơ chế idempotency dựa trên event ID. Mỗi cơ chế giải quyết một phần khác nhau:
+A **replay attack** is the retransmission of a request or message that was previously accepted. To mitigate this risk, webhooks commonly combine a timestamp, a nonce, a signature binding those values, and an idempotency mechanism based on the event ID. Each mechanism addresses a distinct aspect:
 
-- Timestamp giới hạn khoảng thời gian một thông điệp có thể được chấp nhận.
-- Nonce giúp nhận diện một lần gửi cụ thể và phát hiện cùng thông điệp bị phát lại trong cửa sổ thời gian.
-- Chữ ký bảo đảm timestamp, nonce và nội dung không bị thay đổi sau khi bên gửi ký.
-- Event ID/idempotency giúp xử lý an toàn các lần giao lại hợp lệ của cùng một sự kiện nghiệp vụ.
+- Timestamp bounds the time window during which a message can be accepted.
+- Nonce identifies a specific transmission and detects replayed copies of that message within the time window.
+- Signature ensures the timestamp, nonce, and content were not altered after signing by the sender.
+- Event ID / idempotency safely handles legitimate redeliveries of the same business event.
 
-Không nên xem một trong các cơ chế này là đủ. Timestamp đơn lẻ vẫn cho phép phát lại trong freshness window; nonce không được ký có thể bị thay thế; còn idempotency không xác minh nguồn gửi. Cần kết hợp chúng thành một quy trình rõ ràng.
+None of these mechanisms should be treated as sufficient on its own. A timestamp alone still allows replays within the freshness window; an unsigned nonce can be swapped out; and idempotency does not authenticate the sender. They must be combined into a cohesive workflow.
 
-## Replay attack trong webhook
+## Replay attacks in webhooks
 
-Giả sử nhà cung cấp thanh toán gửi webhook báo giao dịch đã thanh toán:
+Suppose a payment provider sends a webhook reporting a completed payment:
 
 ```http
 POST /webhooks/payment HTTP/1.1
@@ -31,9 +31,9 @@ X-Provider-Signature: v1=...
 }
 ```
 
-Server xác minh chữ ký và cộng trạng thái thanh toán cho đơn hàng. Nếu attacker lấy được request này từ log, proxy, máy bị xâm nhập hoặc một điểm quan sát khác rồi gửi lại, server có thể xử lý cùng một sự kiện lần nữa nếu không có replay protection và idempotency.
+The server verifies the signature and updates the order's payment status. If an attacker obtains this request from logs, a proxy, a compromised host, or another observation point and sends it again, the server might process the same event a second time unless replay protection and idempotency are in place.
 
-Một webhook được ký đúng vẫn có thể bị phát lại. Chữ ký chứng minh tính toàn vẹn và nguồn gốc theo cơ chế secret/public key; nó không tự chứng minh request chưa từng được xử lý.
+A properly signed webhook can still be replayed. The signature proves integrity and origin under the secret/public key scheme; it does not prove the request has never been processed before.
 
 ```mermaid
 sequenceDiagram
@@ -67,28 +67,28 @@ sequenceDiagram
     end
 ```
 
-## Timestamp: giới hạn độ mới của request
+## Timestamp: bounding request freshness
 
-Timestamp cho biết thời điểm bên gửi tạo hoặc ký thông điệp. Server so sánh timestamp đó với đồng hồ hiện tại và chỉ chấp nhận request trong một khoảng thời gian cho phép, thường gọi là *freshness window* hoặc *tolerance window*.
+The timestamp indicates when the sender created or signed the message. The server compares this timestamp against its current clock and accepts the request only within an allowed range, often called the *freshness window* or *tolerance window*.
 
-Ví dụ, nếu chính sách cho phép sai lệch tối đa 5 phút, timestamp phải nằm trong khoảng:
+For example, if policy allows a maximum skew of 5 minutes, the timestamp must fall within:
 
 \[
-now - 5\text{ phút} \le timestamp \le now + 5\text{ phút}
+now - 5\text{ minutes} \le timestamp \le now + 5\text{ minutes}
 \]
 
-Giới hạn quá rộng làm tăng thời gian attacker có thể phát lại một request đã ghi được. Giới hạn quá hẹp có thể từ chối webhook hợp lệ do độ trễ mạng, hàng đợi của nhà cung cấp hoặc clock skew. Hãy chọn giá trị dựa trên tài liệu nhà cung cấp, đặc tính delivery và mức độ nhạy cảm của nghiệp vụ; không sao chép một con số mặc định cho mọi tích hợp.
+A window that is too wide increases the duration during which an attacker can replay a captured request. A window that is too narrow can reject valid webhooks due to network latency, provider queuing, or clock skew. Choose the value based on the provider's documentation, delivery characteristics, and business sensitivity; never copy a default number blindly across all integrations.
 
-### Kiểm tra timestamp đúng cách
+### Validating timestamps properly
 
-- Dùng Unix epoch theo đơn vị được hợp đồng quy định (giây hay mili giây); không tự đoán đơn vị dựa trên độ dài chuỗi.
-- Dùng UTC để so sánh thời điểm. Không dùng timezone local của máy chủ.
-- Từ chối timestamp sai định dạng, overflow, quá cũ hoặc nằm quá xa trong tương lai.
-- Chấp nhận một mức clock skew nhỏ, có giới hạn rõ ràng.
-- Đưa timestamp vào dữ liệu được ký. Nếu timestamp nằm ngoài chữ ký, attacker có thể thay nó để làm mới request đã bị chặn.
-- Kiểm tra timestamp trước khi thực hiện bất kỳ side effect nào.
+- Use Unix epoch in the exact unit defined by the contract (seconds or milliseconds); never guess the unit from string length.
+- Use UTC for time comparisons. Never use the server's local timezone.
+- Reject malformed timestamps, numeric overflows, or values that are too old or too far in the future.
+- Allow a small, explicitly bounded clock skew.
+- Include the timestamp in the signed data. If the timestamp is outside the signature, an attacker can change it to refresh a previously blocked request.
+- Validate the timestamp before performing any side effects.
 
-Ví dụ kiểm tra thời gian bằng Java:
+Java timestamp validation example:
 
 ```java
 static Instant validateTimestamp(String value, Clock clock)
@@ -115,67 +115,67 @@ static Instant validateTimestamp(String value, Clock clock)
 }
 ```
 
-`Clock` được truyền vào giúp kiểm thử thời gian mà không phụ thuộc đồng hồ thật. Giá trị 5 phút chỉ là ví dụ. Nếu nhà cung cấp quy định cửa sổ khác, phải theo đúng hợp đồng và có kiểm thử tương ứng.
+Passing in `Clock` enables testing time logic without relying on the real system clock. The 5-minute value is illustrative only. If a provider specifies a different window, follow the contract and write corresponding tests.
 
-### Đồng bộ đồng hồ và vận hành
+### Clock synchronization and operations
 
-Timestamp chỉ hữu ích khi đồng hồ của các máy đủ chính xác. Các instance nhận webhook nên đồng bộ thời gian bằng NTP hoặc dịch vụ thời gian tin cậy, theo dõi độ lệch và cảnh báo khi vượt ngưỡng. Không dùng giờ local theo timezone tùy máy.
+Timestamps are only effective when host clocks are sufficiently accurate. Webhook-receiving instances should synchronize time using NTP or a trusted time service, monitor drift, and alert when thresholds are exceeded. Never use machine-local timezone time.
 
-`Instant.now()` hoặc `Clock` phù hợp để so sánh với Unix timestamp. Đồng hồ monotonic như `System.nanoTime()` phù hợp đo thời lượng trong một tiến trình, không phải đối chiếu timestamp epoch từ bên ngoài.
+`Instant.now()` or `Clock` is suitable for comparing against Unix timestamps. Monotonic clocks like `System.nanoTime()` are meant for measuring elapsed durations within a single process, not for comparing external epoch timestamps.
 
-Nếu các node trong cluster lệch thời gian đáng kể, cùng một webhook có thể được node này chấp nhận và node khác từ chối. Vì vậy, freshness window phải tính tới clock skew giữa các node, đồng thời cần giám sát chất lượng đồng hồ.
+If nodes in a cluster drift significantly out of sync, the same webhook may be accepted by one node and rejected by another. Therefore, the freshness window must account for cluster clock skew, and clock health must be monitored.
 
-## Nonce: nhận diện một lần gửi
+## Nonce: identifying a single transmission
 
-Nonce (number used once) là giá trị duy nhất cho một lần gửi thông điệp. Nhà cung cấp thường sinh nonce ngẫu nhiên hoặc một request ID đủ duy nhất, đưa nó vào header và ký cùng timestamp/body. Server lưu nonce đã chấp nhận trong một kho dùng chung để phát hiện request trùng.
+A nonce (number used once) is a unique value for a single message transmission. Providers often generate a random nonce or a sufficiently unique request ID, place it in a header, and sign it along with the timestamp and body. The server records accepted nonces in a shared store to detect duplicate requests.
 
-Nonce cần đáp ứng các yêu cầu:
+A nonce must meet these requirements:
 
-- Có entropy đủ cao và không dễ đoán nếu được sinh ngẫu nhiên; ví dụ 128 bit từ bộ sinh số ngẫu nhiên mật mã.
-- Không bị tái sử dụng trong phạm vi mà server kiểm tra.
-- Có giới hạn độ dài và định dạng để tránh lạm dụng tài nguyên.
-- Được ràng buộc với provider/account/endpoint hoặc key ID phù hợp để tránh va chạm giữa các integration độc lập.
-- Được đưa vào chữ ký. Nếu không, attacker có thể đổi nonce của request đã ghi và vượt qua kiểm tra trùng nonce.
-- Được lưu bằng thao tác atomic, tránh hai instance cùng lúc đều kết luận nonce chưa tồn tại.
+- Sufficiently high entropy and unpredictability if randomly generated; for example, 128 bits from a cryptographically secure random number generator.
+- Never reused within the scope enforced by the server.
+- Bounded in length and format to prevent resource abuse.
+- Scoped to the appropriate provider/account/endpoint or key ID to avoid collisions across independent integrations.
+- Covered by the signature. Otherwise, an attacker could replace the nonce on a recorded request and bypass duplicate nonce checks.
+- Persisted via an atomic operation so two instances cannot concurrently conclude the nonce has not been seen.
 
-Không nên chỉ giữ nonce trong một `HashSet` hoặc bộ nhớ của một process. Trong môi trường nhiều instance, mỗi node sẽ có trạng thái riêng; request phát lại tới node khác có thể được chấp nhận. Dùng shared store hoặc database có unique constraint và thao tác ghi nguyên tử.
+Do not store nonces solely in an in-memory `HashSet` or single-process memory. In a multi-instance environment, each node has separate state; a replayed request hitting a different node would be accepted. Use a shared store or database with a unique constraint and atomic writes.
 
-### Phạm vi và thời hạn lưu nonce
+### Nonce scope and retention TTL
 
-Nonce thường được giữ trong thời gian request còn có thể vượt qua timestamp validation. Nếu freshness window cho phép timestamp lệch cả về quá khứ lẫn tương lai, TTL cần đủ dài để nonce vẫn tồn tại cho toàn bộ khoảng mà request có thể còn hợp lệ, cộng thêm biên clock skew và độ trễ giữa các node.
+Nonces are typically retained for as long as a request could still pass timestamp validation. If the freshness window allows timestamps skewed into both the past and the future, the TTL must be long enough for the nonce to remain stored across the entire interval during which the request could be valid, plus a margin for clock skew and inter-node latency.
 
-Ví dụ, với cửa sổ ±5 phút, TTL bảo thủ có thể ít nhất khoảng 10 phút cộng margin vận hành. Đây chỉ là cách tính tham khảo; phải tính theo chính sách timestamp thực tế, cách provider retry và độ lệch đồng hồ.
+For example, with a ±5-minute window, a conservative TTL could be at least around 10 minutes plus an operational margin. This is only a reference calculation; calculate based on actual timestamp policies, provider retry behavior, and clock drift.
 
-Khóa lưu nonce nên có scope rõ ràng, chẳng hạn `providerAccountId + endpointId + nonce`. Nếu provider bảo đảm nonce duy nhất trên toàn account, scope có thể rộng hơn theo hợp đồng. Không dùng nonce từ một integration để vô tình chặn request của integration khác.
+Nonce storage keys should have an explicit scope, such as `providerAccountId + endpointId + nonce`. If the provider guarantees nonce uniqueness across the entire account, the scope can be broader per contract. Never let a nonce from one integration accidentally block requests for another integration.
 
-Thao tác claim nonce cần atomic, ví dụ Redis `SET key value NX EX ttl` hoặc insert vào bảng có unique key. Nếu thao tác claim thất bại vì nonce đã tồn tại, từ chối request như replay. Nếu replay store không khả dụng, không nên mặc định cho request đi qua; với webhook có tác động nhạy cảm, hãy fail closed và trả lỗi tạm thời để provider retry theo hợp đồng.
+Claiming the nonce must be atomic, such as Redis `SET key value NX EX ttl` or inserting into a table with a unique key. If the claim fails because the nonce already exists, reject the request as a replay. If the replay store is unavailable, do not fail open by default; for webhooks with sensitive impact, fail closed and return a transient error so the provider can retry per contract.
 
-## Chữ ký phải ràng buộc timestamp, nonce và raw body
+## Signature must bind timestamp, nonce, and raw body
 
-Server cần xác minh chữ ký trên đúng byte sequence mà nhà cung cấp đã ký. Với JSON, không parse rồi serialize lại trước khi xác minh vì khoảng trắng, thứ tự field, encoding hoặc cách escape có thể thay đổi byte sequence.
+The server must verify the signature over the exact byte sequence signed by the provider. For JSON, do not parse and re-serialize before verification because whitespace, field order, encoding, or escape sequences can alter the byte sequence.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Đọc raw body trong giới hạn kích thước.
-2. Lấy timestamp, nonce, key ID và signature theo header/hợp đồng của provider.
-3. Kiểm tra cú pháp và freshness của timestamp.
-4. Dùng secret/public key đã đăng ký cho integration để xác minh chữ ký theo đúng signing algorithm và canonicalization của provider.
-5. Đảm bảo chữ ký ràng buộc timestamp, nonce và raw body; nếu giao thức hỗ trợ, ràng buộc thêm method, path, content type hoặc audience để tránh dùng chữ ký cho endpoint khác.
-6. Chỉ sau khi chữ ký hợp lệ mới claim nonce trong replay store.
-7. Sau đó mới parse payload, validate schema và kiểm tra nghiệp vụ.
+1. Read the raw body within size limits.
+2. Extract timestamp, nonce, key ID, and signature per the provider's headers/contract.
+3. Validate timestamp syntax and freshness.
+4. Use the secret/public key registered for the integration to verify the signature according to the provider's signing algorithm and canonicalization.
+5. Ensure the signature binds timestamp, nonce, and raw body; if supported by the protocol, also bind method, path, content type, or audience to prevent cross-endpoint signature reuse.
+6. Only after the signature is valid, claim the nonce in the replay store.
+7. Afterward, parse the payload, validate the schema, and check business rules.
 
-Thứ tự và định dạng signing input phụ thuộc vào nhà cung cấp. Không tự thay đổi thuật toán hoặc tự tạo một canonicalization khác với tài liệu chính thức. Ví dụ dưới đây chỉ minh họa một scheme HMAC tự định nghĩa, không phải định dạng chung cho mọi webhook:
+The order and format of the signing input depend on the provider. Never modify the algorithm or invent a canonicalization different from the official documentation. The example below illustrates a custom HMAC scheme, not a universal format for all webhooks:
 
 ```text
 signing_input = timestamp + "." + nonce + "." + raw_body
 signature = HMAC-SHA256(secret, signing_input)
 ```
 
-Nếu provider dùng RSA/ECDSA, HTTP Message Signatures hoặc một format riêng, phải dùng đúng quy trình của provider. Không được hạ cấp sang thuật toán yếu khi xác minh thất bại.
+If the provider uses RSA/ECDSA, HTTP Message Signatures, or a proprietary format, follow the provider's exact specification. Never downgrade to a weaker algorithm when verification fails.
 
-### Ví dụ Java minh họa HMAC
+### Illustrative Java HMAC example
 
-Đoạn code sau cho thấy nguyên tắc ký timestamp, nonce và raw body, sau đó so sánh chữ ký theo cách constant-time:
+The following snippet illustrates signing timestamp, nonce, and raw body, followed by a constant-time signature comparison:
 
 ```java
 static boolean verifyHmac(
@@ -206,47 +206,47 @@ static boolean verifyHmac(
 }
 ```
 
-Ví dụ giả định header signature chỉ chứa Base64 của HMAC. Khi tích hợp thực tế, parser header, prefix/version, key ID, thuật toán và signing input phải theo tài liệu provider. Giới hạn độ dài header trước khi decode và chọn key từ cấu hình tin cậy; không tải key từ URL tùy ý do request cung cấp.
+This example assumes the signature header contains only the Base64-encoded HMAC. In real integrations, header parsing, prefixes/versions, key IDs, algorithms, and signing inputs must follow provider documentation. Limit header length before decoding and select keys from trusted configuration; never fetch keys from arbitrary URLs provided by the request.
 
-Không xác minh chữ ký bằng `String.equals()` hoặc phép so sánh dừng ngay tại byte khác biệt. Dùng hàm constant-time phù hợp của thư viện mật mã. Không log secret, chữ ký đầy đủ hoặc raw body trong lỗi xác minh.
+Never verify signatures using `String.equals()` or a comparison that returns early at the first differing byte. Use an appropriate constant-time function from a cryptographic library. Never log secrets, full signatures, or raw bodies in verification errors.
 
-## Replay protection và idempotency không giống nhau
+## Replay protection and idempotency are not the same
 
-Hai khái niệm này thường bị nhầm:
+These two concepts are often confused:
 
-| Cơ chế | Phát hiện điều gì? | Phạm vi lưu |
+| Mechanism | What does it detect? | Storage scope |
 |---|---|---|
-| Timestamp | Request quá cũ hoặc ở tương lai ngoài giới hạn | Không cần lưu từng request |
-| Nonce store | Cùng một nonce được dùng lại trong freshness window | Ngắn hạn, dùng chung giữa các instance |
-| Event ID / idempotency | Cùng một sự kiện nghiệp vụ được giao lại nhiều lần | Bền vững theo thời hạn retry và yêu cầu nghiệp vụ |
+| Timestamp | Request is too old or too far in the future beyond limits | No per-request storage needed |
+| Nonce store | The same nonce is reused within the freshness window | Short-term, shared across instances |
+| Event ID / idempotency | The same business event is redelivered multiple times | Durable across retry period and business requirements |
 
-Nhà cung cấp có thể retry webhook hợp lệ khi timeout hoặc không nhận được acknowledgement. Mỗi lần giao lại có thể tạo timestamp và nonce mới, trong khi `eventId` vẫn giữ nguyên. Khi đó:
+A provider can legitimately retry a webhook on timeout or missed acknowledgement. Each retry attempt may generate a new timestamp and nonce while keeping `eventId` unchanged. In that case:
 
-- Nonce mới: không bị replay store từ chối.
-- Timestamp mới: vượt qua freshness validation.
-- Event ID cũ: hệ thống nhận ra đây là cùng một sự kiện và không thực hiện side effect lần thứ hai.
+- New nonce: not rejected by the replay store.
+- New timestamp: passes freshness validation.
+- Old event ID: the system recognizes the same event and does not execute side effects a second time.
 
-Ngược lại, nếu cùng timestamp, nonce và signature bị gửi lại, request phải bị nhận diện là replay. Vì thế không nên dùng nonce làm idempotency key nghiệp vụ duy nhất.
+Conversely, if the exact same timestamp, nonce, and signature are re-sent, the request must be flagged as a replay. For this reason, never use a nonce as the sole business idempotency key.
 
-### Lưu event ID bền vững
+### Persisting event IDs durably
 
-Sau khi xác minh chữ ký, freshness và nonce, lưu event vào bảng inbox hoặc kho idempotency có unique constraint. Key nên có scope như `provider + account + eventId`, tránh trùng ID giữa các provider hoặc tenant.
+After verifying the signature, freshness, and nonce, store the event in an inbox table or idempotency store with a unique constraint. The key should be scoped such as `provider + account + eventId` to prevent ID collisions across providers or tenants.
 
-Một bản ghi event có thể lưu:
+An event record may store:
 
-- Provider/account và event ID.
-- Event type, resource ID và timestamp nghiệp vụ.
-- Hash của raw body để phát hiện cùng event ID nhưng nội dung khác nhau.
-- Trạng thái `RECEIVED`, `PROCESSING`, `PROCESSED` hoặc `FAILED_RETRYABLE`.
-- Thời điểm nhận đầu tiên, số lần giao lại và thời điểm xử lý.
+- Provider/account and event ID.
+- Event type, resource ID, and business timestamp.
+- Hash of the raw body to detect cases with the same event ID but altered content.
+- Status `RECEIVED`, `PROCESSING`, `PROCESSED`, or `FAILED_RETRYABLE`.
+- First received time, delivery attempt count, and processed time.
 
-Nếu event ID đã tồn tại và body hash giống nhau, đây thường là delivery lặp lại hợp lệ; có thể acknowledgement thành công mà không lặp side effect. Nếu cùng event ID nhưng body hash khác, không xử lý như duplicate bình thường: từ chối theo chính sách, ghi cảnh báo bảo mật và điều tra sự bất nhất.
+If the event ID already exists with the same body hash, it is typically a legitimate redelivery; it can be acknowledged successfully without repeating side effects. If the same event ID arrives with a different body hash, do not treat it as a normal duplicate: reject per policy, log a security alert, and investigate the discrepancy.
 
-Giữ event ID lâu hơn nonce. Thời hạn lưu phải ít nhất bao phủ thời gian provider có thể retry và khoảng thời gian nghiệp vụ cần chống xử lý lặp. Với thanh toán hoặc cấp quyền, có thể cần lưu dấu idempotency lâu dài theo chính sách audit và vòng đời giao dịch.
+Retain event IDs longer than nonces. Retention must at least cover the provider's retry duration and the business period requiring duplicate protection. For payments or entitlement grants, long-term idempotency records may be needed to satisfy audit policies and transaction lifecycles.
 
-## Xử lý nguyên tử và tránh side effect lặp
+## Atomic processing and avoiding duplicate side effects
 
-Một lỗi phổ biến là kiểm tra event ID rồi mới insert theo hai thao tác riêng:
+A common bug is checking whether an event ID exists and then inserting it as two separate operations:
 
 ```text
 if eventId does not exist:
@@ -254,119 +254,119 @@ if eventId does not exist:
     save eventId
 ```
 
-Hai request đồng thời có thể cùng thấy event ID chưa tồn tại và cùng thực hiện side effect. Phải dựa vào unique constraint hoặc thao tác atomic để chỉ một request giành quyền xử lý.
+Two concurrent requests can both observe that the event ID does not exist and both execute the side effects. You must rely on a unique constraint or atomic operation so only one request wins the right to process.
 
-Một mẫu xử lý bền vững:
+A durable processing pattern:
 
-1. Xác minh chữ ký, timestamp và nonce.
-2. Trong transaction, insert event vào inbox với unique key. Nếu vi phạm unique constraint, đọc bản ghi cũ và so sánh body hash.
-3. Commit việc nhận event trước khi trả acknowledgement, nếu xử lý nghiệp vụ diễn ra bất đồng bộ.
-4. Worker lấy event ở trạng thái có thể xử lý, dùng transaction và cơ chế khóa/claim để tránh nhiều worker xử lý cùng lúc.
-5. Ghi kết quả nghiệp vụ và đánh dấu event đã xử lý trong cùng transaction khi có thể.
-6. Với side effect tới hệ thống ngoài database, dùng outbox hoặc idempotency key ở dịch vụ đích; không giả định transaction database bao trùm được network call.
+1. Verify signature, timestamp, and nonce.
+2. Within a transaction, insert the event into the inbox using a unique key. On unique constraint violation, read the existing record and compare the body hash.
+3. Commit receipt of the event before returning an acknowledgement if business processing happens asynchronously.
+4. A worker picks up eligible events using a transaction and a lock/claim mechanism to prevent multiple workers from processing concurrently.
+5. Persist business outcomes and mark the event processed within the same transaction whenever possible.
+6. For side effects targeting external systems beyond the database, use an outbox or idempotency key at the target service; never assume a database transaction spans a network call.
 
-Không có bảo đảm exactly-once tổng quát qua mạng. Mục tiêu thực tế là delivery at-least-once kết hợp idempotent processing để đạt hiệu ứng nghiệp vụ một lần. Nếu webhook cần phản hồi đồng bộ, vẫn phải ghi nhận event một cách bền vững trước khi trả `2xx`.
+There is no general exactly-once guarantee over a network. The practical goal is at-least-once delivery combined with idempotent processing to achieve once-only business effects. If a webhook requires synchronous handling, still record the event durably before returning `2xx`.
 
-## Luồng xử lý webhook đề xuất
+## Recommended webhook processing flow
 
 ```mermaid
 flowchart TD
-    A[Nhận HTTP request] --> B[Giới hạn body/header và timeout]
+    A[Receive HTTP request] --> B[Enforce body/header limits and timeout]
     B --> C[Parse timestamp, nonce, key ID]
-    C --> D[Kiểm tra freshness window]
-    D --> E[Xác minh chữ ký trên raw body]
+    C --> D[Check freshness window]
+    D --> E[Verify signature on raw body]
     E --> F[Atomic claim nonce]
-    F --> G[Parse và validate schema]
-    G --> H[Validate event và business context]
-    H --> I[Insert event ID vào inbox]
-    I --> J{Event ID đã tồn tại?}
-    J -->|Có, cùng body hash| K[Acknowledge duplicate]
-    J -->|Có, body hash khác| X[Từ chối và cảnh báo]
-    J -->|Chưa có| L[Commit event]
+    F --> G[Parse and validate schema]
+    G --> H[Validate event and business context]
+    H --> I[Insert event ID into inbox]
+    I --> J{Event ID already exists?}
+    J -->|Yes, same body hash| K[Acknowledge duplicate]
+    J -->|Yes, different body hash| X[Reject and alert]
+    J -->|Not present| L[Commit event]
     L --> M[Acknowledge receipt]
-    M --> N[Worker xử lý idempotent]
-    N --> O[Commit kết quả / outbox]
+    M --> N[Worker processes idempotently]
+    N --> O[Commit result / outbox]
 ```
 
-Chi tiết có thể khác theo giao thức của provider. Điểm quan trọng là không thực hiện nghiệp vụ trước khi xác minh nguồn, độ mới, nonce và tính hợp lệ của payload; đồng thời không để hai delivery đồng thời tạo side effect trùng.
+Exact details may vary by provider protocol. The critical invariant is that no business logic executes before verifying origin, freshness, nonce, and payload validity, and two concurrent deliveries must never cause duplicate side effects.
 
-## Xử lý lỗi và retry
+## Error handling and retries
 
-Phản hồi webhook cần phù hợp với retry policy của provider:
+Webhook responses must align with the provider's retry policy:
 
-- Timestamp quá cũ hoặc chữ ký sai: từ chối; không yêu cầu provider retry vô hạn một request không thể trở nên hợp lệ.
-- Nonce đã tồn tại: không chạy lại nghiệp vụ. Nếu kho lưu được fingerprint cho thấy chính delivery này đã được nhận bền vững trước đó, có thể trả `2xx` để kết thúc retry; nếu không xác định được lần nhận trước hoặc dữ liệu xung đột, từ chối và điều tra. Provider cần cấp timestamp/nonce mới khi retry một delivery chưa được nhận thành công theo hợp đồng.
-- Event ID đã xử lý, body hash giống nhau: thường trả `2xx` để provider dừng retry.
-- Event ID đã tồn tại nhưng body khác: ghi cảnh báo, không thực hiện side effect; response cụ thể theo hợp đồng và quy trình incident.
-- Replay store/database tạm thời không khả dụng: trả lỗi tạm thời theo retry contract; không bypass kiểm soát để tiếp tục.
-- Event đã được lưu bền vững nhưng worker chưa xử lý: có thể trả `2xx` sau khi commit inbox và để worker retry nội bộ.
+- Stale timestamp or invalid signature: reject; do not ask the provider to infinitely retry a request that can never become valid.
+- Nonce already seen: do not re-run business logic. If the store holds a fingerprint showing this exact delivery was already durably accepted, returning `2xx` may stop retries; if prior receipt cannot be confirmed or data conflicts, reject and investigate. The provider should issue a fresh timestamp/nonce when retrying a delivery that was not successfully accepted per contract.
+- Event ID already processed with matching body hash: typically return `2xx` so the provider stops retrying.
+- Event ID already exists with a different body: raise an alert and perform no side effects; return the response defined by the contract and incident procedure.
+- Replay store/database temporarily unavailable: return a transient error per the retry contract; do not bypass controls to proceed.
+- Event durably persisted but worker has not processed it yet: returning `2xx` after committing the inbox is acceptable, letting the worker retry internally.
 
-Không trả thông tin chi tiết về secret, chữ ký mong đợi, cấu trúc nội bộ hoặc lý do xác minh nhạy cảm cho caller. Log nội bộ có thể ghi mã lỗi phân loại và correlation ID để điều tra.
+Never return details about secrets, expected signatures, internal structures, or sensitive verification reasons to the caller. Internal logs can record categorized error codes and correlation IDs for investigation.
 
-## Key rotation và nhiều provider
+## Key rotation and multiple providers
 
-Mỗi integration nên có key/secret riêng hoặc ít nhất có phạm vi tách biệt. Nếu dùng chung một secret cho nhiều endpoint, một endpoint yếu có thể ảnh hưởng tới toàn bộ tích hợp.
+Each integration should have its own key/secret or at least isolated scoping. If a single secret is shared across multiple endpoints, one weak endpoint can compromise all integrations.
 
-Khi xoay key:
+When rotating keys:
 
-- Có key ID để xác định key theo cấu hình đã đăng ký.
-- Cho phép key cũ và key mới cùng hợp lệ trong cửa sổ chuyển đổi được kiểm soát nếu provider hỗ trợ.
-- Không chấp nhận key ID tùy ý dẫn tới URL hoặc nguồn key không tin cậy.
-- Ghi nhận key version đã xác minh để hỗ trợ audit mà không log secret.
-- Thu hồi key cũ đúng hạn và cảnh báo khi vẫn có request dùng key sắp hết hiệu lực.
+- Use a key ID to look up keys from registered configuration.
+- Allow both old and new keys during a controlled transition window if supported by the provider.
+- Never accept an arbitrary key ID pointing to an untrusted URL or key source.
+- Record the verified key version to support auditing without logging the secret.
+- Revoke the old key on schedule and alert if requests continue using an expiring key.
 
-Replay store phải scope theo provider/account/key hoặc endpoint như hợp đồng quy định. Khi xoay key, cân nhắc việc nonce cùng giá trị có thể xuất hiện ở hai key khác nhau; chính sách scope phải ngăn va chạm ngoài ý muốn mà vẫn phát hiện replay trong đúng miền tin cậy.
+The replay store must be scoped by provider/account/key or endpoint as defined by the contract. During key rotation, account for the possibility of the same nonce value appearing across two different keys; the scoping policy must prevent unintended collisions while still detecting replays within the proper trust domain.
 
-## Kiểm thử replay protection
+## Testing replay protection
 
-Test cần bao gồm cả request hợp lệ, request bị phát lại và retry hợp lệ:
+Tests must cover valid requests, replayed requests, and legitimate retries:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Timestamp nằm trong freshness window, signature đúng, nonce mới | Chấp nhận và ghi event |
-| Timestamp quá cũ hoặc quá xa trong tương lai | Từ chối trước side effect |
-| Attacker sửa timestamp nhưng giữ signature cũ | Chữ ký không hợp lệ |
-| Attacker thay nonce nhưng giữ signature cũ | Chữ ký không hợp lệ |
-| Cùng nonce và signature được gửi lại | Replay bị phát hiện |
-| Cùng nonce tới hai instance đồng thời | Chỉ một instance claim thành công |
-| Replay store không khả dụng | Fail closed theo chính sách; không xử lý nghiệp vụ |
-| Cùng event ID, timestamp/nonce mới và body giống nhau | Acknowledge duplicate, không lặp side effect |
-| Cùng event ID nhưng body khác | Từ chối và tạo cảnh báo |
-| Hai request cùng event ID tới đồng thời | Unique constraint chỉ cho một event được nhận |
-| Provider retry sau timeout | Xử lý idempotent và trả response theo hợp đồng |
-| Clock của một node lệch | Phát hiện qua monitoring; không tạo quyết định trái nhau ngoài policy |
-| Secret/key ID không hợp lệ hoặc đã thu hồi | Từ chối xác minh |
-| Raw body có whitespace/encoding khác | Chữ ký được xác minh trên đúng raw bytes, không parse-reserialize trước |
+| Timestamp within freshness window, valid signature, new nonce | Accepted and event persisted |
+| Timestamp too old or too far in the future | Rejected before any side effect |
+| Attacker alters timestamp while keeping old signature | Invalid signature |
+| Attacker swaps nonce while keeping old signature | Invalid signature |
+| Same nonce and signature sent again | Replay detected |
+| Same nonce hits two instances concurrently | Only one instance claims successfully |
+| Replay store unavailable | Fails closed per policy; no business processing |
+| Same event ID, new timestamp/nonce, identical body | Duplicate acknowledged, no repeated side effect |
+| Same event ID with different body | Rejected and alert raised |
+| Two requests with same event ID arrive concurrently | Unique constraint allows only one event receipt |
+| Provider retries after timeout | Processed idempotently and response matches contract |
+| One node's clock drifts | Detected via monitoring; no inconsistent policy decisions |
+| Invalid or revoked secret/key ID | Verification rejected |
+| Raw body has differing whitespace/encoding | Signature verified on exact raw bytes without parse-reserialize first |
 
-Kiểm thử race condition bằng nhiều request đồng thời, không chỉ gọi tuần tự. Kiểm tra side effect trong database, message broker, email hoặc dịch vụ thanh toán để chắc chắn một event không được thực hiện nhiều lần.
+Test race conditions using concurrent requests rather than strictly sequential calls. Inspect side effects in the database, message broker, email system, or payment service to verify that an event executes no more than once.
 
-## Giám sát và audit
+## Monitoring and auditing
 
-Theo dõi các metric:
+Track the following metrics:
 
-- Số webhook bị từ chối do timestamp quá cũ/tương lai.
-- Số chữ ký không hợp lệ theo provider và key ID.
-- Số nonce trùng, event ID trùng và event ID có body hash khác.
-- Độ trễ giữa timestamp ký và thời điểm nhận.
-- Tỷ lệ retry, thời gian xử lý inbox và số event tồn đọng.
-- Clock skew giữa các instance và tình trạng replay store.
+- Count of webhooks rejected due to stale/future timestamps.
+- Count of invalid signatures by provider and key ID.
+- Count of duplicate nonces, duplicate event IDs, and event IDs with mismatched body hashes.
+- Latency between signing timestamp and receipt time.
+- Retry rate, inbox processing time, and backlog depth.
+- Clock skew across instances and replay store health.
 
-Không ghi raw body, secret, token hoặc chữ ký đầy đủ vào log thông thường. Dùng event ID, correlation ID, provider/account ID, mã lỗi và hash phù hợp để truy vết. Giới hạn quyền truy cập replay store và inbox; đây là dữ liệu vận hành nhạy cảm có thể tiết lộ luồng giao dịch và định danh khách hàng.
+Do not write raw bodies, secrets, tokens, or full signatures into standard logs. Use event IDs, correlation IDs, provider/account IDs, error codes, and appropriate hashes for tracing. Restrict access to the replay store and inbox; they hold sensitive operational data capable of revealing transaction flows and customer identifiers.
 
-## Checklist triển khai
+## Implementation checklist
 
-- [ ] Timestamp dùng UTC/epoch theo hợp đồng, có freshness window rõ ràng.
-- [ ] Đồng hồ server được đồng bộ và giám sát clock skew.
-- [ ] Timestamp và nonce được ràng buộc trong chữ ký cùng raw body.
-- [ ] Chữ ký được xác minh theo đúng thuật toán/canonicalization của provider.
-- [ ] Chữ ký được so sánh constant-time và key được lấy từ cấu hình tin cậy.
-- [ ] Nonce có entropy/format phù hợp, scope rõ ràng và được claim atomic trong shared store.
-- [ ] TTL nonce bao phủ toàn bộ thời gian request còn có thể hợp lệ.
-- [ ] Event ID được lưu bền vững với unique constraint và body hash.
-- [ ] Retry hợp lệ được xử lý idempotent; duplicate không lặp side effect.
-- [ ] Event được lưu bền vững trước acknowledgement nếu xử lý bất đồng bộ.
-- [ ] Replay store hoặc database lỗi không làm bypass replay protection.
-- [ ] Có test timestamp cũ/tương lai, nonce replay, race condition, duplicate event và key rotation.
-- [ ] Log/metric không làm lộ secret, token hoặc raw payload nhạy cảm.
+- [ ] Timestamps use UTC/epoch per contract with an explicit freshness window.
+- [ ] Server clocks are synchronized and monitored for clock skew.
+- [ ] Timestamp and nonce are bound inside the signature alongside the raw body.
+- [ ] Signatures are verified using the provider's exact algorithm and canonicalization.
+- [ ] Signatures are compared in constant time and keys are loaded from trusted configuration.
+- [ ] Nonces have adequate entropy/format, explicit scoping, and atomic claiming in a shared store.
+- [ ] Nonce TTL covers the entire duration a request remains valid.
+- [ ] Event IDs are durably persisted with a unique constraint and body hash.
+- [ ] Legitimate retries are processed idempotently; duplicates never repeat side effects.
+- [ ] Events are durably persisted prior to acknowledgement if processed asynchronously.
+- [ ] Replay store or database failures never bypass replay protection.
+- [ ] Tests cover stale/future timestamps, nonce replays, race conditions, duplicate events, and key rotation.
+- [ ] Logs and metrics never expose secrets, tokens, or sensitive raw payloads.
 
-Timestamp giới hạn thời gian một webhook có thể được chấp nhận; nonce phát hiện cùng lần gửi bị sử dụng lại; chữ ký ràng buộc những giá trị này với nội dung; event ID giúp hệ thống xử lý retry mà không lặp side effect. Kết hợp các lớp đó với lưu trữ atomic, đồng bộ đồng hồ và kiểm thử concurrency sẽ giúp webhook an toàn hơn trước replay attack và lỗi giao nhận lặp.
+Timestamps limit how long a webhook can be accepted; nonces detect reuse of the same transmission; signatures bind these values to the content; and event IDs allow the system to handle retries without repeating side effects. Combining these layers with atomic storage, clock synchronization, and concurrency testing makes webhooks resilient against replay attacks and duplicate delivery failures.

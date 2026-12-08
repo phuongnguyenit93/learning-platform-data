@@ -1,86 +1,86 @@
-# Contract test giữa producer và consumer
+# Contract tests between producer and consumer
 
-Trong một hệ thống có nhiều service, producer (dịch vụ cung cấp API) và consumer (dịch vụ hoặc ứng dụng gọi API) thường được phát triển, kiểm thử và triển khai ở các thời điểm khác nhau. Producer có thể thay đổi endpoint hoặc schema mà không biết consumer đang phụ thuộc vào trường dữ liệu nào; consumer cũng có thể giả định sai về status code, header hoặc yêu cầu xác thực. Một thay đổi tưởng như nhỏ vì thế có thể làm hỏng tích hợp hoặc tạo ra lỗ hổng bảo mật.
+In a multi-service system, the producer (the service providing an API) and the consumer (the service or application calling the API) are often developed, tested, and deployed at different times. A producer may change an endpoint or schema without knowing which fields a consumer depends on; a consumer may also make false assumptions about status codes, headers, or authentication requirements. A seemingly small change can therefore break integrations or introduce security vulnerabilities.
 
-**Contract test** kiểm tra các cam kết ở ranh giới giao tiếp giữa hai phía. Bài kiểm thử xác nhận request mà consumer gửi phù hợp với hợp đồng và response mà producer trả về đáp ứng những điều consumer cần. Trong API Security, hợp đồng còn cần thể hiện yêu cầu xác thực, quyền cần có, hành vi khi bị từ chối, giới hạn dữ liệu đầu vào và những trường được phép xuất hiện trong response.
+**Contract tests** verify the commitments at the communication boundary between both sides. These tests confirm that requests sent by the consumer match the contract and that responses returned by the producer satisfy what the consumer expects. In API Security, the contract must also express authentication requirements, required permissions, rejection behavior, input data limits, and which fields are permitted in responses.
 
-Contract test giúp phát hiện sớm sự không tương thích, nhưng không chứng minh toàn bộ logic phân quyền hoặc an toàn của hệ thống. Các kiểm tra quyền trên từng đối tượng, trạng thái nghiệp vụ, chống SSRF và giới hạn tài nguyên vẫn cần những bài kiểm thử chuyên biệt.
+Contract tests catch incompatibilities early, but they do not prove the system's full authorization logic or overall security. Object-level permission checks, business state checks, SSRF defenses, and resource limits still require dedicated tests.
 
-## 1. Producer, consumer và API contract
+## 1. Producer, consumer, and API contract
 
-Producer là thành phần sở hữu và triển khai API. Consumer là thành phần sử dụng API đó. Một producer có thể phục vụ nhiều consumer, và một consumer có thể gọi nhiều producer.
+The producer is the component that owns and implements the API. The consumer is the component that calls that API. One producer may serve many consumers, and one consumer may call many producers.
 
-API contract mô tả cách hai phía giao tiếp mà không phụ thuộc vào cấu trúc nội bộ của từng ứng dụng. Một hợp đồng HTTP thường bao gồm:
+An API contract describes how both sides communicate without depending on either application's internal structure. An HTTP contract typically covers:
 
-| Thành phần | Nội dung cần xác định |
+| Component | What must be defined |
 | --- | --- |
-| Endpoint | Path, HTTP method, query parameter, path parameter và content type. |
-| Request | Header, cấu trúc body, trường bắt buộc, kiểu dữ liệu, giới hạn độ dài và miền giá trị. |
-| Response | Status code, header, schema, nullability và ý nghĩa của từng trường. |
-| Security | Cơ chế xác thực, scope hoặc quyền cần có, hành vi với credential thiếu/sai và trường hợp không đủ quyền. |
-| Error | Cấu trúc lỗi, mã lỗi ổn định và status code cho từng tình huống. |
-| Operational behavior | Timeout, pagination, rate limit, retry, idempotency và header liên quan như `Retry-After`. |
+| Endpoint | Path, HTTP method, query parameters, path parameters, and content types. |
+| Request | Headers, body structure, required fields, data types, length limits, and value ranges. |
+| Response | Status codes, headers, schemas, nullability, and field meanings. |
+| Security | Authentication mechanisms, required scopes or permissions, behavior for missing/invalid credentials, and insufficient permissions. |
+| Error | Error structure, stable error codes, and status codes per scenario. |
+| Operational behavior | Timeouts, pagination, rate limits, retries, idempotency, and related headers such as `Retry-After`. |
 
-Contract cần mô tả hành vi quan sát được từ bên ngoài. Nó không nên buộc consumer biết tên bảng database, class nội bộ, cách producer triển khai authorization hay topology của service.
+The contract should describe externally observable behavior. It should not force consumers to know database table names, internal classes, how the producer implements authorization, or service topology.
 
-### 1.1. Contract test khác gì các loại kiểm thử khác?
+### 1.1. How do contract tests differ from other test types?
 
-| Loại kiểm thử | Câu hỏi chính | Phạm vi |
+| Test type | Core question | Scope |
 | --- | --- | --- |
-| Unit test | Một hàm hoặc thành phần có xử lý đúng logic riêng không? | Một đơn vị code, thường cô lập dependency. |
-| Integration test | Các thành phần có phối hợp đúng khi kết nối thật không? | Nhiều thành phần, có thể gồm database, broker hoặc HTTP server. |
-| Contract test | Request và response giữa hai phía có tuân theo cam kết đã thống nhất không? | Ranh giới giao tiếp producer-consumer. |
-| End-to-end test | Luồng nghiệp vụ hoàn chỉnh có hoạt động trong môi trường gần thực tế không? | Nhiều service và hạ tầng cùng tham gia. |
+| Unit test | Does a function or component handle its own logic properly? | A single unit of code, usually isolating dependencies. |
+| Integration test | Do components work together when genuinely connected? | Multiple components, potentially including databases, brokers, or HTTP servers. |
+| Contract test | Do requests and responses between two parties follow agreed commitments? | The producer-consumer communication boundary. |
+| End-to-end test | Does the full business flow work in a near-production environment? | Multiple participating services and infrastructure. |
 
-Contract test thường nhanh và tập trung hơn end-to-end test. Nó có thể chạy mà không cần dựng toàn bộ hệ thống, nhưng vẫn cần producer verification để xác nhận provider thật sự đáp ứng hợp đồng.
+Contract tests are typically faster and more focused than end-to-end tests. They can run without spinning up the entire system, yet still require producer verification to confirm the provider actually satisfies the contract.
 
-## 2. Hai hướng xây dựng contract
+## 2. Two approaches to building contracts
 
-### 2.1. Contract do producer công bố
+### 2.1. Producer-published contracts
 
-Producer định nghĩa API contract bằng một đặc tả như OpenAPI hoặc JSON Schema. Consumer sinh client, kiểm tra schema hoặc viết test dựa trên đặc tả được công bố. Producer kiểm tra implementation của mình có phù hợp với đặc tả hay không.
+The producer defines the API contract using a specification such as OpenAPI or JSON Schema. Consumers generate clients, validate schemas, or write tests based on the published specification. The producer verifies that its implementation complies with the specification.
 
-Cách tiếp cận này phù hợp khi producer là chủ sở hữu chính thức của API, có nhiều consumer hoặc cần công bố API cho đối tác. Đặc tả OpenAPI có thể mô tả path, method, schema, response và security scheme; các công cụ kiểm tra schema có thể phát hiện request hoặc response không đúng cấu trúc.
+This approach fits well when the producer is the formal API owner, serves many consumers, or publishes APIs to external partners. OpenAPI specifications can describe paths, methods, schemas, responses, and security schemes; schema validation tools can detect malformed requests or responses.
 
-### 2.2. Consumer-driven contract (CDC)
+### 2.2. Consumer-driven contracts (CDC)
 
-Với consumer-driven contract, mỗi consumer mô tả những tương tác mà nó thực sự sử dụng. Công cụ như Pact ghi lại kỳ vọng request/response trong consumer test. Producer sau đó chạy provider verification để xác nhận phiên bản hiện tại đáp ứng các kỳ vọng đó.
+With consumer-driven contracts, each consumer describes the interactions it actually uses. Tools such as Pact record request/response expectations during consumer tests. The producer then runs provider verification to confirm the current build meets those expectations.
 
-CDC hữu ích khi producer phục vụ nhiều consumer có nhu cầu khác nhau. Hợp đồng tập trung vào phần giao tiếp consumer đang phụ thuộc, tránh bắt producer phải cam kết mọi chi tiết triển khai. Đổi lại, cần quản lý nhiều hợp đồng và bảo đảm tất cả consumer quan trọng đều được đại diện.
+CDC is helpful when a producer serves multiple consumers with differing needs. Contracts focus on the communication consumers actually rely on, avoiding forcing the producer to commit to every implementation detail. On the other hand, multiple contracts must be managed and all key consumers must be represented.
 
-Hai cách tiếp cận có thể được kết hợp: OpenAPI là đặc tả công khai của API; CDC kiểm tra các tương tác cụ thể giữa những consumer đã biết và producer. Không nên coi một bản OpenAPI hợp lệ là bằng chứng rằng mọi consumer đang dùng API đúng cách.
+The two approaches can be combined: OpenAPI serves as the public API specification, while CDC verifies concrete interactions between known consumers and the producer. Do not treat a valid OpenAPI file alone as proof that all consumers are using the API properly.
 
-## 3. Mô tả security trong API contract
+## 3. Describing security in API contracts
 
-Trong module API Security, contract phải thể hiện rõ các cam kết có thể quan sát được về bảo mật. Tối thiểu cần làm rõ:
+In the API Security module, contracts must clearly state observable security commitments. At a minimum, clarify:
 
-- Endpoint yêu cầu loại credential nào và credential được gửi qua đâu.
-- Quyền hoặc scope nào cần thiết cho thao tác.
-- Request thiếu credential hoặc credential không hợp lệ được xử lý như thế nào.
-- Người đã xác thực nhưng thiếu quyền nhận được phản hồi nào.
-- Quy tắc che giấu tài nguyên có thể khiến producer trả `404` thay vì `403` trong trường hợp nào.
-- Những trường nào được nhận, trường nào bị từ chối hoặc bỏ qua, và những trường nào được phép xuất hiện trong response.
-- Lỗi validation, payload quá lớn, rate limit và lỗi nghiệp vụ có schema ổn định ra sao.
+- Which credential types an endpoint requires and where credentials are sent.
+- Which permissions or scopes are needed for the operation.
+- How requests with missing or invalid credentials are handled.
+- What response an authenticated caller receives when lacking permission.
+- Under what resource-hiding policy the producer returns `404` instead of `403`.
+- Which fields are accepted, rejected, or ignored, and which fields are allowed in responses.
+- How validation errors, oversized payloads, rate limits, and business errors follow stable schemas.
 
-Một số status code thường gặp:
+Common status codes include:
 
-| Status | Ý nghĩa trong contract | Điều consumer cần xử lý |
+| Status | Meaning in the contract | What the consumer must handle |
 | --- | --- | --- |
-| `200` / `204` | Thao tác thành công, có hoặc không có response body | Đọc response theo schema hoặc xử lý phản hồi rỗng. |
-| `400` / `422` | Request sai cấu trúc hoặc không thỏa điều kiện validation/nghiệp vụ theo quy ước API | Hiển thị lỗi đầu vào có kiểm soát; không retry vô ích. |
-| `401` | Thiếu hoặc không chấp nhận credential | Yêu cầu xác thực lại hoặc xử lý credential hết hạn. |
-| `403` | Đã xác thực nhưng không được phép thực hiện hành động | Không lặp lại request với cùng quyền. |
-| `404` | Không tìm thấy tài nguyên hoặc producer chủ động che giấu sự tồn tại của tài nguyên | Xử lý như tài nguyên không khả dụng theo chính sách API. |
-| `413` | Request body vượt giới hạn | Giảm kích thước payload hoặc từ chối thao tác. |
-| `429` | Vượt rate limit hoặc quota | Tôn trọng `Retry-After` nếu producer cung cấp. |
+| `200` / `204` | Operation succeeded, with or without a response body | Read the response per schema or handle an empty body. |
+| `400` / `422` | Malformed request or failed validation/business rules per API convention | Display controlled input errors; do not retry futilely. |
+| `401` | Missing or unacceptable credentials | Prompt re-authentication or handle expired credentials. |
+| `403` | Authenticated but not permitted to perform the action | Do not repeat the request with the same permissions. |
+| `404` | Resource not found or producer intentionally hides its existence | Treat as unavailable resource per API policy. |
+| `413` | Request body exceeds limit | Reduce payload size or abort operation. |
+| `429` | Rate limit or quota exceeded | Honor `Retry-After` if provided by the producer. |
 
-Contract nên quy định hành vi nhất quán, nhưng không cần tiết lộ cho consumer lý do nội bộ nhạy cảm như user ID nào sở hữu tài nguyên hoặc policy engine nào đã từ chối. Một error response có thể cung cấp mã lỗi ổn định và thông điệp an toàn, trong khi chi tiết điều tra được giữ trong log phía server.
+Contracts should specify consistent behavior without exposing sensitive internal reasons such as which user ID owns a resource or which policy engine denied access. An error response can supply a stable error code and safe message while keeping investigative details in server-side logs.
 
-## 4. Ví dụ OpenAPI cho endpoint có yêu cầu bảo mật
+## 4. OpenAPI example for an endpoint with security requirements
 
-Giả sử `orders-service` cung cấp endpoint cho phép thay đổi địa chỉ giao hàng. Consumer cần biết token phải được gửi qua Bearer Authentication, body chỉ có trường `address`, và response không tiết lộ toàn bộ entity đơn hàng.
+Suppose `orders-service` provides an endpoint to update a shipping address. Consumers need to know that tokens must be sent via Bearer Authentication, the body contains only the `address` field, and the response does not expose the entire order entity.
 
-Đoạn OpenAPI 3.1 dưới đây là ví dụ rút gọn:
+The OpenAPI 3.1 snippet below is an abbreviated example:
 
 ```yaml
 openapi: 3.1.0
@@ -158,22 +158,22 @@ components:
           type: string
 ```
 
-OpenAPI mô tả Bearer Authentication và các phản hồi dự kiến. Vì `BearerAuth` là HTTP bearer scheme nên danh sách scope không được biểu diễn theo cú pháp OAuth2 scope của OpenAPI; mô tả quyền `orders:write` được ghi trong operation và security scheme. Nếu API sử dụng OAuth2 flow, có thể khai báo `type: oauth2` và scopes để công cụ hiểu scope trực tiếp.
+OpenAPI describes Bearer Authentication and expected responses. Because `BearerAuth` is an HTTP bearer scheme, scope lists are not expressed using OpenAPI's OAuth2 scope syntax; the `orders:write` permission is documented in the operation and security scheme descriptions. If an API uses OAuth2 flows, `type: oauth2` and scopes can be declared so tools understand scopes directly.
 
-`additionalProperties: false` làm rõ rằng request/response không chấp nhận hoặc công bố trường ngoài schema. Khi áp dụng vào API thực tế, cần xác định producer sẽ từ chối hay bỏ qua trường lạ và bảo đảm implementation cùng contract thống nhất. OpenAPI là đặc tả; bản thân nó không tự thực thi authorization hay lọc dữ liệu.
+`additionalProperties: false` makes clear that requests/responses neither accept nor publish out-of-schema fields. When applying this to real APIs, decide whether the producer rejects or ignores unknown fields and ensure the implementation and contract agree. OpenAPI is a specification; it does not enforce authorization or filter data on its own.
 
-## 5. Consumer-driven contract với Pact
+## 5. Consumer-driven contracts with Pact
 
-Pact là một công cụ phổ biến để triển khai consumer-driven contract testing. Consumer viết test với mock provider. Test mô tả request và response mà consumer cần; Pact tạo contract để provider xác minh sau đó.
+Pact is a widely used tool for consumer-driven contract testing. Consumers write tests against a mock provider. Tests describe the requests and responses the consumer needs; Pact generates a contract for the provider to verify later.
 
-Một interaction thường có các thành phần:
+An interaction typically has these elements:
 
-1. **Provider state:** trạng thái dữ liệu được chuẩn bị ở provider, ví dụ đơn hàng tồn tại trong tenant của người gọi và người gọi có quyền thay đổi địa chỉ.
-2. **Request:** method, path, query, header và body consumer gửi.
-3. **Expected response:** status code, header và body mà consumer cần xử lý.
-4. **Matching rule:** quy tắc so khớp linh hoạt cho giá trị biến đổi như UUID, timestamp hoặc chuỗi có định dạng.
+1. **Provider state:** data state prepared at the provider, such as an order existing in the caller's tenant and the caller having address-change permission.
+2. **Request:** method, path, query, headers, and body sent by the consumer.
+3. **Expected response:** status code, headers, and body the consumer needs to handle.
+4. **Matching rules:** flexible matching rules for dynamic values such as UUIDs, timestamps, or formatted strings.
 
-Ví dụ dưới đây minh họa nội dung của một interaction, không phải file Pact hoàn chỉnh được tạo bởi framework:
+The example below illustrates the contents of an interaction, not a complete framework-generated Pact file:
 
 ```json
 {
@@ -208,115 +208,115 @@ Ví dụ dưới đây minh họa nội dung của một interaction, không ph�
 }
 ```
 
-Trong consumer test, token nên là credential giả dành riêng cho test hoặc được cấp bởi test identity provider. Không lưu access token thật, API key thật hay dữ liệu cá nhân thật vào Pact file. Nếu contract cần kiểm tra header `Authorization`, có thể dùng matcher để xác nhận dạng Bearer token mà không ràng buộc vào giá trị bí mật cụ thể.
+In consumer tests, tokens should be test-only dummy credentials or issued by a test identity provider. Never store real access tokens, real API keys, or real personal data in Pact files. If a contract must check the `Authorization` header, use a matcher to validate Bearer token format without tying to a specific secret value.
 
 ### 5.1. Provider verification
 
-Sau khi consumer test tạo contract, provider chạy verification để kiểm tra implementation thực tế. Provider state handler chuẩn bị dữ liệu và quyền phù hợp cho từng interaction. Provider verification gửi request theo contract đến provider đang chạy trong môi trường test rồi so sánh response nhận được với kỳ vọng.
+After consumer tests produce contracts, the provider runs verification against its real implementation. Provider state handlers set up the appropriate data and permissions for each interaction. Provider verification sends contract requests to the running provider in a test environment and compares actual responses against expectations.
 
-Với ví dụ trên, provider state có thể tạo đơn hàng thuộc `tenant-a`, gán chủ sở hữu cho test user và cấp quyền `orders:write`. Provider cần xác minh request thành công trả đúng schema. Một interaction khác có thể thiết lập state người gọi thiếu quyền và kỳ vọng `403`, hoặc tài nguyên thuộc tenant khác và kỳ vọng `404` theo chính sách che giấu của API.
+In the example above, the provider state can create an order in `tenant-a`, assign ownership to a test user, and grant `orders:write`. The provider verifies that a valid request returns the expected schema. Another interaction can set up a state where the caller lacks permission and expect `403`, or where the resource belongs to another tenant and expect `404` per the API's resource-hiding policy.
 
-Provider verification cần chạy trên phiên bản provider ứng với code sắp triển khai. Chỉ xác minh một mock hoặc một bản build cũ không chứng minh phiên bản production sẽ đáp ứng contract.
+Provider verification must run against the provider build corresponding to the code about to be deployed. Verifying only a mock or an older build does not prove the production build satisfies the contract.
 
-## 6. Kiểm thử contract cho các cam kết bảo mật
+## 6. Testing contracts for security commitments
 
-Contract test nên bao phủ cả luồng thành công và những phản hồi bảo mật mà consumer phải xử lý. Có thể chia thành các nhóm sau:
+Contract tests should cover both success flows and security responses that consumers must handle. They can be grouped into these categories:
 
-| Nhóm | Tình huống trong contract test | Điều cần xác minh |
+| Category | Scenario in contract test | What to verify |
 | --- | --- | --- |
-| Authentication | Không gửi token, token hết hạn hoặc token sai audience | Producer trả `401` theo error contract và không thực hiện side effect. |
-| Function authorization | Token hợp lệ nhưng thiếu `orders:write` | Producer trả `403` hoặc hành vi đã công bố; không thay đổi đơn hàng. |
-| Object authorization | Người dùng ở tenant khác truy cập `orderId` | Producer trả `404` hoặc `403` theo chính sách nhất quán; không trả dữ liệu của tenant khác. |
-| Request schema | Thiếu `address`, sai kiểu, chuỗi quá dài hoặc gửi thêm `ownerId` | Producer thực thi đúng quy tắc schema và không cho mass assignment. |
-| Business validation | Đơn hàng ở trạng thái không cho phép đổi địa chỉ | Trả mã lỗi nghiệp vụ đã công bố và giữ nguyên trạng thái dữ liệu. |
-| Response schema | Producer thêm trường nội bộ như `paymentToken` hoặc `ownerId` | Contract hoặc kiểm thử bảo mật phát hiện trường không được phép xuất hiện. |
-| Resource limit | Payload quá lớn hoặc quota bị vượt | Producer trả `413`/`429` và header retry theo contract. |
+| Authentication | Missing token, expired token, or wrong audience | Producer returns `401` per error contract with no side effects. |
+| Function authorization | Valid token missing `orders:write` | Producer returns `403` or published behavior; order remains unchanged. |
+| Object authorization | User in another tenant accesses `orderId` | Producer returns `404` or `403` consistently; returns no data from the other tenant. |
+| Request schema | Missing `address`, wrong type, over-length string, or extra `ownerId` | Producer enforces schema rules and blocks mass assignment. |
+| Business validation | Order is in a state disallowing address changes | Returns published business error code and preserves data state. |
+| Response schema | Producer adds internal field like `paymentToken` or `ownerId` | Contract or security tests catch the disallowed field. |
+| Resource limits | Oversized payload or exceeded quota | Producer returns `413`/`429` and retry headers per contract. |
 
-Một số trường hợp cần được kiểm tra ở nhiều tầng. Ví dụ, contract test có thể xác nhận consumer nhận `403` khi thiếu scope, nhưng bài kiểm thử authorization chuyên sâu vẫn phải chứng minh service không thể đọc object của tenant khác, kể cả khi gọi trực tiếp backend hoặc đi qua đường mạng nội bộ.
+Some cases require verification at multiple layers. For example, a contract test can confirm the consumer receives `403` when missing a scope, while dedicated authorization tests must still prove the service cannot read another tenant's objects even via direct backend calls or internal network paths.
 
-### 6.1. Provider state phải phản ánh đúng ranh giới tin cậy
+### 6.1. Provider states must accurately reflect trust boundaries
 
-Provider state là dữ liệu chuẩn bị cho test, không phải cơ chế bảo mật production. State handler có thể tạo user, token giả, role, tenant và bản ghi cần thiết. Khi test quyền đối tượng, cần chuẩn bị ít nhất hai tenant hoặc hai chủ sở hữu để xác nhận việc cô lập dữ liệu.
+Provider states are test setup data, not a production security mechanism. State handlers may create users, dummy tokens, roles, tenants, and required records. When testing object permissions, prepare at least two tenants or two owners to confirm data isolation.
 
-Không để consumer quyết định provider state bằng cách gửi `X-User-Id` hoặc `X-Tenant-Id` tùy ý. Trong môi trường verification, test harness cần thiết lập identity theo con đường đáng tin cậy của hệ thống, chẳng hạn test issuer, fixture được xác minh hoặc cơ chế test authentication được giới hạn trong profile test.
+Do not let consumers dictate provider states by sending arbitrary `X-User-Id` or `X-Tenant-Id` headers. In verification environments, the test harness must establish identity via the system's trusted pathway, such as a test issuer, verified fixtures, or a test authentication mechanism restricted to the test profile.
 
-Nếu provider state chỉ tạo dữ liệu mà không thiết lập identity/quyền, test có thể vô tình xác nhận một endpoint luôn cho phép truy cập. Nếu state cấp quyền quá rộng, test cũng có thể bỏ sót lỗi thiếu kiểm tra object hoặc tenant.
+If a provider state creates data without setting up identity/permissions, tests may accidentally validate an endpoint that allows unrestricted access. Conversely, if the state grants overly broad permissions, tests may miss missing object or tenant checks.
 
-## 7. Tương thích ngược và quản lý thay đổi schema
+## 7. Backward compatibility and managing schema changes
 
-Contract test đặc biệt hữu ích khi producer thay đổi API. Một thay đổi tương thích với consumer này có thể phá consumer khác, vì mỗi consumer chỉ dùng một phần contract.
+Contract tests are especially valuable when a producer changes an API. A change compatible with one consumer can break another, because each consumer uses only part of the contract.
 
-| Thay đổi | Rủi ro tương thích |
+| Change | Compatibility risk |
 | --- | --- |
-| Thêm response field tùy chọn | Thường tương thích nếu consumer bỏ qua trường không biết; có thể phá consumer parse strict hoặc schema cấm trường lạ. |
-| Thêm request field bắt buộc | Thường phá consumer cũ vì request cũ không gửi trường mới. |
-| Xóa hoặc đổi tên field | Phá consumer đang đọc field đó. |
-| Đổi kiểu dữ liệu hoặc thay đổi nullability | Có thể làm consumer parse lỗi hoặc xử lý sai. |
-| Thu hẹp giới hạn độ dài/miền giá trị | Có thể từ chối request trước đây hợp lệ. |
-| Thay đổi enum | Thêm giá trị mới có thể phá consumer giả định enum đóng; xóa giá trị luôn có nguy cơ phá tích hợp. |
-| Đổi status code hoặc error schema | Có thể khiến consumer retry sai hoặc bỏ qua lỗi bảo mật. |
-| Tăng scope bắt buộc hoặc thay đổi security scheme | Có thể khiến consumer hiện tại không còn quyền gọi API. |
-| Thay đổi response để lộ thêm trường nhạy cảm | Là rủi ro bảo mật dù schema vẫn hợp lệ về mặt kỹ thuật. |
+| Add optional response field | Usually compatible if consumers ignore unknown fields; can break strict parsers or schemas forbidding extra fields. |
+| Add required request field | Usually breaks old consumers because old requests omit the new field. |
+| Remove or rename field | Breaks consumers reading that field. |
+| Change data type or nullability | Can cause client parse failures or incorrect handling. |
+| Narrow length/value limits | Can reject previously valid requests. |
+| Change enum | Adding values can break consumers assuming closed enums; removing values always risks breaking integrations. |
+| Change status code or error schema | Can cause consumers to retry incorrectly or mishandle security errors. |
+| Increase required scope or change security scheme | Can strip existing consumers of permission to call the API. |
+| Change response to expose extra sensitive fields | Security risk even if technically schema-valid. |
 
-Không thể kết luận một thay đổi là an toàn chỉ vì JSON Schema vẫn hợp lệ. Cần xét cách consumer thực sự parse và sử dụng dữ liệu, cũng như quyền và dữ liệu mà API công bố. Với thay đổi breaking, nên có phiên bản API mới hoặc giai đoạn chuyển tiếp có thời hạn, đồng thời theo dõi consumer đang sử dụng phiên bản cũ.
+Do not conclude a change is safe merely because the JSON Schema remains valid. Consider how consumers actually parse and use the data, as well as the permissions and data exposed by the API. For breaking changes, introduce a new API version or a time-bounded transition period while monitoring consumers on the older version.
 
-### 7.1. Tránh contract quá chặt
+### 7.1. Avoiding overly rigid contracts
 
-Contract nên kiểm tra điều consumer phụ thuộc, không khóa những chi tiết không ổn định. Ví dụ:
+Contracts should assert what consumers genuinely depend on, without locking unstable details. For example:
 
-- Dùng matcher cho UUID, timestamp và giá trị sinh động thay vì cố định một giá trị production.
-- Chỉ yêu cầu các response field consumer thật sự sử dụng, trừ khi chính sách dữ liệu yêu cầu danh sách field chính xác.
-- Không khẳng định thứ tự JSON object nếu định dạng không quy định thứ tự.
-- Không đưa database ID nội bộ, stack trace hoặc thông tin triển khai vào contract công khai.
-- Với response có dữ liệu nhạy cảm, có thể kiểm tra schema allowlist hoặc kiểm tra không xuất hiện các trường cấm thay vì chỉ kiểm tra sự tồn tại của trường mong đợi.
+- Use matchers for UUIDs, timestamps, and dynamically generated values instead of hardcoding production values.
+- Require only response fields the consumer actually uses, unless data policy mandates an exact field allowlist.
+- Do not assert JSON object key ordering if the format does not guarantee order.
+- Do not put internal database IDs, stack traces, or implementation details into public contracts.
+- For responses containing sensitive data, validate with an allowlist schema or assert forbidden fields are absent rather than checking only that expected fields exist.
 
-Contract quá chặt làm producer khó thay đổi hợp lệ; contract quá lỏng khiến thay đổi nguy hiểm lọt qua. Mức kiểm tra phải dựa trên cam kết thực sự giữa hai phía và mức độ nhạy cảm của dữ liệu.
+Overly tight contracts hinder legitimate producer evolution; overly loose contracts let dangerous regressions slip through. Strictness should reflect actual commitments between both parties and data sensitivity.
 
-## 8. Đưa contract test vào CI/CD
+## 8. Integrating contract tests into CI/CD
 
-Một quy trình thường dùng với CDC có thể gồm:
+A typical CDC workflow may include:
 
-1. Consumer thay đổi code và chạy consumer contract test cùng unit test.
-2. Contract được tạo và publish lên Pact Broker hoặc kho quản lý hợp đồng tương đương, gắn với phiên bản consumer và commit.
-3. Producer chạy provider verification với các contract đang được consumer sử dụng.
-4. Kết quả verification được publish, gắn với phiên bản provider và môi trường.
-5. Pipeline kiểm tra tương thích giữa phiên bản consumer/provider dự kiến triển khai và các phiên bản đang chạy.
-6. Chỉ triển khai khi các hợp đồng bắt buộc đã được xác minh; theo dõi kết quả sau triển khai và giữ khả năng rollback.
+1. The consumer modifies code and runs consumer contract tests alongside unit tests.
+2. Contracts are generated and published to a Pact Broker or equivalent contract repository, tagged with the consumer version and commit.
+3. The producer runs provider verification against contracts currently in use by consumers.
+4. Verification results are published, tagged with the provider version and environment.
+5. The pipeline checks compatibility between the candidate consumer/provider versions and versions currently deployed.
+6. Deployment proceeds only once required contracts are verified; monitor post-deploy results and keep rollback capability ready.
 
-Với contract dựa trên OpenAPI, pipeline có thể lint đặc tả, kiểm tra breaking change so với phiên bản trước, sinh client/server stub, chạy schema validation trên request/response mẫu và chạy provider integration test. Có thể kết hợp hai hướng để kiểm tra cả đặc tả công bố và nhu cầu thực tế của consumer.
+For OpenAPI-based contracts, pipelines can lint specifications, check breaking changes against prior versions, generate client/server stubs, validate schemas on sample requests/responses, and run provider integration tests. Both approaches can be combined to verify both the published specification and real consumer needs.
 
-Các kết quả nên được gắn với commit hoặc artifact version. Nếu chỉ lưu một trạng thái “contract pass” không gắn phiên bản, pipeline có thể dùng nhầm kết quả của một build cũ để cho phép deploy build mới.
+Results must be tied to a commit or artifact version. Storing only an unversioned "contract pass" flag can cause a pipeline to mistakenly reuse an old build's result to approve deploying a new build.
 
-## 9. Lỗi thường gặp khi triển khai contract testing
+## 9. Common pitfalls in contract testing
 
-- **Chỉ kiểm tra consumer với mock:** mock phản hồi đúng theo kỳ vọng của consumer nhưng không chứng minh producer thật sự trả như vậy. Cần provider verification.
-- **Không có provider state rõ ràng:** test phụ thuộc dữ liệu tồn tại ngẫu nhiên, khó tái lập và có thể không kiểm tra đúng quyền.
-- **Chỉ test status `200`:** bỏ sót `401`, `403`, `404`, lỗi validation và rate limit mà consumer cần xử lý.
-- **Dùng token hoặc dữ liệu thật trong contract:** làm rò rỉ bí mật vào repository, broker hoặc log pipeline.
-- **Xem schema là toàn bộ bảo mật:** schema không chứng minh object authorization, tenant isolation, chống SSRF hoặc giới hạn tài nguyên được thực thi.
-- **Bỏ qua consumer cũ:** producer verification chỉ chạy với consumer mới nhất có thể phá ứng dụng vẫn đang chạy phiên bản cũ.
-- **Đóng chặt enum và response field không cần thiết:** làm thay đổi mở rộng thông thường trở thành breaking change.
-- **Không kiểm tra side effect:** response trả lỗi nhưng database đã bị thay đổi trước khi authorization hoàn tất.
-- **Không quản lý phiên bản contract:** kết quả test cũ có thể được dùng nhầm cho artifact mới.
+- **Testing consumers only against mocks:** mocks respond according to consumer expectations without proving the real producer behaves that way. Provider verification is required.
+- **Lacking clear provider states:** tests rely on pre-existing arbitrary data, become flaky, and may fail to test permissions accurately.
+- **Testing only `200` status codes:** misses `401`, `403`, `404`, validation errors, and rate limits that consumers must handle.
+- **Putting real tokens or real data in contracts:** leaks secrets into repositories, brokers, or pipeline logs.
+- **Treating schemas as complete security:** schemas do not prove object authorization, tenant isolation, SSRF defense, or resource limits are enforced.
+- **Ignoring older consumers:** running provider verification only against the latest consumer can break apps still running older versions.
+- **Unnecessarily closing enums and response fields:** turns routine additive changes into breaking changes.
+- **Not checking side effects:** an error response is returned, yet the database was modified before authorization finished.
+- **Not versioning contracts:** stale test results may be misapplied to new artifacts.
 
-## 10. Checklist cho producer và consumer
+## 10. Checklist for producers and consumers
 
-**Consumer** cần xác nhận:
+**Consumers** must verify:
 
-- [ ] Chỉ phụ thuộc vào endpoint, method, header và field được công bố.
-- [ ] Gửi đúng credential và xử lý `401`, `403`, `404` theo contract.
-- [ ] Xử lý lỗi validation, quota và retry theo status/header đã cam kết.
-- [ ] Contract test dùng token giả và dữ liệu test; không chứa secret thật.
-- [ ] Consumer test phản ánh các tương tác mà ứng dụng thực sự sử dụng.
+- [ ] Depend only on published endpoints, methods, headers, and fields.
+- [ ] Send proper credentials and handle `401`, `403`, and `404` per the contract.
+- [ ] Handle validation errors, quotas, and retries according to committed status codes/headers.
+- [ ] Contract tests use dummy tokens and test data; no real secrets are included.
+- [ ] Consumer tests reflect interactions the application actually uses.
 
-**Producer** cần xác nhận:
+**Producers** must verify:
 
-- [ ] OpenAPI/JSON Schema phản ánh đúng request, response và security requirement.
-- [ ] Provider verification chạy với mọi contract consumer cần hỗ trợ.
-- [ ] Provider state thiết lập identity, role, tenant và dữ liệu theo kịch bản kiểm thử.
-- [ ] Không thực hiện side effect khi authentication, authorization hoặc validation thất bại.
-- [ ] Response chỉ chứa field được phép và error response không làm lộ chi tiết nội bộ.
-- [ ] Thay đổi schema, status code và quyền bắt buộc được đánh giá tương thích trước khi deploy.
-- [ ] Kết quả verification được gắn với đúng phiên bản consumer, provider và môi trường.
+- [ ] OpenAPI/JSON Schemas accurately reflect requests, responses, and security requirements.
+- [ ] Provider verification runs against all supported consumer contracts.
+- [ ] Provider states configure identity, roles, tenants, and data per test scenario.
+- [ ] No side effects occur when authentication, authorization, or validation fails.
+- [ ] Responses contain only permitted fields and error responses leak no internal details.
+- [ ] Schema, status code, and required permission changes are checked for compatibility before deployment.
+- [ ] Verification results are tied to the exact consumer, provider, and environment versions.
 
-Contract test tạo một thỏa thuận có thể kiểm chứng giữa producer và consumer. Khi hợp đồng mô tả cả schema, hành vi lỗi và yêu cầu bảo mật, hai phía có thể thay đổi độc lập với ít rủi ro hơn. Tuy nhiên, hợp đồng chỉ xác nhận hành vi tại ranh giới giao tiếp; producer vẫn phải kiểm tra quyền trên từng đối tượng, bảo vệ dữ liệu và thực thi các giới hạn an toàn trong runtime.
+Contract tests establish a verifiable agreement between producer and consumer. When contracts cover schemas, error behavior, and security requirements, both sides can evolve independently with lower risk. Nevertheless, contracts verify behavior only at the communication boundary; producers must still enforce object-level permissions, data protection, and safety limits at runtime.

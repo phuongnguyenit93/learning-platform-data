@@ -1,83 +1,83 @@
-# Phân biệt lỗi trong mã, trạng thái sai và thất bại quan sát được
+# Distinguishing Code Faults, Error States, and Observable Failures
 
-Trong chương **Kiểm thử và gỡ lỗi**, ba khái niệm cần phân biệt là **khiếm khuyết (fault/defect)**, **trạng thái sai (error)** và **thất bại (failure)**. Chúng liên quan với nhau nhưng mô tả những khía cạnh khác nhau của hệ thống:
+In the **Testing and Debugging** chapter, three concepts need to be distinguished: **fault/defect**, **error**, and **failure**. They are related to each other but describe different aspects of a system:
 
-- **Khiếm khuyết trong mã hoặc thiết kế (fault/defect):** một phần cài đặt, quy tắc hoặc thiết kế có thể khiến chương trình hoạt động sai trong điều kiện nhất định.
-- **Trạng thái sai khi thực thi (error state):** một phần trạng thái nội bộ đã lệch khỏi trạng thái đúng theo yêu cầu hoặc đặc tả.
-- **Thất bại quan sát được (failure):** dịch vụ hay hệ thống cung cấp hành vi khác với điều đã cam kết tại ranh giới đang xét.
+- **Fault/defect in code or design:** part of an implementation, rule, or design that can cause a program to behave incorrectly under certain conditions.
+- **Error state during execution:** part of the internal state that has deviated from the correct state according to requirements or specifications.
+- **Observable failure:** a service or system delivering behavior different from what was promised at the boundary under consideration.
 
-Ví dụ, viết sai dấu so sánh trong điều kiện khuyến mại là **khiếm khuyết**; biến `eligible` nhận giá trị sai trong một lần chạy là **trạng thái sai**; khách hàng nhận tổng tiền không đúng là **thất bại**. Muốn kiểm thử và gỡ lỗi hiệu quả, cần lần ngược từ điều quan sát được đến trạng thái đã sai rồi tới nguyên nhân phát sinh.
+For example, writing the wrong comparison operator in a promotion condition is a **fault**; the `eligible` variable taking an incorrect value during a run is an **error state**; and the customer receiving an incorrect total amount is a **failure**. To test and debug effectively, one must trace backward from what is observed to the state that went wrong, and then to the underlying cause.
 
-Đây cũng là cách tư duy khoa học máy tính được áp dụng trong phần mềm: logic xác định điều kiện đúng–sai; thuật toán và cấu trúc dữ liệu xác định trạng thái biến đổi ra sao; hệ điều hành, mạng và cơ sở dữ liệu tạo thêm những nguồn thay đổi trạng thái hoặc gián đoạn. Cùng một lỗi quan sát được có thể xuất phát từ nhiều lớp khác nhau.
+This is also how computer science thinking is applied in software: logic determines true–false conditions; algorithms and data structures determine how state transforms; operating systems, networks, and databases introduce additional sources of state changes or disruptions. The same observable failure can originate from many different layers.
 
-## 1. Ba khái niệm và ranh giới của chúng
+## 1. Three concepts and their boundaries
 
-| Khái niệm | Trả lời câu hỏi | Nằm ở đâu? | Ví dụ trong ứng dụng bán hàng |
+| Concept | Question answered | Where does it live? | Example in a sales application |
 | --- | --- | --- | --- |
-| **Fault / defect (khiếm khuyết)** | Cái gì trong thiết kế/cài đặt có khả năng gây sai? | Mã nguồn, đặc tả, cấu hình, cấu trúc dữ liệu hoặc thành phần hệ thống | Dùng `subtotal > 100` dù quy tắc là giảm giá từ 100 trở lên |
-| **Error (trạng thái sai)** | Trong lần thực thi cụ thể, thông tin hay trạng thái nào đã lệch? | Trạng thái nội bộ: giá trị biến, bộ nhớ, cơ sở dữ liệu, luồng xử lý | Với `subtotal = 100`, `eligible = False` thay vì `True` |
-| **Failure (thất bại)** | Điều sai nào thể hiện ở hành vi dịch vụ so với yêu cầu? | Đầu ra hoặc ranh giới dịch vụ đang quan sát | Hệ thống báo phải trả 100 thay vì 90 |
+| **Fault / defect** | What in the design/implementation has the potential to cause an error? | Source code, specification, configuration, data structures, or system components | Using `subtotal > 100` even though the rule is a discount for 100 and above |
+| **Error (error state)** | In a specific execution, what information or state has deviated? | Internal state: variable values, memory, database, processing flow | With `subtotal = 100`, `eligible = False` instead of `True` |
+| **Failure** | What wrong behavior manifests in the service relative to requirements? | Output or the service boundary being observed | The system reports 100 to pay instead of 90 |
 
-Trong tiếng Việt, cả ba đôi khi cùng được gọi chung là “lỗi”. Trong tài liệu kỹ thuật, nên nói cụ thể **lỗi trong mã**, **trạng thái sai**, hoặc **thất bại của chức năng** để tránh tranh luận về hai hiện tượng khác nhau.
+In Vietnamese, all three are sometimes loosely called "lỗi" ("bug/error"). In technical documentation, it is better to specify **a fault in code**, **an error state**, or **a functional failure** to avoid arguing over two different phenomena.
 
-Một số tài liệu kiểm thử còn dùng từ **error/mistake** cho *sai sót của con người* trong quá trình phân tích, thiết kế hay lập trình. Vì vậy phải đọc định nghĩa trong ngữ cảnh. Trong bài này, **error** được dùng theo nghĩa *trạng thái nội bộ sai* khi bàn về chuỗi **fault → error → failure**; hành động sai của con người sẽ được gọi rõ là **sai sót (human mistake)**.
+Some testing literature also uses the term **error/mistake** for a *human mistake* during analysis, design, or programming. Therefore, definitions must be read in context. In this lesson, **error** is used in the sense of *an incorrect internal state* when discussing the **fault → error → failure** chain; an incorrect human action will be explicitly called a **human mistake**.
 
-**Phân biệt quan trọng:** một ngoại lệ như `ValueError`, `TypeError` hoặc thông báo “500 Internal Server Error” là tín hiệu kỹ thuật, chưa tự cho biết đang nói về khiếm khuyết, trạng thái sai hay thất bại. Nếu API được thiết kế để trả mã 400 khi dữ liệu đầu vào không hợp lệ, việc trả 400 đúng hợp đồng có thể là hành vi mong đợi, không phải failure.
+**Important distinction:** an exception such as `ValueError`, `TypeError`, or a "500 Internal Server Error" message is a technical signal; by itself it does not tell you whether you are looking at a fault, an error state, or a failure. If an API is designed to return status 400 when input data is invalid, returning 400 according to the contract can be the expected behavior, not a failure.
 
-### 1.1. Sơ đồ nguyên nhân và sự lan truyền
+### 1.1. Cause and propagation diagram
 
 ```mermaid
 flowchart TD
-    A[Sai sót con người hoặc sự cố bên ngoài] --> B[Fault: khiếm khuyết / nguyên nhân]
-    B --> C{Điều kiện kích hoạt xuất hiện?}
-    C -- Không --> D[Fault chưa được kích hoạt]
-    C -- Có --> E[Error: trạng thái nội bộ lệch]
-    E --> F{Sai lệch có lan tới ranh giới dịch vụ?}
-    F -- Không --> G[Sai lệch được che giấu, sửa lại hoặc chưa bộc lộ]
-    F -- Có --> H[Failure: hành vi quan sát được sai]
+    A[Human mistake or external incident] --> B[Fault: defect / cause]
+    B --> C{Trigger condition occurs?}
+    C -- No --> D[Fault is not triggered]
+    C -- Yes --> E[Error: internal state deviates]
+    E --> F{Does deviation reach the service boundary?}
+    F -- No --> G[Deviation is masked, corrected, or not yet exposed]
+    F -- Yes --> H[Failure: observable behavior is wrong]
 ```
 
-Sơ đồ nêu một chuỗi thường gặp, **không phải quy luật tất yếu**. Một fault có thể tồn tại lâu mà chưa bị kích hoạt; một trạng thái sai có thể bị phát hiện và xử lý trước khi gây failure. Ngược lại, một failure có thể xảy ra do đứt mạng, hết dung lượng, mất nguồn hoặc thành phần bên ngoài vi phạm hợp đồng, dù phần mã của chức năng đang xét không chứa khiếm khuyết tương ứng.
+The diagram depicts a common chain, **not an inevitable rule**. A fault can exist for a long time without being triggered; an error state can be detected and handled before causing a failure. Conversely, a failure can occur due to network disconnection, running out of disk space, power loss, or an external component violating its contract, even if the code of the function under consideration contains no corresponding fault.
 
-Khái niệm **ranh giới quan sát** cũng quan trọng. Với một hàm, giá trị trả về sai đã là failure của hàm. Với toàn hệ thống, tầng gọi có thể phát hiện giá trị bất hợp lệ, thử lại hoặc trả phản hồi hợp lệ thay thế; khi ấy chưa chắc người dùng nhìn thấy failure của dịch vụ tổng thể.
+The concept of the **observation boundary** is also important. For a single function, an incorrect return value is already a failure of the function. For the whole system, the calling layer may detect an invalid value, retry, or return a valid fallback response; in that case, the user might not see a failure of the overall service.
 
-## 2. Ví dụ đầy đủ: sai điều kiện giảm giá
+## 2. Complete example: incorrect discount condition
 
-Giả sử nghiệp vụ quy định: “Đơn hàng có tổng tạm tính **từ 100.00 trở lên** được giảm 10%; dưới 100.00 không giảm”. Ví dụ dùng Python và `Decimal` để biểu diễn tiền; giả định đầu vào là `Decimal` không âm, có hai chữ số phần thập phân, và chưa xét thuế, phí hay đồng tiền khác.
+Suppose a business rule states: "An order with a subtotal **of 100.00 or more** receives a 10% discount; below 100.00 receives no discount." The example uses Python and `Decimal` to represent money; assume the input is a non-negative `Decimal` with two decimal places, and taxes, fees, or other currencies are not considered yet.
 
-Đoạn mã ban đầu:
+Initial code snippet:
 
 ```python
 from decimal import Decimal
 
 def amount_due(subtotal: Decimal) -> Decimal:
-    eligible = subtotal > Decimal("100.00")  # Khiếm khuyết ở dấu so sánh
+    eligible = subtotal > Decimal("100.00")  # Fault in comparison operator
     rate = Decimal("0.90") if eligible else Decimal("1.00")
     amount = subtotal * rate
     return amount
 ```
 
-Theo đặc tả, điều kiện cần là `subtotal >= Decimal("100.00")`. Với trường hợp `subtotal = Decimal("100.00")`, có thể truy vết từng bước:
+According to the specification, the required condition is `subtotal >= Decimal("100.00")`. For the case `subtotal = Decimal("100.00")`, we can trace step by step:
 
-| Bước | Giá trị mong đợi | Giá trị thực tế trong mã |
+| Step | Expected value | Actual value in code |
 | --- | --- | --- |
-| Đầu vào `subtotal` | `Decimal("100.00")` | `Decimal("100.00")` |
+| Input `subtotal` | `Decimal("100.00")` | `Decimal("100.00")` |
 | `eligible` | `True` | `False` |
 | `rate` | `Decimal("0.90")` | `Decimal("1.00")` |
 | `amount` | `Decimal("90.0000")` | `Decimal("100.0000")` |
-| Kết quả trả về | 90.00 | 100.00 |
+| Return result | 90.00 | 100.00 |
 
-Chú ý ba thời điểm khác nhau:
+Notice three distinct points in time:
 
-1. **Fault đã tồn tại trong mã** ngay từ lúc viết dấu `>` thay vì `>=`, kể cả khi chưa chạy chương trình.
-2. Khi đầu vào bằng đúng 100, điều kiện được đánh giá và biến `eligible` lần đầu nhận giá trị không đúng kỳ vọng. Đó là **error state**; `rate` và `amount` tiếp tục mang sai lệch.
-3. Khi hàm trả về 100 thay vì 90, bên sử dụng hàm nhận một kết quả trái với hợp đồng. Đó là **failure của hàm**.
+1. **The fault already exists in the code** the moment `>` was written instead of `>=`, even before running the program.
+2. When the input is exactly 100, the condition is evaluated and the `eligible` variable first receives an unexpected value. That is the **error state**; `rate` and `amount` continue to carry the deviation.
+3. When the function returns 100 instead of 90, the caller receives a result that violates the contract. That is a **failure of the function**.
 
-Nếu đầu vào là 120, cả hai điều kiện `>` và `>=` đều đúng. Fault vẫn tồn tại trong mã, nhưng lần chạy đó không gây sai lệch theo quy tắc giảm giá. Đây là lý do một bộ kiểm thử chỉ có các “giá trị thông thường” dễ bỏ lọt lỗi ở biên.
+If the input is 120, both `>` and `>=` evaluate to true. The fault still exists in the code, but that execution does not cause a deviation from the discount rule. This is why a test suite containing only "typical values" easily misses boundary bugs.
 
-### 2.1. Sửa đúng nguyên nhân
+### 2.1. Fixing the actual cause
 
-Đối với ví dụ này, sửa trực tiếp điều kiện:
+For this example, fix the condition directly:
 
 ```python
 from decimal import Decimal
@@ -88,79 +88,79 @@ def amount_due(subtotal: Decimal) -> Decimal:
     return subtotal * rate
 ```
 
-Sửa `eligible` tại nguồn tốt hơn việc vá kết quả trả về ở cuối bằng một điều kiện riêng, vì điều kiện sai ban đầu có thể còn ảnh hưởng nhiều nhánh khác. Với hệ thống thật, cần xác nhận quy tắc giảm giá, cách làm tròn, tiền tệ, loại dữ liệu đầu vào và các nơi gọi trước khi tích hợp thay đổi.
+Fixing `eligible` at the source is better than patching the return value at the end with a separate condition, because the wrong initial condition may also affect other branches. In a real system, one must confirm the discount rules, rounding behavior, currency, input data types, and call sites before integrating the change.
 
-### 2.2. Khi nào một fault không tạo ra failure?
+### 2.2. When does a fault not produce a failure?
 
-Xét ba tình huống:
+Consider three situations:
 
-- **Chưa được kích hoạt:** Hệ thống chỉ nhận đơn từ 120 trở lên trong thời gian kiểm thử; điều kiện sai tại mốc 100 không bộc lộ.
-- **Đã gây trạng thái sai nhưng bị che giấu:** Một hàm tính nhầm giá trị trung gian, nhưng một nhánh xử lý tiếp theo bỏ giá trị đó và tính lại đúng trước khi trả kết quả.
-- **Sai lệch được khôi phục:** Một dịch vụ con trả dữ liệu không đúng; tầng kiểm tra phát hiện, loại bỏ dữ liệu và lấy nguồn dự phòng phù hợp, nên hợp đồng bên ngoài vẫn được đáp ứng.
+- **Not yet triggered:** The system only receives orders of 120 or more during testing; the wrong condition at 100 is not exposed.
+- **Caused an error state that was masked:** A function miscalculates an intermediate value, but a subsequent branch discards that value and recalculates correctly before returning.
+- **Deviation was recovered:** A sub-service returns incorrect data; a validation layer detects it, discards the data, and fetches a suitable fallback source, so the external contract is still met.
 
-Không quan sát thấy failure trong những lần chạy này **không chứng minh phần mềm không có fault**. Ngược lại, thấy failure cũng chưa đủ để khẳng định vị trí fault; cần thêm quan sát và loại trừ giả thuyết.
+Not observing a failure during these runs **does not prove the software has no faults**. Conversely, observing a failure is not enough to pinpoint the fault's location; further observation and hypothesis elimination are needed.
 
-## 3. Từ thuật toán đến hệ thống: trạng thái sai có thể nằm ở nhiều lớp
+## 3. From algorithms to systems: error states can reside at many layers
 
-Một chương trình không chỉ có biến cục bộ. Tùy ranh giới, trạng thái gồm bộ nhớ, cấu trúc dữ liệu, bộ đệm, hàng đợi, giao dịch, tệp, bộ nhớ đệm, kết nối mạng và thời gian xử lý. Cùng một failure “khách hàng thấy tổng tiền sai” có thể xuất phát từ những nguyên nhân khác nhau.
+A program is not just local variables. Depending on the boundary, state includes memory, data structures, buffers, queues, transactions, files, caches, network connections, and processing time. The same failure "customer sees the wrong total" can originate from different causes.
 
-| Lớp khoa học máy tính | Fault hoặc nguyên nhân tiềm năng | Error state có thể hình thành | Failure có thể quan sát |
+| Computer science layer | Potential fault or cause | Error state that may form | Observable failure |
 | --- | --- | --- | --- |
-| **Logic/thuật toán** | Điều kiện `>` sai quy tắc `>=` | Cờ giảm giá sai | Giá thanh toán sai |
-| **Cấu trúc dữ liệu** | Cập nhật bản sao nhưng đọc lại dữ liệu cũ | Trạng thái danh sách/bộ đệm lỗi thời | Giao diện hiển thị dữ liệu cũ |
-| **Cơ sở dữ liệu** | Thiếu ràng buộc hoặc giao dịch phù hợp | Số lượng tồn kho bị cập nhật không nhất quán | Hai người cùng đặt được một món cuối cùng |
-| **Đồng thời** | Thao tác đọc–sửa–ghi không được đồng bộ | Một lần ghi đè mất cập nhật của lần khác | Tổng số lượt sử dụng thấp hơn số yêu cầu thành công |
-| **Mạng** | Không kiểm soát timeout hoặc phản hồi lặp | Trạng thái yêu cầu bị nhận nhầm hoặc áp dụng hai lần | Thanh toán bị xử lý lặp nếu không có cơ chế ngăn trùng |
-| **Hệ điều hành/tài nguyên** | Không xử lý trường hợp hết dung lượng | Ghi tệp thất bại, dữ liệu chỉ còn trong bộ nhớ | Sau khởi động lại, dữ liệu đã xác nhận không còn |
-| **Phân quyền** | Kiểm tra quyền ở giao diện nhưng thiếu ở máy chủ | Xử lý thao tác dù không được phép | API cho truy cập dữ liệu không có quyền |
+| **Logic/algorithms** | Condition `>` violates rule `>=` | Wrong discount flag | Wrong checkout price |
+| **Data structures** | Updating a copy while reading stale data | Stale list/cache state | UI displays old data |
+| **Database** | Missing appropriate constraints or transactions | Inventory count updated inconsistently | Two people both order the last item |
+| **Concurrency** | Read–modify–write operation not synchronized | One write overwrites another's update | Total usage count is lower than successful requests |
+| **Network** | Missing timeout control or duplicate response handling | Request state misread or applied twice | Payment processed twice without deduplication |
+| **OS/resources** | Out-of-disk-space case not handled | File write fails, data remains only in memory | After restart, confirmed data is gone |
+| **Authorization** | Permission checked in UI but missing on server | Operation processed despite lack of permission | API allows unauthorized data access |
 
-Đây là các **khả năng cần kiểm chứng**, không phải kết luận tự động cho mọi trường hợp. Ví dụ, mất kết nối mạng không nhất thiết là bug trong mã; nhưng không có chính sách thử lại hoặc tránh xử lý lặp, khi hợp đồng đòi hỏi, có thể là khiếm khuyết trong thiết kế khả năng chịu lỗi.
+These are **possibilities to verify**, not automatic conclusions for every case. For example, a dropped network connection is not necessarily a bug in the code; however, lacking a retry or deduplication policy when required by the contract can be a fault in fault-tolerance design.
 
-### 3.1. Sự lan truyền của error state
+### 3.1. Propagation of an error state
 
-Một trạng thái sai có thể:
+An error state can:
 
-- **Lan truyền:** `eligible = False` làm `rate` sai rồi `amount` sai.
-- **Tồn tại tiềm ẩn:** một bản ghi sai được lưu trong cơ sở dữ liệu nhưng vài ngày sau mới tham gia báo cáo.
-- **Bị khuếch đại:** một kết quả tính sai được nhiều dịch vụ sao chép, làm tăng số vị trí cần khắc phục.
-- **Bị chặn:** kiểm tra bất biến phát hiện trạng thái sai trước khi ghi hoặc trả cho người dùng.
-- **Bị che giấu (masking):** nhánh khác làm cho đầu ra vẫn đúng trong một lần chạy, dù trạng thái nội bộ đã từng sai.
+- **Propagate:** `eligible = False` makes `rate` wrong and then `amount` wrong.
+- **Remain latent:** an incorrect record is stored in the database and only enters a report days later.
+- **Be amplified:** an incorrect calculation is replicated by multiple services, increasing the number of places needing remediation.
+- **Be intercepted:** an invariant check detects the error state before writing or returning to the user.
+- **Be masked:** another branch causes the output to still be correct in a single run, even though the internal state was once wrong.
 
-Trong hệ thống phân tán, tầng quan sát thay đổi theo người kiểm tra. Dịch vụ A có thể trả một phản hồi sai cho dịch vụ B, là failure của A. B có thể kiểm tra và sửa lại trước khi trả cho khách hàng, nên giao diện người dùng chưa có failure. Khi viết báo cáo lỗi, phải xác định rõ **đầu ra của thành phần nào** đang bị đánh giá.
+In a distributed system, the observation layer changes depending on who is checking. Service A may return an incorrect response to Service B, which is a failure of A. B may validate and correct it before returning to the customer, so the user interface has no failure. When writing a bug report, you must clearly specify **which component's output** is being evaluated.
 
-### 3.2. Thời gian cũng là hành vi
+### 3.2. Timing is also behavior
 
-Một failure không nhất thiết là giá trị sai. API trả dữ liệu chính xác sau 30 giây vẫn có thể thất bại nếu hợp đồng yêu cầu trả trong 2 giây. Một chương trình bị treo, không phản hồi, rò rỉ thông tin hoặc mất dữ liệu cũng có thể là failure, tùy yêu cầu được định nghĩa.
+A failure does not have to be an incorrect value. An API that returns accurate data after 30 seconds can still fail if the contract requires a response within 2 seconds. A program that hangs, stops responding, leaks information, or loses data can also be a failure, depending on the defined requirements.
 
-Vì vậy cần tách:
+Therefore, it is useful to separate:
 
-- **Lỗi giá trị (value failure):** nội dung trả về sai.
-- **Lỗi thời gian (timing failure):** phản hồi quá sớm, quá muộn hoặc không đúng hạn trong hệ thống có ràng buộc thời gian.
-- **Lỗi bỏ sót (omission failure):** phản hồi hoặc hành động được yêu cầu không xảy ra.
-- **Lỗi trạng thái bền vững (persistence failure):** hệ thống báo đã lưu nhưng dữ liệu không tồn tại như cam kết.
-- **Lỗi an toàn/bảo mật:** hệ thống để lộ hoặc xử lý dữ liệu sai phạm vi quyền đã quy định.
+- **Value failure:** returned content is wrong.
+- **Timing failure:** response is too early, too late, or misses a deadline in a time-constrained system.
+- **Omission failure:** a required response or action does not occur.
+- **Persistence failure:** the system reports data as saved, yet the data does not persist as promised.
+- **Safety/security failure:** the system exposes or processes data outside the defined permission scope.
 
-Các nhóm này mô tả biểu hiện của failure; một trường hợp thực tế có thể thuộc nhiều nhóm.
+These categories describe manifestations of failures; a real case can belong to multiple categories.
 
-## 4. Thế nào là “đúng”? Vai trò của yêu cầu và test oracle
+## 4. What does "correct" mean? The role of requirements and test oracles
 
-Muốn khẳng định có error hoặc failure, phải biết **trạng thái/hành vi mong đợi**. Nguồn xác định kỳ vọng được gọi là *test oracle* (cơ sở đối chiếu kết quả kiểm thử), có thể là yêu cầu nghiệp vụ đã thống nhất, hợp đồng API, mô hình tham chiếu, công thức toán học, bất biến hoặc bộ dữ liệu chuẩn.
+To claim there is an error or failure, one must know the **expected state/behavior**. The source that determines expectations is called a *test oracle*, which can be agreed-upon business requirements, an API contract, a reference model, a mathematical formula, an invariant, or a standard dataset.
 
-Với hàm giảm giá, oracle là quy tắc “từ 100 trở lên giảm 10%”. Nếu chỉ nhìn mã và tự suy đoán rằng “lớn hơn 100 mới giảm”, người kiểm thử có thể chấp nhận kết quả sai.
+For the discount function, the oracle is the rule "10% off for 100 and above." If a tester only looks at the code and assumes "only above 100 gets a discount," they might accept an incorrect result.
 
-| Đầu vào | Kết quả kỳ vọng theo đặc tả | Ý nghĩa kiểm thử |
+| Input | Expected result per specification | Testing significance |
 | --- | --- | --- |
-| 0.00 | 0.00 | Trường hợp nhỏ nhất trong miền giả định |
-| 99.99 | 99.99 | Ngay dưới ranh giới |
-| 100.00 | 90.00 | Đúng ranh giới, kích hoạt fault cũ |
-| 100.01 | 90.009 khi chưa làm tròn | Ngay trên ranh giới, đúng logic chọn mức giảm |
-| 120.00 | 108.00 | Giá trị thường gặp phía trên ranh giới |
+| 0.00 | 0.00 | Smallest case in the assumed domain |
+| 99.99 | 99.99 | Immediately below the boundary |
+| 100.00 | 90.00 | Right on the boundary, triggers the old fault |
+| 100.01 | 90.009 when unrounded | Immediately above the boundary, checks discount rate logic |
+| 120.00 | 108.00 | Typical value above the boundary |
 
-Ở bảng trên, hàm minh họa trả `Decimal` **chưa làm tròn**. Vì thế kết quả của 100.01 được giữ chính xác theo phép nhân. Sản phẩm thực phải quy định thời điểm làm tròn, chế độ làm tròn và số chữ số; sau đó mới xây dựng oracle phù hợp. Không nên tự ý kết luận 90.009 là sai vì giao diện thường hiển thị hai chữ số.
+In the table above, the illustrative function returns an **unrounded** `Decimal`. Therefore, the result for 100.01 preserves exact multiplication precision. A real product must specify when rounding occurs, the rounding mode, and the number of decimal places; only then can an appropriate oracle be built. One should not arbitrarily conclude 90.009 is wrong just because the UI usually displays two decimal places.
 
-### 4.1. Kiểm thử tái hiện fault
+### 4.1. Tests that reproduce the fault
 
-Dùng `unittest` của thư viện chuẩn Python để kiểm chứng:
+Using Python's standard library `unittest` to verify:
 
 ```python
 import unittest
@@ -189,145 +189,145 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-Nếu chạy với mã cũ, **chỉ kiểm thử ở đúng ngưỡng 100.00 thất bại** trong ba trường hợp này; với bản sửa, cả ba đạt. Kiểm thử thất bại không nói chính xác fault nằm ở đâu; nó chứng minh rằng hành vi thực tế không phù hợp với oracle trong ca đã nêu.
+When run against the old code, **only the test at the exact 100.00 threshold fails** among these three cases; with the fix, all three pass. A failing test does not pinpoint exactly where the fault lies; it proves that actual behavior does not match the oracle in the stated case.
 
-Một bộ kiểm thử tốt nên phân biệt các loại điều kiện: giá trị ngay dưới/đúng/trên ranh giới, dữ liệu không hợp lệ, dữ liệu rỗng, thay đổi trạng thái và phụ thuộc bên ngoài. Với phần mềm chạy đồng thời, cần thêm kiểm thử tích hợp có thể tạo ra lịch thực thi gây tranh chấp, vì lỗi đua (race condition) có thể không lộ ở lần chạy đơn.
+A good test suite should distinguish different kinds of conditions: values immediately below/at/above boundaries, invalid data, empty data, state transitions, and external dependencies. For concurrent software, integration tests capable of producing contending execution schedules are also needed, since a race condition may not show up in a single run.
 
-### 4.2. Khi oracle chưa rõ
+### 4.2. When the oracle is unclear
 
-Giả sử yêu cầu chỉ ghi “đơn lớn giảm 10%” mà không xác định “lớn” bắt đầu từ bao nhiêu. Không thể kết luận `>` là fault khi thiếu quy tắc. Người kiểm thử cần ghi rõ các giả định và hỏi người có thẩm quyền quyết định.
+Suppose a requirement only states "large orders get 10% off" without defining where "large" begins. One cannot conclude `>` is a fault without the rule. The tester must document the assumptions and ask the decision-maker for clarification.
 
-Tương tự, một `404 Not Found` có thể hoàn toàn đúng khi tài nguyên không tồn tại. Một cảnh báo bảo mật có thể là dấu hiệu kiểm soát đang hoạt động đúng. Cần đối chiếu **hành vi cam kết**, không đánh đồng mọi thông báo bất thường với failure.
+Similarly, a `404 Not Found` can be completely correct when a resource does not exist. A security alert can be a sign that a control is working properly. One must check against **promised behavior**, rather than equating every unusual message with a failure.
 
-## 5. Gỡ lỗi: đi từ triệu chứng trở về nguyên nhân
+## 5. Debugging: working backward from symptom to cause
 
-**Debugging** là quá trình tìm, giải thích và sửa nguyên nhân của hành vi sai. Kiểm thử thường giúp **phát hiện** sự sai khác; gỡ lỗi tìm ra **vì sao** có sự sai khác. Hai hoạt động bổ trợ nhau và có thể đan xen.
+**Debugging** is the process of finding, explaining, and fixing the cause of incorrect behavior. Testing generally helps **detect** discrepancies; debugging discovers **why** the discrepancy occurred. The two activities complement each other and can interleave.
 
-Quy trình thực hành:
+Practical workflow:
 
-1. **Ghi nhận failure rõ ràng.** Nêu chức năng, đầu vào, trạng thái môi trường, kết quả mong đợi và kết quả thực tế. Ví dụ: “`amount_due(100.00)` trả 100.00, yêu cầu trả 90.00”.
-2. **Tái hiện có kiểm soát.** Tạo ví dụ nhỏ nhất vẫn thấy sai khác. Cố định phiên bản mã, cấu hình, dữ liệu và các yếu tố có thể thay đổi kết quả.
-3. **Xác định ranh giới đầu tiên bị lệch.** Theo luồng xử lý từ đầu vào qua các biến trung gian đến đầu ra; sử dụng breakpoint, log đã giới hạn dữ liệu hoặc assertion phù hợp.
-4. **Đề xuất giả thuyết về fault.** Ví dụ: điều kiện mốc giảm giá dùng `>` thay vì `>=`.
-5. **Kiểm chứng giả thuyết.** Dùng ca tại ngưỡng, đọc hợp đồng, đổi đúng điều kiện và xem lỗi có biến mất không; xác nhận các trường hợp liên quan không bị phá.
-6. **Sửa nguyên nhân và bổ sung kiểm thử hồi quy.** Thêm ca từng gây failure để lỗi không dễ quay lại.
-7. **Xem lại phạm vi tác động.** Kiểm tra caller, lưu trữ, API, các quy tắc khác có dùng chung logic; theo dõi sau tích hợp nếu hệ thống có rủi ro.
+1. **Record the failure clearly.** State the function, inputs, environmental state, expected result, and actual result. For example: "`amount_due(100.00)` returns 100.00, expected 90.00."
+2. **Reproduce under control.** Create the smallest example that still shows the discrepancy. Pin the code version, configuration, data, and any factors that can alter the result.
+3. **Identify the first boundary that deviates.** Follow the execution flow from input through intermediate variables to output; use breakpoints, appropriately scoped logs, or assertions.
+4. **Propose a hypothesis about the fault.** For example: the discount threshold condition uses `>` instead of `>=`.
+5. **Verify the hypothesis.** Test the threshold case, read the contract, change the condition, and check whether the error disappears; confirm related cases are not broken.
+6. **Fix the cause and add regression tests.** Add the case that triggered the failure so the bug does not easily return.
+7. **Review the impact scope.** Check callers, storage, APIs, and other rules sharing the logic; monitor after integration if the system carries risk.
 
 ```mermaid
 flowchart TD
-    A[Quan sát failure] --> B[Tái hiện với đầu vào và oracle]
-    B --> C[Tìm trạng thái đầu tiên lệch]
-    C --> D[Giả thuyết fault]
-    D --> E[Thử nghiệm để phân biệt giả thuyết]
-    E --> F{Bằng chứng phù hợp?}
-    F -- Không --> C
-    F -- Có --> G[Sửa nguyên nhân]
-    G --> H[Kiểm thử hồi quy và kiểm tra tác động]
+    A[Observe failure] --> B[Reproduce with input and oracle]
+    B --> C[Find first deviating state]
+    C --> D[Hypothesize fault]
+    D --> E[Experiment to distinguish hypotheses]
+    E --> F{Evidence matches?}
+    F -- No --> C
+    F -- Yes --> G[Fix the cause]
+    G --> H[Regression testing and impact check]
 ```
 
-Điểm cần tránh là sửa ngay chỗ xuất hiện triệu chứng. Nếu tổng tiền sai vì `eligible` sai, một đoạn mã ở giao diện “nếu tổng bằng 100 thì trừ 10” có thể làm một màn hình đúng tạm thời, nhưng báo cáo hoặc hóa đơn vẫn dùng trạng thái cũ. Chỉnh nguyên nhân ở ranh giới chịu trách nhiệm sẽ nhất quán hơn.
+A pitfall to avoid is fixing directly where the symptom appears. If the total is wrong because `eligible` is wrong, adding UI code like "if total equals 100 then subtract 10" might temporarily fix one screen, while reports or invoices still use the old state. Fixing the cause at the responsible boundary is more consistent.
 
-### 5.1. Dùng log, debugger và bất biến
+### 5.1. Using logs, debuggers, and invariants
 
-Ba công cụ hỗ trợ nhau:
+Three tools support one another:
 
-- **Log/trace:** hữu ích khi lỗi khó tái hiện hoặc xảy ra giữa các dịch vụ. Ghi ID yêu cầu, bước xử lý, kết quả kiểm tra và mã lỗi phù hợp; tránh ghi token, mật khẩu hoặc thông tin cá nhân nhạy cảm.
-- **Debugger:** đặt điểm dừng để kiểm tra `subtotal`, `eligible`, `rate`, `amount` ở đúng lần chạy. Cho biết *trạng thái đang là gì*, nhưng không tự xác định trạng thái đúng theo nghiệp vụ.
-- **Assertion/bất biến:** giúp phát hiện sớm trạng thái trái ràng buộc. Ví dụ, trong miền dữ liệu đầu vào hợp lệ, có thể kiểm tra `amount <= subtotal` khi chương trình chỉ áp dụng giảm giá không âm. Bất biến này **không phát hiện** mọi lỗi: mã cũ vẫn có `amount == subtotal`, thỏa điều kiện nhưng sai chính sách tại mốc 100.
+- **Logs/traces:** useful when bugs are hard to reproduce or span across services. Log request IDs, processing steps, check results, and appropriate error codes; avoid logging tokens, passwords, or sensitive personal information.
+- **Debugger:** set breakpoints to inspect `subtotal`, `eligible`, `rate`, `amount` during the exact run. It tells you *what the state is*, though it does not by itself determine the business-correct state.
+- **Assertions/invariants:** help catch constraint violations early. For example, within the valid input domain, one can check `amount <= subtotal` when the program only applies non-negative discounts. This invariant **does not catch** every bug: the old code still has `amount == subtotal`, satisfying the condition yet violating policy at 100.
 
-Nếu đặt kiểm tra bất biến cho dữ liệu từ người dùng, nên dùng cơ chế kiểm tra và xử lý lỗi đầu vào thực sự, vì assertion ngôn ngữ có thể bị tắt trong một số chế độ chạy.
+If adding invariant checks for user-supplied data, use proper input validation and error-handling mechanisms, since language-level assertions can be disabled in certain run modes.
 
-### 5.2. Nguyên nhân gốc và chuỗi nguyên nhân
+### 5.2. Root cause and causal chains
 
-Khi một báo cáo hiển thị sai, có thể xuất hiện chuỗi:
+When a report displays incorrect data, a chain may appear:
 
 ```text
-Báo cáo doanh thu sai (failure của báo cáo)
-    <- Đọc bản ghi tổng tiền sai từ cơ sở dữ liệu (error state)
-    <- Dịch vụ thanh toán ghi tổng tiền sai (failure của dịch vụ)
-    <- Cờ eligible sai tại ngưỡng 100 (error state)
-    <- Điều kiện > thay vì >= (fault)
+Revenue report is wrong (report failure)
+    <- Reads wrong total record from database (error state)
+    <- Payment service writes wrong total (service failure)
+    <- eligible flag is wrong at threshold 100 (error state)
+    <- Condition > instead of >= (fault)
 ```
 
-Đây là một giả thuyết cần kiểm chứng từ log, dữ liệu và mã. Đôi khi còn có nguyên nhân tổ chức hoặc quy trình: yêu cầu không được đặc tả ở giá trị biên, thiếu kiểm thử hồi quy hoặc thiếu review. Những yếu tố đó giúp ngăn sự cố lặp lại nhưng không thay thế việc xác định điều kiện thực tế đã làm phần mềm sai.
+This is a hypothesis to verify from logs, data, and code. Sometimes there are also organizational or process causes: unspecified boundary requirements, missing regression tests, or skipped reviews. Those factors help prevent recurrence but do not replace identifying the actual condition that made the software wrong.
 
-## 6. Phân biệt triệu chứng, tín hiệu phát hiện và nguyên nhân
+## 6. Distinguishing symptoms, detection signals, and causes
 
-Khi nhận một bug report, người đọc thường thấy **triệu chứng** trước. Phải tránh nhầm triệu chứng với nguyên nhân:
+When receiving a bug report, readers usually see **symptoms** first. One must avoid confusing symptoms with causes:
 
-| Mô tả nhận được | Đây là gì? | Cần kiểm chứng tiếp |
+| Description received | What is this? | What needs further verification? |
 | --- | --- | --- |
-| “Màn hình hiển thị 100 thay vì 90” | Failure quan sát được | Dữ liệu trả từ API, quy tắc giảm giá, trạng thái trung gian |
-| “Biến `eligible` là `False` tại mốc 100” | Bằng chứng về error state theo đặc tả | Vì sao điều kiện đánh giá sai? |
-| “Dòng `subtotal > 100`” | Vị trí fault khả nghi | Đối chiếu yêu cầu có bao gồm mốc 100 không? |
-| “Log báo `TimeoutError`” | Tín hiệu kỹ thuật của hoạt động quá hạn | Timeout có vi phạm hợp đồng không, xảy ra ở đâu? |
-| “API trả 400 khi gửi số lượng âm” | Có thể là xử lý đầu vào đúng hợp đồng | Đọc đặc tả API và thông báo trả về |
-| “CI đỏ sau khi sửa code” | Một phép kiểm đã thất bại | Đó là kiểm thử hành vi, lỗi cấu hình hay môi trường? |
+| "Screen shows 100 instead of 90" | Observable failure | Data returned by API, discount rule, intermediate state |
+| "Variable `eligible` is `False` at 100" | Evidence of error state per spec | Why did the condition evaluate to false? |
+| "Line `subtotal > 100`" | Suspected fault location | Check whether requirements include 100 |
+| "Log reports `TimeoutError`" | Technical signal of operation timeout | Does timeout violate the contract, and where did it happen? |
+| "API returns 400 when given negative quantity" | Potentially valid input handling per contract | Read API spec and returned message |
+| "CI is red after code edit" | A check failed | Is it a behavioral test, configuration error, or environment issue? |
 
-Một số đặc điểm giúp tránh kết luận sai:
+Several characteristics help prevent false conclusions:
 
-- **Một fault có thể gây nhiều failure.** Sai điều kiện giảm giá có thể làm sai thanh toán, email xác nhận và báo cáo.
-- **Một failure có thể có nhiều nguyên nhân.** Tổng tiền sai có thể do dữ liệu đầu vào, tính toán, ghi cơ sở dữ liệu, làm tròn hay đọc dữ liệu cũ.
-- **Một lỗi không tái hiện ổn định vẫn là vấn đề cần điều tra.** Thời điểm, thứ tự tác vụ, điều kiện mạng hoặc dữ liệu có thể ảnh hưởng việc kích hoạt.
-- **Kiểm thử không thấy failure chỉ cung cấp bằng chứng có giới hạn.** Nó không chứng minh mọi trạng thái và đường đi đều đúng.
+- **One fault can cause many failures.** A wrong discount condition can break checkout, confirmation emails, and reports.
+- **One failure can have many causes.** A wrong total can stem from input data, calculation, database writes, rounding, or stale reads.
+- **An intermittently reproducing bug still needs investigation.** Timing, task ordering, network conditions, or data can affect activation.
+- **Tests showing no failure provide only limited evidence.** They do not prove all states and execution paths are correct.
 
-## 7. Ví dụ hệ thống: sai lệch trạng thái trong xử lý đồng thời
+## 7. System example: state deviation in concurrent processing
 
-Giả sử hai nhân viên cùng cập nhật số lượng tồn kho cuối cùng của một mặt hàng. Cả hai luồng đều đọc `stock = 1`, cùng kiểm tra “còn hàng”, rồi cùng ghi kết quả giảm tồn kho. Nếu mỗi đơn đều được xác nhận thành công nhưng thực tế chỉ có một mặt hàng, hệ thống có thể vi phạm bất biến “số đơn đã xác nhận không vượt quá hàng có thể cấp”.
+Suppose two staff members simultaneously update the last remaining stock count of an item. Both threads read `stock = 1`, both check "in stock," and both write a stock decrement. If both orders are confirmed successfully when only one item actually exists, the system may violate the invariant "the number of confirmed orders does not exceed available stock."
 
-Ở đây cần phân biệt:
+Here we must distinguish:
 
-1. **Fault thiết kế/triển khai:** quy trình đặt hàng thiếu thao tác nguyên tử, khóa, ràng buộc nhất quán hoặc chiến lược xử lý xung đột thích hợp.
-2. **Error state:** trạng thái tồn kho, danh sách đặt hàng hoặc dữ liệu xác nhận đã không còn nhất quán với số hàng thực tế.
-3. **Failure:** khách nhận xác nhận của đơn không thể thực hiện, hoặc báo cáo tồn kho phản ánh sai thực tế.
+1. **Design/implementation fault:** the ordering workflow lacks atomic operations, locks, consistency constraints, or a suitable conflict-resolution strategy.
+2. **Error state:** the inventory state, order list, or confirmation data is no longer consistent with physical stock.
+3. **Failure:** customers receive confirmations for unfulfillable orders, or inventory reports inaccurately reflect reality.
 
-Không phải mọi phép đọc đồng thời đều gây failure. Nếu hệ thống có giao dịch, kiểm tra xung đột hoặc phương án đặt trước phù hợp, điều kiện tranh chấp có thể được xử lý mà không vi phạm hợp đồng. Mục tiêu kiểm thử là tạo đủ điều kiện để xác nhận ràng buộc đã được giữ qua các lịch chạy khác nhau.
+Not every concurrent read causes a failure. If the system uses transactions, conflict checks, or an appropriate reservation mechanism, race conditions can be handled without violating the contract. The goal of testing is to create sufficient conditions to verify that constraints hold across different execution schedules.
 
-Ví dụ này cũng cho thấy một “trạng thái sai” không nhất thiết nằm trong một biến đơn; đôi khi nó là **quan hệ không nhất quán giữa nhiều bản ghi** hay giữa các thành phần phân tán. Khi đó, gỡ lỗi cần quan sát giao dịch, phiên bản dữ liệu, lịch sử sự kiện và thứ tự thao tác.
+This example also shows that an "error state" does not necessarily reside in a single variable; sometimes it is an **inconsistent relationship across multiple records** or between distributed components. In such cases, debugging requires inspecting transactions, data versions, event histories, and operation ordering.
 
-## 8. Bài tập thực hành
+## 8. Practice exercises
 
-### Bài tập A — Phân loại theo chuỗi nhân quả
+### Exercise A — Classifying along the causal chain
 
-Ứng dụng tính phí giao hàng: miễn phí từ 500.000 đồng trở lên; dưới mức đó phí là 20.000 đồng. Mã dùng `if subtotal > 500_000`. Trong một lần chạy, `subtotal = 500_000`, biến `free_shipping = False`, và hóa đơn cộng thêm 20.000 đồng.
+A shipping fee calculator app: free shipping for 500,000 VND and above; below that, the fee is 20,000 VND. The code uses `if subtotal > 500_000`. In one execution, `subtotal = 500_000`, `free_shipping = False`, and the invoice adds 20,000 VND.
 
-Hãy ghi rõ:
+State clearly:
 
-1. Fault là phần nào và tồn tại từ khi nào?
-2. Giá trị nào trở thành error state đầu tiên?
-3. Failure quan sát được là gì, quan sát ở ranh giới nào?
-4. Nếu `subtotal = 600_000`, tại sao lần chạy đó có thể đúng dù fault chưa sửa?
-5. Cần thêm ca kiểm thử ranh giới nào để tái hiện và ngăn lỗi quay lại?
+1. Which part is the fault, and since when has it existed?
+2. Which value becomes the first error state?
+3. What is the observable failure, and at which boundary is it observed?
+4. If `subtotal = 600_000`, why can that run succeed even though the fault has not been fixed?
+5. Which boundary test cases should be added to reproduce and prevent the bug from returning?
 
-### Bài tập B — Không phải tín hiệu lỗi nào cũng là failure
+### Exercise B — Not every error signal is a failure
 
-Một API nhận tuổi không hợp lệ và trả `400 Bad Request`, với thông báo “Tuổi phải là số nguyên không âm”. Hợp đồng API cũng yêu cầu từ chối dữ liệu không hợp lệ. Hãy giải thích vì sao đây là **hành vi đúng** ở ranh giới API. Điều gì sẽ biến tình huống thành failure, ví dụ API trả 200 và lưu tuổi âm?
+An API receives an invalid age and returns `400 Bad Request` with the message "Age must be a non-negative integer." The API contract also requires rejecting invalid data. Explain why this is **correct behavior** at the API boundary. What would turn the situation into a failure, such as the API returning 200 and saving a negative age?
 
-### Bài tập C — Trạng thái sai chưa lan ra ngoài
+### Exercise C — Error state that has not propagated outward
 
-Một chương trình tính nhầm `temp = 100` thay vì 90, nhưng trước khi trả kết quả, nó lấy lại giá trị đã kiểm chứng từ cơ sở dữ liệu và trả 90. Hãy xác định thành phần nào có error state, và giải thích vì sao **không quan sát thấy failure ở đầu ra cuối cùng** chưa có nghĩa là mã không có fault. Nếu bản ghi sai đã được ghi xuống cơ sở dữ liệu trước bước sửa, cần kiểm tra thêm điều gì?
+A program miscalculates `temp = 100` instead of 90, but before returning the result, it fetches a verified value from the database and returns 90. Identify which component has the error state, and explain why **observing no failure at the final output** does not mean the code is fault-free. If the wrong record was already written to the database before the corrective step, what else needs checking?
 
-### Bài tập D — Lập báo cáo gỡ lỗi
+### Exercise D — Writing a debugging report
 
-Viết báo cáo ngắn theo mẫu:
+Write a short report following this template:
 
 ```text
-Yêu cầu/hợp đồng:
-Đầu vào và điều kiện môi trường:
-Kết quả mong đợi:
-Kết quả thực tế:
-Ranh giới quan sát failure:
-Trạng thái đầu tiên sai (đã xác minh/chưa xác minh):
-Giả thuyết fault:
-Thử nghiệm phân biệt giả thuyết:
-Cách sửa và kiểm thử hồi quy:
-Phần tác động cần kiểm tra thêm:
+Requirement/contract:
+Input and environmental conditions:
+Expected result:
+Actual result:
+Failure observation boundary:
+First incorrect state (verified/unverified):
+Fault hypothesis:
+Experiment to distinguish hypotheses:
+Fix and regression tests:
+Impacted areas needing further inspection:
 ```
 
-**Tiêu chí tự đánh giá:** Phân biệt được bằng chứng trực tiếp với giả thuyết, nêu được một ca kiểm thử kích hoạt fault và một ca không kích hoạt; mô tả được điều kiện khiến trạng thái sai lan thành failure và biết khi nào cần hỏi lại đặc tả.
+**Self-assessment criteria:** Distinguish direct evidence from hypotheses, specify one test case that triggers the fault and one that does not; describe the conditions under which an error state propagates into a failure, and recognize when to ask for clarification on the specification.
 
-## 9. Ghi nhớ
+## 9. Key takeaways
 
-**Fault** mô tả nguyên nhân tiềm năng nằm trong mã, thiết kế hoặc thành phần; **error state** mô tả trạng thái nội bộ sai ở một lần thực thi; **failure** mô tả hành vi của thành phần hoặc dịch vụ lệch khỏi hợp đồng tại ranh giới quan sát. Thường có chuỗi **fault được kích hoạt → trạng thái sai → sai lệch lan truyền → failure**, nhưng từng mắt xích có thể không xảy ra, bị phát hiện, bị che giấu hoặc xuất phát từ môi trường.
+A **fault** describes a potential cause residing in code, design, or a component; an **error state** describes an incorrect internal state during an execution; a **failure** describes a component's or service's behavior deviating from its contract at the observation boundary. Often there is a chain **triggered fault → error state → deviation propagation → failure**, though any link may fail to occur, be detected, be masked, or originate from the environment.
 
-Đối với người học khoa học máy tính, tư duy này giúp nối lý thuyết logic, dữ liệu, trạng thái, thuật toán và hệ thống với thực hành kiểm thử. Khi gặp một “lỗi”, đừng vội sửa triệu chứng: hãy xác định hành vi đúng, tái hiện điều sai, tìm trạng thái đầu tiên lệch, kiểm chứng nguyên nhân và bổ sung kiểm thử để bảo vệ hành vi đã được xác nhận.
+For computer science learners, this mindset connects logic, data, state, algorithms, and systems theory with testing practice. When encountering a "bug," do not rush to patch symptoms: identify the correct behavior, reproduce the wrong behavior, find the first deviating state, verify the cause, and add tests to protect the confirmed behavior.

@@ -1,21 +1,21 @@
-# Lập ma trận kiểm thử theo họ sản phẩm, loại sản phẩm và tình huống cộng tác
+# Building a Test Matrix by Product Family, Product Type, and Collaboration Scenario
 
-## 1. Vì sao Abstract Factory cần ma trận kiểm thử?
+## 1. Why Does Abstract Factory Need a Test Matrix?
 
-Trong **Abstract Factory**, client yêu cầu một factory tạo ra **cả họ sản phẩm có thể làm việc cùng nhau**. Chẳng hạn, giao diện sáng (Light) và tối (Dark) đều cung cấp `Button`, `Checkbox` và `Dialog`. Mỗi sản phẩm có thể hoạt động đúng khi đứng riêng lẻ, nhưng ứng dụng vẫn sai nếu một màn hình Light vô tình sử dụng `DarkCheckbox`.
+In **Abstract Factory**, the client requests a factory to create **an entire family of products that can work together**. For example, Light and Dark themes both provide `Button`, `Checkbox`, and `Dialog`. Each product might work correctly on its own, yet the application is still wrong if a Light screen accidentally uses a `DarkCheckbox`.
 
-Vì vậy, bài kiểm thử không chỉ trả lời “factory có tạo được đối tượng không?”, mà còn phải trả lời:
+Therefore, tests must not only answer "can the factory create objects?", but must also answer:
 
-1. **Đúng họ:** Sản phẩm từ factory Light thuộc Light; sản phẩm từ factory Dark thuộc Dark.
-2. **Đúng loại:** Lời gọi tạo `Button`, `Checkbox`, `Dialog` trả về sản phẩm đúng hợp đồng và có hành vi mong đợi.
-3. **Cộng tác đúng:** Những sản phẩm cùng xuất hiện trong một luồng sử dụng phải tương thích, không bị trộn họ và tạo ra kết quả đúng.
-4. **Đổi họ an toàn:** Khi ứng dụng đổi factory, các thành phần phụ thuộc được tạo lại nhất quán.
+1. **Right family:** Products from the Light factory belong to Light; products from the Dark factory belong to Dark.
+2. **Right type:** Calls to create `Button`, `Checkbox`, and `Dialog` return products that conform to the contract and exhibit expected behavior.
+3. **Proper collaboration:** Products appearing together in a usage flow must be compatible, must not mix families, and must produce the right outcome.
+4. **Safe family switching:** When the application switches factories, dependent components are recreated consistently.
 
-**Mục tiêu học tập:** Tự xác định ba trục của ma trận, lập các ca kiểm thử có thể truy vết, triển khai kiểm thử tham số hóa và phát hiện những lỗi mà việc chỉ kiểm tra từng sản phẩm không bắt được.
+**Learning objective:** Independently identify the three axes of the matrix, design traceable test cases, implement parameterized tests, and catch bugs that testing individual products alone misses.
 
-## 2. Xác định đối tượng và bất biến trước khi lập ma trận
+## 2. Identify Subjects and Invariants Before Building the Matrix
 
-Giả sử ứng dụng quản lý tùy chọn hiển thị có hai họ giao diện. `SettingsView` dùng nút **Save**, ô chọn **Enable notifications** và hộp thoại **Saved**. Client nhận một `UiFactory` thông qua constructor, không tự khởi tạo từng sản phẩm cụ thể.
+Suppose a display-preferences application has two UI families. `SettingsView` uses a **Save** button, an **Enable notifications** checkbox, and a **Saved** dialog. The client receives a `UiFactory` through its constructor and does not instantiate individual concrete products directly.
 
 ~~~mermaid
 flowchart TD
@@ -30,59 +30,59 @@ flowchart TD
     D --> DD["DarkDialog"]
 ~~~
 
-| Vai trò | Khái niệm trong ví dụ | Trách nhiệm cần kiểm thử |
+| Role | Concept in the Example | Responsibility to Test |
 | --- | --- | --- |
-| Abstract Factory | `UiFactory` | Công khai thao tác tạo từng loại sản phẩm |
-| Concrete Factory | `LightUiFactory`, `DarkUiFactory` | Trả về đủ sản phẩm thuộc họ của mình |
-| Abstract Product | `Button`, `Checkbox`, `Dialog` | Giữ hợp đồng hành vi mà client sử dụng |
-| Concrete Product | `LightButton`, `DarkButton`, … | Hiện thực hành vi và thuộc tính riêng của từng họ |
-| Client | `SettingsView` | Chỉ phụ thuộc interface, phối hợp các sản phẩm cùng factory |
+| Abstract Factory | `UiFactory` | Exposes operations to create each product type |
+| Concrete Factory | `LightUiFactory`, `DarkUiFactory` | Returns a complete set of products belonging to its family |
+| Abstract Product | `Button`, `Checkbox`, `Dialog` | Maintains the behavioral contract used by the client |
+| Concrete Product | `LightButton`, `DarkButton`, … | Implements the behavior and attributes specific to each family |
+| Client | `SettingsView` | Depends only on interfaces and coordinates products from the same factory |
 
-Một **bất biến** là điều kiện phải luôn đúng trong phạm vi được kiểm thử. Với ví dụ này, tập bất biến tối thiểu là:
+An **invariant** is a condition that must always hold within the scope under test. For this example, the minimal set of invariants is:
 
-- **I1 – Đồng nhất họ:** Với họ mong đợi `F`, mọi sản phẩm được factory tương ứng tạo ra đều báo họ `F`.
-- **I2 – Đầy đủ loại:** Mỗi factory cung cấp đủ ba loại; không có sản phẩm `null`, sai interface hoặc không đáp ứng hợp đồng.
-- **I3 – Đồng nhất trong cộng tác:** Toàn bộ sản phẩm mà `SettingsView` sử dụng trong cùng một lần dựng đều thuộc một họ.
-- **I4 – Đúng hành vi:** Chọn thông báo và nhấn Save khiến ô chọn được bật và hộp thoại xác nhận mở ra.
-- **I5 – Không giữ sản phẩm cũ sau đổi họ:** Khi chuyển Light → Dark hoặc Dark → Light, client dựng lại toàn bộ bộ sản phẩm, không giữ thành phần của giao diện trước đó.
+- **I1 – Family uniformity:** For an expected family `F`, every product created by the corresponding factory reports family `F`.
+- **I2 – Type completeness:** Each factory provides all three types; no product is `null`, implements the wrong interface, or fails to satisfy the contract.
+- **I3 – Uniformity in collaboration:** All products used by `SettingsView` in a single build belong to one family.
+- **I4 – Correct behavior:** Checking notifications and clicking Save causes the checkbox to be checked and the confirmation dialog to open.
+- **I5 – No stale products after switching families:** When switching Light → Dark or Dark → Light, the client rebuilds the entire product set and retains no components from the previous theme.
 
-Ở hệ thống thực, thuộc tính nhận diện họ có thể là theme token, driver type, vendor identifier hoặc cấu hình giao thức. Không nhất thiết phải có phương thức `family()` trong production; đây chỉ là một cách làm rõ tiêu chí của ví dụ.
+In a real system, the family-identifying attribute could be a theme token, driver type, vendor identifier, or protocol configuration. Production code does not necessarily need a `family()` method; this is simply a way to make the example's criteria explicit.
 
-## 3. Chọn ba trục kiểm thử
+## 3. Choose the Three Test Axes
 
-### Trục A – Họ sản phẩm (family)
+### Axis A – Product Family
 
-- **Light:** `LightUiFactory`, kết quả mong đợi `Theme.LIGHT`.
-- **Dark:** `DarkUiFactory`, kết quả mong đợi `Theme.DARK`.
+- **Light:** `LightUiFactory`, expected result `Theme.LIGHT`.
+- **Dark:** `DarkUiFactory`, expected result `Theme.DARK`.
 
-Giá trị mong đợi phải lấy từ **đặc tả độc lập** của ca kiểm thử. Đừng viết `assertEquals(factory.family(), product.family())` làm kiểm chứng duy nhất: nếu cả factory lẫn sản phẩm cùng khai báo sai là Dark, phép so sánh đó vẫn có thể thành công.
+The expected value must come from the test case's **independent specification**. Do not write `assertEquals(factory.family(), product.family())` as the sole verification: if both the factory and the product misreport themselves as Dark, that comparison can still pass.
 
-### Trục B – Loại sản phẩm (product type)
+### Axis B – Product Type
 
-- **Button:** Đăng ký và kích hoạt hành động click.
-- **Checkbox:** Thay đổi và đọc trạng thái chọn.
-- **Dialog:** Mở và đọc trạng thái hiển thị.
+- **Button:** Registers and triggers a click action.
+- **Checkbox:** Changes and reads the checked state.
+- **Dialog:** Opens and reads the visibility state.
 
-Mỗi loại có một hành vi cốt lõi riêng. Các ca kiểm thử cùng dùng tiêu chí “khác `null`” sẽ không đủ để phát hiện lỗi hành vi.
+Each type has a distinct core behavior. Test cases that all rely on a "not `null`" criterion will not be enough to catch behavioral bugs.
 
-### Trục C – Tình huống cộng tác (scenario)
+### Axis C – Collaboration Scenario
 
-| Mã | Tình huống | Đối tượng và kết quả quan sát |
+| Code | Scenario | Observed Subjects and Outcome |
 | --- | --- | --- |
-| **S0** | Tạo và kiểm tra hợp đồng độc lập | Factory tạo đúng loại, đúng họ; hành vi riêng của sản phẩm chạy được |
-| **S1** | Dựng màn hình với cả ba loại | `SettingsView` chứa Button, Checkbox, Dialog cùng họ |
-| **S2** | Luồng “Enable notifications → Save → Saved” | Checkbox được bật, click kích hoạt đúng handler, Dialog mở; toàn bộ luồng dùng cùng họ |
-| **S3** | Chuyển họ khi ứng dụng đang hoạt động | Màn hình được dựng lại với toàn bộ sản phẩm của họ đích, không giữ sản phẩm cũ |
+| **S0** | Standalone creation and contract check | Factory creates the right type and right family; the product's individual behavior works |
+| **S1** | Build the screen with all three types | `SettingsView` holds Button, Checkbox, and Dialog from the same family |
+| **S2** | "Enable notifications → Save → Saved" flow | Checkbox is enabled, click triggers the right handler, Dialog opens; the entire flow uses the same family |
+| **S3** | Switch family while the application is running | Screen is rebuilt with all products of the target family, retaining no old products |
 
-**S0, S1, S2** có thể quan sát trên từng loại sản phẩm; **S3** là luồng ở cấp màn hình. Không ép S3 thành ba bài kiểm thử giống nhau chỉ để lấp một phép nhân Descartes.
+**S0, S1, and S2** can be observed per product type; **S3** is a screen-level flow. Do not force S3 into three identical tests just to fill a Cartesian product.
 
-## 4. Lập ma trận kiểm thử có tiêu chí chấp nhận
+## 4. Build a Test Matrix with Acceptance Criteria
 
-### 4.1. Ma trận bao phủ
+### 4.1. Coverage Matrix
 
-Ký hiệu **✓** nghĩa là phải có assertion tương ứng; **—** nghĩa là kiểm tra ở cấp màn hình thay vì từng loại.
+The **✓** symbol means a corresponding assertion is required; **—** means the check happens at the screen level rather than per product type.
 
-| Họ sản phẩm | Loại sản phẩm | S0: Hợp đồng | S1: Cùng họ trong màn hình | S2: Luồng Save | S3: Chuyển họ |
+| Product Family | Product Type | S0: Contract | S1: Same Family in Screen | S2: Save Flow | S3: Family Switch |
 | --- | --- | :---: | :---: | :---: | :---: |
 | Light | Button | ✓ | ✓ | ✓ | — |
 | Light | Checkbox | ✓ | ✓ | ✓ | — |
@@ -90,31 +90,31 @@ Ký hiệu **✓** nghĩa là phải có assertion tương ứng; **—** nghĩa
 | Dark | Button | ✓ | ✓ | ✓ | — |
 | Dark | Checkbox | ✓ | ✓ | ✓ | — |
 | Dark | Dialog | ✓ | ✓ | ✓ | — |
-| **Light → Dark** | **Toàn màn hình** | — | — | — | ✓ |
-| **Dark → Light** | **Toàn màn hình** | — | — | — | ✓ |
+| **Light → Dark** | **Entire screen** | — | — | — | ✓ |
+| **Dark → Light** | **Entire screen** | — | — | — | ✓ |
 
-Ma trận có **18 điểm kiểm tra ở giao ba trục** (`2 họ × 3 loại × 3 tình huống S0–S2`) và **2 điểm chuyển họ**. Đây là **20 điểm bao phủ logic**, không bắt buộc phải là 20 phương thức test: một ca tích hợp S2 có thể đồng thời kiểm tra ba sản phẩm.
+The matrix has **18 checkpoints at the intersection of the three axes** (`2 families × 3 types × 3 scenarios S0–S2`) and **2 family-switch points**. These are **20 logical coverage points**, not necessarily 20 separate test methods: a single S2 integration case can verify all three products simultaneously.
 
-### 4.2. Mô tả ca kiểm thử đủ để thực thi
+### 4.2. Executable Test Case Descriptions
 
-| ID mẫu | Điều kiện đầu vào | Hành động | Kết quả mong đợi |
+| Sample ID | Input Condition | Action | Expected Result |
 | --- | --- | --- | --- |
-| `AF-L-B-S0` | Factory Light | Tạo Button, gắn handler rồi click | Button thuộc Light, handler chạy đúng một lần |
-| `AF-L-C-S0` | Factory Light | Tạo Checkbox, đặt `true` rồi `false` | Thuộc Light, trạng thái phản ánh đúng mỗi lần gán |
-| `AF-L-D-S0` | Factory Light | Tạo Dialog rồi mở | Thuộc Light, trạng thái mở bằng `true` |
-| `AF-D-B-S0` | Factory Dark | Làm như `AF-L-B-S0` | Thuộc Dark và handler chạy đúng một lần |
-| `AF-D-C-S0` | Factory Dark | Làm như `AF-L-C-S0` | Thuộc Dark và trạng thái đúng |
-| `AF-D-D-S0` | Factory Dark | Làm như `AF-L-D-S0` | Thuộc Dark và Dialog mở được |
-| `AF-L-ALL-S1/S2` | Dựng `SettingsView` bằng Light | Kiểm tra họ, bật notifications và Save | Ba sản phẩm đều Light; checkbox bật; dialog mở |
-| `AF-D-ALL-S1/S2` | Dựng `SettingsView` bằng Dark | Làm như dòng trên | Ba sản phẩm đều Dark; luồng Save thành công |
-| `AF-L-D-S3` | Màn hình đang ở Light | Chọn Dark | Mọi sản phẩm mới đều Dark và không cùng reference với sản phẩm cũ |
-| `AF-D-L-S3` | Màn hình đang ở Dark | Chọn Light | Mọi sản phẩm mới đều Light và không cùng reference với sản phẩm cũ |
+| `AF-L-B-S0` | Light Factory | Create Button, attach handler, then click | Button belongs to Light, handler runs exactly once |
+| `AF-L-C-S0` | Light Factory | Create Checkbox, set `true` then `false` | Belongs to Light, state reflects each assignment accurately |
+| `AF-L-D-S0` | Light Factory | Create Dialog then open | Belongs to Light, open state equals `true` |
+| `AF-D-B-S0` | Dark Factory | Same as `AF-L-B-S0` | Belongs to Dark and handler runs exactly once |
+| `AF-D-C-S0` | Dark Factory | Same as `AF-L-C-S0` | Belongs to Dark and state is accurate |
+| `AF-D-D-S0` | Dark Factory | Same as `AF-L-D-S0` | Belongs to Dark and Dialog opens |
+| `AF-L-ALL-S1/S2` | Build `SettingsView` with Light | Check family, enable notifications, and Save | All three products are Light; checkbox is checked; dialog opens |
+| `AF-D-ALL-S1/S2` | Build `SettingsView` with Dark | Same as row above | All three products are Dark; Save flow succeeds |
+| `AF-L-D-S3` | Screen currently on Light | Select Dark | All new products are Dark and share no references with old products |
+| `AF-D-L-S3` | Screen currently on Dark | Select Light | All new products are Light and share no references with old products |
 
-Một test có tên rõ ràng, đầu vào và kết quả mong đợi cụ thể sẽ giúp tìm lỗi nhanh hơn một tập test chỉ mang tên `testFactory1`, `testFactory2`.
+A test with a clear name, concrete inputs, and specific expected results helps pinpoint bugs faster than a test suite named only `testFactory1`, `testFactory2`.
 
-## 5. Ví dụ Java: hợp đồng đủ để viết test
+## 5. Java Example: Sufficient Contract for Writing Tests
 
-Mã dưới đây mô tả API của ứng dụng giả định. Hai implementation `LightUiFactory` và `DarkUiFactory` cùng các sản phẩm cụ thể do ứng dụng cung cấp; khi áp dụng trong dự án, thay các tên này bằng implementation thật.
+The code below describes the API of the hypothetical application. The two implementations `LightUiFactory` and `DarkUiFactory` along with their concrete products are provided by the application; when applying this in a project, replace these names with the real implementations.
 
 ~~~java
 enum Theme {
@@ -147,7 +147,7 @@ interface UiFactory {
 }
 ~~~
 
-Client sử dụng **một factory duy nhất** cho mỗi lần dựng màn hình. Mã đơn giản hóa dưới đây phơi bày các trạng thái cần quan sát; ứng dụng thực có thể dùng UI toolkit và các callback khác.
+The client uses **a single factory** per screen build. The simplified code below exposes the observable states; a real application may use a UI toolkit and different callbacks.
 
 ~~~java
 import java.util.List;
@@ -199,15 +199,15 @@ final class SettingsHost {
 }
 ~~~
 
-**Điểm thiết kế quyết định khả năng kiểm thử:** `SettingsHost.useFactory()` dựng lại `SettingsView` bằng factory mới. Nếu ứng dụng chỉ thay Button khi đổi theme nhưng giữ Checkbox và Dialog cũ, bất biến I5 sẽ bị phá vỡ dù từng sản phẩm riêng lẻ đều tốt.
+**Design point critical to testability:** `SettingsHost.useFactory()` rebuilds `SettingsView` with the new factory. If the application only replaces the Button on a theme switch while keeping the old Checkbox and Dialog, invariant I5 will be violated even though each individual product works properly.
 
-## 6. Thực thi kiểm thử bằng JUnit 5
+## 6. Executing Tests with JUnit 5
 
-Các ví dụ sử dụng **Java 17+** (có `record` và `switch` expression), **JUnit Jupiter 5** cùng `junit-jupiter-params`. Để chạy trong dự án, cần cung cấp các concrete factory và concrete product tương ứng với hợp đồng đã mô tả.
+The examples use **Java 17+** (with `record` and `switch` expressions), **JUnit Jupiter 5**, and `junit-jupiter-params`. To run them in a project, you must provide concrete factories and concrete products matching the described contract.
 
-### 6.1. Sinh tổ hợp họ × loại bằng dữ liệu
+### 6.1. Generating Family × Type Combinations via Data
 
-`@ParameterizedTest` giúp giữ cùng một logic kiểm tra trong khi chạy với từng họ và từng loại sản phẩm. Dữ liệu `expected` được ghi cứng trong fixture để làm oracle độc lập với factory.
+`@ParameterizedTest` keeps the same verification logic while executing across each family and product type. The `expected` value is hardcoded in the fixture to serve as an oracle independent of the factory.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -292,14 +292,14 @@ class AbstractFactoryMatrixTest {
     void products_collaborate_in_one_family(FamilyCase family) {
         SettingsView view = new SettingsView(family.make().get());
 
-        // S1: mọi sản phẩm của client đều thuộc họ được chọn.
+        // S1: all client products belong to the selected family.
         assertEquals(3, view.products().size());
         for (UiProduct product : view.products()) {
             assertNotNull(product);
             assertEquals(family.expected(), product.family());
         }
 
-        // S2: kiểm tra kết quả của luồng cộng tác, không chỉ khởi tạo.
+        // S2: verify the outcome of the collaboration flow, not just instantiation.
         view.enableNotificationsAndSave();
         assertTrue(view.notificationsEnabled());
         assertTrue(view.confirmationVisible());
@@ -307,13 +307,13 @@ class AbstractFactoryMatrixTest {
 }
 ~~~
 
-Chạy bộ test tham số hóa này tạo **6 lần chạy S0** và **2 lần chạy tích hợp S1 + S2**. Các assertion trong mỗi lần chạy tích hợp bao phủ ba loại sản phẩm, nên số lần chạy có thể nhỏ hơn số ô được đánh dấu trong ma trận.
+Running this parameterized suite produces **6 S0 runs** and **2 S1 + S2 integration runs**. The assertions within each integration run cover all three product types, so the number of runs can be smaller than the number of checked cells in the matrix.
 
-Nếu ứng dụng dùng sự kiện bất đồng bộ, thay cách quan sát đồng bộ bằng callback, fake clock hoặc cơ chế chờ được UI framework cung cấp; không dựa vào `Thread.sleep()` tùy ý.
+If the application uses asynchronous events, replace synchronous observation with callbacks, a fake clock, or waiting mechanisms provided by the UI framework; do not rely on arbitrary `Thread.sleep()`.
 
-### 6.2. Kiểm tra thay đổi họ ở cấp client
+### 6.2. Testing Family Switching at the Client Level
 
-Khi chuyển theme, cần so sánh cả **họ mong đợi** và **danh tính của các đối tượng mới**. Ví dụ mở rộng cùng class test ở trên:
+When switching themes, compare both the **expected family** and the **identities of the new objects**. This example extends the same test class above:
 
 ~~~java
 record SwitchCase(
@@ -370,79 +370,79 @@ void switching_recreates_the_complete_family(SwitchCase c) {
 }
 ~~~
 
-Để biên dịch, đặt `SwitchCase`, `switches()` và phương thức test vào **cùng class** `AbstractFactoryMatrixTest` của ví dụ trước. Đoạn trên được tách riêng nhằm nhấn mạnh kiểm thử vòng đời thay đổi factory.
+To compile, place `SwitchCase`, `switches()`, and the test method inside **the same class** `AbstractFactoryMatrixTest` from the previous example. The snippet above is shown separately to emphasize factory-switching lifecycle testing.
 
-## 7. Ca âm và lỗi chủ động cần phát hiện
+## 7. Negative Cases and Intentional Faults to Catch
 
-Kiểm thử “đường đi thành công” chưa đủ. Dùng các biến thể sai có chủ đích sau để kiểm tra độ nhạy của bộ test:
+Testing only the "happy path" is not enough. Use the following intentional fault variants to check the sensitivity of the test suite:
 
-| Sai sót đưa vào implementation | Ca cần thất bại | Vì sao |
+| Fault Injected into Implementation | Case That Must Fail | Why |
 | --- | --- | --- |
-| `LightUiFactory.createCheckbox()` trả về `DarkCheckbox` | `AF-L-C-S0`, Light S1/S2 | Sai họ ngay từ factory; client sẽ trộn theme |
-| `DarkUiFactory.createDialog()` trả về `null` | `AF-D-D-S0`, Dark S1/S2 | Thiếu loại sản phẩm; màn hình không thể cộng tác đầy đủ |
-| Handler của `Button.click()` không được gọi | Ca Button S0, S2 | Sản phẩm vẫn tạo được nhưng luồng Save bị đứt |
-| `Dialog.open()` không cập nhật trạng thái mở | Ca Dialog S0, S2 | Luồng thao tác hoàn tất nhưng người dùng không thấy xác nhận |
-| `SettingsHost` giữ lại `Checkbox` của họ cũ | S3 cả chiều đổi phù hợp | Danh tính/họ sau đổi không nhất quán |
-| Test tính họ bằng `factory.family()` thay vì oracle độc lập | Có thể **không phát hiện lỗi** | Factory và sản phẩm cùng báo nhầm một họ vẫn khiến test xanh |
+| `LightUiFactory.createCheckbox()` returns `DarkCheckbox` | `AF-L-C-S0`, Light S1/S2 | Wrong family right at the factory; client will mix themes |
+| `DarkUiFactory.createDialog()` returns `null` | `AF-D-D-S0`, Dark S1/S2 | Missing product type; screen cannot collaborate completely |
+| `Button.click()` handler is not invoked | Button S0, S2 cases | Product is created, but the Save flow is broken |
+| `Dialog.open()` does not update open state | Dialog S0, S2 cases | Action flow completes, yet the user sees no confirmation |
+| `SettingsHost` retains the old family's `Checkbox` | S3 in the corresponding switch direction | Post-switch object identity/family is inconsistent |
+| Test derives expected family from `factory.family()` instead of an independent oracle | May **fail to catch the bug** | Factory and product both misreporting the same family still keep the test green |
 
-**Ca âm thực sự** ở phía client có thể đưa vào một factory cố ý trộn Light/Dark và xác nhận việc kiểm tra invariant từ chối màn hình đó. Với kiến trúc hiện tại, `SettingsView` chưa tự chặn factory sai; test hiện có sẽ phát hiện bằng assertion. Nếu hệ thống yêu cầu từ chối cấu hình sai ngay khi chạy, bổ sung validation trong client hoặc tầng cấu hình rồi viết ca test `assertThrows(...)` cho validation ấy. Không viết `assertThrows` khi production chưa có hợp đồng ném exception.
+**True negative cases** on the client side can inject a factory that intentionally mixes Light/Dark and verify that invariant checks reject that screen. With the current architecture, `SettingsView` does not block a bad factory on its own; existing tests catch it via assertions. If the system requires rejecting invalid configurations at runtime, add validation in the client or configuration layer and then write `assertThrows(...)` tests for that validation. Do not write `assertThrows` when production code has no exception-throwing contract.
 
-Có thể bổ sung các tình huống ranh giới theo đặc tả: đăng ký nhiều handler, nhấn Save liên tiếp, mở Dialog hai lần, hoặc factory không hỗ trợ loại sản phẩm mới. Chỉ xác định pass/fail khi hành vi mong đợi đã được quy định.
+Boundary cases can be added according to the specification: registering multiple handlers, clicking Save repeatedly, opening Dialog twice, or a factory not supporting a new product type. Only define pass/fail when the expected behavior has been specified.
 
-## 8. Tối ưu số lượng ca khi hệ thống mở rộng
+## 8. Optimizing Test Count as the System Scales
 
-Giả sử sản phẩm thực có **4 họ**, **6 loại sản phẩm** và **5 tình huống**. Nhân thẳng mọi trục tạo ra `4 × 6 × 5 = 120` tổ hợp, trong khi vài tình huống chỉ áp dụng cho client tổng thể. Nên phân lớp kiểm thử theo ý nghĩa:
+Suppose a real product has **4 families**, **6 product types**, and **5 scenarios**. Directly multiplying all axes yields `4 × 6 × 5 = 120` combinations, even though several scenarios apply only to the overall client. You should layer tests by meaning:
 
-1. **Contract test ở mức sản phẩm:** Chạy mọi cặp họ × loại được hỗ trợ; luôn ưu tiên bao phủ đầy đủ vì đây là cấu trúc cốt lõi của Abstract Factory.
-2. **Integration test ở mức luồng:** Chạy từng tình huống cộng tác quan trọng với mỗi họ; một test có thể quan sát nhiều loại sản phẩm cùng lúc.
-3. **Lifecycle test:** Kiểm tra chuyển factory, khởi tạo lại, lỗi cấu hình hoặc khôi phục trạng thái theo yêu cầu; đây là phép thử trên tổ hợp họ nguồn → họ đích.
-4. **Risk-based test:** Tăng thêm trường hợp ở nơi dễ gây lỗi, như sản phẩm chia sẻ resource, cùng transaction, hoặc có trạng thái tồn tại lâu.
+1. **Product-level contract tests:** Run every supported family × type pair; always prioritize full coverage because this is the core structure of Abstract Factory.
+2. **Flow-level integration tests:** Run each key collaboration scenario for every family; a single test can observe multiple product types at once.
+3. **Lifecycle tests:** Verify factory switching, re-initialization, configuration errors, or state restoration as required; this tests source family → target family combinations.
+4. **Risk-based tests:** Add extra cases where bugs are likely, such as products sharing resources, sharing transactions, or holding long-lived state.
 
-**Không được sử dụng pairwise một cách máy móc** để bỏ kiểm tra một cặp họ × loại quan trọng. Pairwise có ích khi nhiều chiều độc lập có miền giá trị lớn, nhưng không thay thế bất biến “mọi loại sản phẩm đều thuộc đúng họ”.
+**Do not mechanically use pairwise testing** to skip testing an important family × type pair. Pairwise testing is useful when many independent dimensions have large value domains, but it does not replace the invariant "every product type belongs to the right family."
 
-Khi thêm một sản phẩm `Slider`, hãy thêm `Slider` vào fixture `ProductType`, test hợp đồng của từng họ và luồng client có sử dụng nó. Khi thêm họ `HighContrast`, hãy thêm factory vào nguồn dữ liệu `families()` và các chiều chuyển họ liên quan. Đây là lợi thế của ma trận dữ liệu thay vì sao chép hàng loạt phương thức test.
+When adding a `Slider` product, add `Slider` to the `ProductType` fixture, per-family contract tests, and client flows that use it. When adding a `HighContrast` family, add the factory to the `families()` data source and the relevant family-switch dimensions. This is the advantage of a data-driven matrix over duplicating test methods en masse.
 
-## 9. Quy trình áp dụng vào một dự án thật
+## 9. Process for Applying to a Real Project
 
-1. **Liệt kê** tất cả concrete factory, các interface sản phẩm và các client tạo hoặc phối hợp nhiều sản phẩm.
-2. **Ghi đặc tả độc lập** cho từng họ/loại: kiểu, token, giao thức, hiệu ứng, yêu cầu tương thích và hành vi kết thúc.
-3. **Vẽ ma trận** họ × loại × tình huống; đánh dấu rõ ô có thể kiểm chứng và ô không áp dụng. Gán ID, mức ưu tiên và kết quả mong đợi.
-4. **Tạo fixture** cho từng factory. Mỗi lần chạy cần instance mới để test không rò rỉ trạng thái qua nhau.
-5. **Thực thi contract test** trước; nếu factory trả sai loại hoặc sai họ thì dừng điều tra lỗi ở tầng tạo sản phẩm.
-6. **Thực thi integration và lifecycle test** trên client thật. Kiểm tra kết quả quan sát được, reference/state khi đổi factory và những tình huống lỗi có chủ đích.
-7. **Đối chiếu kết quả với ma trận**, cập nhật ô pass/fail/blocked và liên kết tới test tương ứng. Không coi ô không áp dụng là pass.
+1. **List** all concrete factories, product interfaces, and clients that create or coordinate multiple products.
+2. **Document an independent specification** for each family/type: type, token, protocol, effects, compatibility requirements, and terminal behavior.
+3. **Draw the matrix** of family × type × scenario; clearly mark verifiable cells and non-applicable cells. Assign IDs, priorities, and expected outcomes.
+4. **Create fixtures** for each factory. Each run needs fresh instances so tests do not leak state across one another.
+5. **Execute contract tests** first; if a factory returns the wrong type or family, stop and investigate at the product-creation layer.
+6. **Execute integration and lifecycle tests** against the real client. Check observable outcomes, references/state upon factory switching, and intentional failure scenarios.
+7. **Reconcile results against the matrix**, updating pass/fail/blocked cells and linking to the corresponding tests. Do not treat non-applicable cells as passing.
 
-Có thể theo dõi kết quả ở dạng ngắn gọn:
+Results can be tracked in a compact format:
 
-| Test ID | Họ | Loại | Scenario | Kết quả | Bằng chứng |
+| Test ID | Family | Type | Scenario | Result | Evidence |
 | --- | --- | --- | --- | --- | --- |
-| `AF-L-C-S0` | Light | Checkbox | S0 | PASS/FAIL | Assertion theme + checked state |
-| `AF-D-ALL-S2` | Dark | Cả ba | S2 | PASS/FAIL | Notifications bật; dialog mở |
-| `AF-L-D-S3` | Light → Dark | Cả ba | S3 | PASS/FAIL | Mọi reference mới; cùng họ Dark |
+| `AF-L-C-S0` | Light | Checkbox | S0 | PASS/FAIL | Theme + checked state assertions |
+| `AF-D-ALL-S2` | Dark | All three | S2 | PASS/FAIL | Notifications enabled; dialog opened |
+| `AF-L-D-S3` | Light → Dark | All three | S3 | PASS/FAIL | All references new; same Dark family |
 
-Các cột `PASS/FAIL` trên là **mẫu để ghi kết quả chạy**, không phải kết quả đã được thực thi trong bài học.
+The `PASS/FAIL` column above is a **template for recording execution results**, not results already executed in this lesson.
 
-## 10. Sai lầm thường gặp
+## 10. Common Mistakes
 
-- **Chỉ test concrete factory có thể khởi tạo:** Không phát hiện thành phần sai họ hoặc client giữ sản phẩm cũ.
-- **Chỉ mock interface của sản phẩm:** Test client có thể xanh dù concrete factory nối sai implementation. Cần ít nhất một lớp test dùng factory và sản phẩm thật.
-- **Dùng cùng một nguồn cho expected và actual:** Dẫn tới test tự xác nhận chính điều mà mã lỗi khai báo.
-- **Dựa vào tên class hoặc snapshot để kiểm tra mọi hành vi:** Tên class, CSS snapshot hay ảnh giao diện không thay thế xác nhận luồng nghiệp vụ và tương thích.
-- **Đếm số hàm test thay cho độ phủ:** Một test tham số hóa có thể chạy nhiều tổ hợp; một test tích hợp có thể xác minh nhiều ô ma trận.
-- **Gán mọi tình huống cho mọi sản phẩm:** Chuyển họ là hành vi của client tổng thể, nên kiểm tra tại đúng cấp độ.
+- **Testing only that concrete factories can be instantiated:** Fails to catch wrong-family components or clients retaining stale products.
+- **Mocking only product interfaces:** Client tests can pass even when a concrete factory wires the wrong implementation. At least one test layer using real factories and products is needed.
+- **Using the same source for expected and actual:** Leads to self-fulfilling tests that confirm whatever the buggy code declares.
+- **Relying on class names or snapshots to verify all behavior:** Class names, CSS snapshots, or UI screenshots do not replace verifying business flows and compatibility.
+- **Counting test functions instead of coverage:** One parameterized test can execute many combinations; one integration test can verify multiple matrix cells.
+- **Assigning every scenario to every product:** Family switching is an overall client behavior and should be tested at the appropriate level.
 
-## 11. Bài tập tự luyện
+## 11. Practice Exercise
 
-Một ứng dụng xuất báo cáo có hai factory: `PdfReportFactory` và `HtmlReportFactory`. Mỗi họ tạo `Header`, `Table` và `Footer`. Client `ReportComposer` dựng báo cáo và có thao tác xuất file.
+A report-export application has two factories: `PdfReportFactory` and `HtmlReportFactory`. Each family creates `Header`, `Table`, and `Footer`. The client `ReportComposer` builds the report and provides an export operation.
 
-Hãy xây dựng ma trận cho:
+Build a matrix for:
 
-- Hai họ PDF/HTML, ba loại Header/Table/Footer.
-- S0: sản phẩm đúng định dạng; S1: bố cục báo cáo dùng cùng họ; S2: xuất báo cáo thành công; S3: đổi định dạng và dựng lại báo cáo.
-- Một factory sai cố ý, chẳng hạn `PdfReportFactory` trả về `HtmlFooter`.
+- Two families (PDF/HTML), three types (Header/Table/Footer).
+- S0: product has the right format; S1: report layout uses a single family; S2: report export succeeds; S3: switch format and rebuild the report.
+- An intentionally faulty factory, such as `PdfReportFactory` returning `HtmlFooter`.
 
-**Gợi ý đáp án:** Có 6 cặp họ × loại cần contract test; 2 luồng compose/export; và ít nhất 2 chiều đổi định dạng nếu ứng dụng cho phép đổi hai chiều. Assertion không chỉ kiểm tra có chuỗi đầu ra: phải kiểm tra cấu trúc PDF/HTML đúng định dạng, thành phần không trộn và kết quả xuất có thể được mở bởi bộ đọc phù hợp. Với test PDF, có thể dùng parser để xác nhận cấu trúc; với HTML, kiểm tra DOM. Các phép thử nặng về định dạng nên tách khỏi kiểm thử nhỏ của factory.
+**Answer hint:** There are 6 family × type pairs requiring contract tests; 2 compose/export flows; and at least 2 format-switch directions if the application allows bidirectional switching. Assertions must not just check for a non-empty string output: they must validate well-formed PDF/HTML structure, ensure components are not mixed, and verify the exported result can be opened by an appropriate reader. For PDF tests, a parser can validate structure; for HTML, inspect the DOM. Heavy format-validation checks should be kept separate from small factory tests.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Ma trận kiểm thử Abstract Factory nên bắt đầu từ **bất biến đồng nhất họ**, sau đó mở rộng theo **loại sản phẩm** và **tình huống cộng tác thực tế**. Kiểm thử sản phẩm riêng lẻ bảo vệ hợp đồng của factory; kiểm thử tích hợp bảo vệ cách client phối hợp các sản phẩm; kiểm thử đổi họ bảo vệ toàn bộ vòng đời. Một bộ test tốt chứng minh rằng các sản phẩm của **cùng một họ** thực sự làm việc cùng nhau trong các luồng sử dụng quan trọng.
+An Abstract Factory test matrix should start from the **family uniformity invariant**, then expand along **product types** and **real collaboration scenarios**. Individual product tests protect the factory's contract; integration tests protect how the client coordinates products; family-switch tests protect the entire lifecycle. A good test suite proves that products of the **same family** truly work together across critical usage flows.

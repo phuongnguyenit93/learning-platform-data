@@ -1,79 +1,79 @@
-# Cây, cây tìm kiếm và ý nghĩa của việc giữ cây cân bằng
+# Trees, Search Trees, and the Importance of Keeping Trees Balanced
 
-> **Chương:** Cấu trúc dữ liệu  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối các khái niệm với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và những bài toán thực tế.
+> **Chapter:** Data Structures  
+> **Module:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting concepts to how programs operate on operating systems, networks, databases, and real-world problems.
 
-Một danh sách cho phép đọc phần tử bằng chỉ số, còn một bảng băm hỗ trợ tra cứu theo khóa. Nhưng nếu muốn **vừa tìm, vừa chèn/xóa, vừa truy vấn các khóa theo thứ tự**, một **cây tìm kiếm** là lựa chọn rất đáng tìm hiểu. Điều quan trọng là: chỉ dùng cây chưa bảo đảm tìm kiếm nhanh. Một cây có thể gần như một **đường thẳng**, khiến mỗi lần tìm tốn gần bằng duyệt toàn bộ danh sách.
+A list lets you read elements by index, while a hash table supports lookup by key. Yet if you want to **search, insert/delete, and query keys in sorted order**, a **search tree** is well worth studying. Crucially, merely using a tree does not guarantee fast search. A tree can degenerate into nearly a **straight line**, making every search cost almost as much as scanning an entire list.
 
-Vì vậy, bài học không dừng ở cách biểu diễn nút cha–con. Ta sẽ phân biệt **cây**, **cây nhị phân**, **cây tìm kiếm nhị phân** (*binary search tree*, BST) và **cây tìm kiếm tự cân bằng**; sau đó thấy được vì sao **độ cao cây** là đại lượng quyết định thời gian tìm, chèn, xóa, cùng vai trò của **phép quay** trong việc giữ độ cao không tăng quá lớn.
+Accordingly, this lesson goes beyond parent–child node representation. We will distinguish **trees**, **binary trees**, **binary search trees** (*BST*), and **self-balancing search trees**; then see why **tree height** governs search, insert, and delete times, along with the role of **rotations** in keeping height bounded.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả nút, cạnh, gốc, lá, nút cha–con, anh em, tổ tiên, hậu duệ, độ sâu và độ cao.
-2. Phân biệt cây tổng quát, cây nhị phân, cây tìm kiếm nhị phân và những khái niệm cân bằng thường gặp.
-3. Phát biểu **bất biến thứ tự trên toàn bộ cây con**, không chỉ so sánh với hai nút con trực tiếp.
-4. Truy vết và giải thích thuật toán tìm, chèn, xóa trong BST, kể cả ba trường hợp xóa.
-5. Phân tích độ phức tạp theo **độ cao \(h\)**; chứng minh vì sao cây lệch có thể làm thao tác tốn \(\Theta(n)\).
-6. Giải thích cách **quay trái/quay phải** giữ nguyên thứ tự khóa, và ý tưởng cơ bản của AVL, Red–Black.
-7. So sánh BST với mảng đã sắp xếp, bảng băm, heap và B-tree theo từng yêu cầu thực tế.
-8. Liên hệ với chỉ mục cơ sở dữ liệu, truy vấn khoảng, cấu trúc dữ liệu trong bộ nhớ và hạn chế khi chạy đồng thời.
+1. Describe nodes, edges, root, leaves, parent–child, siblings, ancestors, descendants, depth, and height.
+2. Distinguish general trees, binary trees, binary search trees, and common notions of balance.
+3. State the **ordering invariant over entire subtrees**, not merely comparing against the two direct children.
+4. Trace and explain search, insertion, and deletion algorithms in a BST, including all three deletion cases.
+5. Analyze complexity in terms of **height \(h\)**; demonstrate why skewed trees can push operations to \(\Theta(n)\).
+6. Explain how **left/right rotations** preserve key order, and the core ideas behind AVL and Red–Black trees.
+7. Compare BSTs against sorted arrays, hash tables, heaps, and B-trees for practical requirements.
+8. Connect search trees to database indices, range queries, in-memory structures, and concurrency limits.
 
-## 1. Cây là mô hình dữ liệu phân cấp
+## 1. Trees Model Hierarchical Data
 
-**Cây** (*tree*) là cấu trúc gồm các **nút** (*node*) nối với nhau bằng **cạnh** (*edge*) và không có chu trình. Với cây có **gốc** (*rooted tree*), mỗi nút khác gốc có đúng **một cha**, và từ gốc có đúng một đường đi đến mỗi nút.
+A **tree** is a structure consisting of **nodes** connected by **edges** with no cycles. In a **rooted tree**, every node except the root has exactly **one parent**, and there is a unique path from the root to each node.
 
-Ví dụ cây thư mục:
+Directory tree example:
 
 ~~~text
-project/                       ← gốc
-├── src/                       ← nút trong
-│   ├── main.py                ← lá
-│   └── utils.py               ← lá
-├── tests/                     ← nút trong
-│   └── test_main.py           ← lá
-└── README.md                  ← lá
+project/                       ← root
+├── src/                       ← internal node
+│   ├── main.py                ← leaf
+│   └── utils.py               ← leaf
+├── tests/                     ← internal node
+│   └── test_main.py           ← leaf
+└── README.md                  ← leaf
 ~~~
 
-Trong ví dụ, `src/` và `tests/` là **con** của `project/`; `main.py` có **cha** là `src/`; `README.md` không có con nên là **lá**. Phân cấp thư mục minh họa quan hệ cha–con, dù một hệ thống tệp thực tế còn có symbolic link và những cơ chế khác không nhất thiết tạo một cây thuần túy.
+In this example, `src/` and `tests/` are **children** of `project/`; `main.py` has **parent** `src/`; `README.md` has no children and is a **leaf**. Directory hierarchies illustrate parent–child relationships, though real filesystems also have symbolic links and features that do not always form a strict tree.
 
-### 1.1. Thuật ngữ
+### 1.1. Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Nút** (*node*) | Một đơn vị dữ liệu trong cây |
-| **Cạnh** (*edge*) | Liên kết giữa hai nút cha–con |
-| **Gốc** (*root*) | Nút không có cha trong cây có gốc |
-| **Cha/con** (*parent/child*) | Quan hệ trực tiếp giữa hai nút |
-| **Anh em** (*siblings*) | Các nút có cùng cha |
-| **Lá** (*leaf*) | Nút không có con |
-| **Nút trong** (*internal node*) | Nút có ít nhất một con |
-| **Tổ tiên/hậu duệ** | Quan hệ trên đường đi hướng gốc–lá |
-| **Cây con** (*subtree*) | Một nút cùng mọi hậu duệ của nó |
-| **Rừng** (*forest*) | Tập hợp các cây rời nhau |
+| **Node** | A data unit in the tree |
+| **Edge** | Link between a parent node and child node |
+| **Root** | The node with no parent in a rooted tree |
+| **Parent / child** | Direct relationship between two adjacent nodes |
+| **Siblings** | Nodes sharing the same parent |
+| **Leaf** | A node with no children |
+| **Internal node** | A node with at least one child |
+| **Ancestor / descendant** | Relationship along a root-to-leaf path |
+| **Subtree** | A node together with all of its descendants |
+| **Forest** | A collection of disjoint trees |
 
-Một cây không rỗng có \(n\) nút thì có đúng **\(n-1\) cạnh**. Lý do: trừ nút gốc, mỗi nút có đúng một cạnh nối với cha; không đếm trùng những cạnh này.
+A non-empty tree with \(n\) nodes has exactly **\(n-1\) edges**. Reason: excluding the root, every node has exactly one edge connecting it to its parent; none of these edges are double-counted.
 
-### 1.2. Độ sâu và độ cao: phải nêu quy ước
+### 1.2. Depth and Height: Always State the Convention
 
-Trong bài này, ta **đếm theo số cạnh**:
+In this lesson, we **count by number of edges**:
 
-- **Độ sâu** (*depth*) của nút \(u\): số cạnh từ gốc tới \(u\). Gốc có độ sâu **0**.
-- **Độ cao** (*height*) của nút \(u\): số cạnh trên đường dài nhất từ \(u\) xuống một lá. Lá có độ cao **0**.
-- **Độ cao của cây**: độ cao nút gốc; quy ước cây rỗng có độ cao **−1**.
+- **Depth** of node \(u\): number of edges from the root to \(u\). The root has depth **0**.
+- **Height** of node \(u\): number of edges on the longest path from \(u\) down to a leaf. A leaf has height **0**.
+- **Height of a tree**: height of its root; by convention, an empty tree has height **−1**.
 
 ~~~text
-             8             ← độ sâu 0, độ cao 2
+             8             ← depth 0, height 2
             / \
-           4  12           ← độ sâu 1
+           4  12           ← depth 1
           / \   \
-         2   6  14         ← độ sâu 2, các nút lá
+         2   6  14         ← depth 2, leaf nodes
 ~~~
 
-Theo quy ước này, cây trên có **6 nút**, **5 cạnh**, **độ cao 2**. Nếu tài liệu khác định nghĩa độ cao là **số nút** trên đường dài nhất thì cây này có “độ cao 3”. Hai quy ước khác nhau một đơn vị; khi chứng minh hoặc viết code cần dùng nhất quán.
+Under this convention, the tree above has **6 nodes**, **5 edges**, and **height 2**. If another source defines height as the **number of nodes** on the longest path, this tree has "height 3." Both conventions differ by one; be consistent in proofs and code.
 
-### 1.3. Nút chứa dữ liệu gì?
+### 1.3. What Data Does a Node Hold?
 
-Một nút có thể chứa **khóa**, **giá trị đi kèm**, thông tin cha/con và metadata:
+A node can store a **key**, **associated value**, child/parent links, and metadata:
 
 ~~~text
 Node:
@@ -83,14 +83,14 @@ Node:
     metadata
 ~~~
 
-Khóa được dùng để so sánh; giá trị có thể là số lượng hàng, hồ sơ, tham chiếu bản ghi hay tài nguyên khác. Metadata có thể lưu **độ cao**, **màu nút**, **kích thước cây con** hoặc chỉ dẫn phục vụ thuật toán. Cấu trúc dữ liệu là sự kết hợp giữa **thông tin lưu trong nút** và **bất biến về cách các nút liên hệ**.
+Keys are used for comparisons; values can be row counts, profiles, record references, or other resources. Metadata may track **height**, **node color**, **subtree size**, or algorithmic hints. A data structure combines **information stored in nodes** with **invariants governing how nodes relate**.
 
-## 2. Cây tổng quát và cây nhị phân
+## 2. General Trees vs. Binary Trees
 
-**Cây tổng quát** cho phép một nút có số con tùy ý. **Cây nhị phân** (*binary tree*) giới hạn mỗi nút có tối đa **hai con**, được phân biệt rõ **con trái** và **con phải**.
+A **general tree** allows a node to have arbitrarily many children. A **binary tree** limits each node to at most **two children**, explicitly distinguished as **left child** and **right child**.
 
 ~~~text
-Cây tổng quát:                   Cây nhị phân:
+General tree:                    Binary tree:
 
       A                                8
    /  |  \                           /   \
@@ -99,39 +99,39 @@ Cây tổng quát:                   Cây nhị phân:
 E   F   G   H                     2   6      14
 ~~~
 
-Điều kiện “mỗi nút có nhiều nhất hai con” **chưa nói gì về thứ tự các khóa**. Một cây nhị phân có thể chứa khóa bất kỳ mà vẫn đúng định nghĩa cây nhị phân. Chỉ khi thêm **quy tắc tìm kiếm** ta mới có BST.
+The constraint "each node has at most two children" **says nothing about key order**. A binary tree can hold arbitrary keys and still satisfy the binary tree definition. Only by adding a **search ordering rule** do we get a BST.
 
-### 2.1. Một số kiểu hình dạng cây nhị phân
+### 2.1. Common Shapes of Binary Trees
 
-| Khái niệm | Đặc điểm | Không nên nhầm với |
+| Concept | Characteristic | Do not confuse with |
 |---|---|---|
-| **Full/strict binary tree** | Mỗi nút có **0 hoặc 2 con** | Không bắt buộc các lá cùng độ sâu |
-| **Perfect binary tree** | Mọi nút trong có 2 con; mọi lá cùng độ sâu | Mạnh hơn điều kiện full |
-| **Complete binary tree** | Mọi tầng trừ có thể tầng cuối đều đầy; tầng cuối lấp từ trái sang phải | Cách bố trí điển hình của binary heap |
-| **Cây lệch** (*skewed*) | Các nút tạo gần như một chuỗi chỉ có một nhánh tiếp tục | Có độ cao gần \(n-1\) |
-| **Cây cân bằng** (*balanced tree*) | Độ cao được kiểm soát theo một quy tắc cân bằng | Không có một định nghĩa duy nhất cho mọi loại cây |
+| **Full / strict binary tree** | Every node has **0 or 2 children** | Leaves do not have to share the same depth |
+| **Perfect binary tree** | Every internal node has 2 children; all leaves share the same depth | Stronger than full |
+| **Complete binary tree** | Every level except possibly the last is full; last level filled left to right | Typical layout of a binary heap |
+| **Skewed tree** | Nodes form nearly a chain continuing along one branch | Height near \(n-1\) |
+| **Balanced tree** | Height is controlled by a balance invariant | No single definition shared by all tree types |
 
-**Lưu ý:** một **binary heap** thường là cây nhị phân **complete** và tuân thủ quy tắc cha–con theo giá trị lớn nhất/nhỏ nhất. Nhưng heap **không phải BST**: con trái và con phải của heap không bắt buộc phân chia thành toàn bộ khóa nhỏ hơn và lớn hơn cha.
+**Note:** a **binary heap** is usually a **complete** binary tree obeying a min/max parent–child value rule. Yet a heap **is not a BST**: a heap's left and right children do not partition keys into all-smaller and all-larger relative to the parent.
 
-### 2.2. Một cây đầy đủ hoàn hảo có bao nhiêu nút?
+### 2.2. How Many Nodes Does a Perfect Binary Tree Have?
 
-Nếu cây nhị phân **perfect** có độ cao \(h\ge0\), mỗi tầng \(d\) chứa \(2^d\) nút:
+If a **perfect** binary tree has height \(h\ge0\), each level \(d\) holds \(2^d\) nodes:
 
 \[
 n=1+2+4+\cdots+2^h=2^{h+1}-1.
 \]
 
-Suy ra:
+Hence:
 
 \[
 h=\log_2(n+1)-1.
 \]
 
-Đây là trường hợp **hình dạng lý tưởng**. Cây nhị phân tùy ý không có nghĩa luôn có số nút như vậy ở mọi tầng.
+This is an **idealized shape**. Arbitrary binary trees do not necessarily have that node count at every level.
 
-## 3. BST là cây nhị phân có bất biến thứ tự
+## 3. BST: A Binary Tree with an Ordering Invariant
 
-**Cây tìm kiếm nhị phân** (*binary search tree*, BST) sử dụng một thứ tự so sánh trên khóa. Trong bài này ta chọn **các khóa nguyên phân biệt**, với bất biến:
+A **binary search tree** (BST) relies on a comparison ordering on keys. Here we use **distinct integer keys**, with the invariant:
 
 \[
 \boxed{
@@ -142,7 +142,7 @@ h=\log_2(n+1)-1.
 }
 \]
 
-và **hai cây con** cũng phải là BST theo chính quy tắc ấy. `Left(u)` và `Right(u)` ở đây là **toàn bộ các nút thuộc cây con trái/phải** của u, không chỉ con trực tiếp.
+and **both subtrees** must also be BSTs under the same rule. Here `Left(u)` and `Right(u)` mean **all nodes in the left/right subtree** of u, not just direct children.
 
 ~~~text
                8
@@ -152,48 +152,48 @@ và **hai cây con** cũng phải là BST theo chính quy tắc ấy. `Left(u)` 
           2   6  10 14
 ~~~
 
-Đây là BST hợp lệ. Tại nút 8, mọi khóa bên trái thuộc \(\{2,4,6\}\) đều nhỏ hơn 8; mọi khóa bên phải thuộc \(\{10,12,14\}\) đều lớn hơn 8. Tương tự ở nút 4, 12 và các nút còn lại.
+This is a valid BST. At node 8, all keys on the left in \(\{2,4,6\}\) are smaller than 8; all keys on the right in \(\{10,12,14\}\) are larger than 8. The same holds at 4, 12, and all other nodes.
 
-### 3.1. Bất biến cần đúng **trên toàn bộ cây con**
+### 3.1. The Invariant Must Hold **Over the Entire Subtree**
 
 ~~~text
                8
               / \
              4  12
               \
-              10     ← SAI: 10 nằm trong cây con trái của 8
+              10     ← INVALID: 10 sits inside 8's left subtree
 ~~~
 
-Nút 10 lớn hơn cha trực tiếp 4, nhưng nó vẫn thuộc **cây con trái của 8**, nên vi phạm điều kiện phải nhỏ hơn 8. Chỉ kiểm tra `node.left.key < node.key < node.right.key` ở từng nút là **không đủ** để xác nhận một BST hợp lệ.
+Node 10 is greater than its direct parent 4, yet it still lies inside **8's left subtree**, violating the requirement to be less than 8. Checking only `node.left.key < node.key < node.right.key` at each node is **insufficient** to validate a BST.
 
-Ta có thể nhìn bất biến bằng **khoảng khóa**:
+We can view the invariant through **key intervals**:
 
-- Gốc 8 có miền \((-\infty,+\infty)\).
-- Cây con trái của 8 có miền \((-\infty,8)\); cây con phải \((8,+\infty)\).
-- Trong cây con trái, con phải của 4 phải nằm trong **\((4,8)\)**, nên 10 không hợp lệ.
+- Root 8 has domain \((-\infty,+\infty)\).
+- 8's left subtree has domain \((-\infty,8)\); right subtree has \((8,+\infty)\).
+- Inside the left subtree, 4's right child must fall within **\((4,8)\)**, so 10 is invalid.
 
-Lập luận này sẽ giúp thiết kế hàm kiểm tra BST chính xác hơn.
+This reasoning directly yields a more accurate BST validation function.
 
-### 3.2. Khóa trùng xử lý thế nào?
+### 3.2. How Are Duplicate Keys Handled?
 
-Có nhiều chính sách hợp lệ:
+Several valid policies exist:
 
-1. **Không cho khóa trùng:** nếu chèn khóa đã có, bỏ qua hoặc cập nhật giá trị.
-2. **Lưu một bộ đếm/danh sách giá trị** tại nút có khóa tương ứng.
-3. **Cho khóa trùng vào một phía cố định** theo một quy tắc rõ ràng, đồng thời bảo đảm các thao tác và phép quay không phá quy tắc đó.
-4. **Dùng khóa ghép duy nhất**, ví dụ `(price, product_id)`.
+1. **Disallow duplicates:** if inserting an existing key, ignore it or update its value.
+2. **Store a count or list of values** at the node for that key.
+3. **Send duplicates consistently to one side** per an explicit rule, ensuring operations and rotations never break that rule.
+4. **Use unique composite keys**, such as `(price, product_id)`.
 
-Trong các ví dụ BST và AVL dưới đây, ta chọn **khóa nguyên phân biệt, chèn trùng thì bỏ qua**. Điều này giúp dùng bất đẳng thức nghiêm ngặt `<` và `>` ở mọi nút. Nếu cần lưu nhiều bản ghi cùng một giá, nên dùng **khóa ghép** hoặc **tập giá trị tại một khóa**, không lặng lẽ thay đổi định nghĩa BST.
+In the BST and AVL examples below, we choose **distinct integer keys, ignoring duplicate inserts**. This allows strict inequalities `<` and `>` at every node. If multiple records can share a price, use **composite keys** or **value collections per key**, rather than silently altering the BST definition.
 
-### 3.3. Quy tắc thứ tự phải nhất quán
+### 3.3. Ordering Rules Must Be Consistent
 
-BST yêu cầu phép so sánh cho một thứ tự phù hợp trên các khóa được chấp nhận. Ví dụ với số thực chứa giá trị **NaN**, so sánh `<`, `>` và `==` không hoạt động như thứ tự toàn phần thông thường. Nếu đưa NaN vào một BST dùng ba phép so sánh ấy mà không có chính sách riêng, nhánh tìm/chèn có thể sai.
+A BST requires comparisons defining a proper order over accepted keys. For example, with floating-point **NaN**, `<`, `>`, and `==` do not behave as a standard total order. Putting NaN into a BST relying on those three comparisons without a dedicated policy can misroute searches/insertions.
 
-Khóa cũng cần **ổn định** khi nằm trong cây. Nếu sửa trực tiếp khóa 4 thành 40 mà không tháo/chèn lại nút, bất biến thứ tự có thể bị phá.
+Keys must also remain **immutable** while inside the tree. Modifying key 4 directly to 40 without removing and reinserting the node can break the ordering invariant.
 
-## 4. Duyệt cây: preorder, inorder, postorder và theo tầng
+## 4. Tree Traversals: Preorder, Inorder, Postorder, and Level-Order
 
-Đối với cây:
+For the tree:
 
 ~~~text
            8
@@ -203,35 +203,35 @@ Khóa cũng cần **ổn định** khi nằm trong cây. Nếu sửa trực ti�
       2   6 10 14
 ~~~
 
-Ta có các thứ tự duyệt phổ biến:
+Common traversal orders:
 
-| Cách duyệt | Quy tắc | Kết quả |
+| Traversal | Rule | Output |
 |---|---|---|
-| **Preorder** | Nút → trái → phải | 8, 4, 2, 6, 12, 10, 14 |
-| **Inorder** | Trái → nút → phải | 2, 4, 6, 8, 10, 12, 14 |
-| **Postorder** | Trái → phải → nút | 2, 6, 4, 10, 14, 12, 8 |
-| **Level-order** (BFS) | Theo tầng, từ trái sang phải | 8, 4, 12, 2, 6, 10, 14 |
+| **Preorder** | Node → left → right | 8, 4, 2, 6, 12, 10, 14 |
+| **Inorder** | Left → node → right | 2, 4, 6, 8, 10, 12, 14 |
+| **Postorder** | Left → right → node | 2, 6, 4, 10, 14, 12, 8 |
+| **Level-order** (BFS) | Level by level, left to right | 8, 4, 12, 2, 6, 10, 14 |
 
-**Tính chất đặc biệt của BST:** duyệt **inorder** trả các khóa theo thứ tự **tăng dần** nếu các khóa phân biệt và bất biến nghiêm ngặt được giữ. Với cây nhị phân bất kỳ, inorder **không nhất thiết** tạo dãy tăng.
+**Special property of BSTs:** **inorder** traversal yields keys in **ascending order** when keys are distinct and the strict invariant holds. For an arbitrary binary tree, inorder **does not necessarily** produce a sorted sequence.
 
-### 4.1. Khi nào dùng cách duyệt nào?
+### 4.1. When to Use Which Traversal?
 
-- **Inorder:** lấy các khóa đã sắp xếp, quét các phần tử theo khoảng.
-- **Preorder:** ghi lại cấu trúc khi dùng biểu diễn thích hợp, xử lý nút cha trước các nút con.
-- **Postorder:** giải phóng/đánh giá cây từ con lên cha, tính độ cao cây con, phân tích biểu thức.
-- **Level-order:** xử lý theo khoảng cách tới gốc, dùng hàng đợi để đi từng tầng.
+- **Inorder:** retrieve keys in sorted order, scan elements over a range.
+- **Preorder:** serialize tree structure under a suitable encoding, process parents before children.
+- **Postorder:** free/evaluate trees bottom-up, compute subtree heights, evaluate expression trees.
+- **Level-order:** process by distance from root, using a queue to walk level by level.
 
-Không có một thứ tự duyệt tốt nhất cho mọi bài toán. Cần chọn theo yêu cầu kết quả.
+No single traversal is universally best. Pick based on the desired output.
 
-### 4.2. Độ phức tạp của duyệt cây
+### 4.2. Complexity of Tree Traversal
 
-Nếu duyệt mọi nút một lần và công việc tại mỗi nút là \(O(1)\), thời gian là **\(\Theta(n)\)**, bất kể cây cân bằng hay lệch. Độ cao ảnh hưởng **bộ nhớ ngăn xếp** khi duyệt đệ quy: có thể là \(O(h+1)\). Duyệt theo tầng dùng hàng đợi, có thể giữ tới **độ rộng lớn nhất của một tầng** là \(O(w)\), với \(w\le n\).
+If every node is visited once with \(O(1)\) work per node, time is **\(\Theta(n)\)**, whether the tree is balanced or skewed. Height affects **call-stack memory** during recursive traversal: it can be \(O(h+1)\). Level-order traversal uses a queue holding up to the **maximum width of any level**, \(O(w)\) with \(w\le n\).
 
-Việc làm cây cân bằng **không biến thao tác phải thăm đủ n nút thành \(O(\log n)\)**. Nó chỉ giảm số nút cần đi qua đối với những thao tác **không phải duyệt toàn bộ**.
+Balancing a tree **does not turn an operation that must visit all n nodes into \(O(\log n)\)**. It only reduces the path length for operations that **do not visit the entire tree**.
 
-## 5. Tìm kiếm trong BST: chọn một nhánh ở mỗi bước
+## 5. Searching in a BST: Choosing One Branch at Each Step
 
-Muốn tìm khóa 10 trong cây:
+To find key 10 in:
 
 ~~~text
            8
@@ -241,15 +241,15 @@ Muốn tìm khóa 10 trong cây:
           10    14
 ~~~
 
-Ta so sánh:
+We compare:
 
-1. \(10>8\): bỏ qua **toàn bộ cây con trái** của 8, đi phải.
-2. \(10<12\): bỏ qua **toàn bộ cây con phải** của 12, đi trái.
-3. \(10=10\): tìm thấy.
+1. \(10>8\): discard **the entire left subtree** of 8, go right.
+2. \(10<12\): discard **the entire right subtree** of 12, go left.
+3. \(10=10\): found.
 
-Chỉ phải ghé ba nút 8, 12, 10. Nếu không tìm thấy, cuối cùng ta gặp một liên kết con rỗng và kết luận khóa không có trong cây, **với giả định BST vẫn đúng**.
+Only three nodes (8, 12, 10) are visited. If absent, we eventually hit an empty child link and conclude the key is not in the tree, **assuming the BST invariant holds**.
 
-### 5.1. Một cài đặt BST tối giản bằng Python 3
+### 5.1. Minimal BST Implementation in Python 3
 
 ~~~python
 from __future__ import annotations
@@ -275,36 +275,36 @@ def search(root: Node | None, key: int) -> Node | None:
     return None
 ~~~
 
-**Tiền điều kiện:** cây không có chu trình, tuân thủ bất biến BST với các khóa `int` phân biệt, khóa không bị sửa bên ngoài trong lúc tìm và `key` có kiểu so sánh phù hợp. Đoạn mã chỉ minh họa thuật toán, chưa kiểm tra đầu vào hay thao tác đồng thời.
+**Preconditions:** acyclic tree obeying the BST invariant with distinct `int` keys, keys not mutated externally during search, and `key` of a comparable type. This snippet illustrates the algorithm only, without input validation or concurrency control.
 
-### 5.2. Tại sao tìm kiếm đúng?
+### 5.2. Why Is Search Correct?
 
-Giả sử nút hiện tại có khóa \(r\).
+Suppose the current node has key \(r\).
 
-- Nếu \(key=r\), nút chính là kết quả.
-- Nếu \(key<r\), mọi khóa bên phải đều lớn hơn r, nên không thể bằng key; chỉ cần xét cây con trái.
-- Nếu \(key>r\), mọi khóa bên trái đều nhỏ hơn r; chỉ cần xét cây con phải.
+- If \(key=r\), this node is the result.
+- If \(key<r\), every key on the right is greater than r, so none can equal key; only the left subtree needs checking.
+- If \(key>r\), every key on the left is smaller than r; only the right subtree needs checking.
 
-Mỗi lần chọn một nhánh, ta **loại đúng vùng không thể có đáp án**. Khi gặp `None`, không còn ứng viên. Thuật toán không bao giờ cần quay lên để duyệt nhánh đã bị loại.
+At each branch choice, we **safely eliminate a region that cannot contain the answer**. Upon reaching `None`, no candidates remain. The algorithm never needs to backtrack into discarded branches.
 
-### 5.3. Chi phí tìm kiếm phụ thuộc độ cao
+### 5.3. Search Cost Depends on Height
 
-Với cây cao \(h\), một đường từ gốc đến lá có nhiều nhất \(h+1\) nút. Tìm kiếm chỉ đi theo **một đường**:
+In a tree of height \(h\), a root-to-leaf path has at most \(h+1\) nodes. Search follows **a single path**:
 
 \[
 \boxed{T_{\text{search}}(n)=O(h+1)}
 \]
 
-trong mô hình mỗi phép so sánh và truy cập liên kết là hằng số.
+assuming constant-cost comparisons and link accesses.
 
-- Cây có độ cao \(O(\log n)\): tìm kiếm trường hợp xấu nhất \(O(\log n)\).
-- Cây lệch có độ cao \(n-1\): tìm kiếm có thể tốn **\(\Theta(n)\)**.
+- Tree with height \(O(\log n)\): worst-case search is \(O(\log n)\).
+- Skewed tree with height \(n-1\): search can take **\(\Theta(n)\)**.
 
-Đây là lý do câu “BST có tìm kiếm \(O(\log n)\)” **chỉ đúng khi có giả định bổ sung về hình dạng/độ cao**, không đúng với mọi BST.
+This is why the claim "BST search is \(O(\log n)\)" **only holds with an additional assumption on tree shape/height**, not for every BST.
 
-## 6. Chèn trong BST và sự phụ thuộc vào thứ tự đầu vào
+## 6. BST Insertion and Dependence on Input Order
 
-Để chèn khóa mới, ta đi từ gốc theo quy tắc so sánh của BST đến một vị trí con rỗng, rồi gắn nút mới ở đó. Nếu khóa đã tồn tại, theo quy ước bài này **không tạo nút trùng**.
+To insert a new key, walk from the root using BST comparisons until reaching an empty child slot, and attach the new node there. If the key already exists, by our convention **no duplicate node is created**.
 
 ~~~python
 def insert(root: Node | None, key: int) -> Node:
@@ -314,7 +314,7 @@ def insert(root: Node | None, key: int) -> Node:
     current = root
     while True:
         if key == current.key:
-            return root  # Bỏ qua khóa trùng.
+            return root  # Ignore duplicate key.
         if key < current.key:
             if current.left is None:
                 current.left = Node(key)
@@ -335,17 +335,17 @@ assert search(root, 10).key == 10
 assert search(root, 99) is None
 ~~~
 
-Các hàm ở đây dùng định nghĩa `Node` và `search` trong mục 5. Mục đích là thể hiện bất biến và bước xử lý; không phải một API sản phẩm đã hoàn thiện xác thực kiểu, khóa trùng hoặc thread-safety.
+These functions reuse `Node` and `search` from Section 5. Their purpose is showing invariants and steps; this is not a production API complete with type validation, duplicate policies, or thread safety.
 
-### 6.1. Bất biến được duy trì thế nào?
+### 6.1. How Is the Invariant Maintained?
 
-Tại mỗi nút được duyệt, phép so sánh chọn đúng cây con có thể chứa `key`. Khi gặp liên kết rỗng, mọi ràng buộc từ các tổ tiên đã giới hạn vị trí phù hợp cho khóa mới. Gắn khóa vào đó không phá thứ tự ở các cây con khác.
+At each visited node, comparison selects the only subtree permitted to hold `key`. Reaching an empty link means all ancestor constraints narrow down a valid position for the new key. Attaching there preserves order across all other subtrees.
 
-Vì chỉ đi một đường và thêm một nút ở cuối, chèn dùng **\(O(h+1)\)** thời gian, không tính các công việc bổ sung của cây tự cân bằng.
+Because it walks one path and attaches one leaf, insertion takes **\(O(h+1)\)** time, excluding extra work done by self-balancing trees.
 
-### 6.2. Cùng tập khóa, thứ tự chèn khác nhau
+### 6.2. Same Key Set, Different Insertion Orders
 
-**Chèn theo thứ tự tăng dần:** `1, 2, 3, 4, 5, 6, 7`.
+**Insert in ascending order:** `1, 2, 3, 4, 5, 6, 7`.
 
 ~~~text
 1
@@ -363,9 +363,9 @@ Vì chỉ đi một đường và thêm một nút ở cuối, chèn dùng **\(O
             7
 ~~~
 
-Cây vẫn là **BST hợp lệ**, nhưng có độ cao **6** với 7 nút, gần như danh sách liên kết. Nếu tiếp tục chèn n khóa tăng dần, độ cao đạt **\(n-1\)**.
+The tree is still a **valid BST**, yet has height **6** for 7 nodes—essentially a linked list. Inserting n keys in ascending order yields height **\(n-1\)**.
 
-**Chèn theo thứ tự:** `4, 2, 6, 1, 3, 5, 7`.
+**Insert in order:** `4, 2, 6, 1, 3, 5, 7`.
 
 ~~~text
         4
@@ -375,28 +375,28 @@ Cây vẫn là **BST hợp lệ**, nhưng có độ cao **6** với 7 nút, gầ
    1   3 5   7
 ~~~
 
-Cây cũng chứa đúng 7 khóa nhưng chỉ có độ cao **2**.
+This tree holds the exact same 7 keys yet has height **2**.
 
-**Bài học:** `insert` vào BST thông thường không tự bảo đảm cân bằng. Hình dạng cây phụ thuộc **lịch sử chèn, xóa và quy tắc xử lý khóa**.
+**Lesson:** standard BST `insert` does not maintain balance on its own. Tree shape depends on **insertion/deletion history and key-handling rules**.
 
-### 6.3. Không dựa vào may mắn của thứ tự đầu vào
+### 6.3. Do Not Rely on Input Order Luck
 
-Nếu đầu vào thường được sắp xếp sẵn, dùng BST không cân bằng có thể liên tục tạo cây lệch. Chèn theo thứ tự ngẫu nhiên đôi khi cho **độ cao kỳ vọng** thấp hơn trong mô hình đầu vào ngẫu nhiên thích hợp, nhưng đó **không phải bảo đảm worst-case**. Đối với hệ thống cần độ trễ ổn định, ta có thể cần cấu trúc **tự cân bằng**.
+If inputs often arrive pre-sorted, an unbalanced BST repeatedly produces skewed chains. Random insertion orders can yield lower **expected height** under suitable random-input models, yet that is **no worst-case guarantee**. For systems needing predictable latency, **self-balancing** structures may be required.
 
-## 7. Xóa trong BST: ba trường hợp và phần tử thế mạng
+## 7. BST Deletion: Three Cases and the Replacement Node
 
-Xóa phải vừa loại khóa cần xóa, vừa **giữ bất biến thứ tự** của cây. Có ba trường hợp:
+Deletion must remove the target key while **preserving the ordering invariant**. There are three cases:
 
-| Trường hợp | Xử lý | Lý do đúng |
+| Case | Handling | Why it is correct |
 |---|---|---|
-| **Nút lá** | Bỏ nút, thay liên kết từ cha bằng rỗng | Không có cây con cần giữ |
-| **Nút có một con** | Cho cha trỏ trực tiếp đến con duy nhất | Cây con ấy đã nằm đúng miền khóa |
-| **Nút có hai con** | Thay khóa bằng **kế tiếp inorder** (nhỏ nhất ở cây con phải), rồi xóa nút kế tiếp khỏi cây con phải | Khóa thế mạng nằm giữa toàn bộ khóa còn lại của cây con trái/phải |
+| **Leaf node** | Remove node, set parent's link to empty | No subtrees need reattaching |
+| **Node with one child** | Point parent directly to the single child | That subtree already lies in the valid key interval |
+| **Node with two children** | Replace key with its **inorder successor** (smallest in right subtree), then delete the successor from the right subtree | Replacement key lies strictly between all remaining left and right subtree keys |
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước khi xóa khóa 8:
+Before deleting key 8:
 
            8
          /   \
@@ -404,7 +404,7 @@ Trước khi xóa khóa 8:
        / \   / \
       2   6 10 14
 
-Sau khi dùng successor = 10 thế mạng:
+After replacing with successor = 10:
 
           10
          /   \
@@ -413,9 +413,9 @@ Sau khi dùng successor = 10 thế mạng:
       2   6    14
 ~~~
 
-**Kế tiếp inorder** (*inorder successor*) là khóa nhỏ nhất **lớn hơn khóa cần xóa** trong cấu trúc BST với khóa phân biệt. Khi xóa nút có hai con, nó có thể lấy từ **nút nhỏ nhất của cây con phải**. Nút nhỏ nhất trong cây con phải **không có con trái**, nên việc gỡ nó trở về trường hợp nút có không quá một con.
+The **inorder successor** is the smallest key **greater than the deleted key** in a distinct-key BST. For a node with two children, it is found as the **minimum node of the right subtree**. The minimum node in the right subtree **has no left child**, reducing its removal to a zero- or one-child case.
 
-### 7.1. Cài đặt đệ quy cho cây chỉ lưu khóa
+### 7.1. Recursive Implementation for Key-Only Trees
 
 ~~~python
 def delete(root: Node | None, key: int) -> Node | None:
@@ -427,13 +427,13 @@ def delete(root: Node | None, key: int) -> Node | None:
     elif key > root.key:
         root.right = delete(root.right, key)
     else:
-        # Đã tìm thấy nút cần xóa.
+        # Found the node to delete.
         if root.left is None:
             return root.right
         if root.right is None:
             return root.left
 
-        # Có hai con: lấy khóa nhỏ nhất của cây con phải.
+        # Two children: find smallest key in right subtree.
         successor = root.right
         while successor.left is not None:
             successor = successor.left
@@ -448,22 +448,22 @@ assert search(root, 8) is None
 assert search(root, 10) is not None
 ~~~
 
-Phải **gán lại gốc** bằng kết quả của `delete`, vì gốc có thể thay đổi khi xóa nút gốc chỉ có một con hoặc cây trở thành rỗng.
+Always **reassign the root** from the return value of `delete`, because the root can change when deleting a root with one child or when the tree becomes empty.
 
-**Giới hạn:** ví dụ chỉ lưu khóa. Nếu nút lưu `(key,value)`, khi dùng successor phải chuyển **cả bản ghi hoặc cả khóa và giá trị** theo quy ước, không được đổi mỗi khóa rồi giữ giá trị cũ. Nếu phần mềm khác giữ tham chiếu trực tiếp đến một đối tượng nút, việc đổi `root.key` cũng có thể gây vấn đề về định danh và quyền sở hữu; API cần quy định rõ.
+**Limitation:** this example stores only keys. If nodes store `(key,value)`, replacing with successor must transfer **both key and value (or the entire record)** consistently, never swapping just the key while leaving the old value. If external code holds direct references to node objects, mutating `root.key` can also break object identity/ownership expectations; APIs must clarify this contract.
 
-### 7.2. Chi phí xóa và độ sâu đệ quy
+### 7.2. Deletion Cost and Recursion Depth
 
-Tìm nút cần xóa, đi đến successor nếu cần, rồi cập nhật liên kết đều thực hiện trên **một vài đường** có chiều dài không vượt quá tỷ lệ với độ cao cây. Vì vậy xóa có thời gian **\(O(h+1)\)**.
+Locating the target node, walking to its successor if needed, and updating links all operate along **a couple of paths** bounded proportionally to tree height. Thus deletion takes **\(O(h+1)\)** time.
 
-Bản đệ quy dùng ngăn xếp lời gọi **\(O(h+1)\)**. Trên cây lệch rất sâu, Python có thể đạt giới hạn đệ quy; điều này khác với độ phức tạp toán học của thao tác. Một cài đặt lặp hoặc cây tự cân bằng có thể phù hợp hơn cho dữ liệu lớn.
+The recursive version uses **\(O(h+1)\)** call-stack space. On very deep skewed trees, Python may hit its recursion limit; this differs from the mathematical complexity of the operation. An iterative version or self-balancing tree may suit large datasets better.
 
-## 8. Độ cao quyết định chi phí truy cập của cây tìm kiếm
+## 8. Height Governs Search Tree Access Cost
 
-Với **n nút** và độ cao **h cạnh**, ta có hai tình huống đối lập:
+With **n nodes** and height **h edges**, two opposing shapes arise:
 
 ~~~text
-Cân đối về độ cao:              Lệch thành chuỗi:
+Balanced height:                Skewed into a chain:
 
          4                          1
        /   \                         \
@@ -476,67 +476,67 @@ Cân đối về độ cao:              Lệch thành chuỗi:
                                             ...
 ~~~
 
-Trong cây nhị phân, một đường tìm kiếm theo BST dài tối đa \(h+1\) nút. So sánh công việc:
+In a binary tree, a BST search path visits at most \(h+1\) nodes. Comparing work:
 
-| Thao tác | BST bất kỳ | Nếu \(h=O(\log n)\) | Nếu \(h=n-1\) |
+| Operation | Arbitrary BST | If \(h=O(\log n)\) | If \(h=n-1\) |
 |---|---|---|---|
-| Tìm khóa | \(O(h+1)\) | \(O(\log(n+1))\) | Có thể \(\Theta(n)\) |
-| Chèn một khóa | \(O(h+1)\) | \(O(\log(n+1))\) | Có thể \(\Theta(n)\) |
-| Xóa một khóa | \(O(h+1)\) | \(O(\log(n+1))\) | Có thể \(\Theta(n)\) |
-| Lấy min/max | \(O(h+1)\) | \(O(\log(n+1))\) | Có thể \(\Theta(n)\) |
-| Duyệt hết n nút | \(\Theta(n)\) | \(\Theta(n)\) | \(\Theta(n)\) |
+| Search key | \(O(h+1)\) | \(O(\log(n+1))\) | Can be \(\Theta(n)\) |
+| Insert key | \(O(h+1)\) | \(O(\log(n+1))\) | Can be \(\Theta(n)\) |
+| Delete key | \(O(h+1)\) | \(O(\log(n+1))\) | Can be \(\Theta(n)\) |
+| Get min/max | \(O(h+1)\) | \(O(\log(n+1))\) | Can be \(\Theta(n)\) |
+| Traverse all n nodes | \(\Theta(n)\) | \(\Theta(n)\) | \(\Theta(n)\) |
 
-Với \(n\ge1\), chặn \(O(\log(n+1))\) thường được viết gọn thành \(O(\log n)\) khi xét tiệm cận. Nếu muốn chặn **toàn bộ chi phí, kể cả khởi tạo và xử lý cây rỗng \(n=0\)**, có thể viết \(O(1+\log(n+1))\) để không vô tình dùng \(\log1=0\) làm cận cho công việc hằng số. Với tìm kiếm trên cây rỗng, ta trả ngay mà không so sánh nút nào.
+For \(n\ge1\), \(O(\log(n+1))\) is often written \(O(\log n)\) asymptotically. To bound **all work including setup and empty-tree handling \(n=0\)**, one can write \(O(1+\log(n+1))\) so \(\log1=0\) does not mask constant work. On an empty tree, search returns immediately without node comparisons.
 
-### 8.1. Vì sao muốn độ cao logarit?
+### 8.1. Why Do We Want Logarithmic Height?
 
-Một cây nhị phân có độ cao h chứa **không quá**
+A binary tree of height h holds **at most**:
 
 \[
 1+2+\cdots+2^h=2^{h+1}-1
 \]
 
-nút. Từ \(n\le2^{h+1}-1\) suy ra:
+nodes. From \(n\le2^{h+1}-1\) it follows that:
 
 \[
 \boxed{h\ge\lceil\log_2(n+1)\rceil-1.}
 \]
 
-Đây là **cận dưới** cho độ cao: không cây nhị phân nào chứa n nút lại có thể thấp hơn mức này. Để tìm kiếm luôn nhanh, ta muốn độ cao **gần cận dưới logarit**, thay vì cao tuyến tính.
+This is a **lower bound** on height: no binary tree holding n nodes can be shorter than this. For consistently fast searches, we want height **near this logarithmic lower bound**, rather than linear height.
 
-**Chú ý chiều bất đẳng thức:** giới hạn tối đa số nút theo h **không chứng minh mọi BST có \(h=O(\log n)\)**. Nó chỉ chứng minh cây thấp nhất cần tối thiểu khoảng logarit tầng. Muốn có cận trên cho h phải thêm **quy tắc cân bằng**.
+**Watch the direction of the inequality:** the maximum-nodes-by-h bound **does not prove every BST has \(h=O(\log n)\)**. It only proves the shortest possible tree needs roughly logarithmic levels. To get an upper bound on h, we must add **balancing rules**.
 
-### 8.2. Không phải mọi nút đều mất đúng h+1 bước
+### 8.2. Not Every Node Takes All h+1 Steps
 
-Nếu khóa nằm ở gốc, tìm chỉ cần một phép so sánh ngay cả trên cây cao. Công thức \(O(h+1)\) là **chặn trên**, và trường hợp xấu có thể phải đi tới đáy. Khi nói “tra cứu \(O(\log n)\) bảo đảm” cần dựa trên **cận trên độ cao** của cấu trúc, không khẳng định mọi lần tìm đều dùng đúng logarit lần so sánh.
+If a key sits at the root, lookup takes one comparison even in a tall tree. The formula \(O(h+1)\) is an **upper bound**, and the worst case may reach the bottom. Saying "guaranteed \(O(\log n)\) lookup" relies on a **height upper bound** of the structure, not claiming every search uses logarithmically many comparisons.
 
-## 9. “Cân bằng” nghĩa là bảo đảm gì?
+## 9. What Does "Balanced" Guarantee?
 
-Trong ngôn ngữ thường ngày, “cây cân bằng” có thể hiểu là hai bên nhìn tương đối đều. Trong thuật toán cần **định nghĩa có thể kiểm tra**.
+In everyday speech, a "balanced tree" sounds like two sides looking roughly equal. Algorithms need a **checkable definition**.
 
-Một khái niệm thường dùng:
+A common framing:
 
-> Một họ cây tìm kiếm có bảo đảm **chiều cao \(h=O(\log n)\)** cho mọi trạng thái hợp lệ có thể cung cấp các thao tác đi theo đường gốc–lá với cận xấu nhất \(O(\log n)\).
+> A search tree family guaranteeing **height \(h=O(\log n)\)** across all valid states can provide root-to-leaf path operations in \(O(\log n)\) worst-case time.
 
-Nhưng có nhiều cách duy trì tính chất ấy, và **không nhất thiết cây nào cũng phải có đúng bằng nhau số nút ở trái và phải**.
+Yet there are multiple ways to enforce that property, and **trees need not have equal node counts on the left and right**.
 
-### 9.1. Hai loại cân bằng phổ biến
+### 9.1. Two Common Balance Models
 
-- **AVL tree:** tại **mỗi nút**, độ cao cây con trái và phải chỉ chênh nhau tối đa **1**. Cân bằng khá chặt.
-- **Red–Black tree:** dùng **màu đỏ/đen** và những ràng buộc dọc đường gốc–lá; độ cao được chặn bởi một hằng số nhân logarit số nút, nhưng không yêu cầu hai độ cao con chênh nhau tối đa 1 tại mọi nút.
+- **AVL tree:** at **every node**, left and right subtree heights differ by at most **1**. Quite strictly balanced.
+- **Red–Black tree:** uses **red/black colors** and constraints along root-to-leaf paths; height is bounded by a constant times \(\log n\), without requiring child heights to differ by at most 1 at every node.
 
-Từ đây ta sẽ tìm hiểu **phép quay** — thao tác sắp xếp lại liên kết giữa các nút mà không làm sai thứ tự BST.
+Next we study **rotations**—local link rearrangements that reshape the tree without violating BST order.
 
-## 10. Phép quay trái và quay phải: đổi hình dạng, giữ thứ tự
+## 10. Left and Right Rotations: Changing Shape, Preserving Order
 
-**Quay cây** (*tree rotation*) thay đổi một số liên kết cha–con cục bộ để tái cấu trúc cây. Khi thực hiện đúng, nó **không làm thay đổi tập khóa** và **không phá thứ tự của BST**.
+A **tree rotation** modifies a few local parent–child links to restructure a tree. Performed properly, it **neither changes the key set** nor **breaks the BST ordering invariant**.
 
-### 10.1. Quay trái tại nút x
+### 10.1. Left Rotation at Node x
 
-Giả sử `y` là con phải của `x`, các chữ `A`, `B`, `C` ký hiệu **cây con**, không phải từng nút:
+Suppose `y` is the right child of `x`, and `A`, `B`, `C` denote **subtrees**, not single nodes:
 
 ~~~text
-TRƯỚC:                           SAU quay trái tại x:
+BEFORE:                          AFTER left rotation at x:
 
        x                                   y
       / \                                 / \
@@ -545,32 +545,32 @@ TRƯỚC:                           SAU quay trái tại x:
        B   C                           A   B
 ~~~
 
-Theo bất biến BST, tất cả khóa thỏa:
+By the BST invariant, all keys satisfy:
 
 \[
 key(A)<key(x)<key(B)<key(y)<key(C),
 \]
 
-trong đó ký hiệu so sánh giữa một cây con và khóa có nghĩa là **mọi** khóa thuộc cây con ấy đều thỏa quan hệ tương ứng; cây con có thể rỗng. Sau phép quay, trật tự từ trái qua phải vẫn là:
+where comparing a subtree with a key means **every** key in that subtree satisfies the relation; any subtree may be empty. After rotating, the left-to-right order remains:
 
 ~~~text
 A, x, B, y, C
 ~~~
 
-Vì vậy **duyệt inorder trước và sau quay cho cùng dãy khóa**, dù độ cao của các nhánh có thể thay đổi.
+Thus **inorder traversal before and after rotation produces the identical sequence of keys**, even though branch heights change.
 
-Quay trái cần thực hiện các bước:
+Left rotation steps:
 
-1. Cho x giữ lại cây con B làm con phải.
-2. Cho y nhận x làm con trái.
-3. Gắn y thay x ở vị trí gốc của cây con đang quay.
+1. Have x adopt subtree B as its right child.
+2. Have y adopt x as its left child.
+3. Attach y in place of x at the rotated subtree's root position.
 
-### 10.2. Quay phải tại nút y
+### 10.2. Right Rotation at Node y
 
-Quay phải là phép đối xứng:
+Right rotation is symmetric:
 
 ~~~text
-TRƯỚC:                           SAU quay phải tại y:
+BEFORE:                          AFTER right rotation at y:
 
        y                                   x
       / \                                 / \
@@ -579,75 +579,75 @@ TRƯỚC:                           SAU quay phải tại y:
    A   B                                   B   C
 ~~~
 
-Điều kiện cần: y có **con trái x**. Sau quay phải, tất cả cây con vẫn ở miền khóa hợp lệ. Nếu cây chỉ lưu `key`, phép quay không cần đổi khóa giữa các đối tượng nút; nó **đổi liên kết**, qua đó có thể giữ được định danh nút.
+Requirement: y has a **left child x**. After right rotation, every subtree stays in its valid key interval. For key-only trees, rotation does not swap keys between node objects; it **rewires links**, thereby preserving node identities.
 
-### 10.3. Quay trái/quay phải chỉ cần số thao tác hằng số
+### 10.3. Left/Right Rotations Take Constant Operations
 
-Trong mô hình liên kết con và con trỏ, một phép quay đơn chỉ sửa một số hữu hạn liên kết nên tốn **\(O(1)\)** thời gian. Nếu mỗi nút lưu **độ cao** hoặc **số nút của cây con**, phải cập nhật metadata của các nút bị ảnh hưởng để giữ bất biến bổ sung; việc cập nhật cục bộ ấy cũng là \(O(1)\) khi đã biết metadata của các cây con.
+In a child-link/pointer model, a single rotation modifies a finite number of links and takes **\(O(1)\)** time. If nodes store **height** or **subtree size**, metadata on affected nodes must be updated to preserve auxiliary invariants; those local updates are also \(O(1)\) given child metadata.
 
-**Không nên nhầm:** phép quay **giữ bất biến thứ tự BST**, nhưng một phép quay riêng lẻ **không tự bảo đảm toàn cây cân bằng**. Thuật toán AVL hoặc Red–Black còn phải quyết định **khi nào** quay, **quay ở đâu** và có cần **cập nhật màu/độ cao** không.
+**Do not confuse:** rotation **preserves BST order**, yet a single rotation alone **does not guarantee the whole tree stays balanced**. AVL or Red–Black algorithms must still decide **when** to rotate, **where** to rotate, and whether to **update heights/colors**.
 
-### 10.4. Ví dụ quay phải để sửa cây lệch về trái
+### 10.4. Example: Right Rotation Fixing a Left-Skewed Tree
 
-Chèn lần lượt 30, 20, 10 vào một BST:
+Insert 30, 20, 10 sequentially into a BST:
 
 ~~~text
     30                20
-   /      quay phải  /  \
-  20        ───────→ 10   30
+   /     right rot.  /  \
+  20       ───────→ 10   30
  /
 10
 ~~~
 
-Ba khóa vẫn là **10, 20, 30** theo inorder. Độ cao của cây giảm từ **2** xuống **1**, giúp giảm số so sánh ở nhánh sâu nhất.
+The three keys remain **10, 20, 30** inorder. Tree height drops from **2** to **1**, reducing worst-case comparisons along the deepest branch.
 
-## 11. AVL: cân bằng bằng chênh lệch độ cao
+## 11. AVL: Balancing via Height Difference
 
-**AVL tree** là một loại BST tự cân bằng. Với mỗi nút \(u\), đặt:
+An **AVL tree** is a self-balancing BST. For each node \(u\), define:
 
 \[
 BF(u)=height(left(u))-height(right(u)),
 \]
 
-gọi là **hệ số cân bằng** (*balance factor*).
+called the **balance factor**.
 
-Trong AVL:
+In AVL:
 
 \[
-\boxed{BF(u)\in\{-1,0,1\}\quad\text{với mọi nút }u.}
+\boxed{BF(u)\in\{-1,0,1\}\quad\text{for every node }u.}
 \]
 
-Ta dùng quy ước cây con rỗng cao −1, nút lá cao 0. Ví dụ:
+We use the convention empty subtree height −1, leaf height 0. Example:
 
 ~~~text
-        20               h(trái)=1, h(phải)=1 → BF=0
+        20               h(left)=1, h(right)=1 → BF=0
        /  \
      10    30
     /        \
    5          40
 ~~~
 
-Tại gốc 20, hai cây con cao bằng nhau. Ở nút 10, cây con trái có một lá cao 0, cây con phải rỗng cao −1 nên BF=1. Ở nút 30, BF=−1. Toàn cây thỏa quy tắc AVL.
+At root 20, both subtrees have equal height. At 10, left subtree is a leaf of height 0 and right subtree is empty of height −1, so BF=1. At 30, BF=−1. The whole tree satisfies the AVL rule.
 
-### 11.1. Khi chèn làm một nút mất cân bằng
+### 11.1. When Insertion Unbalances a Node
 
-Sau khi chèn một khóa, độ cao của vài tổ tiên có thể tăng. Nếu một nút xuất hiện \(|BF|=2\), ta cần sửa bằng **một hoặc hai phép quay**:
+After inserting a key, the heights of several ancestors may increase. If a node reaches \(|BF|=2\), we restore balance with **one or two rotations**:
 
-| Trường hợp | Dấu hiệu mất cân bằng do chèn | Cách sửa cơ bản |
+| Case | Imbalance pattern from insertion | Basic fix |
 |---|---|---|
-| **LL** (*left-left*) | Cây con trái cao; khóa mới thuộc nhánh trái của con trái | Quay phải tại nút mất cân bằng |
-| **RR** (*right-right*) | Cây con phải cao; khóa mới thuộc nhánh phải của con phải | Quay trái tại nút mất cân bằng |
-| **LR** (*left-right*) | Cây con trái cao; khóa mới thuộc nhánh phải của con trái | Quay trái tại con trái, rồi quay phải |
-| **RL** (*right-left*) | Cây con phải cao; khóa mới thuộc nhánh trái của con phải | Quay phải tại con phải, rồi quay trái |
+| **LL** (*left-left*) | Left subtree taller; new key in left branch of left child | Right rotation at unbalanced node |
+| **RR** (*right-right*) | Right subtree taller; new key in right branch of right child | Left rotation at unbalanced node |
+| **LR** (*left-right*) | Left subtree taller; new key in right branch of left child | Left rotation at left child, then right rotation |
+| **RL** (*right-left*) | Right subtree taller; new key in left branch of right child | Right rotation at right child, then left rotation |
 
-Tên LL, RR, LR, RL mô tả đường đi theo **các con** từ nút mất cân bằng đến vị trí chèn, không phải thứ tự của các phép quay.
+The names LL, RR, LR, RL describe the two-step **child direction path** from the unbalanced node toward the inserted key, not the sequence of rotations.
 
-### 11.2. Trường hợp LR
+### 11.2. The LR Case
 
-Chèn 30, 10, 20:
+Insert 30, 10, 20:
 
 ~~~text
-Trước:                Quay trái tại 10:       Quay phải tại 30:
+Before:                Left rot. at 10:        Right rot. at 30:
 
     30                     30                      20
    /                      /                        /  \
@@ -656,11 +656,11 @@ Trước:                Quay trái tại 10:       Quay phải tại 30:
      20                10
 ~~~
 
-Chỉ quay phải tại 30 ngay từ đầu sẽ chưa tạo cấu trúc phù hợp; cần **quay kép**. Trường hợp RL là hình đối xứng.
+Right-rotating at 30 straightaway would not produce a balanced shape; a **double rotation** is needed. The RL case is the mirror image.
 
-### 11.3. Tại sao AVL có độ cao O(log n)?
+### 11.3. Why Does AVL Have O(log n) Height?
 
-Gọi \(N(h)\) là **số nút ít nhất** của một cây AVL có độ cao h, theo quy ước số cạnh. Để đạt độ cao h mà có ít nút nhất, một cây con có độ cao \(h-1\) và cây còn lại thấp nhất được phép là \(h-2\). Vì thế:
+Let \(N(h)\) be the **minimum number of nodes** in an AVL tree of height h (under the edge-count convention). To reach height h with as few nodes as possible, one subtree has height \(h-1\) and the other is as short as allowed, height \(h-2\). Hence:
 
 \[
 \begin{aligned}
@@ -669,32 +669,32 @@ N(h)&=1+N(h-1)+N(h-2)\quad(h\ge1).
 \end{aligned}
 \]
 
-Đây là một dạng truy hồi kiểu Fibonacci. Dãy bắt đầu:
+This is a Fibonacci-like recurrence. The sequence starts:
 
 | h | −1 | 0 | 1 | 2 | 3 | 4 |
 |---:|---:|---:|---:|---:|---:|---:|
 | \(N(h)\) | 0 | 1 | 2 | 4 | 7 | 12 |
 
-Số nút tối thiểu tăng **theo hàm mũ của h**, nên khi một AVL thực tế có n nút, độ cao h không thể lớn hơn một hằng số nhân \(\log(n+1)\). Tóm lại:
+The minimum node count grows **exponentially in h**, so any actual AVL tree of n nodes cannot have height larger than a constant multiple of \(\log(n+1)\). In short:
 
 \[
 \boxed{h_{\text{AVL}}=O(\log(n+1)).}
 \]
 
-Do vậy, tìm kiếm, chèn và xóa trên AVL có độ phức tạp thời gian **\(O(\log(n+1))\)** trong mô hình so sánh khóa chi phí hằng số. Phép quay là phần nhỏ của tổng chi phí: ta vẫn phải đi theo đường tìm kiếm và cập nhật metadata trên các nút bị ảnh hưởng.
+Thus search, insertion, and deletion on AVL trees have **\(O(\log(n+1))\)** time complexity under constant-cost key comparisons. Rotations are a small part of the work: one still walks the search path and updates metadata along affected nodes.
 
-### 11.4. Bất biến kép của AVL
+### 11.4. Dual Invariant of AVL
 
-Một cây AVL phải thỏa **đồng thời**:
+An AVL tree must **simultaneously** satisfy:
 
-1. **Bất biến BST:** mọi khóa cây con trái nhỏ hơn nút, mọi khóa cây con phải lớn hơn nút.
-2. **Bất biến độ cao:** tại mọi nút, \(|BF|\le1\), và trường `height` nếu được lưu phải bằng độ cao thật của cây con.
+1. **BST invariant:** every left-subtree key is less than the node's key; every right-subtree key is greater.
+2. **Height invariant:** at every node, \(|BF|\le1\), and any stored `height` field matches the actual subtree height.
 
-Một cây đã cân đối nhưng đặt sai khóa không phải AVL hợp lệ. Ngược lại, cây BST giữ đúng thứ tự nhưng \(|BF|=4\) ở một nút cũng không phải AVL.
+A balanced-shaped tree with misplaced keys is not a valid AVL tree. Conversely, a BST keeping key order with \(|BF|=4\) at some node is not an AVL tree either.
 
-## 12. Cài đặt minh họa chèn AVL bằng Python
+## 12. Illustrative Python Implementation of AVL Insertion
 
-Đoạn dưới là **một ví dụ độc lập** cho thao tác chèn AVL, tách khỏi lớp `Node` ở mục 5. Mỗi nút ghi độ cao để có thể tính hệ số cân bằng trong \(O(1)\).
+The code below is a **standalone example** for AVL insertion, separate from the `Node` class in Section 5. Each node stores height so balance factors are computed in \(O(1)\).
 
 ~~~python
 from __future__ import annotations
@@ -730,7 +730,7 @@ def rotate_right(y: AVLNode) -> AVLNode:
     x.right = y
     y.left = middle
 
-    refresh_height(y)  # Cập nhật nút xuống thấp trước.
+    refresh_height(y)  # Update the lower node first.
     refresh_height(x)
     return x
 
@@ -758,22 +758,22 @@ def avl_insert(root: AVLNode | None, key: int) -> AVLNode:
     elif key > root.key:
         root.right = avl_insert(root.right, key)
     else:
-        return root  # Theo hợp đồng: bỏ qua khóa trùng.
+        return root  # Per contract: ignore duplicate key.
 
     refresh_height(root)
     bf = balance_factor(root)
 
     if bf > 1:
-        # Chèn vào vùng trái; root.left chắc chắn tồn tại.
+        # Inserted on left side; root.left is guaranteed to exist.
         if root.left is not None and key > root.left.key:
             root.left = rotate_left(root.left)  # LR
-        return rotate_right(root)               # LL hoặc bước 2 của LR
+        return rotate_right(root)               # LL or step 2 of LR
 
     if bf < -1:
-        # Chèn vào vùng phải; root.right chắc chắn tồn tại.
+        # Inserted on right side; root.right is guaranteed to exist.
         if root.right is not None and key < root.right.key:
             root.right = rotate_right(root.right)  # RL
-        return rotate_left(root)                   # RR hoặc bước 2 của RL
+        return rotate_left(root)                   # RR or step 2 of RL
 
     return root
 
@@ -789,128 +789,128 @@ assert root.right is not None and root.right.key == 30
 assert root.height == 1
 ~~~
 
-Mã minh họa dùng **số nguyên phân biệt** và giả định không có luồng khác sửa cấu trúc trong lúc chèn. Nó không có lớp bao gói xác thực đầu vào, không hiện thực xóa AVL, không phải một thư viện có khả năng chịu lỗi đầy đủ. Theo quy định biên soạn bài này, các lệnh `assert` là **ví dụ kiểm tra dự kiến**, không phải báo cáo đã chạy chương trình.
+This illustrative code uses **distinct integers** and assumes no concurrent modifications during insertion. It lacks input validation wrappers, omits AVL deletion, and is not a full fault-tolerant library. In accordance with how this lesson is authored, `assert` statements are **illustrative expected checks**, not reports of executed runs.
 
-### 12.1. Đường đi khi chèn AVL
+### 12.1. Path During AVL Insertion
 
-Đầu tiên, hàm `avl_insert` chèn như BST. Khi lời gọi đệ quy quay lui, nó:
+First, `avl_insert` inserts like a BST. As recursion unwinds, it:
 
-1. Cập nhật độ cao từ hai con.
-2. Tính hệ số `bf`.
-3. Nếu `bf` nằm trong \(\{-1,0,1\}\), trả cây con hiện tại.
-4. Nếu lệch trái quá mức, quyết định **LL hay LR** rồi quay.
-5. Nếu lệch phải quá mức, quyết định **RR hay RL** rồi quay.
-6. Trả **gốc mới của cây con**, để cha gắn lại vào đúng liên kết.
+1. Refreshes height from its two children.
+2. Computes balance factor `bf`.
+3. If `bf` is in \(\{-1,0,1\}\), returns the current subtree.
+4. If overly left-heavy, decides **LL or LR** and rotates.
+5. If overly right-heavy, decides **RR or RL** and rotates.
+6. Returns the **new subtree root** so its parent reattaches the right link.
 
-Ví dụ `30,10,20` là trường hợp LR và tạo gốc 20. Việc `return root` đúng ở từng mức là thiết yếu, vì quay có thể đổi **nút gốc của cây con**, kể cả **gốc toàn cây**.
+Example `30,10,20` is LR and produces root 20. Properly doing `return root` at every level is essential because rotation can change the **subtree root**, including the **root of the entire tree**.
 
-### 12.2. Chứng minh bất biến của phép chèn AVL
+### 12.2. Proving the AVL Insertion Invariant
 
-Lập luận theo quy nạp trên đường quay lui:
+By induction along the unwinding path:
 
-- **Cơ sở:** tạo một nút mới có hai con rỗng, độ cao 0 và BF=0, nên là một AVL hợp lệ.
-- **Duy trì thứ tự:** nhánh đệ quy chọn trái/phải theo so sánh khóa; các phép quay bảo toàn trật tự inorder.
-- **Duy trì độ cao:** sau mỗi thay đổi liên kết, cập nhật `height` từ độ cao hai con; sau phép quay cập nhật nút **xuống dưới** trước.
-- **Sửa lệch:** các trường hợp LL/RR/LR/RL phát sinh do **chèn một khóa** được sửa bằng phép quay tương ứng.
-- **Kết thúc:** đệ quy đi vào một cây con nhỏ hơn ở mỗi bước, nên chạm liên kết rỗng trong số bước hữu hạn.
+- **Base:** creating a new node with empty children gives height 0 and BF=0, a valid AVL tree.
+- **Order maintenance:** recursive branching picks left/right by key comparison; rotations preserve inorder sequence.
+- **Height maintenance:** after link changes, `height` is refreshed from both children; after rotations, the **lower** node is refreshed first.
+- **Rebalancing:** LL/RR/LR/RL imbalances triggered by **inserting one key** are repaired by the matching rotations.
+- **Termination:** recursion descends into a strictly smaller subtree each step, hitting an empty link in finitely many steps.
 
-Với tiền điều kiện cây AVL hợp lệ, các bước này giữ cả bất biến BST và AVL trong hoạt động chèn. **Xóa AVL** cũng cần phục hồi cân bằng nhưng có thể yêu cầu xem xét nhiều tổ tiên trên đường quay lui; không thể chỉ sao chép tùy tiện xử lý chèn rồi xem như đã có xóa đúng.
+Given a valid AVL tree precondition, these steps preserve both BST and AVL invariants during insertion. **AVL deletion** also restores balance, yet may have to rebalance multiple ancestors along the unwinding path; one cannot blindly copy insertion handling and assume deletion is correct.
 
-## 13. Red–Black tree: cân bằng bằng màu và độ cao đen
+## 13. Red–Black Trees: Balancing with Colors and Black-Height
 
-**Red–Black tree** là một họ BST tự cân bằng khác. Mỗi nút được gán **đỏ** hoặc **đen**. Với cách phát biểu chuẩn, các liên kết con rỗng được xem như **lá NIL đen** trong mô hình để nêu các bất biến:
+A **Red–Black tree** is another family of self-balancing BSTs. Each node is colored **red** or **black**. Under the standard formulation, empty child links are modeled as **black NIL leaves** to state the invariants:
 
-1. Mỗi nút có màu **đỏ hoặc đen**.
-2. **Gốc đen** khi cây không rỗng.
-3. Mọi lá NIL được xem là **đen**.
-4. Nút đỏ không có con đỏ (không có **hai nút đỏ liền nhau** trên một đường).
-5. Mọi đường từ một nút đến các lá NIL hậu duệ của nó có **cùng số nút đen** khi đếm theo cùng quy ước.
+1. Every node is **red or black**.
+2. The **root is black** when the tree is non-empty.
+3. Every NIL leaf is **black**.
+4. No red node has a red child (no **two consecutive red nodes** on any path).
+5. All paths from any node to its descendant NIL leaves contain the **same number of black nodes** under the same counting convention.
 
-Những bất biến này hạn chế độ cao ngay cả khi hai cây con không có độ cao sát nhau như AVL.
+These invariants constrain height even though child heights need not stay as close as in AVL trees.
 
-### 13.1. Vì sao Red–Black vẫn có độ cao logarit?
+### 13.1. Why Do Red–Black Trees Still Have Logarithmic Height?
 
-Do không có hai nút đỏ liên tiếp, giữa các nút đen trên đường gốc–lá chỉ có thể chen tối đa một nút đỏ. Đồng thời, ràng buộc số nút đen trên các đường khiến một cây con có chiều cao đen lớn phải chứa đủ nhiều nút.
+Because no two consecutive red nodes appear, at most one red node can sit between black nodes along any root-to-leaf path. Meanwhile, the equal black-count rule forces any subtree with large black-height to contain sufficiently many nodes.
 
-Kết quả chuẩn với n nút dữ liệu (không tính NIL) là:
+The standard result for n data nodes (excluding NIL) is:
 
 \[
 \boxed{h\le2\log_2(n+1)}
 \]
 
-theo quy ước độ cao tính bằng **số cạnh** (có thể làm tròn về số nguyên khi dùng). Do đó tìm/chèn/xóa đều có chặn trường hợp xấu nhất **\(O(\log(n+1))\)** trong mô hình thao tác cơ bản hằng số.
+under the **edge-count** height convention (rounded to integers where used). Consequently, search/insert/delete all have **\(O(\log(n+1))\)** worst-case bounds in the constant-cost primitive model.
 
-### 13.2. Phục hồi bất biến sau cập nhật
+### 13.2. Restoring Invariants After Updates
 
-Chèn Red–Black trước hết đặt nút vào vị trí phù hợp theo BST, rồi sửa **màu và liên kết** nếu cần. Tùy màu nút cha và nút “chú” (*uncle*), thuật toán có thể:
+Red–Black insertion places the node per BST rules first, then repairs **colors and links** if needed. Depending on the colors of the parent and "uncle" nodes, the algorithm may:
 
-- **Đổi màu** một số nút.
-- **Quay trái hoặc quay phải** một vài nút.
-- Tiếp tục xử lý lên tổ tiên khi sự thay đổi màu lan lên.
+- **Recolor** certain nodes.
+- Perform **left or right rotations** on a few nodes.
+- Propagate adjustments up toward ancestors when recoloring travels upward.
 
-Xóa Red–Black có cơ chế khôi phục bất biến phức tạp hơn, đặc biệt khi xóa một nút đen. Vì vậy một cài đặt sản xuất nên dùng thư viện được kiểm thử kỹ hoặc triển khai theo một thuật toán chuẩn có đầy đủ trường hợp, không nên ghép vài phép quay tự phát rồi coi là đã cân bằng.
+Red–Black deletion involves more intricate restoration cases, especially when deleting a black node. Production systems should therefore rely on well-tested libraries or a complete textbook algorithm covering every case, rather than ad-hoc rotations.
 
-### 13.3. AVL so với Red–Black
+### 13.3. AVL vs. Red–Black
 
-| Đặc điểm | AVL | Red–Black |
+| Feature | AVL | Red–Black |
 |---|---|---|
-| Bất biến cân bằng | Chênh lệch độ cao hai con tối đa 1 tại mọi nút | Ràng buộc màu và số nút đen trên đường |
-| Mức kiểm soát hình dạng | Chặt hơn về chiều cao | Linh hoạt hơn |
-| Độ cao trường hợp xấu nhất | \(O(\log n)\) | \(O(\log n)\) |
-| Metadata | Thường lưu độ cao hoặc balance factor | Thường lưu màu |
-| Chèn/xóa | Phải cập nhật độ cao và cân bằng; xóa có thể phục hồi tại nhiều nút | Phải xử lý màu và quay theo quy tắc |
-| Lựa chọn thực tế | Có thể phù hợp khi ưu tiên độ sâu tìm kiếm thấp | Có thể phù hợp khi cân bằng giữa truy cập và cập nhật |
+| Balance invariant | Child height difference at most 1 at every node | Color rules and equal black-node path counts |
+| Shape strictness | Tighter height control | More flexible |
+| Worst-case height | \(O(\log n)\) | \(O(\log n)\) |
+| Metadata | Usually stores height or balance factor | Usually stores color |
+| Insert/delete | Updates heights and rebalances; delete may rotate at multiple ancestors | Adjusts colors and rotates per rules |
+| Practical trade-off | Often suited when low lookup depth is prioritized | Often suited when balancing lookup and update work |
 
-Không thể kết luận AVL **luôn nhanh hơn** Red–Black hoặc ngược lại trong mọi chương trình. Chi phí thực tế còn chịu ảnh hưởng cấu trúc nút, bộ nhớ đệm, đặc điểm tải đọc/ghi và chất lượng triển khai.
+One cannot declare AVL **always faster** than Red–Black or vice versa across all programs. Actual cost also depends on node layout, caches, read/write workload mix, and implementation quality.
 
-## 14. Cây cân bằng và cây complete không phải một
+## 14. Balanced Trees and Complete Trees Are Not the Same
 
-Trong lập trình, nhiều cấu trúc đều được gọi là “cây cân bằng” nhưng có những bất biến rất khác:
+In programming, several structures are called "trees" or "balanced" while maintaining very different invariants:
 
-| Cấu trúc | Bất biến chính | Tìm khóa bất kỳ | Tác vụ nổi bật |
+| Structure | Core invariant | Arbitrary key search | Notable strength |
 |---|---|---|---|
-| **BST thường** | Thứ tự trái nhỏ hơn, phải lớn hơn | \(O(h+1)\), có thể \(O(n)\) | Tập khóa có thứ tự khi cấu trúc phù hợp |
-| **AVL/Red–Black** | Bất biến BST + kiểm soát chiều cao | Worst-case \(O(\log n)\) | Tra cứu và cập nhật có thứ tự |
-| **Binary heap** | Cây complete + quan hệ cha–con theo min/max | Không có bảo đảm tra cứu khóa tùy ý \(O(\log n)\) | Xem/lấy min hoặc max ưu tiên |
-| **B-tree/B+ tree** | Nút đa nhánh + ràng buộc khóa + cân bằng mức lá | \(O(\log_B n)\) mức nút theo mô hình đơn giản | Chỉ mục trên trang lưu trữ, quét khoảng |
-| **Trie** | Khóa được phân nhánh theo ký hiệu/prefix | Phụ thuộc độ dài khóa | Tra cứu tiền tố/chữ cái/bit |
+| **Plain BST** | Left smaller, right larger | \(O(h+1)\), potentially \(O(n)\) | Ordered keys when shape stays favorable |
+| **AVL / Red–Black** | BST invariant + height control | Worst-case \(O(\log n)\) | Ordered lookup and updates |
+| **Binary heap** | Complete tree + min/max parent–child rule | No \(O(\log n)\) guarantee for arbitrary keys | Peek/extract min or max priority |
+| **B-tree / B+ tree** | Multi-way nodes + key bounds + equal leaf depth | \(O(\log_B n)\) node levels in simple model | Page-based storage indices, range scans |
+| **Trie** | Keys branch by character/prefix | Depends on key length | Prefix / character / bit lookups |
 
-**Ví dụ heap:** trong min-heap, cha không lớn hơn các con. Nhưng con phải có thể chứa khóa nhỏ hơn rất nhiều khóa trong cây con trái. Vì vậy không được áp dụng thuật toán tìm BST “nếu nhỏ hơn thì đi trái, lớn hơn thì đi phải” trên heap.
+**Heap example:** in a min-heap, parents are never larger than children. Yet a right child can hold a key much smaller than keys inside the left subtree. Never apply BST search ("if smaller go left, if larger go right") to a heap.
 
-**Ví dụ trie:** một trie có thể có nhiều nhánh ký tự tại mỗi nút, không dùng quy tắc so sánh toàn bộ khóa của BST. Độ sâu của trie thường liên hệ với **độ dài khóa**, không trực tiếp với \(\log n\).
+**Trie example:** a trie branches across many characters per node rather than comparing whole keys as in a BST. Trie depth relates to **key length**, not directly to \(\log n\).
 
-## 15. B-tree và B+ tree: giảm số lần truy cập trang dữ liệu
+## 15. B-Trees and B+ Trees: Reducing Data-Page Accesses
 
-Cây nhị phân có nhiều nút và mỗi nút chỉ chứa một khóa, nên đường tìm có thể cần nhiều lần đi qua nút. Trong bộ nhớ ngoài, một lần đọc trang đĩa hoặc trang CSDL thường đắt hơn việc so sánh thêm vài khóa đã nằm trong RAM.
+Binary trees have many nodes each holding a single key, so search paths can traverse many nodes. In external storage, reading one disk or DB page typically costs far more than comparing a few extra keys already in RAM.
 
-**B-tree** tổ chức các nút có thể chứa **nhiều khóa đã sắp xếp** và nhiều con. Một nút có k khóa thường phân chia miền khóa thành **k+1 khoảng** cho các cây con; quy tắc cụ thể còn phụ thuộc bậc của B-tree. Các nút được quản lý để mọi lá nằm **cùng độ sâu**, và cây có số nhánh lớn.
+A **B-tree** organizes nodes that hold **multiple sorted keys** and many children. A node with k keys generally partitions the key space into **k+1 intervals** for its subtrees; exact rules depend on B-tree order. Nodes are maintained so all leaves lie at the **same depth**, with high branching factor.
 
 ~~~text
-          [20 | 50]               ← một nút chứa hai khóa
+          [20 | 50]               ← one node holding two keys
         /     |      \
    <20      20..50     >50
   [4|9]    [27|38]   [60|75|90]
 ~~~
 
-Sơ đồ chỉ minh họa **phân khoảng**, không biểu diễn trọn mọi ràng buộc tối thiểu/tối đa số khóa trong một cấu hình B-tree cụ thể.
+This diagram illustrates **interval partitioning** only; it does not depict every min/max key-count constraint of a specific B-tree order.
 
-### 15.1. Vì sao số nhánh lớn hữu ích?
+### 15.1. Why Is a High Branching Factor Useful?
 
-Nếu một nút có thể phân nhánh tới cỡ \(B\) cây con, đường từ gốc đến lá có số **mức nút** tăng cỡ \(O(\log_B(n+1))\), với giả định các nút được sử dụng theo quy tắc B-tree phù hợp.
+If each node branches up to roughly \(B\) subtrees, root-to-leaf **node levels** scale roughly as \(O(\log_B(n+1))\), assuming nodes stay populated per B-tree rules.
 
-Chọn kích thước nút gần với **kích thước trang** có thể giúp một lần đọc I/O mang về nhiều khóa; vì thế số lần truy cập trang có thể thấp hơn so với cây mỗi nút chỉ lưu một khóa.
+Aligning node size with **page size** lets a single I/O read fetch many keys; thus page accesses can be far fewer than in single-key-per-node trees.
 
-Tuy nhiên:
+However:
 
-- Trong mỗi nút còn cần tìm khoảng khóa phù hợp, có thể bằng tìm tuyến tính hoặc nhị phân.
-- Khi chèn/xóa, nút có thể **tách**, **mượn** hoặc **gộp** khóa để duy trì ràng buộc.
-- Chi phí thật phụ thuộc cache, hệ lưu trữ và thiết kế chỉ mục.
+- Within each node, searching for the matching key interval still runs via linear or binary search.
+- On insert/delete, nodes may **split**, **borrow**, or **merge** keys to preserve invariants.
+- Real cost depends on caches, storage engines, and index design.
 
-### 15.2. B+ tree và truy vấn khoảng
+### 15.2. B+ Trees and Range Queries
 
-Trong biến thể **B+ tree** thường gặp, các bản ghi hoặc tham chiếu dữ liệu được tổ chức ở **các nút lá**, còn các nút trong chủ yếu chứa khóa dẫn đường; các lá thường được nối để thuận tiện **quét tuần tự theo thứ tự khóa**.
+In common **B+ tree** variants, records or record pointers reside in **leaf nodes**, while internal nodes primarily hold routing keys; leaves are typically linked together for convenient **sequential key-order scans**.
 
-Đây là lý do những cơ sở dữ liệu dùng họ B-tree/B+ tree cho **chỉ mục có thứ tự** và truy vấn:
+This is why databases use B-tree/B+ tree families for **ordered indices** and queries like:
 
 ~~~sql
 SELECT *
@@ -919,35 +919,35 @@ WHERE price_cents BETWEEN 10000 AND 20000
 ORDER BY price_cents;
 ~~~
 
-Nhưng không nên khẳng định mọi hệ quản trị dùng một dạng B+ tree giống hệt nhau, hoặc rằng cứ có index thì câu truy vấn trên luôn nhanh: bộ tối ưu truy vấn còn xét **độ chọn lọc**, phân bố dữ liệu, khóa ghép, chi phí đọc bảng và những ràng buộc thực thi khác.
+However, do not claim every DBMS uses the exact same B+ tree variant, or that having an index automatically makes that query fast: query optimizers also weigh **selectivity**, data distribution, composite keys, table-fetch I/O, and execution constraints.
 
-## 16. Xây dựng cây cân đối từ danh sách đã sắp xếp
+## 16. Building a Balanced Tree from a Sorted List
 
-Nếu có **dãy khóa đã sắp xếp tăng nghiêm ngặt** và chỉ cần xây một BST ban đầu, ta có thể chọn **phần tử giữa làm gốc**, rồi xây cây con trái/phải đệ quy.
+Given a **strictly increasing sequence of keys** to construct an initial BST, we can pick the **middle element as root** and recursively build left and right subtrees.
 
-Ví dụ dãy `[1,2,3,4,5,6,7]`:
+Example `[1,2,3,4,5,6,7]`:
 
 ~~~text
-Dãy: [1, 2, 3, 4, 5, 6, 7]
-                |
-           lấy giữa: 4
-                |
-                v
-             4
-           /   \
-      [1,2,3]  [5,6,7]
-         |         |
-         v         v
-         2         6
-        / \       / \
-       1   3     5   7
+Sequence: [1, 2, 3, 4, 5, 6, 7]
+                    |
+             pick mid: 4
+                    |
+                    v
+                 4
+               /   \
+          [1,2,3]  [5,6,7]
+             |         |
+             v         v
+             2         6
+            / \       / \
+           1   3     5   7
 ~~~
 
-### 16.1. Mã Python minh họa
+### 16.1. Illustrative Python Code
 
 ~~~python
 def balanced_from_sorted(keys: list[int]) -> Node | None:
-    """Tiền điều kiện: keys tăng nghiêm ngặt, không bị sửa lúc xây."""
+    """Precondition: keys strictly increasing, unmutated during build."""
     def build(lo: int, hi: int) -> Node | None:
         if lo >= hi:
             return None
@@ -964,21 +964,21 @@ root = balanced_from_sorted([1, 2, 3, 4, 5, 6, 7])
 assert root is not None and root.key == 4
 ~~~
 
-Hàm dùng lại lớp `Node` ở mục 5; nó không kiểm tra xem `keys` đã sắp xếp tăng nghiêm ngặt hay chưa. Nếu đầu vào không thỏa tiền điều kiện, hàm vẫn có thể tạo ra một **cây nhị phân**, nhưng không có bảo đảm BST đúng.
+This reuses `Node` from Section 5; it does not check whether `keys` is actually strictly increasing. If the precondition fails, it still builds a **binary tree**, without guaranteeing a valid BST.
 
-### 16.2. Chi phí và giới hạn
+### 16.2. Cost and Limitations
 
-Mỗi khóa tạo đúng **một nút**, nên số nút được tạo là n; chi phí thời gian **\(\Theta(n)\)** trong mô hình tạo nút hằng số, bộ nhớ cho nút **\(\Theta(n)\)**, thêm ngăn xếp đệ quy **\(O(\log(n+1))\)** vì chia đôi gần đều.
+Each key allocates **one node**, so n nodes are created; time is **\(\Theta(n)\)** under constant-cost node creation, node space is **\(\Theta(n)\)**, plus **\(O(\log(n+1))\)** recursion stack from near-even halving.
 
-Khi có thêm thao tác **chèn/xóa động**, cây xây cân đối ban đầu có thể dần lệch. Vì vậy “xây một lần từ dãy đã sắp xếp” **không thay thế** cơ chế tự cân bằng nếu trạng thái thường xuyên cập nhật.
+When **dynamic insertions/deletions** follow, an initially balanced tree can gradually skew. Thus "build once from a sorted sequence" **does not replace** self-balancing mechanisms if state updates frequently.
 
-Nếu cây hiện hữu có nút chứa giá trị, con trỏ từ thành phần khác, metadata hoặc khóa ghép, dựng lại các nút mới có thể làm thay đổi **định danh nút và tham chiếu**; cần thiết kế quá trình thay thế cấu trúc một cách an toàn.
+If existing tree nodes hold values, external pointers, metadata, or composite keys, rebuilding fresh nodes can alter **node identities and references**; structure replacement must be coordinated safely.
 
-## 17. Kiểm tra bất biến BST và bất biến AVL
+## 17. Verifying BST and AVL Invariants
 
-Một cấu trúc cây có thể trông hợp lý trong hình vẽ nhưng chứa nút nằm sai miền khóa hoặc metadata độ cao sai. Ta có thể viết hàm kiểm tra **bằng ranh giới khóa truyền từ tổ tiên**.
+A tree structure may look plausible visually yet hide an out-of-bounds key or wrong height metadata. We can write verification functions using **key bounds propagated from ancestors**.
 
-### 17.1. Kiểm tra BST bằng khoảng cho phép
+### 17.1. Validating a BST Using Allowed Ranges
 
 ~~~python
 def is_bst(root: Node | None) -> bool:
@@ -997,17 +997,17 @@ def is_bst(root: Node | None) -> bool:
     return valid(root, None, None)
 ~~~
 
-Với khóa nguyên phân biệt, `low` và `high` là **cận nghiêm ngặt**. Mỗi nút được kiểm tra xem có nằm **trong miền do toàn bộ tổ tiên áp đặt** hay không. Vì vậy, hàm bắt được lỗi đặt 10 vào cây con trái của 8 trong ví dụ ở mục 3.
+With distinct integers, `low` and `high` are **strict bounds**. Every node is checked against the **interval enforced by all of its ancestors**. This catches the bug of putting 10 in 8's left subtree from Section 3.
 
-Nếu cấu trúc được bảo đảm không có chu trình và không có nút dùng chung trái quy ước, hàm đi qua tối đa n nút: thời gian **\(O(n)\)**, ngăn xếp \(O(h+1)\). Nó **không phải bộ kiểm tra tổng quát cho đồ thị nút tùy ý**; nếu có chu trình, hàm đệ quy có thể lặp hoặc tràn ngăn xếp.
+Assuming no cycles and no improperly shared nodes, it visits at most n nodes: time **\(O(n)\)**, stack \(O(h+1)\). It **is not a general graph validator**; if a cycle exists, recursion may loop or overflow the stack.
 
-### 17.2. Kiểm tra độ cao trong AVL
+### 17.2. Checking Heights in an AVL Tree
 
-Để kiểm tra AVL, cần đồng thời xác nhận:
+To validate an AVL tree, simultaneously verify:
 
-1. Cây thỏa BST.
-2. Ở mỗi nút, độ cao hai con chênh nhau không quá 1.
-3. Metadata `node.height` đúng với độ cao tính từ các con.
+1. The tree satisfies the BST invariant.
+2. At every node, child heights differ by at most 1.
+3. Metadata `node.height` matches the actual height computed from its children.
 
 ~~~python
 def verify_avl(root: AVLNode | None) -> bool:
@@ -1039,48 +1039,48 @@ for value in [30, 10, 20, 5, 15, 25, 35]:
 assert verify_avl(root)
 ~~~
 
-Đoạn này dùng `AVLNode` và `avl_insert` ở mục 12, giả định dữ liệu là cây hợp lệ về liên kết (không có chu trình hay chia sẻ nút trái quy ước). Chi phí kiểm tra là **\(O(n)\)** thời gian và **\(O(h+1)\)** ngăn xếp; một bộ kiểm tra mạnh hơn còn phải kiểm tra tính duy nhất của **định danh nút** và tính hợp lệ kiểu dữ liệu nếu đầu vào không tin cậy.
+This uses `AVLNode` and `avl_insert` from Section 12, assuming structurally valid tree links (no cycles or illegal node sharing). Verification takes **\(O(n)\)** time and **\(O(h+1)\)** stack; stronger checks would also verify **node identity** uniqueness and data types on untrusted inputs.
 
-### 17.3. Vì sao không kiểm tra độ cao chỉ ở gốc?
+### 17.3. Why Not Check Balance Only at the Root?
 
-Hai cây con của gốc có thể cao gần bằng nhau trong khi một nút **sâu hơn** có hai nhánh lệch nghiêm trọng. Bất biến AVL là **điều kiện tại mọi nút**, nên chỉ nhìn hiệu số ở gốc là không đủ.
+The root's two subtrees may have nearly equal heights while a **deeper** node is severely skewed. The AVL invariant applies **at every node**, so checking only the root difference is insufficient.
 
-Tương tự, chỉ duyệt inorder rồi kiểm tra khóa tăng có thể cho thấy tính thứ tự của BST trong một cây nhị phân hữu hạn hợp lệ, nhưng **không chứng minh** metadata độ cao hoặc cân bằng AVL đúng.
+Likewise, checking that an inorder traversal yields sorted keys confirms BST ordering on a valid finite binary tree, yet **does not verify** height metadata or AVL balance.
 
-## 18. So sánh các lựa chọn lưu tập khóa
+## 18. Comparing Options for Storing Key Sets
 
-Một cấu trúc dữ liệu nên được chọn dựa trên **thao tác được dùng thường xuyên**, **yêu cầu có thứ tự hay không** và **ràng buộc môi trường**.
+A data structure should be chosen based on **frequent operations**, **whether ordering is needed**, and **environment constraints**.
 
-| Cấu trúc | Tìm khóa | Chèn/xóa | Duyệt theo thứ tự | Lưu ý |
+| Structure | Key search | Insert / delete | Ordered traversal | Notes |
 |---|---|---|---|---|
-| **Mảng chưa sắp xếp** | \(O(n)\) tìm tuyến tính | Thêm cuối có thể \(O(1)\) trung bình dàn trải nếu đủ dung lượng; xóa vị trí bất kỳ thường \(O(n)\) để dồn | Cần sắp xếp trước | Truy cập chỉ số thuận tiện, bộ nhớ liên tiếp |
-| **Mảng đã sắp xếp** | \(O(\log n)\) bằng tìm nhị phân | \(O(n)\) worst-case do dời phần tử | Thuận tiện, liên tiếp | Cache-friendly, hiệu quả cho dữ liệu ít đổi |
-| **Bảng băm** | Kỳ vọng \(O(1)\) trong điều kiện hàm băm/phân phối phù hợp | Kỳ vọng \(O(1)\) | Không mặc nhiên theo thứ tự khóa | Không tối ưu cho truy vấn khoảng/sorted order |
-| **BST không cân bằng** | \(O(h+1)\), worst-case \(O(n)\) | \(O(h+1)\) | Inorder có thứ tự | Nhạy với lịch sử thao tác |
-| **AVL/Red–Black** | Worst-case \(O(\log(n+1))\) | Worst-case \(O(\log(n+1))\) | Inorder có thứ tự | Cần metadata và tái cân bằng |
-| **Binary heap** | Không bảo đảm tốt cho khóa tùy ý | Chèn và lấy min/max \(O(\log n)\) | Không có inorder sắp xếp theo khóa | Phù hợp hàng đợi ưu tiên |
-| **B-tree/B+ tree** | Chiều cao theo số mức nút logarit với nhánh lớn | Có cơ chế tách/gộp | Quét theo thứ tự hiệu quả trong thiết kế phù hợp | Hữu ích với dữ liệu theo trang/đĩa |
+| **Unsorted array** | \(O(n)\) linear scan | Append can be \(O(1)\) amortized with spare capacity; arbitrary deletion usually \(O(n)\) shifting | Requires sorting first | Fast indexed access, contiguous memory |
+| **Sorted array** | \(O(\log n)\) via binary search | \(O(n)\) worst case due to shifting elements | Convenient, contiguous | Cache-friendly, efficient for mostly-static data |
+| **Hash table** | Expected \(O(1)\) under suitable hash/distribution | Expected \(O(1)\) | Not inherently in key order | Not optimal for range queries / sorted order |
+| **Unbalanced BST** | \(O(h+1)\), worst-case \(O(n)\) | \(O(h+1)\) | Inorder is sorted | Sensitive to operation history |
+| **AVL / Red–Black** | Worst-case \(O(\log(n+1))\) | Worst-case \(O(\log(n+1))\) | Inorder is sorted | Requires metadata and rebalancing |
+| **Binary heap** | No strong guarantee for arbitrary keys | Insert and extract min/max \(O(\log n)\) | No sorted inorder traversal | Ideal for priority queues |
+| **B-tree / B+ tree** | Logarithmic node-level height with wide branching | Splits/merges | Efficient ordered scans in suited designs | Useful for page/disk-backed data |
 
-Các con số trong bảng giả định thao tác so sánh, gán và truy cập phù hợp với mô hình cơ bản. Với phần tử là chuỗi dài hoặc so sánh khóa phức tạp, chi phí của từng phép so sánh phải được nhân thêm vào tổng.
+Numbers in the table assume basic comparison, assignment, and access fit the unit-cost model. With long strings or complex key comparisons, comparison costs scale total work.
 
-### 18.1. Khi nào cây tìm kiếm cân bằng thật sự có lợi?
+### 18.1. When Do Balanced Search Trees Truly Shine?
 
-Giả sử ứng dụng quản lý hàng chục nghìn mã sản phẩm và thường xuyên:
+Suppose an e-commerce app manages tens of thousands of product codes and frequently:
 
-- Tra cứu một mã cụ thể.
-- Chèn mã mới, xóa mã ngừng kinh doanh.
-- Lấy các mã trong khoảng `A100` đến `A900`.
-- Duyệt theo thứ tự tăng dần.
+- Looks up a specific code.
+- Inserts new codes and deletes discontinued codes.
+- Fetches codes in range `A100` to `A900`.
+- Iterates in ascending order.
 
-Cây tìm kiếm cân bằng có thể hỗ trợ cả bốn nhóm thao tác trong một cấu trúc, vì nó **duy trì thứ tự khi cập nhật**.
+A balanced search tree supports all four groups of operations in one structure because it **maintains sorted order across updates**.
 
-Nếu ứng dụng chỉ cần tra cứu khóa chính theo giá trị, không yêu cầu thứ tự và có thể sử dụng hàm băm phù hợp, **bảng băm** có thể đơn giản và nhanh hơn trong thực tế.
+If the app only looks up primary keys by exact match without needing ordering and has a suitable hash function, a **hash table** can be simpler and faster in practice.
 
-Nếu dữ liệu gần như **không đổi**, **mảng đã sắp xếp** kết hợp tìm nhị phân có thể rất hiệu quả nhờ bộ nhớ liên tiếp và chi phí vận hành thấp, dù cập nhật giữa mảng tốn công.
+If data is nearly **static**, a **sorted array** with binary search can be very fast due to contiguous memory and low overhead, even though middle updates are costly.
 
-### 18.2. Truy vấn khoảng trên BST cân bằng
+### 18.2. Range Queries on a Balanced BST
 
-Muốn liệt kê mọi khóa trong khoảng \([L,R]\), không cần duyệt các cây con chắc chắn nằm ngoài khoảng:
+To list all keys in \([L,R]\), subtrees guaranteed outside the interval need not be visited:
 
 ~~~python
 def range_query(root: Node | None, low: int, high: int) -> list[int]:
@@ -1104,15 +1104,15 @@ root = balanced_from_sorted([1, 2, 3, 4, 5, 6, 7])
 assert range_query(root, 3, 5) == [3, 4, 5]
 ~~~
 
-Hàm minh họa giả định **BST có khóa nguyên phân biệt**. Khi cây cao h và có k khóa được trả về, trên BST cân bằng, một cách thực hiện duyệt có cắt tỉa có thể đạt **\(O(h+k)\)** thời gian, không tính chi phí lưu từng giá trị ngoài hằng số; do \(h=O(\log(n+1))\), ta được \(O(\log(n+1)+k)\).
+This illustrative function assumes a **distinct-integer BST**. When tree height is h and k keys match, pruned traversal can run in **\(O(h+k)\)** time excluding non-constant value storage; with \(h=O(\log(n+1))\), this yields \(O(\log(n+1)+k)\).
 
-**Đừng hứa \(O(\log n)\) cho việc trả k kết quả:** riêng thao tác ghi k phần tử vào đầu ra đã cần \(\Omega(k)\) công việc.
+**Do not promise \(O(\log n)\) for returning k results:** merely emitting k elements into output already takes \(\Omega(k)\) work.
 
-## 19. Bất biến và chứng minh tính đúng của các thao tác trên cây
+## 19. Invariants and Correctness Proofs for Tree Operations
 
-Khi thiết kế cấu trúc dữ liệu, ta không chỉ hỏi “đoạn mã chạy được không”, mà hỏi **mọi thao tác có duy trì tính chất làm cho cấu trúc có ý nghĩa không?**
+When designing data structures, we ask not just "does the code run?" but **does every operation preserve the properties that give the structure meaning?**
 
-Với BST khóa phân biệt, bất biến:
+For a distinct-key BST, invariant:
 
 \[
 I(T):\quad
@@ -1122,56 +1122,56 @@ I(T):\quad
 \bigl(\forall y\in Right(u):key(y)>key(u)\bigr).
 \]
 
-Kèm theo đó là bất biến **cấu trúc cây**: có một gốc, mỗi nút khác gốc có một cha và không có chu trình.
+Along with the **tree structure** invariant: one root, one parent per non-root node, and no cycles.
 
-### 19.1. Chứng minh tìm kiếm bằng tập ứng viên
+### 19.1. Proving Search via Candidate Set
 
-Ở đầu mỗi bước tìm, giả sử **nếu khóa cần tìm còn tồn tại trong vùng chưa loại thì nó phải nằm trong cây con của nút hiện tại**.
+At the start of each search step, assume **if the target key exists in the uneliminated region, it must lie in the current node's subtree**.
 
-- Nếu bằng khóa nút: tìm thấy.
-- Nếu nhỏ hơn: mọi khóa của cây con phải và chính nút hiện tại không thể là đáp án. Ta thu hẹp còn cây con trái.
-- Nếu lớn hơn: làm đối xứng, thu hẹp còn cây con phải.
+- If equal to node's key: found.
+- If smaller: no key in the right subtree or the current node can match. Narrow to the left subtree.
+- If larger: symmetrically, narrow to the right subtree.
 
-Bất biến “đáp án, nếu có, còn ở vùng chưa loại” được duy trì. Mỗi bước đi xuống một tầng, nên cuối cùng tìm thấy khóa hoặc gặp cây rỗng và kết luận không có.
+The invariant "the answer, if present, remains in the uneliminated region" holds. Each step descends one level, eventually finding the key or hitting an empty link to report absent.
 
-### 19.2. Chứng minh chèn bảo toàn thứ tự
+### 19.2. Proving Insertion Preserves Order
 
-Một phép chèn vào BST thông thường:
+A plain BST insertion:
 
-1. Bắt đầu với cây thỏa bất biến.
-2. Đi trái/phải dựa vào so sánh, qua đó giữ các **giới hạn khóa từ tổ tiên**.
-3. Chỉ tạo nút ở một **liên kết con rỗng** nằm trong miền khóa đúng.
-4. Không thay đổi liên kết của các cây con khác.
+1. Starts with a tree satisfying the invariant.
+2. Steps left/right by comparison, honoring all **ancestor key bounds**.
+3. Creates the new node only at an **empty child link** within the valid key interval.
+4. Leaves links of other subtrees untouched.
 
-Do đó các quan hệ thứ tự cũ vẫn đúng; khóa mới đúng với mọi giới hạn trên đường từ gốc xuống. Phần này chứng minh **đúng BST**, chưa chứng minh **đúng AVL** vì chiều cao có thể tăng làm phá điều kiện cân bằng.
+Thus existing order relations hold, and the new key satisfies all bounds along the root-to-leaf path. This proves **BST correctness**, not **AVL correctness**, because height may grow and break balance.
 
-### 19.3. Chứng minh xóa bảo toàn thứ tự
+### 19.3. Proving Deletion Preserves Order
 
-- Xóa lá không đưa khóa mới vào bất kỳ cây con nào.
-- Xóa nút một con chỉ **nối cây con hợp lệ** vào đúng miền khóa của tổ tiên.
-- Xóa nút hai con bằng **successor** giữ các khóa nhỏ hơn successor ở bên trái, các khóa lớn hơn successor ở bên phải; sau đó phải **gỡ bản sao nút successor** khỏi vị trí cũ để không để khóa trùng.
+- Deleting a leaf introduces no keys into any subtree.
+- Deleting a one-child node **reattaches a valid subtree** inside the exact ancestor interval.
+- Deleting a two-child node using its **successor** keeps smaller keys to the left and larger keys to the right; afterward, **removing the old successor node** prevents duplicates.
 
-Điều kiện quan trọng là phải xem **khóa và dữ liệu đi kèm** như một đơn vị nhất quán nếu một nút lưu cả `key` lẫn `value`.
+Crucially, **key and associated data** must stay coupled as a consistent unit if a node stores both `key` and `value`.
 
-### 19.4. Bất biến phép quay và cân bằng
+### 19.4. Rotation Invariants and Balance
 
-Phép quay được chứng minh đúng BST bằng thứ tự:
+Rotations are proven BST-valid by the ordering:
 
 \[
 A < x < B < y < C.
 \]
 
-Cấu trúc sau quay vẫn đặt các cây con trong cùng miền khóa. Nhưng AVL còn phải kiểm tra chênh lệch độ cao, Red–Black còn phải kiểm tra màu và độ cao đen. **Giữ thứ tự không đủ để kết luận đã giữ cân bằng.**
+After rotation, subtrees remain in the exact same key intervals. Yet AVL must still verify height differences, and Red–Black must verify colors and black-heights. **Preserving order does not prove balance was preserved.**
 
-### 19.5. Tính dừng của thuật toán đệ quy trên cây
+### 19.5. Termination of Recursive Tree Algorithms
 
-Trong các phép duyệt, kiểm tra BST và thao tác đệ quy, mỗi lời gọi con đi vào **một cây con thật sự nhỏ hơn**, với giả định cấu trúc hữu hạn và không có chu trình. Số nút hoặc chiều cao cây con có thể dùng làm **đại lượng tiến triển**, nên cuối cùng gặp `None` hoặc trường hợp cơ sở.
+In traversals, BST checks, and recursive updates, every child call enters a **strictly smaller subtree**, assuming a finite, acyclic structure. Node count or subtree height serves as a **termination measure**, ensuring calls eventually hit `None` or a base case.
 
-Nếu do lỗi liên kết một nút trỏ ngược về tổ tiên, giả định “cấu trúc là cây” không còn đúng; lập luận về tính dừng và độ phức tạp có thể không áp dụng.
+If a link bug points a node back to an ancestor, the "tree" assumption fails; termination and complexity arguments no longer apply.
 
-## 20. Duyệt inorder bằng vòng lặp và ngăn xếp
+## 20. Iterative Inorder Traversal with a Stack
 
-Các ví dụ `delete`, `balanced_from_sorted` và `is_bst` ở trên dùng đệ quy. Đệ quy giúp mã gần định nghĩa cây nhưng tiêu thụ **ngăn xếp lời gọi**. Có thể duyệt inorder bằng **ngăn xếp tự quản lý**:
+`delete`, `balanced_from_sorted`, and `is_bst` above used recursion. Recursion keeps code close to tree definitions but consumes **call-stack frames**. Inorder traversal can also use an **explicitly managed stack**:
 
 ~~~python
 def inorder_iterative(root: Node | None) -> list[int]:
@@ -1195,15 +1195,15 @@ root = balanced_from_sorted([1, 2, 3, 4, 5, 6, 7])
 assert inorder_iterative(root) == [1, 2, 3, 4, 5, 6, 7]
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Đi dọc nhánh trái và **đẩy các nút lên stack**.
-2. Khi không còn con trái, lấy nút gần nhất khỏi stack, ghi khóa của nó.
-3. Chuyển sang cây con phải, rồi lặp lại việc đi hết nhánh trái.
+1. Walk down the left spine, **pushing nodes onto the stack**.
+2. When no left child remains, pop the most recent node and record its key.
+3. Move to its right subtree and repeat walking down its left spine.
 
-Mỗi nút được **đẩy và lấy khỏi stack đúng một lần**, nên thời gian **\(\Theta(n)\)**. Ngăn xếp tự quản lý có kích thước **\(O(h+1)\)**, với h là độ cao cây. Một cây lệch vẫn có thể khiến stack lớn, nhưng vòng lặp này không phụ thuộc giới hạn **độ sâu đệ quy Python**.
+Each node is **pushed and popped once**, giving **\(\Theta(n)\)** time. The explicit stack holds up to **\(O(h+1)\)** nodes where h is height. A skewed tree can still make the stack large, yet this loop avoids **Python's recursion depth limit**.
 
-### 20.1. Duyệt theo tầng bằng hàng đợi
+### 20.1. Level-Order Traversal with a Queue
 
 ~~~python
 from collections import deque
@@ -1229,190 +1229,190 @@ root = balanced_from_sorted([1, 2, 3, 4, 5, 6, 7])
 assert level_order(root) == [4, 2, 6, 1, 3, 5, 7]
 ~~~
 
-Mỗi nút vào và ra hàng đợi một lần, cho thời gian \(\Theta(n)\). Dung lượng hàng đợi liên hệ với **độ rộng các tầng**, worst-case \(O(n)\), ví dụ một cây gần hoàn hảo có rất nhiều lá ở tầng cuối.
+Each node enters and leaves the queue once, taking \(\Theta(n)\) time. Queue size scales with **level width**, worst-case \(O(n)\), as in a nearly complete tree with many leaves on the bottom level.
 
-## 21. Tình huống thực tế: chỉ mục giá sản phẩm có thứ tự
+## 21. Practical Scenario: An Ordered Product Price Index
 
-Giả sử một ứng dụng bán hàng phải hỗ trợ:
+Suppose a retail app must support:
 
-- Thêm sản phẩm mới với `product_id` duy nhất.
-- Tra cứu sản phẩm theo ID.
-- Lọc sản phẩm có giá trong khoảng \([L,R]\).
-- Hiển thị sản phẩm tăng dần theo giá.
+- Adding new products with unique `product_id`.
+- Looking up a product by ID.
+- Filtering products priced within \([L,R]\).
+- Listing products in ascending price order.
 
-Nếu chỉ lưu sản phẩm trong một bảng băm theo ID, tra ID rất thuận tiện nhưng **truy vấn khoảng giá** không tự nhiên. Có thể bổ sung một chỉ mục có thứ tự theo **khóa ghép**:
+Storing products solely in a hash table by ID makes ID lookup easy, yet **price range queries** are awkward. We can maintain a secondary ordered index using a **composite key**:
 
 ~~~text
 (price_cents, product_id) → product record
 ~~~
 
-**Tại sao cần khóa ghép?** Nhiều sản phẩm có thể có cùng giá. Nếu dùng quy ước BST “khóa phân biệt” mà khóa chỉ là giá, một sản phẩm mới cùng giá có thể bị coi là trùng và bỏ qua. Ghép ID vào khóa tạo thứ tự rõ ràng:
+**Why use a composite key?** Multiple products can share the same price. Under a distinct-key BST convention keyed solely by price, a second product with the same price would look like a duplicate and be dropped. Appending ID creates a strict total order:
 
 ~~~text
 (10000, 11) < (10000, 25) < (15000, 7)
 ~~~
 
-### 21.1. Cập nhật giá sản phẩm
+### 21.1. Updating a Product's Price
 
-Nếu giá của sản phẩm 25 thay đổi từ 10000 thành 20000:
+If product 25's price changes from 10000 to 20000:
 
-1. **Gỡ chỉ mục cũ** có khóa `(10000,25)`.
-2. **Chèn chỉ mục mới** `(20000,25)`.
-3. Bảo đảm phần dữ liệu chính và chỉ mục không bị lệch sau giao dịch hoặc thao tác cập nhật hợp lệ.
+1. **Remove the old index entry** `(10000,25)`.
+2. **Insert the new index entry** `(20000,25)`.
+3. Ensure primary data and index stay consistent across transactions or valid update operations.
 
-Chỉ sửa `price_cents` trong một nút **tại vị trí cũ** có thể phá bất biến tìm kiếm. Ngay cả khi nút vẫn chứa đúng dữ liệu sản phẩm, đường đi theo so sánh giá sẽ dẫn tới chỗ không còn phù hợp.
+Mutating `price_cents` **in place** inside an existing tree node can break the search invariant. Even though the node holds the updated product data, comparisons along search paths will route to the wrong branch.
 
-### 21.2. Cấu trúc dữ liệu không tự giải quyết đồng thời
+### 21.2. Data Structures Do Not Automatically Solve Concurrency
 
-Hai luồng cùng chèn hoặc xóa nút có thể sửa các liên kết cha–con xen kẽ, làm mất cập nhật hoặc tạo cấu trúc không còn là cây. Thuật toán AVL một luồng **không tự trở thành thread-safe** chỉ vì có bất biến cân bằng.
+Two threads inserting or deleting concurrently can interleave parent–child link edits, losing updates or creating non-tree shapes. A single-threaded AVL algorithm **is not automatically thread-safe** just because it has a balance invariant.
 
-Để dùng trong hệ đa luồng, cần chính sách khóa, cấu trúc dữ liệu đồng thời hoặc phiên bản dữ liệu phù hợp. Trong CSDL, các cơ chế quản lý index và giao dịch còn xử lý nhiều vấn đề về khóa, trang, ghi log và phục hồi.
+Multi-threaded usage requires locking policies, concurrent tree structures, or versioning schemes. In DBMSs, index and transaction managers also handle latching, pages, write-ahead logging, and crash recovery.
 
-### 21.3. Cây là cấu trúc dữ liệu; chỉ mục là một hợp đồng toàn hệ thống
+### 21.3. A Tree Is a Data Structure; an Index Is a System-Wide Contract
 
-Một **chỉ mục** phải giữ quan hệ giữa khóa và bản ghi:
+An **index** must maintain the binding between keys and records:
 
 \[
-\text{index}[key]\longrightarrow\text{bản ghi đúng của key}.
+\text{index}[key]\longrightarrow\text{correct record for }key.
 \]
 
-Một BST được chứng minh đúng về **thứ tự** vẫn có thể là chỉ mục **sai** nếu giá trị gắn với khóa đã cũ, bản ghi bị xóa nhưng chỉ mục chưa cập nhật hoặc khóa ghép không phản ánh quy tắc nghiệp vụ.
+A BST proven **order-valid** can still be a **broken index** if attached values are stale, deleted records linger in the index, or composite keys fail to reflect business rules.
 
-Vì vậy, khi chọn cấu trúc cây trong sản phẩm cần xem cả **tính đúng đắn cục bộ của cấu trúc** và **tính nhất quán của dữ liệu mà nó lập chỉ mục**.
+Thus choosing a tree in production requires verifying both **local structural correctness** and **consistency with the indexed data**.
 
-## 22. Những sai lầm thường gặp khi học cây tìm kiếm
+## 22. Common Mistakes When Learning Search Trees
 
-| Nhầm lẫn | Phân tích đúng | Cách khắc phục |
+| Misconception | Accurate analysis | How to fix |
 |---|---|---|
-| “Mọi cây nhị phân đều tìm kiếm nhị phân được.” | Cây nhị phân chỉ giới hạn số con, chưa có bất biến thứ tự | Kiểm tra toàn bộ cây con theo khóa |
-| “Chỉ cần con trái nhỏ hơn cha, con phải lớn hơn cha.” | Một hậu duệ có thể vi phạm miền từ tổ tiên | Dùng các cận `low/high` |
-| “BST luôn tìm kiếm \(O(\log n)\).” | BST lệch có thể cao \(n-1\) | Dùng AVL/Red–Black hoặc bảo đảm hình dạng |
-| “Cây có hai nhánh ở gốc là cân bằng.” | Nút sâu hơn vẫn có thể lệch nghiêm trọng | Kiểm tra bất biến tại **mọi nút** |
-| “Quay cây là đổi chỗ các khóa.” | Phép quay chuẩn đổi **liên kết cây**, giữ inorder | Vẽ các cây con A, B, C khi quay |
-| “Một phép quay luôn đủ.” | LR/RL cần quay kép; các cấu trúc còn yêu cầu cập nhật metadata | Phân biệt bốn trường hợp AVL |
-| “Quay đúng BST thì đã đúng AVL.” | Cần giữ thêm chênh lệch độ cao và metadata | Kiểm tra cả hai bất biến |
-| “BST có thể lấy mọi khóa trùng mà không cần quy ước.” | Quan hệ so sánh và cách lưu trùng phải nhất quán | Dùng bộ đếm, danh sách giá trị hoặc khóa ghép |
-| “Xóa nút hai con chỉ cần gán khóa successor.” | Phải xóa **nút successor cũ**, xử lý cả giá trị đi kèm | Theo dõi khóa và bản ghi |
-| “Không cần nhận lại gốc sau chèn/xóa/quay.” | Gốc cây con có thể đổi | Gán `root = ...` |
-| “Duyệt inorder luôn \(O(\log n)\) với cây cân bằng.” | Duyệt toàn bộ n nút phải tốn \(\Theta(n)\) | Phân biệt thao tác điểm và thao tác toàn bộ |
-| “Heap là BST vì cũng là cây nhị phân.” | Heap dùng quan hệ cha–con khác với quy tắc phân khoảng | Chọn đúng cấu trúc theo thao tác |
-| “Sắp xếp rồi chèn lần lượt sẽ cho cây cân bằng.” | Chèn tăng dần vào BST thường tạo chuỗi | Xây từ trung vị hoặc dùng self-balancing |
-| “Cache và ngôn ngữ không ảnh hưởng thời gian.” | Độ phức tạp mô hình không bằng thời gian đồng hồ | Đo thực nghiệm và xem chi phí bộ nhớ |
-| “Cây đúng trong một luồng thì đúng với mọi cập nhật đồng thời.” | Race condition có thể phá liên kết và metadata | Thiết kế đồng bộ/giao dịch |
+| "Every binary tree supports binary search." | Binary trees limit child count only, not key order | Check key ordering across entire subtrees |
+| "Just check left child < parent < right child." | A deeper descendant can violate an ancestor's bound | Propagate `low/high` interval bounds |
+| "BST search is always \(O(\log n)\)." | Skewed BSTs can have height \(n-1\) | Use AVL/Red–Black or enforce shape bounds |
+| "Two branches at the root means balanced." | Deeper nodes can still be severely skewed | Check balance invariant at **every node** |
+| "Rotating a tree swaps node keys." | Standard rotations rewire **tree links**, keeping inorder | Draw subtrees A, B, C during rotations |
+| "One rotation is always enough." | LR/RL need double rotations; structures also update metadata | Distinguish all four AVL cases |
+| "If rotation preserves BST order, AVL is valid." | Height differences and metadata must also hold | Verify both invariants |
+| "BSTs accept duplicate keys without any rule." | Comparison and duplicate storage rules must be consistent | Use counts, value lists, or composite keys |
+| "Deleting a two-child node just copies successor's key." | Must also delete the **old successor node** and move associated value | Keep keys and records coupled |
+| "No need to reassign root after insert/delete/rotate." | Subtree roots can change | Assign `root = ...` |
+| "Inorder traversal is \(O(\log n)\) on balanced trees." | Visiting all n nodes must cost \(\Theta(n)\) | Distinguish point queries from full scans |
+| "Heaps are BSTs because they are binary trees." | Heaps use min/max parent–child rules, not left/right partitioning | Pick structure by required operations |
+| "Sorting then inserting sequentially builds a balanced tree." | Ascending inserts into a BST form a chain | Build from midpoint or use self-balancing |
+| "Cache and language do not affect runtime." | Model complexity differs from wall-clock time | Benchmark and check memory costs |
+| "Single-threaded tree correctness implies thread safety." | Race conditions corrupt links and metadata | Design synchronization / transactions |
 
-### 22.1. Những trường hợp biên nên thử
+### 22.1. Edge Cases Worth Testing
 
-**Cây rỗng:** tìm trả không thấy; duyệt trả danh sách rỗng; chèn tạo gốc.
+**Empty tree:** search returns not found; traversal returns empty list; insert creates root.
 
-**Một nút:** độ cao bằng 0; xóa khóa duy nhất đưa cây về rỗng.
+**Single node:** height is 0; deleting sole key leaves tree empty.
 
-**Khóa trùng:** không tạo thêm nút theo hợp đồng bài này.
+**Duplicate keys:** no extra node created under this lesson's contract.
 
-**Thứ tự chèn tăng/giảm:** dễ làm BST thường lệch hoàn toàn.
+**Ascending/descending insert order:** quickly skews plain BSTs.
 
-**Xóa gốc:** có thể đổi nút gốc, nhất là khi gốc có một con.
+**Deleting root:** can change the root, especially a one-child root.
 
-**Xóa nút hai con:** cần successor và xóa vị trí cũ.
+**Deleting two-child node:** requires successor replacement and old position removal.
 
-**Khóa ngoài khoảng:** tìm kiếm phải dừng ở `None` mà không duyệt toàn bộ cây.
+**Out-of-range keys:** search must stop at `None` without scanning the whole tree.
 
-**Cây rất sâu:** cài đặt đệ quy có thể chạm giới hạn stack.
+**Very deep trees:** recursive code can hit call-stack limits.
 
-**Metadata sai:** cây BST vẫn có thể trả đúng khóa nhưng AVL mất bảo đảm nếu độ cao lưu không khớp với cây thật.
+**Stale metadata:** a BST can still find keys accurately while AVL guarantees fail if stored heights disagree with actual structure.
 
-## 23. Bài tập vận dụng
+## 23. Practice Exercises
 
-Hãy tự trả lời trước khi xem phần đáp án. Khi tính độ cao, dùng quy ước **số cạnh**, cây rỗng cao −1.
+Try answering before reading the solutions. For height calculations, use the **edge-count** convention, empty tree height −1.
 
-**Bài 1 — Thuật ngữ và cấu trúc.** Cây có gốc A, hai con B/C; B có một con D; C có hai con E/F. Có bao nhiêu nút, bao nhiêu cạnh, lá nào, độ sâu D là bao nhiêu và độ cao toàn cây là bao nhiêu?
+**Exercise 1 — Terminology and Structure.** A tree has root A with two children B/C; B has one child D; C has two children E/F. How many nodes, how many edges, which are leaves, what is D's depth, and what is the tree's height?
 
-**Bài 2 — Cây nhị phân và BST.** Mỗi nút có không quá hai con. Điều này đã đủ để gọi cấu trúc là BST chưa? Viết điều kiện bổ sung cho cây dùng các khóa phân biệt.
+**Exercise 2 — Binary Tree vs. BST.** Each node has at most two children. Is that enough to call the structure a BST? Write the extra condition for distinct keys.
 
-**Bài 3 — Bất biến toàn cây con.** Xét cây có gốc 10, con trái 5 và con phải của 5 là 12. Hai nút 5, 12 có quan hệ đúng với cha trực tiếp chưa? Toàn cây có là BST không?
+**Exercise 3 — Whole-Subtree Invariant.** Consider root 10, left child 5, and 5's right child 12. Do 5 and 12 have a valid parent–child ordering locally? Is the whole tree a BST?
 
-**Bài 4 — Duyệt cây.** Với BST có gốc 8, con trái 4, con phải 12; 4 có con 2/6, 12 có con 10/14. Viết kết quả preorder, inorder, postorder, level-order.
+**Exercise 4 — Traversals.** For a BST with root 8, left 4, right 12; 4 has 2/6, 12 has 10/14. Write preorder, inorder, postorder, and level-order outputs.
 
-**Bài 5 — Tìm kiếm.** Tìm khóa 10 trong BST của Bài 4. Ghi các nút được so sánh theo thứ tự. Nếu tìm 11, thuật toán đi tới đâu rồi kết luận không thấy?
+**Exercise 5 — Search.** Search for key 10 in Exercise 4's BST. List visited nodes in order. When searching for 11, where does the algorithm reach before reporting not found?
 
-**Bài 6 — Chèn tăng dần.** Chèn các khóa 1,2,3,4,5,6 vào BST rỗng thông thường. Vẽ hình dạng và tính độ cao. Trong trường hợp xấu, tìm một khóa có thể cần bao nhiêu lần so sánh?
+**Exercise 6 — Ascending Insertion.** Insert 1,2,3,4,5,6 into an initially empty plain BST. Sketch its shape and compute height. Worst-case search needs up to how many node comparisons?
 
-**Bài 7 — Chèn cân đối ban đầu.** Chèn thứ tự 4,2,6,1,3,5,7 vào BST rỗng. Tính độ cao. Cùng tập khóa như thứ tự 1,2,3,4,5,6,7 có tạo cùng hình dạng không?
+**Exercise 7 — Balanced Initial Insertion.** Insert 4,2,6,1,3,5,7 into an empty BST. Compute height. Does the same key set as 1,2,3,4,5,6,7 produce the same shape?
 
-**Bài 8 — Xóa nút hai con.** Trong BST của Bài 4, xóa khóa 8 bằng successor. Khóa nào thay 8, và cần làm gì ở vị trí cũ của successor?
+**Exercise 8 — Deleting a Two-Child Node.** In Exercise 4's BST, delete key 8 using its successor. Which key replaces 8, and what must happen at the successor's old location?
 
-**Bài 9 — Cận chiều cao.** Vì sao một cây nhị phân có độ cao h chứa tối đa \(2^{h+1}-1\) nút? Một cây có n=15 nút có thể có độ cao nhỏ nhất là bao nhiêu?
+**Exercise 9 — Height Bound.** Why does a binary tree of height h hold at most \(2^{h+1}-1\) nodes? What is the minimum possible height of a tree with n=15 nodes?
 
-**Bài 10 — Vì sao cần cân bằng?** So sánh độ cao và worst-case tìm kiếm giữa BST lệch n nút và AVL n nút (n lớn) theo Big-O.
+**Exercise 10 — Why Balance?** Compare height and worst-case search between a skewed n-node BST and an n-node AVL tree (large n) in Big-O.
 
-**Bài 11 — Quay đơn.** Với x có con phải y và ba cây con A,B,C như hình ở mục 10, hãy vẽ kết quả quay trái tại x. Vì sao thứ tự inorder không đổi?
+**Exercise 11 — Single Rotation.** Given x with right child y and subtrees A,B,C as in Section 10, draw the result of left-rotating at x. Why does inorder stay unchanged?
 
-**Bài 12 — Trường hợp LL.** Chèn 30,20,10 vào AVL rỗng. Cần quay tại nút nào, quay hướng nào và gốc cuối là gì?
+**Exercise 12 — LL Case.** Insert 30,20,10 into an empty AVL tree. Which node rotates, in which direction, and what is the final root?
 
-**Bài 13 — Trường hợp LR.** Chèn 30,10,20 vào AVL rỗng. Cần thực hiện những phép quay theo thứ tự nào?
+**Exercise 13 — LR Case.** Insert 30,10,20 into an empty AVL tree. Which rotations are executed in order?
 
-**Bài 14 — Kiểm tra AVL.** Một nút có cây con trái cao 3, cây con phải cao 1. Nút đó có thỏa bất biến AVL không? Hệ số cân bằng là bao nhiêu?
+**Exercise 14 — Validating AVL.** A node's left subtree has height 3 and right subtree has height 1. Does it satisfy the AVL invariant? What is its balance factor?
 
-**Bài 15 — Red–Black.** Nêu hai ràng buộc màu cần thiết của Red–Black và giải thích vì sao Red–Black không bắt buộc chênh lệch độ cao con trái/phải tối đa 1.
+**Exercise 15 — Red–Black.** State two key color constraints of Red–Black trees and explain why Red–Black does not enforce left/right height differences of at most 1.
 
-**Bài 16 — Range query.** Trong BST cân bằng chứa khóa `[1,2,3,4,5,6,7]`, truy vấn các khóa từ 3 đến 5 trả gì? Tại sao thời gian không thể ít hơn \(\Omega(k)\) nếu trả k khóa?
+**Exercise 16 — Range Query.** On a balanced BST holding `[1,2,3,4,5,6,7]`, what does querying range 3 to 5 return? Why can time not be strictly less than \(\Omega(k)\) when returning k keys?
 
-**Bài 17 — Chọn cấu trúc dữ liệu.** Với (a) chỉ lấy phần tử ưu tiên nhỏ nhất, (b) tìm theo khóa và duyệt tăng dần, (c) tìm theo ID không cần thứ tự, (d) chỉ mục trên dữ liệu theo trang, hãy đề xuất cấu trúc phù hợp cho từng trường hợp.
+**Exercise 17 — Choosing Structures.** Recommend suitable structures for: (a) repeatedly extracting the minimum-priority element, (b) key lookup plus ascending iteration, (c) ID lookup without ordering, (d) page-based storage indices.
 
-**Bài 18 — Khóa trùng.** Một cửa hàng có hai sản phẩm cùng giá 12000. Nếu BST không cho khóa trùng và chỉ dùng giá làm khóa, rủi ro gì xảy ra? Nêu một cách thiết kế khóa khác.
+**Exercise 18 — Duplicate Keys.** A store has two products priced at 12000. If a duplicate-disallowing BST keys solely on price, what breaks? Propose an alternative key design.
 
-**Bài 19 — Sửa khóa tại chỗ.** Trong cây chỉ mục theo giá, một sản phẩm đổi giá từ 12000 thành 20000. Vì sao chỉ gán lại khóa trong nút hiện có có thể làm tìm kiếm sai? Nêu cách cập nhật.
+**Exercise 19 — Mutating Keys in Place.** In a price-indexed tree, a product's price changes from 12000 to 20000. Why can simply reassigning the key inside the existing node break searches? State how to update properly.
 
-**Bài 20 — Cây từ dãy đã sắp xếp.** Cho `[1,2,3,4,5,6,7,8,9]`. Dùng phần tử giữa làm gốc, chia đệ quy theo đoạn nửa mở. Gốc là gì theo quy tắc `mid=(lo+hi)//2`? Nêu bậc thời gian xây và độ cao.
+**Exercise 20 — Tree from Sorted Sequence.** Given `[1,2,3,4,5,6,7,8,9]`. Pick the middle as root, recursing on half-open slices. What is the root under `mid=(lo+hi)//2`? State build time order and height.
 
-**Bài 21 — Kết hợp tính đúng và bộ nhớ.** Một bản duyệt inorder đệ quy chạy trên BST lệch một triệu nút. Về lý thuyết số nút được xử lý là bao nhiêu? Rủi ro thực thi nào có thể xuất hiện trong Python?
+**Exercise 21 — Combining Correctness and Memory.** Recursive inorder runs on a skewed 1-million-node BST. Theoretically, how many nodes are processed? What runtime hazard arises in Python?
 
-**Bài 22 — Đồng thời.** Hai luồng cùng chèn vào một cây AVL đang dùng chung mà không đồng bộ. Chứng minh chèn đúng trong môi trường đơn luồng có đủ để bảo đảm BST và độ cao luôn đúng không? Vì sao?
+**Exercise 22 — Concurrency.** Two threads concurrently insert into a shared AVL tree without synchronization. Does single-threaded insertion correctness guarantee BST and height invariants remain valid? Why or why not?
 
-### Đáp án và lời giải
+### Answers and Solutions
 
-1. Có **6 nút**, **5 cạnh**. Các lá là **D, E, F**. Đường A→B→D dài 2 cạnh nên độ sâu D là **2**; đường dài nhất từ A tới lá dài 2 cạnh, do đó độ cao cây là **2**.
-2. **Chưa.** Cây nhị phân chỉ quy định tối đa hai con. BST cần mọi khóa ở **toàn bộ cây con trái** nhỏ hơn khóa nút, mọi khóa ở **toàn bộ cây con phải** lớn hơn khóa nút, và cả hai cây con cũng là BST.
-3. Nút 12 lớn hơn cha trực tiếp 5 nên quan hệ cục bộ ở 5 có vẻ hợp lệ. Nhưng 12 nằm trong **cây con trái của gốc 10**, nên phải nhỏ hơn 10. Cây **không phải BST**.
+1. **6 nodes**, **5 edges**. Leaves are **D, E, F**. Path A→B→D has 2 edges so D's depth is **2**; longest path from A to a leaf has 2 edges, so tree height is **2**.
+2. **No.** Binary trees only cap children at two. BSTs require every key in the **entire left subtree** to be smaller than the node's key, every key in the **entire right subtree** to be larger, and both subtrees to be BSTs.
+3. Node 12 exceeds direct parent 5, so locally at 5 it looks valid. However, 12 lies inside **root 10's left subtree**, so it must be smaller than 10. The tree **is not a BST**.
 4. Preorder: **8,4,2,6,12,10,14**. Inorder: **2,4,6,8,10,12,14**. Postorder: **2,6,4,10,14,12,8**. Level-order: **8,4,12,2,6,10,14**.
-5. Tìm 10: so sánh **8 → 12 → 10**. Tìm 11: **8 → 12 → 10**, rồi đi sang **con phải rỗng của 10** và trả không tìm thấy.
-6. Cây thành chuỗi nghiêng phải `1→2→3→4→5→6`, độ cao **5**. Tìm khóa ở đáy có thể cần **6 lần so sánh nút**, tức \(\Theta(n)\) khi mở rộng ra n khóa.
-7. Cây có gốc **4**, con 2/6 và lá 1/3/5/7, độ cao **2**. Cùng tập khóa nhưng chèn tăng dần tạo cây lệch, nên **không có cùng hình dạng**.
-8. Successor của 8 là **10**, khóa nhỏ nhất của cây con phải. Thế khóa 10 vào vị trí gốc, đồng thời **xóa nút 10 cũ** khỏi cây con của 12 và nối lại con của nút bị xóa nếu có.
-9. Tầng 0 chứa tối đa 1 nút, tầng 1 tối đa 2, tầng h tối đa \(2^h\); tổng cấp số nhân là \(2^{h+1}-1\). Với n=15, độ cao thấp nhất là **3** vì \(2^4-1=15\).
-10. BST lệch có \(h=n-1\), tìm worst-case \(\Theta(n)\). AVL duy trì \(h=O(\log n)\), tìm worst-case **\(O(\log n)\)** trong mô hình so sánh hằng số. Cân bằng không làm duyệt hết n nút nhanh hơn tuyến tính.
-11. Sau quay trái, y là gốc cây con, x là con trái y; x nhận A ở trái và B ở phải; C vẫn là con phải y. Inorder trước/sau đều là **A, x, B, y, C**.
-12. Đây là trường hợp **LL**: quay **phải tại 30**. Gốc cuối là **20**, hai con **10** và **30**.
-13. Đây là **LR**: quay **trái tại 10**, sau đó quay **phải tại 30**; gốc cuối là **20**.
-14. Hệ số cân bằng \(BF=3-1=\mathbf{2}\). Vì \(|BF|>1\), nút **không thỏa AVL**.
-15. Ví dụ: **nút đỏ không có con đỏ** và **mọi đường tới lá NIL có cùng số nút đen**. Ràng buộc màu kiểm soát **độ dài đường đi tổng thể**, không áp đặt hiệu độ cao hai con bằng 0 hoặc 1 ở mỗi nút.
-16. Trả **[3,4,5]**, k=3. Dù tìm tới vùng chứa đáp án bằng \(O(\log n)\) trên cây cân bằng, vẫn phải **xuất ra k khóa**, nên có chặn dưới \(\Omega(k)\) theo mô hình ghi một khóa mất công việc hằng số.
-17. (a) **Min-heap** hoặc cấu trúc hàng đợi ưu tiên. (b) **AVL/Red–Black** hoặc cấu trúc tập khóa có thứ tự tương tự. (c) **Bảng băm** với giả định phân phối hàm băm phù hợp. (d) **B-tree/B+ tree** hoặc họ chỉ mục thích hợp với trang lưu trữ.
-18. Chèn sản phẩm thứ hai có thể bị coi là **khóa trùng** và không lưu được. Dùng khóa ghép **`(price_cents, product_id)`** hoặc lưu danh sách các sản phẩm ở mỗi nút giá.
-19. Vị trí nút đang tuân thủ các giới hạn khóa từ tổ tiên. Đổi khóa tại chỗ có thể khiến nút rơi sai miền, tìm kiếm đi nhầm nhánh. Hãy **xóa khóa cũ rồi chèn khóa mới** theo hợp đồng cập nhật chỉ mục, đồng thời bảo đảm dữ liệu gốc và chỉ mục nhất quán.
-20. Với `lo=0,hi=9`, `mid=4`, khóa ở chỉ số 4 là **5**, nên gốc **5**. Mỗi khóa tạo một nút: **\(\Theta(n)\)** thời gian, **\(\Theta(n)\)** bộ nhớ nút, độ cao **\(O(\log n)\)** khi chia gần đều.
-21. Duyệt hết cây vẫn xử lý **n = một triệu nút**, nên số lượt có bậc **\(\Theta(n)\)**. Nhưng đệ quy trên đường sâu gần n có thể vượt **giới hạn đệ quy/stack của Python**. Dùng duyệt lặp hoặc cấu trúc cân bằng có thể tránh rủi ro tương ứng.
-22. **Không.** Hai thao tác có thể đọc metadata cũ, sửa cùng liên kết hoặc thực hiện các phép quay xen kẽ; cây có thể mất nút, sai thứ tự hoặc sai độ cao. Cần thiết kế **đồng bộ hoặc cấu trúc dữ liệu đồng thời** bảo vệ bất biến dưới các lịch thực thi được cho phép.
+5. Search 10: compares **8 → 12 → 10**. Search 11: **8 → 12 → 10**, then enters **10's empty right child** and returns not found.
+6. Tree becomes a right-skewed chain `1→2→3→4→5→6`, height **5**. Searching the bottom key needs **6 node comparisons**, scaling as \(\Theta(n)\) for n keys.
+7. Tree has root **4**, children 2/6, leaves 1/3/5/7, height **2**. Same keys inserted ascending yield a skewed chain, so **shapes differ**.
+8. Successor of 8 is **10**, the smallest key in the right subtree. Move 10 into the root and **delete old node 10** from 12's subtree, reattaching any child of the removed node.
+9. Level 0 holds at most 1 node, level 1 at most 2, level h at most \(2^h\); geometric sum is \(2^{h+1}-1\). For n=15, minimum height is **3** since \(2^4-1=15\).
+10. Skewed BST has \(h=n-1\), worst-case search \(\Theta(n)\). AVL keeps \(h=O(\log n)\), worst-case search **\(O(\log n)\)** under constant-cost comparisons. Balancing does not make full n-node traversal sublinear.
+11. After left rotation, y is subtree root with left child x; x takes A on left and B on right; C stays y's right child. Inorder before/after stays **A, x, B, y, C**.
+12. **LL** case: **right rotate at 30**. Final root is **20**, children **10** and **30**.
+13. **LR** case: **left rotate at 10**, then **right rotate at 30**; final root **20**.
+14. Balance factor \(BF=3-1=\mathbf{2}\). Since \(|BF|>1\), node **violates AVL**.
+15. E.g.: **no red node has a red child** and **every path to a NIL leaf has the same black-node count**. Color rules bound **overall path length ratios**, without forcing per-node child height differences to 0 or 1.
+16. Returns **[3,4,5]**, k=3. Even though locating the region takes \(O(\log n)\) on a balanced tree, **emitting k keys** has lower bound \(\Omega(k)\) under constant-cost output writes.
+17. (a) **Min-heap** or priority queue. (b) **AVL/Red–Black** or similar ordered key set. (c) **Hash table** with suitable hash distribution. (d) **B-tree/B+ tree** or page-oriented index family.
+18. Inserting the second product treats it as a **duplicate key** and fails to store it. Use composite key **`(price_cents, product_id)`** or store a list of products per price node.
+19. Node position reflects ancestor bounds. Mutating key in place can violate its interval, misrouting searches. **Delete the old key and insert the new key** per the index update contract, keeping source data and index consistent.
+20. With `lo=0,hi=9`, `mid=4`, key at index 4 is **5**, so root is **5**. One node per key: **\(\Theta(n)\)** time, **\(\Theta(n)\)** node memory, height **\(O(\log n)\)** from near-even splitting.
+21. Full traversal visits **n = one million nodes**, work order **\(\Theta(n)\)**. Yet recursing nearly n levels deep can hit **Python's recursion/stack limit**. Iterative traversal or balanced trees avoid this risk.
+22. **No.** Concurrent operations can read stale metadata, overwrite links, or interleave rotations; the tree can lose nodes, break order, or corrupt heights. Proper **synchronization or concurrent data structures** are needed to protect invariants across permitted schedules.
 
-## 24. Checklist tự đánh giá
+## 24. Self-Assessment Checklist
 
-- [ ] Tôi biết cây có gốc, cạnh, nút lá, cây con, độ sâu và độ cao là gì.
-- [ ] Tôi phân biệt được cây nhị phân, BST, heap và các loại cây cân bằng.
-- [ ] Tôi biết quy ước độ cao theo **số cạnh**, cây rỗng cao −1.
-- [ ] Tôi có thể giải thích bất biến BST trên **mọi hậu duệ**, không chỉ nút con trực tiếp.
-- [ ] Tôi hiểu và truy vết được tìm, chèn, xóa khóa trên BST.
-- [ ] Tôi biết xử lý **ba trường hợp xóa** và vai trò của successor.
-- [ ] Tôi đọc được thứ tự preorder, inorder, postorder và level-order.
-- [ ] Tôi giải thích được vì sao inorder của BST khóa phân biệt tạo dãy tăng.
-- [ ] Tôi phân tích thao tác theo độ cao \(h\) thay vì mặc định mọi BST đều có \(O(\log n)\).
-- [ ] Tôi vẽ được cây lệch khi chèn khóa theo thứ tự và so sánh với cây cân đối.
-- [ ] Tôi chứng minh được phép quay trái/phải giữ nguyên inorder.
-- [ ] Tôi nhận ra LL, RR, LR, RL và công thức balance factor của AVL.
-- [ ] Tôi hiểu vì sao bất biến AVL và Red–Black dẫn tới độ cao logarit.
-- [ ] Tôi biết cân bằng phải được bảo vệ **sau mỗi cập nhật**, không chỉ lúc xây cây ban đầu.
-- [ ] Tôi hiểu B-tree/B+ tree dùng nút đa nhánh để giảm số mức truy cập trang.
-- [ ] Tôi biết khi nào bảng băm, mảng đã sắp xếp, heap hay BST cân bằng phù hợp hơn.
-- [ ] Tôi nhận diện rủi ro khóa trùng, khóa bị sửa, metadata sai và đệ quy quá sâu.
-- [ ] Tôi nhớ rằng truy vấn khoảng có chi phí phụ thuộc **số phần tử được trả về**.
-- [ ] Tôi xem xét **tính nhất quán và đồng thời** khi dùng cây làm chỉ mục trong hệ thống thực.
+- [ ] I know what rooted trees, edges, leaves, subtrees, depth, and height are.
+- [ ] I can distinguish binary trees, BSTs, heaps, and balanced search trees.
+- [ ] I know the **edge-count** height convention, empty tree height −1.
+- [ ] I can explain the BST invariant over **all descendants**, not just direct children.
+- [ ] I understand and can trace BST search, insertion, and deletion.
+- [ ] I know how to handle all **three deletion cases** and the successor's role.
+- [ ] I can trace preorder, inorder, postorder, and level-order traversals.
+- [ ] I can explain why inorder on a distinct-key BST yields ascending order.
+- [ ] I analyze operations in terms of height \(h\) instead of assuming every BST is \(O(\log n)\).
+- [ ] I can draw a skewed tree from ordered inserts and compare it to a balanced tree.
+- [ ] I can prove left/right rotations preserve inorder sequence.
+- [ ] I recognize LL, RR, LR, RL and the AVL balance factor formula.
+- [ ] I understand why AVL and Red–Black invariants imply logarithmic height.
+- [ ] I know balance must be maintained **after every update**, not just on initial construction.
+- [ ] I understand B-tree/B+ tree multi-way nodes reduce storage page accesses.
+- [ ] I know when hash tables, sorted arrays, heaps, or balanced BSTs fit better.
+- [ ] I recognize hazards of duplicate keys, mutated keys, stale metadata, and excessive recursion.
+- [ ] I remember range-query cost depends on the **number of returned elements**.
+- [ ] I account for **consistency and concurrency** when using trees as indices in real systems.
 
-**Điểm cốt lõi:** cây giúp biểu diễn dữ liệu phân cấp; **BST** thêm bất biến thứ tự để loại bỏ cả cây con khi tìm. Nhưng tốc độ các thao tác đi theo đường gốc–lá phụ thuộc vào **độ cao \(h\)**: cây lệch có thể làm chi phí tăng đến **\(\Theta(n)\)**. Các cây tự cân bằng như **AVL** và **Red–Black** dùng phép quay cùng những bất biến bổ sung để giữ **\(h=O(\log n)\)**, nhờ đó cung cấp tra cứu và cập nhật có thứ tự với chặn xấu nhất tốt hơn. Chọn đúng cấu trúc còn phải xét truy vấn khoảng, dữ liệu trùng, bộ nhớ, I/O, đồng thời và nhu cầu hệ thống thực tế.
+**Core takeaway:** trees represent hierarchical data; **BSTs** add an ordering invariant to prune entire subtrees during search. Yet root-to-leaf operation speed depends on **height \(h\)**: skewed trees can degrade costs to **\(\Theta(n)\)**. Self-balancing trees like **AVL** and **Red–Black** use rotations and auxiliary invariants to maintain **\(h=O(\log n)\)**, delivering ordered lookups and updates with strong worst-case bounds. Choosing the right structure also depends on range queries, duplicates, memory, I/O, concurrency, and real system needs.

@@ -1,72 +1,72 @@
-# Partial fulfillment: bảo vệ quy tắc giao hàng từng phần
+# Partial fulfillment: protecting partial delivery rules
 
-Trong chương **Fulfillment Rules**, partial fulfillment là việc thực hiện một đơn hàng qua nhiều lần giao, nhiều kiện hoặc nhiều kho. Ví dụ, khách mua năm sản phẩm nhưng kho A chỉ sẵn ba sản phẩm; hệ thống giao ba trước và giữ hai sản phẩm cho đợt sau.
+In the **Fulfillment Rules** chapter, partial fulfillment is executing an order across multiple shipments, multiple parcels, or multiple warehouses. For example, a customer buys five items, but warehouse A only has three available; the system ships three first and holds two for a later batch.
 
-Sự linh hoạt này tạo ra những đường lạm dụng logic: gửi hai yêu cầu cùng lúc để giao vượt số lượng, hủy phần đã xuất kho để nhận lại tiền, dùng callback trùng để cộng số lượng hai lần, hoặc ghép dòng hàng của đơn khác vào một shipment. Bài học tập trung vào business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử những tình huống đó.
+This flexibility creates logic abuse paths: sending two simultaneous requests to over-ship, cancelling already-shipped inventory to get a refund, using duplicate callbacks to double-count delivered quantity, or attaching another order's line item to a shipment. This lesson focuses on business invariants, state machines, object-level authorization, transactions, idempotency, and testing those scenarios.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Biểu diễn chính xác phần chưa giao, phần đang thực hiện, phần đã bàn giao và phần đã hủy của từng dòng đơn.
-- Đặt điều kiện để các yêu cầu giao từng phần không tranh chấp cùng một lượng hàng.
-- Phân biệt quyền của khách hàng, nhân viên kho, dịch vụ điều phối và bên vận chuyển.
-- Xử lý giao, hủy, trả hàng và hoàn tiền theo những sổ theo dõi riêng nhưng liên kết được với nhau.
-- Thiết kế idempotency và đối soát cho các tác dụng phụ không thể rollback bằng transaction cơ sở dữ liệu.
+- Accurately represent unfulfilled, in-progress, handed-over, and cancelled quantities per order line.
+- Enforce conditions so partial fulfillment requests cannot contend for and double-claim the same inventory quota.
+- Distinguish permissions of customers, warehouse staff, orchestration services, and carriers.
+- Handle shipping, cancellation, returns, and refunds across separate yet linkable ledgers.
+- Design idempotency and reconciliation for side effects that cannot be rolled back by database transactions.
 
-Phạm vi ví dụ là đơn bán hàng có số lượng nguyên theo từng dòng, một tenant có thể có nhiều kho và đơn có thể giao nhiều lần. Đổi sản phẩm, hàng cân đo theo số thập phân, giao sản phẩm số và bộ sản phẩm có cấu trúc cần quy tắc bổ sung. Không áp dụng máy móc phép đếm trong bài cho những mô hình đó.
+The example scope covers sales orders with integer quantities per line, where one tenant may have multiple warehouses and an order may ship in multiple batches. Product exchanges, decimal-measured bulk goods, digital goods, and structured product bundles require additional rules. Do not mechanically apply the counting math here to those models.
 
-Các trạng thái và chính sách được chọn trong bài là một thiết kế minh họa, không phải quy tắc bắt buộc cho mọi hệ thống bán hàng.
+The states and policies chosen in this lesson are an illustrative design, not mandatory rules for every sales system.
 
-## 2. Tách các khái niệm dễ bị nhập làm một
+## 2. Separating concepts often conflated into one
 
-| Khái niệm | Câu hỏi được trả lời | Điều không được suy diễn |
+| Concept | Question answered | What must not be inferred |
 | --- | --- | --- |
-| Order line | Khách đã đặt mặt hàng nào, bao nhiêu và theo điều kiện nào? | Một dòng đơn không đồng nghĩa một lần giao |
-| Fulfillment allocation | Bao nhiêu đơn vị của dòng đơn đã được dành cho một lần thực hiện? | Giữ hạn mức thực hiện chưa chứng minh đã giao hàng |
-| Inventory reservation | Kho đã giữ lượng tồn nào để thực hiện? | Có tồn kho không đồng nghĩa còn được phép giao trên đơn |
-| Shipment | Kiện hoặc chuyến giao chứa những phần hàng nào? | Một shipment thành công không làm cả đơn thành công |
-| Carrier handover | Kho đã bàn giao cho bên vận chuyển chưa? | Tạo nhãn vận chuyển chưa phải bàn giao |
-| Delivery | Người nhận đã nhận hàng theo bằng chứng được chấp nhận chưa? | Bàn giao cho đơn vị vận chuyển chưa phải giao tới người nhận |
-| Return | Hàng nào đã được trả và xử lý theo quy trình trả hàng? | Hàng trả về không tự mở lại hạn mức giao của đơn gốc |
-| Refund | Giá trị tiền nào được hoàn trên giao dịch nào? | Số lượng hủy không tự chứng minh tiền đã hoàn |
+| Order line | Which item, how many, and under what terms did the customer order? | One order line does not mean one shipment |
+| Fulfillment allocation | How many units of the order line are committed to one execution batch? | Holding fulfillment quota does not prove goods shipped |
+| Inventory reservation | What stock has the warehouse held for execution? | Having stock does not mean the order is still eligible to ship |
+| Shipment | Which items are contained in a parcel or delivery run? | One successful shipment does not make the whole order complete |
+| Carrier handover | Has the warehouse handed the parcel to the carrier? | Creating a shipping label is not handover |
+| Delivery | Has the recipient received the goods per accepted evidence? | Handing over to a carrier is not delivery to the recipient |
+| Return | Which goods were returned and processed via return workflow? | Returned goods do not automatically reopen the original order's shipping quota |
+| Refund | What monetary value is refunded on which transaction? | Cancelled quantity does not automatically prove money was refunded |
 
-Đặc biệt, trạng thái `PARTIALLY_FULFILLED` của cả đơn chỉ là bản tóm tắt. Quyết định có được tạo lần giao tiếp theo hay hủy một phần phải dựa trên dữ liệu từng dòng và các lần thực hiện liên quan.
+In particular, an order-level `PARTIALLY_FULFILLED` status is just a summary. Decisions on whether to create the next shipment or partially cancel must be based on per-line data and related fulfillment batches.
 
-## 3. Mô hình đe dọa của giao hàng từng phần
+## 3. Threat model of partial fulfillment
 
-Người có thể gây ra yêu cầu sai không chỉ là người dùng bên ngoài. Một tài khoản nhân viên có quyền kho A, tác vụ nền cũ hoặc tích hợp gửi lặp cũng có thể làm vi phạm quy tắc nếu ứng dụng tin dữ liệu đầu vào quá mức.
+Bad requests do not come solely from external users. A staff account with access to warehouse A, a stale background job, or a retrying integration can also violate rules if the application trusts input data too much.
 
-| Tình huống | Lỗi thiết kế | Hậu quả |
+| Scenario | Design flaw | Consequence |
 | --- | --- | --- |
-| Gửi hai yêu cầu mỗi yêu cầu giao ba trên đơn còn bốn | Đọc số dư rồi ghi ở các transaction tách rời | Giao sáu dù chỉ còn bốn |
-| Lặp cùng một dòng đơn hai lần trong payload | Chỉ kiểm tra từng phần tử độc lập | Tổng lượng vượt giới hạn dù từng phần tử có vẻ hợp lệ |
-| Trộn `orderLineId` của đơn khác | Kiểm tra quyền ở order nhưng tải line bằng ID riêng | Lấy hàng từ dòng không thuộc quyền |
-| Chọn kho ngoài phạm vi được quản lý | Chỉ kiểm tra vai trò chung `WAREHOUSE_STAFF` | Điều chuyển hoặc xuất hàng trái quyền |
-| Gửi `shippedQty`, giá hoặc trạng thái từ client | Ánh xạ trực tiếp DTO vào entity | Tự tạo bằng chứng giao hàng hoặc thay giá trị đơn |
-| Hủy đồng thời lúc kho bàn giao hàng | Không có điểm quyết định chung giữa hủy và giao | Vừa xuất hàng vừa mở quyền hoàn tiền |
-| Callback cùng sự kiện đến nhiều lần | Cộng lượng mỗi khi nhận HTTP request | Ghi nhận giao hoặc hoàn thành nhiều lần |
-| Callback đến sai thứ tự | So sánh trạng thái bằng thứ tự số đơn giản | Lùi trạng thái hoặc bỏ qua bước bắt buộc |
-| Tách đơn thành nhiều chuyến để tính lại ưu đãi | Áp lại công thức cấp đơn cho từng shipment | Tăng chiết khấu hoặc hưởng lại trợ giá |
-| Timeout khi tạo chuyến bên ngoài rồi tạo chuyến mới | Coi không có phản hồi là không có tác dụng | Hai chuyến vật lý cho cùng lượng hàng |
+| Send two requests each shipping three when four remain | Read balance then write in separate transactions | Ship six when only four remain |
+| Repeat the same order line twice in a payload | Check each array element independently | Total quantity exceeds limit even though each element looks valid |
+| Mix in `orderLineId` from another order | Check authorization on order, but load line by ID alone | Pull goods from an unauthorized line |
+| Choose a warehouse outside managed scope | Check only generic `WAREHOUSE_STAFF` role | Unauthorized transfer or shipment |
+| Send `shippedQty`, price, or status from client | Map DTO directly into entity | Forge delivery evidence or alter order value |
+| Cancel concurrently with warehouse handover | No shared decision point between cancel and ship | Both ship goods and open refund rights |
+| Same event callback arrives multiple times | Increment quantity on every HTTP request | Record delivery or completion multiple times |
+| Out-of-order callbacks | Compare states using simple numeric ordering | Regress state or skip mandatory steps |
+| Split order into multiple shipments to re-apply promotions | Re-run order-level formula per shipment | Inflate discounts or double-claim subsidies |
+| Timeout creating external shipment, then create a new one | Treat no response as no side effect | Two physical shipments for the same quantity |
 
-Mã shipment khó đoán và xác thực webhook đều cần thiết theo thiết kế tương ứng, nhưng không thay thế kiểm tra quan hệ order–line–allocation–warehouse và điều kiện chuyển trạng thái.
+Unpredictable shipment IDs and webhook authentication are necessary per design, but they do not replace checking order–line–allocation–warehouse relationships and state-transition conditions.
 
-## 4. Đặt bất biến số lượng theo từng dòng đơn
+## 4. Establishing quantity invariants per order line
 
-### 4.1. Các đại lượng không chồng lấn
+### 4.1. Non-overlapping buckets
 
-Với một dòng đơn, đặt:
+For an order line, define:
 
-- `O` — số lượng được chấp nhận đặt mua của dòng đơn.
-- `C` — số lượng đã hủy trước khi bàn giao, theo quyết định hủy hợp lệ.
-- `F` — số lượng đang cam kết cho các lần thực hiện nhưng chưa được ghi nhận đã bàn giao.
-- `H` — số lượng lũy kế đã được ghi nhận bàn giao hợp lệ cho bên vận chuyển.
-- `U` — số lượng chưa được cam kết thực hiện và chưa hủy.
+- `O` — accepted ordered quantity for the line.
+- `C` — quantity cancelled prior to handover, per valid cancellation decision.
+- `F` — quantity currently committed to fulfillment batches but not yet recorded as handed over.
+- `H` — cumulative quantity validly recorded as handed over to the carrier.
+- `U` — quantity neither committed to fulfillment nor cancelled.
 
-`F` gồm hàng đang giữ chỗ, lấy hàng, đóng gói, chờ gửi lệnh giao và cả phần chưa rõ kết quả bàn giao. Một lượng hàng không được đồng thời nằm trong hai allocation đang hoạt động. Khi đã chuyển sang `H`, chính lượng đó không còn được tính trong `F`.
+`F` covers stock being reserved, picked, packed, awaiting dispatch command, as well as portions with uncertain handover outcomes. A single unit of quantity must not reside in two active allocations simultaneously. Once moved to `H`, that exact quantity is no longer counted in `F`.
 
-Bất biến cốt lõi:
+Core invariants:
 
 ```text
 O >= 0
@@ -75,116 +75,116 @@ O = C + F + H + U
 U = O - C - F - H
 ```
 
-Các đại lượng trên là các nhóm trong sổ theo dõi nghiệp vụ của hệ thống. Với bàn giao chưa xác định, thực tế vật lý có thể đã xảy ra nhưng hệ thống chưa có bằng chứng đủ tin cậy; phần đó tiếp tục chiếm `F` cho tới khi đối soát, thay vì trở thành lượng tự do để giao lại.
+These buckets belong to the system's business tracking ledger. For an uncertain handover, physical handover may have occurred without the system having sufficiently reliable evidence yet; that portion remains in `F` until reconciled, rather than becoming free quantity to re-ship.
 
-Ví dụ:
+Example:
 
-| Đại lượng | Giá trị | Ý nghĩa |
+| Quantity | Value | Meaning |
 | --- | --- | --- |
-| `O` | 10 | Khách đặt mười sản phẩm |
-| `C` | 2 | Hai sản phẩm đã được hủy hợp lệ |
-| `F` | 3 | Ba sản phẩm đang được thực hiện |
-| `H` | 4 | Bốn sản phẩm đã được ghi nhận bàn giao |
-| `U` | 1 | Chỉ một sản phẩm còn được phép tạo allocation mới |
+| `O` | 10 | Customer ordered ten items |
+| `C` | 2 | Two items validly cancelled |
+| `F` | 3 | Three items currently in fulfillment |
+| `H` | 4 | Four items recorded as handed over |
+| `U` | 1 | Only one item remains eligible for a new allocation |
 
-Không dùng công thức `O - H` để quyết định có thể giao thêm bao nhiêu. Công thức đó bỏ qua lượng đã hủy và lượng đã được cam kết ở lần giao khác.
+Do not use `O - H` to decide how much more can be shipped. That formula ignores cancelled quantity and quantity already committed to other batches.
 
-### 4.2. Mỗi thao tác chuyển lượng giữa những nhóm xác định
+### 4.2. Every operation moves quantity between defined buckets
 
-| Thao tác | Tiền điều kiện | Thay đổi số lượng |
+| Operation | Precondition | Quantity change |
 | --- | --- | --- |
-| Cam kết thực hiện `q` | `q > 0` và `q <= U` | `U -= q`, `F += q` |
-| Hủy lượng chưa được cam kết | `q > 0` và `q <= U` | `U -= q`, `C += q` |
-| Bỏ allocation để lập kế hoạch lại | Dừng thực hiện đã được xác nhận an toàn | `F -= q`, `U += q` |
-| Hủy lượng đang cam kết | Đã dừng và thu hồi quyền kiểm soát hàng an toàn | `F -= q`, `C += q` |
-| Xác nhận bàn giao | Đúng allocation, `q` chưa từng được xác nhận bàn giao | `F -= q`, `H += q` |
-| Giao tới người nhận | Có bằng chứng hợp lệ, không vượt lượng đã bàn giao | Cập nhật sổ delivery; không tăng `H` lần nữa |
-| Nhận hàng trả về | Đúng đối tượng trả hàng và lượng được phép | Cập nhật sổ return; không tự giảm `H` |
+| Commit fulfillment `q` | `q > 0` and `q <= U` | `U -= q`, `F += q` |
+| Cancel uncommitted quantity | `q > 0` and `q <= U` | `U -= q`, `C += q` |
+| Release allocation for replanning | Fulfillment stop safely confirmed | `F -= q`, `U += q` |
+| Cancel committed quantity | Stopped and physical control safely revoked | `F -= q`, `C += q` |
+| Confirm handover | Matching allocation, `q` not previously handed over | `F -= q`, `H += q` |
+| Deliver to recipient | Valid evidence, not exceeding handed-over quantity | Update delivery ledger; do not increment `H` again |
+| Receive returned goods | Valid return target and permitted quantity | Update return ledger; do not automatically decrement `H` |
 
-Nếu lượng đã bàn giao được trả về, `H` vẫn phản ánh lịch sử bàn giao. Việc nhập lại tồn là thay đổi ở sổ tồn kho. Nếu muốn giao thay thế, phải có nghiệp vụ replacement với hạn mức, căn cứ và liên kết riêng; không xóa lịch sử giao để biến hàng trả thành quyền giao mới.
+If handed-over goods are returned, `H` still reflects handover history. Restocking is a change in the inventory ledger. If sending a replacement, there must be a separate replacement workflow with its own quota, basis, and linkage; do not erase shipping history to turn returned goods into fresh shipping quota.
 
-Sổ delivery có thể theo dõi `D`, với `0 <= D <= H`. Trong ví dụ chỉ xét trả hàng sau khi đã giao tới người nhận, lượng đã chấp nhận trả `R` thỏa `0 <= R <= D`. Hàng bị từ chối tại cửa hoặc hoàn về trước khi giao thành công cần nhánh nghiệp vụ riêng; không ép các trường hợp đó vào cùng định nghĩa `R`.
+The delivery ledger can track `D`, with `0 <= D <= H`. In an example considering returns only after recipient delivery, accepted return quantity `R` satisfies `0 <= R <= D`. Refused deliveries or returns before successful delivery need separate business branches; do not force those cases into the same definition of `R`.
 
-### 4.3. Bất biến ngoài số lượng
+### 4.3. Non-quantity invariants
 
-- Đơn, dòng đơn, allocation và shipment phải thuộc cùng tenant và quan hệ dữ liệu hợp lệ.
-- SKU, biến thể và đơn vị tính thực hiện phải khớp với dòng đơn; thay thế sản phẩm phải qua quy tắc riêng.
-- Tổng lượng của các allocation còn chiếm hạn mức phải khớp `F`; tổng bàn giao hợp lệ phải khớp `H`.
-- Lượng giữ tồn tại từng kho phải nhất quán với nhu cầu giữ tồn của allocation theo mô hình tồn kho đã chọn; không trừ tồn hai lần khi chuyển bước.
-- Giao hàng từng phần không tự thay đổi giá chốt, ưu đãi cấp đơn, chủ thể thanh toán hoặc địa chỉ giao đã được phê duyệt.
-- Chỉ chuyển trạng thái bằng lệnh có chủ thể, điều kiện và bằng chứng phù hợp.
+- Order, order line, allocation, and shipment must belong to the same tenant with valid data relationships.
+- Executed SKU, variant, and unit of measure must match the order line; item substitution must go through separate rules.
+- The sum of allocations still holding quota must match `F`; total valid handovers must match `H`.
+- Held inventory at each warehouse must remain consistent with allocation holding requirements per chosen inventory model; do not deduct inventory twice across steps.
+- Partial fulfillment does not automatically alter finalized prices, order-level promotions, payment principals, or approved shipping addresses.
+- State transitions occur only via commands with proper principals, preconditions, and evidence.
 
-Với số lượng nguyên, dùng kiểu số đủ miền giá trị và kiểm tra tràn số khi cộng payload. Không cho số âm, số thập phân hoặc giá trị ngoài giới hạn lọt qua bước chuẩn hóa rồi biến thành cách tăng số dư.
+For integer quantities, use numeric types with sufficient range and check for overflow when summing payloads. Do not let negative numbers, decimals, or out-of-bounds values slip past normalization and turn into ways to inflate balances.
 
-## 5. Thiết kế trạng thái cho từng lần thực hiện
+## 5. Designing states for each fulfillment batch
 
-Một state machine minh họa:
+An illustrative state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> RESERVED: Giữ hạn mức đơn và tồn kho
-    RESERVED --> PICKING: Kho nhận việc
-    PICKING --> PACKED: Xác nhận đóng gói
-    PACKED --> DISPATCH_PENDING: Ghi ý định bàn giao
-    DISPATCH_PENDING --> HANDED_OVER: Có xác nhận bàn giao
-    DISPATCH_PENDING --> DISPATCH_UNCERTAIN: Chưa rõ kết quả bên ngoài
-    DISPATCH_UNCERTAIN --> HANDED_OVER: Đối soát xác nhận đã bàn giao
-    DISPATCH_UNCERTAIN --> PACKED: Xác nhận chưa bàn giao và còn kiểm soát hàng
+    DRAFT --> RESERVED: Hold order quota and inventory
+    RESERVED --> PICKING: Warehouse claims work
+    PICKING --> PACKED: Packing confirmed
+    PACKED --> DISPATCH_PENDING: Handover intent recorded
+    DISPATCH_PENDING --> HANDED_OVER: Handover confirmed
+    DISPATCH_PENDING --> DISPATCH_UNCERTAIN: External outcome unknown
+    DISPATCH_UNCERTAIN --> HANDED_OVER: Reconciliation confirms handover
+    DISPATCH_UNCERTAIN --> PACKED: Confirmed not handed over and goods still controlled
     HANDED_OVER --> IN_TRANSIT
     IN_TRANSIT --> DELIVERED
-    RESERVED --> CANCELLED: Thu hồi giữ chỗ an toàn
-    PACKED --> CANCELLED: Xác nhận dừng và thu hồi hàng
+    RESERVED --> CANCELLED: Hold safely revoked
+    PACKED --> CANCELLED: Stop and recovery confirmed
     CANCELLED --> [*]
     DELIVERED --> [*]
 ```
 
-`DRAFT` ở đây chỉ là bản kế hoạch chưa chiếm hạn mức. Từ `RESERVED` đến các trạng thái chờ xác nhận bàn giao, lượng vẫn chiếm `F`. Khi chuyển sang `HANDED_OVER`, lượng đó được chuyển một lần từ `F` sang `H`.
+`DRAFT` here is merely a plan not yet holding quota. From `RESERVED` through states awaiting handover confirmation, the quantity still occupies `F`. When transitioning to `HANDED_OVER`, that quantity moves once from `F` to `H`.
 
-Sơ đồ giản lược một số trạng thái lỗi, giao thất bại và yêu cầu hủy. Với hàng đang `PICKING`, một yêu cầu hủy có thể cần chờ kho xác nhận dừng trước khi trở thành `CANCELLED`. Không được giải phóng hạn mức chỉ vì khách vừa nhấn nút hủy.
+The diagram simplifies some error, failed-delivery, and cancellation-request states. For goods currently in `PICKING`, a cancellation request may need to wait for warehouse stop confirmation before becoming `CANCELLED`. Quota must not be released just because the customer clicked cancel.
 
-`DISPATCH_UNCERTAIN` rất quan trọng: timeout hoặc lỗi mạng có thể xảy ra sau khi đối tác đã nhận lệnh. Một phản hồi không rõ không phải bằng chứng để chuyển về `RESERVED`, giải phóng lượng hoặc lập chuyến khác.
+`DISPATCH_UNCERTAIN` is critical: timeouts or network errors can occur after a partner has already received the command. An unknown response is not evidence to revert to `RESERVED`, release quantity, or schedule another shipment.
 
-### 5.1. Trạng thái của cả đơn là kết quả tổng hợp
+### 5.1. Order-level status is an aggregated result
 
-Có thể hiển thị các trạng thái như:
+Statuses such as these can be displayed:
 
-- Chưa bắt đầu thực hiện: chưa có lượng bàn giao và chưa có allocation hoạt động.
-- Đang thực hiện: có allocation hoạt động nhưng chưa có lượng bàn giao.
-- Đã thực hiện một phần: có lượng đã bàn giao nhưng vẫn còn lượng chưa xử lý hoặc đang thực hiện.
-- Đã xử lý hết lượng đặt: mọi đơn vị đã được hủy hoặc ghi nhận bàn giao, không còn `F` và `U`.
+- Not yet started: no handed-over quantity and no active allocations.
+- In progress: active allocations exist, no handed-over quantity yet.
+- Partially fulfilled: handed-over quantity exists, while unprocessed or in-progress quantity remains.
+- Fully processed: all ordered units are cancelled or recorded as handed over; both `F` and `U` are zero.
 
-“Đã xử lý hết lượng đặt” không có nghĩa toàn bộ hàng đã được khách nhận hoặc nghĩa vụ tài chính đã kết thúc. Đơn hủy toàn bộ cũng không nên hiển thị là giao thành công. Cần giữ các trạng thái fulfillment, delivery, payment và refund riêng thay vì ép chúng vào một cờ `completed`.
+"Fully processed" does not mean all goods were received by the customer or financial obligations are settled. A fully cancelled order should also not display as successfully delivered. Keep fulfillment, delivery, payment, and refund statuses separate rather than cramming them into a single `completed` flag.
 
-## 6. Quyền theo đối tượng và nguồn dữ liệu có thẩm quyền
+## 6. Object-level authorization and authoritative data sources
 
-Một ma trận quyền mẫu:
+Sample authorization matrix:
 
-| Chủ thể | Quyền có thể được cấp | Điều vẫn phải kiểm tra |
+| Principal | Permissions that may be granted | What must still be checked |
 | --- | --- | --- |
-| Khách sở hữu đơn | Xem phần giao của đơn, yêu cầu hủy phần còn được phép | Ownership hiện tại, trạng thái và phạm vi lượng được hủy |
-| Nhân viên kho | Nhận việc, lấy hàng, đóng gói trong kho được giao | Tenant, warehouse, assignment, loại lệnh và hạn mức |
-| Dịch vụ điều phối | Tạo allocation theo chính sách | Nguồn lệnh được tin cậy, lượng còn lại, tồn và điều kiện thanh toán |
-| Tích hợp vận chuyển | Báo sự kiện trong shipment đã ánh xạ | Danh tính tích hợp, mã chuyến, ý nghĩa sự kiện và trạng thái hiện tại |
-| Nhân viên hỗ trợ | Yêu cầu ngoại lệ theo chính sách | Quyền cụ thể, lý do, phạm vi ngoại lệ và phê duyệt nếu cần |
+| Order-owning customer | View order shipments, request cancellation of eligible portion | Current ownership, state, and cancellable quantity scope |
+| Warehouse staff | Claim work, pick, pack in assigned warehouse | Tenant, warehouse, assignment, command type, and limits |
+| Orchestration service | Create allocations per policy | Trusted command source, remaining quantity, stock, and payment terms |
+| Carrier integration | Report events for mapped shipments | Integration identity, shipment ID, event semantics, and current state |
+| Support staff | Request exceptions per policy | Specific permission, reason, exception scope, and approval if needed |
 
-Vai trò là một phần của quyết định. `WAREHOUSE_STAFF` không tự cấp quyền thao tác mọi kho; `CUSTOMER` không tự cấp quyền thao tác mọi đơn.
+Role is only part of the decision. `WAREHOUSE_STAFF` does not automatically grant permission to operate across every warehouse; `CUSTOMER` does not automatically grant access to every order.
 
-Máy chủ phải tải và đối chiếu các quan hệ sau:
+The server must load and cross-verify these relationships:
 
 ```text
-tenant của actor được xác minh
-    -> order trong tenant đó
-        -> order line thực sự thuộc order
-            -> allocation thuộc line và kho được phép
-                -> shipment chứa đúng allocation
+verified actor's tenant
+    -> order within that tenant
+        -> order line actually belonging to order
+            -> allocation belonging to line and permitted warehouse
+                -> shipment containing that exact allocation
 ```
 
-`tenantId`, `warehouseId`, `orderLineId` và `shipmentId` trong request đều có thể bị sửa. Không tải line chỉ bằng ID rồi tin rằng nó thuộc order xuất hiện trên URL. Những quan hệ này nên được hỗ trợ bằng khóa ngoại hoặc ràng buộc tương đương ở mô hình dữ liệu.
+`tenantId`, `warehouseId`, `orderLineId`, and `shipmentId` in requests can all be tampered with. Do not load a line by ID alone and trust it belongs to the order in the URL. These relationships should be backed by foreign keys or equivalent data-model constraints.
 
-Client có thể yêu cầu số lượng, nhưng không được tự cung cấp kết luận `fulfilled=true`, `handedOverQty`, giá trị được hoàn hoặc số dư còn lại. Các giá trị đó được suy ra từ dữ liệu có thẩm quyền và lệnh nghiệp vụ hợp lệ.
+The client can request quantities, but must not supply conclusions like `fulfilled=true`, `handedOverQty`, refundable amounts, or remaining balances. Those values derive from authoritative data and valid business commands.
 
-## 7. Mô hình dữ liệu tối thiểu
+## 7. Minimal data model
 
 ```text
 order_lines
@@ -238,39 +238,39 @@ integration_inbox
   received_at, processing_result
 ```
 
-Mô hình này minh họa quan hệ và điểm kiểm soát, không phải schema hoàn chỉnh. Nếu một allocation có thể được bàn giao hoặc giải phóng từng phần, cần kiểm soát `handed_over_qty + released_qty <= quantity`; nếu không hỗ trợ, phải chia thành các phần có định danh rõ ràng trước khi thực hiện.
+This model illustrates relationships and control points, not a complete schema. If an allocation can be partially handed over or released, enforce `handed_over_qty + released_qty <= quantity`; if unsupported, split into distinctly identified slices before execution.
 
-Chọn nguồn sự thật rõ ràng cho số lượng. Có thể dùng sổ sự kiện làm nguồn và bộ đếm làm dữ liệu dẫn xuất, hoặc cập nhật bộ đếm cùng sự kiện trong transaction. Không để các endpoint tự chọn nguồn nào thuận tiện rồi đưa ra kết luận khác nhau.
+Choose a clear source of truth for quantities. You can use an event ledger as truth with counters as derived data, or update counters alongside events in a transaction. Do not let endpoints pick whichever source is convenient and produce conflicting conclusions.
 
-Ràng buộc dữ liệu hữu ích gồm:
+Useful data constraints include:
 
-- Các lượng không âm; tổng hủy, cam kết và bàn giao không vượt lượng đặt.
-- Quan hệ cùng tenant giữa order, line, allocation và shipment.
-- Khóa duy nhất cho một thao tác bàn giao và cho phạm vi idempotency.
-- Không gắn cùng một phần allocation vào nhiều shipment đang có hiệu lực trái với mô hình đã chọn.
-- Kiểu trạng thái hợp lệ và trường bằng chứng bắt buộc cho các trạng thái cuối.
+- Non-negative quantities; sum of cancelled, committed, and handed-over quantities cannot exceed ordered quantity.
+- Same-tenant relationship across order, line, allocation, and shipment.
+- Unique keys for a single handover operation and for idempotency scopes.
+- Prevent binding the same allocation slice to multiple active shipments contrary to the chosen model.
+- Valid status types and mandatory evidence fields for terminal states.
 
-Ràng buộc tổng trên nhiều bản ghi thường cần transaction, khóa hoặc cách điều phối tương đương; một `CHECK` trên từng allocation riêng lẻ không tự bảo vệ tổng của cả dòng đơn.
+Aggregate sum constraints across multiple records typically require transactions, locks, or equivalent coordination; a `CHECK` constraint on an individual allocation does not protect the order line's total.
 
-## 8. Tạo allocation trong transaction
+## 8. Creating allocations inside a transaction
 
-### 8.1. Vì sao kiểm tra rồi ghi có thể sai?
+### 8.1. Why check-then-write can fail
 
-Giả sử dòng đơn còn `U = 4`:
+Suppose an order line has `U = 4` remaining:
 
 ```text
-T1 đọc U = 4, muốn cam kết 3
-T2 đọc U = 4, muốn cam kết 3
-T1 thấy 3 <= 4, tạo allocation A
-T2 thấy 3 <= 4, tạo allocation B
-Tổng cam kết mới = 6, vượt lượng còn lại
+T1 reads U = 4, wants to commit 3
+T2 reads U = 4, wants to commit 3
+T1 sees 3 <= 4, creates allocation A
+T2 sees 3 <= 4, creates allocation B
+New committed total = 6, exceeding remaining quantity
 ```
 
-Thêm kiểm tra ở giao diện hoặc thêm một lần đọc không giải quyết được điểm tranh chấp. Quyết định cho phép và thao tác chiếm hạn mức phải được tuần tự hóa.
+Adding UI checks or an extra read does not resolve the contention point. The authorization decision and quota reservation must be serialized.
 
-### 8.2. Chuẩn hóa toàn bộ lệnh trước khi giữ lượng
+### 8.2. Normalize the entire command before holding quantities
 
-Một payload như sau có thể vượt kiểm tra theo từng phần tử:
+A payload like this can bypass per-element checks:
 
 ```json
 {
@@ -281,11 +281,11 @@ Một payload như sau có thể vượt kiểm tra theo từng phần tử:
 }
 ```
 
-Nếu line A chỉ còn năm, mỗi phần tử riêng đều có vẻ hợp lệ nhưng tổng tám là không hợp lệ. Chọn một hợp đồng rõ ràng: từ chối dòng bị lặp, hoặc gộp theo dòng và đơn vị tính bằng phép cộng có kiểm tra tràn số rồi mới xét hạn mức. Dấu vân tay idempotency cũng phải dựa trên lệnh đã chuẩn hóa đó.
+If line A only has five left, each individual element looks valid while the sum of eight is invalid. Pick an explicit contract: reject duplicate lines, or merge by line and unit of measure with overflow-checked addition before checking quota. The idempotency fingerprint must also be based on that normalized command.
 
-### 8.3. Luồng xử lý minh họa bằng Java
+### 8.3. Illustrative processing flow in Java
 
-Đây là mã giả mô tả quyết định nghiệp vụ, không phải triển khai Java hoàn chỉnh. Ví dụ giả định hạn mức đơn và giữ tồn được quản lý trong cùng cơ sở dữ liệu giao dịch.
+This is pseudocode describing business decisions, not a complete Java implementation. The example assumes order quota and inventory holds are managed in the same transactional database.
 
 ```java
 AllocationReceipt allocate(Principal principal, AllocateCommand command) {
@@ -306,7 +306,7 @@ AllocationReceipt allocate(Principal principal, AllocateCommand command) {
         requireOrderAllowsFulfillment(order);
         requirePaymentPolicySatisfied(order);
 
-        // Mọi luồng liên quan dùng cùng thứ tự lấy khóa.
+        // All related flows use the same lock acquisition order.
         List<OrderLine> lines = orderLines.lockSorted(
             actor.tenantId(), order.id(), cmd.lineIds()
         );
@@ -339,19 +339,19 @@ AllocationReceipt allocate(Principal principal, AllocateCommand command) {
 }
 ```
 
-Các thuộc tính quan trọng của luồng này:
+Key properties of this flow:
 
-1. Tất cả dòng yêu cầu phải thực sự thuộc đơn đã được phân quyền; thiếu hoặc thừa dòng là lỗi, không được lặng lẽ bỏ qua.
-2. Nếu một dòng không đủ lượng hoặc kho không đủ tồn, ví dụ chọn rollback toàn bộ lệnh. Nếu sản phẩm cho phép nhận một phần yêu cầu, hợp đồng phải trả rõ lượng được nhận cho từng dòng và bảo vệ bất biến cho phần đã nhận.
-3. Giữ hạn mức đơn, tạo allocation, giữ tồn, audit và outbox cùng commit hoặc cùng rollback.
-4. Khi đợi khóa rồi nhận được quyền xử lý, phải kiểm tra dữ liệu hiện tại. Không dùng số dư hoặc quyền đọc từ trước transaction để ghi.
-5. Chỉ phát lệnh cho kho sau khi trạng thái đã commit; không để kho thực hiện một allocation sẽ bị rollback.
+1. All requested lines must actually belong to the authorized order; missing or extra lines are errors, never silently ignored.
+2. If one line lacks quota or warehouse lacks stock, the example rolls back the entire command. If the product allows partial acceptance of a request, the contract must explicitly report accepted quantities per line and preserve invariants for the accepted portion.
+3. Order-quota hold, allocation creation, stock reservation, audit, and outbox commit or roll back together.
+4. Once lock acquisition succeeds, check current data. Do not use balances or permissions read before the transaction to perform writes.
+5. Only dispatch commands to the warehouse after state has committed; never let the warehouse execute an allocation that ends up rolling back.
 
-Nếu dùng hệ thống tồn kho bên ngoài, không được giả định hai bên có chung transaction. Có thể chiếm trước hạn mức đơn ở trạng thái chờ giữ tồn, phát yêu cầu qua outbox, rồi xác nhận hoặc bù trừ. Trong thời gian kết quả giữ tồn chưa rõ, lượng vẫn phải chiếm hạn mức để ngăn tạo allocation trùng. Việc giải phóng chỉ diễn ra khi biết chắc quy trình có thể hủy an toàn.
+If using an external inventory system, do not assume both sides share a transaction. You can pre-claim order quota in a reservation-pending state, emit the request via outbox, and then confirm or compensate. While the reservation outcome is unknown, the quantity must continue occupying quota to prevent duplicate allocations. Release occurs only when it is certain the workflow can safely cancel.
 
-### 8.4. Cập nhật có điều kiện là một lựa chọn khác
+### 8.4. Conditional update as an alternative
 
-Ý tưởng chiếm hạn mức của một dòng:
+Idea for claiming quota on a single line:
 
 ```sql
 UPDATE order_lines
@@ -366,56 +366,56 @@ WHERE tenant_id = :tenant_id
       - fulfillment_committed_qty - handed_over_qty >= :quantity;
 ```
 
-Phải kiểm tra số dòng cập nhật bằng một. Không cập nhật được có thể do dữ liệu đổi hoặc không còn hạn mức; không được coi là thành công rồi tiếp tục gửi lệnh kho.
+You must check that affected row count equals one. Zero rows updated can mean data changed or quota ran out; do not treat it as success and proceed to send warehouse commands.
 
-SQL trên chỉ là một phần của transaction. Nó không tự kiểm tra quyền actor, trạng thái đơn, thanh toán, kho, tồn, quan hệ shipment hoặc idempotency. Với nhiều dòng, phải bảo đảm toàn bộ phần đã cập nhật được rollback khi một dòng không đạt điều kiện, trừ khi hợp đồng nghiệp vụ cho phép kết quả từng phần rõ ràng.
+The SQL above is just one part of a transaction. It does not check actor authorization, order state, payment, warehouse, inventory, shipment relationships, or idempotency on its own. With multiple lines, ensure all updated parts roll back if one line fails conditions, unless the business contract explicitly allows partial outcomes.
 
-Tất cả luồng hủy, đổi lượng và bàn giao phải tham gia cùng giao thức khóa hoặc cập nhật có điều kiện. Một luồng an toàn không cứu được luồng khác vẫn ghi đè số lượng trực tiếp.
+All cancellation, quantity-edit, and handover flows must participate in the same locking or conditional-update protocol. One safe flow cannot rescue another flow that overwrites quantities directly.
 
-## 9. Bàn giao và hủy phải tranh chấp trên cùng quyền thực hiện
+## 9. Handover and cancellation must contend for the same execution right
 
-### 9.1. Xác nhận bàn giao một lần
+### 9.1. Confirming handover once
 
-Lệnh xác nhận bàn giao phải xác định đúng shipment, allocation và lượng chưa từng được bàn giao. Trong transaction:
+A handover confirmation command must identify the exact shipment, allocation, and quantity not yet handed over. Inside the transaction:
 
-1. Xác thực chủ thể hoặc tích hợp có quyền xác nhận bước này.
-2. Khóa dữ liệu theo thứ tự thống nhất và kiểm tra trạng thái hiện tại.
-3. Kiểm tra lượng xác nhận không vượt phần allocation còn được bàn giao.
-4. Chuyển lượng từ `F` sang `H`, cập nhật trạng thái và ghi định danh thao tác bàn giao.
-5. Cập nhật giữ tồn hoặc xuất tồn theo mô hình tồn kho, bảo đảm không tiêu thụ cùng lượng tồn hai lần.
-6. Ghi audit và outbox; commit.
+1. Authenticate the principal or integration authorized to confirm this step.
+2. Lock data in consistent order and verify current state.
+3. Verify the confirmed quantity does not exceed the allocation's remaining hand-overable portion.
+4. Move quantity from `F` to `H`, update state, and record the handover operation identifier.
+5. Update inventory hold or stock deduction per inventory model, ensuring the same stock is not consumed twice.
+6. Write audit and outbox; commit.
 
-Tạo nhãn, in phiếu hoặc quét mã kiện là bằng chứng cho các bước tương ứng, không tự động là bằng chứng đối tác đã nhận hàng. Nếu cần xác nhận bởi nhiều bên, state machine phải thể hiện các bước đó.
+Creating a label, printing a slip, or scanning a parcel is evidence of those respective steps, not automatically proof the partner received the goods. If confirmation by multiple parties is needed, the state machine must represent those steps.
 
-### 9.2. Hủy phần chưa được cam kết và phần đã vào kho là hai lệnh khác nhau
+### 9.2. Cancelling uncommitted vs. warehouse-committed goods are different commands
 
-Nếu còn `U = 2`, hệ thống có thể cho hủy tối đa hai đơn vị chưa cam kết theo chính sách. Nhưng hủy ba đơn vị đang nằm ở `F` cần dừng các allocation cụ thể, không chỉ cộng ba vào `C`.
+If `U = 2` remains, the system may allow cancelling up to two uncommitted units per policy. However, cancelling three units residing in `F` requires stopping the specific allocations, not merely adding three to `C`.
 
-Với allocation đã lấy hàng hoặc đã đóng gói, luồng hủy phải bảo đảm người hoặc hệ thống có thẩm quyền xác nhận dừng và thu hồi hàng. Thời gian chờ xác nhận không được trả lượng đó về `U` để một tác vụ khác giao lại.
+For allocations already picked or packed, the cancellation flow must ensure an authoritative person or system confirms stopping and recovering the goods. Waiting for confirmation must not return that quantity to `U` for another task to ship.
 
-Ví dụ cuộc đua:
+Race example:
 
 ```text
-Lệnh A: xác nhận bàn giao allocation X, q = 3
-Lệnh B: hủy allocation X, q = 3
+Command A: confirm handover allocation X, q = 3
+Command B: cancel allocation X, q = 3
 
-Nếu A thắng:
-  q chuyển F -> H; B không được hủy như hàng chưa giao.
-Nếu B thắng và đã dừng hàng an toàn:
-  q chuyển F -> C; A không được bàn giao allocation đã hủy.
+If A wins:
+  q moves F -> H; B cannot cancel it as unshipped goods.
+If B wins and has safely stopped goods:
+  q moves F -> C; A cannot hand over a cancelled allocation.
 ```
 
-Đây là điểm quyết định trong hệ thống, nhưng còn cần giao thức vận hành ở kho. Nếu kho đã có thể giao hàng ngoài hệ thống trước khi đọc quyết định hủy, khóa cơ sở dữ liệu không thể lấy lại hàng vật lý. Quy trình quét, xác nhận bàn giao và quyền phát lệnh phải làm cho quyết định số lượng có hiệu lực trong thực tế.
+This is a system decision point, yet operational warehouse protocols are also required. If the warehouse can physically hand over goods outside the system before reading a cancellation decision, database locks cannot pull back physical goods. Scanning workflows, handover confirmations, and dispatch authority must make quantity decisions effective in practice.
 
-### 9.3. Hủy hết phần còn lại
+### 9.3. Cancelling all remaining quantity
 
-“Hủy phần còn lại” phải được tính từ trạng thái hiện tại dưới cơ chế đồng bộ. Không dùng số lượng client nhìn thấy cách đó vài phút. Nếu một phần đang chờ đối soát bàn giao, phản hồi cần phân biệt phần đã hủy được, phần phải chờ và phần đã chuyển sang luồng trả hàng.
+"Cancel remaining" must be calculated from current state under synchronization. Do not use quantities the client saw minutes earlier. If part of the line is awaiting handover reconciliation, the response should distinguish what was cancelled, what is pending, and what has moved to the return flow.
 
-Một đơn có thể kết thúc với `O = C + H` và `F = U = 0`. Đó là kết quả hợp lệ của việc giao một phần và hủy phần còn lại; không sửa `O` thành `H` để làm mất dấu lượng đã hủy.
+An order can end with `O = C + H` and `F = U = 0`. That is a valid outcome of shipping partially and cancelling the rest; do not overwrite `O` to equal `H` and erase cancelled quantity history.
 
-## 10. API theo lệnh và idempotency
+## 10. Command-based APIs and idempotency
 
-Một API tạo allocation có thể nhận yêu cầu sau:
+An allocation-creation API might accept:
 
 ```http
 POST /orders/{orderId}/fulfillment-allocations
@@ -430,114 +430,114 @@ Content-Type: application/json
 }
 ```
 
-Các bước tiếp theo dùng lệnh riêng như nhận việc, đóng gói, yêu cầu hủy hoặc xác nhận bàn giao. Tránh một endpoint chung cho phép client tự PATCH mọi trạng thái và bộ đếm.
+Subsequent steps use dedicated commands such as claiming work, packing, requesting cancellation, or confirming handover. Avoid a generic endpoint allowing clients to arbitrarily PATCH any status and counter.
 
-Một phạm vi idempotency minh họa:
+An illustrative idempotency scope:
 
 ```text
 (tenant_id, actor_id, command_type, idempotency_key)
 ```
 
-Dấu vân tay của lệnh phải bao gồm order, warehouse, các dòng đã chuẩn hóa, lượng và những điều kiện khác có ý nghĩa. Không chỉ dùng `orderId`, vì một đơn có thể có nhiều lần giao hợp lệ khác nhau.
+The command fingerprint must include order, warehouse, normalized lines, quantities, and other meaningful conditions. Do not use `orderId` alone, because an order can legitimately have multiple distinct shipments.
 
-| Trường hợp | Kết quả cần có |
+| Case | Required outcome |
 | --- | --- |
-| Cùng khóa, cùng chủ thể, cùng nội dung đã commit | Trả biên nhận của lệnh cũ |
-| Cùng khóa nhưng đổi số lượng hoặc kho | Từ chối vì nội dung lệnh khác |
-| Hai request cùng khóa đến đồng thời | Unique constraint hoặc cơ chế giữ chỗ tương đương ngăn cùng thực thi |
-| Dùng khóa mới nhưng cố giao lại phần đã bàn giao | Bất biến lượng và trạng thái vẫn chặn |
-| Lỗi trước commit | Không có allocation, giữ tồn hoặc kết quả thành công nửa vời |
-| Commit xong nhưng mất phản hồi | Gửi lại không tạo allocation mới |
+| Same key, same principal, same committed content | Return the original command receipt |
+| Same key but changed quantity or warehouse | Reject due to different command payload |
+| Two concurrent requests with same key | Unique constraint or equivalent reservation blocks parallel execution |
+| New key trying to re-ship already handed-over portion | Quantity invariants and state still block |
+| Failure before commit | No allocation, stock hold, or partial success left behind |
+| Committed but response lost | Retry does not create a new allocation |
 
-Idempotency không tự cho phép actor xem toàn bộ dữ liệu kết quả lịch sử. Biên nhận nên tối thiểu; các API lấy dữ liệu mới tiếp tục kiểm tra quyền hiện tại. Thời gian lưu khóa cũng không thể là ranh giới duy nhất chống giao lặp: trạng thái bền vững và hạn mức phải bảo vệ sau khi khóa đã hết thời gian lưu.
+Idempotency does not automatically grant the actor permission to view all historical result details. Receipts should be minimal; APIs fetching fresh data continue checking current authorization. Key retention also cannot be the sole defense against duplicate shipping: durable states and quotas must continue protecting after keys expire.
 
-### 10.1. Lệnh ra ngoài cần định danh thao tác ổn định
+### 10.1. Outbound commands need stable operation identifiers
 
-Khi gọi đối tác tạo chuyến, dùng một `dispatch_operation_id` ổn định cho đúng lần bàn giao dự kiến. Gửi lại cùng thao tác cần giữ nguyên định danh mà đối tác hỗ trợ, thay vì sinh ID mới mỗi lần retry.
+When calling a partner to create a shipment, use a stable `dispatch_operation_id` for that exact intended handover. Retrying the same operation should keep the same identifier supported by the partner, rather than generating a new ID on every retry.
 
-Outbox giúp không mất ý định gửi sau commit, nhưng không bảo đảm tác dụng ngoài xảy ra đúng một lần. Nếu đối tác hỗ trợ khóa chống trùng, dùng khóa đó; nếu không, cần khả năng truy vấn, đối soát hoặc can thiệp vận hành. Không tự động tạo chuyến mới khi chưa xác định chuyến cũ có tồn tại hay không.
+Outbox ensures dispatch intent is not lost after commit, but does not guarantee external side effects occur only once. If the partner supports deduplication keys, use them; if not, query, reconciliation, or operational intervention is required. Do not automatically create a new shipment before determining whether the old one exists.
 
-## 11. Callback trùng, sai thứ tự và không rõ kết quả
+## 11. Duplicate, out-of-order, and uncertain callbacks
 
-Một luồng nhận callback nên tách ba câu hỏi:
+A callback ingestion flow should separate three questions:
 
-1. Thông điệp có đến từ tích hợp được tin cậy không?
-2. Thông điệp có ánh xạ đúng tenant, shipment và thao tác vận chuyển không?
-3. Sự kiện này có hợp lệ đối với trạng thái và số lượng hiện tại không?
+1. Did the message come from a trusted integration?
+2. Does the message map to the exact tenant, shipment, and shipping operation?
+3. Is this event valid given the current state and quantities?
 
-Xác thực chữ ký hoặc kênh gọi chỉ trả lời câu hỏi đầu tiên. Một callback thật vẫn có thể bị lặp, đến trễ hoặc chứa mã chuyến đã được ánh xạ sai trong hệ thống.
+Verifying a signature or call channel only answers the first question. An authentic callback can still repeat, arrive late, or carry a shipment code mis-mapped in the system.
 
-Dùng inbox với định danh như `(tenant_id, provider_id, external_event_id)` để nhận diện cùng một sự kiện đã được xử lý. Việc đánh dấu inbox và cập nhật nghiệp vụ cần nhất quán; không đánh dấu thành công trước rồi mất cập nhật số lượng khi tiến trình dừng.
+Use an inbox with an identifier like `(tenant_id, provider_id, external_event_id)` to detect already-processed events. Marking the inbox and applying business updates must be consistent; do not mark success first and lose the quantity update if the process crashes.
 
-Chống trùng theo ID sự kiện chưa đủ nếu đối tác phát hai event ID khác nhau cho cùng một thay đổi. State machine và định danh thao tác bàn giao phải ngăn lần thứ hai tăng `H`. Trạng thái cuối không được quay về đang xử lý chỉ vì một sự kiện cũ đến sau.
+Deduplicating by event ID is insufficient if the partner emits two different event IDs for the same transition. The state machine and handover operation identifier must block a second increment to `H`. Terminal states must not revert to in-progress just because a stale event arrives later.
 
-Nếu sự kiện `DELIVERED` đến trước bằng chứng bàn giao mà mô hình yêu cầu, có thể lưu chờ xử lý hoặc kích hoạt đối soát. Không tự cộng toàn bộ số lượng ở từng trạng thái để “đuổi kịp” chuỗi. Chỉ cho phép suy ra bước còn thiếu khi hợp đồng tích hợp và bằng chứng nghiệp vụ quy định rõ điều đó.
+If a `DELIVERED` event arrives before handover evidence required by the model, you can store it pending or trigger reconciliation. Do not automatically increment quantities across intermediate states to "catch up" the sequence. Inferring missing steps is only permissible when the integration contract and business evidence explicitly define it.
 
-Một tác vụ đối soát cần phát hiện:
+A reconciliation job should detect:
 
-- Allocation chiếm lượng nhưng không có công việc kho hoặc sự kiện tương ứng.
-- Chuyến đã tạo bên ngoài nhưng hệ thống còn chờ xác nhận.
-- Số lượng cộng từ allocation không khớp bộ đếm dòng đơn.
-- Hàng vật lý đã bàn giao nhưng giao dịch ghi nhận bị thiếu.
-- Yêu cầu hủy đang chờ trong khi bên vận chuyển đã nhận hàng.
+- Allocations holding quota without corresponding warehouse work or events.
+- Shipments created externally while local state still awaits confirmation.
+- Sum of allocation quantities mismatching order-line counters.
+- Physical goods handed over with missing recorded transactions.
+- Pending cancellation requests while the carrier has already received the goods.
 
-Đối soát phải tạo điều chỉnh có căn cứ và truy vết. Không tự giảm `H`, đặt lại bộ đếm hoặc giải phóng lượng chỉ để làm các bảng khớp nhau.
+Reconciliation must create substantiated, traceable adjustments. Do not blindly decrement `H`, reset counters, or release quantities just to make tables match.
 
-## 12. Giá, thanh toán và hoàn tiền khi giao nhiều lần
+## 12. Pricing, payment, and refunds across multiple shipments
 
-### 12.1. Không tính lại giá chốt cho từng shipment
+### 12.1. Do not recalculate finalized prices per shipment
 
-Giả sử dòng đơn có ba sản phẩm, mỗi sản phẩm 100.000 đồng, tổng giảm giá của dòng là 30.000 đồng. Giá trị hàng sau giảm là 270.000 đồng, tương đương 90.000 đồng mỗi sản phẩm trong ví dụ chia hết này. Phí giao hàng cấp đơn là 30.000 đồng, theo chính sách thu một lần ở đợt giao đầu.
+Suppose an order line has three items at 100,000 VND each, with a line discount of 30,000 VND. The discounted goods value is 270,000 VND, equivalent to 90,000 VND per unit in this evenly divisible example. Order-level shipping fee is 30,000 VND, charged once on the first shipment by policy.
 
-| Đợt | Lượng | Giá trị hàng được phân bổ | Phí giao được phân bổ | Tổng |
+| Batch | Quantity | Allocated goods value | Allocated shipping fee | Total |
 | --- | --- | --- | --- | --- |
-| Đợt một | 2 | 180.000 | 30.000 | 210.000 |
-| Đợt hai | 1 | 90.000 | 0 | 90.000 |
-| Cộng | 3 | 270.000 | 30.000 | 300.000 |
+| Batch one | 2 | 180,000 | 30,000 | 210,000 |
+| Batch two | 1 | 90,000 | 0 | 90,000 |
+| Total | 3 | 270,000 | 30,000 | 300,000 |
 
-Không áp lại giảm giá 30.000 đồng hoặc thu lại toàn bộ phí giao mỗi khi tạo shipment. Phân bổ giá trị cần được lưu và đối soát sao cho tổng bằng giá trị đã chốt của đơn theo chính sách.
+Do not re-apply the 30,000 VND discount or charge the full shipping fee again on every shipment. Value allocation must be persisted and reconciled so the sum equals the order's finalized value per policy.
 
-Nếu phép chia không hết, dùng đơn vị tiền nhỏ nhất và quy tắc phân bổ phần dư xác định trước; không dùng số thực nhị phân để cộng tiền. Các lần giao sau phải sử dụng kết quả phân bổ bền vững, tránh mỗi service tự làm tròn một cách.
+If division leaves a remainder, use the smallest currency unit and a deterministic remainder-allocation rule; do not use binary floats to sum money. Subsequent shipments must use the persisted allocation results, avoiding each service rounding independently.
 
-### 12.2. Điều kiện thanh toán cũng là một bất biến chia sẻ
+### 12.2. Payment conditions are also a shared invariant
 
-Chính sách có thể là trả trước toàn bộ, thu theo từng đợt hoặc thu khi nhận hàng. Mỗi mô hình có điều kiện khác nhau; không nên mặc định mọi đơn đều phải đã thu đủ toàn bộ trước khi tạo allocation.
+Policy may be full prepayment, per-shipment capture, or cash on delivery. Each model has different conditions; do not assume every order must be fully captured before creating allocations.
 
-Nếu hệ thống cho xuất hàng theo giá trị đã thu, hai shipment đồng thời không được cùng dùng một khoản tiền khả dụng làm bằng chứng. Cần theo dõi giá trị đã dành cho các lần giao đang chờ cùng với giá trị đã thực hiện, hoặc dùng quyết định cấp phép tương đương được bảo vệ nhất quán.
+If the system releases shipments against captured funds, two concurrent shipments must not use the same available funds as coverage. Track value already committed to pending shipments alongside fulfilled value, or use an equivalent consistently guarded authorization decision.
 
-Thu tiền thành công ở nhà cung cấp, cấp quyền xuất hàng trong hệ thống và giao hàng vật lý là các bước riêng. Timeout thu tiền không được tự động coi là chưa thu để thu lại bằng một thao tác mới.
+Capturing funds at a provider, granting shipping rights locally, and physically delivering goods are separate steps. A capture timeout must not automatically be treated as uncaptured to trigger a new capture operation.
 
-### 12.3. Hủy, trả hàng và hoàn tiền có sổ hạn mức riêng
+### 12.3. Cancellations, returns, and refunds have separate quota ledgers
 
-Số lượng có thể hủy không đồng nghĩa số tiền có thể hoàn. Quyết định hoàn cần xét giá trị hàng được phân bổ, giá trị đã thu, chính sách phí, các khoản hoàn đã thành công và khoản hoàn đang xử lý.
+Cancellable quantity does not equal refundable money. Refund decisions must account for allocated goods value, captured amount, fee policies, completed refunds, and in-progress refunds.
 
-Một nguyên tắc bảo vệ cho cùng phạm vi tiền đủ điều kiện là:
+A guarding principle for the eligible monetary scope:
 
 ```text
 refund_completed + refund_in_progress + refund_requested_now
     <= refundable_captured_amount
 ```
 
-`refundable_captured_amount` phải được tính từ giao dịch và điều kiện nghiệp vụ hợp lệ, không lấy từ client hoặc từ giá hiện tại của sản phẩm. Các yêu cầu hoàn đồng thời cần tranh chấp trên cùng hạn mức tiền. Nếu khoản hoàn thất bại chắc chắn, hạn mức đang giữ được giải phóng theo quy trình; timeout chưa rõ kết quả vẫn cần đối soát.
+`refundable_captured_amount` must be computed from valid transactions and business terms, never taken from the client or current catalog price. Concurrent refund requests must contend over the same monetary limit. If a refund definitively fails, held quota is released per workflow; timeouts with unknown outcomes still require reconciliation.
 
-Đích hoàn tiền không được thay tùy ý chỉ vì đơn đã giao một phần. Quyền yêu cầu hoàn, quyền duyệt và đích hoàn là các quyết định riêng cần được kiểm soát.
+Refund destination must not change arbitrarily just because the order shipped partially. Permission to request a refund, permission to approve, and refund destination are distinct decisions requiring control.
 
-## 13. Những thay đổi liên quan có thể làm kế hoạch cũ mất hiệu lực
+## 13. Relevant changes can invalidate old plans
 
-Trong khoảng thời gian giữa giữ chỗ và bàn giao, người dùng hoặc tác vụ khác có thể đổi địa chỉ, hủy một dòng, sửa lựa chọn giao, khóa tài khoản hoặc áp dụng trạng thái giữ đơn.
+Between reservation and handover, a user or another job might change the address, cancel a line, alter delivery options, lock the account, or place an order hold.
 
-Chọn chính sách cụ thể cho từng loại thay đổi:
+Choose a specific policy for each change type:
 
-- Khóa thay đổi khi đã cam kết thực hiện, hoặc yêu cầu dừng và lập kế hoạch lại.
-- Tăng `terms_version` khi điều kiện quan trọng thay đổi và buộc allocation kiểm tra phiên bản trước bước không thể đảo ngược.
-- Lưu phiên bản địa chỉ đã được phê duyệt cho shipment; không để một tác vụ cũ tự giao theo địa chỉ đã bị thay thế mà không có quyết định rõ ràng.
-- Kiểm tra trạng thái giữ đơn và quyền thực hiện ở thời điểm phát hành bước nhạy cảm, không chỉ lúc tạo allocation.
+- Lock out edits once fulfillment is committed, or require stopping and replanning.
+- Increment `terms_version` when critical conditions change and force allocations to check the version before irreversible steps.
+- Store the approved address version for the shipment; do not let an old job ship to a superseded address without an explicit decision.
+- Check order-hold status and execution permissions at the time sensitive steps are issued, not only at allocation creation.
 
-Một tác vụ nền có payload đúng ở hôm qua chưa chắc còn được thực hiện hôm nay. Khi chạy lại, cần tải dữ liệu có thẩm quyền, kiểm tra phiên bản và trạng thái hiện tại. Nếu điều kiện không còn khớp, dừng hoặc đưa vào quy trình xử lý ngoại lệ thay vì ghi đè về trạng thái cũ.
+A background task whose payload was valid yesterday may no longer be executable today. On execution, load authoritative data and verify current versions and state. If conditions no longer match, stop or route to exception handling instead of overwriting with stale state.
 
-## 14. Audit và giám sát phục vụ điều tra
+## 14. Audit and monitoring for investigation
 
-Một sự kiện nghiệp vụ có thể ghi:
+A business event may record:
 
 ```json
 {
@@ -557,51 +557,51 @@ Một sự kiện nghiệp vụ có thể ghi:
 }
 ```
 
-Bổ sung thời điểm sự kiện được khai báo, thời điểm được hệ thống ghi nhận, phiên bản dữ liệu và căn cứ ngoại lệ nếu có. Phân biệt thời gian của đối tác với thời gian nhận để điều tra callback đến trễ.
+Include event declared time, system recorded time, data versions, and exception basis if any. Distinguish partner event time from receipt time to investigate late callbacks.
 
-Không ghi token tích hợp, cookie hoặc toàn bộ dữ liệu cá nhân không cần thiết vào audit. Bằng chứng cần được bảo vệ và chỉ tham chiếu trong sự kiện nếu nội dung của nó nhạy cảm.
+Do not log integration tokens, cookies, or unnecessary personal data into audit logs. Evidence should be protected and only referenced in events if its content is sensitive.
 
-Các tín hiệu nên theo dõi gồm số lần bị từ chối do vượt lượng, yêu cầu khác tenant, lặp khóa với nội dung khác, giao nhiều đợt bất thường, trạng thái bàn giao không rõ kéo dài và sai lệch giữa kho với sổ đơn. Một cảnh báo giúp phát hiện bất thường; việc khóa hay phê duyệt ngoại lệ vẫn cần chính sách rõ ràng.
+Signals to monitor include rejections due to over-quantity, cross-tenant requests, reused keys with differing payloads, unusually split shipments, prolonged uncertain handover states, and discrepancies between warehouse and order ledgers. Alerts help detect anomalies; blocking or approving exceptions still requires explicit policy.
 
-## 15. Kiểm thử tình huống tấn công logic
+## 15. Logic-attack scenario testing
 
-Kiểm thử phải xác nhận dữ liệu bền vững ở order line, allocation, tồn kho và sự kiện. Chỉ kiểm tra HTTP 200 hay 409 không chứng minh bất biến được giữ.
+Tests must verify durable state in order lines, allocations, inventory, and events. Checking only HTTP 200 or 409 does not prove invariants hold.
 
-| Nhóm | Tình huống | Kết quả cần chứng minh |
+| Group | Scenario | Outcome to prove |
 | --- | --- | --- |
-| Luồng chuẩn | Đặt năm, giao hai rồi giao ba | Tổng `H` bằng năm; không còn `F`, `U`; không ghi trùng |
-| Hủy phần còn lại | Đặt năm, bàn giao hai, hủy ba chưa cam kết | `H = 2`, `C = 3`; không giả thành giao đủ năm |
-| Vượt lượng | Còn ba nhưng yêu cầu bốn | Không tạo allocation hoặc giữ tồn nửa vời |
-| Dòng lặp | Cùng line xuất hiện hai lần, tổng vượt lượng | Lệnh bị từ chối sau chuẩn hóa hoặc theo quy tắc cấm trùng |
-| Giá trị bất thường | Lượng âm, bằng không, thập phân hoặc gây tràn | Bị chặn trước khi chiếm hạn mức |
-| Sai quan hệ | Line thuộc đơn khác dù actor có quyền với order trên URL | Không cam kết lượng, không làm lộ dữ liệu ngoài phạm vi |
-| Sai kho | Nhân viên kho A yêu cầu thao tác ở kho B | Không có tác dụng trái phạm vi |
-| Sửa dữ liệu bảo mật | Gửi giá, `handedOverQty` hoặc trạng thái vào API tạo allocation | Không thay được dữ liệu có thẩm quyền |
-| Hai lần cam kết | Còn bốn, hai transaction cùng yêu cầu ba | Nhiều nhất một yêu cầu được cam kết đầy đủ |
-| Hai dòng dùng cùng tồn | Hai đơn tranh chấp số tồn hữu hạn của cùng SKU | Không giữ hoặc xuất vượt tồn theo mô hình đã chọn |
-| Nhiều dòng | Một dòng hợp lệ, một dòng thiếu tồn | Kết quả tuân theo hợp đồng; không để allocation mồ côi |
-| Giao và hủy | Hai transaction xử lý cùng một allocation | Lượng chỉ rời `F` một lần theo nhánh thắng hợp lệ |
-| Hủy khi lấy hàng | Khách yêu cầu hủy lúc kho đang thao tác | Không giải phóng trước khi dừng và thu hồi hàng an toàn |
-| Timeout đối tác | Đã tạo chuyến nhưng mất phản hồi | Không tạo chuyến mới hoặc giải phóng lượng trước đối soát |
-| Gửi lại cùng khóa | Client mất phản hồi sau commit rồi retry | Cùng biên nhận; không tạo allocation, giữ tồn hoặc outbox mới |
-| Đổi nội dung cùng khóa | Giữ khóa nhưng đổi lượng hoặc kho | Bị từ chối do dấu vân tay không khớp |
-| Khóa mới | Gửi lại bàn giao với khóa mới | State machine và định danh thao tác chặn cộng `H` lần nữa |
-| Callback trùng | Cùng event ID đến nhiều lần | Chỉ một tác dụng nghiệp vụ |
-| Callback khác ID | Hai event ID cùng báo một lần bàn giao | Không tăng lượng hai lần |
-| Sai thứ tự | `DELIVERED` đến trước bước bắt buộc | Được lưu chờ hoặc đối soát theo hợp đồng, không tự vượt bước |
-| Lỗi transaction | Lỗi sau tăng `F` nhưng trước tạo giữ tồn | Toàn bộ rollback theo mô hình cùng transaction |
-| Trả hàng | Đã bàn giao năm, nhận trả hai | `H` không tự giảm; không tạo quyền giao lại hai |
-| Hoàn tiền đồng thời | Hai yêu cầu cùng dùng một hạn mức tiền | Không vượt giá trị có thể hoàn, kể cả khoản đang xử lý |
-| Tách nhiều đợt | Đơn bị chia thành nhiều shipment | Tổng giá, ưu đãi và phí phân bổ vẫn đúng chính sách |
-| Tác vụ cũ | Địa chỉ, phiên bản hoặc trạng thái giữ đơn đã đổi | Bước nhạy cảm không thực hiện bằng dữ liệu cũ trái phép |
+| Standard flow | Order five, ship two then ship three | Total `H` equals five; no remaining `F`, `U`; no duplicate records |
+| Cancel remaining | Order five, hand over two, cancel three uncommitted | `H = 2`, `C = 3`; not falsely marked as five delivered |
+| Over-quantity | Three remain, request four | No allocation or partial stock hold created |
+| Duplicate lines | Same line appears twice, sum exceeds remaining | Command rejected post-normalization or per anti-duplication rule |
+| Abnormal values | Negative, zero, decimal, or overflow-inducing quantities | Blocked before claiming quota |
+| Invalid relation | Line belongs to another order even though actor owns URL order | Quota not committed, out-of-scope data not leaked |
+| Wrong warehouse | Staff from warehouse A requests action in warehouse B | No out-of-scope effect |
+| Tamper protected fields | Send price, `handedOverQty`, or state to allocation API | Cannot alter authoritative data |
+| Double commit | Four remain, two transactions each request three | At most one request commits fully |
+| Two lines sharing stock | Two orders contend for finite stock of same SKU | Stock never reserved or shipped beyond chosen model |
+| Multi-line | One line valid, one line lacks stock | Outcome matches contract; no orphaned allocations left behind |
+| Ship and cancel | Two transactions act on same allocation | Quantity leaves `F` once per valid winning branch |
+| Cancel during picking | Customer requests cancel while warehouse is picking | Not released before safely stopping and recovering goods |
+| Partner timeout | Shipment created but response lost | No new shipment created or quantity released before reconciliation |
+| Resend same key | Client loses post-commit response and retries | Same receipt; no new allocation, stock hold, or outbox |
+| Swap payload same key | Keep key but change quantity or warehouse | Rejected due to fingerprint mismatch |
+| New key | Resend handover with new key | State machine and operation ID block incrementing `H` again |
+| Duplicate callback | Same event ID arrives multiple times | Only one business effect |
+| Different-ID callback | Two event IDs report the same handover | Quantity not incremented twice |
+| Out of order | `DELIVERED` arrives before mandatory step | Held pending or reconciled per contract, not skipping steps |
+| Transaction failure | Failure after incrementing `F` but before reserving stock | Full rollback per single-transaction model |
+| Return | Handed over five, return two | `H` does not auto-decrement; does not grant shipping right for two more |
+| Concurrent refunds | Two requests share one monetary limit | Never exceeds refundable value, including in-progress amounts |
+| Multi-batch split | Order split into multiple shipments | Total price, promotions, and fees allocated per policy |
+| Stale task | Address, version, or hold status changed | Sensitive step cannot execute with unauthorized stale data |
 
-Với kiểm thử đồng thời, dùng điểm đồng bộ có kiểm soát để hai transaction gặp nhau ở vị trí tranh chấp. Không chỉ gửi hai request rồi trông chờ hệ điều hành tạo đúng cuộc đua.
+For concurrency tests, use controlled synchronization points so both transactions collide at the contention spot. Do not just fire two requests and hope the OS schedules the exact race.
 
-Có thể kiểm tra thuộc tính trên nhiều chuỗi lệnh hợp lệ và không hợp lệ: sau mỗi bước đã commit, `C + F + H <= O`, mọi lượng không âm, mỗi lần bàn giao chỉ được tính một lần và sổ allocation khớp bộ đếm. Khi có hệ thống ngoài, kiểm tra thêm trạng thái chưa rõ kết quả và quá trình đối soát; không giả lập mọi timeout thành thất bại chắc chắn.
+Property checks can run across valid and invalid command sequences: after each committed step, `C + F + H <= O`, all quantities non-negative, each handover counted once, and allocation ledger matches counters. With external systems, also test unknown-outcome states and reconciliation; do not mock every timeout as guaranteed failure.
 
-## 16. Bài thực hành
+## 16. Practice exercise
 
-Một service đang có logic sau:
+A service currently has this logic:
 
 ```java
 void fulfill(String orderId, String lineId, int quantity) {
@@ -615,22 +615,22 @@ void fulfill(String orderId, String lineId, int quantity) {
 }
 ```
 
-Hãy phân tích:
+Analyze:
 
-1. Quyền đang được kiểm tra trên đối tượng và kho nào? `lineId` có chắc thuộc `orderId` không?
-2. Công thức còn lại bỏ sót những nhóm lượng nào? Giá trị âm hoặc dòng lặp có thể tác động ra sao?
-3. Hai request cùng đọc dữ liệu cũ có thể tạo bao nhiêu chuyến?
-4. `createShipment` thành công nhưng `save` lỗi sẽ để lại trạng thái gì? Retry sẽ làm gì?
-5. Tạo chuyến có đủ căn cứ để tăng lượng đã bàn giao không?
-6. Hủy, hoàn tiền và callback cần phối hợp với điểm quyết định nào?
+1. Which object and warehouse is authorization checked on? Is `lineId` guaranteed to belong to `orderId`?
+2. Which quantity buckets does the remaining-quantity formula miss? How can negative values or duplicate lines affect it?
+3. How many shipments can two requests reading stale data simultaneously create?
+4. If `createShipment` succeeds but `save` fails, what state is left behind? What will a retry do?
+5. Is creating a shipment sufficient basis to increment handed-over quantity?
+6. Which decision point must cancellation, refunds, and callbacks coordinate with?
 
-Một phương án sửa cần nêu được các bất biến lượng, allocation có định danh, quyền theo quan hệ dữ liệu, ranh giới transaction, định danh thao tác ngoài, idempotency, outbox hoặc cơ chế phát lệnh tương ứng và trạng thái đối soát. Sau đó dùng tình huống còn bốn nhưng hai yêu cầu cùng đòi ba để chứng minh hệ thống không tạo tổng cam kết sáu.
+A remediation plan must specify quantity invariants, identified allocations, relational authorization, transaction boundaries, external operation identifiers, idempotency, outbox or equivalent dispatch mechanisms, and reconciliation states. Then use the "four remain, two requests ask for three" scenario to demonstrate the system does not commit a total of six.
 
-## 17. Những điểm cần nhớ
+## 17. Key takeaways
 
-- Quyết định lượng có thể thực hiện phải tính cả phần đã hủy, phần đang cam kết và phần đã bàn giao theo từng dòng đơn.
-- Giữ tồn và giữ hạn mức đơn là hai kiểm soát khác nhau; cả hai đều phải nhất quán khi có yêu cầu đồng thời.
-- Tạo nhãn, bàn giao cho vận chuyển, giao tới người nhận, trả hàng và hoàn tiền là các sự kiện có ý nghĩa khác nhau.
-- Hủy chỉ giải phóng lượng khi quy trình thực hiện đã được dừng an toàn; kết quả bên ngoài chưa rõ phải được giữ để đối soát.
-- Idempotency bảo vệ retry, còn state machine và hạn mức bền vững bảo vệ cả những yêu cầu dùng khóa mới hoặc callback khác ID.
-- Giá, ưu đãi, phí và tiền hoàn cần sổ phân bổ và hạn mức riêng để việc chia đợt không tạo thêm quyền lợi trái quy tắc.
+- Fulfillment quantity decisions must account for cancelled, currently committed, and handed-over amounts per order line.
+- Inventory holds and order-quota holds are two distinct controls; both must remain consistent under concurrent requests.
+- Creating a label, carrier handover, delivery to recipient, return, and refund are events with distinct meanings.
+- Cancellation releases quantity only once the execution workflow has safely stopped; uncertain external outcomes must be retained for reconciliation.
+- Idempotency protects retries, while state machines and durable quotas also protect against requests using new keys or callbacks with different IDs.
+- Prices, promotions, fees, and refunds need separate allocation ledgers and limits so splitting shipments does not create unauthorized entitlements.

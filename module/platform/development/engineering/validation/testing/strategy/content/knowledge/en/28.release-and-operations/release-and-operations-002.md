@@ -1,160 +1,160 @@
-# Đối chiếu tiêu chí chất lượng và các ngoại lệ còn hiệu lực
+# Reconciling Quality Criteria and Active Exceptions
 
-## 1. Mục đích và phạm vi
+## 1. Purpose and Scope
 
-Trong giai đoạn phát hành và vận hành của VALIDATION_TESTING_STRATEGY, nhóm cần xác định bằng chứng kiểm thử có đáp ứng các tiêu chí chất lượng đã được thống nhất hay không, đồng thời nhận diện những ngoại lệ được phê duyệt và vẫn còn hiệu lực. Việc đối chiếu này biến kết quả kiểm thử thành căn cứ có thể kiểm tra cho quyết định phát hành: phát hành, phát hành có điều kiện theo thẩm quyền, hoặc tạm dừng để xử lý.
+During the release and operations phase of VALIDATION_TESTING_STRATEGY, the team must determine whether test evidence satisfies agreed quality criteria while identifying approved exceptions that remain active. This reconciliation turns test results into an auditable basis for the release decision: release, conditional release under proper authority, or hold for remediation.
 
-Tiêu chí chất lượng mô tả điều kiện cần đạt. Ngoại lệ mô tả một trường hợp cụ thể được chấp thuận xử lý khác với tiêu chí hoặc quy trình thông thường trong một phạm vi và khoảng thời gian xác định. Hai loại thông tin phải được xem xét cùng nhau nhưng giữ nguyên ý nghĩa riêng: ngoại lệ không tự động làm thay đổi tiêu chí gốc, và việc có một ngoại lệ trong hồ sơ không đồng nghĩa ngoại lệ đó còn hiệu lực tại thời điểm phát hành.
+Quality criteria describe conditions that must be met. An exception describes a specific case approved to be handled differently from standard criteria or processes within a defined scope and time window. Both pieces of information must be reviewed together while preserving their distinct meanings: an exception does not automatically alter the original criterion, and having an exception in the record does not mean it is still valid at release time.
 
-Bài học này trình bày cách xác định tiêu chí áp dụng, đối chiếu kết quả với bằng chứng, đánh giá trạng thái ngoại lệ và ghi nhận kết luận. Các ngưỡng định lượng, vai trò phê duyệt và quy định bắt buộc phải lấy từ chuẩn, hợp đồng, chính sách hoặc kế hoạch phát hành đang có hiệu lực của sản phẩm. Không tự đặt một ngưỡng chung cho mọi hệ thống.
+This lesson explains how to identify applicable criteria, reconcile results against evidence, evaluate exception validity, and document conclusions. Quantitative thresholds, approval roles, and mandatory rules must be drawn from the product's active standards, contracts, policies, or release plans. Never invent a single universal threshold for every system.
 
-## 2. Xác định đúng bộ tiêu chí áp dụng
+## 2. Identifying the Right Set of Applicable Criteria
 
-Trước khi đọc kết quả kiểm thử, cần xác định chính xác bộ tiêu chí dùng để đánh giá bản phát hành. Một tiêu chí chỉ có ý nghĩa khi biết nó áp dụng cho sản phẩm, phiên bản, môi trường và phạm vi thay đổi nào.
+Before reading test results, identify the exact set of criteria used to evaluate the release. A criterion is only meaningful when you know which product, version, environment, and change scope it applies to.
 
-Thông tin tối thiểu cần xác định gồm:
+Minimum information to establish includes:
 
-- **Nguồn tiêu chí:** tiêu chuẩn chất lượng, yêu cầu sản phẩm, hợp đồng dịch vụ, chính sách an toàn hoặc bảo mật, kế hoạch kiểm thử và điều kiện phát hành đã được phê duyệt.
-- **Phiên bản và thời điểm hiệu lực:** mã phiên bản, ngày áp dụng, lịch sử thay đổi và người hoặc nhóm chịu trách nhiệm duy trì.
-- **Phạm vi áp dụng:** dịch vụ, thành phần, luồng nghiệp vụ, nền tảng, môi trường, nhóm người dùng và loại thay đổi liên quan.
-- **Cách đo và điều kiện đạt:** phép đo, tập dữ liệu, tải thử, cấu hình, thời lượng quan sát, công cụ và ngưỡng chấp nhận.
-- **Điều kiện bắt buộc:** các yêu cầu mà việc không đáp ứng sẽ chặn phát hành theo chính sách hoặc cam kết hiện hành.
+- **Criterion source:** quality standards, product requirements, service contracts, safety or security policies, test plans, and approved release conditions.
+- **Version and effective date:** version identifier, effective date, change history, and responsible person or team maintaining it.
+- **Applicable scope:** services, components, business flows, platforms, environments, user groups, and relevant change types.
+- **Measurement method and pass conditions:** metrics, datasets, test loads, configurations, observation durations, tools, and acceptance thresholds.
+- **Mandatory conditions:** requirements whose failure blocks release under current policy or commitments.
 
-Không nên lấy một con số từ báo cáo cũ rồi mặc định đó là ngưỡng hiện hành. Ví dụ, thời gian phản hồi trong một đợt thử nghiệm chỉ có thể so sánh với mục tiêu hiệu năng nếu tải, dữ liệu, môi trường, cách đo và phiên bản hệ thống đủ tương đồng. Nếu tiêu chí đã thay đổi, kết quả phải được đánh giá theo phiên bản tiêu chí phù hợp với quyết định phát hành; mọi chuyển đổi giữa các phiên bản cần có căn cứ và dấu vết.
+Do not take a number from an old report and assume it is the current threshold. For example, response time in a test run can only be compared against a performance target if load, data, environment, measurement method, and system version are sufficiently comparable. If criteria have changed, results must be evaluated against the criteria version appropriate for the release decision; any transition between versions requires rationale and traceability.
 
-## 3. Các nhóm tiêu chí thường được đối chiếu
+## 3. Common Criteria Categories for Reconciliation
 
-Danh mục cụ thể phụ thuộc vào sản phẩm và rủi ro của thay đổi. Những nhóm dưới đây là khung tham khảo để lập bảng đối chiếu, không phải bộ ngưỡng mặc định.
+The exact checklist depends on the product and the risk of the change. The categories below provide a reference framework for building a reconciliation table, not a set of default thresholds.
 
-| Nhóm tiêu chí | Câu hỏi cần trả lời | Bằng chứng thường dùng |
+| Criteria Category | Questions to Answer | Commonly Used Evidence |
 |---|---|---|
-| Chức năng và nghiệp vụ | Luồng chính, quy tắc nghiệp vụ và trường hợp biên có hoạt động đúng không? | Kết quả kiểm thử chức năng, kiểm thử tích hợp, biên bản nghiệm thu |
-| Độ tin cậy và ổn định | Hệ thống có duy trì hoạt động trong điều kiện dự kiến và xử lý lỗi có kiểm soát không? | Kiểm thử độ bền, tỷ lệ lỗi, log, số liệu giám sát và kết quả phục hồi |
-| Hiệu năng và khả năng mở rộng | Độ trễ, thông lượng và mức sử dụng tài nguyên có nằm trong giới hạn áp dụng không? | Báo cáo kiểm thử tải, cấu hình môi trường, dữ liệu đo và biểu đồ xu hướng |
-| Bảo mật và quyền riêng tư | Các yêu cầu bảo vệ dữ liệu, xác thực, phân quyền và xử lý lỗ hổng có được đáp ứng không? | Kết quả quét, kiểm thử bảo mật, rà soát cấu hình và hồ sơ xử lý phát hiện |
-| Tương thích và khả năng triển khai | Bản phát hành có hoạt động trên các nền tảng, phiên bản và cấu hình được hỗ trợ không? | Ma trận tương thích, kiểm thử cài đặt, nâng cấp và triển khai |
-| Khả năng vận hành | Nhóm vận hành có thể quan sát, chẩn đoán, sao lưu và khôi phục dịch vụ không? | Kiểm tra cảnh báo, dashboard, runbook, diễn tập khôi phục và kế hoạch rollback |
-| Hồi quy và phạm vi ảnh hưởng | Thay đổi có làm hỏng hành vi đã được xác nhận trước đó không? | Bộ kiểm thử hồi quy, phân tích tác động và liên kết yêu cầu với ca kiểm thử |
+| Functionality and business logic | Do core flows, business rules, and edge cases work correctly? | Functional test results, integration tests, acceptance records |
+| Reliability and stability | Does the system sustain operation under expected conditions and handle errors gracefully? | Endurance tests, error rates, logs, monitoring metrics, and recovery results |
+| Performance and scalability | Are latency, throughput, and resource usage within applicable limits? | Load test reports, environment configuration, measurement data, and trend charts |
+| Security and privacy | Are data protection, authentication, authorization, and vulnerability handling requirements met? | Scan results, security testing, configuration reviews, and finding remediation records |
+| Compatibility and deployability | Does the release work on supported platforms, versions, and configurations? | Compatibility matrices, installation, upgrade, and deployment tests |
+| Operability | Can operations observe, diagnose, back up, and recover the service? | Alert checks, dashboards, runbooks, recovery drills, and rollback plans |
+| Regression and impact scope | Do changes break previously verified behavior? | Regression test suites, impact analysis, and requirement-to-test traceability |
 
-Mỗi tiêu chí cần có một cách xác định kết quả rõ ràng. Nếu tiêu chí định lượng, ghi lại giá trị đo, đơn vị, ngưỡng và điều kiện đo. Nếu tiêu chí định tính, mô tả dấu hiệu đạt, dấu hiệu không đạt và bằng chứng cần có. Tránh các kết luận không thể kiểm chứng như “đã kiểm tra”, “có vẻ ổn” hoặc “rủi ro thấp” mà không kèm căn cứ.
+Each criterion needs a clear way to determine its outcome. For quantitative criteria, record the measured value, unit, threshold, and measurement conditions. For qualitative criteria, describe passing indicators, failing indicators, and required evidence. Avoid unverifiable conclusions such as "tested", "looks fine", or "low risk" without supporting grounds.
 
-## 4. Quy trình đối chiếu kết quả với tiêu chí
+## 4. Process for Reconciling Results Against Criteria
 
-### Bước 1: Chốt phạm vi đánh giá
+### Step 1: Lock the Evaluation Scope
 
-Ghi rõ mã bản dựng hoặc phiên bản phát hành, thành phần thay đổi, môi trường, cấu hình, thời điểm chạy kiểm thử và các phần nằm ngoài phạm vi. Phạm vi này phải khớp với phạm vi của tiêu chí và ngoại lệ được viện dẫn. Kết quả từ một nhánh mã, môi trường hoặc bản dựng khác không được dùng thay thế nếu chưa chứng minh tính tương đương.
+Specify the build ID or release version, changed components, environment, configuration, test execution timestamps, and out-of-scope items. This scope must align with the scope of the cited criteria and exceptions. Results from a different code branch, environment, or build cannot be substituted unless equivalence has been proven.
 
-### Bước 2: Thu thập và kiểm tra bằng chứng
+### Step 2: Gather and Verify Evidence
 
-Với từng tiêu chí, tìm kết quả kiểm thử hoặc hồ sơ vận hành có liên quan. Kiểm tra nguồn tạo ra bằng chứng, thời điểm, phiên bản, cấu hình, tính đầy đủ và khả năng truy xuất. Một báo cáo không ghi phiên bản bản dựng hoặc môi trường thực thi có thể chưa đủ để chứng minh bản phát hành hiện tại đạt yêu cầu.
+For each criterion, locate relevant test results or operational records. Check evidence provenance, timestamp, version, configuration, completeness, and traceability. A report lacking build version or execution environment may be insufficient to prove the current release meets requirements.
 
-Nếu kết quả bị thiếu, lỗi công cụ hoặc không thể tái lập, ghi nhận là chưa đủ bằng chứng. Không tự chuyển trạng thái đó thành đạt. Khi cần chạy lại, lưu cả kết quả trước và sau, lý do chạy lại, thay đổi môi trường hoặc dữ liệu đã thực hiện.
+If results are missing, failed due to tooling issues, or cannot be reproduced, record them as insufficient evidence. Never manually flip that status to passed. When reruns are necessary, keep both before and after results, the reason for rerunning, and any changes made to environment or data.
 
-### Bước 3: So sánh kết quả thực tế với điều kiện đạt
+### Step 3: Compare Actual Results Against Pass Conditions
 
-Đối chiếu từng tiêu chí theo đúng phương pháp đo và ngưỡng đã được phê duyệt. Với tiêu chí định lượng, so sánh số đo cùng đơn vị và cùng điều kiện. Với tiêu chí định tính, so sánh từng điều kiện quan sát được với mô tả đạt. Ghi rõ sai lệch, mức độ ảnh hưởng, phạm vi bị tác động và liên kết tới bằng chứng gốc.
+Reconcile each criterion using the approved measurement method and thresholds. For quantitative criteria, compare measurements using the same units and conditions. For qualitative criteria, compare each observed condition against the passing description. Record deviations, impact severity, affected scope, and links to raw evidence.
 
-### Bước 4: Phân loại trạng thái
+### Step 4: Classify Statuses
 
-Có thể sử dụng các trạng thái thống nhất sau trong bảng đánh giá:
+Consistent statuses such as the following can be used in the evaluation table:
 
-- **Đạt:** bằng chứng hợp lệ cho thấy tiêu chí được đáp ứng trong đúng phạm vi.
-- **Không đạt:** bằng chứng cho thấy điều kiện đạt bị vi phạm.
-- **Chưa đủ bằng chứng:** chưa có kết quả, kết quả không đáng tin cậy hoặc không đủ thông tin để kết luận.
-- **Không áp dụng:** tiêu chí không thuộc phạm vi bản phát hành; phải ghi lý do và căn cứ xác định.
-- **Được xử lý bằng ngoại lệ:** tiêu chí chưa được đáp ứng theo cách thông thường nhưng có ngoại lệ cụ thể được xác nhận còn hiệu lực và bao phủ đúng trường hợp.
+- **Met:** valid evidence shows the criterion is satisfied within the exact scope.
+- **Not Met:** evidence shows the pass condition was violated.
+- **Insufficient Evidence:** results are missing, unreliable, or lack enough information to conclude.
+- **Not Applicable:** the criterion falls outside the release scope; rationale and basis for determination must be recorded.
+- **Handled by Exception:** the criterion is not met through standard means, but a specific exception is confirmed active and covers the exact case.
 
-Trạng thái “được xử lý bằng ngoại lệ” phải liên kết tới hồ sơ ngoại lệ. Không đổi kết quả kiểm thử không đạt thành đạt chỉ vì đã có người chấp thuận rủi ro. Kết quả gốc vẫn cần được giữ để người ra quyết định hiểu chính xác điều gì đang được chấp nhận.
+The "Handled by Exception" status must link to the exception record. Never change a failing test result to passing simply because someone accepted the risk. The original result must be preserved so decision-makers understand exactly what is being accepted.
 
-### Bước 5: Tổng hợp ảnh hưởng tới quyết định phát hành
+### Step 5: Aggregate Impact on the Release Decision
 
-Xem xét các tiêu chí không đạt, chưa đủ bằng chứng và được xử lý bằng ngoại lệ cùng với mức độ nghiêm trọng, khả năng xảy ra, phạm vi ảnh hưởng và biện pháp kiểm soát. Một tiêu chí bắt buộc có thể là điều kiện chặn phát hành theo chính sách hiện hành, kể cả khi các tiêu chí khác đều đạt. Chỉ người hoặc vai trò có thẩm quyền theo quy trình mới được quyết định chấp nhận rủi ro hoặc cho phép phát hành có điều kiện.
+Review criteria that are Not Met, Insufficient Evidence, and Handled by Exception alongside severity, likelihood, impact scope, and controls. A mandatory criterion can serve as a release-blocking condition under current policy even when all other criteria pass. Only a person or role authorized by the process may decide to accept risk or approve a conditional release.
 
-## 5. Đánh giá một ngoại lệ còn hiệu lực
+## 5. Evaluating Whether an Exception Is Active
 
-Ngoại lệ thường được sử dụng khi có sai lệch đã biết nhưng tổ chức cần một phương án xử lý tạm thời, có kiểm soát. Ngoại lệ có thể liên quan đến việc hoãn sửa lỗi, thay đổi tạm thời một bước kiểm thử, giới hạn phạm vi hỗ trợ hoặc chấp nhận một rủi ro đã được đánh giá. Hình thức và quyền phê duyệt phải tuân theo quy trình của tổ chức.
+Exceptions are typically used when a known deviation exists and the organization needs a controlled, temporary workaround. Exceptions may involve deferring a bug fix, temporarily altering a test step, limiting support scope, or accepting an assessed risk. Form and approval authority must follow organizational process.
 
-Một hồ sơ ngoại lệ có thể được xem là đủ thông tin để đánh giá khi thể hiện được các nội dung sau:
+An exception record contains enough information to evaluate when it covers the following items:
 
-1. **Định danh:** mã ngoại lệ duy nhất, trạng thái và ngày tạo.
-2. **Sai lệch được đề nghị:** tiêu chí hoặc yêu cầu nào chưa được đáp ứng, kết quả thực tế là gì và bằng chứng nào xác nhận sai lệch.
-3. **Phạm vi:** dịch vụ, thành phần, phiên bản, môi trường, nhóm người dùng và tình huống cụ thể được bao phủ.
-4. **Lý do:** nguyên nhân chưa thể khắc phục trước thời điểm phát hành và lý do đề nghị chấp nhận tạm thời.
-5. **Đánh giá rủi ro:** tác động có thể xảy ra, mức độ nghiêm trọng, khả năng xảy ra và các phụ thuộc liên quan.
-6. **Biện pháp kiểm soát bù:** giới hạn tính năng, giám sát tăng cường, cảnh báo, quy trình xử lý thủ công, kế hoạch quay lui hoặc biện pháp khác có thể kiểm chứng.
-7. **Trách nhiệm:** người đề xuất, người chịu trách nhiệm xử lý, vai trò phê duyệt và bằng chứng phê duyệt.
-8. **Thời hạn:** thời điểm bắt đầu hiệu lực, thời điểm hết hạn hoặc điều kiện kết thúc, cùng mốc rà soát.
-9. **Kế hoạch đóng:** công việc khắc phục, người phụ trách, mốc hoàn thành và bằng chứng cần có để đóng ngoại lệ.
+1. **Identifier:** unique exception ID, status, and creation date.
+2. **Proposed deviation:** which criterion or requirement is unmet, what the actual result is, and which evidence confirms the deviation.
+3. **Scope:** specific services, components, versions, environments, user groups, and scenarios covered.
+4. **Rationale:** why it cannot be fixed prior to release and why temporary acceptance is requested.
+5. **Risk assessment:** potential impact, severity, likelihood, and related dependencies.
+6. **Compensating controls:** feature limits, enhanced monitoring, alerts, manual procedures, rollback plans, or other verifiable measures.
+7. **Accountability:** requester, remediation owner, approval role, and approval evidence.
+8. **Timeframe:** effective start time, expiration time or end condition, and review milestones.
+9. **Closure plan:** remediation tasks, assignee, target completion milestone, and evidence required to close the exception.
 
-Khi kiểm tra hiệu lực, không chỉ nhìn vào nhãn trạng thái “đã duyệt”. Cần xác nhận đồng thời:
+When checking validity, do not look only at an "Approved" status label. Simultaneously verify:
 
-- Phê duyệt đến từ đúng vai trò có thẩm quyền và còn truy xuất được.
-- Ngoại lệ chưa hết hạn, chưa bị thu hồi, thay thế hoặc đóng.
-- Bản phát hành hiện tại nằm trong phạm vi phiên bản, thành phần, môi trường và tình huống đã được chấp thuận.
-- Điều kiện kèm theo vẫn được đáp ứng, chẳng hạn giới hạn lưu lượng, tắt một chức năng, bật cảnh báo hoặc có người trực xử lý.
-- Rủi ro chưa thay đổi theo cách làm mất cơ sở chấp nhận ban đầu.
-- Kế hoạch khắc phục và các mốc rà soát vẫn có người chịu trách nhiệm.
+- Approval came from the proper authorized role and remains traceable.
+- The exception has not expired, been revoked, superseded, or closed.
+- The current release falls within the approved versions, components, environments, and scenarios.
+- Accompanying conditions remain satisfied, such as traffic limits, disabling a feature, enabled alerts, or on-call coverage.
+- Risk has not shifted in a way that invalidates the original basis for acceptance.
+- The remediation plan and review milestones still have an assigned owner.
 
-Nếu thiếu bằng chứng phê duyệt, hết hạn, sai phạm vi hoặc điều kiện kiểm soát không còn được đáp ứng, không được coi ngoại lệ đó là căn cứ hợp lệ cho quyết định phát hành. Cần chuyển trạng thái đánh giá về chưa đủ bằng chứng hoặc không được bao phủ, thông báo người phụ trách và xử lý theo quy trình. Không tự gia hạn hoặc mở rộng phạm vi ngoại lệ.
+If approval evidence is missing, the exception is expired, scope does not match, or control conditions are no longer met, do not treat that exception as a valid basis for a release decision. Change the evaluation status to Insufficient Evidence or Uncovered, notify the owner, and handle per process. Never self-extend or expand exception scope.
 
-Đối với yêu cầu pháp lý, an toàn, bảo mật hoặc nghĩa vụ hợp đồng, cần xác định trước liệu quy định tương ứng có cho phép ngoại lệ hay không và ai có thẩm quyền chấp thuận. Một phê duyệt nội bộ không thể tự động thay thế nghĩa vụ bắt buộc hoặc sự chấp thuận của bên có thẩm quyền bên ngoài.
+For legal, safety, security, or contractual obligations, verify beforehand whether the governing rules allow exceptions and who holds authority to grant them. An internal approval cannot automatically override mandatory obligations or external regulatory/authority approval.
 
-## 6. Bảng đối chiếu tiêu chí và ngoại lệ
+## 6. Criteria and Exception Reconciliation Table
 
-Nên duy trì một bảng tổng hợp có thể truy xuất đến bằng chứng chi tiết. Ví dụ dưới đây minh họa cấu trúc; các mã, ngưỡng và trạng thái là dữ liệu giả định để giải thích cách ghi nhận, không phải chính sách hoặc số liệu mặc định của sản phẩm.
+Maintain a summary table that traces back to detailed evidence. The example below illustrates the structure; IDs, thresholds, and statuses are hypothetical data to demonstrate how to record information, not default product policies or metrics.
 
-| Mã | Tiêu chí và điều kiện đạt | Kết quả, bằng chứng | Ngoại lệ liên quan | Hiệu lực và kiểm soát | Kết luận |
+| ID | Criterion and Pass Condition | Result, Evidence | Related Exception | Validity and Controls | Conclusion |
 |---|---|---|---|---|---|
-| Q-01 | Luồng thanh toán chính hoàn tất đúng quy tắc nghiệp vụ | Bộ kiểm thử hồi quy đạt; liên kết tới báo cáo bản dựng đang phát hành | Không có | Không áp dụng | Đạt |
-| Q-02 | Độ trễ p95 không vượt ngưỡng trong cấu hình tải đã chốt | Đo vượt ngưỡng; báo cáo tải ghi rõ môi trường và thời điểm | EX-014 | Phê duyệt còn hạn; giới hạn lưu lượng và cảnh báo đang hoạt động | Được xử lý bằng ngoại lệ, cần theo dõi điều kiện |
-| Q-03 | Không còn phát hiện bảo mật thuộc mức chặn phát hành | Báo cáo quét còn một phát hiện chưa được phân loại đầy đủ | EX-019 được viện dẫn nhưng thiếu bằng chứng phê duyệt | Không xác minh được hiệu lực | Chưa đủ bằng chứng; chưa được ngoại lệ bao phủ |
+| Q-01 | Primary checkout flow completes per business rules | Regression suite passed; link to release build report | None | Not applicable | Met |
+| Q-02 | p95 latency stays within threshold under locked load config | Measured above threshold; load report specifies environment and timestamp | EX-014 | Approval active; rate limiting and alerts are active | Handled by exception, monitor conditions |
+| Q-03 | Zero release-blocking security findings remain | Scan report has one finding not yet fully triaged | EX-019 cited but lacks approval evidence | Validity unverifiable | Insufficient evidence; not covered by exception |
 
-Khi lập bảng thật, mỗi dòng cần liên kết tới tài liệu nguồn của tiêu chí, lần chạy kiểm thử, lỗi hoặc phát hiện, hồ sơ ngoại lệ và quyết định liên quan. Nếu một ngoại lệ bao phủ nhiều tiêu chí, ghi rõ từng quan hệ; nếu một tiêu chí có nhiều ngoại lệ theo các môi trường khác nhau, không gộp chúng thành một kết luận chung.
+When building a real table, each row must link to the criterion source document, test run, defect or finding, exception record, and related decision. If one exception covers multiple criteria, record each relationship explicitly; if one criterion has multiple exceptions across different environments, do not merge them into a single conclusion.
 
-## 7. Ví dụ thực tế: ngoại lệ hiệu năng trong một đợt phát hành
+## 7. Practical Example: Performance Exception in a Release
 
-Giả sử một phiên bản dịch vụ có một thay đổi ở luồng truy vấn. Kế hoạch phát hành quy định phải kiểm tra độ trễ ở một mức tải xác định. Kết quả đo cho thấy độ trễ p95 vượt ngưỡng đã phê duyệt, trong khi các kiểm thử chức năng và hồi quy liên quan đều đạt.
+Suppose a service version modifies a query flow. The release plan requires checking latency at a defined load level. Measurements show p95 latency exceeds the approved threshold, while related functional and regression tests pass.
 
-Nhóm phát triển đề xuất ngoại lệ vì việc tối ưu cần thêm thời gian. Hồ sơ nêu rõ bản dựng và môi trường áp dụng, số đo thực tế, nhóm người dùng chịu ảnh hưởng, nguyên nhân, giới hạn lưu lượng tạm thời, dashboard và cảnh báo cần bật, người trực xử lý, người phê duyệt, thời điểm hết hạn và kế hoạch sửa lỗi.
+The development team proposes an exception because optimization requires more time. The record specifies the applicable build and environment, actual measurements, affected user group, root cause, temporary rate limit, required dashboards and alerts, on-call owner, approver, expiration time, and remediation plan.
 
-Trước khi quyết định, người phụ trách phát hành đối chiếu từng điều kiện. Nếu ngoại lệ đã được đúng thẩm quyền phê duyệt, chưa hết hạn, bao phủ chính xác bản dựng và môi trường hiện tại, đồng thời các giới hạn và cảnh báo đã được kiểm tra, hồ sơ có thể được trình để xem xét phát hành có điều kiện theo quy trình. Kết luận vẫn phải ghi rõ tiêu chí hiệu năng chưa đạt và rủi ro được chấp nhận.
+Before deciding, the release lead checks each condition. If the exception has been approved by the proper authority, has not expired, covers the exact current build and environment, and the limits and alerts have been verified, the record can be submitted for conditional release consideration per process. The conclusion must still explicitly state that the performance criterion is unmet and the risk is accepted.
 
-Nếu bản dựng thay đổi sau khi phê duyệt, lưu lượng vượt giới hạn, cảnh báo không hoạt động hoặc ngoại lệ đã hết hạn, cơ sở chấp nhận trước đó có thể không còn phù hợp. Nhóm phải đánh giá lại theo quy trình; không sao chép phê duyệt cũ sang phạm vi mới. Ví dụ này cho thấy hiệu lực của ngoại lệ phụ thuộc vào điều kiện thực tế và phạm vi được phê duyệt, không chỉ phụ thuộc vào việc hồ sơ từng có trạng thái được duyệt.
+If the build changes after approval, traffic exceeds the limit, alerts fail to function, or the exception expires, the prior basis for acceptance may no longer hold. The team must re-evaluate per process; do not copy old approvals onto a new scope. This example shows that an exception's validity depends on actual conditions and approved scope, not merely on the record once having an approved status.
 
-## 8. Ghi nhận quyết định và duy trì dấu vết
+## 8. Recording Decisions and Maintaining an Audit Trail
 
-Biên bản đánh giá trước phát hành nên ghi tối thiểu:
+A pre-release evaluation record should capture at minimum:
 
-- Phiên bản hoặc mã bản dựng được đánh giá, môi trường và thời điểm chốt dữ liệu.
-- Phiên bản bộ tiêu chí và nguồn phê duyệt của bộ tiêu chí.
-- Kết quả từng tiêu chí, liên kết bằng chứng và các điểm chưa đạt hoặc chưa đủ bằng chứng.
-- Danh sách ngoại lệ được viện dẫn, phạm vi, thời hạn, điều kiện kiểm soát và bằng chứng xác nhận hiệu lực.
-- Rủi ro còn lại, biện pháp giảm thiểu, người chịu trách nhiệm và thời điểm rà soát tiếp theo.
-- Quyết định phát hành, điều kiện kèm theo, người có thẩm quyền và thời điểm quyết định.
+- Evaluated version or build ID, environment, and data freeze timestamp.
+- Criteria set version and approval source of the criteria set.
+- Result per criterion, evidence links, and items that are Not Met or Insufficient Evidence.
+- List of cited exceptions, their scope, expiration, control conditions, and validity verification evidence.
+- Residual risks, mitigation measures, owners, and next review date.
+- Release decision, accompanying conditions, authorized decision-maker, and decision timestamp.
 
-Sau khi phát hành, cần theo dõi các điều kiện gắn với ngoại lệ. Nếu chỉ số vượt giới hạn, biện pháp kiểm soát bị vô hiệu, xuất hiện tác động mới hoặc đến hạn khắc phục, nhóm vận hành phải kích hoạt hành động đã thống nhất: giảm tải, tắt chức năng, quay lui, xử lý sự cố hoặc đưa vấn đề trở lại hội đồng/quy trình phê duyệt. Khi ngoại lệ được khắc phục, lưu bằng chứng xác nhận, cập nhật trạng thái và đóng liên kết với bản phát hành liên quan.
+After release, monitor conditions attached to exceptions. If metrics exceed limits, controls become ineffective, new impacts emerge, or remediation deadlines arrive, the operations team must trigger agreed actions: shed load, disable features, roll back, handle the incident, or escalate back to the approval board/process. Once an exception is resolved, archive verification evidence, update status, and close the link to the related release.
 
-Tiêu chí và ngoại lệ đều cần lịch sử thay đổi. Việc sửa ngưỡng, kéo dài thời hạn hoặc mở rộng phạm vi phải có lý do, người thực hiện, người phê duyệt và thời điểm. Lịch sử này giúp người đánh giá sau hiểu được quyết định được đưa ra dựa trên thông tin nào tại thời điểm đó.
+Both criteria and exceptions need change histories. Modifying thresholds, extending deadlines, or expanding scope requires rationale, actor, approver, and timestamp. This history enables future reviewers to understand what information informed the decision at that time.
 
-## 9. Những sai sót cần tránh
+## 9. Pitfalls to Avoid
 
-- **Dùng sai phiên bản tiêu chí:** so sánh với tài liệu cũ hoặc ngưỡng chưa được phê duyệt. Cần xác nhận nguồn và phiên bản trước khi đánh giá.
-- **Dùng bằng chứng không cùng phạm vi:** lấy kết quả từ bản dựng, môi trường hoặc cấu hình khác mà không chứng minh tương đương. Cần liên kết bằng chứng với đúng đối tượng phát hành.
-- **Coi thiếu dữ liệu là đạt:** kết quả không có, lỗi hoặc không thể tái lập không chứng minh tiêu chí được đáp ứng. Phải ghi rõ chưa đủ bằng chứng.
-- **Coi mọi ngoại lệ đã duyệt là còn hiệu lực:** bỏ qua thời hạn, phạm vi hoặc điều kiện đi kèm. Phải kiểm tra lại tại thời điểm ra quyết định.
-- **Gộp ngoại lệ vào kết quả kiểm thử:** làm mất dấu vết về sai lệch thực tế. Giữ nguyên kết quả và liên kết ngoại lệ như một căn cứ xử lý riêng.
-- **Gia hạn bằng trao đổi không truy xuất được:** không có hồ sơ và phê duyệt theo đúng thẩm quyền. Cần cập nhật qua quy trình chính thức.
-- **Không theo dõi sau phát hành:** điều kiện kiểm soát có thể mất tác dụng sau khi triển khai. Phải gắn trách nhiệm, cảnh báo và mốc rà soát với ngoại lệ.
+- **Using the wrong criteria version:** comparing against outdated documents or unapproved thresholds. Verify source and version before evaluating.
+- **Using out-of-scope evidence:** taking results from another build, environment, or configuration without proving equivalence. Tie evidence to the exact release target.
+- **Treating missing data as passed:** absent, errored, or irreproducible results do not prove a criterion is met. Explicitly record Insufficient Evidence.
+- **Assuming every approved exception is still valid:** ignoring expiration, scope, or accompanying conditions. Re-verify at decision time.
+- **Folding exceptions into test pass results:** erasing the trace of actual deviations. Keep original results intact and link the exception as a separate basis for handling.
+- **Extending exceptions via untraceable conversations:** lacking records and proper authority approval. Update through the formal process.
+- **Failing to monitor post-release:** control conditions can lose effectiveness after deployment. Attach accountability, alerts, and review milestones to exceptions.
 
-## 10. Danh sách kiểm tra trước khi chốt phát hành
+## 10. Pre-Release Finalization Checklist
 
-1. Bộ tiêu chí đúng phiên bản, nguồn, phạm vi và thời điểm hiệu lực.
-2. Mỗi tiêu chí có điều kiện đạt rõ ràng và phương pháp kiểm tra phù hợp.
-3. Bằng chứng gắn với đúng bản dựng, môi trường, cấu hình và lần chạy.
-4. Mọi kết quả được phân loại rõ: đạt, không đạt, chưa đủ bằng chứng, không áp dụng hoặc được xử lý bằng ngoại lệ.
-5. Mỗi ngoại lệ được viện dẫn đã xác minh phê duyệt, phạm vi, thời hạn, điều kiện kiểm soát và kế hoạch khắc phục.
-6. Rủi ro còn lại và điều kiện phát hành có người chịu trách nhiệm.
-7. Quyết định cuối cùng có căn cứ, đúng thẩm quyền và lưu được dấu vết.
-8. Các điều kiện cần theo dõi sau phát hành đã được chuyển giao cho nhóm vận hành.
+1. Criteria set has the right version, source, scope, and effective date.
+2. Each criterion has clear pass conditions and an appropriate verification method.
+3. Evidence is tied to the exact build, environment, configuration, and execution run.
+4. All results are clearly classified: Met, Not Met, Insufficient Evidence, Not Applicable, or Handled by Exception.
+5. Each cited exception has verified approval, scope, expiration, control conditions, and remediation plan.
+6. Residual risks and release conditions have assigned owners.
+7. The final decision has supporting rationale, proper authority, and a preserved audit trail.
+8. Conditions requiring post-release monitoring have been handed over to the operations team.
 
-Chỉ chốt kết luận khi người ra quyết định có thể đi từ từng tiêu chí đến bằng chứng, từ sai lệch đến ngoại lệ (nếu có), rồi đến phê duyệt và điều kiện vận hành. Chuỗi liên kết rõ ràng này giúp quyết định phát hành có thể được giải thích, rà soát và đánh giá lại khi hệ thống hoặc mức rủi ro thay đổi.
+Only finalize the conclusion when a decision-maker can trace from each criterion to its evidence, from deviations to exceptions (if any), and onward to approvals and operational conditions. This clear chain of links ensures the release decision can be explained, reviewed, and re-evaluated whenever the system or risk level changes.

@@ -1,192 +1,192 @@
-# Bản quyền, giấy phép phần mềm và trách nhiệm khi tái sử dụng
+# Copyright, Software Licenses, and Responsibility When Reusing Code
 
-Một lập trình viên tìm thấy thư viện giải thuật trên GitHub. Mã nguồn được công khai, có thể tải về và chạy ngay. Liệu lập trình viên có thể chép đoạn mã đó vào sản phẩm của công ty, sửa lại, đóng gói và bán cho khách hàng? **Không thể kết luận chỉ dựa trên việc mã được công khai.** Cần biết ai nắm quyền đối với mã, chủ sở hữu cho phép những hành vi nào, điều kiện của giấy phép là gì và phần mềm sẽ được sử dụng hay phân phối theo cách nào.
+A developer finds an algorithm library on GitHub. Its source code is public, ready to download and run immediately. Can the developer copy that code into a company product, modify it, package it, and sell it to customers? **No conclusion can be drawn solely from the fact that the code is public.** One must know who holds rights to the code, what actions the owner permits, what the license conditions are, and how the software will be used or distributed.
 
-Trong công việc phát triển phần mềm, **tái sử dụng** giúp tiết kiệm thời gian và tránh viết lại những thành phần đã có. Nhưng tái sử dụng có trách nhiệm đòi hỏi hiểu đồng thời **quyền tác giả**, **giấy phép**, **sự tương thích giữa các thành phần**, **nguồn gốc tài sản**, **an toàn phần mềm** và **cách lưu bằng chứng tuân thủ**. Những vấn đề này liên quan trực tiếp đến tư duy tính toán, cấu trúc dữ liệu, thuật toán, cơ sở dữ liệu, hệ điều hành và mạng máy tính.
+In software development, **reuse** saves time and avoids rewriting existing components. Yet responsible reuse requires understanding **copyright**, **licenses**, **compatibility between components**, **asset provenance**, **software security**, and **how to preserve compliance evidence**. These concerns connect directly to computational thinking, data structures, algorithms, databases, operating systems, and computer networks.
 
-Bài học thuộc chương **Trách nhiệm nghề nghiệp** của nền tảng Khoa học máy tính. Nội dung mang tính giáo dục và trình bày các nguyên tắc chung; quyền và nghĩa vụ cụ thể có thể phụ thuộc vào pháp luật áp dụng, hợp đồng, phiên bản giấy phép và cách kết hợp phần mềm.
+This lesson belongs to the **Professional Responsibility** chapter of Computer Science Fundamentals. Its content is educational and presents general principles; specific rights and obligations depend on applicable law, contracts, license versions, and how software is combined.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Phân biệt quyền tác giả, quyền sở hữu, giấy phép sử dụng và các quyền liên quan.
-- Hiểu ý nghĩa thực hành của giấy phép permissive, copyleft, giấy phép độc quyền và trường hợp không có giấy phép.
-- Nhận diện nghĩa vụ thường gặp khi sao chép, sửa đổi, phân phối hoặc cung cấp dịch vụ qua mạng.
-- Đánh giá rủi ro từ thư viện phụ thuộc trực tiếp và gián tiếp, mã sao chép, tài liệu, hình ảnh và dữ liệu.
-- Thiết lập quy trình kiểm tra nguồn gốc, giấy phép, bảo mật và lưu thông tin phục vụ kiểm toán.
+- Distinguish copyright, ownership, usage licenses, and related rights.
+- Understand the practical meaning of permissive, copyleft, proprietary licenses, and the absence of a license.
+- Identify common obligations when copying, modifying, distributing, or providing networked services.
+- Assess risks from direct and transitive dependencies, copied snippets, documentation, images, and datasets.
+- Establish workflows to check provenance, licenses, security, and maintain audit records.
 
-## 1. Quyền tác giả bảo vệ điều gì trong phần mềm?
+## 1. What Does Copyright Protect in Software?
 
-### 1.1. Mã nguồn được bảo hộ không có nghĩa là không được dùng
+### 1.1. Protected Source Code Does Not Mean Unusable
 
-Trong nhiều hệ thống pháp luật, mã nguồn và cách thể hiện cụ thể của chương trình máy tính có thể được bảo hộ theo quyền tác giả. Quyền tác giả thường phát sinh khi tác phẩm được tạo ra và đáp ứng điều kiện bảo hộ, không phụ thuộc vào việc tác giả có gắn dòng thông báo bản quyền lên từng tệp hay không. Các chi tiết về chủ sở hữu, đăng ký, ngoại lệ và thời hạn bảo hộ thay đổi theo từng quốc gia.
+In many legal systems, source code and the specific expression of a computer program are protected under copyright. Copyright generally arises when a work is created and meets protection requirements, regardless of whether the author placed a copyright notice in every file. Details on ownership, registration, exceptions, and protection duration vary by country.
 
-Cần phân biệt:
+Distinguish these terms:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Tác giả** | Người trực tiếp tạo ra một phần tác phẩm, theo quy định pháp luật liên quan | Lập trình viên viết thuật toán sắp xếp dưới dạng mã cụ thể |
-| **Chủ sở hữu quyền** | Cá nhân/tổ chức nắm các quyền tài sản hoặc quyền liên quan, có thể khác tác giả | Công ty sở hữu mã được tạo theo hợp đồng phù hợp |
-| **Quyền tác giả** | Hệ thống quyền đối với tác phẩm được bảo hộ | Quyền sao chép, phân phối, chuyển thể trong phạm vi luật áp dụng |
-| **Giấy phép (license)** | Sự cho phép thực hiện một số hành vi có điều kiện | Cho phép sửa và phân phối mã nếu giữ thông báo giấy phép |
-| **Hợp đồng** | Thỏa thuận có thể quy định thêm quyền và nghĩa vụ giữa các bên | Thỏa thuận cấp phép thương mại hoặc hợp đồng làm việc |
+| **Author** | Person who directly creates part of a work under relevant law | Developer writing a sorting algorithm in concrete code |
+| **Rights holder** | Individual or organization holding economic or related rights, possibly distinct from the author | Company owning code written under an applicable contract |
+| **Copyright** | System of rights over a protected work | Rights to copy, distribute, or adapt within applicable law |
+| **License** | Permission to perform specific actions under conditions | Permission to modify and distribute code if license notices are kept |
+| **Contract** | Agreement that may specify additional rights and obligations between parties | Commercial licensing agreement or employment contract |
 
-Một phần mềm có thể được bảo hộ quyền tác giả **và vẫn được cấp phép mở**. Giấy phép mã nguồn mở dựa vào quyền của chủ sở hữu để trao cho người nhận một số quyền sử dụng, sửa đổi và phân phối với những điều kiện nhất định. Vì vậy, “có bản quyền” và “mã nguồn mở” không đối lập.
+Software can be protected by copyright **and still be openly licensed**. Open-source licenses rely on the rights holder's authority to grant recipients specific rights to use, modify, and distribute under stated conditions. Thus, "copyrighted" and "open source" are not opposites.
 
-### 1.2. Ý tưởng, thuật toán và cách thể hiện
+### 1.2. Ideas, Algorithms, and Expression
 
-Hãy xem yêu cầu: “Tìm đường đi ngắn nhất trong đồ thị có trọng số không âm”. Ý tưởng về bài toán và nguyên lý của thuật toán Dijkstra khác với **mã nguồn cụ thể** do một người viết, cách tổ chức tài liệu và những phần thể hiện sáng tạo khác.
+Consider the requirement: "Find the shortest path in a graph with non-negative weights." The problem idea and the principles of Dijkstra's algorithm differ from the **concrete source code** written by an individual, how documentation is structured, and other creative expression.
 
-Thông thường, quyền tác giả bảo vệ **cách thể hiện**, không độc quyền mọi ý tưởng toán học hay nguyên lý thuật toán. Tuy nhiên, việc triển khai một ý tưởng vẫn có thể đặt ra những vấn đề khác, như **sáng chế/patent**, bí mật kinh doanh, hợp đồng hoặc cách sử dụng tài liệu. Không nên suy ra “thuật toán là kiến thức phổ biến” đồng nghĩa với việc mọi đoạn mã triển khai thuật toán đều có thể sao chép nguyên văn.
+Typically, copyright protects **expression**, not a monopoly on mathematical ideas or algorithmic principles. However, implementing an idea can still raise other issues, such as **patents**, trade secrets, contracts, or how documentation is used. One must never infer that "an algorithm is common knowledge" means every code implementation of that algorithm can be copied verbatim.
 
-Ví dụ trong công việc:
+Examples in practice:
 
-- Tự viết một cài đặt mới dựa trên mô tả thuật toán và kiến thức học được có rủi ro về **sao chép biểu đạt** khác với việc chép lại một tệp mã có tác giả.
-- Việc đổi tên biến, định dạng lại tệp hoặc xóa dòng copyright **không tự làm biến mất** quyền của tác giả đối với phần mã đã sao chép.
-- Một API, cấu trúc dữ liệu hay giao thức có thể mang nhiều yếu tố kỹ thuật và pháp lý khác nhau; đừng mặc định mọi hình thức tái tạo đều có cùng câu trả lời pháp lý.
+- Writing a fresh implementation from an algorithmic description and learned knowledge carries different **expression-copying** risks than copying an authored source file.
+- Renaming variables, reformatting files, or deleting copyright headers **does not eliminate** the author's rights over the copied code.
+- An API, data structure, or protocol can involve varied technical and legal factors; never assume every form of re-implementation carries the same legal answer.
 
-### 1.3. Những quyền khác không được đồng nhất với copyright
+### 1.3. Other Rights Not to Confuse with Copyright
 
-| Loại quyền hoặc nghĩa vụ | Liên quan đến | Cần kiểm tra riêng |
+| Right or Obligation | Applies To | Requires Separate Check |
 |---|---|---|
-| **Quyền tác giả** | Mã nguồn, tài liệu, hình ảnh và những tác phẩm được bảo hộ | Điều kiện sao chép, sửa đổi, phân phối |
-| **Sáng chế/patent** | Giải pháp kỹ thuật đủ điều kiện trong phạm vi pháp luật liên quan | Giấy phép có cấp quyền sử dụng sáng chế không; có rủi ro khi khai thác không |
-| **Nhãn hiệu/trademark** | Tên thương mại, logo, dấu hiệu nhận diện | Có được dùng thương hiệu để quảng bá hoặc ngụ ý được chứng thực không |
-| **Bí mật kinh doanh** | Thông tin chưa công khai được bảo vệ theo điều kiện luật và nghĩa vụ bảo mật | Mã có được tiết lộ hoặc lấy đúng thẩm quyền không |
-| **Hợp đồng và dữ liệu cá nhân** | Cam kết với khách hàng, nhà cung cấp, người dùng | Có giới hạn việc xử lý hoặc chuyển dữ liệu không |
+| **Copyright** | Source code, docs, images, and protected works | Conditions for copying, modifying, and distributing |
+| **Patents** | Qualifying technical solutions under applicable law | Does the license grant patent rights; is there exploitation risk |
+| **Trademarks** | Brand names, logos, identifying marks | May the brand be used for promotion or implied endorsement |
+| **Trade secrets** | Non-public info protected by legal rules and confidentiality duties | Was the code disclosed or obtained with proper authority |
+| **Contracts and personal data** | Commitments to customers, vendors, users | Are there restrictions on processing or transferring data |
 
-Một giấy phép mã nguồn mở thường **không** trao quyền tùy ý sử dụng nhãn hiệu của dự án; một giấy phép sử dụng phần mềm cũng **không** tự hợp pháp hóa việc đưa dữ liệu cá nhân vào hệ thống. Trách nhiệm nghề nghiệp bắt đầu bằng việc xác định đúng đối tượng và quyền đang xét.
+An open-source license typically **does not** grant arbitrary rights to use a project's trademarks; a software license also **does not** automatically legalize feeding personal data into a system. Professional responsibility begins with accurately identifying the asset and rights under review.
 
-## 2. Mã công khai, mã nguồn mở và mã không có giấy phép
+## 2. Source-Available, Open Source, and Unlicensed Code
 
-Có ba tình huống thường bị nhầm:
+Three situations are frequently confused:
 
-1. **Mã nguồn công khai (source-available):** ai đó có thể xem mã. Quyền sao chép, sửa đổi, phân phối vẫn do giấy phép hoặc quy định pháp luật quyết định.
-2. **Phần mềm mã nguồn mở (open source):** có giấy phép đáp ứng các tiêu chí mã nguồn mở, cho phép sử dụng, nghiên cứu, sửa đổi và phân phối theo các điều kiện tương ứng. Một giấy phép giới hạn “chỉ dùng phi thương mại” nhìn chung không phải giấy phép mã nguồn mở theo định nghĩa Open Source Initiative.
-3. **Không tìm thấy giấy phép:** không có nghĩa mặc nhiên thuộc phạm vi công cộng (*public domain*), cũng không đồng nghĩa được tự do sao chép. Cần tìm thêm thông tin quyền, hỏi chủ sở hữu hoặc chọn tài nguyên khác có quyền rõ ràng.
+1. **Source-available code:** anyone can view the code. Copying, modifying, and distributing rights still depend on the license or legal rules.
+2. **Open-source software:** carries a license meeting open-source criteria, allowing use, study, modification, and distribution under corresponding terms. A license restricting use to "non-commercial only" is generally not an open-source license under the Open Source Initiative definition.
+3. **No license found:** does not automatically mean *public domain*, nor does it mean free to copy. One must seek further rights info, ask the owner, or choose another resource with clear rights.
 
-Ví dụ, một repository có nút **Download ZIP** và `README.md` hướng dẫn chạy ứng dụng. Hai điều này chứng minh người dùng có thể truy cập mã, **không** thay cho văn bản cấp phép. Tương tự, dòng `"license": "MIT"` trong metadata là một manh mối quan trọng, nhưng khi kiểm tra nghiêm túc vẫn nên đối chiếu với tệp `LICENSE`, phần mã cụ thể, thư viện kèm theo và phiên bản sử dụng.
+For example, a repository has a **Download ZIP** button and a `README.md` explaining how to run the app. Those two facts prove users can access the code—they **do not** substitute for a licensing text. Likewise, `"license": "MIT"` in metadata is a key clue, yet rigorous verification still compares it against the `LICENSE` file, specific source files, bundled libraries, and the exact version used.
 
-**Public domain** là trường hợp tác phẩm không còn hoặc không thuộc một số quyền độc quyền liên quan theo quy định áp dụng. `CC0-1.0` là công cụ pháp lý nhằm từ bỏ quyền tới phạm vi tối đa có thể và cấp phép dự phòng ở những nơi việc từ bỏ toàn bộ quyền không có hiệu lực. Không nên đồng nhất CC0 với việc mọi quyền khác (ví dụ nhãn hiệu, quyền riêng tư, bằng sáng chế) đều được giải quyết.
+**Public domain** refers to works not subject to, or no longer subject to, certain exclusive rights under applicable law. `CC0-1.0` is a legal tool designed to waive rights to the maximum extent permitted and provide a fallback license where full waiver is ineffective. One should not equate CC0 with resolving all other rights (such as trademarks, privacy, or patents).
 
-## 3. Các nhóm giấy phép phần mềm phổ biến
+## 3. Common Software License Categories
 
-Giấy phép thường được phân loại theo điều kiện duy trì quyền khi phần mềm được sửa đổi, kết hợp và phân phối. Cần xem **đúng văn bản và phiên bản**, bởi các giấy phép mang tên gần giống có thể có điều kiện khác nhau.
+Licenses are commonly grouped by conditions governing rights when software is modified, combined, and distributed. Always read the **exact text and version**, because similarly named licenses can impose different terms.
 
-### 3.1. Permissive: cho phép rộng, nhưng không vô điều kiện
+### 3.1. Permissive: Broad Permission, Not Unconditional
 
-Các giấy phép permissive thường cho phép sử dụng, sửa và phân phối dưới nhiều mô hình, kể cả phần mềm thương mại hoặc mã đóng. Đổi lại, người phân phối vẫn phải làm những việc như **giữ bản quyền và nội dung giấy phép**, tùy từng văn bản.
+Permissive licenses generally allow use, modification, and distribution across many models, including commercial or closed-source software. In return, distributors still face obligations such as **preserving copyright and license notices**, depending on the specific text.
 
-| Giấy phép tiêu biểu | Quyền sử dụng điển hình | Nghĩa vụ/điểm cần lưu ý |
+| Representative License | Typical Usage Rights | Obligations / Points to Watch |
 |---|---|---|
-| **MIT** (`MIT`) | Sử dụng, sao chép, sửa đổi, phân phối, cấp phép tiếp, bán bản sao theo điều kiện giấy phép | Giữ thông báo copyright và thông báo cho phép trong bản sao hoặc phần đáng kể của phần mềm |
-| **BSD 3-Clause** (`BSD-3-Clause`) | Cho phép rộng, tương tự nhóm permissive | Giữ các thông báo yêu cầu; không dùng tên chủ sở hữu/người đóng góp để quảng bá hay ngụ ý chứng thực khi chưa được phép |
-| **Apache License 2.0** (`Apache-2.0`) | Cho phép rộng và có điều khoản cấp phép sáng chế rõ ràng từ bên đóng góp theo phạm vi văn bản | Giữ license, thông báo phù hợp, đánh dấu tệp đã sửa khi cần; xử lý `NOTICE` nếu dự án có tệp này và trường hợp phân phối thuộc điều khoản tương ứng |
+| **MIT** (`MIT`) | Use, copy, modify, merge, publish, distribute, sublicense, sell copies under license terms | Keep copyright notice and permission notice in all copies or substantial portions |
+| **BSD 3-Clause** (`BSD-3-Clause`) | Broad permissions similar to permissive family | Keep required notices; do not use rights holder/contributor names to endorse or promote without permission |
+| **Apache License 2.0** (`Apache-2.0`) | Broad permissions plus explicit patent grant from contributors within text scope | Keep license and notices; mark modified files as required; include `NOTICE` file contents when present and distributed under applicable terms |
 
-**Ví dụ:** một ứng dụng dùng thư viện `MIT` có thể vẫn là phần mềm mã đóng. Nhưng việc biên dịch thư viện vào ứng dụng và bán sản phẩm **không loại bỏ** nghĩa vụ giữ thông báo bản quyền và giấy phép thích hợp khi phân phối.
+**Example:** an application using an `MIT` library can remain closed-source software. Yet compiling the library into the app and selling the product **does not remove** the obligation to retain appropriate copyright and license notices upon distribution.
 
-Không nên phát biểu “MIT hoàn toàn không liên quan đến patent”; văn bản MIT khác Apache-2.0 ở cách đề cập quyền sáng chế rõ ràng. Với sản phẩm có rủi ro patent quan trọng, cần đánh giá theo văn bản cụ thể và pháp luật áp dụng.
+One should not claim "MIT has nothing to do with patents"; the MIT text simply differs from Apache-2.0 in how it explicitly addresses patent grants. For products facing significant patent risk, evaluate against the exact license text and applicable law.
 
-### 3.2. Copyleft: một số quyền đi kèm điều kiện chia sẻ tương ứng
+### 3.2. Copyleft: Certain Rights Paired with Reciprocal Sharing Conditions
 
-Copyleft cho phép sử dụng và sửa đổi nhưng đặt điều kiện đối với việc **phân phối những phần mềm/phần sửa đổi thuộc phạm vi được giấy phép điều chỉnh**. Mục tiêu thường là bảo đảm những người nhận tiếp tục có các quyền đối với phần mã được bảo vệ.
+Copyleft permits use and modification while placing conditions on **distributing software or modifications covered by the license**. Its usual goal is ensuring downstream recipients retain equivalent rights over the covered code.
 
-| Giấy phép | Phạm vi điều kiện đáng chú ý | Điều cần phân biệt |
+| License | Notable Scope of Conditions | Key Distinctions |
 |---|---|---|
-| **MPL 2.0** (`MPL-2.0`) | Copyleft chủ yếu ở **cấp tệp** chứa mã được bảo vệ | Khi phân phối phần mềm kết hợp, cần xét nghĩa vụ công bố nguồn của các tệp covered và quyền đối với các tệp khác |
-| **LGPL 3.0** (`LGPL-3.0-only` hoặc `LGPL-3.0-or-later`) | Điều khoản copyleft liên quan đến thư viện, sửa thư viện và cách kết hợp/liên kết | Một số cách kết hợp phần mềm độc quyền được cho phép khi đáp ứng điều kiện, trong đó có yêu cầu liên quan đến sửa hoặc thay thế thư viện ở trường hợp áp dụng |
-| **GPL 3.0** (`GPL-3.0-only` hoặc `GPL-3.0-or-later`) | Copyleft mạnh khi phân phối một tác phẩm kết hợp thuộc phạm vi GPL | Trách nhiệm cung cấp mã nguồn tương ứng và cấp phép theo GPL có thể phát sinh khi *convey* phần mềm được GPL điều chỉnh |
-| **AGPL 3.0** (`AGPL-3.0-only` hoặc `AGPL-3.0-or-later`) | Tương tự copyleft mạnh, kèm yêu cầu quan trọng với **phiên bản AGPL đã sửa đổi** mà người dùng tương tác từ xa qua mạng | Không chỉ nhìn việc giao tệp cài đặt; phải xét điều khoản về tương tác qua mạng và phạm vi tác phẩm được bảo vệ |
+| **MPL 2.0** (`MPL-2.0`) | Copyleft operates primarily at the **file level** for covered code | When distributing combined software, assess source-disclosure duties for covered files alongside rights for other files |
+| **LGPL 3.0** (`LGPL-3.0-only` or `LGPL-3.0-or-later`) | Copyleft terms focused on libraries, library edits, and linking/combining methods | Certain proprietary combinations are permitted when conditions are met, including requirements for modifying or relinking the library where applicable |
+| **GPL 3.0** (`GPL-3.0-only` or `GPL-3.0-or-later`) | Strong copyleft when distributing a combined work covered by GPL | Duties to provide corresponding source code and license under GPL may trigger when *conveying* GPL-covered software |
+| **AGPL 3.0** (`AGPL-3.0-only` or `AGPL-3.0-or-later`) | Similar strong copyleft, plus a critical requirement for **modified AGPL versions** interacted with remotely over a network | Look beyond shipping installers; inspect network-interaction terms and the scope of covered works |
 
-Cách diễn đạt “chỉ cần dùng một dòng GPL thì toàn bộ công ty phải công khai mã” là **không chính xác**. Nghĩa vụ tùy vào việc có sao chép hay kết hợp thành tác phẩm thuộc phạm vi giấy phép hay không, hình thức phân phối, phiên bản giấy phép, ngoại lệ, và các yếu tố pháp lý cụ thể. Ngược lại, tự tuyên bố “chỉ gọi qua API” hoặc “chỉ liên kết động” cũng **không tự chứng minh** rằng mọi nghĩa vụ copyleft đã biến mất. Cần xem kiến trúc, điều khoản và cách cung cấp thực tế.
+The claim "using one line of GPL forces the entire company to open-source all its code" is **inaccurate**. Obligations depend on whether code is copied or combined into a covered work, distribution form, license version, exceptions, and concrete legal factors. Conversely, merely asserting "we only call it via API" or "we only dynamically link" also **does not prove** copyleft obligations vanish. One must inspect actual architecture, license text, and delivery model.
 
-### 3.3. Phần mềm độc quyền, cấp phép kép và ngoại lệ
+### 3.3. Proprietary Software, Dual Licensing, and Exceptions
 
-**Giấy phép độc quyền/proprietary** thường quy định riêng số người dùng, máy cài đặt, thời hạn, tính năng, hình thức phân phối hoặc quyền sửa đổi. Điều khoản có thể cho phép miễn phí một số cách dùng nhưng vẫn không phải mã nguồn mở.
+**Proprietary licenses** typically regulate user seats, installation hosts, duration, features, distribution channels, or modification rights. Terms may permit certain free uses without making the software open source.
 
-**Cấp phép kép (dual licensing)** cho phép người nhận lựa chọn một trong hai giấy phép nếu chủ sở hữu thực sự đã cấp quyền như vậy. Một dự án có thể cung cấp GPL và giấy phép thương mại riêng; nếu muốn sử dụng theo điều kiện thương mại, phải có quyền hoặc hợp đồng phù hợp.
+**Dual licensing** lets recipients choose between two licenses when the rights holder genuinely offers that choice. A project may offer GPL alongside a separate commercial license; to use it under commercial terms, one must hold the corresponding rights or agreement.
 
-**Ngoại lệ (license exception)** có thể thay đổi nghĩa vụ mặc định đối với trường hợp nhất định, ví dụ ngoại lệ liên kết hoặc *Classpath exception*. Không thể suy nghĩa vụ từ nhãn “GPL” nếu bỏ qua phiên bản cụ thể, hậu tố `-only`/`-or-later`, điều khoản ngoại lệ và những tệp được cấp phép khác nhau.
+A **license exception** alters default duties for specific scenarios, such as a linking exception or the *Classpath exception*. One cannot infer obligations from a bare "GPL" label while ignoring the exact version, `-only`/`-or-later` suffixes, exceptions, and per-file license differences.
 
-### 3.4. Tài liệu, hình ảnh, phông chữ và dữ liệu có giấy phép riêng
+### 3.4. Documentation, Images, Fonts, and Data Have Separate Licenses
 
-Một repository có thể chứa mã dưới MIT nhưng hình ảnh dưới giấy phép Creative Commons, phông chữ dưới `OFL-1.1`, tập dữ liệu dưới thỏa thuận khác và tên thương mại được bảo hộ riêng.
+A single repository may contain code under MIT, images under Creative Commons, fonts under `OFL-1.1`, datasets under separate agreements, and protected brand names.
 
-**Creative Commons** thường dùng cho tác phẩm như văn bản, ảnh và nội dung sáng tạo khác; Creative Commons khuyến nghị tránh dùng các giấy phép CC thông dụng như CC BY hoặc CC BY-SA để cấp phép **phần mềm** vì chúng không được thiết kế cho các vấn đề đặc thù của phần mềm. Với mã nguồn, nên ưu tiên những giấy phép chuyên dụng phù hợp.
+**Creative Commons** licenses are typically intended for prose, photos, and other creative works; Creative Commons advises against using general CC licenses such as CC BY or CC BY-SA for **software**, as they were not designed for software-specific concerns. For source code, prefer dedicated software licenses.
 
-Tập dữ liệu cũng cần kiểm tra **quyền thu thập và sử dụng**, dữ liệu cá nhân, hạn chế theo hợp đồng, nguồn gốc nhãn và quyền đối với các thành phần bên trong. Một tập dữ liệu tải được từ Internet không tự động cho phép dùng để huấn luyện sản phẩm thương mại.
+Datasets also require verifying **collection and usage rights**, personal data, contractual restrictions, label provenance, and rights over embedded items. Downloading a dataset from the Internet does not automatically authorize using it to train a commercial product.
 
-## 4. Khi nào nghĩa vụ giấy phép phát sinh?
+## 4. When Do License Obligations Trigger?
 
-Muốn hiểu trách nhiệm, phải phân biệt **hành vi thực tế** mà nhóm phát triển sẽ làm.
+Understanding obligations requires distinguishing the **actual activities** the development team will perform.
 
-| Hoạt động | Ví dụ | Vấn đề cần kiểm tra |
+| Activity | Example | Questions to Check |
 |---|---|---|
-| **Xem hoặc đánh giá mã** | Đọc repository để hiểu thuật toán | Điều khoản truy cập và nguồn hợp pháp; xem mã không tự cấp quyền sao chép để sử dụng lại |
-| **Dùng nội bộ** | Chạy thư viện trên máy phát triển hoặc máy chủ nội bộ | Các quyền sử dụng và nghĩa vụ có thể tồn tại; nhiều nghĩa vụ công bố nguồn ở một số giấy phép gắn với việc phân phối |
-| **Sửa mã** | Thay đổi hàm xử lý trong thư viện | Chủ sở hữu cho phép sửa không; tệp sửa có phải ghi chú; có nghĩa vụ cấp phép khi phân phối không |
-| **Phân phối phần mềm** | Gửi ứng dụng desktop, thiết bị, thư viện, container image cho khách hàng | Thông báo, license, mã nguồn tương ứng, quyền nhận và phân phối tiếp tùy giấy phép |
-| **Cung cấp dịch vụ qua mạng** | Chạy backend trên máy chủ để khách tương tác | Phân biệt việc dùng nội bộ với phân phối; lưu ý điều khoản tương tác qua mạng của AGPL khi áp dụng |
-| **Đưa mã tới trình duyệt** | Gửi JavaScript bundle từ server xuống máy người dùng | Mã thực sự được truyền cho bên nhận; cần đánh giá nghĩa vụ phân phối phù hợp |
-| **Cung cấp SDK/API client** | Phát hành package cho đối tác tích hợp | Kiểm tra license của SDK và các thành phần được đóng gói |
+| **Viewing or evaluating code** | Reading a repository to understand an algorithm | Access terms and lawful source; viewing code does not grant copying rights for reuse |
+| **Internal use** | Running a library on dev machines or internal servers | Usage rights and terms may still apply; source-disclosure triggers in several licenses attach to distribution |
+| **Modifying code** | Editing a function inside a library | Does the owner permit changes; must edited files carry notices; do licensing duties apply on distribution |
+| **Distributing software** | Shipping desktop apps, devices, libraries, or container images to customers | Notices, license texts, corresponding source, recipient rights, and downstream distribution per license |
+| **Providing networked services** | Running a backend server for remote user interaction | Distinguish internal execution from distribution; watch AGPL network-interaction clauses when applicable |
+| **Serving code to browsers** | Sending JavaScript bundles from servers to user devices | Code is actually transmitted to recipients; evaluate distribution obligations accordingly |
+| **Shipping SDKs / API clients** | Publishing packages for partner integration | Inspect licenses of the SDK and bundled components |
 
-Một số điểm quan trọng:
+Key takeaways:
 
-- Việc phần mềm **được bán lấy tiền** không làm mất tính chất mã nguồn mở; nhiều giấy phép mở cho phép hoạt động thương mại.
-- “Chỉ chạy phần mềm GPL trên máy chủ và người dùng gọi qua API” có thể khác việc gửi phần mềm GPL cho họ. Nhưng khi xét AGPL, không thể bỏ qua điều khoản mạng đối với phiên bản được sửa đổi.
-- Tải một Docker image chứa thành phần của bên thứ ba để **giao cho khách hàng** không giống việc chỉ chạy container trên hạ tầng của mình. Image có thể chứa mã và gói phụ thuộc cần kiểm tra.
-- Với phần mềm GPL/LGPL/AGPL, nghĩa vụ không chỉ phụ thuộc đường biên “tĩnh/động”, mà có thể phụ thuộc tác phẩm kết hợp, quyền của người nhận, ngoại lệ và phạm vi luật áp dụng.
+- **Selling software for money** does not contradict open source; many open licenses allow commercial activity.
+- "Merely running GPL software on a server while users call an API" can differ from shipping GPL binaries to users. For AGPL, however, network-interaction clauses on modified versions cannot be ignored.
+- Shipping a Docker image containing third-party components **to customers** is not the same as running containers purely on your own infrastructure. Images may bundle code and packages requiring review.
+- For GPL/LGPL/AGPL software, obligations do not hinge solely on a "static vs. dynamic" boundary, but can depend on combined works, recipient rights, exceptions, and applicable law.
 
-**Nguyên tắc:** xác định chính xác *ai nhận cái gì, dưới dạng nào, ở thời điểm nào và có quyền làm gì tiếp theo*. Sau đó mới xác định nghĩa vụ. Không đưa ra kết luận pháp lý chỉ dựa trên một tên giấy phép hay một sơ đồ kiến trúc đơn giản.
+**Rule of thumb:** determine precisely *who receives what, in what form, at what time, and with what downstream rights*. Only then evaluate obligations. Never draw legal conclusions from a license name alone or an oversimplified architecture diagram.
 
-## 5. Hiểu sự tương thích giấy phép
+## 5. Understanding License Compatibility
 
-Một chương trình thường không được viết bằng một thư viện duy nhất. Có phần mã do nhóm tạo, thư viện mã nguồn mở, code generator, runtime, gói của hệ điều hành và các nội dung bên ngoài.
+Programs are rarely built from a single library. They mix team-authored code, open-source libraries, code generators, runtimes, OS packages, and external assets.
 
-**Tương thích giấy phép** nghĩa là có thể đồng thời đáp ứng các điều khoản áp dụng cho hình thức kết hợp và phân phối đã chọn. Tương thích **không đồng nghĩa** tất cả thành phần phải đổi thành cùng một giấy phép.
+**License compatibility** means being able to satisfy all applicable terms simultaneously for the chosen combination and distribution model. Compatibility **does not mean** every component must switch to the exact same license.
 
-### 5.1. Một số tình huống để suy luận
+### 5.1. Scenarios for Reasoning
 
-| Kết hợp/hoạt động | Cách đánh giá ban đầu |
+| Combination / Activity | Initial Assessment |
 |---|---|
-| Ứng dụng mã đóng dùng thư viện MIT và phân phối | Thường có thể thực hiện nếu tuân thủ điều kiện MIT, gồm thông báo thích hợp |
-| Dự án GPL nhận mã MIT | Thường có thể kết hợp theo điều kiện phù hợp; vẫn phải giữ thông báo và quyền đối với phần MIT |
-| Sản phẩm độc quyền tích hợp mã GPL rồi phân phối | Có nguy cơ mâu thuẫn nếu cách kết hợp tạo tác phẩm thuộc nghĩa vụ GPL; cần xem ngoại lệ, phương án khác hoặc giấy phép thương mại |
-| Ứng dụng dùng thư viện LGPL | Có thể có cách kết hợp phù hợp, nhưng phải đáp ứng các điều kiện liên quan đến thư viện và khả năng sửa/thay thế khi áp dụng |
-| Dịch vụ dùng mã AGPL đã sửa đổi để người dùng tương tác qua mạng | Cần đánh giá nghĩa vụ cung cấp mã nguồn của phiên bản được sửa đổi theo điều khoản AGPL |
-| Hình ảnh CC BY xuất hiện trong ứng dụng | Cần tuân thủ yêu cầu ghi công và điều khoản riêng của hình ảnh; giấy phép mã của ứng dụng không tự bao phủ ảnh |
-| Thư viện hoàn toàn không có thông tin giấy phép | Chưa đủ căn cứ để coi là có quyền tái sử dụng trong sản phẩm |
+| Closed-source app bundling and distributing an MIT library | Usually feasible if MIT terms are met, including appropriate notices |
+| GPL project incorporating MIT code | Usually compatible under matching terms; MIT notices and permissions must remain intact |
+| Proprietary product integrating GPL code and distributing it | Risk of conflict if combining creates a GPL-governed work; check exceptions, alternatives, or commercial licenses |
+| App using an LGPL library | Compatible combinations may exist, provided library-specific conditions and modification/replacement requirements are satisfied where applicable |
+| Service running modified AGPL code for remote user interaction | Evaluate duties to offer source code of the modified version under AGPL terms |
+| CC BY image displayed inside an app | Comply with attribution and image-specific terms; the app's code license does not override image terms |
+| Library with no license info whatsoever | Insufficient basis to assume reuse rights in a product |
 
-Các hàng trên là **định hướng phân tích**, không thay thế việc kiểm tra văn bản giấy phép và cách kết hợp thực tế.
+These rows are **analytical starting points**, not substitutes for reading actual license texts and concrete integration mechanics.
 
-### 5.2. Phân biệt “mã tôi viết” với “mã tôi có quyền phân phối”
+### 5.2. Distinguishing "Code I Wrote" from "Code I Have Rights to Distribute"
 
-Giả sử nhóm tự viết `app.py` nhưng sao chép thư viện `helper.py` từ một nguồn không rõ quyền. Nhóm có thể sở hữu quyền đối với những phần tự sáng tạo, nhưng điều đó không tự giải quyết quyền phân phối phần đã sao chép.
+Suppose a team writes `app.py` themselves but copies `helper.py` from an unclear source. The team may hold rights to their original parts, yet that does not resolve distribution rights for the copied code.
 
-Tương tự, **thay đổi mã nguồn** không tự khiến toàn bộ phần được sử dụng lại trở thành tài sản độc quyền của người sửa. Quyền đối với phần sửa và phần gốc có thể thuộc những chủ thể khác nhau, tùy giấy phép và pháp luật.
+Likewise, **modifying source code** does not turn the reused portion into the modifier's exclusive property. Rights to edits and underlying code may belong to different parties depending on the license and law.
 
-**Cấp phép dự án** còn phụ thuộc quyền của người đóng góp. Nếu có nhiều người ngoài tổ chức tham gia, cần có cơ chế xác minh họ được phép đóng góp mã và dự án có quyền phân phối phần đó theo giấy phép đã công bố. Một số dự án sử dụng thỏa thuận đóng góp (`CLA`) hoặc xác nhận nguồn gốc đóng góp (`DCO`); hai cơ chế này có mục đích và tác dụng pháp lý khác nhau, không thể thay thế cho việc đọc giấy phép.
+**Project licensing** also depends on contributor rights. When outside contributors participate, mechanisms are needed to verify they have authority to contribute code and that the project can distribute it under its published license. Some projects use Contributor License Agreements (`CLA`) or Developer Certificate of Origin (`DCO`); these serve distinct purposes and legal effects, and neither replaces reading licenses.
 
-## 6. Tái sử dụng thư viện phụ thuộc: cây phụ thuộc cũng là một bài toán trách nhiệm
+## 6. Reusing Dependencies: The Dependency Tree Is a Responsibility Problem
 
-Một ứng dụng web có thể khai báo chỉ ba gói chính nhưng trình quản lý gói tải thêm hàng chục hoặc hàng trăm gói **gián tiếp (transitive dependencies)**.
+A web app might declare only three direct packages while the package manager pulls in dozens or hundreds of **transitive dependencies**.
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng đặt hàng] --> B[Thư viện giao diện]
-    A --> C[Thư viện xử lý dữ liệu]
-    B --> D[Thư viện biểu tượng]
-    B --> E[Thư viện định dạng]
+    A[Order Application] --> B[UI Library]
+    A --> C[Data Processing Library]
+    B --> D[Icon Library]
+    B --> E[Formatting Library]
     C --> E
-    C --> F[Thư viện đọc tệp]
+    C --> F[File Reader Library]
 ~~~
 
-Nếu chỉ kiểm tra `B` và `C`, nhóm sẽ bỏ sót `D`, `E` và `F`. Một gói dùng chung có thể xuất hiện từ nhiều nhánh. Việc kiểm tra quyền và rủi ro cần dựa trên **cấu trúc phụ thuộc thực tế của bản dựng hoặc bản phát hành**.
+Checking only `B` and `C` misses `D`, `E`, and `F`. Shared packages can enter through multiple branches. Rights and risk checks must examine the **actual dependency graph of the build or release artifact**.
 
-### 6.1. Duyệt đồ thị phụ thuộc
+### 6.1. Traversing the Dependency Graph
 
-Có thể biểu diễn mỗi thư viện hoặc phiên bản gói như một đỉnh, quan hệ “phụ thuộc vào” là cạnh. Thuật toán DFS hoặc BFS giúp thu thập các đỉnh có thể đến từ ứng dụng gốc.
+Each library or package version can be modeled as a vertex, with "depends on" as directed edges. DFS or BFS collects all reachable packages from the root application.
 
-Ví dụ Python đơn giản, dữ liệu hoàn toàn **giả lập**:
+Simple Python example using purely **synthetic** data:
 
 ~~~python
 dependencies = {
@@ -215,30 +215,30 @@ print(reachable_packages("app", dependencies))
 # ['data', 'file-reader', 'format', 'icons', 'ui']
 ~~~
 
-Với danh sách kề, duyệt mỗi đỉnh và cạnh một lần có độ phức tạp thời gian thường là **`O(V + E)`**, trong đó `V` là số gói và `E` là số quan hệ phụ thuộc. `visited` ngăn xử lý trùng lặp và giúp tránh vòng lặp nếu đồ thị có chu trình.
+With adjacency lists, visiting each vertex and edge once typically runs in **`O(V + E)`** time, where `V` is the number of packages and `E` is the number of dependency edges. `visited` prevents duplicate processing and infinite loops if cycles exist.
 
-**Giới hạn của ví dụ:** danh sách tên chưa nói lên phiên bản, nội dung thực sự được đóng gói, giấy phép của tệp hay quy định về phân phối. Trình quản lý gói có thể chọn phiên bản theo hệ điều hành, kiến trúc, lockfile, tính năng và thời điểm. Vì thế, kết quả cần dựa trên **các gói hiện diện trong bản dựng cụ thể**, không chỉ một danh sách lý thuyết.
+**Limitations of the example:** a list of names does not capture exact versions, bundled contents, per-file licenses, or distribution rules. Package managers resolve versions by OS, architecture, lockfiles, feature flags, and timing. Results must reflect **packages actually present in the concrete build**, not merely a theoretical list.
 
-### 6.2. Thông tin cần quản lý cho mỗi thành phần
+### 6.2. Information to Track for Each Component
 
-Một bản kiểm kê thành phần phần mềm thường ghi lại:
+A software component inventory typically records:
 
-| Trường | Vì sao cần |
+| Field | Why Needed |
 |---|---|
-| Tên và **phiên bản chính xác** | Điều khoản và mã có thể thay đổi giữa các phiên bản |
-| Nguồn tải, repository và mã kiểm tra tính toàn vẹn | Kiểm chứng thành phần thực sự được đưa vào sản phẩm |
-| Giấy phép hoặc **nhiều giấy phép** ở cấp thành phần/tệp | Một package có thể có mã nhúng và tài sản theo license khác |
-| Thành phần trực tiếp hay gián tiếp | Tìm đường phụ thuộc dẫn tới thành phần |
-| Dùng lúc build, chạy trên server hay được chuyển cho khách | Nghĩa vụ phụ thuộc cách sử dụng và phân phối |
-| Tệp `LICENSE`, `NOTICE` và thông tin bản quyền | Giữ bằng chứng, tạo bộ thông báo khi cần |
-| Người phụ trách và quyết định phê duyệt | Truy vết trách nhiệm khi có câu hỏi hoặc thay đổi |
-| Phiên bản ứng dụng/bản phát hành liên quan | Biết một nghĩa vụ ảnh hưởng những bản phát hành nào |
+| Name and **exact version** | Terms and code can change across versions |
+| Download source, repository, and integrity checksum | Verifies which artifact actually entered the product |
+| License or **multiple licenses** at component/file level | A package may embed code and assets under different licenses |
+| Direct vs. transitive status | Traces dependency paths introducing the component |
+| Build-time, server runtime, or shipped to client | Obligations depend on usage and distribution mode |
+| `LICENSE`, `NOTICE`, and copyright files | Preserves evidence and constructs required notice bundles |
+| Owner and approval decision | Enables accountability when questions or updates arise |
+| Associated app/release versions | Tracks which releases are affected by an obligation |
 
-Một **Software Bill of Materials (SBOM)** là bản kiểm kê các thành phần phần mềm. Các định dạng như **SPDX** và **CycloneDX** có thể giúp chuẩn hóa thông tin trao đổi giữa công cụ và tổ chức. Tuy nhiên, **SBOM không tự chứng minh đã tuân thủ**: dữ liệu license có thể thiếu hoặc sai, mã tự sao chép có thể không nằm trong dependency manager, và một thành phần có thể có nhiều giấy phép ở mức tệp.
+A **Software Bill of Materials (SBOM)** inventories software components. Formats like **SPDX** and **CycloneDX** standardize tool and organizational exchange. Still, **an SBOM does not by itself prove compliance**: license metadata may be incomplete or wrong, pasted snippets bypass package managers, and single packages can carry mixed file-level licenses.
 
-### 6.3. Nhận diện giấy phép bằng SPDX
+### 6.3. Identifying Licenses with SPDX
 
-SPDX cung cấp các định danh rõ ràng, giúp giảm nhầm lẫn giữa tên gọi giống nhau. Ví dụ:
+SPDX provides standardized identifiers to prevent confusion among similar names. Examples:
 
 ~~~text
 MIT
@@ -251,12 +251,12 @@ AGPL-3.0-only
 LGPL-3.0-only
 ~~~
 
-`GPL-3.0-only` và `GPL-3.0-or-later` **không giống nhau**: cách viết `or-later` thể hiện sự cho phép chọn các phiên bản sau trong phạm vi điều khoản, còn `only` giới hạn ở phiên bản được chỉ định.
+`GPL-3.0-only` and `GPL-3.0-or-later` are **not identical**: `or-later` expresses permission to choose later versions under license terms, whereas `only` restricts to the specified version.
 
-Một header nguồn minh họa:
+Illustrative source file header:
 
 ~~~python
-# SPDX-FileCopyrightText: 2026 Nhóm ví dụ
+# SPDX-FileCopyrightText: 2026 Example Team
 # SPDX-License-Identifier: MIT
 
 def normalize_score(value, maximum):
@@ -265,186 +265,186 @@ def normalize_score(value, maximum):
     return value / maximum
 ~~~
 
-Dòng header trong một **tệp do nhóm tự tạo và có quyền cấp phép** có thể giúp máy móc nhận diện điều khoản. Không được tùy tiện thêm `SPDX-License-Identifier: MIT` vào mã của bên thứ ba để “đổi giấy phép”. Header cũng không thay thế các văn bản, thông báo hay nghĩa vụ khác mà giấy phép yêu cầu.
+A header inside a **team-authored file with licensing authority** helps automated scanners detect terms. Never slap `SPDX-License-Identifier: MIT` onto third-party code to "relicense" it. Headers also do not replace full license texts, notices, or other license-mandated obligations.
 
-## 7. Quy trình tái sử dụng an toàn trong dự án
+## 7. Safe Reuse Workflow in Projects
 
-Một quy trình hiệu quả cần diễn ra **trước khi merge vào nhánh chính hoặc xuất bản sản phẩm**, sau đó duy trì trong vòng đời phát triển.
+An effective workflow runs **before merging to main or publishing a product**, and continues throughout maintenance.
 
-### Bước 1 — Xác định nhu cầu và nguồn gốc
+### Step 1 — Clarify Need and Provenance
 
-Ghi rõ chức năng cần dùng, nguồn phát hành, tác giả hoặc đơn vị duy trì, phiên bản và mục đích sử dụng. Kiểm tra gói tải có phải từ nguồn chính thức hoặc nguồn đáng tin hay không. Không sao chép mã chỉ vì có mặt trong một đoạn trả lời trực tuyến.
+Document needed functionality, release source, author or maintainer, version, and intended use. Verify whether downloads originate from official or trusted sources. Do not copy code merely because it appeared in an online answer.
 
-### Bước 2 — Kiểm tra quyền sử dụng
+### Step 2 — Verify Usage Rights
 
-Đọc `LICENSE`, `COPYING`, `NOTICE`, metadata và hướng dẫn cấp phép; kiểm tra điều khoản có bao phủ tệp, hình ảnh, mã sinh tự động và thành phần đi kèm không. Với trường hợp giấy phép mơ hồ, mâu thuẫn, không có giấy phép hoặc hợp đồng hạn chế, yêu cầu làm rõ từ chủ sở hữu hoặc người phụ trách pháp lý trước khi dùng để phân phối.
+Read `LICENSE`, `COPYING`, `NOTICE`, metadata, and licensing guides; verify whether terms cover source files, images, generated code, and bundled assets. For ambiguous, conflicting, missing licenses, or restrictive agreements, seek clarification from rights holders or legal owners before distributing.
 
-### Bước 3 — Đánh giá cách tích hợp và cách phát hành
+### Step 3 — Assess Integration and Delivery Mode
 
-Đặt những câu hỏi cụ thể: mã sẽ nằm trong ứng dụng desktop, SDK, thư viện, firmware, gói trình duyệt, Docker image hay backend? Ai có quyền truy cập? Nhóm có chỉnh sửa mã gốc không? Có những điều khoản copyleft hoặc điều khoản mạng liên quan không? Có thể chuyển sang thư viện khác hoặc mua giấy phép thương mại nếu cần không?
+Ask concrete questions: will code live in a desktop app, SDK, library, firmware, browser bundle, Docker image, or backend? Who has access? Will the team modify original code? Do copyleft or network clauses apply? Can an alternative library or commercial license be used if needed?
 
-### Bước 4 — Đảm bảo thông báo và nguồn được yêu cầu
+### Step 4 — Fulfill Required Notices and Source Duties
 
-Giữ thông báo copyright, bản license, yêu cầu ghi công, tệp `NOTICE` hoặc việc cung cấp mã nguồn tương ứng **khi giấy phép cụ thể yêu cầu**. Đừng tự động gom tất cả mã thành một giấy phép duy nhất: cần giữ đúng quyền của từng thành phần.
+Preserve copyright notices, license texts, attribution, `NOTICE` files, or corresponding source code **whenever the specific license requires**. Do not collapse everything under a single umbrella license: preserve each component's exact rights.
 
-Ví dụ một phần tệp `THIRD-PARTY-NOTICES.md`, chỉ nhằm minh họa cấu trúc:
+Partial `THIRD-PARTY-NOTICES.md` example illustrating structure only:
 
 ~~~markdown
 # Third-party notices
 
-## example-format (tên giả định)
-- Phiên bản: 2.4.0 (giả định)
-- Nguồn: kho phát hành đã được dự án xác minh
-- Giấy phép: MIT (giả định; phải đối chiếu bản gốc)
-- Bản thông báo copyright: giữ nguyên từ gói gốc
-- Toàn văn giấy phép: đính kèm trong hồ sơ/bản phát hành thích hợp
+## example-format (hypothetical name)
+- Version: 2.4.0 (hypothetical)
+- Source: verified project release repository
+- License: MIT (hypothetical; verify against original)
+- Copyright notice: preserved verbatim from upstream package
+- Full license text: included in appropriate release artifact/documentation
 ~~~
 
-**Không nên** tự viết lại nội dung copyright hoặc điều khoản thay vì giữ nguyên văn bản mà chủ sở hữu đã cấp. Một tệp thông báo dạng bảng **không đủ** nếu giấy phép yêu cầu gửi kèm toàn văn license, mã nguồn tương ứng hoặc cách tiếp cận nguồn cụ thể.
+**Do not** paraphrase copyright lines or license clauses instead of retaining the exact text provided by the rights holder. A summary table **is insufficient** when a license requires shipping full license texts, corresponding source, or specific source-access mechanisms.
 
-### Bước 5 — Gắn kiểm tra vào quy trình kỹ thuật
+### Step 5 — Embed Checks into Engineering Pipelines
 
-Có thể thiết lập quy trình:
+A workflow can be structured as:
 
 ~~~mermaid
 flowchart TD
-    A[Đề xuất thư viện hoặc tài sản] --> B[Kiểm tra nguồn gốc và phiên bản]
-    B --> C{Quyền và giấy phép rõ ràng?}
-    C -->|Chưa| D[Hỏi chủ sở hữu, thay thế hoặc tạm dừng]
-    C -->|Có| E[Phân tích cách dùng, cách phát hành và tương thích]
-    E --> F{Đáp ứng được điều kiện?}
-    F -->|Không| D
-    F -->|Có| G[Kiểm tra bảo mật, chất lượng và dữ liệu]
-    G --> H[Ghi SBOM, thông báo và quyết định]
-    H --> I[Tích hợp và kiểm thử]
-    I --> J[Kiểm tra bản phát hành cuối]
-    J --> K[Theo dõi cập nhật và thay đổi quyền]
+    A[Propose library or asset] --> B[Verify provenance and version]
+    B --> C{Rights and license clear?}
+    C -->|No| D[Ask owner, replace, or pause]
+    C -->|Yes| E[Analyze usage, delivery, and compatibility]
+    E --> F{Can terms be met?}
+    F -->|No| D
+    F -->|Yes| G[Check security, quality, and data]
+    G --> H[Record SBOM, notices, and decision]
+    H --> I[Integrate and test]
+    I --> J[Verify final release artifact]
+    J --> K[Monitor updates and rights changes]
 ~~~
 
-Đưa những bước dễ tự động hóa vào CI, chẳng hạn cảnh báo package thiếu thông tin license, thay đổi license giữa các phiên bản, gói phụ thuộc mới, hoặc các lỗ hổng bảo mật đã được công bố. **Công cụ phát hiện là tín hiệu hỗ trợ**; các trường hợp phức tạp vẫn cần con người xem điều khoản và sự phù hợp thực tế.
+Automate straightforward checks in CI, such as flagging missing license metadata, license changes across upgrades, newly added dependencies, or known security vulnerabilities. **Automated scanners are supporting signals**; complex cases still require human review of actual license texts and practical fit.
 
-## 8. Những tình huống thường gặp trong nghề nghiệp
+## 8. Common Professional Scenarios
 
-### 8.1. Sao chép đoạn trả lời trên diễn đàn
+### 8.1. Copying Snippets from Online Forums
 
-Một người thấy đoạn code giải quyết vấn đề và muốn dán vào thư viện nội bộ. Đoạn code có thể là tác phẩm được bảo hộ, và điều khoản của nơi đăng có thể áp dụng theo cách khác nhau tùy nền tảng, loại nội dung, thời điểm và đối tượng sử dụng.
+Someone spots a snippet solving a bug and wants to paste it into an internal library. Snippets can be copyrighted works, and site terms apply differently depending on platform, content type, posting date, and usage context.
 
-Cần xác minh **nguồn gốc, giấy phép và quyền sử dụng**, đặc biệt khi đoạn code dài hoặc mang tính sáng tạo. Việc thêm link tới diễn đàn có thể là ghi nguồn, nhưng **ghi nguồn không tự thay thế giấy phép**. Có thể tự viết lại cách giải từ kiến thức và yêu cầu kỹ thuật, hoặc dùng tài liệu được cấp quyền rõ ràng.
+Verify **provenance, license, and usage rights**, especially for longer or creative code blocks. Adding a forum link gives credit, yet **attribution does not replace a license**. One can re-implement the solution from technical understanding and requirements, or rely on clearly licensed resources.
 
-### 8.2. Fork repository và bỏ dòng copyright
+### 8.2. Forking a Repository and Removing Copyright Headers
 
-Nhóm fork một thư viện permissive, cải thiện tốc độ rồi bỏ hết header vì “phần lớn là mình sửa”. Hành động đó có thể vi phạm nghĩa vụ giữ thông báo của giấy phép gốc. Cách xử lý là giữ thông báo của các bên có quyền, ghi nhận phần sửa và cung cấp các thông tin mà giấy phép yêu cầu khi phát hành. Nếu muốn đổi giấy phép toàn bộ thư viện, phải kiểm tra quyền đối với tất cả phần mã liên quan.
+A team forks a permissive library, optimizes performance, and strips original headers thinking "we rewrote most of it." Doing so can violate notice-preservation terms of the original license. The right approach is keeping existing rights holders' notices, documenting modifications, and providing whatever information the license mandates on release. To relicense the whole library, rights across every included file must be verified.
 
-### 8.3. Dùng thư viện GPL trong sản phẩm thương mại
+### 8.3. Using a GPL Library in a Commercial Product
 
-Không thể kết luận rằng “GPL cấm bán phần mềm”: GPL cho phép phân phối thương mại theo điều kiện của nó. Vấn đề là **sản phẩm kết hợp có được phân phối theo cách đáp ứng nghĩa vụ GPL không**. Nếu mục tiêu là giữ kín mã trong một sản phẩm kết hợp mà việc phân phối sẽ bị điều khoản GPL chi phối, nhóm nên phân tích cấu trúc tích hợp, ngoại lệ hiện có, sự phù hợp của việc cung cấp nguồn và khả năng mua giấy phép khác hoặc thay thư viện.
+It is false to claim "GPL bans selling software": GPL allows commercial distribution under its terms. The real issue is **whether the combined product is distributed in a way that satisfies GPL duties**. If the goal is keeping code closed inside a combined product whose distribution falls under GPL, the team must analyze integration boundaries, applicable exceptions, feasibility of providing source, and options to buy a commercial license or swap libraries.
 
-### 8.4. Dịch vụ SaaS sửa mã AGPL
+### 8.4. SaaS Service Running Modified AGPL Code
 
-Nhóm chỉnh sửa phần mềm AGPL và đặt trên máy chủ để khách hàng tương tác từ xa. AGPL có điều khoản liên quan đến việc cung cấp mã nguồn của phiên bản đã sửa cho những người tương tác qua mạng, tùy điều kiện áp dụng. Nhóm cần đọc đúng phiên bản và chuẩn bị cơ chế cung cấp nguồn phù hợp nếu phát sinh nghĩa vụ. Chỉ vì không giao file cài đặt cho khách hàng **không đủ** để bỏ qua vấn đề.
+A team modifies AGPL software and hosts it on servers for remote customer interaction. AGPL contains provisions concerning offering corresponding source code of the modified version to remote network users, subject to applicable terms. Teams must read the exact version and prepare compliant source-delivery mechanisms when duties trigger. Simply not shipping an installer **is not enough** to sidestep the issue.
 
-### 8.5. Dùng ảnh, font và bộ dữ liệu từ cùng một kho
+### 8.5. Using Images, Fonts, and Datasets from the Same Repo
 
-Kho giao diện ghi `LICENSE: MIT` ở thư mục gốc, nhưng font có giấy phép riêng và dữ liệu thử nghiệm được lấy từ nguồn ngoài. Nhóm phải xác minh **phạm vi áp dụng** của từng văn bản. Tên license ở root chưa chắc bao phủ ảnh, tài liệu, mẫu thử hoặc dữ liệu đi kèm. Đồng thời phải xét quyền riêng tư và quy định xử lý dữ liệu nếu có thông tin cá nhân.
+A UI repository has `LICENSE: MIT` at the root, yet fonts carry a separate license and sample datasets come from external sources. Teams must verify the **scope of coverage** for each text. A root license file does not automatically cover images, documentation, test fixtures, or bundled data. Privacy and data-processing rules also apply if personal information is present.
 
-### 8.6. Dùng mã do AI hỗ trợ sinh ra
+### 8.6. Using AI-Generated Code
 
-Mã được đề xuất bởi công cụ AI vẫn cần **kiểm thử chức năng, bảo mật, quyền sử dụng và nguồn gốc ở mức thích hợp**. Không nên mặc định mọi đoạn mã sinh ra là duy nhất hoặc không tương đồng với mã có bản quyền. Nếu phần đầu ra có dấu hiệu sao chép nguyên một thư viện hay chứa header của dự án khác, phải kiểm tra nguồn và điều kiện trước khi đưa vào sản phẩm. Thêm vào đó, không tự ý gửi mã bí mật hoặc dữ liệu cá nhân tới công cụ bên ngoài khi chưa được phép theo chính sách và hợp đồng liên quan.
+AI-suggested code still requires **appropriate functional testing, security review, rights verification, and provenance checks**. Never assume every generated snippet is unique or free of similarity to copyrighted code. If output appears to copy a library verbatim or retains third-party headers, verify origin and terms before shipping. Furthermore, do not paste proprietary code or personal data into external AI tools without authorization under relevant policies and contracts.
 
-## 9. Trách nhiệm nghề nghiệp vượt ra ngoài việc “đúng license”
+## 9. Responsibility Beyond "License Compliance"
 
-Một dự án có thể hoàn toàn tuân thủ giấy phép nhưng vẫn gây hại do thư viện lỗi thời, chứa lỗ hổng, xâm phạm quyền riêng tư hoặc hoạt động thiếu minh bạch.
+A project can be fully license-compliant yet still cause harm through outdated libraries, vulnerabilities, privacy violations, or opaque behavior.
 
-| Trách nhiệm | Câu hỏi phải trả lời | Hành động kỹ thuật |
+| Responsibility | Question to Answer | Technical Action |
 |---|---|---|
-| **Tính hợp pháp và nguồn gốc** | Có quyền dùng và phân phối các thành phần không? | Ghi license, nguồn, phiên bản, quyền của người đóng góp |
-| **An toàn bảo mật** | Thư viện có lỗ hổng, mã độc hoặc chuỗi cung ứng đáng ngờ không? | Kiểm tra chữ ký/hash, cảnh báo lỗ hổng, cập nhật và kiểm thử |
-| **Chất lượng** | Mã có hoạt động đúng với dữ liệu biên, lỗi mạng, cạnh tranh luồng không? | Kiểm thử, đánh giá độ phức tạp, quan sát và xử lý lỗi |
-| **Quyền riêng tư** | Dữ liệu được thu thập, chia sẻ và lưu đúng thẩm quyền không? | Tối thiểu hóa dữ liệu, quản lý truy cập, thời hạn lưu và xóa |
-| **Minh bạch** | Người nhận biết quyền, giới hạn và thành phần sử dụng lại đến đâu? | Thông báo, tài liệu, SBOM, hướng dẫn truy cập nguồn khi cần |
-| **Khả năng duy trì** | Có kế hoạch khi gói ngừng được bảo trì, đổi giấy phép hoặc đổi API không? | Pin phiên bản, theo dõi thay đổi, chọn thư viện thay thế |
-| **Tôn trọng đóng góp** | Có giữ thông tin ghi công và điều kiện của những người tạo ra phần mềm không? | Không xóa thông báo có nghĩa vụ giữ; ghi nhận đóng góp phù hợp |
+| **Legality and provenance** | Do we have rights to use and distribute components? | Record license, source, version, contributor rights |
+| **Security safety** | Does the library carry CVEs, malware, or supply-chain risks? | Verify signatures/hashes, vulnerability alerts, patching, and tests |
+| **Quality** | Does code handle edge cases, network faults, concurrency? | Testing, complexity review, observability, and error handling |
+| **Privacy** | Is data collected, shared, and stored under proper authority? | Data minimization, access controls, retention, and deletion |
+| **Transparency** | Do recipients know their rights, limits, and reused parts? | Notices, docs, SBOM, source-access instructions where needed |
+| **Maintainability** | Is there a plan if a package becomes unmaintained, changes license, or breaks APIs? | Pin versions, watch releases, identify alternatives |
+| **Respect for contributors** | Are attribution and creator terms honored? | Never strip required notices; credit contributions appropriately |
 
-Giấy phép **không chứng minh mã an toàn**, và kết quả quét bảo mật **không chứng minh giấy phép hợp lệ**. Hai quy trình phải được đánh giá riêng và nối với quyết định kỹ thuật chung.
+A valid license **does not prove code is secure**, and a clean security scan **does not prove license compliance**. Both checks must run independently and feed into overall engineering decisions.
 
-## 10. Liên hệ với các nền tảng khoa học máy tính
+## 10. Connecting to Computer Science Foundations
 
-Bài toán tái sử dụng có vẻ thuộc pháp lý và đạo đức, nhưng việc thực hiện hàng ngày dựa trên nhiều kiến thức nền tảng.
+Reuse looks legal and ethical on the surface, yet daily execution rests on foundational computer science concepts.
 
-| Nền tảng | Liên hệ thực tiễn |
+| Foundation | Practical Connection |
 |---|---|
-| **Tư duy tính toán** | Phân rã bài toán thành thành phần, quyền, hành vi sử dụng, điều kiện và kết quả cần kiểm chứng |
-| **Logic** | Biểu diễn điều kiện “nếu phân phối tác phẩm thuộc phạm vi giấy phép thì phải thực hiện nghĩa vụ tương ứng”; không đảo chiều kết luận sai |
-| **Cấu trúc dữ liệu và đồ thị** | Biểu diễn dependency graph, duyệt DFS/BFS để thu thập tất cả thư viện có thể tới |
-| **Thuật toán và độ phức tạp** | Kiểm kê gói, tìm thay thế, cập nhật cấu trúc phụ thuộc trong hệ thống lớn với chi phí phù hợp |
-| **Biểu diễn thông tin** | Metadata giấy phép, biểu thức SPDX, hash phiên bản, chữ ký và cấu trúc SBOM |
-| **Cơ sở dữ liệu** | Lưu quyền, nguồn, phiên bản, quyết định chấp thuận, thời điểm phát hành và lịch sử kiểm toán |
-| **Hệ điều hành** | Các gói hệ thống, thư viện dùng chung, firmware, file nhị phân và runtime cũng có thể là thành phần bên thứ ba |
-| **Mạng và kiến trúc phần mềm** | Phân biệt phân phối ứng dụng/client SDK với chạy mã trên server; xem luồng JavaScript đến trình duyệt, container/image và tương tác SaaS |
+| **Computational thinking** | Decomposing reuse into components, rights, actions, conditions, and verifiable outputs |
+| **Logic** | Formalizing "if distributing a covered work, fulfill corresponding obligations"; avoiding invalid converse inferences |
+| **Data structures and graphs** | Modeling dependency graphs, running DFS/BFS to find all reachable libraries |
+| **Algorithms and complexity** | Inventorying packages, finding replacements, and updating large dependency trees efficiently |
+| **Information representation** | License metadata, SPDX expressions, version hashes, signatures, and SBOM schemas |
+| **Databases** | Storing rights, provenance, versions, approvals, release dates, and audit trails |
+| **Operating systems** | OS packages, shared libraries, firmware, binaries, and runtimes can also be third-party assets |
+| **Networks and software architecture** | Distinguishing client/SDK distribution from server execution; tracking browser JS delivery, container images, and SaaS interactions |
 
-Đặc biệt, **kiến trúc ảnh hưởng nghĩa vụ**. Một phần mềm chỉ gọi API của dịch vụ ngoài có cấu trúc phân phối khác so với việc sao chép toàn bộ thư viện vào binary. Tuy vậy, không nên dùng mẹo thay đổi đường truyền hoặc tên module để khẳng định tự động tránh được mọi nghĩa vụ; cần đánh giá cấu trúc thực sự và phạm vi pháp lý tương ứng.
+Crucially, **architecture shapes obligations**. Software making API calls to an external service differs structurally from compiling an entire library into a binary. Even so, never rely on cosmetic tricks—like renaming modules or shuffling transport layers—to claim obligations vanish; evaluate actual structure and applicable legal scope.
 
-Một hệ thống quản lý phụ thuộc tốt cho phép truy vấn: “Bản phát hành `1.8.0` đang chứa những thành phần nào?”, “Thư viện này được đưa vào qua nhánh phụ thuộc nào?”, “License có thay đổi sau khi nâng cấp không?” và “Nếu gói này bị thu hồi hoặc có lỗ hổng, những ứng dụng nào bị ảnh hưởng?”. Đó là lý do tri thức về đồ thị, truy vấn dữ liệu và quản lý phiên bản trực tiếp hỗ trợ trách nhiệm nghề nghiệp.
+A strong dependency management system answers: "Which components ship in release `1.8.0`?", "Through which dependency branch did this library enter?", "Did the license change on upgrade?", and "If this package is yanked or vulnerable, which apps are affected?" That is how graph theory, database queries, and version control directly support professional responsibility.
 
-## 11. Bài thực hành: lựa chọn thư viện cho một ứng dụng
+## 11. Practice Exercise: Choosing Libraries for an Application
 
-Một nhóm chuẩn bị phát hành ứng dụng quản lý phòng học. Ứng dụng có **backend** chạy trên máy chủ, **frontend JavaScript** gửi tới trình duyệt và phiên bản **desktop** cung cấp cho trường học. Nhóm cân nhắc các tài sản sau (mọi tên thành phần đều giả định):
+A team prepares to release a classroom management application. It includes a **backend** running on servers, a **JavaScript frontend** sent to browsers, and a **desktop** build distributed to schools. The team evaluates these assets (all names hypothetical):
 
-| Thành phần | Thông tin thu thập | Dự kiến dùng | Hướng xử lý |
+| Component | Collected Info | Planned Use | Action Plan |
 |---|---|---|---|
-| `calendar-utils` | MIT; có tệp LICENSE | Gói trong ứng dụng desktop | Kiểm tra và giữ thông báo bản quyền/license phù hợp |
-| `report-engine` | Apache-2.0; có LICENSE và NOTICE | Tạo báo cáo trên server, có thể đóng gói bản desktop | Kiểm tra yêu cầu kèm license, NOTICE, dấu sửa đổi theo phạm vi phát hành |
-| `legacy-parser` | GPL-3.0-only | Tích hợp trực tiếp vào desktop mã đóng | Xem phạm vi tác phẩm kết hợp và nghĩa vụ phân phối; cân nhắc phương án khác hoặc giấy phép hợp lệ |
-| `attendance-api` | AGPL-3.0-only; nhóm định sửa mã | Chạy dịch vụ người dùng tương tác qua mạng | Kiểm tra điều khoản AGPL về mã sửa và nghĩa vụ cung cấp nguồn khi áp dụng |
-| `classroom-icons` | CC BY 4.0 | Hiển thị trên frontend | Giữ ghi công, đường dẫn giấy phép và thông tin sửa đổi theo điều kiện |
-| `sample-students.csv` | Không rõ chủ sở hữu và quyền sử dụng | Làm dữ liệu minh họa | Chưa đưa vào bản phát hành; xác minh quyền và dữ liệu cá nhân hoặc thay bằng dữ liệu giả tự tạo |
+| `calendar-utils` | MIT; has LICENSE file | Bundled in desktop app | Verify and preserve copyright/license notices |
+| `report-engine` | Apache-2.0; has LICENSE and NOTICE | Generates reports on server, possibly bundled in desktop | Check requirements for license, NOTICE, and edit notices across release scopes |
+| `legacy-parser` | GPL-3.0-only | Linked directly into closed-source desktop app | Assess combined-work scope and distribution duties; consider alternatives or valid license |
+| `attendance-api` | AGPL-3.0-only; team plans edits | Hosted service with remote network users | Inspect AGPL terms for modified code and source-offer obligations if triggered |
+| `classroom-icons` | CC BY 4.0 | Rendered on frontend | Preserve attribution, license link, and modification notes per terms |
+| `sample-students.csv` | Unclear owner and usage rights | Demo dataset | Exclude from release; verify rights and personal data or replace with synthetic data |
 
-Nhóm có thể lập **hồ sơ quyết định** như sau:
+The team can record a **decision log** such as:
 
 ~~~text
-Thành phần: calendar-utils (tên giả định)
-Phiên bản: 1.2.3 (giả định)
-Nguồn: URL/commit/tag chính thức đã xác minh
-Phạm vi: desktop distribution
-Giấy phép được xác minh: MIT
-Điều kiện áp dụng: giữ copyright và thông báo license
-Tệp/đầu ra cần kèm: nội dung license phù hợp trong bản phát hành
-Rủi ro khác: theo dõi bảo mật và tương thích runtime
-Người phê duyệt: nhóm phụ trách được ủy quyền
-Ngày phê duyệt: YYYY-MM-DD
-Bằng chứng: vị trí bản LICENSE của đúng phiên bản
+Component: calendar-utils (hypothetical name)
+Version: 1.2.3 (hypothetical)
+Source: verified official URL/commit/tag
+Scope: desktop distribution
+Verified license: MIT
+Applicable terms: retain copyright and license notice
+Required release artifact: matching license text in release bundle
+Other risks: monitor security advisories and runtime compatibility
+Approver: authorized review owner
+Approval date: YYYY-MM-DD
+Evidence: location of LICENSE file for exact version
 ~~~
 
-Hồ sơ này không phải hợp đồng và không thay thế giấy phép gốc. Nó giúp nhóm biết **đã xem xét điều gì** và biết **phải kiểm tra lại ở đâu** khi phiên bản hoặc cách phát hành thay đổi.
+This record is neither a contract nor a replacement for the original license. It documents **what was checked** and **where to re-verify** when versions or delivery channels change.
 
-Trước khi phát hành desktop, nhóm phải kiểm tra binary/container cuối cùng để biết những thành phần nào thực sự có mặt. Trước khi phát hành frontend, nhóm xem JavaScript bundle, hình ảnh và font được gửi xuống thiết bị người dùng. Trước khi sửa dịch vụ AGPL, nhóm rà soát nghĩa vụ phù hợp với cách dùng qua mạng. Các bước này giúp trách nhiệm nghề nghiệp trở thành một phần có thể kiểm chứng của quy trình kỹ thuật.
+Before releasing the desktop build, the team must inspect the final binary/container to verify which components are actually present. Before shipping the frontend, inspect the JavaScript bundle, images, and fonts sent to user devices. Before modifying an AGPL service, review obligations matching networked usage. These checks make professional responsibility a verifiable step of engineering pipelines.
 
-## 12. Những ngộ nhận cần loại bỏ
+## 12. Misconceptions to Discard
 
-| Ngộ nhận | Vì sao sai hoặc thiếu |
+| Misconception | Why Wrong or Incomplete |
 |---|---|
-| “Có thể xem code thì có thể bán code.” | Quyền truy cập không tự cấp quyền sao chép hoặc phân phối |
-| “Không có copyright notice nghĩa là không có bản quyền.” | Việc bảo hộ thường không phụ thuộc vào dòng thông báo |
-| “Mã nguồn mở cấm kiếm tiền.” | Nhiều giấy phép mở cho phép bán, tư vấn và phân phối thương mại |
-| “MIT nghĩa là không phải giữ thông báo gì.” | MIT có điều kiện giữ thông báo copyright và cấp phép |
-| “Dùng GPL thì mọi mã trong công ty tự động phải công khai.” | Nghĩa vụ phụ thuộc phạm vi tác phẩm, cách phân phối và điều khoản cụ thể |
-| “Chạy trên cloud luôn loại bỏ mọi nghĩa vụ copyleft.” | AGPL có các điều khoản liên quan đến tương tác mạng khi áp dụng |
-| “Đổi tên biến, chú thích lại là hết bản quyền của người gốc.” | Việc sửa đổi bề ngoài không tự tạo ra quyền với phần đã sao chép |
-| “Tệp LICENSE ở root áp dụng cho mọi ảnh và dữ liệu trong repo.” | Tài sản kèm theo có thể có quyền hoặc điều khoản riêng |
-| “Dependency manager báo license MIT là đủ bằng chứng.” | Metadata có thể sai/thiếu; cần đối chiếu phiên bản, văn bản và nội dung được đóng gói |
-| “Quét license đã xong thì phần mềm an toàn.” | Bảo mật, quyền riêng tư và chất lượng cần kiểm chứng riêng |
+| "If I can view the code, I can sell it." | Access rights do not grant copying or distribution rights |
+| "No copyright notice means no copyright." | Protection generally does not depend on a notice line |
+| "Open source forbids making money." | Many open licenses allow selling, consulting, and commercial distribution |
+| "MIT means I don't need to keep any notices." | MIT requires retaining copyright and permission notices |
+| "Using GPL forces all company code public." | Obligations depend on work scope, distribution, and specific terms |
+| "Running in the cloud removes all copyleft duties." | AGPL includes provisions tied to remote network interaction |
+| "Renaming variables and comments clears original copyright." | Superficial edits do not create rights over copied code |
+| "A root LICENSE file covers every image and dataset in the repo." | Bundled assets may carry separate rights or terms |
+| "Package manager saying MIT is sufficient proof." | Metadata can be wrong/incomplete; verify version, text, and bundled contents |
+| "License scanning passed, so the software is safe." | Security, privacy, and quality require separate verification |
 
-## 13. Checklist trước khi tái sử dụng hoặc phát hành
+## 13. Checklist Before Reusing or Releasing
 
-Trước khi đưa tài sản bên thứ ba vào sản phẩm, hãy trả lời đầy đủ:
+Before incorporating third-party assets into a product, answer every item:
 
-1. **Nguồn gốc:** ai tạo hoặc có quyền phân phối? Nguồn tải, phiên bản, checksum và phạm vi tài sản đã được xác minh chưa?
-2. **Quyền:** giấy phép có tồn tại, hợp lệ đối với tệp cụ thể và cho phép cách dùng đang dự định không? Có giấy phép kép, ngoại lệ hay điều khoản riêng không?
-3. **Sự kết hợp:** phần mềm sẽ chạy nội bộ, kết hợp vào binary, gửi JavaScript, phát hành SDK, chuyển container cho khách hay phục vụ qua mạng?
-4. **Nghĩa vụ:** cần giữ copyright, kèm license/NOTICE, ghi chú thay đổi, cung cấp mã nguồn tương ứng, cho phép thay thế thư viện hoặc thực hiện nghĩa vụ mạng nào không?
-5. **Phụ thuộc:** đã kiểm kê cả phụ thuộc gián tiếp, tệp nhúng, ảnh, phông chữ, dữ liệu và công cụ sinh mã chưa?
-6. **Chất lượng và an toàn:** có kiểm thử chức năng, kiểm tra lỗ hổng, quyền riêng tư và độ tin cậy của nguồn tải không?
-7. **Bằng chứng:** đã lưu quyết định, văn bản license của đúng phiên bản, người phụ trách, SBOM và bản thông báo cho bản phát hành chưa?
-8. **Theo dõi:** ai chịu trách nhiệm khi cập nhật, thay đổi license hoặc nhận yêu cầu từ chủ sở hữu quyền?
+1. **Provenance:** Who created or has authority to distribute it? Are source URL, version, checksum, and asset scope verified?
+2. **Rights:** Does a valid license exist for the exact files and permit the intended use? Are there dual licenses, exceptions, or special terms?
+3. **Integration:** Will the software run internally, link into binaries, ship as browser JS, release as an SDK, ship inside containers, or serve over a network?
+4. **Obligations:** Must copyright notices, license/`NOTICE` files, modification marks, corresponding source, relinking capability, or network source offers be provided?
+5. **Dependencies:** Have transitive dependencies, embedded files, images, fonts, datasets, and code generators been inventoried?
+6. **Quality and safety:** Were functional tests, vulnerability scans, privacy reviews, and download-source integrity checks performed?
+7. **Evidence:** Are decisions, exact-version license texts, owners, SBOMs, and release notices archived?
+8. **Monitoring:** Who owns tracking upgrades, license changes, or rights-holder inquiries?
 
-**Kết luận:** Tái sử dụng phần mềm là hoạt động kỹ thuật và cũng là một quyết định nghề nghiệp. **Bản quyền** xác định những quyền cần được tôn trọng; **giấy phép** cho biết chủ sở hữu cho phép hành vi nào và kèm những điều kiện gì; **trách nhiệm khi tái sử dụng** đòi hỏi kiểm tra nguồn gốc, nghĩa vụ, tính tương thích, an toàn và sự minh bạch trong suốt vòng đời sản phẩm. Nắm vững logic, đồ thị phụ thuộc, quy trình đánh giá và lưu vết giúp biến nguyên tắc tôn trọng quyền của người khác thành những thao tác có thể thực hiện và kiểm tra được.
+**Conclusion:** Software reuse is both an engineering activity and a professional judgment. **Copyright** defines rights to respect; **licenses** specify which actions owners permit under what conditions; **responsible reuse** demands checking provenance, obligations, compatibility, security, and transparency throughout the product lifecycle. Mastering logic, dependency graphs, review workflows, and traceability turns respect for others' work into concrete, verifiable engineering steps.

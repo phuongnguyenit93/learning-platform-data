@@ -1,30 +1,30 @@
-# Đối tượng miền Java thuần và cách lắp ghép bằng Spring
+# Pure Java Domain Objects and Wiring Them with Spring
 
-Trong Domain-Driven Design (DDD), mô hình miền diễn đạt ngôn ngữ, hành vi và quy tắc nghiệp vụ. Với Java, các Entity, Value Object và Domain Service có thể được viết bằng Java thuần, không cần phụ thuộc vào Spring hoặc ORM. Spring vẫn đóng vai trò quan trọng: nó tạo và kết nối các thành phần ở tầng ứng dụng, cung cấp repository adapter, quản lý transaction và tích hợp hạ tầng.
+In Domain-Driven Design (DDD), the domain model expresses business language, behavior, and rules. With Java, Entities, Value Objects, and Domain Services can be written in pure Java without depending on Spring or an ORM. Spring still plays an important role: it instantiates and wires components in the application layer, provides repository adapters, manages transactions, and integrates infrastructure.
 
-Điểm cần phân biệt là **đối tượng miền biểu diễn nghiệp vụ**, còn **Spring container quản lý các thành phần của ứng dụng và vòng đời phụ thuộc**. Một Aggregate như Order thường được tạo theo từng giao dịch nghiệp vụ, trong khi một application service như ConfirmOrderHandler có thể là Spring bean dùng chung. Đặt đúng ranh giới giúp domain model giữ hành vi nghiệp vụ mà vẫn tận dụng được dependency injection và transaction của Spring.
+The key distinction is that **domain objects represent the business**, whereas **the Spring container manages application components and dependency lifecycles**. An Aggregate such as `Order` is typically created per business transaction, while an application service like `ConfirmOrderHandler` can be a shared Spring bean. Placing the boundary correctly allows the domain model to retain business behavior while still leveraging Spring's dependency injection and transaction management.
 
-## 1. Vai trò của Java thuần và Spring trong kiến trúc DDD
+## 1. Roles of Pure Java and Spring in a DDD Architecture
 
-Một ứng dụng DDD thường có các nhóm thành phần:
+A DDD application typically has the following component groups:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| Domain Model | Khái niệm, hành vi và bất biến nghiệp vụ | Order, OrderLine, Money |
-| Domain Service | Quy tắc nghiệp vụ không thuộc tự nhiên về một Entity/Value Object | OrderPricingService |
-| Repository Port | Hợp đồng nạp/lưu Aggregate | OrderRepository |
-| Application Service | Điều phối một use case và transaction | ConfirmOrderHandler |
-| Infrastructure Adapter | Kết nối database, message broker hoặc API | JpaOrderRepository |
-| Composition Root | Khởi tạo và kết nối implementation | Spring Configuration |
+| Domain Model | Business concepts, behavior, and invariants | Order, OrderLine, Money |
+| Domain Service | Business rules that do not naturally belong to one Entity/Value Object | OrderPricingService |
+| Repository Port | Contract for loading/saving Aggregates | OrderRepository |
+| Application Service | Orchestrates a use case and transaction | ConfirmOrderHandler |
+| Infrastructure Adapter | Connects to databases, message brokers, or APIs | JpaOrderRepository |
+| Composition Root | Instantiates and wires implementations | Spring Configuration |
 
-Domain model không cần biết Spring tạo bean bằng component scanning hay Java configuration. Nó cũng không cần biết dữ liệu được lưu bằng JPA, JDBC hay một event store. Application layer phối hợp các thành phần; infrastructure thực hiện các chi tiết kỹ thuật.
+The domain model does not need to know whether Spring creates beans via component scanning or Java configuration. Nor does it need to know whether data is stored via JPA, JDBC, or an event store. The application layer coordinates components; infrastructure handles technical details.
 
-Một cách nhìn tổng quát:
+An overview:
 
 ~~~mermaid
 flowchart TB
     Client["HTTP / Message / UI"] --> App["Application Service<br/>Spring Bean"]
-    App --> Domain["Domain Model<br/>Java thuần"]
+    App --> Domain["Domain Model<br/>Pure Java"]
     App --> Port["Repository Port<br/>Domain Interface"]
     Port -. implemented by .-> Adapter["Persistence Adapter<br/>Spring / JPA"]
     Adapter --> DB[("Database")]
@@ -32,22 +32,22 @@ flowchart TB
     Config -. wires .-> Adapter
 ~~~
 
-Mũi tên phụ thuộc quan trọng là application layer sử dụng domain model và các port. Infrastructure triển khai port; domain không phụ thuộc vào implementation của infrastructure.
+The important dependency arrow is that the application layer uses the domain model and ports. Infrastructure implements ports; the domain does not depend on infrastructure implementations.
 
-## 2. Đối tượng miền Java thuần là gì?
+## 2. What Is a Pure Java Domain Object?
 
-Đối tượng miền Java thuần là class hoặc record tập trung biểu diễn khái niệm và hành vi nghiệp vụ. Nó có thể dùng các tính năng Java như:
+A pure Java domain object is a class or record focused on representing domain concepts and behavior. It can use Java features such as:
 
-- Constructor để tạo trạng thái hợp lệ.
-- Encapsulation để kiểm soát thay đổi.
-- final để giới hạn kế thừa hoặc bảo vệ tham chiếu.
-- record cho Value Object bất biến khi phù hợp.
-- Interface để mô tả hợp đồng miền.
-- Exception hoặc kiểu kết quả để biểu diễn trường hợp nghiệp vụ.
+- Constructors to establish valid state.
+- Encapsulation to control mutation.
+- `final` to restrict inheritance or protect references.
+- `record` for immutable Value Objects when appropriate.
+- Interfaces to describe domain contracts.
+- Exceptions or result types to represent business cases.
 
-Một đối tượng miền không cần kế thừa JpaRepository, JpaEntity, ApplicationContext hoặc một class nền của Spring. Nó không cần annotation @Component chỉ để có thể được sử dụng.
+A domain object does not need to extend `JpaRepository`, `JpaEntity`, `ApplicationContext`, or a Spring base class. It does not need `@Component` just to be usable.
 
-Ví dụ, một Money Value Object:
+For example, a `Money` Value Object:
 
 ~~~java
 public record Money(BigDecimal amount, Currency currency) {
@@ -80,13 +80,13 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ~~~
 
-Money tự bảo vệ quy tắc của nó: phải có số tiền và đơn vị tiền tệ, không được cộng hai loại tiền khác nhau. Nó không cần Spring bean vì đây là giá trị được tạo và sử dụng như một phần của mô hình miền.
+`Money` protects its own rules: an amount and currency are required, and different currencies cannot be added together. It does not need a Spring bean because it is a value created and used as part of the domain model.
 
-Ví dụ trên dùng quy tắc precision đơn giản để minh họa. Hệ thống thực tế cần xác định rõ cách làm tròn, độ chính xác theo loại tiền và các phép toán được phép theo nghiệp vụ.
+The example above uses a simple precision rule for illustration. Real systems need to explicitly define rounding modes, currency precision, and permitted business operations.
 
-## 3. Entity và Aggregate được tạo theo vòng đời nghiệp vụ
+## 3. Entities and Aggregates Created Along Business Lifecycles
 
-Entity có identity và vòng đời. Aggregate Root kiểm soát các thay đổi để bảo vệ bất biến bên trong Aggregate.
+Entities have identity and lifecycle. An Aggregate Root controls changes to protect invariants inside the Aggregate.
 
 ~~~java
 public record OrderId(UUID value) {
@@ -108,7 +108,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Order có thể được tạo bằng constructor riêng và factory:
+`Order` can be created via a private constructor and factory:
 
 ~~~java
 public final class Order {
@@ -180,20 +180,20 @@ public final class Order {
 }
 ~~~
 
-Order không có setter công khai cho status hoặc collection. Application service yêu cầu Aggregate thực hiện hành vi; Aggregate tự kiểm tra điều kiện. Đối tượng này thường được tạo khi xử lý một command và bị loại khỏi bộ nhớ sau khi use case kết thúc. Không cần đăng ký từng Order thành Spring singleton bean.
+`Order` exposes no public setters for `status` or its collection. The application service asks the Aggregate to perform behavior; the Aggregate checks conditions itself. This object is typically created while handling a command and discarded from memory once the use case completes. There is no need to register each `Order` as a Spring singleton bean.
 
-Các class OrderLine, OrderMustContainAtLeastOneLine, ConfirmedOrderRequiresCancellationPolicy và OrderCannotBeChanged là kiểu miền được định nghĩa riêng. Code rút gọn để tập trung vào ranh giới giữa domain object và Spring.
+Classes such as `OrderLine`, `OrderMustContainAtLeastOneLine`, `ConfirmedOrderRequiresCancellationPolicy`, and `OrderCannotBeChanged` are separately defined domain types. The code is kept concise to focus on the boundary between domain objects and Spring.
 
-## 4. Tạo đối tượng miền bằng constructor hoặc factory
+## 4. Creating Domain Objects via Constructors or Factories
 
-Đối tượng miền thường được tạo bởi:
+Domain objects are typically created by:
 
-- Constructor khi việc tạo đơn giản và các tham số đủ để bảo đảm trạng thái hợp lệ.
-- Static factory khi tên nghiệp vụ làm rõ ý định, ví dụ Order.create() hoặc Money.of().
-- Factory object khi việc tạo cần nhiều quy tắc, dữ liệu hoặc lựa chọn implementation.
-- Reconstitution khi dựng lại Aggregate từ persistence hoặc event stream.
+- Constructors when creation is simple and parameters are sufficient to ensure valid state.
+- Static factories when a business name clarifies intent, such as `Order.create()` or `Money.of()`.
+- Factory objects when creation requires multiple rules, external data, or implementation selection.
+- Reconstitution when reconstructing an Aggregate from persistence or an event stream.
 
-Ví dụ:
+Example:
 
 ~~~java
 public final class OrderFactory {
@@ -209,15 +209,15 @@ public final class OrderFactory {
 }
 ~~~
 
-Factory trên là Java thuần. Nếu cần implementation tạo ID dựa trên UUID hoặc dịch vụ khác, Spring có thể lắp ghép implementation đó với factory. Domain object không cần gọi ApplicationContext.getBean() để tự tìm dependency.
+The factory above is pure Java. If an implementation generating IDs from UUIDs or another service is needed, Spring can wire that implementation into the factory. The domain object does not need to call `ApplicationContext.getBean()` to look up dependencies itself.
 
-Khi dựng lại Aggregate đã lưu, nên có một factory hoặc phương thức reconstitution riêng. Không nên mở setter công khai chỉ để ORM hoặc application service có thể gán tùy ý mọi trường.
+When reconstructing a stored Aggregate, there should be a dedicated factory or reconstitution method. Do not expose public setters just so an ORM or application service can arbitrarily assign every field.
 
-## 5. Domain Service cũng có thể là Java thuần
+## 5. Domain Services Can Also Be Pure Java
 
-Một quy tắc có ý nghĩa nghiệp vụ nhưng không thuộc tự nhiên về một Entity hoặc Value Object có thể được biểu diễn bằng Domain Service.
+A rule that has domain meaning but does not naturally belong to a single Entity or Value Object can be expressed by a Domain Service.
 
-Ví dụ, cách tính giá đơn hàng có thể sử dụng chính sách giảm giá:
+For example, order pricing calculation may use a discount policy:
 
 ~~~java
 public interface DiscountPolicy {
@@ -237,13 +237,13 @@ public final class OrderPricingService {
 }
 ~~~
 
-OrderPricingService không cần annotation Spring. Nó là đối tượng Java nhận dependency qua constructor và thực hiện quy tắc. Có thể khởi tạo trực tiếp trong unit test hoặc đăng ký thành bean nếu application cần chia sẻ implementation.
+`OrderPricingService` needs no Spring annotations. It is a Java object receiving dependencies via constructor and executing rules. It can be instantiated directly in unit tests or registered as a bean if the application needs to share an implementation.
 
-Không nên biến mọi phép tính thành Domain Service. Nếu quy tắc tự nhiên thuộc Money, OrderLine hoặc Order, hãy đặt hành vi tại đối tượng đó. Domain Service phù hợp khi hành vi liên quan nhiều đối tượng hoặc diễn đạt một quy tắc miền độc lập.
+Do not turn every calculation into a Domain Service. If a rule naturally belongs to `Money`, `OrderLine`, or `Order`, place the behavior on that object. A Domain Service fits when behavior involves multiple objects or expresses an independent domain rule.
 
-## 6. Repository Port thuộc mô hình miền
+## 6. Repository Ports Belong to the Domain Model
 
-Repository mô tả cách application/domain nạp và lưu Aggregate mà không phụ thuộc database cụ thể.
+A Repository describes how application/domain loads and saves Aggregates without depending on a specific database.
 
 ~~~java
 public interface OrderRepository {
@@ -252,23 +252,23 @@ public interface OrderRepository {
 }
 ~~~
 
-Đây là interface Java thuần. Nó không mở rộng JpaRepository và không dùng annotation Spring Data. Domain/application layer chỉ biết hợp đồng làm việc với Order.
+This is a pure Java interface. It does not extend `JpaRepository` and does not use Spring Data annotations. The domain/application layer knows only the contract for working with `Order`.
 
-Implementation có thể sử dụng JPA, JDBC hoặc một kho dữ liệu khác. Việc chuyển đổi giữa domain object và persistence record thuộc adapter.
+The implementation may use JPA, JDBC, or another data store. Translating between domain objects and persistence records belongs to the adapter.
 
-Đặt repository interface ở domain hay application tùy cách tổ chức module và dependency rule của dự án. Điều quan trọng là hợp đồng mà use case cần không bị buộc phải phụ thuộc vào chi tiết persistence.
+Whether the repository interface resides in `domain` or `application` depends on the project's module organization and dependency rules. What matters is that the contract needed by the use case is not forced to depend on persistence details.
 
-## 7. Application Service là nơi Spring thường quản lý
+## 7. Application Services Are Typically Managed by Spring
 
-Application Service điều phối một use case:
+An Application Service orchestrates a use case:
 
-1. Nhận command.
-2. Nạp Aggregate qua repository.
-3. Gọi hành vi domain.
-4. Lưu thay đổi.
-5. Điều phối các port khác nếu cần.
+1. Receives a command.
+2. Loads the Aggregate via repository.
+3. Invokes domain behavior.
+4. Saves changes.
+5. Coordinates other ports if necessary.
 
-Đây là một ứng viên phù hợp để Spring quản lý bằng @Service:
+This is an appropriate candidate for Spring management with `@Service`:
 
 ~~~java
 @Service
@@ -296,15 +296,15 @@ public class ConfirmOrderHandler {
 }
 ~~~
 
-@Service cho biết đây là thành phần ứng dụng được Spring quản lý. @Transactional xác định transaction boundary cho use case. Order vẫn là Java thuần; Spring không cần tạo bean cho từng Order.
+`@Service` indicates this is a Spring-managed application component. `@Transactional` defines the transaction boundary for the use case. `Order` remains pure Java; Spring does not need to create beans for individual `Order` instances.
 
-Ví dụ lược bỏ phần áp dụng discount vào tổng tiền để tập trung vào cấu trúc. Một ứng dụng thật cần đưa kết quả định giá vào mô hình Order theo đúng quy tắc, không bỏ qua kết quả hoặc tính toán hai lần.
+The example omits applying the discount to the total amount in order to focus on structure. A real application should incorporate pricing results into the `Order` model according to proper rules rather than ignoring the result or computing it twice.
 
-Application service nên giữ trạng thái request trong biến cục bộ. Spring bean mặc định thường là singleton; không lưu currentOrder, currentUser hoặc dữ liệu của một request vào field mutable của handler.
+Application services should keep request state in local variables. Spring beans are singletons by default; do not store `currentOrder`, `currentUser`, or single-request data in mutable handler fields.
 
-## 8. Dependency Injection bằng constructor
+## 8. Dependency Injection via Constructor
 
-Spring Dependency Injection (DI) cung cấp các dependency mà một bean cần. Constructor injection làm rõ các dependency bắt buộc và giúp đối tượng không thể được tạo ở trạng thái thiếu dependency.
+Spring Dependency Injection (DI) supplies the dependencies a bean needs. Constructor injection makes required dependencies explicit and prevents objects from being created in an incomplete state missing dependencies.
 
 ~~~java
 @Service
@@ -325,21 +325,21 @@ public class SubmitOrderHandler {
 }
 ~~~
 
-Lợi ích của constructor injection:
+Benefits of constructor injection:
 
-- Dependency bắt buộc được thể hiện ngay trên constructor.
-- Field có thể là final.
-- Unit test dễ truyền fake hoặc stub.
-- Không cần reflection hoặc setter để hoàn thiện object sau khi tạo.
-- Dependency graph dễ đọc và dễ phát hiện vòng phụ thuộc.
+- Required dependencies are visible right on the constructor.
+- Fields can be `final`.
+- Unit tests can easily pass fakes or stubs.
+- No reflection or setters are needed to finish constructing the object after instantiation.
+- The dependency graph is easy to read and cycles are easy to spot.
 
-Field injection thường làm dependency bị ẩn và khiến class khó khởi tạo độc lập. Setter injection phù hợp hơn với dependency thực sự tùy chọn hoặc cấu hình thay đổi sau khi tạo, không nên là lựa chọn mặc định cho dependency cốt lõi.
+Field injection tends to hide dependencies and makes classes harder to instantiate standalone. Setter injection is better suited for genuinely optional dependencies or post-construction configuration changes, not as the default for core dependencies.
 
-## 9. Spring Composition Root lắp ghép implementation
+## 9. Spring Composition Root Wires Implementations
 
-Composition Root là nơi ứng dụng quyết định dùng implementation nào cho từng interface. Trong Spring, việc này có thể được thực hiện bằng component scanning hoặc Java configuration.
+The Composition Root is where the application decides which implementation to use for each interface. In Spring, this can be done with component scanning or Java configuration.
 
-Ví dụ cấu hình tường minh:
+Example of explicit configuration:
 
 ~~~java
 @Configuration
@@ -361,36 +361,36 @@ public class DomainConfiguration {
 }
 ~~~
 
-Spring tạo DiscountPolicy, OrderPricingService và cung cấp chúng cho các bean cần sử dụng. OrderPricingService vẫn không phụ thuộc Spring; annotation chỉ xuất hiện tại cấu hình lắp ghép.
+Spring creates `DiscountPolicy` and `OrderPricingService` and supplies them to beans that need them. `OrderPricingService` still does not depend on Spring; annotations appear only in the wiring configuration.
 
-Có thể thay implementation bằng profile hoặc cấu hình theo môi trường, nhưng việc lựa chọn phải rõ ràng. Không nên để domain object tự kiểm tra environment variable hoặc tự tìm bean.
+Implementations can be swapped using profiles or environment-specific configuration, though the selection must remain explicit. Do not let domain objects check environment variables themselves or look up beans.
 
-## 10. Component Scanning và Java Configuration
+## 10. Component Scanning and Java Configuration
 
-Spring hỗ trợ hai cách thường gặp:
+Spring supports two common approaches:
 
-| Cách | Ví dụ | Khi phù hợp |
+| Approach | Example | When Appropriate |
 | --- | --- | --- |
-| Component scanning | @Service, @Repository, @Component | Thành phần ứng dụng hoặc adapter có vòng đời bean rõ |
-| Java configuration | @Configuration, @Bean | Tạo bean từ class không gắn annotation, chọn implementation hoặc cấu hình rõ dependency |
+| Component scanning | @Service, @Repository, @Component | Application components or adapters with a clear bean lifecycle |
+| Java configuration | @Configuration, @Bean | Creating beans from unannotated classes, selecting implementations, or configuring dependencies explicitly |
 
-Có thể dùng @Service cho application handler, @Repository cho persistence adapter và @Configuration để lắp ghép domain service. Không cần gắn annotation Spring vào mọi class trong domain package.
+You can use `@Service` for application handlers, `@Repository` for persistence adapters, and `@Configuration` to wire domain services. There is no need to annotate every class in the `domain` package with Spring annotations.
 
-Một quy tắc thực dụng:
+A practical rule of thumb:
 
-- Domain Entity/Value Object: tạo bằng constructor/factory.
-- Application Service: thường là Spring bean.
-- Infrastructure Adapter: thường là Spring bean.
-- Domain Service: Java thuần; đăng ký bean khi cần dependency hoặc chia sẻ.
-- Value Object: tạo theo giá trị, không quản lý bằng container.
+- Domain Entity/Value Object: created with constructors/factories.
+- Application Service: usually a Spring bean.
+- Infrastructure Adapter: usually a Spring bean.
+- Domain Service: pure Java; register as a bean when dependencies or sharing are needed.
+- Value Object: created by value, not managed by the container.
 
-## 11. Domain Object không phải Spring Singleton Bean
+## 11. Domain Objects Are Not Spring Singleton Beans
 
-Spring singleton nghĩa là một bean instance được chia sẻ trong ApplicationContext. Entity/Value Object thường có identity hoặc giá trị thuộc về một giao dịch, một Aggregate hoặc một request cụ thể.
+A Spring singleton means a single bean instance is shared across the `ApplicationContext`. Entities/Value Objects typically carry identity or values belonging to a specific transaction, Aggregate, or request.
 
-Nếu đăng ký một Order làm singleton bean, mọi request có thể vô tình chia sẻ cùng một trạng thái đơn hàng. Điều đó sai với vòng đời nghiệp vụ và gây race condition.
+If an `Order` were registered as a singleton bean, multiple requests could accidentally share the same order state. That violates the business lifecycle and causes race conditions.
 
-Không nên làm như sau:
+Do not do this:
 
 ~~~java
 @Component
@@ -399,9 +399,9 @@ public class CurrentOrder {
 }
 ~~~
 
-Class trên giữ dữ liệu nghiệp vụ mutable trong bean dùng chung. Một request có thể ghi đè order của request khác. Nếu cần lưu trạng thái phiên hoặc dữ liệu người dùng, hãy dùng cơ chế phù hợp với scope và persistence, không biến Aggregate thành singleton.
+The class above holds mutable business data in a shared bean. One request can overwrite another request's order. If session state or user data needs to be stored, use mechanisms suited to the proper scope and persistence, not by turning Aggregates into singletons.
 
-Ngược lại, application service stateless có thể là singleton:
+Conversely, stateless application services can be singletons:
 
 ~~~java
 @Service
@@ -414,11 +414,11 @@ public class OrderQueryHandler {
 }
 ~~~
 
-Handler chỉ giữ dependency bất biến và dữ liệu xử lý nằm trong biến cục bộ của method.
+The handler holds only immutable dependencies, and processing data lives in method-local variables.
 
-## 12. Persistence Adapter chuyển đổi Domain Model và ORM Model
+## 12. Persistence Adapters Translate Between Domain Model and ORM Model
 
-Nếu domain object không mang annotation JPA, infrastructure adapter chịu trách nhiệm mapping.
+If domain objects carry no JPA annotations, infrastructure adapters handle mapping.
 
 Repository implementation:
 
@@ -450,7 +450,7 @@ public class JpaOrderRepository implements OrderRepository {
 }
 ~~~
 
-Spring Data repository và persistence record thuộc infrastructure:
+Spring Data repository and persistence record belong to infrastructure:
 
 ~~~java
 interface SpringDataOrderRepository
@@ -470,13 +470,13 @@ class OrderRecord {
 }
 ~~~
 
-OrderRecord là mô hình lưu trữ. Nó có thể chứa annotation JPA và cấu trúc phù hợp database. Order vẫn giữ ngôn ngữ và hành vi nghiệp vụ. Mapper chịu trách nhiệm chuyển đổi hai dạng dữ liệu.
+`OrderRecord` is the storage model. It can contain JPA annotations and a database-friendly structure. `Order` retains domain language and business behavior. The mapper handles converting between the two representations.
 
-Ví dụ chỉ minh họa ranh giới; mapper thực tế phải xử lý đầy đủ OrderLine, Money, ID, version, dữ liệu cũ và các bất biến khi reconstitute Aggregate.
+The example only illustrates the boundary; a real mapper must handle `OrderLine`, `Money`, IDs, versions, legacy data, and invariants when reconstituting the Aggregate.
 
-## 13. Transaction Boundary nên nằm ở Application Layer
+## 13. Transaction Boundaries Should Live in the Application Layer
 
-Một use case thường là đơn vị điều phối transaction. Spring có thể quản lý transaction bằng @Transactional trên application service hoặc một phương thức điều phối chuyên trách.
+A use case is typically the unit of transaction coordination. Spring can manage transactions using `@Transactional` on an application service or a dedicated orchestration method.
 
 ~~~java
 @Service
@@ -498,29 +498,29 @@ public class CancelOrderHandler {
 }
 ~~~
 
-Domain method cancel() kiểm tra quy tắc nghiệp vụ; application service xác định transaction và điều phối repository. Domain model không cần gọi TransactionManager hoặc mở transaction.
+The domain method `cancel()` checks business rules; the application service defines the transaction and coordinates the repository. The domain model does not need to call `TransactionManager` or open transactions.
 
-Lưu ý Spring thường áp dụng @Transactional thông qua proxy. Lời gọi self-invocation trong cùng bean có thể không đi qua proxy nên annotation không được áp dụng như mong đợi. Cần thiết kế transaction boundary tại method được gọi từ bên ngoài bean hoặc dùng cách quản lý transaction phù hợp.
+Note that Spring typically applies `@Transactional` via proxies. Self-invocation within the same bean may bypass the proxy, so the annotation will not be applied as expected. Design transaction boundaries on methods called from outside the bean or use an appropriate transaction management mechanism.
 
-Không nên đặt transaction trên mọi getter hoặc mọi phương thức domain. Transaction bao quanh use case và thao tác persistence, còn domain method tập trung vào quy tắc.
+Do not place transactions on every getter or every domain method. Transactions wrap use cases and persistence operations, while domain methods focus on rules.
 
-## 14. Không đưa Spring Repository vào Entity
+## 14. Do Not Inject Spring Repositories into Entities
 
-Một Entity không nên tự gọi repository để nạp đối tượng khác:
+An Entity should not call a repository itself to load other objects:
 
 ~~~java
-// Không nên: Entity phụ thuộc Spring Data hoặc Application Service.
+// Avoid: Entity depends on Spring Data or Application Service.
 public void confirm(CustomerRepository customers) {
     Customer customer = customers.findById(customerId).orElseThrow();
     // ...
 }
 ~~~
 
-Entity lúc này biết cách truy cập hạ tầng, khó kiểm thử độc lập và có thể tạo truy vấn ẩn trong hành vi miền.
+The Entity now knows how to access infrastructure, becomes hard to test in isolation, and can trigger hidden queries inside domain behavior.
 
-Thay vào đó, application service nạp các dữ kiện cần thiết rồi gọi hành vi domain:
+Instead, the application service loads required facts and invokes domain behavior:
 
-Ví dụ dưới đây giả định handler đã được tiêm các dependency `orders`, `pricing` và `customerEligibility` qua constructor.
+The example below assumes the handler has been constructor-injected with `orders`, `pricing`, and `customerEligibilityQuery`.
 
 ~~~java
 public void handle(ConfirmOrder command) {
@@ -540,11 +540,11 @@ public void handle(ConfirmOrder command) {
 }
 ~~~
 
-Nếu quy tắc cần dữ liệu của context khác, application service có thể dùng query port và chuyển kết quả thành dữ kiện miền. Với quy tắc cần bảo vệ nguyên tử trong cùng Aggregate, không nên dựa vào dữ liệu ngoài đã cũ mà bỏ qua thiết kế consistency.
+If a rule needs data from another context, the application service can use a query port and pass the result as a domain fact. For rules requiring atomic protection within the same Aggregate, do not rely on stale external data while ignoring consistency design.
 
-## 15. Không dùng ApplicationContext như Service Locator
+## 15. Do Not Use ApplicationContext as a Service Locator
 
-Một anti-pattern là lấy dependency động từ container bên trong domain object:
+An anti-pattern is dynamically pulling dependencies from the container inside domain objects:
 
 ~~~java
 public class Order {
@@ -556,20 +556,20 @@ public class Order {
 }
 ~~~
 
-Cách này che giấu dependency, khiến Order không thể được tạo và kiểm thử độc lập. Nó cũng đảo ngược trách nhiệm: domain object tự tìm dịch vụ thay vì application composition cung cấp những gì cần thiết.
+This hides dependencies and prevents `Order` from being instantiated and tested independently. It also inverts responsibility: the domain object searches for services instead of application composition providing what is needed.
 
-Hãy truyền dependency qua constructor cho service hoặc để application service điều phối:
+Pass dependencies via constructor to services or let the application service coordinate:
 
 ~~~java
 OrderPricingService pricing = new OrderPricingService(discountPolicy);
 Money discount = pricing.calculateDiscount(order);
 ~~~
 
-Service Locator đôi khi xuất hiện trong framework hoặc legacy code, nhưng không nên là cơ chế mặc định để domain model lấy dependency.
+Service Locator occasionally appears in frameworks or legacy code, but it should not be the default mechanism for domain models to obtain dependencies.
 
-## 16. Kiểm thử Domain Model không cần khởi động Spring
+## 16. Testing the Domain Model Without Booting Spring
 
-Một lợi ích lớn của Java thuần là unit test domain chạy nhanh và tập trung vào hành vi:
+A major advantage of pure Java is that domain unit tests run fast and focus on behavior:
 
 ~~~java
 class OrderTest {
@@ -591,9 +591,9 @@ class OrderTest {
 }
 ~~~
 
-Test không cần @SpringBootTest, database hoặc application context. Nó kiểm tra quy tắc: đơn không có dòng hàng không thể xác nhận.
+The test does not need `@SpringBootTest`, a database, or an application context. It verifies the rule: an order without line items cannot be confirmed.
 
-Domain Service cũng có thể test bằng constructor injection:
+Domain Services can also be tested using constructor injection:
 
 ~~~java
 class OrderPricingServiceTest {
@@ -609,20 +609,20 @@ class OrderPricingServiceTest {
 }
 ~~~
 
-Money.zero() và sampleOrder() là helper giả định của test. Trong code thực tế, có thể dùng fake policy hoặc mock nếu điều đó làm rõ hành vi cần kiểm tra.
+`Money.zero()` and `sampleOrder()` are hypothetical test helpers. In real code, fake policies or mocks can be used if they clarify the behavior under test.
 
-## 17. Kiểm thử Application Service và Spring Wiring
+## 17. Testing Application Services and Spring Wiring
 
-Application service có thể được kiểm thử ở nhiều mức:
+Application services can be tested at multiple levels:
 
-- Unit test: tạo handler trực tiếp và truyền fake repository, fake clock hoặc stub port.
-- Spring context test: xác nhận component scanning và bean wiring đúng.
-- Integration test: xác nhận transaction, JPA mapping và repository adapter hoạt động với database kiểm thử.
-- API test: xác nhận request/response và lỗi được ánh xạ đúng.
+- Unit test: instantiate the handler directly and pass a fake repository, fake clock, or stub ports.
+- Spring context test: verify component scanning and bean wiring.
+- Integration test: verify transactions, JPA mapping, and repository adapters against a test database.
+- API test: verify request/response handling and error mapping.
 
-Không cần dùng @SpringBootTest cho mọi test. Chỉ khởi động Spring khi điều cần xác minh thực sự phụ thuộc container, proxy, transaction hoặc cấu hình.
+There is no need to use `@SpringBootTest` for every test. Start Spring only when what needs verification genuinely depends on the container, proxies, transactions, or configuration.
 
-Ví dụ unit test handler:
+Example handler unit test:
 
 ~~~java
 class ConfirmOrderHandlerTest {
@@ -647,11 +647,11 @@ class ConfirmOrderHandlerTest {
 }
 ~~~
 
-Test này giả định handler không phụ thuộc proxy để kiểm tra logic điều phối cơ bản; transaction behavior cần được xác minh bằng integration test với Spring và database.
+This test assumes the handler does not depend on proxies to verify basic orchestration logic; transaction behavior must be verified via integration tests with Spring and a database.
 
-## 18. Tổ chức package theo ranh giới kiến trúc
+## 18. Organizing Packages by Architectural Boundaries
 
-Một cấu trúc tham khảo:
+A reference structure:
 
 ~~~text
 order/
@@ -679,11 +679,11 @@ order/
         └── OrderMapper.java
 ~~~
 
-Package không phải công thức bắt buộc. Dự án nhỏ có thể tổ chức đơn giản hơn; dự án modular monolith có thể đặt mỗi bounded context trong một module riêng. Điều quan trọng là domain không import Spring/JPA và application không phụ thuộc trực tiếp vào implementation hạ tầng.
+Packages are not a rigid formula. Small projects can organize more simply; modular monolith projects can place each bounded context in its own module. What matters is that `domain` does not import Spring/JPA and `application` does not depend directly on infrastructure implementations.
 
-## 19. Ranh giới module và dependency direction
+## 19. Module Boundaries and Dependency Direction
 
-Một dependency direction thường phù hợp:
+A generally appropriate dependency direction:
 
 ~~~mermaid
 flowchart LR
@@ -694,21 +694,21 @@ flowchart LR
     CONFIG --> INFRA
 ~~~
 
-Infrastructure triển khai các interface do lớp bên trong định nghĩa. Composition root là nơi biết cả interface lẫn implementation để lắp ghép.
+Infrastructure implements interfaces defined by inner layers. The composition root is where both interfaces and implementations are known so they can be wired together.
 
-Nếu module domain import org.springframework.*, jakarta.persistence.* hoặc Spring Data chỉ để chạy hành vi nghiệp vụ, ranh giới đã bị rò rỉ. Một số dự án chấp nhận annotation ORM trong domain để giảm mapping; đó là một trade-off riêng. Với mục tiêu domain model Java thuần, hãy giữ framework ở adapter và composition layer.
+If the domain module imports `org.springframework.*`, `jakarta.persistence.*`, or Spring Data merely to execute business behavior, the boundary has leaked. Some projects accept ORM annotations in the domain to reduce mapping; that is a separate trade-off. When targeting a pure Java domain model, keep frameworks in the adapter and composition layers.
 
-## 20. Domain Service có cần đăng ký thành Spring Bean không?
+## 20. Does a Domain Service Need to Be Registered as a Spring Bean?
 
-Không phải lúc nào cũng cần. Có ba trường hợp thường gặp:
+Not always. Three common cases exist:
 
-1. Domain Service không có dependency và không giữ trạng thái: có thể tạo trực tiếp hoặc dùng object dùng chung an toàn.
-2. Domain Service phụ thuộc một policy hoặc port: có thể được lắp ghép bằng constructor và đăng ký @Bean.
-3. Quy tắc thực chất là hành vi của Entity/Value Object: nên chuyển hành vi về đối tượng sở hữu dữ liệu thay vì tạo service chỉ để gọi getter rồi tính.
+1. A Domain Service with no dependencies and no state: can be created directly or used safely as a shared object.
+2. A Domain Service depending on a policy or port: can be wired via constructor and registered with `@Bean`.
+3. A rule that is actually Entity/Value Object behavior: move the behavior onto the object owning the data instead of creating a service just to call getters and compute.
 
-Nếu domain service được đăng ký singleton, nó phải stateless hoặc chỉ giữ dependency an toàn cho chia sẻ. Không lưu dữ liệu của một Order cụ thể vào field mutable.
+If a domain service is registered as a singleton, it must be stateless or hold only thread-safe shared dependencies. Do not store data belonging to a specific `Order` in mutable fields.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Configuration
@@ -720,11 +720,11 @@ class PricingConfiguration {
 }
 ~~~
 
-Class OrderPricingService không cần biết nó đang được Spring quản lý. Nó chỉ nhận dependency qua constructor.
+`OrderPricingService` does not need to know it is managed by Spring. It simply receives dependencies through its constructor.
 
-## 21. Xử lý Domain Event mà không buộc Domain phụ thuộc Spring
+## 21. Handling Domain Events Without Coupling Domain to Spring
 
-Domain model có thể tạo Domain Event bằng Java thuần:
+The domain model can create Domain Events in pure Java:
 
 ~~~java
 public record OrderConfirmed(
@@ -733,66 +733,66 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Aggregate có thể lưu event vừa phát sinh trong một collection nội bộ và cung cấp cách lấy ra cho application/persistence adapter. Application layer hoặc infrastructure sẽ chịu trách nhiệm lưu event cùng transaction, ghi outbox hoặc publish sau commit.
+An Aggregate can collect raised events in an internal collection and provide a way for the application/persistence adapter to retrieve them. The application layer or infrastructure is then responsible for saving events within the transaction, writing to an outbox, or publishing after commit.
 
-Không nên gọi ApplicationEventPublisher, KafkaTemplate hoặc message broker trực tiếp từ Entity. Những thành phần này thuộc hạ tầng. Domain chỉ diễn đạt sự kiện nghiệp vụ; adapter quyết định cách truyền sự kiện.
+Do not call `ApplicationEventPublisher`, `KafkaTemplate`, or a message broker directly from an Entity. Those components belong to infrastructure. The domain merely expresses business events; adapters decide how to deliver them.
 
-Với Spring, có thể dùng application event hoặc transactional event listener cho một số trường hợp trong cùng process. Nếu cần bảo đảm thay đổi database và message được lưu nhất quán, cân nhắc transactional outbox thay vì giả định publish sau commit luôn thành công.
+With Spring, application events or transactional event listeners can be used for some in-process cases. When database changes and messages must be persisted consistently, consider a transactional outbox rather than assuming post-commit publishing always succeeds.
 
-## 22. Những lỗi thường gặp khi kết hợp DDD và Spring
+## 22. Common Mistakes When Combining DDD and Spring
 
-**Gắn @Component cho mọi domain class.** Entity/Value Object không phải service dùng chung. Tạo chúng theo vòng đời nghiệp vụ bằng constructor/factory.
+**Annotating every domain class with `@Component`.** Entities/Value Objects are not shared services. Create them along business lifecycles using constructors/factories.
 
-**Để Entity gọi repository hoặc ApplicationContext.** Dependency hạ tầng bị che giấu trong domain. Hãy để application service nạp dữ kiện và gọi hành vi.
+**Letting Entities call repositories or `ApplicationContext`.** Infrastructure dependencies are hidden inside the domain. Let application services load facts and invoke behavior.
 
-**Dùng field injection làm mặc định.** Dependency không rõ ràng và khó test. Ưu tiên constructor injection.
+**Using field injection by default.** Dependencies are unclear and testing is harder. Prefer constructor injection.
 
-**Đưa trạng thái request vào singleton service.** Có thể gây rò rỉ dữ liệu giữa các request. Giữ handler stateless và dùng biến cục bộ.
+**Putting request state into singleton services.** This can cause data leaks across requests. Keep handlers stateless and use local variables.
 
-**Đặt transaction trong Entity.** Domain object không quản lý transaction manager. Application service xác định transaction boundary.
+**Putting transactions in Entities.** Domain objects do not manage transaction managers. Application services define transaction boundaries.
 
-**Cho domain phụ thuộc Spring Data/JPA.** Mô hình khó chạy độc lập và bị ảnh hưởng bởi ORM. Dùng repository port và adapter nếu cần giữ domain thuần.
+**Making the domain depend on Spring Data/JPA.** The model becomes hard to run standalone and gets shaped by the ORM. Use repository ports and adapters when you need to keep the domain pure.
 
-**Để persistence record đi xuyên qua application/API.** Hợp đồng ứng dụng bị buộc vào schema. Chuyển đổi sang domain object hoặc DTO phù hợp.
+**Passing persistence records through application/API layers.** Application contracts become coupled to the schema. Convert to appropriate domain objects or DTOs.
 
-**Dùng Service Locator.** Dependency bị ẩn và khó kiểm thử. Hãy lắp ghép ở composition root.
+**Using Service Locator.** Dependencies are hidden and hard to test. Wire them in the composition root.
 
-**Khởi động toàn bộ Spring cho unit test domain.** Test chậm và trộn nhiều trách nhiệm. Kiểm thử domain trực tiếp; dùng Spring integration test cho wiring/transaction.
+**Booting all of Spring for domain unit tests.** Tests become slow and mix responsibilities. Test the domain directly; use Spring integration tests for wiring/transactions.
 
-**Tạo quá nhiều abstraction.** Không cần factory, service và interface nếu chúng không diễn đạt ranh giới hoặc thay đổi thực tế. Giữ thiết kế vừa đủ.
+**Creating too many abstractions.** Do not add factories, services, and interfaces if they do not express real boundaries or variation. Keep the design proportional.
 
-## 23. Quy trình lắp ghép một use case
+## 23. Workflow for Wiring a Use Case
 
-1. **Xác định hành vi miền:** mô tả quy tắc và bất biến mà use case cần bảo vệ.
-2. **Tạo domain object thuần Java:** dùng Entity, Value Object và factory phù hợp.
-3. **Định nghĩa port cần thiết:** ví dụ repository, clock hoặc query contract.
-4. **Viết application service:** điều phối command, nạp Aggregate, gọi hành vi và lưu kết quả.
-5. **Chọn transaction boundary:** đặt @Transactional ở application use case hoặc adapter điều phối phù hợp.
-6. **Triển khai infrastructure adapter:** kết nối JPA/database/API và mapping về domain.
-7. **Lắp ghép ở Spring composition root:** component scanning hoặc @Configuration/@Bean.
-8. **Kiểm thử domain độc lập:** xác nhận hành vi và bất biến không cần Spring.
-9. **Kiểm thử wiring và persistence:** xác nhận bean, proxy, transaction và mapping hoạt động.
-10. **Rà dependency direction:** domain không phụ thuộc framework hoặc adapter.
+1. **Identify domain behavior:** describe the rules and invariants the use case must protect.
+2. **Create pure Java domain objects:** use Entities, Value Objects, and appropriate factories.
+3. **Define required ports:** such as repositories, clocks, or query contracts.
+4. **Write the application service:** orchestrate commands, load Aggregates, invoke behavior, and save results.
+5. **Choose transaction boundaries:** place `@Transactional` on the application use case or appropriate orchestration adapter.
+6. **Implement infrastructure adapters:** connect JPA/database/APIs and map back to the domain.
+7. **Wire in the Spring composition root:** via component scanning or `@Configuration`/`@Bean`.
+8. **Test the domain independently:** verify behavior and invariants without Spring.
+9. **Test wiring and persistence:** verify beans, proxies, transactions, and mappings work.
+10. **Review dependency direction:** ensure domain does not depend on frameworks or adapters.
 
-## 24. Checklist rà soát
+## 24. Review Checklist
 
-- Entity và Value Object có thể được tạo bằng Java thuần không?
-- Constructor/factory có bảo đảm trạng thái hợp lệ không?
-- Aggregate Root có kiểm soát thay đổi của Entity con không?
-- Domain Service có thực sự diễn đạt quy tắc nghiệp vụ độc lập không?
-- Domain model có tránh import Spring, Spring Data và ORM không?
-- Repository port có mô tả nhu cầu của Aggregate thay vì CRUD từng bảng không?
-- Application service có điều phối use case và giữ trạng thái request trong biến cục bộ không?
-- Dependency bắt buộc có được truyền qua constructor không?
-- Infrastructure adapter có chuyển đổi persistence model sang domain model không?
-- Spring composition root có chọn implementation rõ ràng không?
-- Transaction boundary có bao quanh use case phù hợp không?
-- Domain unit test có chạy mà không khởi động Spring không?
-- Có integration test cho wiring, transaction và persistence không?
-- Domain object có bị đăng ký thành singleton bean một cách không cần thiết không?
+- Can Entities and Value Objects be created in pure Java?
+- Do constructors/factories guarantee valid state?
+- Does the Aggregate Root control mutations of child Entities?
+- Do Domain Services genuinely express independent domain rules?
+- Does the domain model avoid importing Spring, Spring Data, and ORM packages?
+- Do repository ports describe Aggregate needs rather than per-table CRUD?
+- Do application services orchestrate use cases and keep request state in local variables?
+- Are required dependencies passed via constructors?
+- Do infrastructure adapters translate persistence models to domain models?
+- Does the Spring composition root select implementations explicitly?
+- Do transaction boundaries wrap use cases appropriately?
+- Do domain unit tests run without starting Spring?
+- Are there integration tests for wiring, transactions, and persistence?
+- Are domain objects unnecessarily registered as singleton beans?
 
-## 25. Nguyên tắc cần ghi nhớ
+## 25. Key Principle to Remember
 
-Đối tượng miền Java thuần giúp biểu diễn Entity, Value Object, Aggregate và Domain Service bằng ngôn ngữ nghiệp vụ, với constructor, factory và hành vi tự bảo vệ bất biến. Spring đảm nhiệm việc lắp ghép các thành phần ứng dụng, cung cấp dependency, quản lý transaction và kết nối infrastructure adapter.
+Pure Java domain objects let you express Entities, Value Objects, Aggregates, and Domain Services in the business language, with constructors, factories, and behaviors that protect invariants themselves. Spring takes care of wiring application components, providing dependencies, managing transactions, and connecting infrastructure adapters.
 
-Hãy để Spring quản lý application service và adapter có vòng đời bean phù hợp; tạo Aggregate theo từng use case bằng constructor hoặc factory. Dùng constructor injection, repository port và composition root để giữ dependency rõ ràng. Khi domain model có thể chạy và được kiểm thử độc lập với Spring, nhóm có thể tận dụng framework mà vẫn giữ mô hình nghiệp vụ dễ hiểu, dễ thay đổi và có ranh giới rõ.
+Let Spring manage application services and adapters that have appropriate bean lifecycles; create Aggregates per use case using constructors or factories. Use constructor injection, repository ports, and a composition root to keep dependencies explicit. When the domain model can run and be tested independently of Spring, the team can leverage the framework while keeping the business model understandable, adaptable, and cleanly bounded.

@@ -1,103 +1,103 @@
-# Phân biệt giao diện HTML với API quản trị
+# Distinguishing the HTML Interface from Administrative APIs
 
-Apache Tomcat có thể quản trị ứng dụng qua hai cách phổ biến trong **Tomcat Manager**: giao diện **HTML dành cho người vận hành** và giao diện **text-based HTTP API dành cho công cụ tự động**. **Tomcat Host Manager** cũng có cặp giao diện tương tự nhưng phục vụ nhiệm vụ khác: quản lý virtual host thay vì quản lý ứng dụng web. Dù cùng chạy bên trong Tomcat và có thể dùng chung cơ chế xác thực Realm, các giao diện có **đường dẫn, quyền (role), luồng tương tác, đặc điểm bảo vệ CSRF và rủi ro vận hành khác nhau**.
+Apache Tomcat can manage applications through two common interfaces in **Tomcat Manager**: an **HTML interface for human operators** and a **text-based HTTP API for automated tools**. **Tomcat Host Manager** provides a similar pair of interfaces for a different task: managing virtual hosts rather than web applications. Although both run inside Tomcat and can share Realm authentication mechanisms, the interfaces differ in **paths, roles, interaction flows, CSRF protection characteristics, and operational risks**.
 
-Điểm cốt lõi: **HTML UI không phải API ổn định để pipeline tự động bấm nút; text interface không phải một API REST/JSON công khai nên trình duyệt tùy ý sử dụng.** Cả hai là bề mặt quản trị có quyền cao, phải được giới hạn trong mạng vận hành, yêu cầu xác thực, phân quyền tối thiểu, dùng HTTPS khi đi qua mạng và có nhật ký thay đổi.
+Key takeaway: **the HTML UI is not a stable API for automated pipelines to click buttons; the text interface is not a public REST/JSON API for browsers to call arbitrarily.** Both are high-privilege administrative surfaces that must be restricted to management networks, require authentication, enforce least privilege, use HTTPS over the network, and maintain change logs.
 
-Bài học này hướng dẫn nhận diện chính xác các endpoint quản trị, lựa chọn UI hay API theo tác vụ, thiết kế tài khoản/role và kết nối an toàn, kiểm chứng kết quả từ response thực tế và lập quy trình vận hành có thể rollback.
+This lesson guides you in accurately identifying management endpoints, choosing UI vs. API per task, designing accounts/roles and secure connections, verifying results from actual responses, and establishing rollback-ready operational workflows.
 
-## 1. Vì sao Tomcat có nhiều loại giao diện quản trị?
+## 1. Why Does Tomcat Have Multiple Types of Administrative Interfaces?
 
-Một hệ thống Tomcat có thể có ba đối tượng cần quan sát hoặc quản lý:
+A Tomcat system has three distinct targets to observe or manage:
 
-1. **Web Application Context:** ứng dụng như `/orders`, `/shop` hoặc `/api` được deploy vào một Host.
-2. **Virtual Host:** Catalina `Host` đại diện hostname và tập Context của một website.
-3. **JVM/Connector/runtime:** trạng thái thread pool, session, HTTP Connector và các MBean phục vụ giám sát.
+1. **Web Application Context:** an application such as `/orders`, `/shop`, or `/api` deployed onto a Host.
+2. **Virtual Host:** a Catalina `Host` representing a hostname and the set of Contexts for a website.
+3. **JVM/Connector/runtime:** thread pool, session, HTTP Connector state, and MBeans for monitoring.
 
-Tomcat tách các nhóm chức năng này thành ứng dụng và bề mặt quản trị khác nhau:
+Tomcat separates these functional groups into distinct applications and administrative surfaces:
 
-| Thành phần | Dùng để | Giao diện thường gặp |
+| Component | Used For | Common Interfaces |
 |---|---|---|
-| Tomcat Manager | Deploy, start, stop, reload, undeploy và xem trạng thái ứng dụng | HTML UI, text commands, status pages, JMX proxy |
-| Tomcat Host Manager | Thêm/xóa/khởi động/dừng virtual Host theo tính năng được hỗ trợ | HTML UI và text commands |
-| JMX/MBeans | Quan sát hoặc thao tác một phần trạng thái JVM/Tomcat | JMX remote, công cụ MBean; có thể được bộc lộ qua Manager JMX proxy |
+| Tomcat Manager | Deploy, start, stop, reload, undeploy, and view app status | HTML UI, text commands, status pages, JMX proxy |
+| Tomcat Host Manager | Add/remove/start/stop virtual Hosts per supported features | HTML UI and text commands |
+| JMX/MBeans | Inspect or manipulate parts of JVM/Tomcat state | Remote JMX, MBean tools; optionally exposed via Manager JMX proxy |
 
-Không nên đánh đồng các giao diện trên. Đặc biệt, **text API của Manager không tương đương JMX remote**; chúng dùng giao thức và mô hình quyền khác nhau.
+Do not conflate these interfaces. In particular, **Manager's text API is not equivalent to remote JMX**; they use different protocols and permission models.
 
-Các đường dẫn mô tả dưới đây là **đường mặc định khi ứng dụng Manager/Host Manager được deploy dưới Context path thông thường**. Nếu quản trị viên đổi Context path hoặc không deploy các ứng dụng này, URL tương ứng có thể khác hoặc không tồn tại.
+The paths described below are **the default paths when Manager/Host Manager are deployed under standard Context paths**. If an administrator changes the Context path or does not deploy these applications, the corresponding URLs may differ or not exist.
 
-## 2. Kiến trúc truy cập: Browser khác automation client
+## 2. Access Architecture: Browser vs. Automation Client
 
 ~~~mermaid
 flowchart TD
-    U[Người vận hành] --> VPN[VPN / mạng quản trị]
+    U[Human operator] --> VPN[VPN / management network]
     P[CI/CD runner] --> VPN
-    VPN --> GW[Gateway / reverse proxy quản trị]
+    VPN --> GW[Management gateway / reverse proxy]
     GW --> TOMCAT[Tomcat instance]
     TOMCAT --> M[Manager application]
     TOMCAT --> H[Host Manager application]
-    M --> HTML[HTML UI - người dùng]
-    M --> TEXT[Text commands - tự động hóa]
-    M --> STATUS[Status / JMX proxy theo quyền]
+    M --> HTML[HTML UI - human users]
+    M --> TEXT[Text commands - automation]
+    M --> STATUS[Status / JMX proxy by role]
     H --> HHTML[Host Manager HTML]
     H --> HTEXT[Host Manager text]
-    M --> CTX[Ứng dụng trong các Context]
+    M --> CTX[Applications in Contexts]
     H --> HOST[Virtual Host]
 ~~~
 
-Sơ đồ nhấn mạnh hai điểm:
+The diagram highlights two points:
 
-- **Người dùng giao diện HTML** tương tác qua trang, form và trạng thái trình duyệt; thao tác sửa đổi vẫn do server thực hiện.
-- **Automation** gọi endpoint text bằng HTTP request, tự xử lý mã trạng thái, nội dung response và kết quả triển khai.
+- **HTML interface users** interact via pages, forms, and browser state; state changes are still executed by the server.
+- **Automation** calls text endpoints with HTTP requests and handles status codes, response bodies, and deployment outcomes directly.
 
-Việc mọi luồng đều đi qua gateway quản trị là một ví dụ kiến trúc an toàn, không phải điều Tomcat tự dựng sẵn. Nếu chạy Tomcat sau proxy hoặc trong container, cần áp dụng ACL và firewall đúng lớp thực sự kết nối đến Manager.
+Routing all traffic through a management gateway is an example of a secure architecture, not something Tomcat builds automatically. When running Tomcat behind a proxy or in a container, apply ACLs and firewalls at the layer actually connecting to Manager.
 
-## 3. Manager HTML: giao diện dùng cho con người
+## 3. Manager HTML: Interface Designed for Humans
 
-Đường dẫn phổ biến:
+Common path:
 
 ~~~text
 https://admin.example.test/manager/html
 ~~~
 
-Giao diện HTML của Manager thường hiển thị danh sách ứng dụng, trạng thái chạy/dừng, thông tin deploy và các thao tác tương ứng được cho phép. Giao diện này phù hợp khi người vận hành cần:
+Manager's HTML interface typically displays the list of applications, running/stopped status, deployment info, and permitted operations. This interface fits when an operator needs to:
 
-- Xem Context nào đang triển khai trên Host.
-- Kiểm tra trạng thái ứng dụng trước và sau thay đổi.
-- Thực hiện một thao tác quản trị có kiểm soát trong môi trường được phép.
-- Đọc phản hồi dễ quan sát trong browser.
-- Điều tra sự cố deploy/reload khi không có pipeline tự động phù hợp.
+- Inspect which Contexts are deployed on a Host.
+- Check application status before and after a change.
+- Perform a controlled administrative action in an authorized environment.
+- Read feedback clearly in a browser.
+- Investigate deploy/reload issues when no suitable automated pipeline exists.
 
-**Ưu điểm:** thao tác trực quan và không cần tự viết HTTP client.
+**Strengths:** visual operation without writing an HTTP client.
 
-**Giới hạn:** HTML markup, form và đường dẫn hành động là giao diện người dùng, không phải hợp đồng dữ liệu ổn định dành cho parser hoặc browser automation lâu dài. Thay đổi phiên bản Tomcat có thể làm hỏng mã “screen scraping” hoặc script giả lập click. Với quy trình CI/CD, nên dùng text interface hoặc công cụ deployment được hỗ trợ, không dựa vào parse HTML.
+**Limitations:** HTML markup, forms, and action links are a user interface, not a stable data contract for parsers or long-term browser automation. Tomcat version upgrades can break screen-scraping code or click-simulation scripts. For CI/CD workflows, use the text interface or supported deployment tooling rather than parsing HTML.
 
-Các thao tác trong GUI vẫn có thể làm dừng Context hoặc thay WAR và ảnh hưởng session/request đang chạy. Có giao diện trực quan không làm chúng trở thành thao tác “chỉ đọc”.
+GUI actions can still stop a Context or replace a WAR and disrupt active sessions/requests. Having a visual UI does not make them "read-only" actions.
 
-## 4. Manager text interface: API lệnh qua HTTP
+## 4. Manager Text Interface: Command API over HTTP
 
-Đường dẫn phổ biến:
+Common path:
 
 ~~~text
 https://admin.example.test/manager/text
 ~~~
 
-Text interface được thiết kế cho script, công cụ build/deploy và các HTTP client như `curl`. Các lệnh thường được gọi qua URL có hậu tố tương ứng:
+The text interface is built for scripts, build/deploy tools, and HTTP clients like `curl`. Commands are typically called via URLs with corresponding suffixes:
 
-| Endpoint ví dụ | Chức năng khái quát | Mức độ tác động |
+| Example Endpoint | General Function | Impact Level |
 |---|---|---|
-| `GET /manager/text/list` | Liệt kê các ứng dụng đã deploy | Đọc trạng thái |
-| `GET /manager/text/serverinfo` | Thông tin máy chủ/runtime theo chức năng được hỗ trợ | Đọc thông tin |
-| `GET /manager/text/sessions?path=/shop` | Xem thông tin session của một Context | Đọc trạng thái |
-| `GET /manager/text/reload?path=/shop` | Reload Context | Thay đổi vòng đời |
-| `GET /manager/text/start?path=/shop` | Start Context đã deploy | Thay đổi vòng đời |
-| `GET /manager/text/stop?path=/shop` | Stop Context | Thay đổi vòng đời |
-| `GET /manager/text/undeploy?path=/shop` | Undeploy một Context | Có thể gây gián đoạn, cần rollback |
-| `PUT /manager/text/deploy?path=/shop` kèm WAR | Deploy WAR qua request body | Thay artifact và có thể làm mất session |
+| `GET /manager/text/list` | Lists deployed applications | Read status |
+| `GET /manager/text/serverinfo` | Server/runtime info per supported feature | Read info |
+| `GET /manager/text/sessions?path=/shop` | Views session info for a Context | Read status |
+| `GET /manager/text/reload?path=/shop` | Reloads a Context | Alters lifecycle |
+| `GET /manager/text/start?path=/shop` | Starts a deployed Context | Alters lifecycle |
+| `GET /manager/text/stop?path=/shop` | Stops a Context | Alters lifecycle |
+| `GET /manager/text/undeploy?path=/shop` | Undeploys a Context | Potentially disruptive; needs rollback |
+| `PUT /manager/text/deploy?path=/shop` with WAR | Deploys a WAR via request body | Replaces artifact and can lose sessions |
 
-Tên/ý nghĩa command và phương thức HTTP cần đối chiếu với phiên bản Tomcat đang chạy; bảng là các ví dụ phổ biến, **không phải cam kết mọi bản Tomcat cung cấp API identically**.
+Command names/semantics and HTTP methods must be checked against the running Tomcat version; the table lists common examples, **not a guarantee that every Tomcat release provides identical APIs**.
 
-Giao diện này là **HTTP text commands**, không phải API JSON REST theo mặc định. Phản hồi thường là văn bản có thông báo thành công hoặc lỗi, ví dụ dạng:
+This interface consists of **HTTP text commands**, not a JSON REST API by default. Responses are usually plain text with a success or error message, for example:
 
 ~~~text
 OK - Listed applications for virtual host [localhost]
@@ -105,36 +105,36 @@ OK - Listed applications for virtual host [localhost]
 /shop:running:12:shop
 ~~~
 
-Dòng và số liệu trên chỉ minh họa. Pipeline phải đọc cả **HTTP status** và **text body** của response. Không viết parser cứng vào một thông báo tiếng Anh cụ thể nếu muốn hỗ trợ nhiều phiên bản và ngôn ngữ.
+The lines and numbers above are illustrative. Pipelines must read both the **HTTP status** and the **response text body**. Avoid hardcoding parsers to exact English phrases if supporting multiple versions and locales.
 
-## 5. HTML và text khác nhau ở những điểm nào?
+## 5. How Do HTML and Text Differ?
 
-| Tiêu chí | Manager HTML | Manager text |
+| Criterion | Manager HTML | Manager Text |
 |---|---|---|
-| Người dùng chính | Người quản trị thao tác bằng browser | CI/CD, script, HTTP client |
-| Đường dẫn thường gặp | `/manager/html` | `/manager/text/...` |
-| Định dạng trả về | HTML | Plain text |
-| Phương thức thao tác | Form và control của UI | HTTP request tới command endpoint |
-| Phân quyền chủ đạo | `manager-gui` | `manager-script` |
-| Định hướng chống CSRF | UI có cơ chế chống CSRF phù hợp với giao diện browser | Text interface không có cơ chế chống CSRF tương tự HTML UI |
-| Tích hợp pipeline | Dễ vỡ khi scrape/click automation | Có thể gọi và parse kết quả bằng script |
-| Rủi ro khi lộ quyền | Quản trị ứng dụng qua browser | Tự động gọi lệnh quản trị có thể thay đổi runtime |
-| Cách vận hành tốt | Người có quyền, kết nối quản trị riêng | Service account độc lập, secret vault, audit, giới hạn runner |
+| Primary user | Administrator operating via browser | CI/CD, scripts, HTTP clients |
+| Typical path | `/manager/html` | `/manager/text/...` |
+| Response format | HTML | Plain text |
+| Interaction method | UI forms and controls | HTTP requests to command endpoints |
+| Primary role | `manager-gui` | `manager-script` |
+| CSRF approach | UI has CSRF protection tailored for browser interaction | Text interface lacks HTML-UI-style CSRF protection |
+| Pipeline integration | Fragile when scraping/click-automating | Callable and parseable via scripts |
+| Risk if compromised | Managing apps through a browser | Automated invocation of runtime-altering commands |
+| Good operational practice | Authorized users, dedicated management connection | Independent service account, secret vault, audit, restricted runner |
 
-**Không nên cấp cả `manager-gui` và `manager-script` cho cùng một tài khoản**. Lý do không chỉ là nguyên tắc tối thiểu quyền, mà còn là khác biệt cơ chế bảo vệ CSRF giữa hai giao diện; Tomcat khuyến cáo tách quyền như vậy.
+**Do not grant both `manager-gui` and `manager-script` to the same account.** The reason is not just least privilege, but the difference in CSRF protections between the two interfaces; Tomcat explicitly recommends separating these roles.
 
-## 6. Phân biệt Tomcat Manager với Host Manager
+## 6. Distinguishing Tomcat Manager from Host Manager
 
-**Tomcat Manager** quản lý **ứng dụng trong một Host**: một WAR tại `/orders` có thể start/stop/reload/undeploy.
+**Tomcat Manager** manages **applications inside a Host**: a WAR at `/orders` can be started/stopped/reloaded/undeployed.
 
-**Tomcat Host Manager** quản lý **Catalina virtual Host**: hostname và cấu hình liên quan các Host theo những chức năng được hỗ trợ. Nó không chỉ là trang khác của Manager cùng quyền; Host Manager có Context và role riêng.
+**Tomcat Host Manager** manages **Catalina virtual Hosts**: hostnames and related Host configurations per supported capabilities. It is not simply another page of Manager sharing the same permissions; Host Manager has its own Context and roles.
 
-| Ứng dụng | Giao diện HTML | Text API | Role GUI | Role text |
+| Application | HTML Interface | Text API | GUI Role | Text Role |
 |---|---|---|---|---|
 | Manager | `/manager/html` | `/manager/text` | `manager-gui` | `manager-script` |
 | Host Manager | `/host-manager/html` | `/host-manager/text` | `admin-gui` | `admin-script` |
 
-Ví dụ text commands của Host Manager (tùy phiên bản):
+Examples of Host Manager text commands (version-dependent):
 
 ~~~text
 GET /host-manager/text/list
@@ -142,37 +142,37 @@ GET /host-manager/text/add?name=example.test&appBase=/srv/apps/example
 GET /host-manager/text/remove?name=example.test
 ~~~
 
-Thao tác thêm/xóa Host có rủi ro lớn: có thể ảnh hưởng routing của nhiều Context và miền. Các URL trên là minh họa học thuật, **không gọi vào production khi chưa có phê duyệt và phương án rollback**.
+Adding/removing Hosts carries major risk: it can affect routing for multiple Contexts and domains. These URLs are educational illustrations; **never invoke them in production without approval and a rollback plan**.
 
-Nếu tổ chức quản lý virtual host hoàn toàn qua `server.xml`/configuration management, có thể không cần deploy Host Manager trên server production.
+If an organization manages virtual hosts entirely through `server.xml`/configuration management, Host Manager may not need to be deployed on production servers at all.
 
-## 7. Vai trò nào được phép dùng giao diện nào?
+## 7. Which Roles May Use Which Interfaces?
 
-Các role quản trị phổ biến của Manager:
+Common Manager administrative roles:
 
-| Role | Khả năng chính | Nguyên tắc cấp |
+| Role | Primary Capability | Granting Principle |
 |---|---|---|
-| `manager-gui` | Truy cập Manager HTML UI | Chỉ cấp cho admin trực tiếp thao tác UI |
-| `manager-script` | Gọi Manager text interface | Chỉ cấp cho pipeline hoặc script đáng tin cậy |
-| `manager-status` | Xem các trang trạng thái theo chức năng được cho phép | Dành cho người/công cụ chỉ cần quan sát |
-| `manager-jmx` | Gọi JMX proxy của Manager | Rất nhạy cảm; hạn chế tối đa |
+| `manager-gui` | Access Manager HTML UI | Grant only to admins operating the UI directly |
+| `manager-script` | Call Manager text interface | Grant only to trusted pipelines or scripts |
+| `manager-status` | View status pages per permitted scope | For users/tools needing read-only observation |
+| `manager-jmx` | Call Manager's JMX proxy | Highly sensitive; restrict to the absolute minimum |
 
-Host Manager thường sử dụng:
+Host Manager typically uses:
 
-- `admin-gui`: dùng giao diện HTML quản trị Host.
-- `admin-script`: dùng text command API quản trị Host.
+- `admin-gui`: use the Host management HTML UI.
+- `admin-script`: use the Host management text command API.
 
-**Role chỉ mô tả khả năng trong ứng dụng quản trị; không thay thế IP filtering, TLS, MFA ở gateway hoặc audit.** Một tài khoản có `manager-script` không nên tự động được cấp `admin-script` nếu nhiệm vụ chỉ deploy WAR. Cũng không cần gán `manager-gui` cho job CI/CD.
+**Roles only describe capabilities within the management application; they do not replace IP filtering, TLS, gateway MFA, or auditing.** An account with `manager-script` should not automatically receive `admin-script` if its job is only deploying WARs. Nor should `manager-gui` be assigned to CI/CD jobs.
 
-### Nguồn user và quyền
+### User and Role Sources
 
-Người dùng/role có thể được xác thực bằng một Realm mà Tomcat cấu hình: `UserDatabaseRealm`, JDBC Realm, LDAP hoặc nguồn khác. `tomcat-users.xml` là một nơi thường gặp, **không phải nơi duy nhất**.
+Users/roles may be authenticated by any Realm Tomcat configures: `UserDatabaseRealm`, JDBC Realm, LDAP, or another source. `tomcat-users.xml` is a common location, **not the only one**.
 
-Không suy đoán rằng bản cài Tomcat nào cũng có tài khoản quản trị mặc định. Hãy xem Realm thực tế; không tạo tài khoản test với password yếu chỉ để truy cập Manager trong staging rồi quên gỡ.
+Do not assume every Tomcat installation has a default admin account. Check the actual Realm; never create test accounts with weak passwords just to access Manager in staging and forget to remove them.
 
-## 8. Ví dụ tách tài khoản GUI và automation
+## 8. Example of Separating GUI and Automation Accounts
 
-Ví dụ minh họa một phần cấu hình user/role trong nguồn tài khoản tương thích `tomcat-users.xml`:
+Illustrative partial user/role configuration in a `tomcat-users.xml`-compatible account store:
 
 ~~~xml
 <tomcat-users>
@@ -180,7 +180,7 @@ Ví dụ minh họa một phần cấu hình user/role trong nguồn tài khoả
     <role rolename="manager-script"/>
     <role rolename="manager-status"/>
 
-    <!-- Các giá trị sau chỉ là tên định danh ví dụ. -->
+    <!-- The following values are illustrative identifiers only. -->
     <user username="ops-ui"
           password="DO_NOT_USE_THIS_PLACEHOLDER"
           roles="manager-gui"/>
@@ -195,67 +195,67 @@ Ví dụ minh họa một phần cấu hình user/role trong nguồn tài khoả
 </tomcat-users>
 ~~~
 
-Đây là **đoạn minh họa mô hình role**, không phải một tệp cấu hình nên copy nguyên lên production: password placeholder phải được thay bằng một nguồn secret đáng tin cậy, Realm phù hợp, chính sách mật khẩu mạnh và cơ chế bảo vệ kết nối. Không đưa password thật vào Git hoặc tài liệu.
+This is **a snippet illustrating the role model**, not a configuration file to copy verbatim into production: placeholder passwords must be replaced via a trusted secret source, an appropriate Realm, strong password policy, and connection protections. Never put real passwords in Git or documentation.
 
-Nếu sử dụng Realm không lưu user trong `tomcat-users.xml`, hãy thực thi phân quyền tương ứng tại hệ thống đó. Một service account nên có quyền riêng theo pipeline/project, không chia sẻ với tài khoản đăng nhập UI của con người.
+If using a Realm that does not store users in `tomcat-users.xml`, enforce the equivalent separation in that identity system. A service account should have permissions scoped to its pipeline/project, never shared with human UI logins.
 
-## 9. Authentication và HTTPS cho cả HTML lẫn API
+## 9. Authentication and HTTPS for Both HTML and API
 
-Bản cài Manager thông thường dựa vào cơ chế xác thực HTTP của ứng dụng/Realm, thường là HTTP Basic Authentication theo cấu hình đi kèm. Với Basic Auth, username/password có thể được gửi qua header `Authorization` được mã hóa Base64, **không phải được mã hóa bảo mật bởi Base64**.
+Standard Manager setups rely on the application/Realm HTTP authentication mechanism, commonly HTTP Basic Authentication in the bundled configuration. With Basic Auth, username/password are sent in an `Authorization` header encoded with Base64, **not encrypted securely by Base64**.
 
-Do đó:
+Therefore:
 
-- Chỉ cho phép truy cập qua HTTPS hoặc kênh quản trị được bảo vệ với TLS thích hợp.
-- Hạn chế truy cập theo VPN, private network, bastion và firewall.
-- Không nhúng username/password vào URL như `https://user:pass@host/...`.
-- Không hard-code `curl -u user:password` trong shell history hoặc build log.
-- Không gửi credential vào query string hoặc in ra console.
-- Định kỳ rotate/revoke secret và thu hồi tài khoản của nhân sự/runner không còn được phép.
-- Kiểm tra certificate và hostname của endpoint quản trị; không dùng `curl -k` như bằng chứng bảo mật đúng.
+- Allow access only over HTTPS or a management channel protected with appropriate TLS.
+- Restrict access by VPN, private network, bastion, and firewall.
+- Do not embed username/password in URLs like `https://user:pass@host/...`.
+- Do not hardcode `curl -u user:password` in shell history or build logs.
+- Do not pass credentials in query strings or print them to console output.
+- Regularly rotate/revoke secrets and deprovision accounts of personnel or runners no longer authorized.
+- Verify the management endpoint's certificate and hostname; never treat `curl -k` as acceptable security.
 
-Nếu TLS kết thúc ở reverse proxy, cần đánh giá an toàn đoạn proxy → Tomcat. Backend HTTP nằm trong mạng tin cậy có thể phù hợp với một số topology, nhưng cần giới hạn kết nối và không bỏ qua rủi ro nội bộ.
+If TLS terminates at a reverse proxy, evaluate the security of the proxy → Tomcat segment. Plain HTTP backends inside a trusted network can fit some topologies, provided connections are restricted and internal risks are not ignored.
 
-## 10. CSRF: khác biệt bảo mật quan trọng nhất giữa hai giao diện
+## 10. CSRF: The Most Important Security Difference Between the Two Interfaces
 
-**Cross-Site Request Forgery (CSRF)** xảy ra khi browser của một người đã xác thực bị điều hướng để gửi request thay đổi trạng thái tới hệ thống khác mà không có chủ đích của người dùng.
+**Cross-Site Request Forgery (CSRF)** occurs when an authenticated user's browser is tricked into sending an unintended state-changing request to another system.
 
-Giao diện HTML của Tomcat Manager có cơ chế bảo vệ CSRF dành cho các thao tác browser. Text interface, được thiết kế cho script, **không cung cấp cùng cơ chế chống CSRF như HTML UI**.
+Tomcat Manager's HTML interface includes CSRF protection for browser operations. The text interface, designed for scripts, **does not provide the same CSRF protection as the HTML UI**.
 
-Hệ quả thực hành:
+Practical consequences:
 
-1. **Không kết hợp `manager-gui` và `manager-script` trên cùng một tài khoản.**
-2. Không dùng browser đã lưu credential của tài khoản script để mở các trang web không tin cậy.
-3. Không lấy text API làm “backend AJAX công khai” cho một trang quản trị tự viết nếu không bổ sung đầy đủ biện pháp xác thực/CSRF/bảo vệ nguồn.
-4. Text API dành cho HTTP client đáng tin cậy chạy trong môi trường vận hành có network/secret controls.
-5. Không tin rằng việc một endpoint “chỉ dùng GET” là an toàn: có những lệnh text thay đổi trạng thái như `stop` hoặc `reload` được gọi bằng URL command.
+1. **Do not combine `manager-gui` and `manager-script` on the same account.**
+2. Do not visit untrusted websites in a browser storing credentials for a script account.
+3. Do not treat the text API as a "public AJAX backend" for a custom admin page without adding full authentication/CSRF/origin controls.
+4. The text API is meant for trusted HTTP clients running in operational environments with network/secret controls.
+5. Do not assume an endpoint that "only uses GET" is safe: text commands such as `stop` or `reload` change state via URL commands.
 
-Có thể gặp UI sử dụng POST và token chống CSRF trong form. Không tự viết script cố scrape token đó rồi mô phỏng browser; thay vì vậy hãy dùng giao diện text đúng mục đích với tài khoản tách biệt và quyền tối thiểu.
+You may encounter the UI using POST and anti-CSRF tokens in forms. Do not write scripts that scrape those tokens and impersonate a browser; instead, use the text interface as intended with a separate least-privilege account.
 
-## 11. Manager text API không phải REST JSON API
+## 11. Manager Text API Is Not a REST JSON API
 
-Trong một REST API tự thiết kế, bạn có thể quen với JSON body, resource URL và chuẩn status code tách bạch. Tomcat Manager text có cách tổ chức khác:
+In a custom REST API, you may be accustomed to JSON bodies, resource URLs, and distinct status codes. Tomcat Manager text is organized differently:
 
-- Command được đặt trong path như `/list`, `/reload` hoặc `/deploy`.
-- Nhiều tham số được truyền qua query string, ví dụ `path` của Context.
-- Một số lệnh nhận WAR bytes qua HTTP PUT.
-- Response thông thường là plain text với thông điệp `OK - ...` hoặc `FAIL - ...`.
-- Không có một tài liệu OpenAPI/JSON contract mặc định tương tự dịch vụ CRUD phổ thông.
+- Commands are placed in the path, such as `/list`, `/reload`, or `/deploy`.
+- Many parameters are passed in the query string, such as the Context `path`.
+- Certain commands accept WAR bytes via HTTP PUT.
+- Responses are normally plain text containing `OK - ...` or `FAIL - ...`.
+- There is no default OpenAPI/JSON contract like typical CRUD services.
 
-Vì vậy client cần kiểm tra:
+Therefore, clients must verify:
 
-1. HTTP request có tới đúng Manager Context không?
-2. Authentication/role có hợp lệ không?
-3. HTTP response status là gì?
-4. Body text báo thành công hay thất bại?
-5. Trạng thái cuối của Context có đúng hay không sau thao tác?
+1. Did the HTTP request reach the intended Manager Context?
+2. Are authentication and role valid?
+3. What is the HTTP response status?
+4. Does the body text indicate success or failure?
+5. Is the Context's final runtime state correct after the operation?
 
-Một script chỉ nhìn HTTP `200` hoặc kiểm tra rằng response không rỗng sẽ dễ báo deploy thành công giả khi command trả kết quả lỗi trong nội dung. Cần xem cả body **và** trạng thái runtime qua lệnh `list`/health check.
+A script that only checks HTTP `200` or checks for a non-empty response will falsely report deployment success when a command returns an error in the body. Check both the body **and** runtime state via `list`/health checks.
 
-## 12. Demo chỉ đọc: liệt kê ứng dụng bằng curl
+## 12. Read-Only Demo: Listing Applications with `curl`
 
-Với một endpoint quản trị trên mạng staging riêng, có thể sử dụng `curl` và một tệp credential được bảo vệ.
+Against a management endpoint on a private staging network, you can use `curl` with a protected credential file.
 
-Ví dụ:
+Example:
 
 ~~~bash
 curl --silent --show-error \
@@ -264,16 +264,16 @@ curl --silent --show-error \
   "https://admin.example.test/manager/text/list"
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `--netrc-file`: đọc credential từ file do hệ thống secret/deployment quản lý; **file phải được cấp quyền tối thiểu**.
-- `--include`: hiện HTTP response headers để kiểm tra status.
-- `--silent --show-error`: giữ output tương đối gọn nhưng vẫn báo lỗi kết nối.
-- URL chỉ là địa chỉ minh họa thuộc miền `.test` cho lab.
+- `--netrc-file`: reads credentials from a file managed by secret/deployment tooling; **the file must have minimal permissions**.
+- `--include`: prints HTTP response headers to inspect status.
+- `--silent --show-error`: keeps output clean while still reporting connection errors.
+- The URL is an illustrative `.test` address for a lab.
 
-File netrc là **tệp chứa secret**: không đưa vào source control, artifact, chat hoặc log; không cho mọi người trên máy đọc. Không có netrc hợp lệ thì request có thể nhận `401 Unauthorized`, đây là điều bình thường.
+The netrc file is a **secret-bearing file**: never put it in source control, artifacts, chat, or logs; never make it readable by other users on the machine. Without a valid netrc, the request may receive `401 Unauthorized`, which is normal.
 
-Ví dụ body phản hồi có thể theo dạng:
+Example response body:
 
 ~~~text
 OK - Listed applications for virtual host [localhost]
@@ -282,11 +282,11 @@ OK - Listed applications for virtual host [localhost]
 /api:running:0:api
 ~~~
 
-Tên Host, các Context, session count và định dạng chi tiết thay đổi theo môi trường. Nếu nhận HTML login/error page thay vì text, hãy kiểm tra URL, role và routing; không mặc định coi đó là một phản hồi lệnh hợp lệ.
+Host names, Contexts, session counts, and formatting details vary by environment. If you receive an HTML login/error page instead of text, check the URL, role, and routing; do not assume it is a valid command response.
 
-## 13. Demo có thay đổi trạng thái: deploy WAR qua text API
+## 13. State-Changing Demo: Deploying a WAR via the Text API
 
-Chỉ trong staging hoặc một pipeline được ủy quyền, text interface có thể nhận WAR bằng HTTP PUT. Ví dụ:
+Strictly in staging or an authorized pipeline, the text interface can accept a WAR via HTTP PUT. Example:
 
 ~~~bash
 curl --silent --show-error \
@@ -295,69 +295,69 @@ curl --silent --show-error \
   "https://admin.example.test/manager/text/deploy?path=%2Fshop&update=true"
 ~~~
 
-Với `--upload-file`, curl gửi nội dung file theo phương thức PUT. Tham số `path=%2Fshop` biểu diễn Context path `/shop` sau khi URL decode. `update=true` cho phép cơ chế update/deploy lại theo quy tắc Manager trong phiên bản tương ứng.
+With `--upload-file`, curl uploads the file content using HTTP PUT. The `path=%2Fshop` parameter represents Context path `/shop` after URL decoding. `update=true` triggers update/redeploy behavior per Manager's rules in that version.
 
-Đây là ví dụ **thao tác thay đổi trạng thái**:
+This is a **state-changing operation**:
 
-- Có thể thay ứng dụng đang phục vụ, ảnh hưởng session và HTTP request đang chạy.
-- Cần lưu checksum artifact, approval, maintenance/rollout plan và phương án rollback.
-- Cần kiểm tra response body, startup/deploy logs, `/manager/text/list` và health check sau lệnh.
-- Không tự động chạy từ terminal cá nhân hoặc trong job chưa được kiểm soát.
-- Không nên dùng cho một node public nếu release yêu cầu rolling deployment nhiều instance.
+- It can replace the serving application, affecting sessions and in-flight HTTP requests.
+- Requires keeping artifact checksums, approval, a maintenance/rollout plan, and a rollback strategy.
+- Requires checking the response body, startup/deploy logs, `/manager/text/list`, and health checks afterward.
+- Must not be run casually from a personal terminal or an uncontrolled job.
+- Should not be used directly against a single public node if a release requires multi-instance rolling deployment.
 
-Không dùng một tài khoản `manager-gui` để thực hiện text deployment. Pipeline nên có credential riêng được cấp role `manager-script` và chỉ có quyền kết nối tới các instance mà job đó được phép quản lý.
+Do not use a `manager-gui` account to run text deployments. Pipelines should have dedicated credentials granted `manager-script` and restricted to connecting only to instances that job is permitted to manage.
 
-## 14. Những tác vụ API nào có thể gây gián đoạn?
+## 14. Which API Operations Can Cause Disruption?
 
-| Tác vụ | Điều xảy ra ở Context | Rủi ro cần đánh giá |
+| Operation | What Happens in the Context | Risks to Evaluate |
 |---|---|---|
-| `list` | Liệt kê trạng thái | Lộ thông tin deployment nếu người đọc không được phép |
-| `sessions` | Đọc thông tin session | Lộ số liệu người dùng/hoạt động nếu không giới hạn quyền |
-| `reload` | Reload ứng dụng | Classloader/session/request/background task có thể bị ảnh hưởng |
-| `stop` | Dừng Context | Request tới ứng dụng ngừng phục vụ |
-| `start` | Khởi động lại Context đã deploy | Có thể lỗi cấu hình hoặc dependency |
-| `deploy` | Thêm hoặc cập nhật WAR/Context | Có thể thay mã và dữ liệu session |
-| `undeploy` | Gỡ Context | Có thể mất dịch vụ, mất trạng thái và asset |
+| `list` | Lists states | Exposes deployment info if reader is unauthorized |
+| `sessions` | Reads session data | Exposes user/activity counts if unrestricted |
+| `reload` | Reloads application | Classloaders/sessions/requests/background tasks can be disrupted |
+| `stop` | Stops Context | Requests to the application stop being served |
+| `start` | Restarts deployed Context | May fail on configuration or dependency errors |
+| `deploy` | Adds or updates WAR/Context | Replaces code and can lose session data |
+| `undeploy` | Removes Context | Can cause outage, state loss, and asset deletion |
 
-Đừng đánh giá lệnh theo việc dùng HTTP GET hay PUT mà bỏ qua **ngữ nghĩa vận hành**. Một URL GET command như `/reload` vẫn có tác dụng phụ lớn.
+Do not judge commands solely by whether they use HTTP GET or PUT while ignoring **operational semantics**. A GET URL command like `/reload` still has major side effects.
 
-Phải đặt giới hạn đồng thời cho pipeline, tránh hai lần deploy/reload cùng Context ở các job khác nhau. Gắn lệnh quản trị với change ID, artifact digest và lịch sử deployment.
+Enforce concurrency locks in pipelines so two jobs cannot deploy/reload the same Context simultaneously. Tie management commands to change IDs, artifact digests, and deployment history.
 
-## 15. Trường hợp HTTP 401, 403, 404 hoặc 200
+## 15. HTTP 401, 403, 404, or 200 Cases
 
-Khi gọi endpoint quản trị, status code giúp khoanh vùng, nhưng không kết luận được toàn bộ nguyên nhân.
+When calling administrative endpoints, the status code narrows down the cause but does not tell the whole story.
 
-| Kết quả | Nguyên nhân thường gặp | Cách kiểm tra |
+| Result | Common Cause | How to Check |
 |---|---|---|
-| `401 Unauthorized` | Chưa cung cấp credential hoặc Realm không xác nhận | Credential source, TLS endpoint, auth config |
-| `403 Forbidden` | Đã xác thực nhưng thiếu role, hoặc IP/Valve bị chặn | Role, Realm, RemoteAddrValve, proxy ACL |
-| `404 Not Found` | Manager không được deploy, Context path khác, proxy không route | Context inventory, Host, appBase/docBase, proxy mapping |
-| `200 OK` và trang HTML | Có thể đã vào giao diện HTML hoặc trang proxy thay vì text API | Content-Type và body; xác nhận URL |
-| `200 OK` với body `FAIL - ...` | Command có thể đã bị từ chối/không thực hiện như mong đợi | Parse body, log và state thực tế |
-| `5xx` hoặc timeout | Tomcat/proxy, lỗi runtime, deploy quá lâu | Logs, health checks, network, task state |
+| `401 Unauthorized` | Missing credentials or Realm failed to verify | Credential source, TLS endpoint, auth config |
+| `403 Forbidden` | Authenticated but missing role, or blocked by IP/Valve | Role, Realm, `RemoteAddrValve`, proxy ACL |
+| `404 Not Found` | Manager not deployed, different Context path, proxy not routing | Context inventory, Host, `appBase`/`docBase`, proxy mapping |
+| `200 OK` and HTML page | May have hit the HTML UI or a proxy page instead of the text API | `Content-Type` and body; verify URL |
+| `200 OK` with body `FAIL - ...` | Command was rejected or failed to execute as expected | Parse body, logs, and actual state |
+| `5xx` or timeout | Tomcat/proxy issue, runtime error, slow deploy | Logs, health checks, network, task state |
 
-**HTTP status không luôn phản ánh trạng thái nghiệp vụ của command.** Một pipeline phải xác nhận kết quả cuối như app đã chạy đúng version và health check thành công, không chỉ process `curl` đã thoát.
+**HTTP status does not always reflect the command's business outcome.** A pipeline must verify final outcomes such as the app running the right version and passing health checks, not merely that `curl` exited zero.
 
-## 16. Điều gì xảy ra khi Manager hoặc Host Manager không được deploy?
+## 16. What Happens When Manager or Host Manager Is Not Deployed?
 
-Nếu tổ chức dùng GitOps, immutable image hoặc deployment do orchestration và CI/CD thực hiện, có thể **không cần cài Manager/Host Manager** trên instance production.
+If an organization uses GitOps, immutable images, or orchestration/CI/CD-driven deployments, **Manager/Host Manager may not need to be installed** on production instances.
 
-Khi đã gỡ ứng dụng Manager:
+Once the Manager application is removed:
 
-- `/manager/html` và `/manager/text/...`, nếu không có route thay thế, không tồn tại.
-- Không thể deploy bằng Manager API trên instance đó.
-- Cần dùng cách phát hành đã thiết kế: copy WAR có kiểm soát, rolling restart, orchestration hoặc công cụ điều phối khác.
-- Phải kiểm tra các công cụ monitoring có phụ thuộc Manager status/JMX proxy hay không.
+- `/manager/html` and `/manager/text/...` do not exist unless another route exists.
+- You cannot deploy via the Manager API on that instance.
+- You must use the designed release method: controlled WAR copy, rolling restart, orchestration, or another deployment tool.
+- You must check whether monitoring tools depend on Manager status/JMX proxy.
 
-**Không cài lại Manager chỉ để giải quyết một lần chạy script không thành công** nếu chính sách hardening đã yêu cầu loại bỏ. Đầu tiên cần xác định phương án triển khai chính thức của hệ thống.
+**Do not reinstall Manager just to fix a failing script run** if hardening policy required its removal. First identify the system's official deployment method.
 
-Cần phân biệt 404 do Manager không deploy với 404 do reverse proxy chặn. Để chắc chắn, kiểm tra đúng runtime Context và đường backend trong phạm vi được phép.
+Distinguish a 404 caused by Manager not being deployed from a 404 returned by a blocking reverse proxy. To be certain, inspect actual runtime Contexts and the backend path within authorized boundaries.
 
-## 17. Truy cập từ xa: không mở Manager trực tiếp ra Internet
+## 17. Remote Access: Never Open Manager Directly to the Internet
 
-Các endpoint quản trị là bề mặt có quyền cao; để lộ `manager-script` hoặc `admin-script` cho Internet có thể tạo nguy cơ thay đổi ứng dụng/Host trái phép nếu credential bị lộ hoặc có lỗi cấu hình.
+Management endpoints are high-privilege surfaces; exposing `manager-script` or `admin-script` to the Internet creates a risk of unauthorized application/Host changes if credentials leak or misconfigurations occur.
 
-Kiến trúc gợi ý:
+Recommended architecture:
 
 ~~~text
 Admin workstation / CI runner
@@ -373,23 +373,23 @@ Admin workstation / CI runner
         Webapps
 ~~~
 
-Kiểm soát tối thiểu:
+Minimum controls:
 
-1. Firewall/security group chỉ cho phép subnet quản trị/runner đã phê duyệt.
-2. TLS hợp lệ, xác minh certificate và hostname.
-3. Gateway xác thực, MFA cho người thao tác UI nếu giải pháp hỗ trợ.
-4. IP allowlist và giới hạn truy cập ở backend phù hợp.
-5. Account riêng, role tối thiểu, secret rotation, thu hồi khi rời tổ chức.
-6. Audit log và cảnh báo truy cập thất bại/lệnh deploy bất thường.
-7. Không cho client ngoài đi thẳng vào Connector backend bằng đường vòng qua gateway.
+1. Firewall/security groups allow only approved admin/runner subnets.
+2. Valid TLS with certificate and hostname verification.
+3. Gateway authentication, with MFA for UI operators where supported.
+4. IP allowlists and appropriate backend access limits.
+5. Separate accounts, least-privilege roles, secret rotation, and offboarding revocation.
+6. Audit logs and alerts for failed access or abnormal deploy commands.
+7. Prevent external clients from reaching backend Connectors directly by bypassing the gateway.
 
-Ẩn URL bằng cách đổi `/manager` thành một path ít ai đoán được **không phải biện pháp bảo vệ chính**.
+Hiding the URL by renaming `/manager` to an obscure path **is not a primary security control**.
 
-## 18. RemoteAddrValve và reverse proxy: tránh sai lệch IP
+## 18. `RemoteAddrValve` and Reverse Proxies: Avoiding IP Mismatches
 
-Một bản Manager có thể kèm giới hạn truy cập bằng `RemoteAddrValve`, thường ưu tiên loopback. Khi Tomcat đứng sau reverse proxy, IP socket từ góc nhìn Tomcat là IP của proxy, **không chắc là IP cuối của người vận hành**.
+A Manager deployment may ship with `RemoteAddrValve` restrictions, often favoring loopback. When Tomcat sits behind a reverse proxy, the socket IP seen by Tomcat is the proxy's IP, **not necessarily the operator's end IP**.
 
-Ví dụ minh họa giới hạn loopback tại Context:
+Illustrative loopback restriction at the Context level:
 
 ~~~xml
 <Context>
@@ -399,85 +399,85 @@ Ví dụ minh họa giới hạn loopback tại Context:
 </Context>
 ~~~
 
-Đoạn này chỉ phù hợp nếu topology và đường truy cập thực sự như mô tả. Nếu gateway chạy trên máy khác, cần chính sách nguồn IP tương ứng. Nếu proxy chạy local, tất cả request proxied có thể trông như loopback: **không thể dựa duy nhất vào allowlist loopback của backend để phân biệt người dùng từ Internet và admin**.
+This snippet fits only if your topology and access paths match this description. If the gateway runs on a separate host, adjust the source IP policy accordingly. If the proxy runs locally, all proxied requests may appear as loopback: **you cannot rely solely on a backend loopback allowlist to tell Internet users apart from admins**.
 
-Nếu dùng `X-Forwarded-For`/`X-Forwarded-Proto`, chỉ tin header từ proxy đã được định danh và cấu hình tin cậy; không cho client tự đặt header để vượt kiểm soát địa chỉ. Tùy yêu cầu, kiểm soát truy cập phải thực hiện ở gateway, firewall và cả Context thích hợp.
+If using `X-Forwarded-For`/`X-Forwarded-Proto`, trust headers only from identified, trusted proxies; never let clients inject headers to bypass address checks. Depending on requirements, enforce access controls at the gateway, firewall, and appropriate Context.
 
-## 19. Vì sao không nên dùng tài khoản GUI cho CI/CD?
+## 19. Why Should GUI Accounts Not Be Used for CI/CD?
 
-Một tài khoản dùng browser và tài khoản dùng pipeline có các đặc tính rủi ro khác nhau:
+Browser accounts and pipeline accounts have distinct risk profiles:
 
-| Thuộc tính | Tài khoản người vận hành UI | Tài khoản automation |
+| Attribute | UI Operator Account | Automation Account |
 |---|---|---|
-| Tác nhân | Con người có thể cần MFA qua gateway | Job/runner có identity, secret rotation |
-| Quyền | Thao tác GUI cần thiết theo vai trò | Chỉ text commands và phạm vi runner được phép |
-| Bề mặt | Browser history, extensions, CSRF, phishing | CI log, secret exposure, artifact compromise |
-| Audit | Ai, khi nào, change ticket | Pipeline/job ID, commit, artifact digest, deploy result |
-| Vòng đời | Cấp khi nhận nhiệm vụ, thu hồi khi thay vai trò | Cấp cho workload, giới hạn scope và thời hạn |
+| Actor | Human who may require MFA via gateway | Job/runner with workload identity and secret rotation |
+| Privileges | Needed GUI operations by role | Text commands only within permitted runner scope |
+| Exposure surface | Browser history, extensions, CSRF, phishing | CI logs, secret exposure, artifact compromise |
+| Audit | Who, when, change ticket | Pipeline/job ID, commit, artifact digest, deploy result |
+| Lifecycle | Granted on onboarding, revoked on role change | Provisioned for workload, scoped and time-bounded |
 
-Gộp hai nhóm vào một user có nhiều role khiến việc thu hồi, audit và bảo vệ CSRF khó hơn. Đặc biệt, Tomcat khuyến cáo **không cấp `manager-script`/`manager-jmx` cho user đang có `manager-gui`**.
+Combining both groups into one multi-role user complicates revocation, auditing, and CSRF defense. Specifically, Tomcat advises **against granting `manager-script`/`manager-jmx` to users holding `manager-gui`**.
 
-Nếu cần phân quyền tinh vi theo ứng dụng, lưu ý các role Manager mặc định không cung cấp một hệ thống RBAC chi tiết đến từng Context cho mọi command. Tách instance, runner, gateway policies hoặc công cụ triển khai bên ngoài có thể cần thiết để tránh một credential deploy được mọi ứng dụng trên Host.
+If fine-grained per-application permissions are needed, note that default Manager roles do not provide detailed per-Context RBAC for all commands. Separating instances, runners, gateway policies, or external deployment tooling may be necessary to prevent a single credential from deploying every app on a Host.
 
-## 20. Quản lý secret khi script dùng Manager text API
+## 20. Managing Secrets When Scripts Use the Manager Text API
 
-Các lựa chọn phổ biến:
+Common options:
 
-- Credential lấy từ secret manager vào runner ở thời điểm job chạy.
-- Netrc/curl config file nằm trên filesystem bảo vệ, được cung cấp tạm theo chính sách.
-- Identity/gateway riêng có hỗ trợ xác thực mạnh và kiểm tra quyền bổ sung.
-- Secret theo từng môi trường, không tái sử dụng credential staging cho production.
+- Credentials fetched from a secret manager into the runner at job runtime.
+- A netrc/curl config file on a protected filesystem, temporarily provisioned per policy.
+- A dedicated identity/gateway supporting strong auth and extra authorization checks.
+- Per-environment secrets; never reuse staging credentials in production.
 
-**Không dùng:**
+**Do not use:**
 
-- Mật khẩu thật trong tài liệu hoặc ví dụ code.
-- Basic Auth credential nằm trực tiếp trong GitHub/GitLab pipeline YAML.
-- Secret trong URL query string, request log hoặc artifact.
-- Dòng `curl -u username:real-password` lưu vào shell history.
-- Tắt TLS verification lâu dài vì chứng thư nội bộ chưa được trust.
+- Real passwords in documentation or code examples.
+- Basic Auth credentials embedded directly in GitHub/GitLab pipeline YAML.
+- Secrets in URL query strings, request logs, or artifacts.
+- `curl -u username:real-password` lines saved in shell history.
+- Permanently disabled TLS verification because internal certificates are not yet trusted.
 
-Với netrc file, giới hạn quyền đọc ở user runner, không in file ra log và xóa bằng cơ chế cleanup an toàn khi job kết thúc theo yêu cầu tổ chức. Tránh output verbose có thể vô tình chứa header nhạy cảm hoặc nội dung đáp ứng nội bộ.
+With a netrc file, restrict read permissions to the runner user, never print the file to logs, and delete it via secure cleanup when the job completes per organizational policy. Avoid verbose output that could accidentally expose sensitive headers or internal responses.
 
-## 21. CI/CD nên xác nhận những điều gì sau deploy?
+## 21. What Should CI/CD Verify After Deployment?
 
-Một job deploy đáng tin cậy không dừng ở response `OK`. Quy trình tối thiểu:
+A reliable deploy job does not stop at an `OK` response. Minimum workflow:
 
 ~~~mermaid
 flowchart TD
-    A[Build WAR + kiểm tra hash] --> B[Approval và chọn instance]
-    B --> C[Đọc trạng thái Manager list]
-    C --> D[Deploy theo chiến lược rolling / drain]
-    D --> E{Text response thành công?}
-    E -- Không --> F[Fail job, lưu log và đánh giá rollback]
-    E -- Có --> G[Kiểm tra Context running và build version]
-    G --> H{Health và smoke test PASS?}
-    H -- Không --> F
-    H -- Có --> I[Ghi audit và đưa node nhận traffic]
+    A[Build WAR + verify hash] --> B[Approval and target instance]
+    B --> C[Read Manager list status]
+    C --> D[Deploy per rolling / drain strategy]
+    D --> E{Text response succeeded?}
+    E -- No --> F[Fail job, save logs, evaluate rollback]
+    E -- Yes --> G[Verify Context running and build version]
+    G --> H{Health and smoke tests PASS?}
+    H -- No --> F
+    H -- Yes --> I[Record audit and return node to traffic]
 ~~~
 
-Phải kiểm tra:
+Must verify:
 
-1. Artifact là đúng build được phê duyệt; có checksum/hash.
-2. Đã chọn đúng môi trường, Host, Context path và instance.
-3. Account chỉ có quyền cần thiết, không đăng nhập bằng user GUI.
-4. Lệnh deploy được serialize, tránh hai job đụng cùng Context.
-5. Manager báo kết quả theo body text; nếu lỗi phải stop pipeline.
-6. Context thật sự running và đang dùng đúng build version.
-7. Health/readiness và smoke test nghiệp vụ phù hợp.
-8. Các session, long-running requests và background tasks được xử lý theo kế hoạch deploy.
-9. Audit ghi job ID, commit/hash, thời gian và kết quả mà không lộ password.
-10. Có rollback nếu app không sẵn sàng hoặc error rate vượt ngưỡng.
+1. Artifact matches the approved build; has checksum/hash.
+2. Correct environment, Host, Context path, and instance selected.
+3. Account holds only required roles; never logs in with a GUI user.
+4. Deploy commands are serialized so two jobs cannot collide on the same Context.
+5. Manager reports result in the text body; fail pipeline on error.
+6. Context is actually `running` and serving the expected build version.
+7. Health/readiness and appropriate business smoke tests pass.
+8. Sessions, long-running requests, and background tasks are handled per deploy plan.
+9. Audit records job ID, commit/hash, timestamp, and outcome without exposing passwords.
+10. Rollback is ready if the app fails readiness or error rates exceed thresholds.
 
-Đối với multi-instance, cập nhật từng node theo đủ capacity và quy trình drain. Chỉ dùng Manager API không tự triển khai rolling update cho cả cụm.
+For multi-instance setups, update nodes individually with sufficient capacity and draining. Using the Manager API alone does not implement a rolling update across a cluster.
 
-## 22. Cách kiểm tra Manager đã bị lộ ở nơi không nên
+## 22. How to Check If Manager Is Exposed Where It Should Not Be
 
-Trong môi trường staging hoặc production được phép kiểm thử, có thể kiểm tra từ hai vị trí: máy không thuộc mạng admin và máy thuộc mạng admin.
+In staging or authorized production testing, check from two vantage points: a machine outside the admin network and a machine inside the admin network.
 
-Ví dụ **chỉ đọc**, không tự động thêm credential:
+**Read-only** examples without automatically sending credentials:
 
 ~~~bash
-# Từ nguồn mạng không được phép truy cập quản trị:
+# From a network source not authorized for administration:
 curl --silent --show-error --include \
   "https://public.example.test/manager/html"
 
@@ -485,83 +485,82 @@ curl --silent --show-error --include \
   "https://public.example.test/manager/text/list"
 ~~~
 
-Kết quả cần được so với chính sách: connection bị chặn, proxy trả 403/404, hoặc endpoint không tồn tại. **Nhận 401 không có nghĩa Manager không bị public exposure**—nó chỉ cho biết endpoint yêu cầu xác thực. Nếu policy yêu cầu không có bề mặt này trên Internet, phải kiểm tra routing/firewall/deploy state thay vì chỉ chấp nhận 401.
+Compare results against policy: connection blocked, proxy returns 403/404, or endpoint does not exist. **Receiving 401 does not mean Manager has no public exposure**—it only indicates the endpoint requires authentication. If policy prohibits exposing this surface to the Internet, inspect routing/firewalls/deploy state rather than accepting 401.
 
-Từ mạng quản trị, dùng tài khoản role tối thiểu để xác nhận endpoint cần thiết hoạt động; dùng user GUI để thử UI, dùng service account script để thử `/manager/text/list`. Tránh thử các command deploy/undeploy trong production nếu chỉ cần xác minh quyền đọc.
+From the management network, use least-privilege accounts to confirm required endpoints work; use the GUI user to test the UI and the script service account to test `/manager/text/list`. Avoid running deploy/undeploy commands in production when only verifying read permissions.
 
-## 23. Bảng lỗi thường gặp
+## 23. Common Errors Table
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Path |
 |---|---|---|
-| Browser mở `/manager/html` thấy 401 | Thiếu credential hoặc Realm từ chối | Realm, auth, TLS/gateway |
-| Browser đăng nhập nhưng 403 | Thiếu `manager-gui` hoặc IP Valve chặn | Role và allowlist |
-| Script gọi `/manager/text/list` nhận 403 | Account có `manager-gui` nhưng thiếu `manager-script`, hoặc ACL | Tách user/role, nguồn mạng |
-| Script nhận HTML thay vì `OK -`/`FAIL -` | Sai URL, proxy redirect, trang error HTML | `Content-Type`, Location, routing |
-| Script nhận 200 nhưng lệnh không có hiệu lực | Body báo FAIL hoặc command sai Context | Parse body, deploy logs, Context inventory |
-| Curl báo lỗi certificate | CA không được tin hoặc hostname/SAN sai | Cấp CA đúng, xác minh SNI/SAN, không dùng `-k` production |
-| Endpoint hoạt động qua localhost nhưng lỗi từ VPN | RemoteAddrValve chỉ cho loopback hoặc firewall chặn | Source IP, proxy topology, ACL |
-| Manager không có sau cập nhật image | Đã bị gỡ theo hardening | Xác nhận phương án deploy chính thức |
-| Text API bị gọi từ browser ngoài ý muốn | Account có role không phù hợp hoặc credential được lưu trong browser | Tách GUI/script account, CSRF và access logs |
-| Host Manager không cho thêm Host | Thiếu `admin-script` hoặc cấu hình/đường dẫn không hợp lệ | Role, Host Manager logs, Host config |
-| Deploy thành công nhưng user bị logout | Context reload/redeploy ảnh hưởng session | Session Manager, rolling/parallel deployment |
-| CI runner hết thời gian chờ | Network, reverse proxy timeout hoặc deploy chậm | Proxy, Tomcat logs, trạng thái Context thực tế |
+| Browser opening `/manager/html` gets 401 | Missing credentials or Realm rejected them | Realm, auth, TLS/gateway |
+| Browser logs in but gets 403 | Missing `manager-gui` or blocked by IP Valve | Roles and allowlist |
+| Script calling `/manager/text/list` gets 403 | Account has `manager-gui` but lacks `manager-script`, or ACL | User/role separation, network source |
+| Script receives HTML instead of `OK -`/`FAIL -` | Wrong URL, proxy redirect, HTML error page | `Content-Type`, Location, routing |
+| Script receives 200 yet command had no effect | Body reports FAIL or command targeted wrong Context | Parse body, deploy logs, Context inventory |
+| Curl reports certificate error | Untrusted CA or wrong hostname/SAN | Provision right CA, verify SNI/SAN, never use `-k` in production |
+| Endpoint works on localhost but fails from VPN | `RemoteAddrValve` allows only loopback or firewall blocks | Source IP, proxy topology, ACL |
+| Manager missing after image update | Removed per hardening | Confirm official deployment method |
+| Text API unexpectedly called from browser | Account has improper role or credentials cached in browser | Separate GUI/script accounts, CSRF, and access logs |
+| Host Manager refuses to add Host | Missing `admin-script` or invalid config/path | Role, Host Manager logs, Host config |
+| Deploy succeeds yet users are logged out | Context reload/redeploy disrupted sessions | Session Manager, rolling/parallel deployment |
+| CI runner times out | Network, reverse proxy timeout, or slow deploy | Proxy, Tomcat logs, actual Context state |
 
-Khi xử lý lỗi xác thực, đừng in username/password ra log để “debug”. Có thể xác minh danh tính service account trong hệ thống quản lý secret và ghi log loại lỗi, không phải giá trị credential.
+When troubleshooting auth errors, never print usernames/passwords to logs for "debugging." Verify service account identity in the secret management system and log the error category, not credential values.
 
-## 24. Quy trình lựa chọn giao diện theo nhiệm vụ
+## 24. Task-Based Interface Selection Workflow
 
-Có thể quyết định nhanh:
+Quick decision guide:
 
-- **Cần xem/điều tra thủ công:** HTML UI qua mạng quản trị, tài khoản `manager-gui`, kèm quyền tối thiểu và audit.
-- **Cần deploy tự động, lặp lại:** Manager text API với tài khoản `manager-script` riêng, chạy từ runner được kiểm soát, parse kết quả và smoke test.
-- **Cần xem trạng thái mà không deploy:** dùng role `manager-status`/phương án metrics phù hợp, không cấp quyền deploy nếu không cần.
-- **Cần quản lý virtual Host:** Host Manager (nếu được phê duyệt) với `admin-gui` hoặc `admin-script`, không dùng Manager app roles thay thế.
-- **Cần theo dõi MBean:** dùng kênh monitoring/JMX riêng được bảo vệ, không cấp bừa `manager-jmx`.
-- **Không cần quản trị trực tiếp qua web:** không deploy Manager/Host Manager trên production; dùng CI/CD, orchestration hoặc cấu hình bất biến.
+- **Manual inspection/investigation:** HTML UI over management network, `manager-gui` account, least privilege, and auditing.
+- **Automated, repeatable deploys:** Manager text API with a dedicated `manager-script` account, run from controlled runners, parsing responses and running smoke tests.
+- **Status viewing without deploying:** use `manager-status`/appropriate metrics tooling; do not grant deploy rights unnecessarily.
+- **Virtual Host management:** Host Manager (if approved) with `admin-gui` or `admin-script`, never Manager app roles as substitutes.
+- **MBean monitoring:** use a separate secured monitoring/JMX channel; do not grant `manager-jmx` indiscriminately.
+- **No direct web administration needed:** do not deploy Manager/Host Manager in production; use CI/CD, orchestration, or immutable configuration.
 
-Phương án tốt là phương án phù hợp chức năng nhưng có khả năng giới hạn, theo dõi, khôi phục và được kiểm chứng.
+The best approach fits the job while remaining constrainable, observable, recoverable, and verifiable.
 
-## 25. Bài thực hành trên Tomcat staging
+## 25. Staging Hands-On Exercise
 
-**Bối cảnh:** hai ứng dụng `/shop` và `/api` chạy trên Tomcat 10.1; nhóm cần UI cho người vận hành, text API cho pipeline và không muốn public Internet nhìn thấy endpoint quản trị.
+**Scenario:** two apps `/shop` and `/api` run on Tomcat 10.1; the team needs UI access for operators, the text API for pipelines, and must prevent public Internet visibility of management endpoints.
 
-Mục tiêu thực hành:
+Lab objectives:
 
-1. Kiểm tra Manager có được deploy trong đúng Host/instance không; xác định URL quản trị.
-2. Thiết kế mạng quản trị riêng; public proxy không route tới `/manager` hoặc `/host-manager`.
-3. Cấp tài khoản `ops-ui` chỉ có `manager-gui` và `release-bot` chỉ có `manager-script` trong nguồn identity/Realm của lab.
-4. Từ browser đã vào VPN, truy cập `/manager/html` và quan sát danh sách Context.
-5. Từ runner staging, gọi `/manager/text/list` bằng secret source được bảo vệ; xác minh response là text.
-6. Thử account GUI gọi text URL và xác nhận bị từ chối theo policy.
-7. Thử account script truy cập HTML UI và xác nhận bị từ chối.
-8. Dùng một WAR kiểm thử và change ticket lab để thử command deploy; lưu digest và log.
-9. Đọc body `OK -`/`FAIL -`, liệt kê lại Context, gọi health endpoint và xác nhận build version.
-10. Từ mạng không thuộc admin, xác nhận Manager UI/text không truy cập được theo chính sách; kiểm tra cả backend không bypass gateway.
-11. Kiểm tra trong log rằng không ghi Authorization header hoặc password.
-12. Thu hồi credential lab, dọn app test có kiểm soát và ghi lại runbook.
+1. Check whether Manager is deployed in the right Host/instance; identify the management URL.
+2. Design a separate management network; public proxy must not route to `/manager` or `/host-manager`.
+3. Provision `ops-ui` with only `manager-gui` and `release-bot` with only `manager-script` in the lab identity/Realm store.
+4. From a VPN-connected browser, open `/manager/html` and inspect the Context list.
+5. From a staging runner, call `/manager/text/list` using a protected secret source; verify the response is plain text.
+6. Attempt calling the text URL with the GUI account and confirm denial per policy.
+7. Attempt accessing the HTML UI with the script account and confirm denial.
+8. Use a test WAR and a lab change ticket to test the deploy command; save digest and logs.
+9. Read the `OK -`/`FAIL -` body, re-list Contexts, call the health endpoint, and verify build version.
+10. From a non-admin network, verify Manager UI/text are unreachable per policy; also verify the backend cannot bypass the gateway.
+11. Inspect logs to confirm neither Authorization headers nor passwords are recorded.
+12. Revoke lab credentials, cleanly remove the test app, and document the runbook.
 
-Không chạy thử deploy/undeploy trên Context đang phục vụ nghiệp vụ production. Không xem 401 là bằng chứng bề mặt quản trị đã được cô lập khỏi Internet.
+Never test deploy/undeploy on Contexts serving production traffic. Never treat 401 as proof that the management surface is isolated from the Internet.
 
-## 26. Checklist vận hành Manager HTML và text API
+## 26. Manager HTML and Text API Operational Checklist
 
-- [ ] Đã xác định Manager/Host Manager có thực sự cần deploy trên production hay không.
-- [ ] Đã phân biệt chính xác `/manager/html`, `/manager/text`, `/host-manager/html` và `/host-manager/text`.
-- [ ] Người thao tác UI và CI/CD dùng tài khoản khác nhau, role tối thiểu.
-- [ ] Không kết hợp `manager-gui` với `manager-script`/`manager-jmx` trên một tài khoản.
-- [ ] GUI và API chỉ reachable qua VPN/gateway/mạng quản trị được phê duyệt.
-- [ ] TLS certificate hợp lệ và không bỏ xác minh TLS.
-- [ ] Không để Basic Auth password trong URL, repo, build log hoặc shell history.
-- [ ] Realm, role và quyền được xác minh trên đúng instance.
-- [ ] Reverse proxy, RemoteAddrValve và forwarded headers không tạo đường bypass ACL.
-- [ ] Script parse HTTP status **và** plain text body của command.
-- [ ] Mọi tác vụ thay đổi trạng thái có approval, artifact digest và rollback.
-- [ ] Sau deploy luôn kiểm tra Context state, build version, health và smoke test.
-- [ ] Host Manager chỉ dùng khi có nhu cầu virtual-host management thực sự.
-- [ ] JMX proxy/status endpoint không được cấp quyền quá mức.
-- [ ] Access log/audit phát hiện được truy cập bất thường mà không làm lộ secret.
-- [ ] Kiểm thử từ cả mạng được phép và mạng bị cấm, gồm cả đường backend trực tiếp.
-- [ ] Quy trình hardening/upgrading không vô tình bật lại ứng dụng quản trị.
-- [ ] Tài liệu runbook ghi rõ ai dùng HTML UI, ai dùng text API và cách thu hồi quyền.
+- [ ] Determined whether Manager/Host Manager truly needs to be deployed in production.
+- [ ] Accurately distinguished `/manager/html`, `/manager/text`, `/host-manager/html`, and `/host-manager/text`.
+- [ ] UI operators and CI/CD use distinct accounts with least-privilege roles.
+- [ ] `manager-gui` is not combined with `manager-script`/`manager-jmx` on one account.
+- [ ] GUI and API are reachable only via approved VPN/gateway/management networks.
+- [ ] TLS certificates are valid and TLS verification is never skipped.
+- [ ] Basic Auth passwords are never stored in URLs, repos, build logs, or shell history.
+- [ ] Realms, roles, and privileges are verified on the target instance.
+- [ ] Reverse proxies, `RemoteAddrValve`, and forwarded headers leave no ACL bypass paths.
+- [ ] Scripts parse HTTP status **and** the command's plain-text body.
+- [ ] Every state-changing operation has approval, artifact digest, and rollback.
+- [ ] Post-deploy checks always verify Context state, build version, health, and smoke tests.
+- [ ] Host Manager is used only when virtual-host management is genuinely required.
+- [ ] JMX proxy/status endpoints are not over-privileged.
+- [ ] Access logs/audits detect anomalous access without leaking secrets.
+- [ ] Tested from both allowed and disallowed networks, including direct backend paths.
+- [ ] Hardening/upgrade procedures do not accidentally re-enable management apps.
+- [ ] Runbooks document who uses the HTML UI, who uses the text API, and how to revoke access.
 
-**Kết luận:** Tomcat Manager HTML là giao diện tương tác cho người vận hành, còn Manager text là giao diện lệnh HTTP cho tự động hóa; Host Manager quản lý virtual host và có cặp giao diện tương tự. Khác biệt then chốt không chỉ ở giao diện hiển thị mà còn ở **role**, **CSRF**, **phương thức gọi**, **định dạng response** và **quy trình kiểm chứng**. Khi dùng đúng giao diện cho đúng tác vụ, tách danh tính GUI/script, giới hạn mạng và kiểm tra kết quả sau deploy, quản trị Tomcat từ xa có thể được tổ chức chặt chẽ mà không mở rộng bề mặt quản trị không cần thiết.
-
+**Conclusion:** Tomcat Manager HTML is an interactive interface for human operators, while Manager text is an HTTP command interface for automation; Host Manager administers virtual hosts and offers a similar pair of interfaces. The critical differences lie not just in visual presentation, but in **roles**, **CSRF**, **invocation methods**, **response formats**, and **verification workflows**. By matching the right interface to each task, separating GUI/script identities, restricting networks, and verifying post-deploy outcomes, Tomcat remote administration can be organized tightly without unnecessarily expanding the management surface.

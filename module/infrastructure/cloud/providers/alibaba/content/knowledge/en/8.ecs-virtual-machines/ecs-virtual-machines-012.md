@@ -1,86 +1,86 @@
-# Thiết kế nhóm ECS phục vụ ứng dụng qua load balancer
+# Designing an ECS Fleet Behind a Load Balancer
 
-## 1. Bối cảnh và mục tiêu bài học
+## 1. Context and Lesson Objectives
 
-Một ứng dụng web chỉ chạy trên **một Elastic Compute Service (ECS)** có thể hoạt động tốt khi thử nghiệm. Nhưng khi số người dùng tăng, việc bảo trì, quá tải CPU, lỗi ổ đĩa hoặc mất một Availability Zone (AZ) có thể làm ứng dụng ngừng phục vụ. Cách khắc phục không đơn thuần là nâng cấu hình một máy lớn hơn: cần thiết kế **nhiều ECS cùng phục vụ một ứng dụng**, có một điểm vào ổn định, tự loại backend lỗi và điều chỉnh số máy khi lưu lượng thay đổi.
+A web application running on **a single Elastic Compute Service (ECS)** instance may work fine during testing. However, as user traffic grows, maintenance, CPU saturation, disk failure, or an Availability Zone (AZ) outage can bring the service down. The fix is not merely scaling up one bigger machine: you need **multiple ECS instances serving the application together** behind a stable entry point that automatically excludes faulty backends and adjusts server count as traffic fluctuates.
 
-Trên **Alibaba Cloud**, mô hình điển hình dùng **Application Load Balancer (ALB)** trước một **server group** gồm các ECS, kết hợp **Auto Scaling (ESS)** để quản lý số lượng máy. Các ECS nằm trong VPC/vSwitch private, dùng RAM role phù hợp, kết nối RDS/Redis/OSS cho dữ liệu và được giám sát bằng CloudMonitor, Simple Log Service (SLS) và ActionTrail.
+On **Alibaba Cloud**, a typical architecture places an **Application Load Balancer (ALB)** in front of a **server group** of ECS instances, paired with **Auto Scaling (ESS)** to manage fleet size. The ECS instances live in private VPC/vSwitches, use appropriate RAM roles, connect to RDS/Redis/OSS for data, and are monitored with CloudMonitor, Simple Log Service (SLS), and ActionTrail.
 
-Bài thuộc chương **Máy chủ ảo ECS** trong module **CLOUD_PROVIDERS_ALIBABA**. Trong bức tranh xây dựng và vận hành ứng dụng Alibaba Cloud từ tài khoản/RAM, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless, sự kiện, bảo mật, mở rộng, giám sát và kiểm soát chi phí, nhóm ECS sau load balancer là kiến trúc nền tảng cho nhiều ứng dụng HTTP/HTTPS.
+This lesson belongs to the **ECS Virtual Machines** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Within the broader picture of building and operating applications on Alibaba Cloud—from accounts/RAM, VPC, ECS, OSS, and databases to containers, serverless, events, security, scaling, monitoring, and cost control—an ECS group behind a load balancer is the foundational architecture for many HTTP/HTTPS applications.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Vẽ kiến trúc **ALB → server group → nhiều ECS ở các AZ khác nhau**, cùng các thành phần dữ liệu.
-- Phân biệt **ALB**, **NLB**, **CLB**, DNS, server group và Auto Scaling.
-- Lập kế hoạch VPC/vSwitch, security group, RAM role, image, bootstrap và cấu hình ứng dụng giống nhau.
-- Thiết kế **health check**, readiness, slow start, weight, connection draining và hoạt động chuyển hướng khi backend lỗi.
-- Tạo ECS Auto Scaling group có cấu hình mẫu, min/desired/max, scaling rule, warmup và lifecycle hook.
-- Tổ chức triển khai ứng dụng không gián đoạn theo *rolling replacement* hoặc nhóm backend blue-green có kiểm soát.
-- Thử lỗi ECS, quá tải, lỗi AZ, scale-out/scale-in; phân tích log, chi phí và giới hạn kiến trúc.
+- Diagram **ALB → server group → multiple ECS across AZs** alongside data-tier components.
+- Distinguish **ALB**, **NLB**, **CLB**, DNS, server groups, and Auto Scaling.
+- Plan consistent VPC/vSwitches, security groups, RAM roles, images, bootstrap scripts, and application configs.
+- Design **health checks**, readiness, slow start, weights, connection draining, and failover when a backend fails.
+- Create an ECS Auto Scaling group with scaling configuration, min/desired/max, scaling rules, warmup, and lifecycle hooks.
+- Perform zero-downtime deployments using *rolling replacement* or controlled blue-green backend groups.
+- Test ECS failures, overload, AZ loss, scale-out/scale-in; analyze logs, costs, and architectural limits.
 
-**Phạm vi:** bài ưu tiên ứng dụng HTTP/HTTPS trên ECS qua ALB. Các giá trị IP, cấu hình CPU, ngưỡng và chi phí nếu xuất hiện là **giả định để học**, không phải số đo hay báo giá từ một tài khoản Alibaba Cloud thật.
+**Scope:** this lesson prioritizes HTTP/HTTPS applications on ECS behind ALB. Any IP addresses, CPU specs, thresholds, and costs shown are **hypothetical values for learning**, not measurements or quotes from a live Alibaba Cloud account.
 
-## 2. Vì sao cần nhiều ECS và load balancer?
+## 2. Why Do You Need Multiple ECS Instances and a Load Balancer?
 
-**Scale up (vertical scaling)** là tăng vCPU/RAM của một ECS; cách này có giới hạn cấu hình, có thể cần thời gian bảo trì và không giải quyết điểm lỗi đơn ở cấp instance. **Scale out (horizontal scaling)** là thêm ECS giống chức năng để chia request; cách này phù hợp nhiều ứng dụng web/API có thể chạy đồng thời.
+**Scale up (vertical scaling)** increases one ECS's vCPU/RAM; it hits hardware ceilings, may require maintenance downtime, and leaves a single point of failure at the instance level. **Scale out (horizontal scaling)** adds functionally identical ECS instances to share requests; this suits many concurrent web/API workloads.
 
-| Tiêu chí | Một ECS công khai | Nhiều ECS sau ALB |
+| Criterion | Single Public ECS | Multiple ECS Behind ALB |
 | --- | --- | --- |
-| Điểm vào | EIP/IP hoặc domain trỏ máy | Domain trỏ DNS name ALB; ECS backend dùng private IP |
-| Khi ECS lỗi | Ứng dụng ngừng phục vụ | ALB chuyển request mới sang ECS khỏe, nếu còn backend và đủ capacity |
-| Khi tăng tải | Nâng cấu hình một máy | Thêm ECS thủ công hoặc bằng Auto Scaling |
-| Thay phiên bản | Dễ gián đoạn khi restart process | Có thể thay từng instance hoặc chuyển traffic theo nhóm |
-| Phạm vi sự cố | Một máy, có thể một AZ | Có thể phân tán ECS trên nhiều AZ |
-| Quản lý state | Dữ liệu/session thường lưu cục bộ | Phải tách state chung ra RDS/Redis/OSS hoặc dịch vụ phù hợp |
-| Vận hành | Ít thành phần, nhưng rủi ro SPOF | Nhiều thành phần, cần quan sát và kiểm soát chi phí |
+| Entry point | EIP/IP or domain pointing to host | Domain CNAME pointing to ALB DNS name; backend ECS use private IPs |
+| When ECS fails | Application stops serving | ALB shifts new requests to healthy ECS if spare capacity exists |
+| Under traffic growth | Upgrade a single machine | Add ECS manually or via Auto Scaling |
+| Version upgrades | Easy downtime when restarting process | Replace instances sequentially or shift traffic by group |
+| Blast radius | One machine, possibly one AZ | Spread ECS across multiple AZs |
+| State management | Data/sessions often stored locally | Externalize shared state to RDS/Redis/OSS or suitable services |
+| Operations | Fewer parts, yet SPOF risk | More moving parts; requires observability and cost control |
 
-**ALB không tạo ra ECS hoặc tự sửa ứng dụng.** Nó định tuyến request đến backend theo listener, rule, server group và health check. **Auto Scaling không thay ALB**: ESS tạo/xóa ECS và gắn/gỡ backend khỏi server group đã liên kết theo chính sách; ALB mới quyết định nơi chuyển mỗi request.
+**ALB does not create ECS instances or fix broken apps.** It routes requests to backends using listeners, rules, server groups, and health checks. **Auto Scaling does not replace ALB**: ESS creates/terminates ECS instances and registers/deregisters them in linked server groups per policy; ALB decides where each request goes.
 
 ~~~mermaid
 flowchart TB
-    U["Người dùng / client"] --> DNS["DNS CNAME: app.example.com"]
+    U["Users / clients"] --> DNS["DNS CNAME: app.example.com"]
     DNS --> ALB["Application Load Balancer: HTTPS 443"]
     ALB --> SG["ALB Server Group: web-api"]
     SG --> A["ECS A: AZ-1, private IP"]
     SG --> B["ECS B: AZ-2, private IP"]
     SG --> C["ECS C: AZ-2, private IP"]
-    ESS["Auto Scaling (ESS)"] -. "Tạo/xóa ECS, tự đồng bộ server group" .-> SG
+    ESS["Auto Scaling (ESS)"] -. "Create/delete ECS, auto-sync server group" .-> SG
     ESS -. "Scaling configuration + lifecycle" .-> A
-    A --> DB["RDS HA: dữ liệu giao dịch"]
+    A --> DB["RDS HA: transactional data"]
     B --> DB
     C --> DB
     A --> CACHE["Redis/session store"]
     B --> CACHE
     C --> CACHE
-    A --> OSS["OSS: tệp & nội dung tĩnh"]
+    A --> OSS["OSS: files & static assets"]
     B --> OSS
     C --> OSS
 ~~~
 
-Sơ đồ thể hiện luồng logic, không có nghĩa mọi lưu lượng ECS→RDS/OSS đi qua ALB. Trên thực tế, ALB nằm ở **đường nhận request từ client**; database, cache và OSS được các ECS gọi trực tiếp theo endpoint và quyền dịch vụ.
+The diagram illustrates logical flow—ECS→RDS/OSS traffic does not route through ALB. In practice, ALB sits on the **client ingress path**; databases, caches, and OSS are called directly by ECS over configured endpoints and permissions.
 
-## 3. Chọn đúng loại load balancer
+## 3. Choosing the Right Load Balancer Type
 
-Alibaba Cloud cung cấp nhiều loại Server Load Balancer (SLB):
+Alibaba Cloud provides several Server Load Balancer (SLB) offerings:
 
-| Loại | Cấp độ | Điểm mạnh | Khi dùng |
+| Type | Layer | Strengths | When to Use |
 | --- | --- | --- | --- |
-| **Application Load Balancer (ALB)** | Layer 7: HTTP/HTTPS/QUIC theo hỗ trợ | Host/path forwarding, TLS, server group, health check, WebSocket và các tính năng HTTP | Web, REST API, nhiều hostname, ứng dụng Spring Boot |
-| **Network Load Balancer (NLB)** | Layer 4 | TCP/UDP và lưu lượng không cần hiểu URL | Dịch vụ TCP chuyên biệt, gateway/protocol không phải HTTP |
-| **Classic Load Balancer (CLB)** | Load balancer thế hệ trước | Hỗ trợ các listener Layer 4/7 theo sản phẩm | Hệ thống cũ hoặc yêu cầu tương thích cụ thể |
+| **Application Load Balancer (ALB)** | Layer 7: HTTP/HTTPS/QUIC as supported | Host/path routing, TLS, server groups, health checks, WebSockets, HTTP features | Web apps, REST APIs, multi-host routing, Spring Boot apps |
+| **Network Load Balancer (NLB)** | Layer 4 | TCP/UDP and traffic without inspecting URLs | Specialized TCP services, non-HTTP gateways/protocols |
+| **Classic Load Balancer (CLB)** | Previous-generation load balancer | Layer 4/7 listeners per product specs | Legacy systems or specific compatibility needs |
 
-Với mục tiêu bài là **ECS chạy ứng dụng web/API**, chọn **ALB** để thực hành. Nếu ứng dụng dùng giao thức TCP thuần như một cổng dịch vụ riêng, hãy đánh giá NLB thay vì ép mọi traffic qua HTTP. Load balancer và server group khác nhau: một ALB có thể có nhiều listener/rule, các rule có thể chuyển đến nhiều server group; cùng một server group chứa nhiều ECS.
+For this lesson's target (**ECS serving web/API apps**), pick **ALB**. If an application speaks pure TCP like a custom service port, evaluate NLB instead of forcing everything over HTTP. A load balancer and a server group are distinct: one ALB can hold many listeners/rules forwarding to multiple server groups, while one server group holds multiple ECS backends.
 
-**DNS** giúp client tìm điểm vào ALB. DNS không đọc URL `/api/orders`; ALB thực hiện phân luồng HTTP. Để vận hành tên miền riêng trong production, dùng **CNAME** tới DNS name của ALB và certificate hợp lệ; không hardcode public IP của một ECS vào DNS.
+**DNS** resolves where clients find the ALB. DNS does not inspect `/api/orders` URL paths; ALB performs HTTP routing. For custom domains in production, configure a **CNAME** to the ALB's DNS name with a valid certificate; never hardcode one ECS's public IP into DNS.
 
-## 4. Kiến trúc tham chiếu: ứng dụng web đa AZ
+## 4. Reference Architecture: Multi-AZ Web Application
 
-Giả sử doanh nghiệp bán hàng cần một API Java/Spring Boot và giao diện web, dự kiến có hai AZ khả dụng trong cùng Region.
+Suppose an e-commerce business needs a Java/Spring Boot API and web frontend across two available AZs in the same Region.
 
 ~~~mermaid
 flowchart TB
     INTERNET["Internet"] --> DNS["app.example.com"]
-    DNS --> LB["ALB Internet-facing: 2 AZ, HTTPS"]
+    DNS --> LB["Internet-facing ALB: 2 AZs, HTTPS"]
     subgraph VPC["VPC: 10.20.0.0/16"]
       subgraph Z1["AZ-A / vSwitch-app-a 10.20.1.0/24"]
         ECS1["ECS app-a1: :8080"]
@@ -97,66 +97,66 @@ flowchart TB
     end
     AS["ESS scaling group: min=2 desired=2 max=6"] -. "Instance lifecycle" .-> ECS1
     AS -. "Instance lifecycle" .-> ECS2
-    CDN["OSS + CDN: static"] -. "Phục vụ assets qua domain riêng nếu thiết kế" .-> INTERNET
+    CDN["OSS + CDN: static"] -. "Serve assets via dedicated domain if designed" .-> INTERNET
 ~~~
 
-**Thiết kế phân vùng:**
+**Zone layout design:**
 
-- **ALB** có ít nhất hai AZ/vSwitch được sản phẩm hỗ trợ, dành IP trống cho VIP/local IP. Trong ALB nâng cấp, cần các local IP tại vSwitch để trao đổi với backend; tài liệu khuyến nghị dự phòng ít nhất tám IP cho mỗi vSwitch gắn ALB.
-- **ECS backend** nằm ở vSwitch private trong VPC, phân tán AZ; không nhất thiết có EIP riêng. Hai AZ trong hình là ký hiệu logic, không phải tên AZ cố định của Region.
-- **RDS/Redis** dùng endpoint private và HA/replica phù hợp; cần kiểm tra kiến trúc riêng của từng dịch vụ và giới hạn AZ.
-- **NAT Gateway** chỉ cần nếu ECS private phải tự kết nối Internet để cập nhật gói/tải artifact, và không có đường private/endpoint tương đương. NAT không phải điểm vào HTTP của ứng dụng.
-- **ESS** được gắn với ALB server group, tạo ECS theo scaling configuration đã duyệt. ALB kiểm tra khả năng nhận request của backend trước khi phân phối.
+- **ALB** spans at least two supported AZs/vSwitches, reserving free IPs for VIPs/local IPs. Upgraded ALBs need local IPs in vSwitches to talk to backends; documentation recommends reserving at least eight IPs per ALB-attached vSwitch.
+- **Backend ECS instances** reside in private VPC vSwitches spread across AZs; dedicated EIPs are unnecessary. The two AZ names in the diagram are logical labels, not fixed Region AZ IDs.
+- **RDS/Redis** use private endpoints with HA/replicas; check each service's architecture and AZ limits.
+- **NAT Gateway** is needed only if private ECS instances must initiate outbound Internet calls for package updates or artifacts without equivalent private endpoints. NAT is never the HTTP ingress for users.
+- **ESS** links to the ALB server group and provisions ECS from an approved scaling configuration. ALB checks backend readiness before routing traffic.
 
-**Hai AZ không đồng nghĩa bảo đảm RTO bằng 0.** Nếu một AZ mất, AZ còn lại phải có đủ năng lực chịu tải trong thời gian ESS tạo thêm máy. Cần lập SLO, đo phục hồi và có dự phòng phù hợp.
+**Two AZs do not guarantee zero RTO.** If one AZ fails, the surviving AZ must handle traffic while ESS provisions replacement servers. Define SLOs, measure failover times, and size spare capacity accordingly.
 
-## 5. Lập kế hoạch mạng và phân quyền
+## 5. Network and Permission Planning
 
-### 5.1. VPC, vSwitch và Security Group
+### 5.1. VPC, vSwitches, and Security Groups
 
-Bảng địa chỉ minh họa:
+Illustrative addressing table:
 
-| Tài nguyên | Ví dụ | Lưu ý |
+| Resource | Example | Notes |
 | --- | --- | --- |
-| VPC | `10.20.0.0/16` | Tránh trùng CIDR với VPN/CEN và mạng khác |
-| vSwitch AZ-A | `10.20.1.0/24` | ECS và những tài nguyên được hỗ trợ |
-| vSwitch AZ-B | `10.20.2.0/24` | ECS tương ứng ở AZ khác |
-| Backend service | `TCP 8080` | Không mở công khai cho toàn Internet |
-| Health endpoint | `/ready` trên port 8080 | Phải hoạt động từ nguồn probe ALB |
-| Admin/SSH | Qua Cloud Assistant/Bastionhost hoặc mạng quản trị | Không mở SSH 22 rộng khắp Internet |
-| ALB listener | `HTTPS 443` | Certificate/TLS policy cho tên miền |
+| VPC | `10.20.0.0/16` | Avoid CIDR overlaps with VPN/CEN or other networks |
+| vSwitch AZ-A | `10.20.1.0/24` | ECS and supported resources |
+| vSwitch AZ-B | `10.20.2.0/24` | Corresponding ECS in another AZ |
+| Backend service | `TCP 8080` | Never open publicly to the entire Internet |
+| Health endpoint | `/ready` on port 8080 | Must accept traffic from ALB probe sources |
+| Admin/SSH | Via Cloud Assistant/Bastionhost or admin network | Never expose SSH 22 broadly to the Internet |
+| ALB listener | `HTTPS 443` | Domain certificate and TLS policy |
 
-**Security group đề xuất**: ALB cho phép client 443 theo mục tiêu public/internal; SG ECS chỉ cho TCP 8080 từ các **local IP hoặc vSwitch CIDR ALB thật sự sử dụng** theo loại instance, cùng cổng health check. Với ALB chưa nâng cấp, tài liệu có nêu nguồn probe từ `100.64.0.0/10`; phải xem loại ALB trên console, không sao chép một rule chung cho mọi hệ thống. Nếu dùng NACL stateless, phải mở luồng đi lẫn trả lời ở các vSwitch liên quan.
+**Recommended Security Groups:** ALB permits client `443` per public/internal intent; the ECS SG permits `TCP 8080` only from the **actual local IPs or vSwitch CIDRs used by ALB** depending on ALB type, plus health check probes. For older non-upgraded ALBs, documentation notes probes from `100.64.0.0/10`; check your ALB type in the console rather than copying a generic rule blindly. If using stateless NACLs, permit both request and return traffic across relevant vSwitches.
 
-Backend phải kiểm tra điều kiện thật: ứng dụng lắng nghe `0.0.0.0:8080` hoặc private IP, chứ không chỉ `127.0.0.1:8080`; host firewall không chặn; VPC route table giữa ALB và ECS đúng.
+Verify real backend conditions: the app must bind `0.0.0.0:8080` or its private IP rather than only `127.0.0.1:8080`; the host firewall must not block it; and VPC route tables between ALB and ECS must match.
 
-### 5.2. RAM role cho ECS
+### 5.2. RAM Roles for ECS
 
-Mỗi ECS nên có **instance RAM role** để nhận credential tạm thời khi gọi OSS hoặc các API Alibaba Cloud khác. Quyền ví dụ có thể chỉ cho `oss:GetObject` trên prefix cấu hình hoặc ghi log vào SLS; không đưa AccessKey Secret vào image, user-data, repository hay log.
+Every ECS should carry an **instance RAM role** to acquire temporary credentials when calling OSS or other Alibaba Cloud APIs. Example permissions might allow `oss:GetObject` on a config prefix or shipping logs to SLS; never place AccessKey Secrets inside images, user-data, repos, or logs.
 
-| Principal | Quyền cần cân nhắc | Điều không nên cấp |
+| Principal | Permissions to Consider | What Not to Grant |
 | --- | --- | --- |
-| Auto Scaling service role | Tạo/gỡ ECS và gắn server group theo cơ chế ESS | Quyền quản trị tổ chức cho người vận hành ứng dụng |
-| ECS instance role | Đọc cấu hình/artifact, ghi log hoặc gọi dịch vụ app cần dùng | `Aliyun*FullAccess` không giới hạn |
-| CI/CD deploy role | Tạo image và kích hoạt instance refresh/rolling release theo phạm vi | Quyền tự ý xóa toàn bộ VPC, bucket, RDS |
-| Ops/Support | Đọc health/status/log và thao tác bảo trì được duyệt | AccessKey root cố định trên ECS |
+| Auto Scaling service role | Create/remove ECS and sync server groups per ESS mechanics | Organization-admin permissions for app operators |
+| ECS instance role | Read configs/artifacts, write logs, or call app-required APIs | Unrestricted `Aliyun*FullAccess` |
+| CI/CD deploy role | Build images and trigger scoped instance refresh/rolling releases | Permissions to delete whole VPCs, buckets, or RDS |
+| Ops/Support | View health/status/logs and run approved maintenance | Static root AccessKeys on ECS |
 
-Phân quyền RAM quyết định ai được **điều khiển dịch vụ Alibaba Cloud**; security group quyết định traffic mạng; xác thực ứng dụng/RDS quyết định quyền truy cập nghiệp vụ. Ba lớp không thay thế nhau.
+RAM permissions govern who can **control Alibaba Cloud services**; security groups govern network traffic; application/RDS auth governs business access. None of the three substitutes for the others.
 
-## 6. Nhóm ECS phải được cấu hình đồng nhất
+## 6. ECS Fleet Configuration Must Stay Uniform
 
-Một backend mới chỉ có ích nếu nó chạy cùng phiên bản ứng dụng, cấu hình tương thích và có thể phục vụ request. **Scaling configuration** hoặc **launch template** định nghĩa cách ECS được tạo: instance type/attributes, image, đĩa hệ thống, SG, RAM role, user data, tag và tùy chọn mạng.
+Adding a new backend only helps if it runs the same application version, compatible settings, and can serve requests. A **scaling configuration** or **launch template** defines how ECS instances are built: instance type/specs, image, system disk, SG, RAM role, user data, tags, and network options.
 
-### 6.1. Golden image và user data
+### 6.1. Golden Images and User Data
 
-Hai cách dựng backend:
+Two ways to assemble backends:
 
-1. **Golden image / custom image** chứa OS đã cập nhật, runtime, cấu hình cơ sở và có thể bao gồm artifact ứng dụng đã version hóa. Khởi động nhanh, dễ tái lập; cần pipeline vá lỗi và tạo image mới.
-2. **Public base image + user data/Cloud Assistant** cài runtime và lấy artifact lúc boot. Linh hoạt nhưng phụ thuộc repo/network và có thể khởi động chậm hoặc không đồng nhất nếu dùng `latest`.
+1. **Golden image / custom image** containing updated OS, runtime, base config, and optionally versioned app artifacts. Boots fast and reproduces reliably; requires pipelines to patch and rebuild images.
+2. **Public base image + user data/Cloud Assistant** installing runtimes and fetching artifacts at boot. Flexible, yet relies on repos/networks and can boot slowly or drift if pulling `latest`.
 
-Có thể kết hợp: image chứa JDK và agent quan sát, user data chỉ nhận **version cố định** và thông tin runtime không nhạy cảm. Luôn có **bootstrap timeout**, idempotency và báo trạng thái nếu triển khai lỗi.
+A hybrid works well: bake JDK and observability agents into the image, passing only **pinned versions** and non-sensitive runtime settings via user data. Always enforce **bootstrap timeouts**, idempotency, and failure reporting.
 
-Ví dụ cấu hình khai báo **mô phỏng cho bài tập**, không phải một manifest chính thức có thể gửi trực tiếp lên Alibaba Cloud:
+**Illustrative** declarative config for exercises—not an official manifest accepted directly by Alibaba Cloud:
 
 ~~~yaml
 scalingConfiguration:
@@ -176,70 +176,70 @@ scalingConfiguration:
     environment: production
 ~~~
 
-**Không lưu DB password, private key hoặc token** trong YAML/image/user data. Lấy secret từ cơ chế quản lý bí mật được phê duyệt, chỉ cấp quyền đọc cho instance role và kiểm tra cách quản lý vòng đời/rotation.
+**Never store DB passwords, private keys, or tokens** in YAML, images, or user data. Fetch secrets via an approved secrets system with least-privilege role access and managed rotation.
 
-### 6.2. Khi instance mới khởi động
+### 6.2. When a New Instance Starts
 
-Một chuỗi sẵn sàng hợp lý:
+A sound readiness sequence:
 
 ~~~mermaid
 sequenceDiagram
     participant E as Auto Scaling
-    participant I as ECS mới
+    participant I as New ECS
     participant L as Lifecycle hook
     participant A as ALB server group
-    E->>I: Tạo ECS từ image/scaling configuration
-    E->>L: Scale-out hook: Pending Add (nếu cấu hình)
-    I->>I: Boot OS, lấy cấu hình, start app
-    I->>I: Kết nối RDS/Redis và kiểm tra readiness
-    I-->>L: App đã sẵn sàng, hoàn tất hook
-    L->>A: Cho phép thêm ECS vào backend group
+    E->>I: Launch ECS from image/scaling configuration
+    E->>L: Scale-out hook: Pending Add (if configured)
+    I->>I: Boot OS, fetch config, start app
+    I->>I: Connect RDS/Redis and check readiness
+    I-->>L: App ready, complete hook
+    L->>A: Allow adding ECS to backend group
     A->>I: HTTP health check /ready
-    I-->>A: HTTP 200 khi ready
-    A->>I: Chuyển request; slow start nếu bật và được hỗ trợ
+    I-->>A: HTTP 200 when ready
+    A->>I: Shift requests; slow start if enabled and supported
 ~~~
 
-Lifecycle hook có thể trì hoãn thêm ECS vào backend trong lúc bootstrap. **Đừng coi hook tự thực hiện triển khai**: cần có OOS/custom automation/agent để chạy công việc và gọi hoàn tất hook khi đủ điều kiện. Timeout phải lớn hơn thời gian boot thực tế nhưng có giới hạn, tránh treo scale-out.
+Lifecycle hooks pause registering a new ECS into the backend during bootstrap. **Never assume the hook performs deployment itself**: you need OOS, custom automation, or agents to execute tasks and signal hook completion once ready. Set hook timeouts above real boot times yet bounded so failed scale-outs don't hang forever.
 
-## 7. ALB server group và thuật toán cân bằng
+## 7. ALB Server Groups and Balancing Algorithms
 
-Với ứng dụng HTTP thông thường, tạo một **ALB server group kiểu Server** chứa các ECS trong **cùng VPC với server group**; ALB và backend phải được kết nối theo khả năng sản phẩm hỗ trợ. Trong lab đơn giản, ALB/server group/ESS group nằm cùng VPC.
+For typical HTTP apps, create an **ALB Server-type server group** holding ECS instances in the **same VPC as the server group**; connect ALB and backends per supported product rules. In basic labs, ALB, server group, and ESS group share one VPC.
 
-Một group có backend cùng port `8080` và health path `/ready`. Listener HTTPS 443 forward vào group. Nếu nhiều ứng dụng hoặc phiên bản cần health policy khác, tạo server group riêng.
+Backends in one group share port `8080` and health path `/ready`. The HTTPS 443 listener forwards to the group. If multiple apps or versions need different health rules, create separate server groups.
 
-| Cấu hình | Ý nghĩa | Khuyến nghị mở đầu |
+| Setting | Meaning | Starting Recommendation |
 | --- | --- | --- |
-| Backend type | ECS/ENI/ECI trong Server group | ECS cho bài thực hành |
-| Backend port | Cổng app thực nghe | `8080`, đồng nhất trên tất cả máy |
-| Weight | Trọng số phân phối request | Bằng nhau khi các instance đồng hạng |
-| Scheduling algorithm | Thuật toán điều phối request | Chọn theo thời lượng request và profile tải, kiểm thử trước |
-| Health check | Kiểm tra server sẵn sàng | `/ready`, HTTP 200, timeout hợp lý |
-| Sticky session | Cố gắng giữ client về cùng backend | Tránh trừ khi nghiệp vụ bắt buộc |
-| Slow start | Tăng dần lưu lượng tới backend mới | Cân nhắc cho Java app cache/JIT nóng máy |
-| Connection draining | Giữ kết nối cũ trong một khoảng khi loại backend | Bật khi cần graceful deploy, edition hỗ trợ |
-| Cross-zone load balancing | Chuyển traffic giữa backend các AZ | Mặc định có thể bật; kiểm tra chi phí/latency và phân bổ |
+| Backend type | ECS/ENI/ECI in Server group | ECS for this lab |
+| Backend port | Port the app listens on | `8080`, uniform across hosts |
+| Weight | Request distribution weight | Equal for identical instances |
+| Scheduling algorithm | Request dispatch algorithm | Pick per request duration/load profile and test |
+| Health check | Checks backend readiness | `/ready`, HTTP 200, reasonable timeout |
+| Sticky session | Attempts to pin clients to one backend | Avoid unless business logic requires it |
+| Slow start | Ramps traffic gradually to new backends | Consider for Java cache/JIT warm-up |
+| Connection draining | Preserves active connections briefly upon removal | Enable for graceful deploys where edition supports |
+| Cross-zone load balancing | Routes across backends in all AZs | Often enabled by default; check cost/latency/distribution |
 
-ALB có hành vi **fail-open** khi **tất cả** backend trong một server group cùng unhealthy: vẫn có thể chuyển request tới chúng thay vì tuyệt đối ngừng chuyển. Không coi toàn bộ group Unhealthy là bằng chứng request chắc chắn sẽ bị chặn. Cần alert, xử lý sự cố và đủ năng lực ở nhiều AZ. ALB ưu tiên server healthy khi vẫn còn backend khỏe.
+ALB exhibits **fail-open** behavior when **every** backend in a server group becomes unhealthy: it can still forward requests to them rather than dropping all traffic completely. Never assume an all-Unhealthy group blocks all requests. Maintain alerts, incident response, and multi-AZ capacity. ALB prefers healthy servers whenever at least one remains healthy.
 
-**Slow start, connection draining và cross-zone behavior** phụ thuộc ALB edition, server group type và cấu hình. Tài liệu hiện hành nêu connection draining cho Standard và WAF-enabled Server groups; không giả định Basic hay mọi edition đều có.
+**Slow start, connection draining, and cross-zone behavior** depend on ALB edition, server group type, and settings. Current docs specify connection draining for Standard and WAF-enabled Server groups; do not assume Basic or every edition includes it.
 
-## 8. Health check: thành phần quyết định HA
+## 8. Health Checks: The Linchpin of High Availability
 
-Một ECS **Running** chưa chắc ứng dụng **Ready**. Ví dụ JVM đang khởi động, database connection pool chưa tạo, migration chưa xong hoặc app đang trả HTTP 500. Vì thế cần ba mức kiểm tra:
+An ECS in **Running** state is not necessarily **Ready**. The JVM may still be starting, DB connection pools initializing, migrations running, or the app returning HTTP 500. Thus three check levels are required:
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| ECS instance status | Máy có ở trạng thái Running và qua kiểm tra hạ tầng không? | Health check của Auto Scaling ở mức instance |
-| ALB target health | HTTP/TCP backend có nhận request đúng port, path và status không? | `GET /ready` → 200 |
-| Application end-to-end | Người dùng thực sự đặt hàng/đọc dữ liệu thành công không? | Synthetic check từ ngoài qua HTTPS/DNS |
+| ECS instance status | Is the VM Running and passing infrastructure checks? | Auto Scaling instance-level health check |
+| ALB target health | Does the HTTP/TCP backend respond on the right port, path, and status? | `GET /ready` → 200 |
+| Application end-to-end | Can users actually place orders / read data? | External synthetic checks over HTTPS/DNS |
 
-### 8.1. Tách liveness và readiness
+### 8.1. Separating Liveness and Readiness
 
-- **Liveness** (`/live`): process còn hoạt động; không nên phụ thuộc quá sâu vào RDS/third party đến mức lỗi tạm thời làm app liên tục bị restart.
-- **Readiness** (`/ready`): app đã đủ điều kiện nhận traffic mới; có thể kiểm tra những phụ thuộc thiết yếu và trạng thái bảo trì.
-- **Business health**: giao dịch giả lập hoặc truy vấn chỉ đọc đi qua toàn bộ stack, chạy riêng với ngưỡng cảnh báo và không nhất thiết là health probe có tần suất cao.
+- **Liveness** (`/live`): process is alive; avoid deep dependencies on RDS/third-party APIs that cause transient blips to trigger mass restarts.
+- **Readiness** (`/ready`): app is fit to receive new traffic; checks essential dependencies and maintenance flags.
+- **Business health:** synthetic transactions or read-only end-to-end checks run separately with alert thresholds rather than high-frequency LB health probes.
 
-Ví dụ Spring Boot Actuator trong lab (chỉ mô tả ý định, cần cấu hình security và probe URL thực tế):
+Spring Boot Actuator lab example (intent-only; configure security and real probe URLs):
 
 ~~~yaml
 management:
@@ -254,78 +254,78 @@ management:
       show-details: never
 ~~~
 
-Với cấu hình Actuator probes, các đường dẫn thường là `/actuator/health/liveness` và `/actuator/health/readiness`, **không mặc nhiên là `/ready`**. Muốn ALB gọi `/ready`, ứng dụng phải tự cung cấp endpoint hoặc cấu hình probe path tương ứng. Chỉ nhận HTTP 200 khi instance thật sự đủ điều kiện phục vụ. Các nhóm dependency cần được chọn cẩn thận để không gây hiệu ứng “toàn bộ máy mất readiness” khi một dependency phụ gặp sự cố nhẹ.
+With Actuator probes enabled, default paths are `/actuator/health/liveness` and `/actuator/health/readiness`, **not `/ready` automatically**. For ALB to call `/ready`, expose that endpoint or configure the probe path to match. Return HTTP 200 only when the instance is genuinely ready to serve. Pick checked dependencies carefully so a minor non-critical outage doesn't mark the entire fleet unready.
 
-### 8.2. Tham số health check
+### 8.2. Health Check Parameters
 
-| Tham số | Ý nghĩa | Lỗi nếu cấu hình sai |
+| Parameter | Meaning | Misconfiguration Failure |
 | --- | --- | --- |
-| Protocol | HTTP, HTTPS, TCP tùy group/edition | Dùng HTTP probe vào HTTPS port gây 400/timeout |
-| Method | HEAD/GET | Backend chỉ hỗ trợ GET nhưng ALB gửi HEAD → 405 |
-| Host header | Tên host dùng trong probe | Virtual host backend trả 404/403 nếu thiếu Host |
-| Path | Ví dụ `/ready` | Sai path → 404 |
-| Port | 8080 hoặc dedicated health port | Port không lắng nghe |
-| Healthy/Unhealthy threshold | Số lần thành công/thất bại liên tiếp | Quá nhạy gây flapping; quá chậm làm tăng thời gian phát hiện |
-| Interval/timeout | Chu kỳ và hạn phản hồi | Timeout nhỏ hơn startup/latency bình thường |
-| Healthy status code | Thường 2xx/3xx theo cấu hình | Chấp nhận 4xx/5xx có thể che lỗi app |
+| Protocol | HTTP, HTTPS, TCP per group/edition | Sending HTTP probe to HTTPS port yields 400/timeout |
+| Method | HEAD/GET | App supports only GET while ALB sends HEAD → 405 |
+| Host header | Host header sent in probe | Virtual host returns 404/403 if Host is missing |
+| Path | E.g. `/ready` | Wrong path → 404 |
+| Port | `8080` or dedicated health port | Port not listening |
+| Healthy/Unhealthy threshold | Consecutive passes/failures required | Too sensitive causes flapping; too slow delays detection |
+| Interval/timeout | Probe cadence and deadline | Timeout shorter than normal startup/latency |
+| Healthy status code | Usually 2xx/3xx as configured | Accepting 4xx/5xx hides app failures |
 
-Một lỗi rất phổ biến: `curl http://127.0.0.1:8080/ready` thành công **trên ECS**, nhưng ALB báo Unhealthy vì app chỉ bind localhost. Phải kiểm tra **private IP:port**, SG, local IP của ALB, NACL và host firewall.
+A very common bug: `curl http://127.0.0.1:8080/ready` works **on the ECS**, yet ALB reports Unhealthy because the app bound only localhost. Verify **private IP:port**, SGs, ALB local IPs, NACLs, and host firewalls.
 
-**Cẩn trọng với nguồn probe:** ALB nâng cấp dùng local IP thuộc vSwitch, ALB đời trước có thể dùng `100.64.0.0/10`. Không mở `0.0.0.0/0` trên ECS để chữa lỗi health check; xác định đúng nguồn và chỉ mở phạm vi cần thiết.
+**Mind probe sources:** upgraded ALBs use vSwitch local IPs, whereas older ALBs may use `100.64.0.0/10`. Never open `0.0.0.0/0` on ECS just to fix health checks; identify exact sources and restrict tightly.
 
-## 9. Auto Scaling (ESS): quản lý số lượng ECS
+## 9. Auto Scaling (ESS): Managing ECS Fleet Size
 
-**ECS scaling group** là tập ECS được Auto Scaling quản lý theo cấu hình và giới hạn công suất. Khi gắn **ALB server group** vào scaling group, những ECS do ESS thêm/bớt có thể được tự đồng bộ vào backend group; người vận hành không phải đăng ký thủ công từng ECS mới.
+An **ECS scaling group** is a fleet of ECS instances managed by Auto Scaling under scaling configs and capacity limits. Attaching an **ALB server group** lets ESS automatically register/deregister managed ECS instances in the backend group without manual target registration.
 
-Một scaling group VPC-based phải cùng **VPC với ALB server group** khi dùng liên kết kiểu này, và server group ở trạng thái khả dụng. Hãy kiểm tra điều kiện API/console của phiên bản ESS thay vì mặc định có thể gắn tùy ý các VPC khác nhau.
+A VPC-based scaling group must share the **same VPC as the ALB server group** for this integration, and the server group must be available. Verify API/console requirements for your ESS version instead of assuming arbitrary cross-VPC attachment works.
 
-### 9.1. Ba giá trị số lượng không giống nhau
+### 9.1. Three Distinct Capacity Numbers
 
-| Tham số | Vai trò | Ví dụ lab |
+| Parameter | Role | Lab Example |
 | --- | --- | ---: |
-| **Minimum instances** | Số ECS tối thiểu ESS cố duy trì | 2 |
-| **Desired capacity** | Mục tiêu số ECS hiện hành (với chế độ sử dụng desired capacity) | 2 |
-| **Maximum instances** | Trần số lượng để ngăn scale quá mức | 6 |
-| **Instance configuration** | Mẫu image/instance type/SG/role/disk/user data | `shop-api-2026-11-r3` |
-| **vSwitches** | Những subnet/AZ được chọn để tạo ECS | AZ-A và AZ-B |
-| **Health check mode** | Chỉ xét trạng thái instance hay tích hợp ALB/NLB health | Chọn theo rủi ro và sản phẩm |
-| **Scaling rule** | Cách quyết định thay đổi số ECS | Target tracking CPU hoặc ALB QPS per backend |
+| **Minimum instances** | Floor ECS count ESS tries to maintain | 2 |
+| **Desired capacity** | Current target ECS count (when desired capacity mode is active) | 2 |
+| **Maximum instances** | Ceiling preventing runaway scaling | 6 |
+| **Instance configuration** | Template for image/type/SG/role/disk/user data | `shop-api-2026-11-r3` |
+| **vSwitches** | Subnets/AZs selected for launching ECS | AZ-A and AZ-B |
+| **Health check mode** | Instance status only or integrated with ALB/NLB health | Choose based on risk and product support |
+| **Scaling rule** | Triggers changing ECS count | Target tracking CPU or ALB QPS per backend |
 
-`desired=2` không có nghĩa một cặp ECS nhất định luôn tồn tại. Khi instance lỗi hoặc scale-in/refresh, ESS có thể thay bằng ECS mới với instance ID và private IP khác. Vì vậy không hardcode IP ECS trong app, DNS hoặc whitelist DB; dùng mô hình endpoint/quyền phù hợp.
+`desired=2` does not mean the exact same two ECS instances stay alive forever. On failure, scale-in, or refresh, ESS can replace them with new ECS instances carrying new instance IDs and private IPs. Never hardcode ECS IPs in apps, DNS, or DB whitelists; use endpoint/role-based patterns instead.
 
-### 9.2. Chính sách mở rộng theo tải
+### 9.2. Load-Based Scaling Policies
 
-Các lựa chọn thường gặp:
+Common options:
 
-- **Scheduled scaling:** tăng trước khung giờ chương trình, giờ sale hoặc batch job đã biết.
-- **Simple/step scaling:** khi CloudMonitor vượt ngưỡng, thêm bớt số instance cố định hoặc theo bậc.
-- **Target tracking:** tự điều chỉnh để duy trì metric gần giá trị mục tiêu, ví dụ CPU trung bình hoặc **ALB QPS per Backend Server**.
-- **Predictive scaling:** cân nhắc khi có mẫu lưu lượng có tính chu kỳ, sau khi đủ dữ liệu.
+- **Scheduled scaling:** scale out before known promotional events, sales hours, or batch jobs.
+- **Simple/step scaling:** add or remove fixed or stepped instance counts when CloudMonitor crosses thresholds.
+- **Target tracking:** automatically adjusts size to hold a metric near target, such as average CPU or **ALB QPS per Backend Server**.
+- **Predictive scaling:** useful for recurring periodic traffic once sufficient historical data exists.
 
-**Không chỉ dựa vào CPU** nếu API bị nghẽn vì DB, connection pool hoặc I/O. Một ứng dụng CPU 25% vẫn có thể trả 504 khi database quá tải; scale thêm ECS có thể làm RDS chịu thêm kết nối. Phải đo RPS, p95 latency, error rate, DB saturation và request queue cùng lúc.
+**Do not rely solely on CPU** if the API bottlenecks on DB, connection pools, or I/O. An app at 25% CPU can still return 504 when the database saturates; adding more ECS instances can worsen RDS connection pressure. Measure RPS, p95 latency, error rates, DB saturation, and request queues together.
 
-### 9.3. Warmup, cooldown và lifecycle hooks
+### 9.3. Warmup, Cooldown, and Lifecycle Hooks
 
-- **Warmup:** ECS mới cần thời gian khởi động app, chuẩn bị connection pool, làm nóng cache. Với target tracking, instance warmup giúp tránh đưa số liệu của máy chưa sẵn sàng vào phép tính scale.
-- **Cooldown:** khoảng thời gian điều tiết sau hoạt động scale để tránh dao động liên tục.
-- **Lifecycle hook scale-out:** tạm dừng trước khi ECS mới chính thức tham gia backend, chạy/bootstrap/kiểm tra app.
-- **Lifecycle hook scale-in:** tạm dừng khi sắp gỡ ECS để xử lý request đang chạy, flush log hoặc bảo toàn tác vụ.
-- **Connection draining tại ALB:** giữ các kết nối cũ theo timeout khi backend bị gỡ; cần phối hợp cùng hook/timeout của ứng dụng.
+- **Warmup:** new ECS instances need time to boot apps, fill connection pools, and warm caches. In target tracking, instance warmup prevents immature servers from skewing scaling calculations.
+- **Cooldown:** quiet window after scaling actions to prevent thrashing.
+- **Scale-out lifecycle hook:** pauses before a new ECS joins the backend group so bootstrap/checks finish.
+- **Scale-in lifecycle hook:** pauses before terminating an ECS so active requests finish, logs flush, or tasks drain cleanly.
+- **ALB connection draining:** preserves in-flight connections for a configured timeout upon backend removal; align with lifecycle hooks and app shutdown timeouts.
 
-Không thiết lập timeout bằng cảm tính: đo p99 bootstrap và p99 request duration trong thử nghiệm; cần giá trị đủ dài nhưng không khiến lỗi bị treo kéo dài.
+Never guess timeouts: measure p99 bootstrap duration and p99 request duration in testing so timeouts cover real workloads without stalling failures indefinitely.
 
-### 9.4. Hai loại health check của ESS
+### 9.4. Two ESS Health Check Modes
 
-Tài liệu Auto Scaling hiện hành phân biệt:
+Current Auto Scaling documentation distinguishes:
 
-1. **Instance Status Check:** phát hiện ECS không Running; không biết chắc Java web service đã trả 200 hay chưa.
-2. **Load Balancer Health Check:** với lựa chọn hỗ trợ ALB/NLB, dùng health status từ load balancer để đánh giá instance trong scaling group; **CLB không thuộc lựa chọn này** theo tài liệu cấu hình ECS scaling group hiện hành.
+1. **Instance Status Check:** detects non-Running ECS instances; cannot tell if the Java web service returns 200.
+2. **Load Balancer Health Check:** when supported for ALB/NLB, uses load balancer target health to judge instances in the scaling group; **CLB is excluded from this mode** per current ECS scaling group docs.
 
-Khi ESS dùng load balancer health để thay instance, một lỗi health path cấu hình sai có thể làm **ESS liên tục thay ECS đang khỏe ở mức hạ tầng**. Phải kiểm thử kỹ trên lab, đặt ngưỡng khởi động và đảm bảo health endpoint phản ánh đúng readiness.
+When ESS uses load balancer health for replacements, a misconfigured health path can cause **ESS to continuously terminate healthy infrastructure instances**. Test thoroughly in labs, tune startup grace periods, and ensure health endpoints reflect true readiness.
 
-## 10. Capacity planning: bao nhiêu ECS là đủ?
+## 10. Capacity Planning: How Many ECS Instances Are Enough?
 
-Muốn chọn `min/desired/max`, cần xuất phát từ **workload đo được**, không từ số lượng người dùng đăng ký. Một cách ước tính đơn giản cho API đồng nhất là:
+To choose `min/desired/max`, start from **measured workload capacity**, not registered user count. A basic estimate for uniform APIs:
 
 \[
 N_{\text{needed}} =
@@ -336,82 +336,82 @@ N_{\text{needed}} =
 \right\rceil
 \]
 
-Giả định load test có kết quả:
+Suppose load testing yields:
 
-- Peak: **1.200 request/giây**.
-- Mỗi ECS 2 vCPU/4 GiB xử lý **300 request/giây** tại giới hạn đo được mà vẫn đạt SLO trong bài test.
-- Mục tiêu chỉ chạy ở **70%** công suất đã đo để còn headroom.
+- Peak: **1,200 requests/second**.
+- Each 2 vCPU/4 GiB ECS sustains **300 requests/second** while meeting SLOs in tests.
+- Target running at **70%** measured capacity to preserve headroom.
 
-Khi đó:
+Then:
 
 \[
 N=\left\lceil \frac{1200}{300\times0.70}\right\rceil
 =\left\lceil 5.714...\right\rceil=6\text{ ECS}
 \]
 
-**Sáu ECS chỉ là kết quả cho giả định trên**, không phải khuyến nghị cố định cho Spring Boot hay Alibaba Cloud. Còn phải tính availability của từng AZ, yêu cầu N+1, p95 latency, tỷ lệ lỗi, giới hạn RDS/Redis và tốc độ scale-out.
+**Six ECS instances is solely the output of those assumptions**, not a universal recommendation for Spring Boot or Alibaba Cloud. Factor in per-AZ availability, N+1 redundancy, p95 latency, error rates, RDS/Redis limits, and scale-out speed.
 
-### 10.1. Thiết kế dự phòng khi mất AZ
+### 10.1. Sizing Redundancy for AZ Loss
 
-Nếu có **3 ECS tại AZ-A và 3 tại AZ-B**, việc mất AZ-A làm còn 3 ECS. Ở mức 210 request/giây/ECS theo giả định trên, ba máy chỉ xử lý khoảng **630 request/giây** tại mục tiêu headroom, thấp hơn peak 1.200. Muốn chịu mất một AZ **mà không chờ scale-out**, phải provision đủ năng lực ở AZ còn lại, hoặc chấp nhận suy giảm có kiểm soát trong RTO/SLO.
+With **3 ECS in AZ-A and 3 in AZ-B**, losing AZ-A leaves 3 ECS. At 210 req/s per ECS under our headroom target, three servers handle ~**630 req/s**, below the 1,200 peak. To survive losing an entire AZ **without waiting for scale-out**, pre-provision enough capacity in the surviving AZ, or explicitly accept controlled degradation within RTO/SLO.
 
-Cân bằng giữa độ sẵn sàng và giá:
+Balancing availability against price:
 
-| Mục tiêu | Phương án | Đánh đổi |
+| Goal | Approach | Trade-Off |
 | --- | --- | --- |
-| Tiết kiệm, chỉ cần phục hồi trong vài phút | Min 2, scale dựa metric, nhiều AZ | Có khoảng trễ khi tạo ECS mới |
-| Chịu mất một AZ ở peak mà không giảm capacity | Dự phòng đủ ECS tại mỗi AZ | Chi phí nhàn rỗi cao hơn |
-| Tải theo lịch bán hàng | Scheduled scale-out trước giờ cao điểm | Phải dự báo và chuẩn bị trước |
-| Tải thất thường | Target tracking + warmup + capacity buffer | Có thể gặp thiếu stock/instance quota |
+| Cost-saving, tolerates multi-minute recovery | Min 2, metric-driven scaling, multi-AZ | Provisioning lag when launching new ECS |
+| Survive single-AZ loss at peak with zero slowdown | Pre-provision full peak capacity in each AZ | Higher idle cost |
+| Scheduled sales traffic | Scheduled scale-out ahead of peak | Relies on accurate forecast schedules |
+| Unpredictable bursts | Target tracking + warmup + capacity buffer | Risk of stock/quota limits during spikes |
 
-**Scale-out không tức thời.** Thời gian khởi tạo instance, image download, bootstrap, init app, health check và thêm backend là phần phải đo trong thử nghiệm tải thật.
+**Scale-out is never instantaneous.** VM creation, image pull, bootstrap, app startup, health checks, and target registration all take measurable time during real load tests.
 
-## 11. Cấu hình ALB listener và đường đi request
+## 11. Configuring ALB Listeners and Request Routing
 
-Với ứng dụng web, tạo **HTTPS listener :443** gắn certificate phù hợp `app.example.com`; nếu bật HTTP :80, cấu hình redirect sang HTTPS theo yêu cầu. Tại listener, default rule forward tới `sg-shop-api`.
+For web applications, create an **HTTPS :443 listener** with a valid certificate for `app.example.com`; if enabling HTTP :80, configure redirect to HTTPS per requirements. On the listener, set the default rule to forward to `sg-shop-api`.
 
-Nếu một ALB phục vụ nhiều ứng dụng:
+If one ALB serves multiple apps:
 
-| Priority ví dụ | Host | Path | Server group |
+| Example Priority | Host | Path | Server Group |
 | ---: | --- | --- | --- |
 | 10 | `api.example.com` | `/v2/*` | `sg-api-v2` |
 | 20 | `api.example.com` | `/v1/*` | `sg-api-v1` |
 | 30 | `app.example.com` | `/*` | `sg-shop-web` |
-| Default | Không khớp | Bất kỳ | Fallback an toàn |
+| Default | Unmatched | Any | Safe fallback |
 
-ALB xét rule theo priority và condition. Với một nhóm ECS thuần backend, chỉ cần **một default server group** để đơn giản; thêm nhiều group/rule khi có nhu cầu thực. **Đừng đặt backend quản trị làm default** cho mọi Host không xác định.
+ALB evaluates rules by priority and conditions. For a single backend ECS group, **one default server group** keeps things simple; add rules only as needed. **Never set an admin backend as the default** for unknown Host headers.
 
-### 11.1. Client IP và proxy headers
+### 11.1. Client IP and Proxy Headers
 
-Khi ALB terminate HTTPS và forward HTTP tới backend, backend có thể thấy IP của ALB, không phải IP client gốc. Để ghi log/audit, dùng các header được sản phẩm hỗ trợ như **X-Forwarded-For** và **X-Forwarded-Proto**, nhưng chỉ tin header từ chuỗi reverse proxy được bảo vệ. Nếu ECS vẫn có cổng mở trực tiếp cho Internet, client có thể tự giả header.
+When ALB terminates HTTPS and forwards HTTP to backends, backends see the ALB's IP rather than the client's original IP. For logging/auditing, use supported headers like **`X-Forwarded-For`** and **`X-Forwarded-Proto`**, trusting them only from the secured reverse-proxy chain. If an ECS remains directly reachable from the Internet, clients can spoof those headers.
 
-### 11.2. Session, cookie và request state
+### 11.2. Sessions, Cookies, and Request State
 
-Với hai ECS A/B, nếu người dùng đăng nhập trên A rồi request tiếp theo đến B, dữ liệu session lưu **trong RAM của A** không tồn tại trên B. Các giải pháp:
+With two ECS instances A and B, if a user logs into A and the next request hits B, session state kept **in A's RAM** does not exist on B. Solutions:
 
-- Sử dụng session/token có thể xác minh đồng nhất và không dựa vào bộ nhớ cục bộ.
-- Lưu server-side session trong Redis được quản lý, có TTL và mô hình HA.
-- Lưu tệp người dùng trong **OSS**, không lưu trên disk chỉ tồn tại ở ECS.
-- Dùng sticky session nếu thật sự cần cho hệ thống cũ, nhưng đó **không phải giải pháp HA đầy đủ**: khi A lỗi, B vẫn cần đọc được state.
+- Use stateless/verifiable tokens or sessions independent of local node memory.
+- Store server-side sessions in managed Redis with TTLs and HA.
+- Store user files in **OSS**, never on ephemeral ECS disks.
+- Use sticky sessions only if legacy code truly forces it, recognizing it **is not full HA**: if A crashes, B still needs access to session state.
 
-WebSocket/long polling cần kiểm tra timeout, kết nối dài và **draining**; khi nâng cấp, phiên đang mở có thể bị đóng theo timeout. Thiết kế client reconnect, idempotency và lưu trạng thái ngoài node.
+For WebSockets/long polling, verify timeouts, long-lived connections, and **draining**; upgrades may close open sessions upon timeout. Design client reconnects, idempotency, and externalized state.
 
-## 12. Triển khai phiên bản mới không gián đoạn
+## 12. Zero-Downtime Version Rollouts
 
-Chỉ có nhiều ECS chưa đủ cho deploy an toàn. Một lệnh restart ứng dụng trên **tất cả ECS cùng lúc** vẫn làm ngừng dịch vụ. Cần cơ chế đưa từng máy vào/ra vòng phục vụ.
+Having multiple ECS instances does not automatically make deploys safe. Restarting the app on **all ECS instances at once** still causes downtime. You need controlled rotation into and out of service.
 
-### 12.1. Rolling replacement bằng Auto Scaling
+### 12.1. Rolling Replacement with Auto Scaling
 
-Một luồng thực tế:
+A practical flow:
 
-1. Build artifact và tạo **custom image mới** có version rõ ràng; chạy test bảo mật và thử khởi động.
-2. Tạo **scaling configuration mới** tham chiếu image đó.
-3. Chạy **instance refresh** cho ECS scaling group nếu điều kiện nhóm hỗ trợ.
-4. Giới hạn tỷ lệ replacement theo batch, duy trì đủ số ECS Healthy.
-5. ECS mới khởi động, hook/readiness và ALB health check thông qua; sau đó ECS cũ được gỡ dần.
-6. Giám sát p95 latency, lỗi 5xx và khả năng kết nối database. Khi vượt ngưỡng, dừng rollout, xử lý/rollback về image cũ theo cơ chế được hỗ trợ.
+1. Build artifact and create a **versioned custom image**; run security checks and boot tests.
+2. Create a **new scaling configuration** referencing that image.
+3. Run **instance refresh** on the ECS scaling group if supported.
+4. Bound replacement batch size to maintain sufficient Healthy ECS capacity.
+5. New ECS instances boot, pass hooks/readiness and ALB health checks; old ECS instances drain and retire gradually.
+6. Monitor p95 latency, 5xx errors, and DB connectivity. If thresholds breach, halt rollout and roll back to the prior image per supported mechanism.
 
-**Instance refresh** khác với sửa code trực tiếp trên ECS: refresh tạo instance mới theo image/scaling configuration rồi thay máy cũ theo đợt. Tài liệu có ràng buộc về loại scaling group và chế độ reclaim; cần kiểm tra trước khi chọn.
+**Instance refresh** differs from editing code directly on running ECS instances: refresh launches fresh instances from the image/scaling configuration and replaces old nodes in batches. Documentation specifies constraints on scaling group types and reclaim modes; verify before choosing.
 
 ~~~mermaid
 sequenceDiagram
@@ -420,99 +420,99 @@ sequenceDiagram
     participant OLD as ECS v1
     participant NEW as ECS v2
     participant LB as ALB
-    CI->>ESS: Yêu cầu refresh sang image v2
-    ESS->>NEW: Tạo/khởi động ECS mới
-    NEW-->>ESS: Readiness đã đạt
-    ESS->>LB: Đưa ECS v2 vào server group
+    CI->>ESS: Request refresh to image v2
+    ESS->>NEW: Launch/boot new ECS
+    NEW-->>ESS: Readiness passed
+    ESS->>LB: Add ECS v2 to server group
     LB->>NEW: Health check → Healthy
-    ESS->>LB: Gỡ ECS v1 theo kế hoạch
-    LB->>OLD: Connection draining cho request cũ
-    ESS->>OLD: Hết thời gian drain/hook → dừng và release
+    ESS->>LB: Remove ECS v1 per schedule
+    LB->>OLD: Connection draining for in-flight requests
+    ESS->>OLD: Drain/hook finished → stop and release
 ~~~
 
-Thứ tự chi tiết phụ thuộc cấu hình ESS/ALB; sơ đồ thể hiện **mục tiêu vận hành**, không cam kết callback tự xảy ra cho mọi edition.
+Exact sequencing depends on ESS/ALB settings; the diagram shows the **operational target**, not a guarantee that every edition implements identical callbacks.
 
-### 12.2. Blue-green hoặc canary
+### 12.2. Blue-Green or Canary
 
-Khi cần rollback nhanh, có thể duy trì **hai server group** `sg-blue` và `sg-green` với hai tập ECS đã chuẩn bị. Chỉ đổi forwarding rules hoặc dùng **weighted forwarding** trên listener nếu edition hỗ trợ để chuyển dần request.
+When rapid rollback is essential, maintain **two server groups** (`sg-blue` and `sg-green`) backed by two prepared ECS fleets. Switch listener forwarding rules or use **weighted forwarding** (where supported by your edition) to shift traffic gradually.
 
-| Chiến lược | Cách dùng | Rủi ro cần xét |
+| Strategy | Usage | Risks to Evaluate |
 | --- | --- | --- |
-| Rolling | Thay ECS từng đợt trong cùng scaling group | Version mixed một thời gian; migration DB phải backward compatible |
-| Blue-green | Hai tập ECS độc lập, chuyển từ blue sang green | Tốn gấp capacity trong thời gian chuyển; cần tránh state nằm trên node |
-| Canary | Một phần request vào green để quan sát | Dùng weighted rule/phiên bản riêng; đo kết quả theo version |
+| Rolling | Replace ECS in batches within one scaling group | Mixed versions briefly; DB migrations must stay backward-compatible |
+| Blue-green | Two independent ECS fleets; flip from blue to green | Double compute capacity during switch; keep state off nodes |
+| Canary | Send a slice of traffic to green for observation | Needs weighted rules/versioned telemetry; measure per version |
 
-**Không chạy database migration phá tương thích trước khi toàn bộ bản cũ ngừng dùng schema cũ.** Dùng expand-and-contract migration và phương án rollback dữ liệu phù hợp.
+**Never run breaking database migrations before every old instance stops using the old schema.** Use expand-and-contract migrations and proper data rollback plans.
 
-## 13. Mối quan hệ với RDS, Redis, OSS và các dịch vụ khác
+## 13. Relationships with RDS, Redis, OSS, and Other Services
 
-Scale số ECS cũng làm thay đổi tải lên hệ thống phụ thuộc:
+Scaling ECS counts alters pressure on downstream dependencies:
 
-| Phụ thuộc | Nguy cơ khi thêm ECS | Thiết kế giảm rủi ro |
+| Dependency | Risk When Adding ECS | Mitigation Design |
 | --- | --- | --- |
-| **RDS** | Mỗi instance tạo connection pool mới; dễ vượt max connections | Giới hạn pool/node, theo dõi query latency, nâng DB đúng kế hoạch |
-| **Redis** | Nhiều request đồng thời, cache stampede | TTL, giới hạn concurrency, HA/failover, bảo vệ cache miss |
-| **OSS** | Backend ghi cùng object key, cấu hình credential không đồng nhất | Key namespace theo tenant/request, quyền RAM tối thiểu, idempotency |
-| **External API** | Nhiều ECS làm vượt quota/rate limit | Circuit breaker, retry có backoff, global rate limit |
-| **Message queue** | Có nhiều consumer cùng xử lý job | Consumer group, idempotency, visibility timeout phù hợp |
-| **Scheduled task** | Cron chạy ở mọi ECS gây nhân đôi giao dịch | Dùng scheduler tập trung, distributed lock/leader election |
-| **Local disk** | File/log mất khi ECS bị release | OSS, SLS, external storage, immutable replacement |
+| **RDS** | Each instance opens a new connection pool, risking `max_connections` exhaustion | Cap pool size per node, monitor query latency, scale DB intentionally |
+| **Redis** | Higher concurrency, cache stampedes | TTLs, concurrency limits, HA/failover, cache-miss protection |
+| **OSS** | Concurrent writes to same object key, inconsistent credentials | Tenant/request-scoped key namespaces, least-privilege RAM, idempotency |
+| **External APIs** | Larger fleet trips quotas/rate limits | Circuit breakers, retries with backoff, global rate limiting |
+| **Message queues** | Multiple consumers processing jobs concurrently | Consumer groups, idempotency, proper visibility timeouts |
+| **Scheduled tasks** | Cron running on every ECS duplicates jobs | Centralized scheduler, distributed locks/leader election |
+| **Local disk** | Files/logs lost upon ECS release | OSS, SLS, external storage, immutable replacement |
 
-Một thiết kế scale tốt cần **stateless ở request path** hoặc biết cách externalize state. Cần kiểm tra cả ứng dụng có thể chạy hai phiên bản song song trong đợt rolling deployment hay không.
+A scalable design is **stateless on the request path** or externalizes state cleanly. Also verify two versions of the application can run safely side by side during rolling deployments.
 
-### 13.1. Readiness và phụ thuộc database
+### 13.1. Readiness and Database Dependencies
 
-Đừng cho readiness kiểm tra một câu SQL nặng lặp lại từ hàng trăm ECS mỗi vài giây: health check có thể trở thành nguồn tải gây lỗi DB. Chỉ kiểm tra phụ thuộc tối quan trọng bằng phép nhẹ, cache trạng thái hợp lý và có synthetic check riêng cho giao dịch đầy đủ.
+Avoid running heavy SQL queries from hundreds of ECS instances every few seconds in readiness probes: health checks themselves can overload the DB. Check critical dependencies lightly, cache probe state sensibly, and keep deep end-to-end synthetic checks separate.
 
-## 14. Bảo mật nhóm ECS sau ALB
+## 14. Securing an ECS Fleet Behind an ALB
 
-| Rủi ro | Biện pháp |
+| Risk | Countermeasure |
 | --- | --- |
-| ECS mở EIP/port ứng dụng ra Internet | Dùng private backend; inbound SG chỉ từ nguồn ALB cần thiết |
-| Truy cập SSH quản trị quá rộng | Dùng Bastionhost/Cloud Assistant, MFA, log thao tác, IP/mạng quản trị được duyệt |
-| Secret trong image/user data | Instance RAM role + kho bí mật được phê duyệt; rotation và kiểm toán |
-| Client giả X-Forwarded-For | Chỉ tin ALB/proxy chain hợp lệ; không cho bypass backend |
-| HTTP truyền mật khẩu | HTTPS listener với certificate/TLS policy phù hợp; cân nhắc HTTPS backend |
-| DDoS/bot và request độc hại | WAF, rate limiting, CloudMonitor, kiểm soát app |
-| Một ECS bị xâm nhập có quyền quá rộng | RAM least privilege, SG egress tối thiểu, patch OS, container/process isolation |
-| Health endpoint lộ dữ liệu nội bộ | Trả status tối giản, không xuất secret/stacktrace, kiểm soát đường vào |
-| Rollout image không tin cậy | Kiểm tra provenance, scan image, cập nhật định kỳ, rollback |
-| ECS hết hạn hoặc cấu hình lệch | Dùng IaC/template, immutable instance và chính sách drift detection |
+| ECS exposes EIP/app ports to Internet | Private backends; SG inbound restricted to required ALB sources |
+| Overly broad SSH admin access | Bastionhost/Cloud Assistant, MFA, audit logs, approved admin IPs |
+| Secrets in images/user data | Instance RAM role + approved secrets manager; rotation and auditing |
+| Clients spoofing `X-Forwarded-For` | Trust only validated ALB/proxy chains; block direct backend bypass |
+| HTTP sending passwords | HTTPS listener with proper certs/TLS policy; consider backend HTTPS |
+| DDoS/bots and malicious requests | WAF, rate limiting, CloudMonitor, app validation |
+| Compromised ECS holds excessive privileges | RAM least privilege, tight SG egress, OS patches, process/container isolation |
+| Health endpoint leaks internal info | Return minimal status; suppress secrets/stacktraces; restrict access |
+| Untrusted image rollouts | Verify provenance, scan images, patch regularly, keep rollback |
+| Expired or drifted ECS | IaC/templates, immutable replacement, drift detection |
 
-ALB không thay cho **authentication/authorization** của ứng dụng. Admin URL nằm trên một host/path riêng vẫn cần login, RBAC và hạn chế truy cập. Nếu app dùng RDS/OSS, tiếp tục áp dụng chính sách dữ liệu theo account, Region và yêu cầu tuân thủ.
+ALB does not replace **application authentication/authorization**. Admin URLs on separate hosts/paths still need logins, RBAC, and access restrictions. For RDS/OSS access, continue enforcing account-, Region-, and compliance-level data controls.
 
-## 15. Quan sát hệ thống và SLO
+## 15. System Observability and SLOs
 
-Nên đo các chỉ số từ **ba phía**: client → ALB, ALB → backend, và ESS/host:
+Measure across **three perspectives**: client → ALB, ALB → backend, and ESS/host:
 
-| Thành phần | Chỉ số | Câu hỏi |
+| Component | Metrics | Question |
 | --- | --- | --- |
-| ALB | Request count, QPS, HTTP 4xx/5xx, latency, new/active connections | Người dùng có truy cập được không? |
-| ALB server group | Healthy/unhealthy count, backend response time, status | Có đủ ECS đang nhận traffic? |
-| ECS | CPU, memory (agent), disk, network, OS health | Máy có quá tải hoặc thiếu tài nguyên? |
-| ESS | Current/desired/min/max, scaling activities, failed actions, warmup | Có tạo/gỡ đúng số lượng và thời điểm? |
-| App | p50/p95/p99, error rate, queue length, GC pauses, thread pool | Vì sao request chậm dù CPU thấp? |
-| RDS/Redis | DB connections, query time, CPU, lock/contention, cache hit ratio | Scale app có làm hỏng backend dữ liệu? |
-| Cost | ECS hours, ALB LCU, EIP/traffic, SLS logs, RDS | Chi phí mỗi giao dịch có hợp lý? |
+| ALB | Request count, QPS, HTTP 4xx/5xx, latency, new/active connections | Can users reach the service? |
+| ALB server group | Healthy/unhealthy count, backend response time, status | Are enough ECS instances serving traffic? |
+| ECS | CPU, memory (agent), disk, network, OS health | Are hosts overloaded or resource-starved? |
+| ESS | Current/desired/min/max, scaling activities, failed actions, warmup | Are servers scaling accurately and on time? |
+| App | p50/p95/p99, error rate, queue length, GC pauses, thread pools | Why are requests slow despite low CPU? |
+| RDS/Redis | DB connections, query time, CPU, locks/contention, cache hit ratio | Is app scaling breaking the data tier? |
+| Cost | ECS hours, ALB LCU, EIP/traffic, SLS logs, RDS | Is cost per transaction sustainable? |
 
-**CloudMonitor** và agent có thể cung cấp ECS metrics, ALB/ESS metrics và alert; **ALB access logs vào SLS** cho biết HTTP Host/URI, status, upstream status và latency tùy cấu hình; **ActionTrail** giúp truy nguyên người đã sửa security group, server group hoặc scaling configuration khi sự kiện được ghi nhận.
+**CloudMonitor** and agents report ECS, ALB, and ESS metrics and alerts; **ALB access logs in SLS** capture HTTP Host/URI, status, upstream status, and latency as configured; **ActionTrail** records who edited security groups, server groups, or scaling configs when audited.
 
-**Đề xuất SLO minh họa**: trong các giờ cao điểm, API đạt 99,9% request thành công và p95 latency dưới 500 ms. Đây chỉ là mục tiêu giả định; cần định nghĩa tập request, lỗi client 4xx có tính thất bại hay không, cách tính theo khoảng thời gian và budget rủi ro để đưa vào giám sát.
+**Sample illustrative SLO:** during peak hours, the API achieves 99.9% successful requests and p95 latency under 500 ms. This is hypothetical; define the exact request scope, whether 4xx counts as failure, measurement windows, and error budgets before alerting on it.
 
-### 15.1. Alert tối thiểu
+### 15.1. Minimum Alerts
 
-- **Healthy ECS count** giảm dưới ngưỡng vận hành trong một khoảng thời gian.
-- ALB 5xx và backend 5xx tăng; p95 latency vượt SLO.
-- ESS scale-out thất bại vì hết quota/IP/stock hoặc nhiều instance không Ready.
-- ECS CPU/memory/disk bất thường, OOM/restart tăng.
-- RDS connection saturation hoặc query latency tăng ngay sau scale-out.
-- Chi phí ECS/ALB/traffic tăng vượt dự toán.
+- **Healthy ECS count** drops below operational floor over a sustained interval.
+- ALB 5xx and backend 5xx spike; p95 latency breaches SLO.
+- ESS scale-out fails due to quota/IP/stock exhaustion or repeated unready instances.
+- Abnormal ECS CPU/memory/disk or rising OOMs/restarts.
+- RDS connection saturation or query latency jumps immediately after scale-out.
+- ECS/ALB/traffic spend exceeds budget forecasts.
 
-Không cảnh báo chỉ theo mỗi CPU cao. Hãy kết hợp tín hiệu có tác động đến người dùng và những cảnh báo phòng ngừa.
+Never alert on high CPU alone. Combine user-impact signals with proactive leading warnings.
 
-## 16. Chi phí của một nhóm ECS có load balancer
+## 16. Cost of an ECS Fleet with Load Balancer
 
-Chi phí mô hình có các thành phần:
+Cost components of this architecture:
 
 ~~~text
 Monthly application infrastructure cost ≈
@@ -526,33 +526,33 @@ Monthly application infrastructure cost ≈
   + deployment and operating overhead
 ~~~
 
-**Không dùng công thức để dự đoán hóa đơn tuyệt đối**; đơn giá thay đổi theo Region, instance family, billing method, lưu lượng và gói cam kết. ALB có chi phí theo capacity unit/LCU; Auto Scaling chỉ điều chỉnh số ECS, **không tự giảm phí RDS, ALB hay những tài nguyên không scale theo**.
+**Never treat this formula as an exact bill predictor**; unit rates vary by Region, instance family, billing method, traffic, and commitment plans. ALB bills by instance hours and capacity units (LCUs); Auto Scaling adjusts ECS counts only and **does not automatically lower RDS, ALB, or fixed-tier service costs**.
 
-| Lựa chọn | Lợi ích | Đánh đổi |
+| Option | Benefit | Trade-Off |
 | --- | --- | --- |
-| **Pay-as-you-go ECS** | Co giãn, trả theo sử dụng | Giá đơn vị có thể cao hơn cam kết |
-| **Subscription/Savings Plans/Reserved** theo hỗ trợ | Tốt cho baseline ổn định | Cần cam kết, theo dõi utilization và khả năng áp dụng |
-| **Spot ECS** | Giảm chi phí workload chịu gián đoạn | Có thể bị thu hồi; không đặt toàn bộ capacity quan trọng trên Spot |
-| **Schedule scaling** | Có capacity trước giờ cao điểm, giảm giờ nhàn | Phụ thuộc dự báo lịch |
-| **Target tracking** | Phản ứng theo tải | Nếu metric sai có thể scale liên tục hoặc không đủ |
-| **ALB dùng chung nhiều service** | Giảm số điểm vào, quản trị tập trung | Thêm rủi ro dùng chung, policy và quota/LCU tăng |
-| **OSS/CDN phục vụ static** | Giảm tải ECS và băng thông origin | Cần cache-control, policy và chi phí CDN |
+| **Pay-as-you-go ECS** | Elastic, pay per usage | Higher unit price than commitments |
+| **Subscription/Savings Plans/Reserved** (where supported) | Ideal for steady baseline | Requires commitment, utilization tracking, and eligibility checks |
+| **Spot ECS** | Deep discounts for interruption-tolerant loads | Can be reclaimed; never run all critical capacity on Spot |
+| **Scheduled scaling** | Pre-warmed before peak, shrunk when idle | Depends on accurate schedule forecasts |
+| **Target tracking** | Reacts dynamically to load | Poor metrics cause oscillation or under-scaling |
+| **Shared ALB across services** | Fewer entry points, centralized management | Shared blast radius, higher policy/quota/LCU coupling |
+| **OSS/CDN for static assets** | Offloads ECS and origin bandwidth | Requires cache-control, policies, and CDN cost |
 
-**FinOps:** gắn tag `service`, `env`, `owner`, `cost-center` cho ECS, ALB, server group, disks và logs. Đặt budget/alert; ghi chi phí khi tăng `maxInstances`, đổi instance family hoặc bật log retention dài hạn.
+**FinOps:** tag `service`, `env`, `owner`, `cost-center` across ECS, ALB, server groups, disks, and logs. Set budgets/alerts; track cost impact when raising `maxInstances`, switching families, or extending log retention.
 
-## 17. Lab 1: hai ECS phục vụ một ứng dụng qua ALB
+## 17. Lab 1: Two ECS Instances Serving One App Behind an ALB
 
-**Mục tiêu:** tự tạo hai ECS ở hai AZ, chạy một web service lab giống nhau, đặt sau ALB và xác minh khi một máy lỗi thì máy còn lại nhận request. Lab dùng account/sandbox đã được phép; không thực hiện trên production.
+**Objective:** launch two ECS instances in two AZs running an identical lab web service behind an ALB, and verify that when one fails, the other handles requests. Run only in an authorized account/sandbox, never in production.
 
-### 17.1. Chuẩn bị
+### 17.1. Preparation
 
-1. Tạo một VPC `vpc-shop-lab`, hai vSwitch ở hai AZ được ALB hỗ trợ, CIDR không chồng lấn.
-2. Tạo SG backend chỉ mở **TCP 8080** từ local IP/vSwitch CIDR của ALB theo cấu hình thật. Giới hạn cổng quản trị.
-3. Tạo hai ECS (ví dụ mỗi máy 2 vCPU/4 GiB; kích thước chỉ giả định), cùng image, cùng ứng dụng lab, private IP, một máy mỗi AZ.
-4. Trên mỗi ECS, chạy dịch vụ web thật có endpoint `/ready` trả 200 và endpoint `/` trả tên node dạng vô hại để biết backend nào phục vụ.
-5. Nếu dùng domain public, chuẩn bị domain thuộc quyền quản lý và certificate; nếu chưa có, chỉ kiểm thử trong phạm vi được phép bằng EIP ALB cho HTTP lab.
+1. Create VPC `vpc-shop-lab` and two non-overlapping vSwitches in two ALB-supported AZs.
+2. Create a backend SG allowing **TCP 8080** only from the ALB's actual local IPs/vSwitch CIDRs. Restrict admin ports.
+3. Launch two private-IP ECS instances (e.g., 2 vCPU/4 GiB each, illustrative), identical image and lab app, one per AZ.
+4. On each ECS, run a real web service returning `200` on `/ready` and a harmless node identifier on `/` to identify which backend served the request.
+5. If testing a custom domain, use one you control with a certificate; otherwise, test within authorized limits using the ALB's endpoint for lab HTTP.
 
-Ví dụ cấu hình Nginx tối giản trên **backend lab**, không phải cấu hình ALB:
+Minimal **lab backend** Nginx example (not ALB config):
 
 ~~~nginx
 server {
@@ -571,225 +571,225 @@ server {
 }
 ~~~
 
-Muốn phân biệt server trong response, thay nội dung `Hello from lab backend` bằng `Hello from ECS-A` hoặc `ECS-B` trên từng máy. Trong production, cả hai nên chạy **cùng phiên bản artifact**; chỉ nên để tên node trong lab hoặc trong trường quan sát nội bộ, không phát private topology/secret ra công khai.
+To distinguish backends in responses, replace `Hello from lab backend` with `Hello from ECS-A` or `ECS-B` on each machine. In production, both should run the **same artifact version**; expose node identifiers only in labs or internal observability fields rather than leaking private topology/secrets publicly.
 
-### 17.2. Tạo ALB
+### 17.2. Creating the ALB
 
-1. Mở **Server Load Balancer → Application Load Balancer**, tạo ALB tại Region/VPC lab, chọn **ít nhất hai AZ/vSwitch** khi sản phẩm hỗ trợ.
-2. Chọn **public** cho bài lab Internet-facing được cấp phép, hoặc **internal** nếu kiểm thử qua mạng private.
-3. Tạo server group `sg-shop-lab` kiểu **Server**, thêm hai ECS ở port 8080, weight bằng nhau.
-4. Cấu hình **HTTP health check** đúng path `/ready`, method GET/HEAD được app hỗ trợ, healthy status 200 và interval/timeout hợp lý.
-5. Tạo HTTP listener 80 forward tới `sg-shop-lab`. Nếu cần HTTPS, tạo listener 443 với certificate hợp lệ và redirect 80→443.
-6. Vào trang server group xác minh **hai target Healthy** và hai AZ đều có backend.
-7. Tạo CNAME `app.lab-example.com` (domain minh họa) tới DNS name ALB thực tế nếu kiểm thử tên miền; không dùng hostname ví dụ làm URL production.
+1. Open **Server Load Balancer → Application Load Balancer**, create an ALB in the lab Region/VPC across **at least two AZs/vSwitches** as supported.
+2. Choose **public** for an authorized Internet-facing lab, or **internal** if testing over private networks.
+3. Create Server-type server group `sg-shop-lab`, add both ECS instances on port 8080 with equal weights.
+4. Configure an **HTTP health check** on `/ready` using app-supported GET/HEAD, expecting status 200 with sensible interval/timeout.
+5. Create an HTTP listener on port 80 forwarding to `sg-shop-lab`. For HTTPS, configure listener 443 with a valid cert and 80→443 redirect.
+6. Confirm in the server group page that **both targets are Healthy** across both AZs.
+7. Add CNAME `app.lab-example.com` (placeholder domain) to the real ALB DNS name if testing domains; never use example hostnames as production URLs.
 
-**Lưu ý DNS:** tên miền mặc định ALB mới không nên dùng trực tiếp làm domain trang web. Dùng CNAME sang domain riêng. Nếu test tạm bằng EIP trên lab, phải hiểu đó **không** là thiết kế DNS multi-AZ production.
+**DNS note:** do not expose the default ALB domain directly as your website domain; CNAME your own domain to it. Testing temporarily via an ALB EIP is **not** a production multi-AZ DNS design.
 
-### 17.3. Kiểm thử đúng backend và lỗi máy
+### 17.3. Testing Backends and Simulated Server Failure
 
-Từ máy client hoặc ECS test có đường mạng đến ALB:
+From a client or test ECS with network reachability to the ALB:
 
 ~~~bash
-# Thay tên miền bằng domain do bạn kiểm soát.
+# Replace with a domain under your control.
 for i in 1 2 3 4 5 6; do
   curl --connect-timeout 3 --max-time 10 -sS http://app.lab-example.com/
   echo
 done
 
-# Từ mạng có quyền truy cập ECS backend (IP ví dụ của lab):
+# From a network allowed to reach backend ECS directly (lab example IPs):
 curl -i http://10.20.1.10:8080/ready
 curl -i http://10.20.2.10:8080/ready
 ~~~
 
-**Kỳ vọng:** response qua ALB tới những ECS được phép theo thuật toán điều phối; không nhất thiết xen kẽ A/B tuyệt đối vì connection reuse và scheduling algorithm. Khi **cố ý dừng ứng dụng** trên ECS-A của lab (có quyền và có thể phục hồi), chờ health check chuyển Unhealthy; ALB sẽ gửi request mới tới ECS-B nếu nó Healthy. Khôi phục ECS-A và xác nhận nó qua healthy threshold trước khi trở lại vòng phục vụ.
+**Expected:** ALB distributes responses across eligible ECS instances per scheduling algorithm; exact A/B alternation is not guaranteed due to connection reuse and algorithms. When **intentionally stopping the app** on lab ECS-A (authorized and recoverable), wait for health checks to turn Unhealthy; ALB routes new requests to ECS-B while Healthy. Restore ECS-A and watch it pass the healthy threshold before rejoining rotation.
 
-**Không dừng ECS production hoặc chủ động gây lỗi AZ** để thử bài. Ghi trạng thái trước/sau, thời gian phát hiện, 5xx trong giai đoạn chuyển và hệ quả nếu tất cả backend không khỏe.
+**Never stop production ECS instances or intentionally trigger AZ outages** for lab testing. Log before/after states, detection latency, any 5xx during transition, and what happens if all backends become unhealthy.
 
-## 18. Lab 2: gắn Auto Scaling với ALB server group
+## 18. Lab 2: Integrating Auto Scaling with the ALB Server Group
 
-**Mục tiêu:** chuyển từ hai ECS thủ công sang nhóm ECS có thể tự tạo/xóa, không phải đăng ký từng node mới vào ALB. Có thể dùng môi trường lab mới thay vì tái sử dụng những instance hiện hữu để tránh thay đổi quyền sở hữu/lifecycle không chủ đích.
+**Objective:** transition from two manual ECS instances to a group that auto-provisions/terminates servers without manually registering new nodes in ALB. Consider using a clean lab group rather than reusing existing manual instances to avoid unintended ownership/lifecycle shifts.
 
-### 18.1. Tạo scaling group
+### 18.1. Creating the Scaling Group
 
-1. Mở **Auto Scaling → Scaling Groups → Create Scaling Group** loại **ECS**, chọn VPC `vpc-shop-lab`.
-2. Chọn vSwitch ở **cả hai AZ**; xác nhận subnet còn đủ IP và quota ECS.
-3. Chọn `min=2`, `desired=2`, `max=6` cho lab, tùy console hỗ trợ trường desired capacity.
-4. Chọn phương án health check phù hợp: **Instance Status** trong lab ban đầu hoặc **Load Balancer Health Check** sau khi đã kiểm thử chính xác health path, tùy hỗ trợ sản phẩm và nghiệp vụ.
-5. Tạo **Scaling Configuration** dùng cùng image, app port 8080, SG, RAM role, user data/golden image có version.
-6. Bật scaling configuration và scaling group. Kiểm tra ESS tạo đủ instance trước khi thử scaling rule.
+1. Open **Auto Scaling → Scaling Groups → Create Scaling Group** of type **ECS**, selecting VPC `vpc-shop-lab`.
+2. Select vSwitches in **both AZs**; confirm sufficient free subnet IPs and ECS quotas.
+3. Set `min=2`, `desired=2`, `max=6` for the lab, depending on whether the console exposes desired capacity.
+4. Pick the right health check mode: **Instance Status** initially in the lab, or **Load Balancer Health Check** once the health path is thoroughly verified, per product support.
+5. Create a **Scaling Configuration** with matching image, port 8080, SG, RAM role, and versioned user data/golden image.
+6. Enable both scaling configuration and scaling group. Confirm ESS creates the initial instances before testing scaling rules.
 
-**Chú ý:** nếu muốn ESS quản lý lifecycle của những ECS được tự tạo, hãy xác nhận cách gỡ/xóa máy khi scale-in. ECS tự tạo thông thường có thể bị **release**. Đừng đặt file dữ liệu không thể khôi phục lên disk của những máy này.
+**Caution:** when ESS manages the lifecycle of auto-created ECS instances, verify scale-in behavior. Auto-created instances are normally **released** on scale-in. Never store irrecoverable files on their disks.
 
-### 18.2. Gắn ALB server group
+### 18.2. Attaching the ALB Server Group
 
-1. Tại cấu hình scaling group, **Attach ALB Server Group** `sg-shop-lab` theo tính năng tích hợp ESS.
-2. Xác nhận VPC của scaling group và server group trùng, server group ở trạng thái khả dụng, account/Region và permission hợp lệ.
-3. Nếu group còn chứa hai ECS thủ công từ Lab 1, xử lý **trùng backend** theo kế hoạch migration, tránh có ECS vừa được ESS đồng bộ vừa được add tay không đúng ownership.
-4. Thử **manual scale-out** từ 2 lên 3 trong sandbox. Kiểm tra instance mới xuất hiện ở ECS, vào ALB server group và chuyển Healthy sau bootstrap.
-5. Giảm desired về 2 và quan sát instance bị gỡ. Nếu có connection draining/hook, kiểm chứng request đang chạy được xử lý đúng thời gian.
+1. In the scaling group settings, **Attach ALB Server Group** `sg-shop-lab` via ESS integration.
+2. Confirm scaling group and server group share the same VPC, server group is available, and account/Region/permissions match.
+3. If the group still holds the two manual ECS instances from Lab 1, handle **backend overlap** via a migration plan rather than mixing ESS-managed and manually registered nodes haphazardly.
+4. Test **manual scale-out** from 2 to 3 in the sandbox. Confirm the new instance appears in ECS, joins the ALB server group, and becomes Healthy post-bootstrap.
+5. Reduce desired back to 2 and watch removal. If connection draining/hooks are enabled, verify in-flight requests drain cleanly.
 
-### 18.3. Thêm target tracking rule
+### 18.3. Adding a Target Tracking Rule
 
-Ví dụ thiết lập target tracking theo **CPU trung bình 55%** hoặc **ALB QPS per Backend Server** theo mục tiêu đo được. Khi dùng QPS, phải chọn chính xác ALB server group. Warmup đặt theo thời gian bootstrap đo được; min/max giữ giới hạn capacity và chi phí.
+For example, configure target tracking on **55% average CPU** or **ALB QPS per Backend Server** per measured targets. When using QPS, select the exact ALB server group. Set warmup based on measured bootstrap time; keep min/max bounded for capacity and budget control.
 
-Nếu muốn thử scale-out bằng tải giả, chỉ tạo tải **trên ứng dụng lab**, có quyền và giới hạn RPS/thời lượng để không gây tốn phí hay ảnh hưởng dịch vụ khác. Không dùng bài lab như công cụ flood hệ thống public. Sau thử nghiệm, dừng workload và kiểm tra scale-in, billing, còn sót ECS/disk/EIP nào không.
+When load-testing scale-out, send synthetic load **exclusively to your lab app** with bounded RPS and duration to avoid unexpected bills or impacting other services. Never use lab exercises to flood public targets. Afterward, stop load, observe scale-in, check billing, and clean up leftover ECS/disks/EIPs.
 
-### 18.4. Bảng acceptance test
+### 18.4. Acceptance Test Matrix
 
-| Test | Thao tác | Kỳ vọng |
+| Test | Action | Expected |
 | --- | --- | --- |
-| S01 | Tạo scaling group min=2 | Có ít nhất hai ECS theo điều kiện nhóm, đều ở trạng thái hoạt động |
-| S02 | Gắn ESS với ALB server group | ECS do ESS quản lý được thêm/gỡ vào backend theo integration |
-| S03 | Khởi động ECS mới nhưng app chưa Ready | ALB chưa gửi request mới cho target chưa Healthy |
-| S04 | Scale-out lên 3 instance | Backend mới xuất hiện và qua health check |
-| S05 | Scale-in về 2 instance | Backend bị gỡ, request cũ được drain khi tính năng hỗ trợ |
-| S06 | Một ECS fail readiness | ALB loại khỏi vòng chọn backend mới khi còn máy khỏe |
-| S07 | Tất cả backend fail readiness | Có alert; nhận biết hành vi ALB fail-open |
-| S08 | Phiên user đi qua nhiều ECS | Session vẫn đúng nếu state externalized |
-| S09 | Chạy instance refresh image mới | Duy trì đủ backend khỏe, có khả năng rollback |
-| S10 | Mất một AZ trong **mô phỏng được kiểm soát** | Đo SLO/RTO và capacity AZ còn lại, không giả định không gián đoạn |
-| S11 | App tăng traffic, RDS saturated | Alert DB hoạt động; không mù quáng scale ECS |
-| S12 | Tải kết thúc | ESS điều chỉnh trong giới hạn, không phát sinh máy ngoài kế hoạch |
+| S01 | Create scaling group `min=2` | At least two active ECS instances per group rules |
+| S02 | Attach ESS to ALB server group | ESS-managed ECS automatically added/removed per integration |
+| S03 | New ECS booting, app not Ready | ALB sends no new requests to targets not yet Healthy |
+| S04 | Scale-out to 3 instances | New backend appears and passes health check |
+| S05 | Scale-in back to 2 instances | Backend removed; active requests drain where supported |
+| S06 | One ECS fails readiness | ALB stops sending new requests while healthy peers remain |
+| S07 | All backends fail readiness | Alert fires; ALB fail-open behavior observed/understood |
+| S08 | User session spans multiple ECS | Session stays valid if state is externalized |
+| S09 | Run instance refresh to new image | Sufficient healthy backends maintained with rollback path |
+| S10 | Loss of one AZ in **controlled simulation** | Measure SLO/RTO and surviving AZ capacity without assuming zero impact |
+| S11 | Traffic rises, RDS saturates | DB alert fires; avoid blindly scaling ECS |
+| S12 | Load ends | ESS scales back within bounds; zero stray machines left |
 
-## 19. Troubleshooting theo triệu chứng
+## 19. Troubleshooting by Symptom
 
-| Triệu chứng | Khả năng nguyên nhân | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| ALB trả 503 khi mới tạo | Server group rỗng, target không Healthy, listener/rule sai | Server group, listener, target health, default group |
-| ECS Running nhưng ALB Unhealthy | App chưa start/bind localhost, probe path/method/Host sai | Curl private IP:port/path, `ss`, app logs |
-| Health check 403/404/405 | Auth/path/HTTP method sai | Cấu hình HEAD/GET, Host, endpoint readiness |
-| Không kết nối từ ALB đến ECS | SG/NACL/host firewall chặn local IP ALB | Xem local IP trên ALB, SG inbound, route |
-| Request rơi vào backend sai | Rule Host/Path priority hoặc default | Listener forwarding rules theo thứ tự |
-| Một máy overloaded dù group có nhiều máy | Session affinity, weight khác nhau, slow queries | Server group weights, sticky, app/DB logs |
-| ALB Healthy nhưng 502/504 | App xử lý request thật lỗi, timeout hoặc quá tải | ALB upstream status/latency, thread/DB pools |
-| Scale-out có ECS nhưng không có backend mới | ESS chưa attach đúng ALB group/VPC, hook treo | Scaling group associations, lifecycle logs |
-| ESS không tạo được ECS | Hết quota, thiếu IP, AZ hết stock, image/quyền sai | Scaling activity reason, quota, vSwitch |
-| ECS bị thay liên tục | Load Balancer Health Check sai, app boot chậm | ESS health mode, ALB health status, warmup/hook |
-| Deploy có lỗi rải rác | Instance mới chưa Ready, quá nhiều ECS thay một lúc | Refresh batch, health, drain, version logs |
-| Người dùng mất session sau scale-in | Session chỉ lưu tại node cũ | Redis/stateless token, cookie/session settings |
-| Một AZ mất, toàn bộ traffic lỗi | Capacity AZ còn lại thiếu; database cũng mất | AZ placement, RDS HA, load test failover |
-| Chi phí tăng bất thường | Scale policy sai, scale-in bị disable, Spot bị thay liên tục | ESS desired/max, activity history, billing/alerts |
+| New ALB returns 503 | Empty server group, unhealthy targets, wrong listener/rule | Server group, listener, target health, default group |
+| ECS Running, ALB Unhealthy | App stopped/bound localhost, wrong probe path/method/Host | Curl private IP:port/path, `ss`, app logs |
+| Health check 403/404/405 | Wrong auth/path/HTTP method | Check HEAD/GET, Host header, readiness endpoint |
+| ALB cannot connect to ECS | SG/NACL/host firewall blocks ALB local IPs | Inspect ALB local IPs, SG inbound, routes |
+| Requests hit wrong backend | Host/Path rule priorities or default rule | Listener forwarding rules in priority order |
+| One server overloaded despite fleet | Session affinity, unequal weights, slow queries | Server group weights, stickiness, app/DB logs |
+| ALB Healthy yet returns 502/504 | App failing real requests, timing out, or overloaded | ALB upstream status/latency, thread/DB pools |
+| Scale-out launches ECS, absent from backends | ESS not attached to right ALB group/VPC, stuck hook | Scaling group associations, lifecycle logs |
+| ESS fails to launch ECS | Quota exhausted, out of IPs, AZ out of stock, bad image/permissions | Scaling activity reasons, quotas, vSwitches |
+| ECS instances endlessly replaced | Misconfigured LB Health Check, slow app boot | ESS health mode, ALB health status, warmup/hooks |
+| Intermittent errors during deploy | New nodes unready, replacing too many at once | Refresh batch size, health, draining, version logs |
+| Users lose sessions after scale-in | Sessions kept locally on terminated node | Redis/stateless tokens, cookie/session settings |
+| Single AZ fails, all traffic errors | Surviving AZ lacks capacity; database also lost | AZ placement, RDS HA, failover load tests |
+| Unexpected cost spike | Bad scaling policy, scale-in disabled, Spot churn | ESS desired/max, activity history, billing/alerts |
 
-### 19.1. Runbook điều tra trong incident
+### 19.1. Incident Investigation Runbook
 
-1. Ghi **thời gian UTC, hostname, request URL, mã lỗi, tỷ lệ ảnh hưởng và SLO**.
-2. Kiểm tra DNS → ALB listener → forwarding rule → server group đúng mục tiêu.
-3. Xem server group có bao nhiêu backend **Healthy/Unhealthy** và phân bố theo AZ.
-4. So sánh `ALB 5xx` với `backend/upstream 5xx`, latency, connection count và access logs SLS.
-5. Kiểm tra ECS app process, port listen, `/ready`, CPU/memory/disk, GC, error logs; phân loại lỗi máy hay lỗi app.
-6. Đối chiếu SG/NACL/host firewall với local IP nguồn ALB, health-check method/path/Host.
-7. Nếu instance thiếu, xem ESS scaling activities, min/max/desired, quota, tồn kho AZ và lifecycle hooks.
-8. Nếu timeout dù ECS khỏe, xem RDS/Redis/external API; không chỉ tăng ECS.
-9. Sửa nhỏ nhất tại đúng lớp; ưu tiên rollback image/rule gần nhất nếu có tương quan thời gian.
-10. Kiểm thử lại HTTP thực, sức khỏe backend, scale behavior và bảo toàn session; lưu bằng chứng và postmortem.
+1. Record **UTC timestamp, hostname, request URL, error code, impact rate, and SLO**.
+2. Trace DNS → ALB listener → forwarding rule → target server group.
+3. Check how many backends are **Healthy/Unhealthy** and their AZ distribution.
+4. Compare `ALB 5xx` vs. `backend/upstream 5xx`, latency, connection counts, and SLS access logs.
+5. Check ECS app process, listening port, `/ready`, CPU/memory/disk, GC, and error logs; separate host faults from app faults.
+6. Cross-check SG/NACLs/host firewalls against ALB local source IPs and health-check method/path/Host.
+7. If instances are missing, check ESS scaling activities, min/max/desired, quotas, AZ stock, and lifecycle hooks.
+8. If timeouts persist while ECS is healthy, inspect RDS/Redis/external APIs instead of blindly adding ECS.
+9. Make the smallest fix at the right layer; prefer rolling back the most recent image/rule if time-correlated.
+10. Re-verify live HTTP requests, backend health, scaling behavior, and session continuity; archive evidence and write a postmortem.
 
-## 20. Những sai lầm cần tránh
+## 20. Pitfalls to Avoid
 
-| Sai lầm | Hệ quả | Thay bằng |
+| Mistake | Consequence | Replacement |
 | --- | --- | --- |
-| Có hai ECS nhưng nằm cùng một AZ | Mất một AZ làm mất tất cả | Phân tán AZ và kiểm tra capacity |
-| Trỏ DNS vào IP của ECS riêng lẻ | Bỏ qua ALB, failover thất bại | CNAME tới DNS name ALB |
-| ALB backend dùng EIP công khai | Mở rộng bề mặt tấn công | ECS private và SG nguồn ALB |
-| Chỉ kiểm tra ECS Running | Ứng dụng lỗi vẫn có thể nhận request | Readiness/ALB health + synthetic monitoring |
-| Health check gọi API có auth/DB query nặng | False unhealthy, quá tải DB | Endpoint nhẹ, ổn định, đúng method |
-| Cấp quyền FullAccess cho instance | Một ECS bị lộ quyền quá lớn | Instance RAM role least privilege |
-| Lưu session/upload trên disk ECS | Mất dữ liệu khi request sang node khác hoặc scale-in | Redis/OSS/RDS theo loại dữ liệu |
-| Tạo thêm ECS bằng tay mãi | Khó duy trì và phân bố khi tăng tải | ESS + image/configuration versioned |
-| Dùng target tracking CPU cho mọi loại nghẽn | Không xử lý DB/queue bottleneck | Chọn metric phản ánh bottleneck, đo cả tầng dữ liệu |
-| Không có warmup/draining | Request lỗi khi khởi động/tắt node | Lifecycle hooks, readiness, draining |
-| Restart toàn bộ backend cùng lúc | Downtime dù có ALB | Rolling/blue-green |
-| Bỏ qua ALB fail-open | Tưởng toàn bộ unhealthy sẽ không nhận request | Alert tất cả backend unhealthy và kế hoạch phục hồi |
-| Không giới hạn max ECS | Tăng phí hoặc quá tải DB | Min/max, budget, quota và review |
-| Test failover bằng cách dừng production | Nguy cơ sự cố thật | Lab/staging và diễn tập được phê duyệt |
+| Two ECS instances placed in the same AZ | Single-AZ outage takes everything down | Spread across AZs and verify capacity |
+| Pointing DNS at an individual ECS IP | Bypasses ALB, breaks failover | CNAME to ALB DNS name |
+| Giving ALB backends public EIPs | Expands attack surface | Private ECS with SG restricted to ALB sources |
+| Checking only ECS `Running` | Broken app still receives traffic | Readiness/ALB health + synthetic checks |
+| Health check hitting auth/heavy DB queries | False unhealthy flags, DB overload | Lightweight, stable endpoint with matching method |
+| Granting `FullAccess` to instances | One compromised ECS exposes broad cloud access | Least-privilege instance RAM role |
+| Storing sessions/uploads on ECS disk | Lost on failover or scale-in | Redis/OSS/RDS per data type |
+| Scaling ECS manually forever | Hard to maintain and distribute under load | ESS + versioned images/configs |
+| Using CPU target tracking for every bottleneck | Fails on DB/queue saturation | Pick bottleneck-matching metrics; measure data tier too |
+| Omitting warmup/draining | Errors when nodes boot or shut down | Lifecycle hooks, readiness, draining |
+| Restarting all backends simultaneously | Total downtime despite ALB | Rolling/blue-green |
+| Ignoring ALB fail-open | Falsely believing all-unhealthy drops traffic | Alert on all-unhealthy backends and keep recovery plans |
+| Leaving `max` ECS unbounded | Runaway bills or DB overload | Min/max bounds, budgets, quotas, reviews |
+| Testing failover by stopping production | Real user outage risk | Approved lab/staging drills |
 
-## 21. Case study: nền tảng bán hàng trên ECS + ALB
+## 21. Case Study: E-Commerce Platform on ECS + ALB
 
-**Bối cảnh giả định:** hệ thống bán hàng phục vụ khách hàng tại Việt Nam, API Spring Boot chạy ECS ở một Region Alibaba Cloud phù hợp yêu cầu dữ liệu. Lưu lượng bình thường 150 RPS, có thể tăng tới 900 RPS vào dịp khuyến mãi. Dữ liệu giao dịch dùng RDS, session/cache dùng Redis, hình ảnh dùng OSS/CDN. Doanh nghiệp muốn hỗ trợ bảo trì từng máy mà không ngừng dịch vụ.
+**Hypothetical context:** an e-commerce platform serving users in Vietnam runs a Spring Boot API on ECS in an Alibaba Cloud Region meeting data requirements. Baseline traffic is 150 RPS, surging to 900 RPS during promotions. Transactions use RDS, sessions/caches use Redis, and images use OSS/CDN. The business requires zero-downtime per-machine maintenance.
 
-**Quyết định thiết kế:**
+**Design decisions:**
 
-1. Một VPC có hai vSwitch app ở hai AZ; ALB public HTTPS là điểm vào. ECS app private.
-2. `sg-shop-api` chứa các ECS đồng nhất port 8080, health check `/actuator/health/readiness`.
-3. ESS ECS scaling group với hai vSwitch đa AZ, custom image version, instance RAM role, **min=2, desired=2, max=8** làm cấu hình học tập cần hiệu chỉnh qua load test.
-4. Target tracking theo QPS/Backend hoặc CPU sau khi kiểm chứng metric nào có quan hệ với độ trễ và tải.
-5. Scale-out trước chiến dịch marketing theo lịch; có warmup và alert khi scale-out thất bại.
-6. RDS HA, giới hạn connection pool/node, Redis HA cho session; dùng OSS cho upload và SLS cho log.
-7. CI/CD tạo image mới, instance refresh theo batch; không deploy bằng SSH trực tiếp lên mọi ECS.
-8. Theo dõi ALB 5xx, app p95, Healthy ECS count, RDS connections, ESS activity và giá hạ tầng.
+1. One VPC with two app vSwitches across two AZs; public HTTPS ALB as entry point; private backend ECS.
+2. `sg-shop-api` holding uniform ECS on port 8080, checking `/actuator/health/readiness`.
+3. Multi-AZ ESS ECS scaling group with custom image versions, instance RAM role, and **`min=2, desired=2, max=8`** as a learning baseline to tune via load testing.
+4. Target tracking on QPS/Backend or CPU after verifying which metric correlates with latency and load.
+5. Scheduled scale-out ahead of marketing campaigns with warmup and scale-out failure alerts.
+6. HA RDS with per-node connection pool caps, HA Redis for sessions, OSS for uploads, and SLS for logs.
+7. CI/CD builds fresh images and triggers batched instance refreshes; never deploy via manual SSH across all ECS.
+8. Monitor ALB 5xx, app p95, Healthy ECS count, RDS connections, ESS activities, and infrastructure spend.
 
-### 21.1. Ma trận lỗi cần diễn tập
+### 21.1. Failure Drill Matrix
 
-| Kịch bản | Tín hiệu mong đợi | Hành động |
+| Scenario | Expected Signal | Action |
 | --- | --- | --- |
-| Một ECS Java crash | `/ready` lỗi; backend thành Unhealthy | ALB chuyển request sang ECS còn Healthy, ESS thay nếu chế độ health phù hợp |
-| Một AZ mất | ECS của AZ đó biến mất/lỗi | AZ còn lại phục vụ trong năng lực dự phòng; ESS khôi phục theo RTO |
-| RDS phản hồi chậm | App latency/DB pool tăng, có thể 504 | Điều tra RDS, giới hạn request và tránh scale mù |
-| Deploy image lỗi | ECS mới không Ready hoặc 5xx tăng | Dừng refresh, rollback về image cũ |
-| Bùng nổ request | QPS/backend và p95 tăng | Auto Scale + buffer trước peak, xác minh DB capacity |
-| Thay đổi SG sai | Tất cả health check lỗi | So nguồn ALB local IP, rollback SG đã đổi |
-| User mất session sau scale-in | 401/đăng xuất khi đổi ECS | Kiểm tra session store và token, không phụ thuộc node |
+| One ECS Java crash | `/ready` fails; target turns Unhealthy | ALB shifts traffic to remaining Healthy ECS; ESS replaces if health mode matches |
+| One AZ lost | ECS in that AZ vanish/fail | Surviving AZ serves within spare capacity; ESS recovers per RTO |
+| RDS slows down | App latency/DB pools spike, potential 504 | Investigate RDS, throttle load, avoid blind scaling |
+| Faulty image deployed | New ECS stays Unready or 5xx rises | Halt refresh, roll back to previous image |
+| Request spike | QPS/backend and p95 climb | Auto Scale + pre-peak buffer; verify DB capacity |
+| Bad SG edit | All health checks fail | Check ALB local IP sources, roll back SG change |
+| Users lose sessions after scale-in | 401/logouts when switching nodes | Inspect external session store/tokens, remove node affinity |
 
-**Tiêu chí thành công:** ALB định tuyến đúng, phần lớn sự cố đơn ECS không gián đoạn trải nghiệm vượt SLO, ECS mới tự tham gia server group, phiên người dùng không mất vì thay node, thay phiên bản có rollback, và chi phí nằm trong ngân sách được theo dõi.
+**Success criteria:** ALB routes cleanly, single-ECS failures do not breach user SLOs, new ECS instances auto-register, user sessions survive node swaps, releases roll back cleanly, and costs stay within monitored budgets.
 
-## 22. Bài tập tổng hợp
+## 22. Capstone Exercise
 
-Một ứng dụng API đặt vé nhận tối đa 1.000 RPS. Load test cho thấy một ECS xử lý an toàn 200 RPS ở mức utilization mục tiêu. Khách hàng cần hệ thống phục vụ được khi hỏng một ECS bất kỳ; đồng thời muốn giảm chi phí khi thấp điểm.
+A ticketing API receives up to 1,000 RPS peak. Load testing shows one ECS safely handles 200 RPS at target utilization. The customer requires surviving any single ECS failure while minimizing off-peak costs.
 
-**Yêu cầu người học:**
+**Requirements:**
 
-1. Tính số ECS tối thiểu theo mô hình capacity; giải thích vì sao yêu cầu N+1 khiến cần dự phòng thêm.
-2. Vẽ VPC/vSwitch hai AZ, ALB public/internal, backend ECS, RDS/Redis/OSS và điểm giám sát.
-3. Nêu inbound/outbound SG cho ALB và ECS, phân biệt TLS client→ALB với ALB→ECS.
-4. Chọn một ALB server group, health path, method, thresholds và timeout. Nêu vì sao ECS Running không đủ.
-5. Thiết kế ESS group `min/desired/max`, instance configuration, target tracking và warmup; ghi giả định bootstrap.
-6. Mô tả quy trình scale-out từ 2→4 và scale-in về 2 bằng lifecycle hooks/draining.
-7. Mô tả rolling instance refresh thay image, khả năng chạy song song hai schema DB và rollback.
-8. Lập 10 acceptance tests: fail ECS, app unhealthy, loss of AZ, DNS/TLS, no backend, misconfigured SG, session continuity, spike load, failed bootstrap, DB saturation.
-9. Lập bảng metric & alert, ước lượng tương đối chi phí theo số giờ ECS + ALB LCU + EIP + logs.
-10. Giải thích tại sao ALB fail-open và IP của ECS thay đổi không nên bị bỏ qua trong runbook.
+1. Calculate minimum ECS count under the capacity model; explain why N+1 adds extra headroom.
+2. Diagram dual-AZ VPC/vSwitches, public/internal ALB, backend ECS, RDS/Redis/OSS, and monitoring points.
+3. Specify inbound/outbound SGs for ALB and ECS, distinguishing client→ALB TLS from ALB→ECS traffic.
+4. Define the ALB server group, health path, method, thresholds, and timeouts. Explain why ECS `Running` is insufficient.
+5. Design the ESS group `min/desired/max`, instance configuration, target tracking, and warmup; state bootstrap assumptions.
+6. Describe scaling out 2→4 and scaling in back to 2 using lifecycle hooks/draining.
+7. Describe rolling instance refresh for a new image, parallel dual-schema DB compatibility, and rollback.
+8. Write 10 acceptance tests: ECS failure, unhealthy app, AZ loss, DNS/TLS, zero backends, misconfigured SG, session continuity, load spike, failed bootstrap, and DB saturation.
+9. Build a metrics & alerts table and roughly estimate cost across ECS hours + ALB LCU + EIP + logs.
+10. Explain why ALB fail-open and changing ECS IPs must not be ignored in runbooks.
 
-**Tiêu chí đạt:** thiết kế không có ECS công khai không cần thiết, đủ dự phòng theo SLO, readiness/health check khớp ứng dụng, ESS gắn đúng server group, state được externalize và có kế hoạch kiểm thử/rollback/cost.
+**Pass criteria:** no unnecessary public ECS exposure, SLO-aligned redundancy, app-accurate readiness checks, properly linked ESS server group, externalized state, and complete test/rollback/cost plans.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**1. Chỉ thêm ECS thứ hai có tự chia traffic không?** Không. Phải có điểm vào và cơ chế định tuyến (ALB), DNS và server group đúng.
+**1. Does simply adding a second ECS share traffic automatically?** No. You need a routing entry point (ALB), DNS, and properly configured server groups.
 
-**2. ALB và Auto Scaling khác nhau thế nào?** ALB phân phối request tới backend; ESS điều chỉnh số ECS và đồng bộ backend khi cấu hình liên kết.
+**2. How do ALB and Auto Scaling differ?** ALB distributes traffic to backends; ESS adjusts ECS counts and syncs linked backend groups.
 
-**3. ECS Running nhưng ALB Unhealthy có mâu thuẫn không?** Không. Máy đang chạy nhưng ứng dụng/port/path có thể chưa Ready hoặc bị firewall chặn.
+**3. Is "ECS Running yet ALB Unhealthy" a contradiction?** No. The VM is up, while the app/port/path may not be Ready or may be blocked by firewalls.
 
-**4. Vì sao cần ECS ở ít nhất hai AZ?** Để tránh lỗi đơn AZ làm mất toàn bộ các backend; vẫn phải tính AZ còn lại có đủ capacity.
+**4. Why place ECS instances in at least two AZs?** To avoid a single-AZ failure taking out every backend; still ensure the surviving AZ has enough capacity.
 
-**5. Scale-in có thể làm mất dữ liệu không?** Có nếu dữ liệu chỉ nằm trên disk hoặc bộ nhớ của ECS bị release; phải externalize state.
+**5. Can scale-in lose data?** Yes, if data resides solely on the terminated ECS's disk or memory; externalize state.
 
-**6. Vì sao ALB health check có thể khiến Auto Scaling thay nhiều ECS?** Khi chế độ ESS dựa trên health ALB được bật, probe sai có thể khiến toàn bộ máy được đánh giá unhealthy.
+**6. Why can ALB health checks cause Auto Scaling to replace many ECS instances?** When ESS uses LB health mode, a broken probe can mark the entire fleet unhealthy.
 
-**7. Sticky session có thay được Redis session store không?** Không hoàn toàn. Khi backend lỗi hoặc bị scale-in, session cục bộ vẫn biến mất.
+**7. Can sticky sessions replace a Redis session store?** Not completely. If a backend crashes or scales in, local sessions still vanish.
 
-**8. Vì sao cần warmup và draining?** Warmup giúp instance sẵn sàng trước khi đóng góp năng lực; draining cho request cũ hoàn tất khi gỡ instance.
+**8. Why are warmup and draining needed?** Warmup lets instances stabilize before affecting scaling metrics or taking load; draining lets active requests finish on removal.
 
-**9. Đang gặp DB bottleneck, thêm nhiều ECS có luôn giúp không?** Không; có thể làm tăng connection/query load tới DB.
+**9. Under a DB bottleneck, does adding more ECS always help?** No; it can increase connection and query pressure on the DB.
 
-**10. Hệ thống có hai AZ sẽ luôn sống khi mất một AZ?** Không. Cần năng lực dự phòng, các dịch vụ dữ liệu HA và đã diễn tập khôi phục.
+**10. Will a dual-AZ setup always survive losing one AZ?** No. You also need sufficient spare capacity, HA data services, and tested failover.
 
-## 24. Tài liệu chính thức Alibaba Cloud
+## 24. Official Alibaba Cloud Documentation
 
-Các liên kết sau hỗ trợ đối chiếu về ECS, ALB và Auto Scaling khi triển khai. Region, edition, quota, API và tên giao diện có thể thay đổi; hãy kiểm tra tài liệu mới nhất cùng tài khoản thực tế:
+The following links support cross-checking ECS, ALB, and Auto Scaling details during implementation. Regions, editions, quotas, APIs, and UI labels may change; verify current documentation against your real account:
 
-1. [ECS – Data backup and high availability architecture](https://www.alibabacloud.com/help/en/ecs/user-guide/ecs-data-backup-mechanism-and-high-availability-architecture): nhóm ECS đa AZ, ALB/ESS và dữ liệu HA.
-2. [ALB – Quickstart: IPv4 load balancing](https://www.alibabacloud.com/help/en/slb/application-load-balancer/use-an-alb-instance-to-provide-ipv4-services): hai ECS ở hai AZ, server group, ALB listener và DNS.
-3. [ALB – Create and manage server groups](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group): backend ECS/ENI/ECI, weight, slow start, cross-zone và connection draining.
-4. [ALB – Configure and manage health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check): path, timeout, source IP, fail-open.
-5. [ALB – Troubleshoot backend health check failures](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/how-do-i-troubleshoot-health-check-errors): lỗi 403/404/405, SG, local IP và quá tải ECS.
-6. [ALB – Connection draining](https://www.alibabacloud.com/help/en/slb/application-load-balancer/smooth-transition-of-alb-request-by-connection-graceful-interrupt): graceful removal và giới hạn edition.
-7. [ALB – Use Auto Scaling to manage backend servers](https://www.alibabacloud.com/help/en/slb/application-load-balancer/use-a-scaling-group-to-scale-an-alb-instance): liên kết ALB server group với ESS.
-8. [Auto Scaling – Create an ECS scaling group](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/create-an-ecs-scaling-group): VPC/vSwitch đa AZ, min/max, health check mode.
-9. [Auto Scaling – Create a scaling configuration](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/create-scaling-configurations-of-the-ecs-type/): instance types, custom image, RAM role và user data.
-10. [Auto Scaling – Attach ALB server groups](https://www.alibabacloud.com/help/en/auto-scaling/developer-reference/api-ess-2014-08-28-attachalbservergroups): điều kiện VPC và server group.
-11. [Auto Scaling – Target tracking scaling rules](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/target-tracking-scaling-rules): CPU, ALB QPS/backend, warmup, target metric.
-12. [Auto Scaling – Use lifecycle hooks to ensure application availability](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/use-lifecycle-hooks-to-ensure-service-availability): kiểm soát bootstrap và scale-in.
-13. [Auto Scaling – Instance refresh](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/instance-refresh): thay image theo batch, giới hạn tính năng.
-14. [ECS – Deployment sets](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-43): kiểm soát vị trí ECS để giảm lỗi cùng hạ tầng.
-15. [Auto Scaling – Overview](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/what-is-auto-scaling): loại scaling policies và lifecycle.
+1. [ECS – Data backup and high availability architecture](https://www.alibabacloud.com/help/en/ecs/user-guide/ecs-data-backup-mechanism-and-high-availability-architecture): multi-AZ ECS fleets, ALB/ESS, and data HA.
+2. [ALB – Quickstart: IPv4 load balancing](https://www.alibabacloud.com/help/en/slb/application-load-balancer/use-an-alb-instance-to-provide-ipv4-services): dual-AZ ECS setup, server groups, ALB listeners, and DNS.
+3. [ALB – Create and manage server groups](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group): ECS/ENI/ECI backends, weights, slow start, cross-zone, and connection draining.
+4. [ALB – Configure and manage health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check): paths, timeouts, source IPs, fail-open.
+5. [ALB – Troubleshoot backend health check failures](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/how-do-i-troubleshoot-health-check-errors): 403/404/405 errors, SGs, local IPs, and overloaded ECS.
+6. [ALB – Connection draining](https://www.alibabacloud.com/help/en/slb/application-load-balancer/smooth-transition-of-alb-request-by-connection-graceful-interrupt): graceful removal and edition limits.
+7. [ALB – Use Auto Scaling to manage backend servers](https://www.alibabacloud.com/help/en/slb/application-load-balancer/use-a-scaling-group-to-scale-an-alb-instance): linking ALB server groups to ESS.
+8. [Auto Scaling – Create an ECS scaling group](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/create-an-ecs-scaling-group): multi-AZ VPC/vSwitches, min/max, health check modes.
+9. [Auto Scaling – Create a scaling configuration](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/create-scaling-configurations-of-the-ecs-type/): instance types, custom images, RAM roles, and user data.
+10. [Auto Scaling – Attach ALB server groups](https://www.alibabacloud.com/help/en/auto-scaling/developer-reference/api-ess-2014-08-28-attachalbservergroups): VPC and server group prerequisites.
+11. [Auto Scaling – Target tracking scaling rules](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/target-tracking-scaling-rules): CPU, ALB QPS/backend, warmup, target metrics.
+12. [Auto Scaling – Use lifecycle hooks to ensure application availability](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/use-lifecycle-hooks-to-ensure-service-availability): controlling bootstrap and scale-in.
+13. [Auto Scaling – Instance refresh](https://www.alibabacloud.com/help/en/auto-scaling/user-guide/instance-refresh): batched image replacement and feature limits.
+14. [ECS – Deployment sets](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-43): controlling ECS placement to reduce correlated hardware failures.
+15. [Auto Scaling – Overview](https://www.alibabacloud.com/help/en/auto-scaling/product-overview/what-is-auto-scaling): scaling policy types and lifecycles.
 
-**Tổng kết:** một nhóm ECS đáng tin cậy không chỉ là nhiều máy phía sau một IP. Kiến trúc hoàn chỉnh phải có **phân tán AZ, private backend, ALB health check đúng, scaling configuration tái lập, ESS có giới hạn, state bên ngoài node, deploy có draining và rollback, quan sát theo SLO và dự toán chi phí**. Khi các phần này được thử cùng nhau, nhóm ECS mới thực sự có khả năng mở rộng và phục hồi.
+**Summary:** a reliable ECS fleet is more than several servers behind one IP. A complete architecture combines **multi-AZ spread, private backends, accurate ALB health checks, reproducible scaling configs, bounded ESS policies, externalized state, draining/rollback-safe deployments, SLO monitoring, and cost estimation**. Only when these pieces are tested together does an ECS fleet become truly scalable and resilient.

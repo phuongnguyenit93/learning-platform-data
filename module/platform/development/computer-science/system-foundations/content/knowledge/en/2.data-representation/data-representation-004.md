@@ -1,41 +1,41 @@
-# Số nguyên không dấu và số nguyên có dấu theo mã bù hai
+# Unsigned Integers and Signed Two's Complement Integers
 
-## 1. Cùng một mẫu bit có thể mang ý nghĩa khác nhau
+## 1. The Same Bit Pattern Can Carry Different Meanings
 
-Máy tính lưu dữ liệu dưới dạng các bit 0 và 1. Một nhóm bit tự nó chỉ là một mẫu; ý nghĩa của mẫu phụ thuộc vào cách chương trình diễn giải nó.
+Computers store data as bits of 0 and 1. A group of bits by itself is just a pattern; its meaning depends on how the program interprets it.
 
-Xét mẫu 8 bit:
+Consider the 8-bit pattern:
 
 ~~~text
 11111101
 ~~~
 
-Nếu đọc như số nguyên không dấu, mẫu này có giá trị 253. Nếu đọc như số nguyên có dấu theo mã bù hai, nó có giá trị -3. Các bit được lưu giống hệt nhau; chỉ quy tắc diễn giải khác nhau.
+If read as an unsigned integer, this pattern has the value 253. If read as a signed integer in two's complement, it has the value -3. The stored bits are identical; only the interpretation rule differs.
 
-Hai cách diễn giải quan trọng nhất là:
+The two most important interpretations are:
 
-- **Số nguyên không dấu (unsigned integer):** mọi bit đều đóng góp trọng số dương.
-- **Số nguyên có dấu theo mã bù hai (two's complement signed integer):** bit cao nhất biểu thị trọng số âm; các bit còn lại biểu thị trọng số dương.
+- **Unsigned integer:** every bit contributes a positive weight.
+- **Two's complement signed integer:** the highest bit represents a negative weight; the remaining bits represent positive weights.
 
-Trong môn **Computer Science System Foundations**, cách biểu diễn này kết nối hệ nhị phân, logic số, thanh ghi CPU, phép toán số học, bộ nhớ và ngôn ngữ C. Hiểu đúng cách diễn giải bit giúp tránh lỗi tràn số, chuyển kiểu và đọc dữ liệu nhị phân.
+In **Computer Science System Foundations**, this representation bridges binary numbers, digital logic, CPU registers, arithmetic operations, memory, and the C language. Understanding bit interpretation properly helps prevent overflow bugs, type conversion errors, and binary data parsing mistakes.
 
-## 2. Số nguyên không dấu
+## 2. Unsigned Integers
 
-Một số nguyên không dấu có độ rộng \(N\) bit dùng tất cả các bit để biểu diễn giá trị không âm. Bit ở vị trí \(k\) có trọng số \(2^k\), với vị trí thấp nhất được đánh số 0.
+An unsigned integer of width \(N\) bits uses all bits to represent non-negative values. The bit at position \(k\) has weight \(2^k\), with the lowest position numbered 0.
 
-Với mẫu bit \(b_{N-1}\ldots b_1b_0\), giá trị là:
+For bit pattern \(b_{N-1}\ldots b_1b_0\), the value is:
 
 \[
 U = \sum_{k=0}^{N-1} b_k 2^k
 \]
 
-Vì tất cả bit đều bằng 0 cho giá trị nhỏ nhất và tất cả bit đều bằng 1 cho giá trị lớn nhất:
+Since all bits equal to 0 gives the minimum value and all bits equal to 1 gives the maximum value:
 
 \[
 \boxed{0 \le U \le 2^N-1}
 \]
 
-Ví dụ với 8 bit:
+8-bit examples:
 
 ~~~text
 00000000 = 0
@@ -46,32 +46,32 @@ Ví dụ với 8 bit:
 11111111 = 255
 ~~~
 
-Với 8 bit, có \(2^8=256\) mẫu khác nhau nên miền giá trị không dấu là từ 0 đến 255.
+With 8 bits, there are \(2^8=256\) distinct patterns, giving an unsigned range from 0 to 255.
 
-Số nguyên không dấu phù hợp khi dữ liệu luôn không âm, chẳng hạn kích thước, số lượng, bộ đếm, độ dài gói tin, chỉ số hoặc trường bit. Nó cũng thường được dùng khi cần thao tác mẫu bit theo modulo \(2^N\).
+Unsigned integers are suitable when data is inherently non-negative, such as sizes, counts, counters, packet lengths, indices, or bit fields. They are also commonly used when manipulating bit patterns modulo \(2^N\).
 
-## 3. Số nguyên có dấu theo mã bù hai
+## 3. Signed Two's Complement Integers
 
-Mã bù hai dùng cùng \(N\) bit nhưng dành bit cao nhất cho trọng số âm. Giá trị được tính theo:
+Two's complement uses the same \(N\) bits, but assigns a negative weight to the highest bit. The value is computed as:
 
 \[
 S = -b_{N-1}2^{N-1} + \sum_{k=0}^{N-2} b_k2^k
 \]
 
-Do đó, miền biểu diễn là:
+Therefore, the representable range is:
 
 \[
 \boxed{-2^{N-1} \le S \le 2^{N-1}-1}
 \]
 
-Với 8 bit:
+With 8 bits:
 
-- Bit cao nhất có trọng số \(-128\).
-- Các bit còn lại có trọng số 64, 32, 16, 8, 4, 2 và 1.
-- Giá trị nhỏ nhất là -128.
-- Giá trị lớn nhất là 127.
+- The highest bit has weight \(-128\).
+- The remaining bits have weights 64, 32, 16, 8, 4, 2, and 1.
+- The minimum value is -128.
+- The maximum value is 127.
 
-Ví dụ:
+Examples:
 
 ~~~text
 00000000 =   0
@@ -82,114 +82,114 @@ Ví dụ:
 11111111 =  -1
 ~~~
 
-Mã bù hai có một số đặc điểm hữu ích:
+Two's complement has several useful properties:
 
-- Chỉ có một cách biểu diễn số 0.
-- Phép cộng và trừ có thể dùng chung phần lớn mạch số học.
-- Phép cộng trên các mẫu bit có thể thực hiện theo quy tắc cộng nhị phân thông thường; nếu kết quả nằm trong miền biểu diễn thì diễn giải signed cho kết quả toán học đúng.
-- Có nhiều giá trị âm hơn giá trị dương đúng một đơn vị: với N bit có 2^(N-1) giá trị âm, 2^(N-1)-1 giá trị dương và một giá trị 0.
+- There is only one representation of 0.
+- Addition and subtraction can share most of the arithmetic circuitry.
+- Addition on bit patterns can follow standard binary addition rules; if the result lies within the representable range, signed interpretation yields the mathematically correct answer.
+- There is exactly one more negative value than positive values: with N bits there are 2^(N-1) negative values, 2^(N-1)-1 positive values, and one zero.
 
-## 4. Cách tạo biểu diễn bù hai của số âm
+## 4. Forming the Two's Complement Representation of a Negative Number
 
-Để tạo biểu diễn bù hai của một số âm \(-x\) trong một độ rộng cố định:
+To form the two's complement representation of a negative number \(-x\) in a fixed width:
 
-1. Viết biểu diễn nhị phân của số dương \(x\) trong đúng \(N\) bit.
-2. Đảo tất cả bit: 0 thành 1, 1 thành 0.
-3. Cộng thêm 1.
+1. Write the binary representation of the positive number \(x\) in exactly \(N\) bits.
+2. Invert all bits: 0 becomes 1, 1 becomes 0.
+3. Add 1.
 
-Ví dụ tạo -5 trong 8 bit:
+Example forming -5 in 8 bits:
 
 ~~~text
-+5:       00000101
-Đảo bit:  11111010
-Cộng 1:   11111011
++5:          00000101
+Invert bits: 11111010
+Add 1:       11111011
 ~~~
 
-Vì vậy:
+Therefore:
 
 \[
 -5 \longleftrightarrow 11111011
 \]
 
-Một cách nhìn khác là lấy \(2^N-x\). Với \(N=8\) và \(x=5\):
+Another way to view this is taking \(2^N-x\). With \(N=8\) and \(x=5\):
 
 \[
 2^8-5 = 256-5 = 251
 \]
 
-251 ở dạng nhị phân 8 bit là 11111011. Khi diễn giải mẫu đó theo mã bù hai, ta nhận được -5.
+251 in 8-bit binary is 11111011. Interpreting that pattern in two's complement yields -5.
 
-### 4.1. Vì sao phép đảo rồi cộng 1 tạo số đối?
+### 4.1. Why Does Inverting and Adding 1 Produce the Negation?
 
-Với một từ \(N\) bit, phép đảo bit tương đương:
+For an \(N\)-bit word, bitwise inversion is equivalent to:
 
 \[
 \sim x = (2^N-1)-x
 \]
 
-Cộng thêm 1:
+Adding 1 gives:
 
 \[
 \sim x + 1 = 2^N-x
 \]
 
-Theo số học modulo \(2^N\), giá trị này là số đối của \(x\). Khi diễn giải mẫu kết quả theo mã bù hai, ta thu được \(-x\), miễn giá trị nằm trong miền biểu diễn.
+In arithmetic modulo \(2^N\), this value is the additive inverse of \(x\). Interpreting the resulting pattern in two's complement produces \(-x\), provided the value lies within the representable range.
 
-### 4.2. Trường hợp số nhỏ nhất
+### 4.2. The Minimum Value Edge Case
 
-Với 8 bit, số nhỏ nhất là -128 và có mẫu:
+With 8 bits, the minimum value is -128 and has pattern:
 
 ~~~text
 10000000
 ~~~
 
-Không có số +128 trong miền signed 8 bit. Vì vậy, lấy trị tuyệt đối của -128 không thể cho kết quả +128 trong cùng kiểu signed 8 bit. Đây là một trường hợp biên cần chú ý khi viết hàm trị tuyệt đối hoặc xử lý số âm.
+There is no +128 in the 8-bit signed range. Thus, taking the absolute value of -128 cannot produce +128 in the same 8-bit signed type. This is an edge case to watch out for when writing an absolute-value function or processing negative numbers.
 
-## 5. Giải mã một mẫu bit theo mã bù hai
+## 5. Decoding a Bit Pattern in Two's Complement
 
-Có hai cách thực hành phổ biến.
+There are two common practical approaches.
 
-**Cách 1: dùng trọng số bit.** Nếu bit cao nhất bằng 1, lấy trọng số âm của bit đó rồi cộng các trọng số dương còn lại.
+**Method 1: Use bit weights.** If the highest bit is 1, take its negative weight and add the remaining positive weights.
 
-Ví dụ với 8 bit 11111011:
+Example with 8-bit 11111011:
 
 \[
 -128+64+32+16+8+0+2+1=-5
 \]
 
-**Cách 2: xem như unsigned rồi trừ \(2^N\).** Nếu bit cao nhất bằng 1, giá trị signed bằng giá trị unsigned trừ \(2^N\).
+**Method 2: Treat as unsigned and subtract \(2^N\).** If the highest bit is 1, the signed value equals the unsigned value minus \(2^N\).
 
-Với 11111011:
+With 11111011:
 
-- Giá trị unsigned là 251.
-- Độ rộng là 8 bit nên \(2^N=256\).
-- Giá trị signed là \(251-256=-5\).
+- Unsigned value is 251.
+- Width is 8 bits, so \(2^N=256\).
+- Signed value is \(251-256=-5\).
 
-Cách thứ hai rất thuận tiện khi phân tích dữ liệu nhận từ tệp, mạng hoặc thanh ghi phần cứng. Cần biết chính xác độ rộng trường bit trước khi áp dụng.
+The second method is very convenient when analyzing data read from files, networks, or hardware registers. You must know the exact bit-field width before applying it.
 
-## 6. So sánh miền giá trị theo độ rộng
+## 6. Comparing Value Ranges by Width
 
-Cùng số bit, unsigned và signed phân chia miền giá trị khác nhau:
+With the same number of bits, unsigned and signed partition the value range differently:
 
-| Độ rộng | Số mẫu bit | Unsigned | Signed bù hai |
+| Width | Number of bit patterns | Unsigned | Signed two's complement |
 |---:|---:|---:|---:|
-| 8 bit | \(2^8=256\) | 0 đến 255 | -128 đến 127 |
-| 16 bit | \(2^{16}\) | 0 đến 65.535 | -32.768 đến 32.767 |
-| 32 bit | \(2^{32}\) | 0 đến 4.294.967.295 | -2.147.483.648 đến 2.147.483.647 |
-| 64 bit | \(2^{64}\) | 0 đến \(2^{64}-1\) | \(-2^{63}\) đến \(2^{63}-1\) |
+| 8 bits | \(2^8=256\) | 0 to 255 | -128 to 127 |
+| 16 bits | \(2^{16}\) | 0 to 65,535 | -32,768 to 32,767 |
+| 32 bits | \(2^{32}\) | 0 to 4,294,967,295 | -2,147,483,648 to 2,147,483,647 |
+| 64 bits | \(2^{64}\) | 0 to \(2^{64}-1\) | \(-2^{63}\) to \(2^{63}-1\) |
 
-Với \(N\) bit:
+With \(N\) bits:
 
-- Unsigned có \(2^N\) giá trị không âm.
-- Signed bù hai có \(2^{N-1}\) giá trị âm và \(2^{N-1}\) giá trị không âm, trong đó có số 0.
+- Unsigned has \(2^N\) non-negative values.
+- Signed two's complement has \(2^{N-1}\) negative values and \(2^{N-1}\) non-negative values, including 0.
 
-Nếu bài toán cần biểu diễn số lượng lớn và không âm, unsigned có thể tận dụng toàn bộ bit cho phần giá trị dương. Nếu cần biểu diễn cả số âm lẫn số dương, signed bù hai dành một bit cao nhất làm bit dấu theo quy tắc trọng số âm.
+If a problem needs to represent large non-negative quantities, unsigned can utilize all bits for positive magnitude. If both negative and positive numbers are needed, signed two's complement reserves the highest bit as a sign bit under the negative-weight rule.
 
-## 7. Phép cộng và trừ trên các mẫu bit
+## 7. Addition and Subtraction on Bit Patterns
 
-Mạch cộng nhị phân cộng từng cặp bit và bit nhớ (carry). Phép cộng không cần một mạch riêng chỉ dành cho số signed: CPU có thể cộng các mẫu bit theo cùng quy tắc.
+Binary adder circuits add pairs of bits and carries. Addition does not require a separate circuit exclusively for signed numbers: the CPU can add bit patterns using the same rule.
 
-Ví dụ cộng 5 và -3 trong 8 bit:
+Example adding 5 and -3 in 8 bits:
 
 ~~~text
      00000101   (+5)
@@ -198,21 +198,21 @@ Ví dụ cộng 5 và -3 trong 8 bit:
    1 00000010
 ~~~
 
-Bỏ carry vượt ra ngoài bit thứ 7, ta còn:
+Discarding the carry past bit 7 leaves:
 
 ~~~text
 00000010 = 2
 ~~~
 
-Kết quả đúng là \(5+(-3)=2\).
+The result is accurately \(5+(-3)=2\).
 
-Phép trừ có thể chuyển thành phép cộng với số đối:
+Subtraction can be converted into addition with the negation:
 
 \[
 a-b = a+(\sim b+1)
 \]
 
-Ví dụ \(5-3\):
+Example \(5-3\):
 
 ~~~text
   00000101   (+5)
@@ -221,19 +221,19 @@ Ví dụ \(5-3\):
 1 00000010
 ~~~
 
-Kết quả 8 bit là 00000010, tức 2.
+The 8-bit result is 00000010, which is 2.
 
-Với từ unsigned \(N\) bit, phép cộng và trừ thường được hiểu theo modulo \(2^N\): phần bit vượt khỏi độ rộng bị loại bỏ. Với signed bù hai, cùng mẫu kết quả chỉ biểu diễn đúng phép toán số học nếu kết quả toán học nằm trong miền signed. Đây là mô hình số học trên từ bit có độ rộng cố định; khi viết C cần xét thêm integer promotions của các kiểu nhỏ.
+For an \(N\)-bit unsigned word, addition and subtraction are generally understood modulo \(2^N\): bits exceeding the width are discarded. For signed two's complement, the same result pattern represents the correct arithmetic result only if the mathematical result falls within the signed range. This is the fixed-width bit-word arithmetic model; in C, integer promotions of small types must also be considered.
 
-## 8. Tràn số (overflow)
+## 8. Overflow
 
-Tràn số xảy ra khi kết quả toán học nằm ngoài miền giá trị mà kiểu dữ liệu có thể biểu diễn.
+Overflow occurs when the mathematical result falls outside the range that the data type can represent.
 
-### 8.1. Tràn số unsigned
+### 8.1. Unsigned Overflow
 
-Với phép toán thực hiện ở kiểu unsigned có độ rộng \(N\) bit, kết quả được xác định theo modulo \(2^N\). Nếu kết quả vượt \(2^N-1\), các bit cao hơn bị loại theo quy tắc này. Trong C, kiểu nhỏ như uint8_t thường được nâng lên int trước phép cộng; phép tính trung gian khi đó có thể cho kết quả 256, rồi việc gán về uint8_t mới chuyển kết quả theo modulo 256.
+For operations performed on an unsigned type of width \(N\) bits, the result is defined modulo \(2^N\). If the result exceeds \(2^N-1\), higher bits are discarded according to this rule. In C, small types like uint8_t are usually promoted to int before addition; the intermediate calculation can yield 256, and assigning back to uint8_t reduces the result modulo 256.
 
-Ví dụ 8 bit:
+8-bit example:
 
 ~~~text
   11111111   (255)
@@ -242,17 +242,17 @@ Ví dụ 8 bit:
 1 00000000
 ~~~
 
-Bỏ carry ngoài 8 bit:
+Discarding the carry outside 8 bits:
 
 ~~~text
 00000000 = 0
 ~~~
 
-Vì \(255+1=256\), và \(256 \bmod 256=0\), kết quả unsigned 8 bit là 0. Đây là hành vi có định nghĩa của phép toán unsigned trong C khi phép toán thực sự được thực hiện ở kiểu unsigned tương ứng.
+Since \(255+1=256\) and \(256 \bmod 256=0\), the 8-bit unsigned result is 0. This is defined behavior for unsigned operations in C when the operation is actually performed in the corresponding unsigned type.
 
-### 8.2. Tràn số signed
+### 8.2. Signed Overflow
 
-Với signed 8 bit, miền giá trị chỉ từ -128 đến 127. Xét:
+With 8-bit signed integers, the range is only -128 to 127. Consider:
 
 ~~~text
   01111111   (+127)
@@ -261,21 +261,21 @@ Với signed 8 bit, miền giá trị chỉ từ -128 đến 127. Xét:
   10000000
 ~~~
 
-Mẫu 10000000 được diễn giải là -128, nhưng kết quả toán học mong đợi là +128, nằm ngoài miền signed 8 bit. Đây là signed overflow.
+The pattern 10000000 is interpreted as -128, but the expected mathematical result is +128, which lies outside the 8-bit signed range. This is signed overflow.
 
-Trên phần cứng, phép cộng có thể tạo ra mẫu bit 10000000. Tuy nhiên, trong ngôn ngữ C, tràn số của biểu thức số nguyên có dấu là **hành vi không xác định (undefined behavior)**. Trình biên dịch được phép dựa trên giả định rằng chương trình không gây signed overflow để tối ưu mã. Không nên dựa vào việc kết quả “quay vòng” giống unsigned.
+In hardware, addition may produce the bit pattern 10000000. However, in the C language, overflow of a signed integer expression is **undefined behavior**. Compilers are allowed to optimize code under the assumption that the program never causes signed overflow. You must not rely on the result "wrapping around" like unsigned arithmetic.
 
-### 8.3. Phát hiện tràn khi cộng signed
+### 8.3. Detecting Overflow in Signed Addition
 
-Khi cộng hai số signed theo mã bù hai, có thể nhận biết tràn từ dấu:
+When adding two signed two's complement numbers, overflow can be identified from the signs:
 
-- Cộng hai số không âm mà kết quả mang dấu âm: có tràn dương.
-- Cộng hai số âm mà kết quả mang dấu không âm: có tràn âm.
-- Cộng hai số khác dấu: phép cộng không thể tràn theo quy tắc dấu này.
+- Adding two non-negative numbers yields a negative result: positive overflow.
+- Adding two negative numbers yields a non-negative result: negative overflow.
+- Adding two numbers of opposite signs: addition cannot overflow under this sign rule.
 
-Trong C, không nên thực hiện phép cộng có nguy cơ overflow rồi mới kiểm tra kết quả, vì hành vi không xác định đã có thể xảy ra. Hãy kiểm tra giới hạn trước khi cộng hoặc dùng kiểu rộng hơn đủ chứa kết quả.
+In C, do not perform a potentially overflowing addition and then inspect the result, because undefined behavior may have already occurred. Check bounds before adding or use a wider type capable of holding the result.
 
-Ví dụ kiểm tra an toàn cho **int32_t**:
+Example safe check for **int32_t**:
 
 ~~~c
 #include <stdint.h>
@@ -288,11 +288,11 @@ bool add_i32(int32_t a, int32_t b, int32_t *out) {
     }
 
     if (b > 0 && a > INT32_MAX - b) {
-        return false; /* Tràn dương. */
+        return false; /* Positive overflow. */
     }
 
     if (b < 0 && a < INT32_MIN - b) {
-        return false; /* Tràn âm. */
+        return false; /* Negative overflow. */
     }
 
     *out = a + b;
@@ -300,54 +300,54 @@ bool add_i32(int32_t a, int32_t b, int32_t *out) {
 }
 ~~~
 
-Các phép tính trong điều kiện kiểm tra đều nằm trong miền **int32_t**. Chỉ thực hiện phép cộng sau khi đã xác nhận kết quả có thể biểu diễn.
+The calculations in the check conditions stay within the **int32_t** range. The addition is performed only after confirming that the result is representable.
 
-## 9. Mở rộng và thu hẹp độ rộng bit
+## 9. Extending and Narrowing Bit Width
 
-Khi chuyển một giá trị sang kiểu có độ rộng lớn hơn, cần chọn cách mở rộng phù hợp với ý nghĩa của dữ liệu.
+When converting a value to a wider type, choose the extension method matching the meaning of the data.
 
-### 9.1. Zero extension — mở rộng bằng 0
+### 9.1. Zero Extension
 
-Với unsigned, thêm các bit 0 ở phía trái để tăng độ rộng mà không đổi giá trị.
-
-~~~text
-8 bit:   11111011   = 251 unsigned
-16 bit:  0000000011111011 = 251 unsigned
-~~~
-
-### 9.2. Sign extension — mở rộng bit dấu
-
-Với signed bù hai, lặp lại bit dấu ở phía trái để giữ nguyên giá trị số.
+For unsigned values, add 0 bits on the left to increase width without changing the value.
 
 ~~~text
-8 bit:   11111011   = -5 signed
-16 bit:  1111111111111011 = -5 signed
+8-bit:   11111011         = 251 unsigned
+16-bit:  0000000011111011 = 251 unsigned
 ~~~
 
-Nếu mở rộng một mẫu signed bằng 0 thay vì lặp bit dấu, giá trị có thể thay đổi. Ví dụ 11111011 nếu zero-extend thành 0000000011111011 sẽ là 251, không còn là -5.
+### 9.2. Sign Extension
 
-### 9.3. Thu hẹp độ rộng
-
-Khi thu hẹp độ rộng, các bit cao bị loại bỏ. Điều này có thể làm thay đổi giá trị.
-
-Ví dụ:
+For signed two's complement values, replicate the sign bit on the left to preserve the numeric value.
 
 ~~~text
-16 bit: 0001001000110100
-8 bit:          00110100
+8-bit:   11111011         = -5 signed
+16-bit:  1111111111111011 = -5 signed
 ~~~
 
-Mẫu 16 bit 0x1234 khi giữ lại 8 bit thấp trở thành 0x34. Với unsigned, chuyển sang kiểu unsigned hẹp hơn được xác định theo modulo \(2^N\). Với signed nếu giá trị không biểu diễn được trong kiểu đích, không nên dựa vào kết quả chuyển đổi; quy tắc có thể phụ thuộc phiên bản chuẩn C và implementation.
+If you zero-extend a signed pattern instead of sign-extending it, the value can change. For instance, zero-extending 11111011 to 0000000011111011 yields 251 rather than -5.
 
-## 10. Chuyển đổi giữa signed và unsigned trong C
+### 9.3. Narrowing Width
 
-Chuyển đổi giữa kiểu có dấu và không dấu là nguồn gây lỗi phổ biến. Các kiểu có độ rộng chính xác như uint8_t và uint32_t được định nghĩa trong stdint.h nếu implementation hỗ trợ đúng độ rộng đó; chúng không bắt buộc phải tồn tại trên mọi nền tảng C.
+When narrowing bit width, high bits are discarded. This can change the value.
 
-### 10.1. Signed âm sang unsigned
+Example:
 
-Khi chuyển một giá trị sang kiểu unsigned có độ rộng \(N\), kết quả được lấy modulo \(2^N\).
+~~~text
+16-bit: 0001001000110100
+8-bit:          00110100
+~~~
 
-Ví dụ với 8 bit:
+Keeping the lower 8 bits of the 16-bit pattern 0x1234 yields 0x34. For unsigned types, converting to a narrower unsigned type is defined modulo \(2^N\). For signed types, if the value is not representable in the target type, do not rely on the conversion result; rules can depend on the C standard version and implementation.
+
+## 10. Conversions Between Signed and Unsigned in C
+
+Conversions between signed and unsigned types are a common source of bugs. Exact-width types such as uint8_t and uint32_t are defined in stdint.h if the implementation supports those exact widths; they are not required to exist on every C platform.
+
+### 10.1. Negative Signed to Unsigned
+
+When converting a value to an unsigned type of width \(N\), the result is taken modulo \(2^N\).
+
+8-bit example:
 
 ~~~c
 #include <stdint.h>
@@ -355,99 +355,99 @@ Ví dụ với 8 bit:
 uint8_t x = (uint8_t)-1;
 ~~~
 
-Kết quả là 255 vì:
+The result is 255 because:
 
 \[
 -1 \bmod 256 = 255
 \]
 
-Tương tự, chuyển -1 sang **uint32_t** tạo **UINT32_MAX**.
+Similarly, converting -1 to **uint32_t** produces **UINT32_MAX**.
 
-### 10.2. Unsigned vượt miền sang signed
+### 10.2. Out-of-Range Unsigned to Signed
 
-Nếu giá trị unsigned lớn hơn giá trị lớn nhất của kiểu signed đích, không nên giả định kết quả sẽ luôn giữ nguyên mẫu bit theo cách mong muốn. Với các phiên bản C truyền thống, kết quả chuyển đổi ngoài miền signed là implementation-defined hoặc implementation-defined signal. Hãy kiểm tra miền trước khi chuyển.
+If an unsigned value is larger than the maximum value of the destination signed type, do not assume the result will always preserve the bit pattern as desired. In traditional C standards, out-of-range conversions to signed types are implementation-defined or raise an implementation-defined signal. Check the range before converting.
 
-### 10.3. Phép toán trộn signed và unsigned
+### 10.3. Operations Mixing Signed and Unsigned
 
-Trong các biểu thức trộn kiểu signed và unsigned, **usual arithmetic conversions** có thể chuyển toán hạng signed sang unsigned trước khi so sánh hoặc tính toán.
+In expressions mixing signed and unsigned types, **usual arithmetic conversions** can convert the signed operand to unsigned before comparison or arithmetic.
 
-Ví dụ trên hệ thống có **int** và **unsigned int** cùng 32 bit:
+Example on a system where **int** and **unsigned int** are both 32 bits:
 
 ~~~c
 int a = -1;
 unsigned int b = 1;
 
 if (a < b) {
-    /* Nhánh này không được chọn trên hệ thống thông dụng đó. */
+    /* This branch is not taken on such common systems. */
 }
 ~~~
 
-Giá trị **a** được chuyển sang unsigned, thành một giá trị rất lớn (UINT_MAX), nên phép so sánh không còn là so sánh giữa -1 và 1 theo ý định ban đầu.
+The value **a** is converted to unsigned, becoming a very large value (UINT_MAX), so the comparison is no longer comparing -1 and 1 as originally intended.
 
-Cách viết rõ ràng hơn là bảo đảm hai toán hạng cùng miền và cùng ý nghĩa trước khi so sánh. Nếu dữ liệu có thể âm, hãy kiểm tra dấu trước khi chuyển sang unsigned.
+A clearer way is to ensure both operands share the same range and meaning before comparing. If data can be negative, check the sign before converting to unsigned.
 
-## 11. Một số tình huống biên cần chú ý
+## 11. Edge Cases to Watch Out For
 
-### 11.1. Giá trị nhỏ nhất không có số đối trong cùng kiểu
+### 11.1. The Minimum Value Has No Negation in the Same Type
 
-Với signed 8 bit, miền giá trị là -128 đến 127. Số đối của -128 là +128, nhưng +128 không biểu diễn được trong kiểu đó.
+For 8-bit signed integers, the range is -128 to 127. The negation of -128 is +128, but +128 is not representable in that type.
 
-Điều tương tự xảy ra với **INT32_MIN**: trị tuyệt đối toán học của nó lớn hơn **INT32_MAX** một đơn vị. Vì vậy, hàm **abs(INT_MIN)** không thể biểu diễn kết quả trong cùng kiểu **int**; cần xử lý riêng hoặc dùng kiểu rộng hơn có đủ miền.
+The same holds for **INT32_MIN**: its mathematical absolute value is one greater than **INT32_MAX**. Therefore, **abs(INT_MIN)** cannot represent its result in the same **int** type; handle it separately or use a wider type with sufficient range.
 
-### 11.2. Bộ đếm và phép trừ
+### 11.2. Counters and Subtraction
 
-Nếu dùng unsigned làm bộ đếm rồi trừ khi giá trị đang bằng 0, kết quả sẽ quay về giá trị lớn nhất của kiểu. Ví dụ:
+If an unsigned variable is used as a counter and decremented when its value is 0, the result wraps around to the type's maximum value. Example:
 
 ~~~c
 uint8_t count = 0;
 count--;
 ~~~
 
-Sau khi phép toán được chuyển về kiểu đích, giá trị của count là 255.
+After the operation is converted back to the destination type, count's value is 255.
 
-Nếu nghiệp vụ không cho phép âm hoặc quay vòng, cần kiểm tra trước khi giảm.
+If domain logic forbids negative values or wraparound, check before decrementing.
 
-### 11.3. So sánh giá trị và so sánh mẫu bit
+### 11.3. Value Comparison vs. Bit-Pattern Comparison
 
-Hai mẫu bit giống nhau có thể mang ý nghĩa signed hoặc unsigned khác nhau. Ví dụ 11111111 là 255 unsigned nhưng là -1 signed. Vì vậy, kết quả so sánh phụ thuộc kiểu dữ liệu, không chỉ phụ thuộc chuỗi bit.
+Identical bit patterns can carry different signed or unsigned meanings. For example, 11111111 is 255 unsigned but -1 signed. Therefore, comparison results depend on the data type, not just the bit sequence.
 
-## 12. Biểu diễn trong bộ nhớ và endianness
+## 12. In-Memory Representation and Endianness
 
-Signed hay unsigned là cách diễn giải giá trị số. **Endianness** mô tả thứ tự các byte của một giá trị nhiều byte khi lưu trong bộ nhớ hoặc truyền theo một định dạng.
+Signed vs. unsigned is how a numeric value is interpreted. **Endianness** describes the byte order of a multi-byte value when stored in memory or transmitted in a given format.
 
-Ví dụ, giá trị 32 bit 0x12345678 có thể được lưu:
+For example, the 32-bit value 0x12345678 can be stored as:
 
-| Byte order | Thứ tự byte tại địa chỉ tăng dần |
+| Byte order | Byte sequence at increasing addresses |
 |---|---|
 | Big-endian | 12 34 56 78 |
 | Little-endian | 78 56 34 12 |
 
-Endianness không thay đổi giá trị số mà chương trình muốn biểu diễn. Nó chỉ ảnh hưởng cách các byte được sắp xếp. Khi đọc dữ liệu từ mạng hoặc tệp, chương trình phải tuân theo byte order được giao thức quy định.
+Endianness does not change the numeric value the program intends to represent. It only affects how bytes are arranged. When reading data from a network or file, the program must follow the byte order specified by the protocol.
 
-Đối với một byte đơn lẻ, khái niệm byte order không làm thay đổi thứ tự bit trong cách viết nhị phân. Khi ghép nhiều byte thành một số 16, 32 hoặc 64 bit, thứ tự byte mới trở nên quan trọng.
+For a single byte, byte order does not change the bit order in binary notation. When assembling multiple bytes into a 16-, 32-, or 64-bit number, byte order becomes significant.
 
-Không nên ép kiểu con trỏ tùy tiện để đọc một vùng byte thành số nguyên nếu chưa xét alignment, aliasing và endianness. Dùng hàm chuyển đổi byte order hoặc ghép byte tường minh sẽ dễ kiểm soát hơn.
+Do not arbitrarily cast pointers to read a byte region as an integer without considering alignment, aliasing, and endianness. Using byte-order conversion functions or explicit byte assembly is much easier to control.
 
-## 13. Chọn signed hay unsigned trong chương trình
+## 13. Choosing Signed vs. Unsigned in Programs
 
-Chọn kiểu theo ý nghĩa dữ liệu và phép toán:
+Choose the type based on the data's meaning and operations:
 
-| Dữ liệu | Kiểu thường phù hợp | Lý do |
+| Data | Usually suitable type | Reason |
 |---|---|---|
-| Nhiệt độ có thể âm | Signed | Cần biểu diễn cả hai phía của 0 |
-| Số lượng phần tử | Unsigned hoặc kiểu đếm được quy định rõ | Giá trị nghiệp vụ không âm |
-| Kích thước bộ nhớ, độ dài byte | Kiểu unsigned theo API, thường là **size_t** | Biểu diễn kích thước không âm |
-| Độ lệch có thể âm | Signed | Cần biểu diễn hướng hoặc chênh lệch |
-| Cờ và bit trạng thái | Unsigned | Thao tác bit rõ ràng, modulo có định nghĩa |
-| Giá trị giao thức có quy định signed | Kiểu có độ rộng và cách giải mã theo giao thức | Phải khớp định dạng dữ liệu |
+| Temperature that can be negative | Signed | Needs to represent both sides of 0 |
+| Item count | Unsigned or clearly defined count type | Domain value is non-negative |
+| Memory size, byte length | API unsigned type, usually **size_t** | Represents non-negative size |
+| Offset that can be negative | Signed | Needs to represent direction or difference |
+| Flags and status bits | Unsigned | Clear bit manipulation, well-defined modulo behavior |
+| Protocol value specified as signed | Width and decoding matching the protocol | Must match the data format |
 
-Không nên chọn unsigned chỉ vì dữ liệu “thường không âm”. Nếu thuật toán cần phép trừ có thể tạo giá trị âm, việc dùng unsigned có thể làm kết quả quay vòng và tạo lỗi khó nhận ra. Ngược lại, dùng signed cho một bộ đếm hoặc trường bit cần toàn bộ miền không âm có thể làm mất một nửa miền biểu diễn.
+Do not choose unsigned merely because data is "usually non-negative." If an algorithm needs subtractions that might produce negative values, using unsigned can cause wraparound and create hard-to-spot bugs. Conversely, using signed for a counter or bit field requiring the full non-negative range sacrifices half of the representable range.
 
-Trong C, **size_t** là kiểu unsigned dùng cho kích thước đối tượng và kết quả **sizeof**. Khi so sánh size_t với một biến signed, cần kiểm tra dấu và chuyển đổi có chủ đích để tránh phép so sánh bị biến thành unsigned ngoài dự kiến.
+In C, **size_t** is the unsigned type used for object sizes and **sizeof** results. When comparing size_t with a signed variable, check the sign and convert intentionally to prevent unintended unsigned promotion in comparisons.
 
-## 14. Ví dụ C: đọc một byte theo hai cách diễn giải
+## 14. C Example: Reading a Byte Under Two Interpretations
 
-Một byte nhận từ tệp hoặc thiết bị có thể được diễn giải theo hai cách. Ví dụ sau cho thấy cùng mẫu 0xFD là 253 unsigned hoặc -3 theo bù hai 8 bit.
+A byte received from a file or device can be interpreted in two ways. The following example shows that the same pattern 0xFD is 253 unsigned or -3 in 8-bit two's complement.
 
 ~~~c
 #include <stdint.h>
@@ -456,10 +456,10 @@ Một byte nhận từ tệp hoặc thiết bị có thể được diễn giả
 int main(void) {
     uint8_t raw = UINT8_C(0xFD);
 
-    /* Diễn giải không dấu. */
+    /* Unsigned interpretation. */
     unsigned int unsigned_value = raw;
 
-    /* Giải mã bù hai 8 bit tường minh. */
+    /* Explicit 8-bit two's complement decoding. */
     int signed_value;
     if ((raw & UINT8_C(0x80)) == 0) {
         signed_value = raw;
@@ -474,35 +474,34 @@ int main(void) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 unsigned = 253
 signed   = -3
 ~~~
 
-Ví dụ giải mã signed bằng số học trên **int**, kiểu có thể biểu diễn cả 0 đến 255 và kết quả -128 đến 127. Cách này thể hiện rõ quy tắc của giao thức và không phụ thuộc vào việc ép trực tiếp một giá trị unsigned ngoài miền sang kiểu signed hẹp.
+The example decodes the signed value using arithmetic on **int**, a type capable of representing both 0 to 255 and results from -128 to 127. This clearly expresses the protocol rule and avoids directly casting an out-of-range unsigned value to a narrow signed type.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common Misconceptions
 
-- **“Bit cao nhất bằng 1 thì số luôn âm.”** Chỉ đúng khi mẫu được diễn giải theo kiểu signed bù hai. Với unsigned, bit đó có trọng số dương.
-- **“Unsigned không bao giờ tràn.”** Unsigned vẫn có wraparound theo modulo \(2^N\); điều đó có thể sai với logic nghiệp vụ.
-- **“Signed overflow sẽ tự quay vòng.”** Phần cứng tạo ra một mẫu bit, nhưng signed overflow trong C là undefined behavior.
-- **“Đảo bit là đổi dấu.”** Để tạo số đối theo bù hai phải đảo bit rồi cộng 1.
-- **“Mọi số âm đều có số đối trong cùng kiểu.”** Giá trị nhỏ nhất của signed không có số đối biểu diễn được trong cùng độ rộng.
-- **“Chuyển signed sang unsigned chỉ đổi cách nhìn.”** Chuyển đổi có quy tắc modulo \(2^N\), có thể tạo giá trị rất lớn.
-- **“Cùng số bit thì so sánh luôn cho cùng kết quả.”** Kiểu signed/unsigned ảnh hưởng cách so sánh và chuyển kiểu trong biểu thức.
-- **“Endianness quyết định số âm hay dương.”** Endianness chỉ quy định thứ tự byte; signedness quy định cách diễn giải giá trị.
+- **"If the highest bit is 1, the number is always negative."** Only true when the pattern is interpreted as signed two's complement. For unsigned, that bit has a positive weight.
+- **"Unsigned never overflows."** Unsigned still has modulo-\(2^N\) wraparound; that can violate business logic.
+- **"Signed overflow automatically wraps around."** Hardware produces a bit pattern, but signed overflow in C is undefined behavior.
+- **"Inverting bits negates the number."** To negate in two's complement, invert the bits and then add 1.
+- **"Every negative number has an additive inverse in the same type."** The minimum signed value has no representable negation in the same width.
+- **"Converting signed to unsigned only changes how it's viewed."** Conversion applies a modulo-\(2^N\) rule, which can produce a very large value.
+- **"With the same bit count, comparisons always yield the same result."** Signed/unsigned types affect comparison behavior and expression conversions.
+- **"Endianness determines whether a number is negative or positive."** Endianness only governs byte order; signedness governs how the value is interpreted.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Một mẫu bit không tự mang ý nghĩa signed hay unsigned; kiểu dữ liệu và quy tắc diễn giải quyết định giá trị.
-- Unsigned \(N\) bit có miền từ 0 đến \(2^N-1\).
-- Signed bù hai \(N\) bit có miền từ \(-2^{N-1}\) đến \(2^{N-1}-1\).
-- Để tạo số âm theo bù hai, đảo bit của trị tuyệt đối rồi cộng 1.
-- Phép cộng và trừ dùng cùng quy tắc bit; unsigned có modulo \(2^N\), còn signed chỉ hợp lệ nếu kết quả nằm trong miền biểu diễn.
-- Signed overflow trong C là undefined behavior; không dựa vào wraparound của phần cứng.
-- Zero extension giữ giá trị unsigned; sign extension giữ giá trị signed.
-- Chuyển kiểu và phép toán trộn signed/unsigned có thể làm thay đổi kết quả; cần kiểm tra miền và dấu trước khi chuyển.
-- Endianness nói về thứ tự byte trong bộ nhớ hoặc giao thức, độc lập với signedness.
-
+- A bit pattern does not inherently carry signed or unsigned meaning; the data type and interpretation rule determine the value.
+- \(N\)-bit unsigned has range 0 to \(2^N-1\).
+- \(N\)-bit signed two's complement has range \(-2^{N-1}\) to \(2^{N-1}-1\).
+- To form a negative number in two's complement, invert the bits of its absolute value and add 1.
+- Addition and subtraction use the same bit rules; unsigned operates modulo \(2^N\), while signed is valid only if the result lies within the representable range.
+- Signed overflow in C is undefined behavior; do not rely on hardware wraparound.
+- Zero extension preserves unsigned values; sign extension preserves signed values.
+- Type conversions and mixed signed/unsigned operations can alter results; check range and sign before converting.
+- Endianness concerns byte order in memory or protocols, independent of signedness.

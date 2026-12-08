@@ -1,84 +1,84 @@
-# Không có kiểm thử được chạy: phát hiện cấu hình sai
+# Zero Tests Run: Detecting Misconfigurations
 
-Một lệnh build có thể kết thúc với trạng thái thành công nhưng không chạy bất kỳ kiểm thử nào. Điều này thường xảy ra khi thư mục test không đúng, tên lớp không khớp quy tắc discovery, framework hoặc engine chưa được cấu hình, task bị loại trừ, profile tắt kiểm thử hoặc lệnh build chưa đi tới giai đoạn chạy test.
+A build command can finish with a successful status without running a single test. This typically happens when the test directory is wrong, class names do not match discovery rules, the framework or engine is not configured, tasks are excluded, a profile disables testing, or the build command never reaches the test execution stage.
 
-Thông báo “BUILD SUCCESSFUL” hoặc “BUILD SUCCESS” chỉ cho biết các bước được yêu cầu đã hoàn tất theo cấu hình hiện tại. Nếu số lượng test bằng 0, kết quả đó không chứng minh hành vi của ứng dụng đã được kiểm tra. Trong CI, tình trạng này đặc biệt nguy hiểm vì pipeline có thể màu xanh dù bộ kiểm thử không được phát hiện.
+A "BUILD SUCCESSFUL" or "BUILD SUCCESS" message only tells you that the requested steps completed under the current configuration. If the test count is 0, that result does not prove the application's behavior was verified. In CI, this situation is particularly dangerous because the pipeline can stay green even though the test suite was never discovered.
 
-Bài học này trình bày cách xác định nguyên nhân “không có kiểm thử được chạy” trong Maven và Gradle, cách đọc trạng thái và báo cáo, cách cấu hình để phát hiện tình trạng không có test, và cách bảo đảm pipeline thực sự thực hiện những kiểm tra cần thiết.
+This lesson covers how to diagnose "zero tests run" in Maven and Gradle, how to read statuses and reports, how to configure builds to catch zero-test conditions, and how to ensure pipelines actually execute the required checks.
 
-## 1. Phân biệt các trạng thái khi test không chạy
+## 1. Distinguishing Statuses When Tests Do Not Run
 
-Không phải mọi trường hợp không thực thi test đều có cùng nguyên nhân. Trước khi sửa cấu hình, cần xác định công cụ đang báo điều gì.
+Not every case of unexecuted tests has the same cause. Before changing configurations, identify what the tool is reporting.
 
-| Trạng thái | Ý nghĩa | Việc cần kiểm tra |
+| Status | Meaning | What to Check |
 | --- | --- | --- |
-| Không tìm thấy test | Công cụ không phát hiện lớp hoặc phương thức test phù hợp. | Thư mục nguồn, tên lớp, annotation, framework và engine. |
-| Không có nguồn test | Không có tệp nguồn trong source set hoặc thư mục test đã cấu hình. | Đường dẫn source set và module đang build. |
-| Test bị skip | Task hoặc plugin được yêu cầu nhưng điều kiện hay tùy chọn khiến nó không chạy. | Cờ skip, profile, onlyIf, enabled và log. |
-| Task không được chọn | Lệnh build không yêu cầu test hoặc test bị loại khỏi task graph/lifecycle. | Lệnh gọi, dependency graph, phase và tùy chọn loại trừ. |
-| Test đã up-to-date | Công cụ dùng kết quả test trước đó vì đầu vào và đầu ra không đổi. | Lịch sử task, đầu vào, đầu ra và báo cáo hiện có. |
-| Test được phát hiện nhưng không có test case chạy | Framework tìm thấy lớp nhưng không có phương thức test hợp lệ hoặc điều kiện chạy không thỏa mãn. | Annotation, engine, điều kiện test và báo cáo. |
-| Test có chạy nhưng báo cáo rỗng hoặc không cập nhật | Có thể đang xem nhầm báo cáo cũ, sai module hoặc sai task. | Thời gian tạo báo cáo, đường dẫn output và task thực tế. |
+| No tests found | The tool did not discover any matching test classes or methods. | Source directory, class names, annotations, framework, and engine. |
+| No test sources | No source files exist in the configured test source set or directory. | Source set paths and the module being built. |
+| Tests skipped | A task or plugin was requested, but a condition or option prevented it from running. | Skip flags, profiles, `onlyIf`, `enabled`, and logs. |
+| Task not selected | The build command did not request tests or tests were excluded from the task graph/lifecycle. | Invoked command, dependency graph, phases, and exclusion options. |
+| Tests up-to-date | The tool reused previous test results because inputs and outputs did not change. | Task history, inputs, outputs, and existing reports. |
+| Tests discovered, zero cases executed | The framework found the class, but there are no valid test methods or execution conditions were not met. | Annotations, engine, test conditions, and reports. |
+| Tests ran, but report is empty or stale | You may be looking at an old report, the wrong module, or the wrong task. | Report timestamp, output path, and actual task executed. |
 
-Một task hiển thị **NO-SOURCE** thường có nghĩa không có nguồn phù hợp để xử lý. **SKIPPED** cho biết task hoặc phần công việc bị bỏ qua vì một lý do nào đó. **UP-TO-DATE** có nghĩa task có kết quả hiện tại được xem là còn hợp lệ. Ba trạng thái này khác nhau và không nên gộp chung thành “test pass”.
+A task displaying **NO-SOURCE** usually means there are no matching sources to process. **SKIPPED** indicates the task or unit of work was skipped for some reason. **UP-TO-DATE** means the task's current outputs are considered still valid. These three statuses are distinct and should not be lumped together as "tests passed."
 
-## 2. Quy trình chẩn đoán tổng quát
+## 2. General Diagnostic Workflow
 
-Khi build báo không có test, hãy đi từ lệnh được gọi đến báo cáo được tạo:
+When a build reports no tests, trace from the invoked command down to the generated report:
 
-1. Xác nhận lệnh build có yêu cầu chạy test hay không.
-2. Xác định module hoặc project nào thực sự được build.
-3. Kiểm tra source directory và test source set.
-4. Kiểm tra test class đã được biên dịch hay chưa.
-5. Kiểm tra tên lớp, annotation và framework.
-6. Kiểm tra engine/provider được nạp ở runtime.
-7. Kiểm tra filter, include/exclude, profile và các cờ skip.
-8. Đọc log và báo cáo test của đúng module.
-9. Cấu hình build để không âm thầm chấp nhận số lượng test bằng 0 nếu dự án yêu cầu test.
+1. Confirm whether the build command actually requests running tests.
+2. Identify which module or project is actually being built.
+3. Check the source directory and test source set.
+4. Check whether test classes were compiled.
+5. Check class names, annotations, and the framework.
+6. Check which engine/provider is loaded at runtime.
+7. Check filters, include/exclude patterns, profiles, and skip flags.
+8. Read the logs and test reports of the right module.
+9. Configure the build so it does not silently accept zero tests if the project requires tests.
 
-Sơ đồ chẩn đoán:
+Diagnostic diagram:
 
-    Lệnh build có yêu cầu test?
+    Does the build command request tests?
           |
-          +-- Không --> Chọn task/phase phù hợp
+          +-- No --> Choose the appropriate task/phase
           |
-          +-- Có
+          +-- Yes
                |
                v
-        Có test source?
+        Are there test sources?
           |
-          +-- Không --> Kiểm tra source directory/module
+          +-- No --> Check source directories/modules
           |
-          +-- Có
+          +-- Yes
                |
                v
-        Test class đã biên dịch?
+        Were test classes compiled?
           |
-          +-- Không --> Kiểm tra test compiler và lỗi compile
+          +-- No --> Check test compiler and compile errors
           |
-          +-- Có
+          +-- Yes
                |
                v
-        Framework/engine nhận diện test?
+        Does framework/engine recognize tests?
           |
-          +-- Không --> Kiểm tra dependency, provider, annotation
+          +-- No --> Check dependencies, providers, annotations
           |
-          +-- Có
+          +-- Yes
                |
                v
-        Filter/điều kiện có loại hết test?
+        Do filters/conditions exclude all tests?
           |
-          +-- Có --> Kiểm tra include/exclude/skip/profile
+          +-- Yes --> Check include/exclude/skip/profiles
           |
-          +-- Không --> Đọc báo cáo và log của đúng task
+          +-- No --> Read reports and logs for the right task
 
-## 3. Kiểm tra lệnh build có thực sự yêu cầu chạy test
+## 3. Verify the Build Command Actually Requests Test Execution
 
-Một nguyên nhân đơn giản là người phát triển chạy một mục tiêu chỉ biên dịch hoặc đóng gói một phần.
+A simple cause is that the developer ran a goal that only compiles or packages partially.
 
-### Với Maven
+### With Maven
 
-Maven có lifecycle mặc định. Một số phase quan trọng:
+Maven has a default lifecycle. Some key phases:
 
     validate
     compile
@@ -88,67 +88,67 @@ Maven có lifecycle mặc định. Một số phase quan trọng:
     install
     deploy
 
-Lệnh:
+The command:
 
     mvn compile
 
-chỉ yêu cầu đến phase compile. Nó biên dịch mã nguồn chính nhưng không chạy unit test.
+only requests up to the `compile` phase. It compiles main source code without running unit tests.
 
-Lệnh:
+The command:
 
     mvn test
 
-đi tới phase test, bao gồm các phase trước đó và thực thi test được cấu hình trong Maven Surefire Plugin.
+proceeds to the `test` phase, including preceding phases, and executes tests configured in the Maven Surefire Plugin.
 
-Lệnh:
+The command:
 
     mvn package
 
-đi qua phase test trước package, vì vậy unit test được cấu hình trong lifecycle thông thường có cơ hội chạy. Nếu test vẫn không chạy, cần kiểm tra plugin, profile và cờ skip.
+passes through the `test` phase before `package`, so unit tests configured in the normal lifecycle have a chance to run. If tests still do not run, check plugins, profiles, and skip flags.
 
-Đối với integration test, dự án thường dùng Maven Failsafe Plugin và các phase integration-test, verify. Có thể chạy:
+For integration tests, projects commonly use the Maven Failsafe Plugin and the `integration-test` and `verify` phases. You can run:
 
     mvn verify
 
-Chỉ chạy compile hoặc package không thay thế các kiểm tra bổ sung được cấu hình ở phase verify.
+Running only `compile` or `package` does not cover extra checks configured in the `verify` phase.
 
-### Với Gradle
+### With Gradle
 
-Với plugin Java, các task thường gặp:
+With the Java plugin, common tasks include:
 
-- **compileJava:** biên dịch mã nguồn chính.
-- **compileTestJava:** biên dịch mã nguồn test.
-- **testClasses:** chuẩn bị các lớp test.
-- **test:** thực thi test.
-- **check:** gom các bước kiểm tra, thường phụ thuộc vào test.
-- **build:** mục tiêu tổng hợp gồm assemble và check.
+- **compileJava:** compiles main source code.
+- **compileTestJava:** compiles test source code.
+- **testClasses:** prepares test classes.
+- **test:** executes tests.
+- **check:** aggregates verification steps, typically depending on `test`.
+- **build:** aggregate target combining `assemble` and `check`.
 
-Lệnh:
+The command:
 
     ./gradlew compileJava
 
-không yêu cầu chạy test.
+does not request running tests.
 
-Lệnh:
+The command:
 
     ./gradlew test
 
-yêu cầu task test và các task phụ thuộc.
+requests the `test` task and its dependencies.
 
-Lệnh:
+The commands:
 
     ./gradlew check
     ./gradlew build
 
-thường bao gồm test theo cấu hình plugin Java tiêu chuẩn. Tuy nhiên, task có thể bị loại trừ hoặc vô hiệu hóa bởi cấu hình của dự án.
+usually include tests per standard Java plugin configuration. However, the task can still be excluded or disabled by project configuration.
 
-Trên Windows, dùng **gradlew.bat** thay cho **./gradlew**.
+On Windows, use **gradlew.bat** instead of **./gradlew**.
 
-## 4. Kiểm tra đúng module hoặc project
+## 4. Check the Right Module or Project
 
-Trong dự án nhiều module, test có thể nằm ở module con thay vì root project.
+In a multi-module project, tests may reside in child modules rather than the root project.
 
-Ví dụ Maven:
+Maven example:
 
     product-app/
       pom.xml
@@ -159,40 +159,40 @@ Ví dụ Maven:
         pom.xml
         src/test/java/
 
-Nếu root POM chỉ là aggregator với packaging pom, root project có thể không có test riêng. Các test nằm trong api và service. Khi build, hãy xác nhận hai module đó có nằm trong danh sách modules của POM gốc và có được đưa vào reactor hay không.
+If the root POM is solely an aggregator with `pom` packaging, the root project may have no tests of its own. The tests live in `api` and `service`. When building, confirm whether those two modules are listed in the root POM's modules and included in the reactor.
 
-Có thể chạy một module cụ thể cùng các dependency cần thiết:
+You can run a specific module along with its required dependencies:
 
     mvn -pl service -am test
 
-Trong đó **-pl** chọn project, còn **-am** yêu cầu Maven build thêm các project cần thiết mà project đã chọn phụ thuộc vào.
+Here **-pl** selects the project, and **-am** instructs Maven to also build the required projects that the selected project depends on.
 
-Với Gradle multi-project:
+With a Gradle multi-project build:
 
     product-app/
       settings.gradle
       app/
       domain/
 
-Có thể chạy test ở module cụ thể:
+You can run tests in a specific module:
 
     ./gradlew :app:test
     ./gradlew :domain:test
 
-Lệnh **./gradlew test** từ root có thể chạy các task test được chọn trong các project theo cấu hình. Nếu module không được include trong settings.gradle, task của module đó không tham gia build.
+Running **./gradlew test** from the root can execute selected `test` tasks across projects per configuration. If a module is not included in `settings.gradle`, that module's tasks do not participate in the build.
 
-Hãy xem task path đầy đủ trong log, ví dụ **:service:test** hoặc **:app:test**, để chắc chắn đang kiểm tra đúng module.
+Check the full task path in the log, such as **:service:test** or **:app:test**, to ensure you are inspecting the right module.
 
-## 5. Kiểm tra thư mục chứa mã nguồn test
+## 5. Check the Test Source Directory
 
-Quy ước mặc định phổ biến:
+Common default conventions:
 
-| Công cụ | Mã nguồn chính | Mã nguồn test | Tài nguyên test |
+| Tool | Main Source | Test Source | Test Resources |
 | --- | --- | --- | --- |
 | Maven | src/main/java | src/test/java | src/test/resources |
 | Gradle Java Plugin | src/main/java | src/test/java | src/test/resources |
 
-Ví dụ:
+Example:
 
     src/
       main/
@@ -204,21 +204,21 @@ Ví dụ:
         resources/
           orders-fixture.json
 
-Nếu đặt test trong **src/main/java**, công cụ có thể coi đó là mã nguồn ứng dụng thay vì test. Nếu đặt test ở thư mục tùy chỉnh nhưng không khai báo source directory hoặc source set tương ứng, công cụ sẽ không phát hiện chúng.
+If you place tests inside **src/main/java**, the tool treats them as application code rather than tests. If you place tests in a custom directory without declaring the corresponding source directory or source set, the tool will not discover them.
 
 ### Maven: testSourceDirectory
 
-Maven mặc định dùng **src/test/java**. Nếu dự án đặt test ở đường dẫn khác, cần cấu hình:
+Maven uses **src/test/java** by default. If a project places tests in another path, configure:
 
     <build>
         <testSourceDirectory>tests/java</testSourceDirectory>
     </build>
 
-Đường dẫn được tính tương đối với thư mục project. Nếu thư mục test có nhiều nguồn hoặc cấu trúc đặc biệt, có thể cần plugin hỗ trợ thêm source root.
+The path is relative to the project directory. If tests span multiple directories or a special layout, a helper plugin may be needed to add extra source roots.
 
-### Gradle: test source set
+### Gradle: Test Source Set
 
-Gradle Java Plugin mặc định tạo source set **test**. Nếu test ở thư mục khác, cấu hình source set:
+The Gradle Java Plugin creates the **test** source set by default. If tests live in another directory, configure the source set:
 
     sourceSets {
         test {
@@ -231,49 +231,49 @@ Gradle Java Plugin mặc định tạo source set **test**. Nếu test ở thư 
         }
     }
 
-Nếu ghi đè srcDirs, hãy bảo đảm không vô tình loại bỏ thư mục mặc định hoặc các source root khác mà dự án cần. Sau khi cấu hình, kiểm tra task compileTestJava có thực sự nhìn thấy các tệp test.
+If overriding `srcDirs`, make sure not to accidentally remove the default directory or other source roots needed by the project. After configuring, check whether the `compileTestJava` task actually sees the test files.
 
-## 6. Kiểm tra test class đã được biên dịch chưa
+## 6. Check Whether Test Classes Compiled
 
-Test source có thể tồn tại nhưng chưa được biên dịch do source directory sai, lỗi compiler, task test compilation bị tắt hoặc build chỉ chạy một phase/task không bao gồm test.
+Test sources may exist yet remain uncompiled due to a wrong source directory, compiler error, disabled test compilation task, or a build running only a phase/task that excludes tests.
 
-Với Maven, test class thường nằm trong:
+With Maven, test classes typically reside in:
 
     target/test-classes/
 
-Với Gradle, test class thường nằm trong:
+With Gradle, test classes typically reside in:
 
     build/classes/java/test/
 
-Kiểm tra thư mục này giúp phân biệt lỗi discovery với lỗi test compile.
+Checking this directory helps distinguish discovery issues from test compilation failures.
 
-Nếu thư mục trống:
+If the directory is empty:
 
-- Xem log compileTestJava hoặc Maven test-compile.
-- Kiểm tra source directory.
-- Kiểm tra lỗi biên dịch test.
-- Kiểm tra tùy chọn skip test compilation.
-- Kiểm tra module đang được build.
+- Inspect `compileTestJava` or Maven `test-compile` logs.
+- Check source directories.
+- Check for test compilation errors.
+- Check options that skip test compilation.
+- Check which module is being built.
 
-Nếu đã có class file, tiếp tục kiểm tra tên lớp, annotation và framework.
+If `.class` files are present, proceed to check class names, annotations, and framework configuration.
 
-## 7. Kiểm tra tên test theo quy tắc discovery
+## 7. Check Test Names Against Discovery Rules
 
-Một số plugin dùng quy tắc đặt tên để tìm test. Đặc biệt, Maven Surefire có các mẫu tên mặc định phổ biến:
+Some plugins use naming conventions to find tests. In particular, Maven Surefire has common default naming patterns:
 
     **/Test*.java
     **/*Test.java
     **/*Tests.java
     **/*TestCase.java
 
-Ví dụ các tên thường được phát hiện:
+Examples of names typically discovered:
 
     TestOrderService.java
     OrderServiceTest.java
     OrderServiceTests.java
     OrderServiceTestCase.java
 
-Nếu lớp có tên **OrderServiceSpec.java** hoặc **OrderServiceCheck.java**, Surefire có thể không chọn theo mẫu mặc định. Có thể cấu hình include:
+If a class is named **OrderServiceSpec.java** or **OrderServiceCheck.java**, Surefire may not pick it up under the default patterns. You can configure includes:
 
     <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -287,19 +287,19 @@ Nếu lớp có tên **OrderServiceSpec.java** hoặc **OrderServiceCheck.java**
         </configuration>
     </plugin>
 
-Khi khai báo includes tùy chỉnh, cần giữ lại tất cả mẫu mà dự án muốn hỗ trợ. Nếu chỉ thêm một mẫu mà quên các mẫu mặc định cần thiết, một số test có thể biến mất khỏi discovery.
+When declaring custom includes, keep all patterns the project intends to support. If you only add one pattern and forget the required default patterns, some tests can disappear from discovery.
 
-Gradle không dùng cùng bộ mẫu mặc định của Maven Surefire. Gradle giao việc phát hiện cho test framework/provider và quét các lớp test đã biên dịch theo framework đang cấu hình. Tuy nhiên, các mẫu include/exclude của task Test và test filter vẫn có thể loại lớp khỏi quá trình chạy.
+Gradle does not use the exact same default pattern set as Maven Surefire. Gradle delegates discovery to the test framework/provider and scans compiled test classes according to the configured framework. However, `Test` task include/exclude patterns and test filters can still exclude classes from execution.
 
-Không nên đổi tên tất cả test theo cảm tính. Trước tiên hãy xem quy tắc discovery của plugin và framework mà dự án thực sự sử dụng.
+Do not rename all tests by guesswork. First check the discovery rules of the plugins and frameworks the project actually uses.
 
-## 8. Kiểm tra annotation và framework
+## 8. Check Annotations and Framework
 
-Một lớp có tên kết thúc bằng Test chưa chắc đã là test hợp lệ. Framework cần nhận diện annotation hoặc cấu trúc lớp theo quy tắc của nó.
+A class whose name ends in `Test` is not guaranteed to be a valid test. The framework must recognize annotations or class structures according to its rules.
 
 ### JUnit 4
 
-Ví dụ JUnit 4:
+JUnit 4 example:
 
     import org.junit.Test;
     import static org.junit.Assert.assertEquals;
@@ -311,11 +311,11 @@ Ví dụ JUnit 4:
         }
     }
 
-Lớp cần dùng annotation của JUnit 4 và có dependency JUnit 4 trên test classpath. Với JUnit 4, các test method theo mô hình thông thường phải là public và không nhận tham số.
+The class must use JUnit 4 annotations and have the JUnit 4 dependency on the test classpath. In JUnit 4, standard test methods must be `public` and take no parameters.
 
 ### JUnit Jupiter (JUnit 5)
 
-Ví dụ JUnit Jupiter:
+JUnit Jupiter example:
 
     import org.junit.jupiter.api.Test;
     import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -327,11 +327,11 @@ Ví dụ JUnit Jupiter:
         }
     }
 
-Annotation **org.junit.jupiter.api.Test** khác với **org.junit.Test** của JUnit 4. Dùng nhầm import có thể khiến runner không nhận diện phương thức như mong đợi.
+The **org.junit.jupiter.api.Test** annotation is different from JUnit 4's **org.junit.Test**. Mixing up imports can prevent the runner from recognizing methods as expected.
 
 ### TestNG
 
-Ví dụ TestNG:
+TestNG example:
 
     import org.testng.annotations.Test;
     import org.testng.Assert;
@@ -343,15 +343,15 @@ Ví dụ TestNG:
         }
     }
 
-Nếu dự án viết test bằng TestNG nhưng build vẫn cấu hình runner JUnit, test có thể không được phát hiện. Cần cấu hình đúng framework ở Maven Surefire hoặc Gradle Test task.
+If a project writes tests with TestNG while the build still configures a JUnit runner, tests may not be discovered. Configure the matching framework in Maven Surefire or the Gradle `Test` task.
 
-## 9. Kiểm tra dependency và test engine
+## 9. Check Dependencies and Test Engine
 
-Có annotation trong mã nguồn chưa đủ; test framework phải có mặt trên classpath phù hợp.
+Having annotations in source code is not enough; the test framework must be present on the appropriate classpath.
 
-### JUnit 5 cần engine
+### JUnit 5 Needs an Engine
 
-JUnit 5 tách API, engine và platform. Test viết bằng JUnit Jupiter cần Jupiter engine để thực thi. Dùng dependency tổng hợp **junit-jupiter** thường đưa API, params và engine vào cùng dependency.
+JUnit 5 separates the API, engine, and platform. Tests written with JUnit Jupiter require the Jupiter engine to execute. Using the aggregating **junit-jupiter** dependency normally brings in the API, params, and engine together.
 
 Gradle:
 
@@ -364,29 +364,29 @@ Gradle:
         useJUnitPlatform()
     }
 
-Launcher nên được căn phiên bản tương thích với JUnit Platform mà dự án dùng. Cấu hình chính xác phụ thuộc phiên bản Gradle và JUnit.
+The launcher version should align compatibly with the JUnit Platform version the project uses. Exact setup depends on the Gradle and JUnit versions.
 
-Nếu chỉ khai báo junit-jupiter-api mà thiếu engine, test có thể biên dịch được nhưng không có engine phù hợp để thực thi.
+If only `junit-jupiter-api` is declared without an engine, tests may compile yet lack a suitable engine to execute.
 
-### Gradle phải bật JUnit Platform
+### Gradle Must Enable JUnit Platform
 
-Gradle Java Plugin thường dùng JUnit 4 làm framework mặc định. Để chạy JUnit Jupiter, cần cấu hình:
+The Gradle Java Plugin typically uses JUnit 4 as its default framework. To run JUnit Jupiter, configure:
 
     tasks.test {
         useJUnitPlatform()
     }
 
-Nếu bỏ cấu hình này, test viết bằng JUnit 5 có thể không được chạy dù dependency và mã nguồn tồn tại.
+If this setting is omitted, tests written with JUnit 5 may not run even though dependencies and sources exist.
 
-Đối với JUnit 4:
+For JUnit 4:
 
     dependencies {
         testImplementation 'junit:junit:4.13.2'
     }
 
-Không cần gọi useJUnitPlatform() nếu dự án chạy JUnit 4 bằng runner mặc định.
+There is no need to call `useJUnitPlatform()` if the project runs JUnit 4 with the default runner.
 
-Đối với TestNG:
+For TestNG:
 
     dependencies {
         testImplementation 'org.testng:testng:7.10.2'
@@ -396,9 +396,9 @@ Không cần gọi useJUnitPlatform() nếu dự án chạy JUnit 4 bằng runne
         useTestNG()
     }
 
-### Maven cần Surefire/provider phù hợp
+### Maven Needs a Compatible Surefire/Provider
 
-Với JUnit Jupiter, có thể cấu hình:
+For JUnit Jupiter, you can configure:
 
     <dependencies>
         <dependency>
@@ -419,54 +419,54 @@ Với JUnit Jupiter, có thể cấu hình:
         </plugins>
     </build>
 
-Surefire phiên bản hiện đại có hỗ trợ JUnit Platform. Với dự án dùng JUnit 5, cần bảo đảm plugin/provider và dependency engine tương thích. Nếu dùng phiên bản plugin quá cũ, test có thể không được nhận diện dù mã nguồn biên dịch.
+Modern versions of Surefire support the JUnit Platform. For projects using JUnit 5, ensure the plugin/provider and engine dependencies are compatible. Using a very old plugin version may prevent tests from being recognized even when source code compiles.
 
-Nếu một dự án trộn JUnit 4 và JUnit 5 trên JUnit Platform, có thể cần JUnit Vintage Engine để chạy các test JUnit 4 thông qua platform. Không nên thêm Vintage nếu dự án không cần tương thích với test JUnit 4.
+If a project mixes JUnit 4 and JUnit 5 on the JUnit Platform, the JUnit Vintage Engine may be required to run JUnit 4 tests through the platform. Do not add Vintage if the project does not need compatibility with JUnit 4 tests.
 
-## 10. Kiểm tra filter, include và exclude
+## 10. Check Filters, Includes, and Excludes
 
-Test có thể bị loại khỏi discovery bởi một bộ lọc.
+Tests can be removed from discovery by a filter.
 
-### Gradle test filter
+### Gradle Test Filter
 
-Ví dụ:
+Example:
 
     ./gradlew test --tests com.example.OrderServiceTest
 
-Lệnh này chỉ chạy test khớp filter. Nếu tên lớp hoặc package sai, không có test nào phù hợp.
+This command only runs tests matching the filter. If the class name or package is wrong, nothing matches.
 
-Có thể chạy một phương thức:
+You can run a single method:
 
     ./gradlew test --tests 'com.example.OrderServiceTest.calculatesTotal'
 
-Nếu filter quá hẹp hoặc viết sai chữ hoa/chữ thường, kết quả có thể là không tìm thấy test phù hợp. Kiểm tra lại tên đầy đủ của lớp và phương thức.
+If the filter is too narrow or has incorrect capitalization, the outcome may be no matching tests found. Double-check the fully qualified class and method names.
 
-### Gradle include/exclude
+### Gradle Include/Exclude
 
-Task Test có thể cấu hình:
+A `Test` task can configure:
 
     tasks.test {
         include '**/*Test.class'
         exclude '**/integration/**'
     }
 
-Nếu mẫu include không khớp đường dẫn class file thực tế hoặc exclude quá rộng, test có thể bị loại. Khi sửa filter, cần xem đường dẫn tương đối trong thư mục testClassesDirs.
+If the include pattern does not match actual `.class` file paths or the exclude pattern is too broad, tests can be filtered out. When adjusting filters, inspect relative paths inside `testClassesDirs`.
 
-Gradle có thuộc tính **failOnNoMatchingTests** để kiểm soát việc task thất bại khi một test filter không khớp test nào. Thuộc tính này hữu ích cho lệnh chạy test được chọn cụ thể. Nó không thay thế kiểm tra source set rỗng hoặc bảo đảm rằng toàn bộ bộ test dự kiến đã được phát hiện.
+Gradle has a **failOnNoMatchingTests** property to control whether the task fails when a test filter matches no tests. This property is useful when running specifically selected tests. It does not replace checking empty source sets or guaranteeing that the entire expected test suite was discovered.
 
 ### Maven -Dtest
 
-Surefire hỗ trợ chọn test theo tên:
+Surefire supports selecting tests by name:
 
     mvn -Dtest=OrderServiceTest test
 
-Chạy nhiều lớp:
+Run multiple classes:
 
     mvn -Dtest=OrderServiceTest,PaymentServiceTest test
 
-Nếu filter không khớp tên lớp, Maven có thể báo không tìm thấy test được chỉ định. Hãy kiểm tra tên lớp và cấu hình include/exclude của Surefire.
+If the filter matches no class names, Maven may report that the specified tests were not found. Check class names and Surefire's include/exclude configuration.
 
-Maven Surefire cũng có thể được cấu hình bằng:
+Maven Surefire can also be configured with:
 
     <includes>
         <include>**/*Test.java</include>
@@ -476,55 +476,55 @@ Maven Surefire cũng có thể được cấu hình bằng:
         <exclude>**/slow/**</exclude>
     </excludes>
 
-Một exclude quá rộng có thể vô tình loại hết test. Đặc biệt, hãy kiểm tra profile và cấu hình kế thừa nếu include/exclude chỉ xuất hiện ở một môi trường.
+An overly broad exclude can accidentally eliminate all tests. In particular, check profiles and inherited configuration if includes/excludes appear only in one environment.
 
-## 11. Kiểm tra các tùy chọn skip
+## 11. Check Skip Options
 
-Một build có thể hoàn tất mà không chạy test vì cờ skip được truyền trên dòng lệnh hoặc cấu hình trong build file.
+A build can complete without running tests because skip flags were passed on the command line or configured in the build file.
 
 ### Maven skipTests
 
-Lệnh:
+The command:
 
     mvn package -DskipTests
 
-thường yêu cầu Surefire bỏ qua việc thực thi test nhưng vẫn biên dịch test. Đây là lựa chọn thường dùng khi muốn đóng gói nhanh nhưng không chạy test trong lần đó.
+usually instructs Surefire to skip executing tests while still compiling them. This option is commonly used when packaging quickly without running tests during that invocation.
 
 ### Maven maven.test.skip
 
-Lệnh:
+The command:
 
     mvn package -Dmaven.test.skip=true
 
-bỏ qua cả biên dịch test và thực thi test đối với các plugin Maven phổ biến hỗ trợ thuộc tính này, gồm Maven Compiler Plugin và Surefire. Vì test không được biên dịch, lỗi mã nguồn test cũng có thể không được phát hiện.
+skips both test compilation and test execution across common Maven plugins supporting this property, including the Maven Compiler Plugin and Surefire. Because tests are not compiled, errors in test source code may also go undetected.
 
-### Cấu hình trong POM hoặc profile
+### Configuration in POM or Profiles
 
-Tìm các cấu hình như:
+Look for configurations such as:
 
     <skipTests>true</skipTests>
 
     <maven.test.skip>true</maven.test.skip>
 
-Chúng có thể nằm trong POM cha, profile hoặc cấu hình plugin. Một profile chỉ được bật trên CI hoặc local cũng có thể làm thay đổi hành vi test.
+They may reside in a parent POM, a profile, or plugin configuration. A profile activated only in CI or only locally can also alter test behavior.
 
-Xem profile đang hoạt động:
+View active profiles:
 
     mvn help:active-profiles
 
-Xem cấu hình hợp nhất:
+View the merged configuration:
 
     mvn help:effective-pom
 
-### Gradle enabled và onlyIf
+### Gradle enabled and onlyIf
 
-Task test có thể bị vô hiệu hóa:
+A test task can be disabled:
 
     tasks.named('test') {
         enabled = false
     }
 
-Hoặc chỉ chạy khi điều kiện đúng:
+Or run only when a condition is true:
 
     tasks.named('test') {
         onlyIf {
@@ -532,47 +532,47 @@ Hoặc chỉ chạy khi điều kiện đúng:
         }
     }
 
-Nếu lệnh không truyền property runTests, task bị skip:
+If the command does not pass the `runTests` property, the task is skipped:
 
     ./gradlew test
 
-Muốn điều kiện đúng:
+To satisfy the condition:
 
     ./gradlew test -PrunTests
 
-Không nên để điều kiện mặc định false cho một gate kiểm thử bắt buộc. Nếu chỉ muốn tùy chọn bỏ qua test trong local, hãy bảo đảm pipeline CI không sử dụng cấu hình đó ngoài ý muốn.
+Do not leave a mandatory test gate defaulting to false. If you only want an option to skip tests locally, make sure the CI pipeline does not inadvertently use that configuration.
 
-## 12. Kiểm tra Maven Surefire và Failsafe
+## 12. Check Maven Surefire and Failsafe
 
-Maven thường dùng hai plugin cho hai loại test khác nhau:
+Maven commonly uses two plugins for two different test types:
 
-| Plugin | Mục đích | Phase thường gắn |
+| Plugin | Purpose | Typical Phase Binding |
 | --- | --- | --- |
-| Surefire | Unit test | test |
-| Failsafe | Integration test | integration-test và verify |
+| Surefire | Unit tests | `test` |
+| Failsafe | Integration tests | `integration-test` and `verify` |
 
-Surefire dùng các mẫu tên mặc định phổ biến như:
+Surefire uses common default naming patterns such as:
 
     **/Test*.java
     **/*Test.java
     **/*Tests.java
     **/*TestCase.java
 
-Failsafe thường dùng:
+Failsafe typically uses:
 
     **/IT*.java
     **/*IT.java
     **/*ITCase.java
 
-Ví dụ một lớp **OrderServiceIT** có thể được Failsafe chọn, nhưng không được Surefire chọn theo mẫu mặc định. Nếu chạy **mvn test**, integration test có thể không chạy vì dự án đã cấu hình chúng cho Failsafe ở các phase sau. Chạy:
+For example, an **OrderServiceIT** class may be picked up by Failsafe, yet not picked up by Surefire under default patterns. If running **mvn test**, integration tests may not execute because the project configured them for Failsafe in later phases. Run:
 
     mvn verify
 
-để đi qua các phase integration-test và verify.
+to execute through the `integration-test` and `verify` phases.
 
-### Failsafe phải được liên kết đúng lifecycle
+### Failsafe Must Be Properly Bound to the Lifecycle
 
-Ví dụ cấu hình:
+Configuration example:
 
     <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -588,15 +588,15 @@ Ví dụ cấu hình:
         </executions>
     </plugin>
 
-Failsafe tách việc thực thi integration test khỏi việc đánh giá kết quả cuối ở verify, giúp báo cáo và xử lý teardown được thực hiện theo lifecycle phù hợp. Nếu chỉ gọi mvn test, các goal này chưa được yêu cầu.
+Failsafe separates executing integration tests from evaluating the final result in `verify`, allowing reporting and teardown handling to run in the appropriate lifecycle order. If only `mvn test` is called, these goals are not requested yet.
 
-## 13. Cấu hình để build không âm thầm chấp nhận zero tests
+## 13. Configuring Builds Not to Silently Accept Zero Tests
 
-Nếu dự án yêu cầu test phải tồn tại, nên cấu hình build để số lượng test bằng 0 trở thành lỗi cần xử lý.
+If a project requires tests to exist, configure the build so that zero tests becomes an actionable failure.
 
 ### Maven Surefire failIfNoTests
 
-Surefire có tham số **failIfNoTests**. Có thể cấu hình:
+Surefire has a **failIfNoTests** parameter. You can configure:
 
     <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -607,111 +607,111 @@ Surefire có tham số **failIfNoTests**. Có thể cấu hình:
         </configuration>
     </plugin>
 
-Khi không có test nào được phát hiện, Surefire có thể làm build thất bại thay vì chỉ ghi thông báo không có test. Hành vi và phạm vi áp dụng cần được kiểm tra theo phiên bản plugin đang dùng.
+When no tests are discovered, Surefire can fail the build instead of merely logging that no tests were found. Exact behavior and scope should be checked for the plugin version in use.
 
-Nếu một module hợp lệ không có test, bật failIfNoTests ở mọi module có thể làm build thất bại không mong muốn. Có thể cấu hình theo module hoặc profile, hoặc chỉ áp dụng cho những module mà test là yêu cầu bắt buộc.
+If a module legitimately has no tests, enabling `failIfNoTests` across every module can cause unwanted failures. It can be configured per module or profile, or applied only to modules where tests are mandatory.
 
 ### Gradle failOnNoMatchingTests
 
-Gradle Test task có thuộc tính **failOnNoMatchingTests** để làm task thất bại khi filter được chỉ định không khớp test nào. Ví dụ:
+Gradle's `Test` task has a **failOnNoMatchingTests** property to fail the task when a specified filter matches no tests. Example:
 
     tasks.named('test', Test) {
         failOnNoMatchingTests = true
     }
 
-Đây là bảo vệ hữu ích khi chạy test theo filter, chẳng hạn trong CI chạy riêng một nhóm test. Tuy nhiên, thuộc tính này không có nghĩa tự động thất bại trong mọi trường hợp source set rỗng hoặc không có test nào trong project. Cần kiểm tra thêm test report và source set.
+This is a useful safeguard when running filtered tests, such as in a CI job running a specific test subset. However, this property does not guarantee automatic failure in every case of an empty source set or zero tests in a project. Also verify test reports and source sets.
 
-### Tự kiểm tra số lượng test
+### Checking Test Counts Explicitly
 
-Một pipeline có thể đọc báo cáo XML và xác nhận số test đã chạy lớn hơn 0. Nếu dự án có nhiều module, nên kiểm tra theo module hoặc theo nhóm test bắt buộc để một module rỗng hợp lệ không che giấu việc module quan trọng không chạy test.
+A pipeline can inspect XML reports and verify that the count of executed tests is greater than 0. If a project has multiple modules, check per module or per mandatory test group so that a legitimately empty module does not mask a critical module running zero tests.
 
-Điều kiện “ít nhất một test” là mức tối thiểu. Dự án lớn nên xác định phạm vi test dự kiến, ví dụ unit test của module domain, integration test của service và smoke test của ứng dụng.
+The condition "at least one test" is a bare minimum. Larger projects should define expected test coverage across scopes, such as domain module unit tests, service integration tests, and application smoke tests.
 
-## 14. Đọc log và báo cáo test
+## 14. Reading Logs and Test Reports
 
-Không nên chỉ dựa vào dòng tổng kết build. Hãy kiểm tra task thực tế, số lượng test và báo cáo được tạo.
+Do not rely solely on the build summary line. Check the actual tasks, test counts, and generated reports.
 
-### Báo cáo Gradle
+### Gradle Reports
 
-Với Java Plugin, báo cáo HTML mặc định thường nằm ở:
+With the Java Plugin, the default HTML report typically resides at:
 
     build/reports/tests/test/index.html
 
-Báo cáo XML thường nằm trong:
+XML reports typically reside in:
 
     build/test-results/test/
 
-Khi chạy test ở module con, đường dẫn thường nằm dưới thư mục build của module đó, ví dụ:
+When running tests in a child module, paths normally lie under that module's build directory, for example:
 
     app/build/reports/tests/test/index.html
 
-Mở báo cáo và kiểm tra tổng số tests, failures, skipped và danh sách class/method. Nếu số test là 0, hãy xác định đó là module không có test theo thiết kế hay do discovery sai.
+Open the report and check total tests, failures, skipped tests, and the class/method list. If the test count is 0, determine whether the module has no tests by design or due to a discovery error.
 
-Có thể chạy:
+You can run:
 
     ./gradlew test --info --console=plain
 
-Log **--info** cung cấp thêm thông tin về task và test execution. Khi cần xem task nào được chọn:
+The **--info** log gives extra detail about tasks and test execution. To see which tasks are selected:
 
     ./gradlew test --dry-run
 
-Dry-run chỉ hiển thị kế hoạch, không thực thi test. Không dùng kết quả dry-run làm bằng chứng test đã chạy.
+A dry run only shows the plan and does not execute tests. Never use a dry-run result as evidence that tests ran.
 
-### Báo cáo Maven Surefire
+### Maven Surefire Reports
 
-Surefire thường tạo báo cáo trong:
+Surefire typically writes reports to:
 
     target/surefire-reports/
 
-Tệp XML và TXT có thể cho biết lớp test được phát hiện, số test, số failure, error và skipped. Trong multi-module, mỗi module có thư mục target riêng.
+XML and TXT files reveal discovered test classes, test counts, failures, errors, and skipped tests. In multi-module builds, each module has its own `target` directory.
 
-### Báo cáo Maven Failsafe
+### Maven Failsafe Reports
 
-Failsafe thường tạo báo cáo trong:
+Failsafe typically writes reports to:
 
     target/failsafe-reports/
 
-Nếu integration test không chạy, kiểm tra plugin có được liên kết với lifecycle và lệnh có đi đến phase verify hay không.
+If integration tests did not run, check whether the plugin is bound to the lifecycle and whether the command reached the `verify` phase.
 
-### Báo cáo cũ
+### Stale Reports
 
-Một báo cáo HTML hoặc XML có thể còn từ lần build trước. Nếu task test không chạy ở lần hiện tại, báo cáo cũ vẫn có thể tồn tại và gây hiểu nhầm. Kiểm tra thời gian cập nhật, log của lần chạy hiện tại và kết quả sau một build sạch khi cần.
+An HTML or XML report can remain from a previous build. If the test task did not run in the current invocation, old reports may still exist and mislead you. Check modification timestamps, logs from the current run, and results after a clean build when needed.
 
-Không xóa báo cáo trước khi lưu lại bằng chứng cần điều tra. Khi cần xác nhận từ đầu, có thể dùng clean rồi chạy đúng task test.
+Do not delete reports before preserving evidence needed for investigation. When confirming from scratch, you can run `clean` followed by the appropriate test task.
 
-## 15. Ví dụ chẩn đoán với Gradle
+## 15. Gradle Diagnostic Example
 
-Giả sử dự án có test JUnit 5 trong:
+Suppose a project has a JUnit 5 test in:
 
     src/test/java/com/example/OrderServiceTest.java
 
-Nhưng chạy:
+Yet running:
 
     ./gradlew test
 
-và báo không có test.
+reports zero tests.
 
-Kiểm tra theo từng lớp:
+Check layer by layer:
 
-### Bước 1: Xác nhận task test được gọi
+### Step 1: Confirm the `test` Task Is Invoked
 
     ./gradlew test --dry-run
 
-Nếu task không xuất hiện, kiểm tra task path, plugin Java và cấu hình task graph. Nếu task xuất hiện, tiếp tục.
+If the task does not appear, check the task path, Java plugin, and task graph configuration. If the task appears, proceed.
 
-### Bước 2: Kiểm tra test source và compile
+### Step 2: Check Test Sources and Compilation
 
     ./gradlew testClasses
 
-Xem log compileTestJava và kiểm tra:
+Inspect `compileTestJava` logs and check:
 
     build/classes/java/test/com/example/OrderServiceTest.class
 
-Nếu class file không tồn tại, kiểm tra sourceSets, test source path và compiler.
+If the `.class` file does not exist, check `sourceSets`, test source paths, and the compiler.
 
-### Bước 3: Kiểm tra JUnit Platform
+### Step 3: Check JUnit Platform
 
-Trong build.gradle:
+In `build.gradle`:
 
     dependencies {
         testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
@@ -722,45 +722,45 @@ Trong build.gradle:
         useJUnitPlatform()
     }
 
-Nếu thiếu useJUnitPlatform(), Gradle có thể đang dùng framework mặc định không nhận diện JUnit Jupiter.
+Without `useJUnitPlatform()`, Gradle may be using a default framework that does not recognize JUnit Jupiter.
 
-### Bước 4: Kiểm tra filter và điều kiện
+### Step 4: Check Filters and Conditions
 
-Tìm các cấu hình include, exclude, onlyIf, enabled và tham số --tests. Chạy test lớp cụ thể:
+Look for `include`, `exclude`, `onlyIf`, `enabled`, and `--tests` arguments. Run that specific test class:
 
     ./gradlew test --tests com.example.OrderServiceTest --info
 
-Nếu filter không khớp, kiểm tra package và tên class thực tế.
+If the filter does not match, verify the actual package and class name.
 
-### Bước 5: Xem báo cáo
+### Step 5: Inspect the Report
 
-Mở build/reports/tests/test/index.html và kiểm tra tổng số test. Nếu không có test nào, báo cáo sẽ giúp xác nhận task không tìm thấy test hay test bị bỏ qua.
+Open `build/reports/tests/test/index.html` and inspect the total test count. If there are zero tests, the report helps confirm whether the task found no tests or tests were skipped.
 
-## 16. Ví dụ chẩn đoán với Maven
+## 16. Maven Diagnostic Example
 
-Giả sử test JUnit Jupiter nằm trong:
+Suppose a JUnit Jupiter test resides in:
 
     src/test/java/com/example/OrderServiceTest.java
 
-Chạy:
+Running:
 
     mvn test
 
-nhưng Surefire báo không có test.
+results in Surefire reporting zero tests.
 
-### Bước 1: Kiểm tra test đã biên dịch chưa
+### Step 1: Check Whether Tests Compiled
 
     mvn test-compile
 
-Xác nhận lớp được tạo trong:
+Verify that the class was generated at:
 
     target/test-classes/com/example/OrderServiceTest.class
 
-Nếu không có class file, kiểm tra testSourceDirectory, test compiler và lỗi biên dịch.
+If the `.class` file is missing, check `testSourceDirectory`, the test compiler, and compilation errors.
 
-### Bước 2: Kiểm tra dependency JUnit Jupiter
+### Step 2: Check JUnit Jupiter Dependencies
 
-POM cần có dependency test phù hợp:
+The POM needs the appropriate test dependency:
 
     <dependency>
         <groupId>org.junit.jupiter</groupId>
@@ -769,11 +769,11 @@ POM cần có dependency test phù hợp:
         <scope>test</scope>
     </dependency>
 
-Nếu chỉ có API mà không có engine, Surefire không có engine phù hợp để thực thi Jupiter test.
+If only the API is present without an engine, Surefire lacks a matching engine to execute Jupiter tests.
 
-### Bước 3: Kiểm tra Surefire
+### Step 3: Check Surefire
 
-Khai báo phiên bản plugin hỗ trợ JUnit Platform:
+Declare a plugin version that supports the JUnit Platform:
 
     <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -781,53 +781,53 @@ Khai báo phiên bản plugin hỗ trợ JUnit Platform:
         <version>3.2.5</version>
     </plugin>
 
-Sau đó chạy:
+Then run:
 
     mvn -Dtest=OrderServiceTest test
 
-Nếu test được chọn, kiểm tra báo cáo trong target/surefire-reports.
+If the test is selected, inspect reports inside `target/surefire-reports`.
 
-### Bước 4: Kiểm tra profile và skip
+### Step 4: Check Profiles and Skip Settings
 
     mvn help:active-profiles
     mvn help:effective-pom
 
-Tìm skipTests, maven.test.skip, include/exclude và cấu hình plugin được kế thừa từ POM cha.
+Look for `skipTests`, `maven.test.skip`, `include`/`exclude`, and plugin configuration inherited from a parent POM.
 
-## 17. Những nguyên nhân thường gặp và dấu hiệu
+## 17. Common Causes and Symptoms
 
-| Nguyên nhân | Dấu hiệu | Cách xử lý |
+| Cause | Symptom | Resolution |
 | --- | --- | --- |
-| Chạy nhầm task/phase | Chỉ có compile hoặc package một phần, không thấy test task/goal. | Chạy Gradle test/check/build hoặc Maven test/verify theo mục tiêu. |
-| Sai thư mục test | Source test tồn tại nhưng compileTestJava/test-compile không thấy nguồn. | Đặt vào src/test/java hoặc khai báo source set/testSourceDirectory. |
-| Sai tên test với Surefire | Có class file nhưng Surefire không chọn lớp. | Đổi tên theo mẫu mặc định hoặc cấu hình includes phù hợp. |
-| Sai annotation/import | Lớp được compile nhưng runner không nhận test method. | Dùng annotation của đúng framework. |
-| Thiếu engine/provider | Test JUnit 5 biên dịch được nhưng không có engine thực thi. | Thêm Jupiter engine/dependency và dùng JUnit Platform. |
-| Gradle chưa gọi useJUnitPlatform | Test Jupiter không được chạy như dự kiến. | Cấu hình test task dùng JUnit Platform. |
-| TestNG nhưng cấu hình JUnit | Không có test phù hợp với runner. | Thêm TestNG dependency và cấu hình useTestNG hoặc Surefire provider. |
-| Filter quá hẹp | Chạy toàn bộ có thể thấy test, nhưng lệnh lọc không khớp. | Kiểm tra tên lớp, package, phương thức và include/exclude. |
-| Cờ skip | Log có thông báo test skipped hoặc plugin skip. | Bỏ cờ skip trong gate bắt buộc; kiểm tra cấu hình/profile. |
-| Module không được chọn | Root build không chạy module chứa test. | Kiểm tra reactor/modules hoặc task path multi-project. |
-| Test compile bị bỏ qua | Không có class trong test-classes. | Kiểm tra maven.test.skip hoặc cấu hình compileTestJava. |
-| Báo cáo cũ | Report tồn tại nhưng thời gian không khớp lần build hiện tại. | Đối chiếu log và thời gian tạo report; chạy lại đúng task khi cần. |
+| Wrong task/phase invoked | Only partial compilation or packaging runs; no test task/goal appears. | Run Gradle `test`/`check`/`build` or Maven `test`/`verify` as intended. |
+| Wrong test directory | Test sources exist, yet `compileTestJava`/`test-compile` sees nothing. | Place in `src/test/java` or declare `sourceSets`/`testSourceDirectory`. |
+| Wrong test name for Surefire | `.class` file exists, yet Surefire does not pick up the class. | Rename to match default patterns or configure `includes` appropriately. |
+| Wrong annotation/import | Class compiles, yet runner does not recognize test methods. | Use annotations from the right framework. |
+| Missing engine/provider | JUnit 5 tests compile, yet lack an engine to execute. | Add Jupiter engine/dependencies and use JUnit Platform. |
+| Gradle missing `useJUnitPlatform` | Jupiter tests do not run as expected. | Configure the test task to use the JUnit Platform. |
+| TestNG used while configured for JUnit | No tests match the runner. | Add TestNG dependency and configure `useTestNG` or Surefire provider. |
+| Filter too narrow | Full run finds tests, yet filtered command matches none. | Check class name, package, method, and include/exclude patterns. |
+| Skip flag active | Log shows tests skipped or plugin skipped. | Remove skip flags in mandatory gates; check configs/profiles. |
+| Module not selected | Root build does not run the module containing tests. | Check reactor/modules or multi-project task paths. |
+| Test compilation skipped | No classes in `test-classes`. | Check `maven.test.skip` or `compileTestJava` configuration. |
+| Stale reports | Report exists, yet timestamp does not match the current build. | Cross-check logs and report timestamps; re-run the right task if needed. |
 
-## 18. Thiết kế CI để phát hiện cấu hình sai
+## 18. Designing CI to Catch Misconfigurations
 
-Một pipeline chất lượng không nên coi số lượng test bằng 0 là thành công mặc định khi dự án yêu cầu test.
+A quality pipeline should not treat zero tests as a default success when the project requires tests.
 
-Có thể áp dụng:
+You can apply:
 
-- Chạy task hoặc phase test rõ ràng trong CI.
-- Với Maven, dùng failIfNoTests ở module cần có test.
-- Với Gradle, bật failOnNoMatchingTests cho các lệnh chạy test có filter.
-- Kiểm tra báo cáo XML để xác nhận test count theo module hoặc nhóm bắt buộc.
-- Lưu báo cáo test làm artifact của pipeline.
-- Phân biệt unit test và integration test trong tên task/phase.
-- Không dùng cờ skip ở pipeline bắt buộc.
-- Kiểm tra profile, biến môi trường và điều kiện onlyIf ở môi trường CI.
-- Thực hiện một bước smoke test để xác nhận pipeline không vô tình chạy một build rỗng.
+- Explicitly invoke test tasks or phases in CI.
+- In Maven, use `failIfNoTests` on modules that must have tests.
+- In Gradle, enable `failOnNoMatchingTests` on filtered test commands.
+- Check XML reports to confirm test counts per module or mandatory group.
+- Store test reports as pipeline artifacts.
+- Separate unit tests and integration tests by task/phase name.
+- Do not use skip flags in mandatory pipelines.
+- Check profiles, environment variables, and `onlyIf` conditions in the CI environment.
+- Perform a smoke check to ensure the pipeline does not accidentally run an empty build.
 
-Ví dụ pipeline có thể chia thành:
+A pipeline might be divided into:
 
     compile
        |
@@ -843,25 +843,25 @@ Ví dụ pipeline có thể chia thành:
        v
     report/test-count gate
 
-Thứ tự thực tế phụ thuộc công cụ build và quy trình của dự án. Điểm quan trọng là mỗi gate phải có bằng chứng đầu ra và điều kiện thành công rõ ràng.
+Actual ordering depends on the build tool and project workflow. What matters is that each gate has output evidence and clear success criteria.
 
-Nếu một module không có test theo thiết kế, hãy ghi nhận ngoại lệ rõ ràng thay vì vô hiệu hóa kiểm tra zero tests cho toàn bộ build. Có thể kiểm tra test count ở cấp module quan trọng hoặc nhóm test cụ thể.
+If a module has no tests by design, document that exception explicitly rather than disabling zero-test checks for the entire build. Test-count checks can be scoped to critical modules or specific test groups.
 
-## 19. Phân biệt “không có test” với “test đã chạy nhưng tất cả bị skip”
+## 19. Distinguishing "Zero Tests" from "Tests Discovered, All Skipped"
 
-Một test suite có thể được phát hiện nhưng không thực thi phương thức test do điều kiện:
+A test suite can be discovered yet execute no test methods due to conditions:
 
-- JUnit có @Disabled ở lớp hoặc phương thức.
-- TestNG có enabled = false.
-- Test có assumption không thỏa mãn.
-- Điều kiện môi trường hoặc tag filter loại test.
-- Test được cấu hình chỉ chạy ở một profile.
+- JUnit has `@Disabled` on the class or method.
+- TestNG has `enabled = false`.
+- Tests have unmet assumptions.
+- Environment conditions or tag filters exclude tests.
+- Tests are configured to run only under one profile.
 
-Trong trường hợp này, số lượng test được phát hiện có thể khác số lượng test thực sự chạy. Báo cáo thường tách riêng số tests, skipped, failures và errors. Hãy xem từng chỉ số thay vì chỉ nhìn tổng số.
+In this case, the number of discovered tests differs from the number of actually executed tests. Reports usually break out `tests`, `skipped`, `failures`, and `errors`. Inspect each metric rather than looking only at the total.
 
-Nếu tất cả test bị disable hoặc skip, pipeline cũng có thể không cung cấp mức kiểm chứng mong muốn. Cần xem lý do skip có hợp lệ trong môi trường hiện tại hay không.
+If all tests are disabled or skipped, the pipeline may still fail to provide the desired verification coverage. Verify whether the skip reason is valid in the current environment.
 
-Ví dụ JUnit Jupiter:
+JUnit Jupiter example:
 
     @Disabled("Waiting for external test environment")
     @Test
@@ -869,36 +869,36 @@ Ví dụ JUnit Jupiter:
         // test body
     }
 
-Test này được phát hiện nhưng không chạy. Nếu môi trường CI đã sẵn sàng mà annotation Disabled vẫn còn, đó có thể là cấu hình hoặc mã test cần được cập nhật.
+This test is discovered but not executed. If the CI environment is already ready while `@Disabled` remains, the configuration or test code may need an update.
 
-## 20. Checklist điều tra một build không chạy test
+## 20. Checklist for Investigating a Build That Ran Zero Tests
 
-Khi gặp tình huống này, ghi lại các thông tin sau:
+When encountering this issue, record the following information:
 
-| Câu hỏi | Bằng chứng cần tìm |
+| Question | Evidence to Look For |
 | --- | --- |
-| Lệnh có yêu cầu test? | Command line và task/phase trong log. |
-| Đúng module chưa? | Module path, reactor summary hoặc Gradle task path. |
-| Có test source? | src/test/java hoặc source set tùy chỉnh. |
-| Test có biên dịch? | target/test-classes hoặc build/classes/java/test. |
-| Đúng framework? | Import annotation và dependency test. |
-| Có engine/provider? | Runtime test classpath và plugin version. |
-| Discovery có lọc hết? | Include/exclude, --tests, -Dtest và naming patterns. |
-| Có skip? | skipTests, maven.test.skip, onlyIf, enabled, profile. |
-| Có test thực sự chạy? | Báo cáo XML/HTML, số tests và skipped. |
-| Có thể build xanh với zero tests? | failIfNoTests, failOnNoMatchingTests và CI test-count gate. |
+| Did the command request tests? | Command line and tasks/phases in logs. |
+| Is it the right module? | Module path, reactor summary, or Gradle task path. |
+| Are there test sources? | `src/test/java` or custom source set. |
+| Did tests compile? | `target/test-classes` or `build/classes/java/test`. |
+| Is the framework right? | Annotation imports and test dependencies. |
+| Is the engine/provider present? | Runtime test classpath and plugin version. |
+| Did discovery filter everything out? | Include/exclude, `--tests`, `-Dtest`, and naming patterns. |
+| Is there a skip setting? | `skipTests`, `maven.test.skip`, `onlyIf`, `enabled`, profiles. |
+| Did tests actually run? | XML/HTML reports, test counts, and skipped counts. |
+| Can the build stay green with zero tests? | `failIfNoTests`, `failOnNoMatchingTests`, and CI test-count gates. |
 
-## 21. Nguyên tắc duy trì cấu hình test đáng tin cậy
+## 21. Principles for Maintaining Reliable Test Configuration
 
-- Giữ test ở source set chuẩn trừ khi có lý do rõ ràng để thay đổi.
-- Đặt tên test theo quy tắc discovery của plugin hoặc cấu hình include rõ ràng.
-- Dùng đúng annotation, framework và engine.
-- Cố định phiên bản Maven Surefire/Failsafe và plugin test trong dự án.
-- Cấu hình Gradle Test task theo framework đang dùng.
-- Kiểm tra task/phase thực sự được gọi trong local và CI.
-- Tránh đặt điều kiện mặc định khiến test bị skip âm thầm.
-- Bật fail-on-zero-tests ở phạm vi mà dự án yêu cầu test.
-- Đọc báo cáo để xác nhận số test, failure và skipped.
-- Lưu log và báo cáo của đúng lần build đang điều tra.
+- Keep tests in the standard source set unless there is a clear reason to change it.
+- Name tests according to the plugin's discovery rules or configure explicit includes.
+- Use matching annotations, frameworks, and engines.
+- Pin Maven Surefire/Failsafe and test plugin versions in the project.
+- Configure Gradle `Test` tasks for the framework in use.
+- Verify which tasks/phases are actually invoked locally and in CI.
+- Avoid default conditions that cause tests to be silently skipped.
+- Enable fail-on-zero-tests wherever the project requires tests.
+- Read reports to confirm test counts, failures, and skipped tests.
+- Retain logs and reports for the exact build run under investigation.
 
-Khi build báo không có kiểm thử được chạy, hãy xác định công cụ chưa tìm thấy test, không có nguồn, không có engine, bị filter, bị skip hay chưa được yêu cầu. Những nguyên nhân này cần cách sửa khác nhau. Chỉ khi test được phát hiện, thực thi theo cấu hình mong muốn và báo cáo cho thấy kết quả phù hợp, build mới cung cấp bằng chứng kiểm thử mà nhóm kỳ vọng.
+When a build reports zero tests run, determine whether the tool failed to find tests, lacked sources, lacked an engine, filtered them out, skipped them, or was never asked to run them. Each cause requires a different fix. Only when tests are discovered, executed under the intended configuration, and reflected in reports does a build deliver the verification evidence the team expects.

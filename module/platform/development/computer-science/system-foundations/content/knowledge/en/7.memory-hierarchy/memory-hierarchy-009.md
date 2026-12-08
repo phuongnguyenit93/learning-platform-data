@@ -1,121 +1,121 @@
-# Chia sẻ giả (false sharing), căn chỉnh dữ liệu và tranh chấp dòng cache
+# False Sharing, Data Alignment, and Cache-Line Contention
 
-Hai luồng có thể cập nhật hai biến hoàn toàn khác nhau nhưng vẫn làm chậm lẫn nhau. Điều này xảy ra khi các biến nằm trên cùng một **cache line**: đơn vị dữ liệu mà CPU cache và giao thức coherence theo dõi. Khi một core ghi vào một biến, cache line chứa biến đó có thể phải chuyển quyền sở hữu giữa các core. Luồng còn lại dù ghi một biến khác trên cùng line cũng phải chờ hoặc nhận line mới. Hiện tượng này gọi là **false sharing** (chia sẻ giả).
+Two threads can update two completely different variables and still slow each other down. This happens when those variables sit on the same **cache line**: the unit of data tracked by CPU caches and coherence protocols. When one core writes to a variable, the cache line containing it may have to transfer ownership between cores. Even though the other thread writes to a different variable on the same line, it must wait or receive an updated line. This phenomenon is called **false sharing**.
 
-False sharing thường khó nhận ra vì chương trình không có data race và mỗi luồng có thể thao tác trên một địa chỉ riêng. Nguyên nhân nằm ở cách phần cứng quản lý cache theo dòng, không phải ở việc hai luồng cùng ghi một biến logic. Căn chỉnh dữ liệu (*data alignment*), chèn khoảng đệm (*padding*) hoặc thay đổi cách bố trí dữ liệu có thể giảm tranh chấp, nhưng cũng làm tăng kích thước bộ nhớ và đôi khi ảnh hưởng locality.
+False sharing is often hard to spot because the program has no data race and each thread may operate on its own address. The cause lies in how hardware manages caches by line, not in two threads writing the same logical variable. Data alignment, padding, or changing data layout can reduce contention, yet also increases memory footprint and sometimes affects locality.
 
-Bài học thuộc chương **Phân cấp bộ nhớ** của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**. Nội dung kết nối cache line, cache coherence, bộ nhớ đa lõi, atomic operation và bố trí dữ liệu để giải thích vì sao false sharing xuất hiện, cách nhận diện và cách xử lý có kiểm chứng.
+This lesson belongs to the **Memory Hierarchy** chapter of the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module. It connects cache lines, cache coherence, multicore memory, atomic operations, and data layout to explain why false sharing occurs, how to detect it, and how to fix it with verification.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cache line và vì sao coherence thường hoạt động ở mức dòng cache.
-- Phân biệt true sharing với false sharing.
-- Mô tả cache-line ownership, invalidation và hiện tượng cache-line ping-pong.
-- Nhận diện false sharing trong mảng, struct, bộ đếm và metadata dùng chung.
-- Giải thích vai trò của alignment, padding và khoảng cách giữa các trường.
-- Chọn bố trí dữ liệu phù hợp như per-thread counters, array of structures và structure of arrays.
-- Hiểu vì sao atomic và memory ordering không tự loại bỏ false sharing.
-- Đo và chẩn đoán bằng benchmark, profiler và công cụ phần cứng phù hợp.
-- Đánh giá đánh đổi giữa tốc độ, footprint bộ nhớ và locality sau khi căn chỉnh.
+- Explain cache lines and why coherence usually operates at cache-line granularity.
+- Distinguish true sharing from false sharing.
+- Describe cache-line ownership, invalidation, and cache-line ping-pong.
+- Spot false sharing in arrays, structs, counters, and shared metadata.
+- Explain the role of alignment, padding, and spacing between fields.
+- Choose suitable data layouts such as per-thread counters, array of structures, and structure of arrays.
+- Understand why atomics and memory ordering do not automatically eliminate false sharing.
+- Measure and diagnose with appropriate benchmarks, profilers, and hardware tools.
+- Evaluate trade-offs between speed, memory footprint, and locality after alignment.
 
-## 1. Cache line là gì?
+## 1. What Is a Cache Line?
 
-CPU cache lưu dữ liệu theo các khối có kích thước cố định gọi là **cache line**. Khi một lệnh đọc một byte hoặc một word, phần cứng thường nạp cả line chứa địa chỉ đó vào cache. Các lần truy cập tiếp theo tới dữ liệu gần đó có thể dùng line đã nạp.
+CPU caches store data in fixed-size blocks called **cache lines**. When an instruction reads a byte or word, hardware typically loads the entire line containing that address into the cache. Subsequent accesses to nearby data can use the loaded line.
 
-### 1.1. Đơn vị truyền và coherence
+### 1.1. Unit of Transfer and Coherence
 
-Cache line là đơn vị quan trọng trong hai hoạt động:
+The cache line is a key unit in two operations:
 
-- **Cache fill/eviction:** dữ liệu được nạp vào hoặc đẩy ra khỏi cache theo line.
-- **Cache coherence:** các core phối hợp để không sử dụng những bản sao dữ liệu không nhất quán khi có ghi.
+- **Cache fill/eviction:** data is brought into or evicted from the cache by line.
+- **Cache coherence:** cores coordinate so they do not use inconsistent copies of data on writes.
 
-Kích thước line phụ thuộc kiến trúc CPU. 64 byte là giá trị phổ biến trên nhiều bộ xử lý hiện đại, nhưng không phải quy luật áp dụng cho mọi nền tảng. Một số kiến trúc hoặc cấp cache có thể có đặc điểm khác; khi tối ưu cần kiểm tra tài liệu phần cứng và thông tin hệ thống.
+Line size depends on CPU architecture. 64 bytes is a common value on many modern processors, though not a rule applying to every platform. Some architectures or cache levels may differ; when optimizing, inspect hardware documentation and system information.
 
-### 1.2. Ví dụ bố trí bộ nhớ
+### 1.2. Memory Layout Example
 
-Giả sử cache line dài 64 byte và hai biến 8 byte nằm cạnh nhau:
+Suppose a cache line is 64 bytes long and two 8-byte variables sit adjacent to each other:
 
 ```text
-Một cache line (64 byte)
+One cache line (64 bytes)
 +---------------------------------------------------------------+
-| counter_A (8 B) | counter_B (8 B) | dữ liệu khác ...          |
+| counter_A (8 B) | counter_B (8 B) | other data ...            |
 +---------------------------------------------------------------+
         ^                  ^
         |                  |
       Core 0             Core 1
-       ghi A              ghi B
+     writes A           writes B
 ```
 
-Hai biến khác địa chỉ nhưng thuộc cùng một line. Nếu hai core liên tục ghi vào hai biến này, quyền ghi đối với line có thể phải chuyển qua lại giữa các core.
+The two variables have different addresses yet belong to the same line. If two cores repeatedly write to these two variables, write ownership of the line may bounce back and forth between cores.
 
-### 1.3. Cache line không phải đơn vị của biến trong ngôn ngữ
+### 1.3. A Cache Line Is Not a Language Variable Unit
 
-Ngôn ngữ lập trình nhìn thấy biến, trường struct, phần tử mảng và địa chỉ. Phần cứng coherence thường theo dõi trạng thái ở mức cache line. Vì vậy, hai biến độc lập theo mô hình dữ liệu của chương trình vẫn có thể cạnh tranh cùng một line.
+Programming languages see variables, struct fields, array elements, and addresses. Coherence hardware generally tracks state at cache-line granularity. Thus, two independent variables in the program's data model can still compete for the same line.
 
-Điều này giải thích vì sao false sharing có thể xảy ra dù không có hai luồng truy cập cùng một biến.
+This explains why false sharing can occur even when no two threads access the same variable.
 
-## 2. Cache coherence và quyền ghi
+## 2. Cache Coherence and Write Ownership
 
-Trong hệ thống đa lõi, mỗi core có thể giữ bản sao của một line trong cache riêng. Khi một core muốn ghi, giao thức coherence cần bảo đảm các bản sao khác không tiếp tục được dùng như dữ liệu hiện hành.
+In multicore systems, each core can hold a copy of a line in its private cache. When a core wants to write, the coherence protocol must ensure other copies do not continue to be used as current data.
 
-### 2.1. Trạng thái cache line
+### 2.1. Cache Line States
 
-Các giao thức coherence thường dùng những trạng thái khái niệm như:
+Coherence protocols typically use conceptual states such as:
 
-- **Modified:** line đã bị sửa trong cache này và có thể chưa được ghi về bộ nhớ.
-- **Exclusive:** chỉ cache này giữ line ở trạng thái sạch.
-- **Shared:** nhiều cache có thể cùng giữ bản sao sạch.
-- **Invalid:** bản sao trong cache không còn hợp lệ.
+- **Modified:** the line has been modified in this cache and may not yet be written back to memory.
+- **Exclusive:** only this cache holds the line, in a clean state.
+- **Shared:** multiple caches may simultaneously hold clean copies.
+- **Invalid:** the copy in this cache is no longer valid.
 
-Đây là các trạng thái thường được mô tả trong giao thức MESI. Một số CPU dùng biến thể như MOESI hoặc giao thức riêng, nên chi tiết triển khai có thể khác.
+These are the states commonly described in the MESI protocol. Some CPUs use variants such as MOESI or proprietary protocols, so implementation details can differ.
 
-### 2.2. Khi một core ghi
+### 2.2. When a Core Writes
 
-Nếu Core 0 muốn ghi vào line đang được nhiều core giữ ở trạng thái Shared, nó cần quyền ghi độc quyền. Hệ thống coherence có thể gửi thông điệp invalidate tới các cache khác. Các bản sao bị đánh dấu Invalid; Core 0 sau đó có thể ghi line ở trạng thái phù hợp.
+If Core 0 wants to write to a line held by multiple cores in the Shared state, it needs exclusive write permission. The coherence subsystem can send invalidation messages to other caches. Their copies are marked Invalid; Core 0 can then write the line in the appropriate state.
 
-Nếu Core 1 tiếp tục cần ghi vào line đó, nó phải lấy quyền sở hữu về phía mình. Quá trình chuyển quyền có thể lặp lại liên tục.
+If Core 1 subsequently needs to write to that line, it must acquire ownership back for itself. This ownership transfer can repeat continuously.
 
-### 2.3. Cache-line ping-pong
+### 2.3. Cache-Line Ping-Pong
 
-**Cache-line ping-pong** là cách mô tả hiện tượng một line liên tục chuyển quyền sở hữu hoặc dữ liệu giữa các core do các core ghi xen kẽ.
+**Cache-line ping-pong** describes the phenomenon where a line repeatedly transfers ownership or data between cores due to interleaved writes by those cores.
 
 ```mermaid
 sequenceDiagram
     participant C0 as Core 0
     participant C1 as Core 1
     participant L as Cache line
-    C0->>L: Lấy quyền ghi và cập nhật A
-    L-->>C1: Bản sao cũ bị invalidate
-    C1->>L: Yêu cầu quyền ghi để cập nhật B
-    L-->>C0: Bản sao ở Core 0 bị invalidate
-    C0->>L: Yêu cầu quyền ghi lại
-    Note over C0,C1: Line luân phiên chuyển quyền sở hữu
+    C0->>L: Acquire write ownership and update A
+    L-->>C1: Old copy invalidated
+    C1->>L: Request write ownership to update B
+    L-->>C0: Copy on Core 0 invalidated
+    C0->>L: Request write ownership again
+    Note over C0,C1: Line ownership bounces back and forth
 ```
 
-Chi phí có thể gồm giao tiếp coherence, truyền line giữa cache, chờ quyền sở hữu và mất cơ hội thực thi các thao tác độc lập. Nếu line nằm ở cache của core khác, việc lấy quyền có thể tốn nhiều chu kỳ hơn một lần ghi vào line đang ở trạng thái phù hợp trong cache cục bộ.
+Costs can include coherence traffic, line transfers between caches, waiting for ownership, and lost opportunity to execute independent operations. If the line sits in another core's cache, acquiring ownership can cost many more cycles than writing to a line already in the right state in the local cache.
 
-## 3. True sharing và false sharing
+## 3. True Sharing vs. False Sharing
 
-Hai hiện tượng có thể cùng tạo ra coherence traffic nhưng nguyên nhân khác nhau.
+Both phenomena can generate coherence traffic, yet their causes differ.
 
-### 3.1. True sharing
+### 3.1. True Sharing
 
-**True sharing** xảy ra khi nhiều core thực sự truy cập hoặc cập nhật cùng một biến logic hay cùng vùng dữ liệu được chia sẻ.
+**True sharing** occurs when multiple cores genuinely access or update the same logical variable or shared data region.
 
-Ví dụ, nhiều worker cùng tăng một atomic counter:
+For example, multiple workers increment the same atomic counter:
 
 ```cpp
 std::atomic<unsigned long long> total{0};
 
-// Nhiều thread cùng cập nhật đúng một biến
+// Multiple threads update the exact same variable
 total.fetch_add(1, std::memory_order_relaxed);
 ```
 
-Các thao tác phải được phối hợp vì tất cả thread cùng cập nhật total. Căn chỉnh biến ra một cache line riêng không loại bỏ tranh chấp logic: mọi core vẫn cần cập nhật cùng một vị trí.
+Operations must be coordinated because all threads update `total`. Aligning the variable onto its own cache line does not eliminate the logical contention: every core still needs to update the same location.
 
-### 3.2. False sharing
+### 3.2. False Sharing
 
-**False sharing** xảy ra khi các core cập nhật những biến khác nhau nhưng các biến nằm trên cùng cache line. Chương trình không cần chia sẻ cùng một biến logic, nhưng phần cứng vẫn phải phối hợp quyền sở hữu cả line.
+**False sharing** occurs when cores update different variables that sit on the same cache line. The program does not share a single logical variable, yet hardware must still coordinate ownership of the entire line.
 
 ```text
 True sharing:
@@ -125,32 +125,32 @@ True sharing:
 
 False sharing:
   Core 0 -------- [ counter_A ] --+
-                                  +-- cùng cache line
+                                  +-- same cache line
   Core 1 -------- [ counter_B ] --+
 ```
 
-### 3.3. So sánh
+### 3.3. Comparison
 
-| Đặc điểm | True sharing | False sharing |
+| Characteristic | True Sharing | False Sharing |
 | --- | --- | --- |
-| Địa chỉ logic được cập nhật | Cùng biến/vùng dữ liệu | Các biến khác nhau |
-| Cùng cache line | Thường có | Có, đây là điều kiện cốt lõi |
-| Tranh chấp có thể loại bỏ bằng padding? | Không nếu vẫn cập nhật cùng biến | Thường có thể giảm |
-| Hướng tối ưu | Giảm cập nhật chung, phân vùng hoặc gom kết quả | Tách dữ liệu theo cache line và căn chỉnh |
+| Logical address updated | Same variable/data region | Different variables |
+| Same cache line | Usually yes | Yes, this is the core condition |
+| Can padding eliminate contention? | No, if still updating the same variable | Usually reducible |
+| Optimization direction | Reduce shared updates, partition, or aggregate results | Separate data by cache line and align |
 
-### 3.4. Đọc và ghi
+### 3.4. Reads vs. Writes
 
-Nhiều core chỉ đọc cùng một line sạch thường không tạo ping-pong do ghi. False sharing đáng chú ý nhất khi ít nhất hai core thường xuyên ghi vào các phần khác nhau của cùng line, hoặc một core ghi trong khi core khác liên tục đọc line đó.
+Multiple cores merely reading the same clean line generally do not cause write ping-pong. False sharing is most noticeable when at least two cores frequently write to different parts of the same line, or one core writes while another core repeatedly reads that line.
 
-Một lần ghi thưa thớt có thể không đáng kể. Tác động phụ thuộc tần suất ghi, số core, vị trí NUMA, giao thức coherence và thời gian đo.
+Infrequent writes may be negligible. Impact depends on write frequency, core count, NUMA placement, coherence protocol, and measurement duration.
 
-## 4. False sharing xuất hiện ở đâu?
+## 4. Where Does False Sharing Appear?
 
-False sharing thường nằm trong những cấu trúc trông có vẻ độc lập.
+False sharing often hides in structures that look independent.
 
-### 4.1. Mảng các bộ đếm
+### 4.1. Arrays of Counters
 
-Mảng các bộ đếm nhỏ thường được cấp phát liên tiếp:
+Arrays of small counters are commonly allocated contiguously:
 
 ```cpp
 #include <atomic>
@@ -158,12 +158,12 @@ Mảng các bộ đếm nhỏ thường được cấp phát liên tiếp:
 
 std::atomic<std::uint64_t> counters[8];
 
-// Thread i cập nhật counters[i]
+// Thread i updates counters[i]
 ```
 
-Nếu mỗi phần tử chỉ chiếm 8 byte và line dài 64 byte, có thể có tới 8 bộ đếm trên cùng line. Nhiều thread cập nhật các phần tử khác nhau vẫn gây coherence traffic trên line đó.
+If each element takes only 8 bytes and a line is 64 bytes long, up to 8 counters can share one line. Multiple threads updating different elements still cause coherence traffic on that line.
 
-### 4.2. Các trường trong một struct
+### 4.2. Fields Within a Struct
 
 ```cpp
 struct WorkerStats {
@@ -172,49 +172,49 @@ struct WorkerStats {
 };
 ```
 
-Nếu các thread khác nhau ghi vào requests và errors của các instance nằm gần nhau, hoặc các instance được đặt liên tiếp trong mảng, các trường có thể chia sẻ line.
+If different threads write to `requests` and `errors` of adjacent instances, or if instances sit consecutively in an array, fields can share a line.
 
-### 4.3. Metadata và cờ trạng thái
+### 4.3. Metadata and Status Flags
 
-Các cờ nhỏ như trạng thái worker, sequence number, queue index hoặc heartbeat counter có thể nằm cạnh nhau trong bộ nhớ. Nếu nhiều core cập nhật độc lập các trường này, false sharing có thể xuất hiện dù phần dữ liệu chính được phân vùng tốt.
+Small flags such as worker state, sequence numbers, queue indices, or heartbeat counters can sit next to each other in memory. If multiple cores independently update these fields, false sharing can appear even when the main payload data is well partitioned.
 
-### 4.4. Ring buffer và queue đa producer/consumer
+### 4.4. Ring Buffers and Multi-Producer/Consumer Queues
 
-Trong ring buffer, head và tail có thể được cập nhật bởi các nhóm thread khác nhau. Nếu chúng nằm cùng line, producer và consumer có thể làm line ping-pong. Một số implementation tách các chỉ số hoặc đặt padding giữa chúng.
+In a ring buffer, `head` and `tail` may be updated by different thread groups. If they sit on the same line, producers and consumers can cause the line to ping-pong. Some implementations separate the indices or add padding between them.
 
-Không phải mọi ring buffer đều bị false sharing; cần xem cách bố trí thực tế, số producer/consumer và tần suất cập nhật.
+Not every ring buffer suffers from false sharing; check the actual layout, producer/consumer counts, and update frequency.
 
-## 5. Căn chỉnh dữ liệu và padding
+## 5. Data Alignment and Padding
 
-**Alignment** là yêu cầu hoặc lựa chọn đặt một đối tượng tại địa chỉ thỏa mãn bội số của một ranh giới byte. Compiler thường tự căn chỉnh trường theo ABI và yêu cầu kiểu dữ liệu, nhưng alignment mặc định có thể nhỏ hơn cache line.
+**Alignment** is the requirement or choice to place an object at an address that is a multiple of a byte boundary. Compilers automatically align fields according to the ABI and type requirements, but default alignment can be smaller than a cache line.
 
-### 5.1. Alignment mặc định
+### 5.1. Default Alignment
 
-Một số kiểu có yêu cầu alignment tự nhiên, ví dụ std::uint64_t thường được căn theo 8 byte trên nhiều ABI. Điều đó không bảo đảm nó bắt đầu ở ranh giới cache line.
+Some types have natural alignment requirements; for instance, `std::uint64_t` is commonly 8-byte aligned on many ABIs. That does not guarantee it starts at a cache-line boundary.
 
-Một đối tượng căn 8 byte có thể bắt đầu tại offset 8, 16 hoặc 56 trong cache line. Hai đối tượng như vậy vẫn có thể chia sẻ cùng line.
+An 8-byte-aligned object can start at offset 8, 16, or 56 within a cache line. Two such objects can still share the same line.
 
 ### 5.2. Padding
 
-**Padding** thêm byte không mang dữ liệu nghiệp vụ giữa các trường hoặc phần tử để chúng nằm trên các cache line khác nhau.
+**Padding** inserts unused bytes between fields or elements so they lie on separate cache lines.
 
 ```text
-Trước padding:
+Before padding:
 +---------------------------------------------------------------+
 | counter_A | counter_B | counter_C | counter_D | ...            |
 +---------------------------------------------------------------+
 
-Sau padding (minh họa line 64 byte):
+After padding (illustrating 64-byte lines):
 +-------------------------------+-------------------------------+
 | counter_A | padding           | counter_B | padding           |
 +-------------------------------+-------------------------------+
 ```
 
-Padding làm tăng footprint bộ nhớ nhưng có thể giảm việc nhiều core tranh chấp cùng line.
+Padding increases memory footprint, yet can reduce multiple cores contending for the same line.
 
-### 5.3. Alignas trong C++
+### 5.3. `alignas` in C++
 
-C++ cho phép yêu cầu alignment bằng alignas. Ví dụ dưới đây tách mỗi bộ đếm thành một đối tượng được căn theo kích thước destructive interference do implementation cung cấp:
+C++ allows specifying alignment with `alignas`. The example below separates each counter into an object aligned to the implementation-provided destructive interference size:
 
 ```cpp
 #include <atomic>
@@ -228,64 +228,64 @@ struct alignas(std::hardware_destructive_interference_size) PaddedCounter {
 PaddedCounter counters[8];
 ```
 
-std::hardware_destructive_interference_size thuộc C++17 và được khai báo trong <new>. Đây là gợi ý từ implementation về khoảng cách có thể tránh destructive interference; giá trị và mức hỗ trợ phụ thuộc compiler/standard library. Không nên giả định nó luôn bằng 64 trên mọi nền tảng.
+`std::hardware_destructive_interference_size` is part of C++17 and declared in `<new>`. It is an implementation hint for the spacing likely to avoid destructive interference; its value and support depend on the compiler and standard library. Do not assume it is always 64 across all platforms.
 
-Nếu cần dùng giá trị cố định như 64 byte cho một môi trường đã xác định, hãy ghi rõ giả định phần cứng và kiểm tra layout. alignas(64) chỉ đúng với mục tiêu đã xác nhận; nó không phải cách portable để nhận diện kích thước line trên mọi CPU.
+If you need a fixed value like 64 bytes for a known target environment, document the hardware assumption and inspect the layout. `alignas(64)` is only accurate for confirmed targets; it is not a portable way to detect line size on every CPU.
 
-### 5.4. Alignment của phần tử mảng
+### 5.4. Alignment of Array Elements
 
-Khi kiểu phần tử có alignment lớn, compiler cũng điều chỉnh kích thước đối tượng sao cho các phần tử liên tiếp trong mảng vẫn thỏa mãn alignment. Vì vậy, một mảng PaddedCounter có thể giữ mỗi phần tử ở khoảng cách phù hợp.
+When an element type has large alignment, the compiler also adjusts the object size so consecutive elements in an array satisfy that alignment. Thus, an array of `PaddedCounter` can keep each element at the required spacing.
 
-Tuy nhiên, cần xác minh sizeof, alignof và layout bằng compiler/ABI thực tế, đặc biệt khi dùng allocator, shared memory hoặc cấu trúc dữ liệu nhị phân.
+Still, verify `sizeof`, `alignof`, and layout with the actual compiler/ABI, especially when using custom allocators, shared memory, or binary data structures.
 
-### 5.5. Padding không tự giải quyết mọi tranh chấp
+### 5.5. Padding Does Not Automatically Solve All Contention
 
-Nếu hai thread vẫn cập nhật cùng atomic counter, padding xung quanh counter không loại bỏ true sharing. Nếu các trường được căn chỉnh riêng nhưng cấu trúc được copy hoặc serialize với layout khác, lợi ích cũng có thể mất ở đường thực thi khác.
+If two threads still update the same atomic counter, padding around that counter does not remove true sharing. And if fields are aligned separately yet the struct is copied or serialized with a different layout, benefits may vanish along another execution path.
 
-## 6. Tổ chức dữ liệu theo thread
+## 6. Organizing Data Per Thread
 
-Một cách giảm true sharing lẫn false sharing là để mỗi thread cập nhật trạng thái riêng, rồi gộp kết quả ở một thời điểm thích hợp.
+One way to reduce both true sharing and false sharing is to let each thread update its own private state and merge results at an appropriate point.
 
-### 6.1. Per-thread counters
+### 6.1. Per-Thread Counters
 
-Thay vì mọi thread cùng tăng một global counter, mỗi thread ghi bộ đếm cục bộ:
+Instead of all threads incrementing one global counter, each thread writes a local counter:
 
 ```cpp
 #include <array>
 
-// Giả sử PaddedCounter đã được định nghĩa như ở mục 5.3.
+// Assume PaddedCounter is defined as in section 5.3.
 constexpr std::size_t worker_count = 8;
 std::array<PaddedCounter, worker_count> counters;
 
-// Worker i chỉ cập nhật counters[i].value
-// Sau khi worker kết thúc, thread điều phối cộng các giá trị lại.
+// Worker i updates only counters[i].value
+// After workers finish, the coordinating thread sums the values.
 ```
 
-Cách này giảm cập nhật chung trong vòng lặp nóng. Nếu mỗi bộ đếm có padding phù hợp, nó cũng tránh việc các worker ghi vào các phần tử cùng cache line.
+This reduces shared updates inside the hot loop. If each counter is suitably padded, it also avoids workers writing to elements on the same cache line.
 
-### 6.2. Gộp kết quả theo batch
+### 6.2. Batch Merging
 
-Nếu cần tổng số request, mỗi worker có thể tăng biến cục bộ trong một batch rồi cộng vào tổng chung ít thường xuyên hơn. Cách này giảm số lần ghi vào biến chia sẻ, nhưng kết quả tổng có thể trễ cập nhật và cần cơ chế đồng bộ khi đọc.
+If a total request count is needed, each worker can increment a local variable for a batch and add to the shared total less frequently. This reduces writes to the shared variable, though the total reflects updates with delay and requires synchronization on reads.
 
-### 6.3. Thread-local storage
+### 6.3. Thread-Local Storage
 
-Thread-local storage tạo một bản riêng của biến cho mỗi thread. Nó phù hợp với thống kê, scratch buffer hoặc trạng thái không cần chia sẻ ngay lập tức.
+Thread-local storage creates a private copy of a variable for each thread. It suits statistics, scratch buffers, or state not needing immediate sharing.
 
-Thread-local không tự động bảo đảm mọi biến nằm trên cache line riêng. Các vùng TLS có thể được bố trí gần nhau trong cùng segment hoặc page; nếu các thread cập nhật những biến TLS khác nhau, false sharing vẫn phụ thuộc layout vật lý thực tế.
+Thread-local does not automatically guarantee every variable sits on its own cache line. TLS regions can be packed close together in the same segment or page; if threads update different TLS variables, false sharing still depends on actual physical layout.
 
-### 6.4. Phân vùng theo worker hoặc NUMA node
+### 6.4. Partitioning by Worker or NUMA Node
 
-Với workload lớn, có thể chia dữ liệu theo worker hoặc NUMA node để mỗi nhóm truy cập phần dữ liệu cục bộ. Khi gộp kết quả, thực hiện ở giai đoạn ít nhạy latency hoặc theo cây reduction.
+For large workloads, data can be partitioned by worker or NUMA node so each group accesses local data. Result aggregation can happen in a less latency-sensitive phase or via a reduction tree.
 
-Phân vùng giúp giảm coherence traffic nhưng tăng chi phí tổng hợp, memory footprint và độ phức tạp quản lý.
+Partitioning lowers coherence traffic at the expense of aggregation cost, memory footprint, and management complexity.
 
-## 7. Array of Structures và Structure of Arrays
+## 7. Array of Structures vs. Structure of Arrays
 
-Cách bố trí dữ liệu ảnh hưởng tới locality và khả năng các thread chạm vào cùng cache line.
+Data layout affects both locality and the chance of threads touching the same cache line.
 
 ### 7.1. Array of Structures (AoS)
 
-AoS lưu nhiều trường của một đối tượng cạnh nhau:
+AoS stores multiple fields of one object together:
 
 ```cpp
 struct Particle {
@@ -296,11 +296,11 @@ struct Particle {
 Particle particles[count];
 ```
 
-AoS phù hợp khi một worker xử lý hầu hết trường của từng particle. Nhưng nếu thread khác nhau cập nhật các trường khác nhau của các particle gần nhau, cache line có thể bị chia sẻ.
+AoS works well when a worker processes most fields of each particle. However, if different threads update different fields of nearby particles, cache lines can be shared.
 
 ### 7.2. Structure of Arrays (SoA)
 
-SoA lưu riêng từng trường thành các mảng:
+SoA stores each field in a separate array:
 
 ```cpp
 struct Particles {
@@ -309,50 +309,50 @@ struct Particles {
 };
 ```
 
-SoA có thể cải thiện vectorization và sequential access nếu một kernel chỉ cần một số trường. Tuy nhiên, SoA không tự loại bỏ false sharing: hai thread vẫn có thể ghi vào các phần tử lân cận của cùng mảng và cùng line.
+SoA can improve vectorization and sequential access when a kernel needs only a subset of fields. However, SoA does not automatically eliminate false sharing: two threads can still write to neighboring elements of the same array on the same line.
 
-### 7.3. Chọn layout theo cách phân chia công việc
+### 7.3. Choosing Layout Based on Work Partitioning
 
-Hãy hỏi:
+Ask:
 
-- Thread phân chia theo đối tượng, theo trường hay theo block dữ liệu?
-- Mỗi thread ghi vào những địa chỉ nào?
-- Các địa chỉ ghi của hai thread có thể nằm trong cùng cache line không?
-- Có thể giao các block liên tục, kích thước phù hợp cho từng thread không?
-- Dữ liệu có cần được đọc chung sau khi ghi không?
+- Are threads partitioned by object, by field, or by data block?
+- Which addresses does each thread write to?
+- Can write addresses from two threads fall on the same cache line?
+- Can contiguous, suitably sized blocks be assigned to each thread?
+- Does the data need to be read together after writes?
 
-Phân vùng theo block có ranh giới được căn chỉnh thường dễ tránh false sharing hơn phân công xen kẽ từng phần tử.
+Partitioning into contiguous blocks with aligned boundaries generally avoids false sharing more easily than interleaved element-by-element assignment.
 
-## 8. False sharing và atomic operation
+## 8. False Sharing and Atomic Operations
 
-Atomic bảo đảm tính nguyên tử và thứ tự bộ nhớ theo memory order được chọn cho một đối tượng. Nó không thay đổi đơn vị coherence của cache.
+Atomics guarantee atomicity and memory ordering according to the chosen memory order for a single object. They do not change the cache's unit of coherence.
 
-### 8.1. Relaxed ordering vẫn cần coherence
+### 8.1. Relaxed Ordering Still Requires Coherence
 
 ```cpp
 std::atomic<std::uint64_t> a{0};
 std::atomic<std::uint64_t> b{0};
 
-// Hai thread cập nhật hai atomic khác nhau
+// Two threads update two different atomics
 a.fetch_add(1, std::memory_order_relaxed);
 b.fetch_add(1, std::memory_order_relaxed);
 ```
 
-memory_order_relaxed không yêu cầu thứ tự đồng bộ hóa giữa các thao tác khác nhau, nhưng mỗi atomic vẫn phải có hành vi nguyên tử. Nếu a và b cùng cache line, coherence vẫn có thể khiến line chuyển qua lại.
+`memory_order_relaxed` does not enforce synchronization ordering across different operations, yet each atomic must still behave atomically. If `a` and `b` share a cache line, coherence can still bounce the line back and forth.
 
-### 8.2. Đổi memory order không phải cách sửa false sharing
+### 8.2. Changing Memory Order Does Not Fix False Sharing
 
-Thay seq_cst bằng relaxed có thể giảm chi phí ordering trên một số kiến trúc và workload, nhưng không tách hai biến khỏi cùng cache line. Nếu nút thắt là line ownership, cần thay đổi bố trí hoặc cách phân vùng dữ liệu.
+Replacing `seq_cst` with `relaxed` may reduce ordering overhead on some architectures and workloads, but does not separate two variables onto different cache lines. If line ownership is the bottleneck, change data layout or partitioning.
 
-### 8.3. Không bỏ atomic nếu vẫn có truy cập đồng thời
+### 8.3. Do Not Drop Atomics When Concurrent Access Exists
 
-Nếu nhiều thread đọc/ghi cùng biến không atomic mà không có synchronization phù hợp, chương trình có thể có data race và hành vi không xác định theo C++. Dùng biến thường để né chi phí atomic không phải giải pháp cho false sharing.
+If multiple threads read/write the same non-atomic variable without proper synchronization, the program has a data race and undefined behavior in C++. Using plain variables to dodge atomic overhead is not a solution for false sharing.
 
-## 9. Ví dụ C++: bộ đếm bị false sharing
+## 9. C++ Example: Counters Suffering from False Sharing
 
-Ví dụ sau dùng hai atomic counter riêng. Hai thread chỉ ghi một counter của mình, nên không có data race giữa hai biến; tuy nhiên, compiler có thể đặt chúng trên cùng cache line.
+The following example uses two separate atomic counters. Each thread writes only its own counter, so there is no data race between the two variables; however, the compiler may place them on the same cache line.
 
-### 9.1. Phiên bản có nguy cơ false sharing
+### 9.1. Version Prone to False Sharing
 
 ```cpp
 #include <atomic>
@@ -383,9 +383,9 @@ int main() {
 }
 ```
 
-Kích thước và offset của hai atomic phụ thuộc ABI, compiler và alignment của kiểu. Nếu chúng cùng line, hai thread có thể tạo coherence traffic lớn. Ví dụ này chỉ minh họa nguy cơ; cần kiểm tra layout và đo trên máy mục tiêu trước khi kết luận.
+The size and offsets of the two atomics depend on the ABI, compiler, and type alignment. If they share a line, the two threads can generate heavy coherence traffic. This example only illustrates the risk; verify layout and measure on the target machine before drawing conclusions.
 
-### 9.2. Phiên bản tách cache line
+### 9.2. Cache-Line-Separated Version
 
 ```cpp
 #include <atomic>
@@ -417,29 +417,29 @@ int main() {
 }
 ```
 
-Phiên bản này yêu cầu mỗi Counter được căn theo destructive interference size mà implementation cung cấp. Nó có thể giảm false sharing nếu hai đối tượng thực sự được đặt ở các line khác nhau. Khi chạy benchmark, vẫn cần xác minh địa chỉ và kích thước đối tượng.
+This version requests that each `Counter` be aligned to the implementation-provided destructive interference size. It can reduce false sharing if the two objects are actually placed on separate lines. When benchmarking, still verify object addresses and sizes.
 
-### 9.3. Tối ưu mạnh hơn: bộ đếm cục bộ
+### 9.3. Stronger Optimization: Local Counters
 
-Nếu có nhiều thao tác tăng counter, có thể để mỗi worker dùng bộ đếm không chia sẻ rồi tổng hợp sau khi join. Cách này giảm cả true sharing lẫn false sharing trong vòng lặp nóng; chi phí gộp kết quả thường nhỏ hơn việc đồng bộ một global counter ở mỗi lần tăng.
+When counters are incremented frequently, each worker can maintain an unshared local counter and aggregate after joining. This eliminates both true sharing and false sharing inside the hot loop; the final merge cost is usually much smaller than synchronizing a global counter on every increment.
 
-## 10. Đo và chẩn đoán false sharing
+## 10. Measuring and Diagnosing False Sharing
 
-Không nên thêm padding chỉ vì thấy struct có nhiều trường nhỏ. Trước tiên cần xác định workload thực sự bị coherence contention và vị trí dữ liệu gây ra.
+Do not add padding merely because a struct has several small fields. First confirm that the workload actually suffers from coherence contention and pinpoint the responsible data.
 
-### 10.1. Dấu hiệu gợi ý
+### 10.1. Suggestive Symptoms
 
-- Throughput giảm mạnh khi tăng số thread dù mỗi thread xử lý phần dữ liệu riêng.
-- CPU utilization cao nhưng số công việc hoàn tất không tăng tương ứng.
-- Hiệu năng cải thiện khi giảm số worker hoặc pin worker lên các core khác nhau.
-- Nhiều cache-to-cache transfer hoặc HITM event ở một số địa chỉ.
-- Padding hoặc per-thread counters cải thiện rõ rệt trong benchmark có kiểm soát.
+- Throughput drops sharply as thread count grows even though each thread handles disjoint data.
+- High CPU utilization without proportional work completion.
+- Performance improves when lowering worker count or pinning workers onto specific cores.
+- Elevated cache-to-cache transfers or HITM events at certain addresses.
+- Padding or per-thread counters yield clear gains in controlled benchmarks.
 
-Các dấu hiệu này chỉ gợi ý; lock contention, memory bandwidth, NUMA remote access và atomic hotspot cũng có thể tạo biểu hiện tương tự.
+These signs are only clues; lock contention, memory bandwidth, NUMA remote access, and atomic hotspots can produce similar symptoms.
 
-### 10.2. Kiểm tra layout
+### 10.2. Inspecting Layout
 
-Có thể in địa chỉ các trường, xem sizeof và alignof, hoặc dùng công cụ phân tích layout như pahole với binary có debug information.
+You can print field addresses, inspect `sizeof` and `alignof`, or use a layout inspection tool like `pahole` on binaries with debug info.
 
 ```cpp
 #include <cstdio>
@@ -459,154 +459,154 @@ int main() {
 }
 ```
 
-Offset cho biết vị trí trường bên trong struct; để biết hai biến có cùng cache line hay không, còn cần địa chỉ thực tế và kích thước line của CPU.
+Offsets show field positions inside the struct; to know whether two variables share a cache line, you also need their actual runtime addresses and the CPU's line size.
 
-### 10.3. Linux perf c2c
+### 10.3. Linux `perf c2c`
 
-Trên hệ thống Linux có hỗ trợ phần cứng và kernel phù hợp, perf c2c có thể giúp phân tích cache-to-cache sharing và các địa chỉ có HITM traffic:
+On Linux systems with supported hardware and kernel, `perf c2c` can help analyze cache-to-cache sharing and addresses with HITM traffic:
 
 ```bash
-# Thu thập cache-to-cache samples khi chạy workload
+# Collect cache-to-cache samples while running the workload
 perf c2c record -g -- ./workload
 
-# Xem báo cáo
+# View the report
 perf c2c report --stdio
 ```
 
-Khả năng thu thập và cách diễn giải phụ thuộc CPU PMU, kernel, quyền truy cập và cấu hình perf. HITM hoặc cache-to-cache traffic không tự động chứng minh false sharing; cần ánh xạ địa chỉ về trường dữ liệu và xác nhận các thread ghi vào các biến khác nhau trên cùng line.
+Collection capability and interpretation depend on CPU PMU, kernel, permissions, and `perf` configuration. HITM or cache-to-cache traffic alone does not prove false sharing; map the address back to data fields and confirm different threads write to distinct variables on the same line.
 
-### 10.4. Các metric tổng quát
+### 10.4. General Metrics
 
 ```bash
-# Một số bộ đếm cache tổng quát; sự kiện có sẵn tùy CPU
+# Generic cache counters; availability depends on CPU
 perf stat -e cache-references,cache-misses -- ./workload
 ```
 
-Cache miss tổng quát không đủ để xác định false sharing. Kết hợp với profile, địa chỉ nóng, cache-to-cache event, số thread và cách bố trí dữ liệu.
+Aggregate cache misses are not sufficient to diagnose false sharing. Combine with profiles, hot addresses, cache-to-cache events, thread count, and data layout.
 
-## 11. Benchmark trước và sau tối ưu
+## 11. Benchmarking Before and After Optimization
 
-Một thay đổi alignment chỉ có giá trị nếu cải thiện workload thực tế mà không tạo tác động phụ không chấp nhận được.
+An alignment change is only worthwhile if it improves the real workload without unacceptable side effects.
 
-### 11.1. Thiết kế phép đo
+### 11.1. Measurement Design
 
-1. Tạo workload đa luồng ổn định, trong đó mỗi thread ghi dữ liệu riêng.
-2. Đo phiên bản ban đầu với số thread tăng dần.
-3. Ghi throughput, latency, CPU time và metric coherence phù hợp.
-4. Xác định các địa chỉ hoặc trường có khả năng chia sẻ line.
-5. Thử một thay đổi: padding, per-thread counters hoặc block partitioning.
-6. Giữ nguyên compiler flags, CPU affinity, input, thời gian warm-up và số lần lặp.
-7. Đo lại và so sánh cả tốc độ lẫn memory footprint.
+1. Create a steady multithreaded workload in which each thread writes its own data.
+2. Measure the baseline with increasing thread counts.
+3. Record throughput, latency, CPU time, and relevant coherence metrics.
+4. Identify addresses or fields likely sharing a line.
+5. Apply one change: padding, per-thread counters, or block partitioning.
+6. Hold compiler flags, CPU affinity, input, warm-up time, and repetition counts constant.
+7. Re-measure and compare both speed and memory footprint.
 
-### 11.2. Kết quả minh họa
+### 11.2. Illustrative Results
 
-| Số worker | Bộ đếm liền nhau | Bộ đếm đã padding |
+| Workers | Adjacent Counters | Padded Counters |
 | ---: | ---: | ---: |
 | 1 | 100 M updates/s | 98 M updates/s |
 | 2 | 72 M updates/s | 185 M updates/s |
 | 4 | 41 M updates/s | 350 M updates/s |
 | 8 | 28 M updates/s | 610 M updates/s |
 
-Các con số trên hoàn toàn giả định để minh họa xu hướng. Trong benchmark thật, kết quả có thể khác do CPU, SMT, NUMA, compiler, atomic implementation và memory bandwidth. Không nên dùng bảng này làm kỳ vọng hiệu năng.
+These figures are completely hypothetical to illustrate the trend. In real benchmarks, outcomes vary by CPU, SMT, NUMA, compiler, atomic implementation, and memory bandwidth. Do not treat this table as expected performance.
 
-### 11.3. Kiểm tra đánh đổi
+### 11.3. Checking Trade-Offs
 
-Padding có thể:
+Padding can:
 
-- Tăng footprint của mảng và áp lực lên cache capacity.
-- Làm tăng memory bandwidth khi quét dữ liệu.
-- Tạo khoảng trống không cần thiết nếu workload không có ghi đồng thời.
-- Làm giảm locality nếu các trường thường được đọc cùng nhau.
+- Increase array footprint and pressure on cache capacity.
+- Increase memory bandwidth consumed during scans.
+- Waste space if the workload has no concurrent writes.
+- Hurt locality if fields are normally read together.
 
-Nếu số lượng đối tượng rất lớn, padding mọi phần tử có thể tốn hàng chục hoặc hàng trăm MB. Có thể chỉ padding metadata nóng hoặc tách các trường được ghi bởi thread khác nhau.
+If object counts are huge, padding every element can cost tens or hundreds of MB. Consider padding only hot metadata or separating fields written by different threads.
 
-## 12. Các chiến lược giảm false sharing
+## 12. Strategies to Reduce False Sharing
 
-Chọn giải pháp dựa trên nơi phát sinh coherence traffic:
+Pick a solution based on where coherence traffic originates:
 
-| Chiến lược | Khi phù hợp | Đánh đổi |
+| Strategy | When Appropriate | Trade-Offs |
 | --- | --- | --- |
-| Padding/alignment | Các biến độc lập bị ghi thường xuyên nằm cùng line | Tăng footprint |
-| Per-thread counters | Thống kê hoặc accumulator có thể tổng hợp sau | Kết quả toàn cục cập nhật trễ |
-| Per-core/per-NUMA sharding | Nhiều worker cập nhật trạng thái phân vùng | Cần gộp hoặc đồng bộ khi đọc |
-| Block partitioning | Mỗi thread xử lý vùng liên tục | Phân phối công việc phức tạp hơn |
-| SoA/AoS redesign | Trường dữ liệu được truy cập theo mẫu khác nhau | Có thể làm đường truy cập khác kém hiệu quả |
-| Batch updates | Có thể gom nhiều lần cập nhật | Tăng độ trễ cập nhật và yêu cầu buffer |
-| Read-mostly snapshot | Nhiều reader, ít writer | Cần cơ chế publish/versioning phù hợp |
+| Padding/alignment | Frequently written independent variables share a line | Larger footprint |
+| Per-thread counters | Statistics or accumulators can be aggregated later | Global result updates with delay |
+| Per-core/per-NUMA sharding | Multiple workers update partitioned state | Requires merging or syncing on read |
+| Block partitioning | Each thread handles a contiguous region | More complex work distribution |
+| SoA/AoS redesign | Fields have distinct access patterns | May degrade other access paths |
+| Batch updates | Multiple updates can be coalesced | Higher update latency and buffer requirement |
+| Read-mostly snapshot | Many readers, few writers | Needs appropriate publishing/versioning |
 
-### 12.1. Giữ dữ liệu ghi riêng biệt
+### 12.1. Keeping Written Data Separate
 
-Nếu hai thread có thể sở hữu hai vùng dữ liệu riêng, đặt ranh giới vùng theo cache line để tránh hai worker ghi vào hai đầu của cùng một line. Điều này đặc biệt quan trọng khi chia block đầu/cuối của mảng.
+If two threads own separate data regions, align region boundaries to cache lines to avoid workers writing to opposite ends of the same line. This is particularly important at the start/end boundaries of array slices.
 
-### 12.2. Gộp cập nhật
+### 12.2. Batching Updates
 
-Nếu một counter chung được cập nhật hàng triệu lần, mỗi worker có thể tăng counter cục bộ rồi gộp định kỳ. Cách này chuyển nhiều thao tác coherence thành một số lần tổng hợp ít hơn.
+If a shared counter is updated millions of times, each worker can increment a local counter and merge periodically. This converts many coherence transactions into far fewer aggregations.
 
-### 12.3. Tách hot fields khỏi cold fields
+### 12.3. Separating Hot Fields from Cold Fields
 
-Các trường được ghi liên tục nên được tách khỏi metadata ít thay đổi hoặc chỉ đọc. Điều này có thể giảm việc một writer làm invalidation line mà nhiều reader đang sử dụng.
+Continuously written fields should be separated from rarely changing or read-only metadata. This reduces cases where one writer invalidates a line used by many readers.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Common Misconception | Accurate Understanding |
 | --- | --- |
-| “False sharing nghĩa là hai thread ghi cùng biến.” | Đó là true sharing; false sharing là ghi các biến khác nhau trên cùng cache line. |
-| “Khác địa chỉ thì không thể tranh chấp cache.” | Coherence thường theo cache line, không theo từng biến. |
-| “Mọi cache line đều dài 64 byte.” | 64 byte phổ biến nhưng kích thước phụ thuộc kiến trúc; cần kiểm tra nền tảng. |
-| “Atomic loại bỏ false sharing.” | Atomic bảo đảm tính nguyên tử; nhiều atomic khác nhau vẫn có thể chung line. |
-| “Dùng memory_order_relaxed là hết ping-pong.” | Nó giảm yêu cầu ordering, không thay đổi cache-line ownership. |
-| “Padding luôn làm chương trình nhanh hơn.” | Padding tăng memory footprint và có thể làm locality hoặc cache capacity xấu đi. |
-| “Cache miss cao chứng minh false sharing.” | Cần thêm bằng chứng cache-to-cache/HITM và ánh xạ địa chỉ tới các trường được thread khác nhau ghi. |
-| “Thread-local luôn có cache line riêng.” | Vị trí TLS vẫn phụ thuộc cách linker, runtime và hệ thống bố trí bộ nhớ. |
-| “False sharing là data race.” | False sharing có thể xảy ra trong chương trình hoàn toàn không có data race. |
-| “Tách biến trong source code là đủ.” | Cần kiểm tra layout, alignment, allocator và địa chỉ thực tế. |
-| “SoA tự động tránh false sharing.” | Các phần tử lân cận trong cùng mảng SoA vẫn có thể nằm chung line. |
-| “Một benchmark một thread đủ để phát hiện.” | False sharing cần các core/thread truy cập đồng thời vào những vùng có liên quan. |
+| "False sharing means two threads write the same variable." | That is true sharing; false sharing is writing different variables on the same cache line. |
+| "Different addresses cannot contend in cache." | Coherence usually operates by cache line, not per variable. |
+| "Every cache line is 64 bytes." | 64 bytes is common, yet line size depends on architecture; verify the target platform. |
+| "Atomics eliminate false sharing." | Atomics ensure atomicity; different atomics can still share a line. |
+| "Using `memory_order_relaxed` stops ping-pong." | It relaxes ordering requirements, not cache-line ownership. |
+| "Padding always makes programs faster." | Padding enlarges memory footprint and can worsen locality or cache capacity. |
+| "High cache misses prove false sharing." | You need cache-to-cache/HITM evidence and address mapping to fields written by different threads. |
+| "Thread-local variables always get their own cache line." | TLS placement depends on how the linker, runtime, and system lay out memory. |
+| "False sharing is a data race." | False sharing can occur in programs completely free of data races. |
+| "Separating variables in source code is enough." | Inspect layout, alignment, allocator behavior, and runtime addresses. |
+| "SoA automatically prevents false sharing." | Adjacent elements in the same SoA array can still share a line. |
+| "A single-threaded benchmark suffices to detect it." | False sharing requires concurrent cores/threads accessing affected regions. |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Cache line là gì?
+**Question 1.** What is a cache line?
 
-**Trả lời:** Là khối dữ liệu mà CPU cache nạp, lưu và thường theo dõi coherence như một đơn vị.
+**Answer:** It is the block of data that a CPU cache loads, stores, and typically tracks coherence on as a single unit.
 
-**Câu 2.** False sharing xảy ra khi nào?
+**Question 2.** When does false sharing occur?
 
-**Trả lời:** Khi các core ghi vào những biến khác nhau trên cùng cache line, khiến coherence phải phối hợp quyền sở hữu line.
+**Answer:** When cores write to different variables on the same cache line, forcing coherence to coordinate ownership of the line.
 
-**Câu 3.** Phân biệt true sharing và false sharing.
+**Question 3.** Distinguish true sharing from false sharing.
 
-**Trả lời:** True sharing là nhiều thread truy cập cùng biến logic; false sharing là các thread truy cập biến khác nhau nhưng cùng line.
+**Answer:** True sharing is multiple threads accessing the same logical variable; false sharing is threads accessing different variables on the same line.
 
-**Câu 4.** Cache-line ping-pong là gì?
+**Question 4.** What is cache-line ping-pong?
 
-**Trả lời:** Là việc một line liên tục chuyển quyền sở hữu hoặc dữ liệu giữa các core do các core ghi xen kẽ.
+**Answer:** When a cache line repeatedly transfers ownership or data between cores due to interleaved writes.
 
-**Câu 5.** Vì sao alignas(64) không phải giải pháp portable tuyệt đối?
+**Question 5.** Why is `alignas(64)` not an unconditionally portable solution?
 
-**Trả lời:** Kích thước cache line/destructive interference phụ thuộc kiến trúc; 64 byte chỉ là giả định phổ biến, không đúng cho mọi nền tảng.
+**Answer:** Cache line / destructive interference size depends on architecture; 64 bytes is only a common assumption, not universal across platforms.
 
-**Câu 6.** std::hardware_destructive_interference_size có ý nghĩa gì?
+**Question 6.** What is `std::hardware_destructive_interference_size` for?
 
-**Trả lời:** Đây là giá trị gợi ý của implementation trong C++17 về khoảng cách có thể tránh destructive interference, được khai báo trong <new>.
+**Answer:** It is a C++17 implementation-provided hint for spacing likely to avoid destructive interference, declared in `<new>`.
 
-**Câu 7.** Vì sao memory_order_relaxed không tự sửa false sharing?
+**Question 7.** Why does `memory_order_relaxed` not automatically fix false sharing?
 
-**Trả lời:** Vì nó nới yêu cầu ordering nhưng các atomic vẫn cần coherence; nếu cùng cache line, quyền ghi vẫn có thể chuyển giữa core.
+**Answer:** Because it relaxes ordering constraints, yet atomics still require coherence; if on the same cache line, write ownership still transfers between cores.
 
-**Câu 8.** Per-thread counter giúp giảm tranh chấp như thế nào?
+**Question 8.** How do per-thread counters reduce contention?
 
-**Trả lời:** Mỗi thread ghi vào bộ đếm riêng và chỉ gộp kết quả sau đó, giảm số lần nhiều core cập nhật cùng dữ liệu.
+**Answer:** Each thread writes to its own private counter and merges results only afterward, reducing how often multiple cores update shared data.
 
-**Câu 9.** perf c2c có thể giúp điều tra điều gì?
+**Question 9.** What can `perf c2c` help investigate?
 
-**Trả lời:** Nó có thể chỉ ra cache-to-cache traffic và địa chỉ có HITM; cần ánh xạ địa chỉ về trường dữ liệu để xác nhận false sharing.
+**Answer:** It can pinpoint cache-to-cache traffic and addresses with HITM; map those addresses back to data fields to confirm false sharing.
 
-**Câu 10.** Vì sao phải benchmark lại sau khi padding?
+**Question 10.** Why must you re-benchmark after adding padding?
 
-**Trả lời:** Padding có thể giảm coherence contention nhưng tăng footprint và ảnh hưởng locality; chỉ phép đo trên workload mục tiêu mới xác nhận lợi ích tổng thể.
+**Answer:** Padding can reduce coherence contention while increasing footprint and affecting locality; only measuring on the target workload confirms net benefit.
 
-## Ghi nhớ
+## Key Takeaways
 
-Cache coherence thường phối hợp dữ liệu theo cache line. Khi hai core ghi vào các biến khác nhau trên cùng line, quyền sở hữu line có thể chuyển qua lại và tạo false sharing. True sharing xảy ra khi nhiều core thực sự cập nhật cùng biến; padding không loại bỏ được tranh chấp logic đó.
+Cache coherence generally coordinates data by cache line. When two cores write to different variables on the same line, line ownership can bounce back and forth, creating false sharing. True sharing happens when multiple cores actually update the same variable; padding cannot eliminate that logical contention.
 
-Alignment và padding có thể tách các trường nóng, nhưng cần dựa trên kích thước line/destructive interference của nền tảng và xác minh layout thực tế. Per-thread counters, sharding, block partitioning và batch updates thường giảm cập nhật chia sẻ. Atomic và memory ordering không tự loại bỏ false sharing. Hãy dùng profile và cache-to-cache evidence để tìm đúng địa chỉ, benchmark trước/sau trong điều kiện ổn định, rồi cân nhắc throughput cùng memory footprint và locality.
+Alignment and padding can separate hot fields, yet should be guided by the platform's line/destructive interference size and verified against actual layout. Per-thread counters, sharding, block partitioning, and batch updates generally reduce shared writes. Atomics and memory ordering do not automatically remove false sharing. Use profiling and cache-to-cache evidence to pinpoint exact addresses, benchmark before/after under stable conditions, and weigh throughput alongside memory footprint and locality.

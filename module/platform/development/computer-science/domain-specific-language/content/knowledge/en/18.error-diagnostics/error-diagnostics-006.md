@@ -1,10 +1,10 @@
-﻿# Thông báo lỗi dễ hiểu trong DSL
+﻿# Clear Error Messages in a DSL
 
-Một DSL (*Domain-Specific Language*) cần giúp người dùng viết mô tả cho một miền cụ thể, chẳng hạn truy vấn dữ liệu, khai báo chính sách, cấu hình hạ tầng, workflow hoặc công thức nghiệp vụ. Khi đầu vào sai cú pháp hoặc không hợp lệ trong miền, hệ thống phải giải thích rõ vấn đề. Một thông báo chỉ ghi “Syntax error” hoặc “Invalid input” cho biết có lỗi nhưng không giúp người viết tìm nguyên nhân.
+A DSL (*Domain-Specific Language*) must help users write descriptions for a specific domain, such as data queries, policy declarations, infrastructure configuration, workflows, or business formulas. When input has invalid syntax or violates domain rules, the system must explain the issue clearly. A message stating only "Syntax error" or "Invalid input" signals an error without helping the author locate its cause.
 
-**Thông báo lỗi dễ hiểu** (*clear diagnostics*) là thông tin được tạo ra khi lexer, parser, semantic analyzer, type checker, validator hoặc runtime phát hiện một vấn đề. Một diagnostic tốt cho biết lỗi nằm ở đâu, hệ thống mong đợi điều gì, đầu vào thực tế có gì và người dùng có thể làm gì tiếp theo.
+**Clear diagnostics** are information generated when a lexer, parser, semantic analyzer, type checker, validator, or runtime detects an issue. A good diagnostic indicates where the error occurred, what the system expected, what the input actually contained, and what the user can do next.
 
-Ví dụ, DSL cấu hình tác vụ có thể chứa:
+For example, a task-configuration DSL might contain:
 
 ```text
 task "build" {
@@ -13,135 +13,135 @@ task "build" {
 }
 ```
 
-Nếu timeout yêu cầu kiểu Duration, thông báo “Invalid value” là chưa đủ. Người dùng cần biết thuộc tính timeout phải là thời lượng, giá trị hiện tại là chuỗi và có thể viết 30s hoặc 2m.
+If `timeout` expects a `Duration` type, an "Invalid value" message is insufficient. The user needs to know that `timeout` must be a duration, the current value is a string, and examples like `30s` or `2m` are valid.
 
-Thông báo lỗi là một phần của thiết kế ngôn ngữ và trải nghiệm sử dụng. Cách diễn đạt tốt giúp người dùng sửa lỗi nhanh, giảm trao đổi với nhóm phát triển và làm cho DSL đáng tin cậy hơn.
+Error messages are part of language design and user experience. Clear wording helps users fix bugs faster, reduces back-and-forth with the development team, and makes the DSL more trustworthy.
 
-## 1. Diagnostic là gì?
+## 1. What is a diagnostic?
 
-**Diagnostic** là bản ghi mô tả vấn đề hoặc thông tin được phát hiện trong quá trình xử lý DSL. Diagnostic có thể là lỗi, cảnh báo hoặc thông tin hỗ trợ người dùng.
+A **diagnostic** is a record describing an issue or informational note detected during DSL processing. A diagnostic can be an error, warning, or informational aid for the user.
 
-Các giai đoạn khác nhau có thể tạo diagnostic:
+Different phases can emit diagnostics:
 
-- **Lexer:** ký tự không hợp lệ, chuỗi chưa đóng, literal sai định dạng.
-- **Parser:** thiếu dấu đóng block, toán tử ở sai vị trí, thiếu toán hạng.
-- **Semantic analyzer:** tên thuộc tính không tồn tại, tham chiếu không hợp lệ, thao tác không được hỗ trợ.
-- **Type checker:** kiểu dữ liệu không tương thích, đối số sai kiểu, phép toán không áp dụng được.
-- **Domain validator:** giá trị nằm ngoài giới hạn nghiệp vụ, hai tùy chọn xung đột.
-- **Runtime:** tài nguyên không truy cập được, dịch vụ từ chối thao tác hoặc điều kiện thực thi không còn đúng.
+- **Lexer:** invalid characters, unclosed strings, malformed literals.
+- **Parser:** missing block-closing braces, misplaced operators, missing operands.
+- **Semantic analyzer:** non-existent property names, invalid references, unsupported operations.
+- **Type checker:** incompatible data types, mismatched argument types, inapplicable operators.
+- **Domain validator:** values outside business limits, conflicting options.
+- **Runtime:** unreachable resources, service rejections, or execution conditions no longer holding.
 
-Diagnostic không nhất thiết đồng nghĩa với exception. Exception thường là cơ chế báo một tình huống bất thường trong quá trình chạy chương trình. Diagnostic là thông tin có cấu trúc được thiết kế để hiển thị cho người viết DSL, công cụ hoặc hệ thống khác. Ứng dụng có thể bắt exception rồi chuyển nó thành diagnostic phù hợp, nhưng không nên hiển thị stack trace nội bộ như thông báo lỗi cho người dùng.
+Diagnostics are not synonymous with exceptions. An exception is typically a mechanism signaling an abnormal condition during program execution. A diagnostic is structured information designed for presentation to DSL authors, tools, or downstream systems. Applications may catch exceptions and turn them into appropriate diagnostics, but should never dump raw internal stack traces as user-facing error messages.
 
-### Diagnostic khác log như thế nào?
+### How do diagnostics differ from logs?
 
-Log thường phục vụ vận hành và điều tra hệ thống. Diagnostic phục vụ người đang viết, kiểm tra hoặc thực thi DSL.
+Logs primarily serve operations and system investigation. Diagnostics serve people authoring, validating, or running DSLs.
 
-| Đặc điểm | Diagnostic | Log |
+| Characteristic | Diagnostic | Log |
 |---|---|---|
-| Đối tượng đọc | Người viết DSL, editor, CLI | Nhà phát triển, vận hành |
-| Mục tiêu | Giải thích vấn đề và cách xử lý | Ghi lại sự kiện và ngữ cảnh kỹ thuật |
-| Vị trí nguồn | Thường rất quan trọng | Có thể không có |
-| Cách diễn đạt | Theo ngôn ngữ miền | Có thể thiên về kỹ thuật |
-| Định dạng | Có cấu trúc, hướng tới người dùng | Thường theo schema log |
-| Dữ liệu nhạy cảm | Chỉ hiển thị phần cần thiết | Tuân theo chính sách logging |
+| Target audience | DSL authors, editors, CLI | Developers, operators |
+| Goal | Explain issues and remediation | Record events and technical context |
+| Source location | Usually crucial | May be absent |
+| Phrasing | In domain language | May be heavily technical |
+| Format | Structured, user-oriented | Usually conforms to log schema |
+| Sensitive data | Show only what is necessary | Follows logging policies |
 
-Một diagnostic có thể được ghi vào log, nhưng hai loại thông tin nên có mục đích và mức chi tiết riêng.
+A diagnostic may be written to logs, yet the two kinds of records should maintain distinct purposes and detail levels.
 
-## 2. Thành phần của một thông báo lỗi tốt
+## 2. Components of a good error message
 
-Không phải lỗi nào cũng cần mọi trường, nhưng một diagnostic hữu ích thường gồm:
+Not every error needs every field, yet a helpful diagnostic usually contains:
 
-1. **Severity:** mức độ như error, warning hoặc info.
-2. **Error code:** mã ổn định để tra cứu và tham chiếu.
-3. **Title hoặc message:** mô tả ngắn gọn vấn đề.
-4. **Source location:** vị trí xảy ra lỗi trong tệp hoặc đầu vào.
-5. **Source excerpt:** đoạn nguồn liên quan, nếu có thể hiển thị an toàn.
-6. **Expected:** hệ thống đang mong đợi điều gì.
-7. **Found:** hệ thống thực tế nhận được gì.
-8. **Explanation:** vì sao cấu trúc hoặc giá trị không hợp lệ.
-9. **Suggestion:** bước sửa có thể thực hiện.
-10. **Related locations:** vị trí liên quan, chẳng hạn khai báo gốc hoặc tham chiếu gây xung đột.
-11. **Documentation link:** tài liệu chi tiết nếu vấn đề phức tạp.
+1. **Severity:** level such as error, warning, or info.
+2. **Error code:** stable identifier for lookup and reference.
+3. **Title or message:** brief description of the issue.
+4. **Source location:** where the error occurred in the file or input.
+5. **Source excerpt:** relevant source snippet, if safely displayable.
+6. **Expected:** what the system expected.
+7. **Found:** what the system actually received.
+8. **Explanation:** why the construct or value is invalid.
+9. **Suggestion:** an actionable repair step.
+10. **Related locations:** related sites, such as the original declaration or a conflicting reference.
+11. **Documentation link:** detailed docs if the issue is complex.
 
-Ví dụ:
+Example:
 
 ```text
-error DSL-TYPE-014: timeout phải là giá trị Duration
+error DSL-TYPE-014: timeout must be a Duration value
 
   --> pipeline.dsl:3:15
    |
  3 |     timeout = "fast"
    |               ^^^^^^
    |
-   = expected: Duration, ví dụ 30s hoặc 2m
+   = expected: Duration, such as 30s or 2m
    = found: String "fast"
-   = help: đổi giá trị thành 30s nếu muốn chờ 30 giây
+   = help: change the value to 30s if you want to wait 30 seconds
 ```
 
-Thông báo này cho người dùng biết thuộc tính nào sai, sai ở đâu, kiểu nào được yêu cầu, kiểu nào đã nhận và cách sửa có thể áp dụng.
+This message tells the user which property failed, where it failed, which type is required, which type was supplied, and an applicable fix.
 
-### Ưu tiên thông tin quan trọng
+### Prioritize critical information
 
-Người dùng thường cần biết vấn đề và vị trí trước khi đọc chi tiết kỹ thuật. Một cách sắp xếp hợp lý:
+Users usually need to know the issue and location before reading technical details. A logical ordering:
 
-- Dòng đầu: vấn đề chính.
-- Tiếp theo: vị trí và đoạn nguồn.
-- Sau đó: điều mong đợi và điều thực tế.
-- Cuối cùng: gợi ý hoặc liên kết tài liệu.
+- First line: primary problem.
+- Next: location and source excerpt.
+- Then: expected vs. actual.
+- Finally: suggestions or documentation links.
 
-Không nên mở đầu bằng tên lớp parser, stack trace, tên production nội bộ hoặc mã nguồn compiler nếu những chi tiết đó không giúp người dùng sửa lỗi.
+Avoid opening with parser class names, stack traces, internal production names, or compiler source references if those details do not help the user fix the problem.
 
-## 3. Viết message ngắn, cụ thể và hướng đến người dùng
+## 3. Writing concise, specific, user-oriented messages
 
-Một thông báo dễ hiểu nên nói trực tiếp điều gì sai. Tránh những câu quá chung chung, bị động hoặc chỉ lặp lại tên lỗi nội bộ.
+An understandable message states directly what is wrong. Avoid vague, passive phrasing or merely repeating internal error names.
 
-| Thông báo kém hữu ích | Thông báo rõ hơn |
+| Less helpful message | Clearer message |
 |---|---|
-| Invalid input | Thuộc tính timeout cần một giá trị thời lượng |
-| Parse failed | Thiếu dấu đóng block task |
-| Type mismatch | retries cần số nguyên; bạn đã nhập chuỗi "three" |
-| Unknown symbol | Không tìm thấy trường customer.region trong kiểu Customer |
-| Operation failed | Không thể đọc tệp cấu hình tại đường dẫn đã cung cấp |
-| Unexpected token | Sau AND cần một điều kiện, nhưng gặp dấu đóng block |
+| Invalid input | Property `timeout` requires a duration value |
+| Parse failed | Missing closing brace for `task` block |
+| Type mismatch | `retries` requires an integer; got string `"three"` |
+| Unknown symbol | Field `customer.region` was not found on type `Customer` |
+| Operation failed | Could not read configuration file at the provided path |
+| Unexpected token | Expected a condition after `AND`, found block closing brace |
 
-### Dùng thuật ngữ của miền
+### Use domain terminology
 
-Nếu người dùng DSL là chuyên viên vận hành, thông báo nên nói “tên môi trường” hoặc “dịch vụ” thay vì “AST node” hoặc “symbol table”. Nếu DSL hướng đến nhà phát triển, thuật ngữ như identifier, expression hoặc type có thể phù hợp.
+If DSL users are operations specialists, messages should say "environment name" or "service" instead of "AST node" or "symbol table". If the DSL targets developers, terms like identifier, expression, or type may fit well.
 
-Ví dụ:
+Example:
 
-- Với DSL nghiệp vụ: “Không tìm thấy mã khách hàng trong danh sách đã chọn.”
-- Với DSL dành cho lập trình viên: “Identifier customerId chưa được khai báo trong phạm vi hiện tại.”
+- Business DSL: "Customer code was not found in the selected list."
+- Developer DSL: "Identifier `customerId` is not declared in the current scope."
 
-Cùng một lỗi có thể cần cách diễn đạt khác nhau theo nhóm người dùng. Từ vựng của diagnostic nên thống nhất với tài liệu và giao diện của DSL.
+The same error may warrant different phrasing depending on the user group. Diagnostic vocabulary should align with DSL documentation and UI.
 
-### Tránh đổ lỗi cho người dùng
+### Avoid blaming the user
 
-Thông báo nên mô tả trạng thái của đầu vào hoặc yêu cầu của ngôn ngữ, không phán xét người viết. Nên viết “Giá trị này cần nằm trong khoảng 1 đến 10” thay vì “Bạn nhập sai”. Cách diễn đạt trung tính giúp người dùng tập trung vào việc sửa vấn đề.
+Messages should describe the state of the input or language requirements, not judge the author. Write "This value must be between 1 and 10" instead of "You entered a wrong value". Neutral phrasing keeps the user focused on fixing the issue.
 
-## 4. Chỉ rõ vị trí lỗi trong mã nguồn
+## 4. Pinpointing the error location in source code
 
-Một thông báo chỉ có nội dung mà không có vị trí thường buộc người dùng tìm kiếm thủ công. Với DSL dạng văn bản, source location là thành phần rất quan trọng.
+A message with text alone and no location forces users to search manually. For text-based DSLs, source location is critical.
 
-Vị trí có thể gồm:
+Location may include:
 
-- Tên tệp hoặc nguồn đầu vào.
-- Số dòng.
-- Số cột.
-- Offset bắt đầu và kết thúc.
-- Phạm vi nguồn (*source span*) bao phủ đoạn liên quan.
+- File name or input source.
+- Line number.
+- Column number.
+- Start and end offsets.
+- *Source span* covering the relevant segment.
 
-Ví dụ:
+Example:
 
 ```text
 pipeline.dsl:8:12-8:18
 ```
 
-Có thể hiểu là lỗi nằm trên dòng 8, từ cột 12 đến cột 18 theo quy ước hiển thị của công cụ.
+This indicates the error lies on line 8, from column 12 to column 18 under the tool's display convention.
 
-### Đánh dấu đúng đoạn gây lỗi
+### Highlight the exact offending snippet
 
-Giả sử người dùng viết:
+Suppose the user writes:
 
 ```text
 task "deploy" {
@@ -149,11 +149,11 @@ task "deploy" {
 }
 ```
 
-Thông báo nên đánh dấu chuỗi "many" vì đây là giá trị có kiểu không phù hợp. Nếu chỉ đánh dấu cả dòng hoặc cả tệp, người dùng khó biết chính xác thành phần cần sửa.
+The message should highlight the string `"many"` because that is the value with the incompatible type. Highlighting the entire line or entire file makes it harder for users to spot the exact component to fix.
 
-### Vị trí có thể là một vùng, không chỉ một điểm
+### Locations can be ranges, not just points
 
-Một số lỗi liên quan đến nhiều đoạn nguồn. Ví dụ, một thuộc tính bị khai báo trùng có thể cần chỉ cả khai báo mới và khai báo đầu tiên:
+Some errors involve multiple source segments. For example, a duplicate property declaration may need to show both the new declaration and the first declaration:
 
 ```text
 defaults {
@@ -166,245 +166,245 @@ task "build" {
 }
 ```
 
-Diagnostic có thể trỏ vào khai báo thứ hai và liên kết tới khai báo thứ nhất để giải thích xung đột.
+The diagnostic can point to the second declaration and link back to the first declaration to explain the conflict.
 
-### Quy ước dòng và cột
+### Line and column conventions
 
-Cần thống nhất:
+Conventions must be consistent:
 
-- Dòng và cột bắt đầu từ 0 hay 1.
-- Cột được tính theo byte, code point, UTF-16 code unit hay ký tự hiển thị.
-- Tab được hiển thị như thế nào.
-- Ký tự Unicode kết hợp được tính ra sao.
-- Source span có bao gồm ký tự cuối hay dùng khoảng nửa mở.
+- Are lines and columns 0-based or 1-based?
+- Are columns measured in bytes, code points, UTF-16 code units, or display characters?
+- How are tabs displayed?
+- How are Unicode combining characters counted?
+- Are source spans inclusive of the last character or half-open intervals?
 
-Editor và CLI có thể dùng cách biểu diễn khác nhau, nhưng vị trí nội bộ cần có quy ước rõ để chuyển đổi nhất quán. Nếu văn bản có tiếng Việt hoặc ký tự Unicode, việc tính cột theo byte có thể khiến dấu gạch dưới hiển thị lệch khỏi ký tự người dùng nhìn thấy.
+Editors and CLIs may use different presentations, yet internal locations need clear rules for consistent conversion. When source text contains Vietnamese or Unicode characters, counting columns in bytes can cause underlines to shift away from the visible characters.
 
-## 5. Giải thích điều mong đợi và điều thực tế
+## 5. Explaining expected vs. actual
 
-Một trong những cách hữu ích nhất để giải thích lỗi là nêu rõ **expected** và **found**.
+One of the most effective ways to explain an error is stating **expected** and **found**.
 
-Ví dụ:
+Example:
 
 ```text
-error: sau toán tử >= cần một biểu thức
-  found: từ khóa then
+error: expected an expression after operator >=
+  found: keyword then
 ```
 
-Hoặc:
+Or:
 
 ```text
-error: thuộc tính retries cần Integer
-  expected: số nguyên từ 0 đến 5
+error: property retries requires Integer
+  expected: an integer from 0 to 5
   found: String "three"
 ```
 
-Thông tin này giúp người dùng hiểu quy tắc bị vi phạm mà không phải đọc toàn bộ đặc tả grammar.
+This helps the user grasp the violated rule without reading the full grammar specification.
 
-### Expected không nên là danh sách kỹ thuật quá dài
+### Expected should not be an overly long technical list
 
-Parser có thể có hàng chục token hợp lệ ở một vị trí. Hiển thị toàn bộ danh sách token nội bộ sẽ khiến message khó đọc.
+A parser may permit dozens of valid tokens at a given spot. Displaying the entire internal token list makes messages unreadable.
 
-Thay vì liệt kê IDENTIFIER, STRING, NUMBER, TRUE, FALSE, LPAREN, NOT, NULL và nhiều token khác, nên nhóm chúng theo khái niệm:
+Instead of listing `IDENTIFIER`, `STRING`, `NUMBER`, `TRUE`, `FALSE`, `LPAREN`, `NOT`, `NULL`, and more, group them conceptually:
 
 ```text
-Sau toán tử so sánh, cần một giá trị hoặc biểu thức.
+Expected a value or expression after the comparison operator.
 ```
 
-Nếu người dùng cần thông tin chi tiết hơn, công cụ có thể hiển thị danh sách token trong phần mở rộng hoặc chế độ debug.
+If users want more details, tools can reveal the token list in an expandable section or debug mode.
 
-### Nêu rõ phạm vi giá trị
+### State value ranges explicitly
 
-Thông báo “giá trị không hợp lệ” không đủ cụ thể. Nếu có ràng buộc, hãy đưa ra ràng buộc đó:
+"Invalid value" is insufficiently specific. If a constraint exists, state it:
 
 ```text
-error: retries phải nằm trong khoảng 0 đến 5
+error: retries must be between 0 and 5
   found: 8
-  help: chọn một số nguyên từ 0 đến 5
+  help: choose an integer from 0 to 5
 ```
 
-Với thuộc tính có đơn vị, cần nêu cả đơn vị:
+For properties with units, state the units as well:
 
 ```text
-timeout cần giá trị thời lượng, ví dụ 500ms, 30s hoặc 2m.
+timeout requires a duration value, such as 500ms, 30s, or 2m.
 ```
 
-## 6. Phân biệt các loại lỗi để chọn cách diễn đạt
+## 6. Distinguishing error categories to choose phrasing
 
-Thông báo tốt phụ thuộc vào giai đoạn phát hiện lỗi. Không nên gọi mọi vấn đề là lỗi cú pháp.
+Good messages depend on the phase that caught the error. Do not label every problem a syntax error.
 
-### 6.1. Lỗi từ vựng (lexical error)
+### 6.1. Lexical error
 
-Lexer không thể nhận diện một chuỗi ký tự thành token hợp lệ.
+The lexer cannot recognize a character sequence as a valid token.
 
 ```text
 name = "catalog
 ```
 
-Thông báo rõ:
+Clear message:
 
 ```text
-Chuỗi chưa được đóng dấu ngoặc kép.
-Thêm dấu ngoặc kép ở cuối giá trị name.
+String is missing a closing double quote.
+Add a double quote at the end of the name value.
 ```
 
-### 6.2. Lỗi cú pháp (syntax error)
+### 6.2. Syntax error
 
-Token hợp lệ nhưng thứ tự hoặc cấu trúc không phù hợp grammar.
+Tokens are valid, yet order or structure violates the grammar.
 
 ```text
 when order.total >=
 then shipping.fee = 0
 ```
 
-Thông báo rõ:
+Clear message:
 
 ```text
-Sau toán tử >= cần một giá trị hoặc biểu thức.
-Hiện tại parser gặp từ khóa then.
+Expected a value or expression after operator >=.
+Parser encountered keyword then instead.
 ```
 
-### 6.3. Lỗi tham chiếu (name resolution error)
+### 6.3. Name resolution error
 
-Cấu trúc đúng cú pháp nhưng tên không tồn tại hoặc không nằm trong phạm vi.
+Syntax is valid, yet the name does not exist or is out of scope.
 
 ```text
 when order.totla > 100000
 ```
 
-Thông báo:
+Message:
 
 ```text
-Không tìm thấy thuộc tính "totla" trong Order.
-Bạn có muốn dùng "total" không?
+Property "totla" was not found on Order.
+Did you mean "total"?
 ```
 
-### 6.4. Lỗi kiểu (type error)
+### 6.4. Type error
 
-Tên và cấu trúc có thể hợp lệ, nhưng kiểu dữ liệu không tương thích.
+Names and structure are valid, yet data types are incompatible.
 
 ```text
 retries = "three"
 ```
 
-Thông báo:
+Message:
 
 ```text
-retries cần số nguyên, nhưng giá trị hiện tại là chuỗi.
-Ví dụ hợp lệ: retries = 3
+retries requires an integer, but the current value is a string.
+Valid example: retries = 3
 ```
 
-### 6.5. Lỗi ràng buộc miền (domain validation error)
+### 6.5. Domain validation error
 
-Giá trị đúng kiểu nhưng vi phạm quy tắc nghiệp vụ.
+Value has the right type yet violates a business rule.
 
 ```text
 discount = 150%
 ```
 
-Thông báo:
+Message:
 
 ```text
-discount không được vượt quá 100%.
-Giá trị hiện tại là 150%.
+discount cannot exceed 100%.
+Current value is 150%.
 ```
 
-### 6.6. Lỗi runtime
+### 6.6. Runtime error
 
-Cấu trúc đã qua parsing và validation nhưng thao tác không thể hoàn tất trong môi trường thực thi.
+The construct passed parsing and validation, yet the operation cannot complete in the execution environment.
 
 ```text
-Không thể kết nối tới dịch vụ vận chuyển.
-Hãy kiểm tra trạng thái dịch vụ hoặc thử lại sau.
+Unable to connect to the shipping service.
+Check the service status or retry later.
 ```
 
-Phân biệt loại lỗi giúp người dùng biết cần sửa văn bản, cập nhật mô hình miền hay kiểm tra môi trường chạy.
+Distinguishing error types lets users know whether to fix text, update the domain model, or inspect the runtime environment.
 
-## 7. Gợi ý sửa lỗi phải cụ thể và an toàn
+## 7. Fix suggestions must be specific and safe
 
-Một diagnostic có thể có phần **help** hoặc **suggestion**. Gợi ý tốt chỉ ra một hành động có thể thực hiện, thay vì nói chung chung “hãy kiểm tra lại”.
+A diagnostic can include a **help** or **suggestion** section. A good suggestion points to an actionable step instead of generically saying "please check again".
 
-Ví dụ:
+Examples:
 
-- “Thêm dấu đóng block để kết thúc task.”
-- “Đổi retries thành một số nguyên từ 0 đến 5.”
-- “Tên trường đúng có thể là total.”
-- “Thêm khai báo region trong block environment.”
+- "Add a closing brace to end the `task` block."
+- "Change `retries` to an integer between 0 and 5."
+- "The intended field name may be `total`."
+- "Add a `region` declaration inside the `environment` block."
 
-### Phân biệt gợi ý với sửa tự động
+### Distinguishing suggestions from automatic fixes
 
-Một số công cụ có thể đề xuất quick fix. Người dùng chọn chấp nhận thì editor mới thay đổi văn bản.
+Some tools propose quick fixes. Only when the user accepts should the editor modify the text.
 
-Ví dụ, với tên trường gần đúng:
+For example, with a nearly matching field name:
 
 ```text
 order.totla
 ```
 
-công cụ có thể đề xuất thay totla bằng total. Đây nên là một gợi ý có thể xem trước, vì hệ thống không phải lúc nào cũng biết người dùng định viết trường nào.
+the tool can propose replacing `totla` with `total`. This should be a previewable suggestion because the system cannot always be certain which field the user meant.
 
-### Chỉ đề xuất khi có đủ cơ sở
+### Suggest only with sufficient basis
 
-Không nên tạo gợi ý sửa chỉ dựa trên phỏng đoán yếu. Nếu có nhiều lựa chọn gần giống nhau, hãy liệt kê một số khả năng hoặc yêu cầu người dùng kiểm tra schema.
+Do not emit fix suggestions based on weak guesses. If multiple similar choices exist, list several candidates or ask the user to inspect the schema.
 
-Ví dụ:
+Example:
 
 ```text
-Không tìm thấy trường "status".
-Các trường có sẵn: state, statusCode, paymentStatus.
+Field "status" not found.
+Available fields: state, statusCode, paymentStatus.
 ```
 
-Trong trường hợp này, tự động thay bằng một trường bất kỳ có thể làm thay đổi ý nghĩa nghiệp vụ.
+In this case, automatically picking one field could alter business meaning.
 
-### Không tự ý sửa nội dung khi báo lỗi
+### Do not silently modify content when reporting errors
 
-Thông báo diagnostic nên giữ vai trò giải thích. Nếu editor hỗ trợ tự sửa, thao tác cần có preview hoặc sự chấp thuận rõ ràng của người dùng. Không nên âm thầm thay đổi chính sách, cấu hình hoặc quy tắc đang được biên tập.
+Diagnostic messages serve to explain. If an editor supports auto-fix, edits require a preview or explicit user approval. Never silently modify policies, configurations, or rules being edited.
 
-## 8. Dùng mã lỗi ổn định
+## 8. Using stable error codes
 
-Mã lỗi (*diagnostic code*) giúp tham chiếu một loại vấn đề mà không phụ thuộc hoàn toàn vào câu chữ hiển thị.
+A *diagnostic code* helps reference an issue category without depending solely on display wording.
 
-Ví dụ:
+Examples:
 
-| Code | Ý nghĩa |
+| Code | Meaning |
 |---|---|
-| DSL-PARSE-001 | Thiếu dấu đóng block |
-| DSL-NAME-004 | Không tìm thấy định danh |
-| DSL-TYPE-014 | Kiểu giá trị không tương thích |
-| DSL-DOMAIN-008 | Giá trị vượt giới hạn nghiệp vụ |
-| DSL-RUNTIME-003 | Không thể truy cập dịch vụ |
+| `DSL-PARSE-001` | Missing block closing delimiter |
+| `DSL-NAME-004` | Identifier not found |
+| `DSL-TYPE-014` | Incompatible value type |
+| `DSL-DOMAIN-008` | Value exceeds business limit |
+| `DSL-RUNTIME-003` | Service unreachable |
 
-Mã lỗi hữu ích cho tài liệu, tìm kiếm hỗ trợ, bộ lọc diagnostics, phân tích tần suất lỗi, tự động hóa và kiểm thử ổn định qua các phiên bản.
+Error codes are valuable for documentation, support lookups, diagnostic filters, error-frequency analytics, automation, and cross-version test stability.
 
-### Code cần ổn định
+### Codes must remain stable
 
-Nếu câu chữ được cải thiện hoặc dịch sang ngôn ngữ khác, code vẫn nên giữ nguyên nếu loại lỗi không thay đổi. Không nên tái sử dụng một code cũ cho ý nghĩa hoàn toàn khác vì công cụ bên ngoài có thể đang dựa vào nó.
+If wording improves or is translated into another language, the code should stay unchanged as long as the error kind has not changed. Never reuse an old code for a completely different meaning, as external tools may depend on it.
 
-Có thể tổ chức code theo nhóm parser, name resolution, type checking, validation và runtime. Mã cần đủ ngắn để người dùng tham chiếu và đủ rõ để tài liệu hóa.
+Codes can be grouped by parser, name resolution, type checking, validation, and runtime. Codes should be short enough for users to reference and clear enough to document.
 
-## 9. Severity – mức độ nghiêm trọng
+## 9. Severity – levels of seriousness
 
-Diagnostic thường có một mức độ để người dùng biết vấn đề có ngăn cản xử lý tiếp hay không.
+Diagnostics usually have a severity so users know whether the issue blocks further processing.
 
-- **Error:** lỗi khiến mô tả không thể được chấp nhận hoặc thực thi an toàn.
-- **Warning:** cấu trúc vẫn có thể xử lý, nhưng có nguy cơ tạo hành vi không mong muốn hoặc dùng tính năng sắp bị loại bỏ.
-- **Info:** thông tin hỗ trợ người dùng hiểu trạng thái hoặc kết quả.
-- **Hint:** gợi ý cải thiện tùy chọn.
+- **Error:** defect preventing the specification from being accepted or safely executed.
+- **Warning:** construct can still be processed, yet risks unwanted behavior or uses deprecated features.
+- **Info:** informational note helping users understand status or outcomes.
+- **Hint:** optional improvement suggestion.
 
-| Severity | Ý nghĩa | Hành động thường gặp |
+| Severity | Meaning | Typical action |
 |---|---|---|
-| Error | Không thể tiếp tục theo quy tắc hiện tại | Sửa trước khi chạy hoặc biên dịch |
-| Warning | Có thể tiếp tục nhưng cần xem xét | Đánh giá rủi ro hoặc thay đổi |
-| Info | Thông tin bổ sung | Đọc nếu cần |
-| Hint | Gợi ý cải thiện | Có thể áp dụng hoặc bỏ qua |
+| Error | Cannot proceed under current rules | Fix before running or compiling |
+| Warning | Can proceed, yet warrants review | Assess risk or modify |
+| Info | Supplemental information | Read if needed |
+| Hint | Improvement suggestion | Apply or ignore |
 
-Mức độ cần phản ánh đúng hậu quả. Nếu mọi thông báo đều là Error, người dùng khó phân biệt vấn đề nghiêm trọng với cảnh báo. Nếu lỗi thực sự lại chỉ là Warning, người dùng có thể bỏ qua và nhận kết quả sai.
+Severity must match actual impact. If every message is an Error, users struggle to distinguish critical issues from minor warnings. If an actual error is only a Warning, users may ignore it and get wrong results.
 
-## 10. Hiển thị ngữ cảnh và các vị trí liên quan
+## 10. Showing context and related locations
 
-Một lỗi có thể phụ thuộc vào nhiều phần của DSL. Chỉ đánh dấu vị trí phát hiện cuối cùng đôi khi chưa đủ.
+An error may depend on multiple parts of the DSL. Highlighting only the final detection spot is sometimes insufficient.
 
-Ví dụ, hai thuộc tính cùng khai báo một khóa:
+For example, two properties declaring the same key:
 
 ```text
 environment "production" {
@@ -417,65 +417,65 @@ task "publish" {
 }
 ```
 
-Nếu DSL không cho phép khai báo trùng trong cùng block, diagnostic nên trỏ tới dòng thứ hai và liên kết với dòng khai báo trước đó.
+If the DSL forbids duplicate declarations within the same block, the diagnostic should point to the second line and link to the previous declaration line.
 
-Một diagnostic có thể có:
+A diagnostic can include:
 
-- **Primary location:** vị trí chính cần người dùng xử lý.
-- **Related location:** vị trí khác giúp giải thích nguyên nhân.
-- **Context label:** mô tả vai trò của từng vị trí.
-- **Origin information:** nguồn cấu hình hoặc khai báo được kế thừa.
+- **Primary location:** main spot the user needs to address.
+- **Related location:** another spot helping explain the cause.
+- **Context label:** description of each location's role.
+- **Origin information:** inherited configuration or declaration source.
 
-Ví dụ:
+Example:
 
 ```text
-error DSL-CONFIG-006: timeout được khai báo nhiều lần
+error DSL-CONFIG-006: timeout is declared multiple times
 
   --> task.dsl:7:5
    |
  7 |     timeout = 120s
-   |     ^^^^^^^^ khai báo trùng
+   |     ^^^^^^^^ duplicate declaration
 
   --> task.dsl:6:5
    |
  6 |     timeout = 90s
-   |     -------- khai báo đầu tiên ở đây
+   |     -------- first declared here
 
-  help: giữ lại một giá trị timeout trong block task.
+  help: keep only one timeout value inside the task block.
 ```
 
-Với cấu hình kế thừa, diagnostic cũng có thể chỉ ra giá trị đến từ block cha hoặc profile nào. Điều này giúp người dùng hiểu vì sao giá trị hiệu lực khác với điều họ nhìn thấy ở vị trí hiện tại.
+With inherited configurations, diagnostics can also point out which parent block or profile supplied the value. This helps users see why the effective value differs from what they see locally.
 
-## 11. Tránh tạo quá nhiều lỗi dây chuyền
+## 11. Avoiding excessive cascading errors
 
-Một lỗi ban đầu có thể khiến parser hoặc semantic analyzer không hiểu phần còn lại. Nếu hệ thống tiếp tục phát ra hàng chục lỗi phụ, người dùng khó tìm ra nguyên nhân gốc.
+An initial error can prevent the parser or semantic analyzer from understanding what follows. If the system emits dozens of secondary errors, users struggle to find the root cause.
 
-Ví dụ, thiếu dấu đóng ngoặc có thể khiến nhiều dòng sau bị diễn giải sai. Thay vì báo từng token là lỗi độc lập, parser có thể báo lỗi đầu tiên và phục hồi tại một điểm đồng bộ.
+For instance, a missing closing parenthesis can cause several subsequent lines to misparse. Rather than flagging every token as an independent error, the parser can report the first error and recover at a synchronization point.
 
-### Root cause và cascading errors
+### Root cause and cascading errors
 
-- **Root cause:** lỗi gốc gây ra các vấn đề tiếp theo.
-- **Cascading error:** lỗi phát sinh do parser hoặc analyzer đã mất cấu trúc đúng sau lỗi trước.
+- **Root cause:** the original error triggering downstream issues.
+- **Cascading error:** an error arising because the parser or analyzer lost valid structure after an earlier error.
 
-Một công cụ tốt nên ưu tiên lỗi gốc có độ tin cậy cao, tránh báo lại cùng một vấn đề dưới nhiều dạng, gắn lỗi phụ với lỗi gốc khi có thể, tiếp tục phân tích ở vùng có thể phục hồi an toàn và giới hạn số lượng diagnostics nếu đầu vào quá lỗi.
+A good tool prioritizes high-confidence root errors, avoids reporting the same issue in multiple forms, links secondary errors to root errors where possible, resumes analysis in safely recoverable regions, and caps total diagnostics when input is heavily broken.
 
 ### Error recovery
 
-Parser có thể bỏ qua token đến dấu đóng block hoặc dấu phân cách để tiếp tục. Sau khi phục hồi, nó cần đánh dấu vùng cấu trúc chưa đáng tin cậy để semantic analyzer không tạo quá nhiều lỗi giả từ node bị hỏng.
+The parser can skip tokens up to a block closing brace or delimiter to continue. After recovering, it must flag unreliable AST regions so the semantic analyzer does not emit floods of bogus errors from damaged nodes.
 
-Thông báo phục hồi nên nói rõ parser đã bỏ qua hoặc không thể phân tích vùng nào. Người dùng cần biết một số kết quả hiển thị sau đó có thể bị ảnh hưởng bởi lỗi trước.
+Recovery notices should clarify which region the parser skipped or could not analyze. Users need to know later results may be affected by the earlier error.
 
-## 12. Diagnostic có cấu trúc và lớp hiển thị
+## 12. Structured diagnostics and presentation layers
 
-Không nên xây dựng diagnostic chỉ dưới dạng một chuỗi văn bản hoàn chỉnh. Tốt hơn là lưu nội dung có cấu trúc rồi để CLI, IDE hoặc API hiển thị theo cách phù hợp.
+Do not construct diagnostics solely as a single formatted text string. It is far better to store structured content and let the CLI, IDE, or API render it appropriately.
 
-Một mô hình khái quát:
+A general model:
 
 ```json
 {
   "code": "DSL-TYPE-014",
   "severity": "error",
-  "message": "timeout cần một giá trị Duration",
+  "message": "timeout requires a Duration value",
   "primaryLocation": {
     "source": "pipeline.dsl",
     "startOffset": 52,
@@ -485,67 +485,67 @@ Một mô hình khái quát:
   "found": "String",
   "suggestions": [
     {
-      "description": "Dùng 30s nếu muốn chờ 30 giây"
+      "description": "Use 30s if you want to wait 30 seconds"
     }
   ]
 }
 ```
 
-Mô hình này chỉ là ví dụ. Một triển khai có thể dùng class, record, protobuf hoặc schema riêng.
+This model is just an example. An implementation can use classes, records, protobuf, or a custom schema.
 
-### Vì sao nên tách dữ liệu và cách hiển thị?
+### Why separate data from presentation?
 
-- CLI có thể in source excerpt và caret.
-- IDE có thể gạch chân đoạn nguồn và hiển thị tooltip.
-- API có thể trả JSON để client tự render.
-- Công cụ CI có thể xuất định dạng tương thích với hệ thống báo cáo.
-- Giao diện web có thể nhóm lỗi theo tệp hoặc severity.
+- CLI can print source excerpts and carets.
+- IDE can underline source spans and show tooltips.
+- API can return JSON for clients to render.
+- CI tools can emit formats compatible with reporting systems.
+- Web UIs can group errors by file or severity.
 
-Nếu diagnostic chỉ là một chuỗi đã định dạng, mỗi client phải phân tích ngược văn bản để lấy code hoặc vị trí. Điều này dễ hỏng khi câu chữ thay đổi hoặc được dịch.
+If a diagnostic is only a preformatted string, every client must reverse-parse text to extract codes or positions. That breaks easily whenever wording changes or is translated.
 
-Cùng một diagnostic có thể được hiển thị ngắn gọn trong editor, chi tiết trong CLI hoặc dưới dạng JSON trong API. Dữ liệu cốt lõi như code, severity và source span vẫn nhất quán.
+The exact same diagnostic can be rendered concisely in an editor, verbosely in a CLI, or as JSON in an API. Core fields such as code, severity, and source span remain consistent.
 
-## 13. Thiết kế diagnostics cho CLI và IDE
+## 13. Designing diagnostics for CLI and IDE
 
 ### CLI
 
-CLI thường hiển thị danh sách lỗi theo thứ tự tệp và vị trí. Cần cân nhắc:
+CLIs usually display errors ordered by file and location. Consider:
 
-- Màu sắc không phải cách duy nhất để biểu thị severity.
-- Giữ thông tin đọc được khi terminal không hỗ trợ màu.
-- Có thể hiển thị source excerpt và dấu mũ.
-- Cho phép chế độ ngắn gọn hoặc chi tiết.
-- Có thể xuất JSON hoặc định dạng máy đọc được.
+- Color must not be the only way to indicate severity.
+- Keep output readable when terminals do not support color.
+- Optionally show source excerpts and carets.
+- Support concise or verbose modes.
+- Allow JSON or machine-readable output.
 
-Ví dụ:
+Example:
 
 ```text
-error[DSL-NAME-004]: không tìm thấy thuộc tính "totla"
+error[DSL-NAME-004]: property "totla" not found
  --> rules.dsl:12:15
   |
 12 | when order.totla > 100000
   |             ^^^^^
   |
-help: có thể bạn muốn viết "total"
+help: perhaps you meant "total"
 ```
 
-### IDE hoặc editor
+### IDE or editor
 
-Editor có thể cung cấp gạch chân đoạn lỗi, tooltip chứa message, danh sách diagnostics có thể lọc, điều hướng tới vị trí liên quan, quick fix và cập nhật diagnostics khi văn bản thay đổi.
+Editors can provide error underlines, message tooltips, filterable diagnostic lists, navigation to related locations, quick fixes, and live diagnostic updates as text changes.
 
-Editor thường cần parser chịu được đầu vào chưa hoàn chỉnh, vì người dùng có thể đang gõ dở một block hoặc biểu thức. Error recovery và incremental parsing vì vậy đặc biệt hữu ích.
+Editors typically need parsers that tolerate incomplete inputs because users are often mid-way through typing a block or expression. Error recovery and incremental parsing are therefore especially valuable.
 
-### API và công cụ CI
+### APIs and CI tools
 
-API nên trả code, severity, message hoặc message key, vị trí nguồn và related locations dưới dạng có cấu trúc. Công cụ CI có thể chuyển chúng thành annotation trên pull request hoặc báo cáo build.
+APIs should return code, severity, message or message key, source locations, and related locations in structured form. CI tools can convert them into pull-request annotations or build reports.
 
-Không nên để client phụ thuộc vào việc so khớp nguyên văn câu message. Code và schema mới là hợp đồng ổn định.
+Do not force clients to match exact message wording. Code and schema form the stable contract.
 
-## 14. Quốc tế hóa và ngôn ngữ hiển thị
+## 14. Internationalization and display language
 
-DSL có thể có từ khóa tiếng Anh nhưng người dùng viết và đọc diagnostics bằng tiếng Việt hoặc ngôn ngữ khác. Vì vậy, cần tách message data khỏi ngôn ngữ hiển thị.
+A DSL may use English keywords while users write and read diagnostics in Vietnamese or other languages. Thus, message data must be separated from display language.
 
-Một diagnostic có thể lưu code và tham số:
+A diagnostic can store a code and parameters:
 
 ```text
 code = DSL-TYPE-014
@@ -556,27 +556,27 @@ parameters = {
 }
 ```
 
-Lớp hiển thị dùng message template theo locale:
+The presentation layer applies a locale-specific message template:
 
-- Tiếng Việt: “Thuộc tính {field} cần kiểu {expectedType}, nhưng nhận được {actualType}.”
-- English: “Property {field} expects {expectedType}, but received {actualType}.”
+- Vietnamese: "Thuộc tính `{field}` cần kiểu `{expectedType}`, nhưng nhận được `{actualType}`."
+- English: "Property `{field}` expects `{expectedType}`, but received `{actualType}`."
 
-### Những điểm cần chú ý
+### Key considerations
 
-- Dùng message catalog thay vì ghép chuỗi rải rác trong parser.
-- Giữ thuật ngữ nhất quán với tài liệu.
-- Xử lý số nhiều và cách sắp xếp câu theo từng ngôn ngữ.
-- Không ghép câu bằng cách nối các đoạn dịch riêng lẻ.
-- Giữ code lỗi ổn định giữa các locale.
-- Hiển thị identifier, literal và source excerpt nguyên bản, trừ khi cần escape để bảo vệ giao diện.
+- Use message catalogs rather than scattering string concatenation across the parser.
+- Keep terminology consistent with documentation.
+- Handle plurals and word ordering per language.
+- Do not assemble sentences by concatenating individually translated fragments.
+- Keep error codes stable across locales.
+- Display identifiers, literals, and source excerpts verbatim, unless escaping is needed for UI safety.
 
-Thông báo được dịch cần giữ đúng ý nghĩa kỹ thuật. Không nên dịch tên token hoặc code nội bộ theo cách làm người dùng không thể tìm kiếm tài liệu tương ứng.
+Translated messages must preserve technical accuracy. Do not translate token names or internal codes in ways that prevent users from searching matching documentation.
 
-## 15. Bảo mật và quyền riêng tư trong diagnostics
+## 15. Security and privacy in diagnostics
 
-Thông báo lỗi có thể chứa một phần đầu vào hoặc dữ liệu môi trường. Cần hiển thị đủ để người dùng sửa nhưng không làm lộ thông tin nhạy cảm.
+Error messages may include part of the input or environment data. Show enough for the user to fix the issue without leaking sensitive details.
 
-Ví dụ, một cấu hình có thể chứa:
+For example, a configuration might contain:
 
 ```text
 database {
@@ -585,167 +585,167 @@ database {
 }
 ```
 
-Nếu lỗi nằm ở password, không nên in toàn bộ giá trị bí mật ra terminal, log hoặc CI report. Diagnostic có thể chỉ hiển thị tên thuộc tính và loại lỗi:
+If an error occurs on `password`, never print the secret value to terminals, logs, or CI reports. The diagnostic can show only the property name and error kind:
 
 ```text
-Giá trị password không đáp ứng chính sách bảo mật.
-Không hiển thị nội dung trường này trong thông báo lỗi.
+The password value does not satisfy the security policy.
+Field contents are omitted from this error message.
 ```
 
-Các nguyên tắc:
+Principles:
 
-- Che hoặc bỏ qua secret, token, mật khẩu và dữ liệu cá nhân.
-- Không đưa stack trace hoặc đường dẫn nội bộ nhạy cảm vào message dành cho người dùng.
-- Escape ký tự điều khiển và nội dung không tin cậy trước khi hiển thị terminal hoặc HTML.
-- Giới hạn độ dài source excerpt.
-- Không để nội dung DSL điều khiển định dạng terminal hoặc markup.
-- Tách thông tin chẩn đoán nội bộ khỏi thông tin công khai.
-- Kiểm soát quyền truy cập tới diagnostics và log chi tiết.
+- Mask or omit secrets, tokens, passwords, and personal data.
+- Keep stack traces and sensitive internal paths out of end-user messages.
+- Escape control characters and untrusted text before terminal or HTML rendering.
+- Cap source excerpt lengths.
+- Prevent DSL input from injecting terminal escape sequences or markup formatting.
+- Separate internal diagnostic details from public-facing info.
+- Control access to detailed diagnostics and logs.
 
-Trong môi trường phát triển, chế độ debug có thể cung cấp thêm thông tin kỹ thuật cho người có quyền. Chế độ người dùng cuối nên chỉ hiển thị nội dung cần thiết để hiểu và sửa lỗi.
+In development environments, debug mode can supply extra technical details to authorized personnel. End-user mode should show only what is needed to understand and fix the error.
 
-## 16. Đề xuất và sửa lỗi tự động
+## 16. Suggestions and automatic fixes
 
-Một hệ thống có thể hỗ trợ nhiều mức trợ giúp:
+A system can support multiple levels of assistance:
 
-1. **Explanation:** giải thích quy tắc bị vi phạm.
-2. **Suggestion:** đưa ra cách sửa có thể cân nhắc.
-3. **Quick fix:** cung cấp thao tác chỉnh sửa cụ thể để người dùng chấp nhận.
-4. **Automatic fix:** tự áp dụng thay đổi trong ngữ cảnh mà người dùng đã cho phép.
+1. **Explanation:** explains the violated rule.
+2. **Suggestion:** offers possible remedies to consider.
+3. **Quick fix:** supplies a concrete edit the user can accept.
+4. **Automatic fix:** automatically applies edits in user-approved contexts.
 
-Ví dụ, nếu thiếu dấu phẩy trong danh sách:
+For example, if a comma is missing in a list:
 
 ```text
 regions = ["north" "south"]
 ```
 
-parser hoặc analyzer có thể đề xuất:
+the parser or analyzer can propose:
 
 ```text
 regions = ["north", "south"]
 ```
 
-Quick fix cần có vùng thay thế rõ ràng và có thể xem trước. Một thay đổi cú pháp đơn giản thường dễ đề xuất hơn một thay đổi nghiệp vụ như đổi mức chiết khấu hoặc thay tên trường.
+Quick fixes need explicit replacement spans and previews. Simple syntactic edits are safer to suggest than business edits like changing a discount rate or renaming a field.
 
-Nếu tên trường gõ sai nhưng có nhiều trường gần giống, công cụ có thể đưa danh sách gợi ý. Cần sắp xếp theo độ phù hợp và tránh đưa quá nhiều lựa chọn không liên quan. Nếu không có lựa chọn đủ chắc chắn, message nên hướng dẫn tra schema thay vì tự động sửa.
+If a field name is misspelled and several fields look similar, the tool can display a ranked candidate list. Sort by relevance and avoid flooding with unrelated matches. If no candidate is confident enough, guide the user to check the schema instead of auto-fixing.
 
-## 17. Nhóm, sắp xếp và giới hạn diagnostics
+## 17. Grouping, sorting, and capping diagnostics
 
-Một tệp DSL lớn có thể tạo ra nhiều lỗi. Cách sắp xếp ảnh hưởng đến khả năng tìm và xử lý vấn đề.
+A large DSL file can yield many errors. Ordering affects how easily users find and resolve issues.
 
-Các cách nhóm phổ biến:
+Common grouping strategies:
 
-- Theo tệp và vị trí nguồn.
-- Theo severity.
-- Theo loại lỗi hoặc error code.
-- Theo lỗi gốc và lỗi phụ.
-- Theo block hoặc tài nguyên miền.
+- By file and source location.
+- By severity.
+- By error category or error code.
+- By root cause vs. secondary errors.
+- By block or domain resource.
 
-Một thứ tự thường hữu ích là lỗi ngăn cản parsing trước, sau đó đến lỗi tham chiếu, kiểu và validation. Tuy nhiên, nếu một lỗi ở đầu tệp gây ra nhiều lỗi giả phía sau, nên ưu tiên lỗi gốc thay vì chỉ sắp xếp theo loại.
+A useful ordering places parsing blockers first, followed by reference, type, and validation errors. Still, if an error near the top generates many bogus downstream errors, prioritize the root cause rather than sorting purely by category.
 
-Nếu có hàng nghìn lỗi, hệ thống có thể hiển thị một số lỗi đầu tiên và cho biết còn bao nhiêu lỗi, nhóm lỗi cùng nguyên nhân, ẩn lỗi dây chuyền có độ tin cậy thấp, cho phép mở rộng danh sách đầy đủ hoặc cung cấp bộ lọc. Không nên âm thầm bỏ lỗi mà không nói rằng kết quả đã bị giới hạn.
+When thousands of errors arise, the system can display the top slice and report how many remain, group errors with a shared cause, hide low-confidence cascading errors, allow expanding the full list, or offer filters. Never silently drop errors without noting that output was truncated.
 
-## 18. Duy trì chất lượng diagnostics
+## 18. Maintaining diagnostic quality
 
-Thông báo lỗi là một phần của API người dùng, vì vậy cần được duy trì khi grammar và semantics thay đổi.
+Error messages are part of the user API and must be maintained as grammar and semantics evolve.
 
-### Ví dụ lỗi có chủ đích
+### Intentional error examples
 
-Mỗi nhóm lỗi quan trọng nên có ví dụ đầu vào và diagnostic mong đợi. Ví dụ giúp duy trì vị trí, code và ý nghĩa thông báo.
+Each major error group should have sample inputs and expected diagnostics. Examples preserve locations, codes, and intended meaning.
 
-### Kiểm tra vị trí nguồn
+### Source location verification
 
-Với đầu vào có Unicode, tab, comment hoặc nhiều dòng, cần bảo đảm source span trỏ đúng đoạn người dùng nhìn thấy. Cách tính offset và cột cần thống nhất giữa lexer, parser và renderer.
+For inputs with Unicode, tabs, comments, or multiple lines, verify source spans point to exactly what the user sees. Offset and column calculations must match across lexer, parser, and renderer.
 
-### Giữ message code ổn định
+### Keep message codes stable
 
-Có thể thay câu chữ để dễ hiểu hơn nhưng cần tránh đổi code hoặc ý nghĩa code tùy tiện. Client và tài liệu bên ngoài có thể phụ thuộc vào mã đó.
+Wording can be refined for clarity, yet avoid arbitrarily changing codes or their meanings. Clients and external docs may rely on those codes.
 
-### Kiểm tra nhiều locale và định dạng
+### Test multiple locales and formats
 
-Một diagnostic nên được hiển thị hợp lý trong CLI, IDE và JSON. Nếu hỗ trợ nhiều ngôn ngữ, cần bảo đảm tham số được chèn đúng và không làm hỏng cấu trúc câu.
+A diagnostic should render sensibly in CLI, IDE, and JSON. When supporting multiple languages, verify parameters substitute properly without breaking grammar.
 
-### Bảo vệ dữ liệu nhạy cảm
+### Protect sensitive data
 
-Các trường secret hoặc dữ liệu riêng tư không được xuất hiện ngoài ý muốn trong source excerpt, message hoặc log. Nội dung người dùng cung cấp cần được escape trước khi render.
+Secret fields or private data must never leak unintentionally into source excerpts, messages, or logs. User-supplied input must be escaped prior to rendering.
 
-## 19. Quản lý message khi DSL thay đổi phiên bản
+## 19. Managing messages across DSL versions
 
-Grammar, type rules và domain model có thể thay đổi. Khi đó, diagnostics cũng cần được quản lý.
+Grammar, type rules, and domain models evolve. Diagnostics must be managed accordingly.
 
-Ví dụ, một phiên bản DSL có thuộc tính timeout kiểu số giây, còn phiên bản mới dùng Duration có đơn vị. Một lỗi kiểu cần được diễn đạt theo phiên bản đang xử lý:
+For example, an older DSL version had `timeout` in integer seconds, while a newer version uses a `Duration` with units. A type error must reflect the active version:
 
-- Phiên bản cũ: “timeout cần số giây.”
-- Phiên bản mới: “timeout cần giá trị thời lượng như 30s hoặc 2m.”
+- Old version: "`timeout` requires a number of seconds."
+- New version: "`timeout` requires a duration value such as `30s` or `2m`."
 
-Một số nguyên tắc:
+Guidelines:
 
-- Gắn diagnostic với phiên bản grammar hoặc schema phù hợp.
-- Giữ mã lỗi ổn định khi ý nghĩa lỗi không đổi.
-- Cập nhật message khi quy tắc hoặc thuật ngữ miền thay đổi.
-- Nêu rõ tính năng deprecated và phiên bản dự kiến loại bỏ.
-- Không để một code cũ mang ý nghĩa khác mà không có kế hoạch tương thích.
-- Tài liệu hóa các thay đổi có thể ảnh hưởng tới automation hoặc editor.
+- Tie diagnostics to the corresponding grammar or schema version.
+- Keep error codes stable when error meaning is unchanged.
+- Update messages when rules or domain terminology change.
+- Clearly note deprecated features and target removal versions.
+- Do not change an existing code's meaning without a compatibility plan.
+- Document changes that may impact automation or editors.
 
-Nếu client tự xử lý code lỗi, schema diagnostic cũng cần có version hoặc chính sách tương thích rõ ràng.
+If clients inspect error codes programmatically, diagnostic schemas also need clear versioning or compatibility policies.
 
-## 20. Quy trình thiết kế một thông báo dễ hiểu
+## 20. Workflow for designing a clear message
 
-Khi một thành phần DSL phát hiện lỗi, có thể đi theo trình tự:
+When a DSL component catches an error, follow this sequence:
 
-1. Xác định giai đoạn phát hiện: lexer, parser, semantic analysis, type checker, validator hay runtime.
-2. Xác định nguyên nhân gần nhất và phân biệt với lỗi dây chuyền.
-3. Chọn source span chính xác và các vị trí liên quan.
-4. Xác định điều hệ thống mong đợi.
-5. Ghi nhận đầu vào thực tế, có che dữ liệu nhạy cảm nếu cần.
-6. Viết message ngắn bằng thuật ngữ phù hợp với người dùng.
-7. Thêm explanation nếu nguyên nhân chưa rõ từ message chính.
-8. Đưa suggestion chỉ khi có cơ sở đủ tin cậy.
-9. Gán severity và mã lỗi ổn định.
-10. Chuyển diagnostic có cấu trúc cho CLI, IDE hoặc API.
-11. Render theo locale và định dạng mà client hỗ trợ.
-12. Giữ message, code và vị trí nhất quán qua các phiên bản.
+1. Identify the detection phase: lexer, parser, semantic analysis, type checker, validator, or runtime.
+2. Pinpoint the nearest cause and separate it from cascading errors.
+3. Choose an accurate primary source span and any related locations.
+4. Determine what the system expected.
+5. Capture actual input, masking sensitive data if needed.
+6. Write a concise message using user-appropriate terminology.
+7. Add an explanation if the cause is not obvious from the main message.
+8. Include a suggestion only when sufficiently justified.
+9. Assign a severity and stable error code.
+10. Pass the structured diagnostic to CLI, IDE, or API.
+11. Render in the client's supported locale and format.
+12. Keep messages, codes, and locations consistent across versions.
 
-Một message nên trả lời được ba câu hỏi: “Điều gì sai?”, “Nó nằm ở đâu?” và “Tôi có thể làm gì tiếp theo?”. Với lỗi phức tạp, thêm “Vì sao điều này không hợp lệ?” và “Nó liên quan tới phần nào khác?” sẽ giúp người dùng hiểu đầy đủ hơn.
+A message should answer three questions: "What is wrong?", "Where is it?", and "What can I do next?". For complex errors, adding "Why is this invalid?" and "What else does it relate to?" gives users a complete picture.
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common pitfalls
 
-**Chỉ ghi “Syntax error”.** Người dùng không biết parser đang mong đợi điều gì. Hãy nêu token hoặc cấu trúc cần có và vị trí lỗi.
+**Printing only "Syntax error".** Users cannot tell what the parser wanted. State the expected token or construct and the error position.
 
-**Hiển thị tên lớp hoặc production nội bộ.** Thông tin như RuleBlockContext có thể hữu ích cho người phát triển parser nhưng không giúp người dùng DSL. Hãy chuyển thành thuật ngữ miền.
+**Exposing internal class or production names.** Info like `RuleBlockContext` helps parser maintainers, not DSL users. Translate into domain terms.
 
-**Không hiển thị source location.** Người dùng phải tìm thủ công trong tệp dài. Cần có dòng, cột hoặc source span.
+**Omitting source locations.** Users have to search long files manually. Provide line, column, or source span.
 
-**Trộn lỗi cú pháp và lỗi ngữ nghĩa.** Một thuộc tính không tồn tại không nhất thiết là lỗi parser. Gọi đúng loại lỗi giúp người dùng tìm đúng phần cần sửa.
+**Mixing syntax errors with semantic errors.** A missing property is not necessarily a parser failure. Calling errors by their true category guides users to the right fix.
 
-**Hiển thị quá nhiều token mong đợi.** Danh sách nội bộ dài khiến message khó đọc. Nên nhóm theo khái niệm hoặc hiển thị chi tiết trong phần mở rộng.
+**Displaying too many expected tokens.** Long internal token lists impair readability. Group conceptually or move details to an expanded view.
 
-**Đề xuất sửa sai quá tự tin.** Một tên gần giống không bảo đảm là tên người dùng định viết. Hãy đưa suggestion có căn cứ và cho phép xem trước.
+**Making overconfident fix suggestions.** A similarly spelled name is not guaranteed to be what the user meant. Offer grounded suggestions with preview support.
 
-**Báo nhiều lỗi dây chuyền.** Một lỗi gốc có thể làm các dòng sau bị phân tích sai. Cần phục hồi có kiểm soát và ưu tiên nguyên nhân chính.
+**Emitting floods of cascading errors.** One root error can misparse subsequent lines. Use controlled recovery and prioritize the primary cause.
 
-**Để message phụ thuộc vào ngôn ngữ hiển thị.** Client không nên phân tích chuỗi tiếng Việt hoặc tiếng Anh để nhận diện lỗi. Hãy dùng diagnostic code và schema ổn định.
+**Making clients depend on display language.** Clients should never parse Vietnamese or English strings to recognize errors. Use stable diagnostic codes and schemas.
 
-**Làm lộ secret trong source excerpt.** Chỉ hiển thị phần cần thiết, che dữ liệu nhạy cảm và escape nội dung không tin cậy.
+**Leaking secrets in source excerpts.** Show only what is needed, mask sensitive values, and escape untrusted content.
 
-**Dùng cùng một severity cho mọi vấn đề.** Người dùng cần phân biệt lỗi chặn thực thi với cảnh báo hoặc gợi ý.
+**Using the same severity for every issue.** Users must distinguish execution-blocking errors from warnings or hints.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. Diagnostic là gì và khác log hoặc exception như thế nào?
-2. Một diagnostic dễ hiểu thường có những thành phần nào?
-3. Vì sao source span quan trọng với DSL dạng văn bản?
-4. Expected và found giúp người dùng hiểu lỗi ra sao?
-5. Phân biệt lỗi lexical, syntax, name resolution, type, domain validation và runtime.
-6. Khi nào nên đưa suggestion hoặc quick fix?
-7. Vì sao diagnostic code cần ổn định?
-8. Error và warning khác nhau ở hậu quả nào?
-9. Làm thế nào để liên kết một lỗi với các vị trí nguồn liên quan?
-10. Vì sao parser cần tránh tạo quá nhiều cascading errors?
-11. Tại sao nên lưu diagnostic có cấu trúc thay vì chỉ tạo một chuỗi?
-12. CLI, IDE và API có thể hiển thị cùng diagnostic theo những cách nào?
-13. Cần lưu ý gì khi hiển thị diagnostics bằng nhiều ngôn ngữ?
-14. Làm thế nào để tránh làm lộ secret trong thông báo lỗi?
-15. Một diagnostic tốt nên trả lời những câu hỏi nào để người dùng có thể tự sửa vấn đề?
+1. What is a diagnostic and how does it differ from logs or exceptions?
+2. What components does a clear diagnostic typically include?
+3. Why is source span important for text-based DSLs?
+4. How do `expected` and `found` help users understand errors?
+5. Distinguish lexical, syntax, name resolution, type, domain validation, and runtime errors.
+6. When should suggestions or quick fixes be offered?
+7. Why should diagnostic codes be stable?
+8. How do errors and warnings differ in impact?
+9. How can a diagnostic link an error to related source locations?
+10. Why should parsers avoid generating excessive cascading errors?
+11. Why store structured diagnostics instead of only formatted strings?
+12. How might CLI, IDE, and API display the same diagnostic differently?
+13. What must be considered when rendering diagnostics in multiple languages?
+14. How can secrets be kept out of error messages?
+15. Which questions should a good diagnostic answer so users can fix issues themselves?
 
-Khi thiết kế được thông báo dễ hiểu, DSL không chỉ phát hiện lỗi chính xác mà còn giúp người dùng hiểu quy tắc của ngôn ngữ, xác định đúng vị trí cần sửa và tiếp tục công việc với ít gián đoạn hơn.
+When clear error messages are designed thoughtfully, a DSL not only detects errors accurately but helps users learn the language's rules, pinpoint what needs repair, and continue their work with minimal disruption.

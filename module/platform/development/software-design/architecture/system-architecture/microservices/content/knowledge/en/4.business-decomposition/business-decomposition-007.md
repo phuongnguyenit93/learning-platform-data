@@ -1,91 +1,91 @@
-# Phân tích thay đổi đồng thời để tìm phần gắn kết chặt
+# Co-Change Analysis to Identify Tightly Coupled Components
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Khi phân rã một hệ thống thành các vi dịch vụ (microservices), ranh giới hợp lý không nhất thiết trùng với package, bảng dữ liệu, tầng kỹ thuật hay tên của từng chức năng trên giao diện. Một dấu hiệu đáng quan tâm là: **những phần nào của hệ thống thường phải thay đổi cùng nhau để hoàn thành một yêu cầu nghiệp vụ?**
+When decomposing a system into microservices, sound boundaries do not necessarily match existing packages, database tables, technical layers, or UI feature names. One telling signal is: **which parts of the system consistently have to change together to fulfill a business requirement?**
 
-Phân tích thay đổi đồng thời (*co-change analysis*, còn gọi là *logical/temporal coupling analysis*) khai thác lịch sử thay đổi mã nguồn để tìm các thành phần có xu hướng được sửa trong cùng commit, pull request hoặc công việc. Hai thành phần liên tục thay đổi cùng nhau có thể chia sẻ quy tắc nghiệp vụ, dữ liệu, giao diện không ổn định hoặc một trách nhiệm chưa được phân rã rõ. Chúng là ứng viên cần xem xét để đặt gần nhau trong một ranh giới module hoặc dịch vụ.
+*Co-change analysis* (also known as *logical/temporal coupling analysis*) mines source-control history to find components that tend to be modified in the same commit, pull request, or work item. Two components that repeatedly change together may share business rules, data, unstable interfaces, or an unclear responsibility. They are candidates to consider keeping close within a single module or service boundary.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-- Hiểu thế nào là thay đổi đồng thời, gắn kết nội bộ (*cohesion*) và phụ thuộc giữa các thành phần (*coupling*).
-- Thu thập một tập thay đổi đủ tin cậy; phân biệt bằng chứng từ Git với nguyên nhân thực sự của thay đổi.
-- Tính tần suất thay đổi chung và các chỉ số có chuẩn hóa để so sánh những cặp thành phần.
-- Nhìn ra cụm mã có gắn kết chặt, đánh giá ranh giới ứng viên theo nghiệp vụ và giao dịch.
-- Ghi lại quyết định kiến trúc kèm giới hạn của bằng chứng và cách kiểm chứng bằng các thay đổi tiếp theo.
+- Understand what co-change, *cohesion*, and *coupling* mean.
+- Collect a sufficiently reliable change dataset; distinguish Git evidence from actual root causes of change.
+- Compute co-change frequency and normalized metrics to compare component pairs.
+- Spot tightly cohesive clusters and evaluate candidate boundaries by business semantics and transactions.
+- Document architectural decisions along with evidence limitations and follow-up validation via upcoming changes.
 
-**Lưu ý cốt lõi:** thay đổi cùng nhau là *tín hiệu để điều tra*, không phải quy tắc máy móc rằng hai class/package luôn phải nằm trong cùng microservice.
+**Core note:** changing together is a *signal to investigate*, not a mechanical rule forcing two classes/packages into the same microservice.
 
-## 2. Ba khái niệm cần phân biệt
+## 2. Three Concepts to Distinguish
 
-### 2.1. Cohesion: phần bên trong có cùng lý do thay đổi
+### 2.1. Cohesion: Parts Inside Share the Same Reasons to Change
 
-Một module có gắn kết tốt khi các phần bên trong phục vụ một năng lực nghiệp vụ rõ ràng và thường thay đổi vì cùng nhóm yêu cầu. Ví dụ, kiểm tra tồn kho, đặt giữ hàng và giải phóng giữ hàng có thể thuộc cùng một năng lực quản lý tồn kho nếu chúng cùng bảo vệ một bất biến nghiệp vụ.
+A module exhibits good cohesion when its internals serve a clear business capability and typically change for the same group of requirements. For instance, stock checks, reservations, and reservation releases may belong to the same inventory management capability if they protect a shared business invariant.
 
-Cohesion không có nghĩa mọi file luôn phải sửa đồng thời. Điều quan trọng là **một ranh giới có trách nhiệm rõ, các quy tắc và dữ liệu sở hữu phù hợp, thay đổi liên quan tập trung vào đó**.
+Cohesion does not require every file to be edited simultaneously. What matters is **a boundary with crisp responsibility, appropriate rules and owned data, where related changes naturally concentrate**.
 
-### 2.2. Coupling: phần bên ngoài bị kéo theo thay đổi
+### 2.2. Coupling: External Parts Get Dragged into Changes
 
-Hai module gắn chặt có thể khiến một thay đổi ở A buộc B phải sửa, chạy kiểm thử hoặc triển khai cùng. Ví dụ, sửa cấu trúc dữ liệu Payment có thể làm Checkout phải sửa vì hai phần sử dụng trực tiếp cùng mô hình lưu trữ.
+Tightly coupled modules can force a change in A to require edits, tests, or co-deployments in B. For example, altering Payment's data schema may force Checkout to change because both directly share the same persistence model.
 
-Coupling có nhiều dạng:
+Coupling takes several forms:
 
-| Loại phụ thuộc | Dấu hiệu | Điều cần xác minh |
+| Coupling type | Symptom | What to verify |
 |---|---|---|
-| Nghiệp vụ | Hai quy tắc thường thay đổi cùng một yêu cầu | Chúng thuộc cùng bất biến hay hai năng lực khác nhau? |
-| Dữ liệu | Nhiều module sửa chung bảng, entity hoặc transaction | Ai phải là chủ dữ liệu? Có thể truy cập qua hợp đồng rõ ràng không? |
-| Mã nguồn | Đổi class/interface chung kéo theo nhiều call site | Contract có ổn định? Có đang chia sẻ model nội bộ quá mức? |
-| Runtime | Một luồng đồng bộ cần nhiều thành phần luôn khả dụng | Độ trễ, timeout, lỗi dây chuyền và yêu cầu nhất quán thế nào? |
-| Triển khai | Mỗi thay đổi buộc phát hành nhiều phần cùng lúc | Do ranh giới nghiệp vụ hay do pipeline/release chung? |
-| Tổ chức | Một PR phải chờ nhiều nhóm sửa và duyệt | Ownership và cách phối hợp có đang tạo nút thắt? |
+| Business | Two rules frequently change for one requirement | Do they share one invariant or belong to two capabilities? |
+| Data | Multiple modules mutate the same table, entity, or transaction | Who should own the data? Can access go through clear contracts? |
+| Source code | Changing a shared class/interface breaks many call sites | Is the contract stable? Are internal models over-shared? |
+| Runtime | A synchronous flow needs multiple components available simultaneously | What are latency, timeouts, cascading errors, and consistency needs? |
+| Deployment | Every change forces releasing multiple units together | Is it due to business boundaries or shared pipelines/releases? |
+| Organizational | One PR waits on multiple teams to edit and review | Are ownership and coordination creating bottlenecks? |
 
-### 2.3. Co-change: bằng chứng quan sát được
+### 2.3. Co-Change: Observable Evidence
 
-Nếu A và B nằm trong cùng những thay đổi nhiều lần, lịch sử cho thấy **tương quan sửa đổi**. Đây chưa phải bằng chứng A gây thay đổi B, hay cả hai nên gộp chung. Một đợt đổi version thư viện hoặc format toàn repository cũng có thể tạo tương quan giả.
+If A and B appear together across many changes, history shows **modification correlation**. That alone neither proves A causes B to change nor proves they should merge. A repository-wide library upgrade or formatting pass can also create spurious correlation.
 
-Có thể xem ba lớp chứng cứ bổ sung cho nhau:
+Consider three complementary layers of evidence:
 
-1. **Lịch sử thay đổi:** commit, PR, issue; mô-đun nào cùng bị sửa?
-2. **Ý nghĩa thay đổi:** quy tắc nghiệp vụ, transaction, model, giao diện nào khiến chúng cùng bị sửa?
-3. **Hệ quả vận hành:** có phải cùng kiểm thử, cùng triển khai, đồng bộ dữ liệu hoặc xử lý lỗi không?
+1. **Change history:** commits, PRs, issues—which modules are modified together?
+2. **Change intent:** which business rule, transaction, model, or interface caused them to change together?
+3. **Operational impact:** do they require joint testing, joint deployment, data synchronization, or shared error handling?
 
-## 3. Chọn đơn vị và phạm vi phân tích
+## 3. Choosing the Unit and Scope of Analysis
 
-Trước khi tính toán, quy định rõ dữ liệu được đếm.
+Before computing metrics, explicitly define what gets counted.
 
-**Đơn vị thay đổi** có thể là:
+The **unit of change** can be:
 
-- **Commit:** dễ lấy từ Git, nhưng phụ thuộc cách commit. Một tính năng có thể trải qua nhiều commit; squash merge có thể gom nhiều sửa đổi thành một.
-- **Pull request / merge request:** thường gần với một thay đổi được review và triển khai hơn; một PR lớn vẫn có thể chứa nhiều nhu cầu riêng.
-- **Issue, ticket hoặc user story:** gần nguyên nhân nghiệp vụ; cần liên kết đáng tin cậy từ PR/commit đến ticket.
-- **Đợt phát hành:** hữu ích khi nghiên cứu phụ thuộc triển khai, nhưng quá rộng để suy ra cohesion ở mức mã nguồn.
+- **Commit:** easy to extract from Git, yet sensitive to commit habits. One feature may span many commits; squash merges can bundle unrelated edits.
+- **Pull request / merge request:** typically closer to a reviewed and deployed unit of change; large PRs may still combine multiple requirements.
+- **Issue, ticket, or user story:** closer to business intent; requires reliable links from PRs/commits to tickets.
+- **Release:** useful when studying deployment coupling, but too coarse for inferring source-level cohesion.
 
-Chọn một định nghĩa nhất quán. Với repository có quy trình PR tốt, **một PR hoàn chỉnh** thường là đơn vị phù hợp để nghiên cứu thay đổi nghiệp vụ; commit vẫn hữu ích khi không có metadata PR.
+Pick a consistent definition. For repositories with disciplined PR workflows, **a completed PR** is usually a solid unit for studying business changes; commits remain useful when PR metadata is unavailable.
 
-**Đơn vị thành phần** nên bắt đầu ở cấp module/package/feature hoặc bounded context dự kiến. Nếu bắt đầu ở từng file, số cặp rất lớn và các chỉnh sửa nhỏ tạo nhiễu. Có thể drill-down xuống class/file sau khi phát hiện cặp module đáng chú ý.
+The **component unit** should start at the module, package, feature, or expected bounded-context level. Starting at individual files creates huge pair counts and noisy micro-edits. You can drill down to classes/files after spotting notable module pairs.
 
-**Cửa sổ dữ liệu** nên bao phủ vài chu kỳ phát hành thực tế, đủ cả sửa lỗi và phát triển tính năng. Ví dụ: 3–6 tháng đầu để khảo sát, rồi so sánh với giai đoạn gần đây. Khoảng thời gian này chỉ là gợi ý; hệ thống ít thay đổi có thể cần lâu hơn.
+The **observation window** should cover several real release cycles, encompassing both bug fixes and feature work—for example, an initial 3–6 months, compared against recent periods. That timeframe is merely suggestive; slower-changing systems may need longer windows.
 
-Lưu lại: nhánh được phân tích, thời điểm bắt đầu/kết thúc, loại thay đổi được tính, số lượng PR hợp lệ, quy tắc nhóm file thành module, commit squash/cherry-pick và các trường hợp loại bỏ.
+Record: analyzed branch, start/end dates, counted change types, valid PR count, file-to-module mapping rules, squashed/cherry-picked commits, and excluded changes.
 
-## 4. Chuẩn bị lịch sử thay đổi
+## 4. Preparing Change History
 
-### 4.1. Thu thập dữ liệu từ nguồn kiểm chứng được
+### 4.1. Gathering Data from Verifiable Sources
 
-Có thể xem danh sách commit và file sửa đổi bằng Git:
+You can inspect commit lists and modified files with Git:
 
 ```bash
 git log --since="2026-01-01" --until="2026-06-30" \
   --format="COMMIT:%H %ad %s" --date=short --name-only
 ```
 
-Các mốc ngày là ví dụ; dùng thời kỳ thực tế của repository. Dòng commit đánh dấu một change ID; các đường dẫn tiếp theo là file được sửa trong commit đó.
+Dates are illustrative; use your repository's actual timeframe. The commit line marks a change ID; subsequent paths list files touched in that commit.
 
-Để phân tích PR, xuất danh sách file thay đổi từ hệ thống quản lý PR kèm PR ID và liên kết đến issue; có thể lấy dữ liệu qua API hoặc công cụ nội bộ được cấp quyền. Giữ định nghĩa đơn vị thay đổi rõ ràng, tránh vô tình đếm một PR và các commit thuộc PR đó như những thay đổi độc lập.
+For PR analysis, export changed file lists from your PR platform along with PR IDs and linked issues via authorized APIs or internal tools. Keep change-unit definitions clean so you do not accidentally count both a PR and its constituent commits as independent changes.
 
-### 4.2. Chuẩn hóa thành phần
+### 4.2. Normalizing Components
 
-Ví dụ về ánh xạ:
+Example mapping:
 
 ```text
 src/checkout/**            → Checkout
@@ -95,65 +95,65 @@ src/inventory/**           → Inventory
 src/reservation/**         → Reservation
 ```
 
-Việc ánh xạ phải theo cấu trúc **thực tế** của codebase, không suy ra chỉ từ tên lớp. Ghi riêng trường hợp file đã di chuyển, đổi tên, hoặc một package phục vụ nhiều lĩnh vực.
+Mapping must reflect the codebase's **actual** structure rather than guessing from class names alone. Track moved or renamed files, or packages serving multiple domains.
 
-Tạo bảng gồm ít nhất `change_id`, `component`, ngày, đường dẫn và lý do thay đổi khi có thể. Nếu một PR sửa 12 file thuộc Checkout, ở cấp thành phần Checkout vẫn chỉ được tính **một lần trong PR đó**.
+Build a table containing at least `change_id`, `component`, date, path, and change reason when available. If one PR modifies 12 files inside `Checkout`, at the component level `Checkout` is counted **only once for that PR**.
 
-### 4.3. Kiểm soát nhiễu
+### 4.3. Controlling Noise
 
-Các loại thay đổi dễ tạo co-change giả:
+Changes prone to producing false co-change signals:
 
-- Format toàn dự án, thay license header, rename hàng loạt.
-- Nâng phiên bản dependency, đổi cấu hình build hoặc generator.
-- Di chuyển file, tái cấu trúc package mà nghiệp vụ không đổi.
-- File được sinh tự động, bản build, lockfile hoặc snapshot test bị cập nhật hàng loạt.
-- Một PR quá lớn chứa nhiều yêu cầu khác nhau.
-- Thay đổi xuyên module vì quy trình release chung chứ không vì mã nghiệp vụ.
+- Repo-wide formatting, license-header updates, bulk renames.
+- Dependency version bumps, build configuration changes, or code-generator updates.
+- File moves or package reorganizations without business changes.
+- Auto-generated files, build artifacts, lockfiles, or bulk test-snapshot updates.
+- Oversized PRs bundling unrelated requirements.
+- Cross-module edits driven by a shared release process rather than business logic.
 
-Không nên mặc định loại mọi thay đổi cấu hình, test hay shared library: đôi khi chúng phản ánh coupling thực sự. Hãy **gắn nhãn nguyên nhân**, báo cáo hai góc nhìn (toàn bộ và chỉ thay đổi nghiệp vụ), rồi giải thích chênh lệch.
+Do not blindly strip every config, test, or shared-library change: sometimes they reveal genuine coupling. **Tag change reasons**, report both views (all changes and business-only changes), and explain discrepancies.
 
-## 5. Đo mức thay đổi đồng thời
+## 5. Measuring Co-Change Intensity
 
-Giả sử cửa sổ quan sát có **N** thay đổi hợp lệ. Ký hiệu:
+Assume the observation window has **N** valid changes. Denote:
 
-- `n(A)`: số thay đổi có chạm thành phần A.
-- `n(B)`: số thay đổi có chạm thành phần B.
-- `n(A,B)`: số thay đổi cùng chạm cả A và B.
+- `n(A)`: number of changes touching component A.
+- `n(B)`: number of changes touching component B.
+- `n(A,B)`: number of changes touching both A and B.
 
-### 5.1. Số lần thay đổi chung
+### 5.1. Joint Change Count
 
 ```text
 CoChangeCount(A,B) = n(A,B)
 ```
 
-Chỉ số này trực quan nhưng thiên về thành phần được sửa thường xuyên. Cặp có 20 lần đổi chung chưa chắc gắn kết hơn cặp có 8/9 lần đổi chung.
+This metric is intuitive but biased toward frequently modified components. A pair with 20 joint edits is not necessarily more cohesive than a pair with 8 out of 9 joint edits.
 
-### 5.2. Jaccard similarity (đối xứng)
+### 5.2. Jaccard Similarity (Symmetric)
 
 ```text
 J(A,B) = n(A,B) / (n(A) + n(B) - n(A,B))
 ```
 
-Giá trị trong khoảng **0–1**, với mẫu số dương. Điểm càng cao cho thấy tỷ lệ phần thay đổi chung trong hợp của hai tập thay đổi càng lớn. Với hai thành phần chưa có thay đổi nào, Jaccard không có cơ sở và nên ghi “không đủ dữ liệu”, không gán 0 một cách tùy tiện.
+Values lie in **0–1** whenever the denominator is positive. Higher scores indicate a larger share of joint changes relative to the union of both components' changes. For two components with zero changes, Jaccard is undefined—record "insufficient data" rather than arbitrarily assigning 0.
 
-### 5.3. Tỷ lệ thay đổi kèm theo (có hướng)
+### 5.3. Conditional Co-Change Ratio (Directional)
 
 ```text
-P(B thay đổi | A thay đổi) = n(A,B) / n(A)
-P(A thay đổi | B thay đổi) = n(A,B) / n(B)
+P(B changes | A changes) = n(A,B) / n(A)
+P(A changes | B changes) = n(A,B) / n(B)
 ```
 
-Hai tỷ lệ có thể khác nhau. Ví dụ, hầu hết thay đổi ở Payment đều kéo theo Checkout, nhưng nhiều thay đổi Checkout không liên quan Payment. Bất đối xứng này đáng điều tra: có thể Payment phụ thuộc một mô hình Checkout, hoặc chỉ là do phân bố tính năng.
+These two ratios can differ. For instance, most changes in Payment might also touch Checkout, whereas many Checkout edits do not touch Payment. Such asymmetry warrants investigation: Payment may depend on a Checkout model, or feature distribution may simply skew that way.
 
-### 5.4. Không kết luận từ mẫu quá nhỏ
+### 5.4. Avoid Conclusions from Tiny Samples
 
-Jaccard = 1 khi một cặp cùng xuất hiện trong đúng **một** PR không mạnh bằng Jaccard = 0,8 qua hàng chục PR độc lập. Báo cáo **cả số lần xuất hiện, số lần thay đổi riêng và điểm chuẩn hóa**. Có thể đặt ngưỡng lọc ban đầu như `n(A,B) >= 3` để lập danh sách khảo sát; đây là ngưỡng nghiên cứu tùy bối cảnh, không phải tiêu chuẩn kiến trúc.
+A Jaccard score of 1 from appearing together in **one** PR carries far less weight than 0.8 across dozens of independent PRs. Report **joint counts, individual counts, and normalized scores together**. You can apply an initial filter such as `n(A,B) >= 3` to build a review shortlist; this is a context-dependent research threshold, not an architectural standard.
 
-Nếu tần suất thay đổi khác biệt lớn giữa các thành phần, có thể phân tích thêm lift hoặc so sánh theo từng giai đoạn, nhưng vẫn cần xem PR cụ thể để tìm nguyên nhân.
+When change frequencies differ widely across components, you can additionally examine lift or compare time windows, while still inspecting actual PRs to confirm causality.
 
-## 6. Ví dụ có số liệu
+## 6. Worked Example with Numbers
 
-Một hệ thống bán hàng có năm thành phần: **Checkout, Payment, Cart, Inventory, Reservation**. Bảng CSV giả định sau biểu diễn 14 thay đổi; mỗi dòng là một thành phần được chạm trong một thay đổi:
+An e-commerce system has five components: **Checkout, Payment, Cart, Inventory, Reservation**. The hypothetical CSV below represents 14 changes; each row records a component touched in a change:
 
 ```csv
 change_id,component
@@ -183,7 +183,7 @@ change_id,component
 14,Reservation
 ```
 
-Đặt dữ liệu vào file `changes.csv`. Đo các cặp thành phần bằng Python thuần thư viện chuẩn:
+Save this data into `changes.csv`. Measure component pairs using pure Python standard library:
 
 ```python
 import csv
@@ -223,168 +223,168 @@ for (a, b), together in sorted(
     )
 ```
 
-Mỗi thành phần chỉ được đếm một lần trên một `change_id`, dù thay đổi đó sửa nhiều file trong thành phần ấy. Đoạn mã tính trên dữ liệu **đã chuẩn hóa**, không tự xác định lý do hoặc mức quan trọng của từng PR.
+Each component is counted at most once per `change_id`, even if that change touches multiple files inside the component. The script computes metrics over **already-normalized data** and cannot automatically judge each PR's intent or importance.
 
-Kết quả:
+Results:
 
-| Cặp thành phần | n(A) | n(B) | Cùng thay đổi | Jaccard | Diễn giải ban đầu |
+| Component pair | n(A) | n(B) | Joint changes | Jaccard | Initial interpretation |
 |---|---:|---:|---:|---:|---|
-| Inventory – Reservation | 5 | 4 | 4 | 0,80 | Tương quan cao; cần xem bất biến tồn kho/giữ chỗ |
-| Checkout – Payment | 7 | 5 | 4 | 0,50 | Có quan hệ đáng chú ý; Payment thay đổi kèm Checkout ở 4/5 lần |
-| Checkout – Cart | 7 | 3 | 2 | 0,25 | Liên hệ hiện diện nhưng yếu hơn hai cặp trên |
+| Inventory – Reservation | 5 | 4 | 4 | 0.80 | High correlation; inspect stock/reservation invariants |
+| Checkout – Payment | 7 | 5 | 4 | 0.50 | Notable link; Payment co-changed with Checkout 4/5 times |
+| Checkout – Cart | 7 | 3 | 2 | 0.25 | Present link, weaker than the two pairs above |
 
-Số liệu chỉ là **minh họa**, không được dùng làm kết quả thật của một dự án.
+These numbers are **illustrative** and must not be cited as real project findings.
 
-### Đọc đúng kết quả
+### Interpreting the Results Properly
 
-- **Inventory – Reservation:** 4/4 thay đổi của Reservation đi kèm Inventory. Có thể cả hai bảo vệ vòng đời giữ hàng, hoặc hai phần đang dùng chung dữ liệu cần đồng bộ. Cần mở từng PR để xác định.
-- **Checkout – Payment:** 4/5 thay đổi Payment đi kèm Checkout, nhưng chỉ 4/7 thay đổi Checkout đi kèm Payment. Có thể ranh giới hợp đồng chưa ổn định, cũng có thể tính năng thanh toán thật sự thay đổi ở cả hai luồng.
-- **Checkout – Cart:** hai lần cùng sửa chưa đủ để bắt buộc gộp thành một dịch vụ.
+- **Inventory – Reservation:** 4/4 Reservation changes accompanied Inventory. Either both uphold the stock-hold lifecycle together, or they share data requiring synchronization. Open each PR to determine which.
+- **Checkout – Payment:** 4/5 Payment changes touched Checkout, whereas only 4/7 Checkout changes touched Payment. Either the contract boundary is unstable, or payment features genuinely span both flows.
+- **Checkout – Cart:** two joint edits are insufficient grounds to merge them into one service.
 
-Nếu một PR duy nhất cập nhật cả năm thành phần vì nâng cấp framework, sau khi lọc nhiễu, thứ tự các cặp có thể thay đổi đáng kể. Vì vậy, **ma trận chỉ là bước ưu tiên điều tra**, không phải bản đồ bounded context đã được xác nhận.
+If a single framework-upgrade PR touched all five components, filtering noise could significantly shift pair rankings. Thus, **the matrix prioritizes investigation**, rather than serving as a confirmed bounded-context map.
 
-## 7. Từ cặp thay đổi chung đến cụm gắn kết
+## 7. From Co-Changing Pairs to Cohesive Clusters
 
-Có thể xây dựng một **đồ thị thành phần**:
+You can construct a **component graph**:
 
-- **Nút:** module, package hoặc năng lực nghiệp vụ.
-- **Cạnh:** hai nút xuất hiện cùng trong các thay đổi.
-- **Trọng số cạnh:** Jaccard hoặc một thước đo có chuẩn hóa, đặt cạnh số lần thay đổi thực tế.
-- **Thời gian:** so sánh trọng số theo từng cửa sổ để phân biệt quan hệ lâu dài với chiến dịch ngắn hạn.
+- **Nodes:** modules, packages, or business capabilities.
+- **Edges:** pairs appearing together in changes.
+- **Edge weights:** Jaccard or another normalized metric, displayed alongside raw joint counts.
+- **Time:** compare edge weights across windows to separate long-term coupling from short-term campaigns.
 
-Ví dụ minh họa từ bảng trên:
+Illustrative graph from the table above:
 
 ```text
-  Inventory ========= Reservation      J = 0,80
-  Checkout  =====     Payment          J = 0,50
-  Checkout  ==        Cart             J = 0,25
+  Inventory ========= Reservation      J = 0.80
+  Checkout  =====     Payment          J = 0.50
+  Checkout  ==        Cart             J = 0.25
 ```
 
-Một cụm có nhiều cạnh nội bộ mạnh và ít cạnh mạnh ra ngoài là **ứng viên** có cohesion tốt. Tuy nhiên, phân cụm tự động có thể gom hai bounded context khác nhau vì chúng đang chia sẻ model hoặc release pipeline không phù hợp. Hãy dùng cụm làm đầu vào cho workshop với nhóm nghiệp vụ, kiến trúc và người duy trì mã.
+A cluster with dense internal edges and sparse external edges is a **candidate** with strong cohesion. Yet automated clustering can mistakenly group two distinct bounded contexts if they share an awkward model or release pipeline. Use clusters as inputs to workshops with business stakeholders, architects, and code maintainers.
 
-Khi số thành phần lớn, có thể tạo heatmap ma trận Jaccard và đồ thị, nhưng giữ nhãn số lần thay đổi chung để tránh các điểm cao do mẫu ít.
+When component counts grow large, plot a Jaccard matrix heatmap and graph, keeping joint change counts visible so tiny samples do not masquerade as strong ties.
 
-## 8. Xác định vì sao các thành phần thay đổi cùng nhau
+## 8. Determining Why Components Change Together
 
-Với mỗi cặp quan trọng, chọn một số PR đại diện ở nhiều thời điểm, xem issue, diff và kiểm thử kèm theo. Phân loại nguyên nhân:
+For each significant pair, sample representative PRs across multiple timeframes and read linked issues, diffs, and tests. Classify root causes:
 
-| Quan sát | Câu hỏi phân tích | Hướng xử lý có thể phù hợp |
+| Observation | Analytical question | Potential remedy |
 |---|---|---|
-| Cùng thay đổi một bất biến nghiệp vụ | Quy tắc nào phải đúng trong cùng một transaction? | Xem xét đặt chung một boundary hoặc xác định chủ sở hữu invariant |
-| A thay đổi vì DTO của B đổi | DTO này là contract công khai hay model nội bộ? | Cố định contract, tách model nội bộ, versioning khi cần |
-| A và B cùng sửa một bảng dữ liệu | Ai thực sự sở hữu bảng và vòng đời dữ liệu? | Thiết kế ownership, API/event, loại truy cập xuyên boundary |
-| Cùng thay đổi do một UI feature | Đây là hành trình người dùng xuyên nhiều năng lực riêng biệt? | Có thể giữ các boundary độc lập, điều phối qua application workflow |
-| Cùng đổi do một thư viện/build/version | Có yêu cầu nghiệp vụ chung không? | Ghi là tác động hạ tầng, không suy diễn gộp nghiệp vụ |
-| Cùng deploy dù code không liên quan | Pipeline hay runtime có buộc phát hành chung? | Cải thiện CI/CD, test và cách đóng gói trước khi phân rã |
-| Cùng sửa vì thiếu tests hoặc mocks | Tương tác thật có cần đồng bộ đến mức ấy? | Bổ sung contract test, giảm phụ thuộc build/test |
-| Cùng sửa do schema hoặc giao thức thay đổi | Mức tương thích ngược có thể cải thiện không? | Thêm chính sách tiến hóa hợp đồng, migration nhiều bước |
+| Co-changing one business invariant | Which rule must hold within one transaction? | Consider keeping inside one boundary or clarifying invariant owner |
+| A changes whenever B's DTO changes | Is that DTO a public contract or internal model? | Stabilize contracts, isolate internal models, version as needed |
+| A and B both edit the same table | Who truly owns the table and lifecycle? | Define ownership, APIs/events, eliminate cross-boundary writes |
+| Co-changing due to a single UI feature | Is this a user journey crossing distinct capabilities? | Keep boundaries independent; coordinate via application workflow |
+| Co-changing for a library/build/version bump | Is there a shared business requirement? | Classify as infrastructure impact; do not merge domains |
+| Co-deployed even when code is unrelated | Do pipelines or runtimes force joint releases? | Improve CI/CD, tests, and packaging before decomposing |
+| Co-edited due to missing tests or mocks | Does runtime interaction actually require tight sync? | Add contract tests; reduce build/test coupling |
+| Co-edited due to schema/protocol changes | Can backward compatibility improve? | Introduce contract evolution policies and multi-step migrations |
 
-Điều quan trọng không phải tìm ra “cặp cao nhất” mà là xác định **lý do thay đổi có ổn định và có ý nghĩa đối với ranh giới sở hữu hay không**.
+What matters is not finding the "highest-scoring pair", but determining **whether the reason for change is stable and meaningful for ownership boundaries**.
 
-## 9. Dùng kết quả khi thiết kế ranh giới microservice
+## 9. Using Findings When Designing Microservice Boundaries
 
-### Bước 1: Xác định năng lực nghiệp vụ
+### Step 1: Identify Business Capabilities
 
-Vẽ các bounded context dự kiến bằng domain language, actor, sự kiện và quy tắc. Chỉ sau đó mới đối chiếu lịch sử co-change để kiểm tra giả thuyết về ranh giới. Package có tên giống nhau không đủ để coi là cùng domain.
+Sketch expected bounded contexts using domain language, actors, events, and rules. Only afterward overlay co-change history to stress-test boundary hypotheses. Matching package names do not prove two areas belong to the same domain.
 
-### Bước 2: Kiểm tra các bất biến và giao dịch
+### Step 2: Inspect Invariants and Transactions
 
-Ví dụ, nếu Inventory và Reservation phải cập nhật atomically để không bán vượt tồn kho, một boundary sở hữu cả bất biến đó có thể giảm rủi ro. Nhưng nếu Reservation chỉ là quy trình đặt chỗ có vòng đời riêng và chấp nhận nhất quán cuối cùng, có thể cân nhắc giao tiếp sự kiện cùng cơ chế bù trừ phù hợp.
+For example, if Inventory and Reservation must update atomically to prevent overselling, keeping both under one invariant-owning boundary reduces risk. Conversely, if Reservation is a booking workflow with its own lifecycle accepting eventual consistency, event-based communication with proper compensation may fit.
 
-Đừng dùng co-change để bỏ qua các yêu cầu về nhất quán, idempotency, retry, timeout hay đối soát.
+Never let co-change scores override consistency, idempotency, retry, timeout, or reconciliation requirements.
 
-### Bước 3: Đánh giá thay đổi xuyên ranh giới
+### Step 3: Evaluate Cross-Boundary Changes
 
-Với từng ranh giới ứng viên, hỏi:
+For each candidate boundary, ask:
 
-- Một tính năng bình thường cần sửa bao nhiêu module/dịch vụ?
-- Bao nhiêu thay đổi cần chỉnh contract giữa hai dịch vụ?
-- Có phải phối hợp triển khai cùng lúc hoặc sửa dữ liệu của nhau không?
-- Một nhóm có thể chịu trách nhiệm end-to-end cho năng lực của họ không?
-- Số lần gọi đồng bộ và đường đi lỗi có làm giảm độ tin cậy hay tăng độ trễ không?
+- How many modules/services must a typical feature touch?
+- How many changes require editing inter-service contracts?
+- Must teams coordinate lockstep deployments or touch each other's data?
+- Can one team take end-to-end ownership of its capability?
+- Do synchronous call counts and failure paths erode reliability or inflate latency?
 
-Một ranh giới tốt thường giúp **thay đổi phổ biến nằm gọn trong một năng lực** và làm cho tương tác cần thiết trở nên rõ ràng qua hợp đồng.
+A sound boundary keeps **common changes localized within one capability** while making necessary interactions explicit through contracts.
 
-### Bước 4: So sánh phương án với chi phí
+### Step 4: Weigh Alternatives Against Cost
 
-| Phương án | Lợi ích có thể có | Rủi ro cần đo |
+| Option | Potential benefit | Risk to measure |
 |---|---|---|
-| Giữ chung trong monolith nhưng cải thiện module | Ít chi phí phân tán, có thể tăng cohesion | Vẫn chung quy trình triển khai nếu không thay đổi pipeline |
-| Giữ các phần co-change cao trong cùng bounded context | Giảm nhu cầu sửa contract xuyên ranh giới | Boundary có thể lớn nếu không kiểm tra nghiệp vụ |
-| Tách phần độc lập thành dịch vụ | Deploy/scale/ownership độc lập khi có nhu cầu thật | Network, observability, dữ liệu và vận hành phức tạp hơn |
-| Tách cặp co-change cao thành hai dịch vụ | Có thể phù hợp nếu business contexts thật sự riêng | Nguy cơ phải phối hợp thay đổi, cập nhật version và transaction phân tán |
+| Stay in monolith while improving modules | Minimal distributed overhead, improved cohesion | Still shares deployment pipeline unless decoupled |
+| Keep high co-change parts in one bounded context | Reduces cross-boundary contract edits | Boundary may bloat if business rules aren't checked |
+| Extract independent parts into services | Independent deploy/scale/ownership when genuinely needed | Higher networking, observability, data, and ops complexity |
+| Split a high co-change pair into two services | Viable if business contexts are truly distinct | Risk of lockstep edits, version churn, and distributed transactions |
 
-Nếu dữ liệu và phân tích nghiệp vụ chưa đủ rõ, **modular monolith với boundary được kiểm tra bằng quy tắc phụ thuộc** là bước học hỏi hữu ích trước khi đầu tư vào microservices.
+When data and domain analysis remain inconclusive, a **modular monolith with dependency-enforced boundaries** is a valuable learning stage before committing to microservices.
 
-### Bước 5: Kiểm chứng bằng thay đổi thực tế
+### Step 5: Validate Against Real Upcoming Changes
 
-Thử một hoặc hai tính năng đại diện với ranh giới dự kiến. Ghi số module phải sửa, số contract phải cập nhật, thời gian review/triển khai, tỷ lệ thay đổi phải phối hợp giữa nhóm và lỗi phát sinh. So sánh với baseline trên cùng loại công việc; tránh suy diễn cải thiện chỉ vì cấu trúc package trông đẹp hơn.
+Trial one or two representative features against the proposed boundaries. Track modified modules, contract updates, review/release lead time, cross-team coordination rate, and bugs introduced. Compare against a baseline for similar work; avoid claiming improvement merely because package layouts look cleaner.
 
-## 10. Các sai lầm thường gặp
+## 10. Common Mistakes
 
-**Lấy số commit làm “độ gắn kết” tuyệt đối.** Thành phần thay đổi nhiều thường có count lớn. Dùng count cùng Jaccard, tỷ lệ có hướng và ngưỡng dữ liệu tối thiểu.
+**Treating commit counts as absolute "cohesion".** Frequently edited components naturally accumulate high raw counts. Pair raw counts with Jaccard, directional ratios, and minimum sample thresholds.
 
-**Gộp theo cạnh mạnh mà không đọc diff.** Một dependency cập nhật hàng loạt có thể tạo kết quả giả. Kiểm tra nguyên nhân trên các PR đại diện.
+**Merging strong edges without reading diffs.** A bulk dependency upgrade can fabricate strong ties. Inspect root causes on representative PRs.
 
-**Dùng lịch sử ngắn hoặc dữ liệu chưa hoàn chỉnh.** Vài PR không đủ chứng minh quan hệ dài hạn; thiếu ticket, squash commit hoặc đổi tên file có thể làm sai số.
+**Using too short a history or incomplete data.** A handful of PRs cannot establish long-term patterns; missing tickets, squashed commits, or file renames skew numbers.
 
-**Xem chung một PR là chung một trách nhiệm.** Một PR liên quan UI, API, database và logging có thể mô tả một lát cắt theo chức năng qua nhiều bounded context.
+**Equating one PR with one responsibility.** A PR touching UI, API, database, and logging may represent a vertical feature slice spanning multiple bounded contexts.
 
-**Bỏ qua sự lệch hướng của tỷ lệ có điều kiện.** `P(B|A)` cao không đồng nghĩa `P(A|B)` cao; xem cả hai để nhận diện chiều ảnh hưởng.
+**Ignoring asymmetry in conditional ratios.** High `P(B|A)` does not imply high `P(A|B)`; check both directions to understand influence.
 
-**Cho rằng “ít đổi chung” nghĩa là độc lập khi chạy.** Hai phần hiếm sửa cùng nhau vẫn có thể phụ thuộc runtime cực mạnh hoặc dùng chung một database không thể tách transaction.
+**Assuming "rarely co-edited" means runtime independence.** Two parts rarely edited together can still have heavy runtime coupling or share an indivisible database transaction.
 
-**Tách dịch vụ ngay sau phân tích.** Phân rã service còn phụ thuộc ownership, mức tải, khả năng triển khai độc lập, giám sát, dữ liệu, bảo mật và chi phí. Co-change cung cấp một góc nhìn để cân nhắc, không thay thế kiến trúc tổng thể.
+**Extracting services immediately after analysis.** Service decomposition also depends on ownership, load, release independence, observability, data, security, and cost. Co-change offers one lens, not a substitute for holistic architecture.
 
-## 11. Mẫu ghi nhận kết quả phân tích
+## 11. Analysis Reporting Template
 
 ```markdown
-# Co-change analysis: <tên hệ thống / thời kỳ>
+# Co-change analysis: <system name / period>
 
-Mục tiêu phân tích:
-Nguồn dữ liệu: <repo, nhánh, PR/commit/issue>
-Đơn vị thay đổi: <PR hoặc commit hoặc ticket>
-Đơn vị thành phần: <module/package/bounded context>
-Khoảng quan sát:
-Số thay đổi hợp lệ:
-Quy tắc ánh xạ file → thành phần:
-Quy tắc lọc / gắn nhãn thay đổi hàng loạt:
+Analysis objective:
+Data source: <repo, branch, PRs/commits/issues>
+Unit of change: <PR or commit or ticket>
+Component unit: <module/package/bounded context>
+Observation window:
+Valid changes counted:
+File-to-component mapping rules:
+Noise filtering / bulk-change tagging rules:
 
-Các cặp nổi bật:
+Notable pairs:
 | A | B | n(A) | n(B) | n(A,B) | Jaccard | P(B|A) | P(A|B) |
 
-PR/issue đại diện và nguyên nhân thay đổi chung:
+Representative PRs/issues and root causes of co-change:
 - ...
 
-Ranh giới nghiệp vụ và bất biến liên quan:
-Phụ thuộc dữ liệu / runtime / triển khai cần kiểm tra:
-Các phương án kiến trúc được cân nhắc:
-Quyết định hoặc giả thuyết cần thử:
-Tiêu chí đánh giá sau thử nghiệm:
-Giới hạn và yếu tố gây nhiễu:
-Người chịu trách nhiệm / ngày xem xét lại:
+Related business boundaries and invariants:
+Data / runtime / deployment dependencies to verify:
+Architectural options considered:
+Decision or hypothesis to test:
+Post-trial evaluation criteria:
+Limitations and confounding factors:
+Owner / review date:
 ```
 
-Hãy giữ đường dẫn đến PR/issue/diff và công thức tính để lần phân tích tiếp theo có thể tái lập trên một khoảng thời gian mới.
+Preserve links to PRs, issues, diffs, and formulas so subsequent analyses can be reproduced over fresh timeframes.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Một đội phát hiện qua sáu tháng rằng **Pricing** và **Promotion** được sửa cùng nhau trong 15 PR; Pricing xuất hiện trong 20 PR, Promotion trong 18 PR. Trong khi đó, **Pricing** và **Catalog** cùng sửa trong 6 PR; Catalog xuất hiện trong 25 PR.
+Over six months, a team observes that **Pricing** and **Promotion** were edited together in 15 PRs; Pricing appeared in 20 PRs and Promotion in 18 PRs. Meanwhile, **Pricing** and **Catalog** co-changed in 6 PRs; Catalog appeared in 25 PRs.
 
-1. Tính Jaccard cho hai cặp. Cặp nào có dấu hiệu gắn kết cao hơn?
-2. Tính `P(Promotion|Pricing)` và `P(Pricing|Promotion)`; giải thích sự khác nhau.
-3. Nêu ít nhất ba loại PR có thể làm tăng co-change nhưng không chứng minh hai phần có cùng nghiệp vụ.
-4. Đặt năm câu hỏi về bất biến, quyền sở hữu dữ liệu và quy trình phát hành trước khi quyết định boundary.
-5. Đề xuất một thử nghiệm nhỏ để giảm thay đổi xuyên boundary và một chỉ số để kiểm chứng hiệu quả.
+1. Compute Jaccard similarity for both pairs. Which pair shows stronger co-change signs?
+2. Compute `P(Promotion|Pricing)` and `P(Pricing|Promotion)`; explain the difference.
+3. List at least three kinds of PRs that inflate co-change without proving two parts share the same business domain.
+4. Formulate five questions regarding invariants, data ownership, and release processes before finalizing boundaries.
+5. Propose one small experiment to reduce cross-boundary changes and one metric to verify its effect.
 
-Gợi ý đối chiếu phép tính:
+Calculation reference:
 
-- Pricing – Promotion: `15 / (20 + 18 - 15) = 15/23 ≈ 0,652`.
-- Pricing – Catalog: `6 / (20 + 25 - 6) = 6/39 ≈ 0,154`.
-- `P(Promotion|Pricing) = 15/20 = 75%`; `P(Pricing|Promotion) = 15/18 ≈ 83,3%`.
+- Pricing – Promotion: `15 / (20 + 18 - 15) = 15/23 ≈ 0.652`.
+- Pricing – Catalog: `6 / (20 + 25 - 6) = 6/39 ≈ 0.154`.
+- `P(Promotion|Pricing) = 15/20 = 75%`; `P(Pricing|Promotion) = 15/18 ≈ 83.3%`.
 
-Cặp Pricing – Promotion đáng điều tra trước, nhưng kết luận về gộp/tách vẫn phụ thuộc ý nghĩa của các PR và ranh giới nghiệp vụ.
+The Pricing – Promotion pair merits investigation first, though any merge/split verdict still depends on PR semantics and business boundaries.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Phân tích thay đổi đồng thời biến lịch sử sửa mã thành **bằng chứng định lượng về nơi các thay đổi có xu hướng đi cùng nhau**. Hãy thu thập dữ liệu theo đơn vị thống nhất, chuẩn hóa thành phần, loại nhiễu có giải thích, tính cả count và tỷ lệ, rồi đọc các PR thực tế để xác định nguyên nhân. Ranh giới microservice tốt cần phù hợp với **năng lực nghiệp vụ, dữ liệu sở hữu, bất biến giao dịch và khả năng thay đổi độc lập**; co-change giúp kiểm tra và cải thiện giả thuyết đó.
+Co-change analysis turns code-modification history into **quantitative evidence of where changes tend to travel together**. Collect data using a consistent unit, normalize components, filter noise transparently, compute both raw counts and ratios, and read real PRs to pinpoint causes. Good microservice boundaries align with **business capabilities, owned data, transactional invariants, and independent evolution**; co-change helps test and refine those hypotheses.

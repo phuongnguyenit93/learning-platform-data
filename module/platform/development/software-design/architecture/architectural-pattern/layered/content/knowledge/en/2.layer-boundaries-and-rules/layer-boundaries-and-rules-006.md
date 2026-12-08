@@ -1,25 +1,25 @@
-# Kiểm soát phụ thuộc trực tiếp, phụ thuộc bắc cầu và chu trình giữa các tầng
+# Controlling Direct Dependencies, Transitive Dependencies, and Cycles Between Layers
 
-Trong kiến trúc phân tầng, việc chia mã nguồn thành các nhóm như trình bày, ứng dụng, miền nghiệp vụ và truy cập dữ liệu chỉ tạo ra giá trị khi các nhóm có ranh giới rõ ràng. Ranh giới đó được thể hiện qua những phụ thuộc mà mỗi tầng được phép tạo ra. Nếu một tầng tùy ý gọi hoặc tham chiếu mọi tầng khác, cấu trúc ban đầu sẽ dần mất ý nghĩa: thay đổi ở một nơi lan rộng, kiểm thử khó cô lập và việc thay thế một thành phần trở nên tốn kém.
+In a layered architecture, dividing source code into groups such as presentation, application, domain, and data access delivers value only when those groups have clear boundaries. Those boundaries are expressed through the dependencies each layer is permitted to create. If a layer arbitrarily calls or references any other layer, the initial structure gradually loses meaning: changes in one place ripple widely, tests become hard to isolate, and replacing a component becomes costly.
 
-Bài học này tập trung vào cách đọc và kiểm soát đồ thị phụ thuộc: nhận biết cạnh phụ thuộc trực tiếp, hiểu đường phụ thuộc bắc cầu, phát hiện chu trình và chọn cách tháo gỡ phù hợp. Ví dụ dùng Java và Spring để minh họa, nhưng các nguyên tắc áp dụng cho những hệ thống phân tầng khác. Số lượng tầng và cách đặt tên tầng có thể thay đổi theo hệ thống; điều cần xác định là trách nhiệm, hợp đồng và hướng phụ thuộc của từng ranh giới.
+This lesson focuses on reading and controlling dependency graphs: recognizing direct dependency edges, understanding transitive dependency paths, detecting cycles, and choosing appropriate ways to break them. Examples use Java and Spring for illustration, though the principles apply to other layered systems as well. The number of layers and layer naming may vary by system; what must be defined are the responsibilities, contracts, and dependency directions of each boundary.
 
-## 1. Đọc đồ thị phụ thuộc đúng cách
+## 1. Reading a Dependency Graph Correctly
 
-Một thành phần **phụ thuộc trực tiếp** vào thành phần khác khi mã nguồn hoặc cấu hình của nó cần biết thành phần kia để biên dịch, cấu hình hay thực hiện trách nhiệm của mình. Trong Java, dấu hiệu thường gặp là tham chiếu kiểu trong khai báo trường, tham số, kiểu trả về, kế thừa, triển khai interface, annotation hoặc lời gọi phương thức. Việc dùng tên đầy đủ thay cho câu lệnh import không làm mất đi phụ thuộc đó.
+One component has a **direct dependency** on another component when its source code or configuration needs to know the other component to compile, configure, or fulfill its responsibility. In Java, common indicators are type references in field declarations, parameters, return types, inheritance, interface implementations, annotations, or method calls. Using a fully qualified name instead of an `import` statement does not eliminate that dependency.
 
-Khi vẽ đồ thị, quy ước mũi tên A → B có nghĩa là **A phụ thuộc vào B**. Mũi tên đi từ bên sử dụng đến bên được sử dụng. Quy ước này giúp tránh nhầm lẫn giữa hướng phụ thuộc trong mã nguồn và thứ tự các thành phần được gọi khi chương trình chạy.
+When drawing a graph, the convention `A → B` means **A depends on B**. The arrow goes from the consumer to the component being used. This convention avoids confusing source-code dependency direction with the order in which components are called at runtime.
 
-Ví dụ, một ứng dụng đặt hàng có thể tổ chức trách nhiệm thành các nhóm logic:
+For example, an ordering application can organize responsibilities into logical groups:
 
-- **presentation:** nhận HTTP request, kiểm tra dữ liệu đầu vào ở mức giao tiếp và chuyển yêu cầu cho ứng dụng.
-- **application:** điều phối ca sử dụng, quản lý giao dịch và gọi các cổng cần thiết.
-- **domain:** giữ quy tắc và trạng thái nghiệp vụ như đơn hàng, dòng hàng và điều kiện chuyển trạng thái.
-- **infrastructure.persistence:** hiện thực việc lưu trữ bằng JPA hoặc một công nghệ cụ thể.
+- **presentation:** receives HTTP requests, validates input data at the communication level, and forwards requests to the application.
+- **application:** orchestrates use cases, manages transactions, and calls required ports.
+- **domain:** holds business rules and state such as orders, order lines, and state transition conditions.
+- **infrastructure.persistence:** implements persistence using JPA or another specific technology.
 
-Đây là các tầng logic trong ví dụ, không nhất thiết là bốn tiến trình hay bốn máy chủ riêng. Một ứng dụng Spring Boot có thể đóng gói tất cả trong một tiến trình mà vẫn giữ các ranh giới này.
+These are logical layers in the example, not necessarily four separate processes or four servers. A Spring Boot application can package everything in a single process while maintaining these boundaries.
 
-Giả sử tầng ứng dụng khai báo cổng lưu đơn hàng OrderRepository, còn tầng hạ tầng cung cấp lớp hiện thực cổng đó:
+Suppose the application layer declares the `OrderRepository` port for saving orders, while the infrastructure layer provides the class implementing that port:
 
 ~~~java
 // application/port/OrderRepository.java
@@ -64,7 +64,7 @@ public class JpaOrderRepository implements OrderRepository {
 }
 ~~~
 
-Trong thiết kế này, PlaceOrderService biết interface OrderRepository, không biết lớp JpaOrderRepository. Lớp adapter JPA biết interface để triển khai nó, đồng thời biết các kiểu cần thiết để ánh xạ sang mô hình lưu trữ. Đồ thị phụ thuộc mã nguồn có thể được mô tả như sau:
+In this design, `PlaceOrderService` knows the `OrderRepository` interface, not the `JpaOrderRepository` class. The JPA adapter class knows the interface in order to implement it, as well as the types needed to map to the storage model. The source-code dependency graph can be depicted as follows:
 
 ~~~mermaid
 flowchart LR
@@ -74,57 +74,57 @@ flowchart LR
     I --> D
 ~~~
 
-Khi xử lý một request, luồng gọi lúc chạy có thể đi từ controller đến PlaceOrderService, rồi qua interface OrderRepository đến đối tượng JpaOrderRepository do Spring cung cấp, sau đó mới đến cơ sở dữ liệu. Luồng gọi đó không đảo ngược đồ thị phụ thuộc mã nguồn. Mã nguồn của tầng ứng dụng vẫn chỉ tham chiếu interface thuộc ranh giới ứng dụng; adapter ở tầng hạ tầng mới phụ thuộc vào interface ấy.
+When handling a request, the runtime call flow may go from the controller to `PlaceOrderService`, through the `OrderRepository` interface to the `JpaOrderRepository` object supplied by Spring, and then to the database. That call flow does not invert the source-code dependency graph. The application layer's source code still references only the interface at the application boundary; the adapter in infrastructure depends on that interface.
 
-Đây là điểm quan trọng khi dùng dependency injection: Spring có thể tạo và kết nối đối tượng cụ thể lúc chạy, nhưng việc tiêm một đối tượng qua constructor không xóa phụ thuộc kiểu trong mã nguồn. Nếu PlaceOrderService import JpaOrderRepository và khai báo trường bằng kiểu cụ thể đó, tầng ứng dụng đã phụ thuộc trực tiếp vào hạ tầng dù đối tượng vẫn được Spring khởi tạo.
+This is an important point when using dependency injection: Spring can instantiate and wire concrete objects at runtime, but injecting an object through a constructor does not remove type dependencies in source code. If `PlaceOrderService` imports `JpaOrderRepository` and declares a field of that concrete type, the application layer directly depends on infrastructure even though Spring still instantiates the object.
 
-## 2. Phân biệt phụ thuộc trực tiếp và phụ thuộc bắc cầu
+## 2. Distinguishing Direct and Transitive Dependencies
 
-Giả sử đồ thị có đường đi:
+Suppose the graph contains the path:
 
 ~~~text
 presentation → application → domain
 ~~~
 
-presentation phụ thuộc trực tiếp vào application. Vì application phụ thuộc vào domain, nên presentation có một **đường phụ thuộc bắc cầu** đến domain. Đường đi này cho biết thay đổi ở tầng miền có thể ảnh hưởng gián tiếp đến tầng trình bày thông qua tầng ứng dụng. Nó không tự động có nghĩa là mã nguồn trình bày được phép tham chiếu mọi kiểu trong miền.
+`presentation` depends directly on `application`. Since `application` depends on `domain`, `presentation` has a **transitive dependency path** to `domain`. This path indicates that changes in the domain layer can indirectly affect the presentation layer via the application layer. It does not automatically mean presentation source code is allowed to reference every type in domain.
 
-Cần phân biệt ba tình huống:
+Three situations must be distinguished:
 
-1. **Có đường đi bắc cầu:** controller gọi một use case thuộc application, use case dùng domain. Nếu controller không tham chiếu kiểu miền, controller chưa tạo cạnh mã nguồn trực tiếp đến domain.
-2. **Hợp đồng làm lộ kiểu của tầng dưới:** nếu phương thức use case công khai trả về Order thuộc domain, controller phải biết kiểu Order để sử dụng kết quả. Khi đó có thêm phụ thuộc trực tiếp từ presentation đến domain, dù controller chỉ gọi một phương thức của application.
-3. **Phụ thuộc được truyền qua công cụ build:** một thư viện hoặc module có thể xuất hiện trên classpath do dependency khác khai báo. Khả năng import được một kiểu nhờ classpath không đồng nghĩa kiến trúc cho phép tầng hiện tại sử dụng kiểu đó.
+1. **A transitive path exists:** a controller calls a use case in `application`, and the use case uses `domain`. If the controller does not reference domain types, the controller has not created a direct source-code edge to `domain`.
+2. **A contract leaks lower-layer types:** if a public use case method returns `Order` from `domain`, the controller must know the `Order` type to use the result. That creates a direct dependency from `presentation` to `domain`, even though the controller only calls a single `application` method.
+3. **Dependencies propagated by build tools:** a library or module can appear on the classpath because another dependency declares it. Being able to import a type via the classpath does not mean the architecture permits the current layer to use that type.
 
-Do đó, khi đánh giá một phụ thuộc, hãy kiểm tra cả đồ thị module, tham chiếu trong mã nguồn và kiểu xuất hiện trong API công khai. Đừng chỉ nhìn vào việc dự án có biên dịch hay không. Classpath rộng có thể che giấu một cạnh phụ thuộc mà quy tắc kiến trúc không cho phép.
+Therefore, when evaluating a dependency, examine the module graph, source-code references, and types appearing in public APIs. Do not just look at whether the project compiles. A broad classpath can hide a dependency edge prohibited by architectural rules.
 
-### 2.1. Quy tắc tầng đóng và tầng mở
+### 2.1. Closed and Open Layer Rules
 
-Quy tắc tầng xác định những cạnh trực tiếp nào được chấp nhận:
+Layer rules determine which direct edges are acceptable:
 
-- Với **tầng đóng** (closed layer), một tầng chỉ được truy cập tầng liền kề theo hướng đã quy định. Ví dụ, presentation gọi application, rồi application làm việc với domain. Tầng trình bày không được bỏ qua tầng ứng dụng để gọi thẳng tầng miền.
-- Với **tầng mở** (open layer), một tầng có thể được phép bỏ qua một hoặc nhiều tầng trung gian trong những trường hợp đã xác định. Chẳng hạn, một luồng truy vấn đơn giản có thể được phép đọc một kiểu dữ liệu miền mà không cần đi qua toàn bộ chuỗi điều phối, nếu thiết kế chấp nhận và ghi rõ ngoại lệ đó.
+- With **closed layers**, a layer may only access the adjacent layer in the prescribed direction. For example, `presentation` calls `application`, and `application` works with `domain`. Presentation may not bypass the application layer to call the domain layer directly.
+- With **open layers**, a layer may be allowed to bypass one or more intermediate layers in well-defined cases. For instance, a simple query flow might be permitted to read a domain data type without traversing the full orchestration chain, if the design accepts and explicitly documents that exception.
 
-Không có lựa chọn mở hay đóng nào đúng cho mọi hệ thống. Tầng đóng làm cho luồng điều phối nhất quán và giảm khả năng các tầng trên biết quá nhiều chi tiết bên dưới, nhưng đôi khi tạo thêm các phương thức chuyển tiếp ít giá trị. Tầng mở có thể giảm lớp trung gian, nhưng cần quy định cụ thể các đường truy cập được phép để không biến thành phụ thuộc tùy ý.
+Neither open nor closed is universally right for every system. Closed layers keep orchestration flows consistent and reduce the chance of upper layers knowing too many underlying details, though they sometimes create low-value forwarding methods. Open layers can reduce intermediate layers, yet require clear specification of allowed access paths so they do not turn into arbitrary dependencies.
 
-Một quy tắc thực tế cho ví dụ đặt hàng là: presentation chỉ truy cập hợp đồng ứng dụng; application sử dụng mô hình miền và các cổng do chính nó sở hữu; infrastructure hiện thực các cổng đó. Nếu một hệ thống chọn cho phép presentation truy cập trực tiếp một số kiểu miền, ngoại lệ cần được nêu rõ và kiểm soát bằng kiểm thử kiến trúc.
+A practical rule for the ordering example is: `presentation` accesses only application contracts; `application` uses the domain model and ports it owns; `infrastructure` implements those ports. If a system chooses to let `presentation` access certain domain types directly, the exception should be stated explicitly and enforced with architecture tests.
 
-### 2.2. Nhận biết phụ thuộc bắc cầu nguy hiểm
+### 2.2. Recognizing Dangerous Transitive Dependencies
 
-Phụ thuộc bắc cầu trở thành vấn đề khi hợp đồng của tầng trung gian để lộ quá nhiều chi tiết của tầng dưới. Ví dụ, controller nhận trực tiếp OrderEntity của JPA hoặc use case trả về Page<OrderEntity>. Khi đó, cấu trúc lưu trữ đã đi xuyên qua ranh giới ứng dụng đến tầng trình bày. Đổi từ JPA sang một cách lưu trữ khác có thể buộc controller và các kiểm thử HTTP phải thay đổi.
+Transitive dependencies become problematic when an intermediate layer's contract exposes too many details from a lower layer. For example, a controller directly receives a JPA `OrderEntity` or a use case returns `Page<OrderEntity>`. At that point, storage structures have crossed through the application boundary into presentation. Switching from JPA to another persistence mechanism could force changes in controllers and HTTP tests.
 
-Có thể giảm sự rò rỉ bằng cách:
+Leakage can be reduced by:
 
-- Dùng command, query result hoặc DTO phù hợp với hợp đồng của ca sử dụng ở ranh giới ứng dụng.
-- Chuyển đổi OrderEntity sang mô hình miền hoặc kết quả ứng dụng bên trong adapter lưu trữ.
-- Không để kiểu của framework persistence, chi tiết kết nối hay đối tượng HTTP xuất hiện trong API của tầng không sở hữu chúng.
-- Khai báo rõ module nào được phép phụ thuộc module nào; tránh dựa vào dependency bắc cầu trên classpath như một cách chia sẻ kiểu ngầm định.
+- Using commands, query results, or DTOs suited to the use case contract at the application boundary.
+- Converting `OrderEntity` to a domain model or application result inside the persistence adapter.
+- Keeping persistence framework types, connection details, and HTTP objects out of APIs of layers that do not own them.
+- Explicitly declaring which modules may depend on which modules; avoid relying on transitive classpath dependencies as an implicit way to share types.
 
-Không cần tạo DTO cho mọi kiểu dữ liệu một cách máy móc. Hãy tạo kiểu biên khi nó bảo vệ được một hợp đồng thực sự: định dạng API cần ổn định, mô hình lưu trữ có thể thay đổi độc lập, hoặc tầng gọi không nên biết quy tắc nội bộ của tầng được gọi.
+There is no need to mechanically create DTOs for every data type. Create boundary types when they protect a real contract: an API format needs stability, storage models may evolve independently, or callers should not know the internal rules of the called layer.
 
-## 3. Chu trình phụ thuộc giữa các tầng
+## 3. Dependency Cycles Between Layers
 
-Một đồ thị có **chu trình** khi bắt đầu từ một thành phần, đi theo các cạnh phụ thuộc và có thể quay lại chính thành phần đó. Với hai tầng A và B, chu trình thường có dạng A → B → A.
+A graph has a **cycle** when starting from a component, following dependency edges can lead back to that same component. For two layers A and B, a cycle typically takes the form `A → B → A`.
 
-Ví dụ, tầng ứng dụng import lớp JpaOrderRepository để tự khởi tạo hoặc gọi trực tiếp nó, trong khi JpaOrderRepository triển khai OrderRepository được khai báo ở tầng ứng dụng:
+For example, the application layer imports `JpaOrderRepository` to instantiate or call it directly, while `JpaOrderRepository` implements `OrderRepository` declared in the application layer:
 
 ~~~mermaid
 flowchart LR
@@ -132,36 +132,36 @@ flowchart LR
     I --> A
 ~~~
 
-Tầng ứng dụng cần hạ tầng để làm việc, còn hạ tầng cần tầng ứng dụng để triển khai hợp đồng. Hai tầng đã khóa chặt vào nhau. Một ví dụ khác là domain import một service thuộc application trong khi service đó cũng dùng kiểu miền. Khi đó, quy tắc hướng phụ thuộc vào trong đã bị phá vỡ.
+Application needs infrastructure to work, while infrastructure needs application to implement the contract. The two layers are locked together. Another example is `domain` importing a service from `application` while that service also uses domain types. In that case, the rule of inward-pointing dependencies is broken.
 
-Chu trình có thể xuất hiện ở nhiều mức:
+Cycles can appear at multiple levels:
 
-- **Mức lớp:** hai lớp tham chiếu lẫn nhau.
-- **Mức package:** các package có đường phụ thuộc qua lại, dù không có một cặp lớp đơn giản nào thể hiện toàn bộ chu trình.
-- **Mức module:** hai module build cần nhau. Với các module Maven riêng, chu trình dependency thường khiến reactor không thể xác định thứ tự build hợp lệ.
-- **Mức đối tượng lúc chạy:** các bean Spring phụ thuộc constructor lẫn nhau có thể tạo vòng tham chiếu khi khởi tạo context.
+- **Class level:** two classes reference each other.
+- **Package level:** packages have mutual dependency paths, even if no single pair of classes forms the entire cycle.
+- **Module level:** two build modules depend on each other. With separate Maven modules, dependency cycles typically prevent the reactor from determining a valid build order.
+- **Runtime object level:** Spring beans with mutual constructor dependencies can cause a circular reference when initializing the application context.
 
-Các mức này liên quan nhưng không đồng nhất. Một chu trình giữa package có thể biên dịch được nếu chúng cùng module Java, nhưng vẫn làm kiến trúc khó hiểu. Một lỗi circular dependency khi Spring tạo bean là dấu hiệu cần điều tra đồ thị đối tượng; nó không tự chứng minh rằng mọi package hoặc module cũng có chu trình. Ngược lại, hai package phụ thuộc mã nguồn lẫn nhau vẫn có thể không tạo ra vòng khởi tạo bean.
+These levels are related but not identical. A cycle between packages can compile if they belong to the same Java module, yet it still makes the architecture hard to understand. A circular dependency error when Spring creates beans signals that the object graph needs investigation; it does not by itself prove every package or module has a cycle. Conversely, two packages with mutual source-code dependencies might still not trigger a bean initialization cycle.
 
-Đừng suy ra chu trình kiến trúc chỉ từ thứ tự gọi lúc chạy. Một service có thể gọi interface, adapter thực thi interface đó, và adapter có thể phát sự kiện để một thành phần khác xử lý. Luồng điều khiển có thể quay lại một thành phần trước đó trong một kịch bản nghiệp vụ mà đồ thị tham chiếu mã nguồn vẫn không có chu trình. Khi kiểm tra, hãy ghi rõ mình đang xem đồ thị tham chiếu mã nguồn, đồ thị module, đồ thị bean hay luồng gọi runtime.
+Do not infer an architectural cycle solely from runtime call order. A service can call an interface, an adapter implements that interface, and the adapter might emit an event handled by another component. Control flow can return to an earlier component during a business scenario while the source-code reference graph remains acyclic. When inspecting, state clearly whether you are examining the source-code reference graph, module graph, bean graph, or runtime call flow.
 
-### 3.1. Vì sao chu trình gây khó khăn?
+### 3.1. Why Do Cycles Cause Problems?
 
-Chu trình làm mờ quyền sở hữu trách nhiệm. Khi A và B cần biên dịch hoặc thay đổi cùng nhau, khó xác định thành phần nào cung cấp hợp đồng ổn định. Việc kiểm thử riêng một tầng cũng khó hơn vì phải dựng các thành phần còn lại theo một thứ tự hoặc cấu hình phức tạp. Khi tách module, triển khai độc lập hoặc thay thế adapter, chu trình có thể buộc phải kéo theo cả nhóm thành phần.
+Cycles blur responsibility ownership. When A and B must compile or change together, it is hard to tell which component provides the stable contract. Testing a single layer in isolation also becomes harder because the remaining components must be constructed in a specific order or complex setup. When splitting modules, deploying independently, or swapping adapters, a cycle can force dragging the entire group of components along.
 
-Ở mức mã nguồn, chu trình còn khiến thay đổi nhỏ lan truyền rộng. Ví dụ, nếu controller và repository cùng phụ thuộc trực tiếp vào entity JPA, một thay đổi mapping hoặc quan hệ entity có thể ảnh hưởng cả giao tiếp HTTP. Nếu tầng ứng dụng phụ thuộc lớp repository cụ thể, thay đổi constructor hoặc cách cấu hình repository có thể tác động đến logic nghiệp vụ.
+At the source-code level, cycles also cause small changes to propagate widely. For example, if a controller and a repository both depend directly on a JPA entity, a mapping or entity relationship change can affect HTTP communication. If the application layer depends on a concrete repository class, changing the repository constructor or configuration can impact business logic.
 
-## 4. Phát hiện và kiểm soát phụ thuộc
+## 4. Detecting and Controlling Dependencies
 
-Có thể kiểm tra phụ thuộc theo một quy trình ngắn:
+Dependencies can be checked following a short workflow:
 
-1. **Chọn mức cần kiểm soát.** Xác định quy tắc áp dụng cho module, package hay lớp. Không nên tuyên bố “các tầng không phụ thuộc nhau” nếu thực tế chỉ kiểm tra dependency giữa các module.
-2. **Liệt kê các cạnh trực tiếp.** Kiểm tra tham chiếu kiểu, import, kế thừa, annotation, chữ ký phương thức công khai, cấu hình Spring và dependency được khai báo trong Maven hoặc Gradle.
-3. **Lần theo các đường bắc cầu.** Với mỗi tầng, tìm xem có thể đi đến tầng nào khác qua một hay nhiều cạnh. Sau đó kiểm tra đường đi đó có làm lộ kiểu hoặc hợp đồng không phù hợp ở ranh giới trên hay không.
-4. **Tìm đường quay về điểm xuất phát.** Nếu A đi đến B và B có đường quay lại A, đã có chu trình ở mức đồ thị đang xét. Với hệ thống lớn, có thể gom các package hoặc module nằm trong cùng nhóm liên thông mạnh để khoanh vùng.
-5. **Đưa quy tắc vào kiểm thử.** Kiểm thử tự động giúp ngăn một import hoặc dependency mới vô tình phá vỡ ranh giới sau này.
+1. **Choose the level to control.** Decide whether rules apply to modules, packages, or classes. Do not claim "layers do not depend on each other" if only inter-module dependencies are actually checked.
+2. **List direct edges.** Inspect type references, imports, inheritance, annotations, public method signatures, Spring configuration, and dependencies declared in Maven or Gradle.
+3. **Trace transitive paths.** For each layer, find which other layers are reachable across one or more edges. Then check whether those paths expose inappropriate types or contracts at upper boundaries.
+4. **Look for paths returning to the starting point.** If A reaches B and B has a path back to A, there is a cycle at the graph level under inspection. In large systems, grouping packages or modules in the same strongly connected component helps isolate the issue.
+5. **Turn rules into tests.** Automated checks prevent a new import or dependency from accidentally breaking boundaries later.
 
-Ví dụ dưới đây dùng ArchUnit để ngăn tầng miền tham chiếu các tầng bên ngoài. Tên package cần điều chỉnh theo cấu trúc dự án:
+The example below uses ArchUnit to prevent the domain layer from referencing outer layers. Adjust package names to match the project structure:
 
 ~~~java
 import com.tngtech.archunit.junit.AnalyzeClasses;
@@ -191,15 +191,15 @@ class LayerDependencyTest {
 }
 ~~~
 
-Quy tắc thứ hai ngăn tầng ứng dụng tham chiếu trực tiếp hạ tầng. Trong khi đó, hạ tầng vẫn có thể phụ thuộc vào interface ở tầng ứng dụng để hiện thực cổng. Nếu hệ thống dùng tầng mở hoặc có ngoại lệ được chấp thuận, hãy biểu diễn ngoại lệ đó trong quy tắc và tài liệu kiến trúc thay vì âm thầm nới lỏng mọi package.
+The second rule prevents the application layer from referencing infrastructure directly. Meanwhile, infrastructure can still depend on interfaces in the application layer to implement ports. If the system uses open layers or has approved exceptions, express those exceptions in rules and architectural documentation instead of quietly loosening all packages.
 
-Kiểm thử kiến trúc không thay thế review thiết kế. Một rule có thể xác nhận rằng không có import từ domain sang infrastructure, nhưng không thể tự đánh giá một API có đang để lộ entity, schema hay khái niệm của framework qua ranh giới hay không. Cần kết hợp kiểm thử với việc đọc hợp đồng công khai và xem xét các đường phụ thuộc bắc cầu.
+Architecture tests do not replace design reviews. A rule can confirm there are no imports from `domain` to `infrastructure`, yet it cannot automatically judge whether an API leaks entities, schemas, or framework concepts across a boundary. Combine automated checks with reading public contracts and reviewing transitive dependency paths.
 
-## 5. Cách tháo gỡ chu trình
+## 5. How to Break Cycles
 
-Khi phát hiện chu trình, trước hết hãy xác định cạnh nào khiến hướng phụ thuộc bị đảo ngược. Không nên vội chuyển tất cả kiểu dùng chung vào một package common; cách đó thường chỉ che giấu sự phụ thuộc và tạo ra một nơi chứa nhiều khái niệm không cùng trách nhiệm.
+When a cycle is detected, first identify which edge reverses the intended dependency direction. Do not rush to move all shared types into a `common` package; that approach usually just hides the dependency and creates a catch-all location holding unrelated concepts.
 
-Với ví dụ application ↔ infrastructure.persistence, cách sửa thường dùng là đặt interface tại ranh giới hướng vào mà bên điều phối sở hữu, rồi để adapter hạ tầng triển khai interface đó:
+In the `application ↔ infrastructure.persistence` example, the standard fix is placing the interface at the inward boundary owned by the orchestrator, and having the infrastructure adapter implement that interface:
 
 ~~~mermaid
 flowchart LR
@@ -210,47 +210,47 @@ flowchart LR
     I --> D
 ~~~
 
-Sau khi thay đổi:
+After the change:
 
-- application gọi OrderRepository, là hợp đồng mô tả khả năng lưu đơn hàng mà ca sử dụng cần.
-- infrastructure.persistence triển khai hợp đồng bằng JPA và chịu trách nhiệm chuyển đổi giữa entity lưu trữ với mô hình phù hợp.
-- Spring kết nối implementation với interface qua cấu hình hoặc component scanning.
-- application không cần biết tên lớp adapter, annotation repository hay API của Spring Data.
+- `application` calls `OrderRepository`, the contract describing the order-saving capability the use case needs.
+- `infrastructure.persistence` implements the contract with JPA and handles conversion between persistence entities and the appropriate model.
+- Spring wires the implementation to the interface via configuration or component scanning.
+- `application` does not need to know the adapter class name, repository annotations, or Spring Data APIs.
 
-Nếu chu trình bắt nguồn từ kiểu dữ liệu bị đặt sai nơi, hãy chuyển quyền sở hữu kiểu về tầng phù hợp hoặc tạo một hợp đồng biên nhỏ hơn. Ví dụ, controller có thể nhận PlaceOrderRequest, chuyển thành PlaceOrderCommand, rồi trả PlaceOrderResponse; không cần trả OrderEntity ra ngoài. Nếu hai package thực sự cùng chịu trách nhiệm và luôn phải thay đổi cùng nhau, có thể xem xét tổ chức chúng trong cùng một module hoặc ranh giới hợp lý hơn thay vì cố giữ một đường phân tầng giả tạo.
+If the cycle stems from a misplaced data type, move ownership of that type to the appropriate layer or create a smaller boundary contract. For instance, the controller can accept `PlaceOrderRequest`, convert it to `PlaceOrderCommand`, and return `PlaceOrderResponse`; there is no need to return `OrderEntity` outward. If two packages genuinely share the same responsibility and always change together, consider organizing them in the same module or a more natural boundary instead of forcing an artificial layering line.
 
-Khi các thành phần cần thông báo cho nhau mà không nên tham chiếu trực tiếp, có thể dùng domain event, application event hoặc message contract. Hãy đặt hợp đồng ở nơi có quyền sở hữu rõ ràng, xác định ai phát và ai xử lý, đồng thời chấp nhận các đặc tính của giao tiếp bất đồng bộ nếu dùng message broker. Sự kiện không phải cách né mọi phụ thuộc: một event chứa entity JPA hoặc kiểu nội bộ của adapter vẫn làm rò rỉ chi tiết qua ranh giới.
+When components need to notify one another without direct references, domain events, application events, or message contracts can be used. Place contracts where ownership is clear, define who emits and who handles them, and accept asynchronous communication characteristics if a message broker is involved. Events are not a way to dodge all dependencies: an event carrying a JPA entity or adapter-internal type still leaks details across boundaries.
 
-Sau khi sửa, cập nhật kiểm thử kiến trúc và kiểm thử ca sử dụng liên quan. Xác nhận rằng tầng điều phối vẫn gọi được cổng cần thiết, adapter vẫn được Spring cấu hình đúng và dữ liệu được ánh xạ chính xác. Nếu tách module, kiểm tra lại dependency của build để bảo đảm module hướng vào không cần khai báo module hạ tầng.
+After fixing the issue, update architecture tests and related use case tests. Confirm that the orchestration layer still invokes the needed port, the adapter remains properly configured by Spring, and data maps accurately. If modules are split, re-check build dependencies to verify that inward modules no longer declare dependencies on infrastructure modules.
 
-## 6. Các tình huống thường gặp
+## 6. Common Scenarios
 
-| Tình huống | Cách đọc phụ thuộc | Hướng xử lý |
+| Scenario | How to Read the Dependency | Recommended Approach |
 |---|---|---|
-| Controller gọi PlaceOrderUseCase thuộc application | Cạnh trực tiếp presentation → application | Phù hợp với quy tắc tầng đóng trong ví dụ |
-| Controller dùng Order trong chữ ký hoặc xử lý kết quả | Có cạnh trực tiếp đến domain, dù đã đi qua application | Dùng hợp đồng ứng dụng/DTO nếu quy tắc không cho phép bỏ tầng |
-| Application gọi interface repository, adapter JPA triển khai interface | application sở hữu hợp đồng; infrastructure phụ thuộc vào hợp đồng | Giữ interface ở ranh giới phù hợp và inject implementation |
-| Application import JpaOrderRepository | Cạnh trực tiếp application → infrastructure; có thể tạo chu trình nếu adapter cũng phụ thuộc application | Đảo phụ thuộc qua port/interface |
-| Hai module khai báo dependency lẫn nhau | Chu trình ở mức module | Tách hợp đồng, đổi quyền sở hữu hoặc điều chỉnh ranh giới module |
-| Runtime callback quay lại một thành phần trước đó | Có thể là vòng điều khiển lúc chạy, chưa chắc là chu trình tham chiếu mã nguồn | Kiểm tra riêng luồng gọi, đồ thị bean và đồ thị mã nguồn |
+| Controller calls `PlaceOrderUseCase` in `application` | Direct edge `presentation → application` | Matches the closed-layer rule in the example |
+| Controller uses `Order` in signatures or result handling | Direct edge to `domain`, even though it went through `application` | Use application contracts/DTOs if rules prohibit layer skipping |
+| Application calls a repository interface; JPA adapter implements it | `application` owns the contract; `infrastructure` depends on the contract | Keep the interface at the appropriate boundary and inject the implementation |
+| Application imports `JpaOrderRepository` | Direct edge `application → infrastructure`; can form a cycle if the adapter also depends on `application` | Invert the dependency through a port/interface |
+| Two modules declare dependencies on each other | Module-level cycle | Extract a contract, reassign ownership, or adjust module boundaries |
+| Runtime callback returns to an earlier component | May be a runtime control loop, not necessarily a source-code reference cycle | Inspect call flow, bean graph, and source-code graph separately |
 
-## 7. Cân bằng giữa kiểm soát và chi phí
+## 7. Balancing Control and Cost
 
-Quy tắc phụ thuộc càng chặt thì ranh giới càng dễ kiểm tra, nhưng hệ thống cũng có thể cần thêm command, DTO, adapter hoặc bước ánh xạ. Những thành phần này có ích khi chúng bảo vệ hợp đồng và cho phép các phần thay đổi độc lập. Nếu chúng chỉ chuyển nguyên dữ liệu qua nhiều lớp mà không bảo vệ ranh giới nào, cần xem lại cách chia tầng.
+Stricter dependency rules make boundaries easier to verify, yet the system may require additional commands, DTOs, adapters, or mapping steps. These artifacts are valuable when they protect contracts and allow parts to change independently. If they merely pass raw data untouched across multiple layers without guarding any boundary, revisit how layers are divided.
 
-Ngược lại, cho phép mọi tầng truy cập mọi tầng bên dưới có thể làm code ngắn hơn trong thời gian đầu, nhưng khiến một tầng phụ thuộc vào nhiều chi tiết hơn mức trách nhiệm của nó yêu cầu. Đặc biệt, việc để API công khai của tầng trung gian làm lộ kiểu persistence hoặc framework khiến chi phí thay đổi lan sang các tầng phía trên.
+Conversely, letting every layer access every lower layer can make code shorter initially, but causes a layer to depend on more details than its responsibility warrants. In particular, letting an intermediate layer's public API expose persistence or framework types pushes change costs upward into outer layers.
 
-Khi chọn quy tắc, hãy dựa vào mục tiêu cụ thể: tầng nào cần thay đổi độc lập, hợp đồng nào cần ổn định, nhóm nào cần kiểm thử riêng và ngoại lệ bỏ qua tầng trung gian có lợi ích gì. Giữ đồ thị phụ thuộc ở mức ranh giới đã chọn không có chu trình; cho phép đường bắc cầu khi phù hợp với thiết kế, nhưng kiểm soát các cạnh trực tiếp và kiểu được lộ qua hợp đồng.
+When choosing rules, base them on concrete goals: which layer needs to change independently, which contracts need stability, which parts need isolated testing, and what benefit a layer-skipping exception provides. Keep the dependency graph acyclic at the chosen boundary level; allow transitive paths where appropriate for the design, while controlling direct edges and types exposed across contracts.
 
-## 8. Tự kiểm tra trước khi thêm một phụ thuộc
+## 8. Self-Check Before Adding a Dependency
 
-Trước khi thêm một import hoặc dependency giữa hai tầng, hãy tự hỏi:
+Before adding an import or dependency between two layers, ask yourself:
 
-- Thành phần hiện tại cần biết hợp đồng nào để hoàn thành trách nhiệm của nó?
-- Phụ thuộc mới là cạnh trực tiếp ở mức lớp, package hay module?
-- Có thể đi từ tầng hiện tại qua các cạnh khác để đến một tầng không được phép truy cập không?
-- Kiểu của framework, persistence hoặc giao tiếp bên ngoài có bị lộ qua API công khai không?
-- Cạnh mới có tạo đường quay lại tầng xuất phát hay làm phát sinh chu trình không?
-- Quy tắc này đã được thể hiện trong kiểm thử kiến trúc hoặc tài liệu ngoại lệ chưa?
+- Which contract does the current component need to know to fulfill its responsibility?
+- Is the new dependency a direct edge at the class, package, or module level?
+- Can you reach an unauthorized layer from the current layer by following other edges?
+- Are framework, persistence, or external communication types being leaked through a public API?
+- Does the new edge create a path back to the starting layer or introduce a cycle?
+- Is this rule already captured in architecture tests or exception documentation?
 
-Nếu câu trả lời cho thấy một tầng đang biết chi tiết triển khai của tầng khác, hãy xem xét thu hẹp hợp đồng, chuyển interface về phía cần khả năng đó hoặc bổ sung adapter tại ranh giới. Mục tiêu là giữ cho mỗi tầng phụ thuộc vào những hợp đồng cần thiết để thực hiện trách nhiệm của mình, đồng thời duy trì đồ thị dễ hiểu và có thể kiểm chứng.
+If the answers show that one layer knows implementation details of another, consider narrowing the contract, moving the interface toward the side needing the capability, or adding an adapter at the boundary. The goal is to keep each layer depending only on the contracts needed for its responsibilities while maintaining a clear, verifiable graph.

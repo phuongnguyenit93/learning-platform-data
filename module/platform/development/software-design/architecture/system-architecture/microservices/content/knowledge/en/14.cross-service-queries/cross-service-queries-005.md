@@ -1,78 +1,78 @@
-# Độ trễ cập nhật, dữ liệu cũ và cách thể hiện cho người dùng
+# Update Lag, Stale Data, and Communicating Truthfully to Users
 
-Trong hệ thống microservices, một thay đổi có thể đã được service sở hữu dữ liệu ghi nhận thành công nhưng màn hình đọc dữ liệu từ cache, read replica, search index hoặc CQRS read model vẫn hiển thị trạng thái trước đó. Hiện tượng này là hệ quả thường gặp của **đồng bộ bất đồng bộ và eventual consistency**, không đồng nghĩa thao tác vừa thực hiện đã thất bại.
+In a microservices system, a change may already be committed by its data-owning service, yet a screen reading from a cache, read replica, search index, or CQRS read model still displays the previous state. This phenomenon is a routine consequence of **asynchronous synchronization and eventual consistency**, not proof that the action just taken failed.
 
-Ví dụ: Payments xác nhận đã thu tiền, nhưng trang đơn hàng dùng projection của Ordering còn hiển thị “Chưa thanh toán” trong vài giây. Nếu UI không phân biệt việc thanh toán đã được xác nhận với việc danh sách chưa đồng bộ, người dùng có thể thanh toán lại và gây rủi ro giao dịch trùng.
+For example, Payments confirms payment capture, yet the orders page backed by Ordering's projection still displays "Unpaid" for several seconds. If the UI does not distinguish a confirmed payment from an unsynchronized list, the user may pay again and create a duplicate transaction risk.
 
-Bài học này tập trung vào **độ trễ cập nhật**, **dữ liệu cũ (stale data)** và **cách diễn đạt trung thực cho người dùng** khi truy vấn liên dịch vụ. Mục tiêu là thiết kế backend, hợp đồng API, chỉ số quan sát và trạng thái UI giúp người dùng biết điều gì đã thành công, điều gì còn chờ và dữ liệu hiện tại có đủ mới để ra quyết định hay không.
+This lesson focuses on **update lag**, **stale data**, and **communicating truthfully to users** in cross-service queries. The goal is to design backends, API contracts, observability metrics, and UI states so users know what succeeded, what is pending, and whether displayed data is fresh enough to drive decisions.
 
-## 1. Ba câu hỏi phải tách riêng
+## 1. Three Questions That Must Be Separated
 
-1. **Write/command đã hoàn tất chưa?** Service có thẩm quyền đã commit thay đổi hoặc mới chỉ accepted để xử lý sau?
-2. **Bản sao đã nhận thay đổi chưa?** Read model, replica, cache hoặc search index đã bắt kịp chưa?
-3. **Người dùng đang nhìn dữ liệu ở thời điểm nào?** Snapshot có thể phục vụ việc xem thông tin hay được phép dùng để thực hiện một hành động quan trọng?
+1. **Has the write/command completed?** Did the authoritative service commit the change, or was it merely accepted for later processing?
+2. **Has the replica received the change?** Have the read model, replica, cache, or search index caught up?
+3. **As of what point is the user viewing data?** Is the snapshot suitable only for informational display, or is it permitted to drive a critical action?
 
 ~~~text
-Người dùng                 Payments                Read model
-    |                         |                         |
-    |-- CapturePayment ------>|                         |
-    |                         | commit CAPTURED         |
-    |<-- CAPTURED ------------|                         |
-    |                         |-- PaymentCaptured ----->|
-    |                                                   | đang chờ event
-    |-- GET /orders/1001 ------------------------------->|
-    |<-- payment=PENDING (snapshot cũ) ------------------|
-    |                                                   | áp dụng event
-    |-- GET /orders/1001 ------------------------------->|
-    |<-- payment=CAPTURED -------------------------------|
+User                       Payments                Read model
+  |                           |                         |
+  |-- CapturePayment -------->|                         |
+  |                           | commit CAPTURED         |
+  |<-- CAPTURED --------------|                         |
+  |                           |-- PaymentCaptured ----->|
+  |                                                     | waiting for event
+  |-- GET /orders/1001 -------------------------------->|
+  |<-- payment=PENDING (stale snapshot) ----------------|
+  |                                                     | apply event
+  |-- GET /orders/1001 -------------------------------->|
+  |<-- payment=CAPTURED --------------------------------|
 ~~~
 
-Thành công của một HTTP GET từ read model chỉ chứng minh yêu cầu đọc được phục vụ; nó không chứng minh snapshot phản ánh mọi sự kiện mới nhất. Ngược lại, trạng thái cũ ở read model không bác bỏ kết quả commit đã được owner xác nhận.
+A successful HTTP GET from a read model only proves the read request was served; it does not prove the snapshot reflects all latest events. Conversely, stale state in a read model does not invalidate a commit confirmed by the owner.
 
-**Nguyên tắc:** các quyết định thay đổi tiền, tồn kho, quyền hay trạng thái nghiệp vụ phải dùng dữ liệu và luật của owner. Projection có thể phục vụ truy vấn nhanh, nhưng phải có hợp đồng về độ mới và cách xử lý khi chưa đồng bộ.
+**Principle:** decisions modifying money, inventory, permissions, or business state must use the owner's data and rules. Projections can serve fast queries, but must carry contracts on freshness and handling unsynchronized states.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-| Thuật ngữ | Nghĩa chính xác | Dễ bị nhầm với |
+| Term | Exact Meaning | Often Confused With |
 | --- | --- | --- |
-| Update propagation delay | Thời gian từ commit ở nguồn đến khi bản sao áp dụng thay đổi | Query latency |
-| Staleness | Mức snapshot tụt so với trạng thái nguồn cần dùng | Thời gian kể từ khi API trả dữ liệu |
-| Query latency | Thời gian API đáp ứng request đọc | Freshness |
-| Consumer lag | Độ tụt tiến độ tiêu thụ record ở broker | Thời gian staleness end-to-end |
-| Replica lag | Độ chậm sao chép dữ liệu từ primary sang replica | TTL cache |
-| Cache age | Thời gian từ lúc cache entry được tạo hoặc refresh | Độ mới của source |
-| Read-your-writes | Người dùng có thể thấy kết quả ghi thành công của chính mình trong những lần đọc tiếp theo | Eventual consistency thuần túy |
-| Monotonic reads | Một phiên không thấy dữ liệu tụt về version cũ hơn đã quan sát | Query nhanh |
-| Eventual consistency | Các bản sao cuối cùng hội tụ nếu không có thay đổi mới và hệ thống hoạt động bình thường | Cam kết hội tụ trong số giây cố định |
-| Bounded staleness | Có giới hạn độ cũ rõ trong điều kiện được xác định | Ước lượng chung chung “gần realtime” |
+| Update propagation delay | Time from source commit until the copy applies the change | Query latency |
+| Staleness | How far a snapshot lags behind the needed source state | Time elapsed since the API responded |
+| Query latency | Time the API takes to answer a read request | Freshness |
+| Consumer lag | Progress gap in consuming records from a broker | End-to-end staleness |
+| Replica lag | Delay replicating data from primary to replica | Cache TTL |
+| Cache age | Time since a cache entry was created or refreshed | Source freshness |
+| Read-your-writes | A user sees their own successful writes in subsequent reads | Pure eventual consistency |
+| Monotonic reads | A session never sees data regress to an older observed version | Fast queries |
+| Eventual consistency | Copies converge if no new writes occur and the system operates normally | Guaranteed convergence in fixed seconds |
+| Bounded staleness | Explicit upper bound on staleness under defined conditions | Vague "near real-time" estimates |
 
-Eventual consistency là mô hình nhất quán, không bảo đảm thời gian cụ thể chỉ từ tên gọi. Nếu hệ thống chỉ đặt mục tiêu 99% bản ghi xuất hiện trong 5 giây, phải gọi đó là **SLO**, không khẳng định mọi bản ghi luôn luôn dưới 5 giây.
+Eventual consistency is a consistency model; its name implies no fixed time bound. If a system targets 99% of records appearing within 5 seconds, call that an **SLO**—never claim every record always updates under 5 seconds.
 
-### Bốn timestamp có ý nghĩa khác nhau
+### Four Timestamps with Distinct Meanings
 
-| Thời gian | Ai ghi nhận | Có thể nói với người dùng |
+| Timestamp | Who Records It | What You Can Tell the User |
 | --- | --- | --- |
-| committedAt/sourceOccurredAt | Service owner khi nghiệp vụ được xác nhận | “Nguồn ghi nhận lúc…” nếu xác thực |
-| projectedAt | Read model sau khi áp dụng event | “Bản tổng hợp xử lý sự kiện lúc…” |
-| fetchedAt | Query API hoặc client khi lấy response | “Trang tải dữ liệu lúc…” |
-| displayedAt | UI khi hiển thị | Không đại diện cho độ mới của nguồn |
+| `committedAt`/`sourceOccurredAt` | Owning service when business fact is confirmed | "Recorded by source at..." if verified |
+| `projectedAt` | Read model after applying the event | "Aggregated view processed event at..." |
+| `fetchedAt` | Query API or client when retrieving the response | "Page loaded data at..." |
+| `displayedAt` | UI when rendering | Does not represent source freshness |
 
-Nếu GET được gửi lúc 10:10 và API trả snapshot từ source lúc 10:02, ghi “Dữ liệu cập nhật lúc 10:10” là gây hiểu nhầm. Nếu chỉ biết fetchedAt, ghi “Dữ liệu đã tải lúc 10:10”; nếu thật sự biết source watermark, có thể ghi “Dữ liệu đã đồng bộ đến…” theo phạm vi được chứng minh.
+If a GET runs at 10:10 and returns a source snapshot from 10:02, stating "Data updated at 10:10" is misleading. If you only know `fetchedAt`, write "Data loaded at 10:10"; if you actually know a source watermark, you may write "Data synchronized through..." within its proven scope.
 
-## 3. Nguồn phát sinh dữ liệu cũ trong truy vấn liên dịch vụ
+## 3. Where Stale Data Originates in Cross-Service Queries
 
-### 3.1. Read replica
+### 3.1. Read Replicas
 
 ~~~text
 Orders primary database
-  -> replication bất đồng bộ
+  -> asynchronous replication
   -> read replica
   -> Order Query API
 ~~~
 
-Ghi đã commit trên primary nhưng replica chưa nhận thay đổi. Nếu UI ghi rồi lập tức GET từ replica, có thể không thấy đơn mới. Với yêu cầu read-your-writes, có thể đọc trực tiếp primary trong thời gian nhất định hoặc dùng cơ chế session token có hỗ trợ từ database.
+Writes commit on the primary before reaching the replica. If the UI writes and immediately sends a GET to a replica, the new order may be missing. For read-your-writes, read directly from primary for a bounded window or use database-supported session tokens.
 
-### 3.2. CQRS/read model
+### 3.2. CQRS/Read Models
 
 ~~~text
 Ordering transaction
@@ -84,72 +84,72 @@ Ordering transaction
   -> UI
 ~~~
 
-Có thể trễ ở publisher, broker, partition nóng, consumer downtime, retry, database lock, backfill hay index update. API trả response trong 40 ms nhưng record lại trễ 8 giây.
+Delay can accumulate at the publisher, broker, hot partitions, consumer downtime, retries, database locks, backfills, or index updates. An API can respond in 40 ms while serving a record lagging by 8 seconds.
 
-### 3.3. Cache nhiều lớp
+### 3.3. Multi-Layer Caching
 
 ~~~text
 Source -> read model -> service cache -> CDN -> browser cache -> UI
 ~~~
 
-TTL 30 giây không có nghĩa data nguồn chỉ chậm tối đa 30 giây. Cache có thể vừa được làm mới từ read model đã trễ 60 giây. Phải đo end-to-end chứ không chỉ đo tuổi của cache entry.
+A 30-second TTL does not mean source data is at most 30 seconds old. The cache may have just refreshed from a read model already 60 seconds behind. Measure freshness end-to-end rather than only cache-entry age.
 
-### 3.4. Search index
+### 3.4. Search Indexes
 
-Catalog thay sản phẩm thành inactive nhưng index tìm kiếm cập nhật muộn. Search vẫn hiển thị sản phẩm đã ẩn. Khi người dùng vào chi tiết hoặc đặt hàng, owner phải xác nhận trạng thái thực.
+Catalog marks a product inactive, yet the search index updates late. Search still lists the hidden item. When the user opens details or places an order, the owner must confirm the actual state.
 
-### 3.5. API composition
+### 3.5. API Composition
 
-Trang tổng quan gọi Ordering, Payments và Shipping ở những thời điểm khác nhau. Mỗi response có thể mới nhất trong service của nó nhưng ghép lại không tạo một snapshot giao dịch nguyên tử toàn hệ thống. Điều này có thể là trạng thái trung gian hợp lệ hoặc sai lệch do event delay. UI cần phân biệt hai trường hợp theo domain state.
+An overview page calls Ordering, Payments, and Shipping at different instants. Each response may be current within its service, yet combined they do not form a system-wide atomic transactional snapshot. This can be either a valid intermediate state or skew from event delay. The UI must distinguish both cases using domain state.
 
-## 4. Dòng thời gian một thao tác đã thành công nhưng đọc vẫn cũ
+## 4. Timeline of a Succeeded Action Whose Read Still Appears Stale
 
-Giả sử khách hủy đơn:
+Suppose a customer cancels an order:
 
 ~~~text
-10:00:00.000  Client gửi CancelOrder
-10:00:00.080  Ordering commit CANCELLED, version=8
-10:00:00.090  Ordering trả kết quả đã hủy, version=8
-10:00:00.110  Outbox publisher bắt đầu gửi
-10:00:00.200  Broker nhận OrderCancelled(version=8)
-10:00:01.600  Projection consumer đọc event
-10:00:02.320  Read model commit version=8
-10:00:02.350  Query API trả version=8
+10:00:00.000  Client sends CancelOrder
+10:00:00.080  Ordering commits CANCELLED, version=8
+10:00:00.090  Ordering returns canceled result, version=8
+10:00:00.110  Outbox publisher begins sending
+10:00:00.200  Broker receives OrderCancelled(version=8)
+10:00:01.600  Projection consumer reads event
+10:00:02.320  Read model commits version=8
+10:00:02.350  Query API returns version=8
 ~~~
 
-Ở 10:00:00.300, GET read model có thể trả PROCESSING version=7. Response nhanh không làm nó đúng hơn. Theo ví dụ, **độ trễ lan truyền đến read model** là khoảng 2,24 giây. Trong khoảng này, UI đã có receipt version 8 từ owner nên không được chuyển ngược trạng thái hiển thị sang PROCESSING.
+At 10:00:00.300, a GET on the read model may return `PROCESSING` version=7. A fast response does not make it more accurate. Here, **propagation lag to the read model** is about 2.24 seconds. Meanwhile, the UI holds receipt version 8 from the owner and must not regress the displayed state back to `PROCESSING`.
 
-| Thời điểm | Owner | Read model | Cách diễn đạt UI |
+| Moment | Owner | Read Model | UI Wording |
 | --- | --- | --- | --- |
-| Trước cancel | PROCESSING v7 | PROCESSING v7 | “Đang xử lý” |
-| Sau owner commit | CANCELLED v8 | PROCESSING v7 | “Đã hủy đơn; danh sách đang cập nhật” |
-| Event chưa tới | CANCELLED v8 | PROCESSING v7 | Giữ receipt xác nhận; tiếp tục chờ |
-| Projection bắt kịp | CANCELLED v8 | CANCELLED v8 | “Đã hủy” |
-| Projection kẹt lâu | CANCELLED v8 | PROCESSING v7 | “Đã hủy nhưng chưa thể làm mới danh sách” |
+| Before cancel | `PROCESSING` v7 | `PROCESSING` v7 | "Processing" |
+| After owner commit | `CANCELLED` v8 | `PROCESSING` v7 | "Order canceled; list updating" |
+| Event still in flight | `CANCELLED` v8 | `PROCESSING` v7 | Keep confirmation receipt; continue waiting |
+| Projection catches up | `CANCELLED` v8 | `CANCELLED` v8 | "Canceled" |
+| Projection stuck long | `CANCELLED` v8 | `PROCESSING` v7 | "Canceled, but unable to refresh list yet" |
 
-Ví dụ này chỉ mô tả một command **hoàn tất ngay ở owner**. Nếu CancelOrder chỉ trả ACCEPTED rồi mới xử lý sau, không được hiển thị “Đã hủy”; phải nói “Đã nhận yêu cầu hủy, đang xử lý”.
+This example describes a command **completing immediately at the owner**. If `CancelOrder` only returned `ACCEPTED` to process asynchronously, do not display "Canceled"; say "Cancellation request received, processing."
 
-## 5. Chọn mức nhất quán theo quyết định nghiệp vụ
+## 5. Choosing Consistency Levels by Business Decision
 
-Không nên gán cùng một freshness requirement cho mọi màn hình.
+Never apply the same freshness requirement to every screen.
 
-| Tình huống | Mức nhất quán/độ mới cần cân nhắc | Hướng UX |
+| Scenario | Consistency / Freshness to Consider | UX Approach |
 | --- | --- | --- |
-| Danh sách đơn gần đây | Có thể eventual, nhưng nên có read-your-writes | Hiển thị receipt sau thao tác, làm mới nền |
-| Dashboard doanh thu | Cho phép cập nhật theo lô nếu công bố mốc | “Số liệu tính đến…” |
-| Gợi ý sản phẩm | Có thể chấp nhận snapshot cũ | Không cần chặn UI |
-| Tồn kho để tham khảo | Có thể ước tính | “Khả dụng sẽ được xác nhận khi đặt” |
-| Tồn kho lúc giữ hàng | Quyết định authoritative tại Inventory | Nếu hết hàng thì từ chối rõ ràng |
-| Giá lúc chốt đơn | Quote hợp lệ và owner xác nhận lại | Hiển thị thay đổi giá nếu quote hết hạn |
-| Trạng thái thanh toán | Phải tra operation/payment owner khi trạng thái chưa rõ | Không tự khởi tạo charge mới |
-| Số dư, hạn mức, phân quyền | Thường đòi bảo đảm chặt tại owner | Không quyết định từ cache không có kiểm chứng |
-| Tracking vận chuyển | Chấp nhận update chậm từ đối tác | “Đối tác cập nhật lần cuối…” |
+| Recent orders list | Can be eventual, but should support read-your-writes | Show receipt after action, refresh in background |
+| Revenue dashboard | Batch updates acceptable if timestamped | "Metrics as of..." |
+| Product recommendations | Stale snapshot acceptable | Do not block UI |
+| Informational stock display | Can be estimated | "Availability will be confirmed at checkout" |
+| Stock during reservation | Authoritative decision at Inventory | Reject clearly if out of stock |
+| Price at order lock | Valid quote re-verified by owner | Show price change if quote expired |
+| Payment status | Query operation/payment owner when unclear | Never auto-initiate a new charge |
+| Balances, limits, permissions | Usually requires strict checks at owner | Never decide from unverified cache |
+| Shipment tracking | Slow partner updates acceptable | "Carrier last updated at..." |
 
-Sự chấp nhận stale cần được xác định **trên từng quyết định**. Ví dụ có thể hiển thị số tồn ước tính trong catalog, nhưng ReserveStock phải kiểm tra kho authoritative. Một service trả dữ liệu cũ cho mục đích tham khảo không được cho phép caller sử dụng dữ liệu đó như precondition giao dịch.
+Staleness tolerance must be defined **per decision**. Catalog may display estimated stock, whereas `ReserveStock` must check authoritative inventory. A service serving stale data for reference must forbid callers from treating that data as a transaction precondition.
 
-## 6. Read-your-writes: không để dữ liệu mới bị ghi đè bởi response cũ
+## 6. Read-Your-Writes: Never Let Old Responses Overwrite New Data
 
-Sau khi command commit, owner có thể trả resource và version:
+After a command commits, the owner can return the resource and version:
 
 ~~~http
 POST /orders/ord-1001/cancel
@@ -165,7 +165,7 @@ Content-Type: application/json
 }
 ~~~
 
-Client lưu version tối thiểu đã biết: **8**. Lần GET sau có thể gửi minVersion:
+The client saves the minimum known version: **8**. Subsequent GETs can send `minVersion`:
 
 ~~~http
 GET /orders/ord-1001?minVersion=8
@@ -181,40 +181,40 @@ Content-Type: application/json
 }
 ~~~
 
-202 ở ví dụ là **lựa chọn hợp đồng minh họa**. Một thiết kế khác có thể dùng 200 với metadata pending, 409 có mã lỗi rõ hoặc route sang owner. Quan trọng là không trả v7 mà lại gọi nó FRESH so với yêu cầu v8, và không giữ HTTP connection chờ vô hạn.
+HTTP 202 here is an **illustrative contract choice**. Alternatives include HTTP 200 with pending metadata, 409 with a clear error code, or routing to the owner. What matters is not returning v7 labeled `FRESH` against a v8 requirement, and not holding HTTP connections open indefinitely.
 
-### Cách thực hiện
+### Implementation Steps
 
-1. Command response trả trạng thái xác nhận và aggregateVersion nếu đã commit.
-2. UI cập nhật trạng thái trực tiếp từ response owner.
-3. UI đặt minimumVisibleVersion cho aggregate trong session.
-4. Query API trả snapshot đủ version hoặc một trạng thái pending rõ.
-5. Client từ chối ghi đè state mới bằng snapshot version thấp hơn.
-6. Khi read model đã đạt version yêu cầu, UI bỏ nhãn đồng bộ.
+1. Command responses return confirmed state and `aggregateVersion` if committed.
+2. UI updates displayed state directly from the owner's response.
+3. UI tracks `minimumVisibleVersion` per aggregate within the session.
+4. Query API returns a snapshot meeting the version or an explicit pending status.
+5. Client refuses to overwrite newer state with lower-version snapshots.
+6. Once the read model reaches the required version, UI clears the syncing badge.
 
-Không thể so version của Order với version Payment như một số đếm toàn cục. Mỗi token cần scope rõ: aggregateId, stream, tenant hoặc nguồn thích hợp. Với trang nhiều section, cần metadata theo section thay vì một version giả cho toàn trang.
+Never compare Order versions with Payment versions as a global counter. Scope tokens explicitly: `aggregateId`, stream, tenant, or source. Multi-section pages need per-section metadata rather than one fake page-wide version.
 
-### Monotonic reads
+### Monotonic Reads
 
-Ngoài read-your-writes, khi chuyển giữa replica A và B, có thể có response v10 rồi v8. Nếu trải nghiệm yêu cầu không lùi, giữ version watermark trong session và chỉ áp dụng response version phù hợp. Request đến sau không bảo đảm dữ liệu mới hơn nếu nó đọc replica chậm.
+Beyond read-your-writes, switching between replica A and B can yield v10 then v8. If the experience must not regress, maintain a session version watermark and apply only eligible response versions. A later request is not guaranteed fresher data if routed to a lagging replica.
 
-## 7. Các cách đạt trải nghiệm đọc sau ghi
+## 7. Approaches to Achieving Read-Your-Writes
 
-**Cách A — Dùng write receipt:** Sau command hoàn tất, UI hiển thị kết quả owner trả và chờ read model hội tụ. Ít thêm tải, dễ triển khai. Không được áp dụng khi command mới accepted.
+**Approach A — Use write receipts:** Once a command finishes, UI displays the owner's result while awaiting read-model convergence. Low overhead and simple. Do not apply when a command is merely `accepted`.
 
-**Cách B — Chờ projection đạt minVersion:** Query service có bounded wait, ví dụ không quá một ngưỡng nhỏ, rồi trả pending khi chưa đạt. Cần hạn thời gian và kiểm soát concurrent requests.
+**Approach B — Wait for projection to reach `minVersion`:** Query service performs a bounded wait, e.g., up to a small cap, then returns pending if unmet. Enforce timeouts and limit concurrent waiting requests.
 
-**Cách C — Fallback đọc owner:** Khi projection chậm và dữ liệu có rủi ro cao, truy vấn nguồn authoritative. Tăng độ tin cậy nhưng có thể làm owner quá tải hoặc tăng runtime coupling; nên có rate limiting, timeout và circuit breaker.
+**Approach C — Fallback to reading the owner:** When the projection lags and stakes are high, query the authoritative source. Improves reliability but can overload the owner and increase runtime coupling; guard with rate limiting, timeouts, and circuit breakers.
 
-**Cách D — Session affinity/causal token:** Dùng khả năng của database hoặc hệ thống lưu trữ để đọc từ replica đã bắt kịp write token. Cần kiểm tra hỗ trợ thực tế, không suy ra từ việc có load balancer.
+**Approach D — Session affinity/causal tokens:** Use database/storage features to read from replicas caught up to a write token. Verify actual storage support rather than assuming a load balancer provides it.
 
-**Cách E — Optimistic UI có rollback:** UI cập nhật tạm trước khi server xác nhận. Phù hợp thay đổi ít rủi ro như chỉnh draft. Nếu bị reject, rollback và thông báo. Với thanh toán/hoàn tiền/hủy không thể đảo ngược, thường không nên tự gọi optimistic state là completed.
+**Approach E — Optimistic UI with rollback:** UI updates optimistically before server confirmation. Suitable for low-risk edits such as drafts. Roll back and notify if rejected. For payments, refunds, or irreversible cancellations, generally avoid calling optimistic state completed.
 
-Có thể kết hợp các cách. Lựa chọn phải dựa trên tính đúng đắn, latency, tải, UX và chi phí vận hành.
+Approaches can be combined. Choose based on correctness, latency, load, UX, and operational cost.
 
-## 8. API nên trả thông tin freshness trung thực
+## 8. APIs Should Return Honest Freshness Metadata
 
-Một response có thể tách dữ liệu và metadata:
+A response can separate data and metadata:
 
 ~~~json
 {
@@ -233,27 +233,27 @@ Một response có thể tách dữ liệu và metadata:
 }
 ~~~
 
-Vì sao freshnessStatus là UNKNOWN? Query API biết phiên bản mà read model đã áp dụng, **không mặc nhiên biết owner có version 8 hoặc 9 chưa được publish**. Nó không thể cam kết snapshot đã mới nhất chỉ vì projectedAt gần đây.
+Why is `freshnessStatus` `UNKNOWN`? The Query API knows which version the read model applied, **not whether the owner already has unpublished version 8 or 9**. It cannot guarantee the snapshot is the absolute latest simply because `projectedAt` is recent.
 
-Các field nên cân nhắc:
+Fields to consider:
 
-- **aggregateVersion:** version của entity/aggregate từ owner đã phản ánh.
-- **sourceOccurredAt:** lúc business fact được ghi nhận theo nguồn.
-- **projectedAt:** lúc consumer commit projection tương ứng.
-- **fetchedAt:** lúc API lấy snapshot để trả.
-- **sourceWatermark:** tiến độ nguồn đã được chứng minh trong một phạm vi rõ.
-- **minimumRequiredVersion:** mức caller cần sau thao tác ghi.
-- **freshnessStatus:** FRESH/STALE/UNKNOWN theo tiêu chí cụ thể.
-- **warningCode:** PROJECTION_PENDING, SOURCE_UNAVAILABLE, PARTIAL_DATA, v.v.
-- **pendingOperationId:** nhận diện một workflow đang chờ, không phải bằng chứng hoàn tất.
+- **`aggregateVersion`:** owner entity/aggregate version reflected.
+- **`sourceOccurredAt`:** when the business fact was recorded at the source.
+- **`projectedAt`:** when the consumer committed the corresponding projection.
+- **`fetchedAt`:** when the API retrieved the snapshot to respond.
+- **`sourceWatermark`:** proven source progress within an explicit scope.
+- **`minimumRequiredVersion`:** version requested by caller after a write.
+- **`freshnessStatus`:** `FRESH`/`STALE`/`UNKNOWN` per defined criteria.
+- **`warningCode`:** `PROJECTION_PENDING`, `SOURCE_UNAVAILABLE`, `PARTIAL_DATA`, etc.
+- **`pendingOperationId`:** identifies an in-flight workflow, not proof of completion.
 
-Không nhất thiết đưa tất cả vào public API. Thiết kế hợp đồng tối thiểu có thể diễn giải được, tránh lộ topology nội bộ hoặc dữ liệu nhạy cảm. Nếu chỉ biết thời điểm tải, dùng nhãn fetchedAt chứ không gọi là latestSourceUpdatedAt.
+Not all fields belong in public APIs. Design a minimal interpretable contract without leaking internal topology or sensitive data. If you only know load time, label it `fetchedAt`, never `latestSourceUpdatedAt`.
 
-## 9. Timestamp không thay thế watermark
+## 9. Timestamps Do Not Replace Watermarks
 
-Nhận event có occurredAt = 10:02 không chứng minh mọi event đến 10:02 đã được xử lý. Có thể còn event 10:01 nằm trên partition khác hoặc outbox của producer chưa publish. Clock giữa các service cũng có thể lệch.
+Receiving an event with `occurredAt = 10:02` does not prove all events up to 10:02 have been processed. A 10:01 event may sit on another partition or in an unpublished producer outbox. Service clocks can also skew.
 
-Với event-driven projection, nên lưu một version/sequence theo aggregate:
+For event-driven projections, store a per-aggregate version/sequence:
 
 ~~~text
 OrderPlaced(orderId=1001, version=1)
@@ -270,101 +270,101 @@ last_applied_aggregate_version = 3
 projected_at = 10:00:02
 ~~~
 
-Nếu client có write receipt v3, snapshot v3 thỏa read-your-writes cho aggregate này. Nhưng v3 **không chứng minh** không có v4 ở owner. Với Kafka, offset là vị trí trong một partition và không cho một thứ tự toàn cục trên nhiều partition. Nếu dùng watermark qua nhiều partition, phải định nghĩa rõ phạm vi và cách xử lý message đang in-flight, event bị DLT hoặc replay.
+If a client holds write receipt v3, snapshot v3 satisfies read-your-writes for that aggregate. Yet v3 **does not prove** v4 does not exist at the owner. In Kafka, offsets order messages within one partition, not globally across partitions. Multi-partition watermarks require explicit scopes and rules for in-flight messages, DLTs, and replays.
 
-### Những sai lầm về watermark
+### Watermark Pitfalls
 
-- Offset consumer commit tiến lên trước khi projection DB commit.
-- Lấy offset lớn nhất dù còn record nhỏ hơn đang xử lý bất đồng bộ.
-- Coi broker lag=0 nghĩa không có thay đổi nào đang nằm trong outbox.
-- Dùng timestamp của event mới nhất như bằng chứng mọi event trước đó đã đến.
-- Cộng offset của nhiều partition và diễn giải như một global version.
-- So version của Order và Payment vốn thuộc hai miền khác nhau.
-- Bỏ qua event bị lỗi vào DLQ mà vẫn đánh dấu read model “đầy đủ”.
+- Advancing consumer offset commits ahead of projection DB commits.
+- Taking the highest offset while smaller records are still processing asynchronously.
+- Treating broker `lag=0` as proof no changes sit in the outbox.
+- Using the latest event's timestamp as proof all earlier events arrived.
+- Summing offsets across partitions and interpreting them as a global version.
+- Comparing versions across unrelated domains like Order and Payment.
+- Sending failed events to a DLQ while marking the read model "complete."
 
-Watermark đáng tin cậy là một **bảo đảm có giới hạn được mô tả rõ**, không chỉ một con số trong response.
+A trustworthy watermark is an **explicitly bounded guarantee**, not merely a number in a payload.
 
-## 10. Thiết kế sáu trạng thái giao diện
+## 10. Designing Six UI States
 
-| UI state | Backend đã biết | Thông báo gợi ý |
+| UI State | What Backend Knows | Suggested Copy |
 | --- | --- | --- |
-| LOADING | Chưa có dữ liệu để hiển thị | “Đang tải thông tin…” |
-| FRESH | Snapshot thỏa tiêu chí freshness được kiểm chứng | Hiển thị thông thường hoặc “Đã cập nhật” |
-| STALE_USABLE | Có snapshot cũ nhưng vẫn dùng được cho tác vụ tham khảo | “Thông tin có thể chưa mới. Đang làm mới…” |
-| PENDING_WRITE | Command accepted nhưng chưa hoàn tất | “Đã nhận yêu cầu. Đang xử lý…” |
-| CONFIRMED_BUT_PROJECTING | Owner đã xác nhận, projection chưa hội tụ | “Thao tác đã thành công. Danh sách đang cập nhật…” |
-| UNKNOWN_OR_ERROR | Không tải/không xác minh được trạng thái | “Chưa thể kiểm tra thông tin mới nhất. Thử lại.” |
+| `LOADING` | No data to display yet | "Loading information..." |
+| `FRESH` | Snapshot meets verified freshness criteria | Standard display or "Updated" |
+| `STALE_USABLE` | Stale snapshot usable for reference tasks | "Info may be out of date. Refreshing..." |
+| `PENDING_WRITE` | Command accepted, not yet completed | "Request received. Processing..." |
+| `CONFIRMED_BUT_PROJECTING` | Owner confirmed; projection not yet converged | "Action succeeded. List is updating..." |
+| `UNKNOWN_OR_ERROR` | Cannot load or verify status | "Unable to check latest info. Try again." |
 
-Với trang nhiều section còn cần PARTIAL: “Thông tin đơn hàng đã có, nhưng vận chuyển đang tạm gián đoạn.” Không thay một phần bị lỗi bằng giá trị mặc định như payment=UNPAID, revenue=0 hoặc inventory=0, vì **không có dữ liệu** khác với **dữ liệu có giá trị bằng không**.
+Multi-section pages also need `PARTIAL`: "Order details loaded, but shipping is temporarily unavailable." Never replace failed sections with defaults like `payment=UNPAID`, `revenue=0`, or `inventory=0`, because **missing data** differs from **confirmed zero**.
 
-### Mẫu câu rõ ràng
+### Clear Copy Examples
 
-- “Đã nhận yêu cầu hủy đơn. Chúng tôi đang xử lý.”
-- “Đã hủy đơn. Thông tin ở danh sách có thể cập nhật chậm.”
-- “Thanh toán đang được xác minh. Vui lòng không thanh toán lại.”
-- “Số liệu doanh thu tính đến 09:55; trang tải lúc 10:01.”
-- “Thông tin vận chuyển được đối tác cập nhật lần cuối lúc 09:40.”
-- “Không thể xác minh tồn kho hiện tại; chúng tôi sẽ kiểm tra lại trước khi xác nhận đơn.”
+- "Order cancellation request received. We are processing it."
+- "Order canceled. The order list may take a moment to update."
+- "Payment is being verified. Please do not pay again."
+- "Revenue figures through 09:55; page loaded at 10:01."
+- "Shipping details last updated by carrier at 09:40."
+- "Unable to verify current stock; we will recheck before confirming your order."
 
-Những câu sau dễ gây hiểu nhầm:
+Misleading phrasing to avoid:
 
-- “Thanh toán thành công” khi provider mới trả ACCEPTED.
-- “Thanh toán thất bại” vì read model còn PENDING.
-- “Cập nhật realtime” khi pipeline analytics có độ trễ vài phút.
-- “Không tìm thấy đơn” ngay sau 201 Created từ owner nhưng projection chưa được tạo.
-- “Giá chắc chắn còn hiệu lực” chỉ vì catalog cache chưa hết TTL.
+- "Payment succeeded" when the provider only returned `ACCEPTED`.
+- "Payment failed" because the read model still says `PENDING`.
+- "Updated in real time" when analytics pipelines lag by minutes.
+- "Order not found" right after `201 Created` from the owner before projection creation.
+- "Price guaranteed valid" solely because a catalog cache TTL has not expired.
 
-UX phải nói được **người dùng nên làm gì**, đặc biệt khi thao tác tiếp theo có thể gây tác động tài chính.
+UX must tell **users what they should do**, especially when the next action carries financial consequences.
 
-## 11. Phân biệt loading, refreshing và stale
+## 11. Distinguishing Loading, Refreshing, and Stale
 
-Một trang có dữ liệu cached có thể hiện snapshot ngay rồi làm mới nền (stale-while-revalidate):
-
-~~~text
-1. Client có OrderList cũ trong cache.
-2. Mở trang: render list với nhãn “Đang làm mới”.
-3. Request tới Order Query API.
-4. Nếu có response đủ mới, cập nhật list và bỏ nhãn.
-5. Nếu network lỗi, giữ snapshot cũ nếu an toàn, hiển thị warning.
-6. Nếu có write receipt version mới, không cho snapshot cũ ghi đè.
-~~~
-
-Trải nghiệm này hợp với danh sách sản phẩm, lịch sử, dashboard không quyết định giao dịch. Nó không cho phép frontend chốt payment hay cấp quyền dựa trên cache.
-
-**TTL** là thời gian giữ entry, không phải freshness guarantee. Nếu cache vừa lấy từ projection chậm, cache age gần 0 nhưng nội dung có thể vẫn cũ. Nên đo freshness end-to-end và có version-aware update.
-
-### Khi nào không nên hiển thị stale data?
-
-- Quyết định mức tiền được capture/refund.
-- Cấp, thu hồi hoặc kiểm tra quyền truy cập quan trọng.
-- Đặt chỗ, giữ hàng, duyệt giao dịch ở trạng thái cạnh tranh.
-- Thực hiện thao tác không thể đảo ngược dựa trên trạng thái chưa rõ.
-- Hiển thị dữ liệu của tenant/user khác do cache key sai.
-
-Trong những trường hợp ấy, nếu owner unavailable, nên chặn hoặc chuyển sang trạng thái không thể xác minh, không âm thầm dùng bản cũ.
-
-## 12. Tránh UI bị “lùi” khi response đến ngược thứ tự
-
-Tình huống:
+A page with cached data can render the snapshot immediately and refresh in the background (stale-while-revalidate):
 
 ~~~text
-t0: GET A bắt đầu, đọc version 7
-t1: người dùng gửi CancelOrder
-t2: owner commit và trả CANCELLED version 8
-t3: UI hiển thị “Đã hủy” version 8
-t4: GET A trả PROCESSING version 7
-t5: nếu frontend áp dụng response cũ, UI quay về PROCESSING
+1. Client has cached OrderList.
+2. Page opens: render list with "Refreshing" badge.
+3. Request sent to Order Query API.
+4. When fresh enough response arrives, update list and clear badge.
+5. On network error, keep stale snapshot if safe and show warning.
+6. If a newer write-receipt version exists, forbid stale snapshots from overwriting it.
 ~~~
 
-Để tránh:
+This fits product lists, histories, and non-transactional dashboards. It must never authorize capturing payments or granting permissions from cache.
 
-- Giữ minimumVisibleVersion theo aggregate trong phiên.
-- Chỉ chấp nhận snapshot có version không thấp hơn version đã hiển thị.
-- Khi response cũ, bỏ qua hoặc hiển thị cảnh báo projection đang chậm.
-- Với thao tác optimistic, lưu trạng thái pending/confirmed riêng, không chỉ một cờ status.
-- Với request search/filter, có request sequence ID hoặc AbortController để bỏ response không còn phù hợp.
+**TTL** bounds entry lifetime, not freshness. If a cache just populated from a lagging projection, cache age is near zero while contents remain stale. Measure end-to-end freshness and perform version-aware updates.
 
-Mã giả:
+### When Not to Display Stale Data
+
+- Deciding capture or refund amounts.
+- Granting, revoking, or checking critical access permissions.
+- Reserving stock or approving contended transactions.
+- Executing irreversible operations based on unclear states.
+- Displaying another tenant's/user's data due to flawed cache keys.
+
+In those cases, if the owner is unavailable, block the action or enter an unverifiable state rather than silently using old data.
+
+## 12. Preventing UI "Regressions" from Out-of-Order Responses
+
+Scenario:
+
+~~~text
+t0: GET A starts, reads version 7
+t1: user sends CancelOrder
+t2: owner commits and returns CANCELLED version 8
+t3: UI shows "Canceled" version 8
+t4: GET A returns PROCESSING version 7
+t5: if frontend applies the older response, UI regresses to PROCESSING
+~~~
+
+Prevention:
+
+- Maintain `minimumVisibleVersion` per aggregate in session state.
+- Accept snapshots only if their version is not lower than what is already displayed.
+- For older responses, ignore them or warn that the projection is lagging.
+- For optimistic actions, track pending/confirmed states separately instead of a single status flag.
+- For search/filter requests, use request sequence IDs or `AbortController` to discard obsolete responses.
+
+Pseudocode:
 
 ~~~javascript
 const versions = new Map();
@@ -389,11 +389,11 @@ function onCancelConfirmed(receipt) {
 }
 ~~~
 
-Mã chỉ minh họa. Một API tổng hợp nhiều aggregate không có một version toàn cục, nên cần version/provenance theo trường hoặc section. Request chạy sau chưa chắc đọc dữ liệu mới hơn khi được route đến replica chậm; request sequence ID giúp tránh response lệch thứ tự nhưng không thay thế source version.
+Illustrative code only. An API aggregating multiple aggregates lacks a single global version, so track versions/provenance per field or section. A later request is not guaranteed fresher data if routed to a slow replica; request sequence IDs prevent out-of-order UI application without replacing source versions.
 
-## 13. Ví dụ Java: query response có metadata
+## 13. Java Example: Query Response with Metadata
 
-Một API có thể định nghĩa tách biệt dữ liệu và freshness:
+An API can separate data from freshness:
 
 ~~~java
 import java.time.Instant;
@@ -420,7 +420,7 @@ public record OrderQueryResponse(
 ) {}
 ~~~
 
-Query service nhận minVersion:
+Query service accepting `minVersion`:
 
 ~~~java
 @RestController
@@ -440,8 +440,8 @@ public class OrderQueryController {
         OrderProjection p = repository.findByOrderId(id);
 
         if (p == null) {
-            // Cần xử lý riêng trạng thái 404 sau write receipt:
-            // có thể là pending projection thay vì không tồn tại thật.
+            // Handle 404 right after a write receipt explicitly:
+            // it may be a pending projection rather than truly nonexistent.
             return ResponseEntity.notFound().build();
         }
 
@@ -471,13 +471,13 @@ public class OrderQueryController {
 }
 ~~~
 
-Cần thêm import các type Spring và Map; Repository/Projection là interface/model do ứng dụng cung cấp. Đoạn mã chưa xử lý auth/tenant, cache, bounded wait, negative caching hay lỗi owner. Đây là ví dụ ý tưởng, không phải dịch vụ hoàn chỉnh.
+Add imports for Spring types and `Map`; `Repository`/`Projection` are application-defined types. This snippet omits auth/tenancy, caching, bounded waits, negative caching, and owner fallbacks. It is a conceptual sketch, not a production-complete service.
 
-Điểm quan trọng: controller trả UNKNOWN vì chỉ có snapshot cục bộ. Nếu nhận minVersion=8 và có p.version()=8, có thể xác nhận yêu cầu **đủ phiên bản tối thiểu**; vẫn không tự tuyên bố đây là version mới nhất tuyệt đối.
+Crucially, the controller returns `UNKNOWN` because it sees only the local snapshot. Given `minVersion=8` and `p.version()=8`, it can confirm the **minimum version requirement is met** without claiming this is the absolute latest version.
 
-## 14. Command bất đồng bộ: accepted khác completed
+## 14. Asynchronous Commands: Accepted Differs from Completed
 
-Một CancelOrder dài có thể trả:
+A long-running `CancelOrder` may return:
 
 ~~~http
 POST /orders/ord-1001/cancel
@@ -491,26 +491,26 @@ Location: /operations/op-cancel-1001
 }
 ~~~
 
-Trong UI, “Đã nhận yêu cầu hủy” là chính xác; “Đã hủy đơn” là quá sớm. Client tra status của operation (polling, SSE, WebSocket hoặc webhook phù hợp) cho đến khi COMPLETED/REJECTED/FAILED theo owner.
+In the UI, "Cancellation request received" is accurate; "Order canceled" is premature. The client checks operation status (via polling, SSE, WebSocket, or webhook) until the owner reports `COMPLETED`/`REJECTED`/`FAILED`.
 
-Khi owner xác nhận COMPLETED nhưng read model chưa bắt kịp, UI có thêm trạng thái CONFIRMED_BUT_PROJECTING. Khi read model hội tụ, mới bỏ cảnh báo đồng bộ. Nếu owner chưa rõ kết quả do network timeout, cần tra operationId/idempotency key trước khi gửi lại.
+When the owner confirms `COMPLETED` while the read model still lags, the UI enters `CONFIRMED_BUT_PROJECTING`. Once the read model converges, clear the syncing notice. If the outcome is unknown due to a network timeout, query by `operationId`/idempotency key before retrying.
 
-### Tránh thao tác thanh toán trùng
+### Avoiding Duplicate Payment Actions
 
-Payment request timeout có thể xảy ra sau khi gateway đã capture tiền. Nếu read model vẫn hiển thị PENDING, UI phải nói “Đang xác minh” và tra Payment operation authoritative. Không tự mở một payment operation mới chỉ vì response HTTP bị mất. Idempotency key phải ổn định theo business operation; reconciliation cần xử lý trạng thái mơ hồ.
+A payment request can time out after the gateway already captured funds. If the read model still displays `PENDING`, the UI must state "Verifying" and check the authoritative Payment operation—never start a new payment operation just because an HTTP response dropped. Keep idempotency keys stable per business operation; reconciliation must resolve ambiguous states.
 
-## 15. Trang tổng hợp có độ mới khác nhau theo từng phần
+## 15. Aggregated Pages with Different Freshness per Section
 
-Một trang đơn hàng có thể dùng:
+An order page may combine:
 
-- Order status từ Ordering projection.
-- Payment status từ Payments authoritative API.
-- Shipment tracking từ Shipping cache.
-- Product recommendations từ recommendation model.
+- Order status from Ordering's projection.
+- Payment status from Payments' authoritative API.
+- Shipment tracking from Shipping's cache.
+- Product recommendations from a recommendation model.
 
-Không nên đặt một nhãn “Đã cập nhật lúc 10:00” cho toàn trang khi mỗi phần có thời điểm khác nhau.
+Never slap a single "Updated at 10:00" label across the whole page when each section comes from a different timestamp.
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -534,57 +534,57 @@ Ví dụ response:
 }
 ~~~
 
-Trên UI: “Đơn đã xác nhận”, “Thanh toán thành công”, “Thông tin vận chuyển tạm chưa truy cập được”. Không thay shipment=null bằng “Chưa giao” vì đó là hai nghĩa khác nhau.
+In the UI: "Order confirmed," "Payment succeeded," "Shipping details temporarily unavailable." Never convert `shipment=null` into "Not shipped," as those carry opposite meanings.
 
-Nếu hệ thống thiếu một phần không quan trọng, có thể hiển thị phần còn lại. Nếu thiếu dữ liệu làm điều kiện bắt buộc để xác nhận thanh toán/giao hàng, không được giả định mặc định thuận lợi chỉ để trang hiển thị đầy đủ.
+If a non-critical section fails, the rest can render. If missing data is a mandatory precondition for payment/shipping confirmation, never fabricate optimistic defaults just to make the page look whole.
 
-## 16. 404 từ projection không chắc bản ghi chưa tồn tại
+## 16. A 404 from a Projection Does Not Guarantee Nonexistence
 
-Một tình huống:
+Consider:
 
 ~~~text
-POST /orders -> owner trả 201 Created, orderId=1001
-GET /orders/1001 -> read model trả 404
+POST /orders -> owner returns 201 Created, orderId=1001
+GET /orders/1001 -> read model returns 404
 ~~~
 
-Điều này có thể xảy ra khi event tạo bản ghi chưa được áp dụng vào projection. 404 từ read model khi client đã có write receipt khác với 404 từ owner authoritative.
+This occurs when the creation event has not yet reached the projection. A 404 from a read model when the client holds a write receipt differs from a 404 from the authoritative owner.
 
-Thiết kế:
+Design:
 
-1. Nếu client có receipt xác nhận tạo Order và minVersion, xem 404 trong cửa sổ hợp lý là PROJECTION_PENDING.
-2. Hiển thị “Đơn đã được tạo; đang cập nhật trang chi tiết”.
-3. Poll có backoff/timeout hoặc fallback owner khi hết deadline.
-4. Nếu sau đó owner xác nhận không có bản ghi, xử lý sự cố/nhất quán theo policy.
-5. Không giữ 404 trong negative cache quá lâu mà không có invalidation.
-6. Nếu client không có receipt, 404 vẫn có thể là kết quả hợp lệ; đừng mặc định tất cả 404 đều pending.
+1. If the client holds an order-creation receipt and `minVersion`, treat 404 within a reasonable window as `PROJECTION_PENDING`.
+2. Display "Order created; updating details page."
+3. Poll with backoff/timeout or fall back to the owner after the deadline.
+4. If the owner later confirms no record exists, handle as a consistency incident per policy.
+5. Avoid long-lived negative caching of 404s without invalidation, especially for newly created resources.
+6. If the client has no receipt, 404 remains a valid outcome; never assume every 404 is pending.
 
-Ngoài eventual consistency, 404 có thể do sai quyền, sai tenant/region hoặc resource thực sự bị xóa. Không được để cơ chế fallback làm lộ dữ liệu của user khác.
+Besides eventual consistency, 404 may reflect missing permissions, wrong tenant/region, or genuine deletion. Fallbacks must never leak another user's data.
 
-## 17. Cache invalidation, ETag và stale-while-revalidate
+## 17. Cache Invalidation, ETags, and Stale-While-Revalidate
 
-Công cụ phổ biến:
+Common tools:
 
-**TTL:** giới hạn tuổi cache entry, không giới hạn source staleness.
+**TTL:** caps cache-entry age, not source staleness.
 
-**Event invalidation:** khi có OrderUpdated, xóa hoặc làm mới cache liên quan. Event có thể đến chậm nên cần retry, outbox và theo dõi.
+**Event invalidation:** on `OrderUpdated`, evict or refresh affected caches. Events can lag, requiring retries, outbox, and monitoring.
 
-**ETag/If-None-Match:** hỗ trợ revalidation và tiết kiệm băng thông. 304 Not Modified có nghĩa representation vẫn khớp validator theo nguồn được hỏi, không chứng minh mọi upstream đã hội tụ.
+**ETag/`If-None-Match`:** supports revalidation and saves bandwidth. `304 Not Modified` means the representation still matches the queried validator, not that all upstreams have converged.
 
-**Stale-while-revalidate:** trả snapshot cũ ngay rồi refresh nền. Cần nhãn hoặc trạng thái rõ, không áp dụng cho quyết định high-stakes khi không có recheck authoritative.
+**Stale-while-revalidate:** serves stale snapshots immediately while refreshing asynchronously. Requires clear badges/states and must never drive high-stakes decisions without authoritative rechecks.
 
-**Version-aware cache:** không để một update snapshot v7 ghi đè cache v8. Có thể dùng conditional write/compare-and-set theo version.
+**Version-aware cache:** prevent a v7 snapshot update from overwriting v8 in cache. Use conditional writes/compare-and-set by version.
 
-**Negative caching:** 404/empty result cần thời hạn ngắn hoặc invalidation phù hợp, đặc biệt với resource vừa tạo.
+**Negative caching:** 404/empty entries need short TTLs or explicit invalidation, especially for newly created resources.
 
-**Security-aware cache key:** xét tenant, user, role, locale, currency và policy. Không dùng một cache key chung cho dữ liệu cá nhân hoặc quyền riêng biệt.
+**Security-aware cache keys:** include tenant, user, role, locale, currency, and policy. Never share one key across distinct privacy or permission scopes.
 
-**Backpressure và stampede control:** nhiều client cùng refresh khi TTL hết có thể làm owner quá tải. Dùng jitter, single-flight hoặc rate limit thích hợp.
+**Backpressure and stampede control:** concurrent refreshes upon TTL expiry can overwhelm the owner. Apply jitter, single-flight coalescing, or rate limiting.
 
-## 18. Dữ liệu cũ và xung đột khi sửa form
+## 18. Stale Data and Conflicts When Editing Forms
 
-Nếu user mở form từ version 7, một người khác lưu version 8, sau đó user submit bản v7 có thể ghi đè dữ liệu mới. Đây là **lost update**, nghiêm trọng hơn việc hiển thị chậm.
+If a user opens a form at version 7, someone else saves version 8, and the first user submits v7, they overwrite the newer edit. This is a **lost update**, more severe than delayed display.
 
-Có thể dùng optimistic concurrency với ETag/If-Match:
+Use optimistic concurrency with `ETag`/`If-Match`:
 
 ~~~http
 GET /profiles/customer-71
@@ -598,210 +598,210 @@ ETag: "profile-v7"
 }
 ~~~
 
-Lúc gửi chỉnh sửa:
+When submitting edits:
 
 ~~~http
 PATCH /profiles/customer-71
 If-Match: "profile-v7"
 
 {
-  "displayName": "An Nguyễn"
+  "displayName": "An Nguyen"
 }
 ~~~
 
-Nếu owner đã lên v8:
+If the owner is already at v8:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
 
 {
   "code": "VERSION_CONFLICT",
-  "message": "Thông tin đã thay đổi. Hãy tải dữ liệu mới."
+  "message": "Information has changed. Please reload the latest data."
 }
 ~~~
 
-UI nên gợi ý tải bản mới và so sánh trước khi lưu. Không tự retry toàn bộ form cũ bằng cách bỏ If-Match, vì có thể ghi đè thay đổi hợp lệ. ETag phải do owner có quyền ghi kiểm tra, không chỉ do một read model stale ước lượng.
+The UI should prompt reloading and comparing changes before saving. Never auto-retry the old form by stripping `If-Match`, as that overwrites valid updates. ETags must be validated by the write-owning service, not estimated by a stale read model.
 
-## 19. Truy vấn tìm kiếm, sort và pagination
+## 19. Search Queries, Sorting, and Pagination
 
-Kết quả search index có thể trễ so với owner. Một sản phẩm đã ẩn vẫn có thể xuất hiện trong danh sách; khi vào chi tiết, owner có thể trả 404/410 hoặc không khả dụng. UI nên nói “Mục này vừa thay đổi hoặc không còn khả dụng” và có đường trở về kết quả, thay vì coi hệ thống hỏng.
+Search index results may lag the owner. A hidden product might still appear in listings; opening details yields 404/410 or unavailable from the owner. The UI should state "This item recently changed or is no longer available" with a path back to results, rather than crashing.
 
-Pagination cũng chịu ảnh hưởng thay đổi đồng thời:
+Pagination is also affected by concurrent writes:
 
-- Trang 1 được đọc trước một insert mới.
-- Trang 2 được đọc sau insert, offset thay đổi.
-- Item có thể bị lặp hoặc bỏ sót.
+- Page 1 is read before a new insert.
+- Page 2 is read after the insert, shifting offsets.
+- Items may be duplicated or skipped.
 
-Cursor pagination gắn với snapshot/version có thể tăng tính ổn định, nhưng phải định nghĩa cụ thể snapshot semantics. Nếu sắp theo updatedAt từ nhiều service, clock skew và event delay có thể làm thứ tự không như người dùng mong đợi. Không xem timestamp đơn thuần là phiên bản có thứ tự tuyệt đối.
+Cursor pagination tied to snapshots/versions improves stability when snapshot semantics are explicitly defined. When sorting by `updatedAt` across services, clock skew and event lag can disturb expected ordering. Never treat raw timestamps as strictly ordered versions.
 
-## 20. Đo độ trễ cập nhật end-to-end
+## 20. Measuring End-to-End Update Propagation Delay
 
-Để đo, ghi các mốc với ID tương quan:
+To measure, record milestones with correlation IDs:
 
 ~~~text
-t_commit   : owner commit business state
-t_outbox   : publisher lấy event từ outbox
-t_broker   : broker chấp nhận message
-t_consume  : consumer nhận message
-t_apply    : projection DB commit state mới
-t_visible  : query API có thể trả version mới
-t_render   : UI hiển thị trạng thái hội tụ
+t_commit   : owner commits business state
+t_outbox   : publisher reads event from outbox
+t_broker   : broker accepts message
+t_consume  : consumer receives message
+t_apply    : projection DB commits new state
+t_visible  : query API can serve new version
+t_render   : UI displays converged state
 ~~~
 
-Độ trễ có thể tách:
+Break down lag:
 
-- Publish delay = t_broker - t_commit.
-- Queueing delay = t_consume - t_broker.
-- Processing delay = t_apply - t_consume.
-- Projection propagation = t_apply - t_commit.
-- Query visibility lag = t_visible - t_commit.
-- User-perceived lag = t_render - thời điểm người dùng nhận xác nhận.
+- Publish delay = `t_broker - t_commit`.
+- Queueing delay = `t_consume - t_broker`.
+- Processing delay = `t_apply - t_consume`.
+- Projection propagation = `t_apply - t_commit`.
+- Query visibility lag = `t_visible - t_commit`.
+- User-perceived lag = `t_render - time user received confirmation`.
 
-Các timestamp từ nhiều máy chịu clock skew. Dùng tracing, đồng bộ đồng hồ phù hợp và các marker version/offset khi cần. Không coi chênh lệch timestamp chưa được chuẩn hóa là số đo tuyệt đối.
+Timestamps across hosts suffer clock skew. Use distributed tracing, synchronized clocks, and version/offset markers where needed. Never treat raw cross-host timestamp deltas as absolute ground truth.
 
-### Metric gợi ý
+### Suggested Metrics
 
-| Metric | Trả lời điều gì? |
+| Metric | What It Answers |
 | --- | --- |
-| projection_delay_seconds p50/p95/p99 | Event mất bao lâu để xuất hiện ở projection? |
-| outbox_oldest_pending_age | Có đang kẹt trước broker? |
-| consumer_lag / queue_depth | Consumer có bắt kịp broker không? |
-| projection_apply_errors | Có lỗi deserialize, transaction, schema không? |
-| dlq_count / dlq_oldest_age | Có message không xử lý được lâu không? |
-| stale_response_ratio | Có bao nhiêu request vượt freshness policy? |
-| min_version_pending_ratio | Có bao nhiêu read-your-writes request phải chờ? |
-| read_your_writes_violations | Có response thấp hơn version vừa xác nhận không? |
-| reconciliation_backlog | Bao nhiêu entity đang sai lệch cần khôi phục? |
-| api_query_latency p95/p99 | Query nhanh hay chậm? |
-| business_completion_delay | Người dùng chờ workflow kết thúc bao lâu? |
+| `projection_delay_seconds` p50/p95/p99 | How long do events take to reach the projection? |
+| `outbox_oldest_pending_age` | Are events stuck before the broker? |
+| `consumer_lag` / `queue_depth` | Is the consumer keeping up with the broker? |
+| `projection_apply_errors` | Are there deserialization, transaction, or schema errors? |
+| `dlq_count` / `dlq_oldest_age` | Are messages sitting unprocessable for too long? |
+| `stale_response_ratio` | How many requests exceed the freshness policy? |
+| `min_version_pending_ratio` | How many read-your-writes requests had to wait? |
+| `read_your_writes_violations` | Were any responses older than a confirmed write version? |
+| `reconciliation_backlog` | How many entities have drifted and await repair? |
+| `api_query_latency` p95/p99 | Are queries fast or slow? |
+| `business_completion_delay` | How long do users wait for workflows to finish? |
 
-Không dùng business ID như orderId làm label cho metric cardinality cao. Dùng trace/log có ID chi tiết, metric chia theo service, event type, environment, region trong giới hạn có kiểm soát.
+Never use high-cardinality business IDs like `orderId` as metric labels. Keep IDs in traces/logs and aggregate metrics by service, event type, environment, and region within bounded cardinality.
 
-## 21. SLI/SLO về độ mới
+## 21. Freshness SLIs/SLOs
 
-Một SLI:
+An SLI:
 
 ~~~text
 freshness_success_ratio =
-  số thay đổi được phản ánh tại Order Query API trong 5 giây
-  / tổng số thay đổi hợp lệ đã commit tại Ordering
+  changes reflected in Order Query API within 5 seconds
+  / total valid changes committed in Ordering
 ~~~
 
-Một SLO **minh họa**, không phải mức chuẩn: “99,5% thay đổi Order xuất hiện trong read model trong 5 giây ở điều kiện vận hành đã định”. Cần nói rõ cửa sổ tính toán, trường hợp bảo trì, các source quan sát, cách xử lý event thất bại và phép đo.
+An **illustrative** SLO, not a universal standard: "99.5% of Order changes appear in the read model within 5 seconds under defined operating conditions." Specify measurement windows, maintenance exclusions, observed sources, failed-event handling, and measurement methodology.
 
-Sử dụng p95/p99, không chỉ average. Một pipeline trung bình 300 ms vẫn có thể khiến 1% người dùng chờ hơn 1 phút. Cần cân nhắc mức độ nghiêm trọng theo business operation và khả năng fallback.
+Track p95/p99, not averages alone. A pipeline averaging 300 ms can still leave 1% of users waiting over a minute. Weigh severity per business operation and fallback capability.
 
-Khi SLO vi phạm:
+When an SLO is breached:
 
-- Theo dõi outbox, broker, consumer, database, cache để xác định tầng chậm.
-- Bật cảnh báo hoặc degraded UI nếu dữ liệu được phép hiển thị cũ.
-- Với payment/authorization, chuyển sang trạng thái “Không thể xác minh” và tra owner thay vì đoán.
-- Hạn chế số lượng fallback calls để không gây outage dây chuyền.
-- Có runbook, owner xử lý và cách xác định đã phục hồi từ metric thật.
+- Inspect outbox, broker, consumer, database, and caches to isolate the slow tier.
+- Trigger alerts or degraded UI if stale display is permitted.
+- For payments/authorization, switch to "Unable to verify" and query the owner instead of guessing.
+- Rate-limit fallback calls to prevent cascading outages.
+- Maintain runbooks, incident owners, and recovery verification based on real metrics.
 
-Một SLO chỉ có giá trị nếu đo end-to-end; consumer lag=0 không chứng minh publisher đã gửi hết event từ outbox.
+An SLO is valid only when measured end-to-end; zero consumer lag does not prove the publisher drained the outbox.
 
-## 22. Consumer lag và watermark không đồng nghĩa dữ liệu mới
+## 22. Consumer Lag and Watermarks Do Not Equal Fresh Data
 
-Trong Kafka, offset lag cho biết group chậm so với record broker đang có theo partition. Nhưng có thể:
+In Kafka, offset lag measures how far a group trails the broker's latest records per partition. Yet:
 
-1. Outbox producer còn nhiều record chưa publish, broker chưa có gì để consumer tụt.
-2. Consumer commit offset trước khi projection transaction hoàn tất.
-3. Event của một aggregate nằm trên nhiều partition hoặc key đã đổi.
-4. Consumer bỏ qua lỗi và đưa record vào DLT, nhưng offset vẫn tiến.
-5. Replay event cũ khiến timestamp mới nhất không phản ánh trạng thái.
-6. Một business event đến muộn, occurredAt nhỏ hơn event vừa xử lý.
+1. The outbox producer may hold unpublished records, leaving broker lag zero.
+2. The consumer may commit offsets before the projection transaction commits.
+3. Events for one aggregate may span partitions or change keys.
+4. The consumer may skip failing records into a DLT while advancing offsets.
+5. Replaying old events can leave latest timestamps inaccurate.
+6. A late business event arrives with an earlier `occurredAt` than already-applied events.
 
-Vì vậy, projection nên ghi lastAppliedAggregateVersion/sequence hoặc watermark có ngữ nghĩa cụ thể **cùng transaction áp dụng projection**. Đừng suy ra “đã xử lý tất cả” chỉ vì số lag từ broker hiện là 0.
+Therefore, projections should persist `lastAppliedAggregateVersion`/sequence or a well-scoped watermark **in the same transaction as the projection update**. Never infer "fully caught up" solely from `lag = 0`.
 
 ### Reconciliation
 
-Nếu event có thể bị thiếu hoặc projection không tin tiến độ, cần reconciliation job so sánh source authoritative với read model theo entity/version/partition và sửa sai lệch. Khi phải rebuild projection, cần nguồn replay còn dữ liệu: event log retention đủ dài, snapshot + change feed hoặc backfill từ owner. Không mặc định broker lưu mọi event mãi mãi.
+When events may be missed or progress is suspect, run reconciliation jobs comparing authoritative sources against read models by entity/version/partition and repair drift. To rebuild projections, ensure sufficient replay sources exist: long enough event retention, snapshots + change feeds, or owner backfills. Never assume brokers store events forever.
 
-## 23. Polling, SSE và WebSocket
+## 23. Polling, SSE, and WebSockets
 
-Cập nhật UI có các lựa chọn:
+UI update mechanisms:
 
-| Cơ chế | Phù hợp | Điều cần xử lý |
+| Mechanism | Fit | What Must Be Handled |
 | --- | --- | --- |
-| Polling | Theo dõi operation vài giây/phút | Backoff, Retry-After, giới hạn thời gian |
-| Server-Sent Events | Đẩy trạng thái một chiều từ server | Reconnect, Last-Event-ID, auth, timeout proxy |
-| WebSocket | Tương tác hai chiều/cập nhật liên tục | Reconnect, ordering, backpressure, session |
-| Manual refresh | Báo cáo ít thay đổi | Nhãn freshness và trạng thái lỗi rõ |
-| Push/mobile notification | Quy trình dài khi user đã rời trang | Thông báo không mặc định giao đúng một lần |
+| Polling | Tracking operations over seconds/minutes | Backoff, `Retry-After`, deadlines |
+| Server-Sent Events | One-way server-to-client status pushes | Reconnects, `Last-Event-ID`, auth, proxy timeouts |
+| WebSocket | Bidirectional or continuous updates | Reconnects, ordering, backpressure, sessions |
+| Manual refresh | Infrequently changing reports | Clear freshness labels and error states |
+| Push/mobile notifications | Long workflows after user leaves page | Notifications are not guaranteed exactly once |
 
-Một push event “OrderUpdated” **có thể đến trước khi query projection bắt kịp**. Nếu client GET ngay và thấy dữ liệu cũ, có thể dùng minVersion đi cùng event, chờ projection đạt mốc hoặc tra owner ở những tác vụ quan trọng.
+An `"OrderUpdated"` push event **can arrive before the query projection catches up**. If an immediate GET still returns stale data, carry `minVersion` with the event, wait for the projection watermark, or query the owner for critical actions.
 
-### Polling an toàn
+### Safe Polling
 
-1. Truy vấn theo operationId ổn định; **không gửi lại command mới** trên mỗi lần poll.
-2. Backoff có jitter để tránh hàng nghìn client đồng loạt poll.
-3. Dừng khi operation có trạng thái cuối theo hợp đồng.
-4. Có deadline và fallback UX: “Chưa thể xác minh kết quả. Thử lại hoặc liên hệ hỗ trợ.”
-5. Giảm/dừng polling khi tab nền nếu phù hợp và không mất khả năng hoàn tất.
-6. Khi quay lại, đọc trạng thái từ owner trước khi tiếp tục hành động nguy hiểm.
+1. Poll against a stable `operationId`; **never re-submit commands** on each poll.
+2. Apply backoff with jitter to avoid thundering herds.
+3. Stop once the operation reaches a terminal state per contract.
+4. Enforce deadlines with fallback UX: "Unable to verify result yet. Try again or contact support."
+5. Throttle/pause background tab polling where appropriate without losing completion tracking.
+6. Upon return, re-read owner state before proceeding with risky actions.
 
-Đổi công nghệ polling sang SSE không tự làm read model nhất quán mạnh hơn; nó chỉ đổi cách thông báo tới client.
+Switching from polling to SSE does not make the read model more strongly consistent; it only changes how updates reach the client.
 
-## 24. Mẫu giao diện theo tình huống
+## 24. Scenario-Based UI Patterns
 
-### 24.1. Lịch sử đơn
-
-~~~text
-Đơn hàng của tôi
-
-[Thông tin có thể cập nhật chậm.]
-Đã tải lần gần nhất: 10:01.    [Làm mới]
-
-#1001    Đang xử lý
-         Đơn đã được xác nhận hủy; danh sách đang đồng bộ.
-#1002    Đã giao
-#1003    Đang hoàn tiền
-~~~
-
-Đơn #1001 vẫn có dòng trong projection version cũ nhưng receipt owner xác nhận version mới. UI nên ưu tiên confirmation vừa nhận và giải thích list đang chậm thay vì hoán đổi trạng thái gây hoang mang.
-
-### 24.2. Thanh toán
+### 24.1. Order History
 
 ~~~text
-Thanh toán đơn #1001
+My Orders
 
-Đang xác minh trạng thái thanh toán.
-Vui lòng không thanh toán lại trong lúc kiểm tra.
+[Information may update with a slight delay.]
+Last loaded: 10:01.    [Refresh]
 
-[Kiểm tra lại trạng thái]  [Liên hệ hỗ trợ]
+#1001    Processing
+         Cancellation confirmed; list is syncing.
+#1002    Delivered
+#1003    Refunding
 ~~~
 
-Khi Payments đã có kết quả CAPTURED, UI hiển thị thành công từ owner; không đợi Analytics/Order projection bắt kịp mới coi là thanh toán thành công. Khi chưa biết owner có commit hay không, không tự hiển thị thành công hay thất bại.
+Order #1001 still sits in an older projection version while the owner receipt confirms the newer version. The UI prioritizes the newly received confirmation and explains the list lag rather than flipping statuses back and forth.
+
+### 24.2. Payment
+
+~~~text
+Payment for Order #1001
+
+Verifying payment status.
+Please do not pay again while checking.
+
+[Check status again]  [Contact support]
+~~~
+
+Once Payments returns `CAPTURED`, the UI displays success from the owner without waiting for Analytics/Order projections to catch up. When it is unknown whether the owner committed, neither declare success nor declare failure.
 
 ### 24.3. Dashboard
 
 ~~~text
-Doanh thu hôm nay
-159.900.000 ₫
+Today's Revenue
+159,900,000 ₫
 
-Số liệu tổng hợp đến 09:55.
-Trang tải dữ liệu lúc 10:01.
-[Làm mới]
+Figures aggregated through 09:55.
+Page loaded at 10:01.
+[Refresh]
 ~~~
 
-Nếu chưa có source watermark đáng tin, không ghi “tổng hợp đến 09:55” bằng timestamp của bản ghi mới nhất một cách tùy tiện. Chỉ hiển thị thời gian mà pipeline có thể chứng minh hoặc ghi một câu yếu hơn.
+Without a reliable source watermark, never fabricate "aggregated through 09:55" from the latest record's timestamp. Display only timestamps the pipeline can prove, or use weaker wording.
 
-### 24.4. Tồn kho
+### 24.4. Inventory
 
 ~~~text
-Sản phẩm A100
-Tình trạng: Còn hàng (thông tin tham khảo)
-Hệ thống sẽ kiểm tra khả dụng khi xác nhận đặt hàng.
+Product A100
+Status: In stock (informational)
+Availability will be verified at order confirmation.
 
-[Thêm vào giỏ]
+[Add to cart]
 ~~~
 
-Quyết định ReserveStock thực sự phải được Inventory xử lý với invariant và kiểm soát đồng thời. Số tồn trên trang danh mục có thể dùng để định hướng, không phải cam kết giữ hàng.
+Actual `ReserveStock` must be handled by Inventory with invariants and concurrency control. Listing-page stock counts are informational, never reservation guarantees.
 
-## 25. Xử lý partial failure trong API composition
+## 25. Handling Partial Failures in API Composition
 
-Một trang tổng hợp phụ thuộc ba service. Nếu Shipping timeout nhưng Ordering/Payments trả thành công, response có thể trả phần có dữ liệu và warning:
+An aggregated page depends on three services. If Shipping times out while Ordering and Payments succeed, return available sections alongside a warning:
 
 ~~~json
 {
@@ -815,122 +815,122 @@ Một trang tổng hợp phụ thuộc ba service. Nếu Shipping timeout nhưng
     {
       "section": "shipment",
       "code": "UPSTREAM_UNAVAILABLE",
-      "message": "Không thể tải trạng thái vận chuyển."
+      "message": "Unable to load shipping status."
     }
   ]
 }
 ~~~
 
-UI không được biến shipmentStatus=null thành NOT_SHIPPED và nói đơn chưa giao. Null do lỗi khác với trạng thái nghiệp vụ xác nhận chưa vận chuyển. Nếu payment data lỗi, cũng không được đổi thành UNPAID hoặc 0.
+The UI must not turn `shipmentStatus=null` into `NOT_SHIPPED` and claim the order has not shipped. Null from failure differs from confirmed business non-shipment. Likewise, failed payment fetches must never become `UNPAID` or `0`.
 
-Khi nhiều section có phiên bản khác nhau, nên gắn source, fetchedAt và sourceVersion theo section quan trọng. Một “lastUpdated” chung cho toàn trang có thể làm người dùng hiểu sai.
+When sections hold differing versions, attach `source`, `fetchedAt`, and `sourceVersion` per critical section. One shared `lastUpdated` across the page misleads users.
 
-## 26. Các lỗi thiết kế thường gặp
+## 26. Common Design Mistakes
 
-**Lỗi 1 — HTTP 200 đồng nghĩa “dữ liệu mới nhất”.** Query có thể phục vụ từ replica/cache. Cần freshness contract và sourceVersion khi cần.
+**Mistake 1 — HTTP 200 means "latest data."** Queries may read replicas/caches. Define freshness contracts and `sourceVersion` where needed.
 
-**Lỗi 2 — Dùng fetchedAt làm mốc nguồn.** Ghi “Cập nhật 10:10” dù snapshot từ 10:02. Cần phân biệt thời điểm tải và thời điểm source.
+**Mistake 2 — Using `fetchedAt` as source time.** Displaying "Updated 10:10" for a 10:02 snapshot. Separate fetch time from source time.
 
-**Lỗi 3 — Chỉ nhìn consumer lag.** Consumer lag=0 nhưng outbox chưa publish. Đo end-to-end propagation và source watermark.
+**Mistake 3 — Watching consumer lag alone.** Consumer lag=0 while the outbox has not published. Measure end-to-end propagation and source watermarks.
 
-**Lỗi 4 — GET cũ ghi đè receipt mới.** UI vừa hiển thị Cancelled v8 rồi trả về Processing v7. Giữ minimumVisibleVersion và bỏ response stale.
+**Mistake 4 — Old GET overwrites new receipt.** UI shows Canceled v8 then reverts to Processing v7. Track `minimumVisibleVersion` and discard stale responses.
 
-**Lỗi 5 — Timeout nghĩa command thất bại.** Gateway có thể đã commit nhưng response mất. Dùng idempotency key/operation status và reconciliation.
+**Mistake 5 — Timeout means command failed.** The gateway may have committed while the response dropped. Use idempotency keys/operation statuses and reconciliation.
 
-**Lỗi 6 — Trả 404 từ projection ngay sau 201.** Resource đã có ở owner nhưng bản sao chưa tạo. Dùng write receipt, pending state và fallback.
+**Mistake 6 — Returning 404 from projection right after 201.** The resource exists at the owner while the copy is not created yet. Use write receipts, pending states, and fallbacks.
 
-**Lỗi 7 — Giá trị mặc định biến unknown thành false/zero.** Payment source unavailable nhưng UI hiển thị UNPAID. Dùng trạng thái UNKNOWN và cảnh báo.
+**Mistake 7 — Default values turning unknown into false/zero.** Payment source unavailable yet UI displays `UNPAID`. Use `UNKNOWN` and warnings.
 
-**Lỗi 8 — TTL cực ngắn được xem là giải pháp mọi thứ.** Tăng tải owner mà không sửa consumer lag. Cần version, invalidation và đo chuỗi.
+**Mistake 8 — Treating ultra-short TTLs as a silver bullet.** Overloads owners without fixing consumer lag. Use versioning, invalidation, and pipeline metrics.
 
-**Lỗi 9 — Không giữ trạng thái trung gian.** Một command accepted bị UI gọi là completed. Xây state machine pending/confirmed/rejected.
+**Mistake 9 — Skipping intermediate states.** Calling an `accepted` command `completed`. Build proper pending/confirmed/rejected state machines.
 
-**Lỗi 10 — Spinner vô hạn.** User không biết chuyện gì xảy ra. Có deadline, Retry-After/backoff, đường tra cứu và hỗ trợ.
+**Mistake 10 — Infinite spinners.** Users have no clue what happened. Enforce deadlines, `Retry-After`/backoff, lookup paths, and support options.
 
-**Lỗi 11 — Một freshness label cho mọi section.** Order và shipment không có cùng nguồn. Dùng provenance theo section.
+**Mistake 11 — One freshness label for every section.** Order and shipment come from different sources. Provide per-section provenance.
 
-**Lỗi 12 — Bảo mật cache sai.** Dữ liệu cũ của user/tenant khác xuất hiện sau chuyển phiên. Cache key và invalidation phải theo quyền.
+**Mistake 12 — Flawed cache security.** Stale data from another user/tenant leaks after session switches. Key and invalidate caches by permissions.
 
-**Lỗi 13 — Tự retry tác vụ tài chính bằng operation mới.** Độ cũ làm người dùng bị thu tiền hai lần. Kiểm tra owner và dùng idempotency.
+**Mistake 13 — Retrying financial actions with new operations.** Staleness causes double charges. Check the owner and enforce idempotency.
 
-**Lỗi 14 — Xử lý event đến sai thứ tự nhưng không so version.** Projection có thể lùi trạng thái. Dùng aggregateVersion và handler idempotent.
+**Mistake 14 — Applying out-of-order events without version checks.** Projections regress state. Enforce `aggregateVersion` and idempotent handlers.
 
-**Lỗi 15 — Dùng source timestamp như total ordering.** Clock khác nhau và event có thể đến muộn. Cần sequence/watermark với semantics phù hợp.
+**Mistake 15 — Using source timestamps as total ordering.** Clocks skew and events arrive late. Use sequences/watermarks with explicit semantics.
 
-## 27. Kiểm thử tình huống dữ liệu cũ
+## 27. Testing Stale-Data Scenarios
 
-### Unit/contract tests
+### Unit/Contract Tests
 
-- Query response có metadata version/timestamp nhất quán.
-- minVersion cao hơn projection trả pending chứ không gán FRESH.
-- Unknown source freshness không được tự động đổi thành FRESH.
-- Consumer duplicate eventId không áp dụng side effect lần hai.
-- Event version thấp hơn không ghi đè projection version cao.
-- Command API phân biệt ACCEPTED với COMPLETED.
-- Field không lấy được từ upstream được biểu diễn missing/warning chứ không dùng giá trị giả.
+- Query responses emit consistent version/timestamp metadata.
+- `minVersion` higher than projection returns pending rather than `FRESH`.
+- Unknown source freshness never turns into `FRESH`.
+- Duplicate `eventId` in consumers does not apply side effects twice.
+- Lower event versions do not overwrite higher projection versions.
+- Command APIs distinguish `ACCEPTED` from `COMPLETED`.
+- Unreachable upstream fields serialize as missing/warning rather than fabricated values.
 
-### Integration tests
+### Integration Tests
 
-- Owner commit xong, outbox delay: UI không hiểu nhầm command thất bại.
-- Broker redelivery sau consumer DB commit: projection không tăng/giảm sai.
-- Query ở read replica lag 10 giây: minVersion hoặc fallback hoạt động.
-- Client nhận response v7 sau receipt v8: giao diện không lùi trạng thái.
-- Event push đến trước projection apply: client chờ đúng minVersion.
-- Payment timeout sau capture: retry không tạo charge mới.
-- Projection trả 404 ngay sau tạo Order: UI hiển thị pending.
-- Cache chứa 404 trước khi record xuất hiện: invalidation/TTL xử lý đúng.
-- Shipping API timeout: trang vẫn hiển thị Order và Payment với warning.
+- Owner commits while outbox delays: UI does not misread command as failed.
+- Broker redelivery after consumer DB commit: projection counters/states stay accurate.
+- Query hitting a replica lagging 10 seconds: `minVersion` or fallback behaves correctly.
+- Client receives v7 response after v8 receipt: UI does not regress state.
+- Push event arrives before projection apply: client waits cleanly for `minVersion`.
+- Payment times out after capture: retries do not create new charges.
+- Projection returns 404 immediately after Order creation: UI displays pending.
+- Cache holds 404 before record appears: invalidation/TTL handles it cleanly.
+- Shipping API times out: page displays Order and Payment with a warning.
 
-### UX/chaos tests
+### UX/Chaos Tests
 
-- Người dùng thấy nhãn “Đang làm mới” khi dữ liệu cache hiển thị.
-- Nếu có kết quả authoritative, màn hình không quay về trạng thái cũ.
-- Khi SLO vượt giới hạn, warning xuất hiện; sau phục hồi warning biến mất theo metric.
-- Spinner kết thúc hoặc chuyển sang trạng thái có thể thao tác tiếp.
-- Nút “Thử lại” truy vấn status, không tạo command mới.
-- Screen reader nhận biết trạng thái quan trọng mà không bị spam mỗi lần poll.
-- Consumer ngừng 30 giây rồi phục hồi: projection hội tụ, backlog giảm, UI hết stale.
-- Broker outage và outbox backlog: dashboard phân biệt nơi bị kẹt.
+- Users see a "Refreshing" indicator while cached data is displayed.
+- With an authoritative receipt, the screen never regresses to older state.
+- When SLOs breach, warnings appear; upon recovery, warnings clear based on metrics.
+- Spinners terminate or transition to actionable states.
+- "Retry" buttons query status rather than submitting new commands.
+- Screen readers announce critical state changes without spamming on every poll.
+- Consumer stops 30 seconds and recovers: projection converges, backlog drains, UI clears stale notice.
+- Broker outage and outbox backlog: dashboards distinguish where the stall occurred.
 
-## 28. Bài tập: trang chi tiết đơn với thanh toán bất đồng bộ
+## 28. Exercise: Order Detail Page with Asynchronous Payment
 
-Hệ thống có:
+A system has:
 
-- Ordering sở hữu trạng thái Order.
-- Payments sở hữu payment operation.
-- Shipping sở hữu shipment.
-- Order Query Service dựng projection từ event.
-- PaymentCaptured đôi khi mất 6–10 giây để hiện trong projection.
-- Khi consumer bị lỗi schema, lag có thể tăng vài phút.
+- Ordering owning Order status.
+- Payments owning payment operations.
+- Shipping owning shipments.
+- Order Query Service building projections from events.
+- `PaymentCaptured` occasionally taking 6–10 seconds to appear in the projection.
+- Schema bugs causing consumer lag to climb to several minutes.
 
-Yêu cầu:
+Requirements:
 
-1. UI hiển thị đúng khi Payments xác nhận CAPTURED.
-2. Không tạo charge thứ hai do projection còn PENDING.
-3. Danh sách đơn có thể chậm nhưng có nhãn và hành động làm mới.
-4. Khi projection chậm quá SLO, có trạng thái degraded và đường tra owner.
-5. Những phần không có dữ liệu được phân biệt rõ với trạng thái business negative.
-6. Vận hành biết lỗi nằm ở outbox, broker, consumer, DB hay cache.
+1. UI displays accurately once Payments confirms `CAPTURED`.
+2. Prevent a second charge while the projection still shows `PENDING`.
+3. Order lists may lag, provided they show labels and a refresh action.
+4. When projection lag exceeds SLO, offer degraded states and owner lookups.
+5. Missing sections are clearly distinguished from negative business states.
+6. Operations can pinpoint whether failures lie in outbox, broker, consumer, DB, or cache.
 
-Hướng giải:
+Solution approach:
 
-**Bước 1 — Xác định owner.** Payments quyết định CAPTURED, Ordering quyết định Order status, Shipping quyết định shipment status.
+**Step 1 — Identify owners.** Payments determines `CAPTURED`, Ordering determines Order status, Shipping determines shipment status.
 
-**Bước 2 — Write receipt.** Payments trả paymentId, operationId, trạng thái và version có phạm vi rõ khi đã hoàn tất; UI lưu receipt.
+**Step 2 — Write receipts.** Payments returns `paymentId`, `operationId`, status, and scoped version upon completion; UI saves the receipt.
 
-**Bước 3 — Query contract.** Read model trả order snapshot và metadata; payment section có provenance riêng. Nếu projection chưa đạt expectedVersion, API trả pending.
+**Step 3 — Query contract.** Read model returns order snapshot and metadata; payment section carries separate provenance. If the projection trails `expectedVersion`, the API returns pending.
 
-**Bước 4 — UI.** Hiển thị “Thanh toán đã thành công. Thông tin đơn hàng đang cập nhật”, không hiển thị nút thanh toán mới.
+**Step 4 — UI.** Show "Payment succeeded. Order details are updating," hiding the pay-again button.
 
-**Bước 5 — SLO.** Đặt mục tiêu độ trễ propagation dựa trên product requirement và đo bằng end-to-end tracing. Ví dụ 99% cập nhật trong 10 giây, nhưng phải kiểm chứng số liệu.
+**Step 5 — SLO.** Set propagation targets from product requirements and verify via end-to-end tracing—e.g., 99% within 10 seconds, backed by real metrics.
 
-**Bước 6 — Degraded mode.** Nếu quá deadline, tra Payments authoritative có rate limit và cảnh báo. Nếu source cũng unavailable, nói chưa thể xác minh và cung cấp đường hỗ trợ.
+**Step 6 — Degraded mode.** Beyond deadline, query authoritative Payments with rate limits and warnings. If the source is also down, state unable to verify and show support paths.
 
-**Bước 7 — Thử lỗi.** Delay outbox, consumer crash, duplicate event, response sai thứ tự và payment timeout. Xác nhận UI không lùi state và không double charge.
+**Step 7 — Fault testing.** Inject outbox delays, consumer crashes, duplicate events, out-of-order responses, and payment timeouts. Verify UI never regresses and never double-charges.
 
 ~~~text
 Payments authoritative CAPTURED
-     |--------------------> UI biết kết quả thao tác
+     |--------------------> UI knows operation result
      |
      +-- outbox -> broker -> projection
                                 |
@@ -938,34 +938,34 @@ Payments authoritative CAPTURED
                           Query API versioned
                                 |
                                 v
-                     UI hội tụ khi đủ version
+                     UI converges at target version
 ~~~
 
-Đánh giá thành công không phải mọi màn hình luôn hiển thị tức thì, mà là người dùng có thông tin đúng về kết quả và không bị hướng sang hành động sai khi đọc dữ liệu cũ.
+Success is not every screen updating instantaneously—it is users receiving truthful feedback on outcomes and never being nudged into harmful actions by stale reads.
 
-## 29. Checklist trước khi phát hành
+## 29. Pre-Release Checklist
 
-1. **Owner:** Mỗi field và quyết định quan trọng do service nào sở hữu?
-2. **Query path:** Có cache, replica, broker, projection hay search index?
-3. **Freshness requirement:** Độ cũ nào có thể chấp nhận cho từng hành động?
-4. **Write status:** Command trả ACCEPTED hay COMPLETED?
-5. **Read-your-writes:** Có receipt/version token hoặc đường đọc owner?
-6. **Watermark:** Tiến độ projection có bằng chứng và phạm vi rõ không?
-7. **Timestamp:** occurredAt, projectedAt, fetchedAt được hiển thị đúng?
-8. **Cache:** TTL, negative caching, invalidation và key theo quyền đã xét?
-9. **UI:** Phân biệt loading, stale, pending, confirmed, error, partial?
-10. **Copy:** Có nói đúng điều hệ thống thực sự biết không?
-11. **CTA:** Những hành động nguy hiểm có bị giới hạn khi status chưa rõ?
-12. **Polling/push:** Có backoff, deadline, reconnect và không nhân command?
-13. **SLO:** Độ trễ end-to-end có được đo theo phân vị?
-14. **Runbook:** Biết kiểm tra outbox, broker, consumer, DB, cache và replay?
-15. **Recovery:** Khi mất event hoặc hết retention có reconciliation/backfill?
-16. **Version:** Event đến trễ/trùng/sai thứ tự không làm state lùi?
-17. **Concurrency:** Có optimistic lock/If-Match khi lưu form từ snapshot cũ?
-18. **Security:** Cache và partial data không vượt tenant/permission?
-19. **Tests:** Có kịch bản stale response, timeout, read-after-write và rollback?
-20. **Ownership UX:** Ai quyết định thông báo degraded và escalation khi freshness SLO vi phạm?
+1. **Owners:** Which service owns each critical field and decision?
+2. **Query path:** Are caches, replicas, brokers, projections, or search indexes involved?
+3. **Freshness requirements:** What staleness is acceptable per action?
+4. **Write status:** Does the command return `ACCEPTED` or `COMPLETED`?
+5. **Read-your-writes:** Are receipt/version tokens or owner reads in place?
+6. **Watermarks:** Does projection progress have clear evidence and scope?
+7. **Timestamps:** Are `occurredAt`, `projectedAt`, and `fetchedAt` shown accurately?
+8. **Caching:** Are TTLs, negative caching, invalidation, and permission-scoped keys addressed?
+9. **UI:** Does it distinguish loading, stale, pending, confirmed, error, and partial?
+10. **Copy:** Does messaging state only what the system truly knows?
+11. **CTAs:** Are risky actions disabled when status is unclear?
+12. **Polling/push:** Are backoff, deadlines, reconnects, and non-duplicating polls handled?
+13. **SLOs:** Is end-to-end lag measured by percentiles?
+14. **Runbooks:** Can operators inspect outbox, broker, consumer, DB, cache, and replays?
+15. **Recovery:** When events are lost or retention expires, do reconciliation/backfills exist?
+16. **Versioning:** Are delayed/duplicate/out-of-order events prevented from regressing state?
+17. **Concurrency:** Is optimistic locking/`If-Match` enforced when saving forms from older snapshots?
+18. **Security:** Do caches and partial responses respect tenant/permission boundaries?
+19. **Tests:** Are stale responses, timeouts, read-after-write, and rollbacks covered?
+20. **UX ownership:** Who decides degraded notices and escalations on freshness SLO breaches?
 
 ---
 
-**Nguyên tắc ghi nhớ:** Trong truy vấn liên dịch vụ, **đọc nhanh không đồng nghĩa dữ liệu mới**, và **dữ liệu cũ không chứng minh thao tác vừa làm đã thất bại**. Xác định owner, mô hình hóa trạng thái trung gian, trả version/freshness metadata có căn cứ, bảo vệ read-your-writes, đo độ trễ end-to-end và diễn đạt trung thực sự khác nhau giữa *đang xử lý*, *đã xác nhận nhưng chưa đồng bộ* và *không thể xác minh*. Nhờ đó hệ thống eventual consistency vẫn đem lại trải nghiệm đáng tin và không đánh đổi tính đúng đắn nghiệp vụ.
+**Principle to remember:** In cross-service queries, **fast reads do not mean fresh data**, and **stale data does not prove the action you just took failed**. Identify owners, model intermediate states, return grounded version/freshness metadata, protect read-your-writes, measure end-to-end lag, and communicate honestly between *processing*, *confirmed but not yet synced*, and *unable to verify*. With that discipline, eventually consistent systems stay trustworthy without trading away business correctness.

@@ -1,24 +1,24 @@
-# Các khái niệm nền tảng: dịch vụ, thể hiện chạy, hợp đồng và ranh giới
+# Foundational Concepts: Service, Running Instance, Contract, and Boundary
 
-> Chủ đề: **Software Architecture → System Architecture → Microservices**  
-> Phần: **Tổng quan**
+> Topic: **Software Architecture → System Architecture → Microservices**  
+> Section: **Overview**
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **dịch vụ (service)** là đơn vị chức năng logic với **thể hiện chạy (instance)** là một tiến trình/container thực thi dịch vụ đó.
-- Nhận diện **hợp đồng (contract)** mà dịch vụ cam kết với bên sử dụng, gồm giao diện, ý nghĩa nghiệp vụ và quy tắc tương thích.
-- Xác định **ranh giới (boundary)** về trách nhiệm, dữ liệu và quyền quyết định của mỗi dịch vụ.
-- Đọc sơ đồ Microservices mà không nhầm số lượng dịch vụ với số lượng bản sao đang chạy; giải thích tác động của các ranh giới đến triển khai, mở rộng và giao tiếp.
+- Distinguish a **service** as a logical functional unit from a **running instance** as a process/container executing that service.
+- Identify the **contract** a service commits to its consumers, including interface, business semantics, and compatibility rules.
+- Determine each service's **boundary** of responsibility, data ownership, and decision authority.
+- Read a Microservices diagram without confusing the number of services with the number of running replicas; explain how boundaries impact deployment, scaling, and communication.
 
-## 1. Bốn khái niệm nhìn trên cùng một hệ thống
+## 1. Four Concepts Seen on the Same System
 
-Giả sử một ứng dụng bán hàng cần quản lý đơn đặt hàng, tồn kho và thanh toán:
+Suppose an e-commerce application needs to manage orders, inventory, and payments:
 
 ~~~text
                         HTTP / JSON
-Ứng dụng khách ────────> API Gateway
+Client App     ────────> API Gateway
                               |
                               v
                    [Order Service: logic]
@@ -26,104 +26,104 @@ Giả sử một ứng dụng bán hàng cần quản lý đơn đặt hàng, t�
                  instance 1  |   instance 3
                          instance 2
                               |
-                       dữ liệu đơn hàng
+                         order data
 
                 [Inventory Service]   [Payment Service]
-                   dữ liệu kho         dữ liệu thanh toán
+                  inventory data         payment data
 ~~~
 
-Sơ đồ trên có **ba dịch vụ logic**: Order, Inventory và Payment. Order Service có **ba thể hiện chạy** phục vụ cùng một khả năng nghiệp vụ. Các bên gọi Order Service thông qua một **hợp đồng giao tiếp**. Mỗi dịch vụ có một **ranh giới trách nhiệm và dữ liệu** riêng.
+The diagram above has **three logical services**: Order, Inventory, and Payment. Order Service has **three running instances** serving the same business capability. Callers invoke Order Service through a **communication contract**. Each service has its own **boundary of responsibility and data**.
 
-| Khái niệm | Câu hỏi cốt lõi | Ví dụ |
+| Concept | Core Question | Example |
 | --- | --- | --- |
-| **Service – dịch vụ** | Hệ thống cung cấp khả năng nghiệp vụ nào? | Order Service tiếp nhận và theo dõi đơn hàng. |
-| **Instance – thể hiện chạy** | Có bao nhiêu bản thực thi đang phục vụ? | Ba container chạy Order Service. |
-| **Contract – hợp đồng** | Bên ngoài được phép gọi/gửi/nhận gì và phải hiểu kết quả ra sao? | POST /v1/orders nhận yêu cầu tạo đơn; sự kiện OrderPlaced thông báo đơn được ghi nhận. |
-| **Boundary – ranh giới** | Ai sở hữu quy tắc, dữ liệu và quyết định nghiệp vụ nào? | Order sở hữu trạng thái đơn; Inventory sở hữu số lượng tồn và quyết định giữ hàng. |
+| **Service** | What business capability does the system provide? | Order Service accepts and tracks orders. |
+| **Instance** | How many executing copies are currently serving? | Three containers running Order Service. |
+| **Contract** | What may external parties call/send/receive, and how should results be interpreted? | `POST /v1/orders` accepts an order creation request; the `OrderPlaced` event announces the order was recorded. |
+| **Boundary** | Who owns which business rules, data, and decisions? | Order owns order status; Inventory owns stock quantities and reservation decisions. |
 
-Quan hệ cần ghi nhớ: **một service có thể có nhiều instance; các instance cùng cung cấp contract của service; contract là cửa giao tiếp qua boundary**. Mỗi khái niệm trả lời một câu hỏi khác nhau, nên không được dùng thay nhau.
+Relationship to remember: **a service can have multiple instances; instances collectively expose the service's contract; the contract is the communication doorway across the boundary**. Each concept answers a different question, so they must not be used interchangeably.
 
-## 2. Service: đơn vị chức năng và vòng đời triển khai
+## 2. Service: Functional Unit and Deployment Lifecycle
 
-### 2.1. Dịch vụ là gì?
+### 2.1. What Is a Service?
 
-Trong kiến trúc Microservices, **service** là một thành phần phần mềm có trách nhiệm tương đối rõ ràng, hiện thực một khả năng hoặc quy trình nghiệp vụ và cung cấp cách giao tiếp được xác định cho thành phần khác. Tùy hệ thống, dịch vụ có thể chứa mã nguồn, quy tắc nghiệp vụ, lưu trữ dữ liệu, API và các tác vụ nền.
+In Microservices architecture, a **service** is a software component with a relatively clear responsibility that implements a business capability or workflow and exposes a defined way for other components to interact with it. Depending on the system, a service can contain source code, business rules, data storage, APIs, and background tasks.
 
-Ví dụ:
+Examples:
 
-- **Catalog Service**: quản lý thông tin mô tả sản phẩm, tên, hình ảnh và phân loại.
-- **Inventory Service**: quản lý tồn kho, giữ hàng, giải phóng hàng và quy tắc không bán vượt số lượng khả dụng.
-- **Order Service**: quản lý vòng đời đơn hàng như Draft, Pending, Confirmed, Cancelled.
-- **Payment Service**: quản lý yêu cầu thanh toán, kết quả thanh toán và đối soát.
+- **Catalog Service**: manages product descriptions, names, images, and categorization.
+- **Inventory Service**: manages stock, reservations, releases, and rules preventing overselling beyond available quantity.
+- **Order Service**: manages the order lifecycle such as Draft, Pending, Confirmed, and Cancelled.
+- **Payment Service**: manages payment requests, payment outcomes, and reconciliation.
 
-Một dịch vụ có thể được xây dựng, triển khai, giám sát và phát triển theo vòng đời tương đối độc lập. **Khả năng triển khai độc lập** là mục tiêu kiến trúc quan trọng; nó không có nghĩa dịch vụ tuyệt đối không phụ thuộc vào hệ thống khác. Thay đổi contract hoặc quy trình liên dịch vụ vẫn cần phối hợp.
+A service can be built, deployed, monitored, and evolved on a relatively independent lifecycle. **Independent deployability** is a key architectural goal; it does not mean a service has zero dependencies on other systems. Contract changes or cross-service workflows still require coordination.
 
-### 2.2. Kích thước không định nghĩa một microservice
+### 2.2. Size Does Not Define a Microservice
 
-Không có quy tắc “mỗi service phải có dưới N dòng code”, “mỗi bảng là một service” hay “mỗi endpoint là một service”. Cách phân tách tốt ưu tiên **các quy tắc nghiệp vụ liên quan được giữ gần nhau** và giảm nhu cầu thay đổi đồng thời nhiều dịch vụ.
+There is no rule saying "every service must have fewer than N lines of code," "every table is a service," or "every endpoint is a service." Good decomposition prioritizes **keeping related business rules close together** and minimizing the need to modify multiple services simultaneously.
 
-Chẳng hạn, tách CreateOrderService, UpdateOrderService và CancelOrderService thành ba service chỉ vì chúng có ba endpoint có thể làm quy tắc nhất quán của đơn hàng bị phân tán. Giữ các thao tác trong một Order Service thường rõ hơn, khi chúng cùng quản lý một vòng đời đơn hàng.
+For example, splitting `CreateOrderService`, `UpdateOrderService`, and `CancelOrderService` into three services simply because they have three endpoints can scatter order consistency rules. Keeping those operations inside a single Order Service is usually clearer when they jointly manage one order lifecycle.
 
-Ngược lại, nếu quản lý tồn kho có quy tắc, tốc độ thay đổi và nhu cầu mở rộng riêng, Inventory Service có thể là một ranh giới hợp lý.
+Conversely, if inventory management has distinct rules, pace of change, and scaling requirements, Inventory Service can be a sensible boundary.
 
-### 2.3. Phân biệt với các khái niệm cùng tên
+### 2.3. Distinguishing from Similarly Named Concepts
 
-- Một **class Java gắn @Service** là thành phần trong ứng dụng Spring, chưa tự động trở thành một microservice.
-- Một **Kubernetes Service** là đối tượng mạng cung cấp điểm truy cập và cân bằng kết nối đến các Pod; nó không đồng nghĩa với dịch vụ nghiệp vụ.
-- **Module, package, library** là cách tổ chức mã. Chúng có thể hiện thực một phần dịch vụ, nhưng riêng sự tồn tại của chúng không tạo ra một đơn vị triển khai độc lập.
-- **Microservice** không bắt buộc có một repository Git riêng. Một monorepo vẫn có thể chứa nhiều service được build và deploy độc lập.
+- A **Java class annotated with `@Service`** is a component inside a Spring application, not automatically a microservice.
+- A **Kubernetes Service** is a networking object providing an access point and load balancing to Pods; it is not synonymous with a business service.
+- **Module, package, library** are ways of organizing code. They may implement part of a service, but their existence alone does not create an independent deployment unit.
+- A **Microservice** does not require its own separate Git repository. A monorepo can still contain multiple services built and deployed independently.
 
-## 3. Instance: một lần chạy cụ thể của service
+## 3. Instance: A Specific Running Execution of a Service
 
-### 3.1. Service logic khác instance vật lý
+### 3.1. Logical Service vs. Physical Instance
 
-Một **instance** là một bản thực thi đang chạy của service: ví dụ một tiến trình JVM, một container hoặc một Pod chứa tiến trình ứng dụng. Một service có thể chạy 0, 1 hoặc nhiều instance ở cùng thời điểm.
+An **instance** is a running execution copy of a service: for example, a JVM process, a container, or a Pod running the application process. A service can run 0, 1, or many instances at the same time.
 
 ~~~text
-Định danh logic: order-service
-  ├── instance A: JVM/container trên node-1
-  ├── instance B: JVM/container trên node-2
-  └── instance C: JVM/container trên node-3
+Logical identity: order-service
+  ├── instance A: JVM/container on node-1
+  ├── instance B: JVM/container on node-2
+  └── instance C: JVM/container on node-3
 ~~~
 
-Cả A, B, C đều chạy mã thực hiện chức năng Order Service và về nguyên tắc phục vụ cùng contract. Tuy nhiên, mỗi instance có bộ nhớ, kết nối mạng, log và vòng đời riêng. Instance có thể được tạo mới, khởi động lại, cập nhật phiên bản hoặc loại khỏi lưu lượng mà định danh service vẫn giữ nguyên.
+A, B, and C all run the code implementing Order Service and, in principle, serve the same contract. However, each instance has its own memory, network connections, logs, and lifecycle. Instances can be created, restarted, updated to a new version, or removed from traffic while the logical service identity remains the same.
 
-**Một instance bị lỗi không nhất thiết làm service ngừng hoạt động** nếu các instance còn lại vẫn khỏe, tuyến truy cập được cập nhật và các phụ thuộc như cơ sở dữ liệu còn sẵn sàng. Nhiều instance cũng không tự động bảo đảm tính sẵn sàng cao: chúng có thể cùng phụ thuộc vào một điểm lỗi chung.
+**One failing instance does not necessarily stop the service** if remaining instances are healthy, routing is updated, and dependencies like databases remain available. Running multiple instances also does not automatically guarantee high availability: they may still share a single point of failure.
 
-### 3.2. Vì sao chạy nhiều instance?
+### 3.2. Why Run Multiple Instances?
 
-- **Mở rộng ngang (horizontal scaling):** thêm instance để phân tán tải khi ứng dụng và các phụ thuộc hỗ trợ.
-- **Chịu lỗi:** điều hướng yêu cầu khỏi instance lỗi.
-- **Triển khai cuốn chiếu (rolling deployment):** thay từng nhóm instance để giảm thời gian gián đoạn.
-- **Phân bố tài nguyên:** đặt instance trên nhiều máy hoặc vùng lỗi khác nhau.
+- **Horizontal scaling:** add instances to distribute load when the application and its dependencies support it.
+- **Fault tolerance:** route requests away from unhealthy instances.
+- **Rolling deployment:** replace groups of instances incrementally to reduce downtime.
+- **Resource distribution:** place instances across different machines or failure domains.
 
-Ví dụ Order Service nhận 600 yêu cầu/giây. Thêm từ một lên ba instance có thể giúp tăng năng lực xử lý, nhưng không suy ra chắc chắn mỗi instance xử lý đúng 200 yêu cầu/giây: phân bố tải, độ trễ, khóa dữ liệu và giới hạn cơ sở dữ liệu đều ảnh hưởng kết quả.
+For example, Order Service receives 600 requests/second. Scaling from one to three instances can increase processing capacity, though you cannot assume each instance handles exactly 200 requests/second: load distribution, latency, data locks, and database limits all affect the outcome.
 
-### 3.3. Những hệ quả khi nhân bản instance
+### 3.3. Consequences of Replicating Instances
 
-1. **Không lấy bộ nhớ của một instance làm nguồn dữ liệu chung.** Nếu instance A giữ giỏ hàng trong RAM, lần gọi sau vào B có thể không nhìn thấy. Trạng thái cần bền vững hoặc chia sẻ phải được lưu ở nơi có thiết kế phù hợp, chẳng hạn database/cache/session store.
-2. **Không hard-code địa chỉ từng instance vào logic nghiệp vụ.** Client thường gọi tên service hoặc gateway; discovery/load balancer chọn instance khả dụng.
-3. **Cẩn thận xử lý đồng thời.** Hai instance cùng nhận yêu cầu cập nhật một đơn hàng cần cơ chế kiểm soát nhất quán ở tầng lưu trữ hoặc nghiệp vụ, chẳng hạn optimistic locking, điều kiện cập nhật hoặc idempotency.
-4. **Dự tính instance bị dừng bất kỳ lúc nào.** Health check, readiness, graceful shutdown và retry có giới hạn giúp hệ thống thích nghi khi triển khai hay có sự cố.
-5. **Dự tính chồng phiên bản trong lúc rollout.** Trong một thời gian ngắn, các instance phiên bản cũ và mới có thể cùng phục vụ. Contract và dữ liệu phải tương thích với trạng thái đó nếu muốn rollout an toàn.
+1. **Do not treat one instance's memory as shared state.** If instance A keeps a shopping cart in RAM, a subsequent call routed to instance B may not see it. Persistent or shared state must be stored appropriately, such as in a database, cache, or session store.
+2. **Do not hard-code individual instance addresses in business logic.** Clients typically call a service name or gateway; discovery/load balancing selects an available instance.
+3. **Handle concurrency carefully.** Two instances receiving simultaneous updates for the same order need consistency controls at the storage or business layer, such as optimistic locking, conditional updates, or idempotency.
+4. **Expect an instance to stop at any time.** Health checks, readiness probes, graceful shutdown, and bounded retries help the system adapt during deployments or failures.
+5. **Account for overlapping versions during rollout.** Briefly, old and new instance versions may serve concurrently. Contracts and data must tolerate that overlap for safe rollouts.
 
-**Stateless ở tầng xử lý yêu cầu** không có nghĩa dịch vụ không sở hữu dữ liệu; nó nghĩa là tính đúng đắn của một yêu cầu không phụ thuộc vào bộ nhớ riêng của một instance cụ thể.
+Being **stateless at the request-handling layer** does not mean a service owns no data; it means the correctness of a request does not depend on the private memory of a specific instance.
 
-## 4. Contract: lời cam kết tại điểm giao tiếp
+## 4. Contract: The Commitment at the Interaction Point
 
-### 4.1. Contract gồm những gì?
+### 4.1. What Does a Contract Include?
 
-**Contract** là tập quy tắc có thể quan sát từ bên ngoài mà provider cam kết cho consumer. Contract không chỉ là URL hay chữ ký hàm; nó còn bao gồm **ý nghĩa nghiệp vụ**.
+A **contract** is the externally observable set of rules that a provider commits to consumers. A contract is not just a URL or method signature; it also includes **business semantics**.
 
-Với HTTP API, contract thường mô tả:
+For an HTTP API, a contract typically describes:
 
-- **Điểm truy cập và phương thức:** chẳng hạn POST /v1/orders, GET /v1/orders/{id}.
-- **Dữ liệu đầu vào:** schema, kiểu dữ liệu, trường bắt buộc/tùy chọn, ràng buộc hợp lệ.
-- **Đầu ra:** schema, status code, header, lỗi có cấu trúc.
-- **Ngữ nghĩa:** khi nào đơn được coi là tạo, thanh toán có được thực hiện ngay không, yêu cầu lặp được xử lý thế nào.
-- **Yêu cầu sử dụng:** xác thực, phân quyền, giới hạn tốc độ, timeout, chính sách retry và khả năng tương thích phiên bản khi được công bố.
+- **Endpoints and methods:** such as `POST /v1/orders`, `GET /v1/orders/{id}`.
+- **Input data:** schema, data types, required/optional fields, validation constraints.
+- **Outputs:** schema, status codes, headers, structured errors.
+- **Semantics:** when an order counts as created, whether payment runs immediately, and how duplicate requests are handled.
+- **Usage requirements:** authentication, authorization, rate limits, timeouts, retry policies, and published version compatibility guarantees.
 
-Ví dụ một phần contract tạo đơn:
+Example of part of an order-creation contract:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -138,7 +138,7 @@ Idempotency-Key: checkout-42
 }
 ~~~
 
-Một kết quả có thể được định nghĩa như sau:
+A response could be defined as:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -153,13 +153,13 @@ Location: /v1/orders/ord-1001
 }
 ~~~
 
-Trong **ví dụ contract giả định** này, 201 nghĩa là tài nguyên đơn đã được tạo. Trạng thái PENDING chỉ cho biết quy trình hoàn tất đơn có thể đang diễn ra, **không khẳng định thanh toán và giữ hàng đều đã thành công**. Nếu hệ thống chỉ tiếp nhận công việc và chưa tạo tài nguyên, contract có thể chọn 202 Accepted thay vì 201. Ý nghĩa cụ thể phải được viết rõ và giữ nhất quán.
+In this **hypothetical contract example**, 201 means the order resource has been created. The `PENDING` status indicates order completion may still be in progress, **not that payment and reservation have already succeeded**. If the system only accepts work asynchronously without creating the resource yet, the contract might choose `202 Accepted` instead of `201`. The exact semantics must be documented clearly and kept consistent.
 
-Header Idempotency-Key là một cách thiết kế để hỗ trợ yêu cầu lặp, nhưng **chỉ đặt header không tự tạo ra tính idempotent**. Provider phải lưu và áp dụng chính sách nhận diện yêu cầu trùng, thời hạn hiệu lực, phạm vi khóa và cách trả kết quả.
+The `Idempotency-Key` header is a design mechanism for supporting repeated requests, but **merely adding the header does not automatically create idempotency**. The provider must persist and enforce rules for duplicate detection, key expiration, key scope, and returning stored results.
 
-### 4.2. Contract của giao tiếp bất đồng bộ
+### 4.2. Contracts in Asynchronous Communication
 
-Microservices còn giao tiếp qua sự kiện hoặc hàng đợi. Khi Order Service công bố sự kiện, contract có thể là:
+Microservices also communicate via events or queues. When Order Service publishes an event, the contract might look like:
 
 ~~~json
 {
@@ -172,194 +172,194 @@ Microservices còn giao tiếp qua sự kiện hoặc hàng đợi. Khi Order Se
 }
 ~~~
 
-Contract sự kiện cần giải thích **OrderPlaced nghĩa là điều gì đã xảy ra**: đơn đã được lưu, đã xác nhận, hay đã hoàn thành thanh toán? Nếu tên sự kiện không phản ánh đúng thời điểm nghiệp vụ, các consumer dễ hiểu sai.
+The event contract must explain **what `OrderPlaced` means has happened**: was the order saved, confirmed, or fully paid? If an event name does not reflect the exact business milestone, consumers can easily misinterpret it.
 
-Ngoài schema, hợp đồng bất đồng bộ cần mô tả khi có liên quan:
+Beyond schema, an asynchronous contract should specify where relevant:
 
-- Định danh sự kiện, quy tắc chống xử lý trùng, correlation ID và cách truy vết.
-- Có bảo đảm thứ tự hay không, theo khóa nào, và điều gì xảy ra khi sự kiện đến muộn.
-- Chính sách gửi lại, dead-letter, lưu giữ và khả năng phát lại, tùy broker và cấu hình thực tế.
-- Cách thay đổi schema khi producer và consumer triển khai khác thời điểm.
+- Event identifier, deduplication rules, correlation ID, and tracing propagation.
+- Whether ordering is guaranteed, by which partition/key, and what happens when events arrive late.
+- Redelivery, dead-letter, retention, and replay policies, depending on the actual broker and configuration.
+- How schemas evolve when producers and consumers deploy at different times.
 
-Không mặc định hệ thống message bảo đảm **exactly-once** xuyên suốt mọi side effect. Trong nhiều triển khai, consumer phải có khả năng xử lý lặp an toàn vì thông điệp có thể được giao lại.
+Do not assume a messaging system guarantees **exactly-once** execution across all side effects. In many implementations, consumers must tolerate safe reprocessing because messages can be redelivered.
 
-### 4.3. Contract và implementation
+### 4.3. Contract vs. Implementation
 
-Consumer nên phụ thuộc vào **hợp đồng công khai**, không phụ thuộc vào cấu trúc bảng, class nội bộ, tên Pod hay thuật toán của provider. Order Service có thể đổi từ một bảng sang nhiều bảng, hoặc tối ưu truy vấn, mà consumer không cần đổi nếu contract vẫn được giữ.
+Consumers should depend on the **public contract**, not on the provider's table structures, internal classes, Pod names, or algorithms. Order Service should be able to refactor from one table to multiple tables, or optimize queries, without requiring consumer changes as long as the contract holds.
 
-Ngược lại, đổi tên trường JSON đang được sử dụng, đổi cách diễn giải trạng thái, biến lỗi nghiệp vụ thành HTTP 200 thành công hoặc thay quy tắc retry có thể phá contract dù mã vẫn biên dịch.
+Conversely, renaming an active JSON field, changing how a status is interpreted, turning business errors into HTTP 200 successes, or altering retry rules can break the contract even though the code compiles.
 
-Contract nên được mô tả bằng tài liệu/schema phù hợp, ví dụ OpenAPI cho HTTP hoặc AsyncAPI/schema cho sự kiện. **Consumer-driven contract test** và integration test giúp phát hiện một số thay đổi gây đổ vỡ, nhưng test không thay thế việc thỏa thuận ngữ nghĩa nghiệp vụ.
+Contracts should be documented with suitable specifications/schemas, such as OpenAPI for HTTP or AsyncAPI/schemas for events. **Consumer-driven contract tests** and integration tests help catch breaking changes, though tests do not replace agreeing on business semantics.
 
-### 4.4. Tiến hóa contract
+### 4.4. Evolving a Contract
 
-Một số hướng duy trì tương thích:
+Common ways to preserve compatibility:
 
-1. Thêm trường tùy chọn có giá trị mặc định/hành vi rõ ràng, khi consumer cũ được thiết kế để bỏ qua trường lạ.
-2. Không xóa, đổi tên hoặc đổi nghĩa trường mà consumer còn dựa vào khi chưa có kế hoạch chuyển đổi.
-3. Thay đổi dần theo chu kỳ **expand → migrate → contract**: mở rộng API/schema, chuyển consumer, rồi mới loại bỏ giao diện cũ.
-4. Dùng versioning khi thật sự cần thay đổi không tương thích; version mới không tự giải quyết việc chuyển consumer.
-5. Thử nghiệm với phiên bản producer/consumer cùng tồn tại trong quá trình rollout.
+1. Add optional fields with clear defaults/behavior when existing consumers are built to ignore unknown fields.
+2. Do not remove, rename, or change the meaning of fields consumers still rely on without a migration plan.
+3. Evolve incrementally via **expand → migrate → contract**: expand the API/schema, migrate consumers, and only then remove the old interface.
+4. Use versioning when an incompatible change is truly necessary; a new version does not automatically migrate consumers.
+5. Test with mixed producer/consumer versions running concurrently during rollouts.
 
-## 5. Boundary: giới hạn quyền sở hữu và trách nhiệm
+## 5. Boundary: Limits of Ownership and Responsibility
 
-### 5.1. Ranh giới nghiệp vụ
+### 5.1. Business Boundary
 
-**Boundary** cho biết dịch vụ chịu trách nhiệm về điều gì và điều gì thuộc bên ngoài. Nó giúp giữ các quy tắc có liên quan chặt ở cùng nơi, đồng thời giảm tình trạng nhiều thành phần phải biết chi tiết của nhau.
+A **boundary** defines what a service is responsible for and what lies outside it. It keeps closely related rules together while reducing the need for components to know each other's internals.
 
-Ví dụ trong hệ thống bán hàng:
+Example in an e-commerce system:
 
-| Dịch vụ | Quyết định và dữ liệu thuộc quyền sở hữu | Điều không nên tự quyết thay dịch vụ khác |
+| Service | Owned Decisions and Data | What It Should Not Decide on Another Service's Behalf |
 | --- | --- | --- |
-| Order | Tạo đơn, trạng thái và lịch sử đơn, điều kiện hủy đơn | Tự sửa số lượng tồn trong bảng của Inventory |
-| Inventory | Số lượng khả dụng, giữ/nhả hàng, chống bán vượt tồn | Tự đổi trạng thái thanh toán của Order |
-| Payment | Giao dịch thanh toán, kết quả từ cổng thanh toán, đối soát | Tự sửa tổng tiền và các dòng hàng của đơn |
+| Order | Order creation, order status and history, cancellation conditions | Directly modifying stock quantities in Inventory's tables |
+| Inventory | Available stock, reserving/releasing stock, preventing overselling | Directly changing Order's payment status |
+| Payment | Payment transactions, gateway outcomes, reconciliation | Directly modifying order total amounts and line items |
 
-Chủ sở hữu dữ liệu là dịch vụ **có quyền áp dụng quy tắc và ghi thay đổi**. Điều này không nhất thiết đòi mỗi dịch vụ có một máy database vật lý riêng. Tuy nhiên, để giữ ranh giới, dịch vụ khác không nên truy cập ghi trực tiếp bảng/sơ đồ nội bộ của chủ sở hữu; dữ liệu cần được chia sẻ qua contract hoặc bản sao đọc có cơ chế đồng bộ rõ ràng.
+The data owner is the service **authorized to enforce rules and write changes**. This does not strictly require each service to have a separate physical database server. However, to preserve the boundary, other services should not directly write to the owner's internal tables/schemas; data should be shared through contracts or read replicas with explicit synchronization mechanisms.
 
-### 5.2. Ranh giới có nhiều chiều
+### 5.2. Boundaries Have Multiple Dimensions
 
-- **Ranh giới nghiệp vụ:** những quy tắc và quyết định nào thay đổi cùng nhau?
-- **Ranh giới dữ liệu:** dịch vụ nào là nguồn sự thật cho từng thực thể/trạng thái? Ai được quyền ghi?
-- **Ranh giới giao tiếp:** thông tin nào được công bố ra ngoài? Điều gì phải giấu bên trong?
-- **Ranh giới triển khai:** thành phần nào có thể được release, rollback, scale độc lập?
-- **Ranh giới sở hữu vận hành:** nhóm nào chịu trách nhiệm chỉ số, cảnh báo, điều tra lỗi và khắc phục?
+- **Business boundary:** which rules and decisions change together?
+- **Data boundary:** which service is the source of truth for each entity/state? Who may write?
+- **Communication boundary:** what information is exposed externally? What stays hidden internally?
+- **Deployment boundary:** which components can be released, rolled back, and scaled independently?
+- **Operational ownership boundary:** which team owns metrics, alerts, incident investigation, and remediation?
 
-Các chiều này liên quan nhưng không hoàn toàn trùng nhau. Ví dụ, hai dịch vụ cùng chạy trên một cluster vẫn có ranh giới nghiệp vụ riêng. Việc dùng hai container không chứng minh rằng chúng có ranh giới nghiệp vụ tốt.
+These dimensions are related yet do not coincide completely. For instance, two services running in the same cluster still have distinct business boundaries. Using two containers does not prove they have well-chosen business boundaries.
 
-Trong Domain-Driven Design, **bounded context** là phạm vi mà mô hình và thuật ngữ nghiệp vụ có ý nghĩa nhất quán. Nó là công cụ hữu ích để nhận diện ranh giới microservice, nhưng không có quy tắc bắt buộc “một bounded context luôn bằng đúng một service”. Sự lựa chọn còn phụ thuộc đội ngũ, tải, vòng đời và chi phí vận hành.
+In Domain-Driven Design, a **bounded context** is a scope within which a domain model and terminology have consistent meaning. It is a useful tool for identifying microservice boundaries, though there is no strict rule that "one bounded context always equals exactly one service." The choice also depends on team structure, load, lifecycle, and operational cost.
 
-### 5.3. Ranh giới quyết định kiểu giao tiếp
+### 5.3. Boundaries Determine Communication Style
 
-Một thao tác nằm **trong** boundary có thể dùng lời gọi hàm và một transaction cục bộ. Một thao tác **đi qua** boundary thường cần API hoặc sự kiện, xử lý mạng chậm/lỗi, kiểm soát quyền và cơ chế nhất quán giữa các chủ sở hữu.
+An operation **inside** a boundary can use local function calls and a local transaction. An operation **crossing** a boundary typically requires APIs or events, handling network latency/failures, authorization checks, and cross-owner consistency mechanisms.
 
-Ví dụ Order muốn giữ hàng:
+For example, Order wanting to reserve stock:
 
 ~~~text
 Order Service                           Inventory Service
      |                                          |
      |---- ReserveStock(orderId, items) ------> |
-     |                                          | kiểm tra tồn,
-     |                                          | ghi reservation
+     |                                          | check stock,
+     |                                          | write reservation
      | <--- Reserved / Rejected ----------------|
      |                                          |
-   cập nhật trạng thái đơn tại dữ liệu Order
+   update order status in Order data
 ~~~
 
-Inventory Service tự quyết liệu còn đủ hàng. Order Service không nên dùng một câu SQL để tự trừ tồn kho. Nếu Order đã ghi đơn nhưng Inventory từ chối giữ hàng, hệ thống cần trạng thái và quy trình xử lý thất bại đã thiết kế trước; không thể giả định transaction database của Order tự động bao trùm Inventory.
+Inventory Service decides whether sufficient stock exists. Order Service must not execute a SQL statement to decrement inventory directly. If Order has recorded the order and Inventory rejects the reservation, the system needs pre-designed failure states and handling; you cannot assume Order's database transaction automatically covers Inventory.
 
-### 5.4. Tín hiệu ranh giới chưa hợp lý
+### 5.4. Signals of Poorly Drawn Boundaries
 
-- Một thay đổi nghiệp vụ nhỏ luôn buộc triển khai đồng thời nhiều dịch vụ.
-- Hai dịch vụ cùng ghi cùng bảng, tạo phụ thuộc ngầm vào schema.
-- Service A phải hiểu chi tiết class, trạng thái tạm hoặc thuật toán bên trong Service B mới làm được việc.
-- Các service liên tục gọi đồng bộ thành chuỗi dài, biến một yêu cầu thành nhiều điểm lỗi.
-- Quy tắc nhất quán của một thực thể bị phân tán đến mức không ai có quyền quyết định cuối cùng.
-- Cắt service theo lớp kỹ thuật thuần túy như “controller service”, “repository service” dù chức năng nghiệp vụ không có ranh giới tương ứng.
+- A small business change consistently forces deploying multiple services together.
+- Two services write to the same table, creating hidden schema coupling.
+- Service A must understand Service B's internal classes, intermediate states, or algorithms to do its job.
+- Services repeatedly make long synchronous call chains, turning one request into many failure points.
+- Consistency rules for a single entity are scattered so broadly that nobody has final decision authority.
+- Splitting services purely along technical layers such as "controller service" and "repository service" when business capabilities have no corresponding boundary.
 
-Không phải mọi lời gọi liên dịch vụ đều là dấu hiệu thiết kế sai. Vấn đề nằm ở **mức phụ thuộc, tính rõ ràng của sở hữu và khả năng tiến hóa**.
+Not every inter-service call signals bad design. What matters is **degree of coupling, clarity of ownership, and evolvability**.
 
-## 6. Ghép cả bốn khái niệm vào luồng đặt hàng
+## 6. Putting All Four Concepts Together in an Order Flow
 
-Giả sử người dùng nhấn **Đặt hàng**:
+Suppose a user clicks **Place Order**:
 
-1. Ứng dụng gửi POST /v1/orders theo **contract** do Order Service công bố.
-2. Gateway hoặc cơ chế discovery chọn một **instance** Order đang khỏe. Instance nhận yêu cầu không phải một service mới.
-3. **Order Service** kiểm tra dữ liệu đơn và lưu trạng thái ban đầu vào vùng dữ liệu do nó sở hữu.
-4. Để giữ hàng, Order gọi **contract** của Inventory Service. Inventory kiểm tra và cập nhật tồn theo **boundary** của mình.
-5. Nếu cần thanh toán, Order bắt đầu quy trình qua contract của Payment Service. Payment sở hữu kết quả giao dịch và phản hồi/sự kiện liên quan.
-6. Order chuyển trạng thái đơn dựa trên kết quả nhận được và quy tắc của Order. Các bước có thể diễn ra bất đồng bộ; trạng thái trung gian phải được mô tả rõ với người dùng.
-7. Sau này khi tải tăng, Order có thể tăng từ 2 lên 5 **instance** mà không vì thế thành 5 service và không làm đổi contract nếu thiết kế đúng.
+1. The application sends `POST /v1/orders` according to the **contract** published by Order Service.
+2. The gateway or discovery mechanism selects a healthy Order **instance**. The instance receiving the request is not a separate service.
+3. **Order Service** validates order data and persists initial state in the data store it owns.
+4. To reserve stock, Order calls Inventory Service's **contract**. Inventory checks and updates stock within its own **boundary**.
+5. If payment is needed, Order initiates the flow through Payment Service's contract. Payment owns transaction outcomes and related responses/events.
+6. Order updates order status based on received outcomes and Order's rules. Steps may occur asynchronously; intermediate states must be communicated clearly to users.
+7. Later when traffic grows, Order can scale from 2 to 5 **instances** without becoming 5 services or changing its contract when designed properly.
 
-Một quy trình đi qua nhiều boundary **không có transaction ACID chung theo mặc định**. Kiến trúc có thể dùng trạng thái tiến trình, sự kiện, timeout, retry có kiểm soát và hành động bù trừ (compensation/saga) khi cần. Chẳng hạn, đã giữ hàng nhưng thanh toán thất bại thì có thể phát lệnh giải phóng reservation; phải xác định điều kiện và xử lý cả trường hợp lệnh bù trừ cũng lỗi.
+A workflow crossing multiple boundaries **has no shared ACID transaction by default**. The architecture can use workflow state, events, timeouts, controlled retries, and compensating actions (compensation/saga) when needed. For instance, if stock is reserved but payment fails, the workflow can issue a release-reservation command; conditions and handling for cases where compensation itself fails must also be defined.
 
-Bảng kiểm tra nhanh cho ví dụ:
+Quick check table for the example:
 
-| Thành phần | Câu trả lời |
+| Element | Answer |
 | --- | --- |
-| Service là gì? | Order, Inventory, Payment: ba năng lực nghiệp vụ. |
-| Instance là gì? | Những tiến trình/container đang chạy từng service; số lượng thay đổi theo tải. |
-| Contract ở đâu? | API tạo đơn, API giữ hàng, API thanh toán và các event/schema được công bố. |
-| Boundary nằm ở đâu? | Ở quyền sở hữu quyết định và dữ liệu đơn, kho, thanh toán; lời gọi qua API/event vượt qua boundary. |
+| What are the services? | Order, Inventory, Payment: three business capabilities. |
+| What are the instances? | The processes/containers running each service; counts vary with load. |
+| Where are the contracts? | Order creation API, stock reservation API, payment API, and published events/schemas. |
+| Where are the boundaries? | At ownership of decisions and data for orders, stock, and payments; API/event calls cross boundaries. |
 
-## 7. Tác động đến thiết kế và vận hành
+## 7. Impact on Design and Operations
 
-### 7.1. Độ tin cậy và lỗi từng phần
+### 7.1. Reliability and Partial Failures
 
-Trong một tiến trình đơn, lời gọi hàm có thể lỗi nhưng không có chặng mạng. Khi tách qua service, mỗi lời gọi có thêm khả năng timeout, mất kết nối, trả lời muộn hoặc bên kia chưa sẵn sàng.
+In a single process, a function call can fail, but there is no network hop. Across services, each call introduces timeout, connection drop, late response, or unavailable peer risks.
 
-Các cơ chế như **timeout, retry có giới hạn, backoff, circuit breaker và bulkhead** có thể hữu ích tùy luồng. Retry chỉ an toàn khi hiểu ngữ nghĩa và tính idempotent; retry lệnh tạo thanh toán một cách mù quáng có thể gây tác dụng phụ lặp.
+Mechanisms such as **timeouts, bounded retries, backoff, circuit breakers, and bulkheads** can help depending on the flow. Retries are only safe when semantics and idempotency are understood; blindly retrying a create-payment command can trigger duplicate side effects.
 
-Nên định nghĩa trạng thái thất bại từ góc nhìn nghiệp vụ: “đơn chờ thanh toán”, “giữ hàng hết hạn”, “hủy yêu cầu” rõ hơn việc che tất cả dưới một lỗi 500.
+Define failure states from a business perspective: "order awaiting payment," "reservation expired," or "request cancelled" are clearer than hiding everything behind a generic 500 error.
 
-### 7.2. Quan sát và truy vết
+### 7.2. Observability and Tracing
 
-Một yêu cầu có thể đi qua nhiều service và nhiều instance. Vì vậy nên có:
+A single request can traverse multiple services and multiple instances. Therefore you should have:
 
-- **Correlation/trace ID** truyền qua các lời gọi và message khi có thể.
-- Log chứa tên service, instance, phiên bản, request ID và ngữ cảnh phù hợp mà không lộ dữ liệu nhạy cảm.
-- Metrics cho tỉ lệ lỗi, độ trễ, lưu lượng và trạng thái tài nguyên từng service.
-- Distributed tracing để thấy thời gian của từng chặng, đặc biệt khi quy trình bị chậm hoặc timeout.
+- **Correlation/trace IDs** propagated across calls and messages where possible.
+- Logs containing service name, instance, version, request ID, and relevant context without leaking sensitive data.
+- Metrics for error rate, latency, throughput, and resource state per service.
+- Distributed tracing to show time spent at each hop, especially when workflows are slow or time out.
 
-Service-level metrics giúp đánh giá trách nhiệm logic; instance-level metrics giúp tìm đúng bản chạy lỗi. Chúng phục vụ hai mục đích khác nhau.
+Service-level metrics evaluate logical responsibility; instance-level metrics pinpoint a misbehaving replica. They serve two different purposes.
 
-### 7.3. Bảo mật và quyền truy cập
+### 7.3. Security and Access Control
 
-Ranh giới service cũng là điểm phải quyết định **ai được gọi thao tác nào**. Gateway xác thực đầu vào không có nghĩa các lời gọi nội bộ luôn đáng tin. Tùy môi trường, cần xác thực/ủy quyền giữa service, giới hạn quyền truy cập dữ liệu và lưu dấu thao tác.
+Service boundaries are also where you must decide **who is allowed to invoke which operation**. Gateway authentication at the edge does not imply internal calls are inherently trustworthy. Depending on the environment, enforce inter-service authentication/authorization, least-privilege data access, and audit logging.
 
-Contract nên mô tả các yêu cầu quyền có ý nghĩa với consumer, còn chi tiết bí mật như khóa, mật khẩu, token nội bộ không được công bố trong ví dụ hoặc tài liệu chung.
+Contracts should document authorization requirements meaningful to consumers, while secrets such as keys, passwords, and internal tokens must never be exposed in examples or shared documentation.
 
-### 7.4. Chi phí của phân tán
+### 7.4. Cost of Distribution
 
-Microservices có thể giúp các nhóm phát triển và triển khai độc lập, nhưng đổi lại là network latency, giám sát phân tán, quản lý phiên bản contract, dữ liệu eventual consistency và hạ tầng vận hành phức tạp hơn.
+Microservices can enable teams to develop and deploy independently, at the cost of network latency, distributed monitoring, contract versioning, eventual data consistency, and more complex operational infrastructure.
 
-Một **modular monolith** với module/boundary nghiệp vụ rõ ràng có thể là điểm khởi đầu phù hợp. Khi có lý do cụ thể như nhu cầu triển khai hoặc mở rộng độc lập, từng boundary mới được tách thành service. Việc có nhiều container tự nó không làm hệ thống tốt hơn.
+A **modular monolith** with explicit business modules/boundaries can be an appropriate starting point. Once concrete drivers such as independent deployment or scaling arise, individual boundaries can be extracted into services. Having more containers does not by itself make a system better.
 
-## 8. Các nhầm lẫn phổ biến
+## 8. Common Misconceptions
 
-**Nhầm lẫn 1 — “Ba Pod Order nghĩa là ba microservice.”**  
-Sai. Đó là ba instance của một Order Service logic. Tăng replica chỉ thay đổi số bản chạy, trừ khi thiết kế thực sự thay đổi năng lực và contract.
+**Misconception 1 — "Three Order Pods mean three microservices."**  
+False. Those are three instances of one logical Order Service. Increasing replicas only changes the running copy count unless the design actually alters capabilities and contracts.
 
-**Nhầm lẫn 2 — “Contract chỉ là địa chỉ endpoint.”**  
-Thiếu. Consumer cần hiểu định dạng, status code, lỗi, ý nghĩa thành công, điều kiện retry và tương thích. Cùng URL nhưng đổi nghĩa trường vẫn có thể phá contract.
+**Misconception 2 — "A contract is just the endpoint URL."**  
+Incomplete. Consumers need to understand formats, status codes, errors, success semantics, retry conditions, and compatibility. Changing a field's meaning under the same URL still breaks the contract.
 
-**Nhầm lẫn 3 — “Mỗi microservice phải có database server riêng.”**  
-Không bắt buộc ở mức máy chủ vật lý. Điều cần làm rõ là **quyền sở hữu dữ liệu và đường ghi có kiểm soát**. Dùng chung schema với quyền ghi chéo thường khiến các service phụ thuộc chặt.
+**Misconception 3 — "Every microservice must have its own database server."**  
+Not required at the physical server level. What must be clarified is **data ownership and controlled write paths**. Sharing a schema with cross-service writes commonly couples services tightly.
 
-**Nhầm lẫn 4 — “Đã tách boundary thì không cần nhất quán.”**  
-Sai. Các bất biến nghiệp vụ vẫn phải được bảo vệ; chỉ có cơ chế duy trì nhất quán thay đổi. Bên trong service có thể dùng transaction cục bộ; xuyên service cần quy trình và chính sách lỗi rõ ràng.
+**Misconception 4 — "Once boundaries are separated, consistency is no longer needed."**  
+False. Business invariants still must be protected; only the mechanism for maintaining consistency changes. Inside a service you can use local transactions; across services you need explicit workflows and error policies.
 
-**Nhầm lẫn 5 — “Có thể thay đổi mọi thứ trong service mà consumer không biết.”**  
-Chỉ đúng với chi tiết nội bộ không làm thay đổi contract được quan sát. Thay đổi schema, hành vi hoặc mức bảo đảm có thể ảnh hưởng consumer.
+**Misconception 5 — "Anything inside a service can change without consumers noticing."**  
+True only for internal details that do not alter the observable contract. Changing schemas, behavior, or guarantees can impact consumers.
 
-**Nhầm lẫn 6 — “Chạy nhiều instance sẽ tự động xử lý được mọi vấn đề tải.”**  
-Không. Database, message broker, downstream service, khóa ghi và dữ liệu nóng vẫn có thể là nút thắt; cần đo lường từng tầng.
+**Misconception 6 — "Running many instances automatically solves all load problems."**  
+No. Databases, message brokers, downstream services, write locks, and hot keys can still become bottlenecks; measure each tier.
 
-**Nhầm lẫn 7 — “Service A gọi service B nên cả hai phải dùng chung model và bảng.”**  
-Không. A nên dùng contract được công bố. Mỗi bên duy trì model nội bộ phù hợp với trách nhiệm; mapping là một phần của tích hợp.
+**Misconception 7 — "Service A calls service B, so both should share the same model and tables."**  
+No. A should use B's published contract. Each side maintains an internal model suited to its responsibilities; mapping is part of integration.
 
-## 9. Bài tập suy luận
+## 9. Reasoning Exercises
 
-**Tình huống A.** Một ứng dụng có 4 Pod chạy cùng artifact order-service, cùng cung cấp POST /v1/orders; riêng Order và Inventory có dữ liệu riêng.  
-**Xác định:** Có bao nhiêu service trong phần mô tả, bao nhiêu Order instance, đâu là contract và đâu là boundary?
+**Scenario A.** An application has 4 Pods running the same `order-service` artifact, all serving `POST /v1/orders`; separately, Order and Inventory maintain their own data.  
+**Identify:** How many services are described, how many Order instances exist, what is the contract, and where is the boundary?
 
-**Gợi ý trả lời:** Có ít nhất hai service logic được nêu (Order, Inventory). Order có bốn instance. POST /v1/orders là một điểm trong contract của Order, nhưng cần thêm schema và ngữ nghĩa để thành contract đầy đủ. Boundary nằm ở quyền sở hữu đơn hàng so với tồn kho.
+**Suggested Answer:** At least two logical services are mentioned (Order, Inventory). Order has four instances. `POST /v1/orders` is one endpoint in Order's contract, though schemas and semantics are needed for a complete contract. The boundary sits at ownership of orders versus inventory.
 
-**Tình huống B.** Đội phát triển thêm trường tùy chọn deliveryNote vào response tạo đơn; consumer cũ bỏ qua trường lạ.  
-**Câu hỏi:** Thay đổi này có thể tương thích không? Khi nào không?
+**Scenario B.** A development team adds an optional `deliveryNote` field to the order-creation response; existing consumers ignore unknown fields.  
+**Question:** Can this change be compatible? When might it not be?
 
-**Gợi ý trả lời:** Có thể tương thích nếu contract cho phép trường mở rộng và các consumer thực sự bỏ qua trường lạ. Vẫn có thể không tương thích nếu consumer kiểm tra schema đóng, ý nghĩa trường cũ bị đổi hoặc quy trình liên quan thay đổi. Cần kiểm chứng bằng contract/integration test phù hợp.
+**Suggested Answer:** It can be compatible if the contract permits extensible fields and consumers genuinely ignore unknown fields. It can still break if a consumer validates against a strict closed schema, if an existing field's meaning changed, or if related workflow rules changed. Verify with appropriate contract/integration tests.
 
-**Tình huống C.** Order Service muốn trừ trực tiếp cột available_quantity trong database của Inventory để giảm một lời gọi API.  
-**Câu hỏi:** Cách này tiết kiệm điều gì, và gây rủi ro gì?
+**Scenario C.** Order Service wants to decrement the `available_quantity` column directly in Inventory's database to save one API call.  
+**Question:** What does this save, and what risks does it introduce?
 
-**Gợi ý trả lời:** Nó có thể giảm một chặng giao tiếp trước mắt, nhưng làm Order phụ thuộc schema và vượt quyền quyết định giữ hàng của Inventory. Kiểm tra tồn, chống tranh chấp và audit dễ bị bỏ qua; hai service phải phối hợp thay đổi dữ liệu, đánh mất một phần lợi ích của boundary.
+**Suggested Answer:** It may save one immediate network hop, but it couples Order to Inventory's schema and bypasses Inventory's reservation authority. Stock validation, concurrency control, and auditing are easily bypassed; both services must coordinate data changes, forfeiting part of the boundary's value.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- **Service** trả lời: *Năng lực nghiệp vụ nào đang được cung cấp và ai chịu trách nhiệm?*
-- **Instance** trả lời: *Năng lực đó hiện được thực thi bởi những tiến trình/container nào?*
-- **Contract** trả lời: *Bên ngoài có thể tương tác bằng cách nào và có thể dựa vào hành vi gì?*
-- **Boundary** trả lời: *Dữ liệu, quy tắc và quyết định nào thuộc bên trong, điểm giao tiếp nào đi ra bên ngoài?*
+- **Service** answers: *Which business capability is being provided, and who is accountable?*
+- **Instance** answers: *Which processes/containers are currently executing that capability?*
+- **Contract** answers: *How can external parties interact, and what behavior can they rely on?*
+- **Boundary** answers: *Which data, rules, and decisions stay inside, and which interaction points go outside?*
 
-Khi phân tích một sơ đồ Microservices, hãy bắt đầu bằng cách **đếm service theo trách nhiệm nghiệp vụ**, sau đó xác định **số instance của mỗi service**, đọc **contract nối các service** và cuối cùng kiểm tra **quyền sở hữu dữ liệu/quy tắc ở từng boundary**. Bốn câu hỏi này là nền tảng để hiểu các chủ đề tiếp theo như service discovery, API Gateway, giao tiếp đồng bộ/bất đồng bộ, consistency, scaling và resilience.
+When analyzing a Microservices diagram, start by **counting services by business responsibility**, then determine the **instance count for each service**, read the **contracts connecting services**, and finally inspect **data/rule ownership at each boundary**. These four questions form the foundation for upcoming topics such as service discovery, API Gateways, synchronous/asynchronous communication, consistency, scaling, and resilience.

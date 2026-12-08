@@ -1,185 +1,185 @@
-# Rà soát một thay đổi bằng hợp đồng, rủi ro và kiểm thử
+# Reviewing a Change Using Contracts, Risks, and Tests
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau bài học này, bạn có thể:
+After completing this lesson, you can:
 
-1. Rà soát một pull request theo **hợp đồng hành vi**, thay vì chỉ đọc từng dòng hoặc kiểm tra style.
-2. Xác định **phạm vi thay đổi**, caller, dữ liệu, API, tác dụng phụ và các nhóm có thể bị ảnh hưởng.
-3. Viết rõ **precondition, postcondition, invariant, error behavior và side effect** cho một thay đổi.
-4. Đánh giá rủi ro theo **tác động, khả năng xảy ra, khả năng phát hiện, phạm vi ảnh hưởng và khả năng phục hồi**.
-5. Chọn bằng chứng kiểm thử phù hợp: unit, integration, contract, security, concurrency, migration, end-to-end và kiểm thử vận hành.
-6. Đưa ra review comment có thể hành động, phân biệt blocker với suggestion và kết luận dựa trên bằng chứng.
-7. Nhận biết khi nào cần yêu cầu sửa, bổ sung test, tham vấn owner, thu hẹp phạm vi hoặc dừng merge để làm rõ rủi ro.
+1. Review a pull request around its **behavioral contract**, rather than merely reading line by line or checking style.
+2. Identify **change scope**, callers, data, APIs, side effects, and affected teams.
+3. Explicitly specify **preconditions, postconditions, invariants, error behavior, and side effects** for a change.
+4. Assess risks by **impact, likelihood, detectability, blast radius, and recoverability**.
+5. Select appropriate test evidence: unit, integration, contract, security, concurrency, migration, end-to-end, and operational checks.
+6. Write actionable review comments, distinguish blockers from suggestions, and base conclusions on evidence.
+7. Recognize when to request fixes, add tests, consult owners, narrow scope, or block merging to clarify risks.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta học những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Bài thực hành này kết nối các chủ đề về hợp đồng, cấu trúc, dữ liệu, kiểm thử, bảo mật, hiệu năng, quality gate và cộng tác thành một quy trình review có thể áp dụng cho thay đổi thật.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the attributes that determine whether source code is **reliable, understandable, and changeable**. This practice lesson ties together contracts, structure, data, testing, security, performance, quality gates, and collaboration into a review workflow applicable to real changes.
 
-**Một review tốt trả lời ba câu hỏi:** thay đổi phải bảo đảm hành vi nào, điều gì có thể sai và bằng chứng nào cho thấy rủi ro đã được kiểm soát. Reviewer không cần chứng minh mình đọc được mọi dòng nhanh hơn tác giả; reviewer cần giúp nhóm phát hiện những giả định, hợp đồng hoặc đường lỗi mà thay đổi có thể làm hỏng.
+**A good review answers three questions:** which behavior the change must guarantee, what could go wrong, and what evidence shows risks are controlled. Reviewers do not need to prove they can scan lines faster than the author; reviewers help the team catch assumptions, contracts, or error paths the change might break.
 
-## 1. Tình huống xuyên suốt: thay đổi quy tắc hủy đơn hàng
+## 1. Running Scenario: Changing Order Cancellation Rules
 
-Giả sử một sản phẩm đang cho phép khách hàng hủy đơn ở trạng thái PENDING. Yêu cầu mới là cho phép hủy cả đơn CONFIRMED, miễn là kho chưa bắt đầu đóng gói. Khi hủy thành công, hệ thống cần giải phóng giữ chỗ tồn kho và phát một sự kiện để các hệ thống liên quan cập nhật.
+Suppose a product currently lets customers cancel orders in `PENDING` status. A new requirement allows cancelling `CONFIRMED` orders as well, provided the warehouse has not started packing yet. Upon successful cancellation, the system must release inventory reservations and emit an event so downstream systems update.
 
-Một pull request được mở với mô tả ngắn:
+A pull request opens with a brief description:
 
-> “Allow cancellation for confirmed orders. Add status check and update tests.”
+> "Allow cancellation for confirmed orders. Add status check and update tests."
 
-Nếu chỉ nhìn tiêu đề, thay đổi có vẻ đơn giản. Nhưng review cần làm rõ:
-- Làm sao biết kho chưa bắt đầu đóng gói?
-- Ai có quyền hủy đơn?
-- Nếu kho bắt đầu đóng gói đồng thời với request hủy thì điều gì xảy ra?
-- Hủy đơn có giải phóng tồn kho ngay hay qua event?
-- Nếu phát event thất bại sau khi cập nhật đơn thì hệ thống phục hồi thế nào?
-- Request hủy gửi lại có tạo side effect hai lần không?
-- Mobile client cũ hiểu trạng thái mới ra sao?
-- Test nào chứng minh hợp đồng mới?
+Looking only at the title, the change appears simple. Yet review must clarify:
+- How do we know the warehouse has not started packing?
+- Who is authorized to cancel an order?
+- If the warehouse starts packing concurrently with a cancel request, what happens?
+- Does cancellation release inventory immediately or via event?
+- If emitting the event fails after updating the order, how does the system recover?
+- Does a retried cancel request trigger side effects twice?
+- How do legacy mobile clients interpret any new status?
+- Which tests prove the new contract?
 
-Đây là lý do review phải bắt đầu từ **hành vi và rủi ro**, rồi mới đi vào implementation.
+That is why review must start from **behavior and risk** before diving into implementation details.
 
-### Bối cảnh nghiệp vụ minh họa
+### Illustrative Business Context
 
-Để thực hành, ta tạm dùng các quy tắc sau:
+For this exercise, temporarily assume these rules:
 
-- Khách chỉ được yêu cầu hủy đơn của chính mình hoặc đơn mà họ có quyền quản lý.
-- PENDING có thể hủy.
-- CONFIRMED có thể hủy nếu kho chưa bắt đầu đóng gói.
-- PACKING và SHIPPED không thể hủy bằng luồng thông thường.
-- Hủy thành công chỉ tạo một lần chuyển trạng thái và một yêu cầu giải phóng giữ chỗ.
-- Request lặp lại sau khi đã hủy phải có kết quả xác định, không giải phóng tồn kho nhiều lần.
-- Nếu trạng thái thay đổi đồng thời trong lúc xử lý, chỉ một transition hợp lệ được thắng.
-- API phải trả lỗi rõ ràng khi đơn không thể hủy hoặc người gọi không có quyền.
+- Customers may only request cancellation for their own orders or orders they are authorized to manage.
+- `PENDING` can be cancelled.
+- `CONFIRMED` can be cancelled if the warehouse has not started packing.
+- `PACKING` and `SHIPPED` cannot be cancelled via the standard flow.
+- A successful cancellation produces exactly one state transition and one reservation-release request.
+- Repeated requests after already cancelling must have a deterministic result without releasing inventory multiple times.
+- If state changes concurrently during processing, only one valid transition wins.
+- The API must return explicit errors when an order cannot be cancelled or the caller lacks authorization.
 
-Đây là **hợp đồng giả định cho bài học**, không phải chính sách chung cho mọi hệ thống. Trong dự án thật, product/domain owner phải xác nhận quy tắc và các ngoại lệ trước khi reviewer coi chúng là tiêu chuẩn.
+This is a **hypothetical contract for the lesson**, not a universal policy for every system. In a real project, product/domain owners must confirm rules and exceptions before reviewers treat them as standard.
 
-## 2. Bước đầu tiên: hiểu thay đổi trước khi đọc sâu code
+## 2. First Step: Understand the Change Before Reading Code Deeply
 
-Trước khi đọc diff, hãy đọc mô tả PR, ticket, acceptance criteria và các quyết định liên quan mà tác giả cung cấp. Mục tiêu là hiểu **vấn đề đang được giải quyết** và **ranh giới được phép thay đổi**.
+Before inspecting the diff, read the PR description, ticket, acceptance criteria, and linked decisions supplied by the author. The goal is understanding **what problem is being solved** and **which boundaries may change**.
 
-### 2.1. Viết lại mục tiêu bằng một câu
+### 2.1. Restate the Goal in One Sentence
 
-Ví dụ:
+Example:
 
-> “Cho phép chủ đơn hủy đơn đã xác nhận khi kho chưa bắt đầu đóng gói, đồng thời bảo đảm trạng thái, giữ chỗ tồn kho và thông báo cho consumer nhất quán khi có request đồng thời hoặc gửi lặp.”
+> "Allow order owners to cancel confirmed orders before warehouse packing begins, while keeping order state, inventory reservations, and consumer notifications consistent under concurrent or retried requests."
 
-Câu này cụ thể hơn “thêm trạng thái hủy” vì nêu:
-- Actor: chủ đơn.
-- Điều kiện: kho chưa đóng gói.
-- Hành động: hủy.
-- Các bất biến cần bảo vệ: trạng thái, tồn kho, event.
-- Rủi ro: đồng thời và idempotency.
+This sentence is far clearer than "add cancel status" because it states:
+- Actor: order owner.
+- Condition: warehouse not yet packing.
+- Action: cancel.
+- Invariants to protect: state, inventory, events.
+- Risks: concurrency and idempotency.
 
-### 2.2. Hỏi những câu còn thiếu
+### 2.2. Ask the Missing Questions
 
-| Nhóm câu hỏi | Điều cần xác nhận |
+| Question Category | What Must Be Confirmed |
 | --- | --- |
-| **Actor và quyền** | Ai được hủy? Chủ đơn, nhân viên hỗ trợ hay quản trị viên? |
-| **Trạng thái** | Những trạng thái nào cho phép chuyển sang CANCELLED? |
-| **Điều kiện kho** | PACKING được ghi nhận ở service nào? Có thể thay đổi đồng thời không? |
-| **Tồn kho** | Reservation được giải phóng đồng bộ hay qua event? Có thể giải phóng hai lần không? |
-| **Thanh toán** | Đơn đã thanh toán có cần refund hay chỉ release authorization? |
-| **API** | Mã HTTP, error code và response nào được giữ tương thích? |
-| **Lặp request** | Retry cùng request có trả kết quả cũ hay báo conflict? |
-| **Dữ liệu lịch sử** | Đơn cũ có trạng thái hoặc trường nào cần migration không? |
-| **Quan sát** | Có metric để theo dõi hủy thành công, bị từ chối và lỗi consumer không? |
-| **Triển khai** | Có cần rollout theo tenant, feature flag hoặc phối hợp consumer không? |
+| **Actor and permissions** | Who can cancel? Order owner, support agent, or administrator? |
+| **States** | Which statuses permit transitioning to `CANCELLED`? |
+| **Warehouse condition** | Which service owns `PACKING`? Can it change concurrently? |
+| **Inventory** | Are reservations released synchronously or via event? Can release run twice? |
+| **Payment** | Do paid orders require a refund or only releasing an authorization? |
+| **API** | Which HTTP status codes, error codes, and responses remain backward compatible? |
+| **Retried requests** | Does retrying the same request return the prior result or conflict? |
+| **Historical data** | Do legacy orders have statuses or missing fields requiring migration? |
+| **Observability** | Are there metrics tracking successful cancellations, rejections, and consumer errors? |
+| **Rollout** | Is tenant rollout, feature flagging, or consumer coordination needed? |
 
-Nếu câu trả lời ảnh hưởng tới tính đúng đắn hoặc an toàn, reviewer nên yêu cầu làm rõ trước khi phê duyệt. Không nên tự điền giả định nghiệp vụ vào code review chỉ để PR đi tiếp.
+Whenever an answer affects correctness or safety, reviewers should request clarification before approving. Never silently inject business assumptions during code review just to keep a PR moving.
 
-### 2.3. Xác định phạm vi và ngoài phạm vi
+### 2.3. Define Scope and Out-of-Scope Boundaries
 
-**Trong phạm vi**
-- Quy tắc cho phép hủy.
-- Kiểm tra quyền.
-- Transition trạng thái có kiểm soát đồng thời.
-- Yêu cầu giải phóng giữ chỗ.
-- API response và test liên quan.
+**In Scope**
+- Rules allowing cancellation.
+- Authorization checks.
+- Concurrency-safe state transition.
+- Reservation-release request.
+- API responses and related tests.
 
-**Ngoài phạm vi nếu chưa được yêu cầu**
-- Thiết kế lại toàn bộ payment service.
-- Thay hệ thống event broker.
-- Viết lại mọi trạng thái đơn hàng.
-- Đổi toàn bộ API public không liên quan.
+**Out of Scope Unless Requested**
+- Redesigning the entire payment service.
+- Swapping the event broker.
+- Rewriting all order statuses.
+- Changing unrelated public APIs.
 
-Phạm vi rõ giúp reviewer phát hiện scope creep và giúp tác giả giải thích những thay đổi bắt buộc phải mở rộng.
+Clear scope helps reviewers spot scope creep and helps authors justify expansions that are genuinely required.
 
-## 3. Đọc hợp đồng: precondition, postcondition và invariant
+## 3. Reading the Contract: Preconditions, Postconditions, and Invariants
 
-Một cách hiệu quả để review là viết hợp đồng trước khi xem implementation. Hợp đồng diễn đạt điều caller được phép kỳ vọng và điều hệ thống phải giữ.
+An effective review practice is writing down the contract before reading the implementation. The contract states what callers may expect and what the system must uphold.
 
-### 3.1. Precondition — điều kiện trước khi thao tác
+### 3.1. Preconditions — Conditions Before the Operation
 
-Với yêu cầu hủy đơn:
-- Request có order ID hợp lệ.
-- Actor đã được xác thực.
-- Actor có quyền thực hiện hành động trên đơn.
-- Đơn tồn tại và có trạng thái phù hợp.
-- Điều kiện nghiệp vụ về kho cho phép hủy.
-- Request có đủ thông tin cần thiết để nhận diện thao tác nếu API dùng idempotency key.
+For order cancellation:
+- Request has a valid order ID.
+- Actor is authenticated.
+- Actor is authorized to perform this action on the order.
+- Order exists and is in an eligible status.
+- Warehouse business conditions permit cancellation.
+- Request includes required identifiers if the API uses idempotency keys.
 
-Không phải mọi precondition đều phải kiểm tra trong cùng một lớp. Authentication có thể do middleware xử lý; authorization và trạng thái đơn cần được bảo vệ ở service/domain boundary phù hợp.
+Not every precondition must be checked in the same layer. Middleware may handle authentication; service/domain boundaries must enforce authorization and order state.
 
-### 3.2. Postcondition — điều kiện sau khi thao tác
+### 3.2. Postconditions — Conditions After the Operation
 
-Nếu hủy thành công:
-- Đơn ở trạng thái CANCELLED.
-- Phiên bản hoặc revision của đơn được cập nhật.
-- Yêu cầu giải phóng reservation được ghi nhận đúng một lần theo hợp đồng.
-- Event hoặc outbox record được tạo theo cơ chế đã chọn.
-- Response phản ánh kết quả đã được commit.
+If cancellation succeeds:
+- Order status is `CANCELLED`.
+- Order version or revision is incremented.
+- Reservation-release request is recorded exactly once per contract.
+- Event or outbox record is created under the chosen mechanism.
+- Response reflects the committed outcome.
 
-Nếu thao tác bị từ chối:
-- Đơn không bị chuyển trạng thái.
-- Không có side effect giải phóng tồn kho.
-- Caller nhận được lỗi phù hợp.
-- Hệ thống có đủ thông tin để truy vết lý do từ chối mà không lộ dữ liệu nhạy cảm.
+If the operation is rejected:
+- Order status remains unchanged.
+- No inventory-release side effects occur.
+- Caller receives an appropriate error.
+- The system records enough trace data to explain rejection without leaking sensitive data.
 
-### 3.3. Invariant — điều luôn phải đúng
+### 3.3. Invariants — What Must Always Hold
 
-Một số invariant quan trọng:
-- Đơn SHIPPED không được chuyển ngược về CANCELLED bằng luồng này.
-- Không giải phóng một reservation nhiều hơn một lần.
-- Actor không được truy cập đơn ngoài phạm vi quyền.
-- Một transition chỉ thành công nếu trạng thái hiện tại vẫn phù hợp tại thời điểm ghi.
-- Event phản ánh transition đã commit, không phải một ý định chưa được lưu bền vững.
+Key invariants:
+- A `SHIPPED` order must never transition backward to `CANCELLED` through this flow.
+- Never release the same reservation more than once.
+- Actors must never access orders outside their authorization scope.
+- A transition succeeds only if current state still qualifies at write time.
+- Events reflect committed transitions, never uncommitted intent.
 
-Invariant thường quan trọng hơn chi tiết implementation. Reviewer nên hỏi liệu code có bảo vệ invariant trong điều kiện đồng thời, lỗi phụ thuộc và retry hay không.
+Invariants usually matter more than implementation details. Reviewers should ask whether code protects invariants under concurrency, dependency failures, and retries.
 
-### 3.4. Error behavior — hành vi khi không thành công
+### 3.4. Error Behavior — Behavior on Failure
 
-| Tình huống | Hành vi cần xác định |
+| Scenario | Behavior to Specify |
 | --- | --- |
-| Order ID không hợp lệ | Validation error |
-| Không tìm thấy đơn | Not found hoặc phản hồi không tiết lộ sự tồn tại theo chính sách |
-| Actor không có quyền | Forbidden hoặc phản hồi bảo vệ thông tin tài nguyên |
-| Trạng thái không cho phép hủy | Conflict/business error |
-| Trạng thái đổi đồng thời | Conflict/retryable result theo hợp đồng |
-| Repository/database lỗi | Không báo thành công; transaction được rollback hoặc xử lý theo thiết kế |
-| Event broker tạm lỗi | Outbox/retry hoặc trạng thái pending được xác định |
-| Request gửi lại | Kết quả idempotent hoặc conflict rõ ràng |
+| Invalid order ID | Validation error |
+| Order not found | Not found or policy-compliant non-disclosing response |
+| Unauthorized actor | Forbidden or resource-protecting error response |
+| Status disallows cancellation | Conflict / business error |
+| Concurrent state change | Conflict / retryable result per contract |
+| Repository / database error | Never report success; transaction rolls back or handles per design |
+| Event broker temporarily down | Outbox/retry or explicit pending state |
+| Retried request | Idempotent result or explicit conflict |
 
-Không nên để mọi lỗi thành HTTP 500 hoặc trả thành công dù một side effect quan trọng chưa được ghi nhận.
+Never let every error collapse into HTTP 500 or return success when an essential side effect was not durably recorded.
 
-## 4. Lập bản đồ thay đổi: ai gọi, ai bị ảnh hưởng?
+## 4. Mapping the Change: Who Calls It, Who Is Affected?
 
-Sau khi hiểu hợp đồng, hãy lần theo thay đổi qua các ranh giới.
+Once the contract is clear, trace the change across boundaries.
 
-### 4.1. Tìm caller và consumer
+### 4.1. Find Callers and Consumers
 
-Một thao tác hủy có thể được gọi từ:
-- REST API cho mobile/web.
-- Trang hỗ trợ khách hàng.
-- Job tự động hủy đơn hết hạn.
-- Consumer xử lý yêu cầu từ đối tác.
-- Admin tool.
+A cancellation operation may be invoked from:
+- Mobile/web REST APIs.
+- Customer support portal.
+- Scheduled job auto-cancelling expired orders.
+- Partner integration consumers.
+- Admin tools.
 
-Một thay đổi ở service method có thể ảnh hưởng tất cả caller. Review cần xác định:
-- Caller nào được hưởng quy tắc mới?
-- Caller nào cần quyền khác?
-- Có luồng nào không được phép hủy CONFIRMED?
-- Có consumer nào hiểu trạng thái mới?
-- Có API hoặc event contract bị đổi không?
+Changing a service method can impact every caller. Review must check:
+- Which callers should inherit the new rule?
+- Which callers need distinct permissions?
+- Should any flow be forbidden from cancelling `CONFIRMED` orders?
+- Do consumers understand new statuses?
+- Did any API or event contract change?
 
-### 4.2. Lần theo dữ liệu và side effect
+### 4.2. Trace Data and Side Effects
 
 ~~~mermaid
 flowchart TD
@@ -194,139 +194,139 @@ flowchart TD
     H --> J[Release reservation]
 ~~~
 
-Sơ đồ là một luồng tham khảo. Hệ thống thật có thể dùng transaction đồng bộ hoặc cơ chế khác. Điểm review là phải biết **đâu là điểm commit**, **side effect nào có thể lặp** và **cách phục hồi khi một bước thất bại**.
+This diagram shows a reference flow. Real systems may use synchronous transactions or other mechanisms. The review point is knowing **where the commit point sits**, **which side effects can repeat**, and **how recovery works if any step fails**.
 
-### 4.3. Xác định ranh giới sở hữu
+### 4.3. Identify Ownership Boundaries
 
-| Thành phần | Câu hỏi ownership |
+| Component | Ownership Question |
 | --- | --- |
-| Order domain | Ai sở hữu state machine và điều kiện hủy? |
-| Authorization | Ai duy trì quyền actor trên đơn? |
-| Order persistence | Ai bảo đảm transition nguyên tử? |
-| Inventory | Ai sở hữu reservation và release idempotency? |
-| Event contract | Ai quyết định schema và tương thích consumer? |
-| API | Ai chịu trách nhiệm response/error code? |
-| Operations | Ai theo dõi lỗi, event lag và rollback? |
+| Order domain | Who owns the state machine and cancellation rules? |
+| Authorization | Who maintains actor permissions on orders? |
+| Order persistence | Who guarantees atomic transitions? |
+| Inventory | Who owns reservations and release idempotency? |
+| Event contract | Who decides schema and consumer compatibility? |
+| API | Who owns response/error codes? |
+| Operations | Who monitors errors, event lag, and rollbacks? |
 
-Nếu một PR chạm vào contract của team khác, cần có bằng chứng tham vấn hoặc quy trình phối hợp tương ứng.
+If a PR touches another team's contract, require evidence of consultation or matching coordination.
 
-## 5. Đánh giá rủi ro trước khi quyết định mức review
+## 5. Assessing Risk Before Deciding Review Depth
 
-Không phải mọi thay đổi cần cùng mức kiểm tra. Hãy đánh giá rủi ro theo các chiều:
+Not all changes require the same scrutiny. Assess risk across these dimensions:
 
-- **Impact:** nếu sai thì hậu quả là gì?
-- **Likelihood:** điều kiện khiến lỗi có thể xảy ra thường xuyên đến đâu?
-- **Detectability:** có test, alert hoặc đối soát phát hiện trước khi ảnh hưởng không?
-- **Blast radius:** bao nhiêu user, tenant, service hoặc dữ liệu bị ảnh hưởng?
-- **Recoverability:** có rollback, replay, bù trừ hoặc khôi phục không?
-- **Change frequency:** module này thay đổi thường xuyên hay ít khi đụng tới?
+- **Impact:** if wrong, what is the consequence?
+- **Likelihood:** how frequently could the failure condition happen?
+- **Detectability:** do tests, alerts, or reconciliations catch it before impact spreads?
+- **Blast radius:** how many users, tenants, services, or records are affected?
+- **Recoverability:** can we roll back, replay, compensate, or restore?
+- **Change frequency:** does this module change often or rarely get touched?
 
-### Ma trận rủi ro định tính
+### Qualitative Risk Matrix
 
-| Tác động | Khả năng thấp | Khả năng cao |
+| Impact | Low Likelihood | High Likelihood |
 | --- | --- | --- |
-| **Thấp** | Review thông thường, test phù hợp | Bổ sung kiểm tra nếu lỗi dễ lặp |
-| **Cao** | Cần guardrail, owner và khả năng phục hồi | Ưu tiên review sâu, test nhiều tầng và rollout có kiểm soát |
+| **Low** | Routine review, standard tests | Add checks if defects repeat easily |
+| **High** | Needs guardrails, clear owner, and recovery plan | Prioritize deep review, multi-layer tests, and controlled rollout |
 
-Đây là công cụ sàng lọc, không phải phép tính rủi ro tuyệt đối. Một lỗi bảo mật có xác suất khó ước lượng nhưng hậu quả lớn vẫn có thể cần ưu tiên cao.
+This is a triage aid, not a precise risk calculation. A security flaw with hard-to-estimate probability yet severe consequences still warrants top priority.
 
-### Ví dụ đánh giá rủi ro cho thao tác hủy
+### Example Risk Assessment for Cancellation
 
-| Rủi ro | Tác động | Dấu hiệu cần tìm |
+| Risk | Impact | What to Look For |
 | --- | --- | --- |
-| Người khác hủy đơn không thuộc quyền | Cao | Authorization check, test actor khác chủ đơn |
-| Hủy đơn sau khi kho đóng gói | Cao | State transition và dữ liệu warehouse |
-| Hai request cùng hủy | Trung bình/cao | Atomic update, version, concurrency test |
-| Release tồn kho hai lần | Cao | Idempotency key, unique constraint, event deduplication |
-| Event mất sau khi cập nhật đơn | Cao | Transactional outbox hoặc cơ chế phục hồi |
-| API client cũ không hiểu trạng thái | Trung bình/cao | Contract compatibility, consumer tests |
-| Log chứa thông tin cá nhân | Cao | Logging review, data minimization |
+| Unauthorized user cancels another's order | High | Authorization check, tests with non-owner actor |
+| Cancelling after warehouse started packing | High | State transition and warehouse data freshness |
+| Two concurrent cancel requests | Medium/High | Atomic update, version check, concurrency test |
+| Releasing inventory twice | High | Idempotency key, unique constraint, event deduplication |
+| Event lost after updating order | High | Transactional outbox or recovery mechanism |
+| Old API client fails on unknown status | Medium/High | Contract compatibility, consumer tests |
+| Logs leak personal data | High | Logging review, data minimization |
 
-Một risk register nhỏ giúp reviewer tập trung vào những điều có thể gây hậu quả, thay vì yêu cầu tác giả giải thích mọi dòng giống nhau.
+A small risk register focuses reviewers on high-consequence paths rather than demanding equal explanation for every line.
 
-## 6. Đọc diff theo câu hỏi, không theo thứ tự dòng đơn thuần
+## 6. Reading the Diff by Questions, Not Strictly Top to Bottom
 
-Khi mở diff, hãy đọc theo các nhóm câu hỏi:
+When opening a diff, inspect it by question group:
 
-1. **Entry point:** thao tác bắt đầu ở đâu? Có đường gọi nào khác không?
-2. **Decision logic:** quy tắc nghiệp vụ nằm ở đâu? Có bản sao không?
-3. **Data access:** query, transaction, lock, version hoặc constraint có đổi không?
-4. **Side effects:** email, event, payment, inventory, audit được gọi khi nào?
-5. **Error handling:** lỗi được truyền, chuyển đổi hoặc nuốt ở đâu?
-6. **Security:** actor và resource được xác minh ở ranh giới nào?
-7. **Compatibility:** response, schema, event và dữ liệu cũ có đổi không?
-8. **Observability:** có thể biết điều gì xảy ra sau triển khai không?
-9. **Tests:** test nào bảo vệ từng hợp đồng và rủi ro?
-10. **Scope:** thay đổi có chạm phần không liên quan không?
+1. **Entry point:** where does the operation start? Are there alternate paths?
+2. **Decision logic:** where do business rules live? Are they duplicated?
+3. **Data access:** did queries, transactions, locks, versioning, or constraints change?
+4. **Side effects:** when do emails, events, payments, inventory updates, and audits execute?
+5. **Error handling:** where are errors propagated, translated, or swallowed?
+6. **Security:** at which boundary are actors and resources authorized?
+7. **Compatibility:** did responses, schemas, events, or legacy data handling change?
+8. **Observability:** can operators tell what happened post-deploy?
+9. **Tests:** which test protects each contract and risk?
+10. **Scope:** did the change touch unrelated areas?
 
-### Dấu hiệu cần điều tra
+### Red Flags Requiring Investigation
 
-- Thêm một trạng thái enum nhưng không cập nhật mọi consumer.
-- Chuyển điều kiện nghiệp vụ vào controller hoặc repository mà không có lý do.
-- Dùng giá trị mặc định khi dữ liệu bắt buộc bị thiếu.
-- Catch exception rồi trả success.
-- Gửi event trước khi transaction commit.
-- Thay một query có điều kiện thành đọc rồi ghi không nguyên tử.
-- Thêm retry mà không kiểm tra idempotency.
-- Bỏ kiểm tra quyền vì “API đã có authentication”.
-- Test chỉ kiểm tra status code mà không kiểm tra state và side effect.
-- Sửa hàng loạt file format không liên quan, làm khó review.
+- Adding an enum status without updating every consumer.
+- Pushing business conditions into controllers or repositories without justification.
+- Falling back to default values when mandatory fields are missing.
+- Catching exceptions and returning success.
+- Emitting events before the transaction commits.
+- Replacing a conditional query with a non-atomic read-then-write.
+- Adding retries without verifying idempotency.
+- Skipping authorization checks because "the API already checks authentication."
+- Tests asserting only HTTP status codes without checking state or side effects.
+- Mass-reformatting unrelated files, obscuring the real diff.
 
-Một dấu hiệu không tự chứng minh có bug. Nó là điểm cần hỏi, kiểm tra hoặc yêu cầu bằng chứng.
+A red flag does not prove a bug by itself. It signals a point to question, verify, or request evidence.
 
-## 7. Chọn kiểm thử theo hợp đồng và rủi ro
+## 7. Selecting Tests by Contract and Risk
 
-Test nên được chọn để trả lời câu hỏi cụ thể. Không nên chỉ yêu cầu “thêm test” mà không nói test cần bảo vệ điều gì.
+Tests should be chosen to answer specific questions. Never ask simply "add tests" without stating what behavior needs protection.
 
-| Loại test | Câu hỏi được trả lời | Ví dụ trong thao tác hủy |
+| Test Type | Question Answered | Cancellation Example |
 | --- | --- | --- |
-| **Unit** | Quy tắc thuần có đúng không? | PENDING/CONFIRMED được phép, SHIPPED bị từ chối |
-| **Service test** | Điều phối và side effect có đúng không? | Không gọi repository update khi actor không có quyền |
-| **Integration** | Database/transaction/constraint có đúng không? | Chỉ một transition thắng khi hai request cạnh tranh |
-| **Contract** | Producer và consumer hiểu cùng hợp đồng không? | Consumer nhận event OrderCancelled |
-| **Security** | Actor có thể thao tác ngoài quyền không? | Người dùng A không hủy được đơn của B |
-| **Concurrency** | Cạnh tranh có phá invariant không? | Hủy đồng thời với bắt đầu đóng gói |
-| **End-to-end** | Luồng người dùng có hoạt động không? | Mobile gửi hủy và nhận kết quả đúng |
-| **Resilience** | Hệ thống phản ứng khi phụ thuộc lỗi thế nào? | Broker tạm ngừng, outbox vẫn lưu ý định |
-| **Migration** | Dữ liệu cũ có tương thích không? | Đơn lịch sử vẫn đọc được sau schema change |
+| **Unit** | Is pure business rule logic right? | `PENDING`/`CONFIRMED` allowed, `SHIPPED` rejected |
+| **Service test** | Are orchestration and side effects right? | Repository update not invoked when unauthorized |
+| **Integration** | Do DB/transactions/constraints behave right? | Only one transition wins under concurrent updates |
+| **Contract** | Do producer and consumer agree on the schema? | Consumer parses `OrderCancelled` event |
+| **Security** | Can an actor act outside permissions? | User A cannot cancel User B's order |
+| **Concurrency** | Does contention break invariants? | Cancel racing against start-packing |
+| **End-to-end** | Does the user flow work end-to-end? | Mobile submits cancel and sees updated state |
+| **Resilience** | How does the system react to dependency failures? | Broker down; outbox still persists intent |
+| **Migration** | Does legacy data remain compatible? | Historical orders load cleanly after schema change |
 
-Không phải PR nào cũng cần tất cả các tầng. Nhưng nếu thay đổi chạm vào transaction, quyền, event hoặc dữ liệu quan trọng, chỉ có unit test thường chưa đủ.
+Not every PR needs every layer. Yet whenever a change touches transactions, permissions, events, or critical data, unit tests alone are rarely enough.
 
-### 7.1. Test happy path không đủ
+### 7.1. Happy-Path Tests Are Not Enough
 
-Test hủy thành công một đơn PENDING chỉ chứng minh một trường hợp. Cần xem:
-- Đơn CONFIRMED chưa đóng gói.
-- Đơn CONFIRMED đã đóng gói.
-- Đơn SHIPPED.
-- Actor không phải chủ đơn.
-- Đơn không tồn tại.
-- Request trùng.
-- Hai request đồng thời.
-- Repository lỗi.
-- Event publisher lỗi.
-- Consumer xử lý event lặp.
+Testing successful cancellation of a `PENDING` order proves just one case. Also check:
+- `CONFIRMED` order not yet packing.
+- `CONFIRMED` order already packing.
+- `SHIPPED` order.
+- Actor is not the order owner.
+- Non-existent order.
+- Duplicate request.
+- Two concurrent requests.
+- Repository failure.
+- Event publisher failure.
+- Consumer receiving duplicate events.
 
-### 7.2. Test phải có assertion có ý nghĩa
+### 7.2. Tests Must Have Meaningful Assertions
 
-Một test chỉ gọi service và không kiểm tra kết quả có thể tăng coverage nhưng không bảo vệ hợp đồng.
+A test that merely invokes the service without checking results boosts coverage without protecting the contract.
 
-Ví dụ assertion hữu ích:
-- State sau thao tác là CANCELLED.
-- Store chỉ nhận một transition.
-- Không gọi release khi request bị từ chối.
-- Event/outbox record có order ID và correlation ID đúng.
-- Error code đúng với trạng thái conflict.
-- Retry cùng idempotency key không tạo side effect mới.
+Useful assertions:
+- Post-operation state equals `CANCELLED`.
+- Store executes at most one transition.
+- Release is not invoked when rejected.
+- Event/outbox record contains the right order ID and correlation ID.
+- Error code matches conflict state.
+- Retrying with the same idempotency key emits no extra side effects.
 
-### 7.3. Test ở đúng ranh giới
+### 7.3. Test at the Right Boundary
 
-Unit test cho policy không chứng minh câu lệnh SQL có điều kiện. Test repository với database không thay thế test quyền qua API. Contract test không chứng minh consumer đã xử lý event idempotent. Reviewer cần biết **mỗi test đang chứng minh điều gì và không chứng minh điều gì**.
+Policy unit tests do not prove conditional SQL statements. Repository DB tests do not replace API authorization tests. Contract tests do not prove consumers process events idempotently. Reviewers must know **what each test proves and what it leaves unproven**.
 
-## 8. Ví dụ Java 17: policy và service với ranh giới rõ
+## 8. Java 17 Example: Policy and Service With Clear Boundaries
 
-Đoạn code sau minh họa cách tách quy tắc hủy khỏi chi tiết lưu trữ. Nó phục vụ việc học review hợp đồng, không phải một triển khai production hoàn chỉnh.
+The code below illustrates separating cancellation rules from storage details. It supports learning contract review rather than representing a complete production implementation.
 
-### 8.1. Mô hình và policy
+### 8.1. Model and Policy
 
 ~~~java
 import java.util.Objects;
@@ -377,11 +377,11 @@ final class DefaultCancellationPolicy
 }
 ~~~
 
-Policy chỉ trả lời câu hỏi nghiệp vụ dựa trên snapshot được cung cấp. Nó không đọc database, không kiểm tra quyền actor và không thực hiện side effect.
+The policy answers only the business question based on the supplied snapshot. It reads no database, performs no actor authorization, and triggers no side effects.
 
-Reviewer cần hỏi: dữ liệu warehouseStartedPacking có đủ mới không? Nếu nó thay đổi đồng thời, policy trên snapshot có thể cũ. Vì vậy service/repository phải có cơ chế bảo vệ transition tại thời điểm ghi.
+Reviewers must ask: is `warehouseStartedPacking` fresh enough? If it can flip concurrently, a snapshot-based policy check can be stale. Thus the service/repository must enforce the transition condition at write time.
 
-### 8.2. Hợp đồng repository và service
+### 8.2. Repository and Service Contracts
 
 ~~~java
 enum CancellationResult {
@@ -448,17 +448,17 @@ final class OrderCancellationService {
 }
 ~~~
 
-Phần quan trọng nhất để review là **hợp đồng của cancelIfStillEligible**. Tên phương thức không chứng minh implementation đã nguyên tử. Cần kiểm tra adapter/database thật để biết nó:
-- Kiểm tra actor có quyền trên đúng order.
-- Kiểm tra version chưa đổi.
-- Kiểm tra trạng thái và điều kiện kho tại thời điểm commit.
-- Chỉ chuyển trạng thái một lần.
-- Ghi cancellation intent bền vững cùng transaction hoặc cơ chế tương đương.
-- Trả STATE_CHANGED khi snapshot đã cũ.
+The most critical area to review is **the contract of `cancelIfStillEligible`**. A method name alone never proves atomicity. Inspect the real adapter/database implementation to confirm it:
+- Checks actor permission for that specific order.
+- Checks unchanged version.
+- Checks status and warehouse state at commit time.
+- Transitions state at most once.
+- Persists cancellation intent durably within the same transaction or equivalent mechanism.
+- Returns `STATE_CHANGED` if the snapshot grew stale.
 
-Nếu implementation chỉ đọc lại trạng thái rồi update không điều kiện, race condition vẫn có thể xảy ra. Nếu update đơn đã commit nhưng ghi intent thất bại, hệ thống có thể để đơn CANCELLED mà tồn kho không được giải phóng. Đây là lý do reviewer cần đi qua hợp đồng persistence và side effect.
+If the implementation simply re-reads status and runs an unconditional update, race conditions remain possible. If the order update commits while saving the intent fails, the order sits `CANCELLED` without releasing inventory. That is why reviewers walk through persistence and side-effect contracts.
 
-### 8.3. Unit test cho policy
+### 8.3. Policy Unit Tests
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -509,11 +509,11 @@ class DefaultCancellationPolicyTest {
 }
 ~~~
 
-Test này xác nhận các trường hợp policy đã nêu. Nó chưa chứng minh quyền actor, cập nhật nguyên tử, transaction hoặc event. Reviewer cần yêu cầu test tương ứng ở tầng phù hợp.
+These tests confirm the stated policy cases. They do not prove actor permissions, atomic updates, transactions, or events. Reviewers should request corresponding tests at the right layers.
 
-## 9. Rà soát service bằng test tương tác có ý nghĩa
+## 9. Reviewing the Service With Meaningful Interaction Tests
 
-Một service test có thể dùng fake repository để kiểm tra điều phối. Ví dụ dưới đây minh họa hai đường quan trọng: actor không có quyền và trạng thái thay đổi trong lúc xử lý.
+A service test can use a fake repository to verify orchestration. Below are two critical paths: unauthorized actor and state changed mid-flight.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -590,262 +590,262 @@ class OrderCancellationServiceTest {
 }
 ~~~
 
-Fake test chứng minh service:
-- Từ chối actor trước khi yêu cầu transition.
-- Không giả định thao tác chắc chắn thành công sau khi đã đọc snapshot.
-- Trả lại kết quả conflict từ repository.
+Fake tests prove the service:
+- Rejects unauthorized actors before requesting a transition.
+- Does not assume success after reading a snapshot.
+- Propagates conflict outcomes from the repository.
 
-Nhưng fake repository không thực thi SQL và không chứng minh tính nguyên tử. Cần integration test trên database phù hợp để kiểm tra conditional update, version và transaction.
+Yet a fake repository executes no SQL and proves no atomicity. Integration tests against a real database are required to verify conditional updates, versioning, and transactions.
 
-## 10. Những test bổ sung reviewer nên yêu cầu
+## 10. Additional Tests Reviewers Should Request
 
-Với thay đổi này, một test matrix có thể là:
+For this change, a test matrix might include:
 
-| Trường hợp | Tầng test | Kỳ vọng |
+| Case | Test Layer | Expectation |
 | --- | --- | --- |
-| PENDING, chủ đơn | Unit/service | Cho phép hủy |
-| CONFIRMED, kho chưa đóng gói | Unit/service | Cho phép hủy |
-| CONFIRMED, kho đã đóng gói | Unit/service | Từ chối |
-| PACKING hoặc SHIPPED | Unit/service | Từ chối |
-| Actor khác chủ đơn | Service/security | Không thay đổi trạng thái |
-| Đơn không tồn tại | API/service | Error contract đúng |
-| Hai request hủy đồng thời | Integration/concurrency | Chỉ một transition và một intent |
-| Kho bắt đầu đóng gói đồng thời | Integration/concurrency | Một transition hợp lệ thắng theo thứ tự commit |
-| Request retry | Integration/contract | Không release reservation hai lần |
-| Broker ngừng hoạt động | Resilience | Cancellation intent vẫn được lưu bền vững theo thiết kế |
-| Consumer nhận event lặp | Consumer integration | Release idempotent |
-| Client cũ nhận response/event | Contract | Tương thích theo version policy |
+| `PENDING`, order owner | Unit/service | Cancellation allowed |
+| `CONFIRMED`, warehouse not packing | Unit/service | Cancellation allowed |
+| `CONFIRMED`, warehouse already packing | Unit/service | Rejected |
+| `PACKING` or `SHIPPED` | Unit/service | Rejected |
+| Non-owner actor | Service/security | State remains unchanged |
+| Non-existent order | API/service | Proper error contract |
+| Two concurrent cancel requests | Integration/concurrency | At most one transition and one intent |
+| Warehouse starts packing concurrently | Integration/concurrency | One valid transition wins by commit order |
+| Retried request | Integration/contract | Does not release reservation twice |
+| Broker down | Resilience | Cancellation intent remains durably persisted per design |
+| Consumer receives duplicate event | Consumer integration | Release is idempotent |
+| Legacy client reads response/event | Contract | Compatible per versioning policy |
 
-Không cần nhồi toàn bộ test vào một class. Test nên đặt gần trách nhiệm và ranh giới cần bảo vệ.
+Do not stuff all tests into one class. Place tests near the responsibility and boundary they protect.
 
-### Một câu hỏi review quan trọng
+### An Important Review Question
 
-Nếu unit test policy xanh nhưng integration test concurrency thất bại, **có thể merge không?**
+If policy unit tests pass while concurrency integration tests fail, **can we merge?**
 
-Không, nếu concurrency là rủi ro nằm trong hợp đồng của thay đổi. Policy đúng không bù được một transition không nguyên tử.
+No, if concurrency is a risk within the contract of the change. A right policy cannot compensate for a non-atomic state transition.
 
-## 11. Đánh giá security trong review
+## 11. Evaluating Security During Review
 
-Review bảo mật nên xem cả actor, action, resource và context.
+Security review should examine actor, action, resource, and context together.
 
-### Checklist authorization
+### Authorization Checklist
 
-- Actor đã được xác thực chưa?
-- Quyền được kiểm tra trên đúng tài nguyên hay chỉ kiểm tra role chung?
-- Có IDOR/BOLA khi caller thay ID tài nguyên không?
-- Có đường truy cập khác bỏ qua policy không?
-- Job nội bộ hoặc admin có quyền khác và được ghi rõ không?
-- Quyền có thể thay đổi giữa lúc đọc và ghi không?
-- Error response có làm lộ thông tin không cần thiết không?
-- Log có chứa token, thông tin cá nhân hoặc dữ liệu nhạy cảm không?
+- Is the actor authenticated?
+- Are permissions checked on the specific target resource rather than just a broad role?
+- Is there an IDOR/BOLA vulnerability if a caller swaps resource IDs?
+- Do any alternate entry points bypass the policy?
+- Do internal jobs or admins hold distinct permissions that are explicitly documented?
+- Can permissions change between read and write?
+- Do error responses disclose unnecessary information?
+- Do logs leak tokens, personal data, or sensitive fields?
 
-### Negative test là bắt buộc khi quyền là hợp đồng
+### Negative Tests Are Mandatory When Permissions Are Part of the Contract
 
-Đừng chỉ test actor được phép. Hãy test:
-- Actor không phải chủ sở hữu.
-- Actor có role nhưng không có quyền trên resource cụ thể.
-- Token hết hạn hoặc thiếu scope.
-- Tài nguyên thuộc tenant khác.
-- Đường gọi nội bộ không có identity hợp lệ.
-- Quyền bị thu hồi hoặc thay đổi trong lúc thao tác nếu mô hình cho phép.
+Do not test only permitted actors. Also test:
+- Non-owner actor.
+- Actor with a role lacking access to this specific resource.
+- Expired or under-scoped token.
+- Resource belonging to another tenant.
+- Internal call path lacking valid identity.
+- Permissions revoked or altered mid-operation if the model permits.
 
-Một security scanner PASS không thay thế những test này. Scanner không biết đầy đủ chính sách nghiệp vụ của một order.
+A passing security scanner does not replace these tests. Scanners rarely know an order's full authorization policy.
 
-## 12. Đánh giá dữ liệu, transaction và concurrency
+## 12. Evaluating Data, Transactions, and Concurrency
 
-Một trong những lỗi khó phát hiện nhất là review chỉ đọc code theo luồng tuần tự. Production có nhiều request đồng thời.
+One of the hardest bug classes to spot occurs when reviewers read code purely sequentially. Production handles concurrent requests.
 
-### Race condition minh họa
+### Illustrative Race Condition
 
-1. Request A đọc đơn CONFIRMED.
-2. Request B đọc đơn CONFIRMED.
-3. A kiểm tra kho chưa đóng gói.
-4. B kiểm tra kho chưa đóng gói.
-5. A hủy đơn.
-6. B cũng ghi CANCELLED và phát yêu cầu release.
-7. Reservation có thể bị giải phóng hai lần.
+1. Request A reads `CONFIRMED` order.
+2. Request B reads `CONFIRMED` order.
+3. A checks warehouse not packing.
+4. B checks warehouse not packing.
+5. A cancels the order.
+6. B also writes `CANCELLED` and emits a release request.
+7. Reservation may be released twice.
 
-Nếu code chỉ dùng chuỗi find, check, update không có cơ chế đồng bộ, test tuần tự có thể vẫn xanh.
+If code uses a naive find-check-update sequence without synchronization, sequential tests will still pass.
 
-### Các cơ chế cần xem
+### Mechanisms to Inspect
 
-- Conditional update theo version/status.
+- Conditional update by version/status.
 - Optimistic locking.
-- Pessimistic locking nếu phù hợp.
-- Unique constraint cho logical operation/event.
-- Transaction bao gồm state change và outbox intent.
-- Idempotency key và deduplication.
+- Pessimistic locking where suitable.
+- Unique constraints for logical operations/events.
+- Transaction covering both state change and outbox intent.
+- Idempotency keys and deduplication.
 - Consumer idempotency.
-- Retry có giới hạn, backoff và phân loại lỗi.
+- Bounded retries with backoff and error classification.
 
-Không phải hệ thống nào cũng cần khóa mạnh. Cần chọn cơ chế theo consistency model, tải, database và hậu quả khi hai thao tác cùng thành công.
+Not every system needs heavy locks. Pick mechanisms matching the consistency model, traffic, database, and cost of concurrent execution.
 
-### Câu hỏi về transaction
+### Transaction Questions
 
-- Điểm commit ở đâu?
-- Nếu update order thành công nhưng insert outbox thất bại thì sao?
-- Nếu outbox có nhưng publish thất bại thì sao?
-- Nếu publish thành công nhưng đánh dấu đã gửi thất bại thì sao?
-- Consumer nhận lại event có tạo side effect trùng không?
-- Có cách đối soát order đã hủy nhưng reservation chưa release không?
+- Where is the commit point?
+- If updating the order succeeds and inserting the outbox row fails, what happens?
+- If outbox persists yet publishing fails, what happens?
+- If publishing succeeds yet marking sent fails, what happens?
+- If a consumer receives the event again, does it trigger duplicate side effects?
+- Is there reconciliation for orders cancelled whose reservations were never released?
 
-Reviewer không cần bắt tác giả xây distributed transaction nếu outbox và idempotency đã giải quyết đúng hợp đồng. Nhưng phải hiểu cách hệ thống phục hồi từ các điểm lỗi.
+Reviewers need not force distributed transactions when outbox and idempotency satisfy the contract. Still, they must understand how the system recovers from each failure point.
 
-## 13. Review API và compatibility
+## 13. Reviewing APIs and Compatibility
 
-Một thay đổi nội bộ có thể tác động tới client qua:
-- HTTP status.
-- Error code.
-- JSON field.
-- Enum value.
-- Event name/schema.
-- Thứ tự hoặc timing của response.
-- Semantics của retry.
+An internal change can affect clients via:
+- HTTP status codes.
+- Error codes.
+- JSON fields.
+- Enum values.
+- Event names/schemas.
+- Response ordering or timing.
+- Retry semantics.
 
-Ví dụ thêm trạng thái CANCEL_REQUESTED vào response. Client cũ có thể:
-- Crash khi parse enum nghiêm ngặt.
-- Hiển thị trạng thái không xác định.
-- Cho phép người dùng thao tác sai.
-- Không cập nhật màn hình vì không biết transition.
+For instance, adding `CANCEL_REQUESTED` to a response can cause legacy clients to:
+- Crash under strict enum parsing.
+- Display an unknown status.
+- Enable invalid user actions.
+- Fail to refresh UI because the transition is unrecognized.
 
-### Checklist contract
+### Contract Checklist
 
-- Field mới có optional/default phù hợp không?
-- Enum có fallback cho client cũ không?
-- Breaking change có versioning/deprecation plan không?
-- Error code có giữ semantics đã công bố không?
-- Consumer nào đang dùng event/API?
-- Có contract test với consumer đại diện không?
-- Dữ liệu lịch sử thiếu field mới được đọc thế nào?
-- Có rollout theo giai đoạn không?
+- Are new fields optional or defaulted safely?
+- Are fallback values handled for legacy enums?
+- Do breaking changes have versioning/deprecation plans?
+- Do error codes retain published semantics?
+- Which consumers depend on the event/API?
+- Are there contract tests with representative consumers?
+- How are historical records missing new fields read?
+- Is phased rollout needed?
 
-Không thể kết luận tương thích chỉ bằng việc server compile. Cần biết **caller thật đang phụ thuộc vào contract nào**.
+You cannot declare compatibility simply because the server compiles. Know **which contracts real callers depend on**.
 
-## 14. Review observability và khả năng vận hành
+## 14. Reviewing Observability and Operability
 
-Một thay đổi quan trọng cần có cách biết nó hoạt động đúng sau triển khai.
+Important changes need ways to verify healthy behavior post-deploy.
 
-Với cancellation, metric có thể gồm:
-- Số yêu cầu hủy theo kết quả.
-- Tỷ lệ bị từ chối do trạng thái.
-- Tỷ lệ conflict do state changed.
-- Số outbox record chờ publish.
-- Độ trễ event đến consumer.
-- Số lỗi release reservation.
-- Số lần xử lý trùng được deduplicate.
+For cancellation, useful metrics include:
+- Cancellation requests by outcome.
+- Rejection rate by status.
+- Conflict rate due to `STATE_CHANGED`.
+- Outbox backlog pending publish.
+- Event delivery latency to consumers.
+- Reservation-release failures.
+- Deduplicated duplicate request counts.
 
-Log/trace có thể cần:
-- Order ID dạng phù hợp chính sách dữ liệu.
+Logs/traces may need:
+- Order ID in a policy-compliant format.
 - Correlation/request ID.
-- Actor ID ở dạng được phép.
-- Transition từ trạng thái nào sang trạng thái nào.
-- Kết quả xử lý và mã lỗi.
+- Actor ID in an allowed format.
+- Old status to new status transition.
+- Outcome and error code.
 - Outbox/event ID.
 
-Không log secret, token hoặc toàn bộ dữ liệu cá nhân chỉ để tiện debug.
+Never log secrets, tokens, or raw personal data just for debugging convenience.
 
-### Câu hỏi review vận hành
+### Operational Review Questions
 
-- Khi cancellation rate tăng đột biến, ai nhận alert?
-- Có thể lần theo một order từ API tới consumer không?
-- Nếu event backlog tăng, có runbook không?
-- Có thể replay an toàn không?
-- Rollback có để lại dữ liệu nửa chừng không?
-- Có feature flag hoặc giới hạn rollout phù hợp không?
+- If cancellation rates spike abnormally, who gets alerted?
+- Can an order be traced end-to-end from API to consumer?
+- If event backlogs grow, is there a runbook?
+- Can events be replayed safely?
+- Does rolling back leave half-migrated data behind?
+- Are feature flags or gradual rollout limits needed?
 
-Một PR có thể không cần tự tạo dashboard mới nếu dashboard hiện tại đã đáp ứng. Reviewer nên yêu cầu **bằng chứng observability phù hợp**, không mặc định mỗi PR phải thêm một hệ thống mới.
+A PR need not build brand-new dashboards if existing ones suffice. Reviewers should ask for **appropriate observability evidence**, not mandate new infrastructure on every PR.
 
-## 15. Viết review comment có thể hành động
+## 15. Writing Actionable Review Comments
 
-Một comment tốt nêu:
-1. Vị trí hoặc hành vi cụ thể.
-2. Rủi ro hoặc hợp đồng liên quan.
-3. Tình huống có thể xảy ra.
-4. Bằng chứng hoặc thay đổi cần thiết để giải quyết.
+A strong comment states:
+1. Specific location or behavior.
+2. Associated risk or contract.
+3. Concrete failure scenario.
+4. Evidence or change required to resolve it.
 
-### Ví dụ comment
+### Example Comments
 
 **Blocker — race condition**
 
-> Đoạn này đọc trạng thái rồi cập nhật không có điều kiện theo version. Nếu request hủy và worker bắt đầu đóng gói chạy đồng thời, cả hai có thể cùng vượt qua kiểm tra snapshot. Cần bảo vệ transition tại thời điểm ghi bằng conditional update/locking phù hợp và có integration test cho hai thao tác cạnh tranh.
+> This reads status and then updates without a version condition. If a cancel request and the packing worker run concurrently, both can pass the snapshot check. Protect the transition at write time with conditional update/locking and add an integration test for concurrent contention.
 
 **Blocker — authorization**
 
-> Kiểm tra actor đã đăng nhập chưa chưa bảo đảm họ có quyền hủy orderId này. Cần xác nhận quyền trên tài nguyên cụ thể và thêm test khi actor là người khác chủ đơn.
+> Checking that the actor is logged in does not guarantee they own or may cancel this `orderId`. Verify per-resource authorization and add a test using a non-owner actor.
 
 **Question — business contract**
 
-> Khi đơn đã thanh toán nhưng chưa đóng gói, thao tác này chỉ giải phóng authorization hay cần refund? Hợp đồng hiện tại chưa nêu, nên cần domain/product xác nhận trước khi quyết định side effect.
+> When an order is already paid but not yet packed, should cancelling only release the authorization or issue a refund? The current contract leaves this open, so domain/product needs to confirm before finalizing side effects.
 
 **Suggestion — readability**
 
-> Có thể đặt điều kiện trạng thái vào CancellationPolicy để unit test các chuyển trạng thái độc lập. Đây là đề xuất maintainability; nếu có lý do giữ trong service, hãy giải thích ở PR.
+> Consider extracting the status eligibility rule into `CancellationPolicy` so state transitions can be unit-tested independently. This is a maintainability suggestion; if keeping it inside the service has a specific reason, note it in the PR.
 
 **Nit — style**
 
-> Tên biến này có thể cụ thể hơn để phân biệt snapshot với trạng thái sau transition.
+> This variable name could more clearly distinguish the pre-transition snapshot from the post-transition state.
 
-### Tránh comment không thể hành động
+### Avoid Unactionable Comments
 
-Không hữu ích:
-- “Code xấu.”
-- “Thêm test đi.”
-- “Cần clean architecture.”
-- “Cách này không scale.”
-- “Có thể lỗi concurrency.”
+Unhelpful:
+- "Bad code."
+- "Add tests."
+- "Needs clean architecture."
+- "Won't scale."
+- "Potential concurrency bug."
 
-Tốt hơn:
-- Chỉ rõ tình huống và hậu quả.
-- Nêu test hoặc bằng chứng cần bổ sung.
-- Phân biệt yêu cầu bắt buộc với đề xuất.
-- Đưa ra một hoặc hai hướng giải quyết khả thi mà không áp đặt implementation khi chưa đủ dữ liệu.
+Better:
+- State the concrete scenario and consequence.
+- Name the specific test or evidence needed.
+- Distinguish mandatory blockers from optional suggestions.
+- Offer one or two viable paths without dictating implementation when details remain open.
 
-## 16. Quyết định review: approve, request changes hay cần thảo luận?
+## 16. Review Decision: Approve, Request Changes, or Discuss?
 
 ### Approve
 
-Phù hợp khi:
-- Hợp đồng đã rõ.
-- Rủi ro quan trọng được kiểm soát.
-- Test và bằng chứng đáp ứng tiêu chí.
-- Không còn blocker.
-- Owner/consumer liên quan đã tham gia khi cần.
+Appropriate when:
+- Contract is clear.
+- Key risks are controlled.
+- Tests and evidence meet criteria.
+- Zero blockers remain.
+- Relevant owners/consumers were consulted as needed.
 
-Approve không có nghĩa reviewer bảo đảm không còn bug. Nó xác nhận thay đổi đạt tiêu chí review trong phạm vi và bằng chứng đã xem.
+Approving does not mean the reviewer guarantees zero bugs exist. It confirms the change meets review standards within the inspected scope and evidence.
 
-### Request changes
+### Request Changes
 
-Phù hợp khi:
-- Có vi phạm hợp đồng.
-- Thiếu kiểm tra quyền.
-- Có nguy cơ sai dữ liệu hoặc side effect trùng.
-- Test bắt buộc thất bại hoặc thiếu bằng chứng cần thiết.
-- API/schema bị phá tương thích.
-- Có rủi ro cao chưa có biện pháp kiểm soát.
+Appropriate when:
+- Contract violations exist.
+- Authorization checks are missing.
+- Data corruption or duplicate side effects are possible.
+- Mandatory tests fail or key evidence is absent.
+- APIs/schemas break compatibility.
+- High risks lack controls.
 
-Request changes nên chỉ rõ điều kiện cần đạt để có thể review lại.
+Requesting changes should clearly state what conditions satisfy re-review.
 
-### Needs discussion / clarification
+### Needs Discussion / Clarification
 
-Phù hợp khi:
-- Yêu cầu nghiệp vụ chưa rõ.
-- Có nhiều phương án trade-off và cần người có thẩm quyền quyết định.
-- Phạm vi vượt ranh giới owner.
-- Metric hoặc benchmark chưa đủ dữ liệu.
-- Chưa biết consumer nào bị ảnh hưởng.
+Appropriate when:
+- Business requirements are ambiguous.
+- Trade-offs span multiple options needing owner approval.
+- Scope crosses ownership boundaries.
+- Metrics or benchmarks lack enough data.
+- Affected consumers are unknown.
 
-Không nên biến câu hỏi nghiệp vụ thành blocker kỹ thuật tự suy đoán. Hãy nêu rõ ai cần xác nhận.
+Never turn an open business question into a guessed technical blocker. State clearly who needs to confirm.
 
-## 17. Mẫu review worksheet dùng cho một pull request
+## 17. Pull Request Review Worksheet Template
 
-Có thể copy mẫu này vào ghi chú review:
+Copy this worksheet into review notes when helpful:
 
 ~~~text
 PR / CHANGE:
-Mục tiêu:
-Tác giả:
+Goal:
+Author:
 Module / owner:
-Caller và consumer bị ảnh hưởng:
+Affected callers and consumers:
 
 1. CONTRACT
 - Preconditions:
@@ -886,16 +886,16 @@ Caller và consumer bị ảnh hưởng:
 
 6. DECISION
 - APPROVE / REQUEST CHANGES / NEEDS DISCUSSION
-- Điều kiện còn thiếu:
-- Người chịu trách nhiệm:
-- Bằng chứng cần bổ sung:
+- Missing conditions:
+- Action owner:
+- Additional evidence needed:
 ~~~
 
-Không phải PR nào cũng cần điền mọi trường. Với sửa đổi nhỏ, worksheet có thể rút gọn. Với thay đổi payment, quyền, migration hoặc event contract, những trường tương ứng cần được ghi cụ thể.
+Not every PR needs every field filled. Shrink the worksheet for small edits. For payment, authorization, migration, or event-contract changes, fill relevant sections explicitly.
 
-## 18. Walkthrough: review một diff giả định
+## 18. Walkthrough: Reviewing a Hypothetical Diff
 
-Giả sử tác giả gửi đoạn code:
+Suppose an author submits:
 
 ~~~java
 void cancel(String orderId) {
@@ -910,321 +910,321 @@ void cancel(String orderId) {
 }
 ~~~
 
-Đọc nhanh có thể thấy code ngắn, dễ hiểu và có đủ ba bước. Nhưng review theo hợp đồng sẽ phát hiện nhiều câu hỏi.
+At a glance it looks short, clean, and hits all three steps. Yet contract review immediately raises critical issues.
 
-### Vấn đề 1 — Không có authorization
+### Issue 1 — No Authorization
 
-Phương thức không nhận actor và không kiểm tra quyền trên đơn.
+The method neither accepts an actor nor checks order permissions.
 
-**Rủi ro:** người gọi có thể hủy đơn của người khác nếu tầng trước không bảo vệ hoặc có đường gọi nội bộ khác.
+**Risk:** callers could cancel another user's order if upstream middleware misses a check or internal callers invoke this directly.
 
-**Bằng chứng cần:** kiểm tra quyền ở ranh giới tin cậy và test actor không có quyền.
+**Evidence needed:** authorization check at trusted boundary plus non-owner negative test.
 
-### Vấn đề 2 — Không kiểm tra trạng thái kho
+### Issue 2 — No Warehouse Packing Check
 
-CONFIRMED được phép hủy vô điều kiện, dù kho có thể đã bắt đầu đóng gói.
+`CONFIRMED` is cancellable unconditionally, even if the warehouse already started packing.
 
-**Rủi ro:** order state và warehouse state lệch nhau.
+**Risk:** order state and warehouse state diverge.
 
-**Bằng chứng cần:** hợp đồng trạng thái và kiểm tra condition tại thời điểm transition.
+**Evidence needed:** explicit state contract and transition-time condition check.
 
-### Vấn đề 3 — Không bảo vệ concurrency
+### Issue 3 — No Concurrency Protection
 
-Hai request có thể cùng đọc PENDING và cùng cập nhật.
+Two requests can read `PENDING` simultaneously and both execute updates.
 
-**Rủi ro:** side effect được thực hiện nhiều lần.
+**Risk:** side effects run multiple times.
 
-**Bằng chứng cần:** atomic transition/version/constraint và concurrency test.
+**Evidence needed:** atomic transition/version/constraint and concurrency test.
 
-### Vấn đề 4 — Side effect không có cơ chế phục hồi rõ
+### Issue 4 — Side Effects Lack Clear Recovery
 
-Order được cập nhật, sau đó inventory release, rồi publish event. Nếu bước thứ hai hoặc thứ ba lỗi thì sao?
+Order updates, then inventory releases, then event publishes. What if step two or three fails?
 
-**Rủi ro:** trạng thái đã đổi nhưng tồn kho hoặc consumer không được cập nhật.
+**Risk:** status changed while inventory or consumers never updated.
 
-**Bằng chứng cần:** transaction/outbox, idempotency và retry/reconciliation.
+**Evidence needed:** transaction/outbox, idempotency, and retry/reconciliation design.
 
-### Vấn đề 5 — Không có error contract
+### Issue 5 — No Error Contract
 
-Nếu trạng thái không cho phép hủy, method chỉ im lặng không làm gì.
+If status forbids cancellation, the method silently does nothing.
 
-**Rủi ro:** API có thể trả thành công dù không có transition.
+**Risk:** API may return success when no transition happened.
 
-**Bằng chứng cần:** kết quả rõ như CANCELLED, ALREADY_CANCELLED, STATE_CHANGED hoặc business error.
+**Evidence needed:** explicit outcomes such as `CANCELLED`, `ALREADY_CANCELLED`, `STATE_CHANGED`, or a business error.
 
-### Kết luận review
+### Review Conclusion
 
-Đây chưa phải thay đổi có thể approve chỉ vì happy path hoạt động. Các vấn đề authorization, state transition đồng thời và phục hồi side effect là blocker nếu nằm trong hợp đồng đã xác nhận. Cần làm rõ thêm payment/refund nếu đơn có thể đã thanh toán.
+This cannot be approved merely because the happy path runs. Missing authorization, non-atomic state transitions, and unrecovered side effects are blockers under the confirmed contract. Payment/refund semantics also need clarification if orders can already be paid.
 
-## 19. Phân biệt blocker với phần cải thiện có thể tách riêng
+## 19. Separating Blockers From Separable Improvements
 
-Một review dễ bị kéo dài nếu mọi đề xuất đều được coi là bắt buộc.
+Reviews drag out when every suggestion turns into a merge blocker.
 
-| Nhận xét | Phân loại thường phù hợp | Lý do |
+| Comment | Usually Appropriate Classification | Rationale |
 | --- | --- | --- |
-| Thiếu authorization trên resource | Blocker | Có thể cho phép thao tác trái quyền |
-| Update trạng thái không nguyên tử | Blocker khi concurrency thuộc hợp đồng | Có thể phá invariant |
-| Event có thể mất sau commit | Blocker nếu event là side effect bắt buộc | Có thể làm các service lệch trạng thái |
-| Tên biến chưa rõ | Suggestion hoặc nit | Không nhất thiết làm sai hợp đồng |
-| Có thể trích policy riêng | Suggestion nếu maintainability chưa bị ảnh hưởng nghiêm trọng | Có thể cải thiện testability |
-| Formatter chưa chạy | Theo quality gate dự án | Dễ tự động hóa |
-| Benchmark chưa có cho thay đổi không chạm hot path | Thường không cần | Không liên quan trực tiếp rủi ro |
-| Thay đổi public enum thiếu compatibility plan | Blocker khi có consumer cũ | Có thể phá client |
+| Missing per-resource authorization | Blocker | Enables unauthorized actions |
+| Non-atomic status update | Blocker when concurrency is in contract | Can break invariants |
+| Event can be lost after commit | Blocker if event is a required side effect | Causes cross-service state drift |
+| Unclear variable name | Suggestion or nit | Does not violate the contract |
+| Could extract policy class | Suggestion if maintainability isn't severely harmed | Can improve testability |
+| Formatter not run | Follow project quality gate | Easy to automate |
+| Missing benchmark on non-hot path | Usually unnecessary | Unrelated to direct risk |
+| Public enum change missing compatibility plan | Blocker when legacy consumers exist | Can break clients |
 
-Phân loại phụ thuộc bối cảnh. Một tên mơ hồ trong code bảo mật có thể làm tăng nguy cơ hiểu sai; một đề xuất style trong code generated có thể không đáng chặn.
+Classification depends on context. An ambiguous variable name inside security code raises misinterpretation risk; a style nit in generated code rarely merits blocking.
 
-## 20. Khi review phát hiện yêu cầu chưa rõ
+## 20. When Review Uncovers Unclear Requirements
 
-Reviewer không nên tự chọn một hành vi nghiệp vụ chỉ vì implementation hiện tại dễ viết.
+Reviewers must not pick business behavior unilaterally just because one option is easy to code.
 
-Ví dụ:
-- Nếu đơn đã thanh toán, có refund không?
-- Nếu kho bắt đầu đóng gói trong cùng millisecond, ai thắng?
-- Nếu người dùng retry sau timeout, trả kết quả nào?
-- Nếu một consumer cũ không hiểu event mới, có giữ version cũ không?
+Examples:
+- If payment was captured, do we refund?
+- If the warehouse starts packing in the same millisecond, who wins?
+- If a user retries after timeout, what result is returned?
+- If an older consumer cannot parse a new event, must the old version remain?
 
-Cách xử lý:
-1. Viết câu hỏi cụ thể và tình huống minh họa.
-2. Xác định người có thẩm quyền nghiệp vụ hoặc contract.
-3. Tạm dừng phần quyết định phụ thuộc vào câu trả lời.
-4. Có thể tiếp tục review các phần độc lập.
-5. Ghi quyết định sau khi được xác nhận.
-6. Cập nhật acceptance criteria và test.
+How to handle:
+1. Write specific questions with concrete scenarios.
+2. Identify who owns the business or contract decision.
+3. Hold approval on parts depending on that answer.
+4. Continue reviewing independent parts in parallel.
+5. Record the confirmed decision once settled.
+6. Update acceptance criteria and tests.
 
-Đừng dùng một comment “please clarify” chung chung. Nêu lựa chọn và hậu quả để người quyết định trả lời nhanh hơn.
+Avoid generic "please clarify" comments. Presenting options and consequences speeds up decisions.
 
-## 21. Review thay đổi nhỏ và thay đổi lớn
+## 21. Reviewing Small vs. Large Changes
 
-Mức review cần tương xứng với phạm vi và hậu quả.
+Review rigor should match scope and consequence.
 
-### Thay đổi nhỏ
+### Small Changes
 
-Ví dụ: sửa tên một biến local trong hàm thuần, không đổi logic.
+Example: renaming a local variable inside a pure function without changing logic.
 
-Có thể tập trung:
-- Ý nghĩa tên.
-- Diff có giới hạn.
-- Test/formatter hiện có.
-- Không có thay đổi ngoài ý muốn.
+Focus on:
+- Clarity of the name.
+- Narrow diff.
+- Existing tests and formatter.
+- No unintended edits.
 
-### Thay đổi vừa
+### Medium Changes
 
-Ví dụ: thêm điều kiện trạng thái trong domain service.
+Example: adding a status condition inside a domain service.
 
-Cần:
-- Hợp đồng trước/sau.
-- Trường hợp biên và lỗi.
+Check:
+- Pre/post contract.
+- Boundaries and error paths.
 - Unit/service tests.
-- Caller bị ảnh hưởng.
-- Error behavior và side effect.
+- Affected callers.
+- Error behavior and side effects.
 
-### Thay đổi lớn hoặc rủi ro cao
+### Large or High-Risk Changes
 
-Ví dụ: thay schema event, transaction thanh toán hoặc authorization.
+Example: altering event schemas, payment transactions, or authorization.
 
-Cần thêm:
-- Owner và consumer review.
+Also require:
+- Owner and consumer reviews.
 - Contract/integration/concurrency/security tests.
-- Migration và compatibility plan.
-- Observability, rollout và rollback.
-- ADR hoặc decision record khi trade-off có ảnh hưởng dài hạn.
+- Migration and compatibility plan.
+- Observability, rollout, and rollback plan.
+- ADR or decision record when trade-offs have long-term impact.
 
-Không nên đánh giá chất lượng review bằng số comment. Một PR lớn có thể cần nhiều vòng trao đổi; một PR nhỏ có thể chỉ cần một xác nhận chính xác.
+Never measure review quality by comment count. A large PR may merit deep back-and-forth; a small PR may need only one crisp confirmation.
 
-## 22. Cách review test: test đang bảo vệ điều gì?
+## 22. Reviewing Tests: What Are They Actually Protecting?
 
-Khi đọc test diff, đừng chỉ đếm số test. Hãy lập ánh xạ từ rủi ro tới test.
+When reading a test diff, do not count test cases. Map risks to tests.
 
-| Rủi ro/hợp đồng | Test bảo vệ | Khoảng trống còn lại |
+| Risk / Contract | Protecting Test | Remaining Gap |
 | --- | --- | --- |
-| Policy cho phép đúng trạng thái | Unit test policy | Chưa chứng minh trạng thái DB mới nhất |
-| Actor chỉ thao tác trên đơn được phép | Service/security test | Cần kiểm tra mọi entry point |
-| Chỉ một transition thành công | Integration concurrency test | Cần kiểm tra DB/transaction thực |
-| Event không mất sau commit | Outbox integration test | Cần quan sát publisher và retry |
-| Consumer không xử lý lặp | Consumer idempotency test | Cần kiểm tra dedupe retention |
-| Client cũ tương thích | Contract test | Cần biết phiên bản client đang hoạt động |
+| Policy permits right statuses | Policy unit tests | Does not verify live DB state |
+| Actor acts only on permitted orders | Service/security tests | Must verify all entry points |
+| At most one transition succeeds | Integration concurrency test | Must run against real DB/transactions |
+| Events never lost after commit | Outbox integration test | Must monitor publisher and retries |
+| Consumers handle duplicates | Consumer idempotency test | Must check deduplication retention |
+| Legacy clients stay compatible | Contract test | Must know active client versions |
 
-Nếu một rủi ro quan trọng không có test, reviewer nên hỏi:
-- Có biện pháp khác bảo vệ không?
-- Test có thể đặt ở tầng nào?
-- Có thể mô phỏng tình huống một cách ổn định không?
-- Ai chịu trách nhiệm bổ sung?
-- Có thể triển khai an toàn khi chưa có test không?
+When a major risk lacks a test, ask:
+- Do other controls mitigate it?
+- At which layer can a test sit?
+- Can the scenario be simulated deterministically?
+- Who owns adding it?
+- Is deploying safe before that test exists?
 
-Không phải mọi khoảng trống đều buộc phải viết test mới ngay trong cùng PR, nhưng nếu rủi ro không được kiểm soát thì không nên giả định nó đã được giải quyết.
+Not every gap must be filled inside the same PR, yet unmitigated risks must never be treated as solved.
 
-## 23. Review migration và dữ liệu lịch sử
+## 23. Reviewing Migrations and Historical Data
 
-Nếu thay đổi thêm trường hoặc đổi trạng thái, cần xem dữ liệu hiện tại:
-- Record cũ có giá trị mặc định nào?
-- Null có ý nghĩa gì?
-- Migration chạy một lần hay nhiều lần?
-- Có thể chạy khi ứng dụng cũ và mới cùng hoạt động không?
-- Có cần backfill không?
-- Có thể rollback schema sau khi dữ liệu mới được ghi không?
-- Consumer/report có đọc cả dữ liệu cũ lẫn mới không?
-- Đối soát nào phát hiện bản ghi sai?
+When adding fields or changing statuses, inspect existing data:
+- What default values apply to old records?
+- What does `null` mean?
+- Does migration run once or repeatedly?
+- Can it execute while old and new app versions run side by side?
+- Is backfilling needed?
+- Can schema changes roll back safely after new rows are written?
+- Can consumers/reports read both legacy and new data?
+- What reconciliation detects bad records?
 
-### Expand-and-contract là một chiến lược có thể dùng
+### Expand-and-Contract Is One Useful Strategy
 
-1. Mở rộng schema để hỗ trợ cả dạng cũ và mới.
-2. Deploy code đọc được cả hai và ghi theo chiến lược chuyển tiếp.
-3. Backfill/verify dữ liệu.
-4. Chuyển consumer và producer theo giai đoạn.
-5. Quan sát việc sử dụng trường cũ.
-6. Xóa trường cũ khi không còn consumer và đã qua mốc deprecation.
+1. Expand the schema to support both old and new formats.
+2. Deploy code reading both and writing compatibly.
+3. Backfill and verify data.
+4. Migrate consumers and producers in phases.
+5. Monitor usage of legacy fields.
+6. Remove legacy fields after consumers migrate and deprecation windows close.
 
-Không phải migration nào cũng cần nhiều giai đoạn. Nhưng nếu deployment không nguyên tử và nhiều phiên bản chạy đồng thời, reviewer cần kiểm tra compatibility trong thời gian chuyển đổi.
+Not every migration requires multiple phases. Yet whenever deployments are non-atomic and multiple versions coexist, reviewers must check transition compatibility.
 
-## 24. Review hiệu năng theo đúng giả thuyết
+## 24. Reviewing Performance Against Concrete Hypotheses
 
-Nếu PR ghi “optimize query”, hãy yêu cầu biết:
-- Điểm nghẽn ban đầu ở đâu?
-- Baseline được đo thế nào?
-- Workload đại diện gồm những trường hợp nào?
-- Số query, execution plan, p95/p99 và tài nguyên thay đổi ra sao?
-- Có đánh đổi giữa memory, DB CPU và network không?
-- Có ảnh hưởng tới thứ tự hoặc tính đầy đủ dữ liệu không?
+When a PR says "optimize query," ask:
+- Where was the original bottleneck?
+- How was the baseline measured?
+- What representative workload was tested?
+- How did query count, execution plan, p95/p99, and resource usage change?
+- What trade-offs occur across memory, DB CPU, and network?
+- Did data ordering or completeness change?
 
-### Ví dụ: thay N+1 bằng join
+### Example: Replacing N+1 With a Join
 
-Một thay đổi có thể giảm số query từ 101 xuống 1, nhưng query join có thể tạo hàng nghìn dòng trùng do quan hệ one-to-many và làm tăng memory.
+A change may cut queries from 101 to 1, yet a one-to-many join can multiply duplicate rows and spike memory usage.
 
-Reviewer cần xem:
-- Cardinality của join.
-- Index và execution plan.
-- Phân bố dữ liệu lớn.
-- Pagination và thứ tự.
+Reviewers must check:
+- Join cardinality.
+- Indexes and query plans.
+- Skewed large datasets.
+- Pagination and ordering.
 - Duplicate handling.
-- p99 và resource saturation.
+- p99 latency and resource saturation.
 
-**Ít query hơn không tự động có nghĩa nhanh hơn hoặc rẻ hơn.** Cần đo tổng chi phí ở cấp độ mục tiêu.
+**Fewer queries do not automatically mean faster or cheaper.** Measure total cost at the target scale.
 
-## 25. Review khả năng đọc và maintainability
+## 25. Reviewing Readability and Maintainability
 
-Một thay đổi có thể đúng hiện tại nhưng khiến lần sửa tiếp theo khó hơn.
+A change may work today yet slow down every subsequent edit.
 
-Hãy hỏi:
-- Tên class/method có phản ánh trách nhiệm?
-- Quy tắc nghiệp vụ có một nơi sở hữu rõ?
-- Dependency có được truyền qua ranh giới dễ kiểm thử?
-- Có abstraction mới vì nhu cầu thật hay vì dự đoán?
-- Có trạng thái mutable dùng chung khó suy luận?
-- Error behavior có bị giấu trong null/default?
-- Test có mô tả hợp đồng hay khóa chặt implementation?
-- Có comment giải thích lý do thay vì nhắc lại code?
-- Một người mới có thể tìm nơi sửa quy tắc không?
+Ask:
+- Do class/method names match responsibilities?
+- Does each business rule have a clear single owner?
+- Are dependencies passed across testable boundaries?
+- Were new abstractions added for genuine needs or speculation?
+- Is there shared mutable state that is hard to reason about?
+- Is error behavior hidden inside nulls or defaults?
+- Do tests verify contracts or lock implementation details?
+- Do comments explain "why" instead of repeating code?
+- Could a newcomer find where to adjust a rule?
 
-Review maintainability nên chỉ ra **chi phí thay đổi cụ thể**, không chỉ nói “code chưa clean”.
+Maintainability comments should point to **specific modification costs**, never vague remarks like "code isn't clean."
 
-## 26. Mẫu PR description giúp review hiệu quả
+## 26. PR Description Template That Speeds Up Review
 
-Một PR tốt giúp reviewer hiểu mục tiêu và bằng chứng trước khi đọc code.
+A strong PR description gives reviewers goals and evidence before reading code.
 
 ~~~text
-## Mục tiêu
-Cho phép chủ đơn hủy đơn CONFIRMED khi kho chưa bắt đầu đóng gói.
+## Goal
+Allow order owners to cancel CONFIRMED orders before warehouse packing starts.
 
-## Hợp đồng
-- PENDING: được hủy.
-- CONFIRMED và chưa PACKING: được hủy.
-- PACKING/SHIPPED: từ chối.
-- Actor phải có quyền trên đơn.
-- Transition chỉ thành công một lần.
-- Cancellation intent được lưu bền vững cùng thay đổi trạng thái.
+## Contract
+- PENDING: cancellable.
+- CONFIRMED and not PACKING: cancellable.
+- PACKING / SHIPPED: rejected.
+- Actor must be authorized on the order.
+- Transition succeeds at most once.
+- Cancellation intent persisted durably alongside state change.
 
-## Phạm vi
+## Scope
 - Order domain policy
 - Atomic repository transition
 - API error mapping
-- Test và event contract liên quan
+- Related tests and event contracts
 
-## Rủi ro đã xem xét
+## Risks Considered
 - Authorization
-- Request đồng thời
-- Retry/idempotency
+- Concurrent requests
+- Retry / idempotency
 - Event delivery
 - Consumer compatibility
 
-## Bằng chứng
-- Unit tests: policy và trường hợp biên
-- Service tests: quyền và điều phối
-- Integration tests: conditional update/concurrency
-- Contract tests: event và API response
+## Evidence
+- Unit tests: policy and boundary cases
+- Service tests: permissions and orchestration
+- Integration tests: conditional update / concurrency
+- Contract tests: event and API responses
 - Resilience tests: broker unavailable
-- [Ghi kết quả thực tế của các lệnh CI]
+- [Record actual CI command outputs]
 
-## Triển khai
-- [Feature flag / rollout nếu cần]
-- [Dashboard / alert]
-- [Rollback hoặc forward-fix]
+## Rollout
+- [Feature flag / phased rollout if needed]
+- [Dashboard / alerts]
+- [Rollback or forward-fix plan]
 
-## Giới hạn còn lại
-- [Nêu phần chưa kiểm chứng và owner]
+## Remaining Limitations
+- [Unverified scope and owner]
 ~~~
 
-Không ghi test hoặc benchmark là PASS nếu chưa chạy. PR description phải phân biệt **đã xác nhận**, **chưa xác nhận** và **được chấp nhận có điều kiện**.
+Never mark tests or benchmarks as PASS unless actually run. PR descriptions must distinguish **verified**, **unverified**, and **conditionally accepted** items.
 
-## 27. Những lỗi phổ biến khi review
+## 27. Common Mistakes During Code Review
 
-### 27.1. Chỉ review từng dòng
+### 27.1. Reviewing Strictly Line by Line
 
-Reviewer bỏ lỡ luồng tổng thể, caller và side effect. Hãy bắt đầu bằng mục tiêu, contract và bản đồ phụ thuộc.
+Reviewers miss the big picture, callers, and side effects. Start with goal, contract, and dependency map.
 
-### 27.2. Chỉ kiểm tra happy path
+### 27.2. Checking Only the Happy Path
 
-Test một trường hợp thành công không bảo vệ quyền, lỗi, retry và cạnh tranh. Hãy lập test matrix theo rủi ro.
+One passing success case does not protect permissions, error handling, retries, or contention. Build a risk-driven test matrix.
 
-### 27.3. Dùng test xanh để thay thế domain confirmation
+### 27.3. Substituting Green Tests for Domain Confirmation
 
-Test có thể lặp lại một giả định sai. Quy tắc chưa rõ phải được xác nhận bởi người có thẩm quyền nghiệp vụ.
+Tests can encode wrong assumptions. Unclear rules need confirmation from an authorized business owner.
 
-### 27.4. Bỏ qua concurrency vì “ít khi xảy ra”
+### 27.4. Ignoring Concurrency Because "It Rarely Happens"
 
-Hai request có thể đến cùng lúc trong hệ thống thực. Nếu invariant quan trọng, cần thiết kế và test đúng cơ chế đồng bộ.
+Two requests can collide simultaneously in real systems. If an invariant matters, design and test synchronization properly.
 
-### 27.5. Tin vào tên phương thức
+### 27.5. Trusting Method Names Blindly
 
-Một method tên atomicUpdate không tự chứng minh nó nguyên tử. Cần xem implementation, transaction và database semantics.
+A method named `atomicUpdate` does not prove atomicity. Inspect implementation, transactions, and DB semantics.
 
-### 27.6. Yêu cầu mọi test ở một tầng
+### 27.6. Demanding All Tests at One Layer
 
-Unit test không thể chứng minh database; E2E test không phải cách hiệu quả để kiểm tra mọi quy tắc thuần. Chọn tầng theo câu hỏi.
+Unit tests cannot prove database locking; E2E tests are inefficient for testing pure rules. Pick test layers by the question being answered.
 
-### 27.7. Review style thay vì rủi ro
+### 27.7. Reviewing Style Instead of Risk
 
-Formatter và linter nên tự động hóa những điều cơ học. Reviewer dành thời gian cho hợp đồng, quyền, dữ liệu, phụ thuộc và khả năng phục hồi.
+Formatters and linters handle mechanical style. Spend human attention on contracts, permissions, data integrity, dependencies, and recoverability.
 
-### 27.8. Đưa mọi suggestion thành blocker
+### 27.8. Treating Every Suggestion as a Blocker
 
-Điều này kéo dài PR và làm mất trọng tâm. Phân biệt lỗi phải sửa với đề xuất cải thiện.
+That stalls PRs and dilutes focus. Separate mandatory defects from optional improvements.
 
-### 27.9. Không kiểm tra compatibility
+### 27.9. Neglecting Compatibility
 
-Server mới có thể làm client cũ hỏng dù unit test server xanh. Xác định consumer và contract.
+A new server can break legacy clients even while all server unit tests pass. Identify consumers and check contracts.
 
-### 27.10. Không ghi giới hạn còn lại
+### 27.10. Omitting Remaining Limitations
 
-Một review approve nhưng không ghi khoảng trống có thể khiến người vận hành hiểu rằng mọi rủi ro đã được xử lý. Ghi rõ phần chưa kiểm chứng và owner.
+Approving without noting gaps misleads operators into assuming every risk was handled. Document unverified areas and owners.
 
-## 28. Bài tập thực hành
+## 28. Practice Exercises
 
-### Bài tập 1 — Viết hợp đồng cho thay đổi
+### Exercise 1 — Write a Contract for a Change
 
-Một API cho phép người dùng đổi địa chỉ giao hàng sau khi đặt đơn. Hãy xác định:
+An API lets users change their shipping address after placing an order. Specify:
 - Preconditions.
 - Postconditions.
 - Invariants.
 - Error behavior.
 - Side effects.
-- Các trạng thái đơn được phép thay đổi.
-- Những điều cần xác nhận với product/warehouse.
+- Allowed order statuses for modification.
+- Questions requiring product/warehouse confirmation.
 
-*Gợi ý:* Địa chỉ có thể thay đổi sau khi kho đã đóng gói không? Phí vận chuyển và thuế có cần tính lại không?
+*Hint:* Can addresses change once packing starts? Must shipping fees and taxes recalculate?
 
-### Bài tập 2 — Review diff có race condition
+### Exercise 2 — Review a Diff With a Race Condition
 
-Một phương thức có logic:
+A method has this logic:
 
 ~~~java
 Order order = repository.findRequired(id);
@@ -1233,116 +1233,116 @@ if (order.status() == OrderStatus.PENDING) {
 }
 ~~~
 
-Hãy viết một blocker review comment nêu:
-- Kịch bản hai request đồng thời.
-- Invariant có thể bị phá.
-- Cơ chế cần xem xét.
-- Test cần bổ sung.
+Write a blocker review comment covering:
+- Concurrent two-request scenario.
+- Which invariant breaks.
+- Which mechanisms to consider.
+- Which tests to add.
 
-*Gợi ý:* Đọc rồi ghi không nguyên tử; xem conditional update/version/locking và integration test.
+*Hint:* non-atomic read-then-write; consider conditional update/version/locking and integration tests.
 
-### Bài tập 3 — Tìm khoảng trống authorization
+### Exercise 3 — Spot an Authorization Gap
 
-Một endpoint yêu cầu người dùng đăng nhập, sau đó lấy order theo ID và trả dữ liệu. Hãy xác định vì sao authentication chưa đủ. Viết test cho actor khác chủ đơn và một đường gọi nội bộ.
+An endpoint requires login, then loads an order by ID and returns it. Explain why authentication alone is insufficient. Write tests for a non-owner actor and an internal call path.
 
-### Bài tập 4 — Side effect và event
+### Exercise 4 — Side Effects and Events
 
-Code cập nhật trạng thái đơn rồi publish event trực tiếp. Broker có thể tạm ngừng. Hãy mô tả các trạng thái lỗi có thể xảy ra và đề xuất cách bảo đảm ý định được lưu bền vững, publish có thể retry và consumer xử lý lặp an toàn.
+Code updates order status and immediately publishes an event directly. The broker can go down temporarily. Describe failure states and propose how to persist intent durably, retry publishing, and ensure idempotent consumers.
 
-### Bài tập 5 — Chọn tầng test
+### Exercise 5 — Choose Test Layers
 
-Một PR:
-- Thay điều kiện tính phí.
-- Thêm cột database.
-- Đổi event schema.
-- Tăng số worker xử lý nền.
+A PR:
+- Updates fee calculation rules.
+- Adds a database column.
+- Changes an event schema.
+- Increases background worker concurrency.
 
-Hãy lập bảng test theo từng thay đổi và giải thích câu hỏi mà mỗi tầng test trả lời. Chỉ ra phần nào không thể chứng minh bằng unit test.
+Build a test table for each change and explain what question each layer answers. Point out what unit tests cannot prove.
 
-### Bài tập 6 — Phân loại review comment
+### Exercise 6 — Classify Review Comments
 
-Phân loại các nhận xét sau thành blocker, question, suggestion hoặc nit trong một bối cảnh phù hợp:
-1. “Actor chưa được kiểm tra quyền trên order.”
-2. “Tên biến hơi ngắn.”
-3. “Nếu payment đã capture thì hủy có refund không?”
-4. “Update status không có điều kiện theo version.”
-5. “Có thể trích policy để test độc lập.”
-6. “Event schema đổi nhưng không có consumer compatibility plan.”
+Classify each comment as blocker, question, suggestion, or nit in a suitable context:
+1. "Actor lacks permission check on the order."
+2. "Variable name is a bit short."
+3. "If payment was captured, does cancelling trigger a refund?"
+4. "Status update lacks a version condition."
+5. "Policy could be extracted for independent unit testing."
+6. "Event schema changed without a consumer compatibility plan."
 
-Giải thích vì sao mỗi nhận xét có mức độ đó.
+Explain why each comment belongs in its category.
 
-### Bài tập 7 — Review PR description
+### Exercise 7 — Rewrite a Weak PR Description
 
-Một PR ghi:
-> “Fix cancel order. Tests pass.”
+A PR says:
+> "Fix cancel order. Tests pass."
 
-Hãy viết lại mô tả gồm mục tiêu, contract, phạm vi, rủi ro, bằng chứng test, rollout và giới hạn còn lại. Không tự khẳng định test đã chạy nếu đề bài không cung cấp bằng chứng.
+Rewrite it with goal, contract, scope, risks, test evidence, rollout, and remaining limitations. Do not fabricate test runs not provided in the prompt.
 
-### Bài tập 8 — Thực hiện review có cấu trúc
+### Exercise 8 — Conduct a Structured Review
 
-Chọn một thay đổi trong dự án học tập hoặc một PR mẫu. Điền review worksheet ở mục 17. Tối thiểu phải có:
-- Một contract.
-- Ba rủi ro.
-- Một test matrix.
-- Một review comment có thể hành động.
-- Một kết luận approve/request changes/needs discussion và lý do.
+Pick a change in a learning project or sample PR. Fill out the review worksheet in Section 17. Include at least:
+- One contract.
+- Three risks.
+- One test matrix.
+- One actionable review comment.
+- One approve / request changes / needs discussion decision with rationale.
 
-### Bài tập 9 — Review migration
+### Exercise 9 — Review a Migration
 
-Một PR đổi trạng thái đơn từ chuỗi tự do sang enum. Hãy xem dữ liệu lịch sử, giá trị không biết, client cũ, migration, rollback và cách deploy khi hai phiên bản ứng dụng cùng chạy.
+A PR converts order status from free-form strings to an enum. Inspect historical data, unknown values, legacy clients, migration steps, rollbacks, and dual-version deployment.
 
-### Bài tập 10 — Review theo mức rủi ro
+### Exercise 10 — Risk-Proportionate Review
 
-So sánh:
-- PR sửa comment trong một helper.
-- PR đổi quyền xem dữ liệu khách hàng.
-- PR thay cách tính tiền.
-- PR đổi connection pool và retry.
+Compare:
+- A PR fixing a comment in a helper.
+- A PR changing customer-data read permissions.
+- A PR changing monetary calculation rules.
+- A PR tuning connection pools and retries.
 
-Hãy xác định ai cần review, test nào bắt buộc, gate nào áp dụng và bằng chứng nào đủ để quyết định.
+Determine who must review, which tests are mandatory, which gates apply, and what evidence suffices to decide.
 
-## 29. Tự kiểm tra kiến thức
+## 29. Knowledge Self-Check
 
-**Câu 1.** Vì sao review nên bắt đầu từ hợp đồng thay vì đọc diff theo thứ tự file?
+**Question 1.** Why start a review from the contract rather than reading diffs file by file?
 
-*Trả lời:* Hợp đồng xác định hành vi cần bảo vệ. Khi hiểu contract, reviewer có thể tìm đúng caller, side effect, ranh giới và test thay vì chỉ nhận xét cú pháp.
+*Answer:* The contract defines what behavior must be protected. Understanding the contract directs reviewers to callers, side effects, boundaries, and tests instead of syntactic surface comments.
 
-**Câu 2.** Precondition và postcondition khác nhau thế nào?
+**Question 2.** How do preconditions differ from postconditions?
 
-*Trả lời:* Precondition là điều kiện cần đúng trước thao tác; postcondition là kết quả phải đúng sau thao tác thành công.
+*Answer:* Preconditions must hold before an operation runs; postconditions describe guarantees after a successful operation.
 
-**Câu 3.** Vì sao test happy path không đủ cho thao tác hủy đơn?
+**Question 3.** Why aren't happy-path tests enough for order cancellation?
 
-*Trả lời:* Nó không kiểm tra quyền, trạng thái không hợp lệ, request lặp, lỗi phụ thuộc và cạnh tranh đồng thời.
+*Answer:* They skip permissions, invalid states, duplicate requests, dependency failures, and concurrent races.
 
-**Câu 4.** Unit test policy xanh có chứng minh database transition nguyên tử?
+**Question 4.** Do green policy unit tests prove atomic database transitions?
 
-*Trả lời:* Không. Cần integration/concurrency test và kiểm tra implementation persistence thực.
+*Answer:* No. You need integration/concurrency tests and inspection of the real persistence implementation.
 
-**Câu 5.** Authentication có đồng nghĩa authorization không?
+**Question 5.** Is authentication the same as authorization?
 
-*Trả lời:* Không. Authentication xác định actor; authorization xác định actor có được thực hiện hành động trên tài nguyên cụ thể hay không.
+*Answer:* No. Authentication identifies the actor; authorization determines whether that actor may perform the action on that specific resource.
 
-**Câu 6.** Khi nào cần contract test?
+**Question 6.** When are contract tests needed?
 
-*Trả lời:* Khi thay đổi ảnh hưởng hợp đồng giữa producer/consumer, API, event hoặc schema mà các thành phần khác phụ thuộc.
+*Answer:* Whenever a change affects producer/consumer contracts, APIs, events, or schemas that other components depend on.
 
-**Câu 7.** Một reviewer có nên yêu cầu mọi suggestion thành blocker?
+**Question 7.** Should reviewers turn every suggestion into a blocker?
 
-*Trả lời:* Không. Cần phân biệt vi phạm hợp đồng/rủi ro phải sửa với cải thiện có thể tách riêng.
+*Answer:* No. Separate contract violations and required risk fixes from separable improvements.
 
-**Câu 8.** Nếu update order thành công nhưng publish event thất bại thì sao?
+**Question 8.** What if updating the order succeeds while publishing the event fails?
 
-*Trả lời:* Hệ thống cần cơ chế phục hồi đã thiết kế, chẳng hạn lưu outbox intent cùng transaction và retry publish; consumer cũng cần xử lý lặp an toàn.
+*Answer:* The system needs a designed recovery mechanism, such as persisting an outbox intent in the same transaction with publish retries; consumers also need idempotent duplicate handling.
 
-**Câu 9.** Review approve có nghĩa không còn bug?
+**Question 9.** Does approving a review mean zero bugs remain?
 
-*Trả lời:* Không. Nó xác nhận thay đổi đáp ứng tiêu chí và bằng chứng đã xem trong phạm vi review; các giới hạn cần được ghi rõ.
+*Answer:* No. It confirms the change satisfies review criteria and inspected evidence within review scope; remaining limits should be stated clearly.
 
-**Câu 10.** Một review comment tốt cần có gì?
+**Question 10.** What makes a review comment effective?
 
-*Trả lời:* Hành vi/vị trí cụ thể, rủi ro, tình huống có thể xảy ra và bằng chứng hoặc hành động cần thiết để giải quyết.
+*Answer:* Specific behavior/location, concrete risk, triggering scenario, and clear evidence or action needed to resolve it.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Rà soát một thay đổi bằng hợp đồng, rủi ro và kiểm thử** là cách chuyển code review từ nhận xét bề mặt thành một hoạt động bảo vệ chất lượng. Trước hết hãy hiểu mục tiêu, actor, precondition, postcondition, invariant, error behavior và side effect. Tiếp theo lần theo caller, dữ liệu, consumer và owner; đánh giá tác động, khả năng xảy ra, phát hiện và phục hồi. Chọn test theo ranh giới cần chứng minh, phân biệt điều unit test xác nhận với điều chỉ integration, contract, security hoặc concurrency test mới kiểm tra được. Review comment phải cụ thể và có thể hành động; kết luận approve hay request changes phải dựa trên bằng chứng, đồng thời ghi rõ giới hạn còn lại. Cách làm này giúp nhóm bảo vệ phần mềm **đáng tin cậy, dễ hiểu và dễ thay đổi**, kể cả khi nhiều người cùng tham gia vào một thay đổi.
+**Reviewing a change using contracts, risks, and tests** elevates code review from surface commentary into a systematic quality safeguard. Start by clarifying the goal, actor, preconditions, postconditions, invariants, error behavior, and side effects. Next trace callers, data flows, consumers, and owners; weigh impact, likelihood, detectability, and recoverability. Select tests matching the boundaries needing proof, distinguishing what unit tests confirm from what only integration, contract, security, or concurrency tests can verify. Keep review comments concrete and actionable; ground approve or request-changes decisions in evidence while documenting remaining gaps. This practice keeps software **reliable, understandable, and changeable**, even as multiple people collaborate on a change.

@@ -1,22 +1,22 @@
-# Phát từng phần tử theo nhu cầu bằng bộ sinh trạng thái
+# Emitting Elements on Demand with a Stateful Generator
 
-Khi tạo một nguồn reactive, đôi khi dữ liệu không có sẵn trong một collection để chuyển thành Flux. Thay vào đó, nguồn cần tính giá trị kế tiếp từ trạng thái hiện tại: đếm số lần, sinh chuỗi số, đọc lần lượt từng bản ghi từ cursor hoặc thực hiện một máy trạng thái nhỏ. Nếu muốn mỗi lần downstream yêu cầu dữ liệu thì nguồn chỉ tạo một phần tử, Reactor cung cấp Flux.generate.
+When creating a reactive source, data is sometimes not already available in a collection to convert into a Flux. Instead, the source must compute the next value from its current state: counting iterations, generating a number sequence, reading records one by one from a cursor, or executing a small state machine. If you want the source to produce only one element each time downstream requests data, Reactor provides Flux.generate.
 
-Flux.generate là cách tạo nguồn đồng bộ, có trạng thái và tuân thủ nhu cầu của Reactive Streams. Bộ sinh được gọi theo từng lượt; mỗi lượt chỉ được phát tối đa một phần tử hoặc một tín hiệu kết thúc. Cách này phù hợp với thuật toán tuần tự mà giá trị tiếp theo phụ thuộc vào trạng thái trước đó. Trong module REACTIVE_PROGRAMMING, nó giúp nối việc tạo nguồn với hợp đồng Publisher–Subscriber, backpressure và cách quản lý vòng đời của pipeline.
+Flux.generate is a way to create a synchronous, stateful source that obeys Reactive Streams demand. The generator is called turn by turn; each invocation may emit at most one element or one terminal signal. This fits sequential algorithms where the next value depends on the previous state. In the REACTIVE_PROGRAMMING module, it connects source creation with the Publisher–Subscriber contract, backpressure, and pipeline lifecycle management.
 
-## 1. Flux.generate dùng để làm gì?
+## 1. What is Flux.generate used for?
 
-Flux.generate tạo một Flux bằng một hàm sinh được gọi tuần tự để tạo tín hiệu. Mỗi lần hàm được gọi, nó nhận một SynchronousSink<T>. Hàm có thể phát một phần tử bằng next, kết thúc bình thường bằng complete hoặc kết thúc lỗi bằng error.
+Flux.generate creates a Flux using a generator function invoked sequentially to produce signals. Each time the function is called, it receives a SynchronousSink<T>. The function can emit one element with next, complete normally with complete, or terminate with an error using error.
 
-Đặc điểm quan trọng:
+Key characteristics:
 
-- Bộ sinh là đồng bộ: lời gọi tạo phần tử hoàn tất trước khi lượt sinh tiếp theo diễn ra.
-- Mỗi lượt gọi chỉ được phát tối đa một tín hiệu: một onNext, onComplete hoặc onError.
-- Bộ sinh có thể giữ trạng thái giữa các lượt để quyết định phần tử tiếp theo.
-- Flux.generate tuân thủ nhu cầu: nó không tạo và phát vô hạn phần tử vượt quá lượng downstream đã yêu cầu.
-- Khi có state supplier, mỗi subscription nhận trạng thái ban đầu riêng.
+- The generator is synchronous: the call producing an element finishes before the next generation turn occurs.
+- Each invocation may emit at most one signal: one onNext, onComplete, or onError.
+- The generator can maintain state across turns to decide the next element.
+- Flux.generate obeys demand: it does not produce and emit infinite elements beyond the amount downstream has requested.
+- When a state supplier is provided, each subscription receives its own initial state.
 
-Ví dụ đơn giản tạo một dãy số:
+Simple example generating a number sequence:
 
     Flux<Integer> numbers = Flux.generate(
         () -> 1,
@@ -26,11 +26,11 @@ Ví dụ đơn giản tạo một dãy số:
         }
     );
 
-Nguồn này phát 1, 2, 3, ... theo nhu cầu. Nó không tạo sẵn toàn bộ dãy số; mỗi lần cần thêm phần tử, generator dùng state hiện tại, phát giá trị đó rồi trả về state kế tiếp.
+This source emits 1, 2, 3, ... on demand. It does not pre-generate the entire sequence; each time more elements are needed, the generator uses the current state, emits that value, and returns the next state.
 
-## 2. Ba phần của bộ sinh có trạng thái
+## 2. Three Parts of a Stateful Generator
 
-Overload có trạng thái và hàm cleanup có dạng khái quát:
+The overload with state and a cleanup function has the general form:
 
     Flux.generate(
         stateSupplier,
@@ -38,35 +38,35 @@ Overload có trạng thái và hàm cleanup có dạng khái quát:
         stateConsumer
     );
 
-Ba phần có trách nhiệm khác nhau:
+The three parts have distinct responsibilities:
 
-| Thành phần | Kiểu khái quát | Trách nhiệm |
+| Component | General type | Responsibility |
 |---|---|---|
-| stateSupplier | Callable<S> | Tạo trạng thái ban đầu cho mỗi subscription |
-| generator | BiFunction<S, SynchronousSink<T>, S> | Đọc trạng thái hiện tại, phát một tín hiệu và trả về trạng thái kế tiếp |
-| stateConsumer | Consumer<S> | Dọn dẹp hoặc xử lý trạng thái khi luồng kết thúc hay bị hủy |
+| stateSupplier | Callable<S> | Creates initial state for each subscription |
+| generator | BiFunction<S, SynchronousSink<T>, S> | Reads current state, emits one signal, and returns the next state |
+| stateConsumer | Consumer<S> | Cleans up or handles state when the stream terminates or is cancelled |
 
-State supplier được gọi khi một subscriber đăng ký. Vì vậy, hai subscriber của cùng một Flux có thể bắt đầu từ hai trạng thái độc lập. Generator nhận state hiện tại và sink; nó có thể phát một giá trị hoặc tín hiệu kết thúc rồi trả về state mới. State consumer được gọi khi sequence kết thúc hoặc subscription bị hủy, phù hợp để đóng tài nguyên được tạo cùng trạng thái.
+The state supplier is invoked when a subscriber subscribes. Therefore, two subscribers to the same Flux start from two independent states. The generator receives the current state and the sink; it can emit one value or a terminal signal and return the new state. The state consumer is invoked when the sequence terminates or the subscription is cancelled, making it suitable for closing resources created alongside the state.
 
-Không có state supplier thì có thể dùng overload đơn giản khi generator không cần giữ trạng thái riêng. Tuy nhiên, với thuật toán phụ thuộc vào kết quả trước, state supplier và state transition làm cho vòng đời của nguồn rõ ràng hơn.
+Without a state supplier, you can use the simpler overload when the generator does not need to maintain dedicated state. However, for algorithms that depend on prior results, a state supplier and state transitions make the source's lifecycle clearer.
 
-## 3. SynchronousSink và quy tắc một tín hiệu mỗi lượt
+## 3. SynchronousSink and the One-Signal-Per-Turn Rule
 
-SynchronousSink<T> là đối tượng mà Reactor đưa cho generator để phát tín hiệu. Trong một lần gọi generator, chỉ được phát tối đa một tín hiệu:
+SynchronousSink<T> is the object Reactor passes to the generator to emit signals. Within a single generator invocation, at most one signal may be emitted:
 
-- sink.next(value) phát một phần tử.
-- sink.complete() kết thúc bình thường.
-- sink.error(error) kết thúc do lỗi.
+- sink.next(value) emits one element.
+- sink.complete() terminates normally.
+- sink.error(error) terminates with an error.
 
-Không gọi next hai lần trong cùng một lượt generator. Cũng không gọi next rồi complete trong cùng lượt. Nếu cần phát nhiều phần tử từ một callback hoặc xử lý nguồn callback bất đồng bộ, hãy chọn API tạo nguồn khác phù hợp thay vì ép nhiều tín hiệu vào Flux.generate.
+Do not call next twice in the same generator turn. Nor call next and then complete in the same turn. If you need to emit multiple elements from a single callback or handle asynchronous callback sources, choose another appropriate source-creation API instead of forcing multiple signals into Flux.generate.
 
-Giá trị null không được phát qua Reactive Streams. Nếu không có giá trị, hãy biểu diễn bằng cách kết thúc luồng, dùng một kiểu dữ liệu biểu thị sự vắng mặt hoặc chọn mô hình nguồn phù hợp; không gọi sink.next(null).
+Null values cannot be emitted through Reactive Streams. If there is no value, represent that by terminating the stream, using a data type that represents absence, or choosing a suitable source model; do not call sink.next(null).
 
-Generator được gọi tuần tự. Điều này giúp state transition dễ suy luận: state trả về từ lượt trước trở thành state đầu vào của lượt sau. Không nên lưu cùng một state mutable vào biến dùng chung cho nhiều subscription, bởi như vậy các subscriber có thể can thiệp lẫn nhau.
+The generator is invoked sequentially. This makes state transitions easy to reason about: the state returned from the previous turn becomes the input state for the next turn. Do not store a shared mutable state in a variable shared across multiple subscriptions, because subscribers could interfere with each other.
 
-## 4. Ví dụ: bộ đếm có điểm kết thúc
+## 4. Example: A Bounded Counter
 
-Ví dụ sau tạo ba số đếm ngược. State là số còn lại. Khi state lớn hơn 0, generator phát số hiện tại rồi trả về state giảm một. Khi state bằng 0, generator gửi onComplete.
+The following example produces three countdown numbers. The state is the remaining count. When state is greater than 0, the generator emits the current number and returns state decremented by one. When state reaches 0, the generator sends onComplete.
 
     import reactor.core.publisher.Flux;
 
@@ -90,9 +90,9 @@ Ví dụ sau tạo ba số đếm ngược. State là số còn lại. Khi state
         () -> log.info("Countdown completed")
     );
 
-Với subscriber mặc định yêu cầu dữ liệu không giới hạn, luồng phát lần lượt 3, 2, 1 rồi generator được gọi thêm một lượt để phát onComplete. State consumer nhận state cuối để ghi log hoặc dọn dẹp.
+With a default subscriber requesting unbounded data, the stream emits 3, 2, 1 in order, and then the generator is called one more turn to emit onComplete. The state consumer receives the final state for logging or cleanup.
 
-Kết quả minh họa:
+Illustrative output:
 
     Received 3
     Received 2
@@ -100,13 +100,13 @@ Kết quả minh họa:
     Generator stopped at 0
     Countdown completed
 
-Điểm đáng chú ý là generator không tự chạy hết dãy ngay khi Flux được khai báo. Việc tạo nguồn là lazy; công việc chỉ bắt đầu khi có subscription và demand.
+Notably, the generator does not run through the entire sequence immediately when the Flux is declared. Source creation is lazy; work begins only when there is a subscription and demand.
 
-## 5. Nhu cầu điều khiển số lượt sinh
+## 5. Demand Controls the Number of Generation Turns
 
-Flux.generate tuân thủ backpressure của Reactive Streams. Khi subscriber yêu cầu n phần tử, generator có thể được gọi để tạo tối đa n phần tử onNext cho nhu cầu đó. Khi nhu cầu hữu hạn đã được tiêu thụ, nguồn không tiếp tục phát thêm phần tử cho subscriber cho đến khi có request mới.
+Flux.generate honors Reactive Streams backpressure. When a subscriber requests n elements, the generator can be invoked to produce up to n onNext elements for that demand. Once finite demand is fulfilled, the source stops emitting more elements to the subscriber until a new request arrives.
 
-Ví dụ dùng StepVerifier để kiểm tra một generator vô hạn theo từng đợt:
+Example using StepVerifier to test an infinite generator in batches:
 
     import reactor.core.publisher.Flux;
     import reactor.test.StepVerifier;
@@ -128,23 +128,23 @@ Ví dụ dùng StepVerifier để kiểm tra một generator vô hạn theo từ
         .thenCancel()
         .verify();
 
-Verifier bắt đầu với demand bằng 0 nên chưa có phần tử nào được yêu cầu. thenRequest(2) cho phép hai phần tử đầu, rồi thenRequest(3) cho phép thêm ba phần tử. Nguồn vô hạn được hủy sau phần tử thứ năm. Ví dụ cho thấy generator chỉ tạo phần tử khi có nhu cầu, và cancellation dừng việc sinh tiếp.
+The verifier starts with 0 demand, so no elements are requested yet. thenRequest(2) allows the first two elements, then thenRequest(3) allows three more elements. The infinite source is cancelled after the fifth element. The example shows that the generator creates elements only when there is demand, and cancellation stops further generation.
 
-Demand giới hạn số phần tử phát xuống subscriber; nó không có nghĩa mọi công việc trong generator đều miễn phí. Nếu mỗi lượt thực hiện tính toán nặng hoặc I/O chặn, thời gian xử lý một phần tử vẫn có thể dài. Cần xem xét bản chất của generator và scheduler thực thi nó.
+Demand limits the number of elements emitted downstream; it does not mean every operation inside the generator is free. If each turn performs heavy computation or blocking I/O, processing one element can still take a long time. Consider the nature of the generator and the scheduler executing it.
 
-### 5.1. Nguồn hữu hạn và thời điểm nhận tín hiệu hoàn tất
+### 5.1. Finite sources and when completion is received
 
-Với generator hữu hạn, bộ sinh thường cần một lượt gọi để nhận ra trạng thái đã hết và gọi sink.complete(). Ví dụ countdown ở trên phát giá trị 1 rồi trả state 0; lượt kế tiếp mới gửi onComplete.
+With a finite generator, the generator often needs an extra invocation to detect that the state is exhausted and call sink.complete(). The countdown example above emits 1 and returns state 0; the next turn sends onComplete.
 
-Vì vậy, nếu downstream chỉ yêu cầu đúng số phần tử cuối cùng và không yêu cầu thêm, generator có thể chưa được gọi thêm để phát hiện điều kiện kết thúc. Subscriber có thể cần request tiếp để quan sát terminal signal, hoặc cancel nếu không còn quan tâm đến nguồn. Đây là lý do cần hiểu sự khác nhau giữa số phần tử đã yêu cầu và thời điểm generator kiểm tra trạng thái kết thúc.
+Therefore, if downstream requests only the exact number of remaining elements and requests no more, the generator might not be called again yet to detect the termination condition. The subscriber may need to request again to observe the terminal signal, or cancel if it no longer cares about the source. This is why it is important to understand the difference between the number of requested elements and when the generator checks the termination state.
 
-Với subscriber thông thường yêu cầu không giới hạn, lượt kiểm tra kết thúc diễn ra ngay sau phần tử cuối và subscriber nhận onComplete. Với consumer điều khiển demand thủ công, hãy thiết kế và kiểm thử cả trường hợp demand vừa đủ phần tử cuối.
+With a standard subscriber requesting unbounded demand, the termination-check turn happens right after the last element, and the subscriber receives onComplete. With a consumer managing demand manually, design and test the case where demand matches the exact count of final elements.
 
-## 6. State supplier tạo trạng thái riêng cho từng subscriber
+## 6. State Supplier Creates Per-Subscriber State
 
-Một Flux có thể được subscribe nhiều lần. Nếu state được tạo ở ngoài generator và dùng chung, các subscriber có thể tiếp tục từ cùng một biến đã bị thay đổi. State supplier tránh tình huống này bằng cách tạo trạng thái ban đầu mới cho mỗi subscription.
+A Flux can be subscribed to multiple times. If state were created outside the generator and shared, subscribers could continue from the same mutated variable. A state supplier avoids this by creating a fresh initial state for each subscription.
 
-Ví dụ:
+Example:
 
     Flux<Integer> perSubscriberCounter = Flux.generate(
         () -> 1,
@@ -162,15 +162,15 @@ Ví dụ:
         value -> log.info("Subscriber B: {}", value)
     );
 
-Mỗi subscriber bắt đầu từ 1 và nhận 1, 2, 3. take(3) hủy subscription sau ba phần tử; subscription thứ hai tạo state riêng và không tiếp tục từ 4 của subscriber thứ nhất.
+Each subscriber starts from 1 and receives 1, 2, 3. take(3) cancels the subscription after three elements; the second subscription creates its own state and does not continue from 4 where the first subscriber stopped.
 
-Với state phức tạp, ưu tiên một đối tượng chỉ thuộc về subscription đó. State immutable giúp việc chuyển đổi dễ kiểm tra, còn state mutable có thể tiết kiệm cấp phát nhưng cần bảo đảm không bị chia sẻ sai cách.
+For complex state, prefer an object owned solely by that subscription. Immutable state makes transitions easy to verify, while mutable state can reduce allocations for small state or complex structures, provided it is never shared improperly.
 
-## 7. Dùng generator để đọc tuần tự từ cursor
+## 7. Using a Generator to Read Sequentially from a Cursor
 
-Một ứng dụng có thể cần đọc dữ liệu tuần tự từ cursor hoặc iterator. State của generator giữ cursor hiện tại; mỗi lượt sinh lấy tối đa một bản ghi. Khi hết dữ liệu, generator phát onComplete. State consumer đóng cursor khi sequence kết thúc hoặc bị hủy.
+An application may need to read data sequentially from a cursor or iterator. The generator state holds the current cursor; each generation turn fetches at most one record. When data is exhausted, the generator emits onComplete. The state consumer closes the cursor when the sequence terminates or is cancelled.
 
-Ví dụ dưới đây giả định RowCursor là abstraction do ứng dụng định nghĩa, có hasNext(), next() và close():
+The example below assumes RowCursor is an application-defined abstraction with hasNext(), next(), and close():
 
     interface RowCursor {
         boolean hasNext();
@@ -191,25 +191,25 @@ Ví dụ dưới đây giả định RowCursor là abstraction do ứng dụng �
         RowCursor::close
     );
 
-State supplier mở cursor riêng cho mỗi subscriber. Generator đọc tối đa một bản ghi mỗi lượt. State consumer đóng cursor khi luồng hoàn tất hoặc bị hủy, giúp quản lý tài nguyên gắn với vòng đời subscription.
+The state supplier opens a separate cursor per subscriber. The generator reads at most one record per turn. The state consumer closes the cursor when the stream completes or is cancelled, tying resource management to the subscription lifecycle.
 
-Đây là ví dụ về API đồng bộ. Nếu openCursor(), hasNext() hoặc next() thực hiện I/O chặn, không chạy chúng trên event loop. Có thể chuyển quá trình subscribe và nguồn đồng bộ sang boundedElastic:
+This is an example of a synchronous API. If openCursor(), hasNext(), or next() performs blocking I/O, do not run them on an event loop. You can shift subscription and the synchronous source onto boundedElastic:
 
     Flux<Row> rowsOnWorker =
         rows.subscribeOn(Schedulers.boundedElastic());
 
-subscribeOn đặt quá trình thực thi nguồn trên scheduler phù hợp cho tác vụ blocking. Nó không biến cursor thành API bất đồng bộ và cũng không bảo đảm một thư viện JDBC có thể dừng ngay lập tức khi cancel. Hãy hiểu khả năng hủy của cursor và bảo đảm close() giải phóng tài nguyên an toàn.
+subscribeOn places source execution on a scheduler suited for blocking tasks. It does not turn a cursor into an asynchronous API, nor does it guarantee a JDBC library can stop immediately upon cancel. Understand your cursor's cancellation capabilities and ensure close() releases resources safely.
 
-## 8. State transition: chọn mutable hay immutable?
+## 8. State Transitions: Mutable or Immutable?
 
-Generator có thể dùng state mutable hoặc immutable. Cả hai đều hợp lệ nếu state thuộc riêng một subscription và generator chỉ cập nhật nó theo một trình tự rõ ràng.
+A generator can use mutable or immutable state. Both are valid as long as the state belongs to a single subscription and the generator updates it in a clear sequence.
 
-| Cách lưu state | Ví dụ | Ưu điểm | Điều cần chú ý |
+| State storage approach | Example | Advantages | Things to watch |
 |---|---|---|---|
-| Immutable | Trả về số đếm mới hoặc record mới | Dễ theo dõi thay đổi, ít trạng thái bị sửa tại chỗ | Có thể tạo thêm đối tượng |
-| Mutable | Cập nhật field hoặc phần tử trong mảng | Giảm cấp phát với state nhỏ hoặc cấu trúc phức tạp | Không chia sẻ giữa subscriber; cleanup phải dùng đúng đối tượng |
+| Immutable | Returning a new counter or new record | Easy to track changes, less in-place mutation | Can allocate more objects |
+| Mutable | Updating a field or array element | Reduces allocation for small state or complex structures | Do not share across subscribers; cleanup must use the right object |
 
-Ví dụ state immutable:
+Immutable state example:
 
     record RangeState(int current, int end) {}
 
@@ -226,13 +226,13 @@ Ví dụ state immutable:
         }
     );
 
-Mỗi lượt trả về RangeState mới, nên không có field nào bị sửa tại chỗ. Ví dụ state mutable có thể dùng một đối tượng chứa cursor và cập nhật vị trí đọc. Khi dùng mutable, không lưu đối tượng đó trong biến static hoặc chia sẻ cho nhiều subscription.
+Each turn returns a new RangeState, so no fields are mutated in place. A mutable state example might use an object wrapping a cursor and updating its read position. When using mutable state, do not store that object in a static variable or share it across subscriptions.
 
-## 9. Xử lý lỗi trong generator
+## 9. Error Handling in a Generator
 
-Lỗi có thể xảy ra khi tính giá trị kế tiếp, đọc nguồn dữ liệu hoặc chuyển trạng thái. Nếu generator không thể tiếp tục, nó có thể gửi lỗi qua sink.error(error). Reactor cũng chuyển ngoại lệ phát sinh trong state supplier hoặc generator thành lỗi của publisher.
+Errors can happen when computing the next value, reading a data source, or transitioning state. If the generator cannot continue, it can emit an error via sink.error(error). Reactor also turns exceptions thrown inside the state supplier or generator into publisher errors.
 
-Ví dụ:
+Example:
 
     Flux<Integer> parsedNumbers = Flux.generate(
         () -> 0,
@@ -251,32 +251,32 @@ Ví dụ:
         }
     );
 
-Ở đây EndOfInputException biểu thị nguồn đã hết nên generator hoàn tất bình thường. Lỗi khác kết thúc luồng bằng onError. Không nên dùng một ngoại lệ chung để biểu thị cả hết dữ liệu lẫn lỗi hệ thống nếu hai tình huống cần được xử lý khác nhau.
+Here EndOfInputException indicates the source is exhausted, so the generator completes normally. Any other error terminates the stream with onError. Do not use a single generic exception to represent both end-of-data and system errors if the two situations require different handling.
 
-Nếu lỗi có thể phục hồi, có thể đặt toán tử như onErrorResume ở downstream để chuyển sang nguồn dự phòng. Tuy nhiên, một generator đã phát onError là kết thúc; không thể tiếp tục dùng cùng subscription như thể lỗi chưa xảy ra.
+If an error is recoverable, you can place an operator such as onErrorResume downstream to switch to a fallback source. However, once a generator emits onError it is terminated; you cannot keep using the same subscription as though the error had not occurred.
 
-## 10. Giới hạn của Flux.generate
+## 10. Limitations of Flux.generate
 
-Flux.generate phù hợp với nguồn đồng bộ, tuần tự, mỗi lượt tạo tối đa một phần tử. Không nên dùng nó cho mọi loại nguồn.
+Flux.generate fits synchronous, sequential sources producing at most one element per turn. It should not be used for every kind of source.
 
-- Nếu callback bất đồng bộ có thể phát nhiều sự kiện độc lập, hãy cân nhắc Flux.create hoặc API tích hợp callback phù hợp.
-- Nếu cần đẩy dữ liệu từ một producer đồng bộ nhưng có thể phát nhiều phần tử trong một lần đăng ký, hãy chọn cơ chế tạo nguồn cho phép nhiều lần phát.
-- Nếu thao tác đọc chặn, hãy chuyển nó khỏi event loop bằng scheduler phù hợp hoặc dùng driver bất đồng bộ.
-- Nếu nguồn cần lưu lịch sử hoặc phát lại cho subscriber đến muộn, hãy chọn cơ chế replay hoặc một kho lưu trữ sự kiện thay vì chỉ dùng generator.
+- If an asynchronous callback can emit multiple independent events, consider Flux.create or an appropriate callback integration API.
+- If you need to push data from a synchronous producer that may emit multiple elements within one subscription turn, choose a source-creation mechanism that allows multiple emissions.
+- If read operations block, move them off the event loop with an appropriate scheduler or use an asynchronous driver.
+- If the source must retain history or replay to late subscribers, choose a replay mechanism or an event store rather than relying solely on a generator.
 
-Không gọi sink.next nhiều lần trong cùng một lượt generator để mô phỏng một nguồn push. Quy tắc một tín hiệu mỗi lượt là một phần của hợp đồng của API này.
+Do not call sink.next multiple times in the same generator turn to simulate a push source. The one-signal-per-turn rule is part of this API's contract.
 
-## 11. Kiểm thử generator
+## 11. Testing Generators
 
-StepVerifier giúp kiểm tra các giá trị, tín hiệu kết thúc và cancellation mà không cần chạy một ứng dụng đầy đủ.
+StepVerifier helps verify values, terminal signals, and cancellation without running a full application.
 
-Kiểm tra dãy hữu hạn:
+Testing a finite sequence:
 
     StepVerifier.create(countdown)
         .expectNext(3, 2, 1)
         .verifyComplete();
 
-Kiểm tra generator vô hạn và nhu cầu hữu hạn:
+Testing an infinite generator with finite demand:
 
     StepVerifier.create(sequence, 0)
         .expectSubscription()
@@ -287,7 +287,7 @@ Kiểm tra generator vô hạn và nhu cầu hữu hạn:
         .thenCancel()
         .verify();
 
-Kiểm tra state cleanup khi hủy:
+Testing state cleanup on cancellation:
 
     AtomicBoolean closed = new AtomicBoolean();
 
@@ -310,33 +310,33 @@ Kiểm tra state cleanup khi hủy:
 
     assert closed.get();
 
-Trong bài kiểm thử thực tế, dùng assertion của JUnit hoặc thư viện kiểm thử để xác nhận closed. Ví dụ giả định CursorState có nextValue() và close(); phần quan trọng là state consumer được gọi khi subscription bị hủy.
+In real test code, use JUnit assertions or a testing library to verify closed. The example assumes CursorState has nextValue() and close(); the key point is that the state consumer runs when the subscription is cancelled.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-**Phát nhiều hơn một tín hiệu trong một lượt.** SynchronousSink chỉ cho phép một next hoặc một terminal signal mỗi lần generator được gọi. Hãy chia công việc thành các lượt sinh.
+**Emitting more than one signal in a turn.** SynchronousSink allows only one next or one terminal signal per generator invocation. Split work across generation turns.
 
-**Dùng chung state cho nhiều subscriber.** Tạo state trong state supplier để mỗi subscription có vòng đời độc lập.
+**Sharing state across multiple subscribers.** Create state inside the state supplier so each subscription has an independent lifecycle.
 
-**Giữ tài nguyên mà không cleanup.** Nếu state mở cursor, file hoặc kết nối, cung cấp state consumer để đóng khi complete hoặc cancel.
+**Holding resources without cleanup.** If state opens a cursor, file, or connection, supply a state consumer to close it on complete or cancel.
 
-**Đặt I/O blocking trên event loop.** Generator chạy đồng bộ; thao tác chặn trong generator sẽ chặn thread thực thi nó. Chuyển nguồn blocking sang boundedElastic hoặc dùng API không chặn.
+**Running blocking I/O on an event loop.** The generator runs synchronously; blocking operations inside the generator block whichever thread executes it. Move blocking sources to boundedElastic or use a non-blocking API.
 
-**Nhầm request với số lần generator luôn được gọi trước.** Demand giới hạn số phần tử onNext được phát. Generator hữu hạn có thể cần lượt tiếp theo để phát hiện trạng thái kết thúc, vì vậy hãy kiểm tra cả trường hợp subscriber chỉ yêu cầu đúng số phần tử cuối.
+**Confusing request count with generator turns.** Demand bounds how many onNext elements are emitted. A finite generator may need one additional turn to detect the termination state, so test the case where a subscriber requests only the exact count of final elements.
 
-**Bỏ qua lỗi và trạng thái kết thúc.** Phân biệt hết dữ liệu với lỗi thật; dùng complete cho trường hợp kết thúc bình thường và error cho trường hợp thất bại.
+**Conflating errors and completion states.** Distinguish end-of-data from real errors; use complete for normal termination and error for failure cases.
 
-## 13. Checklist thiết kế nguồn bằng bộ sinh trạng thái
+## 13. Design Checklist for Stateful Generator Sources
 
-Trước khi dùng Flux.generate, hãy xác định:
+Before using Flux.generate, determine:
 
-1. Trạng thái tối thiểu nào cần giữ để tính phần tử tiếp theo?
-2. State supplier có tạo state mới cho mỗi subscriber không?
-3. Mỗi lượt generator có phát tối đa một tín hiệu không?
-4. Điều kiện kết thúc bình thường và điều kiện lỗi được phân biệt rõ chưa?
-5. Nếu state giữ tài nguyên, state consumer có đóng nó khi complete hoặc cancel không?
-6. Generator có thực hiện I/O blocking hoặc tính toán kéo dài không?
-7. Demand hữu hạn có thể làm trì hoãn lượt kiểm tra kết thúc hay cleanup không?
-8. StepVerifier đã kiểm tra giá trị, backpressure, terminal signal và cancellation chưa?
+1. What minimal state must be retained to compute the next element?
+2. Does the state supplier create fresh state for each subscriber?
+3. Does each generator turn emit at most one signal?
+4. Are normal completion conditions and error conditions clearly distinguished?
+5. If state holds a resource, does the state consumer close it on complete or cancel?
+6. Does the generator perform blocking I/O or long-running computation?
+7. Can finite demand delay the termination-check turn or cleanup?
+8. Has StepVerifier verified values, backpressure, terminal signals, and cancellation?
 
-Flux.generate là công cụ phù hợp khi nguồn có thể mô tả như một máy trạng thái đồng bộ: nhận state, phát một phần tử hoặc tín hiệu kết thúc, rồi trả về state tiếp theo. Khi kết hợp state riêng cho từng subscription, nhu cầu downstream và cleanup theo vòng đời, ta có thể tạo nguồn dữ liệu tuần tự, có kiểm soát và dễ kiểm thử trong các pipeline reactive Java.
+Flux.generate is the right tool when a source can be described as a synchronous state machine: receive state, emit one element or a terminal signal, and return the next state. By combining per-subscription state, downstream demand, and lifecycle cleanup, you can build sequential, controlled, and easily testable data sources in Java reactive pipelines.

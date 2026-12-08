@@ -1,16 +1,16 @@
-﻿# Source map
+﻿# Source Maps
 
-Khi một ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL) được biên dịch hoặc chuyển đổi thành mã của một ngôn ngữ khác, người dùng thường đọc và sửa tệp DSL nhưng lỗi lại xuất hiện trong mã được sinh ra. Ví dụ, người dùng viết một quy tắc trong `workflow.dsl`, công cụ chuyển quy tắc đó thành JavaScript, Java hoặc mã cấu hình triển khai; khi chạy, stack trace chỉ ra `generated.js:120`. Nếu không có cách liên hệ vị trí trong mã sinh với vị trí trong DSL ban đầu, người dùng phải tự lần theo nhiều lớp chuyển đổi.
+When a Domain-Specific Language (DSL) is compiled or transformed into code in another language, users typically read and edit the DSL file, yet errors surface in the generated code. For instance, a user writes a rule in `workflow.dsl`, and tooling compiles that rule into JavaScript, Java, or deployment configuration code; at runtime, the stack trace points to `generated.js:120`. Without a way to relate positions in generated code back to positions in the original DSL, users must manually trace through multiple transformation layers.
 
-**Source map (bản đồ nguồn)** là dữ liệu ánh xạ vị trí trong đầu ra được sinh ra về vị trí trong nguồn gốc. Trong quy trình sinh mã DSL, source map giúp IDE, debugger, runtime adapter và công cụ chẩn đoán chỉ lỗi tại dòng và cột mà người viết DSL quen thuộc. Nó cũng hỗ trợ điều hướng từ mã sinh đến cấu trúc DSL tương ứng, xem nội dung nguồn và hiểu vì sao một đoạn đầu ra được tạo ra.
+A **source map** is data that maps positions in generated output back to positions in the original source. In DSL code generation workflows, source maps help IDEs, debuggers, runtime adapters, and diagnostic tools pinpoint errors at the line and column familiar to DSL authors. They also support navigation from generated code to the corresponding DSL construct, viewing source contents, and understanding why a piece of output was produced.
 
-Source map là một phần của thông tin nguồn gốc (source provenance) trong quá trình chuyển đổi. Nó không thay thế parser, AST hoặc mô hình miền; nó giữ quan hệ giữa các biểu diễn sau khi code generator đã biến đổi cấu trúc. Để ánh xạ chính xác, pipeline cần giữ vị trí nguồn từ lexer và parser, truyền thông tin đó qua AST hoặc IR, rồi ghi nhận vị trí đầu ra khi sinh từng đoạn mã.
+Source maps are part of source provenance during transformation. They do not replace parsers, ASTs, or domain models; they preserve relationships between representations after the code generator has restructured them. For accurate mapping, the pipeline must retain source locations from the lexer and parser, propagate them through AST or IR, and record output positions as each code snippet is generated.
 
-## 1. Vì sao code generation cần source map?
+## 1. Why Does Code Generation Need Source Maps?
 
-Một DSL thường được thiết kế để người dùng diễn đạt ý định ở mức miền. Mã sinh ra có thể dài hơn, chứa nhiều hàm hỗ trợ, biến tạm, nhánh điều khiển và lời gọi thư viện. Một cấu trúc DSL ngắn có thể tạo ra hàng chục dòng mã đích.
+A DSL is usually designed for users to express intent at the domain level. Generated code can be much longer, containing helper functions, temporary variables, control branches, and library calls. One short DSL construct can produce dozens of lines of target code.
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 workflow "release" {
@@ -22,7 +22,7 @@ workflow "release" {
 }
 ```
 
-Code generator có thể tạo ra JavaScript gần như sau:
+The code generator might produce JavaScript roughly like:
 
 ```javascript
 const workflow = createWorkflow("release");
@@ -36,25 +36,25 @@ workflow.addTask(
 registerWorkflow(workflow);
 ```
 
-Nếu runtime báo lỗi khi khởi tạo task `publish`, vị trí trong JavaScript có thể là dòng 3 hoặc dòng 4. Người dùng DSL cần được đưa về khai báo `task "publish"` hoặc trường `retries = 3`, thay vì phải đọc mã JavaScript mà họ không trực tiếp viết.
+If the runtime reports an error initializing the `publish` task, the position in JavaScript might be line 3 or line 4. DSL users need to be directed to the `task "publish"` declaration or the `retries = 3` field, rather than having to read JavaScript they did not write directly.
 
-Source map hữu ích trong các tình huống:
+Source maps are useful in these scenarios:
 
-- **Debugging:** stack trace từ mã sinh có thể được chuyển về dòng DSL.
-- **Diagnostics:** lỗi runtime hoặc lỗi từ thư viện đích được gắn với cấu trúc nguồn liên quan.
-- **IDE navigation:** người dùng có thể mở mã nguồn gốc từ một vị trí trong output hoặc ngược lại.
-- **Profiling:** một số công cụ có thể nhóm chi phí thực thi theo cấu trúc DSL nếu runtime cung cấp thông tin tương ứng.
-- **Code review:** người xem đầu ra có thể lần về khai báo DSL đã tạo ra nó.
-- **Build và triển khai:** lỗi ở artifact sinh ra có thể được báo trong tệp cấu hình ban đầu.
+- **Debugging:** stack traces from generated code can be translated back to DSL lines.
+- **Diagnostics:** runtime errors or target-library errors are attached to the relevant source constructs.
+- **IDE navigation:** users can jump to original source from a position in the output, or vice versa.
+- **Profiling:** some tools can aggregate execution costs by DSL construct if the runtime supplies matching data.
+- **Code review:** reviewers of generated output can trace back to the DSL declarations that produced it.
+- **Build and deployment:** errors in generated artifacts can be reported in the original configuration files.
 
-## 2. Source map ánh xạ điều gì?
+## 2. What Does a Source Map Map?
 
-Một source map liên kết ít nhất hai không gian vị trí:
+A source map links at least two position spaces:
 
-1. **Generated position:** vị trí trong mã đầu ra, thường gồm tệp, dòng và cột.
-2. **Original position:** vị trí trong tệp nguồn, chẳng hạn tệp DSL, template hoặc module ban đầu.
+1. **Generated position:** position in output code, typically file, line, and column.
+2. **Original position:** position in source files, such as the initial DSL file, template, or module.
 
-Một ánh xạ có thể được hình dung như sau:
+A mapping can be visualized as:
 
 ```mermaid
 flowchart LR
@@ -63,24 +63,24 @@ flowchart LR
     C --> D[Diagnostic at workflow.dsl:4:9]
 ```
 
-Trong ví dụ, một lệnh được sinh ra ở dòng 7 của JavaScript bắt nguồn từ trường `retries` ở dòng 4 của DSL. Khi lỗi được phát hiện tại mã sinh, công cụ tra source map để tìm vị trí DSL.
+In this example, an instruction generated on line 7 of JavaScript originates from the `retries` field on line 4 of the DSL. When an error is detected in generated code, tooling looks up the source map to locate the DSL position.
 
-Một mapping thường có các thành phần:
+A mapping typically contains:
 
-- Tệp nguồn gốc (source file hoặc source URI).
-- Dòng và cột nguồn.
-- Tệp đầu ra được sinh.
-- Dòng và cột trong đầu ra.
-- Có thể có tên symbol hoặc tên định danh liên quan.
-- Có thể có thông tin về vùng nguồn hoặc phạm vi được ánh xạ.
+- Original source file (source file or source URI).
+- Source line and column.
+- Generated output file.
+- Line and column in output.
+- Optionally, associated symbol names or identifiers.
+- Optionally, information about the mapped source span or range.
 
-Một source map không nhất thiết lưu toàn bộ nội dung hai tệp. Nó có thể chỉ lưu các vị trí và chỉ mục nguồn. Một số định dạng hỗ trợ nhúng nội dung nguồn để debugger hoặc công cụ có thể hiển thị tệp gốc ngay cả khi tệp đó không được triển khai cùng artifact.
+A source map does not necessarily store the full contents of both files. It can store only positions and source indices. Some formats support embedding source contents so debuggers or tools can display original files even when those files are not deployed alongside artifacts.
 
-## 3. Source span từ parser là nền tảng
+## 3. Source Spans from the Parser Are the Foundation
 
-Để tạo source map, code generator cần biết mỗi nút AST hoặc IR bắt nguồn từ đâu. Vì vậy, token và AST nên giữ source span ngay từ đầu pipeline.
+To build a source map, the code generator must know where each AST or IR node originated. Therefore, tokens and ASTs should retain source spans from the very start of the pipeline.
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 service "catalog" {
@@ -88,7 +88,7 @@ service "catalog" {
 }
 ```
 
-AST có thể lưu:
+The AST might store:
 
 ```text
 ServiceDeclaration
@@ -100,9 +100,9 @@ ServiceDeclaration
       span: service.dsl:2:5-2:16
 ```
 
-Khi generator sinh lời gọi `setReplicas(3)`, nó dùng span của `ReplicaProperty` hoặc literal `3` để tạo mapping tương ứng. Nếu AST không lưu vị trí nguồn, generator phải cố gắng suy ra lại từ văn bản, điều này rất khó sau khi parser đã loại bỏ khoảng trắng, chú thích hoặc chuẩn hóa cấu trúc.
+When the generator emits the `setReplicas(3)` call, it uses the span of `ReplicaProperty` or the literal `3` to create the corresponding mapping. If the AST does not retain source positions, the generator must attempt to infer them back from text—which is very difficult after the parser has stripped whitespace, comments, or normalized structure.
 
-Một cấu trúc vị trí có thể được biểu diễn trong Java:
+A position structure can be represented in Java:
 
 ```java
 record SourceId(String uri) {}
@@ -116,45 +116,45 @@ record SourceSpan(
 ) {}
 ```
 
-Các chỉ số dòng/cột và offset phải có quy ước rõ ràng. Ví dụ, offset có thể dùng UTF-16 code unit nếu nguồn được lưu bằng Java `String`; một định dạng source map khác có thể yêu cầu cột bắt đầu từ 0. Chuyển đổi giữa quy ước nội bộ và định dạng ngoài cần được thực hiện ở adapter, không nên để mỗi generator tự chọn.
+Line/column indices and offsets must follow explicit conventions. For example, offsets can use UTF-16 code units if sources are stored in Java `String`s; another source map format might require 0-based columns. Conversions between internal conventions and external formats should happen in adapters, not chosen ad-hoc by each generator.
 
-## 4. Mapping theo điểm và mapping theo vùng
+## 4. Point Mapping vs. Range Mapping
 
-### 4.1. Mapping theo điểm
+### 4.1. Point Mapping
 
-Một mapping theo điểm liên kết một vị trí đầu ra với một vị trí nguồn. Ví dụ, điểm bắt đầu của lời gọi `createTask` được liên kết với vị trí bắt đầu của khai báo `task` trong DSL.
+A point mapping links one output position to one source position. For example, the start of the `createTask` call links to the start of the `task` declaration in the DSL.
 
-Cách này đủ cho nhiều debugger và định dạng source map phổ biến. Khi công cụ nhận vị trí lỗi, nó tìm mapping gần nhất phù hợp theo quy tắc của định dạng.
+This suffices for many debuggers and standard source map formats. When tooling receives an error position, it finds the nearest matching mapping according to format rules.
 
-### 4.2. Mapping theo vùng
+### 4.2. Range Mapping
 
-Mapping theo vùng liên kết một đoạn đầu ra với một source span. Ví dụ, toàn bộ lời gọi:
+A range mapping links an output segment to a source span. For instance, the entire call:
 
 ```javascript
 createTask("publish", { retries: 3 });
 ```
 
-có thể bắt nguồn từ toàn bộ khai báo task trong DSL. Mapping theo vùng hữu ích cho công cụ cần chọn hoặc tô sáng cả cấu trúc nguồn.
+can originate from the entire task declaration in the DSL. Range mapping is useful for tools that need to select or highlight whole source constructs.
 
-Một số định dạng source map chỉ lưu các điểm mapping rời rạc. Khi đó, công cụ có thể suy ra vùng bằng cách dùng mapping tiếp theo hoặc thông tin span bổ sung. Nếu cần vùng chính xác, pipeline có thể giữ metadata riêng hoặc dùng định dạng nội bộ phong phú hơn.
+Some source map formats only store discrete mapping points. In those cases, tools can infer ranges using the next mapping or supplemental span information. If exact ranges are required, the pipeline can retain separate metadata or use a richer internal format.
 
-### 4.3. Granularity của mapping
+### 4.3. Mapping Granularity
 
-Granularity (mức độ chi tiết) quyết định ánh xạ ở cấp độ nào:
+Granularity determines at what level mappings are recorded:
 
-- Toàn bộ tệp DSL tới toàn bộ tệp sinh.
-- Một khai báo tới một khối mã sinh.
-- Một thuộc tính tới một biểu thức hoặc lời gọi.
-- Một biểu thức con tới một toán tử hoặc literal.
-- Một token nguồn tới một token đầu ra.
+- Whole DSL file to whole generated file.
+- One declaration to one generated code block.
+- One property to one expression or call.
+- One sub-expression to one operator or literal.
+- One source token to one output token.
 
-Mapping càng chi tiết thì điều hướng và chẩn đoán càng chính xác, nhưng dữ liệu source map lớn hơn và generator cần ghi nhiều metadata hơn. Mapping quá thô có thể khiến mọi lỗi trong một tệp được trỏ về cùng một dòng, làm giảm giá trị thực tế.
+Finer granularity makes navigation and diagnostics more precise, yet increases source map size and requires the generator to record more metadata. Overly coarse mappings can cause every error in a file to point to the same line, reducing practical value.
 
-Một lựa chọn cân bằng thường là ánh xạ ở cấp độ khai báo và biểu thức có thể gây lỗi. Các ký tự cú pháp được sinh tự động như dấu ngoặc hoặc dấu chấm phẩy có thể không cần mapping riêng nếu chúng không đại diện cho một phần nguồn cụ thể.
+A balanced choice is usually mapping at declaration levels and at expressions that can fail. Auto-generated syntactic punctuation such as braces or semicolons may not need separate mappings if they do not represent a specific source part.
 
-## 5. Source map trong các bước biến đổi
+## 5. Source Maps Across Transformation Steps
 
-Code generation có thể gồm nhiều bước thay vì chuyển thẳng từ DSL sang mã đích:
+Code generation can span multiple steps instead of going straight from DSL to target code:
 
 ```mermaid
 flowchart TD
@@ -167,21 +167,21 @@ flowchart TD
     D -. generated mappings .-> E
 ```
 
-Ví dụ:
+For example:
 
-1. DSL khai báo một task.
-2. AST được chuyển thành mô hình workflow.
-3. Mô hình được hạ xuống IR đơn giản hơn.
-4. IR được sinh thành JavaScript.
-5. Một optimizer gộp hoặc tách biểu thức trước khi ghi output.
+1. DSL declares a task.
+2. AST is converted into a workflow model.
+3. The model is lowered into simpler IR.
+4. IR is generated into JavaScript.
+5. An optimizer merges or splits expressions before writing output.
 
-Mỗi bước có thể tạo nút mới, gộp nhiều nút hoặc loại bỏ cấu trúc cũ. Nếu metadata nguồn không được truyền qua, mapping bị mất trước khi generator cuối cùng có thể ghi nó.
+Each step may create new nodes, combine multiple nodes, or remove old structures. If source metadata is not forwarded, mappings are lost before the final generator can emit them.
 
-Một quy tắc hữu ích là mọi nút được tạo ra trong quá trình biến đổi nên giữ thông tin nguồn gốc (origin metadata), nếu nó có thể được quy về một hoặc nhiều cấu trúc nguồn. Khi một nút mới kết hợp nhiều nút nguồn, metadata có thể chứa nhiều origin hoặc một span bao trùm tùy mục tiêu chẩn đoán.
+A useful rule is that every node created during transformation should carry origin metadata if it can be attributed to one or more source constructs. When a new node combines multiple source nodes, metadata can hold multiple origins or a covering span depending on diagnostic goals.
 
-## 6. Giữ source origin trong AST và IR
+## 6. Retaining Source Origins in AST and IR
 
-Có thể gắn nguồn gốc trực tiếp vào mỗi nút:
+Origins can be attached directly to every node:
 
 ```java
 sealed interface IrNode permits CallNode, LiteralNode, BlockNode {
@@ -200,7 +200,7 @@ record LiteralNode(
 ) implements IrNode {}
 ```
 
-Cách này đơn giản khi mỗi nút có một nguồn chính. Nhưng một nút IR có thể được tạo từ nhiều nút DSL. Ví dụ, generator biến một biểu thức `a and b` thành nhánh điều khiển với nhiều lệnh. Có thể cần một cấu trúc origin phong phú hơn:
+This is simple when each node has one primary source. However, an IR node can be produced from multiple DSL nodes. For instance, the generator lowers an expression `a and b` into control branches with multiple instructions. A richer origin structure may be needed:
 
 ```java
 record Origin(
@@ -209,15 +209,15 @@ record Origin(
 ) {}
 ```
 
-`description` có thể mô tả quan hệ như “điều kiện của rule” hoặc “giá trị mặc định được suy ra”. Không phải mọi định dạng source map bên ngoài đều hỗ trợ nhiều nguồn gốc cho một vị trí đầu ra, nhưng metadata nội bộ có thể giữ chúng để diagnostics chọn vị trí phù hợp.
+`description` can describe the relationship, such as “rule condition” or “inferred default value”. Not every external source map format supports multiple origins for one output position, yet internal metadata can retain them so diagnostics pick the right location.
 
-Cần tránh gắn một span tùy tiện vào mọi nút chỉ để không bị null. Nếu helper code do compiler sinh ra không bắt nguồn từ một cấu trúc DSL cụ thể, nên đánh dấu nó là generated/synthetic thay vì trỏ sai đến một dòng người dùng.
+Avoid attaching an arbitrary span to every node solely to avoid nulls. If compiler-generated helper code does not originate from a specific DSL construct, mark it as generated/synthetic instead of pointing inaccurately to a user line.
 
-## 7. Sinh mã có ghi nhận vị trí đầu ra
+## 7. Code Generation That Records Output Positions
 
-Một code generator có thể dùng writer chuyên dụng để theo dõi dòng và cột đầu ra. Trước khi sinh đoạn mã từ một nút IR, generator ghi nhận vị trí hiện tại và thêm mapping từ vị trí đó đến source span của nút.
+A code generator can use a dedicated writer to track output lines and columns. Before emitting code from an IR node, the generator records the current position and adds a mapping from that position to the node's source span.
 
-Ví dụ Java giản lược:
+Simplified Java example:
 
 ```java
 final class CodeWriter {
@@ -254,9 +254,9 @@ final class CodeWriter {
 }
 ```
 
-Ví dụ chỉ minh họa nguyên tắc. Writer thực tế cần xử lý CRLF, Unicode và quy ước cột của định dạng source map. Nếu định dạng đích đếm UTF-16 code unit, `column++` theo `char` có thể phù hợp với Java `String`; nếu định dạng đếm code point hoặc byte, cần cách tính khác.
+This example only illustrates the principle. A real writer must handle CRLF, Unicode, and the column convention of the source map format. If the target format counts UTF-16 code units, `column++` per `char` may fit Java `String`s; if the format counts code points or bytes, a different calculation is needed.
 
-Một API sinh mã có thể được thiết kế theo dạng:
+A code generation API can be structured as:
 
 ```java
 void emitExpression(ExpressionNode node) {
@@ -267,11 +267,11 @@ void emitExpression(ExpressionNode node) {
 }
 ```
 
-`mark` ghi nhận vị trí đầu ra hiện tại cùng nguồn gốc của node. Một số generator cần `markStart` và `markEnd` để lưu vùng. Việc đánh dấu nên được tập trung trong writer hoặc mapping builder để các generator con không tự tính cột theo cách khác nhau.
+`mark` records the current output position along with the node's origin. Some generators need `markStart` and `markEnd` to store ranges. Marking should be centralized in the writer or mapping builder so sub-generators do not compute columns inconsistently.
 
-## 8. Một ví dụ mapping từ DSL sang JavaScript
+## 8. Example Mapping from DSL to JavaScript
 
-Nguồn DSL:
+DSL source:
 
 ```text
 rule "large-order" {
@@ -280,7 +280,7 @@ rule "large-order" {
 }
 ```
 
-Mã sinh:
+Generated code:
 
 ```javascript
 registerRule("large-order", (context) => {
@@ -290,23 +290,23 @@ registerRule("large-order", (context) => {
 });
 ```
 
-Một bảng mapping minh họa:
+An illustrative mapping table:
 
-| Generated position | Original position | Nguồn gốc |
+| Generated position | Original position | Origin |
 |---|---|---|
-| `generated.js:1:1` | `rules.dsl:1:1` | Khai báo rule |
-| `generated.js:2:3` | `rules.dsl:2:5` | Biểu thức `when` |
-| `generated.js:2:7` | `rules.dsl:2:10` | Truy cập `order.total` |
-| `generated.js:3:5` | `rules.dsl:3:5` | Hành động `approve(order)` |
-| `generated.js:4:1` | `rules.dsl:1:1` | Kết thúc khối rule hoặc cấu trúc bao ngoài |
+| `generated.js:1:1` | `rules.dsl:1:1` | Rule declaration |
+| `generated.js:2:3` | `rules.dsl:2:5` | `when` expression |
+| `generated.js:2:7` | `rules.dsl:2:10` | `order.total` access |
+| `generated.js:3:5` | `rules.dsl:3:5` | `approve(order)` action |
+| `generated.js:4:1` | `rules.dsl:1:1` | End of rule block or enclosing structure |
 
-Bảng trên chỉ là ví dụ khái niệm. Một source map thực tế có thể chỉ ghi một số điểm mapping, dùng chỉ số dòng/cột bắt đầu từ 0 và mã hóa các segment theo định dạng cụ thể.
+The table above is a conceptual example. A real source map may record only selected mapping points, use 0-based line/column indices, and encode segments according to a specific format.
 
-Khi runtime ném lỗi bên trong `approve`, debugger có thể đưa người dùng về dòng hành động trong DSL. Nếu lỗi xuất phát từ điều kiện, nó có thể trỏ về biểu thức `order.total >= 1000`.
+When the runtime throws an error inside `approve`, the debugger can bring the user to the action line in the DSL. If the error stems from the condition, it can point to the `order.total >= 1000` expression.
 
-## 9. Source map v3 cho JavaScript
+## 9. Source Map v3 for JavaScript
 
-Trong hệ sinh thái JavaScript, Source Map v3 là một định dạng phổ biến để liên kết mã sinh với nguồn gốc. Một tệp source map thường là JSON với các trường như:
+In the JavaScript ecosystem, Source Map v3 is a widespread format for linking generated code to original sources. A source map file is typically JSON with fields such as:
 
 ```json
 {
@@ -320,25 +320,25 @@ Trong hệ sinh thái JavaScript, Source Map v3 là một định dạng phổ b
 }
 ```
 
-Ý nghĩa tổng quát:
+General meaning:
 
-- `version`: phiên bản định dạng source map.
-- `file`: tên tệp đầu ra được ánh xạ.
-- `sourceRoot`: tiền tố tùy chọn cho các đường dẫn nguồn.
-- `sources`: danh sách nguồn gốc.
-- `sourcesContent`: nội dung nguồn tương ứng nếu được nhúng.
-- `names`: danh sách tên định danh có thể được tham chiếu trong mapping.
-- `mappings`: chuỗi mã hóa các mapping giữa vị trí sinh và vị trí nguồn.
+- `version`: source map format version.
+- `file`: name of the mapped output file.
+- `sourceRoot`: optional prefix for source paths.
+- `sources`: list of original sources.
+- `sourcesContent`: corresponding source contents if embedded.
+- `names`: list of identifier names that can be referenced in mappings.
+- `mappings`: encoded string of mappings between generated positions and source positions.
 
-Trong Source Map v3, `mappings` được chia theo dòng đầu ra bằng dấu `;`; các segment trong một dòng được phân cách bằng dấu `,`. Một segment mã hóa các trường delta bằng Base64 VLQ. Các trường thường gồm cột đầu ra, chỉ số nguồn, dòng nguồn, cột nguồn và tùy chọn chỉ số tên. Việc dùng delta giúp chuỗi mapping gọn hơn.
+In Source Map v3, `mappings` is split by output line using `;`; segments within a line are separated by `,`. Each segment encodes delta fields using Base64 VLQ. Fields typically include generated column, source index, original line, original column, and an optional name index. Using deltas keeps the mapping string compact.
 
-Ví dụ JSON trên chỉ minh họa cấu trúc trường; giá trị `mappings` cần được tạo theo đúng thuật toán Base64 VLQ và quy tắc delta của định dạng. Không nên tự ghép chuỗi mapping bằng tay trong compiler thực tế. Hãy dùng thư viện hoặc triển khai tuân thủ đặc tả đã được kiểm thử.
+The JSON example above only illustrates field structure; `mappings` values must be produced strictly according to the Base64 VLQ algorithm and delta rules of the format. Do not manually assemble mapping strings in a production compiler. Use a tested, spec-compliant library or implementation.
 
-Một số source map hỗ trợ comment hoặc URL tham chiếu từ tệp JavaScript đến tệp `.map`, để browser hoặc debugger biết nơi tải mapping. Cách triển khai phụ thuộc công cụ build và môi trường chạy.
+Some source maps support comments or URLs referencing the `.map` file from the JavaScript file so browsers or debuggers know where to load mappings. Implementation details depend on build tooling and runtime environments.
 
-## 10. Ánh xạ nhiều nguồn và sourceRoot
+## 10. Mapping Multiple Sources and sourceRoot
 
-Một tệp đầu ra có thể được sinh từ nhiều tệp DSL hoặc module:
+One output file can be generated from multiple DSL files or modules:
 
 ```text
 main.dsl
@@ -346,9 +346,9 @@ modules/sales.dsl
 modules/billing.dsl
 ```
 
-JavaScript đầu ra có thể chứa mã của cả ba nguồn. Source map cần lưu danh sách nguồn và mỗi segment chỉ đến nguồn tương ứng.
+The output JavaScript may contain code from all three sources. The source map must store the source list, with each segment pointing to its corresponding source.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -364,21 +364,21 @@ Ví dụ:
 }
 ```
 
-`sourceRoot` có thể dùng làm tiền tố chung để tránh lặp đường dẫn. Tuy nhiên, đường dẫn cần được chuẩn hóa nhất quán giữa máy build, máy phát triển và máy triển khai. Tránh ghi đường dẫn tuyệt đối chứa tên người dùng hoặc cấu trúc thư mục nội bộ vào artifact phát hành nếu không cần thiết.
+`sourceRoot` can act as a shared prefix to avoid repeating paths. However, paths must be normalized consistently across build machines, developer machines, and deployment hosts. Avoid recording absolute paths containing usernames or internal directory layouts in release artifacts when unnecessary.
 
-Nếu hai module có cùng tên tệp nhưng nằm ở thư mục khác nhau, source map cần giữ URI hoặc đường dẫn phân biệt. Chỉ dùng basename có thể làm debugger mở nhầm nguồn.
+If two modules share the same filename in different directories, the source map must retain distinguishing URIs or paths. Using basenames alone can make debuggers open the wrong source.
 
-## 11. Nguồn được sinh từ template hoặc nguồn trung gian
+## 11. Sources Generated from Templates or Intermediate Sources
 
-Một DSL có thể được chuyển qua template trước khi thành mã đích. Ví dụ:
+A DSL may pass through templates before becoming target code. For example:
 
 ```text
 DSL -> template engine -> JavaScript -> minifier -> bundle.js
 ```
 
-Nếu chỉ tạo source map ở bước cuối mà không giữ mapping từ template sang DSL, công cụ có thể chỉ đưa người dùng về template, không phải DSL ban đầu.
+If a source map is created only at the final step without keeping mappings from template to DSL, tooling may only point users to the template, not the original DSL.
 
-Mỗi bước chuyển đổi nên tạo hoặc truyền source map:
+Each transformation step should produce or forward source maps:
 
 ```mermaid
 flowchart LR
@@ -390,16 +390,16 @@ flowchart LR
     C -. map 3 .-> D
 ```
 
-Các map có thể được hợp thành (compose) để tạo mapping trực tiếp từ bundle cuối về DSL. Nếu không hợp thành, debugger có thể cần đi qua nhiều lớp trung gian hoặc chỉ thấy vị trí của bước chuyển đổi gần nhất.
+Maps can be composed to create a direct mapping from the final bundle back to the DSL. Without composition, debuggers may have to step through multiple intermediate layers or see only the nearest transformation step's position.
 
-## 12. Hợp thành source map
+## 12. Source Map Composition
 
-Giả sử:
+Suppose:
 
-- Map A liên kết vị trí trong JavaScript với vị trí trong template.
-- Map B liên kết vị trí trong template với vị trí trong DSL.
+- Map A links positions in JavaScript to positions in the template.
+- Map B links positions in the template to positions in the DSL.
 
-Muốn ánh xạ JavaScript trực tiếp về DSL, cần tra Map A để lấy vị trí template, sau đó dùng vị trí đó tra Map B để lấy vị trí DSL.
+To map JavaScript directly back to the DSL, look up Map A to find the template position, then use that position to look up Map B for the DSL position.
 
 ```mermaid
 flowchart LR
@@ -407,189 +407,189 @@ flowchart LR
     B --> C[Original DSL position]
 ```
 
-Quá trình này gọi là source map composition hoặc chaining. Nó cần xử lý trường hợp một vị trí trung gian không có mapping, mapping chỉ có điểm gần nhất, hoặc nhiều nguồn gốc hội tụ vào cùng một đoạn đầu ra.
+This process is called source map composition or chaining. It must handle cases where an intermediate position has no mapping, mappings only have nearest points, or multiple origins converge into one output segment.
 
-Khi compose, không nên chỉ ghép hai chuỗi `mappings`. Cần giải mã từng map thành cấu trúc mapping, tra cứu theo quy tắc của định dạng rồi tạo map mới. Nếu một bước biến đổi làm mất vị trí hoặc thay đổi nội dung mà không cung cấp map, độ chính xác cuối cùng sẽ bị giới hạn.
+When composing, do not merely concatenate two `mappings` strings. Decode each map into a mapping structure, resolve according to format rules, and generate a new map. If a transformation step drops positions or alters content without supplying a map, final accuracy will be limited.
 
-## 13. Mapping khi tối ưu hóa và biến đổi IR
+## 13. Mappings Under Optimization and IR Transformations
 
-Optimizer có thể biến đổi mã theo nhiều cách:
+Optimizers can transform code in many ways:
 
-- Inline một hàm.
-- Gộp biểu thức hằng.
-- Xóa nhánh không thể chạy.
-- Tách một biểu thức thành nhiều biến tạm.
-- Gộp nhiều câu lệnh thành một lời gọi.
-- Sinh thêm helper hoặc wrapper.
+- Inlining a function.
+- Folding constant expressions.
+- Eliminating unreachable branches.
+- Splitting an expression into multiple temporary variables.
+- Merging multiple statements into one call.
+- Emitting additional helpers or wrappers.
 
-Các biến đổi này làm quan hệ nguồn-đích không còn một-một.
+These transformations break one-to-one source-to-target relationships.
 
-### 13.1. Một nguồn sinh nhiều đoạn đầu ra
+### 13.1. One Source Producing Multiple Output Snippets
 
-Một biểu thức DSL có thể được lặp lại trong mã sinh, ví dụ điều kiện được dùng trong cả nhánh kiểm tra và thông báo lỗi. Hai vị trí đầu ra có thể cùng ánh xạ về một source span.
+A DSL expression may be duplicated in generated code, such as a condition used in both a check branch and an error message. Two output positions can map back to the same source span.
 
-### 13.2. Nhiều nguồn sinh một đoạn đầu ra
+### 13.2. Multiple Sources Producing One Output Snippet
 
-Một lời gọi đầu ra có thể kết hợp nhiều phần nguồn, chẳng hạn một biểu thức điều kiện được tạo từ hai biểu thức DSL và một toán tử do generator chèn. Một vị trí đầu ra thường chỉ có một mapping chính trong định dạng đơn giản; metadata nội bộ có thể giữ nhiều origins để diagnostics chọn nguồn phù hợp.
+An output call may combine multiple source parts, such as a conditional expression built from two DSL expressions and a generator-inserted operator. An output position usually holds only one primary mapping in simple formats; internal metadata can retain multiple origins so diagnostics choose the right source.
 
-### 13.3. Mã không có nguồn trực tiếp
+### 13.3. Code Without Direct Source
 
-Runtime helper, import, wrapper hoặc boilerplate do compiler tạo ra có thể không tương ứng với một đoạn DSL cụ thể. Các lựa chọn:
+Runtime helpers, imports, wrappers, or compiler-generated boilerplate may not correspond to a specific DSL snippet. Options include:
 
-- Để vị trí đó không có mapping.
-- Ánh xạ về khai báo DSL bao ngoài nếu lỗi trong helper có ý nghĩa đối với khai báo đó.
-- Gắn nhãn là mã compiler-generated để debugger có thể bỏ qua hoặc hiển thị riêng.
+- Leaving that position unmapped.
+- Mapping to the enclosing DSL declaration if an error in the helper is meaningful for that declaration.
+- Labeling it as compiler-generated code so debuggers can skip or display it separately.
 
-Không nên ánh xạ toàn bộ boilerplate về dòng đầu tệp một cách tùy tiện. Điều đó khiến mọi lỗi nội bộ đều xuất hiện như thể người dùng viết sai dòng đầu tiên.
+Do not arbitrarily map all boilerplate to line 1 of the file. That makes every internal error appear as if the user wrote a mistake on the first line.
 
-## 14. Xử lý vị trí không có mapping
+## 14. Handling Unmapped Positions
 
-Không phải mọi vị trí trong output đều có mapping. Khi debugger hoặc diagnostics yêu cầu tra vị trí không được ánh xạ, hệ thống cần có chính sách:
+Not every position in output has a mapping. When a debugger or diagnostic queries an unmapped position, the system needs a policy:
 
-- Tìm mapping gần nhất trước đó trên cùng dòng nếu định dạng hỗ trợ.
-- Tìm mapping gần nhất theo quy tắc của source map.
-- Hiển thị vị trí trong mã sinh nếu không tìm được nguồn.
-- Đưa ra thông báo “compiler-generated code” nếu vị trí thuộc helper.
-- Dùng source span của cấu trúc cha khi vị trí con không có mapping riêng.
+- Find the nearest preceding mapping on the same line if supported by the format.
+- Find the nearest mapping per source map rules.
+- Show the position in generated code if no source can be found.
+- Emit a “compiler-generated code” notice if the position belongs to a helper.
+- Use the enclosing parent construct's source span when a child position lacks its own mapping.
 
-Chính sách cần tránh tạo cảm giác chính xác giả. Nếu chỉ có mapping ở cấp độ service, không nên hiển thị một cột cụ thể trong biểu thức như thể nó đã được ghi chính xác.
+Policies should avoid creating a false sense of precision. If mappings exist only at the service level, do not highlight a specific column inside an expression as though it were recorded accurately.
 
-## 15. Mapping tên và định danh
+## 15. Name and Identifier Mapping
 
-Một số định dạng source map có danh sách `names` để liên kết tên định danh trong output với tên trong nguồn. Điều này hữu ích khi minifier đổi tên biến hoặc compiler chuyển tên DSL thành tên target khác.
+Some source map formats include a `names` list to link output identifiers to source names. This helps when minifiers rename variables or compilers transform DSL names into target names.
 
-Ví dụ:
+Example:
 
 ```text
 DSL:       task "publish"
 Generated: const t_17 = createTask(...)
 ```
 
-Source map có thể giữ thông tin tên `publish` hoặc symbol miền tương ứng, giúp debugger hiển thị tên có ý nghĩa hơn. Tuy nhiên, tên DSL không phải lúc nào cũng tương đương tên biến JavaScript; một task có thể được biểu diễn bằng nhiều biến hoặc không có biến riêng.
+The source map can retain `publish` or the corresponding domain symbol name, helping debuggers display meaningful names. However, DSL names do not always correspond directly to JavaScript variables; one task might be represented by multiple variables or none at all.
 
-Nếu DSL có symbol table, generator có thể gắn stable symbol ID bên cạnh tên hiển thị. ID ổn định hữu ích cho navigation và refactoring hơn tên chuỗi đơn thuần, nhất là khi người dùng đổi tên hoặc có shadowing.
+If the DSL has a symbol table, the generator can attach stable symbol IDs alongside display names. Stable IDs are more helpful for navigation and refactoring than plain name strings, especially when users rename symbols or shadowing occurs.
 
-## 16. Source map và diagnostics runtime
+## 16. Source Maps and Runtime Diagnostics
 
-Runtime thường báo lỗi theo vị trí mã sinh, ví dụ stack trace JavaScript có file, line và column. Một adapter có thể chuyển từng frame qua source map để tạo stack trace thân thiện với DSL.
+Runtimes usually report errors by generated code position, such as JavaScript stack traces with file, line, and column. An adapter can translate each frame through the source map to create a DSL-friendly stack trace.
 
-Quy trình:
+Workflow:
 
-1. Runtime phát sinh exception tại generated file và vị trí cụ thể.
-2. Error adapter xác định source map tương ứng với artifact và revision.
-3. Adapter tra mapping để tìm source file và vị trí DSL.
-4. Diagnostic được tạo với thông điệp runtime, source span gốc và thông tin frame.
-5. IDE mở đúng tệp và đánh dấu đoạn DSL liên quan.
+1. Runtime throws an exception at a specific generated file and position.
+2. Error adapter locates the source map matching the artifact and revision.
+3. Adapter looks up mappings to find the source file and DSL position.
+4. Diagnostic is created with runtime message, original source span, and frame info.
+5. IDE opens the exact file and highlights the relevant DSL snippet.
 
-Cần giữ liên hệ giữa artifact và source map đúng phiên bản. Nếu JavaScript được triển khai từ revision A nhưng source map tải về thuộc revision B, stack trace có thể trỏ sai. Artifact và map nên được tạo, đóng gói và phát hành như một cặp có định danh hoặc hash chung.
+The link between artifact and the exact version of the source map must be maintained. If JavaScript from revision A is deployed while the loaded source map belongs to revision B, stack traces can point to wrong places. Artifacts and maps should be generated, packaged, and released as a pair sharing an identifier or hash.
 
-Nếu exception được ném trong một hàm thư viện không có mapping, adapter có thể giữ frame gốc và bổ sung frame DSL gần nhất ở phía trên. Không nên loại bỏ mọi frame không map được vì chúng có thể cần thiết để chẩn đoán lỗi trong runtime hoặc thư viện.
+If an exception is thrown inside a library function with no mapping, the adapter can retain the original frame and add the nearest DSL frame above it. Do not discard all unmapped frames because they may be needed to diagnose bugs in the runtime or library.
 
-## 17. Source map cho các ngôn ngữ đích khác nhau
+## 17. Source Maps for Different Target Languages
 
-Khái niệm source map không giới hạn ở JavaScript. Các nền tảng có thể dùng định dạng hoặc cơ chế debug mapping riêng:
+The source map concept is not confined to JavaScript. Platforms can use their own debug mapping formats or mechanisms:
 
-- **JavaScript:** Source Map v3 thường được dùng với mã chuyển đổi, bundle và minification.
-- **Java:** thông tin debug trong class file, như bảng số dòng (LineNumberTable) và thông tin biến cục bộ khi được bật, liên kết bytecode với mã nguồn Java. Nếu DSL sinh Java rồi biên dịch, cần bảo đảm vị trí Java được sinh phản ánh vị trí DSL hoặc cung cấp một lớp mapping bổ sung.
-- **JVM source debugging:** JSR-45 SMAP được thiết kế để ánh xạ mã đã biến đổi về nguồn như JSP hoặc ngôn ngữ sinh mã khác trong môi trường JVM hỗ trợ.
-- **Web assets:** CSS và các tài nguyên được bundle cũng có thể dùng source map để đưa lỗi hoặc vị trí style về nguồn ban đầu.
+- **JavaScript:** Source Map v3 is widely used with transpiled, bundled, and minified code.
+- **Java:** debug info inside class files, such as line number tables (LineNumberTable) and local variable tables when enabled, links bytecode to Java source. If a DSL generates Java and compiles it, ensure generated Java positions reflect DSL positions or provide an extra mapping layer.
+- **JVM source debugging:** JSR-45 SMAP was designed to map transformed code back to sources such as JSP or other generated languages on supporting JVMs.
+- **Web assets:** CSS and bundled assets can also use source maps to trace errors or style rules back to original sources.
 
-Không nên giả định mọi debugger hiểu cùng một định dạng. Code generator cần biết công cụ đích mong đợi mapping nào và tạo metadata tương thích.
+Do not assume all debuggers understand the same format. The code generator must know which mapping target tools expect and produce compatible metadata.
 
-## 18. Source map và bảo mật
+## 18. Source Maps and Security
 
-Source map có thể chứa nội dung nguồn gốc, tên biến, tên module, đường dẫn tệp và cấu trúc nội bộ. Những thông tin này hữu ích khi debug nhưng có thể tiết lộ chi tiết không nên công khai trong artifact production.
+Source maps can contain original source contents, variable names, module names, file paths, and internal structures. This information is helpful when debugging, yet can expose details that should not be public in production artifacts.
 
-Cần quyết định:
+Decisions to make:
 
-- Có nhúng `sourcesContent` hay không.
-- Có phát hành source map công khai hay chỉ lưu trong hệ thống nội bộ.
-- Có loại bỏ đường dẫn tuyệt đối hoặc thông tin máy build không.
-- Có giữ tên symbol nội bộ hoặc thông tin secret không.
-- Ai được phép tải source map và nội dung nguồn.
-- Source map có được lưu cùng artifact và kiểm soát quyền truy cập không.
+- Whether to embed `sourcesContent`.
+- Whether to publish source maps publicly or keep them internal.
+- Whether to strip absolute paths or build machine details.
+- Whether internal symbol names or sensitive information are retained.
+- Who is authorized to download source maps and source contents.
+- Whether source maps are stored with artifacts under access control.
 
-Không bao giờ đưa secret hoặc giá trị cấu hình nhạy cảm vào source map. Nếu DSL nguồn chứa token hoặc mật khẩu, cần xử lý dữ liệu nhạy cảm trước khi nhúng nội dung nguồn. Việc bỏ `sourcesContent` không tự động bảo vệ mọi thông tin, vì tên tệp và mapping vẫn có thể tiết lộ cấu trúc dự án.
+Never put secrets or sensitive configuration values into source maps. If the source DSL contains tokens or passwords, sanitize sensitive data before embedding source content. Simply omitting `sourcesContent` does not automatically protect everything, because filenames and mappings can still reveal project layout.
 
-## 19. Hiệu năng và kích thước source map
+## 19. Source Map Performance and Size
 
-Mapping quá chi tiết có thể làm source map lớn, tăng thời gian sinh mã, thời gian tải và bộ nhớ của debugger. Có thể tối ưu bằng cách:
+Overly granular mappings can bloat source maps, increasing code generation time, load times, and debugger memory usage. Optimizations include:
 
-- Chỉ tạo mapping ở những điểm có giá trị chẩn đoán.
-- Dùng delta encoding hoặc định dạng nén phù hợp.
-- Tránh lặp tên và đường dẫn nguồn.
-- Chỉ nhúng nội dung nguồn khi môi trường cần.
-- Tách source map development và production.
-- Giữ mapping ở cấp độ biểu thức hoặc khai báo thay vì từng ký tự nếu đủ chính xác.
-- Compose map ở bước build thay vì tính lại trong runtime.
+- Generating mappings only at points with diagnostic value.
+- Using delta encoding or appropriate compression formats.
+- Avoiding repeating source names and paths.
+- Embedding source contents only when required by the environment.
+- Separating development and production source maps.
+- Keeping mappings at expression or declaration granularity rather than per-character when sufficient.
+- Composing maps at build time instead of recomputing at runtime.
 
-Tuy nhiên, giảm mapping quá mức làm debugger kém hữu ích. Mức chi tiết nên được quyết định dựa trên cách người dùng debug DSL và kích thước artifact thực tế.
+However, reducing mappings too aggressively makes debuggers less useful. Granularity should be chosen based on how users debug the DSL and practical artifact sizes.
 
-## 20. Kiểm thử source map
+## 20. Testing Source Maps
 
-Source map cần được kiểm thử cùng code generator. Không chỉ xác nhận tệp `.map` tồn tại, mà cần kiểm tra mapping trỏ đúng về nguồn.
+Source maps should be tested alongside the code generator. Do not merely assert that a `.map` file exists; verify mappings point accurately to the source.
 
-### 20.1. Kiểm thử mapping cơ bản
+### 20.1. Basic Mapping Tests
 
-Tạo một DSL nhỏ với một khai báo và xác nhận vị trí đầu ra tương ứng với source span mong đợi. Có thể kiểm tra trực tiếp cấu trúc mapping sau khi giải mã.
+Create a small DSL with one declaration and assert output positions match expected source spans. Decoded mapping structures can be inspected directly.
 
-### 20.2. Kiểm thử nhiều nguồn
+### 20.2. Multi-Source Tests
 
-Sinh output từ nhiều module và xác nhận mỗi đoạn mã trỏ đến đúng source URI, kể cả khi hai tệp có cùng basename.
+Generate output from multiple modules and assert each snippet points to the exact source URI, even when two files share the same basename.
 
-### 20.3. Kiểm thử biến đổi IR
+### 20.3. IR Transformation Tests
 
-Kiểm tra các trường hợp inline, constant folding, helper generation và biểu thức bị tách. Đảm bảo mapping vẫn trỏ về nguồn gốc có ý nghĩa.
+Test inlining, constant folding, helper generation, and split expressions. Ensure mappings still point to meaningful origins.
 
-### 20.4. Kiểm thử round-trip vị trí
+### 20.4. Position Round-Trip Tests
 
-Với các vị trí nguồn đã biết:
+Given known source positions:
 
-1. Chọn source span trong DSL.
-2. Sinh mã và source map.
-3. Tìm mapping tương ứng trong output.
-4. Tra ngược về nguồn.
-5. Xác nhận tệp, dòng, cột hoặc vùng nằm trong giới hạn mong đợi.
+1. Select a source span in the DSL.
+2. Generate code and source map.
+3. Locate the corresponding mapping in output.
+4. Look up back to source.
+5. Assert file, line, column, or range fall within expected bounds.
 
-Do source map có thể chỉ lưu điểm chứ không lưu vùng chính xác, tiêu chí kiểm thử cần phù hợp với granularity đã chọn.
+Since source maps may store points rather than exact spans, test criteria must match the chosen granularity.
 
-### 20.5. Kiểm thử lỗi runtime
+### 20.5. Runtime Error Tests
 
-Tạo một lỗi có chủ đích trong đoạn mã sinh từ một biểu thức DSL. Chạy runtime, lấy vị trí generated stack frame và xác nhận adapter đưa lỗi về đúng tệp DSL.
+Introduce a deliberate error inside code generated from a DSL expression. Run the runtime, capture the generated stack frame position, and assert the adapter translates the error back to the exact DSL file.
 
-### 20.6. Kiểm thử artifact và revision
+### 20.6. Artifact and Revision Tests
 
-Đảm bảo source map thuộc đúng phiên bản mã sinh, không bị cache hoặc triển khai nhầm giữa hai revision. Kiểm tra hash hoặc build ID được lưu cùng artifact.
+Ensure source maps match the right generated code version without being cached or mismatched between two revisions. Verify hashes or build IDs stored alongside artifacts.
 
-## 21. Quy trình triển khai source map trong DSL compiler
+## 21. Workflow for Implementing Source Maps in a DSL Compiler
 
-Một quy trình thực tế có thể gồm:
+A practical workflow may include:
 
-1. **Giữ source span từ lexer:** mỗi token có vị trí bắt đầu và kết thúc.
-2. **Truyền span vào AST:** nút cú pháp lưu source origin tương ứng.
-3. **Giữ origin qua IR:** các phép biến đổi phải truyền, hợp nhất hoặc đánh dấu metadata nguồn.
-4. **Thiết kế writer có vị trí:** code generator theo dõi dòng/cột của output.
-5. **Đánh dấu khi sinh đoạn mã:** trước khi ghi mã từ một node, thêm mapping từ generated position về source origin.
-6. **Xử lý mã tổng hợp:** phân biệt helper do compiler sinh với mã bắt nguồn từ DSL.
-7. **Xuất source map:** dùng định dạng tương thích với ngôn ngữ đích và debugger.
-8. **Compose qua các bước build:** hợp thành mapping nếu có template, transpiler, bundler hoặc minifier.
-9. **Đóng gói theo revision:** bảo đảm output và map có cùng build ID hoặc hash.
-10. **Tích hợp diagnostics:** chuyển stack trace và lỗi runtime về nguồn DSL.
-11. **Kiểm thử mapping:** kiểm tra nhiều nguồn, Unicode, biến đổi IR và vị trí không có mapping.
-12. **Áp dụng chính sách bảo mật:** kiểm soát nội dung nguồn và đường dẫn được phát hành.
+1. **Preserve source spans from the lexer:** every token has start and end positions.
+2. **Pass spans into the AST:** syntax nodes store their corresponding source origins.
+3. **Preserve origins through IR:** transformations must propagate, merge, or mark source metadata.
+4. **Design a position-tracking writer:** the code generator tracks output lines and columns.
+5. **Mark when emitting snippets:** before writing code from a node, record a mapping from generated position to source origin.
+6. **Handle synthetic code:** distinguish compiler-generated helpers from DSL-derived code.
+7. **Emit source maps:** use formats compatible with the target language and debugger.
+8. **Compose across build steps:** chain mappings when templates, transpilers, bundlers, or minifiers exist.
+9. **Package by revision:** ensure output and map share the same build ID or hash.
+10. **Integrate diagnostics:** translate stack traces and runtime errors back to DSL sources.
+11. **Test mappings:** test multi-source, Unicode, IR transformations, and unmapped positions.
+12. **Apply security policies:** control published source contents and paths.
 
-## 22. Nguyên tắc thiết kế
+## 22. Design Principles
 
-- **Giữ source origin từ sớm:** không chờ đến code generation mới tìm cách đoán nguồn gốc.
-- **Dùng source span nhất quán:** thống nhất offset, dòng, cột và quy ước encoding.
-- **Chọn granularity phù hợp:** đủ chi tiết để debug nhưng không tạo metadata quá lớn.
-- **Truyền origin qua mọi phép biến đổi:** IR mới cần giữ hoặc giải thích nguồn gốc của nó.
-- **Phân biệt mã sinh và mã từ DSL:** không ánh xạ boilerplate tùy tiện về một dòng nguồn.
-- **Hỗ trợ nhiều nguồn:** giữ URI hoặc định danh đầy đủ, tránh nhầm tệp cùng tên.
-- **Compose mapping đúng cách:** giải mã và hợp thành theo quy tắc định dạng, không ghép chuỗi thô.
-- **Gắn map với artifact:** source map phải khớp chính xác phiên bản mã được chạy.
-- **Giữ diagnostics có ngữ cảnh:** runtime error nên giữ cả frame nguồn DSL và frame thư viện cần thiết.
-- **Bảo vệ thông tin nguồn:** không phát hành nội dung hoặc đường dẫn nhạy cảm ngoài ý muốn.
-- **Kiểm thử bằng vị trí thực:** xác nhận stack trace và mapping đưa người dùng về đúng đoạn DSL.
+- **Keep source origins early:** do not wait until code generation to try guessing origins.
+- **Use consistent source spans:** standardize offsets, lines, columns, and encoding conventions.
+- **Choose appropriate granularity:** detailed enough to debug without bloating metadata.
+- **Propagate origins across every transformation:** new IR must preserve or explain its origins.
+- **Distinguish generated code from DSL code:** do not arbitrarily map boilerplate to a source line.
+- **Support multiple sources:** keep full URIs or identifiers, avoiding confusion between same-named files.
+- **Compose mappings properly:** decode and compose according to format rules rather than raw string concatenation.
+- **Bind maps to artifacts:** source maps must exactly match the executed code version.
+- **Keep contextual diagnostics:** runtime errors should preserve both DSL source frames and necessary library frames.
+- **Protect source information:** do not unintentionally publish sensitive content or paths.
+- **Test with real positions:** confirm stack traces and mappings return users to exact DSL snippets.
 
-Source map giúp nối mã được sinh ra với ngôn ngữ mà người dùng thực sự viết. Khi vị trí nguồn được giữ từ lexer qua AST và IR, code generator ghi nhận vị trí đầu ra nhất quán, các bước build hợp thành mapping đúng cách và runtime dùng map cùng revision với artifact, lỗi trong mã đích có thể được hiển thị tại DSL ban đầu. Điều đó làm cho quá trình sinh mã dễ gỡ lỗi, dễ tích hợp IDE và đáng tin cậy hơn khi DSL được triển khai qua nhiều tầng chuyển đổi.
+Source maps bridge generated code with the language users actually wrote. When source positions are retained from the lexer through AST and IR, the code generator records output positions consistently, build steps compose mappings accurately, and the runtime uses maps from the same revision as artifacts, errors in target code can be displayed directly in the original DSL. That makes code generation easier to debug, easier to integrate into IDEs, and more reliable when DSLs are deployed across multiple transformation layers.

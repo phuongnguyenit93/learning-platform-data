@@ -1,134 +1,134 @@
-# Chính sách, giá và hợp đồng có phiên bản theo thời gian
+# Time-Versioned Policies, Prices, and Contracts
 
-Trong Domain-Driven Design (DDD), nhiều quy tắc nghiệp vụ thay đổi theo thời gian. Giá bán hôm nay có thể khác giá hôm qua; chính sách hoàn tiền có thể được cập nhật từ đầu tháng sau; hợp đồng có thể được ký hôm nay nhưng chỉ có hiệu lực từ một ngày trong tương lai. Khi cần giải thích một quyết định cũ, hệ thống phải biết **phiên bản nào có hiệu lực tại thời điểm nghiệp vụ xảy ra**.
+In Domain-Driven Design (DDD), many business rules change over time. Today's selling price may differ from yesterday's; a refund policy may be updated starting next month; a contract may be signed today yet only take effect on a future date. When an old decision needs to be explained, the system must know **which version was effective at the time the business event occurred**.
 
-Nếu chỉ lưu một giá trị hiện tại rồi ghi đè khi có thay đổi, lịch sử sẽ biến mất. Một đơn hàng cũ có thể bị tính lại theo giá mới; một yêu cầu đã được duyệt có thể không giải thích được vì sao policy lúc đó cho phép; một tranh chấp hợp đồng có thể không xác định được điều khoản mà hai bên đã chấp thuận.
+If you only store a current value and overwrite it when changes happen, history disappears. An old order might be recalculated at a new price; an approved request might become unexplainable as to why the policy permitted it at that time; a contract dispute might fail to identify the terms both parties agreed to.
 
-Cách tiếp cận là mô hình hóa **phiên bản, khoảng hiệu lực và lịch sử thay đổi** như dữ liệu nghiệp vụ có chủ đích. Cần phân biệt thời điểm một sự kiện có hiệu lực trong thế giới nghiệp vụ với thời điểm hệ thống ghi nhận thông tin đó. Khi hai thời điểm này có thể khác nhau, mô hình bitemporal giúp trả lời cả “điều gì đúng vào lúc đó?” và “lúc đó hệ thống đã biết điều gì?”.
+The approach is to model **versions, effective periods, and change history** as intentional business data. You must distinguish when an event takes effect in the business world from when the system records that information. When these two points in time can differ, a bitemporal model helps answer both "what was true back then?" and "what did the system know back then?".
 
-## 1. Vì sao chính sách, giá và hợp đồng cần phiên bản?
+## 1. Why Do Policies, Prices, and Contracts Need Versions?
 
-### 1.1. Ghi đè giá trị hiện tại làm mất căn cứ của quyết định cũ
+### 1.1. Overwriting current values erases the basis for past decisions
 
-Giả sử một sản phẩm có giá 1.000.000 VND trong tháng 3 và tăng lên 1.100.000 VND từ ngày 1 tháng 4.
+Suppose a product costs 1,000,000 VND in March and increases to 1,100,000 VND starting April 1.
 
-Nếu bảng Product chỉ lưu một field `current_price`, sau khi cập nhật giá, hệ thống không còn biết:
+If the `Product` table only stores a single `current_price` field, after updating the price the system no longer knows:
 
-- Đơn hàng ngày 20 tháng 3 đã được báo giá bao nhiêu?
-- Giá 1.100.000 có hiệu lực từ ngày nào?
-- Một thay đổi giá được nhập ngày 5 tháng 4 nhưng áp dụng hồi tố từ ngày 1 tháng 4 có ý nghĩa gì?
-- Nhân viên đã nhìn thấy mức giá nào khi tạo đơn?
+- What price was quoted for an order on March 20?
+- From what date did the 1,100,000 price take effect?
+- What does a price change entered on April 5 but applied retroactively from April 1 mean?
+- What price did the staff member see when creating the order?
 
-Lịch sử giá cần là dữ liệu có thể truy vấn, không chỉ là một bản ghi log khó liên kết với quyết định nghiệp vụ.
+Price history must be queryable data, not just a log entry hard to link back to business decisions.
 
-### 1.2. Policy thay đổi nhưng quyết định cũ phải giữ được ý nghĩa
+### 1.2. Policies change, yet past decisions must retain their meaning
 
-Một chính sách hoàn tiền có thể cho phép hoàn trong 30 ngày. Sau đó doanh nghiệp thay đổi thành 14 ngày từ một ngày hiệu lực cụ thể.
+A refund policy might allow refunds within 30 days. Later, the business changes it to 14 days from a specific effective date.
 
-Nếu hệ thống chỉ giữ policy mới, việc xem lại yêu cầu hoàn tiền được xử lý trước ngày thay đổi sẽ có nguy cơ áp dụng sai quy tắc. Cần xác định policy version tại thời điểm đánh giá và lưu căn cứ của quyết định.
+If the system only keeps the new policy, reviewing a refund request processed before the change date risks applying the wrong rule. You must resolve the policy version at the evaluation time and preserve the basis of the decision.
 
-### 1.3. Hợp đồng có nhiều mốc thời gian khác nhau
+### 1.3. Contracts have multiple distinct temporal milestones
 
-Một hợp đồng có thể:
+A contract can be:
 
-- Được soạn vào ngày 10 tháng 5.
-- Được hai bên ký ngày 15 tháng 5.
-- Có hiệu lực từ ngày 1 tháng 6.
-- Được sửa đổi bằng phụ lục ngày 20 tháng 8.
-- Hết hạn ngày 31 tháng 12.
+- Drafted on May 10.
+- Signed by both parties on May 15.
+- Effective starting June 1.
+- Amended by an addendum on August 20.
+- Expired on December 31.
 
-Ngày ký, ngày có hiệu lực, ngày hệ thống nhận tài liệu và ngày chấm dứt là các khái niệm khác nhau. Gộp chúng thành một field `updated_at` sẽ làm mất ý nghĩa nghiệp vụ.
+Signing date, effective date, date the system received the document, and termination date are distinct concepts. Collapsing them into a single `updated_at` field destroys business meaning.
 
-## 2. Hai loại thời gian quan trọng: Valid Time và Transaction Time
+## 2. Two Crucial Types of Time: Valid Time and Transaction Time
 
-### 2.1. Valid Time — thời gian hiệu lực trong nghiệp vụ
+### 2.1. Valid Time — effective time in the business
 
-Valid Time mô tả khoảng thời gian mà một sự thật được xem là đúng trong thế giới nghiệp vụ.
+Valid Time describes the period during which a fact is considered true in the business world.
 
-Ví dụ:
+Examples:
 
-- Giá mới có hiệu lực từ ngày 1 tháng 4.
-- Chính sách bảo hành áp dụng cho sản phẩm bán từ ngày 1 tháng 7.
-- Hợp đồng có hiệu lực từ ngày 1 tháng 6 đến hết ngày 31 tháng 12.
-- Một khách hàng thuộc hạng Gold từ ngày 15 tháng 2.
+- A new price takes effect from April 1.
+- A warranty policy applies to products sold from July 1.
+- A contract is effective from June 1 through the end of December 31.
+- A customer holds Gold tier status starting February 15.
 
-Valid Time trả lời: **sự thật này có hiệu lực khi nào?**
+Valid Time answers: **when is this fact effective?**
 
-### 2.2. Transaction Time — thời gian hệ thống ghi nhận
+### 2.2. Transaction Time — when the system recorded it
 
-Transaction Time mô tả khoảng thời gian một phiên bản thông tin tồn tại trong hệ thống lưu trữ hoặc được hệ thống xem là thông tin đã biết.
+Transaction Time describes the period during which a version of information exists in storage or is treated by the system as known information.
 
-Ví dụ:
+Examples:
 
-- Nhân viên nhập giá mới vào hệ thống ngày 28 tháng 3.
-- Một thay đổi chính sách được ghi nhận ngày 5 tháng 4 nhưng có hiệu lực từ ngày 1 tháng 4.
-- Một phụ lục hợp đồng ký ngày 20 tháng 8 được tải lên hệ thống ngày 22 tháng 8.
+- A staff member enters a new price into the system on March 28.
+- A policy change is recorded on April 5 but takes effect from April 1.
+- A contract addendum signed on August 20 is uploaded to the system on August 22.
 
-Transaction Time trả lời: **hệ thống biết và lưu phiên bản thông tin này từ khi nào?**
+Transaction Time answers: **from when did the system know and store this version of the information?**
 
-### 2.3. Hai thời gian có thể khác nhau
+### 2.3. The two times can differ
 
-Giả sử ngày 5 tháng 4, doanh nghiệp phát hiện giá áp dụng từ ngày 1 tháng 4 đã được nhập sai. Hệ thống cần sửa dữ liệu để phản ánh đúng giá có hiệu lực từ ngày 1 tháng 4.
+Suppose on April 5, the business discovers that the price effective from April 1 was entered incorrectly. The system must correct the data to reflect the right price effective from April 1.
 
-- Valid Time bắt đầu: 1 tháng 4.
-- Transaction Time bắt đầu của thông tin sửa: 5 tháng 4.
+- Valid Time start: April 1.
+- Transaction Time start of the corrected information: April 5.
 
-Từ đó có hai câu hỏi khác nhau:
+This leads to two distinct questions:
 
-1. Giá nào có hiệu lực ngày 2 tháng 4 theo thông tin hệ thống đang biết hiện nay?
-2. Vào ngày 2 tháng 4, hệ thống đã tin rằng giá nào đang có hiệu lực?
+1. Which price is effective on April 2 according to what the system knows today?
+2. On April 2, which price did the system believe was in effect?
 
-Câu thứ nhất hỏi theo Valid Time của dữ liệu hiện tại. Câu thứ hai cần cả Transaction Time để tái hiện tri thức tại thời điểm lịch sử.
+The first question queries by Valid Time of current data. The second requires Transaction Time as well to reconstruct historical knowledge.
 
-### 2.4. Ví dụ dòng thời gian
+### 2.4. Timeline example
 
 ~~~mermaid
 gantt
-    title Ví dụ thay đổi giá có hiệu lực hồi tố
+    title Example of a retroactively effective price change
     dateFormat YYYY-MM-DD
     axisFormat %d/%m
     section Valid Time
-    Giá A có hiệu lực :a1, 2026-03-01, 31d
-    Giá B có hiệu lực :a2, 2026-04-01, 30d
+    Price A effective :a1, 2026-03-01, 31d
+    Price B effective :a2, 2026-04-01, 30d
     section Transaction Time
-    Hệ thống ghi Giá B lần đầu :b1, 2026-04-05, 10d
-    Hệ thống ghi bản sửa Giá B :b2, 2026-04-15, 15d
+    System records Price B initially :b1, 2026-04-05, 10d
+    System records Price B correction :b2, 2026-04-15, 15d
 ~~~
 
-Sơ đồ chỉ minh họa hai trục thời gian. Một mô hình bitemporal thực tế cần giữ lại cả phiên bản thông tin cũ và phiên bản sửa, thay vì ghi đè.
+The diagram only illustrates the two time axes. A real bitemporal model must retain both the old version and the corrected version rather than overwriting.
 
-## 3. Mô hình khoảng thời gian hiệu lực
+## 3. Modeling Effective Time Periods
 
-### 3.1. Dùng khoảng nửa mở [from, to)
+### 3.1. Using half-open intervals [from, to)
 
-Một quy ước dễ xử lý là dùng khoảng nửa mở:
+A convenient convention is a half-open interval:
 
 \[
 [from, to)
 \]
 
-Nghĩa là thời điểm bắt đầu được tính vào khoảng, còn thời điểm kết thúc không được tính vào khoảng.
+This means the start time is included in the interval, while the end time is excluded from the interval.
 
-Ví dụ:
+Examples:
 
-- Phiên bản A: [2026-03-01, 2026-04-01).
-- Phiên bản B: [2026-04-01, 2026-05-01).
+- Version A: `[2026-03-01, 2026-04-01)`.
+- Version B: `[2026-04-01, 2026-05-01)`.
 
-Tại đúng 2026-04-01T00:00, chỉ phiên bản B có hiệu lực. Không có khoảng trống hoặc chồng lấn ở ranh giới.
+At exactly `2026-04-01T00:00`, only Version B is effective. There is no gap or overlap at the boundary.
 
-### 3.2. Vì sao không nên dùng hai đầu đều inclusive?
+### 3.2. Why avoid having both ends inclusive?
 
-Nếu cả hai đầu đều inclusive, hai phiên bản liền kề có thể cùng đúng tại thời điểm chuyển tiếp. Nếu cả hai đầu đều exclusive, lại có thể xuất hiện khoảng trống.
+If both ends are inclusive, two adjacent versions can both be true at the transition point. If both ends are exclusive, a gap can appear.
 
-Khoảng nửa mở giúp phép kiểm tra nhất quán:
+Half-open intervals keep the check consistent:
 
 ~~~text
 from <= instant AND instant < to
 ~~~
 
-Nếu `to` không có giá trị, khoảng có thể được hiểu là chưa xác định ngày kết thúc hoặc kéo dài vô hạn theo quy ước của domain.
+If `to` has no value, the period can be interpreted as having an undetermined end date or extending indefinitely according to the domain's convention.
 
-### 3.3. Value Object cho khoảng hiệu lực
+### 3.3. Value Object for an effective period
 
 ~~~java
 public record EffectivePeriod(
@@ -163,52 +163,52 @@ public record EffectivePeriod(
 }
 ~~~
 
-Value Object bảo vệ invariant của khoảng thời gian. Các phép so sánh phải thống nhất với quy ước nửa mở và kiểu thời gian được chọn.
+The Value Object protects the interval's invariants. Comparison operations must align with the half-open convention and the chosen temporal type.
 
-### 3.4. Chọn kiểu thời gian theo ngữ nghĩa
+### 3.4. Choosing temporal types by semantics
 
-Không phải mọi mốc thời gian đều nên dùng `Instant`.
+Not every timestamp should use `Instant`.
 
-| Kiểu | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 |---|---|---|
-| `Instant` | Một thời điểm tuyệt đối trên timeline | Event được ghi nhận lúc 08:30 UTC |
-| `LocalDate` | Ngày lịch không gắn múi giờ | Chính sách áp dụng từ ngày 1 tháng 6 |
-| `LocalDateTime` | Ngày và giờ địa phương chưa gắn timezone | Lịch hẹn 09:00 theo giờ địa phương, chưa biết vùng |
-| `ZonedDateTime` | Ngày giờ cùng múi giờ cụ thể | Hạn đóng cửa theo `Asia/Ho_Chi_Minh` |
-| `OffsetDateTime` | Ngày giờ cùng UTC offset | Timestamp có offset trong API |
+| `Instant` | An absolute point on the timeline | Event recorded at 08:30 UTC |
+| `LocalDate` | Calendar date without a timezone | Policy effective from June 1 |
+| `LocalDateTime` | Local date and time without a timezone | Appointment at 09:00 local time, region unknown |
+| `ZonedDateTime` | Date and time with a specific timezone | Closing deadline in `Asia/Ho_Chi_Minh` |
+| `OffsetDateTime` | Date and time with a UTC offset | Timestamp with offset in an API |
 
-Giá có hiệu lực theo ngày kinh doanh thường phù hợp với `LocalDate`. Một event xảy ra tại một thời điểm tuyệt đối thường phù hợp với `Instant`. Một lịch chạy lúc 09:00 theo múi giờ của chi nhánh cần lưu cả giờ địa phương và ZoneId.
+Prices effective by business date usually fit `LocalDate`. An event occurring at an absolute instant usually fits `Instant`. A schedule running at 09:00 in a branch's timezone needs to store both local time and `ZoneId`.
 
-Không nên dùng `LocalDateTime` để đại diện một thời điểm toàn cầu nếu không có timezone hoặc offset.
+Do not use `LocalDateTime` to represent a global instant without a timezone or offset.
 
-## 4. Version bất biến và vòng đời phiên bản
+## 4. Immutable Versions and Version Lifecycle
 
-### 4.1. Tạo phiên bản mới thay vì sửa nội dung đã có hiệu lực
+### 4.1. Create a new version instead of editing already effective content
 
-Khi policy hoặc price version đã được công bố và có thể đã được dùng để ra quyết định, nên xem nội dung phiên bản đó là bất biến.
+Once a policy or price version has been published and may have been used to make decisions, treat that version's content as immutable.
 
-Thay đổi chính sách tạo một version mới:
+A policy change creates a new version:
 
-- Policy `REFUND`, revision 4: tối đa 30 ngày.
-- Policy `REFUND`, revision 5: tối đa 14 ngày.
+- Policy `REFUND`, revision 4: maximum 30 days.
+- Policy `REFUND`, revision 5: maximum 14 days.
 
-Version 4 vẫn tồn tại để giải thích quyết định cũ. Version 5 có khoảng hiệu lực riêng.
+Version 4 continues to exist to explain past decisions. Version 5 has its own effective period.
 
-### 4.2. Tách nội dung phiên bản khỏi trạng thái phát hành
+### 4.2. Separating version content from publication status
 
-Một phiên bản có thể trải qua các trạng thái:
+A version can go through states:
 
-- Draft: đang soạn và chưa được áp dụng.
-- Approved: đã được phê duyệt.
-- Scheduled: đã lên lịch có hiệu lực trong tương lai.
-- Published/Active: đã được công bố hoặc đang được áp dụng.
-- Retired: không còn được dùng cho quyết định mới.
+- Draft: being authored and not yet applied.
+- Approved: approved.
+- Scheduled: scheduled to take effect in the future.
+- Published/Active: published or currently in effect.
+- Retired: no longer used for new decisions.
 
-Trạng thái vòng đời và khoảng hiệu lực là hai khía cạnh khác nhau. Một version có thể đã được phê duyệt nhưng chưa đến ngày hiệu lực. Một version cũ có thể đã hết hiệu lực nhưng vẫn phải được giữ để tra cứu lịch sử.
+Lifecycle status and effective period are two separate aspects. A version may be approved yet not have reached its effective date. An old version may have expired yet still must be kept for historical lookup.
 
-Không nên chỉ dựa vào field `status = ACTIVE` để xác định phiên bản áp dụng. Cần kiểm tra cả scope và khoảng Valid Time.
+Do not rely solely on `status = ACTIVE` to determine the applicable version. Both scope and Valid Time interval must be checked.
 
-### 4.3. Mô hình version
+### 4.3. Version model
 
 ~~~java
 public record PolicyVersion(
@@ -235,26 +235,26 @@ public record PolicyVersion(
 }
 ~~~
 
-`contentHash` có thể giúp xác minh nội dung tài liệu hoặc rule set đã công bố. Hash không thay thế chữ ký, audit hay cơ chế lưu trữ bất biến.
+`contentHash` can help verify published document or rule set contents. A hash does not replace signatures, auditing, or immutable storage mechanisms.
 
-## 5. Chính sách có phiên bản theo thời gian
+## 5. Time-Versioned Policies
 
-### 5.1. Policy cần định danh và scope rõ ràng
+### 5.1. Policies need clear identity and scope
 
-Một policy không chỉ có mã và revision. Nó thường áp dụng trong một phạm vi cụ thể:
+A policy does not only have a code and revision. It typically applies within a specific scope:
 
-- Loại sản phẩm.
-- Quốc gia hoặc khu vực.
-- Kênh bán hàng.
-- Nhóm khách hàng.
-- Loại giao dịch.
-- Đơn vị kinh doanh.
+- Product category.
+- Country or region.
+- Sales channel.
+- Customer segment.
+- Transaction type.
+- Business unit.
 
-Hai policy cùng tên có thể hợp lệ nếu áp dụng cho scope khác nhau. Vì vậy, truy vấn policy phải xác định đủ scope trước khi tìm version hiệu lực.
+Two policies with the same name can both be valid if they apply to different scopes. Therefore, policy queries must specify the full scope before finding the effective version.
 
-### 5.2. Truy vấn policy tại một thời điểm
+### 5.2. Querying a policy at a point in time
 
-Ví dụ truy vấn:
+Example query:
 
 ~~~sql
 SELECT *
@@ -266,20 +266,20 @@ WHERE policy_code = :policy_code
   AND publication_state = 'PUBLISHED';
 ~~~
 
-Truy vấn phải trả về đúng một version cho scope và thời điểm đã chọn. Nếu không có version hoặc có nhiều version cùng khớp, đó là lỗi dữ liệu/quy tắc cần được phát hiện; không nên chọn tùy tiện bằng `LIMIT 1`.
+The query must return exactly one version for the selected scope and timestamp. If no version or multiple versions match, that is a data/rule error that should be detected; do not pick arbitrarily with `LIMIT 1`.
 
-### 5.3. Quyết định nghiệp vụ cần ghi lại version đã dùng
+### 5.3. Business decisions must record the version used
 
-Giả sử hệ thống đánh giá một yêu cầu hoàn tiền ngày 12 tháng 4 bằng policy revision 4. Một tháng sau revision 5 được công bố.
+Suppose the system evaluates a refund request on April 12 using policy revision 4. A month later, revision 5 is published.
 
-Hồ sơ quyết định nên giữ:
+The decision record should retain:
 
-- Policy ID và revision.
-- Thời điểm đánh giá.
-- Ngày nghiệp vụ dùng để xác định hiệu lực.
-- Kết quả và reason code.
-- Các dữ kiện đầu vào cần thiết để giải thích.
-- Người hoặc quy trình khởi tạo quyết định.
+- Policy ID and revision.
+- Evaluation timestamp.
+- Business date used to determine validity.
+- Outcome and reason codes.
+- Necessary input facts for explanation.
+- User or process that initiated the decision.
 
 ~~~java
 public record PolicyDecision(
@@ -293,38 +293,38 @@ public record PolicyDecision(
 }
 ~~~
 
-Không nên chỉ lưu `policyCode = REFUND` rồi lúc tra cứu mới lấy version hiện tại. Điều đó khiến lịch sử phụ thuộc vào trạng thái cấu hình hôm nay.
+Do not store only `policyCode = REFUND` and later fetch the current version during lookup. That makes history depend on today's configuration state.
 
-### 5.4. Lưu snapshot đầu vào khi cần tái hiện quyết định
+### 5.4. Storing input snapshots when decision reproducibility is needed
 
-Chỉ lưu version policy có thể chưa đủ nếu quyết định phụ thuộc vào dữ liệu khách hàng, trạng thái đơn, thời hạn giao hàng hoặc các nguồn ngoài.
+Storing only the policy version may not be enough if the decision depends on customer data, order status, delivery deadlines, or external sources.
 
-Tùy mức độ kiểm toán, có thể lưu:
+Depending on auditing requirements, you may store:
 
-- Snapshot các giá trị đầu vào liên quan.
-- ID/version của dữ liệu nguồn.
-- Hash của payload đầu vào.
-- Reference tới hồ sơ immutable được lưu ở nơi phù hợp.
-- Phiên bản thuật toán hoặc rule engine.
+- A snapshot of relevant input values.
+- ID/version of source data.
+- Hash of the input payload.
+- Reference to an immutable record stored in an appropriate location.
+- Algorithm or rule engine version.
 
-Chỉ lưu dữ liệu cần thiết và áp dụng chính sách bảo vệ dữ liệu. Không cần sao chép toàn bộ hồ sơ khách hàng nếu chỉ vài thuộc tính quyết định kết quả.
+Only store necessary data and apply data protection policies. There is no need to copy an entire customer profile if only a few attributes determine the outcome.
 
-## 6. Giá có hiệu lực theo thời gian
+## 6. Time-Effective Pricing
 
-### 6.1. Giá là dữ liệu nghiệp vụ có scope
+### 6.1. Prices are scoped business data
 
-Giá có thể phụ thuộc vào:
+Prices can depend on:
 
-- Product hoặc SKU.
+- Product or SKU.
 - Price list.
 - Currency.
-- Khu vực.
-- Kênh bán.
-- Nhóm khách hàng.
-- Số lượng hoặc bậc giá.
-- Thời gian bắt đầu/kết thúc.
+- Region.
+- Sales channel.
+- Customer segment.
+- Quantity or pricing tiers.
+- Start/end time.
 
-Một giá trị `product.price` duy nhất thường không đủ để diễn tả các chiều này.
+A single `product.price` value is usually insufficient to express these dimensions.
 
 ### 6.2. Price Version
 
@@ -339,9 +339,9 @@ public record PriceVersion(
 }
 ~~~
 
-`Money` cần mang currency và áp dụng quy tắc làm tròn rõ ràng. Không nên dùng `double` để biểu diễn tiền. Giá tiền cần được so sánh và tính toán bằng kiểu decimal có độ chính xác phù hợp.
+`Money` should carry currency and apply explicit rounding rules. Do not use `double` to represent money. Monetary prices must be compared and calculated using a decimal type with appropriate precision.
 
-### 6.3. Truy vấn giá theo thời điểm nghiệp vụ
+### 6.3. Querying price at a business point in time
 
 ~~~sql
 SELECT id, amount, currency, revision
@@ -354,19 +354,19 @@ WHERE product_id = :product_id
 ORDER BY revision DESC;
 ~~~
 
-Ví dụ có `ORDER BY` để hỗ trợ kiểm tra hoặc hiển thị, nhưng trong một scope được thiết kế đúng, truy vấn phải có tối đa một version hợp lệ. Không dùng revision cao nhất để che việc hai khoảng hiệu lực bị chồng lấn.
+The example includes `ORDER BY` to support inspection or display, but in a properly designed scope, the query should return at most one valid version. Do not use the highest revision to mask overlapping effective periods.
 
-### 6.4. Chụp giá tại thời điểm tạo đơn hoặc báo giá
+### 6.4. Snapshotting price at order or quote creation time
 
-Khi tạo đơn, nên lưu giá đã chốt trên dòng đơn:
+When creating an order, save the locked-in price on the order line:
 
-- PriceVersionId đã được áp dụng.
-- Unit price và currency.
+- `PriceVersionId` that was applied.
+- Unit price and currency.
 - Quantity.
-- Discount/tax snapshot nếu thuộc hợp đồng giá tại thời điểm mua.
-- Thời điểm báo giá hoặc xác nhận.
+- Discount/tax snapshot if part of the price agreement at purchase time.
+- Quote or confirmation timestamp.
 
-Đơn hàng là hồ sơ giao dịch. Khi giá niêm yết thay đổi, đơn cũ không nên tự đổi tổng tiền theo bảng giá hiện tại.
+An order is a transaction record. When catalog list prices change, old orders should not automatically change their totals to match the current price table.
 
 ~~~java
 public record OrderLinePricing(
@@ -378,116 +378,116 @@ public record OrderLinePricing(
 }
 ~~~
 
-Nếu báo giá có thời hạn, lưu thêm `expiresAt`. Khi người dùng xác nhận sau thời hạn, hệ thống có thể yêu cầu định giá lại theo chính sách. Việc đó phải là một hành vi nghiệp vụ rõ ràng.
+If a quote has an expiration time, also store `expiresAt`. When a user confirms after expiration, the system may require re-pricing per policy. That must be an explicit business behavior.
 
-### 6.5. Giá hồi tố và điều chỉnh giao dịch
+### 6.5. Retroactive prices and transaction adjustments
 
-Giá được nhập ngày 5 tháng 4 nhưng có hiệu lực từ ngày 1 tháng 4 không đồng nghĩa mọi đơn hàng từ ngày 1 tháng 4 tự động thay đổi.
+A price entered on April 5 effective from April 1 does not mean all orders since April 1 change automatically.
 
-Cần có quy tắc nghiệp vụ xác định:
+Business rules must specify:
 
-- Đơn đã xác nhận có được giữ nguyên giá đã chốt không?
-- Báo giá chưa xác nhận có phải tính lại không?
-- Có cần lập hóa đơn điều chỉnh hoặc khoản hoàn/thu thêm không?
-- Ai có quyền phê duyệt thay đổi hồi tố?
-- Có cần lưu căn cứ và người thực hiện?
+- Do confirmed orders retain their locked-in price?
+- Must unconfirmed quotes be recalculated?
+- Should adjustment invoices or refunds/extra charges be issued?
+- Who is authorized to approve retroactive changes?
+- Must the justification and actor be recorded?
 
-Lịch sử giá và điều chỉnh giao dịch là hai khái niệm khác nhau. Không nên âm thầm cập nhật dữ liệu giao dịch đã phát sinh để làm cho nó khớp với bảng giá mới.
+Price history and transaction adjustments are two distinct concepts. Do not silently update already occurred transaction data just to make it match a new price table.
 
-## 7. Hợp đồng và điều khoản có phiên bản
+## 7. Versioned Contracts and Terms
 
-### 7.1. Hợp đồng không chỉ là một file PDF
+### 7.1. A contract is not just a PDF file
 
-Trong domain model, hợp đồng có thể bao gồm:
+In a domain model, a contract can include:
 
-- Contract ID và các bên tham gia.
-- Loại hợp đồng và phạm vi đối tượng.
-- Revision hoặc amendment.
-- Nội dung điều khoản đã chấp thuận.
-- Ngày tạo, ngày ký và ngày hiệu lực.
-- Ngày hết hạn hoặc ngày chấm dứt.
-- Chữ ký, bằng chứng chấp thuận và trạng thái phê duyệt.
+- Contract ID and participating parties.
+- Contract type and subject scope.
+- Revision or amendment.
+- Approved terms content.
+- Creation date, signing date, and effective date.
+- Expiration date or termination date.
+- Signatures, acceptance evidence, and approval status.
 
-File PDF đã ký là một bằng chứng quan trọng, nhưng domain cần lưu identity, version, thời gian và quan hệ giữa hợp đồng gốc với phụ lục.
+A signed PDF file is important evidence, but the domain must store identity, versions, dates, and relationships between the base contract and addenda.
 
-### 7.2. Revision và Amendment
+### 7.2. Revision and Amendment
 
-Khi hai bên sửa đổi hợp đồng, nên tạo amendment hoặc revision mới liên kết với hợp đồng trước đó.
+When parties modify a contract, create a new amendment or revision linked to the previous contract.
 
-Ví dụ:
+Example:
 
-| Revision | Ngày ký | Ngày hiệu lực | Nội dung |
+| Revision | Signing Date | Effective Date | Content |
 |---|---|---|---|
-| 1 | 15/05 | 01/06 | Hợp đồng gốc |
-| 2 | 20/08 | 01/09 | Thay đổi mức phí |
-| 3 | 10/11 | 01/12 | Gia hạn thời hạn |
+| 1 | 15/05 | 01/06 | Base contract |
+| 2 | 20/08 | 01/09 | Fee rate change |
+| 3 | 10/11 | 01/12 | Term extension |
 
-Revision 1 vẫn cần được giữ lại để xác định điều khoản áp dụng trước ngày 1 tháng 9. Không ghi đè file và điều khoản cũ bằng nội dung revision 2.
+Revision 1 must still be retained to determine the terms applicable prior to September 1. Do not overwrite old files and terms with revision 2's content.
 
-### 7.3. Ngày ký khác ngày hiệu lực
+### 7.3. Signing date differs from effective date
 
-Ngày ký thường phản ánh thời điểm các bên chấp thuận hoặc hoàn tất chữ ký. Ngày hiệu lực phản ánh thời điểm các nghĩa vụ bắt đầu áp dụng.
+Signing date typically reflects when the parties agreed or completed signatures. Effective date reflects when obligations start taking effect.
 
-Một hợp đồng ký ngày 15 tháng 5 nhưng có hiệu lực từ ngày 1 tháng 6 cần hai field riêng. Nếu hợp đồng được ký sau ngày dự kiến hiệu lực, hệ thống phải áp dụng quy tắc pháp lý/nghiệp vụ tương ứng thay vì tự suy ra.
+A contract signed on May 15 but effective from June 1 needs two separate fields. If a contract is signed after its intended effective date, the system must apply the corresponding legal/business rule instead of guessing.
 
-### 7.4. Lưu bằng chứng chấp thuận
+### 7.4. Storing acceptance evidence
 
-Tùy yêu cầu, có thể lưu:
+Depending on requirements, you may store:
 
-- Người ký và vai trò.
-- Thời điểm ký hoặc chấp thuận.
-- Phương thức ký.
-- Hash tài liệu đã ký.
-- Reference tới file bất biến.
-- Chứng thư hoặc dữ liệu xác minh chữ ký theo hệ thống sử dụng.
-- Phiên bản điều khoản đã được chấp thuận.
+- Signer and role.
+- Signing or acceptance timestamp.
+- Signing method.
+- Hash of the signed document.
+- Reference to an immutable file.
+- Certificates or signature verification data depending on the system used.
+- Version of terms accepted.
 
-Không nên chỉ lưu URL tới một file có thể bị thay thế. Cần bảo đảm khả năng xác định chính xác nội dung mà các bên đã ký.
+Do not store only a URL to a file that could be replaced. Ensure the ability to verify the exact content the parties signed.
 
-### 7.5. Chấm dứt hợp đồng
+### 7.5. Contract termination
 
-Hợp đồng có thể chấm dứt trước ngày hết hạn. Nên phân biệt:
+A contract can end prior to its expiration date. Distinguish:
 
-- Expiration: hết hiệu lực theo thời hạn.
-- Termination: chấm dứt theo một hành vi hoặc điều kiện.
-- Suspension: tạm đình chỉ trong một khoảng thời gian.
-- Amendment: thay đổi điều khoản theo một revision mới.
+- Expiration: ending due to term limit.
+- Termination: ending due to an action or condition.
+- Suspension: temporary pause during an interval.
+- Amendment: modifying terms under a new revision.
 
-Các mốc này có ý nghĩa khác nhau và có thể kéo theo nghĩa vụ còn tồn tại sau chấm dứt, ví dụ thanh toán hoặc bảo mật.
+These milestones carry different meanings and may leave surviving obligations after termination, such as payment or confidentiality.
 
-## 8. Bitemporal: lưu cả hiệu lực nghiệp vụ và lịch sử hệ thống
+## 8. Bitemporal: Storing Both Business Validity and System History
 
-### 8.1. Khi nào cần bitemporal?
+### 8.1. When is bitemporal needed?
 
-Một bảng chỉ có Valid Time đủ cho nhiều hệ thống: cần biết giá hoặc policy có hiệu lực ở ngày nào.
+A table with only Valid Time is sufficient for many systems: needing to know which price or policy was effective on a given date.
 
-Bitemporal cần thiết khi doanh nghiệp còn phải trả lời:
+Bitemporal modeling is needed when the business also has to answer:
 
-- Hệ thống đã biết thông tin nào vào một ngày lịch sử?
-- Ai đã thay đổi dữ liệu và từ thời điểm nào?
-- Một điều chỉnh hồi tố đã làm thay đổi cách nhìn hiện tại về quá khứ ra sao?
-- Quyết định trước đó được đưa ra dựa trên dữ liệu nào có sẵn lúc ấy?
+- What information did the system know on a historical date?
+- Who changed the data and from what point in time?
+- How did a retroactive adjustment change the current view of the past?
+- Based on what data available at that time was an earlier decision made?
 
-### 8.2. Hai cặp khoảng thời gian
+### 8.2. Two pairs of time intervals
 
-Một bản ghi bitemporal có hai khoảng:
+A bitemporal record has two intervals:
 
-- Valid period: khoảng thời gian sự thật có hiệu lực trong nghiệp vụ.
-- System period: khoảng thời gian hệ thống xem phiên bản thông tin đó là phiên bản đang được ghi nhận.
+- Valid period: the period during which the fact is effective in the business.
+- System period: the period during which the system treats that version of information as the recorded version.
 
-Ví dụ một mức giá:
+Example of a price rate:
 
-| Phiên bản | Valid From | Valid To | System From | System To | Giá |
+| Version | Valid From | Valid To | System From | System To | Price |
 |---|---|---|---|---|---:|
-| A | 01/04 | Không giới hạn | 01/04 | 05/04 | 1.100.000 |
-| B | 01/04 | Không giới hạn | 05/04 | Hiện tại | 1.050.000 |
+| A | 01/04 | Unbounded | 01/04 | 05/04 | 1,100,000 |
+| B | 01/04 | Unbounded | 05/04 | Current | 1,050,000 |
 
-Ngày 5 tháng 4, hệ thống sửa giá hồi tố cho cùng khoảng hiệu lực:
+On April 5, the system retroactively corrects the price for the same effective period:
 
-- Hỏi “giá có hiệu lực ngày 2 tháng 4 theo dữ liệu hiện nay?” → 1.050.000.
-- Hỏi “ngày 2 tháng 4 hệ thống đã ghi nhận giá nào?” → 1.100.000.
+- Asking "which price is effective on April 2 according to current data?" -> 1,050,000.
+- Asking "on April 2, which price had the system recorded?" -> 1,100,000.
 
-### 8.3. Ví dụ schema bitemporal
+### 8.3. Bitemporal schema example
 
 ~~~sql
 CREATE TABLE product_price_history (
@@ -508,11 +508,11 @@ CREATE TABLE product_price_history (
 );
 ~~~
 
-Ví dụ này mô tả cấu trúc khái niệm. Một triển khai production cần thêm constraint/index phù hợp để bảo vệ tính duy nhất và chống chồng lấn theo cả hai trục thời gian.
+This example illustrates the conceptual structure. A production implementation needs appropriate constraints/indexes to enforce uniqueness and prevent overlap along both time axes.
 
-### 8.4. Truy vấn “đúng vào lúc đó” và “hệ thống biết lúc đó”
+### 8.4. Querying "true at that time" and "known by the system at that time"
 
-Giá có hiệu lực theo thông tin hiện tại:
+Price effective according to current information:
 
 ~~~sql
 SELECT *
@@ -523,7 +523,7 @@ WHERE product_id = :product_id
   AND system_to IS NULL;
 ~~~
 
-Giá mà hệ thống đã ghi nhận tại một thời điểm trong quá khứ:
+Price recorded by the system at a point in the past:
 
 ~~~sql
 SELECT *
@@ -535,44 +535,44 @@ WHERE product_id = :product_id
   AND (system_to IS NULL OR :known_at < system_to);
 ~~~
 
-Truy vấn thứ hai chọn phiên bản mà cả Valid Time và System Time đều chứa thời điểm cần hỏi.
+The second query selects versions where both Valid Time and System Time contain the queried time points.
 
-### 8.5. Sửa dữ liệu bitemporal mà không xóa lịch sử
+### 8.5. Correcting bitemporal data without deleting history
 
-Khi phát hiện dữ liệu sai:
+When erroneous data is discovered:
 
-1. Đóng System Time của bản ghi đang được xem là hiện hành.
-2. Giữ nguyên bản ghi cũ để biết hệ thống từng ghi nhận điều gì.
-3. Tạo bản ghi mới với Valid Time chính xác.
-4. Đặt System Time bắt đầu bằng thời điểm sửa.
-5. Ghi người sửa và lý do thay đổi.
+1. Close the System Time of the record currently treated as active.
+2. Keep the old record intact to know what the system once recorded.
+3. Create a new record with the accurate Valid Time.
+4. Set System Time start to the correction timestamp.
+5. Record the editor and reason for change.
 
-Không cập nhật đè cả hai trục thời gian. Nếu sửa bằng cách xóa bản ghi cũ, hệ thống sẽ mất khả năng tái hiện tri thức lịch sử.
+Do not overwrite both time axes. If you fix errors by deleting old records, the system loses the ability to reconstruct historical knowledge.
 
-## 9. Ngăn khoảng hiệu lực chồng lấn hoặc bị hở
+## 9. Preventing Overlapping or Gapped Effective Periods
 
-### 9.1. Xác định invariant theo scope
+### 9.1. Defining invariants by scope
 
-Với cùng một policy code, region và loại khách hàng, có thể yêu cầu tối đa một policy version được công bố cho mỗi thời điểm.
+For the same policy code, region, and customer type, you may require at most one published policy version per point in time.
 
-Với giá, scope có thể là:
+For prices, the scope might be:
 
 `product + price list + currency + region + channel + customer segment`.
 
-Không thể chỉ kiểm tra overlap theo Product ID nếu giá được phép khác nhau giữa các price list hoặc kênh bán.
+You cannot check overlap solely by Product ID if prices are allowed to differ across price lists or sales channels.
 
-### 9.2. Overlap và gap là hai vấn đề khác nhau
+### 9.2. Overlap and gap are two distinct issues
 
-- Overlap: hai version cùng hiệu lực trong một thời điểm và cùng scope.
-- Gap: không có version hiệu lực trong một khoảng thời gian.
+- Overlap: two versions simultaneously effective at a point in time within the same scope.
+- Gap: no version effective during a period of time.
 
-Overlap thường gây ra kết quả chọn version mơ hồ. Gap có thể hợp lệ nếu sản phẩm tạm ngừng bán hoặc policy chưa áp dụng; cũng có thể là lỗi nếu nghiệp vụ yêu cầu luôn có một chính sách.
+Overlap usually causes ambiguous version selection. A gap may be valid if a product is temporarily discontinued or a policy has not yet started; or it may be an error if the business requires a policy to always exist.
 
-Không nên tự động loại bỏ mọi gap. Hãy xác định invariant theo domain.
+Do not automatically disallow all gaps. Define invariants according to the domain.
 
-### 9.3. Kiểm tra overlap bằng SQL
+### 9.3. Checking overlap with SQL
 
-Với khoảng ngày nửa mở trong PostgreSQL, có thể dùng range và exclusion constraint. Ví dụ khái niệm:
+For half-open date intervals in PostgreSQL, ranges and exclusion constraints can be used. Conceptual example:
 
 ~~~sql
 CREATE EXTENSION IF NOT EXISTS btree_gist;
@@ -588,77 +588,77 @@ EXCLUDE USING gist (
 WHERE (publication_state = 'PUBLISHED');
 ~~~
 
-Exclusion constraint ngăn các khoảng của cùng scope chồng lấn. Cần kiểm tra kiểu dữ liệu, hỗ trợ extension và cách quản lý version tương lai theo schema thực tế.
+The exclusion constraint prevents intervals in the same scope from overlapping. Verify data types, extension support, and future version management according to the actual schema.
 
-Nếu chỉ kiểm tra overlap bằng một câu SELECT trước khi INSERT, hai transaction đồng thời có thể cùng thấy không có xung đột rồi cùng ghi các khoảng chồng lấn. Constraint ở database hoặc cơ chế khóa/serialize phù hợp mới bảo vệ được invariant dưới concurrency.
+If you only check overlap with a `SELECT` statement before `INSERT`, two concurrent transactions can both see no conflict and then write overlapping intervals. Database constraints or proper locking/serialization protect invariants under concurrency.
 
-### 9.4. Version mới nối tiếp version cũ
+### 9.4. A new version seamlessly succeeding an old version
 
-Khi publish version mới từ thời điểm T:
+When publishing a new version starting at time `T`:
 
-- Đóng khoảng hiệu lực của version cũ tại T.
-- Tạo version mới bắt đầu tại T.
-- Hai thao tác phải được kiểm soát trong cùng transaction.
-- Constraint bảo vệ không overlap.
-- Nếu có yêu cầu không gap, cần kiểm tra tính liên tục theo scope.
+- Close the effective period of the old version at `T`.
+- Create the new version starting at `T`.
+- Both operations must be controlled within the same transaction.
+- Constraints protect against overlap.
+- If no gaps are allowed, verify continuity within the scope.
 
-Không nên sửa version cũ nếu nội dung đã được dùng để đưa ra quyết định và cần giữ nguyên lịch sử nội dung. Có thể cập nhật phần quản lý khoảng hiệu lực theo một quy trình được audit, hoặc ghi thêm temporal revision tùy mô hình.
+Do not edit an old version if its content was already used for decisions and content history must be preserved. You can update the effective period management under an audited process, or record an additional temporal revision depending on the model.
 
-## 10. Thay đổi hồi tố và thay đổi có hiệu lực trong tương lai
+## 10. Retroactive Changes and Future-Effective Changes
 
 ### 10.1. Prospective change
 
-Prospective change là thay đổi được công bố hôm nay nhưng có hiệu lực từ một thời điểm trong tương lai.
+A prospective change is a change published today that takes effect at a future point in time.
 
-Ví dụ ngày 15 tháng 5 công bố policy revision 6, có hiệu lực từ ngày 1 tháng 6.
+For example, on May 15 policy revision 6 is published, effective starting June 1.
 
-Hệ thống cần:
+The system must:
 
-- Lưu version mới ở trạng thái đã phê duyệt/lên lịch.
-- Giữ version cũ có hiệu lực đến đúng thời điểm chuyển tiếp.
-- Ngăn version mới được dùng trước thời điểm hiệu lực.
-- Kiểm tra các báo giá, giao dịch hoặc quy trình đã tạo trước ngày chuyển tiếp.
+- Save the new version in an approved/scheduled state.
+- Keep the old version effective right up to the transition point.
+- Prevent the new version from being used before its effective time.
+- Check quotes, transactions, or workflows created prior to the transition date.
 
 ### 10.2. Retroactive change
 
-Retroactive change là thay đổi được ghi nhận hôm nay nhưng có hiệu lực từ một thời điểm trong quá khứ.
+A retroactive change is a change recorded today that takes effect from a point in time in the past.
 
-Ví dụ ngày 10 tháng 6 phát hiện chính sách cần áp dụng từ ngày 1 tháng 6.
+For example, on June 10 it is discovered that a policy must apply from June 1.
 
-Cần xác định rõ:
+Clarify:
 
-- Có được phép hồi tố theo quy định nghiệp vụ/pháp lý không?
-- Những quyết định đã hoàn tất có được xem xét lại không?
-- Giao dịch nào cần điều chỉnh?
-- Dữ liệu lịch sử nào phải giữ nguyên?
-- Ai phê duyệt và lý do gì?
+- Is retroactivity permitted by business/legal regulations?
+- Should already completed decisions be re-evaluated?
+- Which transactions require adjustment?
+- Which historical data must remain untouched?
+- Who approves it and for what reason?
 
-Không nên mặc định cập nhật hồi tố sẽ tự động chạy lại mọi workflow. Một quyết định đã thực hiện có thể cần quy trình điều chỉnh riêng thay vì thay đổi lại bản ghi cũ.
+Do not assume a retroactive update automatically re-runs every workflow. An executed decision may need a dedicated adjustment process instead of mutating the old record.
 
-### 10.3. Correction khác với business change
+### 10.3. Correction differs from business change
 
-Correction sửa một dữ liệu trước đó bị ghi sai. Business change là một quyết định thay đổi chính sách hoặc điều khoản từ một thời điểm xác định.
+A correction fixes previously misrecorded data. A business change is a decision to alter a policy or terms from a specified point in time.
 
-Hai loại thay đổi nên có reason code và audit khác nhau:
+The two types of changes should have distinct reason codes and auditing:
 
-- Correction: sửa lỗi nhập liệu, lỗi mapping, sai nguồn dữ liệu.
-- Business change: phê duyệt giá mới, sửa điều khoản, thay đổi quy tắc.
+- Correction: fixing data entry errors, mapping errors, wrong source data.
+- Business change: approving a new price, revising terms, changing rules.
 
-Điều này giúp người đọc lịch sử hiểu vì sao dữ liệu được sửa.
+This helps readers of history understand why data was modified.
 
-## 11. Chọn thời điểm đánh giá trong use case
+## 11. Choosing Evaluation Time in Use Cases
 
-### 11.1. Không dùng thời gian hiện tại một cách ngầm định
+### 11.1. Do not use the current time implicitly
 
-Một phương thức như `findCurrentPrice(productId)` có thể không rõ “current” là:
+A method like `findCurrentPrice(productId)` can leave unclear whether "current" means:
 
-- Thời điểm hiện tại của server.
-- Ngày kinh doanh tại chi nhánh.
-- Thời điểm tạo đơn.
-- Thời điểm giao hàng.
-- Thời điểm xuất hóa đơn.
+- Current server time.
+- Business date at the branch.
+- Order creation time.
+- Delivery time.
+- Invoicing time.
 
-Hãy truyền thời điểm nghiệp vụ rõ ràng:
+Pass the business time explicitly:
 
 ~~~java
 PriceVersion price = prices.findApplicable(
@@ -669,49 +669,49 @@ PriceVersion price = prices.findApplicable(
 );
 ~~~
 
-Tên biến `pricingAt` thể hiện thời điểm định giá. Không để repository tự gọi `Instant.now()` vì caller sẽ khó kiểm soát và test.
+The parameter name `pricingAt` expresses the pricing evaluation time. Do not let repositories call `Instant.now()` internally, as callers lose control and testability suffers.
 
-### 11.2. Event Time và Processing Time
+### 11.2. Event Time and Processing Time
 
-Trong hệ thống bất đồng bộ:
+In asynchronous systems:
 
-- Event Time là thời điểm sự kiện nghiệp vụ thực sự xảy ra hoặc được tạo.
-- Processing Time là thời điểm consumer xử lý message.
-- Ingestion/Recorded Time là thời điểm hệ thống tiếp nhận hoặc ghi message.
+- Event Time is when the business event actually occurred or was created.
+- Processing Time is when a consumer processes the message.
+- Ingestion/Recorded Time is when the system receives or writes the message.
 
-Một event được phát lúc 10:00 nhưng consumer xử lý lúc 10:05. Nếu policy thay đổi lúc 10:03, consumer phải biết nghiệp vụ yêu cầu dùng policy tại 10:00 hay policy hiện hành lúc 10:05.
+An event is emitted at 10:00 but processed by a consumer at 10:05. If the policy changed at 10:03, the consumer must know whether the business requires the policy at 10:00 or the active policy at 10:05.
 
-Không có câu trả lời chung. Với một quyết định giá đã chốt, thường phải dùng snapshot/version được producer ghi trong event. Với một quyết định mới được consumer thực hiện khi nhận event, cần xác định business effective time theo quy tắc use case.
+There is no universal answer. For a finalized pricing decision, you typically use the snapshot/version recorded by the producer in the event. For a new decision made by the consumer upon receiving the event, determine the business effective time per use case rules.
 
-### 11.3. Lưu mốc đánh giá và mốc hiệu lực riêng
+### 11.3. Store evaluation timestamp and effective timestamp separately
 
-Một decision record có thể cần:
+A decision record may need:
 
-- `evaluatedAt`: lúc hệ thống thực hiện đánh giá.
-- `validAt`: thời điểm nghiệp vụ dùng để chọn version.
-- `recordedAt`: lúc decision được ghi vào hệ thống.
+- `evaluatedAt`: when the system performed the evaluation.
+- `validAt`: the business time used to select the version.
+- `recordedAt`: when the decision was written to the system.
 
-Ba giá trị có thể khác nhau, nhất là với batch processing hoặc xử lý sự kiện đến trễ.
+These three values can differ, especially with batch processing or late-arriving events.
 
-## 12. Múi giờ, ngày kinh doanh và thời điểm tuyệt đối
+## 12. Time Zones, Business Dates, and Absolute Instants
 
-### 12.1. Lưu timestamp theo UTC, giữ timezone khi ngữ nghĩa cần
+### 12.1. Store timestamps in UTC, retain timezone when semantics require
 
-Một thời điểm tuyệt đối nên được lưu bằng Instant/UTC. Nếu quy tắc phụ thuộc múi giờ địa phương, cần lưu ZoneId hoặc cấu hình timezone của đơn vị nghiệp vụ.
+An absolute point in time should be stored as `Instant`/UTC. If rules depend on local timezone, store the `ZoneId` or the business unit's timezone configuration.
 
-Ví dụ:
+Examples:
 
-- Hợp đồng hết hiệu lực lúc 00:00 ngày 1 tháng 7 theo giờ Việt Nam.
-- Cửa hàng đóng bán lúc 22:00 theo múi giờ của chi nhánh.
-- Một chính sách áp dụng từ ngày lịch tại từng quốc gia.
+- A contract expires at 00:00 on July 1 Vietnam time.
+- A store closes sales at 22:00 in the branch's timezone.
+- A policy applies from a calendar date in each country.
 
-Chỉ lưu `2026-07-01T00:00:00` mà không có timezone sẽ không xác định được một thời điểm toàn cầu.
+Storing only `2026-07-01T00:00:00` without a timezone fails to identify a global instant.
 
-### 12.2. LocalDate phù hợp cho ngày hiệu lực theo lịch
+### 12.2. LocalDate fits calendar effective dates
 
-Nếu hợp đồng ghi “có hiệu lực từ ngày 1 tháng 6”, có thể đó là một ngày lịch, không phải một instant chính xác. Dùng LocalDate giúp giữ đúng ngữ nghĩa.
+If a contract states "effective from June 1", that may be a calendar date rather than an exact instant. Using `LocalDate` preserves the exact semantics.
 
-Khi cần chuyển ngày lịch thành thời điểm bắt đầu, hãy dùng ZoneId của nơi áp dụng:
+When converting a calendar date into a starting instant, use the `ZoneId` of the applicable location:
 
 ~~~java
 LocalDate effectiveDate = LocalDate.of(2026, 6, 1);
@@ -722,24 +722,24 @@ Instant effectiveAt = effectiveDate
     .toInstant();
 ~~~
 
-`atStartOfDay` xử lý quy tắc timezone của ngày đó. Không tự cộng cố định 24 giờ để tính ngày kế tiếp trong vùng có DST.
+`atStartOfDay` handles the timezone rules for that date. Do not blindly add a fixed 24 hours to compute the next day in regions with DST.
 
 ### 12.3. Daylight Saving Time
 
-Ở các vùng có DST, một giờ địa phương có thể bị lặp hoặc không tồn tại khi đồng hồ chuyển đổi. Lịch chạy lúc 01:30 có thể mơ hồ vào ngày chuyển DST.
+In regions with DST, a local hour can repeat or not exist when clocks transition. A schedule running at 01:30 can be ambiguous on a DST transition day.
 
-Với lịch nghiệp vụ theo giờ địa phương:
+For business schedules in local time:
 
-- Lưu ZoneId, không chỉ UTC offset.
-- Xác định cách xử lý giờ không tồn tại hoặc bị lặp.
-- Chọn quy tắc rõ ràng: chạy sớm hơn, muộn hơn hay yêu cầu cấu hình lại.
-- Kiểm thử các ngày chuyển DST.
+- Store `ZoneId`, not just a UTC offset.
+- Define how nonexistent or repeated hours are handled.
+- Pick a clear rule: run earlier, run later, or require reconfiguration.
+- Test DST transition days.
 
-Việt Nam hiện không áp dụng DST, nhưng phần mềm có thể phục vụ chi nhánh hoặc hợp đồng ở các quốc gia khác.
+Vietnam does not currently observe DST, but software may serve branches or contracts in other countries.
 
-### 12.4. Clock trong domain/application
+### 12.4. Clock in domain/application
 
-Tránh gọi trực tiếp `Instant.now()` ở nhiều nơi. Tiêm `Clock` để use case kiểm soát thời gian và test có thể cố định mốc:
+Avoid calling `Instant.now()` directly across many places. Inject `Clock` so use cases control time and tests can fix timestamps:
 
 ~~~java
 Clock clock = Clock.fixed(
@@ -748,199 +748,199 @@ Clock clock = Clock.fixed(
 );
 ~~~
 
-Trong hệ thống phân tán, timestamp từ node khác có thể lệch. Nếu thứ tự tuyệt đối quan trọng, dùng sequence, database ordering hoặc cơ chế đồng bộ phù hợp; không dựa duy nhất vào đồng hồ hệ thống.
+In distributed systems, timestamps across different nodes can drift. If strict ordering matters, use sequences, database ordering, or appropriate synchronization mechanisms; do not rely solely on system clocks.
 
-## 13. Các chiến lược lưu lịch sử
+## 13. Strategies for Storing History
 
-Không phải mọi module đều cần bitemporal. Chọn cách lưu theo câu hỏi nghiệp vụ cần trả lời.
+Not every module needs bitemporal modeling. Choose a storage strategy based on the business questions that must be answered.
 
 ### 13.1. Current state only
 
-Chỉ lưu trạng thái hiện tại.
+Store only the current state.
 
-Phù hợp khi:
+Appropriate when:
 
-- Lịch sử không có giá trị nghiệp vụ.
-- Không cần giải thích quyết định cũ.
-- Dữ liệu có thể được tái tạo từ nguồn khác.
+- History has no business value.
+- Old decisions do not need to be explained.
+- Data can be regenerated from another source.
 
-Không phù hợp với giá, policy hoặc hợp đồng cần kiểm toán và truy vấn lịch sử.
+Not suitable for prices, policies, or contracts requiring auditing and historical queries.
 
 ### 13.2. Versioned rows / SCD Type 2
 
-Mỗi thay đổi tạo một row version mới, có `valid_from`, `valid_to`, revision hoặc cờ current.
+Each change creates a new version row with `valid_from`, `valid_to`, revision, or a current flag.
 
-Ưu điểm:
+Advantages:
 
-- Truy vấn lịch sử đơn giản.
-- Dễ tham chiếu version cụ thể từ giao dịch.
-- Có thể giữ nội dung cũ bất biến.
+- Simple historical querying.
+- Easy to reference a specific version from transactions.
+- Old content can remain immutable.
 
-Giới hạn:
+Limitations:
 
-- Cần quản lý khoảng hiệu lực.
-- Có thể cần constraint để chống overlap.
-- Không tự trả lời hệ thống đã biết gì tại một thời điểm nếu không lưu Transaction Time.
+- Requires managing effective periods.
+- May require constraints to prevent overlap.
+- Cannot automatically answer what the system knew at a point in time unless Transaction Time is also stored.
 
 ### 13.3. Audit log
 
-Audit log ghi ai đã thay đổi gì, lúc nào và vì sao. Nó hữu ích cho kiểm soát thay đổi, nhưng không tự động là mô hình dữ liệu để truy vấn giá/policy có hiệu lực.
+An audit log records who changed what, when, and why. It is useful for change tracking, but is not automatically a data model for querying effective prices/policies.
 
-Audit nên có actor, timestamp, action, target, reason và correlation/reference phù hợp. Cần phân biệt audit event với phiên bản dữ liệu được dùng trong domain query.
+Audits should include actor, timestamp, action, target, reason, and appropriate correlation/references. Distinguish audit events from the data versions used in domain queries.
 
 ### 13.4. Bitemporal table
 
-Bitemporal lưu Valid Time và System/Transaction Time.
+Bitemporal tables store both Valid Time and System/Transaction Time.
 
-Phù hợp khi cần:
+Appropriate when you need to:
 
-- Truy vấn hiệu lực nghiệp vụ tại một thời điểm.
-- Tái hiện tri thức hệ thống tại một thời điểm.
-- Sửa hồi tố mà vẫn giữ lịch sử nhận thức.
-- Điều tra và kiểm toán các quyết định quan trọng.
+- Query business validity at a point in time.
+- Reconstruct system knowledge at a point in time.
+- Make retroactive corrections while keeping awareness history.
+- Investigate and audit critical decisions.
 
-Đánh đổi là schema và truy vấn phức tạp hơn, cần quy tắc cập nhật hai trục thời gian.
+The trade-off is more complex schemas and queries, requiring update rules across two time axes.
 
-### 13.5. Temporal table do database quản lý
+### 13.5. Database-managed temporal tables
 
-Một số database hỗ trợ system-versioned temporal table để tự động giữ lịch sử row theo transaction/system time. Tính năng này có thể giúp audit trạng thái lưu trữ, nhưng chưa chắc đại diện Valid Time nghiệp vụ.
+Some databases support system-versioned temporal tables to automatically retain row history by transaction/system time. This feature can help audit stored state, though it does not necessarily represent business Valid Time.
 
-Hãy phân biệt:
+Distinguish:
 
-- System-versioned history: database ghi lại row thay đổi khi nào.
-- Business valid time: quy tắc nói dữ liệu có hiệu lực từ ngày nào.
+- System-versioned history: database records when rows changed.
+- Business valid time: rules stating from what date data takes effect.
 
-Một hệ thống có thể kết hợp cả hai nếu cần.
+A system can combine both if needed.
 
 ### 13.6. Event Sourcing
 
-Event Sourcing lưu chuỗi sự kiện làm nguồn sự thật và dựng trạng thái bằng cách replay. Nó khác với việc chỉ lưu lịch sử phiên bản hoặc audit log.
+Event Sourcing stores a sequence of events as the source of truth and builds state via replay. It differs from simply storing version history or an audit log.
 
-Event Sourcing phù hợp khi lịch sử hành vi là trung tâm của domain và có nhu cầu tái dựng trạng thái. Đổi lại, cần quản lý event schema, replay, snapshot, projection và thay đổi model.
+Event Sourcing fits when behavioral history is central to the domain and state reconstruction is needed. In return, event schemas, replay, snapshots, projections, and model evolution must be managed.
 
-Không nên chọn Event Sourcing chỉ vì cần lưu giá hoặc policy cũ. Versioned rows hoặc bitemporal table thường đơn giản hơn nếu câu hỏi chính là “version nào có hiệu lực tại thời điểm T?”.
+Do not choose Event Sourcing just because you need to store old prices or policies. Versioned rows or bitemporal tables are usually simpler if the primary question is "which version is effective at time T?".
 
-## 14. Ranh giới aggregate và sở hữu lịch sử
+## 14. Aggregate Boundaries and History Ownership
 
-### 14.1. Version là một phần của mô hình nghiệp vụ
+### 14.1. Versions are part of the business model
 
-Policy có thể là một aggregate quản lý các revision và lịch phát hành. Price List có thể là aggregate quản lý giá theo sản phẩm và scope. Contract có thể là aggregate root quản lý vòng đời, revision và bằng chứng chấp thuận.
+A `Policy` can be an aggregate managing revisions and publication schedules. A `PriceList` can be an aggregate managing prices by product and scope. A `Contract` can be an aggregate root managing lifecycle, revisions, and acceptance evidence.
 
-Không nhất thiết gom mọi version của mọi sản phẩm vào một aggregate lớn. Cần xác định invariant và tần suất thay đổi để chọn ranh giới phù hợp.
+It is not necessary to lump every version of every product into one giant aggregate. Identify invariants and change frequencies to choose proper boundaries.
 
-### 14.2. Ai được phép công bố version?
+### 14.2. Who is permitted to publish a version?
 
-Việc tạo Draft có thể được phép rộng hơn việc Publish. Publish có thể cần:
+Draft creation may be more broadly permitted than publishing. Publishing may require:
 
-- Quyền phê duyệt.
-- Kiểm tra không overlap.
-- Kiểm tra đủ dữ liệu bắt buộc.
-- Xác định thời điểm hiệu lực.
-- Ghi người thực hiện và lý do.
-- Tạo integration event thông báo version mới.
+- Approval permissions.
+- Non-overlap validation.
+- Required data validation.
+- Effective time specification.
+- Recording the actor and reason.
+- Emitting an integration event announcing the new version.
 
-Đây là hành vi nghiệp vụ, không chỉ là thao tác CRUD đổi `status`.
+This is business behavior, not merely a CRUD operation flipping `status`.
 
-### 14.3. Thay đổi lịch hiệu lực cần bảo vệ concurrency
+### 14.3. Effective schedule changes require concurrency protection
 
-Hai người có thể cùng tạo một version cho cùng scope và khoảng thời gian. Cả hai cùng kiểm tra “chưa có overlap” rồi cùng publish, tạo dữ liệu mâu thuẫn.
+Two users may simultaneously create a version for the same scope and period. Both check "no overlap yet" and both publish, producing conflicting data.
 
-Có thể dùng:
+You can use:
 
-- Exclusion/unique constraint tại database.
-- Optimistic locking trên aggregate quản lý lịch phát hành.
-- Khóa scope trong lúc publish.
-- Transaction isolation phù hợp.
+- Exclusion/unique constraints at the database level.
+- Optimistic locking on the aggregate managing the release schedule.
+- Locking the scope during publishing.
+- Appropriate transaction isolation.
 
-Validation trong application giúp đưa ra thông báo sớm; constraint hoặc cơ chế đồng bộ ở tầng lưu trữ mới bảo vệ invariant khi có request đồng thời.
+Application-level validation provides early feedback; storage-level constraints or synchronization mechanisms actually protect invariants under concurrent requests.
 
-## 15. Cache và dữ liệu có hiệu lực tương lai
+## 15. Caching and Future-Effective Data
 
-### 15.1. Cache key phải phản ánh scope và version
+### 15.1. Cache keys must reflect scope and version
 
-Cache giá chỉ theo Product ID có thể trả sai giá nếu cùng sản phẩm có nhiều price list, currency hoặc channel.
+Caching prices solely by Product ID can return the wrong price if the same product has multiple price lists, currencies, or channels.
 
-Cache key nên chứa các chiều scope cần thiết. Có thể cache theo version ID hoặc theo key + khoảng hiệu lực.
+Cache keys should include the required scope dimensions. You can cache by version ID or by key + effective period.
 
-### 15.2. Version tương lai làm cache phức tạp
+### 15.2. Future versions complicate caching
 
-Nếu giá mới có hiệu lực lúc 00:00 ngày mai, cache hiện tại có thể vẫn hợp lệ đến đúng thời điểm đó. Hãy:
+If a new price takes effect at 00:00 tomorrow, the current cache may remain valid right up to that moment. Make sure to:
 
-- Đặt TTL không vượt quá thời điểm chuyển version.
-- Phát invalidation khi version được publish hoặc lịch hiệu lực thay đổi.
-- Cache kết quả có `validUntil` để consumer biết khi nào cần truy vấn lại.
-- Kiểm thử thời điểm chuyển ngày theo timezone nghiệp vụ.
+- Set TTL not to exceed the version transition time.
+- Emit invalidation when a version is published or an effective schedule changes.
+- Cache results with `validUntil` so consumers know when to re-query.
+- Test date transition points in the business timezone.
 
-### 15.3. Không cache “current” vô thời hạn
+### 15.3. Do not cache "current" indefinitely
 
-Một giá trị được cache không có thời hạn hoặc invalidation rõ ràng có thể khiến node này áp dụng version mới trong khi node khác vẫn dùng version cũ.
+A cached value without an expiration or explicit invalidation can cause one node to apply the new version while another node still uses the old version.
 
-Với quyết định tài chính hoặc hợp đồng, cần xác định nguồn dữ liệu có thẩm quyền và mức nhất quán cần thiết. Có thể yêu cầu đọc trực tiếp version đã chốt hoặc dùng một version reference được lưu trong giao dịch.
+For financial or contract decisions, identify the authoritative data source and required consistency level. You may require reading the locked-in version directly or using a version reference stored in the transaction.
 
-## 16. API và truy vấn lịch sử
+## 16. APIs and Querying History
 
-### 16.1. API nên nói rõ trục thời gian
+### 16.1. APIs should make the time axis explicit
 
-Một API truy vấn lịch sử nên dùng tên tham số có ý nghĩa:
+A historical query API should use meaningful parameter names:
 
-- `validAt`: hỏi version có hiệu lực tại thời điểm nghiệp vụ.
-- `knownAt`: hỏi hệ thống đã ghi nhận version nào tại thời điểm lịch sử.
-- `revision`: lấy một version cụ thể.
+- `validAt`: asks for the version effective at a business time.
+- `knownAt`: asks which version the system had recorded at a historical time.
+- `revision`: retrieves a specific version.
 
-Tránh một tham số mơ hồ như `date` nếu API hỗ trợ nhiều cách hiểu.
+Avoid an ambiguous parameter like `date` if the API supports multiple interpretations.
 
-### 16.2. Không dùng `current=true` thay cho ngữ nghĩa thời gian
+### 16.2. Do not use `current=true` instead of temporal semantics
 
-Current có thể có nghĩa:
+"Current" can mean:
 
-- Version mới nhất được tạo.
-- Version được publish mới nhất.
-- Version đang có hiệu lực tại thời điểm hiện tại.
-- Version được hệ thống ghi nhận hiện tại.
+- Most recently created version.
+- Most recently published version.
+- Version currently effective right now.
+- Version currently recorded by the system.
 
-Đây là các khái niệm khác nhau. Tên API và query nên phản ánh đúng điều consumer cần.
+These are distinct concepts. API and query names should reflect exactly what the consumer needs.
 
-### 16.3. Phân trang lịch sử ổn định
+### 16.3. Stable history pagination
 
-Khi lịch sử có nhiều revision, phân trang nên có thứ tự xác định, ví dụ `valid_from`, `system_from`, `revision` hoặc ID. Tránh chỉ sort theo timestamp có thể trùng.
+When history has many revisions, pagination should use a deterministic ordering, such as `valid_from`, `system_from`, `revision`, or ID. Avoid sorting solely by a timestamp that could collide.
 
-Nếu người dùng đang duyệt lịch sử và dữ liệu tiếp tục thay đổi, có thể cần snapshot cursor hoặc `knownAt` cố định để các trang không thay đổi nội dung giữa chừng.
+If a user is paging through history while data continues changing, a snapshot cursor or fixed `knownAt` may be needed so pages do not shift mid-traversal.
 
-## 17. Kiểm thử mô hình thời gian
+## 17. Testing Temporal Models
 
-Thời gian là nguồn gây lỗi biên phổ biến. Test cần tập trung vào khoảng hiệu lực, timezone và thay đổi hồi tố.
+Time is a common source of boundary bugs. Tests should focus on effective periods, timezones, and retroactive changes.
 
-### 17.1. Kiểm thử ranh giới khoảng
+### 17.1. Testing period boundaries
 
-Với period [2026-04-01, 2026-05-01):
+For the period `[2026-04-01, 2026-05-01)`:
 
-- Một instant trước 1 tháng 4: không hợp lệ.
-- Đúng 00:00 ngày 1 tháng 4 theo timezone đã chọn: hợp lệ.
-- Ngay trước 00:00 ngày 1 tháng 5: hợp lệ.
-- Đúng 00:00 ngày 1 tháng 5: không hợp lệ.
+- An instant before April 1: invalid.
+- Exactly 00:00 on April 1 in the selected timezone: valid.
+- Immediately before 00:00 on May 1: valid.
+- Exactly 00:00 on May 1: invalid.
 
-### 17.2. Kiểm thử version selection
+### 17.2. Testing version selection
 
-Tạo hai version liền kề và kiểm tra:
+Create two adjacent versions and check:
 
-- Trước điểm chuyển tiếp trả version cũ.
-- Tại điểm chuyển tiếp trả version mới.
-- Sau điểm chuyển tiếp vẫn trả version mới.
-- Không có hai version cùng khớp.
-- Gap được xử lý đúng theo policy.
+- Before the transition point returns the old version.
+- At the transition point returns the new version.
+- After the transition point still returns the new version.
+- No two versions match simultaneously.
+- Gaps are handled properly per policy.
 
-### 17.3. Kiểm thử bitemporal
+### 17.3. Testing bitemporal behavior
 
-Tạo một giá được ghi nhận ban đầu rồi sửa hồi tố:
+Create an initially recorded price and then correct it retroactively:
 
-- Query validAt theo dữ liệu hiện tại trả giá đã sửa.
-- Query validAt + knownAt trước ngày sửa trả giá cũ.
-- Query knownAt sau ngày sửa trả giá mới.
-- Bản ghi cũ vẫn tồn tại với system_to đã đóng.
+- Querying `validAt` against current data returns the corrected price.
+- Querying `validAt` + `knownAt` before the correction date returns the old price.
+- Querying `knownAt` after the correction date returns the new price.
+- The old record still exists with `system_to` closed.
 
-### 17.4. Kiểm thử thời gian không phụ thuộc sleep
+### 17.4. Testing time without relying on sleep
 
-Dùng `Clock.fixed` hoặc clock giả để kiểm soát thời gian:
+Use `Clock.fixed` or a fake clock to control time:
 
 ~~~java
 Clock clock = Clock.fixed(
@@ -949,117 +949,117 @@ Clock clock = Clock.fixed(
 );
 ~~~
 
-Không dùng `Thread.sleep` để chờ ngày hoặc giây trôi qua trong unit test. Test nên điều khiển mốc thời gian trực tiếp.
+Do not use `Thread.sleep` to wait for days or seconds to pass in unit tests. Tests should control points in time directly.
 
-### 17.5. Các tình huống đặc biệt
+### 17.5. Edge cases
 
-- Ngày cuối tháng và năm nhuận.
-- Khoảng thời gian chỉ dài một ngày.
-- Mốc hiệu lực trong tương lai.
-- Thay đổi hồi tố.
-- Hai người publish cùng lúc.
-- Timestamp đến trễ từ message broker.
-- DST và giờ địa phương mơ hồ ở vùng có DST.
-- Chênh lệch đồng hồ giữa producer và consumer.
+- End of month and leap years.
+- Periods lasting only one day.
+- Future effective dates.
+- Retroactive changes.
+- Two users publishing simultaneously.
+- Delayed timestamps from a message broker.
+- DST and ambiguous local times in DST regions.
+- Clock skew between producer and consumer.
 
-## 18. Những lỗi thiết kế thường gặp
+## 18. Common Design Mistakes
 
-**Ghi đè version cũ.** Hệ thống không thể giải thích giao dịch hoặc quyết định trước đây. Hãy giữ revision đã công bố và tạo version mới.
+**Overwriting old versions.** The system cannot explain past transactions or decisions. Keep published revisions and create new versions.
 
-**Dùng `updated_at` làm lịch sử nghiệp vụ.** Timestamp cập nhật không cho biết thời gian hiệu lực. Tách Valid Time và thời điểm ghi nhận.
+**Using `updated_at` as business history.** Update timestamps do not indicate effective periods. Separate Valid Time from recording time.
 
-**Nhầm ngày ký với ngày hiệu lực.** Hợp đồng có thể được ký trước hoặc sau ngày bắt đầu nghĩa vụ. Lưu các mốc riêng.
+**Confusing signing date with effective date.** A contract may be signed before or after obligations begin. Store these milestones separately.
 
-**Dùng thời gian hiện tại ngầm định.** Repository tự gọi `now()` khiến kết quả khó test và không rõ business time. Truyền `validAt` hoặc business date rõ ràng.
+**Using implicit current time.** Repositories calling `now()` internally make results hard to test and obscure business time. Pass `validAt` or business date explicitly.
 
-**Dùng `LocalDateTime` như thời điểm tuyệt đối.** Không có timezone thì không xác định được instant. Chọn kiểu thời gian theo ngữ nghĩa.
+**Using `LocalDateTime` as an absolute instant.** Without a timezone, an instant cannot be resolved. Pick temporal types by semantics.
 
-**Dùng hai đầu khoảng đều inclusive.** Hai version liền kề có thể cùng hiệu lực tại điểm chuyển tiếp. Thống nhất khoảng nửa mở [from, to).
+**Making both interval endpoints inclusive.** Two adjacent versions can both be effective at the transition point. Standardize on half-open intervals `[from, to)`.
 
-**Chọn version bằng revision lớn nhất khi có overlap.** Điều này che lỗi dữ liệu. Phát hiện và xử lý overlap theo invariant.
+**Picking the highest revision on overlap.** This masks data errors. Detect and prevent overlap via invariants.
 
-**Chỉ kiểm tra overlap ở application.** Hai transaction đồng thời vẫn có thể tạo khoảng chồng lấn. Dùng constraint hoặc khóa phù hợp.
+**Checking overlap only in the application.** Two concurrent transactions can still create overlapping periods. Use database constraints or proper locking.
 
-**Tự động áp dụng giá mới lên đơn cũ.** Giao dịch đã chốt cần giữ snapshot giá và điều khoản đã áp dụng.
+**Automatically applying new prices to old orders.** Finalized transactions must keep snapshots of applied prices and terms.
 
-**Sửa hồi tố mà không có audit.** Không biết ai thay đổi, vì sao và quyết định cũ bị ảnh hưởng thế nào. Ghi actor, reason và Transaction Time.
+**Making retroactive edits without auditing.** It becomes unknown who changed what, why, or how old decisions were affected. Record actor, reason, and Transaction Time.
 
-**Dùng bitemporal cho mọi bảng.** Mô hình trở nên phức tạp mà không trả lời thêm câu hỏi có giá trị. Chỉ dùng khi cần cả lịch sử hiệu lực và lịch sử tri thức hệ thống.
+**Using bitemporal for every table.** Models become complex without answering additional valuable questions. Use it only when both validity history and system-knowledge history are needed.
 
-**Coi audit log là version model.** Audit ghi hoạt động thay đổi; version model phục vụ truy vấn dữ liệu có hiệu lực. Hai thứ có thể liên kết nhưng không thay thế nhau.
+**Treating an audit log as a version model.** Audits record change activities; version models serve queries for effective data. They can link together, but do not replace each other.
 
-**Dùng Event Sourcing chỉ để giữ lịch sử.** Event Sourcing có chi phí replay, versioning và projection. Chọn mô hình temporal đơn giản hơn nếu chỉ cần truy vấn as-of.
+**Using Event Sourcing solely to keep history.** Event Sourcing brings replay, versioning, and projection costs. Choose a simpler temporal model if you only need as-of queries.
 
-## 19. Quy trình thiết kế dữ liệu theo thời gian
+## 19. Temporal Data Design Workflow
 
-1. Xác định câu hỏi lịch sử mà nghiệp vụ cần trả lời.
-2. Phân biệt thời điểm hiệu lực với thời điểm hệ thống ghi nhận.
-3. Xác định scope của policy, price list hoặc contract.
-4. Chọn kiểu thời gian: LocalDate, Instant, ZonedDateTime hoặc kiểu phù hợp.
-5. Chuẩn hóa khoảng hiệu lực, ưu tiên quy ước nửa mở [from, to).
-6. Xác định version nào bất biến sau khi publish.
-7. Định nghĩa lifecycle của draft, approval, schedule, active và retired.
-8. Bảo vệ invariant không overlap và quy tắc gap theo scope.
-9. Xác định có cần Transaction Time và bitemporal hay chỉ Valid Time.
-10. Lưu version reference và snapshot dữ liệu quan trọng trong quyết định/giao dịch.
-11. Định nghĩa quy trình prospective change, retroactive correction và audit.
-12. Bảo vệ cập nhật đồng thời bằng constraint, lock hoặc optimistic version.
-13. Thiết kế query/API có `validAt`, `knownAt` và revision rõ ràng.
-14. Kiểm thử ranh giới thời gian, timezone, concurrency và lịch sử.
+1. Identify the historical questions the business needs to answer.
+2. Distinguish effective time from system recording time.
+3. Define the scope of the policy, price list, or contract.
+4. Choose temporal types: `LocalDate`, `Instant`, `ZonedDateTime`, or another suitable type.
+5. Standardize effective periods, preferring the half-open `[from, to)` convention.
+6. Determine which versions are immutable once published.
+7. Define the lifecycle of draft, approval, scheduled, active, and retired states.
+8. Protect non-overlap invariants and gap rules by scope.
+9. Determine whether Transaction Time and bitemporal are needed or just Valid Time.
+10. Store version references and snapshots of critical data inside decisions/transactions.
+11. Define prospective change, retroactive correction, and audit workflows.
+12. Protect concurrent updates using constraints, locks, or optimistic versioning.
+13. Design queries/APIs with explicit `validAt`, `knownAt`, and revision parameters.
+14. Test time boundaries, timezones, concurrency, and history.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu thay đổi policy/price/contract"] --> B["Tạo revision mới"]
-    B --> C["Kiểm tra nội dung và scope"]
-    C --> D["Xác định Valid Time"]
-    D --> E{"Khoảng có overlap hoặc gap trái quy tắc?"}
-    E -->|Có| F["Từ chối publish và yêu cầu sửa"]
-    E -->|Không| G["Phê duyệt và publish"]
-    G --> H["Lưu version bất biến + audit"]
-    H --> I["Truy vấn theo validAt"]
-    I --> J["Lưu version reference trong quyết định/giao dịch"]
+    A["Request to change policy/price/contract"] --> B["Create new revision"]
+    B --> C["Validate content and scope"]
+    C --> D["Determine Valid Time"]
+    D --> E{"Does period violate overlap or gap rules?"}
+    E -->|Yes| F["Reject publish and request fix"]
+    E -->|No| G["Approve and publish"]
+    G --> H["Save immutable version + audit"]
+    H --> I["Query by validAt"]
+    I --> J["Store version reference in decision/transaction"]
 ~~~
 
-## 20. Checklist trước khi đưa mô hình temporal vào production
+## 20. Checklist Before Taking a Temporal Model to Production
 
-**Ngữ nghĩa thời gian**
+**Temporal semantics**
 
-- Đã phân biệt Valid Time và Transaction Time chưa?
-- Ngày ký, ngày hiệu lực, ngày ghi nhận và ngày chấm dứt có được lưu riêng không?
-- Kiểu thời gian có đúng ngữ nghĩa: ngày lịch hay instant?
-- Timezone và quy tắc DST có được xác định không?
-- Khoảng thời gian có thống nhất [from, to) không?
+- Are Valid Time and Transaction Time distinguished?
+- Are signing date, effective date, recorded date, and termination date stored separately?
+- Do temporal types match semantics: calendar date or instant?
+- Are timezones and DST rules defined?
+- Are time intervals consistently `[from, to)`?
 
-**Version và invariant**
+**Versions and invariants**
 
-- Version đã công bố có được giữ bất biến không?
-- Revision có định danh và thứ tự rõ ràng không?
-- Scope của policy/price/contract có đầy đủ không?
-- Có constraint chống overlap dưới concurrency không?
-- Gap có được xử lý theo đúng quy tắc nghiệp vụ không?
-- Draft, approved, scheduled, active và retired có semantics rõ không?
+- Are published versions kept immutable?
+- Do revisions have clear identities and ordering?
+- Is the scope of policies/prices/contracts complete?
+- Are there constraints preventing overlap under concurrency?
+- Are gaps handled according to business rules?
+- Do draft, approved, scheduled, active, and retired have clear semantics?
 
-**Quyết định và giao dịch**
+**Decisions and transactions**
 
-- Quyết định có lưu version policy đã dùng không?
-- Đơn hàng có lưu snapshot giá và điều khoản đã chốt không?
-- Có lưu evaluatedAt, validAt và input reference khi cần không?
-- Thay đổi hồi tố có quy trình phê duyệt và audit không?
-- Có phân biệt correction với business change không?
+- Do decisions record the policy version used?
+- Do orders store snapshots of locked-in prices and terms?
+- Are `evaluatedAt`, `validAt`, and input references saved where needed?
+- Do retroactive changes have approval and audit workflows?
+- Are corrections distinguished from business changes?
 
-**Truy vấn và vận hành**
+**Queries and operations**
 
-- API có phân biệt validAt, knownAt và revision không?
-- Cache có tính đến scope và thời điểm hết hiệu lực không?
-- Có chiến lược retention và bảo vệ dữ liệu lịch sử không?
-- Có thể giải thích dữ liệu hệ thống đã biết ở một thời điểm trong quá khứ không?
+- Do APIs distinguish `validAt`, `knownAt`, and revision?
+- Does caching account for scope and expiration times?
+- Are retention and protection strategies in place for historical data?
+- Can the system explain what data it knew at a point in the past?
 
-**Kiểm thử**
+**Testing**
 
-- Đã test chính xác tại điểm bắt đầu và kết thúc khoảng chưa?
-- Đã test version liền kề, overlap và gap chưa?
-- Đã test sửa hồi tố trên cả hai trục thời gian chưa?
-- Đã test timezone, DST, ngày nhuận và cuối tháng chưa?
-- Đã test hai thao tác publish đồng thời chưa?
+- Are exact start and end boundaries tested?
+- Are adjacent versions, overlaps, and gaps tested?
+- Are retroactive edits tested along both time axes?
+- Are timezones, DST, leap days, and month-ends tested?
+- Are two simultaneous publish operations tested?
 
-Mô hình hóa chính sách, giá và hợp đồng theo thời gian giúp hệ thống giữ được căn cứ của quyết định đã xảy ra. Valid Time cho biết dữ liệu có hiệu lực khi nào; Transaction Time cho biết hệ thống ghi nhận điều đó khi nào. Kết hợp version bất biến, khoảng hiệu lực rõ ràng và snapshot trong giao dịch, các Bounded Context có thể giải thích lịch sử chính xác mà vẫn hỗ trợ thay đổi nghiệp vụ trong tương lai.
+Modeling policies, prices, and contracts over time helps a system preserve the basis of past decisions. Valid Time tells when data is effective; Transaction Time tells when the system recorded it. By combining immutable versions, clear effective periods, and transaction snapshots, Bounded Contexts can explain history accurately while still supporting future business changes.

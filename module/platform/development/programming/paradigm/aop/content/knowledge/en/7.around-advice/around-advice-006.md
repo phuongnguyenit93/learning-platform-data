@@ -1,26 +1,26 @@
-# Đo thời gian bằng điểm bắt đầu và khối dọn dẹp
+# Timing with a Start Timestamp and a Cleanup Block
 
-## 1. Mục tiêu của đo thời gian trong around advice
+## 1. Purpose of timing in around advice
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP), một **around advice** bao quanh join point được pointcut lựa chọn. Nó có thể thực hiện công việc trước khi chuyển điều khiển tới thao tác gốc, gọi thao tác gốc qua cơ chế **`proceed`** hoặc một hàm chuyển tiếp tương đương, rồi thực hiện công việc khi thao tác kết thúc. Mẫu đo thời gian tiêu biểu là:
+In Aspect-Oriented Programming (AOP), an **around advice** wraps a join point selected by a pointcut. It can run work before transferring control to the original operation, invoke the original operation via **`proceed`** or an equivalent forwarding function, and run work when the operation finishes. The classic timing pattern is:
 
-> **Lấy mốc bắt đầu trước khi chuyển tiếp, gọi thao tác cần đo, và tính thời gian đã trôi qua trong khối dọn dẹp được bảo đảm chạy khi rời phạm vi.**
+> **Capture a start mark before forwarding, invoke the operation to measure, and compute elapsed time inside a cleanup block guaranteed to run upon leaving the scope.**
 
-Với Java, ta thường dùng `System.nanoTime()` để đo **elapsed time** (thời lượng đã trôi qua), kết hợp `try/finally` để ghi nhận cả trường hợp trả về bình thường lẫn trường hợp ném ngoại lệ.
+In Java, we typically use `System.nanoTime()` to measure **elapsed time**, combined with `try/finally` to record both normal-return cases and exception-throwing cases.
 
-Ở bài này, **điểm bắt đầu** là thời điểm lấy số đo trước khi gọi `proceed`; **khối dọn dẹp** là `finally` bao quanh lời gọi ấy. Từ “dọn dẹp” không bắt buộc phải giải phóng file hay connection: trong ví dụ, nó là nơi **chốt phép đo và cập nhật số liệu** ngay trước khi rời phạm vi around advice.
+In this lesson, **the start timestamp** is the reading captured before calling `proceed`; **the cleanup block** is the `finally` enclosing that call. The word "cleanup" does not strictly require closing a file or connection: in the example, it is where we **finalize the measurement and update metrics** right before exiting the around advice scope.
 
-Ví dụ, phương thức `checkout()` có thể hoàn tất thành công trong một lần gọi nhưng ném `IllegalArgumentException` trong lần khác. Nếu chỉ lấy thời gian ở nhánh thành công, ta sẽ thiếu dữ liệu của những ca thất bại — đôi khi chính là những ca chậm cần điều tra. Khi đặt phép tính elapsed trong `finally`, ta có thể quan sát cả hai nhánh **mà không buộc phải bắt và nuốt ngoại lệ nghiệp vụ**.
+For instance, a `checkout()` method may succeed on one call yet throw `IllegalArgumentException` on another. Measuring only on the success branch omits data from failed cases — sometimes the exact slow cases needing investigation. Placing the elapsed calculation inside `finally` observes both branches **without forcing us to catch and swallow business exceptions**.
 
-## 2. Luồng điều khiển cốt lõi
+## 2. Core control flow
 
-Sơ đồ ý niệm:
+Conceptual diagram:
 
 ~~~text
 Caller
   |
   v
-[Join point khớp pointcut]
+[Join point matches pointcut]
   |
   v
 [Around advice]
@@ -43,33 +43,33 @@ Caller
          +-- record(elapsed)
   |
   v
-Caller nhận kết quả hoặc ngoại lệ
+Caller receives result or exception
 ~~~
 
-Với `try/finally`, mã trong `finally` chạy khi đường `try` **rời phạm vi theo cơ chế thực thi thông thường của Java**. Nó chạy khi `proceed` trả bình thường hoặc ném ngoại lệ, kể cả khi nhánh `try` thực hiện `return`. Tuy nhiên:
+With `try/finally`, code inside `finally` runs when the `try` path **exits scope under normal Java execution rules**. It runs when `proceed` returns normally or throws an exception, even if the `try` branch executes `return`. However:
 
-- `finally` không phải bảo đảm tuyệt đối khi tiến trình bị kết thúc cưỡng bức, máy ảo dừng bất thường hoặc phạm vi advice chưa từng được đi vào.
-- Nếu chính mã `finally` ném một ngoại lệ khác, ngoại lệ ấy **có thể thay thế lỗi gốc** hoặc làm caller không nhận kết quả vốn đã tính thành công.
-- Nếu pointcut không khớp hoặc một đường gọi bỏ qua proxy/weaving, không có advice được kích hoạt và khối `finally` của advice cũng không chạy.
-- Nếu around advice cố ý **không gọi `proceed`**, phép đo có thể là thời gian của đường fallback/cache/từ chối trong advice, không phải thời gian nghiệp vụ gốc.
-- Nếu `proceed` được gọi nhiều lần để retry, định nghĩa thời lượng có thể là thời gian của toàn bộ chuỗi thử hoặc chỉ từng lần thử, tùy vị trí đo.
+- `finally` is not an absolute guarantee if the process is forcibly killed, the JVM halts abnormally, or the advice scope was never entered.
+- If code inside `finally` itself throws another exception, that exception **can replace the original error** or prevent the caller from receiving an already computed result.
+- If the pointcut does not match or a call path bypasses proxy/weaving, no advice triggers and the advice's `finally` block does not run either.
+- If around advice intentionally **does not call `proceed`**, the measurement may reflect the fallback/cache/rejection path inside the advice rather than original business duration.
+- If `proceed` is called multiple times for retries, duration may mean the whole retry chain or each individual attempt, depending on placement.
 
-Bởi vậy, ngoài việc viết đúng `try/finally`, người thiết kế phải định nghĩa **chính xác phạm vi đang đo**.
+Therefore, beyond writing `try/finally` correctly, the designer must define **the exact scope being measured**.
 
-## 3. `System.nanoTime()` khác `System.currentTimeMillis()` như thế nào?
+## 3. How does `System.nanoTime()` differ from `System.currentTimeMillis()`?
 
-Java cung cấp nhiều API liên quan đến thời gian, nhưng không phải API nào cũng phục vụ đo elapsed time.
+Java provides several time-related APIs, not all meant for measuring elapsed time.
 
-| API | Ý nghĩa | Dùng cho phép đo nào? |
+| API | Meaning | What measurement is it for? |
 | --- | --- | --- |
-| `System.nanoTime()` | Giá trị bộ đếm thời gian độ phân giải nano giây, mốc gốc tùy ý | **Đo khoảng thời gian** giữa hai lần đọc trong cùng tiến trình |
-| `System.currentTimeMillis()` | Thời điểm lịch/epoch theo milli giây | Ghi mốc thời gian thực tế, đối chiếu với hệ thống ngoài |
-| `Instant.now()` | Đối tượng thời điểm theo clock thời gian thực | Audit mốc giờ, dữ liệu có ý nghĩa lịch |
-| `Duration` | Biểu diễn một khoảng thời gian với đơn vị rõ ràng | Lưu trữ, hiển thị và tính toán thời lượng đã xác định |
+| `System.nanoTime()` | Nanosecond-resolution timer counter with an arbitrary origin | **Measuring intervals** between two readings in the same process |
+| `System.currentTimeMillis()` | Wall-clock/epoch timestamp in milliseconds | Recording real-world timestamps, correlating with external systems |
+| `Instant.now()` | Timestamp object on the real-time clock | Auditing wall-clock times, calendar-meaningful data |
+| `Duration` | Represents a time span with explicit units | Storing, displaying, and computing determined durations |
 
-**Vì sao ưu tiên `nanoTime`?** Phép đo thời lượng cần lấy **hiệu số giữa hai mốc** của cùng đồng hồ monotonic phục vụ đo interval. Đồng hồ lịch có thể được điều chỉnh do đồng bộ giờ hoặc thay đổi cấu hình hệ thống, khiến một phép lấy hiệu thời điểm lịch không phải lựa chọn lý tưởng cho đo latency.
+**Why prefer `nanoTime`?** Duration measurement needs **the difference between two marks** from the same monotonic interval clock. Wall clocks can jump due to time synchronization or system configuration changes, making calendar-time differences non-ideal for latency measurement.
 
-Cách tính:
+Calculation:
 
 ~~~java
 long started = System.nanoTime();
@@ -81,20 +81,20 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa**, chưa độc lập vì `operation()` và `recordElapsed()` được đại diện bằng tên hàm giả định. Đoạn Java chạy đầy đủ xuất hiện ở phần sau.
+This is an **illustrative snippet**, not standalone because `operation()` and `recordElapsed()` are placeholder names. A complete runnable Java snippet appears in a later section.
 
-Lưu ý:
+Notes:
 
-1. **Đơn vị nano giây không đồng nghĩa với độ chính xác thực tế một nano giây.** Độ phân giải và sai số phụ thuộc JVM, hệ điều hành, bộ đếm phần cứng và tải hệ thống.
-2. Giá trị tuyệt đối của `nanoTime()` **không có ý nghĩa lịch** và có thể mang dấu âm vì mốc gốc tùy ý. Chỉ quan tâm `end - start` trong cùng hệ đồng hồ.
-3. Không lấy `nanoTime()` rồi diễn giải như số nano giây từ Unix epoch. Muốn log lúc nào lời gọi bắt đầu theo giờ thực, ghi thêm một timestamp riêng.
-4. Với các interval thực tế ngắn hơn phạm vi tràn số của phép trừ `long` (xấp xỉ 292 năm), cách lấy hiệu thời gian thông thường là phù hợp. Không lưu mốc bắt đầu vào cấu trúc tồn tại qua nhiều tiến trình và mặc định chúng có cùng mốc `nanoTime`.
-5. Nếu chỉ muốn hiển thị milli giây, chuyển **sau khi đã tính hiệu**: `TimeUnit.NANOSECONDS.toMillis(elapsedNanos)`. Việc làm tròn có thể khiến nhiều lời gọi nhanh đều hiện `0 ms`.
-6. Đo trên một đường chạy thực có độ biến thiên. **Không khẳng định** phép đo trong một lần chạy là số hằng chính xác hoặc luôn ổn định giữa các lần chạy.
+1. **Nanosecond units do not mean one-nanosecond real-world accuracy.** Resolution and jitter depend on the JVM, OS, hardware counters, and system load.
+2. Absolute values of `nanoTime()` **have no calendar meaning** and may be negative due to an arbitrary origin. Only `end - start` within the same clock matters.
+3. Never read `nanoTime()` and interpret it as nanoseconds since Unix epoch. To log when a call started in wall-clock time, record a separate timestamp.
+4. For practical intervals shorter than `long` subtraction overflow (roughly 292 years), standard subtraction works properly. Do not persist start marks across processes assuming they share the same `nanoTime` origin.
+5. To display milliseconds, convert **after taking the difference**: `TimeUnit.NANOSECONDS.toMillis(elapsedNanos)`. Rounding can cause many fast calls to show `0 ms`.
+6. Measuring on a real execution path has variance. **Never claim** a single run's measurement is an exact constant or always identical across runs.
 
-## 4. Dùng `try/finally` để bảo toàn cả hai đường kết thúc
+## 4. Using `try/finally` to preserve both exit paths
 
-Mẫu đáng nhớ:
+Pattern worth remembering:
 
 ~~~java
 long started = System.nanoTime();
@@ -106,32 +106,32 @@ try {
 }
 ~~~
 
-Về ngữ nghĩa Java:
+In Java semantics:
 
-- Nếu `proceed()` trả một giá trị bình thường, `finally` chạy **trước khi caller nhận được** giá trị `return` từ wrapper; sau đó giá trị được chuyển tiếp.
-- Nếu `proceed()` ném một ngoại lệ, `finally` vẫn chạy trong quá trình tháo ngăn xếp; nếu `finally` không tạo ngoại lệ khác, ngoại lệ gốc tiếp tục lan truyền.
-- Nếu wrapper cần hỗ trợ method `void` hoặc giá trị `null`, adapter/engine phải giữ đúng hợp đồng return type; không được ép mọi kết quả thành `String`.
-- Nếu `metrics.record(...)` chậm hoặc lỗi, nó có thể làm thay đổi latency và kết quả mà caller quan sát. **`finally` chỉ bảo đảm nơi mã được thực thi, không tự làm mã metrics an toàn.**
+- If `proceed()` returns a normal value, `finally` runs **before the caller receives** the `return` value from the wrapper; then the value is forwarded.
+- If `proceed()` throws an exception, `finally` still runs during stack unwinding; if `finally` creates no other exception, the original exception keeps propagating.
+- If the wrapper must support `void` methods or `null` values, the adapter/engine must honor the return-type contract; never force every result into `String`.
+- If `metrics.record(...)` is slow or fails, it can alter the latency and outcome seen by the caller. **`finally` only guarantees where code runs; it does not make metrics code safe by itself.**
 
-Trong một advice chỉ đo lường, việc **trả lại nguyên kết quả và ném lại nguyên ngoại lệ** là bất biến thiết kế tốt. Không cần `catch (Throwable)` quanh toàn bộ target chỉ để đo elapsed time; `finally` đủ để chốt thời gian ở hai nhánh. Chỉ thêm `catch` khi có nhu cầu phân loại lỗi hoặc chính sách chuyển đổi đã được công bố.
+In a measurement-only advice, **returning the original result unchanged and rethrowing the original exception unchanged** is a solid design invariant. There is no need to `catch (Throwable)` around the whole target just to measure elapsed time; `finally` suffices to finalize timing on both branches. Add `catch` only when there is a published error-classification or translation policy.
 
-## 5. Điều gì chính xác được tính vào thời gian đo?
+## 5. What exactly is included in the measured duration?
 
-Khoảng thời gian bằng:
+The elapsed span equals:
 
 \[
 \Delta t = t_{\mathrm{end}} - t_{\mathrm{start}}
 \]
 
-Nếu bắt đầu ngay trước `proceed` và kết thúc ngay sau khi `proceed` rời phạm vi:
+If started right before `proceed` and ended right after `proceed` leaves scope:
 
-- Bao gồm thời gian thực thi thao tác gốc **cùng mọi tầng advice nằm bên trong** ranh giới đo.
-- Có thể bao gồm thời gian chờ khóa, I/O, scheduling delay, garbage collection hoặc các tác vụ đồng bộ mà thao tác thực hiện.
-- Không đo riêng **CPU time**. Elapsed/wall-clock duration có thể lớn dù thread dành phần lớn thời gian chờ.
-- Không nhất thiết bao gồm logic chạy **trước khi đo bắt đầu** hoặc **sau khi đã tính end**, bao gồm thao tác gửi metric nếu vị trí đặt end trước khi ghi metric.
-- Không tự bao gồm công việc bất đồng bộ tiếp tục sau khi phương thức đã trả Future hoặc schedule task.
+- Includes execution time of the original operation **plus all inner advice layers** inside the measurement boundary.
+- Can include lock wait time, I/O, scheduling delay, garbage collection, or synchronous tasks performed by the operation.
+- Does not measure **CPU time** separately. Elapsed/wall-clock duration can be large even when the thread spends most of the time waiting.
+- Does not necessarily include logic running **before measurement started** or **after `end` was computed**, including emitting the metric if `end` is captured before recording.
+- Does not automatically include asynchronous work continuing after the method returned a Future or scheduled a task.
 
-Ví dụ:
+Example:
 
 ~~~text
 Around outer metric: start
@@ -144,15 +144,15 @@ Around outer metric: end
 Send metric
 ~~~
 
-Nếu `outer metric` đo bao ngoài toàn chuỗi, số đo có thể bao gồm audit, kiểm quyền và nghiệp vụ bên trong. Nếu chỉ muốn **thời gian thực thi nghiệp vụ sau kiểm quyền**, phải chọn ranh giới hoặc precedence khác. Đừng đặt tên metric `business_duration` khi thực tế nó đo cả một chuỗi wrapper.
+If `outer metric` wraps the entire chain, the measurement includes audit, permission checks, and inner business logic. To measure **only business execution time after authorization**, choose a different boundary or precedence. Never name a metric `business_duration` when it actually measures a whole wrapper stack.
 
-### 5.1. Thời gian do chính metrics gây ra
+### 5.1. Overhead introduced by metrics themselves
 
-Thông thường, người viết lấy `end` **trước khi gọi sink metrics** để tránh cộng chính việc phát metric vào thời lượng của thao tác đang đo. Điều đó không có nghĩa metrics miễn phí: nếu sink chạy đồng bộ trên cùng lời gọi, caller vẫn phải đợi sink hoàn thành. Khi cần đánh giá **end-to-end caller latency**, phải đo ở một ranh giới ngoài hơn hoặc dùng một phép đo độc lập tính cả overhead.
+Usually, authors capture `end` **before calling the metrics sink** to avoid adding metric emission into the measured operation's duration. That does not mean metrics are free: if the sink runs synchronously on the same call, the caller still waits for the sink to finish. When evaluating **end-to-end caller latency**, measure at an outer boundary or use an independent measurement covering overhead too.
 
-### 5.2. Nested join points và đo nhiều lần
+### 5.2. Nested join points and double-counting
 
-Nếu `checkout()` gọi `reserve()` và cả hai đều khớp pointcut:
+If `checkout()` calls `reserve()` and both match the pointcut:
 
 ~~~text
 measure(checkout)
@@ -161,11 +161,11 @@ measure(checkout)
       reserve
 ~~~
 
-Ta có hai số đo. Thời gian `checkout` có thể **bao gồm** thời gian `reserve`. Cộng hai số đo rồi gọi tổng là “thời gian CPU” hoặc “tổng latency không trùng lặp” sẽ dẫn đến **double-counting**. Cần phân biệt inclusive duration và exclusive duration hoặc phân tích theo trace/span parent-child.
+We get two measurements. `checkout` duration may **include** `reserve` duration. Summing both and calling the total "CPU time" or "non-overlapping total latency" causes **double-counting**. Distinguish inclusive duration from exclusive duration or analyze via parent-child trace/spans.
 
-### 5.3. Retry và đo từng lần thử
+### 5.3. Retries and timing per attempt
 
-Nếu advice retry bao trong stopwatch:
+If retry advice sits inside a stopwatch:
 
 ~~~text
 Stopwatch
@@ -174,15 +174,15 @@ Stopwatch
     attempt 2 -> success
 ~~~
 
-Stopwatch có thể báo thời gian **cả hai lần thử cùng khoảng chờ**. Nếu stopwatch nằm bên trong retry, mỗi attempt có phép đo riêng. Cả hai đều hợp lý khi được đặt tên rõ `request_duration` và `attempt_duration`. Khi đo retry, tuyệt đối không để đo lường vô tình thay đổi số lần gọi `proceed`.
+`Stopwatch` reports the time of **both attempts plus wait intervals**. If the stopwatch sits inside retry, each attempt gets its own measurement. Both are valid when clearly named `request_duration` and `attempt_duration`. When timing retries, never let measurement accidentally change how many times `proceed` is called.
 
-## 6. Ví dụ Java 17+: around advice đo thời gian với `finally`
+## 6. Java 17+ example: timing around advice with `finally`
 
-Ví dụ chạy độc lập này dùng **JDK dynamic proxy** để mô phỏng một around advice quanh phương thức `buy(int)`; `health()` nằm ngoài bộ chọn nên không được đo. `CheckoutCore` giữ logic nghiệp vụ, `StopwatchAdvice` chỉ bọc và ghi thời gian, `Metrics` là sink chuyên trách.
+This standalone example uses a **JDK dynamic proxy** to simulate an around advice around `buy(int)`; `health()` sits outside the selector and is not measured. `CheckoutCore` holds business logic, `StopwatchAdvice` solely wraps and records time, and `Metrics` is the dedicated sink.
 
-Để đầu ra **có thể kiểm chứng chính xác**, chương trình sử dụng một **đồng hồ giả monotonic** trả các mốc `0, 100, 200, ...` theo thứ tự. Khi triển khai thực tế, cung cấp `System::nanoTime` thay cho đồng hồ giả. Giá trị `100ns` trong đầu ra **chỉ là phép đo giả lập để kiểm thử**, không phải khẳng định code thật luôn mất 100 nano giây.
+To make output **deterministically verifiable**, the program uses a **fake monotonic clock** returning `0, 100, 200, ...` in sequence. In real deployments, pass `System::nanoTime` instead of the fake clock. The `100ns` values in the output are **purely simulated measurements for testing**, not a claim that real code always takes 100 nanoseconds.
 
-Tạo file `AroundTimingDemo.java`:
+Create the file `AroundTimingDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -313,14 +313,14 @@ public final class AroundTimingDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17 hoặc mới hơn:
+Compile and run on JDK 17 or newer:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 AroundTimingDemo.java
 java AroundTimingDemo
 ~~~
 
-Đầu ra đã kiểm chứng:
+Verified output:
 
 ~~~text
 STATUS READY
@@ -337,37 +337,37 @@ CALLER quantity must be positive
 BUSINESS_SUCCESSES 2
 ~~~
 
-### 6.1. Phân tích ba nhánh đo
+### 6.1. Analyzing the three measurement branches
 
-**Nhánh thành công, sink hoạt động:** `buy(2)` trả `"order:2"`, `finally` nhận hai mốc giả cách nhau `100ns`, sink ghi metric, rồi caller nhận kết quả ban đầu. Không có phép biến đổi return.
+**Success branch, working sink:** `buy(2)` returns `"order:2"`, `finally` reads two fake marks `100ns` apart, the sink records the metric, and the caller receives the original result. No return transformation occurs.
 
-**Nhánh target ném ngoại lệ, sink hoạt động:** `buy(0)` ném `IllegalArgumentException` trước khi in `BUSINESS buy`. `finally` vẫn chạy và ghi `METRIC buy 100ns`. Caller nhận lại thông điệp lỗi nghiệp vụ. Advice không biến một lần thất bại thành “thành công”.
+**Target-throws branch, working sink:** `buy(0)` throws `IllegalArgumentException` before printing `BUSINESS buy`. `finally` still runs and logs `METRIC buy 100ns`. The caller receives the business error message. Advice does not turn a failure into "success."
 
-**Nhánh sink lỗi, target thành công hoặc thất bại:** sau khi `metrics.unavailable=true`, hai lượt `buy(3)` và `buy(-1)` khiến sink tự ném `IllegalStateException`. Ví dụ bắt **riêng lỗi RuntimeException của sink** và in `METRIC_ERROR`, không để nó che kết quả `"order:3"` hay `IllegalArgumentException` từ target. Đây là lựa chọn **fail-open riêng cho sink metrics** của ví dụ, không phải chính sách bắt buộc cho mọi hệ thống. Nếu metric là nghĩa vụ bắt buộc thì có thể cần fail-closed hoặc cơ chế bảo đảm khác.
+**Failing sink branch, target succeeds or fails:** after `metrics.unavailable=true`, the `buy(3)` and `buy(-1)` calls cause the sink itself to throw `IllegalStateException`. The example catches **specifically `RuntimeException` from the sink** and prints `METRIC_ERROR`, preventing it from masking `"order:3"` or `IllegalArgumentException` from the target. This is a **fail-open choice specific to the metrics sink** in the example, not a mandatory policy for every system. If metrics are mandatory obligations, fail-closed or other guarantees may be required.
 
-`BUSINESS_SUCCESSES 2` cho biết chỉ hai lần mua với số lượng hợp lệ chạy thành công. Có **bốn phép đo được thử ghi**, nhưng hai lần sau sink lỗi nên không có metric bình thường. Không được lấy số lần `finally` chạy làm số “giao dịch thành công”.
+`BUSINESS_SUCCESSES 2` shows only two valid-quantity purchases succeeded. **Four measurements were attempted**, yet the last two hit sink failures so no normal metric appeared. Never treat `finally` execution count as "successful transactions."
 
-### 6.2. Hợp đồng và giới hạn của chương trình
+### 6.2. Contract and limitations of the program
 
-- `fakeClock` được triển khai bằng mảng `long[]` nhằm có stdout dự đoán được. Nó **không an toàn cho truy cập đồng thời** và không phải bộ đo thời gian production. Trong ứng dụng thực, có thể khởi tạo `new StopwatchAdvice(System::nanoTime, metrics)` và thay sink bằng hệ thống metrics phù hợp.
-- `targetCall()` dùng `Method.invoke()` rồi bóc `InvocationTargetException` để truyền tiếp ngoại lệ gốc. Nếu không bóc, lớp bọc reflection có thể làm sai loại lỗi mà caller nhận.
-- `Method.getName().equals("buy")` chỉ là pointcut mô phỏng. Nếu interface có nhiều overload `buy`, cần chọn theo chữ ký rõ hơn.
-- Proxy chỉ chặn lời gọi **qua đối tượng `api`**. Lời gọi trực tiếp vào `core` hoặc self-invocation không đi qua proxy này.
-- `catch (RuntimeException)` quanh `metrics.record` chỉ xử lý loại lỗi hạ tầng phù hợp chính sách demo. Không dùng `catch (Throwable)` rộng để che `Error` nghiêm trọng trong hệ thống thực. Thậm chí lệnh báo lỗi trong `catch` vẫn có thể tự thất bại; muốn fail-open mạnh hơn cần một chiến lược quan sát độc lập và được kiểm thử.
-- Dữ liệu nhãn `operation` là chuỗi cố định `"buy"`, tránh đưa định danh người dùng/đơn hàng vào metric label gây tăng cardinality và lộ dữ liệu.
+- `fakeClock` is implemented with a `long[]` array for predictable stdout. It is **not thread-safe** and not a production timer. In real applications, instantiate `new StopwatchAdvice(System::nanoTime, metrics)` and replace the sink with a proper metrics backend.
+- `targetCall()` uses `Method.invoke()` and unwraps `InvocationTargetException` to forward the original exception. Without unwrapping, reflection wrapping can distort the error type seen by callers.
+- `Method.getName().equals("buy")` is only a simulated pointcut. If an interface has multiple `buy` overloads, select by full signature.
+- The proxy intercepts only calls **through the `api` object**. Direct calls to `core` or self-invocation bypass this proxy.
+- `catch (RuntimeException)` around `metrics.record` handles only infrastructure errors per demo policy. Do not use a broad `catch (Throwable)` to swallow severe `Error`s in real systems. Even error reporting inside `catch` can fail; stronger fail-open guarantees require an independent, tested observability strategy.
+- The `operation` label is a fixed `"buy"` string, avoiding putting user/order identifiers into metric labels that blow up cardinality and leak data.
 
-## 7. Đặt mốc bắt đầu ở đâu cho đúng?
+## 7. Where to place the start mark properly?
 
-Một lỗi phổ biến là lấy mốc bắt đầu **sau khi đã gọi `proceed`**:
+A common bug is capturing the start mark **after calling `proceed`**:
 
 ~~~java
 Object result = next.proceed();
-long started = System.nanoTime(); // Sai nếu muốn đo thời gian của proceed()
+long started = System.nanoTime(); // Wrong if aiming to time proceed()
 ~~~
 
-Ở đây phép đo không bao giờ bao gồm thời gian của thao tác vừa chạy. Một lỗi khác là đặt mốc `started` trong nhánh điều kiện mà một số đường đi không thực hiện, rồi sử dụng một biến chưa được khởi tạo chính xác.
+Here the measurement never includes the operation that just ran. Another bug is setting `started` inside a conditional branch not taken by all paths, then reading an improperly initialized variable.
 
-Mẫu nhất quán:
+Consistent pattern:
 
 ~~~text
 start = clock.now()
@@ -379,71 +379,71 @@ finally:
     recordSafely(elapsed)
 ~~~
 
-Đây là **pseudocode**, không phải cú pháp Java. Nguyên tắc: lấy mốc bắt đầu ngay trước vùng công việc muốn đo; chốt mốc kết thúc ngay sau vùng ấy trong `finally`. Nếu cần đo thêm tiền xử lý trước `proceed` thì chuyển `start` ra trước bước tiền xử lý; nếu muốn chỉ đo target, đặt `start` sát lời chuyển tiếp.
+This is **pseudocode**, not Java syntax. Rule: capture the start mark right before the work region to time; finalize the end mark right after that region inside `finally`. If pre-processing before `proceed` must also be timed, move `start` before pre-processing; to time only the target, place `start` right next to forwarding.
 
-### 7.1. Trạng thái theo từng lần gọi
+### 7.1. Per-invocation state
 
-`started` phải là biến **cục bộ của một lần advice invocation** hoặc được quản lý theo đúng phạm vi tương đương. Không lưu `startTime` trong field của advice dùng chung giữa nhiều thread vì lần gọi B có thể ghi đè mốc của lần gọi A.
+`started` must be a **local variable of a single advice invocation** or managed with equivalent scoping. Never store `startTime` in a shared advice field across threads because call B can overwrite call A's mark.
 
-Phần mềm đo nhiều lời gọi đồng thời cần giữ một cặp mốc cho **mỗi lần thực thi**, đồng thời sink metrics phải hỗ trợ cập nhật đồng thời.
+Software timing concurrent calls must keep a pair of marks for **each execution**, and the metrics sink must support concurrent updates.
 
-### 7.2. Khi lời gọi lồng và đệ quy
+### 7.2. Nested and recursive calls
 
-Mỗi lần vào around advice nên có mốc bắt đầu riêng. Ví dụ `factorial(5)` tự gọi `factorial(4)` và nhiều mức thấp hơn, nếu mọi lần đều được can thiệp, ta có thể thu nhiều quan sát duration. Đừng dùng một biến `static started` hoặc bộ đếm toàn cục như một mốc duy nhất vì các lần gọi sẽ chồng lấn lên nhau.
+Each entry into around advice should have its own start mark. For example, if `factorial(5)` calls `factorial(4)` and deeper levels, and all are intercepted, you collect multiple duration observations. Do not use a `static started` variable or global counter as a single mark because nested calls will overwrite each other.
 
-### 7.3. Khi around cố ý bỏ qua `proceed`
+### 7.3. When around intentionally skips `proceed`
 
-Với cache hit, một advice có thể trả kết quả mà không gọi target. Nếu đồng hồ bắt đầu trước quyết định cache và kết thúc ở `finally`, phép đo vẫn hợp lệ **cho thao tác quanh lời gọi**, nhưng không phải “thời gian chạy target”. Khi mục tiêu là metrics của cache, hãy phân biệt `cache_lookup_duration` và `business_execution_duration` theo phạm vi thực tế.
+On a cache hit, advice may return a result without calling the target. If the clock starts before the cache check and ends in `finally`, the measurement remains valid **for the call wrapper**, though not as "target execution time." When aiming for cache metrics, separate `cache_lookup_duration` from `business_execution_duration` per actual scope.
 
-## 8. Khi `finally` tự gây lỗi: bảo toàn hợp đồng ngoại lệ
+## 8. When `finally` itself throws: preserving the exception contract
 
-Xét đoạn mã:
+Consider:
 
 ~~~java
 long start = System.nanoTime();
 try {
     return next.proceed();
 } finally {
-    metrics.record(System.nanoTime() - start); // có thể ném exception
+    metrics.record(System.nanoTime() - start); // may throw exception
 }
 ~~~
 
-Đây là đoạn Java minh họa không độc lập (thiếu `next`, `metrics`). Nếu `next.proceed()` ném `IllegalArgumentException` và `metrics.record(...)` lại ném `IllegalStateException`, caller có thể nhận ngoại lệ **của metrics** thay vì lỗi nghiệp vụ gốc. Điều này phá tính quan sát và gây khó debug.
+This is a non-standalone illustrative Java snippet (`next` and `metrics` missing). If `next.proceed()` throws `IllegalArgumentException` and `metrics.record(...)` then throws `IllegalStateException`, the caller may receive the **metrics exception** instead of the original business error. That breaks observability and complicates debugging.
 
-Thiết kế cần nêu chính sách:
+The design must state a policy:
 
-| Chính sách lỗi metrics | Cách tiếp cận | Hệ quả cần chấp nhận |
+| Metrics error policy | Approach | Consequences to accept |
 | --- | --- | --- |
-| **Fail-open** | Xử lý những lỗi sink được dự đoán; báo chúng qua kênh riêng; trả/throw tiếp như trước | Có thể thiếu dữ liệu đo, cần health monitoring |
-| **Fail-closed** | Cho lỗi đo lường ảnh hưởng lời gọi nếu nghĩa vụ bắt buộc | Khả năng phục vụ của nghiệp vụ phụ thuộc hạ tầng quan sát |
-| **Buffered/async sink** | Đẩy quan sát vào hàng đợi/buffer có giới hạn và chính sách backpressure | Cần quyết định mất mẫu, flush và vòng đời; không tự có độ bền chắc chắn |
+| **Fail-open** | Handle anticipated sink errors; report via separate channel; return/rethrow as before | Measurement gaps possible; needs health monitoring |
+| **Fail-closed** | Let measurement errors affect the call when obligation is mandatory | Business availability depends on observability infra |
+| **Buffered/async sink** | Push observations to bounded queue/buffer with backpressure policy | Must decide sample drops, flushing, and lifecycle; not automatically durable |
 
-Một hệ thống metric thông thường ưu tiên giảm ảnh hưởng lên nghiệp vụ, nhưng **không phải mọi dữ liệu quan sát đều tùy chọn**; audit bắt buộc có thể cần bảo đảm khác. Đây là quyết định kiến trúc, không được che bằng một `catch` vô điều kiện.
+A typical metrics system prefers minimizing impact on business logic, yet **not all observational data is optional**; mandatory audits may demand different guarantees. This is an architectural decision, never to be hidden behind an unconditional `catch`.
 
-Nếu `clock.getAsLong()` tự gây lỗi trước khi vào `try`, `finally` chưa bắt đầu nên không thể bảo đảm chốt metric. Vì vậy việc đọc đồng hồ phải là thao tác nhẹ, có hợp đồng ổn định. `System.nanoTime()` thường thích hợp; đồng hồ giả nên được kiểm thử riêng.
+If `clock.getAsLong()` itself fails before entering `try`, `finally` has not started so finalizing the metric cannot be guaranteed. Therefore, reading the clock must be lightweight with a stable contract. `System.nanoTime()` is generally suitable; fake clocks should be tested separately.
 
-## 9. Đo thành công và thất bại: elapsed time không phải outcome
+## 9. Measuring success and failure: elapsed time is not outcome
 
-`finally` chỉ bảo đảm thời điểm chốt, không tự cung cấp nhãn **thành công nghiệp vụ**. Nếu muốn phân loại:
+`finally` only guarantees the finalization point; it does not automatically supply a **business success** label. To classify:
 
-- **Normal completion:** `proceed` trả bình thường, kể cả trả `null`, `false` hoặc `Result.failure`.
-- **Exceptional completion:** `proceed` ném lỗi ra khỏi phạm vi được quan sát.
-- **Business success/failure:** xác định bằng quy tắc miền, có thể khác hai nhóm trên.
-- **Cancellation/timeout:** phụ thuộc cơ chế đồng bộ/bất đồng bộ; có thể là exception, trạng thái kết quả hoặc hoàn tất theo cách riêng.
+- **Normal completion:** `proceed` returned normally, including returning `null`, `false`, or `Result.failure`.
+- **Exceptional completion:** `proceed` threw an error out of the observed scope.
+- **Business success/failure:** defined by domain rules, which may differ from the two categories above.
+- **Cancellation/timeout:** depends on sync/async mechanism; may appear as exception, result status, or distinct completion.
 
-Một around advice có thể ghi `outcome=normal` khi `proceed` trả bình thường và `outcome=exceptional` khi nó ném lỗi, rồi ghi metric thời gian ở `finally`. Nhưng nếu yêu cầu chỉ là đo elapsed, không nên nhồi mọi luật phân loại nghiệp vụ vào advice đo thời gian. Hãy cân nhắc một advice hoặc dịch vụ chuyên trách phân loại, có kiểm thử riêng.
+Around advice can record `outcome=normal` when `proceed` returns normally and `outcome=exceptional` when it throws, then record duration in `finally`. Yet if the requirement is only elapsed time, avoid cramming all business classification rules into timing advice. Consider a dedicated classification advice or service with its own tests.
 
-### 9.1. Không để lỗi ghi metric biến thành “lỗi nghiệp vụ”
+### 9.1. Do not let metric-recording errors become "business errors"
 
-Nếu sink thất bại sau khi target thành công, một wrapper ngoài nhìn thấy exception do sink chứ không phải do target. Cần phân biệt nguồn lỗi trước khi tính tỷ lệ lỗi của nghiệp vụ; nếu không, số liệu reliability sẽ sai. Cấu trúc bọc lỗi trong ví dụ cố ý bắt riêng exception của sink để tránh tình huống này theo chính sách fail-open.
+If the sink fails after the target succeeds, an outer wrapper sees an exception from the sink rather than the target. Distinguish error sources before computing business error rates; otherwise reliability numbers become skewed. The error-wrapping structure in the example deliberately catches sink exceptions separately to avoid this under a fail-open policy.
 
-### 9.2. Không coi mọi `finally` là một lần target chạy
+### 9.2. Do not treat every `finally` as one target run
 
-Với caching, authorization denial hoặc around advice khác bỏ `proceed`, khối `finally` của stopwatch vẫn chạy, nhưng target có thể chưa được thực hiện. Số lượt đo của wrapper là **số lượt join point đi qua wrapper**, không tự đồng nghĩa với số lần thực thi nghiệp vụ.
+With caching, authorization denials, or other around advice skipping `proceed`, the stopwatch's `finally` block still runs even though the target never executed. The wrapper's measurement count equals **join point entries through the wrapper**, not automatically business execution count.
 
-## 10. Bất đồng bộ: đo method return khác đo task completion
+## 10. Asynchronous code: measuring method return vs measuring task completion
 
-Giả sử:
+Suppose:
 
 ~~~java
 CompletableFuture<String> startWork() {
@@ -451,11 +451,11 @@ CompletableFuture<String> startWork() {
 }
 ~~~
 
-Đoạn này là **mã minh họa chưa độc lập**; `performWork()` là thao tác do ứng dụng cung cấp.
+This is a **non-standalone illustrative snippet**; `performWork()` is an application-supplied operation.
 
-Nếu around advice lấy `start`, gọi `proceed` và chốt `finally` ngay sau khi `startWork()` trả `CompletableFuture`, số đo là **thời gian tạo/trả Future**. Tác vụ bên trong có thể chạy sau hàng giây, thất bại hoặc bị hủy. Việc `finally` đã chạy **không có nghĩa toàn bộ task đã hoàn tất**.
+If around advice captures `start`, calls `proceed`, and finalizes `finally` immediately after `startWork()` returns `CompletableFuture`, the measurement is **time to create/return the Future**. The inner task may run for seconds later, fail, or be cancelled. `finally` having run **does not mean the entire task completed**.
 
-Muốn đo “thời lượng tác vụ đến khi hoàn tất”, cần thiết kế **điểm kết thúc** gắn với sự kiện completion thật, có thể dùng callback hoặc instrumentation của runtime:
+To measure "task duration until completion," design an **end point** bound to the real completion event, such as using a callback or runtime instrumentation:
 
 ~~~java
 long started = System.nanoTime();
@@ -466,15 +466,15 @@ future.whenComplete((value, error) -> {
 });
 ~~~
 
-Đây là đoạn minh họa, chưa chạy độc lập vì thiếu định nghĩa `startWork` và `recordTaskDuration`. Nó đo khoảng thời gian từ lúc tạo tác vụ đến khi stage `future` hoàn tất, **không phải CPU time** của tác vụ. Callback có thể chạy ở thread khác; trạng thái ngữ cảnh, cancellation, lỗi callback và vòng đời đồng hồ phải được xem xét.
+This is an illustrative snippet, not standalone because `startWork` and `recordTaskDuration` are undefined. It measures the interval from task creation until the `future` stage completes, **not CPU time** of the task. The callback may run on a different thread; context state, cancellation, callback errors, and clock lifecycles must be accounted for.
 
-Quan trọng: `whenComplete` trong Java trả **một stage mới**; nếu bỏ qua stage đó, lỗi của callback có thể khó được quan sát. Khi instrument nhiều lớp Future, cần bảo đảm không làm thay đổi result/cancellation/exception của API chỉ để gắn metric.
+Important: `whenComplete` in Java returns **a new stage**; ignoring that stage can make callback errors hard to observe. When instrumenting multiple Future layers, ensure attaching metrics does not alter API results, cancellation, or exceptions.
 
-## 11. Đồng hồ giả và cách kiểm thử phép đo
+## 11. Fake clocks and testing measurements
 
-Kiểm thử có sử dụng `Thread.sleep(50)` rồi yêu cầu duration chính xác `50ms` rất dễ không ổn định do hệ điều hành scheduling, CPU load và thời gian khởi động JVM. Mẫu tốt hơn là **tiêm nguồn đồng hồ** hoặc một `LongSupplier` vào advice, rồi cho nguồn đồng hồ trả trước những giá trị đã biết.
+Tests using `Thread.sleep(50)` and asserting duration is exactly `50ms` are highly flaky due to OS scheduling, CPU load, and JVM warmup. A better pattern is **injecting a clock source** or `LongSupplier` into the advice and having it return predetermined values.
 
-Ví dụ trong chương trình chạy được:
+Example from the runnable program:
 
 ~~~java
 final long[] ticks = {0L};
@@ -485,53 +485,53 @@ LongSupplier fakeClock = () -> {
 };
 ~~~
 
-Đồng hồ giả cung cấp cặp mốc khác nhau `100` đơn vị nanosecond giả cho mỗi lần `buy()`. Việc `buy()` nhanh hay chậm ngoài đời không ảnh hưởng assertion của bài test. Nó giúp chứng minh **đọc đồng hồ hai lần, trừ đúng thứ tự và ghi sau khi `proceed` thoát**, thay vì vô tình đo sau khi target đã xong.
+The fake clock provides marks differing by `100` fake nanosecond units per `buy()` call. Whether `buy()` runs fast or slow in reality does not affect test assertions. It proves **the clock is read twice, subtracted in the right order, and recorded after `proceed` exits**, instead of accidentally measuring after the target already finished.
 
-Lưu ý:
+Notes:
 
-- Trong ví dụ này, clock giả được gọi tuần tự và **không thread-safe**. Test đồng thời cần đồng hồ giả được đồng bộ hoặc thiết kế riêng.
-- Clock giả chỉ chứng minh **logic phép tính và đường điều khiển**, không chứng minh hiệu năng production.
-- Khi test thực tế, có thể kiểm tra elapsed **không âm** trong phạm vi giả định phù hợp nhưng tránh assertion cứng “phải đúng N nano giây” cho đồng hồ thật.
-- Kiểm tra cả nhánh thành công, nhánh ngoại lệ và sink thất bại. Một test chỉ đo normal return không chứng minh `finally` được dùng đúng.
-- Nếu ghi histogram, xác minh đơn vị đo và bucket. Nhầm `ns` với `ms` có thể làm số liệu sai một triệu lần.
+- In this example, the fake clock is called sequentially and is **not thread-safe**. Concurrent tests need a synchronized or dedicated fake clock.
+- A fake clock proves only **calculation logic and control paths**, not production performance.
+- In real-clock tests, you may assert elapsed is **non-negative** within reasonable bounds, avoiding strict "must equal N nanoseconds" assertions for real clocks.
+- Test success branches, exception branches, and failing-sink branches. A test measuring only normal returns does not prove `finally` is used properly.
+- If recording histograms, verify measurement units and buckets. Confusing `ns` with `ms` skews numbers by a factor of one million.
 
-## 12. Chi phí đo lường và tác dụng phụ của metrics
+## 12. Instrumentation cost and metrics side effects
 
-Advice đo thời gian vẫn có overhead: đọc clock, lựa chọn pointcut, gọi wrapper, boxing, ghi metric và có thể gửi sự kiện đi nơi khác. Với join point gọi hàng triệu lần, overhead nhỏ trên từng lần vẫn có thể tích lũy đáng kể.
+Timing advice still carries overhead: reading the clock, pointcut matching, wrapper invocation, boxing, recording metrics, and possibly shipping events elsewhere. On join points invoked millions of times, small per-call overhead adds up noticeably.
 
-Các thực hành có ích:
+Helpful practices:
 
-1. **Giới hạn pointcut**: không đo mọi getter/công cụ helper nếu mục tiêu là latency của API quan trọng.
-2. **Đọc clock với chi phí thấp**: `System.nanoTime()` phù hợp hơn một lời gọi mạng để lấy giờ.
-3. **Chốt thời gian trước khi ghi metric**: tách duration của target khỏi chi phí xuất metric nếu đó là định nghĩa mong muốn.
-4. **Không ghi mọi mẫu thành log đầy đủ** nếu khối lượng lớn; cân nhắc histogram, thống kê aggregate hoặc sampling theo yêu cầu.
-5. **Đặt tên metric và đơn vị rõ ràng** như `operation_duration_seconds` hoặc nhãn `elapsed_nanos` tùy hệ thống lưu. Nếu backend yêu cầu seconds, chuyển từ nano giây sang seconds đúng cách.
-6. **Giới hạn cardinality** của nhãn: tên operation chuẩn hóa là đủ trong nhiều trường hợp; đừng gắn mỗi `orderId`, `userId` hoặc URL đầy đủ có tham số vào nhãn.
-7. **Chính sách lỗi sink và backpressure rõ ràng**: không cho lời gọi nghiệp vụ bị treo vô hạn vì một hệ metrics không phản hồi, trừ khi hợp đồng ứng dụng chủ động yêu cầu.
+1. **Restrict pointcuts**: do not time every trivial getter/helper if the goal is critical API latency.
+2. **Use low-cost clock reads**: `System.nanoTime()` is vastly preferable to a network call for time.
+3. **Capture end time before emitting metrics**: separate target duration from metric-export cost if that is the desired definition.
+4. **Avoid full log lines per sample** at high volume; consider histograms, aggregated stats, or sampling as needed.
+5. **Use clear metric names and units**, such as `operation_duration_seconds` or `elapsed_nanos` labels depending on the backend. If the backend expects seconds, convert nanoseconds to seconds accurately.
+6. **Cap label cardinality**: normalized operation names suffice in most cases; never attach `orderId`, `userId`, or full parameterized URLs to labels.
+7. **Clear sink failure and backpressure policies**: never let business calls hang indefinitely on an unresponsive metrics backend, unless application contracts explicitly require it.
 
-### 12.1. Histogram, percentile và trung bình
+### 12.1. Histograms, percentiles, and averages
 
-Một lượt stopwatch chỉ tạo ra **một mẫu thời lượng**. Muốn trả lời “p95 của checkout trong 5 phút” cần thu nhiều mẫu đúng phạm vi, có phân phối/biểu đồ phù hợp. Một giá trị average không mô tả hết tail latency; một percentile được tính sai trên dữ liệu đã gom trung bình từ trước cũng gây hiểu nhầm.
+One stopwatch execution produces **one duration sample**. Answering "p95 of checkout over 5 minutes" requires collecting properly scoped samples with suitable distributions/histograms. An average hides tail latency; percentiles computed incorrectly over pre-averaged data also mislead.
 
-Nếu có nhiều tầng around, kiểm tra có ghi trùng các mẫu cùng một lời gọi hay không trước khi phân tích thống kê. Nên gắn outcome, operation và loại đường chạy theo tập nhãn có giới hạn, không dùng nhãn động gây cardinality vô hạn.
+If multiple around layers exist, verify whether samples for the same call are recorded twice before statistical analysis. Attach outcome, operation, and path type using bounded label sets, avoiding unbounded dynamic labels.
 
-### 12.2. Concurrency và timer shared
+### 12.2. Concurrency and shared timers
 
-`long started` trong method `around` là biến cục bộ nên mỗi lần gọi có mốc riêng. Không lưu `started` thành mutable field của singleton advice: hai thread có thể ghi đè, dẫn đến hiệu số sai. Nếu metrics dùng counter hoặc histogram chia sẻ, sink phải thread-safe theo hợp đồng.
+`long started` inside `around` is a local variable so each call gets its own mark. Never store `started` as a mutable field on a singleton advice: two threads will overwrite each other and produce wrong differences. If metrics use shared counters or histograms, the sink must be thread-safe by contract.
 
-## 13. Phạm vi của proxy, weaving và điểm đo
+## 13. Scope of proxies, weaving, and measurement points
 
-Một công cụ AOP thường chỉ can thiệp những join point mà mô hình của nó hỗ trợ. Với JDK dynamic proxy trong ví dụ, chỉ có các lời gọi đi qua interface proxy `Checkout` mới được bọc. Lời gọi trực tiếp vào `CheckoutCore` sẽ không chạy `StopwatchAdvice`. Một lời gọi nội bộ qua `this.otherMethod()` cũng có thể bỏ qua proxy.
+An AOP tool generally intercepts only the join points its model supports. With the JDK dynamic proxy in the example, only calls through the `Checkout` proxy interface are wrapped. Direct calls to `CheckoutCore` do not run `StopwatchAdvice`. Internal calls via `this.otherMethod()` can also bypass the proxy.
 
-Với cơ chế weaving khác, tập join point có thể bao gồm method execution, constructor hoặc những điểm sâu hơn, **nếu công nghệ thật sự hỗ trợ** và mã được đưa vào phạm vi weaving. Không coi mọi phương thức `private`, `final`, `static` hay thư viện ngoài tự động được instrument.
+With other weaving mechanisms, the join point set may include method execution, constructors, or deeper points, **if the technology truly supports them** and the code falls within weaving scope. Never assume `private`, `final`, `static` methods, or external libraries are automatically instrumented.
 
-Định nghĩa phép đo phải chỉ rõ **call join point** hay **execution join point**. Một phép đo ở caller có thể bao gồm overhead dispatch/chuyển tiếp khác phép đo bắt đầu khi thân method ở callee thực thi.
+Measurement definitions must specify **call join point** versus **execution join point**. A caller-side measurement may include dispatch/forwarding overhead differing from a measurement starting when the callee's method body executes.
 
-Nếu pointcut chọn quá nhiều lời gọi cùng một đường call stack, có thể có nested timing. Nếu một lời gọi không khớp, không có observation: đó có thể là behavior đúng của pointcut, không phải lỗi timer.
+If a pointcut selects multiple calls along the same call stack, nested timing can occur. If a call does not match, no observation appears: that may be correct pointcut behavior, not a timer bug.
 
-## 14. Thứ tự advice: thời gian của phần nào?
+## 14. Advice order: timing which part?
 
-Với ba wrapper:
+With three wrappers:
 
 ~~~text
 Audit (outer)
@@ -540,93 +540,93 @@ Audit (outer)
       Business
 ~~~
 
-`Timer` ở giữa có thể tính cả `Authorization` và `Business` nhưng không tính phần audit nằm bên ngoài. Đảo vị trí `Timer` ra ngoài thì số đo bao gồm cả audit. Đặt `Timer` sau authorization thì những yêu cầu bị từ chối trước khi vào Timer không có observation.
+`Timer` in the middle includes `Authorization` and `Business`, excluding outer audit. Moving `Timer` outside includes audit too. Placing `Timer` after authorization means requests rejected before reaching `Timer` produce no observation.
 
-Khi có `Retry`, vị trí Timer quyết định metric đo toàn bộ request hay từng attempt. Khi có cache, Timer bên ngoài cache đo cả cache hit; Timer chỉ bên trong nhánh miss có thể không thấy cache hit. **Không có một thứ tự “luôn đúng” cho mọi chính sách.**
+With `Retry`, Timer placement decides whether metrics measure the entire request or each attempt. With cache, a Timer outside cache measures cache hits too; a Timer solely inside the miss branch may never see cache hits. **There is no single "always right" order for every policy.**
 
-Hãy công bố:
+Publish explicitly:
 
-- Tên thời lượng đang đo: caller-observed request, business execution, downstream I/O, cache lookup hay attempt.
-- Ranh giới bắt đầu và kết thúc.
-- Có đo lời gọi bị từ chối/exception không.
-- Có đo `proceed` khi target được bỏ qua hay lặp không.
-- Outcome được phân loại tại tầng nào.
-- Chi phí ghi metrics có được tính vào số đo hay không.
+- Name of the duration measured: caller-observed request, business execution, downstream I/O, cache lookup, or attempt.
+- Start and end boundaries.
+- Whether rejected/exceptional calls are timed.
+- Whether `proceed` is timed when the target is skipped or repeated.
+- At which layer outcomes are classified.
+- Whether metric-recording cost is included in the measurement.
 
-Thứ tự nhiều advice không nên suy ra từ thứ tự file hoặc tên class; phải dựa trên hợp đồng precedence và quy tắc weaving của công nghệ AOP đang dùng.
+Multiple-advice ordering must never be guessed from file order or class names; rely on precedence contracts and weaving rules of the AOP technology in use.
 
-## 15. Quy trình thiết kế và kiểm thử
+## 15. Design and testing workflow
 
-Một quy trình ngắn nhưng chặt chẽ:
+A brief yet rigorous process:
 
-1. **Viết mục tiêu đo:** “Elapsed time từ trước khi chuyển vào `buy` đến lúc nó return/throw qua wrapper”.
-2. **Chọn pointcut đúng mức:** giới hạn theo loại join point, chữ ký và phạm vi nghiệp vụ, tránh chọn nhầm overload.
-3. **Quyết định vị trí Timer trong chuỗi advice:** đo request, attempt hay business; ghi rõ phạm vi.
-4. **Tiêm hoặc chọn đồng hồ monotonic:** `System::nanoTime` là lựa chọn thực tế cho elapsed interval trong cùng tiến trình.
-5. **Lấy mốc trước `proceed`, tính hiệu trong `finally`:** không bị thiếu nhánh ngoại lệ.
-6. **Giữ hợp đồng caller:** không đổi kết quả, không che lỗi target; định nghĩa chính sách khi metrics sink lỗi.
-7. **Dùng sink thích hợp:** đơn vị đúng, nhãn có giới hạn, thread-safe, có chính sách overhead và backpressure.
-8. **Kiểm thử đồng hồ giả:** thành công, ngoại lệ, bypass pointcut, sink lỗi, nested calls, nhiều advice, retry và async nếu có.
-9. **Kiểm chứng instrumentation thật:** một unit test gọi trực tiếp `around()` chưa chứng minh proxy/weaving đã áp dụng đúng.
-10. **Đo overhead production:** so sánh độ trễ/throughput có và không có advice dưới tải đại diện.
+1. **Write the measurement goal:** "Elapsed time from before forwarding into `buy` until it returns/throws through the wrapper."
+2. **Choose pointcut granularity:** restrict by join point kind, signature, and business scope; avoid matching wrong overloads.
+3. **Decide Timer placement in the advice chain:** measure request, attempt, or business; document scope.
+4. **Inject or pick a monotonic clock:** `System::nanoTime` is the practical choice for intra-process elapsed intervals.
+5. **Capture mark before `proceed`, compute difference in `finally`:** never miss the exception branch.
+6. **Preserve caller contracts:** do not alter results or mask target errors; define policy when the metrics sink fails.
+7. **Use an appropriate sink:** accurate units, bounded labels, thread-safe, with overhead and backpressure policies.
+8. **Test with a fake clock:** success, exception, pointcut bypass, sink failure, nested calls, multiple advice, retry, and async if applicable.
+9. **Verify real instrumentation:** a unit test calling `around()` directly does not prove proxy/weaving applied properly.
+10. **Measure production overhead:** compare latency/throughput with and without advice under representative load.
 
-Ma trận kiểm thử gợi ý:
+Suggested test matrix:
 
-| Kịch bản | Kỳ vọng đo | Kỳ vọng đối với nghiệp vụ |
+| Scenario | Measurement expectation | Business expectation |
 | --- | --- | --- |
-| `buy(2)` thành công | Một elapsed observation | Caller nhận `"order:2"` |
-| `buy(0)` ném lỗi | Vẫn chốt duration trong `finally` | Caller nhận `IllegalArgumentException` gốc |
-| `health()` không khớp | Không tạo metric | Chạy bình thường |
-| Metrics sink lỗi, target thành công | Theo chính sách fail-open của ví dụ: ghi lỗi sink riêng | Caller vẫn nhận kết quả |
-| Metrics sink lỗi, target ném lỗi | Không để lỗi sink che lỗi target | Caller vẫn nhận ngoại lệ gốc |
-| Around cache hit không gọi target | Có thể đo wrapper nếu khớp | Không giả định target đã chạy |
-| Retry bao trong timer | Đo tổng các lần thử nếu timer ngoài retry | Số lần gọi theo chính sách retry |
-| Timer nằm trong retry | Có thể đo từng attempt | Không tự làm thay đổi số attempt |
-| Lời gọi đồng thời | Mốc bắt đầu mỗi lần độc lập | Không lẫn số đo giữa thread |
-| Future trả pending | Đo thời gian return Future | Không đồng nhất với task completion |
-| Gọi target trực tiếp bỏ qua proxy | Không kỳ vọng metric của proxy | Target vẫn chạy theo hợp đồng |
+| `buy(2)` succeeds | One elapsed observation | Caller receives `"order:2"` |
+| `buy(0)` throws | Duration still finalized in `finally` | Caller receives original `IllegalArgumentException` |
+| `health()` does not match | No metric emitted | Runs normally |
+| Metrics sink fails, target succeeds | Per example fail-open policy: separate sink error logged | Caller still receives result |
+| Metrics sink fails, target throws | Sink error does not mask target error | Caller still receives original exception |
+| Around cache hit skips target | May measure wrapper if matched | Do not assume target ran |
+| Retry wrapped inside timer | Measures total across attempts if timer outside retry | Call count follows retry policy |
+| Timer inside retry | Measures each attempt | Does not alter attempt count itself |
+| Concurrent calls | Independent start marks per call | No cross-thread measurement mixing |
+| Future returns pending | Measures time to return Future | Not equated with task completion |
+| Direct target call bypassing proxy | No proxy metric expected | Target still runs per contract |
 
-## 16. Lỗi thường gặp
+## 16. Common mistakes
 
-- **Lấy `start` sau `proceed`:** không đo được thời gian thao tác gốc.
-- **Chỉ ghi duration ở nhánh return thành công:** thiếu các lời gọi lỗi, gây sai thống kê latency.
-- **Dùng đồng hồ lịch để làm elapsed timer:** phép đo có thể bị ảnh hưởng bởi điều chỉnh giờ hệ thống.
-- **Đọc `nanoTime` rồi coi là timestamp Unix:** sai bản chất mốc gốc.
-- **Nhầm nanosecond với millisecond:** báo cáo sai đơn vị.
-- **Để mã metrics trong `finally` ném lỗi che exception gốc:** caller nhìn sai nguyên nhân thất bại.
-- **Catch mọi `Throwable` rồi bỏ qua:** che những lỗi nghiêm trọng và làm mất quan sát sự cố.
-- **Đặt mốc bắt đầu vào field của advice dùng chung:** race condition khi nhiều lời gọi đồng thời.
-- **Cộng duration của cha và con rồi gọi tổng không trùng lặp:** double-counting.
-- **Không xét retry và cache:** số lần ghi metric khác số lần target thực thi.
-- **Coi Future đã return là tác vụ hoàn tất:** bỏ sót độ trễ và lỗi bất đồng bộ.
-- **Đặt Timer ở tầng không đúng:** đo cả audit hoặc bỏ qua authorization denial ngoài ý định.
-- **Ghi nhãn metric với dữ liệu không giới hạn như user ID:** cardinality cao và có thể rò rỉ thông tin.
-- **Đo mọi helper rất ngắn mà không xem overhead:** số liệu có thể bị ảnh hưởng đáng kể bởi chính instrumentation.
-- **Cho rằng định nghĩa pointcut là đủ:** lời gọi bỏ qua proxy/weaving không tự được đo.
+- **Capturing `start` after `proceed`:** fails to measure the original operation's duration.
+- **Recording duration only on normal return:** omits failing calls, skewing latency statistics.
+- **Using a wall clock as an elapsed timer:** measurements can be distorted by system clock adjustments.
+- **Reading `nanoTime` and treating it as a Unix timestamp:** fundamentally misunderstands its arbitrary origin.
+- **Confusing nanoseconds with milliseconds:** misreports units.
+- **Letting metrics code in `finally` throw and mask the original exception:** callers see the wrong failure cause.
+- **Catching every `Throwable` and ignoring it:** hides fatal errors and loses incident visibility.
+- **Storing start marks in a shared advice field:** race conditions under concurrent calls.
+- **Summing parent and child durations and calling it non-overlapping total:** double-counting.
+- **Ignoring retry and cache:** metric counts diverge from target execution counts.
+- **Treating returned Future as completed task:** misses asynchronous latency and failures.
+- **Placing Timer at the wrong layer:** accidentally includes audit or skips authorization denials.
+- **Labeling metrics with unbounded data like user IDs:** high cardinality and potential data leaks.
+- **Timing every tiny helper without checking overhead:** measurements get skewed by instrumentation itself.
+- **Assuming pointcut definition is enough:** calls bypassing proxy/weaving are not automatically measured.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**Câu 1.** Vì sao phép ghi duration nên đặt trong `finally` thay vì ngay sau câu lệnh `proceed`?  
-**Đáp án:** Nếu `proceed` ném ngoại lệ, câu lệnh sau nó trong cùng nhánh sẽ bị bỏ qua. `finally` cho phép chốt thời lượng khi phạm vi rời đi qua cả hai đường thông thường.
+**Question 1.** Why should duration recording sit in `finally` instead of right after the `proceed` statement?  
+**Answer:** If `proceed` throws an exception, statements after it in the same branch are skipped. `finally` ensures duration is finalized when leaving scope across both normal paths.
 
-**Câu 2.** `System.nanoTime()` trả số lớn. Có thể chuyển nó trực tiếp thành ngày giờ theo lịch không?  
-**Đáp án:** Không. Mốc gốc của nó tùy ý; chỉ dùng hiệu giữa hai lần đọc phù hợp để đo elapsed time.
+**Question 2.** `System.nanoTime()` returns a large number. Can it be converted directly into a calendar date/time?  
+**Answer:** No. Its origin is arbitrary; only differences between two readings are valid for elapsed time.
 
-**Câu 3.** Nếu metrics sink trong `finally` ném exception, điều gì có thể xảy ra?  
-**Đáp án:** Nó có thể che lỗi nghiệp vụ hoặc ngăn caller nhận kết quả. Cần chính sách rõ và kiểm thử xử lý lỗi của sink.
+**Question 3.** If the metrics sink inside `finally` throws an exception, what can happen?  
+**Answer:** It can mask a business error or prevent the caller from receiving the result. A clear policy and tests for sink error handling are needed.
 
-**Câu 4.** Một lần `checkout` gọi hai helper, mỗi helper có timer. Có được cộng cả ba duration thành tổng latency không trùng lặp không?  
-**Đáp án:** Không. Duration của checkout có thể bao gồm thời gian helper, vì thế cộng vào tạo trùng lặp.
+**Question 4.** A single `checkout` calls two helpers, each with a timer. Can all three durations be summed into a non-overlapping total latency?  
+**Answer:** No. `checkout` duration already includes helper durations, so summing creates double-counting.
 
-**Câu 5.** Vì sao test dùng fake monotonic clock hữu ích hơn `sleep` rồi so sánh chính xác millisecond?  
-**Đáp án:** Có thể kiểm tra phép trừ và đường chạy một cách tất định, không phụ thuộc tải hệ thống và scheduling.
+**Question 5.** Why is testing with a fake monotonic clock more useful than `sleep` followed by exact millisecond comparisons?  
+**Answer:** It lets you deterministically test subtraction and control paths without depending on system load and scheduling.
 
-**Câu 6.** Method trả `CompletableFuture` ngay, công việc còn chạy. `finally` của around trên method đo được gì?  
-**Đáp án:** Thời gian đến lúc method trả Future, không tự đo trọn công việc; muốn đo task completion cần quan sát completion riêng.
+**Question 6.** A method returns `CompletableFuture` immediately while work keeps running. What does `finally` in around advice on the method measure?  
+**Answer:** Time until the method returns the Future, not the full task; measuring task completion requires observing completion separately.
 
-**Câu 7.** Vì sao số `METRIC buy` không tự đồng nghĩa với số đơn thành công?  
-**Đáp án:** `finally` chạy cả ở lần target ném lỗi hoặc wrapper bỏ qua target; ý nghĩa metric là số lượt được quan sát theo phạm vi, không phải business success.
+**Question 7.** Why does the `METRIC buy` count not automatically equal successful orders?  
+**Answer:** `finally` also runs when the target throws an error or a wrapper skips the target; the metric means calls observed within scope, not business success.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Mẫu đo thời gian bằng điểm bắt đầu và khối dọn dẹp trong around advice** là: lấy mốc từ một đồng hồ thích hợp như `System.nanoTime()`, gọi `proceed` đúng hợp đồng, rồi tính `elapsed = end - start` trong `finally` trước khi ghi metric. Cấu trúc này thu được thời lượng ở cả nhánh normal và exceptional completion, nhưng chỉ an toàn khi **việc ghi metric không vô tình che lỗi hoặc thay kết quả nghiệp vụ**. Hãy định nghĩa rõ phạm vi đo, thứ tự các advice, retry/cache, các lời gọi lồng nhau và giới hạn bất đồng bộ; tiêm đồng hồ giả để test phép tính, đồng thời kiểm thử đường gọi proxy/weaving thật. Một timer có giá trị nhất khi số đo có **đơn vị đúng, ngữ nghĩa rõ, overhead được kiểm soát và hợp đồng caller được bảo toàn**.
+**The pattern of timing with a start timestamp and cleanup block in around advice** consists of capturing a mark from a suitable clock such as `System.nanoTime()`, invoking `proceed` per contract, and computing `elapsed = end - start` inside `finally` before recording the metric. This structure captures duration on both normal and exceptional completions, yet is safe only when **recording metrics never accidentally masks errors or alters business results**. Clearly define measurement scope, advice ordering, retry/cache interactions, nested calls, and async limits; inject a fake clock to test the calculation, and test real proxy/weaving call paths. A timer is most valuable when measurements have **accurate units, clear semantics, controlled overhead, and preserved caller contracts**.

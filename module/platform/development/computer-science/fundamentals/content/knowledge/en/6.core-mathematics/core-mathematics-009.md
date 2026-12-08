@@ -1,131 +1,131 @@
-# Xác suất, xác suất có điều kiện và tính độc lập
+# Probability, Conditional Probability, and Independence
 
-Một chương trình có thể trả lời chính xác “2 + 3 = 5”, nhưng nhiều bài toán thực tế không có kết quả chắc chắn như vậy. Mạng có thể mất gói tin, cảm biến có thể đo sai, người dùng có thể không nhấp vào một gợi ý, và hệ thống phát hiện gian lận có thể cảnh báo nhầm. **Xác suất** cung cấp ngôn ngữ toán học để mô tả, kết hợp và cập nhật sự không chắc chắn ấy.
+A program can answer "2 + 3 = 5" with certainty, yet many real-world problems do not have deterministic answers like that. Networks drop packets, sensors misread values, users skip recommendations, and fraud detectors raise false alarms. **Probability** provides the mathematical language to model, combine, and update uncertainty.
 
-Ba khái niệm đặc biệt quan trọng là **xác suất của một biến cố**, **xác suất có điều kiện khi đã biết thông tin mới**, và **tính độc lập giữa các biến cố**. Nắm vững chúng giúp tránh những lỗi phổ biến như cho rằng “xét nghiệm chính xác 90%” nghĩa là “90% cảnh báo đều đúng”, hoặc cho rằng hai lỗi xảy ra trong hai thành phần khác nhau thì nhất định độc lập.
+Three concepts are especially vital: **the probability of an event**, **conditional probability given new information**, and **independence between events**. Mastering them avoids common mistakes like thinking "a test is 90% accurate" means "90% of alerts are true", or assuming two failures in separate components must be independent.
 
-Đây là kiến thức toán học cốt lõi của khoa học máy tính, kết nối tư duy tính toán, biểu diễn dữ liệu, logic, thuật toán, độ phức tạp, hệ điều hành, mạng, cơ sở dữ liệu và việc ra quyết định dựa trên dữ liệu.
+This is core mathematical knowledge for computer science, connecting computational thinking, data representation, logic, algorithms, complexity, operating systems, networks, databases, and data-driven decision making.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả phép thử, không gian mẫu, biến cố và xác suất; nhận biết điều kiện cần để dùng phép đếm trường hợp đồng khả năng.
-2. Sử dụng quy tắc cộng, quy tắc nhân, xác suất của biến cố đối và xác suất có điều kiện.
-3. Áp dụng công thức xác suất toàn phần và định lý Bayes, giải thích ý nghĩa của tỷ lệ nền (*base rate*).
-4. Kiểm tra hai biến cố có độc lập hay không; phân biệt độc lập với xung khắc.
-5. Phân biệt độc lập từng đôi, độc lập đồng thời và độc lập có điều kiện.
-6. Chuyển công thức thành ví dụ Python, kiểm tra giả định và phát hiện sai sót khi ước lượng xác suất từ dữ liệu thực tế.
+1. Describe random experiments, sample spaces, events, and probabilities; identify when counting equally likely cases applies.
+2. Use the addition rule, multiplication rule, complement rule, and conditional probability.
+3. Apply the law of total probability and Bayes' theorem, and explain the role of **base rates**.
+4. Test whether two events are independent; distinguish independence from mutual exclusivity.
+5. Distinguish pairwise independence, mutual independence, and conditional independence.
+6. Translate formulas into Python examples, check assumptions, and spot pitfalls when estimating probabilities from real data.
 
-## 1. Phép thử, không gian mẫu và biến cố
+## 1. Random Experiments, Sample Spaces, and Events
 
-**Phép thử ngẫu nhiên** (*random experiment*) là một quá trình mà ta xác định được các khả năng có thể xảy ra nhưng chưa biết trước kết quả cụ thể. Mỗi kết quả đơn lẻ gọi là **kết quả sơ cấp** (*outcome*).
+A **random experiment** is a process whose possible outcomes can be described even though the specific outcome is unknown beforehand. Each single result is an **elementary outcome**.
 
-**Không gian mẫu**, ký hiệu \(\Omega\), là tập các kết quả có thể xảy ra. **Biến cố** (*event*) là một tập con của \(\Omega\). Biến cố xảy ra khi kết quả thực tế thuộc tập con đó.
+The **sample space**, denoted \(\Omega\), is the set of all possible outcomes. An **event** is a subset of \(\Omega\). An event occurs when the actual outcome belongs to that subset.
 
-Ví dụ gieo một con xúc xắc sáu mặt **cân bằng**, các mặt được đánh số từ 1 đến 6:
+Example: rolling a **fair** six-sided die labeled 1 through 6:
 
 \[
 \Omega=\{1,2,3,4,5,6\}.
 \]
 
-Đặt:
+Let:
 
-- \(A=\{2,4,6\}\): “ra số chẵn”.
-- \(B=\{4,5,6\}\): “ra số lớn hơn 3”.
-- \(A\cap B=\{4,6\}\): “vừa chẵn vừa lớn hơn 3”.
-- \(A\cup B=\{2,4,5,6\}\): “chẵn hoặc lớn hơn 3”.
-- \(A^c=\{1,3,5\}\): “không chẵn”, với phần bù được lấy trong \(\Omega\).
+- \(A=\{2,4,6\}\): "even number".
+- \(B=\{4,5,6\}\): "greater than 3".
+- \(A\cap B=\{4,6\}\): "both even and greater than 3".
+- \(A\cup B=\{2,4,5,6\}\): "even or greater than 3".
+- \(A^c=\{1,3,5\}\): "not even", with complement taken in \(\Omega\).
 
-Do giả định sáu mặt có cùng xác suất, \(P(A)=3/6=1/2\) và \(P(B)=3/6=1/2\).
+Assuming all six faces are equally likely, \(P(A)=3/6=1/2\) and \(P(B)=3/6=1/2\).
 
-### 1.1. Những quy tắc cơ bản của xác suất
+### 1.1. Fundamental Rules of Probability
 
-Với một mô hình xác suất hợp lệ:
+For any valid probability model:
 
-1. Mọi biến cố \(A\) có \(0\le P(A)\le 1\).
-2. \(P(\Omega)=1\) và \(P(\varnothing)=0\).
-3. Với các biến cố **xung khắc** \(A,B\), nghĩa là \(A\cap B=\varnothing\), ta có \(P(A\cup B)=P(A)+P(B)\).
-4. Với một họ đếm được các biến cố đôi một xung khắc, xác suất của hợp bằng tổng các xác suất (*tính cộng đếm được*).
+1. Every event \(A\) satisfies \(0\le P(A)\le 1\).
+2. \(P(\Omega)=1\) and \(P(\varnothing)=0\).
+3. For **mutually exclusive** events \(A,B\), meaning \(A\cap B=\varnothing\), we have \(P(A\cup B)=P(A)+P(B)\).
+4. For a countable family of pairwise mutually exclusive events, the probability of their union equals the sum of their probabilities (*countable additivity*).
 
-Ba tiên đề nền tảng thường được phát biểu là **không âm**, **chuẩn hóa** và **cộng đếm được**. Từ đó suy ra các quy tắc hữu ích khác.
+The three foundational axioms are **non-negativity**, **normalization**, and **countable additivity**. Other useful rules follow from them.
 
-Trong một **không gian mẫu hữu hạn đồng khả năng**:
+In a **finite, equally likely sample space**:
 
 \[
-P(A)=\frac{\text{số kết quả thuộc }A}
-{\text{tổng số kết quả có thể xảy ra}}.
+P(A)=\frac{\text{number of outcomes in }A}
+{\text{total number of possible outcomes}}.
 \]
 
-**Cảnh báo về giả định:** công thức đếm này chỉ trực tiếp đúng khi các kết quả sơ cấp **đồng khả năng**. Với một xúc xắc lệch, các mặt có xác suất khác nhau và phải cộng xác suất từng mặt thay vì lấy tỷ lệ số mặt.
+**Warning on assumptions:** this counting formula holds directly only when elementary outcomes are **equally likely**. For a loaded die, faces have unequal probabilities and you must sum face probabilities rather than taking face-count ratios.
 
-### 1.2. Xác suất không phải “mức chắc chắn tuyệt đối”
+### 1.2. Probability Is Not "Absolute Certainty"
 
-Xác suất 0,2 là một con số của **mô hình** về một biến cố; không có nghĩa cứ đúng năm lần thử thì biến cố chắc chắn xuất hiện đúng một lần. Với nhiều lần thử độc lập có cùng phân phối, tần suất quan sát thường tiến gần xác suất khi số lần thử lớn, nhưng các chuỗi ngắn có thể dao động đáng kể.
+A probability of 0.2 is a number in a **model** for an event; it does not mean every batch of five trials produces the event exactly once. Across many independent, identically distributed trials, observed relative frequencies tend to stabilize near the probability as trials grow, yet short runs can fluctuate considerably.
 
-Trong phần này, ta chủ yếu làm việc với **biến cố rời rạc** và những xác suất đã được xác định rõ. Với biến liên tục, một kết quả chính xác có thể có xác suất bằng 0 mà vẫn là giá trị có thể xuất hiện; khi đó cách mô tả xác suất theo khoảng và mật độ sẽ phù hợp hơn.
+In this lesson, we focus mainly on **discrete events** with well-defined probabilities. For continuous variables, an exact point value can have probability 0 while still being a possible outcome; in that setting, intervals and probability densities are appropriate.
 
-## 2. Cộng, bù và các phép toán trên biến cố
+## 2. Addition, Complements, and Set Operations on Events
 
-Các phép toán tập hợp tương ứng với những điều kiện logic rất quen thuộc:
+Set operations correspond to familiar logical conditions:
 
-| Phép toán biến cố | Logic tương ứng | Ý nghĩa |
+| Event operation | Logical equivalent | Meaning |
 | --- | --- | --- |
-| \(A\cap B\) | A **và** B | Cả hai đều xảy ra |
-| \(A\cup B\) | A **hoặc** B, theo nghĩa bao hàm | Ít nhất một biến cố xảy ra |
-| \(A^c\) | **không** A | A không xảy ra |
-| \(A\setminus B\) | A và không B | A xảy ra nhưng B không xảy ra |
+| \(A\cap B\) | A **and** B | Both occur |
+| \(A\cup B\) | A **or** B (inclusive) | At least one event occurs |
+| \(A^c\) | **not** A | A does not occur |
+| \(A\setminus B\) | A and not B | A occurs and B does not |
 
-### 2.1. Xác suất biến cố đối
+### 2.1. Complement Probability
 
 \[
 P(A^c)=1-P(A).
 \]
 
-Ví dụ xác suất **không** ra số chẵn là \(1-1/2=1/2\).
+For example, the probability of **not** rolling an even number is \(1-1/2=1/2\).
 
-Quy tắc bù đặc biệt có ích khi biến cố cần tính phức tạp, nhưng biến cố đối đơn giản hơn. Chẳng hạn “trong ba lần gieo có **ít nhất một** mặt 6” có thể tính bằng “không lần nào ra mặt 6”, nếu các lần gieo độc lập:
+The complement rule is especially helpful when the target event is complex while its complement is simple. For example, "at least one 6 in three rolls" can be computed via "no 6 in any roll", assuming independent rolls:
 
 \[
-P(\text{ít nhất một lần ra 6})
+P(\text{at least one 6})
 =1-\left(\frac56\right)^3
-=\frac{91}{216}\approx 42{,}13\%.
+=\frac{91}{216}\approx 42.13\%.
 \]
 
-Lũy thừa trong phép tính trên dựa vào **giả định các lần gieo độc lập**; không nên sử dụng nếu các lần thử ảnh hưởng lẫn nhau.
+The exponent above relies on **assuming independent rolls**; do not use it if trials influence one another.
 
-### 2.2. Công thức cộng tổng quát
+### 2.2. General Addition Rule
 
-Với hai biến cố bất kỳ:
+For any two events:
 
 \[
 \boxed{P(A\cup B)=P(A)+P(B)-P(A\cap B).}
 \]
 
-Ta phải trừ phần giao vì khi cộng \(P(A)+P(B)\), những kết quả thuộc cả hai biến cố bị tính hai lần.
+We subtract the intersection because adding \(P(A)+P(B)\) counts outcomes in both events twice.
 
-Ở ví dụ xúc xắc:
+In the die example:
 
 \[
 P(A\cup B)=\frac36+\frac36-\frac26=\frac46=\frac23.
 \]
 
-Nếu A và B xung khắc, phần giao bằng 0 và công thức rút gọn thành phép cộng đơn giản. Nếu A và B có thể xảy ra đồng thời, bỏ thành phần giao sẽ dẫn đến đếm thừa.
+If `A` and `B` are mutually exclusive, the intersection probability is 0 and the rule simplifies to plain addition. If `A` and `B` can occur together, omitting the intersection overcounts.
 
-## 3. Xác suất có điều kiện: biết thêm thông tin thì không gian thay đổi
+## 3. Conditional Probability: New Information Changes the Space
 
-**Xác suất có điều kiện**, ký hiệu \(P(A\mid B)\), là xác suất của A **khi đã biết B xảy ra**:
+**Conditional probability**, denoted \(P(A\mid B)\), is the probability of `A` **given that B has occurred**:
 
 \[
 \boxed{P(A\mid B)=\frac{P(A\cap B)}{P(B)}},
 \qquad P(B)>0.
 \]
 
-Ý nghĩa trực giác: sau khi biết B, ta chỉ xét những kết quả nằm trong B. Trong số các kết quả được phép ấy, bao nhiêu kết quả đồng thời thuộc A?
+Intuition: once `B` is known, we restrict attention to outcomes inside `B`. Out of those remaining valid outcomes, what fraction also belong to `A`?
 
-### 3.1. Ví dụ cùng một con xúc xắc
+### 3.1. Example with the Same Die
 
-Vẫn với \(A=\{2,4,6\}\) và \(B=\{4,5,6\}\):
+Again with \(A=\{2,4,6\}\) and \(B=\{4,5,6\}\):
 
 \[
 P(A)=\frac36=\frac12,
@@ -135,215 +135,215 @@ P(B)=\frac36=\frac12,
 P(A\cap B)=\frac26=\frac13.
 \]
 
-Do đó:
+Hence:
 
 \[
 P(A\mid B)=\frac{2/6}{3/6}=\frac23.
 \]
 
-Trước khi biết kết quả lớn hơn 3, xác suất ra số chẵn là **1/2**. Sau khi biết kết quả chỉ có thể là 4, 5 hoặc 6, xác suất chẵn tăng lên **2/3**.
+Before knowing the roll is greater than 3, the probability of an even number is **1/2**. Once we know the roll can only be 4, 5, or 6, the probability of even rises to **2/3**.
 
-| Kết quả | Thuộc A: số chẵn? | Thuộc B: lớn hơn 3? | Còn được xét khi biết B? |
+| Outcome | In A: even? | In B: > 3? | Still considered given B? |
 | ---: | :---: | :---: | :---: |
-| 1 | Không | Không | Không |
-| 2 | Có | Không | Không |
-| 3 | Không | Không | Không |
-| 4 | Có | Có | Có |
-| 5 | Không | Có | Có |
-| 6 | Có | Có | Có |
+| 1 | No | No | No |
+| 2 | Yes | No | No |
+| 3 | No | No | No |
+| 4 | Yes | Yes | Yes |
+| 5 | No | Yes | Yes |
+| 6 | Yes | Yes | Yes |
 
-Ở đây B đóng vai trò **điều kiện**, không phải một biến cố độc lập được chọn ngẫu nhiên mới. Chúng ta vẫn đang mô hình hóa **cùng một lần gieo**.
+Here `B` acts as a **conditioning event**, not a new independent random draw. We are still modeling **the exact same die roll**.
 
-### 3.2. Thứ tự trong ký hiệu có ý nghĩa
+### 3.2. Order Inside the Notation Matters
 
-\(P(A\mid B)\) và \(P(B\mid A)\) thường **không bằng nhau**. Ví dụ trong một hệ thống:
+\(P(A\mid B)\) and \(P(B\mid A)\) are generally **not equal**. In a system example:
 
-- \(A\): “giao dịch là gian lận”.
-- \(B\): “hệ thống phát cảnh báo”.
+- \(A\): "transaction is fraudulent".
+- \(B\): "system raises an alert".
 
-\(P(B\mid A)\) cho biết tỷ lệ cảnh báo **trong các giao dịch gian lận**; còn \(P(A\mid B)\) cho biết tỷ lệ gian lận **trong các giao dịch đã bị cảnh báo**. Hai câu hỏi khác nhau vì tập được dùng làm điều kiện khác nhau.
+\(P(B\mid A)\) measures the alert rate **among fraudulent transactions**; \(P(A\mid B)\) measures the fraud rate **among alerted transactions**. The two questions differ because the conditioning population differs.
 
-### 3.3. Khi điều kiện có xác suất bằng 0
+### 3.3. When the Conditioning Event Has Probability Zero
 
-Công thức tỷ số trên **không xác định nếu \(P(B)=0\)**. Không thể chia cho 0 rồi kết luận xác suất bằng 0 hoặc 1. Trong lý thuyết xác suất liên tục, việc điều kiện hóa theo một giá trị đơn có xác suất 0 đòi hỏi khái niệm phân phối có điều kiện hoặc mật độ phù hợp, vượt ngoài công thức sơ cấp này.
+The ratio formula above is **undefined when \(P(B)=0\)**. You cannot divide by 0 and declare the probability 0 or 1. In continuous probability, conditioning on a single zero-probability value requires conditional distributions or densities beyond this elementary formula.
 
-## 4. Quy tắc nhân và quy tắc dây chuyền
+## 4. Multiplication Rule and Chain Rule
 
-Sắp xếp lại công thức xác suất có điều kiện:
+Rearranging the conditional probability definition gives:
 
 \[
 \boxed{P(A\cap B)=P(B)\,P(A\mid B)}
 =P(A)\,P(B\mid A).
 \]
 
-Đây là **quy tắc nhân**; nó đúng với mọi biến cố khi xác suất điều kiện ở vế được dùng là xác định. Không cần giả định hai biến cố độc lập.
+This is the **multiplication rule**; it holds for all events whenever the conditional probability used is defined. It does not require independence.
 
-### Ví dụ rút hai viên bi không hoàn lại
+### Example: Drawing Two Marbles Without Replacement
 
-Một túi có **2 bi đỏ** và **1 bi xanh**. Rút ngẫu nhiên một viên rồi rút tiếp **không hoàn lại**:
+A bag holds **2 red marbles** and **1 blue marble**. Draw one at random, then draw a second **without replacement**:
 
-- \(R_1\): lần đầu rút đỏ, \(P(R_1)=2/3\).
-- Sau khi đã rút đỏ, còn một đỏ và một xanh, nên \(P(R_2\mid R_1)=1/2\).
-- Xác suất cả hai lần đều đỏ:
+- \(R_1\): first draw is red, \(P(R_1)=2/3\).
+- After drawing one red marble, one red and one blue remain, so \(P(R_2\mid R_1)=1/2\).
+- Probability both draws are red:
 
 \[
 P(R_1\cap R_2)=\frac23\cdot\frac12=\frac13.
 \]
 
-Nếu nhầm hai lần rút độc lập và tính \((2/3)^2=4/9\), ta được đáp án sai vì viên bi đầu tiên đã làm thay đổi thành phần trong túi.
+Mistakenly assuming independent draws and computing \((2/3)^2=4/9\) gives the wrong answer because the first draw changes the bag's composition.
 
-### Quy tắc dây chuyền cho nhiều biến cố
+### Chain Rule for Multiple Events
 
-Với ba biến cố:
+For three events:
 
 \[
 P(A\cap B\cap C)=P(A)\,P(B\mid A)\,P(C\mid A\cap B),
 \]
 
-với điều kiện các xác suất có điều kiện được sử dụng đều xác định. Tổng quát, xác suất của một chuỗi kết quả có thể tách thành tích các xác suất điều kiện theo thứ tự.
+provided the conditional probabilities used are defined. In general, the probability of a sequence of events factors into a product of sequential conditional probabilities.
 
-**Quan trọng:** quy tắc dây chuyền **không** yêu cầu độc lập. Việc thay các xác suất điều kiện bằng xác suất biên chỉ hợp lệ khi các giả định độc lập tương ứng thực sự đúng.
+**Important:** the chain rule **does not** require independence. Replacing conditional probabilities with marginal probabilities is valid only when the corresponding independence assumptions truly hold.
 
-## 5. Xác suất toàn phần: tính xác suất từ nhiều nhóm
+## 5. Law of Total Probability: Computing Probability Across Groups
 
-Trong nhiều bài toán, dễ tính xác suất của biến cố A **trong từng nhóm** hơn là tính trực tiếp trên toàn bộ dân số.
+In many problems, it is easier to compute the probability of event `A` **within each subgroup** than across the entire population directly.
 
-Giả sử \(B_1,B_2,\ldots,B_k\) là các nhóm **đôi một xung khắc**, hợp của chúng là \(\Omega\), và mọi \(P(B_i)>0\). Khi đó:
+Suppose \(B_1,B_2,\ldots,B_k\) are **pairwise mutually exclusive** groups whose union is \(\Omega\), with all \(P(B_i)>0\). Then:
 
 \[
 \boxed{P(A)=\sum_{i=1}^{k}P(A\mid B_i)P(B_i).}
 \]
 
-Đây là **định lý xác suất toàn phần** (*law of total probability*).
+This is the **law of total probability**.
 
-### Ví dụ hệ thống phát hiện giao dịch bất thường
+### Example: Anomaly Detection System
 
-Giả sử một hệ thống có mô hình thử nghiệm với các xác suất:
+Suppose a system has a test model with probabilities:
 
-- \(F\): giao dịch thực sự gian lận, \(P(F)=1\%=0{,}01\).
-- \(F^c\): giao dịch bình thường, \(P(F^c)=99\%=0{,}99\).
-- \(C\): hệ thống phát cảnh báo.
-- Tỷ lệ cảnh báo đúng trong nhóm gian lận: \(P(C\mid F)=90\%=0{,}90\).
-- Tỷ lệ cảnh báo nhầm trong nhóm bình thường: \(P(C\mid F^c)=5\%=0{,}05\).
+- \(F\): transaction is truly fraudulent, \(P(F)=1\%=0.01\).
+- \(F^c\): transaction is normal, \(P(F^c)=99\%=0.99\).
+- \(C\): system raises an alert.
+- True-positive rate among fraudulent transactions: \(P(C\mid F)=90\%=0.90\).
+- False-positive rate among normal transactions: \(P(C\mid F^c)=5\%=0.05\).
 
-Hai nhóm gian lận và bình thường tạo thành một **phân hoạch**. Vì vậy:
+Fraudulent and normal form a **partition**. Therefore:
 
 \[
 \begin{aligned}
 P(C)
 &=P(C\mid F)P(F)+P(C\mid F^c)P(F^c)\\
-&=0{,}90\cdot0{,}01+0{,}05\cdot0{,}99\\
-&=0{,}009+0{,}0495\\
-&=0{,}0585=5{,}85\%.
+&=0.90\cdot0.01+0.05\cdot0.99\\
+&=0.009+0.0495\\
+&=0.0585=5.85\%.
 \end{aligned}
 \]
 
-Nghĩa là trong mô hình này, **khoảng 5,85% giao dịch nhận cảnh báo**, dù chỉ **1% giao dịch thực sự gian lận**. Hai tỷ lệ này đo hai điều khác nhau.
+That means in this model, **about 5.85% of transactions trigger an alert**, even though only **1% of transactions are actually fraudulent**. The two percentages measure different things.
 
-## 6. Định lý Bayes: đảo chiều điều kiện một cách đúng đắn
+## 6. Bayes' Theorem: Reversing Conditioning Properly
 
-**Định lý Bayes** giúp tính xác suất của một giả thuyết sau khi quan sát một bằng chứng:
+**Bayes' theorem** computes the probability of a hypothesis after observing evidence:
 
 \[
 \boxed{P(F\mid C)=\frac{P(C\mid F)P(F)}{P(C)}},
 \qquad P(C)>0.
 \]
 
-Thay số từ ví dụ trên:
+Substituting numbers from the example above:
 
 \[
 \begin{aligned}
 P(F\mid C)
-&=\frac{0{,}90\cdot0{,}01}{0{,}0585}\\
-&=\frac{0{,}009}{0{,}0585}
+&=\frac{0.90\cdot0.01}{0.0585}\\
+&=\frac{0.009}{0.0585}
 =\frac{2}{13}\\
-&\approx 0{,}153846=15{,}38\%.
+&\approx 0.153846=15.38\%.
 \end{aligned}
 \]
 
-**Kết luận:** khi một giao dịch bị cảnh báo, xác suất nó thực sự gian lận trong mô hình này là khoảng **15,38%**, dù hệ thống bắt được 90% giao dịch gian lận.
+**Conclusion:** when a transaction triggers an alert, the probability it is actually fraudulent in this model is roughly **15.38%**, even though the detector catches 90% of fraud.
 
-### 6.1. Nhìn bằng số lượng thay vì chỉ công thức
+### 6.1. Thinking in Counts Rather Than Formulas Alone
 
-Xét một **nhóm giả định 10.000 giao dịch**, với số lượng khớp chính xác các tỷ lệ trên để minh họa:
+Consider a **hypothetical batch of 10,000 transactions**, with counts matching the exact rates above for illustration:
 
-| Tình trạng thật | Có cảnh báo | Không cảnh báo | Tổng |
+| True status | Alerted | Not alerted | Total |
 | --- | ---: | ---: | ---: |
-| Gian lận | 90 | 10 | 100 |
-| Bình thường | 495 | 9.405 | 9.900 |
-| **Tổng** | **585** | **9.415** | **10.000** |
+| Fraud | 90 | 10 | 100 |
+| Normal | 495 | 9,405 | 9,900 |
+| **Total** | **585** | **9,415** | **10,000** |
 
-Trong **585** giao dịch bị cảnh báo:
+Out of **585** alerted transactions:
 
-- **90** giao dịch gian lận thật.
-- **495** giao dịch bình thường bị cảnh báo nhầm.
-- Tỷ lệ gian lận trong nhóm bị cảnh báo là \(90/585=2/13\approx15{,}38\%\).
+- **90** are truly fraudulent.
+- **495** are normal transactions flagged falsely.
+- The fraud rate among alerted transactions is \(90/585=2/13\approx15.38\%\).
 
-Đây là một **minh họa số học có số đếm đúng bằng giá trị kỳ vọng**, không phải kết quả một lần lấy mẫu thực tế: dữ liệu ngẫu nhiên thật có thể dao động quanh các số lượng này.
+This is an **arithmetic illustration using exact expected counts**, not the outcome of a single real sample: real random samples fluctuate around these counts.
 
-### 6.2. Phân biệt các thước đo
+### 6.2. Distinguishing the Metrics
 
-| Thước đo | Công thức | Trong ví dụ |
+| Metric | Formula | In the example |
 | --- | --- | ---: |
-| Tỷ lệ nền gian lận (*prevalence*) | \(P(F)\) | 1% |
-| Độ nhạy (*sensitivity*, recall) | \(P(C\mid F)\) | 90% |
-| Tỷ lệ dương tính giả | \(P(C\mid F^c)\) | 5% |
-| Độ đặc hiệu (*specificity*) | \(P(C^c\mid F^c)\) | 95% |
-| Giá trị dự đoán dương (*precision/PPV*) | \(P(F\mid C)\) | khoảng 15,38% |
+| Fraud prevalence (*base rate*) | \(P(F)\) | 1% |
+| Sensitivity (*recall*) | \(P(C\mid F)\) | 90% |
+| False-positive rate | \(P(C\mid F^c)\) | 5% |
+| Specificity | \(P(C^c\mid F^c)\) | 95% |
+| Positive predictive value (*precision/PPV*) | \(P(F\mid C)\) | approx. 15.38% |
 
-Tỷ lệ nền (*base rate*) rất quan trọng: khi biến cố thật hiếm, số cảnh báo nhầm từ nhóm bình thường đông đảo có thể vượt xa số cảnh báo đúng. **Sai lầm bỏ qua tỷ lệ nền** (*base-rate neglect*) xảy ra khi người ta nhìn vào độ nhạy mà quên phân bố ban đầu của các nhóm.
+The **base rate** is critical: when the true event is rare, false alarms from the huge normal group can easily outnumber true alarms. **Base-rate neglect** occurs when someone focuses on sensitivity while ignoring the prior distribution of groups.
 
-### 6.3. Cập nhật xác suất khi có bằng chứng
+### 6.3. Updating Probability Given Evidence
 
-Bayes thể hiện một quá trình cập nhật:
+Bayes expresses an update process:
 
 ~~~mermaid
 flowchart LR
-    A["Giả thuyết: gian lận<br/>P(F) = 1%"] --> C["Kết hợp bằng chứng<br/>P(C|F), P(C|không F)"]
-    B["Quan sát: có cảnh báo"] --> C
-    C --> D["Xác suất sau quan sát<br/>P(F|C) ≈ 15,38%"]
+    A["Hypothesis: fraud<br/>P(F) = 1%"] --> C["Combine evidence<br/>P(C|F), P(C|not F)"]
+    B["Observation: alert raised"] --> C
+    C --> D["Posterior probability<br/>P(F|C) ≈ 15.38%"]
 ~~~
 
-Kết quả vẫn là **xác suất có điều kiện theo mô hình**, không phải lời khẳng định giao dịch cụ thể chắc chắn gian lận hoặc không gian lận. Quyết định chặn, kiểm tra thủ công hay yêu cầu xác minh cần tính đến chi phí sai sót, lợi ích, quy định và tác động đến người dùng.
+The result remains a **conditional probability under the model**, not a guarantee that a specific transaction is definitely fraudulent or benign. Decisions to block, review manually, or request verification must weigh error costs, benefits, policies, and user impact.
 
-## 7. Tính độc lập: biết B không làm thay đổi xác suất của A
+## 7. Independence: Knowing B Does Not Change A's Probability
 
-Hai biến cố A và B được gọi là **độc lập** khi:
+Two events `A` and `B` are **independent** when:
 
 \[
 \boxed{P(A\cap B)=P(A)P(B).}
 \]
 
-Nếu \(P(B)>0\), điều kiện này tương đương:
+When \(P(B)>0\), this is equivalent to:
 
 \[
 P(A\mid B)=P(A).
 \]
 
-Nếu \(P(A)>0\), nó cũng tương đương \(P(B\mid A)=P(B)\).
+When \(P(A)>0\), it is also equivalent to \(P(B\mid A)=P(B)\).
 
-**Trực giác:** việc biết B xảy ra không cung cấp thông tin làm đổi xác suất của A. Nhưng độc lập là **thuộc tính của phân phối xác suất**, không phải điều có thể suy ra chỉ vì hai biến cố có tên khác nhau hoặc xảy ra ở hai nơi.
+**Intuition:** knowing `B` occurred provides no information that changes the probability of `A`. Yet independence is a **property of the probability distribution**, not something you can infer merely because two events have different names or happen in different places.
 
-### 7.1. Hai lần tung đồng xu độc lập
+### 7.1. Two Independent Coin Tosses
 
-Giả sử tung hai đồng xu cân bằng **độc lập**, không gian mẫu gồm bốn kết quả đồng khả năng:
+Suppose two fair coins are tossed **independently**; the sample space has four equally likely outcomes:
 
 \[
 \Omega=\{HH,HT,TH,TT\}.
 \]
 
-Đặt A = “lần đầu ra H”, B = “lần hai ra H”. Khi đó:
+Let A = "first coin is H", B = "second coin is H". Then:
 
 \[
 P(A)=P(B)=\frac12,\qquad
 P(A\cap B)=\frac14=\frac12\cdot\frac12.
 \]
 
-Do đó A và B độc lập. Nếu phép tung bị tác động bởi cùng một cơ chế hoặc không đồng đều, cần xác định lại mô hình trước khi dùng công thức này.
+Hence `A` and `B` are independent. If the tosses are coupled by the same mechanism or biased differently, re-specify the model before using this formula.
 
-### 7.2. Hai biến cố trên cùng một xúc xắc thường không độc lập
+### 7.2. Two Events on One Die Are Usually Not Independent
 
-Với A = “số chẵn” và B = “số lớn hơn 3” từ phần 1:
+With A = "even" and B = "greater than 3" from Section 1:
 
 \[
 P(A\cap B)=\frac{2}{6}=\frac13,
@@ -351,110 +351,110 @@ P(A\cap B)=\frac{2}{6}=\frac13,
 P(A)P(B)=\frac12\cdot\frac12=\frac14.
 \]
 
-Vì \(1/3\ne1/4\), **A và B không độc lập**.
+Because \(1/3\ne1/4\), **A and B are not independent**.
 
-Ta cũng thấy ngay \(P(A\mid B)=2/3\ne P(A)=1/2\): biết B làm thay đổi khả năng A.
+We also see immediately \(P(A\mid B)=2/3\ne P(A)=1/2\): knowing `B` alters the likelihood of `A`.
 
-### 7.3. Thế nào là một phép kiểm tra độc lập?
+### 7.3. What Constitutes a Test of Independence?
 
-Với **một phân phối đã biết chính xác**, kiểm tra độc lập bằng việc so sánh \(P(A\cap B)\) với \(P(A)P(B)\).
+For an **exactly known distribution**, check independence by comparing \(P(A\cap B)\) with \(P(A)P(B)\).
 
-Với **dữ liệu quan sát hữu hạn**, các tần suất mẫu thường không khớp chính xác dù cơ chế sinh dữ liệu độc lập. Một chênh lệch nhỏ **không tự động chứng minh phụ thuộc**; cần ước lượng độ bất định, cỡ mẫu và có thể dùng kiểm định thống kê phù hợp.
+For **finite observed data**, sample frequencies usually do not match exactly even when the generating mechanism is independent. A small difference **does not automatically prove dependence**; one must assess uncertainty, sample size, and possibly apply an appropriate statistical test.
 
-Ngược lại, một mẫu nhỏ cho ra đúng \(P(A\cap B)\approx P(A)P(B)\) cũng **không chứng minh được độc lập tuyệt đối**. Đó là bằng chứng thực nghiệm cần được đặt trong ngữ cảnh của mô hình.
+Conversely, a small sample happening to satisfy \(P(A\cap B)\approx P(A)P(B)\) also **does not prove absolute independence**. It is empirical evidence to be interpreted within a model.
 
-## 8. Độc lập không đồng nghĩa với xung khắc
+## 8. Independence Does Not Mean Mutually Exclusive
 
-Đây là nhầm lẫn rất phổ biến:
+This is a very common confusion:
 
-- **Xung khắc (mutually exclusive):** \(A\cap B=\varnothing\). Hai biến cố **không thể xảy ra đồng thời**.
-- **Độc lập (independent):** \(P(A\cap B)=P(A)P(B)\). Biết một biến cố xảy ra **không làm đổi** xác suất của biến cố còn lại.
+- **Mutually exclusive:** \(A\cap B=\varnothing\). Two events **cannot occur simultaneously**.
+- **Independent:** \(P(A\cap B)=P(A)P(B)\). Knowing one occurred **does not change** the probability of the other.
 
-| Thuộc tính | Xung khắc | Độc lập |
+| Property | Mutually exclusive | Independent |
 | --- | --- | --- |
-| Câu hỏi chính | Có cùng xảy ra được không? | Biết B có thay đổi xác suất A không? |
-| Điều kiện toán học | \(P(A\cap B)=0\) (với xung khắc thì giao rỗng) | \(P(A\cap B)=P(A)P(B)\) |
-| Ví dụ xúc xắc | Ra đúng 1 và ra đúng 6 | Lần tung đồng xu thứ nhất H và lần hai H, khi độc lập |
-| Hai biến cố có xác suất dương | Nếu xung khắc thì **không độc lập** | Nếu độc lập thì **không xung khắc** |
+| Core question | Can both happen together? | Does knowing B change A's probability? |
+| Mathematical condition | \(P(A\cap B)=0\) (empty intersection for mutually exclusive sets) | \(P(A\cap B)=P(A)P(B)\) |
+| Die example | Rolling exactly 1 and rolling exactly 6 | First coin H and second coin H, when independent |
+| Two positive-probability events | If mutually exclusive, then **not independent** | If independent, then **not mutually exclusive** |
 
-Vì sao hai biến cố xung khắc có xác suất dương không thể độc lập? Khi A đã xảy ra, B chắc chắn không xảy ra, nên \(P(B\mid A)=0\), trong khi \(P(B)>0\).
+Why can two positive-probability mutually exclusive events never be independent? Once `A` occurs, `B` definitely cannot occur, so \(P(B\mid A)=0\), whereas \(P(B)>0\).
 
-**Ngoại lệ cần nhớ:** một biến cố có xác suất 0 sẽ độc lập với mọi biến cố theo tiêu chuẩn tích xác suất. Vì vậy phát biểu “xung khắc thì không độc lập” cần điều kiện **cả hai có xác suất dương**. Trong mô hình liên tục, “xác suất 0” cũng không nhất thiết đồng nghĩa với “bất khả thi” về mặt tập hợp.
+**Exception to remember:** an event with probability 0 is independent of every event under the product definition. Thus the statement "mutually exclusive implies not independent" requires **both events to have positive probability**. In continuous models, "probability 0" also does not necessarily mean set-theoretically "impossible".
 
-## 9. Độc lập có điều kiện: phụ thuộc có thể xuất hiện từ một nguyên nhân chung
+## 9. Conditional Independence: Dependence Can Arise from a Common Cause
 
-Hai biến cố X và Y **độc lập có điều kiện theo H** nếu, khi biết H xảy ra với xác suất dương:
+Two events `X` and `Y` are **conditionally independent given H** if, given `H` occurring with positive probability:
 
 \[
 \boxed{P(X\cap Y\mid H)=P(X\mid H)P(Y\mid H).}
 \]
 
-Khái niệm này thường được phát biểu với một **biến ngẫu nhiên H**: X và Y độc lập **khi biết giá trị của H**, tức quan hệ tích phải đúng ở từng giá trị H được xét có xác suất dương.
+This concept is often stated with a **random variable H**: `X` and `Y` are independent **given the value of H**, meaning the product relation holds for every value of `H` with positive probability.
 
-### 9.1. Ví dụ hai yêu cầu tới một máy chủ
+### 9.1. Example: Two Requests to One Server
 
-Giả sử H mô tả tình trạng máy chủ trong một khoảng thời gian:
+Suppose `H` describes server health during a time window:
 
-- X: yêu cầu số 1 xử lý thành công.
-- Y: yêu cầu số 2 xử lý thành công.
-- H = “khỏe”; \(P(H)=0{,}5\).
-- \(H^c\) = “có sự cố”; \(P(H^c)=0{,}5\).
+- `X`: request 1 succeeds.
+- `Y`: request 2 succeeds.
+- `H` = "healthy"; \(P(H)=0.5\).
+- \(H^c\) = "degraded"; \(P(H^c)=0.5\).
 
-Giả sử **theo mô hình**:
+Assume **by model**:
 
-- Khi máy chủ khỏe, mỗi yêu cầu thành công với xác suất 0,9; X và Y **độc lập có điều kiện khi biết H**.
-- Khi máy chủ có sự cố, mỗi yêu cầu thành công với xác suất 0,4; X và Y **độc lập có điều kiện khi biết \(H^c\)**.
+- When the server is healthy, each request succeeds with probability 0.9; `X` and `Y` are **conditionally independent given H**.
+- When the server is degraded, each request succeeds with probability 0.4; `X` and `Y` are **conditionally independent given \(H^c\)**.
 
-Sơ đồ phụ thuộc nhân tố chung:
+Common-factor diagram:
 
 ~~~mermaid
 flowchart TD
-    H["Tình trạng máy chủ H"] --> X["Yêu cầu X thành công"]
-    H --> Y["Yêu cầu Y thành công"]
+    H["Server status H"] --> X["Request X succeeds"]
+    H --> Y["Request Y succeeds"]
 ~~~
 
-**Khi biết máy chủ khỏe:**
+**Given the server is healthy:**
 
 \[
-P(X\cap Y\mid H)=0{,}9\times0{,}9=0{,}81.
+P(X\cap Y\mid H)=0.9\times0.9=0.81.
 \]
 
-**Khi biết máy chủ có sự cố:**
+**Given the server is degraded:**
 
 \[
-P(X\cap Y\mid H^c)=0{,}4\times0{,}4=0{,}16.
+P(X\cap Y\mid H^c)=0.4\times0.4=0.16.
 \]
 
-**Khi không biết tình trạng máy chủ:**
+**When server status is unknown:**
 
 \[
 \begin{aligned}
-P(X)&=0{,}5\cdot0{,}9+0{,}5\cdot0{,}4=0{,}65,\\
-P(Y)&=0{,}65,\\
-P(X\cap Y)&=0{,}5\cdot0{,}81+0{,}5\cdot0{,}16=0{,}485.
+P(X)&=0.5\cdot0.9+0.5\cdot0.4=0.65,\\
+P(Y)&=0.65,\\
+P(X\cap Y)&=0.5\cdot0.81+0.5\cdot0.16=0.485.
 \end{aligned}
 \]
 
-Nếu X và Y độc lập vô điều kiện, ta phải có \(P(X\cap Y)=0{,}65^2=0{,}4225\). Nhưng giá trị thực theo mô hình là **0,485**, nên **chúng phụ thuộc khi không biết H**.
+If `X` and `Y` were unconditionally independent, we would have \(P(X\cap Y)=0.65^2=0.4225\). Yet the true model value is **0.485**, so **they are dependent when H is unknown**.
 
-**Diễn giải:** hai yêu cầu chia sẻ trạng thái hệ thống. Quan sát một yêu cầu thành công làm tăng khả năng máy chủ đang khỏe; thông tin đó cũng làm thay đổi xác suất yêu cầu còn lại thành công. Khi biết rõ tình trạng H, mô hình giả định những nguyên nhân còn lại của hai kết quả là độc lập.
+**Interpretation:** both requests share system state. Observing one request succeed raises the likelihood that the server is healthy; that information shifts the probability that the other request also succeeds. Once `H` is known, the model assumes remaining causes of the two outcomes are independent.
 
-### 9.2. Tại sao điều kiện hóa có thể thay đổi quan hệ độc lập?
+### 9.2. Why Conditioning Can Change Independence
 
-**Độc lập vô điều kiện** và **độc lập có điều kiện** là những phát biểu khác nhau. Quan hệ này có thể thay đổi khi ta biết một thông tin mới. Không được tự động suy:
+**Unconditional independence** and **conditional independence** are different statements. Independence can appear or vanish when new information is revealed. Never automatically assume:
 
-- “Độc lập khi biết H” \(\Rightarrow\) “độc lập khi chưa biết H”.
-- “Độc lập khi chưa biết H” \(\Rightarrow\) “độc lập khi biết H”.
+- "Independent given H" \(\Rightarrow\) "independent without knowing H".
+- "Independent without knowing H" \(\Rightarrow\) "independent given H".
 
-Việc một thuộc tính có giữ nguyên sau điều kiện hóa hay không phải được kiểm tra theo phân phối đang xét.
+Whether independence survives conditioning must be verified from the distribution under consideration.
 
-### 9.3. Liên hệ đến mô hình học máy
+### 9.3. Connection to Machine Learning Models
 
-**Naive Bayes** dùng giả định các đặc trưng đầu vào **độc lập có điều kiện khi biết nhãn lớp**. Giả định ấy giúp phân tích xác suất đồng thời thành tích các xác suất đơn giản hơn, nên tính toán và ước lượng hiệu quả. Tuy nhiên, nếu các đặc trưng tương quan mạnh ngay cả sau khi biết nhãn, xác suất đầu ra có thể bị sai lệch. Chữ “naive” thể hiện tính đơn giản hóa của giả định, không phải bằng chứng mọi dữ liệu đều tuân thủ nó.
+**Naive Bayes** assumes input features are **conditionally independent given the class label**. That assumption factors the joint probability into a product of simpler probabilities, making computation and estimation efficient. However, if features remain strongly correlated even after knowing the label, output probabilities can become biased or poorly calibrated. The word "naive" highlights this simplifying assumption, not evidence that every dataset obeys it.
 
-## 10. Độc lập từng đôi chưa đủ để độc lập đồng thời
+## 10. Pairwise Independence Is Not Enough for Mutual Independence
 
-Với **ba biến cố** A, B, C, **độc lập từng đôi** chỉ yêu cầu:
+For **three events** `A, B, C`, **pairwise independence** only requires:
 
 \[
 \begin{aligned}
@@ -464,37 +464,37 @@ P(B\cap C)&=P(B)P(C).
 \end{aligned}
 \]
 
-Để **ba biến cố độc lập đồng thời** (*mutually independent*), còn phải thỏa:
+For **three events to be mutually independent**, they must also satisfy:
 
 \[
 P(A\cap B\cap C)=P(A)P(B)P(C).
 \]
 
-### Phản ví dụ bằng hai đồng xu
+### Two-Coin Counterexample
 
-Tung hai đồng xu cân bằng độc lập; bốn kết quả HH, HT, TH, TT đồng khả năng. Định nghĩa:
+Toss two fair coins independently; the four outcomes HH, HT, TH, TT are equally likely. Define:
 
-- A = “đồng xu đầu ra H”: \(\{HH,HT\}\).
-- B = “đồng xu thứ hai ra H”: \(\{HH,TH\}\).
-- C = “hai đồng xu cùng mặt”: \(\{HH,TT\}\).
+- A = "first coin is H": \(\{HH,HT\}\).
+- B = "second coin is H": \(\{HH,TH\}\).
+- C = "both coins match": \(\{HH,TT\}\).
 
-Mỗi biến cố có xác suất \(1/2\). Giao của **bất kỳ cặp nào** đều là một kết quả, nên có xác suất \(1/4=(1/2)(1/2)\). Vì thế A, B, C **độc lập từng đôi**.
+Each event has probability \(1/2\). The intersection of **any pair** is a single outcome, so it has probability \(1/4=(1/2)(1/2)\). Thus `A, B, C` are **pairwise independent**.
 
-Nhưng \(A\cap B\cap C=\{HH\}\), có xác suất \(1/4\), trong khi:
+Yet \(A\cap B\cap C=\{HH\}\), with probability \(1/4\), whereas:
 
 \[
 P(A)P(B)P(C)=\frac12\cdot\frac12\cdot\frac12=\frac18.
 \]
 
-Do \(1/4\ne1/8\), ba biến cố **không độc lập đồng thời**.
+Since \(1/4\ne1/8\), the three events are **not mutually independent**.
 
-Đối với nhiều biến cố, độc lập đồng thời yêu cầu điều kiện tích xác suất đúng cho **mọi tập con gồm ít nhất hai biến cố**, không chỉ cho từng cặp. Đây là chi tiết quan trọng khi phân tích hệ thống có nhiều thành phần, nhiều cảm biến hoặc nhiều nguồn lỗi.
+For many events, mutual independence requires the product rule to hold for **every subset of at least two events**, not just pairs. This detail matters when analyzing systems with multiple components, sensors, or failure sources.
 
-## 11. Ước lượng xác suất từ dữ liệu: giả định, mẫu và sai lệch
+## 11. Estimating Probabilities from Data: Assumptions, Samples, and Bias
 
-Các công thức trên sử dụng xác suất của một **mô hình**. Trong thực tế, những xác suất ấy thường phải **ước lượng** từ log, giao dịch, thí nghiệm hoặc dữ liệu thu thập.
+The formulas above use probabilities from a **model**. In practice, those probabilities must often be **estimated** from logs, transactions, experiments, or collected data.
 
-Với một tập dữ liệu được xác định rõ, có thể ước lượng:
+Given a well-defined dataset, we can estimate:
 
 \[
 \widehat{P}(A)=\frac{N(A)}{N},
@@ -503,67 +503,67 @@ Với một tập dữ liệu được xác định rõ, có thể ước lượ
 \quad N(B)>0.
 \]
 
-Ở đây \(N\) là số quan sát, \(N(A)\) là số quan sát xảy ra A và \(N(A\cap B)\) là số quan sát xảy ra cả A lẫn B.
+Here \(N\) is the number of observations, \(N(A)\) the count where `A` occurs, and \(N(A\cap B)\) the count where both `A` and `B` occur.
 
-### 11.1. Các bẫy khi đo từ log
+### 11.1. Pitfalls When Measuring from Logs
 
-| Vấn đề | Vì sao dễ sai? | Cách đặt câu hỏi đúng |
+| Issue | Why is it error-prone? | Right question to ask |
 | --- | --- | --- |
-| **Nhóm mẫu không đại diện** | Chỉ lấy dữ liệu từ người dùng hoạt động nhiều | Mẫu có phản ánh quần thể muốn suy luận không? |
-| **Sai đơn vị quan sát** | Một người tạo nhiều giao dịch nhưng bị xem như nhiều người | Đơn vị là người dùng, phiên hay giao dịch? |
-| **Thiên lệch chọn mẫu** | Chỉ kiểm tra gian lận với những giao dịch đã bị cảnh báo | Có dữ liệu để ước lượng cả nhóm không bị cảnh báo không? |
-| **Biến cố đổi theo thời gian** | Tỷ lệ nền thay đổi giữa các mùa, các phiên bản hệ thống | Xác suất áp dụng cho thời gian và phân khúc nào? |
-| **Điều kiện hiếm** | \(N(B)\) rất nhỏ, ước lượng dao động mạnh | Số trường hợp thuộc B có đủ lớn không? |
-| **Thiếu hoặc sai nhãn** | Giao dịch gian lận chưa được xác minh hết | Nhãn sự thật được tạo và cập nhật như thế nào? |
-| **Dữ liệu phụ thuộc** | Nhiều sự kiện đến từ cùng người hoặc máy chủ | Có được giả định các quan sát độc lập không? |
+| **Non-representative sample** | Logging only active users | Does the sample reflect the target population? |
+| **Wrong unit of observation** | One user generates many transactions counted as distinct users | Is the unit user, session, or transaction? |
+| **Selection bias** | Checking fraud only on alerted transactions | Do we have data to estimate the non-alerted group? |
+| **Non-stationarity over time** | Base rates shift across seasons or releases | Which time window and segment does the probability apply to? |
+| **Rare conditioning group** | Very small \(N(B)\) makes estimates noisy | Are there enough observations in `B`? |
+| **Missing or wrong labels** | Fraudulent transactions not yet fully verified | How are ground-truth labels generated and updated? |
+| **Dependent observations** | Many events originate from the same user or host | Is assuming independent observations justified? |
 
-Khi \(N(B)=0\), ước lượng tỷ số của \(P(A\mid B)\) **không tính được**; điều này không đủ để kết luận xác suất thật bằng 0. Nếu quan sát ít, nên báo cả **số lượng** và mức độ không chắc chắn, có thể dùng khoảng tin cậy hoặc mô hình Bayes phù hợp.
+When \(N(B)=0\), the ratio estimate for \(P(A\mid B)\) **cannot be computed**; that is not enough to conclude the true probability is 0. With small counts, report both **sample sizes** and uncertainty, using confidence intervals or suitable Bayesian models when appropriate.
 
-### 11.2. Độc lập là giả định cần được giải thích
+### 11.2. Independence Is an Assumption That Must Be Justified
 
-“Hai lần gửi gói tin đến hai thời điểm khác nhau” chưa chắc độc lập: chúng có thể cùng chịu ảnh hưởng của nghẽn mạng hoặc lỗi một router. “Hai giao dịch từ hai tài khoản” cũng có thể cùng một chiến dịch gian lận. Độc lập không phải đặc quyền mặc định của các phép thử khác thời điểm hoặc các thành phần khác tên.
+"Two packet transmissions at different times" are not necessarily independent: both may suffer from network congestion or a failing router. "Two transactions from two accounts" may belong to the same fraud campaign. Independence is not a default property of distinct timestamps or differently named components.
 
-## 12. Hiện thực công thức bằng Python
+## 12. Implementing Formulas in Python
 
-Ví dụ sau dùng kiểu `Fraction` để giữ các giá trị hữu tỉ chính xác và tránh sai số làm tròn trong những phép tính minh họa. Nó chỉ thực hiện tính toán trên các xác suất giả định, không truy cập dữ liệu thật.
+The example below uses `Fraction` to keep exact rational values and avoid floating-point rounding error in illustrative calculations. It computes purely on assumed probabilities without accessing real data.
 
 ~~~python
 from fractions import Fraction
 
 
 def conditional_probability(p_joint, p_condition):
-    """P(A|B) = P(A giao B) / P(B)."""
+    """P(A|B) = P(A and B) / P(B)."""
     if p_condition <= 0:
-        raise ValueError("Xác suất điều kiện phải lớn hơn 0")
+        raise ValueError("Condition probability must be positive")
     if not 0 <= p_joint <= p_condition <= 1:
-        raise ValueError("Các xác suất không hợp lệ")
+        raise ValueError("Invalid probabilities")
     return p_joint / p_condition
 
 
-# Mô hình cảnh báo giao dịch.
+# Transaction alert model.
 p_fraud = Fraction(1, 100)
 p_normal = 1 - p_fraud
 p_alert_given_fraud = Fraction(9, 10)
 p_alert_given_normal = Fraction(1, 20)
 
-# Định lý xác suất toàn phần.
+# Law of total probability.
 p_alert = (
     p_alert_given_fraud * p_fraud
     + p_alert_given_normal * p_normal
 )
 
-# Bayes: xác suất gian lận khi có cảnh báo.
+# Bayes: fraud probability given an alert.
 p_fraud_and_alert = p_fraud * p_alert_given_fraud
 p_fraud_given_alert = conditional_probability(
     p_fraud_and_alert, p_alert
 )
 
-assert p_alert == Fraction(117, 2000)  # 5,85%
+assert p_alert == Fraction(117, 2000)  # 5.85%
 assert p_fraud_given_alert == Fraction(2, 13)
 print(float(p_fraud_given_alert))       # 0.153846153846...
 
 
-# Một ví dụ kiểm tra độc lập với giá trị chính xác.
+# Exact independence check example.
 def independent(p_a, p_b, p_both):
     return p_both == p_a * p_b
 
@@ -572,13 +572,13 @@ assert independent(
     Fraction(1, 2), Fraction(1, 2), Fraction(1, 4)
 )
 
-# Cùng một xúc xắc: chẵn và lớn hơn 3 là phụ thuộc.
+# Same die: even and > 3 are dependent.
 assert not independent(
     Fraction(1, 2), Fraction(1, 2), Fraction(1, 3)
 )
 
-# Hai yêu cầu độc lập theo từng trạng thái máy chủ,
-# nhưng phụ thuộc khi chưa biết trạng thái máy chủ.
+# Two requests independent given each server state,
+# yet dependent when server state is unknown.
 p_healthy = Fraction(1, 2)
 p_success = (
     p_healthy * Fraction(9, 10)
@@ -588,27 +588,27 @@ p_both_success = (
     p_healthy * Fraction(9, 10) ** 2
     + (1 - p_healthy) * Fraction(2, 5) ** 2
 )
-assert p_success == Fraction(13, 20)  # 0,65
-assert p_both_success == Fraction(97, 200)  # 0,485
+assert p_success == Fraction(13, 20)  # 0.65
+assert p_both_success == Fraction(97, 200)  # 0.485
 assert not independent(p_success, p_success, p_both_success)
 ~~~
 
-**Giới hạn của ví dụ:** so sánh `==` trên `Fraction` ở đây kiểm tra những phân số chính xác. Với xác suất thực nghiệm biểu diễn bằng `float`, hai số có thể khác nhau một chút do làm tròn; **không** nên dùng một phép so sánh số thực duy nhất làm bằng chứng quyết định về độc lập thống kê.
+**Scope limit:** `==` on `Fraction` checks exact rational equality here. For empirical probabilities stored as `float`, numbers can differ slightly due to rounding; **never** treat a single exact float comparison as decisive proof of statistical independence.
 
-Một lớp chương trình khác phải đảm nhiệm việc kiểm tra nguồn dữ liệu, kích thước mẫu, giả định và độ tin cậy của các ước lượng trước khi truyền số vào các công thức trên.
+Another layer of the program must validate data sources, sample sizes, assumptions, and estimator reliability before feeding numbers into these formulas.
 
-## 13. Xác suất trong thuật toán và hệ thống phần mềm
+## 13. Probability in Algorithms and Software Systems
 
-### 13.1. Thuật toán ngẫu nhiên và số giả ngẫu nhiên
+### 13.1. Randomized Algorithms and Pseudorandom Numbers
 
-Thuật toán có thể dùng lựa chọn ngẫu nhiên để phân bổ thử nghiệm, lấy mẫu hoặc mô phỏng. Trong nhiều ngôn ngữ, thư viện sinh số ngẫu nhiên thông thường cung cấp **số giả ngẫu nhiên** (*pseudorandom numbers*): chuỗi số được tạo theo thuật toán từ trạng thái/seed, không phải một nguồn ngẫu nhiên vật lý hoàn hảo.
+Algorithms may use random choices for randomized testing, sampling, or simulation. In most languages, standard random libraries supply **pseudorandom numbers**: sequences generated deterministically from a state/seed, not a true physical randomness source.
 
-Ví dụ Python để mô phỏng nhiều lần tung xúc xắc:
+Python example simulating many die rolls:
 
 ~~~python
 import random
 
-rng = random.Random(2026)  # seed cố định giúp tái lập ví dụ
+rng = random.Random(2026)  # fixed seed for reproducibility
 trials = 100_000
 even_count = 0
 
@@ -618,38 +618,38 @@ for _ in range(trials):
         even_count += 1
 
 estimated_probability = even_count / trials
-print(estimated_probability)  # thường gần 0.5, không buộc bằng 0.5
+print(estimated_probability)  # usually near 0.5, not forced to 0.5
 ~~~
 
-**Seed cố định** hữu ích để tái hiện kết quả khi gỡ lỗi và kiểm thử, nhưng **không phù hợp làm bí mật bảo mật**. Với token, khóa phiên hay số dùng trong cơ chế bảo mật, cần dùng nguồn ngẫu nhiên mật mã phù hợp do nền tảng cung cấp.
+A **fixed seed** helps reproduce results during debugging and testing, yet is **unsuitable for security secrets**. For tokens, session keys, or security-critical randomness, use an appropriate cryptographic random generator provided by the platform.
 
-### 13.2. Độ tin cậy của hệ thống có nhiều thành phần
+### 13.2. Reliability of Multi-Component Systems
 
-Giả sử một yêu cầu chỉ thành công khi **cả hai dịch vụ A và B đều hoạt động**. Nếu:
+Suppose a request succeeds only when **both service A and service B are up**. If:
 
-- \(P(A\text{ hoạt động})=0{,}99\),
-- \(P(B\text{ hoạt động})=0{,}98\),
-- hai sự kiện hoạt động **độc lập**,
+- \(P(A\text{ is up})=0.99\),
+- \(P(B\text{ is up})=0.98\),
+- both events are **independent**,
 
-thì xác suất cả hai hoạt động là:
+then the probability both are up is:
 
 \[
-0{,}99\times0{,}98=0{,}9702=97{,}02\%.
+0.99\times0.98=0.9702=97.02\%.
 \]
 
-**Không được áp dụng phép nhân ấy một cách máy móc** nếu hai dịch vụ chia sẻ điện, mạng, cơ sở dữ liệu hoặc hạ tầng đám mây: một sự cố chung có thể làm cả hai cùng ngừng hoạt động. Trường hợp có phụ thuộc, cần tính \(P(A\cap B)\) trực tiếp hoặc dùng \(P(A)P(B\mid A)\).
+**Do not apply this multiplication mechanically** if both services share power, network, a database, or cloud infrastructure: a shared outage can take down both simultaneously. When dependence exists, compute \(P(A\cap B)\) directly or use \(P(A)P(B\mid A)\).
 
-### 13.3. Mạng, truy vấn và thời gian chờ
+### 13.3. Networks, Queries, and Retries
 
-Mất gói tin ở hai lần gửi liên tiếp có thể phụ thuộc do nghẽn mạng. Truy vấn cơ sở dữ liệu trong cùng một giao dịch có thể phụ thuộc vào trạng thái khóa và tải. Khi ước lượng thời gian chờ hoặc xác suất thành công sau k lần thử lại, cần biết **cơ chế lỗi có đổi theo thời gian không** và có đúng là các lần thử độc lập không.
+Packet loss across consecutive sends can be correlated due to congestion. Database queries inside a transaction can depend on lock state and load. When estimating wait time or success probability after `k` retries, check **whether failure rates change over time** and whether retries are truly independent.
 
-Nếu xác suất thất bại mỗi lần bằng \(q\) và các lần thử **độc lập**, xác suất **tất cả k lần đều thất bại** là \(q^k\). Nhưng nếu máy chủ hoàn toàn ngừng hoạt động xuyên suốt k lần, những lần thử gần nhau có thể cùng thất bại với xác suất cao hơn nhiều so với công thức \(q^k\).
+If each attempt fails with probability \(q\) and attempts are **independent**, the probability **all k attempts fail** is \(q^k\). However, if the server is completely down across all `k` attempts, closely spaced retries fail together with probability far higher than \(q^k\).
 
-### 13.4. Cơ sở dữ liệu và cập nhật xác suất
+### 13.4. Databases and Updating Probability Estimates
 
-Các bản ghi có thể được đếm để ước lượng \(P(A)\) hoặc \(P(A\mid B)\), nhưng phải dùng **cùng phạm vi thời gian, cùng định nghĩa đơn vị quan sát, cùng bộ lọc và cùng thời điểm chụp dữ liệu**. Một truy vấn đếm số cảnh báo rồi một truy vấn khác đếm giao dịch gian lận tại thời điểm khác có thể tạo tỷ số không nhất quán khi dữ liệu đang thay đổi.
+Records can be counted to estimate \(P(A)\) or \(P(A\mid B)\), provided you use **the same time window, same unit of observation, same filters, and a consistent data snapshot**. Running one query for alert counts and another for fraud counts at a different moment can produce inconsistent ratios on changing data.
 
-Ví dụ truy vấn SQL minh họa việc đếm theo nhóm, giả định bảng `transactions` có hai cột Boolean `is_fraud` và `is_alerted`, không có giá trị NULL:
+Illustrative SQL query for grouped counts, assuming a `transactions` table with Boolean columns `is_fraud` and `is_alerted` without `NULL`s:
 
 ~~~sql
 SELECT
@@ -661,117 +661,117 @@ SELECT
 FROM transactions;
 ~~~
 
-Ở một hệ quản trị cụ thể, cú pháp và kiểu Boolean có thể khác; việc dùng `NULL` cũng ảnh hưởng các phép so sánh. Trước khi chia các số đếm, phải **kiểm tra mẫu số có lớn hơn 0** và xác nhận dữ liệu thỏa những giả định đã công bố.
+Depending on the DBMS, Boolean syntax may vary; `NULL` values also affect comparisons. Before dividing counts, **check that the denominator is greater than 0** and verify the data meets stated assumptions.
 
-## 14. Phân biệt phụ thuộc thống kê, quan hệ nhân quả và tính dự đoán
+## 14. Statistical Dependence, Causation, and Predictability
 
-**Hai biến cố phụ thuộc** nghĩa là biết biến cố này làm thay đổi xác suất của biến cố kia. Điều đó **không tự chứng minh một biến cố gây ra biến cố kia**.
+**Two events being dependent** means knowing one alters the probability of the other. That **does not prove one event causes the other**.
 
-Ở ví dụ máy chủ, quan sát X thành công giúp dự đoán Y thành công **vì cùng liên quan trạng thái H**; không có nghĩa kết quả X đã trực tiếp gây ra kết quả Y.
+In the server example, observing `X` succeed helps predict `Y` succeeding **because both relate to state H**; it does not mean `X`'s outcome caused `Y`'s outcome.
 
-Tương tự, trong hệ thống học tập, việc người dùng xem nhiều video có thể liên quan đến tỷ lệ hoàn thành khóa học cao hơn. Nhưng nếu người học có động lực cao vừa xem nhiều vừa dễ hoàn thành, một biến ẩn có thể ảnh hưởng cả hai. Muốn kết luận video thêm vào **gây** tăng tỷ lệ hoàn thành, cần thiết kế phân tích và kiểm soát những yếu tố khác.
+Similarly, in a learning platform, watching more videos may correlate with higher course completion. Yet if highly motivated learners both watch more videos and complete courses more readily, a confounding variable affects both. Concluding that adding videos **causes** higher completion requires experimental design and controlling for confounders.
 
-| Câu hỏi | Loại kết luận |
+| Question | Conclusion type |
 | --- | --- |
-| “Trong nhóm xem nhiều video, tỷ lệ hoàn thành là bao nhiêu?” | Xác suất có điều kiện |
-| “Xem nhiều video và hoàn thành có độc lập không?” | Quan hệ thống kê |
-| “Dùng thông tin xem video để dự đoán hoàn thành được không?” | Khả năng dự đoán |
-| “Buộc người dùng xem thêm video có làm tăng hoàn thành không?” | Quan hệ nhân quả, cần thiết kế kiểm tra phù hợp |
+| "Among learners watching many videos, what is the completion rate?" | Conditional probability |
+| "Are watching many videos and completing independent?" | Statistical relationship |
+| "Can video viewing help predict completion?" | Predictive ability |
+| "Will forcing users to watch more videos raise completion?" | Causal effect, requiring proper experimental design |
 
-Đây là những mục tiêu khác nhau. Xác suất có điều kiện và Bayes giúp tính toán dưới mô hình, nhưng không tự thay thế thí nghiệm hoặc lập luận nhân quả.
+These are distinct goals. Conditional probability and Bayes compute within a model, yet do not replace experiments or causal reasoning.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng “số trường hợp thuận lợi / tổng số” mà không kiểm tra đồng khả năng | Kết quả sai với xúc xắc lệch hoặc dữ liệu trọng số | Xác định phân phối xác suất của từng kết quả |
-| Nhầm \(P(A\mid B)\) với \(P(B\mid A)\) | Đánh giá sai độ tin cậy cảnh báo | Dùng Bayes và tỷ lệ nền |
-| Cộng \(P(A)+P(B)\) dù A, B có thể cùng xảy ra | Đếm đôi giao của hai biến cố | Trừ \(P(A\cap B)\) |
-| Nhân \(P(A)P(B)\) khi chưa có độc lập | Sai xác suất giao | Dùng \(P(A)P(B\mid A)\) |
-| Cho rằng xung khắc là độc lập | Bỏ qua việc xảy ra A loại trừ B | So sánh định nghĩa của từng khái niệm |
-| Cho rằng độc lập từng đôi suy ra độc lập đồng thời | Tính sai xác suất của nhiều biến cố | Kiểm tra cả các giao có từ ba biến cố trở lên |
-| Cho rằng độc lập có điều kiện suy ra độc lập vô điều kiện | Bỏ qua tác động của nguyên nhân chung | Dùng xác suất toàn phần trên biến điều kiện |
-| Coi một lần mô phỏng ít mẫu là xác suất chính xác | Nhầm dao động ngẫu nhiên với quy luật | Báo cỡ mẫu và độ bất định |
-| Đánh đồng phụ thuộc với quan hệ nhân quả | Đưa ra quyết định không có bằng chứng nhân quả | Xem xét biến gây nhiễu và thiết kế đo lường |
-| Chia cho xác suất hoặc số đếm điều kiện bằng 0 | Phép tính không xác định | Kiểm tra mẫu số trước khi tính |
-| Xem dữ liệu log bất kỳ là mẫu đại diện | Ước lượng bị thiên lệch | Làm rõ đối tượng, cách lấy mẫu và nhãn |
+| Using "favorable / total" without checking equiprobability | Wrong results on loaded dice or weighted data | Specify the probability distribution of outcomes |
+| Confusing \(P(A\mid B)\) with \(P(B\mid A)\) | Misjudging alert reliability | Use Bayes' theorem and base rates |
+| Adding \(P(A)+P(B)\) when A, B can co-occur | Double-counting the intersection | Subtract \(P(A\cap B)\) |
+| Multiplying \(P(A)P(B)\) without independence | Wrong joint probability | Use \(P(A)P(B\mid A)\) |
+| Treating mutually exclusive as independent | Ignoring that A happening rules out B | Compare both definitions |
+| Assuming pairwise independence implies mutual independence | Wrong probability across three or more events | Check intersections of three or more events too |
+| Assuming conditional independence implies unconditional independence | Ignoring a common cause | Use total probability over the conditioning variable |
+| Treating one small simulation run as exact probability | Confusing random fluctuation with the true law | Report sample size and uncertainty |
+| Equating dependence with causation | Making unsupported causal interventions | Account for confounders and study design |
+| Dividing by zero conditioning probability or count | Undefined computation | Check denominator before dividing |
+| Treating arbitrary log data as representative | Biased estimates | Clarify target population, sampling, and labels |
 
-## 16. Bài tập luyện tập
+## 16. Practice Exercises
 
-### Bài 1 — Một con xúc xắc
+### Exercise 1 — Single Die
 
-Với xúc xắc cân bằng, A là “ra số chẵn”, B là “ra số lớn hơn 3”. Hãy tính \(P(A)\), \(P(B)\), \(P(A\cap B)\), \(P(A\cup B)\), \(P(A\mid B)\) và kết luận A, B có độc lập không.
+With a fair die, let `A` be "even" and `B` be "greater than 3". Compute \(P(A)\), \(P(B)\), \(P(A\cap B)\), \(P(A\cup B)\), \(P(A\mid B)\), and determine whether `A` and `B` are independent.
 
-*Đáp án đối chiếu:* lần lượt \(1/2,\;1/2,\;1/3,\;2/3,\;2/3\); **không độc lập** vì \(1/3\ne1/4\).
+*Reference answer:* respectively \(1/2,\;1/2,\;1/3,\;2/3,\;2/3\); **not independent** because \(1/3\ne1/4\).
 
-### Bài 2 — Rút bi không hoàn lại
+### Exercise 2 — Drawing Without Replacement
 
-Một túi có 3 bi đỏ và 2 bi xanh. Rút hai bi liên tiếp **không hoàn lại**. Tính xác suất cả hai bi đều đỏ. Sau đó cho biết \(P(\text{lần hai đỏ}\mid\text{lần đầu đỏ})\) bằng bao nhiêu và hai lần rút có độc lập không.
+A bag has 3 red marbles and 2 blue marbles. Draw two marbles **without replacement**. Find the probability both are red. Then state \(P(\text{second red}\mid\text{first red})\) and whether the two draws are independent.
 
-*Đáp án đối chiếu:* \(3/5\times2/4=3/10\); xác suất có điều kiện là \(1/2\), khác xác suất biên \(3/5\), nên **không độc lập**.
+*Reference answer:* \(3/5\times2/4=3/10\); conditional probability is \(1/2\), differing from marginal \(3/5\), so **not independent**.
 
-### Bài 3 — Cảnh báo gian lận và tỷ lệ nền
+### Exercise 3 — Fraud Alerts and Base Rate
 
-Giữ độ nhạy 90% và tỷ lệ cảnh báo nhầm 5%, nhưng giả sử tỷ lệ gian lận tăng từ 1% lên **10%**. Hãy tính lại \(P(C)\) và \(P(F\mid C)\). Kết quả có còn là 15,38% không?
+Keep sensitivity 90% and false-positive rate 5%, but suppose fraud prevalence rises from 1% to **10%**. Recompute \(P(C)\) and \(P(F\mid C)\). Is the result still 15.38%?
 
-*Đáp án đối chiếu:* \(P(C)=0{,}9\cdot0{,}1+0{,}05\cdot0{,}9=0{,}135\); \(P(F\mid C)=0{,}09/0{,}135=2/3\approx66{,}67\%\). Tỷ lệ nền đã thay đổi kết quả hậu nghiệm đáng kể.
+*Reference answer:* \(P(C)=0.9\cdot0.1+0.05\cdot0.9=0.135\); \(P(F\mid C)=0.09/0.135=2/3\approx66.67\%\). The base rate shifted the posterior markedly.
 
-### Bài 4 — Suy ngược từ xác suất điều kiện
+### Exercise 4 — Working Backwards from Conditional Probability
 
-Biết \(P(A)=0{,}4\), \(P(B\mid A)=0{,}25\). Tính \(P(A\cap B)\). Có đủ dữ kiện để tính \(P(A\mid B)\) không? Nếu chưa, cần biết thêm gì?
+Given \(P(A)=0.4\) and \(P(B\mid A)=0.25\). Compute \(P(A\cap B)\). Is there enough information to compute \(P(A\mid B)\)? If not, what else is needed?
 
-*Gợi ý:* \(P(A\cap B)=0{,}1\); để tính \(P(A\mid B)\) cần biết \(P(B)>0\).
+*Hint:* \(P(A\cap B)=0.1\); to compute \(P(A\mid B)\), we also need \(P(B)>0\).
 
-### Bài 5 — Xung khắc và độc lập
+### Exercise 5 — Mutually Exclusive and Independent
 
-Cho hai biến cố xung khắc có \(P(A)=0{,}3\) và \(P(B)=0{,}2\). Hãy tính \(P(A\cup B)\), \(P(A\cap B)\) và kiểm tra tính độc lập.
+Given two mutually exclusive events with \(P(A)=0.3\) and \(P(B)=0.2\). Compute \(P(A\cup B)\), \(P(A\cap B)\), and test independence.
 
-*Đáp án:* \(0{,}5\), \(0\); không độc lập vì \(0\ne0{,}3\times0{,}2\).
+*Answer:* \(0.5\), \(0\); not independent because \(0\ne0.3\times0.2\).
 
-### Bài 6 — Độc lập từng đôi
+### Exercise 6 — Pairwise Independence
 
-Tự lập bảng gồm bốn kết quả của hai đồng xu trong phần 10. Với ba biến cố A, B, C, hãy đếm các giao từng cặp, giao của cả ba và giải thích tại sao ba biến cố chỉ độc lập từng đôi.
+Build the table of four outcomes for the two coins in Section 10. For `A, B, C`, count pairwise intersections and the triple intersection, and explain why the three events are only pairwise independent.
 
-### Bài 7 — Điều kiện hóa theo trạng thái máy chủ
+### Exercise 7 — Conditioning on Server Status
 
-Giữ dữ liệu phần 9. Tính \(P(Y\mid X)\) khi không biết trạng thái máy chủ. So sánh với \(P(Y)=0{,}65\).
+Using the data from Section 9, compute \(P(Y\mid X)\) when server status is unknown. Compare with \(P(Y)=0.65\).
 
-*Đáp án đối chiếu:* \(P(Y\mid X)=0{,}485/0{,}65=97/130\approx0{,}74615\), lớn hơn \(0{,}65\); điều này thể hiện phụ thuộc vô điều kiện.
+*Reference answer:* \(P(Y\mid X)=0.485/0.65=97/130\approx0.74615\), larger than \(0.65\), demonstrating unconditional dependence.
 
-### Bài 8 — Phát hiện giả định trong độ tin cậy hệ thống
+### Exercise 8 — Spotting Assumptions in System Reliability
 
-Một ứng dụng dùng hai dịch vụ cùng nằm trên một máy chủ. Từng dịch vụ có xác suất hoạt động 99%. Có được kết luận xác suất cả hai hoạt động là \(0{,}99^2\) không? Hãy nêu ít nhất ba cơ chế gây lỗi chung và cho biết cần đo thêm đại lượng nào để tính chính xác xác suất giao.
+An application uses two services hosted on the same server. Each individual service has uptime 99%. Can you conclude the probability both are up is \(0.99^2\)? List at least three shared failure mechanisms and state what extra quantity must be measured to compute the exact joint probability.
 
-### Bài 9 — Thiết kế ước lượng từ dữ liệu
+### Exercise 9 — Designing Data Estimates
 
-Bạn có bảng log các giao dịch với cột `is_fraud`, `is_alerted`, `timestamp`. Hãy mô tả các phép đếm cần thiết để ước lượng \(P(F)\), \(P(C\mid F)\), \(P(C\mid F^c)\) và \(P(F\mid C)\). Giải thích vì sao không nên dùng hai cửa sổ thời gian khác nhau cho tử và mẫu.
+You have a transaction log table with columns `is_fraud`, `is_alerted`, `timestamp`. Describe the counts required to estimate \(P(F)\), \(P(C\mid F)\), \(P(C\mid F^c)\), and \(P(F\mid C)\). Explain why numerator and denominator should not come from different time windows.
 
-### Bài 10 — Mô phỏng và giải thích kết quả
+### Exercise 10 — Simulation and Interpreting Results
 
-Viết chương trình mô phỏng 1.000, 10.000 rồi 100.000 lần tung một đồng xu cân bằng. So sánh tần suất mặt ngửa với 0,5. Nếu tần suất ở 1.000 lần khác 0,5 đáng kể, điều đó có đủ chứng minh bộ sinh số sai không? Bạn cần kiểm tra thêm gì?
+Write a program simulating 1,000, 10,000, and 100,000 tosses of a fair coin. Compare the observed heads frequency to 0.5. If the frequency at 1,000 tosses differs noticeably from 0.5, does that suffice to prove the generator is broken? What else should you inspect?
 
-## 17. Checklist khi sử dụng công thức xác suất
+## 17. Checklist When Using Probability Formulas
 
-Trước khi đưa một công thức vào thuật toán hoặc báo cáo, hãy tự hỏi:
+Before putting a probability formula into an algorithm or report, ask:
 
-1. **Biến cố là gì?** Có định nghĩa rõ kết quả, đơn vị quan sát và thời điểm không?
-2. **Không gian mẫu và phân phối là gì?** Có được giả định các kết quả đồng khả năng không?
-3. **Đang tính xác suất biên, xác suất giao hay có điều kiện?** Đã đặt đúng chiều dấu \(\mid\) chưa?
-4. **Mẫu số có lớn hơn 0?** Nếu ước lượng từ dữ liệu, có đủ quan sát thuộc nhóm điều kiện?
-5. **Đã dùng quy tắc cộng với phần giao?** Các biến cố có xung khắc thật không?
-6. **Đã kiểm tra độc lập trước khi nhân xác suất biên?** Có nguyên nhân chung hoặc điều kiện hóa nào?
-7. **Nếu dùng Bayes, tỷ lệ nền đã được đưa vào chưa?** Các tỷ lệ có thuộc cùng quần thể và cùng thời gian?
-8. **Kết quả là tính toán chính xác trong mô hình hay ước lượng từ dữ liệu?** Cần trình bày độ bất định nào?
-9. **Kết luận có vượt quá bằng chứng không?** Phụ thuộc thống kê có bị diễn giải thành quan hệ nhân quả?
-10. **Khi triển khai phần mềm, dữ liệu và trạng thái có nhất quán không?** Có nguy cơ ảnh hưởng do cache, mạng, cơ sở dữ liệu hoặc thử lại?
+1. **What are the events?** Are outcome, observation unit, and time clearly defined?
+2. **What are the sample space and distribution?** Are outcomes assumed equally likely?
+3. **Are you computing marginal, joint, or conditional probability?** Is the conditioning bar \(\mid\) oriented properly?
+4. **Is the denominator positive?** If estimating from data, are there enough observations in the conditioning group?
+5. **Did you include the intersection in the addition rule?** Are the events truly mutually exclusive?
+6. **Did you verify independence before multiplying marginals?** Is there a common cause or conditioning effect?
+7. **If using Bayes, is the base rate included?** Do all rates belong to the same population and time period?
+8. **Is the result an exact model calculation or a data estimate?** What uncertainty should be reported?
+9. **Does the conclusion overreach the evidence?** Is statistical dependence being misstated as causation?
+10. **In software deployment, are data and state consistent?** Could caching, network delays, database changes, or retries skew counts?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Xác suất** đo mức độ xảy ra của biến cố trong một mô hình; các quy tắc cơ bản gồm \(P(A^c)=1-P(A)\) và \(P(A\cup B)=P(A)+P(B)-P(A\cap B)\).
-- **Xác suất có điều kiện** \(P(A\mid B)\) xét A trong phạm vi B đã xảy ra và cần \(P(B)>0\). **Đảo chiều điều kiện** phải dùng định lý Bayes, thường kết hợp xác suất toàn phần.
-- **Tỷ lệ nền** có thể thay đổi mạnh xác suất hậu nghiệm; độ nhạy cao không có nghĩa cảnh báo có giá trị dự đoán dương cao khi biến cố thật hiếm.
-- **Độc lập** nghĩa là \(P(A\cap B)=P(A)P(B)\). **Xung khắc** nghĩa là hai biến cố không xảy ra đồng thời; hai khái niệm không tương đương.
-- **Độc lập có điều kiện** không tự suy ra độc lập vô điều kiện. **Độc lập từng đôi** cũng chưa đủ để có độc lập đồng thời.
-- Khi ứng dụng vào chương trình, hệ điều hành, mạng, cơ sở dữ liệu và phân tích log, phải xem xét cơ chế sinh dữ liệu, sự phụ thuộc, thay đổi theo thời gian, chất lượng nhãn và độ bất định của ước lượng.
+- **Probability** measures event likelihood within a model; basic rules include \(P(A^c)=1-P(A)\) and \(P(A\cup B)=P(A)+P(B)-P(A\cap B)\).
+- **Conditional probability** \(P(A\mid B)\) evaluates `A` within the scope where `B` occurred and requires \(P(B)>0\). **Reversing conditioning** requires Bayes' theorem, typically paired with the law of total probability.
+- **Base rates** strongly affect posterior probabilities; high sensitivity does not mean high positive predictive value when the true event is rare.
+- **Independence** means \(P(A\cap B)=P(A)P(B)\). **Mutual exclusivity** means two events cannot co-occur; the two concepts are not equivalent.
+- **Conditional independence** does not imply unconditional independence, and **pairwise independence** does not imply mutual independence.
+- When applying to programs, operating systems, networks, databases, and log analytics, inspect data-generation mechanisms, dependencies, drift over time, label quality, and estimation uncertainty.
 
-**Câu hỏi tự kiểm tra:** Một bộ phát hiện bất thường có độ nhạy 95%. Nếu nhận được một cảnh báo, bạn cần biết thêm những xác suất nào để trả lời “cảnh báo này có khả năng đúng bao nhiêu phần trăm”, và vì sao không được tự trả lời ngay là 95%?
+**Self-check question:** An anomaly detector has 95% sensitivity. Upon receiving an alert, what additional probabilities do you need to answer "what percent chance is this alert a true anomaly?", and why can you not immediately answer 95%?

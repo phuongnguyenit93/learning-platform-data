@@ -1,59 +1,59 @@
-# Khung ra quyết định
+# Decision Framework
 
-## 1. Khung ra quyết định trong thiết kế DSL là gì?
+## 1. What Is a Decision Framework in DSL Design?
 
-Khung ra quyết định (decision framework) là một cách tiếp cận có cấu trúc để lựa chọn giữa nhiều phương án thiết kế dựa trên mục tiêu, ràng buộc, bằng chứng và rủi ro. Trong quá trình xây dựng DSL (Domain-Specific Language), nhóm thường phải lựa chọn giữa các phương án có ưu điểm và chi phí khác nhau: parser generator hay parser tự viết, interpreter hay compiler, cú pháp khai báo hay mệnh lệnh, static typing hay dynamic typing, một backend chung hay nhiều adapter chuyên biệt.
+A decision framework is a structured approach for choosing among multiple design alternatives based on goals, constraints, evidence, and risks. When building a DSL (Domain-Specific Language), teams routinely face choices carrying distinct strengths and costs: parser generator vs. handwritten parser, interpreter vs. compiler, declarative vs. imperative syntax, static vs. dynamic typing, single shared backend vs. specialized adapters.
 
-Không có lựa chọn nào luôn tốt nhất cho mọi DSL. Một thiết kế phù hợp với DSL cấu hình nhỏ có thể không phù hợp với query engine xử lý dữ liệu lớn hoặc workflow engine có side effect. Khung ra quyết định giúp nhóm xác định lựa chọn phù hợp với bối cảnh cụ thể và giải thích được vì sao lựa chọn đó được đưa ra.
+No single option is universally optimal for every DSL. A design suited to a small configuration DSL can fail on a high-volume query engine or a side-effecting workflow engine. A decision framework helps teams select the option fitting their specific context and explain why that decision was made.
 
-Ví dụ, nhóm cần chọn cách thực thi DSL:
+For example, when selecting how to execute a DSL:
 
-| Phương án | Lợi ích chính | Chi phí chính |
+| Option | Key benefit | Key cost |
 |---|---|---|
-| Tree-walking interpreter | Dễ triển khai và debug | Runtime dispatch có thể chậm |
-| Bytecode VM | Runtime model thống nhất | Cần instruction set và VM |
-| JIT compiler | Tối ưu theo workload thực tế | Warm-up và độ phức tạp cao |
-| AOT compiler | Startup nhanh, artifact độc lập hơn | Build target-specific và pipeline phức tạp |
+| Tree-walking interpreter | Easy to implement and debug | Runtime dispatch can be slow |
+| Bytecode VM | Uniform runtime model | Requires an instruction set and VM |
+| JIT compiler | Optimizes for live workloads | Warm-up overhead and high complexity |
+| AOT compiler | Fast startup, standalone artifacts | Target-specific builds and complex pipelines |
 
-Khung quyết định giúp đánh giá workload, latency, startup, memory, portability, năng lực nhóm và chi phí bảo trì trước khi chọn.
+A decision framework guides evaluating workload, latency, startup time, memory, portability, team skills, and maintenance cost before committing.
 
-## 2. Vì sao cần một khung ra quyết định?
+## 2. Why Do We Need a Decision Framework?
 
-Quyết định kiến trúc DSL thường có ảnh hưởng lâu dài. Một lựa chọn parser có thể ảnh hưởng grammar evolution, IDE tooling và error recovery. Một lựa chọn type system có thể tác động compiler, runtime, documentation và migration. Một abstraction backend có thể quyết định khả năng portability trong nhiều năm.
+DSL architectural decisions carry long-term consequences. A parser choice affects grammar evolution, IDE tooling, and error recovery. A type-system choice impacts the compiler, runtime, documentation, and migrations. A backend abstraction shapes portability for years.
 
-Khung ra quyết định giúp:
+A decision framework helps:
 
-1. Làm rõ vấn đề thực sự cần giải quyết.
-2. Tách yêu cầu bắt buộc khỏi sở thích hoặc giả định.
-3. So sánh các phương án trên cùng một bộ tiêu chí.
-4. Nhận diện chi phí ẩn và tác động dây chuyền.
-5. Tránh chọn công nghệ chỉ vì phổ biến hoặc quen thuộc.
-6. Dùng prototype và benchmark để kiểm chứng giả định.
-7. Ghi lại lý do, bằng chứng và rủi ro được chấp nhận.
-8. Giúp stakeholder hiểu trade-off.
-9. Tạo cơ sở cho review và thay đổi quyết định sau này.
-10. Giảm việc lặp lại tranh luận khi nhóm hoặc bối cảnh thay đổi.
+1. Clarify the real problem to solve.
+2. Separate hard requirements from preferences or assumptions.
+3. Compare options against a consistent set of criteria.
+4. Surface hidden costs and cascading impacts.
+5. Avoid picking technology solely because it is trendy or familiar.
+6. Validate assumptions using prototypes and benchmarks.
+7. Record rationale, evidence, and accepted risks.
+8. Help stakeholders understand trade-offs.
+9. Establish a basis for future review and revision.
+10. Cut down repeated debates when team members or contexts change.
 
-Một framework không thay thế judgment của kiến trúc sư. Nó giúp judgment dựa trên bằng chứng và được diễn đạt rõ ràng.
+A framework does not replace an architect's judgment. It grounds judgment in evidence and makes reasoning explicit.
 
-## 3. Bắt đầu từ vấn đề và bối cảnh
+## 3. Start From the Problem and Context
 
-Không nên bắt đầu bằng câu hỏi "nên dùng công nghệ nào?". Trước tiên cần mô tả vấn đề, người dùng và môi trường mà DSL sẽ hoạt động.
+Do not begin by asking "which technology should we use?" First describe the problem, users, and environment where the DSL will run.
 
-Các câu hỏi:
+Key questions:
 
-- DSL phục vụ ai: developer, analyst, operator hay người dùng nghiệp vụ?
-- Người dùng cần diễn đạt loại logic nào?
-- DSL chạy trong editor, server, embedded runtime hay CI?
-- Có bao nhiêu project hoặc module?
-- Source có được lưu lâu dài không?
-- Có nhiều backend hoặc runtime không?
-- Tần suất thay đổi grammar và schema ra sao?
-- Hệ thống có yêu cầu latency, throughput hoặc startup cụ thể không?
-- Dữ liệu và thao tác có nhạy cảm không?
-- Ai chịu trách nhiệm vận hành và bảo trì?
+- Who does the DSL serve: developers, analysts, operators, or business users?
+- What kinds of logic must users express?
+- Does the DSL run in an editor, server, embedded runtime, or CI?
+- How many projects or modules will exist?
+- Will source files be stored long-term?
+- Are there multiple backends or runtimes?
+- How frequently will the grammar and schemas change?
+- Does the system have specific latency, throughput, or startup targets?
+- Are the data and operations sensitive?
+- Who owns operations and maintenance?
 
-Ví dụ bối cảnh:
+Example context:
 
 ~~~text
 Use case:
@@ -67,109 +67,109 @@ Constraints:
   - The team has limited compiler engineering capacity.
 ~~~
 
-Context giúp loại bỏ phương án không phù hợp trước khi so sánh chi tiết.
+Context eliminates unsuitable options before detailed comparison begins.
 
-## 4. Xác định stakeholder và người ra quyết định
+## 4. Identify Stakeholders and Decision Makers
 
-Một thiết kế DSL có thể ảnh hưởng nhiều nhóm:
+A DSL design affects multiple groups:
 
-- Language designer: grammar, type system và semantics.
-- Compiler/runtime engineer: parser, optimizer và execution.
-- Domain expert: vocabulary và business rules.
-- Application developer: integration và API.
-- Operator: deployment, monitoring và recovery.
-- Security owner: identity, policy và data protection.
-- End user: khả năng học và sử dụng DSL.
+- Language designers: grammar, type system, and semantics.
+- Compiler/runtime engineers: parser, optimizer, and execution.
+- Domain experts: vocabulary and business rules.
+- Application developers: integrations and APIs.
+- Operators: deployment, monitoring, and recovery.
+- Security owners: identity, policy, and data protection.
+- End users: learnability and day-to-day usability.
 
-Không phải mọi stakeholder đều có quyền quyết định mọi vấn đề. Cần xác định:
+Not every stakeholder decides every issue. Clarify:
 
-- Ai đề xuất phương án?
-- Ai cung cấp yêu cầu hoặc bằng chứng?
-- Ai review?
-- Ai phê duyệt quyết định có ảnh hưởng lớn?
-- Ai sở hữu việc triển khai và theo dõi?
+- Who proposes options?
+- Who supplies requirements or evidence?
+- Who reviews?
+- Who approves high-impact decisions?
+- Who owns implementation and follow-up?
 
-Nếu một quyết định ảnh hưởng tới contract công khai của ngôn ngữ, nên có owner rõ ràng và quy trình review rộng hơn thay đổi implementation nội bộ.
+Decisions affecting the language's public contracts require explicit owners and broader review than internal implementation changes.
 
-## 5. Phân biệt driver, constraint và preference
+## 5. Distinguish Drivers, Constraints, and Preferences
 
-Ba loại thông tin thường bị trộn lẫn:
+Three categories of input are frequently conflated:
 
-### 5.1. Decision driver
+### 5.1. Decision drivers
 
-Driver là yếu tố quan trọng ảnh hưởng lựa chọn:
+Drivers are key factors steering the choice:
 
 - Compile time.
 - Runtime latency.
-- Khả năng mở rộng.
-- Tính an toàn kiểu.
+- Extensibility.
+- Type safety.
 - Portability.
-- Khả năng học.
-- Khả năng bảo trì.
+- Learnability.
+- Maintainability.
 
-### 5.2. Constraint
+### 5.2. Constraints
 
-Constraint là điều kiện bắt buộc:
+Constraints are non-negotiable requirements:
 
-- Phải chạy trên JDK version được hỗ trợ.
-- Phải giữ tương thích với artifact format hiện tại.
-- Không được thực thi code không tin cậy ngoài sandbox.
-- Không được vượt ngân sách memory của thiết bị.
-- Phải hỗ trợ backend đã cam kết.
+- Must run on supported JDK versions.
+- Must remain compatible with existing artifact formats.
+- Must not execute untrusted code outside a sandbox.
+- Must stay within device memory budgets.
+- Must support committed backends.
 
-Phương án vi phạm constraint nên bị loại, dù có điểm số cao ở các tiêu chí khác.
+Any option violating a constraint should be disqualified regardless of how well it scores elsewhere.
 
-### 5.3. Preference
+### 5.3. Preferences
 
-Preference là điều mong muốn nhưng có thể đánh đổi:
+Preferences are desirable qualities that can be traded off:
 
-- Dùng ngôn ngữ lập trình nhóm đã quen.
-- Ưu tiên thư viện có cộng đồng lớn.
-- Giữ API gần với framework hiện có.
-- Muốn giảm số dependency.
+- Using a programming language the team already knows.
+- Preferring libraries with large communities.
+- Keeping APIs close to existing frameworks.
+- Minimizing dependency count.
 
-Preference giúp xếp hạng phương án sau khi kiểm tra constraints.
+Preferences help rank viable options after constraint checks pass.
 
-## 6. Xác định quality attributes
+## 6. Define Quality Attributes
 
-Quality attributes là các đặc tính chất lượng mà kiến trúc cần đạt.
+Quality attributes describe the system properties the architecture must achieve.
 
-| Nhóm | Thuộc tính |
+| Group | Attributes |
 |---|---|
-| Performance | Latency, throughput, startup, compile time |
-| Scalability | Số module, số user, kích thước workspace, concurrency |
+| Performance | Latency, throughput, startup time, compile time |
+| Scalability | Module count, user count, workspace size, concurrency |
 | Reliability | Recovery, fault isolation, availability |
-| Security | Least privilege, isolation, audit, integrity |
+| Security | Least privilege, isolation, auditing, integrity |
 | Usability | Learnability, readability, diagnostics |
 | Maintainability | Modularity, testability, complexity |
-| Portability | Backend, platform và runtime support |
+| Portability | Backend, platform, and runtime support |
 | Evolvability | Grammar evolution, versioning, migration |
 | Operability | Monitoring, deployment, debugging |
-| Cost | Development, infrastructure và maintenance cost |
+| Cost | Development, infrastructure, and maintenance costs |
 
-Không nên chọn quá nhiều thuộc tính làm tiêu chí chính. Hãy xác định một vài quality attributes quyết định thành công của use case và dùng các thuộc tính khác làm guardrail.
+Do not make every attribute a primary criterion. Pick the handful of quality attributes decisive for the use case and treat the rest as guardrails.
 
-## 7. Chuyển mục tiêu thành tiêu chí có thể đo
+## 7. Turn Goals Into Measurable Criteria
 
-Tiêu chí nên có cách đánh giá cụ thể thay vì chỉ dùng từ "nhanh", "dễ" hoặc "linh hoạt".
+Criteria should have concrete evaluation targets rather than vague words like "fast", "easy", or "flexible".
 
-Ví dụ:
+Examples:
 
-| Mục tiêu | Tiêu chí đo hoặc bằng chứng |
+| Goal | Measurable criterion or evidence |
 |---|---|
-| Editor phản hồi nhanh | Completion p95 dưới 150 ms |
-| Build workspace lớn | Compile time trên corpus đại diện |
-| Runtime tiết kiệm memory | Peak heap trong workload chuẩn |
-| Hỗ trợ nhiều backend | Số semantics chung có conformance test |
-| Dễ học | Thời gian hoàn thành task của nhóm người dùng thử |
-| Dễ bảo trì | Số module phụ thuộc, độ phức tạp và testability |
-| An toàn | Threat coverage và security test result |
+| Responsive editor | Completion p95 under 150 ms |
+| Large workspace builds | Compile time across a representative corpus |
+| Memory-efficient runtime | Peak heap under standard workload |
+| Multi-backend support | Count of shared semantics backed by conformance tests |
+| Easy to learn | Task completion time in user trials |
+| Maintainable | Module coupling count, complexity, and testability |
+| Safe | Threat coverage and security test outcomes |
 
-Các ngưỡng phải đến từ nhu cầu thực tế. Không nên chọn con số tùy ý chỉ để tạo vẻ định lượng.
+Thresholds must come from real requirements. Avoid inventing arbitrary numbers solely to appear quantitative.
 
 ### 7.1. Scenario-based requirements
 
-Một cách hữu ích là mô tả tình huống:
+Describing concrete scenarios is particularly effective:
 
 ~~~text
 When an analyst edits a query in a workspace with 500 files,
@@ -177,61 +177,61 @@ the language server should return completion suggestions
 within the agreed latency target under normal load.
 ~~~
 
-Scenario giúp liên kết kiến trúc với trải nghiệm hoặc vận hành thực tế.
+Scenarios tie architecture directly to real user and operational experiences.
 
-### 7.2. Guardrail
+### 7.2. Guardrails
 
-Guardrail là giới hạn không được vượt:
+Guardrails are limits that must never be crossed:
 
-- Memory không vượt mức thiết bị.
-- Query không chạy vô hạn.
-- Không có quyền truy cập cross-tenant.
-- Build không phụ thuộc network không kiểm soát.
-- Public API không bị phá vỡ ngoài version policy.
+- Memory must not exceed device capacity.
+- Queries must not run unbounded.
+- No cross-tenant access is allowed.
+- Builds must not rely on uncontrolled network access.
+- Public APIs must not break outside version policy.
 
-Guardrail có thể là điều kiện pass/fail thay vì điểm số.
+Guardrails act as pass/fail gates rather than weighted scores.
 
-## 8. Tạo các phương án khả thi
+## 8. Generate Viable Options
 
-Sau khi xác định vấn đề, tạo ít nhất hai phương án có thể triển khai. Không nên tạo một phương án yếu chỉ để phương án ưa thích có vẻ tốt hơn.
+Once the problem is clear, formulate at least two viable alternatives. Never invent a straw-man option just to make a favorite look better.
 
-Ví dụ chọn parser:
+Example parser options:
 
-| Phương án | Mô tả |
+| Option | Description |
 |---|---|
-| A: Parser tự viết | Recursive descent và Pratt parser |
-| B: Parser generator | Grammar khai báo và generated parser |
-| C: Incremental parser framework | Parser hỗ trợ cập nhật từng phần cho editor |
+| A: Handwritten parser | Recursive descent and Pratt parser |
+| B: Parser generator | Declarative grammar and generated parser |
+| C: Incremental parser framework | Parser supporting incremental editor updates |
 
-Mỗi phương án nên có:
+For each option, document:
 
-- Kiến trúc khái quát.
-- Dependency hoặc công nghệ cần dùng.
-- Ưu điểm.
-- Chi phí và rủi ro.
-- Ảnh hưởng tới tooling.
-- Khả năng mở rộng.
-- Cách kiểm chứng.
+- High-level architecture.
+- Required dependencies or technologies.
+- Strengths.
+- Costs and risks.
+- Tooling impact.
+- Extensibility.
+- Validation plan.
 
-### 8.1. Phương án giữ nguyên hiện trạng
+### 8.1. Status quo option
 
-Luôn cân nhắc không thay đổi hoặc trì hoãn quyết định nếu chưa có bằng chứng đủ mạnh. Đây là một phương án thực sự, không phải mặc định thất bại.
+Always consider doing nothing or deferring the decision when evidence is insufficient. Retaining the status quo is a legitimate option, not an automatic failure.
 
-### 8.2. Phương án kết hợp
+### 8.2. Hybrid options
 
-Có thể kết hợp giải pháp, ví dụ dùng parser generator cho grammar chính và handwritten parser cho expression đặc biệt. Tuy nhiên, phương án kết hợp cũng có chi phí tích hợp và hai mô hình error recovery.
+Approaches can be combined—for instance, using a parser generator for outer structure and a handwritten parser for specialized expressions. However, hybrids carry integration costs and dual error-recovery models.
 
-### 8.3. Loại phương án không khả thi
+### 8.3. Eliminate unfeasible options
 
-Loại sớm phương án vi phạm constraint, không có người bảo trì hoặc yêu cầu capability không thể đáp ứng. Ghi lý do để tránh đưa lại vào vòng thảo luận sau mà không có thông tin mới.
+Disqualify early any option that violates constraints, lacks maintainers, or demands unavailable capabilities. Record the reason so it does not resurface later without new facts.
 
-## 9. Ma trận đánh giá có trọng số
+## 9. Weighted Evaluation Matrix
 
-Decision matrix giúp so sánh phương án theo tiêu chí và trọng số.
+A decision matrix compares options across criteria and weights.
 
-Ví dụ chọn execution model:
+Example for selecting an execution model:
 
-| Tiêu chí | Trọng số | Interpreter | Bytecode VM | JIT |
+| Criterion | Weight | Interpreter | Bytecode VM | JIT |
 |---|---:|---:|---:|---:|
 | Startup time | 20% | 5 | 4 | 2 |
 | Steady-state speed | 25% | 2 | 4 | 5 |
@@ -240,57 +240,57 @@ Ví dụ chọn execution model:
 | Memory footprint | 10% | 4 | 4 | 2 |
 | Portability | 10% | 5 | 5 | 3 |
 
-Điểm số là ví dụ minh họa. Có thể tính:
+Scores above are illustrative. Compute totals as:
 
 \[
 Score(option) = \sum_i weight_i \times rating_{i,option}
 \]
 
-### 9.1. Chọn thang điểm
+### 9.1. Choosing a rating scale
 
-Thang 1-5 có thể dùng:
+A 1–5 scale can mean:
 
-- 1: đáp ứng kém.
-- 2: có nhiều hạn chế.
-- 3: đáp ứng chấp nhận được.
-- 4: đáp ứng tốt.
-- 5: đáp ứng rất tốt.
+- 1: poor fit.
+- 2: significant limitations.
+- 3: acceptable fit.
+- 4: good fit.
+- 5: very strong fit.
 
-Mỗi rating nên có lý do hoặc bằng chứng. Nếu không có số đo, ghi rõ đây là estimate.
+Each rating needs rationale or evidence. When measurements are absent, mark ratings explicitly as estimates.
 
-### 9.2. Tránh độ chính xác giả
+### 9.2. Avoid false precision
 
-Điểm 4.2 không nhất thiết chính xác hơn điểm 4. Không nên để tổng điểm quyết định máy móc khi khác biệt rất nhỏ hoặc dữ liệu đầu vào chưa chắc chắn.
+A score of `4.2` is not meaningfully more accurate than `4`. Do not let tiny score differences dictate decisions mechanically when input data is uncertain.
 
 ### 9.3. Sensitivity analysis
 
-Thử thay đổi trọng số để xem kết luận có đổi không. Nếu phương án thắng chỉ khi một tiêu chí có trọng số rất cao, cần xác nhận tiêu chí đó thực sự quan trọng.
+Vary weights to test whether the winner changes. If an option wins only when one criterion receives an extreme weight, verify that criterion is genuinely dominant.
 
 ### 9.4. Hard constraints
 
-Không dùng weighted score để bù cho việc vi phạm constraint bảo mật hoặc tương thích. Phương án vi phạm hard constraint bị loại trước khi tính điểm.
+Never use high weighted scores to compensate for violating a security or compatibility constraint. Filter out options failing hard constraints before scoring.
 
-## 10. Phân tích trade-off và chi phí vòng đời
+## 10. Trade-Off Analysis and Lifecycle Costs
 
-Chi phí của thiết kế không chỉ là effort ban đầu.
+Design cost extends far beyond initial implementation effort.
 
-Các loại chi phí:
+Cost categories include:
 
 - Implementation cost.
 - Learning cost.
-- Build và runtime infrastructure.
-- Testing và CI.
-- Observability và support.
-- Upgrade và migration.
+- Build and runtime infrastructure.
+- Testing and CI.
+- Observability and support.
+- Upgrades and migrations.
 - Dependency maintenance.
-- Training và documentation.
-- Operational incident cost.
+- Training and documentation.
+- Operational incident costs.
 
-Ví dụ, parser tự viết có thể triển khai nhanh với grammar nhỏ nhưng tốn nhiều effort khi thêm error recovery, incremental parsing và syntax highlighting. Parser generator có chi phí setup ban đầu nhưng có thể giảm maintenance cho grammar lớn.
+For instance, a handwritten parser is quick to start for a small grammar, yet demands significant ongoing work for error recovery, incremental parsing, and syntax highlighting. A parser generator carries upfront setup overhead while easing maintenance on large grammars.
 
 ### 10.1. Total Cost of Ownership
 
-TCO xem tổng chi phí trong vòng đời:
+TCO covers the entire lifecycle:
 
 ~~~text
 TCO =
@@ -302,62 +302,62 @@ TCO =
   + migration
 ~~~
 
-Một thư viện miễn phí không có nghĩa chi phí sở hữu bằng không. Nếu không có maintainer hoặc khó nâng version, chi phí tương lai có thể cao.
+An open-source library being free to license does not mean zero cost of ownership. Without active maintainers or clean upgrade paths, future costs can escalate.
 
 ### 10.2. Opportunity cost
 
-Thời gian xây một optimizer phức tạp là thời gian không dành cho language server, documentation hoặc security. Cần xem lựa chọn ảnh hưởng roadmap và khả năng hoàn thành mục tiêu khác thế nào.
+Time invested in building a complex optimizer is time not spent on the language server, documentation, or security. Evaluate how choices impact the roadmap and competing objectives.
 
-## 11. Rủi ro và độ bất định
+## 11. Risks and Uncertainty
 
-Một quyết định có thể có lợi ích cao nhưng dựa trên giả định chưa được kiểm chứng.
+An option may offer compelling upside while resting on unverified assumptions.
 
-Ghi nhận:
+Record:
 
-- Giả định kỹ thuật.
-- Giả định về workload.
-- Dependency hoặc vendor risk.
-- Khả năng lock-in.
-- Khả năng team duy trì.
-- Tác động khi phương án thất bại.
-- Chi phí chuyển đổi.
+- Technical assumptions.
+- Workload assumptions.
+- Dependency or vendor risks.
+- Lock-in exposure.
+- Team maintainability capacity.
+- Failure impact.
+- Switching cost.
 
 ### 11.1. Risk matrix
 
-Có thể đánh giá likelihood và impact:
+Evaluate likelihood against impact:
 
-| Likelihood | Impact | Cách xử lý gợi ý |
+| Likelihood | Impact | Suggested response |
 |---|---|---|
-| Thấp | Thấp | Theo dõi |
-| Thấp | Cao | Có contingency |
-| Cao | Thấp | Giảm chi phí hoặc tự động hóa |
-| Cao | Cao | Ưu tiên mitigation hoặc loại phương án |
+| Low | Low | Monitor |
+| Low | High | Prepare contingency |
+| High | Low | Lower cost or automate |
+| High | High | Prioritize mitigation or drop option |
 
-Đánh giá phải ghi giả định. Risk score không phải xác suất chính xác nếu không có dữ liệu thống kê.
+Record underlying assumptions. Risk ratings are not statistical probabilities unless backed by empirical data.
 
 ### 11.2. Reversibility
 
-Một quyết định dễ đảo ngược có thể được thử sớm. Quyết định khó đảo ngược như public language syntax, serialized format hoặc plugin API cần review kỹ hơn.
+Easily reversible choices can be tried quickly. Hard-to-reverse choices such as public language syntax, serialized formats, or plugin APIs warrant deeper review.
 
-Có thể phân loại:
+Categorize choices as:
 
-- Reversible: thay đổi implementation nội bộ.
-- Costly to reverse: đổi parser architecture hoặc IR.
-- Hard to reverse: công bố public semantics hoặc artifact format được sử dụng rộng rãi.
+- Reversible: changing internal implementations.
+- Costly to reverse: swapping parser architecture or IR.
+- Hard to reverse: publishing public semantics or widely adopted artifact formats.
 
-## 12. Prototype và spike kỹ thuật
+## 12. Prototypes and Technical Spikes
 
-Khi thiếu bằng chứng, tạo prototype nhỏ để kiểm chứng giả định.
+When evidence is missing, build a small prototype to test assumptions.
 
-Ví dụ:
+Examples:
 
-- Parse corpus thật bằng hai parser.
-- Compile một query representative bằng interpreter và bytecode.
+- Parse a real corpus with two competing parsers.
+- Execute a representative query with an interpreter and bytecode.
 - Benchmark incremental type checking.
-- Thử adapter trên database thật.
-- Mô phỏng migration từ schema cũ.
+- Test an adapter against a real database.
+- Simulate migrating from a legacy schema.
 
-Prototype nên có câu hỏi rõ:
+A prototype needs a clear question:
 
 ~~~text
 Question:
@@ -371,21 +371,21 @@ Success condition:
   Meets target without excessive memory growth
 ~~~
 
-### 12.1. Spike không phải production implementation
+### 12.1. A spike is not production code
 
-Prototype có thể bỏ qua một số concerns để kiểm chứng ý tưởng. Không nên đưa code spike vào production mà không đánh giá security, error handling, observability và maintainability.
+Prototypes skip production concerns to test ideas rapidly. Never promote spike code to production without reviewing security, error handling, observability, and maintainability.
 
-### 12.2. Benchmark công bằng
+### 12.2. Fair benchmarks
 
-So sánh phương án trên cùng hardware, input, version và warm-up condition. Ghi lại cấu hình để người khác có thể lặp lại.
+Compare options under identical hardware, inputs, versions, and warm-up conditions. Record configurations so results are reproducible.
 
-## 13. Decision record và Architecture Decision Record
+## 13. Decision Records and Architecture Decision Records
 
-Architecture Decision Record (ADR) ghi lại một quyết định kiến trúc và bối cảnh của nó.
+An Architecture Decision Record (ADR) captures an architectural decision and its context.
 
-Một ADR thường gồm:
+An ADR typically contains:
 
-- Title và ID.
+- Title and ID.
 - Status.
 - Context.
 - Decision drivers.
@@ -394,9 +394,9 @@ Một ADR thường gồm:
 - Consequences.
 - Risks.
 - Evidence.
-- Review trigger.
+- Review triggers.
 
-Ví dụ:
+Example:
 
 ~~~markdown
 # ADR-012: Use bytecode VM for workflow execution
@@ -419,11 +419,11 @@ Compile workflow AST to versioned bytecode and execute it in a VM.
 Revisit if startup or throughput targets are not met.
 ~~~
 
-ADR không cần ghi lại mọi chi tiết implementation. Nó tập trung vào quyết định và hệ quả có ảnh hưởng dài hạn.
+An ADR does not document every implementation detail; it focuses on decisions and long-term consequences.
 
 ### 13.1. Status
 
-Trạng thái thường gồm:
+Common statuses include:
 
 - Proposed.
 - Accepted.
@@ -431,15 +431,15 @@ Trạng thái thường gồm:
 - Superseded.
 - Deprecated.
 
-Nếu quyết định bị thay thế, liên kết ADR mới với ADR cũ để giữ lịch sử.
+When an ADR is replaced, link the new ADR to the old one to preserve history.
 
-### 13.2. Không xóa quyết định cũ
+### 13.2. Never delete old decisions
 
-Một ADR cũ có thể không còn áp dụng nhưng vẫn giải thích tại sao hệ thống có cấu trúc hiện tại. Đánh dấu Superseded thay vì xóa.
+An older ADR may no longer be active yet explains why the system is structured as it is today. Mark it `Superseded` instead of deleting it.
 
-## 14. Phân tích tác động theo vòng đời DSL
+## 14. Lifecycle Impact Analysis Across the DSL
 
-Một quyết định cần được đánh giá xuyên suốt:
+Assess every decision across the full lifecycle:
 
 ~~~mermaid
 flowchart TD
@@ -451,20 +451,20 @@ flowchart TD
     F --> G["Monitoring and evolution"]
 ~~~
 
-Ví dụ chọn dynamic typing có thể:
+For instance, choosing dynamic typing may:
 
-- Giảm annotation khi authoring.
-- Tăng runtime type checks.
-- Làm diagnostics muộn hơn.
-- Ảnh hưởng optimizer.
-- Tăng lỗi khi execution.
-- Làm documentation khó mô tả output type.
+- Reduce annotations during authoring.
+- Increase runtime type checks.
+- Delay diagnostics.
+- Limit optimizer effectiveness.
+- Increase runtime execution failures.
+- Make output types harder to document.
 
-Không nên đánh giá một quyết định chỉ ở tầng nơi nó được triển khai. Cần xem tác động tới author, compiler, runtime và operator.
+Never evaluate a decision solely at the layer where it is implemented. Trace impacts on authors, compiler, runtime, and operators.
 
-## 15. Decision framework cho grammar và syntax
+## 15. Decision Framework for Grammar and Syntax
 
-Khi chọn cú pháp, đánh giá:
+When selecting syntax, evaluate:
 
 - Readability.
 - Learnability.
@@ -475,7 +475,7 @@ Khi chọn cú pháp, đánh giá:
 - Formatting.
 - Backward compatibility.
 
-Ví dụ lựa chọn block delimiter:
+Example comparing block delimiters:
 
 ~~~text
 if condition {
@@ -483,7 +483,7 @@ if condition {
 }
 ~~~
 
-so với:
+versus:
 
 ~~~text
 IF condition THEN
@@ -491,307 +491,307 @@ IF condition THEN
 END
 ~~~
 
-Một cú pháp có thể gần với ngôn ngữ lập trình phổ biến; cú pháp khác có thể dễ đọc trong môi trường cấu hình hoặc nghiệp vụ. Cần thử với người dùng mục tiêu và các cấu trúc lồng nhau, không chỉ một ví dụ đơn giản.
+One style may resemble mainstream programming languages; the other may read naturally in configuration or business contexts. Test with target users and nested structures rather than a single trivial snippet.
 
 ### 15.1. Ambiguity
 
-Nếu grammar có nhiều cách parse cho cùng source, parser cần precedence hoặc disambiguation rule. Ambiguity có thể làm compiler và IDE diễn giải khác nhau.
+If a grammar allows multiple parses for the same source, the parser needs precedence or disambiguation rules. Ambiguity can cause the compiler and IDE to interpret code differently.
 
 ### 15.2. Error recovery
 
-Syntax dễ parse chưa chắc dễ sửa khi lỗi. Cần xem editor có thể tiếp tục phân tích file chưa hoàn chỉnh không.
+Easy-to-parse syntax is not automatically easy to recover from when broken. Check whether the editor can keep analyzing incomplete files.
 
-## 16. Decision framework cho type system
+## 16. Decision Framework for Type Systems
 
-Các lựa chọn:
+Choices include:
 
-- Static typing hay dynamic typing.
-- Explicit annotation hay type inference.
-- Nominal hay structural typing.
-- Nullable type hay option type.
-- Implicit coercion hay conversion tường minh.
-- Generic hay specialized API.
+- Static typing vs. dynamic typing.
+- Explicit annotations vs. type inference.
+- Nominal vs. structural typing.
+- Nullable types vs. option types.
+- Implicit coercion vs. explicit conversion.
+- Generics vs. specialized APIs.
 
-Đánh giá:
+Evaluate:
 
-- Lỗi được phát hiện khi nào?
-- Người dùng có hiểu diagnostics không?
-- Compiler time và memory tăng bao nhiêu?
-- Runtime checks có cần thiết không?
-- API có dễ tích hợp không?
-- Schema evolution ảnh hưởng thế nào?
+- When are errors caught?
+- Can users understand diagnostics?
+- How much do compile times and memory increase?
+- Are runtime checks still needed?
+- Do APIs integrate cleanly?
+- How is schema evolution affected?
 
-Ví dụ, static typing phù hợp khi DSL cần validate trước khi triển khai; dynamic typing có thể phù hợp với scripting nhỏ hoặc dữ liệu không có schema ổn định. Một lựa chọn hybrid có thể cung cấp type inference nhưng yêu cầu annotation ở boundary.
+For example, static typing fits DSLs requiring pre-deployment validation; dynamic typing can suit small scripting or schemaless data. A hybrid model can use type inference locally while requiring explicit annotations at boundaries.
 
-## 17. Decision framework cho execution model
+## 17. Decision Framework for Execution Models
 
-Lựa chọn interpreter, bytecode, JIT, AOT hoặc transpilation cần xét:
+Choosing among an interpreter, bytecode VM, JIT, AOT, or transpilation requires evaluating:
 
 - Startup time.
 - Steady-state throughput.
 - Compile time.
 - Artifact size.
-- Memory.
+- Memory usage.
 - Debuggability.
 - Platform portability.
-- Runtime sandbox.
+- Runtime sandboxing.
 - Operational complexity.
 
-Không nên chọn JIT chỉ vì benchmark hot loop nhanh nếu workload thực tế chạy vài giây rồi thoát. Cũng không nên chọn interpreter chỉ vì prototype dễ viết nếu production yêu cầu throughput cao.
+Do not pick a JIT solely for fast hot-loop microbenchmarks when real workloads run for a few seconds and exit. Nor keep an interpreter solely because the prototype was easy if production demands high throughput.
 
-## 18. Decision framework cho backend abstraction
+## 18. Decision Framework for Backend Abstraction
 
-Một DSL có thể:
+A DSL may:
 
-- Hỗ trợ một backend cụ thể.
-- Có portable core và dialect extension.
-- Dùng adapter interface.
-- Sinh code target-specific.
-- Đẩy toàn bộ query xuống backend.
-- Chạy một phần logic ở engine trung gian.
+- Target one specific backend.
+- Offer a portable core with dialect extensions.
+- Use an adapter interface.
+- Emit target-specific code.
+- Push entire queries down to the backend.
+- Run part of the logic in an intermediate engine.
 
-Đánh giá:
+Evaluate:
 
-- Semantics có giống nhau không?
-- Capability nào bị thiếu?
-- Cost của data transfer?
-- Transaction và consistency?
-- Observability và explain?
-- Vendor lock-in?
-- Test conformance?
+- Are semantics identical?
+- Which capabilities are missing?
+- What is the data transfer cost?
+- How do transactions and consistency behave?
+- How do observability and explain plans work?
+- What is the vendor lock-in?
+- How is conformance tested?
 
-Một abstraction quá rộng có thể làm mất khả năng tối ưu của backend. Một abstraction quá cụ thể làm source khó chuyển đổi. Decision cần cân bằng portability và performance.
+An overly broad abstraction hides backend optimization opportunities. An overly narrow abstraction locks source code to one target. Balance portability against performance.
 
-## 19. Decision framework cho security và isolation
+## 19. Decision Framework for Security and Isolation
 
-Các quyết định:
+Key decisions:
 
-- In-process hay process isolation.
-- Capability allowlist hay unrestricted host access.
-- Static authorization hay runtime authorization.
-- Tenant isolation ở application hay database.
-- Secret injection qua environment hay secret manager.
-- Sandboxed plugin hay trusted extension.
+- In-process vs. process isolation.
+- Capability allowlist vs. unrestricted host access.
+- Static authorization vs. runtime authorization.
+- Tenant isolation at application vs. database layer.
+- Secret injection via environment vs. secret manager.
+- Sandboxed plugins vs. trusted extensions.
 
-Security requirement nên là hard constraint khi liên quan dữ liệu nhạy cảm hoặc code không tin cậy. Không nên dùng điểm performance cao để bù cho việc vi phạm yêu cầu cách ly.
+Security requirements must be hard constraints whenever sensitive data or untrusted code is involved. Never trade isolation guarantees for raw performance scores.
 
-Threat model và risk assessment nên cung cấp input cho decision matrix. Test evidence phải chứng minh enforcement thực tế.
+Threat modeling and risk assessment should feed directly into the decision matrix, backed by test evidence proving enforcement.
 
-## 20. Decision framework cho versioning và evolution
+## 20. Decision Framework for Versioning and Evolution
 
-Các câu hỏi:
+Key questions:
 
-- Có cần nhiều language version đồng thời không?
-- Artifact format có cần ổn định qua release không?
-- Có migration tool không?
-- Public API có SemVer không?
-- Plugin cần compatibility range nào?
-- Workflow instance đang chạy có được migrate không?
+- Must multiple language versions coexist simultaneously?
+- Must artifact formats remain stable across releases?
+- Are migration tools required?
+- Does the public API follow SemVer?
+- Which compatibility ranges do plugins require?
+- Must in-flight workflow instances migrate?
 
-Một quyết định versioning có ảnh hưởng lớn tới chi phí support. Cần xem tuổi thọ artifact và dữ liệu, không chỉ thời gian phát hành compiler.
+Versioning decisions heavily drive support costs. Consider the lifespan of persisted artifacts and data, not just compiler release cycles.
 
-## 21. Decision framework cho performance
+## 21. Decision Framework for Performance
 
-Trước khi tối ưu:
+Before optimizing:
 
-1. Xác định workload đại diện.
-2. Chọn chỉ số quan trọng.
-3. Đo baseline.
-4. Xác định bottleneck.
-5. Tạo phương án.
-6. Đánh giá ảnh hưởng tới correctness, memory và complexity.
-7. Prototype và benchmark.
-8. Kiểm tra regression.
+1. Define representative workloads.
+2. Select key metrics.
+3. Measure the baseline.
+4. Identify bottlenecks.
+5. Formulate options.
+6. Assess impacts on correctness, memory, and complexity.
+7. Prototype and benchmark.
+8. Verify against regressions.
 
-Ví dụ cache:
+Example comparing caching:
 
-| Tiêu chí | Không cache | Cache |
+| Criterion | Without cache | With cache |
 |---|---|---|
-| Latency lặp lại | Cao hơn | Thấp hơn khi hit |
-| Memory | Thấp | Cao hơn |
-| Freshness | Theo source hiện tại | Cần invalidation |
-| Complexity | Thấp | Cao hơn |
-| Multi-tenant safety | Ít rủi ro cache leakage | Key phải chứa security scope |
+| Repeated latency | Higher | Lower on cache hits |
+| Memory | Lower | Higher |
+| Freshness | Reflects current source | Requires invalidation |
+| Complexity | Lower | Higher |
+| Multi-tenant safety | Lower leakage risk | Keys must include security scope |
 
-Nếu cache hit rate thấp hoặc invalidation phức tạp, cache có thể không đáng dùng.
+If cache hit rates are low or invalidation is error-prone, caching may not pay off.
 
-## 22. Quyết định reversible và irreversible
+## 22. Reversible vs. Irreversible Decisions
 
-Một cách ưu tiên là xem mức độ đảo ngược:
+Prioritize scrutiny by reversibility:
 
-- Quyết định dễ đảo ngược: thử nhanh và đo.
-- Quyết định tốn kém để đảo: tạo prototype và ADR.
-- Quyết định khó đảo: review kỹ, kiểm tra compatibility và lấy ý kiến stakeholder.
+- Reversible decisions: test quickly and measure.
+- Costly-to-reverse decisions: build prototypes and write ADRs.
+- Hard-to-reverse decisions: review thoroughly, check compatibility, and align stakeholders.
 
-Ví dụ:
+Examples:
 
-| Quyết định | Mức đảo ngược |
+| Decision | Reversibility |
 |---|---|
-| Thay implementation nội bộ của visitor | Dễ |
-| Chuyển AST sang IR mới | Trung bình |
-| Thay artifact format công khai | Khó |
-| Đổi semantics của operator trong language version đã phát hành | Rất khó |
+| Changing internal visitor implementation | Easy |
+| Moving the AST to a new IR | Moderate |
+| Changing public artifact formats | Hard |
+| Changing operator semantics in a released language version | Very hard |
 
-Không nên trì hoãn mọi quyết định khó đảo, nhưng cần thêm bằng chứng và kế hoạch migration.
+Do not paralyze hard-to-reverse decisions—back them with stronger evidence and migration plans.
 
-## 23. Khi nào cần prototype, khi nào cần quyết định ngay?
+## 23. When to Prototype vs. When to Decide Immediately
 
-Prototype hữu ích khi:
+Prototypes add value when:
 
-- Có rủi ro kỹ thuật chưa rõ.
-- Benchmark có thể thay đổi kết luận.
-- Backend capability chưa được xác nhận.
-- Integration API chưa ổn định.
-- Team chưa có kinh nghiệm với công nghệ.
+- Technical risks remain unverified.
+- Benchmarks could flip the conclusion.
+- Backend capabilities are unconfirmed.
+- Integration APIs are unstable.
+- The team lacks hands-on experience with the technology.
 
-Có thể quyết định trực tiếp khi:
+Decide directly when:
 
-- Constraint đã loại bỏ các phương án khác.
-- Thay đổi nhỏ và reversible.
-- Bằng chứng từ workload tương tự đủ mạnh.
-- Chi phí thử nghiệm lớn hơn giá trị thông tin.
+- Constraints already eliminate all other options.
+- The change is small and reversible.
+- Evidence from comparable workloads is strong.
+- Experimentation costs exceed the value of new information.
 
-Prototype nên có timebox và success criteria. Nếu không, spike có thể kéo dài thành dự án thứ hai mà không tạo quyết định.
+Always timebox prototypes and define success criteria. Otherwise, a spike turns into a parallel project without yielding a decision.
 
-## 24. Theo dõi quyết định sau khi triển khai
+## 24. Post-Implementation Decision Tracking
 
-Một quyết định không kết thúc khi merge code. Cần theo dõi xem giả định có đúng trong production hay không.
+A decision does not end when code merges. Monitor whether assumptions hold in production.
 
-Các tín hiệu:
+Signals to watch:
 
 - Performance metrics.
-- Error rate.
-- Support ticket.
+- Error rates.
+- Support tickets.
 - Developer feedback.
-- Incident.
-- Cost.
-- Dependency lifecycle.
-- Upgrade difficulty.
+- Incidents.
+- Costs.
+- Dependency lifecycles.
+- Upgrade friction.
 
-Review trigger có thể là:
+Review triggers might include:
 
-- p95 latency vượt ngưỡng.
-- Số backend tăng.
-- Team hoặc workload thay đổi.
-- Dependency hết support.
-- Security advisory.
-- Language feature mới làm giả định cũ không còn đúng.
+- p95 latency exceeding thresholds.
+- Growing backend count.
+- Team or workload shifts.
+- Dependency end-of-life.
+- Security advisories.
+- New language features invalidating prior assumptions.
 
-Nếu trigger xảy ra, mở lại ADR hoặc tạo quyết định thay thế.
+When a trigger fires, reopen the ADR or record a superseding decision.
 
-## 25. Những lỗi thường gặp khi ra quyết định
+## 25. Common Decision-Making Mistakes
 
-### Chọn công nghệ trước khi hiểu vấn đề
+### Picking technology before understanding the problem
 
-Nhóm bị dẫn dắt bởi xu hướng. Viết context và decision drivers trước.
+Teams chase hype. Write down context and decision drivers first.
 
-### Không phân biệt constraint và preference
+### Conflating constraints and preferences
 
-Một preference được xem như yêu cầu bắt buộc và loại bỏ phương án tốt. Phân loại rõ.
+A preference gets treated as mandatory and knocks out strong options. Classify inputs strictly.
 
-### Chỉ có một phương án
+### Evaluating only one option
 
-Không có so sánh thực sự. Tạo các lựa chọn khả thi, bao gồm giữ nguyên hiện trạng.
+No real comparison happens. Formulate viable alternatives, including keeping the status quo.
 
-### Chấm điểm không có bằng chứng
+### Scoring without evidence
 
-Decision matrix tạo cảm giác khách quan nhưng dựa trên phỏng đoán. Ghi confidence và nguồn dữ liệu.
+A decision matrix looks objective while resting on guesses. Record confidence levels and data sources.
 
-### Quá nhiều tiêu chí
+### Too many criteria
 
-Mọi thứ đều quan trọng nên không có ưu tiên. Chọn driver chính và guardrail.
+When everything is equally critical, nothing has priority. Select primary drivers and guardrails.
 
-### Bỏ qua chi phí vòng đời
+### Ignoring lifecycle costs
 
-Chỉ tính implementation effort. Đưa maintenance, migration, operations và support vào TCO.
+Focusing only on initial coding effort hides maintenance, migration, operations, and support inside TCO.
 
-### Tối ưu theo benchmark không đại diện
+### Optimizing for unrepresentative benchmarks
 
-Phương án thắng trong microbenchmark nhưng thua workload thực. Dùng workload thực tế và macrobenchmark.
+An option wins a microbenchmark yet loses on real workloads. Use realistic workloads and macrobenchmarks.
 
-### Không ghi quyết định
+### Not recording decisions
 
-Người sau không biết vì sao lựa chọn được đưa ra. Viết ADR ngắn, liên kết bằng chứng.
+Future maintainers cannot tell why choices were made. Write concise ADRs linked to evidence.
 
-### Không có review trigger
+### Omitting review triggers
 
-Quyết định cũ tồn tại dù bối cảnh đã thay đổi. Ghi điều kiện xem xét lại.
+Outdated decisions linger after contexts shift. Record explicit conditions to revisit them.
 
-## 26. Quy trình ra quyết định cho một thay đổi DSL
+## 26. Decision Process for a DSL Change
 
-Một quy trình có thể áp dụng:
+A structured workflow:
 
-1. **Mô tả vấn đề.** Nêu người dùng, bối cảnh và kết quả mong muốn.
-2. **Xác định constraints.** Platform, security, compatibility, cost và deadline.
-3. **Chọn decision drivers.** Xác định vài quality attributes quan trọng nhất.
-4. **Đặt tiêu chí đo.** Định nghĩa threshold hoặc evidence cần có.
-5. **Tạo phương án.** Bao gồm giữ nguyên hiện trạng và phương án kết hợp.
-6. **Loại phương án không khả thi.** Ghi lý do theo constraint.
-7. **Đánh giá trade-off.** Dùng bảng so sánh và risk analysis.
-8. **Kiểm chứng giả định.** Prototype, benchmark hoặc spike có timebox.
-9. **Chọn phương án.** Nêu lý do và các đánh đổi được chấp nhận.
-10. **Ghi ADR.** Lưu context, decision, consequence và owner.
-11. **Triển khai và đo.** Theo dõi metrics, test và feedback.
-12. **Xem xét lại.** Mở lại khi review trigger xuất hiện.
+1. **Describe the problem.** State users, context, and desired outcomes.
+2. **Identify constraints.** Platform, security, compatibility, cost, and deadlines.
+3. **Select decision drivers.** Pick the few critical quality attributes.
+4. **Set measurable criteria.** Define thresholds or required evidence.
+5. **Generate options.** Include status quo and hybrid approaches.
+6. **Eliminate unfeasible options.** Document constraint violations.
+7. **Analyze trade-offs.** Use comparison tables and risk analysis.
+8. **Verify assumptions.** Run timeboxed prototypes, benchmarks, or spikes.
+9. **Select an option.** State rationale and accepted trade-offs.
+10. **Write an ADR.** Record context, decision, consequences, and owner.
+11. **Implement and measure.** Monitor metrics, tests, and user feedback.
+12. **Revisit.** Reopen when review triggers occur.
 
-## 27. Ví dụ end-to-end: chọn parser cho DSL
+## 27. End-to-End Example: Selecting a Parser for a DSL
 
-Giả sử nhóm cần parser cho một DSL có:
+Suppose a team needs a parser for a DSL with:
 
-- Grammar có expression lồng nhau.
-- IDE cần diagnostics khi source chưa hoàn chỉnh.
-- Project có nhiều file.
-- Team có ba developer compiler.
-- Cần giữ language version cũ trong vài năm.
+- Grammar featuring nested expressions.
+- IDE diagnostics on incomplete source.
+- Multi-file projects.
+- A team of three compiler engineers.
+- Multi-year support for legacy language versions.
 
 ### 27.1. Constraints
 
-- Phải hỗ trợ error recovery.
-- Phải có source range chính xác.
-- Không được phụ thuộc runtime không hỗ trợ platform mục tiêu.
+- Must support error recovery.
+- Must preserve accurate source ranges.
+- Must not depend on runtimes unsupported on target platforms.
 
 ### 27.2. Decision drivers
 
 - Developer feedback latency.
 - Grammar maintainability.
-- Error recovery.
-- Incremental update.
+- Error recovery quality.
+- Incremental updates.
 - Team expertise.
 
 ### 27.3. Options
 
-| Phương án | Điểm mạnh | Điểm yếu |
+| Option | Strengths | Weaknesses |
 |---|---|---|
-| Handwritten recursive descent | Kiểm soát cao, dễ tùy biến | Tốn effort khi grammar phát triển |
-| Parser generator | Grammar rõ, generated parser nhất quán | Error recovery phụ thuộc công cụ |
-| Incremental parser framework | Phù hợp editor và large file | Học framework và tích hợp query |
+| Handwritten recursive descent | High control, easy to customize | Effort grows as grammar expands |
+| Parser generator | Clear grammar, consistent generated parser | Error recovery depends on tool |
+| Incremental parser framework | Great for editors and large files | Learning curve and query integration |
 
 ### 27.4. Prototype
 
-Dùng corpus 100 file đại diện, đo:
+Using a 100-file representative corpus, measure:
 
-- Parse latency cold/warm.
+- Cold/warm parse latency.
 - Edit-to-diagnostics latency.
 - Memory footprint.
-- Khả năng recovery khi thiếu delimiter.
-- Effort thêm một grammar feature.
+- Recovery quality when delimiters are missing.
+- Effort to add a new grammar feature.
 
-### 27.5. Quyết định
+### 27.5. Decision
 
-Giả sử prototype cho thấy incremental parser framework đáp ứng latency và error recovery, nhóm có thể chọn nó cho editor parser, trong khi compiler batch vẫn dùng parser generated nếu semantics và grammar được chia sẻ qua specification.
+If the prototype shows the incremental parser framework meets latency and recovery targets, the team may adopt it for the editor parser while keeping a generated batch parser for compilation—provided both share one grammar specification and semantic model.
 
-### 27.6. Hệ quả
+### 27.6. Consequences
 
-- Cần duy trì hai integration path.
-- Cần conformance test để hai parser tạo cùng semantic model.
-- Cần theo dõi version framework.
-- Có thể giảm độ trễ editor trên file lớn.
+- Must maintain two integration paths.
+- Requires conformance tests ensuring both parsers build identical semantic models.
+- Must track framework versions.
+- Lowers editor latency on large files.
 
-ADR ghi lại lý do và review trigger, ví dụ khi grammar hoặc framework version thay đổi lớn.
+The ADR records the rationale and review triggers, such as major grammar or framework version changes.
 
-## 28. Mẫu ADR
+## 28. ADR Template
 
-Một template đơn giản:
+A concise template:
 
 ~~~markdown
 # ADR-NNN: Decision title
@@ -821,12 +821,12 @@ Benchmarks, prototypes, tests or references.
 What future conditions should reopen this decision?
 ~~~
 
-ADR nên ngắn đủ để đọc trong review nhưng có đủ thông tin để người khác hiểu quyết định sau này.
+An ADR should be brief enough to read during review while holding enough context for future engineers to understand the choice.
 
-## 29. Kết luận
+## 29. Conclusion
 
-Khung ra quyết định giúp nhóm lựa chọn thiết kế DSL dựa trên bối cảnh, mục tiêu chất lượng, constraints, bằng chứng và rủi ro. Quy trình tốt bắt đầu từ vấn đề thực tế, phân biệt yêu cầu bắt buộc với preference, tạo các phương án khả thi, đánh giá trade-off và kiểm chứng giả định bằng prototype hoặc benchmark khi cần.
+A decision framework guides teams in making DSL design choices grounded in context, quality goals, constraints, evidence, and risks. Effective processes begin with the real problem, separate hard constraints from preferences, formulate viable alternatives, evaluate trade-offs, and test assumptions via prototypes or benchmarks when needed.
 
-Decision matrix và risk analysis hỗ trợ so sánh nhưng không thay thế judgment. Các quyết định quan trọng nên được ghi trong ADR cùng hệ quả, owner và điều kiện xem xét lại. Sau khi triển khai, metrics và feedback cần được dùng để xác nhận giả định còn đúng.
+Decision matrices and risk analyses structure comparisons without replacing engineering judgment. Major choices belong in ADRs alongside consequences, owners, and review triggers. After rollout, production metrics and user feedback validate whether assumptions still hold.
 
-Một khung ra quyết định hiệu quả không cố tìm một kiến trúc hoàn hảo cho mọi DSL. Nó giúp chọn phương án phù hợp nhất với người dùng, workload, nguồn lực và vòng đời cụ thể, đồng thời giữ lại lý do để nhóm có thể điều chỉnh khi bối cảnh thay đổi.
+An effective decision framework does not hunt for a single universally perfect DSL architecture. It helps pick the design best aligned with specific users, workloads, resources, and lifecycles while preserving the rationale so teams can adapt cleanly when conditions change.

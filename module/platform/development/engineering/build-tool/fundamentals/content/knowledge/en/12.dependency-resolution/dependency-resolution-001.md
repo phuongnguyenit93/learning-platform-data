@@ -1,20 +1,20 @@
-# Từ khai báo phụ thuộc đến đồ thị thư viện thực tế
+# From Dependency Declarations to the Actual Library Graph
 
-Trong một dự án Java, build script thường chỉ khai báo một số thư viện trực tiếp. Khi Gradle chuẩn bị biên dịch hoặc chạy ứng dụng, nó có thể cần hàng chục hoặc hàng trăm module khác: dependency bắc cầu của thư viện, các phiên bản được chọn sau khi giải quyết xung đột, những biến thể dành cho compile/runtime và các thành phần do platform hoặc plugin bổ sung.
+In a Java project, a build script typically declares only a handful of direct libraries. When Gradle prepares to compile or run the application, it may need dozens or hundreds of additional modules: transitive dependencies of those libraries, versions selected after conflict resolution, variants intended for compile or runtime, and components added by a platform or plugin.
 
-Vì vậy, danh sách dependency trong build script không phải lúc nào cũng giống danh sách thư viện cuối cùng mà một task sử dụng. **Đồ thị phụ thuộc (dependency graph)** là mô hình Gradle tạo ra cho một configuration cụ thể sau khi đi theo các khai báo trực tiếp và bắc cầu, đọc metadata, áp dụng quy tắc chọn phiên bản và chọn variant phù hợp.
+Therefore, the list of dependencies in a build script is not always identical to the final list of libraries that a task uses. A **dependency graph** is the model Gradle constructs for a specific configuration after following direct and transitive declarations, reading metadata, applying version selection rules, and selecting the appropriate variants.
 
-Hiểu quá trình này giúp trả lời những câu hỏi thường gặp:
+Understanding this process helps answer common questions:
 
-- Vì sao khai báo một thư viện nhưng Gradle tải thêm nhiều thư viện khác?
-- Vì sao hai thư viện cùng yêu cầu một module ở hai phiên bản khác nhau?
-- Vì sao compile classpath và runtime classpath không giống nhau?
-- Vì sao thay đổi một dependency trong build script chưa chắc làm version thực tế thay đổi như mong đợi?
-- Làm thế nào biết thư viện nào đã được chọn và ai đưa nó vào graph?
+- Why does declaring a single library cause Gradle to download many other libraries?
+- Why do two libraries both request the same module at two different versions?
+- Why are the compile classpath and runtime classpath not identical?
+- Why might changing a dependency in a build script not change the actual version as expected?
+- How can you tell which library was selected and what brought it into the graph?
 
-## 1. Khai báo dependency mới là điểm bắt đầu
+## 1. Dependency declarations are only the starting point
 
-Một khai báo dependency thường cho Gradle biết project muốn sử dụng một module nào và trong phạm vi nào. Ví dụ với Groovy DSL:
+A dependency declaration usually tells Gradle which module the project wants to use and within which scope. For example, in Groovy DSL:
 
 ~~~groovy
 plugins {
@@ -31,38 +31,38 @@ dependencies {
 }
 ~~~
 
-Ở đây, project khai báo hai dependency trực tiếp:
+Here, the project declares two direct dependencies:
 
-- Guava được dùng trong code chính thông qua configuration implementation.
-- JUnit Jupiter được dùng trong code kiểm thử thông qua configuration testImplementation.
+- Guava is used in main source code through the `implementation` configuration.
+- JUnit Jupiter is used in test code through the `testImplementation` configuration.
 
-Khai báo này chưa liệt kê tất cả module sẽ có mặt trên classpath. Guava có thể phụ thuộc vào module khác; JUnit cũng có thể kéo theo những module hỗ trợ. Gradle cần đọc metadata của các module để tìm các dependency bắc cầu đó.
+This declaration does not list every module that will end up on the classpath. Guava may depend on other modules; JUnit may also pull in supporting modules. Gradle needs to read each module's metadata to discover those transitive dependencies.
 
-Có thể hình dung luồng tổng quát:
+You can picture the overall flow as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Khai báo trong dependencies {}"] --> B["Configuration được tiêu thụ"]
-    B --> C["Đọc dependency metadata"]
-    C --> D["Đi theo dependency trực tiếp và bắc cầu"]
-    D --> E["Giải quyết phiên bản và constraint"]
-    E --> F["Chọn variant phù hợp"]
-    F --> G["Dependency graph đã resolve"]
-    G --> H["Tải artifact cần thiết"]
-    H --> I["Task dùng compile/runtime classpath"]
+    A["Declarations in dependencies {}"] --> B["Configuration is consumed"]
+    B --> C["Read dependency metadata"]
+    C --> D["Traverse direct and transitive dependencies"]
+    D --> E["Resolve versions and constraints"]
+    E --> F["Select matching variant"]
+    F --> G["Resolved dependency graph"]
+    G --> H["Download required artifacts"]
+    H --> I["Task uses compile/runtime classpath"]
 ~~~
 
-Một điểm quan trọng: đồ thị được giải quyết cho từng configuration. Không có một danh sách duy nhất đại diện cho mọi task của project. Compile, runtime, test và các configuration tùy chỉnh có thể có graph khác nhau.
+An important point: the graph is resolved per configuration. There is no single list representing every task in the project. Compile, runtime, test, and custom configurations can each have different graphs.
 
-## 2. Đọc tọa độ dependency
+## 2. Reading dependency coordinates
 
-Với Maven-compatible repository, dạng khai báo phổ biến là:
+For a Maven-compatible repository, the common declaration format is:
 
 ~~~text
 group:name:version
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~groovy
 dependencies {
@@ -70,17 +70,17 @@ dependencies {
 }
 ~~~
 
-Ba thành phần có ý nghĩa:
+The three components represent:
 
-| Thành phần | Giá trị ví dụ | Ý nghĩa |
+| Component | Example value | Meaning |
 |---|---|---|
-| Group | org.apache.commons | Namespace hoặc tổ chức phát hành |
-| Name/module | commons-lang3 | Tên module |
-| Version | 3.17.0 | Phiên bản được yêu cầu |
+| Group | org.apache.commons | Namespace or publishing organization |
+| Name/module | commons-lang3 | Module name |
+| Version | 3.17.0 | Requested version |
 
-Tọa độ này thường tương ứng với một module trong repository. Gradle dùng repository đã cấu hình để tìm metadata và artifact.
+These coordinates typically correspond to a module in a repository. Gradle uses the configured repositories to locate metadata and artifacts.
 
-Dependency cũng có thể trỏ đến project khác trong cùng build:
+A dependency can also point to another project in the same build:
 
 ~~~groovy
 dependencies {
@@ -88,29 +88,29 @@ dependencies {
 }
 ~~~
 
-Đây là project dependency. Thay vì tải một module từ Maven repository, Gradle liên kết project hiện tại với component được cung cấp bởi project shared-library. Quan hệ này cũng tham gia vào graph và task graph, để Gradle biết output của project phụ thuộc cần được tạo trước khi consumer sử dụng.
+This is a project dependency. Instead of downloading a module from a Maven repository, Gradle links the current project to the component provided by the `shared-library` project. This relationship also participates in the dependency graph and task graph so Gradle knows the dependent project's output must be produced before the consumer uses it.
 
-Ngoài module dependency và project dependency, Gradle còn hỗ trợ file dependency, dependency từ included build, platform và các dạng dependency khác. Mỗi loại có cách nhận diện và metadata khác nhau.
+Beyond module dependencies and project dependencies, Gradle also supports file dependencies, dependencies from included builds, platforms, and other dependency types. Each type has its own identification and metadata.
 
-## 3. Configuration quyết định dependency được dùng ở đâu
+## 3. Configurations determine where a dependency is used
 
-Một dependency declaration luôn nằm trong một configuration. Configuration xác định mục đích sử dụng và các dependency nào được đưa vào classpath tương ứng.
+A dependency declaration always belongs to a configuration. The configuration defines the intended usage and which dependencies are placed onto the corresponding classpath.
 
-Với Java plugin, một số configuration thường gặp:
+With the Java plugin, common configurations include:
 
-| Configuration | Mục đích |
+| Configuration | Purpose |
 |---|---|
-| implementation | Dependency cần cho code chính và runtime của project |
-| compileOnly | Cần khi biên dịch nhưng không được đưa vào runtime classpath của project theo configuration này |
-| runtimeOnly | Cần khi chạy nhưng không cần để biên dịch source chính |
-| testImplementation | Dependency dùng khi biên dịch và chạy test |
-| testRuntimeOnly | Dependency chỉ cần khi chạy test |
-| annotationProcessor | Processor dùng trong quá trình biên dịch source chính |
-| testAnnotationProcessor | Processor dùng khi biên dịch test source |
+| implementation | Dependencies needed for the project's main code and runtime |
+| compileOnly | Needed at compile time but not included in the project's runtime classpath via this configuration |
+| runtimeOnly | Needed at runtime but not required to compile main sources |
+| testImplementation | Dependencies used when compiling and running tests |
+| testRuntimeOnly | Dependencies needed only when running tests |
+| annotationProcessor | Processors used during compilation of main sources |
+| testAnnotationProcessor | Processors used when compiling test sources |
 
-Java Library plugin bổ sung configuration api, dùng cho dependency thuộc public API và cần được consumer nhìn thấy trên compile classpath của họ.
+The Java Library plugin adds the `api` configuration, used for dependencies that are part of the public API and must be visible to consumers on their compile classpath.
 
-Ví dụ:
+For example:
 
 ~~~groovy
 plugins {
@@ -125,40 +125,40 @@ dependencies {
 }
 ~~~
 
-api và implementation không đơn giản là hai cách viết khác nhau. Chúng biểu đạt hợp đồng của library với consumer:
+`api` and `implementation` are not merely two ways of writing the same thing. They express the library's contract with its consumers:
 
-- api: kiểu hoặc thành phần của dependency xuất hiện trong public API và consumer cần dependency đó để biên dịch.
-- implementation: dependency phục vụ nội bộ implementation; consumer không cần nhận nó như compile dependency công khai.
+- `api`: types or members from the dependency appear in the public API, and consumers need that dependency to compile.
+- `implementation`: the dependency serves internal implementation; consumers do not need to receive it as a public compile dependency.
 
-Với một application không phát hành public library API cho consumer khác, implementation là configuration thường dùng cho dependency chính.
+For an application that does not publish a public library API to other consumers, `implementation` is the configuration typically used for main dependencies.
 
-### 3.1. Compile classpath và runtime classpath
+### 3.1. Compile classpath and runtime classpath
 
-Một project Java có nhiều classpath. Ví dụ, compileClasspath phục vụ biên dịch source chính, còn runtimeClasspath phục vụ chạy ứng dụng.
+A Java project has multiple classpaths. For example, `compileClasspath` serves main source compilation, whereas `runtimeClasspath` serves running the application.
 
-Một cách khái quát:
+Broadly speaking:
 
-- compileClasspath gồm các dependency cần cho compile, bao gồm implementation và compileOnly cùng những thành phần API được kế thừa phù hợp.
-- runtimeClasspath gồm dependency cần lúc chạy, như implementation và runtimeOnly, cộng các dependency bắc cầu cần thiết.
-- testCompileClasspath và testRuntimeClasspath có thêm dependency dành cho test và output của source set chính.
+- `compileClasspath` contains dependencies needed for compilation, including `implementation` and `compileOnly` along with appropriately inherited API components.
+- `runtimeClasspath` contains dependencies needed at runtime, such as `implementation` and `runtimeOnly`, plus required transitive dependencies.
+- `testCompileClasspath` and `testRuntimeClasspath` additionally include test dependencies and the output of the main source set.
 
-Vì vậy, một thư viện được khai báo bằng compileOnly có thể xuất hiện khi biên dịch nhưng không có trên runtime classpath. Nếu ứng dụng cần thư viện đó lúc chạy mà không có nguồn cung cấp khác, có thể gặp ClassNotFoundException hoặc NoClassDefFoundError.
+Therefore, a library declared with `compileOnly` can appear during compilation yet be absent from the runtime classpath. If the application needs that library at runtime without another source providing it, it may encounter `ClassNotFoundException` or `NoClassDefFoundError`.
 
-Ví dụ một annotation API chỉ cần compiler có thể phù hợp với compileOnly; JDBC driver thường được khai báo bằng runtimeOnly nếu code không cần kiểu của driver khi biên dịch.
+For example, an annotation API needed only by the compiler may fit `compileOnly`; a JDBC driver is commonly declared with `runtimeOnly` if the code does not reference driver types at compile time.
 
-### 3.2. Dependency declaration và configuration có thể kế thừa nhau
+### 3.2. Dependency declarations and configurations can inherit from one another
 
-Configuration có thể kế thừa dependency từ configuration khác. Ví dụ, test configuration của Java plugin được thiết kế để sử dụng output và dependency phù hợp của source set chính. Các configuration cũng có thể được plugin tạo và nối với nhau.
+A configuration can inherit dependencies from another configuration. For instance, the Java plugin's test configurations are designed to use the main source set's outputs and appropriate dependencies. Configurations can also be created and wired together by plugins.
 
-Do đó, không nên nhìn riêng block dependencies rồi tự cộng các dòng để suy ra classpath. Hãy xem graph của configuration cụ thể mà task sử dụng.
+Consequently, you should not look at the `dependencies` block in isolation and mentally sum its lines to deduce the classpath. Inspect the graph of the specific configuration used by the task.
 
-## 4. Dependency trực tiếp và dependency bắc cầu
+## 4. Direct dependencies and transitive dependencies
 
-**Dependency trực tiếp (direct dependency)** là dependency được project khai báo trực tiếp trong build logic.
+A **direct dependency** is a dependency declared directly by the project in its build logic.
 
-**Dependency bắc cầu (transitive dependency)** là dependency được một dependency khác yêu cầu trong metadata của nó, hoặc được kéo vào thông qua các quan hệ dependency tiếp theo.
+A **transitive dependency** is a dependency requested by another dependency in its metadata, or pulled in through subsequent dependency relationships.
 
-Giả sử project có graph như sau:
+Suppose a project has the following graph:
 
 ~~~text
 orders-service
@@ -169,13 +169,13 @@ orders-service
         └── common-core:2.0
 ~~~
 
-Project chỉ khai báo library-a:1.0, nhưng Gradle phải xem xét cả common-core, logging-api và json-support. common-core xuất hiện qua hai đường đi và có hai version request khác nhau. Gradle cần giải quyết xung đột để xác định version được chọn trong configuration đó.
+The project declares only `library-a:1.0`, yet Gradle must consider `common-core`, `logging-api`, and `json-support`. `common-core` appears along two paths and has two different version requests. Gradle must resolve the conflict to determine the selected version in that configuration.
 
-Dependency bắc cầu giúp consumer không phải khai báo thủ công mọi thư viện mà dependency trực tiếp cần. Nhưng nó cũng khiến graph thực tế lớn hơn danh sách khai báo trong build script.
+Transitive dependencies save consumers from having to manually declare every library needed by their direct dependencies. However, they also make the actual graph larger than the list declared in the build script.
 
-### 4.1. Một module có thể được yêu cầu qua nhiều đường
+### 4.1. A module can be requested along multiple paths
 
-Ví dụ:
+For example:
 
 ~~~text
 application
@@ -185,54 +185,54 @@ application
     └── commons-io:2.15.1
 ~~~
 
-Hai dependency trực tiếp cùng yêu cầu module commons-io, nhưng version khác nhau. Gradle phải áp dụng quy tắc resolution để chọn một version phù hợp cho configuration.
+Two direct dependencies both request the `commons-io` module, but at different versions. Gradle must apply resolution rules to select an appropriate version for the configuration.
 
-Trong graph đã resolve, cùng một component/version thường được chia sẻ thay vì tải hai bản độc lập chỉ vì nó xuất hiện trên hai đường. Tuy nhiên, graph có thể chứa nhiều version của cùng module trong những trường hợp resolution rules, capabilities hoặc cấu hình đặc biệt cho phép điều đó; không nên giả định mọi graph đều chỉ có một version cho mọi module.
+In a resolved graph, the same component/version is typically shared rather than downloaded twice solely because it appears on two paths. However, a graph can contain multiple versions of the same module in cases where resolution rules, capabilities, or special configurations allow it; you should not assume every graph has at most one version for every module.
 
-### 4.2. Dependency graph không phải chỉ là danh sách JAR
+### 4.2. A dependency graph is not just a list of JARs
 
-Graph thể hiện quan hệ giữa các component và những yêu cầu dependency. Một component có thể có nhiều variant hoặc artifact. Một variant có thể cung cấp nhiều artifact; một artifact có thể là JAR, ZIP hoặc loại file khác.
+The graph represents relationships between components and dependency requests. A component can have multiple variants or artifacts. A variant can provide multiple artifacts; an artifact can be a JAR, ZIP, or another file type.
 
-Vì vậy cần phân biệt:
+Therefore, it is important to distinguish:
 
-- **Component/module:** sản phẩm được nhận diện bằng tọa độ hoặc project identity.
-- **Dependency edge:** yêu cầu từ component này sang component khác.
-- **Variant:** cách component được cung cấp cho một mục đích sử dụng cụ thể.
-- **Artifact:** file vật lý được tải hoặc lấy từ output của project.
+- **Component/module:** a product identified by coordinates or project identity.
+- **Dependency edge:** a request from one component to another component.
+- **Variant:** how a component is provided for a specific usage.
+- **Artifact:** the physical file downloaded or taken from a project's output.
 
-Graph resolution chọn component và variant phù hợp trước khi task lấy artifact cần thiết.
+Graph resolution selects the appropriate components and variants before the task retrieves the necessary artifacts.
 
-## 5. Gradle biến khai báo thành graph như thế nào?
+## 5. How Gradle turns declarations into a graph
 
-Có thể chia quá trình thành các bước khái quát:
+The process can be broken down into conceptual steps:
 
-1. Task hoặc build logic yêu cầu một configuration, chẳng hạn runtimeClasspath.
-2. Gradle đọc các dependency trực tiếp được khai báo trong configuration đó và những configuration mà nó kế thừa.
-3. Gradle tìm metadata của từng module từ repository hoặc project tương ứng.
-4. Metadata cho biết dependency bắc cầu, variant, constraint và artifact được cung cấp.
-5. Gradle mở rộng graph bằng cách đi theo những dependency được yêu cầu.
-6. Gradle giải quyết xung đột phiên bản, áp dụng constraint, platform và resolution rule.
-7. Gradle chọn variant phù hợp với attributes của consumer.
-8. Khi task cần file vật lý, Gradle lấy các artifact thuộc variant đã chọn và đưa chúng vào classpath hoặc đầu vào task.
+1. A task or build logic requests a configuration, such as `runtimeClasspath`.
+2. Gradle reads the direct dependencies declared in that configuration and in the configurations it inherits from.
+3. Gradle locates the metadata for each module from the corresponding repository or project.
+4. Metadata specifies transitive dependencies, variants, constraints, and provided artifacts.
+5. Gradle expands the graph by following the requested dependencies.
+6. Gradle resolves version conflicts and applies constraints, platforms, and resolution rules.
+7. Gradle selects variants matching the consumer's attributes.
+8. When the task needs physical files, Gradle retrieves the artifacts belonging to the selected variants and places them onto the classpath or task inputs.
 
-Đây là mô tả khái niệm; các bước nội bộ có thể được tối ưu và không nhất thiết xảy ra tuần tự theo một lượt đơn giản. Một số metadata hoặc artifact có thể đã có trong cache, còn một số configuration chưa cần resolve trong invocation hiện tại.
+This is a conceptual description; internal steps may be optimized and do not necessarily occur sequentially in a single simple pass. Some metadata or artifacts may already be cached, and some configurations may not need to be resolved during the current invocation.
 
-### 5.1. Metadata đến từ đâu?
+### 5.1. Where does metadata come from?
 
-Gradle có thể đọc metadata từ:
+Gradle can read metadata from:
 
-- Gradle Module Metadata (.module).
-- Maven POM (.pom).
+- Gradle Module Metadata (`.module`).
+- Maven POM (`.pom`).
 - Ivy metadata.
-- Metadata của project dependency hoặc component được cung cấp bởi plugin/build logic.
+- Metadata from project dependencies or components provided by plugins/build logic.
 
-Metadata cho Gradle biết module yêu cầu dependency nào, variant nào tồn tại, thuộc tính của variant và artifact tương ứng. Gradle Module Metadata có thể biểu diễn mô hình variant phong phú hơn POM Maven. Nếu repository cung cấp cả hai, Gradle có thể ưu tiên metadata Gradle khi được công bố theo cơ chế tương ứng.
+Metadata tells Gradle which dependencies a module requires, which variants exist, the attributes of each variant, and the corresponding artifacts. Gradle Module Metadata can represent a richer variant model than a Maven POM. When a repository provides both, Gradle can prefer Gradle metadata when published according to the corresponding mechanism.
 
-Nếu metadata sai hoặc không đầy đủ, graph có thể thiếu dependency, chọn variant không phù hợp hoặc khiến consumer nhận classpath khác kỳ vọng.
+If metadata is incorrect or incomplete, the graph may miss dependencies, select an unsuitable variant, or give the consumer a different classpath than expected.
 
-## 6. Giải quyết xung đột phiên bản
+## 6. Version conflict resolution
 
-Một xung đột xảy ra khi graph có nhiều yêu cầu phiên bản cho cùng một module. Ví dụ:
+A conflict occurs when the graph contains multiple version requests for the same module. For example:
 
 ~~~text
 orders-service
@@ -242,13 +242,13 @@ orders-service
     └── jackson-databind:2.17.1
 ~~~
 
-Với quy tắc mặc định thông thường của Gradle, khi cùng một module được yêu cầu ở nhiều version, Gradle chọn version cao hơn theo quy tắc so sánh version của nó. Vì vậy, trong ví dụ đơn giản trên, jackson-databind:2.17.1 thường được chọn cho configuration đó.
+Under Gradle's standard default rules, when the same module is requested at multiple versions, Gradle selects the higher version according to its version comparison rules. Thus, in the simple example above, `jackson-databind:2.17.1` is typically selected for that configuration.
 
-Đây là quy tắc resolution mặc định, không phải lời khẳng định rằng version cao nhất luôn tương thích với mọi thư viện. Nâng version có thể làm thay đổi hành vi hoặc gây lỗi tương thích. Nhóm cần kiểm tra test và constraint của hệ sinh thái đang sử dụng.
+This is the default resolution rule, not a guarantee that the highest version is always compatible with every library. Upgrading a version can change behavior or cause compatibility errors. The team must verify tests and constraints of the ecosystem in use.
 
-### 6.1. Vì sao không nên chỉ nhìn version khai báo trực tiếp?
+### 6.1. Why you should not look only at directly declared versions
 
-Giả sử build script ghi:
+Suppose the build script states:
 
 ~~~groovy
 dependencies {
@@ -256,13 +256,13 @@ dependencies {
 }
 ~~~
 
-Nhưng một dependency khác yêu cầu 2.17.1. Graph đã resolve có thể chọn 2.17.1 theo quy tắc mặc định. Dòng khai báo trực tiếp thể hiện version request, không nhất thiết là version cuối cùng được sử dụng.
+However, another dependency requests `2.17.1`. The resolved graph can select `2.17.1` under default rules. The direct declaration line represents a version request, not necessarily the final version used.
 
-Để biết version được chọn, hãy kiểm tra graph hoặc dùng task dependencyInsight, thay vì suy luận từ build script.
+To find the selected version, inspect the graph or use the `dependencyInsight` task instead of inferring from the build script.
 
 ### 6.2. Rich version constraints
 
-Gradle hỗ trợ version constraint phong phú hơn một chuỗi version đơn giản. Ví dụ:
+Gradle supports richer version constraints than a simple version string. For example:
 
 ~~~groovy
 dependencies {
@@ -274,14 +274,14 @@ dependencies {
 }
 ~~~
 
-Các khái niệm thường gặp:
+Common concepts include:
 
-- require: yêu cầu một version hoặc phạm vi version theo constraint.
-- strictly: giới hạn version được phép; nếu không thể thỏa constraint, resolution có thể thất bại.
-- prefer: thể hiện version ưu tiên khi có thể.
-- reject: loại trừ những version không được chấp nhận.
+- `require`: requires a version or version range according to the constraint.
+- `strictly`: restricts allowed versions; if the constraint cannot be satisfied, resolution can fail.
+- `prefer`: expresses a preferred version when possible.
+- `reject`: excludes unacceptable versions.
 
-Ví dụ khai báo prefer:
+Example of a `prefer` declaration:
 
 ~~~groovy
 dependencies {
@@ -293,13 +293,13 @@ dependencies {
 }
 ~~~
 
-prefer không phải một khóa cứng. Một constraint mạnh hơn hoặc yêu cầu khác trong graph có thể dẫn đến lựa chọn khác. Nếu muốn giới hạn nghiêm ngặt, cần dùng cơ chế constraint phù hợp và hiểu ảnh hưởng tới các consumer.
+`prefer` is not a hard lock. A stronger constraint or another request in the graph can lead to a different selection. If you need a strict restriction, use the appropriate constraint mechanism and understand its impact on consumers.
 
 ### 6.3. Dependency constraints
 
-Dependency constraint cho biết version nào nên hoặc phải được dùng nếu module đó xuất hiện trong graph. Constraint không tự thêm module vào graph.
+A dependency constraint specifies which version should or must be used if that module appears in the graph. A constraint does not add the module to the graph by itself.
 
-Ví dụ:
+For example:
 
 ~~~groovy
 dependencies {
@@ -307,19 +307,19 @@ dependencies {
 
     constraints {
         implementation('com.example:shared-core:2.4.0') {
-            because 'Các module trong ứng dụng cần cùng dòng shared-core'
+            because 'Modules in the application need the same shared-core line'
         }
     }
 }
 ~~~
 
-Nếu shared-core được kéo vào qua dependency bắc cầu, constraint có thể ảnh hưởng version được chọn. Nếu không có đường dependency nào đưa module vào graph, constraint đơn thuần không làm module xuất hiện.
+If `shared-core` is pulled in through a transitive dependency, the constraint can influence the selected version. If no dependency edge brings the module into the graph, a constraint alone does not cause the module to appear.
 
-Điều này khác với việc khai báo dependency trực tiếp.
+This differs from declaring a direct dependency.
 
-### 6.4. Force và resolution strategy
+### 6.4. Force and resolution strategy
 
-Gradle có thể ép version bằng resolution strategy:
+Gradle can force a version using a resolution strategy:
 
 ~~~groovy
 configurations.configureEach {
@@ -329,15 +329,15 @@ configurations.configureEach {
 }
 ~~~
 
-force là công cụ mạnh và có thể hữu ích khi cần áp dụng một version thống nhất trong phạm vi đã xác định. Nhưng nó có thể ghi đè ý định từ metadata hoặc constraint khác, nên dễ che khuất nguyên nhân của xung đột.
+`force` is a powerful tool and can be useful when a uniform version must be applied within a defined scope. However, it can override intentions from metadata or other constraints, easily masking the root cause of a conflict.
 
-Ưu tiên dùng dependency constraints, platform/BOM hoặc version catalog kết hợp với quy tắc rõ ràng khi có thể. Nếu dùng force, hãy giới hạn phạm vi và ghi lý do.
+Prefer using dependency constraints, platforms/BOMs, or version catalogs combined with clear rules whenever possible. If you use `force`, limit its scope and document the reason.
 
-## 7. Platform và BOM giúp đồng bộ nhiều dependency
+## 7. Platforms and BOMs help align multiple dependencies
 
-Một số thư viện được phát hành theo một bộ version tương thích. Ví dụ, hệ sinh thái có nhiều module liên quan và nhà cung cấp công bố BOM (Bill of Materials) để đề xuất các version tương thích.
+Some libraries are released as a compatible set of versions. For instance, an ecosystem may have many related modules and the vendor publishes a BOM (Bill of Materials) to recommend compatible versions.
 
-Với Gradle, có thể import platform:
+In Gradle, you can import a platform:
 
 ~~~groovy
 dependencies {
@@ -348,19 +348,19 @@ dependencies {
 }
 ~~~
 
-Platform cung cấp dependency constraints cho các module thuộc bộ version đó. Nhờ vậy, project không cần ghi version riêng cho từng starter trong ví dụ.
+The platform provides dependency constraints for the modules in that version set. As a result, the project does not need to specify individual versions for each starter in the example.
 
-platform(...) nhập các constraints theo cơ chế platform thông thường. enforcedPlatform(...) áp dụng constraints có tính cưỡng chế mạnh hơn cho consumer resolution; cần dùng cẩn thận vì nó có thể truyền ảnh hưởng tới những project tiêu thụ component đã công bố.
+`platform(...)` imports constraints using standard platform semantics. `enforcedPlatform(...)` applies stronger, enforced constraints to consumer resolution; use it carefully because it can propagate to projects consuming a published component.
 
-### 7.1. BOM không nhất thiết thêm mọi module vào graph
+### 7.1. A BOM does not necessarily add every module to the graph
 
-BOM chủ yếu quản lý version. Nếu BOM liệt kê một trăm module nhưng project chỉ khai báo ba module, không có nghĩa cả một trăm module đều được tải. Những module không được yêu cầu qua dependency edge sẽ không tự xuất hiện chỉ vì chúng có version trong BOM.
+A BOM primarily manages versions. If a BOM lists a hundred modules but the project declares only three, that does not mean all hundred modules are downloaded. Modules not requested through a dependency edge will not appear simply because they have a version in the BOM.
 
-### 7.2. Version catalog khác platform
+### 7.2. A version catalog differs from a platform
 
-Version catalog (libs.versions.toml) giúp tập trung alias, version và plugin declaration để build script dễ đọc hơn.
+A version catalog (`libs.versions.toml`) centralizes aliases, versions, and plugin declarations to make build scripts easier to read.
 
-Ví dụ:
+For example:
 
 ~~~toml
 [versions]
@@ -370,7 +370,7 @@ junit = "5.11.0"
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 ~~~
 
-Sử dụng trong build script:
+Used in a build script:
 
 ~~~kotlin
 dependencies {
@@ -378,39 +378,39 @@ dependencies {
 }
 ~~~
 
-Version catalog giúp quản lý khai báo ở cấp build. Nó không tự thay thế dependency graph resolution và cũng không phải lockfile. Version cuối cùng vẫn chịu ảnh hưởng của dependency bắc cầu, constraints, platforms và resolution rules.
+A version catalog manages declarations at the build level. It does not replace dependency graph resolution and is not a lockfile. Final versions remain subject to transitive dependencies, constraints, platforms, and resolution rules.
 
-## 8. Chọn variant: cùng module nhưng khác cách cung cấp
+## 8. Variant selection: same module, different ways of providing it
 
-Một module có thể cung cấp nhiều variant cho các mục đích khác nhau. Ví dụ, Java library có thể công bố variant cho compile và runtime. Một variant có thể chứa API cần cho compile; variant khác cung cấp runtime dependencies.
+A module can provide multiple variants for different purposes. For example, a Java library might publish variants for compile and runtime. One variant might contain the API needed for compilation; another variant provides runtime dependencies.
 
-Gradle dùng attributes để so sánh yêu cầu của consumer với variant mà producer cung cấp. Một số attribute phổ biến liên quan tới:
+Gradle uses attributes to match consumer requirements against producer-supplied variants. Common attributes relate to:
 
-- Usage: java-api hoặc java-runtime.
-- Category: library, platform hoặc documentation.
+- Usage: `java-api` or `java-runtime`.
+- Category: `library`, `platform`, or `documentation`.
 - Target JVM version.
-- Library elements như JAR hoặc classes.
-- Bundling hoặc cách đóng gói.
+- Library elements such as JAR or classes.
+- Bundling or packaging style.
 
-Ví dụ, compileClasspath cần variant phù hợp cho compile, còn runtimeClasspath cần variant phù hợp cho runtime. Cùng một tọa độ module có thể được chọn ở các variant khác nhau tùy configuration.
+For example, `compileClasspath` needs a variant suitable for compilation, while `runtimeClasspath` needs a variant suitable for runtime. The same module coordinates can be resolved to different variants depending on the configuration.
 
-Nếu producer không công bố variant phù hợp, Gradle có thể báo lỗi không tìm thấy variant tương thích. Đây không nhất thiết là lỗi “không tìm thấy version”; module có thể tồn tại nhưng không có variant đáp ứng attributes của consumer.
+If a producer does not publish a compatible variant, Gradle may fail with an error stating no compatible variant was found. This is not necessarily a "version not found" error; the module may exist yet lack a variant satisfying the consumer's attributes.
 
-### 8.1. Capability conflict
+### 8.1. Capability conflicts
 
-Một số component có thể cung cấp cùng một capability, tức là cùng tuyên bố cung cấp một chức năng hoặc API. Nếu graph kéo vào hai provider không thể cùng tồn tại, Gradle có thể báo capability conflict.
+Some components can provide the same capability—that is, both declare that they provide a particular feature or API. If the graph pulls in two providers that cannot coexist, Gradle may report a capability conflict.
 
-Ví dụ, hai implementation khác nhau của cùng một logging backend có thể cùng cung cấp capability tương tự. Chỉ thêm dependency hoặc loại bỏ version conflict không giải quyết đúng vấn đề; cần chọn provider mong muốn bằng dependency metadata hoặc resolution rule thích hợp.
+For example, two different implementations of the same logging backend might both provide a similar capability. Simply adding a dependency or removing a version conflict does not properly solve the problem; you must choose the desired provider through appropriate dependency metadata or resolution rules.
 
 ### 8.2. Platform-specific variants
 
-Với native library hoặc plugin có nhiều target, variant có thể khác theo OS, architecture hoặc ABI. Consumer cần khai báo hoặc cung cấp attributes phù hợp để Gradle chọn đúng variant. Nếu không có variant phù hợp, việc tải một artifact cùng tên nhưng build cho nền tảng khác có thể dẫn đến lỗi khi chạy.
+For native libraries or plugins with multiple targets, variants may differ by OS, architecture, or ABI. The consumer must declare or provide matching attributes so Gradle picks the right variant. Without a matching variant, downloading an artifact with the same name built for a different platform can lead to runtime failures.
 
-## 9. Exclude và dependency substitution
+## 9. Exclusions and dependency substitution
 
-### 9.1. Exclude dependency bắc cầu
+### 9.1. Excluding transitive dependencies
 
-Nếu một dependency kéo vào một module không mong muốn, Gradle hỗ trợ exclude trên dependency edge:
+If a dependency pulls in an unwanted module, Gradle supports exclusions on the dependency edge:
 
 ~~~groovy
 dependencies {
@@ -420,15 +420,15 @@ dependencies {
 }
 ~~~
 
-Exclude này loại module khỏi nhánh dependency cụ thể. Nếu một dependency khác vẫn kéo commons-logging vào graph qua đường khác, module vẫn có thể xuất hiện.
+This exclusion removes the module from that specific dependency branch. If another dependency still pulls `commons-logging` into the graph along a different path, the module can still appear.
 
-Do đó, exclude không phải lệnh “xóa module khỏi toàn bộ build” trong mọi trường hợp. Hãy kiểm tra graph sau khi áp dụng và xác định đường nào vẫn đưa module vào.
+Therefore, an exclusion is not an unconditional "delete module from the entire build" command. Inspect the graph afterward and identify any remaining paths that introduce the module.
 
-Không nên exclude chỉ vì muốn graph ngắn hơn. Nếu thư viện thực sự cần dependency đó lúc runtime, việc loại bỏ có thể gây lỗi khi chạy.
+Do not exclude a dependency just to make the graph shorter. If the library actually needs that dependency at runtime, removing it can cause runtime errors.
 
 ### 9.2. Dependency substitution
 
-Dependency substitution cho phép thay một dependency bằng một component khác. Ví dụ, trong quá trình phát triển, có thể thay module external bằng project local:
+Dependency substitution allows replacing a dependency with another component. For example, during development, an external module can be replaced by a local project:
 
 ~~~groovy
 configurations.configureEach {
@@ -438,13 +438,13 @@ configurations.configureEach {
 }
 ~~~
 
-Điều này hữu ích trong multi-project build hoặc khi phát triển nhiều module liên quan cùng lúc. Gradle có thể dùng project output thay cho module đã publish.
+This is useful in multi-project builds or when developing multiple related modules simultaneously. Gradle can use the project output instead of a published module.
 
-Substitution thay đổi component được chọn trong graph. Vì vậy, nó có thể làm thay đổi task graph, nguồn artifact và cách version được xác định. Cần kiểm tra đúng project path và tránh để rule chỉ dành cho local development vô tình ảnh hưởng publication hoặc CI.
+Substitution changes the selected component in the graph. Consequently, it can alter the task graph, artifact source, and how versions are determined. Verify the exact project path and avoid letting a rule meant only for local development accidentally affect publications or CI.
 
-## 10. Repository ảnh hưởng đến việc tìm metadata và artifact
+## 10. Repositories affect metadata and artifact lookup
 
-Gradle cần repository để tìm module external. Ví dụ:
+Gradle requires repositories to locate external modules. For example:
 
 ~~~groovy
 repositories {
@@ -455,49 +455,49 @@ repositories {
 }
 ~~~
 
-Khi resolve dependency, Gradle tìm metadata của module trong các repository đã cấu hình. Metadata có thể dẫn tới artifact binary và dependency bắc cầu.
+When resolving dependencies, Gradle searches for a module's metadata in the configured repositories. Metadata can lead to binary artifacts and transitive dependencies.
 
-Một số lưu ý:
+A few points to keep in mind:
 
-- Repository phải được khai báo ở phạm vi phù hợp với dependency đang resolve.
-- Plugin repository và dependency repository là hai phạm vi cấu hình khác nhau.
-- Private repository có thể yêu cầu thông tin xác thực.
-- Không nên khai báo repository không tin cậy chỉ để làm cho một dependency resolve được.
-- Cùng tọa độ module nhưng metadata khác nhau giữa repository có thể tạo ra kết quả khó dự đoán; nên quản lý nguồn phát hành nhất quán.
+- Repositories must be declared in the appropriate scope for the dependencies being resolved.
+- Plugin repositories and dependency repositories are two distinct configuration scopes.
+- Private repositories may require authentication credentials.
+- Do not add untrusted repositories just to make a dependency resolve.
+- Having the same module coordinates with different metadata across repositories can yield unpredictable results; manage release sources consistently.
 
-Gradle có cơ chế gắn module đã tìm thấy với repository tương ứng để tránh tùy tiện trộn metadata và artifact của cùng module từ nhiều repository. Vì vậy, thứ tự và nội dung repository configuration là một phần của kiểm soát dependency.
+Gradle has a mechanism that associates a discovered module with its originating repository to avoid arbitrarily mixing metadata and artifacts for the same module across multiple repositories. Thus, repository order and configuration content are part of dependency control.
 
-## 11. Quan sát graph thực tế bằng Gradle
+## 11. Observing the actual graph with Gradle
 
-Không cần đoán dependency graph từ build script. Gradle cung cấp task để hiển thị graph theo configuration.
+You do not need to guess the dependency graph from the build script. Gradle provides tasks to display the graph per configuration.
 
-### 11.1. Xem toàn bộ dependency của configuration
+### 11.1. Viewing all dependencies of a configuration
 
-Ví dụ xem runtime graph:
+For example, inspecting the runtime graph:
 
 ~~~bash
 ./gradlew :orders-service:dependencies --configuration runtimeClasspath
 ~~~
 
-Xem compile graph:
+Inspecting the compile graph:
 
 ~~~bash
 ./gradlew :orders-service:dependencies --configuration compileClasspath
 ~~~
 
-Kết quả cho biết dependency trực tiếp, dependency bắc cầu và version được chọn trong configuration tương ứng. Output có thể chứa ký hiệu thể hiện version conflict hoặc trạng thái dependency.
+The output shows direct dependencies, transitive dependencies, and selected versions in the corresponding configuration. The output may include symbols indicating version conflicts or dependency states.
 
-Nếu project có test source set, có thể xem:
+If the project has a test source set, you can inspect:
 
 ~~~bash
 ./gradlew :orders-service:dependencies --configuration testRuntimeClasspath
 ~~~
 
-Hãy chọn configuration đúng với câu hỏi đang điều tra. Xem runtimeClasspath không trả lời đầy đủ điều gì có trên testCompileClasspath.
+Choose the configuration that matches the question you are investigating. Inspecting `runtimeClasspath` does not fully answer what is on `testCompileClasspath`.
 
-### 11.2. Tìm vì sao một version được chọn
+### 11.2. Finding out why a version was selected
 
-Task dependencyInsight giúp truy nguyên một module:
+The `dependencyInsight` task helps trace a specific module:
 
 ~~~bash
 ./gradlew :orders-service:dependencyInsight \
@@ -505,24 +505,24 @@ Task dependencyInsight giúp truy nguyên một module:
   --configuration runtimeClasspath
 ~~~
 
-Thông tin có thể cho biết:
+The output can tell you:
 
-- Module nào đang được xem xét.
-- Version nào được chọn.
-- Các version request khác.
-- Đường dependency nào đưa module vào graph.
-- Constraint hoặc rule nào ảnh hưởng kết quả.
-- Lý do Gradle chọn version đó.
+- Which module is being examined.
+- Which version was selected.
+- Other requested versions.
+- Which dependency paths brought the module into the graph.
+- Which constraints or rules influenced the result.
+- Why Gradle selected that version.
 
-Đây thường là lệnh hữu ích nhất khi một dependency xuất hiện ở version khác với version ghi trong build script.
+This is typically the most useful command when a dependency appears at a version different from the one written in the build script.
 
-### 11.3. Xem dependency của project và build logic
+### 11.3. Inspecting project dependencies and build logic
 
-Nếu dependency đến từ project khác, hãy xem dependency graph của project consumer và project producer. Nếu dependency đến từ plugin, cần phân biệt plugin classpath với dependency configuration của ứng dụng. Plugin dependency không tự động có nghĩa nó nằm trên runtime classpath của application.
+If a dependency comes from another project, inspect the dependency graphs of both the consumer project and the producer project. If a dependency comes from a plugin, distinguish the plugin classpath from the application's dependency configurations. A plugin dependency does not automatically mean it is on the application's runtime classpath.
 
-## 12. Ví dụ xuyên suốt: từ hai khai báo tới graph đã resolve
+## 12. End-to-end example: from two declarations to a resolved graph
 
-Giả sử project orders-service khai báo:
+Suppose the `orders-service` project declares:
 
 ~~~groovy
 plugins {
@@ -539,7 +539,7 @@ dependencies {
 }
 ~~~
 
-Metadata của các module minh họa các dependency:
+Module metadata illustrates the following dependencies:
 
 ~~~text
 orders-service
@@ -551,12 +551,12 @@ orders-service
     └── jackson-databind:2.17.1
 ~~~
 
-Gradle mở rộng graph và phát hiện:
+Gradle expands the graph and detects:
 
-- shared-core được yêu cầu ở 2.1.0 và 2.3.0.
-- jackson-databind được yêu cầu ở 2.15.0 và 2.17.1.
+- `shared-core` is requested at `2.1.0` and `2.3.0`.
+- `jackson-databind` is requested at `2.15.0` and `2.17.1`.
 
-Với resolution mặc định và không có constraint/rule khác, Gradle thường chọn version cao hơn cho từng module:
+With default resolution and no other constraints or rules, Gradle typically selects the higher version for each module:
 
 ~~~text
 orders-service
@@ -568,15 +568,15 @@ orders-service
     └── jackson-databind:2.17.1 (selected)
 ~~~
 
-Đây là graph minh họa sau khi resolution. Hai đường dependency vẫn được giữ trong quan hệ graph, nhưng cùng tham chiếu tới component version đã chọn. Gradle sau đó chọn variant phù hợp cho compileClasspath hoặc runtimeClasspath và lấy artifact tương ứng khi task cần.
+This is an illustrative post-resolution graph. Both dependency paths are preserved in the graph relationships, yet both refer to the selected component version. Gradle then selects the appropriate variants for `compileClasspath` or `runtimeClasspath` and retrieves the corresponding artifacts when tasks need them.
 
-Nếu orders-client chỉ tương thích với shared-core:2.1.0, việc chọn 2.3.0 có thể gây lỗi tương thích. Nhóm có thể cần nâng orders-client, dùng platform/constraint phù hợp, hoặc xử lý version theo chính sách tương thích của thư viện. Ép version thấp hơn mà không kiểm tra sẽ chỉ chuyển lỗi sang một dạng khác.
+If `orders-client` is compatible only with `shared-core:2.1.0`, selecting `2.3.0` can cause compatibility errors. The team may need to upgrade `orders-client`, use an appropriate platform/constraint, or handle the version according to the library's compatibility policy. Forcing a lower version without verification will merely shift the failure into another form.
 
-## 13. Tính ổn định của dependency graph
+## 13. Stability of the dependency graph
 
-Một graph có thể thay đổi theo thời gian nếu build dùng dynamic version, changing module hoặc metadata từ repository thay đổi.
+A graph can change over time if a build uses dynamic versions, changing modules, or metadata from repositories that changes.
 
-Ví dụ:
+For example:
 
 ~~~groovy
 dependencies {
@@ -584,13 +584,13 @@ dependencies {
 }
 ~~~
 
-Khai báo 2.+ yêu cầu một version phù hợp trong dòng 2. Khi repository có version mới, graph có thể chọn version khác ở lần resolve sau, tùy cache và trạng thái repository.
+The `2.+` declaration requests a matching version in the 2.x line. When the repository publishes a new version, the graph may select a different version on a subsequent resolution depending on the cache and repository state.
 
-Các dạng như latest.release hoặc snapshot cũng có thể làm kết quả thay đổi. Chúng có ích trong một số quy trình phát triển, nhưng làm giảm tính ổn định nếu dùng trong build phát hành mà không có cơ chế kiểm soát.
+Forms such as `latest.release` or snapshots can also cause results to vary. They are useful in certain development workflows, but reduce stability if used in release builds without control mechanisms.
 
 ### 13.1. Dependency locking
 
-Dependency locking lưu lại version đã được resolve cho những configuration được khóa. Ví dụ cấu hình:
+Dependency locking records the resolved versions for locked configurations. Example configuration:
 
 ~~~groovy
 dependencyLocking {
@@ -598,94 +598,94 @@ dependencyLocking {
 }
 ~~~
 
-Sau đó, project cần resolve configuration và tạo/cập nhật lock state theo workflow đã thống nhất. Lockfile được quản lý trong source control để các lần build tiếp theo dùng cùng các version đã khóa, trừ khi lock state được cập nhật có chủ đích.
+Next, the project must resolve configurations and generate/update lock state following an agreed workflow. The lockfile is managed in source control so subsequent builds use the same locked versions unless the lock state is intentionally updated.
 
-Locking giúp kiểm soát version graph. Nó không tự xác minh nội dung file tải về và cũng không thay thế metadata hoặc repository policy.
+Locking controls graph versions. It does not by itself verify the contents of downloaded files, nor does it replace metadata or repository policies.
 
 ### 13.2. Dependency verification
 
-Dependency verification cho phép xác minh checksum hoặc chữ ký của artifact được tải về. Nó giúp phát hiện artifact thay đổi ngoài dự kiến hoặc không khớp với metadata xác minh được quản lý.
+Dependency verification enables verifying checksums or signatures of downloaded artifacts. It helps detect unexpected artifact modifications or mismatches against managed verification metadata.
 
-Locking trả lời câu hỏi “version nào được chọn?”. Verification trả lời câu hỏi “artifact tải về có khớp với bằng chứng tin cậy đã cấu hình không?”. Hai cơ chế bổ sung cho nhau.
+Locking answers "which version was selected?". Verification answers "does the downloaded artifact match configured trust evidence?". The two mechanisms complement each other.
 
-### 13.3. Version catalog không phải lockfile
+### 13.3. A version catalog is not a lockfile
 
-Version catalog giúp quản lý alias và version request tập trung. Dependency locking ghi lại version được resolve. Dependency verification kiểm tra nội dung artifact. Ba cơ chế có mục đích khác nhau:
+A version catalog centralizes aliases and version requests. Dependency locking records resolved versions. Dependency verification checks artifact contents. These mechanisms serve different purposes:
 
-| Cơ chế | Kiểm soát điều gì? |
+| Mechanism | What does it control? |
 |---|---|
-| Version catalog | Cách khai báo dependency và version trong build |
-| Dependency constraints/platform | Quy tắc version trong graph |
-| Dependency locking | Version đã resolve cho configuration |
-| Dependency verification | Tính toàn vẹn/xác thực artifact tải về |
+| Version catalog | How dependencies and versions are declared in the build |
+| Dependency constraints/platform | Version rules in the graph |
+| Dependency locking | Resolved versions for configurations |
+| Dependency verification | Integrity/authenticity of downloaded artifacts |
 
-Một dự án có thể dùng đồng thời cả bốn để kiểm soát dependency rõ ràng hơn.
+A project can use all four together for clearer dependency control.
 
-## 14. Những lỗi thường gặp khi đọc graph
+## 14. Common mistakes when reading the graph
 
-| Hiện tượng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible cause | How to investigate |
 |---|---|---|
-| Version thực tế khác version khai báo trực tiếp | Dependency khác yêu cầu version cao hơn hoặc constraint tác động | Dùng dependencyInsight |
-| Runtime thiếu class | Dependency chỉ có trên compile classpath hoặc bị exclude | So sánh compileClasspath và runtimeClasspath |
-| Dependency xuất hiện dù không khai báo trực tiếp | Được kéo vào qua dependency bắc cầu hoặc plugin/configuration khác | Xem đường đi trong dependencies |
-| Hai configuration cho kết quả khác nhau | Mỗi configuration có graph và attributes riêng | Xem từng configuration cụ thể |
-| Không tìm thấy variant tương thích | Attributes của consumer không khớp variant producer | Xem thông báo variant và metadata |
-| Resolve thất bại do version strict | Các constraint không thể cùng thỏa mãn | Kiểm tra constraint và dependencyInsight |
-| Exclude không loại được module | Một đường dependency khác vẫn đưa module vào graph | Xem tất cả đường đi trong graph |
-| Build local và CI resolve khác nhau | Repository, dynamic version, lock state hoặc metadata khác nhau | So sánh repository và dependency locks |
-| Dependency được khai báo nhưng không tải ngay | Configuration chưa được task tiêu thụ hoặc artifact chưa cần | Xác định task và configuration được resolve |
+| Actual version differs from directly declared version | Another dependency requests a higher version or a constraint applies | Use `dependencyInsight` |
+| Missing class at runtime | Dependency is only on compile classpath or was excluded | Compare `compileClasspath` and `runtimeClasspath` |
+| Dependency appears despite not being directly declared | Pulled in via transitive dependency or another plugin/configuration | Inspect paths in `dependencies` |
+| Two configurations produce different results | Each configuration has its own graph and attributes | Inspect each specific configuration |
+| No compatible variant found | Consumer attributes do not match producer variants | Inspect the variant error message and metadata |
+| Resolution fails due to strict version | Constraints cannot be satisfied simultaneously | Check constraints and `dependencyInsight` |
+| Exclusion does not remove module | Another dependency path still brings the module into the graph | Inspect all paths in the graph |
+| Local build and CI resolve differently | Different repositories, dynamic versions, lock state, or metadata | Compare repositories and dependency locks |
+| Declared dependency is not downloaded immediately | Configuration has not been consumed by a task or artifact is not needed yet | Identify which task and configuration are resolved |
 
-Không nên sửa lỗi graph bằng cách thêm version hoặc exclude ngẫu nhiên. Trước tiên hãy tìm đường dependency đưa module vào, version request và quy tắc resolution đang áp dụng.
+Do not fix graph errors by adding versions or exclusions at random. First find the dependency path introducing the module, the version requests, and the resolution rules in effect.
 
-## 15. Quy trình điều tra một dependency không mong muốn
+## 15. Workflow for investigating an unwanted dependency
 
-Khi phát hiện một thư viện hoặc version không mong đợi, có thể làm theo trình tự:
+When encountering an unexpected library or version, follow this sequence:
 
-1. **Xác định task và configuration.** Ví dụ lỗi xuất hiện khi chạy ứng dụng thì bắt đầu với runtimeClasspath; lỗi compile thì xem compileClasspath.
-2. **Liệt kê graph.** Chạy dependencies cho configuration đó để thấy các đường dependency.
-3. **Truy nguyên module.** Dùng dependencyInsight với tên module để biết version request và lý do chọn.
-4. **Xem metadata.** Kiểm tra POM hoặc Gradle Module Metadata của module liên quan để hiểu dependency bắc cầu và variant.
-5. **Kiểm tra constraints/platform.** Tìm BOM, version constraints, rich versions, resolution strategy hoặc dependency substitution.
-6. **Chọn cách sửa phù hợp.** Nâng dependency cha, cập nhật platform, thêm constraint có lý do hoặc loại dependency không cần thiết nếu an toàn.
-7. **Xác minh lại graph.** Chạy lại dependencies và dependencyInsight để xác nhận version/variant đúng.
-8. **Chạy kiểm chứng liên quan.** Compile, test và smoke test để xác nhận thay đổi không phá tương thích.
+1. **Identify the task and configuration.** For example, if an error occurs when running the application, start with `runtimeClasspath`; for compile errors, inspect `compileClasspath`.
+2. **List the graph.** Run `dependencies` for that configuration to see the dependency paths.
+3. **Trace the module.** Use `dependencyInsight` with the module name to see version requests and selection reasons.
+4. **Inspect metadata.** Check the POM or Gradle Module Metadata of relevant modules to understand transitive dependencies and variants.
+5. **Check constraints/platforms.** Look for BOMs, version constraints, rich versions, resolution strategies, or dependency substitutions.
+6. **Choose the right fix.** Upgrade the parent dependency, update the platform, add a reasoned constraint, or exclude an unnecessary dependency if safe.
+7. **Re-verify the graph.** Re-run `dependencies` and `dependencyInsight` to confirm the correct version/variant.
+8. **Run relevant verification.** Compile, run tests, and run smoke tests to confirm the change does not break compatibility.
 
-Nếu cần build ổn định giữa local và CI, cập nhật lock state và dependency verification theo quy trình của dự án.
+If consistent builds between local and CI are required, update lock state and dependency verification according to the project's workflow.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Các dòng trong dependencies block là toàn bộ thư viện được dùng | Chúng chỉ là khai báo trực tiếp; metadata có thể kéo thêm dependency bắc cầu |
-| Mỗi dependency luôn có đúng một version request | Một module có thể được yêu cầu qua nhiều đường với nhiều version |
-| Version ghi trong build script luôn là version cuối | Resolution có thể chọn version khác theo conflict và constraint |
-| implementation và runtimeOnly giống nhau | Một bên tham gia compile và runtime; bên kia chỉ dành cho runtime |
-| BOM tự tải mọi thư viện trong danh sách | BOM cung cấp constraints; module chỉ vào graph khi được yêu cầu |
-| Version catalog khóa graph | Catalog giúp khai báo; lockfile kiểm soát version đã resolve |
-| Exclude trên một dependency loại module khỏi toàn build | Đường khác vẫn có thể kéo module vào graph |
-| Cùng tọa độ luôn có cùng variant | Variant được chọn theo attributes của consumer |
-| Dependency graph chính là task graph | Dependency graph mô tả component/module; task graph mô tả công việc cần thực thi |
-| Có JAR trong cache nghĩa là dependency đang được sử dụng | Cần xem graph của configuration được task tiêu thụ |
+| Lines in the `dependencies` block are all the libraries used | They are only direct declarations; metadata may pull in transitive dependencies |
+| Every dependency always has exactly one version request | A module can be requested via multiple paths with multiple versions |
+| The version written in the build script is always the final version | Resolution may select a different version due to conflicts and constraints |
+| `implementation` and `runtimeOnly` are identical | One participates in compile and runtime; the other is for runtime only |
+| A BOM automatically downloads every library in its list | A BOM provides constraints; modules enter the graph only when requested |
+| A version catalog locks the graph | A catalog aids declarations; a lockfile controls resolved versions |
+| Excluding on one dependency removes the module from the entire build | Another path may still pull the module into the graph |
+| Same coordinates always mean the same variant | Variants are selected according to consumer attributes |
+| The dependency graph is the task graph | The dependency graph describes components/modules; the task graph describes work to execute |
+| Having a JAR in the cache means the dependency is being used | You must check the graph of the configuration consumed by the task |
 
-## 17. Checklist đọc và kiểm soát dependency graph
+## 17. Checklist for reading and controlling the dependency graph
 
-Khi cần hiểu thư viện thực tế của một project, hãy xác định:
+When you need to understand a project's actual libraries, determine:
 
-- [ ] Dependency được khai báo trực tiếp ở configuration nào?
-- [ ] Task đang sử dụng configuration nào?
-- [ ] Graph có những dependency bắc cầu nào?
-- [ ] Có module nào được yêu cầu qua nhiều đường không?
-- [ ] Version nào được chọn và vì sao?
-- [ ] Có platform/BOM hoặc dependency constraint ảnh hưởng không?
-- [ ] Variant có phù hợp với compile/runtime và target platform không?
-- [ ] Có exclude, substitution, force hoặc resolution rule nào không?
-- [ ] Repository và metadata nguồn có nhất quán không?
-- [ ] Dependency locking có được dùng cho build cần tính ổn định không?
-- [ ] Dependency verification có kiểm tra artifact tải về không?
-- [ ] Sau khi thay đổi graph, compile/test/smoke test đã xác nhận hành vi chưa?
+- [ ] In which configuration is the dependency directly declared?
+- [ ] Which configuration does the task use?
+- [ ] What transitive dependencies are in the graph?
+- [ ] Is any module requested via multiple paths?
+- [ ] Which version was selected and why?
+- [ ] Do any platforms/BOMs or dependency constraints influence the result?
+- [ ] Is the variant suitable for compile/runtime and the target platform?
+- [ ] Are there any exclusions, substitutions, forces, or resolution rules?
+- [ ] Are repositories and source metadata consistent?
+- [ ] Is dependency locking used for builds requiring stability?
+- [ ] Does dependency verification check downloaded artifacts?
+- [ ] After modifying the graph, have compile/tests/smoke tests confirmed behavior?
 
-## Kết luận
+## Conclusion
 
-Khai báo dependency trong build script chỉ mô tả những module mà project yêu cầu trực tiếp và configuration sử dụng chúng. Gradle đọc metadata, mở rộng dependency bắc cầu, giải quyết version conflict và constraint, chọn variant theo nhu cầu của consumer, rồi cung cấp artifact cần thiết cho compile hoặc runtime classpath. Kết quả là một dependency graph cụ thể cho từng configuration.
+Dependency declarations in a build script describe only the modules a project directly requests and the configurations that use them. Gradle reads metadata, expands transitive dependencies, resolves version conflicts and constraints, selects variants matching consumer needs, and supplies the required artifacts to the compile or runtime classpath. The result is a concrete dependency graph for each configuration.
 
-Muốn biết thư viện nào thực sự được sử dụng, hãy xem graph thay vì chỉ đọc block dependencies. Task dependencies cho thấy các đường phụ thuộc; dependencyInsight giải thích version được chọn và lý do. Kết hợp configuration phù hợp, platform/constraints, dependency locking và verification sẽ giúp graph dễ hiểu, ổn định và có thể truy nguyên hơn.
+To know which libraries are actually used, inspect the graph instead of merely reading the `dependencies` block. The `dependencies` task reveals dependency paths; `dependencyInsight` explains the selected version and its reasons. Combining appropriate configurations, platforms/constraints, dependency locking, and verification makes the graph understandable, stable, and traceable.

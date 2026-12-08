@@ -1,31 +1,31 @@
-# Tạo `build.xml` tối thiểu với `project` và target mặc định
+# Creating a Minimal `build.xml` with `project` and a Default Target
 
-Apache Ant đọc các chỉ dẫn build từ một tệp XML. Tệp này thường được đặt tên là `build.xml` và mô tả dự án cùng những công việc mà Ant cần thực hiện. Trong một build file nhỏ nhất, phần tử gốc `<project>` khai báo dự án, thuộc tính `default` chỉ định target mặc định, còn phần tử `<target>` chứa các task cần chạy.
+Apache Ant reads build instructions from an XML file. This file is usually named `build.xml` and describes the project along with the tasks Ant needs to execute. In a minimal build file, the root `<project>` element declares the project, the `default` attribute specifies the default target, and `<target>` elements contain the tasks to run.
 
-Khi đã có `build.xml` hợp lệ, bạn có thể mở terminal tại thư mục chứa tệp và chạy lệnh `ant`. Ant sẽ đọc build file mặc định và thực thi target được chỉ định bởi thuộc tính `default`.
+Once you have a valid `build.xml`, you can open a terminal in the directory containing the file and run `ant`. Ant will read the default build file and execute the target specified by the `default` attribute.
 
-## 1. Vai trò của build file
+## 1. Role of the Build File
 
-Build file là bản mô tả các bước tự động hóa một dự án. Nó không phải tệp mã nguồn Java và cũng không phải một script shell. Ant đọc cấu trúc XML, xác định target cần chạy, rồi thực thi các task nằm trong target đó.
+A build file is a description of the automation steps for a project. It is neither a Java source file nor a shell script. Ant parses the XML structure, determines which target to run, and then executes the tasks inside that target.
 
-Một build file tối thiểu có ba thành phần:
+A minimal build file has three components:
 
-- `<project>`: phần tử gốc, đại diện cho một dự án Ant và chứa các target.
-- `<target>`: một nhóm công việc có tên. Target có thể chứa một hoặc nhiều task.
-- Task: hành động cụ thể mà Ant thực hiện, chẳng hạn in thông báo, tạo thư mục hoặc biên dịch mã nguồn.
+- `<project>`: the root element, representing an Ant project and containing targets.
+- `<target>`: a named group of work. A target can contain one or more tasks.
+- Task: a specific action that Ant performs, such as printing a message, creating a directory, or compiling source code.
 
-Ví dụ dưới đây chỉ dùng task `<echo>` để in thông báo. Mục tiêu của ví dụ là hiểu cấu trúc build file và cơ chế chọn target mặc định; nó chưa biên dịch một chương trình Java.
+The example below uses only the `<echo>` task to print a message. The goal of this example is to understand the build file structure and the default target selection mechanism; it does not compile a Java program yet.
 
-## 2. Cấu trúc tối thiểu của `build.xml`
+## 2. Minimal Structure of `build.xml`
 
-Tạo một thư mục mới, chẳng hạn `ant-first-build`, rồi tạo tệp `build.xml` bên trong thư mục đó:
+Create a new directory, such as `ant-first-build`, then create a `build.xml` file inside it:
 
 ```text
 ant-first-build/
 └── build.xml
 ```
 
-Đặt nội dung sau vào `build.xml`:
+Put the following content into `build.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -38,41 +38,41 @@ ant-first-build/
 </project>
 ```
 
-Đây là một build file hoàn chỉnh. Tệp có khai báo XML, một phần tử `<project>` và một target tên `hello`. Khi chạy Ant mà không chỉ định target, Ant sẽ chọn `hello` vì thuộc tính `default` của project đang trỏ đến tên đó.
+This is a complete build file. The file has an XML declaration, a `<project>` element, and a target named `hello`. When running Ant without specifying a target, Ant selects `hello` because the project's `default` attribute points to that name.
 
-### 2.1. Phần tử gốc `<project>`
+### 2.1. The Root `<project>` Element
 
-`<project>` bao quanh toàn bộ cấu hình của một build file. Một build file có một phần tử gốc `<project>`; các target được khai báo bên trong phần tử này.
+`<project>` wraps the entire configuration of a build file. A build file has one root `<project>` element; targets are declared inside this element.
 
-Trong ví dụ:
+In the example:
 
 ```xml
 <project name="hello-ant" default="hello" basedir=".">
 ```
 
-Ba thuộc tính đang được sử dụng có ý nghĩa như sau:
+The three attributes being used mean the following:
 
-| Thuộc tính | Giá trị ví dụ | Ý nghĩa |
+| Attribute | Example Value | Meaning |
 |---|---|---|
-| `name` | `hello-ant` | Tên của project trong build file, giúp nhận diện dự án trong cấu hình và thông tin build |
-| `default` | `hello` | Tên target Ant sẽ chạy khi người dùng không chỉ định target trên dòng lệnh |
-| `basedir` | `.` | Thư mục cơ sở để phân giải các đường dẫn tương đối trong build file; dấu chấm biểu thị thư mục cơ sở của build file |
+| `name` | `hello-ant` | The name of the project in the build file, helping identify the project in configuration and build output |
+| `default` | `hello` | The name of the target Ant runs when the user does not specify a target on the command line |
+| `basedir` | `.` | The base directory for resolving relative paths in the build file; a dot denotes the build file's directory |
 
-Các thuộc tính XML phân biệt chữ hoa và chữ thường. Hãy viết đúng tên thuộc tính và đặt giá trị chuỗi trong dấu nháy. Nếu `default="hello"`, build file phải có target mang tên `hello` để lệnh chạy mặc định có thể thực hiện được.
+XML attributes are case-sensitive. Write attribute names accurately and wrap string values in quotes. If `default="hello"`, the build file must have a target named `hello` for the default run command to succeed.
 
-`basedir` đặc biệt hữu ích khi build file bắt đầu tham chiếu đến thư mục mã nguồn, thư mục đầu ra hoặc các tệp cấu hình khác. Ví dụ, nếu có thư mục `src` cùng cấp với `build.xml`, đường dẫn tương đối `src` được phân giải dựa trên thư mục cơ sở đã khai báo.
+`basedir` is especially useful when the build file starts referencing source directories, output directories, or other configuration files. For example, if there is a `src` directory at the same level as `build.xml`, the relative path `src` is resolved based on the declared base directory.
 
-### 2.2. Khai báo target bằng `<target>`
+### 2.2. Declaring a Target with `<target>`
 
-Target là một đơn vị công việc có tên trong build file. Cấu trúc cơ bản:
+A target is a named unit of work in a build file. Basic structure:
 
 ```xml
-<target name="ten-target">
-    <!-- Các task của target -->
+<target name="target-name">
+    <!-- Tasks of the target -->
 </target>
 ```
 
-Trong ví dụ ban đầu:
+In the initial example:
 
 ```xml
 <target name="hello">
@@ -80,58 +80,58 @@ Trong ví dụ ban đầu:
 </target>
 ```
 
-Thuộc tính `name` đặt tên cho target. Tên này được dùng trong thuộc tính `default` hoặc trên dòng lệnh để yêu cầu Ant chạy target cụ thể.
+The `name` attribute gives the target a name. This name is used in the `default` attribute or on the command line to tell Ant to run that specific target.
 
-Các task được đặt bên trong target sẽ được thực thi theo thứ tự xuất hiện trong build file. Ví dụ chỉ có một task `<echo>`, vì vậy Ant in một dòng thông báo khi target chạy.
+Tasks placed inside a target are executed in the order they appear in the build file. The example has only one `<echo>` task, so Ant prints one message line when the target runs.
 
-Không đặt target bên ngoài `<project>`. Mỗi target cần có tên phù hợp để có thể được tham chiếu rõ ràng. Nếu `default` trỏ đến một tên target không tồn tại, Ant không thể thực hiện yêu cầu chạy mặc định và build sẽ thất bại.
+Do not place targets outside `<project>`. Each target should have an appropriate name so it can be referenced clearly. If `default` points to a non-existent target name, Ant cannot execute the default run request and the build will fail.
 
-### 2.3. Task `<echo>`
+### 2.3. The `<echo>` Task
 
-`<echo>` là task có sẵn của Ant, dùng để ghi thông báo ra đầu ra build. Trong ví dụ:
+`<echo>` is a built-in Ant task used to write messages to the build output. In the example:
 
 ```xml
 <echo message="Hello, Apache Ant!"/>
 ```
 
-`message` là nội dung cần in. Task này giúp quan sát target có thực sự được thực thi hay không mà không cần chuẩn bị mã nguồn Java, compiler task hay thư viện bên ngoài.
+`message` is the text to print. This task helps you observe whether a target actually executed without needing to prepare Java source code, compiler tasks, or external libraries.
 
-Task có thể được viết thành phần tử XML tự đóng khi không có phần tử con, như `<echo .../>`. XML yêu cầu các phần tử phải được đóng đúng cách; nếu viết dạng mở và đóng thì phải có cặp tương ứng, ví dụ `<target>...</target>`.
+A task can be written as a self-closing XML element when it has no child elements, such as `<echo .../>`. XML requires elements to be closed properly; if written with opening and closing tags, they must form a matching pair, such as `<target>...</target>`.
 
-## 3. Target mặc định hoạt động như thế nào?
+## 3. How Does the Default Target Work?
 
-Thuộc tính `default` của `<project>` chứa **tên** target mặc định. Nó không chứa nội dung lệnh, không phải tên task và cũng không phải một từ khóa đặc biệt như `main`.
+The `default` attribute of `<project>` holds the **name** of the default target. It does not hold command text, is not a task name, and is not a special keyword like `main`.
 
-Với khai báo:
+With the declaration:
 
 ```xml
 <project name="hello-ant" default="hello" basedir=".">
 ```
 
-Ant sẽ tìm target có `name="hello"` khi bạn chạy `ant` mà không ghi tên target. Có thể hình dung luồng xử lý như sau:
+Ant looks for the target with `name="hello"` when you run `ant` without specifying a target name. You can visualize the flow as follows:
 
 ```text
-Chạy lệnh ant
+Run the ant command
       |
       v
-Ant đọc build.xml trong thư mục hiện tại
+Ant reads build.xml in the current directory
       |
       v
-Đọc thuộc tính default của project
+Read the project's default attribute
       |
       v
-Tìm target có tên tương ứng
+Find the target with the matching name
       |
       v
-Thực thi các task trong target
+Execute tasks in the target
       |
       v
-Kết thúc build
+Finish the build
 ```
 
-Nếu chạy `ant hello`, bạn đã chỉ định target tường minh trên dòng lệnh. Ant sẽ chạy target `hello` được yêu cầu; thuộc tính `default` chỉ được dùng khi không có target nào được chỉ định.
+If you run `ant hello`, you have explicitly specified the target on the command line. Ant will run the requested `hello` target; the `default` attribute is only used when no target is specified.
 
-Target mặc định không bắt buộc phải tên là `default`. Ví dụ, cả hai cách khai báo dưới đây đều hợp lệ nếu target tương ứng tồn tại:
+The default target does not have to be named `default`. For example, both declarations below are valid if the corresponding target exists:
 
 ```xml
 <project name="demo" default="build">
@@ -141,7 +141,7 @@ Target mặc định không bắt buộc phải tên là `default`. Ví dụ, c�
 </project>
 ```
 
-Hoặc:
+Or:
 
 ```xml
 <project name="demo" default="start">
@@ -151,21 +151,21 @@ Hoặc:
 </project>
 ```
 
-Điều quan trọng là giá trị của `default` phải khớp với tên target được khai báo trong project.
+What matters is that the value of `default` matches the name of a target declared in the project.
 
-## 4. Chạy build file đầu tiên
+## 4. Running Your First Build File
 
-Trước khi chạy, bảo đảm Apache Ant đã được cài đặt và lệnh `ant` có thể được gọi từ terminal. Mở terminal tại thư mục `ant-first-build`, nơi chứa `build.xml`.
+Before running, make sure Apache Ant is installed and the `ant` command can be invoked from the terminal. Open a terminal in the `ant-first-build` directory, where `build.xml` is located.
 
-### 4.1. Chạy target mặc định
+### 4.1. Running the Default Target
 
-Thực thi:
+Execute:
 
 ```bash
 ant
 ```
 
-Vì lệnh không chỉ định target, Ant sử dụng `default="hello"` trong phần tử `<project>`. Đầu ra sẽ có dạng tương tự:
+Because the command specifies no target, Ant uses `default="hello"` on the `<project>` element. The output will look similar to:
 
 ```text
 Buildfile: .../ant-first-build/build.xml
@@ -177,37 +177,37 @@ BUILD SUCCESSFUL
 Total time: ...
 ```
 
-Đường dẫn build file và thời gian thực thi phụ thuộc môi trường. Các phần cần quan sát là tên target `hello`, thông báo từ task `<echo>` và trạng thái `BUILD SUCCESSFUL`.
+The build file path and execution time depend on the environment. The parts to observe are the target name `hello`, the message from the `<echo>` task, and the `BUILD SUCCESSFUL` status.
 
-### 4.2. Chỉ định target tường minh
+### 4.2. Specifying a Target Explicitly
 
-Bạn cũng có thể yêu cầu Ant chạy target bằng tên:
+You can also ask Ant to run a target by name:
 
 ```bash
 ant hello
 ```
 
-Với build file hiện tại, kết quả của lệnh này tương tự lệnh `ant` vì `hello` cũng chính là target mặc định. Khi dự án có nhiều target, cách gọi tường minh giúp chọn đúng công việc muốn thực hiện.
+With the current build file, the result of this command is similar to `ant` because `hello` is also the default target. When a project has multiple targets, specifying the name explicitly lets you pick the exact job to perform.
 
-### 4.3. Chỉ định một build file khác
+### 4.3. Specifying a Different Build File
 
-Ant mặc định tìm tệp `build.xml` trong thư mục làm việc hiện tại. Nếu tệp có tên khác hoặc nằm ở vị trí khác, dùng tùy chọn `-f`:
+By default, Ant looks for a file named `build.xml` in the current working directory. If the file has a different name or is in another location, use the `-f` option:
 
 ```bash
 ant -f path/to/build.xml
 ```
 
-Có thể kết hợp `-f` với tên target:
+You can combine `-f` with a target name:
 
 ```bash
 ant -f path/to/build.xml hello
 ```
 
-Thay `path/to/build.xml` bằng đường dẫn thực tế trên máy. Nếu build file được chỉ định bằng `-f`, Ant đọc đúng tệp đó thay vì tự tìm `build.xml` tại thư mục hiện tại.
+Replace `path/to/build.xml` with the actual path on your machine. When a build file is specified with `-f`, Ant reads that exact file instead of automatically looking for `build.xml` in the current directory.
 
-## 5. Thử thay đổi target mặc định
+## 5. Trying to Change the Default Target
 
-Để thấy rõ vai trò của `default`, mở rộng build file thành hai target:
+To clearly see the role of `default`, extend the build file to two targets:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -224,27 +224,27 @@ Thay `path/to/build.xml` bằng đường dẫn thực tế trên máy. Nếu bu
 </project>
 ```
 
-Chạy `ant`, Ant thực thi target `info` vì `default="info"`. Chạy `ant hello`, Ant thực thi target `hello` theo yêu cầu trên dòng lệnh. Hãy thử đổi `default="info"` thành `default="hello"` rồi chạy lại `ant` để quan sát kết quả thay đổi.
+Run `ant`, and Ant executes the `info` target because `default="info"`. Run `ant hello`, and Ant executes the `hello` target as requested on the command line. Try changing `default="info"` to `default="hello"` and running `ant` again to observe the output change.
 
-Ví dụ này cho thấy tên target mặc định chỉ là một tham chiếu đến target. Bạn có thể chọn target mặc định phù hợp với công việc thường làm khi bắt đầu build dự án.
+This example shows that the default target name is simply a reference to a target. You can choose a default target suited to the task you most frequently run when building the project.
 
-## 6. Những lỗi cơ bản cần nhận biết
+## 6. Basic Errors to Recognize
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Ant báo không tìm thấy build file | Terminal đang ở thư mục không chứa `build.xml`, hoặc build file có tên khác | Chuyển đến đúng thư mục hoặc chỉ định tệp bằng `ant -f path/to/build.xml` |
-| Target mặc định không tồn tại | Giá trị `default` không khớp với bất kỳ `name` nào của target | Sửa `default` hoặc khai báo target có tên tương ứng |
-| XML parse error | Thiếu thẻ đóng, sai dấu nháy, đặt sai cấu trúc phần tử hoặc ký tự XML không hợp lệ | Kiểm tra lại cấu trúc XML, đặc biệt các cặp `<project>`, `<target>` và phần tử task |
-| Ant báo không có target được yêu cầu | Tên target trên dòng lệnh bị viết sai hoặc chưa được khai báo | Đối chiếu tên sau `ant` với thuộc tính `name` của target |
-| Lệnh `ant` không chạy được | Ant chưa được cài đặt hoặc thư mục `bin` chưa có trong `PATH` | Kiểm tra cài đặt Ant và biến môi trường trước khi chạy build file |
+| Ant reports build file not found | Terminal is in a directory without `build.xml`, or the build file has a different name | Navigate to the right directory or specify the file with `ant -f path/to/build.xml` |
+| Default target does not exist | The `default` value does not match any target `name` | Fix `default` or declare a target with the matching name |
+| XML parse error | Missing closing tag, mismatched quotes, malformed element structure, or invalid XML characters | Check the XML structure, especially `<project>`, `<target>` pairs, and task elements |
+| Ant reports requested target does not exist | Target name on the command line is misspelled or not declared | Match the name after `ant` against the target's `name` attribute |
+| `ant` command fails to run | Ant is not installed or its `bin` directory is not in `PATH` | Check Ant installation and environment variables before running the build file |
 
-XML phân biệt chữ hoa và chữ thường. Vì vậy `<project>`, `<Project>` và `<PROJECT>` không phải cùng một tên phần tử. Tương tự, hãy dùng nhất quán tên target trong `default` và `name`.
+XML is case-sensitive. Therefore, `<project>`, `<Project>`, and `<PROJECT>` are not the same element name. Similarly, keep target names consistent between `default` and `name`.
 
-## 7. Mở rộng từ build file tối thiểu
+## 7. Expanding from the Minimal Build File
 
-Khi đã hiểu `<project>` và target mặc định, bạn có thể bổ sung target khác cho các công việc riêng như `clean`, `compile` hoặc `package`. Mỗi target nên có một nhiệm vụ rõ ràng để người đọc dễ hiểu và có thể gọi riêng khi cần.
+Once you understand `<project>` and the default target, you can add other targets for specific tasks such as `clean`, `compile`, or `package`. Each target should have a clear responsibility so readers can easily understand it and invoke it independently when needed.
 
-Một target có thể phụ thuộc vào target khác thông qua thuộc tính `depends`. Ví dụ:
+A target can depend on another target via the `depends` attribute. For example:
 
 ```xml
 <project name="demo" default="build" basedir=".">
@@ -260,19 +260,19 @@ Một target có thể phụ thuộc vào target khác thông qua thuộc tính 
 </project>
 ```
 
-Khi chạy `ant`, Ant chọn target `build`. Vì `build` phụ thuộc vào `prepare`, Ant thực thi `prepare` trước, sau đó mới chạy task của `build`. Đây là bước mở rộng hữu ích sau khi cấu trúc project và target mặc định đã hoạt động.
+When running `ant`, Ant selects the `build` target. Because `build` depends on `prepare`, Ant executes `prepare` first and then runs the tasks in `build`. This is a useful expansion once the project structure and default target are working.
 
-Tuy nhiên, nếu mục tiêu chỉ là tạo build file đầu tiên, ví dụ với một target `hello` là đủ. Hãy giữ build file đơn giản cho đến khi dự án thực sự cần thêm bước tự động hóa.
+However, if the goal is simply creating your first build file, an example with a single `hello` target is enough. Keep the build file simple until the project genuinely needs more automation steps.
 
-## 8. Checklist tạo build file đầu tiên
+## 8. Checklist for Creating Your First Build File
 
-- [ ] Tạo tệp `build.xml` trong thư mục dự án.
-- [ ] Khai báo một phần tử gốc `<project>`.
-- [ ] Đặt `name` để nhận diện project.
-- [ ] Đặt `default` trỏ đến tên target sẽ chạy khi không chỉ định target trên dòng lệnh.
-- [ ] Khai báo `<target>` có `name` trùng với giá trị `default`.
-- [ ] Đặt ít nhất một task hợp lệ bên trong target, chẳng hạn `<echo>`.
-- [ ] Chạy `ant` từ thư mục chứa build file và quan sát target mặc định được thực thi.
-- [ ] Chạy `ant <target-name>` để xác nhận có thể gọi target tường minh.
+- [ ] Create `build.xml` in the project directory.
+- [ ] Declare a root `<project>` element.
+- [ ] Set `name` to identify the project.
+- [ ] Set `default` to point to the target name to run when no target is specified on the command line.
+- [ ] Declare a `<target>` whose `name` matches the `default` value.
+- [ ] Place at least one valid task inside the target, such as `<echo>`.
+- [ ] Run `ant` from the directory containing the build file and observe the default target executing.
+- [ ] Run `ant <target-name>` to confirm targets can be invoked explicitly.
 
-Khi lệnh `ant` thực thi được target mặc định và kết thúc với `BUILD SUCCESSFUL`, bạn đã có build file Ant đầu tiên. Cấu trúc `<project>` cùng thuộc tính `default` và phần tử `<target>` là nền tảng để tiếp tục tổ chức những bước build lớn hơn.
+Once the `ant` command executes the default target and finishes with `BUILD SUCCESSFUL`, you have your first Apache Ant build file. The `<project>` structure along with the `default` attribute and `<target>` elements form the foundation for organizing larger build steps.

@@ -1,79 +1,79 @@
-# Đọc một đoạn mã dưới góc nhìn người mới tiếp nhận
+# Reading Code from a Newcomer's Perspective
 
-> **Chương:** Khả năng đọc  
-> **Học phần:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Readability  
+> **Module:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — understand the properties that determine whether source code is reliable, easy to understand, and easy to change.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Đọc một đoạn mã chưa quen theo **mục tiêu hành vi**, thay vì cố ghi nhớ toàn bộ cú pháp hoặc cấu trúc dự án.
-2. Xác định **đầu vào, đầu ra, trạng thái, tác dụng phụ, phụ thuộc, điều kiện biên** và các quy tắc nghiệp vụ đang được mã thực hiện.
-3. Phân biệt **điều có thể chứng minh từ mã**, **giả định cần kiểm tra** và **câu hỏi chưa có bằng chứng**.
-4. Diễn giải một luồng Java bằng ngôn ngữ dễ hiểu, mô phỏng một số trường hợp cụ thể và tìm điểm dễ gây hiểu nhầm.
-5. Ghi lại kết quả tiếp nhận mã đủ ngắn gọn để thực hiện thay đổi an toàn, đồng thời đề xuất cải thiện khả năng đọc có căn cứ.
+1. Read an unfamiliar piece of code with a **behavioral goal**, rather than trying to memorize all syntax or project structure at once.
+2. Identify **inputs, outputs, state, side effects, dependencies, boundary conditions**, and the business rules implemented by the code.
+3. Distinguish **what can be proven from code**, **assumptions to verify**, and **questions lacking evidence**.
+4. Explain a Java flow in plain language, trace concrete cases by hand, and spot ambiguity-prone areas.
+5. Record concise onboarding notes sufficient for safe edits while proposing evidence-based readability improvements.
 
-## 1. “Dễ đọc” phải được nhìn từ người chưa biết mã
+## 1. “Readable” Must Be Judged from Someone Who Does Not Know the Code
 
-Người viết thường nhớ vì sao một biến được đặt tên như vậy, một nhánh `if` tồn tại hoặc một lời gọi có tác dụng phụ. Người mới tiếp nhận không có sẵn bối cảnh đó. Họ phải tìm cách trả lời những câu hỏi cơ bản:
+Original authors usually remember why a variable got its name, why an `if` branch exists, or which calls have side effects. A newcomer taking over the code lacks that context and must answer basic questions:
 
-- Chức năng này có nhiệm vụ gì, ai gọi nó và kết quả nào được xem là đúng?
-- Dữ liệu nào đi vào, được biến đổi thế nào rồi đi ra đâu?
-- Quy tắc nào đến từ nghiệp vụ, quy tắc nào là chi tiết kỹ thuật?
-- Điều gì xảy ra nếu đầu vào bất thường, lời gọi bên ngoài lỗi hoặc người dùng thao tác hai lần?
-- Nếu sửa một điều kiện, phần nào khác có thể bị ảnh hưởng?
+- What is this feature responsible for, who calls it, and what counts as a valid outcome?
+- Which data enters, how is it transformed, and where does it go?
+- Which rules come from business requirements, and which are technical details?
+- What happens on abnormal inputs, failed external calls, or duplicate user actions?
+- If I modify one condition, what else could be affected?
 
-**Khả năng đọc (readability)** là mức dễ dàng để người đọc xây dựng một mô hình tinh thần **đúng** về hành vi và ý định của mã. Nó liên quan chặt chẽ đến *understandability*, nhưng không đồng nghĩa với việc câu lệnh phải ngắn hoặc chỉ dùng cú pháp quen thuộc. Mã ngắn mà buộc người đọc đoán nhiều giả định có thể khó đọc hơn một đoạn dài hơn nhưng diễn đạt ranh giới và quy tắc rõ ràng.
+**Readability** is how easily a reader can build an **accurate** mental model of the code's behavior and intent. It relates closely to *understandability*, yet is not synonymous with short statements or familiar syntax alone. Short code that forces readers to guess hidden assumptions can be harder to read than longer code that states boundaries and rules clearly.
 
-Mục đích khi tiếp nhận mã là **hiểu đủ chính xác để làm việc**, không phải ngay lập tức đánh giá tác giả hay đổi toàn bộ phong cách viết.
+The goal when taking over code is to **understand accurately enough to do the job**, not to immediately judge the author or rewrite every style preference.
 
-### Chi phí nhận thức của một đoạn mã
+### Cognitive Cost of a Code Snippet
 
-| Điều người đọc phải làm | Dấu hiệu gây tốn công | Dấu hiệu giúp đọc nhanh |
+| What the reader must do | High-effort signs | Fast-comprehension signs |
 | --- | --- | --- |
-| Nhận diện ý định | Hàm `run()`, `doIt()`, biến `x`, `tmp` | Tên nêu mục đích: `calculateAmountDue()`, `expiresAt` |
-| Theo luồng điều khiển | Nhiều nhánh lồng nhau, `return` nằm rải rác | Điều kiện có nghĩa rõ và điểm thoát dễ tìm |
-| Theo dữ liệu | Một biến bị thay đổi nhiều lần, đơn vị không rõ | Giá trị trung gian có tên và đơn vị rõ |
-| Theo tác dụng phụ | Câu lệnh đọc dữ liệu, ghi DB, gọi mạng bị trộn | Ranh giới tính toán và I/O nhìn thấy được |
-| Kiểm tra giả định | “Ai cũng biết” đầu vào hợp lệ | Có hợp đồng, validation và ví dụ trường hợp biên |
-| Tìm ngữ cảnh | Logic phụ thuộc nhiều hàm ẩn và global state | Các phụ thuộc thể hiện qua tham số/constructor |
+| Identify intent | Methods `run()`, `doIt()`, variables `x`, `tmp` | Purpose-stating names: `calculateAmountDue()`, `expiresAt` |
+| Follow control flow | Deeply nested branches, scattered `return` statements | Clear conditions and easy-to-find exit points |
+| Track data | One variable mutated repeatedly, unclear units | Intermediate values with clear names and units |
+| Track side effects | Data reads, DB writes, and network calls mixed together | Visible boundary between calculation and I/O |
+| Check assumptions | “Everyone knows” inputs are valid | Explicit contracts, validation, and boundary examples |
+| Find context | Logic depends on hidden methods and global state | Dependencies passed explicitly via parameters/constructors |
 
-Những dấu hiệu này **không phải quy tắc tuyệt đối**. Một thuật toán vốn phức tạp không thể tự biến thành đơn giản chỉ nhờ đổi tên biến; đôi khi việc tách quá nhiều hàm khiến người đọc phải chuyển file liên tục. Hãy đánh giá mức dễ hiểu bằng **công việc đọc thật**.
+These signs are **not absolute laws**. An inherently complex algorithm does not become simple just by renaming variables; conversely, splitting into too many methods forces readers to hop files continuously. Evaluate understandability by **actual reading work**.
 
-## 2. Đặt mục tiêu đọc trước khi đi vào từng dòng
+## 2. Set a Reading Goal Before Inspecting Line by Line
 
-Người mới tiếp nhận dễ rơi vào hai cực: đọc từ đầu đến cuối không có mục tiêu, hoặc thấy một chi tiết lạ là lập tức sửa. Trước khi xem kỹ đoạn mã, nên xác định câu hỏi cần trả lời.
+Newcomers easily fall into two extremes: reading aimlessly from top to bottom, or immediately refactoring the first unfamiliar line they see. Before diving deep, define the question you need answered.
 
-Ví dụ bạn nhận yêu cầu: “Hãy xác minh cách hệ thống tính tiền thanh toán cho khách VIP khi có mã giảm giá.” Mục tiêu đọc lúc này là:
+For example, suppose you are asked: “Verify how the system calculates checkout totals for VIP customers when a promo code is applied.” Your reading goals are:
 
-1. Xác định hàm thực sự tính số tiền.
-2. Tìm điều kiện áp dụng ưu đãi, thứ tự tính và cách làm tròn.
-3. Hiểu số tiền được truyền tới đâu và ghi lại ở đâu.
-4. Biết những trường hợp chưa có bằng chứng để hỏi người phụ trách nghiệp vụ.
+1. Locate the method that actually computes the amount.
+2. Find eligibility conditions, calculation order, and rounding rules.
+3. See where the resulting amount is passed and persisted.
+4. Identify gaps lacking evidence to ask the business owner.
 
-Chưa cần hiểu toàn bộ framework, hệ thống đăng nhập hay cấu hình triển khai nếu chúng không ảnh hưởng đến câu hỏi đang xử lý. Tuy nhiên, phải mở rộng phạm vi khi phát hiện phụ thuộc có thể thay đổi kết quả.
+You do not yet need to understand the entire framework, authentication system, or deployment config if they do not affect the question at hand. However, widen your scope whenever you spot a dependency that could alter the outcome.
 
-**Đơn vị cần đọc** nên là một lát cắt hành vi: từ điểm gọi và dữ liệu vào, đi qua quy tắc chính, tới kết quả hoặc tác dụng phụ. Người đọc có thể phác thảo:
+**The unit of reading** should be a vertical slice of behavior: from entry point and inputs, through core rules, to outcomes or side effects. Readers can sketch:
 
 ~~~text
-Yêu cầu sử dụng tính năng
+Feature invocation
       ↓
-Điểm vào / caller
+Entry point / caller
       ↓
-Hàm chịu trách nhiệm chính
+Primary responsible method
       ↓
-Các phép tính và quyết định
+Calculations and decisions
       ↓
-Lời gọi ngoài / ghi dữ liệu
+External calls / data writes
       ↓
-Kết quả, lỗi và trạng thái quan sát được
+Observable outputs, errors, and state
 ~~~
 
-Luồng trên giúp xác định **đọc tiếp ở đâu** thay vì đi ngẫu nhiên theo cây thư mục.
+This flow helps decide **what to read next** instead of wandering randomly through the directory tree.
 
-## 3. Ví dụ xuyên suốt: tiếp nhận một đoạn mã Java tính tiền đơn hàng
+## 3. Running Example: Onboarding Onto a Java Checkout Snippet
 
-Giả sử bạn mới tham gia nhóm và được giao tìm hiểu phương thức `checkout`. Bên dưới là ví dụ giả định, viết để học cách đọc và nhận diện thông tin còn thiếu. Các kiểu `Customer`, `Line`, `Payment` và `Order` được khai báo giản lược để nhìn rõ hợp đồng:
+Suppose you recently joined a team and were asked to study the `checkout` method. Below is a hypothetical example written for practicing reading and spotting missing information. `Customer`, `Line`, `Payment`, and `Order` are declared concisely so contracts stand out:
 
 ~~~java
 import java.time.Clock;
@@ -129,19 +129,19 @@ final class CheckoutService {
 }
 ~~~
 
-Đoạn mã này ngắn, nhưng người mới vẫn phải dựng lại khá nhiều ý nghĩa. Thay vì bắt đầu bằng việc đổi `s` thành tên khác, hãy đọc theo các lớp thông tin sau.
+This snippet is short, yet a newcomer must still reconstruct quite a bit of meaning. Rather than starting by renaming `s`, read through the following information layers.
 
-### 3.1. Đọc “khung” trước: chữ ký và các phụ thuộc
+### 3.1. Read the “Frame” First: Signature and Dependencies
 
-Từ chữ ký:
+From the signature:
 
 ~~~java
 Receipt checkout(Customer customer, List<Line> lines, String code)
 ~~~
 
-ta biết **dữ liệu nhận vào về mặt kiểu** là một khách hàng, danh sách dòng hàng và mã khuyến mãi; hàm trả một `Receipt`. Nhưng chưa biết `customer` có thể là `null` không, danh sách có rỗng không, số lượng âm có hợp lệ không, hay `code` có phân biệt chữ hoa/chữ thường không.
+we learn the **typed inputs** are a customer, a list of order lines, and a promo code; it returns a `Receipt`. Yet we do not yet know whether `customer` can be `null`, whether `lines` can be empty, whether negative quantities are valid, or whether `code` is case-sensitive.
 
-Từ constructor và các trường:
+From the constructor and fields:
 
 ~~~java
 private final PaymentGateway gateway;
@@ -149,165 +149,165 @@ private final OrderStore store;
 private final Clock clock;
 ~~~
 
-ta biết hàm có khả năng **gọi hệ thống thanh toán**, **lưu đơn** và **đọc thời gian**. `final` ở đây chỉ nghĩa là tham chiếu tới các phụ thuộc không được gán lại; nó **không bảo đảm bản thân các đối tượng phụ thuộc là bất biến hoặc thread-safe**.
+we see the method can **call a payment system**, **save orders**, and **read time**. Here `final` only means the references to dependencies cannot be reassigned; it **does not guarantee the dependencies themselves are immutable or thread-safe**.
 
-Chưa cần mở sâu từng lớp ngay. Hãy ghi nhận rằng `checkout` có tác dụng phụ và cần tìm hợp đồng của `PaymentGateway.charge` cùng `OrderStore.save` khi đánh giá lỗi hoặc retry.
+There is no need to open every dependency class immediately. Simply note that `checkout` produces side effects and that `PaymentGateway.charge` and `OrderStore.save` contracts must be checked when evaluating failures or retries.
 
-### 3.2. Đọc luồng điều khiển thành câu
+### 3.2. Read Control Flow as Plain Sentences
 
-Có thể diễn giải đúng theo thứ tự hiện tại:
+We can paraphrase the current order faithfully:
 
-1. Tạo biến `s` ban đầu bằng 0.
-2. Duyệt các dòng hàng, cộng `đơn giá VND × số lượng` vào `s`.
-3. Nếu khách là VIP **và tổng ban đầu lớn hơn 1.000.000 VND**, lấy `s × 90 / 100`.
-4. Nếu mã đúng chuỗi `SAVE50`, trừ tiếp 50.000 VND.
-5. Gọi `gateway.charge` với token thanh toán và số tiền sau giảm.
-6. Sau khi nhận `Payment`, lưu `Order` với thời điểm lấy từ `clock`.
-7. Trả `Receipt` chứa tham chiếu thanh toán và số tiền.
+1. Initialize `s` to 0.
+2. Iterate over lines, adding `unitPriceVnd × quantity` into `s`.
+3. If the customer is VIP **and the initial total exceeds 1,000,000 VND**, compute `s × 90 / 100`.
+4. If the code equals `"SAVE50"`, subtract 50,000 VND.
+5. Call `gateway.charge` with the payment token and discounted amount.
+6. Upon receiving `Payment`, save an `Order` with the timestamp from `clock`.
+7. Return a `Receipt` containing the payment reference and amount.
 
-Đây là **hành vi quan sát được từ code**, chưa phải chứng nhận rằng nó khớp chính sách kinh doanh. Nếu chính sách thực tế là “từ 1.000.000 trở lên”, điều kiện `>` có thể cần sửa thành `>=`; nhưng người mới chưa được phép tự suy luận đặc tả từ trực giác.
+This is **behavior observed from code**, not proof that it matches business policy. If real policy says “1,000,000 or more”, `>` might need changing to `>=`; however, newcomers must not invent specifications from intuition alone.
 
-### 3.3. Ghi tên gọi và ý nghĩa của dữ liệu
+### 3.3. Record Data Names and Meanings
 
-| Biểu thức trong mã | Ý nghĩa có thể xác nhận | Điều cần hỏi thêm |
+| Expression in code | Confirmed meaning | Open questions |
 | --- | --- | --- |
-| `s` trước điều kiện VIP | Tổng của `unitPriceVnd() * quantity()` | Giá đã gồm thuế/phí chưa? Số lượng âm có được phép? |
-| `s > 1_000_000L` | Chỉ giảm VIP khi tổng **lớn hơn** ngưỡng | Chính sách có gồm đúng ngưỡng không? |
-| `s * 90 / 100` | Giữ lại 90% theo phép toán số nguyên | Làm tròn xuống có đúng quy định không? Có nguy cơ tràn ở `s * 90` không? |
-| `"SAVE50".equals(code)` | So sánh đúng nội dung, có phân biệt hoa/thường; `code = null` trả `false` | Có cần chuẩn hóa khoảng trắng hoặc chữ hoa không? |
-| `gateway.charge(..., s)` | Có lời gọi thanh toán với giá trị `s` | Khi timeout thì giao dịch đã diễn ra chưa? Có idempotency không? |
-| `store.save(...)` | Lưu đơn sau lời gọi thanh toán thành công theo luồng hiện tại | Nếu lưu lỗi thì trạng thái thanh toán được xử lý ra sao? |
+| `s` before VIP check | Sum of `unitPriceVnd() * quantity()` | Does price already include tax/fees? Are negative quantities allowed? |
+| `s > 1_000_000L` | Applies VIP discount only when subtotal is **strictly greater than** threshold | Does policy include the exact threshold? |
+| `s * 90 / 100` | Retains 90% via integer arithmetic | Is truncation rounding specified? Can `s * 90` overflow? |
+| `"SAVE50".equals(code)` | Exact case-sensitive match; `code = null` yields `false` | Should whitespace trimming or case normalization apply? |
+| `gateway.charge(..., s)` | Invokes payment with value `s` | On timeout, did the charge happen? Is there idempotency? |
+| `store.save(...)` | Saves order after successful charge in current flow | If save fails, how is the payment state handled? |
 
-Đừng chỉ viết ghi chú kiểu “`s` là tổng tiền”. Vì `s` thay đổi ý nghĩa sau từng phép giảm, chính xác hơn nên phân biệt **subtotal**, **số tiền sau ưu đãi VIP** và **amount due**. Một tên biến duy nhất cho ba giai đoạn làm người đọc phải theo dõi lại lịch sử gán.
+Do not write vague notes like “`s` is total money”. Because `s` changes meaning after each discount, distinguish **subtotal**, **post-VIP amount**, and **amount due**. Using one variable for three stages forces readers to track assignment history.
 
-## 4. Mô phỏng dữ liệu cụ thể để xác nhận mình hiểu
+## 4. Trace Concrete Data to Verify Understanding
 
-Một cách đọc hiệu quả là tự lập bảng một vài đầu vào và **tính bằng tay theo đúng thứ tự câu lệnh**. Đừng bắt đầu bằng những trường hợp phức tạp nhất.
+An effective reading technique is tabulating a few inputs and **calculating by hand in exact statement order**. Do not start with the gnarliest cases.
 
-Với `Line(1_100_000L, 1)`, khách VIP và mã `SAVE50`:
+With `Line(1_100_000L, 1)`, VIP customer, and code `SAVE50`:
 
 ~~~text
-s ban đầu              = 0
-s sau khi cộng dòng    = 1.100.000
-VIP: 1.100.000 > 1.000.000 → đúng
-s sau VIP              = 1.100.000 × 90 / 100 = 990.000
-SAVE50                 = 990.000 - 50.000 = 940.000
-gateway.charge(..., 940.000)
-store.save(..., 940.000)
-Receipt(..., 940.000)
+initial s               = 0
+s after summing lines   = 1,100,000
+VIP: 1,100,000 > 1,000,000 → true
+s after VIP             = 1,100,000 × 90 / 100 = 990,000
+SAVE50                  = 990,000 - 50,000 = 940,000
+gateway.charge(..., 940,000)
+store.save(..., 940,000)
+Receipt(..., 940,000)
 ~~~
 
-Bảng quan sát từ đoạn mã (giả định các phụ thuộc hoạt động thành công):
+Observed behavior table (assuming dependencies succeed):
 
-| Tổng ban đầu | VIP | Mã | Số tiền được đưa tới `charge` | Điều cần chú ý |
+| Initial total | VIP | Code | Amount sent to `charge` | Notable observations |
 | ---: | :---: | --- | ---: | --- |
-| 900.000 | Có | Không có | 900.000 | Không đạt ngưỡng VIP |
-| 1.000.000 | Có | Không có | 1.000.000 | Đúng ngưỡng vẫn không giảm vì `>` |
-| 1.100.000 | Có | `SAVE50` | 940.000 | Giảm VIP trước, rồi trừ cố định |
-| 30.000 | Không | `SAVE50` | -20.000 | Mã hiện tại có thể đưa số âm cho cổng thanh toán |
-| 1.100.000 | Không | `SAVE50` | 1.050.000 | Mã giảm cố định áp dụng khi không phải VIP |
+| 900,000 | Yes | None | 900,000 | Below VIP threshold |
+| 1,000,000 | Yes | None | 1,000,000 | Exact threshold gets no discount due to `>` |
+| 1,100,000 | Yes | `SAVE50` | 940,000 | VIP percentage first, then flat deduction |
+| 30,000 | No | `SAVE50` | -20,000 | Current code can pass a negative amount to gateway |
+| 1,100,000 | No | `SAVE50` | 1,050,000 | Flat code applies for non-VIP |
 
-Trong bảng trên, **-20.000** là kết quả phép tính nhìn thấy được, không có nghĩa `PaymentGateway` sẽ chấp nhận số âm. Ta chưa biết gateway trả lỗi, từ chối hay điều chỉnh. Đó là một **khoảng trống phải kiểm tra**, đồng thời cho thấy vì sao cần tìm dấu hiệu xác thực đầu vào.
+In this table, **-20,000** is the visible arithmetic result; it does not mean `PaymentGateway` will accept negative numbers. We do not yet know whether the gateway throws, rejects, or clamps it. That is a **gap to verify**, while also showing why input validation must be checked.
 
-Ngoài giá trị mẫu, thử đi qua các ranh giới quan trọng:
+Beyond sample values, walk through key boundaries:
 
-- `lines = null`, danh sách rỗng, phần tử `null`, `quantity = 0` hoặc âm.
-- Tổng ngay dưới, đúng bằng và ngay trên mốc VIP.
-- Mã `save50`, `" SAVE50 "`, chuỗi rỗng và `null`.
-- Số lượng hoặc đơn giá đủ lớn để phép nhân/cộng `long` bị tràn.
-- Gateway lỗi, store lỗi, lời gọi timeout, hủy request hoặc gọi lại cùng một yêu cầu.
+- `lines = null`, empty list, `null` elements, `quantity = 0` or negative.
+- Totals just below, equal to, and just above the VIP threshold.
+- Codes `save50`, `" SAVE50 "`, empty string, and `null`.
+- Quantities or unit prices large enough to overflow `long` multiplication or addition.
+- Gateway error, store error, call timeout, request cancellation, or duplicate submission.
 
-Không nhất thiết trường hợp nào cũng được hỗ trợ. **Điều quan trọng là biết chương trình hiện xử lý chúng ra sao và hợp đồng mong đợi là gì.**
+Not every case has to be supported. **What matters is knowing how the program currently handles them and what the expected contract is.**
 
-## 5. Đọc theo ba lớp: dữ kiện, giả định, câu hỏi
+## 5. Read in Three Layers: Facts, Assumptions, and Questions
 
-Khi chưa quen dự án, hãy tạo bảng ghi chú ngắn để tránh biến suy đoán thành sự thật:
+When unfamiliar with a project, keep a brief note table to avoid turning guesses into facts:
 
-| Loại | Ví dụ | Cách ghi |
+| Category | Example | How to phrase |
 | --- | --- | --- |
-| **Dữ kiện từ mã** | `store.save` nằm sau `gateway.charge` | “Theo luồng này, lưu đơn xảy ra sau khi `charge` trả về.” |
-| **Giả định cần kiểm chứng** | Gateway có thể tự từ chối số tiền âm | “Chưa xem hợp đồng hoặc test của `PaymentGateway`.” |
-| **Câu hỏi nghiệp vụ** | Khách VIP đúng 1.000.000 có được giảm không? | “Cần đối chiếu chính sách hoặc người phụ trách.” |
-| **Rủi ro đã nhìn thấy** | Số tiền có thể âm trước khi gọi gateway | “Cần xác định đầu vào hợp lệ và chính sách chặn dưới.” |
-| **Phạm vi chưa kiểm tra** | Một request được gửi lại sau timeout | “Chưa biết cơ chế tránh thanh toán trùng.” |
+| **Fact from code** | `store.save` follows `gateway.charge` | “In this flow, saving the order occurs after `charge` returns.” |
+| **Assumption to verify** | Gateway might reject negative amounts itself | “Have not checked `PaymentGateway` contract or tests yet.” |
+| **Business question** | Should VIP at exactly 1,000,000 get the discount? | “Needs check against policy or product owner.” |
+| **Visible risk** | Amount can become negative before calling gateway | “Need to confirm valid inputs and floor policy.” |
+| **Unverified scope** | Same request retried after timeout | “Duplicate-charge prevention mechanism is unknown.” |
 
-Cách ghi này đặc biệt hữu ích khi code review hoặc bàn giao. Người đọc tiếp theo biết **điều gì đã xác minh**, không phải mất thời gian phân biệt câu khẳng định và phỏng đoán.
+This note style is especially valuable during code review or handoffs. The next reader knows **what is verified** and avoids wasting time separating facts from guesses.
 
-### Đọc code không đồng nghĩa hiểu toàn bộ hệ thống
+### Reading Code Does Not Mean Understanding the Whole System
 
-Các kiểu và tên phương thức giúp xây dựng giả thuyết, nhưng không cho biết chắc:
+Types and method names let you form hypotheses, yet do not prove:
 
-- `save()` có commit ngay, được chạy trong transaction hay chỉ lưu vào bộ nhớ đệm;
-- `charge()` có idempotent, đồng bộ hay gọi mạng thực;
-- `clock` dùng UTC hay múi giờ địa phương khi định dạng cho người dùng;
-- `Receipt` có được xuất ra API công khai hay được biến đổi tiếp.
+- Whether `save()` commits immediately, runs inside a transaction, or writes only to a cache;
+- Whether `charge()` is idempotent, synchronous, or makes a live network call;
+- Whether `clock` uses UTC or local time zone when formatting for users;
+- Whether `Receipt` is exposed directly on a public API or transformed further.
 
-Muốn kết luận, cần xem **hợp đồng và implementation liên quan**, test hiện có hoặc quan sát chương trình trong môi trường an toàn. Trong bài thực hành này, ta giữ những điểm đó là câu hỏi, vì không có repository triển khai thực tế nào được cung cấp cho ví dụ.
+To conclude, inspect **related contracts and implementations**, existing tests, or runtime behavior in a safe environment. In this exercise, we keep those points as open questions because no actual repository implementation accompanies the example.
 
-## 6. Tìm “đường đi” trong mã mà không đọc lan man
+## 6. Finding a “Path” Through Code Without Reading Aimlessly
 
-Khi mở một codebase lớn, có thể dùng trình tự sau:
+When opening a large codebase, follow this sequence:
 
-1. **Xác định điểm vào:** tên endpoint, command, scheduled job hoặc sự kiện gọi chức năng.
-2. **Tìm nơi thực hiện quyết định nghiệp vụ:** nơi có điều kiện, công thức hoặc quy tắc chuyển trạng thái; tìm theo tên chức năng và điểm gọi cụ thể.
-3. **Theo chiều dữ liệu:** đầu vào được tạo ở đâu, có được kiểm tra hay chuyển đổi không; kết quả đi tới những nơi nào.
-4. **Theo tác dụng phụ:** lời gọi ghi database, gửi thông báo, gọi API, cập nhật trạng thái, ghi file hoặc phát sự kiện.
-5. **Đọc hợp đồng phụ thuộc:** kiểu trả về, lỗi có thể ném, yêu cầu tiền điều kiện, khả năng retry và giao dịch.
-6. **Đối chiếu test và hành vi chạy thực tế:** xác nhận trường hợp chính, trường hợp lỗi, cạnh biên; tìm phần chưa có test.
-7. **Tóm tắt đường đi và rủi ro:** đủ để chỉ ra vị trí cần thay đổi, điều kiện đúng và điều chưa được chứng minh.
+1. **Locate the entry point:** endpoint, command, scheduled job, or event triggering the feature.
+2. **Find where business decisions occur:** conditionals, formulas, or state-transition rules; search by feature name and concrete call sites.
+3. **Follow data flow:** where inputs are created, validated, or transformed; where outputs go.
+4. **Follow side effects:** DB writes, notifications, API calls, state updates, file writes, or event emissions.
+5. **Read dependency contracts:** return types, thrown exceptions, preconditions, retryability, and transactions.
+6. **Cross-check tests and runtime behavior:** confirm happy paths, errors, and edge cases; spot missing test coverage.
+7. **Summarize the path and risks:** enough to pinpoint edit locations, conditions that must hold, and unproven areas.
 
-Có thể dùng một sơ đồ nhỏ thay cho ghi nhớ trong đầu:
+Use a small diagram instead of keeping everything in working memory:
 
 ~~~mermaid
 flowchart TD
-    A["Caller yêu cầu checkout"] --> B["CheckoutService.checkout"]
-    B --> C["Tính tổng dòng hàng"]
-    C --> D["Kiểm tra VIP và mã giảm giá"]
+    A["Caller requests checkout"] --> B["CheckoutService.checkout"]
+    B --> C["Sum order lines"]
+    C --> D["Evaluate VIP and promo code"]
     D --> E["PaymentGateway.charge"]
     E --> F["OrderStore.save"]
-    F --> G["Trả Receipt"]
-    E -. "Lỗi / timeout: chưa rõ hợp đồng" .-> U["Cần kiểm tra"]
-    F -. "Lưu thất bại sau thanh toán" .-> U
+    F --> G["Return Receipt"]
+    E -. "Error / timeout: unknown contract" .-> U["Needs verification"]
+    F -. "Save fails after payment" .-> U
 ~~~
 
-Đừng nhảy ngay tới chi tiết hạ tầng nếu mục tiêu là đọc công thức giảm giá. Tuy nhiên, **điểm chuyển qua thanh toán và lưu dữ liệu** phải được ghi nhận vì có thể khiến một thay đổi nhỏ gây hậu quả lớn.
+Do not dive straight into infrastructure details if your goal is reading discount formulas. Still, **handoff points to payment and persistence** must be noted because a small change there can have major consequences.
 
-### Khi nào cần đọc sang file khác?
+### When Should You Read Another File?
 
-Dùng câu hỏi sau để quyết định:
+Use this question to decide:
 
-> “Thông tin trong file kia có thể thay đổi kết luận của mình về đầu vào, kết quả hoặc tác dụng phụ không?”
+> “Could information in that other file change my conclusion about inputs, outputs, or side effects?”
 
-Nếu có, hãy đọc tiếp đúng hợp đồng hoặc call site liên quan. Nếu không, ghi lại mối liên hệ và quay về phạm vi cần giải quyết. Cách này tránh lạc vào toàn bộ cây phụ thuộc khi chưa cần.
+If yes, read the specific contract or call site involved. If no, note the link and return to your current scope. This keeps you from getting lost across the entire dependency graph unnecessarily.
 
-## 7. Đọc luồng điều khiển và trường hợp lỗi
+## 7. Reading Control Flow and Failure Cases
 
-Đối với người mới, nhánh thành công thường dễ nhận ra hơn các đường kết thúc khác. Khi đọc một hàm, nên đặt cạnh nhau:
+For newcomers, happy paths are usually easier to spot than failure exits. When reading a method, check these side by side:
 
-| Lát cắt | Câu hỏi quan sát |
+| Dimension | Observation questions |
 | --- | --- |
-| Trường hợp bình thường | Hàm trả kết quả gì, trạng thái nào được cập nhật? |
-| Điều kiện biên | Dấu `>` hay `>=`? Số 0, âm, rỗng và `null` ra sao? |
-| Ngoại lệ | Phương thức nào có thể ném lỗi? Lỗi có bị nuốt, chuyển đổi hoặc retry? |
-| Tác dụng phụ từng phần | Đã ghi được gì trước khi bước tiếp theo thất bại? |
-| Lặp và đồng thời | Hai lời gọi gần nhau có dùng chung trạng thái hay tạo side effect trùng? |
-| Tài nguyên | File, kết nối, transaction hoặc lock do ai sở hữu và đóng? |
+| Normal case | What does the method return, and which state is updated? |
+| Boundary conditions | `>` or `>=`? How do 0, negatives, empty, and `null` behave? |
+| Exceptions | Which calls can throw? Are errors swallowed, translated, or retried? |
+| Partial side effects | What was already persisted/sent before a later step failed? |
+| Repetition & concurrency | Can two close calls share mutable state or duplicate side effects? |
+| Resources | Who owns and closes files, connections, transactions, or locks? |
 
-Trong ví dụ, nếu `gateway.charge` ném exception, theo luồng mã hiển thị sẽ **không gọi `store.save` và không trả `Receipt`**. Nếu `charge` đã thực hiện thanh toán ở phía bên kia rồi mới xảy ra lỗi mạng, trạng thái thật vẫn cần đối soát; chỉ nhìn exception không đủ kết luận giao dịch đã thất bại.
+In the example, if `gateway.charge` throws an exception, the visible flow **skips `store.save` and returns no `Receipt`**. Yet if `charge` succeeded on the remote side right before a network error, true state still requires reconciliation; seeing an exception alone does not prove the payment failed.
 
-Nếu `store.save` ném exception sau khi `charge` trả về, phương thức cũng không trả `Receipt` nhưng đã có thể có tác dụng phụ thanh toán. Đây là một lý do quan trọng để hiểu **thứ tự thao tác**, ngay cả khi nhiệm vụ ban đầu chỉ yêu cầu đọc code chứ chưa sửa.
+If `store.save` throws after `charge` returns, the method likewise returns no `Receipt` while a payment side effect may already have happened. That is a major reason to understand **operation ordering**, even when your initial task is only reading code without editing.
 
-Đối với đồng thời, đừng mặc định `final` đồng nghĩa an toàn luồng. Hãy xem những phụ thuộc có trạng thái, vòng đời object và các ràng buộc ghi nhận duy nhất. Trong ví dụ, biến `s` là biến cục bộ nên riêng cho từng lời gọi, nhưng gateway và store có thể được dùng chung.
+Regarding concurrency, never assume `final` implies thread safety. Inspect stateful dependencies, object lifetimes, and uniqueness constraints. Here `s` is local to each invocation, whereas `gateway` and `store` may be shared.
 
-## 8. Dấu hiệu khiến người mới tiếp nhận khó hiểu
+## 8. Signs That Confuse Newcomers
 
-### 8.1. Tên không mô tả vai trò
+### 8.1. Names That Hide Roles
 
-`s`, `tmp` hoặc `handle()` bắt người đọc suy luận từ các dòng xung quanh. Tên rõ hơn có thể là `subtotalVnd`, `vipDiscountedVnd`, `amountDueVnd`. Đổi tên là cải thiện khả năng đọc khi tên mới **khớp đúng ý nghĩa tại mọi điểm sử dụng**; một tên quá tự tin nhưng sai nghĩa còn nguy hiểm hơn tên ngắn.
+`s`, `tmp`, or `handle()` force readers to deduce roles from surrounding lines. Clearer names might be `subtotalVnd`, `vipDiscountedVnd`, and `amountDueVnd`. Renaming improves readability when the new name **matches exact semantics at every point of use**; an overconfident wrong name is more dangerous than a short one.
 
-### 8.2. Biến bị thay đổi nhiều lần
+### 8.2. Variables Mutated Repeatedly
 
-Khi `s` vừa là tổng trước giảm, vừa là số sau VIP, vừa là số sau mã giảm giá, người đọc phải nhớ “phiên bản” của nó. Các bước có tên riêng thường giúp đọc một phép tính theo chuỗi nguyên nhân:
+When `s` starts as pre-discount subtotal, becomes post-VIP amount, and ends as post-coupon amount, readers must track which “version” it currently holds. Distinct named steps often help readers trace a calculation along a causal chain:
 
 ~~~java
 long subtotalVnd = sumLines(lines);
@@ -315,62 +315,62 @@ long afterVipVnd = applyVipDiscount(subtotalVnd, customer.vip());
 long amountDueVnd = applyCoupon(afterVipVnd, code);
 ~~~
 
-Ba hàm ở đây chỉ là **cách biểu đạt đề xuất**, chưa có implementation và chưa khẳng định nên trừ tiền như thế nào. Cần giữ hành vi cũ có kiểm soát hoặc thống nhất thay đổi nghiệp vụ trước khi áp dụng thực tế.
+These three helpers are merely **suggested phrasing**, without implementations or claims about how discounts should be deducted. Preserve existing behavior deliberately or confirm business changes before applying in production.
 
-### 8.3. Hằng số không có tên hoặc không rõ nguồn
+### 8.3. Unnamed Constants or Unclear Origins
 
-`1_000_000L`, `90`, `100`, `50_000L` cho biết cơ chế tính, nhưng không cho biết **lý do**, đơn vị và cách thay đổi chính sách. Đặt tên ví dụ `VIP_THRESHOLD_VND` làm rõ ý nghĩa, còn mức ngưỡng và phần trăm phải được kiểm chứng với quy tắc nghiệp vụ. Không nhất thiết phải chuyển mọi số vào file cấu hình; hãy chọn vị trí thể hiện một nguồn sự thật hợp lý.
+`1_000_000L`, `90`, `100`, and `50_000L` reveal mechanics without stating **rationale**, units, or how policy changes. Naming `VIP_THRESHOLD_VND` clarifies intent, while thresholds and percentages must still be verified against business rules. You do not need to move every number into config files; pick a single reasonable source of truth.
 
-### 8.4. Trách nhiệm bị trộn lẫn
+### 8.4. Mixed Responsibilities
 
-Phương thức `checkout` vừa tính tiền vừa gọi thanh toán và lưu dữ liệu. Người đọc không thể dễ dàng kiểm tra công thức mà không cân nhắc các phụ thuộc bên ngoài. Có thể tách **logic tính toán thuần** khỏi **điều phối side effect**, nếu việc này làm ranh giới trách nhiệm rõ và dễ kiểm thử hơn.
+`checkout` computes totals, charges payment, and persists orders all together. Readers cannot easily verify the pricing formula without worrying about external dependencies. Separating **pure calculation logic** from **side-effect orchestration** can clarify responsibility boundaries and simplify testing.
 
-Nhưng việc tách thành hàng chục lớp trung gian chỉ để tránh một hàm dài có thể làm **khả năng đọc toàn luồng** tệ hơn. Đơn vị nên được tách theo trách nhiệm có ý nghĩa, không chỉ theo số dòng.
+However, splitting into dozens of middleman layers just to avoid a long method can worsen **end-to-end flow readability**. Units should follow meaningful responsibilities, not merely line count.
 
-### 8.5. Lý do không thể suy ra từ câu lệnh
+### 8.5. Rationales That Cannot Be Deduced from Syntax
 
-Ví dụ, vì sao phải áp dụng VIP trước mã giảm giá? Đó là quyết định nghiệp vụ hoặc có thể là lỗi. Bình luận tốt giải thích **lý do và quy tắc đã được xác nhận**; bình luận như `// giảm 10%` ngay bên trên `s = s * 90 / 100` chỉ lặp lại điều đã nhìn thấy.
+For example, why must VIP apply before the promo code? That might be a business decision or a bug. Good comments explain **confirmed reasons and rules**; comments like `// 10% off` right above `s = s * 90 / 100` merely repeat what is visible.
 
-Chú thích và tài liệu có nguy cơ lỗi thời. Khi mã và comment mâu thuẫn, cần điều tra thay vì mặc định comment đúng.
+Comments and documentation risk drifting out of date. When code and comments disagree, investigate instead of assuming the comment is right.
 
-## 9. Từ đọc hiểu tới cải thiện: thay đổi từng bước có chứng cứ
+## 9. From Reading to Improving: Evidence-Based Incremental Edits
 
-Mục tiêu của người mới khi thực hiện thay đổi nhỏ thường nên là **giảm rủi ro khi sửa**, không phải thiết kế lại cả module. Quy trình có thể là:
+When a newcomer makes a small change, the priority should usually be **minimizing edit risk**, not redesigning the entire module. A sensible workflow:
 
-1. **Mô tả hành vi hiện tại:** ghi rõ các đầu vào và số tiền thực sự được tính theo mã.
-2. **Xác minh đặc tả:** hỏi về ranh giới VIP, thứ tự ưu đãi, làm tròn, số tiền tối thiểu và cách xử lý lỗi thanh toán.
-3. **Viết kiểm thử đặc tả/hồi quy phù hợp:** phân biệt test “ghi nhận hành vi cũ” với test “hành vi mong đợi mới”.
-4. **Thực hiện cải thiện dễ đọc:** đặt tên có đơn vị, tách phép tính có trách nhiệm rõ, giới hạn phạm vi tác dụng phụ nếu hợp lý.
-5. **Xử lý lỗi nghiệp vụ theo yêu cầu xác nhận:** ví dụ chặn số tiền âm hoặc thay đổi dấu `>`; coi đây là thay đổi hành vi, không gộp lặng lẽ vào refactor.
-6. **Kiểm tra lại hành vi và ranh giới tích hợp:** nhất là kết quả charge/save, lỗi, retry và những đường ảnh hưởng tới hệ thống ngoài.
-7. **Viết ghi chú bàn giao:** nêu điều đã kiểm chứng, điều được thay đổi và giới hạn còn lại.
+1. **Describe current behavior:** record inputs and exact amounts computed by the current code.
+2. **Verify specification:** check VIP thresholds, discount ordering, rounding, minimum totals, and payment failure handling.
+3. **Write characterization/regression tests:** separate tests documenting “current legacy behavior” from tests specifying “desired new behavior”.
+4. **Apply readability improvements:** unit-qualified names, clearly bounded calculation helpers, and narrower side-effect scope if appropriate.
+5. **Fix domain bugs per confirmed requirements:** e.g. blocking negative totals or changing `>` to `>=`; treat these as behavioral changes rather than sneaking them into a refactor.
+6. **Re-verify behavior and integration boundaries:** especially charge/save results, errors, retries, and external system impacts.
+7. **Write handoff notes:** state what was verified, what changed, and remaining limitations.
 
-Phân biệt hai loại công việc:
+Distinguish change types clearly:
 
-| Loại thay đổi | Ví dụ | Tiêu chí thành công |
+| Change type | Example | Success criteria |
 | --- | --- | --- |
-| **Refactor bảo toàn hành vi** | Đổi `s` thành `amountDueVnd` đúng tại vị trí sử dụng, tách công thức không đổi kết quả | Trường hợp đầu vào hợp lệ vẫn có cùng kết quả và side effect |
-| **Sửa tính đúng đắn** | Chặn tổng âm, xử lý tràn, thay `>` thành `>=` theo chính sách | Có đặc tả mới và kiểm thử chứng minh điều kiện mong đợi |
-| **Thay đổi thiết kế tích hợp** | Quản lý thanh toán/lưu đơn bằng trạng thái bền vững và idempotency | Giải quyết được tình huống lỗi/nhân đôi đã xác định, được kiểm thử ở mức tích hợp |
+| **Behavior-preserving refactor** | Rename `s` to `amountDueVnd` at its exact use site, extract formula without changing results | Valid inputs produce identical outcomes and side effects |
+| **Correctness fix** | Block negative totals, guard overflow, change `>` to `>=` per policy | Backed by updated spec and tests proving expected rules |
+| **Integration design change** | Manage payment/order saving with durable states and idempotency | Resolves identified failure/duplication scenarios, verified with integration tests |
 
-Điều này tránh lỗi thường gặp khi tiếp nhận mã: thấy một đoạn “khó coi” rồi sửa nhiều thứ cùng lúc, khiến reviewer không phân biệt được cải thiện khả năng đọc với thay đổi hành vi.
+This prevents a common onboarding mistake: seeing “messy” code and changing several things at once so reviewers cannot tell readability cleanup from behavioral changes.
 
-## 10. Đọc code cùng kiểm thử để giảm suy đoán
+## 10. Reading Code Together with Tests to Reduce Guesswork
 
-Nếu có test, hãy xem chúng như **bằng chứng bổ sung**, không phải đặc tả tuyệt đối. Một test có thể phản ánh hành vi cũ không còn mong đợi, hoặc bỏ qua trường hợp quan trọng. Quan sát test và mã cùng nhau sẽ giúp đặt câu hỏi đúng.
+When tests exist, treat them as **supporting evidence**, not an infallible spec. A test may reflect outdated behavior or omit critical cases. Inspecting tests and production code side by side helps ask sharper questions.
 
-Đối với ví dụ `checkout`, một bảng test nên xuất phát từ những điều đang cần xác minh:
+For `checkout`, a test matrix should target what needs verification:
 
-| Đầu vào/tình huống | Quan sát cần thiết | Loại bằng chứng |
+| Input / scenario | Observation needed | Evidence type |
 | --- | --- | --- |
-| VIP có tổng đúng 1.000.000 VND | Mã hiện tại không áp dụng ưu đãi VIP | Có thể xác nhận bằng phép tính và test đặc tả hiện tại |
-| VIP trên ngưỡng + `SAVE50` | Áp dụng VIP trước, rồi trừ 50.000 | Có thể xác nhận bằng fake gateway và số tiền truyền vào |
-| Tổng 30.000 + `SAVE50` | Có thể truyền -20.000 đến gateway | Cần xem giới hạn và hợp đồng cổng thanh toán |
-| `gateway.charge` thất bại | Có gọi `store.save` nữa không? | Test với fake gateway ném exception |
-| `store.save` thất bại | Hậu quả sau một charge thành công? | Cần phân tích tích hợp và chiến lược đối soát |
-| Hai yêu cầu giống nhau tới gần nhau | Có thể thu tiền hai lần không? | Cần kiểm tra idempotency ở tầng lưu trữ/thanh toán |
+| VIP with total exactly 1,000,000 VND | Current code does not apply VIP discount | Confirmed by arithmetic and characterization test |
+| VIP above threshold + `SAVE50` | Applies VIP first, then subtracts 50,000 | Confirmed with fake gateway and passed amount |
+| Subtotal 30,000 + `SAVE50` | Can pass -20,000 to gateway | Must check payment gateway limits and contract |
+| `gateway.charge` fails | Is `store.save` skipped? | Test with fake gateway throwing exception |
+| `store.save` fails | Consequences after successful charge? | Requires integration analysis and reconciliation strategy |
+| Two identical requests close together | Could customer be charged twice? | Must verify idempotency in storage/payment layers |
 
-Ví dụ JUnit 5 dưới đây minh họa **kiểm thử một hành vi quan sát được** bằng fake đơn giản, không gọi thanh toán thật. Các `record` và interface sử dụng đúng như khai báo trong ví dụ Java ở trên:
+The JUnit 5 test below illustrates **testing one observable behavior** with simple fakes, without hitting a live gateway. Records and interfaces match the Java example above:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -407,64 +407,64 @@ class CheckoutReadingTest {
 }
 ~~~
 
-Một test như vậy giúp người mới xác nhận **số tiền thực sự truyền qua ranh giới** `PaymentGateway`. Nó **không chứng minh** cổng thanh toán thật đã xử lý thành công, dữ liệu được commit bền vững, hoặc chính sách giảm giá là đúng. Những kết luận đó đòi hỏi test tích hợp và xác nhận hợp đồng nghiệp vụ.
+Such a test helps newcomers confirm the **exact amount crossing the `PaymentGateway` boundary**. It **does not prove** the real gateway succeeded, data committed durably, or the discount policy is right. Those conclusions require integration tests and business contract confirmation.
 
-Không cần viết test cho mọi dòng code. Chọn các kịch bản làm rõ ranh giới, giả định và rủi ro khi thay đổi.
+There is no need to write tests for every single line. Pick scenarios that illuminate boundaries, assumptions, and edit risks.
 
-## 11. Mẫu ghi chú tiếp nhận mã ngắn gọn
+## 11. Concise Code Onboarding Note Template
 
-Sau khi đọc, hãy thử viết một ghi chú mà đồng nghiệp chưa biết đoạn mã vẫn hiểu được:
+After reading, try writing a note a colleague unfamiliar with the snippet can understand immediately:
 
-> **Mục đích:** `CheckoutService.checkout` tính tổng tiền từ các dòng hàng, áp dụng giảm VIP và mã `SAVE50`, gửi số tiền cho gateway, lưu đơn rồi trả receipt.  
-> **Đầu vào:** `Customer`, `List<Line>`, `code`; chưa thấy validation trong phương thức này.  
-> **Quy tắc quan sát:** VIP áp dụng khi tổng lớn hơn 1.000.000 VND; nhân 90/chia 100 bằng số nguyên; `SAVE50` trừ sau VIP.  
-> **Tác dụng phụ:** `gateway.charge` trước `store.save`; ghi thời điểm từ `Clock`.  
-> **Rủi ro/câu hỏi:** tổng âm hoặc tràn; quy tắc đúng ngưỡng; timeout sau thanh toán; lưu đơn lỗi; retry trùng.  
-> **Bằng chứng cần bổ sung:** chính sách giá, test boundary, hợp đồng gateway/store và cơ chế idempotency.
+> **Purpose:** `CheckoutService.checkout` sums order lines, applies VIP discount and `SAVE50`, sends the amount to the gateway, saves the order, and returns a receipt.  
+> **Inputs:** `Customer`, `List<Line>`, `code`; no input validation seen in this method.  
+> **Observed rules:** VIP applies when subtotal exceeds 1,000,000 VND; integer arithmetic multiplies by 90 / divides by 100; `SAVE50` subtracts after VIP.  
+> **Side effects:** `gateway.charge` before `store.save`; timestamps read from `Clock`.  
+> **Risks / open questions:** negative totals or overflow; exact-threshold rule; post-charge timeouts; save failures; duplicate retries.  
+> **Evidence still needed:** pricing policy, boundary tests, gateway/store contracts, and idempotency mechanism.
 
-Mẫu này ngắn nhưng phân biệt được **điều mã đang làm** với **điều chưa được biết**. Nếu một ghi chú chỉ gồm “Code hơi rối, cần clean up”, người mới kế tiếp vẫn phải phân tích lại từ đầu.
+This template is short yet separates **what code currently does** from **what remains unknown**. A note saying only “Code is messy, needs cleanup” forces the next newcomer to analyze everything from scratch.
 
-### Checklist cho người nhận bàn giao
+### Handoff Recipient Checklist
 
-- [ ] Tôi nói được chức năng của hàm bằng một hoặc hai câu không dựa vào tên hàm.
-- [ ] Tôi biết đầu vào, đầu ra, những trạng thái được thay đổi và các lời gọi có tác dụng phụ.
-- [ ] Tôi lần theo được ít nhất một trường hợp thành công và một trường hợp lỗi.
-- [ ] Tôi đã kiểm tra các ranh giới quan trọng, đặc biệt là `null`, rỗng, 0, ngưỡng và giá trị lớn.
-- [ ] Tôi biết điều gì là bằng chứng từ mã, điều gì chỉ là phỏng đoán.
-- [ ] Tôi biết file/hợp đồng/test nào cần đọc tiếp để xác nhận các giả định có ảnh hưởng tới việc sửa.
-- [ ] Tôi có thể chỉ ra một cải thiện có lý do và cách xác minh hành vi không bị thay đổi ngoài dự kiến.
+- [ ] I can state the method's function in one or two sentences without relying on its name.
+- [ ] I know inputs, outputs, mutated states, and side-effecting calls.
+- [ ] I have traced at least one success case and one failure case.
+- [ ] I checked key boundaries, especially `null`, empty, 0, thresholds, and large values.
+- [ ] I know what is proven by code versus what is only an assumption.
+- [ ] I know which files, contracts, or tests to read next to verify assumptions affecting my edit.
+- [ ] I can identify one justified improvement and how to verify behavior stays intact.
 
-## 12. Những ngộ nhận khi mới tiếp nhận mã
+## 12. Common Misconceptions When Taking Over Code
 
-**“Đọc hết project trước mới được sửa một hàm.”** Đọc theo lát cắt hành vi thường hiệu quả hơn. Mở rộng theo phụ thuộc có liên quan trực tiếp đến kết quả hoặc side effect.
+**“I must read the entire project before touching one method.”** Reading by behavioral slices is usually far more effective. Expand along dependencies that directly affect outputs or side effects.
 
-**“Tên hàm cho biết mọi thứ nó làm.”** `checkout` có thể tính tiền, thanh toán và lưu dữ liệu; phải xác định hành vi từ implementation và hợp đồng.
+**“A method name tells everything it does.”** `checkout` may calculate totals, charge payments, and save records; verify actual behavior from implementation and contracts.
 
-**“Code ít dòng thì dễ bảo trì.”** Một biến dùng cho nhiều ý nghĩa và các quyết định ngầm có thể làm vài dòng ngắn trở nên khó hiểu.
+**“Fewer lines of code means easier maintenance.”** One variable overloaded with multiple meanings and implicit decisions can make a few short lines very hard to follow.
 
-**“Comment và test luôn là nguồn sự thật tuyệt đối.”** Chúng là bằng chứng cần đối chiếu với đặc tả và hành vi đang chạy; có thể bị lỗi thời hoặc thiếu tình huống.
+**“Comments and tests are always the absolute source of truth.”** They are evidence to cross-check against specs and running behavior; they can be stale or miss cases.
 
-**“Thấy điều kiện lạ là chắc chắn bug.”** Điều kiện khác trực giác có thể xuất phát từ yêu cầu nghiệp vụ. Ghi nhận, mô phỏng trường hợp biên và kiểm chứng trước khi đổi.
+**“Seeing an odd condition means it's definitely a bug.”** Counterintuitive conditions may reflect real business rules. Document, trace boundary cases, and verify before changing.
 
-**“Đổi tên và tách hàm là đủ để code đúng.”** Những việc này giúp khả năng đọc nếu làm hợp lý, nhưng không tự sửa chính sách sai, tràn số, tác dụng phụ thiếu nhất quán hoặc phân quyền.
+**“Renaming and extracting methods are enough to make code right.”** Those improve readability when done well, yet do not fix wrong policies, overflows, inconsistent side effects, or missing authorization.
 
-**“Chạy thành công một trường hợp là đã hiểu.”** Cần đọc trường hợp lỗi, biên và cách dữ liệu đi qua các phụ thuộc để có mô hình tinh thần đủ tin cậy.
+**“Getting one case to pass means I understand it.”** You must inspect failure cases, boundaries, and how data travels across dependencies to build a reliable mental model.
 
-**“Người mới hỏi nhiều là vì họ chưa đủ giỏi.”** Nếu một đoạn mã thường xuyên buộc người tiếp nhận phải đoán đơn vị, phạm vi trách nhiệm và giả định ẩn, đó là tín hiệu hữu ích để cải thiện khả năng đọc của hệ thống.
+**“Newcomers ask lots of questions because they aren't skilled enough.”** If code repeatedly forces newcomers to guess units, responsibility scope, and hidden assumptions, that is a useful signal to improve the system's readability.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Khi được giao sửa một hàm lạ, ba câu hỏi đầu tiên bạn nên xác định là gì? Vì sao không nên mở tất cả file phụ thuộc ngay lập tức?
-2. Trong ví dụ `checkout`, giá trị `s` biểu thị những ý nghĩa nào ở các giai đoạn khác nhau? Hãy đề xuất tên giúp người đọc theo dõi.
-3. Khách VIP có tổng đúng 1.000.000 VND có được giảm theo mã hiện tại không? Vì sao điều này chưa đủ để kết luận chương trình sai?
-4. Nếu tổng 30.000 VND và dùng `SAVE50`, số tiền truyền cho gateway là bao nhiêu? Những điều gì còn phải kiểm tra?
-5. Khi `gateway.charge` đã xử lý nhưng `store.save` thất bại, người đọc cần tìm hợp đồng hoặc test nào trước khi sửa?
-6. So sánh một **dữ kiện**, một **giả định** và một **câu hỏi nghiệp vụ** dựa trên đoạn mã ở phần 3.
-7. Một bình luận ghi “Mã giảm giá áp dụng trước VIP” nhưng code lại tính VIP trước. Bạn sẽ xử lý mâu thuẫn này ra sao?
-8. Vì sao việc đổi `>` thành `>=` không nên được coi là refactor thuần túy?
-9. Hãy thiết kế hai trường hợp kiểm thử giúp người mới hiểu ranh giới thanh toán/lưu dữ liệu mà không gọi cổng thanh toán thật.
-10. Hãy viết một đoạn bàn giao năm câu mô tả mục đích, dòng dữ liệu, quy tắc đã thấy, tác dụng phụ và phần còn chưa rõ.
+1. When assigned to fix an unfamiliar method, what are the first three questions you should clarify? Why avoid opening every dependency file immediately?
+2. In the `checkout` example, what different meanings does `s` represent across stages? Propose names that help readers follow along.
+3. Under the current code, does a VIP customer with a subtotal of exactly 1,000,000 VND receive the discount? Why is that alone insufficient to conclude the code is buggy?
+4. With a subtotal of 30,000 VND and `SAVE50`, what amount is passed to the gateway? What else needs checking?
+5. When `gateway.charge` succeeds yet `store.save` fails, which contracts or tests must a reader inspect before editing?
+6. Contrast one **fact**, one **assumption**, and one **business question** based on the snippet in section 3.
+7. A comment says “Coupon applies before VIP” while code applies VIP first. How would you resolve this contradiction?
+8. Why should changing `>` to `>=` not be treated as a pure refactor?
+9. Design two test cases helping newcomers understand the payment/persistence boundary without calling a live payment gateway.
+10. Write a five-sentence handoff summary covering purpose, data flow, observed rules, side effects, and remaining unknowns.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Đọc mã tốt là tái dựng được hành vi và ranh giới trách nhiệm một cách có bằng chứng.** Hãy bắt đầu từ mục tiêu, đi theo đầu vào → quyết định → tác dụng phụ → kết quả, mô phỏng dữ liệu cụ thể, đọc cả trường hợp lỗi và ghi tách bạch điều đã biết với điều cần xác minh. Khi người mới có thể hiểu và kiểm tra một thay đổi mà không phải đoán quá nhiều, khả năng đọc đã trở thành một thuộc tính chất lượng có giá trị thực tế.
+**Good code reading means reconstructing behavior and responsibility boundaries with evidence.** Start from a goal, follow inputs → decisions → side effects → outputs, trace concrete data by hand, inspect failure paths, and clearly separate known facts from items needing verification. When newcomers can understand and verify changes without excessive guesswork, readability has become a practical quality attribute.

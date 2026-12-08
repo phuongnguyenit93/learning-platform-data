@@ -1,127 +1,127 @@
-# Phân biệt kiểm tra build với việc thiết kế nội dung kiểm thử
+# Distinguishing Build Verification from Test Content Design
 
-## 1. Cổng chất lượng của Maven kiểm tra điều gì — và không kiểm tra điều gì?
+## 1. What Does a Maven Quality Gate Check — and What Does It Miss?
 
-Một dự án Java có thể nhận kết quả `BUILD SUCCESS` sau lệnh `mvn verify`, trong khi vẫn tính sai phí, bỏ sót tình huống biên hoặc làm mất dữ liệu ở môi trường thực tế. Nghịch lý này xuất hiện khi chúng ta đánh đồng hai hoạt động:
+A Java project can receive `BUILD SUCCESS` from `mvn verify` while still miscalculating fees, missing edge cases, or corrupting data in production. This paradox arises when we conflate two distinct activities:
 
-- **Kiểm tra build (build verification/quality gate):** xác nhận một tập quy tắc **đã được thiết lập** được thực thi và không vi phạm. Các quy tắc có thể là biên dịch thành công, unit/integration tests pass, không có test nào bị bỏ qua ngoài chủ đích, coverage đạt ngưỡng, cấu hình JDK đúng, dependency policy không vi phạm hoặc kiểm tra bảo mật đã chạy.
-- **Thiết kế nội dung kiểm thử (test design):** quyết định **điều gì phải được kiểm chứng**, kết quả nào đúng, dữ liệu đầu vào nào đại diện cho yêu cầu, tình huống biên/lỗi/rủi ro nào phải có, và bằng chứng nào chứng minh hành vi ứng dụng đáp ứng hợp đồng nghiệp vụ.
+- **Build verification (quality gate):** confirms that a **predefined** set of rules executed without violations. Rules might include clean compilation, passing unit/integration tests, zero unintended skipped tests, meeting coverage thresholds, valid JDK settings, dependency policy compliance, or security scans completing.
+- **Test content design (test design):** decides **what must be verified**, what the right outcome is, which input data represents requirements, which boundary/error/risk scenarios are mandatory, and what evidence proves the application satisfies its business contract.
 
-**Build gate là bộ máy thực thi và ra quyết định theo tiêu chí; test design là quá trình lựa chọn tiêu chí và các tình huống có ý nghĩa.** Không bên nào thay thế bên nào.
+**A build gate is the execution engine and rule evaluator; test design is the craft of choosing meaningful criteria and scenarios.** Neither replaces the other.
 
 ```text
-Yêu cầu và rủi ro nghiệp vụ
+Business requirements and risks
             |
             v
-Thiết kế kịch bản, dữ liệu, expected result
+Design scenarios, test data, expected results
             |
             v
-Viết test code (JUnit, contract/IT/E2E, ...)
+Write test code (JUnit, contract/IT/E2E, ...)
             |
             v
 Maven lifecycle + plugins + quality rules
             |
             v
-Report tests/coverage/static analysis/security
+Test / coverage / static analysis / security reports
             |
             v
-Cổng chất lượng: PASS / FAIL theo tiêu chí
+Quality gate: PASS / FAIL per criteria
             |
             v
-Đánh giá rủi ro còn lại và quyết định release
+Assess residual risk and release decision
 ```
 
-Một hệ thống có thể rơi vào bốn tình trạng:
+A system can fall into four states:
 
-| Nội dung test | Build gate | Ý nghĩa |
+| Test Content | Build Gate | Meaning |
 | --- | --- | --- |
-| Tốt, phản ánh yêu cầu và rủi ro | Được cấu hình đúng, thực thi đủ | Bằng chứng chất lượng đáng tin hơn; vẫn không chứng minh không có lỗi |
-| Yếu, chỉ thử happy path | Xanh | **Xanh giả về mặt kỳ vọng chất lượng:** plugin làm đúng việc, nhưng thiếu những kiểm tra cần thiết |
-| Tốt | Không chạy hoặc bị skip/ignore | Test có giá trị nhưng **không được dùng làm cổng chặn lỗi** |
-| Yếu | Cấu hình quá nghiêm hoặc không ổn định | Build đỏ liên tục nhưng chưa chắc đang chặn đúng loại rủi ro |
+| Strong, reflects requirements and risks | Properly configured and fully executed | More trustworthy quality evidence; still does not prove zero defects |
+| Weak, tests only happy paths | Green | **False green against quality expectations:** plugins worked, yet essential checks are missing |
+| Strong | Not run or skipped/ignored | Tests have value, yet **cannot act as a blocking gate** |
+| Weak | Overly rigid or flaky | Build stays red constantly without blocking the right risks |
 
-Không nên ghi “đã kiểm thử đầy đủ” chỉ vì `mvn test` hoặc `mvn verify` trả exit code `0`. Cần biết **đã chạy những tests nào, chúng xác minh yêu cầu gì, đã phát hiện được những lỗi giả định nào và còn thiếu gì**.
+Never write "thoroughly tested" merely because `mvn test` or `mvn verify` exited with `0`. You must know **which tests ran, which requirements they verify, which faulty assumptions they catch, and what gaps remain**.
 
-## 2. Đặt đúng tên từng loại bằng chứng
+## 2. Naming Each Type of Evidence Accurately
 
-| Thành phần | Câu hỏi nó trả lời tốt | Câu hỏi nó không thể tự trả lời |
+| Component | Question It Answers Well | Question It Cannot Answer Alone |
 | --- | --- | --- |
-| Java Compiler Plugin | Source có biên dịch được theo release/target JDK không? | Thuật toán có đúng với yêu cầu không? |
-| Maven Surefire Plugin | Những unit tests được phát hiện/chạy ở phase `test` có pass không? | Có đủ test case nghiệp vụ cần thiết chưa? |
-| Maven Failsafe Plugin | Những integration tests được cấu hình ở `integration-test`/`verify` có pass không? | Mọi môi trường production/hệ thống ngoài có tương thích không? |
-| Maven Enforcer Plugin | Maven/JDK/dependency/version constraints có thỏa rule không? | Logic nghiệp vụ có chính xác không? |
-| JaCoCo | Những instructions/branches đã thực sự được thực thi trong JVM có agent không? | Assertion có đúng, oracle độc lập và các yêu cầu có được kiểm thử không? |
-| Checkstyle/PMD/SpotBugs | Có vi phạm những quy tắc style/static analysis đã cấu hình không? | Runtime behavior trong mọi kịch bản có đúng không? |
-| Dependency/security scanning | Có vấn đề dependency/vulnerability được công cụ nhận diện không? | Không có lỗi zero-day hoặc lỗi nghiệp vụ? |
-| JUnit assertions và IT contracts | Actual output có khớp expected result do test mô tả không? | Expected result có được chọn đúng từ requirement không? |
-| Review/test design | Bộ kịch bản có bám rủi ro/requirements/boundaries không? | Nó không tự chạy/ghi report nếu thiếu automation |
-| CI pipeline | Những jobs bắt buộc có chạy đúng phiên bản/commit và pass không? | Nó không bảo đảm những tests chưa từng viết sẽ được phát hiện |
+| Java Compiler Plugin | Does source compile against target/release JDK? | Is the algorithm faithful to requirements? |
+| Maven Surefire Plugin | Did unit tests discovered/executed in `test` pass? | Are enough business test cases present? |
+| Maven Failsafe Plugin | Did integration tests configured in `integration-test`/`verify` pass? | Are all production/external environments compatible? |
+| Maven Enforcer Plugin | Do Maven/JDK/dependency/version constraints satisfy rules? | Is business logic correct? |
+| JaCoCo | Which instructions/branches actually ran inside an instrumented JVM? | Are assertions right, oracles independent, and requirements tested? |
+| Checkstyle/PMD/SpotBugs | Were configured style/static analysis rules violated? | Is runtime behavior right across all scenarios? |
+| Dependency/security scanning | Were known dependency/vulnerability issues flagged? | Are zero-day or business logic flaws absent? |
+| JUnit assertions & IT contracts | Does actual output match test-defined expected results? | Were expected results derived accurately from specs? |
+| Review / test design | Does the suite trace to risks, requirements, and boundaries? | Does not run or report itself without automation |
+| CI pipeline | Did required jobs run on the exact commit/versions and pass? | Cannot ensure unwritten tests will be caught |
 
-**Nguyên tắc:** hãy tách “công cụ chạy đúng” khỏi “chúng ta đã hỏi đúng câu hỏi”.
+**Principle:** separate "the tool ran properly" from "we asked the right questions."
 
-## 3. Maven lifecycle: `test`, `package` và `verify` không giống nhau
+## 3. Maven Lifecycle: `test`, `package`, and `verify` Are Not Identical
 
-Với Maven project `packaging=jar`:
+For a `packaging=jar` Maven project:
 
 ```text
 validate
   |
 compile               -> compiler:compile
   |
-test-compile           -> compiler:testCompile
+test-compile          -> compiler:testCompile
   |
-test                   -> surefire:test
+test                  -> surefire:test
   |
-package                -> jar:jar
+package               -> jar:jar
   |
 pre-integration-test
   |
-integration-test        -> failsafe:integration-test, nếu đã bind
+integration-test      -> failsafe:integration-test, if bound
   |
-post-integration-test  -> dọn test environment, nếu có executions
+post-integration-test -> cleans test environment, if executions exist
   |
-verify                 -> failsafe:verify và các checks, nếu đã bind
+verify                -> failsafe:verify and checks, if bound
 ```
 
-Các điểm quan trọng:
+Key takeaways:
 
-1. `mvn test` chạy các phases đến `test`: compile main/test sources và **Surefire unit tests** trong cấu hình phổ biến.
-2. `mvn package` đi qua `test` trước khi tạo JAR: có thể chạy unit tests, **không tự bao gồm full Failsafe verification**.
-3. `mvn verify` đi qua `package`, rồi các phases cho integration tests và các quality checks được bind phù hợp.
-4. Failsafe không chạy chỉ vì file tên `*IT.java` có trong `src/test/java`: phải có plugin/execution tương ứng.
-5. Failsafe được thiết kế để báo lỗi test ở `verify`, cho phép `post-integration-test` cleanup chạy sau integration tests. **Đừng lấy riêng `mvn integration-test` làm quality gate cuối**.
-6. `verify` không tự quét chất lượng ngoài nội dung/plugin executions đã cấu hình. Một project không có tests hay rules vẫn có thể `BUILD SUCCESS`.
+1. `mvn test` executes phases through `test`: compiling main/test sources and running **Surefire unit tests** in standard configurations.
+2. `mvn package` passes through `test` before building the JAR: it runs unit tests, **without automatically including full Failsafe verification**.
+3. `mvn verify` passes through `package`, then executes integration test phases and properly bound quality checks.
+4. Failsafe does not run simply because `*IT.java` exists in `src/test/java`: plugin executions must be declared.
+5. Failsafe is designed to report test failures at `verify`, allowing `post-integration-test` cleanup to run after integration tests. **Never treat `mvn integration-test` alone as the final quality gate.**
+6. `verify` does not inspect quality beyond configured contents and plugin executions. A project with zero tests or rules can still finish with `BUILD SUCCESS`.
 
-### “Maven build đỏ” cũng không cho biết ngay lỗi ở đâu
+### "Red Maven Build" Does Not Immediately Tell You Where It Broke
 
-- `compile` fail: lỗi cú pháp/types/import/runtime API level.
-- `test` fail: Surefire gặp assertion/exception/fork error.
-- `package` fail: JAR/WAR/manifest/shading plugin lỗi.
-- `integration-test`/`verify` fail: Failsafe tests, cleanup hoặc quality checker lỗi.
-- `enforcer:enforce` fail: rule môi trường/dependency không thỏa.
-- `jacoco:check` fail: coverage metric dưới threshold.
-- Build infrastructure fail: repo timeout, Docker unavailable, credentials, cache/quota.
+- `compile` fails: syntax, type, import, or API-level error.
+- `test` fails: Surefire assertion failure, exception, or fork failure.
+- `package` fails: JAR/WAR/manifest/shading plugin error.
+- `integration-test`/`verify` fails: Failsafe tests, cleanup, or quality checker failed.
+- `enforcer:enforce` fails: environment or dependency rule violated.
+- `jacoco:check` fails: coverage metric fell below threshold.
+- Build infrastructure fails: repo timeout, Docker unavailable, credentials, cache/quota.
 
-Tất cả có thể tạo non-zero exit, nhưng **cách khắc phục khác nhau**. Không nên sửa test assertion khi lỗi thực ra do Maven repository không truy cập được.
+All yield nonzero exit codes, yet **each demands a different fix**. Never tweak a test assertion when the real failure is an unreachable Maven repository.
 
-## 4. Thiết kế test bắt đầu từ yêu cầu, không bắt đầu từ plugin
+## 4. Test Design Starts from Requirements, Not from Plugins
 
-Quy trình đúng thường là:
+A sound workflow typically follows:
 
-1. Thu thập **requirements/acceptance criteria**: ứng dụng cần làm gì và điều gì bị cấm?
-2. Chia **lớp kiểm thử**: unit, integration, API/contract, end-to-end, security/performance khi phù hợp.
-3. Xác định **test oracle**: giá trị đúng là gì, lấy từ đặc tả/luật độc lập nào?
-4. Chọn **test data theo risk**: happy path, invalid input, equivalence classes, giá trị biên, trạng thái, sequence, concurrency và failure recovery.
-5. Viết tests cô lập, deterministic, có assertions cụ thể, phản hồi hữu ích.
-6. Đưa tests vào Maven lifecycle đúng plugin/phase để build gate có thể thực thi và chặn regression.
-7. Kiểm tra báo cáo và coverage/mutation khi thích hợp, rồi duy trì khi yêu cầu thay đổi.
+1. Gather **requirements / acceptance criteria**: what must the application do and what must it reject?
+2. Partition **test layers**: unit, integration, API/contract, end-to-end, security/performance as appropriate.
+3. Define **test oracles**: what is the true expected value, and which independent spec/rule defines it?
+4. Select **risk-based test data**: happy paths, invalid inputs, equivalence classes, boundaries, states, sequences, concurrency, and failure recovery.
+5. Write isolated, deterministic tests with exact assertions and clear diagnostics.
+6. Integrate tests into the Maven lifecycle via the right plugins/phases so build gates execute them and block regressions.
+7. Review reports and coverage/mutation data where helpful, maintaining tests as requirements evolve.
 
-**Oracle là điểm phân biệt rất lớn**: `assertEquals(actual, actual)` luôn pass nhưng hầu như vô nghĩa. Một test chỉ kiểm tra kết quả “khác null” không xác minh con số phí hay quy tắc giảm giá đúng.
+**The oracle is the decisive differentiator:** `assertEquals(actual, actual)` always passes yet proves nothing. A test checking only "non-null" cannot verify a fee calculation or discount rule.
 
-### Ví dụ test yếu nhưng luôn xanh
+### Example of a Weak Test That Always Stays Green
 
 ```java
-// Đoạn minh họa phản ví dụ, KHÔNG thay cho bộ test nên có.
+// Counter-example illustration, NOT a replacement for real tests.
 @Test
 void canCallMethod() {
     long actual = PriceRule.payableCents(10_000, true);
@@ -129,9 +129,9 @@ void canCallMethod() {
 }
 ```
 
-Nếu quy tắc đúng phải trả `9_000`, nhưng implementation lỗi trả `10_000`, test trên **vẫn pass**. Maven Surefire không thể suy ra expected value mà bạn chưa mô tả.
+If the right rule requires `9_000` while buggy code returns `10_000`, this test **still passes**. Maven Surefire cannot infer an expected value you never specified.
 
-Một test mạnh hơn:
+A stronger test:
 
 ```java
 @Test
@@ -140,57 +140,57 @@ void memberGetsTenPercentDiscountAtThreshold() {
 }
 ```
 
-Ở đây giá trị `9_000` đến từ **yêu cầu nghiệp vụ**, không phải copy công thức từ implementation.
+Here `9_000` comes directly from **the business requirement**, not copied from the implementation formula.
 
-## 5. Bài toán ví dụ: quy tắc giá cuối cùng theo số xu
+## 5. Example Problem: Final Price Rule in Cents
 
-Ta thiết kế một yêu cầu nhỏ để quan sát sự khác biệt giữa build và test design.
+Let us design a small requirement to observe the gap between build verification and test design.
 
-**Hợp đồng nghiệp vụ:**
+**Business contract:**
 
-- Dữ liệu `subtotalCents` là số nguyên `long`, đơn vị **cent** (hoặc đơn vị tiền nhỏ nhất), không âm.
-- Nếu **không phải thành viên**: không giảm giá.
-- Nếu **là thành viên** và `subtotalCents < 10_000`: không giảm giá.
-- Nếu **là thành viên** và `subtotalCents >= 10_000`: giảm **10% giá trị trước giảm**.
-- Số tiền giảm được **làm tròn xuống đến cent nguyên**: discount `= subtotalCents / 10` với phép chia nguyên.
-- Giá cuối `payableCents = subtotalCents - discount`.
-- Với input âm: ném `IllegalArgumentException`, không tự quy đổi thành 0.
+- `subtotalCents` is a non-negative `long` integer in **cents** (or smallest currency unit).
+- If **non-member**: no discount.
+- If **member** and `subtotalCents < 10_000`: no discount.
+- If **member** and `subtotalCents >= 10_000`: **10% off the pre-discount subtotal**.
+- Discount is **rounded down to whole cents**: `discount = subtotalCents / 10` using integer division.
+- Final price `payableCents = subtotalCents - discount`.
+- Negative input: throw `IllegalArgumentException`, never silently clamp to 0.
 
-**Đây là một quy tắc giả định cho bài học**, không đại diện cho thuế/giảm giá ngoài đời thực. Trong sản phẩm tài chính thực, việc làm tròn, thuế, hoàn tiền, tiền tệ và hạn mức phải có yêu cầu riêng.
+**This is a hypothetical rule for teaching**, not representative of real-world taxes or discounts. Real financial systems require explicit rules for rounding, taxes, refunds, currencies, and caps.
 
-### Phân lớp tương đương và giá trị biên
+### Equivalence Partitioning and Boundary Values
 
-| Tình huống | Input `(subtotal, member)` | Expected |
+| Scenario | Input `(subtotal, member)` | Expected |
 | --- | --- | --- |
-| Số tiền bằng 0 | `(0, false)` | `0` |
-| Dưới ngưỡng một cent, thành viên | `(9_999, true)` | `9_999` |
-| Đúng ngưỡng, thành viên | `(10_000, true)` | `9_000` |
-| Trên ngưỡng một cent, thành viên | `(10_001, true)` | `9_001` |
-| Không thành viên ngay ngưỡng | `(10_000, false)` | `10_000` |
-| Thành viên trên ngưỡng | `(20_000, true)` | `18_000` |
-| Kiểm tra phép chia nguyên | `(17_777, true)` | `16_000` |
-| Input âm | `(-1, true)` | Ném `IllegalArgumentException` |
+| Zero amount | `(0, false)` | `0` |
+| One cent below threshold, member | `(9_999, true)` | `9_999` |
+| Exact threshold, member | `(10_000, true)` | `9_000` |
+| One cent above threshold, member | `(10_001, true)` | `9_001` |
+| Non-member at threshold | `(10_000, false)` | `10_000` |
+| Member above threshold | `(20_000, true)` | `18_000` |
+| Integer division check | `(17_777, true)` | `16_000` |
+| Negative input | `(-1, true)` | Throws `IllegalArgumentException` |
 
-**Vì sao `17_777 -> 16_000`?** `17_777 / 10` (chia nguyên) là `1_777`; `17_777 - 1_777 = 16_000`. Nếu dùng `double` và làm tròn khác quy ước, có thể cho kết quả khác.
+**Why `17_777 -> 16_000`?** `17_777 / 10` (integer division) equals `1_777`; `17_777 - 1_777 = 16_000`. Using `double` with different rounding rules could yield another number.
 
-Điều quan trọng là kịch bản được chọn từ **hợp đồng**, không chọn chỉ để tăng dòng coverage. `9_999`, `10_000` và `10_001` phân biệt các lỗi `>` so với `>=`.
+Scenarios are derived from **the contract**, not chosen merely to hit more lines. `9_999`, `10_000`, and `10_001` distinguish `>` bugs from `>=`.
 
-### Một yêu cầu thường bị quên
+### An Often-Forgotten Requirement
 
-Ví dụ nếu requirement nói “không nhận số âm”, thì `payableCents(-1, true)` phải có expected result là **exception**, không phải một con số. Plugin không tự biết cần test exception; người thiết kế test phải bổ sung.
+If the requirement states "negative numbers are rejected," `payableCents(-1, true)` must expect an **exception**, not a numeric value. Plugins never know you need an exception test; the test designer must write it.
 
-## 6. Cấu trúc project Java 17 và POM hoàn chỉnh
+## 6. Java 17 Project Structure and Complete POM
 
-Ví dụ là một module Maven với:
+The example is a single Maven module featuring:
 
-- Unit tests của `PriceRule` do **Surefire** chạy ở phase `test`.
-- Integration-style test chạy **JAR đã package** qua một Java subprocess, do **Failsafe** chạy sau `package` và đánh giá tại `verify`.
-- **Maven Enforcer** kiểm tra Maven/JDK build constraints.
-- **JaCoCo** tạo báo cáo coverage; không giả định coverage cao đồng nghĩa assertions tốt.
-- Cấu hình `failIfNoTests=true` để CI không xanh khi vô tình không có test nào phù hợp.
-- **Java 17**, JUnit Jupiter 5.11.4, plugin versions pin.
+- Unit tests for `PriceRule` run by **Surefire** at `test`.
+- Integration-style tests running the **packaged JAR** in a Java subprocess via **Failsafe** after `package`, evaluated at `verify`.
+- **Maven Enforcer** checking Maven/JDK build constraints.
+- **JaCoCo** generating coverage reports without assuming high coverage implies good assertions.
+- `failIfNoTests=true` so CI does not stay green if zero matching tests run.
+- **Java 17**, JUnit Jupiter 5.11.4, pinned plugin versions.
 
-### Cấu trúc tệp
+### File Structure
 
 ```text
 quality-gates-demo/
@@ -204,9 +204,9 @@ quality-gates-demo/
         └── QuoteCliIT.java
 ```
 
-Không cần internet lúc **chạy ứng dụng**, nhưng lần build đầu Maven cần dependencies/plugins trong local cache hoặc repository có thể truy cập.
+No internet is needed to **run the application**, though the initial build needs dependencies/plugins in the local cache or an accessible repository.
 
-### `pom.xml` đầy đủ
+### Complete `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -333,22 +333,22 @@ Không cần internet lúc **chạy ứng dụng**, nhưng lần build đầu Ma
 </project>
 ```
 
-**Tại sao POM này là ví dụ của hai hoạt động?**
+**Why does this POM exemplify both activities?**
 
-- `enforcer:enforce` kiểm tra build environment, **không** kiểm tra quy tắc giảm giá.
-- Compiler kiểm tra Java 17 source, **không** biết kết quả `payableCents` đúng hay sai.
-- `surefire:test` chạy tests đã viết cho `PriceRule`.
-- `failsafe:integration-test` chạy tests có hậu tố `IT` nhằm xác nhận **JAR thực tế** được đóng gói và có thể chạy đúng contract.
-- `failsafe:verify` đánh giá kết quả IT sau integration-test lifecycle.
-- `failIfNoTests=true` giúp phát hiện không tìm thấy test suite ở bước tương ứng. Khi thêm module không có test trong reactor, cần điều chỉnh policy thay vì copy một cách mù quáng.
-- `jacoco:prepare-agent` đưa Java agent vào test JVM qua `argLine` của plugins theo mặc định; `jacoco:report` tạo coverage report ở `verify`.
-- POM hiện **chưa đặt ngưỡng `jacoco:check`**, vì cần xem coverage data/scope đã thu được trước khi áp threshold phù hợp; phần sau có ví dụ thiết kế gate.
+- `enforcer:enforce` verifies the build environment, **not** discount rules.
+- Compiler verifies Java 17 syntax/types, **without** knowing whether `payableCents` returns right answers.
+- `surefire:test` executes the tests written for `PriceRule`.
+- `failsafe:integration-test` executes `*IT` tests verifying the **actual packaged JAR** runs according to contract.
+- `failsafe:verify` evaluates IT results after the `integration-test` phase.
+- `failIfNoTests=true` catches missing test suites at each stage. When adding test-free modules to a reactor, tailor the policy rather than copying blindly.
+- `jacoco:prepare-agent` injects the Java agent into test JVMs via plugin `argLine` by default; `jacoco:report` emits coverage reports at `verify`.
+- The POM does **not yet configure a `jacoco:check` threshold**, because you should observe baseline coverage data/scope before imposing thresholds; a later section shows how to configure that gate.
 
-**Giới hạn phạm vi:** các Maven plugins được pin để demo tương thích. Cùng một version plugin có thể có behavior đặc thù theo JDK, local repository và test provider; luôn đối chiếu logs/reports thực tế.
+**Scope limitation:** Maven plugins are pinned for demo compatibility. A given plugin version can behave slightly differently across JDKs, local repositories, and test providers; always verify against actual logs and reports.
 
-## 7. Production code: `PriceRule.java`
+## 7. Production Code: `PriceRule.java`
 
-Tạo `src/main/java/dev/lesson/quality/PriceRule.java`:
+Create `src/main/java/dev/lesson/quality/PriceRule.java`:
 
 ```java
 package dev.lesson.quality;
@@ -373,21 +373,21 @@ public final class PriceRule {
 }
 ```
 
-Đây là implementation đúng với contract của mục 5:
+This implementation matches the contract in Section 5:
 
-- Không có floating-point currency arithmetic.
-- Thành viên chỉ được giảm 10% từ ngưỡng `10_000` trở lên.
-- Chiết khấu là phép chia nguyên, làm tròn xuống phần cent lẻ.
-- Input âm bị từ chối tường minh.
-- Hàm **pure**: không đọc database, thời gian, random hay network, rất phù hợp cho unit tests.
+- No floating-point currency math.
+- Members receive 10% off only at `10_000` or higher.
+- Discount uses integer division, truncating fractional cents.
+- Negative inputs are explicitly rejected.
+- **Pure** function: no database, clock, randomness, or network, ideal for unit tests.
 
-### Tại sao dùng `long` thay `double`?
+### Why `long` Instead of `double`?
 
-Tiền tệ nên biểu diễn theo đơn vị nhỏ nhất hoặc kiểu decimal được quy định; `double` có thể có lỗi biểu diễn số thập phân. Với ví dụ đơn giản, `long` cents cho expected values chính xác, dễ test biên. Trong hệ thống thực vẫn cần xét overflow, currency precision và tax policy; nếu thêm các phép nhân/tổng không an toàn, có thể cân nhắc `Math.addExact`/`Math.multiplyExact` hoặc `BigDecimal`.
+Money should be represented in smallest units or a dedicated decimal type; `double` introduces binary floating-point representation errors. In this simple example, `long` cents provide exact expected values and clean boundary testing. Production systems must also account for overflow, currency precision, and tax rules; for unsafe additions/multiplications, consider `Math.addExact`/`Math.multiplyExact` or `BigDecimal`.
 
-## 8. Entry point để kiểm tra JAR runtime: `QuoteCli.java`
+## 8. Entry Point to Test JAR Runtime: `QuoteCli.java`
 
-Tạo `src/main/java/dev/lesson/quality/QuoteCli.java`:
+Create `src/main/java/dev/lesson/quality/QuoteCli.java`:
 
 ```java
 package dev.lesson.quality;
@@ -415,27 +415,27 @@ public final class QuoteCli {
 }
 ```
 
-`QuoteCli` là một **thin CLI wrapper** gọi nghiệp vụ `PriceRule` và in kết quả. `maven-jar-plugin` trong POM đã ghi `Main-Class: dev.lesson.quality.QuoteCli`, nên JAR có thể chạy bằng `java -jar` mà không cần runtime libraries ngoài JDK.
+`QuoteCli` is a **thin CLI wrapper** invoking `PriceRule` and printing the result. `maven-jar-plugin` in the POM sets `Main-Class: dev.lesson.quality.QuoteCli`, so the JAR executes via `java -jar` with no dependencies outside the JDK.
 
-**Giới hạn đã công bố của demo:** đối số `subtotalCents` không phải số sẽ gây `NumberFormatException`, input âm gây `IllegalArgumentException`; code tập trung minh họa build/test contract chứ không phải một CLI production với mọi mã lỗi được chuẩn hóa. Test design cho sản phẩm thật cần bổ sung expected behavior cho input sai kiểu, số vượt miền, usage message và chính sách error code.
+**Declared demo limits:** non-numeric `subtotalCents` throws `NumberFormatException` and negative inputs throw `IllegalArgumentException`; this code illustrates build/test contracts rather than a production CLI with standardized error codes for every case. Production test design should specify expected behavior for malformed numbers, overflow, usage messages, and exit codes.
 
-Đầu ra khi chạy đúng:
+Running properly:
 
 ```bash
 java -jar target/quality-gates-demo-1.0.0.jar 10000 true
 ```
 
-**Một dòng stdout do chương trình in khi thành công:**
+**Exact single stdout line printed on success:**
 
 ```text
 PAYABLE_CENTS=9000
 ```
 
-Java `println` thêm ký tự xuống dòng theo hệ điều hành. Giá trị nội dung của dòng là chính xác; output/stacktrace phụ khác sẽ chỉ có khi runtime gặp vấn đề.
+Java `println` appends the platform newline. The line content is exact; extra output or stack traces appear only on runtime errors.
 
-## 9. Unit tests: thiết kế đúng giá trị biên và negative cases
+## 9. Unit Tests: Designing Proper Boundaries and Negative Cases
 
-Tạo `src/test/java/dev/lesson/quality/PriceRuleTest.java`:
+Create `src/test/java/dev/lesson/quality/PriceRuleTest.java`:
 
 ```java
 package dev.lesson.quality;
@@ -474,32 +474,32 @@ class PriceRuleTest {
 }
 ```
 
-JUnit Jupiter `@ParameterizedTest` chạy mỗi dòng `@CsvSource` như một invocation độc lập. Ở đây có **7 parameterized invocations và 1 @Test**, tức **8 trường hợp unit test**.
+JUnit Jupiter `@ParameterizedTest` runs each `@CsvSource` row as an independent invocation. Here there are **7 parameterized invocations and 1 `@Test`**, totaling **8 unit test cases**.
 
-**Vì sao đây là test design có chất lượng hơn “assert non-null”?**
+**Why is this better test design than "assert non-null"?**
 
-- Test đúng ngưỡng `10_000` và **hai phía** `9_999`/`10_001`.
-- Kiểm tra hai nhánh thành viên/không thành viên.
-- Kiểm tra quy tắc chia nguyên với số không chia hết cho 10.
-- Kiểm tra lỗi input âm và thông điệp exception.
-- Expected values được viết **từ hợp đồng nghiệp vụ** ở mục 5, không sao chép hàm đang kiểm thử để tính expected.
+- Tests exact threshold `10_000` and **both adjacent sides** `9_999`/`10_001`.
+- Covers both member and non-member branches.
+- Verifies integer division with a value not divisible by 10.
+- Verifies negative-input rejection and exception message.
+- Expected values come **from the business contract** in Section 5 rather than duplicating production formulas to compute expected results.
 
-Một cách làm kém hơn:
+A weaker approach:
 
 ```java
-// Phản ví dụ: expected được tính bằng chính công thức implementation.
+// Counter-example: expected computed using the implementation formula itself.
 long subtotal = 17_777;
 long expected = subtotal - subtotal / 10;
 assertEquals(expected, PriceRule.payableCents(subtotal, true));
 ```
 
-Kết quả có thể đúng, nhưng oracle độc lập kém: nếu implementation và test copy cùng một lỗi diễn giải requirement, cả hai sẽ cùng sai mà test vẫn xanh. Tốt hơn là lưu **giá trị expected đã được business/BA/QA xác nhận** hoặc tính bằng một mô hình độc lập.
+Results match, yet oracle independence is poor: if both implementation and test share the same misreading of the spec, both stay wrong while tests pass. Prefer storing **expected values verified by business/BA/QA** or computed from an independent model.
 
-## 10. Integration test: kiểm tra artifact sau `package`
+## 10. Integration Test: Verifying the Packaged Artifact After `package`
 
-Unit test ở mục 9 chứng minh `PriceRule` trả kết quả đúng trong test JVM. Nó chưa chứng minh JAR đã package có `Main-Class`, đường chạy `java -jar` và CLI arguments đúng. Đó là lý do tạo một integration-style test.
+Unit tests in Section 9 prove `PriceRule` returns right answers in the test JVM. They do not prove the packaged JAR defines `Main-Class`, launches via `java -jar`, and handles CLI arguments properly. That is why we add an integration-style test.
 
-Tạo `src/test/java/dev/lesson/quality/QuoteCliIT.java`:
+Create `src/test/java/dev/lesson/quality/QuoteCliIT.java`:
 
 ```java
 package dev.lesson.quality;
@@ -573,77 +573,77 @@ class QuoteCliIT {
 }
 ```
 
-**Các điều kiện và lời giải thích:**
+**Conditions and explanations:**
 
-1. `QuoteCliIT` match pattern mặc định Failsafe `*IT.java`. `PriceRuleTest` match Surefire pattern `*Test.java`. Hai test suites thuộc **cùng `src/test/java`**, nhưng plugin chạy chúng ở các phases khác nhau.
-2. Failsafe `<demo.jar>${project.build.directory}/${project.build.finalName}.jar</demo.jar>` cung cấp đường dẫn JAR sau `package` cho test JVM.
-3. `ProcessBuilder` chạy Java executable từ `java.home/bin` với `-jar`, vì vậy kiểm tra **artifact đã đóng gói thực**.
-4. `redirectErrorStream(true)` trộn stderr vào stdout để assertions về usage message đơn giản. Trong production test runner có log lớn, cần xử lý stream/buffer mạnh hơn, không block vô thời hạn.
-5. `waitFor(15, TimeUnit.SECONDS)` tránh treo vô hạn; timeout cần điều chỉnh theo môi trường. Nếu process chưa kết thúc, test fail.
-6. Test positive xác nhận exit code `0` và dòng `PAYABLE_CENTS=9000`.
-7. Test invalid member flag xác nhận exit code `2` và usage message, kiểm tra một **contract lỗi** mà unit test nghiệp vụ không thể bao phủ.
-8. Java subprocess **không tự thừa hưởng JaCoCo javaagent của test JVM**. Vì vậy các lines chạy chỉ trong subprocess có thể không được tính vào JaCoCo report mặc định; đây là giới hạn đo đạc, **không phải test không được thực thi**.
+1. `QuoteCliIT` matches Failsafe's default `*IT.java` pattern. `PriceRuleTest` matches Surefire's `*Test.java` pattern. Both suites live under **`src/test/java`**, yet run in different lifecycle phases.
+2. Failsafe `<demo.jar>${project.build.directory}/${project.build.finalName}.jar</demo.jar>` passes the post-`package` JAR path to the test JVM.
+3. `ProcessBuilder` launches `java` from `java.home/bin` with `-jar`, testing **the actual packaged artifact**.
+4. `redirectErrorStream(true)` merges stderr into stdout to simplify asserting the usage message. In production test runners emitting large logs, handle stream draining carefully to avoid deadlocks.
+5. `waitFor(15, TimeUnit.SECONDS)` prevents indefinite hangs; tune timeouts per environment. If the process times out, the test fails.
+6. The positive test verifies exit code `0` and `PAYABLE_CENTS=9000`.
+7. The invalid member flag test verifies exit code `2` and the usage message, exercising an **error contract** unreachable from business unit tests alone.
+8. The Java subprocess **does not automatically inherit the test JVM's JaCoCo javaagent**. Lines executed only inside the subprocess may be absent from the default JaCoCo report; that is a measurement boundary, **not evidence that the test failed to run**.
 
-**JUnit tests ở `PriceRuleTest` kiểm tra business logic; `QuoteCliIT` kiểm tra tích hợp giữa JAR manifest, launcher, argument parsing, error code và function output.** Đó là sự phân công có chủ đích, không phải “tên Test và IT cho đẹp”.
+**Unit tests in `PriceRuleTest` verify business logic; `QuoteCliIT` verifies integration across JAR manifest, launcher, CLI argument parsing, exit codes, and output.** That separation is intentional, not merely naming files `Test` and `IT` for appearances.
 
-## 11. Chạy các phase để thấy cổng chất lượng hoạt động
+## 11. Running Phases to Observe Quality Gates in Action
 
-### 11.1. Kiểm tra toolchain
+### 11.1. Checking the Toolchain
 
-Từ thư mục `quality-gates-demo/`:
+From `quality-gates-demo/`:
 
 ```bash
 mvn -version
 java -version
 ```
 
-POM yêu cầu Maven trong khoảng `[3.8,4)` và Java `[17,)`. Nếu Maven/JDK không thỏa rule, Enforcer chặn build ngay ở phase liên quan. Đây là **kiểm tra môi trường**, không phải kiểm thử nghiệp vụ.
+The POM requires Maven in `[3.8,4)` and Java `[17,)`. If either violates the rule, Enforcer stops the build right at the relevant phase. This is an **environment check**, not business-logic testing.
 
-### 11.2. Chạy unit tests
+### 11.2. Running Unit Tests
 
 ```bash
 mvn -B -ntp clean test
 ```
 
-Khi Maven resolve dependencies/plugins thành công:
+When Maven resolves dependencies/plugins cleanly:
 
-- Compiler biên dịch classes.
-- Surefire chạy **8 unit test invocations** từ `PriceRuleTest`.
-- `QuoteCliIT` chưa được Failsafe chạy vì invocation dừng tại `test`.
-- Build thành công nếu mọi unit tests và build rules pass.
+- Compiler compiles classes.
+- Surefire runs **8 unit test invocations** from `PriceRuleTest`.
+- `QuoteCliIT` is not run by Failsafe because execution stops at `test`.
+- Build succeeds if all unit tests and build rules pass.
 
-Kết quả **dạng tóm tắt**, không phải console output Maven nguyên văn:
+**Summary** (not verbatim Maven console output):
 
 ```text
 Surefire: PriceRuleTest — 8 tests, 0 failures, 0 errors
 Failsafe: not invoked at phase test
 ```
 
-Báo cáo XML/text của Surefire thường nằm tại:
+Surefire XML/text reports are written under:
 
 ```text
 target/surefire-reports/
 ```
 
-### 11.3. Chạy package
+### 11.3. Running `package`
 
 ```bash
 mvn -B -ntp clean package
 ```
 
-`package` chạy Surefire như `mvn test` rồi Jar Plugin tạo:
+`package` runs Surefire like `mvn test`, then Jar Plugin packages:
 
 ```text
 target/quality-gates-demo-1.0.0.jar
 ```
 
-Kiểm tra entry:
+Inspect entries:
 
 ```bash
 jar tf target/quality-gates-demo-1.0.0.jar
 ```
 
-Tìm:
+Look for:
 
 ```text
 META-INF/MANIFEST.MF
@@ -651,27 +651,27 @@ dev/lesson/quality/PriceRule.class
 dev/lesson/quality/QuoteCli.class
 ```
 
-Sau đó có thể chạy:
+Then run:
 
 ```bash
 java -jar target/quality-gates-demo-1.0.0.jar 10000 true
 ```
 
-**Dòng stdout chương trình:**
+**Program stdout line:**
 
 ```text
 PAYABLE_CENTS=9000
 ```
 
-`mvn package` **không tự chạy `QuoteCliIT`** trong cấu hình này; phải tới `integration-test`/`verify`.
+`mvn package` **does not run `QuoteCliIT`** under this configuration; you must reach `integration-test`/`verify`.
 
-### 11.4. Chạy `verify` đầy đủ
+### 11.4. Running Full `verify`
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Khi thành công, kỳ vọng về mặt logic:
+On success, logical expectations are:
 
 ```text
 Enforcer: Maven/JDK requirements passed
@@ -683,11 +683,11 @@ JaCoCo report: coverage files generated
 BUILD SUCCESS
 ```
 
-Đây là **bản tóm tắt các kết quả mong đợi**, không phải stdout nguyên văn/cam kết log order. Execution IDs, provider logs, file path và số liệu coverage phụ thuộc plugin/environment.
+This is a **summary of expected outcomes**, not verbatim stdout or a guaranteed log order. Execution IDs, provider logs, file paths, and coverage numbers vary by plugin and environment.
 
-Như vậy với demo có tổng cộng **10 test invocations**: 8 unit, 2 integration. Đừng nhầm 10 test pass với 10 yêu cầu nghiệp vụ khác nhau: số lần test chạy không phải số yêu cầu đã bao phủ.
+Thus the demo executes **10 test invocations total**: 8 unit, 2 integration. Do not confuse 10 passing tests with 10 distinct business requirements: test invocation count does not equal requirement coverage.
 
-Báo cáo cần đối chiếu:
+Reports to inspect:
 
 ```text
 target/surefire-reports/
@@ -697,47 +697,47 @@ target/site/jacoco/jacoco.xml
 target/jacoco.exec
 ```
 
-JaCoCo có thể không có file XML nếu cấu hình report formats bị đổi; các đường dẫn trên là defaults phổ biến theo plugin version. Khi test subprocess không có agent, coverage của CLI code có thể thấp hơn thực tế những lệnh IT đã chạy.
+JaCoCo may omit XML if report format settings change; these paths reflect common plugin defaults. Because subprocess ITs run without the agent, CLI code coverage may look lower than what ITs actually exercised.
 
-## 12. Thử một lỗi cố ý: build không tự biết expected answer
+## 12. Injecting an Intentional Bug: Builds Do Not Know Expected Answers
 
-Giả sử một developer vô tình sửa trong `PriceRule.java`:
+Suppose a developer accidentally edits `PriceRule.java`:
 
 ```java
-// Dòng sai — chỉ để minh họa, KHÔNG dùng làm bản phát hành.
+// Buggy line — illustrative only, DO NOT ship.
 if (!member || subtotalCents <= 10_000) {
     return subtotalCents;
 }
 ```
 
-Dấu `<=` thay vì `<` làm thành viên **không được giảm giá khi đúng ngưỡng 10_000**. Với dữ liệu `(10_000, true)`, method trả `10_000` thay vì `9_000`.
+Using `<=` instead of `<` causes members **to get no discount at the exact 10,000 threshold**. Given `(10_000, true)`, the method returns `10_000` instead of `9_000`.
 
-**Nếu bộ test chỉ có phản ví dụ `assertTrue(actual >= 0)`**, Maven Surefire vẫn có thể báo xanh. Cùng một code lỗi nhưng có assertion:
+**If the test suite contained only the weak `assertTrue(actual >= 0)`**, Maven Surefire would stay green. With the exact assertion on the same buggy code:
 
 ```java
 assertEquals(9_000, PriceRule.payableCents(10_000, true));
 ```
 
-thì unit test sẽ fail. Không phải Maven “thông minh hơn” ở trường hợp thứ hai; **thiết kế test đã cung cấp oracle cụ thể hơn**.
+the unit test fails. Maven is not "smarter" in the second case; **test design supplied a sharper oracle**.
 
-### Một lỗi khác: sai quy tắc làm tròn
+### Another Bug: Wrong Rounding Rule
 
-Nếu developer tính:
+If a developer computes:
 
 ```java
-// Sai so với quy tắc chia nguyên của bài học:
+// Wrong relative to the lesson's integer-division rule:
 long discount = Math.round(subtotalCents * 0.10);
 ```
 
-với input `17_777`, discount có thể thành `1_778` và kết quả `15_999`; test expected `16_000` sẽ phát hiện sự khác biệt. Kết quả này cũng minh họa vì sao dùng floating-point/rounding rules cần được quy định rõ.
+on input `17_777`, `discount` rounds to `1_778` yielding `15_999`; the test expecting `16_000` catches the discrepancy. This also illustrates why floating-point and rounding rules must be specified explicitly.
 
-**Không cần lưu các phiên bản code sai vào Git.** Đây là thí nghiệm đọc/so sánh. Nếu thực hành, hoàn nguyên production code sau khi xác nhận test fail.
+**Do not commit buggy variants to Git.** This is a comparison experiment; if testing locally, revert production code after observing the test failure.
 
-## 13. Tránh “build xanh nhưng không có test”
+## 13. Avoiding "Green Build with Zero Tests"
 
-Surefire có tham số `failIfNoTests`; theo tài liệu, mặc định thường là `false`. Vì thế một project có thể hoàn thành `mvn test` với **0 tests** khi class names không match, dependency test engine thiếu hoặc không có test source.
+Surefire has a `failIfNoTests` parameter; per documentation, it defaults to `false`. Thus a project can finish `mvn test` with **0 tests** when class names mismatch, test engine dependencies are missing, or test sources are absent.
 
-Trong POM demo, chúng ta khai:
+In the demo POM, we set:
 
 ```xml
 <configuration>
@@ -745,20 +745,20 @@ Trong POM demo, chúng ta khai:
 </configuration>
 ```
 
-cho cả Surefire và Failsafe. Nếu một plugin không tìm thấy tests phù hợp ở phase của nó, build sẽ fail thay vì báo thành công im lặng.
+for both Surefire and Failsafe. If a plugin finds no matching tests in its phase, the build fails instead of silently succeeding.
 
-**Cẩn thận với multi-module:** một module chỉ là parent `packaging=pom` có thể không có tests, module thư viện chỉ có unit tests hoặc module nào đó không có ITs. Đừng copy `failIfNoTests=true` vào mọi module rồi coi build failures là lỗi nghiệp vụ. Chọn scope/rules theo kiến trúc reactor.
+**Be careful in multi-module builds:** a `packaging=pom` parent may have no tests, a library may have only unit tests, or another module may have no ITs. Never copy `failIfNoTests=true` blindly into every module and treat build errors as business bugs. Scope rules to reactor architecture.
 
-### Tên test và plugin discovery
+### Test Naming and Plugin Discovery
 
-Thông thường:
+Typically:
 
 - Surefire: `Test*.java`, `*Test.java`, `*Tests.java`, `*TestCase.java`.
 - Failsafe: `IT*.java`, `*IT.java`, `*ITCase.java`.
 
-Tên file không tự kiểm tra nội dung test. `PriceRuleTest` có thể chứa 0 meaningful assertions mà vẫn được đếm là test nếu method chạy. `QuoteCliIT` chỉ được Failsafe chạy khi plugin executions được bind.
+Filenames do not validate test content. `PriceRuleTest` could hold 0 meaningful assertions and still count as executed tests. `QuoteCliIT` runs under Failsafe only when plugin executions are bound.
 
-### Cờ skip có thể làm gate bị vô hiệu hóa
+### Skip Flags Can Disable Gates
 
 ```bash
 mvn verify -DskipTests=true -DskipITs=true
@@ -766,21 +766,21 @@ mvn verify -Dmaven.test.skip=true
 mvn verify -Dmaven.test.failure.ignore=true
 ```
 
-Không dùng các cờ này trong quality gate bắt buộc mà không có chính sách rõ:
+Never use these flags in mandatory quality gates without explicit policy:
 
-- `skipTests` với Surefire thường bỏ chạy unit tests nhưng vẫn compile test code.
-- `skipITs` dành cho Failsafe integration tests.
-- `maven.test.skip` có thể bỏ cả **test compilation** thông qua Compiler Plugin.
-- `maven.test.failure.ignore` **không biến test fail thành test pass**, nhưng có thể cho phép build tiếp tục mặc dù có failures.
-- Chú ý **phiên bản Failsafe**: các bản 3.5.x thường nhận `skipTests` theo user property; từ Failsafe 3.6.0, binding đó đã thay đổi. Muốn rõ ý định skip IT nên dùng `skipITs`.
+- `skipTests` in Surefire skips running unit tests while still compiling test sources.
+- `skipITs` targets Failsafe integration tests.
+- `maven.test.skip` skips **test compilation** too via Compiler Plugin.
+- `maven.test.failure.ignore` **does not turn failing tests into passes**, yet allows the build to continue despite failures.
+- **Note Failsafe versions:** 3.5.x often honored `skipTests` via user property; starting in Failsafe 3.6.0, that binding changed. To explicitly skip ITs, use `skipITs`.
 
-**Một pipeline có thể “BUILD SUCCESS” vì đã skip mọi thứ.** Vì thế báo cáo CI phải nêu test counts/skips và effective flags, không chỉ exit code.
+**A pipeline can print `BUILD SUCCESS` simply because everything was skipped.** CI reports must surface executed/skipped test counts and active flags, not just exit codes.
 
-## 14. Coverage: hữu ích nhưng không bằng chất lượng test
+## 14. Coverage: Helpful, Yet Not Equal to Test Quality
 
-JaCoCo có các counters như LINE, BRANCH, INSTRUCTION, METHOD, CLASS và COMPLEXITY. Nó trả lời câu hỏi “đã đi qua phần code nào trong những JVM được instrumented?”, không trả lời “assertions có bắt được lỗi nghiệp vụ không?”.
+JaCoCo tracks counters such as `LINE`, `BRANCH`, `INSTRUCTION`, `METHOD`, `CLASS`, and `COMPLEXITY`. It answers "which code ran inside instrumented JVMs?", not "do assertions catch business bugs?"
 
-Ví dụ test:
+For example:
 
 ```java
 @Test
@@ -789,23 +789,23 @@ void callsMethodWithoutCheckingValue() {
 }
 ```
 
-có thể tăng line/branch coverage khi code được chạy, nhưng **không xác nhận output**. Code sai cũng có thể được thực thi đầy đủ rồi test vẫn pass.
+raises line and branch coverage when executed, yet **verifies zero output**. Completely wrong code could run in full and still pass.
 
-### Tại sao 100% line coverage không chứng minh không lỗi?
+### Why 100% Line Coverage Does Not Prove Zero Bugs
 
-- Không kiểm tra expected values.
-- Không bao phủ hết combinations và state sequences.
-- Branch coverage khác line coverage.
-- Một nhánh có thể được thực thi với dữ liệu không đủ phân biệt logic đúng/sai.
-- Mock có thể che đi sự cố integration thật.
-- Race conditions, timezone, locale, retries và upstream outages có thể chưa được thử.
-- Test oracle có thể chép lại sai lầm của implementation.
+- Does not verify expected values.
+- Does not cover all combinations and state sequences.
+- Branch coverage differs from line coverage.
+- A branch can execute on data too weak to distinguish right from wrong logic.
+- Mocks can hide real integration failures.
+- Race conditions, timezones, locales, retries, and upstream outages may remain untested.
+- A test oracle may mirror an implementation mistake.
 
-**Sử dụng coverage như tín hiệu tìm gaps**, không làm KPI duy nhất.
+**Use coverage as a signal to locate gaps**, never as the sole KPI.
 
-### Bật coverage gate có chủ đích
+### Enabling a Coverage Gate Intentionally
 
-POM demo đã có `prepare-agent` và `report`. Sau khi quan sát coverage baseline, có thể **thêm một execution khác** trong cấu hình `jacoco-maven-plugin`:
+The demo POM already configures `prepare-agent` and `report`. After inspecting baseline coverage, you can **add another execution** inside `jacoco-maven-plugin`:
 
 ```xml
 <execution>
@@ -831,104 +831,104 @@ POM demo đã có `prepare-agent` và `report`. Sau khi quan sát coverage basel
 </execution>
 ```
 
-**Đây là đoạn cấu hình minh họa, không nằm trong POM đầy đủ của demo.** Threshold `0.60` chỉ để minh họa cú pháp, **không phải tiêu chuẩn chất lượng mặc định** cho mọi dự án. Nếu thêm, build `verify` sẽ fail khi coverage branch ratio thấp hơn minimum trong JaCoCo execution data.
+**This is an illustrative snippet, omitted from the full demo POM.** Threshold `0.60` illustrates syntax only, **not a default quality standard** for projects. If added, `verify` fails when branch coverage in JaCoCo execution data falls below minimum.
 
-Vì integration test ở mục 10 chạy một Java subprocess **không mang JaCoCo agent**, coverage report không nhất thiết ghi nhận những branches chỉ được thực thi trong subprocess. Không nên tăng threshold mù quáng rồi kết luận “IT không hề chạy”. Nếu cần đo coverage xuyên process, phải cấu hình agent/exec merge rõ ràng hoặc đo theo chiến lược instrumentation khác.
+Because the integration test in Section 10 runs a Java subprocess **without the JaCoCo agent**, coverage reports will not record branches executed solely in the subprocess. Never blindly raise thresholds and conclude "ITs never ran." To measure cross-process coverage, attach agents and merge `.exec` files explicitly or adopt another instrumentation strategy.
 
-JaCoCo `check` chỉ biết counters/rules, **không phát hiện việc một requirement quan trọng chưa có trong test plan**. Phải xem coverage và traceability cùng nhau.
+JaCoCo `check` knows only counters and rules; **it cannot detect when a vital requirement is missing from the test plan**. Review coverage alongside traceability.
 
-## 15. Thước đo nâng cao: mutation testing
+## 15. Advanced Metric: Mutation Testing
 
-Một cách bổ trợ là **mutation testing**: công cụ tạo những thay đổi nhỏ có chủ đích trong code (ví dụ đổi `<` thành `<=`, đổi phép cộng/trừ, điều kiện true/false) rồi chạy bộ test.
+A complementary technique is **mutation testing**: the tool injects small intentional mutations into code (such as swapping `<` to `<=`, flipping arithmetic signs, negating booleans) and re-runs the test suite:
 
-- Nếu test suite fail với code đã bị “mutate”, mutation đó được **killed**; có tín hiệu rằng test nhạy với thay đổi.
-- Nếu test suite vẫn pass, mutation **survived**; có thể là một lỗ hổng test design.
-- Một số mutations **equivalent** về hành vi hoặc không có ý nghĩa ở miền input thực, nên score không phải chân lý tuyệt đối.
-- Mutation testing đòi thời gian chạy lớn hơn và cũng không thay thế integration/security/performance testing.
+- If tests fail on the mutated code, the mutant is **killed**, signaling test sensitivity.
+- If tests still pass, the mutant **survived**, exposing a potential test design gap.
+- Some mutants are **equivalent** in behavior or unreachable in valid input domains, so mutation scores are not absolute truth either.
+- Mutation testing takes longer to run and does not replace integration, security, or performance testing.
 
-Trong bài toán `PriceRule`, mutation đổi `subtotalCents < 10_000` thành `<= 10_000` đáng lẽ được phát hiện bởi test boundary `10_000`. Mutation bỏ exception với input âm được phát hiện bởi `rejectsNegativeSubtotal`.
+In `PriceRule`, mutating `subtotalCents < 10_000` to `<= 10_000` should be killed by the `10_000` boundary test. Removing the negative-input exception should be killed by `rejectsNegativeSubtotal`.
 
-Các công cụ như PIT có thể hỗ trợ Maven mutation testing; cần dùng đúng version/plugin configuration và giải thích kết quả theo codebase thay vì ép một mutation score tuyệt đối cho mọi module.
+Tools like PIT provide Maven mutation testing; match plugin versions to your codebase and interpret results thoughtfully rather than enforcing an arbitrary mutation score across every module.
 
-## 16. Phân tầng kiểm thử theo phạm vi rủi ro
+## 16. Risk-Based Test Layering
 
-| Tầng kiểm thử | Kịch bản phù hợp | Tốc độ/độ cô lập | Cổng build phổ biến |
+| Test Layer | Appropriate Scenarios | Speed / Isolation | Common Build Gate |
 | --- | --- | --- | --- |
-| Unit | Quy tắc thuần, đầu vào biên, exceptions, transformations | Rất nhanh, ít phụ thuộc | Surefire `test` |
-| Component | Controller/service với fake/in-memory dependencies | Nhanh-trung bình | Surefire hoặc Failsafe tùy cấu hình |
-| Integration | Database transactions, filesystem, message broker, executable artifact | Chậm hơn, cần setup/teardown | Failsafe `integration-test` + `verify` |
-| Contract/API | HTTP status/body/schema, compatibility với consumers | Trung bình, cần host/API | Failsafe/contract plugin |
-| End-to-end | Luồng người dùng qua nhiều services | Chậm, dễ biến động | CI job riêng hoặc Failsafe khi phù hợp |
-| Security | AuthN/AuthZ, data validation, dependency scanning, secrets | Theo công cụ và môi trường | Security scans + targeted tests |
-| Performance | Latency, throughput, memory, load behavior | Tốn tài nguyên, cần baseline | Dedicated pipeline/perf environment |
-| Resilience | Retry, timeout, circuit breaker, failover, partial outage | Tùy mức độ phức tạp | Targeted IT/chaos tests |
+| Unit | Pure rules, boundary inputs, exceptions, transformations | Very fast, few deps | Surefire `test` |
+| Component | Controller/service with fakes or in-memory deps | Fast–medium | Surefire or Failsafe per config |
+| Integration | DB transactions, filesystem, brokers, packaged artifact | Slower, setup/teardown | Failsafe `integration-test` + `verify` |
+| Contract/API | HTTP status/body/schema, consumer compatibility | Medium, host/API needed | Failsafe / contract plugin |
+| End-to-end | User journeys spanning multiple services | Slow, higher flakiness risk | Dedicated CI job or Failsafe when fitting |
+| Security | AuthN/AuthZ, input validation, dep scanning, secrets | Tool/environment dependent | Security scans + targeted tests |
+| Performance | Latency, throughput, memory, load | Resource-heavy, needs baseline | Dedicated pipeline/perf environment |
+| Resilience | Retries, timeouts, circuit breakers, failover, partial outages | Complexity-dependent | Targeted IT/chaos tests |
 
-Không phải mọi project cần một test E2E cho từng dòng code. Thiết kế hợp lý thường là nhiều unit tests nhanh, một số integration tests thật sự có giá trị và số lượng E2E vừa đủ để bảo vệ các hành trình quan trọng.
+Not every project needs an E2E test for every line of code. Healthy test pyramids combine many fast unit tests, targeted high-value integration tests, and enough E2E tests to protect core journeys.
 
-### Test đúng tầng có ý nghĩa gì?
+### What Does Testing at the Right Layer Mean?
 
-Để kiểm tra `PriceRule.payableCents` với `9_999`, một unit test là đủ; không cần khởi động Docker và HTTP server. Để kiểm tra JAR manifest/CLI args/exit code, test subprocess `QuoteCliIT` có giá trị hơn unit test gọi static method. Để kiểm tra phiên bản migration database, phải dùng DB test environment thật hoặc test container, không chỉ mock mọi query.
+To check `PriceRule.payableCents` at `9_999`, a unit test suffices; spinning up Docker and an HTTP server adds waste. To verify JAR manifest, CLI flags, and exit codes, the `QuoteCliIT` subprocess test adds value unreachable by static-method unit tests. To verify database migrations, run against a real test DB or container rather than mocking every query.
 
-**Cổng chất lượng chỉ có ích khi mỗi lớp test chọn đúng ranh giới hệ thống.**
+**Quality gates pay off only when each test layer checks the right system boundary.**
 
-## 17. Test case design: không chỉ dữ liệu mà cả trạng thái và sequence
+## 17. Test Case Design: Beyond Data to State and Sequence
 
-Bên cạnh partition/boundary ở mục 5, những kỹ thuật phổ biến:
+Alongside partitioning and boundaries in Section 5, standard techniques include:
 
-### 17.1. Equivalence partitioning
+### 17.1. Equivalence Partitioning
 
-Chia miền input có cùng expected behavior: subtotal âm, subtotal không âm dưới ngưỡng, subtotal đúng/vượt ngưỡng, member=false. Chọn đại diện cho từng lớp.
+Partition inputs sharing expected behavior: negative subtotal, non-negative below threshold, at/above threshold, `member=false`. Pick representatives from each partition.
 
-### 17.2. Boundary value analysis
+### 17.2. Boundary Value Analysis
 
-Test ngay dưới/đúng/trên điểm chuyển trạng thái. Với ngưỡng `10_000`, chọn `9_999`, `10_000`, `10_001` để bắt lỗi so sánh `<`/`<=`.
+Test immediately below, at, and above transition points. For threshold `10_000`, pick `9_999`, `10_000`, and `10_001` to catch `<` vs. `<=` bugs.
 
-### 17.3. Decision tables
+### 17.3. Decision Tables
 
-Nếu có nhiều điều kiện (member, voucher, country, tax mode), viết bảng tổ hợp điều kiện/expected actions, xác định rules ưu tiên. Không nhất thiết exhaustive mọi tổ hợp nếu quá nhiều; ưu tiên risk và rule interactions.
+When multiple conditions interact (member, voucher, country, tax mode), tabulate condition combinations and expected actions, clarifying rule precedence. Exhaustive testing is unnecessary when combinations explode; prioritize risk and rule interactions.
 
-### 17.4. State-transition testing
+### 17.4. State-Transition Testing
 
-Với order lifecycle `CREATED -> PAID -> REFUNDED`, test chuyển trạng thái hợp lệ và bất hợp lệ. Một test gọi riêng `pay()` không chứng minh `refund()` bị chặn khi order chưa paid.
+For an order lifecycle `CREATED -> PAID -> REFUNDED`, test both legal and illegal transitions. Calling `pay()` in isolation does not prove `refund()` is blocked before payment.
 
-### 17.5. Negative/error-path testing
+### 17.5. Negative / Error-Path Testing
 
-Kiểm tra invalid input, timeout, permission denied, duplicate messages, bad schema, partial data. Đặt expected error code/exception và trạng thái dữ liệu sau lỗi, không chỉ “có exception là đủ”.
+Test invalid inputs, timeouts, permission denials, duplicate messages, malformed schemas, and partial data. Assert expected error codes/exceptions and post-error data state rather than merely "some exception happened."
 
-### 17.6. Property-based và metamorphic testing
+### 17.6. Property-Based and Metamorphic Testing
 
-Một số invariants dùng được khi không có output cố định cho mọi input: chẳng hạn `payableCents(x,false)==x` với mọi `x >=0`; kết quả không âm và không vượt subtotal; với member eligible, payable không tăng khi áp dụng discount. Các properties phải **thực sự đúng theo requirement**, không được viết quá rộng rồi tạo false failures.
+Invariants help when exact outputs vary per input: e.g., `payableCents(x, false) == x` for all `x >= 0`; results are never negative and never exceed `subtotal`; for eligible members, `payable` never increases when applying a discount. Properties must **genuinely match requirements** rather than being too broad or causing false failures.
 
-Trong bài demo, test cases cụ thể vẫn quan trọng, vì property `payable <= subtotal` không đủ bắt lỗi “không giảm giá tại ngưỡng”.
+In the demo, explicit test cases remain essential because `payable <= subtotal` alone cannot catch "no discount applied at the threshold."
 
-## 18. Độ tin cậy của kiểm thử: flaky tests và isolation
+## 18. Test Reliability: Flaky Tests and Isolation
 
-Một cổng chất lượng nghiêm ngặt nhưng có test flakiness cao sẽ bị mất giá trị. Nguyên nhân thường gặp:
+A strict quality gate with flaky tests quickly loses credibility. Common causes:
 
-- Dựa vào thời gian thực (`LocalDateTime.now()`), timezone hoặc locale của máy chạy.
-- Dùng random không ghi seed, test thứ tự ngầm định hoặc shared mutable state.
-- Test phụ thuộc network/public API không ổn định.
-- Database/file fixture không reset giữa các tests.
-- Port 8080 cố định bị một process khác chiếm.
-- Quá trình bất đồng bộ chưa hoàn tất nhưng assertion chạy ngay.
-- Resource cleanup thiếu, đặc biệt khi integration test fail.
-- Container version/base image biến động.
+- Relying on wall-clock time (`LocalDateTime.now()`), host timezone, or locale.
+- Unseeded randomness, implicit test ordering, or shared mutable state.
+- Depending on unstable external networks or public APIs.
+- Unreset database or file fixtures across tests.
+- Hardcoded port 8080 colliding with another process.
+- Assertions running before asynchronous tasks complete.
+- Missing resource cleanup, especially when integration tests fail.
+- Unpinned container or base image tags.
 
-Các cách giảm:
+Mitigations:
 
-- Clock/Random có thể inject và cố định trong unit tests.
-- Cô lập test data, dùng transactions/fixtures có cleanup.
-- Dùng temporary directory qua JUnit `@TempDir` khi test filesystem.
-- Dùng dynamic port thay vì hardcode khi có web server.
-- Có timeout hợp lý và đợi theo trạng thái (eventual consistency) thay vì sleep tùy tiện.
-- Pin dependency/toolchain/image versions.
-- Tách tests chậm/phụ thuộc môi trường ra tầng IT/E2E; có đủ setup/teardown.
+- Inject and fix `Clock`/`Random` in unit tests.
+- Isolate test data using transactions or clean fixture resets.
+- Use JUnit `@TempDir` for filesystem tests.
+- Bind dynamic ports instead of hardcoding when starting web servers.
+- Use bounded timeouts and condition polling instead of arbitrary sleeps.
+- Pin dependency, toolchain, and image versions.
+- Separate slow/environment-dependent tests into IT/E2E layers with proper setup/teardown.
 
-**Rerun test cho xanh không phải chứng minh lỗi đã hết.** Surefire/Failsafe có tùy chọn rerun failures ở một số phiên bản; nếu dùng, phải ghi nhận flakes/rerun counts và xử lý nguyên nhân. Đừng che test fail bằng `maven.test.failure.ignore`.
+**Re-running tests until green does not fix the underlying bug.** Some Surefire/Failsafe versions support rerun options; if enabled, track flake/rerun counts and fix root causes. Never mask failing tests with `maven.test.failure.ignore`.
 
-## 19. Cổng chất lượng trong CI: từ rule đến evidence
+## 19. Quality Gates in CI: From Rules to Evidence
 
-Một pipeline Java Maven hợp lý có thể có các bước:
+A sound Java Maven pipeline includes:
 
 ```text
 Commit / Pull Request
@@ -944,131 +944,131 @@ mvn -B -ntp clean verify
     |
 Collect reports + code review
     |
-Security/static analysis/contract tests (if required)
+Security / static analysis / contract tests (if required)
     |
 Decision to merge/release based on risk
 ```
 
-**Đọc báo cáo, không chỉ xem exit code**:
+**Inspect reports, not just exit codes:**
 
 - Surefire reports: `target/surefire-reports`.
 - Failsafe reports: `target/failsafe-reports`.
 - JaCoCo HTML/XML coverage: `target/site/jacoco`.
-- Enforcer/static analysis reports theo plugin config.
-- Pipeline logs: có thực sự tới phase `verify`, có skip flags, có test filter hoặc profile tắt tests không?
-- CI commit SHA, JDK/Maven/toolchain versions, dependency lock/policy và environment name.
+- Enforcer / static analysis reports per plugin config.
+- Pipeline logs: did execution reach `verify`, were skip flags passed, did test filters or profiles turn off tests?
+- CI commit SHA, JDK/Maven/toolchain versions, dependency locks/policies, and environment name.
 
-### Những trạng thái nên báo cáo riêng
+### Statuses Worth Reporting Separately
 
-| Trạng thái | Điều kiện xác nhận | Không được suy ra |
+| Status | Verification Condition | Must Not Infer |
 | --- | --- | --- |
-| `COMPILED` | Compile goal pass | Business logic đúng |
-| `UNIT_TESTS_PASS` | Unit suite chạy và pass, count hợp lệ | IT/contract suite đã chạy |
-| `IT_TESTS_PASS` | Failsafe test suite chạy và `verify` pass | Production integration hoàn hảo |
-| `COVERAGE_GATE_PASS` | `jacoco:check` với rules phù hợp pass | Mọi assertions đều chất lượng |
-| `ARTIFACT_BUILT` | File JAR/WAR và metadata đúng | App đã khởi động |
-| `ARTIFACT_SMOKE_TESTED` | Process/JAR thực chạy với expected result | Security/performance/edge cases đầy đủ |
-| `REVIEW_APPROVED` | Người review/QA đã đánh giá test plan và gaps | Không thể tồn tại lỗi chưa phát hiện |
+| `COMPILED` | Compile goal passes | Business logic is right |
+| `UNIT_TESTS_PASS` | Unit suite ran and passed with valid count | IT/contract suites ran |
+| `IT_TESTS_PASS` | Failsafe suite ran and `verify` passed | Production integration is flawless |
+| `COVERAGE_GATE_PASS` | `jacoco:check` with valid rules passed | Every assertion is high quality |
+| `ARTIFACT_BUILT` | JAR/WAR file and metadata valid | Application boots cleanly |
+| `ARTIFACT_SMOKE_TESTED` | Packaged process/JAR ran with expected result | Security, performance, edge cases covered |
+| `REVIEW_APPROVED` | Reviewer/QA evaluated test plan and gaps | Zero undetected defects exist |
 
-Không có một cờ `BUILD SUCCESS` nào thay cho toàn bộ bảng.
+No single `BUILD SUCCESS` flag replaces the entire table.
 
-## 20. Lỗi thường gặp và cách xử lý
+## 20. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân có thể | Hướng khắc phục |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `mvn verify` success nhưng rule nghiệp vụ sai | Test oracle/edge cases chưa có | Viết kịch bản từ requirement, thêm boundary và negative tests |
-| `mvn test` success dù 0 tests | Surefire không phát hiện tests, `failIfNoTests=false` | Xem reports/discovery; chọn failIfNoTests policy |
-| `mvn package` pass, IT không chạy | Failsafe phase chưa đến | Dùng `mvn verify` và bind cả integration-test/verify goals |
-| `mvn integration-test` xong, IT failures chưa làm build fail | Failsafe verify chưa chạy | Chạy `mvn verify` |
-| `No tests were executed` | Tên test không match, engine/provider thiếu hoặc test filter sai | Kiểm tra `*Test`/`*IT`, dependencies và plugin logs |
-| Build xanh do `-DskipTests` | Test execution bị bỏ qua | Kiểm tra effective flags và CI policy |
-| Build xanh nhưng report có failure | `maven.test.failure.ignore=true` | Không dùng failure-ignore trong required gates |
-| JaCoCo báo coverage thấp dù IT đã chạy | Tests chạy trong subprocess không có agent, hoặc classpath khác | Phân biệt measured JVMs, cấu hình agent riêng nếu cần |
-| JaCoCo báo coverage cao nhưng thiếu lỗi boundary | Coverage là execution metric | Thêm explicit expected values/mutation tests |
-| Enforcer fail trên máy developer | Maven/JDK ngoài allowed range | Dùng toolchain đúng hoặc thay constraint có chủ đích |
-| `QuoteCliIT` fail không thấy JAR | Không chạy phase package hoặc `demo.jar` config sai | Dùng `verify`, xem Jar Plugin và Failsafe system properties |
-| IT không ổn định khi CI chạy song song | Port/data/file/process shared | Cô lập fixtures, dynamic ports, cleanup |
-| Test pass local fail CI | Timezone/locale/JDK/network/dependency khác | Reproduce môi trường, pin versions và log diagnostic context |
-| Build fail khi mạng repository lỗi | Infrastructure failure | Xem dependency resolution/proxy/mirror, không sửa assertions |
-| Unit test test lại chính công thức source | Oracle không độc lập | Lấy expected từ spec/known cases |
-| Coverage target tăng liên tục nhưng bugs không giảm | KPI-driven test design | Đánh giá assertions, mutation/incident escape rate, risk coverage |
+| `mvn verify` succeeds yet business rule fails | Missing test oracle or edge cases | Derive scenarios from specs; add boundary/negative tests |
+| `mvn test` succeeds with 0 tests | Surefire missed tests, `failIfNoTests=false` | Check reports/discovery; set `failIfNoTests` policy |
+| `mvn package` passes, ITs never ran | Stopped before Failsafe phases | Run `mvn verify` and bind both `integration-test` and `verify` |
+| `mvn integration-test` finishes, IT failures don't fail build | Failsafe `verify` didn't run | Run `mvn verify` |
+| `No tests were executed` | Mismatched test names, missing engine/provider, or filter | Check `*Test`/`*IT`, dependencies, plugin logs |
+| Green build due to `-DskipTests` | Test execution skipped | Audit effective flags and CI policy |
+| Green build despite failures in report | `maven.test.failure.ignore=true` | Ban `failure-ignore` in required gates |
+| JaCoCo reports low coverage despite passing ITs | Subprocess ran without agent, or separate classpath | Distinguish measured JVMs; attach agent separately if needed |
+| JaCoCo reports high coverage yet misses boundary bug | Coverage tracks execution only | Add exact expected assertions and mutation testing |
+| Enforcer fails on developer laptop | Maven/JDK outside allowed range | Use matching toolchain or intentionally update constraint |
+| `QuoteCliIT` fails missing JAR | Skipped `package` or wrong `demo.jar` config | Use `verify`; check JAR Plugin and Failsafe system properties |
+| ITs flake when CI runs concurrently | Shared ports, data, files, or processes | Isolate fixtures, use dynamic ports, clean up properly |
+| Tests pass locally, fail on CI | Timezone, locale, JDK, network, or dependency drift | Reproduce CI environment, pin versions, log diagnostics |
+| Build fails on repository network error | Infrastructure failure | Fix resolution/proxy/mirror rather than editing assertions |
+| Unit tests re-implement production formula | Weak non-independent oracle | Source expected values from specs/known cases |
+| Coverage targets keep rising while bugs persist | KPI-driven test design | Review assertion strength, mutation scores, risk coverage |
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Câu 1.** `mvn clean verify` trả `BUILD SUCCESS`. Có chứng minh không còn lỗi nghiệp vụ không?  
-**Đáp án:** Không. Nó chỉ xác nhận các goals/rules/tests đã cấu hình pass trong môi trường chạy. Những tình huống chưa thiết kế vẫn có thể sai.
+**Q1.** `mvn clean verify` returns `BUILD SUCCESS`. Does that prove zero business defects remain?  
+**A:** No. It only proves configured goals, rules, and tests passed in that environment. Untested scenarios can still be broken.
 
-**Câu 2.** Một test chỉ có `assertTrue(payable >= 0)` cho đơn hàng thành viên 10.000 cent. Tại sao yếu?  
-**Đáp án:** Nó không xác minh expected `9_000`; implementation trả `10_000` vẫn pass.
+**Q2.** A test contains only `assertTrue(payable >= 0)` for a 10,000-cent member order. Why is it weak?  
+**A:** It does not verify expected `9_000`; an implementation returning `10_000` still passes.
 
-**Câu 3.** Với ngưỡng `10_000`, ba giá trị nào bắt lỗi `<` thay bằng `<=`?  
-**Đáp án:** `9_999`, `10_000`, `10_001`; đặc biệt case đúng ngưỡng bắt lỗi so sánh.
+**Q3.** For threshold `10_000`, which three values catch swapping `<` with `<=`?  
+**A:** `9_999`, `10_000`, and `10_001`; the exact boundary case catches the comparison bug.
 
-**Câu 4.** `mvn package` có tự chạy test tên `QuoteCliIT` trong POM demo không?  
-**Đáp án:** Không; Failsafe executions chạy ở các phases integration-test/verify, trong khi `package` dừng trước đó.
+**Q4.** Does `mvn package` run `QuoteCliIT` in the demo POM?  
+**A:** No; Failsafe executions run at `integration-test` and `verify`, while `package` stops beforehand.
 
-**Câu 5.** `PriceRuleTest` có 7 dòng `@CsvSource` và một method `@Test`. Tổng bao nhiêu test invocations?  
-**Đáp án:** 8, theo behavior JUnit Jupiter parameterized test.
+**Q5.** `PriceRuleTest` has 7 `@CsvSource` rows and one `@Test` method. How many test invocations run?  
+**A:** 8, per JUnit Jupiter parameterized test behavior.
 
-**Câu 6.** Vì sao `QuoteCliIT` chạy `java -jar` thay vì gọi trực tiếp `PriceRule`?  
-**Đáp án:** Để xác minh **đường chạy artifact sau packaging**, gồm manifest/launcher/CLI arguments/exit code, một ranh giới unit test thuần không bao phủ.
+**Q6.** Why does `QuoteCliIT` run `java -jar` instead of calling `PriceRule` directly?  
+**A:** To verify **the packaged artifact path**, including manifest, launcher, CLI arguments, and exit codes — a boundary pure unit tests cannot cover.
 
-**Câu 7.** Có thể đạt 100% line coverage nhưng vẫn có lỗi không?  
-**Đáp án:** Có; coverage cho biết code đã được thực thi, không bảo đảm expected values/assertions đúng.
+**Q7.** Can 100% line coverage still harbor bugs?  
+**A:** Yes; coverage shows code ran, not that expected values or assertions were right.
 
-**Câu 8.** `failIfNoTests=true` có phù hợp mọi module parent/aggregator không?  
-**Đáp án:** Không mặc định; module không có tests hợp lệ có thể fail không cần thiết. Chọn rule theo mục đích module.
+**Q8.** Is `failIfNoTests=true` suitable for every parent/aggregator module?  
+**A:** Not by default; modules without valid tests can fail unnecessarily. Tailor the rule to each module's role.
 
-**Câu 9.** Với Failsafe, tại sao cần `verify` sau `integration-test`?  
-**Đáp án:** Để Failsafe đánh giá test results sau bước teardown, tránh bỏ dở cleanup.
+**Q9.** With Failsafe, why is `verify` needed after `integration-test`?  
+**A:** So Failsafe evaluates test outcomes after teardown completes, avoiding skipped cleanup.
 
-**Câu 10.** Một mutation đổi `subtotalCents < 10_000` thành `<= 10_000`. Test nào phải bắt?  
-**Đáp án:** Test `PriceRule.payableCents(10_000, true) == 9_000`.
+**Q10.** A mutation changes `subtotalCents < 10_000` to `<= 10_000`. Which test must catch it?  
+**A:** Testing `PriceRule.payableCents(10_000, true) == 9_000`.
 
-**Câu 11.** Một IT chạy Java subprocess nhưng JaCoCo report không ghi nhận code từ subprocess. Có thể kết luận IT không chạy?  
-**Đáp án:** Không. JaCoCo agent của test JVM không tự instrument một JVM con; cần xem Failsafe test results/process output và cấu hình coverage riêng.
+**Q11.** An IT runs a Java subprocess and JaCoCo does not record coverage from the subprocess. Can we conclude the IT didn't run?  
+**A:** No. The test JVM's JaCoCo agent does not automatically instrument child JVMs; inspect Failsafe results, process output, and separate coverage setup.
 
-**Câu 12.** Ai quyết định phải có test cho dữ liệu âm và ngưỡng giảm giá?  
-**Đáp án:** Người thiết kế test cùng team phát triển/QA/product dựa trên requirements và rủi ro, không phải Maven Compiler/Surefire tự phát hiện.
+**Q12.** Who decides that negative inputs and discount thresholds must be tested?  
+**A:** Test designers alongside dev, QA, and product teams based on requirements and risk — Maven Compiler and Surefire never invent those tests for you.
 
-## 22. Checklist cho một quality gate có giá trị
+## 22. Checklist for a Meaningful Quality Gate
 
-- [ ] Có requirements/acceptance criteria rõ và test oracle độc lập.
-- [ ] Đã liệt kê happy path, edge/boundary, negative/failure cases.
-- [ ] Đã xem những requirements quan trọng có test cases tương ứng chưa.
-- [ ] Tests có assertion cụ thể và có thể phân biệt implementation đúng/sai.
-- [ ] Không copy nguyên business algorithm làm expected result cho mọi case.
-- [ ] Đã chọn đúng unit/integration/contract/E2E layer theo rủi ro.
-- [ ] Unit tests có thể chạy nhanh, cô lập, deterministic.
-- [ ] Tests có tên/discovery patterns phù hợp Surefire/Failsafe.
-- [ ] Failsafe bind cả integration-test và verify nếu IT bắt buộc.
-- [ ] Không chỉ chạy `integration-test` rồi kết luận suite pass.
-- [ ] Đã đọc report counts, failure/error/skipped, không chỉ `BUILD SUCCESS`.
-- [ ] `failIfNoTests` policy đúng theo từng loại module.
-- [ ] CI không vô tình dùng skip/failure-ignore flags trong required gates.
-- [ ] Enforcer versions/rules phù hợp JDK/Maven/build environments được hỗ trợ.
-- [ ] JaCoCo coverage report/check được hiểu đúng phạm vi instrumented JVMs.
-- [ ] Coverage thresholds được chọn dựa trên baseline/risk, không phải để có số đẹp.
-- [ ] Có mutation testing/review khi cần đánh giá sensitivity của suite.
-- [ ] Đã test artifact sau package ở ít nhất một integration/smoke path quan trọng.
-- [ ] External services, data fixtures, processes/containers có setup/teardown sạch.
-- [ ] Các flaky tests được điều tra và sửa, không che bằng rerun/ignore vô hạn.
-- [ ] Security/performance/contract risks được đánh giá riêng khi project cần.
-- [ ] CI log/report gắn đúng commit, JDK, Maven, dependencies và environment.
-- [ ] Release decision xem test evidence và known risks, không chỉ một exit code.
+- [ ] Clear requirements/acceptance criteria and independent test oracles exist.
+- [ ] Listed happy-path, edge/boundary, and negative/failure scenarios.
+- [ ] Verified critical requirements have corresponding test cases.
+- [ ] Tests use exact assertions capable of distinguishing right from wrong implementations.
+- [ ] Avoided copying the business algorithm verbatim to compute expected results.
+- [ ] Chose appropriate unit/integration/contract/E2E layers by risk.
+- [ ] Unit tests run fast, isolated, and deterministically.
+- [ ] Test names/discovery patterns match Surefire/Failsafe conventions.
+- [ ] Failsafe binds both `integration-test` and `verify` when ITs are required.
+- [ ] Never stop at `integration-test` and claim the suite passed.
+- [ ] Inspected report counts (failures/errors/skipped), not just `BUILD SUCCESS`.
+- [ ] `failIfNoTests` policy fits each module type.
+- [ ] CI disallows accidental skip or failure-ignore flags on required gates.
+- [ ] Enforcer versions/rules align with supported JDK/Maven/build environments.
+- [ ] JaCoCo reports/checks are interpreted accurately across instrumented JVMs.
+- [ ] Coverage thresholds reflect baselines and risk rather than vanity numbers.
+- [ ] Mutation testing or reviews assess suite sensitivity where needed.
+- [ ] Tested the packaged artifact along at least one critical integration/smoke path.
+- [ ] External services, data fixtures, and processes/containers have clean setup/teardown.
+- [ ] Flaky tests are investigated and fixed rather than masked by endless reruns/ignores.
+- [ ] Security, performance, and contract risks are evaluated separately when required.
+- [ ] CI logs/reports tie cleanly to exact commit, JDK, Maven, dependencies, and environment.
+- [ ] Release decisions review actual test evidence and known risks, not just a single exit code.
 
-**Kết luận:** Kiểm tra build bằng Maven là **cơ chế thực thi và chặn những vi phạm đã được mô tả**. Thiết kế nội dung kiểm thử là **quyết định thế nào là đúng và những tình huống nào phải chứng minh**. Một cổng chất lượng đáng tin cần cả hai: (1) test cases có expected result rõ, bao phủ boundary/risk thực sự; (2) plugins/lifecycle/CI bắt buộc thực thi chúng, kiểm tra reports và không cho skip ngoài chủ đích. `mvn verify` là công cụ mạnh, nhưng không thể thay tư duy kiểm thử.
+**Conclusion:** Build verification in Maven is **the mechanism for executing checks and blocking declared violations**. Test content design is **deciding what correctness means and which scenarios must be proven**. A trustworthy quality gate needs both: (1) test cases with independent expected results covering real boundaries and risks; (2) plugins, lifecycle bindings, and CI enforcing execution, inspecting reports, and blocking unintended skips. `mvn verify` is a powerful tool, yet it never replaces thoughtful test design.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven Surefire Plugin — Introduction](https://maven.apache.org/surefire/maven-surefire-plugin/)
-- [Apache Maven Surefire Plugin — surefire:test Parameters](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html)
+- [Apache Maven Surefire Plugin — `surefire:test` Parameters](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html)
 - [Apache Maven Failsafe Plugin — Introduction](https://maven.apache.org/surefire/maven-failsafe-plugin/)
-- [Apache Maven Failsafe Plugin — failsafe:verify](https://maven.apache.org/surefire/maven-failsafe-plugin/verify-mojo.html)
+- [Apache Maven Failsafe Plugin — `failsafe:verify`](https://maven.apache.org/surefire/maven-failsafe-plugin/verify-mojo.html)
 - [Apache Maven Enforcer Plugin — Usage](https://maven.apache.org/enforcer/maven-enforcer-plugin/usage.html)
 - [JaCoCo — Maven Plugin](https://www.jacoco.org/jacoco/trunk/doc/maven.html)
-- [JaCoCo — jacoco:check](https://www.jacoco.org/jacoco/trunk/doc/check-mojo.html)
+- [JaCoCo — `jacoco:check`](https://www.jacoco.org/jacoco/trunk/doc/check-mojo.html)
 - [JUnit 5 — User Guide](https://docs.junit.org/5.11.4/user-guide/index.html)
 
-*Các ví dụ dùng Java 17, Maven 3.8–3.x, JUnit Jupiter 5.11.4, Surefire/Failsafe 3.5.2 và JaCoCo 0.8.13. Lệnh thử nghiệm được thiết kế để kiểm chứng hai tầng unit/IT; khi chuyển sang dự án thật cần điều chỉnh dữ liệu, ranh giới test và gate rules theo yêu cầu thực tế.*
+*Examples use Java 17, Maven 3.8–3.x, JUnit Jupiter 5.11.4, Surefire/Failsafe 3.5.2, and JaCoCo 0.8.13. Commands are designed to demonstrate both unit and integration layers; when adapting to real projects, adjust test data, boundaries, and gate rules to actual requirements.*

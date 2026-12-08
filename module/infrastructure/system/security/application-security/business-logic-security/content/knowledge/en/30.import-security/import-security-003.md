@@ -1,19 +1,19 @@
-# Import row authorization — kiểm tra quyền cho từng dòng nhập dữ liệu
+# Import row authorization — row-level access control for data imports
 
-Một người dùng được phép mở màn hình import không có nghĩa là họ được sửa mọi đối tượng xuất hiện trong tệp. Một tệp chứa 2.000 dòng có thể trộn dữ liệu thuộc nhiều tenant, nhiều bộ phận, nhiều người sở hữu và nhiều trạng thái nghiệp vụ. Chỉ một dòng vượt quyền được ghi thành công cũng đủ làm hỏng ranh giới bảo vệ của toàn bộ chức năng import.
+Being permitted to open an import screen does not mean a user is permitted to modify every object appearing in a file. A file containing 2,000 rows can mix data belonging to multiple tenants, departments, owners, and business states. A single unauthorized row written successfully is enough to break the protective boundary of the entire import feature.
 
-Trong chương **Import Security**, bài học này trình bày cách kiểm tra quyền ở cấp từng dòng trong phạm vi bảo mật logic nghiệp vụ. Mục tiêu là giữ nguyên các quy tắc về đối tượng, trường dữ liệu, trạng thái và giao dịch khi chuyển từ thao tác trên giao diện sang xử lý hàng loạt. Những đường đi như import CSV, import Excel, API hàng loạt và worker chạy nền đều phải bảo vệ cùng một quy tắc nghiệp vụ.
+In the **Import Security** chapter, this lesson explains how to enforce row-level authorization within business logic security. The goal is to preserve object, field, state, and transaction rules when moving from single-record UI actions to batch processing. Channels such as CSV import, Excel import, batch APIs, and background workers must all enforce the same business rules.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền sử dụng chức năng import với quyền thực hiện thay đổi trên từng đối tượng.
-- Thiết kế chính sách cho cả đối tượng hiện tại, dữ liệu sau thay đổi và đối tượng được tham chiếu.
-- Xử lý thay đổi quyền, xung đột trạng thái và yêu cầu lặp trong quá trình import.
-- Xây dựng giao dịch, phản hồi lỗi và kiểm thử nhằm phát hiện hành vi vượt quyền qua import.
+- Distinguish permission to use the import feature from permission to perform changes on individual objects.
+- Design policies covering current objects, post-change data, and referenced objects.
+- Handle permission changes, state conflicts, and duplicate requests during import.
+- Build transactions, error responses, and tests that detect privilege escalation through imports.
 
-## 1. Mô hình bài toán và ranh giới tin cậy
+## 1. Problem model and trust boundaries
 
-Xét hệ thống quản lý đề nghị mua hàng. Mỗi đề nghị có các trường:
+Consider a purchase request management system. Each request has the following fields:
 
 ```text
 PurchaseRequest
@@ -28,9 +28,9 @@ PurchaseRequest
   version
 ```
 
-Chức năng import của ví dụ chỉ hỗ trợ tạo đề nghị nháp và cập nhật đề nghị nháp. Một nhân viên có thể được cấp quyền chỉnh sửa các đề nghị trong những trung tâm chi phí nhất định. Quyền phê duyệt được quản lý riêng.
+The example import feature only supports creating draft requests and updating draft requests. An employee may be granted permission to edit requests within specific cost centers. Approval permissions are managed separately.
 
-Giả sử người dùng Lan thuộc tenant A, được sửa đề nghị nháp của trung tâm chi phí CC-10. Tệp do Lan tải lên chứa:
+Suppose user Lan belongs to tenant A and is allowed to edit draft requests for cost center CC-10. The file Lan uploads contains:
 
 ```csv
 operation,request_id,cost_center_id,supplier_id,total_amount,currency
@@ -39,37 +39,37 @@ UPDATE,PR-202,CC-99,SUP-01,3500000,VND
 UPDATE,PR-303,CC-10,SUP-01,1000000,VND
 ```
 
-PR-101 thuộc phạm vi Lan được sửa. PR-202 thuộc bộ phận khác. PR-303 thuộc tenant B. Việc cả ba dòng đều đúng định dạng không làm cho dòng thứ hai và thứ ba trở nên hợp lệ về quyền.
+PR-101 is within the scope Lan is permitted to edit. PR-202 belongs to another department. PR-303 belongs to tenant B. Having all three rows pass format validation does not make the second and third rows authorized.
 
-Các mã trên là mã minh họa. Hệ thống thực tế có thể sử dụng UUID, khóa số hoặc khóa nghiệp vụ. Mã khó đoán giúp hạn chế dò tìm nhưng không thay thế kiểm tra quyền.
+The IDs above are illustrative codes. Production systems may use UUIDs, numeric keys, or business keys. Unpredictable IDs help hinder enumeration but do not replace authorization checks.
 
-### Dữ liệu nào được tin cậy?
+### Which data is trusted?
 
-| Dữ liệu | Nguồn dùng làm căn cứ | Cách xử lý |
+| Data | Authoritative source | Handling |
 |---|---|---|
-| Người thực hiện | Phiên đăng nhập hoặc danh tính đã xác thực | Không lấy từ cột `user_id` trong tệp |
-| Tenant đang thao tác | Ngữ cảnh xác thực và lựa chọn tenant đã được kiểm tra quyền | Không chấp nhận tenant bất kỳ chỉ vì xuất hiện trong URL hoặc tệp |
-| Người chạy thay mặt trong job nền | Bản ghi job do máy chủ tạo từ yêu cầu hợp lệ | Kiểm tra lại hiệu lực quyền khi thực thi |
-| ID đề nghị, trung tâm chi phí, nhà cung cấp | Tệp do người dùng cung cấp | Xem là dữ liệu không tin cậy; tra cứu và phân quyền |
-| Chủ sở hữu, trạng thái, phiên bản hiện tại | Dữ liệu có thẩm quyền trong cơ sở dữ liệu | Không dùng bản sao do tệp khai báo để quyết định quyền |
-| Vai trò hoặc danh sách quyền trong tệp | Không có giá trị cấp quyền | Từ chối các cột dành riêng cho máy chủ |
+| Actor | Login session or authenticated identity | Never take from a `user_id` column in the file |
+| Active tenant | Authenticated context and permission-checked tenant selection | Never accept an arbitrary tenant merely because it appears in a URL or file |
+| On-behalf-of actor in background job | Server-created job record from a valid request | Re-verify permission validity at execution time |
+| Request ID, cost center, supplier | User-supplied file | Treat as untrusted data; look up and authorize |
+| Owner, status, current version | Authoritative database record | Never use file-declared copies to make authorization decisions |
+| Roles or permission lists in file | Carry no authorization value | Reject server-reserved columns |
 
-Ngữ cảnh tenant không đơn thuần là một chuỗi ID. Khi người dùng chọn tenant từ request, máy chủ phải xác minh họ có quyền hoạt động trong tenant đó. Worker cũng phải ràng buộc bản ghi job, tệp nguồn và tenant của job với nhau.
+Tenant context is not merely an ID string. When a user selects a tenant in a request, the server must verify they are authorized to act within that tenant. Workers must also bind the job record, source file, and job tenant together.
 
-## 2. Quyền chức năng và quyền từng dòng là hai lớp khác nhau
+## 2. Feature permission and per-row authorization are two distinct layers
 
-Một endpoint có thể yêu cầu quyền `PURCHASE_REQUEST_IMPORT`. Quyền này chỉ quyết định người dùng được bắt đầu quy trình import hay không.
+An endpoint may require the `PURCHASE_REQUEST_IMPORT` permission. That permission only determines whether the user may start the import workflow.
 
-Mỗi dòng sau đó còn phải trả lời:
+Each row must subsequently answer:
 
-1. Dòng yêu cầu hành động gì: tạo mới, cập nhật hay hành động khác?
-2. Đối tượng hiện tại có thuộc tenant và phạm vi nghiệp vụ của người thực hiện không?
-3. Người thực hiện có được sửa những trường mà dòng này yêu cầu không?
-4. Giá trị mới có chuyển đối tượng sang phạm vi mà người đó không được sử dụng không?
-5. Các đối tượng liên quan có được phép tham chiếu trong nghiệp vụ này không?
-6. Quyền và điều kiện thực hiện còn đúng tại thời điểm ghi không?
+1. What action does the row request: create, update, or something else?
+2. Does the current object belong to the actor's tenant and business scope?
+3. Is the actor permitted to modify the fields requested by this row?
+4. Do the new values move the object into a scope the actor is not permitted to use?
+5. Are referenced objects permitted in this business context?
+6. Do permissions and execution conditions still hold at write time?
 
-Có thể mô tả quyết định phân quyền như sau:
+The authorization decision can be expressed as:
 
 ```text
 Authorized(row, actor, tenant, current, candidate) =
@@ -81,9 +81,9 @@ Authorized(row, actor, tenant, current, candidate) =
     AND canUseReferencedObjects(actor, tenant, candidate)
 ```
 
-Đối với tạo mới, không có `current`; nhánh tạo mới phải có chính sách riêng về quyền tạo, phạm vi đích và các trường do máy chủ gán. Không được coi việc thiếu đối tượng hiện tại là tự động được phép tạo.
+For creations, there is no `current`; the creation branch must have its own policy for create permission, target scope, and server-assigned fields. Never treat the absence of an existing object as automatic permission to create.
 
-Quyết định ghi còn yêu cầu những điều kiện khác:
+The write decision also requires additional conditions:
 
 ```text
 CommitAllowed =
@@ -94,98 +94,98 @@ CommitAllowed =
     AND validIdempotencyConditions
 ```
 
-Phân quyền và kiểm tra nghiệp vụ hỗ trợ nhau nhưng không đồng nhất. Số tiền dương là điều kiện nghiệp vụ; quyền sửa số tiền là điều kiện phân quyền. Một số tiền hợp lệ vẫn có thể do người không có quyền gửi lên.
+Authorization and business validation complement each other but are not identical. A positive amount is a business condition; permission to modify an amount is an authorization condition. A valid amount can still be submitted by an unauthorized user.
 
-### Các lỗi thiết kế phổ biến
+### Common design mistakes
 
-- Chỉ kiểm tra annotation phân quyền ở controller, sau đó gọi `saveAll` với dữ liệu từ tệp.
-- Kiểm tra tenant cho tệp một lần rồi mặc định mọi ID trong tệp đều thuộc tenant đó.
-- Lấy bản ghi bằng ID toàn cục, sửa và lưu mà không kiểm tra phạm vi đối tượng.
-- Cho worker dùng quyền quản trị hệ thống để thay thế quyền của người yêu cầu import.
-- Xác nhận quyền lúc preview rồi dùng kết quả đó làm giấy phép ghi trong nhiều giờ tiếp theo.
-- Dùng chung DTO cập nhật với entity, khiến các trường `tenant_id`, `requester_id` hoặc `status` bị gán hàng loạt.
+- Checking authorization annotations only at the controller, then calling `saveAll` on data from the file.
+- Checking the tenant for the file once and assuming all IDs inside the file belong to that tenant.
+- Fetching records by global ID, modifying, and saving without checking object scope.
+- Allowing the worker to use system administrator privileges instead of the requester's permissions.
+- Confirming permissions during preview and treating that result as a write pass for hours afterward.
+- Sharing the update DTO with the entity, allowing bulk assignment of `tenant_id`, `requester_id`, or `status`.
 
-Các lỗi này thường là lỗi logic ngay cả khi truy vấn đã dùng tham số và không có SQL injection.
+These are typically logic flaws even when queries are parameterized and free of SQL injection.
 
-## 3. Phân quyền dựa trên cả trạng thái trước và sau thay đổi
+## 3. Authorizing against both before and after states
 
-Chỉ kiểm tra quyền trên dữ liệu sau khi nhận tệp là chưa đủ. Kẻ tấn công có thể sửa các trường quyết định phạm vi rồi dùng chính dữ liệu đã sửa để vượt kiểm tra.
+Checking permissions solely on data after accepting the file is insufficient. An attacker can modify scope-determining fields and use the modified data to pass the check.
 
-Ví dụ, PR-202 hiện thuộc CC-99 mà Lan không có quyền sửa. Nếu mã xử lý làm theo thứ tự:
-
-```text
-1. Tìm PR-202 theo ID.
-2. Gán cost_center_id = CC-10 từ tệp.
-3. Kiểm tra Lan có quyền với CC-10 không.
-4. Lưu.
-```
-
-thì Lan có thể chiếm quyền sửa một đối tượng bằng cách chuyển nó vào phạm vi của mình.
-
-Thứ tự hợp lý là:
+For example, PR-202 currently belongs to CC-99, which Lan cannot edit. If the code executes in this order:
 
 ```text
-1. Đọc đối tượng hiện tại trong tenant đang thao tác.
-2. Kiểm tra quyền trên đối tượng và phạm vi hiện tại.
-3. Tạo candidate chỉ từ các trường được phép nhập.
-4. Kiểm tra quyền sửa từng trường có yêu cầu thay đổi.
-5. Kiểm tra quyền sử dụng phạm vi và tham chiếu của candidate.
-6. Kiểm tra trạng thái, invariants và điều kiện đồng thời.
-7. Ghi trong giao dịch có bảo vệ các điều kiện vừa kiểm tra.
+1. Find PR-202 by ID.
+2. Set cost_center_id = CC-10 from the file.
+3. Check whether Lan has permission on CC-10.
+4. Save.
 ```
 
-`candidate` là biểu diễn dự kiến sau thay đổi, chưa phải entity đã được lưu hoặc một đối tượng đang được ORM tự theo dõi rồi tự flush. Có thể dùng một DTO bất biến để tránh tác dụng phụ trong quá trình kiểm tra.
+then Lan can seize edit rights over an object by moving it into her own scope.
 
-### Chuyển phạm vi cần quyền riêng
+The sound order is:
 
-Việc được sửa nội dung đề nghị trong CC-10 không mặc nhiên cho phép chuyển đề nghị sang CC-20. Một chính sách chuyển trung tâm chi phí có thể yêu cầu đồng thời:
+```text
+1. Read the current object within the active tenant.
+2. Check permissions on the current object and scope.
+3. Build a candidate solely from allowed input fields.
+4. Check permission to edit each field that requests a change.
+5. Check permission to use the candidate's scope and references.
+6. Check state, invariants, and concurrency conditions.
+7. Write inside a transaction protecting the verified conditions.
+```
 
-- Có quyền chỉnh sửa đối tượng ở phạm vi nguồn.
-- Có quyền `TRANSFER_COST_CENTER`.
-- Có quyền sử dụng phạm vi đích.
-- Đối tượng đang ở trạng thái cho phép chuyển.
+`candidate` is a projected post-change representation, not a persisted entity or an ORM-managed object subject to automatic flushing. An immutable DTO can be used to avoid side effects during validation.
 
-Nếu nghiệp vụ yêu cầu đồng ý từ hai bộ phận, một dòng import chỉ nên tạo yêu cầu chuyển để đi qua quy trình phê duyệt. Không được biến import thành đường tắt hoàn thành việc chuyển.
+### Scope transfers require separate permission
 
-### Tạo mới và cập nhật phải được phân biệt rõ
+Being permitted to edit request contents in CC-10 does not automatically permit transferring a request to CC-20. A cost-center transfer policy might simultaneously require:
 
-| Trường hợp | Quy tắc gợi ý |
+- Permission to edit the object in the source scope.
+- The `TRANSFER_COST_CENTER` permission.
+- Permission to use the destination scope.
+- The object being in a state that allows transfer.
+
+If business rules require sign-off from both departments, an import row should only create a transfer request that goes through the approval workflow. Never turn import into a shortcut to complete the transfer.
+
+### Creates and updates must be clearly separated
+
+| Case | Suggested rule |
 |---|---|
-| `CREATE`, không có ID hiện hữu | Kiểm tra quyền tạo trong phạm vi đích; máy chủ gán tenant, người tạo và trạng thái ban đầu |
-| `UPDATE`, tìm được đối tượng trong tenant | Kiểm tra quyền trên bản ghi hiện tại và thay đổi dự kiến |
-| `UPDATE`, không tìm được bản ghi trong tenant | Trả lỗi an toàn; không tự chuyển thành tạo mới |
-| Hành động `APPROVE` hoặc `DELETE` trong tệp chỉ hỗ trợ tạo/cập nhật | Từ chối vì không thuộc hợp đồng import |
-| Upsert được nghiệp vụ cho phép | Định nghĩa rõ khóa tra cứu có tenant, nhánh tạo và nhánh sửa; kiểm tra quyền riêng cho từng nhánh |
+| `CREATE`, no existing ID | Check create permission in destination scope; server assigns tenant, creator, and initial status |
+| `UPDATE`, object found in tenant | Check permissions on current record and projected changes |
+| `UPDATE`, record not found in tenant | Return a safe error; never silently fall back to create |
+| `APPROVE` or `DELETE` action in a create/update-only file | Reject because it is outside the import contract |
+| Business-permitted upsert | Define explicit tenant-scoped lookup key, create branch, and update branch; authorize each branch independently |
 
-Với khóa nghiệp vụ như `request_code`, tra cứu bằng cặp `(tenant_id, request_code)`. Không được dùng phép dò toàn hệ thống rồi cập nhật bản ghi đầu tiên tìm thấy.
+For business keys such as `request_code`, look up by `(tenant_id, request_code)`. Never scan globally and update the first matching record.
 
-## 4. Kiểm tra đối tượng liên quan ở từng dòng
+## 4. Validating related objects on each row
 
-Một dòng cập nhật đúng đề nghị của người dùng vẫn có thể gắn đề nghị đó với nhà cung cấp hoặc trung tâm chi phí không được phép.
+A row updating a user's own valid request can still attach that request to an unauthorized supplier or cost center.
 
-Ví dụ:
+For example:
 
 ```csv
 operation,request_id,cost_center_id,supplier_id,total_amount,currency
 UPDATE,PR-101,CC-10,SUP-SECRET,2500000,VND
 ```
 
-PR-101 nằm trong quyền của Lan, nhưng SUP-SECRET thuộc tenant khác hoặc thuộc danh sách nhà cung cấp chỉ bộ phận khác được sử dụng. Kiểm tra quyền trên PR-101 không bao phủ quan hệ này.
+PR-101 is within Lan's authority, but SUP-SECRET belongs to another tenant or to a supplier list restricted to another department. Checking permissions on PR-101 does not cover this relationship.
 
-Đối với mỗi tham chiếu, cần xác minh:
+For each reference, verify:
 
-1. Đối tượng liên quan tồn tại trong tenant đang thao tác, hoặc là dữ liệu dùng chung được chính sách cho phép rõ ràng.
-2. Người thực hiện có quyền sử dụng đối tượng đó trong hành động cụ thể. Quyền xem danh mục chưa chắc đã là quyền chọn làm đối tác mua hàng.
-3. Quan hệ giữa các đối tượng phù hợp: trung tâm chi phí, nhà cung cấp và đề nghị có thể kết hợp với nhau theo quy tắc nghiệp vụ.
-4. Các điều kiện nghiệp vụ như trạng thái hoạt động, loại tiền được hỗ trợ vẫn đúng khi ghi.
+1. The related object exists in the active tenant, or is shared data explicitly permitted by policy.
+2. The actor is authorized to use that object in this specific action. Permission to view a catalog does not necessarily grant permission to select it as a purchasing partner.
+3. The relationship between objects is valid: cost center, supplier, and request can be combined under business rules.
+4. Business conditions such as active status and supported currency still hold at write time.
 
-Khóa ngoại thông thường chỉ bảo vệ sự tồn tại của bản ghi tham chiếu. Khi phù hợp với mô hình dữ liệu, khóa ngoại ghép có `tenant_id` có thể ngăn quan hệ chéo tenant ở tầng cơ sở dữ liệu. Nó vẫn không chứng minh người thực hiện có quyền sử dụng bản ghi đó.
+Regular foreign keys only protect the existence of the referenced record. Where suitable for the data model, composite foreign keys including `tenant_id` can prevent cross-tenant relationships at the database layer. They still do not prove the actor has permission to use that record.
 
-Nếu tham chiếu dùng mã thay vì ID, hãy chuẩn hóa mã một lần theo hợp đồng dữ liệu rồi dùng cùng biểu diễn cho tra cứu, kiểm tra trùng và phân quyền. Không để bước kiểm tra quyền hiểu `cc-10` là một mã nhưng bước ghi lại hiểu nó theo quy tắc khác.
+If references use codes instead of IDs, normalize the code once according to the data contract and use that same representation for lookups, duplicate checks, and authorization. Never let the authorization step interpret `cc-10` one way while the write step interprets it differently.
 
-## 5. Giới hạn trường được nhập và bảo vệ state machine
+## 5. Constraining importable fields and protecting the state machine
 
-Đừng nhận một entity hoàn chỉnh từ parser. Hãy định nghĩa schema import theo hành động.
+Do not accept a complete entity from the parser. Define import schemas per action.
 
 ```text
 CreatePurchaseRequestRow
@@ -203,55 +203,55 @@ UpdateDraftPurchaseRequestRow
   currency
 ```
 
-Các trường `tenant_id`, `requester_id`, `approved_by`, `approved_at` và `status` không nằm trong schema này. Nếu tệp chứa cột dành riêng cho máy chủ, lựa chọn rõ ràng và dễ chẩn đoán là từ chối theo hợp đồng schema. Không âm thầm gán chúng vào entity.
+Fields like `tenant_id`, `requester_id`, `approved_by`, `approved_at`, and `status` are absent from these schemas. If a file contains server-reserved columns, the clear and diagnosable choice is to reject per the schema contract. Do not silently bind them onto entities.
 
-Trong một schema khác, có thể cho phép sửa chủ sở hữu hoặc thực hiện chuyển trạng thái, nhưng đó phải là hành động có chính sách riêng. Không mở rộng quyền bằng cách thêm một cột tùy ý.
+In another schema, modifying an owner or performing a state transition might be allowed, but that must be an action with its own policy. Never widen privileges by adding an arbitrary column.
 
-Đối với số tiền và loại tiền:
+Regarding amounts and currencies:
 
-- Quyền sửa số tiền phải được kiểm tra trước khi áp dụng thay đổi.
-- Giá trị tiền phải tuân theo quy tắc nghiệp vụ về giới hạn, độ chính xác và đơn vị.
-- Nếu giá trị được suy ra từ dòng hàng, chiết khấu hoặc bảng giá, máy chủ tính lại từ nguồn có thẩm quyền; không mặc nhiên tin tổng tiền trong tệp.
-- Nếu thay đổi số tiền làm thay đổi cấp phê duyệt, quy trình phải xác định lại cấp phê duyệt khi phù hợp. Import không được giữ một phê duyệt cũ để áp dụng cho nội dung đã thay đổi trái quy tắc.
+- Permission to modify amounts must be verified before applying changes.
+- Monetary values must obey business rules for limits, precision, and units.
+- If amounts derive from line items, discounts, or price lists, the server recalculates from authoritative sources; never blindly trust totals in the file.
+- If an amount change alters the required approval tier, the workflow must re-determine the approval tier as appropriate. Imports must not retain an old approval to apply to modified content in violation of rules.
 
-Trong ví dụ này, `UPDATE` chỉ được sửa đề nghị ở trạng thái `DRAFT`. Dòng nhắm vào đề nghị `APPROVED` bị từ chối dù người nhập có quyền sửa đề nghị nháp cùng trung tâm chi phí.
+In this example, `UPDATE` may only modify requests in `DRAFT` status. A row targeting an `APPROVED` request is rejected even if the importer has permission to edit draft requests in the same cost center.
 
-State machine phải nằm trong dịch vụ nghiệp vụ được các đường ghi cùng sử dụng. Nếu API thông thường kiểm tra trạng thái nhưng import ghi thẳng xuống repository, quy tắc chỉ bảo vệ được một đường đi.
+The state machine must live in the business service shared by all write paths. If the regular API checks state while the import writes directly to the repository, the rule only protects one path.
 
-## 6. Luồng xử lý từ nhận tệp đến commit
+## 6. Processing flow from file ingestion to commit
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu từ danh tính đã xác thực] --> B[Kiểm tra quyền import và tenant]
-    B --> C[Parse theo schema và chuẩn hóa]
-    C --> D[Đóng băng tệp nguồn và kế hoạch xử lý]
-    D --> E[Mở giao dịch cho đơn vị commit]
-    E --> F[Đọc quyền hiện hành và dữ liệu có thẩm quyền]
-    F --> G[Kiểm tra từng dòng và tạo candidate]
-    G --> H{Mọi dòng trong đơn vị commit đều được phép?}
-    H -->|Không| I[Rollback và ghi nhận lỗi an toàn]
-    H -->|Có| J[Ghi với điều kiện tenant, version và trạng thái]
-    J --> K[Lưu receipt, audit thành công và outbox]
+    A[Receive request from authenticated identity] --> B[Check import and tenant permissions]
+    B --> C[Parse per schema and normalize]
+    C --> D[Freeze source file and processing plan]
+    D --> E[Open transaction for commit unit]
+    E --> F[Read current permissions and authoritative data]
+    F --> G[Validate each row and build candidate]
+    G --> H{Are all rows in commit unit permitted?}
+    H -->|No| I[Roll back and record errors safely]
+    H -->|Yes| J[Write with tenant, version, and state conditions]
+    J --> K[Save receipt, success audit, and outbox]
     K --> L[Commit]
 ```
 
-Các bước parse và preview có thể diễn ra ngoài giao dịch ghi để tránh giữ khóa quá lâu. Tuy nhiên, kết quả preview chỉ mô tả dữ liệu và quyền ở thời điểm kiểm tra. Trước commit phải đọc lại những điều kiện có thể thay đổi.
+Parsing and preview can run outside the write transaction to avoid holding locks too long. However, preview results only describe data and permissions at check time. Conditions that can change must be re-read before commit.
 
-Kế hoạch xử lý nên ràng buộc với phiên bản nội dung tệp, schema, các tùy chọn import và job cụ thể. Khi người dùng xác nhận preview, máy chủ phải xác minh nội dung được ghi vẫn là nội dung đã preview. Không tải lại một object storage key có thể đã bị thay thế mà không kiểm tra phiên bản hoặc hash.
+The processing plan should bind to the file content version, schema, import options, and specific job. When the user confirms the preview, the server must verify the content being written is still the previewed content. Do not re-download an object storage key that could have been replaced without checking its version or hash.
 
-Không bắt buộc phải lưu toàn bộ tệp vào cơ sở dữ liệu. Điều quan trọng là ràng buộc bất biến giữa job và nội dung thực sự được worker đọc.
+It is not mandatory to store the entire file in the database. What matters is an immutable binding between the job and the actual content read by the worker.
 
-### Dữ liệu staging cũng cần được bảo vệ
+### Staging data must also be protected
 
-Nếu dùng bảng staging, mỗi dòng staging cần gắn với `job_id`, `tenant_id`, số dòng nguồn và danh tính yêu cầu đã được lưu trong job. Không cho phép người dùng sửa trực tiếp các trường gắn quyền của staging.
+If using staging tables, each staging row should be tied to `job_id`, `tenant_id`, source line number, and the request identity stored on the job. Do not allow users to directly edit permission-bound fields in staging.
 
-Endpoint xem preview, tải báo cáo lỗi, hủy job hoặc xem kết quả phải kiểm tra quyền truy cập job. Biết `job_id` của người khác không được trở thành cách xem dữ liệu của họ.
+Endpoints for viewing previews, downloading error reports, canceling jobs, or viewing results must check job access permissions. Knowing someone else's `job_id` must not become a way to view their data.
 
-## 7. Ví dụ Java: đơn vị commit là một chunk
+## 7. Java example: chunk as the commit unit
 
-Đoạn mã sau là mã minh họa kiến trúc, không phải chương trình độc lập để chép chạy. Các lớp repository, transaction và policy là abstraction của ứng dụng, không mô tả API của một framework cụ thể. Ví dụ chỉ xử lý cập nhật đề nghị nháp; nhánh tạo mới phải có handler và chính sách tương ứng.
+The following snippet illustrates architecture, not a standalone runnable program. Repository, transaction, and policy classes are application abstractions, not APIs of a specific framework. The example only handles updating draft requests; the creation branch must have its own corresponding handler and policy.
 
-Worker nội bộ gọi dịch vụ với một `jobId` đã được xác minh từ thông điệp hàng đợi và một chunk thuộc kế hoạch đã đóng băng. Dịch vụ đọc dữ liệu chunk từ nguồn của job; không nhận danh sách dòng tùy ý từ trình duyệt.
+An internal worker invokes the service with a `jobId` verified from a queue message and a chunk belonging to the frozen plan. The service reads chunk data from the job's source; it does not accept an arbitrary row list from the browser.
 
 ```java
 ChunkResult applyUpdateChunk(UUID jobId, int chunkNumber) {
@@ -259,7 +259,7 @@ ChunkResult applyUpdateChunk(UUID jobId, int chunkNumber) {
         ImportJob job = jobs.lockForProcessing(jobId);
         job.requireProcessable();
 
-        // Actor và tenant lấy từ job do máy chủ tạo.
+        // Actor and tenant are taken from the server-created job.
         AuthContext auth = authority.lockAndLoadCurrent(
             job.requestedBy(), job.tenantId());
         policy.requireImportPermission(auth);
@@ -276,8 +276,8 @@ ChunkResult applyUpdateChunk(UUID jobId, int chunkNumber) {
             return previous.get().result();
         }
 
-        // Repository giới hạn tenant ngay trong truy vấn và khóa theo
-        // thứ tự ID ổn định. Không trả entity ngoài tenant để rồi lọc sau.
+        // Repository scopes tenant directly in the query and locks in
+        // stable ID order. Never return cross-tenant entities to filter later.
         Map<UUID, PurchaseRequest> currentById = requests.lockByTenantAndIds(
             auth.tenantId(), sortedDistinctIds(rows));
         AuthorizedReferences references = referenceService.lockAndResolve(
@@ -322,22 +322,22 @@ ChunkResult applyUpdateChunk(UUID jobId, int chunkNumber) {
 }
 ```
 
-### Các hợp đồng bắt buộc phía sau ví dụ
+### Required contracts behind the example
 
-Để luồng trên có ý nghĩa bảo mật, các abstraction cần thực hiện đúng hợp đồng:
+For the flow above to have security meaning, the abstractions must fulfill proper contracts:
 
-- `lockForProcessing` đọc job có thẩm quyền và điều phối các worker của cùng job. Receipt đã commit phải có thể được truy xuất an toàn khi worker gửi lại yêu cầu sau sự cố; trạng thái job không được ngăn đường truy xuất receipt hợp lệ.
-- `readVerifiedChunk` kiểm tra ràng buộc giữa job, số chunk và nội dung nguồn đã đóng băng. Hash do máy chủ tính; hash do khách gửi lên không phải bằng chứng nội dung đáng tin.
-- `lockAndLoadCurrent` kiểm tra tài khoản còn hoạt động, quan hệ với tenant và quyền hiện tại. Nó còn phải tham gia cơ chế đồng bộ thay đổi quyền được trình bày ở phần tiếp theo; chỉ đặt tên hàm có chữ `lock` không tạo ra bảo đảm.
-- `lockByTenantAndIds` và `lockAndResolve` đọc từ nguồn có thẩm quyền trong cùng giao dịch. Các điều kiện tham chiếu có thể thay đổi phải được bảo vệ khi ghi.
-- `mapper.allowedFieldsOnly` tạo candidate từ danh sách trường cho phép. Nó không sửa entity hiện tại trong vòng kiểm tra.
-- `updateDraftConditionally` ràng buộc tenant, ID, phiên bản và trạng thái nguồn. Mọi đường cập nhật đối tượng đều phải duy trì phiên bản nhất quán.
-- Ngoại lệ từ bất kỳ dòng nào phải làm rollback toàn bộ chunk. Không bắt ngoại lệ trong vòng lặp rồi tiếp tục commit những dòng còn lại trong thiết kế này.
-- Thay đổi dữ liệu, receipt, audit thành công và outbox nằm trong cùng giao dịch cơ sở dữ liệu. Tác dụng phụ bên ngoài được thực hiện sau commit qua cơ chế có kiểm soát lặp.
+- `lockForProcessing` reads the authoritative job and coordinates workers for the same job. Committed receipts must remain safely retrievable when a worker retries after a failure; job state must not block valid receipt retrieval paths.
+- `readVerifiedChunk` verifies the binding between job, chunk number, and frozen source content. The hash is computed by the server; client-sent hashes are not trusted content evidence.
+- `lockAndLoadCurrent` checks that the account is active, its relationship to the tenant, and current permissions. It must also participate in the permission-change synchronization mechanism described next; merely putting `lock` in a method name creates no guarantee.
+- `lockByTenantAndIds` and `lockAndResolve` read from authoritative sources within the same transaction. Mutable reference conditions must be protected at write time.
+- `mapper.allowedFieldsOnly` builds the candidate from the allowlisted fields. It does not mutate the current entity inside the validation loop.
+- `updateDraftConditionally` binds tenant, ID, version, and source state. Every object update path must maintain versions consistently.
+- An exception from any row must roll back the entire chunk. Never catch exceptions inside the loop and continue committing remaining rows in this design.
+- Data changes, receipt, success audit, and outbox share the same database transaction. External side effects run post-commit through a mechanism with duplicate control.
 
-Ví dụ dùng khóa job để đơn giản hóa điều phối, vì vậy các chunk của cùng job có thể bị tuần tự hóa. Nếu cần chạy song song, phải thiết kế lại cơ chế claim chunk và xử lý trùng đối tượng; không bỏ khóa mà giữ nguyên các giả định về receipt.
+The example uses a job lock to simplify coordination, so chunks of the same job may be serialized. If parallel execution is needed, redesign chunk claiming and duplicate-target handling; do not remove the lock while keeping assumptions about receipts.
 
-Một câu lệnh cập nhật có điều kiện có thể mang dạng:
+A conditional update statement might take the form:
 
 ```sql
 UPDATE purchase_request
@@ -352,213 +352,213 @@ WHERE tenant_id = :tenant_id
   AND status = 'DRAFT';
 ```
 
-Các giá trị được truyền bằng tham số. Nếu số dòng bị ảnh hưởng bằng 0, đó là dấu hiệu đối tượng không còn phù hợp với điều kiện cập nhật; không được bỏ các điều kiện rồi thử lại bằng ID.
+Values are passed via parameters. If affected row count equals 0, it indicates the object no longer satisfies the update conditions; never drop the conditions and retry by ID alone.
 
-Câu SQL này là một lớp bảo vệ tại thời điểm ghi. Nó không tự kiểm tra quyền sửa số tiền, quyền chuyển trung tâm chi phí hoặc quyền dùng nhà cung cấp. Những điều kiện đó vẫn cần chính sách và cơ chế đồng bộ phù hợp.
+This SQL statement is a write-time guard layer. It does not itself verify permission to modify amounts, transfer cost centers, or use suppliers. Those conditions still require appropriate policies and synchronization mechanisms.
 
-## 8. TOCTOU: quyền có thể đổi trước khi ghi
+## 8. TOCTOU: permissions can change before writing
 
-TOCTOU là khoảng cách giữa thời điểm kiểm tra và thời điểm sử dụng kết quả kiểm tra. Với import chạy nền, khoảng cách này thường lớn hơn thao tác trực tiếp.
+TOCTOU is the gap between check time and use time of the check result. With background imports, this gap is typically larger than with synchronous actions.
 
-Ví dụ:
-
-```text
-09:00  Lan preview tệp, có quyền sửa CC-10.
-09:03  Quản trị viên thu hồi quyền của Lan đối với CC-10.
-09:05  Worker bắt đầu ghi chunk tiếp theo.
-```
-
-Worker phải đánh giá lại quyền hiện hành. Một snapshot quyền gắn trong tệp, token cũ hoặc kết quả preview không đủ để quyết định chunk mới được ghi.
-
-Cũng có khoảng đua nhỏ hơn ngay trong quá trình xử lý:
+For example:
 
 ```text
-T1: Worker kiểm tra Lan có quyền.
-T2: Một giao dịch khác thu hồi quyền và commit.
-T3: Worker ghi dữ liệu rồi commit.
+09:00  Lan previews the file, has permission to edit CC-10.
+09:03  Administrator revokes Lan's permission for CC-10.
+09:05  Worker starts writing the next chunk.
 ```
 
-Đọc lại quyền ở T1 chưa giải quyết được khoảng đua T1–T3. Hệ thống cần xác định rõ thứ tự hiệu lực của thay đổi quyền và commit nghiệp vụ.
+The worker must re-evaluate current permissions. A permission snapshot embedded in the file, an old token, or a preview result is insufficient to authorize writing a new chunk.
 
-### Một giao thức khóa có thể áp dụng
+There is also a narrower race window during processing:
 
-Một phương án là dùng bản ghi bảo vệ quyền cho phạm vi actor–tenant, hoặc phạm vi chính sách phù hợp:
+```text
+T1: Worker checks that Lan has permission.
+T2: Another transaction revokes permission and commits.
+T3: Worker writes data and commits.
+```
 
-1. Giao dịch ghi nghiệp vụ giữ khóa bảo vệ khi đọc và sử dụng quyền.
-2. Giao dịch thay đổi quyền phải lấy khóa xung đột trên cùng phạm vi trước khi thay đổi.
-3. Cả hai giữ khóa đến khi commit.
-4. Mọi đường cập nhật vai trò, thành viên, phạm vi bộ phận và quyền tham chiếu phải tuân theo giao thức tương ứng.
+Re-reading permissions at T1 alone does not close the T1–T3 race window. The system must define a clear ordering between permission changes and business commits.
 
-Giao thức tạo ra thứ tự rõ ràng: hoặc chunk được phép hoàn tất trước khi thu hồi có hiệu lực, hoặc thu hồi hoàn tất trước và chunk phải bị từ chối. Nó không có nghĩa một yêu cầu thu hồi mới được gửi lên sẽ hủy tức thì mọi giao dịch đã bắt đầu.
+### An applicable locking protocol
 
-Khóa một hàng membership là chưa đủ nếu quyền thực tế còn đến từ role dùng chung, cấu hình tenant hoặc ACL của đối tượng mà giao dịch khác có thể sửa độc lập. Phải bảo vệ tất cả căn cứ quyền có thể ảnh hưởng đến quyết định, hoặc dùng một cơ chế giao dịch khác đã chứng minh được bảo đảm tương đương.
+One approach is using a permission guard record scoped to actor–tenant, or an appropriate policy scope:
 
-Khóa đối tượng và kiểm tra `version` giúp bảo vệ trạng thái của đề nghị. Chúng không tự phát hiện việc người dùng bị thu hồi quyền. Ngược lại, khóa quyền không thay thế kiểm soát xung đột trên đối tượng.
+1. The business write transaction holds the guard lock while reading and using permissions.
+2. A permission-changing transaction must acquire a conflicting lock on the same scope before making changes.
+3. Both hold their locks until commit.
+4. Every path updating roles, memberships, department scopes, and reference permissions must follow the corresponding protocol.
 
-Với nhà cung cấp và phạm vi đích, việc ngừng hoạt động hoặc thay đổi quyền sử dụng cũng phải tham gia cơ chế đồng bộ thích hợp. Không dùng dữ liệu preview cũ để suy ra các tham chiếu vẫn hợp lệ.
+This protocol produces an unambiguous ordering: either the chunk is permitted to finish before the revocation takes effect, or the revocation finishes first and the chunk is rejected. It does not mean a newly submitted revocation request instantaneously cancels every already-started transaction.
 
-### Giảm thời gian giữ khóa
+Locking a single membership row is insufficient if effective permissions also derive from shared roles, tenant configurations, or object ACLs that other transactions can modify independently. Protect all authorization inputs that can affect the decision, or use another transactional mechanism proven to provide equivalent guarantees.
 
-Parse tệp, kiểm tra schema và chuẩn bị dữ liệu không phụ thuộc trạng thái hiện tại có thể làm trước. Giới hạn kích thước chunk và giữ thứ tự khóa ổn định giúp giảm tranh chấp. Nếu phải retry do deadlock hoặc xung đột, chạy lại toàn bộ đơn vị giao dịch với việc đọc và phân quyền mới.
+Object locking and checking `version` protect the request's state. They do not automatically detect permission revocation. Conversely, permission locking does not replace object-level conflict control.
 
-Không mang các đối tượng đã được đánh dấu `authorized=true` từ lần thử trước sang lần thử mới.
+For suppliers and target scopes, deactivation or usage permission changes must also participate in an appropriate synchronization mechanism. Do not rely on stale preview data to assume references remain valid.
 
-## 9. Chọn tính nguyên tử theo đúng đơn vị nghiệp vụ
+### Reducing lock hold times
 
-Có ba mô hình thường gặp:
+File parsing, schema validation, and data preparation that do not depend on current state can run beforehand. Limiting chunk size and maintaining consistent lock ordering reduce contention. If retrying due to deadlock or conflict, rerun the entire transaction unit with fresh reads and authorization checks.
 
-| Mô hình | Khi gặp một dòng không có quyền | Điều phải công bố rõ |
+Never carry over objects already marked `authorized=true` from a previous attempt to a new attempt.
+
+## 9. Choosing atomicity aligned with business units
+
+There are three common models:
+
+| Model | When an unauthorized row is encountered | What must be explicitly stated |
 |---|---|---|
-| Toàn bộ tệp là một giao dịch | Không ghi dòng nào | Giới hạn kích thước tệp và thời gian giao dịch |
-| Mỗi chunk là một giao dịch | Rollback chunk lỗi; chunk đã commit vẫn tồn tại | Ranh giới chunk, tiến độ, cách tiếp tục và tình trạng áp dụng một phần |
-| Mỗi dòng hoặc nhóm nghiệp vụ là một giao dịch | Chỉ đơn vị lỗi không được ghi | Tính độc lập giữa các đơn vị và kết quả cụ thể cho từng đơn vị |
+| Entire file is one transaction | Write no rows | File size and transaction duration limits |
+| Each chunk is one transaction | Roll back failing chunk; already committed chunks remain | Chunk boundaries, progress, resumption, and partial application state |
+| Each row or business group is one transaction | Only the failing unit is not written | Independence between units and specific outcomes per unit |
 
-Đoạn Java ở trên dùng mô hình chunk. Chọn một chunk không có nghĩa là bảo đảm cả tệp nguyên tử. Khi chunk thứ ba thất bại, hai chunk đầu có thể đã commit.
+The Java snippet above uses the chunk model. Choosing chunks does not guarantee whole-file atomicity. When the third chunk fails, the first two chunks may already have committed.
 
-Không được công bố kết quả “import thất bại” rồi khiến người dùng hiểu rằng chưa có gì thay đổi. Trạng thái job cần thể hiện số đơn vị đã áp dụng, đơn vị lỗi và khả năng tiếp tục.
+Never announce “import failed” in a way that leads users to believe nothing changed. Job status must reflect applied unit counts, failed units, and resumability.
 
-Nếu các dòng cùng tạo nên một nghiệp vụ không thể tách rời, như một chứng từ và các dòng chi tiết, chúng phải nằm trong cùng đơn vị commit. Nếu toàn bộ tệp phải giữ một invariant chung, chẳng hạn tổng phân bổ phải bằng đúng ngân sách được cấp, việc kiểm tra rồi ghi từng chunk độc lập có thể phá invariant. Cần gom theo nhóm nghiệp vụ hoặc thiết kế quy trình staging và bước áp dụng có tính nguyên tử phù hợp.
+If multiple rows form an inseparable business operation, such as a document and its detail lines, they must sit inside the same commit unit. If the entire file must preserve a shared invariant, such as total allocations equaling a granted budget, validating and writing independent chunks can break the invariant. Group by business unit or design a staging workflow with an appropriate atomic apply step.
 
-Việc bỏ qua dòng bị cấm chỉ hợp lệ khi nghiệp vụ chấp nhận áp dụng một phần và người dùng được thông báo rõ. Mọi dòng được ghi vẫn phải tự thỏa chính sách; một dòng hợp lệ không cấp quyền cho dòng khác.
+Skipping forbidden rows is only valid when business rules accept partial application and users are clearly informed. Every written row must still satisfy policy on its own; one valid row does not grant permission to another row.
 
-## 10. Dòng trùng, idempotency và retry
+## 10. Duplicate rows, idempotency, and retries
 
-Dòng trùng trong tệp và yêu cầu xử lý lại là hai vấn đề khác nhau.
+Duplicate rows inside a file and retried processing requests are two different problems.
 
-### Cùng đối tượng xuất hiện nhiều lần trong tệp
+### Same object appearing multiple times in a file
 
-Ví dụ, PR-101 xuất hiện ở dòng 10 và dòng 900. Nếu mỗi dòng được kiểm tra trên một snapshot ban đầu nhưng áp dụng theo thứ tự, kết quả cuối có thể khó dự đoán hoặc vượt quy tắc tổng hợp.
+For example, PR-101 appears on row 10 and row 900. If each row is checked against an initial snapshot and then applied sequentially, the final outcome can be unpredictable or violate aggregate rules.
 
-Với import cập nhật đơn giản, chính sách dễ kiểm soát là từ chối nhiều dòng cùng nhắm đến một đối tượng trong một job. Kiểm tra này phải bao phủ toàn bộ tệp, kể cả các dòng nằm ở những chunk khác nhau. Chỉ gọi `requireUniqueTargets(rows)` cho một chunk như trong ví dụ không đủ; kế hoạch xử lý phải kiểm tra trùng trên toàn job trước khi cho áp dụng.
+For straightforward update imports, a controllable policy is to reject multiple rows targeting the same object within one job. This check must span the entire file, including rows in different chunks. Calling `requireUniqueTargets(rows)` on a single chunk as in the example is not enough; the processing plan must verify job-wide uniqueness before applying.
 
-Nếu nghiệp vụ cho phép nhiều thao tác theo thứ tự trên cùng đối tượng, cần mô hình hóa chuỗi thao tác rõ ràng. Mỗi thao tác phải được kiểm tra trên trạng thái thật sau thao tác trước, cùng quy tắc phiên bản và ranh giới giao dịch phù hợp.
+If business rules allow multiple sequential operations on the same object, model the operation sequence explicitly. Each operation must be checked against the true post-preceding state, with appropriate versioning rules and transaction boundaries.
 
-### Worker xử lý lại cùng chunk
+### Worker reprocessing the same chunk
 
-Một worker có thể commit thành công rồi mất kết nối trước khi gửi xác nhận. Lần chạy lại không được ghi thay đổi và phát sự kiện thêm lần nữa.
+A worker may commit successfully and lose connection before sending acknowledgment. Rerunning must not write changes or emit events a second time.
 
-Receipt có thể dùng khóa duy nhất:
+Receipts can use a unique key:
 
 ```text
 (tenant_id, job_id, chunk_number)
 ```
 
-Receipt lưu hash nội dung chuẩn hóa, phiên bản schema cần thiết và kết quả đã commit. Các yêu cầu với cùng khóa nhưng khác nội dung phải bị từ chối. Receipt phải được lưu trong cùng giao dịch với thay đổi nghiệp vụ để tránh khoảng trống giữa “đã ghi dữ liệu” và “đã nhớ rằng đã ghi”.
+The receipt stores the normalized content hash, required schema version, and committed result. Requests with the same key but different content must be rejected. Receipts must be persisted inside the same transaction as the business changes to avoid a gap between “data written” and “remembering it was written.”
 
-Đối với yêu cầu tạo job được gửi lặp, khóa idempotency của endpoint cần được ràng buộc với tenant, người yêu cầu, loại thao tác và payload tương ứng. Không dùng một khóa do khách chọn làm định danh toàn cục có thể xung đột hoặc truy xuất kết quả của người khác.
+For retried job creation requests, the endpoint idempotency key must be bound to tenant, requester, operation type, and corresponding payload. Never use a client-chosen key as a global identifier that can collide or retrieve someone else's results.
 
-Receipt của một chunk đã commit là bằng chứng kết quả cũ, không phải quyền thực hiện lại thay đổi. Đường trả kết quả cũ vẫn phải kiểm tra quyền xem job và dữ liệu kết quả. Nếu người dùng đã bị thu hồi quyền, không tiết lộ dữ liệu nhạy cảm chỉ vì họ biết khóa idempotency.
+A committed chunk's receipt is evidence of a past result, not authority to re-execute changes. The path returning old results must still check permission to view the job and result data. If a user's permissions have been revoked, do not disclose sensitive data simply because they know the idempotency key.
 
-Khi retry một chunk chưa commit, phải kiểm tra quyền và trạng thái hiện hành từ đầu. Việc worker đã có quyền ở lần thử đầu không tạo ra đặc quyền cho các lần thử sau.
+When retrying an uncommitted chunk, re-check current permissions and state from scratch. The worker having permission on the first attempt grants no privilege to subsequent attempts.
 
-## 11. Tối ưu import mà vẫn kiểm tra đủ từng dòng
+## 11. Optimizing imports while maintaining full per-row checks
 
-Kiểm tra quyền từng dòng không bắt buộc tạo một truy vấn cho mỗi dòng. Có thể tải dữ liệu theo tập rồi đánh giá chính sách riêng cho từng dòng:
+Row-level authorization does not require issuing one query per row. Data can be batch-loaded and policy evaluated individually for each row:
 
-1. Thu thập các ID mục tiêu và tham chiếu đã chuẩn hóa.
-2. Tải theo batch với điều kiện tenant ngay trong truy vấn.
-3. Tải hoặc tính phạm vi quyền có thẩm quyền cho actor đang thực hiện.
-4. Ánh xạ kết quả theo khóa gồm tenant và ID khi dữ liệu hoặc cache phục vụ nhiều tenant.
-5. Đánh giá từng candidate theo cùng chính sách như thao tác đơn lẻ.
-6. Ghi theo batch chỉ sau khi mọi thay đổi trong đơn vị commit đã được chấp thuận.
+1. Collect normalized target and reference IDs.
+2. Batch-load with tenant filters directly in the query.
+3. Load or compute the authoritative permission scope for the executing actor.
+4. Map results by a composite key of tenant and ID when data or caches serve multiple tenants.
+5. Evaluate each candidate against the same policy as single-item operations.
+6. Batch-write only after all changes in the commit unit are approved.
 
-Cần kiểm tra tập kết quả đầy đủ. Nếu yêu cầu có 100 ID nhưng truy vấn chỉ trả 99, không được mặc nhiên bỏ qua ID còn thiếu rồi báo thành công 100 dòng. Thông báo bên ngoài có thể gộp “không tồn tại hoặc không có quyền”, nhưng nội bộ vẫn phải xác định dòng nào không thể áp dụng.
+Verify completeness of the result set. If a request specifies 100 IDs and the query returns 99, never silently ignore the missing ID and report 100 rows succeeded. External messages may combine “does not exist or not authorized,” while internally you must still identify which row could not be applied.
 
-### Cache quyền đúng phạm vi
+### Properly scoped permission caches
 
-Cache có khóa chỉ gồm `role_name` hoặc `object_id` dễ trộn quyền giữa tenant và người dùng. Cấu trúc khóa phải phản ánh những yếu tố thực sự ảnh hưởng tới chính sách, như tenant, actor, đối tượng, hành động và phiên bản chính sách nếu có.
+Caches keyed only by `role_name` or `object_id` risk mixing permissions across tenants and users. Key structures must reflect all factors that actually affect the policy, such as tenant, actor, object, action, and policy version if applicable.
 
-Cache phục vụ preview có thể có độ trễ được chấp nhận theo chính sách sản phẩm. Đường commit phải đáp ứng bảo đảm thu hồi quyền đã chọn. Không suy ra rằng TTL ngắn tự tạo được tính nhất quán giao dịch.
+Preview caches may have acceptable staleness per product policy. The commit path must meet the chosen permission-revocation guarantees. Never infer that a short TTL automatically provides transactional consistency.
 
-Nếu dùng row-level security của cơ sở dữ liệu, cần thiết lập đúng ngữ cảnh tenant và actor cho kết nối, đặc biệt khi dùng connection pool. Đây là lớp bảo vệ bổ sung cho phạm vi truy cập; chính sách sửa trường, chuyển trạng thái và invariants vẫn phải được thực hiện ở nơi phù hợp. Không mặc định một cơ chế lọc hàng sẽ giải quyết mọi quyền nghiệp vụ.
+If using database row-level security, set the tenant and actor context properly on connections, especially with connection pools. This acts as an additional defense layer for access scope; field modification policies, state transitions, and invariants must still be enforced where appropriate. Do not assume row filtering alone resolves all business authorization.
 
-## 12. Phản hồi lỗi an toàn và audit hữu ích
+## 12. Safe error responses and useful auditing
 
-Đối với người dùng không có quyền, câu trả lời sau có thể tiết lộ thông tin không cần thiết:
-
-```text
-Dòng 18: PR-303 tồn tại trong tenant B, thuộc phòng Mua sắm chiến lược.
-```
-
-Một thông báo phù hợp hơn là:
+For an unauthorized user, the following response can leak unnecessary details:
 
 ```text
-Dòng 18: Không thể áp dụng thay đổi vì đối tượng không khả dụng
-hoặc bạn không có quyền thực hiện thao tác này.
+Row 18: PR-303 exists in tenant B, belonging to Strategic Procurement.
 ```
 
-Với một đối tượng người dùng đã được phép xem, có thể cung cấp lỗi nghiệp vụ cụ thể hơn, chẳng hạn đề nghị không còn ở trạng thái nháp. Thứ tự kiểm tra và mức chi tiết phải tránh tiết lộ trạng thái của đối tượng ngoài quyền xem.
+A more appropriate message is:
 
-Báo cáo lỗi nên chứa số dòng nguồn, mã lỗi ổn định và cách sửa an toàn. Không phản chiếu toàn bộ dữ liệu nhạy cảm từ tệp. Nếu xuất báo cáo CSV hoặc Excel, cần xử lý dữ liệu không tin cậy theo quy tắc an toàn của định dạng xuất, tránh biến báo cáo thành nơi thực thi công thức ngoài ý muốn.
+```text
+Row 18: Change cannot be applied because the object is unavailable
+or you do not have permission to perform this action.
+```
 
-Audit phục vụ điều tra có thể ghi:
+For an object the user is already authorized to view, more specific business errors can be provided, such as the request no longer being in draft status. Check order and detail level must avoid disclosing the state of objects outside view permissions.
 
-- Job, chunk, số dòng nguồn và correlation ID.
-- Tenant, danh tính người yêu cầu và danh tính worker thực thi.
-- Hành động được yêu cầu, đối tượng mục tiêu và phiên bản dữ liệu liên quan.
-- Kết quả phân quyền cùng mã lý do nội bộ; phiên bản chính sách nếu hệ thống có quản lý.
-- Các trường đã thay đổi hoặc bản chênh lệch đã được lọc dữ liệu nhạy cảm.
-- Thời điểm commit hoặc thất bại và trạng thái retry.
+Error reports should include source line number, stable error code, and safe remediation guidance. Do not echo full sensitive data from the file. If exporting CSV or Excel reports, handle untrusted data according to safe export rules for the output format to avoid turning the report into an unintended formula execution vector.
 
-Log chỉ dành cho vai trò có thẩm quyền tương ứng. Không ghi token, bí mật, toàn bộ tệp hoặc dữ liệu cá nhân không cần thiết.
+Audit logs for investigations can record:
 
-Audit thành công có thể đi cùng giao dịch dữ liệu để tránh ghi nhận “đã áp dụng” khi thực tế rollback. Bản ghi về lần thử bị từ chối cần một đường ghi thích hợp ngoài giao dịch vừa rollback, chẳng hạn hệ thống sự kiện bảo mật. Không kỳ vọng một hàng audit trong giao dịch thất bại sẽ còn tồn tại sau rollback.
+- Job, chunk, source line number, and correlation ID.
+- Tenant, requester identity, and executing worker identity.
+- Requested action, target object, and relevant data versions.
+- Authorization outcome with internal reason code; policy version if managed by the system.
+- Modified fields or diffs scrubbed of sensitive data.
+- Commit or failure timestamp and retry status.
 
-## 13. Kiểm thử tình huống tấn công logic
+Logs must be restricted to appropriately authorized roles. Do not log tokens, secrets, entire files, or unnecessary personal data.
 
-Bộ kiểm thử cần chứng minh rằng dữ liệu không được phép không bị thay đổi, thay vì chỉ kiểm tra API trả mã lỗi. Khi có thể, xác nhận cả trạng thái cơ sở dữ liệu, phiên bản, receipt và tác dụng phụ.
+Success audits can ride inside the data transaction to prevent recording “applied” when the transaction actually rolled back. Records of rejected attempts need an appropriate write path outside the rolled-back transaction, such as a security event pipeline. Never expect an audit row inside a failed transaction to survive rollback.
 
-| Tình huống | Kết quả cần chứng minh |
+## 13. Testing logic attack scenarios
+
+Tests must demonstrate that unauthorized data remained unmodified, rather than merely checking that the API returned an error code. Where possible, assert database state, versions, receipts, and side effects.
+
+| Scenario | Outcome to prove |
 |---|---|
-| Có quyền import nhưng không có quyền sửa đối tượng | Dòng bị từ chối; không có cập nhật hoặc sự kiện nghiệp vụ |
-| Một ID thuộc tenant khác bị chèn vào tệp | Không đọc lộ dữ liệu; không cập nhật; lỗi không xác nhận tenant hoặc chủ sở hữu |
-| Đối tượng ở phạm vi nguồn không được phép, nhưng tệp đổi sang phạm vi được phép | Không vượt được kiểm tra quyền trên bản ghi hiện tại |
-| Đối tượng ở phạm vi nguồn được phép, nhưng chuyển sang phạm vi đích bị cấm | Không thay đổi phạm vi hoặc trường khác của đối tượng |
-| Nhà cung cấp thuộc tenant khác hoặc người nhập không được sử dụng | Không tạo quan hệ trái phép |
-| Tệp thêm `tenant_id`, `requester_id`, `status` hoặc `approved_by` | Bị từ chối theo schema; không có mass assignment |
-| Dòng yêu cầu sửa đề nghị đã duyệt | Không sửa dữ liệu đã được bảo vệ bởi state machine |
-| Preview thành công, sau đó quyền bị thu hồi | Chunk mới không được áp dụng theo quyền cũ |
-| Thu hồi quyền chạy đồng thời với commit | Kết quả phù hợp thứ tự khóa và hợp đồng hiệu lực đã công bố |
-| Trạng thái, phiên bản hoặc quyền dùng tham chiếu thay đổi sau preview | Giao dịch phát hiện điều kiện không còn hợp lệ và xử lý theo chính sách |
-| Một dòng hợp lệ và một dòng vượt quyền trong cùng đơn vị commit | Rollback đúng phạm vi nguyên tử đã chọn |
-| Cùng đối tượng xuất hiện ở hai chunk | Quy tắc chống trùng hoặc chuỗi thao tác được thực thi trên toàn job |
-| Worker chạy lại chunk đã commit do mất xác nhận | Không có cập nhật hoặc tác dụng phụ lặp |
-| Dùng cùng khóa idempotency với payload khác | Xung đột được phát hiện; không áp dụng nội dung mới dưới khóa cũ |
-| Người dùng truy cập preview hoặc báo cáo lỗi của job khác | Bị từ chối theo quyền trên job |
-| Worker phục vụ liên tiếp hai tenant | Không rò ngữ cảnh tenant qua cache, kết nối hoặc dữ liệu staging |
+| Has import permission but lacks object edit permission | Row rejected; no update or business event |
+| Another tenant's ID injected into file | No data leaked; no update; error does not confirm tenant or owner |
+| Object in disallowed source scope, but file moves it to allowed scope | Cannot bypass permission check on current record |
+| Object in allowed source scope, moved to forbidden destination scope | Scope or other fields of the object remain unchanged |
+| Supplier from another tenant or unauthorized for importer | No unauthorized relationship created |
+| File adds `tenant_id`, `requester_id`, `status`, or `approved_by` | Rejected by schema; no mass assignment |
+| Row attempts to edit an approved request | Data protected by state machine remains unmodified |
+| Preview succeeded, then permission revoked | New chunk is not applied using old permissions |
+| Permission revocation runs concurrently with commit | Outcome conforms to locking order and published effective-time contract |
+| Target state, version, or reference permission changes after preview | Transaction detects invalid condition and handles per policy |
+| One valid row and one unauthorized row in same commit unit | Rolls back per chosen atomicity scope |
+| Same object appears in two chunks | Deduplication or operation-sequence rule enforced across the whole job |
+| Worker reruns committed chunk due to lost acknowledgment | No duplicate updates or side effects |
+| Same idempotency key reused with different payload | Conflict detected; new content not applied under old key |
+| User accesses preview or error report of another job | Rejected by job-level authorization |
+| Worker serves two tenants sequentially | No tenant context leakage via cache, connection, or staging data |
 
-### Kiểm thử đồng thời phải điều khiển được thứ tự
+### Concurrency tests must control ordering
 
-Không chỉ chạy hai request gần nhau rồi hy vọng xảy ra race. Dùng điểm đồng bộ trong môi trường kiểm thử để sắp xếp:
+Do not just fire two requests close together and hope a race occurs. Use synchronization points in the test environment to orchestrate:
 
 ```text
-Giao dịch A: Giữ khóa bảo vệ quyền và đối tượng; chuẩn bị cập nhật.
-Giao dịch B: Bắt đầu thu hồi quyền theo cùng giao thức khóa.
-Kiểm tra: B không được vượt qua điểm xung đột trước khi A kết thúc.
-Sau A commit và B commit: Chunk tiếp theo phải bị từ chối.
+Transaction A: Holds guard lock on permissions and object; prepares update.
+Transaction B: Starts revoking permission under the same locking protocol.
+Check: B cannot cross the contention point before A finishes.
+After A commits and B commits: Next chunk must be rejected.
 ```
 
-Kiểm tra cả thứ tự ngược: cho thu hồi quyền commit trước, rồi bắt đầu chunk. Chunk phải đọc quyền mới và không áp dụng thay đổi. Với cơ chế kiểm soát đồng thời khác, thiết kế kiểm thử theo đúng bảo đảm mà cơ chế đó cung cấp.
+Test the reverse order as well: commit the permission revocation first, then start the chunk. The chunk must read the new permissions and apply no changes. For other concurrency control mechanisms, design tests matching the exact guarantees that mechanism provides.
 
-Ngoài các trường hợp cụ thể, có thể dùng các thuộc tính sau để mở rộng dữ liệu kiểm thử:
+Beyond specific cases, these properties can expand test data coverage:
 
-- Đổi ID mục tiêu hoặc tham chiếu sang một tenant không được phép không được tạo ra ghi dữ liệu ngoài phạm vi được phép.
-- Thêm một dòng không được phép không làm thay đổi quyết định phân quyền của các dòng khác.
-- Mọi thay đổi đã commit phải có dấu vết gắn với đúng actor, tenant và đơn vị xử lý.
-- Preview thành công không được bỏ qua bất kỳ kiểm tra bắt buộc nào tại thời điểm ghi.
+- Changing a target or reference ID to an unauthorized tenant must not produce out-of-scope data writes.
+- Adding an unauthorized row must not alter authorization decisions for other rows.
+- Every committed change must carry a trail bound to the exact actor, tenant, and processing unit.
+- A successful preview must never bypass any mandatory write-time checks.
 
-## 14. Checklist áp dụng vào thiết kế
+## 14. Design checklist
 
-Trước khi đưa chức năng import vào sử dụng, hãy xác định rõ:
+Before putting an import feature into production, establish clearly:
 
-- Tenant và actor được lấy từ đâu, được xác minh thế nào và được giữ nguyên trong job ra sao?
-- Import hỗ trợ chính xác những hành động và trường nào?
-- Chính sách có kiểm tra đối tượng trước thay đổi, phạm vi sau thay đổi và mọi tham chiếu không?
-- Cùng một quy tắc trạng thái và invariant có được dùng cho thao tác đơn lẻ lẫn import không?
-- Quyền bị thu hồi hoặc dữ liệu thay đổi trong lúc chạy được xử lý theo giao thức nào?
-- Ranh giới rollback là tệp, chunk hay nhóm nghiệp vụ; invariant có phù hợp ranh giới đó không?
-- Dòng trùng, retry, receipt và phát sự kiện có tránh áp dụng lặp không?
-- Preview, staging, trạng thái job và báo cáo lỗi có được phân quyền theo đối tượng không?
-- Có kiểm thử xác nhận không ghi dữ liệu và không phát tác dụng phụ khi từng lớp kiểm tra thất bại không?
+- Where are tenant and actor obtained, how are they verified, and how are they preserved in the job?
+- Which exact actions and fields does the import support?
+- Does the policy check the pre-change object, post-change scope, and all references?
+- Are the same state rules and invariants used for both single operations and imports?
+- Under what protocol are permission revocations or data changes handled mid-run?
+- Is the rollback boundary the file, chunk, or business group; do invariants align with that boundary?
+- Do duplicates, retries, receipts, and event emissions prevent repeated application?
+- Are previews, staging, job statuses, and error reports protected by object-level authorization?
+- Do tests verify zero data writes and zero side effects when each check layer fails?
 
-Quy tắc cốt lõi là mỗi dòng import phải được đánh giá như một lệnh nghiệp vụ có danh tính, tenant, đối tượng, hành động và điều kiện thực thi cụ thể. Hiệu năng xử lý theo lô chỉ thay đổi cách tải và ghi dữ liệu; nó không làm giảm những điều kiện cần thỏa trước khi một thay đổi được commit.
+The core rule is that every import row must be evaluated as a business command with a specific identity, tenant, object, action, and execution conditions. Batch processing performance only changes how data is loaded and written; it does not relax the conditions required before a change is committed.

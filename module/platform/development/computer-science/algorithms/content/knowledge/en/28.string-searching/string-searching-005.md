@@ -1,81 +1,81 @@
-# Băm cuộn và thuật toán Rabin–Karp
+# Rolling Hash and the Rabin–Karp Algorithm
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Băm cuộn** (*rolling hash*) là cách cập nhật mã băm của một cửa sổ chuỗi khi cửa sổ dịch sang phải một vị trí mà không phải đọc lại toàn bộ cửa sổ. **Rabin–Karp** ứng dụng kỹ thuật này để tìm những vị trí xuất hiện của một **mẫu** (*pattern*) trong **văn bản** (*text*). Nội dung thuộc nhóm **Tìm kiếm chuỗi**.
+**Rolling hash** is a technique for updating the hash code of a string window when the window shifts one position to the right without re-reading the entire window. **Rabin–Karp** applies this technique to find the occurrences of a **pattern** in a **text**. This material belongs to the **String Searching** group.
 
-Bài này tập trung vào: hash đa thức, công thức cuộn O(1), lựa chọn cơ số/môđun, **va chạm hash**, xác minh khớp chính xác, các trường hợp biên, chứng minh tính đúng, phân tích thời gian, mã **Java 17+** và bài tập. Điểm cần nhớ: **hai hash bằng nhau chưa bảo đảm hai đoạn văn bản bằng nhau**. Bước so sánh ký tự thật có thể loại khớp giả nhưng làm tăng cận thời gian xấu nhất.
+This lesson focuses on: polynomial hashing, the O(1) rolling formula, choosing bases/moduli, **hash collisions**, exact match verification, edge cases, correctness proofs, time analysis, **Java 17+** code, and exercises. Key point to remember: **equal hashes do not guarantee that two text segments are equal**. Actual character comparison eliminates false positives, though it increases the worst-case time bound.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả bài tìm mọi vị trí khớp, kể cả khớp chồng lấn.
-2. Tính hash đa thức bằng công thức lặp và lấy modulo đúng cách.
-3. Suy ra công thức bỏ ký tự cũ, nhân cơ số và thêm ký tự mới.
-4. Phân biệt thời gian **quét hash O(n+m)** với thời gian **xác minh ứng viên O(Cm)**.
-5. Triển khai hai môđun và so sánh thật để đảm bảo kết quả chính xác.
-6. Xử lý mẫu rỗng, mẫu dài hơn text, emoji UTF-16 và phân biệt hoa/thường.
-7. Biết khi nào KMP, Z-function hoặc prefix hash phù hợp hơn.
-8. Kiểm chứng mã bằng các bộ test độc lập.
+1. Formulate the problem of finding all match positions, including overlapping matches.
+2. Compute a polynomial hash iteratively and apply modulo arithmetic properly.
+3. Derive the formula for removing the outgoing character, multiplying by the base, and adding the incoming character.
+4. Distinguish **O(n+m) hash scanning** time from **O(Cm) candidate verification** time.
+5. Implement two moduli and exact comparison to guarantee accurate results.
+6. Handle empty patterns, patterns longer than the text, UTF-16 emoji, and case sensitivity.
+7. Recognize when KMP, Z-function, or prefix hashing is more suitable.
+8. Validate code using independent test suites.
 
 ---
 
-## 1. Phát biểu bài toán
+## 1. Problem Statement
 
-Cho `text` độ dài n và `pattern` độ dài m. Ta cần tìm tất cả chỉ số bắt đầu i mà:
+Given `text` of length `n` and `pattern` of length `m`. We need to find all starting indices `i` such that:
 
 \[
 0\le i\le n-m,
 \]
 
-và:
+and:
 
 \[
-text[i+j]=pattern[j]\quad \text{với mọi }0\le j<m.
+text[i+j]=pattern[j]\quad \text{for all }0\le j<m.
 \]
 
-Các chỉ số trong bài bắt đầu từ **0**. Đoạn `text[i..i+m)` chứa m ký tự ở vị trí i tới i+m−1.
+Indices in this lesson are **0-based**. The slice `text[i..i+m)` contains the `m` characters at positions `i` through `i+m−1`.
 
-Ví dụ:
+Example:
 
 ```text
 text = "abracadabra"
 pattern = "abra"
-Kết quả: [0, 7]
+Result: [0, 7]
 ```
 
-Vị trí 0 và 7 đều bắt đầu đoạn dài 4 đúng bằng `"abra"`.
+Positions 0 and 7 both begin a slice of length 4 equal to `"abra"`.
 
-### Khớp chồng lấn
+### Overlapping Matches
 
 ```text
 text = "aaaaa"
 pattern = "aa"
 
-Vị trí 0: aa
-Vị trí 1: aa
-Vị trí 2: aa
-Vị trí 3: aa
+Position 0: aa
+Position 1: aa
+Position 2: aa
+Position 3: aa
 
-Kết quả: [0, 1, 2, 3]
+Result: [0, 1, 2, 3]
 ```
 
-Một match ở i không làm ta bỏ vị trí i+1. Nếu nhảy thêm m sau khi thấy match, sẽ bỏ các lần xuất hiện **chồng lấn**. Trong bài này ta luôn tìm **tất cả** match.
+A match at `i` must not skip position `i+1`. Jumping forward by `m` after seeing a match misses **overlapping** occurrences. In this lesson we always find **all** matches.
 
-### Mẫu rỗng và mẫu quá dài
+### Empty Pattern and Pattern Longer Than Text
 
-Quy ước của chương trình:
+Program conventions:
 
-- Nếu `m=0`, chuỗi rỗng khớp ở **mọi ranh giới giữa code unit**, tức các vị trí `0,1,...,n`. Với text="abc", kết quả `[0,1,2,3]`.
-- Nếu text và pattern đều rỗng, kết quả `[0]`.
-- Nếu `m>n`, không có cửa sổ đủ dài, nên trả `[]`.
+- If `m=0`, the empty string matches at **every code-unit boundary**, namely positions `0,1,...,n`. For `text="abc"`, the result is `[0,1,2,3]`.
+- If both `text` and `pattern` are empty, the result is `[0]`.
+- If `m>n`, no window is long enough, so return `[]`.
 
-Các nền tảng có thể quy ước khác với mẫu rỗng. Khi giải đề, phải ưu tiên đặc tả của đề; đây là quy ước được chọn cho ví dụ.
+Other platforms may define empty-pattern behavior differently. When solving a problem, always follow the given specification; this is the convention chosen for our examples.
 
 ---
 
-## 2. Cách ngây thơ và động cơ băm cuộn
+## 2. The Naive Approach and Motivation for Rolling Hash
 
-Cách trực tiếp thử từng vị trí i và so tối đa m ký tự:
+The direct approach tries every position `i` and compares up to `m` characters:
 
 ```text
 for i = 0..n-m:
@@ -88,49 +88,49 @@ for i = 0..n-m:
         output i
 ```
 
-Trong trường hợp xấu nhất, cách này thực hiện `(n-m+1)m` phép so sánh, là **O(nm)**.
+In the worst case, this performs `(n-m+1)m` comparisons, which is **O(nm)**.
 
-Ví dụ text gồm rất nhiều ký tự 'a', còn pattern gồm m−1 ký tự 'a' rồi 'b': hầu hết các cửa sổ khớp dài ở đầu rồi mới sai ở ký tự cuối.
+For example, a text consisting of many `'a'` characters and a pattern of `m−1` `'a'` characters followed by `'b'`: most windows match long prefixes before failing at the final character.
 
-**Ý tưởng Rabin–Karp:** tính một dấu vân tay số nguyên ngắn của pattern và của mỗi cửa sổ độ dài m. Nếu hash khác nhau, hai chuỗi chắc chắn khác nhau và không phải kiểm tra ký tự nữa. Nếu hash trùng nhau, ta mới kiểm tra chi tiết để loại **collision**.
+**Rabin–Karp idea:** compute a short integer fingerprint of the pattern and of each window of length `m`. If the hashes differ, the two strings certainly differ and no character comparison is needed. Only when the hashes match do we inspect characters to rule out a **collision**.
 
-Trở ngại là tính hash từng cửa sổ từ đầu tốn O(m). **Rolling hash** giải quyết bằng cách tính hash mới từ hash cũ trong **O(1)**.
+The bottleneck is that computing each window's hash from scratch takes O(m). **Rolling hash** solves this by computing the new hash from the previous hash in **O(1)**.
 
 ---
 
-## 3. Hash đa thức
+## 3. Polynomial Hash
 
-Chọn một cơ số B, một môđun M, và ánh xạ mỗi ký tự c thành giá trị nguyên `value(c)`.
+Choose a base `B`, a modulus `M`, and map each character `c` to an integer `value(c)`.
 
-Với chuỗi `s_0s_1...s_{m-1}`:
+For string `s_0s_1...s_{m-1}`:
 
 \[
 H(s)=\left(\sum_{i=0}^{m-1}
 value(s_i)B^{m-1-i}\right)\bmod M.
 \]
 
-Ta có thể tính bằng vòng lặp:
+We can compute it iteratively:
 
 ```text
 h = 0
-for mỗi ký tự c từ trái sang phải:
+for each character c from left to right:
     h = (h * B + value(c)) % M
 ```
 
-Với cách này, hash luôn thuộc miền `[0,M)` và không cần tính số nguyên `B^m` rất lớn.
+This keeps the hash inside `[0,M)` without computing huge integers `B^m`.
 
-### Ví dụ tính bằng tay
+### Hand-Worked Example
 
-Chỉ để minh họa, đặt a=1, b=2, B=31, M=101.
+For illustration only, set `a=1`, `b=2`, `B=31`, `M=101`.
 
 ```text
-Chuỗi "aba"
+String "aba"
 H = (1*31^2 + 2*31 + 1) mod 101
   = 1024 mod 101
   = 14
 ```
 
-Với `"bab"`:
+For `"bab"`:
 
 ```text
 H = (2*31^2 + 1*31 + 2) mod 101
@@ -138,11 +138,11 @@ H = (2*31^2 + 1*31 + 2) mod 101
   = 36
 ```
 
-Nếu hash khác nhau, hai đoạn không thể bằng nhau. Nếu hash bằng nhau, chúng **có thể** khác nhau vì không gian hash hữu hạn.
+If hashes differ, the two segments cannot be equal. If hashes are equal, they **can still** be unequal because the hash space is finite.
 
-### Hash không phải mã định danh duy nhất
+### A Hash Is Not a Unique Identifier
 
-Lấy B=2, M=5 và a=1,b=2,c=3:
+Take `B=2`, `M=5` and `a=1,b=2,c=3`:
 
 \[
 H("bc")=(2\cdot2+3)\bmod5=2,
@@ -152,22 +152,22 @@ H("bc")=(2\cdot2+3)\bmod5=2,
 H("ca")=(3\cdot2+1)\bmod5=2.
 \]
 
-Hai chuỗi `"bc"` và `"ca"` **khác nhau** nhưng hash bằng nhau. Đây là **hash collision**.
+Two **different** strings `"bc"` and `"ca"` produce the exact same hash. This is a **hash collision**.
 
-Theo nguyên lý Dirichlet, nếu chỉ có M giá trị hash mà xét hơn M chuỗi, phải tồn tại collision. Dùng hai môđun vẫn chỉ tạo số hữu hạn cặp hash; nó giảm rủi ro trong nhiều tình huống, nhưng không biến hash thành phép so sánh tuyệt đối.
+By the pigeonhole principle, if there are only `M` hash values and more than `M` strings are considered, collisions must exist. Using two moduli still yields only finitely many hash pairs; it lowers collision risk in many scenarios, but never turns hashing into exact equality.
 
 ---
 
-## 4. Công thức băm cuộn trong O(1)
+## 4. The O(1) Rolling Hash Formula
 
-Giả sử cửa sổ hiện tại gồm m ký tự:
+Suppose the current window has `m` characters:
 
 ```text
 old: [a0, a1, a2, ..., a(m-1)]
 new: [a1, a2, ..., a(m-1), x]
 ```
 
-Hash cũ:
+Old hash:
 
 \[
 h=\left(value(a_0)B^{m-1}
@@ -175,29 +175,29 @@ h=\left(value(a_0)B^{m-1}
 +\cdots+value(a_{m-1})\right)\bmod M.
 \]
 
-Đặt:
+Set:
 
 \[
 P=B^{m-1}\bmod M.
 \]
 
-Loại đóng góp của ký tự đầu:
+Remove the contribution of the first character:
 
 \[
 removed=(h-value(a_0)\cdot P)\bmod M.
 \]
 
-Sau đó dịch các hệ số còn lại bằng cách nhân B rồi thêm ký tự mới x:
+Then shift the remaining coefficients by multiplying by `B` and add the new character `x`:
 
 \[
 \boxed{h_{\text{new}}=(removed\cdot B+value(x))\bmod M.}
 \]
 
-Đó là **rolling hash O(1)** khi biết h và P.
+That is the **O(1) rolling hash** given `h` and `P`.
 
-### Làm phép trừ modulo an toàn
+### Safe Modular Subtraction
 
-Java dùng toán tử `%` nhưng số âm có thể cho kết quả âm. Nếu h và phần đóng góp cần trừ đều đã chuẩn hóa vào `[0,M)`, ta tính:
+Java's `%` operator can produce a negative remainder for negative operands. If `h` and the subtracted term are already normalized to `[0,M)`, compute:
 
 ```java
 long remove = value(outgoing) * highPower % mod;
@@ -205,25 +205,25 @@ long rest = (oldHash - remove + mod) % mod;
 long next = (rest * BASE + value(incoming)) % mod;
 ```
 
-Vì `oldHash-remove` lớn hơn −M và nhỏ hơn M, cộng M một lần trước `% mod` là đủ để có kết quả không âm.
+Since `oldHash-remove` is strictly greater than `−M` and less than `M`, adding `M` once before `% mod` guarantees a non-negative result.
 
-### Vì sao là B^(m-1), không phải B^m?
+### Why `B^(m-1)` and Not `B^m`?
 
-Trong hash của cửa sổ dài m, ký tự đầu đứng trước m−1 ký tự và có hệ số `B^{m-1}`. Nếu trừ nhầm `B^m`, mọi hash sau cửa sổ đầu sẽ sai.
+In a window hash of length `m`, the first character precedes `m−1` characters and carries coefficient `B^{m-1}`. Subtracting `B^m` by mistake corrupts every hash after the first window.
 
-Đặc biệt khi m=1, `P=B^0=1`. Công thức cuộn bỏ ký tự duy nhất rồi thêm ký tự mới, đúng như mong đợi.
+Specifically when `m=1`, `P=B^0=1`. The rolling formula drops the sole character and inserts the new one, just as expected.
 
-### Mô phỏng cửa sổ "ababa"
+### Stepping Through Window `"ababa"`
 
-Vẫn dùng B=31, M=101, a=1,b=2, m=3.
+Still using `B=31`, `M=101`, `a=1,b=2`, `m=3`:
 
 \[
 P=31^2\bmod101=52.
 \]
 
-Cửa sổ đầu `"aba"` có h=14.
+First window `"aba"` has `h=14`.
 
-Trượt sang `"bab"`: rời 'a'=1, vào 'b'=2.
+Slide to `"bab"`: outgoing `'a'=1`, incoming `'b'=2`:
 
 \[
 removed=(14-1\cdot52)\bmod101
@@ -235,7 +235,7 @@ h_{\text{new}}=(63\cdot31+2)\bmod101
 =1955\bmod101=36.
 \]
 
-Trượt sang `"aba"` tiếp theo: rời 'b'=2, vào 'a'=1.
+Slide to next `"aba"`: outgoing `'b'=2`, incoming `'a'=1`:
 
 \[
 removed=(36-2\cdot52)\bmod101
@@ -247,29 +247,29 @@ h_{\text{new}}=(33\cdot31+1)\bmod101
 =1024\bmod101=14.
 \]
 
-| Bắt đầu | Cửa sổ | Hash |
+| Start | Window | Hash |
 | ---: | --- | ---: |
 | 0 | aba | 14 |
 | 1 | bab | 36 |
 | 2 | aba | 14 |
 
-Với pattern="aba", hai cửa sổ hash bằng pattern ở vị trí **0 và 2**; xác minh ký tự cho hai match thật.
+For `pattern="aba"`, the two windows whose hash equals the pattern's hash are at **0 and 2**; character verification confirms two true matches.
 
 ---
 
-## 5. Thuật toán Rabin–Karp chuẩn
+## 5. Standard Rabin–Karp Algorithm
 
-Với m>0 và m≤n:
+For `m>0` and `m≤n`:
 
-1. Tính hash pattern trong O(m).
-2. Tính hash cửa sổ đầu dài m trong O(m).
-3. Tính `P=B^{m-1}\bmod M`.
-4. Với từng `start=0..n-m`, so hash cửa sổ với hash mẫu.
-5. Hash khác → bỏ qua cửa sổ.
-6. Hash bằng → **xác minh ký tự thật**; chỉ thêm start nếu thật sự khớp.
-7. Nếu start chưa phải cửa sổ cuối, dùng công thức rolling để đến start+1.
+1. Compute the pattern hash in O(m).
+2. Compute the first window hash of length `m` in O(m).
+3. Compute `P=B^{m-1}\bmod M`.
+4. For each `start=0..n-m`, compare the window hash with the pattern hash.
+5. Different hashes → skip the window.
+6. Equal hashes → **verify actual characters**; append `start` only if it truly matches.
+7. If `start` is not the last window, use the rolling formula to advance to `start+1`.
 
-Giả mã:
+Pseudocode:
 
 ```text
 RABIN_KARP(text, pattern):
@@ -302,57 +302,57 @@ RABIN_KARP(text, pattern):
     return result
 ```
 
-### Bất biến cửa sổ
+### Window Invariant
 
-Trước lần so sánh tại start=i:
+Before the comparison at `start=i`:
 
 \[
 windowHash=H(text[i..i+m)).
 \]
 
-Cơ sở: giá trị tại i=0 được tính trực tiếp từ m ký tự đầu. Bước quy nạp: công thức rolling trừ đúng ký tự đầu, nhân B và thêm ký tự mới, nên tạo hash đúng cho cửa sổ i+1.
+Base case: at `i=0`, the value is computed directly from the first `m` characters. Inductive step: the rolling formula subtracts the exact outgoing first character, multiplies by `B`, and adds the incoming character, producing the exact hash for window `i+1`.
 
-Nhờ vậy, nếu một đoạn **thật sự khớp**, nó luôn có hash bằng pattern và được đưa vào bước xác minh. Không có **false negative** do bộ lọc hash nếu công thức tính nhất quán.
+Consequently, any **true match** always has the same hash as the pattern and enters the verification step. There are no **false negatives** from the hash filter when the arithmetic is consistent.
 
-### Vì sao cần xác minh ký tự thật?
+### Why Is Exact Character Verification Necessary?
 
-Đảo chiều suy luận “hash bằng nhau ⇒ chuỗi bằng nhau” là sai vì collision. Do đó bản Java sử dụng `text.regionMatches(start, pattern, 0, m)` sau khi hash trùng. Hàm này so trực tiếp m code unit và không chấp nhận một đoạn khác ký tự.
+Reversing the implication to “equal hashes ⇒ equal strings” is false because of collisions. Hence the Java implementation calls `text.regionMatches(start, pattern, 0, m)` whenever hashes match. This compares `m` code units directly and rejects any mismatched slice.
 
-Kết hợp bất biến hash và xác minh thật:
+Combining the hash invariant and exact verification:
 
-- **Không bỏ sót match thật:** mọi vị trí đều được duyệt, một match thật luôn có hash trùng.
-- **Không nhận match giả:** thêm vị trí chỉ khi `regionMatches` xác nhận chính xác.
+- **No missed true matches:** every position is visited, and every true match has a matching hash.
+- **No false matches accepted:** a position is recorded only when `regionMatches` confirms exact equality.
 
-### Khớp chồng lấn
+### Overlapping Matches
 
-Vòng lặp tăng start từng đơn vị, kể cả sau một match. Đó là lý do `"aa"` trong `"aaaaa"` trả `[0,1,2,3]` thay vì chỉ `[0,2]`.
+The loop increments `start` by 1, even after a match. That is why `"aa"` in `"aaaaa"` returns `[0,1,2,3]` instead of only `[0,2]`.
 
-### Cửa sổ cuối
+### The Last Window
 
-Cửa sổ cuối có `start=n-m`. Nếu tiếp tục cuộn, mã sẽ muốn đọc `text.charAt(n)` — chỉ số không hợp lệ. Vì vậy roll **chỉ khi `start<n-m`**.
+The final window has `start=n-m`. Rolling past it would try to read `text.charAt(n)` — an invalid index. Therefore, roll **only when `start<n-m`**.
 
 ---
 
-## 6. Hash kép và lựa chọn số học trong Java
+## 6. Double Hashing and Arithmetic Choices in Java
 
-Một hash modulo M có thể va chạm. Ta có thể tính đồng thời hai hash dùng môđun nguyên tố khác nhau:
+A single hash modulo `M` can collide. We can compute two hashes simultaneously using distinct prime moduli:
 
 \[
 M_1=1\,000\,000\,007,\quad
 M_2=1\,000\,000\,009.
 \]
 
-Hash một chuỗi là cặp:
+A string's hash is the pair:
 
 \[
 (H_{M_1}(s),H_{M_2}(s)).
 \]
 
-Chỉ khi **cả hai thành phần** trùng mới xác minh ký tự. Việc dùng hai môđun giảm khả năng một collision đơn lẻ lọt qua bộ lọc trên nhiều dữ liệu thông thường.
+Only when **both components** match do we perform character verification. Using two moduli reduces the chance of a single collision passing the filter on typical inputs.
 
-**Cảnh báo:** hash kép **không loại bỏ collision về mặt toán học**. Nếu base/môđun cố định và đầu vào đối kháng, không được tự khẳng định xác suất collision bằng một con số nhỏ mà không có mô hình ngẫu nhiên hóa. Để đúng tuyệt đối, giữ bước `regionMatches`.
+**Warning:** double hashing **does not eliminate collisions mathematically**. With fixed bases/moduli and adversarial input, you cannot claim a tiny collision probability without a randomization model. For absolute correctness, keep `regionMatches`.
 
-### Hằng số của ví dụ
+### Example Constants
 
 ```java
 BASE = 911_382_323L;
@@ -360,15 +360,15 @@ MOD1 = 1_000_000_007L;
 MOD2 = 1_000_000_009L;
 ```
 
-Cơ số nhỏ hơn hai môđun. Chương trình tính giá trị ký tự bằng `(long)ch+1`, trong đó `ch` là một **UTF-16 code unit** kiểu Java `char` (0..65535).
+The base is smaller than both moduli. The program computes character values as `(long)ch+1`, where `ch` is a **UTF-16 code unit** of type Java `char` (0..65535).
 
-Hash, môđun, lũy thừa và phép nhân đều dùng **long**. Với bộ hằng này, tích lớn nhất gần `9.11\cdot10^{17}`, vẫn thấp hơn `Long.MAX_VALUE≈9.22\cdot10^{18}`. Nếu đổi BASE/MOD thành số lớn hơn, phải **đánh giá lại nguy cơ overflow**; chỉ viết `%` sau khi nhân không cứu được phép nhân đã tràn.
+Hashes, moduli, powers, and multiplications all use **`long`**. With these constants, the largest product is near `9.11\cdot10^{17}`, comfortably below `Long.MAX_VALUE≈9.22\cdot10^{18}`. If you change `BASE`/`MOD` to larger numbers, **re-evaluate overflow risk**; putting `%` after multiplication cannot rescue an overflowing product.
 
 ---
 
-## 7. Java 17+ chạy được — Rabin–Karp hai môđun
+## 7. Runnable Java 17+ — Double-Modulus Rabin–Karp
 
-Tệp **`RabinKarpRollingHashDemo.java`** triển khai rolling hash với **O(1) trạng thái băm**, không tạo substring cho mỗi cửa sổ. Nó trả danh sách tất cả vị trí theo UTF-16, dùng hai môđun và xác minh thật.
+File **`RabinKarpRollingHashDemo.java`** implements rolling hashing with **O(1) hash state**, allocating no substring per window. It returns all UTF-16 positions, uses two moduli, and verifies exact matches.
 
 ```java
 import java.util.ArrayList;
@@ -554,14 +554,14 @@ public class RabinKarpRollingHashDemo {
 }
 ```
 
-Biên dịch và chạy trên **JDK 17 trở lên**:
+Compile and run on **JDK 17 or later**:
 
 ```bash
 javac RabinKarpRollingHashDemo.java
 java RabinKarpRollingHashDemo
 ```
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ```text
 Abracadabra abra: [0, 7]
@@ -579,107 +579,107 @@ Toy collision: true
 Null rejected: true
 ```
 
-### Diễn giải các hàm
+### Explaining the Methods
 
-**value(char):** chuyển UTF-16 code unit thành số từ 1 đến 65536. Băm cặp ký tự theo cùng quy tắc ở text và pattern.
+**value(char):** maps a UTF-16 code unit to a number from 1 to 65536. Text and pattern characters are hashed with the exact same rule.
 
-**appendHash:** nhân hash trước với BASE rồi thêm ký tự mới và lấy modulo. Lặp m lần tính được hash ban đầu trong O(m).
+**appendHash:** multiplies the previous hash by `BASE`, adds the new character value, and takes modulo. Repeating `m` times builds the initial hash in O(m).
 
-**rollHash:** tính lại hash sau khi cửa sổ dịch một ký tự. Bước `removed` trừ đóng góp ký tự rời cửa sổ, `withoutFirst` chuẩn hóa phần dư, rồi nhân BASE và thêm ký tự vào.
+**rollHash:** recomputes the hash after the window slides by one character. `removed` subtracts the outgoing character's contribution, `withoutFirst` normalizes the remainder, and then multiplies by `BASE` and adds the incoming character.
 
-**findAll:** xử lý các trường hợp m=0 và m>n trước; tính hai hash mẫu và cửa sổ, rồi duyệt các start hợp lệ. Chỉ khi hai hash bằng nhau mới gọi `regionMatches`; do đó kết quả là khớp chính xác, không bị collision đánh lừa.
+**findAll:** handles `m=0` and `m>n` upfront; computes the two pattern and window hashes, then iterates over valid `start` positions. Only when both hashes match is `regionMatches` called; thus results are exact matches, never fooled by collisions.
 
-**toyHash:** cố tình dùng hash nhỏ B=2,M=5; hash `"bc"` và `"ca"` đều bằng 2 dù hai chuỗi khác nhau. Đây là ví dụ làm rõ lý do cần xác minh.
+**toyHash:** intentionally uses a tiny hash `B=2,M=5`; `"bc"` and `"ca"` both hash to 2 despite being distinct strings. This illustrates why verification is needed.
 
-### Vì sao không tạo substring ở mỗi vị trí?
+### Why Not Allocate a Substring at Every Position?
 
-Trong nhiều Java hiện đại, gọi `text.substring(start,start+m)` nhiều lần có thể cấp phát hoặc chép dữ liệu mới. `regionMatches` so trực tiếp đoạn văn bản với pattern mà không yêu cầu tạo String cửa sổ. Nó chỉ được gọi cho ứng viên có hai hash trùng.
+In modern Java, calling `text.substring(start,start+m)` repeatedly can allocate and copy new string data. `regionMatches` compares the text slice directly against `pattern` without creating a window `String`, and is called only for candidates whose two hashes match.
 
-### Đầu ra cho mẫu rỗng
+### Empty-Pattern Output
 
-Với text dài n, có n+1 ranh giới hợp lệ cho chuỗi rỗng. Điều kiện m=0 được xử lý **trước** khi tính `BASE^{m-1}` vì số mũ sẽ âm và công thức rolling không có ý nghĩa với cửa sổ dài 0.
+For text of length `n`, there are `n+1` valid boundaries for the empty string. The `m=0` check runs **before** computing `BASE^{m-1}` because the exponent would be negative and rolling makes no sense for a zero-length window.
 
-### Chỉ số Java UTF-16
+### Java UTF-16 Indices
 
-`String.length()` và `String.charAt(i)` dùng **UTF-16 code unit**, không phải số code point hoặc grapheme cluster.
+`String.length()` and `String.charAt(i)` operate on **UTF-16 code units**, not code points or grapheme clusters.
 
-Trong `"a😀a😀"`, mỗi emoji `😀` chiếm **hai** code unit. Hai lần xuất hiện bắt đầu ở code-unit index 1 và 4, nên trả `[1,4]`. Nếu đề đòi index theo code point, cần chuyển đổi biểu diễn và ánh xạ index, không thể coi kết quả của `charAt` là code-point index.
+In `"a😀a😀"`, each emoji `😀` occupies **two** code units. The two occurrences start at code-unit indices 1 and 4, returning `[1,4]`. If code-point indices are required, convert representations and map indices rather than treating `charAt` offsets as code-point indices.
 
-Bản mã phân biệt hoa/thường: `"abc"` chỉ khớp ở index 3 của `"ABCabc"`. Nếu cần so khớp theo chuẩn hóa Unicode hoặc không phân biệt chữ, phải áp dụng biến đổi nhất quán lên **cả text và pattern** rồi xác định rõ cách ánh xạ kết quả về chuỗi gốc.
-
----
-
-## 8. Chứng minh tính đúng
-
-### 8.1. Bất biến rolling hash
-
-Trước mỗi lần so tại vị trí i, `window1` và `window2` lần lượt là hash chính xác của `text[i..i+m)` theo hai môđun.
-
-- **Cơ sở:** cửa sổ đầu được tính trực tiếp từ m ký tự `text[0..m)`.
-- **Quy nạp:** công thức cuộn trừ đúng ký tự đầu có hệ số `BASE^{m-1}`, nhân BASE và thêm ký tự mới, tạo hash cửa sổ kế tiếp.
-
-Bất biến đúng với mọi i hợp lệ.
-
-### 8.2. Không bỏ match thật
-
-Nếu `text[i..i+m)` bằng pattern thì toàn bộ code unit tương ứng bằng nhau. Hash theo cùng công thức và môđun cũng bằng nhau. Vị trí i đi qua hai phép thử hash, sau đó `regionMatches` trả true, nên i được thêm vào kết quả. Do vòng lặp xét **mọi vị trí i từ 0 tới n-m**, không match thật nào bị bỏ.
-
-### 8.3. Không nhận match giả
-
-Mã chỉ thêm i nếu `regionMatches` xác nhận đoạn text đúng bằng pattern. Nếu hash trùng do collision nhưng ký tự khác, xác minh trả false, nên i không được thêm.
-
-Vì vậy thuật toán trả **đúng tất cả vị trí match theo UTF-16**.
-
-### 8.4. Tính dừng
-
-Với m>0 và m≤n, có đúng n−m+1 lượt kiểm tra cửa sổ. Mỗi roll dùng hữu hạn phép toán; so ký tự tốn tối đa m bước. Với m>n hoặc m=0, mã xử lý sớm. Do vậy mọi chuỗi đầu vào hữu hạn đều kết thúc.
+The code is case-sensitive: `"abc"` matches only at index 3 of `"ABCabc"`. If Unicode normalization or case-insensitive matching is required, apply the transformation consistently to **both text and pattern** and specify how results map back to the original string.
 
 ---
 
-## 9. Độ phức tạp chính xác
+## 8. Proof of Correctness
 
-Ký hiệu:
+### 8.1. Rolling Hash Invariant
 
-- n: độ dài text.
-- m: độ dài pattern.
-- C: số cửa sổ có **hai hash bằng hash mẫu**, gồm cả match thật và collision.
-- k: số match thật được trả (k≤C).
+Before each check at position `i`, `window1` and `window2` are the exact hashes of `text[i..i+m)` under the two moduli.
 
-**Tiền xử lý:** tính hash hai chuỗi độ dài m và hai lũy thừa `BASE^{m-1}`, tốn **O(m)**.
+- **Base case:** the initial window is computed directly from the first `m` characters `text[0..m)`.
+- **Inductive step:** the rolling formula subtracts the outgoing first character weighted by `BASE^{m-1}`, multiplies by `BASE`, and adds the incoming character, yielding the exact hash of the next window.
 
-**Quét hash:** có n−m+1 cửa sổ, mỗi roll dùng O(1) thao tác; tốn **O(n)**.
+The invariant holds for every valid `i`.
 
-**Xác minh:** tối đa C ứng viên, mỗi ứng viên so tối đa m code unit; tốn **O(Cm)**.
+### 8.2. No Missed True Matches
 
-Tổng thời gian của bản **có xác minh để bảo đảm đúng**:
+If `text[i..i+m)` equals `pattern`, all corresponding code units are equal. Hashes under the same formula and moduli are also equal. Position `i` passes both hash checks, then `regionMatches` returns `true`, so `i` is added to the result. Because the loop visits **every position `i` from `0` to `n-m`**, no true match is missed.
+
+### 8.3. No False Matches Accepted
+
+The code appends `i` only after `regionMatches` confirms the text slice equals `pattern`. If hashes collide on different characters, verification returns `false`, so `i` is rejected.
+
+Therefore the algorithm returns **exactly all match positions in UTF-16**.
+
+### 8.4. Termination
+
+For `m>0` and `m≤n`, there are exactly `n−m+1` window checks. Each roll uses finitely many arithmetic operations; character verification takes at most `m` steps. Cases `m>n` and `m=0` exit early. Thus every finite input terminates.
+
+---
+
+## 9. Exact Complexity
+
+Notation:
+
+- `n`: length of `text`.
+- `m`: length of `pattern`.
+- `C`: number of windows where **both hashes equal the pattern's hashes**, including true matches and collisions.
+- `k`: number of true matches returned (`k≤C`).
+
+**Preprocessing:** computing two hashes of length `m` and two powers `BASE^{m-1}` takes **O(m)**.
+
+**Hash scan:** `n−m+1` windows, each roll taking O(1) operations; **O(n)**.
+
+**Verification:** at most `C` candidates, each comparing up to `m` code units; **O(Cm)**.
+
+Total time for the **verified exact-result version**:
 
 \[
-\boxed{O(n+m+Cm)}.
+\boxed{O(n+m+Cm).}
 \]
 
-Vì C có thể bằng n−m+1, cận xấu nhất là:
+Since `C` can equal `n−m+1`, the worst-case bound is:
 
 \[
-\boxed{O(nm)}.
+\boxed{O(nm).}
 \]
 
-Ví dụ text và pattern đều gồm 'a' lặp lại: rất nhiều cửa sổ **khớp thật**, nên mỗi `regionMatches` có thể so đủ m ký tự, dù **không xảy ra collision**.
+For instance, when both text and pattern consist of repeated `'a'` characters: many windows **truly match**, so every `regionMatches` can inspect all `m` characters even with **zero hash collisions**.
 
-Nếu bỏ xác minh, thuật toán thực hiện O(n+m) phép hash nhưng có thể nhận khớp giả; không còn bảo đảm chính xác tuyệt đối.
+Without verification, the algorithm performs O(n+m) hash operations but can accept false positives; exactness is no longer guaranteed.
 
-### Không gian
+### Space
 
-Rolling hash của mã chỉ giữ một số biến hash, modulo, power và vị trí: **O(1) bộ nhớ phụ**, không kể input và kết quả.
+The rolling hash in the code keeps only a few hash, modulus, power, and index variables: **O(1) auxiliary space**, excluding inputs and output.
 
-Danh sách k vị trí chiếm **O(k)**. Với mẫu rỗng, k=n+1 theo quy ước nên output chiếm O(n).
+The list of `k` positions uses **O(k)**. For an empty pattern, `k=n+1` by convention, so output takes O(n).
 
-Nếu phải băm nhiều đoạn bất kỳ, có thể dùng **prefix hash** cần O(n) mảng phụ để trả hash của mỗi đoạn trong O(1).
+To hash many arbitrary segments, **prefix hashing** uses O(n) auxiliary arrays to return any segment hash in O(1).
 
 ---
 
-## 10. Prefix hash: mở rộng từ rolling
+## 10. Prefix Hashing: Extending Rolling Hash
 
-Thay vì chỉ giữ hash của một cửa sổ, với nhiều truy vấn `text[l..r)` có thể tiền xử lý:
+Rather than tracking just one window hash, for many `text[l..r)` queries we can precompute:
 
 \[
 pref[0]=0,
@@ -689,14 +689,14 @@ pref[0]=0,
 pref[i+1]=(pref[i]\cdot B+value(text[i]))\bmod M.
 \]
 
-Đồng thời:
+Together with:
 
 \[
 pow[0]=1,\quad
 pow[i+1]=(pow[i]\cdot B)\bmod M.
 \]
 
-Hash của đoạn [l,r):
+Hash of slice `[l,r)`:
 
 \[
 \boxed{
@@ -705,82 +705,82 @@ H(l,r)=
 }
 \]
 
-Sau phép trừ, phải chuẩn hóa modulo về số không âm.
+After subtraction, normalize modulo `M` to a non-negative integer.
 
-### Vì sao công thức đúng?
+### Why Is the Formula Correct?
 
-Hash của prefix dài r gồm phần prefix dài l, đã bị nhân thêm `B^{r-l}`, cộng phần đoạn từ l tới r−1. Lấy hiệu loại phần đầu, để lại hash của đúng đoạn [l,r).
+The hash of the prefix of length `r` contains the prefix of length `l`, multiplied further by `B^{r-l}`, plus the slice from `l` to `r−1`. Subtracting the shifted prefix cancels the leading part, leaving the exact hash of `[l,r)`.
 
-### Khi nào dùng?
+### When to Use Each?
 
-- **Rolling cửa sổ cố định:** một mẫu và nhiều cửa sổ liên tiếp; O(1) bộ nhớ phụ.
-- **Prefix hash:** nhiều truy vấn đoạn bất kỳ; O(n) tiền xử lý và O(n) bộ nhớ, rồi O(1) mỗi hash đoạn.
-- **So sánh hai đoạn:** nếu độ dài khác nhau, phải kiểm tra độ dài trước; hash bằng nhau vẫn có thể collision.
+- **Fixed-window rolling:** one pattern and consecutive windows; O(1) auxiliary space.
+- **Prefix hashing:** many arbitrary-range queries; O(n) preprocessing and O(n) space, then O(1) per segment hash.
+- **Comparing two slices:** if lengths differ, check lengths first; equal hashes can still collide.
 
 ---
 
-## 11. So sánh các thuật toán tìm chuỗi
+## 11. Comparing String-Searching Algorithms
 
-| Thuật toán | Ý tưởng | Thời gian xấu nhất | Kết quả chính xác? |
+| Algorithm | Core Idea | Worst-Case Time | Exact Result? |
 | --- | --- | --- | --- |
-| Naive | So ký tự ở từng cửa sổ | `O(nm)` | Có |
-| Rabin–Karp chỉ hash | Dùng rolling hash làm kết luận | `O(n+m)` phép hash | Không bảo đảm do collision |
-| **Rabin–Karp + xác minh** | Hash lọc ứng viên, rồi so thật | `O(nm)`; cụ thể `O(n+m+Cm)` | **Có** |
-| KMP | Prefix function để tránh so lại | `O(n+m)` | Có |
-| Z-function | Tính độ dài prefix khớp | `O(n+m)` | Có |
+| Naive | Compare characters at every window | `O(nm)` | Yes |
+| Hash-only Rabin–Karp | Use rolling hash as final decision | `O(n+m)` hash steps | Not guaranteed due to collisions |
+| **Verified Rabin–Karp** | Hash filters candidates, then verify characters | `O(nm)`; specifically `O(n+m+Cm)` | **Yes** |
+| KMP | Prefix function avoids re-comparing | `O(n+m)` | Yes |
+| Z-function | Computes matching prefix lengths | `O(n+m)` | Yes |
 
-### Khi nên dùng Rabin–Karp
+### When to Use Rabin–Karp
 
-Rabin–Karp có công thức rolling rõ ràng, dễ áp dụng khi cần so nhiều cửa sổ hoặc mở rộng sang substring hashing. Trong dữ liệu thông thường có ít ứng viên, hiệu năng có thể tốt.
+Rabin–Karp has a clean rolling formula, easily adapted to comparing many windows or extended to substring hashing. On typical data with few candidates, performance can be good.
 
-### Khi nên dùng KMP
+### When to Use KMP
 
-Nếu đề yêu cầu **đúng tuyệt đối và thời gian O(n+m) trong trường hợp xấu nhất**, KMP hoặc Z-function là lựa chọn phù hợp hơn, vì không có collision và không cần so lại m ký tự ở mỗi match.
+If a task requires **strict exactness and O(n+m) worst-case time**, KMP or the Z-function is better suited, because neither has collisions nor needs to re-check `m` characters at every match.
 
-### Nhiều pattern
+### Multiple Patterns
 
-Nếu nhiều mẫu có **cùng độ dài**, có thể tính hash các mẫu, nhóm chúng theo hash rồi quét văn bản một lần cho độ dài ấy; khi hash trùng cần xác minh mọi ứng viên liên quan. Nếu mẫu **khác độ dài**, cần nhóm theo độ dài hoặc dùng cấu trúc khác như trie/Aho–Corasick.
+With multiple patterns of the **same length**, hash all patterns, group them by hash, and scan the text once for that length; on hash matches, verify all matching candidates. When patterns have **different lengths**, group by length or use another structure like a trie / Aho–Corasick.
 
-### Hash không phải công cụ bảo mật
+### Hashing Is Not a Security Tool
 
-Hash đa thức không phải cryptographic hash; không dùng nó làm chữ ký hoặc chứng chỉ chống giả mạo. Dữ liệu đối kháng có thể chủ động tạo collision.
-
----
-
-## 12. Lỗi thường gặp
-
-1. **Quên xử lý m=0**, khiến số mũ m−1 âm hoặc truy cập sai.
-2. **Không kiểm tra m>n** trước khi đọc m ký tự đầu của text.
-3. **Dùng int nhân hai số gần 10^9**, bị overflow trước phép modulo.
-4. **Sai `BASE^{m-1}` thành `BASE^m`** khi trừ ký tự đầu.
-5. **Quên chuẩn hóa phép trừ âm** trong Java.
-6. **Nhân BASE trước khi bỏ ký tự đầu** nhưng vẫn dùng công thức trừ của thứ tự cũ.
-7. **Không lấy modulo khi cập nhật cả hai hash**.
-8. **Dùng chỉ một hash hoặc hai hash để kết luận bằng nhau tuyệt đối**, quên collision.
-9. **Không xác minh ký tự thật** khi bài yêu cầu exact.
-10. **Không cập nhật hash thứ hai** khi cửa sổ trượt.
-11. **Nhảy thêm m sau match**, làm mất khớp chồng lấn.
-12. **Roll sau cửa sổ cuối**, truy cập `charAt(n)` và lỗi index.
-13. **Trả chỉ số 1-based trong khi đề dùng 0-based**.
-14. **Nhầm UTF-16 code unit và ký tự Unicode**, nhất là emoji.
-15. **Chuẩn hóa text nhưng không chuẩn hóa pattern**, làm sai ngữ nghĩa.
-16. **Không phân biệt vị trí đầu tiên với mọi vị trí khớp**, dừng sớm sai yêu cầu.
-17. **Tuyên bố luôn O(n+m) dù có xác minh từng ứng viên**.
-18. **Lưu substring mới cho mọi cửa sổ**, tăng cấp phát và chi phí.
-19. **Tự thay đổi BASE hoặc MOD mà không tính nguy cơ long overflow**.
-20. **Coi double hash là bằng chứng không collision**, không đúng về toán học.
-21. **Không kiểm tra hiệu năng khi text/pattern lặp nhiều**, gây nhiều lần so ký tự.
-22. **Bỏ test mẫu dài đúng bằng n**, nơi chỉ có một cửa sổ.
-23. **Bỏ test đầu vào null**, nhận lỗi khó hiểu ở vị trí khác.
-24. **Dùng rolling hash làm hash bảo mật**, không đáp ứng tính chống đối kháng.
+Polynomial hashing is not a cryptographic hash; never use it as a signature or tamper-proof digest. Adversarial inputs can deliberately craft collisions.
 
 ---
 
-## 13. Kiểm thử và oracle độc lập
+## 12. Common Mistakes
 
-### Oracle đơn giản
+1. **Forgetting to handle `m=0`**, causing negative exponents `m−1` or invalid accesses.
+2. **Not checking `m>n`** before reading the first `m` characters of `text`.
+3. **Multiplying numbers near `10^9` using `int`**, overflowing before modulo.
+4. **Using `BASE^m` instead of `BASE^{m-1}`** when removing the outgoing character.
+5. **Forgetting to normalize negative subtraction** in Java.
+6. **Multiplying by `BASE` before removing the outgoing character** while keeping the old subtraction formula.
+7. **Failing to apply modulo when updating both hashes**.
+8. **Using one or two hashes to declare guaranteed string equality**, forgetting collisions.
+9. **Skipping actual character verification** when exact results are required.
+10. **Forgetting to update the second hash** as the window slides.
+11. **Advancing by `m` after a match**, losing overlapping matches.
+12. **Rolling past the last window**, reading `charAt(n)` out of bounds.
+13. **Returning 1-based indices when 0-based are expected**.
+14. **Confusing UTF-16 code units with Unicode characters**, especially emoji.
+15. **Normalizing `text` without normalizing `pattern`**, breaking semantics.
+16. **Not distinguishing first occurrence from all occurrences**, stopping early when all are needed.
+17. **Claiming O(n+m) always even with per-candidate verification**.
+18. **Allocating a new `substring` for every window**, increasing allocations and overhead.
+19. **Changing `BASE` or `MOD` without checking `long` overflow risk**.
+20. **Treating double hashing as proof of zero collisions**, which is mathematically false.
+21. **Failing to test performance on highly repetitive text/pattern**, causing heavy verification work.
+22. **Omitting tests where pattern length equals `n`**, where only one window exists.
+23. **Omitting `null` input checks**, yielding confusing errors elsewhere.
+24. **Using rolling hash for security hashing**, failing adversarial resistance.
 
-Viết một hàm tham chiếu quét tất cả vị trí và so từng ký tự, không dùng hash:
+---
+
+## 13. Testing and Independent Oracle
+
+### Simple Oracle
+
+Write a reference function scanning every position and comparing character by character without hashing:
 
 ```text
 NAIVE(text,pattern):
@@ -802,11 +802,11 @@ NAIVE(text,pattern):
     return results
 ```
 
-So danh sách kết quả của Rabin–Karp với oracle này trên những chuỗi ngẫu nhiên ngắn; nó giúp phát hiện lỗi rolling, sai vị trí, thiếu khớp chồng lấn và sai xử lý đầu vào.
+Compare Rabin–Karp's output list against this oracle on short random strings; this catches rolling bugs, off-by-one indices, missing overlaps, and edge-case errors.
 
-### Các bộ test nên có
+### Recommended Test Cases
 
-| Text | Pattern | Kết quả |
+| Text | Pattern | Result |
 | --- | --- | --- |
 | `abracadabra` | `abra` | `[0,7]` |
 | `aaaaa` | `aa` | `[0,1,2,3]` |
@@ -821,91 +821,91 @@ So danh sách kết quả của Rabin–Karp với oracle này trên những chu
 | `a😀a😀` | `😀` | `[1,4]` (UTF-16) |
 | `abcabcabc` | `abc` | `[0,3,6]` |
 
-### Kiểm thử riêng công thức rolling
+### Testing the Rolling Formula Directly
 
-Với chuỗi ngẫu nhiên và mỗi độ dài m từ 1 tới n:
+On a random string and each length `m` from `1` to `n`:
 
-1. Tính hash cửa sổ đầu trực tiếp.
-2. Trượt từng vị trí bằng công thức roll.
-3. Tính lại hash trực tiếp từ m ký tự của cửa sổ mới.
-4. So hai giá trị theo cùng B,M.
+1. Compute the first window's hash directly.
+2. Slide one position at a time with the roll formula.
+3. Recompute the hash directly from the `m` characters of the new window.
+4. Compare both values under the same `B,M`.
 
-Nếu khác nhau, thường có lỗi lũy thừa, modulo âm hoặc index ký tự rời/vào.
+Any discrepancy typically indicates a power error, negative modulo bug, or outgoing/incoming index bug.
 
-### Đối kháng collision
+### Adversarial Collision Testing
 
-Với hash đồ chơi B=2,M=5, `"bc"` và `"ca"` có hash bằng 2 nhưng khác nhau. Phép so sánh ký tự phải loại khớp giả. Đây là kiểm thử logic **collision**, không phải dự báo xác suất của hai môđun lớn trong chương trình.
+With toy hash `B=2,M=5`, `"bc"` and `"ca"` both hash to `2` while differing. Character comparison must reject the false match. This tests **collision-handling logic**, not collision probabilities of the main program's large moduli.
 
-### Thuộc tính cần đúng
+### Properties That Must Hold
 
-- Mọi vị trí trả đều hợp lệ và tăng dần.
-- Mỗi vị trí trả phải thật sự khớp pattern.
-- Không có vị trí khớp thật bị bỏ.
-- Với n ký tự giống nhau và m ký tự giống hệt (1≤m≤n), có đúng n−m+1 match.
-- Với pattern rỗng, có n+1 vị trí theo quy ước.
-- Hash trượt ở mọi cửa sổ phải bằng hash tính trực tiếp của cùng cửa sổ.
+- All returned positions are valid and strictly increasing.
+- Every returned position actually matches the pattern.
+- No true match position is omitted.
+- With `n` identical characters and `m` identical copies (`1≤m≤n`), there are exactly `n−m+1` matches.
+- With an empty pattern, there are `n+1` positions by convention.
+- The rolled hash at every window equals the directly computed hash of that window.
 
 ---
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-1. Bài Rabin–Karp tìm gì? Điều kiện chỉ số bắt đầu hợp lệ là gì?
-2. Vì sao cách naive có thể mất O(nm)?
-3. Viết công thức hash đa thức độ dài m.
-4. Tính hash `"aba"` khi a=1,b=2,B=31,M=101.
-5. Tại sao `"bc"` và `"ca"` có thể collision khi B=2,M=5?
-6. Viết công thức băm cuộn khi cửa sổ dịch sang phải một vị trí.
-7. Vì sao lũy thừa cần dùng là `B^{m-1}`?
-8. Vì sao phải chuẩn hóa số âm trong Java trước khi lấy `% M`?
-9. Với text `"aaaaa"` và pattern `"aa"`, liệt kê mọi vị trí khớp.
-10. Với pattern rỗng và text `"abc"`, kết quả của chương trình là gì?
-11. Nếu m>n, phải xử lý ở bước nào?
-12. Hai hash bằng nhau có đủ để trả match không? Vì sao?
-13. Tại sao dùng hai môđun có lợi nhưng vẫn cần xác minh?
-14. Khi nào phải dừng cập nhật rolling để tránh đọc vượt text?
-15. Nêu cận thời gian cho C ứng viên khớp hash và m ký tự mẫu.
-16. Vì sao rất nhiều **match thật** có thể khiến bản xác minh mất O(nm)?
-17. Bộ nhớ phụ cho rolling hash thuần trong mã là bao nhiêu?
-18. Với `"a😀a😀"` và pattern `"😀"`, vị trí Java UTF-16 là gì?
-19. Vì sao tìm kiếm không phân biệt hoa/thường có thể cần chuẩn hóa trước?
-20. So sánh bảo đảm xấu nhất của KMP và Rabin–Karp xác minh.
-21. Viết công thức hash đoạn `text[l..r)` bằng prefix hash.
-22. Đề yêu cầu nhiều pattern cùng độ dài: có thể tận dụng rolling thế nào?
-23. Nêu hai bất biến/điều kiện đủ để bảo đảm không có false negative và false positive.
-24. Hãy thiết kế một oracle không dùng hash để kiểm thử mã.
+1. What does Rabin–Karp search for? What is the valid start-index condition?
+2. Why can the naive method take O(nm)?
+3. Write the polynomial hash formula for length `m`.
+4. Compute the hash of `"aba"` with `a=1,b=2,B=31,M=101`.
+5. Why can `"bc"` and `"ca"` collide when `B=2,M=5`?
+6. Write the rolling hash formula when the window shifts right by one position.
+7. Why is the power `B^{m-1}`?
+8. Why normalize negative numbers in Java before taking `% M`?
+9. For text `"aaaaa"` and pattern `"aa"`, list all matching positions.
+10. For an empty pattern and text `"abc"`, what does the program output?
+11. If `m>n`, at which step must it be handled?
+12. Are equal hashes sufficient to report a match? Why?
+13. Why are two moduli helpful yet still require verification?
+14. When must rolling updates stop to avoid reading past the text?
+15. Give the time bound for `C` hash-matching candidates and pattern length `m`.
+16. Why can many **true matches** make the verified version take O(nm)?
+17. What is the auxiliary space for pure rolling hash in the code?
+18. For `"a😀a😀"` and pattern `"😀"`, what are the Java UTF-16 positions?
+19. Why might case-insensitive search require upfront normalization?
+20. Compare the worst-case guarantees of KMP and verified Rabin–Karp.
+21. Write the slice hash formula for `text[l..r)` using prefix hashes.
+22. Given multiple patterns of the same length, how can rolling hash help?
+23. State two invariants/conditions ensuring no false negatives and no false positives.
+24. Design a hash-free oracle to test the code.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Tìm mọi i sao cho `text[i..i+m)==pattern`; m>0 thì `0≤i≤n-m`.
-2. Mỗi trong n−m+1 cửa sổ có thể phải so tới m ký tự.
+1. Find all `i` such that `text[i..i+m)==pattern`; for `m>0`, `0≤i≤n-m`.
+2. Each of `n−m+1` windows can compare up to `m` characters.
 3. `H(s)=sum(value(s_i)B^(m-1-i)) mod M`.
-4. `1024 mod101=14`.
-5. Hai chuỗi đều cho 7 mod5=2 dù ký tự khác.
-6. Bỏ `value(outgoing)B^(m-1)`, chuẩn hóa modulo, nhân B, thêm value(incoming), lại lấy modulo.
-7. Ký tự đầu trong đa thức độ dài m có hệ số `B^{m-1}`.
-8. Java `%` có thể trả số âm; `(old-removed+M)%M` cho phần dư không âm khi hai thành phần trong [0,M).
+4. `1024 mod 101 = 14`.
+5. Both strings yield `7 mod 5 = 2` despite different characters.
+6. Subtract `value(outgoing)B^(m-1)`, normalize modulo, multiply by `B`, add `value(incoming)`, take modulo again.
+7. The leading character in a degree-`m-1` polynomial of length `m` has coefficient `B^{m-1}`.
+8. Java `%` can return negative values; `(old-removed+M)%M` guarantees a non-negative remainder when both terms lie in `[0,M)`.
 9. `[0,1,2,3]`.
 10. `[0,1,2,3]`.
-11. Trước khi tính hash cửa sổ đầu, trả `[]`.
-12. Không; có collision, cần xác minh ký tự thật để exact.
-13. Hai môđun lọc bớt ứng viên sai nhưng không loại trừ collision về toán học.
-14. Chỉ roll nếu `start<n-m`.
-15. `O(n+m+Cm)`, xấu nhất `O(nm)`.
-16. Mỗi match thật cũng cần so m ký tự trong `regionMatches`.
-17. O(1), cộng O(k) để lưu danh sách kết quả.
+11. Before hashing the first window; return `[]`.
+12. No; collisions exist, so exact character verification is needed for exactness.
+13. Two moduli filter out more false candidates but do not mathematically eliminate collisions.
+14. Only roll while `start<n-m`.
+15. `O(n+m+Cm)`, worst case `O(nm)`.
+16. Every true match also compares `m` characters inside `regionMatches`.
+17. O(1), plus O(k) to store the result list.
 18. `[1,4]`.
-19. Case folding/Unicode normalization phải áp dụng nhất quán cho cả hai chuỗi; vị trí có thể cần ánh xạ.
-20. KMP exact O(n+m) xấu nhất; Rabin–Karp xác minh có thể O(nm).
-21. `(pref[r]-pref[l]*pow[r-l]) mod M`, lấy dư không âm.
-22. Băm các mẫu theo nhóm, trượt một cửa sổ cùng độ dài, tra ứng viên theo hash và xác minh thật.
-23. Hash cửa sổ tính đúng và mọi match thật có hash bằng pattern; chỉ thêm vị trí sau `regionMatches` true.
-24. Quét từng i và so ký tự trực tiếp, bao gồm quy ước mẫu rỗng.
+19. Case folding / Unicode normalization must be applied consistently to both strings; positions may require mapping.
+20. KMP is exact O(n+m) worst-case; verified Rabin–Karp can be O(nm).
+21. `(pref[r]-pref[l]*pow[r-l]) mod M`, normalized non-negative.
+22. Hash all patterns into groups, slide one window of that length, look up candidates by hash, and verify characters.
+23. Window hash is computed accurately and every true match hashes equal to the pattern; positions are added only after `regionMatches` returns `true`.
+24. Scan every `i` and compare characters directly, including the empty-pattern convention.
 
 ---
 
-## Ghi nhớ
+## Takeaway
 
-**Rabin–Karp = hash mẫu + rolling hash cửa sổ + kiểm tra ứng viên.** Với cửa sổ dài m, công thức:
+**Rabin–Karp = pattern hash + window rolling hash + candidate verification.** For a window of length `m`, the formula:
 
 \[
 h_{\mathrm{next}}
@@ -915,6 +915,6 @@ h_{\mathrm{next}}
 \right)\bmod M
 \]
 
-cần **chuẩn hóa phép trừ modulo** trước phép nhân tiếp.
+requires **normalizing modular subtraction** before the next multiplication.
 
-Hash mọi cửa sổ tốn **O(n+m)** thời gian và **O(1)** bộ nhớ phụ cho phần rolling. **Hash trùng chỉ tạo ứng viên, không chứng minh chuỗi bằng nhau.** Mã Java dùng hai môđun và `String.regionMatches` để bảo đảm chính xác tuyệt đối; vì xác minh tối đa m ký tự cho C ứng viên, cận tổng là `O(n+m+Cm)`, xấu nhất `O(nm)`. Nếu cần O(n+m) xấu nhất mà vẫn exact, dùng KMP hoặc Z-function. Luôn xác định rõ quy ước cho mẫu rỗng, khớp chồng lấn và chỉ số UTF-16 trong Java.
+Hashing every window takes **O(n+m)** time and **O(1)** auxiliary space for the rolling state. **Matching hashes only produce candidates; they never prove string equality.** The Java code uses two moduli and `String.regionMatches` to guarantee exact correctness; because verification checks up to `m` characters across `C` candidates, the total bound is `O(n+m+Cm)`, worst case `O(nm)`. When O(n+m) worst-case exactness is required, use KMP or Z-function. Always state your conventions for empty patterns, overlapping matches, and Java UTF-16 indices.

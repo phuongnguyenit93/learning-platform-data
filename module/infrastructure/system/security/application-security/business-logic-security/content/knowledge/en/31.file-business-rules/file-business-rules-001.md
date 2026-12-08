@@ -1,85 +1,85 @@
-# File ownership — Quyền sở hữu tệp trong quy tắc nghiệp vụ
+# File ownership — File Ownership in Business Rules
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một ứng dụng lưu tệp cần trả lời được nhiều câu hỏi hơn “tệp này nằm ở đâu?”: tệp thuộc tenant nào, phục vụ hồ sơ nghiệp vụ nào, ai được xem, ai được thay phiên bản, ai được gắn nó sang hồ sơ khác và ai có quyền xóa?
+An application that stores files needs to answer more questions than "where is this file located?": which tenant does the file belong to, which business record does it serve, who is allowed to view it, who is allowed to replace its version, who is allowed to attach it to another record, and who has the authority to delete it?
 
-Trong chương **File Business Rules** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, file ownership được xem là một phần của **bảo mật logic nghiệp vụ**. Trọng tâm là bảo vệ quan hệ sở hữu và các quyền phát sinh từ quan hệ đó, kể cả khi người dùng thay đổi mã tệp, gửi yêu cầu lặp, bỏ qua bước phê duyệt hoặc tạo các thao tác đồng thời.
+In the **File Business Rules** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, file ownership is treated as part of **business logic security**. The focus is on protecting ownership relationships and the permissions derived from them, even when users alter file IDs, send repeated requests, bypass approval steps, or perform concurrent operations.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt người tải tệp lên, chủ thể sở hữu nghiệp vụ, đối tượng chứa tệp và tài khoản dịch vụ lưu trữ.
-- Phát biểu invariants cho tạo tệp, liên kết, đọc, thay phiên bản, chuyển quyền và xóa.
-- Thiết kế quyền theo đối tượng, tenant và trạng thái hồ sơ.
-- Kết hợp state machine, transaction, version và idempotency để bảo vệ quan hệ sở hữu.
-- Kiểm thử các tình huống IDOR/BOLA, chiếm tệp, gắn tệp trái phép và cạnh tranh giữa chuyển quyền với truy cập.
+- Distinguish between the uploader, the business owning entity, the containing object (parent/container), and the storage service account.
+- State invariants for file creation, linking, reading, version replacement, transfer, and deletion.
+- Design permissions by object, tenant, and record state.
+- Combine state machines, transactions, versioning, and idempotency to protect ownership relationships.
+- Test scenarios involving IDOR/BOLA, file hijacking, unauthorized attachment, and race conditions between transfer and access.
 
-Các mô hình, chính sách và mã minh họa trong bài là phương án thiết kế cho ví dụ. Khi áp dụng, cần xác định lại quy tắc nghiệp vụ của sản phẩm; không mặc định mọi chủ sở hữu đều có toàn quyền đối với tệp.
+The models, policies, and illustrative code in this lesson are example design options. When applying them, re-verify your product's business rules; do not assume by default that every owner has full permissions over a file.
 
-## 2. “Sở hữu tệp” có những nghĩa nào?
+## 2. What Meanings Does "File Ownership" Have?
 
-Một trường `ownerId` không đủ mô tả mọi khía cạnh sở hữu.
+A single `ownerId` field is insufficient to describe all aspects of ownership.
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| Người tải lên — uploader | Nhân viên Lan | Nguồn gốc thao tác, phục vụ audit; không tự tạo quyền vĩnh viễn |
-| Chủ thể sở hữu nghiệp vụ | Công ty A hoặc một đơn vị trong công ty | Bên chịu trách nhiệm quản lý tài liệu theo chính sách ứng dụng |
-| Đối tượng chứa tệp — parent/container | Hồ sơ hoàn ứng R101 | Cung cấp ngữ cảnh phân quyền, trạng thái và quy trình phê duyệt |
-| Người được chia sẻ | Quản lý đang duyệt R101 | Có một số quyền cụ thể, không tự trở thành chủ sở hữu |
-| Chủ sở hữu trong hệ điều hành hoặc storage | Tài khoản dịch vụ backend | Quyền kỹ thuật để đọc/ghi byte; không xác định người dùng được phép truy cập |
-| Chủ thể quyền tác giả hoặc quyền pháp lý | Tác giả, bên ký hợp đồng | Khái niệm pháp lý riêng; không suy ra chỉ từ trường dữ liệu ứng dụng |
+| Uploader | Employee Lan | Origin of the operation, used for auditing; does not automatically grant permanent rights |
+| Business owning entity | Company A or a department within the company | The party responsible for managing the document under application policy |
+| Containing object — parent/container | Reimbursement record R101 | Provides authorization context, state, and approval workflow |
+| Shared recipient | Manager currently reviewing R101 | Has specific permissions, does not automatically become the owner |
+| OS or storage owner | Backend service account | Technical permissions to read/write bytes; does not determine which users are authorized to access |
+| Copyright holder or legal rights holder | Author, contracting party | Separate legal concept; not inferred solely from an application data field |
 
-Ví dụ, Lan upload hóa đơn lên hồ sơ hoàn ứng của công ty. Lan là uploader. Công ty quản lý tài liệu, hồ sơ hoàn ứng quyết định ai được xem và thời hạn lưu. Khi Lan nghỉ việc, hệ thống không nhất thiết xóa hóa đơn hoặc chuyển quyền tải tệp về tài khoản cá nhân của Lan.
+For example, Lan uploads an invoice to a company reimbursement record. Lan is the uploader. The company manages the document, and the reimbursement record determines who can view it and its retention period. When Lan leaves the company, the system does not necessarily delete the invoice or transfer file-download rights to Lan's personal account.
 
-Ngược lại, một tệp nháp chưa gắn vào hồ sơ có thể chỉ cho người khởi tạo upload session xem trạng thái. Quyền đó phải có thời hạn và không làm tệp nháp trở thành tài nguyên dùng chung toàn công ty.
+Conversely, a draft file not yet attached to a record might only allow the upload session initiator to view its status. That permission must be time-bound and must not turn draft files into company-wide shared resources.
 
-Cần ghi rõ trong mô hình nghiệp vụ: ownership đang có nghĩa là trách nhiệm quản lý, quyền kiểm soát hay quyền truy cập. Một tài liệu có thể do một nhóm quản lý, nhiều người được đọc và không ai được xóa khi đang trong thời hạn lưu.
+It must be explicitly documented in the business model whether ownership means management responsibility, control rights, or access rights. A document may be managed by a group, readable by multiple people, and non-deletable by anyone while within its retention period.
 
-## 3. Tình huống xuyên suốt: hóa đơn trong hồ sơ hoàn ứng
+## 3. Running Scenario: Invoices in a Reimbursement Record
 
-Xét hệ thống nhiều tenant:
+Consider a multi-tenant system:
 
-- Tenant A và tenant B có dữ liệu tách biệt.
-- Lan tạo hồ sơ R101 trong tenant A và upload hóa đơn F1.
-- Quản lý Minh chỉ được xem hồ sơ thuộc phạm vi quản lý hiện hành.
-- Nhân viên hỗ trợ vận hành được xử lý sự cố kỹ thuật nhưng không mặc nhiên đọc hóa đơn.
-- Hóa đơn chỉ được dùng trong một hồ sơ hoàn ứng; muốn tái sử dụng cho mục đích khác phải qua chức năng được thiết kế riêng.
-- Hồ sơ đã gửi duyệt không được thay hóa đơn âm thầm.
-- Hồ sơ đã quyết toán có thể bị khóa xóa theo chính sách lưu trữ của sản phẩm.
+- Tenant A and tenant B have isolated data.
+- Lan creates record R101 in tenant A and uploads invoice F1.
+- Manager Minh can only view records within his current management scope.
+- Operations support staff may troubleshoot technical issues but cannot read invoices by default.
+- An invoice can only be used in one reimbursement record; reusing it for another purpose must go through a dedicated workflow.
+- A record already submitted for approval must not have its invoice silently replaced.
+- A settled record may have deletion locked according to product retention policies.
 
-Hai request sau có thể dùng cùng một `fileId`, nhưng cần quyết định quyền khác nhau:
+The following two requests may use the same `fileId`, yet require different authorization decisions:
 
 ```http
 GET /files/F1/content
 POST /reimbursements/R202/attachments
 ```
 
-Quyền đọc F1 không đồng nghĩa với quyền đưa F1 vào R202. Việc gắn tệp có thể làm người được truy cập R202 nhìn thấy hóa đơn của R101, tức là tạo ra một đường chia sẻ mới.
+Read permission on F1 does not equate to permission to put F1 into R202. Attaching the file can allow users with access to R202 to view R101's invoice, thereby creating a new sharing path.
 
-Một mã UUID khó đoán chỉ làm việc đoán mã khó hơn. Nếu không kiểm tra quyền trên đối tượng, người biết mã qua log, đường dẫn hoặc lịch sử trình duyệt vẫn có thể dùng nó. OWASP mô tả IDOR là thiếu kiểm tra quyền khi người dùng thay đổi tham chiếu đối tượng; mã phức tạp không thay thế kiểm soát truy cập. [OWASP — IDOR Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html)
+An unpredictable UUID only makes guessing the ID harder. Without object-level authorization checks, someone who learns the ID from logs, URLs, or browser history can still use it. OWASP describes IDOR as missing authorization checks when a user modifies an object reference; complex IDs do not replace access control. [OWASP — IDOR Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html)
 
-## 4. Những business invariants cần giữ
+## 4. Business Invariants to Maintain
 
-Các invariant sau áp dụng cho tình huống hoàn ứng trong bài:
+The following invariants apply to the reimbursement scenario in this lesson:
 
-| Invariant | Hệ quả thiết kế |
+| Invariant | Design Consequence |
 |---|---|
-| Một file record thuộc đúng một tenant | Tenant được xác định từ ngữ cảnh hợp lệ; không sửa qua DTO công khai |
-| `uploaded_by` phản ánh nguồn gốc bất biến | Chuyển người quản lý không viết lại lịch sử người upload |
-| Chỉ có một hồ sơ chính quản lý hóa đơn trong mô hình này | Không thể gắn đồng thời F1 vào R101 và R202 |
-| Người gắn tệp phải có quyền với cả tệp và hồ sơ đích | Kiểm tra hai đầu quan hệ và hành động tạo liên kết |
-| Tệp được gắn phải đúng mục đích, đúng trạng thái và đã được kiểm tra | Không gắn tệp cách ly hoặc upload chưa hoàn tất |
-| Sau khi gửi duyệt, nội dung đã duyệt không được bị thay âm thầm | Phê duyệt gắn với đúng phiên bản tệp, không chỉ file ID |
-| Chuyển quyền không làm lộ quyền cũ ngoài chính sách | Xử lý grant cũ, link chia sẻ, cache và upload session đang mở |
-| Người đọc phải còn quyền tại thời điểm yêu cầu | Trước đây là uploader hoặc owner chưa đủ để đọc hiện tại |
-| Xóa liên kết không đồng nghĩa xóa byte | Kiểm tra tham chiếu, lưu trữ bắt buộc và quy trình xóa vật lý |
-| Request lặp không tạo liên kết hoặc hiệu ứng chuyển quyền trùng | Transaction, ràng buộc dữ liệu và idempotency bảo vệ thao tác |
+| A file record belongs to exactly one tenant | Tenant is determined from valid context; not modifiable via public DTOs |
+| `uploaded_by` reflects immutable provenance | Changing managers does not rewrite uploader history |
+| Only one primary record manages an invoice in this model | F1 cannot be simultaneously attached to R101 and R202 |
+| The attacher must have rights on both the file and the target record | Check both ends of the relationship and the link-creation action |
+| The attached file must match the intended purpose, state, and have passed inspection | Do not attach quarantined or incomplete uploads |
+| After submission for approval, approved content cannot be silently replaced | Approval binds to the exact file version, not just the file ID |
+| Transferring rights does not leak old access outside policy | Handle old grants, share links, caches, and open upload sessions |
+| The reader must still hold permission at request time | Previously being the uploader or owner is insufficient for current reads |
+| Removing a link does not equal deleting bytes | Check references, mandatory retention, and physical deletion workflow |
+| Repeated requests do not create duplicate links or transfer side effects | Transactions, data constraints, and idempotency protect operations |
 
-Nếu sản phẩm cho một tệp xuất hiện trong nhiều hồ sơ, invariant “một hồ sơ chính” phải được thay bằng mô hình nhiều liên kết rõ ràng. Khi đó, mỗi liên kết có chính sách chia sẻ riêng; không dùng logic “chỉ cần có quyền ở một nơi là được truy cập ở mọi nơi”.
+If the product allows a file to appear in multiple records, the "single primary record" invariant must be replaced with an explicit multi-link model. In that case, each link has its own sharing policy; do not use logic like "having access in one place grants access everywhere."
 
-## 5. Mô hình dữ liệu: phân biệt tệp logic, phiên bản byte và liên kết
+## 5. Data Model: Distinguishing Logical Files, Byte Versions, and Links
 
-Một cách tổ chức phù hợp với ví dụ:
+A suitable organization for the example:
 
 ```mermaid
 erDiagram
@@ -91,33 +91,33 @@ erDiagram
     FILE_RECORD ||--o{ FILE_GRANT : shares
 ```
 
-### 5.1. Tệp logic
+### 5.1. Logical File
 
-`file_record` chứa:
+`file_record` contains:
 
-- `tenant_id`, `file_id`: định danh và ranh giới tenant.
-- `uploaded_by`: người khởi tạo, giữ để truy vết.
-- `managed_by_group_id`: nhóm chịu trách nhiệm quản lý, nếu nghiệp vụ cần.
-- `reimbursement_id`: hồ sơ chính; có thể rỗng khi tệp còn nháp.
-- `lifecycle_state`: trạng thái xử lý tệp.
-- `ownership_epoch`: phiên bản ngữ cảnh quyền, tăng khi đổi parent, nhóm quản lý hoặc các quan hệ quyền liên quan theo chính sách.
-- `version`: phiên bản phục vụ optimistic locking.
-- `current_version_id`: phiên bản nội dung hiện hành.
-- `retention_until`, `deletion_hold`: điều kiện quản lý vòng đời do hệ thống quyết định.
+- `tenant_id`, `file_id`: identifier and tenant boundary.
+- `uploaded_by`: initiator, retained for traceability.
+- `managed_by_group_id`: managing group, if required by business rules.
+- `reimbursement_id`: primary record; may be null while the file is still a draft.
+- `lifecycle_state`: file processing state.
+- `ownership_epoch`: authorization context version, incremented when changing parent, managing group, or related permission relationships per policy.
+- `version`: version for optimistic locking.
+- `current_version_id`: current content version.
+- `retention_until`, `deletion_hold`: system-determined lifecycle management conditions.
 
-`uploaded_by` không thay thế `managed_by_group_id`; cả hai cũng không thay thế quyền của người đọc trên hồ sơ.
+`uploaded_by` does not replace `managed_by_group_id`; neither replaces the reader's permissions on the record.
 
-### 5.2. Phiên bản nội dung
+### 5.2. Content Version
 
-`file_version` chứa định danh phiên bản, file ID, tenant, vị trí storage do máy chủ cấp, kích thước, checksum và trạng thái kiểm tra nội dung. Mỗi phiên bản đã chấp nhận phải trỏ đến nội dung bất biến.
+`file_version` contains the version ID, file ID, tenant, server-assigned storage location, size, checksum, and content inspection status. Each accepted version must point to immutable content.
 
-“Bất biến” cần được thực thi: dùng object version cụ thể hoặc sao chép từ vùng staging sang key cuối mà người upload không có quyền ghi đè. Không chỉ đặt tên trường là `immutableKey` rồi tiếp tục cho upload lại vào cùng key đó.
+"Immutable" must be enforced: use a specific object version or copy from staging to a final key that the uploader has no permission to overwrite. Do not simply name a field `immutableKey` and continue allowing re-uploads to that same key.
 
-Bản phê duyệt hồ sơ phải tham chiếu đúng `file_version_id` hoặc manifest gồm các phiên bản đã duyệt. Nếu chỉ tham chiếu `file_id` rồi tải `current_version_id` mới nhất, người dùng có thể thay hóa đơn sau khi duyệt.
+The record approval must reference the exact `file_version_id` or a manifest containing the approved versions. Referencing only `file_id` and loading the latest `current_version_id` allows users to swap the invoice after approval.
 
-### 5.3. Ràng buộc tenant ở quan hệ dữ liệu
+### 5.3. Tenant Constraints in Data Relationships
 
-SQL dưới đây minh họa phần quan hệ chính, chưa phải schema đầy đủ:
+The SQL below illustrates the core relationships and is not a complete schema:
 
 ```sql
 CREATE TABLE reimbursement (
@@ -142,123 +142,123 @@ CREATE TABLE file_record (
 );
 ```
 
-Khóa ngoại ghép giúp ngăn liên kết sang hồ sơ tenant khác ngay cả khi lập trình viên quên một điều kiện. Đây là hàng rào toàn vẹn dữ liệu; nó không tự kiểm tra Lan có được sửa R101 hay không.
+A composite foreign key helps prevent linking to a record in another tenant even if a developer omits a condition. This is a data integrity guardrail; it does not automatically check whether Lan is allowed to edit R101.
 
-Nếu dùng `owner_type + owner_id` cho nhiều loại đối tượng, cơ sở dữ liệu thường không có một foreign key đơn giản xác minh mọi loại parent. Cần bảng container chung hoặc logic cưỡng chế tương đương; tránh để một cặp giá trị tùy ý trở thành nguồn quyền.
+If using `owner_type + owner_id` for multiple object types, databases typically lack a single simple foreign key to verify every parent type. A shared container table or equivalent enforcement logic is needed; avoid letting an arbitrary value pair become a source of authority.
 
-Các tham chiếu như nhóm quản lý, grant và phiên bản cũng phải giữ tenant nhất quán. Không chỉ bảo vệ quan hệ parent rồi bỏ qua bảng chia sẻ.
+References such as managing groups, grants, and versions must also maintain tenant consistency. Do not protect only the parent relationship while neglecting sharing tables.
 
-## 6. Quyền theo action và ngữ cảnh, không chỉ theo owner ID
+## 6. Permissions by Action and Context, Not Just Owner ID
 
-Một công thức kiểm tra khái quát:
+A general check formula:
 
 ```text
 allow(actor, action, file, context) =
-    actor đã được xác thực và còn hiệu lực
-    AND actor được phép hoạt động trong tenant của file
-    AND action được chính sách cho phép
-    AND quan hệ actor-file-parent thỏa điều kiện
-    AND trạng thái file và parent cho phép action
-    AND không có điều kiện cấm ưu tiên cao hơn
+    actor is authenticated and active
+    AND actor is permitted to operate within the file's tenant
+    AND action is permitted by policy
+    AND actor-file-parent relationship satisfies conditions
+    AND file and parent states permit the action
+    AND no higher-priority deny condition applies
 ```
 
-Điều kiện cấm có thể là tệp đang cách ly, hồ sơ đã khóa hoặc người nhận không còn membership. Nếu sản phẩm có chia sẻ liên tenant, cần một quy trình riêng với giới hạn cụ thể; không bỏ điều kiện tenant ở endpoint chung.
+Deny conditions may include a quarantined file, a locked record, or a recipient whose membership was revoked. If the product supports cross-tenant sharing, a dedicated workflow with specific limits is required; do not remove tenant checks on general endpoints.
 
-| Action | Điều kiện minh họa |
+| Action | Illustrative Conditions |
 |---|---|
-| `upload.start` | Có quyền thêm chứng từ vào hồ sơ đích hoặc tạo tệp nháp trong phạm vi cho phép |
-| `upload.complete` | Đúng người/session, đúng mục đích, chưa hết hạn và ngữ cảnh quyền chưa mất hiệu lực |
-| `file.attach` | Có quyền sử dụng tệp và sửa hồ sơ đích; liên kết không vi phạm tính độc quyền |
-| `file.read` | Có quyền hiện hành qua parent hoặc grant được phép; phiên bản đủ điều kiện phục vụ |
-| `file.replace` | Được sửa chứng từ, hồ sơ còn cho sửa và phiên bản mới qua quy trình kiểm tra |
-| `file.transfer` | Có quyền chuyển từ nguồn, quyền tiếp nhận ở đích và phê duyệt nếu cần |
-| `file.share` | Được chia sẻ đúng loại nội dung với đúng người nhận, mục đích và thời hạn |
-| `file.delete` | Có quyền xóa và không bị chặn bởi tham chiếu, trạng thái hồ sơ hoặc retention |
+| `upload.start` | Authorized to add supporting documents to the target record or create a draft file within allowed scope |
+| `upload.complete` | Matching user/session, matching purpose, not expired, and permission context not invalidated |
+| `file.attach` | Authorized to use the file and edit the target record; link does not violate exclusivity |
+| `file.read` | Current permission via parent or allowed grant; version is eligible for serving |
+| `file.replace` | Authorized to modify supporting documents, record still allows edits, and new version passes inspection |
+| `file.transfer` | Authorized to transfer from source, receive at target, and approval if required |
+| `file.share` | Allowed to share this content type with the intended recipient, purpose, and duration |
+| `file.delete` | Authorized to delete and not blocked by references, record state, or retention |
 
-Không triển khai một hàm `isOwner()` rồi dùng nó cho mọi endpoint. Có hệ thống cho owner đọc nhưng không xóa, cho quản lý duyệt nhưng không thay chứng từ, hoặc cho nhân viên hỗ trợ thấy trạng thái mà không được tải nội dung.
+Do not implement a single `isOwner()` function and apply it across all endpoints. Some systems allow an owner to read but not delete, allow a manager to approve but not replace supporting documents, or allow support staff to see status without downloading content.
 
-OWASP khuyến nghị từ chối mặc định, kiểm tra quyền trên từng yêu cầu và thiết kế quyền phù hợp quan hệ/ngữ cảnh ứng dụng. Trong bài này, bảng action là cách cụ thể hóa các nguyên tắc đó cho tệp. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
+OWASP recommends deny-by-default, per-request authorization checks, and permissions aligned with application relationships and context. In this lesson, the action table operationalizes those principles for files. [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
 
-## 7. Vòng đời upload: xác lập ownership trước khi nhận byte
+## 7. Upload Lifecycle: Establishing Ownership Before Accepting Bytes
 
-Luồng an toàn bắt đầu từ ngữ cảnh nghiệp vụ, thay vì upload tệp bất kỳ rồi để client tự nhận quyền sở hữu.
+A secure flow starts from business context, rather than uploading an arbitrary file and letting the client claim ownership.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant API as File API
     participant DB as Metadata DB
     participant ST as Private Storage
-    participant W as Kiểm tra nội dung
-    U->>API: Tạo upload session cho hồ sơ R101
-    API->>DB: Kiểm tra quyền, giữ quota, lưu file và session
-    API-->>U: Session ID và quyền upload giới hạn
-    U->>ST: Upload vào staging do máy chủ cấp
+    participant W as Content Inspection
+    U->>API: Create upload session for record R101
+    API->>DB: Check permissions, reserve quota, save file and session
+    API-->>U: Session ID and scoped upload permission
+    U->>ST: Upload to server-assigned staging
     U->>API: Complete session
-    API->>DB: Đối chiếu session, actor, tenant, epoch
-    API->>ST: Xác minh object và cố định phiên bản nội dung
-    API->>DB: Lưu phiên bản chờ kiểm tra
-    DB-->>W: Sự kiện kiểm tra đã commit
-    W->>DB: Ghi kết quả đúng phiên bản
-    U->>API: Gắn tệp đã đủ điều kiện
-    API->>DB: Kiểm tra hai đầu và liên kết trong transaction
+    API->>DB: Verify session, actor, tenant, epoch
+    API->>ST: Verify object and finalize content version
+    API->>DB: Save version pending inspection
+    DB-->>W: Committed inspection event
+    W->>DB: Record result for exact version
+    U->>API: Attach eligible file
+    API->>DB: Verify both ends and link in transaction
 ```
 
-### 7.1. Tạo session
+### 7.1. Creating the Session
 
-Máy chủ xác định actor và tenant từ ngữ cảnh xác thực hợp lệ. Nếu request chọn tenant hoặc hồ sơ đích, máy chủ kiểm tra quyền chọn đó. Không tin các trường `ownerId`, `uploadedBy`, `tenantId`, `approved` hoặc `storageKey` do client gán.
+The server determines the actor and tenant from the valid authentication context. If the request selects a tenant or target record, the server verifies permission for that selection. Do not trust `ownerId`, `uploadedBy`, `tenantId`, `approved`, or `storageKey` fields supplied by the client.
 
-Upload session lưu tối thiểu:
+An upload session stores at minimum:
 
-- File ID, người khởi tạo, tenant và mục đích.
-- Hồ sơ đích nếu đã biết; nếu chưa biết, giới hạn tệp nháp và điều kiện gắn về sau.
-- Epoch ngữ cảnh quyền, thời hạn và trạng thái session.
-- Key staging do máy chủ cấp, giới hạn kích thước/định dạng và reservation quota.
-- Idempotency key cho ý định khởi tạo nếu API hỗ trợ.
+- File ID, initiator, tenant, and purpose.
+- Target record if known; if unknown, draft limits and conditions for later attachment.
+- Permission context epoch, expiration, and session state.
+- Server-assigned staging key, size/format limits, and quota reservation.
+- Idempotency key for creation intent if supported by the API.
 
-Quyền upload trực tiếp lên storage phải giới hạn đúng đối tượng và thao tác. Không cấp quyền ghi cả prefix chỉ vì prefix có chứa tenant ID.
+Direct-to-storage upload permissions must be scoped to the exact object and operation. Do not grant write access to an entire prefix merely because the prefix contains a tenant ID.
 
-### 7.2. Hoàn tất session
+### 7.2. Completing the Session
 
-Endpoint complete không nhận một URL bất kỳ rồi tạo file record cho nó. Nó tra session trong phạm vi tenant và đối chiếu người gọi, hạn session, trạng thái, mục đích và quyền hiện tại.
+The complete endpoint must not accept an arbitrary URL and create a file record for it. It looks up the session within the tenant scope and verifies the caller, session expiration, state, purpose, and current permissions.
 
-Cần xác minh object thật từ storage: kích thước, phiên bản và checksum theo cơ chế được chọn. Metadata `ownerId` do client ghi lên object không chứng minh ownership. Một người biết checksum hoặc tên key cũng chưa chứng minh họ được quyền nhận tệp.
+Verify the actual object from storage: size, version, and checksum using the chosen mechanism. Client-written `ownerId` metadata on the object does not prove ownership. Knowing a checksum or key name also does not prove the caller is authorized to claim the file.
 
-Nếu quyền upload cũ vẫn có thể ghi lại staging sau complete, backend phải cố định phiên bản nhận được hoặc tạo bản cuối bất biến. Kết quả quét phải gắn với đúng phiên bản đó; nếu quét byte A nhưng sau đó phục vụ byte B thì mọi kết luận kiểm tra đã mất ý nghĩa.
+If old upload credentials could still overwrite staging after completion, the backend must pin the received version or copy to an immutable final object. Scan results must bind to that exact version; scanning bytes A and later serving bytes B invalidates all inspection conclusions.
 
-OWASP khuyến nghị chỉ cho người được phép upload, dùng tên do ứng dụng sinh, giới hạn tệp và bảo vệ vị trí lưu trữ. Các kiểm soát này bổ sung cho ownership; một tệp có nội dung hợp lệ vẫn có thể bị gắn vào hồ sơ trái quyền. [OWASP — File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
+OWASP recommends allowing only authorized uploaders, using application-generated filenames, restricting file types, and protecting storage locations. These controls complement ownership; a file with valid content can still be attached to an unauthorized record. [OWASP — File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
 
-## 8. State machine của tệp và trạng thái của hồ sơ
+## 8. File State Machine and Record State
 
-Trạng thái xử lý nội dung nên tách khỏi quan hệ sở hữu. Một tệp `AVAILABLE` chưa chắc đã được gắn vào hồ sơ; một tệp đã gắn cũng có thể nằm trong hồ sơ không cho tải hoặc không cho chỉnh sửa.
+Content processing state should be separated from ownership relationships. An `AVAILABLE` file is not necessarily attached to a record; an attached file may also belong to a record that prohibits downloading or editing.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> UPLOADING: Tạo session hợp lệ
-    UPLOADING --> PENDING_SCAN: Complete và cố định nội dung
-    UPLOADING --> EXPIRED: Hết hạn session
-    PENDING_SCAN --> AVAILABLE: Kiểm tra đúng phiên bản đạt
-    PENDING_SCAN --> QUARANTINED: Kiểm tra không đạt
-    AVAILABLE --> DELETION_PENDING: Đủ điều kiện xóa
-    QUARANTINED --> DELETION_PENDING: Đủ điều kiện xử lý
-    EXPIRED --> DELETION_PENDING: Thu gom
-    DELETION_PENDING --> DELETED: Xóa theo quy trình
+    [*] --> UPLOADING: Valid session created
+    UPLOADING --> PENDING_SCAN: Complete and finalize content
+    UPLOADING --> EXPIRED: Session expired
+    PENDING_SCAN --> AVAILABLE: Inspection passed for exact version
+    PENDING_SCAN --> QUARANTINED: Inspection failed
+    AVAILABLE --> DELETION_PENDING: Eligible for deletion
+    QUARANTINED --> DELETION_PENDING: Eligible for disposal
+    EXPIRED --> DELETION_PENDING: Garbage collection
+    DELETION_PENDING --> DELETED: Deleted per workflow
 ```
 
-Các bước cần bảo vệ:
+Transitions to protect:
 
-- Client không được gửi `lifecycleState=AVAILABLE` để bỏ qua kiểm tra.
-- Worker kiểm tra nội dung chỉ được ghi kết quả cho phiên bản và lượt kiểm tra tương ứng; không được sửa owner, parent hoặc grant theo payload.
-- Callback cũ không được chuyển một tệp `DELETION_PENDING` trở lại `AVAILABLE`.
-- Upload thành công không làm hồ sơ tự chuyển sang trạng thái đã duyệt.
-- Parent ở trạng thái `SUBMITTED` hoặc `SETTLED` có thể cấm attach, detach và replace dù file vẫn `AVAILABLE`.
-- Khi thay tệp, phiên bản mới đi qua kiểm tra riêng; phiên bản cũ đã được duyệt không bị ghi đè.
+- Clients must not send `lifecycleState=AVAILABLE` to bypass inspection.
+- Content inspection workers may only write results for the matching version and inspection run; they must not modify owner, parent, or grants based on payload fields.
+- Stale callbacks must not transition a `DELETION_PENDING` file back to `AVAILABLE`.
+- A successful upload must not automatically transition the record to an approved state.
+- A parent in `SUBMITTED` or `SETTLED` state may prohibit attach, detach, and replace even while the file remains `AVAILABLE`.
+- When replacing a file, the new version undergoes separate inspection; the old approved version is not overwritten.
 
-Nếu scanner, OCR hoặc bộ tạo thumbnail xử lý bất đồng bộ, sự kiện phải chứa định danh file/version để đối chiếu với dữ liệu máy chủ. Không để một URL trong message quyết định tệp nào được đánh dấu an toàn.
+If a scanner, OCR engine, or thumbnail generator runs asynchronously, events must include file/version identifiers to match against server-side data. Do not let a URL inside a message decide which file is marked safe.
 
-## 9. Gắn tệp vào hồ sơ: kiểm tra cả hai đầu quan hệ
+## 9. Attaching Files to Records: Checking Both Ends of the Relationship
 
-Một thiết kế dễ sai:
+An error-prone design:
 
 ```java
 void attach(UUID reimbursementId, UUID fileId) {
@@ -268,25 +268,25 @@ void attach(UUID reimbursementId, UUID fileId) {
 }
 ```
 
-Đoạn này thiếu tenant, quyền với file, quyền với hồ sơ, kiểm tra trạng thái và tính độc quyền. Kẻ tấn công có thể lấy ID tệp ở hồ sơ khác rồi gắn vào hồ sơ mình được xem.
+This snippet lacks tenant checks, file permissions, record permissions, state validation, and exclusivity checks. An attacker could take a file ID from another record and attach it to a record they can view.
 
-### 9.1. Điều kiện attach
+### 9.1. Attach Conditions
 
-Với mỗi yêu cầu, phải trả lời:
+Each request must answer:
 
-1. Actor có hoạt động trong đúng tenant không?
-2. Actor có quyền sửa phần chứng từ của hồ sơ đích ở trạng thái hiện tại không?
-3. Actor có quyền đưa tệp này vào chính hồ sơ đích không, hay chỉ có quyền đọc?
-4. Tệp có đúng mục đích và đã đủ điều kiện sử dụng không?
-5. Tệp đã có parent khác hoặc đang chờ xóa/chuyển quyền không?
-6. Phiên bản nội dung yêu cầu có phải phiên bản được phép gắn không?
-7. Việc gắn có vượt số lượng chứng từ hoặc quy tắc không trùng hóa đơn không?
+1. Is the actor operating within the correct tenant?
+2. Does the actor have permission to edit supporting documents of the target record in its current state?
+3. Does the actor have permission to bring this file into this specific target record, or only read permission?
+4. Does the file match the required purpose and is it eligible for use?
+5. Does the file already have another parent or is it pending deletion/transfer?
+6. Is the requested content version the version permitted to be attached?
+7. Does attaching exceed document count limits or violate duplicate-invoice rules?
 
-Quyền ở bước 3 là một action riêng. Không suy ra nó từ việc file tồn tại trong cùng tenant hoặc actor có thể xem thumbnail.
+The permission in step 3 is a distinct action. Do not infer it from the file existing in the same tenant or the actor being able to view thumbnails.
 
-### 9.2. Khung service Java
+### 9.2. Java Service Skeleton
 
-Mã sau minh họa transaction cho tệp chưa có parent:
+The following code illustrates a transaction for an unattached file:
 
 ```java
 @Transactional
@@ -297,7 +297,7 @@ public AttachmentView attach(
 
     UUID tenantId = actor.requireVerifiedTenant();
 
-    // Các thao tác attach, transfer và delete dùng chung quy ước khóa.
+    // Attach, transfer, and delete operations share the same locking convention.
     Reimbursement parent = reimbursements.lockByTenantAndId(
         tenantId, reimbursementId
     ).orElseThrow(NotFoundException::new);
@@ -309,7 +309,7 @@ public AttachmentView attach(
     policy.requireCanEditAttachments(actor, parent);
     policy.requireCanAttach(actor, file, parent);
 
-    // Retry đã thành công vẫn phải qua kiểm tra quyền trước khi trả dữ liệu.
+    // An already-succeeded retry must still pass authorization checks before returning data.
     if (file.isAttachedTo(parent.id())) {
         return attachments.requireMatchingVersion(
             file, command.fileVersionId()
@@ -339,16 +339,16 @@ public AttachmentView attach(
 }
 ```
 
-Các phương thức và kiểu dữ liệu là minh họa, không phải API có sẵn. Việc triển khai cần giữ những điều kiện sau:
+The methods and types are illustrative, not an out-of-the-box API. Implementation must uphold these conditions:
 
-- `ActorContext` được xây từ danh tính đã xác thực, không bind trực tiếp từ request body.
-- Khóa bao phủ mọi đường thay parent hoặc xóa; nếu chỉ một endpoint dùng khóa thì vẫn có race.
-- Các luồng nhiều file/parent khóa theo thứ tự thống nhất để giảm deadlock; dùng transaction ngắn.
-- Ràng buộc phiên bản và tenant phải có ở truy vấn thật, không chỉ trong tên phương thức.
-- Quy tắc chống một hóa đơn được hoàn ứng hai lần có thể cần khóa nghiệp vụ hoặc unique constraint riêng. Cùng checksum chưa chắc đồng nghĩa cùng hóa đơn, và file ID khác cũng chưa chắc là hóa đơn khác.
-- Nếu kiểm tra quyền qua dịch vụ từ xa, row lock không tự khóa quyền bên ngoài. Cần định nghĩa độ trễ thu hồi hoặc cơ chế phiên bản quyền phù hợp.
+- `ActorContext` is constructed from verified identity, not bound directly from the request body.
+- Locking covers all paths that change parent or delete; locking in only one endpoint leaves race conditions open.
+- Multi-file/parent flows acquire locks in a consistent order to reduce deadlocks; keep transactions short.
+- Version and tenant constraints must exist in actual queries, not just in method names.
+- Rules preventing an invoice from being reimbursed twice may require a business lock or dedicated unique constraint. Identical checksums do not guarantee identical invoices, and distinct file IDs do not guarantee distinct invoices.
+- If authorization is checked via a remote service, row locks do not lock external permissions. Define acceptable revocation latency or an appropriate permission-versioning mechanism.
 
-Nếu dùng compare-and-set thay vì khóa, điều kiện cập nhật cần chứa tenant, trạng thái, parent rỗng và version mong đợi:
+If using compare-and-set instead of locking, the update condition must include tenant, state, null parent, and expected version:
 
 ```sql
 UPDATE file_record
@@ -362,41 +362,41 @@ WHERE tenant_id = :trusted_tenant_id
   AND version = :expected_version;
 ```
 
-Chỉ cập nhật được một dòng mới xem là attach thành công. SQL này là hàng rào cạnh tranh; các điều kiện quyền, trạng thái hồ sơ và phiên bản nội dung vẫn phải được bảo vệ trong transaction tương ứng.
+Only when exactly one row is updated is the attach considered successful. This SQL is a concurrency guard; permissions, record state, and content version checks must still be enforced within the corresponding transaction.
 
-### 9.3. Kiểm tra đường dẫn lồng nhau
+### 9.3. Checking Nested Paths
 
-Với endpoint:
+For the endpoint:
 
 ```http
 GET /reimbursements/R101/files/F1/content
 ```
 
-Không chỉ kiểm tra người dùng được xem R101 rồi tải F1 độc lập. Phải xác minh F1 thực sự thuộc R101, đúng tenant và đúng phiên bản được phục vụ trong ngữ cảnh đó.
+Do not merely check that the user can view R101 and then fetch F1 independently. Verify that F1 actually belongs to R101, in the correct tenant, and that the exact version served matches that context.
 
-Nếu quan hệ này được kiểm tra nhưng endpoint `/files/F1/content` bỏ qua nó, đường dẫn ngắn hơn vẫn có thể gây lộ tệp. Tất cả đường truy cập phải đi qua cùng chính sách tài nguyên; tên URL không phải hàng rào bảo mật.
+If this relationship check is enforced here but `/files/F1/content` skips it, the shorter path can still leak the file. All access paths must pass through the same resource policy; URL structure is not a security boundary.
 
-## 10. Chuyển quyền và đổi parent là các nghiệp vụ có kiểm soát
+## 10. Transfers and Parent Changes Are Controlled Business Operations
 
-Không mở một endpoint chung cho phép cập nhật `ownerId` hoặc `reimbursementId` tùy ý. Đổi nhóm quản lý và di chuyển tệp sang hồ sơ khác là hai hành động có thể kéo theo quyền khác nhau.
+Do not expose a generic endpoint allowing arbitrary updates to `ownerId` or `reimbursementId`. Changing the managing group and moving a file to another record are two actions that can carry different permission implications.
 
-### 10.1. Đổi nhóm chịu trách nhiệm
+### 10.1. Changing the Responsible Group
 
-Ví dụ, nhóm Kế toán miền Nam chuyển tài liệu cho nhóm Kế toán trung tâm trong cùng tenant. Quy trình cần xác định:
+For example, the Southern Accounting group transfers a document to Central Accounting within the same tenant. The workflow must define:
 
-- Ai được yêu cầu chuyển, ai được tiếp nhận và có cần người khác duyệt không?
-- Nhóm đích có được xử lý loại tài liệu và mức nhạy cảm đó không?
-- Quyền đọc kế thừa từ parent có thay đổi hay chỉ trách nhiệm quản lý thay đổi?
-- Grant chia sẻ cũ có bị thu hồi, giữ lại hay phải duyệt lại?
-- Session upload hoặc replace đang mở có còn hợp lệ không?
+- Who can request the transfer, who can accept it, and whether another approver is required?
+- Is the target group permitted to handle that document type and sensitivity level?
+- Do read permissions inherited from the parent change, or only management responsibility?
+- Are existing share grants revoked, retained, or re-approved?
+- Do open upload or replace sessions remain valid?
 
-Đổi nhóm quản lý không tự làm nhóm đích được đọc mọi hồ sơ nếu parent vẫn có phạm vi hạn chế.
+Changing the managing group does not automatically allow the target group to read every record if the parent remains restricted in scope.
 
-### 10.2. Di chuyển tệp sang hồ sơ khác
+### 10.2. Moving a File to Another Record
 
-Trong ví dụ hoàn ứng, chỉ cho di chuyển khi cả nguồn và đích còn ở trạng thái được phép sửa và người thao tác có quyền ở cả hai đầu. Hồ sơ đã gửi duyệt cần quy trình mở lại hoặc đính chính riêng.
+In the reimbursement example, only allow moving when both source and target are still editable and the actor has permissions on both ends. Records already submitted for approval require a dedicated reopen or amendment workflow.
 
-Một yêu cầu chuyển có thể lưu:
+A transfer request may store:
 
 ```text
 transfer_id
@@ -413,185 +413,185 @@ state
 idempotency_key
 ```
 
-Approval gắn với bộ giá trị này. Nếu owner, parent hoặc nội dung thay đổi, approval cũ không được dùng để chuyển một tài nguyên đã khác.
+Approval binds to this tuple of values. If the owner, parent, or content changes, the old approval must not be used to transfer an altered resource.
 
-Transaction thực thi chuyển:
+The transfer execution transaction:
 
-1. Khóa hoặc đối chiếu request chuyển, file, parent nguồn và parent đích.
-2. Kiểm tra request chưa dùng, chưa hết hạn và đúng actor/quyền hiện tại.
-3. Kiểm tra epoch, phiên bản nội dung và trạng thái hai parent.
-4. Kiểm tra quyền tiếp nhận của đích, giới hạn và điều kiện phê duyệt.
-5. Cập nhật quan hệ parent/nhóm quản lý, tăng epoch và version.
-6. Vô hiệu hóa hoặc đánh giá lại grant theo chính sách; hủy session không còn hợp lệ.
-7. Đánh dấu transfer đã thực hiện, ghi audit/outbox trong cùng transaction.
+1. Lock or verify the transfer request, file, source parent, and target parent.
+2. Verify the request is unused, unexpired, and matches the current actor/permissions.
+3. Verify the epoch, content version, and states of both parents.
+4. Verify target acceptance permissions, limits, and approval conditions.
+5. Update the parent/managing group relationship, increment epoch and version.
+6. Invalidate or re-evaluate grants per policy; cancel invalid sessions.
+7. Mark the transfer executed and write audit/outbox records in the same transaction.
 
-Không thực hiện “gỡ ở nguồn” rồi “gắn ở đích” bằng hai request độc lập. Tệp có thể bị bỏ rơi giữa hai bước hoặc bị người khác chiếm vào lúc parent rỗng.
+Do not perform "detach from source" and "attach to target" as two independent requests. The file could be orphaned between steps or claimed by someone else while parentless.
 
-### 10.3. Chuyển tenant không phải sửa một cột
+### 10.3. Tenant Transfer Is Not Updating One Column
 
-Mô hình mặc định của bài không cho sửa `tenant_id` của file. Nếu sản phẩm cần chuyển tài liệu liên tổ chức, nên có quy trình xuất bản sao hoặc chuyển giao chuyên biệt, với quyền nguồn, quyền đích, kiểm tra nội dung, phê duyệt và truy vết thích hợp.
+This lesson's default model prohibits modifying a file's `tenant_id`. If a product requires cross-organization document transfer, build a dedicated export-copy or handover workflow with source permissions, target permissions, content inspection, approvals, and appropriate traceability.
 
-Cần quyết định cả bản sao, phiên bản lịch sử, thumbnail, khóa mã hóa, grant và retention. Cập nhật mỗi metadata tenant trong khi storage và các dẫn xuất vẫn thuộc tenant cũ tạo ra trạng thái khó bảo vệ.
+Decisions must also cover copies, historical versions, thumbnails, encryption keys, grants, and retention. Updating only tenant metadata while storage and derivatives remain under the old tenant creates a hard-to-defend state.
 
-### 10.4. Người dùng bị khóa hoặc rời tổ chức
+### 10.4. Locked or Departed Users
 
-Không chuyển toàn bộ tài liệu về quyền của một người bất kỳ chỉ vì uploader bị khóa. Tài liệu gắn với hồ sơ tổ chức tiếp tục theo chính sách của tổ chức; quyền đăng nhập của uploader bị thu hồi.
+Do not transfer all documents to an arbitrary user merely because the uploader is locked. Documents attached to organizational records continue under organizational policy; the uploader's login rights are revoked.
 
-Đối với tệp nháp cá nhân, có thể hết hạn, xóa hoặc chuyển giao có phê duyệt theo chính sách. Các lựa chọn này cần được xác định trước và được audit, tránh biến quy trình offboarding thành cách chiếm dữ liệu.
+For personal draft files, they may expire, be deleted, or undergo approved handover per policy. These options must be predefined and audited to prevent offboarding workflows from becoming a data-grab vector.
 
-## 11. Chia sẻ, download và các bản dẫn xuất
+## 11. Sharing, Downloading, and Derivative Artifacts
 
-### 11.1. Grant chia sẻ không thay thế ownership
+### 11.1. Share Grants Do Not Replace Ownership
 
-Một grant nên xác định rõ người nhận hoặc nhóm, action, file/version được cấp quyền, thời hạn, người cấp và epoch ngữ cảnh quyền nếu chính sách yêu cầu.
+A grant should explicitly identify the recipient or group, action, permitted file/version, expiration, grantor, and permission-context epoch if required by policy.
 
-Không cho client tự gán các quyền rộng như `OWNER` hoặc `ALL`. Người được đọc tệp không tự có quyền chia sẻ tiếp, thay nội dung hoặc chuyển parent.
+Do not let clients assign broad permissions like `OWNER` or `ALL`. Someone granted read access to a file does not automatically gain rights to re-share, replace content, or change its parent.
 
-Một grant có thể bị chặn bởi điều kiện cấm chung: người nhận bị khóa, tenant bị đình chỉ, tệp bị cách ly hoặc hồ sơ bị hạn chế. Cần quy định thứ tự ưu tiên để một grant cũ không vượt qua lệnh thu hồi mới.
+A grant may be overridden by global deny conditions: locked recipient, suspended tenant, quarantined file, or restricted record. Define precedence rules so an old grant cannot override a newer revocation.
 
-### 11.2. Endpoint đọc phải kiểm tra quyền hiện tại
+### 11.2. Read Endpoints Must Check Current Permissions
 
-Luồng tải nội dung:
-
-```text
-xác thực actor
--> tìm file trong tenant được phép
--> nạp parent và phiên bản được yêu cầu
--> đánh giá file.read cho quan hệ hiện hành
--> kiểm tra trạng thái phục vụ
--> tra vị trí storage từ metadata máy chủ
--> phục vụ nội dung hoặc cấp khả năng tải giới hạn
-```
-
-Không nhận `bucket`, `storageKey` hay một đường dẫn vật lý từ client để backend đọc thay. File ID chỉ là khóa tra cứu; quyền đến từ quan hệ và chính sách.
-
-Quyền đọc cũng phải bao phủ metadata, filename, số trang, OCR, thumbnail, preview, lịch sử phiên bản và tệp nằm trong bản export. Chỉ bảo vệ tệp gốc có thể vẫn làm lộ toàn bộ hóa đơn qua ảnh xem trước.
-
-### 11.3. URL có chữ ký là một quyền truy cập tạm thời
-
-Nếu dùng URL tải trực tiếp, người giữ URL có thể sử dụng khả năng mà URL cấp trong thời gian nó còn hiệu lực. Với S3, presigned URL là bearer token và có thể dùng nhiều lần trước khi hết hạn; nó không tự gắn với phiên đăng nhập ứng dụng. [Amazon S3 — Download and upload objects with presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
-
-Do đó:
-
-- Chỉ cấp URL sau khi kiểm tra quyền hiện tại và đúng phiên bản nội dung.
-- Dùng thời hạn ngắn theo mức nhạy cảm; không ghi URL vào log hoặc analytics.
-- Hiểu rằng đổi owner trong DB không tự vô hiệu hóa URL đã cấp bằng danh tính dịch vụ vẫn còn hiệu lực.
-- Nếu cần chặn các yêu cầu tải mới ngay khi chuyển quyền, dùng gateway kiểm tra quyền hoặc cơ chế thu hồi phù hợp ở tầng phục vụ.
-- Không hứa thu hồi byte đã tải; luồng đang truyền cũng cần hợp đồng riêng nếu phải ngắt.
-
-Cache quyết định quyền phải có thời hạn và cơ chế vô hiệu hóa phù hợp. Gắn `ownership_epoch` vào cache key chỉ hữu ích nếu nơi quyết định biết epoch hiện tại; lấy cả epoch cũ từ một cache không được làm mới vẫn tạo cửa sổ quyền cũ.
-
-### 11.4. Tệp dẫn xuất và deduplication
-
-Thumbnail, bản OCR và bản đã chuyển định dạng phải kế thừa tenant, nguồn file/version và hạn chế truy cập thích hợp. Worker xử lý ảnh không được biến đầu ra thành public URL mặc định.
-
-Nếu nhiều file record dùng chung byte do deduplication, mỗi file record vẫn có quyền nghiệp vụ riêng. Biết checksum hoặc có một bản sao giống nội dung không chứng minh người dùng được nhận file record của người khác.
-
-Cần tránh endpoint cho phép “nhận sở hữu blob theo hash” mà không chứng minh quyền hợp lệ. Việc dedup giữa tenant còn phải xét khả năng lộ sự tồn tại qua thời gian phản hồi, dung lượng hoặc thông báo trùng. Chia sẻ vật lý byte không được kéo theo chia sẻ quyền hoặc xóa blob khi còn tham chiếu.
-
-## 12. Detach, xóa và thu gom phải giữ đúng quyền sở hữu
-
-### 12.1. Gỡ liên kết không khôi phục quyền của uploader một cách tự động
-
-Một lỗi tinh vi là đặt `parent_id = NULL` khi detach rồi cho phép bất kỳ tệp không parent nào được xem bởi `uploaded_by`. Tệp từng thuộc một hồ sơ hạn chế có thể quay lại tài khoản người upload sau khi người đó không còn quyền.
-
-Cần phân biệt:
-
-- **Tệp nháp chưa từng được tiếp nhận:** quyền giới hạn theo upload session hoặc không gian nháp.
-- **Tệp đã được tổ chức tiếp nhận:** detach không tự biến nó thành tệp cá nhân.
-- **Tài liệu có lịch sử phê duyệt hoặc yêu cầu lưu:** bỏ khỏi giao diện hiện tại không xóa nghĩa vụ quản lý lịch sử.
-
-Có thể lưu trạng thái tiếp nhận hoặc chủ thể quản lý bền vững độc lập với parent. Nếu cho chuyển trở lại nháp, đó là một hành động được phép rõ ràng, có tăng epoch và kiểm tra người nhận.
-
-### 12.2. Xóa logic và xóa vật lý
-
-Một quy trình xóa an toàn:
-
-1. Kiểm tra quyền xóa trên file và ngữ cảnh hiện hành.
-2. Kiểm tra parent, các phiên bản đã phê duyệt, tham chiếu lịch sử, retention và hold.
-3. Trong transaction, chuyển sang `DELETION_PENDING`, tăng epoch, vô hiệu hóa khả năng phục vụ mới và ghi outbox.
-4. Worker xóa đúng object/version do máy chủ quản lý.
-5. Ghi kết quả xóa, quyết toán dung lượng theo chính sách và giữ audit/tombstone cần thiết.
-6. Reconciliation xử lý các lượt xóa thất bại hoặc chưa rõ kết quả.
-
-Một khi chuyển `DELETION_PENDING` đã commit, attach/transfer không được sử dụng tệp đó. Nếu hỗ trợ khôi phục, phải có quy trình phối hợp với worker để không phục hồi metadata trỏ vào byte sắp bị xóa.
-
-Storage và DB thường không cùng một transaction. Không đánh dấu xóa hoàn toàn chỉ vì đã gửi message. Worker cần retry an toàn, đối chiếu đúng phiên bản và không xóa nhầm object của phiên bản mới.
-
-Với blob dùng chung, chỉ xóa vật lý khi không còn tham chiếu hợp lệ theo cơ chế phối hợp nguyên tử. Một `SELECT count(*) = 0` rồi xóa sau đó có thể cạnh tranh với một liên kết mới. Cần trạng thái ngăn tham chiếu mới, khóa/ledger hoặc cơ chế tương đương.
-
-### 12.3. Thu gom upload bỏ dở
-
-Tệp chưa gắn không mặc nhiên là rác có thể xóa ngay. Một upload có thể đang hoàn tất hoặc đang chờ quét.
-
-Garbage collector phải dùng trạng thái và thời hạn, ví dụ:
+Content download flow:
 
 ```text
-chọn session hết hạn
--> chuyển có điều kiện sang trạng thái không thể complete
--> kiểm tra object không phải phiên bản đã được tiếp nhận
--> xóa đúng staging object/session
--> giải phóng reservation đúng một lần
+authenticate actor
+-> locate file within allowed tenant
+-> load parent and requested version
+-> evaluate file.read for current relationship
+-> check serving state
+-> look up storage location from server metadata
+-> serve content or issue scoped download capability
 ```
 
-Nếu complete thắng race trước bước chuyển trạng thái, GC không được xóa tệp đã nhận. Nếu GC thắng, complete phải thất bại và yêu cầu upload lại. Thời gian chờ giúp giảm cạnh tranh, nhưng không thay thế kiểm tra nguyên tử.
+Do not accept `bucket`, `storageKey`, or a physical path from the client for the backend to read on their behalf. The file ID is only a lookup key; permissions come from relationships and policy.
 
-Quota cho upload nháp cũng cần giới hạn theo actor và tenant. Nếu chỉ tính tệp đã attach, người dùng có thể tạo nhiều upload không liên kết để chiếm storage mà không dùng quota.
+Read permissions must also cover metadata, filename, page count, OCR text, thumbnails, previews, version history, and files included in exports. Protecting only the original file can still expose the entire invoice through preview images.
 
-## 13. Transaction, idempotency và kiểm soát cạnh tranh
+### 11.3. Signed URLs Are Temporary Access Capabilities
 
-### 13.1. Các thay đổi cần nằm cùng transaction
+If direct download URLs are used, anyone holding the URL can exercise the capability it grants while it remains valid. In S3, a presigned URL is a bearer token and can be used multiple times before expiration; it does not automatically bind to the application login session. [Amazon S3 — Download and upload objects with presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
 
-| Nghiệp vụ | Những thay đổi phải nhất quán |
+Therefore:
+
+- Issue URLs only after checking current permissions and the exact content version.
+- Use short lifetimes matched to sensitivity; do not log URLs in application logs or analytics.
+- Understand that changing owner in the DB does not automatically invalidate an already-issued URL signed with a still-valid service identity.
+- If new downloads must be blocked immediately upon ownership transfer, use an authorizing gateway or appropriate revocation mechanism at the serving layer.
+- Do not promise revocation of already-downloaded bytes; in-flight streams also require a separate contract if termination is needed.
+
+Permission decision caches must have appropriate TTLs and invalidation mechanisms. Including `ownership_epoch` in the cache key only helps if the decision point knows the current epoch; reading a stale epoch from an unrefreshed cache still leaves a stale-permission window.
+
+### 11.4. Derivative Files and Deduplication
+
+Thumbnails, OCR outputs, and transcoded versions must inherit tenant, source file/version, and appropriate access restrictions. Processing workers must not turn outputs into public URLs by default.
+
+If multiple file records share bytes due to deduplication, each file record still retains separate business permissions. Knowing a checksum or possessing a copy with identical content does not prove a user is entitled to claim someone else's file record.
+
+Avoid endpoints that allow "claiming blob ownership by hash" without proving legitimate rights. Cross-tenant deduplication must also evaluate existence leakage via response timing, storage quotas, or duplicate notices. Physical byte sharing must never imply shared permissions or deleting a blob while references remain.
+
+## 12. Detach, Deletion, and Garbage Collection Must Preserve Ownership
+
+### 12.1. Removing a Link Does Not Automatically Restore Uploader Rights
+
+A subtle flaw is setting `parent_id = NULL` on detach and then allowing any parentless file to be viewed by `uploaded_by`. A file that belonged to a restricted record could revert to the uploader's account after they no longer have permission.
+
+Distinguish between:
+
+- **Draft files never accepted:** permissions scoped to the upload session or draft workspace.
+- **Files accepted by the organization:** detaching does not turn them back into personal files.
+- **Documents with approval history or retention requirements:** removing from the current UI does not erase historical management obligations.
+
+Acceptance state or a persistent managing entity may be stored independently of the parent. If returning a file to draft is allowed, make it an explicit authorized action that increments the epoch and checks the recipient.
+
+### 12.2. Logical and Physical Deletion
+
+A safe deletion workflow:
+
+1. Check delete permission on the file and current context.
+2. Check parent, approved versions, historical references, retention, and holds.
+3. Within a transaction, transition to `DELETION_PENDING`, increment epoch, disable new serving, and write an outbox record.
+4. Worker deletes the exact server-managed object/version.
+5. Record deletion outcome, settle storage quota per policy, and retain necessary audit/tombstone records.
+6. Reconciliation handles failed or indeterminate deletions.
+
+Once a transition to `DELETION_PENDING` is committed, attach/transfer operations must not use that file. If restore is supported, coordinate with workers so metadata is not restored pointing to bytes about to be deleted.
+
+Storage and DB typically do not share a single transaction. Do not mark deletion complete solely because a message was sent. Workers must retry safely, match the exact version, and avoid deleting an object belonging to a newer version.
+
+For shared blobs, delete physically only when no valid references remain via an atomic coordination mechanism. A `SELECT count(*) = 0` followed by deletion can race with a new link. Use a state blocking new references, locks/ledgers, or an equivalent mechanism.
+
+### 12.3. Collecting Abandoned Uploads
+
+Unattached files are not automatically garbage ready for immediate deletion. An upload might be completing or awaiting scanning.
+
+A garbage collector must use state and expiration, for example:
+
+```text
+select expired session
+-> conditionally transition to non-completable state
+-> verify object is not an already-accepted version
+-> delete exact staging object/session
+-> release reservation exactly once
+```
+
+If completion wins the race before the state transition, GC must not delete the accepted file. If GC wins, completion must fail and require re-uploading. Grace periods reduce contention but do not replace atomic checks.
+
+Quota for draft uploads also needs per-actor and per-tenant limits. Counting only attached files allows users to create many unlinked uploads to consume storage without using quota.
+
+## 13. Transactions, Idempotency, and Concurrency Control
+
+### 13.1. Changes That Must Share a Transaction
+
+| Business Operation | Changes That Must Be Consistent |
 |---|---|
-| Tạo upload session | File nháp, session, reservation quota và bản ghi idempotency |
-| Attach | Quan hệ parent, phiên bản nội dung được gắn, version/epoch và audit/outbox |
-| Transfer | Nguồn-đích, trạng thái request chuyển, grant/session bị tác động và audit/outbox |
-| Delete request | Trạng thái chặn phục vụ, điều kiện vòng đời, epoch và sự kiện xóa |
-| Nhận kết quả quét | Đúng file/version/lượt quét và chuyển trạng thái có điều kiện |
+| Create upload session | Draft file, session, quota reservation, and idempotency record |
+| Attach | Parent relationship, attached content version, version/epoch, and audit/outbox |
+| Transfer | Source-target update, transfer request state, affected grants/sessions, and audit/outbox |
+| Delete request | Serving-blocked state, lifecycle conditions, epoch, and deletion event |
+| Receive scan result | Exact file/version/scan run and conditional state transition |
 
-Nếu tác dụng phụ đi qua queue, ghi outbox trong transaction thay đổi nghiệp vụ rồi relay gửi sau. Consumer phải chịu được message trùng. Không cập nhật DB xong rồi hy vọng việc gửi message tiếp theo luôn thành công.
+If side effects go through a queue, write to an outbox in the business transaction and relay later. Consumers must tolerate duplicate messages. Do not update the DB and simply hope subsequent message publishing always succeeds.
 
-Không giữ transaction mở trong suốt upload, quét virus hoặc truyền tệp. Những công việc dài xử lý bên ngoài; transaction ngắn quyết định trạng thái và liên kết.
+Do not hold transactions open during upload, virus scanning, or file streaming. Long-running work runs outside; short transactions decide state and links.
 
-### 13.2. Idempotency gắn với một ý định xác định
+### 13.2. Idempotency Bound to a Specific Intent
 
-Khóa có thể có phạm vi:
+Keys may be scoped as:
 
 ```text
 UNIQUE (tenant_id, actor_id, operation, idempotency_key)
 ```
 
-Lưu hash của request chuẩn hóa và kết quả nghiệp vụ. Với transfer, hash bao gồm file, nguồn, đích, phiên bản và epoch mong đợi.
+Store a hash of the canonicalized request and the business result. For transfers, the hash includes file, source, target, version, and expected epoch.
 
-- Cùng key và cùng nội dung: không tạo thêm liên kết, transfer hoặc reservation.
-- Cùng key nhưng khác đích hoặc khác file: trả xung đột.
-- Request đồng thời: unique constraint hoặc cơ chế nguyên tử quyết định một kết quả.
-- Replay sau khi actor mất quyền: không dùng kết quả đã lưu để lộ metadata hoặc cấp lại quyền; vẫn đánh giá quyền trả kết quả hiện tại.
-- Request có key mới: vẫn chịu các invariant về độc quyền, trạng thái và quota.
+- Same key and same payload: do not create additional links, transfers, or reservations.
+- Same key but different target or different file: return conflict.
+- Concurrent requests: unique constraint or atomic mechanism determines one outcome.
+- Replay after actor loses permission: do not use the stored result to leak metadata or re-grant access; evaluate current permissions before returning results.
+- Request with a new key: still subject to exclusivity, state, and quota invariants.
 
-Không lưu key “đã thành công” trước khi thay đổi nghiệp vụ commit. Ngược lại, nếu DB commit nhưng client mất phản hồi, lần gửi lại phải nhận diện được hiệu ứng đã có.
+Do not store a "succeeded" key before the business change commits. Conversely, if the DB commits but the client loses the response, a retry must recognize the existing effect.
 
-Idempotency không cho phép bỏ qua kiểm tra ownership. Một thao tác sai quyền lặp lại vẫn là thao tác sai quyền.
+Idempotency never bypasses ownership checks. Repeating an unauthorized operation remains an unauthorized operation.
 
-### 13.3. Race condition cần có kết quả được định nghĩa
+### 13.3. Race Conditions Require Defined Outcomes
 
-| Hai thao tác cạnh tranh | Hàng rào cần có |
+| Competing Operations | Required Guardrail |
 |---|---|
-| Attach F1 vào R101 và R202 | Khóa file hoặc CAS trên parent rỗng/version; chỉ một liên kết chính |
-| Gửi duyệt hồ sơ và thay tệp | Cùng bảo vệ trạng thái/version parent; manifest duyệt không bị thay âm thầm |
-| Transfer và replace | Đối chiếu ownership epoch, file version và quyền hiện hành |
-| Delete và attach | Cùng khóa/trạng thái; tệp chờ xóa không nhận liên kết mới |
-| GC và complete upload | Chuyển trạng thái session có điều kiện |
-| Download và transfer | Quy định thời điểm quyết định quyền và cửa sổ hiệu lực của khả năng tải đã cấp |
+| Attach F1 to R101 and R202 | File lock or CAS on null parent/version; only one primary link |
+| Submit record for approval and replace file | Jointly protect parent state/version; approved manifest cannot be silently altered |
+| Transfer and replace | Verify ownership epoch, file version, and current permissions |
+| Delete and attach | Shared lock/state; files pending deletion accept no new links |
+| GC and complete upload | Conditional session state transition |
+| Download and transfer | Define permission evaluation point and validity window of issued download capabilities |
 
-Đặc biệt, “kiểm tra owner rồi mới UPDATE” là TOCTOU nếu giữa hai bước owner có thể đổi. Kiểm tra và thay đổi phải được liên kết bằng khóa, version hoặc điều kiện cập nhật.
+In particular, "check owner then UPDATE" is a TOCTOU flaw if the owner can change between the two steps. Checks and updates must be coupled via locks, versions, or conditional update predicates.
 
-Khóa row của file không khóa membership ở một dịch vụ khác, và khóa DB cũng không ngắt một URL tải trực tiếp đã cấp. Khi yêu cầu thu hồi có hiệu lực nghiêm ngặt, phải phối hợp nơi đánh giá quyền, nơi lưu quan hệ và nơi phục vụ byte, đồng thời nêu rõ giới hạn đối với yêu cầu đang chạy.
+Locking a file row does not lock memberships in another service, and DB locks do not sever an already-issued direct download URL. When strict revocation is required, coordinate the policy evaluator, relationship store, and byte server, and document limits for in-flight requests.
 
-## 14. Audit để giải thích ai đã kiểm soát tệp
+## 14. Auditing to Explain Who Controlled the File
 
-Các sự kiện hữu ích gồm:
+Useful events include:
 
 - `UPLOAD_SESSION_CREATED`, `UPLOAD_COMPLETED`, `FILE_ACCEPTED`, `FILE_QUARANTINED`.
 - `FILE_ATTACHED`, `FILE_DETACHED`, `FILE_VERSION_REPLACED`.
@@ -599,107 +599,107 @@ Các sự kiện hữu ích gồm:
 - `FILE_GRANT_CREATED`, `FILE_GRANT_REVOKED`, `FILE_ACCESS_DENIED`.
 - `FILE_DELETION_REQUESTED`, `FILE_STORAGE_DELETED`.
 
-Mỗi sự kiện nên có tenant, actor, service actor nếu có, file/version, nguồn-đích liên quan, epoch trước/sau, mã lý do, request/correlation ID và thời điểm.
+Each event should record tenant, actor, service actor if any, file/version, involved source-target, before/after epoch, reason code, request/correlation ID, and timestamp.
 
-Không ghi access token, URL có chữ ký hoặc nội dung hóa đơn vào log. Filename và tên parent cũng có thể nhạy cảm; chỉ ghi khi cần và bảo vệ quyền đọc audit.
+Do not log access tokens, signed URLs, or invoice contents. Filenames and parent names can also be sensitive; log only when needed and protect audit read access.
 
-Audit giúp trả lời: “Ai upload F1?”, “Ai cho đưa F1 vào R202?”, “Ai duyệt phiên bản V3?” và “Vì sao tài khoản này được đọc sau khi chuyển nhóm?”. Bốn câu này có thể có bốn chủ thể khác nhau; không thay tất cả bằng `ownerId`.
+Auditing answers: "Who uploaded F1?", "Who authorized putting F1 into R202?", "Who approved version V3?", and "Why could this account read after a group transfer?" These four questions can have four different actors; do not collapse them all into `ownerId`.
 
-Theo dõi các mẫu lạm dụng như nhiều lần attach tệp không thuộc phạm vi, cố đọc file tenant khác, chuyển qua lại giữa hai parent, hoặc tạo upload bỏ dở để chiếm quota. Tránh trả lỗi chi tiết cho client làm lộ sự tồn tại của tài liệu; nguyên nhân đầy đủ có thể nằm trong audit nội bộ được phân quyền.
+Monitor abuse patterns such as repeated attempts to attach out-of-scope files, attempts to read cross-tenant files, toggling files back and forth between two parents, or creating abandoned uploads to exhaust quota. Avoid returning detailed errors to clients that reveal a document's existence; full details can reside in role-restricted internal audit logs.
 
-## 15. Kiểm thử tình huống tấn công logic
+## 15. Testing Logic Attack Scenarios
 
-Không chỉ khẳng định API trả 403 hay 409. Phải kiểm tra quan hệ trong DB, phiên bản nội dung, grant, khả năng tải, quota và tác dụng phụ đã commit.
+Do not merely assert that the API returns 403 or 409. Inspect DB relationships, content versions, grants, download capabilities, quotas, and committed side effects.
 
-| Tình huống | Cách dựng | Kết quả mong đợi |
+| Scenario | Setup | Expected Outcome |
 |---|---|---|
-| Giả owner khi tạo | Gửi `ownerId`, `uploadedBy`, `tenantId` ngoài DTO được phép | Máy chủ không nhận các giá trị này làm nguồn quyền |
-| IDOR cùng tenant | Lan gọi download tệp của hồ sơ ngoài phạm vi | Không trả nội dung hay metadata nhạy cảm |
-| Vượt tenant | Dùng actor tenant B gọi file ID của A | Không đọc, sửa, gắn hoặc chuyển được |
-| Giả quan hệ URL | Đặt F1 của R101 trong URL chứa R202 | Kiểm tra quan hệ thất bại |
-| Đọc rồi gắn trái phép | Người chỉ được đọc F1 đưa F1 sang hồ sơ mình quản lý | Không tạo đường chia sẻ mới |
-| Chiếm upload session | Người khác complete session của Lan | Không nhận tệp hoặc đổi ownership |
-| Hoán đổi storage key | Complete bằng key không thuộc session | Không tiếp nhận object lạ |
-| Ghi đè sau quét | Upload lại vào staging sau khi một phiên bản đã được quét | Nội dung phục vụ vẫn là phiên bản bất biến đã kiểm tra |
-| Bỏ qua kiểm tra | Client tự đặt file `AVAILABLE` | Không vượt được state machine |
-| Callback cũ | Gửi kết quả quét sau khi file đã chờ xóa | Không làm sống lại file |
-| Attach cạnh tranh | Hai actor gắn F1 vào hai hồ sơ cùng lúc | Chỉ một parent chính hợp lệ |
-| Sửa sau duyệt | Thay nội dung file khi hồ sơ đã gửi duyệt | Không thay manifest đã duyệt |
-| Transfer không đúng phiên bản | File hoặc epoch đổi sau khi duyệt transfer | Approval cũ không thực thi được |
-| Chuyển về chính mình | Actor không có quyền nguồn nhưng có quyền đích | Không chiếm được file |
-| Replay transfer | Gửi lại cùng key sau commit | Không tăng epoch hoặc tạo hiệu ứng chuyển lần hai |
-| Đổi nội dung dưới key cũ | Cùng key nhưng đổi parent đích | Xung đột, giữ nguyên kết quả trước |
-| Uploader rời tổ chức | Khóa Lan sau khi hồ sơ được tiếp nhận | Lan không tải được; tài liệu không bị xóa hoặc chuyển sai người |
-| Detach tạo quyền cũ | Gỡ tệp tổ chức rồi thử tải bằng uploader cũ | Không tự phục hồi quyền cá nhân |
-| Delete cạnh tranh attach | Hai thao tác cùng sửa F1 | Không có liên kết trỏ tới tệp đã được quyết định xóa |
-| GC cạnh tranh complete | Dừng hai tiến trình ở thời điểm kiểm tra session | Chỉ một chuyển trạng thái thắng; không xóa bản đã tiếp nhận |
-| Grant sau transfer | Dùng grant có epoch cũ | Hành vi theo chính sách thu hồi, không tự kế thừa ngoài ý muốn |
-| URL đã cấp | Tải bằng URL cũ sau đổi owner | Hành vi đúng cửa sổ hiệu lực đã quy định |
-| Preview/OCR | Người bị chặn tệp gốc gọi endpoint thumbnail hoặc OCR | Cũng bị chặn theo nguồn/phiên bản |
-| Dedup theo hash | Biết hash tệp tenant khác và yêu cầu nhận file | Không được cấp ownership hoặc metadata |
-| Xóa blob dùng chung | Xóa một file record còn blob được record khác dùng | Không xóa byte đang có tham chiếu hợp lệ |
+| Spoof owner on create | Send `ownerId`, `uploadedBy`, `tenantId` outside allowed DTO | Server does not accept these values as authority |
+| Same-tenant IDOR | Lan requests download of file from out-of-scope record | Returns neither content nor sensitive metadata |
+| Cross-tenant access | Tenant B actor calls A's file ID | Cannot read, edit, attach, or transfer |
+| Spoofed URL relationship | Place R101's F1 inside URL containing R202 | Relationship check fails |
+| Unauthorized attach after read | User with only read access to F1 attaches F1 to their own managed record | No new sharing path created |
+| Hijack upload session | Another user completes Lan's session | File not accepted and ownership unchanged |
+| Swap storage key | Complete using a key not belonging to session | Foreign object not accepted |
+| Overwrite after scan | Re-upload to staging after a version was scanned | Served content remains the verified immutable version |
+| Bypass inspection | Client sets file `AVAILABLE` | Cannot bypass state machine |
+| Stale callback | Send scan result after file is pending deletion | Does not resurrect file |
+| Concurrent attach | Two actors attach F1 to two records simultaneously | Only one valid primary parent |
+| Edit after approval | Replace file content after record is submitted for approval | Approved manifest remains unchanged |
+| Version mismatch transfer | File or epoch changes after transfer approval | Old approval cannot execute |
+| Self-transfer | Actor lacks source permission but has target permission | Cannot hijack file |
+| Replay transfer | Resend same key after commit | Does not increment epoch or apply transfer twice |
+| Change payload under old key | Same key but different target parent | Conflict, previous result preserved |
+| Uploader leaves org | Lock Lan after record is accepted | Lan cannot download; document is neither deleted nor misassigned |
+| Detach recreates old rights | Detach org file and try downloading as old uploader | Does not restore personal access |
+| Delete vs attach race | Two operations simultaneously modify F1 | No committed link points to a file marked for deletion |
+| GC vs complete race | Pause two processes at session check point | Only one state transition wins; accepted file is not deleted |
+| Grant after transfer | Use grant carrying old epoch | Behaves per revocation policy, no unintended inheritance |
+| Issued URL | Download using old URL after owner change | Behaves within defined validity window |
+| Preview/OCR | User blocked from original file calls thumbnail or OCR endpoint | Also blocked per source/version |
+| Dedup by hash | Know hash of another tenant's file and request claim | Ownership or metadata not granted |
+| Delete shared blob | Delete one file record while blob is used by another record | Bytes with valid references are not deleted |
 
-Đối với race condition, dùng barrier/latch của test harness để kiểm soát thời điểm, thay vì trông chờ sleep ngẫu nhiên. Ví dụ kiểm thử attach độc quyền:
+For race conditions, use test harness barriers/latches to control timing rather than relying on random sleeps. Exclusive attach test example:
 
 ```text
 Given:
-  F1 AVAILABLE, chưa có parent, version = 7
-  actor A có quyền attach F1 vào R101
-  actor B có quyền attach F1 vào R202
+  F1 AVAILABLE, no parent, version = 7
+  actor A permitted to attach F1 to R101
+  actor B permitted to attach F1 to R202
 
 When:
-  A và B cùng gửi attach với expected version = 7
+  A and B concurrently send attach with expected version = 7
 
 Then:
-  chỉ một transaction thành công
-  F1 có đúng một parent chính
-  version và ownership epoch tăng đúng cho thay đổi đã commit
-  chỉ có sự kiện attach tương ứng với kết quả thành công
-  request thua không làm lộ thêm dữ liệu của parent thắng
+  only one transaction succeeds
+  F1 has exactly one primary parent
+  version and ownership epoch increment properly for the committed change
+  only the attach event matching the winning result exists
+  losing request leaks no additional data about the winning parent
 ```
 
-Cần thêm các bài kiểm thử lỗi: mất phản hồi sau commit, broker giao callback trùng, policy service timeout và storage chưa xác nhận xóa. Khi không xác định được quyền, hệ thống không được tự cho phép để hoàn thành thao tác.
+Add failure tests: lost response after commit, duplicate callback delivery from broker, policy service timeout, and unconfirmed storage deletion. When authorization cannot be determined, the system must not default to allowing completion.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common Design Pitfalls
 
-| Cách làm | Vì sao nguy hiểm | Hướng sửa |
+| Practice | Why It Is Dangerous | Fix |
 |---|---|---|
-| `uploadedBy == currentUser` là toàn bộ chính sách | Không xét hồ sơ, tenant, trạng thái và thay đổi quan hệ | Phân quyền theo action và ngữ cảnh hiện hành |
-| Có quyền sửa parent là được gắn mọi file | Biến attach thành kênh đọc hoặc sao chép trái phép | Kiểm tra quyền ở cả file, parent và liên kết |
-| File ID là UUID nên bỏ kiểm tra | Mã có thể lộ qua kênh khác | Kiểm tra quyền đối tượng trên mọi đường truy cập |
-| Cho client sửa `ownerId` qua entity binding | Mass assignment gây chiếm quyền | DTO allowlist và nghiệp vụ transfer chuyên biệt |
-| Chỉ lưu file ID trong approval | Nội dung có thể đổi sau duyệt | Pin đúng version hoặc manifest bất biến |
-| Chuyển quyền chỉ cập nhật một cột | Grant, cache và session cũ tiếp tục có tác dụng | Tăng epoch và xử lý các khả năng truy cập liên quan |
-| Detach tự trả tệp về uploader | Người không còn quyền nhận lại tài liệu | Phân biệt provenance với chủ thể quản lý hiện tại |
-| Đổi ACL storage là đủ | Không bảo vệ quan hệ nghiệp vụ ở API | Policy ứng dụng và storage cùng giữ ranh giới |
-| Xóa object ngay trong request DB chưa commit | Rollback để metadata trỏ tới byte đã mất | Quyết định xóa bền vững rồi thực thi có retry |
-| Dùng checksum để cấp quyền sở hữu | Hash không chứng minh quyền trên tài nguyên | Cấp quyền theo danh tính và quan hệ hợp lệ |
+| `uploadedBy == currentUser` as the entire policy | Ignores record, tenant, state, and relationship changes | Authorize by action and current context |
+| Edit permission on parent allows attaching any file | Turns attach into an unauthorized read or copy channel | Check permissions on file, parent, and link |
+| Skipping checks because file ID is a UUID | IDs can leak through other channels | Enforce object-level authorization on every access path |
+| Letting clients edit `ownerId` via entity binding | Mass assignment causes ownership takeover | DTO allowlist and dedicated transfer workflows |
+| Storing only file ID in approval | Content can change after approval | Pin exact version or immutable manifest |
+| Transferring rights by updating one column | Old grants, caches, and sessions remain active | Increment epoch and handle related access capabilities |
+| Detach automatically returns file to uploader | Unauthorized user regains access to document | Separate provenance from current managing entity |
+| Changing storage ACLs is sufficient | Fails to protect business relationships at the API | Application policy and storage jointly enforce boundaries |
+| Deleting object inside an uncommitted DB request | Rollback leaves metadata pointing to missing bytes | Commit durable deletion decision, then execute with retry |
+| Using checksums to grant ownership | Hash does not prove rights over a resource | Grant rights based on verified identity and valid relationships |
 
-## 17. Bài tập áp dụng
+## 17. Applied Exercise
 
-Thiết kế quản lý tệp cho hồ sơ tuyển dụng với các yêu cầu:
+Design file management for a recruitment record system with these requirements:
 
-- Ứng viên upload CV vào đúng hồ sơ mình được phép nộp.
-- Nhân viên tuyển dụng được đọc theo phạm vi vị trí phụ trách.
-- Người phỏng vấn chỉ được đọc các phiên bản đã được chia sẻ cho buổi phỏng vấn.
-- Chuyển hồ sơ sang nhóm tuyển dụng khác không làm uploader thay đổi.
-- Tệp cũ đã nằm trong một quyết định đánh giá không được thay byte.
-- Không chia sẻ mặc định giữa hai tenant.
+- Candidates upload CVs only to applications they are permitted to submit.
+- Recruiters can read within the scope of their assigned positions.
+- Interviewers can only read versions explicitly shared for the interview.
+- Transferring an application to another recruiting team does not change the uploader.
+- Old files included in an evaluation decision must not have their bytes replaced.
+- No default sharing between two tenants.
 
-Hãy xây dựng:
+Build:
 
-1. Bảng phân biệt uploader, chủ thể quản lý, parent và người được chia sẻ.
-2. Invariants và action matrix cho upload, complete, attach, read, replace, transfer và delete.
-3. Mô hình dữ liệu có ràng buộc tenant, phiên bản nội dung và ownership epoch.
-4. State machine và transaction cho attach/transfer, bao gồm xử lý approval cũ.
-5. Tối thiểu tám kịch bản kiểm thử, có race giữa transfer với replace và GC với complete.
+1. A table distinguishing uploader, managing entity, parent, and shared recipients.
+2. Invariants and an action matrix for upload, complete, attach, read, replace, transfer, and delete.
+3. A data model with tenant constraints, content versions, and ownership epoch.
+4. State machines and transactions for attach/transfer, including handling old approvals.
+5. At least eight test scenarios, including races between transfer vs. replace and GC vs. complete.
 
-Khi tự đánh giá, hãy thử giả định người dùng biết mọi file ID nhưng chỉ có quyền hợp lệ trên một hồ sơ. Thiết kế vẫn phải giữ được quyền sở hữu và phạm vi truy cập đã xác định.
+When self-evaluating, assume a user knows every file ID but only has valid permissions on one application. The design must still preserve ownership and the defined access scope.
 
-## 18. Những điểm cần ghi nhớ
+## 18. Key Takeaways
 
-File ownership là quan hệ nghiệp vụ được máy chủ quản lý. Nó không được xác định chỉ bởi người upload, tên đường dẫn, metadata trên object hoặc tài khoản dịch vụ đang giữ byte.
+File ownership is a server-managed business relationship. It is not determined solely by the uploader, path name, object metadata, or the service account holding the bytes.
 
-Quyền đọc, gắn, chia sẻ, thay phiên bản, chuyển và xóa là các action khác nhau. Mỗi action cần xét tenant, parent, phiên bản nội dung, trạng thái và quyền hiện tại. Các thay đổi liên quan phải giữ nhất quán bằng transaction, version và cơ chế idempotency phù hợp.
+Reading, attaching, sharing, replacing versions, transferring, and deleting are distinct actions. Each action must evaluate tenant, parent, content version, state, and current permissions. Related changes must stay consistent via transactions, versioning, and appropriate idempotency mechanisms.
 
-Một thiết kế bảo vệ ownership cần chịu được cả đường thành công lẫn đường lỗi: client sửa ID, bỏ qua bước, gửi lặp, worker trả kết quả cũ, quyền thay đổi và nhiều thao tác cùng chạy.
+A design that protects ownership must withstand both happy paths and failure/attack paths: client-modified IDs, skipped steps, repeated requests, stale worker results, permission changes, and concurrent operations.

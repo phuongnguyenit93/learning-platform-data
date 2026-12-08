@@ -1,121 +1,121 @@
-# Quản lý quota, giới hạn dịch vụ và nhu cầu tăng hạn mức trên Alibaba Cloud
+# Managing Quotas, Service Limits, and Limit Increase Requests on Alibaba Cloud
 
-## 1. Tại sao quota là một phần của vận hành hệ thống?
+## 1. Why are quotas part of system operations?
 
-Một ứng dụng Alibaba Cloud có thể đáp ứng đầy đủ kiểm thử chức năng nhưng vẫn không mở rộng được trong ngày cao điểm. Ví dụ hệ thống bán hàng triển khai trên **Container Service for Kubernetes (ACK)** đang sử dụng hàng chục **Elastic Compute Service (ECS)** instance. Khi lưu lượng tăng, autoscaler yêu cầu bổ sung node nhưng API tạo ECS từ chối vì vượt hạn mức tài nguyên. Các Pod mới chờ ở trạng thái Pending, thời gian phản hồi tăng và một số giao dịch thất bại.
+An Alibaba Cloud application can pass every functional test yet still fail to scale during a peak event. Suppose an e-commerce platform deployed on **Container Service for Kubernetes (ACK)** runs dozens of **Elastic Compute Service (ECS)** instances. As traffic surges, the autoscaler requests additional nodes, but the ECS creation API rejects the call due to resource quota exhaustion. New Pods remain stuck in `Pending`, response times climb, and transactions fail.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng từ tài khoản, phân quyền, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless và tích hợp sự kiện. Vì vậy, việc quản lý **quota, giới hạn dịch vụ và nhu cầu tăng hạn mức** cần nằm trong thiết kế ban đầu, quy trình thay đổi và giám sát hằng ngày, thay vì chỉ xử lý khi triển khai đã thất bại.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications spanning accounts, permissions, VPC, ECS, OSS, databases, containers, serverless, and event integration. Consequently, **managing quotas, service limits, and limit increase requests** belongs in initial architecture design, change management, and daily observability rather than being addressed only after deployments fail.
 
-Mục tiêu của bài học là giúp người học:
+This lesson enables learners to:
 
-1. Phân biệt **service quota**, **giới hạn kỹ thuật**, **API throttling**, **thiếu năng lực tài nguyên** và **ngân sách**.
-2. Tạo bảng kiểm kê hạn mức theo **account, region, zone, dịch vụ và loại tài nguyên**.
-3. Dự báo nhu cầu mở rộng từ workload, kiến trúc dự phòng và tốc độ tăng trưởng.
-4. Chuẩn bị yêu cầu tăng hạn mức qua kênh được Alibaba Cloud hỗ trợ, kèm bằng chứng định lượng.
-5. Kiểm soát lỗi quota bằng preflight, rate limiting, retry phù hợp, giám sát và phương án ứng phó.
-6. Xây quy trình change management để việc nâng quota có thể kiểm tra, phê duyệt và đánh giá lại.
+1. Distinguish **service quota**, **technical limits**, **API throttling**, **capacity shortages**, and **budget limits**.
+2. Build a quota inventory organized by **account, region, zone, service, and resource type**.
+3. Forecast scaling demand from workload profiles, redundancy architecture, and growth rates.
+4. Prepare quota increase requests through Alibaba Cloud-supported channels backed by quantitative evidence.
+5. Control quota failures using preflight checks, rate limiting, proper retries, monitoring, and contingency plans.
+6. Integrate quota increases into change management so requests can be reviewed, approved, and verified afterward.
 
-**Nguyên tắc quan trọng:** được tăng quota chưa có nghĩa chắc chắn mua hoặc tạo được tài nguyên tại một zone. Quota là một điều kiện, còn khả dụng của cấu hình, năng lực cung ứng, quyền RAM, mạng và thanh toán là những điều kiện khác.
+**Key principle:** obtaining a higher quota does not guarantee you can purchase or provision resources in a specific zone. Quota is one prerequisite alongside instance-spec availability, supply capacity, RAM permissions, networking, and billing status.
 
-## 2. Phân loại quota và giới hạn
+## 2. Classifying quotas and limits
 
 ### 2.1. Service quota
 
-**Service quota** là giới hạn một tài khoản hoặc tổ chức được phép sử dụng một loại tài nguyên hay thao tác trong phạm vi xác định. Chẳng hạn có thể tồn tại hạn mức về số ECS instance, vCPU, EIP, VPC, OSS bucket hoặc lượng tài nguyên khác. Tên quota và đơn vị do từng sản phẩm công bố; không mặc định một chỉ tiêu tổng vCPU thay thế mọi chỉ tiêu về số instance.
+A **service quota** is the limit on how many instances of a resource or operations an account or organization may consume within a defined scope. Limits may apply to ECS instances, vCPUs, EIPs, VPCs, OSS buckets, or other resources. Exact quota names and units are published per product; never assume a total vCPU quota replaces per-instance-count quotas.
 
-Quotas có thể được áp dụng theo một hoặc nhiều chiều:
+Quotas can apply across one or more dimensions:
 
-| Chiều áp dụng | Ví dụ khái niệm | Hệ quả quản lý |
+| Dimension | Conceptual example | Operational consequence |
 | --- | --- | --- |
-| Account hoặc chủ sở hữu tài nguyên | Tổng số tài nguyên được dùng bởi tài khoản | Nhiều nhóm dùng chung có thể cạnh tranh quota |
-| Region | Tài nguyên ở một vùng cụ thể | Region A còn quota không giúp trực tiếp region B |
-| Zone hoặc cấu hình triển khai | Một số hạn chế theo zone/class/tài nguyên | Phải kiểm tra đúng nơi dự định mở rộng |
-| Tài nguyên con | Số rule trong một security group hoặc số đối tượng cấu hình | Không thể suy ra từ quota tài nguyên cha |
-| Loại sản phẩm/edition | Hạn mức tính năng hoặc tài nguyên theo gói | Có thể cần nâng edition thay vì chỉ xin tăng quota |
-| Cửa sổ thời gian | API requests/giây hoặc operations/phút | Cần điều tiết tốc độ, khác với tăng tổng số tài nguyên |
+| Account or resource owner | Total resources allowed in an account | Multiple teams sharing one account compete for the same quota pool |
+| Region | Resources within a specific region | Spare quota in Region A does not directly help Region B |
+| Zone or deployment configuration | Limits scoped to a zone, instance family, or resource type | Must inspect the exact target where scaling occurs |
+| Child resource | Rules per security group or sub-configuration items | Cannot be inferred from parent resource quotas |
+| Product tier/edition | Feature or resource caps by package | May require upgrading edition rather than requesting a quota bump |
+| Time window | API requests/second or operations/minute | Requires rate control rather than raising total resource count |
 
-Một số quota có thể điều chỉnh; những quota khác có giới hạn cứng hoặc không hỗ trợ yêu cầu tăng trực tiếp. Không tự suy đoán dựa trên tên quota.
+Some quotas are adjustable; others are hard technical limits or do not support direct increase requests. Never guess adjustability solely from a quota's name.
 
-### 2.2. Phân biệt năm loại giới hạn
+### 2.2. Distinguishing five types of limits
 
-| Loại | Câu hỏi chính | Dấu hiệu thường gặp | Hướng xử lý |
+| Type | Primary question | Common symptom | Handling approach |
 | --- | --- | --- | --- |
-| **Quota tài nguyên** | Tài khoản còn được tạo bao nhiêu? | Yêu cầu tạo thêm trả lỗi vượt hạn mức | Kiểm tra usage/quota, tối ưu hoặc yêu cầu tăng |
-| **Giới hạn kỹ thuật/sản phẩm** | Cấu hình này có được hỗ trợ? | Thông số vượt kích thước, sai tổ hợp hoặc thiếu tính năng | Thiết kế lại, đổi class/edition/kiến trúc |
-| **API rate limit** | Gửi bao nhiêu thao tác trong một khoảng thời gian? | 429, throttling hoặc mã lỗi API tương đương | Backoff, hàng đợi, phân phối tải, điều chỉnh tần suất |
-| **Capacity/stock** | Có đủ tài nguyên thực tế ở zone đang chọn? | Không có instance type hoặc capacity phù hợp | Chọn class/zone khác, đặt trước capacity khi có cơ chế hỗ trợ |
-| **Ngân sách/thanh toán** | Chi phí và trạng thái thanh toán có cho phép mở rộng? | Budget alert, thanh toán không đủ, quota kinh doanh | Phê duyệt ngân sách, tối ưu chi phí, kiểm tra billing |
+| **Resource quota** | How many more may the account create? | Creation request fails with quota-exceeded error | Check usage/quota, optimize consumption, or request increase |
+| **Technical/product limit** | Is this configuration supported? | Parameter exceeds max size, invalid combination, or unsupported feature | Redesign, change class/edition, or adjust architecture |
+| **API rate limit** | How many calls are sent per time window? | HTTP 429, throttling, or product-specific rate-limit error | Backoff, queuing, load spreading, pacing requests |
+| **Capacity/stock** | Is physical inventory available in the chosen zone? | Requested instance type or capacity unavailable | Choose another class/zone, or reserve capacity where supported |
+| **Budget/billing** | Do spend limits and billing status allow scaling? | Budget alerts, insufficient balance, commercial limits | Approve budget, optimize costs, verify billing status |
 
-Ví dụ một ECS instance thất bại khi tạo ở zone X có thể là **hết hạn mức ECS**, **không còn capacity của instance class**, **đã vượt quota vCPU**, **không có IP trong vSwitch**, **thiếu quyền RAM** hoặc **thanh toán bị hạn chế**. Cần đọc **mã lỗi và bối cảnh API thực tế**, không khắc phục mọi lỗi bằng một yêu cầu tăng quota.
+For example, failing to create an ECS instance in Zone X could stem from **ECS instance quota exhaustion**, **no capacity for that instance class**, **vCPU quota limit**, **no free IPs in the vSwitch**, **missing RAM permissions**, or **billing restrictions**. Read the **actual error code and API context** rather than responding to every error with a quota increase ticket.
 
-### 2.3. Quota khác với autoscaling
+### 2.3. Quotas are distinct from autoscaling
 
-Autoscaling điều chỉnh số lượng tài nguyên theo tín hiệu tải, nhưng quota quyết định **ranh giới trên** của nhiều hoạt động tạo tài nguyên. Auto Scaling hoặc Kubernetes Cluster Autoscaler không tự được bảo đảm quyền vượt quota account.
+Autoscaling adjusts resource counts based on load signals, whereas quotas define the **upper ceiling** for creation requests. Auto Scaling or the Kubernetes Cluster Autoscaler does not automatically bypass account quotas.
 
 ~~~mermaid
 flowchart LR
-    T["Tải tăng"] --> H["HPA tăng số Pod"]
-    H --> P{"Node còn đủ tài nguyên?"}
-    P -->|Có| R["Pod được chạy"]
-    P -->|Không| C["Cluster Autoscaler yêu cầu thêm node"]
-    C --> Q{"Quota, IP, capacity, RAM, billing đều đủ?"}
-    Q -->|Có| N["Tạo ECS node và gắn vào cluster"]
+    T["Load rises"] --> H["HPA scales up Pods"]
+    H --> P{"Enough resources on existing nodes?"}
+    P -->|Yes| R["Pods scheduled"]
+    P -->|No| C["Cluster Autoscaler requests new nodes"]
+    C --> Q{"Quota, IPs, capacity, RAM, billing all sufficient?"}
+    Q -->|Yes| N["Create ECS node and join cluster"]
     N --> R
-    Q -->|Không| X["Scale-out thất bại; Pod Pending"]
-    X --> A["Cảnh báo và runbook"]
+    Q -->|No| X["Scale-out fails; Pods Pending"]
+    X --> A["Alert and runbook"]
 ~~~
 
-Một thiết kế mở rộng tốt cần kiểm tra đồng thời **quota của các dịch vụ phụ thuộc**: ECS, EIP hoặc NAT nếu cần, số IP trong vSwitch, disk, load balancer, các giới hạn cụm ACK và các phụ thuộc khác.
+A sound scaling design checks **quotas across dependent services together**: ECS, EIPs or NAT if used, available vSwitch IPs, disks, load balancers, ACK cluster limits, and downstream dependencies.
 
-## 3. Xác định hạn mức hiện tại trên Alibaba Cloud
+## 3. Determining current limits on Alibaba Cloud
 
-### 3.1. Nguồn thông tin
+### 3.1. Information sources
 
-Tùy sản phẩm, phiên bản console và account, Alibaba Cloud cung cấp các vị trí quản lý quota như **Quota Center**, trang quota/limits của từng sản phẩm, thông tin từ API/OpenAPI hoặc kênh **support ticket**. Không phải mọi sản phẩm hoặc mọi quota đều có chung nút tăng hạn mức.
+Depending on the product, console version, and account, Alibaba Cloud exposes quota management via **Quota Center**, product-specific quota/limits pages, OpenAPI queries, or **support tickets**. Not every product or quota offers an identical self-service increase button.
 
-Quy trình tra cứu thực tế:
+Practical lookup workflow:
 
-1. Xác nhận **account hoặc resource owner**, **region** và dịch vụ đang xét.
-2. Mở **Quota Center** hoặc trang quota của sản phẩm (ví dụ ECS, VPC, OSS, RDS, ACK) và tìm đúng tên/mã quota.
-3. Ghi lại **current usage**, **current quota**, đơn vị, phạm vi áp dụng và trạng thái **adjustable/non-adjustable** nếu giao diện công bố.
-4. Nếu quota không xuất hiện, đọc tài liệu giới hạn tương ứng hoặc xác minh qua API được hỗ trợ; khi cần hỏi bộ phận hỗ trợ.
-5. Ghi nhận **thời điểm đọc**, vì usage và quota có thể đổi do triển khai khác cùng account.
+1. Confirm the **account or resource owner**, **region**, and target service.
+2. Open **Quota Center** or the product's quota page (e.g., ECS, VPC, OSS, RDS, ACK) and locate the exact quota name/ID.
+3. Record **current usage**, **current quota**, unit, scope, and **adjustable/non-adjustable** status if displayed.
+4. If a quota is absent, consult the product's limits documentation or supported APIs; escalate to support if unclear.
+5. Record the **read timestamp**, since usage and limits can shift due to concurrent deployments in the same account.
 
-Quyền để **xem quota**, **điều chỉnh quota**, **tạo tài nguyên** và **mở ticket** có thể khác nhau. Nên dùng RAM identity có quyền tối thiểu; không cấp quyền administrator toàn account chỉ để nhóm ứng dụng đọc số liệu.
+Permissions to **view quotas**, **adjust quotas**, **create resources**, and **open tickets** may be separate. Use least-privilege RAM identities; do not grant full account administrator access simply so app teams can read quota numbers.
 
-### 3.2. Tạo bảng kiểm kê có nguồn và chủ sở hữu
+### 3.2. Building an inventory table with sources and owners
 
-Một inventory nên có các cột:
+An inventory should include these columns:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Account/project | Ai sở hữu quota và ai chia sẻ pool đó |
-| Dịch vụ + quota name/ID | Phân biệt các giới hạn gần giống nhau |
-| Region/zone/scope | Nơi quota có hiệu lực |
-| Đơn vị | Instance, vCPU, EIP, bucket, request/s, số rule... |
-| Current quota | Giới hạn được công bố tại lúc đo |
-| Current usage | Mức sử dụng tại cùng thời điểm |
-| Reserved/planned | Phần được dự phòng hoặc sẽ tạo theo kế hoạch |
-| Peak forecast | Mức cần ở thời điểm tải cao |
-| Adjustable + channel | Có thể xin tăng không, xin ở đâu |
-| Owner/updated_at | Người theo dõi và thời điểm cập nhật |
+| Account/project | Who owns the quota and who shares the pool |
+| Service + quota name/ID | Distinguishes similarly named limits |
+| Region/zone/scope | Where the quota applies |
+| Unit | Instances, vCPUs, EIPs, buckets, requests/s, rule counts... |
+| Current quota | Published limit at measurement time |
+| Current usage | Consumption at the same timestamp |
+| Reserved/planned | Capacity reserved or scheduled for upcoming rollouts |
+| Peak forecast | Demand expected during peak load |
+| Adjustable + channel | Whether increases are supported and through which channel |
+| Owner/updated_at | Accountable tracker and last update timestamp |
 
-Ví dụ **số liệu giả định**, không phải quota mặc định của Alibaba Cloud:
+Example with **hypothetical figures** (not Alibaba Cloud default quotas):
 
-| Dịch vụ và phạm vi giả định | Đang dùng | Quota | Mở rộng dự kiến | Dự phòng | Dự kiến cần |
+| Hypothetical service & scope | In use | Quota | Planned growth | Reserve | Projected need |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | ECS instances, Region A | 80 | 100 | 35 | 10 | 125 |
-| EIP, Region A | 12 | 20 | 4 | 2 | 18 |
+| EIPs, Region A | 12 | 20 | 4 | 2 | 18 |
 | OSS buckets, account A | 8 | 15 | 2 | 1 | 11 |
 | DB instances, Region A | 6 | 10 | 3 | 1 | 10 |
 
-Ở hàng ECS, nhu cầu mục tiêu là **80 + 35 + 10 = 125**, cao hơn quota minh họa là 100. Với EIP và OSS, mức dự kiến vẫn nằm trong giới hạn giả định. Hàng DB đạt đúng ngưỡng 10, tức không còn dư địa cho tình huống ngoài kế hoạch. Không tự động kết luận các giá trị 100, 20, 15 hay 10 là giới hạn thật của bất kỳ tài khoản nào.
+In the ECS row, total required capacity is **80 + 35 + 10 = 125**, exceeding the illustrative quota of 100. For EIPs and OSS, projected demand fits within the assumed limits. The DB row hits 10 exactly, leaving zero margin for unplanned demand. Never treat 100, 20, 15, or 10 as real limits for any actual account.
 
-## 4. Đo usage và dự báo nhu cầu tăng hạn mức
+## 4. Measuring usage and forecasting limit increases
 
-### 4.1. Các chỉ số cơ bản
+### 4.1. Core formulas
 
-Đối với quota dạng số lượng tài nguyên, có thể dùng:
+For count-based resource quotas, use:
 
 ~~~text
 remaining = max(current_quota - current_usage, 0)
@@ -128,76 +128,76 @@ required_capacity =
 requested_new_limit >= required_capacity
 ~~~
 
-Nếu quota bằng 0, tắt tính utilization ratio và kiểm tra quyền/scope/tính năng; không chia cho 0. Đối với rate limit hoặc giới hạn phức tạp, cần công thức theo **đơn vị thời gian** và workload thực tế.
+If quota equals 0, skip utilization ratio calculation (avoid division by zero) and inspect permissions, scope, or feature enablement. For rate limits or composite limits, formulate calculations per **time unit** and actual workload pattern.
 
-Một cách theo dõi khác là **headroom**:
+Another useful metric is **headroom**:
 
 ~~~text
 headroom = (quota - usage) / quota × 100%
 ~~~
 
-Ví dụ quota minh họa 100 ECS instance và đang sử dụng 80 thì headroom là **20%**, nhưng nếu đã lên lịch tăng thêm 35 node, “20% còn lại” không đủ. Vì thế cần đánh giá usage hiện tại **cùng với lịch thay đổi sắp tới**.
+With an illustrative quota of 100 ECS instances and 80 in use, headroom is **20%**—yet if 35 additional nodes are already scheduled, that "20% remaining" is insufficient. Always evaluate current usage **alongside upcoming change schedules**.
 
-### 4.2. Dự báo theo tải ứng dụng
+### 4.2. Forecasting from application load
 
-Không nên xin tăng quota chỉ vì cảm giác “cần nhiều tài nguyên hơn”. Hãy liên kết việc tăng quota với chỉ tiêu vận hành:
+Do not request quota increases based on a vague hunch of "needing more resources". Tie requests to operational metrics:
 
-- **Lưu lượng hiện tại:** requests/second, active users, request body size, batch/queue throughput.
-- **Hiệu năng:** p50/p95/p99 latency, CPU/memory saturation, hàng đợi, error rate.
-- **Mục tiêu SLO:** độ trễ, độ sẵn sàng, mức tải cần chịu và mức phục hồi sau hỏng zone.
-- **Đặc điểm peak:** flash sale, đồng bộ dữ liệu, ngày trả lương, lịch backup hoặc migration.
-- **Thời gian scale:** từ lúc yêu cầu thêm tài nguyên đến khi node/DB/instance sẵn sàng.
-- **Nhu cầu dự phòng:** rolling deployment, một zone gặp sự cố, blue-green/canary rollout.
+- **Current traffic:** requests/second, active users, request payload sizes, batch/queue throughput.
+- **Performance:** p50/p95/p99 latency, CPU/memory saturation, queue depth, error rate.
+- **SLO targets:** latency, availability, required load absorption, and recovery targets after a zone outage.
+- **Peak characteristics:** flash sales, data syncs, payroll runs, backup or migration windows.
+- **Scale-out latency:** time from requesting capacity until a node/DB/instance becomes Ready.
+- **Reserve requirements:** rolling deployments, single-zone failure absorption, blue-green/canary rollouts.
 
-### 4.3. Từ traffic đến concurrency
+### 4.3. From traffic to concurrency
 
-Theo quan hệ gần đúng của Little's Law trong trạng thái ổn định:
+By Little's Law in steady state:
 
 ~~~text
 average_in_flight_requests ≈ request_rate × average_response_time
 ~~~
 
-Ví dụ trong giờ bình thường, API nhận **120 request/giây**, thời gian xử lý trung bình **0,4 giây**: có khoảng **48 yêu cầu đang xử lý đồng thời**. Nếu tăng lên **300 request/giây** và thời gian trung bình thành **0,8 giây**, concurrency xấp xỉ **240**. Với hệ số dự phòng 30%, mục tiêu năng lực đồng thời gần **312**.
+For example, during normal hours an API handles **120 requests/second** at **0.4 seconds** average response time, averaging **48 concurrent in-flight requests**. If traffic rises to **300 requests/second** and average response time doubles to **0.8 seconds**, concurrency reaches roughly **240**. With a 30% safety buffer, target concurrency approaches **312**.
 
-Đây là phép tính nhu cầu xử lý ứng dụng, **chưa phải số ECS instances**. Muốn đổi thành số node, cần benchmark số request/giây hoặc mức CPU/memory mỗi instance xử lý được tại SLO mục tiêu, sau đó tính tài nguyên dành cho system Pod và overhead.
+This calculates application concurrency demand, **not ECS instance count**. Converting to nodes requires benchmarking how many requests/second or CPU/memory each instance sustains while meeting SLOs, plus accounting for system Pods and overhead.
 
-### 4.4. Dự phòng theo vùng lỗi và rollout
+### 4.4. Reserving for zone failures and rollouts
 
-Nếu ứng dụng chạy ba zone, thiết kế chịu được mất một zone có thể yêu cầu hai zone còn lại đáp ứng phần lớn tải. Khi tính quota theo region, cần cộng tổng tài nguyên dự phòng của cả cụm; nếu có ràng buộc theo zone hoặc instance family, phải kiểm tra riêng từng chiều.
+If an application spans three zones, surviving a single-zone loss may require the remaining two zones to absorb most of the load. When computing regional quotas, sum the cluster's failover reserve; if limits apply per zone or instance family, check each dimension separately.
 
-Trong đợt **blue-green deployment** hoặc **rolling deployment**, tài nguyên mới và cũ có thể tồn tại đồng thời trong khoảng ngắn. Đừng chỉ lấy số node/replica ổn định để xin quota; cần tính **maximum surge** và quota của phụ trợ như ENI, IP, disk, load balancer nếu kiến trúc sử dụng.
+During **blue-green** or **rolling deployments**, old and new resources coexist temporarily. Never request quotas based solely on steady-state node/replica counts; account for **maximum surge** and supporting quotas such as ENIs, IPs, disks, and load balancers.
 
-## 5. Xác định quota của từng nhóm dịch vụ thường dùng
+## 5. Quotas across commonly used service groups
 
-### 5.1. ECS và Auto Scaling
+### 5.1. ECS and Auto Scaling
 
-Các rủi ro có thể gặp:
+Common bottlenecks:
 
-- Tổng số ECS instance hoặc vCPU theo vùng/tài khoản, nếu sản phẩm áp dụng.
-- Khả dụng của **instance type**, zone, hệ điều hành image và disk type.
-- Hạn mức **Elastic IP (EIP)**, disk snapshot, NIC/ENI hoặc tài nguyên mạng liên quan.
-- Hạn mức của **Auto Scaling group**, số instance tối đa hoặc cấu hình scaling.
-- Không đủ vSwitch IP hoặc route tới dịch vụ quản lý phụ trợ.
+- Total ECS instances or vCPUs per region/account where product limits apply.
+- Availability of **instance types**, zones, OS images, and disk types.
+- **Elastic IP (EIP)**, disk snapshot, NIC/ENI, or related networking quotas.
+- **Auto Scaling group** limits, max instance counts, or scaling configuration caps.
+- Insufficient vSwitch IPs or routes to supporting management services.
 
-Quy trình kiểm tra khi scale-out:
+Scale-out troubleshooting workflow:
 
-1. Đọc lỗi API tạo ECS hoặc scaling activity.
-2. Kiểm tra current usage và quota đúng region/loại.
-3. Xem instance class còn khả dụng tại zone hay không.
-4. Xem dải IP và tài nguyên mạng; kiểm tra quota tạo disk/ENI/EIP nếu có.
-5. Đối chiếu RAM, account status và billing.
-6. Nếu thiếu quota thật, mở yêu cầu tăng với nhu cầu có bằng chứng; đồng thời chuẩn bị phương án class/zone tương đương.
+1. Read the ECS creation API error or scaling activity log.
+2. Check current usage and quota for the exact region and resource type.
+3. Verify whether the target instance class has stock in the zone.
+4. Inspect IP ranges and networking resources; check disk/ENI/EIP quotas if applicable.
+5. Check RAM permissions, account status, and billing.
+6. If quota is genuinely exhausted, file an increase request backed by quantified demand while preparing equivalent fallback instance classes/zones.
 
-### 5.2. ACK, HPA và Cluster Autoscaler
+### 5.2. ACK, HPA, and Cluster Autoscaler
 
-**HPA** tăng số Pod theo metric, còn **Cluster Autoscaler** hoặc thành phần quản lý node tăng khả năng cung cấp compute. Các giới hạn có thể nằm ở:
+**HPA** scales Pod counts from metrics, while **Cluster Autoscaler** or node pool management scales compute nodes. Limits can reside at several layers:
 
-- API Kubernetes: quota tài nguyên theo namespace qua **ResourceQuota**, LimitRange và Pod scheduling constraints.
-- ACK: năng lực hoặc giới hạn của cluster/node pool, addon và chế độ quản lý.
-- ECS và VPC: quota tài nguyên tạo node, IP trong vSwitch, ENI, security group, network.
-- Application: kết nối database, thread pool hoặc downstream quota không tăng theo số Pod.
+- Kubernetes API: namespace resource limits via **ResourceQuota**, LimitRange, and Pod scheduling constraints.
+- ACK: cluster/node pool caps, addons, and management-mode limits.
+- ECS and VPC: node creation quotas, vSwitch IPs, ENIs, security groups, and networking.
+- Application: database connections, thread pools, or downstream quotas that do not scale automatically with Pods.
 
-Ví dụ **ResourceQuota trong Kubernetes**, một chính sách nội bộ của namespace, hoàn toàn khác service quota của Alibaba Cloud:
+Example Kubernetes **ResourceQuota** (an internal namespace policy, completely distinct from Alibaba Cloud service quotas):
 
 ~~~yaml
 apiVersion: v1
@@ -214,93 +214,93 @@ spec:
     pods: "50"
 ~~~
 
-YAML trên chỉ minh họa namespace đã tồn tại. **ResourceQuota** không làm tăng hạn mức ECS hoặc vCPU của tài khoản Alibaba Cloud. Nếu Pod Pending vì namespace vượt quota, xin tăng service quota ECS không giải quyết trực tiếp; cần review ResourceQuota/LimitRange hoặc giảm resource requests.
+This YAML assumes an existing namespace. **ResourceQuota** does not raise Alibaba Cloud ECS or vCPU limits. If Pods stay Pending because the namespace hit its ResourceQuota, requesting a higher ECS service quota will not directly fix it; review ResourceQuota/LimitRange or tune resource requests instead.
 
-Lệnh Kubernetes để điều tra (chỉ đọc):
+Read-only Kubernetes diagnostic commands:
 
 ~~~bash
 kubectl -n shop-dev get resourcequota
 kubectl -n shop-dev describe resourcequota
 kubectl -n shop-dev get pods
-kubectl -n shop-dev describe pod <pod-dang-pending>
+kubectl -n shop-dev describe pod <pending-pod-name>
 kubectl get nodes -o wide
 ~~~
 
-Trong môi trường thật, thay các placeholder và dùng context kubeconfig đúng cluster. Phần **Events** của Pod giúp phân biệt thiếu CPU/memory, taint, topology constraint, unbound PVC và namespace quota.
+In real environments, substitute placeholders and select the right cluster kubeconfig context. Pod **Events** distinguish insufficient CPU/memory from taints, topology constraints, unbound PVCs, and namespace quotas.
 
-### 5.3. VPC, vSwitch, NAT, EIP và Load Balancer
+### 5.3. VPC, vSwitch, NAT, EIP, and Load Balancer
 
-Quy hoạch mạng cần đánh giá:
+Network planning checks:
 
-| Tài nguyên | Rủi ro điển hình | Biện pháp |
+| Resource | Typical risk | Mitigation |
 | --- | --- | --- |
-| VPC/vSwitch | Vượt số lượng hoặc mạng con thiếu địa chỉ IP | Dự báo subnet cho node, Pod/ENI và dịch vụ phụ trợ |
-| EIP | Hạn mức số EIP, bandwidth hoặc gói tính phí | Chỉ cấp EIP khi cần; xem NAT/SLB hoặc thiết kế private |
-| NAT Gateway | Giới hạn kết nối/SNAT hoặc khả năng chịu tải theo loại | Đo lưu lượng egress, chọn cấu hình phù hợp |
-| ALB/CLB/NLB | Listener, rule, backend, QPS/băng thông hoặc tính năng theo edition | Xem quota của loại load balancer/region đang dùng |
-| Security group | Rule/interface/association limit | Thiết kế nhóm rule gọn, tránh nhân bản không cần thiết |
+| VPC/vSwitch | Exceeding count limits or subnet IP exhaustion | Size subnets for nodes, Pods/ENIs, and supporting services |
+| EIP | EIP count, bandwidth, or billing plan limits | Allocate EIPs only when needed; prefer NAT/SLB or private designs |
+| NAT Gateway | Connection/SNAT limits or throughput caps by spec | Measure egress traffic and select appropriate specs |
+| ALB/CLB/NLB | Listeners, rules, backends, QPS/bandwidth, or edition feature caps | Check quotas for the specific load balancer type and region |
+| Security group | Rule, interface, or association limits | Keep rule sets concise; avoid unnecessary duplication |
 
-Không mặc định mọi giới hạn ở đây có thể tăng bằng ticket: một số là **ràng buộc kỹ thuật** hoặc gắn với loại instance/edition. Đặc biệt số địa chỉ trong CIDR vSwitch là giới hạn toán học của thiết kế mạng; quota account cao hơn không tạo thêm IP trong subnet đã cạn.
+Do not assume every limit here can be raised via ticket: several are **hard technical constraints** or tied to instance spec/edition. In particular, the number of addresses in a vSwitch CIDR block is a mathematical boundary of network design; a higher account quota cannot mint extra IPs inside a full subnet.
 
 ### 5.4. OSS
 
-Với **Object Storage Service (OSS)**, cần phân biệt:
+For **Object Storage Service (OSS)**, distinguish:
 
-- Hạn mức số bucket hoặc cấu hình tài nguyên.
-- Giới hạn API/service, số lần gọi và năng lực xử lý request tùy workload.
-- Chính sách object size, multipart upload, số phần và các ràng buộc kỹ thuật.
-- Dung lượng lưu trữ tính phí và tăng trưởng dữ liệu (không nhất thiết là quota cố định).
-- Băng thông/capacity và đường truyền giữa region hoặc ra Internet.
+- Bucket count or resource configuration limits.
+- API/service limits, call counts, and request handling capacity per workload.
+- Object size policies, multipart upload part counts, and technical constraints.
+- Billed storage volume and data growth (not necessarily a fixed hard cap).
+- Bandwidth/capacity and cross-region or Internet transfer paths.
 
-Ví dụ thất bại khi upload có thể đến từ **signature/permission**, request size, rate limit, đường mạng, multipart config hoặc capacity/service policy. Không gộp tất cả thành “OSS hết quota”.
+Upload failures can stem from **signatures/permissions**, request size, rate limits, network paths, multipart config, or capacity/service policies. Avoid lumping all failures under "OSS out of quota".
 
-### 5.5. ApsaraDB RDS và database khác
+### 5.5. ApsaraDB RDS and other databases
 
-Database có nhiều chiều giới hạn:
+Databases enforce multi-dimensional limits:
 
-- Số instance theo tài khoản/region, nếu sản phẩm áp dụng.
-- Engine, version, instance class, storage type và zone availability.
-- Storage size/max connections/QPS/IOPS/throughput theo class hoặc edition.
-- Backup storage, snapshot, read replica và các tính năng mở rộng có giới hạn riêng.
+- Instance counts per account/region where applicable.
+- Engine, version, instance class, storage type, and zone availability.
+- Storage size, `max_connections`, QPS, IOPS, and throughput tied to instance class or edition.
+- Backup storage, snapshots, read replicas, and scaling features carrying separate limits.
 
-Khi connection pool bị đầy ở mức **max_connections**, tăng quota số RDS instance không giải quyết. Cần điều chỉnh kích thước pool, dùng connection proxy nếu phù hợp, nâng class hoặc tối ưu truy vấn. Ngược lại, nếu cần tạo thêm instance nhưng vượt **service quota**, phải dùng đúng kênh quản lý quota của RDS.
+When connection pools exhaust **max_connections**, raising the RDS instance-count quota will not help. Tune pool sizes, introduce connection proxies where appropriate, upgrade instance class, or optimize queries. Conversely, if you need additional instances and hit the **service quota**, use RDS's quota management channel.
 
-### 5.6. Serverless và dịch vụ AI
+### 5.6. Serverless and AI services
 
-Với **Function Compute**, cần phân biệt concurrency, instance, invocation và các giới hạn CPU/memory/duration theo cấu hình hoặc sản phẩm. Với các mô hình AI được gọi qua API, cần chú ý **requests/minute**, **tokens/minute**, concurrency và hạn mức tính năng theo model/region; không mặc định mọi model có quota như nhau.
+For **Function Compute**, distinguish concurrency, instance, and invocation limits alongside CPU/memory/duration caps per configuration or product. For AI models accessed via API, watch **requests/minute**, **tokens/minute**, concurrency, and feature limits per model and region; never assume all models share identical quotas.
 
-Đối với tải tăng nhanh, kết hợp rate limiting ở phía client, queue, backpressure và retry có kiểm soát; trường hợp có yêu cầu tăng hạn mức, chuẩn bị lịch sử lưu lượng, thời điểm peak, kiến trúc và tác động lỗi. Không gửi retry liên tục để cố vượt quota API.
+For spiky traffic, combine client-side rate limiting, queuing, backpressure, and bounded retries; when requesting increases, attach traffic history, peak windows, architecture details, and error impact. Never hammer retries to force past API rate limits.
 
-## 6. Quy trình yêu cầu tăng hạn mức
+## 6. Quota increase request workflow
 
-### 6.1. Khi nào nên gửi yêu cầu?
+### 6.1. When should you submit a request?
 
-Nên bắt đầu khi:
+Initiate early when:
 
-- Forecast vượt quota trong **kỳ triển khai sắp tới**, nhất là khi cần capacity cho chiến dịch.
-- Utilization vượt ngưỡng cảnh báo nội bộ trong thời gian dài hoặc headroom sụt nhanh.
-- Một đợt migration, replication hoặc rollout đồng thời sẽ tạm thời tăng số tài nguyên.
-- Cần khả năng phục hồi khi một zone hỏng hoặc khi traffic tăng theo mùa.
-- API throttling xuất hiện dù client đã áp dụng backoff, queue và tối ưu request.
+- Forecasts exceed quotas within the **upcoming deployment cycle**, especially ahead of campaign capacity.
+- Utilization stays above internal warning thresholds or headroom shrinks rapidly.
+- A migration, replication, or concurrent rollout will temporarily elevate resource counts.
+- Redundancy requires surviving a zone failure or seasonal traffic surge.
+- API throttling persists despite client-side backoff, queuing, and request optimization.
 
-**Không cần đợi đến khi đã gặp lỗi** rồi mới yêu cầu. Tuy nhiên, một request tăng quá lớn, không có dữ liệu sử dụng hoặc lý do rõ ràng có thể không được chấp thuận. Sự phê duyệt phụ thuộc chính sách và khả năng của dịch vụ.
+**Do not wait for production errors** before applying. Conversely, huge requests lacking usage history or clear justification risk rejection. Approvals depend on service policies and available capacity.
 
-### 6.2. Các kênh được hỗ trợ
+### 6.2. Supported channels
 
-Quy trình chung:
+General process:
 
-1. Xác định quota name/ID và **scope đúng**: account, region, zone hoặc loại tài nguyên.
-2. Trong **Quota Center** hoặc console của dịch vụ, kiểm tra khả năng **Apply/Adjust Quota** hay chức năng tương đương.
-3. Nếu không có tự phục vụ, tìm hướng dẫn mở **support ticket** hoặc liên hệ hỗ trợ theo gói/tài khoản.
-4. Điền current limit, desired limit, mô tả workload, region, thời gian cần, lịch sử usage, dự báo và kiến trúc.
-5. Theo dõi trạng thái, bổ sung thông tin được yêu cầu và ghi quyết định vào change record.
-6. **Sau khi được chấp thuận, đọc lại quota thực tế qua console/API** rồi mới coi điều kiện tăng quota hoàn tất.
+1. Confirm the exact quota name/ID and **scope**: account, region, zone, or resource type.
+2. In **Quota Center** or the product console, check for self-service **Apply/Adjust Quota** options.
+3. If self-service is unavailable, follow guidelines to open a **support ticket** or contact account support per plan.
+4. Provide current limit, desired limit, workload description, region, target date, usage history, forecast, and architecture.
+5. Track request status, supply requested clarifications, and log the outcome in the change record.
+6. **Once approved, verify the live quota value via console/API** before marking the quota prerequisite complete.
 
-Tên nút và phạm vi self-service thay đổi theo dịch vụ, region và phiên bản console. Một số yêu cầu có thể bị từ chối hoặc chỉ chấp thuận mức thấp hơn. Không hứa hẹn thời gian phê duyệt cố định; nên khởi tạo yêu cầu đủ sớm so với ngày dự kiến mở rộng.
+Button labels and self-service eligibility vary across services, regions, and console versions. Requests may be denied or approved at a lower value. Never promise fixed approval SLAs; submit requests well ahead of planned scale-out dates.
 
-### 6.3. Mẫu thông tin yêu cầu tăng quota
+### 6.3. Sample quota increase request record
 
-Mẫu hồ sơ minh họa:
+Illustrative internal dossier:
 
 ~~~yaml
 change_id: "CHG-2026-EXAMPLE"
@@ -311,25 +311,25 @@ quota_name: "<quota-name-or-id-from-console>"
 account_scope: "<authorized-account-reference>"
 region: "<target-region>"
 unit: "instances"
-current_limit: 100   # Gia dinh
-current_usage: 80    # Gia dinh
-planned_growth: 35   # Gia dinh
-reserve: 10          # Gia dinh
-requested_limit: 130 # Gia dinh, cao hon nhu cau 125
+current_limit: 100   # Assumed
+current_usage: 80    # Assumed
+planned_growth: 35   # Assumed
+reserve: 10          # Assumed
+requested_limit: 130 # Assumed, above 125 required
 need_by: "<required-date>"
-business_reason: "Du kien traffic tang trong dot ra mat san pham"
+business_reason: "Expected traffic surge during product launch campaign"
 evidence:
-  - "Bang forecast tai nguyen theo ngay"
-  - "Ket qua load test va SLO"
-  - "Ke hoach rollout va rollback"
+  - "Daily resource forecast table"
+  - "Load test results and SLO targets"
+  - "Rollout and rollback plan"
 status: "draft"
 ~~~
 
-Đây là **hồ sơ thay đổi nội bộ**, không phải schema API gửi trực tiếp tới Alibaba Cloud. Mọi con số và định danh trong ví dụ đều giả định. Trong thực tế nên lưu bằng chứng ở hệ thống có phân quyền, tránh đưa account identifier, chi tiết hệ thống nội bộ hoặc log nhạy cảm vào tài liệu công khai.
+This is an **internal change record**, not an API payload sent directly to Alibaba Cloud. All figures and identifiers are hypothetical. Store real evidence in access-controlled systems, avoiding public exposure of account identifiers, internal architecture details, or sensitive logs.
 
-### 6.4. Mức đề xuất bao nhiêu là hợp lý?
+### 6.4. How much increase should you request?
 
-Một công thức dễ dùng:
+A practical formula:
 
 ~~~text
 desired_limit = current_usage
@@ -338,64 +338,64 @@ desired_limit = current_usage
               + operational_margin
 ~~~
 
-Trong ví dụ ECS: 80 đang sử dụng, dự kiến thêm 35, cần dự phòng 10. **Mức tối thiểu mục tiêu là 125**. Có thể đề xuất **130** để chừa khoảng đệm nhỏ, nếu phù hợp khả năng xét duyệt. Không dùng một hệ số dự phòng cố định cho mọi dịch vụ; RDS, EIP, ECS và API rate limit có đặc tính khác nhau.
+In the ECS example: 80 in use, 35 planned growth, and 10 reserve yields a **125 minimum target**. Requesting **130** adds a modest operational buffer if reviewable. Avoid applying a single fixed buffer multiplier across all services; RDS, EIP, ECS, and API rate limits behave differently.
 
-Khi yêu cầu tăng, giải thích **tại sao 130 hợp lý**: số node cần, tải đạt SLO ở mỗi node, phần dự phòng cho deploy/failover và thời gian cần triển khai. Đồng thời kiểm tra chi phí có được duyệt không.
+When requesting an increase, explain **why 130 is justified**: node count required, per-node SLO capacity, deployment/failover buffer, and target rollout date. Confirm budget approval at the same time.
 
-## 7. Khi yêu cầu bị từ chối hoặc chưa được xử lý
+## 7. When a request is denied or still pending
 
-Tăng quota là một yêu cầu thay đổi có rủi ro phụ thuộc bên ngoài. Kế hoạch ứng phó cần được xây trước:
+A quota increase is a change request carrying external dependency risk. Prepare fallback options upfront:
 
-| Phương án | Khi nào phù hợp | Giới hạn |
+| Option | When appropriate | Limitations |
 | --- | --- | --- |
-| Giảm tài nguyên lãng phí | Có ECS/disk/EIP không dùng hoặc tài nguyên tạm | Không được xóa tài nguyên của nhóm khác khi chưa thống nhất |
-| Tối ưu workload | Sử dụng CPU/memory thấp, cấu hình thừa | Cần benchmark và kiểm tra SLO |
-| Điều chỉnh lịch rollout | Có thể chia đợt migration, blue-green | Có thể tăng thời gian triển khai |
-| Thay instance class | Zone thiếu class cụ thể, workload có thể chuyển | Cần kiểm tra hiệu năng, giá, tương thích |
-| Chuyển zone/region | Thiết kế hỗ trợ, dữ liệu/latency đáp ứng | Chi phí mạng, tính nhất quán dữ liệu, tuân thủ |
-| Dùng queue/backpressure | API hoặc serverless bị giới hạn tốc độ | Tăng latency, cần cơ chế hết hạn/idempotency |
-| Xin xem xét lại với bằng chứng | Quota có thể điều chỉnh và có nhu cầu thật | Không bảo đảm được duyệt |
+| Reclaim wasted resources | Idle ECS/disks/EIPs or temporary environments exist | Never delete another team's resources without agreement |
+| Optimize workload | Low CPU/memory utilization, oversized specs | Requires benchmarking and SLO verification |
+| Adjust rollout schedule | Phased migrations or staggered blue-green possible | Extends total deployment duration |
+| Switch instance class | Target class out of stock, workload portable | Requires checking performance, pricing, and compatibility |
+| Shift zone/region | Architecture supports it and data/latency constraints allow | Network transfer costs, data consistency, compliance |
+| Queue/backpressure | API or serverless rate limits hit | Raises latency; requires expiry/idempotency logic |
+| Resubmit with evidence | Quota is adjustable and demand is proven | Approval still not guaranteed |
 
-**Không chia nhỏ tài nguyên qua nhiều account chỉ để né chính sách** nếu chưa được tổ chức và nhà cung cấp cho phép; cách này có thể tạo rủi ro IAM, billing và dữ liệu. Nếu cần kiến trúc đa account, phải là thiết kế chủ động với quản trị tập trung.
+**Never split workloads across multiple accounts purely to evade quota policies** without organizational and provider authorization; doing so introduces IAM, billing, and data risks. Multi-account topologies must be intentional designs with centralized governance.
 
-## 8. Xử lý API throttling đúng cách
+## 8. Handling API throttling properly
 
-### 8.1. Throttling khác “hết quota tài nguyên”
+### 8.1. Throttling differs from resource quota exhaustion
 
-API có thể trả mã lỗi **throttling**, HTTP 429 hoặc một mã lỗi riêng của sản phẩm khi request quá nhanh. Đây thường là ràng buộc **theo tốc độ**, không chứng minh quota tạo tài nguyên đã cạn. Nếu API trả lỗi không còn quota tài nguyên, chờ rồi retry nhiều lần thường không cải thiện cho đến khi usage giảm hoặc quota tăng.
+APIs can return **throttling**, HTTP 429, or product-specific rate-limit error codes when requests arrive too rapidly. This is a **rate constraint**, not proof that resource creation quotas are exhausted. Conversely, when an API reports resource quota exhaustion, waiting and retrying repeatedly will not succeed until usage drops or the quota increases.
 
-Quy trình phân loại:
+Triage flow:
 
 ~~~mermaid
 flowchart TD
-    E["API tạo/cập nhật tài nguyên thất bại"] --> C{"Đọc HTTP status,\nerror code, request ID"}
-    C -->|Rate limit / 429| T["Backoff, jitter, queue,\ngiảm concurrency"]
-    C -->|Resource quota exceeded| Q["Kiểm tra quota và usage\nxin tăng hoặc giảm usage"]
-    C -->|Capacity unavailable| A["Đổi class/zone và\nkiểm tra khả dụng"]
-    C -->|Unauthorized/Forbidden| P["Kiểm tra RAM và identity"]
-    C -->|Invalid parameter| V["Sửa cấu hình và schema"]
-    C -->|Unknown| L["Đối chiếu log, request ID,\ntài liệu hoặc support"]
+    E["Resource create/update API fails"] --> C{"Inspect HTTP status,\nerror code, request ID"}
+    C -->|Rate limit / 429| T["Backoff, jitter, queue,\nreduce concurrency"]
+    C -->|Resource quota exceeded| Q["Check quota and usage\nrequest increase or trim usage"]
+    C -->|Capacity unavailable| A["Switch class/zone and\ncheck availability"]
+    C -->|Unauthorized/Forbidden| P["Check RAM and identity"]
+    C -->|Invalid parameter| V["Fix configuration and schema"]
+    C -->|Unknown| L["Inspect logs, request ID,\ndocs, or support"]
 ~~~
 
-Nếu request có side effect như **CreateInstance**, cần biết trạng thái server trước khi retry: lỗi timeout có thể xảy ra **sau khi API đã xử lý**. Tận dụng idempotency token/client token của API khi được hỗ trợ; nếu không, truy vấn trạng thái tài nguyên hoặc sử dụng cơ chế reconciliation để tránh tạo trùng.
+For requests with side effects such as **CreateInstance**, verify server state before retrying: timeouts can happen **after the API already committed the action**. Use API-supported idempotency/client tokens where provided; otherwise, query resource state or reconcile before creating duplicates.
 
-### 8.2. Exponential backoff với jitter
+### 8.2. Exponential backoff with jitter
 
-Một công thức minh họa:
+Illustrative formula:
 
 ~~~text
 max_delay = min(max_backoff, base_delay × 2^attempt)
 actual_delay = random(0, max_delay)
 ~~~
 
-Trong đó:
+Where:
 
-- **base_delay**: khoảng chờ ban đầu, ví dụ 0,5 giây.
-- **max_backoff**: trần khoảng chờ, ví dụ 30 giây.
-- **attempt**: số lần thử lại (đếm từ 0).
-- **jitter**: ngẫu nhiên hóa khoảng chờ để nhiều client không retry đồng thời.
+- **base_delay**: initial wait interval, e.g., 0.5 seconds.
+- **max_backoff**: ceiling wait interval, e.g., 30 seconds.
+- **attempt**: retry counter (starting at 0).
+- **jitter**: randomizing delays so multiple clients do not retry in lockstep.
 
-Một **pseudocode** để triển khai trên client API:
+Client-side API implementation **pseudocode**:
 
 ~~~text
 for attempt in 0..max_retries:
@@ -422,36 +422,36 @@ for attempt in 0..max_retries:
     escalate_unknown_error()
 ~~~
 
-**Chú ý:** mã trên là thuật toán minh họa, không phải cú pháp của một SDK cụ thể. Khi triển khai, phải kiểm tra yêu cầu idempotency, timeout tổng, số retry tối đa, cơ chế circuit breaker và quota thực tế. Nếu sản phẩm trả **Retry-After** có ý nghĩa, hãy ưu tiên tín hiệu đó trong phạm vi deadline và chính sách client.
+**Note:** this pseudocode illustrates the algorithm, not exact SDK syntax. Real implementations must enforce idempotency, total deadlines, max retries, circuit breakers, and live quotas. When a product returns a valid **Retry-After** header, honor it within the client deadline and policy.
 
-### 8.3. Backpressure và quota dùng chung
+### 8.3. Backpressure and shared quotas
 
-Với một account có nhiều đội dùng chung API, mỗi đội tự retry có thể tạo hiệu ứng **thundering herd**. Một số biện pháp:
+When multiple teams share APIs in one account, uncoordinated client retries create a **thundering herd**. Countermeasures:
 
-- Dùng **queue** hoặc scheduler có giới hạn tốc độ, tránh phát đồng thời hàng nghìn thao tác.
-- Dùng **token bucket/leaky bucket** hoặc semaphore để giới hạn request rate/concurrency.
-- Phân phối retry với jitter và không retry vô hạn.
-- Coi mã lỗi quota là tín hiệu **dừng/đổi kế hoạch**, không chỉ là lỗi mạng.
-- Đặt giới hạn công việc chờ trong queue, deadline và cảnh báo backlog.
-- Theo dõi quota usage của các nhóm chung account để phân chia dự phòng rõ ràng.
+- Use a **queue** or rate-limited scheduler rather than firing thousands of concurrent operations.
+- Apply **token bucket/leaky bucket** or semaphore controls to bound request rates and concurrency.
+- Spread retries with jitter and enforce finite retry caps.
+- Treat quota errors as a signal to **halt and replan**, not a transient network glitch.
+- Bound queued job counts, enforce deadlines, and alert on backlog growth.
+- Track per-team quota consumption in shared accounts so reserves stay clearly allocated.
 
-## 9. Tích hợp quota vào IaC, CI/CD và quản lý thay đổi
+## 9. Integrating quotas into IaC, CI/CD, and change management
 
-### 9.1. Preflight trước Terraform apply
+### 9.1. Preflight before Terraform apply
 
-Terraform giúp quản lý cấu hình hạ tầng, nhưng **terraform plan không đảm bảo quota hoặc capacity đủ lúc apply**. Kế hoạch tạo 20 ECS instance vẫn có thể thất bại nếu quota chỉ còn 10 hoặc zone thiếu tài nguyên.
+Terraform manages infrastructure declarations, yet **`terraform plan` does not guarantee sufficient quota or capacity during `apply`**. A plan creating 20 ECS instances will still fail if only 10 quota slots remain or the zone lacks stock.
 
-Quy trình khuyến nghị:
+Recommended workflow:
 
-1. Sau **terraform validate/plan**, xác định loại tài nguyên và số lượng cần thêm.
-2. Đọc quota/usage thực tế bằng API hoặc console cho account-region tương ứng.
-3. Kiểm tra **planned peak** và mức dự phòng, không chỉ số resource sẽ tạo ngay.
-4. Kiểm tra thêm zone/instance class, IP/vSwitch và các phụ thuộc.
-5. Nếu thiếu quota, dừng apply hoặc xin tăng trước lịch triển khai.
-6. Review plan có nguy cơ replace/destroy và yêu cầu phê duyệt.
-7. Khi apply xong, đối chiếu resource thực và cập nhật inventory.
+1. After **`terraform validate/plan`**, calculate the resource types and net counts being added.
+2. Query live quota/usage via API or console for the target account and region.
+3. Validate **planned peak** and reserves, not merely the immediate creation delta.
+4. Check zone/instance class availability, vSwitch IPs, and downstream dependencies.
+5. If quota is short, block `apply` or secure an increase before the deployment window.
+6. Review plans involving replacements or deletions and require explicit approval.
+7. After `apply`, reconcile live resources and update the inventory.
 
-Một cổng kiểm tra ở CI có thể biểu diễn bằng **pseudocode cấu hình**, không phải workflow sẵn chạy:
+A CI preflight gate expressed as **configuration pseudocode**, not a runnable workflow:
 
 ~~~yaml
 pipeline:
@@ -472,212 +472,212 @@ pipeline:
     on_quota_data_unavailable: block_or_require_manual_approval
 ~~~
 
-Không dùng script tự đoán quotas khi API không trả đúng metric hoặc khi dịch vụ không công bố khả năng điều chỉnh. Đối với infrastructure state, giữ **remote state, locking** và quyền RAM phù hợp; quota được tăng không phải lý do để bỏ qua review IaC.
+Never let scripts guess quotas when APIs lack metrics or adjustability is undisclosed. Protect infrastructure state with **remote state, locking**, and scoped RAM permissions; obtaining higher quotas never justifies skipping IaC review.
 
-### 9.2. Kế hoạch thay đổi cần chứa gì?
+### 9.2. What should a quota change plan contain?
 
-Một change request nên ghi:
+A change request should document:
 
-- Mục đích kinh doanh và hệ thống bị ảnh hưởng.
-- Account, region, dịch vụ, quota name/ID, giá trị hiện tại và mục tiêu.
-- Nhu cầu tải/kiến trúc và lịch tạo resource.
-- Dự báo chi phí sau thay đổi và người phê duyệt ngân sách.
-- Dependency: ECS, vSwitch IP, EIP, DB, ALB, quota API, IAM.
-- Kịch bản kiểm thử trước và sau thay đổi; SLO cần giữ.
-- Phương án nếu chưa được phê duyệt, nếu quota tăng nhưng capacity không có, hoặc nếu apply thất bại.
-- Owner, thông tin ticket, thời gian review và bằng chứng xác minh.
+- Business purpose and impacted systems.
+- Account, region, service, quota name/ID, current limit, and target limit.
+- Load/architecture rationale and planned resource creation schedule.
+- Post-change cost forecast and budget approver.
+- Dependencies: ECS, vSwitch IPs, EIP, DB, ALB, API quotas, IAM.
+- Pre- and post-change test scenarios and SLOs to preserve.
+- Contingencies if approval is delayed, quota rises without zone capacity, or `apply` fails.
+- Owner, ticket link, review window, and verification evidence.
 
-**Tăng quota thường không tự tạo thêm tài nguyên**: đây là thay đổi quyền hạn sử dụng dịch vụ. Sau khi quota mới được công bố, triển khai resource thực tế vẫn là một thay đổi riêng với đánh giá chi phí, rủi ro và kiểm thử.
+**Raising a quota rarely provisions resources by itself**: it adjusts account entitlement. Once the higher quota takes effect, provisioning live resources remains a separate change with its own cost, risk, and testing review.
 
-### 9.3. Idempotency và cấu hình an toàn
+### 9.3. Idempotency and safe configuration
 
-Một automation tạo ECS nhiều lần phải có phương thức xác định tài nguyên đã tồn tại chưa, nhất là khi gặp timeout. Nếu API cung cấp **ClientToken** hoặc cơ chế idempotency tương đương, dùng đúng chính sách của API. Nếu không có, cần state reconciliation, tagging và truy vấn resource ID trước retry.
+Automation creating ECS instances repeatedly must verify whether resources already exist, especially after timeouts. Use API-provided **ClientToken** or equivalent idempotency mechanisms per product guidelines. Where unavailable, apply state reconciliation, tagging, and resource ID lookups before retrying.
 
-Không tự tăng concurrency CI sau khi quota mới được duyệt nếu backend vẫn có rate limit riêng. Một quota về số lượng không làm mất API rate limit theo giây.
+Never crank up CI concurrency simply because a resource quota increased if backend APIs enforce separate per-second rate limits. Raising a count quota does not lift API rate limits.
 
-## 10. Quan sát và cảnh báo gần ngưỡng quota
+## 10. Observability and alerting near quota thresholds
 
-### 10.1. Metric nên xây dựng
+### 10.1. Metrics to build
 
-Nếu API/Quota Center có thể trả usage và limit, tạo dashboard gồm:
+When APIs/Quota Center expose usage and limits, build a dashboard tracking:
 
-| Metric khái niệm | Đơn vị | Cách dùng |
+| Conceptual metric | Unit | Usage |
 | --- | --- | --- |
-| quota_limit | Số tài nguyên hoặc rate | Giới hạn hiện tại |
-| quota_usage | Cùng đơn vị với quota_limit | Mức đã tiêu thụ |
-| quota_headroom | % hoặc số còn lại | Đánh giá độ an toàn |
-| planned_resource_delta | Số tài nguyên dự kiến | Phát hiện vượt hạn mức khi deploy |
-| quota_request_status | Trạng thái ticket/điều chỉnh | Theo dõi phụ thuộc triển khai |
-| api_throttle_errors | Lỗi/giây hoặc tổng số | Phát hiện API throttling |
-| scaling_failures | Lỗi theo node pool/ASG | Phát hiện autoscaling bị chặn |
-| subnet_available_ips | Địa chỉ IP còn trống | Dự báo nghẽn cấp IP |
+| `quota_limit` | Resource count or rate | Current limit |
+| `quota_usage` | Same unit as `quota_limit` | Consumed amount |
+| `quota_headroom` | % or remaining units | Safety margin assessment |
+| `planned_resource_delta` | Projected resources | Catch over-limit deployments early |
+| `quota_request_status` | Ticket/adjustment status | Track deployment dependencies |
+| `api_throttle_errors` | Errors/s or total count | Detect API rate throttling |
+| `scaling_failures` | Failures per node pool/ASG | Catch blocked autoscaling |
+| `subnet_available_ips` | Free IP addresses | Predict IP exhaustion bottlenecks |
 
-**Tên metric trong bảng là tên khái niệm do nhóm tự định nghĩa**, không khẳng định Alibaba Cloud tự xuất tất cả dưới tên đó. Có thể lấy dữ liệu từ API/Quota Center theo lịch phù hợp, xuất sang **CloudMonitor**, Managed Service for Prometheus hoặc hệ thống quan sát được tổ chức vận hành. Tần suất thu thập phải phù hợp rate limit của API đọc quota.
+**Metric names in this table are team-defined conceptual names**, not claims that Alibaba Cloud exports them verbatim. Poll APIs/Quota Center at sensible intervals and export to **CloudMonitor**, Managed Service for Prometheus, or the organization's observability platform, respecting read-API rate limits.
 
-### 10.2. Mẫu ngưỡng cảnh báo
+### 10.2. Sample alert thresholds
 
-Ngưỡng dưới đây là **ví dụ**, không phải tiêu chuẩn Alibaba Cloud:
+Thresholds below are **examples**, not Alibaba Cloud standards:
 
-| Điều kiện | Mức cảnh báo | Hành động |
+| Condition | Alert level | Action |
 | --- | --- | --- |
-| Usage ≥ 70% quota | Theo dõi | Kiểm tra xu hướng và lịch triển khai |
-| Usage ≥ 85% quota | Cảnh báo chủ động | Đối chiếu forecast, chuẩn bị yêu cầu tăng |
-| Usage ≥ 95% quota | Ưu tiên cao | Dừng mở rộng không thiết yếu, xác minh kế hoạch |
-| Planned peak > quota | Block preflight | Xin tăng trước hoặc giảm scope rollout |
-| API throttle errors tăng kéo dài | Kiểm tra hành vi client | Rate limit/backoff và xem giới hạn sản phẩm |
-| Scale-out failed trong giờ cao điểm | Sự cố vận hành | Chạy runbook, kiểm tra API error/zone/IP/quota |
+| Usage ≥ 70% quota | Watch | Review growth trend and deployment calendar |
+| Usage ≥ 85% quota | Proactive warning | Reconcile against forecast and prepare increase request |
+| Usage ≥ 95% quota | High priority | Freeze non-essential expansion and verify plans |
+| Planned peak > quota | Preflight block | Secure increase first or reduce rollout scope |
+| Sustained API throttle errors | Check client behavior | Enforce rate limits/backoff and inspect product caps |
+| Scale-out failed during peak | Operational incident | Execute runbook; inspect API errors/zone/IPs/quotas |
 
-Với quota nhỏ (ví dụ số bucket), % sử dụng có thể không hữu ích bằng **số tài nguyên còn lại**. Với API rate limit, phải theo dõi trong cửa sổ thời gian ngắn phù hợp token bucket hoặc cơ chế dịch vụ, thay vì chỉ đo % theo ngày.
+For small quotas (such as bucket counts), utilization percentages are less informative than **remaining unit count**. For API rate limits, monitor short windows aligned with token buckets or service rules rather than daily averages.
 
-### 10.3. Dashboard cho nhóm vận hành
+### 10.3. Operations dashboard
 
-Một dashboard quota thực tế nên trả lời nhanh:
+A practical quota dashboard should quickly answer:
 
-1. **Dịch vụ/region nào gần cạn?** Hiển thị quota, usage, free capacity, xu hướng.
-2. **Có thay đổi nào sắp tạo thêm tài nguyên?** Kết hợp lịch rollout, Terraform plan, growth forecast.
-3. **Đã có yêu cầu tăng chưa?** Ticket owner, giá trị mong muốn, trạng thái và ngày cần.
-4. **Có lỗi đang xảy ra không?** API error code, request ID, scaling activity, Pod Pending.
-5. **Nếu không tăng được ngay thì sao?** Thể hiện phương án thay class/zone, tối ưu hoặc chia đợt.
+1. **Which service/region is nearing exhaustion?** Show quota, usage, free capacity, and trend.
+2. **Which upcoming changes add resources?** Overlay rollout calendars, Terraform plans, and growth forecasts.
+3. **Are increase requests already open?** Show ticket owner, target limit, status, and need-by date.
+4. **Are failures happening now?** Show API error codes, request IDs, scaling activities, and Pending Pods.
+5. **What if the increase is delayed?** Show fallback classes/zones, optimizations, or phased rollouts.
 
-Nên gắn nhãn **account/project, region, service, quota ID** nhất quán. Hạn chế việc đưa account ID, token hoặc toàn bộ payload yêu cầu vào metric labels; tài liệu nhạy cảm có thể nằm trong log/ticket có kiểm soát.
+Apply consistent **account/project, region, service, quota ID** labels. Keep account IDs, tokens, and full request payloads out of metric labels; store sensitive details inside access-controlled logs or tickets.
 
-## 11. Runbook khi quota làm gián đoạn triển khai
+## 11. Runbooks when quotas disrupt deployments
 
-### 11.1. Tình huống: ACK không scale node
+### 11.1. Scenario: ACK fails to scale nodes
 
-**Triệu chứng:** HPA tăng replica, Pod Pending, node pool không tạo thêm ECS, tỷ lệ lỗi/latency ứng dụng tăng.
+**Symptoms:** HPA raises replicas, Pods stay `Pending`, node pool fails to provision ECS instances, and application error rate/latency climbs.
 
-**Bước 1 — Bảo vệ dịch vụ:** xác định SLO bị ảnh hưởng, ưu tiên endpoint quan trọng, tạm dừng deploy/rollout không thiết yếu nếu cần và đúng quy trình.
+**Step 1 — Protect the service:** identify impacted SLOs, prioritize critical endpoints, and pause non-essential deploys/rollouts per process.
 
-**Bước 2 — Thu thập bằng chứng:** lấy Kubernetes events, trạng thái node pool/Auto Scaling activity, request ID và mã lỗi Alibaba Cloud API. Ghi thời điểm, account/region/zone, instance class và số node đang chạy.
+**Step 2 — Gather evidence:** pull Kubernetes events, node pool/Auto Scaling activities, request IDs, and Alibaba Cloud API error codes. Record timestamp, account/region/zone, instance class, and active node count.
 
-**Bước 3 — Phân loại nguyên nhân:** kiểm tra lần lượt quota ECS/vCPU, zone capacity, vSwitch IP, ENI/disk/EIP khi có, RAM, billing và cluster ResourceQuota. Không mặc định mọi Pod Pending đều do ECS quota.
+**Step 3 — Classify cause:** check ECS/vCPU quotas, zone capacity, vSwitch IPs, ENIs/disks/EIPs, RAM, billing, and cluster ResourceQuota in sequence. Never assume every Pending Pod stems from ECS quota.
 
-**Bước 4 — Phương án tức thời:** tối ưu pod requests hoặc workload không thiết yếu, điều chỉnh lịch rollout, chuyển instance class/zone được phép khi đã benchmark và có phê duyệt.
+**Step 4 — Immediate relief:** tune Pod requests or non-critical workloads, stagger rollout timing, or switch to an approved benchmarked instance class/zone.
 
-**Bước 5 — Xử lý quota:** nếu mã lỗi chứng minh vượt quota tài nguyên, nộp yêu cầu tăng với kế hoạch tải, thời gian cần và bằng chứng. Nếu capacity thiếu, chọn hướng capacity/zone phù hợp thay vì chỉ tăng quota.
+**Step 5 — Resolve quota:** if error codes confirm quota exhaustion, submit an increase request with load projections, target date, and evidence. If zone capacity is missing, pivot to available capacity/zones rather than just requesting higher quota.
 
-**Bước 6 — Khôi phục:** sau khi điều kiện được giải quyết, xác nhận node Ready, Pod scheduled/Ready, error rate giảm, p95 trở lại mục tiêu; theo dõi ít nhất một chu kỳ tải đại diện.
+**Step 6 — Verify recovery:** once resolved, confirm nodes are Ready, Pods schedule and turn Ready, error rates drop, and p95 returns to target; monitor across at least one representative traffic cycle.
 
-**Bước 7 — Post-incident:** cập nhật inventory, alert, threshold và cách tính dự phòng để tránh lặp lại.
+**Step 7 — Post-incident:** update quota inventory, alerts, thresholds, and reserve calculations to prevent recurrence.
 
-### 11.2. Tình huống: CI/CD bị throttling bởi OpenAPI
+### 11.2. Scenario: CI/CD throttled by OpenAPI
 
-1. Kiểm tra API error, HTTP status, request ID và retry count.
-2. Giảm số job chạy đồng thời, đặt queue hoặc rate limiter theo đúng quota API.
-3. Dùng exponential backoff với jitter và deadline hữu hạn cho lỗi tạm thời.
-4. Kiểm tra idempotency để không tạo trùng tài nguyên khi retry.
-5. Nếu vẫn gặp throttle tại tải hợp lý, xem API có hỗ trợ điều chỉnh hạn mức hay không và cung cấp số liệu cụ thể.
-6. Không tắt toàn bộ kiểm tra thành công/thất bại để pipeline “xanh” giả.
+1. Inspect API error code, HTTP status, request ID, and retry counts.
+2. Lower job concurrency and introduce queues or rate limiters matching API caps.
+3. Apply exponential backoff with jitter and bounded deadlines for transient errors.
+4. Verify idempotency so retries do not create duplicate resources.
+5. If throttling occurs under reasonable load, check whether the API supports rate-limit adjustments and supply concrete metrics.
+6. Never disable pass/fail checks just to make pipelines appear green.
 
-### 11.3. Tình huống: không thể tạo RDS mới
+### 11.3. Scenario: Unable to create new RDS instance
 
-Trước khi xin tăng số lượng DB instance, kiểm tra engine/version/class/storage có phù hợp region/zone không. Nếu mã lỗi là thiếu quota số instance, làm thủ tục tăng đúng quota. Nếu là không đủ capacity hoặc disk class không hỗ trợ, cần đổi tổ hợp cấu hình hoặc bố trí lại theo mục tiêu vận hành. Không xóa database production để “giải phóng quota” nếu chưa có kế hoạch dữ liệu và quyền phê duyệt.
+Before requesting higher DB instance-count quota, verify engine/version/class/storage support in the target region/zone. If the error reports instance quota exhaustion, submit a request for that exact quota. If stock or disk class compatibility fails, adjust the spec combination or topology to meet operational goals. Never delete a production database to "free quota" without a data plan and explicit approval.
 
-## 12. Bài thực hành: lập kế hoạch tăng quota cho chiến dịch bán hàng
+## 12. Hands-on exercise: planning a quota increase for a sales campaign
 
-### 12.1. Đề bài
+### 12.1. Prompt
 
-Một ứng dụng Spring Boot chạy trên ACK dùng ECS node, OSS lưu ảnh và RDS MySQL lưu giao dịch. Tháng tới có chiến dịch tăng traffic. Hiện tại ECS sử dụng **80 trên quota 100 instance trong Region A** (số giả định). Load test cho thấy cần thêm **35 instance** để giữ SLO và dự phòng **10 instance** cho rollout hoặc khả năng hỏng node.
+A Spring Boot application runs on ACK over ECS nodes, using OSS for images and RDS MySQL for transactions. A traffic-boosting campaign launches next month. Currently ECS uses **80 out of a 100-instance quota in Region A** (assumed numbers). Load testing indicates **35 extra instances** are needed to hold SLOs, plus **10 instances** reserved for rollouts or node failures.
 
-Nhiệm vụ:
+Tasks:
 
-- Tính tổng nhu cầu và mức quota cần đề xuất.
-- Xác định những quota phụ thuộc cần kiểm tra.
-- Viết hồ sơ yêu cầu tăng và đưa ra kế hoạch khi chưa được duyệt.
-- Đặt alert có đủ thời gian phản ứng trước sự kiện.
-- Chứng minh sau khi duyệt quota, triển khai thực sự có thể tạo node và hoạt động ổn định.
+- Calculate total demand and proposed quota target.
+- Identify dependent quotas to verify.
+- Draft the increase request dossier and a fallback plan if approval is delayed.
+- Configure alerts providing sufficient lead time ahead of the event.
+- Prove that once approved, deployment can actually create nodes and operate stably.
 
-### 12.2. Bước 1 — Tính năng lực mục tiêu
+### 12.2. Step 1 — Calculate target capacity
 
 ~~~text
-Đang dùng ECS                    = 80 instance
-Mở rộng cho peak                 = 35 instance
-Dự phòng cho rollout/failover    = 10 instance
-Tổng nhu cầu tối thiểu           = 125 instance
-Quota hiện tại                   = 100 instance
-Thiếu so với nhu cầu             = 25 instance
-Mức quota đề xuất minh họa       = 130 instance
+Current ECS in use               = 80 instances
+Peak expansion                   = 35 instances
+Rollout/failover reserve         = 10 instances
+Minimum total demand             = 125 instances
+Current quota                    = 100 instances
+Shortfall against demand         = 25 instances
+Illustrative proposed quota      = 130 instances
 ~~~
 
-Số tăng quota đề xuất từ **100 lên 130** không phải quyết định “an toàn tuyệt đối”; cần xác nhận nhu cầu 35 instance từ benchmark, số node phải tồn tại đồng thời, giới hạn vCPU/disk và khả năng mua instance class tại các zone.
+Proposing a bump from **100 to 130** is not an "absolute guarantee"; confirm the 35-instance estimate via benchmarks, peak concurrent node counts, vCPU/disk limits, and instance-class stock across target zones.
 
-### 12.3. Bước 2 — Kiểm tra dependency
+### 12.3. Step 2 — Check dependencies
 
-| Thành phần | Câu hỏi kiểm tra |
+| Component | Verification question |
 | --- | --- |
-| ECS | Quota instance/vCPU còn đủ sau tăng? Có class phù hợp? |
-| Zone capacity | Tạo thêm 35 node trong kế hoạch phân phối zone có khả thi? |
-| VSwitch | Đủ IP cho ECS/Pod/ENI và networking plugin chưa? |
-| Disk | Đủ hạn mức disk và năng lực cấp phát theo class? |
-| ACK | Node pool max, Cluster Autoscaler settings và ResourceQuota có phù hợp? |
-| ALB/Ingress | Backend/connection/QPS và health check có chịu tải? |
-| RDS | Connections, throughput, storage và backup có đủ khi traffic tăng? |
-| OSS | Request rate và chi phí data transfer có tăng? |
-| Billing | Chi phí thêm 35 node và tài nguyên liên quan được phê duyệt? |
+| ECS | Will instance/vCPU quotas suffice after the increase? Is the right class available? |
+| Zone capacity | Can 35 additional nodes be provisioned across the planned zone distribution? |
+| vSwitch | Are enough IPs free for ECS/Pods/ENIs and networking plugins? |
+| Disk | Are disk quotas and provisioning capacity adequate for the chosen class? |
+| ACK | Do node pool max bounds, Cluster Autoscaler settings, and ResourceQuotas align? |
+| ALB/Ingress | Can backend slots, connections, QPS, and health checks sustain peak load? |
+| RDS | Are connections, throughput, storage, and backups sized for higher traffic? |
+| OSS | Will request rates and data transfer costs spike? |
+| Billing | Is the spend for 35 extra nodes and supporting resources approved? |
 
-### 12.4. Bước 3 — Tạo yêu cầu và theo dõi
+### 12.4. Step 3 — Submit and track the request
 
-Ghi **quota ID, account, region, current limit, target 130, ngày cần, bằng chứng ước lượng** và owner. Gửi qua kênh được hỗ trợ, lưu ticket và lịch kiểm tra trạng thái. Nếu chỉ được tăng đến 120, cần tính lại chiến lược triển khai; không báo cáo đã “đủ quota” khi nhu cầu vẫn là 125.
+Record **quota ID, account, region, current limit, target 130, need-by date, estimation evidence**, and owner. Submit via the supported channel, logging the ticket and status check schedule. If approved only up to 120, revise the deployment strategy; never report "quota sufficient" while minimum demand remains 125.
 
-### 12.5. Bước 4 — Xây phương án dự phòng
+### 12.5. Step 4 — Build fallback plans
 
-Ví dụ nếu chưa được duyệt:
+For example, if approval is delayed:
 
-1. Rà tài nguyên ECS không sử dụng ở cùng pool quota; chỉ giải phóng sau review.
-2. Chia đợt rollout giảm số node tồn tại đồng thời.
-3. Tối ưu resource requests/limits của Pod, tăng mật độ workload có kiểm thử.
-4. Kiểm tra instance class/zone thay thế, capacity và chi phí.
-5. Nếu không đạt SLO dự kiến, giảm quy mô chiến dịch hoặc trì hoãn thay đổi có rủi ro theo quyết định của owner.
+1. Audit idle ECS resources in the same quota pool; release only after review.
+2. Stagger rollouts to lower peak concurrent node counts.
+3. Optimize Pod resource requests/limits to safely raise workload density under testing.
+4. Evaluate fallback instance classes/zones, stock, and cost impact.
+5. If projected SLOs cannot be met, scale back campaign scope or postpone risky changes per owner decision.
 
-### 12.6. Bước 5 — Chứng minh sau thay đổi
+### 12.6. Step 5 — Post-change verification
 
-| Tiêu chí hoàn thành | Bằng chứng |
+| Completion criterion | Evidence |
 | --- | --- |
-| Inventory đúng scope | Account/region/quota ID/usage/quota ghi rõ |
-| Forecast | Có phép tính 80 + 35 + 10 = 125 |
-| Request tăng quota | Ticket với desired limit 130, lý do và ngày cần |
-| Duyệt và xác minh | Đọc lại quota thực tế sau khi được duyệt |
-| Dependency | Xác nhận zone capacity, IP, disk, ACK và RDS |
-| Thử mở rộng | Cluster tạo node thành công, Pod Ready |
-| Chất lượng phục vụ | Error rate/p95 trong ngưỡng SLO của bài |
-| Chi phí | Có ước lượng trước và đo thực tế sau sự kiện |
-| Khôi phục | Có plan thu nhỏ tài nguyên và bảo vệ dữ liệu |
+| Scoped inventory | Account/region/quota ID/usage/quota documented |
+| Forecast | Calculation `80 + 35 + 10 = 125` recorded |
+| Increase request | Ticket with desired limit 130, rationale, and need-by date |
+| Approval & verification | Live quota read back after approval |
+| Dependencies | Zone capacity, IPs, disks, ACK, and RDS verified |
+| Scale test | Cluster provisions nodes cleanly and Pods turn Ready |
+| Service quality | Error rate/p95 stay within lesson SLO thresholds |
+| Cost | Pre-event estimate and post-event actual spend recorded |
+| Recovery | Scale-down and data protection plans documented |
 
-## 13. Sai lầm thường gặp
+## 13. Common pitfalls
 
-1. **Đồng nhất quota và capacity:** tăng hạn mức ECS không bảo đảm còn instance type ở một zone.
-2. **Chỉ xem tổng quota vùng:** bỏ qua giới hạn tài nguyên con, IP vSwitch, ECS class hoặc DB class.
-3. **Lấy quota mặc định từ ví dụ tài liệu:** mỗi account/region/edition có thể khác.
-4. **Xin tăng sau khi đã gặp sự cố:** thời gian duyệt có thể không kịp đợt traffic.
-5. **Chỉ tính mức chạy ổn định:** quên nhu cầu rollout surge, failover và batch song song.
-6. **Không kiểm tra mã lỗi API:** nhầm RAM permission, InvalidParameter, RateLimit với resource quota.
-7. **Retry vô hạn:** tạo thêm tải, chi phí và tài nguyên trùng lặp.
-8. **Coi thay đổi quota là đã triển khai xong:** quota tăng không tự tạo ECS, RDS hoặc IP.
-9. **Quên chi phí:** mở rộng có thể vượt ngân sách dù quota cho phép.
-10. **Không phân quyền pool dùng chung:** một đội dùng hết quota ảnh hưởng nhiều hệ thống khác.
-11. **Không xác minh sau khi request được duyệt:** thông báo ticket không thay thế giá trị quota mới đọc được.
-12. **Thiếu phương án khi yêu cầu bị từ chối:** triển khai phụ thuộc hoàn toàn vào việc được tăng quota.
+1. **Equating quota with capacity:** higher ECS quota does not guarantee stock of a given instance type in a zone.
+2. **Checking only regional totals:** overlooking child resource caps, vSwitch IPs, ECS classes, or DB classes.
+3. **Treating documentation examples as real account quotas:** limits vary by account, region, and edition.
+4. **Requesting increases after an outage begins:** approval lead times may miss the traffic surge.
+5. **Sizing only for steady state:** forgetting rollout surges, failovers, and parallel batch jobs.
+6. **Ignoring API error codes:** mistaking RAM permissions, `InvalidParameter`, or `RateLimit` for resource quota exhaustion.
+7. **Infinite retries:** amplifying load, costs, and duplicate resources.
+8. **Treating quota approval as completed deployment:** higher quota does not automatically create ECS, RDS, or IPs.
+9. **Forgetting cost impact:** scaling up can breach budgets even when quotas allow it.
+10. **Ungoverned shared pools:** one team exhausting account quota breaks other co-hosted systems.
+11. **Skipping post-approval verification:** a ticket notification does not replace reading back the updated live quota value.
+12. **Lacking fallback plans on denial:** leaving launches wholly dependent on external quota approval.
 
-## 14. Checklist vận hành quota và giới hạn dịch vụ
+## 14. Operational checklist for quotas and service limits
 
-- [ ] Có inventory quota theo account, region, zone/loại tài nguyên khi áp dụng, cùng owner và thời điểm đo.
-- [ ] Đã phân biệt resource quota, giới hạn kỹ thuật, API rate limit, capacity và ngân sách.
-- [ ] Định nghĩa headroom và ngưỡng cảnh báo phù hợp từng loại tài nguyên.
-- [ ] Dự báo peak, rollout surge, failover và dự phòng với bằng chứng tải.
-- [ ] Kiểm tra các dependency ECS, ACK, VPC, IP, EIP, ALB, RDS, OSS theo kiến trúc.
-- [ ] Xác định quota nào có thể tăng và kênh xử lý của dịch vụ/region đó.
-- [ ] Yêu cầu tăng quota có target, lý do, ngày cần, dữ liệu sử dụng, owner và phê duyệt chi phí.
-- [ ] Có kế hoạch khi quota không được duyệt hoặc zone thiếu capacity.
-- [ ] Client API có rate limiting, backoff/jitter, timeout, idempotency và retry hữu hạn.
-- [ ] Pipeline IaC/CI kiểm tra quota trước apply và ghi nhận thay đổi có thể gây replace/destroy.
-- [ ] Sau khi duyệt, xác minh quota thực qua API/console và kiểm tra việc tạo tài nguyên.
-- [ ] Dashboard/cảnh báo phân biệt quota gần cạn với lỗi API throttling và scaling failure.
-- [ ] Sau sự kiện lớn, đánh giá chi phí, giải phóng tài nguyên không cần và cập nhật forecast.
+- [ ] Quota inventory maintained by account, region, and zone/resource type where applicable, with owner and measurement timestamp.
+- [ ] Resource quotas, technical limits, API rate limits, capacity, and budgets clearly separated.
+- [ ] Headroom and alert thresholds defined per resource type.
+- [ ] Peak load, rollout surge, failover, and reserves forecasted from load evidence.
+- [ ] Dependent quotas across ECS, ACK, VPC, IPs, EIPs, ALB, RDS, and OSS checked against architecture.
+- [ ] Adjustable quotas and submission channels identified per service and region.
+- [ ] Increase requests document target, business justification, need-by date, usage history, owner, and budget sign-off.
+- [ ] Fallback plans ready if requests are denied or zones lack stock.
+- [ ] API clients enforce rate limiting, backoff/jitter, timeouts, idempotency, and finite retries.
+- [ ] IaC/CI pipelines validate quotas pre-apply and flag replacement/deletion risks.
+- [ ] Post-approval checks verify live quotas via API/console and test resource creation.
+- [ ] Dashboards/alerts separate approaching quotas from API throttling and scaling failures.
+- [ ] Post-event reviews audit costs, reclaim unused capacity, and update forecasts.
 
-**Kết luận:** Quản lý quota trên Alibaba Cloud là một hoạt động **capacity planning và change management** liên tục. Người vận hành cần biết giới hạn nào đang áp dụng cho tài khoản, dự báo nhu cầu thật từ tải và SLO, chuẩn bị hồ sơ tăng hạn mức sớm, xác minh khi được duyệt và duy trì phương án thay thế. Kết hợp những bước này với IAM, IaC, giám sát và kiểm soát chi phí giúp hệ thống mở rộng theo kế hoạch mà không biến quota thành điểm nghẽn bất ngờ.
+**Conclusion:** Quota management on Alibaba Cloud is an ongoing **capacity planning and change management** discipline. Operators must track active account limits, forecast true demand from traffic and SLOs, submit increase requests early, verify approved limits, and maintain fallback plans. Combining these practices with IAM, IaC, monitoring, and cost control allows systems to scale predictably without turning quotas into surprise bottlenecks.
 
-## Tài liệu đối chiếu
+## Reference links
 
 - [Alibaba Cloud Quota Center](https://www.alibabacloud.com/help/en/quota-center/)
 - [Alibaba Cloud ECS documentation](https://www.alibabacloud.com/help/en/ecs/)
@@ -687,4 +687,4 @@ Ví dụ nếu chưa được duyệt:
 - [Alibaba Cloud ApsaraDB RDS](https://www.alibabacloud.com/help/en/rds/)
 - [Alibaba Cloud Function Compute](https://www.alibabacloud.com/help/en/functioncompute/)
 
-Các liên kết là điểm tham chiếu để kiểm tra **giới hạn, quyền, hình thức xin tăng và điều kiện dịch vụ hiện hành**. Không sử dụng con số minh họa trong bài như quota mặc định hoặc cam kết hỗ trợ của Alibaba Cloud.
+These links serve as reference points for verifying **current limits, permissions, request channels, and service terms**. Never treat illustrative numbers in this lesson as Alibaba Cloud default quotas or support commitments.

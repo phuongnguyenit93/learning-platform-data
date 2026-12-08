@@ -1,16 +1,16 @@
-# Giới hạn phụ thuộc thư viện và mô hình miền dùng chung trong Microservices
+# Limiting Library Dependencies and Shared Domain Models in Microservices
 
-> **Ngữ cảnh:** Software Design Architecture → System Architecture → Microservices → Thiết kế dịch vụ.
+> **Context:** Software Design Architecture → System Architecture → Microservices → Service Design.
 >
-> **Mục tiêu:** hiểu vì sao chia sẻ thư viện và domain model có thể khiến các microservice phụ thuộc chặt chẽ; phân biệt thư viện nền tảng, hợp đồng giao tiếp và mô hình nghiệp vụ nội bộ; thiết kế dependency, versioning, contract và lớp chuyển đổi để các dịch vụ thực sự có thể thay đổi, kiểm thử và triển khai độc lập.
+> **Goal:** understand why sharing libraries and domain models can tightly couple microservices; distinguish platform libraries, public contracts, and internal business models; and design dependencies, versioning, contracts, and translation layers so services can genuinely change, test, and deploy independently.
 
-## 1. Vì sao “dùng chung code” trở thành một quyết định kiến trúc?
+## 1. Why Does “Sharing Code” Become an Architectural Decision?
 
-Trong một ứng dụng đơn khối, tái sử dụng class thường là lựa chọn thuận tiện. Nhiều module cùng tham chiếu một thư viện và cùng được build, kiểm thử, phát hành trong một artifact. Khi một model thay đổi, nhóm có thể sửa tất cả caller trong một lần triển khai.
+In a monolithic application, reusing classes is usually convenient. Multiple modules reference one library and are built, tested, and released inside a single artifact. When a model changes, the team can update every caller in one deployment.
 
-Với microservices, mỗi dịch vụ có thể sở hữu mô hình dữ liệu, quy tắc nghiệp vụ và lịch phát hành khác nhau. Nếu Order Service, Payment Service và Billing Service cùng import một JAR chứa entity, enum và service interface nội bộ, một thay đổi tưởng như nhỏ có thể buộc cả ba dịch vụ nâng version, sửa mã, chạy integration test và phát hành theo một lịch chung. Hệ thống khi ấy có nhiều deployment nhưng vẫn là **một khối thay đổi liên kết chặt**.
+In microservices, each service may own its own data model, business rules, and release schedule. If Order Service, Payment Service, and Billing Service all import a single JAR containing internal entities, enums, and service interfaces, a seemingly minor change can force all three services to bump versions, modify code, run integration tests, and release together on a shared schedule. The system then has multiple deployments yet remains **one tightly coupled unit of change**.
 
-Ví dụ một thư viện chung:
+Example of a shared library:
 
 ~~~text
 shared-domain.jar
@@ -28,42 +28,42 @@ shared-domain.jar
           +--> Notification Service
 ~~~
 
-Nếu Payment cần bổ sung trạng thái AUTHORIZE_PENDING, mọi consumer phụ thuộc enum, serialization hoặc switch exhaustive có thể phải cập nhật. Một yêu cầu thay đổi chỉ thuộc Payment lại lan sang các miền nghiệp vụ khác. Nếu những service cùng dùng entity JPA, thay đổi mapping hoặc schema có thể làm hỏng cả code lẫn hành vi runtime.
+If Payment needs to add an `AUTHORIZE_PENDING` status, every consumer relying on the enum, serialization, or exhaustive switches may have to update. A change belonging strictly to Payment leaks into unrelated business domains. If services share JPA entities, mapping or schema changes can break both compilation and runtime behavior.
 
-Bài học không phải **“cấm mọi thư viện chung”**. Thư viện dùng chung có giá trị khi nó chứa năng lực ổn định, phi nghiệp vụ hoặc hợp đồng công khai được quản trị rõ. Mục tiêu là **khống chế phạm vi, chiều phụ thuộc, mức cam kết tương thích và vòng đời phát hành** của thứ được chia sẻ.
+The lesson is not **“ban every shared library.”** Shared libraries have value when they hold stable, domain-agnostic capabilities or well-governed public contracts. The goal is to **control the scope, dependency direction, compatibility commitments, and release lifecycle** of what is shared.
 
-## 2. Ba khái niệm không nên nhập làm một
+## 2. Three Concepts That Must Not Be Merged
 
-### 2.1. Shared technical library — thư viện kỹ thuật
+### 2.1. Shared Technical Library
 
-Chứa công cụ hoặc cơ chế được nhiều service sử dụng, chẳng hạn:
+Contains utilities or mechanisms used across multiple services, such as:
 
-- Thu thập tracing và metrics theo chuẩn thống nhất.
-- Logging có cấu trúc, correlation ID và quy tắc che thông tin nhạy cảm.
-- HTTP client middleware cơ bản cho timeout, retry có giới hạn và authentication.
-- Bộ tiện ích serialization hoặc kiểm tra schema có phạm vi rõ.
-- Cấu hình cơ bản cho OpenTelemetry, health checks hoặc xác thực token.
+- Standardized tracing and metrics collection.
+- Structured logging, correlation IDs, and sensitive-data masking rules.
+- Baseline HTTP client middleware for timeouts, bounded retries, and authentication.
+- Well-scoped serialization or schema validation utilities.
+- Baseline configurations for OpenTelemetry, health checks, or token verification.
 
-Một thư viện kỹ thuật tốt không tự quyết định ý nghĩa của “đơn đã thanh toán”, “khách hàng hợp lệ” hay “số hàng còn khả dụng”. Nó cũng không âm thầm gọi nhiều service khác để thực hiện chính sách nghiệp vụ. Thư viện kỹ thuật nên là **cơ chế**, còn việc áp dụng cơ chế vào domain là trách nhiệm của service sử dụng.
+A good technical library does not decide what “paid order,” “valid customer,” or “available stock” means. Nor does it silently call multiple other services to enforce business policy. A technical library should provide **mechanisms**, while applying those mechanisms to a domain remains the responsibility of the consuming service.
 
-### 2.2. Public contract — hợp đồng giao tiếp công khai
+### 2.2. Public Contract
 
-Đây là thông tin mà **bên sở hữu API hoặc event chủ động cam kết với consumer**:
+This is the information that **the API or event owner explicitly commits to consumers**:
 
-- Đường dẫn, method, request, response, HTTP status, error semantics của API.
-- Schema của integration event, tên và ý nghĩa sự kiện, khóa định danh, version.
-- Các định nghĩa ID, format thời gian, quy tắc idempotency và mức consistency.
-- Chính sách tương thích, thời gian deprecation và cách consumer phát hiện thay đổi.
+- API routes, methods, requests, responses, HTTP statuses, and error semantics.
+- Integration event schemas, event names and meanings, identifiers, and versions.
+- ID formats, time formats, idempotency rules, and consistency guarantees.
+- Compatibility policies, deprecation windows, and how consumers detect changes.
 
-Contract có thể được mô tả bằng OpenAPI, AsyncAPI, JSON Schema, Protobuf/Avro hoặc tài liệu schema phù hợp. Một phần code DTO/client có thể được **generate** từ contract đã công bố.
+Contracts can be described using OpenAPI, AsyncAPI, JSON Schema, Protobuf/Avro, or suitable schema specifications. Portions of DTO or client code can be **generated** from published contracts.
 
-Contract không phải là bản sao toàn bộ class nội bộ. Provider có quyền đổi database, entity, thuật toán và aggregate mà không làm thay đổi hợp đồng đã cam kết. Consumer chỉ cần hiểu phần **có thể quan sát và được hỗ trợ**.
+A contract is not a mirror of every internal class. The provider stays free to change databases, entities, algorithms, and aggregates without breaking its committed contract. Consumers only need to understand what is **externally observable and supported**.
 
-### 2.3. Domain model nội bộ — mô hình nghiệp vụ của một bounded context
+### 2.3. Internal Domain Model — The Business Model of One Bounded Context
 
-Domain model gồm entity, value object, aggregate, domain service, state machine, invariant và ngôn ngữ riêng trong phạm vi nghiệp vụ.
+A domain model holds entities, value objects, aggregates, domain services, state machines, invariants, and ubiquitous language within a business boundary.
 
-Ví dụ trong Payment:
+For example, inside Payment:
 
 ~~~text
 Payment Context
@@ -76,159 +76,160 @@ Payment Context
   PaymentRepository
 ~~~
 
-Những loại này giúp Payment bảo vệ quy tắc của chính nó. Order không nên phải import PaymentAggregate để kiểm tra xem một đơn đã được thanh toán chưa. Order có thể tiêu thụ một **kết quả nghiệp vụ công khai**, ví dụ PaymentAuthorized, hoặc truy vấn một status API có nghĩa rõ.
+These types help Payment protect its own rules. Order should not import `PaymentAggregate` to check whether an order has been paid. Instead, Order can consume a **public business outcome**, such as `PaymentAuthorized`, or query a status API with clear semantics.
 
-Ranh giới an toàn được mô tả như sau:
+A safe boundary looks like this:
 
 ~~~text
     Payment Service                                  Order Service
 +-------------------------+                    +----------------------+
-| Domain nội bộ           |                    | Domain nội bộ        |
-| Aggregate, policy       |                    | Order, order state  |
+| Internal domain         |                    | Internal domain      |
+| Aggregate, policy       |                    | Order, order state   |
 | Repository, JPA entity  |                    +-----------^----------+
 +------------+------------+                                |
              |                                             |
              v                                             |
 +-------------------------+                    +-----------+----------+
-| Adapter xuất hợp đồng   |--- API/Event ----->| Adapter/ACL tiêu thụ |
-| Public DTO, schema      |                    | Mapping sang Order   |
-+-------------------------+                    +----------------------+
+| Contract-publishing     |--- API/Event ----->| Consumer ACL/adapter |
+| adapter                 |                    | Maps into Order      |
+| Public DTO, schema      |                    +----------------------+
++-------------------------+
 
-Không có import trực tiếp từ Order vào Payment domain/persistence.
+No direct imports from Order into Payment's domain/persistence.
 ~~~
 
-**Đường biên quan trọng:** chia sẻ *hình dạng dữ liệu công khai* có thể hợp lý; chia sẻ *mô hình và quyền ra quyết định nội bộ* thường tạo coupling nguy hiểm.
+**Crucial dividing line:** sharing *public data shapes* can be reasonable; sharing *internal models and decision-making authority* usually creates dangerous coupling.
 
-## 3. Các dạng phụ thuộc phát sinh từ thư viện chung
+## 3. Forms of Coupling Created by Shared Libraries
 
-Chỉ nhìn danh sách dependency trong Gradle/Maven chưa đủ. Một thư viện dùng chung có thể tạo nhiều loại liên kết.
+Inspecting the dependency list in Gradle or Maven alone is not enough. One shared library can create multiple kinds of coupling.
 
-### 3.1. Compile-time coupling
+### 3.1. Compile-Time Coupling
 
-Consumer import trực tiếp class, method hoặc enum từ thư viện. Provider thay đổi chữ ký method hoặc type có thể khiến consumer build không qua.
+Consumers directly import classes, methods, or enums from the library. When the provider changes a method signature or type, consumer builds fail.
 
-Ví dụ:
+For example:
 
 ~~~java
-// Shared domain model: ví dụ cần tránh
+// Shared domain model: example to avoid
 public enum PaymentStatus {
     NEW, AUTHORIZED, CAPTURED, FAILED
 }
 ~~~
 
-Nếu một consumer dùng switch expression liệt kê mọi trạng thái rồi thư viện thêm một giá trị, consumer có thể phải sửa dù nghiệp vụ của nó chỉ cần biết “được phép hoàn tất đơn hay chưa”. Chia sẻ enum nội bộ biến chi tiết Payment thành một cam kết mặc định với tất cả service.
+If a consumer writes an exhaustive `switch` expression over all values and the library adds a new value, the consumer may have to modify code even though its own business logic only cares “may the order be finalized yet?” Sharing an internal enum turns Payment's internal details into an implicit commitment across every service.
 
-### 3.2. Semantic coupling
+### 3.2. Semantic Coupling
 
-Code vẫn compile nhưng cách hiểu dữ liệu thay đổi. Ví dụ provider đổi định nghĩa trạng thái PAID từ “đã authorize” sang “đã settle”. Dù JSON vẫn là chuỗi PAID, Order có thể chuyển trạng thái sai vì dựa vào semantics cũ.
+Code still compiles, yet the meaning of the data shifts. For example, the provider changes the meaning of `PAID` from “authorized” to “settled.” Although the JSON string is still `PAID`, Order may transition state incorrectly because it relies on the old semantics.
 
-Semantic coupling còn xuất hiện khi một field amount thay đổi từ đơn vị đồng sang đơn vị cent, một timezone bị ngầm thay đổi hoặc một giá trị null bắt đầu mang nghĩa “chưa biết” thay vì “không tồn tại”.
+Semantic coupling also happens when an `amount` field changes from VND to cents, a timezone silently changes, or `null` starts meaning “unknown” instead of “absent.”
 
-**Tương thích cú pháp chưa đủ**: contract phải nói rõ ý nghĩa và những bất biến mà consumer được phép dựa vào.
+**Syntactic compatibility is not enough**: the contract must clearly state meanings and invariants consumers are allowed to rely on.
 
-### 3.3. Release coupling
+### 3.3. Release Coupling
 
-Khi nâng một shared JAR buộc nhiều service phát hành đồng thời, lợi ích deploy độc lập suy giảm. Có thể gây ra:
+When upgrading one shared JAR forces multiple services to release simultaneously, independent deployment erodes. Consequences include:
 
-- Cửa sổ phát hành bị phụ thuộc vào nhiều team.
-- Provider phải giữ tương thích với consumer chưa nâng.
-- Một bản phát hành nhỏ yêu cầu test toàn hệ.
-- Hệ thống khó rollback nếu một service mới đã tạo dữ liệu mà phiên bản cũ không đọc được.
+- Release windows become tied to multiple teams.
+- Providers must maintain compatibility for un-upgraded consumers.
+- Small releases trigger system-wide testing.
+- Rollbacks become difficult once a newer service writes data older versions cannot read.
 
-### 3.4. Transitive-dependency coupling
+### 3.4. Transitive-Dependency Coupling
 
-Một thư viện chung có thể kéo theo Spring Data, JPA provider, JSON library, HTTP client, framework web và nhiều thành phần không cần thiết. Hai service dùng các phiên bản khác nhau của phụ thuộc bắc cầu có thể gặp lỗi classpath, serialization hoặc runtime.
+A shared library can drag along Spring Data, JPA providers, JSON libraries, HTTP clients, web frameworks, and unnecessary components. Two services using different versions of a transitive dependency can hit classpath, serialization, or runtime failures.
 
-Ví dụ một thư viện chỉ nhằm chia sẻ Money DTO nhưng lại import toàn bộ module database và auth. Khi đó một thay đổi dependency hoặc lỗ hổng bảo mật trong module không liên quan cũng lan tới những service chỉ cần một kiểu dữ liệu.
+For instance, a library intended only to share a `Money` DTO ends up importing an entire database and auth module. Then a dependency bump or vulnerability in an unrelated module ripples to services that only wanted one data type.
 
-### 3.5. Data/transaction coupling ẩn
+### 3.5. Hidden Data/Transaction Coupling
 
-Shared entity và repository có thể dẫn đến việc nhiều service truy cập cùng một database schema, trực tiếp sửa bảng của nhau. Khi đó ranh giới sở hữu dữ liệu bị phá vỡ dù mỗi service có deployment riêng.
+Shared entities and repositories often lead to multiple services accessing the same database schema and mutating each other's tables directly. At that point, data ownership boundaries break down even if each service deploys separately.
 
-Một shared JPA entity không phải hợp đồng dữ liệu an toàn giữa các service. Nó chứa mapping nội bộ, lifecycle, lazy loading, cascade và assumptions về transaction mà consumer khác không nên biết.
+A shared JPA entity is never a safe inter-service data contract. It carries internal mappings, lifecycles, lazy loading, cascades, and transaction assumptions that external consumers should never know about.
 
-### 3.6. Operational coupling
+### 3.6. Operational Coupling
 
-Một shared library có thể âm thầm tự tạo thread pool, kết nối broker, cache toàn cục, metrics với cardinality rất cao hoặc retry không giới hạn. Bản nâng version có thể làm thay đổi tải hoặc failure mode của nhiều service cùng lúc.
+A shared library may silently spin up thread pools, broker connections, global caches, high-cardinality metrics, or unbounded retries. Upgrading its version can alter load profiles or failure modes across many services at once.
 
-Đối với thư viện nền tảng, phải công bố hành vi runtime: pool, timeout, retry, resource usage, telemetry, bảo mật và khả năng tắt tính năng. “Dùng chung thư viện” còn là **chia sẻ rủi ro vận hành**.
+For platform libraries, explicitly publish runtime behavior: pools, timeouts, retries, resource usage, telemetry, security, and feature-disable toggles. “Sharing a library” also means **sharing operational risk**.
 
-## 4. Vì sao mô hình miền dùng chung thường nguy hiểm?
+## 4. Why Are Shared Domain Models Usually Dangerous?
 
-### 4.1. Cùng một từ có thể có nhiều nghĩa
+### 4.1. The Same Word Can Mean Different Things
 
-Trong Domain-Driven Design, **bounded context** xác định nơi một mô hình có ngôn ngữ và quy tắc nhất quán. Một danh từ xuất hiện ở nhiều nơi không có nghĩa nó phải dùng cùng một class.
+In Domain-Driven Design, a **bounded context** defines where a model maintains consistent language and rules. A noun appearing in multiple places does not imply it should share one class.
 
-Ví dụ từ “Customer”:
+Consider the word “Customer”:
 
-| Context | Customer có ý nghĩa gì? | Thông tin trọng tâm |
+| Context | What Does Customer Mean? | Core Information |
 | --- | --- | --- |
-| CRM | Người hoặc tổ chức được chăm sóc | Liên hệ, kênh tương tác, lead status |
-| Billing | Bên chịu trách nhiệm tài chính | Pháp nhân, địa chỉ xuất hóa đơn, mã thuế |
-| Delivery | Bên nhận hàng thực tế | Người nhận, địa chỉ giao, hướng dẫn giao |
-| Identity | Chủ thể có thể đăng nhập | Định danh, credentials, quyền truy cập |
+| CRM | Person or organization under outreach | Contact info, interaction channels, lead status |
+| Billing | Financially liable party | Legal entity, billing address, tax ID |
+| Delivery | Physical recipient | Recipient name, shipping address, delivery instructions |
+| Identity | Principal able to sign in | Identifier, credentials, access permissions |
 
-Một UniversalCustomer với hàng chục field, validation và enum chung sẽ phải thay đổi vì rất nhiều lý do không liên quan. Mỗi context phải hiểu tất cả field, dù chỉ cần một phần nhỏ. Trường address được sửa ở CRM có thể không hợp lệ theo quy tắc Billing; việc ép dùng chung một class không giải quyết sự khác biệt ngữ nghĩa.
+A `UniversalCustomer` packed with dozens of fields, validations, and shared enums will change for many unrelated reasons. Every context is forced to carry all fields even when it only needs a tiny slice. An address edited in CRM might violate Billing rules; forcing one shared class cannot reconcile semantic differences.
 
-**Cách tốt hơn:** mỗi bounded context sở hữu mô hình riêng; trao đổi bằng identifier và các thông điệp có mục đích, rồi ánh xạ vào mô hình của chính consumer.
+**Better approach:** each bounded context owns its own model, exchanging purposeful identifiers and messages that each consumer maps into its own internal model.
 
-### 4.2. Trùng tên không đồng nghĩa trùng invariant
+### 4.2. Same Name Does Not Mean Same Invariants
 
-Product trong Catalog có thể là mô tả hiện tại. ProductSnapshot trong Order là thông tin đã dùng khi khách đặt đơn; nó không được thay đổi ngược theo mọi chỉnh sửa Catalog. InventorySku lại chứa lượng có thể bán và reservation, không nhất thiết cùng vòng đời với Product.
+`Product` in Catalog represents the current listing. `ProductSnapshot` in Order captures what was agreed when the customer placed the order; it must never retroactively change whenever Catalog edits descriptions. `InventorySku` tracks sellable stock and reservations, which do not necessarily share `Product`'s lifecycle.
 
-Nếu cả ba dùng chung ProductEntity, thay đổi mô tả từ Catalog có thể bị hiểu nhầm là thay đổi lịch sử đơn hàng, còn tính toán tồn kho có thể bị kéo vào model chỉ dành cho hiển thị.
+If all three share one `ProductEntity`, a Catalog description edit risks looking like an edit to historical orders, while stock-calculation logic leaks into display-only models.
 
 ~~~text
-Catalog: ProductDetails (bản thông tin hiện tại)
+Catalog: ProductDetails (current catalog record)
        |
        +-- PublishedProductInfo --> Order: PurchasedItemSnapshot
        |
        +-- ProductReference -----> Inventory: StockItem/SKU
 
-Dữ liệu được trao đổi theo contract.
-Mỗi context quyết định cách biểu diễn nội bộ phù hợp.
+Data is exchanged via contract.
+Each context decides its own internal representation.
 ~~~
 
-### 4.3. Shared domain model có thể làm mất quyền sở hữu
+### 4.3. Shared Domain Models Can Blur Ownership
 
-Nếu Payment và Order cùng tham chiếu một class Payment và cả hai có quyền thay đổi trạng thái, “ai quyết định giao dịch thành công?” trở nên mơ hồ. Việc dùng chung class không tạo transaction phân tán và cũng không bảo đảm các bản sao đồng bộ.
+If Payment and Order reference the same `Payment` class and both can modify its status, “who decides a transaction succeeded?” becomes ambiguous. Sharing a class neither creates a distributed transaction nor keeps copies synchronized.
 
-Cần xác định:
+Determine:
 
-- Dịch vụ nào là **source of truth**?
-- Dịch vụ nào được ghi và xác nhận trạng thái?
-- Dịch vụ khác được phép giữ snapshot/cache nào?
-- Mức độ trễ chấp nhận là bao nhiêu?
-- Khi có xung đột hoặc dữ liệu đến sai thứ tự, ai có thẩm quyền quyết định?
-- Khi provider ngừng hoạt động, consumer có được quyết định thay hay chỉ được chờ?
+- Which service is the **source of truth**?
+- Which service is allowed to write and confirm status?
+- Which snapshots or caches are other services allowed to retain?
+- What lag is acceptable?
+- When conflicts or out-of-order deliveries occur, who holds final authority?
+- If the provider goes down, may the consumer decide on its own or must it wait?
 
-Khi boundary ownership rõ, DTO có thể trông giống nhau nhưng vẫn đại diện cho **hai trách nhiệm khác nhau**. Một ít mapping là chi phí hợp lý để giữ tự chủ.
+When ownership boundaries are clear, two DTOs may look similar while still representing **two distinct responsibilities**. A little mapping code is a worthwhile price for autonomy.
 
-## 5. Nguyên tắc phân loại thứ nên và không nên chia sẻ
+## 5. Guidelines for What Should and Should Not Be Shared
 
-| Thành phần | Khuyến nghị mặc định | Lý do |
+| Component | Default Recommendation | Rationale |
 | --- | --- | --- |
-| Logging/tracing primitives | Có thể dùng thư viện nền tảng nhỏ | Cơ chế lặp lại, tương đối ổn định |
-| Authentication/token validation helpers | Có thể chia sẻ nếu quản trị bảo mật và version chặt | Tránh các cách triển khai bảo mật lệch chuẩn |
-| HTTP client retry/timeout middleware | Có thể chia sẻ cơ chế; policy do từng service quyết định | Chính sách retry phụ thuộc idempotency của nghiệp vụ |
-| OpenAPI/AsyncAPI/schema đã công bố | Nên có nguồn contract rõ, có thể generate code | Tách API công khai khỏi implementation |
-| DTO public của một provider | Chia sẻ có kiểm soát hoặc generate per-provider | Consumer phải chỉ phụ thuộc đúng contract cần dùng |
-| Domain entities, aggregate, repository | Không đưa vào thư viện dùng chung xuyên service | Ràng buộc owner, persistence và invariant |
-| JPA entities/ORM mapping | Không dùng làm public API | Cấu trúc DB và lifecycle nội bộ bị lộ |
-| Internal service interfaces | Không lấy làm contract phân tán mặc định | Interface gọi nội bộ không mô tả timeout, network failure |
-| Business policies và workflow state machine | Giữ trong context có owner | Tránh nhiều nơi cùng quyết định một quy tắc |
-| Common utility quá rộng | Tránh; chia nhỏ theo trách nhiệm | Dễ kéo dependency và release coupling |
-| Test fixtures nội bộ | Giữ theo service; contract fixtures có thể công bố riêng | Tránh consumer phụ thuộc cấu trúc nội bộ |
-| Error wire format chung | Có thể chuẩn hóa dạng envelope cơ bản | Mã lỗi, nguyên nhân và recovery vẫn thuộc API owner |
-| Identifiers/Time/Currency primitives | Chỉ chia sẻ nếu ý nghĩa thực sự đồng nhất, được chuẩn hóa rõ | Cùng tên kiểu không chứng minh cùng semantics |
+| Logging/tracing primitives | Can use a small platform library | Repetitive mechanisms, relatively stable |
+| Auth/token validation helpers | Can share under strict security and version governance | Avoids divergent, non-standard security implementations |
+| HTTP client retry/timeout middleware | Share mechanism; each service sets policy | Retry safety depends on business idempotency |
+| Published OpenAPI/AsyncAPI/schemas | Maintain clear contract source; can generate code | Separates public API from implementation |
+| Provider's public DTOs | Controlled sharing or per-provider generation | Consumers depend only on the exact contract needed |
+| Domain entities, aggregates, repositories | Never place in cross-service shared libraries | Coupled to owner, persistence, and invariants |
+| JPA entities / ORM mappings | Never use as public APIs | Exposes DB structure and internal lifecycle |
+| Internal service interfaces | Never use as default distributed contracts | In-process interfaces do not model timeouts or network failures |
+| Business policies and workflow state machines | Keep inside the owning context | Prevents multiple places from deciding the same rule |
+| Overly broad common utilities | Avoid; split cleanly by responsibility | Easily pulls unwanted dependencies and release coupling |
+| Internal test fixtures | Keep per service; publish contract fixtures separately | Prevents consumers from depending on internal structures |
+| Common error wire format | Can standardize a basic envelope | Error codes, causes, and recovery remain owned by the API owner |
+| Identifiers/Time/Currency primitives | Share only if semantics are truly identical and standardized | Same type name does not prove identical semantics |
 
-“Khuyến nghị mặc định” không thay thế đánh giá thực tế. Một tổ chức có thể có kernel domain dùng chung giữa **một vài bounded context hợp tác rất chặt**. Quyết định đó cần được chủ động quản trị như một ranh giới đồng sở hữu, với lịch thay đổi và cơ chế kiểm thử chung. Nếu mục tiêu là deploy độc lập, chia sẻ càng nhiều domain behavior thì chi phí phối hợp càng lớn.
+“Default recommendation” never replaces real judgment. An organization might intentionally maintain a shared domain kernel across **a couple of tightly collaborating bounded contexts**. That decision must be actively governed as a co-owned boundary with coordinated schedules and shared tests. When independent deployment is the goal, the more domain behavior you share, the higher the coordination cost.
 
-## 6. Thiết kế thư viện kỹ thuật dùng chung đúng phạm vi
+## 6. Designing Properly Scoped Shared Technical Libraries
 
-### 6.1. Trách nhiệm nhỏ và rành mạch
+### 6.1. Small and Crisp Responsibilities
 
-Một thư viện tốt nên giải quyết **một nhóm cơ chế**:
+A good library solves **one cohesive set of mechanisms**:
 
 ~~~text
 platform-telemetry
@@ -237,41 +238,41 @@ platform-telemetry
   - structured log correlation
 
 platform-http
-  - cấu hình client cơ bản
+  - baseline client configuration
   - connection pooling / deadline primitives
-  - hook cho retry policy do caller chọn
+  - hooks for caller-chosen retry policies
 
 platform-security
-  - token parsing/verification theo chuẩn tổ chức
-  - chuẩn hóa lỗi kỹ thuật
+  - organization-standard token parsing/verification
+  - standardized technical errors
 ~~~
 
-Tránh một artifact “common-core” chứa thêm CustomerEntity, OrderService, PaymentState và helper gửi email. Khi consumer chỉ muốn correlation ID mà phải kéo theo toàn bộ database stack, thư viện đang vượt ranh giới trách nhiệm.
+Avoid a `"common-core"` artifact bundling `CustomerEntity`, `OrderService`, `PaymentState`, and email helpers. When a consumer only wants correlation IDs and ends up pulling the entire database stack, the library has crossed responsibility boundaries.
 
-### 6.2. Không quyết định chính sách nghiệp vụ thay consumer
+### 6.2. Never Decide Business Policies on Behalf of Consumers
 
-Thư viện HTTP có thể hỗ trợ retry exponential backoff và jitter. Nhưng **không nên tự động retry mọi POST** vì có thể gửi yêu cầu trừ tiền hai lần. Payment Client phải quyết định khi nào được retry và idempotency key nào phải được gửi.
+An HTTP library can offer exponential backoff and jitter. However, it **must not automatically retry every `POST`** because that could charge a customer twice. The Payment Client must decide when retries are safe and which idempotency key to send.
 
-Thư viện cache có thể hỗ trợ TTL và invalidation API, nhưng không tự định nghĩa “tồn kho được phép cũ 30 giây”. Inventory và Order cần quyết định freshness theo invariant.
+A cache library can provide TTLs and invalidation APIs, yet it must not dictate “inventory may be stale by 30 seconds.” Inventory and Order must choose freshness based on invariants.
 
-Thư viện xác thực token có thể xác minh signature, issuer, audience; nhưng chính sách “ai được hoàn tiền quá hạn mức?” thuộc Billing/Payment owner, không thuộc một utility chung không biết domain.
+A token-verification library can validate signatures, issuers, and audiences; however, “who may issue refunds above the threshold?” belongs to the Billing/Payment owner, not a domain-blind utility.
 
-### 6.3. Giữ API public tối giản, implementation ẩn
+### 6.3. Keep the Public API Minimal and Hide Implementation
 
-Công bố interface nhỏ và những điểm mở rộng thực sự cần. Tránh export hàng loạt class nội bộ hoặc cấu hình public không ổn định. Một thư viện dễ nâng cấp khi:
+Expose small interfaces and genuinely needed extension points. Avoid exporting internal classes or unstable public configurations. A library is easy to upgrade when:
 
-- Public API nhỏ, document rõ và có chính sách tương thích.
-- Default behavior thay đổi có kiểm soát.
-- Dependency nặng được cô lập theo module tùy chọn.
-- Không yêu cầu mỗi service cùng chọn một phiên bản framework vì một helper nhỏ.
-- Có release notes, migration guide và thời hạn hỗ trợ version.
-- Có tests thực tế cho behavior đã công bố, không chỉ kiểm tra class tồn tại.
+- Its public API is small, well-documented, and governed by a compatibility policy.
+- Default behaviors evolve in controlled ways.
+- Heavy dependencies are isolated in optional modules.
+- Services are not forced onto a single framework version just for one small helper.
+- Releases ship with release notes, migration guides, and version-support windows.
+- Tests verify real published behaviors, not merely class presence.
 
-### 6.4. Kiểm soát phụ thuộc bắc cầu
+### 6.4. Control Transitive Dependencies
 
-Trong Gradle, cần phân biệt dependency chỉ dùng nội bộ với type thực sự xuất hiện trên public API. Chỉ public API bắt buộc lộ type của một dependency mới có lý do đưa dependency đó vào API surface của library. Nếu không, giữ implementation detail ở phạm vi hẹp.
+In Gradle, distinguish dependencies used purely internally from types exposed on the public API. Only when a dependency's type genuinely appears in the library's public signatures should it enter the library's API surface. Otherwise, keep implementation details tightly scoped.
 
-Ví dụ minh họa cho một thư viện Java:
+Illustrative Java library example:
 
 ~~~groovy
 plugins {
@@ -279,23 +280,23 @@ plugins {
 }
 
 dependencies {
-    // Consumer không cần thấy implementation chi tiết này.
+    // Consumers do not need to see this implementation detail.
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.17.2'
 
-    // Chỉ dùng api(...) nếu type bên dưới thật sự xuất hiện
-    // trong public signatures của thư viện.
+    // Use api(...) only if the underlying types genuinely appear
+    // in the library's public signatures.
 }
 ~~~
 
-Version trên chỉ mang tính minh họa; dự án thực tế cần dùng bộ version được hỗ trợ và chính sách quản trị dependency. Không nên sao chép version ví dụ vào production mà bỏ qua kiểm tra tương thích và bản vá bảo mật.
+The version above is illustrative; production projects must use supported versions and dependency-governance policies. Never copy sample versions into production without checking compatibility and security patches.
 
-**Dependency constraints/BOM/version catalog** giúp quản lý version nhất quán ở cấp tổ chức, nhưng không biến business domain thành một shared library. BOM là cách điều phối dependency nền tảng; quyền sở hữu model nghiệp vụ vẫn thuộc từng service.
+**Dependency constraints / BOMs / version catalogs** align dependency versions across an organization, yet they must not turn business domains into shared libraries. A BOM coordinates platform dependencies; business model ownership stays with each service.
 
-## 7. Giới hạn chiều phụ thuộc giữa các service
+## 7. Constraining Dependency Direction Between Services
 
-### 7.1. Phụ thuộc contract, không phụ thuộc implementation
+### 7.1. Depend on Contracts, Not Implementations
 
-Thiết kế nên hướng tới:
+Design toward:
 
 ~~~text
  Order Service
@@ -307,43 +308,43 @@ Thiết kế nên hướng tới:
     |
     +--> Platform Telemetry
 
-Không:
+Never:
  Order Service --> PaymentServiceImpl
  Order Service --> PaymentRepository
  Order Service --> PaymentEntity
  Order Service --> PaymentInternalConfiguration
 ~~~
 
-Điều này có thể thực hiện bằng cách công bố schema riêng hoặc artifact contract riêng, đồng thời giữ domain và persistence không xuất hiện trong artifact ấy.
+Achieve this by publishing standalone schemas or standalone contract artifacts while keeping domains and persistence completely out of those artifacts.
 
-### 7.2. Không biến monorepo thành compile-time dependency graph xuyên service
+### 7.2. Do Not Turn a Monorepo into a Cross-Service Compile-Time Graph
 
-Nhiều service cùng nằm trong một repository **không buộc** phải import project Gradle của nhau. Ví dụ, Order không nên phụ thuộc trực tiếp vào module triển khai Payment chỉ để lấy một DTO.
+Multiple services sharing one repository **does not mean** they should import each other's Gradle projects. For example, Order must not depend directly on the Payment implementation module just to grab a DTO.
 
 ~~~groovy
-// Ví dụ cần tránh nếu payment-service là toàn bộ ứng dụng khác:
+// Avoid if payment-service is another full application:
 dependencies {
     implementation project(':payment-service')
 }
 ~~~
 
-Cách phụ thuộc này có thể kéo theo controllers, domain, repositories, configuration và dependency bắc cầu. Nó làm Order khó build độc lập và che giấu ranh giới runtime.
+That dependency pulls in controllers, domain classes, repositories, configuration, and transitive dependencies. It prevents Order from building independently and obscures runtime boundaries.
 
-Phương án kiểm soát hơn:
+A more controlled alternative:
 
 ~~~groovy
-// Artifact contract nhỏ, được phát hành và version độc lập.
+// Small contract artifact, published and versioned independently.
 dependencies {
     implementation 'com.example.contracts:payment-api:2.3.1'
     implementation 'com.example.platform:telemetry:1.5.0'
 }
 ~~~
 
-Một lựa chọn khác là không share JAR DTO, mà generate client từ OpenAPI/Protobuf schema do Payment phát hành. Điều quan trọng không nằm ở “có JAR hay không”, mà ở **artifact đó chỉ chứa hợp đồng được hỗ trợ và có vòng đời phát hành rõ**.
+Another option is skipping shared DTO JARs altogether and generating clients from OpenAPI/Protobuf schemas published by Payment. What matters is not “JAR vs. no JAR,” but that **the artifact contains only a supported contract with an explicit release lifecycle**.
 
-### 7.3. Domain layer không phụ thuộc hạ tầng và model dịch vụ khác
+### 7.3. Domain Layers Must Not Depend on Infrastructure or Other Services' Models
 
-Ngay trong một service, có thể thiết kế dependency direction:
+Even inside a service, enforce dependency direction:
 
 ~~~text
 HTTP Controller / Message Consumer
@@ -360,16 +361,16 @@ HTTP Controller / Message Consumer
 Integration Adapter -> External Contract -> Other Service
 ~~~
 
-Domain model của Order nên làm việc bằng các khái niệm của Order, không tham chiếu thẳng DTO của Payment hoặc annotation của HTTP. Adapter nhận DTO Payment, chuyển thành một kết quả có nghĩa với Order, sau đó application service xử lý chuyển trạng thái.
+Order's domain model should operate on Order concepts rather than referencing Payment DTOs or HTTP annotations directly. The adapter receives Payment DTOs, maps them into a result meaningful to Order, and lets the application service apply state transitions.
 
-Nhờ vậy thay đổi phương thức giao tiếp (REST sang message, một provider sang provider khác) không bắt buộc viết lại toàn bộ domain logic.
+As a result, changing the communication mechanism (REST to messaging, or provider A to provider B) does not force rewriting core domain logic.
 
-## 8. Ví dụ Java: shared JPA entity là một anti-pattern
+## 8. Java Example: Shared JPA Entities Are an Anti-Pattern
 
-Xét thiết kế không phù hợp:
+Consider an inappropriate design:
 
 ~~~java
-// Thư viện chung được cả Order và Payment import:
+// Shared library imported by both Order and Payment:
 package com.example.shared.domain;
 
 import jakarta.persistence.Entity;
@@ -384,12 +385,12 @@ public class PaymentEntity {
     private String orderId;
     private String status;
 
-    // Getter/setter và mapping persistence thuộc Payment...
+    // Getters/setters and persistence mappings belonging to Payment...
 }
 ~~~
 
 ~~~java
-// Trong Order Service — phụ thuộc vào implementation Payment.
+// Inside Order Service — coupled to Payment's implementation.
 package com.example.order;
 
 import com.example.shared.domain.PaymentEntity;
@@ -401,12 +402,12 @@ public class OrderPaymentDecision {
 }
 ~~~
 
-Ở đây Order biết tên bảng và kiểu entity nội bộ của Payment. Shared class chứa annotation persistence, làm consumer bị kéo gần đến cấu trúc database. Nếu Payment đổi thành nhiều payment attempts, thay đổi trạng thái hoặc tách table, Order có thể bị ảnh hưởng dù nhiệm vụ của Order không đổi.
+Here Order knows Payment's table name and internal entity layout. The shared class carries persistence annotations, tying consumers to database schemas. If Payment evolves to multiple payment attempts, renames statuses, or splits tables, Order risks breaking even though Order's job has not changed.
 
-Thiết kế tốt hơn tách contract ra khỏi domain entity.
+A better design separates the contract from the domain entity.
 
 ~~~java
-// Payment công bố một response DTO theo hợp đồng.
+// Payment publishes a contract response DTO.
 package com.example.payment.api;
 
 import java.time.Instant;
@@ -419,10 +420,10 @@ public record PaymentDecisionResponse(
 ) {}
 ~~~
 
-Đây vẫn chỉ là DTO của **public API**; nội bộ Payment có thể dùng aggregate, enum và entity khác.
+This is strictly a **public API** DTO; internally Payment can use different aggregates, enums, and entities.
 
 ~~~java
-// Order sở hữu biểu diễn nghiệp vụ của riêng mình.
+// Order owns its own business representation.
 package com.example.order.domain;
 
 public enum PaymentOutcome {
@@ -433,7 +434,7 @@ public enum PaymentOutcome {
 ~~~
 
 ~~~java
-// Lớp chuyển đổi nằm ở adapter của Order.
+// Translation layer lives in Order's adapter.
 package com.example.order.integration;
 
 import com.example.order.domain.PaymentOutcome;
@@ -450,29 +451,29 @@ public final class PaymentOutcomeMapper {
 }
 ~~~
 
-Ví dụ minh họa quy tắc chuyển đổi, không phải khẳng định mọi nghiệp vụ đều được xác nhận đơn sau khi AUTHORIZE; ứng dụng cần xác định điểm cam kết của mình. Cái quan trọng là Order **sở hữu quyết định nghiệp vụ của Order** và không mang enum/entity nội bộ của Payment vào domain.
+This example illustrates the translation rule—not a claim that every business confirms orders upon `AUTHORIZED`; each application defines its own commitment point. What matters is that Order **owns Order's business decision** and keeps Payment's internal enums/entities out of Order's domain.
 
-Khi Payment thêm trạng thái REVIEWING, Order có thể tạm ánh xạ thành UNRESOLVED và hiển thị PENDING theo contract, trong khi các bản service mới/cũ cùng chạy. Nhưng provider vẫn phải công bố rõ các trạng thái mới và cam kết tương thích; một nhánh default không thay thế việc trao đổi về semantics.
+If Payment adds a `REVIEWING` status, Order can temporarily map it to `UNRESOLVED` and display `PENDING` per contract while mixed versions run concurrently. Even so, the provider must still publish new statuses explicitly with compatibility commitments; a `default` branch never replaces clear semantic communication.
 
-### 8.1. Anti-corruption layer (ACL)
+### 8.1. Anti-Corruption Layer (ACL)
 
-Trong DDD, **anti-corruption layer** là lớp bảo vệ ngôn ngữ domain của consumer khỏi mô hình external provider. Nó có thể gồm:
+In DDD, an **anti-corruption layer** shields a consumer's domain language from an external provider's model. It can include:
 
-- Adapter HTTP/gRPC/message và schema parsing.
-- Mapper từ external DTO sang đối tượng/khái niệm nội bộ.
-- Chuyển đổi đơn vị tiền, timezone, identifier, trạng thái.
-- Định nghĩa cách diễn giải lỗi, timeout, dữ liệu thiếu hoặc version lạ.
-- Chống việc một field nội bộ của provider trở thành ràng buộc trực tiếp lên consumer.
+- HTTP/gRPC/message adapters and schema parsing.
+- Mappers from external DTOs to internal types/concepts.
+- Conversions of currency units, timezones, identifiers, and statuses.
+- Rules for interpreting errors, timeouts, missing data, or unfamiliar versions.
+- Safeguards preventing an internal provider field from becoming a direct constraint on the consumer.
 
-ACL không phải một service trung gian bắt buộc phải triển khai riêng. Thường nó chỉ là **một phần code bên trong consumer**. Tạo “global mapping service” cho mọi domain có thể lại sinh thêm network coupling và điểm lỗi chung.
+An ACL is not a separate microservice you must deploy. Usually it is simply **code inside the consumer**. Building a “global mapping service” for all domains often adds unnecessary network coupling and a shared single point of failure.
 
-## 9. Contract DTO: nên chia sẻ bao nhiêu?
+## 9. Contract DTOs: How Much Should Be Shared?
 
-### 9.1. Contract nhỏ, phù hợp use case
+### 9.1. Small, Use-Case-Appropriate Contracts
 
-Một public response nên thể hiện thông tin mà consumer cần và provider cam kết hỗ trợ, không serialize toàn bộ object graph của entity.
+A public response should express what consumers need and what the provider commits to supporting—never serialize an entity's entire object graph.
 
-Ví dụ Order chỉ cần biết một payment có được authorize cho một order nhất định hay không, chứ không cần thông tin secret token, trạng thái nội bộ của từng gateway attempt và lịch sử retry.
+For instance, Order only needs to know whether a payment was authorized for a given order, not secret tokens, internal gateway attempt states, or retry histories.
 
 ~~~json
 {
@@ -484,13 +485,13 @@ Ví dụ Order chỉ cần biết một payment có được authorize cho một
 }
 ~~~
 
-Contract cần nêu rõ **AUTHORIZED** nghĩa gì, trong bao lâu có hiệu lực, bên nào được phép quyết định và consumer phải làm gì nếu không biết trạng thái.
+The contract must state clearly what **`AUTHORIZED`** means, how long it stays valid, who holds decision authority, and what the consumer must do for unknown statuses.
 
-### 9.2. Không cho mọi service dùng một “GlobalDomainTypes” quá lớn
+### 9.2. Do Not Give Every Service a Bloated `GlobalDomainTypes` Package
 
-Một package chứa Customer, Product, Order, Payment, Stock, Shipment và tất cả enum dưới tên global-contract thường khiến mọi service phụ thuộc cùng một version khổng lồ. Mỗi lần một provider đổi hợp đồng, những consumer không liên quan có thể nhận bản nâng bắt buộc.
+A package holding `Customer`, `Product`, `Order`, `Payment`, `Stock`, `Shipment`, and every enum under a `global-contract` banner forces all services onto one giant shared version. Every time any provider updates a contract, unrelated consumers face forced upgrades.
 
-Tách contract theo **provider hoặc năng lực công bố**, ví dụ:
+Split contracts by **provider or published capability**, for example:
 
 ~~~text
 contracts/
@@ -500,23 +501,23 @@ contracts/
   customer-identity-api
 ~~~
 
-Consumer chỉ phụ thuộc thứ nó thật sự dùng. Contract vẫn có thể được lưu trong cùng repository để dễ quản lý, nhưng nên version/phát hành theo phạm vi thay đổi, không tự động nâng mọi service.
+Each consumer depends only on what it actually uses. Contracts can still live in a shared repository for convenience, as long as they are versioned and released according to change scope rather than bumping every service automatically.
 
-### 9.3. Shared DTO và schema-first: hai lựa chọn khác nhau
+### 9.3. Shared DTOs vs. Schema-First: Two Different Choices
 
-**Shared DTO JAR:** thuận tiện trong hệ Java đồng nhất, type-safe, build nhanh; cần kỷ luật để không đưa implementation vào artifact và tránh cập nhật phụ thuộc theo dây chuyền.
+**Shared DTO JAR:** convenient in homogeneous Java stacks, type-safe, fast builds; demands discipline to keep implementations out of the artifact and avoid cascading dependency upgrades.
 
-**Schema-first + generated client:** giảm lệ thuộc ngôn ngữ, có thể kiểm tra contract rõ ràng bằng OpenAPI/Protobuf/AsyncAPI; nhưng vẫn có coupling về wire protocol và semantics, đồng thời phải quản lý code generation, compatibility và toolchain.
+**Schema-first + generated clients:** reduces language lock-in and makes contracts inspectable via OpenAPI/Protobuf/AsyncAPI; still introduces wire-protocol and semantic coupling alongside code-generation, compatibility, and toolchain management.
 
-**Manual DTO trong consumer:** giảm compile dependency vào provider library, mỗi service tự mô hình hóa dữ liệu nhận; phù hợp contract nhỏ hoặc khi muốn tránh shared artifact, nhưng cần kiểm thử để phát hiện drift.
+**Manual DTOs in the consumer:** eliminates compile-time dependency on provider libraries, letting each service model incoming payloads independently; fits small contracts or strict artifact isolation, though tests are needed to catch schema drift.
 
-Không có một công thức cho mọi tổ chức. Hãy chọn theo số consumer, ngôn ngữ lập trình, khả năng quản trị schema, tốc độ phát hành và chi phí đồng bộ.
+No single formula fits every organization. Choose based on consumer count, programming languages, schema governance maturity, release velocity, and synchronization cost.
 
-## 10. Tương thích contract và tiến hóa phiên bản
+## 10. Contract Compatibility and Version Evolution
 
-### 10.1. Tương thích theo hành vi, không chỉ theo kiểu dữ liệu
+### 10.1. Behavioral Compatibility, Not Just Type Compatibility
 
-Giả sử Payment đang trả:
+Suppose Payment returns:
 
 ~~~json
 {
@@ -525,7 +526,7 @@ Giả sử Payment đang trả:
 }
 ~~~
 
-Một bản mới thêm trường tùy chọn:
+A newer release adds an optional field:
 
 ~~~json
 {
@@ -535,43 +536,43 @@ Một bản mới thêm trường tùy chọn:
 }
 ~~~
 
-Nếu consumer được thiết kế bỏ qua field lạ và hợp đồng mới không thay đổi semantics cũ, đây có thể là additive change. Nhưng một số decoder strict sẽ từ chối field lạ: provider phải **kiểm thử bằng consumer thực tế**, không chỉ tin rằng JSON “thường” linh hoạt.
+If consumers ignore unknown fields and existing semantics stay intact, this can be an additive change. However, strict decoders reject unfamiliar fields: providers must **test with real consumers**, rather than assuming JSON is “always flexible.”
 
-Các thay đổi dễ gây đứt gãy:
+Changes likely to break consumers:
 
-- Đổi tên/xóa field mà client cũ đang dùng.
-- Đổi kiểu number thành string hoặc đổi đơn vị từ VND sang xu mà không đổi contract.
-- Đổi ý nghĩa của AUTHORIZE/CAPTURE/PAID dù enum vẫn giữ nguyên.
-- Thêm giá trị enum khi consumer dùng switch exhaustive không có unknown handling.
-- Chuyển một field từ optional sang required đối với request cũ.
-- Thay đổi idempotency, timeout semantics hoặc cách trả lỗi mà consumer phụ thuộc.
-- Xóa event hoặc thay đổi khóa dùng để phân vùng message.
-- Thay đổi quy tắc null, rỗng, absent mà không công bố.
+- Renaming or removing fields used by older clients.
+- Changing numbers to strings or changing units from VND to cents without updating the contract.
+- Changing the meaning of `AUTHORIZE`/`CAPTURE`/`PAID` while keeping identical enum names.
+- Adding enum values when consumers use exhaustive switches lacking unknown handling.
+- Turning an optional field into required for legacy requests.
+- Changing idempotency, timeout semantics, or error shapes consumers depend on.
+- Removing events or changing message partitioning keys.
+- Altering null, empty, or absent rules unannounced.
 
-**SemVer** giúp giao tiếp mức độ thay đổi của artifact khi đội tuân thủ quy ước, nhưng chỉ tăng major version không khiến consumer tự tương thích; cũng không bảo đảm semantic contract thực sự ổn định. Cần regression tests và migration plan.
+**SemVer** communicates change magnitude when teams adhere to conventions, yet bumping a major version does not automatically keep consumers compatible or prove semantics remained stable. Regression tests and migration plans remain essential.
 
-### 10.2. Expand → migrate → contract
+### 10.2. Expand → Migrate → Contract
 
-Một chiến lược tiến hóa interface:
+An interface evolution strategy:
 
-1. **Expand:** provider hỗ trợ cả dạng cũ và mới, thêm field hoặc endpoint mới; giữ contract cũ hoạt động.
-2. **Migrate:** consumer nâng để hiểu dạng mới, từng phiên bản được triển khai độc lập trong khoảng tương thích.
-3. **Contract:** sau khi xác minh không còn consumer dùng dạng cũ và hết thời hạn hỗ trợ, mới gỡ field/endpoint cũ.
+1. **Expand:** the provider supports both old and new forms, adding new fields or endpoints while keeping the old contract working.
+2. **Migrate:** consumers upgrade to understand the new form, deploying independently during the compatibility window.
+3. **Contract:** only after verifying no consumers remain on the old form and the support window closes are old fields/endpoints removed.
 
-Áp dụng tương tự với database migration trong nội bộ provider: mở rộng schema, chuyển dữ liệu, hỗ trợ đọc/ghi trong giai đoạn trộn version rồi mới xóa cấu trúc cũ. Đừng thay đổi internal table như thể đó là hợp đồng mà mọi service cùng triển khai.
+Apply the same approach to internal provider database migrations: expand the schema, backfill data, support dual reads/writes during mixed-version periods, and only then drop old structures. Never treat internal tables as contracts deployed simultaneously across services.
 
-### 10.3. Versioning cho integration events
+### 10.3. Versioning Integration Events
 
-Một event công khai là **lời khai rằng một sự kiện nghiệp vụ đã xảy ra**. Consumer có thể xử lý trễ hoặc replay sau vài ngày. Vì vậy cần mô tả:
+A public event is a **declaration that a business fact occurred**. Consumers may process late or replay days later. Document:
 
-- Event ID, event type và schema/version.
-- Aggregate/entity identifier, thời điểm và nguồn phát.
-- Ý nghĩa từng trường và kiểu dữ liệu, timezone/đơn vị.
-- Khả năng event đến trễ, đến lặp hoặc sai thứ tự.
-- Cơ chế chuyển đổi event cũ khi consumer nâng version.
-- Chính sách deprecation và thời gian lưu/replay.
+- Event ID, event type, and schema/version.
+- Aggregate/entity identifier, timestamp, and producer.
+- Field meanings, data types, timezones, and units.
+- Possibility of late, duplicate, or out-of-order deliveries.
+- Upcasting/conversion rules when consumers upgrade versions.
+- Deprecation policies and retention/replay windows.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -584,11 +585,11 @@ Ví dụ:
 }
 ~~~
 
-Không công bố toàn bộ PaymentAggregate đã serialize như một event chung cho mọi consumer. Nếu aggregate nội bộ có thêm trạng thái hoặc thay đổi mối quan hệ entity, consumer sẽ không bị buộc chỉnh sửa theo.
+Never publish an entire serialized `PaymentAggregate` as a catch-all event for every consumer. If the internal aggregate gains states or reorganizes child entities, consumers will not be forced to change.
 
-### 10.4. Cùng một API có thể có nhiều consumer version
+### 10.4. One API May Serve Multiple Consumer Versions Simultaneously
 
-Trong lúc rolling/canary deployment, provider v2 có thể phục vụ Order v1 và Order v2 cùng lúc. Do đó:
+During rolling or canary deployments, provider v2 may serve Order v1 and Order v2 at the same time:
 
 ~~~text
 Provider Payment v2
@@ -597,39 +598,39 @@ Provider Payment v2
   └─ Consumer Billing v1
 ~~~
 
-Muốn deploy độc lập, hệ thống cần kiểm tra contract với **những phiên bản consumer đang được hỗ trợ**, không chỉ với mã mới nhất ở nhánh main. Consumer-driven contract test và producer compatibility checks giúp phát hiện provider vô tình làm hỏng client đã triển khai.
+To deploy independently, verify contracts against **all currently supported consumer versions**, not solely the latest `main` branch. Consumer-driven contract tests and producer compatibility checks catch accidental breakage of already-deployed clients.
 
-## 11. Tránh dùng shared enum, exception và state machine quá rộng
+## 11. Avoiding Overly Broad Shared Enums, Exceptions, and State Machines
 
-### 11.1. Shared enum
+### 11.1. Shared Enums
 
-Một shared enum PaymentStatus thường vô tình trở thành danh sách tất cả trạng thái nội bộ Payment. Consumer dùng tất cả giá trị trong switch và bị phụ thuộc khi provider thêm trạng thái cho một gateway mới.
+A shared `PaymentStatus` enum often degenerates into a list of every internal Payment state. Consumers switch exhaustively over all values and break whenever the provider adds a state for a new gateway.
 
-Nếu contract công bố một trường decision, hãy định nghĩa **tập trạng thái được cam kết ở cấp API** và quy tắc với giá trị tương lai. Consumer nên có phản ứng an toàn với trạng thái chưa nhận biết, ví dụ UNKNOWN/PENDING, nếu nghiệp vụ cho phép.
+When a contract exposes a `decision` field, define an **API-committed set of statuses** along with rules for future values. Consumers should react safely to unfamiliar statuses—such as treating them as `UNKNOWN`/`PENDING` when business rules allow.
 
-### 11.2. Shared exception
+### 11.2. Shared Exceptions
 
-Exception Java nội bộ của provider không truyền trực tiếp qua ranh giới HTTP/message. Chia sẻ class PaymentTimeoutException giữa service có thể khiến consumer hiểu nhầm rằng remote call tuân theo exception semantics của gọi trong tiến trình.
+Internal Java exceptions from a provider do not travel natively across HTTP or messaging boundaries. Sharing a `PaymentTimeoutException` class across services misleads consumers into treating remote calls like in-process exception semantics.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- Lỗi network/timeout và trạng thái **không chắc request đã được xử lý hay chưa**.
-- Lỗi xác thực/ủy quyền.
-- Kết quả nghiệp vụ bị từ chối (ví dụ insufficient funds).
-- Lỗi validation do request không hợp lệ.
-- Sự cố tạm thời có thể retry an toàn theo contract.
+- Network/timeout errors where it is **uncertain whether the request was processed**.
+- Authentication/authorization failures.
+- Business rejections (e.g., insufficient funds).
+- Request validation errors.
+- Transient failures safe to retry per contract.
 
-Public error code cần document rõ; consumer chuyển nó về trạng thái nghiệp vụ riêng trong ACL.
+Public error codes must be documented clearly; consumers map them into their own domain states inside their ACL.
 
-### 11.3. Shared state machine
+### 11.3. Shared State Machines
 
-Một state machine của Payment có thể khác state machine của Order. Một Order ở trạng thái CONFIRMED không nhất thiết tương đương Payment ở trạng thái CAPTURED; có thể phải xét reservation và chính sách giao hàng.
+Payment's state machine differs from Order's state machine. An Order in `CONFIRMED` does not necessarily equate to Payment in `CAPTURED`; stock reservations and shipping policies may also factor in.
 
-Nếu dùng chung một class UniversalTransactionState cho cả hai, một thay đổi gateway payment có thể kéo theo thay đổi order lifecycle. Đúng hơn là mỗi context định nghĩa trạng thái của mình và **event/contract mô tả điều kiện để context kia chuyển trạng thái**.
+Sharing one `UniversalTransactionState` class across both causes a payment-gateway change to ripple into the order lifecycle. Better: each context defines its own states, and **events/contracts communicate conditions allowing the other context to transition**.
 
-## 12. Tránh shared “BusinessUtils” và shared domain service
+## 12. Avoiding Shared `BusinessUtils` and Shared Domain Services
 
-Đôi khi nhóm tách business rules thành thư viện để tránh lặp code:
+Sometimes teams extract business rules into a library to eliminate duplication:
 
 ~~~text
 common-business.jar
@@ -640,76 +641,76 @@ common-business.jar
   verifyCustomerLimit
 ~~~
 
-Thoạt nhìn có lợi vì “một nơi sửa”. Nhưng ai sở hữu chính sách? Nếu Discount thay đổi vì chiến dịch marketing và Refund vì quy tắc tài chính, hai chính sách có vòng đời khác nhau. Khi nhiều service gọi trực tiếp các hàm đó, thư viện trở thành nơi tập trung invariant mà không có owner runtime rõ.
+At first glance it looks convenient: “one place to edit.” Yet who owns the policy? If Discounts change for marketing campaigns and Refunds change for finance rules, the two policies evolve on different lifecycles. When multiple services call these functions directly, the library centralizes invariants without a clear runtime owner.
 
-Hướng khắc phục:
+Remediation:
 
-- Chính sách discount thuộc Pricing/Promotion owner; API hoặc published quote công bố kết quả.
-- Refund thuộc Payment/Billing owner; bên khác gửi command theo contract.
-- Inventory bảo vệ invariant số lượng; service khác không tự tính reservation.
-- Các utility kỹ thuật như canonical JSON encoding hoặc trace propagation có thể chia sẻ nếu thực sự phi nghiệp vụ.
+- Discount rules belong to Pricing/Promotion; APIs or published quotes expose outcomes.
+- Refunds belong to Payment/Billing; callers send commands per contract.
+- Inventory protects stock invariants; other services never compute reservations themselves.
+- Technical utilities like canonical JSON encoding or trace propagation can be shared if genuinely domain-agnostic.
 
-**Trùng một vài dòng adapter ở hai service có thể là sự tách biệt có chủ đích.** DRY (Don't Repeat Yourself) không nên được hiểu là “mọi đoạn code giống nhau phải dùng một JAR”. Kiến thức nghiệp vụ có owner cần một nguồn quyết định rõ; các biểu diễn khác nhau trong những bounded context có thể cùng tồn tại.
+**A few duplicated adapter lines across two services can reflect deliberate decoupling.** DRY (Don't Repeat Yourself) does not mean “every similar snippet belongs in one JAR.” Business knowledge belongs to a clear owner as the single decision authority; distinct representations across bounded contexts are allowed to coexist.
 
-## 13. Quản trị phiên bản thư viện chung
+## 13. Governing Shared Library Versions
 
-Ngay cả khi thư viện chỉ chứa kỹ thuật, nó vẫn cần vòng đời phát hành riêng.
+Even when a library holds strictly technical utilities, it still needs its own release lifecycle.
 
-### 13.1. Version pinning và dependency management
+### 13.1. Version Pinning and Dependency Management
 
-Nên dùng phiên bản có thể tái lập trong mỗi service; kiểm soát cập nhật qua pull request hoặc cơ chế quản trị tương đương. Đừng để một bản common library tự động cập nhật sang hành vi mới chỉ vì pipeline resolve “latest”.
+Use reproducible versions in each service and govern updates via pull requests or equivalent reviews. Never let a common library silently shift to new behavior just because pipelines resolve `latest`.
 
-Quản trị version có thể dùng BOM, Gradle version catalog, dependency locking và công cụ kiểm tra lỗ hổng. Trách nhiệm là:
+Version governance can leverage BOMs, Gradle version catalogs, dependency locking, and vulnerability scanners. Responsibilities include:
 
-1. Biết service đang dùng version nào.
-2. Biết public API và runtime behavior thay đổi gì ở version mới.
-3. Có test xác nhận version mới không phá use case chính.
-4. Có cách rollback/roll forward rõ.
-5. Có kế hoạch vá lỗ hổng không đòi phát hành đồng loạt nếu không cần.
+1. Knowing which version each service runs.
+2. Knowing what public APIs and runtime behaviors changed in each release.
+3. Having tests confirming new versions do not break key use cases.
+4. Having a clear rollback or roll-forward path.
+5. Having a vulnerability-patching plan that avoids unnecessary coordinated releases.
 
-Đừng khóa cứng mọi service vào một phiên bản JAR chỉ để đơn giản hóa bảng dependency. Nếu các service không thể tự nâng khi contract tương thích, kiến trúc đang chịu release coupling đáng kể.
+Do not lock every service onto one exact JAR version merely to tidy up a dependency matrix. If services cannot upgrade independently when contracts remain compatible, the architecture suffers from significant release coupling.
 
-### 13.2. Nhỏ và ít dependency
+### 13.2. Small with Few Dependencies
 
-Với một artifact contract thuần DTO/schema, nên tránh kéo theo database driver, servlet container, message broker runtime hoặc toàn bộ Spring application starter. Một DTO library nhẹ có thể chỉ cần các loại ngôn ngữ chuẩn và schema runtime thật sự cần.
+For a pure DTO/schema contract artifact, avoid dragging in database drivers, servlet containers, message broker runtimes, or entire Spring application starters. A lean DTO library should need only standard language types and genuinely necessary schema runtimes.
 
-Nếu code generation tạo ra nhiều library phụ thuộc, có thể dùng published schema làm nguồn hợp đồng và đặt generated code trong phạm vi consumer để giảm transitive dependencies.
+If code generation introduces heavy dependencies, publish schemas as the contract source and run generation inside each consumer to contain transitive dependencies.
 
-### 13.3. Bảo mật và supply chain
+### 13.3. Security and Supply Chain
 
-Shared JAR được import rộng có mức ảnh hưởng lớn khi có bug hoặc CVE. Cần chú ý dependency inventory/SBOM, provenance của artifact, quét lỗ hổng, kiểm soát nguồn artifact, quyền publish và review thay đổi nhạy cảm.
+Widely imported shared JARs carry high blast radius when bugs or CVEs hit. Pay attention to dependency inventories/SBOMs, artifact provenance, vulnerability scanning, artifact repository controls, publish permissions, and reviews of sensitive changes.
 
-Thư viện logging dùng chung không nên mặc định ghi token, access key, chi tiết thanh toán hoặc PII. Thư viện security phải có owner và chu kỳ vá được ưu tiên; một thư viện domain chung chứa dữ liệu nhạy cảm không tự làm việc tuân thủ dễ hơn.
+A shared logging library should never log tokens, access keys, payment details, or PII by default. Security libraries require dedicated owners and priority patching cycles; a shared domain library carrying sensitive data never simplifies compliance.
 
-### 13.4. Governance không làm mất tự chủ
+### 13.4. Governance Without Destroying Autonomy
 
-Một platform team có thể cung cấp logging/tracing/CI library chuẩn, còn mỗi product team quyết định thời điểm nâng trong một khoảng hỗ trợ. Thiết kế tốt giúp **hỗ trợ nhiều version có chủ đích** và cung cấp migration guide thay vì yêu cầu toàn bộ service nâng trong cùng ngày.
+A platform team can provide standard logging/tracing/CI libraries while each product team chooses when to upgrade within a support window. Good design **intentionally supports multiple concurrent versions** and supplies migration guides rather than demanding same-day upgrades across every service.
 
-Một contract quan trọng thay đổi có thể cần thông báo hoặc phối hợp với consumer. Phối hợp có kế hoạch là bình thường; dấu hiệu đáng lo là **mọi thay đổi nhỏ đều cần phối hợp dù service khác không có lý do nghiệp vụ liên quan**.
+Major contract shifts may warrant notifying or coordinating with consumers. Planned coordination is normal; a red flag is when **every minor tweak requires coordination even though other services have no business reason to care**.
 
-## 14. Test ranh giới dependency và contract
+## 14. Testing Dependency and Contract Boundaries
 
-### 14.1. Kiểm tra dependency graph
+### 14.1. Checking the Dependency Graph
 
-Trong CI, có thể kiểm tra rằng một service không có dependency compile/runtime trực tiếp tới implementation module của service khác:
+In CI, enforce that no service holds a compile or runtime dependency on another service's implementation module:
 
 ~~~text
-Cho phép:
+Allowed:
   order-service -> order-domain
   order-service -> payment-api-contract
   order-service -> telemetry-core
 
-Cấm:
+Forbidden:
   order-service -> payment-service
   order-service -> payment-persistence
   order-service -> shared-jpa-all
 ~~~
 
-Có thể dùng Gradle dependency insight/dependency reports hoặc script kiểm tra dependency graph. Nếu dùng monorepo, áp dụng quy tắc tương tự cho project dependencies để tránh import vô tình.
+Use Gradle dependency insights/reports or dependency-graph checks. In a monorepo, apply identical rules to project dependencies to prevent accidental imports.
 
-### 14.2. Kiểm tra import/package boundary
+### 14.2. Checking Import and Package Boundaries
 
-Trong Java, ArchUnit có thể phát hiện một số vi phạm package dependency. Ví dụ minh họa:
+In Java, ArchUnit can catch package-dependency violations. Illustrative example:
 
 ~~~java
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
@@ -737,42 +738,42 @@ class OrderBoundaryTest {
 }
 ~~~
 
-Kiểm tra này chỉ là một lớp bảo vệ code import; nếu dependency nằm trong JSON semantics, database hoặc coordinated release, ArchUnit không thấy được. Cần kiểm soát ở nhiều tầng.
+This check guards only code imports; if coupling hides in JSON semantics, shared databases, or lockstep releases, ArchUnit cannot see it. Enforce boundaries at multiple levels.
 
-### 14.3. Contract tests
+### 14.3. Contract Tests
 
-Provider cần chứng minh response, status, error và event vẫn phù hợp contract đã công bố. Consumer cần chứng minh mapper/adapter xử lý các trường hợp:
+Providers must prove responses, statuses, errors, and events conform to published contracts. Consumers must prove mappers/adapters handle:
 
-- Giá trị hợp lệ, missing/optional field và unknown enum khi contract cho phép.
-- Network timeout, response mất sau commit, lỗi 4xx/5xx.
-- Dữ liệu cũ/mới khi rollout trộn phiên bản.
-- Event duplicate, out-of-order và replay.
-- Thay đổi semantics làm ảnh hưởng hành vi, không chỉ parsing.
-- Chuyển trạng thái UNKNOWN/PENDING an toàn khi chưa đủ bằng chứng.
+- Valid values, missing/optional fields, and unknown enums where allowed by contract.
+- Network timeouts, lost responses after commit, `4xx`/`5xx` errors.
+- Mixed old/new payloads during rolling upgrades.
+- Duplicate, out-of-order, and replayed events.
+- Behavioral semantic shifts, not just syntax parsing.
+- Safe fallback to `UNKNOWN`/`PENDING` when evidence is incomplete.
 
-Consumer-driven contract tests hữu ích khi provider có nhiều client. Tuy nhiên nếu chỉ chạy contract tests với phiên bản consumer mới nhất, hệ thống vẫn có thể phá những consumer cũ còn đang hoạt động.
+Consumer-driven contract tests excel when a provider serves many clients. Still, running contract tests solely against the latest consumer version can still break older active consumers.
 
-### 14.4. Tests cho shared technical libraries
+### 14.4. Tests for Shared Technical Libraries
 
-Một thư viện retry chung cần test behavior khi deadline hết, backoff, jitter, cancellation, số lần thử tối đa và điều kiện thao tác idempotent. Một thư viện serialization cần test schema/encoding/unknown fields. Một thư viện security cần test các loại token và tình huống từ chối truy cập.
+A shared retry library must test expired deadlines, backoff, jitter, cancellation, max attempts, and idempotency preconditions. A serialization library must test schemas, encodings, and unknown fields. A security library must test token variants and access denials.
 
-Đừng chỉ kiểm tra library được build thành công; hãy xác nhận các **cam kết công khai** của nó. Với thư viện phiên bản mới, chạy ít nhất integration check tại những service chịu ảnh hưởng đáng kể.
+Do not stop at verifying the library builds; validate its **published behavioral commitments**. For new library releases, run at least integration checks on heavily impacted services.
 
-### 14.5. Test độc lập là một thước đo ranh giới
+### 14.5. Independent Testing as a Boundary Gauge
 
-Nếu unit/component tests của Order phải dựng Payment database và payment JPA entities thì Order có thể đang phụ thuộc quá sâu. Với contract tốt, Order có thể test domain bằng fake PaymentPort hoặc adapter stub, rồi test integration ở một tầng phù hợp.
+If Order's unit or component tests require spinning up Payment's database and payment JPA entities, Order is likely coupled too tightly. With clean contracts, Order can test its domain using a fake `PaymentPort` or adapter stub, leaving full integration tests to a higher tier.
 
-Điều đó không loại bỏ integration/E2E tests, nhưng giảm nhu cầu dựng toàn bộ hệ thống cho mọi thay đổi nhỏ.
+This does not eliminate integration or E2E tests, yet it removes the need to boot the entire system for every small change.
 
-## 15. Tình huống thực tế: Order, Payment và Billing
+## 15. Real-World Scenario: Order, Payment, and Billing
 
-Giả sử một hệ thống thương mại điện tử có ba bounded contexts:
+Suppose an e-commerce platform has three bounded contexts:
 
-- **Order:** vòng đời đơn hàng, giá trị đơn tại lúc chốt, trạng thái hủy/hoàn tất.
-- **Payment:** yêu cầu thanh toán, authorize/capture/refund và giao tiếp gateway.
-- **Billing:** xuất hóa đơn, thuế, điều chỉnh hóa đơn và nghĩa vụ tài chính.
+- **Order:** order lifecycle, locked-in checkout totals, cancellation/completion status.
+- **Payment:** payment requests, authorize/capture/refund, gateway integration.
+- **Billing:** invoicing, taxes, invoice adjustments, financial obligations.
 
-### 15.1. Thiết kế quá phụ thuộc
+### 15.1. Overly Coupled Design
 
 ~~~text
 shared-commerce-model.jar
@@ -790,9 +791,9 @@ Payment --+--> shared-commerce-model.jar
 Billing --+
 ~~~
 
-Bài toán xuất hóa đơn thêm trạng thái ISSUED_CORRECTED có thể làm thư viện chung tăng version. Billing nâng bản mới, Payment cũng cần nâng vì cùng shared artifact, Order có thể gặp runtime mismatch dù không hề liên quan đến hóa đơn. Nếu các service dùng chung JPA entity, thay đổi database còn dễ phá coupling sâu hơn.
+An invoicing requirement adding `ISSUED_CORRECTED` bumps the shared library version. Billing upgrades, Payment is forced to upgrade because of the shared artifact, and Order risks runtime mismatches despite having nothing to do with invoices. Sharing JPA entities makes database changes break coupling even deeper.
 
-### 15.2. Thiết kế có owner và contract rõ
+### 15.2. Design with Clear Owners and Contracts
 
 ~~~text
 Order Service
@@ -807,215 +808,215 @@ Billing Service
   Domain: InvoiceAggregate, TaxPolicy
   Public: IssueInvoice command, InvoiceIssued event
 
-Nền tảng chung:
+Shared platform:
   telemetry library
   security primitives
   schema registry / contract tooling
 
-Không có shared Order/Payment/Invoice entity.
+No shared Order/Payment/Invoice entities.
 ~~~
 
-Order nhận trạng thái payment qua public contract và cập nhật Order theo quy tắc riêng. Billing tạo Invoice từ dữ liệu có thẩm quyền hoặc immutable snapshot phù hợp contract. Payment không cần biết cách Billing tính thuế, miễn contract tích hợp được thỏa mãn.
+Order receives payment status through a public contract and updates Order per its own rules. Billing generates invoices from authoritative records or contract-aligned immutable snapshots. Payment need not know how Billing calculates taxes as long as integration contracts hold.
 
-### 15.3. Thay đổi nghiệp vụ được cô lập ra sao?
+### 15.3. How Business Changes Stay Isolated
 
-**Thay đổi 1 — Gateway thanh toán hỗ trợ nhiều payment attempts.** Payment sửa entity/aggregate nội bộ. Nếu public contract vẫn báo AUTHORIZE_PENDING, AUTHORIZED, DECLINED theo semantics ổn định, Order không cần sửa.
+**Change 1 — Payment gateway adds multi-attempt support.** Payment modifies internal entities/aggregates. As long as the public contract reports `AUTHORIZE_PENDING`, `AUTHORIZED`, `DECLINED` with stable semantics, Order needs no edits.
 
-**Thay đổi 2 — Billing thêm chứng từ điều chỉnh.** Billing cập nhật schema và quy tắc nghiệp vụ; public event InvoiceAdjusted có thể được bổ sung theo chính sách version. Payment không cần import InvoiceAdjustmentEntity.
+**Change 2 — Billing adds credit memos/adjustment documents.** Billing updates its schema and rules; a public `InvoiceAdjusted` event can be added per versioning rules. Payment never imports `InvoiceAdjustmentEntity`.
 
-**Thay đổi 3 — Order hiển thị trạng thái “đang xác minh thanh toán”.** Order mapper có thể ánh xạ trạng thái PENDING từ contract; owner Order quyết định UI/status. Provider không cần viết lại internal PaymentState chỉ để dùng cùng enum với Order.
+**Change 3 — Order displays “verifying payment.”** Order's mapper translates `PENDING` from the contract; Order's owner decides UI/status text. The provider does not rewrite internal `PaymentState` merely to share an enum with Order.
 
-**Thay đổi 4 — Thay framework database của Payment.** Các service khác không phải nâng JPA/Hibernate dependency nếu Payment chỉ công bố API/event không có annotation persistence.
+**Change 4 — Payment switches database frameworks.** Other services do not bump JPA/Hibernate dependencies when Payment exposes only persistence-free APIs/events.
 
-### 15.4. Phần phối hợp vẫn cần thiết
+### 15.4. Coordination Still Remains Necessary
 
-Luồng nghiệp vụ liên miền không biến mất:
+Cross-domain business workflows do not disappear:
 
 ~~~text
-1. Order tạo đơn PENDING.
-2. Order yêu cầu Payment authorize với idempotency key.
-3. Payment xác nhận kết quả có bằng chứng.
-4. Order chuyển trạng thái phù hợp.
-5. Billing nhận sự kiện đủ điều kiện phát hành hóa đơn.
-6. Notification gửi thông báo sau commit.
+1. Order creates PENDING order.
+2. Order asks Payment to authorize with an idempotency key.
+3. Payment confirms outcome with evidence.
+4. Order transitions to appropriate state.
+5. Billing receives event confirming invoice eligibility.
+6. Notification sends notice after commit.
 ~~~
 
-Các điểm cần phối hợp là contract, trạng thái PENDING/UNKNOWN, retry, outbox, idempotency và reconciliation. Khi Payment timeout nhưng đã charge thành công, Order phải truy vấn/đối soát bằng ID ổn định thay vì tự gọi lại bằng một transaction mới.
+Coordination points are contracts, `PENDING`/`UNKNOWN` states, retries, outboxes, idempotency, and reconciliation. When Payment times out after charging successfully, Order queries/reconciles by stable ID rather than blindly issuing a fresh transaction.
 
-Ranh giới tốt không có nghĩa **không còn communication**; nó có nghĩa communication đi qua giao thức công khai, thuộc quyền sở hữu rõ và có hành vi lỗi được kiểm soát.
+Clean boundaries do not mean **zero communication**; they mean communication flows across public protocols, clear ownership, and controlled failure handling.
 
-## 16. Trường hợp đặc biệt: shared kernel trong DDD
+## 16. Special Case: Shared Kernel in DDD
 
-DDD có khái niệm **Shared Kernel**: một phần mô hình được hai bounded context cùng chia sẻ và đồng sở hữu. Đây là lựa chọn có thể hợp lý khi hai context hợp tác chặt chẽ, có ngữ nghĩa thực sự giống nhau và hai nhóm chấp nhận điều phối thay đổi ở phần dùng chung.
+DDD defines a **Shared Kernel**: a subset of the model co-owned and shared by two bounded contexts. It can be appropriate when two contexts collaborate closely, share identical semantics, and both teams accept coordinating changes to the shared slice.
 
-Tuy nhiên cần phân biệt:
+Still, distinguish:
 
-- **Shared Kernel có chủ đích:** tập nhỏ các khái niệm/giá trị rất ổn định; các owner cùng quản trị và kiểm thử.
-- **Global domain model vô tình:** mọi service import một bộ entities vì thuận tiện, không có ranh giới và governance rõ.
+- **Intentional Shared Kernel:** a small, highly stable set of concepts/values jointly governed and tested by co-owners.
+- **Accidental Global Domain Model:** every service importing one shared entity bundle out of convenience without clear boundaries or governance.
 
-Nếu áp dụng Shared Kernel, hãy ghi cụ thể:
+If adopting a Shared Kernel, document explicitly:
 
-1. Nó gồm những type/quy tắc nào, tại sao không thể để riêng?
-2. Những context và consumer nào được phép phụ thuộc?
-3. Ai duyệt thay đổi semantics?
-4. Cách xác nhận compatibility với các consumer?
-5. Version và deprecation policy?
-6. Khi domain tách hướng phát triển, kế hoạch tách kernel là gì?
+1. Which types/rules it contains and why they cannot stay separate?
+2. Which contexts and consumers are permitted to depend on it?
+3. Who approves semantic changes?
+4. How compatibility with consumers is verified?
+5. Versioning and deprecation policies?
+6. What is the split plan if the domains diverge later?
 
-Ví dụ một số tổ chức có thể có một mô hình định danh nghiệp vụ cốt lõi rất ổn định giữa hai subsystem. Nhưng **ngay cả Money** cũng cần thận trọng: Billing có thể cần nguyên tắc làm tròn theo luật thuế; Pricing tính khuyến mại với độ chính xác khác; Payment làm việc với đơn vị nhỏ nhất theo gateway. Cùng dùng BigDecimal và currency code chưa chắc cùng có toàn bộ semantics.
+For instance, some organizations maintain a very stable core business identifier model across two subsystems. Yet **even `Money`** demands caution: Billing may round per tax law; Pricing calculates promotions at different precision; Payment operates in minor units required by gateways. Sharing `BigDecimal` plus currency code does not guarantee identical semantics everywhere.
 
-## 17. Quy trình quyết định trước khi tạo shared library
+## 17. Decision Checklist Before Creating a Shared Library
 
-Mỗi khi ai đó đề xuất “đưa phần này vào common”, cần lần lượt hỏi:
+Whenever someone suggests “let's put this in `common`,” ask in order:
 
-**1. Đây là kiến thức nghiệp vụ hay cơ chế kỹ thuật?** Nếu là quyết định nghiệp vụ có owner rõ, để trong bounded context. Nếu là cơ chế phi domain, có thể chia sẻ.
+**1. Is this domain knowledge or a technical mechanism?** If it is a business decision with a clear owner, keep it inside the bounded context. If it is a domain-agnostic mechanism, sharing may fit.
 
-**2. Có thật sự một nghĩa chung không?** Cùng tên Customer/Status/Money chưa đủ. So sánh invariant, lifecycle, đơn vị, dữ liệu và quyền quyết định.
+**2. Do they truly share one meaning?** Same name (`Customer`/`Status`/`Money`) is insufficient. Compare invariants, lifecycles, units, data, and decision authority.
 
-**3. Ai có quyền thay đổi?** Nếu một thay đổi bình thường ở một team buộc nhiều team cập nhật version, library tạo release coupling. Có kế hoạch tương thích không?
+**3. Who holds change authority?** If a routine change on one team forces multiple teams to bump versions, the library creates release coupling. Is there a compatibility plan?
 
-**4. Consumer cần bao nhiêu phần?** Nếu chỉ dùng một DTO mà phải import cả ORM/framework/database, hãy cắt artifact nhỏ hoặc dùng schema generation.
+**4. How much of it does the consumer actually need?** If using one DTO pulls in an ORM/framework/database stack, shrink the artifact or switch to schema generation.
 
-**5. Có contract công khai thay thế được không?** Thay vì share repository/entity, dùng API/event theo ý định. Thay vì share business rules, để owner trả kết quả.
+**5. Can a public contract replace it?** Instead of sharing repositories/entities, expose intent-based APIs/events. Instead of sharing business rules, let the owner return outcomes.
 
-**6. Nâng version có rủi ro gì?** Chú ý transitive dependencies, behavioral defaults, deserialization, unknown values, security và rollback.
+**6. What risks do version upgrades carry?** Watch transitive dependencies, behavioral defaults, deserialization, unknown values, security, and rollbacks.
 
-**7. Có thể lặp lại một đoạn adapter nhỏ không?** Nếu duplication chỉ là ánh xạ mỏng tại hai consumer, giữ code riêng có thể giảm coupling tổng thể.
+**7. Can a small adapter snippet simply be duplicated?** If duplication is just thin mapping in two consumers, keeping code separate lowers overall coupling.
 
-**8. Có cách cưỡng chế ranh giới không?** Dependency rules, package/module boundaries, code review, contract tests và documentation phải chứng minh service không import implementation của nhau.
+**8. Can boundaries be enforced?** Dependency rules, package/module boundaries, code reviews, contract tests, and documentation must prove services do not import each other's implementations.
 
-**9. Khi một service ngừng hoạt động thì sao?** Shared code không giải quyết network failure. Timeout, idempotency, partial success và stale data vẫn cần được thiết kế.
+**9. What happens when a service goes down?** Shared code does not solve network failures. Timeouts, idempotency, partial success, and stale data still require explicit design.
 
-**10. Nếu một ngày tách service sang ngôn ngữ khác thì sao?** Public schema và semantics phải sống độc lập với Java JAR; nếu “hợp đồng” chỉ tồn tại dưới dạng entity JPA, ranh giới chưa đủ rõ.
+**10. What if one service is rewritten in another language later?** Public schemas and semantics must stand independently of Java JARs; if the “contract” only exists as a JPA entity, boundaries are not clear enough.
 
-Một quyết định nên được ghi trong ADR hoặc thiết kế nội bộ để người đến sau hiểu tại sao dùng chung và khi nào phải xem xét lại.
+Record the decision in an ADR or design note so future engineers understand why sharing was chosen and when to revisit it.
 
-## 18. Mẫu ADR rút gọn cho shared library
+## 18. Concise ADR Template for a Shared Library
 
 ~~~markdown
-# ADR: Có nên dùng shared payment-contract?
+# ADR: Should we use a shared payment-contract?
 
-Bối cảnh:
-- Order cần đọc kết quả authorize từ Payment.
-- Payment có domain entity, gateway adapters và state machine riêng.
+Context:
+- Order needs to read authorization outcomes from Payment.
+- Payment owns its domain entities, gateway adapters, and state machine.
 
-Quyết định:
-- Payment sở hữu OpenAPI schema cho endpoint payment decision.
-- Public contract chỉ gồm paymentId, orderId, decision, decidedAt.
-- Order ánh xạ response về PaymentOutcome nội bộ.
-- Không chia sẻ PaymentEntity hoặc PaymentRepository.
+Decision:
+- Payment owns the OpenAPI schema for the payment decision endpoint.
+- The public contract exposes only paymentId, orderId, decision, decidedAt.
+- Order maps responses into its internal PaymentOutcome.
+- Do not share PaymentEntity or PaymentRepository.
 
-Quy tắc dependency:
-- Order được dùng generated client hoặc payment-api-contract.
-- Order không được import payment-service implementation.
-- Contract artifact không chứa JPA/Spring Data/database driver.
+Dependency rules:
+- Order may use a generated client or payment-api-contract.
+- Order must not import payment-service implementations.
+- The contract artifact contains no JPA/Spring Data/database drivers.
 
-Tương thích:
-- Thay đổi additive trong cửa sổ hỗ trợ, kiểm thử consumer cũ.
-- Mã trạng thái mới phải có hành vi fallback và thông báo semantics.
-- Breaking changes phải có kế hoạch migrate/deprecate.
+Compatibility:
+- Additive changes within support windows, tested against older consumers.
+- New status codes must have fallback behavior and documented semantics.
+- Breaking changes require a migration/deprecation plan.
 
-Bằng chứng:
-- Independent builds, contract tests, dependency scan.
-- Không cần coordinated deployment cho thay đổi entity nội bộ.
+Evidence:
+- Independent builds, contract tests, dependency scans.
+- No coordinated deployments needed for internal entity changes.
 
-Hệ quả:
-- Phải duy trì adapter/mapper và contract release.
-- Đổi lại giảm coupling compile-time, schema và release.
+Consequences:
+- Must maintain adapter/mapper code and contract releases.
+- Gains lower compile-time, schema, and release coupling.
 ~~~
 
-ADR không cần quá dài; quan trọng là **quyết định, ranh giới bị cấm, cách tương thích và hệ quả** được ghi rõ.
+An ADR need not be lengthy; what matters is clearly recording **the decision, forbidden boundaries, compatibility rules, and consequences**.
 
-## 19. Cách cải tiến hệ đang lạm dụng shared domain model
+## 19. Step-by-Step Cleanup for a System Abusing Shared Domain Models
 
-Với hệ thống đã có shared-model.jar dùng rộng, nên tách theo từng bước có kiểm soát.
+For an existing system with a widely imported `shared-model.jar`, decouple incrementally under control.
 
-### Bước 1 — Lập bản đồ dependency hiện tại
+### Step 1 — Map Current Dependencies
 
-Ghi service nào import type nào, dùng ở public API, domain, persistence hay chỉ trong tests. Phân loại type:
+Record which services import which types, and whether they are used in public APIs, domains, persistence, or tests only. Classify types into:
 
-- Pure technical utility.
-- Public contract thực sự.
-- Domain model có owner.
-- Persistence/framework implementation.
+- Pure technical utilities.
+- Genuine public contracts.
+- Owned domain models.
+- Persistence/framework implementations.
 - Test-only fixtures.
-- Shared policy chưa rõ owner.
+- Shared policies lacking clear ownership.
 
-Xác định những thay đổi gần đây khiến nhiều service phải cùng nâng thư viện và những sự cố serialization/version đã xảy ra.
+Identify recent changes that forced multi-service upgrades and any serialization/version incidents.
 
-### Bước 2 — Quy định data ownership và trách nhiệm
+### Step 2 — Assign Data Ownership and Responsibilities
 
-Với mỗi entity và rule quan trọng, chọn owner có thẩm quyền. PaymentEntity thuộc Payment; InvoiceEntity thuộc Billing; StockReservation thuộc Inventory. Nếu một type có nhiều owner và nhiều nghĩa khác nhau, cần tách ngôn ngữ ngay cả khi tên field giống nhau.
+For each key entity and rule, pick an authoritative owner. `PaymentEntity` belongs to Payment; `InvoiceEntity` belongs to Billing; `StockReservation` belongs to Inventory. If one type serves multiple owners with divergent meanings, separate the languages even if field names match.
 
-### Bước 3 — Công bố contract trước khi đổi consumer
+### Step 3 — Publish Contracts Before Changing Consumers
 
-Tạo API/event/schema do owner quản lý, có mô tả state và failure semantics. Nếu cần chuyển từ shared entity sang public DTO, đầu tiên provider hỗ trợ contract mới trong khi consumer cũ còn hoạt động.
+Create owner-managed APIs/events/schemas documenting state and failure semantics. When migrating from shared entities to public DTOs, first have the provider support the new contract while older consumers remain active.
 
-### Bước 4 — Tạo ACL và bản model riêng ở consumer
+### Step 4 — Build ACLs and Consumer-Owned Models
 
-Thay import entity bằng adapter/mapper, domain type nội bộ hoặc snapshot có owner rõ. Consumer không cần sửa toàn bộ code trong một lần: có thể chuyển từng use case, theo dõi trạng thái migration.
+Replace entity imports with adapters/mappers, internal domain types, or owned snapshots. Consumers do not need a big-bang rewrite: migrate one use case at a time and track migration progress.
 
-### Bước 5 — Cắt dependency theo artifact
+### Step 5 — Sever Artifact Dependencies
 
-Tách telemetry/security utilities và contract thành những artifact nhỏ. Xóa reference tới implementation module, ORM và database package khi consumer đã chuyển. Quản lý version per-service, không ép nâng tất cả cùng lúc.
+Split telemetry/security utilities and contracts into small artifacts. Remove references to implementation modules, ORMs, and database packages as consumers migrate. Version per service rather than forcing simultaneous upgrades.
 
-### Bước 6 — Kiểm tra tương thích và triển khai theo giai đoạn
+### Step 6 — Test Compatibility and Deploy in Phases
 
-Chạy unit/component tests, contract compatibility tests, integration tests cho critical paths; triển khai provider/consumer theo thứ tự tương thích. Kiểm tra rolling versions và kết quả rollback.
+Run unit/component tests, contract compatibility tests, and critical-path integration tests; deploy providers and consumers in compatible sequence. Verify mixed rolling versions and rollback safety.
 
-### Bước 7 — Gỡ shared domain model cũ khi không còn consumer
+### Step 7 — Remove the Old Shared Domain Model Once Unused
 
-Chỉ xóa entity/enum/utility cũ sau khi xác minh không còn consumer phụ thuộc và không còn event/dữ liệu lưu trữ cần decoder cũ. Với event replay hoặc dữ liệu dài hạn, có thể cần giữ schema cũ và cơ chế chuyển đổi lâu hơn thời gian tồn tại của code.
+Delete legacy entities/enums/utilities only after confirming zero active consumers and no stored events/data requiring legacy decoders. For event replay or long-lived archives, legacy schemas and upcasters may need to outlive old code.
 
-Quá trình này **không cần triển khai lại toàn hệ thống trong một lần**. Mục tiêu là giảm coupling theo các luồng thay đổi thường xuyên và những invariant quan trọng nhất.
+This migration **need not rewrite the entire system at once**. Focus on decoupling the highest-churn workflows and most critical invariants first.
 
-## 20. Các sai lầm thường gặp
+## 20. Common Mistakes
 
-### 20.1. “Các service đều viết bằng Java, cứ dùng chung entity cho type-safe”
+### 20.1. “All Services Use Java, Let's Share Entities for Type Safety”
 
-Type safety của compiler không đảm bảo tương thích semantically trên mạng. Shared JPA entity làm lộ schema và lifecycle, còn compile dependency cản trở phát hành độc lập. Type-safe DTO public có thể hữu ích nếu artifact chỉ là contract và có version policy.
+Compiler type safety does not guarantee semantic compatibility across the network. Shared JPA entities expose schemas and lifecycles, while compile-time dependencies block independent releases. Type-safe public DTOs can help if the artifact holds strictly contracts under clear versioning policies.
 
-### 20.2. “Mọi logic giống nhau phải đưa vào common theo DRY”
+### 20.2. “Every Similar Piece of Logic Must Go into `common` per DRY”
 
-Hai context có thể tình cờ cùng công thức hiện tại nhưng khác chính sách thay đổi tương lai. Đưa cả hai vào common có thể khiến một sửa đổi nghiệp vụ sai cho context còn lại. Hãy chia sẻ **cơ chế thực sự chung và ổn định**, giữ quyết định nghiệp vụ tại owner.
+Two contexts may happen to share a formula today while diverging in policy tomorrow. Merging them into `common` risks breaking one context when the other's business rules evolve. Share **truly generic, stable mechanisms**; keep business decisions with their owners.
 
-### 20.3. “Chỉ cần SemVer là không phải phối hợp”
+### 20.3. “SemVer Means Zero Coordination Needed”
 
-SemVer là tín hiệu version, không thay cho behavioral compatibility tests. Provider có thể thêm một giá trị enum mà consumer cũ không xử lý, hoặc đổi nghĩa một trạng thái dù JSON schema không đổi. Cần kiểm tra các contract đang được sử dụng thực tế.
+SemVer signals version intent; it never replaces behavioral compatibility tests. A provider might add an enum value that older consumers fail to handle, or shift the meaning of a status without changing the JSON schema. Always test against actively deployed contracts.
 
-### 20.4. “Chuyển library sang REST là hết coupling”
+### 20.4. “Replacing Libraries with REST Eliminates Coupling”
 
-Một hệ có thể bỏ shared JAR nhưng tạo hàng chục sync API calls, cùng định nghĩa data model chi tiết hoặc deploy đồng loạt. Coupling chuyển từ compile-time sang network/runtime. Vẫn phải thiết kế coarse-grained business API, data ownership và failure handling.
+A system can drop shared JARs only to introduce dozens of synchronous API calls, mirror detailed data models, or deploy in lockstep. Coupling simply moved from compile time to network/runtime. You still need coarse-grained business APIs, data ownership, and failure handling.
 
-### 20.5. “Bỏ contract artifact, copy toàn bộ DTO để tự chủ”
+### 20.5. “Drop Contract Artifacts and Copy All DTOs for Autonomy”
 
-Copy public schema mà không có contract owner và tests có thể gây drift. Muốn tự chủ, phải có **một nguồn hợp đồng công khai**, còn consumer có thể dùng DTO/mapper riêng được kiểm tra tương thích với nguồn đó.
+Copying public schemas without a contract owner and tests breeds drift. True autonomy needs **one authoritative public contract source**, while consumers keep private DTOs/mappers tested for compatibility against that source.
 
-### 20.6. “Shared technical library không thể ảnh hưởng nghiệp vụ”
+### 20.6. “Shared Technical Libraries Cannot Affect Business Correctness”
 
-Một thư viện mặc định retry tất cả POST, đổi serialization timezone hoặc ghi log thông tin nhạy cảm có thể ảnh hưởng thẳng tới tính đúng đắn, bảo mật và chi phí vận hành. Public behavior của thư viện kỹ thuật cần được kiểm soát như một sản phẩm dùng chung.
+A library that retries all `POST`s by default, changes serialization timezones, or logs sensitive fields directly impacts correctness, security, and operational cost. Public behavior of technical libraries must be governed like any shared product.
 
-### 20.7. “Cứ thay đổi entity là phải phát hành tất cả service”
+### 20.7. “Every Entity Change Forces Releasing All Services”
 
-Đó là dấu hiệu entity đã bị nâng thành contract ngầm. Việc thay đổi persistence nội bộ nên được cô lập bởi API/event public, expand–contract migration và compatibility window.
+That is a symptom of an entity silently becoming an implicit contract. Internal persistence changes should stay isolated behind public APIs/events, expand–contract migrations, and compatibility windows.
 
-### 20.8. “Dùng chung Money/Customer/Product chắc chắn an toàn vì tên giống nhau”
+### 20.8. “Sharing `Money`/`Customer`/`Product` Is Always Safe Since Names Match”
 
-Cùng identifier hoặc field không chứng minh cùng ngữ nghĩa, invariant và vòng đời. Hãy xác định bounded context và contract mapping trước khi chọn shared value object hay shared kernel.
+Shared identifiers or field names do not prove shared semantics, invariants, or lifecycles. Validate bounded contexts and contract mappings before choosing a shared value object or shared kernel.
 
-### 20.9. “Microservice bắt buộc có một repo riêng thì mới độc lập”
+### 20.9. “Each Microservice Must Live in Its Own Repo to Be Independent”
 
-Repo chung vẫn có thể duy trì module boundary, independent build và release/version rõ. Repo riêng cũng không bảo vệ được khi các service dùng chung domain JAR hoặc database. **Dependency direction và ownership quan trọng hơn số repository**.
+A shared repo can still enforce module boundaries, independent builds, and clear releases/versions. Separate repos will not save independence if services share a domain JAR or database. **Dependency direction and ownership matter more than repository count.**
 
-### 20.10. “Không được có bất kỳ shared library nào”
+### 20.10. “Zero Shared Libraries Allowed”
 
-Cấm tuyệt đối có thể khiến từng service tự viết lại cơ chế xác thực, logging, schema validation và xử lý lỗi kỹ thuật với chất lượng không đồng đều. Dùng chung có kiểm soát sẽ hữu ích khi ranh giới nhỏ, ít thay đổi và chi phí phối hợp thấp.
+An absolute ban forces every service to reinvent authentication, logging, schema validation, and technical error handling with uneven quality. Controlled sharing helps when boundaries are small, change infrequently, and carry low coordination cost.
 
-## 21. Bài tập thực hành
+## 21. Practical Exercises
 
-### Bài 1 — Phân loại các thành phần dùng chung
+### Exercise 1 — Classify Shared Components
 
-Một team đề xuất thư viện platform-common gồm:
+A team proposes a `platform-common` library containing:
 
 ~~~text
 JwtVerifier
@@ -1032,74 +1033,74 @@ JsonMapper
 InventoryReservation
 ~~~
 
-Hãy phân loại mỗi loại thành: kỹ thuật có thể chia sẻ; public contract cần quản trị; domain model giữ tại owner; loại cần phân tích thêm vì semantics tùy context. Nêu lý do dựa trên invariant, thay đổi và dependency bắc cầu.
+Classify each as: shareable technical utility; governed public contract; owner-held domain model; or needs deeper analysis due to context-dependent semantics. Explain based on invariants, rate of change, and transitive dependencies.
 
-Gợi ý: JwtVerifier và TraceContext thiên về cơ chế; PaymentEntity và InventoryReservation thiên về domain/persistence; Money, CurrencyCode, ErrorEnvelope phải kiểm tra nghĩa và phạm vi công khai trước khi kết luận.
+Hint: `JwtVerifier` and `TraceContext` lean toward mechanisms; `PaymentEntity` and `InventoryReservation` lean toward domain/persistence; `Money`, `CurrencyCode`, and `ErrorEnvelope` require checking semantics and public scope before deciding.
 
-### Bài 2 — Xử lý thay đổi không tương thích
+### Exercise 2 — Handling an Incompatible Change
 
-Payment API trước đây chỉ trả AUTHORIZED hoặc DECLINED. Provider muốn bổ sung REVIEWING. Order v1 có switch expression exhaustive, Order v2 đã hỗ trợ PENDING. Hãy lập kế hoạch có thể deploy v2 provider khi Order v1 vẫn chạy:
+Payment API previously returned only `AUTHORIZED` or `DECLINED`. The provider wants to add `REVIEWING`. Order v1 has an exhaustive switch expression; Order v2 already handles `PENDING`. Plan how to deploy provider v2 while Order v1 is still running:
 
-1. Mở rộng contract nào và cách consumer cũ xử lý unknown?
-2. Nếu Order v1 không thể xử lý trạng thái mới, provider có thể dùng cơ chế chuyển đổi hoặc giữ semantics cũ trong compatibility window nào?
-3. Contract test phải chạy trên những version nào?
-4. Khi nào được gỡ đường tương thích cũ?
-5. Cần thể hiện điều gì cho người dùng nếu kết quả thanh toán chưa chắc chắn?
+1. Which contract expands, and how do older consumers handle unknown values?
+2. If Order v1 cannot process the new status, what translation or compatibility window can the provider maintain?
+3. Across which versions must contract tests run?
+4. When may the legacy compatibility path be removed?
+5. What should be shown to users while payment outcome remains uncertain?
 
-### Bài 3 — Refactor shared JPA entity
+### Exercise 3 — Refactoring a Shared JPA Entity
 
-Order đang import PaymentEntity và kiểm tra cột status. Payment đổi từ một PaymentEntity sang PaymentAggregate gồm nhiều PaymentAttempt. Hãy đề xuất:
+Order currently imports `PaymentEntity` and checks its `status` column. Payment is migrating from a single `PaymentEntity` to a `PaymentAggregate` containing multiple `PaymentAttempt`s. Propose:
 
-- Public API hoặc event đủ cho Order.
-- Domain type của Order và ACL mapping.
-- Quy tắc khi timeout hoặc nhận event lặp.
-- Những dependency cần gỡ trong Gradle.
-- Kiểm thử hợp đồng và thứ tự triển khai để không làm gián đoạn checkout.
+- A public API or event sufficient for Order.
+- Order's domain type and ACL mapping.
+- Rules for timeouts or duplicate events.
+- Dependencies to remove from Gradle.
+- Contract tests and deployment order to avoid disrupting checkout.
 
-### Bài 4 — Đánh giá một shared kernel
+### Exercise 4 — Evaluating a Shared Kernel
 
-CRM và Billing muốn dùng chung Customer. Hãy viết hai bản model với ngữ nghĩa khác nhau, tìm phần giao nhau thực sự ổn định, rồi quyết định có cần shared kernel không. Giải thích ai là owner của địa chỉ xuất hóa đơn, địa chỉ liên hệ, định danh pháp lý và cách đổi địa chỉ theo thời gian.
+CRM and Billing want to share `Customer`. Write two models showing different semantics, identify any genuinely stable intersection, and decide whether a shared kernel is justified. Explain who owns billing address, contact address, legal identifiers, and address changes over time.
 
-### Bài 5 — Kiểm tra “independent deployment”
+### Exercise 5 — Auditing “Independent Deployment”
 
-Giả sử một PR thay đổi internal Payment DB schema nhưng Order và Billing đều bị buộc nâng thư viện và deploy lại. Hãy tìm nguyên nhân:
+Suppose a PR modifying the internal Payment DB schema forces Order and Billing to upgrade a library and redeploy. Diagnose possible causes:
 
-- Shared entity hoặc repository?
-- DTO public chứa persistence type?
-- Version artifact quá rộng?
-- Consumer phụ thuộc enum/state machine nội bộ?
-- Contract không có compatibility window?
+- Shared entity or repository?
+- Public DTO carrying persistence types?
+- Overly broad versioned artifact?
+- Consumer coupled to internal enums/state machines?
+- Contract lacking a compatibility window?
 
-Đề xuất ít nhất một sửa đổi để lần thay đổi database kế tiếp **chỉ cần triển khai Payment** nếu public behavior không đổi.
+Propose at least one change so the next database modification **requires deploying only Payment** when public behavior stays unchanged.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Phân biệt shared technical library, public contract và internal domain model. Tại sao ba thứ có vòng đời khác nhau?
-2. Tại sao chia sẻ một JPA entity xuyên service có thể phá vỡ data ownership?
-3. Compile-time, semantic, transitive, release và runtime coupling khác nhau thế nào?
-4. Vì sao Customer trong CRM không nhất thiết giống Customer trong Billing?
-5. Khi nào một DTO contract JAR hữu ích, và khi nào nên dùng schema-first/generated client?
-6. Vì sao shared enum nội bộ dễ làm consumer phụ thuộc vào chi tiết provider?
-7. “Một thay đổi additive trong JSON chắc chắn backward compatible” đúng hay sai? Tại sao?
-8. Nếu một thư viện retry tự gửi lại POST thanh toán, rủi ro là gì và policy retry thuộc ai?
-9. Vì sao shared domain model không tự bảo đảm transaction giữa nhiều service?
-10. Một shared kernel có chủ đích khác global-domain-model vô tình ở những điểm nào?
-11. Nếu giữ mỗi service trong repo riêng nhưng tất cả cùng dùng một database schema, đã có độc lập kiến trúc chưa?
-12. Contract tests có thể chứng minh điều gì và không thể thay thế kiểm thử nào?
-13. Tại sao consumer cần ACL khi dùng API của service khác?
-14. “Không được lặp code” có phải nguyên tắc tuyệt đối khi thiết kế microservices không?
-15. Khi muốn tách shared-model.jar hiện tại, vì sao nên công bố contract và di chuyển consumer trước khi xóa model cũ?
+1. Distinguish shared technical libraries, public contracts, and internal domain models. Why do all three have different lifecycles?
+2. Why can sharing a JPA entity across services break data ownership?
+3. How do compile-time, semantic, transitive, release, and runtime coupling differ?
+4. Why is `Customer` in CRM not necessarily identical to `Customer` in Billing?
+5. When is a contract DTO JAR useful, and when should schema-first/generated clients be preferred?
+6. Why do shared internal enums easily couple consumers to provider details?
+7. Is “an additive change in JSON is always backward compatible” true or false? Why?
+8. If a retry library automatically resends payment `POST`s, what is the risk and who owns the retry policy?
+9. Why does a shared domain model not guarantee transactions across multiple services?
+10. How does an intentional Shared Kernel differ from an accidental global domain model?
+11. If each service sits in its own repository yet all share one database schema, have you achieved architectural independence?
+12. What can contract tests prove, and which tests can they never replace?
+13. Why do consumers need an ACL when integrating with another service's API?
+14. Is “never duplicate code” an absolute rule in microservices design?
+15. When dismantling an existing `shared-model.jar`, why publish contracts and migrate consumers before deleting the old model?
 
-## 23. Ghi nhớ chính
+## 23. Key Takeaways
 
-- **Thư viện dùng chung là một dependency kiến trúc**, không chỉ là tiện ích giảm số dòng code. Cần đánh giá khả năng thay đổi, nâng version và lỗi lan truyền.
-- **Giữ domain entities, aggregates, repositories và invariants trong context có owner.** Đừng để một shared JAR trở thành nơi sở hữu nghiệp vụ cho toàn hệ.
-- **Công bố API/event theo nhu cầu nghiệp vụ**, chỉ chia sẻ schema/DTO public có phạm vi nhỏ, version và semantics rõ. Consumer chuyển dữ liệu về model của mình qua ACL.
-- **Chia sẻ cơ chế kỹ thuật thật sự ổn định** như tracing hay token verification khi có lợi ích rõ, nhưng để chính sách retry, data freshness và quyết định nghiệp vụ cho từng service.
-- **Giảm cả compile-time, data, runtime, release và operational coupling.** Bỏ shared JAR mà tăng hàng chục synchronous calls chưa chắc tốt hơn.
-- **Kiểm soát dependency bắc cầu, bảo mật, version pinning và contract compatibility.** Thay đổi provider nên tương thích với consumer đang vận hành trong khoảng hỗ trợ đã công bố.
-- **Cho phép trùng lặp biểu diễn nhỏ khi các bounded context có nghĩa khác nhau.** Dùng chung quá mức có thể tốn kém hơn việc duy trì vài mapping/DTO riêng.
-- **Một ranh giới tốt cho phép provider đổi implementation và schema nội bộ mà consumer không phải cập nhật**, miễn các cam kết public contract và semantics vẫn được giữ.
-- **Đo hiệu quả bằng việc thay đổi và phát hành thực tế:** một thay đổi nội bộ của Payment có buộc Order/Billing sửa và deploy không? Nếu có, hãy truy ngược dependency và xác định ranh giới cần cải thiện.
+- **A shared library is an architectural dependency**, not merely a utility to save lines of code. Evaluate changeability, upgrades, and failure propagation.
+- **Keep domain entities, aggregates, repositories, and invariants inside their owning context.** Never let a shared JAR become the business owner for the whole system.
+- **Publish APIs/events tailored to business capabilities**, sharing only narrowly scoped public schemas/DTOs with clear versions and semantics. Consumers map payloads into their own models via ACLs.
+- **Share genuinely stable technical mechanisms** such as tracing or token verification when clear value exists, while leaving retry policies, data freshness, and business decisions to each service.
+- **Reduce compile-time, data, runtime, release, and operational coupling.** Dropping a shared JAR only to add dozens of synchronous calls may not be an improvement.
+- **Control transitive dependencies, security, version pinning, and contract compatibility.** Provider changes must remain compatible with running consumers throughout published support windows.
+- **Tolerate small representation duplication when bounded contexts carry different meanings.** Over-sharing often costs more than maintaining a few separate mappings/DTOs.
+- **A clean boundary lets providers change internal implementations and schemas without forcing consumer updates**, provided public contract commitments and semantics remain intact.
+- **Measure effectiveness through real changes and releases:** does an internal Payment change force Order or Billing to edit and redeploy? If yes, trace back the dependency and fix that boundary.
 
-**Câu hỏi cuối cùng:** *Nếu ngày mai một service thay toàn bộ database, framework hoặc thuật toán nội bộ nhưng không đổi kết quả công khai, các service khác có cần biết và nâng version hay không?* Câu trả lời phản ánh rất rõ chất lượng giới hạn thư viện và mô hình dùng chung.
+**Final question:** *If tomorrow a service replaced its entire database, framework, or internal algorithm without changing its public outcomes, would other services need to know and bump versions?* The answer clearly reveals the quality of your library and shared-model boundaries.

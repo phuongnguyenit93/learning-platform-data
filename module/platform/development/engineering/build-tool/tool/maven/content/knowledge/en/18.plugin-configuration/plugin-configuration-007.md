@@ -1,34 +1,34 @@
-# Điều khiển hợp nhất cấu hình Maven plugin bằng combine.self và combine.children
+# Controlling Maven Plugin Configuration Merging with combine.self and combine.children
 
-## 1. Vì sao phải điều khiển việc ghép cấu hình plugin?
+## 1. Why Control Plugin Configuration Merging?
 
-Trong hệ thống Maven nhiều module, parent POM thường quy định cấu hình chung cho Compiler, Surefire, Resources, JAR hoặc các plugin kiểm tra chất lượng. Một module con có thể cần thêm một option vào danh sách parent, chỉ đổi một tham số hoặc thay toàn bộ một nhánh cấu hình. Nếu chưa hiểu cách Maven hợp nhất XML, kết quả có thể khác ý định: một item của cha bị mất, một task lặp hai lần, hay cấu hình Java bắt buộc vô tình bị override.
+In multi-module Maven systems, the parent POM typically defines shared configuration for Compiler, Surefire, Resources, JAR, or code-quality plugins. A child module may need to add an option to the parent's list, change a single parameter, or replace an entire configuration branch. Without understanding how Maven merges XML, the result can differ from expectations: a parent item disappears, a task runs twice, or a mandatory Java setting gets accidentally overridden.
 
-Maven có hai thuộc tính XML quan trọng đặt **trên một phần tử trong cấu hình plugin**:
+Maven has two important XML attributes placed **on an element inside plugin configuration**:
 
-- `combine.children="append"`: giữ các phần tử con của parent rồi nối thêm các phần tử con của child.
-- `combine.self="override"`: thay toàn bộ **nhánh tương ứng** của parent bằng nhánh được khai trong child.
+- `combine.children="append"`: keeps the parent's child elements and appends the child's child elements.
+- `combine.self="override"`: replaces the parent's entire **corresponding branch** with the branch declared in the child.
 
-Khi **không khai hai thuộc tính**, mặc định Maven dùng cách merge theo **tên phần tử XML**. Có thể viết tường minh `combine.children="merge"` hoặc `combine.self="merge"` nhưng trong thực tế thường không cần.
+When **neither attribute is specified**, Maven defaults to merging by **XML element name**. You can explicitly write `combine.children="merge"` or `combine.self="merge"`, though in practice this is rarely needed.
 
-Đây là **hướng dẫn cho Maven model merger**, không phải tham số riêng của một plugin. Compiler Plugin không có “chức năng append” đặc biệt; chính Maven ghép XML trước khi plugin nhận cấu hình có hiệu lực.
+These are **instructions for the Maven model merger**, not parameters belonging to a specific plugin. The Compiler Plugin has no special "append feature"; Maven itself merges the XML before the plugin receives the effective configuration.
 
-### Sau bài học bạn sẽ làm được gì?
+### What will you be able to do after this lesson?
 
-1. Phân biệt quan hệ parent–child và reactor aggregation, điều kiện để cấu hình plugin thực sự được kế thừa.
-2. Dự đoán kết quả merge mặc định theo tên phần tử.
-3. Dùng `combine.children="append"` cho danh sách có thể nối và `combine.self="override"` cho nhánh cần thay.
-4. Hiểu thứ tự parent → child khi append, không tự loại trùng và không tự áp dụng đệ quy xuống node cháu.
-5. Hiểu vì sao dùng cả hai trên cùng phần tử thì override thắng; vì sao combine hint có thể được kế thừa xuống POM cháu.
-6. Phân biệt combine với `<inherited>false</inherited>`, `pluginManagement`, `execution id`, lifecycle goal và Maven property.
-7. Tạo dự án **Maven 3.9.x, Java 17 và JUnit 5** với POM cha/con, sử dụng AntRun Plugin để quan sát ba kiểu merge qua file marker.
-8. Kiểm chứng bằng `help:effective-pom`, log Maven và kết quả build sạch, nhận diện lỗi và sửa ở đúng nhánh.
+1. Distinguish parent–child inheritance from reactor aggregation, and the conditions for plugin configuration to actually be inherited.
+2. Predict the result of default merging by element name.
+3. Use `combine.children="append"` for appendable lists and `combine.self="override"` for branches that must be replaced.
+4. Understand parent → child ordering when appending, lack of automatic deduplication, and why it does not cascade recursively to grandchild nodes.
+5. Understand why setting both on the same element makes override win, and why combine hints can be inherited down to grandchild POMs.
+6. Distinguish combine attributes from `<inherited>false</inherited>`, `pluginManagement`, `execution id`, lifecycle goals, and Maven properties.
+7. Build a **Maven 3.9.x, Java 17, and JUnit 5** project with parent/child POMs using the AntRun Plugin to observe all three merge modes via marker files.
+8. Verify with `help:effective-pom`, Maven logs, and clean build outputs, identify issues, and fix them at the right branch.
 
-## 2. Cơ chế hợp nhất diễn ra ở đâu?
+## 2. Where Does Merging Happen?
 
-Maven xây dựng **effective POM** của mỗi project từ POM gốc, parent, pluginManagement, cấu hình project hiện tại và ảnh hưởng của những profile đang hoạt động.
+Maven builds the **effective POM** of each project from the source POM, parent, `pluginManagement`, current project configuration, and the effects of active profiles.
 
-Ví dụ:
+Example:
 
 ~~~text
 merge-demo/
@@ -40,33 +40,33 @@ merge-demo/
         └── test/java/vn/example/merge/AppTest.java
 ~~~
 
-Parent có thể khai `<modules><module>app</module></modules>` để reactor build app. **Chỉ có modules chưa tạo POM inheritance**: trong `app/pom.xml` phải khai `<parent>` trỏ đúng parent. Khi parent và child có cùng plugin, Maven có thể hợp nhất cấu hình từ hai cấp.
+The parent can declare `<modules><module>app</module></modules>` so the reactor builds `app`. **Having `<modules>` alone does not create POM inheritance**: `app/pom.xml` must declare `<parent>` pointing to the right parent. When parent and child share the same plugin, Maven can merge configurations from both levels.
 
-Một plugin được xác định bằng tọa độ như:
+A plugin is identified by coordinates such as:
 
 ~~~text
 org.apache.maven.plugins:maven-antrun-plugin:3.1.0
 ~~~
 
-Khi có cùng `groupId:artifactId` ở parent và child, Maven hợp nhất plugin theo quy tắc của mô hình. `<version>` có thể được inherited hoặc quản lý từ `pluginManagement`. Nếu plugin có các executions, **`<execution><id>`** được dùng để ghép execution tương ứng.
+When parent and child share the same `groupId:artifactId`, Maven merges the plugin according to model rules. `<version>` can be inherited or managed from `pluginManagement`. If the plugin has executions, **`<execution><id>`** is used to match and merge corresponding executions.
 
-### Các tầng nên phân biệt
+### Layers to distinguish
 
-| Tầng | Cơ chế | Câu hỏi |
+| Layer | Mechanism | Question |
 | --- | --- | --- |
-| Aggregation | `<modules>` | Dự án nào có mặt trong reactor? |
-| POM inheritance | `<parent>` | Module con nhận cấu hình nào từ POM cha? |
-| Plugin identity | `groupId:artifactId` | Đây là cùng plugin hay plugin khác? |
-| Plugin management | `<pluginManagement>` | Version và config plugin được quản lý thế nào? |
-| Execution merge | `<execution><id>` | Có đang sửa cùng execution hay tạo execution mới? |
-| XML configuration merge | `combine.self`, `combine.children` | Các nhánh cấu hình cha/con được ghép ra sao? |
-| Goal execution | `phase`, `goal` hoặc lệnh CLI | Plugin có thực sự chạy không? |
+| Aggregation | `<modules>` | Which projects are included in the reactor? |
+| POM inheritance | `<parent>` | Which configurations does the child module receive from the parent POM? |
+| Plugin identity | `groupId:artifactId` | Is this the same plugin or a different plugin? |
+| Plugin management | `<pluginManagement>` | How are plugin version and config managed? |
+| Execution merge | `<execution><id>` | Are you modifying the same execution or creating a new one? |
+| XML configuration merge | `combine.self`, `combine.children` | How are parent/child configuration branches combined? |
+| Goal execution | `phase`, `goal`, or CLI command | Does the plugin actually run? |
 
-**Đừng nhầm:** một `<configuration>` có mặt trong effective POM không chứng minh goal đã chạy. Phải xem phase, execution và log.
+**Do not confuse them:** a `<configuration>` appearing in the effective POM does not prove a goal ran. You must check phase, execution, and logs.
 
-## 3. Merge mặc định: cùng tên thì child ưu tiên, không trùng thì parent còn
+## 3. Default Merge: Matching Names Prefer Child, Unmatched Parent Nodes Remain
 
-Xem một ví dụ **XML minh họa**, chưa gắn vào plugin cụ thể.
+Consider an **illustrative XML example**, not yet attached to a specific plugin.
 
 Parent:
 
@@ -95,7 +95,7 @@ Child:
 </configuration>
 ~~~
 
-Kết quả merge mặc định cho các nhánh này:
+Default merge outcome for these branches:
 
 ~~~xml
 <configuration>
@@ -109,15 +109,15 @@ Kết quả merge mặc định cho các nhánh này:
 </configuration>
 ~~~
 
-Vì sao?
+Why?
 
-- Node `items` có ở cả parent và child. `item` của child được ưu tiên theo quy tắc merge theo tên; hai `item` parent **không được tự động nối** vào danh sách.
-- `childKey` chỉ ở child nên còn trong kết quả.
-- `parentKey` chỉ ở parent nên vẫn được giữ.
+- The `items` node exists in both parent and child. The child's `item` takes precedence under element-name merge rules; the parent's two `item` elements are **not automatically appended** to the list.
+- `childKey` is only in the child, so it stays in the result.
+- `parentKey` is only in the parent, so it is preserved.
 
-Giá trị `parent-1` hay `child-1` **không phải khóa so trùng**. Maven giải quyết phần này như XML DOM theo tên phần tử, không tự hiểu “danh sách tác vụ”, “bộ cờ compiler” hay “danh sách resources”.
+Values like `parent-1` or `child-1` are **not matching keys**. Maven resolves this as an XML DOM by element name, without inferring "task list", "compiler flags", or "resource list".
 
-### Ví dụ với tham số Compiler Plugin
+### Example with Compiler Plugin parameters
 
 Parent:
 
@@ -136,7 +136,7 @@ Child:
 </configuration>
 ~~~
 
-Kết quả:
+Result:
 
 ~~~xml
 <configuration>
@@ -145,13 +145,13 @@ Kết quả:
 </configuration>
 ~~~
 
-Đây là trường hợp merge mặc định **rất hợp lý**: child thay một option nhưng giữ `release=17` do parent quy định.
+This is a **very sensible** case of default merging: the child overrides one option while keeping `release=17` specified by the parent.
 
-**Lưu ý:** `items`/`properties` ở ví dụ đầu là tên giả để giải thích cơ chế XML, không phải tham số được bảo đảm tồn tại trong Maven Compiler Plugin.
+**Note:** `items`/`properties` in the first example are dummy names to explain the XML mechanism, not parameters guaranteed to exist in the Maven Compiler Plugin.
 
-## 4. combine.children="append": nối các phần tử con trực tiếp
+## 4. `combine.children="append"`: Concatenating Direct Child Elements
 
-Để giữ cả danh sách parent lẫn child, đặt attribute trong **child POM** tại node muốn ghép:
+To keep both parent and child lists, place the attribute in the **child POM** on the node to be combined:
 
 ~~~xml
 <configuration>
@@ -161,7 +161,7 @@ Kết quả:
 </configuration>
 ~~~
 
-Khi parent có hai item như ở mục 3, kết quả:
+When the parent has two items as in Section 3, the result is:
 
 ~~~xml
 <configuration>
@@ -173,14 +173,14 @@ Khi parent có hai item như ở mục 3, kết quả:
 </configuration>
 ~~~
 
-Quy tắc:
+Rules:
 
-1. **Parent children trước, child children sau.**
-2. Các phần tử **con trực tiếp** được nối làm siblings, không tự khử phần tử trùng nội dung.
-3. Attribute ảnh hưởng **nhánh chứa nó**, không tự chuyển toàn bộ nested XML thành append.
-4. Một plugin có thể không chấp nhận nhiều phần tử sau khi append nếu parameter chỉ cho phép một giá trị; cần đọc docs của plugin.
+1. **Parent children first, child children after.**
+2. **Direct child elements** are appended as siblings, without deduplicating elements with identical content.
+3. The attribute affects **the branch containing it**, without automatically turning all nested XML into append mode.
+4. A plugin may reject multiple elements after appending if the parameter only allows a single value; consult the plugin docs.
 
-### Ví dụ thực với Compiler Plugin
+### Real example with the Compiler Plugin
 
 Parent:
 
@@ -198,7 +198,7 @@ Child:
 </compilerArgs>
 ~~~
 
-Phần merged configuration chứa:
+The merged configuration section contains:
 
 ~~~xml
 <compilerArgs combine.children="append">
@@ -207,13 +207,13 @@ Phần merged configuration chứa:
 </compilerArgs>
 ~~~
 
-Compiler Plugin nhận cả hai option, khi tham số `compilerArgs` được dùng đúng cách. Nếu child cũng thêm `-Xlint:deprecation`, nó có thể xuất hiện **hai lần**; Maven không tự loại trùng do nội dung text giống nhau.
+The Compiler Plugin receives both options when the `compilerArgs` parameter is used properly. If the child also adds `-Xlint:deprecation`, it can appear **twice**; Maven does not deduplicate based on identical text content.
 
-### Khi nào append là lựa chọn đúng?
+### When is `append` the right choice?
 
-Phù hợp cho một danh sách plugin-specific mà việc thêm mục **có chủ đích và an toàn**: compiler flags, danh sách resource filters hoặc một tập Ant tasks. Không dùng append cho một nhánh mà plugin mong đợi chỉ chứa một mục duy nhất; XML hợp lệ chưa chắc plugin hiểu đúng.
+Appropriate for a plugin-specific list where adding items is **intentional and safe**: compiler flags, resource filter lists, or a set of Ant tasks. Do not use `append` on a branch where the plugin expects only a single entry; valid XML does not guarantee the plugin handles it properly.
 
-## 5. combine.self="override": thay toàn bộ nhánh được đánh dấu
+## 5. `combine.self="override"`: Replacing the Entire Annotated Branch
 
 Parent:
 
@@ -237,7 +237,7 @@ Child:
 </configuration>
 ~~~
 
-Kết quả:
+Result:
 
 ~~~xml
 <configuration>
@@ -248,9 +248,9 @@ Kết quả:
 </configuration>
 ~~~
 
-`combine.self="override"` ở `properties` loại toàn bộ **nội dung properties của parent** và giữ nhánh child. Nhưng `otherSetting` là **node anh em**, không bị xóa do override ở `properties`.
+`combine.self="override"` on `properties` discards all **parent `properties` contents** and keeps the child's branch. However, `otherSetting` is a **sibling node**, so it is not deleted by overriding `properties`.
 
-Ví dụ thực tế: parent có `<compilerArgs>` với deprecation warning và child muốn **thay** bằng unchecked warning:
+Practical example: parent has `<compilerArgs>` with deprecation warnings and child wants to **replace** it with unchecked warnings:
 
 ~~~xml
 <configuration>
@@ -260,13 +260,13 @@ Ví dụ thực tế: parent có `<compilerArgs>` với deprecation warning và 
 </configuration>
 ~~~
 
-Node `compilerArgs` child thay node tương ứng của parent, trong khi các option ở **nhánh anh em** như `<release>17</release>` có thể vẫn được kế thừa qua merge mặc định.
+The child's `compilerArgs` node replaces the parent's corresponding node, while options in **sibling branches** like `<release>17</release>` can still be inherited via default merging.
 
-**Nguyên tắc:** đánh dấu override ở **nhánh nhỏ nhất đủ để đạt ý định**. Đừng override cả configuration chỉ để bỏ một arg nếu parent còn quy tắc Java release, security scanning hoặc output bắt buộc.
+**Principle:** place `override` on the **smallest branch sufficient to express your intent**. Do not override the entire `<configuration>` just to drop one arg if the parent also defines mandatory Java release, security scanning, or output rules.
 
-## 6. Nếu đặt cả hai attribute trên cùng một node?
+## 6. What If Both Attributes Are Placed on the Same Node?
 
-Đây là ví dụ **không khuyến nghị**:
+This is a **discouraged** example:
 
 ~~~xml
 <items combine.children="append" combine.self="override">
@@ -274,26 +274,26 @@ Node `compilerArgs` child thay node tương ứng của parent, trong khi các o
 </items>
 ~~~
 
-Theo Apache Maven, **override thắng append**. Không có thao tác “nối rồi chỉ thay một nửa” có ý nghĩa ở đây.
+According to Apache Maven, **override wins over append**. There is no meaningful "append and then replace half" operation here.
 
-| Mong muốn | Cách dùng |
+| Intent | Usage |
 | --- | --- |
-| Giữ các node parent không có ở child, child ưu tiên khi cùng tên | Không khai combine; mặc định merge |
-| Nối toàn bộ danh sách parent rồi child | `combine.children="append"` |
-| Thay một nhánh parent bằng nhánh child | `combine.self="override"` |
-| Vừa append vừa override trên chính một phần tử | Không nên; override có ưu tiên |
-| Chặn plugin hoặc execution truyền từ parent sang child | `<inherited>false</inherited>`, không phải combine |
+| Keep parent nodes absent in child, child wins on same name | Omit combine; default merge |
+| Concatenate full parent list then child list | `combine.children="append"` |
+| Replace a parent branch with the child branch | `combine.self="override"` |
+| Both append and override on the exact same element | Avoid; override takes precedence |
+| Block plugin or execution propagation from parent to child | `<inherited>false</inherited>`, not combine |
 
-Có thể sử dụng append trên `compilerArgs` và override trên một **nhánh khác** của cùng configuration nếu plugin semantics yêu cầu.
+You can use `append` on `compilerArgs` and `override` on **another branch** of the same configuration if plugin semantics call for it.
 
-## 7. Phạm vi attribute và ba thế hệ POM
+## 7. Attribute Scope and Three Generations of POMs
 
-Hai sự thật cần đọc cùng nhau:
+Two facts must be read together:
 
-- `combine.children="append"` trên `items` chỉ quyết định hợp nhất **các phần tử con trực tiếp** của `items`. Nó **không tự lan xuống mọi node nested** như `items/item/flags/flag`.
-- Nhưng **combine hints có thể được kế thừa từ parent qua child rồi đến grandchild**. Nếu một ancestor để lại combine attribute trên một node, cách ghép node tương ứng ở thế hệ POM sau có thể tiếp tục bị ảnh hưởng.
+- `combine.children="append"` on `items` only governs merging **direct child elements** of `items`. It **does not automatically cascade to every nested node** such as `items/item/flags/flag`.
+- However, **combine hints can be inherited from parent through child down to grandchild**. If an ancestor leaves a combine attribute on a node, how that corresponding node merges in subsequent POM generations can continue to be affected.
 
-Minh họa:
+Illustration:
 
 ~~~text
 company-parent
@@ -309,18 +309,18 @@ service-app
     compilerArgs: -Xlint:fallthrough
 ~~~
 
-Nếu hint được inherited và không bị thay, effective compilerArgs ở tầng sâu có thể chứa nhiều args từ các thế hệ. Không đọc mỗi file `service-app/pom.xml` rồi kết luận chắc chắn nó chỉ có một arg.
+If the hint is inherited and not replaced, effective `compilerArgs` at the deepest level can contain multiple args across generations. Do not read `service-app/pom.xml` alone and conclude with certainty that it only has one arg.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- **Cây XML**: attribute không tự thay strategy của mọi descendant.
-- **Cây inheritance của các POM**: attribute trên cùng nhánh có thể còn tác dụng khi một thế hệ tiếp tục merge.
+- **XML tree**: the attribute does not automatically change the strategy for all descendants.
+- **POM inheritance tree**: the attribute on the same branch can remain active as another generation continues merging.
 
-Vì vậy, khi gặp kết quả “append dù child không ghi append”, hãy xem parent chain và effective POM.
+Therefore, when you see "append happened even though the child did not write append," inspect the parent chain and effective POM.
 
-## 8. Plugin-level config, execution-level config và inherited=false
+## 8. Plugin-Level Config, Execution-Level Config, and `inherited=false`
 
-Một plugin có thể khai:
+A plugin can declare:
 
 ~~~xml
 <plugin>
@@ -328,7 +328,7 @@ Một plugin có thể khai:
     <artifactId>maven-antrun-plugin</artifactId>
     <version>3.1.0</version>
     <configuration>
-        <!-- Tham số chung ở plugin level -->
+        <!-- Shared parameters at plugin level -->
     </configuration>
     <executions>
         <execution>
@@ -338,42 +338,42 @@ Một plugin có thể khai:
                 <goal>run</goal>
             </goals>
             <configuration>
-                <!-- Tham số riêng execution -->
+                <!-- Execution-specific parameters -->
             </configuration>
         </execution>
     </executions>
 </plugin>
 ~~~
 
-Đoạn này **chỉ minh họa cấu trúc**, không phải POM hoặc Ant target runnable. Trong dự án thật, plugin-level và execution-level configuration có thể được kết hợp khi goal chạy. Nếu parent đặt target trong execution còn child override **một target khác ở plugin-level**, kết quả có thể khác suy luận từ một tầng.
+This snippet **only illustrates structure**, not a runnable POM or Ant target. In real projects, plugin-level and execution-level configurations can combine when the goal runs. If the parent places a target inside an execution while the child overrides **a different target at plugin-level**, the result can differ from single-layer reasoning.
 
-Maven còn dùng **execution id** để merge executions giữa parent/child. Nếu parent có id `check-files`, child khai cùng id có thể điều chỉnh execution ấy. Nếu child khai id `child-files`, nó thường tạo **execution thứ hai**, không phải sửa execution cũ.
+Maven also uses **execution ID** to merge executions between parent/child. If parent has ID `check-files`, a child declaring the same ID can customize that execution. If the child declares ID `child-files`, it typically creates a **second execution** rather than modifying the existing one.
 
-### inherited=false không cùng nghĩa
+### `inherited=false` does not mean the same thing
 
-- `<inherited>false</inherited>` tại **plugin** ngăn khai báo plugin parent truyền xuống POM con.
-- `<inherited>false</inherited>` tại **execution** ngăn riêng execution đó truyền xuống, các execution khác còn có thể được kế thừa.
-- `combine.*` chỉ xử lý **XML của cấu hình đã được đưa vào quá trình merge**.
+- `<inherited>false</inherited>` at **plugin** level prevents the parent's plugin declaration from propagating down to child POMs.
+- `<inherited>false</inherited>` at **execution** level prevents only that execution from propagating down; other executions can still be inherited.
+- `combine.*` only processes **the XML of configurations already included in the merge**.
 
-Nếu một execution parent đã bị chặn inheritance, dùng `combine.children="append"` trong child không “khôi phục” execution bị chặn ấy. Tương tự, override target **không** tự làm AntRun ngừng chạy nếu execution vẫn được gắn vào phase.
+If a parent execution was blocked from inheritance, using `combine.children="append"` in the child does not "revive" that blocked execution. Likewise, overriding `target` **does not** stop AntRun from running if the execution remains bound to a phase.
 
-## 9. Thực hành: một dự án Java 17 có ba kiểu merge nhìn thấy bằng file
+## 9. Hands-on Practice: A Java 17 Project Showing All Three Merge Modes via Files
 
-Ta dùng **Maven AntRun Plugin 3.1.0** vì goal `run` có tham số `<target>` nhận Ant tasks. Parent tạo:
+We use **Maven AntRun Plugin 3.1.0** because its `run` goal has a `<target>` parameter accepting Ant tasks. The parent creates:
 
-- `shared.marker` bằng `touch`;
-- `parent.marker` bằng `echo`;
-- thư mục `target` bằng `mkdir`.
+- `shared.marker` via `touch`;
+- `parent.marker` via `echo`;
+- the `target` directory via `mkdir`.
 
-Child khai một `echo` tạo `child.marker`. Ta thay duy nhất một XML attribute trong `app/pom.xml` để quan sát:
+The child declares an `echo` creating `child.marker`. We change only a single XML attribute in `app/pom.xml` to observe:
 
-1. Merge mặc định: giữ `touch` của parent, child `echo` thay parent `echo` cùng tên.
-2. Append: giữ **tất cả task** parent rồi child.
-3. Override: chỉ còn những task child khai trong target.
+1. Default merge: keeps parent's `touch`, child `echo` replaces parent `echo` of the same name.
+2. Append: keeps **all tasks** from parent then child.
+3. Override: keeps only the tasks declared by the child in `target`.
 
-Java source và test giữ nguyên trong ba lần. Mục đích là kiểm tra **cấu hình plugin**, không phải viết một ứng dụng có business logic phức tạp.
+Java source and tests stay unchanged across all three runs. The goal is testing **plugin configuration**, not writing an application with complex business logic.
 
-### 9.1. Cây thư mục
+### 9.1. Directory tree
 
 ~~~text
 merge-demo/
@@ -385,9 +385,9 @@ merge-demo/
         └── test/java/vn/example/merge/AppTest.java
 ~~~
 
-Bạn cần Maven 3.9.x, JDK 17+ và repository có thể giải quyết Maven plugins/JUnit. Tạo đúng các file sau và chạy lệnh từ thư mục `merge-demo`.
+You need Maven 3.9.x, JDK 17+, and a repository able to resolve Maven plugins/JUnit. Create the exact files below and run commands from the `merge-demo` directory.
 
-### 9.2. POM cha hoàn chỉnh: merge-demo/pom.xml
+### 9.2. Complete parent POM: `merge-demo/pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -461,18 +461,18 @@ Bạn cần Maven 3.9.x, JDK 17+ và repository có thể giải quyết Maven p
 </project>
 ~~~
 
-Giải thích:
+Explanation:
 
-- `packaging=pom`: parent làm cấu hình/aggregator, không tạo JAR ứng dụng.
-- `modules`: reactor tìm module `app`; không tự tạo inheritance.
-- `pluginManagement`: quản lý các plugin dùng cho lifecycle `jar` của child.
-- AntRun nằm ở `build/plugins`, có execution `make-markers` tại phase `validate`, nên goal `antrun:run` được gọi khi build đi qua phase ấy.
-- AntRun `<configuration><target>` nằm ở **plugin-level**, không nằm trong execution. Điều này làm phần merge trong demo dễ quan sát hơn.
-- `${project.build.directory}` dùng đường dẫn `target` của project hiệu lực. Parent và child có hai thư mục target riêng.
-- `mkdir` tạo thư mục trước khi các task ghi file; `touch` tạo shared.marker, `echo` ghi parent.marker.
-- Không có `<inherited>false</inherited>`; execution được truyền xuống child theo mặc định.
+- `packaging=pom`: parent acts as configuration/aggregator, not building an application JAR.
+- `modules`: reactor locates module `app`; does not create inheritance on its own.
+- `pluginManagement`: manages plugins used by the child's `jar` lifecycle.
+- AntRun sits in `build/plugins`, with execution `make-markers` at phase `validate`, so goal `antrun:run` is invoked when the build passes through that phase.
+- AntRun `<configuration><target>` is at **plugin-level**, not inside the execution. This makes merging in the demo easier to observe.
+- `${project.build.directory}` resolves to the `target` path of the effective project. Parent and child have two separate `target` directories.
+- `mkdir` creates the directory before tasks write files; `touch` creates `shared.marker`, and `echo` writes `parent.marker`.
+- There is no `<inherited>false</inherited>`; the execution is propagated down to the child by default.
 
-### 9.3. POM con hoàn chỉnh: merge-demo/app/pom.xml
+### 9.3. Complete child POM: `merge-demo/app/pom.xml`
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -529,16 +529,16 @@ Giải thích:
 </project>
 ~~~
 
-Đọc cấu hình đúng cách:
+Reading the configuration properly:
 
-- `<parent>` của app trỏ đến `merge-parent:1.0.0`.
-- Child khai **cùng plugin identity** của AntRun nhưng không lặp version và execution. Nó nhận version `3.1.0` cùng execution `make-markers` từ parent.
-- Node `<target>` trong child hiện **không có combine attribute**. Đây là **trạng thái A — default merge**.
-- Child có `mkdir` riêng để bảo đảm thư mục tồn tại, kể cả khi khi merge các task parent không còn. Khi append, hai mkdir cùng mục tiêu có thể xuất hiện nhưng không hại trong demo.
-- JAR Plugin ở child nhận version từ parent pluginManagement; cấu hình manifest giúp `java -jar` chạy ứng dụng không có external runtime dependency.
-- JUnit Jupiter là **test dependency**, không phải Maven plugin; Surefire Plugin chạy JUnit theo lifecycle.
+- `app`'s `<parent>` points to `merge-parent:1.0.0`.
+- Child declares **the same plugin identity** for AntRun without repeating `version` and `execution`. It receives version `3.1.0` and execution `make-markers` from parent.
+- The `<target>` node in child currently has **no combine attribute**. This is **State A — default merge**.
+- Child has its own `mkdir` to guarantee the directory exists even when merging omits parent tasks. When appending, two `mkdir` tasks for the same target can appear, which is harmless in the demo.
+- JAR Plugin in child receives its version from parent `pluginManagement`; manifest configuration lets `java -jar` run the app with no external runtime dependencies.
+- JUnit Jupiter is a **test dependency**, not a Maven plugin; Surefire Plugin runs JUnit per lifecycle.
 
-### 9.4. Java source chạy được: App.java
+### 9.4. Runnable Java source: `App.java`
 
 File `app/src/main/java/vn/example/merge/App.java`:
 
@@ -562,13 +562,13 @@ public final class App {
 }
 ~~~
 
-Ứng dụng sử dụng API của JDK 17, không cần thư viện runtime ngoài. Stdout **chính xác** khi gọi `App.main`:
+The application uses JDK 17 APIs, needing no external runtime libraries. **Exact stdout** when invoking `App.main`:
 
 ~~~text
 Merge configuration OK: Maven
 ~~~
 
-### 9.5. Unit test: AppTest.java
+### 9.5. Unit test: `AppTest.java`
 
 File `app/src/test/java/vn/example/merge/AppTest.java`:
 
@@ -595,11 +595,11 @@ class AppTest {
 }
 ~~~
 
-Với POM đã khai đúng, Surefire chạy **2 tests PASS**, 0 failures/errors. Để so sánh ba kiểu merge, không cần chỉnh Java/test.
+With the POM properly declared, Surefire runs **2 tests PASS**, 0 failures/errors. To compare all three merge modes, no Java/test edits are needed.
 
-## 10. Thí nghiệm A — merge mặc định
+## 10. Experiment A — Default Merge
 
-Từ thư mục root `merge-demo`:
+From the `merge-demo` root directory:
 
 ~~~bash
 java -version
@@ -607,31 +607,31 @@ mvn -version
 mvn clean verify
 ~~~
 
-`clean` xóa output cũ của parent và app, rồi `verify` chạy đến phase cần thiết của default lifecycle. AntRun goal `run` sẽ thực hiện ở phase `validate` của parent và app. Compiler/Surefire/JAR goal làm phần việc của module `jar`.
+`clean` deletes old outputs of parent and `app`, then `verify` runs up to the required phase of the default lifecycle. AntRun goal `run` executes at the `validate` phase of both parent and `app`. Compiler/Surefire/JAR goals do their work on the `jar` module.
 
-Với cấu hình mặc định, phần target của child được merge theo tên:
+With default configuration, the child's target section is merged by name:
 
-- `mkdir`: parent và child đều có, child có node cùng tên nên node child có ưu tiên.
-- `touch`: chỉ có ở parent, được giữ để tạo `shared.marker`.
-- `echo`: parent và child đều có, child `echo` thay parent `echo` trong default merge.
+- `mkdir`: present in both parent and child; child's same-named node takes precedence.
+- `touch`: present only in parent; preserved to create `shared.marker`.
+- `echo`: present in both parent and child; child `echo` replaces parent `echo` under default merging.
 
-Do đó sau build sạch:
+Therefore, after a clean build:
 
-| Marker | Root parent | app child |
+| Marker | Root parent | `app` child |
 | --- | --- | --- |
-| `shared.marker` | **Có** | **Có** |
-| `parent.marker` | **Có** | **Không** |
-| `child.marker` | **Không** | **Có** |
+| `shared.marker` | **Yes** | **Yes** |
+| `parent.marker` | **Yes** | **No** |
+| `child.marker` | **No** | **Yes** |
 
-Các file nằm tại `target/<marker>` ở root và `app/target/<marker>` tại app. Kết quả này chỉ đúng khi đã chạy **một lần build sạch**; không dùng file còn sót từ build trước để suy luận.
+Files reside at `target/<marker>` at the root and `app/target/<marker>` in `app`. This outcome only holds after running **a clean build**; do not infer from leftover files from prior builds.
 
-JAR nằm ở:
+The JAR is at:
 
 ~~~text
 app/target/app-1.0.0.jar
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 java -jar app/target/app-1.0.0.jar
@@ -643,22 +643,22 @@ Stdout:
 Merge configuration OK: Maven
 ~~~
 
-Việc AntRun tạo marker và stdout của `java -jar` là hai đầu ra độc lập. Test PASS xác nhận mã Java, còn file marker xác nhận việc merge/goal AntRun.
+AntRun creating markers and `java -jar` stdout are two independent outputs. Passing tests verify the Java code, while marker files verify AntRun merging/goal execution.
 
-### Xem effective POM của app
+### Inspecting `app`'s effective POM
 
 ~~~bash
 mvn -pl :app help:effective-pom
 mvn -pl :app help:effective-pom -Dverbose
 ~~~
 
-Trong plugin `maven-antrun-plugin`, tìm `<configuration><target>`. Với thí nghiệm A, bạn cần thấy logic `mkdir`, `touch shared.marker`, `echo child.marker`; không có task ghi parent.marker trong app.
+Inside the `maven-antrun-plugin` plugin, find `<configuration><target>`. For Experiment A, you should see `mkdir`, `touch shared.marker`, and `echo child.marker`; there is no task writing `parent.marker` in `app`.
 
-`-Dverbose` giúp truy nguồn một số khai báo. Không đếm số lần xuất hiện chuỗi `parent.marker` ở toàn output POM nếu nó còn trong comments/metadata; kiểm tra **target hiệu lực của đúng plugin**.
+`-Dverbose` helps trace the origin of declarations. Do not count occurrences of the string `parent.marker` across the entire POM output if it appears inside comments/metadata; inspect the **effective target of that specific plugin**.
 
-## 11. Thí nghiệm B — nối danh sách bằng combine.children="append"
+## 11. Experiment B — Concatenating Lists with `combine.children="append"`
 
-Trong `app/pom.xml`, **chỉ đổi target của AntRun** thành:
+In `app/pom.xml`, **only change AntRun's target** to:
 
 ~~~xml
 <target combine.children="append">
@@ -668,49 +668,49 @@ Trong `app/pom.xml`, **chỉ đổi target của AntRun** thành:
 </target>
 ~~~
 
-Đừng thêm attribute vào parent và đừng sửa execution id `make-markers`.
+Do not add attributes to the parent and do not modify execution ID `make-markers`.
 
-Phần target trong effective POM của app bây giờ tương đương:
+The `target` section in `app`'s effective POM is now equivalent to:
 
 ~~~xml
 <target combine.children="append">
-    <!-- Tasks parent -->
+    <!-- Parent tasks -->
     <mkdir dir="${project.build.directory}"/>
     <touch file="${project.build.directory}/shared.marker"/>
     <echo file="${project.build.directory}/parent.marker"
           message="PARENT"/>
 
-    <!-- Tasks child được nối sau -->
+    <!-- Child tasks appended after -->
     <mkdir dir="${project.build.directory}"/>
     <echo file="${project.build.directory}/child.marker"
           message="CHILD"/>
 </target>
 ~~~
 
-Những comment ở snippet này chỉ giải thích **nguồn gốc task**, không nhất thiết được in bởi Help Plugin. Thứ tự parent trước, child sau là quy tắc của append. Hai `mkdir` cùng xuất hiện vì append **không lọc trùng**.
+Comments in this snippet only explain **task origin** and are not necessarily printed by Help Plugin. Parent-first, child-second ordering is the rule of `append`. Two `mkdir` tasks appear because `append` **does not deduplicate**.
 
-Chạy:
+Run:
 
 ~~~bash
 mvn clean verify
 mvn -pl :app help:effective-pom
 ~~~
 
-Kết quả marker:
+Marker results:
 
-| Marker | Root parent | app child |
+| Marker | Root parent | `app` child |
 | --- | --- | --- |
-| `shared.marker` | Có | **Có** |
-| `parent.marker` | Có | **Có** |
-| `child.marker` | Không | **Có** |
+| `shared.marker` | Yes | **Yes** |
+| `parent.marker` | Yes | **Yes** |
+| `child.marker` | No | **Yes** |
 
-So với mặc định, **app/target/parent.marker giờ cũng xuất hiện**. Đây là bằng chứng hữu hình rằng child đã giữ task `echo` của parent **và** thêm task `echo` của mình.
+Compared to default, **`app/target/parent.marker` now appears as well**. This is tangible proof that the child retained the parent's `echo` task **and** added its own `echo` task.
 
-**Lưu ý vận hành:** trong dự án thật, nối một tác vụ sinh mã hoặc gửi dữ liệu có thể chạy trùng và gây lỗi. Chỉ dùng append khi cả hai phần là danh sách thật sự có thể thực hiện nối.
+**Operational note:** in real projects, appending a code-generation or data-sending task can cause duplicate runs and errors. Use `append` only when both sides are genuinely safe to concatenate as a list.
 
-## 12. Thí nghiệm C — thay target bằng combine.self="override"
+## 12. Experiment C — Replacing the Target with `combine.self="override"`
 
-Đổi target của AntRun **ở child** sang:
+Change AntRun's target **in the child** to:
 
 ~~~xml
 <target combine.self="override">
@@ -720,42 +720,42 @@ So với mặc định, **app/target/parent.marker giờ cũng xuất hiện**. 
 </target>
 ~~~
 
-Không để đồng thời `combine.children="append"` trên node ấy. Bây giờ target child thay **toàn bộ** target của parent: `touch shared.marker` và `echo parent.marker` của parent không được ghép vào app.
+Do not simultaneously leave `combine.children="append"` on that node. Now the child target replaces the parent's **entire** target: the parent's `touch shared.marker` and `echo parent.marker` are not merged into `app`.
 
-Chạy:
+Run:
 
 ~~~bash
 mvn clean verify
 mvn -pl :app help:effective-pom
 ~~~
 
-Kết quả:
+Results:
 
-| Marker | Root parent | app child |
+| Marker | Root parent | `app` child |
 | --- | --- | --- |
-| `shared.marker` | Có | **Không** |
-| `parent.marker` | Có | **Không** |
-| `child.marker` | Không | **Có** |
+| `shared.marker` | Yes | **No** |
+| `parent.marker` | Yes | **No** |
+| `child.marker` | No | **Yes** |
 
-`mkdir` trong child là bắt buộc đối với demo này: khi override target, bạn không còn có thể dựa vào `mkdir` parent để tạo output directory.
+`mkdir` in the child is mandatory for this demo: when overriding `target`, you can no longer rely on the parent's `mkdir` to create the output directory.
 
-**Quan sát quan trọng:** AntRun trong app **vẫn chạy** ở phase `validate`. `combine.self="override"` **không tắt execution**. Nó chỉ thay nội dung target được thực thi.
+**Important observation:** AntRun in `app` **still runs** at the `validate` phase. `combine.self="override"` **does not disable the execution**. It only replaces the `target` content being executed.
 
-### Khôi phục sau bài tập
+### Restoring after the exercise
 
-Thay `<target combine.self="override">` trở lại `<target>` trong `app/pom.xml`, rồi chạy `mvn clean verify` để trở về trạng thái A. Đừng sửa parent, Java source hoặc JUnit đồng thời với thao tác này.
+Change `<target combine.self="override">` back to `<target>` in `app/pom.xml`, then run `mvn clean verify` to return to State A. Do not edit the parent, Java source, or JUnit simultaneously with this step.
 
-## 13. Bảng so sánh ba trạng thái
+## 13. Comparison Table of the Three States
 
-| Target ở app | app/shared.marker | app/parent.marker | app/child.marker | Kết quả |
+| Target in `app` | `app/shared.marker` | `app/parent.marker` | `app/child.marker` | Outcome |
 | --- | --- | --- | --- | --- |
-| `<target>` | Có | Không | Có | Merge XML mặc định: task parent không trùng tên được giữ |
-| `<target combine.children="append">` | Có | Có | Có | Nối tất cả task parent rồi child |
-| `<target combine.self="override">` | Không | Không | Có | Dùng duy nhất những task trong target child |
+| `<target>` | Yes | No | Yes | Default XML merge: non-colliding parent tasks are kept |
+| `<target combine.children="append">` | Yes | Yes | Yes | Concatenates all parent tasks then child tasks |
+| `<target combine.self="override">` | No | No | Yes | Uses exclusively tasks in the child target |
 
-### 13.1. Lệnh kiểm tra trên Linux/macOS
+### 13.1. Verification commands on Linux/macOS
 
-Sau mỗi `mvn clean verify`:
+After each `mvn clean verify`:
 
 ~~~bash
 test -f app/target/shared.marker && echo "shared=yes" || echo "shared=no"
@@ -763,7 +763,7 @@ test -f app/target/parent.marker && echo "parent=yes" || echo "parent=no"
 test -f app/target/child.marker && echo "child=yes" || echo "child=no"
 ~~~
 
-Kết quả với **mặc định**:
+Result for **default**:
 
 ~~~text
 shared=yes
@@ -771,7 +771,7 @@ parent=no
 child=yes
 ~~~
 
-Với **append**:
+For **append**:
 
 ~~~text
 shared=yes
@@ -779,7 +779,7 @@ parent=yes
 child=yes
 ~~~
 
-Với **override**:
+For **override**:
 
 ~~~text
 shared=no
@@ -787,7 +787,7 @@ parent=no
 child=yes
 ~~~
 
-### 13.2. Lệnh kiểm tra trên Windows PowerShell
+### 13.2. Verification commands on Windows PowerShell
 
 ~~~powershell
 "shared=$(Test-Path 'app\target\shared.marker')"
@@ -795,21 +795,21 @@ child=yes
 "child=$(Test-Path 'app\target\child.marker')"
 ~~~
 
-PowerShell in `True` hoặc `False` thay vì `yes/no`. Nội dung file tạo bởi `echo` có thể đọc bằng:
+PowerShell prints `True` or `False` instead of `yes/no`. The contents of files created by `echo` can be read with:
 
 ~~~powershell
 Get-Content 'app\target\child.marker'
 ~~~
 
-File `child.marker` có chữ `CHILD`; nếu `parent.marker` tồn tại thì chứa chữ `PARENT`. Số newline có thể phụ thuộc cách Ant ghi file, không phải tiêu chí so sánh XML merge.
+File `child.marker` contains the word `CHILD`; if `parent.marker` exists, it contains `PARENT`. Trailing newlines may depend on how Ant writes files, which is not a criterion for comparing XML merges.
 
-### 13.3. Vì sao phải dùng clean?
+### 13.3. Why must `clean` be used?
 
-Nếu lần A đã tạo `app/target/shared.marker`, rồi lần C chỉ chạy `mvn verify`, marker cũ vẫn có thể nằm trên đĩa dù target mới không tạo nó nữa. Kết luận từ file cũ sẽ sai. Luôn dùng `mvn clean verify` trong các thí nghiệm và kiểm tra **log goal của đúng lần chạy**.
+If Run A created `app/target/shared.marker`, and then Run C only runs `mvn verify`, the old marker can remain on disk even though the new target no longer creates it. Conclusions from stale files would be wrong. Always use `mvn clean verify` in these experiments and inspect the **goal log of that exact run**.
 
-## 14. Nếu cấu hình nằm ở execution thay vì plugin?
+## 14. What If Configuration Is Inside an Execution Instead of the Plugin?
 
-Có thể đặt `<configuration>` bên trong một execution:
+`<configuration>` can be placed inside an execution:
 
 ~~~xml
 <plugin>
@@ -823,7 +823,7 @@ Có thể đặt `<configuration>` bên trong một execution:
             <goals><goal>run</goal></goals>
             <configuration>
                 <target>
-                    <!-- Ant tasks của execution -->
+                    <!-- Ant tasks of the execution -->
                 </target>
             </configuration>
         </execution>
@@ -831,18 +831,18 @@ Có thể đặt `<configuration>` bên trong một execution:
 </plugin>
 ~~~
 
-Đây là **snippet vị trí**, không phải ví dụ runnable độc lập. Để thay configuration của execution parent từ child:
+This is a **placement snippet**, not a standalone runnable example. To modify a parent execution's configuration from a child:
 
-- Child cần khai **cùng plugin identity**.
-- Child cần dùng **cùng execution id `write-files`** nếu muốn chỉnh execution đó.
-- `combine.*` đặt trên **đúng node bên trong execution configuration**.
-- Phải kiểm tra plugin-level configuration có tương tác với execution-level configuration hay không.
+- The child must declare the **same plugin identity**.
+- The child must use the **same execution ID `write-files`** if modifying that execution.
+- `combine.*` is placed on the **exact node inside the execution configuration**.
+- You must check whether plugin-level configuration interacts with execution-level configuration.
 
-Nếu child đặt id `child-files` khác `write-files`, Maven có thể coi đó là **một execution mới**, khiến goal chạy hai lần. `combine.children` trên node `target` không thay thế quy tắc ghép executions theo id.
+If the child sets ID `child-files` instead of `write-files`, Maven can treat it as **a new execution**, causing the goal to run twice. `combine.children` on the `target` node does not replace the rule of matching executions by ID.
 
-## 15. Dùng combine.* trong pluginManagement có ý nghĩa gì?
+## 15. What Does Using `combine.*` in `pluginManagement` Mean?
 
-Parent có thể quản lý Compiler Plugin:
+The parent can manage the Compiler Plugin:
 
 ~~~xml
 <build>
@@ -865,7 +865,7 @@ Parent có thể quản lý Compiler Plugin:
 </build>
 ~~~
 
-Child muốn bổ sung flag:
+Child wants to add a flag:
 
 ~~~xml
 <build>
@@ -883,9 +883,9 @@ Child muốn bổ sung flag:
 </build>
 ~~~
 
-Khi plugin được dùng ở child và management của parent áp dụng, cấu hình cuối có `release=17`, `showWarnings=true` cùng hai compiler args `-Xlint:deprecation` và `-Xlint:unchecked`.
+When the plugin is used in the child and parent management applies, the final configuration has `release=17`, `showWarnings=true`, and both compiler args `-Xlint:deprecation` and `-Xlint:unchecked`.
 
-Nếu child muốn thay cờ cũ, dùng:
+If the child wants to replace the old flag, use:
 
 ~~~xml
 <compilerArgs combine.self="override">
@@ -893,105 +893,105 @@ Nếu child muốn thay cờ cũ, dùng:
 </compilerArgs>
 ~~~
 
-Điều này chỉ thay compilerArgs, **không tự xóa release=17** ở nhánh anh em.
+This replaces only `compilerArgs`, **without deleting `release=17`** in the sibling branch.
 
-**Nhớ rằng:** một plugin chỉ được liệt kê trong `pluginManagement` **không tự tạo một goal execution mới**. Compiler Plugin có binding chuẩn ở `jar` lifecycle nên thường được dùng; với plugin không có binding như AntRun, bạn cần `build/plugins` + execution hoặc gọi goal phù hợp.
+**Remember:** merely listing a plugin in `pluginManagement` **does not create a new goal execution on its own**. Compiler Plugin has a standard binding in the `jar` lifecycle so it is normally used; for plugins without a binding such as AntRun, you need `build/plugins` + an execution or an appropriate goal invocation.
 
-## 16. Tám lỗi thường gặp
+## 16. Eight Common Errors
 
-| Hiện tượng | Nguyên nhân | Khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Child mất item parent trong danh sách | Default merge theo tên | Cân nhắc append ở đúng node danh sách |
-| Child giữ cả item parent khi muốn bỏ | Append đang hoạt động, có thể inherited từ ancestor | Dùng override ở nhánh cần thay |
-| Child mất thêm cấu hình bắt buộc | Override ở nhánh quá rộng | Thu hẹp override hoặc khai lại những tham số cần |
-| Ghi cả append lẫn override nhưng không thấy parent | Override thắng | Chỉ giữ một attribute theo ý định |
-| Plugin chạy hai execution | Child dùng execution id mới hoặc có binding thêm | Kiểm tra execution ids và log |
-| Child không nhận plugin của parent | Không có parent đúng hoặc plugin/exec `inherited=false` | Kiểm tra POM inheritance và effective POM |
-| XML hợp lệ nhưng plugin báo unknown parameter | Attribute/node đặt sai cấp, hoặc tên parameter không được plugin hỗ trợ | Xem plugin docs/Help Plugin describe |
-| Marker còn sau khi bỏ task | Output cũ trong target | `mvn clean verify` rồi kiểm tra lại |
+| Child loses parent items in a list | Default merge by name | Consider `append` on the right list node |
+| Child retains parent items when trying to remove them | `append` is active, possibly inherited from an ancestor | Use `override` on the branch to replace |
+| Child loses extra mandatory settings | `override` placed on too broad a branch | Narrow the `override` or redeclare needed parameters |
+| Wrote both `append` and `override` yet parent items are gone | Override wins | Keep only the single attribute matching intent |
+| Plugin runs two executions | Child uses a new execution ID or has an extra binding | Check execution IDs and logs |
+| Child does not receive parent plugin | Missing valid parent or plugin/exec has `inherited=false` | Check POM inheritance and effective POM |
+| Valid XML yet plugin reports unknown parameter | Attribute/node placed at wrong level, or parameter name unsupported by plugin | Check plugin docs/Help Plugin `describe` |
+| Marker remains after removing task | Stale output in `target` | Run `mvn clean verify` and check again |
 
-Ngoài ra, CI có thể chạy Maven/JDK hoặc active profiles khác laptop. Nếu cùng POM mà build khác, hãy đối chiếu `mvn -version`, effective POM, phiên bản plugin, profile, settings và đầu ra thực tế.
+In addition, CI may run different Maven/JDK versions or active profiles than a laptop. If the same POM builds differently, compare `mvn -version`, effective POM, plugin versions, profiles, settings, and actual outputs.
 
-### Không nhầm với dependencyManagement
+### Do not confuse with `dependencyManagement`
 
-`dependencyManagement` giải quyết phiên bản/cấu hình của **project dependencies**, không điều khiển XML merge của plugin bằng cách thêm `combine.*` vào dependency declarations. `pluginManagement` quản lý **build plugin**, còn `combine.*` làm nhiệm vụ merge những tham số bên trong plugin configuration.
+`dependencyManagement` resolves versions/configurations of **project dependencies**, not controlling plugin XML merging by adding `combine.*` to dependency declarations. `pluginManagement` manages **build plugins**, while `combine.*` handles merging parameters inside plugin configurations.
 
-Để tránh nhầm:
+To avoid confusion:
 
-- Plugin version: `build/plugins` hoặc `pluginManagement`.
+- Plugin version: `build/plugins` or `pluginManagement`.
 - Dependency version: `dependencies`/`dependencyManagement`/BOM.
-- Quyền kế thừa plugin/execution: `inherited`.
-- Hợp nhất XML plugin config: `combine.self`/`combine.children`.
-- Thời điểm goal chạy: lifecycle binding và execution phase.
+- Plugin/execution inheritance permission: `inherited`.
+- Plugin XML config merging: `combine.self`/`combine.children`.
+- When a goal runs: lifecycle binding and execution phase.
 
-## 17. Quy trình kiểm chứng trước khi merge PR
+## 17. Verification Workflow Before Merging a PR
 
-1. **Xác định POM cha/con** và cùng plugin `groupId:artifactId`; đừng nhầm `modules` với inheritance.
-2. **Đọc cấu hình parent** và child của cùng plugin, gồm pluginManagement và execution-level config.
-3. **Chỉ rõ node thay đổi**. Mục tiêu là nối danh sách, thay nhánh hay chỉ đổi một giá trị?
-4. **Dự đoán merged XML** theo mặc định/append/override, ghi lại phần parent cần được giữ.
-5. **Xem effective POM** của đúng module:
+1. **Identify parent/child POMs** and matching plugin `groupId:artifactId`; do not confuse `modules` with inheritance.
+2. **Read parent and child configuration** for the same plugin, including `pluginManagement` and execution-level configs.
+3. **Pinpoint the changing node.** Is the intent to append a list, replace a branch, or change just one value?
+4. **Predict the merged XML** under default/append/override, noting parent parts that must be preserved.
+5. **Inspect the effective POM** of the exact module:
 
    ~~~bash
    mvn -pl :app help:effective-pom
    mvn -pl :app help:effective-pom -Dverbose
    ~~~
 
-6. **Chạy build sạch** và kiểm tra log/plugin outputs:
+6. **Run a clean build** and check logs/plugin outputs:
 
    ~~~bash
    mvn clean verify
    java -jar app/target/app-1.0.0.jar
    ~~~
 
-7. **Đối chiếu marker và test** với bảng mục 13; test PASS không tự chứng minh task merge đúng.
-8. **Kiểm tra parent chain** nếu attribute combine không nằm ngay trong child đang đọc.
-9. **Review duplicate tasks/options** khi dùng append; review cấu hình bị mất khi dùng override.
-10. **Chỉ sửa một yếu tố mỗi lần**, không đồng thời đổi Java version, plugin version, phase và merge strategy.
+7. **Cross-check markers and tests** against the Section 13 table; passing tests alone do not prove tasks merged properly.
+8. **Check the parent chain** if a combine attribute does not appear directly in the child being read.
+9. **Review duplicate tasks/options** when using `append`; review lost settings when using `override`.
+10. **Change one factor at a time**, without simultaneously altering Java version, plugin version, phase, and merge strategy.
 
-Không cần bật Maven debug `-X` nếu effective POM và output đã đủ. Khi phải debug, rà soát log trước khi chia sẻ vì có thể chứa đường dẫn, hostname repository hoặc properties nội bộ.
+There is no need to enable Maven `-X` debug if effective POM and outputs suffice. When debugging is required, review logs before sharing because they may contain paths, repository hostnames, or internal properties.
 
-## 18. Bài tập và đáp án định hướng
+## 18. Exercises and Guided Answers
 
-**Bài tập A — Merge mặc định.** Parent có `<options><option>A</option><option>B</option></options>` và `<format>strict</format>`. Child có `<options><option>C</option></options>`. Hãy dự đoán: danh sách option của child thay option parent trong trường hợp này, nhưng `format=strict` vẫn còn vì child không ghi format.
+**Exercise A — Default merge.** Parent has `<options><option>A</option><option>B</option></options>` and `<format>strict</format>`. Child has `<options><option>C</option></options>`. Predict: the child's option list replaces the parent's options in this case, while `format=strict` remains because the child did not specify `format`.
 
-**Bài tập B — Append.** Đặt `combine.children="append"` trên node options của child. Dự đoán `A, B, C` theo đúng thứ tự. Nếu child còn chứa `A` thì sao? Maven có thể giữ **hai A**, không tự khử trùng.
+**Exercise B — Append.** Put `combine.children="append"` on the child's `options` node. Predict `A, B, C` in exact order. What if the child also contains `A`? Maven can keep **two `A`s**, without deduplicating.
 
-**Bài tập C — Override.** Đặt `combine.self="override"` trên node options của child. Kết quả chỉ còn `C` trong options; node format bên ngoài vẫn được giữ.
+**Exercise C — Override.** Put `combine.self="override"` on the child's `options` node. Only `C` remains inside `options`; the outer `format` node is still preserved.
 
-**Bài tập D — Chạy cấu hình mẫu.** Dựng `merge-demo` đúng POM/Java/test, chạy `mvn clean verify` và `java -jar app/target/app-1.0.0.jar`. Ghi 2 tests PASS, stdout và marker ở trạng thái A.
+**Exercise D — Run the sample setup.** Build `merge-demo` with the exact POM/Java/test, run `mvn clean verify` and `java -jar app/target/app-1.0.0.jar`. Record 2 tests PASS, stdout, and markers in State A.
 
-**Bài tập E — Thay một attribute.** Đổi target child sang `combine.children="append"`, build sạch. Xác nhận cả ba file `shared.marker`, `parent.marker`, `child.marker` có ở app, đối chiếu effective POM.
+**Exercise E — Change one attribute.** Change the child's target to `combine.children="append"` and do a clean build. Confirm all three files `shared.marker`, `parent.marker`, and `child.marker` exist in `app`, and compare with the effective POM.
 
-**Bài tập F — Thay cả nhánh.** Đổi target child sang `combine.self="override"`, build sạch. Chứng minh chỉ `child.marker` có trong app, trong khi parent root vẫn có hai marker của mình.
+**Exercise F — Replace the whole branch.** Change the child's target to `combine.self="override"` and do a clean build. Prove only `child.marker` exists in `app`, while the parent root still has its two markers.
 
-**Bài tập G — Compiler flags.** Parent có `-Xlint:deprecation`, child có `-Xlint:unchecked`. So sánh merged `compilerArgs` với mặc định, append và override. Giải thích vì sao `release=17` ở sibling node có thể vẫn còn.
+**Exercise G — Compiler flags.** Parent has `-Xlint:deprecation`, child has `-Xlint:unchecked`. Compare merged `compilerArgs` under default, append, and override. Explain why `release=17` in a sibling node can remain.
 
-**Bài tập H — inherited=false.** Nếu parent chặn inheritance của AntRun Plugin, target child có append có thể ghép lại execution parent đã bị chặn không? Không. Muốn goal chạy, child cần cấu hình plugin/execution phù hợp.
+**Exercise H — `inherited=false`.** If the parent blocks inheritance of the AntRun Plugin, can a child target with `append` re-merge the blocked parent execution? No. For the goal to run, the child needs an appropriate plugin/execution configuration.
 
-**Bài tập I — Ba thế hệ POM.** Một tổ tiên có `combine.children="append"` ở `compilerArgs`. Vì sao POM cháu không ghi attribute nhưng effective config vẫn có thể nối args? Vì combine hint có thể được inherited theo cùng nhánh.
+**Exercise I — Three generations of POMs.** An ancestor has `combine.children="append"` on `compilerArgs`. Why does a grandchild POM without the attribute still append args in effective config? Because combine hints can be inherited along the same branch.
 
-**Bài tập J — Review PR.** Một PR thêm `combine.self="override"` vào `compilerArgs`. Hãy liệt kê những cờ parent bị mất, những sibling vẫn còn, các test cần chạy và cách xác minh bằng `help:effective-pom`.
+**Exercise J — PR review.** A PR adds `combine.self="override"` to `compilerArgs`. List which parent flags are lost, which siblings remain, which tests to run, and how to verify with `help:effective-pom`.
 
-### Tự kiểm tra
+### Self-check
 
-Bạn đạt yêu cầu khi giải thích được:
+You have met the objectives when you can explain:
 
-- Maven mặc định **merge theo tên phần tử XML**.
-- `combine.children="append"` là **nối con parent rồi con child**, không tự bỏ trùng.
-- `combine.self="override"` là **thay trọn nhánh** đang gắn attribute, không xóa plugin.
-- Hai attribute trên cùng node **không kết hợp thành chiến lược thứ ba**; override thắng.
-- Attribute không tự đệ quy xuống nested nodes, nhưng có thể được inherited qua nhiều POM.
-- `inherited=false`, `pluginManagement`, execution id và lifecycle phase là những cơ chế khác.
-- Không suy luận cấu hình cuối từ chỉ một snippet khi có parent/profile/management; hãy xem effective POM và chạy kiểm chứng.
+- Maven defaults to **merging by XML element name**.
+- `combine.children="append"` means **appending parent children then child children**, without deduplicating.
+- `combine.self="override"` means **replacing the entire branch** bearing the attribute, without deleting the plugin.
+- Both attributes on the same node **do not combine into a third strategy**; override wins.
+- Attributes do not cascade recursively down to nested nodes, yet can be inherited across multiple POMs.
+- `inherited=false`, `pluginManagement`, execution ID, and lifecycle phase are separate mechanisms.
+- Never infer final configuration from a single snippet when parent/profile/management exist; inspect the effective POM and run verification.
 
-**Ghi nhớ:** *append để nối, override để thay, không khai gì thì merge theo tên*. Luôn chọn đúng nhánh XML và xác minh trên module thực tế.
+**Remember:** *append to concatenate, override to replace, omit both to merge by element name*. Always pick the right XML branch and verify on the actual module.
 
-## 19. Tài liệu chính thức để đọc thêm
+## 19. Official Documentation for Further Reading
 
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): *Default plugin configuration inheritance* và *Advanced configuration inheritance*, ví dụ và quy tắc `combine.children`/`combine.self`.
-- [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): cấu trúc plugin configuration, execution và inheritance.
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phase và plugin goals.
-- [Apache Maven AntRun Plugin 3.1.0 — Usage](https://maven.apache.org/plugins-archives/maven-antrun-plugin-3.1.0/usage.html): tham số `target`, Ant tasks và goal `run`.
-- [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): xem POM hiệu lực sau inheritance, management và profile.
-- [Apache Maven Compiler Plugin 3.14.1](https://maven.apache.org/plugins-archives/maven-compiler-plugin-3.14.1/): thông tin về `release`, `compilerArgs` và các goal biên dịch.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): *Default plugin configuration inheritance* and *Advanced configuration inheritance*, examples and rules for `combine.children`/`combine.self`.
+- [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html): structure of plugin configuration, executions, and inheritance.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phases and plugin goals.
+- [Apache Maven AntRun Plugin 3.1.0 — Usage](https://maven.apache.org/plugins-archives/maven-antrun-plugin-3.1.0/usage.html): `target` parameter, Ant tasks, and `run` goal.
+- [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): viewing the effective POM after inheritance, management, and profiles.
+- [Apache Maven Compiler Plugin 3.14.1](https://maven.apache.org/plugins-archives/maven-compiler-plugin-3.14.1/): details on `release`, `compilerArgs`, and compilation goals.

@@ -1,337 +1,337 @@
-# Test deprecated, shadow và internal endpoint
+# Testing Deprecated, Shadow, and Internal Endpoints
 
-API có thể tồn tại lâu hơn phiên bản ứng dụng đã tạo ra nó. Một endpoint cũ được đánh dấu deprecated nhưng vẫn public, một route thử nghiệm bị quên sau khi release, hoặc một endpoint nội bộ chỉ được thiết kế cho service-to-service có thể trở thành đường truy cập ít được kiểm soát hơn API chính. Các endpoint này thường thiếu test mới, không còn owner rõ ràng, không xuất hiện trong tài liệu hiện hành hoặc được bảo vệ dựa trên giả định rằng chỉ mạng nội bộ mới gọi được.
+An API can outlive the application version that created it. An old endpoint marked deprecated yet still public, a test route forgotten after release, or an internal endpoint designed solely for service-to-service traffic can become an access path subjected to less scrutiny than the primary API. These endpoints often lack recent tests, lack clear owners, are absent from current documentation, or rely on the assumption that only the internal network can reach them.
 
-**Deprecated endpoint** là endpoint đã được công bố sẽ thay thế hoặc ngừng hỗ trợ nhưng vẫn còn hoạt động trong một giai đoạn. **Shadow endpoint** là route/API đang chạy nhưng không được quản lý đầy đủ trong inventory, contract hoặc quy trình release. **Internal endpoint** là endpoint dành cho workload, operator hoặc mạng nội bộ, không nhằm phục vụ caller Internet thông thường. Ba nhóm này có thể chồng lấn: một internal endpoint có thể trở thành shadow nếu không ai biết nó tồn tại; một endpoint deprecated có thể vẫn được gọi bởi mobile app cũ.
+A **deprecated endpoint** is an endpoint announced for replacement or retirement that remains active for a transition period. A **shadow endpoint** is a running route/API not fully managed in inventories, contracts, or release processes. An **internal endpoint** is an endpoint intended for internal workloads, operators, or private networks, not ordinary Internet callers. These three categories can overlap: an internal endpoint can become shadow if nobody knows it exists; a deprecated endpoint may still be called by outdated mobile apps.
 
-Trong phạm vi SECURITY_API_SECURITY, đánh giá phải tìm ra endpoint nào thực sự có thể truy cập, ai có thể gọi, dữ liệu/action nào được phép và đường đi nào có thể bỏ qua gateway hoặc policy chuẩn. Kiểm thử cần đối chiếu inventory, route trong ứng dụng, cấu hình gateway/ingress, service mesh, DNS/network exposure và telemetry. Mục tiêu là loại bỏ endpoint không cần thiết, đưa endpoint còn cần dùng về cùng baseline bảo mật và có bằng chứng rằng các route đã ngừng hỗ trợ không còn tạo ra đường bypass.
+Within `SECURITY_API_SECURITY`, assessments must uncover which endpoints are actually reachable, who can call them, which data/actions are allowed, and which paths can bypass the gateway or standard policies. Testing must reconcile inventories, in-application routes, gateway/ingress configs, service meshes, DNS/network exposure, and telemetry. The goal is to remove unnecessary endpoints, bring still-needed endpoints up to the same security baseline, and verify retired routes no longer create bypass paths.
 
-## 1. Phân biệt ba loại endpoint
+## 1. Distinguishing the Three Endpoint Types
 
-| Loại | Trạng thái | Rủi ro thường gặp |
+| Type | Status | Common Risks |
 |---|---|---|
-| Deprecated | Được biết và đã thông báo sẽ thay thế/ngừng hỗ trợ | Client cũ tiếp tục dùng; policy cũ không được cập nhật; endpoint bị quên sau ngày sunset |
-| Shadow | Đang tồn tại nhưng thiếu inventory/owner/contract hoặc không qua quy trình quản lý chuẩn | Không có security review, không có monitoring, route thử nghiệm bị public |
-| Internal | Được thiết kế cho service, operator hoặc mạng riêng | Tin mạng nội bộ quá mức; gateway bypass; thiếu authentication hoặc object authorization |
+| Deprecated | Known and announced for replacement/retirement | Legacy clients continue calling; old policies go un-updated; endpoints forgotten past sunset dates |
+| Shadow | Exists without inventory/owner/contract or outside standard governance | No security review, no monitoring, test routes exposed publicly |
+| Internal | Designed for services, operators, or private networks | Over-trusting internal networks; gateway bypass; missing authentication or object authorization |
 
-Không thể kết luận endpoint an toàn chỉ từ tên route, ví dụ /internal, /legacy, /debug hoặc /v1. Cần kiểm tra runtime behavior và network reachability. Tương tự, route không có trong OpenAPI không có nghĩa route không tồn tại; nó có thể được khai báo bằng framework annotation, router động, gateway rewrite hoặc service khác.
+Never conclude an endpoint is secure based on route names like `/internal`, `/legacy`, `/debug`, or `/v1`. Inspect runtime behavior and network reachability. Similarly, absence from OpenAPI does not mean a route does not exist; it may be registered via framework annotations, dynamic routers, gateway rewrites, or another service.
 
-### 1.1. Vì sao endpoint cũ và endpoint ẩn dễ bị bỏ sót?
+### 1.1. Why Are Old and Hidden Endpoints Easily Missed?
 
-- Team chỉ review route mới trong pull request, không kiểm kê route đang chạy.
-- Gateway có route cũ nhưng code/controller đã thay đổi, hoặc ngược lại.
-- Một service mở thêm management port mà inventory chỉ ghi application port.
-- Mobile app hoặc đối tác vẫn gọi endpoint cũ theo lịch release riêng.
-- Feature flag tắt giao diện nhưng backend route vẫn hoạt động.
-- Route thử nghiệm được thêm tạm để debug rồi không bị xóa.
-- Internal endpoint dựa vào source IP hoặc header do proxy truyền mà không xác minh caller.
-- Service có thể được gọi trực tiếp qua cluster IP, NodePort, load balancer hoặc DNS nội bộ.
-- API version cũ vẫn còn một authorization rule yếu hơn version mới.
+- Teams review only new routes in pull requests without auditing running routes.
+- Gateways retain old routes while controllers/code changed, or vice versa.
+- A service opens an extra management port while inventories list only the application port.
+- Mobile apps or partners continue calling old endpoints on separate release schedules.
+- Feature flags hide UI elements while backend routes remain active.
+- Temporary debug/test routes were added and never removed.
+- Internal endpoints rely on source IPs or proxy-forwarded headers without verifying callers.
+- Services are directly reachable via ClusterIP, NodePort, load balancers, or internal DNS.
+- Older API versions retain weaker authorization rules than newer versions.
 
-## 2. Xác định phạm vi đánh giá và quy tắc an toàn
+## 2. Defining Assessment Scope and Safety Rules
 
-Trước khi kiểm thử, xác định rõ môi trường, hostname, service, namespace, gateway, dải mạng và thời gian được phép. Dùng staging hoặc môi trường test có dữ liệu tổng hợp khi có thể. Nếu cần xác minh production exposure, ưu tiên request không gây side effect và phối hợp với owner vận hành.
+Before testing, clearly establish approved environments, hostnames, services, namespaces, gateways, network ranges, and test windows. Use staging or test environments with synthetic data whenever possible. If verifying production exposure is required, favor side-effect-free requests and coordinate with operations owners.
 
-Một assessment plan nên ghi:
+An assessment plan should document:
 
-- Mục tiêu: service/API nào, môi trường nào, domain và network zone nào.
-- Phạm vi: route, method, version, port, gateway và internal listener.
-- Identity test: anonymous, user thường, tenant admin, service account và operator.
-- Dữ liệu: synthetic tenant/object và canary marker, không dùng PII thật.
-- Kỹ thuật: inventory review, passive traffic analysis, authenticated route test và network reachability test.
-- Giới hạn: request rate, concurrency, payload size và thao tác không được thực hiện.
-- Thời gian: cửa sổ test và người liên hệ khi có ảnh hưởng.
-- Tiêu chí dừng: latency/5xx tăng, queue backlog, dữ liệu ngoài tenant xuất hiện hoặc side effect ngoài dự kiến.
+- Targets: which services/APIs, environments, domains, and network zones.
+- Scope: routes, methods, versions, ports, gateways, and internal listeners.
+- Test identities: anonymous, regular user, tenant admin, service account, and operator.
+- Data: synthetic tenants/objects and canary markers—no real PII.
+- Techniques: inventory reviews, passive traffic analysis, authenticated route tests, and network reachability checks.
+- Limits: request rates, concurrency, payload sizes, and prohibited operations.
+- Timing: test windows and contacts if impact occurs.
+- Stop criteria: latency/5xx spikes, queue backlogs, cross-tenant data appearing, or unintended side effects.
 
-Không chạy fuzzing, brute force, tải lớn hoặc gọi endpoint có thể gửi payment/email/xóa dữ liệu trên production nếu chưa có phê duyệt và giới hạn riêng. Với mục tiêu xác định endpoint có public hay không, thường chỉ cần kiểm tra handshake, status và response header an toàn.
+Do not run fuzzing, brute force, heavy load, or invoke endpoints that send payments/emails/delete data in production without explicit approval and dedicated safeguards. To check whether an endpoint is publicly reachable, verifying handshake, status, and safe response headers is typically sufficient.
 
-## 3. Lập inventory endpoint từ nhiều nguồn
+## 3. Building an Endpoint Inventory from Multiple Sources
 
-Không có một nguồn duy nhất phản ánh đầy đủ attack surface. Đối chiếu các nguồn độc lập để phát hiện route bị thiếu hoặc route không còn được sử dụng.
+No single source reflects the complete attack surface. Cross-check independent sources to uncover missing or unused routes.
 
-| Nguồn | Có thể phát hiện | Giới hạn |
+| Source | What Can Be Discovered | Limitations |
 |---|---|---|
-| OpenAPI/Swagger | Contract và endpoint đã công bố | Có thể thiếu route legacy, admin hoặc dynamic |
-| Source code/router | Controller, annotation, route registration | Không luôn phản ánh cấu hình runtime/gateway |
-| API gateway/ingress config | Public host/path/method và rewrite | Có thể bỏ sót service listener trực tiếp |
-| Service mesh/service registry | Service-to-service route và identity | Cần quyền đọc cấu hình cluster |
-| DNS, load balancer và firewall | Hostname/port/network reachability | Không mô tả đầy đủ semantics ứng dụng |
-| Access log/APM/tracing | Endpoint thực sự được gọi | Không thấy route chưa từng được gọi trong cửa sổ quan sát |
-| Client SDK/mobile binaries | Contract mà consumer cũ đang dùng | Không bao quát mọi integration |
-| Deployment manifests | Port, ingress, actuator và profile | Có thể khác cấu hình sau deploy |
-| Security test/DAST inventory | Route phát hiện được từ bên ngoài | Phụ thuộc credential, crawl coverage và role |
+| OpenAPI/Swagger | Contracts and published endpoints | May omit legacy, admin, or dynamic routes |
+| Source code/routers | Controllers, annotations, route registrations | Does not always match runtime/gateway config |
+| API gateway/ingress configs | Public hosts/paths/methods and rewrites | May miss direct service listeners |
+| Service mesh/service registry | Service-to-service routes and identities | Requires cluster configuration read access |
+| DNS, load balancers, and firewalls | Hostnames/ports/network reachability | Does not fully describe application semantics |
+| Access logs/APM/tracing | Actually invoked endpoints | Misses routes uninvoked within the observation window |
+| Client SDKs/mobile binaries | Contracts used by older consumers | Does not cover every integration |
+| Deployment manifests | Ports, ingress, actuators, and profiles | May differ from post-deploy runtime state |
+| Security test/DAST inventories | Externally discoverable routes | Depends on credentials, crawl coverage, and roles |
 
-### 3.1. Chuẩn hóa endpoint identity
+### 3.1. Normalizing Endpoint Identity
 
-Một endpoint record nên phân biệt:
+An endpoint record should distinguish:
 
-- Service và environment.
+- Service and environment.
 - Hostname/listener/port.
 - HTTP method.
-- Route template, ví dụ /v1/orders/{orderId}.
-- API version và operation ID.
-- Exposure class: public, partner, internal, management hoặc test-only.
+- Route template, e.g., `/v1/orders/{orderId}`.
+- API version and operation ID.
+- Exposure class: public, partner, internal, management, or test-only.
 - Authentication mechanism.
-- Function/object/tenant authorization policy.
-- Data classification và side effect.
-- Owner, consumer và lifecycle state.
-- Ngày review, deprecation và sunset nếu có.
+- Function/object/tenant authorization policies.
+- Data classification and side effects.
+- Owner, consumers, and lifecycle state.
+- Review, deprecation, and sunset dates if applicable.
 
-Không dùng URL thực chứa object ID làm định danh endpoint. Route template giúp đối chiếu code, gateway, metrics và test mà không tạo một entry cho mỗi resource.
+Never use concrete URLs containing object IDs as endpoint identifiers. Route templates reconcile code, gateways, metrics, and tests without creating a separate entry per resource.
 
-### 3.2. Đối chiếu chênh lệch
+### 3.2. Reconciling Discrepancies
 
-Tạo tập hợp route từ OpenAPI, router/runtime, gateway và traffic logs, sau đó phân loại:
+Construct route sets from OpenAPI, runtime routers, gateways, and traffic logs, then classify:
 
-- Có trong contract và runtime: endpoint đã được quản lý, cần review policy.
-- Có trong runtime nhưng thiếu contract: candidate shadow endpoint.
-- Có trong gateway nhưng backend không còn route: stale gateway mapping hoặc rewrite sai.
-- Có trong traffic nhưng không map được operation/owner: cần điều tra.
-- Có trong code nhưng không expose ở runtime: kiểm tra config và xác nhận có chủ đích.
-- Không có traffic trong cửa sổ quan sát nhưng vẫn expose: candidate cần owner xác nhận, không tự kết luận có thể xóa.
+- In contract and runtime: governed endpoint requiring policy review.
+- In runtime without contract: candidate shadow endpoint.
+- In gateway without backend route: stale gateway mapping or misconfigured rewrite.
+- In traffic without mappable operation/owner: requires investigation.
+- In code without runtime exposure: inspect config and confirm intent.
+- No traffic in observation window yet still exposed: candidate requiring owner confirmation—never assume it can be deleted immediately.
 
-Traffic không xuất hiện trong 7 hoặc 30 ngày không chứng minh endpoint không còn consumer. Batch theo tháng, disaster recovery, đối tác ít hoạt động hoặc ứng dụng mobile cũ có thể gọi rất thưa.
+Zero traffic over 7 or 30 days does not prove an endpoint has no consumers. Monthly batches, disaster recovery, low-activity partners, or legacy mobile apps may call infrequently.
 
-## 4. Test deprecated endpoint
+## 4. Testing Deprecated Endpoints
 
-Deprecated endpoint cần được quản lý theo vòng đời: thông báo, đo consumer, migration, sunset và removal. Trong giai đoạn hỗ trợ, endpoint vẫn phải tuân thủ security policy hiện hành.
+Deprecated endpoints must be managed across their lifecycle: announcement, consumer measurement, migration, sunset, and removal. Throughout the support period, the endpoint must still comply with current security policies.
 
-### 4.1. Xác minh deprecation metadata
+### 4.1. Verifying Deprecation Metadata
 
-Kiểm tra:
+Check:
 
-- API documentation đánh dấu đúng endpoint/field/version.
-- Có replacement endpoint hoặc migration guide.
-- Có owner chịu trách nhiệm và consumer inventory.
-- Có ngày deprecation và sunset theo chính sách công bố.
-- Response/header có thể thông báo deprecation nếu contract hỗ trợ.
-- SDK và client được hỗ trợ biết thời điểm kết thúc.
+- API documentation accurately marks the endpoint/field/version.
+- A replacement endpoint or migration guide exists.
+- An accountable owner and consumer inventory exist.
+- Deprecation and sunset dates align with published policy.
+- Responses/headers announce deprecation if supported by the contract.
+- Supported SDKs and clients know the end-of-life date.
 
-Có thể dùng các header Deprecation, Sunset và Link rel=deprecation theo contract đã chọn. Header chỉ là tín hiệu cho client; nó không tự tắt endpoint và không thay thế thông báo đến consumer.
+`Deprecation`, `Sunset`, and `Link rel=deprecation` headers may be used per selected contract. Headers are merely signals to clients; they do not disable endpoints automatically or replace direct consumer notifications.
 
-### 4.2. Security regression trên version cũ
+### 4.2. Security Regression on Older Versions
 
-Kiểm thử các trường hợp:
+Test these scenarios:
 
-- Anonymous request đến endpoint cũ vẫn bị từ chối.
-- Token sai issuer/audience/expiry không được chấp nhận.
-- User thiếu function permission không thực hiện được action.
-- User thuộc tenant khác không đọc/sửa object.
-- Field nhạy cảm không xuất hiện trong response cũ.
-- Mass assignment và input validation được áp dụng như baseline hiện hành.
-- Rate limit, body limit và resource budget không bị bỏ qua.
-- Legacy endpoint không gọi downstream bằng service account quá rộng.
-- Endpoint cũ không bypass gateway authentication hoặc audit.
+- Anonymous requests to old endpoints are still denied.
+- Tokens with wrong issuer/audience/expiry are rejected.
+- Users lacking function permissions cannot execute actions.
+- Cross-tenant users cannot read/modify objects.
+- Sensitive fields do not appear in legacy responses.
+- Mass assignment and input validation match current baselines.
+- Rate limits, body limits, and resource budgets are enforced.
+- Legacy endpoints do not call downstreams with overly broad service accounts.
+- Old endpoints do not bypass gateway authentication or auditing.
 
-Nếu version cũ có security flaw, sửa policy trên route cũ hoặc tắt route theo incident plan. Không giữ lỗ hổng đến ngày sunset chỉ để bảo đảm backward compatibility.
+If an older version has a security flaw, patch the policy on the old route or disable the route under incident procedures. Never leave vulnerabilities open until the sunset date merely to preserve backward compatibility.
 
-### 4.3. Test ngày sunset
+### 4.3. Testing Past the Sunset Date
 
-Sau thời điểm sunset:
+After the sunset timestamp:
 
-- Route cũ không còn được route đến business handler.
-- Gateway không còn public mapping cũ.
-- Service không còn listener/alias ngoài ý muốn.
-- Request cũ nhận response đã định nghĩa, ví dụ 404 hoặc 410, không fallback sang implementation yếu.
-- Không tạo side effect hoặc enqueue job từ route đã sunset.
-- Cache/CDN không tiếp tục phục vụ response nhạy cảm từ route cũ.
-- Telemetry ghi nhận consumer còn gọi để owner xử lý migration.
+- Old routes no longer dispatch to business handlers.
+- Gateways no longer expose old public mappings.
+- Services retain no unintended listeners/aliases.
+- Old requests receive defined responses, such as `404` or `410`, without falling back to weaker implementations.
+- Sunset routes create no side effects or enqueued jobs.
+- Caches/CDNs stop serving sensitive responses from old routes.
+- Telemetry captures lingering consumers so owners can handle migration.
 
-Status code cần theo contract và chính sách công bố. 410 Gone có thể diễn tả resource đã ngừng vĩnh viễn; 404 có thể được chọn để không tiết lộ route/object. Dù dùng status nào, route đã sunset không được thực hiện nghiệp vụ.
+Status codes must follow contracts and published policies. `410 Gone` indicates permanently retired resources; `404` may be chosen to avoid disclosing routes/objects. Regardless of status code, sunset routes must execute no business logic.
 
-## 5. Phát hiện shadow endpoint
+## 5. Detecting Shadow Endpoints
 
-Shadow endpoint là route tồn tại nhưng không được quản lý như một phần chính thức của API. Nó có thể là endpoint test, debug, admin, legacy hoặc route nội bộ bị expose ngoài dự kiến.
+Shadow endpoints are routes that exist without formal governance as part of the API. They may be test, debug, admin, legacy, or accidentally exposed internal routes.
 
-### 5.1. Các nguồn tìm kiếm
+### 5.1. Discovery Sources
 
-- So sánh route runtime với OpenAPI/contract registry.
-- Review router mapping và controller annotation trong service thuộc phạm vi.
-- Kiểm tra gateway/ingress rewrite, wildcard route và path prefix.
-- Kiểm tra management port, actuator exposure và debug listener.
-- Đối chiếu traffic log với owner/operation ID.
-- Kiểm tra deployment profile và feature flag sau khi khởi động.
-- Tìm endpoint test/dev trong artifact cấu hình đã deploy.
+- Compare runtime routes against OpenAPI/contract registries.
+- Review router mappings and controller annotations in in-scope services.
+- Inspect gateway/ingress rewrites, wildcard routes, and path prefixes.
+- Inspect management ports, actuator exposure, and debug listeners.
+- Reconcile traffic logs against owners/operation IDs.
+- Inspect active deployment profiles and feature flags post-startup.
+- Search deployed configuration artifacts for test/dev endpoints.
 
-Tên route thường gặp như /debug, /test, /admin, /internal, /actuator, /metrics, /env, /console hoặc /graphql chỉ là dấu hiệu để review; không được coi danh sách tên này là đầy đủ hoặc bằng chứng endpoint tồn tại.
+Common route names like `/debug`, `/test`, `/admin`, `/internal`, `/actuator`, `/metrics`, `/env`, `/console`, or `/graphql` are review cues; never treat this list as exhaustive or as proof an endpoint exists.
 
-### 5.2. Shadow endpoint thường có lỗi gì?
+### 5.2. Common Flaws in Shadow Endpoints
 
-- Không có authentication vì chỉ được gọi từ frontend nội bộ.
-- Chỉ kiểm tra role ở UI, không kiểm tra ở server.
-- Dùng shared API key hoặc credential mặc định.
-- Trả stack trace, environment/config hoặc diagnostic dump.
-- Cho phép export/search không giới hạn.
-- Bỏ tenant scope hoặc field masking.
-- Không có rate limit, audit hoặc alert.
-- Chấp nhận HTTP method không được dự kiến.
-- Có CORS wildcard hoặc phản chiếu Origin.
-- Chạy trong profile dev nhưng bị expose trên production listener.
+- No authentication because they were called only from an internal frontend.
+- Role checks implemented only in the UI, not server-side.
+- Shared API keys or default credentials.
+- Returning stack traces, environment/configs, or diagnostic dumps.
+- Allowing unbounded exports/searches.
+- Omitting tenant scopes or field masking.
+- Lacking rate limits, auditing, or alerts.
+- Accepting unintended HTTP methods.
+- Wildcard CORS or reflecting arbitrary `Origin` headers.
+- Running under a dev profile exposed on a production listener.
 
-### 5.3. Xác minh owner và mục đích
+### 5.3. Verifying Owner and Purpose
 
-Khi phát hiện route chưa có inventory, không tự giả định nó là rác. Tìm owner qua service/team metadata được cung cấp trong phạm vi dự án, commit/deployment ownership và traffic pattern. Ghi nhận mục đích, consumer, data sensitivity, authentication và side effect. Nếu không xác định được owner, phân loại là finding cần xử lý, giới hạn truy cập theo policy và yêu cầu owner xác nhận trước khi giữ lại.
+Upon finding an uninventoried route, never assume it is dead code. Trace owners via project-provided service/team metadata, commit/deployment ownership, and traffic patterns. Record purpose, consumers, data sensitivity, authentication, and side effects. If no owner can be identified, log it as a finding requiring remediation, restrict access per policy, and require owner confirmation before keeping it.
 
-## 6. Test internal endpoint và nguy cơ gateway bypass
+## 6. Testing Internal Endpoints and Gateway Bypass Risks
 
-Internal endpoint thường được thiết kế để chỉ service trong mạng riêng gọi. Tuy nhiên, mạng riêng không đồng nghĩa caller đáng tin. Workload bị xâm nhập, SSRF từ một service public hoặc cấu hình network sai có thể cho attacker tiếp cận route nội bộ.
+Internal endpoints are typically intended for calls exclusively from private-network services. However, private networks do not guarantee trustworthy callers. Compromised workloads, SSRF from public services, or network misconfigurations can let attackers reach internal routes.
 
-### 6.1. Kiểm tra exposure thực tế
+### 6.1. Checking Actual Exposure
 
-Xác định endpoint có thể được truy cập qua:
+Determine whether endpoints are reachable via:
 
-- Public DNS/load balancer/ingress.
-- Public application listener.
-- Management listener hoặc management port.
-- ClusterIP, NodePort hoặc service mesh route.
-- Internal DNS từ workload khác.
-- Direct pod/container port.
-- Reverse proxy route hoặc path rewrite.
-- Admin VPN/bastion/zero-trust access path.
+- Public DNS/load balancers/ingress.
+- Public application listeners.
+- Management listeners or management ports.
+- ClusterIP, NodePort, or service mesh routes.
+- Internal DNS from other workloads.
+- Direct pod/container ports.
+- Reverse proxy routes or path rewrites.
+- Admin VPN/bastion/zero-trust access paths.
 
-Đối chiếu intended exposure với thực tế từ các network zone được phép test. Một endpoint intended internal nhưng public reachable là finding nghiêm trọng; một endpoint chỉ reachable trong cluster vẫn cần authentication và authorization phù hợp với workload caller.
+Compare intended exposure against actual reachability from authorized test network zones. An intended-internal endpoint reachable publicly is a critical finding; an endpoint reachable only inside the cluster still requires authentication and authorization appropriate for workload callers.
 
-### 6.2. Kiểm tra gateway bypass
+### 6.2. Testing for Gateway Bypass
 
-Nếu gateway thực hiện authentication, rate limit hoặc request validation, kiểm tra service backend có thể bị gọi trực tiếp hay không. Các câu hỏi:
+When gateways enforce authentication, rate limits, or request validation, test whether backend services can be invoked directly. Key questions:
 
-- Backend listener có public IP hoặc port ngoài dự kiến không?
-- Firewall/security group chỉ cho gateway hoặc service identity được duyệt truy cập không?
-- Service có tự xác minh token/audience/issuer hay tin header gateway?
-- Header identity có bị client Internet giả mạo khi đi đường trực tiếp không?
-- Có route khác trong cluster truy cập cùng controller mà không qua policy không?
-- Health/management listener có bị nhầm với application listener không?
+- Does the backend listener have an unexpected public IP or port?
+- Do firewalls/security groups allow only approved gateways or service identities?
+- Does the service independently verify tokens/audiences/issuers, or trust gateway headers blindly?
+- Can Internet clients spoof identity headers over direct paths?
+- Do other routes inside the cluster reach the same controller without passing through policy?
+- Are health/management listeners confused with application listeners?
 
-Không coi header như X-Authenticated-User, X-User-Role hoặc X-Tenant-Id là đáng tin nếu backend có thể nhận trực tiếp từ client. Gateway phải xóa header do caller gửi và tạo lại trên trust channel; backend cần xác minh caller gateway hoặc token/delegation context.
+Never treat headers like `X-Authenticated-User`, `X-User-Role`, or `X-Tenant-Id` as trustworthy if backends can receive direct client traffic. Gateways must strip caller-supplied headers and re-issue them over trusted channels; backends must verify the gateway caller or token/delegation context.
 
-### 6.3. Internal không có nghĩa là permit-all
+### 6.3. Internal Does Not Mean Permit-All
 
-Service-to-service request vẫn cần workload identity, mTLS hoặc token có audience/scope phù hợp. Service nhận phải kiểm tra:
+Service-to-service requests still require workload identities, mTLS, or tokens with appropriate audiences/scopes. Receiving services must verify:
 
-- Workload caller nào đang kết nối?
-- Caller được gọi function nào?
-- Tenant/resource scope nào được phép?
-- Có delegation user context không, và delegation có hợp lệ?
-- Message/request có integrity và freshness cần thiết không?
+- Which workload caller is connecting?
+- Which functions is the caller permitted to invoke?
+- Which tenant/resource scopes are permitted?
+- Is there a delegated user context, and is that delegation valid?
+- Do messages/requests possess required integrity and freshness?
 
-Không cấp quyền admin cho mọi workload chỉ vì chúng nằm trong cluster. Dùng service account riêng và least privilege.
+Never grant admin rights to every workload simply because it resides inside the cluster. Use dedicated service accounts and least privilege.
 
-## 7. Kiểm tra management, health và diagnostic endpoint
+## 7. Testing Management, Health, and Diagnostic Endpoints
 
-Management endpoint có thể tiết lộ trạng thái, cấu hình hoặc cho phép thao tác vận hành. Cần phân loại endpoint:
+Management endpoints can disclose state, configurations, or operational actions. Classify endpoints carefully:
 
-| Endpoint family | Dữ liệu/hành động có thể chứa | Kiểm soát cần xem xét |
+| Endpoint Family | Potential Data/Actions | Controls to Review |
 |---|---|---|
-| Health/liveness | Trạng thái process/dependency | Public chỉ khi response tối giản và không lộ topology |
-| Readiness | Khả năng nhận traffic | Chỉ expose trong network cần thiết |
-| Metrics | Route, service, runtime labels | Management network, không chứa secret/PII |
-| Environment/config | Biến môi trường, config values | Không public; thường không expose ở production |
-| Heap/thread dump | Memory, request data, token có thể còn trong heap | Quyền vận hành rất hạn chế, audit và retention |
-| Loggers | Thay đổi log level | Operator authorization, TTL và audit |
-| Shutdown/restart | Side effect vận hành | Không public; approval và privilege riêng |
-| Mappings/routes | Inventory nội bộ | Chỉ truy cập từ management plane |
+| Health/liveness | Process/dependency status | Public only with minimal responses exposing no topology |
+| Readiness | Traffic readiness | Expose only within required networks |
+| Metrics | Routes, services, runtime labels | Management network; no secrets/PII |
+| Environment/config | Environment variables, config values | Never public; usually disabled in production |
+| Heap/thread dumps | Memory, request data, tokens possibly in heap | Strictly restricted operator access, audit, and retention |
+| Loggers | Modifying log levels | Operator authorization, TTL, and audit |
+| Shutdown/restart | Operational side effects | Never public; separate approval and privileges |
+| Mappings/routes | Internal inventory | Accessible only from management plane |
 
-Không expose toàn bộ actuator hoặc diagnostic endpoints chỉ để tiện hỗ trợ. Chỉ bật phần cần thiết, tách management listener/network nếu phù hợp và bảo vệ cả endpoint lẫn dữ liệu response.
+Do not expose all actuator or diagnostic endpoints purely for troubleshooting convenience. Enable only needed endpoints, isolate management listeners/networks where appropriate, and protect both endpoints and response contents.
 
-## 8. Ma trận identity và authorization khi test endpoint
+## 8. Identity and Authorization Matrix for Endpoint Testing
 
-Một endpoint cần được test bằng nhiều loại caller. Một request thành công từ admin không chứng minh user thường bị giới hạn đúng.
+An endpoint must be tested across multiple caller types. A successful request from an admin does not prove regular users are properly restricted.
 
-| Caller | Mục đích test | Kết quả mong đợi |
+| Caller | Test Purpose | Expected Result |
 |---|---|---|
-| Anonymous Internet caller | Xác minh public exposure và authentication | Chỉ endpoint public được phép; endpoint riêng bị chặn |
-| Authenticated user thường | Kiểm tra function/object/field permission | Chỉ truy cập dữ liệu và action được grant |
-| Tenant admin | Kiểm tra quyền trong tenant | Không vượt tenant boundary |
-| Service account | Kiểm tra workload identity và scope | Chỉ gọi service/action được cấp |
-| Operator | Kiểm tra management access | Chỉ endpoint và thao tác vận hành được phép |
-| Caller từ network zone không tin cậy | Kiểm tra network segmentation | Không tiếp cận internal-only listener |
-| Gateway identity | Kiểm tra trust giữa gateway và backend | Backend xác minh gateway và security context |
+| Anonymous Internet caller | Verify public exposure and authentication | Only intentionally public endpoints allowed; private endpoints blocked |
+| Authenticated regular user | Check function/object/field permissions | Access limited strictly to granted data and actions |
+| Tenant admin | Check intra-tenant privileges | Cannot cross tenant boundaries |
+| Service account | Check workload identity and scopes | Calls only granted services/actions |
+| Operator | Check management access | Permitted only on authorized operational endpoints/actions |
+| Caller from untrusted network zone | Check network segmentation | Cannot reach internal-only listeners |
+| Gateway identity | Check trust between gateway and backend | Backend verifies gateway and security context |
 
-Với mỗi endpoint, test allow/deny theo method và action. Ví dụ GET có thể public nhưng POST/DELETE trên cùng path cần permission khác. Không đánh giá exposure chỉ theo hostname.
+For each endpoint, test allow/deny by method and action. For instance, `GET` may be public while `POST`/`DELETE` on the same path require different permissions. Never evaluate exposure solely by hostname.
 
-## 9. Kiểm tra method, path và routing khác biệt
+## 9. Testing Method, Path, and Routing Discrepancies
 
-Gateway và application có thể diễn giải path/method khác nhau. Điều này có thể tạo route bypass hoặc khiến endpoint bị bảo vệ ở một đường nhưng mở ở đường khác.
+Gateways and applications can interpret paths/methods differently. This can create route bypasses or leave endpoints protected on one path while open on another.
 
-Các test cần cân nhắc:
+Tests to consider:
 
-- HTTP method ngoài allowlist, bao gồm method lạ và method override header nếu framework hỗ trợ.
-- Trailing slash và path normalization.
-- Case sensitivity theo router/proxy.
-- Encoded slash, dot segment và double encoding.
-- Duplicate slash và path parameter encoding.
-- Version prefix, alias và rewrite rule.
-- OPTIONS/CORS preflight so với OPTIONS nghiệp vụ.
-- Host header và forwarded host handling.
-- Content type và request body parser khác nhau.
+- HTTP methods outside the allowlist, including unusual methods and method-override headers if framework-supported.
+- Trailing slashes and path normalization.
+- Router/proxy case sensitivity.
+- Encoded slashes, dot segments, and double encoding.
+- Duplicate slashes and encoded path parameters.
+- Version prefixes, aliases, and rewrite rules.
+- `OPTIONS`/CORS preflight vs. business `OPTIONS`.
+- `Host` headers and forwarded host handling.
+- Content types and differing request body parsers.
 
-Chạy các test parser/routing bất thường trong môi trường test được kiểm soát. Mục tiêu là xác minh gateway và backend cùng nhận diện một route, không tạo một đường đi khác với security policy yếu hơn.
+Run parser/routing anomaly tests in controlled test environments. The goal is ensuring gateway and backend resolve the exact same route without opening an alternate path governed by weaker security policies.
 
-## 10. Kiểm tra deprecation, shadow và internal endpoint bằng telemetry
+## 10. Monitoring Deprecated, Shadow, and Internal Endpoints via Telemetry
 
-Telemetry giúp biết endpoint nào đang được gọi và bởi ai. Thu thập:
+Telemetry reveals which endpoints are being called and by whom. Collect:
 
-- Route template, method, version và service.
-- Client ID/API key ID/principal/tenant từ security context đã xác minh.
-- Authentication và authorization decision.
-- Status code, latency, response size và resource cost.
-- Request origin/network zone hoặc workload identity khi có.
-- Correlation ID, operation ID và side effect status.
-- Deprecated version usage và endpoint owner.
+- Route template, method, version, and service.
+- Client ID/API key ID/principal/tenant from verified security context.
+- Authentication and authorization decisions.
+- Status codes, latency, response sizes, and resource costs.
+- Request origin/network zone or workload identity where available.
+- Correlation ID, operation ID, and side-effect status.
+- Deprecated version usage and endpoint owner.
 
-Không log token, API key secret, cookie, raw body hoặc PII không cần thiết. Metrics nên dùng route template và low-cardinality labels; client/tenant chi tiết phù hợp hơn với structured log hoặc analytics có access control.
+Never log tokens, API key secrets, cookies, raw bodies, or unnecessary PII. Metrics should use route templates and low-cardinality labels; detailed client/tenant fields belong in access-controlled structured logs or analytics.
 
-### 10.1. Tìm endpoint deprecated còn được sử dụng
+### 10.1. Finding Deprecated Endpoints Still in Use
 
-Theo dõi traffic theo API version/client trong một khoảng đủ dài để bao phủ consumer ít hoạt động. Phân biệt:
+Track traffic by API version/client over a window long enough to capture infrequent consumers. Distinguish:
 
-- Client đang dùng endpoint theo lịch bình thường.
-- Client mới vẫn gọi nhầm route cũ.
-- Bot/scanner hoặc traffic không xác thực.
-- Retry loop sau response lỗi.
-- Integration không có owner hoặc không khai báo.
+- Clients calling the endpoint on a normal schedule.
+- New clients mistakenly calling the old route.
+- Bots/scanners or unauthenticated traffic.
+- Retry loops following error responses.
+- Unowned or undeclared integrations.
 
-Không xóa endpoint chỉ dựa trên một biểu đồ traffic ngắn. Xác minh với consumer owner và lịch job/DR.
+Never delete an endpoint based solely on a short traffic chart. Confirm with consumer owners and batch/DR schedules.
 
-### 10.2. Phát hiện shadow endpoint qua access log
+### 10.2. Detecting Shadow Endpoints via Access Logs
 
-Route có traffic nhưng không map được operation/owner là dấu hiệu cần điều tra. Ngược lại, route có trong runtime nhưng không có traffic vẫn có thể là endpoint nguy hiểm nếu nó public và không được bảo vệ. Kết hợp runtime route inventory, network exposure và logs; không chỉ dựa vào usage.
+Routes carrying traffic without a mapped operation/owner warrant investigation. Conversely, routes present at runtime without traffic can still be dangerous if public and unprotected. Combine runtime route inventories, network exposure, and logs rather than relying on usage alone.
 
-## 11. Remediation: giữ, thay thế, giới hạn hoặc gỡ bỏ
+## 11. Remediation: Keep, Replace, Restrict, or Remove
 
-Sau assessment, mỗi endpoint cần một quyết định và owner.
+After assessment, every endpoint needs an explicit decision and owner.
 
-| Finding | Hướng xử lý |
+| Finding | Remediation Path |
 |---|---|
-| Deprecated endpoint còn consumer hợp lệ | Lập migration plan, enforce security baseline hiện hành, sunset theo lịch |
-| Deprecated endpoint không còn consumer và owner xác nhận | Gỡ route, gateway mapping, credential và test fixture liên quan |
-| Shadow endpoint có chức năng hợp lệ | Đưa vào inventory/contract, chỉ định owner, thêm authz, monitoring và release gate |
-| Shadow endpoint không có mục đích | Disable/gỡ bỏ và xác minh không còn route runtime |
-| Internal endpoint bị public | Chặn exposure tại ingress/firewall, sau đó kiểm tra authentication ở backend |
-| Internal endpoint thiếu workload identity | Bổ sung mTLS/token audience/scope và least privilege |
-| Management endpoint lộ dữ liệu | Tắt hoặc giới hạn listener, giảm response detail, audit access |
-| Endpoint có policy yếu hơn version mới | Đồng bộ policy hoặc sunset khẩn cấp nếu có lỗ hổng |
+| Deprecated endpoint with valid consumers | Create migration plan, enforce current security baseline, sunset on schedule |
+| Deprecated endpoint with no consumers and owner confirmation | Remove route, gateway mapping, credentials, and related fixtures |
+| Shadow endpoint with legitimate function | Add to inventory/contract, assign owner, add authz, monitoring, and release gates |
+| Shadow endpoint with no purpose | Disable/remove and verify runtime route removal |
+| Internal endpoint exposed publicly | Block exposure at ingress/firewall, then verify backend authentication |
+| Internal endpoint lacking workload identity | Add mTLS/token audience/scope and least privilege |
+| Management endpoint leaking data | Disable or restrict listener, reduce response detail, audit access |
+| Endpoint with weaker policy than newer version | Align policy or execute emergency sunset if vulnerable |
 
-Không chỉ xóa controller mà quên gateway route, DNS record, firewall rule, service account, SDK hoặc consumer config. Remediation cần xử lý toàn bộ đường đi và xác minh runtime sau deployment.
+Do not merely delete a controller while leaving gateway routes, DNS records, firewall rules, service accounts, SDKs, or consumer configs behind. Remediation must address the entire path and verify runtime state post-deployment.
 
-### 11.1. Deprecation có thời hạn
+### 11.1. Time-Bound Deprecation
 
-Một kế hoạch sunset cần:
+A sunset plan requires:
 
-1. Consumer inventory và owner.
-2. Replacement endpoint và migration guide.
-3. Thông báo deprecation/sunset.
-4. Usage monitoring và reminder.
-5. Security regression test cho endpoint cũ trong thời gian hỗ trợ.
-6. Ngày disable và rollback/forward-fix plan.
-7. Xác minh route không còn reachable hoặc chỉ trả response ngừng hỗ trợ.
-8. Xóa policy, credential và code cũ không còn cần thiết.
+1. Consumer inventory and owner.
+2. Replacement endpoint and migration guide.
+3. Deprecation/sunset notifications.
+4. Usage monitoring and reminders.
+5. Security regression tests for the old endpoint throughout support.
+6. Disablement date and rollback/forward-fix plan.
+7. Verification that the route is unreachable or returns only retirement responses.
+8. Cleanup of obsolete policies, credentials, and code.
 
-Nếu endpoint cũ có thể truy cập dữ liệu ngoài tenant hoặc cho phép action nguy hiểm, ưu tiên sửa hoặc disable ngay theo incident process; không chờ chu kỳ deprecation thông thường.
+If an old endpoint allows cross-tenant data access or dangerous actions, prioritize immediate patching or disablement via incident processes instead of waiting for normal deprecation cycles.
 
-## 12. Ví dụ kiểm thử với Spring Boot và gateway
+## 12. Testing Example with Spring Boot and Gateway
 
-Ví dụ một endpoint nội bộ chỉ dành cho service identity:
+Example internal endpoint restricted to service identities:
 
 ~~~java
 @RestController
@@ -350,9 +350,9 @@ class ReconciliationController {
 }
 ~~~
 
-Đây là ví dụ minh họa. Trong hệ thống thực tế cần xác minh JWT issuer, audience, signature, expiry và workload identity; request DTO phải validate; service phải kiểm tra tenant/object scope và side effect. Chỉ gắn prefix /internal không tạo ra bảo vệ.
+This is an illustrative example. Production systems must verify JWT issuer, audience, signature, expiry, and workload identity; request DTOs must be validated; services must check tenant/object scopes and side effects. Merely adding an `/internal` prefix provides no protection.
 
-Ví dụ test anonymous và principal thiếu scope:
+Example tests for anonymous callers and missing scopes:
 
 ~~~java
 @SpringBootTest
@@ -381,109 +381,109 @@ class InternalEndpointSecurityTest {
 }
 ~~~
 
-Mock user chỉ test authority mapping trong filter/security context; nó không chứng minh JWT workload thực tế được xác minh. Cần thêm test signed token với issuer/audience/scope và test network path để xác minh endpoint không public ngoài dự kiến.
+`@WithMockUser` tests only authority mappings inside the filter/security context; it does not prove real workload JWT verification works. Add signed-token tests verifying issuer/audience/scope alongside network-path tests confirming the endpoint is not unexpectedly public.
 
-### 12.1. Test direct backend access
+### 12.1. Testing Direct Backend Access
 
-Trong staging, gửi cùng một request:
+In staging, send the identical request:
 
-- Qua public gateway.
-- Qua internal gateway/mesh path được cấp phép.
-- Trực tiếp đến backend listener từ network zone test.
-- Từ workload không được cấp service identity.
+- Through the public gateway.
+- Through the authorized internal gateway/mesh path.
+- Directly to the backend listener from a test network zone.
+- From a workload lacking the service identity.
 
-So sánh authentication, authorization, response và audit. Nếu direct backend request có thể bỏ qua gateway nhưng backend không tự xác minh identity, đó là gateway bypass. Không dùng header do client tự gửi để giả lập gateway identity.
+Compare authentication, authorization, responses, and audits. If direct backend requests bypass the gateway while the backend does not independently verify identity, that is a gateway bypass. Never use client-supplied headers to simulate gateway identity.
 
-### 12.2. Test sunset route
+### 12.2. Testing Sunset Routes
 
-Sau khi disable route cũ, kiểm tra qua từng lớp: DNS/load balancer, gateway, application router và service mesh. Request cũ phải không thể đến business handler; không có event, job hoặc database mutation. Nếu cache/CDN có thể lưu response, kiểm tra invalidation và cache key theo version.
+After disabling an old route, check every layer: DNS/load balancers, gateways, application routers, and service meshes. Legacy requests must never reach business handlers; no events, jobs, or database mutations may occur. If caches/CDNs could store responses, check invalidation and versioned cache keys.
 
-## 13. Test matrix tổng hợp
+## 13. Comprehensive Test Matrix
 
-| Nhóm | Test | Kết quả mong đợi |
+| Category | Test | Expected Result |
 |---|---|---|
-| Inventory | Runtime route không có trong OpenAPI | Được phát hiện, có owner hoặc finding |
-| Inventory | Gateway route không map được backend | Được xử lý như stale mapping |
-| Deprecated | Endpoint cũ còn trong thời gian hỗ trợ | Hoạt động theo contract và security baseline hiện hành |
-| Deprecated | Anonymous gọi route cũ | Bị từ chối nếu route không public |
-| Deprecated | Cross-tenant gọi route cũ | Không đọc/sửa object ngoài tenant |
-| Deprecated | Route sau sunset | Không chạy business handler/side effect |
-| Shadow | Debug/test route trong production | Không public; tắt hoặc bảo vệ đúng policy |
-| Shadow | Route không owner/contract | Được ghi finding và xử lý |
-| Internal | Anonymous từ Internet gọi internal route | Không truy cập được |
-| Internal | Workload sai identity/scope | Bị từ chối |
-| Internal | Direct backend access bypass gateway | Backend vẫn enforce authentication/authorization hoặc network chặn |
-| Management | Env/heap dump/thread dump public | Không truy cập được |
-| Routing | Encoded path/method override | Không tạo route bypass |
-| Data | Internal response có secret/PII | Không lộ ngoài caller được phép |
-| Monitoring | Route cũ còn traffic | Có client/version/owner context để migration |
-| Audit | Operator truy cập management endpoint | Có audit actor/action/result |
-| Network | Internal port public do deployment config | Phát hiện và chặn exposure |
-| Side effect | Request bị deny hoặc sunset | Không ghi DB, enqueue hoặc gọi downstream |
+| Inventory | Runtime route absent from OpenAPI | Discovered, assigned an owner or logged as finding |
+| Inventory | Gateway route unable to map to backend | Handled as stale mapping |
+| Deprecated | Old endpoint within support window | Operates per contract and current security baseline |
+| Deprecated | Anonymous call to old route | Denied unless route is intentionally public |
+| Deprecated | Cross-tenant call to old route | Cannot read/modify out-of-tenant objects |
+| Deprecated | Route past sunset | Executes no business handlers/side effects |
+| Shadow | Debug/test route in production | Not public; disabled or protected per policy |
+| Shadow | Route lacking owner/contract | Logged as finding and remediated |
+| Internal | Anonymous Internet call to internal route | Unreachable |
+| Internal | Workload with wrong identity/scope | Denied |
+| Internal | Direct backend access bypassing gateway | Backend enforces authn/authz or network blocks access |
+| Management | Public env/heap dump/thread dump | Unreachable |
+| Routing | Encoded path/method override | Creates no route bypass |
+| Data | Internal response containing secrets/PII | Never exposed beyond authorized callers |
+| Monitoring | Old route still receiving traffic | Captures client/version/owner context for migration |
+| Audit | Operator accesses management endpoint | Logs actor/action/result |
+| Network | Internal port public due to deployment config | Detected and exposure blocked |
+| Side effects | Denied or sunset request | No DB writes, enqueues, or downstream calls |
 
-## 14. Phân loại finding và mức độ ưu tiên
+## 14. Triaging Findings and Prioritization
 
-Đánh giá severity dựa trên khả năng truy cập, mức độ nhạy cảm, quyền cần có và tác động thực tế.
+Assign severity based on reachability, data sensitivity, required privileges, and actual impact.
 
-| Mức độ | Ví dụ |
+| Severity | Examples |
 |---|---|
-| Critical | Public internal endpoint cho phép thao tác quản trị hoặc truy cập dữ liệu nhạy cảm không cần xác thực |
-| High | Deprecated/shadow route bỏ qua object/tenant authorization hoặc gateway auth |
-| Medium | Endpoint không có owner/contract, thiếu rate limit hoặc error detail lộ thông tin nội bộ có thể hỗ trợ tấn công |
-| Low | Metadata deprecation thiếu, route cũ còn được công bố nhưng đã bảo vệ đúng và có migration plan |
+| Critical | Public internal endpoint allowing unauthenticated administrative actions or sensitive data access |
+| High | Deprecated/shadow route bypassing object/tenant authorization or gateway authentication |
+| Medium | Endpoint lacking owner/contract, missing rate limits, or error details leaking internal info aiding attacks |
+| Low | Missing deprecation metadata or old route still published while properly secured with a migration plan |
 
-Severity phải dựa trên evidence: request path, caller identity, response, side effect, network reachability và data classification. Không gán Critical chỉ vì route có tên /admin; cần chứng minh exposure và impact trong phạm vi được phép.
+Severity must rest on evidence: request path, caller identity, response, side effects, network reachability, and data classification. Never assign Critical merely because a route is named `/admin`; prove exposure and impact within authorized scope.
 
-## 15. Báo cáo assessment và bằng chứng
+## 15. Assessment Reporting and Evidence
 
-Mỗi finding nên có:
+Each finding should include:
 
-- Finding ID, service, environment và endpoint identity.
-- Loại: deprecated, shadow, internal hoặc nhiều loại cùng lúc.
-- Host/listener/network zone và cách route được truy cập.
-- Authentication và authorization behavior đã quan sát.
-- Data/action có thể truy cập và tenant/object scope.
-- Evidence đã redact: request metadata, status, response excerpt an toàn, trace/audit ID.
-- Expected behavior và actual behavior.
-- Impact, likelihood và severity.
-- Owner, remediation, due date và verification plan.
+- Finding ID, service, environment, and endpoint identity.
+- Classification: deprecated, shadow, internal, or multiple combined.
+- Host/listener/network zone and how the route was reached.
+- Observed authentication and authorization behavior.
+- Accessible data/actions and tenant/object scope.
+- Redacted evidence: request metadata, status, safe response excerpts, trace/audit IDs.
+- Expected behavior vs. actual behavior.
+- Impact, likelihood, and severity.
+- Owner, remediation, due date, and verification plan.
 
-Không lưu bearer token, API key, cookie, secret hoặc dữ liệu khách hàng thật trong report. Với finding liên quan cross-tenant, dùng synthetic IDs và mô tả kết quả tối thiểu đủ chứng minh. Artifact assessment cần quyền truy cập hạn chế và retention phù hợp.
+Never store bearer tokens, API keys, cookies, secrets, or real customer data in reports. For cross-tenant findings, use synthetic IDs and minimal output sufficient to prove impact. Assessment artifacts require restricted access and appropriate retention.
 
-## 16. Những lỗi đánh giá thường gặp
+## 16. Common Assessment Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ scan OpenAPI | Bỏ sót shadow/admin/management route | Đối chiếu runtime, gateway, deployment và traffic |
-| Coi endpoint không có traffic là an toàn | Endpoint vẫn có thể public và dễ khai thác | Kết hợp reachability với usage |
-| Coi /internal là bảo vệ | Route vẫn có thể public hoặc bị gọi từ workload xâm nhập | Network segmentation + workload identity + authz |
-| Chỉ test qua gateway | Không phát hiện direct backend access | Test từ các network zone được phép |
-| Chỉ kiểm tra anonymous | Bỏ sót privilege escalation/cross-tenant | Test nhiều principal và tenant |
-| Tắt UI nhưng giữ route | API vẫn gọi trực tiếp được | Disable route ở backend và gateway |
-| Giữ policy yếu ở version deprecated | Legacy route thành bypass | Security baseline áp dụng mọi version |
-| Xóa controller nhưng quên gateway | Route stale vẫn được expose | Verify từng hop và runtime inventory |
-| Dựa vào IP nội bộ duy nhất | Workload bị xâm nhập có thể gọi endpoint | mTLS/token scope và least privilege |
-| Chỉ assert status code | Request có thể đã tạo side effect | Kiểm tra DB, queue, outbox và downstream |
+| Scanning only OpenAPI | Misses shadow/admin/management routes | Reconcile runtime, gateways, deployments, and traffic |
+| Treating zero-traffic endpoints as safe | Endpoints may still be public and exploitable | Combine reachability with usage |
+| Treating `/internal` as protection | Routes may still be public or reachable from compromised workloads | Network segmentation + workload identity + authz |
+| Testing only through the gateway | Misses direct backend access | Test from authorized network zones |
+| Testing only anonymous callers | Misses privilege escalation/cross-tenant flaws | Test multiple principals and tenants |
+| Disabling UI while keeping routes | APIs remain directly callable | Disable routes in both backend and gateway |
+| Keeping weak policies on deprecated versions | Legacy routes become bypasses | Apply security baselines across all versions |
+| Deleting controllers while forgetting gateways | Stale routes stay exposed | Verify every hop and runtime inventory |
+| Relying solely on internal IPs | Compromised workloads can invoke endpoints | Enforce mTLS/token scopes and least privilege |
+| Asserting only status codes | Requests may still produce side effects | Inspect DB, queues, outboxes, and downstreams |
 
-## 17. Checklist review deprecated, shadow và internal endpoint
+## 17. Deprecated, Shadow, and Internal Endpoint Review Checklist
 
-- [ ] Có inventory endpoint hợp nhất từ contract, source/router, gateway, deployment, network và runtime telemetry.
-- [ ] Mỗi route có owner, exposure class, version, method và security policy.
-- [ ] Deprecated endpoint có consumer inventory, replacement, deprecation date và sunset date.
-- [ ] Version cũ vẫn có authentication, function/object/tenant/field authorization hiện hành.
-- [ ] Endpoint sau sunset không còn business handler, side effect hoặc route public.
-- [ ] Shadow endpoint được xác định từ chênh lệch inventory/runtime và có owner xử lý.
-- [ ] Debug/test/admin route không bị public ngoài chủ đích.
-- [ ] Internal endpoint không dựa vào tên path hoặc vị trí mạng như cơ chế duy nhất.
-- [ ] Backend không tin header identity do caller gửi; gateway identity/delegation được xác minh.
-- [ ] Direct backend, management port, cluster service và ingress exposure được kiểm tra.
-- [ ] Management/diagnostic response không lộ secret, environment hoặc dữ liệu nhạy cảm.
-- [ ] Mỗi method/action được test với anonymous, user, tenant admin, service account và operator phù hợp.
-- [ ] Có negative test cross-tenant, field access, invalid token và wrong scope.
-- [ ] Có test path normalization, rewrite và method handling trong môi trường phù hợp.
-- [ ] Test deny/sunset xác minh không có database, queue hoặc downstream side effect.
-- [ ] Monitoring nhận diện client/version còn dùng endpoint cũ mà không log secret.
-- [ ] Finding có evidence đã redact, severity, owner, due date và verification plan.
-- [ ] Remediation bao gồm gateway, application, DNS/network, credentials, SDK và consumer khi liên quan.
+- [ ] Unified endpoint inventory covers contracts, source/routers, gateways, deployments, networks, and runtime telemetry.
+- [ ] Every route has an owner, exposure class, version, method, and security policy.
+- [ ] Deprecated endpoints have consumer inventories, replacements, deprecation dates, and sunset dates.
+- [ ] Legacy versions enforce current authentication and function/object/tenant/field authorizations.
+- [ ] Post-sunset endpoints retain no business handlers, side effects, or public routes.
+- [ ] Shadow endpoints are identified from inventory/runtime deltas and assigned remediation owners.
+- [ ] Debug/test/admin routes are not unintentionally public.
+- [ ] Internal endpoints do not rely solely on path names or network placement.
+- [ ] Backends reject untrusted caller-supplied identity headers; gateway identity/delegation is verified.
+- [ ] Direct backend, management ports, cluster services, and ingress exposure are checked.
+- [ ] Management/diagnostic responses do not expose secrets, environments, or sensitive data.
+- [ ] Every method/action is tested across anonymous, user, tenant admin, service account, and operator roles as applicable.
+- [ ] Negative tests cover cross-tenant access, field access, invalid tokens, and wrong scopes.
+- [ ] Path normalization, rewrites, and method handling are tested in appropriate environments.
+- [ ] Denied/sunset tests confirm no database, queue, or downstream side effects occur.
+- [ ] Monitoring identifies clients/versions still using old endpoints without logging secrets.
+- [ ] Findings include redacted evidence, severity, owner, due date, and verification plan.
+- [ ] Remediation addresses gateways, applications, DNS/networks, credentials, SDKs, and consumers where relevant.
 
-Deprecated, shadow và internal endpoint là ba nhóm dễ bị bỏ sót khi chỉ kiểm thử API mới qua tài liệu hiện hành. Đánh giá hiệu quả cần đối chiếu contract với route runtime, gateway và network exposure; thử bằng nhiều identity; kiểm tra direct backend path và xác minh side effect. Endpoint còn cần dùng phải có owner, contract, authentication, authorization và monitoring rõ ràng. Endpoint không còn cần dùng phải được gỡ khỏi toàn bộ đường truy cập. Nhờ đó, route cũ hoặc route ít được biết đến không trở thành lối vòng qua các kiểm soát bảo mật của API.
+Deprecated, shadow, and internal endpoints are three categories easily overlooked when testing only new APIs from current documentation. Effective assessments reconcile contracts against runtime routes, gateways, and network exposure; test across diverse identities; inspect direct backend paths; and verify side effects. Endpoints that remain necessary must have clear owners, contracts, authentication, authorization, and monitoring. Endpoints no longer needed must be removed across every access path. Doing so prevents old or obscure routes from bypassing the API's security controls.

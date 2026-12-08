@@ -1,37 +1,37 @@
-# Advice before, after, around và lời gọi proceed: minh họa AOP bằng AspectJ
+# Before, After, Around Advice and the Proceed Call: Illustrating AOP with AspectJ
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP), một mối quan tâm cắt ngang như ghi log, đo thời gian, kiểm soát quyền hoặc thu thập metric thường xuất hiện ở nhiều vị trí khác nhau trong mã nghiệp vụ. **Advice** là hành vi mà aspect đưa vào những **join point** được chọn bởi một **pointcut**.
+In Aspect-Oriented Programming (AOP), a cross-cutting concern such as logging, timing measurement, access control, or metric collection often appears at many different places in business code. **Advice** is the behavior that an aspect inserts at **join points** selected by a **pointcut**.
 
-Bốn kiểu advice thường gặp là:
+Four common advice mechanisms are:
 
-- **Before:** chạy trước join point được chọn.
-- **After:** chạy sau join point; trong AspectJ cần phân biệt after kiểu finally, after returning và after throwing.
-- **Around:** bao quanh join point, có thể thực thi trước và sau, quan sát hoặc thay đổi kết quả, thậm chí quyết định có tiếp tục join point hay không.
-- **Proceed:** cơ chế riêng trong around advice để tiếp tục phần thực thi nằm phía trong advice theo chuỗi được dệt.
+- **Before:** runs prior to the selected join point.
+- **After:** runs after the join point; in AspectJ, distinguish finally-style after, after returning, and after throwing.
+- **Around:** wraps the join point, able to execute before and after, observe or alter the result, and even decide whether to continue the join point.
+- **Proceed:** the dedicated mechanism inside around advice to continue the execution lying inside the advice along the woven chain.
 
-Mục tiêu của bài không chỉ là nhớ cú pháp, mà còn hiểu **điều gì được đảm bảo, điều gì có thể thay đổi, khi nào phải gọi proceed và vì sao việc bỏ qua/nhân đôi proceed có thể phá hợp đồng nghiệp vụ**.
+The goal of this lesson is not just memorizing syntax, but understanding **what is guaranteed, what can change, when proceed must be called, and why omitting/duplicating proceed can break business contracts**.
 
-Các ví dụ sử dụng **AspectJ** như một cách minh họa cụ thể cho AOP cơ bản và nâng cao. Những khái niệm advice, join point và pointcut có ý nghĩa chung trong AOP, nhưng cú pháp và tập join point phụ thuộc cơ chế triển khai.
+The examples use **AspectJ** as a concrete illustration of basic and advanced AOP. The concepts of advice, join point, and pointcut have general meaning in AOP, while syntax and join point sets depend on the implementation mechanism.
 
-## 2. Ba thành phần cần hiểu trước khi đọc code
+## 2. Three Concepts to Understand Before Reading Code
 
-**Join point** là một điểm xác định trong quá trình thực thi mà cơ chế AOP nhận biết được: ví dụ thực thi phương thức, lời gọi phương thức, tạo đối tượng, truy cập trường hoặc xử lý ngoại lệ (tùy khả năng của công nghệ AOP).
+**Join point** is a specific point during execution recognized by the AOP mechanism: for example, method execution, method call, object creation, field access, or exception handling (depending on the AOP technology's capabilities).
 
-**Pointcut** là điều kiện chọn những join point cần áp dụng advice. Một pointcut đơn giản của AspectJ:
+**Pointcut** is a condition selecting join points where advice should apply. A simple AspectJ pointcut:
 
 ~~~java
-// Ví dụ một biểu thức pointcut, không phải chương trình Java độc lập.
+// Example of a pointcut expression, not a standalone Java program.
 execution(String Work.transform(String))
 ~~~
 
-Biểu thức trên nhắm tới **lần thực thi** phương thức Work.transform nhận String và trả String. Đây không phải một lệnh Java thông thường; nó là ngôn ngữ pointcut của AspectJ. Cùng một phương thức có thể được gọi từ nhiều nơi, trong khi join point execution thuộc về việc thực thi thân phương thức.
+The expression targets the **execution** of method `Work.transform` taking a `String` and returning a `String`. This is not an ordinary Java statement; it belongs to AspectJ's pointcut language. The same method can be called from many places, while an execution join point pertains to executing the method body.
 
-**Advice** là logic được dệt vào những điểm phù hợp. Trong AspectJ kiểu code-style, aspect được khai báo trong tệp nguồn có cú pháp riêng, chẳng hạn:
+**Advice** is the logic woven into matching points. In code-style AspectJ, an aspect is declared in a source file with its own syntax, such as:
 
 ~~~java
-// Đây là đoạn cú pháp AspectJ trong tệp .aj, không biên dịch độc lập bằng javac.
+// AspectJ syntax snippet in a .aj file, not standalone compilable with javac.
 public aspect TraceAspect {
     before(): execution(void Work.open()) {
         System.out.println("BEFORE open");
@@ -39,123 +39,123 @@ public aspect TraceAspect {
 }
 ~~~
 
-**Weaving** là quá trình tích hợp aspect vào chương trình để khi join point diễn ra, advice được gọi đúng cách. AspectJ có thể dệt ở thời điểm biên dịch, sau khi đã biên dịch hoặc trong lúc nạp lớp, tùy cấu hình. Ở ví dụ chính, ta sử dụng **compile-time weaving với trình biên dịch ajc**.
+**Weaving** is the process of integrating aspects into the program so that when a join point occurs, advice is invoked properly. AspectJ can weave at compile time, post-compile, or during class loading, depending on configuration. In the main example, we use **compile-time weaving with the `ajc` compiler**.
 
-### Phân biệt execution với call
+### Distinguishing `execution` from `call`
 
-Hai pointcut dễ bị nhầm:
+Two easily confused pointcuts:
 
 ~~~java
-// Cú pháp pointcut AspectJ, không phải Java độc lập.
+// AspectJ pointcut syntax, not standalone Java.
 execution(* Work.transform(..))
 call(* Work.transform(..))
 ~~~
 
-- execution nhắm vào việc **thực thi thân phương thức**, nên có thể bao quát những người gọi khác nhau khi code đã được dệt phù hợp.
-- call nhắm vào **vị trí phát sinh lời gọi**, tức các call site; phạm vi phụ thuộc các call site có được dệt không.
-- Một lời gọi từ mã không được dệt có thể không kích hoạt call advice; điều đó không có nghĩa execution advice trên phần thân đã được dệt cũng bị bỏ qua.
-- Một lớp chỉ đơn thuần tham chiếu hoặc nhận Method object chưa chắc tạo ra một join point call hay execution tương ứng.
+- `execution` targets **executing the method body**, so it can cover different callers when the code is properly woven.
+- `call` targets **sites issuing the call**, i.e., call sites; coverage depends on whether those call sites are woven.
+- A call from unwoven code may not trigger `call` advice; that does not mean `execution` advice on the woven body is skipped as well.
+- A class merely referencing or receiving a `Method` object does not necessarily create a corresponding `call` or `execution` join point.
 
-Khi đánh giá advice có bao phủ hành vi cần kiểm soát hay không, phải xác định rõ **loại join point và phạm vi weaving**.
+When evaluating whether advice covers the behavior to control, you must identify the **join point kind and weaving scope**.
 
-## 3. Before advice: chạy trước, nhưng không tự xử lý kết quả sau đó
+## 3. Before Advice: Runs First, Yet Does Not Automatically Handle Results Afterward
 
-Before advice thực thi trước phần join point mà nó bao quanh theo thứ tự advice đang có hiệu lực:
+Before advice executes before the join point it wraps according to the active advice ordering:
 
 ~~~java
-// Cú pháp AspectJ trong tệp .aj.
+// AspectJ syntax in a .aj file.
 before(): execution(void Work.open()) {
     System.out.println("BEFORE open");
 }
 ~~~
 
-Nếu Work.open bắt đầu bằng việc in “WORK open”, ta nhận được “BEFORE open” trước “WORK open”, giả sử không có advice khác can thiệp thứ tự.
+If `Work.open` starts by printing "WORK open", we get "BEFORE open" before "WORK open", assuming no other advice alters the order.
 
-Công dụng thích hợp:
+Suitable uses:
 
-- Ghi một event bắt đầu, lấy timestamp đầu vào.
-- Kiểm tra điều kiện truy cập trước khi thao tác nhạy cảm xảy ra.
-- Khởi tạo ngữ cảnh hoặc kiểm tra argument theo chính sách.
-- Đếm số lần join point được đi vào.
+- Recording a start event, capturing an entry timestamp.
+- Checking access conditions before a sensitive operation occurs.
+- Initializing context or validating arguments per policy.
+- Counting join point entries.
 
-Giới hạn:
+Limitations:
 
-- Before advice **không nắm được giá trị trả về** hay ngoại lệ sẽ phát sinh sau khi target chạy.
-- Before không tự quyết định chạy tiếp hay không như around với proceed. Tuy nhiên, nếu chính before advice ném ngoại lệ, luồng thực thi có thể bị ngắt **trước target**, nên advice không được coi là không có tác dụng điều khiển.
-- Nếu logger trong before ném exception, một lời gọi vốn hợp lệ có thể bị chặn. Với logging best effort, cần cô lập lỗi logging; với kiểm soát truy cập, từ chối có chủ đích là hành vi theo chính sách.
-- Nếu có nhiều aspect, thứ tự giữa các before advice cần hiểu theo quy tắc precedence, không dựa vào thứ tự hiển thị trong file bất kỳ.
+- Before advice **does not have access to the return value** or exceptions that arise after the target runs.
+- Before does not directly decide whether to proceed like around with `proceed`. However, if the before advice itself throws an exception, execution can be aborted **before the target**, so advice must not be treated as incapable of affecting control flow.
+- If a logger inside before throws an exception, an otherwise valid call can be blocked. For best-effort logging, isolate logging errors; for access control, intentional denial is policy-driven behavior.
+- When multiple aspects exist, ordering among before advice must be understood via precedence rules, not arbitrary file ordering.
 
-Một before advice rất phù hợp để xác thực quyền **trước** khi gọi target, nhưng chỉ khi pointcut thật sự bao phủ mọi đường đi cần bảo vệ.
+A before advice is well suited for checking permissions **before** invoking a target, provided the pointcut genuinely covers all paths needing protection.
 
-## 4. After advice: ba biến thể khác ngữ nghĩa
+## 4. After Advice: Three Variants with Different Semantics
 
-Trong AspectJ, từ “after” không chỉ là một loại duy nhất. Cần nắm ba trường hợp.
+In AspectJ, "after" is not just a single kind. Three cases must be mastered.
 
-### 4.1. after() — ngữ nghĩa finally
+### 4.1. `after()` — `finally` Semantics
 
 ~~~java
-// Cú pháp AspectJ.
+// AspectJ syntax.
 after(): execution(void Work.finish()) {
     System.out.println("AFTER finally");
 }
 ~~~
 
-After kiểu này chạy khi join point kết thúc theo đường bình thường **hoặc** ném ngoại lệ, khi control flow đã đi tới advice tương ứng. Nó tương tự vùng finally quanh phần join point.
+This kind of after runs when the join point exits normally **or** throws an exception, once control flow has reached the corresponding advice. It resembles a `finally` block around the join point.
 
-Ứng dụng: giải phóng scope hoặc ghi nhận rằng lời gọi đã kết thúc, bất kể thành công hay thất bại. Hạn chế: chính advice cũng có thể ném lỗi và che kết quả/ngoại lệ nghiệp vụ; cleanup cần được thiết kế an toàn và phải bảo toàn chính sách lỗi.
+Uses: releasing a scope or recording that the call ended, regardless of success or failure. Limitation: the advice itself can throw an error and mask the business result/exception; cleanup must be designed safely and preserve error policies.
 
-Không nên tự động viết “operation succeeded” trong after kiểu finally: target có thể kết thúc bằng ngoại lệ.
+Do not automatically log "operation succeeded" in a finally-style after: the target may have ended with an exception.
 
-### 4.2. after() returning — chỉ khi hoàn tất bình thường
+### 4.2. `after() returning` — Only on Normal Completion
 
 ~~~java
-// Cú pháp AspectJ.
+// AspectJ syntax.
 after() returning(int value): execution(int Work.count()) {
     System.out.println("AFTER returning: " + value);
 }
 ~~~
 
-Biến thể này chỉ chạy khi join point kết thúc **bình thường**. Có thể bind giá trị trả về để ghi nhận, đo đạc hoặc kiểm tra theo yêu cầu.
+This variant runs only when the join point finishes **normally**. The return value can be bound to record, measure, or inspect as required.
 
-Một số lưu ý:
+Notes:
 
-- Giá trị trả về của target được quan sát qua biến binding, không nên suy luận advice này có quyền tùy ý thay kết quả target giống around.
-- Với phương thức void, after returning vẫn có thể dùng mà không bind giá trị trả về.
-- Nếu phương thức trả về CompletableFuture đang pending, đó vẫn là một **lần trả về bình thường của phương thức**, không đồng nghĩa operation bất đồng bộ đã hoàn thành thành công.
-- Chính after returning advice có thể ném exception và làm thay đổi những gì caller nhận được. Bảo toàn ngữ nghĩa là trách nhiệm của aspect.
+- The target's return value is observed via the binding variable; do not assume this advice can arbitrarily alter the target's result like around.
+- For `void` methods, `after returning` can still be used without binding a return value.
+- If a method returns a pending `CompletableFuture`, that is still a **normal method return**, not proof that the asynchronous operation succeeded.
+- `after returning` advice itself can throw an exception and alter what the caller receives. Preserving semantics is the aspect's responsibility.
 
-### 4.3. after() throwing — chỉ khi join point ném ngoại lệ
+### 4.3. `after() throwing` — Only When the Join Point Throws an Exception
 
 ~~~java
-// Cú pháp AspectJ.
+// AspectJ syntax.
 after() throwing(IllegalArgumentException error):
         execution(void Work.fail()) {
     System.out.println("AFTER throwing: " + error.getMessage());
 }
 ~~~
 
-Biến thể này được chọn khi join point kết thúc bằng ngoại lệ tương thích với kiểu binding, ở đây là IllegalArgumentException. Nếu target ném ngoại lệ loại khác không phù hợp, advice với binding này không chạy. Có thể dùng kiểu Throwable để nhận phạm vi rộng hơn nhưng phải xử lý đúng lỗi nghiệp vụ và lỗi nghiêm trọng.
+This variant is selected when the join point exits via an exception compatible with the binding type, here `IllegalArgumentException`. If the target throws an incompatible exception type, advice with this binding does not run. `Throwable` can be used for broader scope, provided business errors and fatal errors are handled properly.
 
-Ứng dụng: ghi nguyên nhân thất bại đồng bộ, thống kê lỗi theo loại hoặc gắn thêm ngữ cảnh vận hành. Nếu chỉ cần quan sát, tốt nhất **không thay ngoại lệ gốc**. Nếu chính logger trong after throwing ném ngoại lệ khác, caller có thể mất nguyên nhân ban đầu.
+Uses: recording synchronous failure causes, counting errors by type, or adding operational context. If only observing, it is best **not to replace the original exception**. If the logger inside `after throwing` throws another exception, the caller may lose the root cause.
 
-**After throwing tại method execution không tự bắt lỗi phát sinh muộn trong callback hoặc future.** Lỗi đó cần hook hoặc pointcut tại ranh giới tương ứng.
+**`after throwing` on method execution does not automatically catch errors arising later inside callbacks or futures.** Those errors require hooks or pointcuts at the corresponding boundaries.
 
-### Bảng so sánh ngắn
+### Brief Comparison Table
 
-| Kiểu advice | Điều kiện chạy | Có thể biết gì tại thời điểm đó? | Lỗi thường gặp |
+| Advice Kind | Execution Condition | What Is Known at That Moment? | Common Mistakes |
 | --- | --- | --- | --- |
-| before | Trước phần join point tương ứng | Tham số và ngữ cảnh đầu vào | Logger lỗi làm chặn target |
-| after() | Join point kết thúc, dù normal/exceptional | Đã rời khỏi lời gọi đồng bộ | Ghi nhãn success dù vừa thất bại |
-| after() returning | Join point trả về bình thường | Có thể bind return value | Nhầm trả future với thành công nghiệp vụ |
-| after() throwing | Join point thoát ra bằng ngoại lệ phù hợp | Có thể bind throwable | Logger che ngoại lệ gốc |
-| around | Bao quanh phần tiếp tục khi advice chạy | Có thể quan sát trước/sau, return, throw | Không proceed, proceed nhiều lần, thay contract |
+| `before` | Prior to the corresponding join point | Arguments and entry context | Failing logger blocks target |
+| `after()` | Join point ends, normal or exceptional | Synchronous call has exited | Logging "success" right after a failure |
+| `after() returning` | Join point returns normally | Can bind return value | Confusing returning a future with business success |
+| `after() throwing` | Join point exits via matching exception | Can bind throwable | Logger masks original exception |
+| `around` | Wraps continuation when advice runs | Can observe before/after, return, throw | Skipping `proceed`, multiple `proceed`, altering contract |
 
-## 5. Around advice và proceed: công cụ mạnh nhất, cũng dễ gây sai nhất
+## 5. Around Advice and `proceed`: The Most Powerful Tool, and Easiest to Misuse
 
-Around advice thay một đoạn luồng điều khiển bằng mã do aspect định nghĩa. Nó thường có mẫu:
+Around advice replaces a segment of control flow with aspect-defined code. It typically follows the pattern:
 
 ~~~java
-// Fragment cú pháp AspectJ, không phải Java độc lập.
+// AspectJ syntax fragment, not standalone Java.
 String around(): execution(String Work.transform(String)) {
     System.out.println("AROUND enter");
     String result = proceed();
@@ -164,42 +164,42 @@ String around(): execution(String Work.transform(String)) {
 }
 ~~~
 
-Khi join point Work.transform thực thi:
+When the `Work.transform` join point executes:
 
-1. Around advice được vào.
-2. Dòng “AROUND enter” được in.
-3. **proceed()** tiếp tục phần thực thi bên trong advice: thường dẫn đến target, nhưng có thể đi qua những advice có precedence thấp hơn.
-4. Sau khi phần thực thi đó trả về, advice in “AROUND exit”.
-5. Advice trả giá trị cho caller.
+1. Around advice is entered.
+2. "AROUND enter" is printed.
+3. **`proceed()`** continues execution inside the advice: usually reaching the target, yet possibly passing through lower-precedence advice.
+4. Once that inner execution returns, the advice prints "AROUND exit".
+5. The advice returns the value to the caller.
 
-Phân biệt quan trọng: **proceed không có nghĩa “gọi trực tiếp target và bỏ qua mọi advice khác”**. Nó đi tiếp qua chuỗi thực thi được dệt, theo thứ tự precedence. Nếu một around advice nằm bên trong trả kết quả mà không gọi proceed, target có thể không được chạy.
+Important distinction: **`proceed` does not mean "call the target directly and skip all other advice."** It continues along the woven execution chain according to precedence order. If an inner around advice returns a result without calling `proceed`, the target may not run.
 
-### 5.1. Bỏ qua proceed
+### 5.1. Skipping `proceed`
 
 ~~~java
-// Fragment minh họa; chỉ hợp lệ khi chính sách cho phép short-circuit.
+// Illustrative fragment; valid only when policy allows short-circuiting.
 String around(): execution(String Work.transform(String)) {
-    return "CACHED"; // Không gọi proceed().
+    return "CACHED"; // Does not call proceed().
 }
 ~~~
 
-Cơ chế này cho phép caching, từ chối thực thi, fallback hoặc trả response tổng hợp. Nhưng nếu target có side effect, việc bỏ qua nó có thể là thay đổi nghiệp vụ nghiêm trọng.
+This mechanism enables caching, execution denial, fallbacks, or synthetic responses. Yet if the target has side effects, skipping it can be a serious business behavior change.
 
-Các câu hỏi cần trả lời trước khi short-circuit:
+Questions to answer before short-circuiting:
 
-- Target có phải chạy ít nhất một lần theo contract không?
-- Trạng thái cache có đúng với context/người dùng hiện tại không?
-- Các advice bên trong có còn được chạy khi proceed bị bỏ qua không?
-- Có cần audit bắt buộc trước khi trả kết quả thay thế không?
-- Với security advice, bỏ qua proceed là deny có chủ đích hay vô tình?
-- Giá trị trả về có hợp lệ về kiểu, nullability và ngữ nghĩa không?
+- Must the target run at least once according to its contract?
+- Is the cached state valid for the current context/user?
+- Should inner advice still run when `proceed` is skipped?
+- Is mandatory auditing required before returning a substitute result?
+- For security advice, is skipping `proceed` an intentional denial or accidental?
+- Is the return value valid in type, nullability, and semantics?
 
-### 5.2. Gọi proceed đúng một lần
+### 5.2. Calling `proceed` Exactly Once
 
-Nếu mục tiêu chỉ là quan sát, một around advice thông thường nên gọi proceed **chính xác một lần**, giữ nguyên return/exception, và không tạo side effect khác ảnh hưởng caller:
+If the goal is purely observation, normal around advice should call `proceed` **exactly once**, preserve return values/exceptions, and avoid side effects affecting the caller:
 
 ~~~java
-// Fragment cú pháp AspectJ minh họa; recordStart/recordEnd giả định đã có.
+// Illustrative AspectJ syntax fragment; recordStart/recordEnd assumed defined.
 String around(): execution(String Work.transform(String)) {
     recordStart();
     try {
@@ -210,12 +210,12 @@ String around(): execution(String Work.transform(String)) {
 }
 ~~~
 
-Cần bảo đảm recordStart/recordEnd không ném lỗi ngoài chính sách; nếu recordEnd ném lỗi trong finally, nó có thể che giá trị trả về hoặc exception của target. Đây là lý do “gọi proceed đúng một lần” chỉ là **một phần** của tính minh bạch.
+Ensure `recordStart`/`recordEnd` do not throw errors outside policy; if `recordEnd` throws inside `finally`, it can mask the target's return value or exception. That is why "calling `proceed` once" is only **part** of transparency.
 
-### 5.3. Gọi proceed nhiều lần
+### 5.3. Calling `proceed` Multiple Times
 
 ~~~java
-// Fragment minh họa cơ chế retry; có thể nguy hiểm với side effect.
+// Illustrative fragment for retry mechanism; dangerous with side effects.
 String around(): execution(String Work.transform(String)) {
     try {
         return proceed();
@@ -225,16 +225,16 @@ String around(): execution(String Work.transform(String)) {
 }
 ~~~
 
-Trong đoạn trên, TransientFailure là một kiểu exception minh họa do ứng dụng định nghĩa. Nếu lần gọi đầu đã ghi dữ liệu rồi ném lỗi, lần thứ hai có thể ghi lại. Retry cần giới hạn attempt, thời gian, điều kiện lỗi, idempotency, và chính sách xử lý interruption/cancellation.
+Above, `TransientFailure` is an illustrative application-defined exception type. If the first attempt wrote data and then threw an error, the second attempt might write again. Retries require bounding attempts, duration, error conditions, idempotency, and interruption/cancellation policies.
 
-Một aspect dùng cho tracing thuần túy không nên vô tình gọi proceed hai lần. Không nên giả định proceed được chạy một lần mặc định: **chỉ khi code thực sự gọi nó**, dòng thực thi phía trong mới tiếp tục.
+An aspect used purely for tracing must never accidentally call `proceed` twice. Never assume `proceed` runs once by default: **only when code actually invokes it** does inner execution continue.
 
-### 5.4. Proceed ném ngoại lệ
+### 5.4. `proceed` Throwing an Exception
 
-Nếu phần tiếp tục ném ngoại lệ, các dòng sau proceed trong cùng khối try thông thường không chạy:
+If the continuation throws an exception, lines after `proceed` in the same regular `try` block do not run:
 
 ~~~java
-// Fragment minh họa, operation được định nghĩa trong ứng dụng.
+// Illustrative fragment, risky defined in application.
 Object around(): execution(* Work.risky(..)) {
     System.out.println("before proceed");
     try {
@@ -245,15 +245,15 @@ Object around(): execution(* Work.risky(..)) {
 }
 ~~~
 
-Phần finally chạy khi proceed trả về hoặc ném exception thông thường. Tuy nhiên, nếu dùng logging có thể ném trong finally, lỗi mới vẫn có thể che lỗi target. Với exception transformation, làm rõ đây là chính sách nghiệp vụ chứ không phải tác dụng phụ của logging.
+The `finally` block runs when `proceed` returns or throws normally. However, if logging can throw inside `finally`, the new error can still mask the target's error. For exception transformation, make clear it is a business policy rather than a logging side effect.
 
-## 6. Ví dụ hoàn chỉnh Java 17+ với AspectJ
+## 6. Complete Java 17+ Example with AspectJ
 
-Ví dụ sau tách mỗi dạng advice sang một method khác nhau, giúp **thứ tự stdout xác định** mà không phải suy đoán precedence của nhiều advice cùng khớp một join point.
+The example below places each advice kind on a separate method, making **stdout order deterministic** without guessing precedence among multiple advice matching the same join point.
 
-Có hai tệp: Main.java là Java thuần, TraceAspect.aj chứa mã AspectJ. Phải dùng **trình biên dịch AspectJ ajc** để dệt aspect; chạy javac riêng trên Main.java sẽ không thực hiện weaving.
+There are two files: `Main.java` is plain Java, and `TraceAspect.aj` contains AspectJ code. You must use the **AspectJ compiler `ajc`** to weave the aspect; running `javac` alone on `Main.java` will not perform weaving.
 
-### 6.1. Tệp Main.java
+### 6.1. File `Main.java`
 
 ~~~java
 import java.util.Locale;
@@ -302,7 +302,7 @@ public class Main {
 }
 ~~~
 
-### 6.2. Tệp TraceAspect.aj
+### 6.2. File `TraceAspect.aj`
 
 ~~~java
 public aspect TraceAspect {
@@ -332,11 +332,11 @@ public aspect TraceAspect {
 }
 ~~~
 
-**Kiểm tra kiểu:** Around advice trả String vì join point Work.transform trả String. Nếu advice chọn một join point void, cú pháp trả giá trị sẽ khác; nếu advice chọn nhiều phương thức với kiểu trả về không đồng nhất, cần một thiết kế binding/return type phù hợp. Không dùng một kiểu return ngẫu nhiên chỉ vì compiler cho phép chuyển đổi.
+**Type checking:** The around advice returns `String` because the `Work.transform` join point returns `String`. If advice selects a `void` join point, return syntax differs; if advice selects multiple methods with heterogeneous return types, an appropriate binding/return type design is needed. Do not pick an arbitrary return type merely because the compiler permits conversion.
 
-### 6.3. Biên dịch với ajc và chạy
+### 6.3. Compiling with `ajc` and Running
 
-Cần JDK 17, một bản AspectJ compiler hỗ trợ Java 17, và thư viện runtime aspectjrt.jar tương ứng. Giả sử biến môi trường ASPECTJ_HOME trỏ tới bộ cài có thư mục lib chứa aspectjrt.jar, lệnh trên hệ Unix:
+Requires JDK 17, an AspectJ compiler release supporting Java 17, and the corresponding `aspectjrt.jar` runtime library. Assuming `ASPECTJ_HOME` points to an installation with a `lib` directory containing `aspectjrt.jar`, commands on Unix systems:
 
 ~~~bash
 mkdir -p out
@@ -344,7 +344,7 @@ ajc -source 17 -target 17 -classpath "$ASPECTJ_HOME/lib/aspectjrt.jar" -d out Ma
 java -cp "out:$ASPECTJ_HOME/lib/aspectjrt.jar" Main
 ~~~
 
-Với Windows PowerShell, dấu phân cách classpath là dấu chấm phẩy:
+On Windows PowerShell, the classpath separator is a semicolon:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path out | Out-Null
@@ -352,9 +352,9 @@ ajc -source 17 -target 17 -classpath "$env:ASPECTJ_HOME\lib\aspectjrt.jar" -d ou
 java -cp "out;$env:ASPECTJ_HOME\lib\aspectjrt.jar" Main
 ~~~
 
-Lưu ý: một số cách đóng gói AspectJ đặt compiler/runtime ở đường dẫn khác; điều kiện cần là lệnh ajc hoạt động và classpath tìm được thư viện runtime tương ứng. Dùng cùng thế hệ phiên bản compiler/runtime, tránh mismatch. Đây là lệnh minh họa chạy local khi bộ công cụ đã được cài đặt, không phải lệnh javac độc lập.
+Note: some AspectJ distributions place compiler/runtime JARs in different paths; the essential requirement is that `ajc` works and the classpath resolves the matching runtime library. Use the same compiler/runtime version family to avoid mismatches. These are illustrative local commands once the toolset is installed, not standalone `javac` commands.
 
-### 6.4. Stdout dự kiến
+### 6.4. Expected Stdout
 
 ~~~text
 BEFORE open
@@ -373,36 +373,36 @@ AFTER throwing: denied
 CALLER caught: denied
 ~~~
 
-**Giải thích từng cụm:**
+**Group-by-group explanation:**
 
-1. Work.open: before advice được gọi trước khi method in “WORK open”.
-2. Work.finish: thân method in “WORK finish”, sau đó after kiểu finally được chạy.
-3. Work.count: method trả số 3; after returning nhận chính giá trị đó và ghi log trước khi caller in “CALLER count=3”.
-4. Work.transform: around in dòng vào, gọi proceed để thân method in “WORK transform” và trả “ASPECT”, rồi around in dòng thoát và trả giá trị cho caller.
-5. Work.fail: method in “WORK fail” rồi ném IllegalArgumentException; after throwing bind lỗi và in “denied”; caller bắt lại cùng nhánh lỗi theo hợp đồng.
+1. `Work.open`: before advice is invoked before the method prints "WORK open".
+2. `Work.finish`: method body prints "WORK finish", then finally-style after runs.
+3. `Work.count`: method returns 3; after returning receives that exact value and logs before the caller prints "CALLER count=3".
+4. `Work.transform`: around prints the enter line, calls `proceed` so the method body prints "WORK transform" and returns "ASPECT", then around prints the exit line and returns the value to the caller.
+5. `Work.fail`: method prints "WORK fail" and throws `IllegalArgumentException`; after throwing binds the error and prints "denied"; the caller catches the same error path per contract.
 
-Ví dụ chỉ đặt một advice áp dụng vào mỗi method nên không phát sinh câu hỏi sắp thứ tự nhiều advice cho cùng join point. Trong chương trình thực, nếu có nhiều advice cùng khớp, kết quả sẽ phụ thuộc precedence và loại advice.
+The example assigns only one advice to each method, so ordering questions among multiple advice at the same join point do not arise. In real programs, when multiple advice match, the outcome depends on precedence and advice kinds.
 
-### 6.5. Một thử nghiệm để tự quan sát proceed
+### 6.5. An Experiment to Observe `proceed` Yourself
 
-Ở TraceAspect.aj, thay nội dung của around cho Work.transform bằng:
+In `TraceAspect.aj`, replace the body of `around` for `Work.transform` with:
 
 ~~~java
-// Đoạn thay thế trong aspect, không biên dịch song song
-// với advice around cũ trên cùng join point.
+// Replacement snippet in the aspect; do not compile alongside
+// the old around advice on the same join point.
 String around(): execution(String Work.transform(String)) {
     System.out.println("AROUND bypass");
     return "OVERRIDE";
 }
 ~~~
 
-Khi biên dịch lại, thân Work.transform không chạy cho join point đó, vì advice không gọi proceed. Caller sẽ nhận “OVERRIDE”. Đây là thay đổi có chủ đích về luồng điều khiển. Không dùng bản này nếu mục tiêu là tracing thuần túy hay method cần tạo side effect.
+Upon recompiling, the `Work.transform` body does not run for that join point because the advice does not call `proceed`. The caller receives "OVERRIDE". This is an intentional control-flow change. Never use this version if the goal is pure tracing or if the method must produce side effects.
 
-## 7. Điều gì xảy ra khi nhiều advice cùng khớp?
+## 7. What Happens When Multiple Advice Match?
 
-Trong ví dụ đơn giản, mỗi method có một advice riêng. Trên ứng dụng lớn, một join point có thể được nhiều aspect chọn, ví dụ kiểm tra quyền, transaction policy, retry, metrics và logging.
+In the simple example, each method has its own advice. In large applications, one join point can be selected by multiple aspects, such as authorization checks, transaction policies, retries, metrics, and logging.
 
-Hình dung:
+Visualization:
 
 ~~~text
 caller
@@ -415,52 +415,52 @@ caller
   <- around A (post)
 ~~~
 
-Sơ đồ chỉ mô tả **một thứ tự khả dĩ**, không phải quy tắc precedence cố định cho mọi aspect. AspectJ có cơ chế xác định precedence giữa aspect và quy tắc thứ tự advice bên trong aspect; có thể dùng khai báo precedence tường minh khi thiết kế cần thứ tự chắc chắn.
+The diagram depicts only **one possible order**, not a fixed precedence rule for every aspect. AspectJ provides mechanisms for declaring precedence between aspects and advice-ordering rules within an aspect; explicit precedence declarations can be used when design requires a guaranteed order.
 
-Những câu hỏi quan trọng:
+Key questions:
 
-- Access control có bắt buộc chạy trước operation nhạy cảm không?
-- Retry phải bao quanh logging, hay logging bao quanh mỗi attempt?
-- Metrics đo **mỗi attempt** hay **toàn bộ operation**?
-- Một around advice không proceed có ngăn các advice nằm sâu hơn chạy không?
-- Exception của logging trong finally có che lỗi của target không?
-- Một advice trả fallback có vô tình biến lỗi nghiệp vụ thành success không?
+- Must access control run before sensitive operations?
+- Should retry wrap logging, or should logging wrap each attempt?
+- Do metrics measure **each attempt** or the **entire operation**?
+- Does an around advice skipping `proceed` prevent deeper advice from running?
+- Can a logging exception in `finally` mask the target's exception?
+- Might advice returning a fallback accidentally turn a business error into success?
 
-Nếu aspect A bao ngoài B, thứ tự thường quan sát là **A pre → B pre → target → B post → A post** khi cả hai đều gọi proceed đúng một lần và không ném lỗi. Nhưng nếu advice có nhánh short-circuit hoặc exception, chuỗi đó có thể khác.
+If aspect A wraps B, the typically observed order is **A pre → B pre → target → B post → A post** when both call `proceed` once and neither throws. However, if advice takes short-circuit or exception branches, that sequence can change.
 
-Khi bảo toàn contract quan trọng, nên thiết kế test cụ thể với nhiều advice và output/counter thay vì dựa vào suy luận từ một ví dụ một aspect.
+When contract preservation is critical, design explicit tests with multiple advice and outputs/counters rather than extrapolating from a single-aspect example.
 
-## 8. Return value và kiểu dữ liệu trong around
+## 8. Return Values and Data Types in Around
 
-Around advice có khả năng tạo ra giá trị mà caller nhìn thấy. Những ràng buộc cần xét:
+Around advice can produce the value seen by the caller. Constraints to consider:
 
-- **Kiểu trả về tương thích:** around cho một join point trả String không được tự ý trả Integer. Compiler có thể kiểm tra nhiều vi phạm kiểu trước khi weaving.
-- **Giá trị null:** nếu method cho phép null, advice không nên giả định mọi kết quả khác null. Nếu contract cấm null, fallback null có thể gây lỗi ở caller.
-- **Giữ exception gốc:** nếu mục tiêu quan sát, ném lại đúng ngoại lệ; không tạo exception mới do logger hỏng.
-- **Hợp đồng side effect:** bỏ qua proceed nghĩa là thân join point có thể không chạy; proceed hai lần có thể thực hiện side effect hai lần.
-- **Return wrapper:** nếu target trả CompletionStage hoặc một đối tượng có identity quan trọng, thay bằng wrapper/stage khác có thể đổi semantics.
-- **Checked exception:** một around advice cần tuân theo quy tắc khai báo ngoại lệ, binding và type checking của AspectJ cho join point nó chọn.
+- **Compatible return type:** around on a join point returning `String` must not arbitrarily return `Integer`. The compiler can catch many type violations before weaving.
+- **Null values:** if a method allows `null`, advice must not assume all results are non-null. If the contract forbids `null`, returning a `null` fallback can break the caller.
+- **Preserve original exceptions:** when only observing, rethrow the exact exception; never produce a new exception from a broken logger.
+- **Side-effect contracts:** skipping `proceed` means the join point body may not run; calling `proceed` twice can execute side effects twice.
+- **Return wrappers:** if the target returns a `CompletionStage` or an object whose identity matters, substituting another wrapper/stage can alter semantics.
+- **Checked exceptions:** an around advice must obey AspectJ's exception-declaration, binding, and type-checking rules for the join points it selects.
 
-Một example ngắn về biến đổi kết quả có chủ đích:
+A short example of intentional result transformation:
 
 ~~~java
-// Cú pháp AspectJ; giả sử Work.transform đã được dệt.
+// AspectJ syntax; assumes Work.transform is woven.
 String around(): execution(String Work.transform(String)) {
     String original = proceed();
     return "[" + original + "]";
 }
 ~~~
 
-Nếu input là “aspect”, caller nhận “[ASPECT]”. Đây là một **thay đổi nghiệp vụ** hoặc chính sách trình bày; không nên thực hiện trong logging aspect chỉ để ghi nhận.
+If input is "aspect", the caller receives "[ASPECT]". This is a **business or presentation policy change**; it should not be done inside a logging aspect meant only to record.
 
-## 9. Binding tham số và dùng proceed với dữ liệu đã thay đổi
+## 9. Binding Arguments and Calling `proceed` with Modified Data
 
-Around có thể bind đối số từ join point bằng args và chuyển đối số mới cho proceed khi cơ chế ngôn ngữ cho phép. Ví dụ code-style AspectJ:
+Around can bind arguments from a join point via `args` and pass new arguments to `proceed` where the language mechanism permits. Code-style AspectJ example:
 
 ~~~java
-// Fragment cú pháp AspectJ, không phải đoạn Java độc lập.
-// Nếu chạy cùng ví dụ đầy đủ, phải bỏ/thay around
-// đã chọn cùng Work.transform để tránh trùng chính sách.
+// AspectJ syntax fragment, not a standalone Java snippet.
+// If running with the full example, remove/replace the previous around
+// selecting the same Work.transform to avoid conflicting policies.
 String around(String input):
         execution(String Work.transform(String)) && args(input) {
     String normalized = input.trim();
@@ -468,28 +468,28 @@ String around(String input):
 }
 ~~~
 
-Trong trường hợp này, advice chọn Work.transform và bind tham số String vào input. Nó tạo giá trị đã trim rồi truyền làm đối số khi proceed. Bản này minh họa khả năng can thiệp; **không dùng để logging thuần túy**, vì nó thay đổi dữ liệu mà target nhận.
+In this case, the advice selects `Work.transform` and binds the `String` parameter to `input`. It produces a trimmed value and passes it as the argument to `proceed`. This illustrates intervention capability; **do not use it for pure logging**, because it changes the data the target receives.
 
-Đừng nhầm proceed trong AspectJ code-style với mọi API proxy có tên tương tự; cú pháp truyền đối số và quy tắc binding có thể khác. Với nhiều binding (this, target, args, annotation), quy tắc truyền giá trị cho proceed phải khớp thứ tự và loại binding theo AspectJ.
+Do not confuse `proceed` in code-style AspectJ with every proxy API sharing a similar name; argument-passing syntax and binding rules can differ. With multiple bindings (`this`, `target`, `args`, annotation), argument order and binding types passed to `proceed` must follow AspectJ rules.
 
-Nếu normalizing input là hợp đồng nghiệp vụ, cần kiểm thử:
+If normalizing input is a business contract, test:
 
-1. Input có ký tự Unicode hoặc khoảng trắng đặc biệt.
-2. Null input: input.trim() có thể ném NullPointerException.
-3. Chuẩn hóa có làm thay đổi quyền, chữ ký số hoặc cache key không?
-4. Có những advice khác phụ thuộc original input hay không?
-5. Target có side effect hoặc kiểm tra dữ liệu gốc trước khi thay đổi không?
+1. Input with Unicode characters or special whitespace.
+2. Null input: `input.trim()` can throw `NullPointerException`.
+3. Does normalization alter permissions, digital signatures, or cache keys?
+4. Do other advice depend on the original input?
+5. Does the target have side effects or validation checking the raw data prior to alteration?
 
-Khi chỉ muốn đo lường, tốt hơn là đọc arguments để ghi log theo chính sách, không tự sửa chúng.
+When purely measuring, it is better to read arguments for policy-compliant logging without modifying them.
 
-## 10. After throwing khác với catch quanh proceed
+## 10. `after throwing` vs. Catching Around `proceed`
 
-After throwing giúp ghi nhận một ngoại lệ đã thoát khỏi join point được chọn; nó không mặc định phục hồi bằng cách trả fallback.
+`after throwing` records an exception exiting the selected join point; it does not by default recover by returning a fallback.
 
-Around advice có thể bắt ngoại lệ của phần tiếp tục:
+Around advice can catch exceptions from the continuation:
 
 ~~~java
-// Fragment minh họa; Work.risky được định nghĩa trong ứng dụng.
+// Illustrative fragment; Work.risky is defined in the application.
 String around(): execution(String Work.risky()) {
     try {
         return proceed();
@@ -500,109 +500,109 @@ String around(): execution(String Work.risky()) {
 }
 ~~~
 
-Ở đây recordFailure là hàm giả định. Mục đích là **giữ nguyên đối tượng ngoại lệ**. Nếu recordFailure ném lỗi, ngoại lệ ghi nhận có thể che lỗi gốc; thiết kế logger an toàn là một phần của chính sách.
+Here `recordFailure` is a hypothetical helper. The goal is **preserving the original exception object**. If `recordFailure` throws, the recording exception can mask the original error; safe logger design is part of the policy.
 
-Around cũng có thể trả fallback thay vì throw, nhưng đó là quyết định rõ ràng về hợp đồng của operation. Hãy phân biệt:
+Around can also return a fallback instead of throwing, yet that is an explicit decision about the operation's contract. Distinguish:
 
-- Quan sát lỗi, rồi ném lại.
-- Chuyển lỗi thành ngoại lệ khác được định nghĩa.
-- Cung cấp fallback.
-- Retry có giới hạn sau một nhóm lỗi đã phân loại.
+- Observing the error, then rethrowing.
+- Translating the error into another defined exception.
+- Providing a fallback.
+- Bounded retries after a classified set of errors.
 
-Nếu một after throwing advice chỉ bắt RuntimeException còn target ném checked exception, đừng giả định advice đó sẽ thấy mọi failure. Phải chọn kiểu throwable/binding theo yêu cầu kiểm thử.
+If an `after throwing` advice catches only `RuntimeException` while the target throws a checked exception, do not assume that advice will see every failure. Choose throwable/binding types according to test requirements.
 
-## 11. After finally và lỗi trong advice
+## 11. `after finally` and Errors Inside Advice
 
-Một giả định thường thấy: vì after kiểu finally luôn chạy sau target, nó an toàn để ghi log trong mọi trường hợp. Đây là suy luận sai.
+A common assumption: because finally-style `after` always runs after the target, it is safe for logging in all cases. This reasoning is wrong.
 
 ~~~java
-// Fragment minh họa, sink được khai báo ở nơi khác.
+// Illustrative fragment, sink declared elsewhere.
 after(): execution(* Work.process(..)) {
-    sink.write("operation finished"); // Có thể ném lỗi.
+    sink.write("operation finished"); // Can throw an error.
 }
 ~~~
 
-Nếu target đã thành công và sink.write ném lỗi, caller có thể nhìn thấy lỗi logger thay cho kết quả thật. Nếu target đã ném ngoại lệ nghiệp vụ và sink.write lại ném lỗi, kết quả quan sát được cũng có thể bị thay đổi.
+If the target succeeded and `sink.write` throws, the caller may see the logger error instead of the real result. If the target threw a business exception and `sink.write` also throws, the observed outcome can also be altered.
 
-Hãy xác định chính sách:
+Define policies explicitly:
 
-- **Best effort diagnostics:** cô lập lỗi logging ở chính helper hoặc advice; không làm sai outcome nghiệp vụ.
-- **Audit bắt buộc:** nếu nghiệp vụ chỉ được phép diễn ra khi audit bền vững, phải thiết kế ranh giới transaction/cam kết phù hợp hoặc từ chối trước khi tạo side effect. Không “tự nhiên” phát lỗi audit sau khi side effect đã commit rồi để caller retry.
-- **Cleanup bắt buộc:** nếu việc giải phóng tài nguyên bị lỗi, cần quy tắc xử lý/ghi nhận cụ thể; không tự nuốt mọi lỗi với lý do đó là after advice.
-- **Error và fatal condition:** bắt RuntimeException khác với nuốt mọi Throwable; không hứa an toàn tuyệt đối khi JVM hết bộ nhớ hoặc mất khả năng hoạt động.
+- **Best-effort diagnostics:** isolate logging errors inside the helper or advice; never corrupt the business outcome.
+- **Mandatory auditing:** if business work is allowed only when audit is durable, design proper transaction/commit boundaries or reject before producing side effects. Do not "unexpectedly" throw an audit error after side effects committed and let the caller retry.
+- **Mandatory cleanup:** if resource release fails, apply explicit handling/recording rules; do not silently swallow every error just because it is inside `after` advice.
+- **Errors and fatal conditions:** catching `RuntimeException` differs from swallowing all `Throwable`; never promise absolute safety when the JVM runs out of memory or loses operability.
 
-AOP không làm lỗi của instrumentation trở nên vô hại. Mọi advice đều là code thật, có thể ném ngoại lệ và sử dụng tài nguyên.
+AOP does not render instrumentation bugs harmless. Every advice is real code that can throw exceptions and consume resources.
 
-## 12. Advice và bất đồng bộ: “after returning” của phương thức không phải “after completion”
+## 12. Advice and Asynchrony: Method `after returning` Is Not "After Completion"
 
-Một method có thể trả ngay một CompletableFuture đang pending:
+A method can immediately return a pending `CompletableFuture`:
 
 ~~~java
-// Fragment Java trong một class; không độc lập.
+// Java fragment inside a class; not standalone.
 CompletableFuture<String> fetchAsync() {
     return pendingTask;
 }
 ~~~
 
-Nếu after returning advice gắn vào execution của fetchAsync, nó chạy khi **phương thức trả về đối tượng future**, chứ không tự chờ task hoàn tất. Tác vụ có thể tiếp tục, thành công, thất bại hoặc bị hủy sau đó.
+If `after returning` advice attaches to `fetchAsync` execution, it runs when **the method returns the future object**, rather than waiting for the task to complete. The task can continue, succeed, fail, or be canceled afterward.
 
-Nếu cần log kết quả cuối, có thể thêm completion observer:
+To log the final result, a completion observer can be attached:
 
 ~~~java
-// Fragment Java dùng CompletionStage; recordOutcome phải có
-// chính sách không ném lỗi quan sát ngoài ý muốn.
+// Java fragment using CompletionStage; recordOutcome must follow
+// a policy of not throwing unintended observation errors.
 CompletionStage<String> observed = stage.whenComplete((value, error) -> {
     recordOutcome(value, error);
 });
 ~~~
 
-Kết quả của whenComplete là một dependent stage. Nếu observer ném lỗi khi stage nguồn thành công, dependent stage có thể thất bại. Và cancellation của dependent stage không luôn tương đương cancellation upstream. Do đó, một around advice thay stage trả về cần hiểu rõ semantics, không chỉ đơn giản attach callback.
+The result of `whenComplete` is a dependent stage. If the observer throws when the source stage succeeded, the dependent stage can fail. And canceling the dependent stage is not always equivalent to canceling upstream. Thus, around advice replacing a returned stage must understand these semantics, not blindly attach a callback.
 
-**Lỗi muộn trong callback không tự đi vào after throwing của lời gọi tạo future.** Để quan sát nó, phải chọn join point/hook thật sự liên quan tới callback hoặc completion.
+**Late errors inside callbacks do not automatically enter `after throwing` of the call that created the future.** To observe them, select join points/hooks genuinely tied to the callback or completion.
 
-## 13. Trường hợp self-invocation và phương thức được gọi từ nhiều nơi
+## 13. Self-Invocation and Methods Called from Multiple Places
 
-Trong ví dụ main, Work là một class được ajc dệt tại **method execution**, nên các advice execution được nhắm trực tiếp vào thân method được dệt. Đây khác với cơ chế chỉ can thiệp khi caller đi qua một đối tượng proxy.
+In the `main` example, `Work` is a class woven by `ajc` at **method execution**, so execution advice targets the woven method body directly. This differs from mechanisms that intercept only when callers pass through a proxy object.
 
-Giả sử Work.open được gọi từ một phương thức khác trong chính Work. Với execution weaving phù hợp, advice có thể vẫn áp dụng khi Work.open thực thi. Nếu chuyển sang cơ chế call interception giới hạn ở proxy, internal call có thể không kích hoạt advice.
+Suppose `Work.open` is called from another method inside `Work` itself. With proper execution weaving, advice can still apply when `Work.open` executes. If switched to proxy-restricted call interception, internal calls may not trigger advice.
 
-Một kiểm thử coverage nghiêm túc cần:
+Serious coverage testing must:
 
-- Xác nhận code target thật sự đã được woven.
-- Gọi join point từ đường thông thường, từ đường nội bộ và từ đường callback nếu chúng tồn tại.
-- Phân biệt execution với call pointcut.
-- Kiểm tra overload và các method signature có match pointcut hay không.
-- Kiểm tra việc thêm class mới hoặc tải class động có được weaving không.
-- Không suy từ stdout của một ví dụ compile-time weaving rằng mọi lời gọi ở mọi runtime đều có coverage giống nhau.
+- Confirm the target code was actually woven.
+- Invoke the join point via normal paths, internal paths, and callback paths if they exist.
+- Distinguish `execution` from `call` pointcuts.
+- Verify overloads and whether method signatures match the pointcut.
+- Check whether newly added classes or dynamically loaded classes get woven.
+- Avoid inferring from stdout of a compile-time weaving demo that every call in every runtime has identical coverage.
 
-Nếu advice dùng để kiểm soát quyền, phải bảo đảm mọi đường đến thao tác nhạy cảm đi qua một điểm cưỡng chế có thẩm quyền; không dựa vào tên “aspect” để suy ra an toàn.
+If advice enforces access control, ensure every path to the sensitive operation passes through an authoritative enforcement point; never infer safety from the word "aspect."
 
-## 14. Thứ tự thực thi khi có exception
+## 14. Execution Order When Exceptions Occur
 
-Để hiểu thời điểm callback:
+To understand callback timing:
 
 ~~~text
-Đường bình thường (một around bao ngoài phần tiếp tục):
+Normal path (one around wrapping continuation):
 around pre
   -> proceed
       -> target
       <- normal result
 around post
-<- caller nhận result
+<- caller receives result
 
-Đường ném lỗi:
+Exception path:
 around pre
   -> proceed
       -> target throws E
-      <- E truyền ra
-around catch/finally (nếu có)
-<- caller thấy E hoặc kết quả đã được chính sách chuyển đổi
+      <- E propagates out
+around catch/finally (if present)
+<- caller sees E or policy-transformed result
 ~~~
 
-Nếu around viết:
+If around is written as:
 
 ~~~java
-// Fragment minh họa: after-proceed chỉ chạy khi proceed trả bình thường.
+// Illustrative fragment: post-proceed runs only when proceed returns normally.
 Object around(): execution(* Work.risky(..)) {
     System.out.println("enter");
     Object result = proceed();
@@ -611,146 +611,146 @@ Object around(): execution(* Work.risky(..)) {
 }
 ~~~
 
-Khi proceed ném lỗi, dòng “normal exit” bị bỏ qua. Nếu muốn ghi sự kiện kết thúc trong cả hai nhánh, dùng finally (và cô lập lỗi logger theo chính sách). Nếu muốn phân biệt success và failure, dùng catch có chủ đích hoặc after returning/after throwing đúng nghĩa.
+When `proceed` throws, "normal exit" is skipped. To log an exit event on both branches, use `finally` (and isolate logger errors per policy). To distinguish success from failure, use intentional `catch` or true `after returning`/`after throwing`.
 
-Không hứa một thứ tự cố định nếu nhiều around/before/after cùng áp dụng và precedence chưa được định nghĩa; test cùng runtime, cùng aspect set để xác định thứ tự thật.
+Do not promise a fixed order if multiple `around`/`before`/`after` apply without defined precedence; test with the same runtime and aspect set to determine actual order.
 
-## 15. Những lỗi thường gặp với proceed và cách tránh
+## 15. Common Pitfalls with `proceed` and How to Avoid Them
 
-### Lỗi 1: không gọi proceed trong advice chỉ dùng để đo đạc
+### Pitfall 1: Omitting `proceed` in Measurement-Only Advice
 
-Nếu around trả giá trị mặc định mà không proceed, business method không chạy. Cần kiểm thử target invocation count bằng 1 khi mục đích chỉ là observability.
+If around returns a default value without `proceed`, the business method does not run. Assert target invocation count equals 1 when the sole goal is observability.
 
-### Lỗi 2: proceed nhiều lần vô tình
+### Pitfall 2: Accidental Multiple `proceed` Calls
 
-Một vòng retry vô hạn có thể tạo side effect lặp lại. Chỉ retry khi có ngân sách, điều kiện lỗi đã xác định và hành vi idempotent hoặc reconcile.
+An unbounded retry loop can produce duplicate side effects. Retry only with a budget, defined error conditions, and idempotent or reconciled behavior.
 
-### Lỗi 3: tin rằng proceed luôn gọi thẳng target
+### Pitfall 3: Believing `proceed` Always Calls the Target Directly
 
-Proceed tiếp tục chain bên trong; một advice khác có thể short-circuit hoặc ném lỗi. Không nhầm thứ tự logic với call trực tiếp.
+`proceed` continues the inner chain; another advice can short-circuit or throw. Do not confuse logical chain order with a direct call.
 
-### Lỗi 4: after returning là “operation đã thành công”
+### Pitfall 4: Treating `after returning` as "Operation Succeeded"
 
-Nếu method trả future, chỉ có lời gọi **trả về bình thường**. Phải quan sát completion nếu cần outcome cuối.
+If the method returns a future, only the call **returned normally**. Observe completion when the final outcome is needed.
 
-### Lỗi 5: after() kiểu finally chỉ chạy khi thành công
+### Pitfall 5: Assuming Finally-Style `after()` Runs Only on Success
 
-Sai. Nó áp dụng cả đường ném lỗi trong phạm vi đã dệt; không ghi “success” một cách vô điều kiện.
+False. It applies to exception exits as well within woven scope; never log "success" unconditionally.
 
-### Lỗi 6: after throwing luôn thấy mọi loại lỗi
+### Pitfall 6: Assuming `after throwing` Always Sees Every Error Kind
 
-Binding kiểu cụ thể có thể chỉ khớp những exception tương thích. Ngoài ra, các lỗi xảy ra sau khi join point trả về không nằm trong phạm vi lời gọi đồng bộ đó.
+Specific type bindings may match only compatible exceptions. Moreover, errors occurring after the join point returns lie outside that synchronous invocation's scope.
 
-### Lỗi 7: logger trong advice không thể làm thay đổi outcome
+### Pitfall 7: Assuming a Logger Inside Advice Cannot Alter Outcomes
 
-Sai. Một exception do logger ném có thể che return hoặc exception nghiệp vụ. Giảm side effect và cô lập lỗi quan sát theo chính sách.
+False. An exception thrown by a logger can mask the business return or exception. Minimize side effects and isolate observation errors per policy.
 
-### Lỗi 8: lạm dụng around cho mọi trường hợp
+### Pitfall 8: Overusing `around` for Every Case
 
-Nếu chỉ cần ghi log trước, before đơn giản hơn. Nếu chỉ cần quan sát return, after returning diễn đạt ý định rõ hơn. Around phù hợp khi cần điều khiển phần tiếp tục, biến đổi dữ liệu hoặc kết hợp quan sát hai phía có giữ trạng thái.
+If you only need pre-logging, `before` is simpler. If you only need return observation, `after returning` states intent more clearly. `around` fits when controlling continuation, transforming data, or combining two-sided stateful observation.
 
-### Lỗi 9: dùng javac để biên dịch trực tiếp tệp .aj
+### Pitfall 9: Using `javac` Directly on `.aj` Files
 
-Mã code-style AspectJ cần compiler/weaver phù hợp; javac thuần không hiểu khai báo aspect hoặc advice trong tệp .aj.
+Code-style AspectJ code requires a compatible compiler/weaver; plain `javac` does not understand `aspect` or advice declarations in `.aj` files.
 
-### Lỗi 10: giả định thứ tự giữa nhiều aspect là thứ tự trong file bất kỳ
+### Pitfall 10: Assuming Multi-Aspect Order Matches Arbitrary File Order
 
-Precedence là vấn đề ngữ nghĩa của AOP. Khi cần chính xác, khai báo precedence và kiểm thử, nhất là với authorization, transaction policy, retry và telemetry.
+Precedence is a matter of AOP semantics. When accuracy matters, declare precedence and test, especially for authorization, transaction policies, retries, and telemetry.
 
-## 16. Checklist kiểm thử advice đúng hợp đồng
+## 16. Checklist for Testing Advice Contracts
 
-Với một join point mẫu, nên có các tình huống sau:
+For a representative join point, include the following cases:
 
-| Test | Điều phải xác minh |
+| Test | What Must Be Verified |
 | --- | --- |
-| Before trên method bình thường | Advice chạy trước target; target đúng một lần |
-| Before ném lỗi có chủ đích | Target không chạy, caller nhận lỗi từ chối đúng contract |
-| After finally khi target trả bình thường | Advice được chạy sau thân method |
-| After finally khi target ném | Advice vẫn được chạy, không che lỗi gốc nếu policy yêu cầu |
-| After returning có giá trị | Advice nhận đúng giá trị trả về của join point |
-| After returning khi target throw | Advice không chạy |
-| After throwing với exception phù hợp | Advice nhận đúng loại và thông điệp lỗi |
-| After throwing với exception không phù hợp | Advice không khớp binding đó |
-| Around proceed một lần | Thân target chạy một lần; return và exception được bảo toàn |
-| Around không proceed | Target bị bỏ qua có chủ đích; giá trị thay thế hợp lệ |
-| Around retry | Số lần target chạy đúng attempt, không sinh side effect trái policy |
-| Around trên async return | Advice return đúng lúc; completion được theo dõi riêng |
-| Nhiều advice cùng khớp | Precedence và log order đúng cấu hình |
-| Logger tự throw | Không thay đổi kết quả nghiệp vụ ngoài policy |
-| Direct/internal call | Coverage phù hợp loại pointcut và weaving |
-| Refactor signature | Pointcut vẫn match hoặc regression test phát hiện |
+| `before` on normal method | Advice runs before target; target runs exactly once |
+| `before` intentionally throws | Target does not run; caller receives denial error per contract |
+| `after finally` when target returns normally | Advice runs after method body |
+| `after finally` when target throws | Advice still runs; does not mask original error if policy requires |
+| `after returning` with value | Advice receives exact return value of join point |
+| `after returning` when target throws | Advice does not run |
+| `after throwing` with matching exception | Advice receives exact error type and message |
+| `after throwing` with non-matching exception | Advice does not match that binding |
+| `around` proceeding once | Target body runs once; return and exception preserved |
+| `around` without `proceed` | Target intentionally skipped; substitute value valid |
+| `around` retry | Target invocation count matches attempts; no policy-violating side effects |
+| `around` on async return | Advice returns at the right time; completion tracked separately |
+| Multiple advice matching | Precedence and log order match configuration |
+| Logger itself throws | Does not alter business outcome outside policy |
+| Direct/internal calls | Coverage matches pointcut kind and weaving |
+| Signature refactor | Pointcut still matches or regression test catches drift |
 
-Những bài test này giúp phân biệt **đúng cú pháp** với **đúng hành vi thực thi**. Một chương trình compile được vẫn có thể sai logic nếu bỏ proceed hoặc vô tình nuốt ngoại lệ.
+These tests distinguish **syntactic correctness** from **actual execution behavior**. A program that compiles cleanly can still be logically broken if it drops `proceed` or accidentally swallows exceptions.
 
-## 17. Cách lựa chọn advice theo mục đích
+## 17. Choosing Advice by Purpose
 
-| Mục tiêu | Kiểu advice thích hợp | Lý do |
+| Goal | Suitable Advice Kind | Reason |
 | --- | --- | --- |
-| Kiểm tra quyền trước khi vào target | Before hoặc around | Có thể từ chối trước khi side effect diễn ra |
-| Đo thời gian nhập phương thức | Before + hook kết thúc, hoặc around | Cần timestamp bắt đầu và kết thúc |
-| Log mỗi lần target trả về bình thường | After returning | Phân biệt rõ với đường lỗi |
-| Ghi nhận exception đồng bộ | After throwing | Có thể bind throwable |
-| Cleanup sau cả success và failure | After finally hoặc finally trong around | Nhìn cả hai đường rời join point |
-| Cache với short-circuit | Around | Có thể trả kết quả mà không proceed |
-| Retry có giới hạn | Around | Có quyền gọi proceed nhiều lần theo chính sách |
-| Biến đổi argument hoặc return | Around | Có thể can thiệp trước/sau proceed |
-| Tracing của kết quả bất đồng bộ | Hook completion kết hợp advice ở invocation | Return future chưa có nghĩa complete |
-| Quan sát mà không đổi hợp đồng | Advice đơn giản nhất, thêm error isolation | Giảm bề mặt thay đổi control flow |
+| Check permissions before entering target | `before` or `around` | Can reject before side effects occur |
+| Measure method execution duration | `before` + end hook, or `around` | Needs start and end timestamps |
+| Log each normal return of target | `after returning` | Cleanly separates from error path |
+| Record synchronous exceptions | `after throwing` | Can bind throwable |
+| Cleanup after both success and failure | `after finally` or `finally` in `around` | Sees both exit paths of join point |
+| Caching with short-circuit | `around` | Can return result without `proceed` |
+| Bounded retry | `around` | Can invoke `proceed` multiple times per policy |
+| Transform arguments or return value | `around` | Can intervene before/after `proceed` |
+| Trace asynchronous results | Completion hook combined with invocation advice | Returning a future does not mean complete |
+| Observe without changing contract | Simplest advice, plus error isolation | Minimizes control-flow modification surface |
 
-Nếu yêu cầu chỉ là ghi nhật ký “bắt đầu”, không cần around. Nếu cần chuyển đổi return value, before/after returning thường không phải lựa chọn để sửa kết quả; dùng around với hợp đồng rõ ràng.
+If the requirement is merely logging "started," `around` is unnecessary. If transforming return values is required, `before`/`after returning` are generally not the choice for mutating results; use `around` with an explicit contract.
 
-## 18. Bài tập tự đánh giá
+## 18. Self-Assessment Exercises
 
-**Câu 1.** Một before advice in “start”, target ném ngoại lệ. Before có tự in “failed” sau khi target ném không?
+**Question 1.** A `before` advice prints "start", and the target throws an exception. Does `before` automatically print "failed" after the target throws?
 
-**Đáp án:** Không. Before chạy trước join point và không có nhánh sau target. Dùng after throwing hoặc around catch khi cần ghi lỗi.
+**Answer:** No. `before` runs prior to the join point and has no post-target branch. Use `after throwing` or `around` with `catch` when recording errors.
 
-**Câu 2.** After() kiểu finally khác after returning như thế nào?
+**Question 2.** How does finally-style `after()` differ from `after returning`?
 
-**Đáp án:** After finally chạy khi join point kết thúc theo cả đường bình thường lẫn ngoại lệ (trong phạm vi advice áp dụng). After returning chỉ chạy khi join point trả về bình thường và có thể bind return value.
+**Answer:** `after` finally runs when the join point exits via either normal or exceptional paths (within applied advice scope). `after returning` runs only when the join point returns normally and can bind the return value.
 
-**Câu 3.** Around không gọi proceed có làm thân method chạy không?
+**Question 3.** Does an `around` that omits `proceed` execute the method body?
 
-**Đáp án:** Không, đối với phần join point nằm phía trong advice đó. Around có thể short-circuit hợp lệ theo chính sách, nhưng nếu lỡ quên proceed thì mất hành vi nghiệp vụ.
+**Answer:** No, for the join point slice inside that advice. `around` can legitimately short-circuit per policy, yet accidentally forgetting `proceed` drops business behavior.
 
-**Câu 4.** Gọi proceed hai lần có vô hại với một phương thức tạo đơn hàng không?
+**Question 4.** Is calling `proceed` twice harmless for an order-creation method?
 
-**Đáp án:** Không. Thao tác có thể tạo hai đơn hàng hoặc thực hiện side effect hai lần. Retry phải có điều kiện rõ, giới hạn attempt và idempotency.
+**Answer:** No. The operation could create two orders or execute side effects twice. Retries require clear conditions, attempt limits, and idempotency.
 
-**Câu 5.** Một method trả CompletableFuture pending. After returning chạy. Nghiệp vụ đã thành công chưa?
+**Question 5.** A method returns a pending `CompletableFuture`. `after returning` runs. Has the business operation succeeded?
 
-**Đáp án:** Chưa thể kết luận. Chỉ phương thức đã trả future bình thường. Cần completion hook để biết future hoàn tất thành công, thất bại hay bị hủy.
+**Answer:** Cannot conclude yet. Only the method returned the future normally. A completion hook is needed to know whether the future succeeded, failed, or was canceled.
 
-**Câu 6.** Nếu một after throwing advice bind IllegalArgumentException mà target ném IOException, advice đó có nhất thiết chạy không?
+**Question 6.** If an `after throwing` advice binds `IllegalArgumentException` while the target throws `IOException`, is that advice guaranteed to run?
 
-**Đáp án:** Không. Binding throwable phải tương thích kiểu exception được ném. Nếu cần quan sát phổ rộng, thiết kế binding thích hợp và xử lý nhiều loại lỗi.
+**Answer:** No. Throwable binding must be compatible with the thrown exception type. For broad observation, design appropriate bindings and handle multiple error kinds.
 
-**Câu 7.** Trong around, proceed có luôn gọi trực tiếp thân method không qua advice nào khác?
+**Question 7.** In `around`, does `proceed` always call the method body directly without passing through any other advice?
 
-**Đáp án:** Không. Proceed đi tiếp qua chain bên trong theo precedence; nó có thể gặp advice khác trước khi đến target.
+**Answer:** No. `proceed` continues down the inner chain per precedence; it may pass through other advice before reaching the target.
 
-**Câu 8.** Một after finally advice ghi log bị lỗi khi target đã ném lỗi nghiệp vụ. Caller có thể thấy lỗi gì?
+**Question 8.** A finally-style `after` advice fails while logging after the target already threw a business error. What error might the caller see?
 
-**Đáp án:** Nếu logging throw không được cô lập, lỗi logger có thể che lỗi nghiệp vụ. Với policy quan sát best effort, phải giữ nguyên lỗi target.
+**Answer:** If logging throws without isolation, the logger error can mask the business error. For best-effort observation policies, preserve the target error.
 
-**Câu 9.** Tại sao không thể chỉ dùng javac để biên dịch TraceAspect.aj?
+**Question 9.** Why can't `javac` alone compile `TraceAspect.aj`?
 
-**Đáp án:** Tệp .aj sử dụng cú pháp riêng của AspectJ, cần ajc hoặc cơ chế weaving tương thích. Java compiler thuần không nhận khai báo code-style aspect.
+**Answer:** `.aj` files use AspectJ's dedicated syntax, requiring `ajc` or a compatible weaving mechanism. Plain Java compilers do not recognize code-style aspect declarations.
 
-**Câu 10.** Trong ví dụ, Work.transform được gọi từ nhiều caller. execution advice có nhất thiết giống call advice trên mọi caller không?
+**Question 10.** In the example, `Work.transform` is called from multiple callers. Is `execution` advice necessarily identical to `call` advice across all callers?
 
-**Đáp án:** Không. Execution advice được dệt vào thực thi method; call advice bắt call site thuộc phạm vi weaving. Phạm vi khác nhau nên cần test phù hợp.
+**Answer:** No. `execution` advice is woven into method execution; `call` advice intercepts call sites within weaving scope. Their scopes differ, requiring appropriate tests.
 
-## 19. Tự thực hành theo ba thí nghiệm
+## 19. Hands-On Practice with Three Experiments
 
-**Thí nghiệm A — Không proceed:** đổi around trong TraceAspect.aj sang trả một String cố định. Sau khi biên dịch lại, kiểm tra “WORK transform” biến mất và caller nhận chuỗi thay thế. Giải thích vì sao điều này nguy hiểm với method có side effect.
+**Experiment A — No `proceed`:** change `around` in `TraceAspect.aj` to return a fixed `String`. After recompiling, verify "WORK transform" disappears and the caller receives the substitute string. Explain why this is dangerous for methods with side effects.
 
-**Thí nghiệm B — Proceed một lần với finally:** thay around bằng mẫu try/finally; sửa Work.transform để ném IllegalArgumentException khi input null. Quan sát phần finally vẫn chạy khi proceed throw, còn dòng sau proceed ngoài finally sẽ bị bỏ qua.
+**Experiment B — Single `proceed` with `finally`:** replace `around` with the `try/finally` pattern; modify `Work.transform` to throw `IllegalArgumentException` when input is `null`. Observe that `finally` still runs when `proceed` throws, whereas lines after `proceed` outside `finally` are skipped.
 
-**Thí nghiệm C — Hai advice cùng join point:** tạo một around đo thời gian và một before logging cùng chọn Work.transform. Định nghĩa precedence, dự đoán thứ tự trước khi chạy rồi kiểm chứng stdout. Thử short-circuit trong around và ghi lại advice nào không còn chạy. Chú ý không suy ngược quy luật precedence từ một quan sát tình cờ.
+**Experiment C — Two advice on the same join point:** create a timing `around` and a logging `before` both selecting `Work.transform`. Define precedence, predict the order before running, and verify stdout. Try short-circuiting inside `around` and record which advice no longer runs. Be careful not to reverse-engineer precedence rules from one accidental observation.
 
-Khi hoàn thành, cần giải thích được không chỉ **dòng nào in trước**, mà cả **target thực thi bao nhiêu lần, caller nhận kết quả gì và những mối quan tâm cắt ngang nào còn được thực hiện**.
+Upon completion, you should be able to explain not only **which line prints first**, but also **how many times the target executes, what result the caller receives, and which cross-cutting concerns still run**.
 
-## Kết luận
+## Conclusion
 
-Before phù hợp với xử lý trước join point. After finally, after returning và after throwing đại diện cho **những điều kiện kết thúc khác nhau**. Around là dạng có quyền điều khiển mạnh: nó có thể đi tiếp qua proceed, thay đổi dữ liệu, short-circuit hoặc retry. Sức mạnh đó đòi hỏi kỷ luật về kiểu dữ liệu, return value, ngoại lệ, side effect và thứ tự advice. AspectJ giúp thấy cơ chế này bằng các pointcut execution và mã .aj được weaving, nhưng nguyên tắc vẫn thuộc AOP nói chung: **chọn advice theo mục đích, hiểu rõ phần thực thi được bao quanh, và chỉ thay đổi hành vi nghiệp vụ khi chính sách thật sự yêu cầu**.
+`before` suits pre-join-point handling. `after finally`, `after returning`, and `after throwing` represent **different exit conditions**. `around` wields strong control: it can continue via `proceed`, modify data, short-circuit, or retry. That power demands discipline over types, return values, exceptions, side effects, and advice ordering. AspectJ makes this mechanism concrete through `execution` pointcuts and woven `.aj` code, yet the principles belong to AOP broadly: **choose advice by intent, understand the enclosed execution, and alter business behavior only when policy genuinely requires it**.

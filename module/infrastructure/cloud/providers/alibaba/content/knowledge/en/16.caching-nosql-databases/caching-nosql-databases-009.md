@@ -1,62 +1,62 @@
-# Lindorm và lưu trữ dữ liệu nhiều mô hình trên Alibaba Cloud
+# Lindorm and Multi-Model Data Storage on Alibaba Cloud
 
-## 1. Bối cảnh, mục tiêu và bài toán cần giải quyết
+## 1. Context, Objectives, and Problem to Solve
 
-Một nền tảng thương mại điện tử triển khai trên **Alibaba Cloud** có nhiều dạng dữ liệu: RDS giữ đơn hàng và thanh toán, Redis giữ session/cache, thiết bị kho gửi số đo nhiệt độ mỗi vài giây, ứng dụng lưu lịch sử hành vi, tìm kiếm hàng hóa theo từ khóa, còn nhóm dữ liệu cần truy vấn thống kê và làm báo cáo. Nếu gom mọi thứ vào một database quan hệ, bảng sự kiện tăng nhanh, chỉ mục khó bảo trì và workload OLTP cạnh tranh với phân tích. Nếu dùng nhiều kho riêng biệt, nhóm vận hành lại phải xây nhiều pipeline đồng bộ, quản lý bảo mật và tối ưu chi phí từng hệ thống.
+An e-commerce platform deployed on **Alibaba Cloud** handles diverse data shapes: RDS holds orders and payments, Redis caches sessions, warehouse sensors emit temperature readings every few seconds, the app logs clickstreams, users search catalogs by keyword, and teams run analytical reports. Stuffing everything into one relational database causes event tables to bloat, indexes to drag, and OLTP to compete with analytics. Running half a dozen separate stores forces the ops team to build sync pipelines, manage scattered security policies, and optimize bills across every system.
 
-**Alibaba Cloud Lindorm** là dịch vụ cơ sở dữ liệu cloud-native **multi-model**, cung cấp các engine chuyên biệt để lưu và truy vấn nhiều kiểu dữ liệu trên một kiến trúc chung: **wide table, time series, full-text/search, spatial, object/file, streaming, vector và columnar** tùy dòng sản phẩm và khả năng đã kích hoạt. Lindorm phù hợp những hệ thống có **khối lượng dữ liệu lớn, tốc độ ghi cao, truy vấn đa chiều hoặc lịch sử dài**, nhưng không có nghĩa nó thay thế mọi dịch vụ RDS, Redis, OSS hoặc công cụ analytics.
+**Alibaba Cloud Lindorm** is a cloud-native **multi-model** database offering specialized engines to store and query multiple data models on a shared architecture: **wide table, time series, full-text/search, spatial, object/file, streaming, vector, and columnar**, depending on product series and enabled features. Lindorm fits systems with **massive volumes, high ingest rates, multi-dimensional queries, or long histories**, though it does not replace every RDS, Redis, OSS, or dedicated data warehouse service.
 
-Bài học **“Lindorm và lưu trữ dữ liệu nhiều mô hình”** thuộc chương **Cache và cơ sở dữ liệu NoSQL**, mô-đun **CLOUD_PROVIDERS_ALIBABA**. Nội dung kết hợp kiến thức từ các phần khác của mô-đun: RAM, VPC, ECS/ACK, Object Storage Service, cơ sở dữ liệu quan hệ, container, serverless và quan sát chi phí. Trọng tâm là **chọn đúng mô hình dữ liệu và thiết kế cách các engine phối hợp**, không chỉ làm theo các bước tạo instance.
+The **"Lindorm and Multi-Model Data Storage"** lesson belongs to the **Caching and NoSQL Databases** chapter of **CLOUD_PROVIDERS_ALIBABA**, tying together RAM, VPC, ECS/ACK, OSS, relational databases, containers, serverless, and FinOps. Emphasis lies on **selecting the right data models and coordinating engines**, rather than merely clicking through instance creation.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you can:**
 
-1. Giải thích kiến trúc **LindormDFS, engine tách biệt compute/storage, Lindorm Tunnel Service (LTS)** và lợi ích/ràng buộc của multi-model.
-2. Phân biệt **LindormTable (wide table)**, **LindormTSDB**, **LindormSearch**, **LDPS/compute**, **Lindorm Stream**, **vector/columnar/AI engines** và các giao diện tương thích.
-3. Chọn giữa Lindorm và **ApsaraDB RDS, Tair/Redis, OSS, MongoDB**, hoặc hệ thống search/data warehouse cho một workload cụ thể.
-4. Thiết kế **primary key/shard key, time-series tags/fields/time, TTL, hot–cold tiering và search indexes** theo mẫu truy vấn.
-5. Viết ví dụ SQL **CREATE TABLE/UPSERT/SELECT** cho wide table và time series, hiểu điều kiện phiên bản và tính nhất quán.
-6. Mô tả tích hợp ứng dụng Java/Spring Boot hoặc ACK qua **JDBC, HBase API, OpenTSDB, Solr/Elasticsearch, Kafka, Spark** khi khả dụng.
-7. Xây dựng đường ingest/sync dữ liệu qua **LTS**, xử lý **eventual consistency, backfill, retry, idempotency**.
-8. Lập checklist **VPC/whitelist, tài khoản, encryption, backup/DR, monitoring, quota và billing**.
-9. Thiết kế lab có dữ liệu giả, tiêu chí đúng/sai và cleanup không ảnh hưởng hệ thống production.
+1. Explain **LindormDFS, decoupled compute/storage engines, Lindorm Tunnel Service (LTS)**, and multi-model benefits and constraints.
+2. Distinguish **LindormTable (wide table)**, **LindormTSDB**, **LindormSearch**, **LDPS/compute**, **Lindorm Stream**, **vector/columnar/AI engines**, and compatible interfaces.
+3. Choose between Lindorm and **ApsaraDB RDS, Tair/Redis, OSS, MongoDB**, or dedicated search/warehouse engines for specific workloads.
+4. Design **primary/shard keys, time-series tags/fields/time, TTLs, hot–cold tiering, and search indexes** around query patterns.
+5. Write SQL **`CREATE TABLE`/`UPSERT`/`SELECT`** for wide tables and time series, accounting for version constraints and consistency.
+6. Integrate Java/Spring Boot or ACK apps via **JDBC, HBase API, OpenTSDB, Solr/Elasticsearch, Kafka, or Spark** where available.
+7. Build ingest/sync flows via **LTS**, handling **eventual consistency, backfills, retries, and idempotency**.
+8. Compile checklists for **VPC/whitelists, accounts, encryption, backup/DR, monitoring, quotas, and billing**.
+9. Design safe labs using synthetic data, explicit pass/fail criteria, and cleanups avoiding production impact.
 
-## 2. Multi-model nghĩa là gì, và không nghĩa là gì?
+## 2. What Multi-Model Means—and What It Does Not
 
-**Multi-model** là khả năng lưu trữ và xử lý nhiều mô hình dữ liệu qua các engine/giao diện phù hợp trong một hệ sinh thái. Một đối tượng **thiết bị giao hàng** chẳng hạn có:
+**Multi-model** means storing and querying multiple data structures via purpose-built engines/APIs inside one unified ecosystem. Consider a **delivery tracker device**:
 
-- Metadata ít biến động: **device_id, loại cảm biến, chủ sở hữu, vùng** → wide table.
-- Số đo mỗi 5 giây: **temperature, humidity, battery, time** → time series.
-- Nội dung log/cảnh báo: **message, severity, labels** → full-text/search.
-- Tọa độ GPS: **latitude, longitude, timestamp** → spatial/trajectory.
-- Vector embeddings của mô tả sự kiện: **vector số thực** → vector search nếu engine/version hỗ trợ.
-- Báo cáo tổng hợp 90 ngày: **OLAP/Spark/columnar compute** khi cần.
-- Events đến theo dòng thời gian: **stream/Kafka-compatible** và LTS tùy loại instance.
+- Low-churn metadata: **device_id, sensor_type, owner, region** → wide table.
+- 5-second telemetry: **temperature, humidity, battery, time** → time series.
+- Alert logs: **message, severity, labels** → full-text/search.
+- GPS coordinates: **latitude, longitude, timestamp** → spatial/trajectory.
+- Event description embeddings: **float vectors** → vector search if engine/version supports it.
+- 90-day aggregate reports: **OLAP/Spark/columnar compute** as needed.
+- Streaming events: **Kafka-compatible stream** and LTS per instance type.
 
-Lindorm có thể quản lý các khối này trong cùng hệ sinh thái, tránh phải tự vận hành từng database mã nguồn mở riêng. Tuy nhiên, **mỗi engine vẫn có mô hình dữ liệu, tài nguyên, chỉ mục, giao thức và giới hạn riêng**. Việc dữ liệu ở cùng một Lindorm instance không tự đem đến **ACID transaction xuyên các engine** hoặc join liên engine luôn nhanh như một phép JOIN trên RDS.
+Lindorm manages these pieces under one umbrella so teams avoid self-hosting separate open-source databases. However, **each engine keeps its own data model, compute resources, indexes, protocols, and limits**. Co-locating data in one Lindorm instance does not grant **cross-engine ACID transactions** or guarantee distributed cross-engine JOINs run as fast as single-instance RDS JOINs.
 
-### 2.1. Multi-model khác multi-tenant
+### 2.1. Multi-Model vs. Multi-Tenant
 
-- **Multi-model:** hỗ trợ nhiều cấu trúc/truy vấn như wide row, series, search index và vector.
-- **Multi-tenant:** cách cô lập nhiều nhóm/khách hàng bằng database, namespace, permissions và quotas.
-- **Multi-region:** triển khai/sao chép giữa các vùng; phải cấu hình DR/replication riêng.
-- **Multi-master:** topology nhiều đầu ghi, không tự phát sinh vì dùng multi-model.
+- **Multi-model:** supports multiple structures/queries like wide rows, time series, search indexes, and vectors.
+- **Multi-tenant:** isolates customer groups via databases, namespaces, permissions, and quotas.
+- **Multi-region:** cross-region deployment/replication; requires explicit DR/replication configuration.
+- **Multi-master:** multi-writer topologies; never assumed merely from multi-model support.
 
-Một ứng dụng có nhiều tenants vẫn phải thiết kế **tenant_id** trong khóa và kiểm tra truy cập từng tenant. Một instance có search engine không có nghĩa mỗi truy vấn search đã tách biệt quyền theo tenant.
+Multi-tenant apps must still include **`tenant_id`** in keys and enforce per-tenant authorization. Enabling a search engine does not automatically segregate queries by tenant.
 
-## 3. Kiến trúc tổng thể Lindorm
+## 3. Lindorm Overall Architecture
 
 ~~~mermaid
 flowchart TB
-    subgraph APPS["Ứng dụng và pipeline"]
-        ECS["Spring Boot trên ECS/ACK"]
-        IOT["IoT gateway / Log collectors"]
-        JOB["Spark / Flink / Data pipeline"]
+    subgraph APPS["Applications and pipelines"]
+        ECS["Spring Boot on ECS/ACK"]
+        IOT["IoT gateways / Log collectors"]
+        JOB["Spark / Flink / Data pipelines"]
     end
     ECS --> API["SQL / HBase / CQL / JDBC"]
     IOT --> TS["OpenTSDB / TSDB SQL"]
     IOT --> STREAM["Kafka-compatible stream"]
     JOB --> COMP["Compute: LDPS / Spark"]
-    subgraph ENGINES["Lindorm engines - bật theo instance/series"]
+    subgraph ENGINES["Lindorm engines - enabled per instance/series"]
         API --> WT["Wide table: LindormTable"]
         TS --> TSE["Time series: LindormTSDB"]
         STREAM --> SE["Streaming Engine"]
@@ -64,7 +64,7 @@ flowchart TB
         TSE --> SEARCH
         COMP --> WT
         COMP --> TSE
-        WT --> VEC["Vector/Columnar nếu có"]
+        WT --> VEC["Vector/Columnar if available"]
     end
     ENGINES --> DFS["LindormDFS: shared distributed storage"]
     LTS["Lindorm Tunnel Service: migration,\nCDC/index sync/backup"] -.-> WT
@@ -74,91 +74,92 @@ flowchart TB
     DFS --> COLD["Capacity / cold storage"]
 ~~~
 
-**LindormDFS** là tầng distributed storage chung; các engine phía trên có thể có **compute resources riêng**, cho phép tăng tài nguyên của engine đang nghẽn mà không nhất thiết nâng toàn bộ cùng tỉ lệ. **LTS** đảm nhiệm đường dịch chuyển/sao chép dữ liệu, backfill, change subscription và một số thao tác backup/restore.
+**LindormDFS** forms the shared distributed storage layer; engines above it carry **independent compute resources**, allowing you to scale the bottlenecked engine without scaling everything proportionally. **LTS** drives data movement/replication, backfills, change subscriptions, and certain backup/restore workflows.
 
-### 3.1. Vai trò các lớp
+### 3.1. Layer Responsibilities
 
-| Lớp | Mục đích | Câu hỏi vận hành |
+| Layer | Purpose | Operational Questions |
 |---|---|---|
-| **LindormTable** | Truy vấn điểm, wide row, semi-structured metadata, primary key | Có hotspot, thiếu primary-key filter hay không? |
-| **LindormTSDB** | Dòng điểm đo theo thời gian, tags, rollup/aggregate | Cardinality và retention của series ra sao? |
-| **LindormSearch** | Full-text, lọc đa chiều, aggregation, inverted indexes | Index lag, shard count, search memory? |
-| **Vector engine** | Embeddings nearest-neighbor, retrieval | Version/vector dimension/recall có đáp ứng? |
-| **Columnar engine** | OLAP/column-oriented analytics khi gói hỗ trợ | Aggregation, scan throughput, freshness? |
-| **Compute/LDPS** | SQL/Spark jobs, ETL, analytical computing | Resource group, concurrency, autoscale chi phí? |
-| **Streaming** | Ingestion và xử lý nhẹ event/Kafka-compatible | Lag, ordering, duplication, throughput? |
-| **LindormDFS** | Tầng lưu trữ dùng chung, tiering và nén | Storage type, backup, space/capacity? |
-| **LTS** | Migration, full+incremental sync, search index pipeline | Backfill status, retry, data lag? |
+| **LindormTable** | Point lookups, wide rows, semi-structured metadata, PK scans | Any hotspots or queries missing primary-key filters? |
+| **LindormTSDB** | Time-ordered measurements, tags, rollups/aggregations | What are series cardinality and retention? |
+| **LindormSearch** | Full-text, multi-dimensional filters, aggregations, inverted indexes | Index lag, shard counts, search heap/memory? |
+| **Vector engine** | Embedding nearest-neighbor retrieval | Do version, dimensions, and recall meet needs? |
+| **Columnar engine** | OLAP/columnar analytics where supported | Aggregation speed, scan throughput, freshness? |
+| **Compute/LDPS** | SQL/Spark jobs, ETL, analytical compute | Resource groups, concurrency, autoscale spend? |
+| **Streaming** | Event ingestion and lightweight Kafka-compatible streaming | Lag, ordering, duplicates, throughput? |
+| **LindormDFS** | Shared storage, tiering, and compression | Storage types, backups, free capacity? |
+| **LTS** | Migrations, full+incremental sync, search index pipelines | Backfill status, retries, sync lag? |
 
-Khả năng **hợp nhất truy vấn SQL** trên nhiều mô hình phụ thuộc engine/phiên bản/gói đang sử dụng; không giả định mọi engine hỗ trợ một SQL dialect duy nhất hoặc có thể JOIN toàn bộ dữ liệu phân tán ở mức latency thấp.
+Unified **cross-model SQL querying** depends on engine/version/plan; never assume all engines share one identical SQL dialect or can low-latency JOIN across distributed models.
 
-### 3.2. Tách workload không đồng nghĩa không có ảnh hưởng lẫn nhau
+### 3.2. Decoupled Engines Still Affect Each Other
 
-Tăng CPU cho LindormSearch có thể giảm latency search, nhưng nếu SearchIndex phải ingest nhiều thay đổi từ wide table thì **LTS lag, storage I/O và tốc độ ghi nguồn** vẫn có thể là bottleneck. Khi một engine chưa được bật, không thể “gọi API search” rồi tự có search index. Phải kích hoạt, cấp capacity, tạo index và chờ sync đúng quy trình.
+Adding CPU to LindormSearch speeds up searches, yet if SearchIndex ingests rapid mutations from the wide table, **LTS lag, storage I/O, and source write rates** can still bottleneck. Calling a search API won't auto-create an unprovisioned index—you must enable the engine, allocate capacity, create the index, and wait for backfill/sync.
 
-## 4. Các engine Lindorm được cung cấp và sự khác biệt theo dòng sản phẩm
+## 4. Lindorm Engines and Product Series Differences
 
-Tài liệu Alibaba Cloud tháng 9/2026 mô tả nhiều loại **engine**; trang **Series** cập nhật tháng 4/2026 còn phân biệt các dòng triển khai, nên **không coi toàn bộ tính năng đều sẵn trên một instance bất kỳ**.
+Alibaba Cloud docs (September 2026) list many **engines**, while the **Series** page (updated April 2026) differentiates deployment lines—**never assume every feature exists on every instance**.
 
-| Engine/tính năng | Mô hình dữ liệu | API/thao tác thường gặp | Tình huống |
+| Engine/Feature | Data Model | Common APIs/Operations | Use Cases |
 |---|---|---|---|
-| **LindormTable** | Wide table / sparse columns | Lindorm SQL/JDBC, HBase API, CQL, S3-compatible theo tính năng | User metadata, feed, log index, device registry |
-| **LindormTSDB** | Measurements theo thời gian | SQL/JDBC, OpenTSDB, HTTP TSDB API, PromQL theo phiên bản | IoT telemetry, monitoring metrics |
-| **LindormSearch** | Text/search index | SQL, Solr API, Elasticsearch-compatible ở một số đường truy cập | Full-text log/tài liệu, multi-dimensional filtering |
-| **LDPS Compute** | Distributed compute/OLAP/ETL | Spark API, Spark SQL, OLAP SQL resource group | Phân tích dữ liệu, ETL, feature computation |
-| **Streaming Engine** | Append-oriented event stream | SQL, Kafka API theo tính năng | Event ingestion, streaming processing |
-| **Vector Engine** | Numeric embeddings + ANN search | Vector index và SQL distance functions | RAG, recommendation, semantic search |
-| **Columnar Engine (L-Column)** | Column-oriented OLAP | Column store/compute engine interfaces | Dashboard thống kê, báo cáo đọc nhiều cột |
-| **AI Engine** | Model inference trên dữ liệu Lindorm | Model management/inference SQL theo tính năng | AI enrichment/ranking trong hệ sinh thái |
-| **LindormDFS/File interface** | File/object underlying | HDFS, FUSE, file operations; S3 giao diện cụ thể | Big data file access, object-like workloads |
-| **LTS** | Data movement and replication | UI/tasks, schema mapping/CDC | HBase migration, search index sync, backup |
+| **LindormTable** | Wide table / sparse columns | Lindorm SQL/JDBC, HBase API, CQL, S3-compatible per feature | User metadata, feeds, log indexes, device registries |
+| **LindormTSDB** | Time-stamped measurements | SQL/JDBC, OpenTSDB, HTTP TSDB API, PromQL per version | IoT telemetry, monitoring metrics |
+| **LindormSearch** | Text/search indexes | SQL, Solr API, Elasticsearch-compatible on certain paths | Full-text logs/docs, multi-dimensional filters |
+| **LDPS Compute** | Distributed compute/OLAP/ETL | Spark API, Spark SQL, OLAP SQL resource groups | Analytics, ETL, feature engineering |
+| **Streaming Engine** | Append-oriented event streams | SQL, Kafka API per feature | Event ingestion, stream processing |
+| **Vector Engine** | Numeric embeddings + ANN search | Vector indexes and SQL distance functions | RAG, recommendations, semantic search |
+| **Columnar Engine (L-Column)** | Column-oriented OLAP | Column store/compute engine interfaces | Statistical dashboards, wide-column aggregations |
+| **AI Engine** | In-database model inference | Model management/inference SQL per feature | AI enrichment/ranking inside Lindorm |
+| **LindormDFS/File interface** | Underlying file/object layer | HDFS, FUSE, file ops; specific S3 interfaces | Big-data file access, object-like workloads |
+| **LTS** | Data movement and replication | UI/tasks, schema mapping/CDC | HBase migrations, search index sync, backups |
 
-### 4.1. Product series / edition
+### 4.1. Product Series / Editions
 
-| Dòng sản phẩm | Đặc trưng | Lưu ý |
+| Product Line | Characteristics | Notes |
 |---|---|---|
-| **Lindorm V1 / legacy** | Dòng sản phẩm cũ được Console phân biệt | Không tự suy tính năng của New Edition |
-| **Lindorm (standard)** | Cluster tương đối lớn, các engine có nodes chuyên biệt, nhiều loại storage | Dành cho production quy mô vừa/lớn |
-| **Lindorm New Edition** | Specs linh hoạt hơn, có loại **Production** và **Test** | Test không có SLA; Production có điều kiện số node tối thiểu |
-| **Lindorm AIGC Trial Edition** | Thử nghiệm AI theo tính năng | Không phải lựa chọn thay production DB |
-| **Lindorm Tunnel Service** | Dịch vụ dữ liệu phục vụ migration/sync | Không phải full database multi-model riêng |
+| **Lindorm V1 / legacy** | Older generation labeled in Console | Do not assume New Edition features exist |
+| **Lindorm (standard)** | Larger clusters, dedicated per-engine nodes, multiple storage tiers | Mid-to-large production workloads |
+| **Lindorm New Edition** | Flexible specs with **Production** and **Test** types | Test has no SLA; Production enforces minimum node counts |
+| **Lindorm AIGC Trial Edition** | AI evaluation tier per features | Not a production DB substitute |
+| **Lindorm Tunnel Service** | Migration/sync data service | Not a standalone multi-model database |
 
-**Lưu ý tài liệu 2026:** Lindorm New Edition hỗ trợ các engine **vector, columnar** bên cạnh wide table/time-series/search và thành phần khác khi được cấp; gói Lindorm tiêu chuẩn có danh sách hỗ trợ khác. Những chức năng như **file engine/streaming/AI** có thể được nêu ở trang tổng quan nhưng chưa có sẵn ở region, series hoặc account cụ thể.
+**2026 documentation note:** Lindorm New Edition supports **vector and columnar** engines alongside wide table/time-series/search when provisioned, whereas standard Lindorm has a different support matrix. Overview pages may mention **file/streaming/AI engines** that aren't yet available in every region, series, or account.
 
-Với dự án production, xem **Lindorm Console → Commodity Type/Instance Type/Engines/Region** và bảng version support trước khi lập kiến trúc; loại Test chỉ dùng lab, không hứa SLA production.
+For production projects, inspect **Lindorm Console → Commodity Type/Instance Type/Engines/Region** and version support tables before architecting; Test tiers carry zero production SLA.
 
-## 5. Khi nào dùng Lindorm thay RDS, Tair/Redis, OSS hoặc MongoDB?
+## 5. When to Use Lindorm vs. RDS, Tair/Redis, OSS, or MongoDB?
 
-Lindorm là database NoSQL multi-model, **không phải tên khác của cache Redis**. Chọn dữ liệu theo chức năng:
+Lindorm is a multi-model NoSQL database, **not another name for a Redis cache**. Match tools to workload:
 
-| Dạng dữ liệu | Giải pháp thường phù hợp | Khi Lindorm đáng cân nhắc |
+| Data Shape | Typical Best Fit | When Lindorm Warrants Consideration |
 |---|---|---|
-| Giao dịch đơn hàng, payment, FK/ACID multi-table | **ApsaraDB RDS/PolarDB** | Bổ sung read model/lịch sử lớn, không thay core transaction nếu thiếu semantics |
-| Session, token TTL ngắn, counters hot | **Tair/Redis** | Không thường là lựa chọn đầu tiên cho latency/cache in-memory |
-| Hồ sơ thiết bị/hành vi nhiều tỷ rows | **LindormTable** | Primary-key lookup lớn, wide/sparse, TTL và nhiều version |
-| Dòng nhiệt độ/CPU/network mỗi vài giây | **LindormTSDB** | Ingest cao, lọc theo tags/time, rollup |
-| Full-text nội dung/log có metadata | **LindormSearch** hoặc OpenSearch | Khi đã dùng LindormTable/TSDB và cần tích hợp index |
-| Object/ảnh/video dung lượng lớn | **OSS** | Lindorm file/object model cho workload có đặc điểm riêng; cần benchmark |
-| Document JSON dạng MongoDB, update nested | **MongoDB** | Khi access patterns thực sự wide-table/multi-model hỗ trợ được |
-| Search semantic RAG/embeddings | **Lindorm Vector** hoặc vector DB chuyên biệt | Khi cần kết hợp dữ liệu Lindorm với tìm kiếm vector |
-| Event-stream / message queue nghiệp vụ | **RocketMQ/Kafka managed** | Khi streaming engine phù hợp về retention/API; không mặc định có MQ semantics như managed RocketMQ |
-| BI/analytics nặng | **MaxCompute, Hologres, AnalyticDB** | LDPS/columnar nếu muốn compute gần dữ liệu Lindorm |
+| Orders, payments, FK/ACID multi-table transactions | **ApsaraDB RDS/PolarDB** | Supplementing read models/large history; never replace core transactions lacking semantics |
+| Sessions, short-TTL tokens, hot counters | **Tair/Redis** | Rarely first choice for sub-millisecond in-memory caching |
+| Multi-billion-row device/activity profiles | **LindormTable** | Large primary-key lookups, wide/sparse rows, TTL, versioning |
+| High-frequency temp/CPU/network metrics | **LindormTSDB** | High ingest, tag/time filtering, rollups |
+| Full-text content/logs with metadata | **LindormSearch** or OpenSearch | Already using LindormTable/TSDB and wanting integrated indexing |
+| Large objects/images/videos | **OSS** | Lindorm file/object suits niche workloads; benchmark carefully |
+| MongoDB-style JSON documents, nested updates | **MongoDB** | Only if access patterns cleanly map to wide-table/multi-model |
+| RAG/embedding semantic search | **Lindorm Vector** or dedicated vector DB | Pairing Lindorm records directly with vector retrieval |
+| Business event streams / message queues | **Managed RocketMQ/Kafka** | Only if streaming engine fits retention/API; doesn't automatically replicate all managed RocketMQ semantics |
+| Heavy BI/analytics | **MaxCompute, Hologres, AnalyticDB** | LDPS/columnar when running compute close to Lindorm data |
 
-### 5.1. Có thể dùng nhiều dịch vụ cùng lúc
+### 5.1. Combining Multiple Services Safely
 
-Ví dụ **RDS là nguồn chuẩn của đơn hàng**; ứng dụng tạo sự kiện thay đổi, đưa metadata/nhật ký dài hạn vào Lindorm để truy vấn nhanh; **Tair/Redis** cache sản phẩm hay session; **OSS** lưu file ảnh. Điều quan trọng là biết hệ thống nào **source of truth**, dữ liệu nào chỉ là **materialized read model**, và làm sao backfill/retry khi đồng bộ chậm.
+For instance, keep **RDS as the canonical order store**; emit change events into Lindorm for fast history/metadata lookups; use **Tair/Redis** for product/session caches; store images in **OSS**. Always clarify which system is the **source of truth**, which are **materialized read models**, and how backfills/retries handle sync lag.
 
-Không xây kiến trúc với niềm tin “đưa vào một Lindorm instance là không cần transaction, queue, backup hoặc đồng bộ nữa”.
-## 6. LindormTable: thiết kế primary key, wide rows và truy vấn điểm
+Never design around the belief that "putting everything in one Lindorm instance removes the need for transactions, queues, backups, or synchronization."
 
-**LindormTable** phù hợp một tập dữ liệu lớn có nhiều hàng, cột có thể thay đổi và truy vấn theo khóa hoặc chỉ mục phụ. Hãy thiết kế **từ những câu hỏi cần trả lời**, không chuyển nguyên schema quan hệ sang NoSQL rồi kỳ vọng JOIN và transaction vẫn tương đương.
+## 6. LindormTable: Primary Key Design, Wide Rows, and Point Lookups
 
-### 6.1. Ví dụ bảng hồ sơ thiết bị
+**LindormTable** excels at large row counts, flexible columns, and key/secondary-index queries. Design **from the questions your API must answer**, rather than porting a normalized relational schema expecting identical JOINs and transactions.
 
-Hệ thống cần tra cứu một thiết bị theo **tenant_id + device_id**, lấy metadata vùng/firmware/trạng thái, cập nhật trạng thái cuối, và có thể tìm các thiết bị OFFLINE bằng chỉ mục khi cần.
+### 6.1. Device Profile Table Example
+
+Suppose the system looks up a device by **`tenant_id + device_id`**, retrieves region/firmware/status, updates latest status, and searches `OFFLINE` devices via an index when needed.
 
 ~~~sql
--- Chạy trên LindormTable SQL (lindorm-cli/JDBC).
+-- Run via LindormTable SQL (lindorm-cli/JDBC).
 CREATE TABLE IF NOT EXISTS device_profile (
   tenant_id   VARCHAR NOT NULL,
   device_id   VARCHAR NOT NULL,
@@ -182,66 +183,66 @@ FROM device_profile
 WHERE tenant_id='shop-lab' AND device_id='dev-001';
 ~~~
 
-- **PRIMARY KEY (tenant_id, device_id)** xác định định danh của một hàng. Query cung cấp đầy đủ key thường dễ tối ưu hơn scan nhiều partition.
-- **UPSERT** ghi mới hoặc ghi lại row đã tồn tại. Nó hữu ích cho ingestion idempotent, nhưng event đến muộn có thể ghi đè trạng thái mới nếu ứng dụng không so version/timestamp.
-- **COMPRESSION='ZSTD'** là ví dụ thuộc tính LindormTable hỗ trợ theo version; cần đo CPU/I/O và storage thực tế.
-- Một kiểu SQL tương đồng không đồng nghĩa toàn bộ semantics của LindormSQL giống MySQL (transaction nhiều bảng, JOIN, constraint, isolation).
+- **`PRIMARY KEY (tenant_id, device_id)`** uniquely identifies each row. Queries supplying full keys optimize cleanly compared to multi-partition scans.
+- **`UPSERT`** inserts new rows or overwrites existing ones. Useful for idempotent ingestion, though late-arriving events overwrite newer state unless the app guards with versions/timestamps.
+- **`COMPRESSION='ZSTD'`** is a version-supported LindormTable property; benchmark actual CPU/I/O and storage savings.
+- Similar SQL syntax does not mean LindormSQL mirrors MySQL semantics (multi-table transactions, JOINs, constraints, isolation levels).
 
-### 6.2. Chọn partition/primary key theo access pattern
+### 6.2. Choosing Partition/Primary Keys by Access Pattern
 
-| Thiết kế | Thuận lợi | Rủi ro |
-|---|---|---|
-| tenant_id + device_id | Lookup rõ boundary tenant | Tenant cực lớn có thể tạo hotspot nếu partitioning không hợp |
-| device_id toàn cục | Lookup theo ID trực tiếp | Phải kiểm soát tenant authorization ngoài key |
-| region + device_id | Query theo vùng thuận lợi | Region thay đổi có thể buộc rewrite identity |
-| event_time tăng dần | Dễ scan mốc thời gian | Key tuần tự gây hotspot, lookup theo device khó |
-| hash(device_id) + time | Ghi phân phối hơn | Filter/range theo tenant không còn tự nhiên |
+| Design | Advantage | Risk |
+| --- | --- | --- |
+| `tenant_id + device_id` | Clear tenant boundary lookups | Mega-tenants can create hotspots without finer partitioning |
+| Global `device_id` | Direct ID lookups | Must enforce tenant authorization outside the key |
+| `region + device_id` | Fast regional queries | Moving regions forces rewriting row identity |
+| Increasing `event_time` | Easy chronological range scans | Monotonic key creates tail hotspots; per-device lookups struggle |
+| `hash(device_id) + time` | Spreads write load evenly | Tenant-scoped filters/ranges become unnatural |
 
-**Khóa không phải chỉ là thứ tự cột trong câu CREATE TABLE**. Cần kiểm chứng partitioning/sharding của engine version, số shards, độ phân phối requests và tốc độ growing data. Không lấy vài record lab để kết luận tải 100.000 records/giây sẽ phân đều.
+**Keys are more than column order in `CREATE TABLE`.** Verify engine partitioning/sharding, shard counts, request skew, and data growth. Never test 10 lab records and assume 100,000 records/sec will spread evenly.
 
-### 6.3. UPSERT với trùng khóa
+### 6.3. `UPSERT` on Key Collisions
 
-Theo tài liệu LindormSQL năm 2026:
+Per 2026 LindormSQL docs:
 
-- **LindormTable**: có thể lưu nhiều phiên bản của một cell/hàng theo versioning; SELECT mặc định đọc phiên bản mới nhất.
-- **LindormTSDB**: ghi lại một primary key/timestamp có thể thay dữ liệu cũ và **không tự giữ lịch sử phiên bản** như wide table.
-- Mệnh đề **ON DUPLICATE KEY IGNORE/UPDATE/ERROR** có điều kiện **CONSISTENCY=strong** và tùy version LindormTable; riêng ERROR cần bản tối thiểu được tài liệu nêu.
-- Không bê nguyên ngữ nghĩa khóa duy nhất/ON DUPLICATE của MySQL vào Lindorm mà không kiểm tra tài liệu.
+- **LindormTable**: can retain multiple cell/row versions per versioning settings; `SELECT` reads the latest version by default.
+- **LindormTSDB**: rewriting the same primary key/timestamp overwrites old values and **does not retain historical versions** like wide tables.
+- **`ON DUPLICATE KEY IGNORE/UPDATE/ERROR`** requires **`CONSISTENCY=strong`** and version support; `ERROR` requires a documented minimum version.
+- Never copy MySQL unique/ON DUPLICATE assumptions into Lindorm without verifying exact docs.
 
-Để chặn event 09:00 đến trễ ghi đè trạng thái cập nhật 09:05, có thể dùng **conditional update** khi được engine/consistency hỗ trợ, hoặc thiết kế ingest pipeline giải quyết ordering. Nếu dữ liệu cần lịch sử không thể thay đổi, ghi sự kiện theo khóa riêng **device_id + event_time + event_id**, rồi dùng bảng trạng thái hiện hành là read model.
+To stop a stale 09:00 event from overwriting a 09:05 status, use **conditional updates** where engine/consistency supports them, or order ingestion upstream. If an immutable event log is needed, key rows by **`device_id + event_time + event_id`** and keep current status in a separate read-model table.
 
-### 6.4. Sparse/dynamic columns, versions và secondary index
+### 6.4. Sparse/Dynamic Columns, Versions, and Secondary Indexes
 
-LindormTable có **dynamic columns** theo cấu hình và **TTL, nhiều versions**. Nhưng:
+LindormTable supports **dynamic columns** (when configured), **TTLs, and multiple versions**. However:
 
-- Đừng tạo số lượng cột động không giới hạn theo từng request hoặc user.
-- **VERSIONS** không tương đương audit log bất biến; cần kiểm tra TTL, backup và delete semantics.
-- **Secondary index** tăng tốc truy vấn lọc ngoài khóa nhưng tốn storage/write amplification.
-- **SearchIndex** phục vụ truy vấn phức tạp, full-text và multi-dimensional filters qua engine riêng, có thể có lag.
-- Scan toàn bảng trực tiếp trên API online thường khó đạt p95 latency ổn định.
+- Never generate unbounded dynamic columns per request or per user.
+- **`VERSIONS`** is not an immutable audit log; check TTL, backup, and delete semantics.
+- **Secondary indexes** accelerate non-key filters at the cost of extra storage and write amplification.
+- **SearchIndex** runs complex full-text and multi-dimensional filters in a separate engine with potential lag.
+- Full table scans on online APIs rarely maintain stable p95 latency.
 
-## 7. LindormTSDB: time series, tags, fields và thời gian
+## 7. LindormTSDB: Time Series, Tags, Fields, and Timestamps
 
-Time series phù hợp dữ liệu liên tục theo thời gian: nhiệt độ kho, công suất xe, CPU metrics, mạng, sensor readings. Thay vì dùng một bảng quan hệ với index khổng lồ cho nhiều tỷ điểm đo, dùng **LindormTSDB** để tối ưu ingestion, nén, partition và aggregation.
+Time series fits continuous time-stamped streams: warehouse temperatures, vehicle power, CPU metrics, network stats, and sensor readings. Instead of indexing billions of rows in an RDBMS, use **LindormTSDB** for optimized ingestion, compression, time partitioning, and aggregations.
 
-### 7.1. Mô hình đo lường
+### 7.1. Measurement Model
 
-| Loại cột | Ví dụ | Vai trò |
-|---|---|---|
-| **Tag** | region, device_id, sensor_type | Nhận diện/group series, filter và index |
-| **Timestamp** | time | Thời điểm quan sát, time pruning |
-| **Field** | temperature, humidity, voltage | Số đo, thường không được index giống tags |
+| Column Role | Example | Purpose |
+| --- | --- | --- |
+| **Tag** | `region`, `device_id`, `sensor_type` | Identifies/groups series; indexed for filtering |
+| **Timestamp** | `time` | Observation timestamp; drives time-partition pruning |
+| **Field** | `temperature`, `humidity`, `voltage` | Measured values; typically not inverted-indexed like tags |
 
-**Cardinality** là rủi ro lớn: một tag là UUID mới trên mỗi datapoint làm index bùng nổ. Các tags nên mô tả series có ý nghĩa ổn định, ví dụ location hoặc device ID theo cách partitioning đã chọn. Với hệ thống hàng chục triệu devices cần benchmark cả primary-key distribution, tag diversity và memory của inverted index.
+**Cardinality** is a major risk: putting a fresh UUID into a tag on every datapoint explodes the tag index. Tags should represent stable series dimensions (location, device ID). At tens of millions of devices, benchmark PK distribution, tag cardinality, and inverted-index memory.
 
-### 7.2. Tạo database với TTL và hot/cold boundary
+### 7.2. Creating a Database with TTL and Hot/Cold Boundaries
 
 ~~~sql
--- LindormTSDB: TTL/cold_boundary/partition_interval tính theo NGÀY.
+-- LindormTSDB: ttl/cold_boundary/partition_interval are specified in DAYS.
 CREATE DATABASE sensor_lab
 WITH (ttl=60, cold_boundary=30, partition_interval=7);
 
--- Chọn database sensor_lab trong client/kết nối, sau đó:
+-- Select database sensor_lab in client/session, then:
 CREATE TABLE sensor (
   device_id VARCHAR TAG,
   region VARCHAR TAG,
@@ -265,39 +266,39 @@ WHERE device_id='dev-001'
   AND time <  '2026-11-29 09:01:00';
 ~~~
 
-**Điều kiện:** Cú pháp CREATE TABLE SQL chuẩn của LindormTSDB yêu cầu phiên bản hỗ trợ (tài liệu nêu từ **3.4.32+**); một số single-node/test instance có giới hạn primary key. Hãy xác minh engine version, database context, time encoding và kiểu client trước khi chạy.
+**Preconditions:** Standard SQL `CREATE TABLE` in LindormTSDB requires supported versions (docs cite **3.4.32+**); some single-node/test instances restrict primary keys. Verify engine version, database context, time encoding, and client type first.
 
-**Đơn vị khác nhau giữa các engine:** TSDB database thuộc tính **ttl/cold_boundary** tính theo **ngày**; wide table thuộc tính **TTL='2592000'** ở ví dụ docs tính **theo giây**. Nhầm đơn vị có thể xóa dữ liệu quá sớm hoặc khiến dữ liệu không bao giờ được dọn.
+**Unit differences across engines:** TSDB database properties **`ttl`/`cold_boundary`** are in **days**; wide-table **`TTL='2592000'`** in docs is in **seconds**. Confusing units either deletes data way too early or prevents expiration altogether.
 
-### 7.3. Partitioning và query patterns
+### 7.3. Partitioning and Query Patterns
 
-Tài liệu TSDB nêu partition interval mặc định thường **30 ngày**, tùy volume có thể cân nhắc **7 ngày**. Query có time range giúp bỏ qua partitions ngoài phạm vi:
+TSDB docs list a default partition interval of **30 days**, often tuned down to **7 days** for heavy volumes. Time-bounded queries prune irrelevant partitions:
 
-- Dashboard 5 phút gần nhất → lọc tags/time để trả dữ liệu nhanh.
-- Báo cáo 2 năm thô mỗi 5 giây → chi phí scan lớn, nên **downsample/rollup**.
-- Ghi 100.000 series mới/ngày → memory/index tăng, cần giảm tag cardinality.
-- Thay đổi partition interval → có thể chỉ tác động **partitions mới**, không tự tái sắp dữ liệu đã có.
-- Event cũ đến muộn → cần chính sách late arrivals, deduplication và khả năng còn lưu partition.
+- Last-5-minute dashboard → tight tag/time filters return fast.
+- 2-year raw 5-second query → huge scan cost; **downsample/rollup** instead.
+- 100,000 new series/day → index memory climbs; lower tag cardinality.
+- Changing `partition_interval` → generally affects **new partitions only**, without reorganizing old ones.
+- Late-arriving old events → define late-arrival windows, deduplication, and active partition retention.
 
-### 7.4. Timestamp và timezone
+### 7.4. Timestamps and Timezones
 
-Một số tài liệu LindormTSDB ghi nhận **TIMESTAMP** được diễn giải theo **China Standard Time (UTC+8)** trong một số đường xử lý. Hệ thống ở Việt Nam (UTC+7) dễ lệch 1 giờ nếu gửi chuỗi timestamp không có offset. Thiết kế an toàn:
+Some LindormTSDB docs note **`TIMESTAMP`** defaults to **China Standard Time (UTC+8)** in certain string-parsing paths. Systems in Vietnam (UTC+7) easily drift by 1 hour when passing timezone-less timestamp strings. Safe practices:
 
-1. Chuẩn hóa event time ở nguồn theo **UTC** hoặc epoch milliseconds qua API có mô tả đơn vị rõ.
-2. Khai báo timezone cho JDBC/client và truy vấn.
-3. Phân biệt **event_time** (sensor đo) với **ingest_time** (server nhận).
-4. Thử dữ liệu qua ranh giới ngày và out-of-order events.
-5. Định nghĩa rõ hai bản ghi cùng thiết bị và cùng timestamp: overwrite hay giữ cả hai?
+1. Normalize event times at the source to **UTC** or explicit epoch milliseconds per API unit docs.
+2. Set explicit timezones in JDBC/clients and queries.
+3. Separate **`event_time`** (sensor measurement) from **`ingest_time`** (server receipt).
+4. Test across day boundaries and out-of-order arrivals.
+5. Define collision rules for identical `(device, timestamp)` points: overwrite or differentiate?
 
-### 7.5. Downsampling và retention
+### 7.5. Downsampling and Retention
 
-Ví dụ: giữ điểm đo **5 giây** trong 14 ngày, kết quả tổng hợp **1 phút** trong 180 ngày, và daily aggregate trong 3 năm. Cần sử dụng **continuous query/downsampling hoặc ETL** theo khả năng engine và chính sách. Không đổi time series raw thành những bảng vĩnh viễn chỉ vì lưu trữ có vẻ rẻ: retention và mục đích kinh doanh phải có chủ sở hữu.
+Example: keep **5-second** raw points for 14 days, **1-minute** rollups for 180 days, and daily aggregates for 3 years. Use **continuous queries/downsampling or ETL** per engine support and policy. Never treat raw time-series tables as eternal dumps just because disk looks cheap—every retention tier needs an owner.
 
-## 8. LindormSearch và SearchIndex: đọc dữ liệu theo nhiều chiều
+## 8. LindormSearch and SearchIndex: Multi-Dimensional Queries
 
-LindormSearch dùng **inverted indexes** và cấu trúc tối ưu cho text/search. **SearchIndex** giúp dữ liệu wide table được index và query theo những cột ngoài primary key mà không scan toàn table.
+LindormSearch uses **inverted indexes** optimized for text and multi-field search. **SearchIndex** indexes wide-table rows so queries filter non-PK columns without scanning the whole table.
 
-### 8.1. Dòng đồng bộ
+### 8.1. Synchronization Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -316,20 +317,20 @@ sequenceDiagram
     IDX-->>USER: Documents (index freshness applies)
 ~~~
 
-Với **eventual consistency**, search index có thể trả kết quả **chưa bao gồm write vừa thành công**. Tài liệu cũng mô tả một số hình thức **strong consistency index** ghi đồng bộ khi kích hoạt; cần kiểm tra version/index options và latency của cách này. Không đánh đồng tính nhất quán của search index với read-after-write bằng primary key.
+Under **eventual consistency**, search queries may miss **just-acknowledged writes**. Docs also mention certain **strong-consistency index** options performing synchronous writes when enabled; check version support and write-latency impacts carefully. Never assume search index freshness matches primary-key read-after-write.
 
-### 8.2. Các bước dùng SearchIndex
+### 8.2. Steps to Use SearchIndex
 
-1. Kích hoạt **LindormTable**, **LindormSearch** và **LTS** phù hợp version/series.
-2. Thiết kế table từ khóa chính và các trường cần search.
-3. Chọn/khai báo mapping cho keyword, text analyzer, số, thời gian; không index toàn bộ cột theo mặc định.
-4. Tạo search index qua LindormSQL/Shell hoặc Console theo tài liệu đúng version.
-5. **Backfill**: nếu bảng đã có dữ liệu trước khi index tạo, khởi chạy full index build; đồng bộ incremental không thay thế backfill.
-6. Kiểm tra LTS task status, lag, retry/error và số documents ở index.
-7. Query thử với bộ dữ liệu có expected results, so khớp LindormTable source.
-8. Đặt cảnh báo khi index freshness vượt ngưỡng SLO.
+1. Enable **LindormTable**, **LindormSearch**, and **LTS** on a supported version/series.
+2. Design the base table's primary key and searchable columns.
+3. Explicitly map keywords, text analyzers, numerics, and dates—do not index every column by default.
+4. Create the SearchIndex via LindormSQL/Shell or Console per version docs.
+5. **Backfill:** for pre-existing table rows, run a full index build; incremental sync does not backfill old rows.
+6. Monitor LTS task status, lag, retries/errors, and indexed document counts.
+7. Test queries against expected results and cross-check with LindormTable.
+8. Alert when index freshness breaches SLO.
 
-Ví dụ query (chỉ đúng khi index/optimizer hỗ trợ):
+Example query (valid only when optimizer/index supports it):
 
 ~~~sql
 SELECT device_id, region, status
@@ -340,93 +341,94 @@ WHERE tenant_id='shop-lab'
 LIMIT 100;
 ~~~
 
-**Không suy luận câu query đã dùng SearchIndex chỉ vì SQL chạy được.** Kiểm tra execution plan/hints và index mapping; truy vấn thiếu primary-key filter có thể trở thành expensive scan nếu index chưa được chọn.
+**Do not assume a query used SearchIndex just because the SQL succeeded.** Inspect execution plans/hints and index mappings; queries omitting primary-key filters fall back to expensive scans if the index isn't chosen.
 
-### 8.3. Tại sao không index tất cả?
+### 8.3. Why Not Index Every Column?
 
-Mỗi index tạo thêm yêu cầu storage/shards/compaction và lưu lượng đồng bộ. Nếu cột thay đổi nhiều lần mỗi giây, chi phí write amplification có thể vượt lợi ích. Với text, phải thiết kế **analyzer, từ đồng nghĩa, tiếng Việt, punctuation, case folding, pagination, query timeout** và đo relevance/recall thực. Với trường chứa PII, search index cũng trở thành **bản sao dữ liệu nhạy cảm** cần quyền truy cập riêng.
-## 9. Vector, columnar, spatial, streaming và compute trong Lindorm
+Every indexed field adds storage, shards, compaction, and sync traffic. Rapidly mutating columns drive severe write amplification. Text fields require testing **analyzers, synonyms, Vietnamese handling, punctuation, case folding, pagination, and timeouts** for recall/relevance. Any PII placed in SearchIndex becomes a **separate sensitive data copy** needing matching access controls.
 
-Các mô hình mở rộng giúp Lindorm kết hợp lưu trữ với tìm kiếm/phân tích, nhưng phải phân biệt **engine capability** và **instance entitlement**.
+## 9. Vector, Columnar, Spatial, Streaming, and Compute in Lindorm
 
-### 9.1. Vector retrieval
+Extended engines combine storage with search/analytics, yet you must distinguish **engine capabilities** from **instance entitlements**.
 
-Một hệ thống hỗ trợ khách hàng có tập tài liệu hướng dẫn sử dụng sản phẩm, muốn tìm đoạn văn liên quan với câu hỏi ngôn ngữ tự nhiên. Pipeline sinh **embeddings** từ tài liệu; Lindorm vector engine lưu, index và thực hiện nearest-neighbor search trên embeddings này.
+### 9.1. Vector Retrieval
 
-Tài liệu vector 2026 mô tả điều kiện thường có: **LindormTable 2.7.0+**, **LindormSearch 3.9.22.3+**, bật **vector engine và SearchIndex**, IP client nằm trong whitelist. Index có thể sử dụng **HNSW, FLAT, IVFPQ** với distance **L2/IP/COSINE** theo version.
+A support portal stores product guides and matches natural-language questions to relevant passages. A pipeline generates **embeddings**; Lindorm's vector engine stores, indexes, and runs approximate nearest-neighbor searches.
+
+2026 vector docs cite typical prerequisites: **LindormTable 2.7.0+**, **LindormSearch 3.9.22.3+**, enabled **vector engine and SearchIndex**, and whitelisted client IPs. Supported indexes include **HNSW, FLAT, and IVFPQ** with **L2/IP/COSINE** distance depending on version.
 
 ~~~sql
--- Chỉ là truy vấn minh họa sau khi đã tạo vector index thật.
--- vector_column trong bảng knowledge_chunks phải có index dims=4.
+-- Illustrative query ONLY after a matching vector index exists.
+-- vector_column in knowledge_chunks must have an index with dims=4.
 SELECT chunk_id, title
 FROM knowledge_chunks
 ORDER BY vector_distance(vector_column, '[0.1,0.2,0.3,0.4]')
 LIMIT 5;
 ~~~
 
-**Không chạy nếu chưa có schema/index phù hợp**. Vector dimension phải nhất quán với model embedding và index (ví dụ 768, 1024 hoặc 1536); search quality phụ thuộc metric, recall@k, index algorithm, chunking, filters, latency và memory. Search semantically similar không tự đảm bảo câu trả lời chính xác hay an toàn; RAG còn cần source verification và access control theo tenant.
+**Do not run without matching schema/indexes.** Vector dimensions must match your embedding model and index (e.g., 768, 1024, or 1536); quality depends on distance metrics, `recall@k`, index algorithm, chunking, filters, latency, and RAM. Semantic similarity does not guarantee factual accuracy or security—RAG still needs source verification and tenant isolation.
 
-### 9.2. Columnar/OLAP
+### 9.2. Columnar / OLAP
 
-**Columnar engine** thích hợp truy vấn tổng hợp trên số lượng lớn bản ghi khi chỉ cần một vài cột, ví dụ dashboard doanh số theo vùng/khung giờ. So sánh:
+**Columnar engines** excel at wide aggregations scanning millions of rows across a few columns (e.g., regional/hourly revenue dashboards). Compare:
 
-- **Wide table**: key lookup và ingest metadata.
-- **Time series**: điểm đo theo timestamp, tags/fields, aggregation theo cửa sổ.
-- **Columnar**: scan/aggregate theo cột, partition pruning.
-- **Compute/LDPS**: ETL, batch SQL/Spark hoặc OLAP resource groups.
+- **Wide table**: key lookups and metadata ingestion.
+- **Time series**: timestamped points, tags/fields, windowed aggregations.
+- **Columnar**: column-oriented scans/aggregates, partition pruning.
+- **Compute/LDPS**: ETL, batch SQL/Spark, or OLAP resource groups.
 
-Mua thêm engine không khiến SQL dạng SELECT không có filter trên wide table tự biến thành OLAP nhanh; dữ liệu phải được mô hình hóa/index/partition đúng và engine cần tài nguyên.
+Adding an engine does not magically turn unindexed `SELECT`s on a wide table into fast OLAP; data must be modeled/partitioned properly and compute nodes sized accordingly.
 
-### 9.3. Spatial và quỹ đạo
+### 9.3. Spatial and Trajectories
 
-**GanosBase** tích hợp trong LindormTable hỗ trợ các truy vấn không-thời gian như tìm xe trong một polygon, lịch sử vị trí hoặc xác định xe vào geofence theo thời điểm. Thiết kế cần chuẩn hóa:
+**GanosBase** inside LindormTable handles spatio-temporal queries such as vehicles inside polygons, location histories, or geofence crossings. Standardize:
 
-1. Coordinate system, latitude/longitude và thứ tự trục.
-2. Độ chính xác GPS, sự kiện out-of-order, timestamp/timezone.
-3. Spatial/spatio-temporal index, độ rộng query window.
-4. Quyền truy cập lịch sử vị trí; retention và masking PII.
-5. Kết quả geofence có thể đến trễ, cần xét duplicate alerts/idempotency.
+1. Coordinate reference systems, latitude/longitude, and axis order.
+2. GPS jitter, out-of-order events, and timestamps/timezones.
+3. Spatial/spatio-temporal indexes and bounded query windows.
+4. Access control, retention, and PII masking on location histories.
+5. Late geofence triggers and alert deduplication/idempotency.
 
-Đừng lưu tọa độ trong một cột text rồi dùng LIKE để thay thế spatial indexing ở quy mô lớn.
+Never store coordinates in plain text columns and run `LIKE` queries at scale instead of spatial indexes.
 
-### 9.4. Streaming engine và message broker
+### 9.4. Streaming Engine and Message Brokers
 
-**Lindorm Stream** cung cấp SQL hoặc giao diện Kafka-compatible trong điều kiện series/version. **LTS** là dịch vụ migration/CDC/index sync. **RocketMQ/Kafka managed** là hệ thống message/event độc lập. Khi yêu cầu của doanh nghiệp có **DLQ, consumer groups, ordering, exactly-once processing, retention dài**, phải kiểm tra cụ thể semantics; không suy luận “Kafka-compatible” nghĩa mọi tính năng Kafka đều tồn tại.
+**Lindorm Stream** exposes SQL or Kafka-compatible APIs per series/version. **LTS** handles migration/CDC/index sync. **Managed RocketMQ/Kafka** are dedicated messaging brokers. When workloads require **DLQs, consumer groups, strict ordering, exactly-once semantics, or long retention**, verify exact support—never assume "Kafka-compatible" implies 100% Kafka parity.
 
 ### 9.5. Lindorm Compute (LDPS)
 
-**LDPS** dùng Spark API và các resource groups (ví dụ OLAP với SQL tương thích MySQL, ETL với Spark SQL) theo edition hiện hành. Use cases:
+**LDPS** runs Spark APIs and resource groups (e.g., MySQL-compatible OLAP SQL, Spark SQL ETL) per current editions. Use cases:
 
-- Tổng hợp hàng tỷ records thành bảng thống kê.
-- Tạo feature phục vụ ML/AI từ time series và metadata.
-- Chuyển đổi dữ liệu giữa các engine hoặc đẩy sang data warehouse.
-- Truy vấn analytics tương tác khi cột/partition/compute setup đúng.
+- Aggregating billions of rows into summary tables.
+- Generating ML/AI features from time series and metadata.
+- Moving/transforming data across engines or into data warehouses.
+- Interactive analytics when columns, partitions, and compute are properly sized.
 
-Resource groups/elastic compute có thể **phát sinh phí riêng theo giờ sử dụng**. Cần giới hạn concurrency, max resources, thời gian chạy, data scan và benchmark cost per completed query.
+Elastic compute resource groups **incur separate hourly compute charges**. Cap concurrency, max resources, job timeouts, scan sizes, and benchmark cost per completed query.
 
-## 10. Tích hợp Spring Boot, ECS/ACK và các giao diện kết nối
+## 10. Spring Boot, ECS/ACK Integration, and Connection Protocols
 
-Lindorm hỗ trợ nhiều giao thức tương thích nhưng **không phải tất cả được cung cấp bởi cùng một endpoint**. Hostname/port/credentials khác nhau giữa wide table, time series, search, compute và file access. **Sao chép endpoint chính xác từ Console**; không tự lắp hostname hoặc giả định cổng MySQL 3306 dùng được cho mọi engine.
+Lindorm exposes multiple protocols across **separate endpoints**. Hostnames, ports, and credentials differ between wide table, time series, search, compute, and file APIs. **Copy exact endpoints from the Console**—never guess hostnames or assume MySQL port 3306 works everywhere.
 
-### 10.1. Bảng giao thức
+### 10.1. Protocol Matrix
 
-| Dịch vụ | Phương án kết nối | Điều kiện |
+| Service | Connection Method | Prerequisites |
 |---|---|---|
-| LindormTable | Lindorm SQL via JDBC/Go database/sql/Python DB-API | Driver và endpoint SQL đúng |
-| LindormTable | HBase API hoặc HBase Shell | HBase compatibility theo version |
-| LindormTable | Cassandra CQL/CQL Driver | CQL engine/interface đã bật |
-| LindormTable object-like | S3-compatible API | Giao diện S3 của Lindorm, không phải bucket OSS tự động |
-| LindormTSDB | JDBC/Lindorm-cli | Port, driver và schema được hỗ trợ |
-| LindormTSDB | HTTP POST SQL API | Endpoint TSDB SQL, auth, TLS policy |
-| LindormTSDB | OpenTSDB-compatible API | Kiểu metric/tag, retention |
-| LindormSearch | SQL/Solr/Elasticsearch-compatible paths | Index và search engine đã kích hoạt |
-| LDPS | Spark SQL, JDBC/compute resource groups | Resource group/compute billing |
-| LindormDFS | HDFS clients/FUSE | File engine, permission và endpoint |
-| Stream engine | Kafka-compatible client hoặc SQL | Stream engine activation và API constraints |
+| LindormTable | Lindorm SQL via JDBC / Go `database/sql` / Python DB-API | Matching driver and SQL endpoint |
+| LindormTable | HBase API or HBase Shell | Version-matched HBase compatibility |
+| LindormTable | Cassandra CQL / CQL Driver | CQL engine/interface enabled |
+| LindormTable object-like | S3-compatible API | Lindorm's S3 interface—not an OSS bucket automatically |
+| LindormTSDB | JDBC / `lindorm-cli` | Supported port, driver, and schema |
+| LindormTSDB | HTTP POST SQL API | TSDB SQL endpoint, auth, TLS policy |
+| LindormTSDB | OpenTSDB-compatible API | Metric/tag structure, retention |
+| LindormSearch | SQL / Solr / Elasticsearch-compatible paths | Search engine and indexes enabled |
+| LDPS | Spark SQL, JDBC/compute resource groups | Resource group and compute billing |
+| LindormDFS | HDFS clients/FUSE | File engine enabled, permissions, endpoint |
+| Stream engine | Kafka-compatible client or SQL | Stream engine activated and API limits checked |
 
-### 10.2. Java/JDBC minh họa kết nối LindormTSDB
+### 10.2. Java/JDBC Example Connecting to LindormTSDB
 
-Ví dụ mã sử dụng Java JDBC; driver cụ thể phải cài qua Maven artifact/version được Lindorm hướng dẫn:
+Example using Java JDBC; add the Maven artifact/version specified by Lindorm docs:
 
 ~~~java
 import java.sql.Connection;
@@ -436,7 +438,7 @@ import java.sql.ResultSet;
 
 public final class SensorReader {
     public static void main(String[] args) throws Exception {
-        // Không hardcode endpoint thật hoặc password trong source.
+        // Never hardcode real endpoints or passwords in source code.
         String url = System.getenv("LINDORM_TSDB_JDBC_URL");
         String user = System.getenv("LINDORM_USER");
         String password = System.getenv("LINDORM_PASSWORD");
@@ -467,37 +469,37 @@ public final class SensorReader {
 }
 ~~~
 
-**Đây là ví dụ khái niệm:** chưa bao gồm connection pooling, retry, mTLS, timeout, trace propagation hoặc timezone mapping đúng cho mọi driver. Trong Spring Boot nên dùng DataSource/client pool tương ứng với driver mà sản phẩm hỗ trợ, có **max connections, connect/query timeout và backoff**. Không dùng Spring Data JPA/Hibernate rồi giả định mọi entity mapping/SQL join của MySQL chạy giống trong Lindorm.
+**Conceptual example only:** omits connection pooling, retries, mTLS, timeouts, trace propagation, and driver-specific timezone mapping. In Spring Boot, use a supported DataSource/pool with **max connections, connect/query timeouts, and backoffs**. Never point Spring Data JPA/Hibernate at Lindorm assuming MySQL entity mappings and JOINs run identically.
 
-### 10.3. HTTP SQL API cho TSDB
+### 10.3. HTTP SQL API for TSDB
 
-Theo tài liệu 2026, **LindormTSDB HTTP SQL API** nhận **POST** tới đường **/api/v2/sql**, cổng ví dụ **8242** theo endpoint được cấp. Dùng SQL như request body, response JSON; có thể yêu cầu Basic Auth. Ví dụ sau sử dụng placeholder:
+Per 2026 docs, the **LindormTSDB HTTP SQL API** accepts **`POST` to `/api/v2/sql`**, e.g. on port **8242** per assigned endpoint. Body holds SQL and returns JSON; Basic Auth may be required. Placeholder example:
 
 ~~~bash
-# Chỉ sử dụng endpoint do Console cung cấp, qua network hợp lệ.
-# Đặt URL là https://... nếu instance/proxy thực hỗ trợ TLS.
-# Không ghi password vào lệnh hoặc logs.
+# Use only Console-provided endpoints over authorized networks.
+# Set URL to https://... when the instance/proxy supports TLS.
+# Never embed passwords in commands or logs.
 curl --fail-with-body --connect-timeout 5 --max-time 20 \
   -X POST "$LINDORM_TSDB_HTTP_URL/api/v2/sql?database=sensor_lab" \
   -H "Content-Type: text/plain" \
   --data-binary "SELECT device_id, time, temperature FROM sensor LIMIT 5"
 ~~~
 
-Nếu instance bật authentication, hãy dùng cơ chế cấp credential đã được platform team duyệt. **Không khuyên dùng public HTTP endpoint không mã hóa** để gửi tài khoản/dữ liệu thật. Tài liệu lưu ý **single-node Lindorm instances không hỗ trợ HTTP SQL API**; dùng JDBC/CLI khi phù hợp.
+When auth is enabled, supply credentials via platform-approved mechanisms. **Avoid unencrypted public HTTP endpoints** for real accounts or data. Note docs state **single-node Lindorm instances do not support the HTTP SQL API**; use JDBC/CLI where appropriate.
 
-### 10.4. Kết nối qua ECS/ACK không giống kết nối từ laptop
+### 10.4. Connecting from ECS/ACK Differs from a Laptop
 
-- Client ECS/ACK trong **cùng VPC/region** và thuộc whitelist có thể dùng **private endpoint**, giảm nhu cầu public network.
-- Laptop ngoài VPC cần VPN/CEN/network gateway được duyệt hoặc public endpoint có ACL/TLS; đừng mở rộng whitelist.
-- Kubernetes Pod IP, ENI, SNAT egress IP có thể khác IP của node; phải xác minh **địa chỉ nguồn thực** theo mạng đang dùng.
-- RDS/OSS/MSE/ACR dùng **đường kết nối/quyền riêng**; việc Pod kết nối Lindorm không chứng minh các dịch vụ khác đã có quyền.
-- Tạo connection pool hợp lý: HPA scale 10→500 Pods mà mỗi Pod mở 100 connections có thể quá khả năng proxy/engine.
+- ECS/ACK clients in the **same VPC/region** on the whitelist use **private endpoints**, avoiding public exposure.
+- External laptops require approved VPN/CEN/network gateways or ACL+TLS-secured public endpoints—never widen whitelists recklessly.
+- Kubernetes Pod IPs, ENIs, and SNAT egress IPs can differ from node IPs; verify **actual egress source IPs** for your network plugin.
+- RDS/OSS/MSE/ACR use **separate endpoints and permissions**; connecting to Lindorm proves nothing about access to peer services.
+- Size connection pools carefully: HPA scaling 10→500 Pods at 100 connections each can overwhelm engines/proxies.
 
-## 11. Ingestion và đồng bộ đa mô hình với LTS
+## 11. Multi-Model Ingestion and Sync with LTS
 
-**Lindorm Tunnel Service (LTS)** là thành phần data ecosystem dùng cho **full migration, incremental synchronization, CDC, data lake archiving, cross-cluster replication, backup/restore** theo khả năng phiên bản.
+**Lindorm Tunnel Service (LTS)** handles **full migration, incremental sync, CDC, data-lake archiving, cross-cluster replication, and backup/restore** per version capabilities.
 
-### 11.1. Dòng dữ liệu tham chiếu
+### 11.1. Reference Data Flow
 
 ~~~mermaid
 flowchart LR
@@ -513,55 +515,56 @@ flowchart LR
     OBS -.-> IDX
 ~~~
 
-**Không nhất thiết dùng LTS cho mọi mũi tên.** RDS→Lindorm phải dùng pipeline/connector được hỗ trợ hoặc viết ingestion service; LindormTable→LindormSearch thường dùng LTS/SearchIndex; time series ingestion có thể dùng JDBC/TSDB SDK. Cần thiết kế data contracts cho từng đường.
+**Do not force LTS onto every arrow.** RDS→Lindorm requires supported pipelines/connectors or ingestion services; LindormTable→LindormSearch relies on LTS/SearchIndex; time-series ingest can use JDBC/TSDB SDKs. Define clear data contracts per path.
 
-### 11.2. Full sync + incremental sync
+### 11.2. Full Sync + Incremental Sync
 
-Đối với migration từ HBase hoặc các nguồn khác:
+When migrating from HBase or external sources:
 
-1. Chọn source/destination và tài nguyên network.
-2. Kiểm tra schema compatibility, character encoding, primary keys và version semantics.
-3. Chạy **full backfill** dữ liệu lịch sử.
-4. Chạy **incremental CDC** cho thay đổi khi backfill đang diễn ra.
-5. Xác minh **watermark/lag**, idempotency, row counts hoặc checksum theo sampling.
-6. Đóng vùng sai khác và thử read-only queries ở đích.
-7. Cutover một phần traffic; giữ rollback window.
-8. Sau khi xác nhận ổn định mới dừng source/job cũ theo phê duyệt.
+1. Validate source/destination and network paths.
+2. Check schema compatibility, character encodings, primary keys, and version semantics.
+3. Run **full backfill** of historical data.
+4. Stream **incremental CDC** for changes occurring during backfill.
+5. Monitor **watermarks/lag**, idempotency, row counts, and sampled checksums.
+6. Close discrepancies and run read-only verification queries on the target.
+7. Cut over partial traffic while preserving a rollback window.
+8. Shut down legacy sources/jobs only after stability is confirmed and approved.
 
-**Quan trọng:** job báo Completed không chứng minh số record đầy đủ nếu còn late events, skipped rows hoặc mapper lỗi. Cần **data validation** ở cấp business key, time ranges và aggregation, không chỉ so tổng GB.
+**Important:** a job reporting `Completed` does not prove completeness if late events, skipped rows, or mapper bugs occurred. Run **data validation** on business keys, time windows, and aggregations—not just total GB.
 
-### 11.3. Exactly-once không tự xuất hiện
+### 11.3. Exactly-Once Doesn't Appear Automatically
 
-Đường RDS→outbox→queue→Lindorm thường có thể **giao event ít nhất một lần**; retry sẽ tạo duplicate nếu không kiểm soát. Thiết kế:
+RDS→outbox→queue→Lindorm paths typically deliver **at least once**; retries duplicate events unless guarded. Design:
 
-- Event mang **event_id, source_version, tenant_id, occurred_at**.
-- Idempotent write dựa trên khóa ổn định.
-- Thứ tự theo entity/partition key khi cần.
-- Dedupe/idempotency window đủ dài cho retry/backfill.
-- **Dead-letter/quarantine** cho event không hợp schema, sai timestamp, vi phạm security.
-- Monitoring về **lag, failed events, retry count, target row mismatches**.
+- Events carrying **`event_id`, `source_version`, `tenant_id`, `occurred_at`**.
+- Idempotent writes keyed deterministically.
+- Per-entity/partition-key ordering where required.
+- Deduplication/idempotency windows wide enough for retries and backfills.
+- **Dead-letter/quarantine** queues for malformed schemas, bad timestamps, or security violations.
+- Alerts on **lag, failed events, retry counts, and target row mismatches**.
 
-Nếu một record cập nhật nhiều lần trong một giây, dùng event version/sequence thay vì chỉ timestamp độ phân giải giây để giải quyết thứ tự.
-## 12. Hot–cold separation, TTL và chính sách vòng đời dữ liệu
+If a record mutates multiple times within one second, order by monotonic event versions/sequences rather than second-resolution timestamps alone.
 
-Một ưu thế của Lindorm là tách dữ liệu **hot** (được đọc/ghi thường xuyên) khỏi **cold** (lịch sử ít truy cập) và nén theo engine. Tuy nhiên **tiering không đồng nghĩa xóa dữ liệu**, và TTL không đồng nghĩa lưu vào cold storage.
+## 12. Hot–Cold Separation, TTL, and Data Lifecycle Policies
 
-| Cơ chế | Tác động | Dùng khi |
+A major Lindorm advantage is separating **hot** data (frequently read/written) from **cold** data (rarely accessed history) with engine-level compression. However, **tiering does not delete data**, and TTL does not archive data to cold storage.
+
+| Mechanism | Effect | When to Use |
 |---|---|---|
-| **TTL** | Dữ liệu hết tuổi sẽ không còn được duy trì/được dọn theo chính sách | Chỉ cần giữ dữ liệu 30/90 ngày |
-| **Hot–cold boundary** | Dữ liệu quá cũ được đưa về storage tier rẻ hơn nhưng vẫn có thể query | Giữ 2 năm nhưng chỉ 30 ngày gần nhất cần latency thấp |
-| **COMPRESSION** | Nén data làm giảm storage và network I/O | Dữ liệu lớn, có pattern nén tốt |
-| **Partition interval** | Chia dữ liệu thành partitions phục vụ pruning/lifecycle | Time-series ghi liên tục |
-| **VERSIONS** | Giữ nhiều bản một cell/row theo semantics wide-table | Cần một số revision của metadata |
-| **Downsampling** | Chuyển số liệu chi tiết thành số liệu tổng hợp | Metrics dài hạn không cần từng điểm |
-| **Backup/Archive** | Bản sao phục hồi khi có xóa nhầm/sự cố | Disaster recovery/compliance |
+| **TTL** | Expired data stops being served and is purged per policy | Only need 30/90-day retention |
+| **Hot–cold boundary** | Aging data moves to cheaper storage tier yet remains queryable | Keep 2 years while only last 30 days need low latency |
+| **COMPRESSION** | Compresses stored blocks to cut storage and disk I/O | Large datasets with good compression ratios |
+| **Partition interval** | Splits time ranges into discrete partitions for pruning/lifecycle | Continuous time-series writes |
+| **VERSIONS** | Retains multiple revisions per cell/row per wide-table rules | Need limited metadata revision history |
+| **Downsampling** | Summarizes granular points into coarse aggregates | Long-term metrics not needing raw resolution |
+| **Backup/Archive** | Recoverable copy against accidental deletion or disasters | Disaster recovery and compliance |
 
-### 12.1. Hot/cold của LindormTable
+### 12.1. Hot/Cold Separation in LindormTable
 
-Ví dụ theo tài liệu LindormTable SQL, một bảng có thể dùng thuộc tính **CHS** để xác định boundary theo **giây**; **CHS_L2** chọn tier COLD:
+Per LindormTable SQL docs, tables can set **`CHS`** (boundary in **seconds**) and **`CHS_L2`** targeting `COLD`:
 
 ~~~sql
--- Chỉ dùng khi instance đã bật cold/capacity storage.
+-- Run only when cold/capacity storage is enabled on the instance.
 CREATE TABLE telemetry_archive (
   tenant_id VARCHAR NOT NULL,
   event_id VARCHAR NOT NULL,
@@ -575,51 +578,51 @@ CREATE TABLE telemetry_archive (
 );
 ~~~
 
-Ví dụ minh họa dùng boundary 30 ngày (2.592.000 giây). Khi dùng **timestamp ghi của row**, bản ghi được phân tier theo thời điểm row write/update; nếu muốn theo **business event_time** thay vì write time, phải dùng thuộc tính **CHS_COLUMN** ở version hỗ trợ và cột thời gian nằm đúng vị trí/kiểu trong primary key.
+This sets a 30-day boundary (2,592,000 seconds). By default, **row write timestamp** governs tiering; to tier by **`business event_time`**, use **`CHS_COLUMN`** on supported versions (column must be non-leading PK column of type BIGINT or TIMESTAMP).
 
-**Bối cảnh áp dụng:** tính năng hot/cold dựa trên timestamp và custom time column có điều kiện version và storage type; với SQL custom time cần **LindormTable 2.4.3+**, cột thuộc primary key nhưng không phải cột đầu, kiểu BIGINT hoặc TIMESTAMP theo tài liệu.
+**Version context:** timestamp-based and custom-column hot/cold tiering depend on version and storage type; SQL custom-time tiering requires **LindormTable 2.4.3+** per docs.
 
-### 12.2. Di chuyển không diễn ra ngay tại ranh giới
+### 12.2. Tier Migration Is Not Instant at the Boundary
 
-Dữ liệu thường được ghi vào hot tier trước; **compaction** di chuyển rows đủ già vào cold tier **bất đồng bộ**. Nếu vừa đổi boundary, có thể cần chờ compaction và metric storage thay đổi sau đó. Lệnh major compaction thủ công có thể tăng I/O và ảnh hưởng latency; **không chạy hàng loạt trên production chỉ để nhìn thấy chi phí giảm ngay**.
+New rows land in the hot tier first; **compaction** moves aged rows to cold storage **asynchronously**. After changing boundaries, wait for compaction before expecting storage metrics to shift. Manual major compactions spike I/O and hurt latency—**never trigger them wholesale in production just to see immediate cost drops**.
 
-**LindormTSDB** còn có chính sách cold data archiving theo database; trong tài liệu có cảnh báo dữ liệu đã chuyển sang cold storage **không thể tự đưa trở lại hot** theo cách của engine này. Ngược lại, một số quy trình LindormTable có thể chuyển cold→hot qua thay policy và compaction. **Không áp dụng nhầm hành vi giữa hai engines**.
+**LindormTSDB** also offers database-level cold archiving; docs warn that data archived to cold storage in TSDB **cannot automatically move back to hot** the same way. Conversely, some LindormTable workflows allow cold→hot via policy changes and compaction. **Never assume identical behavior across both engines.**
 
-### 12.3. Cold storage không phải kho lưu không giới hạn hiệu năng
+### 12.3. Cold Storage Is Not Unlimited-Performance Storage
 
-Cold/capacity storage có giá thấp hơn nhưng **random reads và range scans** có thể chậm hơn hot tier rõ rệt. Khi người dùng mở dashboard 2 năm lịch sử thô:
+Cold/capacity storage lowers bills at the cost of noticeably slower **random reads and range scans** compared to hot tiers. When users pull a 2-year raw dashboard:
 
-- Nếu phần lớn dữ liệu ở cold, query p95 có thể tăng.
-- Nếu không giới hạn time range, index/compute có thể phải scan nhiều.
-- Khi backfill dữ liệu cũ, storage movement và compaction có thể cạnh tranh I/O.
-- Một update vào cold row có thể tạo phiên bản mới nằm lại hot.
-- **TTL hết hạn vẫn là xóa dữ liệu**, không phải tự động archive; backup là lớp khác.
+- Cold-heavy queries suffer higher p95 latency.
+- Unbounded time ranges force heavy index/compute scans.
+- Backfilling old timestamps triggers storage movement and compaction I/O contention.
+- Updating a cold row can place a newer version back in hot storage.
+- **TTL expiration still deletes data** rather than archiving it; backups are a separate layer.
 
-**Thiết kế ví dụ:** số liệu sensor thô 14 ngày hot, 180 ngày cold, aggregate 1 phút 2 năm; cần xác định **lưu aggregate trong engine nào**, cơ chế downsample và đối soát đúng retention/compliance.
+**Example design:** keep raw sensor points 14 days hot, 180 days cold, and 1-minute aggregates for 2 years; decide **which engine holds aggregates**, configure downsampling, and verify compliance retention.
 
-## 13. Tính nhất quán và giới hạn transaction của đa mô hình
+## 13. Multi-Model Consistency and Transaction Limits
 
-Trong RDS/MySQL, ứng dụng thường dựa vào transactions để cập nhật orders, payment, inventory cùng một cách nhất quán. Với Lindorm, **đừng giả định một distributed transaction xuyên LindormTable, TSDB, SearchIndex và vector engine** được cung cấp chỉ vì chúng nằm trong một instance.
+In RDS/MySQL, apps rely on transactions to keep orders, payments, and inventory atomic. In Lindorm, **never assume distributed ACID transactions span LindormTable, TSDB, SearchIndex, and Vector engines** simply because they reside in one instance.
 
-### 13.1. Những ranh giới cần kiểm tra
+### 13.1. Boundaries to Verify
 
-| Ranh giới | Vấn đề | Cách ứng dụng xử lý |
+| Boundary | Issue | Application Mitigation |
 |---|---|---|
-| App → LindormTable | UPSERT timeout nhưng ghi có thể đã thành công | Retry idempotent, xác minh sau timeout |
-| LindormTable → SearchIndex | Index lag / eventual consistency | Read-after-write bằng primary key hoặc consistency option đã verify |
-| RDS → event → Lindorm | Hành vi ít nhất một lần, có trễ | Outbox/CDC, dedupe, watermark |
-| TSDB → rollup | Downsample chưa cập nhật | Gắn as-of timestamp/freshness vào dashboard |
-| Lindorm → OSS backup | Backup point/sync lag | RPO/RTO đo bằng restore drill |
-| Multi-zone/cross-region | Failover/replication lag | Kiểm tra data consistency contract |
+| App → LindormTable | `UPSERT` times out yet write succeeded | Idempotent retries, post-timeout verification |
+| LindormTable → SearchIndex | Index lag / eventual consistency | Read-after-write via primary key or verified consistency options |
+| RDS → event → Lindorm | At-least-once delivery with delay | Outbox/CDC, deduplication, watermarks |
+| TSDB → rollup | Downsample lags live points | Display `as-of` timestamp/freshness on dashboards |
+| Lindorm → OSS backup | Backup point/sync lag | Measure RPO/RTO via restore drills |
+| Multi-zone/cross-region | Failover/replication lag | Verify data consistency contracts |
 
-**Không gọi một UPSERT đã ack là cả hệ thống đã đồng bộ**: một index/materialized view có thể chưa nhìn thấy event mới. API hiển thị dữ liệu theo user phải chọn contract:
+**Never declare an ACKed `UPSERT` synced everywhere**: indexes and materialized views can still lag behind. Define per-endpoint contracts:
 
-- **Strong read cho profile hiện tại** → direct lookup bằng khóa chính.
-- **Search khám phá** → chấp nhận index lag trong một SLO cụ thể.
-- **Báo cáo dashboard** → công bố snapshot timestamp và freshness.
-- **Giao dịch đặt hàng** → xác nhận trong RDS/PolarDB trước, sau đó publish/read model async.
+- **Strong read of current profile** → direct primary-key lookup.
+- **Exploratory search** → tolerate index lag within an explicit SLO.
+- **Dashboard reports** → surface snapshot timestamps and freshness.
+- **Order transactions** → commit in RDS/PolarDB first, update read models asynchronously.
 
-### 13.2. Mô hình consistency theo dữ liệu
+### 13.2. Data Consistency Flow
 
 ~~~mermaid
 flowchart TB
@@ -634,167 +637,168 @@ flowchart TB
     QUERY -->|"Specific ID read"| WT
 ~~~
 
-Cần thiết kế lỗi sau commit RDS nhưng trước publish event bằng outbox, retries hoặc CDC. Nếu read model trễ, hiển thị trạng thái pending/cập nhật chậm; không được tự tạo một giao dịch mua hàng mới vì query index chưa thấy đơn.
+Handle failures between RDS commit and event publishing using outboxes, retries, or CDC. When read models lag, display a pending/syncing state—never let a user place a duplicate purchase just because the search index hasn't caught up.
 
-## 14. Tạo instance: region, network, engines, storage và quyền
+## 14. Instance Creation: Region, Network, Engines, Storage, and Permissions
 
-### 14.1. Checklist trước khi tạo
+### 14.1. Pre-Creation Checklist
 
-| Thành phần | Quyết định | Nếu sai |
+| Component | Decision | If Wrong |
 |---|---|---|
-| Account/billing | Pay-as-you-go hoặc subscription, budget owner | Phát sinh phí tài nguyên ngay sau tạo |
-| Region/zone | Đặt gần ECS/ACK và RDS/OSS | Trễ mạng, cross-region traffic, unsupported engine |
-| Product series | Lindorm, Lindorm New Edition, trial/legacy | Không có engine hoặc SLA mong muốn |
-| Type | **Production** hay **Test** | Test không bảo đảm SLA |
-| Engines | Table, TSDB, Search, LTS, Compute, Vector | Thiếu feature; mua thừa engines không dùng |
-| Nodes/instance specs | CPU/RAM per engine, số nodes, quota | P99 cao, OOM/throttling hoặc phí quá lớn |
-| Storage | Standard/Performance/Capacity/ESSD theo series | Giá/latency không phù hợp |
-| VPC/vSwitch | Cùng vùng và network ECS/ACK, available IP | App không kết nối private endpoint |
-| Whitelist | Chỉ client CIDRs/IPs cần thiết | Connection timeout/403 hoặc mở quá rộng |
-| TLS/TDE | Encryption in transit/at rest được hỗ trợ | Rủi ro lộ dữ liệu |
-| Identity | RAM role quản cloud, user DB/engine cho app | Quyền quá rộng hoặc không đăng nhập được |
-| Observability | Metrics/logs/alerts, backup policy | Không phát hiện lag/disk/capacity |
-| DR | Multi-zone, backup/restore, cross-region nếu cần | Mất dữ liệu khi sự cố |
-| Cleanup | Ai có quyền release/test resources | Instance còn tính phí sau lab |
+| Account/billing | Pay-as-you-go or subscription; budget owner | Immediate billing post-creation |
+| Region/zone | Near ECS/ACK and RDS/OSS | High RTT, cross-region fees, missing engines |
+| Product series | Lindorm, Lindorm New Edition, trial/legacy | Missing desired engines or SLAs |
+| Type | **Production** vs. **Test** | Test carries zero SLA |
+| Engines | Table, TSDB, Search, LTS, Compute, Vector | Missing capabilities or paying for idle engines |
+| Nodes/specs | CPU/RAM per engine, node counts, quotas | High p99, OOM/throttling, or bloated costs |
+| Storage | Standard/Performance/Capacity/ESSD per series | Mismatched price/latency |
+| VPC/vSwitch | Same region/network as ECS/ACK with free IPs | App unreachable over private endpoint |
+| Whitelist | Strict client CIDRs/IPs only | Timeouts/403 or excessive exposure |
+| TLS/TDE | Supported in-transit/at-rest encryption | Data exposure risk |
+| Identity | RAM role for cloud control; DB/engine user for app | Over-privileged apps or login failures |
+| Observability | Metrics/logs/alerts, backup policies | Blind to lag, disk, or capacity |
+| DR | Multi-zone, backup/restore, cross-region if needed | Data loss during outages |
+| Cleanup | Who owns teardown of lab resources | Abandoned instances keep billing |
 
-### 14.2. Các bước Console ở mức khái quát
+### 14.2. High-Level Console Steps
 
-1. Vào **Alibaba Cloud Lindorm Console → Instances → Create**.
-2. Chọn **region/zone, product series/instance type, billing**, đồng thời đọc tính năng tương ứng.
-3. Chọn **VPC và vSwitch**; nếu ECS/ACK cùng VPC, ưu tiên nội bộ để giảm public exposure.
-4. Chọn **engine(s)** thật sự cần, số nodes và sizing thử nghiệm theo capacity.
-5. Chọn storage type và capacity; không mặc định có thể chuyển type không gián đoạn.
-6. Đọc giá/giới hạn, xác nhận người sở hữu ngân sách trước khi tạo.
-7. Chờ trạng thái Running; xem **Cluster Management/Endpoints** và địa chỉ SQL/TSDB/Search thực được cung cấp.
-8. Tạo tài khoản/whitelist, kiểm tra network và connect bằng client phù hợp.
-9. Tạo table demo, ingest dữ liệu giả, xác minh metrics và permission.
-10. Thiết lập backup/DR/alerts trước khi dùng production; theo dõi bill và resource utilization.
+1. Open **Alibaba Cloud Lindorm Console → Instances → Create**.
+2. Choose **region/zone, product series/instance type, billing**, reviewing supported capabilities.
+3. Choose **VPC and vSwitch**; co-locate with ECS/ACK privately to minimize public exposure.
+4. Select only needed **engines**, node counts, and initial capacity sizing.
+5. Select storage type and capacity; never assume non-disruptive storage-type switches later.
+6. Review pricing/limits and confirm budget ownership before provisioning.
+7. Wait for Running state; copy exact SQL/TSDB/Search endpoints from **Cluster Management/Endpoints**.
+8. Configure accounts/whitelists, verify networking, and connect via appropriate clients.
+9. Create demo tables, ingest synthetic data, verify metrics and permissions.
+10. Set up backups/DR/alerts before production; monitor bills and utilization.
 
-**Không dùng hướng dẫn có endpoint mẫu làm bằng chứng hostname thực.** Endpoint khác nhau giữa engine/gói/vùng, và có thể có private/public proxy riêng.
+**Never treat tutorial sample hostnames as real endpoints.** Endpoints vary by engine, plan, region, and private/public proxy setup.
 
-### 14.3. Whitelist và VPC
+### 14.3. Whitelists and VPC
 
-Tài liệu Lindorm 2026 nêu instance chặn truy cập ngoài theo mặc định và cần **client IP whitelist** trước khi kết nối. Trong môi trường ECS cùng VPC, chọn IP nguồn nội bộ; trong ACK có ENI/Pod networking cần xác minh nguồn theo chế độ. Không đặt **0.0.0.0/0** để chữa lỗi kết nối, vì whitelist quá rộng có thể cho phép truy cập từ nơi không mong muốn nếu network public được bật.
+Lindorm 2026 docs state instances block external traffic by default and require **client IP whitelists**. For ECS in the same VPC, whitelist private IPs; for ACK with ENI/Pod networking, verify actual egress IPs. Never set **`0.0.0.0/0`** to fix connectivity errors—if public access is active, that opens the instance to the entire Internet.
 
-Kiểm tra từng lớp:
+Verify layer by layer:
 
-- **VPC/route:** client tới Lindorm endpoint đúng region/network.
-- **Whitelist:** egress source IP/CIDR thực đã được allow.
-- **Security Group/ACL:** outbound/inbound theo thiết kế.
-- **Engine endpoint/port:** đúng LindormTable SQL hay TSDB HTTP/SQL.
-- **Authentication:** username/password và quyền DB/table.
-- **TLS/CA:** client trust store, hostname validation và policy.
-- **Latency/timeout:** NAT/VPN/CEN, DNS và connection pool.
+- **VPC/routing:** client routes cleanly to the Lindorm endpoint.
+- **Whitelist:** actual egress source IP/CIDR is permitted.
+- **Security Groups/ACLs:** outbound/inbound rules align.
+- **Engine endpoint/port:** matches LindormTable SQL vs. TSDB HTTP/SQL.
+- **Authentication:** valid username/password and DB/table permissions.
+- **TLS/CA:** client truststore, hostname verification, policy compliance.
+- **Latency/timeouts:** NAT/VPN/CEN hops, DNS, and pool timeouts.
 
-## 15. Bảo mật và quản lý identity
+## 15. Security and Identity Management
 
-### 15.1. Ba lớp quyền độc lập
+### 15.1. Three Independent Permission Layers
 
-1. **RAM/IAM cloud administration:** tạo/sửa/release Lindorm instance, mua storage/nodes, quản whitelist/billing.
-2. **Database/engine permissions:** thực thi SQL, đọc/ghi bảng/index/namespace đúng phạm vi; quyền READ/WRITE/ADMIN/TRASH theo LindormSQL tương ứng.
-3. **Workload identity và secret management:** Spring Boot/ACK hoặc ETL job nhận credentials của mình qua secret manager/STS tích hợp khi hỗ trợ; không được thừa hưởng quyền admin cloud chỉ để query bảng.
+1. **RAM/IAM cloud administration:** create/edit/release Lindorm instances, buy storage/nodes, manage whitelists/billing.
+2. **Database/engine permissions:** execute SQL, read/write scoped tables/indexes/namespaces (`READ`/`WRITE`/`ADMIN`/`TRASH` in LindormSQL).
+3. **Workload identity and secret management:** Spring Boot/ACK or ETL jobs fetch DB credentials via secret manager/STS—never inherit cloud admin rights just to query a table.
 
-Một RAM role có quyền xem Lindorm instance **không đương nhiên là tài khoản SQL đọc được mọi bảng**. Ngược lại user DB có quyền SELECT không được tự release cloud instance.
+A RAM role that can view Lindorm instances **is not automatically a SQL user** with table access. Conversely, a DB user with `SELECT` cannot release cloud instances.
 
-### 15.2. Mạng và encryption
+### 15.2. Networking and Encryption
 
-- Bật **SSL/TLS** cho kết nối khi engine/proxy hỗ trợ; cài CA và kiểm tra hostname.
-- Lindorm có **TDE** (một số tính năng được tài liệu đánh dấu beta); kiểm tra engine, edition, quy trình KMS key lifecycle và chi phí.
-- Nếu backup dữ liệu sang **OSS**, bucket phải private, bật encryption/retention/audit phù hợp; không cấp public-read.
-- Không ghi AccessKey, password, database token, vector data nhạy cảm vào source, Dockerfile, image layer hoặc logs.
-- Search index, vector index và backups **đều là bản sao dữ liệu**: áp dụng policy xóa/retention/privacy tương ứng.
-- Dùng logs/audit/ActionTrail theo khả năng, định nghĩa owner và quy trình rotate credentials.
+- Enable **SSL/TLS** where supported by engine/proxy; install CAs and verify hostnames.
+- Lindorm offers **TDE** (certain capabilities marked beta in docs); verify engine/edition support, KMS key lifecycles, and fees.
+- When backing up to **OSS**, keep buckets private with encryption, retention, and audits—never grant public-read.
+- Keep AccessKeys, passwords, DB tokens, and sensitive vector data out of source code, Dockerfiles, image layers, and logs.
+- Search indexes, vector indexes, and backups **are all data copies**: apply matching deletion, retention, and privacy policies.
+- Enable logs/audits/ActionTrail where available; assign owners and credential rotation schedules.
 
-### 15.3. Tenant isolation và dữ liệu nhạy cảm
+### 15.3. Tenant Isolation and Sensitive Data
 
-Một API cho nhiều khách hàng phải luôn đưa **tenant_id** vào mọi truy vấn/permission boundary. Không tin query do user gửi nguyên văn rồi nối vào SQL/search expression. Trong Spring Boot:
+Multi-tenant APIs must inject **`tenant_id`** into every query and permission boundary. Never concatenate raw user input into SQL or search expressions. In Spring Boot:
 
-- Validate tenant từ auth context, không lấy tenant_id tùy ý từ request body.
-- Dùng prepared statement hoặc safe query builder với tham số được phép.
-- Giới hạn page size, time ranges, query complexity và regex/full-text queries.
-- Gắn rate limit, quota và log audit theo tenant.
-- Không hiển thị stack trace/DB endpoint/internal tenant keys ra Internet.
+- Extract tenant identity from verified auth context—never trust unvalidated request body fields.
+- Use prepared statements or safe parameterized query builders.
+- Bound page sizes, time windows, query complexity, and regex/full-text wildcards.
+- Enforce per-tenant rate limits, quotas, and audit logs.
+- Never leak stack traces, DB endpoints, or internal tenant keys to clients.
 
-**Vector search không phải ngoại lệ:** nếu dữ liệu của tenant A và B dùng một index, truy vấn similarity phải áp **tenant filter** theo đúng index strategy; nếu không có isolation, search có thể trả chunks của tenant khác.
+**Vector search is no exception:** if Tenants A and B share an index, similarity queries must apply **tenant filters** properly per index strategy, or semantic search can return another tenant's chunks.
 
-## 16. Backup, HA, multi-zone và DR
+## 16. Backups, HA, Multi-Zone, and DR
 
-Lindorm dùng shared distributed storage và có thể triển khai **multi-zone** theo điều kiện sản phẩm. Nhưng HA (chịu lỗi node/zone) không thay thế backup (khôi phục sau DELETE nhầm, thao tác phá hủy hoặc corruption logic).
+Lindorm runs on shared distributed storage and supports **multi-zone** deployments under product terms. Yet HA (surviving node/zone loss) never replaces backups (recovering from accidental `DELETE`s, destructive ops, or logical corruption).
 
-### 16.1. Những thứ cần bảo vệ
+### 16.1. Risks to Protect Against
 
-| Rủi ro | Cơ chế cần cân nhắc | Kiểm tra |
+| Risk | Mechanism to Evaluate | Verification |
 |---|---|---|
-| Hỏng một node | Engine replication/HA | Recovery và p95 latency |
-| Mất một zone | Multi-zone deployment nếu khả dụng | Replica placement, switch/failover |
-| Xóa nhầm bảng | Backup/restore | Có bản restore được trước DELETE |
-| Bản ghi sai do app bug | Point-in-time hoặc selective recover theo capability | Có event/audit để xác định target |
-| Search index hỏng | Rebuild/backfill từ primary data | LTS lag, index completeness |
-| Dữ liệu đa engine không đồng nhất | Consistent snapshot/watermarks theo từng pipeline | Check business invariants |
-| Mất region | Cross-region replication/backup & app DR | RPO/RTO diễn tập |
-| Credential bị chiếm | Least privilege, audit, backup isolation | Xem quyền xóa và khả năng phục hồi |
+| Single node failure | Engine replication/HA | Recovery speed and p95 latency |
+| Zone outage | Multi-zone deployment if available | Replica placement, failover switches |
+| Accidental table drop | Backup/restore | Verified restore point prior to `DELETE` |
+| App bug corrupts rows | Point-in-time or selective recovery per support | Events/audits identify clean target |
+| Search index corruption | Rebuild/backfill from primary data | LTS lag, index completeness |
+| Cross-engine skew | Per-pipeline consistent snapshots/watermarks | Verify business invariants |
+| Region outage | Cross-region replication/backups & app DR | RPO/RTO drills |
+| Compromised credentials | Least privilege, audits, isolated backups | Restrict delete rights and verify recoverability |
 
-### 16.2. LTS backup và restore qua OSS
+### 16.2. LTS Backups and Restores via OSS
 
-Tài liệu Lindorm nêu hỗ trợ backup/restore cho **LindormTable**, có thể lưu backup vào **Alibaba Cloud OSS** qua dịch vụ data ecosystem/LTS và có full backup định kỳ + incremental synchronization theo cấu hình. Nhưng:
+Lindorm docs cover backup/restore for **LindormTable**, storing periodic full backups plus incremental syncs into **Alibaba Cloud OSS** via data ecosystem/LTS tools. However:
 
-- Không coi bật backup cho **LindormTable** là **backup tự động tất cả TSDB, Search, Vector, Stream và LDPS**; xem scope engine/task.
-- Backup mới tạo chưa đồng nghĩa restore đã kiểm thử.
-- Data/log retention và RPO thực phụ thuộc frequency/incremental lag và store hợp lệ.
-- OSS bucket/key/permission/region cần bảo mật và tương thích.
-- Một số index có thể rebuild từ source; không dùng index như backup primary data.
-- Nếu cần khôi phục xuyên vùng, phải kiểm tra khả năng restore destination và những thành phần cần tái tạo.
+- Enabling backups on **LindormTable** does **not automatically back up TSDB, Search, Vector, Stream, and LDPS**; verify per-engine/task scope.
+- A completed backup job does not prove restore works without drills.
+- Actual retention and RPO depend on sync frequency/lag and healthy storage.
+- Secure OSS buckets/keys/permissions/regions properly.
+- Rebuildable indexes should not act as primary backups.
+- For cross-region recovery, confirm supported restore targets and components needing rebuild.
 
-### 16.3. Mô hình DR đa engine
+### 16.3. Multi-Engine DR Model
 
 ~~~mermaid
 flowchart LR
     APP["ACK/ECS application Region A"] --> WT["LindormTable primary"]
     APP --> TS["LindormTSDB primary"]
     WT --> LTS["LTS backup/sync"]
-    TS --> POLICY["Backup/replication policy theo engine"]
+    TS --> POLICY["Per-engine backup/replication policy"]
     LTS --> OSS["OSS/private backup storage"]
     POLICY --> OSS
-    OSS --> REC["Restore Region B có điều kiện"]
+    OSS --> REC["Conditional Region B restore"]
     REC --> VERIFY["Business validation"]
     VERIFY --> CUT["Controlled app cutover"]
 ~~~
 
-**Không giả định đồng thời toàn bộ dữ liệu wide table và TSDB được snapshot chính xác ở cùng một timestamp**. Hệ thống nghiệp vụ có thể cần **event watermark hoặc source transaction ID** để tái đồng bộ sau DR; các read models có thể được xây dựng lại khi source of truth vẫn tồn tại.
+**Never assume wide-table and TSDB snapshots capture the exact same instant.** Workflows may need **event watermarks or source transaction IDs** to resynchronize post-DR; read models can rebuild once canonical sources survive.
 
-### 16.4. Runbook restore an toàn
+### 16.4. Safe Restore Runbook
 
-1. Phân loại sự cố (mất index, xóa bảng, mất instance, region down).
-2. Chọn backup set/replication point thuộc phạm vi engine cần cứu.
-3. Tạo môi trường **isolated restore** có budget/permissions.
-4. Kiểm tra schema, row count, sampled checksums, time-series windows, tenant boundaries.
-5. Rebuild index/compute outputs nếu cần.
-6. Đối soát events/writes đã xảy ra sau thời điểm restore; không trỏ traffic ngay.
-7. Đo RTO/RPO từ diễn tập, xác minh application SLO và dependency.
-8. Sau approval mới chuyển endpoint/traffic; giữ rollback target và cleanup có kiểm soát.
-## 17. Tính phí Lindorm: node, storage, compute và dịch vụ cộng thêm
+1. Classify incident (lost index, dropped table, lost instance, region outage).
+2. Select the backup set/replication point covering affected engines.
+3. Spin up an **isolated restore environment** with explicit budget and permissions.
+4. Validate schemas, row counts, sampled checksums, time-series windows, and tenant boundaries.
+5. Rebuild indexes/compute outputs as needed.
+6. Reconcile mutations occurring after the restore timestamp before pointing live traffic.
+7. Measure RTO/RPO from the drill and verify app SLOs and dependencies.
+8. Cut over endpoints/traffic only post-approval; retain rollback targets and clean up carefully.
 
-Lindorm **không có giá bằng 0 chỉ vì một engine đang idle**. Tùy series/edition và billing method, chi phí có thể gồm **fixed fee, node type, node memory, storage, compute resource groups, LTS, backups và data transfer**. Giá/đơn vị cụ thể phải lấy từ **Lindorm Console/Billing Management** của region/account hiện hành.
+## 17. Lindorm Billing: Nodes, Storage, Compute, and Add-On Services
 
-### 17.1. Các hạng mục theo tài liệu Billing 2026
+Lindorm **does not cost zero when engines sit idle**. Depending on series/edition and billing mode, charges cover **fixed fees, node types, node memory, storage, compute resource groups, LTS, backups, and data transfer**. Check **Lindorm Console/Billing Management** for your active region/account.
 
-| Hạng mục | Cơ sở tính phí/thứ cần hỏi | Cách kiểm soát |
+### 17.1. Billable Items per 2026 Billing Docs
+
+| Item | Billing Basis / Questions to Ask | Cost Control |
 |---|---|---|
-| **Fixed fee** | Quản lý master/control node | Xem từng series |
-| **Node type fee** | Loại instance và số nodes của engine | Right-size, tách workload, benchmark |
-| **Node memory fee** | GiB RAM theo loại node/engine | Theo dõi cache, GC, memory use |
-| **Storage fee** | Loại storage, dung lượng được cấu hình hoặc sử dụng theo model | Hot/cold/TTL/compression đúng nhu cầu |
-| **Compute engine elasticity** | Tài nguyên LDPS/OLAP/ETL thực dùng, có thể theo giờ | Resource group quota, timeout/max spend |
-| **LTS** | Số nodes/spec/engine được bật, sync tasks | Chỉ bật pipeline cần thiết |
-| **LTS backup storage** | Dung lượng backup theo series | Retention/backup lifecycle |
-| **Capacity/cold storage** | Tier rẻ hơn hot, nhưng có tradeoff latency | Chọn boundary theo truy vấn |
-| **Public/network egress** | Truy cập ngoài region/VPC, data movement | Đặt gần app, dùng private network |
-| **Monitoring/SLS/OSS** | Giám sát/log/backup ngoài Lindorm | Retention, sampling, quota |
-| **Resource phụ thuộc** | ACK/ECS/ALB/NAT/OSS/queues để ingest hoặc query | Tách cost-center |
+| **Fixed fee** | Master/control node management | Check per series |
+| **Node type fee** | Engine instance specs and node counts | Right-size, isolate workloads, benchmark |
+| **Node memory fee** | GiB RAM per node/engine type | Track cache, GC, memory utilization |
+| **Storage fee** | Storage tier and provisioned or used GB per model | Align hot/cold/TTL/compression to needs |
+| **Compute engine elasticity** | Actual LDPS/OLAP/ETL usage, often hourly | Resource group quotas, job timeouts/caps |
+| **LTS** | Enabled node specs/engines and sync tasks | Enable only needed pipelines |
+| **LTS backup storage** | Backup volume by series | Retention/backup lifecycles |
+| **Capacity/cold storage** | Cheaper tier than hot, trading off latency | Tune boundary to actual queries |
+| **Public/network egress** | Cross-region/VPC access and data transfer | Co-locate with apps on private networks |
+| **Monitoring/SLS/OSS** | External observability/log/backup services | Sampling, retention, quotas |
+| **Dependent resources** | ACK/ECS/ALB/NAT/OSS/queues driving ingest/reads | Separate cost centers |
 
-**Pay-as-you-go** thường phù hợp lab hoặc tải chưa ổn định, trong khi **subscription** phù hợp cluster production chạy lâu khi có chính sách chiết khấu. Đừng kỳ vọng tắt ứng dụng ECS/ACK sẽ ngừng Lindorm instance billing; tài nguyên Lindorm vẫn tồn tại.
+**Pay-as-you-go** fits labs or variable loads, whereas **subscription** fits steady production clusters with commitment discounts. Stopping ECS/ACK apps does not stop Lindorm billing; Lindorm nodes/storage keep accruing fees.
 
-### 17.2. Mô hình chi phí tham chiếu
+### 17.2. Reference Cost Model
 
 \[
 C_{\mathrm{total}} =
@@ -806,204 +810,205 @@ C_{\mathrm{LTS/backup}} +
 C_{\mathrm{network/observability}}
 \]
 
-**Không phải công thức đơn giá chính thức**: mỗi thành phần cần nhân đơn giá theo region, series, storage type, billing period và entitlement thực tế.
+**Not an official unit-price formula**: multiply each term by actual rates for your region, series, storage class, billing cycle, and entitlements.
 
-Để so sánh **RDS + Redis + Elasticsearch + TSDB** với **Lindorm**, lập bảng TCO bao gồm **phí cloud**, **chi phí đồng bộ dữ liệu**, **nhân sự vận hành**, **hệ quả sự cố**, **tiêu chí latency/correctness**. Multi-model chỉ đáng nếu tổng lợi ích lớn hơn mức phức tạp mới và khả năng lock-in.
+To compare **RDS + Redis + Elasticsearch + TSDB** against **Lindorm**, build a TCO table covering **cloud bills**, **sync pipeline spend**, **ops staffing**, **incident impact**, and **latency/correctness fit**. Multi-model only pays off when net value outweighs added coupling and lock-in.
 
-### 17.3. Ví dụ định lượng giả định
+### 17.3. Hypothetical Quantitative Example
 
-Giả sử 10 TB telemetry/năm trong đó 10% dữ liệu nằm hot (1 TB) và 90% cold (9 TB), không tính nén và overhead index:
+Suppose 10 TB/year of telemetry splits into 10% hot (1 TB) and 90% cold (9 TB), ignoring compression and index overhead:
 
-- Đơn giá hot giả định **0,10 USD/GB-tháng**.
-- Đơn giá cold giả định **0,025 USD/GB-tháng**.
-- Sử dụng quy ước 1 TB = 1.000 GB trong ví dụ.
+- Hypothetical hot rate: **$0.10 USD/GB-month**.
+- Hypothetical cold rate: **$0.025 USD/GB-month**.
+- Using 1 TB = 1,000 GB for illustration.
 
-| Phương án | Phí lưu trữ minh họa |
-|---|---:|
-| Toàn bộ hot: 10.000 × 0,10 | **1.000 USD/tháng** |
-| Phân tầng: 1.000 × 0,10 + 9.000 × 0,025 | **325 USD/tháng** |
-| Chênh lệch lý thuyết | **675 USD/tháng** |
+| Approach | Illustrative Storage Fee |
+|---|---|
+| All hot: 10,000 × $0.10 | **$1,000 USD/month** |
+| Tiered: 1,000 × $0.10 + 9,000 × $0.025 | **$325 USD/month** |
+| Theoretical savings | **$675 USD/month** |
 
-Đây là **bài toán giả định**, không phải báo giá Lindorm. Thực tế cần cộng node fees, index/WAL, file replication, compression, backup, query cold/compute và retention. Nếu toàn bộ dashboard thường xuyên đọc 9 TB cold, latency và compute có thể tốn hơn phần storage tiết kiệm.
+This is a **hypothetical exercise**, not a Lindorm quote. Real bills add node fees, index/WAL overhead, replication, compression, backups, cold-read compute, and retention. If dashboards constantly scan all 9 TB of cold data, compute and latency penalties can wipe out storage savings.
 
-### 17.4. Đặt guardrail
+### 17.4. Set Guardrails
 
-- Budget alerts cho **engine nodes, compute groups, LTS tasks, storage và OSS backups**.
-- Quota hoặc giới hạn job/song song/scan size cho ETL.
-- Dự báo storage theo ingest/day, compression, TTL và growth.
-- Dùng query templates có LIMIT/time range để tránh scan vô hạn từ API.
-- Tách testing khỏi production theo product series và budget owner.
-- Sau lab, **release instance pay-as-you-go của lab** nếu được phép; kiểm tra backup/OSS/LTS còn phí.
+- Budget alerts across **engine nodes, compute groups, LTS tasks, storage, and OSS backups**.
+- Job concurrency, runtime, and scan-byte quotas for ETL.
+- Storage forecasts from daily ingest, compression, TTL, and growth.
+- Enforce `LIMIT` and time bounds on API query templates to prevent unbounded scans.
+- Separate testing from production by series and budget owner.
+- Post-lab, **release pay-as-you-go lab instances** when authorized and check lingering OSS/LTS/backup fees.
 
-## 18. Capacity planning và benchmark đa engine
+## 18. Capacity Planning and Multi-Engine Benchmarking
 
-### 18.1. Tập metrics tối thiểu
+### 18.1. Minimum Metrics Set
 
-| Engine | Chỉ số cần đo | Rủi ro thường gặp |
+| Engine | Metrics to Measure | Common Risks |
 |---|---|---|
-| LindormTable | p50/p95/p99 read/write latency, QPS, scan bytes, hotspots, shard size | Khóa lệch, scan, compaction |
-| LindormTSDB | Samples/sec, active series, tag cardinality, query range, compression | Index bloat, unbounded time scan |
-| LindormSearch | Search p95, index QPS, shard count, heap, index lag | Search quá tải hoặc stale data |
-| LTS | Full backfill progress, incremental lag, retry/error, sync throughput | Backfill không kịp, duplicates |
-| Vector | Query recall@k, topK, QPS, index memory/build, update freshness | Recall thấp hoặc index quá lớn |
-| Columnar/LDPS | CPU/memory resource groups, scan bytes, query duration, failed tasks | ETL tranh resources, phí cao |
-| LindormDFS | Hot/cold bytes, disk usage, IOPS, tier movement, compaction | Cold queries chậm, thiếu storage |
-| Network | TCP connect latency, retransmits, DNS, whitelist | Timeout dù app healthy |
-| Business | Success rate, dashboard freshness, orders/telemetry matching | Dữ liệu khác nhau giữa sources |
+| LindormTable | p50/p95/p99 read/write latency, QPS, scanned bytes, hotspots, shard sizes | Key skew, scans, compaction |
+| LindormTSDB | Samples/sec, active series, tag cardinality, query ranges, compression | Index bloat, unbounded time scans |
+| LindormSearch | Search p95, index QPS, shard counts, heap, index lag | Overloaded search or stale reads |
+| LTS | Backfill progress, incremental lag, retries/errors, sync throughput | Lagging backfills, duplicates |
+| Vector | `recall@k`, topK, QPS, index memory/build, update freshness | Poor recall or oversized index |
+| Columnar/LDPS | Resource group CPU/memory, scanned bytes, query duration, failed tasks | ETL resource contention, high bills |
+| LindormDFS | Hot/cold bytes, disk usage, IOPS, tier moves, compaction | Slow cold reads, full disks |
+| Network | TCP connect RTT, retransmits, DNS, whitelists | Timeouts despite healthy app |
+| Business | Success rates, dashboard freshness, orders/telemetry parity | Cross-source data drift |
 
-Không dùng một lần query SELECT với 10 rows để quyết định production capacity. Cần workload generator với quy mô và **distribution thực** (hot keys, query fan-out, event time, number of tags), sau đó đo trước/sau thay cấu hình.
+Never run one 10-row `SELECT` to size production. Use a workload generator mirroring **realistic scale and skew** (hot keys, fan-outs, event timestamps, tag counts), measuring before and after tuning.
 
-### 18.2. Benchmark phải tách ingest và read workloads
+### 18.2. Benchmarks Must Separate Ingest and Read Workloads
 
-Một bài thử nên có các pha:
+Phased benchmark plan:
 
-1. **Baseline:** ghi 100.000 rows giả theo 1.000 devices; đo write p95 và engine utilization.
-2. **Key lookup:** đọc 10.000 IDs thực tế, so p99 và cache hit.
-3. **Time-range query:** lọc 5 phút/1 giờ/7 ngày, so CPU/I/O.
-4. **Concurrent search:** chạy filter/text khi LTS đang ingest để đo index lag.
-5. **Backfill:** nạp 1 triệu records cũ, kiểm tra chênh lệch query latency.
-6. **Compaction/tiering:** theo dõi ảnh hưởng khi dữ liệu chuyển từ hot sang cold trong window dài hạn.
-7. **Scale one engine:** tăng nodes của engine đang nghẽn nếu budget cho phép; so kết quả.
-8. **Failure test sandbox:** mô phỏng timeout/stop một ingest worker, đo khả năng retry và reconciliation.
+1. **Baseline:** write 100,000 synthetic rows across 1,000 devices; measure write p95 and engine utilization.
+2. **Key lookup:** read 10,000 realistic IDs; track p99 and cache hits.
+3. **Time-range query:** filter 5 min / 1 hr / 7 days; compare CPU/I/O.
+4. **Concurrent search:** run text/filter searches while LTS ingests to measure index lag.
+5. **Backfill:** load 1 million older records; measure query latency impact.
+6. **Compaction/tiering:** monitor impact while aging rows transition from hot to cold.
+7. **Single-engine scale:** add nodes only to the bottlenecked engine (if budgeted) and compare.
+8. **Sandbox failure test:** pause/timeout an ingest worker; verify retries and reconciliation.
 
-Chỉ thực hiện các phép thử có quota/safety trong **sandbox**, không cố tình stress production.
+Run only quota-safe tests in **sandbox**—never stress-test production deliberately.
 
-### 18.3. Capacity theo truy vấn, không chỉ số bytes
+### 18.3. Size by Queries, Not Just Bytes
 
-Hai dataset 10 TB có chi phí khác nhau:
+Two 10 TB datasets have vastly different footprints:
 
-- 10 TB có các truy vấn theo key, cold 90%, retention rõ → khá phù hợp tiering.
-- 10 TB với 1 triệu search requests/phút trên toàn bộ lịch sử → cần search/compute/index resources lớn.
-- 10 TB với 100 triệu unique tags → TSDB index có thể là bottleneck.
-- 10 TB gồm binary objects lớn → cân nhắc OSS thay vì ép mọi object thành row value.
+- 10 TB key lookups, 90% cold, clear retention → fits tiering cleanly.
+- 10 TB with 1 million full-history searches/minute → needs heavy search/compute/index capacity.
+- 10 TB with 100 million unique tags → TSDB inverted index bottlenecks.
+- 10 TB of large binary blobs → move blobs to OSS instead of cramming rows.
 
-Do đó sizing bắt đầu từ **truy vấn, throughput, latency, cardinality, retention, data freshness và DR**, sau mới chọn engine capacity.
+Start sizing from **queries, throughput, latency, cardinality, retention, freshness, and DR**, then pick engine specs.
 
-## 19. Quan sát, cảnh báo và xử lý sự cố
+## 19. Observability, Alerting, and Troubleshooting
 
-### 19.1. Dashboard vận hành
+### 19.1. Operations Dashboard
 
-Hệ thống cần theo dõi Lindorm engine metrics và cả **ứng dụng nhận kết quả**:
+Monitor both Lindorm engines and **consuming applications**:
 
-- **Service health:** instance Running, engine nodes healthy, error/restart rates.
-- **Latency:** p50/p95/p99 của SQL GET/UPSERT/TSDB query/search.
-- **Storage:** hot/cold bytes, growth rate, compaction queue, quota.
-- **Data movement:** LTS lag, full-sync task failures, index document count.
-- **Availability:** connection errors, whitelist/SSL failures, DNS, VPC.
-- **Business integrity:** số event đúng, latest timestamp, tỷ lệ mismatch với RDS, tenant isolation.
-- **Cost:** node/compute/backup bills, CPU idle nhưng instance vẫn billed.
+- **Service health:** Running status, healthy engine nodes, error/restart rates.
+- **Latency:** p50/p95/p99 for SQL GET/UPSERT, TSDB queries, and search.
+- **Storage:** hot/cold bytes, growth rate, compaction queues, quotas.
+- **Data movement:** LTS lag, full-sync failures, indexed doc counts.
+- **Availability:** connect errors, whitelist/SSL failures, DNS, VPC.
+- **Business integrity:** valid event counts, latest timestamps, RDS mismatch rate, tenant isolation.
+- **Cost:** node/compute/backup bills, spotting idle instances still accruing fees.
 
-### 19.2. Ma trận lỗi thường gặp
+### 19.2. Common Error Matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Likely Cause | Diagnostic Check |
 |---|---|---|
-| Không kết nối được engine | Client IP ngoài whitelist/VPC sai | VPC route, egress IP, whitelist |
-| Connection refused/timeout | Sai endpoint/port, network/SG, engine chưa bật | Console endpoints và engine status |
-| Authentication failed | Sai username/password hoặc database permissions | User roles, secret rotation |
-| SQL syntax error | Dùng SQL MySQL không hỗ trợ, engine version cũ | Lindorm SQL/TSDB syntax + version |
-| CREATE TABLE TSDB lỗi primary key | Single-node instance limitation | Instance type/version, schema |
-| Rows bị ghi đè bất ngờ | UPSERT cùng khóa, event đến muộn | Key và version policy, idempotency |
-| Search không thấy row vừa ghi | LTS index lag/eventual consistency | LTS metrics, direct primary-key read |
-| Search mất dữ liệu lịch sử | Index chưa full backfill hoặc mapper sai | Build task, counts/checksum |
-| Query RPS giảm mạnh | Scan không filter, hotspot, compaction | Execution plan, shard distribution |
-| TSDB memory tăng | Tags quá high-cardinality | Series cardinality, tag design |
-| Dữ liệu biến mất sau vài ngày | TTL cấu hình nhầm đơn vị | Database TTL/row TTL và retention |
-| Cold query rất chậm | Time-range quá rộng, cold tier I/O | Query window/partition/compute |
-| Vector search chất lượng kém | Sai dimension/index/metric hoặc embeddings | Index schema, recall@k |
-| Java app query chậm | Pool vượt capacity, no timeouts, retries storm | Connections, saturation, traces |
-| Instance bị tính phí dù không query | Nodes/storage vẫn tồn tại | Billing và instance inventory |
-| Rebuild index thất bại | LTS không bật/không đủ quota hoặc mapping lỗi | Task logs, engine capacity |
-| DR restore thiếu dữ liệu | Backup chưa bao trùm tất cả engines | Backup scope, watermark, RPO |
+| Cannot connect to engine | Client IP missing from whitelist / wrong VPC | Check VPC routes, egress IP, whitelist |
+| Connection refused/timeout | Wrong endpoint/port, SG/network block, engine disabled | Verify Console endpoints and engine status |
+| Authentication failed | Bad username/password or missing DB permissions | Verify user roles, secret rotation |
+| SQL syntax error | Unsupported MySQL syntax or older engine version | Check Lindorm SQL/TSDB syntax + version |
+| TSDB `CREATE TABLE` primary key error | Single-node instance limit | Check instance type/version and schema |
+| Rows overwritten unexpectedly | `UPSERT` key collision, late-arriving events | Enforce keys, version policies, idempotency |
+| Search misses freshly written row | LTS index lag / eventual consistency | Inspect LTS metrics; fall back to primary-key read |
+| Search missing historical data | Full backfill never ran or bad mapper | Check index build tasks, counts/checksums |
+| Query RPS plunges | Unfiltered scan, hotspot, compaction | Inspect execution plans, shard distribution |
+| TSDB memory climbs | Excessive tag cardinality | Audit series cardinality and tag design |
+| Data vanishes after days | Wrong TTL unit configured | Verify DB/row TTL units and retention |
+| Cold queries run very slowly | Over-broad time range, cold tier I/O | Tighten query windows, partitions, compute |
+| Poor vector search quality | Mismatched dimensions/index/metric or bad embeddings | Verify index schema and `recall@k` |
+| Java app queries slow | Exhausted pools, missing timeouts, retry storms | Inspect connections, saturation, traces |
+| Billed despite zero queries | Nodes/storage remain provisioned | Audit billing and active instance inventory |
+| Index rebuild fails | LTS disabled/under-provisioned or bad mapping | Check task logs and engine capacity |
+| DR restore misses data | Backup excluded some engines | Check backup scope, watermarks, RPO |
 
-### 19.3. Thứ tự điều tra hiệu quả
+### 19.3. Effective Investigation Order
 
-1. Xác nhận **instance ID, region, series, engine, version và endpoint**.
-2. Kiểm tra tình trạng engine/nodes, VPC/DNS/whitelist/auth.
-3. Xem **query pattern, key, filter/time range**, execution plan và kết quả.
-4. Nếu search stale, kiểm tra source wide table trước, rồi LTS lag/index backfill.
-5. Nếu TSDB sai thời gian, kiểm tra **timezone, timestamp unit, partition, TTL**.
-6. Nếu latency tăng, xem engine CPU/memory, cache, compaction, storage tier và concurrency.
-7. Nếu phí cao, tách **node/storage/LTS/compute/backup** để xác định nguồn.
-8. Sửa một lớp tại một thời điểm, benchmark lại và ghi change record.
+1. Confirm **instance ID, region, series, engine, version, and endpoint**.
+2. Check engine/node health, VPC/DNS/whitelists/auth.
+3. Inspect **query pattern, key, filters/time range**, execution plan, and results.
+4. If search is stale, check the wide table source first, then LTS lag/backfills.
+5. If TSDB timestamps look off, check **timezone, timestamp units, partitions, and TTL**.
+6. If latency climbs, inspect engine CPU/memory, cache, compaction, storage tiers, and concurrency.
+7. If bills climb, break down **nodes/storage/LTS/compute/backups** to isolate drivers.
+8. Fix one layer at a time, re-benchmark, and log the change record.
 
-**Không mở rộng toàn bộ whitelist, tắt TLS, xóa index hoặc tăng toàn bộ node count** như phản xạ đầu tiên khi gặp timeout. Những cách này có thể làm lộ dữ liệu hoặc tăng phí mà không chữa đúng nguyên nhân.
+**Never respond to timeouts by opening the whole whitelist, disabling TLS, dropping indexes, or blindly adding nodes everywhere.** That risks breaches or runaway spend without curing root causes.
 
-## 20. Migration, backup dữ liệu nguồn và khả năng rollback
+## 20. Migration, Source Backups, and Rollback Plans
 
-### 20.1. Nguồn dữ liệu và phương án
+### 20.1. Source Systems and Approaches
 
-| Nguồn | Hướng chuyển đổi | Rủi ro cần xét |
+| Source | Migration Path | Risks to Evaluate |
 |---|---|---|
-| HBase cluster tự quản | LTS full + incremental migration tới LindormTable | Version/column family, timestamp/version semantics |
-| OpenTSDB/TSDB metrics | API/batch ingestion vào LindormTSDB | Tag cardinality, timezone, downsampling |
-| RDS/MySQL | CDC/event projection hoặc ETL vào Lindorm | Transactional truth vs read model, no cross-db atomicity |
-| Elasticsearch/Solr index | Reindex từ source dữ liệu chuẩn | Analyzer/schema/score khác nhau |
-| HDFS/large files | HDFS-compatible interface/LTS/compute theo hỗ trợ | File semantics, permissions, consistency |
-| Time-series từ Kafka | Streaming ingestion/consumer code | Duplicate, ordering, late events |
-| Embeddings/vector store | Re-embed/reindex hoặc migrate vectors theo format | Model version/dimension, recall, index build |
+| Self-managed HBase cluster | LTS full + incremental migration to LindormTable | Versions/column families, timestamp/version semantics |
+| OpenTSDB/TSDB metrics | API/batch ingestion into LindormTSDB | Tag cardinality, timezones, downsampling |
+| RDS/MySQL | CDC/event projection or ETL to Lindorm | Transactional truth vs. read model; no cross-DB atomicity |
+| Elasticsearch/Solr indexes | Reindex from canonical data source | Different analyzers/schemas/scoring |
+| HDFS/large files | Supported HDFS-compatible interfaces/LTS/compute | File semantics, permissions, consistency |
+| Kafka time-series | Streaming ingestion/consumer code | Duplicates, ordering, late events |
+| Embeddings/vector stores | Re-embed/reindex or migrate vectors per format | Model versions/dimensions, recall, index builds |
 
-### 20.2. Runbook cutover
+### 20.2. Cutover Runbook
 
 ~~~mermaid
 flowchart TD
-    INV["Inventory schema, query, IAM,\nRPO/RTO & source of truth"] --> DESIGN["Design key, TTL,\nindex and engine specs"]
+    INV["Inventory schema, queries, IAM,\nRPO/RTO & source of truth"] --> DESIGN["Design keys, TTL,\nindexes and engine specs"]
     DESIGN --> BACK["Full migration / backfill"]
     BACK --> INC["Incremental sync\nwith lag monitoring"]
-    INC --> VALID{"Counts, checksums,\nqueries, SLO đạt?"}
-    VALID -->|Không| FIX["Repair mapping / retry\nno production cutover"]
+    INC --> VALID{"Counts, checksums,\nqueries, SLOs met?"}
+    VALID -->|No| FIX["Repair mapping / retry\nno production cutover"]
     FIX --> INC
-    VALID -->|Có| CAN["Canary read traffic"]
-    CAN --> CHK{"Error, latency,\ndata freshness đạt?"}
-    CHK -->|Không| BACKOUT["Rollback client reads\nto existing source"]
-    CHK -->|Có| MOVE["Progressive cutover"]
+    VALID -->|Yes| CAN["Canary read traffic"]
+    CAN --> CHK{"Errors, latency,\nfreshness met?"}
+    CHK -->|No| BACKOUT["Rollback client reads\nto existing source"]
+    CHK -->|Yes| MOVE["Progressive cutover"]
     MOVE --> AUD["Monitor and retain rollback window"]
 ~~~
 
-**Trình tự cần tránh:** xóa source khi LTS báo completed nhưng không chạy validation, hoặc định tuyến toàn bộ production sang index chưa backfill. Khi cần thay nguồn ghi, phải chốt chính sách **write ownership, dual-write conflicts, data reconciliation** và thời điểm chấm dứt đường sync cũ.
+**Sequences to avoid:** deleting the source simply because LTS shows `Completed` without data validation, or routing live production to an unbackfilled index. When switching write ownership, formalize **write authority, dual-write conflicts, reconciliation**, and sync deprecation timing.
 
-### 20.3. Lock-in và tính tương thích API
+### 20.3. Lock-In and API Compatibility
 
-Lindorm hỗ trợ một số APIs HBase, CQL, S3, OpenTSDB, Solr, Kafka, Spark. **Compatible không có nghĩa binary/behavioral parity 100%**: version-specific functions, search analyzers, streaming semantics, error codes, transaction isolation và performance vẫn có thể khác. Phải có integration tests/contract tests cho các truy vấn quan trọng trước migration.
+Lindorm supports compatible HBase, CQL, S3, OpenTSDB, Solr, Kafka, and Spark interfaces. **Compatible never means 100% binary/behavioral parity**: version-specific functions, search analyzers, streaming semantics, error codes, isolation, and performance still differ. Run integration/contract tests on critical queries prior to migrating.
 
-Nếu muốn giảm chi phí chuyển đổi tương lai:
+To keep future switching costs lower:
 
-- Đặt storage/engine adapter ở ứng dụng.
-- Tách business data contracts khỏi Lindorm-specific SQL hints.
-- Lưu schema, event format và index definition dưới version control.
-- Duy trì export/backup độc lập theo yêu cầu.
-- Theo dõi phiên bản engine/SDK và test khi upgrade.
-- Định nghĩa rollback/exit strategy trong architecture decision record.
-## 21. Bài thực hành: LindormTable + LindormTSDB cho cảm biến kho hàng
+- Wrap storage/engines behind application adapters.
+- Keep business data contracts separate from Lindorm-specific SQL hints.
+- Store schemas, event formats, and index definitions in version control.
+- Maintain independent exports/backups per requirements.
+- Track engine/SDK versions and test upgrades.
+- Document exit/rollback strategies in Architecture Decision Records.
 
-**Mục tiêu:** dùng dữ liệu giả để tạo bảng metadata trên wide table, tạo dữ liệu số đo trên TSDB, so kết quả truy vấn, thử cập nhật trùng khóa và giải thích khi nào cần SearchIndex. Không bắt buộc bật Search/Vector/Compute vì các engine này có thể phát sinh phí riêng.
+## 21. Hands-On Lab: LindormTable + LindormTSDB for Warehouse Sensors
 
-### 21.1. Điều kiện an toàn và phạm vi
+**Goal:** Use synthetic data to build a wide-table metadata table and TSDB measurements, compare queries, test key-collision upserts, and explain when SearchIndex is needed. Enabling Search/Vector/Compute is optional since those engines add separate fees.
 
-- Chỉ dùng **Alibaba Cloud sandbox** được phép tạo Lindorm instance hoặc instance **test** đã được cấp; không chạm production.
-- Kiểm tra **product series, region, version, VPC, nodes/storage và budget**. Loại **Test** không có SLA production.
-- Chuẩn bị **ECS/ACK/laptop có network hợp lệ**, whitelist IP của client, account SQL giới hạn quyền.
-- Chỉ dùng ID giả **shop-lab/dev-001/dev-002**, không gửi dữ liệu khách hàng hoặc GPS thật.
-- Có **lindorm-cli/JDBC client** tương thích. Nếu không có quyền mua tài nguyên, thực hiện lab trên giấy với expected results.
-- Không mở **public endpoint/0.0.0.0/0** để hoàn thành bài.
-- Không bật Vector/Search/LTS/Compute thêm chỉ để làm phần bắt buộc; các bước optional cần phép và dự toán riêng.
+### 21.1. Safety Rules and Scope
 
-### Phần A — Thiết kế
+- Use **only an Alibaba Cloud sandbox** authorized for Lindorm or an assigned **Test** instance—never touch production.
+- Check **product series, region, version, VPC, nodes/storage, and budget**. **Test** tiers carry zero production SLA.
+- Ensure **ECS/ACK/laptop** has authorized network paths, whitelisted client IP, and a scoped SQL account.
+- Use dummy IDs **`shop-lab`/`dev-001`/`dev-002`** only; never send customer data or real GPS coordinates.
+- Use a compatible **`lindorm-cli`/JDBC client**. Without resource permissions, complete the lab on paper with expected results.
+- Never open **public endpoints / `0.0.0.0/0`** to finish the lab.
+- Never enable extra Vector/Search/LTS/Compute engines for mandatory steps; optional parts require separate approval and budgeting.
 
-1. Phác sơ đồ **Spring Boot trên ACK → LindormTable/TSDB**; nếu API có RDS, giữ RDS làm nguồn chuẩn của giao dịch.
-2. Liệt kê query patterns: tìm một device, lấy series 60 giây, tìm tất cả devices OFFLINE.
-3. Đề xuất primary key wide table và tags/fields time series; giải thích index cần thiết.
-4. Định nghĩa TTL của telemetry 60 ngày, cold boundary 30 ngày theo **ngày** và policy raw/rollup của production.
-5. Chọn tiêu chí hoàn thành: source có 2 devices, TSDB có 3 points, lookup và time range đúng, không lộ credentials.
-6. Ghi tài nguyên và budget: số node của Table/TSDB, type, storage, backup, monitoring.
+### Part A — Design
 
-**Sản phẩm:** một sơ đồ dataflow, bảng schema, query-to-index map và cost checklist.
+1. Sketch **Spring Boot on ACK → LindormTable/TSDB**; if RDS is present, keep RDS as the transactional source of truth.
+2. List query patterns: lookup one device, read 60-second series, find all `OFFLINE` devices.
+3. Propose wide-table primary keys and TSDB tags/fields; explain required indexes.
+4. Define 60-day telemetry TTL and 30-day cold boundary in **days**, plus production raw/rollup policy.
+5. Define completion checks: 2 devices in wide table, 3 points in TSDB, accurate lookup and time range, zero leaked credentials.
+6. Document resources and budget: Table/TSDB node counts, types, storage, backups, monitoring.
 
-### Phần B — Tạo wide table trong database lab
+**Deliverable:** dataflow diagram, schema table, query-to-index map, and cost checklist.
 
-Sau khi đúng LindormTable endpoint/engine/version và quyền:
+### Part B — Create Wide Table in Lab Database
+
+Once verified on the right LindormTable endpoint/engine/version/permissions:
 
 ~~~sql
--- Thực thi chỉ trong không gian/schema lab được duyệt.
+-- Execute ONLY inside an approved lab schema/namespace.
 CREATE TABLE IF NOT EXISTS device_profile_lab (
   tenant_id VARCHAR NOT NULL,
   device_id VARCHAR NOT NULL,
@@ -1024,12 +1029,12 @@ FROM device_profile_lab
 WHERE tenant_id='shop-lab' AND device_id='dev-001';
 ~~~
 
-**Expected:** một row cho dev-001, trạng thái ONLINE. Nếu câu CREATE TABLE khác về cú pháp theo engine version, đọc **CREATE TABLE reference** của instance, không thử các DDL nguy hiểm trên shared database.
+**Expected:** one row for `dev-001`, status `ONLINE`. If `CREATE TABLE` syntax varies by engine version, check your instance's **`CREATE TABLE` reference** rather than guessing DDLs on shared databases.
 
-### Phần C — Thử UPSERT trùng khóa
+### Part C — Test Upsert Key Collision
 
 ~~~sql
--- Chỉ cập nhật một row lab.
+-- Update only one lab row.
 UPSERT INTO device_profile_lab
   (tenant_id, device_id, region, firmware, status)
 VALUES
@@ -1040,18 +1045,18 @@ FROM device_profile_lab
 WHERE tenant_id='shop-lab' AND device_id='dev-001';
 ~~~
 
-**Expected:** đọc phiên bản mới nhất thấy firmware 2.3.2 và MAINTENANCE. Thảo luận: vì sao event cũ đến muộn có thể ghi đè, vì sao cần **source_version** và conditional updates trong hệ thống thật. Không suy ra dữ liệu cũ đã bị xóa khỏi mọi version nếu wide table có lưu VERSIONS.
+**Expected:** reading the latest version shows firmware `2.3.2` and `MAINTENANCE`. Discuss why late-arriving old events can overwrite newer ones and why real systems need **`source_version`** and conditional updates. Do not assume the older version vanished completely if wide-table `VERSIONS` retention is active.
 
-### Phần D — Tạo database và time-series table
+### Part D — Create Time-Series Database and Table
 
-Chỉ chạy trong context LindormTSDB:
+Run inside the LindormTSDB context only:
 
 ~~~sql
--- TTL=60 ngày, cold_boundary=30 ngày, partition_interval=7 ngày.
+-- TTL=60 days, cold_boundary=30 days, partition_interval=7 days.
 CREATE DATABASE sensor_lab_009
 WITH (ttl=60, cold_boundary=30, partition_interval=7);
 
--- Chọn sensor_lab_009 trên client, rồi:
+-- Select sensor_lab_009 in client, then:
 CREATE TABLE sensor_009 (
   device_id VARCHAR TAG,
   region VARCHAR TAG,
@@ -1075,166 +1080,166 @@ WHERE device_id='dev-001'
   AND time <  '2026-11-29 09:01:00';
 ~~~
 
-**Expected:** hai điểm đo của dev-001. Timestamps của ví dụ cần đối chiếu timezone được trình điều khiển hiển thị. Nếu engine single-node không hỗ trợ primary key/HTTP SQL API, dùng khả năng thực có của instance hoặc làm trên giấy; không đổi lab thành production instance có phí chỉ vì thiếu feature.
+**Expected:** two datapoints for `dev-001`. Cross-check returned timestamps against your driver's timezone handling. If a single-node test engine restricts `PRIMARY KEY` or the HTTP SQL API, adapt to the instance's supported path or complete on paper—never upgrade a lab to a paid production tier solely for one feature.
 
-### Phần E — Kiểm tra tìm kiếm đa chiều (tùy chọn)
+### Part E — Multi-Dimensional Search Test (Optional)
 
-Nếu sandbox đã có **LindormSearch + LTS + SearchIndex** được cấp:
+Only if your sandbox already includes **LindormSearch + LTS + SearchIndex**:
 
-1. Xem index mapping hiện có và xác nhận không chứa dữ liệu nhạy cảm.
-2. Tạo chỉ mục cho các cột **region/status** của bảng lab theo tài liệu phiên bản.
-3. Với bảng đã có dữ liệu, chạy **full index build** trước, theo dõi LTS task/lag.
-4. Query các thiết bị có status OFFLINE và so với nguồn LindormTable.
-5. UPSERT dev-002 thành ONLINE rồi quan sát **độ trễ biến mất khỏi search result** nếu eventual consistency.
-6. Ghi expected/observed freshness; xác định cách ứng dụng làm fallback key read.
+1. Inspect existing index mappings and verify no sensitive data exists.
+2. Index **`region`/`status`** on the lab table per version docs.
+3. For pre-populated tables, run a **full index build** first and watch LTS task/lag.
+4. Query `OFFLINE` devices and compare against LindormTable.
+5. `UPSERT` `dev-002` to `ONLINE` and observe **the delay before disappearing from search results** under eventual consistency.
+6. Record expected/observed freshness and design an app key-read fallback.
 
-Nếu không bật SearchIndex, **không làm scan bảng khổng lồ để thay thế**: chỉ phân tích query plan trên dữ liệu lab và giải thích index cần thiết.
+Without SearchIndex enabled, **never run huge full-table scans as a substitute**: analyze the query plan on lab data and explain the needed index instead.
 
-### Phần F — Kiểm thử âm tính an toàn
+### Part F — Safe Negative Testing
 
-| Tình huống giả lập | Điều học được | Hành động an toàn |
+| Simulated Scenario | Takeaway | Safe Action |
 |---|---|---|
-| Không whitelist client IP | Connection timeout/refused | Đọc cấu hình, bổ sung IP tối thiểu khi được duyệt |
-| Sai TSDB endpoint | Lỗi protocol/port | Đọc Console, không đoán hostname |
-| Query TSDB thiếu time range | Rủi ro scan nhiều partitions | Thêm time window, LIMIT |
-| Đưa trace ID ngẫu nhiên làm tag | Tag cardinality tăng | Thay bằng field/event index phù hợp |
-| Ghi cùng key với event cũ | Latest value có thể sai | Thêm version/ordering control |
-| Query search ngay sau UPSERT | Eventual consistency chưa cập nhật | Đo LTS lag, key read fallback |
-| Dùng TTL 60 như 60 giây | Dữ liệu có nguy cơ bị dọn sai | Kiểm tra unit trước khi apply |
-| Cold boundary nhỏ hơn nhu cầu hot | Dashboard chậm | So time range/storage tier |
-| Query vector sai dims | Index/query bị từ chối hoặc kết quả sai | Xác nhận model/index dimension |
+| Client IP omitted from whitelist | Connection timeout/refused | Inspect config, whitelist minimal IP with approval |
+| Wrong TSDB endpoint | Protocol/port error | Copy from Console—never guess hostnames |
+| TSDB query without time range | Risk of multi-partition scan | Enforce time windows and `LIMIT` |
+| Random trace ID placed in a tag | Tag cardinality explodes | Move to field or event index |
+| Old event overwrites same key | Latest value regresses | Add version/ordering controls |
+| Search queried right after `UPSERT` | Eventual consistency misses row | Measure LTS lag, use primary-key fallback |
+| Using `TTL 60` thinking it means 60 seconds | Data purged on wrong schedule | Check exact unit before applying |
+| Cold boundary shorter than hot query window | Slow dashboards | Align time ranges with storage tiers |
+| Vector query with mismatched dimensions | Query/index rejected or wrong results | Match embedding model and index dimensions |
 
-Không cố tình **xóa dữ liệu chung, dừng node hoặc thay policies của production** trong bài thực hành.
+Never deliberately **delete shared data, stop nodes, or alter production policies** during labs.
 
-### Phần G — Cleanup và đối soát phí
+### Part G — Cleanup and Cost Reconciliation
 
-1. Lưu kết quả truy vấn đã ẩn thông tin account/endpoint/password, metric p95 và schema.
-2. Dừng ingest/test clients, xác nhận không ai đang sử dụng tài nguyên lab.
-3. Xóa **chỉ bảng/database lab được phép sở hữu** sau khi hoàn thành audit/retention (chú ý DELETE/DROP là phá hủy dữ liệu).
-4. Nếu đã tạo SearchIndex/LTS riêng cho lab, dừng job và gỡ index theo quy trình, không động vào shared tasks.
-5. Nếu tạo **Lindorm instance pay-as-you-go riêng**, xác minh owner/quota rồi release theo quyền được giao.
-6. Kiểm tra các chi phí còn lại: OSS backups, LTS, public networking, metrics/logs, unattached resources.
-7. Ghi bill thực và các nguyên nhân chênh lệch so với dự toán.
+1. Save query results, p95 metrics, and schemas with accounts/endpoints/passwords redacted.
+2. Stop ingest/test clients and confirm no other users rely on the lab resources.
+3. Drop **only your authorized lab tables/databases** post-audit (note `DELETE`/`DROP` destroys data).
+4. If lab-specific SearchIndex/LTS jobs were created, stop jobs and remove indexes cleanly without touching shared tasks.
+5. If a **dedicated pay-as-you-go Lindorm instance** was created, verify owner/quotas and release per permissions.
+6. Check for lingering charges: OSS backups, LTS, public networking, metrics/logs, unattached assets.
+7. Compare actual billing against initial estimates.
 
-**Tiêu chí đạt:** 2 device profiles đọc đúng, 3 sensor points được ghi và query đúng theo time window, giải thích được UPSERT/idempotency, biết lựa chọn index khi cần, kiểm tra VPC/permissions và có cleanup không làm ảnh hưởng hệ thống khác.
+**Passing criteria:** 2 device profiles read cleanly, 3 sensor points written and queried by time window, `UPSERT`/idempotency explained, proper index selection explained, VPC/permissions verified, and clean teardown with zero impact on peers.
 
-## 22. Tình huống kiến trúc thực tế
+## 22. Real-World Architectural Scenarios
 
-### 22.1. IoT kho lạnh và giao hàng
+### 22.1. Cold-Chain and Delivery IoT
 
-**Bối cảnh:** 100.000 cảm biến mỗi 10 giây gửi nhiệt độ/humidity; dashboard cần xem 1 giờ gần nhất, đội chất lượng cần tra cứu vi phạm nhiệt độ trong 18 tháng.
+**Context:** 100,000 sensors send temperature/humidity every 10 seconds; dashboards inspect the last hour while QA audits temperature breaches over 18 months.
 
-- LindormTSDB lưu raw readings và aggregate; thiết kế series/tags/cardinality.
-- LindormTable giữ **device metadata, firmware, owner, threshold config**.
-- Search/Index giúp tìm **các thiết bị theo region/status** nếu có truy vấn nhiều chiều.
-- LDPS/analytics xử lý báo cáo lịch sử; raw cold tier theo retention.
-- RDS vẫn giữ **đơn hàng, hợp đồng, thanh toán**.
-- Sự kiện cảnh báo gửi qua queue/Function Compute hoặc worker theo thiết kế, có idempotency để tránh thông báo trùng.
+- LindormTSDB stores raw points and aggregates; carefully govern series/tags/cardinality.
+- LindormTable holds **device metadata, firmware, owners, and threshold configs**.
+- Search/Indexes locate **devices by region/status** for multi-dimensional queries.
+- LDPS/analytics generates historical reports; cold tier retains raw readings per policy.
+- RDS remains authoritative for **orders, contracts, and payments**.
+- Alert events dispatch via queues/Function Compute/workers with idempotency to stop duplicate alerts.
 
-**Rủi ro:** GPS/timestamp sai, tag cardinality, write spikes, xóa nhầm sensor dữ liệu và SLA cảnh báo khi queue lag.
+**Risks:** clock/GPS skew, tag cardinality, write bursts, accidental sensor deletion, and alert SLA breaches during queue lag.
 
-### 22.2. Catalog và full-text sản phẩm
+### 22.2. Product Catalog and Full-Text Search
 
-**Bối cảnh:** e-commerce quản 200 triệu sản phẩm/sự kiện metadata, cần key lookup và search theo nhãn/vùng, sau đó semantic search theo embeddings.
+**Context:** E-commerce manages 200 million product/event metadata records needing key lookups, tag/region search, and semantic embedding search.
 
-- LindormTable giữ dữ liệu product metadata/read model theo key.
-- LindormSearch cho filter/full-text; chỉ index fields cần thiết.
-- Vector engine tùy edition cho embedding-based retrieval khi đã được cấp.
-- Nguồn chuẩn sản phẩm/giá vẫn là RDS hoặc hệ thống master catalog được quy định.
-- Với cập nhật giá, cần chấp nhận/kiểm soát search lag; checkout đọc giá từ source of truth, không dùng index chưa đồng bộ để tính thanh toán.
+- LindormTable holds key-based product metadata/read models.
+- LindormSearch serves filters/full-text, indexing only needed fields.
+- Vector engine (edition-dependent) runs embedding retrieval when provisioned.
+- Canonical product/price data remains in RDS or a designated master catalog.
+- Price updates tolerate/monitor search lag; checkout verifies canonical prices rather than charging from an unsynced index.
 
-**Rủi ro:** lỗi đồng bộ tạo kết quả cũ, embeddings khác model, vector tenant filters, chi phí index tăng theo số SKU.
+**Risks:** sync errors leaving stale results, mismatched embedding models, missing vector tenant filters, and rising index spend with SKU growth.
 
-### 22.3. Nhật ký an ninh lưu dài hạn
+### 22.3. Long-Term Security Logs
 
-**Bối cảnh:** hàng tỷ application/security events, rất ít truy vấn cũ nhưng cần tra cứu forensic sau vài tháng.
+**Context:** Billions of app/security events rarely queried old, yet needed for forensics months later.
 
-- LindormTable hoặc Search engine lưu/index theo use case, TTL/compliance rõ.
-- Hot 7–30 ngày cho truy vấn thường; cold tier nhiều tháng nếu được policy.
-- Dùng LTS/LDPS cho ETL/archival; audit quyền xem dữ liệu.
-- Với forensic evidence, cần **bảo vệ bất biến/lưu trữ theo quy định**, không xem Lindorm TTL/index là hệ thống WORM tự động.
+- LindormTable or Search engine stores/indexes per use case with explicit TTLs/compliance.
+- Keep 7–30 days hot for active triage and move older logs to cold tiers per policy.
+- Use LTS/LDPS for ETL/archival; strictly audit data-view permissions.
+- Forensic evidence needs **tamper-proof/compliant storage**—never treat Lindorm TTLs/indexes as automatic WORM archiving.
 
-**Rủi ro:** lưu plaintext credentials trong logs, search index chứa PII, query full-scan cold quá tốn.
+**Risks:** plaintext credentials in logs, PII inside search indexes, and costly full cold-tier scans.
 
-### 22.4. Khi nào nên không chọn Lindorm?
+### 22.4. When Should You Avoid Lindorm?
 
-Một startup chỉ có vài nghìn người dùng, RDS MySQL đã đáp ứng OLTP và Redis có hit rate cao, không có time-series/search khối lớn, thường **chưa cần** thêm cluster Lindorm. Mua một multi-model database có nhiều engines sẽ tăng chi phí và vận hành. Chỉ đưa Lindorm vào shortlist khi có **truy vấn/throughput/retention rõ ràng mà giải pháp hiện tại khó đáp ứng**, rồi benchmark trên dữ liệu đại diện.
+A startup with a few thousand users, well-served OLTP on RDS MySQL, high Redis hit rates, and minimal time-series/search volume **usually does not need** a Lindorm cluster. Adding a multi-model cluster increases spend and operational load. Shortlist Lindorm only when **clear query, throughput, or retention bottlenecks** exceed existing tools, then benchmark on representative data.
 
-## 23. Câu hỏi tự đánh giá
+## 23. Self-Assessment Questions
 
-1. Lindorm là cache in-memory tương đương Redis hay NoSQL multi-model?
-2. Vì sao multi-model không tự tạo distributed ACID transaction giữa RDS, LindormTable và SearchIndex?
-3. LindormDFS làm gì trong kiến trúc?
-4. Lindorm Tunnel Service khác Streaming Engine ở nhiệm vụ nào?
-5. Khi nào chọn LindormTable thay vì LindormTSDB?
-6. Tại sao thiết kế primary key quan trọng với query latency và hotspot?
-7. UPSERT trên LindormTable có ý nghĩa gì khi primary key đã tồn tại?
-8. Versioning của wide table có tương đương immutable audit log không?
-9. Theo tài liệu 2026, điều kiện của ON DUPLICATE KEY trên LindormTable là gì?
-10. Tag và field trong LindormTSDB khác nhau về index thế nào?
-11. Vì sao một UUID mới cho mỗi điểm đo không nên là tag?
-12. TTL của database TSDB và TTL thuộc tính wide table có cùng đơn vị không?
-13. cold_boundary khác TTL thế nào?
-14. Vì sao dữ liệu đủ cũ không nhất thiết được chuyển cold ngay lập tức?
-15. Cold storage có phù hợp query scan liên tục với p99 thấp không?
-16. Tại sao SearchIndex có thể không tìm thấy một row vừa UPSERT?
-17. Muốn index dữ liệu đã tồn tại trước khi tạo index thì cần thêm bước nào?
-18. Một query có WHERE region/status chạy được có chắc đã dùng SearchIndex không?
-19. Khi nào cần Vector Engine và vì sao dimension phải phù hợp embedding model?
-20. Tại sao một số engine chỉ khả dụng trên Lindorm New Edition hoặc version nhất định?
-21. RDS nên giữ vai trò gì khi hệ thống vừa có giao dịch đơn hàng vừa có lịch sử sensor?
-22. Khi Spring Boot chạy trong ACK, tại sao phải kiểm tra VPC, whitelist và secret riêng?
-23. Các bước backup/DR cần phân biệt giữa LindormTable và TSDB/Search như thế nào?
-24. LTS báo Completed có đủ chứng minh dữ liệu đã di chuyển hoàn chỉnh không?
-25. Những phí nào tồn tại khi Lindorm instance vẫn Running nhưng traffic bằng 0?
-26. Tại sao dùng multi-model không mặc định giảm tổng chi phí hệ thống?
-27. Cần ghi metric nào để đo consistency/freshness của search index?
-28. Một instance loại Test không có SLA production có nên dùng cho checkout production không?
-29. Nếu một event 09:00 đến sau event 09:05, ứng dụng cần xử lý gì?
-30. Trước khi release Lindorm instance lab, cần kiểm tra điều gì?
+1. Is Lindorm an in-memory Redis equivalent or a multi-model NoSQL database?
+2. Why doesn't multi-model automatically create distributed ACID transactions across RDS, LindormTable, and SearchIndex?
+3. What role does LindormDFS play in the architecture?
+4. How do Lindorm Tunnel Service and Streaming Engine differ in purpose?
+5. When should you pick LindormTable over LindormTSDB?
+6. Why does primary key design strongly govern query latency and hotspots?
+7. What does `UPSERT` on LindormTable do when the primary key already exists?
+8. Does wide-table versioning equal an immutable audit log?
+9. Per 2026 docs, what are the prerequisites for `ON DUPLICATE KEY` in LindormTable?
+10. How do tags and fields differ for indexing in LindormTSDB?
+11. Why shouldn't a fresh UUID per measurement be stored as a tag?
+12. Do TSDB database TTLs and wide-table TTL attributes share the same time unit?
+13. How does `cold_boundary` differ from TTL?
+14. Why doesn't aged data immediately move to cold storage the second it crosses the boundary?
+15. Is cold storage well suited for frequent low-p99 scan queries?
+16. Why might SearchIndex miss a row immediately after `UPSERT`?
+17. What extra step indexes rows written before the SearchIndex was created?
+18. If `SELECT ... WHERE region/status` executes cleanly, does that prove it used SearchIndex?
+19. When is Vector Engine appropriate, and why must dimensions match the embedding model?
+20. Why are some engines available only on Lindorm New Edition or specific versions?
+21. What role should RDS retain when an app has both order transactions and sensor histories?
+22. Why must Spring Boot on ACK verify VPC, whitelists, and separate credentials?
+23. How must backup/DR scopes be differentiated across LindormTable vs. TSDB/Search?
+24. Does LTS reporting `Completed` prove all data migrated completely?
+25. Which fees continue accruing when a Lindorm instance stays Running at zero traffic?
+26. Why doesn't adopting multi-model automatically cut total architecture cost?
+27. Which metrics measure search index consistency/freshness?
+28. Should a `Test` tier instance (lacking production SLA) run production checkout?
+29. If an 09:00 event arrives after an 09:05 event, how should the app handle it?
+30. What checks are required before releasing a lab Lindorm instance?
 
-**Gợi ý:** (1) database NoSQL multi-model; (2) engine có consistency/pipeline riêng; (3) tầng distributed storage; (4) LTS migration/CDC/sync, stream xử lý dòng events; (5) metadata/wide rows so với measurements theo time; (6) shard/routing/hotspots; (7) ghi mới/cập nhật version theo semantics; (8) không; (9) strong consistency và version hỗ trợ; (10) tag index, field thường không; (11) index cardinality bùng nổ; (12) không, ngày vs giây; (13) di chuyển tier vs hết hạn/xóa; (14) compaction async; (15) phải benchmark, thường chậm hơn hot; (16) LTS lag/eventual consistency; (17) full backfill/index build; (18) chưa, phải xem plan; (19) similarity/RAG, dims phải khớp; (20) series/entitlement/compatibility; (21) source of truth OLTP; (22) network/engine SQL credentials độc lập; (23) không mặc định backup một engine bảo vệ mọi engine; (24) cần validation/watermark; (25) node/storage/fixed/LTS/backup; (26) index/compute/ops vẫn tính phí; (27) lag, indexed count, mismatches; (28) không; (29) version/conditional update/idempotency; (30) ownership, backup/retention, jobs, chi phí và consumers.
+**Answer guide:** (1) multi-model NoSQL database; (2) each engine has separate consistency/pipelines; (3) shared distributed storage layer; (4) LTS handles migration/CDC/sync while Stream processes event streams; (5) metadata/wide rows vs. timestamped measurements; (6) sharding/routing/hotspots; (7) inserts or updates cell versions per semantics; (8) no; (9) strong consistency and supported version; (10) tags are indexed, fields normally aren't; (11) index cardinality explosion; (12) no—days vs. seconds; (13) tier movement vs. expiration/deletion; (14) async compaction; (15) must benchmark, usually slower than hot; (16) LTS lag/eventual consistency; (17) full backfill/index build; (18) not without inspecting execution plan; (19) similarity/RAG, dims must align; (20) series/entitlement/compatibility; (21) OLTP source of truth; (22) independent network and DB/engine auth layers; (23) never assume one engine's backup covers all engines; (24) requires validation/watermarks; (25) node/storage/fixed/LTS/backup fees; (26) indexes/compute/ops still bill; (27) lag, indexed counts, mismatches; (28) no; (29) version checks/conditional updates/idempotency; (30) ownership, backup/retention, active jobs, spend, and consumers.
 
-## 24. Tài liệu chính thức Alibaba Cloud
+## 24. Official Alibaba Cloud Documentation
 
-Những nguồn dưới đây được dùng để xây dựng ví dụ và kiểm tra chức năng. Chúng phản ánh sản phẩm **năm 2026**; **API, giá, region, engine version, product series và Console có thể đổi**, nên cần xác minh trong môi trường trước khi triển khai thật.
+Sources below support the examples and feature checks, reflecting **2026** product docs; **APIs, pricing, regions, engine versions, product series, and Console UIs may evolve**, so verify in your environment before production rollout.
 
-### 24.1. Tổng quan và series
+### 24.1. Overview and Series
 
-- [What is Lindorm?](https://www.alibabacloud.com/help/en/lindorm/product-overview/product-introduction-overview) — định nghĩa multi-model, LindormDFS, các engine và kiến trúc.
-- [Choose Lindorm engines](https://www.alibabacloud.com/help/en/lindorm/product-overview/select-data-engines) — wide table, time series, search, compute và streaming.
-- [Lindorm product series](https://www.alibabacloud.com/help/en/lindorm/product-overview/series) — Lindorm standard, New Edition Production/Test, các engine.
-- [Connect to Lindorm instance](https://www.alibabacloud.com/help/en/lindorm/getting-started/connect-to-an-instance) — giao thức, client và endpoint theo engine.
-- [Create a Lindorm instance](https://www.alibabacloud.com/help/en/lindorm/getting-started/create-an-instance) — region, engine, VPC, storage và tài khoản.
+- [What is Lindorm?](https://www.alibabacloud.com/help/en/lindorm/product-overview/product-introduction-overview) — multi-model definition, LindormDFS, engines, and architecture.
+- [Choose Lindorm engines](https://www.alibabacloud.com/help/en/lindorm/product-overview/select-data-engines) — wide table, time series, search, compute, and streaming.
+- [Lindorm product series](https://www.alibabacloud.com/help/en/lindorm/product-overview/series) — Lindorm standard, New Edition Production/Test, supported engines.
+- [Connect to Lindorm instance](https://www.alibabacloud.com/help/en/lindorm/getting-started/connect-to-an-instance) — protocols, clients, and per-engine endpoints.
+- [Create a Lindorm instance](https://www.alibabacloud.com/help/en/lindorm/getting-started/create-an-instance) — region, engines, VPC, storage, and accounts.
 
-### 24.2. Wide table và TSDB
+### 24.2. Wide Table and TSDB
 
-- [Lindorm CREATE TABLE](https://www.alibabacloud.com/help/en/lindorm/developer-reference/the-create-table) — schema, PK, TTL, compression và version requirements.
-- [Lindorm UPSERT](https://www.alibabacloud.com/help/en/lindorm/developer-reference/upsert) — trùng khóa, ghi đè và versioning.
-- [LindormTable SQL drivers](https://www.alibabacloud.com/help/en/lindorm/user-guide/introduction-to-supported-sdks-in-sql) — Java JDBC, Go và Python DB-API.
-- [LindormTSDB data modeling](https://www.alibabacloud.com/help/en/lindorm/user-guide/data-modeling) — tags, fields, time partition, TTL, cold boundary.
+- [Lindorm CREATE TABLE](https://www.alibabacloud.com/help/en/lindorm/developer-reference/the-create-table) — schemas, PKs, TTLs, compression, and version requirements.
+- [Lindorm UPSERT](https://www.alibabacloud.com/help/en/lindorm/developer-reference/upsert) — key collisions, overwrites, and versioning.
+- [LindormTable SQL drivers](https://www.alibabacloud.com/help/en/lindorm/user-guide/introduction-to-supported-sdks-in-sql) — Java JDBC, Go, and Python DB-API.
+- [LindormTSDB data modeling](https://www.alibabacloud.com/help/en/lindorm/user-guide/data-modeling) — tags, fields, time partitions, TTL, cold boundaries.
 - [LindormTSDB time-series modeling](https://www.alibabacloud.com/help/en/lindorm/user-guide/time-series-data-modeling) — key/tag cardinality, SQL examples.
-- [LindormTSDB JDBC](https://www.alibabacloud.com/help/en/lindorm/user-guide/use-the-jdbc-driver-for-lindorm-to-connect-to-and-use-lindormtsdb) — Java driver và kết nối.
-- [TSDB HTTP SQL API](https://www.alibabacloud.com/help/en/lindorm/user-guide/http-sql-api-user-guide) — POST SQL endpoint/port và giới hạn instance.
+- [LindormTSDB JDBC](https://www.alibabacloud.com/help/en/lindorm/user-guide/use-the-jdbc-driver-for-lindorm-to-connect-to-and-use-lindormtsdb) — Java driver and connectivity.
+- [TSDB HTTP SQL API](https://www.alibabacloud.com/help/en/lindorm/user-guide/http-sql-api-user-guide) — POST SQL endpoint/port and instance limits.
 
-### 24.3. Search, vector, tiering và LTS
+### 24.3. Search, Vector, Tiering, and LTS
 
-- [Enable SearchIndex](https://www.alibabacloud.com/help/en/lindorm/user-guide/enable-the-search-index-feature) — yêu cầu LindormSearch và LTS.
-- [SearchIndex properties and consistency](https://www.alibabacloud.com/help/en/lindorm/user-guide/deep-parsing-lindorm-search-index-searchindex-properties) — WAL, index sync và consistency.
-- [Build full data indexes](https://www.alibabacloud.com/help/en/lindorm/user-guide/build-indexes-to-complete-full-data-synchronization) — backfill dữ liệu cũ.
-- [Vector retrieval](https://www.alibabacloud.com/help/en/lindorm/user-guide/vector-search) — điều kiện engine, HNSW/IVFPQ, vector_distance.
-- [Hot/cold data separation](https://www.alibabacloud.com/help/en/lindorm/user-guide/set-hot-and-cold-separation) — các engine và cơ chế tiering.
-- [LindormTable timestamp-based tiering](https://www.alibabacloud.com/help/en/lindorm/user-guide/timestamp-cold-separation) — CHS, CHS_L2, compaction và latency.
-- [Custom-time-column tiering](https://www.alibabacloud.com/help/en/lindorm/user-guide/use-self-defined-time-column-to-separate-data) — CHS_COLUMN và version requirements.
-- [Hot/cold separation FAQ](https://www.alibabacloud.com/help/en/lindorm/user-guide/common-issues) — thời gian compaction và chuyển đổi tier.
+- [Enable SearchIndex](https://www.alibabacloud.com/help/en/lindorm/user-guide/enable-the-search-index-feature) — LindormSearch and LTS prerequisites.
+- [SearchIndex properties and consistency](https://www.alibabacloud.com/help/en/lindorm/user-guide/deep-parsing-lindorm-search-index-searchindex-properties) — WAL, index sync, and consistency.
+- [Build full data indexes](https://www.alibabacloud.com/help/en/lindorm/user-guide/build-indexes-to-complete-full-data-synchronization) — backfilling historical rows.
+- [Vector retrieval](https://www.alibabacloud.com/help/en/lindorm/user-guide/vector-search) — engine prerequisites, HNSW/IVFPQ, `vector_distance`.
+- [Hot/cold data separation](https://www.alibabacloud.com/help/en/lindorm/user-guide/set-hot-and-cold-separation) — supported engines and tiering mechanisms.
+- [LindormTable timestamp-based tiering](https://www.alibabacloud.com/help/en/lindorm/user-guide/timestamp-cold-separation) — `CHS`, `CHS_L2`, compaction, and latency.
+- [Custom-time-column tiering](https://www.alibabacloud.com/help/en/lindorm/user-guide/use-self-defined-time-column-to-separate-data) — `CHS_COLUMN` and version requirements.
+- [Hot/cold separation FAQ](https://www.alibabacloud.com/help/en/lindorm/user-guide/common-issues) — compaction timing and tier transitions.
 - [Lindorm Tunnel Service overview](https://www.alibabacloud.com/help/en/lindorm/user-guide/bds-introduction) — full/incremental migration, CDC, backup/restore.
 
-### 24.4. Bảo mật, giá và data lifecycle
+### 24.4. Security, Pricing, and Data Lifecycle
 
-- [Lindorm whitelist](https://www.alibabacloud.com/help/en/lindorm/user-guide/set-up-a-whitelist) — IP source, VPC và nguyên tắc đóng truy cập mặc định.
-- [Lindorm data security](https://www.alibabacloud.com/help/en/lindorm/security-and-compliance/data-security-of-lindorm) — SSL, TDE, backup/restore và multi-zone.
+- [Lindorm whitelist](https://www.alibabacloud.com/help/en/lindorm/user-guide/set-up-a-whitelist) — client IPs, VPC, and default-deny posture.
+- [Lindorm data security](https://www.alibabacloud.com/help/en/lindorm/security-and-compliance/data-security-of-lindorm) — SSL, TDE, backup/restore, and multi-zone.
 - [Lindorm billing overview](https://www.alibabacloud.com/help/en/lindorm/product-overview/billing-information) — fixed/node/storage/compute/LTS fees.
-- [Lindorm create/release](https://www.alibabacloud.com/help/en/lindorm/user-guide/create-and-release-instances) — IAM, VPC và thu hồi instance.
-- [Lindorm capacity storage](https://www.alibabacloud.com/help/en/lindorm/user-guide/introduction-to-capacity-cloud-storage) — cold tier và tradeoff hiệu năng.
+- [Lindorm create/release](https://www.alibabacloud.com/help/en/lindorm/user-guide/create-and-release-instances) — IAM, VPC, and releasing instances.
+- [Lindorm capacity storage](https://www.alibabacloud.com/help/en/lindorm/user-guide/introduction-to-capacity-cloud-storage) — cold tiers and performance trade-offs.
 
-**Kết luận:** Lindorm phù hợp khi doanh nghiệp có **dữ liệu đa dạng, khối lượng lớn hoặc nhu cầu truy vấn chuyên biệt** và muốn kết hợp wide-table, time-series, search, vector/compute trong cùng hệ sinh thái. Thành công không đến từ việc bật càng nhiều engine càng tốt, mà từ **chọn engine theo truy vấn, primary key/tags đúng, index freshness có SLO, tiering/TTL rõ ràng, VPC/RAM an toàn, backup được diễn tập và tổng chi phí có kiểm soát**. Với giao dịch tài chính hoặc đơn hàng cần ràng buộc quan hệ chặt chẽ, RDS vẫn thường là nguồn chuẩn; Lindorm có thể cung cấp các mô hình đọc/lịch sử/phân tích chuyên biệt bên cạnh nguồn đó.
+**Conclusion:** Lindorm fits organizations with **diverse data models, massive scale, or specialized queries** wanting wide-table, time-series, search, and vector/compute engines in one ecosystem. Success never comes from turning on every engine possible, but from **picking engines per query pattern, designing primary keys/tags cleanly, enforcing index-freshness SLOs, setting clear tiering/TTLs, securing VPC/RAM, drilling backups, and governing total cost**. For financial transactions or orders needing strict relational integrity, RDS typically stays the canonical source while Lindorm serves specialized read, historical, and analytical models alongside it.

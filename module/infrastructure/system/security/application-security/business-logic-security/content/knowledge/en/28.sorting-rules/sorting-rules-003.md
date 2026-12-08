@@ -1,27 +1,27 @@
-# Sensitive sort prevention: ngăn lộ dữ liệu qua thứ tự sắp xếp
+# Sensitive sort prevention: preventing data disclosure through sort order
 
-## 1. Mục tiêu bài học
+## 1. Lesson objective
 
-Trong chương **Sorting Rules** của module **Bảo mật logic nghiệp vụ** (mã dịch vụ: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **sensitive sort prevention** là việc ngăn một truy vấn dùng thuộc tính nhạy cảm để quyết định thứ tự mà caller không được phép quan sát.
+In the **Sorting Rules** chapter of the **Business Logic Security** module (service code: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **sensitive sort prevention** is preventing a query from using sensitive attributes to determine an ordering that the caller is not authorized to observe.
 
-Ẩn amount, balance hoặc internalRiskScore khỏi JSON chưa chắc giữ bí mật các thuộc tính đó. Nếu API vẫn cho sort theo chúng, vị trí của từng đối tượng có thể tiết lộ quan hệ lớn–nhỏ, phân nhóm hoặc thay đổi trạng thái nội bộ.
+Hiding `amount`, `balance`, or `internalRiskScore` from JSON does not necessarily keep those attributes secret. If the API still allows sorting by them, the positions of individual objects can reveal greater-than/less-than relationships, grouping, or internal state changes.
 
-Bài học tập trung vào quyền theo đối tượng/field, hợp đồng sort, pagination, hiệu ứng nghiệp vụ và kiểm thử các tình huống khai thác thứ tự.
+This lesson focuses on object/field permissions, sort contracts, pagination, business side effects, and testing ordering-exploitation scenarios.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền đọc row, xem field và sử dụng field làm khóa sort.
-- Nhận diện rò rỉ qua sort key, default, secondary key, cursor và metadata.
-- Thiết kế tập khóa sort công khai có ánh xạ server rõ ràng.
-- Giữ scope và field policy đúng trên toàn tập ứng viên được sắp xếp.
-- Tách việc hiển thị danh sách khỏi quy tắc chọn item để duyệt/chi trả.
-- Kiểm thử rằng thay dữ liệu bị che không làm public order đổi ngoài policy.
+- Distinguish row read permission, field disclosure, and permission to use a field as a sort key.
+- Identify leaks through sort keys, defaults, secondary keys, cursors, and metadata.
+- Design a public sort-key set with clear server mappings.
+- Keep scope and field policies intact across the entire candidate set being sorted.
+- Separate list display from rules selecting items for approval or disbursement.
+- Test that changing hidden data does not alter public order outside policy.
 
-## 2. Thứ tự cũng là một dạng công bố dữ liệu
+## 2. Ordering is also a form of data disclosure
 
-Giả sử caller được xem mã hồ sơ A, B và C nhưng không được xem internalRiskScore.
+Suppose a caller may view record IDs A, B, and C, but may not view `internalRiskScore`.
 
-Dữ liệu nội bộ:
+Internal data:
 
 ~~~text
 A: score = 10
@@ -29,91 +29,91 @@ B: score = 90
 C: score = 20
 ~~~
 
-Nếu API cho:
+If the API allows:
 
 ~~~text
 sortBy=internalRiskScore&direction=ASC
 ~~~
 
-và trả A, C, B, caller biết tương quan thứ tự của score dù response không có field score.
+and returns A, C, B, the caller learns the relative ordering of the scores even though the response contains no score field.
 
-Đổi direction có thể xác nhận quan hệ đó. Nếu caller còn biết giá trị của một số bản ghi mốc hoặc có các bộ lọc bổ sung, nhiều lần truy vấn có thể giúp suy ra khoảng giá trị.
+Reversing the direction can confirm that relationship. If the caller also knows the values of some reference records or has additional filters, multiple queries can help infer value ranges.
 
-Một lần sort không tự cho biết chính xác mọi con số. Nhưng nó đã công bố thông tin có ý nghĩa mà policy có thể muốn giữ kín.
+A single sort does not reveal every exact number by itself. However, it discloses meaningful information that policy may intend to keep confidential.
 
-### 2.1. Những dữ kiện dễ bị lộ qua sort
+### 2.1. Facts easily leaked through sorting
 
-| Thuộc tính nội bộ | Thông tin có thể bị suy ra |
+| Internal attribute | Inferable information |
 |---|---|
-| Credit limit/balance | So sánh tương đối giữa khách hàng hoặc tài khoản |
-| Fraud/risk score | Thứ tự ưu tiên điều tra hoặc phân loại nội bộ |
-| Internal approval threshold | Các nhóm có ngưỡng hoặc quy trình khác nhau |
-| Hidden priority | Đối tượng nào đang được ưu tiên phía server |
-| Private event time | Thứ tự một loại sự kiện không được công bố |
-| Count/aggregate bí mật | Số cảnh báo, tổng nghĩa vụ hoặc độ lớn của tập liên quan |
-| Nullable sensitive field | Đối tượng nào có/không có một thông tin nhạy cảm |
+| Credit limit/balance | Relative comparison across customers or accounts |
+| Fraud/risk score | Investigation priority or internal classification order |
+| Internal approval threshold | Groups subject to different thresholds or workflows |
+| Hidden priority | Which objects are prioritized on the server side |
+| Private event time | Ordering of an unpublished event type |
+| Secret count/aggregate | Alert counts, total obligations, or size of related sets |
+| Nullable sensitive field | Which objects do or do not hold sensitive information |
 
-Ngay cả null ordering cũng có thể phân chia đối tượng theo một facts mà caller không được biết.
+Even null ordering can partition objects based on facts the caller is not allowed to know.
 
-### 2.2. Không chỉ sort do client yêu cầu
+### 2.2. Not only client-requested sorts
 
-Thông tin nhạy cảm có thể nằm trong:
+Sensitive information can reside in:
 
 ~~~text
-sort key tường minh
-default sort khi client không gửi
-secondary/tertiary key
-tie-breaker của pagination
-derived key hoặc alias
+explicit sort keys
+default sort when omitted by the client
+secondary/tertiary keys
+pagination tie-breakers
+derived keys or aliases
 group order
-cursor chứa giá trị khóa
-export hoặc một endpoint danh sách khác
+cursors containing key values
+exports or other list endpoints
 ~~~
 
-Chặn tên internalRiskScore trong query parameter không đủ nếu default hoặc alias recommended vẫn dùng nguyên score đó.
+Blocking the name `internalRiskScore` in query parameters is insufficient if a default or a `recommended` alias still uses that exact score.
 
-## 3. Ba loại quyền cần phân biệt
+## 3. Three permissions to distinguish
 
-| Quyền | Câu hỏi |
+| Permission | Question |
 |---|---|
-| Row access | Caller được biết/đọc những đối tượng nào? |
-| Field disclosure | Caller được biết những thuộc tính nào của từng đối tượng? |
-| Sort usage | Caller được dùng thuộc tính nào để tạo thứ tự trong tập đang truy vấn? |
+| Row access | Which objects may the caller know about/read? |
+| Field disclosure | Which attributes of each object may the caller know? |
+| Sort usage | Which attributes may the caller use to order the queried set? |
 
-Một caller có thể đọc thông tin cơ bản của nhiều hồ sơ nhưng chỉ được xem amount trong một đơn vị.
+A caller may be allowed to read basic information for many records while only allowed to view `amount` in one organizational unit.
 
-Nếu sort cả tập hỗn hợp theo amount, các hồ sơ không được xem amount vẫn bị đặt vào quan hệ so sánh. Việc chỉ redact amount ở những dòng đó không ngăn được rò rỉ thứ tự.
+If the entire mixed set is sorted by `amount`, records whose amounts may not be viewed are still placed into comparison relationships. Merely redacting `amount` on those rows does not prevent order leakage.
 
-### 3.1. Không có field trong body chưa chứng minh sort được phép
+### 3.1. Absence from the response body does not prove sorting is permitted
 
-Một sort có thể chỉ cần field trong query/index mà không select nó vào response. Điều đó không làm việc sử dụng field trở nên ít nhạy cảm hơn.
+A sort may only need the field in the query/index without selecting it into the response. That does not make using the field any less sensitive.
 
-Tương tự, một field có thể được phép hiển thị nhưng sản phẩm vẫn giới hạn sort vì chi phí hoặc hợp đồng truy vấn. Quyền dữ liệu và ngân sách tài nguyên là các chiều khác nhau.
+Similarly, a field may be permitted for display while the product still restricts sorting by it due to cost or query contracts. Data permissions and resource budgets are separate dimensions.
 
-### 3.2. Cấm server sort không thu hồi dữ liệu đã được cấp
+### 3.2. Blocking server sort does not revoke granted data
 
-Nếu caller được xem đầy đủ một giá trị trên mọi row, họ có thể tự sắp xếp dữ liệu đã nhận ở client.
+If a caller is permitted to view a value fully on every row, they can sort the received data client-side themselves.
 
-Kiểm soát trong bài nhằm không dùng thuộc tính chưa được phép để công bố thứ tự, đồng thời giữ hợp đồng tài nguyên. Nó không hứa ngăn mọi suy luận hoặc sắp xếp từ dữ liệu đã được cấp hợp lệ.
+The controls in this lesson aim to avoid using unauthorized attributes to disclose ordering while preserving resource contracts. They do not promise to prevent all inference or sorting over legitimately granted data.
 
-### 3.3. Mỗi action có phạm vi riêng
+### 3.3. Each action has its own scope
 
-Quyền search/list không tự bao gồm export rộng hoặc chọn thứ tự chi trả.
+Search/list permission does not automatically include broad exports or selecting payout order.
 
-sortBy trong một màn hình xem danh sách và selection policy của một batch thực hiện nghiệp vụ có thể phải được quản lý khác nhau. Đổi thứ tự hiển thị không được trở thành cách né quy tắc ưu tiên bắt buộc.
+`sortBy` on a list screen and the selection policy of a business-execution batch may need to be governed differently. Changing display order must not become a way to bypass mandatory priority rules.
 
-## 4. Mô hình nghiệp vụ minh họa
+## 4. Illustrative business model
 
-Ví dụ dùng danh sách hồ sơ mua hàng trong một tenant:
+The example uses a list of purchase requests within a tenant:
 
 ~~~text
-Public/basic fields theo scope:
+Public/basic fields per scope:
   requestId
   publicCode
   createdAt
   displayName
 
-Fields phụ thuộc quyền:
+Permission-dependent fields:
   amountMinor
   budgetOwner
 
@@ -123,72 +123,72 @@ Internal fields:
   privateEscalationAt
 ~~~
 
-Policy mẫu:
+Sample policy:
 
-- Sort cơ bản chỉ nhận những key được công bố và cấp cho endpoint.
-- Risk/watch/private event không được sử dụng để tạo public order.
-- amountMinor chỉ sortable khi quyền sort và phạm vi dữ liệu đáp ứng điều kiện.
-- Default sort là createdAt với tie-breaker an toàn được chỉ định.
-- Các điều kiện tenant/object scope luôn có trong tập dữ liệu.
-- Hành động approve/execute dùng policy nghiệp vụ riêng, không tin một thứ tự client tự khai.
+- Basic sorting accepts only published keys granted to the endpoint.
+- Risk/watch/private events must not be used to generate public order.
+- `amountMinor` is sortable only when sort permission and data scope conditions are met.
+- Default sort is `createdAt` with a designated safe tie-breaker.
+- Tenant/object scope predicates are always present in the dataset.
+- Approve/execute actions use separate business policies, not a client-declared order.
 
-Đây là lựa chọn minh họa. Một sản phẩm có thể chủ ý công bố một phần ưu tiên hoặc số liệu, nhưng phải xác định rõ thông tin nào được phép quan sát.
+These are illustrative choices. A product may intentionally publish partial priority or metrics, but must clearly define what information may be observed.
 
-### 4.1. Một nhãn công khai không tự làm khóa nhạy cảm an toàn
+### 4.1. A public label does not make a sensitive key safe
 
-Đổi tên riskScore thành recommended hoặc relevance không thay đổi facts quyết định thứ tự.
+Renaming `riskScore` to `recommended` or `relevance` does not change the underlying facts determining the order.
 
-Nếu sản phẩm thật sự cho công bố một ưu tiên, nên có contract và nguồn dữ liệu phù hợp cho mức công bố đó. Không giấu khóa gốc sau một tên vô hại rồi cho rằng nó không còn tiết lộ.
+If the product truly intends to publish a priority, it should have an appropriate contract and data source for that disclosure level. Do not hide the original key behind an innocuous name and assume it no longer leaks.
 
-### 4.2. Redaction không phải phép sửa cuối cùng
+### 4.2. Redaction is not the final fix
 
-Pipeline nguy hiểm:
+Dangerous pipeline:
 
 ~~~text
-Sort mọi row theo hidden score.
-Phân trang.
-Bỏ score khỏi response.
+Sort all rows by hidden score.
+Paginate.
+Strip score from response.
 ~~~
 
-Tại bước bỏ field, thông tin thứ tự đã được chuyển thành vị trí row và boundary của trang.
+By the time the field is stripped, ordering information has already been converted into row positions and page boundaries.
 
-Cần quyết định sort policy trước khi tạo query/order, không chỉ xử lý serializer.
+Sort policy must be decided before building the query/order, not merely handled in the serializer.
 
-## 5. Registry sort key theo hợp đồng công khai
+## 5. Sort key registry by public contract
 
-Một policy mẫu:
+A sample policy:
 
-| Public key | Ý nghĩa được phép dùng | Điều kiện |
+| Public key | Permitted semantics | Conditions |
 |---|---|---|
-| CREATED_AT | Thời điểm tạo được công bố | Đúng row scope và quyền list |
-| PUBLIC_CODE | Mã hồ sơ công khai theo view | Có hợp đồng so sánh/normalization rõ |
-| DISPLAY_NAME | Tên hiển thị caller được phép dùng | Không dùng tên từ đối tượng liên quan ngoài scope |
-| AMOUNT | Giá trị tiền của hồ sơ | Quyền sort riêng và quyền field đáp ứng toàn query scope theo policy mẫu |
-| PUBLIC_PRIORITY_BAND | Nhóm ưu tiên đã được phê chuẩn để công bố | Chỉ dùng band công khai, không thêm hidden score trong cùng band |
-| Không có key cho internalRiskScore | Không cấp qua endpoint này | Không tự tạo key từ entity/index |
+| CREATED_AT | Published creation timestamp | Valid row scope and list permission |
+| PUBLIC_CODE | Public record code per view | Clear comparison/normalization contract |
+| DISPLAY_NAME | Display name the caller may use | Do not use names from out-of-scope related objects |
+| AMOUNT | Monetary value of the record | Dedicated sort permission and field permission across entire query scope per sample policy |
+| PUBLIC_PRIORITY_BAND | Approved priority tier for disclosure | Use public band only, do not add hidden score within the same band |
+| No key for internalRiskScore | Not granted via this endpoint | Do not auto-generate keys from entities/indexes |
 
-Các key công khai được ánh xạ bằng code/cấu hình server đã được quản lý. Không lấy danh sách mọi property của entity làm danh sách sort mặc định.
+Public keys are mapped via managed server code/configuration. Do not treat the list of all entity properties as the default sort list.
 
-### 5.1. Allowlist theo nghĩa, không chỉ theo tên
+### 5.1. Allowlist by semantics, not only by name
 
-Một definition cần mô tả:
+A definition needs to describe:
 
 ~~~text
 public key
-kiểu so sánh
-column/expression do server kiểm soát
-join hoặc nguồn dữ liệu liên quan
-mức thông tin được công bố
-capability và scope cần có
-direction/null/collation được hỗ trợ
-ngân sách thực thi
+comparison type
+server-controlled column/expression
+related joins or data sources
+disclosure level
+required capability and scope
+supported direction/null/collation
+execution budget
 ~~~
 
-Một key nằm trong registry vẫn có thể sai nếu expression thực tế dùng private risk thay vì giá trị đã được phê chuẩn. Registry cần phản ánh logic thật, không chỉ là tên được đổi.
+A key present in the registry can still be wrong if the actual expression uses private risk instead of the approved value. The registry must reflect true logic, not just a renamed label.
 
-### 5.2. Không dùng blocklist vài từ nhạy cảm
+### 5.2. Do not use a blocklist of a few sensitive words
 
-Chặn riskScore nhưng vẫn cho client chọn arbitrary property path có thể bỏ sót:
+Blocking `riskScore` while still allowing clients to pass arbitrary property paths can miss:
 
 ~~~text
 customer.risk.score
@@ -197,25 +197,25 @@ reviewFlags.count
 calculatedPriority
 ~~~
 
-Tập key được phép nên đóng theo endpoint/action. Alias tương thích, nếu có, phải ánh xạ về một key canonical trước khi kiểm tra quyền, trùng lặp và cursor.
+The allowed key set should be closed per endpoint/action. Compatibility aliases, if any, must map to a canonical key before checking permissions, duplicates, and cursors.
 
-Không cần hỗ trợ mọi path mà ORM/search engine có thể hiểu.
+There is no need to support every path an ORM or search engine can understand.
 
-### 5.3. Quyền phải bao phủ cả tập ứng viên
+### 5.3. Permissions must cover the entire candidate set
 
-Giả sử actor được xem amount ở branch-a nhưng chỉ xem thông tin cơ bản ở branch-b. Query đang bao gồm cả hai branch.
+Suppose an actor may view `amount` in `branch-a` but only basic info in `branch-b`. The query covers both branches.
 
-Policy mẫu không cho sort toàn query theo AMOUNT. Không chỉ kiểm tra quyền amount của dòng đầu hoặc trang hiện tại, vì thứ tự đã dùng giá trị của các row khác trước khi chia trang.
+The sample policy does not allow sorting the entire query by `AMOUNT`. Do not check `amount` permission only on the first row or current page, because ordering has already used values from other rows before pagination.
 
-Có thể yêu cầu thu hẹp query về một phạm vi đủ quyền hoặc từ chối sort theo hợp đồng. Không âm thầm bỏ các row hợp lệ chỉ để tránh kiểm tra mà không công bố semantics.
+You can require narrowing the query to an authorized scope or reject the sort per contract. Do not silently drop valid rows just to avoid checks without documenting the semantics.
 
-Nếu không xác định được scope/field permission cần thiết, không fallback thành cho sort trên mọi dữ liệu.
+If required scope/field permissions cannot be determined, do not fall back to sorting across all data.
 
-## 6. Kiểm soát toàn bộ chuỗi khóa
+## 6. Controlling the entire key chain
 
-### 6.1. Secondary key cũng cần được phép
+### 6.1. Secondary keys must also be authorized
 
-Caller gửi:
+Caller sends:
 
 ~~~json
 {
@@ -232,43 +232,43 @@ Caller gửi:
 }
 ~~~
 
-Khóa thứ hai có thể làm lộ risk giữa các hồ sơ cùng createdAt. Chỉ validate phần tử đầu không đủ.
+The second key can leak risk among records sharing the same `createdAt`. Validating only the first element is insufficient.
 
-Các khóa tự thêm ở server cũng phải được xem xét như khóa caller yêu cầu.
+Server-appended keys must also be reviewed just like caller-requested keys.
 
-### 6.2. Tie-breaker an toàn và ổn định
+### 6.2. Safe and stable tie-breakers
 
-Một order có thể là:
+An order might be:
 
 ~~~text
 createdAt DESC, public requestId DESC
 ~~~
 
-nếu cả hai thuộc tính được phép quan sát/sử dụng và requestId là khóa duy nhất phù hợp.
+if both attributes are authorized for observation/use and `requestId` is an appropriate unique key.
 
-Không dùng hidden risk, private timestamp hoặc internal flag làm tie-breaker chỉ vì chúng thuận tiện.
+Do not use hidden risk, private timestamps, or internal flags as tie-breakers simply because they are convenient.
 
-Tie-breaker giúp có thứ tự xác định khi khóa chính bằng nhau. Nó không tự tạo snapshot bất biến khi dữ liệu/permissions thay đổi giữa nhiều request.
+Tie-breakers provide deterministic ordering when primary keys match. They do not automatically create an immutable snapshot when data or permissions change across requests.
 
-### 6.3. Default phải được đánh giá như sort được yêu cầu
+### 6.3. Defaults must be evaluated like requested sorts
 
-Không có sort parameter không có nghĩa được dùng bất kỳ order nội bộ nào.
+No sort parameter does not mean any internal order may be used.
 
-Default cho một endpoint đọc thông thường không được âm thầm dùng internalPriority. Nếu endpoint chủ ý trả một thứ tự ưu tiên có điều kiện, phải cấp và mô tả mức công bố đó.
+The default for an ordinary read endpoint must not silently use `internalPriority`. If an endpoint intentionally returns a conditional priority order, that disclosure level must be authorized and documented.
 
-Invalid key nên được xử lý theo hợp đồng, ví dụ từ chối rõ ràng. Không coi invalid input như missing rồi rơi vào một default rộng/nhạy cảm khác.
+Invalid keys should be handled per contract, such as explicit rejection. Do not treat invalid input as missing and fall back to another broad or sensitive default.
 
-### 6.4. Giới hạn số key và semantics
+### 6.4. Key-count limits and semantics
 
-Có thể giới hạn số key caller yêu cầu, ví dụ tối đa hai key trước các tie-breaker server được phê chuẩn. Con số là policy sản phẩm, không phải bảo đảm an toàn chung.
+You can limit the number of caller-requested keys, e.g., at most two keys before approved server tie-breakers. That number is a product policy, not a general safety guarantee.
 
-Từ chối key canonical trùng hoặc các direction mâu thuẫn theo hợp đồng. Không để parser lấy khóa đầu còn backend lấy khóa cuối.
+Reject duplicate canonical keys or conflicting directions per contract. Do not let the parser pick the first key while the backend picks the last.
 
-Null ordering, collation hoặc locale nếu được lựa chọn cũng phải nằm trong tập server cho phép. Không nhận raw SQL/function/collation string từ client.
+Null ordering, collation, or locale, if selectable, must also lie within a server-permitted set. Do not accept raw SQL/function/collation strings from clients.
 
-## 7. Java minh họa compiler sort
+## 7. Java illustration of a sort compiler
 
-Mã dưới đây là phác thảo, không phải thư viện hay ứng dụng độc lập. Actor/query scope đã được kiểm chứng; input có giới hạn cấu trúc.
+The code below is a sketch, not a standalone library or application. Actor and query scope are already verified; inputs have structural bounds.
 
 ~~~java
 CompiledSort compileSort(
@@ -317,80 +317,80 @@ CompiledSort compileSort(
 }
 ~~~
 
-### 7.1. Những phần phải có thẩm quyền
+### 7.1. Parts that must be authoritative
 
-serverExpression do registry cung cấp, không lấy từ input. Nó phải là column/expression đã được đánh giá về dữ liệu và chi phí.
+`serverExpression` is provided by the registry, not taken from input. It must be a column/expression evaluated for both data disclosure and cost.
 
-requireAllowedForWholeScope kiểm tra quyền sử dụng key cho tập query hiện tại theo contract, không chỉ quyền đọc chung của actor.
+`requireAllowedForWholeScope` checks permission to use the key for the current query set per contract, not just the actor's general read permission.
 
-appendApprovedUniqueKeys không được là một chỗ khác tự nối internalRiskScore. Các khóa được thêm cũng cần kiểm tra và ghi nhận.
+`appendApprovedUniqueKeys` must not be another place that silently appends `internalRiskScore`. Appended keys also require verification and logging.
 
-Các helper phải dùng validation bắt buộc, không dùng Java assert cho bảo mật.
+Helpers must use mandatory validation, not Java `assert` for security.
 
-### 7.2. Parameter binding không thay allowlist identifier
+### 7.2. Parameter binding does not replace an identifier allowlist
 
-Bind parameter phù hợp cho các giá trị như tenant, filter và boundary của cursor. Không thể xem một raw tên field/expression người dùng gửi là an toàn chỉ vì các value khác đã bind.
+Parameter binding is appropriate for values such as tenant, filters, and cursor boundaries. A raw user-supplied field name or expression cannot be considered safe just because other values are bound.
 
-Không nối input direction hoặc property path tùy ý vào ORDER BY. Compiler ánh xạ từ các giá trị hữu hạn được phép sang cấu trúc query do server kiểm soát.
+Do not concatenate arbitrary input directions or property paths into `ORDER BY`. The compiler maps from finite permitted values to server-controlled query structure.
 
-Một key hợp lệ về cú pháp SQL nhưng nhạy cảm vẫn phải bị policy chặn. Chống injection và chống disclosure là hai kiểm soát khác nhau.
+A SQL-syntactically valid but sensitive key must still be blocked by policy. Preventing injection and preventing disclosure are two distinct controls.
 
-### 7.3. Error không cần liệt kê mọi field nội bộ
+### 7.3. Errors need not list all internal fields
 
-Có thể trả một code như SORT_NOT_ALLOWED hoặc SORT_SCOPE_NOT_SUPPORTED theo hợp đồng.
+You can return a code such as `SORT_NOT_ALLOWED` or `SORT_SCOPE_NOT_SUPPORTED` per contract.
 
-Không tiết lộ field bí mật tồn tại, tên bảng/join hoặc chi tiết “khóa này chứa mức rủi ro của khách hàng X” để giải thích.
+Do not reveal that secret fields exist, table/join names, or details like “this key contains customer X's risk level” in explanations.
 
-Nếu trả danh sách allowed keys cho UI, danh sách đó cũng phải theo quyền/endpoint và chỉ là một ảnh chụp; lúc command/query đến vẫn cần kiểm tra.
+If returning allowed keys to the UI, that list must also reflect the permissions and endpoint and is only a snapshot; checks are still required when commands/queries arrive.
 
-## 8. Derived key và coarse bucket không tự giải quyết disclosure
+## 8. Derived keys and coarse buckets do not automatically prevent disclosure
 
-### 8.1. Đổi tên không đổi thông tin
+### 8.1. Renaming does not change the information
 
-Một expression đơn điệu của score có thể giữ nguyên thứ tự score. Trả vị trí thay vì giá trị vẫn có thể làm lộ quan hệ.
+A monotonic expression of the score preserves score ordering. Returning positions instead of values can still leak relationships.
 
-Một key hash hoặc mã biến đổi cũng cần được đánh giá theo thông tin mà order/thay đổi order công bố. Nó không trở thành an toàn chỉ vì caller không đọc được biểu thức gốc.
+A hashed key or transformed code must also be evaluated for the information that ordering or order changes disclose. It does not become safe merely because the caller cannot read the original expression.
 
-### 8.2. Bucket là một lựa chọn công bố có chủ đích
+### 8.2. Buckets are an intentional disclosure choice
 
-Sản phẩm có thể cho biết PUBLIC_PRIORITY_BAND như LOW/NORMAL/HIGH theo chính sách.
+A product may expose `PUBLIC_PRIORITY_BAND` such as `LOW`/`NORMAL`/`HIGH` per policy.
 
-Nếu cho sort theo band, cần chấp nhận và mô tả rằng caller có thể quan sát mức phân nhóm tương ứng. Trong cùng band, dùng các tie-breaker đã được phép, chẳng hạn createdAt/requestId, thay vì score gốc.
+If sorting by band is permitted, accept and document that callers can observe those tier groupings. Within the same band, use allowed tie-breakers such as `createdAt`/`requestId` instead of the raw score.
 
-Không gọi đó là “đã ẩn hoàn toàn risk” nếu thứ tự vẫn sắp chi tiết theo risk bên trong nhóm.
+Do not call it “completely hidden risk” if the order within each group still sorts finely by risk.
 
-### 8.3. Aggregate/group order cũng có thể nhạy cảm
+### 8.3. Aggregate/group ordering can also be sensitive
 
-Sắp khách hàng theo tổng nghĩa vụ, số cảnh báo hoặc số giao dịch bị chặn có thể tiết lộ dữ liệu liên quan dù các record con không được trả.
+Sorting customers by total obligations, alert count, or blocked transaction count can reveal related data even when child records are not returned.
 
-Quyền xem profile cha không tự cấp quyền dùng mọi aggregate của con làm sort. Cần policy cho đúng thông tin tổng hợp và phạm vi, bao gồm các phép suy ra từ nhóm nhỏ hoặc truy vấn lặp nếu có yêu cầu bảo vệ.
+Permission to view a parent profile does not automatically grant permission to sort by every aggregate of its children. Policy is needed for the exact aggregate information and scope, including inferences from small groups or repeated queries if protection is required.
 
-## 9. Query phải giữ scope trước kết quả order/page về mặt logic
+## 9. Queries must logically enforce scope before order/page results
 
-### 9.1. Không sort/top-k trên tập rộng rồi lọc quyền
+### 9.1. Do not sort/top-k over a broad set and filter permissions afterward
 
-Pipeline nguy hiểm:
-
-~~~text
-Lấy top 20 trên toàn tập theo một khóa.
-Bỏ row ngoài quyền ở application.
-Trả phần còn lại và metadata của tập rộng.
-~~~
-
-Số dòng thiếu, boundary hoặc count có thể phản ánh các row ngoài scope. Nếu khóa cũng nhạy cảm, rò rỉ còn lớn hơn.
-
-Cần query logic:
+Dangerous pipeline:
 
 ~~~text
-tập được phép đọc
-    → điều kiện tìm/lọc được chấp nhận
-    → sort đã được cấp
-    → pagination/output theo hợp đồng
+Take top 20 across the whole set by a key.
+Drop unauthorized rows in the application.
+Return remainder and broad-set metadata.
 ~~~
 
-Thứ tự vật lý của optimizer không nhất thiết giống vị trí các clause trong câu SQL. Điều cần bảo đảm là semantics của query và dữ liệu công bố.
+Missing row counts, boundaries, or totals can reflect out-of-scope rows. If the key is also sensitive, leakage is even greater.
 
-### 9.2. Không dùng field nhạy cảm chỉ vì không SELECT nó
+Logical query needed:
+
+~~~text
+readable authorized set
+    → accepted search/filter conditions
+    → granted sort
+    → contract-compliant pagination/output
+~~~
+
+The optimizer's physical execution order does not necessarily match SQL clause placement. What must be ensured is query semantics and disclosed data.
+
+### 9.2. Do not use a sensitive field merely because it is not in SELECT
 
 ~~~sql
 SELECT request_id, public_code
@@ -399,23 +399,23 @@ WHERE tenant_id = :verified_tenant_id
 ORDER BY internal_risk_score DESC;
 ~~~
 
-Không có score trong projection nhưng order vẫn phụ thuộc score. Query này không phù hợp cho view bị cấm sử dụng risk làm tiêu chí quan sát.
+The score is absent from the projection, yet ordering still depends on it. This query is inappropriate for views barred from observing risk as a criterion.
 
-Tương tự với hidden join/aggregate, null ordering hoặc subquery.
+The same applies to hidden joins/aggregates, null ordering, or subqueries.
 
-### 9.3. Scope phải đến từ nguồn có thẩm quyền
+### 9.3. Scope must come from an authoritative source
 
-Client có thể đề nghị branch filter, nhưng không tự xác định allowedBranchIds.
+Clients may suggest a branch filter, but do not themselves define `allowedBranchIds`.
 
-Nếu scope rỗng, không bỏ điều kiện scope để sort toàn bảng. Nếu sort không được phép trong scope hiện tại, không chạy query rộng rồi cố redact sau.
+If scope is empty, do not drop the scope condition to sort the whole table. If sorting is not permitted in the current scope, do not run a broad query and try to redact afterward.
 
-Count, facets, ranking explanation và export cũng phải tuân theo policy dữ liệu của chúng.
+Counts, facets, ranking explanations, and exports must also obey their data policies.
 
-## 10. Cursor không được trở thành bản sao khóa bí mật
+## 10. Cursors must not become copies of secret keys
 
-### 10.1. Base64 hoặc chữ ký không che nội dung
+### 10.1. Base64 or signatures do not hide contents
 
-Một cursor chứa:
+A cursor containing:
 
 ~~~json
 {
@@ -424,17 +424,17 @@ Một cursor chứa:
 }
 ~~~
 
-có thể lộ trực tiếp score nếu chỉ được encode hoặc ký.
+can directly expose the score if only encoded or signed.
 
-Chữ ký bảo vệ tính toàn vẹn theo giao thức, không tự tạo tính bí mật. Một cursor có mã hóa/opaque cũng không sửa được việc order ngoài response đang làm lộ tương quan score.
+Signatures protect protocol integrity, not confidentiality. An encrypted or opaque cursor also cannot fix an external response order that already leaks score relationships.
 
-Thiết kế phải giải quyết cả khóa sort được phép lẫn dữ liệu cursor.
+The design must address both allowed sort keys and cursor contents.
 
-### 10.2. Chỉ dùng boundary đã được phép hoặc trạng thái opaque phù hợp
+### 10.2. Use only permitted boundaries or appropriate opaque state
 
-Với sort an toàn createdAt DESC, requestId DESC, boundary có thể dựa vào các giá trị được phép của chính representation.
+With safe sorting `createdAt DESC, requestId DESC`, boundaries can rely on permitted values of that exact representation.
 
-Ví dụ query trang tiếp theo, giả định hai field không null và semantics so sánh đã được xác định:
+Example next-page query, assuming both fields are non-null and comparison semantics are defined:
 
 ~~~sql
 SELECT r.request_id, r.public_code, r.created_at
@@ -452,158 +452,158 @@ ORDER BY r.created_at DESC, r.request_id DESC
 LIMIT :page_size;
 ~~~
 
-Đây là ví dụ khái niệm; cú pháp giới hạn/binding và semantics kiểu dữ liệu cần phù hợp backend thực tế. Các ràng buộc object scope khác vẫn cần được thêm nếu policy yêu cầu.
+This is a conceptual example; limit/binding syntax and data-type semantics must match the real backend. Other object-scope constraints must still be added if required by policy.
 
-Không lấy boundary rời rạc do client tự khai làm bằng chứng quyền. Cursor cần được kiểm chứng theo hợp đồng.
+Do not treat client-supplied standalone boundaries as proof of authorization. Cursors must be verified per contract.
 
-### 10.3. Ràng buộc cursor với query và view
+### 10.3. Bind cursors to query and view
 
-Các phụ thuộc có thể gồm:
+Dependencies may include:
 
 ~~~text
 tenant
-caller hoặc phạm vi view được cấp
-query/filter canonical
-toàn bộ sort keys/directions/null/comparison policy
-result snapshot hoặc version nếu có
+caller or granted view scope
+canonical query/filters
+all sort keys/directions/null/comparison policies
+result snapshot or version if applicable
 permission/projection/sort policy version
-purpose và thời hạn
+purpose and expiration
 ~~~
 
-Cursor của một operator được sort AMOUNT không được dùng để mở cùng thứ tự/field cho người chỉ đọc thông tin cơ bản.
+A cursor from an operator permitted to sort `AMOUNT` must not unlock the same ordering/field for someone who only reads basic info.
 
-Khi query hoặc quyền thay đổi, có thể yêu cầu bắt đầu lại theo policy. Không fallback sang một sort khác mà vẫn giả vờ đang tiếp tục cùng tập.
+When queries or permissions change, restarting may be required per policy. Do not fall back to a different sort while pretending to continue the same set.
 
-### 10.4. Tie-breaker không phải snapshot isolation
+### 10.4. Tie-breakers are not snapshot isolation
 
-Một khóa duy nhất ở cuối giúp order xác định trên tập không đổi. Nó không bảo đảm mọi trang luôn phản ánh một snapshot nếu dữ liệu đang thêm, xóa hoặc thay giá trị sort.
+A trailing unique key makes ordering deterministic on an unchanged set. It does not guarantee all pages reflect a snapshot if data is being inserted, deleted, or modified in sort keys.
 
-Nếu nghiệp vụ cần một tập ổn định cho báo cáo/quyết định, cần cơ chế snapshot hoặc manifest phù hợp. Với quyền hiện tại, vẫn phải thực thi policy đọc tương ứng.
+If the business needs a stable set for reports/decisions, an appropriate snapshot or manifest mechanism is needed. Under current permissions, the corresponding read policy must still be enforced.
 
-Đừng dùng hidden timestamp/score để “làm pagination ổn định” khi caller không được quan sát khóa đó.
+Do not use hidden timestamps/scores to “stabilize pagination” when the caller is not permitted to observe that key.
 
-### 10.5. Field scope phải áp dụng trên toàn truy vấn
+### 10.5. Field scope must apply across the entire query
 
-Không kiểm tra quyền AMOUNT của các row đã được chọn vào page rồi coi sort là hợp lệ. Các row ngoài trang cũng có thể ảnh hưởng vị trí và boundary.
+Do not check `AMOUNT` permission only for rows that landed on the page and declare the sort valid. Rows outside the page can also affect positions and boundaries.
 
-Một policy có thể cho sort amount sau khi query được thu hẹp rõ ràng về branch đủ quyền. Việc thu hẹp phải được kiểm chứng và mô tả, không là lọc âm thầm ngoài hợp đồng.
+A policy may allow sorting `amount` after the query is explicitly narrowed to an authorized branch. That narrowing must be verified and documented, not silent out-of-contract filtering.
 
-## 11. Sort hiển thị khác quy tắc chọn việc để thực hiện
+## 11. Display sort differs from task-selection rules
 
-### 11.1. Chọn top-k có thể tạo hiệu ứng nghiệp vụ
+### 11.1. Selecting top-k can cause business side effects
 
-Ví dụ endpoint “xử lý 10 hồ sơ tiếp theo” có thể dùng order để quyết định item nào được approve/execute.
+For example, an endpoint “process next 10 requests” may use ordering to decide which items get approved/executed.
 
-Nếu quy tắc nghiệp vụ yêu cầu xử lý theo ưu tiên hoặc tuổi hồ sơ, không để caller truyền một sort tùy ý rồi thay chính sách lựa chọn.
+If business rules require processing by priority or request age, do not let the caller pass an arbitrary sort and replace the selection policy.
 
-Quyền đọc/sort một field không tự cấp quyền dùng field đó để điều khiển luồng chi trả hoặc bỏ qua hồ sơ bắt buộc.
+Permission to read/sort a field does not grant authority to use that field to steer payout flows or skip mandatory requests.
 
-### 11.2. Server quyết định selection policy bắt buộc
+### 11.2. Server determines mandatory selection policy
 
-Một luồng có thể là:
+A flow might be:
 
 ~~~text
-Xác minh quyền action và tenant.
-Xác định tập item đủ điều kiện.
-Áp selection policy có thẩm quyền.
-Claim/khóa/version những item được chọn.
-Kiểm tra lại quyền và state cần thiết.
-Thực hiện transaction/operation theo hợp đồng.
+Verify action and tenant permissions.
+Identify eligible item set.
+Apply authoritative selection policy.
+Claim/lock/version selected items.
+Re-check required permissions and state.
+Execute transaction/operation per contract.
 ~~~
 
-UI có thể hiển thị một thứ tự khác mà vẫn không thay selection policy của worker.
+The UI can display a different order without changing the worker's selection policy.
 
-Nếu cho phép caller chọn mode ưu tiên, các mode phải là lựa chọn nghiệp vụ được cấp, không raw ORDER BY.
+If callers are allowed to choose a priority mode, the modes must be granted business choices, not raw `ORDER BY`.
 
-### 11.3. Endpoint selection cũng có thể công bố thứ tự gián tiếp
+### 11.3. Selection endpoints can also indirectly disclose order
 
-Nếu caller kích hoạt “next” và nhìn toàn bộ item được chọn, họ có thể quan sát tác động của selection policy nội bộ.
+If a caller triggers “next” and sees all selected items, they can observe the effect of the internal selection policy.
 
-Tách endpoint không tự loại bỏ disclosure. Cần kiểm soát action, output và mức thông tin caller được biết.
+Separating endpoints does not automatically eliminate disclosure. Actions, outputs, and the level of information revealed to the caller must be controlled.
 
-Worker có thể dùng một thứ tự nội bộ hợp lệ với thẩm quyền dịch vụ. Không tái sử dụng query đó làm default public list chỉ vì có sẵn.
+Workers may use an internal ordering valid under service authority. Do not reuse that query as a default public list merely because it already exists.
 
-### 11.4. Per-item authorization vẫn cần thiết
+### 11.4. Per-item authorization remains necessary
 
-Một sort/selection được phép không biến các item đã chọn thành được duyệt vô điều kiện.
+A permitted sort/selection does not make selected items unconditionally approved.
 
-Mỗi item vẫn cần state, revision, scope, hạn mức, phân tách nhiệm vụ và bảo vệ chống trùng tương ứng. Khi có batch/ngoại tác, phải quản lý transaction và operation theo hợp đồng.
+Each item still requires corresponding state, revision, scope, limits, separation of duties, and duplicate-execution protection. When batching or causing side effects, transactions and operations must be managed per contract.
 
-## 12. Chi phí, cache và các đường output khác
+## 12. Cost, caching, and other output channels
 
-### 12.1. Sort field công khai vẫn có thể rất đắt
+### 12.1. Public sort fields can still be very expensive
 
-Sort trên expression, join hoặc tập lớn có thể tiêu thụ nhiều tài nguyên dù pageSize nhỏ.
+Sorting over expressions, joins, or large sets can consume heavy resources even with a small `pageSize`.
 
-Allowlist dữ liệu nên đi cùng giới hạn số key, query/filter, page depth, deadline, concurrency và khả năng hỗ trợ của index/backend.
+Data allowlists should pair with limits on key count, queries/filters, page depth, deadlines, concurrency, and index/backend capabilities.
 
-Không kết luận cứ field có index là mọi tổ hợp scope/sort đều rẻ. Cần đánh giá dữ liệu và kế hoạch đại diện trên backend được chọn.
+Do not conclude every scope/sort combination is cheap just because a field is indexed. Evaluate representative data and plans on the chosen backend.
 
-### 12.2. Cache phải giữ toàn bộ semantics của order
+### 12.2. Caches must preserve full order semantics
 
-Các phụ thuộc có thể gồm:
+Dependencies may include:
 
 ~~~text
-tenant và row/field scope
-actor/permission version nếu cần
+tenant and row/field scope
+actor/permission version if needed
 query/filter
-canonical sort chain và direction
+canonical sort chain and directions
 null/comparison/projection policy
 pagination/snapshot
 ~~~
 
-Cache key chỉ có tên key đầu tiên có thể trộn các secondary key hoặc direction khác nhau. Cache theo role cũng có thể trộn hai người có object scope khác nhau.
+A cache key containing only the first key name can mix different secondary keys or directions. Caching by role can also mix two users with different object scopes.
 
-Nếu quyền sort hoặc field thay đổi, dữ liệu/cursor cache phải xử lý theo cam kết thu hồi. Không phục vụ lại một page cũ có order nhạy cảm trái quyền hiện tại.
+If sort or field permissions change, cached data/cursors must follow revocation commitments. Do not serve a stale page with a sensitive order violating current permissions.
 
-### 12.3. Metadata không được giữ phụ thuộc bí mật ngoài policy
+### 12.3. Metadata must not retain secret dependencies outside policy
 
-Nếu public representation không được thay theo hidden score, không dựng ETag, sortValues hoặc ranking explanation từ score rồi trả cho client.
+If public representations must not change based on hidden scores, do not build `ETag`, `sortValues`, or ranking explanations from the score and return them to clients.
 
-Một internal version chứa thay đổi private có thể không phù hợp làm public version của view. Cần xác định metadata nào được phép công bố và dựa trên dữ liệu nào.
+An internal version containing private changes may be unsuitable as a public view version. Determine which metadata may be published and from which data.
 
-Không trả raw query plan/expression hoặc lastSortValues cho người không được xem, kể cả trong lỗi cursor.
+Do not return raw query plans/expressions or `lastSortValues` to unauthorized viewers, even in cursor errors.
 
-### 12.4. Export và notification dùng policy tương ứng
+### 12.4. Exports and notifications use matching policies
 
-UI sort an toàn không bù được file export còn sắp/đính kèm hidden score hoặc cột nội bộ.
+Safe UI sorting does not compensate for export files that still sort by or attach hidden scores or internal columns.
 
-Export cần row/field/sort scope riêng theo quyền được cấp. Nếu rộng hơn view thường, điều đó phải có chủ đích và kiểm tra lúc tạo/tải theo hợp đồng.
+Exports need dedicated row/field/sort scopes matching granted permissions. If broader than regular views, that must be intentional and checked at creation/download per contract.
 
-Thông báo “top hồ sơ” hoặc danh sách đề xuất cũng có thể công bố rank. Không chuyển một thứ tự bị cấm ở API sang email/file rồi coi không còn là disclosure.
+“Top requests” notifications or recommendation lists can also disclose ranks. Do not move an order forbidden in the API into an email/file and treat it as no longer a disclosure.
 
-## 13. Audit quyết định sort
+## 13. Auditing sort decisions
 
-Có thể ghi:
+Can record:
 
 ~~~text
-actor/tenant và action
+actor/tenant and action
 endpoint/query reference
 requested public keys
-canonical keys thực sự được áp dụng
-default/tie-breaker được thêm
-scope và policy version liên quan
+canonical keys actually applied
+appended defaults/tie-breakers
+relevant scope and policy versions
 cursor/snapshot reference
-execution outcome/cost class cần thiết
+necessary execution outcome/cost class
 ~~~
 
-Không log nguyên dữ liệu nhạy cảm hoặc cursor bí mật theo mặc định. Danh sách allowed keys ở client và sort thực tế ở backend cần có thể đối chiếu khi điều tra.
+Do not log raw sensitive data or secret cursors by default. Allowed key lists on clients and actual sorts on the backend should be reconcilable during investigations.
 
-Một nhãn “sort=default” không đủ nếu default thay đổi hoặc phụ thuộc một rule nội bộ nhạy cảm.
+A label like `sort=default` is insufficient if the default changes or depends on a sensitive internal rule.
 
-Các tín hiệu như thử nhiều alias/key bị cấm, đổi ASC/DESC liên tục, reuse cursor rộng quyền hoặc dùng export sau khi sort bị chặn cần được xem xét trong ngữ cảnh, không tự chứng minh một cuộc tấn công.
+Signals such as probing blocked aliases/keys, repeatedly toggling `ASC`/`DESC`, reusing broad-permission cursors, or turning to exports after blocked sorts should be reviewed in context rather than treated as standalone proof of an attack.
 
-## 14. Kiểm thử thông tin được công bố qua order
+## 14. Testing information disclosed via order
 
-### 14.1. Fixture cần buộc xuất hiện tie
+### 14.1. Fixtures must force ties
 
-Chuẩn bị ba request caller được xem:
+Prepare three requests the caller may view:
 
 ~~~text
 R1, R2, R3:
-  cùng createdAt công khai
-  requestId công khai, duy nhất
-  display fields cố định
+  same public createdAt
+  public, unique requestId
+  fixed display fields
 
 Internal risk:
   R1 = 10
@@ -611,123 +611,123 @@ Internal risk:
   R3 = 20
 ~~~
 
-Giữ policy mẫu: default là createdAt DESC và requestId DESC theo semantics ID đã xác định; risk không được dùng.
+Following the sample policy: default is `createdAt DESC` and `requestId DESC` per defined ID semantics; risk must not be used.
 
-Fixture cùng createdAt giúp phát hiện một tie-breaker bí mật. Nếu tất cả timestamp đều khác nhau, test có thể không bao giờ chạm secondary key nguy hiểm.
+Fixtures with identical `createdAt` expose secret tie-breakers. If all timestamps differ, tests might never touch dangerous secondary keys.
 
-Thêm request ở tenant/scope khác và một actor có field permission khác để kiểm tra biên.
+Add requests in other tenants/scopes and an actor with differing field permissions to test boundaries.
 
-### 14.2. Ma trận tình huống
+### 14.2. Scenario matrix
 
-| Tình huống | Điều phải kiểm chứng |
+| Scenario | What must be verified |
 |---|---|
-| Yêu cầu sort CREATED_AT hợp lệ | Đúng contract và scope; tie-breaker được phép |
-| Yêu cầu internalRiskScore trực tiếp | Không chạy sort nhạy cảm |
-| Dùng alias/nested path/expression khác | Không vượt registry/policy bằng cách đổi cách viết |
-| Key đầu hợp lệ, key thứ hai bị cấm | Không chỉ validate phần tử đầu |
-| Không gửi sort | Default không dùng field nhạy cảm |
-| Invalid sort key | Không rơi vào default nhạy cảm hoặc fallback rộng |
-| Hai key alias cùng canonical field | Trùng/mâu thuẫn được xử lý rõ ràng |
-| ASC/DESC hoặc null/collation không hỗ trợ | Không đưa raw cấu trúc vào query |
-| AMOUNT trong scope hỗn hợp quyền field | Không sort các row mà amount chưa được phép sử dụng |
-| Thu hẹp rõ về scope đủ quyền | Có thể cho sort theo contract, không chặn nhầm mọi trường hợp |
-| Nullable hidden flag | Không lộ nhóm null/non-null qua order |
-| Bucket công khai, risk nội bộ thay đổi trong bucket | Không có hidden tie-breaker làm đổi order |
-| Cursor chứa raw hidden sort value | Không công bố qua body/token/log lỗi |
-| Cursor của view/actor rộng hơn | Không dùng làm quyền xem/order mới |
-| Quyền đổi sau khi cache/cursor được tạo | Xử lý đúng cam kết hiệu lực |
-| Sort/top-k rồi mới lọc quyền | Test phát hiện row count/boundary/metadata sai scope |
-| Export/notification dùng default riêng | Không công bố một rank bị cấm ở API chính |
-| Endpoint select-next nhận raw sort | Không thay selection policy bắt buộc ngoài quyền |
-| Page size nhỏ với sort expression đắt | Execution budget vẫn được áp dụng |
-| Read request bị từ chối sort | Không tạo job/hiệu ứng nghiệp vụ hoặc rò query plan |
-| Redaction field khỏi JSON | Vẫn kiểm tra rằng order/secondary key không dùng field đó |
+| Valid `CREATED_AT` sort request | Matches contract and scope; tie-breaker allowed |
+| Direct request for `internalRiskScore` | Sensitive sort does not run |
+| Alias/nested path/different expression | Does not bypass registry/policy via alternative syntax |
+| Valid first key, forbidden second key | Does not validate only the first element |
+| No sort sent | Default does not use sensitive fields |
+| Invalid sort key | Does not fall back to sensitive default or broad fallback |
+| Two alias keys for same canonical field | Duplicates/conflicts handled explicitly |
+| Unsupported `ASC`/`DESC` or null/collation | No raw structure injected into query |
+| `AMOUNT` in mixed field-permission scope | Does not sort rows where amount use is unauthorized |
+| Explicit narrowing to authorized scope | Can permit sorting per contract, does not over-block all cases |
+| Nullable hidden flag | Does not leak null/non-null groups through ordering |
+| Public bucket, internal risk changes within bucket | No hidden tie-breaker alters order |
+| Cursor containing raw hidden sort value | Not disclosed via body/token/error logs |
+| Cursor from broader view/actor | Cannot be used as new read/order permission |
+| Permissions change after cache/cursor creation | Enforces validity commitments properly |
+| Sort/top-k then permission filter | Tests catch out-of-scope row count/boundary/metadata |
+| Export/notification uses separate default | Does not disclose a rank forbidden on main API |
+| `select-next` endpoint accepts raw sort | Does not alter mandatory selection policy outside authority |
+| Small page size with expensive sort expression | Execution budget still enforced |
+| Rejected sort on read request | No jobs/business effects or query plan leakage |
+| Redacting field from JSON | Still verify order/secondary keys do not use that field |
 
-### 14.3. Thay private facts, giữ public facts
+### 14.3. Change private facts, keep public facts constant
 
-Chạy một query hợp lệ và ghi public view. Sau đó thay risk score của R1–R3 mà không đổi các facts được công bố và quyền caller.
+Run a valid query and record the public view. Then modify risk scores of R1–R3 without changing published facts or caller permissions.
 
-Chạy lại cùng query.
+Re-run the same query.
 
-Theo policy mẫu, thứ tự, boundary trang và public metadata không được thay chỉ vì risk đổi. Nếu có khác biệt, tìm:
+Under the sample policy, ordering, page boundaries, and public metadata must not change merely because risk changed. If differences appear, look for:
 
 ~~~text
-default sort bí mật
+secret default sort
 secondary key
 derived expression/alias
-global/private result version được trả ra
-sortValues hoặc cursor payload
-cache/ranking logic phụ thuộc risk
+returned global/private result version
+sortValues or cursor payload
+risk-dependent cache/ranking logic
 ~~~
 
-So sánh theo hợp đồng, chỉ loại các biến động công khai hợp lệ như request ID. Đối với cursor có nonce ngẫu nhiên, không buộc byte token giống nhau; kiểm tra semantics/binding và dữ liệu được chứa/công bố.
+Compare per contract, excluding legitimate public variations such as request IDs. For cursors with random nonces, do not require identical token bytes; inspect semantics/binding and contained/disclosed data.
 
-Test này không chứng minh đã loại mọi side channel thời gian, nhưng rất hữu ích để phát hiện phụ thuộc dữ liệu trái policy.
+This test does not prove all timing side channels are eliminated, but it is very effective for catching policy-violating data dependencies.
 
-### 14.4. Kiểm thử hai mức bucket
+### 14.4. Testing two-level buckets
 
-Nếu PUBLIC_PRIORITY_BAND được policy cho công bố:
+If `PUBLIC_PRIORITY_BAND` is permitted for disclosure by policy:
 
 ~~~text
 Case A:
-  giữ nguyên band;
-  chỉ đổi score nội bộ bên trong band.
-  Public order không được đổi vì score.
+  keep band constant;
+  change only internal score within the band.
+  Public order must not change because of score.
 
 Case B:
-  thay band bằng một thay đổi được phép công bố.
-  Order có thể đổi theo đúng sort band.
+  change band via a change permitted for disclosure.
+  Order may change according to band sort.
 ~~~
 
-Không làm mất chức năng hợp lệ chỉ để mọi output bất biến. Cần kiểm tra đúng ranh giới thông tin được chủ ý công bố.
+Do not break valid functionality just to make all outputs invariant. Test the exact boundary of information intentionally disclosed.
 
-### 14.5. Kiểm thử quyền field trên scope hỗn hợp
+### 14.5. Testing field permissions on mixed scope
 
-Actor đọc được hồ sơ của branch-a và branch-b, nhưng chỉ được dùng amount cho branch-a theo policy mẫu.
+Actor can read records of `branch-a` and `branch-b`, but may only use `amount` for `branch-a` per sample policy.
 
-Thử:
+Test:
 
 ~~~text
-Query cả hai branch + AMOUNT:
-    không được sort toàn tập theo amount.
+Query both branches + AMOUNT:
+    must not sort the whole set by amount.
 
-Query chỉ branch-a sau kiểm chứng + AMOUNT:
-    có thể hợp lệ nếu capability còn đúng.
+Query only verified branch-a + AMOUNT:
+    may be valid if capability still matches.
 
 Query branch-a + AMOUNT + hidden risk:
-    vẫn bị chặn ở khóa không được phép.
+    still blocked on the unauthorized key.
 ~~~
 
-Không xác định quyền chỉ từ các row tình cờ rơi vào trang đầu. Các trang sau hoặc boundary còn có thể chịu ảnh hưởng của dữ liệu không được cấp.
+Do not determine permission solely from rows that happen to land on the first page. Later pages or boundaries can still be influenced by unauthorized data.
 
-### 14.6. Kiểm thử row scope và metadata
+### 14.6. Testing row scope and metadata
 
-Thêm hoặc đổi các request ngoài scope trong storage/index. Chúng không được đi vào danh sách, count hoặc boundary trái hợp đồng.
+Insert or modify out-of-scope requests in storage/index. They must not enter lists, counts, or boundaries outside the contract.
 
-Đặc biệt kiểm tra query lấy top-k trên tập rộng rồi lọc ở application. Số dòng trên trang hoặc total có thể thay đổi dù caller không được biết các row bổ sung.
+Specifically test queries taking top-k over a broad set and filtering in the application. Row counts on pages or totals may shift even though callers cannot see the extra rows.
 
-Kiểm tra cả HEAD/metadata, file export và endpoint report nếu chúng công bố representation hoặc rank liên quan.
+Check `HEAD`/metadata, export files, and report endpoints as well if they disclose related representations or ranks.
 
-### 14.7. Kiểm thử trên query backend thật
+### 14.7. Testing against the real query backend
 
-Unit test registry giúp phát hiện key bị cấm. Cần thêm integration test để đối chiếu ORDER BY/DSL thực tế và kết quả.
+Registry unit tests help catch forbidden keys. Add integration tests to verify the actual `ORDER BY`/DSL and results.
 
-Kiểm tra:
+Verify:
 
-- Field expression đúng ánh xạ công khai.
-- Direction/null/comparison theo contract.
-- Tie-breaker đúng và duy nhất theo yêu cầu.
-- Tenant/object scope được thực thi.
-- Cursor dùng đúng chuỗi khóa và semantics.
-- Không có một lớp repository tự nối order khác.
+- Field expressions match public mappings.
+- Direction/nulls/comparisons match the contract.
+- Tie-breakers are correct and unique as required.
+- Tenant/object scope is enforced.
+- Cursors use the right key chain and semantics.
+- No repository layer silently attaches another order.
 
-Mock một compiler trả sẵn danh sách an toàn không phát hiện được default ở persistence/query layer.
+Mocking a compiler to return a pre-approved safe list will not detect defaults in the persistence/query layer.
 
-## 15. Tình huống thực hành: đã giấu score nhưng vẫn sort trong bucket
+## 15. Practical scenario: score hidden but still sorted within buckets
 
-Một API trả các hồ sơ ở cùng priority band công khai, không có internalRiskScore trong response.
+An API returns records in the same public priority band without `internalRiskScore` in the response.
 
-Product cho phép sort band rồi createdAt. Repository lại dùng:
+Product allows sorting by band then `createdAt`. However, the repository uses:
 
 ~~~text
 ORDER BY public_band DESC,
@@ -735,84 +735,84 @@ ORDER BY public_band DESC,
          created_at DESC
 ~~~
 
-Trong cùng band, caller vẫn thấy hồ sơ nào có risk cao hơn. Mã hóa cursor không làm mất thứ tự đã công bố.
+Within the same band, callers still see which records have higher risk. Encrypting the cursor does not erase the already-disclosed ordering.
 
-Cần sửa:
+Fixes needed:
 
-1. Xác định thông tin band nào được phê chuẩn công bố.
-2. Chỉ dùng band đó làm khóa thứ nhất.
-3. Dùng createdAt và một public unique tie-breaker phù hợp cho phần còn lại.
-4. Loại risk gốc khỏi cả query order, cursor và metadata/debug.
-5. Kiểm thử thay score nhưng giữ band/public facts không làm order đổi.
-6. Rà soát export, alias, cache và default khác dùng chung repository.
+1. Identify which band information is approved for disclosure.
+2. Use only that band as the first key.
+3. Use `createdAt` and an appropriate unique public tie-breaker for the rest.
+4. Remove raw risk from query order, cursors, and metadata/debug output.
+5. Test that changing scores while keeping bands/public facts constant does not change order.
+6. Review exports, aliases, caches, and other defaults sharing the repository.
 
-Nếu nghiệp vụ thật sự cần reviewer được thấy thứ tự risk chi tiết, phải cấp một view/action có chủ đích cho đúng người và scope. Không mở nó cho mọi reader qua một key recommended.
+If the business truly needs reviewers to see detailed risk ordering, grant a dedicated view/action for the right people and scope. Do not expose it to all readers via a `recommended` key.
 
-### 15.1. Chỉ chặn parameter có thể bỏ sót default
+### 15.1. Blocking only parameters can miss defaults
 
-Caller không cần biết tên field nếu API tự trả “ưu tiên nhất” theo một khóa riêng tư.
+Callers do not need to know a field name if the API automatically returns “highest priority” by a private key.
 
-Default cũng là quyết định công bố và phải xuất hiện trong specification, audit và test. Không coi việc client không gửi sort như bằng chứng client không quan sát thông tin nhạy cảm.
+Defaults are also disclosure decisions and must appear in specifications, audits, and tests. Do not treat a client omitting `sort` as proof the client is not observing sensitive information.
 
-### 15.2. Selection output cũng cần được đánh giá
+### 15.2. Selection outputs must also be evaluated
 
-Nếu một endpoint “xử lý tiếp” dùng risk nội bộ và trả toàn bộ danh sách theo đúng thứ tự chọn, nó có thể tạo một oracle tương tự public sort.
+If a “process next” endpoint uses internal risk and returns the entire list in exact selection order, it can create an oracle similar to public sorting.
 
-Quy tắc thực thi nội bộ có thể hợp lệ, nhưng caller của endpoint phải có thẩm quyền action/output tương ứng. Không dùng một chức năng có side effect để vô tình mở rank vốn bị cấm ở endpoint đọc.
+Internal execution rules may be valid, but the endpoint's caller must have matching action/output authority. Do not use a side-effecting feature to accidentally expose rankings forbidden on read endpoints.
 
-## 16. Giữ policy và triển khai đồng bộ
+## 16. Keeping policy and implementation synchronized
 
-Một thay đổi thêm field vào entity không được tự làm field đó sortable. Một alias mới hoặc một default mới cũng cần được đánh giá dữ liệu, scope, cursor và chi phí.
+Adding a field to an entity must not automatically make it sortable. A new alias or default also requires evaluation of data disclosure, scope, cursors, and cost.
 
-Có thể lưu registry cạnh metadata endpoint và tạo tài liệu/kiểm tra độ bao phủ. Tuy nhiên, test chỉ đọc lại registry không chứng minh expression trong registry đúng ngữ nghĩa bảo mật.
+You can store the registry alongside endpoint metadata and generate documentation/coverage checks. However, tests that merely read back the registry do not prove expressions inside it have secure semantics.
 
-Giữ các ca độc lập từ policy, như:
+Maintain independent test cases derived from policy, such as:
 
 ~~~text
-reader không quan sát risk order
-mọi sort key trong chain đều được kiểm tra
-hidden score không làm đổi order của public view
-amount sort không vượt field scope
-cursor/export không mang khóa bí mật
+readers do not observe risk order
+every sort key in the chain is checked
+hidden score does not alter public view order
+amount sort does not exceed field scope
+cursors/exports do not carry secret keys
 ~~~
 
-Nếu quyền thay đổi giữa compile và execute, cần xử lý theo cam kết nhất quán/thu hồi đã chọn. Đừng tuyên bố kiểm tra quyền “hiện tại tức thời” nếu kiến trúc thực tế chỉ có một snapshot ở đầu request.
+If permissions can change between compile and execute, handle per chosen consistency/revocation commitments. Do not claim “instant real-time” permission checks if the architecture actually takes a snapshot at request start.
 
-## 17. Khung đặc tả sensitive sort prevention
+## 17. Sensitive sort prevention specification template
 
 ~~~text
-Endpoint/action và tập row:
+Endpoint/action and row set:
 Public sort keys:
-Expression/nguồn dữ liệu thực sự của mỗi key:
-Thông tin so sánh được phép công bố:
-Capability và field/scope coverage cần có:
+Actual expression/data source per key:
+Permitted comparative disclosure:
+Required capability and field/scope coverage:
 
-Default và mọi secondary/tie-breaker:
-Direction, null và comparison/collation policy:
-Derived/bucket/aggregate sort nếu có:
-Raw property path/expression được xử lý thế nào:
+Default and all secondary/tie-breaker keys:
+Direction, null, and comparison/collation policy:
+Derived/bucket/aggregate sorts if any:
+How raw property paths/expressions are handled:
 
 Query/pagination/cursor binding:
-Dữ liệu nào xuất hiện trong cursor/metadata:
-Cache, export, report và notification:
-Selection policy cho action top-k nếu liên quan:
-Execution budget và concurrency:
+What data appears in cursors/metadata:
+Cache, exports, reports, and notifications:
+Selection policy for top-k actions if relevant:
+Execution budget and concurrency:
 
-Audit và test thay private facts:
-Test mixed scope, alias, defaults và backend query:
+Audit and tests varying private facts:
+Mixed-scope, alias, defaults, and backend query tests:
 ~~~
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Field nào bị ẩn trong JSON nhưng vẫn có thể dùng làm sort?
-2. Default hoặc tie-breaker có phụ thuộc score/flag/time riêng tư không?
-3. Một actor có quyền amount trên một số row có được sort cả scope theo amount không?
-4. Alias recommended/publicPriority thực sự được tính từ những facts nào?
-5. Trong cùng bucket công khai, key nào quyết định thứ tự?
-6. Cursor có chứa giá trị bí mật dù được encode/ký không?
-7. Các row ngoài scope có ảnh hưởng top-k/count/boundary trước khi lọc không?
-8. Export hoặc endpoint chọn việc tiếp theo có mở lại thứ tự bị cấm không?
-9. Thay private facts mà giữ public facts có làm public representation đổi trái policy không?
-10. Field mới trong entity hoặc query layer có tự trở thành sortable mà không qua hợp đồng API không?
+1. Which fields are hidden in JSON yet can still be used for sorting?
+2. Do defaults or tie-breakers depend on private scores/flags/timestamps?
+3. Can an actor with `amount` permission on some rows sort the entire scope by `amount`?
+4. From which facts are `recommended`/`publicPriority` aliases actually computed?
+5. Within the same public bucket, which key determines the ordering?
+6. Do cursors contain secret values even when encoded or signed?
+7. Do out-of-scope rows influence top-k/counts/boundaries before filtering?
+8. Do exports or next-task selection endpoints reopen forbidden orderings?
+9. Does changing private facts while keeping public facts constant alter public representations outside policy?
+10. Do new entity or query-layer fields automatically become sortable without passing through the API contract?
 
-Nguyên tắc cần giữ là **thứ tự quan sát được cũng phải nằm trong phạm vi thông tin caller được phép biết**. Registry, query, tie-breaker, cursor và các đường output đều phải bảo vệ cùng ranh giới đó.
+The principle to uphold is that **observable ordering must also stay within the scope of information the caller is authorized to know**. The registry, queries, tie-breakers, cursors, and output paths must all protect that same boundary.

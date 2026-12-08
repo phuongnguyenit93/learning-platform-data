@@ -1,201 +1,201 @@
-# Chọn thước đo theo mục tiêu và chi phí của các loại dự đoán sai
+# Choosing Metrics by Objective and Cost of Prediction Errors
 
-Giả sử hai mô hình phát hiện giao dịch gian lận được đánh giá trên cùng một tập dữ liệu. Mô hình thứ nhất có **accuracy 99,2%**, mô hình thứ hai chỉ đạt **98%**. Mô hình nào nên được triển khai? Nếu các giao dịch bị bỏ sót có thể gây thiệt hại lớn, câu trả lời có thể là **mô hình có accuracy thấp hơn**. Ngược lại, nếu việc cảnh báo nhầm khiến hàng nghìn khách hàng bị khóa giao dịch, một mô hình quá nhạy cũng có thể gây hại.
+Suppose two fraud-detection models are evaluated on the same dataset. The first model achieves **99.2% accuracy**, while the second reaches only **98%**. Which model should be deployed? If missed fraudulent transactions cause major financial loss, the answer may be **the model with lower accuracy**. Conversely, if false alarms lock thousands of legitimate customers out of their transactions, an overly aggressive model can also cause harm.
 
-Vì vậy, trong trí tuệ nhân tạo (AI), **thước đo chất lượng phải phản ánh mục tiêu quyết định và hậu quả của sai lầm**. Hiểu dữ liệu, nhãn, thuật toán, điều kiện vận hành và chi phí xử lý là một phần của tư duy khoa học máy tính, không chỉ là bước tính chỉ số sau khi huấn luyện.
+Therefore, in artificial intelligence (AI), **evaluation metrics must reflect decision objectives and the consequences of errors**. Understanding data, labels, algorithms, operating constraints, and handling costs is part of computer science thinking, not merely an afterthought after training.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **dương tính thật, dương tính giả, âm tính giả và âm tính thật**, cũng như những loại thiệt hại tương ứng.
-2. Tính và diễn giải accuracy, precision, recall, specificity, F1; biết khi nào một chỉ số có thể gây hiểu nhầm.
-3. Lập **ma trận chi phí**, tính tổng chi phí của hai phương án và giải thích vì sao chọn mô hình phải dựa vào mục tiêu vận hành.
-4. Hiểu cách **ngưỡng ra quyết định** thay đổi số lần báo nhầm và bỏ sót; phân biệt chất lượng xếp hạng, chất lượng xác suất và hiệu quả quyết định.
-5. Chọn thước đo phù hợp cho phân loại, hồi quy và bài toán chỉ có khả năng xử lý một số lượng cảnh báo giới hạn.
-6. Thiết kế cách đánh giá đáng tin cậy trên dữ liệu chưa dùng để chọn mô hình, đồng thời xem xét thay đổi phân phối và mức độ không chắc chắn.
+1. Distinguish **true positives, false positives, false negatives, and true negatives**, along with their corresponding harms.
+2. Compute and interpret accuracy, precision, recall, specificity, and F1; recognize when a metric can mislead.
+3. Build a **cost matrix**, calculate total cost for two options, and explain why model choice must depend on operational goals.
+4. Understand how a **decision threshold** trades off false alarms against missed detections; distinguish ranking quality, probability quality, and decision effectiveness.
+5. Select appropriate metrics for classification, regression, and capacity-constrained alert-handling tasks.
+6. Design reliable evaluations on held-out data unused during model selection, accounting for distribution shift and uncertainty.
 
-## 1. Bắt đầu từ quyết định thực tế
+## 1. Starting from the Real-World Decision
 
-Một mô hình không chỉ tạo ra con số; kết quả của nó thường dẫn đến **một hành động**. Hãy phân biệt:
+A model does not merely emit numbers; its outputs typically drive **an action**. Distinguish these layers:
 
-| Tầng trong hệ thống | Câu hỏi cần trả lời | Ví dụ phát hiện gian lận |
+| System Layer | Question to Answer | Fraud Detection Example |
 |---|---|---|
-| **Mục tiêu nghiệp vụ** | Thành công thực sự là gì? | Giảm thiệt hại vì giao dịch gian lận nhưng vẫn bảo đảm trải nghiệm khách hàng |
-| **Nhãn thực** | Điều gì được coi là đúng/sai? | Một giao dịch có thực sự gian lận theo tiêu chí đã xác minh hay không |
-| **Đầu ra mô hình** | Hệ thống ước lượng điều gì? | Điểm số hoặc xác suất giao dịch gian lận |
-| **Quy tắc quyết định** | Dựa vào đầu ra để làm gì? | Cho phép, yêu cầu xác minh thêm hoặc chuyển cho nhân viên kiểm tra |
-| **Thước đo đánh giá** | Đo tác động nào của quyết định? | Số gian lận bỏ sót, cảnh báo nhầm, tổng chi phí, thời gian xử lý |
+| **Business objective** | What does real success look like? | Reduce fraud losses while preserving customer experience |
+| **True label** | What counts as right/wrong? | Whether a transaction was genuinely fraudulent per verified criteria |
+| **Model output** | What does the system estimate? | Fraud score or estimated probability |
+| **Decision rule** | What action follows from the output? | Allow, request extra verification, or route to human review |
+| **Evaluation metric** | Which decision impact is measured? | Missed fraud count, false alarms, total cost, handling time |
 
-Hai hệ thống có thể dùng cùng một mô hình dự đoán nhưng chọn ngưỡng ra quyết định khác nhau. Cũng có thể dùng hai mô hình khác nhau nhưng có tổng chi phí tương đương. Do đó, **chọn mô hình**, **chọn thước đo** và **chọn quy tắc hành động** liên quan với nhau nhưng không hoàn toàn giống nhau.
+Two systems can use the exact same predictive model yet choose different decision thresholds. Two different models can also end up with comparable total cost. Hence, **choosing a model**, **choosing a metric**, and **choosing an action rule** are connected yet not identical.
 
-Trước khi chọn metric, hãy trả lời năm câu hỏi:
+Before choosing a metric, answer five questions:
 
-1. **Đơn vị dự đoán là gì?** Một giao dịch, một người dùng, một bệnh nhân, một ngày nhu cầu hay một tài liệu?
-2. **Dự đoán ở thời điểm nào?** Dữ liệu, nhãn và hành động nào đã có sẵn khi phải quyết định?
-3. **Điều gì được coi là dương tính?** Gian lận, bệnh, thư rác, đơn hàng trễ hay sự kiện hiếm khác?
-4. **Sai theo từng hướng gây hậu quả gì?** Bỏ sót một sự kiện thực sự và cảnh báo nhầm một sự kiện không xảy ra có thể gây thiệt hại khác nhau.
-5. **Có giới hạn vận hành không?** Mỗi ngày chỉ xử lý được 100 cảnh báo, thời gian phản hồi tối đa 200 ms, ngân sách kiểm tra cố định hoặc tỷ lệ chặn nhầm phải dưới một ngưỡng?
+1. **What is the unit of prediction?** A transaction, user, patient, daily demand, or document?
+2. **At what moment is the prediction made?** Which data, labels, and actions are already available when deciding?
+3. **What counts as positive?** Fraud, disease, spam, late order, or another rare event?
+4. **What harm comes from errors in each direction?** Missing a real event and raising a false alarm on a non-event can carry very different costs.
+5. **Are there operational limits?** Can staff review at most 100 alerts per day, must latency stay under 200 ms, is review budget fixed, or must false-block rate stay below a cap?
 
-Nếu thiếu các câu trả lời này, chỉ số có thể đúng về mặt toán học nhưng không có ý nghĩa cho quyết định.
+Without these answers, a metric may be mathematically valid yet meaningless for decision making.
 
-## 2. Ma trận nhầm lẫn: bốn kết quả của phân loại nhị phân
+## 2. Confusion Matrix: Four Outcomes of Binary Classification
 
-Với bài toán phân loại hai lớp, ta quy ước:
+In binary classification, we establish the convention:
 
-- **Lớp dương tính (positive):** sự kiện muốn phát hiện, ví dụ *gian lận*.
-- **Lớp âm tính (negative):** không có sự kiện đó, ví dụ *không gian lận*.
+- **Positive class:** the event we want to detect, e.g., *fraud*.
+- **Negative class:** absence of that event, e.g., *not fraud*.
 
-Tên gọi *dương tính* và *âm tính* chỉ là quy ước của bài toán, không tự động mang nghĩa tốt hay xấu. Ta có bốn tình huống:
+The labels *positive* and *negative* are purely problem conventions and do not automatically mean good or bad. Four outcomes arise:
 
-| | **Thực tế dương tính** | **Thực tế âm tính** |
+| | **Actually Positive** | **Actually Negative** |
 |---|---|---|
-| **Dự đoán dương tính** | **TP** (true positive): phát hiện đúng gian lận | **FP** (false positive): cảnh báo nhầm giao dịch bình thường |
-| **Dự đoán âm tính** | **FN** (false negative): bỏ sót gian lận | **TN** (true negative): cho qua đúng giao dịch bình thường |
+| **Predicted Positive** | **TP** (true positive): fraud correctly detected | **FP** (false positive): normal transaction falsely flagged |
+| **Predicted Negative** | **FN** (false negative): fraud missed | **TN** (true negative): normal transaction rightly passed |
 
-Ví dụ: hệ thống kiểm tra **10.000 giao dịch** gồm 100 giao dịch gian lận và 9.900 giao dịch bình thường. Một mô hình tạo ra:
+Example: a system inspects **10,000 transactions** comprising 100 actual frauds and 9,900 normal transactions. One model produces:
 
-| Loại kết quả | Số giao dịch | Ý nghĩa |
+| Outcome Type | Transactions | Meaning |
 |---|---:|---|
-| TP | 80 | Phát hiện đúng 80 giao dịch gian lận |
-| FN | 20 | Bỏ sót 20 giao dịch gian lận |
-| FP | 180 | Cảnh báo nhầm 180 giao dịch bình thường |
-| TN | 9.720 | Bỏ qua đúng 9.720 giao dịch bình thường |
-| **Tổng** | **10.000** | 100 dương tính thực tế + 9.900 âm tính thực tế |
+| TP | 80 | Correctly caught 80 fraudulent transactions |
+| FN | 20 | Missed 20 fraudulent transactions |
+| FP | 180 | Falsely flagged 180 normal transactions |
+| TN | 9,720 | Correctly passed 9,720 normal transactions |
+| **Total** | **10,000** | 100 actual positives + 9,900 actual negatives |
 
-Với mỗi trường hợp, cần kiểm tra tính nhất quán:
+Always verify consistency:
 
 \[
 N=TP+FP+FN+TN,
 \]
 
 \[
-N_{\text{dương thực}}=TP+FN,\qquad
-N_{\text{âm thực}}=FP+TN.
+N_{\text{actual pos}}=TP+FN,\qquad
+N_{\text{actual neg}}=FP+TN.
 \]
 
-Các phép cộng đơn giản này rất hữu ích khi viết code đánh giá để tránh đảo nhãn, đếm trùng hoặc dùng sai tập dữ liệu.
+These simple sums help catch inverted labels, double counting, or wrong dataset slices when writing evaluation code.
 
-## 3. Các metric phân loại trả lời những câu hỏi khác nhau
+## 3. Classification Metrics Answer Different Questions
 
-Từ ma trận nhầm lẫn, ta tính các thước đo thường gặp:
+From the confusion matrix, we derive common metrics:
 
-| Metric | Công thức | Câu hỏi được trả lời |
+| Metric | Formula | Question Answered |
 |---|---|---|
-| **Accuracy** (độ chính xác tổng thể) | \(\frac{TP+TN}{TP+FP+FN+TN}\) | Bao nhiêu mẫu được dự đoán đúng? |
-| **Precision** (độ chính xác của cảnh báo dương) | \(\frac{TP}{TP+FP}\) | Trong số lần báo dương, bao nhiêu lần là đúng? |
-| **Recall / Sensitivity / TPR** (độ bao phủ dương) | \(\frac{TP}{TP+FN}\) | Trong số sự kiện dương thực tế, phát hiện được bao nhiêu? |
-| **Specificity / TNR** | \(\frac{TN}{TN+FP}\) | Trong số mẫu âm thực tế, bỏ qua đúng bao nhiêu? |
-| **False positive rate (FPR)** | \(\frac{FP}{FP+TN}\) | Trong số mẫu âm thực tế, có bao nhiêu bị báo nhầm? |
-| **False negative rate (FNR)** | \(\frac{FN}{FN+TP}\) | Trong số mẫu dương thực tế, có bao nhiêu bị bỏ sót? |
-| **F1-score** | \(\frac{2PR}{P+R}=\frac{2TP}{2TP+FP+FN}\) | Precision và recall cân bằng đến đâu theo trung bình điều hòa? |
+| **Accuracy** | \(\frac{TP+TN}{TP+FP+FN+TN}\) | What fraction of samples were predicted correctly? |
+| **Precision** | \(\frac{TP}{TP+FP}\) | Among positive alerts, how many are truly positive? |
+| **Recall / Sensitivity / TPR** | \(\frac{TP}{TP+FN}\) | Among actual positive events, how many were caught? |
+| **Specificity / TNR** | \(\frac{TN}{TN+FP}\) | Among actual negative samples, how many were rightly ignored? |
+| **False positive rate (FPR)** | \(\frac{FP}{FP+TN}\) | Among actual negatives, how many triggered false alarms? |
+| **False negative rate (FNR)** | \(\frac{FN}{FN+TP}\) | Among actual positives, how many were missed? |
+| **F1-score** | \(\frac{2PR}{P+R}=\frac{2TP}{2TP+FP+FN}\) | How balanced are precision and recall by harmonic mean? |
 
-Trong đó \(P\) là precision và \(R\) là recall. Nếu mẫu số bằng 0, công thức tương ứng **không xác định**; chương trình phải quy định rõ cách xử lý thay vì âm thầm báo một tỷ lệ tùy ý.
+Here \(P\) is precision and \(R\) is recall. Whenever a denominator is 0, the formula is **undefined**; programs must explicitly define handling rather than silently outputting an arbitrary ratio.
 
-Với 10.000 giao dịch ở phần trước:
+For the 10,000 transactions above:
 
 \[
 \begin{aligned}
 \text{Accuracy}&=\frac{80+9720}{10000}=98\%,\\
-\text{Precision}&=\frac{80}{80+180}\approx30{,}77\%,\\
+\text{Precision}&=\frac{80}{80+180}\approx30.77\%,\\
 \text{Recall}&=\frac{80}{80+20}=80\%,\\
-\text{Specificity}&=\frac{9720}{9720+180}\approx98{,}18\%,\\
-\text{FPR}&=\frac{180}{9900}\approx1{,}82\%,\\
+\text{Specificity}&=\frac{9720}{9720+180}\approx98.18\%,\\
+\text{FPR}&=\frac{180}{9900}\approx1.82\%,\\
 \text{FNR}&=\frac{20}{100}=20\%,\\
-F_1&=\frac{160}{160+180+20}\approx44{,}44\%.
+F_1&=\frac{160}{160+180+20}\approx44.44\%.
 \end{aligned}
 \]
 
-Cùng một mô hình đạt **98% accuracy** và **80% recall**, nhưng chỉ khoảng **30,77% cảnh báo dương là đúng**. Không có mâu thuẫn: giao dịch gian lận hiếm, nên ngay cả tỷ lệ báo nhầm nhỏ trong 9.900 giao dịch bình thường cũng tạo ra khá nhiều FP.
+The same model reaches **98% accuracy** and **80% recall**, yet only about **30.77% of positive alerts are true**. There is no contradiction: fraud is rare, so even a small false-alarm rate across 9,900 normal transactions generates substantial FPs.
 
-### Accuracy có thể che giấu thất bại trên lớp hiếm
+### Accuracy Can Hide Failure on Rare Classes
 
-Trong 10.000 giao dịch có 100 gian lận, một hệ thống luôn đoán **không gian lận** đạt:
+In 10,000 transactions with 100 frauds, a system that always predicts **not fraud** achieves:
 
 \[
 \text{Accuracy}=\frac{9900}{10000}=99\%.
 \]
 
-Nhưng hệ thống này có \(TP=0\), \(FN=100\), nên **recall của lớp gian lận bằng 0%**. Nó không phát hiện được sự kiện nào cần phát hiện. Vì thế, khi nhãn mất cân bằng, phải xem **tần suất lớp (prevalence)** và các chỉ số theo từng lớp.
+Yet this system has \(TP=0\), \(FN=100\), giving **0% recall for fraud**. It detects none of the target events. When labels are imbalanced, always inspect **class prevalence** and per-class metrics.
 
-Trong trường hợp nhiều lớp (multi-class), có thể dùng confusion matrix nhiều chiều và tính precision/recall/F1 theo từng lớp. Cách **macro average** lấy trung bình đều các lớp; **weighted average** cân theo số mẫu mỗi lớp; **micro average** gộp các quyết định trước khi tính. Cần ghi rõ cách tổng hợp và luôn xem hiệu năng lớp quan trọng, vì một trung bình có thể che giấu lớp bị bỏ sót.
+For multi-class problems, use a multi-dimensional confusion matrix and compute per-class precision/recall/F1. **Macro average** averages classes equally; **weighted average** weights by class sample count; **micro average** pools all decisions before computing. State the aggregation method explicitly and always inspect critical classes, because an average can hide an overlooked class.
 
-### Chọn metric theo mục đích đo
+### Choosing Metrics by Measurement Goal
 
-| Mối quan tâm chính | Thước đo nên xem | Vì sao |
+| Primary Concern | Metrics to Inspect | Why |
 |---|---|---|
-| Phát hiện được phần lớn sự kiện nguy hiểm hoặc tổn thất cao | Recall, FNR | Bỏ sót là lỗi đáng quan tâm |
-| Hạn chế cảnh báo nhầm và công sức kiểm tra | Precision, số FP, FPR | Cảnh báo sai gây tốn nguồn lực hoặc phiền hà |
-| Tránh chặn nhầm nhiều mẫu bình thường | Specificity, FPR và số FP theo ngày | Mẫu âm thường chiếm phần lớn lưu lượng |
-| Cần cân bằng precision và recall nhưng chưa có giá chi tiết | F1 hoặc \(F_\beta\) | Tổng hợp hai tỷ lệ vào một thước đo |
-| Có chi phí cụ thể cho từng hành động và loại sai | Chi phí kỳ vọng, tổng chi phí, lợi ích ròng | Phản ánh trực tiếp mục tiêu cần tối ưu |
-| Chỉ được xem xét \(k\) trường hợp | Precision@k, Recall@k, lợi ích trong top-k | Ràng buộc công suất xử lý |
+| Catching most dangerous or high-loss events | Recall, FNR | Missing events is the key risk |
+| Limiting false alarms and review effort | Precision, FP count, FPR | False alarms consume resources or annoy users |
+| Avoiding blocking many normal samples | Specificity, FPR, and daily FP count | Negatives dominate traffic |
+| Balancing precision and recall without detailed unit prices | F1 or \(F_\beta\) | Combines both rates into one score |
+| Concrete costs per action and error type | Expected cost, total cost, net benefit | Directly reflects optimization target |
+| Capacity to inspect only \(k\) cases | Precision@k, Recall@k, top-k benefit | Reflects review bandwidth cap |
 
-**F1 không phải thước đo chi phí**: F1 xem FP và FN trong một công thức cố định, không biết một lỗi tốn 10.000 đồng còn lỗi khác tốn 500.000 đồng. \(F_\beta\) điều chỉnh mức ưu tiên recall so với precision:
+**F1 is not a cost metric**: F1 treats FP and FN via a fixed formula, unaware that one error costs 10,000 VND while the other costs 500,000 VND. \(F_\beta\) adjusts emphasis on recall versus precision:
 
 \[
 F_\beta=(1+\beta^2)\frac{PR}{\beta^2P+R}.
 \]
 
-Khi \(\beta>1\), recall được nhấn mạnh hơn; khi \(0<\beta<1\), precision được nhấn mạnh hơn. Dù vậy, chọn \(\beta\) không thay thế được việc ước lượng chi phí thực tế.
+When \(\beta>1\), recall is emphasized more; when \(0<\beta<1\), precision is emphasized more. Even so, choosing \(\beta\) does not replace estimating actual costs.
 
-## 4. Từ ma trận nhầm lẫn đến ma trận chi phí
+## 4. From Confusion Matrix to Cost Matrix
 
-**Ma trận chi phí (cost matrix)** gán hậu quả của từng kết quả dự đoán. Tùy ứng dụng, chi phí có thể là tiền, thời gian, công sức xử lý, tác động đến trải nghiệm người dùng hoặc một thước đo chung đã thống nhất.
+A **cost matrix** assigns consequences to each prediction outcome. Depending on the application, cost may be money, time, manual effort, user-experience impact, or an agreed-upon common unit.
 
-Ví dụ minh họa cho một hệ thống phát hiện gian lận: mỗi **FP** gây chi phí kiểm tra và trải nghiệm ước tính **10.000 đồng**; mỗi **FN** gây tổn thất ước tính **500.000 đồng**. Tạm giả sử chi phí bổ sung của TP và TN bằng 0 để nhìn rõ sự khác nhau.
+Illustrative example for fraud detection: each **FP** incurs an estimated review and friction cost of **10,000 VND**; each **FN** causes an estimated loss of **500,000 VND**. Temporarily assume additional costs for TP and TN are 0 to highlight the difference.
 
-| | Thực tế gian lận | Thực tế bình thường |
+| | Actually Fraud | Actually Normal |
 |---|---:|---:|
-| Báo gian lận | TP: 0 đồng | FP: 10.000 đồng |
-| Báo bình thường | FN: 500.000 đồng | TN: 0 đồng |
+| Flagged Fraud | TP: 0 VND | FP: 10,000 VND |
+| Passed Normal | FN: 500,000 VND | TN: 0 VND |
 
-Tổng chi phí theo giả định này là:
+Total cost under these assumptions is:
 
 \[
 C=TP\cdot C_{TP}+FP\cdot C_{FP}+FN\cdot C_{FN}+TN\cdot C_{TN},
 \]
 
 \[
-\text{hay khi }C_{TP}=C_{TN}=0:\quad
+\text{or when }C_{TP}=C_{TN}=0:\quad
 C=10\,000\cdot FP+500\,000\cdot FN.
 \]
 
-Để so sánh hai phương án A và B, dùng **cùng 10.000 giao dịch** với 100 gian lận thực tế:
+Comparing two options A and B on the **same 10,000 transactions** with 100 actual frauds:
 
-| Kết quả | Phương án A | Phương án B |
+| Result | Option A | Option B |
 |---|---:|---:|
 | TP | 80 | 60 |
 | FN | 20 | 40 |
 | FP | 180 | 40 |
-| TN | 9.720 | 9.860 |
-| Số cảnh báo \(TP+FP\) | 260 | 100 |
-| Accuracy | 98,0% | 99,2% |
-| Precision | 30,77% | 60,0% |
-| Recall | 80,0% | 60,0% |
-| Chi phí FP | 1.800.000 đồng | 400.000 đồng |
-| Chi phí FN | 10.000.000 đồng | 20.000.000 đồng |
-| **Tổng chi phí** | **11.800.000 đồng** | **20.400.000 đồng** |
+| TN | 9,720 | 9,860 |
+| Alert count \(TP+FP\) | 260 | 100 |
+| Accuracy | 98.0% | 99.2% |
+| Precision | 30.77% | 60.0% |
+| Recall | 80.0% | 60.0% |
+| FP cost | 1,800,000 VND | 400,000 VND |
+| FN cost | 10,000,000 VND | 20,000,000 VND |
+| **Total cost** | **11,800,000 VND** | **20,400,000 VND** |
 
-Phương án **B** có accuracy và precision cao hơn nhưng **A** có tổng chi phí thấp hơn **8.600.000 đồng** theo giả định đã nêu. Lý do: A bỏ sót ít gian lận hơn, mà mỗi lần bỏ sót đắt hơn nhiều so với một cảnh báo nhầm.
+Option **B** has higher accuracy and precision, yet **A** has **8,600,000 VND** lower total cost under the stated assumptions. Reason: A misses fewer frauds, and each missed fraud costs far more than a false alarm.
 
-Tuy nhiên, nếu đội ngũ chỉ có thể xử lý **tối đa 120 cảnh báo** trong kỳ, A tạo ra 260 cảnh báo và **không khả thi với quy trình hiện tại**. Khi ấy cần xem xét ngưỡng khác, tăng nguồn lực xử lý, thêm tầng xác minh tự động hoặc lựa chọn khác đáp ứng cả chi phí lẫn năng lực. **Phương án có chi phí tính toán thấp nhất chưa chắc là phương án có thể vận hành.**
+However, if the team can review **at most 120 alerts** per period, Option A generates 260 alerts and is **infeasible under the current workflow**. We must then examine other thresholds, add review capacity, introduce an automated verification tier, or pick an option meeting both cost and capacity. **The lowest calculated-cost option is not always operationally feasible.**
 
-### Chi phí thực tế thường phức tạp hơn
+### Real-World Costs Are Often More Complex
 
-Ví dụ bên trên đơn giản hóa để học cách so sánh. Trong hệ thống thật:
+The example above is simplified for learning comparisons. In real systems:
 
-- **TP** cũng có thể tốn chi phí kiểm tra, xác minh hoặc can thiệp.
-- **FN** có thể dẫn tới thiệt hại rất khác nhau tùy giá trị giao dịch, mức độ rủi ro và khả năng thu hồi.
-- **FP** có thể làm người dùng rời bỏ dịch vụ, phát sinh khiếu nại hoặc làm quá tải bộ phận hỗ trợ.
-- Một quyết định có thể tạo **nhiều hành động**, ví dụ cảnh báo nhẹ, xác minh bổ sung hay chặn giao dịch, nên cần ma trận chi phí nhiều hành động chứ không chỉ hai nhãn dự đoán.
-- Chi phí có thể không tuyến tính: vượt quá năng lực xử lý có thể làm thời gian phản hồi tăng nhanh, khác với việc cộng một mức phí cố định cho mỗi cảnh báo.
+- **TP** can also incur review, verification, or intervention costs.
+- **FN** losses vary widely by transaction value, risk level, and recovery likelihood.
+- **FP** can drive user churn, support tickets, or customer-service overload.
+- A decision can trigger **multiple actions**—soft warning, extra authentication, or blocking—requiring a multi-action cost matrix rather than two labels.
+- Costs can be nonlinear: exceeding review capacity can spike response times rather than scaling linearly per alert.
 
-Các con số phải được ước lượng từ dữ liệu nghiệp vụ và xem xét với người chịu trách nhiệm. Nếu chưa đo được tất cả hậu quả bằng tiền, có thể **tối ưu trong các ràng buộc**, chẳng hạn giảm số FN nhưng yêu cầu FPR dưới 1% và số cảnh báo dưới 120/ngày. Phải trình bày các ràng buộc cùng với kết quả.
+Cost figures must be estimated from operational data and reviewed with stakeholders. When not every consequence can be priced in money, optimize **subject to constraints**—for example, minimizing FN while keeping FPR below 1% and alerts under 120/day. Always present constraints alongside metrics.
 
-## 5. Ngưỡng dự đoán thay đổi loại sai lầm
+## 5. Decision Thresholds Shift Error Types
 
-Nhiều mô hình phân loại xuất ra **điểm số** \(s(x)\) hoặc **xác suất ước lượng** \(p(x)\), chứ không trực tiếp trả về một nhãn duy nhất. Với ngưỡng \(t\):
+Many classifiers output a **score** \(s(x)\) or **estimated probability** \(p(x)\) rather than a single hard label. Given threshold \(t\):
 
 \[
 \hat y=
@@ -205,35 +205,35 @@ Nhiều mô hình phân loại xuất ra **điểm số** \(s(x)\) hoặc **xác
 \end{cases}
 \]
 
-Nếu tăng ngưỡng, hệ thống thường đưa ra **ít cảnh báo dương hơn**. Khi giảm ngưỡng, hệ thống thường đưa ra **nhiều cảnh báo dương hơn**. Trên cùng tập dữ liệu và cùng điểm số:
+Raising the threshold typically yields **fewer positive alerts**. Lowering the threshold typically yields **more positive alerts**. On the same dataset and scores:
 
-- **Ngưỡng thấp hơn:** thường tăng TP và FP, giảm FN và TN.
-- **Ngưỡng cao hơn:** thường giảm TP và FP, tăng FN và TN.
+- **Lower threshold:** usually increases TP and FP, decreases FN and TN.
+- **Higher threshold:** usually decreases TP and FP, increases FN and TN.
 
-Các thay đổi của **precision** không nhất thiết tăng hoặc giảm đều đặn với mọi tập dữ liệu; phải tính từ kết quả thực tế ở từng ngưỡng.
+Changes in **precision** do not necessarily vary monotonically across all datasets; compute them from actual outcomes at each threshold.
 
 ~~~mermaid
 flowchart TD
-    A["Mẫu mới"] --> B["Mô hình tính điểm số s(x)"]
-    B --> C{"Điểm số đạt ngưỡng t?"}
-    C -->|Có| D["Cảnh báo / xác minh"]
-    C -->|Không| E["Cho qua / theo dõi"]
-    F["Dữ liệu validation có nhãn"] --> G["Thử các ngưỡng và tính TP, FP, FN, TN"]
-    G --> H["Tính chi phí và kiểm tra ràng buộc"]
-    H --> I["Chọn ngưỡng"]
+    A["New sample"] --> B["Model computes score s(x)"]
+    B --> C{"Score meets threshold t?"}
+    C -->|Yes| D["Alert / verify"]
+    C -->|No| E["Pass / monitor"]
+    F["Labeled validation data"] --> G["Test thresholds and compute TP, FP, FN, TN"]
+    G --> H["Compute costs and check constraints"]
+    H --> I["Select threshold"]
     I --> C
 ~~~
 
-**Quy trình hợp lý** là huấn luyện mô hình trên train, chọn ngưỡng bằng dữ liệu **validation** và kiểm tra hiệu quả lần cuối trên **test** chưa dùng để lựa chọn mô hình hoặc ngưỡng. Không tối ưu ngưỡng nhiều lần trực tiếp trên tập test rồi báo đó là kết quả độc lập.
+A **sound workflow** trains the model on train, picks the threshold on **validation**, and measures final performance once on a **test** set untouched during model or threshold selection. Never tune thresholds repeatedly directly on test and report that as an independent result.
 
-### Khi có xác suất đáng tin và chi phí cố định
+### With Trustworthy Probabilities and Fixed Costs
 
-Giả sử \(p\) là **xác suất gian lận đã được hiệu chuẩn phù hợp**, và chỉ xét hai hành động: báo gian lận hoặc cho qua. Chi phí của FP là \(C_{FP}\), chi phí của FN là \(C_{FN}\); TP và TN được giả định có chi phí bằng 0.
+Suppose \(p\) is a **properly calibrated fraud probability**, with only two actions: flag or pass. FP costs \(C_{FP}\), FN costs \(C_{FN}\), and TP/TN costs are assumed 0.
 
-- Nếu **báo gian lận**, chi phí kỳ vọng là \((1-p)C_{FP}\).
-- Nếu **cho qua**, chi phí kỳ vọng là \(pC_{FN}\).
+- If **flagging**, expected cost is \((1-p)C_{FP}\).
+- If **passing**, expected cost is \(pC_{FN}\).
 
-Báo gian lận khi:
+Flag when:
 
 \[
 (1-p)C_{FP}<pC_{FN}
@@ -241,133 +241,133 @@ Báo gian lận khi:
 p>\frac{C_{FP}}{C_{FP}+C_{FN}}.
 \]
 
-Với \(C_{FP}=10.000\) đồng và \(C_{FN}=500.000\) đồng, ngưỡng theo mô hình chi phí đơn giản này là:
+With \(C_{FP}=10{,}000\) VND and \(C_{FN}=500{,}000\) VND, the threshold under this simple cost model is:
 
 \[
-t^*=\frac{10\,000}{10\,000+500\,000}\approx0{,}0196
-\quad(\text{khoảng }1{,}96\%).
+t^*=\frac{10\,000}{10\,000+500\,000}\approx0.0196
+\quad(\text{about }1.96\%).
 \]
 
-Điều này không có nghĩa cứ dùng ngưỡng 1,96% là hệ thống sẽ tối ưu ngoài đời. Công thức dựa vào giả định **xác suất đã hiệu chuẩn**, **chi phí đúng và ổn định**, **không có hạn mức kiểm tra**, **không có hành động thứ ba**, và quyết định cho từng mẫu không ảnh hưởng tới mẫu khác. Nếu chi phí TP/TN không bằng 0, cách tính phải dùng đầy đủ chi phí kỳ vọng theo từng hành động.
+This does not mean `1.96%` automatically optimizes a live system. The formula assumes **calibrated probabilities**, **accurate stable costs**, **no review capacity cap**, **no third action**, and independent per-sample decisions. When TP/TN costs are non-zero, compute full expected cost for each action.
 
-Một **điểm rủi ro 0,7** không tự động đồng nghĩa **70% khả năng gian lận**. Chỉ sử dụng công thức theo xác suất khi đầu ra có thể được diễn giải phù hợp như xác suất, đã được kiểm tra hiệu chuẩn trên dữ liệu liên quan.
+A **risk score of 0.7** does not automatically mean a **70% probability of fraud**. Only apply probability-based formulas when outputs can be interpreted as probabilities and calibration has been verified on relevant data.
 
-## 6. Đo khả năng xếp hạng và chất lượng xác suất
+## 6. Measuring Ranking Ability and Probability Quality
 
-**Chọn ngưỡng** cần thông tin về chi phí và điều kiện vận hành. **Đánh giá thứ hạng** cần biết mô hình có xếp các mẫu dương lên trước các mẫu âm hay không. **Đánh giá xác suất** cần biết mức xác suất có tương ứng với tần suất sự kiện thực tế hay không. Đây là ba câu hỏi khác nhau.
+**Threshold selection** needs costs and operational limits. **Ranking evaluation** asks whether the model places positive samples ahead of negative ones. **Probability evaluation** asks whether predicted probabilities match actual empirical frequencies. These are three distinct questions.
 
-### ROC và PR curve
+### ROC and PR Curves
 
-Khi quét nhiều ngưỡng, ta có thể vẽ:
+Sweeping across thresholds lets us plot:
 
-- **ROC curve:** trục ngang là FPR, trục dọc là TPR/recall. **ROC-AUC** đo khả năng phân biệt/xếp hạng trên các ngưỡng; giá trị cao không đảm bảo chi phí tốt tại một ngưỡng vận hành cụ thể.
-- **Precision–Recall curve (PR curve):** thể hiện mối quan hệ giữa precision và recall khi ngưỡng thay đổi. **PR-AUC** hoặc **Average Precision (AP)** có thể hữu ích khi lớp dương hiếm; hai cách tổng hợp này không phải lúc nào cũng tính giống nhau, nên phải ghi rõ dùng cách nào.
+- **ROC curve:** horizontal axis is FPR, vertical axis is TPR/recall. **ROC-AUC** measures discrimination/ranking across thresholds; a high value does not guarantee low cost at a specific operating threshold.
+- **Precision–Recall curve (PR curve):** shows precision versus recall as the threshold varies. **PR-AUC** or **Average Precision (AP)** is informative when positives are rare; these two summary calculations do not always yield identical numbers, so specify which one is used.
 
-Trong bài toán sự kiện hiếm, ROC-AUC vẫn là thông tin hữu ích nhưng có thể che khuất số lượng FP thực tế. Ví dụ, **FPR 1%** với một triệu mẫu âm tạo ra **10.000 cảnh báo nhầm**. Hãy đọc FPR cùng với số lượng mẫu âm, số cảnh báo được xử lý và precision ở ngưỡng triển khai.
+In rare-event tasks, ROC-AUC remains informative yet can mask huge raw FP counts. For instance, **1% FPR** on one million negatives yields **10,000 false alerts**. Read FPR alongside negative counts, reviewable alerts, and precision at the deployment threshold.
 
-### Calibration: xác suất có đáng tin?
+### Calibration: Are Probabilities Trustworthy?
 
-Một mô hình **được hiệu chuẩn tốt (well-calibrated)** nếu trong những trường hợp mà mô hình dự đoán xác suất gần 20%, tỷ lệ dương tính thực tế cũng xấp xỉ 20% khi được đánh giá đủ dữ liệu. Có thể kiểm tra bằng bảng nhóm xác suất, **reliability diagram**, **Brier score** hoặc **log loss**.
+A model is **well-calibrated** when, across many cases assigned a predicted probability near 20%, roughly 20% actually turn out positive given sufficient data. Check this via binned probability tables, **reliability diagrams**, **Brier score**, or **log loss**.
 
-| Câu hỏi | Thước đo hay công cụ phù hợp |
+| Question | Suitable Metric or Tool |
 |---|---|
-| Mẫu rủi ro cao có được xếp trên mẫu rủi ro thấp? | ROC-AUC, AP/PR curve, ranking metric |
-| Tại ngưỡng sẽ triển khai, báo đúng và bỏ sót bao nhiêu? | Precision, recall, FPR, FN/FP count, confusion matrix |
-| Điểm 0,8 có thực sự tương ứng xác suất khoảng 80%? | Calibration plot, Brier score, log loss |
-| Quyết định tạo tổng thiệt hại bao nhiêu? | Chi phí kỳ vọng / tổng chi phí, lợi ích ròng và ràng buộc vận hành |
+| Are high-risk items ranked above low-risk items? | ROC-AUC, AP/PR curve, ranking metrics |
+| At the deployment threshold, how many alerts are right vs. missed? | Precision, recall, FPR, FN/FP counts, confusion matrix |
+| Does a score of 0.8 genuinely correspond to ~80% probability? | Calibration plot, Brier score, log loss |
+| How much total harm does the decision cause? | Expected / total cost, net benefit, operational constraints |
 
-Một mô hình có thể **xếp hạng tốt nhưng hiệu chuẩn kém**; hoặc hiệu chuẩn tương đối tốt nhưng không tách được hai lớp rõ ràng. Cần đo đúng đặc tính mà quyết định phụ thuộc vào.
+A model can **rank well yet be poorly calibrated**, or be reasonably calibrated without sharply separating the two classes. Measure the exact property the decision depends on.
 
-## 7. Khi nguồn lực chỉ đủ xử lý top-k trường hợp
+## 7. When Resources Can Only Handle the Top-k Cases
 
-Giả sử nhân viên chỉ điều tra được **100 giao dịch mỗi ngày**. Khi đó, việc tối ưu mọi cảnh báo với một ngưỡng cố định có thể chưa mô tả đúng mục tiêu. Một lựa chọn là xếp giao dịch theo điểm rủi ro giảm dần và xem **100 trường hợp đầu**.
+Suppose analysts can investigate at most **100 transactions per day**. Optimizing all alerts around a fixed threshold may not capture the true goal. An alternative is sorting transactions by descending risk score and inspecting the **top 100**.
 
-Hai thước đo thường dùng:
+Two common metrics:
 
 \[
-\text{Precision@}k=\frac{\text{số dương tính thực trong top-}k}{k},
+\text{Precision@}k=\frac{\text{actual positives in top-}k}{k},
 \]
 
 \[
-\text{Recall@}k=\frac{\text{số dương tính thực trong top-}k}
-{\text{tổng số dương tính thực tế}}.
+\text{Recall@}k=\frac{\text{actual positives in top-}k}
+{\text{total actual positives}}.
 \]
 
-Ví dụ, có 50 giao dịch gian lận thực tế trong ngày; trong top 100 giao dịch được điều tra có 30 gian lận. Khi đó:
+For example, suppose there are 50 actual frauds today, and among the top 100 investigated transactions, 30 are fraud. Then:
 
-- **Precision@100** = \(30/100=30\%\): trong 100 giao dịch điều tra, 30 giao dịch thực sự gian lận.
-- **Recall@100** = \(30/50=60\%\): điều tra đã bao phủ 60% toàn bộ gian lận.
+- **Precision@100** = \(30/100=30\%\): of 100 reviewed transactions, 30 are truly fraudulent.
+- **Recall@100** = \(30/50=60\%\): investigation covered 60% of all frauds.
 
-Trong tình huống giá trị thiệt hại khác nhau giữa các giao dịch, **xếp hạng theo tổn thất kỳ vọng có thể phòng tránh** đôi khi hữu ích hơn chỉ xếp theo xác suất gian lận. Với chi phí điều tra khác nhau, mục tiêu có thể là tối đa hóa **lợi ích ròng dưới giới hạn thời gian hoặc ngân sách**.
+When loss amounts vary across transactions, **ranking by preventable expected loss** is often more useful than ranking by fraud probability alone. When investigation costs differ, the goal may be maximizing **net benefit under time or budget limits**.
 
-Lưu ý đơn vị đo: đánh giá **theo giao dịch** không tự động trả lời câu hỏi đánh giá **theo khách hàng**. Nếu một khách hàng phát sinh nhiều giao dịch, cần thống nhất quy tắc gộp và tránh để một số ít khách hàng chi phối thống kê.
+Note the unit of measurement: **transaction-level** evaluation does not automatically answer **customer-level** questions. If one customer generates many transactions, standardize aggregation rules so a few heavy customers do not skew statistics.
 
-## 8. Bài toán hồi quy: chọn cách phạt sai số số học
+## 8. Regression: Choosing How to Penalize Numeric Errors
 
-Phân loại phân biệt **loại lỗi** FP/FN. Với **hồi quy**, mô hình dự đoán giá trị số \(\hat y\) và sai số là:
+Classification distinguishes FP/FN error types. In **regression**, a model predicts a numeric value \(\hat y\), with error:
 
 \[
 e_i=\hat y_i-y_i.
 \]
 
-Trong đó \(e_i>0\) là dự đoán **cao hơn** thực tế và \(e_i<0\) là dự đoán **thấp hơn** thực tế.
+Here \(e_i>0\) is an **over-prediction** and \(e_i<0\) is an **under-prediction**.
 
-| Metric | Công thức | Đặc điểm và tình huống sử dụng |
+| Metric | Formula | Characteristics and Use Cases |
 |---|---|---|
-| **MAE** | \(\frac{1}{n}\sum_i|e_i|\) | Dễ hiểu theo đơn vị gốc; phạt tuyến tính theo độ lớn sai số |
-| **MSE** | \(\frac{1}{n}\sum_i e_i^2\) | Phạt lỗi lớn mạnh hơn; đơn vị là bình phương đơn vị gốc |
-| **RMSE** | \(\sqrt{\frac{1}{n}\sum_i e_i^2}\) | Nhạy với lỗi lớn, nhưng cùng đơn vị với giá trị dự đoán |
-| **Median absolute error** | Trung vị của \(|e_i|\) | Ít bị chi phối bởi một số sai số cực lớn; không thể hiện hết tổn thất ở đuôi |
-| **Bias / Mean error** | \(\frac{1}{n}\sum_i e_i\) | Phát hiện xu hướng dự đoán cao/thấp; lỗi trái dấu có thể triệt tiêu nhau |
-| **MAPE** | \(\frac{100\%}{n}\sum_i\left|\frac{e_i}{y_i}\right|\) | Dễ diễn giải theo phần trăm khi mẫu số phù hợp; không xác định nếu có \(y_i=0\), khó dùng với giá trị gần 0 |
+| **MAE** | \(\frac{1}{n}\sum_i|e_i|\) | Easy to interpret in original units; penalizes linearly with error size |
+| **MSE** | \(\frac{1}{n}\sum_i e_i^2\) | Penalizes large errors heavily; units are squared original units |
+| **RMSE** | \(\sqrt{\frac{1}{n}\sum_i e_i^2}\) | Sensitive to large errors while matching original target units |
+| **Median absolute error** | Median of \(|e_i|\) | Less dominated by extreme outliers; hides tail losses |
+| **Bias / Mean error** | \(\frac{1}{n}\sum_i e_i\) | Detects systematic over/under-prediction; opposite errors cancel out |
+| **MAPE** | \(\frac{100\%}{n}\sum_i\left|\frac{e_i}{y_i}\right|\) | Intuitive percentage when denominators suit; undefined if \(y_i=0\), unstable near 0 |
 
-Giả sử ba sai số tuyệt đối là \(0,\ 2,\ 8\) đơn vị:
+Suppose three absolute errors are \(0,\ 2,\ 8\) units:
 
 \[
-\text{MAE}=\frac{0+2+8}{3}\approx3{,}33,
+\text{MAE}=\frac{0+2+8}{3}\approx3.33,
 \]
 
 \[
 \text{RMSE}=\sqrt{\frac{0^2+2^2+8^2}{3}}
-\approx4{,}76.
+\approx4.76.
 \]
 
-RMSE lớn hơn MAE vì bình phương làm lỗi lớn nhất có tác động mạnh hơn. Do đó:
+RMSE exceeds MAE because squaring amplifies the largest error. Therefore:
 
-- **MAE** có thể phù hợp khi chi phí tăng gần tuyến tính theo độ lớn sai số.
-- **RMSE** có thể phù hợp khi lỗi rất lớn đặc biệt đáng tránh, nhưng phải kiểm tra xem cách phạt bình phương có phản ánh hậu quả thật hay không.
-- **MAPE** không phù hợp nếu mục tiêu thường bằng hoặc gần 0; cũng có thể khiến việc so sánh sản phẩm có quy mô khác nhau bị méo. Khi dùng tỷ lệ, cần giải thích rõ mẫu số và cách xử lý giá trị nhỏ/âm.
+- **MAE** fits when cost grows roughly linearly with error magnitude.
+- **RMSE** fits when very large errors are especially harmful, though check whether quadratic penalties match true consequences.
+- **MAPE** is unsuitable when targets equal or approach 0, and can distort comparisons across differently scaled products. When reporting percentages, state denominators and handling of small/negative values clearly.
 
-### Sai số cao hơn và thấp hơn có thể có chi phí khác nhau
+### Over-Prediction and Under-Prediction Can Carry Different Costs
 
-Trong dự báo nhu cầu hàng hóa, **dự báo thiếu** có thể gây hết hàng và mất doanh thu; **dự báo thừa** có thể làm tăng chi phí tồn kho. Nếu mỗi đơn vị thiếu tốn \(c_{\text{thiếu}}\), mỗi đơn vị thừa tốn \(c_{\text{thừa}}\), một hàm chi phí đơn giản là:
+In inventory demand forecasting, **under-forecasting** causes stockouts and lost sales; **over-forecasting** raises holding costs. If each short unit costs \(c_{\text{short}}\) and each excess unit costs \(c_{\text{excess}}\), a simple cost function is:
 
 \[
 C(\hat y,y)=
-c_{\text{thiếu}}\max(y-\hat y,0)
-+c_{\text{thừa}}\max(\hat y-y,0).
+c_{\text{short}}\max(y-\hat y,0)
++c_{\text{excess}}\max(\hat y-y,0).
 \]
 
-Ví dụ: dự báo 80 sản phẩm nhưng thực tế cần 100; nếu chi phí thiếu mỗi sản phẩm là 50.000 đồng, chi phí do thiếu 20 sản phẩm là **1.000.000 đồng**. Dự báo 120 sản phẩm cho cùng nhu cầu 100; nếu chi phí thừa mỗi sản phẩm là 10.000 đồng, chi phí tồn kho dư 20 sản phẩm là **200.000 đồng**. Hai phương án có **MAE giống nhau (20)** nhưng chi phí khác nhau **5 lần**.
+Example: forecasting 80 units when true demand is 100; if shortage costs 50,000 VND per unit, missing 20 units costs **1,000,000 VND**. Forecasting 120 units for the same demand of 100; if excess costs 10,000 VND per unit, holding 20 extra units costs **200,000 VND**. Both plans have the **same MAE (20)** yet differ in cost by **5×**.
 
-Khi chi phí thiếu và thừa ổn định theo mỗi đơn vị, bài toán dự báo có thể liên quan đến **quantile loss (pinball loss)** thay vì chỉ MAE/MSE. Với giả định đơn giản, mức phân vị mục tiêu là:
+When unit shortage and excess costs are stable, forecasting connects to **quantile loss (pinball loss)** rather than MAE/MSE alone. Under simple assumptions, the target quantile level is:
 
 \[
-\tau=\frac{c_{\text{thiếu}}}
-{c_{\text{thiếu}}+c_{\text{thừa}}}.
+\tau=\frac{c_{\text{short}}}
+{c_{\text{short}}+c_{\text{excess}}}.
 \]
 
-Nếu \(c_{\text{thiếu}}=50.000\) và \(c_{\text{thừa}}=10.000\), thì \(\tau=5/6\approx83{,}3\%\). Nghĩa là mô hình có thể nên dự đoán một **phân vị cao** của nhu cầu, thay vì chỉ một giá trị trung bình, khi chi phí thiếu lớn hơn chi phí thừa. Công thức dựa trên mô hình chi phí tuyến tính và giả định phù hợp; các ràng buộc kho, hàng hỏng, năng lực cung ứng hoặc chi phí cố định sẽ làm bài toán thực tế phức tạp hơn.
+If \(c_{\text{short}}=50{,}000\) and \(c_{\text{excess}}=10{,}000\), then \(\tau=5/6\approx83.3\%\). That means the model should predict a **high quantile** of demand rather than just the mean when shortages cost more than overstocking. The formula relies on linear cost assumptions; warehouse caps, perishability, supply limits, or fixed costs make real problems richer.
 
-## 9. Ví dụ Python: chọn ngưỡng theo chi phí và năng lực xử lý
+## 9. Python Example: Selecting a Threshold Under Cost and Capacity Limits
 
-Đoạn mã Python thuần dưới đây minh họa cách tính confusion matrix từ **nhãn và điểm số trên một tập validation giả định**. Ta thử ba ngưỡng, tính tổng chi phí và chọn phương án đáp ứng giới hạn tối đa năm cảnh báo trong kỳ. Các dữ liệu và chi phí chỉ để học cơ chế.
+The pure-Python snippet below illustrates computing confusion matrices from **labels and scores on a hypothetical validation set**. We evaluate three thresholds, compute total cost, and pick the best option within a cap of at most five alerts per period. Data and costs are solely for learning the mechanics.
 
 ~~~python
-# 1 = gian lận, 0 = bình thường
+# 1 = fraud, 0 = normal
 y_true = [1, 0, 0, 1, 0, 0, 1, 0, 0, 0]
 
-# Điểm của mô hình cho cùng thứ tự giao dịch
+# Model scores for the same transaction order
 diem = [0.95, 0.80, 0.65, 0.62, 0.55,
         0.40, 0.35, 0.25, 0.10, 0.05]
 
@@ -401,10 +401,10 @@ ket_qua = [danh_gia(t) for t in [0.30, 0.60, 0.90]]
 
 for kq in ket_qua:
     print(
-        f"Ngưỡng={kq['nguong']:.2f}, "
+        f"Threshold={kq['nguong']:.2f}, "
         f"TP={kq['tp']}, FP={kq['fp']}, FN={kq['fn']}, "
-        f"cảnh báo={kq['so_canh_bao']}, "
-        f"chi phí={kq['chi_phi']:,} đồng"
+        f"alerts={kq['so_canh_bao']}, "
+        f"cost={kq['chi_phi']:,} VND"
     )
 
 hop_le = [
@@ -413,54 +413,54 @@ hop_le = [
 ]
 
 tot_nhat = min(hop_le, key=lambda kq: kq["chi_phi"])
-print("Ngưỡng được chọn:", tot_nhat["nguong"])
+print("Selected threshold:", tot_nhat["nguong"])
 ~~~
 
-Đếm theo các điểm số trên:
+Counts across those scores:
 
-| Ngưỡng | TP | FP | FN | TN | Số cảnh báo | Chi phí |
+| Threshold | TP | FP | FN | TN | Alerts | Cost |
 |---|---:|---:|---:|---:|---:|---:|
-| 0,30 | 3 | 4 | 0 | 3 | 7 | 40.000 đồng |
-| 0,60 | 2 | 2 | 1 | 5 | 4 | 520.000 đồng |
-| 0,90 | 1 | 0 | 2 | 7 | 1 | 1.000.000 đồng |
+| 0.30 | 3 | 4 | 0 | 3 | 7 | 40,000 VND |
+| 0.60 | 2 | 2 | 1 | 5 | 4 | 520,000 VND |
+| 0.90 | 1 | 0 | 2 | 7 | 1 | 1,000,000 VND |
 
-Ngưỡng **0,30** có chi phí thấp nhất trên mười mẫu minh họa, nhưng tạo **7 cảnh báo**, vượt giới hạn 5. Trong hai phương án hợp lệ, **0,60** có chi phí thấp hơn nên được chọn.
+Threshold **0.30** achieves the lowest cost on these ten illustrative samples, yet raises **7 alerts**, exceeding the limit of 5. Between the two valid options, **0.60** has lower cost and is selected.
 
-Đây là minh họa về cách viết thuật toán tối ưu theo **ràng buộc**; không thể suy ra ngưỡng tốt cho một hệ thống thật từ mười mẫu. Trong thực tế cần nhiều dữ liệu validation đại diện, lựa chọn nhiều ngưỡng hợp lý, đánh giá độ ổn định và đo lại kết quả trên **test độc lập**. Nếu không có phương án nào đáp ứng ràng buộc, chương trình phải báo vấn đề hoặc điều chỉnh quy trình; không nên chọn một ngưỡng bất kỳ rồi coi như hợp lệ.
+This illustrates writing a **constrained optimization** check; one cannot infer a production threshold from ten samples. In practice, use sufficiently large representative validation data, test a sensible grid of thresholds, verify stability, and measure final performance on an **independent test set**. If no option satisfies the constraints, the program must report the issue or adjust the workflow rather than picking an arbitrary invalid threshold.
 
-## 10. Thiết kế đánh giá để kết quả có ý nghĩa
+## 10. Designing Evaluations So Results Are Meaningful
 
-### 10.1. Đặt mục tiêu và ràng buộc từ đầu
+### 10.1. Set Goals and Constraints Upfront
 
-Ví dụ: “Trong nhóm giao dịch cần xử lý, giảm **tổn thất gian lận kỳ vọng**; đồng thời xử lý không quá 120 cảnh báo/ngày và giữ tỷ lệ cảnh báo nhầm trong phạm vi chấp nhận được.” Cách diễn đạt này cung cấp tiêu chí cụ thể để so sánh các phương án.
+Example: "Within target transactions, minimize **expected fraud loss**, while handling at most 120 alerts/day and keeping false-block rates within acceptable bounds." This phrasing provides concrete criteria to compare options.
 
-Hãy ghi rõ **mức tham chiếu (baseline)**: luôn dự đoán lớp phổ biến, quy tắc hiện hành, một mô hình đơn giản hoặc quy trình xử lý đang dùng. Chi phí vận hành và lợi ích phải được so với baseline tương ứng.
+Always define a **baseline**: predicting the majority class, current business rules, a simple model, or the existing workflow. Operational costs and gains should be measured relative to that baseline.
 
-### 10.2. Tách train, validation và test
+### 10.2. Separate Train, Validation, and Test
 
-- **Train:** học tham số mô hình và các phép tiền xử lý dựa trên dữ liệu.
-- **Validation:** chọn kiến trúc, siêu tham số, ngưỡng và quy tắc vận hành.
-- **Test:** đánh giá cuối cùng trên dữ liệu chưa dùng cho lựa chọn; báo đầy đủ các metric, chi phí và giới hạn.
+- **Train:** learn model parameters and data-driven preprocessing.
+- **Validation:** choose architectures, hyperparameters, thresholds, and operational rules.
+- **Test:** final evaluation on data unused for selection; report complete metrics, costs, and limits.
 
-Nếu các mẫu có phụ thuộc, cần cách chia phù hợp. Ví dụ: dự đoán giao dịch tương lai nên đánh giá theo **thời gian**; nhiều giao dịch của cùng khách hàng có thể cần phân nhóm hợp lý để tránh thông tin trùng lặp giữa các tập. Với nhãn hiếm, cần bảo đảm các tập đánh giá có đủ trường hợp dương để ước lượng metric. Việc dùng stratified split hữu ích cho một số dữ liệu độc lập, nhưng không được phá vỡ trật tự thời gian hoặc cấu trúc nhóm quan trọng.
+When samples have dependencies, choose matching splits. For instance, forecasting future transactions should evaluate **chronologically**; multiple transactions from the same customer may require appropriate grouping to avoid overlapping entities across sets. For rare labels, ensure evaluation sets contain enough positive cases to estimate metrics reliably. Stratified splitting helps on independent rows, yet must never break vital temporal order or group boundaries.
 
-**Rò rỉ dữ liệu (data leakage)** xảy ra khi thông tin mà hệ thống sẽ không có tại thời điểm dự đoán, hoặc thông tin từ validation/test, lọt vào quá trình huấn luyện/chọn lựa. Ví dụ, không được dùng kết quả điều tra sau giao dịch làm đặc trưng để dự đoán trước khi điều tra.
+**Data leakage** occurs when information unavailable at prediction time, or information from validation/test, enters training or selection. For example, never use post-transaction investigation outcomes as features to predict before investigation.
 
-### 10.3. Báo cáo cả tỷ lệ và số lượng thực tế
+### 10.3. Report Both Rates and Raw Counts
 
-Một báo cáo hữu ích nên kèm:
+A useful report includes:
 
-- Tần suất lớp dương, tổng số mẫu, giai đoạn đo, nguồn nhãn và thời điểm nhãn hoàn tất.
-- Confusion matrix tại ngưỡng triển khai; precision, recall, FPR, FNR và số cảnh báo theo đơn vị thời gian.
-- Mô tả chi phí, nguồn ước tính, giới hạn xử lý và kết quả đối chiếu với baseline.
-- Đánh giá theo phân đoạn phù hợp như loại giao dịch, thiết bị, nhóm thời gian hoặc khu vực, khi dữ liệu và quyền sử dụng cho phép.
-- Độ không chắc chắn của kết quả, đặc biệt nếu số mẫu dương hiếm; có thể dùng khoảng tin cậy hoặc bootstrap thích hợp, tính đến phụ thuộc giữa các mẫu.
+- Positive prevalence, total samples, measurement window, label source, and label maturity timing.
+- Confusion matrix at deployment threshold; precision, recall, FPR, FNR, and alerts per time unit.
+- Cost description, estimation source, capacity limits, and baseline comparison.
+- Breakdowns across relevant segments such as transaction type, device, time window, or region, where data and permissions allow.
+- Uncertainty of estimates, especially when positives are rare; use confidence intervals or appropriate bootstraps accounting for sample dependence.
 
-Ví dụ, recall 90% với **9 trên 10** trường hợp dương cho độ chắc chắn khác rất nhiều so với recall 90% với **9.000 trên 10.000** trường hợp dương. Khi mẫu hiếm, không nên diễn giải phần trăm lẻ như thể đã ước lượng chính xác.
+For instance, 90% recall across **9 of 10** positive cases carries very different certainty than 90% recall across **9,000 of 10,000** positive cases. When positives are scarce, avoid over-interpreting fractional percentages as precise estimates.
 
-### 10.4. Kiểm tra mức độ thay đổi khi triển khai
+### 10.4. Check Sensitivity to Deployment Changes
 
-Thay đổi **tỷ lệ gian lận thực tế (base rate/prevalence)** có thể làm precision thay đổi dù recall và specificity xấp xỉ giữ nguyên. Một ví dụ quan hệ từ xác suất có điều kiện là:
+Shifts in **actual fraud rate (base rate / prevalence)** can alter precision even while recall and specificity stay nearly constant. A conditional probability relationship is:
 
 \[
 \text{Precision}=
@@ -468,90 +468,90 @@ Thay đổi **tỷ lệ gian lận thực tế (base rate/prevalence)** có th�
 {\text{TPR}\cdot\pi+\text{FPR}\cdot(1-\pi)},
 \]
 
-trong đó \(\pi\) là tỷ lệ dương thực tế. Khi \(\pi\) giảm, precision thường giảm nếu TPR và FPR không đổi. Cũng cần giám sát **data drift**, **concept drift**, chất lượng nhãn phản hồi và thay đổi trong chi phí nghiệp vụ; các thay đổi này có thể khiến ngưỡng hoặc mô hình cũ không còn phù hợp.
+where \(\pi\) is true positive prevalence. As \(\pi\) drops, precision typically falls if TPR and FPR remain fixed. Also monitor **data drift**, **concept drift**, feedback-label quality, and business cost shifts; any of these can invalidate old thresholds or models.
 
-Nếu chỉ thu thập nhãn chi tiết cho các giao dịch bị cảnh báo, hệ thống có thể **thiếu nhãn đáng tin cho những giao dịch bị bỏ qua**. Khi đó ước lượng FN/recall bị sai lệch nếu mặc định mọi giao dịch không bị kiểm tra đều bình thường. Cần có cơ chế xác minh hoặc quy trình đánh giá thích hợp để tránh sai lệch quan sát.
+If detailed labels are collected only for flagged transactions, the system may **lack trustworthy labels for passed transactions**. Estimating FN/recall then becomes biased if all unreviewed transactions are assumed normal. Verification sampling or dedicated audit workflows are needed to avoid selection bias.
 
-## 11. Những lựa chọn metric dễ gây nhầm lẫn
+## 11. Misleading Metric Choices
 
-| Ngộ nhận | Vấn đề | Cách xử lý |
+| Misconception | Problem | Remedy |
 |---|---|---|
-| “Accuracy cao nhất là mô hình tốt nhất” | Accuracy bị chi phối bởi lớp phổ biến | Xem confusion matrix, chi phí và ràng buộc |
-| “Precision cao đồng nghĩa phát hiện tốt” | Có thể chỉ cảnh báo vài mẫu rất chắc chắn và bỏ sót nhiều sự kiện | Xem thêm recall, FN và số cảnh báo |
-| “Recall 100% luôn lý tưởng” | Có thể đạt bằng cách báo mọi mẫu là dương, gây vô số FP | Xem FPR, precision, chi phí FP và năng lực xử lý |
-| “F1 đã cân bằng mọi lợi ích” | F1 không biết độ lớn chi phí, độ nghiêm trọng từng trường hợp | Dùng ma trận chi phí hoặc ràng buộc nghiệp vụ |
-| “ROC-AUC cao thì ngưỡng nào cũng tốt” | AUC gộp khả năng xếp hạng qua nhiều ngưỡng | Đo lại metric và chi phí ngay tại ngưỡng triển khai |
-| “Điểm 0,9 có nghĩa là xác suất 90%” | Điểm số chưa chắc là xác suất được hiệu chuẩn | Kiểm tra calibration và đơn vị đầu ra |
-| “Có thể chọn ngưỡng bằng test rồi công bố test” | Đã dùng test để tối ưu; đánh giá không còn độc lập | Chọn trên validation, giữ test cho đánh giá cuối |
-| “Dự báo lệch 20 theo hai hướng gây cùng thiệt hại” | Dự báo thiếu và thừa có thể có giá khác nhau | Đo chi phí bất đối xứng hoặc dùng loss phù hợp |
+| "Highest accuracy means best model" | Accuracy is dominated by majority class | Inspect confusion matrix, costs, and constraints |
+| "High precision means great detection" | Model may flag only a few obvious cases and miss many events | Check recall, FN, and alert volume |
+| "100% recall is always ideal" | Achievable by flagging everything, flooding FPs | Check FPR, precision, FP cost, and review capacity |
+| "F1 balances all trade-offs" | F1 ignores error magnitudes and case severity | Use a cost matrix or business constraints |
+| "High ROC-AUC means any threshold works" | AUC aggregates ranking across all thresholds | Re-measure metrics and costs at the deployment threshold |
+| "A score of 0.9 means 90% probability" | Raw scores may not be calibrated probabilities | Check calibration and output units |
+| "Pick threshold on test and publish test score" | Test was used for optimization; evaluation is no longer independent | Select on validation, keep test for final measurement |
+| "Missing by 20 up or down causes equal harm" | Under- and over-forecasting can have different costs | Measure asymmetric cost or use matching loss |
 
-Một thước đo chỉ hữu ích khi **định nghĩa nhãn**, **đơn vị dữ liệu**, **thời điểm dự đoán**, **cách gộp kết quả** và **chi phí lỗi** được mô tả nhất quán. Những điểm này kết nối trực tiếp tư duy tính toán, logic điều kiện, thuật toán tối ưu và cấu trúc dữ liệu (bảng thống kê, ma trận nhầm lẫn, danh sách điểm số) với hành vi của chương trình thực tế.
+A metric is only useful when **label definitions**, **data units**, **prediction timestamps**, **aggregation rules**, and **error costs** are specified consistently. These details tie computational thinking, conditional logic, optimization algorithms, and data structures (summary tables, confusion matrices, score lists) directly to real program behavior.
 
-## 12. Tình huống tự luyện
+## 12. Self-Practice Scenarios
 
-### Tình huống 1 — So sánh precision và recall
+### Scenario 1 — Comparing Precision and Recall
 
-Một mô hình kiểm tra 1.000 tin nhắn, trong đó 50 tin rác. Mô hình xác định đúng 40 tin rác và báo nhầm 20 tin bình thường. Hãy tính TP, FP, FN, TN, precision, recall và accuracy.
+A model inspects 1,000 messages, of which 50 are spam. It correctly catches 40 spam messages and falsely flags 20 normal messages. Compute TP, FP, FN, TN, precision, recall, and accuracy.
 
-**Đáp án gợi ý:**
+**Suggested answer:**
 
 - \(TP=40\), \(FP=20\), \(FN=50-40=10\), \(TN=950-20=930\).
-- Precision \(=40/(40+20)\approx66{,}67\%\).
+- Precision \(=40/(40+20)\approx66.67\%\).
 - Recall \(=40/(40+10)=80\%\).
 - Accuracy \(=(40+930)/1000=97\%\).
 
-Accuracy rất cao nhưng hơn một phần ba các tin bị đánh dấu là rác thực tế là tin bình thường.
+Accuracy looks very high, yet over one-third of messages flagged as spam are actually normal.
 
-### Tình huống 2 — Chọn theo chi phí
+### Scenario 2 — Choosing by Cost
 
-Hai mô hình cùng được đánh giá trên tập dữ liệu. Mô hình X tạo \(FP=30\), \(FN=2\). Mô hình Y tạo \(FP=5\), \(FN=8\). Một FP tốn 2.000 đồng, một FN tốn 100.000 đồng. Giả sử TP và TN không có chi phí bổ sung. Chọn mô hình nào?
+Two models are evaluated on the same dataset. Model X yields \(FP=30\), \(FN=2\). Model Y yields \(FP=5\), \(FN=8\). One FP costs 2,000 VND and one FN costs 100,000 VND. Assume TP and TN add zero cost. Which model should be chosen?
 
-**Đáp án gợi ý:**
+**Suggested answer:**
 
 \[
-C_X=30(2\,000)+2(100\,000)=260\,000\text{ đồng},
+C_X=30(2\,000)+2(100\,000)=260\,000\text{ VND},
 \]
 
 \[
-C_Y=5(2\,000)+8(100\,000)=810\,000\text{ đồng}.
+C_Y=5(2\,000)+8(100\,000)=810\,000\text{ VND}.
 \]
 
-X có chi phí thấp hơn 550.000 đồng trong giả định này. Trước khi triển khai vẫn phải kiểm tra giới hạn số cảnh báo và khả năng chi phí thực tế khác giữa các trường hợp.
+X costs 550,000 VND less under these assumptions. Before deploying, still check alert-volume caps and whether real costs vary across cases.
 
-### Tình huống 3 — Nhu cầu tồn kho
+### Scenario 3 — Inventory Demand
 
-Nhu cầu thực là 100 sản phẩm. Mô hình A dự báo 80, mô hình B dự báo 120. Chi phí thiếu hàng mỗi sản phẩm là 50.000 đồng; chi phí tồn kho dư mỗi sản phẩm là 10.000 đồng. Cả hai có sai số tuyệt đối là 20. Mô hình nào tốt hơn theo chi phí?
+Actual demand is 100 units. Model A forecasts 80; Model B forecasts 120. Shortage costs 50,000 VND per unit; excess inventory costs 10,000 VND per unit. Both have an absolute error of 20. Which model is better by cost?
 
-**Đáp án gợi ý:** A thiếu 20 sản phẩm, tốn 1.000.000 đồng. B dư 20 sản phẩm, tốn 200.000 đồng. Với mô hình chi phí đơn giản đã cho, **B tốt hơn** dù MAE giống nhau.
+**Suggested answer:** A is short 20 units, costing 1,000,000 VND. B has 20 excess units, costing 200,000 VND. Under this simple cost model, **B is better** despite identical MAE.
 
-### Tình huống 4 — Thay đổi tỷ lệ sự kiện
+### Scenario 4 — Changing Event Rate
 
-Mô hình có recall 90%, FPR 2%. Khi tỷ lệ dương thực tế giảm từ 10% xuống 1%, precision sẽ thay đổi ra sao nếu hai tỷ lệ trên giữ nguyên?
+A model has 90% recall and 2% FPR. When true positive prevalence drops from 10% to 1%, how does precision change if those two rates remain constant?
 
-**Đáp án gợi ý:** Dùng công thức ở mục 10:
+**Suggested answer:** Using the formula from Section 10:
 
 \[
 P_{10\%}=
-\frac{0{,}9\cdot0{,}1}{0{,}9\cdot0{,}1+0{,}02\cdot0{,}9}
-\approx83{,}33\%,
+\frac{0.9\cdot0.1}{0.9\cdot0.1+0.02\cdot0.9}
+\approx83.33\%,
 \]
 
 \[
 P_{1\%}=
-\frac{0{,}9\cdot0{,}01}{0{,}9\cdot0{,}01+0{,}02\cdot0{,}99}
-\approx31{,}25\%.
+\frac{0.9\cdot0.01}{0.9\cdot0.01+0.02\cdot0.99}
+\approx31.25\%.
 \]
 
-Precision giảm mạnh dù recall và FPR giữ nguyên. Vì vậy, khi đánh giá mô hình sự kiện hiếm, **tỷ lệ lớp trong dữ liệu đánh giá phải phù hợp với thực tế vận hành** hoặc phải được hiệu chỉnh và diễn giải rõ.
+Precision drops sharply even though recall and FPR stay unchanged. Therefore, when evaluating rare-event models, **class prevalence in evaluation data must match operational reality** or results must be adjusted and interpreted carefully.
 
-## 13. Checklist trước khi quyết định triển khai
+## 13. Pre-Deployment Checklist
 
-1. Đã mô tả **đơn vị, thời điểm dự đoán, định nghĩa nhãn dương và hành động sau dự đoán** chưa?
-2. Đã xác định hậu quả của **FP, FN**, cùng chi phí TP/TN nếu cần, và so sánh với baseline chưa?
-3. Đã chọn **metric chính** theo mục tiêu, kèm các metric phụ và giới hạn vận hành chưa?
-4. Đã quyết định **ngưỡng, số cảnh báo hoặc top-k** bằng validation, rồi đánh giá trên test độc lập chưa?
-5. Đã báo cáo **confusion matrix, số lượng thực tế, tỷ lệ lớp, độ không chắc chắn và phân đoạn quan trọng** chưa?
-6. Nếu dùng xác suất để tính chi phí kỳ vọng, đã kiểm tra **calibration** chưa?
-7. Đã xác định cách giám sát **phân phối dữ liệu, chất lượng nhãn, chi phí và năng lực xử lý** sau triển khai chưa?
+1. Have **prediction unit, prediction timestamp, positive label definition, and post-prediction action** been documented?
+2. Have consequences of **FP and FN** (plus TP/TN costs if relevant) been defined and compared against a baseline?
+3. Was a **primary metric** chosen per objective, alongside secondary metrics and operational limits?
+4. Were **thresholds, alert caps, or top-k** selected on validation, then verified on an independent test set?
+5. Were **confusion matrix, raw counts, class prevalence, uncertainty, and critical segments** reported?
+6. If probabilities drive expected-cost calculations, has **calibration** been checked?
+7. Is monitoring defined for **data distribution, label quality, costs, and review capacity** post-deployment?
 
-**Nguyên tắc cốt lõi:** không có một thước đo duy nhất tốt cho mọi bài toán AI. Hãy bắt đầu từ quyết định cần đưa ra, lượng hóa hoặc giới hạn hậu quả của từng kiểu sai, rồi chọn metric và ngưỡng phù hợp với dữ liệu và điều kiện vận hành. Một mô hình tạo ra ít lỗi theo thống kê chưa chắc là mô hình đưa ra **những quyết định hữu ích nhất**.
+**Core principle:** there is no single best metric for every AI task. Start from the decision to be made, quantify or bound the harm of each error type, and then pick metrics and thresholds suited to the data and operating constraints. A model that makes fewer statistical errors is not automatically the model that drives **the most useful decisions**.

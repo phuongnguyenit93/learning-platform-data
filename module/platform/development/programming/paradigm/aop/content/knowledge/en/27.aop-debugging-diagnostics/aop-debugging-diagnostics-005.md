@@ -1,101 +1,101 @@
-# Phân biệt pointcut không khớp và lời gọi không đi qua proxy trong AOP
+# Distinguishing Pointcut Mismatches from Calls Bypassing the Proxy in AOP
 
-## 1. Vấn đề: cùng không thấy advice, nhưng có hai nguyên nhân khác nhau
+## 1. The Problem: Same Missing Advice, Two Different Root Causes
 
-Khi một advice không xuất hiện trong log hoặc một kiểm tra cắt ngang không chạy, kết luận “pointcut viết sai” có thể dẫn đến sửa nhầm chỗ. Với AOP dùng proxy/interceptor, một lời gọi chỉ đi qua advice khi **thực sự chạm tới đường chặn** và **được bộ chọn join point/pointcut chấp nhận**. Hai lỗi cần phân biệt:
+When an advice fails to appear in logs or a cross-cutting check does not run, concluding "the pointcut is written wrong" can lead to fixing the wrong layer. In proxy/interceptor-based AOP, a call passes through advice only when it **actually hits the interception boundary** and **is accepted by the join point/pointcut matcher**. Two failures must be distinguished:
 
-1. **Pointcut không khớp:** lời gọi **đã đi vào** proxy/interceptor nhưng phép chọn không áp dụng advice cho sự kiện này; có thể sai tên/phạm vi phương thức, sai loại join point, điều kiện annotation/tham số không đạt, hoặc loại sự kiện không được hỗ trợ.
-2. **Lời gọi không đi qua proxy:** phương thức đích vẫn chạy nhưng caller nắm tham chiếu đối tượng gốc, gọi nội bộ trên `this`, đi theo nhánh bỏ qua wrapper hoặc chạy ở nơi chưa được chặn. Pointcut có thể đúng với phương thức ấy, nhưng không có cơ hội được đánh giá trên đường gọi thực tế.
+1. **Pointcut mismatch:** the call **entered** the proxy/interceptor, yet selection did not apply the advice to this event—possibly due to wrong method name/scope, wrong join point kind, unmet annotation/argument conditions, or an unsupported event type.
+2. **Call bypassing the proxy:** the target method still ran, yet the caller held a raw target reference, made an internal `this` call, took a branch bypassing the wrapper, or executed where no interception was installed. The pointcut may match that method, yet it never had a chance to be evaluated along the actual call path.
 
-Cần thêm trạng thái thứ ba: **đã đến interceptor, matcher báo khớp, nhưng advice vẫn không chạy**. Đây là lỗi ở cấu hình advice/chuỗi interceptor, thứ tự, điều kiện runtime, nhánh exception hoặc bản thân cơ chế quan sát; không nên ép thành một trong hai kết luận trên.
+A third state must be added: **the call reached the interceptor and the matcher reported a match, yet advice still did not run**. This is a failure in advice configuration/interceptor chain, ordering, runtime conditions, exception paths, or the observation mechanism itself; do not force it into either of the first two conclusions.
 
-> Phạm vi bài: các khái niệm Aspect-Oriented Programming (AOP) nói chung, đặc biệt là **proxy-based AOP** so với **weaving vào mã**. Không có một quy tắc hoạt động duy nhất áp dụng cho mọi bộ công cụ AOP.
+> Scope of this lesson: general Aspect-Oriented Programming (AOP) concepts, especially **proxy-based AOP** versus **code weaving**. No single execution rule applies identically to every AOP toolset.
 
-## 2. Mô hình hai tầng: bắt được lời gọi rồi mới chọn advice
+## 2. Two-Layer Model: Intercept the Call First, Then Select Advice
 
-Một pipeline AOP dựa trên proxy có dạng khái niệm:
+A proxy-based AOP pipeline conceptually looks like:
 
 ```text
 Caller
   |
   v
-Reference đến proxy? -- KHÔNG --> Target.method() (không có proxy interception)
+Reference to proxy? -- NO --> Target.method() (no proxy interception)
   |
- CÓ
+ YES
   v
 Proxy / interception boundary
   |
   v
-Có nhận được loại lời gọi này? -- KHÔNG --> không tạo join point phù hợp
+Is this call type interceptable? -- NO --> no matching join point created
   |
- CÓ
+ YES
   v
-Đánh giá pointcut / matcher
+Evaluate pointcut / matcher
   |
-  +-- FALSE --> Target.method() (bỏ qua advice tương ứng)
+  +-- FALSE --> Target.method() (corresponding advice skipped)
   |
  TRUE
   v
-Advice chain --> proceed / gọi Target.method()
+Advice chain --> proceed / invoke Target.method()
 ```
 
-Phân biệt các khái niệm:
+Distinguishing concepts:
 
-| Khái niệm | Vai trò và ý nghĩa khi chẩn đoán |
+| Concept | Role and Diagnostic Meaning |
 | --- | --- |
-| **Target** | Đối tượng chứa logic nghiệp vụ; gọi trực tiếp target có thể hoàn toàn bỏ qua proxy. |
-| **Proxy** | Đối tượng trung gian đóng vai trò điểm đi vào interception; tên biến là `service` không chứng minh nó là proxy. |
-| **Join point** | Sự kiện có thể tác động: gọi phương thức, thực thi phương thức, đọc/ghi trường, khởi tạo... tùy mô hình AOP. |
-| **Pointcut** | Quy tắc nhận diện một tập join point, có thể gồm điều kiện tĩnh và runtime. |
-| **Advice** | Đoạn xử lý `before`, `after`, `around`... được gắn vào join point đã chọn. |
-| **Weaving** | Cách đưa hành vi AOP vào luồng thực thi, ví dụ biến đổi bytecode hoặc can thiệp trong biên dịch/nạp lớp. |
+| **Target** | Object containing business logic; calling the target directly can completely bypass the proxy. |
+| **Proxy** | Intermediary object serving as the entry point to interception; a variable named `service` does not prove it is a proxy. |
+| **Join point** | Interceptable event: method call, method execution, field read/write, initialization, etc., depending on the AOP model. |
+| **Pointcut** | Rule identifying a set of join points, potentially including static and runtime conditions. |
+| **Advice** | `before`, `after`, `around`, etc. logic attached to selected join points. |
+| **Weaving** | Mechanism for injecting AOP behavior into execution flow, such as bytecode transformation or compile/load-time intervention. |
 
-**Công thức tư duy:** trong mô hình proxy, thiếu advice có thể do **đường gọi không được chặn** hoặc **interceptor có chạy nhưng pointcut không chọn**. Vì vậy, dấu hiệu “không thấy dòng log của advice” **không đủ** để phân biệt.
+**Mental formula:** in a proxy model, missing advice can result from **the call path not being intercepted** or **the interceptor running while the pointcut does not select it**. Therefore, the symptom "advice log line missing" **is insufficient** to tell them apart.
 
-Một hệ thống có thể đánh giá pointcut sớm để quyết định có tạo proxy hay không; không phải mọi bộ công cụ đều gọi bộ matcher trên **mọi** lần invocation. Sơ đồ trên biểu diễn các điều kiện logic, không khẳng định thứ tự triển khai nội bộ của mọi thư viện.
+Some systems evaluate pointcuts early to decide whether to create a proxy at all; not every tool invokes the matcher on **every** invocation. The diagram above shows logical conditions, not a claim about every library's internal implementation order.
 
-## 3. Trường hợp A — điểm vào đã được chặn, pointcut không khớp
+## 3. Case A — Entry Point Intercepted, Pointcut Does Not Match
 
-Một số nguyên nhân thường gặp:
+Common causes include:
 
-### 3.1. Sai signature, phạm vi hoặc kiểu phương thức
+### 3.1. Wrong Signature, Scope, or Method Kind
 
-Pointcut dự kiến chọn `InvoiceService.submit(..)` nhưng code gọi `InvoiceService.preview(..)`; hoặc đối tượng nằm ở package khác; hoặc chữ ký có overload khác kiểu tham số/kiểu trả về. Tên method tương tự nhau chưa chứng minh cùng một signature.
+The pointcut expects `InvoiceService.submit(..)` while code calls `InvoiceService.preview(..)`; or the object lives in another package; or the overload has different parameter/return types. Similar method names do not prove identical signatures.
 
-Kiểm tra **tên lớp khai báo**, method name, parameter types, kiểu trả về, modifier, và loại join point đúng với DSL đang dùng. Với generic, Java có thể sinh **bridge method** để duy trì tương thích type erasure; compiler-generated member cũng cần được tính đến nếu matcher hoặc weaver quan sát các method đó.
+Check **declaring class name**, method name, parameter types, return type, modifiers, and join point kind in the exact DSL used. With generics, Java may generate **bridge methods** to preserve type-erasure compatibility; compiler-generated members must also be considered if the matcher or weaver observes them.
 
-### 3.2. Nhầm `call` và `execution`
+### 3.2. Confusing `call` and `execution`
 
-Trong mô hình AOP hỗ trợ hai loại join point này:
+In AOP models supporting both join point kinds:
 
-- `call` là sự kiện tại **vị trí thực hiện lời gọi** (caller); cần vị trí gọi thuộc vùng được weave/quan sát.
-- `execution` là sự kiện tại **việc thực thi thân phương thức** (callee); cần thân phương thức tương ứng được weave/quan sát.
+- `call` is the event at the **call site** (caller); the call location must be inside the woven/observed area.
+- `execution` is the event at **method body execution** (callee); the method body must be woven/observed.
 
-Ví dụ ký pháp pointcut kiểu AspectJ, **chỉ để đọc ý nghĩa**, không phải chương trình Java độc lập:
+Illustrative AspectJ-style pointcut notation, **for reading semantics only**, not a standalone Java program:
 
 ```java
-// Chọn vị trí gọi process(...) trong mã được weave:
+// Selects call sites invoking process(...) in woven code:
 call(* demo.Payments.process(..))
 
-// Chọn nơi thực thi thân process(...) trong mã được weave:
+// Selects execution of process(...) body in woven code:
 execution(* demo.Payments.process(..))
 ```
 
-Một ứng dụng chỉ instrument phương thức thực thi không tự nhiên tạo ra mọi join point `call` tại các caller, và ngược lại. Nếu nền tảng interception chỉ hỗ trợ method invocation trên proxy, cú pháp `call`/`execution` của công cụ weaving cũng không được mặc định hỗ trợ. Chẩn đoán phải bắt đầu từ tập join point **thực tế được AOP engine cung cấp**.
+An engine instrumenting only method execution does not automatically synthesize `call` join points at every caller, and vice versa. If an interception platform only supports proxy method invocation, `call`/`execution` weaving syntax is not supported by default either. Diagnosis must start from the join point set **actually provided by the AOP engine**.
 
-### 3.3. Điều kiện annotation, đối tượng hoặc đối số không đạt
+### 3.3. Annotation, Target Object, or Argument Conditions Unmet
 
-Pointcut có thể bị ràng buộc bởi annotation, subtype, trạng thái runtime hoặc giá trị tham số. Chẳng hạn, matcher yêu cầu một annotation trên **implementation method**, còn phép tra cứu metadata lại được thực hiện trên **interface method** (hoặc chiều ngược lại). Annotation không phải lúc nào cũng được kế thừa/hiển thị theo cách mà người viết pointcut dự đoán.
+A pointcut may be constrained by annotations, subtypes, runtime state, or argument values. For example, the matcher looks for an annotation on the **implementation method**, while metadata lookup reads the **interface method** (or vice versa). Annotations are not always inherited or exposed the way pointcut authors expect.
 
-Một pointcut có thể khớp với một overload nhưng không khớp overload khác; với runtime type conditions, cùng một method cũng có thể khớp ở lần gọi này và không khớp ở lần gọi khác. Khi điều tra, ghi rõ cả **static signature**, **runtime receiver**, **args**, loại pointcut và vị trí metadata được đọc.
+A pointcut may match one overload and not another; with runtime type conditions, the same method may match on one call and not on another. When investigating, record **static signature**, **runtime receiver**, **args**, pointcut kind, and where metadata is read.
 
-### 3.4. Điều kiện loại trừ quá rộng hoặc thiếu điều kiện
+### 3.4. Overly Broad Exclusions or Missing Conditions
 
-Các phủ định kiểu `!within(...)`, phạm vi package, cflow và điều kiện loại trừ có thể khiến đúng method bị loại. Khi đọc biểu thức phức tạp, hãy tách nó thành từng vế và ghi kết quả từng vế đối với **một join point cụ thể**. Tối giản biểu thức trong phép thử nhỏ là cách xác minh hiệu quả, nhưng bản cuối phải giữ chính xác ranh giới nghiệp vụ.
+Negations like `!within(...)`, package scopes, `cflow`, and exclusion predicates can filter out the exact method. When reading complex expressions, split them into clauses and record each clause's result for **one concrete join point**. Simplifying the expression in a small test verifies effectively, though the final version must preserve exact business boundaries.
 
-### 3.5. Làm thế nào chứng minh thật sự là lỗi match?
+### 3.5. How to Prove It Truly Is a Match Failure
 
-Đặt một log chẩn đoán **ở biên interceptor**, **trước khi áp dụng điều kiện pointcut**, chẳng hạn:
+Place a diagnostic log **at the interceptor boundary**, **before pointcut evaluation**, for example:
 
 ```text
 interceptor.enter method=preview
@@ -103,55 +103,55 @@ pointcut.evaluate method=preview result=false
 target.enter method=preview
 ```
 
-Đây là bằng chứng lời gọi đã đi qua interceptor; chỉ có điều advice không được chọn. Nếu bộ công cụ không phơi bày matcher trực tiếp, tạo một interceptor “bắt mọi lời gọi hỗ trợ” **tạm thời**, có phạm vi hẹp và dấu vết tối thiểu, rồi so sánh. Không cần dựa vào log bên trong advice đang mất tích.
+This proves the call passed through the interceptor; the advice simply was not selected. If the toolset does not expose the matcher directly, create a **temporary**, narrow-scope interceptor that "matches all supported calls" with minimal tracing, and compare. You do not need to rely on logs inside the missing advice.
 
-## 4. Trường hợp B — lời gọi bỏ qua proxy/interception boundary
+## 4. Case B — Call Bypasses the Proxy/Interception Boundary
 
-Một proxy theo kiểu **ủy quyền** thường giữ một đối tượng target bên trong. Caller gọi phương thức qua proxy để vào advice; caller gọi trực tiếp target thì đi thẳng tới nghiệp vụ.
+A **delegating** proxy usually holds an inner target object. Callers invoking methods through the proxy enter advice; callers invoking the target directly go straight to business logic.
 
-### 4.1. Caller giữ tham chiếu target thô
+### 4.1. Caller Holds a Raw Target Reference
 
 ```text
-Client -> proxy.process()  -> interceptor -> advice (nếu match) -> target.process()
+Client -> proxy.process()  -> interceptor -> advice (if match) -> target.process()
 Client -> target.process() -------------------------------> target.process()
 ```
 
-Cùng `target.process()` được thực thi ở cả hai đường; chỉ đường đầu tạo cơ hội cho proxy advice. Những nơi dễ giữ sai tham chiếu: tự tạo target bằng `new` rồi chuyển đi, expose target qua field/getter, đăng ký callback bằng target, hoặc một đối tượng khác đã nhận target trước khi lớp proxy được bọc vào.
+The same `target.process()` runs on both paths; only the first path creates an opportunity for proxy advice. Common places raw references leak: instantiating targets with `new` and passing them around, exposing targets via fields/getters, registering callbacks with `target`, or another object receiving `target` before the proxy wrapper was applied.
 
-Để xác minh, kiểm tra đối tượng thực sự mà **caller nhận** tại thời điểm gọi, không chỉ biến được đặt tên “proxy” ở đoạn cấu hình.
+To verify, inspect the object actually **held by the caller** at call time, not just a variable named "proxy" in configuration code.
 
-### 4.2. Self-invocation trên `this`
+### 4.2. Self-Invocation via `this`
 
-Trong một proxy ủy quyền, khi `proxy.outer()` chuyển tới `target.outer()`, bên trong `target.outer()` có thể gọi `this.inner()`. Lệnh `this.inner()` thực thi trên target, **không quay lại proxy**; advice trên `inner` có thể vắng mặt dù pointcut chọn đúng `inner`.
+In a delegating proxy, when `proxy.outer()` delegates to `target.outer()`, inside `target.outer()` it may call `this.inner()`. `this.inner()` executes directly on the target, **never returning through the proxy**; advice on `inner` can be absent even when the pointcut matches `inner`.
 
 ```text
 proxy.outer()
-  -> interceptor thấy outer
+  -> interceptor sees outer
      -> target.outer()
-        -> this.inner()   // gọi thẳng trong target, không qua proxy
+        -> this.inner()   // direct call inside target, bypasses proxy
 ```
 
-Đây là tình huống kinh điển để tạo phép thử **cùng một phương thức**: gọi `proxy.inner()` có advice, còn gọi `proxy.outer()` làm `this.inner()` chạy mà không có advice của inner.
+This is a classic way to test **the same method**: `proxy.inner()` runs advice, whereas `proxy.outer()` causes `this.inner()` to run without `inner`'s advice.
 
-**Giới hạn quan trọng:** self-invocation **không luôn luôn** bypass AOP ở mọi cơ chế. Weaving tại `execution` của phương thức có thể chặn được lời gọi nội bộ vì instrumentation ở thân phương thức. Một proxy **kế thừa và override** cũng có semantics khác proxy **ủy quyền**; lời gọi ảo trên `this` có thể đi qua override nếu receiver thực sự là subclass proxy. Hãy kiểm tra cơ chế cụ thể và tham chiếu thực tế trước khi chẩn đoán.
+**Important caveat:** self-invocation **does not always** bypass AOP in every mechanism. Bytecode weaving at method `execution` can intercept internal calls because instrumentation sits in the method body. An **inheritance/override** proxy also has different semantics from a **delegation** proxy; virtual calls on `this` may hit the override if the runtime receiver is actually the subclass proxy. Check the specific mechanism and actual runtime references before diagnosing.
 
-### 4.3. Giới hạn kiểu proxy và method
+### 4.3. Proxy Type and Method Limitations
 
-Với `java.lang.reflect.Proxy` trong JDK, proxy thực hiện **các interface được khai báo**; một method chỉ có trên concrete class nhưng không có trong interface tương ứng không thể được gọi qua biến interface proxy đó. Phương thức `Object` (như `equals`, `hashCode`, `toString`) có các quy tắc dispatch riêng cần xét khi logging/đo lường.
+With `java.lang.reflect.Proxy` in the JDK, the proxy implements **declared interfaces**; a method existing only on the concrete class and absent from the interface cannot be called via that interface proxy variable. `Object` methods (`equals`, `hashCode`, `toString`) also follow distinct dispatch rules worth checking during logging/metrics.
 
-Với proxy kiểu subclass/override, `final` method không thể được override, `private` method không thể bị override, `static` method không phải virtual dispatch, constructor không phải một method instance để override. Nhưng đừng khái quát rằng “method final không bao giờ được aspect can thiệp”: một **interface-based delegation proxy** vẫn có thể intercept lời gọi trước khi ủy quyền tới implementation có method final; cơ chế weaving vào bytecode cũng có khả năng khác.
+With subclass/override proxies, `final` methods cannot be overridden, `private` methods cannot be overridden, `static` methods are not virtually dispatched, and constructors are not instance methods to override. Yet do not generalize that "`final` methods can never have advice": an **interface-based delegation proxy** can still intercept calls before delegating to an implementation with a `final` method; bytecode weaving has different capabilities too.
 
-Một số interceptor chặn ở biên method, không chặn field access, constructor execution hoặc call site. Nếu thao tác cần theo dõi nằm ngoài tập join point hỗ trợ, phải đổi cơ chế AOP hoặc thiết kế điểm chặn — việc sửa chuỗi ký tự pointcut có thể không giải quyết được.
+Some interceptors act only at method boundaries and do not intercept field access, constructor execution, or call sites. If the operation to monitor lies outside the supported join point set, you must change the AOP mechanism or interception design—editing the pointcut string alone may not solve it.
 
-### 4.4. Không nên đánh đồng “không qua proxy” với “không có weaving”
+### 4.4. Do Not Equate "Not Through Proxy" with "No Weaving"
 
-Với AOP dùng bytecode weaving, advice có thể được chèn vào `execution` của một phương thức. Khi đó lời gọi đến từ target, từ `this`, hoặc qua tham chiếu bất kỳ vẫn có thể gặp advice **nếu phương thức được weave và join point khớp**. Điều tra kiểu weaving cần kiểm tra lớp đã biến đổi, classloader, thời điểm load, cấu hình weave, thay vì chỉ kiểm tra có proxy hay không.
+With bytecode-weaving AOP, advice can be inserted into method `execution`. Then calls from the target, from `this`, or through any reference can still encounter advice **if the method is woven and the join point matches**. Investigating weaving requires checking transformed classes, classloaders, load timing, and weave configs rather than only checking for proxies.
 
-## 5. Ví dụ Java 17 chạy độc lập: tách hai lỗi chỉ bằng một phép thử
+## 5. Standalone Java 17 Example: Separating Both Failures in One Test
 
-Ví dụ dưới đây tự xây một **interface delegation proxy** bằng Java Reflection. Đây là mô phỏng nguyên tắc AOP: `interceptor` là nơi quan sát lời gọi, điều kiện `method.getName().equals("detail")` đóng vai trò pointcut, và dòng `advice: detail` đại diện cho advice.
+The example below builds an **interface delegation proxy** using Java Reflection. It models AOP principles: `interceptor` observes calls, `method.getName().equals("detail")` acts as the pointcut, and `advice: detail` represents the advice.
 
-Lưu toàn bộ mã thành **`ProxyDiagnosisDemo.java`**:
+Save the full code as **`ProxyDiagnosisDemo.java`**:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -168,7 +168,7 @@ public final class ProxyDiagnosisDemo {
         @Override
         public void entry() {
             System.out.println("target.entry");
-            detail(); // self-invocation trên target, không qua proxy ủy quyền
+            detail(); // self-invocation on target, not through delegating proxy
         }
 
         @Override
@@ -218,14 +218,14 @@ public final class ProxyDiagnosisDemo {
 }
 ```
 
-Biên dịch và chạy (JDK 17 trở lên):
+Compile and run (JDK 17+):
 
 ```bash
 javac ProxyDiagnosisDemo.java
 java ProxyDiagnosisDemo
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 1. proxy.skipped()
@@ -243,173 +243,173 @@ target.entry
 target.detail
 ```
 
-**Diễn giải từng ca:**
+**Interpreting each case:**
 
-1. `proxy.skipped()`: interceptor **đã chạy** (có dòng `interceptor`) nhưng matcher trả `false`; đây là **pointcut không khớp**.
-2. `proxy.detail()`: interceptor chạy, matcher `true`, advice chạy; đây là **đường chuẩn** để chứng minh method `detail` *có thể* được advice bắt.
-3. `target.detail()`: chỉ có `target.detail`, **không có `interceptor`**; cùng method `detail` có khả năng khớp nhưng caller đi **thẳng vào target**, tức bypass proxy.
-4. `proxy.entry()`: interceptor thấy `entry`, matcher `false` nên không có advice trên `entry`; trong thân `entry`, `this.detail()` chạy trực tiếp trên target, do đó **không thấy** dòng interceptor riêng của `detail` dù nó là method được chọn khi gọi qua proxy. Một lần gọi này minh họa cả việc `entry` không khớp và self-invocation của `detail` bypass proxy.
+1. `proxy.skipped()`: interceptor **ran** (printed `interceptor`) yet matcher returned `false`; this is a **pointcut mismatch**.
+2. `proxy.detail()`: interceptor ran, matcher `true`, advice ran; this is the **baseline** proving `detail` *can* be caught by advice.
+3. `target.detail()`: only `target.detail`, **no `interceptor`**; the same matchable method was called **directly on the target**, i.e., proxy bypass.
+4. `proxy.entry()`: interceptor saw `entry`, matcher `false` so no advice on `entry`; inside `entry`, `this.detail()` runs directly on `target`, so **no** separate interceptor line for `detail` appears even though it is selected when invoked via proxy. This single call illustrates both `entry` mismatching and `detail` self-invocation bypassing the proxy.
 
-Điểm thú vị: `method.invoke(target, ...)` chuyển cuộc gọi từ proxy sang target. Khi code của target gọi một method khác bằng `this`, nó không quay lại InvocationHandler. Mã tự động bỏ nguyên nhân do cấu hình môi trường cụ thể, giúp quan sát riêng cơ chế.
+Interesting detail: `method.invoke(target, ...)` transfers the call from proxy to target. When target code calls another method via `this`, it does not return to `InvocationHandler`. Self-contained code removes environment-specific config variables, isolating the mechanism cleanly.
 
-**Cần nhớ giới hạn ví dụ:** đây là `java.lang.reflect.Proxy` chuẩn của JDK, không phải một engine AOP hoàn chỉnh. Nó chỉ chứng minh quy tắc về điểm vào, matcher và self-invocation ở proxy ủy quyền. `Proxy` chỉ định nghĩa chặn lời gọi thông qua các interface được liệt kê; không thể dùng nó để suy luận trực tiếp về bytecode weaving.
+**Remember the example's limits:** this is standard JDK `java.lang.reflect.Proxy`, not a complete AOP engine. It only demonstrates boundary, matcher, and self-invocation rules for a delegating proxy. `Proxy` only defines call interception through listed interfaces; it cannot be used to infer directly about bytecode weaving.
 
-## 6. Ma trận kiểm chứng phân biệt nguyên nhân
+## 6. Verification Matrix to Distinguish Causes
 
-Đừng kiểm tra mỗi ca “đang lỗi”. Tạo bốn đường gọi trên **cùng method cần quan sát**, nếu kiến trúc cho phép:
+Do not test only the "broken" case. Construct four call paths on **the same target method**, if architecture permits:
 
-| Ca thử | Đường gọi | Interceptor probe | Pointcut | Kết luận |
+| Test Case | Call Path | Interceptor Probe | Pointcut | Conclusion |
 | --- | --- | --- | --- | --- |
-| A | Gọi method khớp qua proxy | Có | true | Advice phải có cơ hội chạy; nếu không, kiểm tra advice chain/activation. |
-| B | Gọi method không khớp qua proxy | Có | false | Chứng cứ của **pointcut mismatch**, không phải bypass. |
-| C | Gọi method khớp trực tiếp target | Không | Không được đánh giá ở biên proxy | Chứng cứ của **bypass proxy** cho đường gọi đó. |
-| D | Gọi qua proxy một method A, A gọi method B trên `this` của target | Có cho A; không có cho B | Tùy A, B | Nếu B khớp khi gọi trực tiếp proxy nhưng không được chặn ở đây: **self-invocation bypass**. |
+| A | Call matching method via proxy | Yes | true | Advice must have a chance to run; if not, check advice chain/activation. |
+| B | Call non-matching method via proxy | Yes | false | Evidence of **pointcut mismatch**, not bypass. |
+| C | Call matching method directly on target | No | Not evaluated at proxy boundary | Evidence of **proxy bypass** on that call path. |
+| D | Call method A via proxy, A calls B on target's `this` | Yes for A; No for B | Depends on A, B | If B matches when called via proxy directly yet isn't intercepted here: **self-invocation bypass**. |
 
-Trên công cụ không cho log trực tiếp ở điểm intercept, có thể dùng một interceptor thử nghiệm cực hẹp với predicate `true` hoặc thống kê invocation trên boundary đang điều tra. Nếu một interceptor khác chạy còn advice mong muốn không chạy, đã có chứng cứ đường gọi không bỏ qua **toàn bộ** interception boundary; tuy nhiên cần đối chiếu nó có thực sự ở **cùng boundary** hay không.
+On tools that do not allow direct logging at the interception point, use a very narrow test interceptor with predicate `true` or invocation counters on the boundary under investigation. If another interceptor runs while the expected advice does not, you have evidence the call did not bypass **the entire** interception boundary; however, verify whether it truly sits on **the same boundary**.
 
-**Không suy luận vòng tròn:** “pointcut đang đúng” chỉ dựa trên chữ ký mà chưa chứng minh nó match theo metadata/runtime của engine. “Có proxy” chỉ dựa trên việc đối tượng từng được tạo proxy mà chưa chứng minh caller đang giữ proxy tại thời điểm gọi.
+**Avoid circular reasoning:** claiming "the pointcut is right" based only on signature without proving engine metadata/runtime matching; or claiming "there is a proxy" based on proxy creation without proving the caller holds that proxy at call time.
 
-## 7. Quy trình chẩn đoán từng bước
+## 7. Step-by-Step Diagnostic Workflow
 
-### Bước 1 — Chứng minh nghiệp vụ có thật sự được chạy
+### Step 1 — Prove Business Logic Actually Executed
 
-Đầu tiên ghi marker ngay trong thân method hoặc kiểm chứng side effect/kết quả. Nếu target chưa bao giờ chạy, “thiếu advice” có thể chỉ do luồng điều khiển không đến đó. Hạn chế marker gây side effect; tránh dùng `toString()` phức tạp của đối tượng tham số ngay trong interceptor vì việc format log có thể lại kích hoạt code bị advice.
+First place a marker inside the method body or verify side effects/return values. If the target never ran, "missing advice" may simply mean control flow never reached it. Keep markers free of side effects; avoid calling complex `toString()` on argument objects inside interceptors because log formatting itself might trigger advised code.
 
-Ghi ít nhất: `requestId`, `invocationId`, `thread`, signature, timestamp/sequence, và outcome. Cần phân biệt “một request” với “một method invocation” vì một request có thể gọi cùng method nhiều lần.
+Record at least: `requestId`, `invocationId`, `thread`, signature, timestamp/sequence, and outcome. Distinguish "one request" from "one method invocation" since one request can invoke the same method multiple times.
 
-### Bước 2 — Xác định đúng caller và reference
+### Step 2 — Identify Exact Caller and Reference
 
-Lần từ call site thực tế đến receiver thực tế:
+Trace from the actual call site to the actual receiver:
 
-- Caller đang nắm **proxy** hay **target gốc**? Reference có bị thay thế, cache, truyền qua callback hoặc tự tạo bằng `new` không?
-- Đường gọi có đi qua interface/decorator/delegating wrapper được thiết kế không?
-- Method được gọi từ bên ngoài hay từ chính target thông qua `this`?
-- Receiver có nằm đúng phạm vi lớp/module/classloader mà cơ chế interception quản lý không?
+- Does the caller hold the **proxy** or the **raw target**? Was the reference replaced, cached, passed through a callback, or created manually with `new`?
+- Does the call go through the designed interface/decorator/delegating wrapper?
+- Is the method called externally or from inside the target via `this`?
+- Is the receiver within the class/module/classloader scope managed by the interception mechanism?
 
-Nếu đang dùng `java.lang.reflect.Proxy`, có thể kiểm tra:
+When using `java.lang.reflect.Proxy`, you can check:
 
 ```java
 boolean jdkProxy = Proxy.isProxyClass(receiver.getClass());
 ```
 
-Đoạn này là **mảnh minh họa**, giả sử `receiver` là đối tượng đã xác định; không phải chương trình độc lập. Kết quả `false` chỉ có nghĩa đối tượng ấy **không phải** lớp proxy do `java.lang.reflect.Proxy` tạo, không chứng minh nó không thuộc một loại proxy khác. Để kiểm tra identity, `receiver == expectedProxy` đáng tin hơn so sánh `equals()` do `equals()` có thể được override hoặc intercept.
+This is an **illustrative snippet**, assuming `receiver` is the identified object; not a standalone program. A `false` result only means that object is **not** a proxy class generated by `java.lang.reflect.Proxy`—it does not prove it is not another kind of proxy. To check identity, `receiver == expectedProxy` is more reliable than `equals()`, which may be overridden or intercepted.
 
-### Bước 3 — Đặt “probe” trước pointcut, rồi so event và matcher
+### Step 3 — Place a "Probe" Before the Pointcut, Then Compare Events and Matcher
 
-Các dấu vết tối thiểu theo thứ tự:
+Minimal ordered trace events:
 
 ```text
-caller: BEFORE call              (biết call site)
-interceptor: ENTER method=...    (đã vào interception boundary)
-pointcut: MATCH=true|false      (khi engine phơi bày phép đánh giá)
-advice: ENTER advice=...         (advice được gọi)
-target: ENTER method=...         (logic nghiệp vụ chạy)
+caller: BEFORE call              (identifies call site)
+interceptor: ENTER method=...    (entered interception boundary)
+pointcut: MATCH=true|false       (when engine exposes evaluation)
+advice: ENTER advice=...         (advice invoked)
+target: ENTER method=...         (business logic runs)
 ```
 
-Ghi các marker có correlation ID chung. Với một số engine, matcher được tính trước khi interceptor tạo ra, nên không phải lúc nào có đủ cả năm marker; khi đó dùng diagnostics về danh sách method được chặn, loại join point và bảng cấu hình proxy/weaving do engine cung cấp.
+Tag markers with a shared correlation ID. In some engines, matchers are precomputed before proxies are created, so all five markers may not always exist; in that case use engine diagnostics listing intercepted methods, join point kinds, and proxy/weaving configuration tables.
 
-Cách đọc:
+How to read:
 
-- Có `target`, **không có interceptor**, trong khi caller được xác nhận đã gọi đúng target: khả năng cao là bypass/không instrument; cần xác minh probe đã được gắn ở đúng boundary.
-- Có `interceptor`, có `MATCH=false`: **pointcut không khớp**.
-- Có `interceptor`, có `MATCH=true`, thiếu `advice`: kiểm tra advice registration, chain, điều kiện bật/tắt, lỗi trước advice.
-- Có `advice` mà log dự kiến không thấy: lỗi có thể ở nhánh logic logging, appender/filter, ngoại lệ hoặc thời điểm flush; không phải tự động do AOP.
-- Không có `target` lẫn `interceptor`: tìm nhánh nghiệp vụ trước; không thể từ đó kết luận pointcut.
+- `target` present, **no `interceptor`**, while caller confirmed calling that target: likely bypass/uninstrumented; verify the probe is attached to the right boundary.
+- `interceptor` present, `MATCH=false`: **pointcut mismatch**.
+- `interceptor` present, `MATCH=true`, missing `advice`: check advice registration, chain, enablement flags, or errors before advice.
+- `advice` present yet expected log missing: bug may be in logging logic, swapped/filtered appenders, exceptions, or flush timing; not automatically AOP.
+- Neither `target` nor `interceptor`: locate the business branch first; you cannot conclude anything about the pointcut from this.
 
-### Bước 4 — Phân rã pointcut theo **join point thực tế**
+### Step 4 — Decompose the Pointcut Against the **Actual Join Point**
 
-Ghi rõ:
+Explicitly record:
 
-1. **Event kind:** `call` hay `execution`, hoặc method interception không phân biệt hai loại.
-2. **Static signature:** declaring class, method name, return type, parameter types; xét override/bridge/overload.
+1. **Event kind:** `call` or `execution`, or method interception that does not distinguish them.
+2. **Static signature:** declaring class, method name, return type, parameter types; check overrides/bridges/overloads.
 3. **Runtime receiver:** proxy class, implementation class, classloader.
-4. **Annotation/type/args:** đọc annotation trên interface hay implementation? Matcher xử lý generic/erasure ra sao? Có `args`/dynamic condition không?
-5. **Loại trừ:** pointcut bị loại bởi `within`, `!within`, control flow hoặc điều kiện khác?
-6. **Vùng weaving:** caller/callee có được weave không, lớp đã load trước khi cấu hình instrumentation có hiệu lực chưa?
+4. **Annotations/types/args:** read annotation on interface or implementation? How does the matcher handle generics/erasure? Are there `args`/dynamic conditions?
+5. **Exclusions:** is the pointcut excluded by `within`, `!within`, control flow, or other conditions?
+6. **Weaving region:** were caller/callee woven, and was the class loaded before instrumentation config took effect?
 
-Dùng một join point cụ thể làm đầu vào để thử từng vế; chỉ khi hiểu vì sao nó bị loại mới sửa pointcut chính thức. Không nới pointcut toàn hệ thống chỉ để “bắt cho được”, vì như vậy có thể tạo đệ quy logging/audit hoặc nhân đôi side effect.
+Test one concrete join point through each clause; only after understanding why it was rejected should you update the production pointcut. Do not widen pointcuts system-wide just to "catch it somehow," as that can trigger logging/audit recursion or duplicate side effects.
 
-### Bước 5 — Tái hiện bằng phép thử có kiểm soát
+### Step 5 — Reproduce with a Controlled Test
 
-Với proxy ủy quyền, thử cùng một method qua reference proxy và reference target (nếu quyền truy cập/kiến trúc thử nghiệm cho phép). Giữ input, thread, trạng thái và feature flags tương đương; so **số lần target chạy**, **số lần interceptor vào** và **số lần advice thực thi**. Nếu proxy method chạy advice còn target raw chạy không, bộ matcher đã có ca kiểm chứng dương và lỗi ở **đường gọi**.
+For a delegating proxy, test the same method through the proxy reference and through the target reference (if accessibility/test architecture allows). Keep input, thread, state, and feature flags equivalent; compare **target execution count**, **interceptor entry count**, and **advice execution count**. If the proxy call runs advice while the raw target call does not, the matcher has a positive proof and the bug lies in the **call path**.
 
-Với weaving, đổi cách kiểm tra: lấy bằng chứng lớp/method đã weave, join point kind và điều kiện matcher. “Không có proxy” không phải một lỗi trong kiến trúc weaving thuần túy.
+For weaving, adjust the check: gather evidence of woven classes/methods, join point kinds, and matcher conditions. "No proxy" is not a bug in a pure weaving architecture.
 
-### Bước 6 — Sửa đúng tầng và kiểm chứng regression
+### Step 6 — Fix the Right Layer and Verify Regressions
 
-Sau khi xác nhận nguyên nhân, sửa đúng call graph, reference hoặc predicate; chạy lại cả positive và negative tests, kể cả lời gọi nội bộ, exception path và concurrency nếu ứng dụng có. Chỉ giữ diagnostics chi tiết trong phạm vi thích hợp; tracing mọi method vĩnh viễn có thể làm tăng chi phí và tự tạo các lời gọi lồng.
+After confirming the root cause, fix the exact call graph, reference, or predicate; rerun both positive and negative tests, including internal calls, exception paths, and concurrency if applicable. Keep detailed diagnostics scoped appropriately; permanently tracing every method can add overhead and cause nested calls.
 
-## 8. Các dạng bypass proxy thường gây nhầm lẫn
+## 8. Proxy Bypass Patterns That Commonly Cause Confusion
 
-### 8.1. Self-invocation và direct target access
+### 8.1. Self-Invocation vs. Direct Target Access
 
-Hai nhánh này gần nhau nhưng khác vị trí: **self-invocation** sinh từ bên trong target; **direct target access** có thể do caller bên ngoài nắm sai reference. Cả hai tạo hiện tượng method chạy nhưng không vào proxy ủy quyền.
+These two branches are close yet originate in different places: **self-invocation** arises inside the target; **direct target access** arises when an external caller holds the wrong reference. Both cause the method to run without entering the delegating proxy.
 
-Cách sửa kiến trúc có thể là để caller chỉ nhận proxy, tách chức năng cần advice ra một component được gọi qua boundary hợp lệ, hoặc chọn weaving nếu yêu cầu thực sự là interception ở execution của mọi lời gọi. Không biến việc gọi vòng qua proxy thành sự phụ thuộc ngầm nếu thiết kế có thể thay đổi rõ ràng hơn.
+Architectural fixes may include ensuring callers receive only the proxy, moving advised logic to a component called across a valid boundary, or choosing weaving if execution interception on every call is genuinely required. Do not turn a proxy self-loop into a hidden dependency when a cleaner design is available.
 
-### 8.2. Proxy chỉ bọc một phần API
+### 8.2. Proxy Covers Only Part of an API
 
-Một interface proxy không cung cấp các method ngoài hợp đồng interface đó; một subclass proxy không thể override tất cả hình thức method. Chỉ thay pointcut từ `foo` sang `*` không tạo ra join point cho method mà proxy không thể chặn. Cần đối chiếu **proxy technology**, method visibility/modifiers và khả năng chặn thực tế.
+An interface proxy does not expose methods outside that interface contract; a subclass proxy cannot override every form of method. Merely changing a pointcut from `foo` to `*` creates no join points for methods the proxy cannot intercept. Cross-check **proxy technology**, method visibility/modifiers, and actual interception capabilities.
 
-### 8.3. Proxy lồng nhau hoặc bị bỏ qua ở một tầng
+### 8.3. Nested Proxies or Bypassed Intermediate Layers
 
-Hệ thống có thể có nhiều decorator/proxy liên tiếp: `Caller → Proxy A → Proxy B → Target`. Log xuất hiện ở A không chứng minh B cũng được đi qua; có thể A gọi trực tiếp target ở một nhánh. Đặt probe có tên boundary rõ ràng (`A.enter`, `B.enter`) và correlation ID để định vị chính xác tầng biến mất.
+Systems can have chained decorators/proxies: `Caller → Proxy A → Proxy B → Target`. A log appearing at A does not prove B was also traversed; A might invoke the target directly on one branch. Place probes with explicit boundary names (`A.enter`, `B.enter`) and correlation IDs to pinpoint which layer was skipped.
 
-### 8.4. Callback, sự kiện và bất đồng bộ
+### 8.4. Callbacks, Events, and Asynchronous Execution
 
-Khi target tự đăng ký `this` làm listener hoặc callback, lời gọi về sau có thể đánh thẳng vào target. Khi nhiệm vụ chuyển qua thread khác, thiếu marker có thể do đường gọi khác, ngữ cảnh quan sát bị mất hoặc log chưa được gom đúng. Đừng vội sửa matcher trước khi dựng chuỗi dispatch và phân biệt receiver thực tế từng callback.
+When a target registers `this` as a listener or callback, later invocations can hit the target directly. When work moves to another thread, missing markers can stem from a different call path, lost observation context, or uncollected logs. Do not rush to edit the matcher before reconstructing the dispatch chain and identifying the actual receiver of each callback.
 
-## 9. Trường hợp vẫn thiếu advice dù đã qua proxy và pointcut khớp
+## 9. When Advice Is Still Missing Despite Passing Through Proxy and Matching Pointcut
 
-Đây là nhóm thứ ba nên giữ riêng trong điều tra:
+Keep this third group separate during investigation:
 
-- **Advice chưa được đăng ký/active:** aspect không được nạp, pointcut kết nối sai advice, hoặc thứ tự khởi tạo khiến cấu hình không áp dụng.
-- **Chuỗi interceptor không tiếp tục:** một `around` ở ngoài có thể quyết định không gọi `proceed`/next; advice ở bên trong vì vậy không được thực thi.
-- **Advice loại khác chạy trên nhánh khác:** `after returning` không chạy khi join point ném ngoại lệ; `after throwing` không chạy khi trả về bình thường. Logging sau `proceed` không ở `finally` cũng có thể biến mất khi có lỗi.
-- **Dữ liệu runtime phân nhánh:** bộ matcher tĩnh cho phép method nhưng điều kiện runtime chặn một invocation riêng.
-- **Quan sát bị sai:** logger bị filter, hai appender bị cấu hình ngược, log async bị chậm hoặc correlation ID không được truyền.
+- **Advice unregistered/inactive:** aspect not loaded, pointcut wired to wrong advice, or initialization order skipped configuration.
+- **Interceptor chain stops:** an outer `around` chose not to invoke `proceed`/next; inner advices therefore never execute.
+- **Different advice type runs on another branch:** `after returning` does not run when the join point throws; `after throwing` does not run on normal return. Logging after `proceed` outside `finally` can also vanish on exceptions.
+- **Runtime data branches:** static matcher allows the method while a runtime condition blocks a specific invocation.
+- **Broken observation:** logger filtered, two appenders misconfigured, async log delayed, or correlation ID not propagated.
 
-Một proxy được tạo không bảo đảm mọi advice sẽ được chạy. Quy trình chẩn đoán cần tách ít nhất ba sự kiện: **intercepted**, **selected**, **advice actually entered**.
+A created proxy does not guarantee every advice runs. Diagnostics should separate at least three events: **intercepted**, **selected**, and **advice actually entered**.
 
-## 10. Lựa chọn cách sửa theo bằng chứng
+## 10. Choosing the Fix Based on Evidence
 
-| Kết luận có bằng chứng | Hướng sửa thích hợp | Điều cần xác nhận lại |
+| Evidence-Backed Conclusion | Appropriate Fix Direction | What to Re-Verify |
 | --- | --- | --- |
-| Interceptor đã thấy method, matcher false | Chỉnh đúng pointcut signature, annotation lookup, loại join point, điều kiện runtime hoặc exclude | Negative case vẫn không được chọn; positive case được chọn |
-| Caller nắm target thô | Chuyển tham chiếu tới đúng proxy tại call site/khâu lắp ghép | Một lời gọi qua proxy xuất hiện probe và advice; logic nghiệp vụ không đổi |
-| `this.inner()` bỏ qua delegating proxy | Đổi cấu trúc call boundary; chuyển logic sang đối tượng được chặn, hoặc cân nhắc weaving | Gọi inner từ ngoài và từ luồng nghiệp vụ đều đáp ứng contract |
-| Method không nằm trong khả năng proxy | Dùng API/proxy model có thể chặn method, hoặc weaving phù hợp | Method thực tế đã xuất hiện ở interception boundary |
-| Cấu hình weaving bỏ sót lớp/call site | Sửa phạm vi weaving, classloader hoặc thời điểm instrumentation | Có bằng chứng bytecode/join point đúng môi trường thực thi |
-| Matcher true, advice không vào | Kiểm tra registration, chain, `around`, runtime condition và exception path | Advice chạy ở đúng nhánh, đúng thứ tự và đúng số lần |
-| Advice vào nhưng log không thấy | Sửa logic quan sát và propagation, không nới pointcut | Trace khớp sự kiện thực, không còn gap giả |
+| Interceptor saw method, matcher false | Adjust pointcut signature, annotation lookup, join point kind, runtime conditions, or exclusions | Negative cases remain unselected; positive cases selected |
+| Caller holds raw target | Pass proxy reference at call site / wiring root | Proxy call shows probe and advice; business logic unchanged |
+| `this.inner()` bypasses delegating proxy | Refactor call boundary; move logic to an intercepted component, or consider weaving | Calls to inner from outside and business flow both satisfy contract |
+| Method outside proxy capabilities | Use API/proxy model that intercepts it, or suitable weaving | Method actually appears at interception boundary |
+| Weaving config missed class/call site | Fix weaving scope, classloader, or instrumentation timing | Bytecode/join point evidence in actual runtime environment |
+| Matcher true, advice not entered | Inspect registration, chain, `around`, runtime conditions, and exception paths | Advice runs on right branches, order, and counts |
+| Advice entered yet logs unseen | Fix observation and propagation logic, do not widen pointcut | Traces match real events with no false gaps |
 
-Khi sửa, ưu tiên thay đổi **nhỏ nhất ở tầng đã xác định**. Nới rộng pointcut khi lỗi là gọi trực tiếp target thường không có tác dụng; thay thế reference bằng proxy khi lỗi là matcher `false` cũng không giải quyết được điều kiện khớp.
+When fixing, prefer the **smallest change at the identified layer**. Widening a pointcut when the bug is a direct target call usually does nothing; swapping a reference to a proxy when the matcher is `false` will not satisfy match conditions either.
 
-## 11. Những bẫy suy luận và giới hạn cần nhớ
+## 11. Reasoning Traps and Limits to Remember
 
-1. **“Method chạy thì advice phải chạy.”** Sai: chạy nghiệp vụ không chứng minh đi qua proxy hoặc được pointcut chọn.
-2. **“Method nằm đúng package nên pointcut chắc chắn khớp.”** Sai: có thể khác method signature, join point kind, annotation source, runtime args hoặc exclude condition.
-3. **“Có biến proxy là mọi caller đều dùng proxy.”** Sai: nhiều chỗ vẫn giữ target thô hay tham chiếu từ trước.
-4. **“Self-invocation luôn bỏ qua AOP.”** Sai với các cơ chế weave tại method execution; nó phụ thuộc đường gọi và cách AOP được cài.
-5. **“Method final không thể có advice.”** Không đúng với mọi proxy: delegation qua interface có thể chặn trước khi gọi final implementation; subclass override có hạn chế riêng.
-6. **“Khi gọi qua proxy, matcher luôn được đánh giá ngay lúc runtime invocation.”** Một số framework tối ưu/chốt match trước, và có thể có phần runtime guard; nên quan sát ở tầng engine phù hợp.
-7. **“Chỉ cần thấy interceptor của một method là interceptor của method khác chắc chắn cũng chạy.”** Sai: boundary, surface API và đường gọi có thể khác.
-8. **“Log của advice không xuất hiện tức advice không chạy.”** Sai nếu log bị filter, nhánh code không đến lệnh log hoặc log bị gửi qua sink khác.
-9. **“Hai proxy cùng tên type là cùng instance.”** Sai: dùng identity của object và correlation thay vì chỉ in class name hoặc `equals()`.
-10. **“Tăng log trên mọi phương thức là cách debug an toàn.”** Không chắc: tracing có thể làm thay đổi thời gian, kích hoạt recursion hoặc sinh log quá lớn; giới hạn phạm vi và tránh gọi code nghiệp vụ từ logger.
+1. **"Method ran so advice must run."** False: business execution does not prove proxy traversal or pointcut selection.
+2. **"Method is in the right package so pointcut must match."** False: signature, join point kind, annotation source, runtime args, or exclusions may differ.
+3. **"A proxy variable exists so all callers use the proxy."** False: many places still hold raw targets or earlier references.
+4. **"Self-invocation always skips AOP."** False for method-execution bytecode weaving; it depends on call path and how AOP is applied.
+5. **"`final` methods cannot have advice."** Not true for all proxies: interface delegation can intercept before calling a `final` implementation; subclass overrides have specific limits.
+6. **"When calling through a proxy, the matcher is always evaluated at runtime invocation."** Some frameworks precompute matches and may also have runtime guards; observe at the right engine layer.
+7. **"Seeing the interceptor on one method guarantees it runs on other methods."** False: boundaries, API surfaces, and call paths may differ.
+8. **"No advice log means advice did not run."** False if logs are filtered, execution never reaches the log line, or logs go to another sink.
+9. **"Two proxies with the same type name are the same instance."** False: check object identity and correlation rather than printing class names or `equals()`.
+10. **"Enabling logs on every method is a safe debugging method."** Not necessarily: tracing can skew timing, trigger recursion, or flood logs; limit scope and avoid calling business code from loggers.
 
-## 12. Checklist kiểm nghiệm sau khi sửa
+## 12. Post-Fix Verification Checklist
 
-- [ ] Target method chắc chắn được thực thi trong trường hợp cần kiểm tra.
-- [ ] Đã xác định receiver ở **call site thực tế** là proxy, target gốc hay một wrapper khác.
-- [ ] Đã xác định rõ AOP dùng proxy/delegation, subclass override, weaving hay tổ hợp.
-- [ ] Đã đặt hoặc thu thập bằng chứng ở **biên interception**, độc lập với advice đang thiếu.
-- [ ] Đã kiểm chứng pointcut trên join point thực (event kind, chữ ký, receiver, annotation, runtime args).
-- [ ] Đã thử đường **proxy + match true** và **proxy + match false**.
-- [ ] Đã thử **direct target** và **self-invocation** nếu chúng thuộc kiến trúc.
-- [ ] Đã tách lỗi “matcher true nhưng advice không thực thi” khỏi hai nhóm nguyên nhân chính.
-- [ ] Đã kiểm chứng method modifiers, interface/subclass limitations và phạm vi weaving khi liên quan.
-- [ ] Đã chạy lại positive/negative tests cùng các đường exception, callback, async nếu chúng xuất hiện trong bug.
-- [ ] Không tạo thêm advice trùng, vòng gọi logging hoặc làm thay đổi business side effect.
+- [ ] Confirmed target method actually executes in the test scenario.
+- [ ] Identified receiver at the **actual call site** as proxy, raw target, or another wrapper.
+- [ ] Identified clearly whether AOP uses delegation proxy, subclass override, weaving, or a combination.
+- [ ] Placed or collected evidence at the **interception boundary**, independent of the missing advice.
+- [ ] Verified pointcut against the actual join point (event kind, signature, receiver, annotations, runtime args).
+- [ ] Tested **proxy + match true** and **proxy + match false** paths.
+- [ ] Tested **direct target** and **self-invocation** if part of the architecture.
+- [ ] Separated "matcher true yet advice not executed" from the two main causes.
+- [ ] Verified method modifiers, interface/subclass limits, and weaving scope where relevant.
+- [ ] Reran positive/negative tests including exception, callback, and async paths if involved in the bug.
+- [ ] Introduced no duplicate advice, logging recursion, or altered business side effects.
 
-**Kết luận kỹ thuật:** Phải quan sát **đường gọi có đến interception boundary hay không** trước khi đổ lỗi cho pointcut. Khi đã đến boundary, kiểm tra matcher và advice chain; khi chưa đến, lần theo receiver và cơ chế proxy/weaving. Hai nguyên nhân dẫn tới cùng một biểu hiện, nhưng nằm ở **hai tầng hoàn toàn khác nhau** và đòi hỏi hai cách sửa khác nhau.
+**Technical conclusion:** Observe whether **the call reaches the interception boundary** before blaming the pointcut. Once at the boundary, inspect the matcher and advice chain; if not reached, trace the receiver and proxy/weaving mechanism. Both causes produce the same symptom, yet lie at **completely different layers** and require different fixes.

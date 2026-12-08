@@ -1,219 +1,219 @@
-# Idempotency property — Thuộc tính không tạo thêm hiệu lực khi gửi lại
+# Idempotency property — Ensuring no extra effects on resubmission
 
-## 1. Mục tiêu của bài học
+## 1. Lesson objectives
 
-Người dùng bấm nút hai lần, trình duyệt gửi lại sau timeout, worker xử lý lại thông điệp hoặc kẻ lạm dụng phát lại yêu cầu đều có thể khiến một thao tác xuất hiện nhiều lần. Nếu mỗi lần tiếp nhận đều thu tiền, trừ hạn mức hoặc tạo thêm đơn hàng, hệ thống có thể vi phạm quy tắc nghiệp vụ dù từng request riêng lẻ hoàn toàn hợp lệ.
+Users clicking a button twice, browsers retrying after a timeout, workers reprocessing messages, or attackers replaying requests can all cause an operation to arrive multiple times. If each reception charges money, deducts limits, or creates another order, the system can violate business rules even when every individual request is completely valid.
 
-**Idempotency property** là thuộc tính mô tả việc thực hiện lại cùng một thao tác đã được định danh không tạo thêm hiệu lực nghiệp vụ ngoài hiệu lực được phép của thao tác đó. Property-based testing giúp kiểm tra thuộc tính này trên nhiều dữ liệu, số lần lặp, chuỗi hành động và điểm gián đoạn, thay vì chỉ gửi hai request giống nhau trong một ví dụ cố định.
+**Idempotency property** is the property stating that executing the same identified operation again produces no additional business effects beyond the permitted effect of that operation. Property-based testing verifies this property across diverse data, repetition counts, action sequences, and interruption points, rather than merely sending two identical requests in a fixed example.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, kết nối idempotency với business invariants, state machine, quyền theo đối tượng, phê duyệt và transaction. Trọng tâm là viết thuộc tính đúng, sinh tình huống có ý nghĩa và quan sát đủ bằng chứng để phát hiện lạm dụng logic.
+This lesson belongs to the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, connecting idempotency with business invariants, state machines, object-level authorization, approvals, and transactions. The focus is on writing accurate properties, generating meaningful scenarios, and observing sufficient evidence to detect logic abuse.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định thế nào là cùng một thao tác và phạm vi của khóa idempotency.
-- Phân biệt hiệu lực nghiệp vụ với số request, số lần thử và nội dung phản hồi.
-- Thiết kế bộ sinh, mô hình tham chiếu và oracle cho thuộc tính idempotency.
-- Kiểm thử phát lại tuần tự, đồng thời, sau lỗi và qua dịch vụ ngoài.
-- Thu nhỏ phản ví dụ mà vẫn giữ được điều kiện gây lỗi.
+- Define what constitutes the same operation and the scope of an idempotency key.
+- Distinguish business effects from request counts, attempt counts, and response payloads.
+- Design generators, reference models, and oracles for idempotency properties.
+- Test sequential replay, concurrent submission, post-failure replay, and replay across external services.
+- Shrink counterexamples while preserving the conditions that trigger the bug.
 
-## 2. Từ tính chất toán học đến lệnh nghiệp vụ
+## 2. From the mathematical property to business commands
 
-### 2.1. Vì sao công thức quen thuộc chưa đủ?
+### 2.1. Why the familiar formula is not enough
 
-Với một phép biến đổi trạng thái `f`, tính idempotent thường được biểu diễn:
+For a state transformation `f`, idempotence is often expressed as:
 
 ```text
 f(f(S)) = f(S)
 ```
 
-Đặt trạng thái đích thành `CANCELLED` có thể mang tính chất này nếu lần đặt lại không tạo thêm tác động. Tuy nhiên, một lệnh nghiệp vụ thường làm nhiều việc: kiểm tra quyền, thay đổi dữ liệu, ghi sổ, phát sự kiện và trả kết quả. Chỉ nhìn trường trạng thái cuối cùng có thể bỏ sót việc gửi hai lệnh hoàn tiền hoặc tạo hai lần giữ chỗ.
+Setting a target status to `CANCELLED` may satisfy this if setting it again causes no additional side effects. However, a business command typically does multiple things: checks authorization, modifies data, posts ledger entries, emits events, and returns a result. Looking only at the final status field can miss sending two refund commands or creating two reservations.
 
-Một lệnh “trừ 200000 VND” tự thân không idempotent. Hệ thống có thể cung cấp một thao tác đã định danh, chẳng hạn “thực hiện lần thu `op-42`”, để các lần phát lại đều tham chiếu cùng một hiệu lực. Thuộc tính cần kiểm tra thuộc về hợp đồng xử lý thao tác đó, không phải do tên HTTP method hay việc client gửi một header đặc biệt tự bảo đảm.
+A command like "debit 200000 VND" is not inherently idempotent. A system can provide an identified operation, such as "execute charge `op-42`", so that replays all reference the same single effect. The property to test belongs to that operation's processing contract, not to an HTTP method name or the mere fact that the client sent a special header.
 
-### 2.2. Quan sát phần trạng thái có ý nghĩa
+### 2.2. Observing the meaningful portion of state
 
-Gọi `B(S)` là phép lấy phần trạng thái nghiệp vụ được bảo vệ: sổ tiền, số đơn hàng, hạn mức đã dùng và các hiệu lực liên quan. Với cùng trạng thái ban đầu, cùng điều kiện môi trường và cùng lệnh đã định danh `C`, một thuộc tính tuần tự có thể viết:
+Let `B(S)` extract the protected business state: money ledger, order count, consumed limits, and related effects. Given the same initial state, the same environmental conditions, and the same identified command `C`, a sequential property can be written as:
 
 ```text
 B(execute(S0, [C, C, ..., C])) = B(execute(S0, [C]))
 ```
 
-Phép so sánh này không yêu cầu toàn bộ database giống từng byte. Số lần thử, log truy cập và dấu thời gian quan sát có thể tăng hợp lệ. Cần xác định trước những trường nào thuộc hiệu lực nghiệp vụ và những thay đổi nào chỉ phục vụ vận hành.
+This comparison does not require the entire database to match byte-for-byte. Attempt counts, access logs, and observation timestamps may legitimately increase. You must determine beforehand which fields belong to business effects and which changes are purely operational.
 
-Nếu môi trường thay đổi giữa các lần gửi, chẳng hạn quyền bị thu hồi hoặc báo giá hết hạn, không áp dụng máy móc phép so sánh hai lần chạy trên điều kiện khác nhau. Khi đó phải kiểm tra thuộc tính theo lịch sử: lần phát lại không tái thực hiện hiệu lực đã hoàn tất, và dữ liệu kết quả chỉ được trả cho người còn quyền truy cập theo chính sách.
+If the environment changes between submissions—for instance, permissions are revoked or a quote expires—do not mechanically compare two runs under different conditions. Instead, check the history-based property: a replay does not re-execute the already completed effect, and result data is returned only to callers still authorized to access it per policy.
 
-## 3. Xác định danh tính của thao tác
+## 3. Identifying an operation
 
-### 3.1. Khóa không đứng một mình
+### 3.1. A key does not stand alone
 
-Một khóa idempotency cần có phạm vi rõ ràng. Ví dụ minh họa:
+An idempotency key requires an explicit scope. An illustrative example:
 
 ```text
 K = (tenantId, operationKind, callerNamespace, idempotencyKey)
 ```
 
-Trong đó:
+Where:
 
-- `tenantId` xác định tổ chức theo ngữ cảnh đáng tin cậy.
-- `operationKind` phân biệt loại lệnh, chẳng hạn thu tiền và hoàn tiền.
-- `callerNamespace` là không gian định danh được chính sách lựa chọn, có thể gắn với người dùng hoặc ứng dụng tích hợp.
-- `idempotencyKey` là giá trị nhận diện lần thao tác trong không gian đó.
+- `tenantId` identifies the organization from a trusted context.
+- `operationKind` distinguishes command types, such as charge vs. refund.
+- `callerNamespace` is the identifier space chosen by policy, which may bind to a user or an integrated application.
+- `idempotencyKey` identifies the operation attempt within that space.
 
-Đây là một thiết kế minh họa, không phải công thức bắt buộc cho mọi API. Nếu cùng thao tác cần tiếp tục sau khi đăng nhập lại, không nên vô tình gắn danh tính thao tác với một token phiên ngắn hạn. Nếu cho phép nhiều chủ thể phối hợp trên cùng thao tác, cần xác định rõ quyền và không gian khóa phù hợp.
+This is an illustrative design, not a mandatory formula for every API. If the same operation needs to resume after re-authentication, do not accidentally bind operation identity to a short-lived session token. If multiple subjects may collaborate on the same operation, explicitly define appropriate permissions and key scope.
 
-Các thành phần về tổ chức hoặc chủ thể không được tin chỉ vì client gửi chúng trong body. Kiểm thử cần xác nhận việc đổi trường do client tự khai không chuyển được thao tác sang phạm vi khác.
+Organization or subject components must not be trusted merely because the client sent them in the body. Tests should confirm that altering client-supplied fields cannot shift an operation into a different scope.
 
-### 3.2. Khóa phải gắn với nội dung có ý nghĩa
+### 3.2. Keys must bind to meaningful content
 
-Khi khóa đã được ràng buộc với một lệnh, gửi cùng khóa nhưng đổi số tiền, người nhận hoặc đối tượng không được biến thao tác cũ thành thao tác khác.
+Once a key is bound to a command, sending the same key while changing the amount, recipient, or target object must not turn the old operation into a different one.
 
-Một cách triển khai thường dùng là lưu dấu vân tay của nội dung lệnh đã chuẩn hóa. Thuộc tính kiểm thử phải dựa trên quy tắc chuẩn hóa được định nghĩa, không chỉ dựa trên chuỗi JSON nguyên bản.
+A common implementation stores a fingerprint of the canonicalized command content. Test properties must rely on the defined canonicalization rules, not solely on raw JSON strings.
 
-| Thành phần | Câu hỏi cần làm rõ |
+| Component | Question to clarify |
 | --- | --- |
-| ID đơn hàng, kỳ thu, người nhận | Thay đổi có tạo ra ý định nghiệp vụ khác không? |
-| Số tiền và tiền tệ | Được biểu diễn theo đơn vị nào, có chấp nhận nhiều biểu diễn tương đương không? |
-| Revision hoặc tham chiếu báo giá | Có gắn lệnh với nội dung đã được xác nhận không? |
-| Thứ tự phần tử trong danh sách | Có ý nghĩa nghiệp vụ hay chỉ là cách biểu diễn? |
-| Mã theo dõi request | Chỉ là metadata vận chuyển hay tham gia quyết định nghiệp vụ? |
-| Trường mặc định, trường bị bỏ qua | Hai biểu diễn khác nhau có được coi là cùng một lệnh không? |
+| Order ID, billing period, recipient | Does changing it create a different business intent? |
+| Amount and currency | Which unit represents them, and are multiple equivalent representations accepted? |
+| Revision or quote reference | Does it bind the command to previously confirmed content? |
+| List element ordering | Is order semantically meaningful or merely representational? |
+| Request trace ID | Is it just transport metadata or part of business decisions? |
+| Default fields, ignored fields | Are two differing representations considered the same command? |
 
-Không loại một trường khỏi dấu vân tay chỉ để giảm xung đột nếu trường đó có thể thay đổi kết quả nghiệp vụ. Cũng không tự sắp xếp mọi danh sách nếu thứ tự mang ý nghĩa.
+Do not exclude a field from the fingerprint just to reduce conflicts if that field can alter business outcomes. Nor should you automatically sort every list if element order carries meaning.
 
-### 3.3. Cùng nội dung không luôn là cùng thao tác
+### 3.3. Same content is not always the same operation
 
-Hai lần chuyển tiền có cùng người nhận và số tiền vẫn có thể là hai ý định hợp lệ nếu được người dùng xác nhận riêng. Không tự khử trùng mọi payload giống nhau trên toàn hệ thống.
+Two transfers with the same recipient and amount can still be two valid intents if separately confirmed by the user. Do not deduplicate every identical payload system-wide.
 
-Ngược lại, một đơn hàng chỉ được phép tạo một khoản thu cho một kỳ có thể cần ràng buộc nghiệp vụ trên kỳ thu, dù người gọi đổi khóa. Idempotency theo khóa và giới hạn trên đối tượng là hai lớp bảo vệ cần kiểm thử riêng.
+Conversely, an order permitted only one charge per billing period may require a business constraint on the billing period, even if the caller changes keys. Key-based idempotency and object-level limits are two separate protective layers that must be tested independently.
 
-## 4. Chốt hợp đồng kết quả trước khi viết property
+## 4. Locking down the result contract before writing properties
 
-Không thể xác định “phát lại đúng” nếu chưa biết ứng dụng lưu kết quả nào và cho phép đánh giá lại trong trường hợp nào.
+You cannot define "correct replay" without knowing which results the application persists and when re-evaluation is permitted.
 
-| Trạng thái của thao tác | Hành vi minh họa khi gửi lại cùng khóa và cùng lệnh |
+| Operation state | Illustrative behavior when resending same key and command |
 | --- | --- |
-| Chưa được đăng ký bền vững | Có thể tiếp nhận thao tác mới theo cơ chế nguyên tử |
-| Đã ràng buộc khóa, đang xử lý | Trả trạng thái đang xử lý hoặc theo dõi cùng thao tác; không thực thi song song không kiểm soát |
-| Đã thành công | Trả kết quả được phép công bố của thao tác cũ; không tạo thêm hiệu lực |
-| Đã từ chối cuối cùng và hợp đồng lưu kết quả này | Phát lại kết quả từ chối đã lưu theo chính sách truy cập |
-| Chưa xác định kết quả bên ngoài | Tiếp tục theo dõi hoặc đối soát; không mặc định bắt đầu hiệu lực mới |
+| Not yet durably registered | May accept a new operation atomically |
+| Key bound, currently processing | Return in-progress status or track the same operation; do not run uncontrolled parallel execution |
+| Already succeeded | Return permitted published result of the old operation; create no extra effects |
+| Finally rejected and contract stores this result | Replay stored rejection result per access policy |
+| External outcome indeterminate | Continue tracking or reconciling; do not default to starting a new effect |
 
-Lỗi kiểm tra đầu vào xảy ra trước khi ràng buộc khóa có thể không được lưu như một kết quả thao tác. Do đó, yêu cầu “cùng khóa, nội dung khác phải xung đột” cần tiền điều kiện rằng khóa đã được ràng buộc theo hợp đồng. Không tự áp thuộc tính đó cho một khóa chưa từng được tiếp nhận.
+Input validation failures occurring before key binding might not be stored as an operation result. Therefore, requiring "same key, different content must conflict" needs the precondition that the key was bound under the contract. Do not blindly apply that property to a key that was never accepted.
 
-Một mô hình vòng đời tối giản:
+A minimal lifecycle model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> UNBOUND
-    UNBOUND --> PROCESSING: Ràng buộc khóa và lệnh
-    PROCESSING --> SUCCEEDED: Ghi nhận thành công cuối cùng
-    PROCESSING --> REJECTED_FINAL: Ghi nhận từ chối cuối cùng
-    PROCESSING --> RECONCILING: Kết quả bên ngoài chưa rõ
-    RECONCILING --> SUCCEEDED: Đối soát xác nhận thành công
-    RECONCILING --> REJECTED_FINAL: Xác nhận kết quả từ chối cuối cùng
-    SUCCEEDED --> SUCCEEDED: Phát lại không tạo hiệu lực mới
-    REJECTED_FINAL --> REJECTED_FINAL: Phát lại theo hợp đồng đã lưu
+    UNBOUND --> PROCESSING: Bind key and command
+    PROCESSING --> SUCCEEDED: Record final success
+    PROCESSING --> REJECTED_FINAL: Record final rejection
+    PROCESSING --> RECONCILING: External outcome unknown
+    RECONCILING --> SUCCEEDED: Reconciliation confirms success
+    RECONCILING --> REJECTED_FINAL: Confirm final rejection
+    SUCCEEDED --> SUCCEEDED: Replay creates no new effect
+    REJECTED_FINAL --> REJECTED_FINAL: Replay per stored contract
 ```
 
-Đây là mô hình phục vụ suy luận, không bao quát mọi trạng thái triển khai. `Timeout` ở client không tự chuyển thao tác trên server về `UNBOUND`. Tương tự, một lỗi kỹ thuật chưa rõ hiệu lực không được tùy tiện phân loại là từ chối cuối cùng.
+This is a reasoning model and does not cover every implementation state. A client-side `Timeout` does not automatically revert the server-side operation to `UNBOUND`. Similarly, a technical error with unknown side effects must not be arbitrarily classified as a final rejection.
 
-## 5. Bộ thuộc tính cần kiểm chứng
+## 5. Property suite to verify
 
-### 5.1. Không quá một hiệu lực cho một thao tác logic
+### 5.1. At most one effect per logical operation
 
-Với một thao tác chỉ được phép tạo một khoản thu, gọi `N(K)` là số khoản thu có hiệu lực gắn với danh tính thao tác đó:
+For an operation permitted to create at most one charge, let `N(K)` be the number of effective charges tied to that operation identity:
 
 ```text
 N(K) <= 1
 ```
 
-Thuộc tính áp dụng cho gửi lần lượt, gửi đồng thời và phát lại sau lỗi trong phạm vi hợp đồng. Tuy nhiên, chỉ kiểm tra `N(K) <= 1` là chưa đủ: một hệ thống luôn từ chối cũng vượt qua được điều kiện này.
+This property applies to sequential sends, concurrent sends, and post-failure replays within the contract scope. However, checking `N(K) <= 1` alone is insufficient: a system that always rejects also passes this condition.
 
-Vì vậy cần thuộc tính đối chứng: với tiền điều kiện hợp lệ, hệ thống và phụ thuộc cuối cùng sẵn sàng, thao tác phải đi tới kết quả thành công trong giới hạn kiểm thử và tạo đúng một hiệu lực. Đây là kiểm tra khả năng hoàn thành, bổ trợ cho việc không tạo trùng.
+Therefore, a control property is needed: given valid preconditions and eventually available system and dependencies, the operation must reach a successful outcome within test bounds and create exactly one effect. This tests liveness/completion alongside non-duplication.
 
-### 5.2. Không thay nội dung đã ràng buộc
+### 5.2. Do not mutate already bound content
 
-Nếu `K` đã gắn với `C1`, một lệnh `C2` khác về ý nghĩa không được thay số tiền hoặc đối tượng của hiệu lực đã gắn với `K`. Khi người gọi có quyền nhận thông tin xung đột, phản hồi cần tuân thủ hợp đồng xung đột đó.
+If `K` is bound to `C1`, a semantically different command `C2` must not modify the amount or target object of the effect tied to `K`. When the caller is authorized to receive conflict details, the response must follow the conflict contract.
 
-Kiểm tra cả bản ghi thao tác, sổ nghiệp vụ và tham số gửi tới dịch vụ ngoài. Chỉ kiểm tra phản hồi xung đột có thể bỏ sót việc nội dung cũ đã bị ghi đè trước khi trả lỗi.
+Inspect operation records, business ledgers, and parameters sent to external services. Checking only the conflict response can miss cases where old content was overwritten before returning the error.
 
-### 5.3. Kết quả nghiệp vụ ổn định sau khi hoàn tất
+### 5.3. Business outcome remains stable after completion
 
-Nếu lần đầu đã thu thành công `200000 VND`, phát lại không được trả một giao dịch mới với số tiền khác do giá hiện tại thay đổi. Các giá trị thuộc kết quả bất biến, chẳng hạn định danh khoản thu, tiền tệ và số tiền đã thu, phải tiếp tục phản ánh thao tác cũ.
+If the first attempt successfully charged `200000 VND`, a replay must not return a new transaction with a different amount because current pricing changed. Immutable outcome fields—such as charge ID, currency, and captured amount—must continue reflecting the original operation.
 
-Không yêu cầu mọi phản hồi giống từng byte. Mã theo dõi request có thể mới; lần đầu có thể trả đang xử lý, lần sau trả hoàn tất. Nếu quyền đã bị thu hồi, ứng dụng có thể phải từ chối cung cấp kết quả thay vì phát lại dữ liệu riêng tư. Bất kể phản hồi, hiệu lực cũ không được thực hiện lại.
+Every response does not have to be byte-identical. Request trace IDs may be new; the first call may return processing while a later one returns completed. If permissions were revoked, the application may need to deny returning the result rather than replaying private data. Regardless of response, the old effect must not execute again.
 
-### 5.4. Không vượt quyền và không phá bất biến khác
+### 5.4. Do not bypass authorization or break other invariants
 
-Khóa idempotency không phải thông tin cấp quyền. Người biết khóa vẫn phải đáp ứng quyền tra cứu kết quả hoặc thực hiện thao tác mới. Một lệnh mới cũng phải kiểm tra state machine, revision được duyệt, giá và hạn mức hiện tại.
+An idempotency key is not an authorization credential. Anyone knowing the key must still satisfy permissions to look up results or execute new operations. A new command must also re-check the state machine, approved revision, current prices, and current limits.
 
-Phát lại một thao tác đã hoàn tất khác với thực hiện lệnh mới. Nếu hồ sơ hiện đã chuyển sang trạng thái không còn cho phép thu tiền, hệ thống vẫn có thể trả kết quả khoản thu cũ cho người có quyền, nhưng không được dùng đường phát lại để tạo khoản thu mới.
+Replaying a completed operation differs from executing a new command. If a record has moved to a state that no longer permits charging, the system may still return the old charge result to an authorized caller, but must not use the replay path to create a new charge.
 
-## 6. Chuẩn bị fixture và oracle độc lập
+## 6. Preparing fixtures and independent oracles
 
-### 6.1. Ví dụ có thể tính tay
+### 6.1. A hand-calculable example
 
-Giả sử một mô hình sổ tiền nội bộ có:
+Suppose an internal ledger model has:
 
-- Số dư ban đầu: `1000000 VND`.
-- Hồ sơ đã được duyệt đúng revision cho thao tác thu `200000 VND`.
-- Không có phí, hoàn tiền hoặc thao tác đồng thời không liên quan trong ví dụ này.
+- Initial balance: `1000000 VND`.
+- Record approved at the right revision for a `200000 VND` charge.
+- No fees, refunds, or unrelated concurrent operations in this example.
 
-Sau một lần thu thành công và mọi lần phát lại hợp lệ:
+After one successful charge and any number of valid replays:
 
 ```text
-số khoản thu có hiệu lực của K = 1
-tổng tiền đã trừ cho K = 200000 VND
-số dư cuối cùng = 800000 VND
+effective charges for K = 1
+total debited for K = 200000 VND
+final balance = 800000 VND
 ```
 
-Nếu chỉ kiểm tra số dư, một lỗi trừ hai lần rồi cộng bù sai có thể che mất lịch sử trái hợp đồng. Nên quan sát cả sổ giao dịch và định danh hiệu lực. Nếu chỉ kiểm tra một bản ghi thao tác, lỗi gọi thu tiền ngoài hệ thống hai lần vẫn có thể lọt qua.
+If you check only the balance, a double-debit followed by an erroneous compensating credit can hide an illegal history. Observe both the transaction ledger and effect identities. If you check only a single operation row, calling an external charge API twice can still slip through.
 
-### 6.2. Chọn phép chiếu nghiệp vụ
+### 6.2. Choosing the business projection
 
-Có thể xây snapshot gồm:
+A snapshot can include:
 
-- Số và tổng giá trị các khoản thu đã commit cho thao tác.
-- Trạng thái kỳ thu hoặc đơn hàng liên quan.
-- Revision cùng quyết định phê duyệt được tham chiếu.
-- Các hiệu lực giữ hoặc giải phóng hạn mức liên quan.
-- Các sự kiện logic đã ghi nhận để tích hợp.
+- Count and total value of charges committed for the operation.
+- Status of the relevant billing period or order.
+- Referenced revision and approval decision.
+- Related limit reservation or release effects.
+- Logical events recorded for integration.
 
-Loại khỏi phép so sánh những biến động được phép như số lần thử hoặc dấu thời gian truy cập. Việc loại bỏ phải được giải thích bằng hợp đồng, tránh loại luôn một trường đang chứa dấu hiệu tạo trùng.
+Exclude permitted variations such as attempt counts or access timestamps from equality checks. Any exclusion must be justified by the contract to avoid accidentally excluding a field that reveals duplication.
 
-Snapshot để so sánh giữa hai lần chạy độc lập có thể chứa ID sinh ngẫu nhiên khác nhau. Khi đó cần chuẩn hóa theo vai trò và định danh logic, thay vì so trực tiếp toàn bộ ID vật lý. Trong cùng một thao tác đã hoàn tất, định danh kết quả nghiệp vụ phải ổn định theo hợp đồng.
+Snapshots compared across two independent runs may contain different randomly generated IDs. Normalize by role and logical identity rather than directly comparing all physical IDs. Within the same completed operation, business outcome identifiers must remain stable per contract.
 
-### 6.3. Tránh oracle tự xác nhận
+### 6.3. Avoiding self-confirming oracles
 
-Không dùng chính hàm production quyết định “request này trùng” để tính kỳ vọng của test. Mô hình tham chiếu nên nhỏ hơn và dựa trên đặc tả: khóa nào đã ràng buộc, lệnh nào tương đương và hiệu lực nào được phép tồn tại.
+Do not use the production function that decides "is this request a duplicate" to compute the test's expectation. The reference model should be smaller and specification-based: which keys are bound, which commands are equivalent, and which effects are allowed to exist.
 
-Với ví dụ số tiền, kỳ vọng có thể là hằng số fixture hoặc phép tính độc lập đơn giản. Với hệ thống phức tạp, có thể bổ sung quan hệ bảo toàn giữa số dư và sổ tiền, nhưng phải tính đúng phí, đơn vị tiền và loại giao dịch của nghiệp vụ thực tế.
+For numeric examples, expectations can be fixture constants or simple independent calculations. For complex systems, add conservation relationships between balances and ledgers while accurately accounting for real business fees, currencies, and transaction types.
 
-## 7. Thiết kế bộ sinh dữ liệu có ý nghĩa
+## 7. Designing meaningful data generators
 
-Property-based testing không chỉ là lặp nhiều lần với chuỗi ngẫu nhiên. Bộ sinh phải tạo được cả dữ liệu hợp lệ, dữ liệu sát biên và các biến thể lạm dụng có tiền điều kiện rõ ràng.
+Property-based testing is more than repeating random strings many times. Generators must produce valid data, boundary data, and abuse variants with clear preconditions.
 
-| Nhóm dữ liệu | Biến thể nên sinh |
+| Data group | Variants to generate |
 | --- | --- |
-| Trạng thái ban đầu | Chưa xử lý, đang xử lý, đã thành công, đã từ chối cuối cùng |
-| Chủ thể | Có quyền, cùng tổ chức nhưng ngoài phạm vi, khác tổ chức, mất quyền sau lần gửi đầu |
-| Nội dung lệnh | Số tiền hợp lệ, sát giới hạn, khác tiền tệ, revision cũ, tham chiếu đối tượng khác |
-| Khóa | Cùng khóa trong cùng phạm vi, khác khóa, cùng chuỗi khóa ở phạm vi khác |
-| Số lần gửi | Một lần làm đối chứng, nhiều lần tuần tự, các nhóm gửi đồng thời |
-| Biểu diễn | Thứ tự trường JSON khác nhau, trường mặc định, biểu diễn tương đương theo hợp đồng |
-| Điểm lỗi | Trước ràng buộc, sau ràng buộc, trước commit, sau commit, sau hiệu lực ngoài |
+| Initial state | Unprocessed, processing, succeeded, finally rejected |
+| Subject | Authorized, same org out-of-scope, different org, permission revoked after first send |
+| Command content | Valid amount, boundary limit, different currency, stale revision, different target object |
+| Key | Same key in same scope, different key, same key string in different scope |
+| Send count | Single send as control, multiple sequential sends, concurrent send batches |
+| Representation | Different JSON field order, default fields, contract-equivalent encodings |
+| Failure point | Before binding, after binding, before commit, after commit, after external effect |
 
-Ưu tiên sinh trực tiếp các trạng thái thỏa tiền điều kiện, thay vì tạo rất nhiều dữ liệu rồi loại gần hết. Ví dụ thuộc tính “phát lại khoản thu thành công” cần thường xuyên bắt đầu từ một lệnh thật sự có thể thành công, không phải từ hồ sơ sai quyền hoặc chưa được duyệt.
+Prefer generating states that satisfy preconditions directly, rather than generating huge volumes of data and discarding most of it. For example, a "replay a successful charge" property should regularly start from a command that can actually succeed, not from an unauthorized or unapproved record.
 
-Với số lần lặp, có thể chọn một miền nhỏ để dễ thu nhỏ phản ví dụ và bổ sung các trường hợp lớn có chủ đích. Tăng số lần lặp không thay thế việc tạo đúng điểm lỗi hoặc lịch cạnh tranh.
+For repetition counts, choose a small range for easy shrinking and add large counts purposefully. Increasing try counts does not replace targeting the right failure points or concurrency schedules.
 
-Theo dõi phân bố ca được sinh: bao nhiêu ca thành công ban đầu, bao nhiêu ca cùng khóa khác nội dung, bao nhiêu ca đồng thời và bao nhiêu ca mất phản hồi sau commit. Nếu hầu hết ca đều bị từ chối trước khi tiếp cận cơ chế idempotency, số lượng test lớn vẫn ít giá trị.
+Monitor the distribution of generated cases: how many succeed initially, how many share a key with different content, how many run concurrently, and how many lose the response after commit. If most cases fail before reaching the idempotency mechanism, large test runs carry little value.
 
-## 8. Thuộc tính phát lại tuần tự và biến đổi nội dung
+## 8. Sequential replay and payload mutation properties
 
-Các đoạn dưới đây là giả mã về cấu trúc kiểm thử, không phụ thuộc một thư viện property testing cụ thể.
+The snippets below are pseudocode illustrating test structure, independent of any specific property testing library.
 
-### 8.1. Phát lại cùng lệnh
+### 8.1. Replaying the same command
 
 ```text
 forAll validApprovedCharge, repeatCount >= 1:
@@ -234,11 +234,11 @@ forAll validApprovedCharge, repeatCount >= 1:
     assert immutableResultFields(K) == immutableFields(firstResult)
 ```
 
-Tiền điều kiện là chủ thể giữ quyền phù hợp trong test này và các biểu diễn được sinh thực sự tương đương theo hợp đồng. Kiểm thử mất quyền là một thuộc tính riêng để không trộn hai kỳ vọng khác nhau.
+Preconditions are that the subject retains appropriate permissions in this test and that generated encodings are genuinely equivalent per contract. Testing permission revocation is a separate property so two distinct expectations are not mixed.
 
-Nếu API không trả kết quả cuối cùng ngay, `awaitFinalOutcome` phải chờ theo điều kiện có thời hạn. Hết thời hạn mà thao tác còn treo là thất bại hoặc kết quả cần điều tra, không phải bằng chứng thuộc tính đã được giữ.
+If the API does not return the final result immediately, `awaitFinalOutcome` must wait with a bounded deadline. Timing out while the operation remains stuck is a failure or investigation trigger, not proof that the property held.
 
-### 8.2. Cùng khóa nhưng thay lệnh
+### 8.2. Same key, mutated command
 
 ```text
 forAll validCommand C1, semanticMutation C2:
@@ -252,21 +252,21 @@ forAll validCommand C1, semanticMutation C2:
     assert noEffectCreatedForMutation(K, C2)
 ```
 
-`semanticMutation` cần bảo đảm `C2` khác `C1` về ý nghĩa. Đổi thứ tự trường JSON không phải là biến đổi ngữ nghĩa nếu hợp đồng xem chúng tương đương. Ngược lại, đổi người nhận hoặc tiền tệ thường không được coi là cùng lệnh.
+`semanticMutation` must ensure `C2` differs meaningfully from `C1`. Changing JSON field order is not a semantic mutation if the contract treats them as equivalent. Conversely, changing the recipient or currency typically does not represent the same command.
 
-Nếu khóa chỉ đang ở trạng thái xử lý, phản hồi cụ thể có thể khác theo hợp đồng. Thuộc tính cốt lõi vẫn là không ghi đè nội dung đã ràng buộc và không tạo hiệu lực cho lệnh thay thế.
+If the key is still only in processing state, the exact conflict response may differ per contract. The core property remains: never overwrite bound content and never create effects for the replacement command.
 
-### 8.3. Khác khóa trên cùng đối tượng
+### 8.3. Different keys on the same object
 
-Sinh hai khóa khác nhau cùng nhắm tới một kỳ thu chỉ được thanh toán một lần. Sau cả hai lệnh, tổng hiệu lực phải tuân thủ quy tắc của kỳ thu. Đây là property về bất biến nghiệp vụ bổ sung, không nên gọi nó là bằng chứng rằng hai khóa luôn đại diện cùng thao tác.
+Generate two distinct keys targeting a billing period that may be paid only once. After both commands, total effects must obey the billing period's rules. This is a complementary business-invariant property; do not cite it as proof that two keys always represent the same operation.
 
-Với nghiệp vụ cho phép lặp ý định hợp lệ, cần đối chứng rằng hai khóa mới có thể tạo hai hiệu lực khi tất cả điều kiện đều đáp ứng. Điều này giúp phát hiện cơ chế khử trùng quá rộng làm mất giao dịch hợp lệ.
+For domains permitting repeated valid intents, add a control test verifying that two new keys can produce two effects when all conditions hold. This catches overly broad deduplication that drops legitimate transactions.
 
-## 9. Sinh lịch sử với mô hình trạng thái
+## 9. Generating histories with a state model
 
-Để kiểm tra lỗi xuất hiện sau nhiều bước, dùng mô hình giữ thông tin tối thiểu về mỗi khóa: chưa ràng buộc, nội dung đã ràng buộc, đang xử lý và kết quả cuối cùng. Mô hình không cần sao chép thuật toán khóa hoặc transaction của production.
+To catch bugs appearing after multiple steps, use a model holding minimal state per key: unbound, bound content, processing, and final outcome. The model does not need to replicate production locking or transaction algorithms.
 
-Các lệnh sinh trong một lịch sử có thể gồm:
+Commands generated in a history may include:
 
 ```text
 Submit(K, C)
@@ -280,23 +280,23 @@ AdvanceControlledTime(delta)
 RevokeReadPermission(actor, resource)
 ```
 
-Những lệnh điều khiển lỗi, thời gian và quyền chỉ được cung cấp trong môi trường kiểm thử thích hợp. Chúng không phải API khôi phục mở cho người dùng.
+Fault-injection, time, and permission control commands are exposed only in an appropriate test environment. They are not user-facing recovery APIs.
 
-Sau mỗi bước, kiểm tra các bất biến quan sát được. Sau những bước làm hệ thống có thể hoàn tất, chờ kết quả theo hợp đồng rồi kiểm tra khả năng tiến triển. Nếu chỉ kiểm tra cuối chuỗi, một hiệu lực trùng ở giữa có thể bị bước khác che khuất.
+After each step, check observable invariants. After steps where the system can finish, await the outcome per contract and verify progress. Checking only at the end of a sequence can allow a later step to mask an intermediate duplicate effect.
 
-Một lịch sử đáng chú ý:
+A notable history:
 
 ```text
 Submit(K, C)
-  -> server commit thành công
-  -> phản hồi không tới client
+  -> server commits successfully
+  -> response never reaches client
 Replay(K, C)
 ReadOutcome(K)
 ```
 
-Mô hình kỳ vọng một hiệu lực và cùng kết quả nghiệp vụ đã hoàn tất. Client không nhận phản hồi không phải lý do để đặt lại mô hình về chưa từng thực hiện.
+The model expects one effect and the same completed business outcome. A client failing to receive a response is no reason to reset the model to "never executed".
 
-Lịch sử khác:
+Another history:
 
 ```text
 Complete(K, C)
@@ -305,169 +305,169 @@ ReadOutcome(K)
 Replay(K, C)
 ```
 
-Kỳ vọng công bố dữ liệu theo chính sách quyền có hiệu lực, đồng thời không phát sinh hiệu lực mới. Test phải phân biệt việc không được đọc kết quả với việc thao tác cũ chưa từng xảy ra.
+Expect data disclosure to follow active permission policy while generating no new effects. Tests must distinguish being denied read access to results from treating the old operation as never having occurred.
 
-## 10. Kiểm thử gửi đồng thời
+## 10. Testing concurrent submissions
 
-Hai request cùng khóa có thể đều thấy “chưa có thao tác” nếu triển khai kiểm tra rồi ghi mà thiếu cơ chế nguyên tử. Kiểm thử tuần tự không tạo ra tình huống này.
+Two requests with the same key can both see "no existing operation" if the implementation performs check-then-write without atomicity. Sequential testing does not produce this scenario.
 
-### 10.1. Thuộc tính cần quan sát
+### 10.1. Properties to observe
 
-Với một lệnh hợp lệ và một khóa đã xác định, cho nhiều request bắt đầu gần đồng thời. Sau khi hệ thống kết thúc xử lý:
+Given a valid command and a defined key, start multiple requests nearly simultaneously. After the system finishes processing:
 
-- Có tối đa một thao tác logic được ràng buộc trong phạm vi khóa.
-- Có đúng một hiệu lực thành công khi điều kiện thành công và khả năng tiến triển được đáp ứng.
-- Các phản hồi phù hợp hợp đồng, có thể gồm đang xử lý, thành công hoặc chỉ dẫn tra cứu.
-- Mọi kết quả thành công được công bố đều tham chiếu cùng hiệu lực nghiệp vụ.
-- Không có khoản trừ tiền, đơn hàng hoặc giữ chỗ dư thừa.
+- At most one logical operation is bound within the key scope.
+- Exactly one successful effect exists when success and liveness conditions hold.
+- Responses match the contract, potentially including processing, success, or lookup instructions.
+- Every published success result references the same business effect.
+- No extra debits, orders, or reservations exist.
 
-Không bắt buộc mọi request đều trả thành công ngay, trừ khi hợp đồng API yêu cầu điều đó. Điều quan trọng là các kết quả không mâu thuẫn về thao tác và không tạo trùng.
+Every request does not have to return success immediately unless the API contract mandates it. What matters is that outcomes do not contradict each other regarding the operation and do not create duplicates.
 
-### 10.2. Kiểm soát lịch cạnh tranh
+### 10.2. Controlling concurrency schedules
 
-Dùng điểm đồng bộ đầu vào hoặc bộ điều khiển lịch chạy trong test để tăng khả năng hai request tiếp cận vùng tranh chấp. Chỉ dùng `sleep` tùy ý thường tạo test lúc lỗi lúc không.
+Use entry synchronization points or a test execution-schedule controller to increase the chance that two requests hit the contention window. Relying on arbitrary `sleep` calls commonly creates flaky tests.
 
-Tránh đặt một hàng rào chờ sau khi request đầu đã giữ khóa mà request thứ hai cần để tới cùng hàng rào. Khi đó bộ test tự tạo deadlock không phản ánh lỗi cần kiểm tra.
+Avoid placing a wait barrier after the first request has already acquired a lock that the second request needs to reach that same barrier. Otherwise, the test induces an artificial deadlock unrelated to the bug under investigation.
 
-Với lịch sử song song phức tạp, ghi nhận thời điểm gọi, thời điểm trả và kết quả. Có thể đối chiếu với một thứ tự xử lý hợp lệ theo đặc tả. Những request chồng lấn không nhất thiết có thứ tự cố định; không ép một worker cụ thể luôn thắng nếu nghiệp vụ không yêu cầu.
+For complex concurrent histories, record invocation times, return times, and outcomes. Compare against a valid serialization order per specification. Overlapping requests need not have a fixed order; do not force a specific worker to always win if business logic does not require it.
 
-Đọc bằng chứng từ dữ liệu đã commit trong ngữ cảnh mới phù hợp. Mock repository hoặc một database có đặc tính khóa khác môi trường cần kiểm chứng không đủ chứng minh thuộc tính đồng thời của triển khai thật.
+Read evidence from committed data in a fresh appropriate context. Mock repositories or a database with different locking semantics from the target environment cannot prove concurrency properties of the real deployment.
 
-## 11. Lỗi, transaction và tiến trình phục hồi
+## 11. Failures, transactions, and recovery workflows
 
-Một cơ chế giữ khóa tốt vẫn có thể thất bại nếu việc ghi hiệu lực và lưu kết quả bị tách rời không an toàn.
+Even a good locking mechanism can fail if recording effects and persisting results are unsafely split.
 
-| Điểm gián đoạn | Rủi ro | Thuộc tính sau khi phục hồi và phát lại |
+| Interruption point | Risk | Property after recovery and replay |
 | --- | --- | --- |
-| Trước khi ràng buộc khóa | Chưa rõ yêu cầu có được tiếp nhận | Theo hợp đồng, có thể tiếp nhận nhưng không tạo trùng |
-| Sau khi ràng buộc, trước hiệu lực | Thao tác mắc kẹt ở đang xử lý | Có đường tiếp tục hoặc kết thúc rõ ràng khi điều kiện phục hồi đáp ứng |
-| Sau ghi hiệu lực trong transaction, trước commit | Dữ liệu dở dang | Rollback phần chưa commit; retry không cộng lặp |
-| Sau commit, trước phản hồi | Client tưởng chưa xử lý | Phát lại nhận diện kết quả cũ, không thực hiện lại |
-| Sau hiệu lực ngoài, trước lưu kết quả nội bộ | Thu tiền có thể đã xảy ra | Theo dõi, đối soát hoặc phát lại cùng định danh ngoài theo hợp đồng |
-| Khi worker cũ hoạt động lại sau worker phục hồi | Hai worker cùng tạo hiệu lực | Cơ chế sở hữu và kiểm soát hiệu lực ngăn xử lý trùng |
+| Before binding key | Unclear whether request was accepted | Per contract, may accept without creating duplicates |
+| After binding, before effect | Operation stuck in processing | Clear path to resume or finalize when recovery conditions hold |
+| After writing effect in transaction, before commit | Partial data | Uncommitted changes roll back; retry does not double-apply |
+| After commit, before response | Client thinks it was not processed | Replay identifies old result without re-executing |
+| After external effect, before saving internal result | Charge may have already occurred | Track, reconcile, or replay with same external ID per contract |
+| When old worker resumes after recovery worker | Both workers create effects | Ownership and effect-control mechanisms prevent duplicate processing |
 
-Với lệnh thuần database, hiệu lực nghiệp vụ, bản ghi thao tác và sự kiện outbox có thể được thiết kế để commit cùng transaction. Kiểm thử cần chứng minh chúng không lệch nhau tại các điểm lỗi liên quan. Việc ghi một dòng vào bảng idempotency trước rồi mặc định coi mọi lần sau là thành công có thể làm mất thao tác nếu tiến trình chết trước khi tạo hiệu lực.
+For pure-database commands, business effects, operation records, and outbox events can be designed to commit in the same transaction. Tests must prove they do not diverge at relevant failure points. Writing a row to an idempotency table first and blindly assuming all retries succeeded can lose the operation if the process crashes before creating the effect.
 
-Nếu dùng lease để cho worker khác tiếp quản, lease hết hạn không chứng minh worker cũ đã ngừng. Cần kiểm thử worker cũ tỉnh lại và cố tiếp tục. Tùy thiết kế, cơ chế cập nhật có điều kiện, thế hệ xử lý hoặc kiểm soát tại nơi tạo hiệu lực phải ngăn chủ sở hữu cũ tạo kết quả không còn hợp lệ.
+If leases allow another worker to take over, lease expiry does not prove the old worker has stopped. Test the old worker waking up and attempting to continue. Depending on design, conditional updates, fencing/generation tokens, or checks at the effect target must prevent the stale owner from producing invalid results.
 
-Không biến mọi lỗi kỹ thuật thành từ chối cuối cùng rồi xóa khóa. Khi hiệu lực chưa rõ, cách làm đó có thể khiến lần gửi tiếp theo tạo thêm giao dịch. Mô hình phải giữ được sự khác biệt giữa chưa thực hiện, đang xử lý, đã hoàn tất và chưa xác định kết quả.
+Do not turn every technical error into a final rejection and delete the key. When the effect is unknown, doing so lets the next submission create an extra transaction. The model must preserve the distinction between not executed, processing, completed, and unknown outcome.
 
-## 12. Dịch vụ ngoài và thông điệp được giao lại
+## 12. External services and redelivered messages
 
-### 12.1. Quan sát hiệu lực ngoài hệ thống
+### 12.1. Observing effects outside the system
 
-Idempotency trong database nội bộ không tự bảo đảm cổng thanh toán chỉ thu một lần. Trong test tích hợp, dùng bộ giả lập có thể ghi nhận định danh thao tác ngoài, số lần gọi và số khoản thu được chấp nhận.
+Idempotency in an internal database does not automatically guarantee a payment gateway charges only once. In integration tests, use a simulator that records external operation IDs, call counts, and accepted charges.
 
-Một phản ví dụ cần sinh:
+A counterexample to generate:
 
 ```text
-dịch vụ ngoài nhận và tạo khoản thu
-  -> phản hồi bị mất
-  -> worker nội bộ phục hồi
-  -> worker gửi lại
+external service receives and creates charge
+  -> response is lost
+  -> internal worker recovers
+  -> worker resends
 ```
 
-Nếu dịch vụ ngoài hỗ trợ khử trùng theo định danh phù hợp và ứng dụng dùng đúng hợp đồng, nhiều lần gọi có thể vẫn tương ứng một khoản thu. Thuộc tính cần kiểm tra là số hiệu lực cùng sự nhất quán nội bộ, không mặc định số lần gọi mạng phải bằng một.
+If the external service supports deduplication via an appropriate ID and the application uses the contract properly, multiple calls can still correspond to one charge. The property to verify is effect count and internal consistency, rather than assuming network call count must equal one.
 
-Nếu không có cơ chế chống trùng hoặc cách tra cứu đáng tin cậy ở ranh giới ngoài, không được suy ra bảo đảm một hiệu lực chỉ từ test cục bộ. Cần giới hạn điều được khẳng định và kiểm chứng quy trình đối soát hoặc xử lý bù trừ mà thiết kế thực sự cung cấp.
+If there is no deduplication or reliable lookup at the external boundary, do not infer an exactly-once effect guarantee solely from local tests. Scope your claims and verify the reconciliation or compensation workflow the design actually provides.
 
-### 12.2. Outbox và consumer idempotent
+### 12.2. Outbox and idempotent consumers
 
-Một sự kiện logic có thể được giao nhiều lần. Property cho consumer có thể là: xử lý lại cùng định danh sự kiện không cộng thêm tiền hoặc tạo thêm hiệu lực đã được ghi nhận.
+A logical event can be delivered multiple times. A consumer property can state: reprocessing the same event ID does not add extra funds or recreate an already recorded effect.
 
-Sinh lỗi ở khoảng giữa kiểm tra sự kiện đã xử lý và ghi nghiệp vụ. Nếu hai bước không được bảo vệ phù hợp, hai consumer có thể cùng áp dụng hiệu lực. Lưu một tập `processedEventIds` trong bộ nhớ chỉ là oracle yếu nếu tiến trình có thể khởi động lại hoặc nhiều instance cùng chạy.
+Inject failures between checking whether an event was processed and writing business state. Without proper protection across both steps, two consumers can both apply the effect. Storing a `processedEventIds` set in memory is only a weak oracle if processes can restart or multiple instances run concurrently.
 
-Việc outbox có một sự kiện logic không có nghĩa chỉ có một lần giao kỹ thuật. Kiểm thử cần phân biệt số sự kiện logic được tạo, số lần giao và số hiệu lực consumer áp dụng. Dưới giả định thông điệp cuối cùng được giao và thành phần phục hồi hoạt động, hệ thống vừa phải tránh cộng lặp vừa phải tiến tới hiệu lực cần thiết.
+Having one logical event in the outbox does not mean only one technical delivery occurs. Tests must distinguish logical events produced, delivery attempts, and effects applied by consumers. Assuming messages are eventually delivered and recovery components run, the system must both avoid double-counting and make progress toward the required effect.
 
-## 13. Thời hạn lưu khóa, quyền và thay đổi môi trường
+## 13. Key retention limits, permissions, and environment changes
 
-### 13.1. Kiểm thử gần và sau thời hạn
+### 13.1. Testing near and past expiration
 
-Nếu hợp đồng có thời hạn lưu khóa, dùng đồng hồ có thể điều khiển trong test để sinh các mốc trước, sát và sau thời hạn. Không cần chờ thời gian thật dài để kiểm tra hành vi hết hạn.
+If the contract specifies a key retention TTL, use a controllable clock in tests to generate timestamps before, right at, and after expiration. There is no need to wait real-world durations to test expiration behavior.
 
-Thuộc tính phát lại trong cửa sổ được cam kết khác với hành vi sau khi bản ghi đã bị dọn. Sau thời hạn, hệ thống có thể không còn phát lại được kết quả theo khóa. Tuy vậy, hiệu lực tài chính hoặc đơn hàng cũ vẫn tồn tại; các ràng buộc nghiệp vụ dài hạn phải tiếp tục đúng trong phạm vi chính sách.
+Replay properties within the promised window differ from behavior after records are purged. After retention expires, the system may no longer replay the result by key. However, historical financial effects or orders still exist; long-term business constraints must continue holding within policy scope.
 
-Thử đồng thời việc dọn bản ghi và phát lại. Kết quả không được là khóa đang gắn với hiệu lực còn chưa rõ bị giải phóng theo cách cho phép tạo giao dịch mới trái quy tắc.
+Test record cleanup concurrently with replay. The outcome must never be that a key bound to an indeterminate effect is freed in a way that permits creating a new rule-violating transaction.
 
-### 13.2. Kiểm thử tách biệt phạm vi
+### 13.2. Testing scope isolation
 
-Sinh cùng một chuỗi khóa trong hai phạm vi hợp lệ khác nhau. Nếu hợp đồng tách biệt chúng, các thao tác không được trả nhầm kết quả của nhau. Đồng thời thử thay `tenantId` từ client hoặc dùng khóa của chủ thể khác để bảo đảm sự tách biệt được thực thi từ ngữ cảnh đáng tin cậy.
+Generate the same key string in two distinct valid scopes. If the contract isolates them, operations must not return each other's results. Also attempt swapping `tenantId` from the client or reusing another subject's key to ensure isolation is enforced from trusted context.
 
-Không đánh đồng việc khóa ở phạm vi khác được phép tồn tại với việc chủ thể được phép tác động cùng một đối tượng. Quyền theo đối tượng và bất biến trên đơn hàng vẫn cần được kiểm tra.
+Do not equate allowing keys in different scopes to exist with allowing a subject to act on the same target object. Object-level permissions and order invariants still need verification.
 
-### 13.3. Báo giá và phê duyệt thay đổi
+### 13.3. Changing quotes and approvals
 
-Sau một lần thành công, phát lại thao tác cũ phải giữ đúng kết quả đã xảy ra, thay vì tính lại khoản thu bằng báo giá mới. Trước một thao tác mới, hệ thống phải kiểm tra lại giá, trạng thái và revision được duyệt theo chính sách hiện tại.
+After a success, replaying the old operation must preserve the outcome that occurred, rather than recomputing the charge using a new quote. Before a new operation, the system must re-verify price, status, and approved revision under current policy.
 
-Nếu kết quả từ chối cuối cùng được lưu, việc người dùng được cấp thêm quyền không tự biến phát lại khóa cũ thành một lệnh mới thành công. Bộ test cần mô tả rõ khi nào phải tạo thao tác mới và xác nhận lại ý định.
+If a final rejection result is stored, granting the user additional permissions does not automatically turn a replay of the old key into a newly succeeded command. Tests should clearly specify when a new operation must be created and intent re-confirmed.
 
-## 14. Thu nhỏ phản ví dụ và tái hiện lỗi
+## 14. Shrinking counterexamples and reproducing bugs
 
-Một lần chạy property testing có thể tìm ra lỗi sau hàng chục bước. Giá trị của kết quả tăng lên khi có thể rút về một lịch sử ngắn, ổn định và giải thích được.
+A property testing run may uncover a bug after dozens of steps. Its value increases when reduced to a short, stable, explainable history.
 
-Ví dụ phản ví dụ tối thiểu có thể là:
+An example minimal counterexample might be:
 
 ```text
-1. Gửi K để thu 200000 VND
-2. Dịch vụ ngoài thu thành công nhưng không trả phản hồi
-3. Khởi động lại worker
-4. Phát lại K và tạo thêm khoản thu
+1. Submit K to charge 200000 VND
+2. External service charges successfully but drops response
+3. Restart worker
+4. Replay K and create an extra charge
 ```
 
-Khi thu nhỏ, cần giữ:
+When shrinking, preserve:
 
-- Cùng danh tính thao tác ở các lần phát lại liên quan.
-- Nội dung thật sự tương đương hoặc thật sự khác theo thuộc tính đang kiểm tra.
-- Tiền điều kiện quyền, trạng thái và phê duyệt cần thiết.
-- Điểm lỗi hoặc quan hệ chồng lấn tạo ra cạnh tranh.
-- Cửa sổ thời gian hoặc trạng thái khóa nếu lỗi phụ thuộc chúng.
+- The same operation identity across related replays.
+- Truly equivalent or truly distinct content depending on the property under test.
+- Required permission, status, and approval preconditions.
+- Failure points or overlap relationships that create contention.
+- Time windows or key states if the bug depends on them.
 
-Nếu shrinker đổi hai khóa thành hai giá trị khác nhau, một lỗi “cùng khóa tạo trùng” có thể biến thành bài toán khác. Nếu nó thu nhỏ số tiền về giá trị bị validation từ chối, chuỗi không còn đi qua đoạn gây lỗi. Cần bộ thu nhỏ phù hợp dữ liệu có ràng buộc.
+If a shrinker turns two keys into different values, a "same key duplicates effect" bug turns into a different problem. If it shrinks an amount to a value rejected by validation, the sequence stops reaching the buggy code. Shrinkers suited to constrained data are needed.
 
-Lưu seed, dữ liệu đã thu nhỏ, lịch lỗi và các mốc thực thi cần thiết. Seed giúp tái hiện phần sinh ngẫu nhiên nhưng không luôn tái hiện lịch chạy của hệ điều hành hoặc mạng. Với lỗi đồng thời, cần thêm cách điều khiển hoặc ghi nhận lịch có ý nghĩa.
+Save the seed, shrunk data, fault schedule, and necessary execution markers. Seeds reproduce random generation choices, not always OS or network scheduling. For concurrency bugs, add mechanisms to control or record meaningful schedules.
 
-Sau khi sửa lỗi, giữ lại một ca hồi quy rõ ràng cho phản ví dụ tối thiểu và tiếp tục chạy property tổng quát. Không chỉ sửa bộ sinh để tránh chuỗi từng gây thất bại.
+After fixing the bug, keep a clear regression case for the minimal counterexample and continue running general properties. Do not merely tweak generators to avoid the sequence that failed.
 
-## 15. Đặt kiểm thử ở lớp có thể chứng minh thuộc tính
+## 15. Placing tests at the layer capable of proving the property
 
-| Lớp | Bằng chứng phù hợp | Giới hạn cần nhớ |
+| Layer | Appropriate evidence | Limitations to remember |
 | --- | --- | --- |
-| Unit hoặc mô hình | Tương đương lệnh, vòng đời, quy tắc phát lại | Không chứng minh tính nguyên tử của database thật |
-| Integration với database phù hợp | Ràng buộc khóa, transaction, phục hồi, cạnh tranh | Cần kiểm soát commit và dữ liệu giữa các lần chạy |
-| API | Phạm vi khóa, quyền tra cứu, xung đột payload, hợp đồng công khai | Phải bổ sung quan sát hiệu lực đã commit |
-| Tích hợp dịch vụ ngoài | Timeout sau hiệu lực, định danh ngoài, đối soát | Bộ giả lập phải phản ánh các hành vi cần kiểm chứng |
-| Luồng toàn hệ thống chọn lọc | Retry qua nhiều thành phần và thông điệp trùng | Chi phí cao, khó bao phủ mọi lịch lỗi |
+| Unit or model | Command equivalence, lifecycle, replay rules | Does not prove real database atomicity |
+| Integration with suitable DB | Key constraints, transactions, recovery, contention | Requires controlling commits and data between runs |
+| API | Key scope, lookup authorization, payload conflict, public contract | Must be paired with observing committed effects |
+| External service integration | Timeout after effect, external IDs, reconciliation | Simulator must reflect behaviors needing verification |
+| Selective end-to-end flows | Retries across multiple components and duplicate messages | High cost, hard to cover every failure schedule |
 
-Đặt phần sinh và kiểm tra tương đương lệnh ở nhóm chạy nhanh. Chạy các thuộc tính transaction, cạnh tranh và lỗi ranh giới khi thay đổi cơ chế xử lý nhạy cảm. Các lịch dài hoặc nhiều seed có thể thuộc nhóm mở rộng, nhưng không thay thế ca hồi quy tối thiểu cần chạy thường xuyên.
+Place generators and command-equivalence checks in the fast suite. Run transaction, concurrency, and boundary-failure properties whenever sensitive processing mechanisms change. Long histories or large seed counts can belong to extended suites, but do not replace minimal regression cases run regularly.
 
-Mỗi lần thử cần dữ liệu tách biệt và cách dọn dẹp không ảnh hưởng lần khác. Với test crash, việc khởi tạo lại bộ nhớ của dịch vụ là cần thiết để phát hiện triển khai chỉ giữ khóa trong RAM; dữ liệu bền vững của kịch bản vẫn phải còn để kiểm tra phục hồi.
+Each try requires isolated data and cleanup that does not affect other runs. For crash tests, re-initializing the service's in-memory state is necessary to catch implementations holding keys only in RAM; durable scenario data must survive to test recovery.
 
-Không để transaction bao ngoài của framework test che mất commit thực tế hoặc tuần tự hóa các request vốn cần cạnh tranh. Không kết luận thuộc tính đồng thời của database thật chỉ từ một bản thay thế có hành vi khóa khác.
+Do not let a test framework's outer transaction wrap mask real commits or serialize requests meant to contend. Never conclude concurrency properties of a real database solely from an alternative engine with different locking behavior.
 
-Các dấu hiệu kiểm thử yếu thường gặp:
+Common signs of weak testing:
 
-- Chỉ gửi hai request tuần tự và kiểm tra cùng mã HTTP.
-- Chỉ kiểm tra có một dòng idempotency nhưng không nhìn sổ tiền hoặc dịch vụ ngoài.
-- Chỉ kiểm tra không tạo trùng mà không có ca hợp lệ phải hoàn thành.
-- Dùng cùng hàm production để phân loại lệnh và tạo toàn bộ kỳ vọng.
-- Tạo khóa mới ở mọi lần retry nên không hề kiểm tra đường phát lại.
-- Bỏ qua quyền hiện tại vì client đã biết khóa.
-- Dùng số lần gọi mạng thay cho số hiệu lực nghiệp vụ trong một thiết kế có retry.
-- Cho test vượt qua khi thao tác còn đang xử lý và chưa có kết luận cuối cùng.
+- Sending only two sequential requests and checking for the same HTTP status code.
+- Checking only that one idempotency row exists without inspecting the ledger or external service.
+- Checking only non-duplication without a valid control case that must complete.
+- Using the same production function to classify commands and compute all expectations.
+- Creating a fresh key on every retry so the replay path is never tested.
+- Bypassing current authorization checks because the client knows the key.
+- Using network call counts instead of business effect counts in a retryable design.
+- Passing tests while operations are still processing without a final outcome.
 
-## 16. Danh sách kiểm tra cho idempotency property
+## 16. Checklist for idempotency properties
 
-- Đã định nghĩa rõ danh tính thao tác, phạm vi khóa và quy tắc tương đương nội dung.
-- Đã xác định thời điểm khóa được ràng buộc và loại kết quả nào được lưu.
-- Đã mô tả phần trạng thái nghiệp vụ cần bất biến khi phát lại.
-- Đã kiểm tra cùng khóa cùng lệnh, cùng khóa khác lệnh và biến thể biểu diễn tương đương.
-- Đã có đối chứng hợp lệ chứng minh thao tác có thể hoàn thành đúng một lần.
-- Đã kiểm tra quyền truy cập kết quả và cô lập giữa các phạm vi.
-- Đã kiểm tra bất biến theo đối tượng khi người gọi đổi khóa.
-- Đã sinh yêu cầu đồng thời và quan sát dữ liệu đã commit.
-- Đã tiêm lỗi trước commit, sau commit và tại ranh giới hiệu lực bên ngoài có liên quan.
-- Đã kiểm tra phục hồi tiến trình, thời hạn lưu khóa và trạng thái chưa rõ kết quả theo hợp đồng.
-- Đã phân biệt request, lần giao thông điệp và hiệu lực nghiệp vụ.
-- Đã chuẩn bị seed, dữ liệu thu nhỏ và lịch lỗi đủ để tái hiện.
+- Operation identity, key scope, and payload equivalence rules are clearly defined.
+- When keys are bound and which outcomes are stored are specified.
+- Business state expected to stay invariant on replay is described.
+- Same key/same command, same key/different command, and equivalent encoding variants are tested.
+- Valid control cases prove operations can complete exactly once.
+- Result access authorization and cross-scope isolation are tested.
+- Object-level invariants are tested when callers rotate keys.
+- Concurrent requests are generated and committed data is observed.
+- Failures are injected before commit, after commit, and at relevant external effect boundaries.
+- Process recovery, key retention TTL, and indeterminate outcomes are tested per contract.
+- Requests, message deliveries, and business effects are distinguished.
+- Seeds, shrunk data, and fault schedules sufficient for reproduction are preserved.
 
-Thuộc tính cần bảo vệ là mỗi thao tác đã định danh chỉ tạo hiệu lực được phép, trong khi thao tác hợp lệ vẫn có thể hoàn thành và kết quả chỉ được công bố đúng quyền. Property-based testing biến phát biểu đó thành nhiều lịch sử có thể kiểm chứng, gồm cả những lần gửi lại xảy ra đúng lúc hệ thống dễ mất nhất quán nhất.
+The property to protect is that each identified operation produces only its permitted effect, while valid operations still complete and results are disclosed only when authorized. Property-based testing turns that statement into many verifiable histories, including retries occurring at the exact moments when systems most easily lose consistency.

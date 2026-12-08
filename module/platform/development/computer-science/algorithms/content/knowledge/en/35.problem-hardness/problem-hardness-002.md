@@ -1,32 +1,32 @@
-# Đầu vào theo số bit và giới hạn của cách đếm theo giá trị
+# Bit-Length Input and the Limits of Value-Based Counting
 
-Khi phân tích **độ khó bài toán**, cần phân biệt hai đại lượng dễ bị nhầm: **giá trị số được ghi trong đầu vào** và **số bit cần dùng để biểu diễn giá trị ấy**. Một số nguyên dương rất lớn có thể được viết bằng tương đối ít bit; ngược lại, một thuật toán “đếm từ 1 tới số nguyên đó” có thể mất số bước **lũy thừa theo độ dài đầu vào**.
+When analyzing **problem hardness**, one must distinguish two easily confused quantities: **the numeric value written in the input** and **the number of bits needed to represent that value**. A very large positive integer can be written with relatively few bits; conversely, an algorithm that “counts from 1 to that integer” can take a number of steps **exponential in the input length**.
 
-Ví dụ, số \(N=2^{40}=1\,099\,511\,627\,776\) có biểu diễn nhị phân dài **41 bit** (một bit 1 và 40 bit 0). Nhưng vòng lặp thực hiện N bước cần hơn **một nghìn tỷ lượt**, không thể được gọi là chạy đa thức theo chỉ **41 bit input**. Tương tự, bài toán Subset Sum có một cách giải **quy hoạch động theo tổng đích S** chạy \(O(nS)\); đó là thuật toán **giả đa thức** (*pseudo-polynomial*) chứ không phải đa thức theo kích thước mã hóa nhị phân nếu S có thể rất lớn.
+For example, the number \(N=2^{40}=1\,099\,511\,627\,776\) has a binary representation **41 bits** long (one 1 bit and 40 zero bits). Yet a loop performing N steps needs over **one trillion iterations**, which cannot be called polynomial in only **41 bits of input**. Similarly, the Subset Sum problem has a **dynamic programming solution by target sum S** running in \(O(nS)\); that is a **pseudo-polynomial** algorithm rather than polynomial in binary encoding size if S can be very large.
 
-Bài học đi từ độ dài mã hóa số nguyên, mô hình tính toán theo bit và theo word, sự khác biệt giữa đa thức và giả đa thức, các ví dụ đếm theo miền giá trị, tới Subset Sum, chứng minh trạng thái DP, thuật toán **meet-in-the-middle** dựa trên số lượng phần tử, giới hạn bộ nhớ/tràn số và việc phân biệt **NP-đầy đủ yếu** với **NP-khó mạnh**. Có chương trình **Java 17+ độc lập** gồm hai phương pháp giải, một oracle vét cạn, các bộ kiểm tự động và kết quả đầu ra có thể tái lập.
+This lesson progresses from integer encoding length, bit and word models of computation, the difference between polynomial and pseudo-polynomial, value-range counting examples, to Subset Sum, DP state correctness proofs, the element-count-based **meet-in-the-middle** algorithm, memory/overflow limits, and distinguishing **weakly NP-complete** from **strongly NP-hard**. A standalone **Java 17+** program is included with two solvers, a brute-force oracle, automated tests, and reproducible output.
 
-## 1. “Kích thước đầu vào” thực sự là gì?
+## 1. What is “input size” actually?
 
-Trong nhiều bài học nhập môn, ta viết thời gian là \(O(n)\), \(O(n\log n)\) hoặc \(O(n^2)\). Nhưng chữ n cần có **ý nghĩa rõ ràng**:
+In many introductory lessons, we write time as \(O(n)\), \(O(n\log n)\), or \(O(n^2)\). Yet the letter n must have a **clear meaning**:
 
-- Nếu input là một mảng gồm n phần tử, n liên hệ trực tiếp với **số phần tử cần đọc**.
-- Nếu input chỉ là **một số nguyên N**, n không nhất thiết là N; kích thước biểu diễn của số N theo nhị phân chỉ khoảng \(\log_2 N\) bit.
-- Nếu input gồm cả n số \(a_i\) và một ngưỡng S, kích thước mã hóa phụ thuộc **số lượng** các số và **độ dài bit** của từng số, không chỉ phụ thuộc n hoặc S riêng lẻ.
+- If the input is an array of n elements, n relates directly to the **number of elements to read**.
+- If the input is only **a single integer N**, n is not necessarily N; the binary representation size of N is only about \(\log_2 N\) bits.
+- If the input includes both n numbers \(a_i\) and a threshold S, encoding size depends on the **count** of numbers and the **bit-length** of each number, not on n or S alone.
 
-Một thuật toán được gọi là **đa thức theo kích thước input** khi thời gian được chặn bởi \(O(L^c)\) với một hằng số c, trong đó L là **độ dài mã hóa** (tính theo bit, hoặc ký tự trên một bảng chữ cái cố định) của toàn bộ input.
+An algorithm is called **polynomial in input size** when its time is bounded by \(O(L^c)\) for some constant c, where L is the **encoding length** (in bits, or characters over a fixed alphabet) of the entire input.
 
-Nếu bài toán đầu vào chỉ là số N viết ở hệ nhị phân, với N≥1:
+If a problem's input is just a number N written in binary, for N≥1:
 
 \[
 \boxed{b(N)=\lfloor\log_2 N\rfloor+1.}
 \]
 
-Với N=0, có thể quy ước biểu diễn bằng **1 bit** là chữ số 0.
+For N=0, by convention it can be represented with **1 bit** as the digit 0.
 
-Ví dụ:
+Examples:
 
-| Số thập phân N | Biểu diễn nhị phân | Số bit |
+| Decimal N | Binary representation | Bit count |
 |---:|---|---:|
 | 0 | 0 | 1 |
 | 1 | 1 | 1 |
@@ -36,29 +36,29 @@ Ví dụ:
 | 8 | 1000 | 4 |
 | 15 | 1111 | 4 |
 | 16 | 10000 | 5 |
-| 1.000 | 1111101000 | 10 |
-| 1.000.000 | 11110100001001000000 | 20 |
-| \(2^{40}\) | 1 và 40 bit 0 | 41 |
+| 1,000 | 1111101000 | 10 |
+| 1,000,000 | 11110100001001000000 | 20 |
+| \(2^{40}\) | 1 and 40 zero bits | 41 |
 
-Mỗi khi nhân N với 2, ta thường chỉ cần **thêm một bit**. Vì vậy mức tăng của **giá trị số** và mức tăng của **độ dài biểu diễn** rất khác nhau.
+Each time N is multiplied by 2, we usually only need to **add one bit**. Thus the growth rate of the **numeric value** and the growth rate of the **representation length** are vastly different.
 
-### Một dãy số được mã hóa như thế nào?
+### How is a sequence of numbers encoded?
 
-Giả sử input là n số nguyên không âm \(a_1,\ldots,a_n\), và thêm một số S. Nếu dùng nhị phân, tổng số bit của các giá trị về bậc là:
+Suppose the input consists of n nonnegative integers \(a_1,\ldots,a_n\) plus one number S. Using binary, the total number of bits of the values is of order:
 
 \[
 L=\Theta\!\left(n+\sum_{i=1}^{n}\log_2(a_i+1)+\log_2(S+1)\right)
 \]
 
-khi tính cả chi phí tách các số hoặc mã hóa độ dài theo một quy ước hợp lý. Biểu thức này thể hiện ý tưởng quan trọng: **viết một số lớn không đòi hỏi số ký tự tỉ lệ với chính giá trị của nó**.
+when including delimiters or length encoding under a reasonable convention. This expression captures the key idea: **writing a large number does not require a character count proportional to its own value**.
 
-Cách đếm bit chính xác phụ thuộc định dạng, dấu âm, phần mô tả n và dấu phân cách. Nhưng các khác biệt thông thường ấy không biến một vòng lặp \(\Theta(S)\) thành đa thức theo \(\Theta(\log S)\).
+Exact bit counting depends on formatting, negative signs, how n is described, and separators. However, those standard differences do not turn a \(\Theta(S)\) loop into polynomial in \(\Theta(\log S)\).
 
-## 2. Mã hóa nhị phân và mã hóa đơn phân
+## 2. Binary encoding and unary encoding
 
-Một số nguyên N có thể được biểu diễn theo nhiều cách.
+An integer N can be represented in multiple ways.
 
-**Nhị phân (*binary encoding*):**
+**Binary encoding:**
 
 ~~~text
 N = 13
@@ -66,7 +66,7 @@ binary = 1101
 4 bits
 ~~~
 
-**Đơn phân (*unary encoding*):** dùng N ký hiệu để biểu diễn N:
+**Unary encoding:** uses N symbols to represent N:
 
 ~~~text
 N = 13
@@ -74,28 +74,28 @@ unary = 1111111111111
 13 symbols
 ~~~
 
-Với N lớn:
+For large N:
 
 \[
 \boxed{L_{\text{binary}}=\Theta(\log(N+1))}
 \]
 
-trong khi:
+whereas:
 
 \[
 \boxed{L_{\text{unary}}=\Theta(N)}.
 \]
 
-Nếu một thuật toán đếm từ 1 đến N trong \(\Theta(N)\) bước:
+If an algorithm counts from 1 to N in \(\Theta(N)\) steps:
 
-- Khi N được cung cấp bằng **đơn phân**, \(\Theta(N)\) là tuyến tính theo độ dài biểu diễn.
-- Khi N được cung cấp bằng **nhị phân**, \(\Theta(N)=2^{\Theta(L)}\), tức là **hàm mũ** theo số bit ở những đầu vào đại diện.
+- When N is given in **unary**, \(\Theta(N)\) is linear in the representation length.
+- When N is given in **binary**, \(\Theta(N)=2^{\Theta(L)}\), which is **exponential** in the bit count on representative inputs.
 
-Điều này giải thích vì sao khi nghiên cứu tính đa thức của thuật toán số, ta luôn phải xác định **cách mã hóa đầu vào**. Trong các bài toán số nguyên thông thường, nhị phân hoặc thập phân với cơ số cố định là giả định tự nhiên; thập phân cũng chỉ cần \(\Theta(\log N)\) chữ số nên khác nhị phân chủ yếu ở hằng số.
+This explains why when studying whether a numeric algorithm is polynomial, one must always specify **how the input is encoded**. In ordinary integer problems, binary or fixed-base decimal is the natural assumption; decimal also only needs \(\Theta(\log N)\) digits, differing from binary mainly by a constant factor.
 
-## 3. Ví dụ đầu vào ngắn nhưng vòng lặp rất dài
+## 3. Example of a short input with a very long loop
 
-Xét chương trình:
+Consider the program:
 
 ~~~java
 static long countToN(long n) {
@@ -107,25 +107,25 @@ static long countToN(long n) {
 }
 ~~~
 
-Nếu bỏ qua giới hạn miền long của máy và coi đây là ví dụ thuật toán, thời gian là:
+Ignoring the machine `long` range limit and treating this as an algorithmic example, the time is:
 
 \[
 T(N)=\Theta(N).
 \]
 
-Nhưng số bit b của N chỉ \(\Theta(\log N)\), nên trong trường hợp N gần \(2^b\):
+Yet the bit count b of N is only \(\Theta(\log N)\), so when N is near \(2^b\):
 
 \[
 \boxed{T(N)=\Theta(2^b)}.
 \]
 
-**Một vòng lặp tuyến tính theo giá trị N không nhất thiết là đa thức theo độ dài input.**
+**A loop linear in the value N is not necessarily polynomial in the input length.**
 
-Ngược lại, nếu mục tiêu là tính \(2^N\) dưới dạng kết quả **đã nén** như một biểu thức, chỉ đọc N là một việc nhỏ; nhưng nếu mục tiêu là **in ra toàn bộ số \(2^N\) ở dạng nhị phân**, output có N+1 bit. Khi đó riêng việc **xuất kết quả** đã cần \(\Omega(N)\) bước. Vì vậy đánh giá thuật toán phải ghi rõ **dạng input và dạng output**; không được bỏ qua kích thước đầu ra.
+Conversely, if the goal is to compute \(2^N\) as a **compact** expression, simply reading N is small; but if the goal is to **print the entire number \(2^N\) in binary**, the output has N+1 bits. Then **producing the output** alone already requires \(\Omega(N)\) steps. Therefore algorithm evaluation must specify both **input format and output format**; output size cannot be ignored.
 
-### Lũy thừa nhanh khác gì?
+### How does fast exponentiation differ?
 
-Đối với phép tính \(a^N\bmod m\), thuật toán **bình phương và nhân** xử lý các bit của N:
+For computing \(a^N\bmod m\), the **square-and-multiply** algorithm processes the bits of N:
 
 ~~~text
 result = 1
@@ -138,201 +138,201 @@ while N > 0:
     N = floor(N/2)
 ~~~
 
-Vòng lặp có **O(log N)** lần nhân mô-đun, tức O(b) phép nhân theo số bit của số mũ. Điều này tốt hơn nhân a với chính nó N lần.
+The loop performs **O(log N)** modular multiplications, i.e., O(b) multiplications in the exponent's bit count. This is far better than multiplying a by itself N times.
 
-Tuy nhiên, nếu m không vừa một word máy, mỗi phép nhân mô-đun không còn là O(1) trong mô hình bit; phải tính thêm chi phí nhân/chia số nguyên nhiều bit. Điểm cần học là **giảm số bước từ phụ thuộc giá trị N xuống phụ thuộc số bit của N**, đồng thời nêu rõ mô hình chi phí cho phép toán số học.
+However, if m does not fit in a machine word, each modular multiplication is no longer O(1) in the bit model; multi-bit integer multiplication/division cost must be included. The lesson to learn is **reducing the step count from depending on N's value to depending on N's bit count**, while explicitly stating the cost model for arithmetic operations.
 
-## 4. Mô hình word-RAM và độ phức tạp theo bit
+## 4. Word-RAM model and bit complexity
 
-Trong lập trình thi đấu, người ta thường giả sử:
+In competitive programming, one typically assumes:
 
-- Một số nguyên nằm gọn trong **word** (ví dụ int hoặc long).
-- Cộng, so sánh, truy cập ô mảng và phép toán word cơ bản tốn O(1).
-- Một mảng n phần tử tốn O(n) word.
+- An integer fits within a **word** (e.g., int or long).
+- Addition, comparison, array indexing, and basic word operations cost O(1).
+- An array of n elements takes O(n) words.
 
-Đây là **mô hình word-RAM**, thích hợp nếu dữ liệu bị chặn bởi miền kiểu số máy.
+This is the **word-RAM model**, appropriate when data is bounded by machine numeric types.
 
-Trong **mô hình bit** (*bit complexity*), nếu số nguyên cần b bit:
+In the **bit complexity** model, if an integer requires b bits:
 
-- Đọc/ghi toàn bộ số tốn \(\Omega(b)\) bit.
-- Phép cộng hai số b bit có thể cần O(b) thao tác bit.
-- Phép nhân cổ điển cần O(b²) thao tác bit; có thuật toán nhân nhanh hơn.
-- So sánh và lưu trữ cũng phụ thuộc độ dài bit.
+- Reading/writing the whole number takes \(\Omega(b)\) bits.
+- Adding two b-bit numbers can take O(b) bit operations.
+- Classical multiplication takes O(b²) bit operations; faster multiplication algorithms exist.
+- Comparison and storage also depend on bit length.
 
-Khi phân tích độ khó theo lý thuyết, không nên giả vờ một số nguyên có **một triệu bit** vẫn cộng/nhân trong O(1) chỉ vì trong Java có `BigInteger`.
+In theoretical hardness analysis, one should not pretend that a **one-million-bit** integer still adds/multiplies in O(1) merely because Java has `BigInteger`.
 
-### Phân biệt hai nguồn chi phí
+### Distinguishing two sources of cost
 
-Có hai câu hỏi:
+There are two questions:
 
-1. **Thuật toán thực hiện bao nhiêu phép toán số học?**
-2. **Mỗi phép toán thao tác trên các số dài bao nhiêu bit?**
+1. **How many arithmetic operations does the algorithm perform?**
+2. **How many bits long are the numbers each operation manipulates?**
 
-Một thuật toán chạy O(n) phép nhân trên số nguyên có thể có **bit complexity** lớn hơn O(n), nếu các số trung gian dài nhiều bit.
+An algorithm executing O(n) integer multiplications can have **bit complexity** larger than O(n) if intermediate numbers grow many bits long.
 
-Tuy vậy, trong bài này, mối nguy lớn nhất của **cách đếm theo giá trị** không chỉ là từng phép toán đắt, mà là **số bước tính đã phụ thuộc trực tiếp S hoặc U**, tức có thể tăng theo \(2^{\text{số bit}}\).
+Even so, in this lesson, the biggest danger of **value-based counting** is not merely expensive individual operations, but that the **step count itself directly depends on S or U**, which can grow as \(2^{\text{bit count}}\).
 
-## 5. Thế nào là thuật toán giả đa thức?
+## 5. What is a pseudo-polynomial algorithm?
 
-Một thuật toán được gọi là **giả đa thức** (*pseudo-polynomial time*) khi số bước được chặn bằng đa thức theo **số lượng phần tử** và **giá trị số của các tham số đầu vào**, nhưng không nhất thiết là đa thức theo **độ dài biểu diễn nhị phân** của các tham số ấy.
+An algorithm is called **pseudo-polynomial time** when its step count is bounded by a polynomial in the **number of elements** and the **numeric values of the input parameters**, but not necessarily polynomial in the **binary representation length** of those parameters.
 
-Ví dụ:
+For example:
 
 \[
 \boxed{T(n,S)=O(nS)}.
 \]
 
-Đây là đa thức theo hai đại lượng **n và S**. Nhưng nếu S có b bit, S có thể gần \(2^b\), cho nên:
+This is polynomial in the two quantities **n and S**. Yet if S has b bits, S can be close to \(2^b\), so:
 
 \[
 O(nS)=O(n2^b).
 \]
 
-Trong trường hợp xấu theo b, thời gian có thể là **hàm mũ theo số bit của S**.
+In the worst case in b, time can be **exponential in the bit count of S**.
 
-### Thuật toán giả đa thức không phải thuật toán mũ theo n
+### Pseudo-polynomial is not exponential in n
 
-Cần phân biệt rõ hai hướng tăng input:
+Two directions of input growth must be clearly distinguished:
 
-- Cố định S nhỏ, tăng n: O(nS) có thể rất tốt.
-- Cố định n nhỏ, tăng số bit b của S: O(nS) có thể trở nên không thực tế.
-- Cố định cả n lẫn bit-size, không có nghịch lý: đây là các tham số hữu hạn.
+- Fix small S, increase n: O(nS) can be very fast.
+- Fix small n, increase the bit count b of S: O(nS) can become impractical.
+- Fix both n and bit-size, with no paradox: those are finite parameters.
 
-Một thuật toán có thể là **giả đa thức**, chạy rất nhanh trên phần lớn test thực tế, và vẫn **không chứng minh bài toán nằm trong P** theo mã hóa nhị phân.
+An algorithm can be **pseudo-polynomial**, run very fast on most practical tests, and still **not prove that the problem lies in P** under binary encoding.
 
-### Không được dùng nhãn “đa thức” thiếu biến
+### Do not use the label “polynomial” without variables
 
-Viết “thuật toán DP O(nS) là đa thức” là thiếu điều kiện. Cách nói chính xác:
+Writing “the O(nS) DP algorithm is polynomial” omits a condition. The accurate phrasing is:
 
-> Thuật toán là đa thức theo n và giá trị S, nhưng **giả đa thức** theo kích thước mã hóa nhị phân khi S là một phần của input và không bị chặn đa thức bởi độ dài input.
+> The algorithm is polynomial in n and the value S, but **pseudo-polynomial** in the binary encoding size when S is part of the input and not polynomially bounded by input length.
 
-Tương tự, `O(C)` theo **giá trị sức chứa C** không đồng nghĩa `O(b)` theo **b bit** lưu C.
+Similarly, `O(C)` in **capacity value C** does not mean `O(b)` in the **b bits** storing C.
 
-## 6. Một ví dụ kinh điển: Counting Sort theo miền giá trị
+## 6. A classic example: Counting Sort over a value range
 
-Giả sử cần sắp n số nguyên thuộc \([0,U]\).
+Suppose we need to sort n integers in \([0,U]\).
 
-**Counting Sort** tạo mảng đếm độ dài U+1 rồi:
+**Counting Sort** creates a count array of length U+1 and then:
 
-1. Đếm số lần xuất hiện của mỗi giá trị.
-2. Duyệt mảng đếm để xây kết quả.
-3. Có thể thực hiện bản ổn định khi cần giữ thứ tự tương đối của phần tử bằng cách dùng tích lũy và đặt từ phải sang trái.
+1. Counts occurrences of each value.
+2. Scans the count array to build the result.
+3. Can be made stable when relative element order must be preserved by using prefix sums and placing from right to left.
 
-Chi phí:
+Cost:
 
 \[
-\boxed{O(n+U)\text{ thời gian},\quad O(n+U)\text{ bộ nhớ ở bản ổn định điển hình}.}
+\boxed{O(n+U)\text{ time},\quad O(n+U)\text{ space in the standard stable version}.}
 \]
 
-Nếu U chỉ bằng 1000, Counting Sort có thể rất hiệu quả dù n lớn.
+If U is only 1000, Counting Sort can be very efficient even for large n.
 
-Nhưng nếu input chứa một số lớn tới \(U=10^{12}\), U được viết với khoảng **40 bit**, trong khi mảng đếm dài gần **một nghìn tỷ phần tử** là không khả thi.
+However, if the input contains a number as large as \(U=10^{12}\), U is written in roughly **40 bits**, whereas a count array nearly **one trillion elements** long is infeasible.
 
-### Lỗi tư duy thường gặp
+### Common thinking error
 
-“Counting Sort O(n+U) nên là sắp xếp tuyến tính” chỉ đúng khi **U không quá lớn so với n hoặc giới hạn tài nguyên**. Nếu U là tham số số nguyên không bị chặn, thời gian/bộ nhớ theo U có thể là hàm mũ theo số bit mô tả U.
+“Counting Sort is O(n+U) so it is linear-time sorting” is true only when **U is not too large relative to n or resource limits**. If U is an unbounded integer parameter, time/memory in U can be exponential in the bits describing U.
 
-### Hướng thay thế
+### Alternatives
 
-- Nếu cần sắp xếp các số nguyên bất kỳ trong kiểu long: dùng **comparison sort** O(n log n), không phụ thuộc vào độ lớn tuyệt đối của các số trong phân tích word-RAM.
-- Nếu số lượng **giá trị phân biệt d** nhỏ: có thể dùng `Map`/cấu trúc đếm thưa rồi sắp d khóa, không tạo mảng độ dài U.
-- Nếu chỉ muốn kiểm tra số một lần xuất hiện hay không: `HashSet` không cần quét mọi giá trị từ 0 tới U.
+- To sort arbitrary integers in `long` range: use **comparison sort** O(n log n), independent of the absolute magnitude of the numbers in word-RAM analysis.
+- If the number of **distinct values d** is small: use a `Map`/sparse counter and sort the d keys instead of allocating a length-U array.
+- If only checking whether a number appeared: `HashSet` avoids scanning every value from 0 to U.
 
-Đây là một ví dụ của **lựa chọn cấu trúc dữ liệu theo tính thưa và miền giá trị**.
+This is an example of **choosing data structures according to sparsity and value range**.
 
-## 7. Các dạng “đếm theo giá trị” khác
+## 7. Other forms of “value-based counting”
 
-| Phương pháp | Tham số giá trị | Độ phức tạp điển hình | Điều cần nhớ |
+| Method | Value parameter | Typical complexity | What to remember |
 |---|---|---|---|
-| Counting Sort | miền giá trị U | O(n+U) | O(U) bộ nhớ/đếm có thể rất lớn |
-| Sàng Eratosthenes đến N | giới hạn N | O(N log log N) | N chỉ cần O(log N) bit để nhập |
-| Subset Sum DP theo tổng | tổng đích S | O(nS) | giả đa thức nếu S mã hóa nhị phân |
-| 0/1 Knapsack DP theo sức chứa | sức chứa W | O(nW) | W có thể vượt khả năng cấp phát |
-| Coin Change DP theo số tiền | số tiền A | O(mA) với m loại tiền ở mô hình thường | giá trị A quyết định số trạng thái |
-| BFS trên không gian trạng thái [0..U] | U | O(U + E) cho đồ thị trạng thái hữu hạn tương ứng | cần xét có thực sự phải duyệt tất cả trạng thái hay không |
-| Lũy thừa bằng nhân lặp N lần | số mũ N | O(N) phép nhân | bình phương nhanh giảm số lượt xuống O(log N) |
+| Counting Sort | value range U | O(n+U) | O(U) memory/counts can be huge |
+| Sieve of Eratosthenes up to N | limit N | O(N log log N) | N only needs O(log N) bits as input |
+| Subset Sum DP by sum | target sum S | O(nS) | pseudo-polynomial if S is binary-encoded |
+| 0/1 Knapsack DP by capacity | capacity W | O(nW) | W may exceed allocation limits |
+| Coin Change DP by amount | amount A | O(mA) with m coin types in standard model | value A determines number of states |
+| BFS on state space [0..U] | U | O(U + E) for corresponding finite state graph | check whether visiting all states is truly necessary |
+| Exponentiation by repeating N times | exponent N | O(N) multiplications | fast squaring drops iterations to O(log N) |
 
-**Không phải mọi bài có thời gian O(N) theo giá trị đều “không thể cải tiến”.** Một số bài có thuật toán phụ thuộc bit-length, một số có kỹ thuật phân khối/meet-in-the-middle, và một số bài liệt kê có output vốn đã lớn. Phải phân tích **mục tiêu output** và **cấu trúc bài toán**, không chỉ đọc cận O trên giấy.
+**Not every problem with O(N) time in a value is “unimprovable.”** Some problems have algorithms depending on bit-length, some have block-splitting / meet-in-the-middle techniques, and some enumeration problems inherently have large outputs. One must analyze the **output goal** and **problem structure**, not merely read an O-bound on paper.
 
-## 8. Subset Sum: bài toán minh họa cho giả đa thức
+## 8. Subset Sum: the illustrative problem for pseudo-polynomiality
 
-**Bài toán quyết định Subset Sum**:
+**Subset Sum decision problem**:
 
-Cho n số nguyên **không âm** \(w_0,w_1,\ldots,w_{n-1}\) và một tổng đích S không âm. Hỏi có tồn tại một **tập con chỉ số** I sao cho:
+Given n **nonnegative** integers \(w_0,w_1,\ldots,w_{n-1}\) and a nonnegative target sum S. Does there exist a **subset of indices** I such that:
 
 \[
 \boxed{\sum_{i\in I}w_i=S?}
 \]
 
-Mỗi vị trí được chọn **tối đa một lần**. Đây là phiên bản **0/1**, không phải bài cho dùng một trọng số lặp vô hạn lần.
+Each position can be chosen **at most once**. This is the **0/1** version, not the version allowing a weight to be used infinitely many times.
 
-Ví dụ:
+Example:
 
 ~~~text
 weights = [3,34,4,12,5,2]
 target  = 9
 ~~~
 
-Có lời giải vì:
+A solution exists because:
 
 \[
 4+5=9.
 \]
 
-Ngược lại, với cùng dãy và đích 30, ta không có lời giải:
+Conversely, with the same sequence and target 30, there is no solution:
 
-- Nếu chọn 34, tổng đã vượt 30.
-- Nếu không chọn 34, tổng tối đa từ các phần tử còn lại chỉ \(3+4+12+5+2=26\).
+- If 34 is picked, the sum already exceeds 30.
+- If 34 is not picked, the maximum sum from the remaining elements is only \(3+4+12+5+2=26\).
 
-Do đó:
+Therefore:
 
 ~~~text
 target 9  -> true
 target 30 -> false
 ~~~
 
-### Phương pháp vét cạn
+### Brute-force approach
 
-Mỗi phần tử có hai lựa chọn **chọn/không chọn**, tạo \(2^n\) tập con. Thử tất cả các tập con cần thời gian hàm mũ theo n trong trường hợp tổng quát.
+Each element has two choices—**pick/skip**—forming \(2^n\) subsets. Testing all subsets requires exponential time in n in the general case.
 
-Nếu n=6, có 64 tập con; còn n=60 có \(2^{60}\) tập con, nên vét cạn trực tiếp không thích hợp.
+If n=6, there are 64 subsets; for n=60 there are \(2^{60}\) subsets, so direct brute force is unsuitable.
 
-Nhưng nếu các số và S nhỏ, có cách tiếp cận khác tận dụng **miền giá trị của tổng**.
+Yet if the numbers and S are small, there is another approach exploiting the **value range of sums**.
 
-## 9. Subset Sum DP theo tổng S
+## 9. Subset Sum DP by sum S
 
-Xây một mảng boolean:
+Build a boolean array:
 
 \[
-dp[s]=\text{“có thể đạt đúng tổng s từ những phần tử đã xử lý”}.
+dp[s]=\text{“can exact sum s be reached from the processed elements”}.
 \]
 
-Ban đầu chưa chọn phần tử nào:
+Initially with no elements chosen:
 
 \[
 dp[0]=true,\qquad dp[s>0]=false.
 \]
 
-Khi xử lý một trọng số \(w\), tổng s đạt được nếu:
+When processing a weight \(w\), sum s is reachable if:
 
-- Không lấy phần tử hiện tại và trước đó đã đạt s; hoặc
-- Lấy phần tử hiện tại một lần, nên trước đó phải đạt \(s-w\).
+- The current element is not taken and s was already reachable; or
+- The current element is taken once, so \(s-w\) must have been reachable previously.
 
-Công thức:
+Recurrence:
 
 \[
 \boxed{
-dp_{\text{mới}}[s]
-=dp_{\text{cũ}}[s]\lor
-(s\ge w\ \land\ dp_{\text{cũ}}[s-w]).
+dp_{\text{new}}[s]
+=dp_{\text{old}}[s]\lor
+(s\ge w\ \land\ dp_{\text{old}}[s-w]).
 }
 \]
 
-Chỉ cần quan tâm s từ 0 tới S, vì các trọng số đều **không âm**: một tổng trung gian lớn hơn S không thể giảm về S bằng cách cộng thêm trọng số không âm.
+We only need to track s from 0 to S because all weights are **nonnegative**: an intermediate sum exceeding S cannot decrease back to S by adding nonnegative weights.
 
-### Tối ưu xuống một chiều
+### Optimizing to one dimension
 
-Ta không cần giữ hai mảng `old` và `new`, có thể cập nhật tại chỗ nhưng phải duyệt **s từ lớn xuống nhỏ**:
+We do not need to keep both `old` and `new` arrays; we can update in place, provided we iterate **s from high to low**:
 
 ~~~text
 dp[0] = true
@@ -344,165 +344,165 @@ for each weight w:
 return dp[S]
 ~~~
 
-Vì \(s-w\le s\), khi duyệt **giảm dần**, `dp[s-w]` chưa bị phần tử w hiện tại sử dụng để cập nhật lần thứ hai ở cùng lượt. Mỗi vị trí nguồn do đó chỉ được chọn tối đa một lần.
+Since \(s-w\le s\), iterating **descending** ensures `dp[s-w]` has not been updated by the current weight w in the same pass. Each input position is therefore used at most once.
 
-### Vì sao duyệt tăng dần là sai cho 0/1?
+### Why is ascending iteration wrong for 0/1?
 
-Giả sử chỉ có một trọng số w=3, đích S=6.
+Suppose there is only one weight w=3, target S=6.
 
-Nếu duyệt s tăng:
+If s iterates ascending:
 
-- Ở s=3, `dp[3]=true` nhờ `dp[0]`.
-- Đến s=6, nếu tiếp tục đọc `dp[3]` **vừa được cập nhật từ cùng trọng số**, ta đặt `dp[6]=true`.
+- At s=3, `dp[3]=true` via `dp[0]`.
+- At s=6, if we read `dp[3]` which **was just updated from the same weight**, we set `dp[6]=true`.
 
-Điều đó tương đương dùng số 3 **hai lần**, trái với phiên bản Subset Sum 0/1.
+That amounts to using the number 3 **twice**, violating the 0/1 Subset Sum rule.
 
-**Quy tắc nhớ:**
+**Rule of thumb:**
 
-- **0/1** sử dụng từng phần tử tối đa một lần: thường duyệt s **giảm dần**.
-- **Unbounded** cho phép dùng một loại trọng số nhiều lần: có thể dùng phép duyệt **tăng dần** với định nghĩa trạng thái thích hợp.
+- **0/1** uses each element at most once: typically iterate s **descending**.
+- **Unbounded** allows using a weight type multiple times: can use **ascending** iteration with an appropriate state definition.
 
-Không nên học thuộc quy tắc một cách mơ hồ; phải xác định chính xác giá trị `dp[s-w]` thuộc **lượt trước** hay đã được cập nhật trong **lượt hiện tại**.
+Do not memorize rules vaguely; verify whether `dp[s-w]` belongs to the **previous pass** or was already updated in the **current pass**.
 
-## 10. Chạy tay DP trên một ví dụ
+## 10. Hand-tracing DP on an example
 
-Với:
+With:
 
 ~~~text
 weights = [3,34,4,12,5,2]
 target = 9
 ~~~
 
-Liệt kê các tổng ≤9 có thể đạt sau mỗi lượt:
+List reachable sums ≤9 after each pass:
 
-| Đã xét phần tử | Các tổng đạt được ≤9 |
+| Processed elements | Reachable sums ≤9 |
 |---|---|
-| Chưa xét gì | {0} |
-| Thêm 3 | {0,3} |
-| Thêm 34 | {0,3} |
-| Thêm 4 | {0,3,4,7} |
-| Thêm 12 | {0,3,4,7} |
-| Thêm 5 | {0,3,4,5,7,8,9} |
-| Thêm 2 | {0,2,3,4,5,6,7,8,9} |
+| None yet | {0} |
+| Add 3 | {0,3} |
+| Add 34 | {0,3} |
+| Add 4 | {0,3,4,7} |
+| Add 12 | {0,3,4,7} |
+| Add 5 | {0,3,4,5,7,8,9} |
+| Add 2 | {0,2,3,4,5,6,7,8,9} |
 
-Khi xử lý 5, tổng 9 xuất hiện do **4+5**, vì trước đó `dp[4]=true`.
+When processing 5, sum 9 appears via **4+5**, because previously `dp[4]=true`.
 
-Trường hợp đích 30, tổng các trọng số không vượt 30 là 26, nên mọi trạng thái đích 30 đều false.
+For target 30, the sum of weights not exceeding 30 is 26, so every state reaching 30 remains false.
 
-### Bất biến chứng minh tính đúng
+### Invariant proving correctness
 
-Sau khi xử lý i phần tử đầu tiên:
+After processing the first i elements:
 
-> Với mọi s từ 0 tới S, `dp[s]` bằng true **nếu và chỉ nếu** tồn tại một tập con của i vị trí đầu tiên có tổng đúng s.
+> For every s from 0 to S, `dp[s]` is true **if and only if** there exists a subset of the first i positions with sum exactly s.
 
-**Cơ sở:** i=0, chỉ tập rỗng cho tổng 0.
+**Base case:** i=0, only the empty subset gives sum 0.
 
-**Bước quy nạp:** xét phần tử \(w_i\). Mọi tập con của i+1 vị trí hoặc **không chứa** i, khi ấy tổng s đã đạt từ i vị trí cũ; hoặc **có chứa** i, khi ấy phần còn lại phải có tổng s−w_i từ i vị trí cũ. Công thức OR xét đủ và chỉ những khả năng đó.
+**Inductive step:** consider element \(w_i\). Every subset of the first i+1 positions either **excludes** i, in which case sum s was reachable from the previous i positions; or **includes** i, in which case the remainder must sum to s−w_i from the previous i positions. The OR formula checks precisely those possibilities.
 
-Khi duyệt ngược tại chỗ, mọi trạng thái dùng làm nguồn vẫn phản ánh i vị trí cũ; vì thế cập nhật tương đương với công thức hai mảng. Sau n lượt, `dp[S]` trả đúng đáp án.
+When updating backward in place, all source states still reflect the previous i positions; thus the update is equivalent to the two-array formula. After n passes, `dp[S]` returns the correct answer.
 
-## 11. Độ phức tạp của Subset Sum DP
+## 11. Complexity of Subset Sum DP
 
-Với n trọng số và đích S:
+With n weights and target S:
 
-- Mảng boolean có **S+1 ô**.
-- Mỗi trọng số xét tối đa S+1 trạng thái.
-- Thời gian trong mô hình word-RAM là:
+- The boolean array has **S+1 slots**.
+- Each weight examines at most S+1 states.
+- Time in the word-RAM model is:
 
 \[
 \boxed{O(nS)}.
 \]
 
-- Bộ nhớ phụ:
+- Auxiliary space:
 
 \[
 \boxed{O(S)}.
 \]
 
-Đây là một cải thiện rất lớn so với \(O(2^n)\) khi S nhỏ. Nhưng nếu S có b bit, S có thể gần \(2^b\); lúc ấy cả thời gian và bộ nhớ có thể trở nên quá lớn **chỉ với một tham số b tương đối nhỏ**.
+This is a huge improvement over \(O(2^n)\) when S is small. Yet if S has b bits, S can be near \(2^b\); then both time and memory can become excessive **even for a relatively small parameter b**.
 
-Ví dụ:
+For example:
 
 ~~~text
 S = 1_000
 bit length ≈ 10
-dp boolean length = 1_001  -> nhỏ
+dp boolean length = 1_001  -> small
 
 S = 1_000_000
 bit length ≈ 20
-dp boolean length = 1_000_001  -> có thể xử lý
+dp boolean length = 1_000_001  -> manageable
 
 S = 1_000_000_000_000
 bit length ≈ 40
-dp boolean length ≈ 1 nghìn tỷ -> không thực tế
+dp boolean length ≈ 1 trillion -> impractical
 ~~~
 
-Lưu ý: trong Java `boolean[]` có chi phí cấp phát, giới hạn kích thước mảng và cách bố trí bộ nhớ theo JVM; không nên lấy số ô nhân một byte như một cam kết chính xác cho mọi máy.
+Note: in Java, `boolean[]` has allocation overhead, array size limits, and JVM-dependent memory layout; do not multiply slot count by one byte as an exact guarantee on every machine.
 
-### Kích thước số học có thể phá việc cấp phát
+### Arithmetic size can break allocation
 
-Không nên viết ngay:
+Do not immediately write:
 
 ~~~java
 boolean[] dp = new boolean[target + 1];
 ~~~
 
-khi `target` không được kiểm tra. Nếu target= `Integer.MAX_VALUE`, phép cộng `target+1` **tràn int**. Nếu target chỉ vài trăm triệu, mảng cũng có thể gây `OutOfMemoryError`.
+when `target` is unchecked. If target=`Integer.MAX_VALUE`, `target+1` **overflows int**. Even if target is a few hundred million, the array can trigger `OutOfMemoryError`.
 
-Code trong bài đặt **giới hạn tài nguyên rõ ràng** trước khi cấp phát. Đây không phải giới hạn toán học của Subset Sum DP; nó là giới hạn minh họa nhằm ngăn chạy vô tình trên input mà phương pháp theo tổng không phù hợp.
+The code in this lesson sets **explicit resource limits** before allocation. This is not a mathematical limitation of Subset Sum DP; it is an illustrative guard to prevent accidentally running on inputs where the sum-indexed approach is unsuitable.
 
-## 12. Giải pháp thay thế: meet-in-the-middle
+## 12. Alternative: meet-in-the-middle
 
-Khi **n nhỏ hoặc vừa** nhưng các giá trị rất lớn, ta có thể dùng **meet-in-the-middle (MITM)** cho Subset Sum:
+When **n is small or moderate** but values are huge, we can use **meet-in-the-middle (MITM)** for Subset Sum:
 
-1. Chia n trọng số thành hai nửa.
-2. Liệt kê tổng của mọi tập con nửa trái, có khoảng \(2^{\lfloor n/2\rfloor}\) tổng.
-3. Liệt kê tổng của mọi tập con nửa phải, có khoảng \(2^{\lceil n/2\rceil}\) tổng.
-4. Sort các tổng nửa phải.
-5. Với mỗi tổng trái x không lớn hơn S, tìm nhị phân tổng phải đúng bằng **S−x**.
+1. Split the n weights into two halves.
+2. Enumerate sums of all subsets of the left half, giving roughly \(2^{\lfloor n/2\rfloor}\) sums.
+3. Enumerate sums of all subsets of the right half, giving roughly \(2^{\lceil n/2\rceil}\) sums.
+4. Sort the right-half sums.
+5. For each left sum x not exceeding S, binary search for a right sum equal to **S−x**.
 
-Nếu tìm thấy x+y=S, có một tập con đạt đích; nếu không, không có.
+If x+y=S is found, a subset reaching the target exists; otherwise, none exists.
 
-### Vì sao MITM đúng?
+### Why is MITM correct?
 
-Mọi tập con của toàn bộ n vị trí có thể tách **duy nhất** thành:
+Every subset of all n positions splits **uniquely** into:
 
-- Một tập con các vị trí của nửa trái.
-- Một tập con các vị trí của nửa phải.
+- A subset of positions from the left half.
+- A subset of positions from the right half.
 
-Tổng của tập con toàn bộ là **tổng trái + tổng phải**. MITM liệt kê đầy đủ mọi tổng có thể của từng nửa rồi kiểm tồn tại cặp có tổng S. Không bỏ sót tập con nào.
+The total subset sum is **left sum + right sum**. MITM enumerates all possible sums of each half and checks for a pair summing to S. No subset is missed.
 
-### Độ phức tạp
+### Complexity
 
-Đặt \(m=\lceil n/2\rceil\).
+Let \(m=\lceil n/2\rceil\).
 
-- Số tổng mỗi nửa: \(O(2^m)\).
-- Dùng công thức sinh tổng từ một bit thấp nhất để tạo các tổng: O(\(2^m\)) phép cộng, ngoài chi phí lưu trữ.
-- Sort nửa phải: O(\(2^m m\)).
-- Mỗi tổng trái tìm nhị phân: O(m), tổng O(\(2^m m\)).
+- Number of sums per half: \(O(2^m)\).
+- Using lowest-bit recurrence to generate sums: O(\(2^m\)) additions, besides storage cost.
+- Sorting the right half: O(\(2^m m\)).
+- Binary search per left sum: O(m), total O(\(2^m m\)).
 
-Vì vậy:
+Therefore:
 
 \[
-\boxed{\text{Thời gian }O(n2^{n/2}),\quad
-\text{bộ nhớ }O(2^{n/2}).}
+\boxed{\text{Time }O(n2^{n/2}),\quad
+\text{space }O(2^{n/2}).}
 \]
 
-Ở đây ký hiệu \(2^{n/2}\) bỏ qua chênh lệch làm tròn khi n lẻ.
+Here \(2^{n/2}\) omits rounding differences when n is odd.
 
-MITM **không phải thuật toán đa thức theo n**; nó vẫn là hàm mũ theo n, nhưng giảm từ \(2^n\) còn khoảng \(2^{n/2}\), và đặc biệt **không tạo mảng dài S**.
+MITM **is not polynomial in n**; it remains exponential in n, yet reduces \(2^n\) down to about \(2^{n/2}\), and notably **does not allocate an array of length S**.
 
-### Khi nào MITM phù hợp?
+### When is MITM appropriate?
 
-- n≈30–40, giá trị/trọng số hoặc tổng đích có thể rất lớn.
-- Bộ nhớ đủ giữ các tổng của một nửa.
-- Có thể liệt kê mọi tập con của **mỗi nửa**, nhưng không thể duyệt cả \(2^n\) tập con.
+- n≈30–40, while weights or target sum can be huge.
+- Sufficient memory to store one half's sums.
+- Possible to enumerate all subsets of **each half**, even though \(2^n\) subsets of the whole sequence cannot be traversed.
 
-Mã Java giới hạn n≤36 để tránh vô tình tạo mảng khổng lồ; đó là **chính sách tài nguyên ví dụ**. Với n=36, mỗi nửa có tối đa \(2^{18}=262\,144\) tổng, phù hợp hơn nhiều so với \(2^{36}\) tập con của toàn bộ dãy.
+The Java code caps n≤36 to avoid accidentally creating giant arrays; that is an **example resource policy**. For n=36, each half has at most \(2^{18}=262\,144\) sums, far more manageable than \(2^{36}\) subsets of the entire array.
 
-## 13. Cùng một input, hai hướng độ phức tạp khác nhau
+## 13. Same input, two different complexity directions
 
-Cho:
+Given:
 
 ~~~text
 weights = [1_000_000_000_039,
@@ -512,56 +512,56 @@ weights = [1_000_000_000_039,
 target = 1_000_000_000_050
 ~~~
 
-Tổng đích có khoảng **40 bit**, trong khi n chỉ là 5.
+The target sum has about **40 bits**, whereas n is only 5.
 
-Với Subset Sum theo giá trị, muốn tạo `dp[0..target]` thì cần hơn **một nghìn tỷ trạng thái** — hoàn toàn không phù hợp.
+With value-based Subset Sum, creating `dp[0..target]` would require over **one trillion states** — completely unsuitable.
 
-Với MITM:
+With MITM:
 
-- Nửa trái có 2 phần tử: tối đa \(2^2=4\) tổng.
-- Nửa phải có 3 phần tử: tối đa \(2^3=8\) tổng.
-- Tìm một cặp: \(1\,000\,000\,000\,039+11=1\,000\,000\,000\,050\).
+- Left half has 2 elements: at most \(2^2=4\) sums.
+- Right half has 3 elements: at most \(2^3=8\) sums.
+- Finds a pair: \(1\,000\,000\,000\,039+11=1\,000\,000\,000\,050\).
 
-Do đó kết quả là **true**, dù target rất lớn.
+Hence the result is **true**, despite the huge target.
 
-Nếu đổi target thành \(1\,000\,000\,000\,051\), không có tổ hợp nào trong năm trọng số trên đạt đúng đích, nên kết quả **false**.
+If target is changed to \(1\,000\,000\,000\,051\), no combination of the five weights reaches that exact target, so the result is **false**.
 
-### Lựa chọn theo miền tham số
+### Choosing by parameter regime
 
-| Điều kiện | Thuật toán thường phù hợp |
+| Condition | Typically suitable algorithm |
 |---|---|
-| n lớn, tổng đích S nhỏ | DP theo tổng O(nS) |
-| n nhỏ, S rất lớn | MITM O(n2^(n/2)) |
-| n rất nhỏ | Vét cạn tập con trực tiếp O(2^n) dễ viết |
-| n lớn, S cũng rất lớn | Cần xem cấu trúc đặc biệt, phương pháp xấp xỉ, branch-and-bound hoặc chấp nhận độ khó cao |
-| Cần nghiệm gần đúng thay vì quyết định exact | Có thể cân nhắc các lược đồ xấp xỉ phù hợp |
-| Trọng số âm | DP không âm trong bài không áp dụng trực tiếp; cần biến đổi/trạng thái khác |
+| Large n, small target sum S | DP by sum O(nS) |
+| Small n, huge S | MITM O(n2^(n/2)) |
+| Very small n | Direct subset brute force O(2^n) easy to write |
+| Large n, and S is also huge | Look for special structure, approximation methods, branch-and-bound, or accept high hardness |
+| Approximate solution acceptable instead of exact decision | Consider suitable approximation schemes |
+| Negative weights | Nonnegative DP here does not apply directly; need shifted/different state representation |
 
-**Không được khẳng định MITM tốt hơn DP trong mọi trường hợp.** Nếu n=200 và S=1000, DP O(nS) rất nhẹ, còn \(2^{100}\) tổng của mỗi nửa là không khả thi.
+**Do not claim MITM is better than DP in every case.** If n=200 and S=1000, O(nS) DP is very lightweight, whereas \(2^{100}\) sums per half is infeasible.
 
-## 14. Vì sao Subset Sum là ví dụ nổi bật trong độ phức tạp?
+## 14. Why is Subset Sum a prominent example in complexity?
 
-Bài toán quyết định **Subset Sum** với các số nguyên dương được mã hóa bằng nhị phân là một bài toán **NP-đầy đủ**. Tuy nhiên nó có thuật toán DP theo tổng giá trị **giả đa thức**.
+The **Subset Sum** decision problem with binary-encoded positive integers is **NP-complete**. Yet it has a **pseudo-polynomial** DP algorithm by sum value.
 
-Không có mâu thuẫn nào ở đây:
+There is no contradiction here:
 
-- “NP-đầy đủ” trong phân loại chuẩn xét đầu vào với cách mã hóa **ngắn gọn**, như nhị phân.
-- “DP O(nS)” cho phép thời gian phụ thuộc trực tiếp **giá trị S**, trong khi S có thể tăng hàm mũ theo số bit được cung cấp.
-- Vì vậy DP không phải bằng chứng cho thuật toán đa thức theo **độ dài bit input**.
+- “NP-complete” in standard classification evaluates inputs under a **succinct** encoding, such as binary.
+- “O(nS) DP” allows runtime to depend directly on the **value S**, whereas S can grow exponentially in the number of input bits.
+- Therefore DP is not evidence of a polynomial-time algorithm in **input bit length**.
 
-Subset Sum thường được gọi là **NP-đầy đủ yếu** (*weakly NP-complete*) vì có thuật toán giả đa thức phù hợp. Thuật ngữ “yếu” **không** có nghĩa “bài dễ trong mọi trường hợp”; nó phân biệt với các bài toán mà ngay cả khi những số xuất hiện bị chặn đủ nhỏ theo kích thước input, tính NP-khó vẫn tồn tại theo nghĩa **mạnh**.
+Subset Sum is commonly called **weakly NP-complete** because an appropriate pseudo-polynomial algorithm exists. The term “weakly” does **not** mean “easy in all cases”; it distinguishes such problems from those where even if the numbers appearing are bounded small enough relative to input size, NP-hardness persists in the **strong** sense.
 
-### So với NP-khó mạnh
+### Comparison with strongly NP-hard
 
-Một ví dụ kinh điển của **NP-đầy đủ mạnh** (*strongly NP-complete*) là **3-Partition** với những ràng buộc số học đặc thù. Nói rất ngắn, độ khó của nó vẫn còn khi các giá trị số được chặn đa thức theo kích thước mô tả tương ứng.
+A classic example of **strongly NP-complete** is **3-Partition** under its specific arithmetic constraints. Briefly, its hardness remains even when numeric values are polynomially bounded in the size of the corresponding description.
 
-Nếu một bài toán quyết định NP-đầy đủ mạnh có thuật toán giả đa thức theo nghĩa thông thường, ta có thể thu được thuật toán đa thức trên những instance bị chặn số học ấy; điều này sẽ dẫn tới **P=NP**. Vì vậy, với giả định **P≠NP**, không trông đợi một thuật toán giả đa thức giải exact mọi instance của bài toán NP-đầy đủ mạnh.
+If a strongly NP-complete decision problem had a pseudo-polynomial algorithm in the standard sense, one would obtain a polynomial-time algorithm on those polynomially bounded numeric instances; that would imply **P=NP**. Hence, assuming **P≠NP**, one does not expect a pseudo-polynomial algorithm solving every instance of a strongly NP-hard problem exactly.
 
-**Lưu ý:** Đây là phân biệt về **độ khó trong lý thuyết tính toán**, không phải quy tắc kết luận một bài thực tế chỉ bằng việc nhìn thấy số lớn hay nhỏ. Muốn áp dụng, phải xét đúng định nghĩa bài toán, cách mã hóa và các phép giảm đa thức liên quan.
+**Note:** This is a distinction about **hardness in computational theory**, not a rule to classify a real-world problem solely by seeing large or small numbers. To apply it, one must examine the exact problem definition, encoding, and relevant polynomial-time reductions.
 
-## 15. Bitset DP và các tối ưu không đổi bản chất giả đa thức
+## 15. Bitset DP and optimizations that do not change pseudo-polynomiality
 
-Trong Subset Sum, một cách tối ưu phổ biến dùng **bitset**. Bit thứ s bằng 1 khi đạt được tổng s:
+In Subset Sum, a common optimization uses a **bitset**. Bit s is 1 when sum s is reachable:
 
 ~~~text
 reachable bitset starts with bit 0 = 1
@@ -570,81 +570,81 @@ for each weight w:
     reachable |= (reachable << w)
 ~~~
 
-Phép dịch trái w bit chuyển mọi tổng cũ s thành s+w. Phép OR giữ cả trường hợp “không lấy” và “lấy” trọng số hiện tại.
+Left-shifting by w bits shifts every old sum s to s+w. The OR keeps both the “skip” and “take” cases for the current weight.
 
-Nếu bitset được biểu diễn bằng các **word máy** dài W bit, mỗi lượt có thể xử lý nhiều trạng thái bằng một thao tác word. Cận thô trong mô hình word-RAM là:
+If the bitset is represented by **machine words** of W bits, each pass processes multiple states per word operation. A rough bound in the word-RAM model is:
 
 \[
 O(n\lceil S/W\rceil)
 \]
 
-phép toán word thích hợp, cộng các chi phí dịch/OR và quản lý biên theo triển khai.
+word operations, plus shift/OR and boundary management costs depending on implementation.
 
-Đây thường là tối ưu lớn so với mảng boolean khi S vừa phải. Nhưng cần nhớ:
+This is often a major optimization over a boolean array for moderate S. Still, remember:
 
 \[
-\boxed{\text{Bitset vẫn cần }\Theta(S)\text{ bit nhớ}.}
+\boxed{\text{Bitset still requires }\Theta(S)\text{ bits of memory}.}
 \]
 
-Nếu S≈\(10^{12}\), bitset vẫn không giải quyết được vấn đề **miền giá trị quá lớn**. Nó giảm **hằng số/tốc độ xử lý theo word**, không biến thuật toán thành đa thức theo \(\log S\).
+If S≈\(10^{12}\), bitset still cannot resolve the **huge value range** issue. It improves the **constant / word-level throughput**, without turning the algorithm into polynomial in \(\log S\).
 
-### Những hướng cải thiện khác
+### Other improvement directions
 
-- **Sparse set of reachable sums:** lưu những tổng thật sự xuất hiện thay vì mọi s từ 0..S; có thể hữu ích nếu tổng đạt được thưa, nhưng trường hợp xấu số tổng phân biệt vẫn tăng rất lớn.
-- **Meet-in-the-middle:** đổi phụ thuộc S thành phụ thuộc hàm mũ của n/2.
-- **Branch-and-bound:** cắt các nhánh không thể đạt đích bằng cận trên/dưới; có thể rất tốt trên dữ liệu cụ thể, nhưng không bảo đảm đa thức mọi instance.
-- **Approximation:** nếu yêu cầu tối ưu có thể chấp nhận sai số, có thể lượng tử hóa giá trị hoặc dùng lược đồ xấp xỉ trong một số bài như Knapsack. Không được gọi một phép xấp xỉ là solver exact khi bài cần quyết định chính xác bằng hoặc không bằng S.
+- **Sparse set of reachable sums:** store only sums that actually appear instead of all s from 0..S; helpful when reachable sums are sparse, though in the worst case the count of distinct sums can still grow very large.
+- **Meet-in-the-middle:** trades dependence on S for exponential dependence on n/2.
+- **Branch-and-bound:** prunes branches unable to reach the target using upper/lower bounds; can work very well on specific data, yet does not guarantee polynomial time on all instances.
+- **Approximation:** if an optimization variant tolerates error, values can be scaled or an approximation scheme used in problems like Knapsack. Do not call an approximation an exact solver when the problem requires deciding exact equality to S.
 
-## 16. Độ dài số nguyên và tràn kiểu số trong Java
+## 16. Integer bit length and numeric overflow in Java
 
-Java có các kiểu cơ bản:
+Java provides primitive and arbitrary-precision integer types:
 
-- `int`: 32 bit có dấu.
-- `long`: 64 bit có dấu.
-- `BigInteger`: số nguyên độ dài tùy ý, giới hạn thực tế bởi bộ nhớ và thời gian.
+- `int`: 32-bit signed.
+- `long`: 64-bit signed.
+- `BigInteger`: arbitrary-length integers, bounded practically by memory and time.
 
-Một `long` không âm tối đa có giá trị:
+A maximum nonnegative `long` has value:
 
 \[
 2^{63}-1.
 \]
 
-Nó chiếm **64 bit trong biểu diễn two's complement có dấu**, nhưng số bit **cần để viết trị tuyệt đối không âm** \(2^{63}-1\) là 63. Hai khái niệm “bề rộng kiểu dữ liệu” và “bit-length của giá trị” **không giống nhau**.
+It occupies **64 bits in signed two's complement representation**, yet the number of bits **needed to write the nonnegative magnitude** \(2^{63}-1\) is 63. The two concepts “data type width” and “bit-length of a value” **are not the same**.
 
-### Đếm bit với BigInteger
+### Counting bits with BigInteger
 
-Với số nguyên không âm N:
+For a nonnegative integer N:
 
 ~~~java
 int bitLength = BigInteger.valueOf(N).bitLength();
 ~~~
 
-Ví dụ `1_000_000_000_000L` cần **40 bit** để viết dạng nhị phân không dấu. Với giá trị 0, `BigInteger.ZERO.bitLength()` trả 0 theo API BigInteger; nếu cần “số chữ số của biểu diễn 0” theo quy ước học thuật, dùng **1**, không trộn hai quy ước.
+For example, `1_000_000_000_000L` requires **40 bits** in unsigned binary. For value 0, `BigInteger.ZERO.bitLength()` returns 0 per the BigInteger API; if “digit count of representing 0” is needed by academic convention, use **1**, and do not mix the two conventions.
 
-### Không được cộng rồi mới kiểm tràn
+### Never add first and check overflow later
 
-Nếu có hai `long` dương x,y, biểu thức `x+y` có thể tràn sang âm trước khi so với S. Có thể dùng:
+Given two positive `long` values x, y, the expression `x+y` can overflow to negative before comparing with S. One can use:
 
 ~~~java
 long sum = Math.addExact(x, y);
 ~~~
 
-để nhận `ArithmeticException` thay vì kết quả wrap-around sai. Với miền số vượt long, dùng `BigInteger` và phân tích chi phí thao tác theo bit.
+to receive `ArithmeticException` instead of a silent wrap-around error. For ranges beyond `long`, use `BigInteger` and analyze operation costs by bit length.
 
-Trong ví dụ MITM, chương trình dùng `Math.addExact` khi tạo các tổng tập con. Nếu một tổ hợp vượt long, chương trình **từ chối tính tiếp** thay vì im lặng trả đáp án có thể sai. Đây là giới hạn đã công bố của bản dùng long; để hỗ trợ các tổng tùy ý, cần bản **BigInteger**.
+In the MITM example, the program uses `Math.addExact` when generating subset sums. If a combination exceeds `long`, the program **refuses to continue** rather than silently returning a potentially wrong answer. This is a documented limitation of the `long`-based version; supporting arbitrary sums requires a **`BigInteger` version**.
 
-## 17. Java 17+: DP theo giá trị, MITM và oracle vét cạn
+## 17. Java 17+: Value-based DP, MITM, and brute-force oracle
 
-Chương trình **BitLengthAndPseudoPolynomialDemo.java** sau minh họa hai phương pháp giải **Subset Sum không âm** với cùng hợp đồng:
+The following program **BitLengthAndPseudoPolynomialDemo.java** demonstrates two solvers for **nonnegative Subset Sum** under the same contract:
 
-- Trọng số `long[]` không âm; mỗi **vị trí được chọn tối đa một lần**.
-- Tổng đích không âm. Tập con rỗng cho tổng 0, nên target=0 luôn true.
-- `subsetSumByValue`: `target` kiểu int để cấp phát mảng chỉ số tổng; từ chối target>2.000.000 theo **ngân sách RAM minh họa**. Trọng số lớn hơn target có thể bỏ qua vì tất cả trọng số không âm.
-- `subsetSumMeetInMiddle`: `target` kiểu long; hỗ trợ n≤36 trong demo; không tạo mảng theo target; dùng `Math.addExact` khi sinh các tổng của mỗi nửa.
-- `bruteOracle`: kiểm thử một số nhỏ phần tử bằng cây chọn/bỏ, không sử dụng DP hay MITM.
-- Có ví dụ target nhỏ, target 40-bit, trường hợp không tồn tại, chặn cấp phát, từ chối trọng số âm và **400 bộ test có seed cố định**.
+- Nonnegative `long[]` weights; each **position chosen at most once**.
+- Nonnegative target sum. The empty subset sums to 0, so target=0 is always true.
+- `subsetSumByValue`: `int target` to allocate the sum-indexed array; rejects target>2,000,000 per the **demo RAM budget**. Weights larger than target can be skipped because all weights are nonnegative.
+- `subsetSumMeetInMiddle`: `long target`; supports n≤36 in the demo; allocates no array indexed by target; uses `Math.addExact` when generating sums of each half.
+- `bruteOracle`: tests small element counts via an include/exclude recursion tree, without DP or MITM.
+- Includes small targets, a 40-bit target, an impossible case, allocation guard, negative weight rejection, and **400 fixed-seed test cases**.
 
-**Đây là chương trình độc lập trên Java 17 trở lên:**
+**Standalone program on Java 17 or later:**
 
 ~~~java
 import java.math.BigInteger;
@@ -883,14 +883,14 @@ public class BitLengthAndPseudoPolynomialDemo {
 }
 ~~~
 
-Lưu mã thành **BitLengthAndPseudoPolynomialDemo.java** rồi biên dịch/chạy:
+Save the code as **BitLengthAndPseudoPolynomialDemo.java**, then compile and run:
 
 ~~~bash
 javac -encoding UTF-8 BitLengthAndPseudoPolynomialDemo.java
 java BitLengthAndPseudoPolynomialDemo
 ~~~
 
-**Stdout theo bộ input và seed cố định:**
+**Stdout with the fixed inputs and seed:**
 
 ~~~text
 Binary bits for 1000000000000: 40
@@ -908,250 +908,250 @@ Negative weight rejected: weights must be nonnegative
 Cross-check DP/MITM/brute: PASS (400 cases)
 ~~~
 
-### Ý nghĩa của hai dòng kết quả lớn
+### Meaning of the two large-target lines
 
-Số 1.000.000.000.000 được viết trong **40 bit** dạng nhị phân. Trong khi đó, ví dụ MITM giải được Subset Sum với target 1.000.000.000.050 bằng cách liệt kê tối đa 4+8 tổng của hai nửa, thay vì cấp phát mảng 1.000.000.000.051 ô.
+The number 1,000,000,000,000 is written in **40 bits** in binary. Meanwhile, the MITM example solves Subset Sum with target 1,000,000,000,050 by enumerating at most 4+8 sums of the two halves, rather than allocating an array of 1,000,000,000,051 slots.
 
-Kết quả `true` đến từ \(1\,000\,000\,000\,039+11\). Target gần bên cạnh 1.000.000.000.051 không thể tạo bởi bất kỳ tập con nào của năm trọng số mẫu.
+The `true` result comes from \(1\,000\,000\,000\,039+11\). The nearby target 1,000,000,000,051 cannot be formed by any subset of the five sample weights.
 
-### Ranh giới demo là chủ động
+### Demo boundaries are intentional
 
-- DP **không** khẳng định target>2.000.000 luôn không giải được. Nó báo lỗi ngân sách bộ nhớ vì **cách triển khai theo giá trị** không thích hợp cho đầu vào đó.
-- MITM **không** khẳng định n>36 là bài vô nghiệm. Nó từ chối vì số tập con cần lưu tăng nhanh theo n.
-- Nếu một tổng tập con vượt long, `Math.addExact` báo lỗi số học. Đây không phải câu trả lời false cho Subset Sum.
-- Mã không hỗ trợ trọng số âm trong cả hai phương pháp; điều kiện không âm là giả thiết trong các chứng minh cắt bỏ tổng >target.
+- DP **does not** claim target>2,000,000 is always unsolvable. It reports a memory budget error because the **value-indexed implementation** is unsuitable for that input.
+- MITM **does not** claim n>36 has no solution. It rejects because the number of subsets to store grows quickly with n.
+- If a subset sum exceeds `long`, `Math.addExact` throws an arithmetic error. That is not a false answer for Subset Sum.
+- The code does not support negative weights in either method; nonnegativity is an assumption in the pruning proofs for sums >target.
 
-## 18. Vì sao mã Java dùng hai loại target?
+## 18. Why does the Java code use two target types?
 
-`subsetSumByValue` dùng `int target` vì nó cần mảng `reachable[target+1]`. Trong Java, độ dài mảng là số nguyên thuộc miền int và còn bị giới hạn bởi RAM, nên ngay cả target là 1 tỷ cũng rất không thực tế trong bài này.
+`subsetSumByValue` uses `int target` because it needs the array `reachable[target+1]`. In Java, array length is an `int` and is also limited by RAM, so even a target of 1 billion is quite impractical here.
 
-`subsetSumMeetInMiddle` dùng `long target` vì nó **không đánh chỉ số mảng theo target**. Các mảng của MITM được đánh chỉ số theo **mask tập con của một nửa**, có độ dài \(2^{n/2}\) dưới giới hạn demo. Target lớn chỉ ảnh hưởng giá trị cộng/trừ và so sánh của `long`, không quyết định trực tiếp số ô được cấp phát.
+`subsetSumMeetInMiddle` uses `long target` because it **does not index an array by target**. MITM's arrays are indexed by **subset mask of one half**, of length \(2^{n/2}\) under the demo limit. A large target only affects `long` addition/subtraction and comparison values, not directly determining how many slots are allocated.
 
-Tuy nhiên, điều này không đồng nghĩa MITM có độ phức tạp số học độc lập với độ dài bit của mọi input. Trong mô hình word-RAM, các phép cộng/so sánh long tính như O(1); nếu dùng `BigInteger` cho các giá trị hàng nghìn bit, mỗi phép toán vẫn có chi phí theo bit. Điểm mấu chốt là MITM **tránh phụ thuộc tuyến tính vào giá trị số của target**.
+However, this does not mean MITM has arithmetic complexity independent of every input's bit length. In word-RAM, `long` addition/comparison counts as O(1); if `BigInteger` were used for values thousands of bits long, each operation would still carry bit-level cost. The key point is that MITM **avoids linear dependence on the numeric value of target**.
 
-## 19. Kiểm thử và xác minh độc lập
+## 19. Testing and independent verification
 
-Mã có oracle `bruteOracle`:
+The code includes `bruteOracle`:
 
-- Tại mỗi vị trí i, thử **lấy** nếu trọng số không vượt tổng còn lại.
-- Nếu không tìm được, thử **bỏ** vị trí ấy.
-- Khi tổng còn lại bằng 0, trả true.
-- Khi hết vị trí mà tổng còn lại chưa bằng 0, trả false.
+- At each position i, try **taking** if the weight does not exceed remaining sum.
+- If not found, try **skipping** that position.
+- When remaining sum reaches 0, return true.
+- When positions are exhausted with remaining sum non-zero, return false.
 
-Với trọng số không âm, cách dùng **remaining** không âm là chính xác: nếu một trọng số đã lớn hơn phần còn thiếu, lấy nó không thể giúp đạt đích.
+With nonnegative weights, keeping **remaining** nonnegative is exact: if a weight already exceeds what is left, taking it cannot help reach the target.
 
-Oracle này không dùng mảng `dp[s]`, không sinh hai nửa, không binary search, nên là một cơ chế kiểm thử **độc lập** với hai solver chính. Nó có thời gian trường hợp xấu \(O(2^n)\), do đó **chỉ dùng trên n nhỏ**.
+This oracle uses no `dp[s]` array, no half generation, and no binary search, so it is an **independent** check against the two main solvers. It has \(O(2^n)\) worst-case time, so **use it only on small n**.
 
-### Những test cần có
+### Essential test cases
 
-| Input | Target | Kết quả |
+| Input | Target | Result |
 |---|---:|---|
-| [] | 0 | true, chọn tập rỗng |
+| [] | 0 | true, empty subset |
 | [] | 1 | false |
 | [0] | 0 | true |
 | [0] | 1 | false |
 | [0,1,0] | 1 | true |
 | [2,4,8] | 6 | true |
 | [2,4,8] | 7 | false |
-| [2,2,2] | 4 | true, chọn hai vị trí |
+| [2,2,2] | 4 | true, pick two positions |
 | [2,2,2] | 8 | false |
 | [3,34,4,12,5,2] | 9 | true |
 | [3,34,4,12,5,2] | 30 | false |
-| [1.000.000.000.039, 11] | 1.000.000.000.050 | true bằng MITM |
+| [1,000,000,000,039, 11] | 1,000,000,000,050 | true via MITM |
 
-Đặc biệt nên kiểm **các số 0**. Khi trọng số w=0, cập nhật giảm dần trong DP không làm xuất hiện tổng mới, vì `reachable[s] |= reachable[s]`. Một phần tử 0 không tạo khả năng đạt tổng dương nếu trước đó chưa có.
+In particular, test **zeros**. When weight w=0, descending DP updates produce no new sums because `reachable[s] |= reachable[s]`. A zero element does not create reachability for a positive sum if it was not already reachable.
 
-### Tại sao không chỉ kiểm vài ví dụ đẹp?
+### Why not test only a few nice examples?
 
-Một lỗi duyệt tăng dần cho 0/1 có thể không lộ với các bộ dữ liệu đã có nhiều phần tử giống nhau, nhưng sẽ lộ ngay với `weights=[3]`, target=6: đúng phải false.
+An ascending-loop bug for 0/1 may stay hidden on inputs that already have many duplicate elements, yet will show up immediately on `weights=[3]`, target=6: the correct answer must be false.
 
-Một lỗi cấp phát `target+1` không kiểm có thể chỉ xuất hiện khi target rất lớn. Một lỗi ép `long` xuống `int` có thể làm các trọng số vượt 2³¹ trở thành số âm, dù một số ví dụ nhỏ đều đúng.
+An unchecked `target+1` allocation bug may only appear when target is very large. A bug casting `long` down to `int` can turn weights exceeding 2³¹ into negative numbers even if small examples pass.
 
-Trong chương trình:
+In the program:
 
-- 400 bộ n∈[0,14], trọng số trong [0,30], target trong [0,150] được sinh từ `Random(2026L)`.
-- Mỗi bộ kiểm `DP == MITM == bruteOracle`.
-- Các thông báo lỗi chứa số test, dãy trọng số và target để có thể tái hiện.
+- 400 cases with n∈[0,14], weights in [0,30], and target in [0,150] are generated from `Random(2026L)`.
+- Each case verifies `DP == MITM == bruteOracle`.
+- Failure messages include the test number, weights array, and target for reproducibility.
 
-**Lưu ý:** việc ba thuật toán đồng ý trên những bộ test nhỏ là bằng chứng thực nghiệm; tính đúng tổng quát dựa vào các bất biến DP và lập luận phân tách tập con của MITM.
+**Note:** agreement across the three algorithms on small tests is empirical evidence; general correctness relies on DP invariants and MITM's subset-splitting argument.
 
-## 20. Các tình huống biên và tính thực dụng
+## 20. Edge cases and practicality
 
-### A. Mục tiêu S=0
+### A. Target S=0
 
-Với trọng số không âm, tập con rỗng cho tổng 0, nên đáp án **true** bất kể dãy có rỗng hay không. Nếu bài yêu cầu **tập con không rỗng**, đây là một bài toán có hợp đồng khác; không được giữ nguyên quy tắc trả true cho dãy rỗng.
+With nonnegative weights, the empty subset sums to 0, so the answer is **true** regardless of whether the array is empty. If the problem requires a **nonempty subset**, that is a problem with a different contract; do not keep the rule returning true for an empty array.
 
-### B. Nhiều phần tử bằng nhau
+### B. Multiple equal elements
 
-Subset Sum chọn **chỉ số**, không đòi các giá trị khác nhau. Với [2,2,2], target=4 đạt được bằng cách chọn **hai vị trí** chứa số 2. Một vị trí không được dùng hai lần.
+Subset Sum selects **indices**, not distinct values. With [2,2,2], target=4 is reached by choosing **two positions** holding 2. A single position cannot be used twice.
 
-### C. Trọng số 0
+### C. Zero weights
 
-Phần tử 0 có thể được chọn hoặc không mà không đổi tổng. Với bài toán **quyết định tồn tại**, nó không thay đổi các tổng đạt được; với bài toán **đếm số tập con**, nó có thể làm số cách tăng gấp đôi, nên không được áp dụng y nguyên logic đếm.
+A 0 element can be picked or skipped without changing the sum. For the **existence decision** problem, it does not change reachable sums; for the **subset-counting** problem, it can double the number of ways, so counting logic cannot be reused unchanged.
 
-### D. Trọng số âm
+### D. Negative weights
 
-Nếu có trọng số âm, việc bỏ qua tổng trung gian >S **không còn đúng**, vì về sau một số âm có thể kéo tổng về S. Cần mô hình và giới hạn khác: offset của miền tổng, hash set các tổng khả thi, MITM tổng quát có xét dấu, v.v.
+If negative weights exist, pruning intermediate sums >S **is no longer valid**, because a later negative number can pull the sum back down to S. A different model and bounds are needed: offset sum range, hash set of reachable sums, signed MITM, etc.
 
-Cả hai solver trong Java **chủ động từ chối âm**, làm rõ hợp đồng và tránh kết quả sai do áp dụng chứng minh không phù hợp.
+Both Java solvers **actively reject negatives**, keeping the contract clear and preventing wrong results from applying an invalid proof.
 
-### E. Tổng trọng số có thể tràn long
+### E. Total weight may overflow long
 
-Ngay cả khi từng trọng số là long dương hợp lệ, tổng của nhiều số có thể lớn hơn Long.MAX_VALUE. Trong bản MITM, tạo một tổng tập con dùng `Math.addExact` để báo lỗi nếu tràn.
+Even when each weight is a valid positive `long`, the sum of several numbers can exceed Long.MAX_VALUE. In MITM, generating a subset sum uses `Math.addExact` to signal an error on overflow.
 
-Nếu cần hỗ trợ mọi input với giá trị vượt long, phải thiết kế dùng `BigInteger` và tính lại chi phí số học. Không nên cắt giá trị sang int, lấy modulo hay cho phép wrap-around để “đỡ tốn bộ nhớ”; những thay đổi đó có thể biến bài toán thành một bài khác.
+If arbitrary inputs with values beyond `long` must be supported, design with `BigInteger` and re-evaluate arithmetic costs. Do not truncate to `int`, take modulo, or allow wrap-around “to save memory”; those changes turn the problem into a different one.
 
-### F. Tổng các trọng số nhỏ hơn S
+### F. Sum of all weights less than S
 
-Với trọng số không âm, nếu \(\sum_i w_i<S\), câu trả lời chắc chắn false. Có thể kiểm trước để tối ưu, nhưng **phải tính tổng an toàn**, ví dụ dùng phép cộng có kiểm tràn hoặc so sánh qua tổng bị chặn ở S.
+With nonnegative weights, if \(\sum_i w_i<S\), the answer is certainly false. One can pre-check this to optimize, yet **must sum safely**, e.g., using overflow-checked addition or capping the running sum at S.
 
-### G. Kích thước đầu ra
+### G. Output size
 
-Nếu bài yêu cầu **liệt kê tất cả tập con** có tổng S, có thể tồn tại nhiều kết quả hàm mũ. Ngay cả khi **quyết định tồn tại** giải nhanh trên vài lớp input, liệt kê mọi lời giải có thêm chi phí tối thiểu theo tổng kích thước output.
+If a problem requires **enumerating all subsets** summing to S, there may be exponentially many results. Even when **existence decision** solves quickly on some input classes, enumerating all solutions has at least a minimum cost proportional to total output size.
 
-Không được so thời gian của bài **quyết định** với bài **liệt kê** như thể chúng có cùng lượng thông tin phải xuất.
+Do not compare the runtime of a **decision** problem against an **enumeration** problem as if they had the same amount of output to produce.
 
-## 21. Các sai lầm phổ biến khi đánh giá độ khó
+## 21. Common mistakes when evaluating hardness
 
-1. **Đồng nhất số nguyên N với kích thước input**, trong khi N có thể chỉ cần O(log N) bit.
-2. **Kết luận O(N) là tuyến tính theo input** khi input chỉ chứa N dạng nhị phân.
-3. **Không nói rõ cách mã hóa binary/unary**, làm phát biểu “đa thức” trở nên không kiểm chứng được.
-4. **Bỏ qua độ dài bit của các trọng số và target** trong bài số học.
-5. **Gọi O(nS) là polynomial-time theo input nhị phân** mà không có giả định về cận S.
-6. **Cho rằng pseudo-polynomial nghĩa là thuật toán xấp xỉ**, trong khi DP Subset Sum cho đáp án exact trên miền hỗ trợ.
-7. **Cho rằng pseudo-polynomial luôn chậm**, dù với S nhỏ DP có thể hiệu quả hơn mọi phương án mũ theo n.
-8. **Cho rằng pseudo-polynomial luôn nhanh**, bỏ qua trường hợp S≈2^b.
-9. **Lấy số bit của một kiểu long cố định làm lý do mọi số học O(1) trên số tùy ý**, quên BigInteger/bit complexity.
-10. **Duyệt DP từ nhỏ lên lớn trong bài 0/1**, vô tình dùng cùng phần tử nhiều lần.
-11. **Dùng DP đánh chỉ số tổng với trọng số âm**, khiến chứng minh và chỉ số bị sai.
-12. **Tạo mảng target+1 mà không kiểm tràn int**, có thể thành kích thước âm.
-13. **Chỉ xét thời gian O(nS) mà bỏ qua bộ nhớ O(S)**, dẫn đến lỗi RAM trước khi hoàn thành.
-14. **Cho rằng bitset loại bỏ sự phụ thuộc vào S**, trong khi vẫn cần Θ(S) bit.
-15. **Sử dụng Counting Sort trên miền tới 10¹²** dù n chỉ vài phần tử.
-16. **Xem số lần lặp đến N là số chữ số của N**, nhầm giá trị với mã hóa.
-17. **Chọn meet-in-the-middle khi n cực lớn**, tạo mảng 2^(n/2) không thể cấp phát.
-18. **Cho rằng MITM là polynomial-time theo n**, dù chi phí vẫn mũ theo n/2.
-19. **Không kiểm tràn khi sinh tổng tập con**, cho kết quả true/false sai do wrap-around.
-20. **Ép `long` xuống `int` chỉ để dùng làm chỉ số mảng**, làm sai giá trị lớn.
-21. **Nhầm thuật toán exact với thuật toán approximation**, nhất là khi làm tròn/scale trọng số.
-22. **Cho rằng Subset Sum có DP nghĩa là không thể NP-đầy đủ**, bỏ qua pseudo-polynomial.
-23. **Gọi NP-đầy đủ yếu là “dễ”**, dù vẫn có instance khó khi các giá trị có nhiều bit.
-24. **Cho rằng bài NP-khó mạnh chắc chắn không có thuật toán nào tốt trên instance đặc biệt**, trong khi lớp input hạn chế có thể có giải pháp chuyên biệt.
-25. **Không xét output size**, rồi tuyên bố thuật toán liệt kê hàng tỷ kết quả có thể chạy đa thức theo input ngắn.
-26. **Dùng cùng một ký hiệu n cho số phần tử lẫn giá trị số**, làm lập luận độ phức tạp mơ hồ.
-27. **Không chỉ rõ word-RAM hay bit model** khi nhân số nguyên lớn.
-28. **Chọn ngưỡng bộ nhớ cứng rồi gọi input vượt ngưỡng là vô nghiệm**, thay vì báo phương pháp không hỗ trợ.
-29. **Dùng oracle vét cạn cho n lớn**, làm bộ test không thể kết thúc.
-30. **Chỉ test input đạt đích**, không thử input không thể đạt, phần tử 0 và các trọng số lớn hơn S.
-31. **Bỏ qua trường hợp tập con rỗng**, trả false sai khi S=0 trong hợp đồng hiện tại.
-32. **Nhầm số cách với tồn tại cách**, dùng boolean DP để trả số lượng lời giải.
-33. **Không phân biệt phạm vi miền giá trị U với số giá trị phân biệt d**, bỏ qua giải pháp sparse.
-34. **Sử dụng mô hình một word cố định để bàn về tính phức tạp tiệm cận của số tùy ý**, không nêu chi phí đọc và xử lý nhiều bit.
+1. **Equating the integer N with input size**, when N may only need O(log N) bits.
+2. **Concluding O(N) is linear in the input** when the input only contains binary-encoded N.
+3. **Omitting whether binary or unary encoding is used**, making “polynomial” claims unverifiable.
+4. **Ignoring the bit-length of weights and target** in arithmetic problems.
+5. **Calling O(nS) polynomial-time in binary input** without an assumption bounding S.
+6. **Assuming pseudo-polynomial means an approximation algorithm**, whereas Subset Sum DP gives exact answers within its supported range.
+7. **Assuming pseudo-polynomial is always slow**, even though for small S DP can outperform any exponential-in-n approach.
+8. **Assuming pseudo-polynomial is always fast**, overlooking cases where S≈2^b.
+9. **Using the bit width of a fixed `long` type to claim all arithmetic on arbitrary numbers is O(1)**, forgetting BigInteger/bit complexity.
+10. **Iterating DP upward in a 0/1 problem**, accidentally reusing the same element multiple times.
+11. **Using a sum-indexed DP 0..S with negative weights**, breaking both the proof and array indexing.
+12. **Allocating an array of size `target+1` without checking `int` overflow**, potentially producing a negative size.
+13. **Looking only at O(nS) time while ignoring O(S) memory**, running out of RAM before finishing.
+14. **Thinking a bitset removes dependence on S**, when it still needs Θ(S) bits.
+15. **Using Counting Sort over a range up to 10¹²** when n is only a few elements.
+16. **Treating N loop iterations as the digit count of N**, confusing value with encoding.
+17. **Choosing meet-in-the-middle when n is huge**, creating an unallocatable 2^(n/2) array.
+18. **Thinking MITM is polynomial-time in n**, when its cost is still exponential in n/2.
+19. **Not checking overflow when generating subset sums**, giving wrong true/false answers due to wrap-around.
+20. **Casting `long` down to `int` just to index an array**, corrupting large values.
+21. **Confusing exact algorithms with approximation algorithms**, especially when rounding/scaling weights.
+22. **Thinking that Subset Sum having DP means it cannot be NP-complete**, overlooking pseudo-polynomiality.
+23. **Calling weakly NP-complete “easy”**, even though hard instances exist when values have many bits.
+24. **Thinking strongly NP-hard problems can have no good algorithms on special instances**, whereas restricted input classes can have specialized solutions.
+25. **Ignoring output size**, then claiming an algorithm enumerating billions of results can run in polynomial time in a short input.
+26. **Using the same symbol n for both element count and numeric value**, making complexity arguments ambiguous.
+27. **Not specifying word-RAM vs bit model** when multiplying large integers.
+28. **Setting a hard memory threshold and calling exceeding inputs unsolvable**, rather than reporting that the method does not support them.
+29. **Using a brute-force oracle for large n**, causing the test suite never to finish.
+30. **Testing only solvable inputs**, skipping impossible targets, zeros, and weights larger than S.
+31. **Ignoring the empty subset case**, wrongly returning false when S=0 under the current contract.
+32. **Confusing number of ways with existence**, using boolean DP to return solution counts.
+33. **Failing to distinguish value range U from distinct value count d**, missing sparse solutions.
+34. **Using a fixed-word model to discuss asymptotic complexity of arbitrary-size numbers**, omitting multi-bit reading and processing costs.
 
-## 22. Câu hỏi tự luyện
+## 22. Self-study questions
 
-**Bài 1.** Số N=8 cần bao nhiêu bit trong biểu diễn nhị phân?
+**Exercise 1.** How many bits does N=8 need in binary representation?
 
-*Đáp án:* **4 bit**, vì 8=1000₂.
+*Answer:* **4 bits**, because 8=1000₂.
 
-**Bài 2.** Một số nguyên dương N có b bit thì N nằm trong khoảng nào?
+**Exercise 2.** If a positive integer N has b bits, what range does N lie in?
 
-*Đáp án:* \(2^{b-1}\le N\le2^b-1\).
+*Answer:* \(2^{b-1}\le N\le2^b-1\).
 
-**Bài 3.** Một vòng lặp chạy N lần có phải O(b) theo b bit biểu diễn N không?
+**Exercise 3.** Is a loop running N times O(b) in the b bits representing N?
 
-*Đáp án:* Không; nó là Θ(N), có thể là \(\Theta(2^b)\).
+*Answer:* No; it is Θ(N), which can be \(\Theta(2^b)\).
 
-**Bài 4.** Sự khác biệt độ dài giữa biểu diễn unary và binary của N?
+**Exercise 4.** What is the length difference between unary and binary representations of N?
 
-*Đáp án:* Unary Θ(N), binary Θ(log(N+1)).
+*Answer:* Unary Θ(N), binary Θ(log(N+1)).
 
-**Bài 5.** Vì sao Counting Sort trên U=10¹² có thể không khả thi?
+**Exercise 5.** Why can Counting Sort on U=10¹² be infeasible?
 
-*Đáp án:* Cần miền đếm kích thước Θ(U) dù U chỉ cần khoảng 40 bit để mô tả.
+*Answer:* It needs a counting range of size Θ(U) even though U only takes about 40 bits to describe.
 
-**Bài 6.** Subset Sum quyết định hỏi điều gì?
+**Exercise 6.** What does decision Subset Sum ask?
 
-*Đáp án:* Có tồn tại tập con chỉ số sao cho tổng các trọng số bằng đúng S hay không.
+*Answer:* Whether there exists a subset of indices whose weights sum to exactly S.
 
-**Bài 7.** Với [3,34,4,12,5,2], target=9 có lời giải không?
+**Exercise 7.** With [3,34,4,12,5,2], does target=9 have a solution?
 
-*Đáp án:* **Có**, chọn 4 và 5.
+*Answer:* **Yes**, pick 4 and 5.
 
-**Bài 8.** Cùng dãy trên, target=30 có lời giải không?
+**Exercise 8.** With the same sequence, does target=30 have a solution?
 
-*Đáp án:* **Không**, vì không chọn 34 thì tổng tối đa chỉ 26.
+*Answer:* **No**, because without picking 34 the maximum sum is only 26.
 
-**Bài 9.** DP theo tổng S chạy trong bao nhiêu thời gian/bộ nhớ?
+**Exercise 9.** How much time/memory does DP by sum S take?
 
-*Đáp án:* O(nS) thời gian và O(S) bộ nhớ, theo mô hình word-RAM.
+*Answer:* O(nS) time and O(S) memory, in the word-RAM model.
 
-**Bài 10.** Vì sao gọi DP này là giả đa thức?
+**Exercise 10.** Why is this DP called pseudo-polynomial?
 
-*Đáp án:* Vì S có thể có b bit nhưng giá trị S gần 2^b, nên O(nS) không nhất thiết đa thức theo b.
+*Answer:* Because S can have b bits while its value S is near 2^b, so O(nS) is not necessarily polynomial in b.
 
-**Bài 11.** Tại sao DP 0/1 phải duyệt s giảm dần?
+**Exercise 11.** Why must 0/1 DP iterate s descending?
 
-*Đáp án:* Để không dùng trạng thái vừa được tạo từ chính trọng số hiện tại, tránh chọn cùng phần tử hai lần.
+*Answer:* To avoid using a state just created by the current weight, preventing the same element from being selected twice.
 
-**Bài 12.** Với chỉ một phần tử trọng số 3, target=6, đáp án 0/1 là gì?
+**Exercise 12.** With a single element of weight 3 and target=6, what is the 0/1 answer?
 
-*Đáp án:* **False**, không được dùng vị trí 3 hai lần.
+*Answer:* **False**; position 3 cannot be used twice.
 
-**Bài 13.** Khi nào MITM hợp lý hơn DP theo tổng?
+**Exercise 13.** When is MITM more sensible than DP by sum?
 
-*Đáp án:* Khi n nhỏ/vừa nhưng target và trọng số rất lớn.
+*Answer:* When n is small/moderate while target and weights are very large.
 
-**Bài 14.** Meet-in-the-middle Subset Sum có chi phí tiệm cận nào?
+**Exercise 14.** What is the asymptotic cost of meet-in-the-middle Subset Sum?
 
-*Đáp án:* O(n2^(n/2)) thời gian và O(2^(n/2)) bộ nhớ.
+*Answer:* O(n2^(n/2)) time and O(2^(n/2)) memory.
 
-**Bài 15.** Vì sao MITM không phụ thuộc tuyến tính vào target?
+**Exercise 15.** Why does MITM not depend linearly on target?
 
-*Đáp án:* Nó liệt kê tập con theo **số phần tử ở mỗi nửa**, rồi tìm cặp tổng bù, không tạo mảng theo s từ 0 đến S.
+*Answer:* It enumerates subsets by **the number of elements in each half**, then searches for complementary sum pairs without allocating an array over s from 0 to S.
 
-**Bài 16.** Với n=36, mỗi nửa có tối đa bao nhiêu tập con?
+**Exercise 16.** With n=36, at most how many subsets does each half have?
 
-*Đáp án:* \(2^{18}=262\,144\).
+*Answer:* \(2^{18}=262\,144\).
 
-**Bài 17.** Một target 40 bit có thể là cỡ bao nhiêu?
+**Exercise 17.** Roughly how large can a 40-bit target be?
 
-*Đáp án:* Trong khoảng \(2^{39}\) tới \(2^{40}-1\), tức cỡ hàng trăm tỷ đến hơn một nghìn tỷ.
+*Answer:* Between \(2^{39}\) and \(2^{40}-1\), i.e., hundreds of billions to over a trillion.
 
-**Bài 18.** Dùng `long` có bảo đảm cộng tổng mọi tập con không tràn không?
+**Exercise 18.** Does using `long` guarantee summing any subset will not overflow?
 
-*Đáp án:* Không. Tổng nhiều `long` dương có thể vượt Long.MAX_VALUE; cần kiểm tràn hoặc dùng BigInteger.
+*Answer:* No. The sum of several positive `long`s can exceed Long.MAX_VALUE; overflow checks or `BigInteger` are required.
 
-**Bài 19.** Subset Sum là NP-đầy đủ nhưng có DP giả đa thức, có mâu thuẫn không?
+**Exercise 19.** Subset Sum is NP-complete yet has a pseudo-polynomial DP; is there a contradiction?
 
-*Đáp án:* Không. NP-đầy đủ xét mã hóa nhị phân; O(nS) có thể mũ theo số bit của S.
+*Answer:* No. NP-complete assumes binary encoding; O(nS) can be exponential in the bits of S.
 
-**Bài 20.** Khi nào thuật toán được gọi là polynomial-time theo input?
+**Exercise 20.** When is an algorithm called polynomial-time in the input?
 
-*Đáp án:* Khi thời gian bị chặn bởi một đa thức của **độ dài mã hóa toàn bộ input** theo mô hình tính toán đã nêu.
+*Answer:* When its runtime is bounded by a polynomial in the **encoding length of the entire input** under the stated model of computation.
 
-**Bài 21.** Bitset DP có làm bài toán trở thành đa thức theo log S không?
+**Exercise 21.** Does Bitset DP make the problem polynomial in log S?
 
-*Đáp án:* Không; nó vẫn cần Θ(S) bit trạng thái.
+*Answer:* No; it still requires Θ(S) state bits.
 
-**Bài 22.** Nếu n=200, S=1000, nên ưu tiên DP hay MITM?
+**Exercise 22.** If n=200, S=1000, should DP or MITM be preferred?
 
-*Đáp án:* **DP** O(nS) dễ khả thi hơn, còn 2^100 tổng mỗi nửa của MITM là quá lớn.
+*Answer:* **DP** O(nS) is far more feasible, whereas 2^100 sums per half in MITM is too large.
 
-**Bài 23.** Nếu trọng số âm, có thể bỏ qua mọi tổng trung gian >S không?
+**Exercise 23.** With negative weights, can all intermediate sums >S be discarded?
 
-*Đáp án:* Không; trọng số âm về sau có thể đưa tổng về S.
+*Answer:* No; later negative weights can bring the sum back down to S.
 
-**Bài 24.** Nếu input yêu cầu liệt kê tất cả nghiệm, chỉ phân tích thời gian giải bài quyết định đã đủ chưa?
+**Exercise 24.** If the input asks to enumerate all solutions, is analyzing decision time enough?
 
-*Đáp án:* Chưa; phải tính cả **kích thước output** có thể là hàm mũ.
+*Answer:* Not enough; **output size** must also be accounted for, which can be exponential.
 
-**Bài 25.** Nếu code giới hạn target≤2.000.000 rồi báo lỗi khi target lớn hơn, có nghĩa target lớn vô nghiệm không?
+**Exercise 25.** If the code caps target≤2,000,000 and errors on larger targets, does that mean large targets have no solution?
 
-*Đáp án:* Không; chỉ có nghĩa phương pháp **DP theo giá trị trong demo** vượt giới hạn tài nguyên.
+*Answer:* No; it only means the **value-based DP method in the demo** exceeded its resource limit.
 
-**Bài 26.** Dùng mô hình word-RAM hay bit complexity có thể làm thay đổi phần nào trong phân tích?
+**Exercise 26.** Which parts of an analysis change depending on whether word-RAM or bit complexity is used?
 
-*Đáp án:* Chi phí cho phép cộng, nhân, so sánh và lưu trữ số nhiều bit; phải nêu giả định về kích thước word và độ dài số trung gian.
+*Answer:* The cost of addition, multiplication, comparison, and storage of multi-bit numbers; assumptions on word size and intermediate number bit-lengths must be stated.
 
-**Tổng kết:** Độ khó của thuật toán số phải được đánh giá theo **độ dài mã hóa đầu vào**, không chỉ theo giá trị các tham số. Một số nguyên N có thể chỉ cần \(\Theta(\log N)\) bit, nên việc lặp \(\Theta(N)\) bước có thể là **hàm mũ theo số bit**. Các thuật toán như Counting Sort O(n+U), Subset Sum DP O(nS) và Knapsack DP O(nW) rất hữu ích khi miền giá trị nhỏ, nhưng trở thành **giả đa thức** hoặc khó dùng khi tham số số học lớn. Trong Subset Sum không âm, DP theo tổng có O(nS) thời gian/O(S) nhớ; meet-in-the-middle thay phụ thuộc S bằng \(O(n2^{n/2})\) thời gian/\(O(2^{n/2})\) nhớ, phù hợp khi n nhỏ và target lớn. Java 17 minh họa hai solver, oracle vét cạn, ngưỡng tài nguyên, kiểm soát tràn số và kiểm thử nhiều trường hợp; lựa chọn phương pháp phải dựa trên **n, bit-length của các giá trị, ngân sách bộ nhớ và dạng kết quả yêu cầu**, không chỉ nhìn vào ký hiệu O mà quên ý nghĩa của tham số.
+**Summary:** The hardness of numeric algorithms must be evaluated by **input encoding length**, not merely parameter values. An integer N may need only \(\Theta(\log N)\) bits, so iterating \(\Theta(N)\) steps can be **exponential in bit count**. Algorithms like O(n+U) Counting Sort, O(nS) Subset Sum DP, and O(nW) Knapsack DP are very useful when value ranges are small, yet become **pseudo-polynomial** or hard to use when numeric parameters are large. In nonnegative Subset Sum, sum-based DP takes O(nS) time / O(S) memory; meet-in-the-middle replaces dependence on S with \(O(n2^{n/2})\) time / \(O(2^{n/2})\) memory, fitting when n is small and target is large. Java 17 demonstrates both solvers, a brute-force oracle, resource thresholds, overflow protection, and broad test coverage; choosing a method must rely on **n, value bit-lengths, memory budget, and required output format**, rather than reading Big-O notation without what the parameters mean.

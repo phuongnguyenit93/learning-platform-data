@@ -1,45 +1,45 @@
-# Vòng đời gắn với luồng điều khiển khi công cụ hỗ trợ trong Aspect/AOP
+# Control-Flow-Bound Lifecycle When Supported by the Tool in Aspect/AOP
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), **aspect** đóng gói những hành vi cắt ngang như ghi nhận thời lượng, theo dõi một thao tác nghiệp vụ hoặc thống kê các điểm can thiệp. Một câu hỏi quan trọng là: **trạng thái của aspect tồn tại trong bao lâu, và có được chia sẻ giữa những lần gọi không?**
+In **Aspect-Oriented Programming (AOP)**, an **aspect** encapsulates cross-cutting behaviors such as recording duration, tracing a business operation, or counting interception points. A key question is: **how long does the aspect's state live, and is it shared across invocations?**
 
-Một số mô hình AOP có thể tạo **một instance aspect cho mỗi luồng điều khiển động được chọn**. Khi một điểm bắt đầu (*entry join point*) khớp điều kiện, cơ chế tạo hoặc kích hoạt một instance gắn với **lần đi vào luồng đó**; những điểm can thiệp nằm trong phạm vi động thích hợp có thể dùng cùng instance. Khi luồng điều khiển rời phạm vi, instance đó không còn là instance đang hoạt động của luồng ấy. Cách tổ chức này thường được gọi là **per-control-flow aspect lifecycle**, hoặc **`percflow`** trong những ngôn ngữ AOP có cơ chế tương ứng.
+Some AOP models can create **one aspect instance per selected dynamic control flow**. When a starting point (*entry join point*) matches a condition, the mechanism creates or activates an instance bound to **that entry into the flow**; interception points within the appropriate dynamic scope can share the same instance. When the control flow leaves scope, that instance is no longer the active instance for that flow. This organization is commonly called **per-control-flow aspect lifecycle**, or **`percflow`** in AOP languages that provide a corresponding mechanism.
 
-Điều này **khác** với chỉ dùng biểu thức **`cflow`** để lọc pointcut. `cflow` có thể kiểm tra một điểm đang thuộc một luồng gọi được chọn, còn một cơ chế **per-control-flow instantiation** quyết định **tạo và quản lý instance aspect theo mỗi lần đi vào luồng**. Một hệ thống có thể hỗ trợ kiểm tra luồng điều khiển nhưng **không** hỗ trợ khởi tạo aspect instance theo luồng. Không được coi mọi cách triển khai proxy/interceptor hoặc mọi bộ weaving đều có khả năng giống nhau.
+This is **different** from merely using a **`cflow`** expression to filter a pointcut. `cflow` can check whether a point lies inside a selected call flow, whereas a **per-control-flow instantiation** mechanism decides **to create and manage aspect instances per flow entry**. A system can support control-flow checks **without** supporting per-flow aspect instantiation. Do not assume all proxy/interceptor implementations or all weavers share the same capabilities.
 
-Bài này chỉ nói về Aspect/AOP cơ bản và nâng cao nói chung. Ví dụ cú pháp thuộc một ngôn ngữ AOP cụ thể sẽ được ghi rõ phạm vi hỗ trợ; ví dụ **Java 17 thuần** mô phỏng lifecycle để hiểu hành vi và có thể biên dịch bằng JDK mà không cần một weaver riêng.
+This article covers foundational and advanced Aspect/AOP in general. Syntax examples belonging to a specific AOP language will clearly state their support scope; **plain Java 17** examples simulate the lifecycle to clarify behavior and can be compiled with the JDK without requiring a dedicated weaver.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **aspect definition**, **aspect instance** và **activation/lifetime** theo một luồng điều khiển.
-2. Hiểu **dynamic control flow** khác phạm vi mã nguồn tĩnh và khác “một HTTP request” hoặc “một thread” theo nghĩa mặc định.
-3. Phân biệt pointcut **`cflow`**, **`cflowbelow`**, chính sách tạo instance kiểu **`percflow`** và cơ chế tạo instance khác.
-4. Trình bày những gì xảy ra khi có **nhiều lời gọi lồng nhau, đệ quy, ngoại lệ, trả về sớm và cleanup**.
-5. Biết khi nào hai join point chia sẻ cùng instance, và khi nào phải tạo/khôi phục instance theo phạm vi mới.
-6. Đánh giá nguy cơ chia sẻ trạng thái toàn cục, rò rỉ `ThreadLocal`, truyền sai ngữ cảnh qua async và tác động của thứ tự interceptor.
-7. Đọc ví dụ Java 17 mô phỏng per-flow instance qua một ngăn xếp theo luồng, với đầu ra xác định.
-8. Thiết kế kiểm thử phân biệt **instance aspect per-flow** và **chỉ lọc pointcut theo control flow**, đồng thời giữ nguyên kết quả và ngoại lệ nghiệp vụ.
+1. Distinguish **aspect definition**, **aspect instance**, and **activation/lifetime** along a control flow.
+2. Understand how **dynamic control flow** differs from static source scope and from “an HTTP request” or “a thread” by default.
+3. Distinguish pointcuts **`cflow`** and **`cflowbelow`**, **`percflow`**-style instantiation policies, and other instantiation mechanisms.
+4. Explain what happens with **nested calls, recursion, exceptions, early returns, and cleanup**.
+5. Know when two join points share the same instance, and when a new scope must create/restore an instance.
+6. Assess risks of shared global state, `ThreadLocal` leaks, improper async context propagation, and interceptor ordering effects.
+7. Read a Java 17 example simulating per-flow instances via a thread-bound stack with deterministic output.
+8. Design tests distinguishing **per-flow aspect instances** from **control-flow pointcut filtering alone**, while preserving business results and exceptions.
 
-## 2. Các thuật ngữ phải tách bạch
+## 2. Terms to Keep Separate
 
-| Khái niệm | Nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Join point** | Điểm mà mô hình AOP cho phép can thiệp | Thực thi phương thức `handle()` |
-| **Pointcut** | Điều kiện chọn những join point phù hợp | “Thực thi `dao.load()` khi đang nằm trong `handle()`” |
-| **Advice** | Hành vi bổ sung chạy tại điểm được chọn | Tăng bộ đếm, ghi trace |
-| **Aspect definition** | Bản mô tả khía cạnh và quy tắc của nó | Khai báo một `TraceAspect` |
-| **Aspect instance** | Một đối tượng có trạng thái chứa bộ đếm/tài nguyên | Instance dành cho `handle` lần thứ nhất |
-| **Instantiation policy** | Quy tắc xác định có bao nhiêu instance và chúng gắn với cái gì | Singleton, per-target, per-control-flow nếu được hỗ trợ |
-| **Dynamic control flow** | Chuỗi gọi đang diễn ra từ một điểm vào trong runtime | `handle → validate → load` |
-| **Activation** | Khoảng mà một instance có hiệu lực trong phạm vi | Từ lúc vào root tương ứng tới khi rời root |
-| **Scope cleanup** | Dỡ liên kết instance khỏi ngữ cảnh hoạt động | Pop khỏi stack khi root kết thúc |
+| **Join point** | Point where the AOP model allows interception | Execution of method `handle()` |
+| **Pointcut** | Condition selecting matching join points | “Execution of `dao.load()` while inside `handle()`” |
+| **Advice** | Additional behavior running at selected points | Increment counter, write trace |
+| **Aspect definition** | Declaration of the aspect and its rules | Declaring a `TraceAspect` |
+| **Aspect instance** | A stateful object holding counters/resources | Instance for the first `handle` call |
+| **Instantiation policy** | Rule determining how many instances exist and what they bind to | Singleton, per-target, per-control-flow if supported |
+| **Dynamic control flow** | Ongoing call chain from an entry point at runtime | `handle → validate → load` |
+| **Activation** | Interval during which an instance is active in scope | From entering the corresponding root until exiting it |
+| **Scope cleanup** | Removing instance binding from the active context | Popping from stack when root finishes |
 
-**Một định nghĩa aspect không đồng nghĩa một instance duy nhất.** Công nghệ có thể dùng một instance toàn chương trình, nhiều instance theo đối tượng, hoặc nhiều instance theo phạm vi luồng điều khiển. Cũng không phải cứ có một phương thức gọi tên `begin` thì aspect tự động được tạo tại đó: điều kiện chọn root và khả năng instantiation phải được công cụ hỗ trợ.
+**An aspect definition does not mean a single instance.** A technology may use one program-wide instance, multiple per-object instances, or multiple instances per control-flow scope. Nor does simply having a method named `begin` cause an aspect to be created there automatically: root selection conditions and instantiation capabilities must be supported by the tool.
 
-## 3. Dynamic control flow là gì?
+## 3. What Is Dynamic Control Flow?
 
-Hãy xem lời gọi đồng bộ:
+Consider a synchronous call chain:
 
 ```text
 main()
@@ -53,59 +53,59 @@ main()
               +-- Database.read()
 ```
 
-Trong khi `Checkout.handle("A")` **đang hoạt động trên ngăn xếp lời gọi**, những điểm bên trong như `Catalog.find()` hoặc `Database.read()` thuộc **luồng điều khiển động** bắt đầu từ `handle("A")`, theo mô hình kiểm tra luồng điều khiển phù hợp.
+While `Checkout.handle("A")` **is active on the call stack**, inner points such as `Catalog.find()` or `Database.read()` belong to the **dynamic control flow** starting from `handle("A")`, under an appropriate control-flow checking model.
 
-Điều khác biệt với bộ lọc **theo tên package hoặc vị trí mã nguồn** là dynamic control flow phản ánh **đường gọi thực tế ở runtime**:
+What differentiates this from filtering **by package name or source location** is that dynamic control flow reflects the **actual runtime call path**:
 
-- Một phương thức trong package dữ liệu có thể nằm trong flow của `handle()` ở lần gọi thứ nhất.
-- Cùng phương thức đó khi được gọi độc lập từ công việc nền có thể **không nằm** trong flow của `handle()`.
-- Một phương thức thuộc package khác vẫn có thể tham gia flow, nếu đường thực thi đi tới nó.
-- Thời điểm lời gọi bắt đầu và kết thúc thay đổi tập điểm đang nằm trong flow.
+- A method in the data package can be inside `handle()`'s flow on the first call.
+- That same method, when invoked independently from a background job, is **not** inside `handle()`'s flow.
+- A method in another package can still participate in the flow if the execution path reaches it.
+- When a call starts and ends changes the set of points currently inside the flow.
 
-### 3.1. Ví dụ hai lần gọi cùng mã nhưng context khác nhau
+### 3.1. Example: two calls to the same code in different contexts
 
 ```text
-Lần 1: main -> handle(A) -> dao.load(A)
-Lần 2: main -> dao.load(B)
+Call 1: main -> handle(A) -> dao.load(A)
+Call 2: main -> dao.load(B)
 ```
 
-Nếu pointcut yêu cầu `dao.load` **đang ở bên trong dynamic control flow của `handle`**, lần 1 có thể khớp; lần 2 không khớp. Đó là lựa chọn dựa trên **call stack đang chạy**, không chỉ dựa vào tên của `dao.load`.
+If the pointcut requires `dao.load` **to be inside the dynamic control flow of `handle`**, Call 1 can match; Call 2 does not match. That selection is based on the **running call stack**, not merely the name of `dao.load`.
 
-Một điều kiện kiểu `within(package)` hoặc `withincode(method)` (nếu được hỗ trợ) thường nói về **phạm vi tĩnh của mã**, không thể mặc nhiên thay cho dynamic flow. Các bộ lọc tĩnh và động có thể phối hợp nhưng không đồng nhất.
+A condition like `within(package)` or `withincode(method)` (if supported) usually talks about **static code scope**, and cannot be assumed to replace dynamic flow. Static and dynamic filters can be combined, but they are not identical.
 
-### 3.2. Dynamic flow khác đối tượng và khác thread
+### 3.2. Dynamic flow differs from objects and threads
 
-Một `Checkout` instance có thể xử lý nhiều yêu cầu. Nếu dùng **per-target aspect**, các lần xử lý cùng target có thể dùng chung aspect instance theo chính sách đó. Nếu dùng **per-control-flow aspect**, các lần đi vào root khác nhau có thể có **các instance riêng**, dù target giống nhau.
+One `Checkout` instance can handle multiple requests. With a **per-target aspect**, executions on the same target can share an aspect instance under that policy. With a **per-control-flow aspect**, different entries into the root can have **separate instances**, even on the same target.
 
-Một thread cũng có thể xử lý **nhiều root lần lượt**, hoặc root lồng nhau. Vì vậy “per-control-flow” không có nghĩa “mỗi thread chỉ có một aspect instance vĩnh viễn”.
+One thread can also execute **multiple roots sequentially**, or nested roots. Thus “per-control-flow” does not mean “each thread permanently has one aspect instance.”
 
-## 4. `cflow`, `cflowbelow` và chính sách tạo instance
+## 4. `cflow`, `cflowbelow`, and Instantiation Policies
 
-Một số ngôn ngữ AOP có các khái niệm như sau:
+Some AOP languages have the following concepts:
 
-- **`cflow(P)`**: chọn điểm đang ở **trong dynamic control flow của một điểm khớp P**, thường gồm cả chính điểm gốc P theo ngữ nghĩa của công cụ.
-- **`cflowbelow(P)`**: chọn điểm **bên dưới** P trong dynamic call flow, thường không gồm chính điểm gốc.
-- **`percflow(P)`**: chính sách **tạo aspect instance theo mỗi lần luồng điều khiển được xác lập từ P** nếu hệ AOP hỗ trợ.
-- **`percflowbelow(P)`**: biến thể per-flow theo phạm vi bên dưới điểm gốc nếu được công nghệ hỗ trợ; chi tiết về thời điểm tạo/khả dụng cần kiểm tra trong ngôn ngữ đó.
+- **`cflow(P)`**: selects points **within the dynamic control flow of a point matching P**, usually including the root point P itself per tool semantics.
+- **`cflowbelow(P)`**: selects points **below** P in the dynamic call flow, usually excluding the root point itself.
+- **`percflow(P)`**: policy **creating an aspect instance per control flow established from P** if the AOP system supports it.
+- **`percflowbelow(P)`**: a per-flow variant for the scope below the root point if supported by the technology; details on creation timing and availability must be checked in that language.
 
-Các tên được nêu là **thuật ngữ/cú pháp thuộc những mô hình AOP cụ thể**, không phải từ khóa Java chuẩn và không xuất hiện trong mọi framework.
+The names listed are **terms/syntax from specific AOP models**, not standard Java keywords, and do not appear in every framework.
 
-### 4.1. Pointcut động không nhất thiết tạo instance mới
+### 4.1. A dynamic pointcut does not necessarily create a new instance
 
-Giả sử một aspect dùng chung toàn ứng dụng có advice:
+Suppose an application-wide shared aspect has advice:
 
 ```text
-khi dao.load() nằm trong cflow(handle()):
+when dao.load() is inside cflow(handle()):
     globalCounter += 1
 ```
 
-Đây là **giả mã**. Điều kiện `cflow` quyết định **khi nào advice chạy**, nhưng `globalCounter` có thể vẫn nằm trên **một instance aspect dùng chung**, không có bộ đếm độc lập cho mỗi `handle()`.
+This is **pseudocode**. The `cflow` condition decides **when advice runs**, yet `globalCounter` may still live on **one shared aspect instance**, with no independent counter per `handle()`.
 
-Muốn “mỗi lần vào `handle()` có một bộ đếm riêng”, phải có **chính sách cấp instance hoặc trạng thái theo flow**. Chỉ thêm `cflow` vào pointcut không tự biến bộ đếm dùng chung thành bộ đếm riêng cho mỗi lần root.
+If you want “each entry into `handle()` gets its own counter,” you need **a per-flow instance allocation policy or per-flow state**. Simply adding `cflow` to a pointcut does not turn a shared counter into a per-root counter.
 
-### 4.2. Instance theo flow có điểm khởi tạo và điểm ngừng hiệu lực
+### 4.2. A per-flow instance has a creation point and a deactivation point
 
-Mô hình tổng quát:
+General model:
 
 ```text
 Root join point P entered
@@ -125,67 +125,67 @@ Root P returns / exits with error
 Deactivate association with F1
 ```
 
-Tùy cơ chế, việc tạo object thật có thể xảy ra tại một mốc cụ thể của điểm vào và việc dỡ liên kết có thể được tối ưu theo cách khác; người học nên coi **lifetime logic** là điều kiện cốt lõi.
+Depending on the mechanism, actual object creation may occur at a specific moment of entry and unbinding may be optimized differently; learners should treat the **logical lifetime** as the core rule.
 
-**Dỡ liên kết với flow** không đồng nghĩa JVM lập tức hủy object hoặc gọi một “destructor” tự động. Java dùng garbage collection; nếu có tham chiếu ở nơi khác, đối tượng vẫn có thể còn sống. Tài nguyên như file, khóa hoặc kết nối vẫn cần quy tắc đóng riêng.
+**Unbinding from the flow** does not mean the JVM immediately destroys the object or invokes an automatic “destructor.” Java uses garbage collection; if references exist elsewhere, the object can still stay alive. Resources like files, locks, or connections still require their own closing rules.
 
-## 5. Luồng điều khiển lồng nhau và đệ quy
+## 5. Nested Control Flows and Recursion
 
-Xét:
+Consider:
 
 ```text
 handle(outer)                 -> Flow F1
   |
   +-- dao.load()              -> aspect F1
   |
-  +-- handle(inner)           -> Flow F2, nếu P lại khớp
+  +-- handle(inner)           -> Flow F2, if P matches again
         |
-        +-- dao.load()        -> aspect F2 trong phạm vi inner
+        +-- dao.load()        -> aspect F2 inside inner scope
   |
-  +-- dao.save()              -> quay lại F1
+  +-- dao.save()              -> back to F1
 ```
 
-Trong một chính sách **mỗi lần đi vào root tạo instance riêng**, root inner tạo F2 dù outer F1 vẫn đang hoạt động. Khi inner kết thúc, context hoạt động quay về F1; F2 không còn là instance đang hoạt động cho lời gọi tiếp theo của outer.
+In a **new instance per root entry** policy, the inner root creates F2 even while outer F1 is still active. When inner finishes, the active context returns to F1; F2 is no longer the active instance for outer's subsequent calls.
 
-### 5.1. Vì sao cần cấu trúc stack?
+### 5.1. Why is a stack structure needed?
 
-Với các root lồng nhau, một biến toàn cục đơn `currentAspect` không đủ. Nếu inner gán F2 và kết thúc bằng cách đặt biến về `null`, nó sẽ làm mất liên kết tới F1 đang tiếp tục chạy.
+With nested roots, a single global variable `currentAspect` is insufficient. If inner sets F2 and finishes by setting the variable to `null`, it erases the link to the still-running F1.
 
-Một **stack** của các activation cho phép:
+An activation **stack** enables:
 
-1. Vào F1 → **push(F1)**.
-2. Vào F2 → **push(F2)**.
-3. Điểm bên trong sử dụng **top = F2**, nếu chính sách chọn instance đang hoạt động gần nhất.
-4. Ra F2 → **pop(F2)**.
-5. Tiếp tục F1 → **top = F1**.
-6. Ra F1 → **pop(F1)**.
+1. Enter F1 → **push(F1)**.
+2. Enter F2 → **push(F2)**.
+3. Inner points use **top = F2**, if the policy selects the most recently active instance.
+4. Exit F2 → **pop(F2)**.
+5. Resume F1 → **top = F1**.
+6. Exit F1 → **pop(F1)**.
 
-Đây là **mô hình triển khai để hiểu**, không phải bằng chứng mọi công cụ duy trì cấu trúc stack giống vậy trong bộ nhớ.
+This is **an implementation model for understanding**, not proof that every tool maintains an identical stack structure in memory.
 
-### 5.2. Đệ quy có làm tạo nhiều instance không?
+### 5.2. Does recursion create multiple instances?
 
-Nếu một phương thức root gọi lại chính nó và điều kiện root khớp ở **mỗi lần thực thi**, chính sách per-entry có thể tạo nhiều activation lồng nhau. Nhưng nếu điểm vào được mô tả bằng điều kiện **bên dưới/loại trừ những lần gọi nội bộ** hoặc cơ chế có semantics riêng, số instance có thể khác.
+If a root method calls itself and the root condition matches on **each execution**, a per-entry policy can create multiple nested activations. However, if the entry point is specified with a condition **below/excluding internal calls** or the mechanism has different semantics, the instance count may differ.
 
-Đừng trả lời “một instance cho mọi recursion” hoặc “mỗi depth chắc chắn một instance” khi chưa xác định **P là loại join point nào** và quy tắc instantiation của công nghệ cụ thể.
+Do not answer “one instance for all recursion” or “definitely one instance per depth” without checking **what join point kind P is** and the specific technology's instantiation rules.
 
-### 5.3. Phân biệt instance được chọn với tập instance còn sống
+### 5.3. Distinguishing the selected instance from the set of live instances
 
-Khi F2 nằm trong F1, cả hai activation có thể **đang nằm trong call stack**. Việc advice tại một join point được áp lên F2, F1 hay cả hai phụ thuộc **ngữ nghĩa của aspect instantiation và pointcut**. Một mô hình Java tự xây có thể chọn chỉ **instance trên đỉnh stack**. Một công cụ AOP có quy tắc advice dispatch khác có thể cần cách diễn giải riêng.
+When F2 is inside F1, both activations are **on the call stack**. Whether advice at a join point applies to F2, F1, or both depends on **aspect instantiation and pointcut semantics**. A custom Java model may pick only **the instance at the top of the stack**. An AOP tool with different advice dispatch rules may require its own interpretation.
 
-Vì vậy ví dụ Java ở phần sau mô phỏng **một kiểu áp dụng xác định**, không tuyên bố nó tương đương tuyệt đối với mọi biến thể per-flow.
+Therefore, the Java example later simulates **one specific application style**, without claiming absolute equivalence to every per-flow variant.
 
-## 6. Vòng đời qua các đường return, throw và around advice
+## 6. Lifecycle Across Return, Throw, and Around Advice Paths
 
-Một root có thể:
+A root may:
 
-- Trả về bình thường;
-- Trả về `null` bình thường;
-- Hoàn tất phương thức `void`;
-- Ném một ngoại lệ;
-- Được around advice chặn trước khi thực thi đích;
-- Được around advice thử lại nhiều lần.
+- Return normally;
+- Return `null` normally;
+- Complete a `void` method;
+- Throw an exception;
+- Be intercepted by around advice before target execution;
+- Be retried multiple times by around advice.
 
-Đối với một flow scope đã **thực sự được mở**, phải xác định thời điểm **dỡ liên kết** trên cả nhánh return và throw. Cấu trúc mô hình:
+For a flow scope that has **actually been opened**, you must define when to **unbind** on both return and throw paths. Model structure:
 
 ```text
 onRootEnter:
@@ -196,49 +196,49 @@ onRootEnter:
         deactivateFlow(flowInstance)
 ```
 
-Đây là **giả mã**, không phải API chuẩn của AOP. Đặt cleanup trong `finally` giải thích cách giữ cân bằng số lượt vào/ra trên những đường điều khiển thông thường của Java.
+This is **pseudocode**, not a standard AOP API. Placing cleanup in `finally` explains how to balance entry/exit counts on normal Java control paths.
 
-### 6.1. Nếu lỗi xảy ra trước khi khởi tạo?
+### 6.1. What if an error occurs before initialization?
 
-Nếu quá trình tạo instance, bind context hoặc kiểm tra quyền ném lỗi **trước khi flow được xác lập**, chưa có instance hợp lệ để dỡ. Nếu một phần tài nguyên đã được cấp trước lỗi đó, phải có cơ chế rollback/cleanup riêng cho phần đã cấp.
+If instance creation, context binding, or a permission check throws **before the flow is established**, there is no valid instance to unbind. If partial resources were allocated before that error, a separate rollback/cleanup mechanism is needed for what was allocated.
 
-Không nên đưa `pop()` vô điều kiện trong mọi nhánh mà không biết đã `push()` thành công hay chưa; thao tác sai có thể xóa instance của flow cha.
+Do not put `pop()` unconditionally in every branch without knowing whether `push()` succeeded; an erroneous pop can delete a parent flow's instance.
 
-### 6.2. Nếu cleanup tự ném lỗi?
+### 6.2. What if cleanup itself throws an error?
 
-Một `finally` hoặc advice dọn dẹp ném lỗi mới có thể che ngoại lệ gốc từ nghiệp vụ. Với context thuần quan sát, mục tiêu nên là **giữ nguyên kết quả/ngoại lệ**, ghi nhận lỗi thu dọn theo chính sách phù hợp và tránh để hệ theo dõi phá hợp đồng chính.
+A `finally` block or cleanup advice throwing a new error can mask the original business exception. For purely observational contexts, the goal should be to **preserve the original result/exception**, log cleanup errors per an appropriate policy, and avoid letting monitoring break the primary contract.
 
-Không suy rằng instance per-flow tự quản lý đóng kết nối, kết thúc transaction hoặc rollback. **Lifetime của aspect instance** và **vòng đời các tài nguyên mà aspect sở hữu** liên quan nhưng khác nhau.
+Do not assume a per-flow instance automatically manages closing connections, ending transactions, or rolling back. **Aspect instance lifetime** and **the lifecycle of resources owned by the aspect** are related yet distinct.
 
-### 6.3. Around advice làm thay đổi ranh giới quan sát
+### 6.3. Around advice alters observation boundaries
 
-Một around advice có thể không gọi `proceed`, hoặc gọi nhiều lần nếu API cho phép. Khi đó:
+An around advice might skip calling `proceed`, or call it multiple times if the API allows. Then:
 
-- Nếu root join point **không được đi vào** do lời gọi bị chặn ở một lớp ngoài, flow tương ứng có thể không hình thành.
-- Nếu mỗi lần `proceed` thật sự đi vào lại root, có thể hình thành nhiều flow/activation, tùy loại join point và thứ tự aspect.
-- Nếu root được mở **bên ngoài** khối retry, những lần thử bên trong có thể cùng một flow.
-- Nếu root nằm **bên trong** retry, các attempt có thể được nhìn như những lần vào riêng.
+- If the root join point **is never entered** because the call is blocked at an outer layer, the corresponding flow may never form.
+- If each `proceed` actually re-enters the root, multiple flows/activations may form, depending on join point kind and aspect ordering.
+- If the root is opened **outside** a retry block, inner attempts can share one flow.
+- If the root lies **inside** retry, attempts can be seen as separate entries.
 
-Cần quan sát thứ tự thực sự của chuỗi aspect trước khi quyết định per-flow instance thuộc **logical request** hay **mỗi attempt**.
+You must inspect the actual order of the aspect chain before deciding whether a per-flow instance belongs to a **logical request** or **each attempt**.
 
-## 7. So sánh với các kiểu lifetime khác
+## 7. Comparison with Other Lifetime Types
 
-| Chiến lược | Dữ liệu được gắn với | Mô hình sử dụng thường gặp |
+| Strategy | Data is bound to | Typical usage pattern |
 | --- | --- | --- |
-| **Shared/singleton aspect** | Một instance dùng chung theo phạm vi mà công cụ định nghĩa | Chính sách thống kê không giữ context từng request |
-| **Per-target** | Một instance cho mỗi target phù hợp | Bộ đếm/trạng thái gắn một đối tượng nghiệp vụ |
-| **Per-this** | Một instance theo đối tượng `this` trong ngữ nghĩa join point | Theo dõi trạng thái đối tượng phía ngữ cảnh |
-| **Per-type** | Một instance theo loại, khi mô hình hỗ trợ | Thống kê theo class hoặc nhóm loại |
-| **Per-control-flow** | Một instance cho mỗi activation của dynamic flow đã chọn | Bộ đếm tạm thời của một lần xử lý |
-| **Manual scope** | Một token/context do ứng dụng tự quản | Khi công nghệ AOP không có per-flow instantiation |
+| **Shared/singleton aspect** | One shared instance within a tool-defined scope | Statistical policies without per-request context |
+| **Per-target** | One instance per matching target | Counters/state attached to a business object |
+| **Per-this** | One instance per `this` object in join point semantics | Tracking context-side object state |
+| **Per-type** | One instance per type, when supported by the model | Class-level or type-group statistics |
+| **Per-control-flow** | One instance per activation of a selected dynamic flow | Temporary counters for a single processing run |
+| **Manual scope** | An application-managed token/context | When the AOP technology lacks per-flow instantiation |
 
-Một per-flow aspect không đồng nghĩa “tất cả dữ liệu của một yêu cầu web”. Yêu cầu web có thể chạy qua nhiều thread/tác vụ hoặc nhiều root; một root có thể do lời gọi batch, scheduler hay chương trình desktop tạo ra.
+A per-flow aspect does not mean “all data of a web request.” A web request may span multiple threads/tasks or multiple roots; a root may also be triggered by a batch job, scheduler, or desktop program.
 
-**Chọn scope theo nhu cầu dữ liệu**, không theo tên quen thuộc của framework. Nếu chỉ cần biến đếm cục bộ trong một phương thức, không nhất thiết phải thêm AOP state management.
+**Choose scope by data requirements**, not by a familiar framework name. If you only need a local counter variable inside one method, you do not necessarily need to add AOP state management.
 
-## 8. Cú pháp minh họa thuộc AspectJ: `percflow` và `cflow`
+## 8. AspectJ Illustrative Syntax: `percflow` and `cflow`
 
-Một ví dụ **chỉ để đọc cú pháp của ngôn ngữ AspectJ**:
+An example **solely for reading AspectJ language syntax**:
 
 ```java
 package demo;
@@ -255,21 +255,21 @@ public aspect FlowCounter percflow(
 }
 ```
 
-Các tên lớp trong `demo` là ví dụ; đây là **mã aspect riêng, không biên dịch bằng `javac` thường**, và cần bộ compiler/weaver hiểu cú pháp AspectJ cùng những lớp đích phù hợp.
+Class names in `demo` are illustrative; this is **proprietary aspect code, not compilable with regular `javac`**, and requires a compiler/weaver that understands AspectJ syntax along with matching target classes.
 
-Đọc ý nghĩa ở mức kiến trúc:
+Reading the meaning at an architectural level:
 
-1. `execution(* demo.RequestHandler.handle(..))` xác định **root** dùng cho chiến lược instantiation.
-2. `percflow(...)` yêu cầu một **aspect instance theo flow** mà công nghệ đó định nghĩa.
-3. Field `visits` thuộc **instance aspect**, không phải field static toàn chương trình.
-4. Advice ở `DataStore.load(..)` theo dõi các điểm khớp trong phạm vi áp dụng của instance ấy.
-5. Khi không có flow phù hợp, không tự có instance đang hoạt động để thực hiện advice có scope này.
+1. `execution(* demo.RequestHandler.handle(..))` identifies the **root** used for the instantiation strategy.
+2. `percflow(...)` requests a **per-flow aspect instance** as defined by that technology.
+3. Field `visits` belongs to the **aspect instance**, not a program-wide static field.
+4. Advice on `DataStore.load(..)` observes matching points within that instance's scope of applicability.
+5. When no matching flow exists, there is no active instance to execute advice with this scope.
 
-Không nên suy từ ví dụ rằng mọi lần gọi `load` đều được đếm: chỉ những điểm được weave và thuộc phạm vi đã định mới có khả năng kích hoạt advice.
+Do not infer from this example that every call to `load` is counted: only points that are woven and fall within the defined scope can trigger the advice.
 
-### 8.1. Chỉ dùng `cflow` thì khác gì?
+### 8.1. How is using only `cflow` different?
 
-Một aspect dùng chung có thể có điều kiện:
+A shared aspect might have a condition:
 
 ```text
 pointcut observeLoad:
@@ -277,25 +277,25 @@ pointcut observeLoad:
     AND cflow(execution(RequestHandler.handle(..)))
 ```
 
-Đây là **giả mã**. Nó mô tả việc lọc `load` theo call flow, nhưng **không tự quyết định** instance aspect riêng cho từng `handle`. Nếu mục tiêu là một bộ đếm riêng cho từng lượt root, phải dùng **instantiation policy** tương ứng hoặc thiết kế scope thủ công.
+This is **pseudocode**. It describes filtering `load` by call flow, yet **does not automatically specify** a separate aspect instance per `handle`. If the goal is an independent counter per root entry, you must use a matching **instantiation policy** or design a manual scope.
 
-### 8.2. `cflowbelow` khác `cflow` ở biên root
+### 8.2. `cflowbelow` differs from `cflow` at the root boundary
 
-Khi cần tính cả chính điểm root hay chỉ các điểm dưới root, điều kiện chọn phải thể hiện rõ. Ví dụ “đếm mọi `handle` thuộc flow của `handle`” có thể gặp **khớp chính root**, trong khi “chỉ đếm những điểm bên trong handle” cần cách chọn bên dưới thích hợp.
+When deciding whether to include the root point itself or only points below the root, the selection condition must state this clearly. For instance, “count every `handle` inside `handle`'s flow” may **match the root itself**, whereas “count only points inside `handle`” needs an appropriate below-selection.
 
-Không tráo `cflow` và `cflowbelow` chỉ vì chúng giống tên. Ngữ nghĩa cụ thể phụ thuộc loại join point, việc lồng nhau và quy tắc của công nghệ.
+Do not swap `cflow` and `cflowbelow` just because their names look similar. Exact semantics depend on join point kind, nesting, and the technology's rules.
 
-### 8.3. Đây không phải quy tắc của mọi AOP
+### 8.3. This is not a rule of all AOP
 
-Một cơ chế proxy chỉ quanh phương thức giao diện có thể không thể tạo **instance aspect theo mọi điểm call trong stack** hoặc can thiệp field/constructor tùy ý. Khi không có per-flow policy, có thể tự tạo **scope thủ công** hoặc dùng một mô hình tracing rõ ràng — nhưng không gọi đó là native `percflow` của công cụ.
+A proxy mechanism wrapping only interface methods may be unable to create **aspect instances for arbitrary call points on the stack** or intercept arbitrary fields/constructors. When no per-flow policy exists, you can build a **manual scope** or use an explicit tracing model — just do not call it native `percflow` of the tool.
 
-## 9. Ví dụ Java 17 chạy được: mô phỏng vòng đời theo flow
+## 9. Runnable Java 17 Example: Simulating Per-Flow Lifecycle
 
-Để thấy rõ **mỗi lượt vào root → instance riêng → join point bên trong → cleanup**, ví dụ tự xây một bộ scope qua `ThreadLocal<Deque<FlowAspect>>`. Nó hoạt động với JDK thuần, không phụ thuộc compiler/weaver AOP.
+To clearly see **each root entry → dedicated instance → inner join points → cleanup**, this example builds a scope manager using `ThreadLocal<Deque<FlowAspect>>`. It works with plain JDK, with no dependency on an AOP compiler/weaver.
 
-**Phạm vi minh họa:** `inFlow` là một **ranh giới root chủ động**, `observe` là mô phỏng lời gọi advice tại các điểm chọn, và `FlowAspect` là một instance có trạng thái theo flow. Đây **không phải** hệ AOP tự phát hiện join point; nó mô tả một phương án quản lý activation và khôi phục parent trong mã đồng bộ.
+**Illustration scope:** `inFlow` is an **explicit root boundary**, `observe` simulates advice calls at selected points, and `FlowAspect` is a stateful per-flow instance. This is **not** an AOP system automatically discovering join points; it demonstrates one approach to managing activations and restoring parents in synchronous code.
 
-Tạo tệp `ControlFlowAspectDemo.java`:
+Create `ControlFlowAspectDemo.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -404,14 +404,14 @@ public class ControlFlowAspectDemo {
 }
 ```
 
-Biên dịch và chạy với Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ```bash
 javac -encoding UTF-8 ControlFlowAspectDemo.java
 java ControlFlowAspectDemo
 ```
 
-Đầu ra dự kiến chính xác:
+Exact expected output:
 
 ```text
 NO_SCOPE outside
@@ -442,280 +442,280 @@ NO_SCOPE worker
 END parent
 ```
 
-### 9.1. Vì sao `outer` và `inner` có bộ đếm riêng?
+### 9.1. Why do `outer` and `inner` have separate counters?
 
-Mỗi lần gọi `inFlow` tạo một **FlowAspect mới**. Sau `CREATE outer`, `outer` được `push` vào stack. Khi `inFlow("inner")` chạy, instance `inner` được push lên trên `outer`. `current()` lấy phần tử trên đỉnh, nên điểm `business:B` ghi vào bộ đếm inner.
+Each `inFlow` call creates a **new `FlowAspect`**. After `CREATE outer`, `outer` is pushed onto the stack. When `inFlow("inner")` runs, the `inner` instance is pushed on top of `outer`. `current()` reads the top element, so `business:B` increments `inner`'s counter.
 
-Khi inner kết thúc, `finally` pop instance inner. Lời gọi `business:C` sau đó lại dùng outer, tiếp tục từ `#2` lên `#3`. Đây là cơ chế **khôi phục activation cha** thay vì làm mất context cha.
+When `inner` exits, `finally` pops the `inner` instance. The subsequent `business:C` call uses `outer` again, continuing from `#2` to `#3`. This is the **parent activation restoration** mechanism instead of losing the parent context.
 
-### 9.2. Vì sao nhánh lỗi vẫn kết thúc flow?
+### 9.2. Why does the error branch still end the flow?
 
-Ở `inFlow("failed")`, `operation.call()` ném `IllegalArgumentException`. Khối `finally` vẫn ghi `exit`, pop instance và in `END failed`, rồi ngoại lệ tiếp tục được truyền ra ngoài tới `catch` trong `main`.
+In `inFlow("failed")`, `operation.call()` throws `IllegalArgumentException`. The `finally` block still records `exit`, pops the instance, and prints `END failed`, then the exception continues propagating to `catch` in `main`.
 
-`NO_SCOPE after` chứng minh không còn instance đang hoạt động trên thread chính sau lỗi. Nếu quên pop khi throw, một lần gọi độc lập có thể vô tình nhìn thấy instance cũ.
+`NO_SCOPE after` proves there is no active instance left on the main thread after the error. If you forget to pop when throwing, a subsequent independent call could accidentally see the stale instance.
 
-### 9.3. Vì sao worker thread in `NO_SCOPE`?
+### 9.3. Why does the worker thread print `NO_SCOPE`?
 
-`ExecutorService` chạy lambda trên thread khác. `ThreadLocal` của parent thread **không tự truyền** sang thread trong executor. Bởi vậy `business("worker")` không thấy `FlowAspect parent` và in `NO_SCOPE worker`. `future.get()` bảo đảm dòng worker xuất hiện trước `after-task` trong output đã cho.
+`ExecutorService` runs the lambda on a different thread. The parent thread's `ThreadLocal` **does not automatically propagate** to the executor thread. Therefore `business("worker")` does not see `FlowAspect parent` and prints `NO_SCOPE worker`. `future.get()` ensures the worker line appears before `after-task` in the shown output.
 
-Đây là **mô phỏng bằng ThreadLocal**, không phải phát biểu mọi hình thức dynamic cflow qua async đều giống hệt. Một công nghệ AOP hoặc tracing có propagation hỗ trợ tác vụ bất đồng bộ có thể đưa ra hợp đồng riêng. Không thể mặc định một định nghĩa per-flow sẽ sống qua ranh giới thread chỉ vì thao tác đã được khởi chạy bên trong root.
+This is a **`ThreadLocal`-based simulation**, not a statement that every form of dynamic `cflow` behaves identically across async boundaries. An AOP or tracing technology with async propagation support may offer its own contract. You cannot assume a per-flow definition survives across thread boundaries simply because the operation was launched inside the root.
 
-### 9.4. Vì sao dùng `ACTIVE.remove()`?
+### 9.4. Why call `ACTIVE.remove()`?
 
-Khi scope cuối của thread kết thúc, ví dụ gọi `ACTIVE.remove()` để bỏ liên kết ThreadLocal tới stack. Đây là một thực hành quan trọng với thread pool sống lâu: giữ những đối tượng per-request trong ThreadLocal sau khi xử lý xong có thể giữ tham chiếu thừa hoặc làm lẫn dữ liệu vào yêu cầu tiếp theo.
+When the thread's last scope ends, the example calls `ACTIVE.remove()` to detach the `ThreadLocal` reference to the stack. This is an important practice with long-lived thread pools: leaving per-request objects in `ThreadLocal` after processing finishes can retain unnecessary references or leak data into the next request.
 
-Nếu outer còn hoạt động khi inner kết thúc, không được remove toàn bộ ThreadLocal; chỉ pop inner để giữ parent.
+If `outer` is still active when `inner` ends, you must not remove the entire `ThreadLocal`; only pop `inner` to keep `parent`.
 
-### 9.5. Giới hạn của ví dụ
+### 9.5. Limitations of the example
 
-- `inFlow` được gọi **tường minh**, không được weaver tự chèn.
-- `business()` đóng vai trò một join point quan sát thủ công.
-- `FlowAspect` chỉ giữ một bộ đếm nhỏ; không mô phỏng tất cả precedence hoặc khả năng dispatch advice của mọi ngôn ngữ AOP.
-- Chương trình **không an toàn để chia sẻ một `FlowAspect` mutable giữa nhiều thread** nếu không thêm quy tắc đồng thời; ví dụ cố ý không truyền nó sang worker.
-- `Callable<T>` được dùng để cho phép nhánh return hoặc throw có thể kiểm chứng.
-- `ThreadLocal` không tự cung cấp tracing xuyên tiến trình và không tự đồng nhất với request scope.
-- `ExecutorService` được dùng trong một chương trình hữu hạn; `shutdown()` giúp kết thúc executor khi thao tác đã hoàn tất.
-- Ví dụ dùng các nhãn không chứa dữ liệu nhạy cảm; thực tế phải kiểm soát log và thời hạn lưu thông tin theo chính sách.
+- `inFlow` is called **explicitly**, not inserted automatically by a weaver.
+- `business()` serves as a manually observed join point.
+- `FlowAspect` holds only a tiny counter; it does not simulate all precedence or advice-dispatching capabilities of every AOP language.
+- The program is **not safe to share one mutable `FlowAspect` across multiple threads** without adding concurrency rules; the example intentionally avoids passing it to the worker.
+- `Callable<T>` is used to allow verifiable return or throw paths.
+- `ThreadLocal` does not provide cross-process tracing and is not synonymous with request scope.
+- `ExecutorService` is used in a finite program; `shutdown()` terminates the executor once operations complete.
+- The example uses labels without sensitive data; in real systems, logs and retention periods must follow policy.
 
-## 10. Lồng flow với proxy và thứ tự interceptor
+## 10. Nesting Flow with Proxies and Interceptor Ordering
 
-Nếu hệ AOP dựa vào interceptor quanh phương thức root, vị trí của interceptor tạo flow quyết định phạm vi nó bao quanh.
+If an AOP system relies on interceptors around the root method, the position of the flow-creating interceptor determines what scope it wraps.
 
-Giả sử:
+Suppose:
 
 ```text
 FlowScope(Retry(Target))
 ```
 
-FlowScope được mở **một lần** cho một logical request bên ngoài Retry. Nếu Retry gọi `proceed` hai lần, cả hai attempt có thể dùng **cùng một scope**, miễn đường gọi tiếp tục ở phần bên trong FlowScope và mô hình instantiation hoạt động như vậy.
+`FlowScope` is opened **once** for a logical request outside `Retry`. If `Retry` calls `proceed` twice, both attempts can share **the same scope**, provided the call continues inside `FlowScope` and the instantiation model works that way.
 
-Ngược lại:
+Conversely:
 
 ```text
 Retry(FlowScope(Target))
 ```
 
-Mỗi attempt đi vào FlowScope có thể tạo **một instance riêng**, nếu continuation thực sự chạy lại phần đuôi. Điều này ảnh hưởng bộ đếm và tài nguyên.
+Each attempt entering `FlowScope` can create **a separate instance**, if the continuation truly re-runs the inner chain. This affects counters and resources.
 
-### 10.1. Không có precedence đúng cho mọi trường hợp
+### 10.1. There is no single precedence right for every case
 
-Đặt authorization bên ngoài cache có thể giúp kiểm tra quyền trước cache hit; đặt scope đo thời gian bên ngoài retry có thể đo cả chuỗi; đặt một scope transaction trong retry có thể tạo transaction mới theo mỗi attempt. Nhưng thứ tự đúng phụ thuộc **hợp đồng nghiệp vụ** và khả năng thực tế của cơ chế.
+Placing authorization outside cache lets you check permissions before a cache hit; placing a timing scope outside retry measures the whole sequence; placing a transaction scope inside retry can create a fresh transaction per attempt. Yet the right order depends on the **business contract** and the actual capabilities of the mechanism.
 
-Đừng quyết định lifespan aspect chỉ vì “thứ tự khai báo file A trước file B”. Phải xác minh precedence/registration và test đúng đường.
+Do not determine aspect lifespan simply because “file A was declared before file B.” Verify precedence/registration and test the actual path.
 
-### 10.2. Bắt đầu flow ở method call hay method execution?
+### 10.2. Starting a flow at method call or method execution?
 
-Nếu root được chọn tại **method call** của người gọi, phạm vi có thể gắn với vị trí phát sinh lời gọi. Nếu root ở **method execution**, phạm vi gắn với thân phương thức được chạy. Một proxy phương thức thường chỉ thấy lời gọi đi qua nó, nên khác bộ weaver có thể chọn method-call join point trong bytecode.
+If the root is selected at the caller's **method call**, the scope can bind to the call site. If the root is at **method execution**, the scope binds to the executed method body. A method proxy usually only sees calls passing through it, whereas a bytecode weaver can select method-call join points in bytecode.
 
-Cần nêu rõ root là loại join point nào. Tên phương thức giống nhau chưa chứng minh root activation giống nhau.
+Specify clearly what join point kind the root is. Having the same method name does not prove the root activation is the same.
 
-## 11. Phạm vi thread, bất đồng bộ và propagation
+## 11. Thread Scope, Asynchrony, and Propagation
 
-Phạm vi dynamic call stack đồng bộ thường có ranh giới dễ xác định: bước vào root, gọi các hàm con, rồi rời root. Công việc bất đồng bộ làm mô hình phức tạp hơn:
+Synchronous dynamic call-stack scopes usually have clear boundaries: enter the root, call helper functions, then leave the root. Asynchronous work complicates the model:
 
 ```text
 Thread A:  handle() -> schedule(task) -> return
 Thread B:                               task.run()
 ```
 
-Tại thời điểm `task.run()` chạy, `handle()` trên thread A có thể đã kết thúc. Không có quan hệ **ngăn xếp lời gọi đồng bộ** từ `handle()` trên A sang B.
+By the time `task.run()` executes, `handle()` on thread A may have already returned. There is no **synchronous call stack** relationship from `handle()` on A to B.
 
-### 11.1. Truyền context thủ công không phải tự động có per-flow semantics
+### 11.1. Manual context propagation does not automatically yield per-flow semantics
 
-Một chương trình có thể **capture** trace ID hoặc token context rồi chuyển sang tác vụ async. Tuy nhiên:
+A program can **capture** a trace ID or context token and pass it to an async task. However:
 
-- Nếu capture **toàn bộ instance aspect mutable**, hai thread có thể cập nhật cùng bộ đếm gây race condition.
-- Nếu flow cha kết thúc rồi tài nguyên bị đóng, worker dùng instance cũ có thể truy cập tài nguyên đã đóng.
-- Nếu worker là thread pool, cần khôi phục context trước đó và dọn đúng lúc để tránh lẫn yêu cầu.
-- Nếu task bị hủy, thất bại hoặc chạy muộn, chính sách dọn dẹp không thể chỉ dựa vào `finally` của hàm lập lịch.
-- Nếu propagation chỉ truyền **mã tương quan bất biến**, có thể cần một scope aspect riêng ở thread worker, với quan hệ cha/con được mô tả tường minh.
+- If you capture **the entire mutable aspect instance**, two threads can update the same counter, causing a race condition.
+- If the parent flow ends and closes resources, a worker using the old instance may access closed resources.
+- If the worker is a thread pool, you must restore the previous context and clean up properly to prevent cross-request contamination.
+- If the task is cancelled, fails, or runs late, cleanup policy cannot rely solely on the scheduling function's `finally`.
+- If propagation passes only an **immutable correlation ID**, a dedicated aspect scope may be needed on the worker thread, with parent/child relationships described explicitly.
 
-Một công cụ hỗ trợ async-aware control-flow có thể có ngữ nghĩa khác. Cần xem hợp đồng thay vì suy từ cách AOP đồng bộ hoạt động.
+A tool supporting async-aware control flow may have different semantics. Check its contract instead of inferring from how synchronous AOP behaves.
 
-### 11.2. Không tự đồng nhất cflow với HTTP request
+### 11.2. Do not equate `cflow` with an HTTP request
 
-Một HTTP request có thể gồm nhiều callback bất đồng bộ và thread. Một thread có thể phục vụ nhiều request lần lượt. Một cuộc gọi root có thể xảy ra từ command-line, batch job hoặc test.
+An HTTP request can involve multiple async callbacks and threads. One thread can serve many sequential requests. A root call can originate from a command line, batch job, or test.
 
-Nếu yêu cầu thực sự là “mỗi logical request có một state”, nên dùng **request/context propagation** phù hợp; per-control-flow chỉ giải quyết đúng khi ranh giới của nó trùng yêu cầu và công nghệ có khả năng duy trì scope cần thiết.
+If the requirement is truly “one state per logical request,” use appropriate **request/context propagation**; per-control-flow solves it cleanly only when its boundaries match the requirement and the technology can maintain the needed scope.
 
-### 11.3. Virtual thread và cấu trúc tác vụ
+### 11.3. Virtual threads and task structures
 
-Java có thể dùng các mô hình thực thi khác nhau, gồm thread platform và virtual thread ở các phiên bản phù hợp. Việc một context được cất theo thread không biến nó thành context theo logical request, nhất là khi tác vụ phân nhánh hoặc chuyển sang một thread khác.
+Java can use different execution models, including platform threads and virtual threads in supported versions. Storing context per thread does not turn it into a per-logical-request context, especially when tasks fan out or switch threads.
 
-Dù sử dụng loại thread nào, hãy xác định **ai sở hữu instance, ai truyền context và khi nào dọn**. Không dựa vào số lượng thread hoặc cơ chế pooling để suy ra số instance per-flow.
+Regardless of thread type, specify **who owns the instance, who propagates context, and when cleanup happens**. Do not infer per-flow instance count from thread count or pooling mechanisms.
 
-## 12. Tài nguyên, vòng đời object và giới hạn “kết thúc”
+## 12. Resources, Object Lifecycle, and Limits of “Ending”
 
-### 12.1. Kết thúc activation không phải thu hồi bộ nhớ tức thì
+### 12.1. Ending an activation is not immediate memory reclamation
 
-Khi root thoát, instance không còn là instance active trong luồng điều khiển. Nếu không còn tham chiếu nào khác, object có thể được thu gom rác về sau. Nhưng **garbage collection không có nghĩa chạy đúng lúc để giải phóng file/khóa/kết nối**.
+When the root exits, the instance is no longer the active instance in the control flow. If no other references remain, the object may be garbage-collected later. However, **garbage collection does not run reliably on time to release files, locks, or connections**.
 
-Nếu aspect sở hữu tài nguyên, phải có cơ chế `close`/`finally` hoặc hợp đồng quản lý lifecycle tương ứng.
+If the aspect owns resources, there must be a `close`/`finally` mechanism or corresponding lifecycle management contract.
 
-### 12.2. Scope theo flow chưa chắc là transaction
+### 12.2. Per-flow scope is not necessarily a transaction
 
-Bắt đầu/kết thúc instance theo flow không tự mở hoặc commit transaction. Nếu aspect quản lý giao dịch, còn phải xác định rollback, lỗi sau commit, retry, tài nguyên ngoài cơ sở dữ liệu và các hành vi async.
+Starting/ending a per-flow instance does not automatically open or commit a transaction. If an aspect manages transactions, you must also define rollback, post-commit errors, retries, non-database resources, and async behaviors.
 
-Ném ngoại lệ từ một join point bên trong flow cũng không chứng minh **mọi hiệu ứng trước đó đã rollback**. Không ghi log “đã hoàn tác” chỉ vì flow scope kết thúc.
+Throwing an exception from an inner join point inside the flow also does not prove **all prior effects were rolled back**. Never log “rolled back” simply because the flow scope ended.
 
-### 12.3. Những trường hợp không bảo đảm cleanup
+### 12.3. Cases where cleanup is not guaranteed
 
-Trong Java, `finally` có thể chạy trên return hoặc throw thông thường sau khi vào phạm vi, nhưng không bảo đảm chạy nếu JVM bị kết thúc cưỡng bức, mất điện, hoặc chương trình không bao giờ rời vùng ấy.
+In Java, `finally` runs on normal returns or throws after entering the block, yet is not guaranteed to run if the JVM is forcibly killed, power fails, or the program never leaves that region.
 
-Với tác vụ dùng `Future`, lời gọi tạo future có thể return trong khi công việc còn chạy. Dọn instance theo phương thức tạo future **không tương đương** dọn sau completion của future.
+For tasks using `Future`, the method returning the future can return while work is still running. Cleaning up an instance at the future-creating method **is not equivalent** to cleaning up after future completion.
 
-## 13. Hiệu năng và chi phí của theo dõi control flow
+## 13. Performance and Cost of Control-Flow Tracking
 
-Kiểm tra `cflow` ở các join point được gọi rất nhiều lần có thể phát sinh chi phí duy trì trạng thái hoặc kiểm tra bối cảnh. Một chính sách per-flow còn phải tạo, gắn và dỡ instance ở những lượt root tương ứng.
+Checking `cflow` at frequently called join points can incur overhead to maintain state or inspect context. A per-flow policy must also create, attach, and detach instances at the corresponding root entries.
 
-Các khoản chi phí có thể là:
+Potential costs include:
 
-- Đánh dấu điểm vào/ra của flow;
-- Theo dõi depth hoặc stack activation;
-- Truy cập state theo thread/context;
-- Khởi tạo object và quản lý lifetime;
-- Kiểm tra điều kiện động tại join point;
-- Thực thi advice body: logging, network call, serialization, ghi metric.
+- Marking flow entry/exit points;
+- Tracking depth or activation stacks;
+- Accessing thread/context-bound state;
+- Object instantiation and lifetime management;
+- Evaluating dynamic conditions at join points;
+- Executing the advice body: logging, network calls, serialization, metric recording.
 
-Không thể kết luận `percflow` luôn chậm hơn một mô hình khác mà không đo công cụ và workload cụ thể. Hành vi của advice, tần suất join point và khả năng tối ưu của weaver có thể chi phối lớn hơn bản thân việc theo dõi flow.
+You cannot conclude `percflow` is always slower than another model without measuring the specific tool and workload. Advice behavior, join point frequency, and weaver optimizations may dominate flow-tracking overhead itself.
 
-### 13.1. Tránh tạo instance không cần thiết
+### 13.1. Avoid creating unnecessary instances
 
-Nếu chỉ cần đo tổng thời gian của một phương thức, biến thời gian cục bộ trong around advice có thể đã đủ. Per-flow aspect có ích hơn khi **nhiều điểm nằm trong cùng luồng cần chia sẻ một state có vòng đời riêng**.
+If you only need to measure the total duration of a single method, a local timing variable inside around advice may already suffice. A per-flow aspect is more useful when **multiple points within the same flow need to share state with its own lifecycle**.
 
-Nếu chỉ dùng `cflow` như điều kiện lọc và không cần state per-flow, đừng tạo instance mới chỉ để đạt cùng hiệu ứng lọc.
+If you only use `cflow` as a filter condition and do not need per-flow state, do not create a new instance just to achieve the same filtering effect.
 
-### 13.2. Đừng log mọi điểm chỉ để chứng minh lifetime
+### 13.2. Do not log every point just to prove lifetime
 
-Một pointcut quá rộng có thể làm tăng overhead và rò thông tin. Nên chọn **join point thật sự cần** cùng dữ kiện tối thiểu, và dùng test riêng để xác minh scope, thay vì ghi toàn bộ arguments/results của mọi phương thức.
+An overly broad pointcut can increase overhead and leak information. Select only **truly needed join points** with minimal fields, and use dedicated tests to verify scope instead of logging full arguments/results of every method.
 
-## 14. Ma trận kiểm thử lifecycle theo flow
+## 14. Per-Flow Lifecycle Test Matrix
 
-| Kịch bản | Mong đợi |
+| Scenario | Expectation |
 | --- | --- |
-| Join point ngoài root | Không có per-flow instance hoạt động cho chính sách đó |
-| Lần vào root thứ nhất | Tạo hoặc kích hoạt instance F1 |
-| Hai join point cùng root | Có thể chia sẻ F1 nếu đúng ngữ nghĩa công cụ |
-| Lần vào root thứ hai sau khi F1 kết thúc | Instance mới F2, không giữ bộ đếm F1 |
-| Root lồng nhau | Quy tắc instance riêng/khôi phục outer rõ ràng |
-| Đệ quy | Số lần activation đúng theo điều kiện root |
-| Root trả về bình thường | Dỡ instance khỏi scope |
-| Root ném ngoại lệ | Dỡ instance và giữ ngoại lệ gốc |
-| Root bị chặn bởi advice ngoài | Xác định flow có thực sự được vào không |
-| Retry bao ngoài hoặc bên trong flow scope | Đếm instance/attempt đúng theo thứ tự |
-| Hai thread đồng thời | Không lẫn dữ liệu scope |
-| Thread pool tái sử dụng | Không để lại context từ yêu cầu trước |
-| Task async được lịch từ flow | Không tự suy có cùng instance trên thread khác |
-| Kết quả `null` hoặc `void` | Không nhầm normal return với exception |
-| Pointcut `cflow` trên singleton | Không tự coi là per-flow instance |
-| Lời gọi bypass proxy/weaving | Phát hiện điểm không được can thiệp |
-| Lỗi cleanup | Không âm thầm che lỗi nghiệp vụ trái hợp đồng |
+| Join point outside root | No active per-flow instance for that policy |
+| First entry into root | Creates or activates instance F1 |
+| Two join points in same root | Share F1 per tool semantics |
+| Second root entry after F1 ends | New instance F2, does not keep F1's counter |
+| Nested roots | Separate instance / outer restoration rules are clear |
+| Recursion | Activation count matches root condition |
+| Root returns normally | Unbinds instance from scope |
+| Root throws exception | Unbinds instance and preserves original exception |
+| Root blocked by outer advice | Verify whether the flow was actually entered |
+| Retry outside or inside flow scope | Instance/attempt counts match ordering |
+| Two concurrent threads | No scope data mixing |
+| Reused thread pool thread | No leftover context from prior request |
+| Async task scheduled from flow | Do not assume same instance on another thread |
+| `null` or `void` result | Do not confuse normal return with exception |
+| `cflow` pointcut on singleton | Do not mistake it for a per-flow instance |
+| Call bypassing proxy/weaving | Detect unintercepted points |
+| Cleanup failure | Does not silently mask business error against contract |
 
-### 14.1. Kiểm thử danh tính instance, không chỉ số log
+### 14.1. Test instance identity, not just log counts
 
-Một log “dao.load executed” có thể xuất hiện đúng khi dùng `cflow` nhưng chưa chứng minh đã có instance riêng cho từng root. Để kiểm tra **per-flow lifecycle**, cần xác minh:
+A log saying “dao.load executed” may appear correctly when using `cflow`, yet does not prove a separate instance existed per root. To verify **per-flow lifecycle**, verify:
 
-1. Trong cùng flow, những điểm yêu cầu chia sẻ state thấy cùng instance/bộ đếm.
-2. Giữa hai flow tách biệt, state được tách riêng.
-3. Với flow lồng nhau, quy tắc chọn instance phù hợp được thực thi.
-4. Sau return/throw, instance cũ không “rò” vào lời gọi tiếp theo.
-5. Khi có concurrency, trạng thái không bị ghi đè bởi flow khác.
+1. Within the same flow, points expected to share state see the same instance/counter.
+2. Across two separate flows, state is isolated.
+3. With nested flows, the expected instance selection rule is enforced.
+4. After return/throw, old instances do not “leak” into subsequent calls.
+5. Under concurrency, state is not overwritten by other flows.
 
-### 14.2. Chẩn đoán thiếu hoặc thừa instance
+### 14.2. Diagnosing too few or too many instances
 
-Nếu mỗi lần `dao.load()` lại có instance mới dù nằm trong một `handle`, có thể đang dùng chính sách **per-join-point** tự tạo thay vì per-root. Nếu mọi `handle` cùng ghi vào một bộ đếm, có thể aspect là singleton hoặc dữ liệu nằm trong field static.
+If every `dao.load()` gets a new instance even within a single `handle`, you may be using a self-made **per-join-point** policy rather than per-root. If all `handle` calls write to one counter, the aspect may be a singleton or the data may live in a static field.
 
-Nếu scope chỉ hoạt động ở một số đường, kiểm tra root pointcut, loại join point, điều kiện động, phạm vi weaving/proxy và đường async. **Sửa pointcut và sửa instantiation policy là hai loại sửa khác nhau.**
+If scope only works along certain paths, check the root pointcut, join point kind, dynamic conditions, weaving/proxy coverage, and async paths. **Fixing a pointcut and fixing an instantiation policy are two different fixes.**
 
-## 15. Lỗi phổ biến và cách tránh
+## 15. Common Mistakes and How to Avoid Them
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Coi `cflow` là lệnh tạo aspect instance | Vẫn có state chung, bộ đếm lẫn nhau | Phân biệt filtering với instantiation |
-| Coi per-flow đồng nghĩa per-thread | Dữ liệu từ nhiều root trong cùng thread bị lẫn | Gắn với lần vào/ra root, hỗ trợ nesting |
-| Dùng một biến `currentAspect` global | Flow đồng thời và nested ghi đè | Dùng context/stack theo đúng phạm vi |
-| Không pop khi ném lỗi | Thread sau dùng nhầm instance cũ | Cleanup trong finally sau activation thành công |
-| Pop sai khi inner kết thúc | Mất context của outer | Kiểm tra thứ tự LIFO/ownership |
-| Giữ instance mutable qua async không đồng bộ | Race condition hoặc dùng tài nguyên đã đóng | Truyền dữ liệu phù hợp và quản lý lifecycle riêng |
-| Tin ThreadLocal tự truyền sang executor | Không có context ở worker | Propagation tường minh nếu hợp đồng yêu cầu |
-| Dùng `cflowbelow` khi cần tính cả root | Bỏ sót điểm gốc | Xác nhận điều kiện biên của pointcut |
-| Không tính recursion/nested root | Số instance sai | Test activation theo từng depth |
-| Đóng tài nguyên ở cuối hàm tạo future | Công việc async còn sử dụng tài nguyên | Dọn theo completion thật |
-| Coi object GC như dọn tài nguyên đúng lúc | Rò file/kết nối/khóa | Close/finally theo ownership |
-| Cho rằng proxy chặn mọi join point | Không thấy lời gọi trực tiếp hoặc field access | Kiểm chứng model/proxy/weaving |
-| Log mọi đối số vì cần cflow debug | Chi phí cao, lộ dữ liệu | Chỉ thu trường cần thiết, áp quyền truy cập |
-| Dùng per-flow cho dữ liệu toàn cục không cần tách | Tăng chi phí và phức tạp | Chọn lifetime đơn giản đủ đáp ứng |
-| Không xét thứ tự Retry và FlowScope | State per-request/per-attempt bị nhầm | Test precedence và số lần proceed |
+| Treating `cflow` as an aspect instantiation directive | Still shares state, counters mix | Distinguish filtering from instantiation |
+| Treating per-flow as per-thread | Data from multiple roots on one thread mixes | Bind to root entry/exit, support nesting |
+| Using a single global `currentAspect` variable | Concurrent and nested flows overwrite | Use properly scoped context/stack |
+| Forgetting to pop on exception | Later thread work uses stale instance | Clean up in `finally` after successful activation |
+| Popping wrongly when inner finishes | Outer context is lost | Verify LIFO order / ownership |
+| Passing mutable instance across async unsafely | Race conditions or use of closed resources | Pass appropriate data and manage lifecycle separately |
+| Assuming `ThreadLocal` auto-propagates to executor | Missing context on worker | Explicit propagation if contract requires |
+| Using `cflowbelow` when root itself is needed | Misses root point | Verify boundary conditions of pointcut |
+| Ignoring recursion / nested roots | Wrong instance counts | Test activation at each depth |
+| Closing resources at end of future-creating method | Async work still uses resources | Clean up upon actual completion |
+| Treating object GC as timely resource cleanup | Leaks files/connections/locks | Explicit `close`/`finally` per ownership |
+| Assuming proxies intercept all join points | Misses direct calls or field accesses | Verify model/proxy/weaving |
+| Logging all arguments for `cflow` debugging | High cost, data exposure | Collect only needed fields, enforce access control |
+| Using per-flow for global unpartitioned data | Unnecessary cost and complexity | Choose simplest sufficient lifetime |
+| Ignoring Retry and FlowScope ordering | Per-request vs. per-attempt state confused | Test precedence and `proceed` counts |
 
-## 16. Bài tập vận dụng có đáp án
+## 16. Applied Exercises with Answers
 
-### Bài 1 — Lọc theo cflow hay tạo state riêng?
+### Exercise 1 — Filtering by `cflow` or creating separate state?
 
-Một aspect dùng chung có pointcut chọn `dao.load` trong `cflow(handle)` và field `int count`. Hai lần gọi `handle` có chắc sử dụng hai bộ đếm riêng không?
+A shared aspect has a pointcut selecting `dao.load` inside `cflow(handle)` and a field `int count`. Are two `handle` calls guaranteed to use two separate counters?
 
-**Đáp án:** Không. `cflow` chỉ quyết định nơi áp dụng điều kiện. Nếu field nằm trong một singleton aspect, hai lần handle có thể cùng cập nhật một field. Muốn bộ đếm độc lập, cần per-flow instantiation hoặc state theo flow được quản lý rõ.
+**Answer:** No. `cflow` only decides where the condition applies. If the field lives in a singleton aspect, both `handle` calls can update the same field. Independent counters require per-flow instantiation or explicitly managed per-flow state.
 
-### Bài 2 — Nested root
+### Exercise 2 — Nested root
 
-Luồng F1 gọi bên trong một root mới tạo F2. F2 kết thúc; F1 còn chạy. Cách quản lý context đúng là gì?
+Flow F1 calls a new root inside that creates F2. F2 finishes; F1 is still running. What is the right way to manage context?
 
-**Đáp án:** Nếu mô hình dùng ngăn xếp, push F2 khi vào inner, pop F2 khi thoát rồi khôi phục F1 trên đỉnh. Không đặt current về null khi F1 vẫn đang hoạt động.
+**Answer:** If the model uses a stack, push F2 when entering inner, pop F2 when exiting, and restore F1 on top. Do not set current to null while F1 is still active.
 
-### Bài 3 — Ngoại lệ
+### Exercise 3 — Exception
 
-Root mở flow F1 rồi target ném `IllegalArgumentException`. Chỉ dọn flow ở after-returning có đúng không?
+A root opens flow F1, then the target throws `IllegalArgumentException`. Is cleaning up the flow only in after-returning correct?
 
-**Đáp án:** Không. Nhánh exception không chạy after-returning. Scope phải được dỡ trên các đường thoát tương ứng, thường dùng hành vi finally/after-always hoặc cơ chế tương đương nếu công nghệ hỗ trợ; giữ ngoại lệ gốc.
+**Answer:** No. Exception paths do not run after-returning. The scope must be unbound on all corresponding exit paths, typically using `finally`/after-always behavior or an equivalent supported mechanism, while preserving the original exception.
 
-### Bài 4 — Thread pool
+### Exercise 4 — Thread pool
 
-Root chạy trên thread A và submit một task sang executor thread B. Instance per-flow có chắc hiện diện trên B không?
+A root runs on thread A and submits a task to executor thread B. Is the per-flow instance guaranteed to be present on B?
 
-**Đáp án:** Không thể mặc định. Dynamic call stack đồng bộ của A không tự trở thành call stack của B. Cần cơ chế propagation hỗ trợ hoặc một scope mới theo nhiệm vụ và phải quản lý cleanup/concurrency.
+**Answer:** Cannot be assumed. Synchronous dynamic call stack on A does not automatically become B's call stack. A supported propagation mechanism or a new per-task scope is needed, along with cleanup/concurrency management.
 
-### Bài 5 — Retry
+### Exercise 5 — Retry
 
-Với `FlowScope(Retry(Target))` và `Retry(FlowScope(Target))`, mỗi cấu trúc có thể tạo bao nhiêu instance khi có hai attempts?
+With `FlowScope(Retry(Target))` and `Retry(FlowScope(Target))`, how many instances can each structure create when there are two attempts?
 
-**Đáp án:** Trong mô hình continuation cho phép chạy lại phần đuôi, cấu trúc đầu thường mở một flow ngoài Retry; cấu trúc sau có thể mở một flow cho mỗi attempt. Kết quả chính xác phải kiểm tra loại join point và ngữ nghĩa công cụ.
+**Answer:** In a model where continuations can re-run the inner chain, the first structure usually opens one flow outside Retry; the second can open one flow per attempt. Exact results must be verified against the join point kind and tool semantics.
 
-### Bài 6 — Lấy state theo đối tượng hay flow?
+### Exercise 6 — Keying state by object or flow?
 
-Cùng một `OrderService` instance xử lý hai lời gọi `handle(A)` và `handle(B)` tách biệt. Nếu muốn state không dùng chung giữa A và B, nên mặc định per-target hay per-flow?
+The same `OrderService` instance handles two separate calls `handle(A)` and `handle(B)`. If state must not be shared between A and B, should you default to per-target or per-flow?
 
-**Đáp án:** Per-target có thể chia sẻ state vì target giống nhau. Per-flow phù hợp hơn khi A và B là hai root activation độc lập trong mô hình được hỗ trợ. Nếu yêu cầu là logical request xuyên async, cần thiết kế propagation vượt ra ngoài call stack đơn thuần.
+**Answer:** Per-target may share state because the target is the same. Per-flow is more appropriate when A and B are two independent root activations in a supported model. If the requirement is a logical request across async boundaries, design propagation beyond a simple call stack.
 
-### Bài 7 — Gọi bên ngoài root
+### Exercise 7 — Call outside root
 
-`dao.load()` được gọi trực tiếp từ `main` mà không qua `handle()`. Advice được ràng buộc theo per-flow của `handle` có chắc chạy không?
+`dao.load()` is called directly from `main` without going through `handle()`. Is advice bound per-flow to `handle` guaranteed to run?
 
-**Đáp án:** Không. Nếu không có một activation `handle` phù hợp, không có instance per-flow đang hoạt động theo chính sách đó. Còn một aspect singleton có pointcut khác có thể vẫn quan sát lời gọi; phải phân biệt định nghĩa và scope.
+**Answer:** No. Without a matching `handle` activation, there is no active per-flow instance for that policy. Meanwhile, a singleton aspect with another pointcut might still observe the call; distinguish definition from scope.
 
-### Bài 8 — Thời điểm object biến mất
+### Exercise 8 — When the object disappears
 
-Khi flow F1 kết thúc, JVM có phải gọi destructor và hủy object aspect ngay lập tức không?
+When flow F1 ends, must the JVM call a destructor and destroy the aspect object immediately?
 
-**Đáp án:** Không. Kết thúc activation là dỡ liên kết logic khỏi flow; garbage collection xảy ra theo chính sách JVM nếu object không còn reachable. Tài nguyên ngoài bộ nhớ phải được đóng theo lifecycle riêng.
+**Answer:** No. Ending activation unbinds the logical association from the flow; garbage collection happens per JVM policy if the object is no longer reachable. Off-heap resources must be closed according to their own lifecycle.
 
-### Bài 9 — Cflowbelow
+### Exercise 9 — Cflowbelow
 
-Bạn chỉ muốn áp advice cho các điểm **bên trong** root chứ không áp lên chính root. Điều kiện `cflow` và `cflowbelow` có thể khác ra sao?
+You only want to apply advice to points **inside** the root, not to the root itself. How can `cflow` and `cflowbelow` differ?
 
-**Đáp án:** Trong những mô hình có hai điều kiện ấy, `cflowbelow` thường loại chính điểm root và chọn những điểm ở bên dưới; `cflow` thường bao gồm root. Cần xem ngữ nghĩa và loại join point của công nghệ cụ thể.
+**Answer:** In models providing both conditions, `cflowbelow` typically excludes the root point itself and selects points below it; `cflow` typically includes the root. Check the specific technology's semantics and join point kinds.
 
-### Bài 10 — Chứng minh per-flow
+### Exercise 10 — Proving per-flow
 
-Một test chỉ kiểm tra “mỗi lần load có log” có đủ chứng minh per-flow instance đúng không?
+Is a test checking only “every load has a log” sufficient to prove per-flow instances work properly?
 
-**Đáp án:** Không. Cần kiểm tra nhận dạng/state giữa các điểm trong cùng root, sự tách biệt giữa hai root, nested/recursion, return/throw cleanup và hành vi khi thread được tái sử dụng.
+**Answer:** No. You must verify identity/state sharing across points within the same root, isolation between two roots, nested/recursive calls, return/throw cleanup, and behavior when threads are reused.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Dynamic control flow** là quan hệ lời gọi đang thực sự diễn ra, không phải chỉ vị trí package hoặc một đối tượng cụ thể.
-- **`cflow`/`cflowbelow`** là điều kiện chọn điểm theo luồng; **`percflow`** nếu được hỗ trợ là **chính sách tạo instance aspect gắn với mỗi flow**.
-- Per-flow instance có **lifetime logic theo activation**; nó không đồng nghĩa singleton, per-target, per-thread vĩnh viễn hay request scope xuyên async.
-- Lời gọi lồng nhau hoặc đệ quy đòi cơ chế **khôi phục activation cha**, thường dễ hình dung qua stack.
-- Khi root thoát qua **return hoặc throw**, liên kết scope phải được dỡ đúng đường; việc cleanup và thu hồi tài nguyên ngoài bộ nhớ là trách nhiệm riêng.
-- **Thread/async boundary** có thể ngắt call flow đồng bộ; context không tự truyền, và chia sẻ instance mutable giữa thread cần an toàn đồng thời.
-- **Thứ tự aspect/proxy và số lần proceed** quyết định một scope có bao toàn bộ logical request hay được mở cho từng attempt.
-- Để kiểm chứng per-flow lifecycle, phải đo **instance/state theo từng root**, không chỉ việc log advice có xuất hiện hay không.
+- **Dynamic control flow** is the actual ongoing call relationship, not merely a package location or a specific object.
+- **`cflow`/`cflowbelow`** are flow-based point-selection conditions; **`percflow`**, where supported, is a **policy creating aspect instances per flow**.
+- A per-flow instance has an **activation-scoped logical lifetime**; it does not mean singleton, per-target, permanent per-thread, or cross-async request scope.
+- Nested calls or recursion require **restoring the parent activation**, easily visualized via a stack.
+- When the root exits via **return or throw**, the scope binding must be removed on the proper paths; cleanup and releasing external resources are separate responsibilities.
+- **Thread/async boundaries** can break synchronous call flows; context does not propagate automatically, and sharing mutable instances across threads requires concurrency safety.
+- **Aspect/proxy ordering and `proceed` counts** determine whether a scope wraps an entire logical request or opens per attempt.
+- To verify a per-flow lifecycle, measure **instances/state per root**, not merely whether advice logs appear.

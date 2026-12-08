@@ -1,47 +1,47 @@
-# HTML encoding: đưa dữ liệu không tin cậy vào HTML an toàn
+# HTML encoding: safely placing untrusted data into HTML
 
-> **Chương:** Output encoding  
-> **Học phần:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Output encoding  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyze security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practice defending against XSS, CSRF, and clickjacking using CSP, Trusted Types, and security headers, and verify real-world behavior.
 
-HTML encoding là kỹ thuật chuyển các ký tự có ý nghĩa đặc biệt trong HTML thành **character reference** để trình duyệt hiển thị chúng như dữ liệu thay vì diễn giải chúng như cú pháp. Đây là một biện pháp nền tảng để ngăn Cross-Site Scripting (XSS) khi ứng dụng hiển thị văn bản do người dùng cung cấp.
+HTML encoding is the technique of converting characters with special meaning in HTML into **character references** so that the browser renders them as data rather than interpreting them as syntax. It is a foundational measure for preventing Cross-Site Scripting (XSS) when an application displays user-supplied text.
 
-Tuy nhiên, không có một phép encode duy nhất an toàn cho mọi vị trí trong tài liệu HTML. Văn bản trong text node, giá trị thuộc tính, URL, JavaScript, CSS và HTML được phép đều có quy tắc phân tích khác nhau. Muốn phòng XSS đúng cách, cần xác định **ngữ cảnh output**, dùng API hoặc encoder tương ứng và giữ nguyên dữ liệu gốc cho đến lúc xuất ra.
+However, no single encoding transformation is safe for every position in an HTML document. Text inside text nodes, attribute values, URLs, JavaScript, CSS, and permitted HTML all have different parsing rules. To prevent XSS properly, you must identify the **output context**, use the corresponding API or encoder, and keep the original data intact until output time.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, the learner will be able to:
 
-1. Giải thích vì sao HTML parser có thể biến dữ liệu đầu vào thành phần tử hoặc thuộc tính có thể thực thi.
-2. Phân biệt HTML text context với quoted attribute context, URL attribute, JavaScript, CSS và raw-text elements.
-3. Encode đúng các ký tự HTML quan trọng như `&`, `<`, `>`, dấu nháy kép và nháy đơn.
-4. Chọn `textContent`, DOM API và template auto-escaping thay cho các HTML sink nguy hiểm.
-5. Phân biệt output encoding với input validation, URL validation và HTML sanitization.
-6. Nhận diện lỗi double encoding, encode sai ngữ cảnh và đánh dấu dữ liệu là safe một cách tùy tiện.
-7. Dùng CSP và Trusted Types như các lớp phòng vệ bổ sung.
-8. Thực hành quan sát HTML encoding bằng Node.js trên localhost.
+1. Explain why the HTML parser can turn input data into executable elements or attributes.
+2. Distinguish HTML text context from quoted attribute context, URL attributes, JavaScript, CSS, and raw-text elements.
+3. Properly encode critical HTML characters such as `&`, `<`, `>`, double quotes, and single quotes.
+4. Choose `textContent`, DOM APIs, and template auto-escaping instead of dangerous HTML sinks.
+5. Distinguish output encoding from input validation, URL validation, and HTML sanitization.
+6. Identify double encoding bugs, wrong-context encoding, and arbitrarily marking data as safe.
+7. Use CSP and Trusted Types as complementary defense layers.
+8. Practice observing HTML encoding with Node.js on localhost.
 
-## 1. Vì sao cần HTML encoding?
+## 1. Why is HTML encoding needed?
 
-### 1.1 Browser không biết dữ liệu nào là đáng tin
+### 1.1 The browser does not know which data is trustworthy
 
-Trình duyệt nhận một tài liệu HTML và chạy HTML parser. Parser không biết đoạn ký tự nào do lập trình viên viết và đoạn nào do người dùng nhập. Nếu ứng dụng ghép dữ liệu trực tiếp vào HTML, parser sẽ xử lý ký tự đặc biệt theo cú pháp HTML.
+A browser receives an HTML document and runs the HTML parser. The parser cannot tell which characters were written by the developer and which were entered by a user. If the application concatenates data directly into HTML, the parser processes special characters according to HTML syntax.
 
-Ví dụ ứng dụng muốn hiển thị tên người dùng:
+For example, the application wants to display a user's name:
 
 ~~~js
 const name = '<strong>Admin</strong>';
 container.innerHTML = '<p>Hello ' + name + '</p>';
 ~~~
 
-Browser không hiển thị chuỗi `<strong>Admin</strong>` như văn bản. Nó tạo một phần tử `<strong>` thật và hiển thị chữ Admin in đậm.
+The browser does not display the string `<strong>Admin</strong>` as text. It creates a real `<strong>` element and displays the word Admin in bold.
 
-Nếu dữ liệu có markup nguy hiểm, cùng cơ chế này có thể tạo phần tử, event handler hoặc URL kích hoạt script. Lỗi xảy ra vì **dữ liệu đã đi vào một parser sink như cú pháp HTML**.
+If the data contains dangerous markup, the same mechanism can create elements, event handlers, or script-triggering URLs. The bug occurs because **data entered a parser sink as HTML syntax**.
 
-### 1.2 HTML encoding thay đổi cách parser diễn giải ký tự
+### 1.2 HTML encoding changes how the parser interprets characters
 
-Các character reference thường dùng:
+Commonly used character references:
 
-| Ký tự | Dạng encode |
+| Character | Encoded form |
 |---|---|
 | `&` | `&amp;` |
 | `<` | `&lt;` |
@@ -49,68 +49,68 @@ Các character reference thường dùng:
 | `"` | `&quot;` |
 | `'` | `&#x27;` |
 
-Ví dụ:
+Example:
 
 ~~~text
-Dữ liệu gốc:
+Original data:
 <strong>Admin & user</strong>
 
-Sau HTML encoding:
+After HTML encoding:
 &lt;strong&gt;Admin &amp; user&lt;/strong&gt;
 ~~~
 
-Khi parser xử lý HTML, các character reference được giải mã thành ký tự để hiển thị. Nhưng chúng không được hiểu như dấu mở thẻ hay dấu phân cách attribute ở vị trí ban đầu.
+When the parser processes HTML, character references are decoded back into characters for display. However, they are not interpreted as tag-opening delimiters or attribute delimiters at the original position.
 
-Kết quả hiển thị là:
+The displayed result is:
 
 ~~~text
 <strong>Admin & user</strong>
 ~~~
 
-Đoạn trên được trình bày như văn bản trong trang, không tạo phần tử strong từ dữ liệu đầu vào.
+The text above is presented as plain text on the page, without creating a `strong` element from the input data.
 
-### 1.3 Encoding phải được thực hiện tại nơi xuất dữ liệu
+### 1.3 Encoding must be performed at the point of output
 
-Không nên lưu sẵn HTML-encoded text vào database như thể đó là dữ liệu gốc. Cùng một nội dung có thể được dùng ở HTML text, JSON, email, CSV hoặc URL; mỗi ngữ cảnh cần cách xử lý riêng.
+You should not pre-store HTML-encoded text in the database as if it were the original data. The same content may be used in HTML text, JSON, email, CSV, or URLs; each context requires its own handling.
 
-Mô hình phù hợp:
+Appropriate model:
 
 ~~~text
-Input không tin cậy
+Untrusted input
        ↓
-Validate theo quy tắc nghiệp vụ
+Validate against business rules
        ↓
-Lưu dữ liệu gốc/canonical
+Store original/canonical data
        ↓
-Khi render: xác định output context
+When rendering: identify output context
        ↓
-Encode đúng context hoặc dùng safe API
+Encode for the right context or use a safe API
        ↓
-Browser parse và hiển thị
+Browser parses and displays
 ~~~
 
-**Output encoding là biện pháp theo ngữ cảnh tại điểm sử dụng.** Nó không thay thế validation, authorization, sanitizer hay kiểm tra URL.
+**Output encoding is a contextual measure at the point of use.** It does not replace validation, authorization, sanitization, or URL checking.
 
-## 2. HTML parser có nhiều ngữ cảnh
+## 2. The HTML parser has multiple contexts
 
 ### 2.1 Text node context
 
-Ví dụ:
+Example:
 
 ~~~html
-<p>Xin chào USER_INPUT</p>
+<p>Hello USER_INPUT</p>
 ~~~
 
-Nếu USER_INPUT là văn bản không tin cậy, cần encode các ký tự có thể mở markup. Trong HTML text context, tối thiểu phải xử lý `&` và `<`; encoder dùng chung thường xử lý thêm `>`, dấu nháy kép và nháy đơn để dễ tái sử dụng trong quoted attribute context.
+If `USER_INPUT` is untrusted text, characters that can open markup must be encoded. In an HTML text context, `&` and `<` must be handled at minimum; general-purpose encoders typically also handle `>`, double quotes, and single quotes for safe reuse in quoted attribute contexts.
 
-Ví dụ:
+Example:
 
 ~~~js
 const encoded = escapeHtml(userInput);
 container.innerHTML = '<p>' + encoded + '</p>';
 ~~~
 
-Cách này có thể an toàn cho text node nếu `escapeHtml` được triển khai đúng và chuỗi chỉ được đặt ở đúng ngữ cảnh text. Dùng `textContent` vẫn đơn giản và ít có khả năng sai hơn:
+This approach can be safe for a text node if `escapeHtml` is implemented properly and the string is placed strictly in a text context. Using `textContent` remains simpler and less error-prone:
 
 ~~~js
 const paragraph = document.createElement('p');
@@ -118,30 +118,30 @@ paragraph.textContent = userInput;
 container.replaceChildren(paragraph);
 ~~~
 
-`textContent` tạo text node; browser không parse dữ liệu thành HTML.
+`textContent` creates a text node; the browser does not parse the data as HTML.
 
 ### 2.2 Quoted attribute context
 
-Ví dụ:
+Example:
 
 ~~~html
 <input type="text" value="USER_INPUT">
 ~~~
 
-Dữ liệu nằm trong giá trị thuộc tính được bao bằng dấu nháy kép. Nếu dữ liệu có dấu nháy kép mà không được encode, nó có thể kết thúc attribute và tạo attribute mới:
+Data resides inside an attribute value enclosed in double quotes. If the data contains an unencoded double quote, it can terminate the attribute and create a new one:
 
 ~~~text
 " autofocus onfocus="alert(1)
 ~~~
 
-Dùng encoder phù hợp với **quoted HTML attribute value** và luôn đặt giá trị trong dấu nháy:
+Use an encoder appropriate for **quoted HTML attribute values** and always wrap the value in quotes:
 
 ~~~js
 const value = escapeHtmlAttribute(userInput);
 const html = '<input type="text" value="' + value + '">';
 ~~~
 
-Encoder attribute phải xử lý tối thiểu `&`, `<`, `>`, dấu nháy kép và nháy đơn theo quy tắc thư viện. Trong thực tế, dùng DOM API:
+An attribute encoder must handle at minimum `&`, `<`, `>`, double quotes, and single quotes according to the library's rules. In practice, use DOM APIs:
 
 ~~~js
 const input = document.createElement('input');
@@ -150,58 +150,58 @@ input.value = userInput;
 container.replaceChildren(input);
 ~~~
 
-Không cần tự tạo HTML string và không phải tự encode attribute.
+There is no need to manually construct HTML strings or encode attributes yourself.
 
 ### 2.3 Unquoted attribute context
 
-Ví dụ:
+Example:
 
 ~~~html
 <input value=USER_INPUT>
 ~~~
 
-Giá trị không có dấu nháy dễ bị phá vỡ bởi khoảng trắng, dấu `=`, dấu backtick, dấu nháy và nhiều ký tự khác. Quy tắc encode cho unquoted attribute phức tạp và dễ sai.
+An unquoted value is easily broken by whitespace, `=`, backticks, quotes, and many other characters. Encoding rules for unquoted attributes are complex and error-prone.
 
-**Không tạo dynamic unquoted attribute.** Luôn dùng quoted attribute trong template hoặc DOM property/API.
+**Do not create dynamic unquoted attributes.** Always use quoted attributes in templates or DOM properties/APIs.
 
-### 2.4 Attribute name và event handler
+### 2.4 Attribute names and event handlers
 
-Dữ liệu không tin cậy không được dùng để tạo tên attribute:
+Untrusted data must not be used to construct attribute names:
 
 ~~~js
-// Không an toàn: attacker có thể kiểm soát tên attribute.
+// Unsafe: an attacker can control the attribute name.
 element.setAttribute(userSuppliedName, userSuppliedValue);
 ~~~
 
-Ngay cả khi value được HTML-encoded, một attribute nguy hiểm như `onerror` hoặc `onclick` vẫn có thể thực thi JavaScript nếu được gán theo cách phù hợp.
+Even if the value is HTML-encoded, a dangerous attribute such as `onerror` or `onclick` can still execute JavaScript when assigned appropriately.
 
-Không đưa dữ liệu vào event handler attribute:
+Do not insert data into event handler attributes:
 
 ~~~html
 <button onclick="USER_INPUT">Click</button>
 ~~~
 
-HTML encoding không phải JavaScript encoding. Dùng `addEventListener()` với hàm cố định trong source code, rồi truyền dữ liệu như đối số hoặc đọc từ DOM theo cách an toàn.
+HTML encoding is not JavaScript encoding. Use `addEventListener()` with a fixed function in source code, then pass data as arguments or read it safely from the DOM.
 
-### 2.5 URL attribute là một ngữ cảnh riêng
+### 2.5 URL attributes are a distinct context
 
-Ví dụ:
+Example:
 
 ~~~html
-<a href="USER_INPUT">Mở liên kết</a>
+<a href="USER_INPUT">Open link</a>
 ~~~
 
-HTML attribute encoding ngăn dữ liệu phá vỡ dấu nháy, nhưng **không làm URL trở nên an toàn**. Giá trị `javascript:...` vẫn là một URL scheme nguy hiểm trong những ngữ cảnh điều hướng phù hợp, dù nó được đặt trong một attribute đã encode.
+HTML attribute encoding prevents data from breaking out of quotes, but **does not make the URL safe**. A value like `javascript:...` remains a dangerous URL scheme in navigation contexts, even when placed inside an encoded attribute.
 
-Cần kết hợp:
+You must combine:
 
-1. Parse URL bằng parser chuẩn.
-2. Xác định scheme được phép, thường chỉ `https:` và có thể `http:` theo yêu cầu.
-3. Nếu nghiệp vụ chỉ cho phép một số website, so sánh origin với allowlist chính xác.
-4. Gán vào property `href`/`src` hoặc encode attribute đúng context nếu render HTML.
-5. Không cho người dùng kiểm soát tên attribute hay tạo event handler.
+1. Parse the URL with a standard parser.
+2. Specify allowed schemes, typically only `https:` and possibly `http:` as required.
+3. If business rules allow only certain websites, compare the origin against an exact allowlist.
+4. Assign to the `href`/`src` property or encode the attribute for the exact context when rendering HTML.
+5. Do not let users control attribute names or create event handlers.
 
-Ví dụ:
+Example:
 
 ~~~js
 function safeExternalLink(raw) {
@@ -215,16 +215,16 @@ function safeExternalLink(raw) {
 }
 
 const link = document.createElement('a');
-link.textContent = 'Tài liệu';
+link.textContent = 'Documentation';
 link.href = safeExternalLink(userInput);
 container.replaceChildren(link);
 ~~~
 
-Đoạn này giới hạn scheme HTTPS. Nếu chỉ cho phép domain cụ thể, cần bổ sung allowlist `url.origin`. Nếu cho phép URL nội bộ, so sánh với `location.origin` và kiểm tra route theo nghiệp vụ.
+This snippet restricts the scheme to HTTPS. If only specific domains are permitted, add an allowlist check on `url.origin`. If internal URLs are allowed, compare against `location.origin` and validate routes according to business logic.
 
-### 2.6 JavaScript context không phải HTML text context
+### 2.6 JavaScript context is not HTML text context
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~html
 <script>
@@ -232,26 +232,26 @@ Ví dụ nguy hiểm:
 </script>
 ~~~
 
-HTML encoding không đủ để bảo vệ dữ liệu chèn vào JavaScript string. HTML parser xử lý nội dung của phần tử script theo raw-text rules; chuỗi `</script>` có thể kết thúc phần tử script trước khi JavaScript parser xử lý string.
+HTML encoding is not sufficient to protect data inserted into a JavaScript string. The HTML parser processes the contents of a script element using raw-text rules; the sequence `</script>` can close the script element before the JavaScript parser processes the string.
 
-Không nối dữ liệu không tin cậy vào inline script. Ưu tiên:
+Do not concatenate untrusted data into inline scripts. Prefer:
 
-- Tải dữ liệu từ endpoint JSON cùng origin.
-- Đọc dữ liệu từ DOM bằng `textContent` hoặc property phù hợp.
-- Gắn event handler bằng `addEventListener`.
-- Nếu buộc phải nhúng JSON vào HTML, dùng serializer được thiết kế cho HTML script context và escape ký tự `<` thành `\u003c` để ngăn chuỗi `</script>` kết thúc phần tử. Không chỉ gọi `JSON.stringify()` rồi nối thẳng vào script.
+- Fetching data from a same-origin JSON endpoint.
+- Reading data from the DOM using `textContent` or an appropriate property.
+- Attaching event handlers via `addEventListener`.
+- If embedding JSON in HTML is unavoidable, use a serializer designed for the HTML script context and escape `<` to `\u003c` to prevent `</script>` from terminating the element. Do not just call `JSON.stringify()` and concatenate directly into a script.
 
-### 2.7 CSS context cũng có quy tắc riêng
+### 2.7 CSS context also has its own rules
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~html
 <div style="color: USER_INPUT">Text</div>
 ~~~
 
-HTML attribute encoding chỉ bảo vệ cấu trúc attribute. Nó không đảm bảo giá trị CSS không chứa cú pháp hoặc URL ngoài ý muốn.
+HTML attribute encoding only protects attribute syntax. It does not guarantee that the CSS value contains no unintended syntax or URLs.
 
-Không ghép dữ liệu không tin cậy vào CSS, `style` attribute, selector hoặc stylesheet. Ưu tiên class CSS cố định:
+Do not concatenate untrusted data into CSS, `style` attributes, selectors, or stylesheets. Prefer fixed CSS classes:
 
 ~~~js
 const allowedThemes = new Set(['light', 'dark']);
@@ -263,28 +263,28 @@ document.documentElement.classList.toggle(
 );
 ~~~
 
-Nếu cần giá trị style động, validate theo một tập giá trị nghiệp vụ hẹp (ví dụ số trong khoảng cho phép) và gán qua CSS property phù hợp. Không dùng HTML encoder thay cho CSS validation/encoding.
+If dynamic style values are required, validate against a narrow set of business values (such as a number within an allowed range) and assign via the appropriate CSS property. Do not use an HTML encoder in place of CSS validation/encoding.
 
-### 2.8 Raw-text, RCDATA và các vùng đặc biệt
+### 2.8 Raw-text, RCDATA, and special regions
 
-Một số phần tử HTML có quy tắc phân tích khác:
+Some HTML elements have different parsing rules:
 
-| Vị trí | Quy tắc | Khuyến nghị |
+| Location | Rule | Recommendation |
 |---|---|---|
-| `<script>` | Raw text; end tag `</script>` có ý nghĩa với HTML parser | Không nhúng input trực tiếp; dùng JSON endpoint hoặc serializer an toàn cho script context |
-| `<style>` | Raw text; CSS parser xử lý nội dung | Không ghép CSS từ input |
-| `<textarea>` | RCDATA; character reference được xử lý, end tag vẫn có ý nghĩa | Dùng `.value`/`textContent` hoặc encoder đúng context |
-| `<title>` | RCDATA | Encode dữ liệu text và không tạo markup |
-| HTML comment | Có cú pháp kết thúc comment riêng | Không chèn dữ liệu không tin cậy vào comment |
-| SVG/XML | Có quy tắc và sink riêng | Không mặc định tái sử dụng encoder HTML cho mọi trường hợp |
+| `<script>` | Raw text; the end tag `</script>` is significant to the HTML parser | Do not embed input directly; use a JSON endpoint or a script-context-safe serializer |
+| `<style>` | Raw text; the CSS parser processes the content | Do not concatenate CSS from input |
+| `<textarea>` | RCDATA; character references are processed, end tag remains significant | Use `.value`/`textContent` or a context-appropriate encoder |
+| `<title>` | RCDATA | Encode text data and do not create markup |
+| HTML comment | Has its own comment-closing syntax | Do not insert untrusted data into comments |
+| SVG/XML | Has its own rules and sinks | Do not assume an HTML encoder can be reused in all cases |
 
-Khi không chắc một sink đang ở parser context nào, hãy tránh ghép chuỗi HTML và chuyển sang DOM API hoặc template engine có auto-escaping theo ngữ cảnh.
+When unsure which parser context a sink belongs to, avoid HTML string concatenation and switch to DOM APIs or a template engine with context-aware auto-escaping.
 
-## 3. Triển khai HTML encoder
+## 3. Implementing an HTML encoder
 
-### 3.1 Encoder cho text và quoted attribute
+### 3.1 Encoder for text and quoted attributes
 
-Một encoder tối thiểu cho HTML text và quoted attribute có thể xử lý các ký tự sau:
+A minimal encoder for HTML text and quoted attributes can handle the following characters:
 
 ~~~js
 function escapeHtml(value) {
@@ -297,9 +297,9 @@ function escapeHtml(value) {
 }
 ~~~
 
-Thứ tự quan trọng: thay `&` trước để các ampersand mới tạo ra từ `&lt;` hoặc `&amp;` không bị encode lần nữa trong cùng lượt.
+Order matters: replace `&` first so that newly created ampersands from `&lt;` or `&amp;` are not encoded again in the same pass.
 
-Ví dụ:
+Example:
 
 ~~~js
 const input = '<img src=x alt="demo">';
@@ -307,52 +307,52 @@ console.log(escapeHtml(input));
 // &lt;img src=x alt=&quot;demo&quot;&gt;
 ~~~
 
-Đây là encoder minh họa cho **HTML text và giá trị quoted attribute**. Nó không phải sanitizer HTML, không kiểm tra URL scheme, không bảo vệ JavaScript/CSS context và không nên được dùng cho mọi loại markup.
+This is an illustrative encoder for **HTML text and quoted attribute values**. It is not an HTML sanitizer, does not validate URL schemes, does not protect JavaScript/CSS contexts, and should not be used for every kind of markup.
 
-Trong production, ưu tiên encoder của framework hoặc thư viện đã được kiểm tra. Không tự viết encoder phức tạp nếu nền tảng đã có giải pháp chuẩn.
+In production, prefer the framework's or a vetted library's encoder. Do not write a custom complex encoder if the platform already provides a standard solution.
 
-### 3.2 Vì sao phải encode ampersand trước?
+### 3.2 Why must ampersand be encoded first?
 
-Giả sử encoder thay `<` trước, kết quả sẽ tạo ra chuỗi `&lt;`. Nếu sau đó encoder tiếp tục thay `&`, chính entity vừa tạo có thể thành `&amp;lt;` và hiển thị sai thành văn bản `&lt;`.
+Suppose an encoder replaces `<` first, producing the string `&lt;`. If the encoder then replaces `&`, the newly generated entity becomes `&amp;lt;` and displays incorrectly as the literal text `&lt;`.
 
-Thứ tự hợp lý:
+Proper order:
 
-1. `&` thành `&amp;`.
-2. `<` thành `&lt;`.
-3. `>` thành `&gt;`.
-4. `"` thành `&quot;`.
-5. `'` thành `&#x27;`.
+1. `&` to `&amp;`.
+2. `<` to `&lt;`.
+3. `>` to `&gt;`.
+4. `"` to `&quot;`.
+5. `'` to `&#x27;`.
 
-Không gọi encoder lặp lại trên cùng giá trị. Double encoding có thể khiến nội dung hiển thị sai và che giấu lỗi luồng dữ liệu.
+Do not call the encoder repeatedly on the same value. Double encoding can cause broken display and mask data-flow bugs.
 
-### 3.3 Không tự decode dữ liệu đã encode để “sửa” hiển thị
+### 3.3 Do not arbitrarily decode already-encoded data to "fix" display
 
-Nếu database chứa `&lt;script&gt;` vì một tầng đã encode, không nên decode tùy tiện rồi đưa vào `innerHTML`. Hãy xác định nguồn dữ liệu và hợp đồng lưu trữ:
+If the database contains `&lt;script&gt;` because an earlier layer encoded it, do not arbitrarily decode it and pass it into `innerHTML`. Establish the data source and storage contract:
 
-- Dữ liệu gốc nên lưu ở dạng canonical, chưa HTML-encoded.
-- Output layer encode đúng context mỗi lần render.
-- Nếu dữ liệu cũ đã lưu encoded, thực hiện migration có kiểm soát để khôi phục dữ liệu gốc hoặc đánh dấu format rõ ràng.
-- Không thử decode nhiều lần đến khi chuỗi “trông bình thường”.
+- Original data should be stored in canonical, non-HTML-encoded form.
+- The output layer encodes for the right context on each render.
+- If legacy data was stored encoded, perform a controlled migration to restore the original data or explicitly mark its format.
+- Do not attempt repeated decoding until a string "looks normal."
 
-## 4. Safe DOM APIs và HTML sinks
+## 4. Safe DOM APIs and HTML sinks
 
-### 4.1 Ưu tiên textContent
+### 4.1 Prefer textContent
 
-Với văn bản thuần:
+For plain text:
 
 ~~~js
 message.textContent = userInput;
 ~~~
 
-`textContent` tạo hoặc cập nhật text node; chuỗi `<img>` được hiển thị như văn bản. Đây là lựa chọn ưu tiên khi không cần cho người dùng gửi rich HTML.
+`textContent` creates or updates a text node; a string like `<img>` is rendered as text. This is the preferred choice when users do not need to submit rich HTML.
 
-### 4.2 Dùng property và API DOM cho thuộc tính
+### 4.2 Use DOM properties and APIs for attributes
 
-Ví dụ tạo form control:
+Example creating a form control:
 
 ~~~js
 const label = document.createElement('label');
-label.textContent = 'Tên hiển thị';
+label.textContent = 'Display name';
 
 const input = document.createElement('input');
 input.type = 'text';
@@ -362,39 +362,39 @@ label.append(input);
 container.replaceChildren(label);
 ~~~
 
-Các property như `value`, `title`, `alt` và `textContent` phù hợp hơn việc nối HTML string. Với URL property như `href` và `src`, vẫn phải validate scheme/đích theo nghiệp vụ.
+Properties such as `value`, `title`, `alt`, and `textContent` are more appropriate than concatenating HTML strings. For URL properties such as `href` and `src`, you must still validate the scheme/destination against business rules.
 
-### 4.3 Những HTML sink cần xem xét kỹ
+### 4.3 HTML sinks requiring careful review
 
-Các API sau có thể yêu cầu browser parse chuỗi thành HTML:
+The following APIs can cause the browser to parse strings into HTML:
 
 - `innerHTML`
 - `outerHTML`
 - `insertAdjacentHTML()`
 - `document.write()` / `document.writeln()`
 - `Range.createContextualFragment()`
-- Một số API template hoặc framework có chế độ “raw HTML”
+- Certain template or framework APIs with a "raw HTML" mode
 
-Không phải mọi lần sử dụng đều tự động là lỗ hổng. Rủi ro xuất hiện khi dữ liệu không tin cậy đi vào sink mà không được xử lý đúng context. Rà soát source-to-sink: dữ liệu đến từ đâu, được validate/encode/sanitize ra sao và sink cuối cùng là gì.
+Not every usage is automatically a vulnerability. Risk arises when untrusted data enters a sink without context-appropriate handling. Trace source-to-sink: where does the data come from, how is it validated/encoded/sanitized, and what is the final sink?
 
-### 4.4 Khi nào cần render rich HTML?
+### 4.4 When is rendering rich HTML needed?
 
-Nếu sản phẩm cho phép người dùng viết nội dung có định dạng như đoạn văn, link, danh sách hoặc ảnh, HTML encoding toàn bộ sẽ làm markup hiển thị thành chữ. Trường hợp đó cần **HTML sanitizer** theo allowlist, không phải bỏ encoding một cách tùy tiện.
+If a product allows users to write formatted content such as paragraphs, links, lists, or images, encoding all HTML would display markup as literal text. That case calls for an allowlist-based **HTML sanitizer**, not arbitrarily disabling encoding.
 
-Sanitizer cần:
+A sanitizer must:
 
-- Chỉ cho phép tag cần thiết.
-- Chỉ cho phép attribute an toàn theo từng tag.
-- Loại bỏ event handler như `onclick`, `onerror`.
-- Kiểm tra URL trong `href`, `src` và các attribute liên quan.
-- Loại bỏ hoặc kiểm soát `style`, SVG, MathML và các namespace phức tạp nếu không thật sự cần.
-- Cập nhật thường xuyên và dùng đúng phiên bản.
-- Không sanitize bằng regex đơn giản.
+- Allow only necessary tags.
+- Allow only safe attributes per tag.
+- Strip event handlers such as `onclick`, `onerror`.
+- Validate URLs in `href`, `src`, and related attributes.
+- Strip or tightly restrict `style`, SVG, MathML, and complex namespaces unless genuinely required.
+- Be updated regularly and use a proper version.
+- Never sanitize using simple regexes.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~js
-// Ví dụ giả định DOMPurify đã được cài và cấu hình đúng.
+// Assumes DOMPurify is installed and configured properly.
 const clean = DOMPurify.sanitize(untrustedHtml, {
   ALLOWED_TAGS: ['p', 'strong', 'em', 'ul', 'ol', 'li', 'a'],
   ALLOWED_ATTR: ['href', 'title']
@@ -403,70 +403,70 @@ const clean = DOMPurify.sanitize(untrustedHtml, {
 container.innerHTML = clean;
 ~~~
 
-Cấu hình thực tế cần quy định URL protocol, target/rel cho link và những tùy chọn sanitizer theo phiên bản đang dùng. Nếu chỉ cần văn bản, `textContent` đơn giản và an toàn hơn.
+Production configurations must specify URL protocols, `target`/`rel` for links, and sanitizer options matching the version in use. If only plain text is needed, `textContent` is simpler and safer.
 
-## 5. Template engine và auto-escaping
+## 5. Template engines and auto-escaping
 
-### 5.1 Auto-escaping giảm lỗi thủ công
+### 5.1 Auto-escaping reduces manual errors
 
-Nhiều template engine có auto-escaping mặc định. Ví dụ cú pháp minh họa:
+Many template engines provide auto-escaping by default. Illustrative syntax:
 
 ~~~html
 <p>{{ user.displayName }}</p>
 ~~~
 
-Trong engine có auto-escaping HTML, giá trị thường được encode khi render vào text context. Tuy nhiên, không phải mọi cú pháp template đều tự động an toàn; hành vi phụ thuộc engine, cấu hình và ngữ cảnh.
+In an engine with HTML auto-escaping, values are typically encoded when rendered into a text context. However, not every template construct is automatically safe; behavior depends on the engine, configuration, and context.
 
-Cần kiểm tra:
+Verify:
 
-- Engine có bật auto-escape mặc định không?
-- Biểu thức đang nằm trong HTML text hay attribute, script, style?
-- Có dùng filter/helper `raw`, `safe`, `unsafe` hoặc tắt escaping không?
-- Có truyền chuỗi HTML đã sanitize hay chuỗi chưa xử lý?
-- Template có tạo event handler hoặc URL attribute từ dữ liệu không?
+- Does the engine enable auto-escape by default?
+- Is the expression inside HTML text or inside an attribute, script, or style?
+- Are `raw`, `safe`, `unsafe` filters/helpers or escaping bypasses being used?
+- Is a sanitized HTML string or an unprocessed string being passed?
+- Does the template construct event handlers or URL attributes from data?
 
-### 5.2 “Safe HTML” là lời khẳng định có rủi ro
+### 5.2 "Safe HTML" is a risky assertion
 
-Các helper như `safe`, `raw`, `dangerouslySetInnerHTML` thường bỏ qua auto-escaping hoặc đưa HTML trực tiếp vào sink. Chỉ dùng khi dữ liệu đã được sanitize bằng một quy trình đáng tin cậy, có allowlist rõ và phù hợp với context cuối cùng.
+Helpers such as `safe`, `raw`, and `dangerouslySetInnerHTML` typically bypass auto-escaping or insert HTML directly into a sink. Use them only when the data has been sanitized by a trusted pipeline with a clear allowlist matching the final context.
 
-Không đánh dấu dữ liệu là safe chỉ vì nó đến từ database, người dùng nội bộ, CMS hoặc API của công ty. Dữ liệu có thể đã bị đầu độc từ một nguồn khác.
+Do not mark data as safe solely because it came from the database, internal users, a CMS, or a company API. Data may have been poisoned from another source.
 
-### 5.3 Encode đúng nơi, đúng một lần
+### 5.3 Encode in the right place, exactly once
 
-Một lỗi thường gặp là encode ở controller rồi template engine lại auto-escape. Kết quả bị double encoding. Lỗi khác là tắt auto-escape vì “dữ liệu đã encode”, sau đó một trường hợp sử dụng khác đưa dữ liệu vào attribute hoặc JavaScript context.
+A common mistake is encoding in the controller and having the template engine auto-escape again, resulting in double encoding. Another mistake is disabling auto-escape because "the data is already encoded," only for another use case to place that data into an attribute or JavaScript context.
 
-Hãy thống nhất hợp đồng:
+Establish a clear contract:
 
-- Controller truyền dữ liệu gốc hoặc kiểu dữ liệu đã sanitize rõ ràng.
-- Template engine auto-escape theo context được hỗ trợ.
-- Chỉ dùng raw HTML ở một điểm được kiểm soát và có sanitizer phù hợp.
-- Không trộn lẫn “đã encode”, “đã sanitize” và “trusted” thành một trạng thái mơ hồ.
+- The controller passes raw canonical data or an explicitly sanitized data type.
+- The template engine auto-escapes for supported contexts.
+- Use raw HTML only at controlled points with an appropriate sanitizer.
+- Do not conflate "encoded," "sanitized," and "trusted" into one ambiguous state.
 
-## 6. HTML encoding và các lớp phòng vệ khác
+## 6. HTML encoding and other defense layers
 
-### 6.1 Encoding không phải input validation
+### 6.1 Encoding is not input validation
 
-Validation xác định dữ liệu có hợp lệ theo nghiệp vụ hay không, ví dụ tên hiển thị dài tối đa 80 ký tự. Encoding đảm bảo dữ liệu được diễn giải đúng tại output context.
+Validation determines whether data is valid according to business rules, such as a display name having a maximum length of 80 characters. Encoding ensures that data is interpreted correctly in the output context.
 
-Ví dụ một chuỗi tên có thể hợp lệ về nghiệp vụ nhưng chứa `<` hoặc `&`. Không nhất thiết phải từ chối tên đó; có thể hiển thị an toàn bằng text encoding.
+For instance, a name string may be business-valid yet contain `<` or `&`. It does not necessarily have to be rejected; it can be displayed safely using text encoding.
 
-### 6.2 Encoding không phải URL validation
+### 6.2 Encoding is not URL validation
 
-Một URL có thể được HTML-encoded đúng nhưng vẫn dùng scheme không được phép. Kiểm tra URL phải parse thành phần scheme/origin và áp dụng allowlist. Với link ngoài, thường chỉ cho phép HTTPS; với link nội bộ, giới hạn cùng origin và route.
+A URL can be properly HTML-encoded and still use a disallowed scheme. URL checking must parse scheme/origin components and apply an allowlist. For external links, typically only HTTPS is permitted; for internal links, restrict to the same origin and valid routes.
 
-### 6.3 Encoding không phải sanitizer
+### 6.3 Encoding is not a sanitizer
 
-- **Encoding:** biến dữ liệu thành văn bản an toàn trong một context cụ thể.
-- **Sanitization:** phân tích HTML có cấu trúc và loại bỏ những phần tử/attribute không được phép để giữ lại một tập markup an toàn.
-- **Validation:** kiểm tra dữ liệu có đáp ứng quy tắc nghiệp vụ không.
-- **Trusted Types:** kiểm soát việc đưa string vào một số DOM XSS sink.
-- **CSP:** giới hạn nguồn và hành vi script/resource ở browser.
+- **Encoding:** converts data into safe text within a specific context.
+- **Sanitization:** parses structured HTML and strips disallowed elements/attributes to retain a safe subset of markup.
+- **Validation:** checks whether data satisfies business rules.
+- **Trusted Types:** controls passing strings into certain DOM XSS sinks.
+- **CSP:** restricts script/resource sources and behaviors in the browser.
 
-Các lớp này bổ sung nhau. Không có lớp nào làm cho mọi dữ liệu không tin cậy trở nên an toàn trong mọi ngữ cảnh.
+These layers complement one another. No single layer makes all untrusted data safe in every context.
 
-### 6.4 CSP giúp giảm tác động XSS
+### 6.4 CSP helps reduce XSS impact
 
-Ví dụ response header:
+Example response headers:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-RANDOM_PER_RESPONSE'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
@@ -474,15 +474,15 @@ X-Content-Type-Options: nosniff
 Referrer-Policy: strict-origin-when-cross-origin
 ~~~
 
-CSP hạn chế script và tài nguyên được phép tải. Nonce phải được tạo ngẫu nhiên cho mỗi response và chỉ gắn với script tin cậy. Tránh dùng `'unsafe-inline'` nếu mục tiêu là giảm khả năng thực thi inline script.
+CSP restricts which scripts and resources are allowed to load. The nonce must be randomly generated per response and attached only to trusted scripts. Avoid `'unsafe-inline'` if the goal is to reduce inline script execution.
 
-CSP là defense-in-depth. Nếu output encoding sai, CSP có thể giảm khả năng khai thác nhưng không sửa dữ liệu đã đi vào sai context.
+CSP is defense-in-depth. If output encoding is wrong, CSP may reduce exploitability, but it does not fix data that entered the wrong context.
 
-### 6.5 Trusted Types giúp kiểm soát HTML sink
+### 6.5 Trusted Types help control HTML sinks
 
-Ở browser hỗ trợ, Trusted Types có thể yêu cầu các sink như `innerHTML` nhận `TrustedHTML` thay vì string tùy ý.
+In supporting browsers, Trusted Types can require sinks such as `innerHTML` to accept `TrustedHTML` instead of arbitrary strings.
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
 ~~~js
 const policy = trustedTypes.createPolicy('app-html', {
@@ -494,38 +494,38 @@ const policy = trustedTypes.createPolicy('app-html', {
 container.innerHTML = policy.createHTML(untrustedHtml);
 ~~~
 
-Policy phải dùng sanitizer đúng cấu hình. Không tạo policy kiểu “trả nguyên input” vì như vậy chỉ chuyển string nguy hiểm thành TrustedHTML mà không lọc gì.
+A policy must use a properly configured sanitizer. Do not create a pass-through policy that returns the input unmodified, as that merely turns a dangerous string into `TrustedHTML` without filtering anything.
 
-Response header có thể yêu cầu Trusted Types:
+Response headers can enforce Trusted Types:
 
 ~~~http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-html
 ~~~
 
-Trusted Types không thay thế HTML encoding trong text context, URL validation, server-side authorization hay CSP đầy đủ. Nó là một cơ chế bổ sung giúp tập trung kiểm soát những DOM sink nguy hiểm.
+Trusted Types do not replace HTML encoding in text contexts, URL validation, server-side authorization, or a full CSP. They are an additional mechanism that centralizes control over dangerous DOM sinks.
 
-## 7. Những lỗi HTML encoding thường gặp
+## 7. Common HTML encoding mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nối input vào `innerHTML` | Browser parse dữ liệu thành markup | Dùng `textContent` hoặc encode đúng HTML context |
-| Encode `<` nhưng quên `&` | Entity đầu vào có thể được diễn giải ngoài ý muốn | Encode `&` trước, rồi các ký tự khác |
-| Dùng text encoder cho URL | Scheme `javascript:` vẫn có thể nguy hiểm | Parse và allowlist scheme/origin |
-| Dùng HTML encoder cho JavaScript string | Có thể thoát string hoặc kết thúc `script` | Không nhúng input vào inline JS; dùng JSON endpoint/serializer đúng context |
-| Dùng HTML encoder cho CSS | Không ngăn CSS injection | Tránh CSS động; validate giá trị theo allowlist |
-| Đặt dynamic attribute không có quote | Khoảng trắng/dấu phân cách phá cấu trúc | Luôn dùng quoted attributes hoặc DOM API |
-| Cho input vào `onclick` | JavaScript có thể được thực thi | Dùng `addEventListener` với code cố định |
-| Encode hai lần | Hiển thị `&lt;` thay vì `<` | Encode đúng một lần ở output |
-| Bỏ auto-escape bằng `safe/raw` | HTML không tin cậy đi thẳng vào sink | Chỉ dùng sau sanitizer và review |
-| Dùng regex để sanitize HTML | Parser khác nhau, dễ bỏ sót cấu trúc | Dùng HTML sanitizer chuyên dụng |
-| Cho rằng database data là trusted | Stored XSS qua dữ liệu đã lưu | Xem mọi nguồn ngoài trust boundary là untrusted |
-| Cho rằng CSP/Trusted Types thay encoding | Có thể vẫn có sink/context chưa được bảo vệ | Kết hợp các lớp theo vai trò riêng |
+| Concatenating input into `innerHTML` | Browser parses data as markup | Use `textContent` or encode for the right HTML context |
+| Encoding `<` but forgetting `&` | Input entities may be interpreted unintentionally | Encode `&` first, then the other characters |
+| Using a text encoder for URLs | `javascript:` scheme can still be dangerous | Parse and allowlist scheme/origin |
+| Using an HTML encoder for JavaScript strings | Can break out of strings or close `script` | Do not embed input in inline JS; use a JSON endpoint or context-appropriate serializer |
+| Using an HTML encoder for CSS | Does not prevent CSS injection | Avoid dynamic CSS; validate values via allowlist |
+| Placing dynamic unquoted attributes | Whitespace/delimiters break structure | Always use quoted attributes or DOM APIs |
+| Putting input into `onclick` | JavaScript can be executed | Use `addEventListener` with static code |
+| Double encoding | Displays `&lt;` instead of `<` | Encode exactly once at output |
+| Bypassing auto-escape with `safe/raw` | Untrusted HTML goes straight into sink | Use only after a sanitizer and review |
+| Using regex to sanitize HTML | Parsers differ, easy to miss constructs | Use a dedicated HTML sanitizer |
+| Assuming database data is trusted | Stored XSS via persisted data | Treat all sources outside the trust boundary as untrusted |
+| Assuming CSP/Trusted Types replace encoding | Unprotected sinks/contexts may still exist | Combine layers according to their distinct roles |
 
-## 8. Thực hành: quan sát HTML encoding bằng Node.js
+## 8. Hands-on: observing HTML encoding with Node.js
 
-Bài lab dùng Node.js tích hợp, không cần package ngoài. Mục tiêu là so sánh dữ liệu được hiển thị như văn bản với dữ liệu được parse như HTML. Chỉ chạy server trên localhost.
+This lab uses built-in Node.js with no external packages. The goal is to compare data rendered as text against data parsed as HTML. Run the server only on localhost.
 
-### 8.1 Tạo file `html-encoding-lab.mjs`
+### 8.1 Create `html-encoding-lab.mjs`
 
 ~~~js
 import { createServer } from 'node:http';
@@ -547,15 +547,15 @@ createServer((req, res) => {
 
   const page = [
     '<!doctype html>',
-    '<html lang="vi">',
+    '<html lang="en">',
     '<head><meta charset="utf-8"><title>HTML encoding lab</title></head>',
     '<body>',
     '<h1>HTML encoding lab</h1>',
-    '<h2>Input được hiển thị bằng HTML encoding</h2>',
+    '<h2>Input displayed with HTML encoding</h2>',
     '<p id="result">' + safeText + '</p>',
-    '<h2>Giá trị gốc trong response đã được encode</h2>',
+    '<h2>Encoded original value in the response</h2>',
     '<pre>' + safeText + '</pre>',
-    '<p>Thử query q=%3Cstrong%3EXin%20chao%3C%2Fstrong%3E</p>',
+    '<p>Try query q=%3Cstrong%3EHello%3C%2Fstrong%3E</p>',
     '</body></html>'
   ].join('\n');
 
@@ -570,48 +570,48 @@ createServer((req, res) => {
 });
 ~~~
 
-### 8.2 Chạy và thử
+### 8.2 Run and test
 
 ~~~bash
 node html-encoding-lab.mjs
 ~~~
 
-Mở:
+Open:
 
 ~~~text
-http://localhost:3000/?q=%3Cstrong%3EXin%20chao%3C%2Fstrong%3E
+http://localhost:3000/?q=%3Cstrong%3EHello%3C%2Fstrong%3E
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- Trang hiển thị nguyên văn `<strong>Xin chao</strong>`.
-- Chữ Xin chao không được render thành chữ đậm.
-- View Source/Network cho thấy các dấu `<` và `>` đã được chuyển thành character reference.
-- DevTools Elements cho thấy nội dung trong `<p>` là text, không có phần tử `strong` do input tạo.
+- The page literally displays `<strong>Hello</strong>`.
+- The word Hello is not rendered in bold.
+- View Source/Network shows `<` and `>` converted to character references.
+- DevTools Elements shows the content inside `<p>` is text, with no `strong` element created by the input.
 
-### 8.3 So sánh với sink không an toàn
+### 8.3 Compare with an unsafe sink
 
-Đoạn code dưới đây chỉ dùng để nhận diện lỗi, **không thêm vào server lab**:
+The snippet below is only for recognizing the bug; **do not add it to the lab server**:
 
 ~~~js
-// Không an toàn nếu input là dữ liệu không tin cậy.
+// Unsafe if input is untrusted data.
 result.innerHTML = input;
 
-// An toàn hơn khi chỉ hiển thị văn bản.
+// Safer when only displaying text.
 result.textContent = input;
 ~~~
 
-Thử với chuỗi:
+Test with the string:
 
 ~~~text
 </p><strong>Injected markup</strong><p>
 ~~~
 
-Ở sink `innerHTML`, browser tạo markup mới. Với `textContent`, browser hiển thị nguyên văn chuỗi. Bài thử không cần thực thi script để chứng minh sự khác nhau giữa text và HTML parsing.
+In the `innerHTML` sink, the browser creates new markup. With `textContent`, the browser displays the string literally. The test does not need to execute script to demonstrate the difference between text and HTML parsing.
 
-### 8.4 Thử quoted attribute
+### 8.4 Testing quoted attributes
 
-Ví dụ tạo input:
+Example creating an input:
 
 ~~~js
 const field = document.createElement('input');
@@ -619,93 +619,93 @@ field.value = '" autofocus data-demo="test';
 container.replaceChildren(field);
 ~~~
 
-Browser đặt chuỗi vào property `value`, không tạo attribute mới. So sánh với việc ghép chuỗi HTML mà không encode:
+The browser places the string into the `value` property without creating a new attribute. Compare with concatenating an unencoded HTML string:
 
 ~~~js
-// Không an toàn: dữ liệu có thể kết thúc dấu nháy attribute.
+// Unsafe: data can close the attribute quote.
 container.innerHTML =
   '<input value="' + userInput + '">';
 ~~~
 
-Dùng Elements/DOM inspector để kiểm tra cấu trúc attribute. Không cần chạy payload có event handler hoặc script trong lab.
+Use Elements/DOM inspector to inspect attribute structure. There is no need to run payloads with event handlers or scripts in the lab.
 
-## 9. Chẩn đoán
+## 9. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `<b>` hiển thị thành chữ b thay vì markup | Dữ liệu được HTML-encoded | Đúng nếu sản phẩm chỉ cần hiển thị text; dùng sanitizer nếu cần rich HTML |
-| Văn bản hiển thị `&amp;lt;` | Double encoding | Xác định tầng encode; chỉ encode tại output context một lần |
-| Dấu nháy làm vỡ attribute | Thiếu quoted attribute encoding | Dùng DOM property hoặc encoder đúng context và quote |
-| Link hiển thị đúng nhưng bấm chuyển sang scheme lạ | Chỉ HTML-encoded, chưa validate URL | Parse URL và allowlist scheme/origin |
-| CSP báo inline script bị chặn | Policy không cho inline script hoặc nonce/hash thiếu | Dùng external script/nonce hợp lệ; không nới unsafe-inline tùy tiện |
-| Trusted Types báo TypeError tại innerHTML | Sink yêu cầu TrustedHTML nhưng nhận string | Dùng sanitizer policy đã review hoặc safe DOM API |
-| HTML rich text bị mất định dạng | Encode toàn bộ markup | Dùng sanitizer allowlist có kiểm soát |
-| XSS vẫn xảy ra dù text node đã encode | Dữ liệu đi vào sink khác như href, script, style hoặc DOM API | Truy vết source-to-sink và xác định context thật |
-| Template render safe làm script chạy | Auto-escaping bị tắt | Gỡ safe/raw hoặc sanitize HTML đúng policy |
-| Attribute onclick chạy dù value đã encode | HTML encoding không phải JS sanitization | Không dùng event handler attribute; dùng addEventListener |
+| `<b>` displays as literal letters instead of markup | Data was HTML-encoded | Correct if the product only needs to show text; use a sanitizer if rich HTML is needed |
+| Text displays `&amp;lt;` | Double encoding | Identify encoding layers; encode only once at the output context |
+| Quotes break an attribute | Missing quoted attribute encoding | Use DOM properties or a context-appropriate encoder and quotes |
+| Link displays properly but clicking navigates to an unexpected scheme | Only HTML-encoded, URL not validated | Parse URL and allowlist scheme/origin |
+| CSP reports an inline script blocked | Policy disallows inline script or missing nonce/hash | Use external scripts/valid nonces; do not relax `unsafe-inline` arbitrarily |
+| Trusted Types throws TypeError at `innerHTML` | Sink requires `TrustedHTML` but received a string | Use a reviewed sanitizer policy or safe DOM API |
+| Rich HTML text loses formatting | All markup was encoded | Use a controlled allowlist sanitizer |
+| XSS still occurs despite encoded text nodes | Data enters another sink such as `href`, `script`, `style`, or a DOM API | Trace source-to-sink and identify the true context |
+| Template rendering `safe` executes scripts | Auto-escaping disabled | Remove `safe`/`raw` or sanitize HTML per policy |
+| `onclick` attribute still runs even though value is encoded | HTML encoding is not JS sanitization | Do not use event handler attributes; use `addEventListener` |
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-**Câu 1.** Vì sao chuỗi `<script>` cần được encode khi hiển thị trong HTML text node?
+**Q1.** Why must the string `<script>` be encoded when displayed inside an HTML text node?
 
-**Đáp án:** Dấu `<` có thể mở một start tag. Encode thành `&lt;` khiến parser tạo ký tự text thay vì tạo phần tử script.
+**Answer:** The `<` character can open a start tag. Encoding it to `&lt;` causes the parser to create text characters rather than a script element.
 
-**Câu 2.** Vì sao cần encode `&` trước `<`?
+**Q2.** Why must `&` be encoded before `<`?
 
-**Đáp án:** Vì encoding dấu `<` tạo ra chuỗi entity có `&`. Nếu thay `&` sau, entity vừa tạo có thể bị encode lần nữa và gây double encoding.
+**Answer:** Because encoding `<` produces an entity string containing `&`. If `&` is replaced afterward, the newly created entity will be encoded again, causing double encoding.
 
-**Câu 3.** HTML encoding trong `href` có đủ để chặn `javascript:` không?
+**Q3.** Is HTML encoding in `href` sufficient to block `javascript:`?
 
-**Đáp án:** Không. HTML encoding bảo vệ cấu trúc attribute; cần parse URL và allowlist scheme/đích theo nghiệp vụ.
+**Answer:** No. HTML encoding protects attribute structure; you must parse the URL and allowlist schemes/destinations per business rules.
 
-**Câu 4.** Có thể dùng HTML encoder cho dữ liệu trong `onclick` không?
+**Q4.** Can an HTML encoder be used for data inside `onclick`?
 
-**Đáp án:** Không. `onclick` là JavaScript context bên trong attribute; HTML encoding không bảo vệ cú pháp JavaScript. Dùng event listener với code cố định.
+**Answer:** No. `onclick` is a JavaScript context inside an attribute; HTML encoding does not protect JavaScript syntax. Use an event listener with static code.
 
-**Câu 5.** Vì sao không nên ghép input vào `<script>` dù đã gọi `JSON.stringify()`?
+**Q5.** Why should you not concatenate input into `<script>` even after calling `JSON.stringify()`?
 
-**Đáp án:** HTML parser xử lý end tag `</script>` trước khi JavaScript parser hiểu string. Nếu phải nhúng JSON, cần serializer cho HTML script context, escape `<` thành `\u003c`, hoặc tốt hơn lấy dữ liệu qua JSON endpoint.
+**Answer:** The HTML parser processes the end tag `</script>` before the JavaScript parser interprets the string. If embedding JSON is necessary, use a serializer for the HTML script context that escapes `<` to `\u003c`, or preferably fetch data via a JSON endpoint.
 
-**Câu 6.** Khi nào cần sanitizer thay vì HTML encoding?
+**Q6.** When is a sanitizer needed instead of HTML encoding?
 
-**Đáp án:** Khi sản phẩm cần cho phép một tập HTML rich text. Sanitizer phân tích markup và chỉ giữ tag/attribute được phép; encoding sẽ biến toàn bộ markup thành text.
+**Answer:** When the product needs to permit a subset of HTML rich text. A sanitizer parses markup and keeps only allowed tags/attributes; encoding turns all markup into text.
 
-**Câu 7.** `textContent` khác `innerHTML` như thế nào?
+**Q7.** How does `textContent` differ from `innerHTML`?
 
-**Đáp án:** `textContent` tạo text node; `innerHTML` parse chuỗi thành markup. Với dữ liệu text không tin cậy, ưu tiên `textContent`.
+**Answer:** `textContent` creates a text node; `innerHTML` parses the string as markup. For untrusted text data, prefer `textContent`.
 
-**Câu 8.** Template engine bật auto-escaping có bảo đảm mọi ngữ cảnh đều an toàn không?
+**Q8.** Does a template engine with auto-escaping enabled guarantee every context is safe?
 
-**Đáp án:** Không. Cần kiểm tra engine và context cụ thể; JavaScript, CSS, URL và các raw HTML sink có quy tắc riêng. Tránh `safe/raw` tùy tiện.
+**Answer:** No. You must verify the specific engine and context; JavaScript, CSS, URLs, and raw HTML sinks have their own rules. Avoid `safe/raw` arbitrarily.
 
-**Câu 9.** CSP và Trusted Types có thay thế output encoding không?
+**Q9.** Do CSP and Trusted Types replace output encoding?
 
-**Đáp án:** Không. Chúng là defense-in-depth và kiểm soát một số hành vi/sink; vẫn phải encode hoặc dùng API an toàn đúng context.
+**Answer:** No. They are defense-in-depth and control specific behaviors/sinks; you must still encode or use safe APIs for the right context.
 
-**Câu 10.** Dữ liệu đã lưu trong database có thể được coi là trusted và đưa thẳng vào `innerHTML` không?
+**Q10.** Can data already stored in the database be considered trusted and passed directly into `innerHTML`?
 
-**Đáp án:** Không. Dữ liệu có thể đến từ người dùng hoặc hệ thống khác và bị stored XSS. Phải xử lý theo output context ở mỗi điểm render.
+**Answer:** No. Data may originate from users or other systems and carry stored XSS. It must be handled according to the output context at every rendering point.
 
-## 11. Checklist HTML encoding an toàn
+## 11. Safe HTML encoding checklist
 
-Trước khi render dữ liệu không tin cậy, hãy kiểm tra:
+Before rendering untrusted data, verify:
 
-1. **Xác định sink:** text node, quoted attribute, URL, JavaScript, CSS, HTML parser hay rich text?
-2. **Ưu tiên API an toàn:** `textContent`, `createElement`, property DOM và `addEventListener`.
-3. **Encode đúng context:** dùng HTML text/attribute encoder phù hợp; không dùng một encoder cho JS/CSS/URL.
-4. **Quote attribute:** không tạo dynamic unquoted attributes.
-5. **Không tạo event handler động:** tránh `onclick`, `onerror` và các `on*` attributes.
-6. **Validate URL riêng:** scheme và origin phải nằm trong allowlist; HTML encoding không đủ.
-7. **Sanitize rich HTML:** dùng parser/sanitizer chuyên dụng với allowlist tag/attribute.
-8. **Giữ auto-escaping:** tránh `safe`, `raw`, `dangerouslySetInnerHTML` nếu không có quy trình kiểm soát.
-9. **Encode đúng một lần:** lưu dữ liệu gốc, encode ở output; không double encode/decode.
-10. **CSP và Trusted Types:** cấu hình như lớp bổ sung, không coi là thay thế encoding.
-11. **UTF-8:** response HTML khai báo `charset=utf-8`, dùng UTF-8 nhất quán giữa server, template và browser.
-12. **Kiểm thử source-to-sink:** thử dữ liệu có dấu `<`, `&`, dấu nháy, URL scheme lạ và HTML đóng thẻ trong từng context.
+1. **Identify the sink:** text node, quoted attribute, URL, JavaScript, CSS, HTML parser, or rich text?
+2. **Prefer safe APIs:** `textContent`, `createElement`, DOM properties, and `addEventListener`.
+3. **Encode for the right context:** use a suitable HTML text/attribute encoder; never use one encoder for JS/CSS/URLs.
+4. **Quote attributes:** do not generate dynamic unquoted attributes.
+5. **Do not create dynamic event handlers:** avoid `onclick`, `onerror`, and `on*` attributes.
+6. **Validate URLs separately:** scheme and origin must be in an allowlist; HTML encoding is not enough.
+7. **Sanitize rich HTML:** use a dedicated parser/sanitizer with a tag/attribute allowlist.
+8. **Keep auto-escaping:** avoid `safe`, `raw`, `dangerouslySetInnerHTML` without a controlled workflow.
+9. **Encode exactly once:** store canonical data, encode at output; avoid double encoding/decoding.
+10. **CSP and Trusted Types:** configure as complementary layers, not as replacements for encoding.
+11. **UTF-8:** HTML responses declare `charset=utf-8`, using UTF-8 consistently across server, templates, and browser.
+12. **Test source-to-sink:** test data with `<`, `&`, quotes, unusual URL schemes, and closing HTML tags in each context.
 
-**Ghi nhớ:** HTML encoding biến ký tự có ý nghĩa cú pháp thành dữ liệu hiển thị. Nó chỉ bảo vệ **đúng ngữ cảnh HTML mà encoder được thiết kế cho**. Hãy ưu tiên safe DOM APIs và template auto-escaping; validate URL riêng, sanitize khi cần rich HTML, và dùng CSP/Trusted Types để tăng thêm khả năng phòng vệ XSS.
+**Takeaway:** HTML encoding turns characters with syntactic meaning into display data. It only protects **the exact HTML context the encoder was designed for**. Prefer safe DOM APIs and template auto-escaping; validate URLs separately, sanitize when rich HTML is required, and use CSP/Trusted Types to further strengthen XSS defense.
 
-## Tài liệu tham khảo
+## References
 
 - [OWASP — Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html)
 - [WHATWG HTML Standard — Parsing HTML documents](https://html.spec.whatwg.org/multipage/parsing.html)
@@ -714,4 +714,3 @@ Trước khi render dữ liệu không tin cậy, hãy kiểm tra:
 - [MDN — innerHTML](https://developer.mozilla.org/en-US/docs/Web/API/Element/innerHTML)
 - [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP)
 - [W3C — Trusted Types](https://www.w3.org/TR/trusted-types/)
-

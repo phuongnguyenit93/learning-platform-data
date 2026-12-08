@@ -1,103 +1,103 @@
-# Vì sao xóa đầu mảng bằng dịch chuyển gây chi phí tuyến tính
+# Why Removing from the Front of an Array by Shifting Incurs Linear Cost
 
-Một **hàng đợi (queue)** hoạt động theo nguyên tắc **FIFO — First In, First Out**: phần tử vào trước được lấy ra trước. Nếu dùng một mảng mà phần tử đầu luôn phải nằm ở chỉ số `0`, thao tác lấy phần tử đầu có vẻ rất đơn giản. Nhưng sau khi lấy, ta thường phải **dịch toàn bộ các phần tử còn lại sang trái một vị trí** để giữ cách biểu diễn ấy. Chính việc dịch chuyển này làm chi phí xóa đầu mảng tăng theo số phần tử.
+A **queue** operates on the **FIFO — First In, First Out** principle: the element inserted earliest is retrieved first. If we use an array where the front element must always sit at index `0`, reading the front element looks very simple. However, after removing it, we usually have to **shift all remaining elements left by one position** to preserve that layout. It is this shifting that makes front removal from an array scale with the number of elements.
 
-Bài thuộc chương **Hàng đợi và deque** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời chú trọng bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để chọn cấu trúc thích hợp. Bài này làm rõ **vì sao xóa đầu mảng thường là `Θ(n)`**, vì sao nhiều lần xóa có thể dẫn tới `Θ(n²)`, và các cách biểu diễn hàng đợi giúp tránh chi phí đó.
+This lesson belongs to the **Queues and Deques** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, emphasizing invariants, operations, and time/space complexity to choose the right structure. This lesson clarifies **why removing from the front of an array is typically `Θ(n)`**, why repeated removals can lead to `Θ(n²)`, and which queue representations avoid that cost.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt hàng đợi FIFO, ngăn xếp LIFO và deque cho phép thao tác ở hai đầu.
-2. Giải thích chính xác việc **xóa đầu khỏi một mảng liên tiếp mà phải giữ các phần tử còn lại bắt đầu từ chỉ số `0`**.
-3. Đếm số phần tử phải dời trong một lần xóa và tổng số lần dời khi xóa liên tiếp.
-4. Phân biệt `O(1)` để **đọc phần tử đầu** với `Θ(n)` để **xóa đầu bằng dịch chuyển**.
-5. Sử dụng **chỉ số đầu logic (`head`)** và **bộ đệm vòng (circular buffer)** để tránh dịch chuyển.
-6. Cài đặt một deque dung lượng cố định có `append`, `appendleft`, `pop`, `popleft` bằng `O(1)`.
-7. Lựa chọn giữa mảng động, deque, bộ đệm vòng và danh sách liên kết theo mẫu thao tác, bộ nhớ và yêu cầu hiệu năng.
+1. Distinguish a FIFO queue, a LIFO stack, and a deque allowing operations at both ends.
+2. Explain precisely what happens when **removing the front of a contiguous array that must keep remaining elements starting at index `0`**.
+3. Count how many elements must shift in a single removal and the total shifts across consecutive removals.
+4. Distinguish `O(1)` for **reading the front element** from `Θ(n)` for **removing the front by shifting**.
+5. Use a **logical front index (`head`)** and a **circular buffer** to avoid shifting.
+6. Implement a fixed-capacity deque supporting `append`, `appendleft`, `pop`, and `popleft` in `O(1)`.
+7. Choose among dynamic arrays, deques, circular buffers, and linked lists based on operation patterns, memory, and performance requirements.
 
-## 2. Vì sao queue thường cần xóa ở đầu?
+## 2. Why Does a Queue Need Front Removal?
 
-Một queue FIFO có các thao tác cốt lõi:
+A FIFO queue has these core operations:
 
-| Thao tác | Ý nghĩa | Ví dụ trạng thái từ đầu đến cuối |
+| Operation | Meaning | Example state from front to rear |
 |---|---|---|
-| `enqueue(x)` | Thêm `x` vào cuối | `[A, B] → [A, B, X]` |
-| `dequeue()` | Lấy và xóa phần tử đầu | `[A, B, X] → [B, X]`; trả `A` |
-| `front()` / `peek()` | Xem phần tử đầu, không xóa | `[A, B]` trả `A` |
-| `is_empty()` | Kiểm tra rỗng | `[]` là rỗng |
+| `enqueue(x)` | Add `x` to the rear | `[A, B] → [A, B, X]` |
+| `dequeue()` | Retrieve and remove the front element | `[A, B, X] → [B, X]`; returns `A` |
+| `front()` / `peek()` | Inspect the front element without removing | `[A, B]` returns `A` |
+| `is_empty()` | Check if empty | `[]` is empty |
 
-Queue khác **stack**: stack đưa vào và lấy ra **cùng một đầu** theo LIFO; queue đưa vào cuối và lấy ra đầu theo FIFO. **Deque** (*double-ended queue*) tổng quát hơn: nó cho phép thêm/xóa ở cả đầu trước và đầu sau.
+A queue differs from a **stack**: a stack pushes and pops at **the same end** (LIFO); a queue adds at the rear and removes from the front (FIFO). A **deque** (*double-ended queue*) is more general: it allows adding/removing at both the front and the back.
 
-Ví dụ hệ thống xử lý đơn hàng theo thứ tự nhận: `enqueue(A)`, `enqueue(B)`, `enqueue(C)` tạo queue `[A, B, C]`. Lần `dequeue` đầu phải trả `A`, rồi `B`, rồi `C`, không phụ thuộc giá trị hoặc độ ưu tiên của từng đơn hàng.
+For example, an order-processing system receives orders in order: `enqueue(A)`, `enqueue(B)`, `enqueue(C)` yields `[A, B, C]`. The first `dequeue` must return `A`, then `B`, then `C`, regardless of each order's value or priority.
 
-Khi dùng mảng để biểu diễn queue, điều quyết định hiệu năng là: **sau khi lấy `A`, có bắt buộc phải dời `B` và `C` về phía chỉ số `0` hay không?**
+When using an array to represent a queue, the performance-defining question is: **after removing `A`, must `B` and `C` be moved toward index `0`?**
 
-## 3. Minh họa trực quan: xóa phần tử ở chỉ số 0
+## 3. Visual Illustration: Removing the Element at Index 0
 
-Giả sử mảng lưu năm phần tử liên tiếp và `size = 5`:
+Suppose an array stores five contiguous elements and `size = 5`:
 
 ```text
-Trước khi xóa đầu:
+Before front removal:
 index:      0     1     2     3     4
           ┌─────┬─────┬─────┬─────┬─────┐
 array:    │  A  │  B  │  C  │  D  │  E  │
           └─────┴─────┴─────┴─────┴─────┘
            ↑ front
 
-Lấy A ra. Nếu phần tử đầu còn lại bắt buộc ở index 0:
+Remove A. If the new front element is required to sit at index 0:
 
           B ← 1; C ← 2; D ← 3; E ← 4
 
-Sau khi dịch trái:
+After shifting left:
 index:      0     1     2     3     4
           ┌─────┬─────┬─────┬─────┬─────┐
 array:    │  B  │  C  │  D  │  E  │     │
           └─────┴─────┴─────┴─────┴─────┘
-           ↑ front                ô không còn thuộc dữ liệu
+           ↑ front                slot no longer holds valid data
 
 size = 4
 ```
 
-Chỉ có **một phần tử `A` bị xóa**, nhưng **bốn phần tử `B`, `C`, `D`, `E` phải đổi vị trí**. Với `n` phần tử, tổng quát có đúng `n - 1` vị trí còn lại phải dời nếu ta yêu cầu:
+Only **one element `A` is removed**, yet **four elements `B`, `C`, `D`, `E` must change positions**. With `n` elements, in general exactly `n - 1` remaining slots must move if we require:
 
-- Dữ liệu tiếp tục nằm trong vùng liên tiếp bắt đầu tại chỉ số `0`.
-- Thứ tự các phần tử còn lại không thay đổi.
-- Không cho phép để một “khoảng trống” ở đầu và không dùng chỉ số `head` riêng.
+- Data continues to occupy a contiguous region starting at index `0`.
+- Relative order of remaining elements is unchanged.
+- No "gap" is allowed at the front, and no separate `head` index is maintained.
 
-**Đọc `array[0]` chỉ cần `O(1)`.** Nhưng “xóa `array[0]` và làm các phần tử còn lại lấp kín chỗ trống” là một yêu cầu khác: nó thay đổi cách bố trí của `n-1` phần tử.
+**Reading `array[0]` takes only `O(1)`.** But "removing `array[0]` and making the remaining elements fill the gap" is a different contract: it alters the placement of `n-1` elements.
 
-## 4. Chứng minh chi phí tuyến tính của một lần xóa
+## 4. Proof of Linear Cost for a Single Removal
 
-Gọi `T(n)` là số thao tác cơ bản của phép **xóa đầu và dịch trái**, với `n ≥ 1` là số phần tử trước khi xóa. Ta cần:
+Let `T(n)` be the number of basic steps for **removing the front and shifting left**, where `n ≥ 1` is the element count before removal. We need:
 
-1. Đọc/lưu giá trị `array[0]` để trả về: một số hằng định bước.
-2. Với mỗi `i = 1, 2, …, n-1`, gán `array[i-1] = array[i]`: **`n-1` phép chuyển vị trí**.
-3. Giảm `size` và xử lý ô cuối không còn hợp lệ: thêm một số hằng định bước.
+1. Read/save `array[0]` to return: a constant number of steps.
+2. For each `i = 1, 2, …, n-1`, assign `array[i-1] = array[i]`: **`n-1` slot moves**.
+3. Decrement `size` and handle the now-unused trailing slot: an additional constant number of steps.
 
-Vậy theo mô hình mỗi thao tác chuyển một ô có chi phí hằng số:
+Thus, under the model where each slot move costs constant time:
 
 \[
-T(n)=a(n-1)+b \quad\text{với }a,b>0,
+T(n)=a(n-1)+b \quad\text{with }a,b>0,
 \]
 
-suy ra:
+which yields:
 
 \[
 \boxed{T(n)=\Theta(n)}.
 \]
 
-Đây là **giới hạn chặt** trong mô hình đã nêu, không chỉ là một giới hạn trên lỏng. Với yêu cầu giữ mảng chặt từ chỉ số `0`, tất cả `n-1` phần tử còn lại cần được đặt vào địa chỉ ô đứng ngay trước, nên không thể hoàn thành chỉ bằng một số cố định phép chuyển ô khi `n` tăng.
+This is a **tight bound** under the stated model, not merely a loose upper bound. Under the requirement to keep the array packed from index `0`, all `n-1` remaining elements must be placed into the preceding slot addresses, so it cannot finish in a fixed number of moves as `n` grows.
 
-### Tại sao vẫn là tuyến tính nếu dùng hàm bộ nhớ tối ưu?
+### Why Is It Still Linear Even with Optimized Memory Functions?
 
-Một thư viện hoặc runtime có thể sử dụng lệnh máy được tối ưu hóa như thao tác sao chép khối thay vì vòng lặp gán từng phần tử. Điều đó có thể **giảm hệ số thời gian thực tế**, nhưng vẫn phải dịch một lượng dữ liệu tăng theo `n`. Nếu mỗi ô chứa một con trỏ kích thước cố định, số byte phải dời vẫn tỷ lệ với `n-1`. Nếu phần tử là đối tượng mà phép di chuyển/sao chép tốn kém, chi phí còn có thể lớn hơn mô hình một ô `O(1)`.
+A library or runtime may use optimized machine instructions such as block memory copy instead of an element-by-element assignment loop. That can **reduce the constant factor in practice**, yet it still shifts an amount of data proportional to `n`. If each slot holds a fixed-size pointer, the number of bytes moved still scales with `n-1`. If elements are objects whose move/copy operations are expensive, the cost can even exceed the `O(1)`-per-slot model.
 
-**Trường hợp `n=1`:** không có phần tử nào phải dời; xóa phần tử duy nhất mất `Θ(1)`. Điều này không mâu thuẫn với `T(n)=Θ(n)` khi xem `n` là tham số tăng. Với `n=0`, thao tác `dequeue` phải báo **underflow** hoặc trả trạng thái thất bại, không được đọc `array[0]`.
+**Case `n=1`:** no element needs to shift; removing the sole element takes `Θ(1)`. This does not contradict `T(n)=Θ(n)` when `n` grows asymptotically. For `n=0`, `dequeue` must signal **underflow** or return failure without reading `array[0]`.
 
-## 5. Một mô phỏng đơn giản bằng Python
+## 5. A Simple Python Simulation
 
-Đối với `list` Python, `pop(0)` trả về phần tử đầu và xóa nó, còn các phần tử sau vẫn có thể được truy cập tại chỉ số liên tiếp từ `0`. Vì vậy, chi phí của `pop(0)` là `O(n)` theo độ dài danh sách, dù phần dịch chuyển được thực hiện bằng mã ở tầng runtime.
+For a Python `list`, `pop(0)` returns and removes the first element while keeping subsequent elements accessible at contiguous indices starting from `0`. Hence, the cost of `pop(0)` is `O(n)` in list length, even though the shifting executes in runtime-level code.
 
 ```python
 data = ["A", "B", "C", "D", "E"]
@@ -107,20 +107,20 @@ print(first)   # A
 print(data)    # ['B', 'C', 'D', 'E']
 ```
 
-Để nhìn thấy số phép dịch chuyển, có thể tự mô phỏng một **bộ đệm có sức chứa cố định**. Hàm sau giữ `size` là số phần tử còn hợp lệ:
+To observe the shifts explicitly, we can simulate a **fixed-capacity buffer**. The following function tracks `size` as the count of valid elements:
 
 ```python
 def remove_front_by_shifting(buffer, size):
     if not (0 <= size <= len(buffer)):
-        raise ValueError("size không hợp lệ")
+        raise ValueError("invalid size")
     if size == 0:
         raise IndexError("dequeue from empty buffer")
 
     removed = buffer[0]
     for i in range(1, size):
-        buffer[i - 1] = buffer[i]   # Dịch trái một ô.
+        buffer[i - 1] = buffer[i]   # Shift left by one slot.
 
-    buffer[size - 1] = None        # Bỏ tham chiếu không còn dùng.
+    buffer[size - 1] = None        # Drop unused reference.
     return removed, size - 1
 
 
@@ -133,19 +133,19 @@ print(storage)           # ['B', 'C', 'D', 'E', None]
 print(storage[:size])    # ['B', 'C', 'D', 'E']
 ```
 
-Vòng `for` chạy `size - 1` lần. Nếu `size = 5`, có 4 lần gán dịch trái; nếu `size = 1000`, có 999 lần gán. Việc gán `None` vào ô cuối trong ví dụ giúp không giữ tham chiếu tới một đối tượng không còn thuộc phần dữ liệu hợp lệ; nó không làm giảm số ô đã được cấp phát cho bộ đệm.
+The `for` loop executes `size - 1` times. If `size = 5`, there are 4 left-shift assignments; if `size = 1000`, there are 999 assignments. Assigning `None` to the last slot avoids retaining a reference to an object no longer in the valid data region; it does not shrink the allocated slot count of the buffer.
 
-Trong mã Python, một `list` thường lưu các **tham chiếu tới đối tượng**; khi dịch trái, runtime chủ yếu dời các ô tham chiếu, không tự sao chép sâu mọi đối tượng. Nhưng lượng ô phải xử lý vẫn tăng theo số phần tử.
+In Python, a `list` typically stores **object references**; when shifting left, the runtime mainly moves reference slots rather than deep-copying every object. Even so, the number of slots processed scales with the element count.
 
-## 6. Nhiều lần xóa đầu: tại sao có thể thành Θ(n²)?
+## 6. Repeated Front Removals: Why Can It Become Θ(n²)?
 
-Giả sử queue ban đầu có `n` phần tử, không thêm mới, và ta xóa đầu cho đến khi rỗng. Số phần tử cần dịch sau mỗi lần xóa lần lượt là:
+Suppose a queue initially contains `n` elements with no new additions, and we remove from the front until empty. The number of elements shifted after each removal is successively:
 
 \[
 (n-1),\;(n-2),\;\ldots,\;2,\;1,\;0.
 \]
 
-Tổng số ô được chuyển:
+Total slot moves:
 
 \[
 \begin{aligned}
@@ -156,62 +156,62 @@ M(n)
 \end{aligned}
 \]
 
-Ví dụ, một queue chứa 5 phần tử cần `4+3+2+1+0=10` lần chuyển ô để lấy hết. Với `n=1000`, số lần chuyển là:
+For instance, a queue of 5 elements requires `4+3+2+1+0=10` slot moves to drain. For `n=1000`, the number of moves is:
 
 \[
 \frac{1000\times999}{2}=499\,500.
 \]
 
-Phần đọc/trả về `n` giá trị chỉ cần tổng `Θ(n)`; **phần dịch chuyển `Θ(n²)` chi phối thời gian** khi `n` lớn.
+Reading and returning `n` values takes `Θ(n)` total; **the `Θ(n²)` shifting dominates execution time** when `n` is large.
 
 ```python
 queue = list(range(1_000))
 
 while queue:
-    queue.pop(0)  # Mỗi lần có thể phải dời gần như toàn bộ phần còn lại.
+    queue.pop(0)  # Each call may shift nearly the entire remaining list.
 ```
 
-Với chuỗi thao tác cụ thể gồm `n` phần tử lúc đầu rồi `n` lần xóa, tổng công việc là `Θ(n²)` trong mô hình mảng chặt. **Không phải mọi chuỗi thao tác có `n` lần dequeue đều tốn `Θ(n²)`**: nếu hàng đợi thường chỉ chứa rất ít phần tử thì mỗi lần dịch cũng ít. Độ phức tạp phụ thuộc **độ dài hàng đợi tại từng lần xóa**.
+For this specific sequence of `n` initial elements followed by `n` removals, total work is `Θ(n²)` in the packed-array model. **Not every sequence with `n` dequeues costs `Θ(n²)`**: if the queue usually holds very few elements, each shift is small. The complexity depends on **queue length at each removal**.
 
-Nếu gọi `q_t` là số phần tử ngay trước lần dequeue thứ `t`, tổng số lần dời trong `m` lần xóa bằng:
+If `q_t` denotes the number of elements immediately before the `t`-th dequeue, total shifts across `m` removals equal:
 
 \[
 \boxed{\sum_{t=1}^{m}(q_t-1)}
 \]
 
-(chỉ tính những lần xóa hợp lệ, `q_t \ge 1`). Công thức này diễn đạt chính xác chi phí theo **tải thực tế**.
+(counting only valid removals, `q_t \ge 1`). This formula expresses exact cost according to **actual load**.
 
-## 7. Hai bất biến khác nhau dẫn đến hai độ phức tạp khác nhau
+## 7. Two Different Invariants Lead to Two Different Complexities
 
-Vấn đề không nằm ở tên “mảng” mà ở **bất biến biểu diễn** mà ta áp đặt:
+The issue does not lie in the word "array" but in the **representation invariant** we impose:
 
-**Biểu diễn A — Mảng chặt bắt đầu ở chỉ số 0.**
+**Representation A — Packed array starting at index 0.**
 
-- Phần tử đầu luôn nằm tại `data[0]`.
-- Phần tử thứ `i` nằm tại `data[i]`.
-- Sau `dequeue`, phải dịch mọi phần tử còn lại nếu muốn giữ bất biến.
+- The front element always sits at `data[0]`.
+- The `i`-th element sits at `data[i]`.
+- After `dequeue`, all remaining elements must shift to preserve the invariant.
 
-**Biểu diễn B — Vùng chứa có chỉ số đầu logic.**
+**Representation B — Container with a logical front index.**
 
-- Phần tử đầu nằm tại `data[head]`.
-- Phần tử thứ `i` nằm tại vị trí được tính từ `head`.
-- Sau `dequeue`, chỉ cần thay đổi `head`; **không buộc phải dịch các phần tử**.
+- The front element sits at `data[head]`.
+- The `i`-th element sits at a position computed relative to `head`.
+- After `dequeue`, only `head` changes; **elements do not have to shift**.
 
-Chỉ cần thay đổi **cách diễn giải dữ liệu**, thao tác xóa đầu có thể từ `Θ(n)` trở thành `O(1)` về số phép cập nhật metadata. Điều này minh họa mối liên hệ giữa **bất biến của cấu trúc dữ liệu** và **chi phí thuật toán**.
+Simply changing **how the data is interpreted** reduces front removal from `Θ(n)` to `O(1)` metadata updates. This illustrates the direct link between **data-structure invariants** and **algorithmic cost**.
 
-## 8. Giải pháp thứ nhất: tăng chỉ số head, chưa dịch ngay
+## 8. Solution 1: Increment the Head Index Instead of Shifting Immediately
 
-Thay vì luôn giữ phần tử đầu tại chỉ số `0`, ta lưu một số `head` chỉ vị trí đầu còn hiệu lực. Ví dụ:
+Instead of forcing the front element to stay at index `0`, we store an index `head` marking the first active position. For example:
 
 ```text
-Ban đầu:
+Initially:
 index:      0     1     2     3     4
           ┌─────┬─────┬─────┬─────┬─────┐
 data:     │  A  │  B  │  C  │  D  │  E  │
           └─────┴─────┴─────┴─────┴─────┘
 head = 0
 
-Sau dequeue() → A:
+After dequeue() → A:
 index:      0     1     2     3     4
           ┌─────┬─────┬─────┬─────┬─────┐
 data:     │     │  B  │  C  │  D  │  E  │
@@ -220,16 +220,16 @@ data:     │     │  B  │  C  │  D  │  E  │
                 head = 1
 ```
 
-Khi đọc phần tử đầu, dùng `data[head]` rồi tăng `head` lên 1. Đây là **`O(1)`**. Nhưng nếu chỉ tăng `head` và tiếp tục thêm ở cuối một mảng thông thường, vùng nhớ phía trước sẽ ngày càng **không được tái sử dụng**, và mảng vật lý có thể tăng dù số phần tử còn sống rất nhỏ.
+To read the front element, access `data[head]` and increment `head` by 1. This is **`O(1)`**. However, if we only increment `head` and keep appending to the end of an ordinary array, the leading slots become **permanently unused**, and the physical array may grow even when very few live elements remain.
 
-Vì vậy, phương án này cần thêm **chính sách dọn phần tiền tố đã bỏ** hoặc **cơ chế quay vòng về các ô đầu**.
+Therefore, this approach requires either a **policy to compact the discarded prefix** or a **wrap-around mechanism reusing front slots**.
 
-### Dồn mảng theo đợt thay vì mỗi lần xóa
+### Batch Compaction Instead of Shifting on Every Removal
 
-Một chiến lược đơn giản là:
+A straightforward strategy is:
 
-1. Sau `dequeue`, xóa tham chiếu ở ô vừa đọc rồi tăng `head`.
-2. Khi `head` chiếm ít nhất **một nửa** độ dài bộ đệm vật lý, sao chép phần còn sống vào mảng mới và đặt `head = 0`.
+1. After `dequeue`, clear the reference in the read slot and increment `head`.
+2. When `head` reaches at least **half** the physical buffer length, copy the live slice into a new array and reset `head = 0`.
 
 ```python
 class OffsetQueue:
@@ -245,11 +245,11 @@ class OffsetQueue:
             raise IndexError("dequeue from empty queue")
 
         value = self._data[self._head]
-        self._data[self._head] = None  # Tránh giữ tham chiếu không cần.
+        self._data[self._head] = None  # Avoid retaining unnecessary reference.
         self._head += 1
 
         if self._head * 2 >= len(self._data):
-            self._data = self._data[self._head:]  # Dồn theo đợt.
+            self._data = self._data[self._head:]  # Batch compaction.
             self._head = 0
         return value
 
@@ -265,46 +265,46 @@ print(q.dequeue())  # B
 print(len(q))       # 1
 ```
 
-Trong ví dụ này, lần dồn mảng có thể tốn `O(k)` với `k` phần tử còn sống. Nhưng vì chỉ dồn khi số ô ở tiền tố đã bỏ **ít nhất bằng** số phần tử còn sống, chi phí dồn có thể được phân bổ cho nhiều lần dequeue trước đó. Với chính sách đã nêu, thao tác thêm cuối của mảng động và phép dồn theo ngưỡng cho chi phí **khấu hao `O(1)`** trên một chuỗi thao tác trong mô hình thông dụng; vẫn có những lần thao tác đơn lẻ tốn `O(n)`.
+In this example, a compaction step can take `O(k)` for `k` live elements. Because compaction only happens once the discarded prefix is **at least as large as** the live portion, compaction cost can be amortized across the preceding dequeues. Under this policy, dynamic-array rear appending and threshold-based compaction yield **amortized `O(1)`** over a sequence of operations in standard models; individual calls can still take `O(n)`.
 
-**Lưu ý:** kết quả khấu hao giả định chính sách giữ ngưỡng nhất quán, chi phí chép một ô là hằng số và mảng động tăng sức chứa hiệu quả. Việc tạo danh sách mới lúc dồn có thể tạm thời làm tăng **bộ nhớ đỉnh**.
+**Note:** the amortized result assumes a consistent threshold policy, constant-time slot copying, and efficient dynamic array growth. Creating a new list during compaction can also temporarily increase **peak memory**.
 
-## 9. Giải pháp thứ hai: bộ đệm vòng (circular buffer)
+## 9. Solution 2: Circular Buffer
 
-**Bộ đệm vòng** dùng một mảng có sức chứa `C`, nhưng xem các chỉ số theo vòng tròn: sau chỉ số `C-1` lại quay về `0`. Ta lưu:
+A **circular buffer** uses an array of capacity `C`, treating indices circularly: after index `C-1`, it wraps back to `0`. We store:
 
-- `data`: mảng sức chứa `C > 0`.
-- `head`: vị trí vật lý của phần tử đầu.
-- `size`: số phần tử có hiệu lực.
+- `data`: array of capacity `C > 0`.
+- `head`: physical index of the front element.
+- `size`: count of active elements.
 
-**Bất biến cơ bản**:
+**Basic invariants**:
 
 \[
 0\le \mathrm{size}\le C,\qquad 0\le\mathrm{head}<C.
 \]
 
-Với chỉ số logic `i` thỏa `0 \le i < size`, phần tử thứ `i` từ đầu nằm tại:
+For a logical index `i` satisfying `0 \le i < size`, the `i`-th element from the front is located at:
 
 \[
 \boxed{\mathrm{physical}(i)=(\mathrm{head}+i)\bmod C}.
 \]
 
-Vị trí sẽ thêm vào cuối khi chưa đầy là:
+The next rear write position when not full is:
 
 \[
 \boxed{\mathrm{tail}=(\mathrm{head}+\mathrm{size})\bmod C}.
 \]
 
-### Cách thao tác
+### How Operations Work
 
-- **Enqueue vào cuối:** ghi `data[tail] = x` rồi tăng `size`.
-- **Dequeue ở đầu:** đọc `data[head]`, bỏ tham chiếu tại ô này, cập nhật `head=(head+1)\bmod C` rồi giảm `size`.
-- **Thêm vào đầu (deque):** cập nhật `head=(head-1)\bmod C`, ghi dữ liệu tại `head`, tăng `size`.
-- **Xóa cuối (deque):** đọc và bỏ dữ liệu ở `(head+size-1)\bmod C`, giảm `size`.
+- **Enqueue at rear:** write `data[tail] = x` then increment `size`.
+- **Dequeue at front:** read `data[head]`, clear the slot reference, update `head=(head+1)\bmod C`, then decrement `size`.
+- **Add at front (deque):** update `head=(head-1)\bmod C`, write at `head`, increment `size`.
+- **Remove at rear (deque):** read and clear `(head+size-1)\bmod C`, decrement `size`.
 
-Trong mỗi thao tác, số phép tính và số ô cập nhật là **hằng số**, không cần dời hàng loạt phần tử. Với bộ đệm vòng **dung lượng cố định**, các thao tác ở hai đầu có **`O(1)` worst-case** theo mô hình truy cập mảng và số học trên chỉ số `O(1)`.
+In each operation, the number of arithmetic steps and modified slots is **constant**, without bulk shifting. With a **fixed-capacity** circular buffer, operations at both ends are **`O(1)` worst-case** under the `O(1)` array-access and index-arithmetic model.
 
-### Ví dụ quay vòng
+### Wrap-Around Example
 
 ```text
 capacity = 4
@@ -316,14 +316,14 @@ buffer:    │  A  │  B  │  C  │     │
            └─────┴─────┴─────┴─────┘
 head = 0; size = 3; logical = [A, B, C]
 
-dequeue() trả A:
+dequeue() returns A:
 index:       0     1     2     3
            ┌─────┬─────┬─────┬─────┐
 buffer:    │     │  B  │  C  │     │
            └─────┴─────┴─────┴─────┘
 head = 1; size = 2; logical = [B, C]
 
-enqueue D rồi E:
+enqueue D then E:
 index:       0     1     2     3
            ┌─────┬─────┬─────┬─────┐
 buffer:    │  E  │  B  │  C  │  D  │
@@ -331,17 +331,17 @@ buffer:    │  E  │  B  │  C  │  D  │
 head = 1; size = 4; logical = [B, C, D, E]
 ```
 
-Khi thêm `E`, chỉ số đuôi bằng `(1+3) % 4 = 0`; ta **tận dụng ô số 0 đã được giải phóng**. Không phải dịch `B`, `C`, `D` sang trái, cũng không phải tạo mảng mới. Đây là khác biệt quan trọng so với mảng chặt luôn bắt đầu ở chỉ số `0`.
+When adding `E`, the tail index is `(1+3) % 4 = 0`; we **reuse freed slot 0**. Neither do we shift `B`, `C`, `D` left, nor do we allocate a new array. This is the crucial difference from a packed array always anchored at index `0`.
 
-## 10. Cài đặt deque vòng dung lượng cố định bằng Python
+## 10. Implementing a Fixed-Capacity Circular Deque in Python
 
-Ví dụ sau cài đủ bốn thao tác ở hai đầu. Nó dùng `size` để phân biệt **rỗng** và **đầy**, nên không cần dành một giá trị đặc biệt làm sentinel dữ liệu.
+The following example implements all four double-ended operations. It uses `size` to distinguish **empty** from **full**, avoiding the need for a special data sentinel value.
 
 ```python
 class CircularDeque:
     def __init__(self, capacity):
         if capacity <= 0:
-            raise ValueError("capacity phải > 0")
+            raise ValueError("capacity must be > 0")
         self._data = [None] * capacity
         self._head = 0
         self._size = 0
@@ -356,7 +356,7 @@ class CircularDeque:
         return self._size == len(self._data)
 
     def append(self, value):
-        """Thêm vào cuối."""
+        """Add to the rear."""
         if self.is_full():
             raise OverflowError("deque is full")
         capacity = len(self._data)
@@ -365,7 +365,7 @@ class CircularDeque:
         self._size += 1
 
     def appendleft(self, value):
-        """Thêm vào đầu."""
+        """Add to the front."""
         if self.is_full():
             raise OverflowError("deque is full")
         capacity = len(self._data)
@@ -374,7 +374,7 @@ class CircularDeque:
         self._size += 1
 
     def popleft(self):
-        """Xóa và trả về phần tử đầu."""
+        """Remove and return the front element."""
         if self.is_empty():
             raise IndexError("pop from empty deque")
         value = self._data[self._head]
@@ -384,7 +384,7 @@ class CircularDeque:
         return value
 
     def pop(self):
-        """Xóa và trả về phần tử cuối."""
+        """Remove and return the rear element."""
         if self.is_empty():
             raise IndexError("pop from empty deque")
         capacity = len(self._data)
@@ -395,7 +395,7 @@ class CircularDeque:
         return value
 
     def to_list(self):
-        """Chuyển thành danh sách từ đầu đến cuối: O(size)."""
+        """Convert to list from front to rear: O(size)."""
         capacity = len(self._data)
         return [
             self._data[(self._head + i) % capacity]
@@ -409,7 +409,7 @@ dq.append("B")
 dq.append("C")
 print(dq.popleft())      # A
 dq.append("D")
-dq.append("E")          # Quay vòng về chỉ số 0.
+dq.append("E")          # Wraps around to index 0.
 print(dq.to_list())      # ['B', 'C', 'D', 'E']
 
 print(dq.popleft())      # B
@@ -419,19 +419,19 @@ print(dq.pop())          # E
 print(dq.to_list())      # ['X', 'C', 'D']
 ```
 
-**Điểm cần lưu ý:**
+**Important notes:**
 
-1. `capacity` phải dương để phép lấy dư `% capacity` hợp lệ.
-2. `size` là nguồn thông tin xác định rỗng/đầy. Nếu chỉ giữ `head` và `tail` thì `head == tail` có thể xảy ra cả khi rỗng và khi đầy, trừ khi thiết kế dành riêng một ô hoặc dùng một trạng thái bổ sung.
-3. Sau `popleft`/`pop`, ô vừa bỏ được gán `None` để không giữ tham chiếu tới đối tượng không còn thuộc deque. Giá trị `None` vẫn **có thể là dữ liệu hợp lệ** vì trạng thái trống không suy ra từ nội dung ô.
-4. `to_list()` phải duyệt `size` phần tử, nên tốn `Θ(size)` thời gian và bộ nhớ cho danh sách kết quả. Chỉ các thao tác ở đầu/cuối được cài đặt `O(1)`; không có tuyên bố rằng mọi phép biến đổi đều `O(1)`.
-5. Đây là mô hình **một luồng, dung lượng cố định**. Khi đầy, `append`/`appendleft` phát sinh lỗi thay vì tự động tăng bộ đệm.
+1. `capacity` must be positive so `% capacity` is valid.
+2. `size` is the source of truth for empty/full. If only `head` and `tail` were kept, `head == tail` could occur when both empty and full, unless a slot is reserved or an extra state flag is used.
+3. After `popleft`/`pop`, the vacated slot is set to `None` so it does not hold a reference to an object no longer in the deque. `None` remains **valid as user data** because emptiness is never inferred from slot contents.
+4. `to_list()` traverses `size` elements, costing `Θ(size)` time and space for the output list. Only front/rear operations are implemented in `O(1)`; no claim is made that every transformation is `O(1)`.
+5. This is a **single-threaded, fixed-capacity** model. When full, `append`/`appendleft` raise an error rather than automatically resizing the buffer.
 
-## 11. Nếu cần tăng dung lượng bộ đệm vòng?
+## 11. What If the Circular Buffer Needs to Grow?
 
-Một queue/deque thực tế có thể cần sức chứa thay đổi linh hoạt. Khi bộ đệm vòng đầy, ta có thể cấp phát một bộ đệm lớn hơn và **sao chép các phần tử theo thứ tự logic**, không phải theo thứ tự chỉ số vật lý.
+A practical queue/deque may need flexible capacity. When a circular buffer is full, we can allocate a larger buffer and **copy elements in logical order**, not physical index order.
 
-Giả sử dung lượng cũ `C`, `head = h` và `size = C`. Mảng mới có dung lượng `C' > C`. Thao tác mở rộng đúng thứ tự là:
+Suppose old capacity is `C`, `head = h`, and `size = C`. The new array has capacity `C' > C`. The order-preserving grow operation is:
 
 ```text
 grow():
@@ -442,19 +442,19 @@ grow():
     head = 0
 ```
 
-Với ví dụ trước khi mở rộng, mảng vật lý là `[E, B, C, D]` và `head = 1`; thứ tự logic phải được chép thành `[B, C, D, E]` trong bộ đệm mới, không phải `[E, B, C, D]`.
+In our earlier example before resizing, the physical array was `[E, B, C, D]` with `head = 1`; the logical order must be copied into `[B, C, D, E]` in the new buffer, not `[E, B, C, D]`.
 
-Một lần tăng cần chuyển `Θ(n)` phần tử nên có thể tốn `Θ(n)`. Tuy nhiên, nếu dung lượng tăng theo tỷ lệ cố định lớn hơn `1` (ví dụ gấp đôi), tổng chi phí chuyển trong nhiều lần thêm có thể được phân tích **khấu hao `O(1)` mỗi lần**. Điều này tương tự mảng động:
+A single resize copies `Θ(n)` elements and therefore costs `Θ(n)`. However, if capacity grows by a constant factor greater than `1` (e.g., doubling), the total copy cost across many insertions analyzes to **amortized `O(1)` per insertion**. Similar to dynamic arrays:
 
-- **Deque vòng dung lượng cố định:** thao tác hai đầu `O(1)` worst-case nếu chưa đầy.
-- **Deque vòng tự mở rộng theo cấp số nhân:** thao tác thêm hai đầu thường `O(1)` **khấu hao**, nhưng một lần tăng có thể `Θ(n)`.
-- **Xóa đầu/cuối:** không cần dịch phần tử, `O(1)` nếu không tự thu hẹp bộ đệm mỗi lần; chính sách giảm dung lượng cần được phân tích riêng.
+- **Fixed-capacity circular deque:** both-end operations are `O(1)` worst-case while space remains.
+- **Exponentially growing circular deque:** insertions at either end are typically **amortized `O(1)`**, though individual resizes can be `Θ(n)`.
+- **Front/rear removals:** require no shifting, `O(1)` if the buffer is not shrunk on each call; shrinking policies must be analyzed separately.
 
-Không nên tự áp dụng kết luận “mảng động `pop(0)` là `O(n)`” cho **mọi** cấu trúc được lưu bằng mảng: chính **layout và quy tắc cập nhật** mới quyết định chi phí.
+Do not generalize the conclusion "dynamic array `pop(0)` is `O(n)`" to **all** array-backed structures: **memory layout and update rules** determine the actual cost.
 
-## 12. Dùng deque có sẵn thay vì list.pop(0)
+## 12. Use a Built-In Deque Instead of list.pop(0)
 
-Trong Python, `collections.deque` là lựa chọn trực tiếp khi thường xuyên thêm/xóa ở cả hai đầu:
+In Python, `collections.deque` is the direct choice whenever adding/removing frequently at both ends:
 
 ```python
 from collections import deque
@@ -473,123 +473,123 @@ print(tasks.pop())      # task-D
 print(list(tasks))      # ['urgent', 'task-B', 'task-C']
 ```
 
-Các thao tác `append`, `appendleft`, `pop` và `popleft` của `collections.deque` được thiết kế cho chi phí `O(1)` ở hai đầu, khác với `list.pop(0)` có chi phí `O(n)`. `deque` trong thư viện có thể được tổ chức theo **khối bộ nhớ hoặc cấu trúc nội bộ khác**, không nhất thiết dùng đúng một bộ đệm vòng đơn như lớp minh họa; điều cần dựa vào là **hợp đồng độ phức tạp của API**.
+`collections.deque`'s `append`, `appendleft`, `pop`, and `popleft` are designed for `O(1)` cost at both ends, unlike `list.pop(0)` which costs `O(n)`. Standard library `deque` may internally use **memory blocks or another internal layout**, not necessarily a single circular buffer like our illustrative class; what you rely on is the **API complexity contract**.
 
-Đối với JavaScript, `Array.prototype.shift()` thường yêu cầu các phần tử còn lại được đánh lại chỉ số; không nên mặc định là `O(1)`. Trong C++, `std::vector::erase(begin())` phải dịch các phần tử về phía đầu, nên là thao tác tuyến tính theo số phần tử phía sau; `std::deque::pop_front()` hoặc bộ thích nghi `std::queue` với container thích hợp cho thao tác hàng đợi sẽ phù hợp hơn.
+In JavaScript, `Array.prototype.shift()` generally requires re-indexing remaining elements; do not assume it is `O(1)`. In C++, `std::vector::erase(begin())` must shift trailing elements forward, so it is linear in the number of following elements; `std::deque::pop_front()` or a `std::queue` adapter over a suitable container is far more appropriate for queue operations.
 
-### Không nhầm deque với danh sách liên kết đơn
+### Do Not Confuse a Deque with a Singly Linked List
 
-Một **danh sách liên kết đơn** có `head` và `tail` cũng cài queue FIFO hiệu quả:
+A **singly linked list** with `head` and `tail` also implements a FIFO queue efficiently:
 
-- `enqueue`: nối nút mới sau `tail`, cập nhật `tail` — `O(1)`.
-- `dequeue`: tháo `head`, cập nhật `head`; nếu vừa xóa nút cuối thì đặt `tail = null` — `O(1)`.
+- `enqueue`: link a new node after `tail`, update `tail` — `O(1)`.
+- `dequeue`: detach `head`, update `head`; if removing the last node, set `tail = null` — `O(1)`.
 
-Cách này tránh dịch mảng nhưng thường **cấp phát riêng từng nút** và thêm overhead con trỏ, có thể kém tính cục bộ cache hơn bộ đệm vòng. Vì vậy chọn giữa queue liên kết và deque/bộ đệm vòng còn tùy khối lượng dữ liệu, chi phí cấp phát, bộ nhớ và tính ổn định của địa chỉ phần tử.
+This avoids array shifting but typically **allocates nodes individually** and adds pointer overhead, often with worse cache locality than a circular buffer. Choosing between a linked queue and a deque/circular buffer depends on data volume, allocation cost, memory budget, and address stability requirements.
 
-## 13. Bảng so sánh độ phức tạp
+## 13. Complexity Comparison Table
 
-Giả sử `n` là số phần tử hiện có, truy cập/ghi một ô và xử lý một nút có chi phí hằng số.
+Assume `n` is the current element count and reading/writing a slot or handling a node takes constant time.
 
-| Biểu diễn | Thêm cuối | Lấy/xóa đầu | Thêm đầu | Xóa cuối | Bộ nhớ/ghi chú |
+| Representation | Add at rear | Remove at front | Add at front | Remove at rear | Memory / notes |
 |---|---|---|---|---|---|
-| Mảng chặt, luôn bắt đầu ở `0` | `O(1)` khấu hao nếu dùng mảng động | **`Θ(n)`** do dịch `n-1` ô | **`Θ(n)`** do dịch ô | Thường `O(1)` | Liên tiếp, thuận lợi truy cập theo chỉ số |
-| Mảng với `head` và dồn theo ngưỡng | `O(1)` khấu hao | **`O(1)` khấu hao** | Không trực tiếp thuận lợi | Tùy API | Có lần dồn `O(n)`; phải quản lý tiền tố bỏ |
-| Bộ đệm vòng cố định | `O(1)` nếu chưa đầy | **`O(1)`** | `O(1)` nếu chưa đầy | `O(1)` | Bộ nhớ `O(C)`, đầy phải xử lý |
-| Bộ đệm vòng tăng theo tỷ lệ | `O(1)` khấu hao | **`O(1)`** nếu không dồn/thu hẹp | `O(1)` khấu hao | `O(1)` | Lần mở rộng riêng có thể `O(n)` |
-| Deque thư viện phù hợp | `O(1)` theo hợp đồng thao tác đầu/cuối | **`O(1)`** | `O(1)` | `O(1)` | Không được suy ra truy cập giữa luôn `O(1)` |
-| Queue trên danh sách liên kết đơn có `head` và `tail` | `O(1)` | **`O(1)`** | Có thể `O(1)` ở đầu | Xóa cuối thường `O(n)` | `O(n)` lưu nút và liên kết |
+| Packed array, always starting at `0` | Amortized `O(1)` if dynamic array | **`Θ(n)`** from shifting `n-1` slots | **`Θ(n)`** from shifting slots | Typically `O(1)` | Contiguous, fast indexed access |
+| Array with `head` and threshold compaction | Amortized `O(1)` | **Amortized `O(1)`** | Not directly convenient | API-dependent | Occasional `O(n)` compaction; must manage discarded prefix |
+| Fixed circular buffer | `O(1)` when not full | **`O(1)`** | `O(1)` when not full | `O(1)` | `O(C)` memory; must handle full state |
+| Proportionally growing circular buffer | Amortized `O(1)` | **`O(1)`** without compaction/shrinking | Amortized `O(1)` | `O(1)` | Individual resize can be `O(n)` |
+| Suitable library deque | `O(1)` per end-operation contract | **`O(1)`** | `O(1)` | `O(1)` | Do not assume middle indexing is always `O(1)` |
+| Queue on singly linked list with `head` and `tail` | `O(1)` | **`O(1)`** | Can be `O(1)` at front | Rear removal typically `O(n)` | `O(n)` node and link storage |
 
-Các giá trị trong bảng không bao gồm chi phí sao chép sâu hoặc destructor phức tạp của từng phần tử. Với mảng động, chính sách tăng/giảm sức chứa cũng ảnh hưởng độ phức tạp **khấu hao** và thời gian xấu nhất của mỗi thao tác.
+Table entries exclude deep-copy costs or complex per-element destructors. For dynamic arrays, capacity growth/shrink policies also affect **amortized** and worst-case per-operation time.
 
-Một sai lầm phổ biến là lấy kết luận `append` cuối mảng động **khấu hao `O(1)`** rồi suy ra mọi phép thêm/xóa ở mọi vị trí của mảng đều `O(1)`. **Tăng dung lượng theo cấp số nhân chỉ tối ưu chi phí cấp phát lại**; nó không loại bỏ nhu cầu dịch `n-1` phần tử khi xóa đầu mảng chặt.
+A common mistake is taking "dynamic array rear `append` is **amortized `O(1)`**" and inferring that every insertion/deletion anywhere in the array is `O(1)`. **Exponential resizing only amortizes reallocation cost**; it does not eliminate shifting `n-1` elements when removing from the front of a packed array.
 
-## 14. Tác động đến bộ nhớ và tính đúng đắn
+## 14. Memory and Correctness Implications
 
-Xóa đầu bằng dịch chuyển còn mang các hệ quả khác ngoài thời gian:
+Front removal via shifting carries consequences beyond time complexity:
 
-**Tham chiếu, chỉ số và iterator.** Nếu phần tử đứng ở chỉ số `i` trước khi xóa đầu, nó thường đứng ở `i-1` sau đó. Một chỉ số lưu sẵn có thể không còn chỉ đúng phần tử logic. Trong các thư viện như C++ `std::vector`, `erase` còn có các quy tắc **vô hiệu hóa iterator/reference** tại và sau vị trí xóa; phải tuân thủ hợp đồng API, không dùng lại tham chiếu đã mất hiệu lực.
+**References, indices, and iterators.** If an element stood at index `i` before front removal, it typically moves to `i-1` afterward. Any saved index may no longer point to the intended logical element. In libraries like C++ `std::vector`, `erase` also imposes **iterator/reference invalidation** rules at and after the erased position; follow the API contract and never reuse invalidated references.
 
-**Vòng đời đối tượng.** Việc dịch chuyển có thể dùng thao tác gán/di chuyển cho từng phần tử; phần tử bị xóa phải được hủy hoặc ngừng được quản lý đúng quy tắc của ngôn ngữ. Với mảng lưu tham chiếu, giữ một bản sao tham chiếu ở ô ngoài `size` có thể làm đối tượng không được thu hồi như mong muốn nếu không dọn ô đó.
+**Object lifetime.** Shifting may invoke per-element assignment or move operations; removed elements must be destroyed or released according to language rules. In reference-holding arrays, leaving a stale reference in a slot outside `size` can prevent objects from being reclaimed as expected unless that slot is cleared.
 
-**Cache locality.** Mảng liên tiếp có thể giúp việc quét dữ liệu nhanh nhờ cache. Dù vậy, xóa đầu thường xuyên vẫn gây công việc dịch các ô. Một bộ đệm vòng cũng dùng bộ nhớ liên tiếp ở mức vật lý, nhưng dãy logic có thể bị chia qua ranh giới cuối/đầu bộ đệm; hai khối vật lý đó vẫn có thể được truy cập hiệu quả theo từng đoạn.
+**Cache locality.** Contiguous arrays enable fast sequential scans via CPU caching. Nevertheless, frequent front removal still incurs shifting work. A circular buffer also uses physically contiguous memory, though the logical sequence may split across the wrap-around boundary; those two physical segments can still be processed efficiently slice by slice.
 
-**Dung lượng và giới hạn.** Với bộ đệm vòng cố định, `enqueue` phải có chính sách khi đầy: báo lỗi, chặn chờ, hoặc bỏ dữ liệu theo quy ước được thiết kế rõ. Không tự ghi đè phần tử cũ trừ khi giao diện cam kết kiểu **overwrite ring buffer**.
+**Capacity and bounds.** For a fixed circular buffer, `enqueue` must define a policy when full: raise an error, block, or drop data per explicit design. Never silently overwrite old elements unless the interface specifies an **overwriting ring buffer**.
 
-**Đồng thời.** Cập nhật `head` và `size` bằng một vài lệnh **không tự làm cấu trúc an toàn đa luồng**. Khi nhiều producer/consumer cùng thao tác, cần cơ chế đồng bộ, memory ordering và giải pháp tránh tranh chấp phù hợp. Bộ đệm vòng một luồng ở mục 10 không thể dùng nguyên dạng như queue lock-free.
+**Concurrency.** Updating `head` and `size` in a few statements **does not make a structure thread-safe**. With multiple producers/consumers, proper synchronization, memory ordering, and contention-handling primitives are required. The single-threaded circular buffer in Section 10 cannot be used directly as a lock-free queue.
 
-## 15. Khi nào dùng mảng và khi nào dùng deque?
+## 15. When to Use an Array and When to Use a Deque
 
-Hãy chọn theo **mẫu thao tác chính**:
+Choose according to your **primary access pattern**:
 
-- Nếu cần **truy cập ngẫu nhiên theo chỉ số** và hiếm khi xóa đầu, mảng/mảng động vẫn rất phù hợp; một thao tác xóa đầu `O(n)` thỉnh thoảng có thể không đáng kể.
-- Nếu chương trình liên tục **thêm cuối và lấy đầu** như hàng đợi tác vụ, `deque` hoặc bộ đệm vòng thường thích hợp hơn, vì tránh phải dịch nhiều phần tử sau mỗi `dequeue`.
-- Nếu cần **thêm/xóa cả hai đầu**, deque biểu diễn đúng ADT hơn mảng chặt.
-- Nếu số phần tử tối đa được biết rõ, bộ đệm vòng dung lượng cố định có thể tránh cấp phát lại và có thời gian cập nhật đầu/cuối dễ dự đoán trong mô hình thao tác mảng.
-- Nếu số phần tử biến thiên và cần tăng dung lượng, deque động hoặc bộ đệm vòng có mở rộng theo tỷ lệ có thể cho thao tác thêm khấu hao `O(1)`; phải kiểm tra bộ nhớ đỉnh khi tăng.
-- Nếu cần **địa chỉ phần tử ổn định** trong nhiều thao tác, hãy xem xét cấu trúc nút và hợp đồng hiệu lực tham chiếu của thư viện, thay vì tự cho rằng mọi loại deque giữ địa chỉ phần tử ổn định.
+- If you need **random access by index** and rarely remove from the front, an array/dynamic array remains appropriate; an occasional `O(n)` front removal may be negligible.
+- If the program continually **adds at the rear and removes from the front** like a task queue, a `deque` or circular buffer is usually better, avoiding shifting after every `dequeue`.
+- If you need **insertion/removal at both ends**, a deque models the ADT better than a packed array.
+- If the maximum element count is known, a fixed-capacity circular buffer avoids reallocations and offers predictable front/rear update timing in the array model.
+- If element count varies and needs to grow, a dynamic deque or proportionally growing circular buffer can provide amortized `O(1)` insertions; monitor peak memory during growth.
+- If **stable element addresses** across operations are required, examine node-based structures and library reference-validity guarantees rather than assuming every deque keeps element addresses stable.
 
-### Một trường hợp không cần chuyển sang deque ngay
+### When You Don't Need to Switch Immediately
 
-Nếu queue chỉ có tối đa vài phần tử hoặc tổng số lần xóa đầu rất nhỏ, việc dùng `list.pop(0)` có thể đơn giản, dễ hiểu và đủ nhanh. Độ phức tạp tiệm cận không thay thế việc đo hiệu năng thực tế. Nhưng khi queue có thể dài hàng chục nghìn phần tử và thao tác `dequeue` xảy ra liên tục, **việc dịch gần như toàn bộ mảng mỗi lần là tín hiệu rõ ràng cần đổi biểu diễn**.
+If a queue never holds more than a handful of elements or front removals are rare, `list.pop(0)` may be simple, readable, and fast enough. Asymptotic complexity does not replace benchmarking. But when a queue can grow to tens of thousands of elements and `dequeue` runs continuously, **shifting nearly the whole array each time is a clear signal to change representation**.
 
-## 16. Những nhầm lẫn cần tránh
+## 16. Pitfalls to Avoid
 
-1. **“Xóa một phần tử thì luôn `O(1)`.”** Không; muốn giữ mảng chặt, xóa ở đầu đòi hỏi dịch `n-1` ô.
-2. **“Đọc `array[0]` là `O(1)` nên `pop(0)` cũng `O(1)`.”** Hai thao tác có hậu điều kiện khác nhau.
-3. **“Mảng động có `append` khấu hao `O(1)` nên xóa đầu cũng khấu hao `O(1)`.”** Tăng sức chứa không làm mất chi phí dịch ô khi xóa đầu.
-4. **“Bộ đệm vòng phải dời phần tử khi head tới cuối.”** Không; dùng phép modulo để quay lại chỉ số `0` và tái sử dụng ô trống.
-5. **“Chỉ cần head và tail là biết rỗng hay đầy.”** Không chắc: trong mô hình tất cả `C` ô đều có thể dùng, `head == tail` xảy ra ở cả hai trạng thái; cần thêm `size`/cờ hoặc để trống một ô theo quy ước.
-6. **“Deque luôn truy cập mọi chỉ số trong `O(1)`.”** Không được suy ra điều đó cho mọi loại deque và mọi ngôn ngữ; hãy xem hợp đồng API.
-7. **“Nếu dùng vòng lặp C tối ưu, dịch `n` phần tử trở thành `O(1)`.”** Tối ưu hằng số không đổi lượng dữ liệu phải di chuyển theo `n`.
-8. **“Không dịch nên không có chi phí bộ nhớ.”** Bộ đệm vòng vẫn chiếm sức chứa `C`, có thể phải cấp phát lại khi tăng và phải bỏ tham chiếu ở ô đã xóa.
+1. **"Deleting one element is always `O(1)`."** False; keeping an array packed makes front removal shift `n-1` slots.
+2. **"Reading `array[0]` is `O(1)`, so `pop(0)` is also `O(1)`."** The two operations have different postconditions.
+3. **"A dynamic array has amortized `O(1)` `append`, so front removal is also amortized `O(1)`."** Capacity growth does not remove the shifting cost on front deletion.
+4. **"A circular buffer must shift elements when head reaches the end."** False; modulo arithmetic wraps back to index `0` and reuses empty slots.
+5. **"Only head and tail are enough to tell empty from full."** Not necessarily: when all `C` slots are usable, `head == tail` happens in both states; you need `size`/a flag or a designated empty slot.
+6. **"A deque always accesses every index in `O(1)`."** Do not assume this across every deque type or language; check the API contract.
+7. **"Using an optimized C loop makes shifting `n` elements `O(1)`."** Constant-factor optimization does not change how data volume scales with `n`.
+8. **"No shifting means no memory cost."** A circular buffer still occupies capacity `C`, may reallocate when growing, and must clear references in popped slots.
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercises
 
-**Bài 1 — Một lần xóa.** Mảng chứa `[8, 4, 1, 7, 5, 3]` và buộc phải giữ dữ liệu từ chỉ số `0` sau khi xóa đầu. Có bao nhiêu phần tử phải dịch? Mảng logic sau xóa là gì?
+**Exercise 1 — Single Removal.** An array contains `[8, 4, 1, 7, 5, 3]` and must keep data starting at index `0` after front removal. How many elements must shift? What is the logical array afterward?
 
-**Gợi ý:** Có `6-1=5` phần tử cần dịch. Kết quả logic là `[4,1,7,5,3]`.
+**Hint:** `6-1=5` elements must shift. Logical result is `[4,1,7,5,3]`.
 
-**Bài 2 — Xóa hết.** Một mảng chứa `n=100` phần tử. Nếu liên tục `pop(0)` cho đến rỗng, tổng số lần dịch ô là bao nhiêu?
+**Exercise 2 — Draining Completely.** An array contains `n=100` elements. If you repeatedly call `pop(0)` until empty, what is the total number of slot shifts?
 
-**Gợi ý:** `99+98+\cdots+1+0=100\times99/2=4\,950` lần.
+**Hint:** `99+98+\cdots+1+0=100\times99/2=4\,950` shifts.
 
-**Bài 3 — Offset.** Bộ đệm vòng có `capacity=5`, `head=3`, `size=4`. Những vị trí vật lý chứa bốn phần tử logic lần lượt là gì? Vị trí tiếp theo để `append` (nếu còn chỗ) là bao nhiêu?
+**Exercise 3 — Offsets.** A circular buffer has `capacity=5`, `head=3`, `size=4`. What are the physical indices of the four logical elements in order? What is the next `append` position (if space remains)?
 
-**Gợi ý:** Các vị trí là `3,4,0,1`. Vị trí thêm tiếp theo là `(3+4)%5=2`.
+**Hint:** Positions are `3,4,0,1`. Next append position is `(3+4)%5=2`.
 
-**Bài 4 — Quay vòng.** Với deque dung lượng 4 ở mục 10, sau khi thêm `A,B,C`, xóa `A` rồi thêm `D,E`, hãy ghi `head`, `size` và mảng vật lý theo chỉ số `0..3`.
+**Exercise 4 — Wrapping Around.** Using the capacity-4 deque in Section 10, after appending `A,B,C`, popping `A`, then appending `D,E`, write down `head`, `size`, and the physical array at indices `0..3`.
 
-**Gợi ý:** `head=1`, `size=4`, bộ đệm vật lý `[E,B,C,D]`; thứ tự logic `[B,C,D,E]`.
+**Hint:** `head=1`, `size=4`, physical buffer `[E,B,C,D]`; logical order `[B,C,D,E]`.
 
-**Bài 5 — Tại sao không chỉ tăng head mãi?** Một queue trên `list` chỉ tăng `head` khi dequeue, không bao giờ dùng lại ô cũ hoặc dồn mảng. Nếu đã enqueue một triệu phần tử rồi dequeue gần hết, vấn đề gì có thể xảy ra?
+**Exercise 5 — Why Not Just Increment Head Forever?** A list-backed queue only increments `head` on dequeue and never reuses old slots or compacts. After enqueuing one million items and dequeuing nearly all of them, what problem arises?
 
-**Gợi ý:** Độ dài bộ đệm vật lý có thể vẫn rất lớn dù số phần tử logic còn ít; nếu không xóa tham chiếu ở các ô cũ, còn có thể giữ đối tượng không cần thiết. Cần dồn theo đợt hoặc dùng bộ đệm vòng.
+**Hint:** The physical buffer length stays huge despite few live elements; if old slot references aren't cleared, objects may stay retained needlessly. Batch compaction or a circular buffer is needed.
 
-**Bài 6 — Chọn cấu trúc.** Một hệ thống cứ nhận tác vụ ở cuối queue rồi xử lý tác vụ đầu tiên. Tại thời điểm cao điểm có `50\,000` tác vụ. Vì sao `deque.popleft()` phù hợp hơn `list.pop(0)`?
+**Exercise 6 — Choosing a Structure.** A system continually enqueues tasks at the rear and processes the first task, peaking at `50\,000` queued tasks. Why is `deque.popleft()` better suited than `list.pop(0)`?
 
-**Gợi ý:** `list.pop(0)` phải dịch gần như toàn bộ các ô tham chiếu sau mỗi lần lấy, nên `Θ(n)` với hàng đợi dài. `deque.popleft()` được thiết kế cho chi phí `O(1)` ở đầu.
+**Hint:** `list.pop(0)` shifts nearly all reference slots on every dequeue, taking `Θ(n)` on a long queue. `deque.popleft()` is designed for `O(1)` front removal.
 
-**Bài 7 — Lý giải chính xác.** Hai chương trình đều dùng “mảng”: chương trình A xóa đầu bằng dịch trái, chương trình B dùng vòng chỉ số. Vì sao chỉ biết “đều dùng mảng” chưa đủ để kết luận chúng có cùng độ phức tạp `dequeue`?
+**Exercise 7 — Precise Reasoning.** Two programs both use "arrays": program A removes the front by shifting left, while program B uses circular indexing. Why is knowing "both use arrays" insufficient to conclude they share the same `dequeue` complexity?
 
-**Gợi ý:** Chi phí phụ thuộc bất biến biểu diễn. A giữ phần tử đầu luôn ở chỉ số `0` và phải dời các phần tử khác; B giữ chỉ số `head` và chuyển vị trí logic đầu mà không dời toàn bộ dữ liệu.
+**Hint:** Cost depends on representation invariants. A keeps the front locked at index `0` and must shift other elements; B tracks `head` and advances the logical front without moving all data.
 
-## 18. Checklist khi xây dựng queue/deque
+## 18. Checklist When Building a Queue/Deque
 
-1. **Ngữ nghĩa:** phần tử nào được lấy trước? FIFO hay được phép thao tác cả hai đầu?
-2. **Vị trí đầu:** luôn là chỉ số `0` hay có `head` logic?
-3. **Bất biến:** `0≤size≤capacity` và ánh xạ từ chỉ số logic sang vật lý có nhất quán không?
-4. **Chi phí thực:** có đang chuyển `n-1` phần tử mỗi lần xóa đầu không?
-5. **Rỗng/đầy:** cấu trúc báo underflow/overflow như thế nào?
-6. **Quay vòng:** có tính chỉ số bằng modulo và kiểm soát `capacity>0` không?
-7. **Vòng đời:** sau khi lấy một phần tử, ô đã bỏ có còn giữ tham chiếu không cần thiết không?
-8. **Tăng dung lượng:** nếu cần mở rộng, có sao chép theo **thứ tự logic** và xử lý bộ nhớ đỉnh không?
-9. **Đồng thời:** thao tác queue có cần khóa hoặc cơ chế đồng thời chuyên dụng không?
-10. **Kiểm thử:** đã thử rỗng, một phần tử, đầy, nhiều lần quay vòng và xen kẽ thêm/xóa chưa?
+1. **Semantics:** which element is removed first? FIFO or double-ended operations?
+2. **Front position:** fixed at index `0` or tracked with a logical `head`?
+3. **Invariants:** is `0≤size≤capacity` enforced, and is the logical-to-physical mapping consistent?
+4. **Actual cost:** are `n-1` elements being shifted on every front removal?
+5. **Empty/full:** how does the structure signal underflow/overflow?
+6. **Wrap-around:** are indices computed with modulo while enforcing `capacity>0`?
+7. **Lifetimes:** after popping an element, does the vacated slot retain an unnecessary reference?
+8. **Resizing:** when growing, are elements copied in **logical order**, and is peak memory accounted for?
+9. **Concurrency:** do queue operations require locks or dedicated concurrent primitives?
+10. **Testing:** have empty, one-element, full, multi-wrap, and interleaved add/remove sequences been tested?
 
-## 19. Tổng kết
+## 19. Summary
 
-Với một mảng liên tiếp phải **giữ các phần tử còn lại bắt đầu tại chỉ số `0`**, xóa phần tử đầu buộc **`n-1` phần tử phải dịch trái**. Do đó, thao tác có **chi phí `Θ(n)`**; nếu xóa lần lượt toàn bộ `n` phần tử ban đầu, tổng số lần dời là **`n(n-1)/2 = Θ(n²)`**. Đọc phần tử đầu trong `O(1)` hoàn toàn không có nghĩa xóa nó và giữ mảng chặt cũng `O(1)`.
+In a contiguous array that must **keep remaining elements starting at index `0`**, removing the front element forces **`n-1` elements to shift left**. Consequently, the operation has **`Θ(n)` cost**; sequentially removing all `n` initial elements causes **`n(n-1)/2 = Θ(n²)` total moves**. Reading the front element in `O(1)` by no means implies removing it while keeping the array packed is also `O(1)`.
 
-Muốn xử lý queue FIFO hiệu quả, ta **thay đổi cách biểu diễn**: giữ chỉ số `head` logic, dồn bộ đệm theo đợt, hoặc dùng **bộ đệm vòng/deque** để di chuyển đầu bằng số học chỉ số thay vì dịch cả mảng. Với dung lượng cố định, các thao tác đầu/cuối của bộ đệm vòng có thể đạt **`O(1)` worst-case**; nếu mở rộng theo cấp số nhân, thao tác thêm thường **`O(1)` khấu hao**.
+To handle a FIFO queue efficiently, we **change the representation**: maintain a logical `head` index, compact the buffer in batches, or use a **circular buffer / deque** so the front advances via index arithmetic rather than shifting the array. With fixed capacity, circular buffer front/rear operations can achieve **`O(1)` worst-case**; with exponential growth, insertions are typically **amortized `O(1)`**.
 
-Bài học quan trọng là: **độ phức tạp không chỉ đến từ việc dùng mảng hay danh sách liên kết, mà còn từ bất biến lưu trữ và thao tác phải duy trì sau mỗi thay đổi**. Đó là cơ sở để chọn cấu trúc dữ liệu đúng cho luồng tác vụ, hàng đợi sự kiện và những ứng dụng thường xuyên thêm ở một đầu, lấy ở đầu kia.
+The key lesson is: **complexity comes not only from whether you use an array or a linked list, but from the storage invariants and work required to maintain them after each mutation**. That principle guides choosing the right data structure for task pipelines, event queues, and applications that frequently insert at one end and remove at the other.

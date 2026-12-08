@@ -1,10 +1,10 @@
-# Version range và rủi ro đồ thị Maven thay đổi theo thời gian
+# Version Ranges and the Risk of Maven Graphs Changing Over Time
 
-Trong Maven, một dependency có thể ghi **phiên bản cụ thể** như `1.4.2` hoặc một **version range** (khoảng phiên bản) như `[1.4,2.0)`. Version range không yêu cầu một artifact duy nhất; nó đặt ra **tập các phiên bản được phép** để Maven giải quyết dựa trên metadata repository, các ràng buộc của những nhánh dependency và cấu hình của lần build.
+In Maven, a dependency can specify a **concrete version** such as `1.4.2` or a **version range** such as `[1.4,2.0)`. A version range does not request a single artifact; it defines a **set of permitted versions** for Maven to resolve based on repository metadata, constraints from other dependency branches, and the configuration of that build run.
 
-Điều dễ bị bỏ qua: **cùng một `pom.xml`, cùng một lệnh Maven nhưng chạy vào hai thời điểm khác nhau có thể chọn phiên bản dependency khác nhau**. Khi repository có bản phát hành mới nằm trong range, dữ liệu metadata được cập nhật hoặc môi trường truy cập repository khác đi, đồ thị dependency có thể thay đổi **mà không cần sửa một ký tự trong Git**.
+An easily overlooked fact: **the same `pom.xml`, with the same Maven command, run at two different points in time can select different dependency versions**. When a new release matching the range appears in the repository, metadata is refreshed, or the repository access environment changes, the dependency graph can change **without editing a single character in Git**.
 
-Ví dụ:
+For example:
 
 ```xml
 <dependency>
@@ -14,15 +14,15 @@ Ví dụ:
 </dependency>
 ```
 
-Đây là đoạn XML nằm trong `<dependencies>` của POM, chưa phải một POM đầy đủ. Nó cho phép phiên bản từ `1.0` trở lên nhưng **không bao gồm `2.0`**. Nếu chỉ có `1.1` và `1.2` đáp ứng toàn bộ ràng buộc ở môi trường hiện tại, Maven có thể chọn `1.2`; khi một bản mới đáp ứng range xuất hiện và metadata được làm mới, phiên bản được chọn có thể khác.
+This is an XML snippet inside `<dependencies>` of a POM, not a complete POM. It allows versions from `1.0` upward **excluding `2.0`**. If only `1.1` and `1.2` satisfy all constraints in the current environment, Maven may select `1.2`; when a new matching release appears and metadata is refreshed, the selected version can change.
 
-> **Nguyên tắc cho build phát hành:** tránh dùng khoảng phiên bản mở hoặc thay đổi động nếu dự án yêu cầu tính tái lập. Ghi rõ phiên bản đã kiểm thử, quản lý phiên bản phụ thuộc bắc cầu và kiểm tra dependency graph sau thay đổi có chủ đích.
+> **Principle for release builds:** avoid open or dynamically shifting version ranges if the project requires reproducibility. Specify tested versions, manage transitive dependency versions, and inspect the dependency graph after intentional changes.
 
-Bài học giải thích cú pháp version range của Maven, cơ chế chọn phiên bản, nguồn metadata, sự khác biệt giữa range và `SNAPSHOT`, các rủi ro khi dependency graph thay đổi, và một ví dụ Java 17 giúp quan sát cùng POM chọn hai phiên bản khác nhau sau khi local repository có thêm artifact.
+This lesson explains Maven's version range syntax, version selection mechanics, metadata sources, the difference between ranges and `SNAPSHOT`s, the risks when a dependency graph drifts, and a runnable Java 17 example demonstrating the same POM selecting two different versions after a new artifact is added to the local repository.
 
-## 1. Tọa độ Maven và yêu cầu phiên bản
+## 1. Maven Coordinates and Version Requirements
 
-Thông thường dependency được nhận diện bằng `groupId:artifactId:version`, cùng `type` và `classifier` khi cần. Với dependency khai báo:
+Normally a dependency is identified by `groupId:artifactId:version`, along with `type` and `classifier` when needed. For a dependency declared as:
 
 ```xml
 <dependency>
@@ -32,25 +32,25 @@ Thông thường dependency được nhận diện bằng `groupId:artifactId:ve
 </dependency>
 ```
 
-`greeting-lib` có một phiên bản được **đề xuất cụ thể** trong POM. Nhưng theo tài liệu Apache Maven về *Dependency Version Requirement Specification*, một chuỗi đơn như `1.1.0` được gọi là **soft requirement**, còn `[1.1.0]` là **hard requirement** chỉ chấp nhận đúng phiên bản đó. Vì vậy không nên diễn giải mọi chuỗi version cố định thành một ràng buộc cứng tuyệt đối nếu đồ thị có nhiều yêu cầu phiên bản cạnh tranh.
+`greeting-lib` has a specific **recommended** version in the POM. However, according to Apache Maven's *Dependency Version Requirement Specification*, a single string like `1.1.0` is called a **soft requirement**, whereas `[1.1.0]` is a **hard requirement** accepting only that exact version. Therefore, do not interpret every fixed version string as an absolute hard constraint if the graph has competing version requirements.
 
-Phân biệt:
+Comparison:
 
-| Cách khai báo | Ý nghĩa | Mức độ linh hoạt |
+| Declaration | Meaning | Flexibility |
 | --- | --- | --- |
-| `<version>1.1.0</version>` | Ưu tiên phiên bản 1.1.0 theo cơ chế soft requirement; đây là cách khai báo phiên bản cụ thể phổ biến. | Thông thường ổn định với dependency trực tiếp nếu không có ràng buộc cạnh tranh quan trọng. |
-| `<version>[1.1.0]</version>` | Hard requirement chỉ cho phép 1.1.0. | Không cho phép chọn bản khác nếu có ràng buộc cứng không tương thích. |
-| `<version>[1.1.0,2.0)</version>` | Hard requirement cho phép mọi version từ 1.1.0, dưới 2.0. | Có thể thay đổi phiên bản được chọn khi các bản khả dụng thay đổi. |
-| `<version>[1.1.0,)</version>` | Cho phép 1.1.0 trở lên, không có giới hạn trên. | Rủi ro lớn hơn: có thể nhận cả major release mới. |
-| `<version>(,2.0)</version>` | Cho phép mọi version nhỏ hơn 2.0, không có cận dưới. | Có thể chấp nhận bản rất cũ; cần chính sách bổ sung. |
+| `<version>1.1.0</version>` | Prefers version 1.1.0 under soft requirement semantics; the standard way to declare a specific version. | Usually stable for direct dependencies if no significant competing constraints exist. |
+| `<version>[1.1.0]</version>` | Hard requirement permitting only 1.1.0. | Cannot pick another version if an incompatible hard constraint exists. |
+| `<version>[1.1.0,2.0)</version>` | Hard requirement permitting any version from 1.1.0 up to under 2.0. | Selected version can change as available versions change. |
+| `<version>[1.1.0,)</version>` | Permits 1.1.0 and above, with no upper bound. | Higher risk: can pick up new major releases. |
+| `<version>(,2.0)</version>` | Permits any version below 2.0, with no lower bound. | Can accept very old versions; requires additional policy. |
 
-**Lưu ý về thuật ngữ:** một version số duy nhất thường được gọi là “pin version” trong thực hành build vì nó không yêu cầu Maven tìm mọi version trong một khoảng. Nhưng theo đặc tả yêu cầu phiên bản của Maven, nó **khác `[version]` về tính cứng/mềm**. Trong các dự án thực tế, nên dùng version cụ thể kết hợp quản lý dependency và kiểm thử, thay vì dựa vào một cú pháp như bảo đảm duy nhất của tính tái lập.
+**Terminology note:** a single version number is often called a "pinned version" in build practice because it does not ask Maven to search across a range. Yet in Maven's version requirement specification, it **differs from `[version]` in soft vs. hard semantics**. In real projects, use concrete versions paired with dependency management and testing rather than relying on one syntax as the sole guarantee of reproducibility.
 
-## 2. Cú pháp version range: dấu ngoặc có ý nghĩa
+## 2. Version Range Syntax: Brackets Matter
 
-Maven dùng dấu ngoặc vuông `[ ]` để **bao gồm** cận, ngoặc tròn `( )` để **loại trừ** cận, dấu phẩy để phân cách giới hạn.
+Maven uses square brackets `[ ]` for **inclusive** bounds, parentheses `( )` for **exclusive** bounds, and commas to separate bounds.
 
-| Cú pháp | Tập phiên bản cho phép |
+| Syntax | Permitted Version Set |
 | --- | --- |
 | `[1.0,2.0]` | `1.0 ≤ v ≤ 2.0`. |
 | `[1.0,2.0)` | `1.0 ≤ v < 2.0`. |
@@ -58,50 +58,50 @@ Maven dùng dấu ngoặc vuông `[ ]` để **bao gồm** cận, ngoặc tròn 
 | `(1.0,2.0)` | `1.0 < v < 2.0`. |
 | `[1.5,)` | `v ≥ 1.5`. |
 | `(,1.5]` | `v ≤ 1.5`. |
-| `[1.5]` | Chỉ một phiên bản `1.5`. |
-| `(,1.0],[1.2,)` | Hai khoảng hợp lại: `v ≤ 1.0` **hoặc** `v ≥ 1.2`; loại khoảng giữa. |
-| `(,1.1),(1.1,)` | Mọi phiên bản ngoài `1.1`; có thể dùng để loại phiên bản không mong muốn. |
+| `[1.5]` | Only the single version `1.5`. |
+| `(,1.0],[1.2,)` | Union of two ranges: `v ≤ 1.0` **or** `v ≥ 1.2`; excludes the gap in between. |
+| `(,1.1),(1.1,)` | Any version other than `1.1`; can be used to exclude an unwanted version. |
 
-Với `[1.0,2.0)`, các bản `1.0`, `1.2`, `1.9` có thể nằm trong range nếu Maven so sánh chúng theo thứ tự tương ứng, nhưng bản `2.0` bị loại. Tuy vậy, cần chú ý **qualifier**.
+With `[1.0,2.0)`, versions `1.0`, `1.2`, and `1.9` can fall inside the range when Maven compares them in order, while `2.0` is excluded. However, pay close attention to **qualifiers**.
 
-### 2.1. Không được nhầm range với SemVer thuần túy
+### 2.1. Do Not Confuse Ranges with Pure SemVer
 
-Maven có quy tắc so sánh phiên bản riêng; nó **không cam kết rằng mọi chuỗi version đều tuân thủ hoàn hảo toàn bộ ngữ nghĩa Semantic Versioning**. Ví dụ, theo Maven POM Reference, `2.0-rc1` được xếp trước `2.0` và **có thể nằm trong `[1.0,2.0)`**. Nếu bạn muốn “chỉ series 1.x, không nhận bất kỳ bản 2.0 preview nào”, khoảng này có thể không đủ để diễn đạt ý muốn.
+Maven has its own version comparison rules; it **does not guarantee that every version string follows all Semantic Versioning semantics**. For example, per the Maven POM Reference, `2.0-rc1` orders before `2.0` and **can fall inside `[1.0,2.0)`**. If you meant "only the 1.x series, excluding any 2.0 preview releases", this range may not express your intent.
 
-Ví dụ mô phỏng:
+Simulated example:
 
 ```text
-Yêu cầu version: [1.0,2.0)
-1.7.5         -> có thể được chấp nhận
-1.9.0         -> có thể được chấp nhận
-2.0-rc1       -> có thể được chấp nhận theo thứ tự Maven
-2.0           -> bị loại vì cận trên mở
-2.1.0         -> bị loại
+Version requirement: [1.0,2.0)
+1.7.5         -> may be accepted
+1.9.0         -> may be accepted
+2.0-rc1       -> may be accepted under Maven ordering
+2.0           -> rejected due to open upper bound
+2.1.0         -> rejected
 ```
 
-Không tự viết logic phân tích version bằng cách tách chuỗi ở dấu chấm rồi so sánh số nguyên; qualifier như `alpha`, `beta`, `rc`, `SNAPSHOT` và cách chuẩn hóa version ảnh hưởng thứ tự thực tế. Khi cần chính sách version nghiêm ngặt, hãy chọn version cụ thể và kiểm tra với Maven/Resolver phiên bản đang sử dụng.
+Do not write custom version-parsing logic by splitting strings on dots and comparing integers; qualifiers such as `alpha`, `beta`, `rc`, `SNAPSHOT`, and version normalization affect actual ordering. When strict version policies are needed, pick concrete versions and verify with the Maven/Resolver version in use.
 
-### 2.2. Range nhiều khoảng không có nghĩa một danh sách phiên bản cố định
+### 2.2. Multi-Interval Ranges Do Not Mean a Fixed List of Versions
 
-Dạng:
+The form:
 
 ```xml
 <version>(,1.1),(1.1,)</version>
 ```
 
-không có nghĩa “chọn 1.0 hoặc 1.2” mà có nghĩa **loại `1.1`, cho phép các version khác theo hai khoảng**. Khi repository xuất hiện version mới, nó có thể được chọn nếu thỏa các yêu cầu còn lại. Nếu cần danh sách chính xác vài version đã phê duyệt, hãy quản lý và kiểm soát version ở quy trình build thay vì giả định mọi khoảng là danh sách hữu hạn.
+does not mean "pick 1.0 or 1.2"; it means **exclude `1.1`, and permit other versions in either interval**. When a new version appears in the repository, it can be selected if it satisfies remaining requirements. If you need an exact list of a few approved versions, manage and enforce versions in the build process instead of assuming intervals are finite lists.
 
-### 2.3. Trường hợp không có version nào phù hợp
+### 2.3. When No Version Matches
 
-Ví dụ POM yêu cầu `[1.5,2.0)` nhưng repository được phép truy cập chỉ có `1.4.0` hoặc `2.0.0`. Maven không thể giải quyết dependency theo range đó; build có thể báo lỗi không tìm được version phù hợp.
+For instance, a POM requests `[1.5,2.0)`, yet accessible repositories only hold `1.4.0` or `2.0.0`. Maven cannot resolve the dependency under that range; the build can fail reporting no matching version found.
 
-Nếu hai nhánh có **hard requirements mâu thuẫn**, chẳng hạn một nhánh chỉ chấp nhận `[1.0]`, nhánh còn lại chỉ chấp nhận `[2.0]` cho cùng một artifact, không tồn tại phiên bản chung và Maven có thể từ chối build. Không có quy tắc “luôn chọn newest” để vượt qua hard constraint.
+If two branches impose **conflicting hard requirements**, such as one branch accepting only `[1.0]` and another accepting only `[2.0]` for the same artifact, no common version exists and Maven can fail the build. There is no "always pick newest" rule that overrides hard constraints.
 
-## 3. Maven chọn version trong range từ đâu?
+## 3. Where Does Maven Find Versions Within a Range?
 
-Để chọn một version thỏa range, Maven cần biết **những version nào đang khả dụng**. Dữ liệu này đến từ các repository mà Maven sử dụng, bao gồm local repository và những remote repository/mirror đã được cấu hình.
+To pick a version satisfying a range, Maven must know **which versions are available**. This data comes from the repositories Maven uses, including the local repository and configured remote repositories/mirrors.
 
-Trong một Maven repository theo layout phổ biến, metadata của một artifact có thể ở dạng:
+In a repository following the standard Maven layout, an artifact's metadata can look like:
 
 ```text
 org/example/demo/greeting-lib/
@@ -114,7 +114,7 @@ org/example/demo/greeting-lib/
         greeting-lib-1.2.0.jar
 ```
 
-Nội dung metadata minh họa:
+Illustrative metadata contents:
 
 ```xml
 <metadata>
@@ -129,24 +129,24 @@ Nội dung metadata minh họa:
 </metadata>
 ```
 
-Đây là **mô hình XML rút gọn**, không phải metadata đầy đủ được cam kết ở một repository cụ thể. `maven-metadata.xml` giúp Maven biết những version có sẵn; tuy vậy **metadata không thay thế POM/JAR thật**. Build cũng cần giải quyết được artifact, metadata parent của nó và dependencies liên quan.
+This is an **abbreviated XML model**, not full metadata guaranteed on any specific repository. `maven-metadata.xml` informs Maven which versions exist; however, **metadata does not replace the real POM/JAR**. The build must also resolve the artifact, its parent metadata, and related dependencies.
 
-Tùy Maven/Resolver, chính sách repository và cache, quá trình thường liên quan tới:
+Depending on Maven/Resolver, repository policies, and caching, the process typically involves:
 
-1. Đọc effective POM để xác định dependency và các version requirements.
-2. Xác định repository/mirror phù hợp, bao gồm local cache.
-3. Dùng metadata để tìm các version ứng viên có thể thỏa range.
-4. Kết hợp hard/soft requirements, dependency management và các ràng buộc của những nhánh.
-5. Chọn các artifact cần thiết, tải/đọc POM của chúng để thu thập transitive dependencies.
-6. Hòa giải xung đột và dựng đồ thị kết quả cho project.
+1. Reading the effective POM to determine dependencies and version requirements.
+2. Identifying eligible repositories/mirrors, including the local cache.
+3. Using metadata to discover candidate versions that may satisfy the range.
+4. Combining hard/soft requirements, dependency management, and constraints from other branches.
+5. Selecting the required artifacts and downloading/reading their POMs to collect transitive dependencies.
+6. Mediating conflicts and building the resulting graph for the project.
 
-Sơ đồ ở trên mang tính **khái niệm**. Maven Resolver thực hiện collection, conflict resolution và nhiều bước khác; không nên xem đây là thứ tự cố định của mọi phiên bản triển khai nội bộ.
+The steps above are **conceptual**. Maven Resolver performs collection, conflict resolution, and additional steps; do not treat this as a fixed internal execution sequence across every implementation version.
 
-**Điều quyết định:** tập version ứng viên **là dữ liệu bên ngoài POM**. Vì vậy một range khiến kết quả phụ thuộc nhiều hơn vào trạng thái repository.
+**The decisive factor:** the set of candidate versions **is data external to the POM**. Therefore, a range makes the result much more dependent on repository state.
 
-## 4. Vì sao dependency graph thay đổi theo thời gian?
+## 4. Why Does the Dependency Graph Change Over Time?
 
-Giả sử dự án không sửa `pom.xml`:
+Suppose the project never modifies `pom.xml`:
 
 ```xml
 <dependency>
@@ -156,49 +156,49 @@ Giả sử dự án không sửa `pom.xml`:
 </dependency>
 ```
 
-Ở các thời điểm giả định:
+At hypothetical points in time:
 
-| Thời điểm | Các version phù hợp được biết đến | Version có thể được chọn | Hệ quả |
+| Point in Time | Known Matching Versions | Potentially Selected Version | Consequence |
 | --- | --- | --- | --- |
-| T1 | `1.1.0` | `1.1.0` | Đồ thị dùng POM và dependency metadata của bản 1.1.0. |
-| T2 | `1.1.0`, `1.2.0` | `1.2.0` | Có thể xuất hiện dependency mới hoặc thay đổi version transitive. |
-| T3 | `1.1.0`, `1.2.0`, `1.3.0` | `1.3.0` | API, bytecode, giấy phép, scope hoặc phụ thuộc bắc cầu có thể khác. |
+| T1 | `1.1.0` | `1.1.0` | Graph uses POM and dependency metadata of 1.1.0. |
+| T2 | `1.1.0`, `1.2.0` | `1.2.0` | New dependencies may appear or transitive versions may change. |
+| T3 | `1.1.0`, `1.2.0`, `1.3.0` | `1.3.0` | APIs, bytecode, licenses, scopes, or transitive dependencies can differ. |
 
-Bảng giả định **không có ràng buộc cạnh tranh khác**, không có quản lý version can thiệp và Maven nhìn thấy cùng repository metadata cập nhật. Nếu có dependencyManagement, hard requirements khác hoặc cache chưa làm mới, version được chọn có thể khác bảng.
+The table assumes **no other competing constraints**, no intervening version management, and that Maven sees the same updated repository metadata. If dependencyManagement, other hard requirements, or unrefreshed caches exist, the selected version may differ from the table.
 
-Sự thay đổi không dừng ở một node:
+Changes do not stop at a single node:
 
 ```text
-Ở T1:
+At T1:
 app
 └── greeting-lib:1.1.0
     └── codec:1.0.0
 
-Ở T2:
+At T2:
 app
 └── greeting-lib:1.2.0
     ├── codec:2.0.0
     └── audit-api:1.0.0
 ```
 
-Đây là **đồ thị minh họa**; tên artifact và version không khẳng định có thật trên Maven Central. Nếu nhà cung cấp thư viện thay đổi dependencies giữa hai release, Maven có thể mang một tập JAR khác vào ứng dụng mà không thay đổi POM app. Điều đó có thể tác động:
+This is an **illustrative graph**; artifact names and versions are not claimed to exist on Maven Central. If a library provider changes dependencies between two releases, Maven can bring a different set of JARs into the application without any change to the app POM. That can impact:
 
-- Kết quả compile và các lỗi thiếu method/class.
-- Hành vi runtime, cấu hình mặc định, dữ liệu tuần tự hóa.
-- Kích thước artifact, image hoặc distribution.
-- Tập thư viện chịu kiểm tra an ninh, giấy phép và SBOM.
-- Kết quả unit/integration tests, hiệu năng và tương thích nền tảng.
-- Thứ tự conflict mediation, nearest-definition và dependencyManagement.
+- Compilation results and missing method/class errors.
+- Runtime behavior, default configurations, serialized data.
+- Artifact, image, or distribution size.
+- The set of libraries subject to security, license, and SBOM checks.
+- Unit/integration test results, performance, and platform compatibility.
+- Conflict mediation order, nearest-definition, and dependencyManagement.
 
-Vì vậy, **không có commit thay đổi** không đủ để kết luận **build giống hệt**.
+Therefore, **no commit changes** is insufficient to conclude **identical builds**.
 
-## 5. Thử nghiệm có thể chạy: cùng POM, hai phiên bản thư viện
+## 5. Runnable Experiment: Same POM, Two Library Versions
 
-Ví dụ này sử dụng **JDK 17+ và Maven 3.x tương thích** để tạo hai bản release giả của cùng một thư viện, cài lần lượt vào **local Maven repository**, rồi quan sát app dùng một version range.
+This example uses **JDK 17+ and a compatible Maven 3.x** to create two mock releases of the same library, install them sequentially into the **local Maven repository**, and observe the app using a version range.
 
-Mục tiêu là minh họa *version resolution* khi **tập artifact khả dụng thay đổi**. Đây là lab dùng tọa độ nội bộ giả lập; nó **không publish lên remote repository** và không cần truy cập dịch vụ ngoài cho thư viện mẫu. Maven vẫn có thể cần tải plugins một lần nếu cache chưa có.
+The objective is to demonstrate *version resolution* when **the set of available artifacts changes**. This lab uses mock internal coordinates; it **does not publish to remote repositories** and does not require external network access for the sample library. Maven may still need to download plugins once if they are not cached yet.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ```text
 version-range-lab/
@@ -213,9 +213,9 @@ version-range-lab/
     └── src/main/java/org/example/app/App.java
 ```
 
-Hai thư mục `lib-11` và `lib-12` chứa **cùng groupId/artifactId** nhưng **khác version**. Chúng là **hai release của một artifact**, không phải hai module phải cùng lúc được khai báo trong một aggregator. App dùng version range và sẽ chỉ có **một version được chọn** cho dependency này trong classpath thông thường.
+Directories `lib-11` and `lib-12` share the **same groupId/artifactId** with **different versions**. They represent **two releases of one artifact**, not two modules to be declared simultaneously in an aggregator. App uses a version range and will have only **one selected version** for this dependency on a normal classpath.
 
-Tạo cấu trúc bằng IDE/editor, hoặc dùng terminal:
+Create the layout via IDE/editor, or via terminal:
 
 Linux/macOS:
 
@@ -235,7 +235,7 @@ New-Item -ItemType Directory -Force "version-range-lab/app/src/main/java/org/exa
 Set-Location version-range-lab
 ```
 
-### 5.2. Phiên bản thư viện đầu tiên: `lib-11/pom.xml`
+### 5.2. First Library Version: `lib-11/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -272,7 +272,7 @@ Set-Location version-range-lab
 </project>
 ```
 
-Tệp `lib-11/src/main/java/org/example/range/Greeter.java`:
+File `lib-11/src/main/java/org/example/range/Greeter.java`:
 
 ```java
 package org.example.range;
@@ -287,11 +287,11 @@ public final class Greeter {
 }
 ```
 
-Đây là chương trình **thư viện** nên không có `main`; Maven tạo JAR chứa class `Greeter` khi chạy `package` hoặc `install`.
+This is a **library** project so it has no `main`; Maven produces a JAR containing the `Greeter` class when running `package` or `install`.
 
-### 5.3. Phiên bản thư viện mới: `lib-12/pom.xml`
+### 5.3. Newer Library Version: `lib-12/pom.xml`
 
-POM thứ hai có tọa độ giống bản đầu nhưng **version 1.2.0**:
+The second POM has the same coordinates as the first, but **version 1.2.0**:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -328,7 +328,7 @@ POM thứ hai có tọa độ giống bản đầu nhưng **version 1.2.0**:
 </project>
 ```
 
-Tệp `lib-12/src/main/java/org/example/range/Greeter.java`:
+File `lib-12/src/main/java/org/example/range/Greeter.java`:
 
 ```java
 package org.example.range;
@@ -343,9 +343,9 @@ public final class Greeter {
 }
 ```
 
-Hai JAR có cùng FQCN `org.example.range.Greeter` nhưng khác nội dung phương thức `message()`. Đây là thay đổi cố ý để quan sát **chính xác JAR mà app đã nhận**.
+Both JARs have the same FQCN `org.example.range.Greeter` with different `message()` bodies. This is an intentional difference to observe **the exact JAR app received**.
 
-### 5.4. POM của ứng dụng: `app/pom.xml`
+### 5.4. Application POM: `app/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -395,9 +395,9 @@ Hai JAR có cùng FQCN `org.example.range.Greeter` nhưng khác nội dung phư�
 </project>
 ```
 
-Range `[1.1.0,1.3.0)` cho phép `1.1.0` và `1.2.0`, nhưng không cho phép `1.3.0`. Nó **không có nghĩa chỉ cho phép đúng hai bản này**: nếu có `1.2.5` hoặc một release candidate phù hợp trong repository, Maven cũng phải xét version đó. Lab giả định **không có version cạnh tranh khác** trong các repository được phép truy cập.
+Range `[1.1.0,1.3.0)` allows `1.1.0` and `1.2.0`, while excluding `1.3.0`. It **does not mean only those two versions are allowed**: if `1.2.5` or an eligible release candidate existed in a repository, Maven would consider it too. The lab assumes **no other competing versions exist** in accessible repositories.
 
-Tệp `app/src/main/java/org/example/app/App.java`:
+File `app/src/main/java/org/example/app/App.java`:
 
 ```java
 package org.example.app;
@@ -414,13 +414,13 @@ public final class App {
 }
 ```
 
-Code app không kiểm tra version rồi rẽ nhánh: nó chỉ gọi một API từ dependency. Chính dependency resolution quyết định phương thức `Greeter.message()` nào có mặt.
+The app code does not check the version and branch: it simply calls an API from the dependency. Dependency resolution determines which `Greeter.message()` implementation is present.
 
-### 5.5. Lần chạy thứ nhất: chỉ cài bản 1.1.0
+### 5.5. First Run: Install Only Version 1.1.0
 
-Để kết quả dễ tái hiện, bắt đầu trên môi trường lab **chưa có bất kỳ artifact `org.example.range.training:greeter-lib` nào**; các repository remote cũng không có artifact trùng tọa độ. Nếu local cache có bản 1.2.0 từ trước, bước này **không còn minh họa trạng thái “chỉ có 1.1.0”**. Có thể dùng một local repository riêng cho lab, nhưng phải dùng nhất quán trong mọi lệnh Maven và vẫn cho Maven tải plugin cần thiết.
+For reproducible results, start in a lab environment **without any `org.example.range.training:greeter-lib` artifact yet**; remote repositories also have no matching coordinates. If the local cache already has 1.2.0 from an earlier run, this step **no longer demonstrates the "only 1.1.0 available" state**. You may use a dedicated local repository for the lab, provided you use it consistently across all Maven commands and still allow Maven to download required plugins.
 
-Từ thư mục `version-range-lab`:
+From `version-range-lab`:
 
 ```bash
 mvn -B -ntp -f lib-11/pom.xml clean install
@@ -428,15 +428,15 @@ mvn -B -ntp -f app/pom.xml clean package dependency:copy-dependencies
 mvn -B -ntp -f app/pom.xml dependency:tree -Dincludes=org.example.range.training:greeter-lib
 ```
 
-`install` đưa thư viện `1.1.0` vào local Maven repository. `dependency:copy-dependencies` của Maven Dependency Plugin đưa dependency được chọn vào `app/target/dependency` theo cấu hình mặc định. `clean` ở đầu lần build app giúp xóa bản artifact cũ trước khi copy dependency mới.
+`install` places library `1.1.0` into the local Maven repository. `dependency:copy-dependencies` from the Maven Dependency Plugin copies the selected dependency into `app/target/dependency` by default. `clean` at the start of the app build clears old artifacts before copying new dependencies.
 
-Kết quả được mong đợi trong cây dependency, về mặt nội dung (các dòng log và indent cụ thể có thể khác):
+Expected result in the dependency tree, in terms of content (specific log lines and indentation may vary):
 
 ```text
 org.example.range.training:greeter-lib:jar:1.1.0:compile
 ```
 
-Chạy app trên Linux/macOS:
+Run the app on Linux/macOS:
 
 ```bash
 java -cp "app/target/classes:app/target/dependency/*" org.example.app.App
@@ -448,17 +448,17 @@ Windows PowerShell:
 java -cp "app\target\classes;app\target\dependency\*" org.example.app.App
 ```
 
-**Stdout chính xác của ứng dụng Java trong trạng thái lab này:**
+**Exact stdout of the Java application in this lab state:**
 
 ```text
 Greeting library version 1.1.0
 ```
 
-Classpath dùng wildcard `*` để nạp các JAR trong thư mục dependency; cách JVM xử lý wildcard và dấu phân cách là độc lập với Maven POM. Trên Windows dùng `;`, trên Linux/macOS dùng `:`.
+The classpath uses the `*` wildcard to load JARs in the dependency directory; how the JVM handles wildcards and separators is independent of the Maven POM. Windows uses `;`, while Linux/macOS uses `:`.
 
-### 5.6. Lần chạy thứ hai: thêm bản 1.2.0, không sửa POM app
+### 5.6. Second Run: Add Version 1.2.0 Without Editing the App POM
 
-Từ cùng thư mục `version-range-lab`:
+From the same `version-range-lab` directory:
 
 ```bash
 mvn -B -ntp -f lib-12/pom.xml clean install
@@ -466,15 +466,15 @@ mvn -B -ntp -f app/pom.xml clean package dependency:copy-dependencies
 mvn -B -ntp -f app/pom.xml dependency:tree -Dincludes=org.example.range.training:greeter-lib
 ```
 
-Lần này local Maven repository có **hai release** `1.1.0` và `1.2.0` của cùng artifact, trong khi `app/pom.xml` vẫn giữ nguyên range `[1.1.0,1.3.0)`. Nếu không có constraint/repository đặc biệt khác, Maven có thể chọn `1.2.0` vì đây là bản phù hợp cao hơn.
+This time the local Maven repository has **two releases**, `1.1.0` and `1.2.0`, of the same artifact, while `app/pom.xml` still keeps the range `[1.1.0,1.3.0)`. Without special conflicting constraints or repository rules, Maven can choose `1.2.0` because it is the higher matching version.
 
-Một dòng dependency tree được mong đợi:
+Expected dependency tree line:
 
 ```text
 org.example.range.training:greeter-lib:jar:1.2.0:compile
 ```
 
-Lệnh chạy tương tự:
+Same run command:
 
 Linux/macOS:
 
@@ -488,25 +488,25 @@ Windows PowerShell:
 java -cp "app\target\classes;app\target\dependency\*" org.example.app.App
 ```
 
-**Stdout chính xác theo trạng thái lab thứ hai:**
+**Exact stdout in the second lab state:**
 
 ```text
 Greeting library version 1.2.0
 ```
 
-**Điều đã thay đổi:** thư viện phiên bản mới xuất hiện trong tập ứng viên Maven nhìn thấy. **Điều không thay đổi:** source code `App.java`, dependency range trong POM app và lệnh build. Đây là ví dụ trực tiếp cho rủi ro **đồ thị thay đổi theo thời gian**.
+**What changed:** a newer library version appeared in the candidate set visible to Maven. **What did not change:** `App.java` source code, the dependency range in app's POM, and the build commands. This is a direct illustration of the **graph changing over time** risk.
 
-Nếu kết quả thực tế khác, không được kết luận Maven “hỏng”. Hãy kiểm tra đã cài đúng artifact vào cùng local repository chưa, có bản cao hơn trong range không, remote metadata nào được đọc, có `dependencyManagement` can thiệp không và plugin đang chạy với profile/settings nào.
+If your actual result differs, do not conclude Maven is "broken". Check whether you installed the artifacts into the same local repository, whether a higher version in the range exists, what remote metadata was read, whether `dependencyManagement` intervened, and which profiles/settings the plugin ran with.
 
-### 5.7. Quan sát sự khác biệt thay vì chỉ nhìn stdout
+### 5.7. Observe the Difference Rather Than Just Staring at Stdout
 
-Chạy:
+Run:
 
 ```bash
 mvn -f app/pom.xml dependency:tree
 ```
 
-Mỗi lần chạy cho biết phiên bản `greeter-lib` mà Maven dùng. Ngoài ra có thể xem danh sách JAR sau bước `dependency:copy-dependencies`:
+Each run shows which `greeter-lib` version Maven used. You can also list the JARs after `dependency:copy-dependencies`:
 
 Linux/macOS:
 
@@ -520,13 +520,13 @@ Windows PowerShell:
 Get-ChildItem app/target/dependency
 ```
 
-Tên file kỳ vọng tương ứng là `greeter-lib-1.1.0.jar` hoặc `greeter-lib-1.2.0.jar`. Không nên dựa riêng vào tên file để đánh giá bytecode trong sản phẩm; kết hợp cây dependency, checksum (khi cần), tests và kết quả thực thi.
+The expected filename is `greeter-lib-1.1.0.jar` or `greeter-lib-1.2.0.jar`, respectively. Do not rely solely on filenames to assess bytecode in production; combine the dependency tree, checksums (when needed), tests, and runtime execution results.
 
-**Giới hạn lab:** việc cài hai phiên bản local không hoàn toàn mô phỏng repository manager thực và chính sách metadata của mạng. Nó cho thấy rủi ro chọn version khác nhau khi tập phiên bản có thể giải quyết thay đổi, chứ không chứng minh mọi build online đều tự nâng version ngay lập tức.
+**Lab limitation:** installing two versions locally does not fully simulate a real repository manager and network metadata policies. It demonstrates the risk of selecting different versions when the resolvable version set changes, rather than proving every online build upgrades immediately.
 
-## 6. Dependency version range khác gì dependency bắc cầu và xung đột?
+## 6. How Do Version Ranges Differ from Transitive Dependencies and Conflicts?
 
-Một project có thể có cả **version range** lẫn nhiều đường dẫn tới cùng artifact:
+A project can have both **version ranges** and multiple paths to the same artifact:
 
 ```text
 application
@@ -536,18 +536,18 @@ application
     └── codec:2.1.0
 ```
 
-Ở đây:
+Here:
 
-- `adapter-a` yêu cầu một **khoảng version** của codec.
-- `adapter-b` đưa ra yêu cầu version cụ thể `2.1.0`.
-- Maven còn phải xét constraint nào mềm/cứng, đường đi nào gần root, `dependencyManagement` và các ràng buộc còn lại.
-- Không thể kết luận chỉ từ hình rằng “Maven chắc chắn lấy latest” hoặc “Maven chắc chắn dùng 2.1.0” trong mọi cấu hình.
+- `adapter-a` requests a **version range** of codec.
+- `adapter-b` supplies a concrete version requirement `2.1.0`.
+- Maven must also evaluate which constraints are soft/hard, which path is closer to root, `dependencyManagement`, and remaining constraints.
+- You cannot conclude from the diagram alone that "Maven will definitely pick latest" or "Maven will definitely use 2.1.0" across all configurations.
 
-### 6.1. Nearest definition không có nghĩa luôn dùng newest
+### 6.1. Nearest Definition Does Not Mean Always Using Newest
 
-Với các soft requirements, Maven thường dùng nguyên tắc **nearest definition**: khi hai dependency yêu cầu những phiên bản khác nhau của cùng artifact, định nghĩa gần root hơn được ưu tiên; nếu cùng độ sâu, khai báo đầu tiên thường thắng. Điều này giải thích nhiều tình huống mà một phiên bản cũ hơn được chọn dù có bản mới hơn ở nhánh sâu.
+For soft requirements, Maven generally applies the **nearest definition** principle: when two dependencies request different versions of the same artifact, the definition closer to the root takes precedence; at equal depth, the first declaration usually wins. This explains many situations where an older version is selected even though a newer one exists on a deeper branch.
 
-Ví dụ riêng về mediation:
+Separate mediation example:
 
 ```text
 app
@@ -558,13 +558,13 @@ app
         └── codec:2.2.0
 ```
 
-Không có constraint cứng/dependency management can thiệp, đường `app -> library-a -> codec` gần root hơn, nên `codec:1.4.0` có thể được chọn thay vì `2.2.0`.
+Without hard constraints or dependency management intervening, `app -> library-a -> codec` is closer to root, so `codec:1.4.0` can be selected instead of `2.2.0`.
 
-**Không áp dụng mù quáng** nearest-wins để bỏ qua hard version ranges. Theo Maven POM Reference, hard requirements giới hạn tập version hợp lệ; nếu không có version thỏa tất cả hard requirements, Maven có thể thất bại.
+**Do not blindly apply** nearest-wins to ignore hard version ranges. Per the Maven POM Reference, hard requirements restrict the set of valid versions; if no version satisfies all hard requirements, Maven can fail.
 
-### 6.2. DependencyManagement có thể thay đổi lựa chọn
+### 6.2. DependencyManagement Can Alter Selection
 
-Parent POM hoặc chính ứng dụng có thể có:
+A parent POM or the application itself may contain:
 
 ```xml
 <dependencyManagement>
@@ -578,148 +578,148 @@ Parent POM hoặc chính ứng dụng có thể có:
 </dependencyManagement>
 ```
 
-Đây là **đoạn quản lý dependency**, không tự đưa `codec` vào classpath. Khi `codec` được yêu cầu trong graph, quy tắc management có thể điều chỉnh phiên bản và thường có ưu tiên đối với transitive dependencies so với dependency mediation. Tuy nhiên, **version cụ thể trong management cũng không phải giấy phép bỏ qua mọi hard requirement mâu thuẫn**: nếu graph có constraint không thể thỏa, Maven có thể báo lỗi.
+This is a **dependency management snippet** and does not add `codec` to the classpath on its own. When `codec` is requested in the graph, management rules can adjust the version and generally take precedence for transitive dependencies over dependency mediation. However, **a concrete version in management is not a license to override conflicting hard requirements**: if the graph contains unsatisfiable constraints, Maven can still report an error.
 
-Một BOM được import qua `<dependencyManagement>` là cách quản lý một bộ version tương thích, nhưng **BOM không tự tạo tất cả các dependency** và không bảo đảm rằng dependency graph bất biến nếu vẫn còn range hoặc metadata động ở nơi khác.
+Importing a BOM via `<dependencyManagement>` is a way to manage a compatible set of versions, yet **a BOM does not create all dependencies on its own** and does not guarantee an immutable dependency graph if ranges or dynamic metadata still exist elsewhere.
 
-### 6.3. Sự thay đổi có thể đến từ nhiều tầng
+### 6.3. Changes Can Originate from Multiple Layers
 
-Một build phụ thuộc:
-- POM app và POM cha.
-- BOM/dependencyManagement và version expressions.
-- Dependency ranges trực tiếp hoặc bắc cầu.
-- POM metadata của từng artifact đã chọn.
-- Repository/mirror và phiên bản artifact thực có thể truy cập.
-- Version Maven/Resolver và cấu hình chọn profile.
-- Các tham số `-D`, settings và chính sách cache.
+A build depends on:
+- The app POM and parent POMs.
+- BOM/dependencyManagement and version expressions.
+- Direct or transitive dependency ranges.
+- POM metadata of each selected artifact.
+- Repositories/mirrors and actually accessible artifact versions.
+- Maven/Resolver versions and profile selection configuration.
+- `-D` parameters, settings, and cache policies.
 
-Vì vậy, khi hai build khác nhau, không nên chỉ so mỗi `pom.xml` của ứng dụng. Cần so **effective POM**, **dependency tree** và **môi trường resolution**.
+Therefore, when two builds differ, do not compare only the application's `pom.xml`. Compare the **effective POM**, **dependency tree**, and **resolution environment**.
 
-## 7. Update policy, cache và lý do version không đổi ngay lập tức
+## 7. Update Policy, Caching, and Why Versions Do Not Change Immediately
 
-Repository metadata không nhất thiết được Maven tải lại ở **mỗi lần chạy**. Maven có local cache và các chính sách cập nhật theo repository.
+Repository metadata is not necessarily re-downloaded on **every run**. Maven maintains a local cache and per-repository update policies.
 
-Trong `settings.xml` hoặc cấu hình repository thích hợp, `updatePolicy` có thể nhận:
+In `settings.xml` or appropriate repository configurations, `updatePolicy` can take:
 
-| Giá trị | Ý nghĩa thực dụng |
+| Value | Practical Meaning |
 | --- | --- |
-| `always` | Cho phép kiểm tra cập nhật thường xuyên. |
-| `daily` | Kiểm tra theo chu kỳ hằng ngày; là mặc định phổ biến theo Maven Settings Reference. |
-| `interval:30` | Kiểm tra theo chu kỳ khoảng 30 phút. |
-| `never` | Không chủ động kiểm tra lại sau khi đã có dữ liệu trong điều kiện cấu hình đó. |
+| `always` | Allows checking for updates frequently. |
+| `daily` | Checks on a daily cycle; the common default per the Maven Settings Reference. |
+| `interval:30` | Checks roughly every 30 minutes. |
+| `never` | Does not proactively recheck once data is present under that configuration. |
 
-Thời điểm Maven nhìn thấy phiên bản mới có thể phụ thuộc **repository policy, local cache, phản hồi từ mirror/proxy, offline mode và việc metadata cập nhật có thành công hay không**.
+When Maven sees a new version can depend on **repository policies, local cache, mirror/proxy responses, offline mode, and whether metadata updates succeed**.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-T1: repository có greeting-lib 1.1.0
-T2: repository publish greeting-lib 1.2.0
-T2+1 phút:
-    Máy A còn metadata cũ -> có thể vẫn dùng 1.1.0
-    Máy B tải metadata mới -> có thể dùng 1.2.0
-T3: metadata A được làm mới -> A có thể chọn 1.2.0
+T1: repository has greeting-lib 1.1.0
+T2: repository publishes greeting-lib 1.2.0
+T2+1 minute:
+    Machine A still has stale metadata -> may still use 1.1.0
+    Machine B fetches fresh metadata -> may use 1.2.0
+T3: Machine A's metadata refreshes -> A may select 1.2.0
 ```
 
-Đây là biểu diễn **khả năng xảy ra**, không phải lịch cập nhật bắt buộc của mọi Maven version. Kể cả khi dùng chung Git commit, hai runner có local cache và network khác nhau có thể không thấy cùng tập version ứng viên.
+This illustrates **what can happen**, not a mandatory refresh schedule across every Maven version. Even on the exact same Git commit, two runners with different local caches and network states may not see the same set of candidate versions.
 
-### `-U` có phải khóa version không?
+### Does `-U` Lock Versions?
 
-Không. `mvn -U ...` yêu cầu Maven buộc kiểm tra cập nhật SNAPSHOT và những trường hợp update theo hành vi phiên bản Maven; nó **không khóa dependency graph**. Việc làm mới metadata/kiểm tra cập nhật có thể làm **lộ ra version mới** trong range. Ngược lại, `-o` (offline) chỉ dựa vào artifact/metadata local sẵn có và có thể thất bại nếu thiếu dependency; **offline cũng không phải cơ chế bảo đảm cùng graph trên mọi máy**, vì mỗi máy có cache khác nhau.
+No. `mvn -U ...` instructs Maven to force checks for updated SNAPSHOTs and updates per Maven version behavior; it **does not lock the dependency graph**. Refreshing metadata/checking updates can actually **expose a new version** inside a range. Conversely, `-o` (offline) relies only on locally available artifacts/metadata and can fail if dependencies are missing; **offline is not a mechanism guaranteeing the same graph across machines either**, because each machine has a different cache.
 
-Không dùng “thêm `-U`”, “chạy offline” hoặc “xóa cache ngẫu nhiên” như lời giải đầy đủ cho build không tái lập. Hãy kiểm soát version và repository trước.
+Do not use "add `-U`", "run offline", or "randomly delete the cache" as complete solutions for non-reproducible builds. Control versions and repositories first.
 
-## 8. Version range, SNAPSHOT và phiên bản động: ba rủi ro khác nhau
+## 8. Version Ranges, SNAPSHOTs, and Dynamic Versions: Three Different Risks
 
-| Cơ chế | Điều có thể thay đổi | Vì sao cần thận trọng? |
+| Mechanism | What Can Change | Why Be Cautious? |
 | --- | --- | --- |
-| `[1.0,2.0)` | Version **được chọn** có thể đổi khi version mới thỏa range xuất hiện. | Cùng POM có thể nhận JAR/POM metadata khác. |
-| `1.2.0-SNAPSHOT` | **Nội dung binary** của cùng base version SNAPSHOT có thể được cập nhật ở repository. | Ngay cả khi chuỗi version không đổi, timestamped snapshot/build có thể khác. |
-| `LATEST` / `RELEASE` hoặc cơ chế “latest” cũ | Phụ thuộc vào metadata mới nhất; các biểu thức đặc biệt này không nên dùng như giải pháp build hiện đại. | Rủi ro khó tái lập và tương thích khác nhau theo Maven version; nhiều cơ chế đã bị hạn chế/không khuyến nghị. |
+| `[1.0,2.0)` | The **selected version** can change when a new version matching the range appears. | Same POM can receive different JAR/POM metadata. |
+| `1.2.0-SNAPSHOT` | The **binary contents** of the same base SNAPSHOT version can be updated in the repository. | Even when the version string stays identical, timestamped snapshots/builds can differ. |
+| `LATEST` / `RELEASE` or legacy "latest" mechanisms | Depends on latest metadata; these special expressions should not be used in modern builds. | Reproducibility risks and differing compatibility across Maven versions; many mechanisms are restricted/discouraged. |
 
-**Version range không phải SNAPSHOT**, nhưng một range có thể chứa các bản có qualifier `SNAPSHOT`/prerelease tùy cú pháp và thứ tự Maven. Nếu yêu cầu chỉ dùng releases đã được kiểm thử, **không đủ** khi bạn chỉ nhìn cận trên/cận dưới: cần chính sách repository, lựa chọn version cụ thể và quy tắc kiểm duyệt artifact.
+**A version range is not a SNAPSHOT**, though a range can include versions with `SNAPSHOT`/prerelease qualifiers depending on syntax and Maven ordering. If you require only tested releases, **it is not enough** to inspect upper/lower bounds alone: you need repository policies, concrete version choices, and artifact approval rules.
 
-Release artifact lý tưởng nên **bất biến** (*immutable*) tại một GAV. Tuy nhiên, trên repository cấu hình kém, người có quyền có thể ghi đè release hoặc thay POM metadata đã publish. Việc pin version mà artifact bị thay bytecode vẫn làm mất tính tái lập. Vì vậy cần cả **chính sách repository bất biến** và kiểm tra tính toàn vẹn.
+Ideally, release artifacts should be **immutable** at a given GAV. However, on poorly configured repositories, authorized users might overwrite a release or alter published POM metadata. Pinning a version whose artifact bytecode is mutated still breaks reproducibility. Therefore, you need both **immutable repository policies** and integrity checks.
 
-## 9. Rủi ro với API, binary và runtime
+## 9. Risks to APIs, Binaries, and Runtime
 
-Một version mới nằm trong range có thể:
+A new version within a range can:
 
-1. **Xóa hoặc đổi API** khiến mã Java compile thất bại.
-2. **Giữ API compile nhưng đổi behavior** khiến test hoặc nghiệp vụ sai.
-3. **Thay transitive dependencies** làm xung đột với những thư viện còn lại.
-4. **Tăng Java bytecode target**, ví dụ thư viện mới đòi JDK cao hơn môi trường CI.
-5. **Thêm native library hoặc yêu cầu môi trường khác**, gây lỗi runtime trên hệ điều hành/container nhất định.
-6. **Đổi logging, serialization hoặc timezone handling**, gây khác biệt dù source app không đổi.
-7. **Mang giấy phép mới hoặc phụ thuộc có lỗ hổng**, ảnh hưởng chính sách release.
-8. **Thay plugin hoặc cơ chế code generation** nếu sự thay đổi nằm trong plugin dependencies hay extension thay vì project dependencies.
+1. **Remove or alter APIs**, breaking Java compilation.
+2. **Keep compilable APIs while changing behavior**, causing test or business-logic failures.
+3. **Change transitive dependencies**, creating conflicts with remaining libraries.
+4. **Raise the Java bytecode target**, e.g., a new library requiring a higher JDK than CI provides.
+5. **Add native libraries or environment requirements**, causing runtime errors on specific OSes/containers.
+6. **Change logging, serialization, or timezone handling**, causing behavioral differences without app source changes.
+7. **Bring new licenses or vulnerable dependencies**, affecting release compliance.
+8. **Change plugins or code generation** if the change sits in plugin dependencies or extensions rather than project dependencies.
 
-Ví dụ một ứng dụng được compile dựa trên `codec:1.4` nhưng runtime nạp `codec:2.0` có thể gặp `NoSuchMethodError` nếu API không còn tương thích. Cũng có thể ngược lại: compile sử dụng API mới nhưng runtime chỉ có JAR cũ, gây `NoClassDefFoundError` hoặc lỗi khác. Không nên tự kết luận mọi lần chọn version cao hơn đều an toàn.
+For example, an application compiled against `codec:1.4` that loads `codec:2.0` at runtime can hit `NoSuchMethodError` if the API is no longer compatible. The reverse can happen too: compiling against a new API while runtime only has an old JAR, causing `NoClassDefFoundError` or other errors. Never assume selecting a higher version is automatically safe.
 
-Chẩn đoán phải xem **dependency tree đã giải quyết, classpath thực, báo cáo test và artifact cuối**. Một dòng `BUILD SUCCESS` chỉ cho biết lệnh Maven báo hoàn thành theo các bước/cấu hình đã chạy.
+Diagnosis must inspect the **resolved dependency tree, actual classpath, test reports, and final artifact**. A `BUILD SUCCESS` line only indicates that Maven completed the configured steps.
 
-## 10. Quan sát và lưu bằng chứng đồ thị dependency
+## 10. Observing and Saving Dependency Graph Evidence
 
-Maven Dependency Plugin cung cấp goal `dependency:tree`:
+The Maven Dependency Plugin provides the `dependency:tree` goal:
 
 ```bash
 mvn -B -ntp dependency:tree
 ```
 
-Khi repository có nhiều module, chọn đúng POM:
+When a repository has multiple modules, target the right POM:
 
 ```bash
 mvn -B -ntp -f app/pom.xml dependency:tree
 ```
 
-Trong lab, nếu muốn chỉ xem `greeter-lib`:
+In the lab, to view only `greeter-lib`:
 
 ```bash
 mvn -B -ntp -f app/pom.xml dependency:tree -Dincludes=org.example.range.training:greeter-lib
 ```
 
-Một cây dependency cho bạn biết **phiên bản thực đã được Maven chọn trong lần giải quyết đó**, chứ không chỉ version range được viết trong POM. Nếu artifact không có trong tree khi dùng bộ lọc, kiểm tra scope, optional, exclusions, management và phiên bản plugin trước khi kết luận dependency vắng mặt.
+A dependency tree tells you **the actual version selected by Maven in that resolution**, not merely the version range written in the POM. If an artifact is absent from the tree when filters are used, check scope, optional, exclusions, management, and plugin version before concluding the dependency is missing.
 
-### 10.1. Xuất cây ở định dạng máy đọc
+### 10.1. Exporting the Tree in Machine-Readable Formats
 
-Tùy phiên bản Maven Dependency Plugin, có thể xuất DOT hoặc định dạng cấu trúc khác:
+Depending on the Maven Dependency Plugin version, you can export DOT or other structured formats:
 
 ```bash
 mvn -f app/pom.xml dependency:tree -DoutputType=dot -DoutputFile=dependency-tree.dot
 ```
 
-Tệp DOT mô tả node/edge bằng văn bản; muốn xem hình cần công cụ hiển thị DOT như Graphviz. Với Maven Dependency Plugin hỗ trợ JSON:
+A DOT file describes nodes/edges in text; visualizing it requires a DOT renderer such as Graphviz. With a Maven Dependency Plugin supporting JSON:
 
 ```bash
 mvn -f app/pom.xml dependency:tree -DoutputType=json -DoutputFile=dependency-tree.json
 ```
 
-JSON output được hỗ trợ từ Maven Dependency Plugin **3.7.0 trở lên**. Không mặc định môi trường Maven cũ có tham số này; xem tài liệu của phiên bản plugin đang dùng.
+JSON output is supported from Maven Dependency Plugin **3.7.0 onward**. Do not assume older Maven environments have this parameter; consult the documentation for the plugin version in use.
 
-Một quy trình kiểm tra biến động:
+A workflow for checking drift:
 
-1. Chạy build tại commit đã biết và lưu cây dependency sau resolution.
-2. Chạy build ở thời điểm khác hoặc sau thay đổi metadata.
-3. So sánh GAV/type/classifier/scope của những artifact quan trọng.
-4. Tìm node được thêm/xóa, version đổi, scope đổi.
-5. Kiểm tra những POM dependency mới đưa node đó vào.
-6. Chạy tests, quét lỗ hổng và xem SBOM khi được yêu cầu.
+1. Run the build at a known commit and save the resolved dependency tree.
+2. Run the build at another time or after metadata changes.
+3. Compare GAV/type/classifier/scope of key artifacts.
+4. Look for added/removed nodes, version changes, and scope changes.
+5. Inspect the POMs of new dependencies that introduced those nodes.
+6. Run tests, vulnerability scans, and review the SBOM when required.
 
-**Một file tree hoặc SBOM là ảnh chụp của một lần giải quyết**, không tự khóa tương lai. Lưu chúng làm bằng chứng hữu ích nhưng cần pin version/chính sách repository để kiểm soát lần build tiếp theo.
+**A tree file or SBOM is a snapshot of one resolution**, not something that locks future builds on its own. Saving them provides useful evidence, but you still need version pinning/repository policies to control the next build.
 
-### 10.2. `help:effective-pom` có đủ không?
+### 10.2. Is `help:effective-pom` Enough?
 
-`mvn help:effective-pom` cho biết mô hình project đã tổng hợp (inheritance, profiles, management...), nhưng **không phải thay thế hoàn toàn cho `dependency:tree`**. Effective POM có thể vẫn chứa một version range ở khai báo; nó không phải bản tóm tắt đầy đủ mọi artifact đã được tải và chọn sau dependency resolution.
+`mvn help:effective-pom` shows the merged project model (inheritance, profiles, management...), yet it **is not a complete substitute for `dependency:tree`**. The effective POM may still contain a version range in its declarations; it is not a complete summary of every artifact downloaded and selected after dependency resolution.
 
-Khi debug version range, dùng cả hai:
-- **Effective POM:** tìm range đó đến từ POM nào, parent hay profile nào.
-- **Dependency tree:** xem version thực tế đã được giải quyết, đường đi và scope.
+When debugging version ranges, use both:
+- **Effective POM:** locate which POM, parent, or profile the range came from.
+- **Dependency tree:** see the actual resolved version, path, and scope.
 
-Nếu lỗi liên quan repository/mirror, kiểm tra thêm `help:effective-settings` và log resolution nhưng không chia sẻ settings chứa bí mật.
+If an issue involves repositories/mirrors, also inspect `help:effective-settings` and resolution logs, without sharing settings containing secrets.
 
-## 11. Cách chuyển version range thành phiên bản kiểm soát được
+## 11. Converting a Version Range into a Controllable Version
 
-Giả sử project đang khai báo:
+Suppose a project declares:
 
 ```xml
 <dependency>
@@ -729,7 +729,7 @@ Giả sử project đang khai báo:
 </dependency>
 ```
 
-Sau khi kiểm tra dependency tree và test phiên bản `1.2.0`, một lựa chọn cho build release là thay bằng:
+After inspecting the dependency tree and testing version `1.2.0`, one option for release builds is replacing it with:
 
 ```xml
 <dependency>
@@ -739,13 +739,13 @@ Sau khi kiểm tra dependency tree và test phiên bản `1.2.0`, một lựa ch
 </dependency>
 ```
 
-Đây là cách khai báo một version cụ thể phổ biến, làm giảm nguy cơ tự động chọn phiên bản mới chỉ vì repository xuất hiện thêm release. Tuy nhiên, như đã giải thích ở mục 1, chuỗi đơn là soft requirement trong đặc tả Maven; sự ổn định của toàn đồ thị còn cần quản lý transitive conflicts.
+This is the common way to declare a specific version, reducing the risk of automatically picking a new version just because a new release appears in the repository. However, as explained in Section 1, a single string is a soft requirement in Maven's specification; stability across the whole graph also requires managing transitive conflicts.
 
-Nếu cần một hard requirement duy nhất, cú pháp `[1.2.0]` biểu diễn điều đó, nhưng không nhất thiết phải dùng cho mọi dependency thông thường. **Không nên đổi toàn bộ POM sang `[x]` một cách máy móc** mà chưa xem khả năng hợp nhất với BOM, quản lý transitive và các ràng buộc hiện hữu.
+If a single hard requirement is needed, the syntax `[1.2.0]` expresses that, though it does not need to be used for every regular dependency. **Do not mechanically convert an entire POM to `[x]`** without checking how it interacts with BOMs, transitive management, and existing constraints.
 
-### 11.1. Quản lý phiên bản trong parent POM
+### 11.1. Managing Versions in the Parent POM
 
-Với nhiều module dùng cùng thư viện, có thể đặt version trong `dependencyManagement`:
+When multiple modules use the same library, put the version in `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -759,7 +759,7 @@ Với nhiều module dùng cùng thư viện, có thể đặt version trong `de
 </dependencyManagement>
 ```
 
-Từng module sử dụng thực sự vẫn khai báo dependency:
+Each module that actually uses it still declares the dependency:
 
 ```xml
 <dependencies>
@@ -770,175 +770,175 @@ Từng module sử dụng thực sự vẫn khai báo dependency:
 </dependencies>
 ```
 
-`dependencyManagement` không tự thêm artifact vào classpath. Nó cung cấp quy tắc khi một dependency được tham chiếu phù hợp, giúp các module không tự do viết những version ranges khác nhau cho cùng artifact.
+`dependencyManagement` does not automatically add the artifact to the classpath. It provides a rule when an eligible dependency is referenced, preventing modules from freely writing different version ranges for the same artifact.
 
-### 11.2. BOM không phải lockfile
+### 11.2. A BOM Is Not a Lockfile
 
-Import BOM theo `type=pom`, `scope=import` có thể cung cấp tập version tương thích, nhất là với framework lớn. Nhưng **import BOM không tự bảo đảm toàn bộ đồ thị được khóa tuyệt đối**: app vẫn có thể khai báo range ở một nơi khác, transitive graph của các version đã chọn có thể khác, và repository artifacts phải ổn định.
+Importing a BOM via `type=pom`, `scope=import` can supply a compatible version set, especially for large frameworks. Yet **importing a BOM does not guarantee the entire graph is completely locked**: the app can still declare ranges elsewhere, transitive graphs of selected versions can differ, and repository artifacts must be immutable.
 
-Maven core không mặc định tạo và sử dụng một **lockfile dependency phổ quát giống `package-lock.json`** chỉ từ POM. Nếu tổ chức muốn khóa danh sách artifact thực đã giải quyết, cần chọn công cụ/quy trình hỗ trợ, quản lý những kết quả đó và xác minh trên CI; không tự giả định lưu một cây `dependency:tree` có thể khiến Maven tái sử dụng chính xác cây đó ở lần build sau.
+Maven core does not by default generate and consume a **universal dependency lockfile like `package-lock.json`** from POMs alone. If an organization wants to lock the exact list of resolved artifacts, it must adopt supporting tools/workflows, manage those lock outputs, and verify them in CI; do not assume saving a `dependency:tree` output causes Maven to reuse that exact tree on the next build.
 
-### 11.3. Quản lý plugin và môi trường build
+### 11.3. Managing Plugins and the Build Environment
 
-Ngay cả khi tất cả project dependencies đã pin, build vẫn có thể thay đổi nếu:
-- Maven plugins không được pin version phù hợp.
-- JDK/toolchain khác giữa CI và local.
-- Profile, settings, mirrors hoặc repository khác nhau.
-- Artifact release bị ghi đè, snapshot được làm mới.
-- Build dùng timestamp, dữ liệu môi trường hoặc quy trình packaging không tái lập.
+Even when all project dependencies are pinned, a build can still vary if:
+- Maven plugins do not have appropriately pinned versions.
+- JDK/toolchains differ between CI and local machines.
+- Profiles, settings, mirrors, or repositories differ.
+- Release artifacts are overwritten, or snapshots are refreshed.
+- The build uses timestamps, environmental inputs, or non-reproducible packaging steps.
 
-Vì thế cần quản lý cả **Maven Wrapper/version**, JDK, plugin versions và các nguồn đầu vào khác. Dependency range là một nguồn biến động quan trọng, nhưng không phải nguồn duy nhất.
+Therefore, manage **Maven Wrapper/version**, JDK, plugin versions, and other inputs as well. Dependency ranges are a major source of variation, though not the only one.
 
-## 12. Khi nào version range có thể chấp nhận được?
+## 12. When Are Version Ranges Acceptable?
 
-Version range không phải lúc nào cũng sai. Nó có thể hợp lý trong những tình huống có chủ đích, ví dụ:
+Version ranges are not always wrong. They can be reasonable in deliberate cases, such as:
 
-- Một **thư viện/extension** được thiết kế tương thích với nhiều bản API và có bộ kiểm thử ma trận phiên bản.
-- Một **tool thử nghiệm** muốn tự tìm version mới trong một series để chạy compatibility testing.
-- Một quy trình kiểm thử/nightly **chủ động phát hiện phiên bản mới** và báo thay đổi dependency.
-- Một môi trường chạy plugin do nền tảng quản trị, cần biểu diễn một tập version được hỗ trợ hơn là một build phát hành cố định.
+- A **library/extension** designed to be compatible across multiple API versions with a version-matrix test suite.
+- A **testing tool** intending to pick up new versions in a series to run compatibility testing.
+- A **nightly/proactive testing** pipeline meant to discover new versions and report dependency changes.
+- A platform-governed plugin runtime needing to express a supported version set rather than a fixed release build.
 
-Trong các trường hợp này, phải chấp nhận rằng dependency graph có thể thay đổi, và bổ sung:
-- CI ghi rõ version thực đã chọn.
-- Test nhiều version ở ranh giới/phiên bản mục tiêu.
-- Chính sách repository, checksum, nguồn gốc artifact.
-- Cơ chế cảnh báo khi graph thay đổi.
-- Hạn chế phát hành tự động khi có version chưa được kiểm thử.
-- Quy trình review việc nới cận range.
+In such cases, you must accept that the dependency graph can change, and add:
+- CI logging the exact resolved versions actually selected.
+- Tests covering multiple versions at boundaries/targets.
+- Repository policies, checksums, and artifact provenance.
+- Alerts when the graph changes.
+- Safeguards preventing automatic release of untested versions.
+- A review process for widening range bounds.
 
-**Không sử dụng range rộng như `[1.0,)` chỉ để “tự động có bản mới nhất” trên một hệ thống cần khả năng triển khai đáng tin cậy.** Điều đó biến repository metadata thành một phần không được review của quyết định thay đổi phần mềm.
+**Never use a wide range like `[1.0,)` just to "automatically get the latest" in a system requiring reliable deployments.** That turns repository metadata into an unreviewed part of software change decisions.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-### Lỗi 1 — Hiểu `[1.0,2.0)` là “chỉ nhận version 1.x ổn định”
+### Mistake 1 — Interpreting `[1.0,2.0)` as "Only Stable 1.x Versions"
 
-Maven có quy tắc so sánh qualifier; `2.0-rc1` có thể nằm dưới `2.0` và được range chấp nhận. **Cách tránh:** kiểm tra dữ liệu version thực tế hoặc dùng version cụ thể theo chính sách release.
+Maven has qualifier ordering rules; `2.0-rc1` can order below `2.0` and be accepted by the range. **How to avoid:** check real version metadata or use concrete versions per release policy.
 
-### Lỗi 2 — Tin rằng cùng POM thì dependency tree bất biến
+### Mistake 2 — Believing the Same POM Guarantees an Immutable Dependency Tree
 
-Một version mới có thể xuất hiện ở repository; cache/metadata được làm mới ở thời điểm khác. **Cách tránh:** pin các version cần thiết và lưu/so graph trước–sau.
+A new version can appear in the repository; caches/metadata refresh at different times. **How to avoid:** pin required versions and save/diff before–after graphs.
 
-### Lỗi 3 — Nhầm `1.2.0` và `[1.2.0]` là một loại requirement
+### Mistake 3 — Confusing `1.2.0` and `[1.2.0]` as the Same Requirement Type
 
-Theo đặc tả Maven, `1.2.0` là soft requirement còn `[1.2.0]` là hard requirement chỉ version đó. **Cách tránh:** đọc rõ syntax và hiểu conflict resolution.
+Per Maven's specification, `1.2.0` is a soft requirement whereas `[1.2.0]` is a hard requirement for only that version. **How to avoid:** read syntax carefully and understand conflict resolution.
 
-### Lỗi 4 — Cho rằng Maven luôn chọn version cao nhất bất kể graph
+### Mistake 4 — Assuming Maven Always Picks the Highest Version Regardless of Graph
 
-Hard requirements, nearest definition, dependencyManagement và những nhánh khác đều ảnh hưởng quyết định. **Cách tránh:** dùng `dependency:tree` của đúng module và đúng profile.
+Hard requirements, nearest definition, dependencyManagement, and other branches all affect the outcome. **How to avoid:** run `dependency:tree` for the right module and profile.
 
-### Lỗi 5 — Dùng `-U` để “giữ build ổn định”
+### Mistake 5 — Using `-U` to "Keep Builds Stable"
 
-`-U` không khóa version, có thể làm dữ liệu được làm mới và khiến range chọn bản khác. **Cách tránh:** giữ version đã phê duyệt và quản lý repository.
+`-U` does not lock versions; it can refresh metadata and cause a range to select a different version. **How to avoid:** stick to approved versions and manage repositories.
 
-### Lỗi 6 — Dùng `-o` làm phương án khóa dependency
+### Mistake 6 — Using `-o` as a Dependency-Locking Strategy
 
-Offline chỉ dựa vào cache local, không đảm bảo hai máy có cache giống nhau. **Cách tránh:** dùng quy trình artifact provenance, repository bất biến và version rõ ràng.
+Offline mode merely uses whatever is in the local cache, without ensuring two machines share the same cache. **How to avoid:** use artifact provenance, immutable repositories, and explicit versions.
 
-### Lỗi 7 — Chỉ nhìn tên JAR trực tiếp, bỏ qua transitive dependencies
+### Mistake 7 — Looking Only at Direct JAR Names and Ignoring Transitive Dependencies
 
-Khi một thư viện đổi từ 1.1 lên 1.2, POM của nó có thể đổi `dependencies`, tạo graph khác. **Cách tránh:** so toàn bộ tree, không chỉ node gốc.
+When a library upgrades from 1.1 to 1.2, its POM can alter `dependencies`, producing a different graph. **How to avoid:** compare the entire tree, not just root nodes.
 
-### Lỗi 8 — Chỉ xem effective POM rồi cho rằng đã biết version được giải quyết
+### Mistake 8 — Looking Only at the Effective POM and Assuming You Know the Resolved Version
 
-Effective POM phản ánh mô hình; dependency resolution còn có metadata, repository và conflict mediation. **Cách tránh:** xem thêm `dependency:tree`.
+The effective POM reflects the model; dependency resolution also involves metadata, repositories, and conflict mediation. **How to avoid:** inspect `dependency:tree` as well.
 
-### Lỗi 9 — Không quản lý dependencyManagement/BOM thống nhất
+### Mistake 9 — Lacking Centralized dependencyManagement/BOM
 
-Các module tự dùng version ranges rộng khác nhau có thể đưa về những lựa chọn khó đoán. **Cách tránh:** dùng parent BOM/management nhất quán và kiểm thử.
+Modules independently specifying different wide version ranges lead to unpredictable selections. **How to avoid:** use consistent parent BOM/management and test.
 
-### Lỗi 10 — Dùng SNAPSHOT cho build release nhưng tưởng version “cố định”
+### Mistake 10 — Using SNAPSHOTs in a Release Build Thinking the Version Is "Fixed"
 
-Một tọa độ `1.2.0-SNAPSHOT` có thể thay binary theo thời điểm. **Cách tránh:** dùng release artifacts bất biến và kiểm tra provenance.
+A `1.2.0-SNAPSHOT` coordinate can change binaries over time. **How to avoid:** use immutable release artifacts and check provenance.
 
-### Lỗi 11 — Chọn version mới nhất theo số mà bỏ qua API compatibility
+### Mistake 11 — Picking the Highest Version Number While Ignoring API Compatibility
 
-“Newer” không chứng minh “compatible”. **Cách tránh:** đọc release notes, kiểm tra bytecode/JDK và chạy tests.
+"Newer" does not prove "compatible". **How to avoid:** read release notes, check bytecode/JDK targets, and run tests.
 
-### Lỗi 12 — Không biết repository mirror mà Maven thực tế sử dụng
+### Mistake 12 — Not Knowing Which Repository Mirror Maven Actually Uses
 
-Mirror có cache và update policy riêng; hai môi trường có thể nhìn thấy metadata khác. **Cách tránh:** kiểm tra settings/repository resolution một cách an toàn, không lộ credentials.
+Mirrors have their own caches and update policies; two environments may see different metadata. **How to avoid:** inspect settings/repository resolution safely without exposing credentials.
 
-### Lỗi 13 — Bỏ qua hard requirement conflict
+### Mistake 13 — Ignoring Hard Requirement Conflicts
 
-Một range yêu cầu `[1.0]` và range khác yêu cầu `[2.0]` không có giao. **Cách tránh:** không dùng exclusions hoặc override bừa bãi; điều chỉnh dependency compatibility theo tài liệu và kiểm thử.
+One range requiring `[1.0]` and another requiring `[2.0]` have an empty intersection. **How to avoid:** do not blindly use exclusions or overrides; align dependency compatibility using documentation and tests.
 
-### Lỗi 14 — Cho rằng SBOM hoặc log là công cụ pin version
+### Mistake 14 — Treating an SBOM or Log as a Version-Pinning Tool
 
-SBOM/tree giúp kiểm toán kết quả **đã xảy ra**, không bắt Maven tự lặp lại lựa chọn ấy. **Cách tránh:** version management, repository bất biến và CI policy.
+An SBOM/tree audits what **already happened**; it does not force Maven to repeat that selection. **How to avoid:** version management, immutable repositories, and CI policies.
 
-## 14. Quy trình chẩn đoán khi build hôm nay khác hôm qua
+## 14. Diagnostic Workflow When Today's Build Differs from Yesterday's
 
-**Bước 1 — Chọn cùng mã nguồn.** Đối chiếu Git commit, POM/parent/BOM, Maven Wrapper và JDK của hai lần build.
+**Step 1 — Select identical source.** Compare Git commit, POM/parent/BOM, Maven Wrapper, and JDK between the two builds.
 
-**Bước 2 — Ghi các tham số thực sự dùng.** Xem `-P`, `-D`, `-s`, `-o`, `-U`, profile, settings và repository mirror. Đừng công khai password/token.
+**Step 2 — Record the exact flags used.** Check `-P`, `-D`, `-s`, `-o`, `-U`, profiles, settings, and repository mirrors. Never expose passwords/tokens.
 
-**Bước 3 — Xem effective POM.** Xác định version ranges ở direct dependencies và các giá trị được kế thừa/quản lý.
+**Step 3 — Inspect the effective POM.** Identify version ranges in direct dependencies and inherited/managed values.
 
-**Bước 4 — Xem dependency tree của module bị ảnh hưởng.** Dùng `mvn -f path/to/pom.xml dependency:tree` rồi so GAV/version/scope giữa hai lần build.
+**Step 4 — Inspect the affected module's dependency tree.** Run `mvn -f path/to/pom.xml dependency:tree` and compare GAV/version/scope between the two builds.
 
-**Bước 5 — Xem artifact mới có nằm trong range không.** Kiểm tra metadata/repository history trong kênh quản trị. Không tự chỉnh metadata repository bằng tay.
+**Step 5 — Check whether a new artifact falls inside the range.** Check metadata/repository history through governed channels. Do not hand-edit repository metadata.
 
-**Bước 6 — Kiểm tra cache và update policy.** Hai máy có thể khác vì metadata local và chính sách cập nhật khác; không xóa cache đại trà trước khi lưu bằng chứng nguyên nhân.
+**Step 6 — Check caches and update policies.** Two machines can differ due to local metadata and update policies; do not wipe caches wholesale before saving evidence of the cause.
 
-**Bước 7 — Xác định mọi nhánh transitive bị thay.** Nếu phiên bản một JAR thay đổi, POM của version mới có thể thêm/bỏ dependencies. Xem `dependency:tree` và báo cáo quét bảo mật.
+**Step 7 — Identify all altered transitive branches.** If a JAR's version changed, the new version's POM may have added/removed dependencies. Check `dependency:tree` and security scan reports.
 
-**Bước 8 — Kiểm tra lỗi thực tế.** Chạy compile, unit tests, integration tests và xác minh runtime classpath; không suy đoán chỉ từ version string.
+**Step 8 — Test for actual errors.** Run compile, unit tests, integration tests, and verify the runtime classpath; do not guess from version strings alone.
 
-**Bước 9 — Pin version và thống nhất management.** Thay range ở những nơi cần tính tái lập, review các quyết định conflict và kiểm tra effective graph.
+**Step 9 — Pin versions and unify management.** Replace ranges where reproducibility is required, review conflict decisions, and check the effective graph.
 
-**Bước 10 — Khôi phục build có thể kiểm chứng.** Chạy trên runner sạch có quyền truy cập repository được phê duyệt; ghi lại dependency tree/SBOM và artifact checksum cho quy trình phát hành nếu cần.
+**Step 10 — Restore a verifiable build.** Run on a clean runner with access to approved repositories; record the dependency tree/SBOM and artifact checksums for the release process if needed.
 
-Không cần chờ lỗi xảy ra mới so graph. Một bước CI tạo báo cáo dependencies sau mỗi lần nâng version giúp phát hiện khác biệt có chủ đích sớm hơn.
+Do not wait for a failure to compare graphs. A CI step generating a dependency report after each version bump catches unintended drift early.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Câu 1.** Dependency có `<version>[1.0,2.0)</version>`. Theo Maven, version 2.0.0 có được chấp nhận không?
+**Question 1.** A dependency has `<version>[1.0,2.0)</version>`. Under Maven, is version 2.0.0 accepted?
 
-**Đáp án:** Không, vì cận trên là ngoặc tròn, loại phiên bản bằng 2.0. Tuy vậy, qualifier trước 2.0 như `2.0-rc1` có thể được xếp nhỏ hơn 2.0 và nằm trong range.
+**Answer:** No, because the upper bound is a parenthesis, excluding 2.0. However, qualifiers before 2.0 such as `2.0-rc1` can order below 2.0 and fall inside the range.
 
-**Câu 2.** Cùng POM dùng `[1.0,2.0)`. Tuần trước repository có 1.1, tuần này có thêm 1.2. Điều gì có thể thay đổi?
+**Question 2.** The same POM uses `[1.0,2.0)`. Last week the repository had 1.1; this week 1.2 was added. What can change?
 
-**Đáp án:** Khi Maven nhìn thấy metadata mới và không có ràng buộc khác, nó có thể chọn 1.2 thay vì 1.1. POM và source code không đổi nhưng dependency graph có thể khác.
+**Answer:** Once Maven sees the new metadata and no other constraints apply, it can select 1.2 instead of 1.1. The POM and source code did not change, yet the dependency graph can differ.
 
-**Câu 3.** `<version>1.2.0</version>` và `<version>[1.2.0]</version>` có giống hệt nhau trong đặc tả Maven không?
+**Question 3.** Are `<version>1.2.0</version>` and `<version>[1.2.0]</version>` identical in Maven's specification?
 
-**Đáp án:** Không. Chuỗi đơn là soft requirement; ngoặc vuông một giá trị biểu diễn hard requirement chỉ chấp nhận đúng version đó.
+**Answer:** No. A single string is a soft requirement; a single value in square brackets expresses a hard requirement accepting only that exact version.
 
-**Câu 4.** Tại sao build có thể khác nhau giữa máy A và B dù chúng cùng checkout một commit?
+**Question 4.** Why can builds differ between Machine A and Machine B even when both checked out the same commit?
 
-**Đáp án:** Local cache, repository/mirror, metadata, update policy, Maven/JDK, profile và settings có thể khác; version range còn khiến tập phiên bản khả dụng ảnh hưởng lựa chọn.
+**Answer:** Local caches, repositories/mirrors, metadata, update policies, Maven/JDK, profiles, and settings can differ; version ranges also make the available version set affect selection.
 
-**Câu 5.** Nếu project dùng version range, chỉ kiểm tra `help:effective-pom` đã đủ để biết JAR nào chạy thực tế chưa?
+**Question 5.** If a project uses version ranges, is checking `help:effective-pom` enough to know which JAR runs in practice?
 
-**Đáp án:** Chưa. Cần xem `dependency:tree` và khi cần cả runtime classpath; effective POM không thay thế kết quả dependency resolution.
+**Answer:** Not yet. You must check `dependency:tree` and, when needed, the runtime classpath; effective POM does not substitute for dependency resolution output.
 
-**Câu 6.** App phụ thuộc A với range, A phiên bản mới thay đổi dependency B từ 1.0 sang 2.0. App không khai báo B trực tiếp. Graph có thể thay đổi không?
+**Question 6.** App depends on A with a range; a newer version of A changes its dependency B from 1.0 to 2.0. App does not declare B directly. Can the graph change?
 
-**Đáp án:** Có. POM metadata của A phiên bản mới sẽ đưa tập dependency bắc cầu khác vào graph và có thể tác động conflict mediation.
+**Answer:** Yes. The POM metadata of the newer version of A brings a different set of transitive dependencies into the graph and can impact conflict mediation.
 
-**Câu 7.** `-o` có đảm bảo một build hoàn toàn tái lập không?
+**Question 7.** Does `-o` guarantee a completely reproducible build?
 
-**Đáp án:** Không. Nó chỉ dùng dữ liệu local đang có và có thể lỗi khi thiếu artifact. Hai máy có cache khác nhau có thể cho kết quả khác.
+**Answer:** No. It only uses locally available data and can fail if artifacts are missing. Two machines with different caches can produce different results.
 
-**Câu 8.** Một release build cần cùng artifact sau một tháng. Bạn nên ưu tiên range mở hay version cụ thể đã kiểm thử?
+**Question 8.** A release build must produce the same artifacts a month from now. Should you prefer an open range or a tested concrete version?
 
-**Đáp án:** Ưu tiên version cụ thể đã kiểm thử, kết hợp managed transitive dependencies, repository release bất biến, pin plugin/JDK và kiểm tra graph theo chính sách.
+**Answer:** Prefer a tested concrete version, combined with managed transitive dependencies, immutable release repositories, pinned plugins/JDK, and policy-driven graph verification.
 
-**Câu 9.** Hai nhánh đưa hai hard requirements không có version giao nhau. Maven có nhất thiết chọn bản gần root hơn không?
+**Question 9.** Two branches supply two hard requirements with an empty intersection. Must Maven pick the one closer to the root?
 
-**Đáp án:** Không. Hard constraints có thể khiến không có version hợp lệ; khi đó resolution thất bại thay vì tùy tiện chọn bản không thỏa ràng buộc.
+**Answer:** No. Hard constraints can leave zero valid versions; resolution then fails instead of arbitrarily picking a version that violates constraints.
 
-**Câu 10.** Trong lab, thêm bản thư viện 1.2.0 bằng `mvn install` có làm version range của app tự đổi trong POM không?
+**Question 10.** In the lab, installing library version 1.2.0 via `mvn install` — does that automatically change the app's version range inside its POM?
 
-**Đáp án:** Không. POM vẫn chứa `[1.1.0,1.3.0)`; chỉ **version được giải quyết trong lần build tiếp theo** có thể đổi khi metadata local cho biết bản 1.2.0.
+**Answer:** No. The POM still contains `[1.1.0,1.3.0)`; only **the version resolved in the next build** can change once local metadata reveals version 1.2.0.
 
-## Tài liệu chính thức để tìm hiểu sâu
+## Official Documentation for Deeper Study
 
-- [Apache Maven – POM Reference: Dependency Version Requirement Specification](https://maven.apache.org/pom.html): soft/hard requirements, range syntax, version order và qualifier.
-- [Apache Maven – Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive dependencies, nearest definition, dependencyManagement/BOM, scope và exclusions.
-- [Apache Maven – Settings Reference](https://maven.apache.org/settings.html): `repositories`, `mirrors`, `updatePolicy`, `checksumPolicy` và settings profile.
-- [Apache Maven – Repository Metadata](https://maven.apache.org/repositories/metadata.html): các loại Maven metadata và mục đích quản lý phiên bản.
-- [Apache Maven Dependency Plugin – dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): tham số lọc và các định dạng output.
-- [Apache Maven Dependency Plugin – dependency:copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): sao chép JAR phụ thuộc đã giải quyết để quan sát runtime classpath trong lab.
+- [Apache Maven – POM Reference: Dependency Version Requirement Specification](https://maven.apache.org/pom.html): soft/hard requirements, range syntax, version order, and qualifiers.
+- [Apache Maven – Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive dependencies, nearest definition, dependencyManagement/BOMs, scopes, and exclusions.
+- [Apache Maven – Settings Reference](https://maven.apache.org/settings.html): `repositories`, `mirrors`, `updatePolicy`, `checksumPolicy`, and settings profiles.
+- [Apache Maven – Repository Metadata](https://maven.apache.org/repositories/metadata.html): Maven metadata types and versioning purposes.
+- [Apache Maven Dependency Plugin – dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): filter parameters and output formats.
+- [Apache Maven Dependency Plugin – dependency:copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): copying resolved dependency JARs to inspect the runtime classpath in the lab.
 - [Apache Maven – Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): parent, inheritance, aggregation, dependencyManagement.
-- [Apache Maven – Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): Maven reactor và quan hệ giữa các module.
+- [Apache Maven – Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): Maven reactor and relationships between modules.

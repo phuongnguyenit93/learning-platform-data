@@ -1,319 +1,319 @@
-# Sự kiện hết hạn và giới hạn về thời điểm phát sinh
+# Expiration Events and Emission Timing Limitations
 
-## 1. Bài toán: nhận thông báo khi một key Redis hết hạn
+## 1. The problem: receiving notifications when a Redis key expires
 
-Redis cho phép gắn thời gian sống (*time to live* – TTL) vào nhiều loại key: String, Hash, Set, Sorted Set, Streams và nhiều kiểu dữ liệu khác. Ví dụ, một phiên đăng nhập tạm thời được lưu 30 phút:
+Redis allows attaching a time to live (*TTL*) to many key types: String, Hash, Set, Sorted Set, Streams, and more. For example, a temporary login session stored for 30 minutes:
 
 ~~~redis
 SET lab:session:demo active EX 1800
 ~~~
 
-Khi hết thời hạn, ứng dụng có thể muốn:
+When the duration elapses, the application may want to:
 
-- Ghi nhận rằng một session không còn hợp lệ.
-- Dọn trạng thái phụ trợ trong cache.
-- Cập nhật giao diện WebSocket một cách **best-effort**.
-- Cảnh báo về một resource/lease không còn được Redis giữ.
-- Chạy một hành động nào đó khi deadline đã qua.
+- Record that a session is no longer valid.
+- Clean up auxiliary state in cache.
+- Update a WebSocket UI on a **best-effort** basis.
+- Warn about a resource/lease no longer held by Redis.
+- Trigger an action once the deadline passes.
 
-Redis có **keyspace notifications**, gồm sự kiện `expired` phát qua Pub/Sub khi key bị xóa do hết hạn. Nghe có vẻ như một hệ thống scheduler hoàn chỉnh, nhưng đó là cách hiểu nguy hiểm: **Redis không hứa phát `expired` đúng tại thời điểm TTL trở thành 0, và Pub/Sub không lưu thông báo cho client đang offline**.
+Redis provides **keyspace notifications**, including an `expired` event emitted over Pub/Sub when a key is deleted due to expiration. That sounds like a complete scheduler, yet that interpretation is dangerous: **Redis does not promise to emit `expired` at the exact instant TTL hits 0, and Pub/Sub does not store notifications for offline clients**.
 
-Bài học này thuộc chương **Pub/Sub và thông báo** của module Redis, tập trung vào thời điểm sự kiện hết hạn thực sự phát sinh, cách cấu hình/đăng ký kênh, nguyên nhân có thể đến muộn hoặc không nhận được thông báo và cách thiết kế ứng dụng Java tránh phụ thuộc sai vào notifications.
+This lesson belongs to the **Pub/Sub and Notifications** chapter of the Redis module, focusing on when expiration events actually fire, how to configure/subscribe to channels, why notifications can arrive late or be missed, and how to design Java applications that avoid misusing notifications.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt *expiration deadline*, key hết hạn về mặt logic và sự kiện `expired`.
-2. Giải thích cơ chế **passive/lazy expiration** và **active expiration** của Redis.
-3. Cấu hình `notify-keyspace-events` và đăng ký đúng `__keyevent@N__:expired` / `__keyspace@N__:<key>`.
-4. Phân biệt các sự kiện `expire`, `expired`, `del` và `evicted`.
-5. Hiểu tác động của TTL, `PTTL`, `PERSIST`, `SET`, Redis restart/failover và Cluster.
-6. Giải thích vì sao Pub/Sub là **at-most-once/best-effort** chứ không phải một hàng đợi có ack/replay.
-7. Chọn đúng cách thay thế khi cần deadline chính xác hơn, retry, audit hoặc xử lý bền vững.
-8. Triển khai ví dụ người đăng ký trong Java Lettuce và checklist chẩn đoán.
+1. Distinguish *expiration deadline*, logical key expiration, and the `expired` event.
+2. Explain Redis's **passive/lazy expiration** and **active expiration** mechanisms.
+3. Configure `notify-keyspace-events` and properly subscribe to `__keyevent@N__:expired` / `__keyspace@N__:<key>`.
+4. Distinguish `expire`, `expired`, `del`, and `evicted` events.
+5. Understand the effects of TTL, `PTTL`, `PERSIST`, `SET`, Redis restarts/failovers, and Cluster.
+6. Explain why Pub/Sub is **at-most-once/best-effort** rather than an ACK/replay queue.
+7. Choose the right alternative when tighter deadlines, retries, auditing, or durable execution are required.
+8. Implement a Java Lettuce subscriber example and diagnostic checklist.
 
-## 2. Hai dòng thời gian phải được tách biệt
+## 2. Two timelines that must be separated
 
-Giả sử một key được đặt TTL 3 giây lúc `t = 0`:
+Suppose a key is given a 3-second TTL at `t = 0`:
 
 ~~~text
 t = 0 s     SET key value EX 3
-t = 1 s     key còn hiệu lực
-t = 3 s     đến deadline hết hạn theo thời gian Redis
-t = 3.2 s   một lệnh truy cập key hoặc vòng active-expire xóa key
-t = 3.2 s   Redis phát expired (nếu cấu hình thông báo phù hợp)
+t = 1 s     key still valid
+t = 3 s     expiration deadline reached per Redis clock
+t = 3.2 s   an access command or active-expire cycle deletes the key
+t = 3.2 s   Redis emits expired (if notifications are configured accordingly)
 ~~~
 
-`3.2 s` trong ví dụ chỉ là **giá trị minh họa**, không phải mức trễ được Redis cam kết.
+`3.2 s` in the example is purely **illustrative**, not a latency bound guaranteed by Redis.
 
-Điểm cốt lõi:
+Core takeaways:
 
-- **Deadline** là mốc thời gian mà key không còn được coi là hợp lệ.
-- **Xóa key vật lý** có thể xảy ra khi Redis phát hiện nó đã quá hạn.
-- **Thông báo `expired`** gắn với **thao tác Redis xóa key do expiration**, không được lập lịch phát cứng tại deadline.
-- Sau đó, Pub/Sub còn có độ trễ đường mạng và thời gian xử lý ở listener Java.
+- **Deadline** is the timestamp after which the key is no longer considered valid.
+- **Physical key deletion** occurs when Redis detects that it is past due.
+- **The `expired` notification** is tied to **Redis deleting the key due to expiration**, not hard-scheduled at the deadline.
+- Afterward, Pub/Sub also incurs network latency and Java listener processing time.
 
-Vì vậy:
+Therefore:
 
 \[
-t_{\mathrm{event}}\ \text{có thể lớn hơn}\ t_{\mathrm{deadline}}.
+t_{\mathrm{event}}\ \text{can be greater than}\ t_{\mathrm{deadline}}.
 \]
 
-Trong kiến trúc, **đừng biến một quan sát trễ thường thấy thành giới hạn trên được bảo đảm**. Sự kiện có thể đến muộn đáng kể khi Redis đang có nhiều key hết hạn, server bận hoặc không có truy cập nào kích hoạt passive expiration.
+In architecture, **never turn a commonly observed delay into a guaranteed upper bound**. Events can arrive significantly late when many keys expire simultaneously, the server is busy, or no client accesses trigger passive expiration.
 
-## 3. Redis lưu deadline như thế nào?
+## 3. How does Redis store deadlines?
 
-Khi đặt:
+When setting:
 
 ~~~redis
 SET lab:expire:clock value PX 2500
 ~~~
 
-Redis quản lý một thời hạn hết hiệu lực của **key**; TTL được diễn giải dựa trên thời gian của server. Với Redis hiện đại, thời hạn hết hạn được quản lý theo thông tin thời gian tuyệt đối ở độ phân giải mili giây. **Không** nên hiểu rằng Redis tạo riêng một thread hoặc một timer chính xác cho **mỗi** key.
+Redis manages an expiration time for the **key**; TTL is evaluated against the server's clock. Modern Redis stores expiration as an absolute timestamp at millisecond resolution. **Do not** assume Redis creates a dedicated thread or exact timer for **every** key.
 
-Kiểm tra:
+Inspecting:
 
 ~~~redis
 TTL lab:expire:clock
 PTTL lab:expire:clock
 ~~~
 
-| Lệnh | Phản hồi | Ý nghĩa |
+| Command | Reply | Meaning |
 |---|---|---|
-| `TTL key` | Số nguyên không âm | Thời gian sống còn lại, đơn vị giây |
-| `PTTL key` | Số nguyên không âm | Thời gian sống còn lại, đơn vị mili giây |
-| `TTL/PTTL key` | `-1` | Key tồn tại nhưng **không có TTL** |
-| `TTL/PTTL key` | `-2` | Key **không tồn tại** đối với thao tác |
+| `TTL key` | Non-negative integer | Remaining time to live, in seconds |
+| `PTTL key` | Non-negative integer | Remaining time to live, in milliseconds |
+| `TTL/PTTL key` | `-1` | Key exists with **no TTL** |
+| `TTL/PTTL key` | `-2` | Key **does not exist** for the operation |
 
-`TTL` làm việc với đơn vị giây, nên không nên suy ra chính xác thời gian còn lại đến mili giây từ nó. `PTTL` chi tiết hơn nhưng **không có nghĩa** listener notification sẽ nhận sự kiện với độ trễ chính xác mili giây.
+`TTL` operates in seconds, so do not infer millisecond-level remaining time from it. `PTTL` is finer-grained, yet **does not mean** notification listeners will receive events with millisecond precision.
 
-### Thời gian máy chủ vẫn có thể tác động
+### Server time can still affect behavior
 
-Deadline của Redis liên quan đến đồng hồ thời gian của hệ thống. Những biến động clock, restart, thay đổi máy chủ hoặc failover có thể ảnh hưởng cách xác định key đã quá hạn. Với logic nghiệp vụ yêu cầu deadline được audit, cần có trường `expiresAt` ở nguồn dữ liệu có thẩm quyền thay vì chỉ dựa vào một sự kiện Pub/Sub.
+Redis deadlines tie to the system clock. Clock skew, restarts, host migrations, or failovers can affect when keys are deemed expired. For business logic requiring auditable deadlines, store an `expiresAt` field in an authoritative data store instead of relying solely on a Pub/Sub event.
 
-## 4. Passive expiration: key bị kiểm tra khi có lệnh truy cập
+## 4. Passive expiration: keys checked on access
 
-Redis có cơ chế **passive/lazy expiration**: khi một lệnh truy cập key có TTL đã quá hạn, Redis có thể nhận ra key không còn hợp lệ và xóa nó.
+Redis has **passive/lazy expiration**: when a command accesses a key whose TTL has elapsed, Redis detects that the key is invalid and deletes it.
 
-Ví dụ:
+Example:
 
 ~~~redis
 SET lab:expire:passive alive PX 1500
 ~~~
 
-Sau khi đã qua deadline, một client gọi:
+After the deadline passes, a client runs:
 
 ~~~redis
 GET lab:expire:passive
 ~~~
 
-Redis kiểm tra tình trạng hết hạn và thường trả **nil** thay vì trả lại giá trị đã quá hạn. Quá trình kiểm tra có thể dẫn tới xóa key và phát `expired` trên node có trách nhiệm xử lý expiration, nếu notifications được bật.
+Redis checks expiration and normally returns **nil** instead of the expired value. That check can delete the key and emit `expired` on the node responsible for handling expiration, if notifications are enabled.
 
-**Điểm dễ nhầm:** truy cập key có thể **kích hoạt** việc phát sự kiện, nhưng không có nghĩa Redis bắt buộc phải đợi ứng dụng truy cập mới xóa. Redis còn chạy cơ chế chủ động.
+**Common confusion:** accessing a key can **trigger** event emission, but Redis does not have to wait for application access to delete keys. Redis also runs an active mechanism.
 
-### Hệ quả vận hành
+### Operational consequence
 
-Hai key đặt TTL cùng thời điểm có thể có thời điểm phát `expired` khác nhau:
+Two keys set with the same TTL at the same instant can emit `expired` at different times:
 
 ~~~text
-Key A: được GET liên tục -> dễ bị phát hiện ngay sau deadline
-Key B: không ai truy cập -> có thể đợi vòng active expiration
+Key A: continuously GETted -> easily detected right after deadline
+Key B: untouched -> may wait for an active expiration cycle
 ~~~
 
-Tần suất truy cập có thể ảnh hưởng thời điểm quan sát notification. Không dùng thứ tự sự kiện hết hạn của hai key để suy ra chính xác thứ tự deadline nếu nghiệp vụ cần độ chính xác cao.
+Access frequency can influence when notifications are observed. Never rely on the `expired` event order of two keys to infer exact deadline order when precision matters.
 
-## 5. Active expiration: Redis chủ động lấy mẫu và dọn key quá hạn
+## 5. Active expiration: Redis periodically samples and sweeps expired keys
 
-Redis không để mọi key quá hạn nằm mãi trong bộ nhớ chỉ vì không có client truy cập. Nó có **active expiration**, chạy theo các chu kỳ/nỗ lực chủ động để tìm và xóa những key đã quá TTL.
+Redis does not leave expired keys sitting in memory forever simply because no client accesses them. It runs **active expiration**, executing periodic background cycles to locate and delete keys past their TTL.
 
-Một mô hình khái niệm:
+Conceptual model:
 
 ~~~mermaid
 flowchart LR
-    A["Key có TTL"] --> B{"Đã qua deadline?"}
-    B -->|"Chưa"| C["Tiếp tục giữ"]
-    B -->|"Đã"| D{"Được truy cập?"}
-    D -->|"Có"| E["Passive expiration"]
-    D -->|"Không"| F["Active expiration phát hiện"]
-    E --> G["Xóa key"]
+    A["Key with TTL"] --> B{"Past deadline?"}
+    B -->|"No"| C["Keep key"]
+    B -->|"Yes"| D{"Accessed?"}
+    D -->|"Yes"| E["Passive expiration"]
+    D -->|"No"| F["Active expiration detects"]
+    E --> G["Delete key"]
     F --> G
-    G --> H["Phát expired nếu bật notifications"]
+    G --> H["Emit expired if notifications enabled"]
 ~~~
 
-Sơ đồ mô tả **hai con đường phát hiện** chứ không phải thứ tự xử lý nội bộ cứng của Redis.
+This diagram illustrates the **two detection paths**, not a rigid internal Redis execution sequence.
 
-Redis có giới hạn công việc dành cho active expiration để không dành toàn bộ thời gian server cho quét TTL. Với nhiều key hết hạn cùng lúc hoặc Redis bận, một số key có thể bị xóa **sau deadline**.
+Redis caps the CPU budget spent on active expiration so the server does not spend all its time scanning TTLs. With many keys expiring simultaneously or under heavy load, some keys may be deleted **after their deadline**.
 
-### Active expiration không phải lịch hẹn đúng giờ
+### Active expiration is not an exact-time appointment
 
-Không giả định Redis đặt một job scheduler độc lập cho từng TTL với độ chính xác 1 ms. Ngay cả `PX 1000` cũng chỉ đặt ngưỡng hết hạn theo ms; nó không bảo đảm callback Java nhận `expired` đúng 1.000 ms sau khi `SET` hoàn tất.
+Never assume Redis schedules an independent 1-ms-accurate job for every TTL. Even `PX 1000` only sets a millisecond expiration threshold; it does not guarantee a Java callback receives `expired` exactly 1,000 ms after `SET` completes.
 
-## 6. Sự kiện expired thực sự được tạo khi nào?
+## 6. When is the expired event actually generated?
 
-Quy tắc thiết kế:
+Design rule:
 
-> Sự kiện `expired` được tạo khi Redis **xóa key vì key đã hết hạn**, không phải tại thời điểm số TTL theo lý thuyết vừa chạm 0.
+> The `expired` event is generated when Redis **deletes the key because it expired**, not at the theoretical instant the TTL reaches 0.
 
-Điều này dẫn tới vài tình huống:
+This leads to several outcomes:
 
-1. Key có TTL 2 giây nhưng listener nhận sự kiện sau hơn 2 giây.
-2. Hai key có cùng TTL nhưng nhận event không đồng thời.
-3. Key không được truy cập có thể được active expiration phát hiện muộn hơn một key hay được truy cập.
-4. Nếu listener mất kết nối, sự kiện đã phát trong thời gian đó **không được Pub/Sub lưu lại** để phát bù.
-5. Nếu key bị xóa trước deadline bởi `DEL`, đó là thao tác xóa thông thường, không phải một sự kiện `expired` của key.
+1. A key has a 2-second TTL, yet the listener receives the event after more than 2 seconds.
+2. Two keys with identical TTLs do not emit events simultaneously.
+3. An unaccessed key may be caught by active expiration later than a frequently read key.
+4. If the listener disconnects, events emitted meanwhile **are not saved by Pub/Sub** for backfill.
+5. If deleted before the deadline via `DEL`, that is an ordinary deletion, not a key `expired` event.
 
-Trong code ứng dụng, hãy tách:
+In application code, separate:
 
 ~~~text
-business deadline  -> nguồn dữ liệu có thẩm quyền
-Redis key TTL      -> cơ chế làm key hết hiệu lực/làm sạch
-expired event      -> tín hiệu best-effort rằng Redis đã dọn một key
+business deadline  -> authoritative data source
+Redis key TTL      -> invalidation / cleanup mechanism
+expired event      -> best-effort signal that Redis removed a key
 ~~~
 
-**Đừng đảo thứ tự phụ thuộc** bằng cách lấy sự kiện đã dọn key làm chứng cứ duy nhất rằng deadline đã tới.
+**Do not invert this dependency** by treating the key-cleanup event as the sole proof that a business deadline arrived.
 
-## 7. Keyspace notifications là gì?
+## 7. What are keyspace notifications?
 
-Redis có thể phát các sự kiện Pub/Sub khi key được sửa, xóa, hết hạn hoặc bị loại bỏ do chính sách bộ nhớ. Chức năng này gọi chung là **keyspace notifications**.
+Redis can emit Pub/Sub events when keys are modified, deleted, expired, or evicted due to memory policies. This feature is collectively called **keyspace notifications**.
 
-Có hai họ channel:
+There are two channel families:
 
-**Keyspace notifications** tập trung vào tên key:
+**Keyspace notifications** focus on the key name:
 
 ~~~text
 __keyspace@<db>__:<key>
 ~~~
 
-Payload là **tên sự kiện**, ví dụ `expired`.
+The payload is the **event name**, e.g., `expired`.
 
-**Keyevent notifications** tập trung vào tên sự kiện:
+**Keyevent notifications** focus on the event name:
 
 ~~~text
 __keyevent@<db>__:<event>
 ~~~
 
-Payload là **tên key**, ví dụ `lab:expire:sample`.
+The payload is the **key name**, e.g., `lab:expire:sample`.
 
-| Loại | Channel ví dụ | Payload ví dụ |
+| Type | Example channel | Example payload |
 |---|---|---|
 | Keyspace | `__keyspace@0__:lab:expire:sample` | `expired` |
 | Keyevent | `__keyevent@0__:expired` | `lab:expire:sample` |
 
-Chỉ số `0` là logical database index, **không phải số shard**. Trong Redis Cluster, thường chỉ có database 0; nhưng đó không có nghĩa mọi node Cluster sẽ phát mọi sự kiện lên một channel chung.
+The `0` is the logical database index, **not a shard number**. In Redis Cluster, normally only database 0 exists; yet that does not mean all Cluster nodes push all events into one unified shared channel.
 
-### Khi nào dùng loại nào?
+### When to use which?
 
-- Muốn nhận **mọi key hết hạn** trong một DB: nghe `__keyevent@0__:expired`.
-- Muốn biết **các loại thay đổi của một key/prefix**: nghe pattern `__keyspace@0__:prefix*` cùng cờ thông báo phù hợp.
-- Muốn lọc một prefix trên **keyevent**: phải kiểm tra payload của message ở phía ứng dụng, vì channel chỉ chứa tên event.
+- To receive **all expired keys** in a DB: listen to `__keyevent@0__:expired`.
+- To observe **all changes to a specific key/prefix**: listen to `__keyspace@0__:prefix*` with suitable flags.
+- To filter by prefix on **keyevent**: inspect the message payload in application code, because the channel carries only the event name.
 
-## 8. Cấu hình notify-keyspace-events
+## 8. Configuring notify-keyspace-events
 
-Mặc định, Redis thường **không bật keyspace notifications** để tránh chi phí không cần thiết. Kiểm tra trên Redis lab:
+By default, Redis typically **disables keyspace notifications** to avoid unnecessary overhead. Check on lab Redis:
 
 ~~~redis
 CONFIG GET notify-keyspace-events
 ~~~
 
-Ví dụ phản hồi giá trị rỗng:
+Example empty reply:
 
 ~~~text
 notify-keyspace-events
 ""
 ~~~
 
-Cấu hình dùng chuỗi ký tự cờ:
+Configuration uses a string of flag characters:
 
-| Cờ | Ý nghĩa |
+| Flag | Meaning |
 |---|---|
-| `K` | Phát các channel dạng **keyspace** |
-| `E` | Phát các channel dạng **keyevent** |
-| `x` | Bật nhóm sự kiện **expired** |
-| `e` | Bật nhóm sự kiện **evicted** |
-| `g` | Bật những sự kiện thao tác key chung, ví dụ expire/del theo phân loại |
-| `$` | Nhóm sự kiện String |
-| `h` | Nhóm sự kiện Hash |
-| `l` | Nhóm sự kiện List |
-| `s` | Nhóm sự kiện Set |
-| `z` | Nhóm sự kiện Sorted Set |
-| `A` | Bí danh cho nhóm sự kiện phổ biến theo phiên bản, **không** thay thế `K`/`E` |
+| `K` | Emit **keyspace** channels |
+| `E` | Emit **keyevent** channels |
+| `x` | Enable **expired** events |
+| `e` | Enable **evicted** events |
+| `g` | Enable generic key commands, e.g., expire/del per classification |
+| `$` | String events |
+| `h` | Hash events |
+| `l` | List events |
+| `s` | Set events |
+| `z` | Sorted Set events |
+| `A` | Alias for common event groups per version; **does not** replace `K`/`E` |
 
-Muốn nghe riêng sự kiện `expired` qua keyevent:
+To listen specifically for `expired` events via keyevent:
 
 ~~~redis
 CONFIG SET notify-keyspace-events Ex
 ~~~
 
-Để nghe cả hai họ channel đối với expired:
+To listen to both channel families for expired:
 
 ~~~redis
 CONFIG SET notify-keyspace-events KEx
 ~~~
 
-Thứ tự ký tự thường không phải điểm quan trọng; phải có **ít nhất một trong `K` hoặc `E`** cùng nhóm event mong muốn. Chỉ bật `x` mà thiếu `K`/`E` có thể khiến không có thông báo nào được phát.
+Character order generally does not matter; **at least one of `K` or `E`** must accompany desired event flags. Enabling `x` without `K`/`E` results in no notifications being emitted.
 
-### Không thay cấu hình production một cách tùy tiện
+### Do not alter production configs arbitrarily
 
-`CONFIG SET notify-keyspace-events Ex` **thay giá trị cấu hình hiện tại**; nếu một dịch vụ khác đang dùng các loại event khác, việc thay bằng `Ex` có thể làm mất thông báo mà họ cần. Trên Redis production/managed service, cần quy trình thay đổi cấu hình, ACL, đánh giá tải và bảo toàn những cờ đã cần thiết.
+`CONFIG SET notify-keyspace-events Ex` **replaces the current setting**; if another service relies on other event flags, setting `Ex` drops the notifications it depends on. On production or managed Redis, follow change-management processes, ACLs, load evaluation, and preserve existing required flags.
 
-Một số managed Redis hạn chế `CONFIG GET/SET`; phải dùng bảng cấu hình của nhà cung cấp hoặc thông số deployment.
+Some managed Redis services restrict `CONFIG GET/SET`; use the provider's parameter console or deployment configuration instead.
 
-## 9. Thực hành hai terminal: SUBSCRIBE kênh expired
+## 9. Two-terminal lab: SUBSCRIBing to the expired channel
 
-Trên **Redis thử nghiệm** có quyền thay đổi cấu hình:
+On a **test Redis** where config changes are permitted:
 
-**Terminal A – bật notifications trước:**
+**Terminal A – enable notifications first:**
 
 ~~~redis
 CONFIG SET notify-keyspace-events Ex
 ~~~
 
-**Terminal A hoặc B – mở một Redis CLI riêng và subscribe:**
+**Terminal A or B – open a separate Redis CLI and subscribe:**
 
 ~~~redis
 SUBSCRIBE __keyevent@0__:expired
 ~~~
 
-Giữ terminal listener này mở. Trong **terminal khác** kết nối tới **cùng Redis node và database**, tạo key có TTL:
+Keep this listener terminal open. In **another terminal** connected to **the same Redis node and database**, create a key with a TTL:
 
 ~~~redis
 SET lab:expire:demo hello EX 3
 TTL lab:expire:demo
 ~~~
 
-Sau deadline, khi Redis xóa key vì expiration, subscriber có thể nhận cấu trúc:
+After the deadline, when Redis deletes the key for expiration, the subscriber can receive:
 
 ~~~text
 channel: __keyevent@0__:expired
 message: lab:expire:demo
 ~~~
 
-**Kỳ vọng đúng:** có thể xuất hiện message `lab:expire:demo`, nhưng không đòi hỏi nó đến **chính xác** 3,000 giây sau `SET`. Nếu không thấy, kiểm tra cấu hình, node/DB, thời điểm bắt đầu subscribe, TTL còn hiệu lực và kết nối Pub/Sub.
+**Right expectation:** `lab:expire:demo` should appear, without demanding it arrive **exactly** 3.000 seconds after `SET`. If nothing arrives, verify config, node/DB, subscription timing, active TTL, and the Pub/Sub connection.
 
-### Vì sao phải subscribe trước?
+### Why must you subscribe first?
 
-Redis Pub/Sub **không replay** sự kiện cũ. Nếu key đã hết hạn và Redis đã phát message trước khi listener kết nối, listener mới sẽ không nhận lại event đó.
+Redis Pub/Sub **does not replay** old events. If a key expired and Redis emitted the message before the listener connected, the new listener will not receive that event.
 
-### Một kết nối Pub/Sub khác kết nối gửi GET/SET
+### A Pub/Sub connection differs from a GET/SET connection
 
-Trong chế độ subscribed của RESP2, client thường chỉ được thực hiện một tập lệnh liên quan subscription, không dùng bình thường như kết nối gửi GET/SET. Dùng **connection riêng** cho listener, còn producer dùng connection khác. Redis RESP3 có một số khả năng khác, nhưng không nên trộn lẫn cho ví dụ cơ bản.
+In RESP2 subscribed mode, clients are restricted to subscription-related commands and cannot run normal `GET`/`SET` commands. Use a **dedicated connection** for the listener and a separate connection for producers. RESP3 relaxes some rules, yet mixing them in basic examples is discouraged.
 
-## 10. Theo dõi keyspace thay vì keyevent
+## 10. Watching keyspace instead of keyevent
 
-Nếu muốn nghe những sự kiện của các key có prefix `lab:expire:`, bật loại keyspace:
+To listen to events for keys prefixed with `lab:expire:`, enable keyspace flags:
 
 ~~~redis
 CONFIG SET notify-keyspace-events Kx
 ~~~
 
-Sau đó:
+Then:
 
 ~~~redis
 PSUBSCRIBE __keyspace@0__:lab:expire:*
 ~~~
 
-Khi `lab:expire:demo` hết hạn và Redis xóa key, message có dạng logic:
+When `lab:expire:demo` expires and Redis deletes it, the message looks like:
 
 ~~~text
 pattern: __keyspace@0__:lab:expire:*
@@ -321,7 +321,7 @@ channel: __keyspace@0__:lab:expire:demo
 message: expired
 ~~~
 
-So với keyevent:
+Compared with keyevent:
 
 ~~~text
 keyevent:
@@ -333,229 +333,229 @@ keyspace:
   message = expired
 ~~~
 
-Đây là hai cách biểu diễn **cùng loại sự kiện**, không phải hai thao tác hết hạn độc lập. Nếu bật `KEx` và subscribe cả hai, listener có thể nhận **hai notification đại diện cho cùng một lần xóa**. Không đếm chúng thành hai key đã hết hạn.
+These are two representations of the **same event type**, not two independent expirations. If `KEx` is enabled and you subscribe to both, the listener can receive **two notifications representing a single deletion**. Do not count them as two expired keys.
 
-## 11. Các tên sự kiện dễ nhầm: expire, expired, del, evicted
+## 11. Easily confused event names: expire, expired, del, evicted
 
-Những tên gần giống nhau nhưng **thời điểm và nguyên nhân khác nhau**:
+Similar-looking names with **different triggers and timing**:
 
-| Sự kiện | Khi nào phát sinh theo ngữ nghĩa Redis | Có tương đương `expired`? |
+| Event | When emitted per Redis semantics | Equivalent to `expired`? |
 |---|---|---|
-| `expire` | Khi lệnh đặt/thay TTL thành công theo nhóm sự kiện thao tác key | **Không** |
-| `expired` | Khi Redis xóa key do thời hạn hết hiệu lực | **Có** |
-| `del` | Khi key bị xóa bởi thao tác xóa tương ứng, ví dụ `DEL` | **Không** |
-| `evicted` | Khi key bị loại do chính sách eviction dưới áp lực bộ nhớ | **Không** |
+| `expire` | When a TTL is set/updated via generic key operations | **No** |
+| `expired` | When Redis deletes a key because its TTL elapsed | **Yes** |
+| `del` | When a key is deleted by a deletion operation, e.g., `DEL` | **No** |
+| `evicted` | When a key is reclaimed by an eviction policy under memory pressure | **No** |
 
-Ví dụ:
+Example:
 
 ~~~redis
 SET lab:expire:events value
 EXPIRE lab:expire:events 10
 ~~~
 
-Việc `EXPIRE` **đặt deadline** không có nghĩa key đã bị xóa. Một subscriber chỉ nghe `expired` sẽ không coi sự kiện `expire` là “key hết hạn”.
+`EXPIRE` **sets the deadline**; it does not mean the key was deleted. A subscriber listening only for `expired` will not treat `expire` as "key expired".
 
 ~~~redis
 DEL lab:expire:events
 ~~~
 
-Lệnh trên chủ động xóa key và thường tạo sự kiện `del` khi loại notification tương ứng được bật, không phải `expired`.
+This explicitly deletes the key and emits `del` when generic notifications are enabled, not `expired`.
 
-### EXPIRE với thời gian không dương
+### EXPIRE with non-positive duration
 
-Khi yêu cầu expiry đã đến hoặc trong quá khứ (ví dụ TTL không dương), Redis có thể **xóa key ngay**, và theo tài liệu Redis loại thông báo tương ứng là `del` chứ không phải `expired`. Vì vậy:
+When an expiration request is already due or in the past (e.g., non-positive TTL), Redis can **delete the key immediately**, and per Redis documentation the emitted notification is `del` rather than `expired`. Therefore:
 
 ~~~redis
 EXPIRE lab:expire:events 0
 ~~~
 
-không phải cách đáng tin để “ép Redis gửi `expired` ngay lập tức”. Các thao tác deadline trong quá khứ cần được xử lý như một trường hợp xóa tức thời có semantics riêng.
+is not a reliable trick to "force Redis to emit `expired` right now". Past-deadline operations must be treated as immediate deletions with distinct semantics.
 
-## 12. Những cách khiến key không tạo expired event
+## 12. Ways a key might never emit an expired event
 
-Key có thể đã từng có TTL nhưng về sau **không phát `expired`** vì:
+A key that once had a TTL may later **never emit `expired`** because:
 
-1. `DEL` hoặc `UNLINK` đã xóa key trước deadline.
-2. `PERSIST` đã gỡ TTL nên key không còn deadline.
-3. `SET` ghi đè một String key mà không giữ TTL theo ngữ nghĩa tương ứng.
-4. `EXPIRE`/`PEXPIRE` được gọi lại làm thay đổi deadline.
-5. Redis loại key do eviction trước khi nó hết hạn.
-6. Instance bị restart/failover, event đã phát khi subscriber offline, hoặc node khác sở hữu key.
-7. Notifications chưa bật hoặc caller subscribe sai loại channel, DB, node.
+1. `DEL` or `UNLINK` deleted the key before the deadline.
+2. `PERSIST` stripped the TTL so the key no longer expires.
+3. `SET` overwrote a String key without retaining the TTL per command semantics.
+4. `EXPIRE`/`PEXPIRE` was called again, extending the deadline.
+5. Redis evicted the key under memory pressure before expiration.
+6. The instance restarted/failed over, the event fired while the subscriber was offline, or another node owned the key.
+7. Notifications were disabled or the caller subscribed to the wrong channel type, DB, or node.
 
-Không nhận được `expired` **không chứng minh** rằng key vẫn còn tồn tại; cũng không chứng minh deadline chưa đến.
+Receiving no `expired` event **does not prove** the key still exists; nor does it prove the deadline hasn't passed.
 
-### Khi overwrite reset TTL
+### When overwrite resets TTL
 
 ~~~redis
 SET lab:expire:reset old EX 10
 SET lab:expire:reset new
 TTL lab:expire:reset
-# -1 nếu key tồn tại mà không còn expiry
+# -1 if the key exists with no expiry
 ~~~
 
-Ứng dụng cần kiểm tra contract của lệnh ghi, đặc biệt khi sử dụng `SET ... KEEPTTL` hoặc những thao tác cập nhật cấu trúc giữ lại TTL. Đừng thiết kế listener mặc định key chắc chắn sẽ hết hạn nếu luồng khác có thể gỡ hoặc gia hạn TTL.
+Applications must inspect write-command contracts, especially `SET ... KEEPTTL` or update paths that preserve TTLs. Never design listeners assuming a key will definitely expire if other writers can clear or extend its TTL.
 
-## 13. TTL áp dụng cho key, không phải tất cả field/member độc lập
+## 13. TTL applies to the key, not independently to every field/member
 
-Ví dụ:
+Example:
 
 ~~~redis
 HSET lab:expire:hash a 1 b 2
 EXPIRE lab:expire:hash 60
 ~~~
 
-Đây là **TTL của cả Hash key**, nên hết hạn sẽ làm cả cấu trúc biến mất. Tương tự, Redis Streams/List/Set được gắn `EXPIRE` ở cấp key thì toàn bộ key bị hết hạn.
+This sets the **TTL of the entire Hash key**, so expiration removes the entire structure. Likewise, attaching `EXPIRE` at the key level on Streams/Lists/Sets expires the entire key.
 
-Một số phiên bản Redis mới hỗ trợ **expiration ở mức field của Hash** với tập lệnh riêng; không suy rằng keyspace notification `__keyevent@0__:expired` cho cả key là hợp đồng tương đương với sự kiện hết hạn của từng field. Muốn dùng field-level TTL hoặc notifications chuyên biệt, phải xác minh phiên bản và ngữ nghĩa từng lệnh.
+Certain newer Redis versions support **field-level expiration on Hashes** via dedicated commands; do not assume `__keyevent@0__:expired` for whole keys shares the exact contract of individual field expirations. Check your exact version and command semantics before using field-level TTLs or specialized notifications.
 
-### Trường hợp tài liệu JSON
+### JSON documents
 
-Nếu Redis có RedisJSON và một tài liệu JSON được lưu ở key có TTL, `expired` vẫn là sự kiện hết hạn **key Redis**. Nó không chứa JSONPath của field đã mất hay bản chụp giá trị trước khi xóa.
+If Redis runs RedisJSON and a JSON document sits in a key with a TTL, `expired` is still the expiration of the **Redis key**. It contains neither JSONPaths of removed fields nor a snapshot of the pre-deletion value.
 
-## 14. Sự kiện expired chỉ cho biết tên key, không chứa value đã mất
+## 14. Expired events carry only the key name, not the lost value
 
-Khi subscriber keyevent nhận:
+When a keyevent subscriber receives:
 
 ~~~text
 __keyevent@0__:expired
 lab:session:demo
 ~~~
 
-value của key có thể **đã bị xóa**:
+the key's value may **already be deleted**:
 
 ~~~redis
 GET lab:session:demo
 # (nil)
 ~~~
 
-Không thể suy ra:
+You cannot determine:
 
-- Chủ sở hữu phiên đăng nhập là ai, nếu thông tin đó chỉ nằm trong value đã xóa.
-- Lý do nghiệp vụ hết hạn, nếu không có metadata khác.
-- Thời điểm deadline chính xác của key, nếu chỉ nhìn thời gian nhận message.
-- Giá trị trước khi key bị xóa, vì payload không chứa snapshot value.
+- Who owned the session, if that info lived only inside the deleted value.
+- The business reason for expiration, without separate metadata.
+- The key's exact deadline, merely from the message receipt timestamp.
+- The pre-deletion value, because payloads contain no value snapshot.
 
-Nếu ứng dụng muốn làm việc dựa trên metadata, có thể:
+If the application needs metadata to act, you can:
 
-- Lưu dữ liệu có thẩm quyền bên ngoài key tự hết hạn.
-- Ghi một record sự kiện bền vững trước deadline, kèm thông tin cần xử lý.
-- Sử dụng tên key có cấu trúc **không lộ PII** để xác định loại resource, nhưng không coi đây là thay thế đầy đủ cho database.
-- Dùng một mô hình scheduler/queue khác khi phải đọc payload và retry.
+- Store authoritative data outside the self-expiring key.
+- Persist a durable event record with required processing info before the deadline.
+- Use structured **PII-free** key names to identify resource types, without treating them as a database substitute.
+- Use another scheduler/queue model whenever payloads must be read and retried.
 
-**Không nhét email, token, số điện thoại hoặc thông tin nhạy cảm vào tên key** chỉ để listener đọc được từ `expired`.
+**Never pack emails, tokens, phone numbers, or sensitive info into key names** just so listeners can read them from `expired`.
 
-## 15. Pub/Sub là giao hàng best-effort, không có replay
+## 15. Pub/Sub is best-effort delivery with no replay
 
-Redis Pub/Sub truyền message tới client đang subscribe và kết nối phù hợp **tại thời điểm phát**. Với một subscriber:
-
-~~~text
-T0: key hết hạn, Redis phát expired
-T1: subscriber mất mạng
-T2: subscriber kết nối lại
-~~~
-
-Nếu subscriber không online lúc message được phát, Redis không giữ message đó trong Pub/Sub để giao lại như một hàng đợi bền vững.
-
-Đặc điểm:
-
-- Không có **consumer group**, **ack**, **pending list** hay **redelivery** mặc định.
-- Không đọc lại lịch sử bằng một cursor như Redis Streams.
-- Không có đảm bảo giao chính xác một lần.
-- Một subscriber xử lý chậm có thể bị ảnh hưởng bởi buffers, output limits hoặc disconnect.
-- Khi listener restart, khoảng thời gian bị gián đoạn có thể có event đã biến mất vĩnh viễn khỏi kênh.
-
-Redis mô tả ngữ nghĩa truyền Pub/Sub theo hướng **at-most-once**: message đã phát không được lưu lại để gửi lại cho client. Do đó, dù TTL chính xác tuyệt đối, notification vẫn **không** thể thay thế scheduler có retry/ack trong các quy trình quan trọng.
-
-## 16. Phân biệt “event đến muộn” và “event bị mất”
-
-Hai hiện tượng thường bị gộp thành “Redis không hoạt động”:
-
-**Đến muộn:**
+Redis Pub/Sub delivers messages to matching, connected subscribers **at emission time**. For a subscriber:
 
 ~~~text
-deadline: 10:00:00
-key bị Redis xóa: 10:00:03
-listener nhận: 10:00:03.010
+T0: key expires, Redis emits expired
+T1: subscriber loses network
+T2: subscriber reconnects
 ~~~
 
-Subscriber có thể nhìn thấy message, nhưng thời điểm event **trễ** so với deadline.
+If the subscriber wasn't online at emission time, Redis does not hold the message in Pub/Sub for redelivery like a durable queue.
 
-**Bị mất đối với subscriber:**
+Characteristics:
+
+- No built-in **consumer groups**, **ACKs**, **pending lists**, or **redelivery**.
+- No cursor-based history reading like Redis Streams.
+- No exactly-once delivery guarantee.
+- Slow subscribers risk buffer buildup, output limits, or disconnects.
+- Across listener restarts, events fired during the gap can be permanently lost from the channel.
+
+Redis describes Pub/Sub delivery semantics as **at-most-once**: emitted messages are not saved for redelivery. Thus, even if TTLs were infinitely precise, notifications still **cannot** replace retry/ACK schedulers in critical workflows.
+
+## 16. Distinguishing "late event" from "lost event"
+
+Two phenomena often lumped together as "Redis isn't working":
+
+**Delayed:**
 
 ~~~text
 deadline: 10:00:00
-Redis xóa và phát: 10:00:01
-subscriber disconnect: 09:59:59..10:00:05
-subscriber reconnect: 10:00:05
+key deleted by Redis: 10:00:03
+listener receives: 10:00:03.010
 ~~~
 
-Không có replay. Subscriber không thể hỏi “gửi lại mọi expired từ 10:00 đến 10:05” bằng `SUBSCRIBE`.
+The subscriber sees the message, only **late** relative to the deadline.
 
-### Chẩn đoán phải hỏi đúng câu
+**Lost to the subscriber:**
 
-- Notifications có được cấu hình **trước khi key hết hạn**?
-- Key có thực sự bị Redis xóa do expiration, hay bị `DEL`/eviction?
-- Subscriber có online đúng thời điểm và đúng node không?
-- Redis có bị quá tải, khiến active expiration đến muộn?
-- Key có bị gia hạn TTL hoặc làm mất TTL không?
+~~~text
+deadline: 10:00:00
+Redis deletes and emits: 10:00:01
+subscriber disconnected: 09:59:59..10:00:05
+subscriber reconnects: 10:00:05
+~~~
 
-Chỉ so timestamp của `SET EX` và callback Java là chưa đủ để phân loại nguyên nhân.
+No replay. The subscriber cannot ask `SUBSCRIBE` to "resend every expired between 10:00 and 10:05".
 
-## 17. Sự kiện phát ra không nhất thiết theo thứ tự deadline
+### Diagnostics must ask the right questions
 
-Ví dụ:
+- Were notifications configured **before the key expired**?
+- Was the key actually deleted due to expiration, or via `DEL`/eviction?
+- Was the subscriber online at the right time and on the right node?
+- Was Redis overloaded, delaying active expiration?
+- Was the key's TTL extended or stripped?
+
+Merely comparing `SET EX` timestamps with Java callback times is insufficient to pinpoint the cause.
+
+## 17. Events are not necessarily emitted in deadline order
+
+Example:
 
 ~~~text
 Key A: deadline 10:00:00.000
 Key B: deadline 10:00:00.100
 ~~~
 
-Nếu Redis phát hiện B theo thao tác truy cập rồi mới phát hiện A trong active expiration, subscriber có thể quan sát **B trước A** dù A có deadline sớm hơn.
+If Redis catches B via a client read before catching A in active expiration, subscribers can observe **B before A** even though A had the earlier deadline.
 
-Vì thế, không dùng thứ tự `expired` để:
+Hence, never use `expired` order to:
 
-- Cấp số thứ tự đơn hàng.
-- Kết luận A luôn hết hạn trước B trong một lịch trình có kiểm toán.
-- Chứng minh một giao dịch đã phải được xử lý theo thứ tự nghiệp vụ.
-- Đồng bộ trạng thái giữa hai shard theo một total order.
+- Assign order sequence numbers.
+- Conclude A always expired before B in an auditable schedule.
+- Prove transactions processed in business order.
+- Synchronize state across shards under a total order.
 
-Nếu cần thứ tự chính xác, lưu **deadline và sequence nghiệp vụ** ở một nguồn có thẩm quyền, rồi worker quyết định theo quy tắc có thể kiểm tra.
+If strict ordering matters, store **business deadlines and sequences** in an authoritative source and let workers enforce auditable rules.
 
-## 18. Khi có nhiều key hết hạn cùng lúc
+## 18. When many keys expire at the same time
 
-Ứng dụng có thể tạo nhiều key cùng TTL:
+Applications may create bursts of keys sharing the same TTL:
 
 ~~~text
-Mỗi giây: 50.000 session keys có EX 3600
-Đúng 1 giờ sau: lượng lớn key tới deadline gần nhau
+Every second: 50,000 session keys with EX 3600
+Exactly 1 hour later: huge batch hits deadline together
 ~~~
 
-Redis có thể phải xử lý lượng expiration lớn. Active expiration tiêu tốn CPU và các notification cũng làm tăng công việc Pub/Sub. Nếu hàng chục nghìn subscriber đều nghe một pattern rộng, cần tính thêm chi phí phân phát message và buffer từng client.
+Redis may face heavy expiration work. Active expiration consumes CPU and notifications add Pub/Sub load. If tens of thousands of subscribers match a broad pattern, factor in delivery cost and per-client buffers.
 
-### Không tối ưu bằng cách nghe mọi event mặc định
+### Do not optimize by listening to everything by default
 
 ~~~redis
 CONFIG SET notify-keyspace-events KEA
 ~~~
 
-Đây là một ví dụ cấu hình **rộng** trong những phiên bản hỗ trợ, không phải lựa chọn mặc định tốt cho production. Nếu chỉ cần expired keyevent thì `Ex` thường đủ, rẻ và rõ hơn.
+This is a **broad** example configuration on supported versions, not a good production default. When only expired keyevents are needed, `Ex` is typically sufficient, cheaper, and clearer.
 
-Hệ thống cần đánh giá:
+Evaluate:
 
-1. Số lượng key hết hạn/giây trong giờ cao điểm.
-2. Số subscriber nghe mỗi loại event.
-3. CPU, memory của Redis, output buffer và network.
-4. Độ trễ callback Java và sức chứa queue xử lý.
-5. Mức độ mất sự kiện chấp nhận được nếu subscriber overload.
+1. Expiring keys per second at peak.
+2. Subscriber count per event type.
+3. Redis CPU, memory, output buffers, and network.
+4. Java callback latency and processing queue capacity.
+5. Acceptable event-loss tolerance if subscribers overload.
 
-Notification là công cụ quan sát hữu ích, nhưng bật quá rộng có thể tăng tải khi hệ thống vốn đang gặp áp lực.
+Notifications are great for observability, but overly broad settings add load right when the system is under pressure.
 
-## 19. Redis Cluster: notification gắn với từng node
+## 19. Redis Cluster: notifications are node-local
 
-Redis Cluster chia key theo **hash slot**. Keyspace notifications **không được phát như một luồng toàn cục được tự động gom từ mọi node** để một subscriber trên một node thấy hết.
+Redis Cluster partitions keys by **hash slot**. Keyspace notifications **are not emitted as an automatically aggregated cluster-wide stream** visible from a single node.
 
-Ví dụ:
+Example:
 
 ~~~text
 Redis Cluster
@@ -564,152 +564,152 @@ Redis Cluster
    node C: session:{tenant3}:...
 ~~~
 
-Nếu listener subscribe `__keyevent@0__:expired` chỉ tại node A, nó **không thể mặc định** nhận sự kiện hết hạn xảy ra trên B và C.
+If a listener subscribes to `__keyevent@0__:expired` only on node A, it **will not automatically** receive expirations happening on B and C.
 
-### Thiết kế subscriber trong Cluster
+### Designing subscribers in Cluster
 
-- Xác định node primary chịu trách nhiệm các slot/keys cần quan sát.
-- Thiết lập subscription phù hợp tới những node có trách nhiệm, không chỉ một endpoint tùy ý.
-- Theo dõi topology, reshard và failover; xử lý reconnect và thay đổi node.
-- Giữ cấu hình notify-keyspace-events tương thích trên các node cần theo dõi.
-- Chấp nhận rằng **thời gian đổi topology có thể tạo khoảng trống quan sát** vì Pub/Sub không replay.
+- Identify primary nodes owning the slots/keys of interest.
+- Establish subscriptions to all responsible nodes, not one arbitrary endpoint.
+- Monitor topology, resharding, and failovers; handle reconnects and node shifts.
+- Keep compatible `notify-keyspace-events` configs across all monitored nodes.
+- Accept that **topology transitions can leave observation gaps** because Pub/Sub has no replay.
 
-Sharded Pub/Sub trên Redis Cluster là một cơ chế Pub/Sub chuyên biệt khác; **không** được suy luận rằng các keyspace notifications thông thường tự chuyển thành một hệ thông báo hết hạn hợp nhất/chuyển tiếp theo shard để dùng như lịch toàn cụm.
+Sharded Pub/Sub in Redis Cluster is a separate specialized Pub/Sub feature; **do not** infer that standard keyspace notifications automatically convert into a unified/sharded expiration stream suitable as a cluster-wide timer.
 
-## 20. Replication, primary và failover
+## 20. Replication, primary, and failover
 
-Redis replication thường **bất đồng bộ**. Primary chịu trách nhiệm điều phối expiration của dữ liệu, và replicas có các quy tắc riêng để giữ tính nhất quán khi nhận thay đổi/expiration.
+Redis replication is normally **asynchronous**. The primary orchestrates data expiration, while replicas follow specific rules to maintain consistency upon receiving mutations/expirations.
 
-Trong một số phiên bản và cấu hình, thông báo `expired` được phát trên node thực hiện expiration; một subscriber gắn replica **không nên giả định** sẽ nhìn thấy bộ sự kiện giống primary chỉ vì replica có cùng key.
+Depending on version and configuration, `expired` notifications are emitted on the node executing expiration; a subscriber attached to a replica **must not assume** it observes the identical event stream as the primary just because the replica holds the keys.
 
-Khi failover:
-
-~~~text
-primary A        -> phát expired trước khi failover
-replica B        -> được nâng thành primary
-listener         -> reconnect chậm / vẫn nghe A
-~~~
-
-Kết quả có thể là mất notification quan trọng đối với subscriber, trong khi trạng thái keyspace sau failover còn phụ thuộc mức replication/persistence.
-
-**Không hứa rằng subscriber gắn “một Redis endpoint” sẽ nhận đầy đủ mọi `expired`**. Phải kiểm tra hành vi trong deployment mục tiêu, thiết kế reconnect/topology handling và giữ một nguồn dữ liệu khác cho hành động cần bảo đảm.
-
-## 21. Redis restart và dữ liệu đã quá hạn trong thời gian offline
-
-Giả sử Redis được cấu hình lưu bền, có một key với deadline 10:00:00:
+During failover:
 
 ~~~text
-09:59:00   Redis lưu key có TTL.
-09:59:30   Redis dừng.
-10:00:00   Deadline qua khi Redis không hoạt động.
-10:02:00   Redis khởi động lại từ dữ liệu persistence.
+primary A        -> emits expired right before failover
+replica B        -> promoted to primary
+listener         -> slow to reconnect / still attached to A
 ~~~
 
-Redis phải tái đánh giá key đã quá hạn trong quá trình khôi phục/vận hành. Nhưng một listener Pub/Sub không thể dựa vào tình huống này để chắc chắn nhận **một** sự kiện `expired` cho mỗi key từng vượt deadline khi server offline.
+Critical notifications can be missed by the subscriber, while post-failover keyspace state also depends on replication/persistence depth.
 
-### Điều gì có thể xảy ra?
+**Never promise that subscribing to "a single Redis endpoint" receives every `expired` event.** Verify behavior in your target deployment, design topology/reconnect handling, and back critical actions with an independent data source.
 
-- Key đã quá hạn không còn hợp lệ khi Redis trở lại.
-- Redis có thể loại dữ liệu quá hạn trong quá trình nạp/kiểm tra.
-- Listener thường đang disconnect hoặc chưa subscribe lúc server chưa hoạt động.
-- Notification Pub/Sub không được persistence như một nhật ký sự kiện để phát bù.
+## 21. Redis restarts and keys expiring while offline
 
-Vì vậy, với một workflow cần hành động sau deadline, phải có **cơ chế đối soát khi startup/reconnect** từ deadline có thẩm quyền, thay vì hỏi Redis “hãy replay các expired event đã xảy ra khi offline”.
+Suppose Redis uses persistence and holds a key expiring at 10:00:00:
 
-## 22. Pub/Sub notification khác Redis Streams
+~~~text
+09:59:00   Redis stores key with TTL.
+09:59:30   Redis stops.
+10:00:00   Deadline passes while Redis is down.
+10:02:00   Redis restarts from persisted data.
+~~~
 
-Hai cơ chế đều có thể chuyển thông tin tới ứng dụng, nhưng hợp đồng rất khác:
+Redis re-evaluates expired keys during recovery/operation. Yet a Pub/Sub listener cannot rely on this to guarantee receiving **one** `expired` event for every key that passed its deadline while offline.
 
-| Tiêu chí | Keyspace notifications + Pub/Sub | Redis Streams |
+### What can happen?
+
+- Already-expired keys are invalid when Redis returns.
+- Redis may purge expired entries during loading/checking.
+- Listeners are usually disconnected or unsubscribed while the server is down.
+- Pub/Sub notifications are not persisted as an event log for backfill.
+
+Consequently, workflows requiring post-deadline actions need **startup/reconnect reconciliation** against authoritative deadlines rather than asking Redis to "replay expired events from downtime".
+
+## 22. Pub/Sub notifications differ from Redis Streams
+
+Both mechanisms deliver info to applications, yet their contracts differ sharply:
+
+| Criterion | Keyspace notifications + Pub/Sub | Redis Streams |
 |---|---|---|
-| Nguồn sự kiện | Redis tự phát khi thao tác với key | Producer chủ động `XADD` một entry |
-| Dữ liệu trong message expired | Chủ yếu tên key hoặc tên event | Field/value do producer lưu |
-| Giữ lịch sử để đọc lại | **Không** | Có, tùy retention/persistence |
-| Cursor đọc | Không | Có ID entry |
-| Consumer group, pending, ack | Không | `XREADGROUP` / `XACK` và cơ chế liên quan |
-| Đảm bảo phát đúng deadline | **Không** | Streams cũng không tự là scheduler |
-| Thích hợp | Telemetry, invalidation best-effort | Event bền hơn, retry và backfill |
-| Giới hạn | Mất event khi offline, thời điểm expiry không chính xác | Cần quản lý retention, ack, replay, idempotency |
+| Event source | Emitted automatically by Redis on key ops | Producer explicitly calls `XADD` |
+| Data in expired message | Mostly key name or event name | Application-written field/values |
+| History retained for re-reading | **No** | Yes, per retention/persistence |
+| Read cursor | No | Entry IDs |
+| Consumer groups, pending, ACK | No | `XREADGROUP` / `XACK` and related primitives |
+| Guaranteed deadline firing | **No** | Streams are not schedulers either |
+| Suitable for | Telemetry, best-effort invalidation | Durable events, retries, and backfills |
+| Limitations | Events lost offline; imprecise expiry timing | Requires managing retention, ACK, replay, idempotency |
 
-**Điểm quan trọng:** chỉ chuyển từ Pub/Sub sang Streams **không** khiến một deadline tự biến thành job đúng giờ. Nếu không có producer đáng tin để `XADD` khi tới hạn, Streams không tự sinh entry tương ứng. Phải kết hợp với nguồn deadline và worker/scheduler phù hợp.
+**Key point:** merely switching from Pub/Sub to Streams **does not** turn a deadline into an on-time job. Without a reliable producer calling `XADD` when due, Streams won't conjure entries on their own. Pair with an authoritative deadline store and worker/scheduler.
 
-### Không gọi PUBLISH để phát lại expired như thể đó là thật
+### Never call PUBLISH to fake missing expired events
 
-Nếu ứng dụng lỡ một sự kiện, việc tự `PUBLISH __keyevent@0__:expired key` sau reconnect có thể gây nhầm giữa **notification Redis phát thật** và message ứng dụng tự tạo. Nếu cần sự kiện nghiệp vụ đáng tin, hãy dùng channel/Stream và schema sự kiện **riêng** do ứng dụng sở hữu.
+If an application misses an event, manually calling `PUBLISH __keyevent@0__:expired key` after reconnecting confuses **authentic Redis notifications** with synthetic app messages. If reliable business events are needed, use a **dedicated** application-owned channel/Stream and event schema.
 
-## 23. Đối chiếu với client-side caching và invalidation
+## 23. Comparison with client-side caching and invalidation
 
-Redis có cơ chế **client-side caching với CLIENT TRACKING**, cho phép server gửi tín hiệu invalidation tới client đang cache key. Mục đích là giảm nguy cơ dùng cache local cũ sau khi key thay đổi.
+Redis offers **server-assisted client-side caching with CLIENT TRACKING**, letting the server send invalidation signals to clients caching keys. Its goal is reducing stale local caches after key mutations.
 
-Đừng nhầm:
+Do not confuse:
 
 ~~~text
 Keyspace notification:
     __keyevent@0__:expired
 
 Client tracking invalidation:
-    thông báo cho những key mà client tracking quan tâm
+    notifications for keys tracked by client tracking
 ~~~
 
-Chúng có **mô hình đăng ký, payload, kết nối và chính sách khác nhau**. Bật `notify-keyspace-events Ex` không mặc nhiên bật tracking cho client; bật tracking cũng không biến `expired` thành một lịch sử sự kiện bền vững.
+They have **different registration models, payloads, connections, and policies**. Setting `notify-keyspace-events Ex` does not enable client tracking; enabling tracking does not turn `expired` into a durable event history.
 
-Khi ứng dụng vừa dùng local cache vừa nghe expiration, cần thiết kế:
+When combining local caches with expiration listening, design:
 
-- Invalidation của local cache theo hợp đồng tracking.
-- TTL local bảo vệ khi tracking bị gián đoạn.
-- Quy tắc reset/rebuild cache sau reconnect.
-- Không dựa vào một expired event để chứng minh mọi cache client đã được làm sạch.
+- Local cache invalidation per the tracking contract.
+- Local safety TTLs when tracking is interrupted.
+- Cache reset/rebuild rules on reconnect.
+- Never relying on a single `expired` event as proof all client caches are clean.
 
-## 24. Khi nào expired notifications phù hợp?
+## 24. When are expired notifications appropriate?
 
-Các use case phù hợp thường có đặc điểm **mất một vài event không làm mất tính đúng đắn của hệ thống**:
+Suitable use cases share the trait that **missing a few events does not break system correctness**:
 
-1. **Quan sát và đo lường best-effort:** dashboard thống kê key được Redis dọn, với ghi chú số liệu không đầy đủ tuyệt đối.
-2. **Gợi ý làm sạch cache phụ:** một notification nhắc dịch vụ kiểm tra lại cache, nhưng còn cơ chế TTL hoặc đối soát.
-3. **Thông báo giao diện không quan trọng:** cập nhật trạng thái UI sớm hơn, trong khi các request đọc trạng thái thật vẫn kiểm tra nguồn có thẩm quyền.
-4. **Tối ưu hóa bổ sung:** nếu nhận event thì làm sớm, nếu không nhận vẫn có một scheduler/cleanup định kỳ khác.
+1. **Best-effort observability and metrics:** dashboards counting keys cleaned by Redis, noting counts are approximate.
+2. **Secondary cache-cleanup hints:** notifications prompting services to recheck caches that already have TTLs or reconciliation.
+3. **Non-critical UI updates:** updating UI states sooner while actual reads still validate against the authoritative source.
+4. **Opportunistic optimization:** act early if the event arrives, while a periodic scheduler/cleanup covers missed ones.
 
-Ví dụ session:
+Session example:
 
 ~~~text
-Redis session key hết hạn
+Redis session key expires
        |
        +--> Expired event -> WebSocket "session may be expired"
        |
-       +--> Request API tiếp theo phải tự kiểm tra session/expiry
+       +--> Next API request must verify session/expiry itself
 ~~~
 
-Không dùng thông báo này làm nguồn duy nhất để **thu hồi quyền truy cập**. Middleware xác thực phải từ chối session quá hạn khi xử lý request, ngay cả nếu không có subscriber nào online.
+Never use this notification as the sole trigger to **revoke access**. Auth middleware must reject expired sessions on every request even if zero subscribers are online.
 
-## 25. Khi nào không nên dùng expired event làm trigger chính?
+## 25. When should expired events NOT be the primary trigger?
 
-Không nên dùng duy nhất `expired` cho những hành động có hệ quả bền vững:
+Never rely solely on `expired` for durable business effects:
 
-- Thu tiền hoặc hoàn tiền vào một deadline.
-- Chuyển trạng thái đơn hàng sang “hủy” mà hệ thống cần audit chính xác.
-- Giao lại công việc cho worker khác sau lease timeout nếu bỏ lỡ một lần sẽ làm mất job.
-- Thực hiện nghĩa vụ tuân thủ với thời gian xử lý nghiêm ngặt.
-- Gửi email bắt buộc và yêu cầu retry/ack.
-- Xóa dữ liệu khỏi nhiều hệ thống cần xác nhận hoàn tất.
-- Ghi ledger hoặc quyết định ownership của tài nguyên có giá trị cao.
+- Charging or refunding money at a deadline.
+- Transitioning orders to "cancelled" needing strict audit trails.
+- Reassigning work after lease timeouts if missing once loses the job.
+- Fulfilling strict compliance obligations with tight SLAs.
+- Sending mandatory emails requiring retries/ACKs.
+- Deleting data across multiple systems needing completion confirmation.
+- Writing ledgers or deciding ownership of high-value resources.
 
-### Vì sao TTL không đủ?
+### Why isn't TTL enough?
 
-Một key không còn hiệu lực trong Redis chỉ là **trạng thái bộ nhớ/cache**. Nó không phải một cam kết rằng:
+An invalid Redis key is merely **cache/memory state**. It does not guarantee:
 
 ~~~text
-deadline đã xảy ra
-  => subscriber đã nhận event
-  => business worker xử lý thành công
-  => database đã commit
-  => side effect được audit
+deadline arrived
+  => subscriber received event
+  => business worker succeeded
+  => database committed
+  => side effect audited
 ~~~
 
-Chuỗi suy luận này **không được Redis Pub/Sub bảo đảm**.
+This chain **is not guaranteed by Redis Pub/Sub**.
 
-## 26. Thiết kế deadline có thẩm quyền
+## 26. Designing authoritative deadlines
 
-Khi deadline quan trọng, lưu nó như **dữ liệu nghiệp vụ**:
+When deadlines matter, store them as **business data**:
 
 ~~~json
 {
@@ -720,45 +720,45 @@ Khi deadline quan trọng, lưu nó như **dữ liệu nghiệp vụ**:
 }
 ~~~
 
-Nguồn dữ liệu có thể là một database có transaction, đồng bộ với Redis tùy mô hình ứng dụng.
+The source of truth can be a transactional database, synced with Redis per your application model.
 
-Khi một API cần quyết định reservation còn hợp lệ:
+When an API checks whether a reservation is still valid:
 
 ~~~text
 if now >= expiresAt and status == PENDING:
-    từ chối hành động không còn hợp lệ
+    reject invalid action
 ~~~
 
-Kiểm tra này không phải hệ thống scheduler hoàn chỉnh, nhưng **không phụ thuộc listener expired đã nhận message hay chưa**.
+This check is not a full scheduler, yet **never depends on whether an `expired` listener received a message**.
 
-### Dùng Redis TTL làm cache/guard
+### Using Redis TTL as cache/guard
 
-Redis vẫn có ích:
+Redis remains helpful for:
 
-- Cache reservation đang có hiệu lực để giảm tải database.
-- Tự dọn key quá hạn.
-- Giữ session ngắn hoặc token tạm thời.
-- Phát notification best-effort để UI phản hồi sớm.
+- Caching active reservations to reduce database load.
+- Auto-cleaning expired keys.
+- Holding short-lived sessions or temporary tokens.
+- Emitting best-effort notifications for snappy UI updates.
 
-Deadline nghiệp vụ cần được xử lý theo nguồn có thẩm quyền và chính sách consistency đã chọn.
+Business deadlines must follow the authoritative source and chosen consistency policy.
 
-## 27. Scheduler với Sorted Set: ZSET theo deadline
+## 27. Scheduler with Sorted Sets: ZSET by deadline
 
-Khi muốn biết **những job đã tới hạn**, có thể dùng Sorted Set:
+To find **jobs whose deadline has arrived**, use a Sorted Set:
 
 ~~~text
 Key: schedule:reservation:deadlines
 Member: reservationId
-Score: expiresAt theo Unix milliseconds
+Score: expiresAt in Unix milliseconds
 ~~~
 
-Thêm một job ví dụ:
+Adding an example job:
 
 ~~~redis
 ZADD lab:schedule:deadlines 1795947300000 r-102
 ~~~
 
-Điểm mạnh: score biểu diễn deadline, nên worker có thể hỏi những entry có score **không vượt quá thời gian hiện tại**. Giá trị timestamp ở ví dụ chỉ là số minh họa; ứng dụng thực cần tính mốc Unix milliseconds từ chính deadline của job, không copy nguyên số này làm mốc hiện tại.
+Strength: the score represents the deadline, so workers can query entries with scores **at or below current time**. The timestamp in the example is illustrative; real applications must compute Unix milliseconds from each job's actual deadline rather than copying this literal number.
 
 Pseudocode:
 
@@ -769,66 +769,66 @@ for job in due:
     claim/process/ack with controlled state
 ~~~
 
-### Vì sao ZSET không tự là queue bền vững?
+### Why isn't a ZSET a durable queue on its own?
 
-Nếu hai worker cùng `ZRANGEBYSCORE`, chúng có thể cùng thấy một member. Nếu worker gọi `ZREM` trước khi xử lý rồi chết, job có thể mất khỏi lịch. Nếu xử lý rồi mới `ZREM` và chết giữa hai bước, job có thể bị xử lý hai lần.
+If two workers run `ZRANGEBYSCORE` concurrently, both see the same member. If a worker calls `ZREM` before processing and crashes, the job vanishes from the schedule. If it processes first and crashes before `ZREM`, the job can run twice.
 
-Vì vậy cần:
+Therefore you need:
 
-- **Atomic claim** hoặc chuyển job sang trạng thái processing bằng script/transaction phù hợp.
-- Lease có thời hạn, reclaim khi worker chết và retry có backoff.
-- Idempotency khi thực hiện side effect.
-- Lưu payload và deadline trong nguồn bền vững; ZSET có thể chỉ là một index nhanh.
-- Chính sách persistence/replication, observability và cơ chế phục hồi.
+- **Atomic claim** or transitioning the job to processing state via an appropriate script/transaction.
+- Expiring leases, reclaiming dead workers' jobs, and backoff retries.
+- Idempotency on side effects.
+- Storing payloads and deadlines in a durable source; ZSET acts merely as a fast index.
+- Persistence/replication policies, observability, and recovery paths.
 
-**ZSET cung cấp cách truy vấn deadline; không tự giải quyết hoàn tất, ack và exactly-once.**
+**ZSET lets you query deadlines; it does not solve completion, ACKs, or exactly-once on its own.**
 
-## 28. Kết hợp ZSET và Redis Streams
+## 28. Combining ZSET and Redis Streams
 
-Một thiết kế nâng cao:
+An advanced design:
 
 ~~~mermaid
 flowchart LR
     A["DB: job + expiresAt"] --> B["ZSET: deadline index"]
-    B --> C["Scheduler: tìm job đến hạn"]
-    C --> D["Claim có kiểm soát"]
-    D --> E["XADD job event vào Stream"]
+    B --> C["Scheduler: find due jobs"]
+    C --> D["Controlled claim"]
+    D --> E["XADD job event to Stream"]
     E --> F["Consumer group"]
-    F --> G["Xử lý idempotent"]
-    G --> H["Commit trạng thái + ACK"]
-    A --> I["Job reconciliation khi restart"]
+    F --> G["Idempotent processing"]
+    G --> H["Commit state + ACK"]
+    A --> I["Job reconciliation on restart"]
     I --> B
 ~~~
 
-Ưu điểm:
+Benefits:
 
-- ZSET hỗ trợ tìm job đến hạn.
-- Streams hỗ trợ lưu thông điệp với ID, consumer group và cơ chế ack/pending.
-- Database giữ state nghiệp vụ và deadline.
-- Worker có thể retry và đối soát khi mất kết nối.
+- ZSET finds due jobs quickly.
+- Streams store messages with IDs, consumer groups, and ACK/pending tracking.
+- The database preserves business state and deadlines.
+- Workers can retry and reconcile across disconnects.
 
-Nhưng phải thiết kế rõ **atomic boundary** khi chuyển từ ZSET sang Stream. Trong Redis Cluster, thao tác đa-key/scripting có ràng buộc cùng hash slot. Nếu database và Redis cùng tham gia, không có transaction nguyên tử xuyên hai hệ thống chỉ bằng một script Redis; cần outbox hoặc một giao thức phục hồi.
+Be sure to design the **atomic boundary** when moving from ZSET to Stream. In Redis Cluster, multi-key operations/scripts require keys in the same hash slot. Across a database and Redis, a Redis script alone cannot form a cross-system atomic transaction; use an outbox or recovery protocol.
 
-## 29. So sánh ba chiến lược theo độ tin cậy và độ chính xác
+## 29. Comparing strategies by reliability and precision
 
-| Chiến lược | Khi nào làm công việc? | Có replay? | Thích hợp |
+| Strategy | When does work run? | Replay? | Best suited for |
 |---|---|---|---|
-| `expired` Pub/Sub | Khi Redis thực sự xóa key và listener nhận được | **Không** | Gợi ý, cache cleanup best-effort |
-| Poll deadline từ ZSET | Khi worker kiểm tra và phát hiện score <= now | Tùy thiết kế claim/retry | Scheduler nhẹ cần thiết kế cẩn thận |
-| Database job table + worker/outbox | Theo deadline và chu kỳ xử lý được quản lý | Có thể, nếu lưu state/audit | Workflow quan trọng, yêu cầu phục hồi |
-| Scheduled job framework chuyên dụng | Theo cơ chế scheduling/lease của framework | Tùy framework | Công việc có retry, quota, giám sát |
+| `expired` Pub/Sub | When Redis deletes the key and the listener receives it | **No** | Hints, best-effort cache cleanup |
+| Polling deadlines from ZSET | When worker polls and finds score <= now | Depends on claim/retry design | Lightweight schedulers engineered carefully |
+| Database job table + worker/outbox | Managed deadlines and polling cycles | Yes, if state/audit stored | Critical workflows requiring recovery |
+| Dedicated scheduled job framework | Framework's scheduling/lease engine | Depends on framework | Jobs needing retries, quotas, monitoring |
 
-**Không cơ chế phân tán nào bảo đảm callback sẽ được thực thi ở chính xác một thời điểm vật lý** bất chấp downtime, network partition, scheduling pause và clock skew. Nếu yêu cầu giới hạn trễ tối đa, phải chọn kiến trúc có SLA vận hành, giám sát trễ và chiến lược xử lý vi phạm.
+**No distributed mechanism guarantees a callback runs at an exact physical instant** regardless of downtime, network partitions, GC pauses, and clock skew. When maximum delay bounds are strict, design around operational SLAs, lag monitoring, and breach-handling strategies.
 
-### Hai vai trò khác nhau của Redis TTL
+### Two distinct roles of Redis TTL
 
-**TTL như một quy tắc hợp lệ:** sau deadline, GET không còn cung cấp value như một session hợp lệ. Đây là chức năng Redis được thiết kế để hỗ trợ.
+**TTL as a validity rule:** after the deadline, `GET` no longer serves the value as a valid session. Redis is built to guarantee this.
 
-**TTL như một đồng hồ kích hoạt job:** giả định Redis sẽ phát một event đúng deadline để một worker chạy chắc chắn. Đây là điều Redis **không cam kết**.
+**TTL as a job-trigger clock:** assuming Redis fires an event right at the deadline so a worker reliably runs. Redis **does not promise this**.
 
-## 30. Java Lettuce: subscriber nghe expired trên Redis standalone
+## 30. Java Lettuce: subscriber listening for expired on standalone Redis
 
-Ví dụ Java 17+ dùng Lettuce. Cần một Redis lab đã bật `notify-keyspace-events Ex` và producer khác tạo các key `lab:expire:*` có TTL. Để tránh làm nặng Netty listener callback, message được đưa qua một **queue có giới hạn** rồi xử lý ở luồng demo.
+Java 17+ example using Lettuce. Requires a lab Redis with `notify-keyspace-events Ex` enabled and another producer creating `lab:expire:*` keys with TTLs. To keep the Netty listener callback light, messages are placed into a **bounded queue** and processed on the demo thread.
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -859,14 +859,14 @@ public class RedisExpiredListenerDemo {
                         return;
                     }
 
-                    // Callback phải nhanh, không gọi SQL/HTTP trong đây.
+                    // Callback must be fast; never run SQL/HTTP here.
                     if (!queue.offer(key)) {
-                        dropped.incrementAndGet(); // Truyền best-effort
+                        dropped.incrementAndGet(); // Best-effort delivery
                     }
                 }
             });
 
-            // Một connection Pub/Sub chuyên dụng.
+            // Dedicated Pub/Sub connection.
             connection.sync().subscribe(CHANNEL);
             System.out.println("Listening for 30 seconds...");
 
@@ -876,9 +876,9 @@ public class RedisExpiredListenerDemo {
             while (System.nanoTime() < until) {
                 String key = queue.poll(500, TimeUnit.MILLISECONDS);
                 if (key != null) {
-                    // Chỉ log một key từ prefix lab.
+                    // Log only keys matching the lab prefix.
                     System.out.println("Expired notification: " + key);
-                    // Không coi đây là trigger thanh toán/job bắt buộc.
+                    // Do not treat as a trigger for payments or mandatory jobs.
                 }
             }
 
@@ -890,36 +890,36 @@ public class RedisExpiredListenerDemo {
 }
 ~~~
 
-### Cách chạy thử
+### How to run it
 
-1. Bật `CONFIG SET notify-keyspace-events Ex` trên Redis lab.
-2. Chạy `RedisExpiredListenerDemo` để bắt đầu subscribe.
-3. Trong terminal khác, gửi:
+1. Enable `CONFIG SET notify-keyspace-events Ex` on lab Redis.
+2. Start `RedisExpiredListenerDemo` to subscribe.
+3. In another terminal, send:
 
 ~~~redis
 SET lab:expire:java-a first EX 2
 SET lab:expire:java-b second PX 2500
 ~~~
 
-4. Quan sát callback xuất hiện, có thể **không đúng** thời điểm 2.000 hoặc 2.500 ms.
-5. Thử dừng subscriber trước khi key hết hạn, rồi chạy lại sau vài giây: **không có phát bù**.
+4. Observe callbacks arriving, possibly **not** at exact 2,000 or 2,500 ms marks.
+5. Stop the subscriber before a key expires, then restart a few seconds later: **no backfill arrives**.
 
-### Những hạn chế của ví dụ
+### Limitations of this example
 
-- Demo kết nối Redis **standalone**; Cluster cần quản lý subscriptions theo node/topology.
-- `queue.offer` có thể trả false khi hàng đợi đầy; đếm `dropped` ở đây chỉ thấy **drop tại JVM**, không thấy sự kiện đã mất trước khi listener nhận.
-- Không bảo đảm queue được drain khi hết 30 giây; nó chỉ minh họa vòng đời listener.
-- Không có kết nối TLS/ACL/timeout sản xuất.
-- API Lettuce cần đối chiếu với phiên bản dependency thực tế.
-- Trong production cần reconnect handling, metrics, bounded worker pools và một cơ chế **reconciliation** nếu tác động quan trọng.
+- Connects to **standalone** Redis; Cluster requires per-node/topology subscription management.
+- `queue.offer` returns false when full; `dropped` here tracks only **JVM-side drops**, not events lost before reaching the listener.
+- Does not guarantee draining the queue when 30 seconds end; illustrates listener lifecycle only.
+- Lacks production TLS, ACLs, and timeouts.
+- Verify Lettuce APIs against your exact dependency version.
+- Production requires reconnect handling, metrics, bounded worker pools, and **reconciliation** whenever effects matter.
 
-### Vì sao callback không thực hiện thao tác nặng?
+### Why must callbacks avoid heavy operations?
 
-Nếu ngay trong `message(...)` lại gọi HTTP, SQL hoặc sleep, event loop của client có thể bị chặn, gây chậm đọc/giải mã thêm message và ảnh hưởng kết nối. Queue bounded và worker là mô hình an toàn hơn, nhưng **queue trong RAM vẫn không biến Pub/Sub thành durable messaging**.
+Running HTTP calls, SQL queries, or sleeps inside `message(...)` blocks the client's event loop, stalling reads/decoding of subsequent messages and endangering the connection. A bounded queue + worker is safer, yet **an in-RAM queue still does not make Pub/Sub durable**.
 
-## 31. Java: xác thực thời hạn bằng nguồn nghiệp vụ, không bằng callback
+## 31. Java: validating deadlines from business sources, not callbacks
 
-Ví dụ mô hình session/lease có deadline:
+Example session/lease model with a deadline:
 
 ~~~java
 import java.time.Clock;
@@ -933,22 +933,22 @@ public record Reservation(String id, Instant expiresAt, String status) {
 }
 ~~~
 
-Ứng dụng kiểm tra `expiresAt` ở nơi thích hợp khi quyết định có chấp nhận request hay không. Nếu Redis cache còn key, kiểm tra cache có thể giúp giảm round trip; nếu event `expired` không đến, **deadline vẫn có nghĩa nghiệp vụ**.
+The application checks `expiresAt` where appropriate when deciding whether to accept a request. If Redis still caches the key, caching cuts round trips; if an `expired` event never arrives, **the deadline still holds business authority**.
 
-### Clock ở đâu mới là nguồn có thẩm quyền?
+### Which clock is authoritative?
 
-Java và Redis có thể không dùng đồng hồ hoàn toàn giống nhau. Hãy xác định:
+Java and Redis might not share perfectly synchronized clocks. Decide:
 
-- Ai tạo `expiresAt`?
-- Sử dụng UTC/Unix milliseconds hay format ISO-8601 để tránh lệch múi giờ?
-- Độ lệch đồng hồ giữa service và datastore được giám sát ra sao?
-- Khi đồng hồ không tin cậy, quy tắc xử lý đúng là gì?
+- Who generates `expiresAt`?
+- Will you use UTC/Unix milliseconds or ISO-8601 to prevent timezone drift?
+- How is clock skew between services and datastores monitored?
+- When clocks are untrusted, what is the fallback rule?
 
-Không dùng `System.currentTimeMillis()` ở nhiều node chưa đồng bộ để tạo mốc thời gian cho nghiệp vụ yêu cầu độ chính xác rất cao mà thiếu chính sách clock consistency.
+Never call `System.currentTimeMillis()` across unsynchronized nodes to stamp high-precision business deadlines without a clock-consistency policy.
 
-## 32. Quan sát độ trễ event bằng deadline độc lập
+## 32. Measuring event lag with an independent deadline record
 
-Muốn đo độ lệch thời điểm, cần biết deadline dự kiến **trước khi value mất**. Ví dụ dùng một bảng/record riêng để giữ:
+To measure timing drift, you must know the expected deadline **before the value disappears**. Store a separate table/record holding:
 
 ~~~text
 keyId:        lab:expire:trial-1
@@ -957,42 +957,42 @@ deadline:     10:00:02.000 UTC
 receivedAt:   10:00:02.135 UTC
 ~~~
 
-Chênh lệch quan sát:
+Observed difference:
 
 \[
 \Delta t=t_{\mathrm{receivedAt}}-t_{\mathrm{deadline}}=135\text{ ms}.
 \]
 
-Số `135 ms` chỉ là ví dụ, không phải cam kết từ Redis.
+`135 ms` is purely an example, not a Redis SLA.
 
-### Phân tích chênh lệch
+### Breaking down the lag
 
 \[
 \Delta t\approx
-\text{trễ phát hiện hết hạn}
-+\text{trễ truyền notification}
-+\text{trễ nhận/xử lý ở Java}
-+\text{sai số clock}.
+\text{expiration detection delay}
++\text{notification transport delay}
++\text{Java receive/processing delay}
++\text{clock skew}.
 \]
 
-Một listener không tự biết thành phần nào chiếm phần lớn trễ. Nếu cần phân tách, phải có instrumentation phù hợp ở Redis, network và client.
+A listener cannot tell on its own which component dominates latency. Disentangling them requires instrumentation across Redis, the network, and clients.
 
-### Metric nên theo dõi
+### Metrics to track
 
-- `expired_notifications_received_total`: số message mà listener thực nhận.
-- `expired_notification_lag_ms`: độ trễ dựa trên deadline đã ghi (khi có).
-- `subscriber_reconnect_total`: số lần kết nối lại.
-- `subscriber_disconnected_seconds`: khoảng offline.
-- `local_notification_queue_depth`: backlog tại Java.
-- `local_notification_dropped_total`: message bị bỏ vì queue đầy.
-- `keys_with_deadline_overdue_total`: job/key quá hạn theo nguồn có thẩm quyền.
-- `reconciliation_repairs_total`: số trường hợp được khắc phục qua đối soát.
+- `expired_notifications_received_total`: messages actually received by listeners.
+- `expired_notification_lag_ms`: lag relative to recorded deadlines (when available).
+- `subscriber_reconnect_total`: reconnect counts.
+- `subscriber_disconnected_seconds`: offline duration.
+- `local_notification_queue_depth`: JVM-side backlog.
+- `local_notification_dropped_total`: messages dropped due to full queues.
+- `keys_with_deadline_overdue_total`: jobs/keys past deadline per authoritative source.
+- `reconciliation_repairs_total`: cases repaired via reconciliation.
 
-Không coi `expired_notifications_received_total` là số key đã hết hạn thực tế. Muốn biết tỷ lệ mất event, phải có nguồn/record độc lập để so sánh, không suy ra từ listener Pub/Sub đơn độc.
+Never treat `expired_notifications_received_total` as the true count of expired keys. To measure event-loss rates, compare against an independent record rather than inferring from Pub/Sub listeners alone.
 
-## 33. Công cụ chẩn đoán trên Redis lab
+## 33. Diagnostic tools on lab Redis
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~redis
 CONFIG GET notify-keyspace-events
@@ -1006,70 +1006,70 @@ PUBSUB NUMSUB __keyevent@0__:expired
 CLIENT LIST
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-| Lệnh | Hỏi điều gì? |
+| Command | What does it ask? |
 |---|---|
-| `CONFIG GET notify-keyspace-events` | Đã bật đúng cờ event và channel chưa? |
-| `TTL` / `PTTL` | Key còn bao lâu, không có expiry, hay không còn tồn tại? |
-| `TYPE` / `EXISTS` | Key hiện có được Redis coi là tồn tại hay không? |
-| `PUBSUB NUMSUB` | Có bao nhiêu subscriber trực tiếp cho channel trên node đang hỏi? |
-| `CLIENT LIST` | Kết nối subscriber có còn ở node đó không? |
-| `INFO clients` | Tải kết nối/client buffers tổng quan ra sao? |
-| `INFO stats` | Một số counters liên quan đến expiration/eviction/traffic |
+| `CONFIG GET notify-keyspace-events` | Are the right event and channel flags enabled? |
+| `TTL` / `PTTL` | How much life remains, is there no expiry, or is the key gone? |
+| `TYPE` / `EXISTS` | Does Redis still consider the key present? |
+| `PUBSUB NUMSUB` | How many direct subscribers listen to this channel on the queried node? |
+| `CLIENT LIST` | Is the subscriber connection still attached to that node? |
+| `INFO clients` | What do overall client connections and buffers look like? |
+| `INFO stats` | Counters related to expirations, evictions, and traffic |
 
-`PUBSUB NUMSUB` không tự chứng minh mọi ứng dụng đang nhận đúng message, không tính thay một cơ chế end-to-end acknowledgement và không phản ánh một cách toàn cục mọi node Cluster chỉ qua một endpoint.
+`PUBSUB NUMSUB` does not prove all apps are receiving messages properly, does not substitute for end-to-end ACKs, and does not cover all Cluster nodes from a single endpoint.
 
-**Cảnh báo:** chỉ dùng `CONFIG`, `CLIENT LIST` và các lệnh quan sát khác khi được cấp quyền. Không bật `MONITOR` trên instance tải lớn để bắt toàn bộ request, vì có thể tạo thêm tải và lộ dữ liệu nhạy cảm.
+**Warning:** only use `CONFIG`, `CLIENT LIST`, and inspection commands when authorized. Never enable `MONITOR` on busy instances to capture all traffic, as it degrades performance and leaks sensitive data.
 
-## 34. Phân loại nguyên nhân không nhận được expired
+## 34. Categorizing causes of missing expired events
 
-| Hiện tượng | Khả năng | Cách kiểm tra |
+| Symptom | Possibility | How to check |
 |---|---|---|
-| Key qua deadline nhưng chưa thấy event | Redis chưa xóa key bằng active/passive expiration | Chờ/kiểm tra TTL và cơ chế expiration; không suy từ deadline thành callback tức thời |
-| Không có event dù key đã biến mất | Notifications chưa bật hoặc subscriber offline | Kiểm tra cấu hình từ trước, connection/log reconnect |
-| Subscriber nghe `__keyspace@0__:*` nhưng cấu hình `Ex` | Chỉ bật keyevent, chưa bật keyspace | Chọn `Kx` hoặc `KEx` theo nhu cầu |
-| `SUBSCRIBE __keyevent@0__:expired` nhưng cấu hình chỉ `Kx` | Chưa bật họ keyevent | Bổ sung `E` khi được phép |
-| Message sai tên DB | Subscriber ở `@0`, key ở DB khác | Kiểm tra `SELECT`, schema và kết nối |
-| Chạy Cluster nhưng chỉ nghe một node | Node khác sở hữu key | Subscribe đúng node/topology |
-| `DEL` trước deadline | Key bị xóa chủ động | Quan sát loại sự kiện `del` nếu được bật, xem audit ứng dụng |
-| `SET` ghi đè làm TTL mất | Key không còn expiry | Kiểm tra `TTL = -1`, write path |
-| `PERSIST` loại TTL | Key không bao giờ expired theo deadline cũ | Rà lệnh thay đổi expiry |
-| Event `evicted` bị hiểu nhầm `expired` | Áp lực maxmemory | Kiểm tra eviction policy và thống kê |
-| Java callback chậm | Xử lý nặng trong Pub/Sub callback | Chuyển sang bounded queue/worker |
-| Listener reconnect sau sự cố | Event đã phát khi offline | Đối soát nguồn deadline, không đợi replay |
+| Key past deadline, no event yet | Redis hasn't swept key via active/passive expiration | Check TTL and expiration mechanics; don't equate deadline with instant callback |
+| No event though key disappeared | Notifications disabled or subscriber offline | Check prior config, connection/reconnect logs |
+| Listening to `__keyspace@0__:*` with `Ex` config | Only keyevent enabled, not keyspace | Set `Kx` or `KEx` as needed |
+| `SUBSCRIBE __keyevent@0__:expired` with `Kx` config | Keyevent family disabled | Add `E` when permitted |
+| Wrong DB number in message/channel | Listener on `@0`, key in another DB | Check `SELECT`, schema, and connections |
+| Running Cluster, listening to one node | Another node owns the key | Subscribe to right nodes/topology |
+| `DEL` before deadline | Key explicitly deleted | Check `del` events if enabled, inspect app logs |
+| `SET` overwrote and cleared TTL | Key no longer has an expiry | Check `TTL = -1` and write paths |
+| `PERSIST` stripped TTL | Key will never expire on old schedule | Audit commands touching expiry |
+| `evicted` mistaken for `expired` | Maxmemory pressure | Check eviction policy and stats |
+| Slow Java callback | Heavy work inside Pub/Sub callback | Move to bounded queue/worker |
+| Listener reconnected after outage | Event emitted while offline | Reconcile from deadline source; don't wait for replay |
 
-Nếu key đã không tồn tại, gọi `GET`/`EXISTS` nhiều lần cũng không tái tạo notification cũ. **Không cố sửa mất event bằng polling một key đã mất và mong Redis gửi lại event.**
+Once a key is gone, calling `GET`/`EXISTS` repeatedly will not regenerate an old notification. **Never try to recover missed events by polling a deleted key hoping Redis re-emits `expired`.**
 
-## 35. Bài thực hành A — xác nhận channel keyevent
+## 35. Hands-on lab A — verifying keyevent channels
 
-Trên Redis lab:
+On lab Redis:
 
 ~~~redis
 CONFIG SET notify-keyspace-events Ex
 ~~~
 
-Mở terminal listener:
+Open a listener terminal:
 
 ~~~redis
 SUBSCRIBE __keyevent@0__:expired
 ~~~
 
-Terminal producer:
+Producer terminal:
 
 ~~~redis
 SET lab:expire:exercise-a hello EX 2
 ~~~
 
-**Câu hỏi:** channel và payload của sự kiện nhận được là gì?
+**Question:** what are the channel and payload of the received event?
 
-**Đáp án:** channel `__keyevent@0__:expired`, payload là tên key `lab:expire:exercise-a`, không phải value `hello`.
+**Answer:** channel `__keyevent@0__:expired`, payload is the key name `lab:expire:exercise-a`, not the value `hello`.
 
-**Quan sát:** ghi lại thời gian chạy `SET` và lúc subscriber nhận được event. Không kỳ vọng delta chính xác 2,000 ms.
+**Observation:** note the timestamps of `SET` and callback arrival. Do not expect an exact 2,000 ms delta.
 
-## 36. Bài thực hành B — thử keyspace và keyevent song song
+## 36. Hands-on lab B — testing keyspace and keyevent in parallel
 
-Trên Redis lab, bật:
+On lab Redis, enable:
 
 ~~~redis
 CONFIG SET notify-keyspace-events KEx
@@ -1093,17 +1093,17 @@ Terminal C:
 SET lab:expire:exercise-b value EX 2
 ~~~
 
-**Kỳ vọng:** khi Redis xóa key do expiration, hai subscriber có thể nhận **hai cách biểu diễn của cùng một expiration**. Không ghi thành hai “bản ghi hết hạn” trong cơ sở dữ liệu.
+**Expectation:** when Redis deletes the key due to expiration, both subscribers receive **two representations of the exact same expiration**. Do not record them as two separate "expiration records" in a database.
 
-## 37. Bài thực hành C — EXPIRE khác expired
+## 37. Hands-on lab C — EXPIRE vs. expired
 
-Trên Redis lab:
+On lab Redis:
 
 ~~~redis
 CONFIG SET notify-keyspace-events Egx
 ~~~
 
-Mở hai listener:
+Open two listeners:
 
 ~~~redis
 SUBSCRIBE __keyevent@0__:expire
@@ -1113,21 +1113,21 @@ SUBSCRIBE __keyevent@0__:expire
 SUBSCRIBE __keyevent@0__:expired
 ~~~
 
-Ở terminal producer:
+In the producer terminal:
 
 ~~~redis
 SET lab:expire:exercise-c value
 EXPIRE lab:expire:exercise-c 5
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Khi lệnh `EXPIRE` gán TTL thành công, event nào có thể phát ngay?
-2. Khi key thực sự bị xóa do TTL qua hạn, event nào phát?
+1. When `EXPIRE` sets the TTL, which event can emit immediately?
+2. When the key is actually deleted upon TTL expiry, which event emits?
 
-**Đáp án:** `expire` là sự kiện gán thời hạn (nhóm generic), còn `expired` là sự kiện xóa do expiration. Có thể có thời gian chờ giữa hai event, và listener chỉ nghe một loại sẽ không tự nhận loại kia.
+**Answer:** `expire` is the deadline-setting event (generic group), whereas `expired` is the deletion-by-expiration event. Time elapses between them, and a listener subscribed to only one will not receive the other.
 
-## 38. Bài thực hành D — DEL và PERSIST ngăn expired
+## 38. Hands-on lab D — DEL and PERSIST prevent expired
 
 ~~~redis
 CONFIG SET notify-keyspace-events Egx
@@ -1136,106 +1136,106 @@ PERSIST lab:expire:exercise-d
 TTL lab:expire:exercise-d
 ~~~
 
-**Kỳ vọng:** `TTL = -1`, key còn tồn tại nhưng không còn deadline; không có lý do để nhận `expired` theo TTL vừa được gỡ.
+**Expectation:** `TTL = -1`; the key remains without a deadline and has no reason to emit `expired` for the removed TTL.
 
-Thử key khác:
+Try another key:
 
 ~~~redis
 SET lab:expire:exercise-d2 value EX 10
 DEL lab:expire:exercise-d2
 ~~~
 
-**Kỳ vọng:** `DEL` chủ động xóa key và tạo loại event tương ứng `del` nếu bật, không phải `expired`.
+**Expectation:** `DEL` explicitly deletes the key and emits `del` if enabled, not `expired`.
 
-## 39. Bài thực hành E — truy cập key sau deadline
+## 39. Hands-on lab E — accessing a key past its deadline
 
-Đảm bảo subscriber keyevent đang nghe:
+Ensure the keyevent listener is running:
 
 ~~~redis
 SUBSCRIBE __keyevent@0__:expired
 ~~~
 
-Ở terminal khác:
+In another terminal:
 
 ~~~redis
 SET lab:expire:exercise-e value PX 1500
 ~~~
 
-Sau khi đã qua khoảng thời gian lớn hơn 1,5 giây, thử:
+After waiting more than 1.5 seconds, run:
 
 ~~~redis
 GET lab:expire:exercise-e
 ~~~
 
-**Câu hỏi:** nếu Redis đã chủ động dọn trước đó, GET có tạo **một event expired lần nữa** không?
+**Question:** if Redis already swept the key actively earlier, does `GET` trigger **another `expired` event**?
 
-**Đáp án:** không. Một key đã được xóa thì không phát expiration lặp lại chỉ vì client đọc tên key. Nếu key chưa được active-expiration dọn, truy cập có thể kích hoạt passive expiration, nhưng **không thể khẳng định chắc Redis sẽ đợi GET để phát**.
+**Answer:** no. A deleted key never re-emits expiration just because a client queries its name. If active expiration hasn't swept it yet, access triggers passive expiration, though **you cannot assume Redis will wait for `GET` to emit it**.
 
-## 40. Bài thực hành F — subscriber offline
+## 40. Hands-on lab F — offline subscriber
 
-Các bước:
+Steps:
 
-1. Bật `Ex` trên Redis lab.
-2. Khởi động subscriber và nhận một event để kiểm tra cấu hình.
-3. Ngắt subscriber.
-4. Tạo `lab:expire:offline` với `EX 2` rồi đợi đủ lâu để Redis có thể xóa.
-5. Kết nối subscribe lại sau vài giây.
+1. Enable `Ex` on lab Redis.
+2. Start a subscriber and verify one event arrives to confirm config.
+3. Disconnect the subscriber.
+4. Create `lab:expire:offline` with `EX 2` and wait long enough for Redis to delete it.
+5. Reconnect and re-subscribe after a few seconds.
 
-**Câu hỏi:** Redis có phát lại notification trong thời gian listener offline không?
+**Question:** does Redis replay the notification emitted while the listener was offline?
 
-**Đáp án:** không; Pub/Sub không lưu lịch sử. Nếu nghiệp vụ cần xử lý sự kiện đã mất, phải lưu **deadline/job record** và đối soát, không chờ `SUBSCRIBE` phát bù.
+**Answer:** no; Pub/Sub keeps no history. If business logic must handle missed events, store **deadline/job records** and reconcile rather than expecting `SUBSCRIBE` backfill.
 
-## 41. Bài thực hành G — thiết kế luồng hết hạn session
+## 41. Hands-on lab G — designing a session expiration flow
 
-Một hệ thống lưu:
+A system stores:
 
 ~~~text
 Redis key:
   session:{user}:token -> TTL 30 minutes
 
 Frontend:
-  muốn hiển thị "phiên đã hết hạn"
+  wants to display "session expired"
 
 Backend:
-  phải từ chối request sau deadline
+  must reject requests after deadline
 ~~~
 
-**Hỏi:** backend có nên chỉ thu hồi quyền sau khi listener nhận `expired` không?
+**Question:** should the backend revoke access only after its listener receives `expired`?
 
-**Đáp án:** không. Backend xác thực session ở mỗi request theo trạng thái/expiry có thẩm quyền; expired notification có thể dùng để **gợi ý UI cập nhật sớm**. Nếu listener không online hoặc event đến muộn, backend vẫn từ chối phiên quá hạn.
+**Answer:** no. The backend validates sessions on every request using authoritative state/expiry; `expired` notifications can serve as a **hint to update the UI sooner**. Even if the listener is offline or delayed, the backend must still reject expired sessions.
 
-**Nâng cao:** đề xuất cách tránh để user ID/token nhạy cảm xuất hiện trực tiếp trong channel payload.
+**Bonus:** propose how to avoid exposing user IDs or sensitive tokens directly in channel payloads.
 
-## 42. Bài thực hành H — thiết kế hủy reservation có retry
+## 42. Hands-on lab H — designing retryable reservation cancellation
 
-Yêu cầu:
+Requirements:
 
 ~~~text
-Đơn hàng còn PENDING đến expiresAt
-Sau deadline phải chuyển sang CANCELLED
-Nếu worker chết, vẫn phải xử lý lại
-Cần audit lý do và thời điểm hủy
+Orders stay PENDING until expiresAt
+After deadline, transition to CANCELLED
+If a worker crashes, work must still retry
+Need audit trail of reason and cancellation timestamp
 ~~~
 
-**Câu hỏi:** chỉ dùng `SET reservation-key ... EX 300` và nghe expired có đủ không?
+**Question:** is `SET reservation-key ... EX 300` plus listening to `expired` sufficient?
 
-**Đáp án:** không. Thiết kế nên giữ `reservationId`, `status`, `expiresAt` trong nguồn bền vững; dùng worker quét deadline quá hạn, claim có kiểm soát, cập nhật trạng thái theo transaction/compare-and-set, và có idempotency/retry. Redis TTL có thể làm cache hoặc trigger gợi ý nhưng không thay thế state nghiệp vụ.
+**Answer:** no. Store `reservationId`, `status`, and `expiresAt` in a durable source; run workers scanning overdue deadlines, claim safely, update state transactionally / via compare-and-set, and enforce idempotency/retries. Redis TTL can assist caching or hints, not replace business state.
 
-## 43. Bài thực hành I — nhiều node trong Redis Cluster
+## 43. Hands-on lab I — multiple nodes in Redis Cluster
 
-Giả sử key session thuộc ba primary node A, B, C. Một Java listener chỉ subscribe:
+Suppose session keys span three primary nodes A, B, C. A Java listener subscribes only to:
 
 ~~~text
-__keyevent@0__:expired tại A
+__keyevent@0__:expired on A
 ~~~
 
-**Câu hỏi:** có thể khẳng định listener nhận toàn bộ event của B và C không?
+**Question:** can you guarantee the listener receives all events from B and C?
 
-**Đáp án:** không. Keyspace notifications theo node; phải xem xét subscribe các node liên quan, xử lý topology/failover và chấp nhận khoảng trống Pub/Sub. Nếu tất cả expiration là tác vụ bắt buộc, chuyển sang scheduler/event log có phục hồi thay vì cố coi các notifications là một feed toàn cục bền vững.
+**Answer:** no. Keyspace notifications are node-local; you must subscribe to relevant nodes, handle topology/failover, and accept Pub/Sub gaps. If every expiration is a mandatory task, switch to a recoverable scheduler/event log instead of treating notifications as a durable global feed.
 
-## 44. Bài thực hành J — phân tích độ trễ sau deadline
+## 44. Hands-on lab J — analyzing post-deadline latency
 
-Một collector đo:
+A collector measures:
 
 ~~~text
 Case 1:
@@ -1248,79 +1248,79 @@ Case 2:
 
 Case 3:
   expiresAt = 10:00:00.000
-  callback  = không có
+  callback  = none
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Case 1 có chứng minh Redis hứa thông báo trong 150 ms không?
-2. Case 2 có chắc Redis xóa key trễ đúng 8 giây không?
-3. Case 3 có chứng minh key vẫn tồn tại không?
+1. Does Case 1 prove Redis guarantees notifications within 150 ms?
+2. Does Case 2 prove Redis deleted the key exactly 8 seconds late?
+3. Does Case 3 prove the key still exists?
 
-**Đáp án:** cả ba đều **không**. Case 1 chỉ là quan sát một lần; case 2 gồm nhiều thành phần trễ và clock; case 3 có thể do subscriber offline, sai config/node hoặc key đã bị xóa theo đường khác. Cần deadline record và telemetry bổ sung để phân biệt.
+**Answer:** **no** for all three. Case 1 is a single sample; Case 2 mixes multiple latency components and clock skew; Case 3 could reflect an offline subscriber, misconfig/wrong node, or deletion via another path. Deadline records and extra telemetry are required to distinguish them.
 
-## 45. Các hiểu lầm phổ biến
+## 45. Common misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “EX 5 nghĩa là callback chắc chắn chạy đúng 5 giây sau.” | Redis xác định TTL, nhưng `expired` phát lúc Redis **xóa key** do expiry, có thể trễ. |
-| “Mỗi key có một timer chính xác chạy độc lập.” | Redis kết hợp passive và active expiration. |
-| “TTL = 0 bắt buộc có ngay một notification.” | TTL không phải lịch callback; thời điểm xóa không được hứa chính xác. |
-| “Hết hạn logic và phát sự kiện là cùng một thời điểm.” | Deadline và thời điểm phát hiện/xóa phải phân biệt. |
-| “Bật x là đủ để nhận expired.” | Còn cần `K` và/hoặc `E`. |
-| “Kx và Ex giống nhau.” | Keyspace chứa event trong payload; keyevent chứa tên key trong payload. |
-| “expire và expired là cùng loại event.” | `expire` gắn với đặt TTL; `expired` gắn với xóa do hết hạn. |
-| “DEL hoặc eviction cũng tạo expired.” | Chúng có loại sự kiện khác. |
-| “PERSIST không ảnh hưởng lịch expired.” | PERSIST gỡ TTL, không còn deadline cũ. |
-| “SUBSCRIBE sau deadline vẫn đọc lại được event.” | Pub/Sub không có replay. |
-| “Từng message có ack và pending list.” | Đó không phải Redis Pub/Sub; Streams có mô hình riêng. |
-| “Một subscriber trên Cluster nhận mọi expired từ mọi shard.” | Keyspace notifications mang tính node-local. |
-| “Replica chắc chắn phát đúng những expired giống primary.” | Replication/expiration/failover có quy tắc riêng; không dựa vào giả định đó. |
-| “Message expired có cả value đã bị xóa.” | Keyevent thường chỉ chứa **tên key**. |
-| “Không nhận event nghĩa là key chưa mất.” | Có thể mất message, xóa theo đường khác hoặc sai node. |
-| “EXPIRE 0 ép phát expired.” | Expiry tức thời có thể tạo `del`, không phải `expired`. |
-| “Redis restart sẽ replay expired khi listener trở lại.” | Pub/Sub không lưu lịch sử để replay. |
-| “Bật KEA miễn phí và an toàn trên mọi production.” | Nhiều notification/subscriber có chi phí CPU/memory/network. |
-| “Redis Streams thay notification là scheduler hoàn chỉnh.” | Streams lưu event, nhưng vẫn cần nguồn tạo job khi đến hạn. |
-| “ZSET score là deadline nên không cần xử lý retry.” | ZSET cần claim, ack, idempotency và khả năng phục hồi. |
+| "EX 5 means the callback definitely runs 5 seconds later." | Redis sets the TTL, but `expired` emits when Redis **deletes the key** on expiry, which can lag. |
+| "Every key gets an independent precision timer." | Redis combines passive and active expiration. |
+| "TTL = 0 guarantees an immediate notification." | TTL is not a callback schedule; deletion timing has no exact SLA. |
+| "Logical expiry and event emission happen at the same instant." | Deadline and detection/deletion timestamps must be separated. |
+| "Enabling x alone suffices for expired." | You also need `K` and/or `E`. |
+| "Kx and Ex are identical." | Keyspace puts the event in payload; keyevent puts the key name in payload. |
+| "expire and expired are the same event." | `expire` tracks setting TTL; `expired` tracks deletion by expiry. |
+| "DEL or eviction also emits expired." | They emit distinct event types. |
+| "PERSIST leaves the old expired schedule intact." | PERSIST strips the TTL, removing the deadline. |
+| "Subscribing after the deadline still retrieves the event." | Pub/Sub has no replay. |
+| "Each message has ACKs and a pending list." | Not in Redis Pub/Sub; Streams have a separate model. |
+| "One Cluster subscriber gets expired events from all shards." | Keyspace notifications are node-local. |
+| "Replicas guarantee emitting the exact same expired events as primary." | Replication/expiration/failover follow distinct rules; never rely on that assumption. |
+| "Expired messages carry the deleted value." | Keyevent payloads normally carry only **the key name**. |
+| "No event received means the key wasn't lost." | Message may have been dropped, deleted differently, or on another node. |
+| "EXPIRE 0 forces expired emission." | Immediate expiry may emit `del`, not `expired`. |
+| "Redis restarts replay expired once listeners return." | Pub/Sub keeps no history for replay. |
+| "Enabling KEA is free and safe in all production setups." | High notification/subscriber counts incur CPU/memory/network cost. |
+| "Swapping notifications for Redis Streams makes a full scheduler." | Streams store events, yet still need a trigger when jobs become due. |
+| "ZSET scores are deadlines so retries aren't needed." | ZSETs still need claims, ACKs, idempotency, and recovery. |
 
-## 46. Checklist triển khai và vận hành
+## 46. Implementation and operations checklist
 
-- [ ] Đã phân biệt **deadline nghiệp vụ** với **thời điểm Redis xóa key** chưa?
-- [ ] Use case có chấp nhận **best-effort và mất notification** không?
-- [ ] Đã bật đúng `notify-keyspace-events` mà không làm mất cờ dịch vụ khác?
-- [ ] Có đúng `K`/`E` và `x` cho loại channel đang subscribe?
-- [ ] Đã phân biệt `expire`, `expired`, `del`, `evicted`?
-- [ ] Subscriber có kết nối riêng, đăng ký trước lúc event phát?
-- [ ] Có xử lý reconnect, timeout, Pub/Sub output buffer và bounded queue?
-- [ ] Có chính sách khi local listener bỏ event vì queue đầy?
-- [ ] Có chấp nhận rằng keyevent payload không chứa value đã xóa?
-- [ ] Có tránh đưa token/PII vào tên key hoặc log message không?
-- [ ] Khi key bị ghi đè, `PERSIST` hoặc `DEL`, hệ thống có hành vi đúng?
-- [ ] Có kiểm tra `TTL`/`PTTL` và mã `-1`/`-2` trong chẩn đoán?
-- [ ] Có xem xét **active/passive expiration** và tải expiration đồng thời?
-- [ ] Với Redis Cluster, có theo dõi đúng primary nodes và topology change?
-- [ ] Với failover, có chiến lược đối soát những việc có thể bị bỏ lỡ?
-- [ ] Có đo độ trễ dựa trên deadline đã ghi, không chỉ timestamp callback?
-- [ ] Những hành động quan trọng có nguồn `expiresAt`/job record **bền vững**?
-- [ ] Nếu cần retry, có cơ chế claim/ack/idempotency thay Pub/Sub đơn thuần?
-- [ ] Nếu dùng ZSET/Streams, đã giải quyết atomic move/claim và replay chưa?
-- [ ] Có rate limit, ACL/TLS, giám sát và kế hoạch phục hồi?
-- [ ] Đã thử tình huống subscriber offline, server restart và Redis Cluster failover trên lab?
+- [ ] Distinguished **business deadline** from **Redis key deletion time**?
+- [ ] Does the use case tolerate **best-effort delivery and lost notifications**?
+- [ ] Enabled proper `notify-keyspace-events` without breaking other services' flags?
+- [ ] Included the right `K`/`E` and `x` flags for subscribed channels?
+- [ ] Distinguished `expire`, `expired`, `del`, and `evicted`?
+- [ ] Does the subscriber use a dedicated connection subscribed before events fire?
+- [ ] Handled reconnects, timeouts, Pub/Sub output buffers, and bounded queues?
+- [ ] Defined policy when local listeners drop events due to full queues?
+- [ ] Accepted that keyevent payloads lack deleted values?
+- [ ] Avoided embedding tokens/PII in key names or logs?
+- [ ] Verified behavior when keys are overwritten, `PERSIST`ed, or `DEL`eted?
+- [ ] Checked `TTL`/`PTTL` and `-1`/`-2` codes in diagnostics?
+- [ ] Accounted for **active/passive expiration** and simultaneous expiration bursts?
+- [ ] On Redis Cluster, tracked proper primary nodes and topology changes?
+- [ ] Across failovers, included reconciliation for missed work?
+- [ ] Measured lag against recorded deadlines rather than just callback timestamps?
+- [ ] Backed critical actions with **durable** `expiresAt`/job records?
+- [ ] Used claim/ACK/idempotency instead of raw Pub/Sub when retries are required?
+- [ ] If using ZSET/Streams, handled atomic moves/claims and replay?
+- [ ] Configured rate limits, ACLs/TLS, monitoring, and recovery plans?
+- [ ] Tested offline subscribers, server restarts, and Redis Cluster failovers in lab?
 
-## 47. Tổng kết
+## 47. Summary
 
-Redis keyspace notifications cho phép ứng dụng quan sát sự kiện `expired` thông qua Pub/Sub, nhưng **thời điểm phát sinh sự kiện không phải deadline TTL được bảo đảm**. Redis có thể phát hiện và xóa key quá hạn bằng **passive expiration** khi truy cập hoặc **active expiration** trong các chu kỳ dọn dẹp; notification được phát khi key thực sự bị xóa vì hết hạn. Vì vậy, một key đặt `EX 3` không đi kèm cam kết callback Java sẽ nhận được `expired` chính xác ba giây sau.
+Redis keyspace notifications let applications observe `expired` events via Pub/Sub, yet **event emission time is not a guaranteed TTL deadline**. Redis detects and removes expired keys via **passive expiration** on access or **active expiration** during background sweeps; notifications fire when keys are actually deleted due to expiry. Consequently, `EX 3` carries no promise that a Java callback receives `expired` exactly three seconds later.
 
-Để sử dụng đúng, cần bật cờ như `Ex` hoặc `Kx`, hiểu channel `__keyevent@N__:expired` khác `__keyspace@N__:<key>`, phân biệt `expire` với `expired`, và không nhầm deletion/eviction với expiration. Redis Pub/Sub **không có replay, ack hay consumer group**; listener offline, reconnect chậm, Redis Cluster nhiều node và failover đều có thể tạo khoảng trống thông báo.
+To use them safely, enable targeted flags like `Ex` or `Kx`, know how `__keyevent@N__:expired` differs from `__keyspace@N__:<key>`, separate `expire` from `expired`, and avoid confusing deletion/eviction with expiration. Redis Pub/Sub **lacks replay, ACKs, and consumer groups**; offline listeners, slow reconnects, multi-node Clusters, and failovers all introduce notification gaps.
 
-**Khuyến nghị kiến trúc:** dùng expired notifications cho cache cleanup, UI hint và telemetry *best-effort*. Với deadline phải xử lý chắc chắn, lưu `expiresAt` ở nguồn có thẩm quyền và dùng scheduler có **claim, retry, idempotency, audit và reconciliation** (có thể dựa trên database, ZSET, Redis Streams hoặc một hệ thống job chuyên dụng). Đó là cách tận dụng Redis TTL để quản lý vòng đời key mà không nhầm nó với một bộ hẹn giờ công việc bền vững.
+**Architectural recommendation:** use expired notifications for cache cleanup, UI hints, and *best-effort* telemetry. For deadlines that must execute reliably, store `expiresAt` in an authoritative source and use a scheduler with **claims, retries, idempotency, auditing, and reconciliation** (built on a database, ZSET, Redis Streams, or dedicated job system). That lets you leverage Redis TTLs for key lifecycle management without mistaking them for a durable job timer.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — Keyspace notifications](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/) — channel, cấu hình, cơ chế expiration, giới hạn Pub/Sub và Redis Cluster.
-- [Redis — EXPIRE](https://redis.io/docs/latest/commands/expire/) — thay TTL, ngữ nghĩa expire/del và tùy chọn điều kiện.
-- [Redis — TTL](https://redis.io/docs/latest/commands/ttl/) và [PTTL](https://redis.io/docs/latest/commands/pttl/) — thời gian còn lại và mã `-1`/`-2`.
-- [Redis — Pub/Sub](https://redis.io/docs/latest/develop/pubsub/) — at-most-once, subscribe và giới hạn replay.
-- [Redis — Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/) — event log, cursor và consumer group.
-- [Redis — ZRANGEBYSCORE](https://redis.io/docs/latest/commands/zrangebyscore/) — truy vấn các member theo score/deadline ở triển khai có hỗ trợ.
+- [Redis — Keyspace notifications](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/) — channels, config, expiration mechanics, Pub/Sub limits, and Redis Cluster.
+- [Redis — EXPIRE](https://redis.io/docs/latest/commands/expire/) — modifying TTLs, expire/del semantics, and conditional options.
+- [Redis — TTL](https://redis.io/docs/latest/commands/ttl/) and [PTTL](https://redis.io/docs/latest/commands/pttl/) — remaining lifetime and `-1`/`-2` codes.
+- [Redis — Pub/Sub](https://redis.io/docs/latest/develop/pubsub/) — at-most-once, subscribing, and replay limits.
+- [Redis — Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/) — event logs, cursors, and consumer groups.
+- [Redis — ZRANGEBYSCORE](https://redis.io/docs/latest/commands/zrangebyscore/) — querying members by score/deadline in supported deployments.

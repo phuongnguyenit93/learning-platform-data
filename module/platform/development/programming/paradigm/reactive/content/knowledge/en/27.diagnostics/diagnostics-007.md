@@ -1,12 +1,12 @@
-# Theo dõi hàng đợi, nhu cầu, kết nối và mức sử dụng bộ lập lịch
+# Monitoring Queues, Demand, Connections, and Scheduler Utilization
 
-Trong module `REACTIVE_PROGRAMMING`, ta xây dựng các pipeline bất đồng bộ theo hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams, đồng thời thực hành `Mono`, `Flux`, toán tử, scheduler, xử lý lỗi và kiểm thử trong hệ sinh thái Java. Một pipeline có thể chậm dù từng toán tử riêng lẻ có vẻ đơn giản. Nguyên nhân thường nằm ở hàng đợi tích lũy, downstream tiêu thụ chậm, connection pool cạn hoặc scheduler bị quá tải.
+In the `REACTIVE_PROGRAMMING` module, we build asynchronous pipelines following the Publisher–Subscriber contract and Reactive Streams backpressure, while practicing `Mono`, `Flux`, operators, schedulers, error handling, and testing in the Java ecosystem. A pipeline can be slow even when each individual operator looks simple. The cause often lies in accumulating queues, slow downstream consumption, exhausted connection pools, or overloaded schedulers.
 
-Chẩn đoán hiệu quả cần quan sát đồng thời bốn nhóm tín hiệu: **demand** cho biết downstream đang yêu cầu bao nhiêu dữ liệu; **queue** cho biết có bao nhiêu phần tử hoặc tác vụ đang chờ; **connection** cho biết request đang chờ tài nguyên mạng/database hay đã được xử lý; **scheduler** cho biết worker có đang bận hoặc backlog tác vụ đang tăng hay không. Chỉ nhìn latency tổng hoặc CPU toàn process thường không đủ để xác định nút thắt.
+Effective diagnostics require observing four signal groups together: **demand** shows how much data downstream is requesting; **queue** shows how many elements or tasks are waiting; **connection** shows whether requests are waiting for network/database resources or actively being processed; **scheduler** shows whether workers are busy or task backlogs are growing. Looking only at overall latency or process-wide CPU is rarely enough to locate the bottleneck.
 
-## 1. Nhìn pipeline như các ranh giới có thể đo lường
+## 1. Viewing Pipelines as Measurable Boundaries
 
-Một request reactive có thể đi qua nhiều đoạn: nhận dữ liệu, chuyển đổi, gọi dịch vụ, chờ connection, ghi database và tạo response. Mỗi ranh giới có thể tạo queue hoặc thay đổi tốc độ tiêu thụ.
+A reactive request can pass through many stages: receiving data, transforming, calling services, waiting for a connection, writing to a database, and building a response. Each boundary can introduce queues or alter consumption speed.
 
 ```mermaid
 flowchart LR
@@ -18,57 +18,57 @@ flowchart LR
     F --> G[Downstream subscriber]
 ```
 
-Khi latency tăng, hãy xác định request đang chờ ở đâu:
+When latency rises, determine where requests are waiting:
 
-- Nếu `request(n)` nhỏ hoặc đến muộn, downstream có thể đang điều tiết nguồn.
-- Nếu số phần tử trong queue tăng liên tục, tốc độ phát đang vượt tốc độ xử lý trong một khoảng thời gian.
-- Nếu connection pool có nhiều request chờ acquire, các lời gọi có thể chưa tới được server đích.
-- Nếu scheduler có nhiều tác vụ chờ hoặc thời gian thực thi kéo dài, worker có thể bị bận hoặc thiếu năng lực.
+- If `request(n)` is small or arrives late, downstream may be throttling the source.
+- If the number of queued elements keeps climbing, production rate has exceeded processing speed for a sustained period.
+- If the connection pool has many requests waiting to acquire, calls may not even be reaching the target server yet.
+- If the scheduler has many pending tasks or long execution times, workers may be occupied or under-provisioned.
 
-Các nhóm tín hiệu có quan hệ với nhau. Ví dụ, connection pool cạn làm các Publisher chờ lâu; các request đang chờ có thể giữ queue downstream và kéo dài thời gian hoàn tất. Cần đối chiếu cùng một khoảng thời gian và cùng một request/trace để tìm nguyên nhân gốc.
+These signal groups interact. For instance, an exhausted connection pool causes Publishers to wait longer; waiting requests can fill downstream queues and extend completion times. Correlate the same time window and request/trace to identify the root cause.
 
-## 2. Theo dõi demand bằng `doOnRequest`
+## 2. Tracking Demand with `doOnRequest`
 
-Reactive Streams điều khiển tốc độ qua `Subscription.request(n)`. Subscriber gửi demand ngược về upstream; Publisher không được phát nhiều `onNext` hơn số phần tử đã được yêu cầu. Reactor cung cấp `doOnRequest` để quan sát số lượng demand đi qua một vị trí trong pipeline.
+Reactive Streams controls flow rate via `Subscription.request(n)`. Subscribers send demand upstream; Publishers must not emit more `onNext` signals than the number of requested elements. Reactor provides `doOnRequest` to observe demand passing through a position in the pipeline.
 
 ```java
 Flux<Event> events = eventSource.read()
     .doOnSubscribe(subscription ->
-        log.debug("Đã subscribe event source")
+        log.debug("Subscribed to event source")
     )
     .doOnRequest(n ->
-        log.debug("Upstream nhận demand: {}", n)
+        log.debug("Upstream received demand: {}", n)
     )
     .doOnNext(event ->
-        log.debug("Nhận event id={}", event.id())
+        log.debug("Received event id={}", event.id())
     )
     .doOnError(error ->
-        log.warn("Event source thất bại", error)
+        log.warn("Event source failed", error)
     )
     .doFinally(signal ->
-        log.debug("Pipeline kết thúc: {}", signal)
+        log.debug("Pipeline terminated: {}", signal)
     );
 ```
 
-`doOnRequest` quan sát request tại vị trí được đặt. Vì demand truyền ngược upstream, đặt toán tử ở các vị trí khác nhau có thể cho thấy các request khác nhau sau khi những operator như `publishOn`, `limitRate` hoặc `flatMap` điều chỉnh prefetch/concurrency.
+`doOnRequest` observes requests at its placement point. Because demand flows upstream, placing the operator at different positions can show different request amounts after operators like `publishOn`, `limitRate`, or `flatMap` adjust prefetching or concurrency.
 
-Một request có giá trị `Long.MAX_VALUE` biểu thị demand không giới hạn ở ranh giới đó. Điều này không có nghĩa mọi queue trong pipeline đều vô hạn hoặc toàn bộ nguồn có thể phát vô hạn an toàn; nó chỉ cho biết subscriber tại ranh giới đó không đặt giới hạn số phần tử bằng một demand hữu hạn.
+A request of `Long.MAX_VALUE` represents unbounded demand at that boundary. This does not mean every queue in the pipeline is infinite or that the entire source can safely emit without limits; it only means the subscriber at that boundary did not bound elements with a finite demand.
 
-Không nên log mọi request và mọi phần tử ở production với lưu lượng lớn. Logging trên từng tín hiệu có thể làm tăng CPU, I/O và tạo thêm tải đúng lúc hệ thống đang quá tải. Ưu tiên metric tổng hợp, sampling hoặc bật log chi tiết trong thời gian chẩn đoán có giới hạn.
+Avoid logging every request and every element in high-volume production. Per-signal logging raises CPU and I/O load right when the system is already stressed. Prefer aggregated metrics, sampling, or time-boxed detailed logging during diagnostics.
 
-## 3. Phân biệt demand, tốc độ phát và tốc độ tiêu thụ
+## 3. Distinguishing Demand, Production Rate, and Consumption Rate
 
-Ba đại lượng này trả lời các câu hỏi khác nhau:
+These three quantities answer different questions:
 
-| Đại lượng | Ý nghĩa | Dấu hiệu cần chú ý |
+| Quantity | Meaning | Warning sign |
 |---|---|---|
-| Demand | Số phần tử downstream cho phép upstream phát | Request nhỏ, dừng hoặc không tăng |
-| Production rate | Tốc độ nguồn tạo/phát phần tử | Tăng đột biến hoặc vượt khả năng xử lý |
-| Consumption rate | Tốc độ downstream xử lý phần tử | Giảm do I/O chậm, CPU bận hoặc queue chờ |
+| Demand | Number of elements downstream permits upstream to emit | Small, stalled, or non-increasing requests |
+| Production rate | Speed at which the source creates/emits elements | Sudden spikes or exceeding processing capacity |
+| Consumption rate | Speed at which downstream processes elements | Drops due to slow I/O, busy CPU, or queued waiting |
 
-Nếu production rate lớn hơn consumption rate trong thời gian đủ dài, backlog có thể tăng. Với nguồn tuân thủ backpressure, demand có thể làm giảm tốc độ upstream. Với nguồn nóng không thể dừng hoặc nguồn ngoài không hỗ trợ demand, cần một chính sách buffer, drop, latest hoặc lưu trữ bền vững.
+If production rate exceeds consumption rate long enough, backlogs grow. With backpressure-compliant sources, demand slows down upstream. With unstoppable hot sources or external sources ignoring demand, you need a buffering, dropping, latest-value, or durable storage policy.
 
-Ví dụ, `limitRate` chia demand thành các đợt nhỏ hơn:
+For example, `limitRate` splits demand into smaller batches:
 
 ```java
 Flux<Event> controlled = eventSource.read()
@@ -76,11 +76,11 @@ Flux<Event> controlled = eventSource.read()
     .doOnRequest(n -> metrics.recordUpstreamRequest(n));
 ```
 
-`limitRate(64)` điều chỉnh cách Reactor yêu cầu dữ liệu từ upstream theo các đợt, giúp tránh một request lớn được chuyển thẳng về nguồn. Nó không làm tăng tốc độ xử lý downstream và không thay thế giới hạn concurrency ở các lời gọi bên ngoài.
+`limitRate(64)` adjusts how Reactor requests data upstream in batches, preventing a huge request from propagating straight to the source. It does not increase downstream processing speed and does not replace concurrency limits on external calls.
 
-## 4. Quan sát queue của operator bằng `Scannable`
+## 4. Inspecting Operator Queues with `Scannable`
 
-Một số operator Reactor có thể được kiểm tra bằng `Scannable`. API này cho phép đọc các thuộc tính introspection mà operator công bố, ví dụ số phần tử đang được buffer, capacity, prefetch, demand, trạng thái cancel và kiểu thực thi.
+Some Reactor operators can be inspected via `Scannable`. This API exposes introspection attributes published by operators, such as buffered element count, capacity, prefetch, demand, cancellation state, and execution mode.
 
 ```java
 Flux<Result> pipeline = source
@@ -106,35 +106,35 @@ root.parents().forEach(operator -> {
 });
 ```
 
-Các thuộc tính có thể không được hỗ trợ bởi mọi operator. Giá trị `null` hoặc thuộc tính không có sẵn không đồng nghĩa queue đang rỗng; nó có thể chỉ có nghĩa operator không công bố thông tin đó. `Scannable` phù hợp để chẩn đoán cấu trúc và trạng thái của những operator hỗ trợ scan, không nên dùng như hợp đồng để điều khiển logic nghiệp vụ.
+Not all attributes are supported by every operator. A `null` value or unavailable attribute does not necessarily mean a queue is empty; it may simply mean the operator does not expose that metric. `Scannable` is suited for diagnosing the structure and state of operators that support scanning, not as a contract for driving business logic.
 
-Đặc biệt, `Scannable` cung cấp góc nhìn tại thời điểm đọc. Nếu muốn theo dõi xu hướng queue tăng/giảm, cần lấy mẫu định kỳ ở lớp observability phù hợp và tránh quét toàn bộ cây operator quá thường xuyên. Với các pipeline được tạo mới cho từng request, hãy cân nhắc chi phí introspection và số lượng instance.
+In particular, `Scannable` provides a point-in-time snapshot. To track queue growth/shrinkage trends, sample periodically at an appropriate observability layer and avoid scanning the entire operator tree too frequently. For per-request pipelines, consider introspection overhead and instance counts.
 
-## 5. Queue nằm ở đâu trong pipeline?
+## 5. Where Do Queues Live in a Pipeline?
 
-Queue có thể xuất hiện ở nhiều vị trí:
+Queues can appear in many places:
 
-- `publishOn` cần một hàng đợi để chuyển tín hiệu sang worker downstream.
-- `flatMap` có thể có nhiều inner Publisher đang hoạt động và prefetch dữ liệu từ từng nhánh.
-- `buffer`, `onBackpressureBuffer` và các operator windowing giữ phần tử cho đến khi điều kiện phát lô được thỏa mãn.
-- Scheduler có thể có tác vụ đang chờ worker thực thi.
-- Connection pool có hàng đợi request đang chờ một connection rảnh.
-- HTTP client, message broker hoặc database driver có thể có buffer nội bộ riêng.
+- `publishOn` needs a queue to pass signals to a downstream worker.
+- `flatMap` may maintain multiple active inner Publishers and prefetch data from each branch.
+- `buffer`, `onBackpressureBuffer`, and windowing operators hold elements until batch emission criteria are met.
+- A scheduler may hold tasks waiting for worker execution.
+- A connection pool maintains a queue of requests waiting for an available connection.
+- HTTP clients, message brokers, or database drivers may maintain their own internal buffers.
 
-Một queue sâu không tự động chứng minh operator ngay trước nó là nguyên nhân. Có thể downstream bị chậm bởi database hoặc remote API ở xa hơn. Hãy đo cả queue depth, thời gian chờ queue, thời gian xử lý và throughput để xác định đoạn gây backlog.
+A deep queue does not automatically prove the operator immediately preceding it is the culprit. Downstream might be slowed down by a database or remote API further along. Measure queue depth, queue wait time, processing time, and throughput together to locate the segment causing backlog.
 
-Với `flatMap`, hai tham số quan trọng là concurrency và prefetch:
+With `flatMap`, two important parameters are concurrency and prefetch:
 
 ```java
 Flux<EnrichedOrder> enriched = orders
     .flatMap(order -> inventoryClient.enrich(order), 8, 16);
 ```
 
-Ở đây, tối đa tám inner Publisher được xử lý đồng thời và mỗi inner có prefetch được cấu hình là 16. Tăng concurrency có thể cải thiện throughput khi dependency còn năng lực, nhưng cũng làm tăng số request đồng thời và áp lực lên connection pool. Nếu pool chỉ có 10 connection mà nhiều nhánh cùng đòi connection, tăng concurrency lên hàng trăm có thể chỉ tạo thêm hàng đợi chờ acquire.
+Here, up to eight inner Publishers run concurrently and each inner has a configured prefetch of 16. Increasing concurrency can improve throughput when the dependency still has headroom, yet it also raises concurrent requests and connection pool pressure. If the pool has only 10 connections and many branches compete for connections, raising concurrency to hundreds may just create a longer queue waiting to acquire.
 
-## 6. Đo pipeline bằng Micrometer
+## 6. Measuring Pipelines with Micrometer
 
-Reactor có tích hợp Micrometer trong artifact `reactor-core-micrometer`. Với phiên bản Reactor tương thích, có thể gắn metric vào một pipeline bằng `Micrometer.metrics(registry)`:
+Reactor offers Micrometer integration in the `reactor-core-micrometer` artifact. With compatible Reactor versions, you can attach metrics to a pipeline using `Micrometer.metrics(registry)`:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -146,28 +146,28 @@ Flux<Order> observedOrders = orderSource
     .tap(Micrometer.metrics(registry));
 ```
 
-Tên và tập hợp meter được cung cấp phụ thuộc phiên bản Reactor và cách cấu hình registry. Tích hợp này có thể ghi nhận các khía cạnh như số subscription, thời gian xử lý, tín hiệu kết thúc và hoạt động request. Hãy xem meter thực tế được đăng ký trong ứng dụng thay vì giả định mọi operator hoặc mọi phiên bản đều phát cùng một bộ metric.
+Exact meter names and emitted sets depend on the Reactor version and registry configuration. This integration can record aspects such as subscription counts, processing durations, terminal signals, and request activity. Inspect the meters actually registered in your application rather than assuming every operator or version emits the exact same metric set.
 
-Khi đặt tên và tag:
+When naming and tagging:
 
-- Dùng tên pipeline ổn định, mô tả chức năng như `orders.processing`.
-- Tag theo nhóm có cardinality thấp như `component`, `operation` hoặc `result`.
-- Không tag theo `orderId`, `userId`, trace ID hoặc giá trị đầu vào không giới hạn.
-- Giữ trace ID trong tracing/log context thay vì biến mỗi trace thành một time series metric.
+- Use stable, functional pipeline names like `orders.processing`.
+- Tag by low-cardinality dimensions such as `component`, `operation`, or `result`.
+- Do not tag by `orderId`, `userId`, trace ID, or unbounded input values.
+- Keep trace IDs in tracing/logging context rather than turning every trace into a metric time series.
 
-Tag có cardinality quá cao có thể làm tăng số time series, bộ nhớ và chi phí của hệ thống metrics. Để tìm một request cụ thể, dùng distributed tracing; để theo dõi xu hướng và cảnh báo, dùng metric tổng hợp.
+Overly high-cardinality tags inflate time-series count, memory, and metrics backend cost. To locate a specific request, use distributed tracing; to track trends and alerts, use aggregated metrics.
 
-## 7. Theo dõi scheduler và backlog tác vụ
+## 7. Tracking Schedulers and Task Backlogs
 
-Scheduler là nơi thực thi các callback và tác vụ đã được lên lịch. Nếu worker bị chiếm bởi blocking I/O hoặc công việc CPU kéo dài, các tác vụ khác có thể phải chờ. Cần phân biệt:
+Schedulers execute scheduled callbacks and tasks. If workers are occupied by blocking I/O or long-running CPU work, other tasks must wait. Distinguish:
 
-- **Worker utilization:** worker đang bận bao nhiêu thời gian.
-- **Pending tasks:** số tác vụ đã được submit nhưng chưa bắt đầu.
-- **Execution duration:** thời gian callback/tác vụ thực thi.
-- **Queue wait:** thời gian từ lúc submit đến lúc bắt đầu chạy.
-- **Rejected/overflow:** tác vụ không được nhận do giới hạn hoặc scheduler đã dispose.
+- **Worker utilization:** how much time workers spend busy.
+- **Pending tasks:** tasks submitted but not yet started.
+- **Execution duration:** how long callbacks/tasks run.
+- **Queue wait:** time from submission until execution starts.
+- **Rejected/overflow:** tasks rejected due to limits or a disposed scheduler.
 
-Với Reactor Micrometer, có thể bọc scheduler để đo các tác vụ được gửi qua wrapper:
+With Reactor Micrometer, you can wrap a scheduler to measure tasks submitted through the wrapper:
 
 ```java
 Scheduler rawScheduler = Schedulers.newBoundedElastic(
@@ -187,28 +187,28 @@ Mono<Record> record = Mono.fromCallable(() -> legacyClient.load(id))
     .subscribeOn(measuredScheduler);
 ```
 
-Wrapper đo các tác vụ được submit trực tiếp qua `measuredScheduler`. Nếu một phần khác của ứng dụng tiếp tục dùng `rawScheduler`, các tác vụ đó không nhất thiết được đo bởi wrapper. Nên thống nhất nơi cấp scheduler và quản lý vòng đời của scheduler do ứng dụng tạo.
+The wrapper measures tasks submitted directly through `measuredScheduler`. If another part of the application continues using `rawScheduler`, those tasks are not necessarily measured by the wrapper. Standardize where schedulers are provided and manage the lifecycle of application-created schedulers.
 
-`boundedElastic` phù hợp để cô lập một số tác vụ blocking, nhưng vẫn có giới hạn thread và hàng đợi. Nếu backlog tăng liên tục, cần tìm callback blocking quá lâu, giảm concurrency đầu vào, tăng năng lực dependency hoặc chuyển sang API non-blocking. Tăng giới hạn queue chỉ trì hoãn thời điểm quá tải và có thể làm tăng latency/bộ nhớ.
+`boundedElastic` is suitable for isolating some blocking tasks, yet it still has thread and queue limits. If the backlog grows continuously, find overly long blocking callbacks, lower incoming concurrency, scale dependency capacity, or move to non-blocking APIs. Raising queue limits merely delays overload and increases latency and memory usage.
 
-Với tác vụ CPU-bound, `parallel` thường là lựa chọn phù hợp hơn. Tuy nhiên, không nên đưa blocking call lên `parallel` chỉ để tránh thấy queue ở `boundedElastic`; điều đó có thể làm worker CPU bị giữ trong lúc chờ I/O.
+For CPU-bound tasks, `parallel` is usually a better choice. However, do not move blocking calls onto `parallel` just to avoid seeing a queue on `boundedElastic`; doing so ties up CPU workers waiting on I/O.
 
-## 8. Chẩn đoán connection pool
+## 8. Diagnosing Connection Pools
 
-Một pipeline gọi HTTP hoặc database có thể chờ connection trước khi request được gửi. Vì vậy, latency của Publisher không chỉ là thời gian server xử lý.
+A pipeline calling HTTP or a database may wait for a connection before sending a request. Thus, Publisher latency is not solely server processing time.
 
-Các chỉ số hữu ích của connection pool thường gồm:
+Useful connection pool metrics typically include:
 
-| Chỉ số | Ý nghĩa khi tăng cao |
+| Metric | Meaning when elevated |
 |---|---|
-| Active connections | Nhiều connection đang được sử dụng; có thể gần giới hạn pool |
-| Idle connections | Connection đang rảnh; thấp liên tục có thể cho thấy pool thiếu capacity |
-| Pending acquire | Request đang chờ mượn connection |
-| Acquire duration | Thời gian chờ để lấy connection |
-| Max connections | Giới hạn connection cấu hình |
-| Acquire timeout | Số lần hoặc tỷ lệ không lấy được connection trong thời hạn |
+| Active connections | Many connections are in use; possibly near pool limit |
+| Idle connections | Available connections; persistently low values may indicate insufficient pool capacity |
+| Pending acquire | Requests waiting to borrow a connection |
+| Acquire duration | Time spent waiting to obtain a connection |
+| Max connections | Configured connection limit |
+| Acquire timeout | Count or rate of failures to obtain a connection within the deadline |
 
-Với Reactor Netty, có thể bật metrics cho `ConnectionProvider`:
+With Reactor Netty, you can enable metrics on `ConnectionProvider`:
 
 ```java
 ConnectionProvider provider = ConnectionProvider.builder("inventory-http")
@@ -221,25 +221,25 @@ ConnectionProvider provider = ConnectionProvider.builder("inventory-http")
 HttpClient httpClient = HttpClient.create(provider);
 ```
 
-Các meter cụ thể phụ thuộc phiên bản Reactor Netty và registry. Khi quan sát, đối chiếu active, idle, pending acquire và thời gian acquire cùng với latency của request. Pool đầy nhưng server đích có CPU thấp có thể là dấu hiệu connection bị giữ quá lâu, response body chưa được tiêu thụ/giải phóng hoặc giới hạn pool quá thấp so với concurrency.
+Specific meters depend on the Reactor Netty version and registry. When observing, correlate active, idle, pending acquire, and acquire duration alongside request latency. A full pool when the target server has low CPU may indicate connections are held too long, response bodies are not consumed/released, or the pool cap is too small for the concurrency level.
 
-Đối với R2DBC connection pool, theo dõi active/idle/pending acquisition và thời gian lấy connection tương tự. Đừng chỉ tăng `maxSize`: database cũng có giới hạn connection và có thể bị quá tải nếu nhiều client cùng mở pool lớn.
+For R2DBC connection pools, similarly track active/idle/pending acquisitions and connection acquire times. Do not just increase `maxSize`: databases also have connection limits and can be overwhelmed if multiple clients open oversized pools.
 
-## 9. Phân biệt queue của ứng dụng với queue của connection pool
+## 9. Separating Application Queues from Connection Pool Queues
 
-Giả sử `flatMap` có concurrency 100 nhưng HTTP connection pool chỉ cho phép 20 connection. Có thể có tối đa nhiều nhánh Publisher đang hoạt động, trong khi phần lớn request chờ acquire connection. Lúc này:
+Suppose `flatMap` has concurrency 100 while the HTTP connection pool allows only 20 connections. Up to many inner Publishers may be active while most requests wait to acquire a connection. At that point:
 
-- Queue ở operator phản ánh các phần tử hoặc inner Publisher đang chờ xử lý.
-- Pending acquire phản ánh request chờ connection.
-- Thời gian server xử lý chỉ bắt đầu sau khi connection được cấp và request đến server.
+- Operator queues reflect elements or inner Publishers waiting to be processed.
+- Pending acquire reflects requests waiting for a connection.
+- Server processing time starts only after a connection is granted and the request reaches the server.
 
-Nếu chỉ nhìn thời gian `WebClient` call, ta có thể kết luận nhầm remote server chậm trong khi phần lớn thời gian thực tế nằm ở pool acquisition. Hãy tách thời gian tạo request, acquire connection, kết nối/trao đổi HTTP và đọc response nếu instrumentation hỗ trợ.
+Looking only at total `WebClient` call duration can mislead you into blaming a slow remote server when most of the time was actually spent in pool acquisition. Separate request creation, connection acquisition, HTTP connection/exchange, and response reading where instrumentation supports it.
 
-Concurrency nên được điều chỉnh dựa trên capacity của dependency và pool. Một cấu hình tốt thường giới hạn số nhánh đồng thời gần với năng lực downstream, có khoảng dự phòng cho các request khác và có pending queue hữu hạn. Khi queue đầy, hệ thống cần phản hồi quá tải rõ ràng thay vì giữ request vô hạn.
+Tune concurrency based on dependency and pool capacity. A sound configuration bounds concurrent branches near downstream capacity, leaves headroom for other requests, and caps pending queues. When queues fill up, fail fast with clear overload signals rather than holding requests indefinitely.
 
-## 10. Theo dõi vòng đời subscription và kết nối chia sẻ
+## 10. Monitoring Subscriptions and Shared Connections
 
-Ngoài connection pool, reactive application còn có subscription và kết nối tới nguồn nóng. Với `ConnectableFlux`, việc subscribe downstream và việc kết nối upstream là hai hành động riêng:
+Beyond connection pools, reactive applications have subscriptions and connections to hot sources. With `ConnectableFlux`, subscribing downstream and connecting upstream are two separate actions:
 
 ```java
 ConnectableFlux<Event> shared = eventSource.publish();
@@ -250,21 +250,21 @@ Disposable second = shared.subscribe(this::handleSecond);
 Disposable connection = shared.connect();
 ```
 
-Đăng ký các subscriber trước khi gọi `connect()` để chúng sẵn sàng nhận những phần tử đầu tiên. `connect()` bắt đầu subscription upstream dùng chung. Các subscriber downstream cùng nhận dữ liệu từ connection đó. Khi ứng dụng kết thúc vòng đời chia sẻ, cần dispose connection và các subscription downstream theo ownership đã thiết kế.
+Register subscribers before calling `connect()` so they are ready to receive initial elements. `connect()` initiates the shared upstream subscription. Downstream subscribers jointly receive data from that connection. When ending the shared lifecycle, dispose the connection and downstream subscriptions according to your ownership design.
 
-Để quan sát vòng đời, có thể gắn callback ở các ranh giới:
+To observe lifecycles, attach callbacks at boundaries:
 
 ```java
 Flux<Event> observed = shared
-    .doOnSubscribe(s -> log.info("Subscriber downstream added"))
+    .doOnSubscribe(s -> log.info("Downstream subscriber added"))
     .doFinally(signal -> log.info("Subscriber ended: {}", signal));
 ```
 
-`doFinally` chạy khi subscription kết thúc do complete, error hoặc cancel. Với nhiều subscriber, callback ở downstream chạy theo từng subscription; nó không tự đại diện cho trạng thái connection upstream dùng chung. Cần đo riêng lifecycle của connection được trả về từ `connect()`.
+`doFinally` runs when a subscription ends via complete, error, or cancel. With multiple subscribers, downstream callbacks run per subscription; they do not represent the state of the shared upstream connection. Track the lifecycle of the connection returned by `connect()` separately.
 
-## 11. Một mẫu pipeline có quan sát nhiều ranh giới
+## 11. Example Pipeline Observing Multiple Boundaries
 
-Ví dụ sau gắn log/metric ở nguồn, bước chuyển scheduler và lời gọi HTTP. Trong production, nên thay log từng phần tử bằng metric tổng hợp hoặc tracing có sampling:
+The following example attaches logs/metrics at the source, scheduler switch, and HTTP call. In production, replace per-element logging with aggregated metrics or sampled tracing:
 
 ```java
 Flux<OrderView> views = orderSource
@@ -284,20 +284,20 @@ Flux<OrderView> views = orderSource
     .tap(Micrometer.metrics(registry));
 ```
 
-Khi latency tăng, đối chiếu:
+When latency climbs, correlate:
 
-1. Demand được yêu cầu từ `orderSource` có thay đổi không?
-2. Queue của `publishOn` có tăng không?
-3. Có bao nhiêu lời gọi inventory đang hoạt động?
-4. Connection pool có pending acquire hoặc acquire duration tăng không?
-5. Timeout và cancellation có tăng theo không?
-6. Scheduler `parallel` có bị chiếm bởi callback blocking không?
+1. Did demand requested from `orderSource` change?
+2. Is the `publishOn` queue growing?
+3. How many inventory calls are currently active?
+4. Is the connection pool showing rising pending acquires or acquire durations?
+5. Are timeouts and cancellations increasing alongside it?
+6. Is the `parallel` scheduler occupied by blocking callbacks?
 
-Đừng gắn một meter cho mỗi order. Metric `operation=enrich` có cardinality ổn định; `orderId` nên nằm trong trace/log nếu cần điều tra một request cụ thể.
+Do not register a separate meter per order. The metric `operation=enrich` keeps cardinality stable; `orderId` belongs in traces/logs when investigating a specific request.
 
-## 12. Dùng BlockHound để phát hiện blocking không mong muốn
+## 12. Using BlockHound to Detect Unexpected Blocking
 
-Một nguyên nhân thường gặp của scheduler starvation là gọi API blocking trên event-loop hoặc worker dành cho CPU. BlockHound có thể phát hiện một số thao tác blocking trên thread được đánh dấu non-blocking trong môi trường test.
+A common cause of scheduler starvation is calling blocking APIs on event-loop or CPU-bound worker threads. BlockHound can detect certain blocking operations on threads marked non-blocking in test environments.
 
 ```java
 @BeforeAll
@@ -306,18 +306,18 @@ static void installBlockHound() {
 }
 ```
 
-Sau khi cài đặt trong test, nếu code gọi thao tác blocking không được cho phép trên thread non-blocking, BlockHound có thể phát hiện và làm test thất bại. Khả năng phát hiện phụ thuộc integration và các allow-list của thư viện; không coi việc test qua BlockHound là bằng chứng rằng toàn bộ đường đi không có blocking.
+Once installed in tests, if code invokes a disallowed blocking operation on a non-blocking thread, BlockHound can catch it and fail the test. Detection coverage depends on integrations and library allow-lists; do not treat passing BlockHound tests as proof that the entire path is free of blocking.
 
-Khi phát hiện blocking:
+When blocking is detected:
 
-- Chuyển tác vụ blocking sang `boundedElastic` nếu chưa thể thay thư viện.
-- Dùng driver/client non-blocking khi có lựa chọn phù hợp.
-- Tránh gọi `.block()` trong pipeline đang chạy trên event-loop.
-- Đo thời gian thực thi callback để tìm đoạn giữ worker quá lâu.
+- Offload the blocking task to `boundedElastic` if the library cannot yet be replaced.
+- Switch to non-blocking drivers/clients when suitable alternatives exist.
+- Avoid calling `.block()` inside pipelines running on event-loop threads.
+- Measure callback execution times to find code holding workers too long.
 
-## 13. Kiểm thử demand, cancellation và queue behavior
+## 13. Testing Demand, Cancellation, and Queue Behavior
 
-`StepVerifier` cho phép điều khiển demand để xác minh pipeline phản ứng với request từng phần:
+`StepVerifier` lets you control demand to verify how a pipeline responds to partial requests:
 
 ```java
 StepVerifier.create(Flux.range(1, 5), 0)
@@ -329,9 +329,9 @@ StepVerifier.create(Flux.range(1, 5), 0)
     .verify();
 ```
 
-Subscriber bắt đầu với demand bằng không, sau đó yêu cầu hai phần tử, rồi thêm một phần tử và cuối cùng cancel. Test xác nhận tín hiệu theo demand đã cấp.
+The subscriber starts with zero demand, then requests two elements, then one more element, and finally cancels. The test confirms signals match granted demand.
 
-Có thể quan sát request trong test:
+You can observe requests in tests:
 
 ```java
 List<Long> requests = new CopyOnWriteArrayList<>();
@@ -348,64 +348,64 @@ StepVerifier.create(pipeline, 0)
 assertFalse(requests.isEmpty());
 ```
 
-Nếu test một operator có prefetch hoặc `limitRate`, không nên khẳng định mọi upstream request bằng đúng demand downstream. Operator có thể yêu cầu trước theo cấu hình. Hãy xác minh hợp đồng của đoạn pipeline cụ thể và dùng test để phát hiện thay đổi không mong muốn khi refactor.
+When testing an operator with prefetch or `limitRate`, do not assert that every upstream request equals the exact downstream demand. Operators may prefetch according to configuration. Verify the contract of the specific pipeline segment and use tests to catch unintended changes during refactoring.
 
-Với queue theo thời gian, dùng virtual time để kiểm thử buffer/timeout mà không chờ đồng hồ thật. Với connection pool, cần integration test hoặc test server có thể điều khiển số connection và thời gian phản hồi; `StepVerifier` một mình không chứng minh pool ở runtime được cấu hình đúng.
+For time-based queues, use virtual time to test buffers and timeouts without waiting for wall-clock time. For connection pools, you need integration tests or a test server capable of controlling connection counts and response times; `StepVerifier` alone does not prove runtime pool sizing is correct.
 
-## 14. Đọc tín hiệu và xác định nguyên nhân
+## 14. Reading Signals to Identify Root Causes
 
-| Quan sát | Nguyên nhân có thể | Bước kiểm tra tiếp theo |
+| Observation | Possible cause | Next step to check |
 |---|---|---|
-| Queue operator tăng, downstream throughput thấp | Consumer chậm hoặc concurrency thấp | Đo thời gian callback và tốc độ xử lý từng stage |
-| Demand nhỏ hoặc không tăng | Downstream chưa yêu cầu thêm, đang chờ hoặc đã cancel | Kiểm tra subscriber, `limitRate`, `take` và cancellation |
-| Pending connection acquire tăng | Pool đầy, connection bị giữ lâu hoặc concurrency quá cao | Đo active/idle, acquire duration và thời gian giữ connection |
-| Scheduler pending tasks tăng | Worker bận, blocking hoặc burst submit | Kiểm tra task duration, blocking call và loại scheduler |
-| CPU thấp nhưng latency cao | Chờ connection, network, lock hoặc queue | Tách thời gian acquire, network và remote processing |
-| CPU cao, queue tăng | Tác vụ CPU-bound vượt năng lực worker | Profile callback, giảm đầu vào hoặc tăng xử lý song song có kiểm soát |
-| Cancel tăng cùng timeout | Caller hết hạn hoặc downstream không còn cần dữ liệu | Correlate deadline, timeout và cancellation theo trace |
+| Operator queue grows, downstream throughput is low | Slow consumer or low concurrency | Measure callback durations and per-stage processing speeds |
+| Demand is small or stops increasing | Downstream has not requested more, is waiting, or cancelled | Inspect subscriber, `limitRate`, `take`, and cancellations |
+| Pending connection acquires rise | Pool full, connections held too long, or excessive concurrency | Measure active/idle, acquire duration, and connection hold time |
+| Scheduler pending tasks rise | Workers busy, blocking, or burst submissions | Check task durations, blocking calls, and scheduler type |
+| Low CPU yet high latency | Waiting on connections, network, locks, or queues | Separate acquire time, network time, and remote processing time |
+| High CPU, growing queues | CPU-bound tasks exceed worker capacity | Profile callbacks, throttle inputs, or scale controlled parallelism |
+| Cancellations rise alongside timeouts | Callers expiring or downstream no longer needs data | Correlate deadlines, timeouts, and cancellations via traces |
 
-Không kết luận từ một snapshot đơn lẻ. So sánh xu hướng theo thời gian, baseline khi tải bình thường và phân vị latency. Một queue tăng ngắn trong lúc burst có thể là hành vi dự kiến; queue tăng liên tục và không giảm thường là dấu hiệu hệ thống không theo kịp.
+Do not draw conclusions from a single snapshot. Compare trends over time, normal-load baselines, and latency percentiles. A brief queue spike during a burst can be expected; a continuously growing queue that never drains indicates the system cannot keep up.
 
-## 15. Cảnh báo và vận hành an toàn
+## 15. Alerting and Safe Operations
 
-Một bộ cảnh báo hữu ích nên phát hiện xu hướng trước khi người dùng gặp lỗi:
+A good alert suite catches trends before users hit failures:
 
-- Pending acquire vượt ngưỡng trong một khoảng thời gian liên tục.
-- Tỷ lệ timeout hoặc acquire timeout tăng.
-- Queue occupancy duy trì ở mức cao hoặc tiến gần capacity.
-- Scheduler task queue tăng cùng với execution duration.
-- Throughput giảm trong khi số subscription đang hoạt động tăng.
-- Cancellation tăng đột ngột hoặc có nhiều request vẫn chạy sau khi caller đã hết deadline.
+- Pending acquires exceed a threshold over a sustained window.
+- Timeout or acquire-timeout rates increase.
+- Queue occupancy stays high or approaches capacity.
+- Scheduler task queues rise alongside execution duration.
+- Throughput drops while active subscriptions increase.
+- Cancellations spike or many requests keep running after caller deadlines have expired.
 
-Chọn ngưỡng theo capacity và baseline thực tế. Cảnh báo theo phần trăm capacity thường hữu ích hơn một con số cố định cho mọi môi trường. Không nên tạo alert trên từng request hoặc từng order ID.
+Choose thresholds based on actual capacity and baselines. Alerts expressed as a percentage of capacity are usually better than a fixed number across all environments. Never create per-request or per-order-ID alerts.
 
-Khi hệ thống quá tải, ưu tiên giới hạn concurrency, timeout, pending queue và admission control. Tăng buffer, connection pool hoặc scheduler queue mà không xử lý nguyên nhân có thể chỉ chuyển lỗi sang tầng khác và làm tăng thời gian giữ tài nguyên.
+When the system is overloaded, prioritize concurrency limits, timeouts, pending queues, and admission control. Enlarging buffers, connection pools, or scheduler queues without addressing the root cause may merely shift failures to another tier and prolong resource retention.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Chỉ đo latency tổng | Không biết request chờ ở queue, pool hay remote service | Instrument từng ranh giới và dùng trace |
-| Coi `Long.MAX_VALUE` là queue vô hạn | Nhầm demand với dung lượng buffer | Theo dõi riêng demand, queue và capacity |
-| Giả định mọi operator hỗ trợ `Scannable` giống nhau | Đọc giá trị null như queue rỗng | Kiểm tra `isScanAvailable` và khả năng của từng attribute |
-| Tăng `flatMap` concurrency không xét pool | Tạo thêm pending acquire và tải cho dependency | Căn concurrency theo capacity downstream |
-| Tăng scheduler queue để che backlog | Tăng memory và tail latency | Tìm tác vụ blocking hoặc nguồn phát quá nhanh |
-| Gắn tag metric theo ID mỗi request | Cardinality tăng mạnh | Dùng tag nhóm; đưa ID vào trace/log |
-| Nghĩ `doFinally` downstream đại diện connection dùng chung | Bỏ sót lifecycle upstream của multicast | Đo subscription downstream và connection riêng |
-| Bật log mọi phần tử khi production quá tải | Logging làm tăng tải và che khuất vấn đề | Dùng metric, sampling và log có thời hạn |
+| Measuring only overall latency | Cannot tell if requests wait in queues, pools, or remote services | Instrument individual boundaries and use traces |
+| Treating `Long.MAX_VALUE` as an infinite queue | Confuses demand with buffer capacity | Track demand, queue, and capacity separately |
+| Assuming all operators support `Scannable` identically | Misreads `null` values as empty queues | Check `isScanAvailable` and each attribute's support |
+| Raising `flatMap` concurrency without considering pool size | Creates more pending acquires and dependency load | Align concurrency with downstream capacity |
+| Enlarging scheduler queues to hide backlogs | Increases memory usage and tail latency | Find blocking tasks or overly fast sources |
+| Tagging metrics by per-request IDs | Cardinality explodes | Use group tags; put IDs in traces/logs |
+| Thinking downstream `doFinally` represents a shared connection | Misses multicast upstream lifecycle | Measure downstream subscriptions and shared connections separately |
+| Logging every element during production overload | Logging adds load and obscures the issue | Use metrics, sampling, and time-boxed logging |
 
-## 17. Quy trình chẩn đoán từ ngoài vào trong
+## 17. Outside-In Diagnostic Workflow
 
-Khi một pipeline `Mono`/`Flux` chậm hoặc có dấu hiệu quá tải, hãy thực hiện theo thứ tự:
+When a `Mono`/`Flux` pipeline is slow or showing overload symptoms, proceed in order:
 
-1. **Xác định phạm vi:** endpoint, operation, dependency và khoảng thời gian bị ảnh hưởng.
-2. **Đo latency theo stage:** tách thời gian xử lý nội bộ, chờ scheduler, acquire connection và remote call.
-3. **Kiểm tra demand:** dùng metric hoặc `doOnRequest` để xem downstream đang yêu cầu dữ liệu như thế nào.
-4. **Kiểm tra queue:** quan sát `BUFFERED`, `CAPACITY`, `PREFETCH` ở operator hỗ trợ scan và queue ở tầng client/pool.
-5. **Kiểm tra scheduler:** xem pending tasks, task duration, worker utilization và blocking call.
-6. **Kiểm tra connection pool:** so sánh active, idle, pending acquire, acquire duration và giới hạn pool.
-7. **Đối chiếu cancellation/timeout:** xác định request bị hủy do deadline, lỗi downstream hay client ngắt kết nối.
-8. **Điều chỉnh một biến tại một thời điểm:** concurrency, prefetch, queue capacity, pool size hoặc timeout; đo lại p95/p99 và tài nguyên.
-9. **Thiết lập cảnh báo:** theo dõi xu hướng backlog và capacity trước khi xảy ra overflow hoặc timeout hàng loạt.
+1. **Define the scope:** affected endpoints, operations, dependencies, and time range.
+2. **Measure per-stage latency:** separate internal processing, scheduler wait, connection acquisition, and remote calls.
+3. **Inspect demand:** use metrics or `doOnRequest` to see how downstream is requesting data.
+4. **Inspect queues:** check `BUFFERED`, `CAPACITY`, `PREFETCH` on scannable operators and queues at the client/pool tier.
+5. **Inspect schedulers:** check pending tasks, task duration, worker utilization, and blocking calls.
+6. **Inspect connection pools:** compare active, idle, pending acquire, acquire duration, and pool limits.
+7. **Correlate cancellations/timeouts:** determine whether requests were cancelled by deadlines, downstream errors, or client disconnects.
+8. **Tune one variable at a time:** concurrency, prefetch, queue capacity, pool size, or timeouts; re-measure p95/p99 and resource usage.
+9. **Set up alerts:** monitor backlog and capacity trends before cascading overflows or timeouts happen.
 
-Theo dõi queue, demand, connection và scheduler cùng lúc giúp phân biệt nguồn phát nhanh, consumer chậm, pool thiếu connection và worker bị chiếm. `doOnRequest` cho biết demand tại ranh giới pipeline; `Scannable` hỗ trợ kiểm tra những queue/operator có công bố thuộc tính; Micrometer cung cấp metric theo thời gian; metrics của scheduler và connection pool chỉ ra nơi tác vụ đang chờ. Khi kết hợp các tín hiệu này với trace và kiểm thử demand/cancellation, ta có thể tìm đúng tầng gây backlog và điều chỉnh giới hạn theo capacity thực tế thay vì chỉ tăng buffer hoặc thread.
+Observing queues, demand, connections, and schedulers together helps distinguish fast producers, slow consumers, exhausted connection pools, and occupied workers. `doOnRequest` reveals demand at pipeline boundaries; `Scannable` inspects operators that expose attributes; Micrometer provides time-series metrics; scheduler and connection pool metrics pinpoint where tasks are waiting. Combining these signals with traces and demand/cancellation tests locates the exact tier causing backlogs and lets you tune limits to real capacity instead of blindly enlarging buffers or threads.

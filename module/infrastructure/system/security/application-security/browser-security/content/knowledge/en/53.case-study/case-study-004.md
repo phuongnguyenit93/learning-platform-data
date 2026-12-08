@@ -1,122 +1,122 @@
-# Case study: Clickjacking trang quản trị
+# Case study: Clickjacking an Admin Portal
 
-## 1. Bối cảnh
+## 1. Context
 
-Một công ty vận hành cổng quản trị tại **https://admin.example.test**. Nhân viên quản trị đăng nhập để quản lý tài khoản, phân quyền và cấu hình hệ thống. Cổng này có một màn hình xác nhận thay đổi quyền với nút **Lưu thay đổi**. Người dùng thường mở trang quản trị trong cùng một browser profile với các trang web khác.
+A company operates an admin portal at **https://admin.example.test**. Administrative staff log in to manage accounts, permissions, and system configuration. The portal includes a permission-change confirmation screen with a **Save changes** button. Users typically open the admin portal in the same browser profile alongside other websites.
 
-Một ngày, bộ phận hỗ trợ nhận được phản ánh rằng một quản trị viên đã vô tình xác nhận thay đổi quyền sau khi truy cập một trang quảng bá bên ngoài tại **https://promo.example.test**. Audit log cho thấy thao tác được thực hiện bằng session hợp lệ của quản trị viên. Không có bằng chứng cho thấy mật khẩu hoặc cookie bị đánh cắp.
+One day, the support desk receives a report that an administrator accidentally confirmed a permission change after visiting an external promotional page at **https://promo.example.test**. Audit logs show the action was executed under the administrator's valid session. There is no evidence that passwords or cookies were stolen.
 
-Điều tra cho thấy trang quảng bá đã nhúng màn hình quản trị vào một iframe. Trang bên ngoài hiển thị lời mời nhận báo cáo, còn iframe gần như trong suốt và được căn vị trí để nút quản trị nằm ngay dưới vị trí người dùng được dụ bấm. Người dùng nhìn thấy nút trên trang quảng bá, nhưng browser nhận click tại nút trong iframe.
+Investigation reveals that the promotional page embedded the admin screen inside an iframe. The outer page displayed an invitation to claim a report, while the nearly transparent iframe was positioned so the admin button sat directly underneath where the user was lured to click. The user saw the button on the promotional page, yet the browser registered the click on the button inside the iframe.
 
-Đây là tình huống **clickjacking**, còn gọi là UI redressing: kẻ tấn công khiến người dùng tương tác với một giao diện thật nhưng bị che giấu hoặc trình bày sai ngữ cảnh. Mục tiêu của case study là lần theo cách sự cố xảy ra, đánh giá tác động, chọn biện pháp phòng vệ và xây dựng kiểm thử để ngăn tái diễn.
+This is a **clickjacking** scenario, also known as UI redressing: an attacker causes a user to interact with a genuine interface that is disguised or presented out of context. This case study aims to trace how the incident occurred, assess impact, select defenses, and design tests to prevent recurrence.
 
-> Toàn bộ domain, tài khoản, dữ liệu và thao tác trong bài là giả lập. Các bước tái hiện chỉ thực hiện trong lab do nhóm kiểm soát, với trang quản trị mẫu và dữ liệu không có giá trị thật.
+> All domains, accounts, data, and actions in this lesson are simulated. Reproduction steps are performed strictly in a team-controlled lab using a sample admin page and dummy data with no real value.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao Same-Origin Policy không tự ngăn clickjacking.
-- Phân biệt clickjacking với CSRF, XSS và việc đánh cắp session.
-- Đọc dấu hiệu iframe trong browser và request log.
-- Đánh giá tác động của một click được thực hiện bằng session quản trị hợp lệ.
-- Chọn CSP frame-ancestors và X-Frame-Options phù hợp.
-- Kiểm tra header trên response thực tế và kiểm thử hành vi framing bằng browser.
-- Lập kế hoạch containment, sửa lỗi, triển khai và theo dõi sau sự cố.
+- Explain why the Same-Origin Policy does not inherently prevent clickjacking.
+- Distinguish clickjacking from CSRF, XSS, and session theft.
+- Read iframe indicators in browser and request logs.
+- Assess the impact of a click executed under a valid administrative session.
+- Select appropriate CSP `frame-ancestors` and `X-Frame-Options` settings.
+- Inspect headers on live responses and test framing behavior in a browser.
+- Plan containment, remediation, deployment, and post-incident monitoring.
 
-## 2. Kiến trúc và ranh giới tin cậy
+## 2. Architecture and trust boundaries
 
-Hệ thống trong tình huống gồm ba thành phần:
+The system in this scenario consists of three components:
 
-| Thành phần | Vai trò | Mức độ tin cậy |
+| Component | Role | Trust level |
 | --- | --- | --- |
-| **admin.example.test** | Cổng quản trị, chứa trang đổi quyền và session nhân viên | Tin cậy, có chức năng nhạy cảm |
-| **promo.example.test** | Trang quảng bá bên ngoài, do bên thứ ba kiểm soát trong kịch bản | Không tin cậy |
-| Browser của nhân viên | Giữ session, render cả trang quảng bá và iframe quản trị | Môi trường thực thi của người dùng |
+| **admin.example.test** | Admin portal containing the permission-change page and staff sessions | Trusted, contains sensitive functionality |
+| **promo.example.test** | External promotional page controlled by a third party in the scenario | Untrusted |
+| Staff browser | Holds session; renders both the promo page and the admin iframe | User's execution environment |
 
-Sơ đồ luồng khi chưa có biện pháp chống framing:
+Flow diagram without anti-framing protections:
 
 ~~~mermaid
 flowchart TD
-    U["Nhân viên đang đăng nhập"] --> B["Browser"]
+    U["Logged-in staff member"] --> B["Browser"]
     B --> P["promo.example.test"]
     P --> I["iframe: admin.example.test"]
-    I --> A["Trang xác nhận thay đổi quyền"]
-    U --> C["Click tại vị trí lời mời trên trang quảng bá"]
+    I --> A["Permission-change confirmation page"]
+    U --> C["Clicks offer position on promo page"]
     C --> I
-    I --> R["Request cùng origin tới admin"]
-    R --> S["Server xử lý bằng session hợp lệ"]
+    I --> R["Same-origin request to admin"]
+    R --> S["Server processes with valid session"]
 ~~~
 
-Điểm quan trọng là browser có thể hiển thị một tài liệu trong iframe mà không cho trang cha đọc nội dung của tài liệu đó. Same-Origin Policy giới hạn việc script ở origin quảng bá đọc DOM hoặc dữ liệu của origin quản trị; nó không mặc định cấm browser vẽ trang quản trị trong iframe và cũng không ngăn người dùng click vào nội dung đang hiển thị.
+Crucially, a browser can render a document inside an iframe without allowing the parent page to read that document's contents. Same-Origin Policy restricts scripts on the promo origin from reading the admin origin's DOM or data; it does not by default forbid the browser from rendering the admin page in an iframe, nor does it stop the user from clicking visible content.
 
-## 3. Diễn biến sự cố
+## 3. Incident timeline and mechanics
 
-### 3.1 Trước sự cố
+### 3.1 Before the incident
 
-Cổng quản trị cho phép một số trang được nhúng để phục vụ dashboard nội bộ. Trong quá trình phát triển, cấu hình frame protection không được áp dụng nhất quán cho các route quản trị. Trang xác nhận thay đổi quyền vẫn trả về HTML bình thường khi được tải trong iframe từ một origin khác.
+The admin portal allowed certain pages to be embedded for internal dashboards. During development, frame protection settings were applied inconsistently across admin routes. The permission-change confirmation page still returned normal HTML when loaded inside an iframe from another origin.
 
-Trang này có session cookie hợp lệ. Endpoint xử lý thao tác kiểm tra session và quyền quản trị ở server, nhưng UI không có lớp xác nhận bổ sung cho thao tác nhạy cảm. Việc xác thực request ở server là cần thiết, song không giải quyết được việc người dùng bị đánh lừa để chủ động click vào nút thật.
+The page held a valid session cookie. The action-handling endpoint verified the session and admin role on the server, but the UI lacked an additional confirmation layer for sensitive operations. Server-side request authentication is necessary, yet it does not solve the problem of a user being tricked into genuinely clicking a real button.
 
-### 3.2 Chuỗi sự kiện
+### 3.2 Sequence of events
 
-| Thời điểm | Sự kiện | Quan sát |
+| Time | Event | Observation |
 | --- | --- | --- |
-| T0 | Quản trị viên đăng nhập cổng quản trị | Browser có session hợp lệ |
-| T1 | Quản trị viên mở trang quảng bá | Trang ngoài được tải ở top-level |
-| T2 | Trang quảng bá tải iframe tới trang quản trị | Browser gửi request tới admin trong ngữ cảnh frame |
-| T3 | Iframe được căn dưới lời mời hiển thị | Người dùng không nhận biết nút quản trị thật |
-| T4 | Người dùng click lời mời | Click đi vào nút trong iframe |
-| T5 | Trang quản trị gửi request xác nhận | Server nhận request cùng session hợp lệ |
-| T6 | Quyền được thay đổi | Audit log ghi nhận thao tác của tài khoản quản trị |
-| T7 | Người dùng phản ánh | Nhóm vận hành mở điều tra |
+| T0 | Administrator logs into the admin portal | Browser holds a valid session |
+| T1 | Administrator opens the promotional page | External page loads at top-level |
+| T2 | Promotional page loads an iframe to the admin page | Browser sends request to admin in a frame context |
+| T3 | Iframe is aligned beneath the displayed offer | User is unaware of the real admin button |
+| T4 | User clicks the offer | Click lands on the button inside the iframe |
+| T5 | Admin page sends the confirmation request | Server receives request with valid session |
+| T6 | Permissions are modified | Audit log records action by admin account |
+| T7 | User reports anomaly | Operations team opens investigation |
 
-### 3.3 Vì sao thao tác có thể thành công?
+### 3.3 Why did the action succeed?
 
-Browser đã tải trang quản trị trong iframe. Khi người dùng click đúng vị trí, sự kiện click được chuyển tới tài liệu đang nằm ở lớp trên cùng tại tọa độ đó. Nếu nút trong iframe thực hiện thao tác hợp lệ, trang quản trị có thể gửi request bằng session mà browser đang có.
+The browser loaded the admin page inside the iframe. When the user clicked that spot, the click event was dispatched to the topmost document at those coordinates. Because the button inside the iframe triggered a valid operation, the admin page sent a request using the browser's active session.
 
-Trang quảng bá không cần đọc DOM quản trị, không cần lấy cookie và không cần vượt qua CORS. Kịch bản dựa vào việc người dùng nhìn thấy một nội dung nhưng tương tác với nội dung khác.
+The promo page never needed to read the admin DOM, extract cookies, or bypass CORS. The scenario relies on the user seeing one interface while interacting with another.
 
-## 4. Mô hình clickjacking
+## 4. Clickjacking model
 
-### 4.1 Lớp giao diện bị đánh tráo
+### 4.1 Swapped UI layer
 
-Trang ngoài hiển thị một lời mời hoặc nút hấp dẫn. Một iframe được đặt phía trên hoặc phía dưới phần tử đó, có kích thước và vị trí được căn để vùng click trùng với nút thật trong trang quản trị. Iframe có thể được làm gần như trong suốt, khiến người dùng khó nhận ra giao diện bên dưới.
+The outer page displays an enticing offer or button. An iframe is placed above or below that element, sized and positioned so its clickable area overlaps the real button on the admin page. The iframe can be made nearly transparent, making it hard for users to notice the underlying UI.
 
 ~~~text
 +--------------------------------------------------+
-| Trang quảng bá                                   |
+| Promotional page                                 |
 |                                                  |
-|             Nhận báo cáo miễn phí                |
-|             [ XEM BÁO CÁO ]                      |
+|             Claim free report                    |
+|             [ VIEW REPORT ]                      |
 |                                                  |
-|  Iframe quản trị trong suốt nằm cùng vị trí:     |
-|  [ LƯU THAY ĐỔI QUYỀN ]                          |
+|  Transparent admin iframe aligned at same spot:  |
+|  [ SAVE PERMISSION CHANGES ]                     |
 +--------------------------------------------------+
 
-Người dùng nhìn thấy: [ XEM BÁO CÁO ]
-Browser nhận click: [ LƯU THAY ĐỔI QUYỀN ]
+User sees: [ VIEW REPORT ]
+Browser registers click on: [ SAVE PERMISSION CHANGES ]
 ~~~
 
-Các biến thể có thể dùng lớp phủ, căn chỉnh con trỏ, drag-and-drop hoặc nhiều bước click. Tuy nhiên, nguyên tắc chung vẫn là làm sai lệch mối quan hệ giữa ý định của người dùng và phần tử mà browser thực sự nhận tương tác.
+Variants may use overlays, cursor alignment, drag-and-drop, or multi-step clicks. Regardless, the core principle remains distorting the relationship between user intent and the element actually receiving browser interaction.
 
-### 4.2 Mô phỏng trong lab
+### 4.2 Lab simulation
 
-Chỉ dùng hai host giả lập do nhóm kiểm soát, ví dụ **admin.example.test** và **promo.example.test**, cùng một trang quản trị mẫu không kết nối hệ thống thật. Trang mẫu chỉ ghi nhận trạng thái vào giao diện hoặc console, không thực hiện thay đổi tài khoản, quyền, thanh toán hay dữ liệu thật.
+Use only two team-controlled mock hosts, such as **admin.example.test** and **promo.example.test**, with a sample admin page disconnected from real systems. The sample page merely logs state to the UI or console without modifying real accounts, permissions, payments, or data.
 
-Trang quảng bá minh họa có thể chứa một iframe:
+An illustrative promo page can contain an iframe:
 
 ~~~html
 <main class="promo">
-  <h1>Nhận báo cáo mẫu</h1>
-  <button class="visible-bait" type="button">Xem báo cáo</button>
+  <h1>Claim sample report</h1>
+  <button class="visible-bait" type="button">View report</button>
   <iframe
     class="admin-preview"
     src="https://admin.example.test/lab/confirm"
-    title="Trang quản trị mẫu">
+    title="Sample admin page">
   </iframe>
 </main>
 ~~~
 
-CSS trong lab có thể làm iframe gần như trong suốt và đặt lên trên vùng nút lời mời:
+Lab CSS can make the iframe nearly transparent and layer it over the bait button:
 
 ~~~css
 .promo {
@@ -144,282 +144,282 @@ CSS trong lab có thể làm iframe gần như trong suốt và đặt lên trê
 }
 ~~~
 
-Vị trí nút trong trang lab quản trị phải được bố trí có chủ đích để kiểm tra sự trùng tọa độ. Không sử dụng đoạn mô phỏng này để nhúng trang quản trị thật hoặc dụ người dùng ngoài lab. Khi hoàn tất bài kiểm tra, bật frame protection và xác minh browser từ chối tải trang quản trị trong iframe.
+Button placement in the sample admin lab page must be deliberately arranged to verify coordinate alignment. Never use this simulation to embed real admin portals or lure users outside the lab. Once testing completes, enable frame protection and verify the browser refuses to load the admin page inside the iframe.
 
-### 4.3 Quan sát trong DevTools
+### 4.3 Observing in DevTools
 
-Mở tab Network và chọn request tài liệu quản trị được tải trong iframe. Kiểm tra:
+Open the Network tab and select the admin document request loaded inside the iframe. Check:
 
-- Request URL và host đích.
-- Request được khởi tạo với ngữ cảnh frame hay top-level navigation.
-- Request headers như **Sec-Fetch-Dest** và **Sec-Fetch-Site** nếu browser gửi.
-- Response headers có CSP và X-Frame-Options hay không.
-- Console có thông báo browser chặn việc hiển thị trong frame hay không.
+- Request URL and destination host.
+- Whether the request was initiated in a frame context or top-level navigation.
+- Request headers such as **Sec-Fetch-Dest** and **Sec-Fetch-Site** if sent by the browser.
+- Whether response headers include CSP and `X-Frame-Options`.
+- Whether Console shows browser messages blocking rendering inside a frame.
 
-Với một request điều hướng iframe cross-site, **Sec-Fetch-Dest** thường có giá trị **iframe** và **Sec-Fetch-Site** có thể là **cross-site**. Nếu hai host thuộc cùng site theo quy tắc schemeful same-site, giá trị có thể là **same-site**. Không xem các header này là bằng chứng duy nhất vì browser support, redirect, proxy và cấu trúc frame có thể làm thay đổi quan sát.
+For a cross-site iframe navigation request, **Sec-Fetch-Dest** typically has the value **iframe** and **Sec-Fetch-Site** may be **cross-site**. If both hosts belong to the same site under schemeful same-site rules, the value may be **same-site**. Do not treat these headers as sole proof, since browser support, redirects, proxies, and frame nesting can alter observations.
 
-## 5. Phân biệt clickjacking với các lỗi bảo mật khác
+## 5. Distinguishing clickjacking from other security flaws
 
-| Cơ chế | Điều attacker cần | Điều bị lạm dụng | Kiểm soát chính |
+| Mechanism | What the attacker needs | What is abused | Primary control |
 | --- | --- | --- | --- |
-| Clickjacking | Làm người dùng click hoặc kéo thả vào giao diện bị che | Cách browser hiển thị và nhận tương tác trong frame | CSP frame-ancestors, X-Frame-Options |
-| CSRF | Khiến browser gửi request ngoài ý muốn tới ứng dụng | Cookie/session tự động được gửi trong request | CSRF token, SameSite, kiểm tra Origin/Fetch Metadata |
-| XSS | Đưa script không tin cậy vào execution context của ứng dụng | Khả năng thực thi script cùng origin | Output encoding, sanitizer, Trusted Types, CSP |
-| Session theft | Lấy hoặc sử dụng credential/session trái phép | Credential hoặc token | HttpOnly, Secure, rotation, session protection |
+| Clickjacking | Trick user into clicking or dragging an obscured UI | How browsers render and route interactions in frames | CSP `frame-ancestors`, `X-Frame-Options` |
+| CSRF | Force browser to send unintended requests to the app | Cookies/sessions automatically attached to requests | CSRF tokens, `SameSite`, `Origin`/Fetch Metadata checks |
+| XSS | Inject untrusted script into the app's execution context | Same-origin script execution capability | Output encoding, sanitizers, Trusted Types, CSP |
+| Session theft | Steal or reuse credentials/sessions without authorization | Credentials or tokens | `HttpOnly`, `Secure`, rotation, session protection |
 
-Các cơ chế có thể kết hợp. Một trang bị XSS có thể tạo giao diện lừa click bên trong ứng dụng; một trang clickjacking có thể dụ người dùng kích hoạt một hành động nhạy cảm. Tuy vậy, clickjacking không đòi hỏi attacker đọc cookie hoặc chạy JavaScript trong origin quản trị.
+Mechanisms can combine. A page with XSS could construct a clickjacking-style decoy inside the app; a clickjacking page could lure a user into triggering a sensitive action. Nonetheless, clickjacking does not require the attacker to read cookies or run JavaScript in the admin origin.
 
-### 5.1 Same-Origin Policy và CORS không chặn việc hiển thị iframe
+### 5.1 Same-Origin Policy and CORS do not block iframe rendering
 
-Same-Origin Policy ngăn script của trang quảng bá đọc nội dung DOM của trang quản trị vì hai origin khác nhau. CORS điều khiển việc JavaScript đọc response từ một số request cross-origin. Cả hai không phải cơ chế quyết định trang quản trị có được phép hiển thị bên trong frame của trang khác hay không.
+Same-Origin Policy stops scripts on the promo page from reading the admin page's DOM because their origins differ. CORS governs whether JavaScript can read responses from certain cross-origin requests. Neither mechanism decides whether an admin page is permitted to render inside another page's frame.
 
-Quyền nhúng được kiểm soát bằng CSP **frame-ancestors** và, để tương thích với browser cũ, X-Frame-Options. Không dùng CORS để thay thế các header này.
+Embedding permissions are controlled via CSP **frame-ancestors** and, for legacy browser compatibility, `X-Frame-Options`. Never use CORS as a substitute for these headers.
 
-### 5.2 CSRF token không tự chặn clickjacking
+### 5.2 CSRF tokens do not automatically stop clickjacking
 
-CSRF token giúp server xác minh request có token hợp lệ gắn với session hoặc biểu mẫu. Trong clickjacking, browser tải trang quản trị thật vào iframe; token có thể đã nằm trong form hoặc DOM của trang đó. Người dùng bị dụ click nút thật và browser gửi form hợp lệ. Trang cha không cần đọc token.
+CSRF tokens help servers verify that a request carries a valid token tied to a session or form. In clickjacking, the browser loads the genuine admin page inside an iframe; the token may already be embedded in that page's form or DOM. The user is tricked into clicking the real button and the browser submits a valid form. The parent page never needs to read the token.
 
-CSRF defense vẫn cần thiết vì request giả mạo có thể xảy ra theo những đường khác. Nhưng muốn ngăn trang quản trị bị nhúng, cần chính sách chống framing.
+CSRF defenses remain necessary because forged requests can arrive through other vectors. However, preventing an admin page from being embedded requires an anti-framing policy.
 
-### 5.3 SameSite cookie có thể giảm một số kịch bản nhưng không thay thế frame protection
+### 5.3 SameSite cookies mitigate some scenarios but do not replace frame protection
 
-Cookie **SameSite=Lax** hoặc **SameSite=Strict** thường không được gửi trong điều hướng iframe cross-site theo quy tắc SameSite. Điều này có thể khiến một số kịch bản clickjacking cross-site không còn session đăng nhập trong frame. Tuy nhiên:
+**SameSite=Lax** or **SameSite=Strict** cookies are typically omitted on cross-site iframe navigations under `SameSite` rules. This can leave some cross-site clickjacking scenarios without an authenticated session inside the frame. However:
 
-- Một subdomain khác có thể là same-site nhưng vẫn là cross-origin.
-- Cookie **SameSite=None; Secure** có thể được gửi trong ngữ cảnh cross-site nếu browser policy cho phép.
-- Chính sách chặn third-party cookie thay đổi theo browser và cấu hình người dùng.
-- Một trang có thể đã có trạng thái xác thực khác hoặc luồng nhạy cảm không dựa hoàn toàn vào cookie.
+- Another subdomain may be same-site yet still cross-origin.
+- **SameSite=None; Secure** cookies can be sent in cross-site contexts if browser policies allow.
+- Third-party cookie blocking varies by browser and user settings.
+- A page may rely on other auth state or sensitive flows not solely dependent on cookies.
 
-Vì vậy, hãy cấu hình frame protection trực tiếp cho trang nhạy cảm. SameSite là một lớp kiểm soát cookie và CSRF, không phải allowlist/denylist framing.
+Therefore, configure frame protection directly on sensitive pages. `SameSite` is a cookie and CSRF control, not a framing allowlist/denylist.
 
-## 6. Đánh giá tác động trong case study
+## 6. Impact assessment in the case study
 
-### 6.1 Tác động kỹ thuật
+### 6.1 Technical impact
 
-Trong tình huống, thao tác quản trị được thực hiện qua giao diện thật và endpoint hợp lệ. Server kiểm tra session và role, vì vậy request vượt qua xác thực. Lỗ hổng nằm ở việc người dùng không biết mình đang tương tác với trang quản trị được nhúng.
+In this scenario, the administrative action ran through the genuine UI and a legitimate endpoint. The server checked the session and role, so the request passed authentication. The flaw lies in the user not knowing they were interacting with an embedded admin page.
 
-Những tác động có thể xảy ra tùy chức năng bị đặt dưới lớp phủ:
+Potential impacts depending on the functionality placed beneath the overlay:
 
-- Thay đổi quyền người dùng hoặc cấu hình truy cập.
-- Tạo, thu hồi hoặc thay đổi credential nếu UI cho phép thao tác đó.
-- Phê duyệt giao dịch, yêu cầu hoặc thay đổi nghiệp vụ.
-- Thay đổi cấu hình bảo mật hoặc tắt một kiểm soát.
-- Tiết lộ thông tin qua thao tác export hoặc điều hướng tới trang nhạy cảm.
+- Modifying user permissions or access controls.
+- Creating, revoking, or modifying credentials if the UI supports those actions.
+- Approving transactions, requests, or business changes.
+- Altering security settings or disabling a control.
+- Disclosing information via exports or navigation to sensitive pages.
 
-Clickjacking không tự cấp quyền cao hơn session hiện tại. Attacker có thể khiến nạn nhân thực hiện những hành động mà chính nạn nhân được phép thực hiện trong giao diện bị nhúng.
+Clickjacking does not elevate privileges beyond the current session. An attacker can cause the victim to perform actions that the victim is already authorized to perform within the embedded UI.
 
-### 6.2 Tác động nghiệp vụ
+### 6.2 Business impact
 
-Một thao tác đổi quyền có thể dẫn đến tài khoản khác được cấp quyền ngoài dự kiến. Nhóm vận hành cần kiểm tra:
+A permission-change action can grant unintended privileges to another account. Operations must check:
 
-1. Ai thực hiện thao tác theo audit log?
-2. Tài khoản đó có đang đăng nhập tại thời điểm truy cập trang quảng bá không?
-3. Quyền nào được thay đổi, trên đối tượng nào và vào thời điểm nào?
-4. Có thao tác tiếp theo nào được thực hiện bằng quyền mới không?
-5. Có người dùng khác truy cập cùng trang quảng bá hoặc nội dung nhúng không?
-6. Có thể khôi phục cấu hình về trạng thái trước sự cố bằng quy trình được phê duyệt không?
+1. Who executed the action according to the audit log?
+2. Was that account logged in when visiting the promo page?
+3. Which permissions were changed, on which target, and at what time?
+4. Were any subsequent actions performed using the new permissions?
+5. Did other users visit the same promo page or embedded content?
+6. Can settings be restored to their pre-incident state through an approved workflow?
 
-Không kết luận rằng tài khoản quản trị bị chiếm đoạt chỉ từ một request hợp lệ. Cần phân biệt thao tác bị lừa thực hiện với credential bị đánh cắp, đồng thời kiểm tra audit trail để xác định có hoạt động trái phép khác hay không.
+Do not conclude an admin account was compromised solely from a valid request. Distinguish tricked user actions from stolen credentials, while auditing the trail to confirm whether any other unauthorized activity occurred.
 
-### 6.3 Mức độ ưu tiên
+### 6.3 Priority level
 
-Đối với trang quản trị có quyền thay đổi tài khoản hoặc cấu hình bảo mật, khả năng nhúng từ origin không tin cậy thường cần được xử lý ở mức cao. Mức độ cuối cùng phụ thuộc vào:
+For admin portals capable of modifying accounts or security settings, embeddability from untrusted origins usually warrants high priority. Final severity depends on:
 
-- Các route có thể bị nhúng và thao tác nhạy cảm nằm trên đó.
-- Điều kiện để nạn nhân có session hợp lệ.
-- Khả năng tiếp cận người dùng và mức tương tác cần thiết.
-- Bằng chứng thao tác đã xảy ra và hậu quả thực tế.
-- Việc attacker có thể kiểm soát một origin cùng site hoặc một origin đã được allowlist hay không.
+- Which routes are embeddable and what sensitive actions reside on them.
+- Conditions required for victims to hold valid sessions.
+- User reachability and required interaction complexity.
+- Evidence that actions occurred and their actual consequences.
+- Whether attackers control a same-site origin or an allowlisted origin.
 
-## 7. Điều tra và bảo toàn bằng chứng
+## 7. Investigation and evidence preservation
 
-### 7.1 Thu thập bằng chứng
+### 7.1 Collecting evidence
 
-| Nguồn | Dữ liệu cần ghi | Lưu ý |
+| Source | Data to record | Notes |
 | --- | --- | --- |
-| Browser Network | URL, thời điểm, request destination, response headers | Redact cookie và token |
-| Browser Console | Thông báo frame bị chặn hoặc lỗi tải | Ghi browser/version |
-| Access log | Route, method, status, request ID, Fetch Metadata nếu có | Không ghi raw credential |
-| Audit log | Actor, action, target, before/after, timestamp | Kiểm tra tính toàn vẹn |
-| Deployment config | CSP, X-Frame-Options, middleware và route scope | Gắn với release ID |
-| User report | Trang đã mở, thao tác đã thấy, thời điểm | Không yêu cầu người dùng gửi mật khẩu hoặc session |
+| Browser Network | URL, timestamp, request destination, response headers | Redact cookies and tokens |
+| Browser Console | Blocked-frame warnings or load errors | Record browser/version |
+| Access log | Route, method, status, request ID, Fetch Metadata if present | Never log raw credentials |
+| Audit log | Actor, action, target, before/after, timestamp | Verify integrity |
+| Deployment config | CSP, `X-Frame-Options`, middleware, and route scope | Tie to release ID |
+| User report | Page opened, visible action, timestamp | Never ask users for passwords or sessions |
 
-### 7.2 Dấu hiệu cần tương quan
+### 7.2 Signals to correlate
 
-- Request tới trang quản trị có **Sec-Fetch-Dest: iframe**.
-- **Sec-Fetch-Site** thể hiện ngữ cảnh cross-site hoặc same-site.
-- Header **Referer** có thể cho biết trang cha nếu referrer policy cho phép.
-- Một state-changing request xuất hiện ngay sau khi tài liệu quản trị được tải trong frame.
-- Audit log ghi nhận thao tác nhạy cảm trong session của người đã mở trang quảng bá.
+- Requests to admin pages carry **Sec-Fetch-Dest: iframe**.
+- **Sec-Fetch-Site** shows `cross-site` or `same-site` context.
+- **Referer** header may reveal the parent page if referrer policy allows.
+- A state-changing request appears shortly after the admin document loads in a frame.
+- Audit logs record a sensitive operation under the session of someone who visited the promo page.
 
-Các dấu hiệu trên chỉ hỗ trợ điều tra. Referrer có thể bị rút gọn hoặc không được gửi; Fetch Metadata có thể không có ở một số client; request điều khiển thao tác bên trong frame có thể mang **Sec-Fetch-Site: same-origin** vì nó phát sinh từ chính tài liệu quản trị. Hãy ghép nhiều nguồn theo request ID và thời gian.
+These signals only assist investigation. Referrers can be stripped or omitted; Fetch Metadata may be absent on some clients; action requests originating inside the frame can carry **Sec-Fetch-Site: same-origin** because they originate from the admin document itself. Correlate multiple sources by request ID and timestamp.
 
-### 7.3 Bảo vệ dữ liệu điều tra
+### 7.3 Protecting investigation data
 
-- Không lưu raw Cookie, Set-Cookie, Authorization hoặc token trong ticket.
-- Redact query string và dữ liệu cá nhân trong HAR, screenshot, video và DOM snapshot.
-- Lưu audit event và log gốc trong kho có phân quyền theo quy trình.
-- Ghi lại hash hoặc ID tham chiếu của bằng chứng khi cần xác minh tính toàn vẹn.
-- Hạn chế quyền xem bằng chứng và ghi nhận người truy cập.
+- Never store raw `Cookie`, `Set-Cookie`, `Authorization`, or tokens in tickets.
+- Redact query strings and personal data from HARs, screenshots, videos, and DOM snapshots.
+- Store original audit events and logs in an access-controlled repository per policy.
+- Record hashes or reference IDs of evidence when integrity verification is needed.
+- Restrict access to evidence and log who views it.
 
-## 8. Phân tích nguyên nhân gốc
+## 8. Root cause analysis
 
-### 8.1 Lỗ hổng cấu hình
+### 8.1 Configuration gap
 
-Trang quản trị không có CSP **frame-ancestors** hoặc X-Frame-Options phù hợp. Một số route có header, nhưng route xác nhận thay đổi quyền lại thiếu do middleware chỉ được gắn ở một nhóm controller.
+The admin portal lacked CSP **frame-ancestors** or appropriate `X-Frame-Options`. Certain routes included the headers, but the permission-change confirmation route omitted them because middleware was only attached to one controller group.
 
-### 8.2 Lỗ hổng trong thiết kế
+### 8.2 Design gap
 
-Ứng dụng có chức năng nhúng dashboard nhưng chưa phân loại route nào được phép nhúng. Cấu hình cho trang dashboard vô tình được xem như chính sách chung của cả khu vực quản trị. Không có danh sách origin đối tác được review và không có tiêu chí kiểm thử framing trong release checklist.
+The application supported embedding dashboards but never classified which routes were permitted to be framed. Configuration intended for dashboard pages was inadvertently treated as the policy across the admin area. There was no reviewed partner origin list and no framing test criteria in the release checklist.
 
-### 8.3 Lỗ hổng trong kiểm thử
+### 8.3 Testing gap
 
-Kiểm thử trước release chỉ xác minh trang hoạt động khi mở trực tiếp. Nhóm QA chưa thử mở trang quản trị từ một origin khác bằng iframe, chưa kiểm tra response headers trên mọi route và chưa kiểm tra các browser được hỗ trợ.
+Pre-release testing only verified pages when opened directly. QA had not tested opening admin pages in an iframe from another origin, had not checked response headers across all routes, and had not tested across supported browsers.
 
-### 8.4 Lỗ hổng trong vận hành
+### 8.4 Operational gap
 
-Log chưa ghi Fetch Metadata hoặc request correlation đủ để xác định tài liệu được tải trong frame. Audit log có actor và action nhưng chưa liên kết rõ với request ID, khiến việc đối chiếu mất thêm thời gian.
+Logs did not capture sufficient Fetch Metadata or request correlation to identify documents loaded inside frames. Audit logs recorded actor and action but lacked clear linkage to request IDs, slowing down correlation.
 
-### 8.5 Chuỗi nguyên nhân
+### 8.5 Causal chain
 
 ~~~mermaid
 flowchart TD
-    A["Route quản trị thiếu frame policy"] --> B["Browser cho phép hiển thị trong iframe"]
-    B --> C["Trang ngoài phủ giao diện và đánh tráo ý định click"]
-    C --> D["Quản trị viên click nút thật"]
-    D --> E["Request hợp lệ mang session của quản trị viên"]
-    E --> F["Thay đổi trạng thái quản trị"]
-    G["Thiếu test framing và audit correlation"] --> H["Phát hiện và điều tra chậm hơn"]
+    A["Admin route lacks frame policy"] --> B["Browser permits rendering inside iframe"]
+    B --> C["Outer page overlays UI and subverts click intent"]
+    C --> D["Administrator clicks real button"]
+    D --> E["Valid request carries administrator session"]
+    E --> F["Administrative state modification"]
+    G["Missing framing tests and audit correlation"] --> H["Slower detection and investigation"]
 ~~~
 
-## 9. Phương án khắc phục
+## 9. Remediation
 
-### 9.1 Chặn framing cho khu vực quản trị
+### 9.1 Block framing across the admin area
 
-Với trang quản trị không có nhu cầu nhúng, dùng CSP **frame-ancestors 'none'**:
+For admin pages with no embedding need, use CSP **frame-ancestors 'none'**:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'none'
 X-Frame-Options: DENY
 ~~~
 
-**frame-ancestors** quy định origin nào được phép làm ancestor của tài liệu. Giá trị **'none'** cấm mọi trang khác nhúng tài liệu đó, kể cả cùng origin. **X-Frame-Options: DENY** là lớp tương thích cho browser cũ hơn.
+**frame-ancestors** specifies which origins may act as ancestors of the document. The value **'none'** forbids any page from embedding the document, including same-origin pages. **X-Frame-Options: DENY** provides a compatibility layer for older browsers.
 
-Nếu ứng dụng có CSP hiện hữu, thêm directive **frame-ancestors** vào policy đang dùng và kiểm tra response cuối cùng. Không ghi đè toàn bộ CSP hiện tại chỉ để thêm một directive, vì có thể vô tình loại bỏ các kiểm soát script, object, base URL hoặc resource khác.
+If the application already has a CSP, append the **frame-ancestors** directive to the existing policy and inspect the final response. Never overwrite an entire existing CSP solely to add one directive, as doing so can accidentally drop script, object, base URL, or other resource controls.
 
-### 9.2 Chỉ cho phép nhúng khi có yêu cầu nghiệp vụ rõ ràng
+### 9.2 Permit embedding only with a clear business requirement
 
-Nếu một trang dashboard thực sự cần được nhúng trong portal nội bộ, hãy khai báo danh sách origin cụ thể:
+If a dashboard genuinely must be embedded inside an internal portal, declare an explicit list of origins:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'self' https://portal.example.test
 ~~~
 
-Chỉ thêm origin đã được xác minh quyền sở hữu, mục đích và quy trình quản lý thay đổi. Không dùng wildcard rộng hoặc cho phép mọi subdomain nếu không có lý do kiến trúc. Browser kiểm tra toàn bộ ancestor chain; mọi ancestor phải thỏa policy.
+Add only origins with verified ownership, purpose, and change management. Avoid broad wildcards or permitting all subdomains without architectural justification. Browsers check the entire ancestor chain; every ancestor must satisfy the policy.
 
-X-Frame-Options chỉ hỗ trợ các lựa chọn hạn chế như **DENY** và **SAMEORIGIN** trong thực tế hiện đại; **ALLOW-FROM** đã lỗi thời và không phải cách tương thích để khai báo allowlist nhiều origin. Khi cần external allowlist, dựa vào CSP frame-ancestors và xác định rõ browser support. Không thêm **X-Frame-Options: SAMEORIGIN** như fallback nếu cần cho phép portal khác origin nhúng trang, vì browser cũ chỉ hiểu X-Frame-Options có thể chặn cả portal hợp lệ đó.
+In modern practice, `X-Frame-Options` supports only restrictive choices like **DENY** and **SAMEORIGIN**; **ALLOW-FROM** is obsolete and not a compatible way to declare multi-origin allowlists. When an external allowlist is needed, rely on CSP `frame-ancestors` and confirm browser support. Do not add **X-Frame-Options: SAMEORIGIN** as a fallback if a cross-origin portal needs to embed the page, because older browsers honoring only `X-Frame-Options` may block that legitimate portal.
 
-### 9.3 Hiểu đúng các directive
+### 9.3 Understanding directives accurately
 
-| Cơ chế | Điều khiển | Dùng cho case này |
+| Mechanism | Controls | Use for this case |
 | --- | --- | --- |
-| CSP frame-ancestors | Ai được phép nhúng trang hiện tại | Có, là kiểm soát chính |
-| X-Frame-Options | Hạn chế framing theo cơ chế cũ | Có, làm lớp tương thích |
-| CSP frame-src | Trang hiện tại được tải frame từ đâu | Không thay thế frame-ancestors |
-| CSP default-src | Fallback cho một số nhóm resource | Không tự áp dụng thay frame-ancestors |
-| CORS | JavaScript có được đọc response cross-origin hay không | Không ngăn hiển thị iframe |
-| SameSite cookie | Điều kiện gửi cookie theo site context | Lớp kiểm soát cookie bổ sung |
+| CSP `frame-ancestors` | Who may embed the current page | Yes, primary control |
+| `X-Frame-Options` | Legacy framing restriction | Yes, compatibility layer |
+| CSP `frame-src` | Where the current page may load frames from | Does not replace `frame-ancestors` |
+| CSP `default-src` | Fallback for certain resource groups | Does not apply in place of `frame-ancestors` |
+| CORS | Whether JavaScript can read cross-origin responses | Does not prevent iframe rendering |
+| `SameSite` cookie | Cookie transmission rules by site context | Supplementary cookie control |
 
-**frame-ancestors** phải được gửi trong HTTP response header. Đặt directive này trong thẻ meta không có tác dụng. Nó cũng không kế thừa từ **default-src**, vì vậy phải khai báo rõ ràng.
+**frame-ancestors** must be sent in an HTTP response header. Placing this directive inside a meta tag has no effect. It also does not inherit from **default-src**, so it must be declared explicitly.
 
-### 9.4 Áp dụng nhất quán cho route nhạy cảm
+### 9.4 Apply consistently across sensitive routes
 
-Phạm vi cần kiểm tra gồm:
+Scope to audit includes:
 
-- Trang đăng nhập và xác thực lại.
-- Dashboard quản trị.
-- Trang chi tiết tài khoản và phân quyền.
-- Form xác nhận thay đổi cấu hình.
-- Trang tạo hoặc thu hồi credential.
-- Trang phê duyệt và giao dịch nhạy cảm.
-- Error page hoặc trang HTML được trả về từ reverse proxy nếu có thể hiển thị thông tin nhạy cảm.
+- Login and re-authentication pages.
+- Admin dashboards.
+- Account detail and permission pages.
+- Configuration change confirmation forms.
+- Credential creation or revocation pages.
+- Approval and sensitive transaction pages.
+- Error pages or HTML responses returned by reverse proxies if sensitive info could be shown.
 
-Đảm bảo header có mặt trên mọi response HTML liên quan, kể cả response lỗi. Kiểm tra middleware order, reverse proxy, CDN và framework có thể ghi đè hoặc loại bỏ header.
+Ensure headers are present on all relevant HTML responses, including error responses. Check middleware ordering, reverse proxies, CDNs, and frameworks that might overwrite or strip headers.
 
-### 9.5 Tăng cường bảo vệ thao tác nhạy cảm
+### 9.5 Strengthen protection on sensitive actions
 
-Frame protection là biện pháp trực tiếp cho clickjacking. Có thể bổ sung:
+Frame protection directly addresses clickjacking. Additional safeguards include:
 
-- Yêu cầu xác nhận lại cho thao tác có tác động lớn.
-- Hiển thị rõ đối tượng và thay đổi trước khi xác nhận.
-- Yêu cầu step-up authentication cho thay đổi quyền hoặc credential.
-- Dùng transaction approval gắn với nội dung hành động khi nghiệp vụ yêu cầu.
-- Ghi audit event gồm actor, action, target, before/after, request ID và thời điểm.
-- Tách quyền quản trị theo least privilege và yêu cầu phê duyệt kép với hành động đặc biệt.
+- Require re-confirmation for high-impact actions.
+- Clearly display the target and exact changes prior to confirmation.
+- Require step-up authentication for permission or credential changes.
+- Use transaction approval bound to the action details where business requirements demand it.
+- Record audit events capturing actor, action, target, before/after state, request ID, and timestamp.
+- Segregate admin privileges via least privilege and require dual approval for critical actions.
 
-Các bước xác nhận trong cùng trang vẫn có thể bị nhúng và clickjacked. Chúng là lớp giảm tác động, không thay thế việc chặn framing. Với hành động đặc biệt quan trọng, cần cơ chế xác nhận gắn với nội dung giao dịch và có khả năng cho người dùng nhận biết rõ điều họ đang phê duyệt.
+In-page confirmation steps can still be framed and clickjacked. They reduce impact but do not replace blocking framing. For critical operations, use confirmation bound to transaction details in a way that ensures users clearly recognize what they are approving.
 
-### 9.6 Không dựa vào frame-busting JavaScript
+### 9.6 Do not rely on JavaScript frame-busting
 
-Các đoạn script kiểm tra **window.top** hoặc cố điều hướng trang ra khỏi frame có thể bị vô hiệu hóa bởi sandbox, browser behavior, script error hoặc cách nhúng phức tạp. Chúng cũng có thể tạo lỗi chức năng. Dùng header do browser thực thi làm kiểm soát chính; JavaScript frame-busting nếu còn tồn tại chỉ nên là lớp phụ đã được đánh giá.
+Scripts inspecting **window.top** or trying to navigate out of a frame can be defeated by sandboxing, browser behavior, script errors, or complex nesting. They can also cause functional bugs. Use browser-enforced headers as the primary control; any remaining JavaScript frame-busting should serve only as an evaluated secondary layer.
 
-## 10. Kế hoạch triển khai
+## 10. Deployment plan
 
-### Giai đoạn 1: Containment
+### Phase 1: Containment
 
-1. Xác định các route quản trị có thể thực hiện hành động nhạy cảm.
-2. Áp dụng **frame-ancestors 'none'** cho các route không cần nhúng.
-3. Bổ sung **X-Frame-Options: DENY** cho compatibility.
-4. Kiểm tra header trên response thực tế qua CDN và reverse proxy.
-5. Nếu cần thời gian để triển khai bản sửa hoàn chỉnh, tạm vô hiệu hóa chức năng nhạy cảm hoặc yêu cầu xác thực lại theo đánh giá rủi ro.
+1. Identify admin routes capable of performing sensitive actions.
+2. Apply **frame-ancestors 'none'** to routes not requiring embedding.
+3. Add **X-Frame-Options: DENY** for compatibility.
+4. Verify headers on live responses through CDNs and reverse proxies.
+5. If full remediation takes time, temporarily disable sensitive functions or enforce re-authentication based on risk assessment.
 
-### Giai đoạn 2: Remediation
+### Phase 2: Remediation
 
-1. Chuẩn hóa middleware hoặc security header configuration dùng chung.
-2. Lập danh sách route được phép nhúng và owner của từng ngoại lệ.
-3. Xóa ngoại lệ không còn nhu cầu.
-4. Bổ sung audit correlation và Fetch Metadata logging đã giảm dữ liệu.
-5. Bổ sung kiểm thử framing vào pipeline và release checklist.
+1. Standardize shared middleware or security header configuration.
+2. Inventory routes permitted to be embedded and assign an owner to each exception.
+3. Remove unneeded exceptions.
+4. Add audit correlation and data-minimized Fetch Metadata logging.
+5. Add framing tests to CI pipelines and release checklists.
 
-### Giai đoạn 3: Rollout và giám sát
+### Phase 3: Rollout and monitoring
 
-1. Kiểm tra chức năng dashboard nội bộ có nhu cầu nhúng hợp lệ.
-2. Chạy browser matrix trên các browser/version được hỗ trợ.
-3. Triển khai theo môi trường và theo dõi lỗi tích hợp.
-4. Theo dõi request iframe bất thường và các thao tác quản trị sau khi trang được tải.
-5. Xác minh không có route quản trị mới nào thiếu policy.
+1. Verify internal dashboard workflows with legitimate embedding needs.
+2. Run the browser matrix across supported browsers/versions.
+3. Deploy progressively across environments and watch for integration errors.
+4. Monitor anomalous iframe requests and post-load admin actions.
+5. Verify no newly added admin routes lack the policy.
 
-## 11. Kiểm thử xác minh bản sửa
+## 11. Post-fix verification testing
 
-### 11.1 Kiểm tra header từ server
+### 11.1 Checking headers from the server
 
-Dùng request tới route thực tế:
+Request an actual route:
 
 ~~~bash
 curl -sSI https://admin.example.test/admin/settings
 ~~~
 
-Kết quả mong đợi có:
+Expected output includes:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'none'
 X-Frame-Options: DENY
 ~~~
 
-Lặp lại với các route nhạy cảm, trang đăng nhập, response lỗi và các hostname được phục vụ qua CDN. Curl chỉ xác minh header server trả về; nó không chứng minh browser đã chặn iframe đúng như mong đợi.
+Repeat for sensitive routes, login pages, error responses, and hostnames served behind CDNs. `curl` only checks returned headers; it does not prove the browser blocks iframes as expected.
 
-### 11.2 Kiểm tra bằng browser
+### 11.2 Browser testing
 
-Chuẩn bị hai trang lab:
+Prepare two lab pages:
 
-- Trang quản trị mẫu tại **https://admin.example.test/lab/confirm**.
-- Trang nhúng mẫu tại **https://promo.example.test/lab/frame-check**.
+- Sample admin page at **https://admin.example.test/lab/confirm**.
+- Sample embedder page at **https://promo.example.test/lab/frame-check**.
 
-Trước khi bật header, xác nhận iframe có thể hiển thị trang quản trị mẫu. Sau khi bật **frame-ancestors 'none'**, tải lại trang nhúng và xác nhận nội dung quản trị không còn hiển thị trong frame. Kiểm tra Console và Network để thấy browser chặn việc hiển thị.
+Before enabling headers, verify the iframe displays the sample admin page. After enabling **frame-ancestors 'none'**, reload the embedder page and verify the admin content no longer renders inside the frame. Inspect Console and Network to observe the browser blocking display.
 
-### 11.3 Kiểm thử tự động bằng Playwright
+### 11.3 Automated testing with Playwright
 
-Ví dụ dưới đây giả định hai host lab đã được cấu hình trong môi trường test và trang quản trị có heading cố định:
+The example below assumes both lab hosts are configured in the test environment and the admin page renders a stable heading:
 
 ~~~javascript
 import { test, expect } from "@playwright/test";
@@ -439,96 +439,96 @@ test("admin page cannot be embedded by another origin", async ({ page, request }
 
   const adminFrame = page.frameLocator("#admin-frame");
   await expect(
-    adminFrame.getByRole("heading", { name: "Xác nhận thay đổi quản trị" })
+    adminFrame.getByRole("heading", { name: "Confirm Admin Changes" })
   ).toHaveCount(0);
 });
 ~~~
 
-Đây là ví dụ kiểm tra cho một cấu trúc lab cụ thể. Trong dự án thật, cần điều chỉnh selector, xử lý response header có nhiều policy và xác minh kết quả trên các browser được hỗ trợ. Một test chỉ đọc header không đủ; cần test browser để chứng minh hành vi framing.
+This is an example test for a specific lab setup. In real projects, adapt selectors, handle response headers with multiple policies, and verify results across supported browsers. Header-only checks are insufficient; browser tests are required to prove framing behavior.
 
-### 11.4 Ma trận kiểm thử
+### 11.4 Test matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected result |
 | --- | --- | --- |
-| CJ01 | Mở trực tiếp trang quản trị | Trang hoạt động bình thường |
-| CJ02 | Nhúng trang quản trị từ origin bên ngoài | Browser chặn frame |
-| CJ03 | Nhúng từ cùng origin khi policy là none | Browser chặn frame |
-| CJ04 | Nhúng qua nhiều lớp ancestor | Bị chặn nếu có ancestor không được phép |
-| CJ05 | Trang dashboard được allowlist rõ ràng | Chỉ origin được phép mới nhúng được |
-| CJ06 | Route xác nhận thay đổi quyền | Có frame policy trên response |
-| CJ07 | Trang đăng nhập và error page | Có policy nhất quán |
-| CJ08 | Response qua CDN/reverse proxy | Header không bị mất hoặc ghi đè |
-| CJ09 | Browser cũ trong support matrix | X-Frame-Options cung cấp fallback phù hợp |
-| CJ10 | Hành động nhạy cảm | Audit log ghi actor, action, target và request ID |
-| CJ11 | CSRF regression | CSRF token và kiểm tra request vẫn hoạt động |
-| CJ12 | Chức năng dashboard hợp lệ | Luồng nhúng được phê duyệt vẫn hoạt động |
+| CJ01 | Open admin page directly | Page functions normally |
+| CJ02 | Embed admin page from external origin | Browser blocks frame |
+| CJ03 | Embed from same origin when policy is `none` | Browser blocks frame |
+| CJ04 | Embed through multi-level ancestors | Blocked if any ancestor is disallowed |
+| CJ05 | Explicitly allowlisted dashboard page | Only allowed origins can embed |
+| CJ06 | Permission-change confirmation route | Frame policy present on response |
+| CJ07 | Login and error pages | Consistent policy applied |
+| CJ08 | Response via CDN/reverse proxy | Headers not stripped or overwritten |
+| CJ09 | Older browsers in support matrix | `X-Frame-Options` provides proper fallback |
+| CJ10 | Sensitive actions | Audit log records actor, action, target, and request ID |
+| CJ11 | CSRF regression | CSRF tokens and request checks remain functional |
+| CJ12 | Legitimate dashboard embedding | Approved embedding flow continues working |
 
-### 11.5 Kiểm tra negative và positive
+### 11.5 Negative and positive checks
 
-- Negative test: origin không được phép không thể hiển thị trang quản trị trong iframe.
-- Positive test: nhân viên vẫn truy cập trực tiếp trang quản trị bình thường.
-- Positive test có điều kiện: dashboard được allowlist vẫn nhúng được nếu kiến trúc thật sự cần.
-- Regression: các thao tác quản trị hợp lệ vẫn hoạt động và audit log không mất dữ liệu.
-- Compatibility: kiểm tra CSP, X-Frame-Options và hành vi browser trong support matrix.
+- Negative test: disallowed origins cannot display the admin page inside an iframe.
+- Positive test: staff can still access the admin page directly as normal.
+- Conditional positive test: allowlisted dashboards still embed properly if architecturally required.
+- Regression: legitimate admin operations still work and audit logs lose no data.
+- Compatibility: verify CSP, `X-Frame-Options`, and browser behavior across the support matrix.
 
-## 12. Các tình huống dễ cấu hình sai
+## 12. Common misconfiguration pitfalls
 
-| Cấu hình hoặc giả định sai | Hệ quả | Cách xử lý |
+| Misconfiguration or false assumption | Consequence | Resolution |
 | --- | --- | --- |
-| Chỉ cấu hình **frame-src** | Trang khác vẫn có thể nhúng trang quản trị | Dùng **frame-ancestors** trên response của trang quản trị |
-| Nghĩ **default-src 'self'** tự chặn framing | Directive không được áp dụng thay cho frame-ancestors | Khai báo frame-ancestors rõ ràng |
-| Đặt frame-ancestors trong meta tag | Browser không áp dụng chính sách này | Gửi bằng HTTP response header |
-| Chỉ thêm header ở trang chủ | Route nhạy cảm khác vẫn có thể bị nhúng | Áp dụng ở middleware hoặc tầng response dùng chung |
-| Dùng wildcard cho subdomain | Subdomain bị takeover hoặc không còn tin cậy có thể được phép nhúng | Allowlist origin tối thiểu |
-| Chỉ dùng JavaScript frame-busting | Có thể bị bypass hoặc gây lỗi | Dùng CSP và X-Frame-Options |
-| Coi CORS là biện pháp chống clickjacking | Trang vẫn có thể được hiển thị trong iframe | Phân biệt quyền đọc response với quyền framing |
-| Coi SameSite là frame protection | Cùng-site cross-origin hoặc luồng khác vẫn có thể tồn tại | Dùng frame policy trực tiếp |
-| Bật header nhưng không kiểm tra CDN | Header có thể bị loại bỏ hoặc ghi đè | Kiểm tra response tại edge và browser |
-| Cho rằng CSRF token đủ bảo vệ | Người dùng có thể click form thật trong iframe | Bổ sung anti-framing |
+| Configuring only **frame-src** | Other sites can still embed the admin page | Use **frame-ancestors** on the admin page response |
+| Assuming **default-src 'self'** blocks framing | Directive does not substitute for `frame-ancestors` | Declare `frame-ancestors` explicitly |
+| Putting `frame-ancestors` in a meta tag | Browsers ignore this policy in meta tags | Send via HTTP response header |
+| Adding header only on homepage | Other sensitive routes remain embeddable | Apply in shared middleware or response layer |
+| Using wildcards for subdomains | Compromised or untrusted subdomains can embed | Use minimal origin allowlist |
+| Relying only on JS frame-busting | Can be bypassed or break functionality | Use CSP and `X-Frame-Options` |
+| Treating CORS as clickjacking protection | Pages can still render inside iframes | Distinguish response reading from framing |
+| Treating `SameSite` as frame protection | Same-site cross-origin or other flows may exist | Enforce direct frame policies |
+| Enabling headers without checking CDN | Headers may be stripped or overridden | Verify responses at edge and browser |
+| Assuming CSRF tokens suffice | Users can still click genuine forms in iframes | Add anti-framing protections |
 
-## 13. Tiêu chí đóng incident
+## 13. Incident closure criteria
 
-Incident chỉ nên được đóng khi các điều kiện sau được xác minh:
+Close the incident only once the following conditions are verified:
 
-- Đã xác định route và thao tác có thể bị clickjack.
-- Các route quản trị nhạy cảm trả về frame policy phù hợp.
-- Browser từ chối framing từ origin không được phép.
-- Không còn ngoại lệ allowlist không có owner hoặc mục đích rõ ràng.
-- Kiểm thử trực tiếp, iframe, nested frame và browser matrix đã đạt.
-- Các thao tác quản trị bị ảnh hưởng đã được đối chiếu với audit log.
-- Quyền hoặc cấu hình bị thay đổi ngoài ý muốn đã được đánh giá và xử lý.
-- Các session hoặc credential liên quan đã được xử lý nếu có bằng chứng cần thiết.
-- Monitoring và regression test đã được đưa vào quy trình vận hành.
+- Identified all routes and actions vulnerable to clickjacking.
+- Sensitive admin routes return appropriate frame policies.
+- Browsers reject framing from disallowed origins.
+- No allowlist exceptions remain without clear owners or business justification.
+- Direct, iframe, nested frame, and browser matrix tests pass.
+- Affected admin actions have been reconciled against audit logs.
+- Unintended permission or configuration changes have been evaluated and resolved.
+- Affected sessions or credentials have been handled where evidence warrants.
+- Monitoring and regression tests are integrated into operations.
 
-Nếu điều tra không tìm thấy bằng chứng thao tác trái phép, ghi rõ phạm vi và giới hạn dữ liệu log. Không suy diễn rằng không có log nghĩa là chắc chắn không có người dùng bị ảnh hưởng.
+If the investigation finds no evidence of unauthorized actions, explicitly document the scope and log limitations. Do not infer from an absence of logs that zero users were affected.
 
-## 14. Bài học rút ra
+## 14. Lessons learned
 
-Clickjacking khai thác sự khác biệt giữa giao diện mà người dùng nghĩ họ đang tương tác và tài liệu mà browser thực sự nhận click. Một trang có thể được nhúng dù script của trang cha không thể đọc DOM của nó. Do đó, Same-Origin Policy và CORS không thay thế cơ chế chống framing.
+Clickjacking exploits the gap between the interface users believe they are interacting with and the document actually receiving browser clicks. A page can be embedded even when parent scripts cannot read its DOM. Hence, Same-Origin Policy and CORS do not replace anti-framing controls.
 
-Với cổng quản trị, chính sách mặc định nên là không cho phép nhúng. CSP **frame-ancestors 'none'** là kiểm soát hiện đại để chặn mọi ancestor; X-Frame-Options **DENY** hỗ trợ browser cũ. Nếu có nhu cầu nhúng, chỉ allowlist origin đã được review và kiểm tra toàn bộ ancestor chain.
+For admin portals, the default policy should forbid embedding. CSP **frame-ancestors 'none'** is the modern control blocking all ancestors; `X-Frame-Options` **DENY** supports legacy browsers. When embedding is required, allowlist only reviewed origins and validate the full ancestor chain.
 
-CSRF token, SameSite cookie, xác nhận thao tác và audit log vẫn có vai trò riêng. Chúng giúp giảm các rủi ro liên quan nhưng không giải quyết trực tiếp việc UI bị che trong iframe. Kiểm thử phải xác minh cả response header lẫn hành vi browser trên route thực tế, qua CDN và trong các browser được hỗ trợ.
+CSRF tokens, `SameSite` cookies, action confirmation, and audit logs each serve distinct roles. They reduce related risks but do not directly stop UI redressing inside iframes. Testing must verify both response headers and browser behavior on live routes, through CDNs, and across supported browsers.
 
-## 15. Câu hỏi thảo luận
+## 15. Discussion questions
 
-1. Vì sao Same-Origin Policy không ngăn trang quảng bá hiển thị cổng quản trị trong iframe?
-2. Vì sao CORS không phải cơ chế chống clickjacking?
-3. Trong kịch bản này, click của người dùng đi tới phần tử nào và request được thực hiện dưới session nào?
-4. CSRF token có thể vẫn hợp lệ trong một thao tác bị clickjack như thế nào?
-5. SameSite cookie giảm những trường hợp nào và vì sao không thay thế frame-ancestors?
-6. Khác biệt giữa CSP frame-ancestors và frame-src là gì?
-7. Vì sao frame-ancestors cần được gửi qua HTTP response header?
-8. Khi nào dùng frame-ancestors 'self' và khi nào dùng 'none'?
-9. Nếu một dashboard cần nhúng từ portal đối tác, làm thế nào để allowlist an toàn?
-10. Vì sao X-Frame-Options ALLOW-FROM không phải lựa chọn allowlist hiện đại?
-11. Những bằng chứng nào giúp phát hiện một trang quản trị đã được tải trong iframe?
-12. Vì sao request thao tác bên trong iframe có thể mang Sec-Fetch-Site same-origin?
-13. Làm thế nào để kiểm tra frame policy sau khi response đi qua CDN?
-14. Vì sao một dialog xác nhận trong cùng trang vẫn có thể bị clickjacking?
-15. Những tiêu chí nào cần đạt trước khi đóng incident?
+1. Why does the Same-Origin Policy not stop the promo page from displaying the admin portal in an iframe?
+2. Why is CORS not an anti-clickjacking mechanism?
+3. In this scenario, which element receives the user's click and under which session is the request executed?
+4. How can a CSRF token remain valid during a clickjacked action?
+5. Which cases do `SameSite` cookies mitigate, and why do they not replace `frame-ancestors`?
+6. What is the difference between CSP `frame-ancestors` and `frame-src`?
+7. Why must `frame-ancestors` be delivered via an HTTP response header?
+8. When should `frame-ancestors 'self'` be used versus `'none'`?
+9. If a dashboard must be embedded by a partner portal, how do you allowlist it safely?
+10. Why is `X-Frame-Options ALLOW-FROM` not a modern allowlist option?
+11. What evidence helps detect that an admin page was loaded inside an iframe?
+12. Why might an action request originating inside an iframe carry `Sec-Fetch-Site: same-origin`?
+13. How do you verify frame policies after responses pass through a CDN?
+14. Why can an in-page confirmation dialog still be clickjacked?
+15. What criteria must be met before closing an incident?
 
-## 16. Tài liệu tham khảo
+## 16. References
 
 - [MDN: CSP frame-ancestors](https://developer.mozilla.org/docs/Web/HTTP/Headers/Content-Security-Policy/frame-ancestors)
 - [MDN: X-Frame-Options](https://developer.mozilla.org/docs/Web/HTTP/Headers/X-Frame-Options)

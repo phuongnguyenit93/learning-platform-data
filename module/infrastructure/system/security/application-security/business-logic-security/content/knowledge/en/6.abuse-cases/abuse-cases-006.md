@@ -1,27 +1,27 @@
-# Kịch bản làm cạn kiệt tài nguyên — Resource exhaustion scenario
+# Resource exhaustion scenario
 
-## 1. Khi chức năng hợp lệ trở thành công cụ chiếm tài nguyên
+## 1. When legitimate functionality becomes a tool for monopolizing resources
 
-Một người dùng đăng nhập hợp lệ, chỉ đọc dữ liệu thuộc tổ chức của mình và không gửi mã độc vẫn có thể khiến hệ thống khó phục vụ người khác. Họ có thể liên tục tạo báo cáo nặng, giữ các tác vụ chạy rất lâu hoặc làm hàng đợi tăng nhanh hơn khả năng xử lý.
+An authenticated user who only reads data belonging to their own organization and sends no malicious payloads can still degrade the system's ability to serve others. They can repeatedly generate heavy reports, keep tasks running for a very long time, or grow queues faster than processing capacity.
 
-Đây là một **resource exhaustion scenario**: kịch bản trong đó một tác nhân làm tiêu hao hoặc chiếm dụng tài nguyên đến mức hệ thống không còn đáp ứng được mục tiêu phục vụ.
+This is a **resource exhaustion scenario**: a scenario in which an actor consumes or ties up resources to the point where the system can no longer meet its service objectives.
 
-Trong chương **Abuse Cases**, điều quan trọng là mô tả được chuỗi hành vi và quy tắc bị thiếu. Không nên chỉ kết luận “cần chống quá nhiều request”. Một request nhỏ có thể kích hoạt công việc rất lớn; nhiều request ít tốn kém chưa chắc gây tác động tương đương.
+In the **Abuse Cases** chapter, it is important to describe the behavior sequence and the missing rules. Do not stop at concluding "need to prevent too many requests." One small request can trigger massive work; many inexpensive requests may not cause comparable impact.
 
-Bài này dùng một dịch vụ xuất báo cáo làm ví dụ giả định. Các con số chỉ phục vụ phân tích, không phải cấu hình áp dụng chung cho hệ thống production.
+This lesson uses a report-export service as a hypothetical example. Numbers serve analysis only and are not universal production configurations.
 
-Sau bài này, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Mô tả tác nhân, tài nguyên và mục tiêu lạm dụng.
-- Xác định chi phí bị khuếch đại sau một request.
-- Viết bất biến cho admission, quota và xử lý đồng thời.
-- Phân biệt rate limit, giới hạn công việc đang chạy và ngân sách sử dụng.
-- Thiết kế vòng đời job, hủy, retry và thu hồi tài nguyên.
-- Kiểm thử tình huống cạn tài nguyên bằng tải có giới hạn trong môi trường được kiểm soát.
+- Describe the actor, resources, and abuse goal.
+- Identify downstream cost amplification from a single request.
+- Write invariants for admission, quotas, and concurrency.
+- Distinguish rate limits, active-work limits, and usage budgets.
+- Design job lifecycles, cancellation, retries, and resource reclamation.
+- Test resource exhaustion scenarios with bounded load in a controlled environment.
 
-## 2. Bối cảnh hệ thống và mục tiêu nghiệp vụ
+## 2. System context and business objective
 
-Một nền tảng phân tích có nhiều tenant. Thành viên có quyền xuất báo cáo của tenant mình bằng API:
+An analytics platform serves multiple tenants. Members permitted to export their tenant's reports use the API:
 
 ```http
 POST /reports/exports
@@ -35,212 +35,212 @@ Content-Type: application/json
 }
 ```
 
-Phiên bản ban đầu hoạt động như sau:
+The initial version works as follows:
 
-1. Kiểm tra đăng nhập và quyền đọc dữ liệu.
-2. Tạo một job mới cho mỗi request.
-3. Đưa job vào hàng đợi không có giới hạn nghiệp vụ rõ ràng.
-4. Worker truy vấn dữ liệu, tải tệp đính kèm và tạo archive.
-5. Lưu kết quả rồi gửi thông báo cho người yêu cầu.
+1. Verify authentication and data-read permission.
+2. Create a new job for every request.
+3. Enqueue the job without clear business limits.
+4. A worker queries data, downloads attachments, and builds an archive.
+5. Save the result and notify the requester.
 
-Hệ thống có bốn worker xử lý báo cáo. Các tenant dùng chung năng lực này.
+The system has four report-processing workers. Tenants share this capacity.
 
-Mục tiêu hợp lệ là giúp người dùng lấy báo cáo trong phạm vi được phép, với khối lượng và chi phí mà gói dịch vụ/chính sách cho phép. Quyền đọc một tập dữ liệu không tự đồng nghĩa quyền yêu cầu xử lý không giới hạn trên tập dữ liệu đó.
+The legitimate goal is to help users retrieve permitted reports within the volume and cost allowed by their service tier/policy. Permission to read a dataset does not automatically equate to permission to demand unbounded processing over that dataset.
 
-### 2.1. Hồ sơ abuse case
+### 2.1. Abuse case profile
 
-| Thành phần | Mô tả |
+| Component | Description |
 | --- | --- |
-| Tác nhân | Thành viên hợp lệ hoặc bên điều khiển nhiều tài khoản. |
-| Quyền ban đầu | Được yêu cầu xuất báo cáo trong tenant của mình. |
-| Mục tiêu lạm dụng | Chiếm năng lực chung, gây chậm cho tenant khác hoặc tạo chi phí xử lý ngoài chính sách. |
-| Tài nguyên | CPU, RAM, kết nối database, worker, hàng đợi, dung lượng tạm, lưu trữ và lượt gọi dịch vụ phụ trợ. |
-| Điểm vào | API tạo job, retry, lịch xuất tự động, công cụ tạo lại báo cáo. |
-| Giả định bị khai thác | Mỗi request được phép tạo một công việc mới; request hợp lệ được xem như chi phí chấp nhận được. |
-| Tác động | Tăng thời gian chờ, lỗi do thiếu tài nguyên, chi phí tăng, mất công bằng giữa tenant. |
+| Actor | Valid member or a party controlling multiple accounts. |
+| Initial permission | Allowed to request report exports within their tenant. |
+| Abuse goal | Monopolize shared capacity, slow down other tenants, or generate out-of-policy processing costs. |
+| Resources | CPU, RAM, database connections, workers, queues, temp space, storage, and auxiliary service calls. |
+| Entry points | Job creation API, retries, scheduled exports, report regeneration tools. |
+| Exploited assumption | Every request may create a new job; valid requests are assumed acceptable in cost. |
+| Impact | Increased wait times, out-of-resource errors, rising costs, unfairness across tenants. |
 
-Tác nhân không cần vượt quyền đọc dữ liệu để đạt mục tiêu này. Lỗ hổng nằm ở quyền **tiêu thụ tài nguyên**, vòng đời công việc và cách chia sẻ năng lực.
+The actor does not need to bypass data-read authorization to achieve this goal. The flaw lies in **resource consumption** authorization, job lifecycle, and capacity sharing.
 
-## 3. Chuỗi lạm dụng từng bước
+## 3. Step-by-step abuse sequence
 
-### Bước 1: Chọn đầu vào có chi phí cao
+### Step 1: Choose high-cost inputs
 
-Người dùng chọn khoảng thời gian rất dài, kèm toàn bộ tệp đính kèm và định dạng cần nhiều công đoạn xử lý.
+The user selects a very long date range, includes all attachments, and chooses a format requiring heavy processing stages.
 
-Nếu server chỉ kiểm tra ngày hợp lệ và định dạng được hỗ trợ, một request có vài trăm byte có thể dẫn tới hàng triệu dòng dữ liệu hoặc rất nhiều lần đọc tệp.
+If the server validates only date syntax and supported formats, a request of a few hundred bytes can trigger millions of database rows or large numbers of file reads.
 
-### Bước 2: Tạo nhiều job độc lập
+### Step 2: Create multiple independent jobs
 
-Người dùng gửi thêm yêu cầu trước khi các job đầu hoàn tất. Mỗi lần đều nhận một job ID mới.
+The user submits additional requests before earlier jobs finish. Each request receives a new job ID.
 
-Nếu caller thay một ghi chú hoặc một tham số không đáng kể để tránh cache, hệ thống lại thực hiện gần như toàn bộ công việc. Một tùy chọn “tạo lại” do client điều khiển cũng có thể trở thành đường né cơ chế tái sử dụng kết quả.
+If the caller alters a comment or trivial parameter to evade caching, the system performs nearly the entire job again. A client-controlled "regenerate" option can also become a way to bypass result reuse.
 
-### Bước 3: Khai thác độ dài công việc
+### Step 3: Exploit job duration
 
-Giả sử mỗi báo cáo nặng mất tám phút và luôn chiếm một worker. Khi bốn job đó chạy đồng thời, toàn bộ bốn worker bị chiếm trong khoảng thời gian tương ứng.
+Suppose each heavy report takes eight minutes and occupies one worker continuously. When four such jobs run concurrently, all four workers are occupied for that duration.
 
-Nếu luồng yêu cầu nặng đến đều ba job mỗi phút, trong khi bốn worker chỉ hoàn tất trung bình bốn job mỗi tám phút, năng lực hoàn tất là khoảng 0,5 job/phút. Khi tất cả job có cùng chi phí đó và không có tải khác, hàng đợi có xu hướng tăng khoảng 2,5 job/phút sau giai đoạn ban đầu.
+If heavy requests arrive steadily at three jobs per minute, while four workers finish an average of four jobs per eight minutes, completion capacity is roughly 0.5 jobs/minute. When all jobs have that cost and there is no other load, the queue tends to grow by roughly 2.5 jobs/minute after the initial phase.
 
-Một ngưỡng request/phút có thể vẫn cho phép lượng công việc vượt xa khả năng phục vụ.
+A requests-per-minute threshold can still admit work far exceeding service capacity.
 
-### Bước 4: Retry làm tăng công việc thay vì tìm lại kết quả
+### Step 4: Retries multiply work instead of retrieving existing results
 
-Client không nhận được response hoặc thấy trạng thái chậm nên gửi lại. Nếu không có idempotency, retry tiếp tục tạo thêm job.
+The client does not receive a response or sees slow status and resends. Without idempotency, retries keep creating additional jobs.
 
-Việc người dùng bấm nhiều lần có thể là hành vi vô ý. Bất biến bảo vệ tài nguyên vẫn cần đúng dù nguyên nhân là lỗi mạng, thao tác lặp hay lạm dụng có chủ đích.
+Users clicking repeatedly can be unintentional. Resource-protection invariants must hold whether the cause is network failure, repeated actions, or deliberate abuse.
 
-### Bước 5: Chuyển áp lực sang các tầng khác
+### Step 5: Shift pressure to other layers
 
-Ngay cả khi số worker bị giới hạn, hàng đợi có thể tiếp tục phình ra. Job chờ chiếm metadata và nghĩa vụ xử lý tương lai. Job đang chạy có thể làm đầy ổ tạm hoặc giữ kết nối database quá lâu.
+Even if worker count is bounded, the queue can continue growing. Queued jobs occupy metadata and future processing obligations. Running jobs can fill temporary disks or hold database connections too long.
 
-Nếu ứng dụng trả response nhanh vì đã chuyển việc sang queue, điều đó chỉ thay đổi vị trí chịu tải. Nó chưa chứng minh hệ thống đã kiểm soát lượng công việc nhận vào.
+Returning fast API responses because work was offloaded to a queue only shifts where load is borne. It does not prove the system controlled admitted work.
 
-## 4. Bề mặt tài nguyên và mức khuếch đại
+## 4. Resource surface and amplification
 
-| Tài nguyên | Cách bị tiêu hao | Giới hạn cần xem xét |
+| Resource | How it is consumed | Limits to consider |
 | --- | --- | --- |
-| CPU | Nén, chuyển định dạng, tính toán tổng hợp. | Thời gian và năng lực xử lý cho từng job/nhóm. |
-| RAM | Đọc toàn bộ dữ liệu/tệp vào bộ nhớ. | Bộ nhớ đỉnh, kích thước lô, streaming có giới hạn. |
-| Database | Quét dữ liệu lớn, giữ connection, truy vấn fan-out. | Phạm vi truy vấn, timeout, số truy vấn và kết nối. |
-| Worker | Job dài chiếm slot. | Concurrent jobs toàn hệ thống và theo tenant. |
-| Hàng đợi | Nhận việc nhanh hơn xử lý. | Số lượng, dung lượng, tuổi job và chính sách nhận thêm. |
-| Ổ tạm/lưu trữ | Tệp trung gian, archive, kết quả không được dọn. | Byte tối đa, vòng đời và ngân sách lưu giữ. |
-| Dịch vụ phụ trợ | Tải nhiều tệp hoặc gọi API xử lý. | Số lần gọi, số byte và ngân sách tác động. |
-| Kênh thông báo | Mỗi retry tạo thêm email/sự kiện. | Tác động theo operation và giới hạn fan-out. |
+| CPU | Compression, format conversion, aggregations. | Processing time and capacity per job/group. |
+| RAM | Loading entire datasets/files into memory. | Peak memory, batch sizes, bounded streaming. |
+| Database | Large scans, held connections, fan-out queries. | Query scope, timeouts, query counts, and connections. |
+| Workers | Long jobs occupy slots. | Concurrent jobs system-wide and per tenant. |
+| Queues | Accepting work faster than processing. | Item count, byte size, job age, and admission policy. |
+| Temp/storage | Intermediate files, archives, uncleaned results. | Max bytes, retention lifecycle, and storage budget. |
+| Auxiliary services | Downloading many files or calling processing APIs. | Call counts, bytes transferred, and impact budgets. |
+| Notification channels | Each retry generates extra emails/events. | Per-operation effects and fan-out caps. |
 
-Một phép đo hữu ích về tư duy:
+A useful mental measurement:
 
 ```text
-Mức khuếch đại =
-    công việc downstream được kích hoạt
-    so với đầu vào/yêu cầu được chấp nhận
+Amplification =
+    downstream work triggered
+    relative to accepted input/requests
 ```
 
-Không có một tỷ lệ duy nhất biểu diễn mọi tài nguyên. Cần biết nút nghẽn và đo đúng đơn vị: số request, số hàng, byte, thời gian CPU hoặc lượt gọi bên ngoài.
+No single ratio represents every resource. Identify bottlenecks and measure in the right units: requests, rows, bytes, CPU time, or external calls.
 
-Một job có thể nhẹ ở CPU nhưng nặng về lưu trữ. Giới hạn duy nhất theo “số job” không phản ánh hết chi phí.
+A job may be light on CPU yet heavy on storage. Limiting solely by "job count" fails to capture full cost.
 
-## 5. Những kiểm tra thông thường còn thiếu điều gì?
+## 5. What do conventional checks miss?
 
-### 5.1. Xác thực và phân quyền dữ liệu
+### 5.1. Authentication and data authorization
 
-Chúng trả lời caller là ai và được đọc dữ liệu nào. Cần thêm chính sách họ được yêu cầu bao nhiêu công việc, trong khoảng nào và với mức chiếm dụng nào.
+They answer who the caller is and which data they may read. You also need policies governing how much work they may request, over what window, and at what occupancy level.
 
 ### 5.2. Rate limiting
 
-Rate limit kiểm soát lượng yêu cầu trong một phạm vi thời gian. Nó hữu ích để giảm lặp nhanh nhưng không trực tiếp giới hạn tổng chi phí của công việc đang chạy.
+Rate limits control request volume over a time window. They help curb rapid repetition yet do not directly bound the total cost of running work.
 
-Một job mất tám phút khác một job mất một giây. Cùng một mức request/phút có thể tạo áp lực rất khác.
+An eight-minute job differs from a one-second job. The same requests-per-minute rate can create vastly different pressure.
 
-### 5.3. Timeout HTTP
+### 5.3. HTTP timeouts
 
-Client hết thời gian chờ không có nghĩa worker hoặc truy vấn đã ngừng. Nếu client retry trong khi công việc cũ vẫn chạy, mức tiêu hao còn tăng.
+A client timing out does not mean the worker or database query stopped. If the client retries while old work keeps running, consumption increases further.
 
-### 5.4. Chuyển sang bất đồng bộ
+### 5.4. Moving to asynchronous processing
 
-Queue giúp tách thời gian phản hồi khỏi thời gian xử lý. Nếu không giới hạn admission và backlog, hệ thống có thể nhận một lượng nghĩa vụ không thể phục vụ trong thời gian phù hợp.
+Queues decouple response time from processing time. Without admission limits and backlog caps, the system can accept obligations it cannot serve within an acceptable timeframe.
 
-### 5.5. Tăng worker
+### 5.5. Adding more workers
 
-Tăng worker có thể làm giảm thời gian chờ ở một tầng nhưng tăng tải lên database, bộ nhớ hoặc dịch vụ ngoài. Khi công việc nhận vào không bị chặn theo ngân sách, mở rộng năng lực cũng có thể mở rộng chi phí bị lạm dụng.
+Adding workers reduces queuing wait at one layer while increasing load on databases, memory, or external services. When admitted work is not budget-bounded, scaling capacity can also scale abused costs.
 
-Cần nối quyền nhận việc với khả năng thực thi, thay vì chỉ xử lý triệu chứng ở tầng hiện đang đầy.
+Tie work-admission rights to execution capacity instead of treating symptoms solely at whichever layer is currently full.
 
-## 6. Xác định chính sách trước khi chọn bộ đếm
+## 6. Define policy before choosing counters
 
-Một chính sách minh họa cho hệ thống bốn worker:
+An illustrative policy for a four-worker system:
 
-- Mỗi chủ thể có tối đa một job chưa kết thúc.
-- Mỗi tenant có tối đa ba job chưa kết thúc.
-- Mỗi tenant được dùng tối đa hai slot thực thi.
-- Toàn hệ thống có tối đa bốn slot thực thi.
-- Hàng đợi có tối đa 20 job chờ.
-- Mỗi job có phạm vi dữ liệu, số hàng, số byte và thời gian thực thi tối đa.
-- Ngân sách theo kỳ tính cả phần đã dùng và phần đang giữ cho job đã nhận.
-- Retry cùng operation không tạo job mới hoặc gia hạn quyền chiếm dụng ngoài chính sách.
+- Each subject may have at most one unfinished job.
+- Each tenant may have at most three unfinished jobs.
+- Each tenant may use at most two execution slots.
+- The entire system has at most four execution slots.
+- The queue holds at most 20 waiting jobs.
+- Each job has maximum data scope, row count, byte count, and execution duration.
+- Period budgets count both consumed usage and usage reserved for admitted jobs.
+- Retries of the same operation create no new jobs and do not extend occupancy beyond policy.
 
-Các con số này chỉ để cụ thể hóa bài học. Cần chọn theo đặc điểm sản phẩm và năng lực đo được.
+These numbers only concretize the lesson. Choose values based on product characteristics and measured capacity.
 
-### 6.1. Định nghĩa “chưa kết thúc”
+### 6.1. Defining "unfinished"
 
-Một job đang chờ, đang chạy hoặc đang chờ xác định đã dừng hay chưa vẫn chiếm một phần năng lực/quyền nhận việc.
+A job that is waiting, running, or awaiting verification of whether it has stopped still occupies capacity/admission rights.
 
-Không chỉ đếm `RUNNING`. Nếu chỉ đếm công việc đang chạy, caller có thể đẩy vô hạn job vào queue.
+Do not count only `RUNNING`. Counting only running jobs lets callers push unlimited jobs into the queue.
 
-### 6.2. Chủ thể và tenant phải do server xác lập
+### 6.2. Subject and tenant must be server-established
 
-Quota theo tài khoản có thể chưa đủ nếu một người điều khiển nhiều tài khoản. Giới hạn theo tenant giúp gom tải trong cùng một tổ chức; giới hạn toàn hệ thống bảo vệ khi có nhiều tenant cùng gửi.
+Account-level quotas may fail if one person controls multiple accounts. Tenant limits aggregate load within an organization; system-wide limits protect when many tenants submit simultaneously.
 
-Nếu chính sách muốn giới hạn theo một khách hàng có nhiều tài khoản hoặc tenant, cần định danh/quan hệ phù hợp. Header `tenantId` hoặc trường `quotaOwner` do client tự khai không được tạo ngân sách mới.
+If policy aims to limit a customer spanning multiple accounts or tenants, appropriate identifiers/relationships are needed. Client-declared `tenantId` headers or `quotaOwner` fields must never create new budgets.
 
-Mỗi tầng giới hạn giải quyết một phạm vi khác nhau. Không dùng một ngưỡng theo IP để thay cho toàn bộ mô hình chủ thể nghiệp vụ.
+Each limit layer addresses a different scope. Do not use an IP-based threshold as a substitute for the entire business-subject model.
 
-## 7. Viết bất biến theo loại tài nguyên
+## 7. Write invariants by resource type
 
-Gọi:
+Let:
 
-- `A_s`: số job chưa kết thúc của chủ thể s.
-- `A_t`: số job chưa kết thúc của tenant t.
-- `Q`: số job đang chiếm chỗ trong hàng đợi.
-- `E`: số permit thực thi đang bị chiếm toàn hệ thống.
-- `E_t`: số permit thực thi của tenant t.
-- `B_used`, `B_reserved`: ngân sách đã dùng và đang giữ trong cùng kỳ/tài nguyên.
+- `A_s`: number of unfinished jobs for subject s.
+- `A_t`: number of unfinished jobs for tenant t.
+- `Q`: number of jobs occupying slots in the queue.
+- `E`: number of execution permits currently held system-wide.
+- `E_t`: number of execution permits held by tenant t.
+- `B_used`, `B_reserved`: used and reserved budget within the same period/resource.
 
-Theo chính sách minh họa:
+Under the illustrative policy:
 
 ```text
-I1. Với mọi s: 0 <= A_s <= 1.
-I2. Với mọi t: 0 <= A_t <= 3.
+I1. For all s: 0 <= A_s <= 1.
+I2. For all t: 0 <= A_t <= 3.
 I3. 0 <= Q <= 20.
-I4. 0 <= E <= 4 và với mọi t: E_t <= 2.
+I4. 0 <= E <= 4 and for all t: E_t <= 2.
 I5. B_used + B_reserved <= B_limit.
-I6. Một operation chỉ tạo tối đa một job nghiệp vụ theo hợp đồng.
-I7. Mọi lần thu hồi permit/ngân sách gắn với một chuyển đổi hợp lệ.
-I8. Không giải phóng slot thực thi nếu công việc cũ còn có thể tiếp tục
-    ngoài cơ chế kiểm soát đã xác định.
+I6. One operation creates at most one business job per contract.
+I7. Every permit/budget release is tied to a valid transition.
+I8. Do not release an execution slot while old work can still continue
+    outside defined control mechanisms.
 ```
 
-Tất cả bộ đếm phải có phạm vi rõ: theo chủ thể, tenant, loại tài nguyên, kỳ và môi trường phù hợp.
+Every counter must have an explicit scope: per subject, tenant, resource type, period, and environment as appropriate.
 
-### 7.1. Ước lượng chi phí chưa phải giới hạn cứng
+### 7.1. Cost estimates are not hard limits
 
-Một ước lượng “báo cáo này tốn 100 đơn vị” chỉ là thông tin lập kế hoạch nếu job thực tế có thể tiêu thụ 10.000 đơn vị.
+An estimate saying "this report costs 100 units" is merely planning data if the actual job can consume 10,000 units.
 
-Để I5 có ý nghĩa bảo vệ, cần một trong các cơ chế phù hợp:
+For I5 to provide real protection, one of the following mechanisms is needed:
 
-- Giữ ngân sách dựa trên giới hạn trên có thể thực thi.
-- Chia công việc thành các phần và chỉ tiếp tục sau khi giữ thêm ngân sách.
-- Có runtime cap chặn công việc trước khi vượt phần được phép.
-- Phân biệt rõ ngưỡng dự báo, ngưỡng mềm và ngưỡng cứng của chính sách.
+- Reserve budget based on an enforceable upper bound.
+- Split work into chunks and continue only after reserving additional budget.
+- Enforce runtime caps stopping work before exceeding permitted allocation.
+- Clearly distinguish forecast, soft, and hard thresholds in policy.
 
-Khi chi phí thực tế lớn hơn dự kiến, không chỉ ghi số âm sau khi công việc đã hoàn tất rồi coi quota là được bảo vệ.
+When actual cost exceeds estimates, do not merely record a negative balance after completion and treat the quota as protected.
 
-### 7.2. Ngân sách không phải lúc nào cũng hoàn trả
+### 7.2. Budgets are not always refundable
 
-Một slot worker có thể được trả khi công việc thực sự kết thúc. CPU đã dùng hoặc lượt gọi dịch vụ ngoài đã thực hiện không tự được hoàn lại vì job thất bại.
+A worker slot can be released when work truly ends. Consumed CPU or already-executed external service calls are not automatically refunded just because a job failed.
 
-Nếu job giữ trước 100 đơn vị và đã dùng 40, khi dừng có thể chuyển 40 sang phần đã dùng và chỉ trả 60 chưa dùng theo chính sách. Không xóa toàn bộ lịch sử chi phí chỉ vì trạng thái là `FAILED`.
+If a job pre-reserved 100 units and consumed 40, upon stopping it can convert 40 to consumed and release only the unused 60 per policy. Never erase all cost history merely because the status is `FAILED`.
 
-Dung lượng kết quả cũng có vòng đời riêng: job đã kết thúc nhưng tệp vẫn tồn tại thì phần lưu trữ vẫn đang bị chiếm. Đánh dấu “cần xóa” chưa đồng nghĩa byte đã được giải phóng.
+Output storage also has its own lifecycle: a finished job whose file still exists continues occupying storage. Marking "pending deletion" does not mean bytes have been freed.
 
-## 8. Admission control: quyết định nhận việc trước khi làm việc nặng
+## 8. Admission control: decide whether to accept work before doing heavy work
 
-Admission control là quyết định hệ thống có nhận trách nhiệm xử lý một công việc mới hay không, dựa trên quyền, giới hạn và năng lực phù hợp.
+Admission control is the decision of whether the system accepts responsibility for processing new work, based on permissions, limits, and capacity.
 
-Một luồng nên thực hiện các kiểm tra tương đối rẻ trước khi truy vấn/tải dữ liệu lớn:
+A flow should run relatively cheap checks before querying or loading large datasets:
 
-1. Giới hạn kích thước và cấu trúc request.
-2. Xác thực actor và đối chiếu tenant.
-3. Kiểm tra quyền tạo loại báo cáo và phạm vi dữ liệu.
-4. Chuẩn hóa bộ lọc và kiểm tra miền cho phép.
-5. Xác định một kế hoạch có giới hạn theo chính sách.
-6. Claim idempotency và giữ các ngân sách nhận việc.
-7. Ghi job cùng ý định đưa vào xử lý.
-8. Chỉ sau đó mới bắt đầu công việc nặng.
+1. Limit request size and structure.
+2. Authenticate actor and validate tenant.
+3. Check permission to create the report type and data scope.
+4. Normalize filters and validate allowed domains.
+5. Determine a policy-bounded plan.
+6. Claim idempotency and reserve admission budgets.
+7. Persist the job alongside intent to enqueue.
+8. Only then begin heavy work.
 
-Bước lập kế hoạch không nên tự chạy toàn bộ báo cáo chỉ để biết báo cáo có được nhận hay không. Có thể dùng metadata/ước lượng rẻ, kết hợp giới hạn khi thực thi.
+The planning step must not run the entire report just to decide whether the report is admissible. Cheap metadata/estimates can be used, combined with runtime limits during execution.
 
-### 8.1. Command có ý định, giới hạn đến từ server
+### 8.1. Commands carry intent; limits come from the server
 
 ```java
 record ExportCommand(
@@ -252,14 +252,14 @@ record ExportCommand(
 ) {}
 ```
 
-Client không tự chọn `workerPriority`, `quotaOwner`, `maxMemory`, `bypassLimit` hoặc ngân sách được phép tiêu thụ. Những quyết định đó đến từ gói dịch vụ, vai trò và chính sách server.
+Clients never choose `workerPriority`, `quotaOwner`, `maxMemory`, `bypassLimit`, or allowed budget. Those decisions come from service tiers, roles, and server policy.
 
-Nếu sản phẩm cho phép tùy chọn “tất cả dữ liệu”, tùy chọn đó vẫn phải chịu giới hạn số hàng, byte, thời gian và chi phí. Một giá trị đặc biệt không được biến thành đường bỏ qua quota.
+If the product offers an "all data" option, that option must still obey row, byte, time, and cost limits. Special values must never become quota-bypass paths.
 
-### 8.2. Phác thảo nhận job
+### 8.2. Job admission sketch
 
 ```java
-// Minh họa kiến trúc; các abstraction cần có bảo đảm thực tế tương ứng.
+// Architectural illustration; abstractions require matching real guarantees.
 ExportAccepted submit(Actor actor, UUID tenantId, ExportCommand command) {
     ReportScope scope = access.requireExportScope(actor, tenantId, command);
     BoundedExportPlan plan = planner.validateAndBound(scope, command);
@@ -289,137 +289,137 @@ ExportAccepted submit(Actor actor, UUID tenantId, ExportCommand command) {
 }
 ```
 
-Các bảo đảm cần hiện thực:
+Guarantees to implement:
 
-- Claim có khóa duy nhất và phát hiện cùng key nhưng khác nội dung.
-- Quyền đọc kết quả cũ được kiểm tra theo chính sách.
-- Kế hoạch và phiên bản policy được đối chiếu tại thời điểm chấp nhận thích hợp.
-- Giữ ngân sách chủ thể, tenant, hàng đợi và chi phí diễn ra nguyên tử với tạo job.
-- Nếu bất kỳ ngưỡng nào không đạt, không commit phần giữ ở các ngưỡng khác.
-- Thứ tự khóa/cập nhật giữa các bộ đếm được thống nhất.
-- Mọi instance dùng chung một cơ chế hạn mức hoặc chia ngân sách có bảo đảm tổng.
+- Claims enforce unique keys and detect same key with differing payload.
+- Permission to read cached prior results is checked per policy.
+- Plan and policy version are cross-checked at the appropriate acceptance point.
+- Reserving subject, tenant, queue, and cost budgets happens atomically with job creation.
+- If any threshold fails, no reservations on other thresholds commit.
+- Lock/update ordering across counters is consistent.
+- All instances share one quota mechanism or partition budgets with a guaranteed total.
 
-Một biến `AtomicInteger` trong từng process chỉ đếm được phạm vi process đó. Chạy thêm instance có thể nhân giới hạn nếu chính sách thực sự là toàn tenant hoặc toàn hệ thống.
+An `AtomicInteger` inside each process counts only within that process. Scaling out instances can multiply limits if the policy is truly tenant-wide or system-wide.
 
-### 8.3. Response phải đúng nghĩa tiếp nhận
+### 8.3. Responses must accurately reflect admission
 
-Chỉ trả trạng thái “đã nhận xử lý” khi nghĩa vụ đã được lưu theo hợp đồng và có phần ngân sách tương ứng. Không nhận vô hạn rồi hy vọng worker sẽ xử lý được.
+Return "accepted for processing" only after the obligation is persisted per contract with its corresponding budget reserved. Never accept unboundedly and hope workers catch up.
 
-Có thể dùng response thể hiện quá hạn mức hoặc tạm hết năng lực, cùng chỉ dẫn retry phù hợp. Mã HTTP cụ thể cần nhất quán với hợp đồng API; điều quyết định là không có job/ngân sách nửa vời sau khi từ chối.
+Responses can indicate quota exceeded or temporary capacity exhaustion along with appropriate retry guidance. Exact HTTP codes must stay consistent with the API contract; what matters is leaving no half-committed job/budget after rejection.
 
-Outbox giúp gắn job đã commit với ý định phát vào queue. Nó không tự khử trùng message; worker cần nhận diện cùng job và không chạy lại tác động trái bất biến.
+An outbox ties committed jobs to enqueue intents. It does not deduplicate messages automatically; workers must recognize the same job and avoid re-running invariant-violating effects.
 
-## 9. Vòng đời job, hủy và permit thực thi
+## 9. Job lifecycle, cancellation, and execution permits
 
-Một mô hình giản lược:
+A simplified model:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> QUEUED: Đã giữ ngân sách nhận việc
-    QUEUED --> RUNNING: Claim job và permit thực thi
-    QUEUED --> CANCELLED: Hủy trước khi chạy
-    RUNNING --> SUCCEEDED: Hoàn tất và đã dừng
-    RUNNING --> FAILED: Thất bại và đã dừng
-    RUNNING --> CANCEL_REQUESTED: Yêu cầu dừng
-    CANCEL_REQUESTED --> CANCELLED: Xác nhận đã dừng
-    RUNNING --> RECONCILING: Chưa rõ worker còn chạy
-    CANCEL_REQUESTED --> RECONCILING: Chưa xác định dừng
-    RECONCILING --> RUNNING: Xác minh tiếp tục an toàn
-    RECONCILING --> FAILED: Xác minh đã kết thúc lỗi
-    RECONCILING --> CANCELLED: Xác minh đã dừng
-    RECONCILING --> SUCCEEDED: Xác minh đã hoàn tất
+    [*] --> QUEUED: Admission budget reserved
+    QUEUED --> RUNNING: Claim job and execution permit
+    QUEUED --> CANCELLED: Cancelled before running
+    RUNNING --> SUCCEEDED: Completed and stopped
+    RUNNING --> FAILED: Failed and stopped
+    RUNNING --> CANCEL_REQUESTED: Stop requested
+    CANCEL_REQUESTED --> CANCELLED: Confirmed stopped
+    RUNNING --> RECONCILING: Unclear if worker still running
+    CANCEL_REQUESTED --> RECONCILING: Stop unconfirmed
+    RECONCILING --> RUNNING: Verified safe continuation
+    RECONCILING --> FAILED: Verified failed termination
+    RECONCILING --> CANCELLED: Verified stopped
+    RECONCILING --> SUCCEEDED: Verified completed
 ```
 
-Trạng thái thể hiện điều hệ thống biết. Không chuyển sang trạng thái cuối chỉ để làm bộ đếm trống.
+States reflect what the system knows. Never transition to a terminal state merely to free counters.
 
-### 9.1. Chuyển từ chờ sang chạy
+### 9.1. Transitioning from queued to running
 
-Khi worker claim:
+When a worker claims a job:
 
-- Job phải còn ở trạng thái chờ hợp lệ.
-- Có permit toàn hệ thống và permit tenant.
-- Số chờ giảm, số permit thực thi tăng theo cùng quyết định.
-- Ngân sách job chưa kết thúc của actor/tenant vẫn bị giữ.
-- Một message trùng không tạo worker thứ hai cho cùng job.
+- The job must still be in a valid queued state.
+- Both system-wide permit and tenant permit must be available.
+- Queued count decrements and execution permit count increments in the same decision.
+- Actor/tenant unfinished-job budgets remain held.
+- A duplicate message does not spawn a second worker for the same job.
 
-Nếu chỉ kiểm tra có slot rồi khởi chạy ngoài một cơ chế phối hợp, hai worker có thể cùng thấy slot cuối còn trống.
+Checking slot availability and launching outside a coordinated mechanism lets two workers observe the last slot as free simultaneously.
 
-### 9.2. Yêu cầu hủy khác đã hủy
+### 9.2. Cancel requested differs from cancelled
 
-Với job đang chạy, `CANCEL_REQUESTED` chỉ cho biết đã yêu cầu dừng. Slot thực thi vẫn bị chiếm cho đến khi có căn cứ công việc đã kết thúc hoặc đã được kiểm soát an toàn.
+For running jobs, `CANCEL_REQUESTED` indicates only that stopping was requested. The execution slot remains occupied until grounds show the work has ended or is safely contained.
 
-Nếu giảm bộ đếm ngay khi người dùng bấm hủy nhưng tác vụ cũ vẫn chạy, họ có thể tạo job mới trong khi tiếp tục tiêu hao ở job cũ.
+If counters decrement immediately when the user clicks cancel while old work keeps running, they can create new jobs while continuing consumption in the old job.
 
-Hủy một job đang chờ có thể được thực hiện nguyên tử trước khi worker claim. Tranh chấp giữa hủy và claim phải chỉ có một quyết định hợp lệ.
+Cancelling a queued job can be done atomically before a worker claims it. Contention between cancel and claim must yield only one valid decision.
 
-### 9.3. Lease hết hạn không chứng minh CPU đã ngừng
+### 9.3. Expired leases do not prove CPU stopped
 
-Worker có thể mất kết nối điều phối nhưng vẫn tiếp tục truy vấn, nén hoặc gọi dịch vụ ngoài.
+A worker can lose coordinator connectivity while continuing to query, compress, or call external services.
 
-Một lease hết hạn giúp phát hiện tình huống cần xử lý. Nó không tự chứng minh an toàn để cấp lại cùng phần năng lực.
+An expired lease detects a situation requiring handling. It does not by itself prove safety to re-issue the same capacity.
 
-Fencing token có thể ngăn worker cũ ghi kết quả sau khi mất quyền. Nhưng fencing không tự làm process cũ ngừng dùng CPU/RAM. Cần phối hợp cơ chế dừng/cô lập, kiểm tra trạng thái và đối soát trước khi thu hồi permit theo yêu cầu bảo đảm.
+Fencing tokens can prevent stale workers from writing results after losing authority. Yet fencing does not stop an old process from consuming CPU/RAM. Coordinate termination/isolation mechanisms, status checks, and reconciliation before reclaiming permits per guarantee requirements.
 
-Ngược lại, giữ permit mãi mà không có đường phục hồi cũng làm cạn năng lực. Cần worker/reconciler, mốc xử lý vận hành và dấu vết cho các job bị kẹt.
+Conversely, holding permits forever with no recovery path exhausts capacity. Reconcilers, operational escalation thresholds, and trails are needed for stuck jobs.
 
-### 9.4. Thu hồi đúng một lần
+### 9.4. Reclaim exactly once
 
-Thay đổi trạng thái cuối và hoàn trả phần ngân sách được phép phải được bảo vệ cùng nhau.
+Terminal state transitions and permitted budget releases must be protected together.
 
-Các lần retry hoàn tất, hủy lặp hoặc worker dọn dẹp chạy lại không được:
+Completion retries, repeated cancellations, or re-running cleanup workers must never:
 
-- Giảm bộ đếm xuống âm.
-- Cộng thêm slot giả.
-- Hoàn trả phần chi phí đã thực sự tiêu thụ.
-- Xóa tệp của job khác.
-- Làm mất quota đã dùng ở kỳ cũ.
+- Decrement counters below zero.
+- Add phantom slots.
+- Refund costs that were genuinely consumed.
+- Delete files belonging to another job.
+- Wipe out consumed quota from earlier periods.
 
-Mỗi lần hoàn trả cần liên kết với reservation/operation cụ thể và trạng thái hiện tại.
+Every release must link to a specific reservation/operation and current state.
 
-## 10. Giới hạn công việc trong khi thực thi
+## 10. Bounding work during execution
 
-Admission chỉ bảo vệ phần có thể biết trước. Worker cần kiểm soát những chiều phát sinh khi chạy.
+Admission protects only what is knowable upfront. Workers must enforce dimensions arising at runtime.
 
-| Chiều giới hạn | Ví dụ thực thi |
+| Limit dimension | Execution enforcement example |
 | --- | --- |
-| Phạm vi dữ liệu | Đối chiếu tenant, bộ lọc và khoảng thời gian đã được chấp nhận. |
-| Số hàng | Dừng/đổi luồng theo chính sách khi chạm trần. |
-| Byte | Giới hạn dữ liệu đọc, tệp đính kèm, tệp tạm và đầu ra. |
-| Bộ nhớ | Xử lý từng lô/stream có giới hạn, tránh gom toàn bộ vào RAM. |
-| Thời gian | Deadline công việc và timeout từng bước có ý nghĩa. |
-| Fan-out | Giới hạn số tác vụ con và lượt gọi downstream. |
-| Ngân sách | Giữ thêm trước khi tiếp tục phần việc vượt phần đã dành. |
-| Tái xử lý | Retry có giới hạn, giữ operation ổn định và không nhân tác vụ con. |
+| Data scope | Verify accepted tenant, filters, and date range. |
+| Row count | Stop/branch per policy when hitting ceiling. |
+| Bytes | Cap bytes read, attachments, temp files, and outputs. |
+| Memory | Process in bounded batches/streams; avoid loading all into RAM. |
+| Time | Meaningful job deadlines and per-step timeouts. |
+| Fan-out | Cap subtasks and downstream calls. |
+| Budget | Reserve additional budget before exceeding pre-reserved portion. |
+| Reprocessing | Bounded retries keeping stable operation IDs and avoiding subtask multiplication. |
 
-Streaming giúp giảm bộ nhớ đỉnh nhưng không tự giới hạn tổng byte hoặc thời gian. Pagination cũng không có giới hạn tổng nếu worker cứ đọc trang tiếp theo mãi.
+Streaming reduces peak memory yet does not bound total bytes or duration. Pagination is also unbounded if a worker keeps fetching the next page forever.
 
-Deadline cần được truyền/xử lý ở các bước liên quan. HTTP timeout ở API không tự dừng truy vấn hoặc worker nền.
+Deadlines must propagate and be honored across relevant steps. An API HTTP timeout does not stop queries or background workers.
 
-Nếu phải tạo nhiều tác vụ con, tổng tài nguyên của chúng cần thuộc ngân sách của job/tenant. Không để mỗi tác vụ con tự nhận một quota mới độc lập.
+When subtasks must be spawned, their combined resources must come from the job/tenant budget. Never let each subtask claim a fresh independent quota.
 
-## 11. Công bằng, backpressure và chính sách phục vụ
+## 11. Fairness, backpressure, and service policy
 
-Một hàng đợi FIFO chung có thể để một tenant lấp đầy backlog trước những tenant khác. Giới hạn per-tenant và bộ lập lịch theo chính sách giúp giảm độc chiếm.
+A single shared FIFO queue lets one tenant fill the backlog ahead of others. Per-tenant limits and policy-driven schedulers reduce monopolization.
 
-Trong ví dụ:
+In the example:
 
-- Một tenant chỉ có tối đa ba job chưa kết thúc.
-- Tối đa hai permit thực thi thuộc cùng tenant.
-- Các lượt đủ điều kiện được xét theo chính sách phục vụ của server.
+- Each tenant has at most three unfinished jobs.
+- At most two execution permits belong to the same tenant.
+- Eligible items are selected according to server service policy.
 
-Nếu đầu hàng thuộc tenant đã chạm giới hạn, cần cách chọn lượt đủ điều kiện khác hoặc tổ chức hàng đợi phù hợp. Không để một lượt không thể chạy chặn vô hạn mọi tenant phía sau.
+If the head of the queue belongs to a tenant at its limit, provide a way to select other eligible items or organize queues appropriately. Never let one unrunnable item block all tenants behind it indefinitely.
 
-**Backpressure** là cách hệ thống phản ánh giới hạn phục vụ về phía nơi tạo công việc: chậm nhận, từ chối có kiểm soát hoặc dừng nguồn tạo thêm khi không đủ năng lực. Nó cần tác động tới điểm admission, không chỉ làm một buffer phía sau lớn thêm.
+**Backpressure** is how the system signals service limits back to work producers: slowing intake, controlled rejection, or halting new generation when capacity is lacking. It must act at admission points, not merely expand a downstream buffer.
 
-Nếu có ưu tiên, caller không tự chọn hạng cao. Cũng cần xem nhóm thường có bị bỏ đói khi tải ưu tiên liên tục xuất hiện hay không.
+If priorities exist, callers must not self-select high priority. Also evaluate whether standard groups suffer starvation under continuous priority traffic.
 
-Tách pool hoặc ngân sách cho tác vụ nặng có thể bảo vệ chức năng quan trọng khác, nhưng không bỏ nhu cầu quota và giới hạn trong chính pool đó.
+Isolating pools or budgets for heavy tasks can protect other critical functions, without eliminating the need for quotas and limits inside that pool itself.
 
-## 12. Dấu vết và chỉ số để xác định tác động
+## 12. Trails and metrics to identify impact
 
-Một sự cố cạn tài nguyên có thể trông giống tải hợp lệ tăng cao hoặc một truy vấn kém hiệu quả. Không nên kết luận có tác nhân xấu chỉ từ một báo cáo chậm.
+A resource exhaustion incident can resemble high legitimate traffic or an inefficient query. Do not conclude a malicious actor solely from one slow report.
 
-Cần có dữ liệu để nối yêu cầu với chi phí:
+Collect data correlating requests with cost:
 
 ```text
 actor / allocation subject
@@ -434,143 +434,143 @@ reservedUnits, consumedUnits, releasedUnits
 finalState, cancellationState, reconciliationReference
 ```
 
-Không cần ghi dữ liệu báo cáo hoặc token vào log để có bằng chứng tốt. Giữ tham chiếu và các đại lượng đủ cho kiểm toán.
+Do not log report contents or tokens to get good evidence. Keep references and quantities sufficient for auditing.
 
-### 12.1. Những chỉ số cần đọc cùng nhau
+### 12.1. Metrics to read together
 
-| Nhóm | Chỉ số minh họa | Câu hỏi |
+| Group | Illustrative metrics | Question |
 | --- | --- | --- |
-| Nhận việc | Tỷ lệ nhận/từ chối theo lý do | Đang chạm quota, năng lực hay quyền? |
-| Hàng đợi | Độ dài, tổng byte, tuổi job chờ | Nghĩa vụ có tăng nhanh hơn phục vụ không? |
-| Thực thi | Permit bị chiếm, thời gian chạy | Slot có bị giữ lâu hoặc lệch theo tenant không? |
-| Chi phí | CPU, bộ nhớ đỉnh, hàng/byte, lượt gọi | Loại công việc nào khuếch đại tài nguyên? |
-| Hiệu chỉnh | Ước lượng so với mức dùng thực | Mô hình admission có liên tục đánh giá quá thấp không? |
-| Hủy/phục hồi | Tuổi trạng thái chờ dừng/đối soát | Có permit bị treo hoặc thu hồi quá sớm không? |
-| Lưu trữ | Dung lượng tạm, đầu ra và tồn đọng dọn | Job kết thúc có còn chiếm tài nguyên không? |
-| Công bằng | Thời gian chờ và phần năng lực theo tenant | Có nhóm đủ điều kiện nhưng bị bỏ đói không? |
+| Admission | Accept/reject rate by reason | Are we hitting quotas, capacity, or permissions? |
+| Queue | Length, total bytes, queued job age | Are obligations growing faster than service? |
+| Execution | Occupied permits, runtime duration | Are slots held long or skewed by tenant? |
+| Cost | CPU, peak memory, rows/bytes, call counts | Which job types amplify resources? |
+| Calibration | Estimated vs. actual usage | Does admission consistently underestimate? |
+| Cancel/recovery | Age of cancel-pending/reconciling states | Are permits stuck or reclaimed too early? |
+| Storage | Temp space, outputs, cleanup backlog | Do finished jobs still occupy resources? |
+| Fairness | Wait time and capacity share by tenant | Are eligible groups being starved? |
 
-Số request/phút thấp không chứng minh chi phí thấp. Ngược lại, nhiều request trùng được trả cùng trạng thái job có thể nhẹ ở xử lý nghiệp vụ nhưng vẫn cần giới hạn tải kỹ thuật ở lớp tiếp nhận.
+Low requests per minute do not prove low cost. Conversely, many duplicate requests returning the same job status may be light on business processing yet still require technical load limits at the ingress layer.
 
-### 12.2. Tín hiệu lạm dụng và lỗi vận hành có thể giống nhau
+### 12.2. Abuse signals and operational bugs can look alike
 
-Các mẫu đáng điều tra gồm:
+Patterns worth investigating include:
 
-- Tạo nhiều báo cáo tương tự nhưng luôn tránh tái sử dụng kết quả.
-- Liên tục chạm giới hạn tối đa của nhiều chiều dữ liệu.
-- Hủy rồi tạo lại ngay khi job mới được chạy.
-- Phân tán công việc qua nhiều tài khoản trong cùng tenant.
-- Retry bằng key mới dù operation trước vẫn đang xử lý.
-- Tỷ lệ tác vụ chi phí cao nhưng ít được tải kết quả.
-- Lưu lượng tập trung ở endpoint cũ hoặc lịch tự động không chịu quota mới.
+- Creating many similar reports while consistently avoiding result reuse.
+- Repeatedly hitting maximum limits across multiple data dimensions.
+- Cancelling and recreating immediately once a new job starts running.
+- Spreading work across multiple accounts within the same tenant.
+- Retrying with new keys while a prior operation is still processing.
+- High ratio of expensive jobs whose outputs are rarely downloaded.
+- Traffic concentrated on legacy endpoints or schedules exempt from new quotas.
 
-Từng dấu hiệu riêng lẻ chưa chứng minh gian lận. Cơ chế giới hạn vẫn cần bảo vệ hệ thống trước hành vi đó mà không phụ thuộc việc đã xác định động cơ.
+Individual signals alone do not prove fraud. Limit mechanisms still need to protect the system against that behavior without depending on knowing intent.
 
-## 13. Kiểm thử abuse case với tài nguyên có giới hạn
+## 13. Testing abuse cases with bounded resources
 
-Trong môi trường kiểm thử, dùng dữ liệu tổng hợp, worker có thời gian/chi phí mô phỏng điều khiển được và mức tải trần rõ ràng. Mục tiêu là tái hiện vi phạm bất biến, không cần tạo ra sự cố diện rộng.
+In test environments, use synthetic data, workers with controllable simulated duration/cost, and explicit load ceilings. The goal is reproducing invariant violations, not causing a wide-scale outage.
 
-### 13.1. Ma trận kiểm thử
+### 13.1. Test matrix
 
-| Tình huống | Cách thực hiện | Kết quả cần chứng minh |
+| Situation | How to execute | Outcome to prove |
 | --- | --- | --- |
-| Job quá lớn | Phạm vi ngày, hàng hoặc byte vượt chính sách. | Từ chối hoặc chuyển luồng theo hợp đồng trước khi làm việc nặng. |
-| Một chủ thể gửi nhiều job | Job đầu chưa kết thúc, gửi key mới. | Không vượt giới hạn một job chưa kết thúc. |
-| Nhiều tài khoản cùng tenant | Các tài khoản cùng xin job. | Tổng tenant không vượt giới hạn chung. |
-| Nhiều instance API | Gửi đồng thời qua các instance. | Giới hạn không bị nhân theo số process. |
-| Hai lệnh tranh quota cuối | Đồng bộ thời điểm giữ ngân sách. | Chỉ phần được phép được commit. |
-| Hàng đợi đầy | Tạo tới ngưỡng rồi thêm job. | Không nhận nghĩa vụ vượt ngưỡng; không giữ ngân sách nửa vời. |
-| Retry cùng key | Mất response sau commit rồi gửi lại. | Cùng job; không thêm outbox, slot hoặc lượt dùng. |
-| Cùng key, khác nội dung | Thay phạm vi báo cáo. | Phát hiện xung đột, không âm thầm tạo việc mới. |
-| Message queue trùng | Giao lại cùng job message. | Không có hai worker thực hiện cùng operation ngoài hợp đồng. |
-| Hai worker tranh slot cuối | Claim đồng thời. | Permit thực thi không vượt giới hạn. |
-| Hủy job đang chờ khi worker claim | Tạo cạnh tranh trạng thái. | Chỉ một quyết định hợp lệ; bộ đếm nhất quán. |
-| Hủy job đang chạy | Chưa cho worker dừng ngay. | Slot vẫn bị giữ; không nhận job mới trái quota. |
-| Lease hết hạn nhưng worker còn chạy | Ngắt liên lạc điều phối có kiểm soát. | Không tái cấp năng lực theo giả định sai rằng việc cũ đã dừng. |
-| Hoàn tất/hủy lặp | Retry thao tác kết thúc. | Không trả slot hoặc ngân sách hai lần. |
-| Chi phí thực vượt dự báo | Tăng dữ liệu sinh trong lúc chạy. | Giữ thêm ngân sách hợp lệ hoặc dừng theo trần; không tiêu thụ vô hạn. |
-| Job thất bại sau dùng một phần | Đã tiêu thụ một phần ngân sách. | Chỉ trả phần chưa dùng theo chính sách. |
-| Tệp đầu ra còn tồn tại | Job compute đã kết thúc. | Ngân sách lưu trữ chưa bị coi là đã giải phóng sai. |
-| Tenant A liên tục có việc | Tenant B gửi việc đủ điều kiện. | B vẫn được xét theo chính sách phục vụ. |
-| Đổi kỳ khi job đang chạy | Hoàn tất/retry sau ranh giới kỳ. | Sổ dùng/giữ gắn đúng kỳ, không nhận ngân sách mới cho cùng tác động. |
-| Endpoint hoặc job lịch cũ | Gọi đường tạo báo cáo thay thế. | Cùng giới hạn hoặc ngoại lệ có kiểm soát. |
+| Oversized job | Date range, rows, or bytes exceed policy. | Rejected or branched per contract before heavy work. |
+| Single subject submits multiple jobs | First job unfinished, submit with new key. | Does not exceed one-unfinished-job limit. |
+| Multiple accounts in same tenant | Accounts request jobs concurrently. | Tenant total stays within shared limit. |
+| Multiple API instances | Send concurrently across instances. | Limits are not multiplied by process count. |
+| Two commands contend for last quota | Synchronize at budget-reservation point. | Only permitted portion commits. |
+| Queue full | Fill to threshold then add another job. | Does not accept beyond limit; no half-reserved budget. |
+| Retry with same key | Lose response after commit then resend. | Same job; no extra outbox, slot, or usage count. |
+| Same key, different payload | Change report scope. | Conflict detected; does not silently create new work. |
+| Duplicate queue message | Redeliver same job message. | No two workers execute same operation outside contract. |
+| Two workers contend for last slot | Claim concurrently. | Execution permits stay within limit. |
+| Cancel queued job while worker claims | Create state race. | Only one valid decision; consistent counters. |
+| Cancel running job | Prevent worker from stopping immediately. | Slot remains held; no new job admitted against quota. |
+| Lease expires while worker still runs | Controlled coordinator disconnect. | Does not re-issue capacity under false assumption old work stopped. |
+| Repeated completion/cancellation | Retry terminal operation. | Does not release slot or budget twice. |
+| Actual cost exceeds forecast | Increase generated data during run. | Reserves extra valid budget or halts at cap; no unbounded consumption. |
+| Job fails after partial use | Part of budget already consumed. | Releases only unused portion per policy. |
+| Output file still exists | Compute job finished. | Storage budget not falsely treated as freed. |
+| Tenant A continuously submits work | Tenant B submits eligible work. | B is still considered under service policy. |
+| Period rolls over mid-job | Complete/retry across period boundary. | Used/reserved ledger tied to right period; no free budget for same effect. |
+| Legacy endpoint or scheduled job | Call alternative report-creation path. | Same limits or controlled exception. |
 
-### 13.2. Quan sát trạng thái, không chỉ response
+### 13.2. Observe state, not only responses
 
-Sau một request bị từ chối, kiểm tra:
+After a rejected request, verify:
 
-- Không có job mới ngoài hợp đồng.
-- Không phát message gây công việc sau đó.
-- Không giữ sót budget/slot.
-- Không thay đổi bộ đếm của tenant khác.
-- Không bắt đầu truy vấn hoặc tác vụ lớn trước khi từ chối.
+- No new job outside contract.
+- No downstream work message emitted.
+- No leftover reserved budget/slot.
+- No change to other tenants' counters.
+- No large query or task started before rejection.
 
-Sau một request hủy, quan sát công việc thực tế có dừng không và thời điểm permit được trả. Response “đã nhận yêu cầu hủy” không đồng nghĩa toàn bộ tài nguyên đã được giải phóng.
+After a cancel request, observe whether actual work stopped and when the permit was released. A "cancellation accepted" response does not mean all resources have been freed.
 
-### 13.3. Tạo cạnh tranh có chủ đích
+### 13.3. Create deliberate contention
 
-Dùng điểm đồng bộ để hai request hoặc worker cùng tới giai đoạn tranh quota/claim. Gửi hai request liên tiếp nhanh chưa chắc tạo được cách xen kẽ cần kiểm tra.
+Use synchronization points so two requests or workers reach quota/claim contention together. Sending two rapid sequential requests may not reliably trigger the interleaving under test.
 
-Những bảo đảm của transaction, khóa và unique constraint cần kiểm tra ở mức tích hợp với database phù hợp. Mock một hàm `reserve()` luôn trả thành công hoặc thất bại không chứng minh các bộ đếm thật giữ đúng bất biến.
+Transaction, lock, and unique-constraint guarantees must be tested at the integration level against an appropriate database. Mocking `reserve()` to always succeed or fail does not prove real counters uphold invariants.
 
-### 13.4. Kiểm thử khôi phục
+### 13.4. Recovery testing
 
-Mô phỏng tiến trình dừng:
+Simulate process stops:
 
-1. Sau khi giữ ngân sách nhưng trước tạo job.
-2. Sau khi tạo job nhưng trước ghi outbox.
-3. Sau commit nhưng trước trả response.
-4. Sau claim worker nhưng trước bắt đầu công việc.
-5. Sau tạo tệp nhưng trước ghi trạng thái hoàn tất.
-6. Trong lúc đang dừng công việc hoặc dọn tài nguyên.
+1. After reserving budget but before creating job.
+2. After creating job but before writing outbox.
+3. After commit but before returning response.
+4. After worker claim but before starting work.
+5. After creating file but before writing completed status.
+6. Mid-way through stopping work or cleaning up resources.
 
-Mỗi điểm cần một đường rollback, retry hoặc đối soát có ý nghĩa. Không dùng việc “reset toàn bộ counter” để phục hồi nếu còn công việc thật đang chạy hoặc tệp thật còn tồn tại.
+Each point requires a meaningful rollback, retry, or reconciliation path. Never recover by "resetting all counters" while real jobs are still running or real files remain.
 
-## 14. Diễn biến của cùng tình huống sau khi bảo vệ
+## 14. How the same scenario unfolds after protection
 
-Giả sử tenant A có bốn tài khoản khác nhau cùng yêu cầu xuất báo cáo:
+Suppose tenant A has four different accounts requesting report exports simultaneously:
 
-1. Hai job được chạy nếu còn đủ permit toàn hệ thống.
-2. Job thứ ba có thể được nhận vào hàng đợi nếu còn ngân sách và chỗ chờ.
-3. Job thứ tư bị từ chối vì tenant đã có ba job chưa kết thúc.
-4. Tenant B gửi một job hợp lệ có thể được xét chạy bằng phần năng lực còn lại theo chính sách.
-5. Retry của A nhận lại trạng thái của job cũ, không tạo job thứ năm.
-6. Một người dùng A yêu cầu hủy job đang chạy; job chuyển sang chờ dừng, chưa tự trả permit.
-7. Khi worker được xác nhận đã dừng, hệ thống chốt phần chi phí đã dùng, trả phần được phép và cho phép nhận công việc mới theo quota.
+1. Two jobs start running if system-wide permits suffice.
+2. The third job enters the queue if budget and queue capacity remain.
+3. The fourth job is rejected because the tenant already has three unfinished jobs.
+4. Tenant B submits a valid job and can be scheduled using remaining capacity per policy.
+5. A's retry receives the existing job's status without creating a fifth job.
+6. One of A's users requests cancelling a running job; the job moves to cancel-pending without immediately releasing the permit.
+7. Once the worker is confirmed stopped, the system settles consumed cost, releases the permitted remainder, and admits new work per quota.
 
-Ngay cả job đã được nhận vẫn bị chặn khi chạm trần hàng, byte hoặc thời gian. Việc admission thành công không trao quyền tiêu thụ vô hạn.
+Even admitted jobs are halted if they hit row, byte, or duration ceilings. Successful admission never grants unbounded consumption rights.
 
-Nếu job thứ ba chờ lâu vì hai job của A đang chạy, đó có thể là hành vi đúng của giới hạn per-tenant. Nếu B vẫn không được xét dù đủ điều kiện và còn phần năng lực cho phép, cần điều tra bộ lập lịch.
+If the third job waits a long time because two of A's jobs are running, that can be the expected behavior of per-tenant limits. If B still is not considered despite being eligible with available capacity, investigate the scheduler.
 
-Kết quả mong muốn không phải mọi yêu cầu đều thành công. Kết quả là hệ thống phục vụ trong giới hạn đã cam kết, từ chối có căn cứ và không để một tác nhân biến lỗi mạng hoặc thao tác lặp thành quyền chiếm thêm tài nguyên.
+The desired outcome is not that every request succeeds. It is that the system serves within committed limits, rejects with basis, and prevents an actor from turning network errors or repeated actions into extra resource claims.
 
-## 15. Bài tập áp dụng
+## 15. Practice exercise
 
-Một dịch vụ cho phép mỗi tài khoản tạo tối đa 10 request xuất dữ liệu mỗi phút. Không giới hạn khoảng ngày. Job chạy nền, tải toàn bộ kết quả vào RAM rồi nén. Hàng đợi không có trần. Khi user bấm hủy, API giảm ngay bộ đếm đang chạy nhưng worker chỉ kiểm tra hủy sau khi nén xong.
+A service allows each account up to 10 export requests per minute. There is no date-range limit. Jobs run in the background, load all results into RAM, and then compress. The queue is uncapped. When a user clicks cancel, the API immediately decrements the running counter while the worker checks for cancellation only after compression completes.
 
-Hãy phân tích:
+Analyze:
 
-1. Tài nguyên nào có thể cạn trước, và đầu vào nào làm chi phí tăng mạnh?
-2. Vì sao giới hạn 10 request/phút chưa đủ?
-3. Viết bất biến cho chủ thể, tenant, hàng đợi, permit thực thi và ngân sách.
-4. Xác định phần nào cần nguyên tử với tạo job.
-5. Thiết kế idempotency khi response bị mất.
-6. Sửa vòng đời hủy để không tái cấp slot khi việc cũ vẫn chạy.
-7. Chọn các giới hạn cần thực thi trong worker.
-8. Viết một kiểm thử tranh quota và một kiểm thử lease hết hạn khi worker vẫn tiếp tục.
+1. Which resources can exhaust first, and which inputs sharply increase cost?
+2. Why is a 10 requests/minute limit insufficient?
+3. Write invariants for subject, tenant, queue, execution permits, and budgets.
+4. Identify which parts must be atomic with job creation.
+5. Design idempotency when responses are lost.
+6. Fix the cancellation lifecycle so slots are not re-issued while old work continues running.
+7. Select limits to enforce inside workers.
+8. Write one quota-contention test and one expired-lease-while-worker-continues test.
 
-Gợi ý tự đánh giá:
+Self-assessment hints:
 
-- Nhận ra quyền đọc dữ liệu khác quyền tiêu thụ tài nguyên.
-- Tính cả job chờ và trạng thái chưa rõ trong phạm vi thích hợp.
-- Không coi chuyển sang queue hoặc HTTP timeout là đã giới hạn công việc.
-- Không trả lại chi phí đã dùng chỉ vì job thất bại.
-- Có bằng chứng trạng thái thật trước khi thu hồi permit.
-- Kết hợp kiểm soát an toàn với khả năng phục vụ tenant khác.
+- Recognize that data-read permission differs from resource-consumption permission.
+- Count queued jobs and unknown-state jobs within the appropriate scope.
+- Do not treat offloading to a queue or HTTP timeouts as bounding work.
+- Do not refund consumed cost merely because a job failed.
+- Require real state evidence before reclaiming permits.
+- Balance safety controls with ability to serve other tenants.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key takeaways
 
-Kịch bản cạn tài nguyên thường bắt đầu từ chức năng hợp lệ có chi phí khuếch đại. Tác nhân có thể không cần nhiều lưu lượng nếu mỗi request tạo ra công việc dài, nhiều dữ liệu hoặc nhiều tác vụ downstream.
+Resource exhaustion scenarios often start from legitimate features with cost amplification. An actor may not need high request volume if each request spawns long-running work, large datasets, or multiple downstream tasks.
 
-Một thiết kế bảo vệ tốt nối **quyền tạo việc, admission, quota, slot thực thi, giới hạn runtime và vòng đời thu hồi** thành cùng một hợp đồng. Rate limit, idempotency, transaction và lập lịch mỗi cơ chế giữ một phần khác nhau của hợp đồng đó.
+A sound defensive design connects **job-creation rights, admission, quotas, execution slots, runtime limits, and reclamation lifecycles** into a single contract. Rate limits, idempotency, transactions, and scheduling each uphold a different part of that contract.
 
-Bất biến chỉ có giá trị khi bộ đếm phản ánh tài nguyên thật. Hủy đã được yêu cầu, lease đã hết hạn hoặc trạng thái đã đổi không tự chứng minh CPU đã ngừng, tệp đã bị xóa hoặc tác động ngoài chưa xảy ra.
+Invariants hold value only when counters reflect real resources. Requested cancellation, expired leases, or changed statuses do not by themselves prove CPU has stopped, files have been deleted, or external side effects have not occurred.

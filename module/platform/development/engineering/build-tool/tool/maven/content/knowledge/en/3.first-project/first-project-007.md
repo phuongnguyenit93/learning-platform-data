@@ -1,25 +1,25 @@
-# Đọc log một lượt build Maven thành công và lỗi đầu tiên
+# Reading a Successful Maven Build Log and Finding the First Error
 
-## Mục tiêu của bài học
+## Lesson Objective
 
-Khi chạy `mvn clean package`, Maven đọc `pom.xml`, xác định dự án và các plugin cần dùng, lần lượt chạy những goal gắn với các pha của vòng đời build, rồi in kết quả. Log là chuỗi bằng chứng cho biết **Maven đang chạy đến đâu**, **bước nào thành công hoặc thất bại** và **đâu là lỗi cụ thể đầu tiên có thể sửa**.
+When you run `mvn clean package`, Maven reads `pom.xml`, identifies the project and required plugins, executes the goals bound to each build lifecycle phase in order, and prints the results. The log is an evidence trail showing **how far Maven progressed**, **which step succeeded or failed**, and **what the first concrete, fixable error is**.
 
-Trong bài này, ta tự tạo một dự án Java 17 bằng Maven, đọc một lượt `BUILD SUCCESS`, cố ý gây một lỗi Java, đọc lượt `BUILD FAILURE` và sửa lỗi. Các khối log là **trích đoạn minh họa đã chọn lọc**, nên không bao gồm tất cả dòng xuất ra; đường dẫn hệ thống, thời gian, số lượng bản tải và một số phiên bản plugin có thể khác giữa các máy.
+In this lesson, you will build a small Java 17 Maven project, read a `BUILD SUCCESS` run, intentionally introduce a Java error, read the `BUILD FAILURE` run, and fix it. The log blocks are **selected illustrative excerpts**, so they omit intermediate lines; filesystem paths, durations, download counts, and some plugin versions can differ between machines.
 
-## 1. Chuẩn bị một dự án Maven nhỏ
+## 1. Preparing a Small Maven Project
 
-Cần JDK 17+ và Maven chạy được từ terminal. Nếu dự án có Maven Wrapper, có thể dùng `./mvnw` (Linux/macOS) hoặc `.\mvnw.cmd` (Windows) thay cho `mvn`. Trong bài này, các lệnh minh họa dùng `mvn`.
+You need JDK 17+ and Maven runnable from the terminal. If a project includes a Maven Wrapper, you can use `./mvnw` (Linux/macOS) or `.\mvnw.cmd` (Windows) instead of `mvn`. Commands in this lesson use `mvn`.
 
-Kiểm tra công cụ:
+Check the tools:
 
 ```bash
 java -version
 mvn -version
 ```
 
-Trong kết quả `mvn -version`, chú ý **Java version** và **Java home**: đó là JDK mà tiến trình Maven đang dùng; nó có thể khác JDK bạn nghĩ đang cấu hình.
+In the output of `mvn -version`, pay attention to **Java version** and **Java home**: that is the JDK the Maven process uses; it may differ from the JDK you think is configured.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ```text
 first-maven/
@@ -31,7 +31,7 @@ first-maven/
                 └── Hello.java
 ```
 
-Tạo `pom.xml`:
+Create `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -61,7 +61,7 @@ Tạo `pom.xml`:
 </project>
 ```
 
-Tạo `src/main/java/example/Hello.java`:
+Create `src/main/java/example/Hello.java`:
 
 ```java
 package example;
@@ -73,19 +73,19 @@ public class Hello {
 }
 ```
 
-Tệp và tên public class đều là `Hello`; package `example` khớp vị trí `src/main/java/example/`. Cấu hình `maven.compiler.release=17` yêu cầu đầu ra tương thích Java 17 nhưng **không cài JDK tự động**.
+Both the filename and the public class name are `Hello`; package `example` matches `src/main/java/example/`. Setting `maven.compiler.release=17` requests Java 17-compatible output, but **does not install a JDK automatically**.
 
-## 2. Lần build thành công: chạy lệnh và tìm các mốc chính
+## 2. A Successful Build: Running the Command and Spotting Key Milestones
 
-Từ thư mục chứa `pom.xml`, chạy:
+From the directory containing `pom.xml`, run:
 
 ```bash
 mvn -B -ntp clean package
 ```
 
-Giải thích: `-B` bật batch mode, phù hợp môi trường không tương tác; `-ntp` ẩn thanh tiến độ tải; `clean` chạy lifecycle làm sạch các sản phẩm trước đó; `package` chạy các pha cần thiết đến bước đóng gói. Với `packaging=jar`, Maven tạo JAR nếu toàn bộ các bước bắt buộc trong lần chạy đều thành công.
+Explanation: `-B` enables batch mode for non-interactive environments; `-ntp` hides download progress bars; `clean` runs the lifecycle that cleans prior outputs; `package` runs the necessary phases up to packaging. With `packaging=jar`, Maven creates a JAR if every required step in the run succeeds.
 
-Các dòng tiêu biểu có thể trông như sau (đã bỏ những phần trung gian):
+Representative lines may look like this (intermediate parts omitted):
 
 ```text
 [INFO] Scanning for projects...
@@ -97,62 +97,62 @@ Các dòng tiêu biểu có thể trông như sau (đã bỏ những phần trun
 [INFO] BUILD SUCCESS
 ```
 
-Cách đọc:
+How to read it:
 
-1. **`Scanning for projects`**: Maven đang tìm POM và nạp thông tin dự án.
-2. **`example:first-maven`**: tọa độ `groupId:artifactId`; kiểm tra ngay để tránh đọc log của sai dự án.
-3. **`Building first-maven 1.0-SNAPSHOT`**: tên và phiên bản artifact sẽ được build.
-4. **`[ jar ]`**: kiểu `packaging` của dự án; dòng này **chưa có nghĩa** JAR đã tạo xong.
-5. **`compiler:3.13.0:compile (default-compile) @ first-maven`**: goal `compile` của Maven Compiler Plugin 3.13.0 đang chạy cho dự án `first-maven`.
-6. **`Compiling 1 source file ... to target/classes`**: biên dịch một tệp Java và đặt bytecode vào `target/classes`.
-7. **`BUILD SUCCESS`**: Maven hoàn tất lệnh vừa chạy mà không gặp lỗi khiến build dừng.
+1. **`Scanning for projects`**: Maven is locating the POM and loading project information.
+2. **`example:first-maven`**: `groupId:artifactId` coordinates; check immediately to make sure you are not reading logs for the wrong project.
+3. **`Building first-maven 1.0-SNAPSHOT`**: name and version of the artifact being built.
+4. **`[ jar ]`**: the project's `packaging` type; this line **does not mean** the JAR has already been created.
+5. **`compiler:3.13.0:compile (default-compile) @ first-maven`**: the `compile` goal of Maven Compiler Plugin 3.13.0 running for project `first-maven`.
+6. **`Compiling 1 source file ... to target/classes`**: compiling one Java file and writing bytecode into `target/classes`.
+7. **`BUILD SUCCESS`**: Maven completed the requested command without encountering a build-stopping error.
 
-Trong một lần `package`, log thường có thêm các goal xử lý resources, biên dịch test, thực thi test và đóng JAR. Với dự án mẫu không có test, các thông báo như `No tests to run` hoặc `skip non existing resourceDirectory` **không phải lỗi**. Maven có thể cần tải plugin hoặc dependency ở lần chạy đầu; các dòng `Downloading from` và `Downloaded from` là tiến độ thông thường nếu tải thành công.
+During a `package` run, the log usually also includes goals for processing resources, compiling tests, running tests, and building the JAR. For a sample project with no tests, messages such as `No tests to run` or `skip non existing resourceDirectory` **are not errors**. Maven may download plugins or dependencies on the first run; `Downloading from` and `Downloaded from` lines reflect normal progress when downloads succeed.
 
-Sau build, theo quy ước Maven, kiểm tra:
+After the build, by Maven convention, check:
 
-- `target/classes/example/Hello.class`: kết quả của bước compile.
-- `target/first-maven-1.0-SNAPSHOT.jar`: kết quả đóng gói JAR.
+- `target/classes/example/Hello.class`: result of the compile step.
+- `target/first-maven-1.0-SNAPSHOT.jar`: result of JAR packaging.
 
-Chương trình Java **không tự chạy** trong lệnh `mvn clean package`. Để kiểm chứng `main`, chạy:
+The Java program **does not run automatically** during `mvn clean package`. To verify `main`, run:
 
 ```bash
 java -cp target/classes example.Hello
 ```
 
-Stdout chính xác của chương trình:
+Exact program stdout:
 
 ```text
 Hello, Maven!
 ```
 
-Đừng nhầm dòng stdout của chương trình với dòng `BUILD SUCCESS` của Maven. JAR trong ví dụ cũng chưa khai báo `Main-Class` trong manifest, vì vậy `java -jar target/first-maven-1.0-SNAPSHOT.jar` không tự động là cách chạy phù hợp.
+Do not confuse the program's stdout line with Maven's `BUILD SUCCESS` line. The JAR in this example also does not declare `Main-Class` in its manifest, so `java -jar target/first-maven-1.0-SNAPSHOT.jar` is not automatically an appropriate way to run it.
 
-## 3. Cấu trúc log Maven cần nhận diện
+## 3. Maven Log Structure to Recognize
 
-| Loại dòng | Ví dụ | Ý nghĩa khi đọc |
+| Line Type | Example | How to Interpret |
 | --- | --- | --- |
-| Khởi đầu | `[INFO] Scanning for projects...` | Maven bắt đầu đọc dự án. |
-| Nhận diện | `[INFO] Building first-maven 1.0-SNAPSHOT` | Đang thao tác trên artifact nào. |
-| Plugin/goal | `[INFO] --- compiler:3.13.0:compile (default-compile) @ first-maven ---` | Đang xử lý bước cụ thể nào. |
-| Thông tin | `[INFO] Compiling 1 source file` | Hoạt động bình thường; chưa phải kết luận cuối. |
-| Cảnh báo | `[WARNING] ...` | Điều nên xem xét, nhưng không mặc nhiên làm build fail. |
-| Chẩn đoán lỗi | `[ERROR] ...` | Đọc cả cụm lỗi và ngữ cảnh để tìm nguyên nhân. |
-| Kết luận | `BUILD SUCCESS` hoặc `BUILD FAILURE` | Kết quả lần thực thi Maven. |
+| Startup | `[INFO] Scanning for projects...` | Maven starts reading the project. |
+| Identification | `[INFO] Building first-maven 1.0-SNAPSHOT` | Which artifact is currently being processed. |
+| Plugin/goal | `[INFO] --- compiler:3.13.0:compile (default-compile) @ first-maven ---` | Which specific step is executing. |
+| Info | `[INFO] Compiling 1 source file` | Normal activity; not the final conclusion. |
+| Warning | `[WARNING] ...` | Something worth reviewing, though it does not fail the build by default. |
+| Error diagnostic | `[ERROR] ...` | Read the entire error block and context to find the root cause. |
+| Conclusion | `BUILD SUCCESS` or `BUILD FAILURE` | Final outcome of the Maven execution. |
 
-Dạng dòng goal:
+Goal line format:
 
 ```text
 --- plugin-prefix:version:goal (execution-id) @ artifact-id ---
 ```
 
-Phần prefix cho biết plugin, phiên bản cho biết phiên bản plugin, `goal` cho biết thao tác, `execution-id` cho biết lần gắn goal vào build, và `artifact-id` xác định module. Ví dụ `compiler:3.13.0:compile (default-compile) @ first-maven` là **biên dịch** trong project `first-maven`; lỗi sau dòng goal này gợi ý điều tra mã Java, JDK và compiler configuration.
+The prefix identifies the plugin, the version identifies the plugin version, `goal` identifies the action, `execution-id` identifies how the goal execution is bound to the build, and `artifact-id` identifies the module. For example, `compiler:3.13.0:compile (default-compile) @ first-maven` means **compilation** in project `first-maven`; errors right after this goal line suggest investigating Java code, JDK, or compiler configuration.
 
-**`BUILD SUCCESS` chỉ có nghĩa các bước thật sự đã được gọi đều thành công.** Nếu lệnh là `mvn compile`, nó không chứng minh test đã chạy hay JAR đã được đóng gói. Với `mvn package`, test có thể bị bỏ qua nếu dự án hoặc lệnh cấu hình bỏ qua test. Cũng đừng dùng `BUILD FAILURE` để kết luận ngay rằng nguồn Java sai: có thể lỗi là dependency, plugin, POM, JDK hoặc test.
+**`BUILD SUCCESS` only means the steps actually invoked all succeeded.** If the command was `mvn compile`, it does not prove tests ran or a JAR was packaged. With `mvn package`, tests might still be skipped if the project or command configured test skipping. Likewise, do not jump from `BUILD FAILURE` to assuming Java source is broken: the failure could be in dependencies, plugins, the POM, the JDK, or tests.
 
-## 4. Tạo lỗi biên dịch đầu tiên
+## 4. Creating Your First Compilation Error
 
-Giữ nguyên `pom.xml`. Đổi nội dung `src/main/java/example/Hello.java` thành:
+Keep `pom.xml` unchanged. Change the contents of `src/main/java/example/Hello.java` to:
 
 ```java
 package example;
@@ -164,13 +164,13 @@ public class Hello {
 }
 ```
 
-Biến `missingName` chưa khai báo. Trong tệp đúng như trên, tên biến bắt đầu ở **dòng 5, cột 28** (cột tính từ 1). Chạy lại cùng một lệnh:
+The variable `missingName` is undeclared. In the file formatted exactly as above, the variable name begins at **line 5, column 28** (1-based column numbering). Rerun the same command:
 
 ```bash
 mvn -B -ntp clean package
 ```
 
-Trích đoạn log kiểu thường gặp trên Linux; đường dẫn đầu có thể khác theo máy:
+Typical log excerpt on Linux; the leading path varies by machine:
 
 ```text
 [INFO] --- compiler:3.13.0:compile (default-compile) @ first-maven ---
@@ -182,129 +182,129 @@ Trích đoạn log kiểu thường gặp trên Linux; đường dẫn đầu c�
 [ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile (default-compile) on project first-maven: Compilation failure
 ```
 
-Giải mã từ lỗi gốc:
+Decoding from the root error:
 
-- **Goal thất bại** là `compiler:compile`. Maven chưa thể đi tiếp để tạo artifact mới theo lần build này.
-- **Tệp lỗi** là `Hello.java`; phần `[5,28]` chỉ dòng và cột nơi javac gặp ký hiệu không giải quyết được.
-- **`cannot find symbol`**: trình biên dịch không nhận diện được ký hiệu ở vị trí đó.
-- **`symbol: variable missingName`**: ký hiệu cụ thể là biến `missingName`.
-- **`location: class example.Hello`**: ngữ cảnh lớp đang được biên dịch.
-- **`Failed to execute goal ... Compilation failure`**: Maven tóm tắt việc plugin compiler thất bại. Đây không phải vị trí sửa cụ thể.
-- **`BUILD FAILURE`**: kết luận của lần chạy, không phải chẩn đoán nguyên nhân.
+- **Failed goal** is `compiler:compile`. Maven cannot proceed to create a new artifact in this build.
+- **Failing file** is `Hello.java`; `[5,28]` indicates the line and column where `javac` hit an unresolvable symbol.
+- **`cannot find symbol`**: the compiler cannot recognize the identifier at that location.
+- **`symbol: variable missingName`**: the specific symbol is the variable `missingName`.
+- **`location: class example.Hello`**: the class context being compiled.
+- **`Failed to execute goal ... Compilation failure`**: Maven summarizing that the compiler plugin failed. This is not the specific place to edit.
+- **`BUILD FAILURE`**: the overall outcome of the run, not the root-cause diagnosis.
 
-Với cùng lỗi, một số phiên bản hoặc cấu hình có thể diễn đạt log hơi khác; điều quyết định vẫn là **tên tệp + vị trí + thông báo compiler**.
+For the same error, some versions or configurations may phrase log lines slightly differently; what matters is **filename + position + compiler message**.
 
-## 5. Quy trình tìm “lỗi đầu tiên” hiệu quả
+## 5. An Effective Process for Finding the "First Error"
 
-Hãy phân biệt ba loại dòng thường bị coi là “lỗi đầu tiên”:
+Distinguish three kinds of lines often mistaken for the "first error":
 
-- **Tiêu đề lỗi**: `[ERROR] COMPILATION ERROR :` chỉ mở đầu một cụm chẩn đoán.
-- **Nguyên nhân cụ thể**: `Hello.java:[5,28] cannot find symbol` kèm `variable missingName` là điều bạn có thể sửa.
-- **Tổng kết lỗi**: `Failed to execute goal ...` và `BUILD FAILURE` nói lần chạy đã dừng, nhưng riêng chúng chưa đủ chỉ ra sửa ở đâu.
+- **Error header**: `[ERROR] COMPILATION ERROR :` merely opens a diagnostic block.
+- **Concrete cause**: `Hello.java:[5,28] cannot find symbol` with `variable missingName` is something you can directly fix.
+- **Error summary**: `Failed to execute goal ...` and `BUILD FAILURE` tell you the run stopped, but by themselves do not tell you where to edit.
 
-Thao tác thực tế theo thứ tự:
+Practical step-by-step workflow:
 
-1. **Kiểm tra cuối log** xem `BUILD FAILURE` hay `BUILD SUCCESS`; ghi nhớ lệnh đã chạy.
-2. Nếu fail, xác định goal/plugin đang chạy ngay trước khối chẩn đoán và dự án (`@ first-maven`) có đúng không.
-3. **Đọc ngược lên vùng chẩn đoán**, rồi đọc từ trên xuống trong vùng đó để tìm dòng đầu tiên có thông tin trực tiếp: tệp/dòng/cột, tên artifact không resolve, test nào thất bại hoặc plugin nào ném exception.
-4. Với nhiều dòng `[ERROR]` cùng một cụm, ghép chúng thành **một nguyên nhân đầy đủ**. Đừng đếm từng `[ERROR]` là một lỗi độc lập.
-5. **Sửa một nguyên nhân hợp lý đầu tiên**, chạy lại cùng lệnh và đối chiếu kết quả. Một lỗi cú pháp ở trước có thể kéo theo nhiều lỗi phụ phía sau; sau khi sửa lỗi đầu tiên, danh sách lỗi có thể thay đổi.
+1. **Check the end of the log** for `BUILD FAILURE` or `BUILD SUCCESS`; note the exact command that was run.
+2. If failed, identify the goal/plugin running immediately before the diagnostic block and confirm the project (`@ first-maven`) is right.
+3. **Scroll up to the diagnostic block**, then read top-to-bottom within that block to find the first line with actionable details: file/line/column, unresolved artifact name, failing test name, or plugin exception.
+4. For multiple `[ERROR]` lines in one block, combine them into **one complete cause**. Do not count each `[ERROR]` line as an independent bug.
+5. **Fix the first plausible root cause**, rerun the exact same command, and compare results. An earlier syntax error can cascade into several secondary errors below it; after fixing the first error, the error list may change.
 
-“Lỗi đầu tiên” ở đây nghĩa là **chẩn đoán đầu tiên đủ cụ thể để hành động**, không phải dòng đầu tiên mang nhãn `[ERROR]`. Nếu lỗi xuất hiện trong dependency resolution trước bước compile, thì lỗi resolution có thể là thứ cần xử lý trước; không ép mọi `BUILD FAILURE` thành lỗi Java.
+"First error" here means **the first diagnostic specific enough to act on**, not literally the very first line tagged `[ERROR]`. If a failure occurs during dependency resolution before compilation, the resolution error may need to be addressed first; do not force every `BUILD FAILURE` into being a Java source error.
 
-## 6. Sửa lỗi và chạy lại
+## 6. Fixing the Error and Rerunning
 
-Trong `Hello.java`, thay dòng gây lỗi bằng:
+In `Hello.java`, replace the failing line with:
 
 ```java
 System.out.println("Hello, Maven!");
 ```
 
-Dòng trên **là đoạn thay thế bên trong `main`**, không phải chương trình Java độc lập. Cấu trúc chương trình đầy đủ vẫn giống mục 1. Chạy:
+The line above **is a replacement snippet inside `main`**, not a standalone Java program. The full program structure remains the same as in section 1. Run:
 
 ```bash
 mvn -B -ntp clean package
 java -cp target/classes example.Hello
 ```
 
-Kết quả kỳ vọng: Maven in `BUILD SUCCESS`; lệnh `java` in `Hello, Maven!`. `clean` loại các sản phẩm build cũ trong thư mục `target`, vì vậy bạn tránh nhầm class/JAR được tạo bởi lần build trước với sản phẩm của lần chạy hiện tại.
+Expected result: Maven prints `BUILD SUCCESS`; the `java` command prints `Hello, Maven!`. `clean` removes old build outputs in `target`, preventing you from confusing classes/JARs from an earlier build with outputs of the current run.
 
-Đối chiếu trước/sau:
+Before/after comparison:
 
-| Đọc log | Khi thiếu `missingName` | Sau khi sửa |
+| Reading the log | With missing `missingName` | After fixing |
 | --- | --- | --- |
-| Goal compile | Bắt đầu nhưng thất bại. | Chạy thành công. |
-| Dòng chẩn đoán | `cannot find symbol` ở `Hello.java:[5,28]`. | Không còn lỗi này. |
-| Kết quả cuối | `BUILD FAILURE`. | `BUILD SUCCESS`. |
-| Bước tiếp theo | Mở mã nguồn và sửa biến chưa khai báo. | Kiểm tra artifact và chạy chương trình. |
+| `compile` goal | Starts and fails. | Completes successfully. |
+| Diagnostic line | `cannot find symbol` at `Hello.java:[5,28]`. | Error is gone. |
+| Final result | `BUILD FAILURE`. | `BUILD SUCCESS`. |
+| Next step | Open source and fix undeclared variable. | Inspect artifact and run program. |
 
-Nếu build fail, một file JAR còn sót từ trước **không chứng minh** build hiện tại thành công; luôn đối chiếu trạng thái lần chạy và thời điểm tạo artifact.
+If a build fails, a leftover JAR from an earlier run **does not prove** the current build succeeded; always verify run status and artifact timestamps.
 
-## 7. Những lỗi khác và cách định vị trong log
+## 7. Other Errors and How to Locate Them in Logs
 
-| Dấu hiệu | Nhóm vấn đề | Điểm kiểm tra đầu tiên |
+| Symptom | Issue Category | First Thing to Check |
 | --- | --- | --- |
-| `Non-parseable POM`, `Malformed POM` | POM/XML không hợp lệ. | `pom.xml`, dòng/cột XML, thẻ và cấu trúc POM. |
-| `Could not resolve dependencies`, `Could not find artifact` | Dependency/repository. | Tọa độ `groupId:artifactId:version`, mạng, mirror, proxy, credential, repository. |
-| `release version 17 not supported` | JDK chạy Maven không hỗ trợ target release. | `mvn -version`, `JAVA_HOME`, toolchain/compiler. |
-| `cannot find symbol` | Compiler không resolve biến, phương thức, class hoặc import. | Tệp, dòng/cột, định nghĩa và phạm vi truy cập. |
-| `package ... does not exist` | Import/package hoặc dependency compile classpath. | Package/import và dependency được khai báo trong POM. |
-| `Tests run: ..., Failures: ...` hoặc `There are test failures` | Test chạy nhưng thất bại. | Tên test, stack trace, `target/surefire-reports`. |
-| `Unknown lifecycle phase` | Mục tiêu Maven không hợp lệ. | Chính tả pha/goal trên dòng lệnh. |
-| `Failed to execute goal ...` | Plugin/goal thất bại (dòng tổng kết). | Đọc phần báo lỗi chi tiết **phía trên**. |
+| `Non-parseable POM`, `Malformed POM` | Invalid POM/XML. | `pom.xml`, XML line/column, tags, and POM structure. |
+| `Could not resolve dependencies`, `Could not find artifact` | Dependencies/repositories. | `groupId:artifactId:version` coordinates, network, mirrors, proxy, credentials, repositories. |
+| `release version 17 not supported` | JDK running Maven does not support target release. | `mvn -version`, `JAVA_HOME`, toolchains/compiler. |
+| `cannot find symbol` | Compiler cannot resolve variable, method, class, or import. | File, line/column, definition, and visibility scope. |
+| `package ... does not exist` | Import/package or compile-classpath dependency. | Package/import and dependencies declared in POM. |
+| `Tests run: ..., Failures: ...` or `There are test failures` | Tests ran but failed. | Test name, stack trace, `target/surefire-reports`. |
+| `Unknown lifecycle phase` | Invalid Maven target. | Spelling of phase/goal on the command line. |
+| `Failed to execute goal ...` | Plugin/goal failed (summary line). | Read the detailed error message **above** it. |
 
-Đối với test, `Failures` thường là assertion không đúng, còn `Errors` thường là exception hoặc lỗi thực thi test. Kết quả cuối vẫn có thể là `BUILD FAILURE`.
+For tests, `Failures` are usually failed assertions, while `Errors` are typically exceptions or test execution errors. Either way, the final outcome can still be `BUILD FAILURE`.
 
-Một `[WARNING]` không tự động là nguyên nhân gây fail. Ngược lại, một dòng `[ERROR]` rất dài ở cuối log thường chỉ là phần Maven tóm tắt, còn nguyên nhân hữu ích hơn nằm phía trên. Tránh xóa toàn bộ `~/.m2/repository` hoặc nâng phiên bản plugin theo phản xạ khi chưa xác định lỗi gốc.
+A `[WARNING]` is not automatically the cause of failure. Conversely, a very long `[ERROR]` line near the end of the log is often just Maven's summary, while the more useful cause sits higher up. Avoid reflexively deleting `~/.m2/repository` or bumping plugin versions before identifying the root cause.
 
-## 8. Cách lưu log để tra cứu và chia sẻ
+## 8. Saving Logs for Inspection and Sharing
 
-Khi log dài, nên giữ lại **lệnh chính xác** bạn đã dùng và lưu cả stdout/stderr. Với Bash:
+When logs are long, preserve the **exact command** you ran and capture both stdout and stderr. In Bash:
 
 ```bash
 mvn -B -ntp clean package > build.log 2>&1
 ```
 
-Dấu `>` ghi đè file `build.log` của lần trước; dùng tên riêng cho mỗi lần nếu cần so sánh. Sau đó đọc log và tìm `BUILD FAILURE`, `[ERROR]`, `Failed to execute goal`, tên tệp Java hoặc tên artifact dependency; quan trọng nhất là **đọc các dòng xung quanh**, vì lỗi có thể trải trên nhiều dòng.
+`>` overwrites `build.log` from any prior run; use separate filenames if you need to compare runs. Then inspect the log for `BUILD FAILURE`, `[ERROR]`, `Failed to execute goal`, Java filenames, or dependency coordinates; most importantly, **read surrounding lines**, because errors often span multiple lines.
 
-Trên PowerShell, khi dự án có Maven Wrapper, lệnh chạy tương ứng là:
+In PowerShell, when a project has a Maven Wrapper, the corresponding command is:
 
 ```powershell
 .\mvnw.cmd -B -ntp clean package
 ```
 
-Nếu dự án không có Wrapper nhưng Maven đã cài, dùng `mvn -B -ntp clean package`. Hãy dùng đúng cú pháp shell đang làm việc.
+If the project does not have a Wrapper but Maven is installed, use `mvn -B -ntp clean package`. Always use syntax appropriate for your current shell.
 
-Nếu chẩn đoán thông thường chưa đủ:
+When standard diagnostics are not enough:
 
-- `mvn -e clean package`: hiển thị stack trace giúp tìm lỗi trong Maven/plugin.
-- `mvn -X clean package`: bật debug log chi tiết hơn; hữu ích với repository, dependency, classpath và cấu hình khó. Dùng khi cần vì log rất dài và có thể chứa thông tin môi trường nhạy cảm.
-- `mvn -q clean package`: giảm log thường, **không phù hợp bài tập học trình tự build** vì nhiều dòng `[INFO]` bị ẩn.
-- `mvn help:effective-pom`: xem cấu hình POM thực tế sau kế thừa/profile khi nghi lỗi cấu hình. Đây là goal riêng, không thay thế đọc nguyên nhân hiện tại.
+- `mvn -e clean package`: prints stack traces to help diagnose Maven/plugin errors.
+- `mvn -X clean package`: enables detailed debug logging; useful for tricky repository, dependency, classpath, and configuration issues. Use only when needed because the output is huge and may expose sensitive environment details.
+- `mvn -q clean package`: suppresses routine info logs, **not suitable for learning the build order** because many `[INFO]` lines are hidden.
+- `mvn help:effective-pom`: inspects the effective POM after inheritance/profiles when suspecting configuration issues. This is a separate goal and does not replace reading the immediate error cause.
 
-Khi gửi lỗi cho đồng đội, nên kèm lệnh chạy, đoạn log từ goal thất bại qua các dòng chẩn đoán tới `BUILD FAILURE`, phiên bản Maven/JDK, tệp liên quan và những gì bạn đã thử. Không gửi secret có thể xuất hiện trong log debug.
+When sharing an error with teammates, include the command run, the log excerpt from the failing goal through the diagnostic lines to `BUILD FAILURE`, Maven/JDK versions, relevant files, and what you already tried. Never share secrets that might appear in debug logs.
 
-## 9. Bài tập kiểm tra hiểu log
+## 9. Quiz to Test Log Reading
 
-**Câu 1.** Log in `[WARNING]` và kết thúc `BUILD SUCCESS`. Build có fail không?  
-**Đáp án:** Không. Lần build hoàn tất; vẫn cần xem warning có gây rủi ro trong tương lai hay không.
+**Q1.** The log prints `[WARNING]` and ends with `BUILD SUCCESS`. Did the build fail?  
+**Answer:** No. The build completed; you should still review warnings to see whether they pose future risks.
 
-**Câu 2.** Thấy `[ERROR] Failed to execute goal ... Compilation failure` ở gần cuối, nhưng phía trên có `Hello.java:[5,28] cannot find symbol`. Nên sửa đâu?  
-**Đáp án:** Mở `Hello.java` dòng 5, xem biến chưa khai báo; dòng `Failed to execute goal` chỉ là tổng kết.
+**Q2.** You see `[ERROR] Failed to execute goal ... Compilation failure` near the bottom, and `Hello.java:[5,28] cannot find symbol` above it. Where should you fix?  
+**Answer:** Open `Hello.java` at line 5 and inspect the undeclared variable; `Failed to execute goal` is only a summary.
 
-**Câu 3.** `mvn compile` in `BUILD SUCCESS`. Có thể kết luận đã chạy hết test và đã tạo JAR mới không?  
-**Đáp án:** Không. `compile` chỉ chạy tới pha compile của lifecycle mặc định.
+**Q3.** `mvn compile` prints `BUILD SUCCESS`. Can you conclude all tests ran and a new JAR was created?  
+**Answer:** No. `compile` only runs up to the compile phase of the default lifecycle.
 
-**Câu 4.** Maven báo `release version 17 not supported` mặc dù Java hợp lệ. Hướng kiểm tra?  
-**Đáp án:** Xem JDK Maven thực dùng qua `mvn -version`, `JAVA_HOME`, toolchain và cấu hình compiler.
+**Q4.** Maven reports `release version 17 not supported` even though Java is installed. What should you inspect?  
+**Answer:** Check the JDK Maven actually uses via `mvn -version`, `JAVA_HOME`, toolchains, and compiler configuration.
 
-**Câu 5.** `mvn clean package` in `BUILD SUCCESS`, nhưng terminal không xuất hiện `Hello, Maven!`. Vì sao?  
-**Đáp án:** Maven build/đóng gói ứng dụng, không mặc định gọi `main`. Chạy `java -cp target/classes example.Hello`.
+**Q5.** `mvn clean package` prints `BUILD SUCCESS`, yet `Hello, Maven!` does not appear in the terminal. Why?  
+**Answer:** Maven builds and packages the application; it does not invoke `main` by default. Run `java -cp target/classes example.Hello`.
 
-## Nguồn tham khảo
+## References
 
-- [Apache Maven — Getting Started Guide](https://maven.apache.org/guides/getting-started/): ví dụ log build, cấu trúc dự án, `target/classes` và test.
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): cách pha `compile`, `test`, `package`, `verify` liên hệ với plugin/goal.
-- [Apache Maven — CLI Options Reference](https://maven.apache.org/ref/current/maven-embedder/cli.html): `-B`, `-e`, `-X`, `-q` và các tùy chọn dòng lệnh khác.
+- [Apache Maven — Getting Started Guide](https://maven.apache.org/guides/getting-started/): build log examples, project layout, `target/classes`, and tests.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): how phases `compile`, `test`, `package`, and `verify` relate to plugins/goals.
+- [Apache Maven — CLI Options Reference](https://maven.apache.org/ref/current/maven-embedder/cli.html): `-B`, `-e`, `-X`, `-q`, and other command-line flags.
 
-Khi đọc một log Maven chưa quen: **kiểm tra dự án và lệnh → tìm plugin/goal đang chạy → xem BUILD SUCCESS/FAILURE → nếu fail, tìm thông điệp đầu tiên đủ cụ thể → sửa nguyên nhân → chạy lại cùng lệnh**.
+When reading an unfamiliar Maven log: **verify project and command → find the running plugin/goal → check BUILD SUCCESS/FAILURE → if failed, find the first actionable diagnostic → fix the root cause → rerun the same command**.

@@ -1,39 +1,39 @@
-# Gradle sync, tải dependency và phân biệt với thực thi task
+# Gradle Sync, Dependency Downloading, and Distinguishing Them from Task Execution
 
-## 1. Ba hiện tượng trông giống nhau nhưng khác mục đích
+## 1. Three Operations That Look Similar but Serve Different Purposes
 
-Một project Java 17 mở trong IntelliJ IDEA hoặc Android Studio. IDE hiện thông báo **Syncing Gradle project**, tiếp theo là **Downloading dependencies**, rồi báo **Gradle sync finished**. Developer tưởng chương trình đã được build và test xong, nhưng sau đó bấm **Run** lại thấy Gradle chạy `compileJava`, `classes`, `run` hoặc tải thêm JAR.
+A Java 17 project is opened in IntelliJ IDEA or Android Studio. The IDE displays **Syncing Gradle project**, followed by **Downloading dependencies**, and then reports **Gradle sync finished**. A developer assumes the program has already been built and tested, yet when clicking **Run**, Gradle proceeds to execute `compileJava`, `classes`, `run`, or download additional JARs.
 
-Điều này hoàn toàn có thể bình thường. Cần phân biệt ba hoạt động:
+This can be completely normal. Three activities must be distinguished:
 
-1. **IDE Gradle sync / reload / import**: IDE yêu cầu Gradle cung cấp mô hình project để hiển thị modules, source roots, classpaths, language levels, tasks, project dependencies và thông tin IDE cần.
-2. **Dependency resolution / downloading**: Gradle chọn module/version/variant, đọc metadata và có thể tải POM, Gradle Module Metadata, JAR, sources/Javadoc, toolchains hoặc plugins. Việc này **có thể diễn ra trong sync**, nhưng cũng có thể diễn ra sau đó khi một task được yêu cầu.
-3. **Gradle task execution**: Gradle tạo task graph và chạy những tasks được yêu cầu, như `compileJava`, `test`, `jar`, `run` hay một task chuẩn bị đặc thù cho IDE.
+1. **IDE Gradle sync / reload / import**: The IDE asks Gradle for a project model so it can display modules, source roots, classpaths, language levels, tasks, project dependencies, and other information the IDE needs.
+2. **Dependency resolution / downloading**: Gradle selects modules/versions/variants, reads metadata, and may download POMs, Gradle Module Metadata, JARs, sources/Javadoc, toolchains, or plugins. This **can happen during sync**, or later when a task is requested.
+3. **Gradle task execution**: Gradle builds the task graph and runs requested tasks such as `compileJava`, `test`, `jar`, `run`, or an IDE-specific preparation task.
 
-Một sync thành công **không chứng minh application đã biên dịch thành công, tests đã pass hoặc JAR đã được tạo**. Ngược lại, một lệnh Gradle CLI có thể resolve dependencies và hoàn tất compilation mà IDE vẫn hiển thị lỗi import vì model settings/IDE Gradle JVM không khớp.
+A successful sync **does not prove the application compiled cleanly, tests passed, or a JAR was created**. Conversely, a Gradle CLI command might resolve dependencies and complete compilation while the IDE still displays import errors due to mismatched model settings or IDE Gradle JVM.
 
-Bài thuộc chủ đề **IDE và chẩn đoán** của module **Build Tool Gradle**, tập trung vào câu hỏi thực tế: **đang sync, đang tải dependency hay đang thực thi task — xác định bằng cách nào và xử lý đúng tầng ra sao?**
+This lesson belongs to the **IDE and Diagnostics** section of the **Gradle Build Tool** module, focusing on the practical question: **is it syncing, downloading dependencies, or executing tasks — how do you tell, and how do you troubleshoot at the right layer?**
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của **Gradle Tooling API** và việc IDE đồng bộ mô hình Gradle project.
-- Phân biệt **initialization, configuration và execution** với các pha IDE import và network downloads.
-- Hiểu vì sao tải dependencies **không đồng nghĩa** `compileJava`/`test` đã chạy.
-- Biết rằng **một số quá trình import có thể yêu cầu tasks**, chẳng hạn code-generation/preparation tasks hoặc tác vụ đặc thù của IDE/plugin.
-- Hiểu những repository scopes: `pluginManagement.repositories`, `dependencyResolutionManagement.repositories`, project `repositories` và legacy `buildscript.repositories`.
-- Phân biệt tải Gradle Wrapper distribution, plugin, library artifact, dependency metadata, `-sources.jar`, `-javadoc.jar` và Java toolchain.
-- Sử dụng `--offline`, `--refresh-dependencies`, `--info`, `dependencies` và `dependencyInsight` đúng ý nghĩa.
-- Biết khi nào `--rerun-tasks`, `--no-build-cache`, `--stop` hoặc xóa IDE cache **không giải quyết** lỗi dependency resolution.
-- Chẩn đoán plugin not found, could not resolve, missing variant, proxy/TLS/authentication, Gradle JVM/toolchain mismatch và lỗi model import.
-- Xây dựng một Gradle Java 17 project runnable có external Maven dependency, kiểm sự khác biệt giữa sync, resolution, task action và main method.
-- Phân biệt **IDE Build/Run** được delegate cho Gradle với **IDE native compiler/test runner**.
-- Thiết kế checklist giảm rủi ro khi đồng bộ multi-project build và khi chuyển môi trường local/CI.
+- Explain the role of the **Gradle Tooling API** and how IDEs synchronize the Gradle project model.
+- Distinguish **initialization, configuration, and execution** from IDE import phases and network downloads.
+- Understand why downloading dependencies **does not mean** `compileJava`/`test` has run.
+- Know that **some import processes may request tasks**, such as code-generation/preparation tasks or IDE/plugin-specific work.
+- Understand repository scopes: `pluginManagement.repositories`, `dependencyResolutionManagement.repositories`, project `repositories`, and legacy `buildscript.repositories`.
+- Distinguish downloading the Gradle Wrapper distribution, plugins, library artifacts, dependency metadata, `-sources.jar`, `-javadoc.jar`, and Java toolchains.
+- Use `--offline`, `--refresh-dependencies`, `--info`, `dependencies`, and `dependencyInsight` accurately.
+- Know when `--rerun-tasks`, `--no-build-cache`, `--stop`, or deleting IDE caches **will not solve** dependency resolution errors.
+- Diagnose plugin not found, could not resolve, missing variant, proxy/TLS/authentication, Gradle JVM/toolchain mismatch, and model import failures.
+- Build a runnable Gradle Java 17 project with an external Maven dependency to verify the difference between sync, resolution, task actions, and the main method.
+- Distinguish **IDE Build/Run** delegated to Gradle from the **IDE native compiler/test runner**.
+- Design a checklist to reduce risks when syncing multi-project builds and switching between local and CI environments.
 
-## 2. Mô hình ba lớp: IDE, Gradle và repository
+## 2. Three-Layer Model: IDE, Gradle, and Repository
 
-Một sơ đồ đơn giản:
+A simplified diagram:
 
 ~~~text
 IntelliJ IDEA / Android Studio
@@ -42,7 +42,7 @@ IntelliJ IDEA / Android Studio
   v
 Gradle Tooling API client
   |
-  | hỏi model (projects, source sets, classpath, tasks...)
+  | queries model (projects, source sets, classpath, tasks...)
   v
 Gradle build engine / Daemon
   |
@@ -53,85 +53,85 @@ Gradle build engine / Daemon
   |      build.gradle.kts, apply plugins, register tasks
   |
   +--> Model query:
-  |      resolve những configurations IDE cần
-  |      tạo mô hình source roots, modules, dependencies
+  |      resolve configurations needed by IDE
+  |      construct model of source roots, modules, dependencies
   |
-  +--> Có thể yêu cầu tasks trước/kèm model query
-  |      tùy IDE, plugin và import mechanism
+  +--> May request tasks before/with model query
+  |      depending on IDE, plugins, and import mechanism
   |
-  +--> Repository resolution (nếu cần):
+  +--> Repository resolution (if needed):
          plugin marker / POM / .module / JAR / sources / Javadoc
            |
            v
          Gradle dependency caches
 ~~~
 
-Khi developer chọn **Run Gradle task** thì IDE cũng có thể dùng Tooling API, nhưng yêu cầu lần này nhắm vào **task execution**. Tooling API có cả API **query models** và **run builds**; vì vậy không thể suy luận “Tooling API = không chạy task”.
+When a developer selects **Run Gradle task**, the IDE can also use the Tooling API, but this time the request targets **task execution**. The Tooling API supports both **querying models** and **running builds**; therefore, you cannot deduce "Tooling API = no tasks executed".
 
-### 2.1. IDE sync là gì?
+### 2.1. What Is IDE Sync?
 
-Trong một Gradle-linked project, sync thường nhằm:
+In a Gradle-linked project, sync typically aims to:
 
-1. Đọc danh sách root và subprojects.
-2. Nhận biết source sets (ví dụ `src/main/java`, `src/test/java`).
-3. Nhận dependencies dùng để xây editor classpath và classpath cho tasks.
-4. Nhận Java language level/toolchain metadata.
-5. Nhận generated source roots, resources, tasks và project relations.
-6. Cập nhật project/module representation trong IDE.
-7. Cho phép code completion, import class, navigation và inspections.
-8. Hiển thị Gradle tasks trong Gradle tool window.
+1. Read the list of root and subprojects.
+2. Identify source sets (e.g., `src/main/java`, `src/test/java`).
+3. Retrieve dependencies to build editor classpaths and task classpaths.
+4. Retrieve Java language level / toolchain metadata.
+5. Retrieve generated source roots, resources, tasks, and project relationships.
+6. Update the project/module representation inside the IDE.
+7. Enable code completion, class imports, navigation, and inspections.
+8. Populate Gradle tasks in the Gradle tool window.
 
-Tên nút thay theo IDE/version: **Sync Gradle Project**, **Reload All Gradle Projects**, **Load Gradle Changes**, hoặc trong Android Studio thường là **Sync Project with Gradle Files**.
+The button name varies by IDE/version: **Sync Gradle Project**, **Reload All Gradle Projects**, **Load Gradle Changes**, or in Android Studio typically **Sync Project with Gradle Files**.
 
-### 2.2. Dependency resolution là gì?
+### 2.2. What Is Dependency Resolution?
 
-Trong Gradle, `dependencies { implementation("group:module:version") }` **khai báo yêu cầu**, chưa nhất thiết tải JAR tại thời điểm khai báo. Khi một configuration như `compileClasspath` hoặc `runtimeClasspath` được **resolve**, Gradle:
+In Gradle, `dependencies { implementation("group:module:version") }` **declares a requirement**; it does not necessarily download the JAR at declaration time. When a configuration such as `compileClasspath` or `runtimeClasspath` is **resolved**, Gradle:
 
-- Chọn repository phù hợp.
-- Tìm metadata module (Maven POM hoặc Gradle Module Metadata).
-- Giải graph transitives và version/variant constraints.
-- Chọn các artifacts cần thiết theo attributes.
-- Tải metadata/artifacts còn thiếu trong cache, nếu network được phép.
-- Tận dụng Gradle User Home dependency cache cho các lần sau.
+- Selects appropriate repositories.
+- Locates module metadata (Maven POM or Gradle Module Metadata).
+- Resolves the transitive graph and version/variant constraints.
+- Picks the required artifacts by attributes.
+- Downloads missing metadata/artifacts into the cache, if network access is permitted.
+- Reuses the Gradle User Home dependency cache on subsequent runs.
 
-IDE có thể yêu cầu resolved compile/test classpaths trong quá trình import. Vì thế **sync có thể tải library JAR mà không chạy `compileJava`**.
+The IDE may request resolved compile/test classpaths during import. Thus **sync can download library JARs without running `compileJava`**.
 
-### 2.3. Task execution là gì?
+### 2.3. What Is Task Execution?
 
-Gradle task có actions để thực hiện việc cụ thể, ví dụ:
+A Gradle task contains actions to carry out concrete work, for example:
 
 ~~~text
-:compileJava  -> gọi Java compiler khi cần
-:test         -> thực thi JUnit/TestNG tests
-:jar          -> tạo project JAR
-:run          -> chạy Java main class
-:dependencies -> tạo dependency report
-:help         -> hiển thị Gradle help
+:compileJava  -> invokes the Java compiler when needed
+:test         -> executes JUnit/TestNG tests
+:jar          -> produces the project JAR
+:run          -> runs the Java main class
+:dependencies -> generates a dependency report
+:help         -> prints Gradle help
 ~~~
 
-Điểm tinh tế: `./gradlew dependencies` **có thực thi một reporting task**, đồng thời có thể resolve dependency graph. Nó **không** biên dịch application. Vì vậy đừng đồng nhất “có task execution” với “đã build code”.
+A subtle point: `./gradlew dependencies` **does execute a reporting task**, while also potentially resolving the dependency graph. It **does not** compile the application. So do not equate "a task executed" with "code was built".
 
-### 2.4. Một tác vụ IDE có thể làm cả ba việc
+### 2.4. One IDE Action Can Do All Three
 
-Tooling API cho phép IDE hỏi model và, khi được yêu cầu, lên lịch preparatory tasks. Ví dụ source generation có thể cần chạy để IDE thấy generated source roots. Một số plugin cố ý resolve dependencies hoặc làm I/O trong **configuration**, làm sync có log giống task execution. Cần xem **task path/outcome và stacktrace**, không chỉ nhìn thanh tiến trình ghi “Sync”.
+The Tooling API allows the IDE to query a model and, when requested, schedule preparatory tasks. For instance, source generation may need to run so the IDE can recognize generated source roots. Some plugins intentionally resolve dependencies or perform I/O during **configuration**, making sync logs resemble task execution. Inspect **task paths/outcomes and stacktraces** rather than only looking at a progress bar labeled "Sync".
 
-## 3. Mối quan hệ với ba giai đoạn Gradle
+## 3. Relationship to Gradle's Three Lifecycle Phases
 
-Gradle thường diễn tiến qua:
+Gradle typically progresses through:
 
-| Giai đoạn | Gradle làm gì? | Sync có thể gặp? |
+| Phase | What Gradle Does | Can Sync Encounter It? |
 | --- | --- | --- |
-| **Initialization** | Tìm settings/root project, include projects | Có |
-| **Configuration** | Evaluate build scripts, apply plugins, tạo/configure task model | Có |
-| **Execution** | Thực thi các task actions đã được scheduled | Có thể có, tùy lời gọi |
-| **Model query** | Tooling API đọc/mapping mô hình mà IDE cần | Là trọng tâm sync |
-| **Dependency resolution** | Resolve classpaths, plugin dependencies, artifacts khi được yêu cầu | Có thể xuất hiện ở nhiều giai đoạn |
+| **Initialization** | Locates settings/root project, includes projects | Yes |
+| **Configuration** | Evaluates build scripts, applies plugins, creates/configures task model | Yes |
+| **Execution** | Executes scheduled task actions | Possibly, depending on the invocation |
+| **Model query** | Tooling API reads/maps the model needed by the IDE | Core focus of sync |
+| **Dependency resolution** | Resolves classpaths, plugin dependencies, artifacts when requested | Can appear across multiple stages |
 
-**Model query** và **dependency resolution** không phải “giai đoạn thứ tư, thứ năm” chính thức của Gradle build lifecycle; bảng dùng để chỉ những hoạt động thường thấy **gắn với** ba giai đoạn chuẩn.
+**Model query** and **dependency resolution** are not official "fourth and fifth phases" of the Gradle build lifecycle; the table indicates activities commonly seen **alongside** the three standard phases.
 
-### 3.1. Initialization có thể fail trước khi thấy một task
+### 3.1. Initialization Can Fail Before Any Task Is Seen
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 // settings.gradle.kts
@@ -139,28 +139,28 @@ rootProject.name = "sync-demo"
 include(":api", ":app")
 ~~~
 
-Nếu một included project path sai hoặc settings plugin không resolve được, sync có thể fail sớm. Chạy `:app:compileJava` cũng sẽ fail khi Gradle không initialize được build.
+If an included project path is wrong or a settings plugin cannot be resolved, sync can fail early. Running `:app:compileJava` will also fail when Gradle cannot initialize the build.
 
-### 3.2. Configuration có thể có side effects
+### 3.2. Configuration Can Have Side Effects
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~kotlin
-// Không nên dùng trong build thật
+// Should not be used in a real build
 println("Configuring project: " + project.path)
 ~~~
 
-Dòng này có thể chạy khi IDE query model **trước khi task actions được thực thi**. Nếu build script viết:
+This line can run when the IDE queries the model **before any task actions execute**. If a build script writes:
 
 ~~~kotlin
 val data = java.net.URL("https://example.org/data").readText()
 ~~~
 
-ngay ở top-level configuration, sync còn có thể tạo network request **không liên quan tới dependency repository**. Đó là lý do cần thiết kế build logic tránh network/disk side effects trong configuration và dùng Provider API/lazy tasks.
+at top-level configuration, sync can even make network requests **unrelated to dependency repositories**. That is why build logic should avoid network/disk side effects during configuration and rely on the Provider API and lazy tasks.
 
-Hai snippets trên là **anti-pattern minh họa**, không thuộc project lab runnable ở phần sau.
+The two snippets above are **illustrative anti-patterns**, not part of the runnable lab project later in this lesson.
 
-### 3.3. Task registration khác task execution
+### 3.3. Task Registration Differs from Task Execution
 
 ~~~kotlin
 tasks.register("greet") {
@@ -170,37 +170,37 @@ tasks.register("greet") {
 }
 ~~~
 
-Khi Gradle evaluate script, task `greet` được **đăng ký**. `doLast` chỉ chạy nếu task được đưa vào task graph và Gradle thực thi nó. Sync có thể nhìn thấy task `greet` trong IDE mà dòng `TASK_ACTION_EXECUTED=YES` chưa từng xuất hiện.
+When Gradle evaluates the script, the `greet` task is **registered**. `doLast` runs only if the task is placed in the task graph and Gradle executes it. Sync can display the `greet` task in the IDE without `TASK_ACTION_EXECUTED=YES` ever appearing.
 
-### 3.4. Cẩn thận với Configuration Cache
+### 3.4. Watch Out for the Configuration Cache
 
-Nếu `org.gradle.configuration-cache=true` và cache entry được reuse, Gradle có thể bỏ qua phần configuration ở lần gọi sau. Không thấy một `println` ở configuration **không chứng minh sync chưa chạy**, cũng không chứng minh một task được thực thi. Với thí nghiệm cần quan sát configuration, dùng invocation kiểm soát `--no-configuration-cache`.
+If `org.gradle.configuration-cache=true` and a cache entry is reused, Gradle may skip configuration on subsequent invocations. Not seeing a configuration `println` **does not prove sync did not run**, nor does it prove a task executed. For experiments observing configuration, use a controlled `--no-configuration-cache` invocation.
 
-## 4. Tại sao sync thường kéo theo download?
+## 4. Why Does Sync Often Trigger Downloads?
 
-### 4.1. IDE cần external libraries để hỗ trợ editor
+### 4.1. The IDE Needs External Libraries to Support the Editor
 
-Để biết `org.apache.commons.lang3.StringUtils` nằm ở đâu, IDE cần compiled library artifacts hoặc mô hình classpath hợp lệ. Khi project khai Maven dependency nhưng cache chưa có, Gradle có thể truy Maven Central trong lúc IDE sync.
+To know where `org.apache.commons.lang3.StringUtils` lives, the IDE needs compiled library artifacts or a valid classpath model. When a project declares a Maven dependency that is not yet cached, Gradle may contact Maven Central during IDE sync.
 
-Tương tự, nếu Kotlin/Android plugin cung cấp model cần additional components, Gradle có thể resolve chúng ngay khi import.
+Similarly, if a Kotlin or Android plugin supplies a model requiring additional components, Gradle can resolve them during import.
 
-### 4.2. Thời điểm download không cố định
+### 4.2. Download Timing Is Not Fixed
 
-Một declared dependency có thể được resolve:
+A declared dependency may be resolved:
 
-- Khi Gradle apply plugin/script và plugin chủ động resolve configuration.
-- Khi Tooling API/IDE yêu cầu model chứa resolved classpaths.
-- Khi `:dependencies`/`:dependencyInsight` tạo report.
-- Khi `:compileJava` cần các JAR trên compile classpath.
-- Khi `:test`/`:run` cần runtime artifacts.
-- Khi IDE yêu cầu tải thêm **sources/Javadoc**.
-- Khi một artifact transform hoặc source generator yêu cầu artifacts.
+- When Gradle applies a plugin/script and the plugin eagerly resolves a configuration.
+- When the Tooling API/IDE requests a model containing resolved classpaths.
+- When `:dependencies`/`:dependencyInsight` produces a report.
+- When `:compileJava` needs JARs on the compile classpath.
+- When `:test`/`:run` needs runtime artifacts.
+- When the IDE requests **sources/Javadoc** downloads.
+- When an artifact transform or source generator requests artifacts.
 
-Vì vậy “sync lần đầu có download, sync lần hai không” có thể do cache đã ấm, không phải Gradle ngừng quản lý dependencies.
+Thus "the first sync downloads, the second sync does not" may simply be due to a warm cache, not because Gradle stopped managing dependencies.
 
-### 4.3. Download **metadata** khác download **JAR**
+### 4.3. Downloading **Metadata** Differs from Downloading **JARs**
 
-Một Maven module có thể có:
+A Maven module may consist of:
 
 ~~~text
 group: org.apache.commons
@@ -209,7 +209,7 @@ version: 3.17.0
 
 Metadata:
   commons-lang3-3.17.0.pom
-  Gradle Module Metadata nếu repo công bố
+  Gradle Module Metadata if published by the repo
 Artifact:
   commons-lang3-3.17.0.jar
 Optional editor artifacts:
@@ -217,47 +217,47 @@ Optional editor artifacts:
   commons-lang3-3.17.0-javadoc.jar
 ~~~
 
-Gradle có thể đọc metadata để tạo dependency graph mà chưa cần tải JAR payload. Lệnh `dependencies --configuration runtimeClasspath` không bảo đảm mọi JAR của configuration đã được materialize. Task `compileJava` hoặc một model cần file paths có thể yêu cầu tải chúng.
+Gradle can read metadata to construct the dependency graph without needing to download the JAR payload yet. Running `dependencies --configuration runtimeClasspath` does not guarantee all JARs of the configuration have been materialized. The `compileJava` task or a model needing file paths can trigger downloading them.
 
-### 4.4. Plugin JAR khác application library JAR
+### 4.4. Plugin JARs Differ from Application Library JARs
 
-Plugin Gradle như `com.example.tooling` có thể được resolve khi build script apply plugin trong **configuration**, trước `compileJava`. Library `implementation("org.apache.commons:commons-lang3:3.17.0")` thuộc dependency graph của project.
+A Gradle plugin such as `com.example.tooling` may be resolved when the build script applies the plugin during **configuration**, prior to `compileJava`. A library `implementation("org.apache.commons:commons-lang3:3.17.0")` belongs to the project's dependency graph.
 
-Một plugin có thể chạy code ở configuration phase, tạo tasks/DSL và thêm dependencies. Đừng sửa `repositories { mavenCentral() }` của project khi lỗi thực tế là plugin marker không tìm được trong `pluginManagement.repositories`.
+A plugin can execute code during the configuration phase, create tasks/DSL extensions, and add dependencies. Do not edit project `repositories { mavenCentral() }` when the real error is a missing plugin marker in `pluginManagement.repositories`.
 
-### 4.5. Sources và Javadoc cho IDE
+### 4.5. Sources and Javadoc for the IDE
 
-IDE có tùy chọn download source attachments/documentation. Việc có `-sources.jar` hoặc `-javadoc.jar` trong cache giúp IDE điều hướng code/decompiled sources, **không có nghĩa Gradle đã compile application**.
+IDEs have options to download source attachments and documentation. Having `-sources.jar` or `-javadoc.jar` in the cache helps the IDE navigate source code instead of decompiled classes; it **does not mean Gradle has compiled the application**.
 
-Một số library không publish source/Javadoc artifacts; thiếu sources có thể chỉ ảnh hưởng khả năng đọc source trong IDE, không phải compilation. Phải đọc mức lỗi/warning và task statuses trước khi coi nó là build failure.
+Some libraries do not publish source or Javadoc artifacts; missing sources may affect only in-IDE reading, not compilation. Inspect the severity (error vs. warning) and task statuses before treating it as a build failure.
 
-## 5. Phân biệt năm nhóm download thường gặp
+## 5. Distinguishing Five Common Download Categories
 
-| Loại | Triggers | Cache/path thường gặp | Khi lỗi nên xem |
+| Category | Triggers | Typical Cache/Path | Where to Look on Failure |
 | --- | --- | --- | --- |
-| **Gradle distribution** | Wrapper cần version chưa cài | `~/.gradle/wrapper/dists/` | `gradle-wrapper.properties`, distribution URL, TLS/proxy |
+| **Gradle distribution** | Wrapper needs an uninstalled version | `~/.gradle/wrapper/dists/` | `gradle-wrapper.properties`, distribution URL, TLS/proxy |
 | **Gradle plugin** | `plugins { id(...) version ... }` | Gradle dependency caches | `pluginManagement.repositories`, plugin marker |
-| **Project dependency** | Compile/runtime/test classpath resolution | `~/.gradle/caches/modules-2/` | `dependencyResolutionManagement` hoặc project repositories |
-| **IDE sources/Javadoc** | Attach sources/docs request | Gradle/IDE artifact caches | Source artifacts availability, IDE setting |
-| **Java toolchain** | JDK17/21 launcher/compiler requested | Toolchain provisioning locations | JDK installation, toolchain resolver, Gradle JVM requirements |
+| **Project dependency** | Compile/runtime/test classpath resolution | `~/.gradle/caches/modules-2/` | `dependencyResolutionManagement` or project repositories |
+| **IDE sources/Javadoc** | Attach sources/docs request | Gradle/IDE artifact caches | Source artifact availability, IDE setting |
+| **Java toolchain** | JDK 17/21 launcher/compiler requested | Toolchain provisioning locations | JDK installation, toolchain resolver, Gradle JVM requirements |
 
-Đường `~/.gradle` là Gradle User Home mặc định trên Unix-like OS; nó thay đổi khi cấu hình `GRADLE_USER_HOME` và trên Windows. Không mặc định mọi download được giữ trong project `build/`.
+The path `~/.gradle` is the default Gradle User Home on Unix-like OSes; it changes when `GRADLE_USER_HOME` is configured and on Windows. Do not assume all downloads are stored inside project `build/`.
 
-### 5.1. Wrapper download
+### 5.1. Wrapper Download
 
-Nếu project có:
+If the project has:
 
 ~~~properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-9.0-bin.zip
 ~~~
 
-trong `gradle/wrapper/gradle-wrapper.properties`, Wrapper có thể tải **Gradle distribution ZIP**. Đó không phải library dependency `group:module:version` và không được chữa bằng `--refresh-dependencies`.
+in `gradle/wrapper/gradle-wrapper.properties`, the Wrapper may download the **Gradle distribution ZIP**. This is not a `group:module:version` library dependency and cannot be fixed with `--refresh-dependencies`.
 
-Đường URL/version trên chỉ là **ví dụ của một distribution hợp lệ**; project thực nên pin bản Gradle Wrapper đã qua kiểm thử và bảo vệ checksum khi cần.
+The URL/version above is only an **example of a valid distribution**; real projects should pin a tested Gradle Wrapper version and protect checksums where appropriate.
 
-### 5.2. Plugin resolution
+### 5.2. Plugin Resolution
 
-Nếu build script:
+If a build script has:
 
 ~~~kotlin
 plugins {
@@ -265,11 +265,11 @@ plugins {
 }
 ~~~
 
-mà plugin repository không có ID/version này, bạn có thể gặp "Plugin ... was not found". Đây là snippet **minh họa ID giả**, không phải dependency runnable. Khi đọc lỗi, kiểm plugin ID/marker, repository URL và plugin version — không đổi Java source imports.
+and the plugin repository does not have this ID/version, you may see "Plugin ... was not found". This snippet **illustrates a fake ID**, not a runnable dependency. When reading the error, check the plugin ID/marker, repository URL, and plugin version — do not edit Java source imports.
 
-### 5.3. Project dependency resolution
+### 5.3. Project Dependency Resolution
 
-Ví dụ thật:
+Real example:
 
 ~~~kotlin
 dependencies {
@@ -277,23 +277,23 @@ dependencies {
 }
 ~~~
 
-Gradle lấy external module từ Maven repository được khai. Nếu metadata được tìm thấy nhưng variant không match requested attributes (JVM target, usage, capabilities...), bạn có thể gặp **No matching variant** thay vì lỗi HTTP/download thuần túy.
+Gradle fetches the external module from the declared Maven repository. If metadata is found but no variant matches the requested attributes (JVM target, usage, capabilities, etc.), you may see **No matching variant** instead of a pure HTTP/download error.
 
-### 5.4. Java toolchain auto-provisioning
+### 5.4. Java Toolchain Auto-Provisioning
 
-Nếu project yêu cầu Java17 toolchain nhưng máy có chỉ JDK21, Gradle có thể tìm một Java17 installation hoặc provision thông qua configured toolchain resolver. Lỗi `No matching toolchains found` không mặc định là lỗi Maven library.
+If a project requires a Java 17 toolchain while the machine only has JDK 21, Gradle can look for a Java 17 installation or provision one via a configured toolchain resolver. `No matching toolchains found` is not by default a Maven library error.
 
-### 5.5. Maven Central không phải nơi Gradle Wrapper lấy ZIP
+### 5.5. Maven Central Is Not Where the Gradle Wrapper Fetches Its ZIP
 
-Wrapper distribution download dùng URL distribution của Wrapper; Maven Central dùng để resolve libraries. Cấu hình proxy/firewall áp dụng có thể giống nhau ở mạng công ty nhưng **cấu hình repos và cache là các tầng khác**.
+Wrapper distribution downloads use the Wrapper's distribution URL; Maven Central resolves libraries. Corporate proxy/firewall settings may apply similarly at the network layer, but **repository configuration and caches are separate layers**.
 
-## 6. Repositories: đặt đúng chỗ
+## 6. Repositories: Placing Them in the Right Scope
 
-Gradle có nhiều repository scopes; nhầm chúng là nguyên nhân rất phổ biến khiến sync fail dù đường mạng bình thường.
+Gradle has multiple repository scopes; confusing them is a very common reason sync fails even when network connectivity is healthy.
 
-### 6.1. Repository cho plugins
+### 6.1. Repository for Plugins
 
-Trong `settings.gradle.kts`:
+In `settings.gradle.kts`:
 
 ~~~kotlin
 pluginManagement {
@@ -303,11 +303,11 @@ pluginManagement {
 }
 ~~~
 
-Đây là nơi Gradle tìm plugins khai bởi `plugins { id("...") version "..." }` theo plugin resolution mechanism. Core plugins như `id("java")` hoặc `id("application")` có sẵn trong Gradle distribution, không cần tải plugin marker ngoài mạng.
+This is where Gradle looks for plugins declared via `plugins { id("...") version "..." }` under the plugin resolution mechanism. Core plugins like `id("java")` or `id("application")` are bundled with the Gradle distribution and do not require downloading external plugin markers over the network.
 
-### 6.2. Repository cho libraries
+### 6.2. Repository for Libraries
 
-Cũng trong `settings.gradle.kts`:
+Also in `settings.gradle.kts`:
 
 ~~~kotlin
 dependencyResolutionManagement {
@@ -317,11 +317,11 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Nó khai Maven Central cho **project dependencies**; không tự làm external Gradle plugins resolve được nếu plugin repository chưa được cấu hình phù hợp.
+This declares Maven Central for **project dependencies**; it does not automatically resolve external Gradle plugins if the plugin repository is not configured properly.
 
-### 6.3. Đặt project repositories trong build script
+### 6.3. Placing Project Repositories in the Build Script
 
-Nếu không centralize repositories ở settings:
+If repositories are not centralized in settings:
 
 ~~~kotlin
 repositories {
@@ -329,11 +329,11 @@ repositories {
 }
 ~~~
 
-trong `build.gradle.kts` là một cách chuẩn. Đừng đặt cùng một repo ở nhiều scopes chỉ vì tưởng Gradle sẽ resolve nhanh hơn. Với tổ chức có policy dùng `RepositoriesMode.FAIL_ON_PROJECT_REPOS`, khai thêm project repositories sẽ bị báo lỗi **theo chính sách**.
+in `build.gradle.kts` is standard. Do not put the same repository in multiple scopes thinking Gradle will resolve faster. In organizations enforcing `RepositoriesMode.FAIL_ON_PROJECT_REPOS`, adding project repositories triggers a failure **by policy**.
 
-### 6.4. Centralize với FAIL_ON_PROJECT_REPOS
+### 6.4. Centralizing with FAIL_ON_PROJECT_REPOS
 
-Một cấu hình settings thường dùng:
+A commonly used settings configuration:
 
 ~~~kotlin
 pluginManagement {
@@ -352,9 +352,9 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Nếu một subproject/plugin thêm `repositories { ... }` sau đó, build có thể fail với message về repositories mode. Đây không phải Maven Central down; policy ngăn project-level repository additions. File settings của project lab ở phần 9 dùng cùng nguyên tắc.
+If a subproject or plugin subsequently adds `repositories { ... }`, the build will fail with a message about the repositories mode. This is not Maven Central being down; policy forbids project-level repository additions. The settings file in the lab in Section 9 follows this same principle.
 
-### 6.5. buildscript.repositories là cơ chế khác
+### 6.5. `buildscript.repositories` Is a Different Mechanism
 
 Legacy plugin/dependency classpath:
 
@@ -369,17 +369,17 @@ buildscript {
 }
 ~~~
 
-là snippet **không runnable** vì GAV chỉ để minh họa. Nó cấu hình classpath để chạy build script legacy; không thay `pluginManagement.repositories` hoặc project `implementation` repositories.
+is a **non-runnable** snippet because the GAV is illustrative. It configures the classpath for running legacy build scripts; it does not replace `pluginManagement.repositories` or project `implementation` repositories.
 
-### 6.6. Repository order và content filters
+### 6.6. Repository Order and Content Filters
 
-Nếu hai repositories chứa cùng module GAV nhưng artifacts khác nhau, thứ tự và repository identity/cache behavior có ý nghĩa. Gradle có repository metadata caching và cơ chế **repository stickiness**: artifact đã được resolve từ repo A không đơn giản được chuyển sang repo B trong mọi tình huống. Với corporate repos, dùng content filtering/exclusive content và policy công bố artifact rõ ràng để tránh dependency confusion.
+If two repositories contain the same module GAV with different artifacts, order, repository identity, and cache behavior matter. Gradle uses repository metadata caching and **repository stickiness**: an artifact already resolved from repo A will not automatically switch to repo B in every situation. For corporate repositories, use content filtering / exclusive content and clear artifact publishing policies to prevent dependency confusion.
 
-Đừng thêm `mavenLocal()` lên đầu mọi project chỉ để “sync nhanh”: local Maven có thể chứa snapshot/test artifacts khác production CI và gây lỗi khó tái hiện.
+Do not put `mavenLocal()` at the top of every project just for "fast sync": local Maven may hold snapshot or test artifacts different from production CI and cause hard-to-reproduce bugs.
 
-## 7. Dependency cache: tại sao lần sau ít tải hơn?
+## 7. Dependency Cache: Why Are Subsequent Runs Faster with Fewer Downloads?
 
-Gradle cache metadata và artifacts trong Gradle User Home, điển hình:
+Gradle caches metadata and artifacts in Gradle User Home, typically:
 
 ~~~text
 ~/.gradle/
@@ -387,31 +387,31 @@ Gradle cache metadata và artifacts trong Gradle User Home, điển hình:
 │   ├── modules-2/
 │   │   ├── files-2.1/
 │   │   └── metadata-*/
-│   └── (các Gradle caches khác)
+│   └── (other Gradle caches)
 ├── daemon/
 └── wrapper/dists/
 ~~~
 
-Đây là cây **mô tả cấp cao**, không phải cấu trúc bất biến qua mọi Gradle version. Project `.gradle/`, `build/` và IDE `.idea/` là các nơi khác.
+This is a **high-level descriptive tree**, not an immutable layout across all Gradle versions. Project `.gradle/`, `build/`, and IDE `.idea/` are separate locations.
 
-### 7.1. Tại sao cache không đồng nghĩa “không bao giờ mạng”?
+### 7.1. Why Cache Does Not Mean "Never Touches the Network"
 
-Gradle caching có quy tắc cho:
+Gradle caching has rules for:
 
-- Fixed versions (ví dụ `3.17.0`).
-- Dynamic versions (ví dụ `1.+`).
-- Changing versions/artifacts (ví dụ một số Maven `-SNAPSHOT`).
-- Metadata của repository.
-- Missing-module/negative lookup.
-- Checksums/artifact identities.
+- Fixed versions (e.g., `3.17.0`).
+- Dynamic versions (e.g., `1.+`).
+- Changing versions/artifacts (e.g., some Maven `-SNAPSHOT`s).
+- Repository metadata.
+- Missing-module / negative lookups.
+- Checksums / artifact identities.
 
-Gradle có thể revalidate metadata theo TTL hoặc `--refresh-dependencies`. Một sync gần đây đã tải tất cả thì sync thứ hai ít network hơn, nhưng nếu version/repository/configuration đổi thì vẫn có requests.
+Gradle can revalidate metadata based on TTL or `--refresh-dependencies`. If a recent sync already downloaded everything, a second sync performs less network traffic, yet changing versions, repositories, or configuration will still trigger requests.
 
-### 7.2. Default TTL cho dynamic/changing modules
+### 7.2. Default TTL for Dynamic/Changing Modules
 
-Theo Gradle dependency caching docs, **dynamic versions và changing modules** mặc định được cache khoảng 24 giờ. Việc cần update mới hơn có thể được điều chỉnh bằng resolution strategy.
+Per Gradle dependency caching docs, **dynamic versions and changing modules** are cached by default for roughly 24 hours. Shorter refresh intervals can be tuned via resolution strategy.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 configurations.configureEach {
@@ -420,95 +420,95 @@ configurations.configureEach {
 }
 ~~~
 
-Đây là **fragment cấu hình tùy chọn**, không thuộc runnable project lab. TTL ngắn làm tăng repository/network requests; với CI/release hãy ưu tiên fixed versions và dependency locks thay vì dùng dynamic versions để mong “luôn mới”.
+This is an **optional configuration fragment**, not part of the runnable lab project. Short TTLs increase repository/network requests; for CI and releases, prefer fixed versions and dependency locks rather than dynamic versions hoping to "always stay fresh".
 
-### 7.3. --offline
+### 7.3. `--offline`
 
-Lệnh:
+The command:
 
 ~~~bash
 ./gradlew compileJava --offline
 ~~~
 
-yêu cầu Gradle dùng dependencies đã có trong cache và không truy remote repositories để dependency resolution. Nếu một required module/JAR chưa tồn tại trong cache tương ứng, build sẽ fail.
+tells Gradle to use cached dependencies and avoid querying remote repositories for dependency resolution. If a required module or JAR is absent from the corresponding cache, the build fails.
 
-**Quan trọng:** `--offline` không có nghĩa “bỏ qua dependencies” hoặc “tự tạo artifact”; nó cũng không cho phép một project mới chưa từng cache toàn bộ buildscript/plugins/toolchains đột nhiên compile được.
+**Important:** `--offline` does not mean "ignore dependencies" or "synthesize artifacts"; nor does it allow a brand-new project without cached buildscripts, plugins, or toolchains to suddenly compile.
 
-### 7.4. --refresh-dependencies
+### 7.4. `--refresh-dependencies`
 
-Lệnh:
+The command:
 
 ~~~bash
 ./gradlew compileJava --refresh-dependencies
 ~~~
 
-buộc Gradle re-evaluate/revalidate dependency resolution state theo repository. **Nó không bắt buộc tải lại từng JAR byte-for-byte** nếu server checksums/metadata cho thấy artifacts vẫn giống nhau. Vì vậy không dùng số lượng HTTP downloads để kết luận option “không hoạt động”.
+forces Gradle to re-evaluate and revalidate dependency resolution state against repositories. **It does not force re-downloading every JAR byte-for-byte** if server checksums and metadata show the artifacts are unchanged. So do not judge whether the option "worked" by counting HTTP downloads.
 
-### 7.5. --offline và --refresh-dependencies có nên dùng chung?
+### 7.5. Should `--offline` and `--refresh-dependencies` Be Combined?
 
-Thông thường không nên dùng như một “công thức sửa sync”: `--offline` cấm remote lookups, trong khi `--refresh-dependencies` hướng tới revalidation với repositories. Hãy chọn **một mục tiêu**: offline reproducibility hay online refresh/diagnostics.
+Generally they should not be combined as a "sync fix recipe": `--offline` forbids remote lookups, while `--refresh-dependencies` aims to revalidate with repositories. Choose **one goal**: offline reproducibility or online refresh/diagnostics.
 
-### 7.6. Không xóa ~/.gradle để sửa lỗi đầu tiên
+### 7.6. Do Not Delete `~/.gradle` as Your First Fix
 
-Xóa Gradle User Home làm mất dependency cache, Wrapper distributions, daemon state và có thể ảnh hưởng user-local properties. Nó không sửa credentials/repository URL sai, có thể làm sync chậm và xóa bằng chứng.
+Deleting Gradle User Home wipes dependency caches, Wrapper distributions, daemon state, and can affect user-local properties. It does not fix wrong credentials or repository URLs, can make sync slow, and destroys diagnostic evidence.
 
-Tốt hơn: đọc root cause, thử targeted `--refresh-dependencies` khi metadata nghi stale, kiểm Gradle repo URL, proxy/TLS, và đúng requested dependency.
+Better: read the root cause, try a targeted `--refresh-dependencies` when metadata is suspected stale, check Gradle repo URLs, proxy/TLS, and the exact requested dependency.
 
-## 8. Sync không bằng build; build không bằng sync
+## 8. Sync Does Not Equal Build; Build Does Not Equal Sync
 
-### 8.1. Bảng đối chiếu hành vi
+### 8.1. Behavior Comparison Table
 
-| Hoạt động | Có thể cấu hình project? | Có thể tải dependencies? | Có thực thi task actions? | Có tạo app JAR/test results mặc định? |
+| Activity | Configures Project? | May Download Dependencies? | Executes Task Actions? | Produces App JAR / Test Results by Default? |
 | --- | --- | --- | --- | --- |
-| IDE **Sync / Reload** | Có | Có | Có thể nếu IDE/plugin yêu cầu | Không mặc định |
-| `./gradlew help` | Có | Có thể (plugins/buildscript) | Có, task `help` | Không |
-| `./gradlew tasks` | Có | Có thể | Có, reporting task `tasks` | Không |
-| `./gradlew dependencies` | Có | Có, graph resolution | Có, reporting task `dependencies` | Không |
-| `./gradlew compileJava` | Có | Có, compile classpath | Có, compiler task khi cần | Classes; chưa mặc định tạo JAR/tests |
-| `./gradlew test` | Có | Có, test runtime | Có (compile/test graph) | Test results; có thể thêm classes/JAR theo graph |
-| `./gradlew jar` | Có | Có, khi cần compile | Có | JAR khi thành công |
-| `./gradlew run` | Có | Có, runtime classpath | Có, `JavaExec` | Application chạy, không tự xác nhận tests pass |
-| IDE **Build Project** | Tùy delegate settings | Tùy | IDE compiler hoặc Gradle tasks | Phụ thuộc IDE/delegation |
+| IDE **Sync / Reload** | Yes | Yes | Possibly if requested by IDE/plugin | Not by default |
+| `./gradlew help` | Yes | Possibly (plugins/buildscript) | Yes, task `help` | No |
+| `./gradlew tasks` | Yes | Possibly | Yes, reporting task `tasks` | No |
+| `./gradlew dependencies` | Yes | Yes, graph resolution | Yes, reporting task `dependencies` | No |
+| `./gradlew compileJava` | Yes | Yes, compile classpath | Yes, compiler task when needed | Classes; does not create JAR/tests by default |
+| `./gradlew test` | Yes | Yes, test runtime | Yes (compile/test graph) | Test results; may also build classes/JAR per graph |
+| `./gradlew jar` | Yes | Yes, when compile needed | Yes | JAR on success |
+| `./gradlew run` | Yes | Yes, runtime classpath | Yes, `JavaExec` | Runs app, does not verify tests pass |
+| IDE **Build Project** | Depends on delegate settings | Depends | IDE compiler or Gradle tasks | Depends on IDE/delegation |
 
-Chữ **“Có thể”** là có chủ đích. Sync theo Tooling API có thể query model mà không lên lịch user tasks, nhưng một IDE/tooling plugin có thể schedule tasks trước/kèm model query. Không đặt quy tắc “sync tuyệt đối không chạy task”.
+The word **"Possibly"** is deliberate. Tooling API sync can query a model without scheduling user tasks, yet an IDE or tooling plugin may schedule tasks before or alongside the model query. Do not treat "sync never runs tasks" as an absolute rule.
 
-### 8.2. Gradle help vẫn thực thi một task
+### 8.2. Gradle `help` Still Executes a Task
 
-Khi bạn chạy:
+When you run:
 
 ~~~bash
 ./gradlew help
 ~~~
 
-Gradle có task `help`. Nó phù hợp để kiểm Gradle project initialization/configuration **mà không compile application**, nhưng không phải “0 tasks”.
+Gradle executes the `help` task. It is suitable for checking Gradle project initialization and configuration **without compiling the application**, though it is not "zero tasks".
 
-### 8.3. Dry run không có nghĩa không resolve dependency
+### 8.3. Dry Run Does Not Mean Zero Dependency Resolution
 
 ~~~bash
 ./gradlew build --dry-run
 ~~~
 
-Gradle dựng task graph và bỏ task actions của requested tasks. Nó vẫn phải initialize/configure; plugin/build logic có thể resolve dependencies trong configuration. Dry-run giúp xem **tasks sẽ chạy**, không thay thế IDE model import và không chứng minh build/test pass.
+Gradle constructs the task graph and skips task actions of the requested tasks. It still initializes and configures; plugins or build logic can still resolve dependencies during configuration. Dry-run shows **which tasks would run**, does not replace IDE model import, and does not prove the build or tests pass.
 
-### 8.4. UP-TO-DATE/FROM-CACHE vẫn là task graph execution
+### 8.4. UP-TO-DATE / FROM-CACHE Is Still Task Graph Execution
 
-Nếu `compileJava` hiện:
+If `compileJava` shows:
 
 ~~~text
 > Task :compileJava UP-TO-DATE
 ~~~
 
-Gradle đã xét task trong execution graph nhưng không cần chạy compiler action. Nếu hiện:
+Gradle evaluated the task in the execution graph and did not need to run the compiler action. If it shows:
 
 ~~~text
 > Task :compileJava FROM-CACHE
 ~~~
 
-Gradle đã dùng Build Cache output. Hai tình huống này khác với việc IDE sync chỉ import model mà không yêu cầu compile task.
+Gradle restored outputs from the Build Cache. Both cases differ from IDE sync merely importing the model without requesting the compile task.
 
-### 8.5. Task execution là gì trong log IDE?
+### 8.5. What Does Task Execution Look Like in IDE Logs?
 
-Tìm những dấu hiệu:
+Look for indicators such as:
 
 ~~~text
 > Task :compileJava
@@ -517,21 +517,21 @@ Tìm những dấu hiệu:
 > Task :run
 ~~~
 
-Đây là ví dụ task paths. Một IDE action có thể tạo log task tương tự nếu nó dùng Tooling API để run them. Nếu chỉ thấy download metadata hoặc Gradle model setup, không tự kết luận `:test` đã chạy.
+These are example task paths. An IDE action can produce similar task logs if it invokes the Tooling API to run them. If you only see metadata downloads or Gradle model setup, do not assume `:test` ran.
 
-## 9. Lab Java 17 runnable: cố ý tạo ba dấu hiệu khác nhau
+## 9. Runnable Java 17 Lab: Deliberately Producing Three Distinct Signals
 
-Project này minh họa:
+This project demonstrates:
 
-1. Một **external Maven dependency** có thể được resolve/download khi IDE sync.
-2. Một thông điệp **configuration marker** chỉ hiện khi bật property `-PtraceConfiguration=true` (để phân biệt configuration).
-3. Một thông điệp **task-action marker** chỉ xuất hiện khi explicit task `probeTaskExecution` chạy.
-4. Một dòng **application stdout** chỉ xuất hiện khi `run` chạy Java main method.
-5. Một JDK-only probe để thử `javac/java` độc lập.
+1. An **external Maven dependency** that can be resolved/downloaded during IDE sync.
+2. A **configuration marker** message that prints only when `-PtraceConfiguration=true` is enabled (to observe configuration).
+3. A **task-action marker** message that appears only when the explicit `probeTaskExecution` task runs.
+4. An **application stdout** line that appears only when `run` invokes the Java main method.
+5. A JDK-only probe to test `javac/java` independently.
 
-Project có JUnit Jupiter test để chứng minh sync thành công **không đồng nghĩa tests pass**.
+The project includes a JUnit Jupiter test to show that successful sync **does not mean tests passed**.
 
-### 9.1. Cấu trúc thư mục
+### 9.1. Directory Structure
 
 ~~~text
 sync-or-build-lab/
@@ -548,9 +548,9 @@ sync-or-build-lab/
             └── dev/example/sync/AppTest.java
 ~~~
 
-Yêu cầu: JDK17, Gradle version hỗ trợ Java17, Maven Central truy cập được lần đầu hoặc dependencies đã nằm trong cache. Project mới chưa có Wrapper nên các ví dụ dùng `gradle` trong PATH; khi áp dụng cho team/CI, tạo và commit Wrapper ở version được tổ chức kiểm thử.
+Requirements: JDK 17, a Gradle version supporting Java 17, and Maven Central reachable on the first run or dependencies already cached. Because this new project does not yet include a Wrapper, examples use `gradle` on `PATH`; for team/CI usage, generate and commit a Wrapper at an organization-tested version.
 
-### 9.2. settings.gradle.kts đầy đủ
+### 9.2. Complete `settings.gradle.kts`
 
 ~~~kotlin
 pluginManagement {
@@ -571,15 +571,15 @@ dependencyResolutionManagement {
 rootProject.name = "sync-or-build-lab"
 ~~~
 
-- `pluginManagement`: scope cho **non-core plugins** (lab chỉ dùng core Application plugin).
-- `dependencyResolutionManagement.repositories`: scope cho Apache Commons Lang và JUnit.
-- `FAIL_ON_PROJECT_REPOS`: source of truth repositories nằm tại settings; project không thêm `repositories { }`.
-- `rootProject.name`: IDE model name và tên project.
-- File không dùng URL JDK hard-coded hoặc credentials.
+- `pluginManagement`: scope for **non-core plugins** (the lab uses only the core Application plugin).
+- `dependencyResolutionManagement.repositories`: scope for Apache Commons Lang and JUnit.
+- `FAIL_ON_PROJECT_REPOS`: settings is the repository source of truth; the project does not add `repositories { }`.
+- `rootProject.name`: IDE model name and project name.
+- No hardcoded JDK URLs or credentials.
 
-`RepositoriesMode` là Gradle Kotlin DSL type available trong settings script của các Gradle versions hiện đại hỗ trợ central repositories.
+`RepositoriesMode` is a Gradle Kotlin DSL type available in settings scripts of modern Gradle versions supporting centralized repositories.
 
-### 9.3. build.gradle.kts đầy đủ
+### 9.3. Complete `build.gradle.kts`
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -637,19 +637,19 @@ tasks.register("probeTaskExecution") {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `application` là Gradle **core plugin**, không cần tải plugin marker từ Plugin Portal.
-- `java.toolchain=17` chọn compiler/launcher cho project tasks; Gradle daemon JVM có thể là JDK khác nhưng phải được Gradle version hỗ trợ.
-- `options.release=17` giới hạn Java language/API target và bytecode.
-- `implementation` khai **Commons Lang 3.17.0**, một Maven Central artifact có thật, dùng trong App.java.
-- JUnit dependencies phục vụ `test`; không phải tất cả đều được tải ngay khi khai báo.
-- `application.mainClass` định nghĩa Java main được `run` gọi.
-- `traceConfiguration` là **opt-in marker**. Khi property bật và Gradle thực sự evaluate build script, logger in một dòng. Không coi nó là chuẩn logging dùng cho production, chỉ là dụng cụ học.
-- `tasks.register` không chạy task action; `doLast` chỉ in khi `probeTaskExecution` được yêu cầu.
-- Không có top-level network I/O hoặc `configurations...resolve()` ép eager resolution.
+- `application` is a Gradle **core plugin**, so no plugin marker download from the Plugin Portal is needed.
+- `java.toolchain=17` selects the compiler/launcher for project tasks; the Gradle daemon JVM can be a different JDK as long as the Gradle version supports it.
+- `options.release=17` restricts the Java language/API target and bytecode.
+- `implementation` declares **Commons Lang 3.17.0**, a real Maven Central artifact used in `App.java`.
+- JUnit dependencies serve `test`; not all of them are necessarily downloaded at declaration time.
+- `application.mainClass` defines the Java main invoked by `run`.
+- `traceConfiguration` is an **opt-in marker**. When the property is enabled and Gradle actually evaluates the build script, the logger prints one line. Do not treat this as production logging practice; it is solely a learning probe.
+- `tasks.register` does not run the task action; `doLast` prints only when `probeTaskExecution` is requested.
+- No top-level network I/O or eager `configurations...resolve()` calls.
 
-### 9.4. src/main/java/dev/example/sync/App.java
+### 9.4. `src/main/java/dev/example/sync/App.java`
 
 ~~~java
 package dev.example.sync;
@@ -672,9 +672,9 @@ public final class App {
 }
 ~~~
 
-`StringUtils.upperCase(String, Locale)` đến từ Commons Lang. Đây là **điểm chứng minh phải có external dependency artifact** để compile App.java. Java standard library một mình không có `org.apache.commons.lang3.StringUtils`.
+`StringUtils.upperCase(String, Locale)` comes from Commons Lang. This is the **proof point requiring the external dependency artifact** to compile `App.java`. The Java standard library alone does not include `org.apache.commons.lang3.StringUtils`.
 
-### 9.5. src/main/java/dev/example/sync/StandaloneProbe.java
+### 9.5. `src/main/java/dev/example/sync/StandaloneProbe.java`
 
 ~~~java
 package dev.example.sync;
@@ -689,9 +689,9 @@ public final class StandaloneProbe {
 }
 ~~~
 
-Đây là Java17-compatible JDK-only program. Nó giúp so sánh **chạy `javac/java` trực tiếp** với Gradle sync mà không cần phải tự tra đường JAR trong Gradle cache.
+This is a Java 17-compatible JDK-only program. It helps compare **running `javac/java` directly** against Gradle sync without manually locating JAR paths in the Gradle cache.
 
-### 9.6. src/test/java/dev/example/sync/AppTest.java
+### 9.6. `src/test/java/dev/example/sync/AppTest.java`
 
 ~~~java
 package dev.example.sync;
@@ -711,119 +711,119 @@ final class AppTest {
 }
 ~~~
 
-Test này chỉ chạy khi `test` được yêu cầu qua CLI/IDE Gradle delegation hoặc một action thật sự lên lịch nó. Chỉ mở project/sync không tự xác nhận test đã pass.
+This test only runs when `test` is requested via CLI/IDE Gradle delegation or an action that actually schedules it. Simply opening or syncing the project does not verify the test passes.
 
-### 9.7. Lệnh A: chỉ hỏi Gradle model/task list cơ bản
+### 9.7. Command A: Querying Only Basic Gradle Model / Task List
 
 ~~~bash
 gradle help --console=plain
 gradle tasks --all --console=plain
 ~~~
 
-Lệnh đầu chạy `help` task; lệnh thứ hai chạy `tasks` reporting task. Không yêu cầu `compileJava`/`run`. Gradle vẫn có thể resolve **buildscript/plugin** dependencies cần cho configuration. Vì lab dùng core `application`, không cần tải binary Gradle plugin ngoài mạng.
+The first command runs the `help` task; the second runs the `tasks` reporting task. Neither requests `compileJava`/`run`. Gradle may still resolve **buildscript/plugin** dependencies required for configuration. Since the lab uses the core `application` plugin, no external binary Gradle plugin download is needed.
 
-### 9.8. Lệnh B: quan sát configuration nhưng không chạy App
+### 9.8. Command B: Observing Configuration Without Running App
 
 ~~~bash
 gradle -PtraceConfiguration=true help \
     --no-configuration-cache --console=plain
 ~~~
 
-Trên Windows PowerShell, gõ một dòng:
+On Windows PowerShell, enter on one line:
 
 ~~~powershell
 gradle -PtraceConfiguration=true help --no-configuration-cache --console=plain
 ~~~
 
-Khi build.gradle.kts được evaluate và property bật, log có dòng:
+When `build.gradle.kts` is evaluated with the property enabled, the log prints:
 
 ~~~text
 CONFIGURATION_MARKER=YES
 ~~~
 
-Đây là dấu hiệu configuration code chạy. Nhưng `help` task cũng chạy để hiển thị help. **Không thấy** `TASK_ACTION_MARKER=YES` và `SYNC_DEMO=GRADLE SYNC` vì chưa yêu cầu custom task hoặc application.
+This signals that configuration code ran. The `help` task also runs to display help. Neither `TASK_ACTION_MARKER=YES` nor `SYNC_DEMO=GRADLE SYNC` appears because neither the custom task nor the application was requested.
 
-### 9.9. Lệnh C: chỉ yêu cầu dependency report
+### 9.9. Command C: Requesting Only the Dependency Report
 
 ~~~bash
 gradle dependencies --configuration compileClasspath \
     --console=plain
 ~~~
 
-Lệnh này chạy `dependencies` **report task**, giải dependency graph của `compileClasspath`. Bạn sẽ thấy module `org.apache.commons:commons-lang3:3.17.0` khi resolution thành công.
+This runs the `dependencies` **report task**, resolving the dependency graph of `compileClasspath`. You will see `org.apache.commons:commons-lang3:3.17.0` when resolution succeeds.
 
-**Không suy ra chắc chắn toàn bộ Commons Lang JAR đã download** chỉ từ dependency tree; tùy cách report/model query, việc cần bytes có thể diễn ra sau đó.
+**Do not conclude with certainty that the entire Commons Lang JAR was downloaded** solely from the dependency tree; depending on how the report/model query behaves, needing the artifact bytes may happen afterward.
 
-### 9.10. Lệnh D: compile Java thực sự
+### 9.10. Command D: Actually Compiling Java
 
 ~~~bash
 gradle compileJava --console=plain
 ~~~
 
-Khi compile lần đầu, Gradle cần Commons Lang JAR trên compile classpath để `javac` resolve `StringUtils`. Nếu chưa cache, đây là một điểm rõ ràng phải lấy artifact từ Maven Central. Nếu lần sau không đổi source, `compileJava` có thể `UP-TO-DATE` hoặc `FROM-CACHE` tùy state.
+On the first compile, Gradle needs the Commons Lang JAR on the compile classpath so `javac` can resolve `StringUtils`. If not yet cached, this clearly triggers fetching the artifact from Maven Central. On subsequent runs without source changes, `compileJava` may report `UP-TO-DATE` or `FROM-CACHE` depending on state.
 
-Kiểm output:
+Check output:
 
 ~~~text
 build/classes/java/main/dev/example/sync/App.class
 build/classes/java/main/dev/example/sync/StandaloneProbe.class
 ~~~
 
-Files .class chỉ xuất hiện sau compile thành công, không phải chứng cứ bắt buộc của một IDE sync thành công.
+`.class` files appear only after successful compilation, not as guaranteed proof of an IDE sync.
 
-### 9.11. Lệnh E: chạy explicit task action
+### 9.11. Command E: Running the Explicit Task Action
 
 ~~~bash
 gradle probeTaskExecution --quiet
 ~~~
 
-**Stdout chính xác** của task, với property `traceConfiguration` không bật:
+**Exact stdout** of the task, with `traceConfiguration` unset:
 
 ~~~text
 TASK_ACTION_MARKER=YES
 ~~~
 
-Không có yêu cầu chạy App.java hay JUnit tests. Nếu IDE sync không chạy task này, bạn sẽ không thấy marker này; tuy nhiên điều đó **không chứng minh IDE sync không chạy bất kỳ task khác**.
+Neither `App.java` nor JUnit tests are requested. If IDE sync does not run this task, you will not see this marker; however, that **does not prove IDE sync ran no other tasks**.
 
-### 9.12. Lệnh F: chạy Java application
+### 9.12. Command F: Running the Java Application
 
 ~~~bash
 gradle run --quiet
 ~~~
 
-**Stdout chính xác** của Java main trong lab:
+**Exact stdout** of the lab's Java main:
 
 ~~~text
 SYNC_DEMO=GRADLE SYNC
 ~~~
 
-Lệnh này chạy `run` task và những dependencies cần thiết để application có compiled classes/runtime classpath. Java main **không tự chạy chỉ vì Gradle sync thành công**.
+This runs the `run` task and whatever dependencies are needed so the application has compiled classes and its runtime classpath. Java main **does not run automatically just because Gradle sync succeeded**.
 
-### 9.13. Lệnh G: chạy JUnit
+### 9.13. Command G: Running JUnit
 
 ~~~bash
 gradle test --console=plain
 ~~~
 
-Khi JUnit dependencies có sẵn, `test` thực thi test runner và test method, tạo results/report dưới `build/test-results/test` và `build/reports/tests/test` theo conventions. Test không chạy khi chỉ yêu cầu `dependencies --configuration compileClasspath`.
+When JUnit dependencies are available, `test` executes the test runner and test methods, producing results/reports under `build/test-results/test` and `build/reports/tests/test` per conventions. Tests do not run when only `dependencies --configuration compileClasspath` is requested.
 
-### 9.14. Lệnh H: build JAR
+### 9.14. Command H: Building the JAR
 
 ~~~bash
 gradle jar --console=plain
 ~~~
 
-Tạo project JAR, ví dụ:
+Produces the project JAR, for example:
 
 ~~~text
 build/libs/sync-or-build-lab-1.0.0.jar
 ~~~
 
-JAR từ core Java/Application plugins thông thường **không tự nhúng Commons Lang external runtime JAR**. Khi chạy bằng `gradle run`, Gradle đặt dependency lên runtime classpath. Đừng dùng `java -jar build/libs/...jar` rồi kết luận sync sai nếu JAR không có Main-Class/fat dependencies đã được cấu hình.
+The JAR built by core Java/Application plugins typically **does not embed the external Commons Lang runtime JAR**. When run via `gradle run`, Gradle places the dependency on the runtime classpath. Do not run `java -jar build/libs/...jar` and conclude sync is broken if no Main-Class or fat-JAR dependencies were configured.
 
-### 9.15. Lệnh I: không dùng Gradle — javac/java độc lập
+### 9.15. Command I: Without Gradle — Standalone `javac`/`java`
 
-Từ `sync-or-build-lab`, Linux/macOS:
+From `sync-or-build-lab`, Linux/macOS:
 
 ~~~bash
 mkdir -p manual-out
@@ -840,30 +840,30 @@ javac --release 17 -d manual-out src\main\java\dev\example\sync\StandaloneProbe.
 java -cp manual-out dev.example.sync.StandaloneProbe
 ~~~
 
-**Stdout chính xác**:
+**Exact stdout**:
 
 ~~~text
 STANDALONE_JAVA_MAIN=YES
 ~~~
 
-Ví dụ này chỉ compile/run JDK-only StandaloneProbe.java; nó **không** validate Gradle sync, dependency resolution hoặc JUnit. Nếu tự `javac App.java` mà không truyền Commons Lang JAR qua `--class-path`, compiler sẽ báo missing package — đây là lỗi thiếu external classpath trong lệnh javac, không phải bằng chứng rằng Gradle đã resolve sai.
+This example only compiles and runs the JDK-only `StandaloneProbe.java`; it **does not** validate Gradle sync, dependency resolution, or JUnit. If you manually run `javac App.java` without passing the Commons Lang JAR via `--class-path`, the compiler will report a missing package — that is a missing external classpath in the manual `javac` command, not proof that Gradle resolved wrongly.
 
-## 10. Đưa lab vào IntelliJ IDEA/Android Studio
+## 10. Bringing the Lab into IntelliJ IDEA / Android Studio
 
-### 10.1. Import project
+### 10.1. Importing the Project
 
-1. Mở IDE và chọn mở thư mục `sync-or-build-lab`.
-2. IDE nhận diện `settings.gradle.kts` và `build.gradle.kts` là Gradle build.
-3. Chọn Gradle distribution phù hợp: ưu tiên **Wrapper** nếu repo đã commit Wrapper, thay vì dùng Gradle version IDE cài sẵn ngẫu nhiên.
-4. Chọn **Gradle JVM** (JDK được Gradle Wrapper/version hỗ trợ).
-5. Kích hoạt **Sync / Reload Gradle Project**.
-6. Mở Gradle/Build tool window, xem danh sách source sets, external libraries và tasks.
+1. Open the IDE and choose to open the `sync-or-build-lab` directory.
+2. The IDE detects `settings.gradle.kts` and `build.gradle.kts` as a Gradle build.
+3. Choose the appropriate Gradle distribution: prefer the **Wrapper** if the repository commits one, instead of an arbitrary IDE-bundled Gradle version.
+4. Choose a **Gradle JVM** (a JDK supported by the Gradle Wrapper/version).
+5. Trigger **Sync / Reload Gradle Project**.
+6. Open the Gradle/Build tool window and inspect the source sets, external libraries, and tasks.
 
-Vì lab có Maven Central dependency, lần import đầu có thể tải Commons Lang/JUnit metadata hoặc JARs. Chọn offline mode khi chưa cache sẽ có thể fail.
+Because the lab uses a Maven Central dependency, the first import may download Commons Lang and JUnit metadata or JARs. Enabling offline mode before caching can cause it to fail.
 
-### 10.2. Sau sync, tìm gì?
+### 10.2. What to Look For After Sync
 
-IDE thường có:
+The IDE typically shows:
 
 ~~~text
 Modules / source roots:
@@ -883,17 +883,17 @@ Gradle tool window:
   help/dependencies
 ~~~
 
-Đây là **minh họa nhóm tasks/IDE presentation**, không phải UI tree cố định qua mọi IDE/version. Gradle IDE model có thể hiển thị tasks theo categories khác nhau.
+This is an **illustration of task/IDE presentation groups**, not a fixed UI tree across all IDEs and versions. The Gradle IDE model may display tasks under different categories.
 
-### 10.3. Bấm Sync có làm App.main chạy không?
+### 10.3. Does Clicking Sync Run `App.main`?
 
-Trong lab mặc định, mục tiêu sync là import model, **không có lý do phải chạy App.main**. Khi IDE không cấu hình special task hooks, bạn sẽ không thấy `SYNC_DEMO=GRADLE SYNC` trong output sync.
+In the default lab, the goal of sync is model import, so there is **no reason for `App.main` to run**. When the IDE has no special task hooks configured, you will not see `SYNC_DEMO=GRADLE SYNC` in the sync output.
 
-Tuy nhiên IDE/plugin có thể được cấu hình **Tasks Activation / After Sync** hoặc custom model builders để chạy tasks chuẩn bị. Vì thế luôn kiểm **Gradle Build output/task paths** thay vì tuyên bố tất cả sync tuyệt đối không chạy task.
+However, IDEs and plugins can be configured with **Tasks Activation / After Sync** or custom model builders to run preparatory tasks. Always inspect **Gradle Build output / task paths** rather than claiming sync never runs any tasks.
 
-### 10.4. Build/Run được delegate cho Gradle hay IDE?
+### 10.4. Is Build/Run Delegated to Gradle or Handled by the IDE?
 
-Trong IntelliJ IDEA, settings thường nằm dưới:
+In IntelliJ IDEA, settings are typically under:
 
 ~~~text
 Settings / Preferences
@@ -902,65 +902,65 @@ Settings / Preferences
   -> Gradle
 ~~~
 
-Tại đây có lựa chọn như **Build and run using: Gradle / IntelliJ IDEA** và **Run tests using: Gradle / IntelliJ IDEA** (nhãn thay theo IDE release).
+Here you will find options such as **Build and run using: Gradle / IntelliJ IDEA** and **Run tests using: Gradle / IntelliJ IDEA** (labels vary by IDE release).
 
-- Nếu **Gradle** được chọn, Build/Run/Test có thể gọi Gradle tasks.
-- Nếu **IntelliJ IDEA** được chọn, IDE compiler/runner có thể chạy code mà không gọi Gradle tasks tương ứng.
-- Nếu bạn dùng **Gradle task run configuration** trong tool window, đó là yêu cầu Gradle task rõ ràng.
-- Đừng lấy việc class được IDE compile làm chứng cứ Gradle task `:compileJava` đã chạy.
+- If **Gradle** is selected, Build/Run/Test can invoke Gradle tasks.
+- If **IntelliJ IDEA** is selected, the IDE compiler/runner can execute code without invoking the corresponding Gradle tasks.
+- If you run a **Gradle task run configuration** from the tool window, that is an explicit Gradle task request.
+- Do not take classes compiled by the IDE as proof that the Gradle `:compileJava` task ran.
 
-### 10.5. Sync/Reimport có thể tự chạy khi file thay đổi
+### 10.5. Sync/Reimport Can Trigger Automatically When Files Change
 
-IDE có thể tự reload khi build scripts hoặc settings đổi, theo cấu hình **Auto-Reload / Sync after changes**. Không nhầm auto-sync sau chỉnh `build.gradle.kts` với auto-build sau chỉnh `App.java`; chúng đáp ứng loại thay đổi khác nhau.
+The IDE can reload automatically when build scripts or settings change, according to **Auto-Reload / Sync after changes** settings. Do not confuse auto-sync after editing `build.gradle.kts` with auto-build after editing `App.java`; they respond to different kinds of changes.
 
-### 10.6. After Sync task hooks
+### 10.6. After Sync Task Hooks
 
-IntelliJ IDEA có tính năng **Tasks Activation** để chạy Gradle tasks tại các mốc như Before Build hoặc After Sync. Khi bật, một sync có thể đi kèm task execution do developer/team cấu hình. Với Android/Kotlin/Generated-code plugins, các task chuẩn bị còn có thể được yêu cầu bởi model import.
+IntelliJ IDEA has a **Tasks Activation** feature to run Gradle tasks at points like Before Build or After Sync. When enabled, a sync can trigger task execution configured by the developer or team. With Android, Kotlin, or code-generation plugins, preparatory tasks can also be requested by model import.
 
-Vì thế chẩn đoán phải kiểm IDE task activation list và logs trước khi hỏi “Tại sao bấm Sync lại thấy `:generate...`?”.
+Therefore, diagnostics must check the IDE's task activation list and logs before asking "Why did clicking Sync run `:generate...`?".
 
-## 11. IntelliJ Gradle JVM khác project Java toolchain
+## 11. IntelliJ Gradle JVM Differs from the Project Java Toolchain
 
-Hai cấu hình liên quan nhưng riêng biệt:
+These two configurations are related yet distinct:
 
-| Thiết lập | Tác dụng |
+| Setting | Effect |
 | --- | --- |
-| **Gradle JVM** trong IDE | JVM chạy Gradle build engine/daemon |
-| **Gradle Wrapper version** | Gradle distribution được dùng |
-| **Java toolchain** trong build.gradle.kts | JDK cho `javac`, tests và tools theo tasks |
+| **Gradle JVM** in IDE | JVM running the Gradle build engine/daemon |
+| **Gradle Wrapper version** | Gradle distribution used |
+| **Java toolchain** in `build.gradle.kts` | JDK for `javac`, tests, and tools per tasks |
 | `JavaCompile.options.release` | Java language/API/bytecode target |
-| IDE **Project SDK** | JDK cho editor và IDE native build/runner theo settings |
-| IDE **language level** | Syntax/inspections trong editor |
+| IDE **Project SDK** | JDK for the editor and IDE native build/runner per settings |
+| IDE **language level** | Syntax and inspections in the editor |
 
-Ví dụ hợp lệ:
+Valid example:
 
 ~~~text
 IDE Gradle JVM: JDK 21
-Gradle Wrapper: bản hỗ trợ Java 21
+Gradle Wrapper: version supporting Java 21
 Project toolchain: JDK 17
 Java bytecode target: 17
 IDE Project SDK: JDK 17
 ~~~
 
-Đổi Gradle JVM có thể khởi động daemon mới và làm IDE sync lại, nhưng không nhất thiết đổi compiled target. Đổi Project SDK không sửa `java.toolchain` của Gradle build; khi project reimport, Gradle model có thể tiếp tục quyết định module SDK/language-level settings.
+Changing the Gradle JVM can start a new daemon and trigger an IDE re-sync, without necessarily changing the compiled target. Changing Project SDK does not modify `java.toolchain` in the Gradle build; on reimport, the Gradle model can continue dictating module SDK and language-level settings.
 
-### 11.1. Lỗi unsupported Gradle JVM
+### 11.1. Unsupported Gradle JVM Error
 
-Nếu Gradle Wrapper không hỗ trợ JVM IDE đang chọn, sync có thể fail trước khi resolve application dependencies. Xem Gradle [compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html) của đúng version. Đừng chữa bằng cách chỉnh `implementation("...")` hoặc xóa Gradle dependency cache.
+If the Gradle Wrapper does not support the JVM chosen in the IDE, sync can fail before resolving application dependencies. Check the Gradle [compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html) for your exact version. Do not try to fix this by editing `implementation("...")` or deleting the Gradle dependency cache.
 
-### 11.2. Toolchain provisioning khác dependency resolution
+### 11.2. Toolchain Provisioning Differs from Dependency Resolution
 
-Nếu Java toolchain 17 không tồn tại, Gradle có thể báo không tìm thấy matching toolchain. Trong môi trường có configured toolchain resolver, Gradle có thể tải JDK. Đây không phải tải Maven Commons Lang; cần kiểm JDK installations, toolchain settings và Gradle JVM criteria.
+If Java toolchain 17 does not exist, Gradle may report no matching toolchain found. In environments with a configured toolchain resolver, Gradle can download the JDK. This is not downloading Maven Commons Lang; inspect JDK installations, toolchain settings, and Gradle JVM criteria.
 
-### 11.3. Terminal vs IDE có thể dùng Gradle User Home khác nhau
+### 11.3. Terminal vs. IDE Can Use Different Gradle User Homes
 
-Nếu IDE dùng `GRADLE_USER_HOME` hoặc Gradle user home location khác terminal, một bên có Maven cache còn bên kia chưa có. Khi terminal `./gradlew compileJava --offline` pass nhưng IDE Offline Work fail, hãy so Gradle User Home, JDK/Wrapper và repository settings trước khi kết luận IDE lỗi.
+If the IDE uses a different `GRADLE_USER_HOME` or Gradle user home path than the terminal, one side may have the Maven cache while the other does not. When terminal `./gradlew compileJava --offline` passes yet IDE Offline Work fails, compare Gradle User Home, JDK/Wrapper, and repository settings before blaming an IDE bug.
 
-## 12. Dependency graphs và configurations
+## 12. Dependency Graphs and Configurations
 
-### 12.1. implementation không trực tiếp là classpath resolvable
+### 12.1. `implementation` Is Not Directly a Resolvable Classpath
 
-Với Java plugins:
+With Java plugins:
 
 ~~~kotlin
 dependencies {
@@ -968,18 +968,18 @@ dependencies {
 }
 ~~~
 
-`implementation` thường là **declarable dependency bucket**, không phải configuration để bạn tùy tiện resolve trực tiếp. Gradle tạo các resolvable configurations như `compileClasspath` và `runtimeClasspath`.
+`implementation` is typically a **declarable dependency bucket**, not a configuration to resolve directly. Gradle provides resolvable configurations such as `compileClasspath` and `runtimeClasspath`.
 
-### 12.2. compileClasspath vs runtimeClasspath
+### 12.2. `compileClasspath` vs. `runtimeClasspath`
 
-- `compileClasspath`: dependencies cần biên dịch main sources.
-- `runtimeClasspath`: dependencies cần chạy application.
-- `testCompileClasspath`: dependencies cần compile test sources.
-- `testRuntimeClasspath`: dependencies cần chạy tests.
+- `compileClasspath`: dependencies needed to compile main sources.
+- `runtimeClasspath`: dependencies needed to run the application.
+- `testCompileClasspath`: dependencies needed to compile test sources.
+- `testRuntimeClasspath`: dependencies needed to run tests.
 
-Các configurations có thể có versions/variants/dependencies khác nhau. IDE model muốn cung cấp editor support cho tests có thể resolve nhiều hơn một configuration.
+These configurations can have different versions, variants, and dependencies. The IDE model may resolve more than one configuration to provide editor support for tests.
 
-### 12.3. Xem graph một configuration
+### 12.3. Inspecting a Configuration's Graph
 
 ~~~bash
 gradle dependencies --configuration compileClasspath
@@ -987,9 +987,9 @@ gradle dependencies --configuration runtimeClasspath
 gradle dependencies --configuration testRuntimeClasspath
 ~~~
 
-Mỗi lệnh thực thi **dependencies reporting task** và tạo tree của configuration tương ứng. Khi một library không xuất hiện trong `compileClasspath` nhưng có ở `runtimeClasspath`, cần hiểu `runtimeOnly` vs `implementation` thay vì thêm JAR bằng tay vào IDE.
+Each command runs the **`dependencies` reporting task** and prints the tree for that configuration. When a library does not appear on `compileClasspath` yet appears on `runtimeClasspath`, check `runtimeOnly` vs. `implementation` instead of manually adding the JAR in the IDE.
 
-### 12.4. Vì sao một version được chọn?
+### 12.4. Why Was a Particular Version Selected?
 
 ~~~bash
 gradle dependencyInsight \
@@ -997,226 +997,226 @@ gradle dependencyInsight \
     --configuration runtimeClasspath
 ~~~
 
-`dependencyInsight` cung cấp thông tin dependency selection path và reasons khi Gradle hỗ trợ. Dùng đúng configuration; một artifact conflict ở `testRuntimeClasspath` có thể không xuất hiện nếu bạn chỉ inspect `compileClasspath`.
+`dependencyInsight` shows the dependency selection path and reasons where Gradle supports it. Specify the right configuration; an artifact conflict in `testRuntimeClasspath` may not show up if you only inspect `compileClasspath`.
 
-### 12.5. Dependencies task không giống jar download
+### 12.5. The `dependencies` Task Is Not the Same as Downloading JARs
 
-`dependencies` thường phân tích module metadata/graph, còn `compileJava` cần actual compiled JAR bytes. Vì vậy:
+`dependencies` typically inspects module metadata/graphs, whereas `compileJava` needs the actual compiled JAR bytes. Thus:
 
 ~~~text
 gradle dependencies --configuration compileClasspath
-      -> thường đủ để thấy version graph
+      -> usually enough to see the version graph
 gradle compileJava
-      -> cần Java classes trên compile classpath
+      -> needs Java classes on the compile classpath
 ~~~
 
-**Chú ý:** tùy plugin/model/attributes, reporting task cũng có thể khiến artifact resolution; không coi “chỉ metadata” là quy tắc tuyệt đối. Ngược lại Gradle có thể dùng JAR cache và không gửi request mạng dù compileJava chạy.
+**Note:** depending on plugins, models, and attributes, a reporting task can also trigger artifact resolution; do not treat "metadata only" as an absolute rule. Conversely, Gradle can serve JARs from cache without making network requests even when `compileJava` runs.
 
-### 12.6. Dependency constraints và locking
+### 12.6. Dependency Constraints and Locking
 
-Nếu team dùng version catalog, platforms/BOM, dependency constraints hoặc dependency locking, version IDE hiển thị là **resolved version**, không nhất thiết literal version được khai ngay tại dependency statement. Trước khi kết luận IDE dùng “sai version”, chạy `dependencyInsight` và kiểm locks/constraints.
+If a team uses version catalogs, platforms/BOMs, dependency constraints, or dependency locking, the version displayed by the IDE is the **resolved version**, not necessarily the literal version written next to the dependency declaration. Before concluding the IDE picked the "wrong version", run `dependencyInsight` and check locks/constraints.
 
-## 13. Offline mode và Refresh Dependencies trong IDE
+## 13. Offline Mode and Refresh Dependencies in the IDE
 
 ### 13.1. IDE Offline Work
 
-IntelliJ/Android Studio thường có tùy chọn **Offline Work** trong Gradle settings/tool window (UI thay theo bản). Về ý nghĩa, nó yêu cầu Gradle hoạt động offline cho resolution.
+IntelliJ and Android Studio typically offer an **Offline Work** toggle in Gradle settings or the tool window (UI varies by version). Semantically, it instructs Gradle to operate offline during resolution.
 
-Nếu plugin, BOM, JAR hoặc metadata cần thiết chưa có trong Gradle User Home cache, sync có thể fail. Hãy chuyển online và sync khi được phép, **không** dùng dummy JAR để làm IDE thôi báo lỗi.
+If a required plugin, BOM, JAR, or metadata is missing from the Gradle User Home cache, sync can fail. Switch back online and sync when permitted—**do not** drop in dummy JARs to silence the IDE error.
 
-### 13.2. CLI --offline
+### 13.2. CLI `--offline`
 
 ~~~bash
 gradle compileJava --offline
 ~~~
 
-Dùng để kiểm khả năng build từ cache đã có. Nếu pass, điều này cho biết mọi dependencies mà invocation cần đã resolve được offline. Nó **không** chứng minh một build mới với clean Gradle User Home cũng chạy offline.
+Used to test whether the build works using the existing cache. Passing means all dependencies needed by that invocation resolved offline. It **does not** prove a fresh build with an empty Gradle User Home will work offline.
 
-### 13.3. --refresh-dependencies
+### 13.3. `--refresh-dependencies`
 
 ~~~bash
 gradle compileJava --refresh-dependencies
 ~~~
 
-Dùng khi nghi dependency metadata/dynamic/changing artifacts stale. Gradle thực hiện revalidation theo repository; **không bắt buộc download lại mọi JAR nếu checksum không đổi**. Nếu môi trường đang Offline Work, có thể cần tắt offline trước khi refresh.
+Used when dependency metadata or dynamic/changing artifacts are suspected stale. Gradle revalidates against repositories; **it does not necessarily re-download every JAR if checksums are unchanged**. If the environment is in Offline Work mode, you may need to go online before refreshing.
 
-### 13.4. IDE action và CLI flags là hai đường cấu hình
+### 13.4. IDE Actions and CLI Flags Are Separate Paths
 
-Một số IDE có nút refresh/reload project và tùy chọn refresh dependencies riêng. **Reload project** chủ yếu yêu cầu import model lại; nó không nhất thiết tương đương CLI `--refresh-dependencies`. Nếu cần chắc chắn dependency refresh, chạy command CLI với flag rõ ràng hoặc thiết lập IDE Gradle options mà bạn đã xác minh.
+Some IDEs have a reload/refresh project button and a separate refresh dependencies option. **Reload project** primarily re-imports the model; it is not necessarily equivalent to CLI `--refresh-dependencies`. When you must be sure dependencies are refreshed, run the CLI command with the explicit flag or verify the exact IDE Gradle options.
 
-### 13.5. --rerun-tasks không sửa dependency graph
+### 13.5. `--rerun-tasks` Does Not Fix the Dependency Graph
 
 ~~~bash
 gradle test --rerun-tasks
 ~~~
 
-buộc task actions chạy lại bất chấp up-to-date state, nhưng không “thay phiên bản dependency đã resolve thành bản mới” theo cách `--refresh-dependencies`. Nếu repository metadata sai hoặc version thiếu, rerun tasks vẫn gặp lỗi.
+forces task actions to re-execute regardless of up-to-date state, yet does not "update resolved dependency versions to newer releases" the way `--refresh-dependencies` does. If repository metadata is wrong or a version is missing, rerunning tasks will still fail.
 
-### 13.6. --no-build-cache không tắt dependency cache
+### 13.6. `--no-build-cache` Does Not Disable the Dependency Cache
 
 ~~~bash
 gradle build --no-build-cache
 ~~~
 
-tắt **task output cache** cho invocation, không tắt Gradle external module dependency cache. Nếu muốn chẩn đoán remote dependency issue, kiểm `--offline`/`--refresh-dependencies` và repositories, không chỉ tắt Build Cache.
+disables the **task output cache** for that invocation, not the Gradle external module dependency cache. To diagnose remote dependency issues, check `--offline`/`--refresh-dependencies` and repositories, not merely disabling the Build Cache.
 
-### 13.7. --stop cũng không phải Refresh Dependencies
+### 13.7. `--stop` Is Not Refresh Dependencies Either
 
 ~~~bash
 gradle --stop
 ~~~
 
-dừng Daemon của cùng Gradle version để reset process state; nó **không xóa Maven dependency metadata/JAR cache**. Nếu plugin/dependency resolution vẫn lỗi, phải xử lý ở repo/JDK/network/cache đúng tầng.
+stops Daemons of the same Gradle version to reset process state; it **does not clear the Maven dependency metadata or JAR cache**. If plugin or dependency resolution still fails, address the repo, JDK, network, or cache at the proper layer.
 
-## 14. Đọc lỗi Sync đúng theo nơi xảy ra
+## 14. Reading Sync Errors by Where They Occur
 
 ### 14.1. "Plugin [id: ...] was not found"
 
-Nếu lỗi:
+If the error is:
 
 ~~~text
 Plugin [id: 'com.example.tool', version: '1.0.0'] was not found
 ~~~
 
-đây là log ví dụ với plugin ID giả. Kiểm:
+this is an example log with a fake plugin ID. Check:
 
-1. Plugin ID/version có tồn tại?
-2. `pluginManagement.repositories` có đúng plugin repository?
-3. Plugin marker/POM được publish chưa?
-4. IDE/Gradle có offline không?
-5. Repository authentication/proxy/TLS đang hoạt động?
-6. Wrapper version có hỗ trợ plugin?
-7. Plugin namespace có bị repository content filtering chặn?
+1. Does the plugin ID/version exist?
+2. Does `pluginManagement.repositories` point to the right plugin repository?
+3. Has the plugin marker/POM been published?
+4. Is the IDE/Gradle in offline mode?
+5. Are repository authentication, proxy, and TLS working?
+6. Does the Wrapper version support the plugin?
+7. Is the plugin namespace blocked by repository content filtering?
 
-Đừng chỉnh `dependencyResolutionManagement.repositories` rồi chờ plugin marker tự có nếu scope sai.
+Do not edit `dependencyResolutionManagement.repositories` expecting a plugin marker to appear when the scope is wrong.
 
 ### 14.2. "Could not resolve ..."
 
-Ví dụ:
+Example:
 
 ~~~text
 Could not resolve org.apache.commons:commons-lang3:3.17.0
 ~~~
 
-Kiểm Maven Central repo URL, requested GAV/version, Gradle offline state, credentials/proxy/DNS/TLS, repository policies và metadata. Nếu dependency tồn tại trên Maven Central nhưng build dùng exclusive corporate repository, phải kiểm corporate mirror đã sync artifact chưa.
+Check the Maven Central repo URL, requested GAV/version, Gradle offline state, credentials/proxy/DNS/TLS, repository policies, and metadata. If the dependency exists on Maven Central yet the build uses an exclusive corporate repository, check whether the corporate mirror has synced that artifact.
 
 ### 14.3. "No matching variant ..."
 
-Đây thường là **attribute/variant compatibility problem**, không phải “JAR tải chưa xong”. Kiểm requested configuration/usage/JVM target/capabilities, Gradle Module Metadata và publisher variants. `--refresh-dependencies` không tự đổi một producer variant không tương thích.
+This is usually an **attribute/variant compatibility problem**, not an "incomplete JAR download". Check requested configuration, usage, JVM target, capabilities, Gradle Module Metadata, and publisher variants. `--refresh-dependencies` will not make an incompatible producer variant compatible.
 
 ### 14.4. "Unsupported class file major version"
 
-Xem Gradle JVM, plugin bytecode, Kotlin DSL compiler/plugin compatibility, Java toolchain target và Gradle Wrapper. Đừng cho rằng `java { toolchain=17 }` sẽ tự làm Gradle engine chạy JDK17.
+Inspect the Gradle JVM, plugin bytecode, Kotlin DSL compiler/plugin compatibility, Java toolchain target, and Gradle Wrapper. Do not assume `java { toolchain=17 }` forces the Gradle engine to run on JDK 17.
 
-### 14.5. "PKIX path building failed" hoặc TLS
+### 14.5. "PKIX path building failed" or TLS
 
-Một lỗi:
+An error like:
 
 ~~~text
 javax.net.ssl.SSLHandshakeException
 ~~~
 
-có thể do certificate chain, corporate TLS inspection/proxy hoặc JDK truststore. Kiểm URL, SSL interception policies và đúng JVM truststore. **Không** tắt certificate validation hoặc thêm `allowInsecureProtocol` một cách bừa bãi để “chữa sync”.
+can be caused by the certificate chain, corporate TLS inspection/proxy, or JDK truststore. Check URLs, SSL interception policies, and the exact JVM truststore. **Do not** disable certificate validation or add `allowInsecureProtocol` indiscriminately just to "fix sync".
 
 ### 14.6. 401/403
 
-Repository có thể yêu cầu credentials hoặc quyền chưa đủ. Phân biệt:
+The repository may require credentials or lack sufficient permissions. Distinguish:
 
-- **401 Unauthorized**: token/credentials chưa có hoặc không hợp lệ.
-- **403 Forbidden**: identity bị từ chối quyền hoặc repository policy.
-- **404 Not Found**: module/artifact/path không tồn tại tại endpoint tương ứng; cũng có thể server che permission bằng 404.
-- **429 Too Many Requests**: rate limit, cần retry/backoff/mirror policy.
+- **401 Unauthorized**: missing or invalid token/credentials.
+- **403 Forbidden**: identity denied permission or blocked by repository policy.
+- **404 Not Found**: module/artifact/path does not exist at that endpoint; servers may also mask permission errors as 404.
+- **429 Too Many Requests**: rate limit; needs retry/backoff/mirror policy.
 - **Timeout/DNS**: network/proxy/firewall/service health.
 
-Đừng in passwords vào debug logs. Dùng Gradle credentials providers/environment/Gradle User Home theo team policy.
+Never print passwords into debug logs. Use Gradle credential providers, environment variables, or Gradle User Home per team policy.
 
-### 14.7. Sync thành công nhưng IDE vẫn đỏ imports
+### 14.7. Sync Succeeds but IDE Imports Are Still Red
 
-Có thể:
+Possible reasons:
 
-- IDE index chưa cập nhật.
-- Module/source root mapping sai.
-- Source set test vs main bị nhận nhầm.
-- IDE native compiler classpath khác Gradle classpath.
+- IDE index has not finished updating.
+- Module/source root mapping is wrong.
+- Test vs. main source sets are misidentified.
+- IDE native compiler classpath differs from the Gradle classpath.
 - SDK/language-level mismatch.
-- Generated source root chưa được đăng ký/updated.
-- IDE đang dùng stale model hoặc unlinked Gradle project.
-- Dependency version không chứa class mong đợi.
+- Generated source roots are not yet registered/updated.
+- The IDE is holding a stale model or unlinked Gradle project.
+- The dependency version does not actually contain the expected class.
 
-Dùng `gradle compileJava` để phân biệt Gradle compilation với IDE index/UI. Nếu CLI compile pass mà IDE đỏ, đọc IDE Gradle model/index logs; đừng bắt đầu bằng xóa toàn bộ `~/.gradle`.
+Use `gradle compileJava` to separate Gradle compilation from IDE indexing/UI. If CLI compile passes while the IDE is red, inspect IDE Gradle model/index logs; do not start by deleting `~/.gradle`.
 
-### 14.8. Sync fail nhưng CLI build pass
+### 14.8. Sync Fails but CLI Build Passes
 
-So:
+Compare:
 
-- IDE Gradle JVM vs terminal `JAVA_HOME`.
-- Wrapper vs IDE-local Gradle distribution.
-- Gradle User Home khác nhau.
+- IDE Gradle JVM vs. terminal `JAVA_HOME`.
+- Wrapper vs. IDE-local Gradle distribution.
+- Different Gradle User Home paths.
 - IDE Offline Work.
-- IDE-specific model/initialization scripts.
-- Plugin compatibility với Tooling API model builders.
+- IDE-specific model or initialization scripts.
+- Plugin compatibility with Tooling API model builders.
 - After Sync task hooks.
-- Proxy environment variables/credentials.
-- IDE version/Gradle integration bug.
+- Proxy environment variables and credentials.
+- IDE version or Gradle integration bugs.
 
-Nếu đã đồng bộ chính xác environment mà CLI pass còn sync fail, vấn đề có thể nằm ở IDE Tooling API/model integration, không phải Java source.
+If environments match precisely and the CLI passes while sync fails, the issue may lie in the IDE Tooling API/model integration rather than Java sources.
 
 ### 14.9. "Could not resolve all files for configuration ..."
 
-Đọc **tên configuration** trong error, chẳng hạn `:compileClasspath` hay `:testRuntimeClasspath`. Nếu `testRuntimeClasspath` thiếu JUnit launcher, compilation main sources có thể vẫn pass. Đừng kết luận toàn project không compile được chỉ từ một configuration của tests.
+Read the **configuration name** in the error, such as `:compileClasspath` or `:testRuntimeClasspath`. If `testRuntimeClasspath` is missing the JUnit launcher, main source compilation may still pass. Do not conclude the whole project cannot compile based on a test configuration error.
 
-### 14.10. Gradle sync treo rất lâu
+### 14.10. Gradle Sync Hangs for a Long Time
 
-Có thể do:
+Possible causes:
 
-- Repository timeout/slow metadata requests.
+- Repository timeout or slow metadata requests.
 - Plugin/buildscript dependency resolution.
-- Daemon JVM startup/GC/memory pressure.
-- IDE Tooling API model import lớn.
-- Build script network I/O/eager dependency resolution.
-- Included builds/composite build.
+- Daemon JVM startup, GC, or memory pressure.
+- Large IDE Tooling API model import.
+- Build script network I/O or eager dependency resolution.
+- Included builds / composite builds.
 - Artifact transforms or source generation tasks.
-- IDE indexing sau khi Gradle model sync xong.
+- IDE indexing after the Gradle model sync completes.
 
-Xem CPU/network process, Build/Sync tool window, daemon logs, Gradle `--info`, và task paths để xác định **đang ở tầng nào**, không tắt daemon ngay từ đầu.
+Check CPU/network processes, the Build/Sync tool window, daemon logs, Gradle `--info`, and task paths to pinpoint **which layer is active**, rather than killing the daemon right away.
 
-## 15. Quy trình chẩn đoán năm phút
+## 15. Five-Minute Diagnostic Procedure
 
-Khi người khác nói “Gradle sync đang tải mãi”:
+When someone says "Gradle sync is stuck loading":
 
-### Bước 1 — Ghi rõ thao tác
+### Step 1 — Record the Exact Action
 
-- Đang **Open/Reload Gradle Project**?
-- Đang **Build Project**?
-- Đang **Run a Gradle task**?
-- Hay chỉ IDE đang **Indexing**?
+- Is it **Open/Reload Gradle Project**?
+- Is it **Build Project**?
+- Is it **Run a Gradle task**?
+- Or is the IDE merely **Indexing**?
 
-Chụp **error message/task path** và IDE build window, không chỉ chụp progress spinner.
+Capture the **error message/task path** and the IDE build window, not just a spinning progress indicator.
 
-### Bước 2 — Kiểm toolchain và Wrapper
+### Step 2 — Check Toolchain and Wrapper
 
 ~~~bash
 gradle --version
 java -version
 ~~~
 
-Nếu project có Wrapper thì ưu tiên:
+If the project has a Wrapper, prefer:
 
 ~~~bash
 ./gradlew --version
 ~~~
 
-So với Gradle JVM/Wrapper settings trong IDE. Nếu phiên bản không khớp, ghi nhận khác biệt trước khi debug dependency.
+Compare with the Gradle JVM and Wrapper settings in the IDE. If versions mismatch, note the difference before debugging dependencies.
 
-### Bước 3 — Kiểm Gradle configuration cơ bản
+### Step 3 — Check Basic Gradle Configuration
 
 ~~~bash
 ./gradlew help --stacktrace --console=plain
 ~~~
 
-Đây là test khởi tạo/configuration (qua `help` reporting task), **chưa đảm bảo compile/test**. Nếu fail tại `settings.gradle.kts` hoặc plugin application, giải quyết trước.
+This tests initialization and configuration (via the `help` reporting task), **without guaranteeing compile/test**. If it fails at `settings.gradle.kts` or plugin application, resolve that first.
 
-### Bước 4 — Xem dependency graph của configuration có vấn đề
+### Step 4 — Inspect the Failing Configuration's Dependency Graph
 
 ~~~bash
 ./gradlew dependencies \
@@ -1224,9 +1224,9 @@ So với Gradle JVM/Wrapper settings trong IDE. Nếu phiên bản không khớp
     --console=plain
 ~~~
 
-Nếu lỗi thuộc test runtime, đổi `--configuration testRuntimeClasspath`. Không report mọi configurations một cách không cần thiết.
+If the failure is in test runtime, switch to `--configuration testRuntimeClasspath`. Avoid dumping every configuration unnecessarily.
 
-### Bước 5 — Xác định chọn version
+### Step 5 — Determine Version Selection
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -1235,175 +1235,175 @@ Nếu lỗi thuộc test runtime, đổi `--configuration testRuntimeClasspath`.
     --console=plain
 ~~~
 
-Dùng đúng module và configuration thật; đó là diagnostic cho module dependencies, không phải plugin marker lookup.
+Use the real module and configuration; this diagnoses module dependencies, not plugin marker lookups.
 
-### Bước 6 — Thử task tối thiểu
+### Step 6 — Try the Minimal Task
 
 ~~~bash
 ./gradlew compileJava --stacktrace --console=plain
 ~~~
 
-Nếu compile pass nhưng IDE sync fail, tập trung vào IDE model/SDK/Tooling API thay vì Java source.
+If compilation passes while IDE sync fails, focus on the IDE model, SDK, and Tooling API rather than Java source code.
 
-### Bước 7 — Tăng verbosity có kiểm soát
+### Step 7 — Increase Verbosity Selectively
 
 ~~~bash
 ./gradlew help --info --stacktrace --console=plain
 ~~~
 
-`--debug` có thể tiết lộ rất nhiều network/auth details trong logs; chỉ dùng nếu policy cho phép và biết cách scrub.
+`--debug` can expose extensive network and auth details in logs; only use it if policy allows and you know how to scrub output.
 
-### Bước 8 — Thử online refresh khi nghi stale
+### Step 8 — Try Online Refresh When Stale Metadata Is Suspected
 
 ~~~bash
 ./gradlew compileJava --refresh-dependencies
 ~~~
 
-Chỉ làm khi nguyên nhân phù hợp (changing/dynamic/stale metadata). Nếu lỗi là 401 hoặc thiếu repository, refresh không tự chữa.
+Only do this when the cause fits (changing/dynamic/stale metadata). If the error is 401 or a missing repository, refreshing will not fix it.
 
-### Bước 9 — So IDE settings với CLI
+### Step 9 — Compare IDE Settings with CLI
 
-Kiểm:
+Check:
 
 - Gradle JVM.
 - Distribution/Wrapper.
 - Offline Work.
 - Gradle User Home.
-- Auto Reload/Tasks Activation.
-- Proxy/IDE HTTP settings.
+- Auto Reload / Tasks Activation.
+- Proxy / IDE HTTP settings.
 - IDE Build/Run delegation.
 
-### Bước 10 — Xem output thực tế
+### Step 10 — Check Actual Outputs
 
-Kiểm `build/classes/java/main`, `build/test-results/test`, `build/libs` và Gradle task logs. Nếu chỉ sync mà không yêu cầu compile/test, những folders này có thể chưa được tạo — **đó không phải lỗi**.
+Check `build/classes/java/main`, `build/test-results/test`, `build/libs`, and Gradle task logs. If only sync ran without requesting compile/test, these directories may not exist yet — **that is not an error**.
 
-## 16. Multi-project build: sync thường nhập toàn bộ model
+## 16. Multi-Project Builds: Sync Typically Imports the Entire Model
 
-Một settings file:
+A settings file:
 
 ~~~kotlin
 rootProject.name = "multi-lab"
 include(":api", ":app", ":integration")
 ~~~
 
-Gradle tool window của IDE thường nhập cả project graph, không phải chỉ module đang mở trong editor. Khi chạy:
+The IDE's Gradle tool window generally imports the whole project graph, not just the module open in the editor. When running:
 
 ~~~bash
 ./gradlew :app:compileJava
 ~~~
 
-Gradle thực thi tasks cần thiết cho `:app` và dependencies. Khi chạy:
+Gradle executes the tasks required for `:app` and its dependencies. When running:
 
 ~~~bash
 ./gradlew :api:dependencies \
     --configuration runtimeClasspath
 ~~~
 
-Gradle giải dependency graph riêng cho `:api`.
+Gradle resolves the dependency graph specifically for `:api`.
 
-### 16.1. Sync import cả graph ≠ build tất cả modules
+### 16.1. Importing the Whole Graph ≠ Building All Modules
 
-IDE cần biết modules để thiết lập navigation/source roots. Nó có thể resolve models cho nhiều modules, nhưng không mặc định compile và test tất cả projects.
+The IDE needs to know about modules to set up navigation and source roots. It may resolve models across many modules, yet it does not compile and test every project by default.
 
-### 16.2. Vì sao sync multi-project có thể chậm?
+### 16.2. Why Can Multi-Project Sync Be Slow?
 
-- Nhiều build scripts/plugins/included builds.
-- Eager configuration gây network/I/O.
-- IDE cần nhiều source sets/configuration variants.
+- Many build scripts, plugins, or included builds.
+- Eager configuration causing network or disk I/O.
+- IDE needing multiple source sets or configuration variants.
 - Composite build substitution.
-- Generated sources và task-based model preparation.
-- Download sources/Javadoc cho nhiều dependencies.
-- Kotlin DSL script classpath/indexing.
+- Generated sources and task-based model preparation.
+- Downloading sources/Javadoc for many dependencies.
+- Kotlin DSL script classpath and indexing.
 
-Giải pháp có thể là lazy task configuration, configuration cache khi tương thích, repository caching và giảm model work — không chỉ tăng heap hoặc xóa cache.
+Remedies include lazy task configuration, configuration cache where compatible, repository caching, and trimming model work — not merely increasing heap size or deleting caches.
 
-### 16.3. Đừng sửa .idea để thay Gradle source of truth
+### 16.3. Do Not Edit `.idea` to Replace Gradle Source of Truth
 
-IDE lưu model imported trong local workspace files, nhưng build scripts/settings mới là nguồn chính cho Gradle-linked project. Nếu bạn thêm dependency chỉ qua IDE Project Structure và sync lại, Gradle import có thể ghi đè IDE-only change. Hãy sửa `dependencies`/repositories trong Gradle source.
+The IDE persists the imported model in local workspace files, while build scripts and settings remain the primary source for a Gradle-linked project. If you add a dependency only via IDE Project Structure and then re-sync, Gradle import can overwrite the IDE-only change. Declare `dependencies` and repositories in Gradle source files.
 
-## 17. Build script plugin, Kotlin DSL và IDE indexing
+## 17. Build Script Plugins, Kotlin DSL, and IDE Indexing
 
-### 17.1. Vì sao Kotlin DSL sync tải nhiều thứ?
+### 17.1. Why Does Kotlin DSL Sync Download Extra Items?
 
-Với `build.gradle.kts`, IDE cần hỗ trợ Kotlin DSL type-safe accessors và script classpath. Sync có thể:
+With `build.gradle.kts`, the IDE needs support for Kotlin DSL type-safe accessors and the script classpath. Sync may:
 
-- Resolve plugins/buildscript dependencies.
+- Resolve plugins and buildscript dependencies.
 - Compile/evaluate Kotlin build scripts.
-- Xây Gradle model.
-- Cập nhật editor resolution/DSL completion.
+- Construct the Gradle model.
+- Update editor resolution and DSL completion.
 
-Đây là **build logic/tooling work**, không nhất thiết compile application `src/main/java`.
+This is **build logic and tooling work**, not necessarily compiling application `src/main/java`.
 
-### 17.2. IDE indexing là một hoạt động riêng
+### 17.2. IDE Indexing Is a Separate Activity
 
-Sau khi Gradle model import báo thành công, IDE còn có thể index JAR/source files và xây symbol database. IDE progress “Indexing...” không đồng nghĩa Gradle đang chạy `compileJava`. Nếu Gradle Sync log báo done nhưng editor vẫn tải symbols, xem IDE indexing status và library attachments.
+After Gradle model import reports success, the IDE may still index JARs and source files and construct its symbol database. IDE progress saying "Indexing..." does not mean Gradle is running `compileJava`. If the Gradle Sync log shows done while the editor is still loading symbols, check IDE indexing status and library attachments.
 
-### 17.3. Plugin code có thể làm sync chậm
+### 17.3. Plugin Code Can Slow Down Sync
 
-Một custom Gradle plugin có thể:
+A custom Gradle plugin might look like:
 
 ~~~kotlin
 class ExamplePlugin : Plugin<Project> {
     override fun apply(project: Project) {
-        // Chạy khi plugin được apply vào project
+        // Runs when the plugin is applied to the project
     }
 }
 ~~~
 
-Đây là **snippet minh họa**, cần imports/build logic thích hợp nếu muốn compile. `apply(project)` xảy ra trong configuration, tức sync có thể chạy code đó. Nếu plugin làm network requests/eager resolution trong `apply`, sync sẽ bị kéo chậm.
+This is an **illustrative snippet** requiring appropriate imports and build logic if compiled. `apply(project)` executes during configuration, meaning sync can execute that code. If a plugin makes network requests or resolves configurations eagerly inside `apply`, sync slows down.
 
-Nên giữ plugin configuration lazy, tránh `configuration.resolve()` tùy tiện khi apply plugin và defer expensive work tới task actions có declared inputs/outputs.
+Keep plugin configuration lazy, avoid arbitrary `configuration.resolve()` during plugin application, and defer expensive work to task actions with declared inputs and outputs.
 
-### 17.4. KSP/KAPT/Android/Code generation
+### 17.4. KSP/KAPT/Android/Code Generation
 
-Một số plugin/IDE integration cần generated sources và có thể yêu cầu tasks đặc biệt khi sync. Trường hợp này hãy đọc task names thật (ví dụ `generate...`, `prepare...`); không coi mọi background Gradle activity là lỗi, nhưng cần kiểm nó có cần thiết, cacheable và không tạo side effects ngoài ý muốn hay không.
+Some plugins and IDE integrations require generated sources and may request specialized tasks during sync. Read the actual task names (such as `generate...` or `prepare...`); do not assume all background Gradle activity is a bug, though you should verify it is necessary, cacheable, and free of unintended side effects.
 
-## 18. Gradle Daemon, caches và IDE model cache
+## 18. Gradle Daemon, Caches, and IDE Model Cache
 
-Các cache thường bị nhầm:
+Frequently confused caches:
 
-| Cache/process | Mục đích | Ví dụ |
+| Cache/Process | Purpose | Example |
 | --- | --- | --- |
-| Gradle **Daemon JVM** | Reuse JVM/JIT/loaded classes | `gradle --status` |
-| Gradle **dependency cache** | Metadata/JARs của external modules | `~/.gradle/caches/modules-2` |
-| Gradle **Build Cache** | Outputs của cacheable tasks | `org.gradle.caching=true` |
-| **Configuration Cache** | Reuse configuration/task graph | `--configuration-cache` |
-| **IDE indexes/model** | Code insight, navigation, imported project state | IDE-managed files/cache |
+| Gradle **Daemon JVM** | Reuses JVM, JIT, and loaded classes | `gradle --status` |
+| Gradle **dependency cache** | Metadata and JARs of external modules | `~/.gradle/caches/modules-2` |
+| Gradle **Build Cache** | Outputs of cacheable tasks | `org.gradle.caching=true` |
+| **Configuration Cache** | Reuses configuration and task graph | `--configuration-cache` |
+| **IDE indexes/model** | Code insight, navigation, imported project state | IDE-managed files/caches |
 | Gradle **Wrapper cache** | Gradle distributions | `~/.gradle/wrapper/dists` |
 
-### 18.1. Vì sao --stop không làm tải dependency lại?
+### 18.1. Why Doesn't `--stop` Re-Download Dependencies?
 
-`gradle --stop` chỉ dừng daemon processes của Gradle version tương ứng, không xóa artifact caches. Một sync sau đó có thể mở daemon mới nhưng sử dụng JARs đã cache.
+`gradle --stop` only stops daemon processes of the matching Gradle version; it does not delete artifact caches. A subsequent sync may start a new daemon while reusing cached JARs.
 
-### 18.2. Vì sao --refresh-dependencies không chạy tests?
+### 18.2. Why Doesn't `--refresh-dependencies` Run Tests?
 
-`--refresh-dependencies` chỉ ảnh hưởng resolution state trong invocation. Nếu lệnh là:
+`--refresh-dependencies` affects only resolution state during that invocation. If the command is:
 
 ~~~bash
 gradle help --refresh-dependencies
 ~~~
 
-Gradle chạy `help` task (và plugin/model resolution nếu cần), **không tự chạy `test`**.
+Gradle runs the `help` task (and plugin/model resolution if needed) and **does not automatically run `test`**.
 
-### 18.3. Vì sao xóa .idea không chữa Gradle repository?
+### 18.3. Why Doesn't Deleting `.idea` Fix a Gradle Repository?
 
-`.idea` là dữ liệu IDE; Gradle dependency repository/caches thuộc cấu hình Gradle. Nếu repository URL sai hoặc JAR không tồn tại, invalidating IDE caches không tự tạo artifact. Chỉ thao tác IDE caches khi đã chứng minh model/index bị stale và hiểu impact.
+`.idea` holds IDE data; Gradle dependency repositories and caches belong to Gradle configuration. If a repository URL is wrong or a JAR does not exist, invalidating IDE caches will not create the artifact. Touch IDE caches only after proving the model/index is stale and understanding the impact.
 
-### 18.4. Vì sao xóa project build/ không download lại tất cả?
+### 18.4. Why Doesn't Deleting Project `build/` Re-Download Everything?
 
-`build/` chứa outputs/reports; external dependency JAR cache thường ở Gradle User Home. `gradle clean` xóa build outputs, nhưng Gradle vẫn có thể sử dụng external libraries cached khi build tiếp.
+`build/` stores build outputs and reports; external dependency JAR caches typically live in Gradle User Home. `gradle clean` removes build outputs, yet Gradle can still use cached external libraries on the next build.
 
-## 19. Tái hiện lỗi Offline Work có kiểm soát
+## 19. Reproducing Offline Work Errors Safely
 
-Lab dùng Maven Central. Để học mà không phá local environment:
+The lab uses Maven Central. To study behavior without breaking your local environment:
 
-1. Chạy `gradle compileJava` online để có thể populate cache.
-2. Chạy `gradle compileJava --offline`.
-3. Nếu pass, cần nhớ: điều đó chỉ chứng minh **required dependencies đã có trong cache mà invocation dùng**.
-4. Không xóa `~/.gradle` để tạo lỗi giả: hành động này làm mất nhiều dữ liệu của user.
-5. Muốn thử cold cache thật, dùng một **GRADLE_USER_HOME tạm riêng có chủ đích** và workspace test; sau thí nghiệm dọn đúng path tạm nếu được phép.
+1. Run `gradle compileJava` online so the cache can be populated.
+2. Run `gradle compileJava --offline`.
+3. If it passes, remember: that only proves **the required dependencies existed in the cache used by that invocation**.
+4. Do not delete `~/.gradle` to simulate an error: that destroys user-wide data.
+5. To test a genuinely cold cache, use an isolated, intentional **temporary `GRADLE_USER_HOME`** and a test workspace; clean up that temporary path afterward if appropriate.
 
-### 19.1. Một lệnh minh họa với Gradle User Home riêng
+### 19.1. Illustrative Command with a Separate Gradle User Home
 
 Linux/macOS:
 
@@ -1412,7 +1412,7 @@ GRADLE_USER_HOME="$PWD/.gradle-lab-home" \
     gradle --offline compileJava
 ~~~
 
-Với một Gradle User Home mới, offline compile có thể fail vì thiếu artifacts/Gradle toolchains/plugins cache. Với Gradle được cài toàn hệ thống, command vẫn chạy được tới bước cần dependency, nếu distribution/JDK đã có. **Không kết luận outcome chắc chắn** nếu môi trường đã có artifacts hoặc home không thật sự trống.
+With a fresh Gradle User Home, offline compilation may fail due to missing cached artifacts, Gradle toolchains, or plugins. With a globally installed Gradle, the command proceeds up to the dependency step if the distribution and JDK are already present. **Do not assume a guaranteed outcome** if the environment already holds artifacts or the home is not truly empty.
 
 PowerShell:
 
@@ -1426,98 +1426,98 @@ finally {
 }
 ~~~
 
-Snippets nhằm giải thích **isolation of cache**, không yêu cầu xóa thư mục cache sau đó. Với Wrapper, một Gradle User Home mới còn cần tải Gradle distribution; `--offline` dành cho dependency resolution, không nên giả định mọi Wrapper distribution đã có ở home mới.
+These snippets explain **cache isolation**, without requiring deletion of the cache folder afterward. With the Wrapper, a new Gradle User Home also needs to obtain the Gradle distribution; `--offline` governs dependency resolution, so do not assume the Wrapper distribution already exists in a brand-new home.
 
-## 20. Khi nào sync thật sự cần tasks?
+## 20. When Does Sync Actually Need Tasks?
 
-### 20.1. IDE model builder có thể yêu cầu preparatory tasks
+### 20.1. IDE Model Builders Can Request Preparatory Tasks
 
-Tooling API hỗ trợ mô hình **build action** và `forTasks(...)` cho những trường hợp IDE muốn chạy tasks trước khi lấy model. Theo tài liệu Gradle Tooling API hiện hành, nếu `forTasks(...)` không được gọi (hoặc truyền null), model action có thể bỏ qua task execution; nếu tasks được schedule thì chúng là một phần của invocation.
+The Tooling API supports **build actions** and `forTasks(...)` for cases where an IDE wants tasks to run before retrieving the model. Per current Gradle Tooling API documentation, if `forTasks(...)` is not called (or passed null), the model action can skip task execution; if tasks are scheduled, they execute as part of the invocation.
 
-Điều này giải thích tại sao nhiều IDE/plugin syncs chỉ import model, nhưng một vài import có tasks như codegen/prepare test fixtures.
+This explains why many IDE/plugin syncs only import the model, while certain imports execute tasks such as codegen or preparing test fixtures.
 
-### 20.2. Không phải task nào cũng là compile/test
+### 20.2. Not Every Task Is Compile or Test
 
-Một import có thể chạy diagnostic/source generation task mà không chạy `:test`, `:jar` hoặc `:run`. Khi điều tra, quan sát **task path và outcome** thay vì chỉ đếm số task.
+An import might run a diagnostic or source-generation task without running `:test`, `:jar`, or `:run`. When investigating, observe **task paths and outcomes** rather than merely counting tasks.
 
-### 20.3. Configuration side effects khác task action
+### 20.3. Configuration Side Effects Differ from Task Actions
 
-Một plugin có thể tải tài nguyên ngay trong `apply(Project)` mà không có task entry. Đó là **configuration-time I/O**; dù không thấy dòng `> Task ...`, sync vẫn có thể dùng network và CPU đáng kể. Thiết kế plugin tốt hạn chế side effects và ưu tiên lazy resolution.
+A plugin can download resources right inside `apply(Project)` without creating a task entry. That is **configuration-time I/O**; even without seeing `> Task ...` lines, sync can consume substantial network and CPU. Well-designed plugins minimize side effects and prefer lazy resolution.
 
-### 20.4. Đặt Tasks Activation/After Sync có chủ ý
+### 20.4. Configuring Tasks Activation / After Sync Intentionally
 
-Nếu team cấu hình IDE tự chạy `generateApi` sau sync, document rõ:
+If a team configures the IDE to run `generateApi` automatically after sync, document clearly:
 
-- Task nào chạy.
-- Vì sao cần trước khi editor sử dụng generated files.
+- Which task runs.
+- Why it is needed before the editor uses generated files.
 - Output directories.
-- Có thể cache/up-to-date không.
-- Có cần network/credentials không.
-- Task failure có làm import fail không.
-- Có gây side effects hoặc mở server/background process không.
+- Whether it is cacheable/up-to-date.
+- Whether it requires network access or credentials.
+- Whether task failure fails the import.
+- Whether it causes side effects or starts a server/background process.
 
-Không để developers tưởng sync là read-only nếu IDE setup cố ý run tasks tác động filesystem.
+Do not leave developers thinking sync is read-only if the IDE setup intentionally runs tasks that modify the filesystem.
 
-## 21. Một test matrix để phân biệt nguyên nhân
+## 21. A Test Matrix to Distinguish Causes
 
-| Thí nghiệm | Dấu hiệu expected | Điều không được suy ra |
+| Experiment | Expected Signal | What Must Not Be Inferred |
 | --- | --- | --- |
-| IDE sync lab | Modules/classpaths/tasks xuất hiện | Test đã pass |
-| `gradle help` | Help task chạy, config có thể được evaluate | Application compiled |
-| `gradle dependencies --configuration compileClasspath` | Commons Lang graph được resolve | JAR bytes nhất định đã tải |
-| `gradle compileJava` | App.class được tạo/cập nhật khi cần | Main method đã chạy |
-| `gradle probeTaskExecution --quiet` | `TASK_ACTION_MARKER=YES` | App main/test đã chạy |
-| `gradle run --quiet` | `SYNC_DEMO=GRADLE SYNC` | Tests đã pass |
-| `gradle test` | JUnit report được tạo khi tests executed | IDE model đã refresh |
-| `gradle jar` | Project JAR được tạo | External deps đã được đóng vào JAR |
-| `gradle --offline compileJava` | Uses cached artifacts or fails | Môi trường mới sẽ offline pass |
-| `gradle --refresh-dependencies compileJava` | Revalidation of dependency state | Tải lại mọi JAR bytes |
+| IDE sync lab | Modules/classpaths/tasks appear | Tests passed |
+| `gradle help` | Help task runs, config may be evaluated | Application compiled |
+| `gradle dependencies --configuration compileClasspath` | Commons Lang graph resolved | JAR bytes definitely downloaded |
+| `gradle compileJava` | `App.class` created/updated when needed | Main method executed |
+| `gradle probeTaskExecution --quiet` | `TASK_ACTION_MARKER=YES` | App main/tests ran |
+| `gradle run --quiet` | `SYNC_DEMO=GRADLE SYNC` | Tests passed |
+| `gradle test` | JUnit report generated when tests run | IDE model refreshed |
+| `gradle jar` | Project JAR created | External deps bundled inside JAR |
+| `gradle --offline compileJava` | Uses cached artifacts or fails | A fresh environment will pass offline |
+| `gradle --refresh-dependencies compileJava` | Revalidates dependency state | Re-downloaded every JAR's bytes |
 
-### 21.1. Negative control: chỉ sync chưa có App.class
+### 21.1. Negative Control: Sync Alone Does Not Produce `App.class`
 
-Trên một **project vừa tạo chưa từng compile**, sau sync bạn có thể kiểm `build/classes/java/main/dev/example/sync/App.class` chưa tồn tại. Đó là bình thường. Nhưng **nếu file đã tồn tại từ build cũ**, không thể suy ra sync vừa biên dịch. Cần xem timestamp/task logs và chạy một thử nghiệm từ workspace sạch có kiểm soát nếu muốn xác minh.
+On a **newly created project that has never been compiled**, after sync you can verify that `build/classes/java/main/dev/example/sync/App.class` does not yet exist. That is normal. However, **if the file already existed from a prior build**, you cannot infer sync just compiled it. Check timestamps, task logs, and run a controlled test from a clean workspace to verify.
 
-### 21.2. Positive control: task marker
+### 21.2. Positive Control: Task Marker
 
-`TASK_ACTION_MARKER=YES` được in từ `probeTaskExecution.doLast`, nên nó chứng minh **chính task này** đã chạy action. Nó không nói gì về các tasks khác nếu IDE sync in hoặc không in marker.
+`TASK_ACTION_MARKER=YES` is printed by `probeTaskExecution.doLast`, proving **that specific task** ran its action. It says nothing about other tasks whether IDE sync prints the marker or not.
 
-### 21.3. Positive control: application marker
+### 21.3. Positive Control: Application Marker
 
-`SYNC_DEMO=GRADLE SYNC` được in từ `App.main`, nên marker chỉ xuất hiện khi JVM gọi main method theo ví dụ lab, không phải khi chỉ đọc Gradle model.
+`SYNC_DEMO=GRADLE SYNC` is printed by `App.main`, so this marker appears only when the JVM invokes the lab's main method, not when merely reading the Gradle model.
 
-## 22. CI/CD liên quan thế nào đến IDE sync?
+## 22. How Does CI/CD Relate to IDE Sync?
 
-CI thường chạy Gradle tasks trực tiếp:
+CI usually runs Gradle tasks directly:
 
 ~~~bash
 ./gradlew clean test assemble
 ~~~
 
-Nó không cần IDE import model để biên dịch/test. Vì thế:
+It does not need IDE model import to compile or test. Therefore:
 
-- **CI xanh, IDE sync đỏ**: nghi IDE Tooling API/IDE Gradle JVM/model/index differences.
-- **IDE sync xanh, CI đỏ**: nghi compilation/test/packaging, CI OS/JDK/credentials hoặc missing configuration in CI.
-- **Cả hai đỏ cùng resolution error**: nghi common Gradle settings/dependencies/network.
-- **Chỉ compileClasspath pass, testRuntimeClasspath fail**: nghi test dependencies/engine/variant.
-- **IDE tự tải sources, CI không**: có thể chỉ là editor source attachment behavior.
+- **CI green, IDE sync red**: suspect IDE Tooling API, IDE Gradle JVM, or model/index differences.
+- **IDE sync green, CI red**: suspect compilation/test/packaging, CI OS/JDK/credentials, or configuration missing in CI.
+- **Both red with the same resolution error**: suspect shared Gradle settings, dependencies, or network.
+- **Only `compileClasspath` passes, `testRuntimeClasspath` fails**: suspect test dependencies, engine, or variants.
+- **IDE auto-downloads sources, CI does not**: likely just editor source-attachment behavior.
 
-### 22.1. Dùng Gradle Wrapper làm nguồn sự thật
+### 22.1. Using the Gradle Wrapper as the Source of Truth
 
-Cả IDE và CI nên dùng cùng Wrapper khi có thể. Không thay production dependency cache từ CI bằng cách commit cả `~/.gradle` hoặc hard-code local Maven jars. Pin dependencies và repository policy trong repo.
+Both IDE and CI should use the same Wrapper when possible. Do not replace a CI dependency cache by committing `~/.gradle` or hardcoding local Maven jars. Pin dependencies and repository policies in the repository.
 
-### 22.2. Dependency locking và verification
+### 22.2. Dependency Locking and Verification
 
-Với CI/release reproducibility, cân nhắc Gradle dependency locking, verification metadata/checksums và repositories filtering. Đây là cách đảm bảo resolved versions/artifacts nhất quán, không phải ép mọi developer dùng `--refresh-dependencies` mỗi lần sync.
+For CI and release reproducibility, consider Gradle dependency locking, verification metadata/checksums, and repository filtering. This ensures consistent resolved versions and artifacts rather than forcing every developer to pass `--refresh-dependencies` on every sync.
 
-### 22.3. Đừng lưu secrets trong logs/sync diagnostics
+### 22.3. Do Not Leak Secrets in Logs or Sync Diagnostics
 
-`--info`/`--debug` có thể làm logs chứa repo URLs, environment metadata hoặc sensitive headers trong một số trường hợp. Không gửi full Gradle/IDE logs public khi chưa rà soát. Dùng credential providers/user-home gradle.properties/environment variables theo policy, không hard-code credentials vào `settings.gradle.kts`.
+`--info`/`--debug` can cause logs to contain repo URLs, environment metadata, or sensitive headers in some scenarios. Do not post full Gradle or IDE logs publicly without review. Use credential providers, user-home `gradle.properties`, or environment variables per policy—never hardcode credentials in `settings.gradle.kts`.
 
-## 23. Groovy DSL tương đương của lab
+## 23. Groovy DSL Equivalent of the Lab
 
-Nếu project dùng `settings.gradle` và `build.gradle`, dùng **một cấu hình thay thế**, không kết hợp song song với Kotlin DSL trong cùng module.
+If the project uses `settings.gradle` and `build.gradle`, use **one alternative configuration**, not both Groovy and Kotlin DSL side by side in the same module.
 
-### 23.1. settings.gradle
+### 23.1. `settings.gradle`
 
 ~~~groovy
 pluginManagement {
@@ -1538,7 +1538,7 @@ dependencyResolutionManagement {
 rootProject.name = 'sync-or-build-lab'
 ~~~
 
-### 23.2. build.gradle
+### 23.2. `build.gradle`
 
 ~~~groovy
 plugins {
@@ -1586,251 +1586,251 @@ tasks.register('probeTaskExecution') {
 }
 ~~~
 
-Giữ nguyên ba Java source files và Gradle commands. Groovy DSL khác cú pháp khai báo, nhưng sync, dependency resolution và task execution **cùng semantics**. Nếu Gradle project được mở bằng IDE, IDE chọn DSL từ filenames.
+Keep the three Java source files and Gradle commands unchanged. Groovy DSL differs in declaration syntax, yet sync, dependency resolution, and task execution share **the same semantics**. When a Gradle project is opened in an IDE, the IDE detects the DSL from the filenames.
 
-## 24. Các lỗi phổ biến và cách sửa
+## 24. Common Mistakes and Fixes
 
-### Lỗi 1 — “Sync done nghĩa là JAR đã build”
+### Mistake 1 — "Sync done means the JAR is built"
 
-Sai. Sync chủ yếu import model.
+False. Sync primarily imports the model.
 
-**Sửa:** chạy `jar`/`assemble` rõ ràng và kiểm `build/libs`.
+**Fix:** run `jar`/`assemble` explicitly and check `build/libs`.
 
-### Lỗi 2 — “Sync có download nghĩa là compile đang chạy”
+### Mistake 2 — "Sync shows downloads, so compilation is running"
 
-Sai. IDE có thể resolve classpaths mà không execute compiler task.
+False. The IDE can resolve classpaths without executing the compiler task.
 
-**Sửa:** tìm `:compileJava` task path và compiled output/classfile.
+**Fix:** look for the `:compileJava` task path and compiled classfile outputs.
 
-### Lỗi 3 — “Sync không bao giờ chạy task”
+### Mistake 3 — "Sync never runs tasks"
 
-Quá tuyệt đối. IDE/Tooling API/plugin có thể schedule preparatory tasks.
+Too absolute. The IDE/Tooling API/plugins can schedule preparatory tasks.
 
-**Sửa:** kiểm Build/Sync logs và Tasks Activation.
+**Fix:** inspect Build/Sync logs and Tasks Activation.
 
-### Lỗi 4 — “Đã declare dependency nên JAR phải tồn tại”
+### Mistake 4 — "Dependency is declared, so the JAR must exist locally"
 
-Declaration có thể lazy; artifact chỉ tải khi resolution yêu cầu bytes.
+Declarations can be lazy; artifacts download when resolution requests bytes.
 
-**Sửa:** dùng `compileJava`/appropriate resolvable config và kiểm results.
+**Fix:** invoke `compileJava` or the appropriate resolvable config and inspect results.
 
-### Lỗi 5 — Sửa project repositories cho plugin not found
+### Mistake 5 — Editing project repositories for a plugin not found error
 
-Plugin DSL cần đúng plugin resolution scope.
+The plugins DSL requires the right plugin resolution scope.
 
-**Sửa:** kiểm `pluginManagement.repositories` và plugin marker/ID/version.
+**Fix:** check `pluginManagement.repositories` and plugin marker/ID/version.
 
-### Lỗi 6 — Sửa pluginManagement cho library missing
+### Mistake 6 — Editing `pluginManagement` for a missing library
 
-Project `implementation` dùng project dependency repositories.
+Project `implementation` uses project dependency repositories.
 
-**Sửa:** `dependencyResolutionManagement.repositories` hoặc project `repositories`.
+**Fix:** check `dependencyResolutionManagement.repositories` or project `repositories`.
 
-### Lỗi 7 — IDE Offline Work bật mà cache thiếu
+### Mistake 7 — IDE Offline Work enabled with an incomplete cache
 
-Gradle không truy remote repository để lấy missing artifacts.
+Gradle will not access remote repositories for missing artifacts.
 
-**Sửa:** chuyển online, sync lại khi được phép, rồi thử offline sau cache warm.
+**Fix:** go online, re-sync when permitted, and test offline only after warming the cache.
 
-### Lỗi 8 — Nghĩ --refresh-dependencies luôn tải lại mọi JAR
+### Mistake 8 — Assuming `--refresh-dependencies` always re-downloads every JAR
 
-Gradle có revalidation/checksum để tránh download unchanged artifacts.
+Gradle uses revalidation/checksums to avoid downloading unchanged artifacts.
 
-**Sửa:** đọc logs và metadata state, không đo bằng số JAR download.
+**Fix:** read logs and metadata state rather than measuring by number of JAR downloads.
 
-### Lỗi 9 — Xóa ~/.gradle để sửa mọi lỗi
+### Mistake 9 — Deleting `~/.gradle` to fix every error
 
-Mất caches/distributions và không chữa repo/JDK config.
+Loses caches/distributions and does not repair repo or JDK configuration.
 
-**Sửa:** thu root-cause và targeted remediation.
+**Fix:** gather root-cause diagnostics and apply targeted remediation.
 
-### Lỗi 10 — Chỉ dùng --rerun-tasks cho stale dependency
+### Mistake 10 — Using `--rerun-tasks` alone for stale dependencies
 
-Rerun task actions không đồng nghĩa refresh module metadata.
+Rerunning task actions is not equivalent to refreshing module metadata.
 
-**Sửa:** xác định cần dependency refresh hay rebuild outputs.
+**Fix:** decide whether you need dependency refresh or rebuilding task outputs.
 
-### Lỗi 11 — Dùng --no-build-cache để thử offline
+### Mistake 11 — Using `--no-build-cache` to test offline behavior
 
-Build Cache khác dependency cache.
+The Build Cache is separate from the dependency cache.
 
-**Sửa:** dùng `--offline` cho dependency resolution test.
+**Fix:** use `--offline` to test dependency resolution behavior.
 
-### Lỗi 12 — Chỉ nhìn IDE Project SDK
+### Mistake 12 — Looking only at the IDE Project SDK
 
-Gradle JVM/toolchain có thể khác.
+Gradle JVM and toolchain can differ.
 
-**Sửa:** so Gradle JVM, Wrapper và `java.toolchain` riêng.
+**Fix:** compare Gradle JVM, Wrapper, and `java.toolchain` separately.
 
-### Lỗi 13 — IDE build pass, Gradle build fail
+### Mistake 13 — IDE build passes, Gradle build fails
 
-IDE native compiler có thể khác Gradle tasks.
+The IDE native compiler can differ from Gradle tasks.
 
-**Sửa:** delegate Build/Run/Test cho Gradle hoặc gọi CLI tasks rõ ràng để so sánh.
+**Fix:** delegate Build/Run/Test to Gradle or run CLI tasks explicitly to compare.
 
-### Lỗi 14 — Gradle CLI pass, IDE đỏ imports
+### Mistake 14 — Gradle CLI passes, IDE imports are red
 
-Có thể IDE model/index stale.
+The IDE model or index may be stale.
 
-**Sửa:** reload linked project, xem index/source sets, IDE logs trước khi xóa Gradle caches.
+**Fix:** reload the linked project and inspect index/source sets and IDE logs before deleting Gradle caches.
 
-### Lỗi 15 — Không có TEST-*.xml sau sync
+### Mistake 15 — No `TEST-*.xml` after sync
 
-Sync không mặc định chạy tests.
+Sync does not run tests by default.
 
-**Sửa:** chạy `test` và kiểm Gradle test report.
+**Fix:** run `test` and inspect the Gradle test report.
 
-### Lỗi 16 — No matching variant được coi là timeout
+### Mistake 16 — Treating "No matching variant" as a timeout
 
-Variant attributes incompatible, không nhất thiết network issue.
+Variant attributes are incompatible, not necessarily a network issue.
 
-**Sửa:** đọc requested usage/JVM attributes/publisher metadata.
+**Fix:** inspect requested usage, JVM attributes, and publisher metadata.
 
-### Lỗi 17 — sources.jar thiếu làm tưởng compile fail
+### Mistake 17 — Assuming missing `sources.jar` failed compilation
 
-Sources attachments phục vụ IDE navigation.
+Source attachments serve IDE navigation.
 
-**Sửa:** phân biệt warnings/source-download với `compileJava` result.
+**Fix:** distinguish warnings/source-download messages from the `compileJava` result.
 
-### Lỗi 18 — 401/403 bị xử lý bằng Maven version upgrade
+### Mistake 18 — Trying a Maven version upgrade for HTTP 401/403
 
-Thường là auth/permission issue.
+This is typically an authentication or permission issue.
 
-**Sửa:** credentials/CI scope/Repo URL; không in secret.
+**Fix:** check credentials, CI scope, and Repo URL without printing secrets.
 
-### Lỗi 19 — Tắt TLS validation để sync qua proxy
+### Mistake 19 — Disabling TLS validation to sync through a proxy
 
-Tạo rủi ro supply-chain.
+Creates supply-chain risk.
 
-**Sửa:** cấu hình proxy/truststore/certificates đúng chính sách.
+**Fix:** configure proxy, truststore, and certificates per policy.
 
-### Lỗi 20 — Tăng Gradle Daemon Xmx để giải quyết slow repository
+### Mistake 20 — Increasing Gradle Daemon Xmx to solve slow repositories
 
-Bottleneck có thể network.
+The bottleneck may be network I/O.
 
-**Sửa:** đo timing/HTTP metadata requests và memory/GC riêng.
+**Fix:** measure timing, HTTP metadata requests, and memory/GC separately.
 
-### Lỗi 21 — Repo chậm vì dynamic versions
+### Mistake 21 — Slow repos due to dynamic versions
 
-Short TTL/dynamic `1.+` có thể gây nhiều remote checks.
+Short TTLs or dynamic `1.+` can cause frequent remote checks.
 
-**Sửa:** pin fixed versions/locks và TTL có lý do.
+**Fix:** pin fixed versions/locks and use intentional TTLs.
 
-### Lỗi 22 — mavenLocal() che dependency từ CI
+### Mistake 22 — `mavenLocal()` shadowing CI dependencies
 
-Local artifact có thể khác central registry.
+Local artifacts can differ from the central registry.
 
-**Sửa:** bỏ mavenLocal mặc định hoặc giới hạn theo workflow.
+**Fix:** remove `mavenLocal()` by default or scope it tightly per workflow.
 
-### Lỗi 23 — FAIL_ON_PROJECT_REPOS bị hiểu là network failure
+### Mistake 23 — Mistaking `FAIL_ON_PROJECT_REPOS` for a network failure
 
-Settings policy cấm project repositories.
+Settings policy forbids project-level repositories.
 
-**Sửa:** centralize đúng và kiểm dòng `repositoriesMode`.
+**Fix:** centralize repositories properly and check the `repositoriesMode` line.
 
-### Lỗi 24 — Chạy dependencies report cho sai config
+### Mistake 24 — Running `dependencies` report on the wrong configuration
 
-`testRuntimeClasspath` khác `compileClasspath`.
+`testRuntimeClasspath` differs from `compileClasspath`.
 
-**Sửa:** đọc error configuration và chọn đúng report target.
+**Fix:** read the configuration named in the error and target that configuration.
 
-### Lỗi 25 — Dùng --dry-run để chứng minh test pass
+### Mistake 25 — Using `--dry-run` to claim tests pass
 
-Dry-run không execute test task action.
+Dry-run does not execute test task actions.
 
-**Sửa:** chạy `test` thật và xem report.
+**Fix:** run `test` for real and check the report.
 
-### Lỗi 26 — Không so Gradle User Home của IDE và terminal
+### Mistake 26 — Not comparing IDE vs. terminal Gradle User Home
 
-Hai môi trường có caches/JDK/config khác.
+The two environments can have different caches, JDKs, and configs.
 
-**Sửa:** xem Gradle settings, IDE gradle user home, môi trường shell.
+**Fix:** check Gradle settings, IDE gradle user home, and shell environment.
 
-### Lỗi 27 — Gradle Wrapper download fail bị quy cho Maven Central
+### Mistake 27 — Blaming Maven Central for a Gradle Wrapper download failure
 
-Hai loại download khác nhau.
+They are two distinct download mechanisms.
 
-**Sửa:** kiểm `gradle-wrapper.properties` distribution URL và proxy/TLS.
+**Fix:** check `gradle-wrapper.properties` distribution URL and proxy/TLS.
 
-### Lỗi 28 — Sync chậm vì build script tự gọi HTTP trong configuration
+### Mistake 28 — Slow sync due to build script making HTTP calls during configuration
 
-Không phải repository dependency resolution.
+Not repository dependency resolution.
 
-**Sửa:** loại eager network I/O; defer work vào task được khai inputs/outputs.
+**Fix:** eliminate eager network I/O; defer work into tasks with declared inputs/outputs.
 
-### Lỗi 29 — Generated source chỉ có sau task nhưng IDE không nhận
+### Mistake 29 — Generated sources exist after a task yet the IDE misses them
 
-Project model không biết output/generated source roots.
+The project model is unaware of output/generated source roots.
 
-**Sửa:** dùng Gradle Provider/task output wiring và IDE plugin integration đúng, không copy generated files thủ công.
+**Fix:** use proper Gradle Provider/task output wiring and IDE plugin integration rather than copying generated files manually.
 
-### Lỗi 30 — Tự thêm classpath JAR vào IDE Project Structure
+### Mistake 30 — Manually adding classpath JARs in IDE Project Structure
 
-Gradle reload có thể ghi đè IDE-only dependency.
+Gradle reload can overwrite IDE-only dependencies.
 
-**Sửa:** khai trong Gradle source of truth.
+**Fix:** declare them in the Gradle source of truth.
 
-### Lỗi 31 — Sync toàn multi-project bị hiểu là build tất cả modules
+### Mistake 31 — Mistaking full multi-project sync for building all modules
 
-Import toàn model không đồng nghĩa compile/test tất cả.
+Importing the entire model does not mean compiling/testing everything.
 
-**Sửa:** quan sát task execution paths và output artifacts.
+**Fix:** inspect executed task paths and output artifacts.
 
-### Lỗi 32 — Thay đổi library version mà IDE vẫn hiển thị code cũ
+### Mistake 32 — Changing library version while the IDE still shows old code
 
-Có thể Gradle cache, IDE index/model stale hoặc version selection via constraints.
+Could be Gradle cache, stale IDE index/model, or version selection via constraints.
 
-**Sửa:** `dependencyInsight`, reload project, refresh dependency khi có cơ sở, kiểm actual resolved artifact.
+**Fix:** run `dependencyInsight`, reload the project, refresh dependencies if warranted, and check the actual resolved artifact.
 
-## 25. Bài tập tự kiểm tra có đáp án
+## 25. Self-Check Exercises with Answers
 
-### Bài 1 — Sync thành công, chưa có App.class
+### Exercise 1 — Sync succeeded, no `App.class` yet
 
-**Hỏi:** Đó là lỗi?
+**Question:** Is that an error?
 
-**Đáp:** Không. Sync không mặc định compile source; chạy `compileJava` để tạo classfile.
+**Answer:** No. Sync does not compile sources by default; run `compileJava` to produce classfiles.
 
-### Bài 2 — Tải Commons Lang trong sync
+### Exercise 2 — Commons Lang downloaded during sync
 
-**Hỏi:** Có nghĩa main đã chạy?
+**Question:** Does that mean `main` executed?
 
-**Đáp:** Không. IDE có thể resolve compile/runtime classpath mà chưa chạy `run`.
+**Answer:** No. The IDE can resolve compile/runtime classpaths without running `run`.
 
-### Bài 3 — Tooling API chỉ query model?
+### Exercise 3 — Does the Tooling API only query models?
 
-**Hỏi:** Có thể schedule tasks không?
+**Question:** Can it schedule tasks?
 
-**Đáp:** Có. Tooling API hỗ trợ cả model query và task execution, và build action có thể yêu cầu preparatory tasks.
+**Answer:** Yes. The Tooling API supports both model queries and task execution, and build actions can request preparatory tasks.
 
-### Bài 4 — Plugin not found
+### Exercise 4 — Plugin not found
 
-**Hỏi:** Kiểm repositories nào?
+**Question:** Which repositories should you check?
 
-**Đáp:** `pluginManagement.repositories`.
+**Answer:** `pluginManagement.repositories`.
 
-### Bài 5 — implementation dependency missing
+### Exercise 5 — Missing `implementation` dependency
 
-**Hỏi:** Kiểm repositories nào?
+**Question:** Which repositories should you check?
 
-**Đáp:** Project dependency repositories từ `dependencyResolutionManagement` hoặc project `repositories` tùy policy.
+**Answer:** Project dependency repositories from `dependencyResolutionManagement` or project `repositories` depending on policy.
 
-### Bài 6 — Offline compile lần đầu
+### Exercise 6 — First-time offline compile
 
-**Hỏi:** Nếu Maven artifacts chưa cache?
+**Question:** What if Maven artifacts are not cached?
 
-**Đáp:** Có thể fail vì Gradle không truy mạng để tải missing dependency.
+**Answer:** It will fail because Gradle cannot access the network to download the missing dependency.
 
-### Bài 7 — Refresh Dependencies
+### Exercise 7 — Refresh Dependencies
 
-**Hỏi:** Luôn download lại JAR bytes?
+**Question:** Does it always re-download JAR bytes?
 
-**Đáp:** Không. Gradle revalidates và có thể dùng checksums/HTTP cache semantics để tránh tải bytes không đổi.
+**Answer:** No. Gradle revalidates and can use checksums and HTTP cache semantics to avoid downloading unchanged bytes.
 
-### Bài 8 — Run tasks không cùng nghĩa sync
+### Exercise 8 — Running tasks differs from sync
 
-**Hỏi:** Lệnh nào chạy app main trong lab?
+**Question:** Which command runs the app main in the lab?
 
-**Đáp:**
+**Answer:**
 
 ~~~bash
 gradle run --quiet
@@ -1842,11 +1842,11 @@ Stdout:
 SYNC_DEMO=GRADLE SYNC
 ~~~
 
-### Bài 9 — Task action marker
+### Exercise 9 — Task action marker
 
-**Hỏi:** Cần lệnh nào để thấy marker?
+**Question:** Which command reveals the marker?
 
-**Đáp:**
+**Answer:**
 
 ~~~bash
 gradle probeTaskExecution --quiet
@@ -1858,151 +1858,151 @@ Stdout:
 TASK_ACTION_MARKER=YES
 ~~~
 
-### Bài 10 — Configuration marker
+### Exercise 10 — Configuration marker
 
-**Hỏi:** Dùng property nào?
+**Question:** Which property is used?
 
-**Đáp:** `-PtraceConfiguration=true`, ví dụ `gradle -PtraceConfiguration=true help --no-configuration-cache`.
+**Answer:** `-PtraceConfiguration=true`, e.g., `gradle -PtraceConfiguration=true help --no-configuration-cache`.
 
-### Bài 11 — Không dùng Gradle
+### Exercise 11 — Without Gradle
 
-**Hỏi:** StandaloneProbe in gì?
+**Question:** What does `StandaloneProbe` print?
 
-**Đáp:**
+**Answer:**
 
 ~~~text
 STANDALONE_JAVA_MAIN=YES
 ~~~
 
-khi chạy bằng `javac --release 17` và `java -cp manual-out dev.example.sync.StandaloneProbe`.
+when compiled and run via `javac --release 17` and `java -cp manual-out dev.example.sync.StandaloneProbe`.
 
-### Bài 12 — dependencies report
+### Exercise 12 — `dependencies` report
 
-**Hỏi:** Có phải một Gradle task thực thi?
+**Question:** Is it an executed Gradle task?
 
-**Đáp:** Có, `dependencies` là reporting task. Nó không compile application theo mặc định.
+**Answer:** Yes, `dependencies` is a reporting task. It does not compile the application by default.
 
-### Bài 13 — IDE Build Project
+### Exercise 13 — IDE Build Project
 
-**Hỏi:** Luôn gọi `:build` của Gradle?
+**Question:** Does it always invoke Gradle `:build`?
 
-**Đáp:** Không. Phụ thuộc IDE build delegation settings; IDE native compiler có thể được dùng.
+**Answer:** No. It depends on IDE build delegation settings; the IDE native compiler may be used.
 
-### Bài 14 — Lỗi No matching variant
+### Exercise 14 — `No matching variant` error
 
-**Hỏi:** Có tự hết bằng --refresh-dependencies?
+**Question:** Will `--refresh-dependencies` fix it automatically?
 
-**Đáp:** Không nếu producer/consumer variants thật sự không tương thích; phải sửa attributes/versions/variants.
+**Answer:** No, if producer and consumer variants are genuinely incompatible; attributes, versions, or variants must be fixed.
 
-### Bài 15 — Dynamic version
+### Exercise 15 — Dynamic version
 
-**Hỏi:** `1.+` có dễ tạo metadata refresh hơn fixed version?
+**Question:** Is `1.+` more likely to cause metadata refreshes than a fixed version?
 
-**Đáp:** Có, theo TTL và repository state; nên pin/lock versions cho reproducibility.
+**Answer:** Yes, depending on TTL and repository state; pin/lock versions for reproducibility.
 
-### Bài 16 — Configuration Cache
+### Exercise 16 — Configuration Cache
 
-**Hỏi:** Không thấy configuration marker có chứng minh không sync?
+**Question:** Does not seeing the configuration marker prove sync didn't run?
 
-**Đáp:** Không. Configuration Cache có thể reuse model, hoặc marker bị disable/filtered; cần quan sát đúng logs.
+**Answer:** No. The Configuration Cache may reuse the model, or the marker may be disabled/filtered; inspect the proper logs.
 
-### Bài 17 — Sync riêng module
+### Exercise 17 — Syncing a single module
 
-**Hỏi:** IDE thường nhập một module hay toàn linked Gradle project?
+**Question:** Does the IDE typically import one module or the whole linked Gradle project?
 
-**Đáp:** IntelliJ IDEA thường reload toàn linked project graph, gồm modules/dependencies, không mặc định compile mọi module.
+**Answer:** IntelliJ IDEA typically reloads the entire linked project graph, including modules and dependencies, without compiling every module by default.
 
-### Bài 18 — Java toolchain
+### Exercise 18 — Java toolchain
 
-**Hỏi:** `java.toolchain=17` có ép IDE Gradle Daemon dùng JDK17?
+**Question:** Does `java.toolchain=17` force the IDE Gradle Daemon to run on JDK 17?
 
-**Đáp:** Không. Gradle JVM và project toolchain là settings khác nhau.
+**Answer:** No. Gradle JVM and project toolchain are separate settings.
 
-### Bài 19 — testRuntimeClasspath
+### Exercise 19 — `testRuntimeClasspath`
 
-**Hỏi:** Vì sao compile main pass nhưng test resolve fail?
+**Question:** Why can main compilation pass while test resolution fails?
 
-**Đáp:** Test runtime có dependencies/variants khác, ví dụ JUnit engine/launcher còn thiếu.
+**Answer:** Test runtime has different dependencies/variants, such as a missing JUnit engine or launcher.
 
-### Bài 20 — --stop
+### Exercise 20 — `--stop`
 
-**Hỏi:** Dừng Daemon có xóa Maven dependency cache?
+**Question:** Does stopping the Daemon clear the Maven dependency cache?
 
-**Đáp:** Không.
+**Answer:** No.
 
-### Bài 21 — --no-build-cache
+### Exercise 21 — `--no-build-cache`
 
-**Hỏi:** Có vô hiệu Gradle external module cache?
+**Question:** Does it disable the Gradle external module cache?
 
-**Đáp:** Không; nó tắt task output Build Cache.
+**Answer:** No; it disables the task output Build Cache.
 
-### Bài 22 — sources.jar
+### Exercise 22 — `sources.jar`
 
-**Hỏi:** Không tải được source attachment có nhất thiết làm Java compile fail?
+**Question:** Does failing to download a source attachment necessarily fail Java compilation?
 
-**Đáp:** Không nếu binary artifact đã có và IDE chỉ thiếu sources để navigation.
+**Answer:** No, if the binary artifact is already available and the IDE only lacks sources for navigation.
 
-### Bài 23 — HTTP 401
+### Exercise 23 — HTTP 401
 
-**Hỏi:** Nên thử sửa Java source trước?
+**Question:** Should you try editing Java source files first?
 
-**Đáp:** Không. Xác minh repository credentials/authorization và Gradle proxy settings.
+**Answer:** No. Verify repository credentials/authorization and Gradle proxy settings.
 
-### Bài 24 — Jar từ lab
+### Exercise 24 — Lab JAR
 
-**Hỏi:** Có thể chạy project JAR với `java -jar` mặc định không?
+**Question:** Can you run the project JAR with `java -jar` by default?
 
-**Đáp:** Không được giả định; thường thiếu Main-Class/embedded external dependencies. `gradle run` cấu hình runtime classpath phù hợp.
+**Answer:** Do not assume so; it usually lacks a Main-Class and embedded external dependencies. `gradle run` sets up the proper runtime classpath.
 
-### Bài 25 — IDE index còn chạy sau sync
+### Exercise 25 — IDE index still running after sync
 
-**Hỏi:** Có nghĩa Gradle task tiếp tục?
+**Question:** Does that mean a Gradle task is still executing?
 
-**Đáp:** Không nhất thiết. IDE index là bước riêng và có thể tiếp tục sau khi Tooling API model import kết thúc.
+**Answer:** Not necessarily. IDE indexing is a separate step and can continue after Tooling API model import finishes.
 
-## 26. Checklist dành cho người review và người trực support
+## 26. Checklist for Reviewers and Support Engineers
 
-| Câu hỏi | Điều kiện đạt |
+| Question | Passing Condition |
 | --- | --- |
-| Loại thao tác | Phân biệt Sync/Reload, Build, Run, Test, Indexing |
-| Gradle distribution | IDE/CLI/CI dùng Wrapper version nhất quán khi phù hợp |
-| Gradle JVM | IDE JVM chạy Gradle được hỗ trợ, không nhầm Java toolchain |
-| Repositories | Plugin và project dependency scopes khai đúng |
-| Dependency coordinates | GAV/version có thật, không dynamic tùy tiện |
-| Resolution | Xem đúng compile/runtime/test configuration |
-| Plugin downloads | Đúng plugin marker/repository/version |
-| Library downloads | Metadata/JAR và Maven Central/corporate repo hoạt động |
-| Offline | Offline Work/`--offline` chỉ khi cache đã đủ |
-| Refresh | `--refresh-dependencies` dùng đúng lý do; không giả định re-download all |
-| Task execution | Dựa trên task paths/outcomes, không dựa progress spinner |
-| IDE delegation | Biết Build/Run/Test do Gradle hay IDE compiler |
-| Model import | Tooling API có thể query models/chạy preparatory tasks |
-| Test correctness | Có `test` execution/report; sync pass không thay test pass |
-| IDE indexes | Source roots/libraries/index nhận đúng Gradle model |
-| Multi-project | Project graph, included builds và configurations được phân biệt |
-| Performance | Tránh eager plugin resolution/network I/O trong configuration |
-| Cache | Phân biệt dependency/Build/Configuration/IDE/Wrapper caches |
-| Security | Không log/upload secrets; kiểm repository TLS và trust |
-| Troubleshooting | Có error message, config name, Gradle/JDK versions, minimal repro |
-| CI parity | CLI tasks có thể build độc lập với IDE model import |
+| Operation type | Distinguishes Sync/Reload, Build, Run, Test, and Indexing |
+| Gradle distribution | IDE/CLI/CI use a consistent Wrapper version where appropriate |
+| Gradle JVM | IDE JVM running Gradle is supported and not confused with Java toolchain |
+| Repositories | Plugin and project dependency scopes declared accurately |
+| Dependency coordinates | Valid GAV/version, no arbitrary dynamic versions |
+| Resolution | Inspects the proper compile/runtime/test configuration |
+| Plugin downloads | Valid plugin marker/repository/version |
+| Library downloads | Metadata/JAR and Maven Central/corporate repo functioning |
+| Offline | Offline Work/`--offline` used only when cache is populated |
+| Refresh | `--refresh-dependencies` used with valid cause; does not assume full re-download |
+| Task execution | Verified via task paths/outcomes, not progress spinners |
+| IDE delegation | Knows whether Build/Run/Test uses Gradle or IDE compiler |
+| Model import | Understands Tooling API can query models and run preparatory tasks |
+| Test correctness | Has `test` execution/report; passing sync does not replace passing tests |
+| IDE indexes | Source roots/libraries/index match the Gradle model |
+| Multi-project | Project graph, included builds, and configurations properly distinguished |
+| Performance | Avoids eager plugin resolution / network I/O in configuration |
+| Caches | Distinguishes dependency/Build/Configuration/IDE/Wrapper caches |
+| Security | No logged/uploaded secrets; checks repository TLS and trust |
+| Troubleshooting | Captures error message, config name, Gradle/JDK versions, minimal repro |
+| CI parity | CLI tasks can build independently of IDE model import |
 
-**Kết luận:** **Gradle sync** chủ yếu là thao tác **IDE nhập/đồng bộ mô hình dự án qua Tooling API**; **dependency resolution** là việc Gradle chọn phiên bản/variant và lấy metadata/artifacts khi cần; còn **task execution** là việc Gradle chạy actions của tasks được yêu cầu. Ba hoạt động có thể xảy ra trong cùng invocation, nhưng không đồng nghĩa nhau. Sync có thể tải libraries mà không compile; một số IDE/plugin import còn có preparatory tasks. Để chẩn đoán chính xác, hãy xác định **thao tác nào được yêu cầu, configuration nào được resolve, task path nào thực thi, Gradle JVM/repository nào được dùng và output artifact nào thật sự được tạo**, rồi mới chỉnh đúng tầng.
+**Conclusion:** **Gradle sync** is primarily the operation where **the IDE imports/synchronizes the project model via the Tooling API**; **dependency resolution** is Gradle selecting versions/variants and fetching metadata/artifacts when needed; and **task execution** is Gradle executing the actions of requested tasks. All three activities can occur within a single invocation, yet they are not synonymous. Sync can download libraries without compiling; some IDE/plugin imports also trigger preparatory tasks. To diagnose accurately, determine **which operation was requested, which configuration was resolved, which task path executed, which Gradle JVM/repository was used, and which output artifacts were actually produced** before adjusting the corresponding layer.
 
-## 27. Tài liệu tham khảo chính thức
+## 27. Official References
 
-- [Gradle — Tooling API](https://docs.gradle.org/current/userguide/tooling_api.html) — model query, task execution, build actions/forTasks và IDE integration.
-- [Gradle — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html) — initialization, configuration và task execution.
-- [Gradle — Dependency Management Basics](https://docs.gradle.org/current/userguide/dependency_management_basics.html) — declarations/configurations/resolution.
-- [Gradle — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html) — Gradle User Home cache, offline mode, refresh-dependencies, changing/dynamic TTL và repository stickiness.
-- [Gradle — Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories_adv.html) — plugin vs project repositories.
-- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html) — dependencyResolutionManagement/repositoriesMode/credential safety.
-- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html) — dependencies và dependencyInsight.
-- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html) — --offline, --refresh-dependencies, --dry-run, --rerun-tasks và --info.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) — project compilation toolchain vs Gradle runtime JVM.
-- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — JDK/Gradle releases compatibility.
+- [Gradle — Tooling API](https://docs.gradle.org/current/userguide/tooling_api.html) — model queries, task execution, build actions/`forTasks`, and IDE integration.
+- [Gradle — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html) — initialization, configuration, and task execution.
+- [Gradle — Dependency Management Basics](https://docs.gradle.org/current/userguide/dependency_management_basics.html) — declarations, configurations, and resolution.
+- [Gradle — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html) — Gradle User Home cache, offline mode, refresh-dependencies, changing/dynamic TTL, and repository stickiness.
+- [Gradle — Declaring Repositories](https://docs.gradle.org/current/userguide/declaring_repositories_adv.html) — plugin vs. project repositories.
+- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html) — `dependencyResolutionManagement`/`repositoriesMode`/credential safety.
+- [Gradle — Viewing Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html) — `dependencies` and `dependencyInsight`.
+- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html) — `--offline`, `--refresh-dependencies`, `--dry-run`, `--rerun-tasks`, and `--info`.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) — project compilation toolchain vs. Gradle runtime JVM.
+- [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — JDK/Gradle release compatibility.
 - [Gradle — Best Practices for Performance](https://docs.gradle.org/current/userguide/performance.html) — configuration/cache/task graph performance.
 - [IntelliJ IDEA — Gradle projects](https://www.jetbrains.com/help/idea/work-with-gradle-projects.html) — link/reload Gradle project, synchronize modules/dependencies.
-- [IntelliJ IDEA — Build tool window](https://www.jetbrains.com/help/idea/build-sync-tool-window.html) — Sync tab vs Build Output.
-- [IntelliJ IDEA — Gradle tasks](https://www.jetbrains.com/help/idea/work-with-gradle-tasks.html) — Gradle tool window, Tasks Activation và Before Build/After Sync hooks.
+- [IntelliJ IDEA — Build tool window](https://www.jetbrains.com/help/idea/build-sync-tool-window.html) — Sync tab vs. Build Output.
+- [IntelliJ IDEA — Gradle tasks](https://www.jetbrains.com/help/idea/work-with-gradle-tasks.html) — Gradle tool window, Tasks Activation, and Before Build/After Sync hooks.
 - [IntelliJ IDEA — Gradle build and run](https://www.jetbrains.com/help/idea/gradle.html) — Gradle JVM, build/run delegation, IDE Gradle settings.
-- [Maven Central — Apache Commons Lang 3.17.0](https://central.sonatype.com/artifact/org.apache.commons/commons-lang3/3.17.0) — library dependency used in Java17 lab.
+- [Maven Central — Apache Commons Lang 3.17.0](https://central.sonatype.com/artifact/org.apache.commons/commons-lang3/3.17.0) — library dependency used in the Java 17 lab.

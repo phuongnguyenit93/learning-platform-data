@@ -1,104 +1,104 @@
-# Bộ nhớ đệm kết quả
+# Result Caching
 
-Trong quá trình biên dịch và thông dịch một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL), nhiều phép tính có thể được thực hiện lặp lại với cùng đầu vào. Compiler có thể phải phân tích lại một module không thay đổi; bộ kiểm tra kiểu có thể suy luận lại kiểu của cùng một biểu thức; interpreter có thể đánh giá nhiều lần một biểu thức thuần; hệ thống quy tắc có thể tính lại một quyết định từ cùng dữ liệu và cùng chính sách. Nếu kết quả trước đó vẫn còn hợp lệ, hệ thống có thể lưu và dùng lại thay vì thực hiện lại toàn bộ công việc.
+During the compilation and interpretation of a Domain-Specific Language (DSL), many computations can be performed repeatedly on identical inputs. A compiler may need to re-parse an unchanged module; a type checker may re-infer the type of the same expression; an interpreter may repeatedly evaluate a pure expression; a rule engine may recompute a decision from the same data and policy. If an earlier result remains valid, the system can store and reuse it instead of repeating all the work.
 
-**Bộ nhớ đệm kết quả** (*result caching*) là kỹ thuật lưu kết quả của một phép xử lý cùng với thông tin đủ để xác định khi nào có thể sử dụng lại kết quả đó. Khi một yêu cầu mới có cùng đầu vào hiệu lực và các phụ thuộc liên quan chưa thay đổi, hệ thống lấy kết quả từ cache. Khi đầu vào hoặc một phụ thuộc thay đổi, kết quả cũ phải được bỏ qua, làm mới hoặc tính lại.
+**Result caching** is the technique of storing the outcome of a processing operation together with enough information to determine when that result can be reused. When a new request arrives with the same effective inputs and none of the relevant dependencies have changed, the system retrieves the result from the cache. When an input or dependency changes, the stale result must be skipped, refreshed, or recomputed.
 
-Ví dụ, một DSL mô tả chính sách phê duyệt đơn hàng có thể tính:
+For example, a DSL describing an order approval policy might evaluate:
 
 ~~~text
 decision = evaluate OrderApproval(order, policyVersion = "v4");
 ~~~
 
-Nếu `evaluate` chỉ phụ thuộc vào nội dung đơn hàng, phiên bản chính sách `v4`, cấu hình và các dữ liệu đã được cố định, hệ thống có thể lưu quyết định cho một khóa đầu vào xác định. Lần sau, khi cùng đơn hàng và cùng các phụ thuộc được đánh giá, cache có thể trả lại quyết định đã lưu. Nhưng nếu trạng thái khách hàng, quyền người dùng hoặc bảng rủi ro đã thay đổi mà không được đưa vào khóa cache hoặc cơ chế invalidation, kết quả cũ có thể trở nên sai.
+If `evaluate` depends solely on the order contents, policy version `v4`, configuration, and pinned data, the system can store the decision for a specific input key. Next time the same order and identical dependencies are evaluated, the cache can return the stored decision. However, if customer status, user permissions, or risk tables have changed without being reflected in the cache key or invalidation mechanism, the cached result can become wrong.
 
-Do đó, result caching không đơn giản là lưu một giá trị vào map. Thiết kế phải xác định chính xác kết quả nào được cache, đầu vào nào quyết định kết quả, phụ thuộc nào có thể làm kết quả mất hiệu lực, thời gian lưu giữ, phạm vi chia sẻ và cách xử lý khi nhiều yêu cầu cùng truy cập. Cache chỉ an toàn khi hệ thống có thể chứng minh rằng kết quả được tái sử dụng vẫn tương đương với kết quả tính mới theo ngữ nghĩa DSL.
+Therefore, result caching is not simply putting a value into a map. The design must specify precisely which results are cached, which inputs determine the result, which dependencies can invalidate it, retention duration, sharing scope, and how concurrent requests are handled. A cache is safe only when the system can prove that a reused result is equivalent to a freshly computed one under DSL semantics.
 
-## 1. Bộ nhớ đệm kết quả là gì?
+## 1. What Is Result Caching?
 
-Một cache là vùng lưu trữ kết quả đã tính trước để phục vụ yêu cầu sau. Cache thường được tổ chức dưới dạng ánh xạ từ khóa (*cache key*) sang giá trị (*cached value*):
+A cache is a storage area holding precomputed results to serve future requests. Caches are typically organized as a mapping from a key (*cache key*) to a value (*cached value*):
 
 ~~~text
 cache[key] = result
 ~~~
 
-Khi có yêu cầu:
+When a request arrives:
 
-1. Hệ thống xác định đầu vào hiệu lực của phép xử lý.
-2. Tạo cache key từ đầu vào và các phụ thuộc cần thiết.
-3. Tìm key trong cache.
-4. Nếu tìm thấy kết quả còn hợp lệ, trả kết quả đã lưu (*cache hit*).
-5. Nếu không tìm thấy hoặc kết quả hết hiệu lực, tính lại (*cache miss*), lưu kết quả mới rồi trả về.
+1. The system identifies the effective inputs of the operation.
+2. Constructs a cache key from the inputs and necessary dependencies.
+3. Looks up the key in the cache.
+4. If a still-valid result is found, returns the stored result (*cache hit*).
+5. If missing or expired/invalidated, recomputes (*cache miss*), stores the new result, and returns it.
 
-### Cache hit và cache miss
+### Cache Hit and Cache Miss
 
-- **Cache hit:** khóa được tìm thấy và kết quả thỏa điều kiện sử dụng lại.
-- **Cache miss:** không có kết quả phù hợp, kết quả đã hết hạn hoặc không thể xác minh tính hợp lệ.
-- **Cache invalidation:** đánh dấu hoặc loại bỏ kết quả không còn đáng tin cậy do phụ thuộc thay đổi.
-- **Cache eviction:** loại bỏ một mục để giải phóng dung lượng, thường theo chính sách LRU, LFU hoặc giới hạn bộ nhớ.
+- **Cache hit:** the key is found and the result satisfies reuse conditions.
+- **Cache miss:** no matching entry exists, the entry expired, or validity cannot be verified.
+- **Cache invalidation:** marking or removing results that are no longer trustworthy because a dependency changed.
+- **Cache eviction:** removing an entry to free capacity, usually under LRU, LFU, or memory limits.
 
-Cache hit chỉ là một sự kiện tra cứu thành công; nó không tự chứng minh kết quả đúng. Tính đúng đắn đến từ thiết kế khóa, dependency tracking và quy tắc invalidation.
+A cache hit is merely a successful lookup event; it does not by itself prove the result is right. Correctness comes from key design, dependency tracking, and invalidation rules.
 
-### Ví dụ đơn giản
+### Simple Example
 
-Giả sử compiler tính bảng symbol của một module từ nội dung nguồn:
+Suppose a compiler builds a module's symbol table from its source content:
 
 ~~~text
 symbolTable = buildSymbolTable(moduleSource);
 ~~~
 
-Nếu nội dung nguồn và các tùy chọn ảnh hưởng đến cách thu thập khai báo không đổi, có thể dùng lại symbol table. Nếu module thay đổi khai báo public, module phụ thuộc có thể cần được phân tích lại dù nội dung của chúng không đổi.
+If source content and options affecting declaration collection are unchanged, the symbol table can be reused. If the module modifies a public declaration, dependent modules may need reanalysis even if their own source text did not change.
 
-## 2. Vì sao compiler và interpreter cần cache?
+## 2. Why Do Compilers and Interpreters Need Caching?
 
-### Tránh tính toán lặp lại
+### Avoiding Redundant Computation
 
-Một biểu thức thuần có thể được đánh giá nhiều lần với cùng đối số. Một module không đổi có thể được build trong nhiều lần chạy. Một grammar hoặc schema có thể được tải lại trong nhiều phiên thực thi. Cache giúp tránh lặp lại những công việc có kết quả ổn định.
+A pure expression may be evaluated multiple times with identical arguments. An unchanged module may be built across many runs. A grammar or schema may be loaded across many execution sessions. Caching avoids repeating work whose output is stable.
 
-### Tăng tốc biên dịch gia tăng
+### Speeding Up Incremental Compilation
 
-Trong dự án DSL gồm nhiều module, một thay đổi nhỏ thường chỉ ảnh hưởng đến một phần dependency graph. Nếu các module khác không thay đổi và phụ thuộc của chúng vẫn hợp lệ, compiler có thể tái sử dụng artifact hoặc kết quả phân tích trước đó.
+In multi-module DSL projects, a small edit typically affects only part of the dependency graph. If other modules remain unchanged and their dependencies remain valid, the compiler can reuse earlier artifacts or analysis results.
 
-### Giảm độ trễ khi chạy
+### Reducing Runtime Latency
 
-Interpreter có thể cache kết quả của biểu thức, truy vấn hoặc quy tắc được gọi thường xuyên. Hệ thống workflow có thể cache metadata của policy đã compile. Các lần gọi sau có thể bỏ qua bước khởi tạo hoặc tính toán tốn kém.
+An interpreter can cache results of frequently invoked expressions, queries, or rules. A workflow engine can cache compiled policy metadata. Subsequent calls can skip initialization or expensive computations.
 
-### Giảm tải cho tài nguyên bên ngoài
+### Reducing Load on External Resources
 
-Một số DSL đọc schema, catalog, bảng cấu hình hoặc metadata từ dịch vụ. Cache có thể giảm số lần truy vấn và cải thiện khả năng hoạt động khi dịch vụ chậm. Tuy nhiên, cache không được che giấu thay đổi dữ liệu nếu nghiệp vụ yêu cầu đọc giá trị mới nhất.
+Some DSLs read schemas, catalogs, configuration tables, or metadata from external services. Caching reduces query counts and improves resilience when services are slow. However, caching must never mask data changes when business logic requires reading the latest value.
 
-### Tăng khả năng tái lập
+### Improving Reproducibility
 
-Cache theo nội dung và phiên bản có thể giúp nhận diện artifact nào được tạo từ đầu vào nào. Khi build có tính tái lập, hệ thống có thể chia sẻ artifact giữa máy phát triển, CI và môi trường build khác.
+Content- and version-based caching helps identify which artifact was built from which inputs. When builds are reproducible, teams can share artifacts across developer machines, CI, and other build environments.
 
-## 3. Phân biệt các loại cache trong pipeline DSL
+## 3. Distinguishing Cache Types in a DSL Pipeline
 
-Từ “result cache” có thể chỉ nhiều tầng khác nhau. Cần phân biệt chúng vì đầu vào, giá trị lưu và quy tắc invalidation không giống nhau.
+The term "result cache" can refer to multiple distinct layers. Distinguish them because their inputs, stored values, and invalidation rules differ.
 
-| Loại cache | Kết quả được lưu | Ví dụ |
+| Cache Type | Stored Result | Example |
 |---|---|---|
-| Source/read cache | Nội dung nguồn đã đọc hoặc giải mã | Buffer UTF-8 đã giải mã thành `SourceText`. |
-| Lexical cache | Token và lexical state | Token stream của module không đổi. |
-| Parse cache | CST/AST hoặc parse fragment | Cây cú pháp của một file theo grammar version. |
-| Semantic cache | Symbol table, kiểu, kết quả phân giải | Kiểu đã suy luận của biểu thức thuần. |
-| Compilation cache | IR hoặc artifact đã biên dịch | Bytecode hoặc mã đích của module. |
-| Query/result cache | Kết quả truy vấn hoặc đánh giá quy tắc | Danh sách đối tượng thỏa điều kiện. |
-| Runtime memoization | Kết quả lời gọi hàm thuần | `calculateTax(rate, amount)`. |
-| Metadata cache | Thông tin phụ trợ | Module graph, schema đã tải hoặc capability metadata. |
+| Source/read cache | Read or decoded source text | UTF-8 buffer decoded into `SourceText`. |
+| Lexical cache | Tokens and lexical state | Token stream of an unchanged module. |
+| Parse cache | CST/AST or parse fragments | Syntax tree of a file under a grammar version. |
+| Semantic cache | Symbol tables, types, resolution results | Inferred type of a pure expression. |
+| Compilation cache | IR or compiled artifacts | Bytecode or target code of a module. |
+| Query/result cache | Query results or rule evaluation outcomes | List of objects matching a predicate. |
+| Runtime memoization | Pure function call results | `calculateTax(rate, amount)`. |
+| Metadata cache | Auxiliary information | Module graph, loaded schemas, or capability metadata. |
 
-Các tầng có thể phụ thuộc nhau. Nếu lexer tạo token mới, parse cache tương ứng có thể mất hiệu lực; nếu AST không đổi nhưng một thư viện kiểu hoặc cấu hình semantic thay đổi, semantic cache có thể phải tính lại; nếu IR không đổi nhưng compiler backend version thay đổi, compilation cache có thể không còn dùng được.
+Layers can depend on one another. If the lexer emits new tokens, the matching parse cache becomes invalid; if the AST is unchanged yet a type library or semantic config changes, the semantic cache may need recomputation; if IR is unchanged yet the compiler backend version changes, the compilation cache may no longer be usable.
 
-### Cache artifact và cache kết quả thực thi
+### Artifact Cache vs. Execution Result Cache
 
-**Artifact cache** lưu sản phẩm của quá trình biên dịch như AST, IR, bytecode hoặc mã đích. Kết quả thường phụ thuộc nội dung nguồn, compiler, tùy chọn build và dependency.
+**Artifact caches** store compilation products such as ASTs, IR, bytecode, or target code. Results typically depend on source content, compiler, build options, and dependencies.
 
-**Execution result cache** lưu giá trị được tạo khi chạy chương trình. Kết quả có thể phụ thuộc dữ liệu nghiệp vụ, trạng thái hệ thống, người dùng, thời gian và các dịch vụ ngoài. Cache kết quả thực thi thường có yêu cầu invalidation và bảo mật nghiêm ngặt hơn.
+**Execution result caches** store values produced when running a program. Results can depend on business data, system state, users, time, and external services. Execution result caches typically enforce stricter invalidation and security requirements.
 
-Không nên dùng chung một quy tắc cache key cho hai loại. Cùng source code không có nghĩa hai lần chạy có cùng dữ liệu hoặc cùng quyền.
+Never share the same cache key rules across both kinds. Identical source code does not imply two runs share the same data or permissions.
 
-## 4. Vị trí cache trong pipeline biên dịch và thông dịch
+## 4. Cache Positions in the Compilation and Interpretation Pipeline
 
-Một pipeline DSL điển hình có thể gồm:
+A typical DSL pipeline can include:
 
 ~~~mermaid
 flowchart TD
@@ -117,60 +117,60 @@ flowchart TD
     M --> N[Execution result cache]
 ~~~
 
-Không phải hệ thống nào cũng cần cache ở mọi tầng. Một compiler nhỏ có thể chỉ cache artifact cuối. IDE có thể cần token và parse cache để phản hồi nhanh. Interpreter phục vụ nhiều request có thể cần cache compiled expression và memoization cho các hàm thuần.
+Not every system needs caching at every layer. A small compiler may cache only final artifacts. An IDE may need token and parse caches for snappy feedback. An interpreter serving high request volumes may need compiled-expression caches and memoization for pure functions.
 
-### Cache theo tầng
+### Layered Caching
 
-Một tầng nên cache khi:
+A layer should be cached when:
 
-- Công việc đủ tốn kém hoặc được gọi đủ thường xuyên.
-- Kết quả có thể được định danh bằng khóa ổn định.
-- Hệ thống biết các phụ thuộc làm kết quả thay đổi.
-- Chi phí lưu và kiểm tra cache nhỏ hơn chi phí tính lại trong workload mục tiêu.
+- The work is expensive enough or called frequently enough.
+- Results can be identified by a stable key.
+- The system knows which dependencies change the result.
+- Storage and lookup overhead is smaller than recomputation cost in the target workload.
 
-Cache không mặc nhiên làm chương trình nhanh hơn. Với phép tính rẻ hoặc kết quả ít được dùng lại, chi phí tạo key, tra cứu, đồng bộ và cấp phát có thể lớn hơn tính lại.
+Caching does not automatically make a program faster. For cheap computations or rarely reused results, key construction, lookup, synchronization, and allocation overhead can exceed recomputation cost.
 
-## 5. Cache key – khóa xác định kết quả
+## 5. Cache Key – The Key Identifying a Result
 
-Cache key là thành phần quan trọng nhất của một thiết kế cache đúng. Hai yêu cầu chỉ được dùng chung một kết quả khi chúng tương đương theo mọi đầu vào có thể ảnh hưởng kết quả.
+The cache key is the most critical piece of a sound cache design. Two requests may share a cached result only when they are equivalent across all inputs that can affect the result.
 
-### Khóa quá ngắn gây lỗi gì?
+### What Bugs Does an Overly Short Key Cause?
 
-Giả sử kết quả compile chỉ được cache theo tên file:
+Suppose compilation output is cached solely by filename:
 
 ~~~text
 key = "policies/order.dsl"
 ~~~
 
-Nếu nội dung file thay đổi nhưng tên không đổi, cache có thể trả artifact cũ. Nếu cùng tên file tồn tại ở hai workspace, artifact của workspace này có thể bị dùng nhầm cho workspace khác.
+If file contents change while the name stays the same, the cache returns a stale artifact. If the same filename exists in two workspaces, one workspace's artifact may mistakenly be served to the other.
 
-### Khóa cần bao gồm các phụ thuộc hiệu lực
+### Keys Must Include All Effective Dependencies
 
-Một compilation key có thể gồm:
+A compilation key may include:
 
-- Hash nội dung nguồn hoặc hash của AST đầu vào.
-- Phiên bản compiler và frontend.
-- Phiên bản grammar hoặc language specification.
-- Các cờ và tùy chọn biên dịch.
-- Phiên bản thư viện, module phụ thuộc và schema.
-- Target platform, ABI hoặc backend configuration.
-- Các biến môi trường được phép ảnh hưởng kết quả.
-- Phiên bản plugin hoặc extension có tham gia compiler.
+- Hash of source content or input AST.
+- Compiler and frontend versions.
+- Grammar or language specification version.
+- Compilation flags and options.
+- Versions of libraries, dependent modules, and schemas.
+- Target platform, ABI, or backend configuration.
+- Environment variables permitted to affect output.
+- Versions of plugins or extensions participating in compilation.
 
-Một runtime result key có thể gồm:
+A runtime result key may include:
 
-- Định danh hàm, rule hoặc biểu thức.
-- Các đối số sau chuẩn hóa.
-- Snapshot hoặc version của dữ liệu phụ thuộc.
-- Context nghiệp vụ cần thiết.
-- Tenant, principal hoặc security scope nếu kết quả phụ thuộc quyền.
-- Clock, timezone, locale hoặc random seed nếu có ảnh hưởng.
+- Function, rule, or expression identifier.
+- Normalized arguments.
+- Snapshot or version of dependent data.
+- Necessary business context.
+- Tenant, principal, or security scope if output depends on permissions.
+- Clock, timezone, locale, or random seed if influential.
 
-Danh sách cụ thể phụ thuộc hợp đồng của phép xử lý. Không cần đưa dữ liệu không ảnh hưởng kết quả vào key, nhưng không được bỏ sót một phụ thuộc có ảnh hưởng.
+The exact list depends on the operation's contract. Unrelated data need not go into the key, but no influential dependency may be omitted.
 
-### Hash nội dung
+### Content Hashing
 
-Một cách phổ biến là tạo hash từ các thành phần đã chuẩn hóa:
+A common approach computes a hash from normalized components:
 
 ~~~text
 cacheKey = hash(
@@ -182,21 +182,21 @@ cacheKey = hash(
 )
 ~~~
 
-Hash giúp key gọn và hỗ trợ content-addressable storage. Tuy nhiên, hash không thay thế việc xác định đúng thành phần đầu vào. Nếu dependency fingerprint thiếu, key vẫn có thể đại diện sai cho kết quả. Hệ thống cũng cần chọn thuật toán hash phù hợp với yêu cầu chống va chạm và mức độ tin cậy.
+Hashing keeps keys compact and enables content-addressable storage. However, hashing does not replace identifying the right input components. If a dependency fingerprint is missing, the key still misrepresents the result. The system must also select a hash algorithm appropriate for collision resistance and trust requirements.
 
-### Chuẩn hóa đầu vào
+### Input Normalization
 
-Nếu hai biểu thức có cùng ý nghĩa nhưng khác cách viết, có thể cân nhắc tạo key từ AST chuẩn hóa thay vì văn bản nguồn. Ví dụ `a + b` và `a+b` có thể tạo cùng AST. Tuy nhiên, nếu comment, vị trí nguồn hoặc định dạng được giữ trong artifact, source text vẫn có thể là một phụ thuộc cần đưa vào key.
+If two expressions have identical meaning despite minor textual differences, consider deriving keys from a normalized AST rather than raw source text. For instance, `a + b` and `a+b` can produce identical ASTs. However, if comments, source locations, or formatting are preserved in the artifact, source text itself remains a dependency that belongs in the key.
 
-Chuẩn hóa phải bảo toàn ngữ nghĩa. Không được sắp xếp toán hạng hoặc loại bỏ cấu trúc chỉ vì chúng trông tương đương nếu DSL cho phép tác dụng phụ hoặc có quy tắc đánh giá thứ tự.
+Normalization must preserve semantics. Never reorder operands or strip constructs merely because they appear equivalent if the DSL allows side effects or specifies evaluation order rules.
 
-## 6. Fingerprint và content-addressable cache
+## 6. Fingerprints and Content-Addressable Caching
 
-Fingerprint là dấu vân tay đại diện cho nội dung hoặc trạng thái phụ thuộc. Một cache có thể dùng fingerprint để xác định hai đầu vào có tương đương hay không.
+A fingerprint represents the content or dependency state. A cache can use fingerprints to test whether two inputs are equivalent.
 
-### Fingerprint của module
+### Module Fingerprints
 
-Một module có thể có fingerprint được tính từ:
+A module can have a fingerprint derived from:
 
 ~~~text
 moduleFingerprint = hash(
@@ -207,11 +207,11 @@ moduleFingerprint = hash(
 )
 ~~~
 
-Nếu module chỉ thay đổi phần triển khai nội bộ và public interface không đổi, một số module phụ thuộc có thể không cần biên dịch lại. Nhưng điều này chỉ an toàn nếu artifact phụ thuộc chỉ cần public interface và không inline hoặc đọc nội dung triển khai của module đó.
+If a module modifies only internal implementation while its public interface stays unchanged, certain dependent modules can skip recompilation. However, this is safe only if dependent artifacts rely solely on the public interface and do not inline or inspect that module's internal implementation.
 
-### Merkle tree
+### Merkle Trees
 
-Với dự án có nhiều module, có thể xây dựng Merkle tree: fingerprint của node cha được tính từ fingerprint của chính nó và các node con phụ thuộc.
+In multi-module projects, you can construct a Merkle tree: a parent node's fingerprint is computed from its own fingerprint and those of its dependent child nodes.
 
 ~~~mermaid
 flowchart TD
@@ -224,27 +224,27 @@ flowchart TD
     D --> G[Source C + dependencies]
 ~~~
 
-Khi một module thay đổi, fingerprint của các node phụ thuộc có thể được tính lại. Những nhánh không bị ảnh hưởng có thể giữ nguyên. Cách này hữu ích cho build cache và hệ thống phân phối artifact.
+When one module changes, fingerprints of dependent nodes can be recomputed while unaffected branches remain intact. This helps build caches and artifact distribution systems.
 
-### Content-addressable storage
+### Content-Addressable Storage
 
-Trong content-addressable cache, artifact được lưu theo hash của đầu vào hoặc nội dung artifact thay vì tên tùy ý. Nhiều workspace có cùng đầu vào hiệu lực có thể dùng chung artifact. Cần phân vùng quyền truy cập và xác thực metadata để không dùng nhầm artifact giữa các dự án hoặc tenant.
+In a content-addressable cache, artifacts are stored by input hash or artifact content hash rather than arbitrary names. Multiple workspaces with identical effective inputs can share artifacts. Partition access permissions and validate metadata so artifacts are never leaked or mixed across projects or tenants.
 
-## 7. Dependency tracking – theo dõi phụ thuộc
+## 7. Dependency Tracking
 
-Cache key chỉ có thể đầy đủ nếu hệ thống biết kết quả phụ thuộc vào những gì. **Dependency tracking** ghi nhận các dữ liệu, khai báo, module, cấu hình hoặc tài nguyên mà phép xử lý đã đọc.
+A cache key can be complete only if the system knows what the result depends on. **Dependency tracking** records the data, declarations, modules, configurations, or resources read during processing.
 
-Ví dụ, khi compile module `OrderPolicy`, compiler có thể ghi nhận nó phụ thuộc vào:
+For example, when compiling module `OrderPolicy`, the compiler can record dependencies on:
 
-- Kiểu `Order` trong `OrderModel`.
-- Kiểu `Customer` trong `CustomerModel`.
-- Hành động `ApproveOrder` trong `ApprovalActions`.
-- Schema của `Payment`.
-- Phiên bản grammar và compiler frontend.
+- Type `Order` in `OrderModel`.
+- Type `Customer` in `CustomerModel`.
+- Action `ApproveOrder` in `ApprovalActions`.
+- Schema of `Payment`.
+- Grammar and compiler frontend versions.
 
-Nếu một phụ thuộc thay đổi, cache của `OrderPolicy` có thể cần được invalidated.
+If any dependency changes, `OrderPolicy`'s cache must be invalidated.
 
-### Dependency graph
+### Dependency Graph
 
 ~~~mermaid
 flowchart LR
@@ -254,15 +254,15 @@ flowchart LR
     A --> E[PaymentSchema]
 ~~~
 
-Mũi tên biểu diễn `OrderPolicy` phụ thuộc vào node đích. Khi `CustomerModel` thay đổi, hệ thống truy ngược các node phụ thuộc để xác định kết quả nào cần tính lại.
+Arrows show that `OrderPolicy` depends on target nodes. When `CustomerModel` changes, the system traverses backward across dependent nodes to determine which results need recomputation.
 
-### Phụ thuộc trực tiếp và gián tiếp
+### Direct and Transitive Dependencies
 
-Module A có thể tham chiếu B, còn B tham chiếu C. A không trực tiếp đọc C nhưng kết quả compile của A có thể phụ thuộc vào C thông qua giao diện hoặc ngữ nghĩa của B. Dependency tracking cần tính đến transitive dependency khi hợp đồng module yêu cầu.
+Module A may reference B, and B may reference C. A does not read C directly, yet A's compilation output may depend on C through B's interface or semantics. Dependency tracking must account for transitive dependencies whenever the module contract requires it.
 
-### Ghi nhận phụ thuộc khi tính kết quả
+### Recording Dependencies During Evaluation
 
-Một cách triển khai là tạo dependency collector trong context của compiler hoặc interpreter:
+One implementation creates a dependency collector inside the compiler or interpreter context:
 
 ~~~text
 evaluate(expression, context):
@@ -272,25 +272,25 @@ evaluate(expression, context):
     return result
 ~~~
 
-Mỗi lần đọc symbol, schema hoặc dữ liệu ngoài, thành phần tương ứng ghi nhận fingerprint hoặc version đã dùng. Khi tra cache, hệ thống kiểm tra các version đó còn phù hợp.
+Whenever a symbol, schema, or external datum is read, the corresponding component records the fingerprint or version used. On cache lookup, the system verifies those versions still match.
 
-### Phụ thuộc động
+### Dynamic Dependencies
 
-Một biểu thức có thể chỉ đọc một nhánh tùy theo điều kiện. Ví dụ:
+An expression may read only one branch depending on a condition. For example:
 
 ~~~text
 if customer.isBusiness then businessRate else personalRate
 ~~~
 
-Nếu chỉ nhánh `businessRate` được đọc, kết quả thực tế có thể không phụ thuộc `personalRate` trong lần đánh giá đó. Cache có thể lưu dependency động theo các giá trị đã đọc. Tuy nhiên, cách này cần bảo đảm điều kiện chọn nhánh và mọi phụ thuộc điều khiển cũng được ghi nhận. Một lựa chọn đơn giản hơn là ghi nhận tất cả dependency tĩnh có thể ảnh hưởng biểu thức, chấp nhận invalidation rộng hơn.
+If only the `businessRate` branch is read, the actual outcome might not depend on `personalRate` for that evaluation. The cache can record dynamic dependencies based on values actually read, provided the branching condition and all control dependencies are recorded too. A simpler option records all static dependencies that could affect the expression, accepting broader invalidation.
 
-## 8. Cache invalidation – khi nào phải bỏ kết quả cũ?
+## 8. Cache Invalidation – When Must Stale Results Be Discarded?
 
-Cache invalidation là việc đánh dấu kết quả không còn dùng được sau khi một đầu vào hoặc phụ thuộc thay đổi. Đây thường là phần khó nhất của thiết kế cache.
+Cache invalidation marks a result as unusable after an input or dependency changes. This is often the hardest part of cache design.
 
-### Invalidation theo version
+### Version-Based Invalidation
 
-Mỗi module, schema hoặc policy có version tăng dần. Cache entry ghi lại version đã dùng. Khi version hiện tại khác version trong entry, kết quả không còn hợp lệ.
+Each module, schema, or policy carries a monotonically increasing version. A cache entry records the versions used. When the current version differs from the entry's version, the result is no longer valid.
 
 ~~~text
 entry.dependencies = {
@@ -304,61 +304,61 @@ current.dependencies = {
 }
 ~~~
 
-Do `CustomerModel` đã chuyển từ version 7 sang 8, entry phải được tính lại nếu kết quả phụ thuộc vào phiên bản đó.
+Because `CustomerModel` moved from version 7 to 8, the entry must be recomputed if the result depends on that version.
 
-### Invalidation theo dependency graph
+### Dependency-Graph Invalidation
 
-Khi một node thay đổi, hệ thống đánh dấu các node phụ thuộc trực tiếp và gián tiếp là dirty. Cách này phù hợp với compiler gia tăng, nơi dependency graph đã được xây dựng trong quá trình phân tích.
+When a node changes, the system marks direct and transitive dependents dirty. This fits incremental compilers where a dependency graph is constructed during analysis.
 
-### Invalidation theo TTL
+### TTL-Based Invalidation
 
-TTL (*time to live*) quy định thời gian một cache entry được xem là còn mới. Sau TTL, entry bị xem là hết hạn hoặc cần xác thực lại.
+TTL (*time to live*) defines how long a cache entry is considered fresh. After the TTL elapses, the entry expires or requires revalidation.
 
-TTL hữu ích khi phụ thuộc là dữ liệu ngoài không có notification hoặc version rõ ràng. Tuy nhiên, TTL chỉ giới hạn độ cũ; nó không bảo đảm tính đúng đắn tức thời. Nếu dữ liệu thay đổi ngay sau khi cache được ghi, kết quả vẫn có thể cũ trong khoảng TTL còn lại.
+TTL helps when dependencies are external data lacking notifications or explicit versions. However, TTL only bounds staleness; it does not guarantee immediate correctness. If data changes right after a cache write, stale results can still be served for the remainder of the TTL.
 
-### Invalidation chủ động
+### Proactive (Event-Driven) Invalidation
 
-Khi một thao tác cập nhật dữ liệu thành công, hệ thống có thể phát sự kiện invalidation cho các cache phụ thuộc. Ví dụ, khi bảng giá được publish phiên bản mới, cache kết quả tính giá liên quan được đánh dấu hết hiệu lực.
+When a data update succeeds, the system can emit an invalidation event for dependent caches. For example, when a pricing table publishes a new version, caches storing related pricing calculations are invalidated.
 
-### Invalidation theo namespace
+### Namespace-Based Invalidation
 
-Có thể phân vùng cache theo project, tenant, environment hoặc compiler version. Khi một phạm vi được thay đổi, hệ thống loại bỏ hoặc chuyển sang namespace mới. Cách này đơn giản hóa invalidation nhưng có thể làm mất nhiều cache entry hơn mức cần thiết.
+Caches can be partitioned by project, tenant, environment, or compiler version. When a scope changes, the system clears or switches to a new namespace. This simplifies invalidation at the cost of evicting more entries than strictly necessary.
 
-### Cache busting
+### Cache Busting
 
-Cache busting tạo key mới khi một thành phần quan trọng thay đổi, ví dụ tăng `compilerVersion` hoặc `schemaEpoch`. Các entry cũ có thể được giữ cho đến khi eviction thay vì xóa ngay. Cách này giảm nguy cơ dùng nhầm entry nếu key mới được tạo chính xác.
+Cache busting mints a new key when a critical component changes, such as bumping `compilerVersion` or `schemaEpoch`. Old entries can sit until eviction rather than being deleted immediately. This lowers the risk of serving stale entries as long as new keys are constructed accurately.
 
-## 9. Chiến lược invalidation theo từng loại cache
+## 9. Invalidation Strategies by Cache Type
 
-Không nên dùng một chính sách cho mọi tầng.
+Do not apply one policy across all layers.
 
-| Cache | Thay đổi làm mất hiệu lực | Cơ chế thường dùng |
+| Cache | Changes That Invalidate | Common Mechanisms |
 |---|---|---|
-| Token cache | Source text, encoding hoặc lexer configuration | Source version/hash và edit range. |
-| Parse cache | Token stream, grammar hoặc parser options | Token fingerprint và grammar version. |
-| Semantic cache | AST, symbol interface, type environment hoặc imports | Dependency graph và semantic version. |
-| IR cache | Semantic model, lowering rules hoặc target configuration | Fingerprint của IR inputs và pass versions. |
-| Artifact cache | IR, compiler backend, flags, dependencies | Content hash và build key. |
-| Runtime result cache | Arguments, data snapshot, policy, permissions, clock | Key đầy đủ, dependency versions, TTL hoặc explicit invalidation. |
-| Metadata cache | Schema, service registry, capability metadata | Version, event invalidation hoặc TTL. |
+| Token cache | Source text, encoding, or lexer configuration | Source version/hash and edit range. |
+| Parse cache | Token stream, grammar, or parser options | Token fingerprint and grammar version. |
+| Semantic cache | AST, symbol interfaces, type environment, or imports | Dependency graph and semantic versions. |
+| IR cache | Semantic model, lowering rules, or target configuration | Fingerprint of IR inputs and pass versions. |
+| Artifact cache | IR, compiler backend, flags, dependencies | Content hashes and build keys. |
+| Runtime result cache | Arguments, data snapshot, policy, permissions, clock | Complete keys, dependency versions, TTL, or explicit invalidation. |
+| Metadata cache | Schemas, service registry, capability metadata | Versions, event invalidation, or TTL. |
 
-### Không invalidation quá ít
+### Under-Invalidation
 
-Nếu một phụ thuộc thay đổi nhưng cache entry vẫn được dùng, hệ thống có thể trả kết quả sai. Đây là lỗi correctness và có thể gây hậu quả nghiệp vụ.
+If a dependency changes yet the cached entry continues to be served, the system returns wrong results. This is a correctness bug with potential business impact.
 
-### Không invalidation quá nhiều
+### Over-Invalidation
 
-Nếu mọi thay đổi đều xóa toàn bộ cache, hệ thống vẫn đúng nhưng mất lợi ích hiệu năng. Dependency tracking tốt giúp giới hạn phạm vi phải tính lại.
+If every change wipes the entire cache, the system stays correct while losing performance benefits. Sound dependency tracking narrows the set requiring recomputation.
 
-### Invalidation phải nhất quán với giao dịch
+### Invalidation Must Stay Consistent with Transactions
 
-Nếu dữ liệu được cập nhật trong database nhưng sự kiện invalidation bị mất, cache có thể giữ giá trị cũ. Có thể dùng transactional outbox, version check khi đọc hoặc cơ chế đồng bộ khác để bảo đảm cập nhật dữ liệu và thông báo invalidation không bị tách rời ngoài ý muốn.
+If database state updates while an invalidation event is lost, caches retain stale values. Transactional outbox patterns, version checks on reads, or other synchronization mechanisms help keep data updates and invalidation notifications aligned.
 
-## 10. Memoization – cache kết quả hàm
+## 10. Memoization – Caching Function Results
 
-**Memoization** là kỹ thuật lưu kết quả của một hàm theo các đối số để lần gọi sau với cùng đối số có thể trả kết quả đã lưu.
+**Memoization** is the technique of storing a function's result keyed by its arguments so subsequent calls with identical arguments can return the stored value.
 
-Ví dụ:
+For example:
 
 ~~~java
 Map<Key, Result> cache = new HashMap<>();
@@ -375,52 +375,52 @@ Result evaluate(Key key) {
 }
 ~~~
 
-Đây là minh họa đơn giản; triển khai thực tế cần xử lý null result, exception, concurrency, eviction và invalidation.
+This is a simple illustration; production implementations must handle `null` results, exceptions, concurrency, eviction, and invalidation.
 
-### Điều kiện an toàn
+### Safety Conditions
 
-Memoization phù hợp nhất với hàm thuần (*pure function*):
+Memoization best suits **pure functions**:
 
-- Cùng đối số tạo cùng kết quả.
-- Hàm không đọc trạng thái ẩn có thể thay đổi.
-- Hàm không tạo tác dụng phụ cần thực hiện ở mỗi lần gọi.
-- Kết quả không phụ thuộc thời điểm hoặc môi trường chưa được đưa vào đối số.
+- Identical arguments produce identical results.
+- The function does not read hidden mutable state.
+- The function produces no side effects needed on every invocation.
+- Results do not depend on time or environmental inputs omitted from arguments.
 
-Ví dụ:
+For example:
 
 ~~~text
 calculateTax(amount, taxRate)
 ~~~
 
-Nếu phép tính thuế chỉ phụ thuộc hai đối số và quy tắc số học cố định, kết quả có thể memoize.
+If tax computation depends solely on those two arguments and fixed arithmetic rules, results can be memoized.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 isEligible(customerId)
 ~~~
 
-Nếu hàm đọc trạng thái tài khoản hiện tại từ database, cùng `customerId` có thể cho kết quả khác theo thời gian. Muốn cache, cần đưa snapshot/version trạng thái vào key hoặc sử dụng invalidation đáng tin cậy.
+If the function reads current account status from a database, the same `customerId` can yield different results over time. To cache it, include a state snapshot/version in the key or use reliable invalidation.
 
-### Memoization đệ quy
+### Recursive Memoization
 
-Memoization có thể tránh tính lại các bài toán con trong hàm đệ quy. Ví dụ, một evaluator xử lý biểu thức con dùng chung có thể cache kết quả theo node identity và environment fingerprint. Cần chú ý node identity không đủ nếu cùng AST node được đánh giá trong hai environment khác nhau.
+Memoization avoids recomputing overlapping subproblems in recursive functions. For instance, an evaluator handling shared subexpressions can cache results by node identity and environment fingerprint. Note that node identity alone is insufficient if the same AST node is evaluated in two different environments.
 
-### Memoization theo AST node
+### AST-Node Memoization
 
-Một interpreter có thể lưu kết quả cho node thuần:
+An interpreter can store results for pure nodes:
 
 ~~~text
 cacheKey = (nodeId, environmentVersion)
 ~~~
 
-Nếu environment thay đổi, cache cũ không còn phù hợp. Nếu node tham chiếu biến cục bộ, key cần phản ánh binding hoặc giá trị biến liên quan, không chỉ ID của node.
+If the environment changes, the old cache entry is no longer valid. If the node references local variables, the key must reflect relevant bindings or variable values, not just the node ID.
 
-## 11. Cache kết quả biểu thức trong interpreter
+## 11. Caching Expression Results in an Interpreter
 
-Interpreter có thể đánh giá cùng một biểu thức nhiều lần trong một lần chạy hoặc giữa nhiều lần chạy.
+An interpreter may evaluate the same expression multiple times within a single execution or across executions.
 
-Ví dụ:
+For example:
 
 ~~~text
 let subtotal = sum(order.items.price);
@@ -428,35 +428,35 @@ let tax = subtotal * taxRate;
 let total = subtotal + tax;
 ~~~
 
-Nếu `subtotal` được tham chiếu nhiều lần và dữ liệu `order.items` không thay đổi trong execution context, interpreter có thể tính một lần rồi tái sử dụng.
+If `subtotal` is referenced multiple times and `order.items` does not mutate within the execution context, the interpreter can compute it once and reuse it.
 
-### Cache theo evaluation context
+### Execution-Context-Scoped Caching
 
-Một cache nội bộ cho một lần thực thi có thể dùng key gồm node ID và environment frame. Khi scope kết thúc, cache có thể được giải phóng cùng frame. Cách này giới hạn lifetime và tránh vô tình chia sẻ kết quả giữa các lần chạy độc lập.
+An internal cache scoped to one execution can use keys combining node ID and environment frame. When the scope exits, the cache can be freed with the frame. This bounds lifetimes and avoids accidentally sharing results across independent runs.
 
-### Cache biểu thức thuần
+### Pure Expression Caching
 
-Interpreter có thể đánh dấu AST node hoặc function là pure. Chỉ các node được chứng minh không có tác dụng phụ mới được đưa vào memoization tự động. Nếu người dùng khai báo purity nhưng hàm thực tế đọc dữ liệu ngoài hoặc ghi trạng thái, compiler cần có cơ chế ngăn hoặc phát hiện vi phạm hợp đồng.
+The interpreter can mark AST nodes or functions as pure. Only nodes proven side-effect-free enter automatic memoization. If users annotate purity while a function actually reads external data or mutates state, the compiler needs a mechanism to prevent or catch contract violations.
 
-### Cache biểu thức có dependency
+### Dependency-Tracked Expression Caching
 
-Nếu biểu thức đọc biến, thuộc tính hoặc dữ liệu context, cache entry có thể ghi lại các dependency đã đọc. Khi một dependency thay đổi, entry bị invalidated. Đây là mô hình gần với reactive computation.
+If an expression reads variables, properties, or context data, the cache entry can record dependencies read. When a dependency mutates, the entry is invalidated. This resembles reactive computation models.
 
-### Không cache hành động có tác dụng phụ
+### Never Cache Side-Effecting Actions
 
-Một lời gọi như:
+A call such as:
 
 ~~~text
 sendEmail(customer.email, message);
 ~~~
 
-không nên bị memoize chỉ vì cùng đối số. Người dùng mong đợi mỗi lần gọi hợp lệ đều gửi email. Cache kết quả của hành động có thể khiến tác dụng phụ bị bỏ qua. Nếu mục tiêu là tránh thực hiện trùng do retry, cần dùng idempotency key và hợp đồng idempotent của action, không áp dụng memoization một cách ngầm định.
+must not be memoized merely because arguments match. Users expect every valid invocation to send an email. Caching action outputs can cause side effects to be skipped. If the goal is preventing duplicate execution on retries, use an idempotency key and an idempotent action contract rather than implicit memoization.
 
-## 12. Cache kết quả rule engine
+## 12. Caching Rule Engine Results
 
-Rule engine có thể đánh giá một tập quy tắc trên dữ liệu nghiệp vụ. Kết quả có thể được cache nếu đầu vào và mọi dữ liệu ảnh hưởng đều được xác định.
+A rule engine evaluates a rule set over business data. Outcomes can be cached when inputs and all influential data are accounted for.
 
-Ví dụ:
+For example:
 
 ~~~text
 decision = evaluatePolicy(
@@ -466,11 +466,11 @@ decision = evaluatePolicy(
 );
 ~~~
 
-Cache key có thể gồm policy fingerprint, order snapshot version, customer snapshot version và các context liên quan.
+The cache key can include the policy fingerprint, order snapshot version, customer snapshot version, and relevant context.
 
-### Cache decision result
+### Caching Decision Results
 
-Một decision result có thể chứa:
+A decision result may contain:
 
 ~~~text
 DecisionResult
@@ -481,19 +481,19 @@ DecisionResult
   evaluatedAt
 ~~~
 
-Lưu `matchedRules` và explanation giúp hệ thống giải thích quyết định đã được tạo như thế nào. `evaluatedAt` hữu ích cho audit nhưng không nhất thiết là đầu vào của kết quả.
+Storing `matchedRules` and `explanation` lets the system explain how a decision was reached. `evaluatedAt` helps auditing, though it is not necessarily an input to the decision itself.
 
-### Rule có trạng thái
+### Stateful Rules
 
-Nếu rule cập nhật dữ liệu, phát sự kiện hoặc gọi service, không nên cache toàn bộ lần thực thi như một phép tính thuần. Có thể cache phần phân tích hoặc phần quyết định thuần, rồi thực hiện action riêng theo execution ID và idempotency contract.
+If a rule updates data, emits events, or calls services, do not cache the entire execution as if it were a pure calculation. Cache the analysis or pure decision part, then execute actions separately under an execution ID and idempotency contract.
 
-### Conflict resolution
+### Conflict Resolution
 
-Nếu nhiều rule cùng khớp, kết quả phụ thuộc priority, thứ tự tie-break và phiên bản tập rule. Những yếu tố này phải được đưa vào fingerprint. Nếu thứ tự rule được lấy từ collection không ổn định, cache có thể lưu một kết quả tình cờ và che giấu sự bất định của engine.
+If multiple rules match simultaneously, outcomes depend on priorities, tie-breaking rules, and rule-set version. Include these factors in the fingerprint. If rule ordering comes from an unstable collection, the cache may lock in an accidental outcome and mask engine non-determinism.
 
-## 13. Cache kết quả truy vấn
+## 13. Caching Query Results
 
-DSL truy vấn có thể cache kết quả khi truy vấn lặp lại thường xuyên.
+Query DSLs can cache results when queries repeat frequently.
 
 ~~~text
 select order from Orders
@@ -501,39 +501,39 @@ where order.status == PAID
 order by order.createdAt descending;
 ~~~
 
-Kết quả phụ thuộc vào:
+Results depend on:
 
-- Nội dung và cấu trúc truy vấn.
-- Tham số truy vấn.
-- Snapshot dữ liệu hoặc version của các bảng/collection.
-- Quyền truy cập và tenant.
-- Thứ tự sắp xếp và collation.
-- Locale hoặc timezone nếu biểu thức sử dụng chúng.
-- Pagination, cursor và consistency level.
+- Query content and structure.
+- Query parameters.
+- Data snapshot or versions of referenced tables/collections.
+- Access permissions and tenant.
+- Sort order and collation.
+- Locale or timezone if expressions use them.
+- Pagination, cursor, and consistency level.
 
-### Cache theo query fingerprint
+### Query-Fingerprint Caching
 
-Query có thể được chuẩn hóa thành AST rồi tạo fingerprint. Các tham số có thể nằm riêng trong key để dùng lại query plan hoặc nằm trong key kết quả tùy loại cache.
+Queries can be normalized into an AST and fingerprinted. Parameters can sit separately in the key to reuse query plans or inside the result key depending on the cache layer.
 
-### Query plan cache và result cache
+### Query Plan Cache vs. Result Cache
 
-**Query plan cache** lưu kế hoạch thực thi đã tối ưu. Cùng cấu trúc truy vấn có thể dùng chung plan với nhiều giá trị tham số nếu kiểu và thống kê phù hợp.
+A **query plan cache** stores optimized execution plans. The same query structure can reuse a plan across different parameter values when types and statistics permit.
 
-**Query result cache** lưu tập kết quả thực tế. Kết quả phụ thuộc vào dữ liệu và quyền, nên invalidation phức tạp hơn.
+A **query result cache** stores actual result sets. Results depend on data and permissions, making invalidation more complex.
 
-Không nên nhầm hai cache này. Một query plan vẫn có thể hợp lệ khi dữ liệu thay đổi; result cache có thể phải invalidated ngay khi dữ liệu liên quan đổi.
+Never confuse the two. A query plan may stay valid when data changes; a result cache must be invalidated as soon as relevant data changes.
 
-### Pagination và thứ tự ổn định
+### Pagination and Deterministic Ordering
 
-Nếu truy vấn không có thứ tự xác định, cache có thể trả cùng một thứ tự tình cờ trong một thời gian nhưng kết quả đó không phải bảo đảm ngữ nghĩa. Khi phân trang, nên dùng khóa sắp xếp ổn định và snapshot/cursor phù hợp. Cache key cần bao gồm page hoặc cursor nếu lưu kết quả từng trang.
+If a query lacks deterministic ordering, a cache might return an accidental order for a while, though that order carries no semantic guarantee. When paginating, use stable sort keys and appropriate snapshots/cursors. Include page or cursor in cache keys when caching individual pages.
 
-## 14. Cache kết quả compile và build
+## 14. Caching Compilation and Build Results
 
-Build cache lưu artifact được tạo từ source và các phụ thuộc. Đây là nền tảng của incremental build và remote build cache.
+Build caches store artifacts produced from sources and dependencies. This underpins incremental builds and remote build caches.
 
-### Cache key cho compilation unit
+### Compilation-Unit Cache Keys
 
-Một khóa compile có thể được tạo từ:
+A compile key can be derived from:
 
 ~~~text
 compileKey = hash(
@@ -547,134 +547,134 @@ compileKey = hash(
 )
 ~~~
 
-Nếu mọi thành phần này giống nhau và compiler có tính tái lập, artifact đã cache có thể được dùng lại.
+If all these components match and the compiler is reproducible, cached artifacts can be reused.
 
-### Phân biệt interface và implementation dependency
+### Distinguishing Interface and Implementation Dependencies
 
-Nếu module A chỉ dùng public interface của module B, thay đổi nội bộ B không nhất thiết buộc A compile lại. Nếu compiler inline hàm của B vào A, nội dung implementation có thể là dependency của A. Dependency tracking cần phản ánh cách compiler thực sự dùng module.
+If module A uses only module B's public interface, internal changes to B do not necessarily force A to recompile. If the compiler inlines functions from B into A, B's implementation becomes a dependency of A. Dependency tracking must reflect how the compiler actually consumes modules.
 
-### Artifact cache
+### Artifact Caches
 
-Artifact có thể là:
+Artifacts can be:
 
-- Token stream hoặc AST đã serialize.
-- Semantic model hoặc symbol index.
-- IR sau lowering.
-- Bytecode hoặc object file.
-- Mã nguồn được sinh.
-- Metadata build và dependency manifest.
+- Serialized token streams or ASTs.
+- Semantic models or symbol indexes.
+- Lowered IR.
+- Bytecode or object files.
+- Generated source code.
+- Build metadata and dependency manifests.
 
-Artifact cần có schema/version để tránh deserialize bằng cấu trúc không tương thích. Cache entry nên được xác minh trước khi dùng, đặc biệt khi được tải từ remote cache.
+Artifacts need schema/version tags to avoid deserializing with incompatible structures. Cache entries should be verified before use, especially when fetched from remote caches.
 
-### Remote cache
+### Remote Caches
 
-Remote cache cho phép nhiều máy build chia sẻ artifact. Lợi ích lớn khi CI thường xuyên build cùng module hoặc các nhánh có nhiều dependency chung. Tuy nhiên, cần xác thực artifact, kiểm soát quyền đọc/ghi, phân vùng project và bảo vệ tính toàn vẹn của key.
+Remote caches allow multiple build machines to share artifacts. This yields substantial benefits in CI when building common modules or branches sharing dependencies. However, authenticate artifacts, enforce read/write access controls, partition projects, and protect key integrity.
 
-## 15. Cache âm tính (negative caching)
+## 15. Negative Caching
 
-Cache không chỉ lưu kết quả thành công. Hệ thống có thể lưu cả kết quả “không tìm thấy” hoặc lỗi có thể lặp lại, gọi là negative caching.
+Caches do not store only successful results. Systems can also cache "not found" outcomes or repeatable errors, known as negative caching.
 
-Ví dụ, resolver tra một module và xác định module đó không tồn tại trong registry ở thời điểm hiện tại. Nếu nhiều request lặp lại cùng truy vấn, có thể cache kết quả không tìm thấy trong thời gian ngắn.
+For example, a resolver looks up a module and finds it absent from the registry right now. If many requests repeat the same lookup, the missing result can be cached briefly.
 
-### Khi nào hữu ích?
+### When Is It Useful?
 
-- Giảm truy vấn lặp đến registry hoặc service discovery.
-- Tránh liên tục phân giải một tên sai trong IDE.
-- Giảm tải khi dependency không tồn tại hoặc bị từ chối rõ ràng.
-- Hạn chế truy vấn lặp với ID không hợp lệ.
+- Reducing repeated lookups to registries or service discovery.
+- Avoiding repeatedly resolving a misspelled name in an IDE.
+- Reducing load when a dependency does not exist or is explicitly denied.
+- Throttling repeated queries for invalid IDs.
 
-### Rủi ro
+### Risks
 
-Nếu module vừa được publish nhưng negative cache vẫn còn, hệ thống có thể tiếp tục báo không tìm thấy. Vì vậy, negative entry thường cần TTL ngắn, version namespace hoặc invalidation khi registry thay đổi.
+If a module is published immediately afterward while the negative cache persists, the system may keep reporting it missing. Therefore, negative entries usually require short TTLs, versioned namespaces, or invalidation on registry updates.
 
-### Phân biệt lỗi tạm thời và lỗi xác định
+### Distinguishing Transient vs. Deterministic Errors
 
-Không nên cache timeout, network error hoặc lỗi xác thực tạm thời như thể đích chắc chắn không tồn tại. Kết quả lỗi cần có loại và chính sách cache riêng. Một số lỗi có thể cache ngắn để bảo vệ hệ thống; một số lỗi không nên cache vì có thể được khắc phục ngay sau đó.
+Never cache timeouts, network failures, or temporary auth errors as if the target definitely does not exist. Error outcomes need dedicated classifications and cache policies. Some errors can be cached briefly to protect systems; others should not be cached because retries may succeed moments later.
 
-## 16. TTL, eviction và giới hạn bộ nhớ
+## 16. TTL, Eviction, and Memory Bounds
 
-Cache có dung lượng hữu hạn. Nếu không giới hạn, cache có thể làm tăng bộ nhớ đến mức gây áp lực GC hoặc làm tiến trình hết bộ nhớ.
+Caches have finite capacity. Unbounded caches can grow memory usage until causing GC pressure or out-of-memory crashes.
 
 ### TTL
 
-TTL xác định thời gian entry được giữ hoặc được xem là còn mới. TTL phù hợp với dữ liệu ngoài thay đổi theo thời gian nhưng không có cơ chế notification đáng tin cậy.
+TTL specifies how long an entry is kept or treated as fresh. TTL suits external data that changes over time without reliable change notifications.
 
-Các lựa chọn:
+Options:
 
-- **Expire after write:** hết hạn sau một khoảng kể từ lúc ghi.
-- **Expire after access:** hết hạn sau một khoảng không được truy cập.
-- **Refresh after write:** cho phép làm mới nền sau một khoảng nhưng có thể tiếp tục trả giá trị cũ trong thời gian refresh.
-- **No time expiry:** giữ đến khi invalidation hoặc eviction; phù hợp với artifact bất biến theo content hash.
+- **Expire after write:** expires after a fixed duration from insertion.
+- **Expire after access:** expires after a duration without reads.
+- **Refresh after write:** triggers background refresh after a duration while possibly serving the stale value during refresh.
+- **No time expiry:** kept until explicit invalidation or eviction; suits immutable content-hashed artifacts.
 
-TTL không thay thế dependency version khi cần tính đúng đắn tức thời.
+TTL cannot replace dependency versioning when immediate correctness is required.
 
-### Eviction policy
+### Eviction Policies
 
-| Chính sách | Cách hoạt động | Khi phù hợp |
+| Policy | How It Works | When Suitable |
 |---|---|---|
-| LRU | Loại mục ít được truy cập gần đây nhất. | Workload có tính locality theo thời gian. |
-| LFU | Loại mục có tần suất truy cập thấp. | Có nhóm kết quả được dùng thường xuyên ổn định. |
-| FIFO | Loại mục được thêm sớm nhất. | Chính sách đơn giản, chi phí thấp. |
-| Size-based | Ưu tiên loại mục lớn hoặc theo trọng số dung lượng. | Entry có kích thước rất khác nhau. |
-| Admission policy | Chỉ cache mục có khả năng được dùng lại. | Tránh cache các kết quả dùng một lần. |
+| LRU | Evicts least recently accessed entries. | Workloads with temporal locality. |
+| LFU | Evicts entries with lowest access frequency. | Workloads with a stable hot working set. |
+| FIFO | Evicts oldest inserted entries. | Simple policy with low overhead. |
+| Size-based | Prefers evicting large entries or tracks weighted capacity. | Entries vary widely in size. |
+| Admission policy | Admits only entries likely to be reused. | Avoids polluting cache with one-off results. |
 
-### Giới hạn theo số lượng và dung lượng
+### Count and Capacity Limits
 
-Cache có thể giới hạn số entry, tổng byte hoặc kích thước từng entry. Với AST lớn, giới hạn theo số lượng không phản ánh đúng bộ nhớ. Cần ước tính hoặc đo kích thước thực tế.
+Caches can bound entry counts, total bytes, or individual entry sizes. For large ASTs, entry counts poorly reflect memory footprint. Estimate or measure actual byte sizes.
 
-### Cache nhiều tầng
+### Multi-Tier Caching
 
-Một hệ thống có thể có L1 cache trong tiến trình và L2 cache dùng chung hoặc từ xa. L1 nhanh nhưng có phạm vi hẹp; L2 có thể chia sẻ giữa worker nhưng thêm độ trễ mạng và yêu cầu serialization. Cần xác định nguồn sự thật và cách invalidation giữa các tầng.
+A system may combine an in-process L1 cache with a shared or remote L2 cache. L1 is fast but local; L2 is shared across workers at the cost of network latency and serialization. Clarify the source of truth and how invalidations propagate across tiers.
 
-## 17. Cache cục bộ và cache phân tán
+## 17. Local vs. Distributed Caching
 
-### In-process cache
+### In-Process Caches
 
-Cache trong bộ nhớ của một tiến trình có độ trễ thấp và dễ tích hợp. Nó thường được dùng cho token, AST, symbol, query plan hoặc memoization trong một execution context.
+In-memory process caches offer low latency and simple integration. They are commonly used for tokens, ASTs, symbols, query plans, or memoization within an execution context.
 
-Ưu điểm:
+Advantages:
 
-- Tra cứu nhanh.
-- Không cần network hoặc serialization.
-- Dễ gắn với vòng đời tài liệu hoặc phiên chạy.
+- Fast lookup.
+- No network or serialization overhead.
+- Easy to tie to document or session lifecycles.
 
-Hạn chế:
+Limitations:
 
-- Không chia sẻ giữa nhiều process.
-- Mất khi tiến trình khởi động lại.
-- Mỗi instance có thể giữ một phiên bản cache khác nhau.
-- Bộ nhớ cạnh tranh với heap của compiler/interpreter.
+- Not shared across processes.
+- Lost on process restart.
+- Each instance can hold different cached state.
+- Competes with the compiler/interpreter heap for memory.
 
-### Shared cache
+### Shared Caches
 
-Shared cache cho phép nhiều worker dùng chung kết quả. Nó phù hợp với artifact build hoặc metadata có thể chia sẻ theo key.
+Shared caches let multiple workers reuse results. They fit build artifacts or key-addressable shared metadata.
 
-Các vấn đề cần xử lý:
+Issues to address:
 
-- Network latency và lỗi kết nối.
-- Serialization format và schema version.
-- Quyền truy cập, tenant isolation và encryption.
-- Đồng bộ invalidation giữa các worker.
-- Cache entry hỏng hoặc bị ghi một phần.
-- Tranh chấp khi nhiều worker cùng tạo một key.
+- Network latency and connection failures.
+- Serialization formats and schema versions.
+- Access controls, tenant isolation, and encryption.
+- Synchronizing invalidation across workers.
+- Corrupted or partially written cache entries.
+- Contention when multiple workers compute the same key.
 
-### Remote build cache
+### Remote Build Caches
 
-Remote build cache thường dùng key content-addressed. Worker tính key, kiểm tra cache từ xa, tải artifact nếu hit hoặc build và upload nếu miss. Artifact cần được xác thực bằng checksum và metadata tương ứng với compiler/toolchain.
+Remote build caches typically use content-addressed keys. Workers compute the key, check the remote cache, download on hit, or build and upload on miss. Verify artifacts with checksums and compiler/toolchain metadata.
 
-### Không tin cache từ xa một cách mù quáng
+### Never Blindly Trust Remote Caches
 
-Một cache dùng chung có thể là nguồn dữ liệu không đáng tin cậy nếu nhiều bên có quyền ghi. Cần xác minh checksum, chữ ký hoặc nguồn tạo artifact theo mô hình bảo mật của hệ thống. Không deserialize dữ liệu tùy ý bằng một định dạng có thể thực thi mã nếu chưa xác thực nguồn.
+A shared cache can be an untrusted source if multiple parties have write access. Verify checksums, signatures, or artifact provenance according to the system's security model. Never deserialize untrusted payloads using formats capable of code execution without prior verification.
 
-## 18. Đồng thời và cache stampede
+## 18. Concurrency and Cache Stampedes
 
-Khi nhiều yêu cầu cùng cần một key chưa có, chúng có thể cùng tính một kết quả tốn kém. Hiện tượng này được gọi là cache stampede hoặc thundering herd.
+When many requests simultaneously request an absent key, they can all compute the same expensive result at once. This is known as a cache stampede or thundering herd.
 
-Ví dụ, 100 request cùng yêu cầu compile một module. Nếu cache miss làm cả 100 worker cùng compile và ghi kết quả, tài nguyên bị lãng phí.
+For example, 100 requests simultaneously ask to compile a module. If a cache miss triggers all 100 workers to compile and write the output, resources are wasted.
 
-### Single-flight
+### Single-Flight
 
-Một cơ chế single-flight cho phép chỉ một worker tính key; các worker khác chờ kết quả của cùng phép tính.
+A single-flight mechanism allows only one worker to compute a given key while other workers wait for that computation's outcome.
 
 ~~~text
 getOrCompute(key):
@@ -693,51 +693,51 @@ getOrCompute(key):
     return result
 ~~~
 
-Triển khai cần xử lý cả trường hợp compute thất bại để waiter không chờ vô hạn và marker không bị kẹt.
+Implementations must handle computation failures so waiters do not hang indefinitely and the in-flight marker is cleaned up.
 
-### Atomic put-if-absent
+### Atomic Put-if-Absent
 
-Trong môi trường nhiều tiến trình, thao tác kiểm tra rồi ghi có thể xảy ra race. Có thể dùng lock theo key, distributed lock hoặc primitive atomic `put-if-absent`. Lock cần có timeout, xử lý worker chết và tránh deadlock.
+Across multiple processes, check-then-write operations suffer race conditions. Use per-key locks, distributed locks, or atomic `put-if-absent` primitives. Locks need timeouts, dead-worker handling, and deadlock prevention.
 
-### Nhiều worker tính trùng
+### Allowing Duplicate Computation
 
-Với phép tính rẻ hoặc khi lock phức tạp hơn compute, cho phép nhiều worker tính song song rồi chỉ một kết quả được commit có thể đơn giản hơn. Cách này cần bảo đảm phép tính thuần và kết quả tương đương.
+For cheap computations or where locking outweighs compute cost, letting multiple workers compute concurrently and committing one result can be simpler. This requires pure computations and equivalent outcomes.
 
-### Cache entry bất biến
+### Immutable Cache Entries
 
-Artifact và kết quả nên được ghi theo cách atomic: tạo hoàn chỉnh rồi publish key. Không để reader nhìn thấy entry đang ghi dở. Với file cache, có thể ghi file tạm rồi đổi tên nguyên tử nếu filesystem hỗ trợ.
+Artifacts and results should be written atomically: finish writing completely before publishing the key. Never let readers observe half-written entries. For file caches, write to a temporary file and atomically rename if supported by the filesystem.
 
-## 19. Cache lỗi và exception
+## 19. Caching Errors and Exceptions
 
-Một quyết định quan trọng là có cache lỗi hay không. Không phải lỗi nào cũng có cùng tính chất.
+An important design choice is whether to cache errors. Not all errors behave the same way.
 
-### Lỗi xác định
+### Deterministic Errors
 
-Ví dụ compiler phát hiện kiểu không tương thích trong một source snapshot bất biến. Diagnostic đó có thể được cache cùng fingerprint của nguồn, grammar, compiler và dependency. Khi các thành phần không đổi, lỗi vẫn còn hợp lệ.
+For instance, a compiler detects a type mismatch in an immutable source snapshot. That diagnostic can be cached alongside fingerprints of source, grammar, compiler, and dependencies. As long as inputs remain unchanged, the error remains valid.
 
-### Lỗi tạm thời
+### Transient Errors
 
-Timeout của dịch vụ ngoài hoặc lỗi kết nối database không nên được cache dài như một kết quả nghiệp vụ. Lần thử sau có thể thành công.
+External service timeouts or database connection failures should not be cached long-term as if they were business outcomes. Subsequent retries may succeed.
 
-### Exception từ hàm thuần
+### Exceptions from Pure Functions
 
-Nếu một hàm thuần với cùng đối số luôn ném cùng loại lỗi theo ngữ nghĩa, có thể cache lỗi nếu hợp đồng yêu cầu. Nhưng cần quyết định có lưu stack trace, thông tin runtime và thời điểm hay không. Stack trace có thể phụ thuộc call site nên không phải lúc nào cũng tái sử dụng được nguyên vẹn.
+If a pure function with identical arguments deterministically throws the same semantic error, caching the error may fit the contract. Decide whether stack traces, runtime details, and timestamps are stored. Stack traces depend on call sites and cannot always be reused verbatim.
 
-### Negative result và exception
+### Negative Results vs. Exceptions
 
-Kết quả rỗng (“không có đối tượng phù hợp”) khác với exception (“không thể truy vấn”). Cache nên biểu diễn riêng hai trạng thái để không biến lỗi vận hành thành kết quả nghiệp vụ hợp lệ.
+An empty result ("no matching objects") differs from an exception ("query failed"). Represent these two states distinctly in the cache so operational failures never turn into valid business results.
 
-### Diagnostic cache
+### Diagnostic Caching
 
-Diagnostic compile có thể cache theo source/dependency fingerprint. Khi trả lại, vị trí cần gắn với đúng snapshot hoặc được ánh xạ sang version mới. Không được hiển thị diagnostic cũ ở offset không còn tương ứng sau chỉnh sửa.
+Compile diagnostics can be cached by source/dependency fingerprints. When returned, locations must correspond to the right snapshot or be mapped to the latest version. Never display stale diagnostics at shifted offsets after document edits.
 
-## 20. Tính thuần, tác dụng phụ và an toàn của cache
+## 20. Purity, Side Effects, and Cache Safety
 
-Một phép tính chỉ có thể được tái sử dụng nếu kết quả phụ thuộc đầy đủ vào những gì được biểu diễn trong key và việc bỏ qua lần thực thi mới không làm mất tác dụng phụ cần thiết.
+A computation can be reused only if its outcome depends strictly on inputs captured in the key and skipping re-execution drops no required side effects.
 
-### Hàm thuần
+### Pure Functions
 
-Hàm thuần không đọc hoặc ghi trạng thái ẩn và trả cùng kết quả với cùng đối số. Đây là ứng viên tốt cho memoization.
+Pure functions neither read nor write hidden state and always return identical outputs for identical inputs. They are ideal candidates for memoization.
 
 ~~~text
 function calculateTotal(items, taxRate) pure {
@@ -745,9 +745,9 @@ function calculateTotal(items, taxRate) pure {
 }
 ~~~
 
-Nếu `items` và `taxRate` bất biến hoặc được định danh bằng fingerprint ổn định, kết quả có thể cache.
+If `items` and `taxRate` are immutable or identified by stable fingerprints, results can be cached.
 
-### Hàm đọc trạng thái ngoài
+### Functions Reading External State
 
 ~~~text
 function currentCreditLimit(customerId) {
@@ -755,9 +755,9 @@ function currentCreditLimit(customerId) {
 }
 ~~~
 
-Hàm này phụ thuộc database. Có thể cache nếu key bao gồm version hoặc snapshot liên quan và invalidation được đồng bộ với cập nhật dữ liệu.
+This function depends on a database. It can be cached if the key includes the relevant version or snapshot and invalidation stays synchronized with data updates.
 
-### Hàm có tác dụng phụ
+### Functions with Side Effects
 
 ~~~text
 function chargeCard(payment) {
@@ -765,78 +765,78 @@ function chargeCard(payment) {
 }
 ~~~
 
-Không được bỏ qua lời gọi này chỉ vì trước đó đã có kết quả cho cùng `payment`. Cache có thể được dùng để lưu trạng thái của một thao tác theo idempotency key nếu API định nghĩa hành vi đó, nhưng đây là cơ chế chống thực hiện trùng chứ không phải memoization thuần.
+Never skip this call simply because an earlier result exists for the same `payment`. Caches may store operation state keyed by an idempotency key if the API defines that behavior, but that is duplicate-execution protection, not pure memoization.
 
-### DSL khai báo purity
+### DSL-Declared Purity
 
-DSL có thể cho phép đánh dấu hàm `pure`, `deterministic` hoặc `cacheable`. Compiler nên kiểm tra các thuộc tính có thể suy ra tĩnh như việc gọi hàm có tác dụng phụ, đọc clock hoặc truy cập mutable global. Với các dependency không thể chứng minh tĩnh, có thể yêu cầu khai báo rõ hoặc từ chối cache tự động.
+A DSL may let authors mark functions `pure`, `deterministic`, or `cacheable`. The compiler should verify statically inferable properties such as calling side-effecting functions, reading the clock, or accessing mutable globals. For dependencies that cannot be proven statically, require explicit declarations or disallow automatic caching.
 
-Không nên tin một annotation purity nếu runtime cho phép hàm gọi dịch vụ hoặc đọc trạng thái toàn cục mà không được theo dõi.
+Never trust a purity annotation blindly if the runtime lets functions call external services or read untracked global state.
 
-## 21. Cache phụ thuộc thời gian, ngẫu nhiên và locale
+## 21. Caches Dependent on Time, Randomness, and Locale
 
-Một số đầu vào dễ bị bỏ sót vì không xuất hiện trong tham số hàm.
+Several inputs are easily overlooked because they do not appear in function parameters.
 
-### Thời gian
+### Time
 
 ~~~text
 if order.createdAt < now() - 30 days then markOverdue;
 ~~~
 
-Nếu kết quả được cache chỉ theo `order.id`, quyết định có thể sai sau khi thời gian vượt qua ngưỡng 30 ngày. Cách xử lý có thể là:
+If the outcome is cached solely by `order.id`, the decision becomes wrong once time crosses the 30-day boundary. Solutions include:
 
-- Đưa instant đánh giá vào key.
-- Cache đến thời điểm ranh giới kế tiếp và đặt TTL tương ứng.
-- Không cache kết quả có phụ thuộc thời gian động.
-- Dùng một clock snapshot cho cả execution và ghi lại snapshot đó.
+- Including the evaluation instant in the key.
+- Caching until the next boundary timestamp and setting a matching TTL.
+- Disabling caching for dynamically time-dependent outcomes.
+- Using a single clock snapshot for the execution and recording that snapshot.
 
-### Số ngẫu nhiên
+### Random Numbers
 
 ~~~text
 assignAgent = chooseRandom(availableAgents);
 ~~~
 
-Nếu seed không được đưa vào key, cache có thể biến hành vi ngẫu nhiên thành một lựa chọn cố định. Điều này có thể đúng hoặc sai tùy mục tiêu DSL. Nếu muốn tái lập mô phỏng, seed và thuật toán random cần được cố định. Nếu muốn mỗi lần phân công là một lựa chọn mới, không nên cache kết quả giữa các lần chạy.
+Omitting the seed from the key turns random behavior into a pinned choice. Whether that is right depends on DSL goals. For reproducible simulations, fix the seed and RNG algorithm. If every assignment must be a fresh draw, do not cache results across runs.
 
-### Locale và timezone
+### Locale and Timezone
 
-Một biểu thức định dạng ngày hoặc số có thể phụ thuộc locale/timezone. Nếu kết quả hiển thị được cache theo giá trị nhưng không có locale, người dùng ở các locale khác nhau có thể nhận cùng chuỗi định dạng sai.
+A date- or number-formatting expression may depend on locale/timezone. Caching display output by value without locale causes users in different locales to receive wrong formatted strings.
 
-### Feature flags và cấu hình
+### Feature Flags and Configuration
 
-Feature flag, tenant config và runtime options có thể thay đổi nhánh thực thi. Nếu chúng ảnh hưởng kết quả, cần đưa version/fingerprint của cấu hình vào key hoặc invalidation khi flag đổi.
+Feature flags, tenant configs, and runtime options can change execution branches. If they affect results, include configuration versions/fingerprints in the key or invalidate when flags change.
 
-## 22. Cache và bảo mật
+## 22. Caching and Security
 
-Cache có thể làm rò rỉ dữ liệu nếu kết quả được chia sẻ giữa các người dùng hoặc tenant mà không phân vùng đúng.
+Caches can leak data if results are shared across users or tenants without proper partitioning.
 
-### Tenant isolation
+### Tenant Isolation
 
-Nếu hai tenant có cùng `customerId` nhưng dữ liệu khác nhau, cache key chỉ gồm ID có thể trả kết quả của tenant này cho tenant kia. Key phải chứa tenant identity hoặc namespace tương đương nếu kết quả phụ thuộc tenant.
+If two tenants share the same `customerId` with different underlying data, keys containing only the ID can return one tenant's data to another. Keys must include tenant identity or an equivalent namespace when outcomes depend on tenant.
 
-### User permissions
+### User Permissions
 
-Kết quả truy vấn có thể phụ thuộc quyền người dùng. Nếu người dùng A được xem dữ liệu mà B không được phép xem, cache result không thể chỉ được key theo câu truy vấn. Có thể key theo security principal/permission fingerprint hoặc cache dữ liệu thô rồi lọc quyền ở bước sau nếu điều đó an toàn và đúng kiến trúc.
+Query results can depend on user privileges. If user A can view data hidden from B, results cannot be keyed solely by query text. Key by security principal/permission fingerprint, or cache raw data and enforce permission filtering afterward if safe and architecturally sound.
 
-### Secrets và thông tin nhạy cảm
+### Secrets and Sensitive Data
 
-Không nên đưa secret trực tiếp vào cache key có thể quan sát trong log. Có thể dùng fingerprint an toàn hoặc định danh credential version. Cached value cần được bảo vệ tương ứng với độ nhạy dữ liệu gốc.
+Never place raw secrets in cache keys exposed to logs. Use secure fingerprints or credential version IDs. Protect cached values at the sensitivity level of the original data.
 
-### Cache poisoning
+### Cache Poisoning
 
-Nếu người dùng không tin cậy có thể ghi artifact hoặc result vào shared cache, họ có thể cố tình tạo entry độc hại cho key mà người khác sẽ dùng. Cần xác thực người ghi, kiểm tra hash, phân quyền namespace và chỉ dùng artifact có nguồn gốc tin cậy.
+If untrusted users can write artifacts or results into a shared cache, they can plant malicious entries for keys consumed by others. Authenticate writers, verify hashes, partition namespaces, and accept artifacts only from trusted origins.
 
-### Eviction và xóa dữ liệu
+### Eviction and Data Deletion
 
-Khi người dùng yêu cầu xóa dữ liệu, cần xem cache là một bản sao dữ liệu. Chính sách retention và deletion phải bao gồm các cache layer, backup và remote cache theo yêu cầu hệ thống. Không nên giữ dữ liệu nhạy cảm lâu hơn mục đích cần thiết.
+When a user requests data deletion, treat caches as data copies. Retention and deletion policies must cover cache layers, backups, and remote caches per system requirements. Do not retain sensitive data longer than necessary.
 
-## 23. Cache và tính nhất quán dữ liệu
+## 23. Caching and Data Consistency
 
-Cache thường tạo ra một bản sao của kết quả hoặc dữ liệu đã đọc. Bản sao đó có thể không đồng bộ ngay với nguồn dữ liệu.
+Caches maintain copies of computed results or read data. Those copies can lag behind the data source.
 
-### Cache-aside
+### Cache-Aside
 
-Trong mô hình cache-aside, ứng dụng kiểm tra cache trước; nếu miss thì đọc nguồn dữ liệu, tính kết quả và ghi cache. Khi cập nhật nguồn, ứng dụng thường invalidates cache liên quan.
+In cache-aside, the application checks the cache first; on miss, it reads the data source, computes the result, and populates the cache. When updating the source, the application typically invalidates affected caches.
 
 ~~~text
 read(key):
@@ -849,186 +849,186 @@ read(key):
     return value
 ~~~
 
-### Write-through
+### Write-Through
 
-Write-through cập nhật nguồn dữ liệu và cache theo cùng thao tác logic. Nó giúp cache cập nhật ngay nhưng cần xử lý lỗi khi một phía thành công còn phía kia thất bại.
+Write-through updates the data source and cache together as one logical operation. It keeps the cache current immediately, though errors must be handled when one side succeeds and the other fails.
 
-### Write-behind
+### Write-Behind
 
-Write-behind ghi vào cache trước rồi cập nhật nguồn bất đồng bộ. Cách này có thể tăng throughput nhưng tạo khoảng thời gian dữ liệu chưa được ghi bền vững. Nó cần hàng đợi, retry và cơ chế phục hồi.
+Write-behind writes to the cache first and updates the source asynchronously. This increases throughput while introducing a window where data is not durably persisted. It requires queues, retries, and recovery mechanisms.
 
-### Stale-while-revalidate
+### Stale-While-Revalidate
 
-Hệ thống có thể trả kết quả cũ trong lúc làm mới nền. Cách này giảm latency nhưng chỉ phù hợp khi nghiệp vụ chấp nhận dữ liệu hơi cũ. Với quyết định quyền, số dư, giá trị thanh toán hoặc trạng thái phê duyệt, cần chính sách nghiêm ngặt hơn.
+The system can return stale results while refreshing in the background. This lowers latency, yet suits only business cases tolerant of slightly outdated data. Decisions involving permissions, balances, payment amounts, or approval states require stricter policies.
 
-### Chọn consistency level
+### Choosing a Consistency Level
 
-DSL hoặc runtime nên phân biệt các yêu cầu:
+The DSL or runtime should distinguish requirements:
 
-- Kết quả phải phản ánh dữ liệu mới nhất.
-- Kết quả được phép cũ tối đa một khoảng thời gian.
-- Kết quả phải nhất quán theo một snapshot.
-- Kết quả chỉ cần nhất quán cuối cùng.
+- Results must reflect the latest data.
+- Results may lag by at most a bounded interval.
+- Results must be consistent with a specific snapshot.
+- Results require only eventual consistency.
 
-Không nên chọn TTL chỉ vì tiện; nó phải phù hợp với yêu cầu nghiệp vụ.
+Never pick a TTL out of convenience; match it to business requirements.
 
-## 24. Cache theo phiên bản và cache bất biến
+## 24. Versioned and Immutable Caching
 
-Một chiến lược mạnh là gắn cache entry với phiên bản bất biến của đầu vào. Thay vì sửa một cache key hiện có, mỗi version tạo key mới.
+A robust strategy binds cache entries to immutable input versions. Rather than mutating an existing cache entry, each version mints a new key.
 
-Ví dụ:
+For example:
 
 ~~~text
 OrderApproval@v4 + OrderSnapshot#O100-v17
 ~~~
 
-Kết quả cho cặp phiên bản này được lưu riêng. Khi policy chuyển sang `v5` hoặc order snapshot chuyển sang `v18`, key mới được tạo. Entry cũ vẫn có thể dùng để tái hiện quyết định lịch sử.
+The result for that version pair is stored separately. When the policy moves to `v5` or the order snapshot moves to `v18`, a new key is generated. Older entries remain usable for reproducing historical decisions.
 
-### Lợi ích
+### Benefits
 
-- Dễ tái lập quyết định cũ.
-- Không cần sửa cache entry bất biến.
-- Có thể chia sẻ artifact theo content hash.
-- Dễ kiểm tra nguồn gốc của kết quả.
+- Easy to reproduce past decisions.
+- No need to mutate immutable cache entries.
+- Artifacts can be shared by content hash.
+- Easy to audit provenance of results.
 
-### Chi phí
+### Costs
 
-- Số entry tăng theo số version.
-- Cần eviction và retention.
-- Cần quản lý vòng đời version và dữ liệu liên quan.
-- Không phù hợp với dữ liệu thay đổi liên tục nếu mỗi thay đổi tạo một key mới và không có giới hạn.
+- Entry counts grow with versions.
+- Requires eviction and retention policies.
+- Requires managing version lifecycles and associated data.
+- Unsuitable for continuously mutating data if every edit creates an unbounded stream of new keys.
 
-## 25. Cache cho compiler gia tăng
+## 25. Caching for Incremental Compilers
 
-Compiler gia tăng chỉ xử lý lại phần dự án bị ảnh hưởng. Cache là một trong các cơ chế giúp giữ kết quả của những phần không đổi.
+Incremental compilers reprocess only affected parts of a project. Caching preserves results for unchanged parts.
 
-### Cache theo compilation unit
+### Per-Compilation-Unit Caching
 
-Mỗi module hoặc compilation unit có thể có entry riêng. Khi source và dependency fingerprint không đổi, compiler dùng lại kết quả parse, semantic hoặc artifact tương ứng.
+Each module or compilation unit can have its own cache entry. When source and dependency fingerprints are unchanged, the compiler reuses parse, semantic, or artifact results.
 
-### Phân tích dependency
+### Dependency Analysis
 
-Compiler cần xác định module nào phụ thuộc vào interface nào. Khi public interface thay đổi, các module phụ thuộc có thể phải compile lại. Khi chỉ implementation thay đổi, phạm vi invalidation có thể nhỏ hơn nếu compiler không inline hoặc phụ thuộc nội dung implementation.
+The compiler must determine which module depends on which interfaces. When a public interface changes, dependent modules may require recompilation. When only implementation changes, invalidation scope can be narrower if the compiler does not inline or depend on implementation internals.
 
-### Cache nhiều giai đoạn
+### Multi-Stage Caching
 
-Có thể cache:
+You can cache:
 
-- Token stream sau lexing.
-- CST/AST sau parsing.
-- Symbol table sau name resolution.
-- Type information sau type checking.
-- IR sau lowering.
-- Artifact cuối sau code generation.
+- Token streams after lexing.
+- CST/AST after parsing.
+- Symbol tables after name resolution.
+- Type information after type checking.
+- IR after lowering.
+- Final artifacts after code generation.
 
-Mỗi tầng có fingerprint và version riêng. Một thay đổi chỉ làm invalidation từ tầng đầu tiên bị ảnh hưởng trở đi.
+Each layer maintains its own fingerprint and version. A change invalidates only from the first affected layer onward.
 
-### Cache không thay thế dependency analysis
+### Caches Do Not Replace Dependency Analysis
 
-Nếu compiler không biết module A phụ thuộc B, nó không thể xác định khi nào kết quả A hết hiệu lực. Lưu artifact theo hash nhưng hash không bao gồm B vẫn tạo ra lỗi cache. Dependency analysis là nền tảng correctness của incremental build.
+If the compiler does not know module A depends on B, it cannot tell when A's results expire. Storing artifacts by hash without including B in the hash still produces cache bugs. Dependency analysis is the correctness foundation of incremental builds.
 
-## 26. Cache kết quả trong môi trường IDE
+## 26. Result Caching in IDE Environments
 
-IDE thường xử lý tài liệu chưa hoàn chỉnh và nhiều version liên tiếp. Cache trong IDE cần gắn với document version, workspace, compiler settings và dependency state.
+IDEs handle incomplete documents and rapid sequences of versions. IDE caches must bind to document versions, workspaces, compiler settings, and dependency state.
 
-### Cache parse và semantic diagnostics
+### Caching Parse and Semantic Diagnostics
 
-Khi người dùng sửa một biểu thức, IDE có thể tái sử dụng phần AST không đổi và cache kết quả phân tích của các node không bị ảnh hưởng. Nhưng một thay đổi khai báo có thể ảnh hưởng nhiều tham chiếu ở nơi khác.
+When a user edits an expression, the IDE can reuse unchanged AST regions and cache analysis results for unaffected nodes. However, editing a declaration can impact many references elsewhere.
 
-### Cache completion
+### Caching Completions
 
-Gợi ý completion có thể cache theo:
+Completion suggestions can be cached by:
 
-- Vị trí con trỏ và cú pháp xung quanh.
-- Scope và symbol table version.
+- Cursor position and surrounding syntax.
+- Scope and symbol table version.
 - Module/import graph version.
-- Kiểu biểu thức hoặc expected type.
-- Document version hoặc một fingerprint của vùng liên quan.
+- Expression type or expected type.
+- Document version or a fingerprint of the relevant region.
 
-Nếu scope thay đổi, completion cũ có thể gợi ý tên không còn hợp lệ.
+If scope changes, stale completions may suggest symbols that are no longer valid.
 
-### Cache hover và Go to Definition
+### Caching Hover and Go to Definition
 
-Kết quả hover hoặc definition có thể được cache theo symbol identity và semantic snapshot. Nếu symbol bị rename hoặc module bị reload, cache cần cập nhật.
+Hover or definition results can be cached by symbol identity and semantic snapshot. If a symbol is renamed or a module reloads, caches must update.
 
-### Bỏ kết quả lỗi thời
+### Discarding Stale Results
 
-Một tác vụ phân tích version 10 có thể hoàn tất sau khi editor đã ở version 12. Kết quả version 10 không nên ghi đè cache hoặc diagnostics của version 12. Cần version check khi publish kết quả và khi ghi cache.
+An analysis task for version 10 might finish after the editor has advanced to version 12. Version 10 results must not overwrite version 12 caches or diagnostics. Enforce version checks before publishing results and writing caches.
 
-## 27. Cache và serialization
+## 27. Caching and Serialization
 
-Cache tồn tại trong bộ nhớ có thể lưu trực tiếp object. Cache trên đĩa hoặc từ xa cần serialize dữ liệu.
+In-memory caches can hold objects directly. On-disk or remote caches require serializing data.
 
-### Schema version
+### Schema Versions
 
-Nếu cấu trúc AST hoặc IR thay đổi giữa các phiên bản compiler, artifact cũ có thể không deserialize được hoặc có thể bị diễn giải sai. Mỗi cache entry nên lưu schema version hoặc compiler format version.
+If AST or IR layouts change across compiler versions, older artifacts may fail to deserialize or be misinterpreted. Every cache entry should store a schema version or compiler format version.
 
-### Serialization ổn định
+### Deterministic Serialization
 
-Nếu hash được tính từ serialization, định dạng cần ổn định: thứ tự field, encoding, representation của số, map và metadata phải được quy định. Serialization không ổn định có thể tạo key khác nhau cho cùng mô hình hoặc key giống nhau cho nội dung không tương đương nếu field bị bỏ sót.
+If hashes derive from serialized bytes, the format must be deterministic: field order, encoding, numeric representations, maps, and metadata must all be specified. Non-deterministic serialization yields different keys for identical models, or colliding keys for distinct contents if fields are omitted.
 
-### Không cache đối tượng có trạng thái mutable chưa kiểm soát
+### Never Cache Uncontrolled Mutable Objects
 
-Nếu nhiều request dùng chung một AST mutable hoặc collection mutable từ cache, một request có thể thay đổi kết quả của request khác. Có thể dùng object bất biến, defensive copy hoặc ownership rõ ràng.
+If multiple requests share a mutable AST or mutable collection from cache, one request can corrupt another's results. Use immutable objects, defensive copies, or clear ownership rules.
 
-### Artifact integrity
+### Artifact Integrity
 
-Cache entry nên có checksum hoặc xác thực tương ứng. Nếu dữ liệu bị hỏng, hệ thống nên loại entry và tính lại thay vì tiếp tục dùng artifact không đầy đủ.
+Cache entries should carry checksums or verification tags. If data is corrupted, evict the entry and recompute rather than continuing with a broken artifact.
 
-## 28. Cache và lỗi vận hành
+## 28. Caching and Operational Failures
 
-Cache là một tối ưu, vì vậy hệ thống thường cần hành vi fallback khi cache không khả dụng.
+Caching is an optimization, so systems generally need fallback behavior when caches are unavailable.
 
-### Cache miss bình thường
+### Normal Cache Misses
 
-Miss phải dẫn đến tính lại nếu nguồn dữ liệu còn sẵn sàng. Nó không nên bị coi là lỗi ứng dụng.
+Misses must trigger recomputation when source data is available. A miss should never be treated as an application error.
 
-### Cache service không khả dụng
+### Unavailable Cache Service
 
-Nếu remote cache lỗi, build có thể tiếp tục compile cục bộ nếu chính sách cho phép. Với cache kết quả runtime, có thể đọc nguồn hoặc tính lại. Tuy nhiên, nếu cache là nơi lưu trạng thái duy nhất thay vì bản sao có thể tái tạo, nó không còn là cache thuần và cần độ bền dữ liệu tương ứng.
+If a remote cache fails, builds can fall back to local compilation if policy permits. For runtime result caches, read the source or recompute. However, if a cache serves as the sole data store rather than a reproducible copy, it is no longer a pure cache and needs matching durability guarantees.
 
-### Cache entry hỏng
+### Corrupted Cache Entries
 
-Nếu deserialize thất bại hoặc checksum sai, hệ thống nên ghi nhận lỗi, loại entry và fallback. Không nên lặp lại việc tải cùng một entry hỏng vô hạn.
+If deserialization fails or a checksum mismatches, log the issue, evict the entry, and fall back. Never loop indefinitely fetching the same corrupted entry.
 
-### Fallback và correctness
+### Fallbacks and Correctness
 
-Fallback phải thực hiện cùng phép tính theo cùng đầu vào hiệu lực. Nếu fallback bỏ qua một dependency hoặc dùng nguồn dữ liệu khác, kết quả có thể không tương đương.
+Fallbacks must compute the exact same operation over identical effective inputs. If a fallback skips a dependency or reads a different data source, outcomes may diverge.
 
-## 29. Đo lường hiệu quả cache
+## 29. Measuring Cache Effectiveness
 
-Không nên đánh giá cache chỉ bằng tỷ lệ hit. Một cache có hit rate cao nhưng lưu kết quả nhỏ hoặc có chi phí kiểm tra lớn vẫn có thể không mang lại lợi ích.
+Do not judge a cache solely by hit rate. A cache with a high hit rate storing tiny cheap results or incurring high lookup costs can still deliver negative net value.
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-- **Hit rate:** tỷ lệ request được phục vụ từ cache.
-- **Miss rate:** tỷ lệ request phải tính lại.
-- **Latency saved:** thời gian tiết kiệm được khi hit.
-- **Compute avoided:** số lần hoặc lượng công việc tính toán đã tránh.
-- **Eviction rate:** tốc độ entry bị loại do giới hạn dung lượng.
-- **Invalidation count:** số entry bị vô hiệu do dependency thay đổi.
-- **Stale result incidents:** số trường hợp phát hiện dùng kết quả lỗi thời.
-- **Memory footprint:** dung lượng cache đang sử dụng.
-- **Remote transfer cost:** thời gian và byte tải artifact từ cache từ xa.
-- **Duplicate computation:** số lần cùng key bị tính song song.
+- **Hit rate:** fraction of requests served from cache.
+- **Miss rate:** fraction of requests requiring recomputation.
+- **Latency saved:** time saved on cache hits.
+- **Compute avoided:** count or volume of avoided computations.
+- **Eviction rate:** rate at which entries are evicted due to capacity limits.
+- **Invalidation count:** entries invalidated due to dependency changes.
+- **Stale result incidents:** detected cases where stale results were served.
+- **Memory footprint:** memory currently consumed by caches.
+- **Remote transfer cost:** time and bytes transferred fetching remote artifacts.
+- **Duplicate computation:** occurrences of the same key computed concurrently.
 
-### Ví dụ tính hit rate
+### Example Hit-Rate Calculation
 
-Nếu có 1.000 yêu cầu và 820 yêu cầu được phục vụ bằng cache hit:
+Out of 1,000 requests, if 820 are served via cache hits:
 
 ~~~text
 hitRate = 820 / 1000 = 0.82 = 82%
 ~~~
 
-Hit rate 82% chỉ nói rằng phần lớn yêu cầu tìm thấy entry. Cần so sánh latency, kích thước kết quả và correctness để kết luận cache có hiệu quả.
+An 82% hit rate shows only that most lookups found entries. Compare latency, result sizes, and correctness to determine whether the cache is genuinely effective.
 
-### Theo dõi theo cache layer
+### Tracking by Cache Layer
 
-Không nên gộp mọi cache thành một số duy nhất. Token cache có thể hit cao nhưng tiết kiệm ít thời gian; artifact cache có thể hit thấp hơn nhưng tiết kiệm nhiều phút build. Metrics nên tách theo loại và workload.
+Do not collapse all caches into a single aggregate number. A token cache may hit often while saving little time; an artifact cache may hit less often while saving minutes of build time. Break metrics down by cache type and workload.
 
-## 30. Ví dụ triển khai cache an toàn trong Java
+## 30. Safe Cache Implementation Example in Java
 
-Giả sử một compiler có thể cache kết quả phân tích một module theo fingerprint. Một key bất biến có thể được mô hình hóa:
+Suppose a compiler caches module analysis results by fingerprint. An immutable key can be modeled as:
 
 ~~~java
 record CompileKey(
@@ -1045,7 +1045,7 @@ record CompileResult(
 ) {}
 ~~~
 
-Một cache đơn giản:
+A simple cache:
 
 ~~~java
 final class CompilationCache {
@@ -1060,19 +1060,19 @@ final class CompilationCache {
 }
 ~~~
 
-Ví dụ này minh họa việc dùng key gồm fingerprint đầu vào và map an toàn luồng. Trong hệ thống thực tế, `computeIfAbsent` cần được cân nhắc nếu compilation chạy lâu, có thể đệ quy hoặc cần hủy tác vụ; không phải mọi cache implementation đều nên chạy tác vụ nặng ngay bên trong hàm mapping. Cần thêm eviction, giới hạn dung lượng, xử lý exception và persistence nếu cần.
+This example illustrates using an input-fingerprint key and a thread-safe map. In production systems, consider carefully whether `computeIfAbsent` is safe when compilation is long-running, potentially recursive, or cancellable; not every cache should run heavy tasks directly inside the map's mapping function. Add eviction, capacity limits, exception handling, and persistence as needed.
 
-### Không dùng mutable array làm identity của key
+### Never Use Mutable Arrays for Key Identity
 
-Record ở trên chứa `String`, nên equality dựa trên giá trị chuỗi. Nếu key chứa `byte[]`, equality mặc định của array là identity, không phải so sánh nội dung. Có thể dùng immutable wrapper, hash string hoặc kiểu có `equals`/`hashCode` theo nội dung.
+The record above holds `String` fields, so equality compares string contents. If a key contained a `byte[]`, default array equality is reference identity rather than content equality. Use an immutable wrapper, a hash string, or a type implementing content-based `equals`/`hashCode`.
 
-### Cache result null
+### Caching Null Results
 
-Nếu phép compile có thể trả `null`, `computeIfAbsent` không lưu kết quả null theo hợp đồng của map. Nên dùng kiểu kết quả tường minh như `Optional`, sealed result hoặc wrapper để phân biệt thành công, không có kết quả và lỗi.
+If compilation can return `null`, `computeIfAbsent` does not store `null` results per the `Map` contract. Use an explicit result type such as `Optional`, a sealed result, or a wrapper to distinguish success, absent output, and errors.
 
-## 31. Ví dụ cache kết quả biểu thức DSL
+## 31. Example: Caching DSL Expression Results
 
-Giả sử DSL có hàm thuần tính phí:
+Suppose a DSL has a pure fee-calculation function:
 
 ~~~text
 function calculateShipping(weight, rate) pure {
@@ -1080,7 +1080,7 @@ function calculateShipping(weight, rate) pure {
 }
 ~~~
 
-Một runtime có thể memoize theo cặp đối số đã chuẩn hóa:
+A runtime can memoize by normalized argument pair:
 
 ~~~text
 key = (weight, rate)
@@ -1093,21 +1093,21 @@ cache[key] = result
 return result
 ~~~
 
-Nếu `weight` và `rate` là kiểu số thập phân có equality và rounding được định nghĩa, cache có thể dùng key theo giá trị chuẩn hóa. Nếu chúng là floating point, cần quyết định cách xử lý `NaN`, `-0.0`, precision và equality. Không nên tự làm tròn key chỉ để tăng hit rate nếu điều đó có thể gộp hai đầu vào tạo kết quả khác nhau.
+If `weight` and `rate` are decimal types with well-defined equality and rounding, the cache can key on normalized values. If they are floating-point numbers, specify how `NaN`, `-0.0`, precision, and equality are handled. Never round keys solely to boost hit rates if doing so conflates two inputs that produce distinct outputs.
 
-### Khi rate thay đổi
+### When Rate Changes
 
-Vì `rate` nằm trong key, thay đổi rate tự tạo key mới. Không cần xóa mọi entry cũ ngay lập tức; eviction có thể thu hồi chúng sau. Nếu rate được đọc ẩn từ một bảng giá, bảng giá version phải được thêm vào key hoặc được ghi nhận như dependency.
+Because `rate` is part of the key, changing `rate` naturally produces a new key. Old entries need not be deleted immediately; eviction can reclaim them later. If `rate` is read implicitly from a pricing table, the table version must be added to the key or tracked as a dependency.
 
-### Khi hàm không còn pure
+### When the Function Is No Longer Pure
 
-Nếu hàm được sửa để ghi log, đọc đồng hồ hoặc truy cập dịch vụ, cache có thể bỏ qua hành vi cần thực hiện. Compiler cần cập nhật purity metadata và invalidation của artifact liên quan khi thay đổi semantics.
+If the function is edited to write logs, read the clock, or call a service, caching can skip required behavior. The compiler must update purity metadata and invalidate related artifacts when semantics change.
 
-## 32. Cache kết quả quyết định và audit trail
+## 32. Caching Decisions and Audit Trails
 
-Trong DSL nghiệp vụ, cache một quyết định có thể ảnh hưởng trực tiếp đến việc chấp nhận, từ chối hoặc định tuyến giao dịch. Vì vậy, kết quả cache nên lưu cả nguồn gốc và dependency snapshot cần thiết.
+In business DSLs, caching a decision can directly affect accepting, rejecting, or routing transactions. Therefore, cached outcomes should retain provenance and necessary dependency snapshots.
 
-Một bản ghi quyết định có thể gồm:
+A decision record may contain:
 
 ~~~text
 CachedDecision
@@ -1121,149 +1121,149 @@ CachedDecision
   evaluatedAt
 ~~~
 
-Khi cần giải thích một quyết định cũ, hệ thống có thể biết policy version và snapshot nào đã tạo kết quả. Nếu quyết định được cache để phục vụ request mới, cần xác nhận input snapshot và quyền hiện tại phù hợp với key.
+When explaining an old decision, the system can identify which policy version and snapshot produced it. If a cached decision serves a new request, confirm the current input snapshot and permissions match the key.
 
-### Cache không thay thế audit log
+### Caches Do Not Replace Audit Logs
 
-Cache có thể bị eviction, xóa hoặc làm mới. Nó không nên là nơi duy nhất lưu bằng chứng nghiệp vụ bắt buộc. Nếu cần audit, hãy ghi decision event hoặc bản ghi bền vững theo chính sách lưu trữ riêng.
+Caches can be evicted, cleared, or refreshed. They must never be the sole store for mandatory business evidence. If auditing is required, emit decision events or durable records under a dedicated retention policy.
 
-### Phân biệt replay và cache hit
+### Distinguishing Replay from Cache Hits
 
-Replay thực hiện lại logic trên dữ liệu lịch sử để tái tạo trạng thái hoặc xác minh kết quả. Cache hit chỉ trả kết quả đã lưu. Hai thao tác có mục tiêu khác nhau; một cache hit không chứng minh logic hiện tại vẫn tạo cùng kết quả nếu được chạy lại.
+Replaying re-executes logic on historical data to reconstruct state or verify outcomes. A cache hit merely returns a stored result. The two serve distinct goals; a cache hit does not prove current logic still yields the same outcome if re-run.
 
-## 33. Cache và tính tái lập của build
+## 33. Caching and Build Reproducibility
 
-Cache hiệu quả nhất khi cùng đầu vào tạo cùng artifact. Nếu compiler sinh output khác nhau cho cùng key do timestamp, random ID, thứ tự map hoặc môi trường ẩn, cache có thể che giấu sự không tái lập.
+Caching works best when identical inputs yield identical artifacts. If a compiler emits differing output for the same key due to timestamps, random IDs, map iteration order, or hidden environment state, caching can mask non-reproducibility.
 
-Để build có thể tái lập:
+For reproducible builds:
 
-- Cố định compiler và plugin version.
-- Đưa mọi compiler flag ảnh hưởng output vào key.
-- Sắp xếp dữ liệu không có thứ tự theo quy tắc ổn định nếu ngữ nghĩa cho phép.
-- Không chèn timestamp hoặc đường dẫn máy cục bộ tùy tiện.
-- Cố định locale, timezone, encoding và newline khi ảnh hưởng output.
-- Ghi nhận phiên bản dependency và schema.
-- Bảo đảm code generation không dùng random hoặc clock ẩn.
+- Pin compiler and plugin versions.
+- Include all compiler flags affecting output in keys.
+- Sort unordered data deterministically when semantics allow.
+- Do not embed arbitrary timestamps or local machine paths.
+- Fix locale, timezone, encoding, and newlines where they affect output.
+- Record dependency and schema versions.
+- Ensure code generation uses no hidden randomness or clocks.
 
-Nếu cùng key có thể tạo hai artifact khác nhau, cần điều tra tính không xác định của compiler trước khi tin remote cache.
+If the same key can produce two different artifacts, investigate compiler non-determinism before trusting a remote cache.
 
-## 34. Cache trong môi trường nhiều tenant và nhiều workspace
+## 34. Caching in Multi-Tenant and Multi-Workspace Environments
 
-Một dịch vụ compiler hoặc interpreter có thể phục vụ nhiều project. Cache dùng chung giúp tiết kiệm tài nguyên nhưng cần xác định ranh giới chia sẻ.
+A compiler or interpreter service may serve multiple projects. Shared caches save resources but require explicit sharing boundaries.
 
-### Cache theo workspace
+### Per-Workspace Caches
 
-Token, AST và semantic model đang chỉnh sửa thường gắn với workspace hoặc document version. Chúng có thể không phù hợp để chia sẻ rộng nếu chứa path, source location hoặc trạng thái editor.
+In-progress tokens, ASTs, and semantic models are usually tied to a workspace or document version. They may be unsuitable for broad sharing if they embed paths, source locations, or editor state.
 
-### Cache dùng chung theo nội dung
+### Content-Shared Caches
 
-Artifact bất biến được tạo từ cùng source fingerprint, compiler và dependency có thể chia sẻ nếu không chứa dữ liệu riêng của workspace. Metadata đường dẫn và diagnostic có thể cần tách khỏi artifact dùng chung.
+Immutable artifacts produced from identical source fingerprints, compilers, and dependencies can be shared if they contain no workspace-specific data. Path metadata and diagnostics may need separation from shared artifacts.
 
-### Cache theo tenant
+### Per-Tenant Caches
 
-Execution result phụ thuộc dữ liệu tenant cần được phân vùng theo tenant hoặc security context. Không được dùng chung kết quả chỉ vì hai tenant có cùng khóa nghiệp vụ dạng chuỗi.
+Execution results depending on tenant data must be partitioned by tenant or security context. Never share outcomes merely because two tenants use identical string business keys.
 
-### Xóa và cô lập
+### Deletion and Isolation
 
-Khi một workspace hoặc tenant bị xóa, cần xác định cache entry nào có thể xóa, entry nào là artifact công khai dùng chung và entry nào chứa dữ liệu riêng. Namespace và ownership rõ ràng giúp thực hiện chính sách này.
+When a workspace or tenant is deleted, identify which cache entries to purge, which are shared public artifacts, and which hold private data. Clear namespaces and ownership rules make enforcing this policy straightforward.
 
-## 35. Cache và các chiến lược tối ưu khác
+## 35. Caching vs. Other Optimization Strategies
 
-Cache chỉ là một công cụ tối ưu. Nó khác với một số kỹ thuật có vẻ tương tự.
+Caching is just one optimization tool. It differs from several superficially similar techniques.
 
-| Kỹ thuật | Ý tưởng | Khác biệt với cache |
+| Technique | Idea | Difference from Caching |
 |---|---|---|
-| Memoization | Lưu kết quả hàm theo đối số. | Là một dạng cache thường áp dụng cho hàm thuần. |
-| Incremental computation | Chỉ tính lại phần bị ảnh hưởng. | Có thể không lưu kết quả lâu dài nhưng dùng dependency graph. |
-| Common subexpression elimination | Tính một biểu thức chung một lần trong chương trình. | Là biến đổi compiler, không nhất thiết có cache runtime. |
-| Constant folding | Tính trước biểu thức hằng lúc compile. | Kết quả được ghi vào IR/AST thay vì tra cache mỗi lần. |
-| Precomputation | Tính trước kết quả trước khi có request. | Không nhất thiết được lập chỉ mục theo key động. |
-| Lazy evaluation | Chỉ tính khi giá trị thực sự được dùng. | Điều khiển thời điểm tính, không tự động tái sử dụng giữa các lần. |
-| Idempotency | Lặp thao tác có cùng hiệu ứng như một lần. | Là thuộc tính hành vi, không phải cơ chế cache. |
+| Memoization | Stores function results by arguments. | A form of caching typically applied to pure functions. |
+| Incremental computation | Recomputes only affected portions. | May not persist results long-term, relying instead on a dependency graph. |
+| Common subexpression elimination | Evaluates a shared expression once within a program. | A compiler transformation, not necessarily a runtime cache. |
+| Constant folding | Precomputes constant expressions at compile time. | Result is embedded into IR/AST rather than looked up per run. |
+| Precomputation | Computes results ahead of requests. | Not necessarily indexed dynamically by key. |
+| Lazy evaluation | Computes only when a value is actually needed. | Controls evaluation timing, not automatic reuse across runs. |
+| Idempotency | Repeating an operation has the same effect as running it once. | A behavioral contract, not a caching mechanism. |
 
-Một compiler có thể kết hợp nhiều kỹ thuật. Ví dụ, constant folding loại bỏ phép tính hằng, incremental compilation tránh build module không đổi, còn artifact cache chia sẻ output giữa các build.
+A compiler can combine multiple techniques. For example, constant folding eliminates constant computations, incremental compilation skips rebuilding unchanged modules, and artifact caches share outputs across builds.
 
-## 36. Những sai lầm thường gặp
+## 36. Common Mistakes
 
-**Tạo key chỉ từ tên hoặc ID.** Cùng tên có thể trỏ đến nội dung, tenant hoặc version khác nhau. Key phải phản ánh đầu vào hiệu lực.
+**Keying solely by name or ID.** The same name can refer to different contents, tenants, or versions. Keys must reflect effective inputs.
 
-**Bỏ sót dependency.** Một schema hoặc module thay đổi nhưng cache vẫn được dùng vì fingerprint không bao gồm dependency đó.
+**Omitting dependencies.** A schema or module changes yet stale cache entries are reused because fingerprints omitted that dependency.
 
-**Cache hàm có tác dụng phụ.** Cache hit có thể bỏ qua gửi email, ghi database hoặc phát sự kiện mà mỗi lần gọi phải thực hiện.
+**Caching side-effecting functions.** A cache hit can skip sending emails, writing to databases, or emitting events that every call must execute.
 
-**Coi TTL là bảo đảm correctness.** TTL chỉ giới hạn độ cũ; nó không bảo đảm kết quả luôn phản ánh dữ liệu mới nhất.
+**Treating TTL as a correctness guarantee.** TTL only bounds staleness; it does not guarantee results reflect the latest data.
 
-**Dùng chung kết quả giữa tenant hoặc người dùng.** Cache key thiếu security context có thể làm lộ dữ liệu hoặc trả kết quả sai quyền.
+**Sharing results across tenants or users.** Cache keys missing security context can leak data or return unauthorized outcomes.
 
-**Không version hóa artifact.** AST hoặc IR cũ có thể được deserialize bằng compiler không tương thích.
+**Not versioning artifacts.** Older ASTs or IR can be deserialized by an incompatible compiler.
 
-**Không xử lý cache stampede.** Nhiều request cùng miss có thể làm hệ thống quá tải vì cùng tính một kết quả đắt.
+**Ignoring cache stampedes.** Multiple concurrent misses can overload the system by computing the same expensive result simultaneously.
 
-**Cache lỗi tạm thời quá lâu.** Timeout hoặc lỗi mạng có thể bị giữ như một kết quả không tìm thấy.
+**Caching transient errors too long.** Timeouts or network errors can linger as false "not found" results.
 
-**Không phân biệt query plan và query result.** Plan có thể còn hợp lệ dù dữ liệu đổi; result có thể đã lỗi thời.
+**Confusing query plans with query results.** Plans may remain valid across data changes while results go stale immediately.
 
-**Dùng object mutable trong cache chung.** Một request có thể làm thay đổi kết quả mà request khác đang sử dụng.
+**Storing mutable objects in shared caches.** One request can mutate a result currently used by another request.
 
-**Không gắn diagnostic với source version.** Lỗi cũ có thể được hiển thị sai vị trí sau khi tài liệu thay đổi.
+**Failing to bind diagnostics to source versions.** Stale errors may render at shifted offsets after document edits.
 
-**Đo hit rate mà không đo lợi ích.** Hit rate cao không đủ để chứng minh cache giảm latency hoặc chi phí.
+**Measuring hit rate without measuring benefit.** High hit rates alone do not prove the cache reduces latency or cost.
 
-**Dùng cache làm nguồn dữ liệu bền vững duy nhất.** Cache có thể bị eviction hoặc mất; dữ liệu nghiệp vụ cần lưu trữ bền vững phải có nguồn sự thật riêng.
+**Using caches as the sole durable data store.** Caches can be evicted or lost; business data needing durability requires a dedicated source of truth.
 
-## 37. Quy trình thiết kế bộ nhớ đệm kết quả
+## 37. Process for Designing Result Caching
 
-Một quy trình thực tế có thể gồm:
+A practical process can follow these steps:
 
-1. **Chọn phép xử lý:** xác định kết quả nào tốn kém và có khả năng được dùng lại.
-2. **Xác định hợp đồng kết quả:** kiểu dữ liệu, trạng thái lỗi, tác dụng phụ và điều kiện tương đương.
-3. **Liệt kê đầu vào hiệu lực:** đối số, source, compiler options, context, snapshot, quyền và môi trường.
-4. **Xác định dependency:** ghi nhận module, schema, dữ liệu hoặc service có thể ảnh hưởng kết quả.
-5. **Thiết kế cache key:** dùng fingerprint ổn định và không bỏ sót phụ thuộc.
-6. **Chọn phạm vi cache:** theo request, execution, document, workspace, process, tenant hay remote service.
-7. **Chọn invalidation:** version, dependency graph, event, TTL hoặc namespace epoch.
-8. **Chọn eviction và giới hạn:** số entry, dung lượng, TTL và chính sách LRU/LFU phù hợp.
-9. **Xử lý đồng thời:** single-flight, atomic write, lock hoặc cho phép compute trùng có kiểm soát.
-10. **Xử lý lỗi và fallback:** phân biệt lỗi xác định, lỗi tạm thời, negative result và cache corruption.
-11. **Bảo vệ dữ liệu:** tenant isolation, permission scope, integrity và retention.
-12. **Đo lường:** hit/miss, latency, compute avoided, invalidation, eviction, memory và stale result.
-13. **Kiểm thử:** thay đổi từng dependency, version, context, quyền, thời gian và trạng thái đồng thời.
+1. **Select the operation:** identify outputs that are expensive and likely to be reused.
+2. **Define the result contract:** data types, error states, side effects, and equivalence conditions.
+3. **List effective inputs:** arguments, sources, compiler options, context, snapshots, permissions, and environment.
+4. **Identify dependencies:** record modules, schemas, data, or services that can influence outputs.
+5. **Design the cache key:** use stable fingerprints without omitting dependencies.
+6. **Choose cache scope:** request, execution, document, workspace, process, tenant, or remote service.
+7. **Choose invalidation:** versions, dependency graphs, events, TTL, or namespace epochs.
+8. **Choose eviction and limits:** entry count, byte capacity, TTL, and suitable LRU/LFU policies.
+9. **Handle concurrency:** single-flight, atomic writes, locks, or controlled duplicate computation.
+10. **Handle errors and fallbacks:** separate deterministic errors, transient errors, negative results, and cache corruption.
+11. **Protect data:** tenant isolation, permission scopes, integrity, and retention.
+12. **Measure:** hits/misses, latency, avoided compute, invalidations, evictions, memory, and stale incidents.
+13. **Test:** vary each dependency, version, context, permission, clock, and concurrency scenario.
 
-## 38. Checklist cho một cache entry mới
+## 38. Checklist for a New Cache Entry
 
-Trước khi lưu một loại kết quả vào cache, hãy trả lời:
+Before caching a new kind of result, answer:
 
-- Kết quả có xác định theo đầu vào được khai báo không?
-- Phép tính có tác dụng phụ hoặc đọc trạng thái ẩn không?
-- Đầu vào nào cần nằm trong cache key?
-- Có dependency tĩnh hoặc động nào cần ghi nhận không?
-- Cách phát hiện dependency thay đổi là gì?
-- Entry thuộc phạm vi request, document, workspace, tenant hay toàn hệ thống?
-- Có thể chia sẻ entry giữa người dùng hoặc project không?
-- TTL có cần thiết không? Nếu có, giới hạn độ cũ nào được chấp nhận?
-- Eviction được điều khiển theo số lượng hay dung lượng?
-- Có cần negative caching không và thời gian lưu lỗi là bao lâu?
-- Hai request cùng miss có được phép tính song song không?
-- Nếu cache lỗi hoặc entry hỏng, fallback là gì?
-- Kết quả có cần schema version hoặc checksum không?
-- Diagnostic và source span có gắn với document version không?
-- Dữ liệu nhạy cảm được bảo vệ và xóa theo chính sách nào?
-- Metrics nào chứng minh cache thực sự có ích?
+- Is the result deterministic given its declared inputs?
+- Does the computation have side effects or read hidden state?
+- Which inputs belong in the cache key?
+- Are there static or dynamic dependencies to track?
+- How are dependency changes detected?
+- Is the entry scoped to a request, document, workspace, tenant, or global system?
+- Can entries be shared across users or projects?
+- Is a TTL needed? If so, what staleness bound is acceptable?
+- Is eviction driven by item count or byte size?
+- Is negative caching needed, and how long should errors be cached?
+- Can two concurrent misses compute in parallel?
+- What is the fallback if the cache errors or an entry is corrupted?
+- Does the entry need a schema version or checksum?
+- Are diagnostics and source spans bound to document versions?
+- How is sensitive data protected and deleted under policy?
+- Which metrics prove the cache provides real value?
 
-## 39. Kết quả cần có sau khi thiết kế cache
+## 39. Deliverables of a Cache Design
 
-Một thiết kế bộ nhớ đệm kết quả hoàn chỉnh thường tạo ra:
+A complete result-caching design typically produces:
 
-- **Danh mục cache:** loại kết quả được lưu ở từng tầng compiler/interpreter.
-- **Hợp đồng tính toán:** điều kiện purity, determinism, side effect và kết quả lỗi.
-- **Cache key specification:** các input, version, option và fingerprint được đưa vào khóa.
-- **Dependency model:** dependency graph, fingerprint và cách theo dõi thay đổi.
-- **Invalidation policy:** quy tắc theo version, event, TTL hoặc namespace.
-- **Storage policy:** in-process, local disk, shared hoặc remote cache; schema và integrity.
-- **Capacity policy:** giới hạn dung lượng, TTL và eviction.
-- **Concurrency policy:** xử lý cache stampede, atomic publication và lỗi tính toán.
-- **Security policy:** tenant isolation, quyền truy cập, dữ liệu nhạy cảm và retention.
-- **Observability:** hit/miss, latency, memory, invalidation, eviction và stale result.
-- **Test plan:** kiểm tra correctness khi thay đổi source, dependency, context, phiên bản và môi trường.
+- **Cache inventory:** result types stored at each compiler/interpreter layer.
+- **Computation contract:** purity, determinism, side-effect, and error conditions.
+- **Cache key specification:** inputs, versions, options, and fingerprints included in keys.
+- **Dependency model:** dependency graph, fingerprints, and change-tracking approach.
+- **Invalidation policy:** rules by version, event, TTL, or namespace.
+- **Storage policy:** in-process, local disk, shared, or remote cache; schemas and integrity.
+- **Capacity policy:** capacity bounds, TTL, and eviction.
+- **Concurrency policy:** handling cache stampedes, atomic publication, and computation errors.
+- **Security policy:** tenant isolation, access permissions, sensitive data, and retention.
+- **Observability:** hits/misses, latency, memory, invalidations, evictions, and stale incidents.
+- **Test plan:** verifying correctness across changes to source, dependencies, context, versions, and environment.
 
-Bộ nhớ đệm kết quả giúp compiler và interpreter tránh thực hiện lại những phép xử lý mà kết quả vẫn còn hợp lệ. Giá trị của cache phụ thuộc vào khả năng nhận diện chính xác đầu vào và phụ thuộc, chứ không chỉ vào tốc độ tra cứu. Khi cache key đầy đủ, invalidation đúng, trạng thái lỗi được phân loại, dữ liệu được cô lập theo quyền và các thao tác đồng thời được kiểm soát, hệ thống có thể tăng tốc biên dịch gia tăng và thực thi DSL mà vẫn giữ nguyên ngữ nghĩa. Nếu những điều kiện này không được bảo đảm, cache có thể biến một tối ưu hiệu năng thành nguồn gây lỗi khó tái hiện và khó giải thích.
+Result caching helps compilers and interpreters avoid redoing work whose outcomes remain valid. A cache's value lies in accurately identifying inputs and dependencies, not merely lookup speed. When keys are complete, invalidation is accurate, error states are classified, data is isolated by permissions, and concurrency is controlled, systems accelerate incremental compilation and DSL execution while preserving semantics. Without those guarantees, caching can turn a performance optimization into a source of elusive, hard-to-explain bugs.

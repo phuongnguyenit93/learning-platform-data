@@ -1,40 +1,40 @@
-# Search-as-you-type field và truy vấn bool_prefix
+# Search-as-you-type Field and `bool_prefix` Queries
 
-## 1. Bài toán gợi ý khi người dùng đang nhập
+## 1. The Search-While-Typing Suggestion Problem
 
-Trong ô tìm kiếm của một cửa hàng, người dùng có thể nhập từng phần: `wire`, `wireless`, `wireless key` rồi `wireless keyb`. Ở mỗi lần nhập, hệ thống cần tìm sản phẩm phù hợp mà không bắt người dùng nhập xong toàn bộ cụm từ.
+In a store search box, a user may type incrementally: `wire`, `wireless`, `wireless key`, and then `wireless keyb`. On each keystroke, the system needs to find matching products without forcing the user to finish typing the entire phrase.
 
-Một kết quả tốt thường có các đặc điểm:
+Good results typically share these traits:
 
-- Những từ đã nhập được tìm thấy trong tiêu đề hoặc nội dung.
-- Phần cuối cùng người dùng đang gõ được hiểu là tiền tố của một từ.
-- Kết quả có các từ liền kề hoặc đúng thứ tự được xếp cao hơn khi phù hợp.
-- Có thể tìm trong nhiều field, ví dụ title và description.
-- Thời gian phản hồi đủ thấp để giao diện cập nhật liên tục.
+- Words already typed are found in the title or content.
+- The last fragment the user is typing is treated as a word prefix.
+- Results where words appear adjacent or in order rank higher when appropriate.
+- Search can span multiple fields, such as `title` and `description`.
+- Response time is low enough for the UI to update smoothly.
 
-Elasticsearch cung cấp field type **`search_as_you_type`** và query type **`bool_prefix`** để giải quyết nhóm nhu cầu này. Field tạo các subfield phục vụ tìm kiếm theo tiền tố và chuỗi token liền kề. Query `multi_match` với `type: bool_prefix` chạy logic prefix-aware trên các field đó và kết hợp điểm để xếp hạng.
+Elasticsearch provides the **`search_as_you_type`** field type and the **`bool_prefix`** query type to address this class of needs. The field builds subfields for prefix and adjacent-token matching. The `multi_match` query with `type: bool_prefix` runs prefix-aware logic across those fields and combines scores for ranking.
 
-Bài thuộc chương **Gợi ý tìm kiếm** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Module học cách lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Search Suggestions** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. The module teaches how to index, perform full-text search, and analyze documents—from mappings, analyzers, Query DSL, and relevance scoring to aggregations, vector search, shard management, query optimization, security, and Java/Spring Data Elasticsearch integration.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách `search_as_you_type` tạo root field và các subfield.
-2. Phân biệt `_2gram`, `_3gram` và `_index_prefix`.
-3. Dùng `multi_match` với `bool_prefix` để tìm kiếm khi người dùng đang nhập.
-4. Hiểu vì sao token cuối được xử lý như prefix.
-5. Điều chỉnh `operator`, `minimum_should_match` và field boost.
-6. Phân biệt tìm kiếm không cần đúng thứ tự với tìm kiếm theo phrase.
-7. Kiểm tra analyzer, mapping, relevance và chi phí index.
-8. Chọn giữa `search_as_you_type`, edge n-gram và completion suggester.
-9. Tích hợp vào REST API, Java API Client và Spring service.
+1. Explain how `search_as_you_type` creates the root field and subfields.
+2. Distinguish `_2gram`, `_3gram`, and `_index_prefix`.
+3. Use `multi_match` with `bool_prefix` for searching while typing.
+4. Understand why the last token is treated as a prefix.
+5. Tune `operator`, `minimum_should_match`, and field boosts.
+6. Distinguish order-independent search from phrase-ordered search.
+7. Inspect analyzers, mappings, relevance, and index cost.
+8. Choose among `search_as_you_type`, edge n-gram, and the completion suggester.
+9. Integrate with the REST API, Java API Client, and Spring services.
 
-## 2. Hai thành phần phối hợp với nhau
+## 2. Two Components Working Together
 
-### 2.1. Search-as-you-type field
+### 2.1. `search_as_you_type` Field
 
-Khai báo một field:
+Declare a field:
 
 ```json
 {
@@ -44,38 +44,38 @@ Khai báo một field:
 }
 ```
 
-Elasticsearch tự tạo một số subfield:
+Elasticsearch automatically creates several subfields:
 
-| Field | Vai trò |
+| Field | Role |
 |---|---|
-| `title` | Field text gốc, lưu các token đã phân tích |
-| `title._2gram` | Shingle field chứa cụm hai token liền kề |
-| `title._3gram` | Shingle field chứa cụm ba token liền kề |
-| `title._index_prefix` | Field nội bộ lưu tiền tố của token trong shingle field lớn nhất |
+| `title` | Root `text` field storing analyzed tokens |
+| `title._2gram` | Shingle field containing two-token adjacent sequences |
+| `title._3gram` | Shingle field containing three-token adjacent sequences |
+| `title._index_prefix` | Internal field storing token prefixes from the largest shingle field |
 
-Với cấu hình mặc định, `max_shingle_size` là 3 nên có các subfield `_2gram` và `_3gram`. Có thể cấu hình kích thước shingle tối đa theo đặc điểm dữ liệu; tăng kích thước có thể làm index lớn hơn.
+By default, `max_shingle_size` is 3, producing `_2gram` and `_3gram` subfields. You can configure the maximum shingle size to fit your data; increasing it can enlarge the index.
 
-Không cần tự khai báo từng subfield này trong mapping. Chúng được tạo tự động từ field `search_as_you_type`.
+You do not need to declare each subfield manually in the mapping. They are generated automatically from the `search_as_you_type` field.
 
-### 2.2. Bool-prefix query
+### 2.2. `bool_prefix` Query
 
-`match_bool_prefix` phân tích chuỗi tìm kiếm thành các token. Các token trước token cuối được dùng làm term query; token cuối được dùng làm prefix query.
+`match_bool_prefix` analyzes the search string into tokens. Tokens before the last token are used as term queries; the last token is used as a prefix query.
 
-Ví dụ người dùng nhập:
+For example, the user types:
 
 ```text
 wireless key
 ```
 
-Ý nghĩa truy vấn gần tương đương:
+The query semantics roughly correspond to:
 
 ```text
 wireless AND key*
 ```
 
-Trong đó `key*` biểu diễn tiền tố bắt đầu bằng `key`. Cấu trúc thực tế là Boolean query được tạo từ analyzer và các tham số như `operator`.
+Here `key*` represents a prefix starting with `key`. The actual structure is a Boolean query constructed from the analyzer and parameters such as `operator`.
 
-`multi_match` với `type: bool_prefix` chạy dạng truy vấn này trên nhiều field. Khi dùng với `search_as_you_type`, thường đưa field gốc cùng các shingle field vào danh sách:
+`multi_match` with `type: bool_prefix` executes this query type across multiple fields. When used with `search_as_you_type`, the field list typically includes the root field and the shingle subfields:
 
 ```json
 {
@@ -91,19 +91,19 @@ Trong đó `key*` biểu diễn tiền tố bắt đầu bằng `key`. Cấu tr�
 }
 ```
 
-Field gốc giúp tìm các term trong nội dung; shingle fields bổ sung tín hiệu cho các cụm từ liền kề. Kết quả có cụm từ đúng thứ tự có thể được xếp cao hơn kết quả chỉ chứa các term ở vị trí xa nhau.
+The root field matches individual terms in the text; shingle subfields add signals for adjacent-word sequences. Results containing the phrase in order can rank higher than results whose terms appear far apart.
 
-### 2.3. Vai trò của `_index_prefix`
+### 2.3. Role of `_index_prefix`
 
-`_index_prefix` là subfield được tạo tự động từ shingle field lớn nhất. Nó index các tiền tố của token để hỗ trợ thực thi prefix query hiệu quả hơn trong các trường hợp được tối ưu, đặc biệt là phrase-prefix matching trên field gốc.
+`_index_prefix` is a subfield generated automatically from the largest shingle field. It indexes token prefixes to support faster prefix query execution in optimized cases, especially phrase-prefix matching on the root field.
 
-Trong mẫu `multi_match bool_prefix` thông dụng, danh sách field thường gồm field gốc, `_2gram` và `_3gram`. Không cần tự thêm `_index_prefix` vào danh sách chỉ vì nó xuất hiện trong mapping.
+In the standard `multi_match` `bool_prefix` pattern, the `fields` list typically contains the root field, `_2gram`, and `_3gram`. You do not need to manually add `_index_prefix` to the list just because it appears in the mapping.
 
-## 3. Tạo index và mapping thực hành
+## 3. Creating an Index and Practical Mapping
 
-Ta xây dựng index catalog với title, category, brand và description. Người dùng có thể tìm kiếm theo tên sản phẩm khi đang gõ.
+We build a catalog index with `title`, `category`, `brand`, and `description`. Users can search by product name while typing.
 
-### Bước 1 — Tạo mapping
+### Step 1 — Create Mapping
 
 ```http
 PUT /catalog-suggest-lab
@@ -130,19 +130,19 @@ PUT /catalog-suggest-lab
 }
 ```
 
-`number_of_replicas: 0` chỉ dành cho lab một node. Production cần cấu hình replica phù hợp yêu cầu sẵn sàng.
+`number_of_replicas: 0` is solely for a single-node lab. Production requires replica settings aligned with availability needs.
 
-`title` là field dành cho search-as-you-type. `description` dùng text analyzer thông thường trong ví dụ này; nếu muốn prefix search trong description, có thể khai báo field riêng theo cùng chiến lược sau khi đo chi phí index.
+`title` is the dedicated search-as-you-type field. `description` uses a standard `text` analyzer in this example; if prefix search inside `description` is desired, declare a dedicated field with the same strategy after measuring index cost.
 
-### Bước 2 — Xem mapping được tạo
+### Step 2 — Inspect the Generated Mapping
 
 ```http
 GET /catalog-suggest-lab/_mapping
 ```
 
-Kiểm tra mapping trả về có `title`, `title._2gram`, `title._3gram` và `title._index_prefix`. Các subfield do Elasticsearch sinh tự động. Không tạo thêm field thủ công có tên trùng với các subfield này.
+Verify the returned mapping contains `title`, `title._2gram`, `title._3gram`, and `title._index_prefix`. These subfields are auto-generated by Elasticsearch. Do not manually create fields colliding with these subfield names.
 
-### Bước 3 — Nạp dữ liệu mẫu
+### Step 3 — Load Sample Data
 
 ```http
 POST /catalog-suggest-lab/_bulk?refresh=wait_for
@@ -162,11 +162,11 @@ POST /catalog-suggest-lab/_bulk?refresh=wait_for
 {"product_id":"p-007","tenant_id":"tenant-a","title":"Wireless mechanical keyboard","description":"Mechanical keyboard with wireless connectivity","category":"keyboard","brand":"Generic","price":2190000,"available":true}
 ```
 
-Bulk body dùng NDJSON, không phải JSON array. Mỗi action và source nằm trên một dòng riêng; request thực tế cần newline cuối. Kiểm tra `errors` và từng `items`. `refresh=wait_for` giúp document searchable sau khi nạp dữ liệu lab.
+The Bulk body uses NDJSON, not a JSON array. Each action and source sits on its own line; real requests require a trailing newline. Inspect `errors` and each item under `items`. `refresh=wait_for` makes documents searchable right after loading lab data.
 
-## 4. Truy vấn bool_prefix đầu tiên
+## 4. First `bool_prefix` Query
 
-Người dùng nhập `wireless key`. Chạy:
+The user types `wireless key`. Run:
 
 ```http
 GET /catalog-suggest-lab/_search
@@ -186,31 +186,31 @@ GET /catalog-suggest-lab/_search
 }
 ```
 
-Elasticsearch tìm các document có thể khớp các term đã nhập và phần prefix của token cuối. Với dữ liệu lab, những title như `Logitech wireless keyboard` và `Wireless keyboard compact` là ứng viên phù hợp.
+Elasticsearch finds documents that match the entered terms and the prefix of the last token. With the lab dataset, titles such as `Logitech wireless keyboard` and `Wireless keyboard compact` are strong candidates.
 
-Không nên giả định thứ tự kết quả cố định trong ví dụ. `_score` phụ thuộc term statistics, độ dài field, shingle match, analyzer và dữ liệu index.
+Do not assume a fixed result order in examples. `_score` depends on term statistics, field length, shingle matches, analyzers, and indexed data.
 
-### 4.1. Vì sao dùng nhiều field?
+### 4.1. Why Query Multiple Fields?
 
-- Field gốc `title` giữ khả năng match các term đã phân tích.
-- `title._2gram` cung cấp tín hiệu cụm hai token liền kề.
-- `title._3gram` cung cấp tín hiệu cụm ba token liền kề.
+- Root field `title` preserves matching on analyzed terms.
+- `title._2gram` provides signals for two-token adjacent sequences.
+- `title._3gram` provides signals for three-token adjacent sequences.
 
-Các field này không phải ba bản sao hoàn toàn giống nhau. Shingle fields bổ sung thông tin về sự liền kề của token để scoring có thể ưu tiên kết quả phù hợp với cụm người dùng đang gõ.
+These fields are not three identical copies. Shingle fields supply token-adjacency information so scoring can prioritize results matching the phrase the user is typing.
 
-### 4.2. Prefix nằm ở token cuối
+### 4.2. Prefix Applies to the Last Token
 
-Với query `wireless key`, token `wireless` là term query và token `key` là prefix query. Với query `wire keyb`, token `wire` là term query và token `keyb` là prefix query.
+For the query `wireless key`, `wireless` is a term query and `key` is a prefix query. For `wire keyb`, `wire` is a term query and `keyb` is a prefix query.
 
-Vì thế, `bool_prefix` phù hợp với kiểu input mà token cuối còn đang được gõ. Nếu muốn mọi token đều được tìm như prefix, cần một chiến lược khác; không nên cho rằng `bool_prefix` biến tất cả token thành prefix.
+Hence, `bool_prefix` suits inputs where the final token is still being typed. If every token needs prefix matching, choose another strategy; do not assume `bool_prefix` turns every token into a prefix.
 
-## 5. match_bool_prefix và multi_match bool_prefix
+## 5. `match_bool_prefix` and `multi_match` `bool_prefix`
 
-Hai query liên quan nhưng dùng trong phạm vi khác nhau.
+These two queries are related but serve different scopes.
 
-### 5.1. `match_bool_prefix` trên một field
+### 5.1. `match_bool_prefix` on a Single Field
 
-Khi chỉ cần tìm trong một field:
+When searching within a single field:
 
 ```http
 GET /catalog-suggest-lab/_search
@@ -225,11 +225,11 @@ GET /catalog-suggest-lab/_search
 }
 ```
 
-Query này phân tích input bằng search analyzer của field và tạo Boolean query với prefix ở token cuối.
+This query analyzes the input with the field's search analyzer and constructs a Boolean query with a prefix on the last token.
 
-### 5.2. `multi_match` với type `bool_prefix`
+### 5.2. `multi_match` with `type: bool_prefix`
 
-Khi muốn phối hợp field gốc và shingle fields:
+When combining the root field and shingle subfields:
 
 ```http
 GET /catalog-suggest-lab/_search
@@ -248,29 +248,29 @@ GET /catalog-suggest-lab/_search
 }
 ```
 
-Đây là mẫu thường dùng với `search_as_you_type`. Mỗi field được truy vấn bằng logic bool-prefix tương ứng; điểm từ các field được kết hợp để xếp hạng.
+This is the standard pattern with `search_as_you_type`. Each field is queried using bool-prefix logic, and scores across fields are combined for ranking.
 
-### 5.3. Chọn đúng query
+### 5.3. Choosing the Right Query
 
-| Nhu cầu | Query phù hợp |
+| Need | Suitable query |
 |---|---|
-| Prefix-aware trên một field | `match_bool_prefix` |
-| Prefix-aware trên root và shingle subfields | `multi_match` với `type: bool_prefix` |
-| Cụm từ đúng thứ tự và token cuối là prefix | `match_phrase_prefix` |
-| Tìm kiếm văn bản hoàn chỉnh, không cần prefix | `match` hoặc `multi_match` thông thường |
-| Gợi ý theo danh sách phrase đã chuẩn bị, có trọng số/context riêng | Completion suggester |
+| Prefix-aware on a single field | `match_bool_prefix` |
+| Prefix-aware across root and shingle subfields | `multi_match` with `type: bool_prefix` |
+| Ordered phrase with last token as prefix | `match_phrase_prefix` |
+| Full-word search without prefix matching | Standard `match` or `multi_match` |
+| Suggestions from a prepared phrase list with weights/contexts | Completion suggester |
 
-## 6. Operator và minimum_should_match
+## 6. `operator` and `minimum_should_match`
 
-`bool_prefix` xây dựng Boolean query từ các token sau khi phân tích. Cần quyết định các token trước token cuối có bắt buộc cùng xuất hiện hay không.
+`bool_prefix` builds a Boolean query from the analyzed tokens. You must decide whether tokens before the last token are required to co-occur.
 
-### 6.1. Operator mặc định OR
+### 6.1. Default Operator `OR`
 
-Nếu không khai báo, operator mặc định là OR. Với input có nhiều token, document có thể match một phần các term theo Boolean semantics. Điều này hữu ích khi muốn mở rộng kết quả, nhưng có thể làm gợi ý quá rộng khi người dùng đã nhập nhiều từ.
+If unspecified, the default operator is `OR`. On multi-token inputs, a document may match only a subset of terms per Boolean semantics. This widens recall, but can produce overly noisy suggestions once the user types several words.
 
-### 6.2. Dùng operator AND
+### 6.2. Using Operator `AND`
 
-Nếu muốn tất cả token phải khớp, đặt:
+If all tokens must match, set:
 
 ```http
 GET /catalog-suggest-lab/_search
@@ -290,11 +290,11 @@ GET /catalog-suggest-lab/_search
 }
 ```
 
-Trong trường hợp này, các term trước token cuối đều phải khớp và prefix của token cuối cũng phải khớp theo logic query.
+In this case, all terms preceding the last token must match, and the last token's prefix must also match per the query logic.
 
-### 6.3. Dùng minimum_should_match
+### 6.3. Using `minimum_should_match`
 
-`minimum_should_match` cho phép đặt tỷ lệ hoặc số lượng clause cần khớp trong Boolean query. Ví dụ:
+`minimum_should_match` lets you set a percentage or count of clauses that must match in the Boolean query. Example:
 
 ```http
 GET /catalog-suggest-lab/_search
@@ -315,13 +315,13 @@ GET /catalog-suggest-lab/_search
 }
 ```
 
-Giá trị `"2"` là ví dụ minh họa. Chọn ngưỡng theo số token, UX và dữ liệu thực tế. Khi dùng nhiều field, hãy kiểm tra kết quả để bảo đảm ngưỡng đáp ứng đúng ý nghĩa sản phẩm; không nên chọn ngưỡng chỉ dựa vào một query ngắn.
+The value `"2"` is illustrative. Choose thresholds based on token count, UX, and real data. When querying multiple fields, verify results to ensure the threshold matches product intent; do not pick a threshold from a single short query.
 
-## 7. Boost shingle fields để ưu tiên cụm từ liền kề
+## 7. Boosting Shingle Fields to Prioritize Adjacent Phrases
 
-Một mục tiêu thường gặp là ưu tiên kết quả có các từ đứng gần nhau và theo đúng thứ tự người dùng nhập.
+A common goal is prioritizing results whose words sit close together in the exact order typed by the user.
 
-Có thể tăng trọng số cho shingle fields:
+You can boost fields selectively:
 
 ```http
 GET /catalog-suggest-lab/_search
@@ -340,17 +340,17 @@ GET /catalog-suggest-lab/_search
 }
 ```
 
-Field gốc vẫn đóng góp score; `_2gram` có thể được boost để cụm hai từ liền kề có trọng số cao hơn; `_3gram` bổ sung tín hiệu cho cụm dài hơn. Các hệ số 3 và 2 chỉ là điểm khởi đầu cho thử nghiệm, không phải cấu hình chuẩn cho mọi index.
+The root field still contributes to score; `_2gram` can be boosted so adjacent word pairs carry higher weight; `_3gram` adds signal for longer phrases. Factors like 3 and 2 are starting points for experimentation, not universal defaults for every index.
 
-### 7.1. Boost không thay thế query semantics
+### 7.1. Boosts Do Not Replace Query Semantics
 
-Boost chỉ thay đổi điểm của các document đã match. Nó không biến một query OR thành AND, không làm token cuối thành một kiểu khác và không bảo đảm một document cụ thể luôn đứng đầu.
+Boosting only alters the scores of documents that already match. It does not turn an `OR` query into `AND`, does not change how the final token is matched, and does not guarantee a specific document always ranks first.
 
-Nếu cần mọi token phải xuất hiện, cấu hình operator/minimum_should_match trước, sau đó mới tuning boost.
+If every token must appear, configure `operator`/`minimum_should_match` first, then tune boosts.
 
-### 7.2. Dùng Explain để xem đóng góp
+### 7.2. Using Explain to Inspect Contributions
 
-Khi kết quả không như mong muốn, gọi Explain API cho một document:
+When results look off, invoke the Explain API on a document:
 
 ```http
 GET /catalog-suggest-lab/_explain/p-001
@@ -369,27 +369,27 @@ GET /catalog-suggest-lab/_explain/p-001
 }
 ```
 
-Đọc các nhánh explanation để hiểu field nào đóng góp score. Score là tín hiệu xếp hạng tương đối trong ngữ cảnh query/index, không phải xác suất kết quả đúng.
+Read the explanation branches to see which fields contributed to the score. Score is a relative ranking signal within the query/index context, not a probability of correctness.
 
-## 8. Bool-prefix không đồng nghĩa phrase-prefix
+## 8. `bool_prefix` Is Not `phrase_prefix`
 
-Hai loại query có semantics khác nhau.
+The two query types have distinct semantics.
 
-### 8.1. Bool-prefix cho phép term xuất hiện không theo thứ tự
+### 8.1. `bool_prefix` Allows Out-of-Order Terms
 
-Với query `wireless key`, bool-prefix có thể tìm document có các term cần thiết ở vị trí khác nhau. Shingle fields giúp tăng điểm cho các cụm liền kề, nhưng bản thân bool-prefix không phải điều kiện phrase nghiêm ngặt.
+For query `wireless key`, `bool_prefix` can match documents containing the required terms in different positions. Shingle fields boost adjacent phrases, but `bool_prefix` itself does not enforce strict phrase ordering.
 
-| Title | Ý nghĩa |
+| Title | Meaning |
 |---|---|
-| `Wireless keyboard compact` | Có các term đúng thứ tự |
-| `Keyboard for wireless setup` | Có term nhưng thứ tự khác |
-| `Wireless mouse` | Chỉ có một phần term |
+| `Wireless keyboard compact` | Terms in order |
+| `Keyboard for wireless setup` | Terms present in different order |
+| `Wireless mouse` | Partial term match only |
 
-Kết quả thực tế phụ thuộc operator, analyzer và score.
+Actual results depend on `operator`, analyzer, and score.
 
-### 8.2. Phrase-prefix yêu cầu thứ tự
+### 8.2. `phrase_prefix` Enforces Order
 
-Nếu yêu cầu các từ phải theo đúng thứ tự, dùng `match_phrase_prefix`:
+If words must appear in exact order, use `match_phrase_prefix`:
 
 ```http
 GET /catalog-suggest-lab/_search
@@ -405,21 +405,21 @@ GET /catalog-suggest-lab/_search
 }
 ```
 
-Query này tìm phrase theo thứ tự và cho phép token cuối là prefix. `max_expansions` giới hạn số term mở rộng cho prefix cuối; tăng giá trị có thể tăng chi phí.
+This query matches an ordered phrase while allowing the last token to be a prefix. `max_expansions` caps the number of term expansions for the trailing prefix; raising it increases cost.
 
-### 8.3. Chọn theo trải nghiệm
+### 8.3. Choosing Based on Experience
 
-- Dùng bool-prefix khi người dùng có thể nhập từ theo thứ tự linh hoạt.
-- Dùng phrase-prefix khi thứ tự từ là quan trọng, ví dụ tên riêng hoặc cụm tiêu đề.
-- Có thể kết hợp nhiều nhánh trong bool query, boost phrase-prefix cao hơn và giữ bool-prefix làm nhánh mở rộng.
+- Use `bool_prefix` when users may type words in flexible order.
+- Use `phrase_prefix` when word order matters, such as proper names or title phrases.
+- You can combine both branches in a `bool` query, boosting `phrase_prefix` higher while keeping `bool_prefix` as a broader fallback branch.
 
-## 9. Analyzer và tokenization
+## 9. Analyzers and Tokenization
 
-Search-as-you-type phụ thuộc analyzer ở cả lúc index và lúc search. Nếu analyzer biến đổi từ theo cách không phù hợp, prefix cuối có thể không khớp như mong muốn.
+`search_as_you_type` depends on analyzers at both index time and search time. If an analyzer transforms words unfavorably, the trailing prefix may fail to match as expected.
 
-### 9.1. Kiểm tra token với _analyze
+### 9.1. Inspecting Tokens with `_analyze`
 
-Kiểm tra field gốc:
+Inspect the root field:
 
 ```http
 POST /catalog-suggest-lab/_analyze
@@ -429,7 +429,7 @@ POST /catalog-suggest-lab/_analyze
 }
 ```
 
-Kiểm tra shingle subfield:
+Inspect the shingle subfields:
 
 ```http
 POST /catalog-suggest-lab/_analyze
@@ -439,7 +439,7 @@ POST /catalog-suggest-lab/_analyze
 }
 ```
 
-Và:
+And:
 
 ```http
 POST /catalog-suggest-lab/_analyze
@@ -449,71 +449,71 @@ POST /catalog-suggest-lab/_analyze
 }
 ```
 
-Quan sát token output và vị trí token. Shingle filter tạo token ghép từ các token liền kề; token đầu vào vẫn được xử lý theo analyzer của field.
+Examine the output tokens and token positions. The shingle filter emits joined tokens from consecutive tokens; input tokens are still processed by the field's analyzer.
 
-### 9.2. Search analyzer
+### 9.2. Search Analyzer
 
-Mapping có thể cấu hình analyzer và search analyzer. Search analyzer phải tạo token tương thích với token đã index.
+Mappings can configure both `analyzer` and `search_analyzer`. The search analyzer must emit tokens compatible with indexed tokens.
 
-Trước khi dùng stemming, synonym hoặc stop-word filters:
+Before adding stemming, synonyms, or stop-word filters:
 
-- Kiểm tra token của nội dung index.
-- Kiểm tra token của query đang gõ.
-- Kiểm tra từ ngắn hoặc token cuối có bị loại bỏ không.
-- Kiểm tra synonym graph có làm thay đổi cấu trúc phrase/prefix không.
+- Inspect tokens of indexed content.
+- Inspect tokens of queries being typed.
+- Check whether short words or the trailing token get stripped.
+- Check whether synonym graphs alter phrase/prefix structure.
 
-Autocomplete thường cần cân nhắc kỹ stop words. Nếu analyzer loại token cuối, query có thể không còn prefix như người dùng kỳ vọng.
+Autocomplete requires careful handling of stop words. If an analyzer drops the last token, the query may lose the prefix the user expects.
 
-### 9.3. Ngôn ngữ tiếng Việt
+### 9.3. Vietnamese Language Considerations
 
-Với dữ liệu tiếng Việt, cần thử nghiệm analyzer phù hợp với cách tách từ và dấu tiếng Việt. Không mặc định một token tương đương một từ theo khoảng trắng trong mọi trường hợp. Có thể dùng analyzer phù hợp hoặc một field autocomplete riêng được chuẩn hóa theo yêu cầu tìm kiếm.
+For Vietnamese data, test analyzers suited to Vietnamese word boundaries and diacritics. Do not assume one whitespace-delimited token always equals one word. You can use an appropriate analyzer or a dedicated autocomplete field normalized for search requirements.
 
-Giữ một field search-as-you-type riêng nếu chiến lược analyzer cho gợi ý khác với field full-text chính. Kiểm tra query có dấu/không dấu và cách chuẩn hóa trước khi quyết định dùng asciifolding hoặc bộ lọc tùy chỉnh.
+Keep a separate `search_as_you_type` field if the analyzer strategy for suggestions differs from the primary full-text field. Test accented and unaccented queries and normalization behavior before choosing `asciifolding` or custom filters.
 
-## 10. Search-as-you-type và các chiến lược autocomplete khác
+## 10. `search_as_you_type` vs. Other Autocomplete Strategies
 
-Không phải mọi hệ thống gợi ý đều nên dùng cùng một kỹ thuật.
+Not every suggestion system should use the same technique.
 
-| Chiến lược | Cách hoạt động | Phù hợp khi | Đánh đổi |
+| Strategy | How it works | Suitable when | Trade-offs |
 |---|---|---|---|
-| `search_as_you_type` | Root text + shingle fields + prefix subfield | Tìm kiếm nhiều từ, prefix ở token cuối, cần relevance theo nội dung | Tăng dung lượng index và số field được query |
-| Edge n-gram | Index nhiều tiền tố của từng token qua analyzer | Cần kiểm soát độ dài prefix, analyzer hoặc quy tắc token riêng | Tăng số term, phải tự thiết kế min/max gram và query analyzer |
-| Completion suggester | Dùng cấu trúc completion chuyên dụng để trả phrase gợi ý | Gợi ý tên/phrase đã chuẩn bị, cần độ trễ thấp và trọng số/context | Cần quản lý input suggestion; không thay thế full-text search tổng quát |
-| Prefix query trên keyword | Tìm prefix trên một giá trị keyword | Mã, SKU hoặc tên ngắn có semantics prefix đơn giản | Có thể kém phù hợp với nội dung nhiều token; cần chú ý hiệu năng |
-| Wildcard query | Pattern matching có wildcard | Trường hợp pattern đặc biệt, nhu cầu tìm kiếm cụ thể | Wildcard bắt đầu bằng `*` có thể tốn kém; không phải lựa chọn mặc định cho autocomplete |
+| `search_as_you_type` | Root text + shingle fields + prefix subfield | Multi-word search with trailing-token prefix and content relevance | Increases index size and queried fields |
+| Edge n-gram | Indexes multiple prefixes of each token via analyzer | Need precise control over prefix length, analyzer, or custom token rules | Increases term count; must design min/max gram and search analyzer |
+| Completion suggester | Uses dedicated completion structure to return suggested phrases | Suggesting prepared names/phrases with low latency and weights/contexts | Must manage suggestion inputs; does not replace general full-text search |
+| Prefix query on `keyword` | Prefix search on a single `keyword` value | Codes, SKUs, or short names with simple prefix semantics | Poor fit for multi-token text; watch performance |
+| Wildcard query | Pattern matching with wildcards | Special pattern matching, specific search needs | Leading `*` wildcards are expensive; not a default autocomplete choice |
 
-### 10.1. Khi nào chọn search_as_you_type?
+### 10.1. When to Choose `search_as_you_type`?
 
-Chọn khi dữ liệu là title/name hoặc nội dung ngắn nhiều từ, người dùng gõ dần từ khóa và token cuối chưa hoàn chỉnh, cần kết hợp full-text relevance với prefix matching và muốn Elasticsearch tạo sẵn các shingle/prefix subfields.
+Choose it when data consists of titles/names or short multi-word text, users type keywords incrementally with an incomplete final token, full-text relevance needs to be combined with prefix matching, and you want Elasticsearch to auto-generate the shingle/prefix subfields.
 
-### 10.2. Khi nào chọn completion suggester?
+### 10.2. When to Choose Completion Suggester?
 
-Completion suggester phù hợp với danh sách gợi ý đã được chuẩn bị, ví dụ tên sản phẩm phổ biến, tên địa điểm hoặc cụm tìm kiếm được biên tập. Nó có thể hỗ trợ weight và context, nhưng dữ liệu gợi ý cần được nạp và cập nhật theo mô hình riêng.
+The Completion suggester suits curated suggestion lists—such as popular product names, place names, or editorial search phrases. It supports weights and contexts, though suggestion data must be ingested and updated under its own model.
 
-Nếu yêu cầu là tìm document bất kỳ trong catalog theo nội dung, search-as-you-type thường tự nhiên hơn.
+If the goal is finding arbitrary documents in a catalog by content, `search_as_you_type` is usually more natural.
 
-### 10.3. Khi nào dùng edge n-gram?
+### 10.3. When to Use Edge N-gram?
 
-Dùng edge n-gram khi cần kiểm soát chính xác prefix length, cách token hóa hoặc muốn áp dụng chiến lược autocomplete tùy biến. Phải thiết kế index analyzer tạo n-gram và search analyzer chỉ phân tích token bình thường; nếu dùng cùng n-gram analyzer ở cả hai phía, query có thể bị mở rộng không mong muốn.
+Use edge n-gram when you need exact control over prefix lengths, tokenization, or custom autocomplete policies. You must design an index analyzer that emits n-grams and a search analyzer that analyzes normal tokens without n-grams; using the same n-gram analyzer on both sides causes unwanted query expansion.
 
-## 11. Thiết kế API cho ô tìm kiếm
+## 11. Designing an API for the Search Box
 
-Một endpoint gợi ý có thể nhận:
+A suggestion endpoint might accept:
 
 ```http
 GET /api/catalog/suggest?q=wireless%20key&limit=8
 ```
 
-Backend thực hiện:
+The backend performs:
 
-1. Chuẩn hóa và validate query.
-2. Lấy tenant/authorization scope từ security context.
-3. Kiểm tra độ dài tối thiểu và giới hạn query.
-4. Chạy multi_match bool_prefix.
-5. Áp dụng filter availability/category nếu sản phẩm yêu cầu.
-6. Trả về danh sách gọn gồm id, title, category, brand và URL điều hướng.
+1. Normalize and validate the query.
+2. Extract tenant/authorization scope from the security context.
+3. Enforce minimum query length and size caps.
+4. Execute `multi_match` `bool_prefix`.
+5. Apply availability/category filters if required by the product.
+6. Return a lean list containing `id`, `title`, `category`, `brand`, and navigation URL.
 
-Ví dụ REST request:
+Example REST request:
 
 ```http
 GET /catalog-suggest-lab/_search
@@ -551,60 +551,60 @@ GET /catalog-suggest-lab/_search
 }
 ```
 
-Tenant filter phải được áp dụng ở server, lấy từ danh tính đã xác thực. Không để người dùng truyền tenant tùy ý để truy cập dữ liệu khác.
+Tenant filters must be enforced on the server from the authenticated identity. Never let users pass an arbitrary tenant to access another tenant's data.
 
-### 11.1. Giới hạn kết quả
+### 11.1. Limiting Results
 
-Autocomplete thường chỉ cần một số ít kết quả đầu:
+Autocomplete usually needs only a handful of top results:
 
-- Đặt Search `size` nhỏ, ví dụ 5–10.
-- Chỉ trả các field cần hiển thị bằng `_source`.
-- Không trả toàn bộ description hoặc payload lớn nếu dropdown chỉ hiển thị title.
-- Có thể thêm tie-breaker ổn định như product_id khi dùng sort phù hợp; cần cân nhắc vì sort theo field có thể thay đổi thứ tự relevance.
+- Set search `size` small, e.g., 5–10.
+- Return only display fields via `_source`.
+- Avoid returning full descriptions or large payloads if the dropdown shows only titles.
+- You may add a stable tie-breaker like `product_id` when sorting appropriately; be careful because sorting by a field can override relevance order.
 
-### 11.2. Minimum query length
+### 11.2. Minimum Query Length
 
-Query một ký tự có thể tạo nhiều kết quả và gây tải lớn. Ứng dụng có thể yêu cầu tối thiểu 2 hoặc 3 ký tự tùy ngôn ngữ, dữ liệu và UX. Đây là quyết định sản phẩm; cần đo thay vì coi một ngưỡng là đúng cho mọi trường hợp.
+Single-character queries can match too many documents and generate heavy load. Applications may enforce a minimum of 2 or 3 characters depending on language, data, and UX. This is a product decision; measure rather than treating one threshold as universal.
 
-## 12. Debounce, cancellation và request race
+## 12. Debounce, Cancellation, and Request Races
 
-Nếu frontend gửi request cho mọi phím bấm, một người dùng nhập 10 ký tự có thể tạo nhiều request liên tiếp. Điều này tăng tải và khiến response đến sai thứ tự.
+If the frontend fires a request on every keystroke, a user typing 10 characters triggers a burst of consecutive requests. This adds load and allows responses to arrive out of order.
 
-Một luồng phù hợp:
+A proper flow:
 
 ```text
-Người dùng nhập ký tự
+User types character
         |
         v
-   Cập nhật input
+   Update input
         |
         v
-   Debounce ngắn
+  Short debounce
         |
         v
-  Gửi request mới
+ Send new request
         |
         v
-  Nhận response
+ Receive response
         |
         v
-Kiểm tra request còn mới?
+Is request still latest?
      /       \
-   Có         Không
-   |            |
-   v            v
-Render list   Bỏ response cũ
+   Yes        No
+   |           |
+   v           v
+Render list  Discard stale response
 ```
 
-Frontend nên debounce input trong một khoảng ngắn theo UX, hủy request trước nếu client/network stack hỗ trợ cancellation, gắn request sequence để bỏ response cũ đến muộn, xóa dropdown khi input rỗng, xử lý loading/empty/error states và hỗ trợ keyboard navigation cùng ARIA semantics.
+The frontend should debounce input briefly per UX, cancel prior in-flight requests if supported by the client/network stack, attach a request sequence ID to discard late stale responses, clear the dropdown when the input is empty, handle loading/empty/error states, and support keyboard navigation with ARIA semantics.
 
-## 13. Tối ưu relevance và chất lượng gợi ý
+## 13. Optimizing Relevance and Suggestion Quality
 
-Search-as-you-type tạo được kết quả, nhưng thứ tự có hợp ý người dùng hay không cần được đánh giá.
+`search_as_you_type` produces results, but whether their order satisfies users must be evaluated.
 
-### 13.1. Field boost
+### 13.1. Field Boosts
 
-Nếu title quan trọng hơn description, tăng boost cho title. Với search-as-you-type, ưu tiên root và shingle fields theo mục tiêu:
+If `title` matters more than `description`, boost `title`. With `search_as_you_type`, prioritize root and shingle fields according to your goals:
 
 ```json
 {
@@ -620,11 +620,11 @@ Nếu title quan trọng hơn description, tăng boost cho title. Với search-a
 }
 ```
 
-Các giá trị chỉ là ví dụ. Tuning bằng dữ liệu query thực tế, không chọn boost chỉ theo cảm giác.
+These values are illustrative. Tune using real query datasets rather than guesswork.
 
-### 13.2. Kết hợp exact phrase boost
+### 13.2. Adding an Exact Phrase Boost
 
-Có thể thêm nhánh phrase-prefix để tăng ưu tiên kết quả theo đúng thứ tự:
+You can add a `phrase_prefix` branch to prioritize results in exact order:
 
 ```http
 GET /catalog-suggest-lab/_search
@@ -658,49 +658,49 @@ GET /catalog-suggest-lab/_search
 }
 ```
 
-Nhánh bool-prefix mở rộng khả năng match; phrase-prefix tạo thêm tín hiệu cho cụm đúng thứ tự. Cần kiểm tra score để tránh phrase boost lấn át các kết quả phù hợp khác.
+The `bool_prefix` branch broadens matching; `phrase_prefix` boosts ordered phrases. Check scores so phrase boosts do not drown out other valid matches.
 
-### 13.3. Dùng Explain và query set
+### 13.3. Using Explain and Query Sets
 
-Khi kết quả không hợp lý:
+When ranking looks wrong:
 
-1. Lưu query input và document IDs.
-2. Chạy Explain với query thực tế.
-3. Kiểm tra token bằng `_analyze`.
-4. Xác nhận mapping và các subfield được tạo.
-5. Điều chỉnh operator, minimum_should_match hoặc boost.
-6. Đánh giá trên tập query có expected results.
+1. Capture the query input and document IDs.
+2. Run Explain with the exact query.
+3. Inspect tokens with `_analyze`.
+4. Verify the mapping and generated subfields.
+5. Adjust `operator`, `minimum_should_match`, or boosts.
+6. Evaluate on a query set with expected results.
 
-Đo các metric như precision@k, recall@k, MRR hoặc NDCG khi có relevance labels. Đồng thời đo latency p50/p95 và tỷ lệ request rỗng để cân bằng chất lượng với trải nghiệm.
+Measure metrics such as `precision@k`, `recall@k`, `MRR`, or `NDCG` when relevance labels exist. Also monitor p50/p95 latency and empty-result rate to balance quality with responsiveness.
 
-## 14. Chi phí index và giới hạn vận hành
+## 14. Index Cost and Operational Limits
 
-`search_as_you_type` tạo nhiều subfield và nhiều term hơn một field text thông thường. Khi thêm field này vào nhiều thuộc tính, dung lượng index và chi phí indexing tăng.
+`search_as_you_type` generates more subfields and terms than a regular `text` field. Adding it to many fields increases index size and indexing cost.
 
-### 14.1. Giới hạn field cần autocomplete
+### 14.1. Limit Fields Enabled for Autocomplete
 
-- Chỉ dùng cho title/name hoặc field thực sự cần tìm khi đang nhập.
-- Không mặc định chuyển mọi field text sang search_as_you_type.
-- Cân nhắc field riêng cho description nếu yêu cầu rõ ràng.
-- Chọn max shingle size theo độ dài query phổ biến.
+- Apply it only to `title`/`name` or fields that genuinely need search-while-typing.
+- Do not blindly convert every `text` field to `search_as_you_type`.
+- Consider a dedicated field for `description` only when requirements clearly justify it.
+- Choose `max_shingle_size` based on typical query lengths.
 
-### 14.2. Đo workload
+### 14.2. Measure the Workload
 
-Đo ít nhất:
+Measure at least:
 
-- Indexing throughput và thời gian refresh.
-- Dung lượng index trước/sau khi thêm search-as-you-type.
+- Indexing throughput and refresh duration.
+- Index storage before and after adding `search_as_you_type`.
 - Search latency p50/p95.
-- CPU, heap và cache behavior.
-- Số request mỗi phiên gõ và tỷ lệ query không có hit.
+- CPU, heap, and cache behavior.
+- Requests per typing session and zero-hit query rate.
 
-### 14.3. Không dùng prefix/wildcard bừa bãi
+### 14.3. Avoid Indiscriminate Prefix/Wildcard Queries
 
-Prefix query trên keyword có thể phù hợp cho mã hoặc một token. Wildcard bắt đầu bằng dấu `*` có thể buộc hệ thống xét nhiều term và làm truy vấn tốn kém. Với nhu cầu nhiều token và token cuối đang nhập, dùng search-as-you-type cùng bool-prefix thường có cấu trúc phù hợp hơn.
+Prefix queries on `keyword` fields can suit codes or single tokens. Leading `*` wildcards can force scanning many terms and make queries expensive. For multi-token inputs where the last token is still being typed, `search_as_you_type` with `bool_prefix` provides a far better structure.
 
-## 15. Tích hợp Java API Client
+## 15. Java API Client Integration
 
-Ví dụ gọi multi_match bool_prefix bằng Elasticsearch Java API Client:
+Example invoking `multi_match` `bool_prefix` with the Elasticsearch Java API Client:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -758,13 +758,13 @@ public class ProductSuggestService {
 }
 ```
 
-Đây là ví dụ typed client. Enum package, builder và source filtering có thể thay đổi theo phiên bản Java API Client; dùng dependency tương thích với server của dự án. Validate `text` và lấy `tenantId` từ security context trước khi gọi service.
+This is a typed client example. Enum packages, builders, and source filtering may differ across Java API Client versions; use dependencies compatible with your server. Validate `text` and obtain `tenantId` from the security context before calling the service.
 
 ## 16. Spring Data Elasticsearch
 
-Trong Spring Boot, có thể inject `ElasticsearchClient` vào service như ví dụ trên hoặc xây query bằng abstraction `NativeQuery`/`ElasticsearchOperations`. Với tính năng search-as-you-type, Java API Client trực tiếp thường giúp biểu diễn đầy đủ các tham số multi-match, field boost và filter.
+In Spring Boot, you can inject `ElasticsearchClient` into a service as shown above, or build queries with `NativeQuery`/`ElasticsearchOperations` abstractions. For `search_as_you_type`, using the Java API Client directly often expresses `multi_match` options, field boosts, and filters most cleanly.
 
-Ví dụ cấu trúc service:
+Example service structure:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -785,116 +785,116 @@ public class CatalogSuggestionService {
 }
 ```
 
-Controller chỉ nên nhận input cần thiết như query string và limit đã giới hạn. Service chịu trách nhiệm tạo Query DSL, áp dụng tenant filter, timeout và mapping response.
+The controller should accept only necessary inputs such as query string and a capped limit. The service owns building the Query DSL, applying tenant filters, setting timeouts, and mapping responses.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Không thấy subfield `_2gram`/`_3gram` | Field không map kiểu `search_as_you_type` hoặc max shingle size khác | Kiểm tra mapping và `max_shingle_size`. |
-| Query chỉ khớp một phần từ | Operator mặc định OR | Thử `operator: and` hoặc điều chỉnh `minimum_should_match`. |
-| Token cuối không được match như prefix | Analyzer biến đổi hoặc loại token cuối | Kiểm tra `_analyze` với search analyzer. |
-| Query đảo thứ tự vẫn match | Bool-prefix không yêu cầu phrase order | Dùng `match_phrase_prefix` hoặc boost phrase branch. |
-| Kết quả đúng nhưng thứ tự kém | Boost shingle/root fields chưa phù hợp | Dùng Explain và tuning trên query set. |
-| Prefix quá ngắn tạo nhiều kết quả | Thiếu giới hạn độ dài input hoặc limit | Đặt minimum query length, size nhỏ và debounce. |
-| Tiêu đề match nhưng description không match | Chỉ query search-as-you-type title | Thêm field phù hợp vào query hoặc tạo autocomplete field riêng. |
-| Index tăng mạnh sau khi thêm field | Shingle và prefix subfields tạo thêm terms | Chỉ áp dụng cho field cần thiết, đo max shingle size. |
-| Phrase-prefix trả quá nhiều candidate | Prefix cuối mở rộng quá rộng | Điều chỉnh `max_expansions`, query length và field scope. |
-| Tiếng Việt có dấu/không dấu không đồng nhất | Analyzer chưa chuẩn hóa phù hợp | Kiểm tra token, thử analyzer/normalization riêng. |
-| Response cũ ghi đè gợi ý mới | Request bất đồng bộ về sai thứ tự | Dùng cancellation hoặc request sequence. |
-| Gợi ý lộ sản phẩm tenant khác | Thiếu mandatory tenant filter | Áp dụng tenant filter ở server cho mọi request. |
-| Query chậm khi gõ liên tục | Gửi request cho từng phím và query quá rộng | Debounce, giới hạn size, giảm field và đo latency. |
+| `_2gram`/`_3gram` subfields missing | Field not mapped as `search_as_you_type` or different `max_shingle_size` | Inspect mapping and `max_shingle_size`. |
+| Query matches only part of the words | Default `OR` operator | Try `operator: and` or tune `minimum_should_match`. |
+| Last token fails to match as prefix | Analyzer altered or dropped the last token | Inspect `_analyze` with the search analyzer. |
+| Reordered words still match | `bool_prefix` does not enforce phrase order | Use `match_phrase_prefix` or boost a phrase branch. |
+| Right results, poor order | Suboptimal shingle/root field boosts | Use Explain and tune on a query set. |
+| Short prefixes return too many hits | Missing input length check or `size` limit | Enforce minimum query length, small `size`, and debounce. |
+| Title matches, description does not | Only `search_as_you_type` `title` was queried | Include appropriate fields or add a dedicated autocomplete field. |
+| Index grows sharply after adding field | Shingle and prefix subfields add extra terms | Apply only where needed and measure `max_shingle_size`. |
+| `phrase_prefix` returns too many candidates | Trailing prefix expands too broadly | Adjust `max_expansions`, query length, and field scope. |
+| Inconsistent Vietnamese accented/unaccented matching | Analyzer lacks suitable normalization | Inspect tokens and test dedicated analyzer/normalization. |
+| Stale response overwrites newer suggestions | Asynchronous requests arrive out of order | Use cancellation or request sequence IDs. |
+| Another tenant's products leak | Missing mandatory tenant filter | Enforce tenant filter server-side on every request. |
+| Slow queries during continuous typing | Sending requests on every keystroke and overly broad queries | Debounce, limit `size`, reduce queried fields, and measure latency. |
 
-## 18. Checklist trước khi phát hành
+## 18. Pre-Release Checklist
 
 **Mapping**
 
-- Field cần autocomplete có dùng `search_as_you_type`?
-- Các subfield được tạo đúng?
-- `max_shingle_size` có phù hợp độ dài query?
-- Analyzer/index analyzer/search analyzer có tương thích?
+- Do fields requiring autocomplete use `search_as_you_type`?
+- Were all subfields created properly?
+- Does `max_shingle_size` fit query lengths?
+- Are `analyzer`/`index` and `search_analyzer` compatible?
 
 **Query**
 
-- Dùng `multi_match` với `type: bool_prefix` trên root và shingle fields?
-- Token cuối được xử lý như prefix đúng kỳ vọng?
-- OR hay AND đã được xác định?
-- Có cần phrase-prefix boost?
-- Field boost có được đánh giá trên query set?
+- Does `multi_match` with `type: bool_prefix` target root and shingle fields?
+- Is the last token handled as a prefix as expected?
+- Has `OR` vs. `AND` been decided?
+- Is a `phrase_prefix` boost needed?
+- Have field boosts been evaluated on a query set?
 
-**API và UX**
+**API and UX**
 
-- Query có giới hạn độ dài và số kết quả?
-- Có debounce và xử lý request race?
-- Response chỉ chứa field cần thiết?
-- Dropdown hỗ trợ keyboard navigation và accessibility?
-- Empty/loading/error states đã rõ?
+- Are query length and result count capped?
+- Are debouncing and request-race handling implemented?
+- Does the response include only necessary fields?
+- Does the dropdown support keyboard navigation and accessibility?
+- Are empty/loading/error states handled clearly?
 
-**Vận hành và bảo mật**
+**Operations and Security**
 
-- Tenant filter do server áp dụng?
-- Đã đo index size và indexing throughput?
-- Đã đo p50/p95 search latency?
-- Có giới hạn query ngắn và field scope?
-- Có log/metric để theo dõi zero-result và lỗi?
+- Is the tenant filter enforced by the server?
+- Have index size and indexing throughput been measured?
+- Have p50/p95 search latencies been measured?
+- Are short queries and field scopes bounded?
+- Are logs/metrics tracking zero-results and errors?
 
-## 19. Bài tập thực hành và câu hỏi tự kiểm tra
+## 19. Practice Exercises and Self-Check Questions
 
-### Bài tập 1 — Mapping search-as-you-type
+### Exercise 1 — `search_as_you_type` Mapping
 
-Trong `catalog-suggest-lab`:
+In `catalog-suggest-lab`:
 
-1. Tạo field `title` kiểu `search_as_you_type`.
-2. Đọc mapping và xác nhận các subfield.
-3. Nạp dữ liệu mẫu.
-4. Chạy `_analyze` trên root, `_2gram`, `_3gram`.
-5. Ghi lại sự khác nhau giữa token gốc và shingle tokens.
+1. Create a `title` field of type `search_as_you_type`.
+2. Inspect the mapping and confirm generated subfields.
+3. Load sample data.
+4. Run `_analyze` on root, `_2gram`, and `_3gram`.
+5. Record the differences between root tokens and shingle tokens.
 
-### Bài tập 2 — Bool-prefix query
+### Exercise 2 — `bool_prefix` Query
 
-Thử lần lượt `wire`, `wireless`, `wireless key`, `wireless keyb` và `key wireless`.
+Test sequentially: `wire`, `wireless`, `wireless key`, `wireless keyb`, and `key wireless`.
 
-So sánh hits và score. Giải thích vì sao token cuối được xử lý như prefix và vì sao thứ tự từ có thể ảnh hưởng scoring.
+Compare hits and scores. Explain why the last token is treated as a prefix and why word order affects scoring.
 
-### Bài tập 3 — OR và AND
+### Exercise 3 — `OR` and `AND`
 
-Chạy query với operator OR và AND. Ghi lại document nào biến mất khi chuyển sang AND. Chọn semantics phù hợp với UX của catalog.
+Run queries with `operator: or` and `operator: and`. Note which documents disappear under `AND`. Pick the semantics matching your catalog's UX.
 
-### Bài tập 4 — Boost shingle
+### Exercise 4 — Boosting Shingles
 
-Thử field boosts khác nhau cho root, `_2gram` và `_3gram`. Dùng Explain để xác định field nào đóng góp nhiều nhất vào score của từng document.
+Try different field boosts for root, `_2gram`, and `_3gram`. Use Explain to determine which field contributes most to each document's score.
 
-### Bài tập 5 — Bool-prefix và phrase-prefix
+### Exercise 5 — `bool_prefix` and `phrase_prefix`
 
-So sánh `multi_match bool_prefix` với `match_phrase_prefix` trên các title có cùng term nhưng khác thứ tự. Chọn query cho một dropdown tên sản phẩm.
+Compare `multi_match` `bool_prefix` with `match_phrase_prefix` across titles containing the same terms in different orders. Choose a query for a product-name dropdown.
 
-### Bài tập 6 — Đo chi phí
+### Exercise 6 — Measuring Cost
 
-So sánh index chỉ có text title với index có search-as-you-type title. Đo dung lượng, indexing throughput và p95 search latency trên cùng dataset.
+Compare an index with only a `text` `title` against one with a `search_as_you_type` `title`. Measure storage size, indexing throughput, and p95 search latency on the same dataset.
 
-### Câu hỏi
+### Questions
 
-1. `search_as_you_type` tự tạo những subfield nào?
-2. `_2gram` và `_3gram` lưu thông tin gì?
-3. `_index_prefix` phục vụ mục đích nào?
-4. `match_bool_prefix` xử lý token cuối ra sao?
-5. `multi_match bool_prefix` khác `match_bool_prefix` thế nào?
-6. Vì sao nên query cả root field và shingle fields?
-7. `operator: and` thay đổi semantics thế nào?
-8. Bool-prefix khác phrase-prefix ở điểm nào?
-9. Khi nào nên chọn completion suggester thay cho search-as-you-type?
-10. Vì sao cần kiểm tra analyzer với tiếng Việt?
-11. Những yếu tố nào làm index lớn hơn?
-12. Làm sao tránh response cũ ghi đè gợi ý mới?
+1. Which subfields does `search_as_you_type` create automatically?
+2. What information do `_2gram` and `_3gram` store?
+3. What purpose does `_index_prefix` serve?
+4. How does `match_bool_prefix` handle the last token?
+5. How does `multi_match` `bool_prefix` differ from `match_bool_prefix`?
+6. Why should both the root field and shingle fields be queried?
+7. How does `operator: and` change semantics?
+8. How does `bool_prefix` differ from `phrase_prefix`?
+9. When should you choose the completion suggester over `search_as_you_type`?
+10. Why must analyzers be tested with Vietnamese text?
+11. What factors make the index larger?
+12. How do you prevent stale responses from overwriting newer suggestions?
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official References
 
-- [Search-as-you-type field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-as-you-type): mapping, shingle subfields và index prefix.
-- [Multi-match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query): `bool_prefix` và tìm kiếm nhiều field.
-- [Match bool prefix query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-bool-prefix-query): cách phân tích term và prefix cuối.
-- [Match phrase prefix query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query-phrase-prefix): tìm phrase có token cuối là prefix.
-- [Completion suggester](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters): gợi ý phrase bằng completion field.
-- [Analyze API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-analyze): kiểm tra analyzer và token output.
-- [Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java): gọi Search API từ Java.
+- [Search-as-you-type field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-as-you-type): mapping, shingle subfields, and index prefixes.
+- [Multi-match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query): `bool_prefix` and multi-field search.
+- [Match bool prefix query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-bool-prefix-query): term analysis and trailing prefix behavior.
+- [Match phrase prefix query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query-phrase-prefix): phrase matching with a trailing prefix token.
+- [Completion suggester](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-suggesters): phrase suggestions using `completion` fields.
+- [Analyze API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-analyze): verifying analyzers and token outputs.
+- [Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java): calling the Search API from Java.
 
-**Ghi nhớ:** `search_as_you_type` tạo root text field cùng các shingle và prefix subfields để hỗ trợ gợi ý khi người dùng đang nhập. `multi_match` với `type: bool_prefix` tìm các term đã nhập và xử lý token cuối như prefix; root field và shingle fields bổ sung tín hiệu cho relevance. Hãy chọn OR/AND theo UX, dùng phrase-prefix khi thứ tự từ bắt buộc, kiểm tra analyzer, boost bằng dữ liệu thực tế và giới hạn số field/kết quả để giữ latency thấp.
+**Takeaway:** `search_as_you_type` creates a root `text` field alongside shingle and prefix subfields to support search-while-typing suggestions. `multi_match` with `type: bool_prefix` matches entered terms and treats the last token as a prefix; root and shingle fields combine to signal relevance. Choose `OR`/`AND` based on UX, use `phrase_prefix` when word order is mandatory, verify analyzers, tune boosts using real data, and cap queried fields and result counts to keep latency low.

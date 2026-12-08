@@ -1,78 +1,78 @@
 # Fractional amount handling
 
-## 1. Phần lẻ của số tiền là một quy tắc nghiệp vụ
+## 1. Fractional parts of an amount are a business rule
 
-**Fractional amount handling** là cách hệ thống tiếp nhận, tính toán, lưu giữ, phân bổ và kết chuyển những phần tiền chưa biểu diễn được ở đơn vị thanh toán cuối cùng.
+**Fractional amount handling** refers to how a system accepts, computes, stores, allocates, and settles monetary fractions that cannot be represented in the final payment unit.
 
-Trong chương **Rounding Rules** của module **Business Logic Security**, vấn đề này liên quan trực tiếp đến việc bảo vệ các bất biến tiền tệ. Một phần lẻ rất nhỏ có thể trở thành sai lệch lớn khi được lặp lại, hoặc thành đường lạm dụng nếu người dùng điều khiển được cách chia giao dịch, thứ tự xử lý và thời điểm làm tròn.
+In the **Rounding Rules** chapter of the **Business Logic Security** module, this directly concerns protecting monetary invariants. A tiny fractional difference can become a large discrepancy when repeated, or become an abuse vector if users control transaction splitting, processing order, and rounding timing.
 
-Ví dụ một hợp đồng tính phí sử dụng có mức phát sinh 0,004 đơn vị tiền cho mỗi sự kiện. Kênh thanh toán của ví dụ chỉ nhận hai chữ số thập phân:
+For example, consider a usage-based billing contract that accrues 0.004 currency units per event. The illustrative payment channel only accepts two decimal places:
 
 ~~~text
-Làm tròn từng sự kiện đến 0,01:
-  0,004 -> 0,00
-  500 sự kiện -> thu 0,00
+Round each event to 0.01:
+  0.004 -> 0.00
+  500 events -> collect 0.00
 
-Cộng theo phạm vi hợp đồng trước khi chốt:
-  500 * 0,004 = 2,000
-  Số tiền chốt = 2,00
+Aggregate per contract scope before finalizing:
+  500 * 0.004 = 2.000
+  Finalized amount = 2.00
 ~~~
 
-Chọn cách nào là một quyết định sản phẩm. Nếu hợp đồng quy định cộng theo kỳ mà API lại làm tròn theo từng request, người dùng có thể chia nhỏ yêu cầu để làm biến mất nghĩa vụ phí.
+Which approach to take is a product decision. If the contract specifies periodic aggregation but the API rounds per request, users can split requests to make fee obligations vanish.
 
-Các số tiền, độ chính xác và chính sách trong bài là giả định minh họa. Với phí, thuế hoặc hóa đơn thực tế, cần áp dụng quy tắc đã được xác định cho sản phẩm và phạm vi hoạt động, thay vì coi một chế độ làm tròn là chuẩn cho mọi trường hợp.
+The amounts, precisions, and policies in this article are illustrative assumptions. For real fees, taxes, or invoices, apply the rules defined for the product and operating scope rather than treating one rounding mode as universal.
 
-## 2. Phân biệt các lớp độ chính xác
+## 2. Distinguishing precision layers
 
-| Lớp | Cần trả lời | Ví dụ của bài |
+| Layer | Question to answer | Article example |
 | --- | --- | --- |
-| Độ chính xác đầu vào | API cho phép người dùng yêu cầu số tiền với bước nhỏ nhất nào? | Chuyển tiền chỉ nhận bội số 0,01 |
-| Độ chính xác tính toán | Cần giữ bao nhiêu thông tin khi nhân đơn giá, tỷ lệ hoặc phân bổ? | Phí sử dụng được tính tới 0,000001 |
-| Độ chính xác ghi nhận nội bộ | Sổ chi tiết có ghi được phần nhỏ hơn đơn vị thanh toán không? | Bucket tích lũy lưu số nguyên theo 0,000001 |
-| Đơn vị ghi nợ/ghi có cuối cùng | Số tiền có hiệu lực đối với số dư được chốt theo bước nào? | Số dư thanh toán theo 0,01 |
-| Đơn vị của kênh thanh toán | Nhà cung cấp hoặc kênh tiền mặt chấp nhận bước nào? | Có thể khác cách biểu diễn nội bộ |
-| Độ chính xác hiển thị | Người dùng thấy bao nhiêu chữ số? | Trang tổng quan hiển thị 2 chữ số |
+| Input precision | What is the smallest step the API lets users request? | Transfers accept only multiples of 0.01 |
+| Calculation precision | How much precision is kept when multiplying unit prices, rates, or allocations? | Usage fees are calculated to 0.000001 |
+| Internal recording precision | Can the sub-ledger record amounts smaller than the payment unit? | Accrual buckets store integers in 0.000001 units |
+| Final debit/credit unit | At what step are balance-effective amounts finalized? | Settlement balances use 0.01 |
+| Payment channel unit | Which increment does the provider or cash channel accept? | May differ from internal representation |
+| Display precision | How many digits does the user see? | Dashboard displays 2 decimal places |
 
-Không suy lớp này từ lớp khác. Một giao diện hiển thị 0,00 không chứng minh nghĩa vụ tích lũy là 0. Ngược lại, việc tính toán được 0,004 không tự tạo quyền chuyển hoặc rút 0,004 nếu sản phẩm chỉ cho thao tác theo 0,01.
+Never infer one layer from another. A UI displaying 0.00 does not prove the accrued obligation is 0. Conversely, calculating 0.004 does not grant permission to transfer or withdraw 0.004 if the product only operates in 0.01 increments.
 
-### 2.1. Scale và quantum không hoàn toàn giống nhau
+### 2.1. Scale and quantum are not strictly the same
 
-**Scale** là số chữ số thập phân trong một biểu diễn. **Quantum** là bước giá trị hợp lệ của thao tác.
+**Scale** is the number of decimal digits in a representation. **Quantum** is the valid value step of an operation.
 
-Ví dụ, hai chữ số thập phân có thể biểu diễn 1,01, nhưng một kênh giả định chỉ chấp nhận bước 0,05 thì 1,01 vẫn không hợp lệ. Khi amount đã ở minor unit:
+For example, two decimal places can represent 1.01, but if a hypothetical channel only accepts steps of 0.05, 1.01 is still invalid. When the amount is already in minor units:
 
 ~~~text
 amountMinor % quantumMinor == 0
 ~~~
 
-Kiểm tra scale không thay thế kiểm tra quantum. Không dùng quy tắc của kênh tiền mặt để âm thầm sửa nghĩa vụ trên sổ điện tử nếu hai lớp có chính sách khác nhau.
+Checking scale does not replace checking quantum. Never use cash-channel rules to silently alter obligations on an electronic ledger if the two layers have different policies.
 
-### 2.2. Minor unit và đơn vị nội bộ phải được ghi rõ
+### 2.2. Minor units and internal units must be explicit
 
-Trong mô hình minh họa:
+In the illustrative model:
 
 ~~~text
 1 major unit      = 100 payable minor units
-1 major unit      = 1.000.000 internal units
-1 payable minor   = 10.000 internal units
+1 major unit      = 1,000,000 internal units
+1 payable minor   = 10,000 internal units
 ~~~
 
-Cùng số nguyên 10.000 có thể nghĩa là 100,00 major units ở một trường, hoặc 0,010000 major unit ở trường khác. Do đó kiểu dữ liệu và schema cần gắn amount với currency, đơn vị, loại số tiền và phiên bản chính sách.
+The same integer 10,000 can mean 100.00 major units in one field, or 0.010000 major units in another. Data types and schemas must therefore bind amounts with currency, unit, amount type, and policy version.
 
-Không mặc định mọi currency có hai chữ số thập phân. Currency registry và quy tắc của từng thao tác phải đến từ cấu hình có thẩm quyền phía máy chủ.
+Never assume all currencies have two decimal places. Currency registries and per-operation rules must come from authoritative server-side configuration.
 
-## 3. Quyền quyết định phần lẻ thuộc về máy chủ
+## 3. Authority over fractional amounts belongs to the server
 
-Client có thể gửi lượng sử dụng, yêu cầu chuyển tiền hoặc lựa chọn sản phẩm trong phạm vi được phép. Client không có quyền tự chọn:
+Clients may submit usage quantities, transfer requests, or product selections within allowed bounds. Clients have no authority to choose:
 
-- Scale ghi sổ.
-- Chế độ làm tròn.
-- Phạm vi cộng gộp trước khi làm tròn.
-- Người nhận phần dư.
-- Ngưỡng “bỏ qua sai số”.
-- Cách tính lại phần lẻ của nghĩa vụ đã chốt.
+- Booking scale.
+- Rounding mode.
+- Aggregation scope prior to rounding.
+- Remainder recipient.
+- "Ignore discrepancy" thresholds.
+- Recalculation methods for fractional parts of finalized obligations.
 
-Một request như sau không phải bằng chứng nghiệp vụ hợp lệ:
+A request like the following is not valid business evidence:
 
 ~~~json
 {
@@ -84,65 +84,65 @@ Một request như sau không phải bằng chứng nghiệp vụ hợp lệ:
 }
 ~~~
 
-Các trường ảnh hưởng tiền phải được suy từ chính sách đã phê duyệt. Nếu sản phẩm có nhiều lựa chọn được phép, máy chủ vẫn kiểm tra lựa chọn có đúng quyền, hợp đồng và trạng thái hiện tại hay không.
+Money-affecting fields must be derived from approved policy. If a product offers multiple valid options, the server still verifies that the selection matches current permissions, contracts, and state.
 
-### 3.1. Phần dư có chủ sở hữu và phạm vi
+### 3.1. Remainders have an owner and a scope
 
-Một bucket phần dư có thể được định danh theo:
+A residual bucket can be identified by:
 
 ~~~text
 tenant
-customer hoặc account
-contract hoặc nghĩa vụ
+customer or account
+contract or obligation
 currency
 accrual type
-billing period hoặc quy tắc carry-forward
+billing period or carry-forward rule
 policy version
 ~~~
 
-Không gộp phần dư của hai khách hàng chỉ vì cùng currency. Không để client tạo bucket mới tùy ý sau mỗi request để reset phần lẻ.
+Never merge remainders of two customers merely because they share the same currency. Never let clients arbitrarily create a new bucket on every request to reset fractional balances.
 
-Quyền đọc, kết chuyển, xóa nợ lẻ hoặc điều chỉnh bucket phải gắn với đúng đối tượng. ID khó đoán không thay thế kiểm tra tenant và quan hệ tài khoản.
+Permissions to read, settle, write off, or adjust a bucket must be bound to the proper object. Unpredictable IDs do not replace tenant and account-relationship checks.
 
-### 3.2. Phê duyệt phải xét số tiền có thẩm quyền
+### 3.2. Approvals must evaluate the authoritative amount
 
-Nếu phê duyệt được yêu cầu từ một ngưỡng tiền, chính sách phải chỉ rõ ngưỡng xét trên số tiền tính toán hay số tiền thanh toán đã chốt.
+If approval is required above a monetary threshold, policy must specify whether the threshold checks the calculated amount or the finalized payable amount.
 
-Không để endpoint A so số tiền trước làm tròn còn endpoint B so số tiền sau cắt phần lẻ mà không có lý do. Không cho client chia một nghĩa vụ thành nhiều mảnh dưới ngưỡng nếu chính sách xét tổng theo hợp đồng hoặc theo kỳ.
+Do not let endpoint A compare pre-rounding amounts while endpoint B compares truncated amounts without justification. Do not let clients split one obligation into multiple pieces below the threshold if policy evaluates contract or period totals.
 
-Quyết định phê duyệt nên liên kết với snapshot tính toán, tổng phải trả, phạm vi nghĩa vụ và phiên bản rounding policy. Khi một điều kiện quan trọng thay đổi, phải đánh giá lại quyền và phê duyệt.
+Approval decisions should link to the calculation snapshot, total payable, obligation scope, and rounding policy version. Whenever a material condition changes, permissions and approvals must be re-evaluated.
 
-## 4. Chọn rõ cách xử lý số tiền không biểu diễn được
+## 4. Explicitly choosing how to handle unrepresentable amounts
 
-Có bốn hướng thường gặp, mỗi hướng phục vụ một loại hành động:
+There are four common approaches, each serving a distinct kind of action:
 
-| Hướng xử lý | Phù hợp khi | Điều kiện bảo vệ |
+| Approach | Appropriate when | Safeguard condition |
 | --- | --- | --- |
-| Từ chối | Người dùng yêu cầu chuyển một số tiền phải biểu diễn chính xác | Không âm thầm đổi ý định |
-| Làm tròn tại điểm chốt | Phí, thuế hoặc tổng tiền được tính theo chính sách xác định | Có chế độ, phạm vi và phiên bản |
-| Giữ phần dư để tích lũy | Phát sinh hợp lệ nhỏ hơn đơn vị thanh toán | Có chủ sở hữu, bảo toàn và chống lặp |
-| Phân bổ số nguyên | Chia tổng đã chốt cho nhiều dòng hoặc người nhận | Tổng các phần bằng đúng tổng gốc |
+| Reject | User requests transferring an amount that must be exactly representable | Do not silently alter intent |
+| Round at booking point | Fees, taxes, or totals are computed under a defined policy | Explicit mode, scope, and version |
+| Retain remainder for accrual | Valid accruals are smaller than the payment unit | Clear owner, conservation, and deduplication |
+| Integer allocation | Splitting a finalized total across multiple lines or recipients | Sum of shares equals exact original total |
 
-Không áp dụng một quy tắc “cắt hết sau hai số” cho tất cả các hướng.
+Never apply a single "truncate after two digits" rule across all approaches.
 
-### 4.1. Đầu vào thanh toán: ưu tiên kiểm tra biểu diễn chính xác
+### 4.1. Payment input: prefer checking exact representability
 
-Giả sử API chuyển tiền chỉ hỗ trợ bước 0,01:
+Suppose a transfer API supports only 0.01 increments:
 
 ~~~text
-"1.23"   -> hợp lệ
-"1.2300" -> có thể hợp lệ nếu hợp đồng cho phép số 0 dư
-"1.234"  -> từ chối, không tự sửa thành 1.23
-"0.004"  -> từ chối đối với thao tác chuyển tiền này
+"1.23"   -> valid
+"1.2300" -> may be valid if contract permits trailing zeros
+"1.234"  -> reject; do not silently fix to 1.23
+"0.004"  -> reject for this transfer operation
 ~~~
 
-Nhưng 0,004 có thể hợp lệ trong sự kiện tích lũy phí có đơn vị nội bộ nhỏ hơn. Validation phải thuộc loại thao tác, không chỉ thuộc một hàm parse chung.
+Yet 0.004 may be valid in a fee accrual event that has a smaller internal unit. Validation must belong to the operation type, not just a generic parsing function.
 
-Một API có thể quy định chỉ nhận số nguyên minor unit dưới dạng chuỗi. Khi đó không có bước “làm tròn đầu vào”; chỉ cần kiểm tra định dạng, miền giá trị, currency và quantum.
+An API may specify accepting only integer minor units as strings. In that case, there is no "input rounding" step; you only validate format, range, currency, and quantum.
 
-### 4.2. Ví dụ Java nhận số tiền mà không làm mất phần lẻ
+### 4.2. Java example accepting amounts without losing fractions
 
-Đoạn sau minh họa một API nhận số thập phân dương, dùng scale do server cung cấp. Giới hạn scale 0..6 và kích thước input là giả định kỹ thuật của ví dụ.
+The snippet below illustrates an API accepting positive decimals using a server-supplied scale. The scale range 0..6 and input size bounds are technical assumptions of the example.
 
 ~~~java
 static long parsePositiveMinor(
@@ -178,89 +178,89 @@ static long parsePositiveMinor(
 }
 ~~~
 
-Với scale 2, hàm chấp nhận 1,2300 và trả 123; nó từ chối 1,234. Định dạng này không nhận dấu phẩy, số mũ, dấu âm hoặc khoảng trắng. Đó là hợp đồng của ví dụ; phần hiển thị theo locale cần xử lý riêng.
+At scale 2, this method accepts 1.2300 and returns 123; it rejects 1.234. This format does not accept commas, exponents, negative signs, or whitespace. That is this example's contract; locale-specific display formatting must be handled separately.
 
-Không lấy scale hoặc maximumMinor trực tiếp từ request. Kiểm tra giới hạn chuỗi trước khi tạo số giúp tránh xử lý những biểu diễn quá lớn.
+Never take `scale` or `maximumMinor` directly from the request. Checking string length bounds before constructing numbers prevents processing oversized representations.
 
-Các hành vi scale, số thập phân và chuyển đổi chính xác được mô tả trong [Java BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html). Dùng kiểu thập phân không tự quyết định quy tắc nghiệp vụ; chính sách vẫn phải được truyền từ nguồn có thẩm quyền.
+Scale, decimal arithmetic, and exact conversion behaviors are described in [Java BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html). Using decimal types does not automatically determine business rules; policy must still come from an authoritative source.
 
-## 5. Chế độ làm tròn không giải quyết toàn bộ bài toán
+## 5. Rounding modes do not solve the entire problem
 
-Ví dụ làm tròn đến hai chữ số:
+Example rounding to two decimal places:
 
-| Chế độ | 1,005 | -1,005 |
+| Mode | 1.005 | -1.005 |
 | --- | --- | --- |
-| DOWN | 1,00 | -1,00 |
-| FLOOR | 1,00 | -1,01 |
-| HALF_UP | 1,01 | -1,01 |
-| HALF_EVEN | 1,00 | -1,00 |
+| DOWN | 1.00 | -1.00 |
+| FLOOR | 1.00 | -1.01 |
+| HALF_UP | 1.01 | -1.01 |
+| HALF_EVEN | 1.00 | -1.00 |
 
-DOWN hướng về 0; FLOOR hướng về phía âm. HALF_EVEN chọn giá trị gần nhất và chọn chữ số cuối chẵn ở điểm giữa. Đặc tả chi tiết có trong [Java RoundingMode](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/RoundingMode.html).
+`DOWN` moves toward zero; `FLOOR` moves toward negative infinity. `HALF_EVEN` chooses the nearest value and picks an even last digit on ties. Detailed specifications are in [Java RoundingMode](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/RoundingMode.html).
 
-Không gọi tất cả các lựa chọn này là “làm tròn xuống”. Đặc biệt, dùng FLOOR cho số âm rồi dùng DOWN cho số dương có thể khiến debit và credit không đối xứng.
+Do not call all of these choices "rounding down." In particular, using `FLOOR` for negatives while using `DOWN` for positives can make debits and credits asymmetric.
 
-HALF_EVEN có thể giảm thiên lệch trong một số tập phép tính, nhưng không ngăn người dùng điều khiển số lần làm tròn hoặc cách chia nghĩa vụ. Bảo vệ business logic cần cả phạm vi tổng hợp và ràng buộc số lần thực thi.
+`HALF_EVEN` can reduce bias across certain calculation sets, but does not prevent users from controlling how many times rounding occurs or how obligations are split. Protecting business logic requires both aggregation scopes and execution-count constraints.
 
-### 5.1. Làm tròn hai lần có thể đổi kết quả
+### 5.1. Double rounding can alter results
 
 ~~~text
-Giá trị tính toán: 1,2449
+Calculated value: 1.2449
 
-HALF_UP đến 3 chữ số: 1,245
-Sau đó HALF_UP đến 2 chữ số: 1,25
+HALF_UP to 3 digits: 1.245
+Then HALF_UP to 2 digits: 1.25
 
-HALF_UP trực tiếp đến 2 chữ số: 1,24
+Direct HALF_UP to 2 digits: 1.24
 ~~~
 
-Vì vậy cần phân biệt độ chính xác tính toán trung gian với điểm chốt tiền. Không dùng số đã format cho giao diện làm đầu vào ghi sổ.
+Therefore, distinguish intermediate calculation precision from monetary booking points. Never use UI-formatted numbers as ledger posting inputs.
 
-Với phép chia vô hạn như 1/3, không thể giữ mọi chữ số bằng một số thập phân hữu hạn. Hệ thống phải chọn precision trung gian đủ theo chính sách hoặc lưu tỷ lệ bằng tử số/mẫu số khi cần tính chính xác. Không thêm một lệnh rounding tùy ý chỉ để tránh exception.
+For non-terminating divisions like 1/3, a finite decimal cannot retain all digits. The system must choose sufficient intermediate precision per policy or store ratios as numerators/denominators when exactness is required. Never insert an arbitrary rounding call merely to avoid an exception.
 
-### 5.2. Không dùng epsilon để hợp thức hóa chênh lệch tiền
+### 5.2. Do not use epsilon to legitimize monetary discrepancies
 
-Điều kiện kiểu:
+Conditions such as:
 
 ~~~java
-// Không phù hợp cho amount đã chốt theo đơn vị tiền.
+// Inappropriate for amounts finalized in currency units.
 if (Math.abs(expected - actual) < 0.01) {
     accept();
 }
 ~~~
 
-có thể cho qua nhiều giao dịch lệch gần một minor unit. Khi đã chuẩn hóa về số nguyên đúng đơn vị, so đúng số nguyên.
+can let numerous transactions pass with errors up to nearly one minor unit. Once normalized to exact integer units, compare exact integers.
 
-Nếu đối soát có dung sai hợp lệ, cần chính sách riêng về currency, nguồn sai lệch, mức tổng và tài khoản điều chỉnh. Dung sai đó không tự cho phép thanh toán thiếu hoặc hoàn dư.
+If reconciliation allows a valid tolerance, establish a dedicated policy covering currency, discrepancy source, total cap, and adjustment account. That tolerance does not authorize under-payment or over-refund.
 
-## 6. Các bất biến bảo toàn phần lẻ
+## 6. Invariants that preserve fractional amounts
 
-### 6.1. Khi chốt một giá trị tính toán
+### 6.1. When finalizing a calculated value
 
-Đặt:
+Let:
 
 ~~~text
 rawAmount = postedAmount + roundingDelta
 ~~~
 
-Cả ba phải được hiểu trong cùng currency và một hệ đơn vị đủ chính xác. Delta có thể âm:
+All three must be interpreted in the same currency and a sufficiently precise unit system. The delta can be negative:
 
 ~~~text
-raw = 0,006
-posted = 0,01
-delta = -0,004
+raw = 0.006
+posted = 0.01
+delta = -0.004
 ~~~
 
-Nếu đơn vị nội bộ chỉ có hai chữ số, không thể lưu chính xác delta này bằng cùng kiểu amount đó. Cần trường có độ chính xác thích hợp hoặc biểu diễn theo đơn vị nội bộ nhỏ hơn.
+If internal units only support two digits, this delta cannot be stored accurately using that same amount type. You need fields with suitable precision or representation in smaller internal units.
 
-Delta không mặc định là tài sản có thể rút. Quyền sở hữu và cách xử lý phụ thuộc chính sách của loại nghĩa vụ.
+The delta is not by default withdrawable property. Ownership and handling depend on the policy for that obligation type.
 
-### 6.2. Khi tích lũy các phát sinh không âm
+### 6.2. When accruing non-negative events
 
-Bài học dùng mô hình tích lũy bằng số nguyên:
+This lesson uses an integer accrual model:
 
 ~~~text
-U = số internal units cho một payable minor
-x = phát sinh mới, tính bằng internal units
-r = phần dư đang giữ, tính bằng internal units
+U = internal units per payable minor unit
+x = new accrual, in internal units
+r = retained remainder, in internal units
 
 s = r + x
 newPayableMinor = s div U
@@ -270,60 +270,60 @@ r + x = newPayableMinor * U + newResidualInternal
 0 <= newResidualInternal < U
 ~~~
 
-Đây là phép chia lấy thương/phần dư cho số không âm. Nó khác với việc áp dụng HALF_EVEN riêng cho mỗi sự kiện.
+This is integer quotient-and-remainder division for non-negative numbers. It differs from applying `HALF_EVEN` independently to each event.
 
-Trong mô hình, tổng được kết chuyển vào khoản phải trả hoặc phải thu, chưa đồng nghĩa đã thu hoặc chi tiền qua ngân hàng. Nếu thanh toán thất bại, không được cộng lại phát sinh gốc như thể chưa từng kết chuyển.
+In this model, settling an amount into a payable or receivable does not mean money has already been collected or disbursed via a bank. If payment fails, never add the original accrual back into the bucket as if it had never been settled.
 
-### 6.3. Khi phân bổ tổng tiền
+### 6.3. When allocating a monetary total
 
 ~~~text
 sum(allocatedMinor[i]) = finalizedTotalMinor
 allocatedMinor[i] >= 0
 ~~~
 
-Tổng đã chốt là nguồn có thẩm quyền. Không chia mỗi phần bằng phép làm tròn độc lập rồi chấp nhận một tổng khác.
+The finalized total is the authoritative source. Never divide by independently rounding each part and accept a different sum.
 
-### 6.4. Khi hoàn tiền hoặc đảo nghiệp vụ
+### 6.4. When refunding or reversing an operation
 
 ~~~text
 successfulRefundMinor + pendingRefundMinor + requestedRefundMinor
     <= refundableOriginalMinor
 ~~~
 
-Các giá trị phải cùng currency, đơn vị và giao dịch gốc. Phân bổ và phần dư của giao dịch gốc cần được dùng theo chính sách, thay vì tính lại mọi phần bằng dữ liệu hoặc chế độ làm tròn mới.
+All values must share the same currency, unit, and original transaction. Original allocations and remainders must be used according to policy rather than recalculating all parts with new data or a new rounding mode.
 
-## 7. Giữ phần dư bằng bucket tích lũy
+## 7. Retaining remainders via accrual buckets
 
-### 7.1. Ví dụ ba sự kiện nhỏ
+### 7.1. Three-event small-amount example
 
-Giả sử:
+Suppose:
 
 ~~~text
 Internal scale = 6
 Payable scale = 2
-U = 10.000 internal units / payable minor
-Mỗi sự kiện hợp lệ phát sinh 0,004000 = 4.000 internal units
+U = 10,000 internal units / payable minor
+Each valid event accrues 0.004000 = 4,000 internal units
 ~~~
 
-| Sự kiện | Phần dư trước | Phát sinh mới | Kết chuyển thêm, payable minor | Phần dư sau |
+| Event | Prior remainder | New accrual | Newly settled, payable minor | New remainder |
 | --- | ---: | ---: | ---: | ---: |
-| E1 | 0 | 4.000 | 0 | 4.000 |
-| E2 | 4.000 | 4.000 | 0 | 8.000 |
-| E3 | 8.000 | 4.000 | 1 | 2.000 |
+| E1 | 0 | 4,000 | 0 | 4,000 |
+| E2 | 4,000 | 4,000 | 0 | 8,000 |
+| E3 | 8,000 | 4,000 | 1 | 2,000 |
 
-Sau ba sự kiện:
+After three events:
 
 ~~~text
-Tổng phát sinh = 0,012000
-Đã kết chuyển = 0,01
-Còn giữ phần dư = 0,002000
+Total accrued = 0.012000
+Settled       = 0.01
+Retained      = 0.002000
 ~~~
 
-Sau 500 sự kiện, tổng phát sinh là 2,000000; đã kết chuyển 200 payable minor và phần dư bằng 0. Việc gửi lại một sự kiện không được làm tăng tổng phát sinh lần nữa.
+After 500 events, total accrued is 2.000000; 200 payable minor units have been settled and the remainder is 0. Resubmitting an event must not increase total accruals again.
 
-### 7.2. Hàm tính bước tích lũy
+### 7.2. Accrual step function
 
-Dùng số nguyên lớn giúp tránh tràn ở phép cộng trung gian trong ví dụ:
+Using large integers avoids overflow in intermediate additions in this example:
 
 ~~~java
 record AccrualStep(
@@ -352,39 +352,39 @@ static AccrualStep accrue(
 }
 ~~~
 
-Hàm chỉ xử lý các phát sinh không âm theo mô hình. Điều chỉnh giảm, hủy sử dụng và sửa lỗi phải là operation riêng có bằng chứng và quyền, không đưa số âm vào hàm rồi kỳ vọng phép chia vẫn có cùng ý nghĩa.
+This function only handles non-negative accruals per the model. Downward adjustments, usage cancellations, and error corrections must be separate operations with evidence and authorization—never pass negative numbers into this function expecting division to retain the same meaning.
 
-BigInteger không loại bỏ giới hạn tài nguyên. Cần giới hạn miền số lượng sử dụng, đơn giá, số chữ số và số sự kiện theo hợp đồng trước khi tính.
+`BigInteger` does not remove resource limits. Bounds on usage quantity, unit price, digit count, and event count must be enforced per contract before calculation.
 
-### 7.3. Cập nhật bucket và khoản phải trả phải nguyên tử
+### 7.3. Bucket and payable updates must be atomic
 
-Mẫu sai:
-
-~~~text
-Transaction A: cập nhật phần dư.
-Transaction B: ghi thêm payable.
-Transaction C: đánh dấu sự kiện đã xử lý.
-~~~
-
-Nếu hệ thống crash giữa các transaction, có thể mất tiền, tạo tiền hoặc cộng lại sự kiện.
-
-Luồng đúng cần một transaction cho sự kiện nội bộ:
+Anti-pattern:
 
 ~~~text
-1. Xác thực nguồn sự kiện và kiểm tra tenant/contract.
-2. Claim định danh sự kiện nghiệp vụ, phát hiện payload xung đột.
-3. Khóa bucket thuộc phạm vi do server xác định.
-4. Kiểm tra trạng thái, policy và kỳ.
-5. Tính x từ lượng sử dụng và đơn giá có thẩm quyền.
-6. Tính payable tăng thêm và residual mới bằng phép chia số nguyên.
-7. Cập nhật tổng phát sinh, tổng kết chuyển và residual.
-8. Nếu payable tăng thêm > 0, ghi nghĩa vụ và bút toán tương ứng.
-9. Ghi kết quả sự kiện cùng outbox rồi commit.
+Transaction A: update remainder.
+Transaction B: record additional payable.
+Transaction C: mark event as processed.
 ~~~
 
-Nếu payable tăng thêm bằng 0, sự kiện vẫn có hiệu lực tích lũy và phải được deduplicate. Không trả kết quả “không phát sinh gì” rồi bỏ luôn phần dư.
+If the system crashes between transactions, money can be lost, created out of thin air, or an event double-counted.
 
-Phản hồi có thể phân biệt:
+The proper flow requires a single transaction for an internal event:
+
+~~~text
+1. Authenticate event source and verify tenant/contract.
+2. Claim business event ID, detecting conflicting payloads.
+3. Lock the bucket belonging to the server-determined scope.
+4. Check state, policy, and period.
+5. Compute x from authoritative usage and unit price.
+6. Compute incremental payable and new residual via integer division.
+7. Update total accrued, total posted, and residual.
+8. If incremental payable > 0, record the corresponding obligation and ledger entry.
+9. Persist event outcome and outbox record, then commit.
+~~~
+
+If incremental payable is 0, the event still has an accrual effect and must be deduplicated. Never return a "nothing happened" result and discard the remainder.
+
+Responses can distinguish:
 
 ~~~json
 {
@@ -394,28 +394,28 @@ Phản hồi có thể phân biệt:
 }
 ~~~
 
-Không cần công bố toàn bộ dữ liệu phần dư cho mọi client. Người dùng được xem dữ liệu nào còn tùy quyền và hợp đồng, nhưng hệ thống phải giữ đủ dữ liệu để giải thích kết quả.
+It is not necessary to expose all remainder details to every client. What users may view depends on permissions and contracts, yet the system must keep enough data to explain every outcome.
 
-### 7.4. Hai request đồng thời không được ghi đè phần dư
+### 7.4. Concurrent requests must not overwrite remainders
 
-Giả sử residual đang là 8.000, hai sự kiện mỗi sự kiện thêm 4.000:
+Suppose residual is currently 8,000, and two events each add 4,000:
 
 ~~~text
-Kết quả đúng:
-  Tổng = 8.000 + 4.000 + 4.000 = 16.000
-  Kết chuyển thêm = 1 minor
-  Residual cuối = 6.000
+Correct result:
+  Total = 8,000 + 4,000 + 4,000 = 16,000
+  Incremental settled = 1 minor
+  Final residual = 6,000
 ~~~
 
-Nếu cả hai cùng đọc 8.000 rồi cùng ghi residual = 2.000, hệ thống có thể kết chuyển 2 minor hoặc làm mất một phát sinh.
+If both read 8,000 and both write residual = 2,000, the system might settle 2 minor units or lose one accrual.
 
-Cần khóa dòng bucket, optimistic locking với version và retry toàn transaction, hoặc một cơ chế cập nhật nguyên tử tương đương. Mọi instance và mọi endpoint điều chỉnh bucket phải dùng cùng cơ chế.
+Use bucket row locking, optimistic locking with versioning and full-transaction retry, or an equivalent atomic update mechanism. Every instance and every bucket-modifying endpoint must use the same mechanism.
 
-Idempotency chỉ ngăn cùng sự kiện bị áp dụng lại; hai sự kiện khác nhau vẫn cần kiểm soát đồng thời trên bucket chung.
+Idempotency only stops the same event from being applied twice; two distinct events still require concurrency control on the shared bucket.
 
-## 8. Mô hình dữ liệu và vòng đời bucket
+## 8. Data model and bucket lifecycle
 
-### 8.1. Phác thảo ràng buộc PostgreSQL
+### 8.1. PostgreSQL constraint sketch
 
 ~~~sql
 CREATE TABLE fractional_bucket (
@@ -452,86 +452,86 @@ CREATE TABLE fractional_bucket (
 );
 ~~~
 
-`adjustment_internal` tách các điều chỉnh đã phê duyệt khỏi phát sinh gốc. Ở luồng tích lũy thông thường, trường này bằng 0. Mỗi lần điều chỉnh cần bản ghi riêng với lý do, chủ thể, căn cứ và liên kết bút toán; không chỉ sửa con số tổng hợp.
+`adjustment_internal` separates approved adjustments from original accruals. In normal accrual flows, this field is 0. Each adjustment requires its own record with reason, actor, justification, and ledger link; never modify only the aggregate total.
 
-Một bảng ghi nhận sự kiện nên có khóa duy nhất theo:
+An event log table should have a unique key on:
 
 ~~~text
 (tenant_id, producer_id, source_event_id)
 ~~~
 
-Producer phải được xác thực; ID sự kiện phải ổn định từ nguồn nghiệp vụ. Nếu client có thể tạo ID mới cho cùng một sự kiện sử dụng, unique key này chưa đủ. Cần liên kết nguồn đo hoặc nghĩa vụ gốc để chống khai lại.
+Producers must be authenticated; event IDs must be stable from the business source. If clients can generate new IDs for the same usage event, this unique key is insufficient. Link to the metering source or original obligation to prevent replay under new IDs.
 
-Bản ghi sự kiện giữ bucket ID, fingerprint nội dung có ảnh hưởng và kết quả đã commit. Cùng ID nhưng payload khác phải bị từ chối hoặc đưa vào luồng điều chỉnh chuyên biệt.
+The event record stores the bucket ID, a fingerprint of impactful content, and the committed outcome. Same ID with a different payload must be rejected or routed to a dedicated adjustment workflow.
 
-Schema đầy đủ cần khóa ngoại có tenant tới owner, contract, event và các nghĩa vụ. CHECK bảo toàn trên một dòng không tự chứng minh tổng các bút toán chi tiết khớp bucket; trách nhiệm đó cần transaction và đối soát.
+A complete schema needs tenant-scoped foreign keys to owners, contracts, events, and obligations. A conservation `CHECK` on a single row does not by itself prove that the sum of detailed ledger entries matches the bucket; that requires transactions and reconciliation.
 
-### 8.2. State machine khi chốt kỳ
+### 8.2. State machine at period close
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> OPEN: Mở kỳ theo chính sách
-    OPEN --> CLOSING: Khóa nhận phát sinh thông thường
-    CLOSING --> CLOSED: Kết chuyển hoặc xử lý phần dư có audit
+    [*] --> OPEN: Open period per policy
+    OPEN --> CLOSING: Lock out normal accruals
+    CLOSING --> CLOSED: Settle or dispose remainder with audit
     CLOSED --> [*]
 ~~~
 
-Đóng kỳ phải phối hợp với ingest sự kiện. Ví dụ, cần watermark hoặc quy tắc cắt kỳ để xác định nguồn đã gửi đủ dữ liệu.
+Closing a period must coordinate with event ingestion. For example, establish a watermark or cutoff rule to verify that sources have delivered all data.
 
-Sự kiện đến muộn không được âm thầm bỏ qua. Chính sách có thể yêu cầu điều chỉnh kỳ cũ hoặc ghi vào kỳ sau với tham chiếu kỳ gốc. Không tự mở lại bucket CLOSED chỉ vì có một request mới.
+Late-arriving events must not be silently dropped. Policy may require adjusting the prior period or booking into the next period with a reference to the original period. Never automatically reopen a `CLOSED` bucket solely because a new request arrived.
 
-Sửa chính sách không được reset residual về 0. Có thể giữ phiên bản chính sách cố định trong vòng đời bucket, rồi chuyển sang phiên bản mới bằng một operation migration hoặc kỳ mới có bảo toàn.
+Updating a policy must not reset residual to 0. You can pin the policy version for the bucket's lifecycle and transition to a new version via a conservation-preserving migration operation or a new period.
 
-### 8.3. Cuối kỳ, phần dư đi đâu?
+### 8.3. At period end, where does the remainder go?
 
-Các lựa chọn cần được xác định trước:
+Options must be predefined:
 
-- **Carry-forward:** chuyển phần dư sang bucket kỳ sau của cùng chủ sở hữu và loại nghĩa vụ.
-- **Chốt thêm theo rounding policy:** tính một khoản điều chỉnh rõ ràng rồi kết chuyển.
-- **Write-off được phép:** ghi nhận bỏ phần nghĩa vụ lẻ bằng một điều chỉnh có audit.
-- **Giữ chờ xử lý:** chưa đóng hoàn toàn nếu chưa có điều kiện quyết định.
+- **Carry-forward:** transfer the remainder to the next period's bucket for the same owner and obligation type.
+- **Finalize via rounding policy:** compute an explicit adjustment and settle it.
+- **Authorized write-off:** record waiving the fractional obligation via an audited adjustment.
+- **Hold pending:** defer full closure until decision criteria are met.
 
-Ví dụ residual = 6.000, U = 10.000, policy cho phép chốt thành 1 minor:
-
-~~~text
-Adjustment thêm = +4.000 internal units
-Posted tăng = 1 minor
-Residual mới = 0
-
-6.000 + 4.000 = 1 * 10.000
-~~~
-
-Nếu write-off residual = 2.000, adjustment là -2.000 và residual mới là 0. Không sửa giảm tổng phát sinh lịch sử để che khoản điều chỉnh.
-
-Carry-forward cần một operation duy nhất liên kết bucket nguồn và đích. Giảm phần dư nguồn, ghi biến động chuyển và tăng giá trị nhận ở đích phải nhất quán; không vừa giữ residual ở nguồn vừa cộng ở đích.
-
-Bucket đích cần ghi nhận phần carry-in có thể truy vết. Khi mở rộng schema, phương trình bảo toàn phải có thành phần carry-in/carry-out tương ứng hoặc coi chúng là các điều chỉnh chuyển có định danh, không giả làm phát sinh sử dụng mới.
-
-## 9. Phân bổ tổng tiền đã chốt mà không mất minor unit
-
-### 9.1. Vì sao chia đều rồi làm tròn không đủ?
-
-Một tổng 1,00 cần phân cho ba dòng bằng nhau:
+For example, residual = 6,000, U = 10,000, policy permits settling to 1 minor unit:
 
 ~~~text
-Tính độc lập:
-  0,333... -> 0,33
-  0,333... -> 0,33
-  0,333... -> 0,33
-  Tổng = 0,99
+Additional adjustment = +4,000 internal units
+Posted increase       = 1 minor
+New residual          = 0
 
-Phân bổ đúng tổng:
-  A = 0,34
-  B = 0,33
-  C = 0,33
-  Tổng = 1,00
+6,000 + 4,000 = 1 * 10,000
 ~~~
 
-Phần 0,01 phải đi đâu là một quy tắc, không phải một chênh lệch được phép bỏ.
+If writing off residual = 2,000, adjustment is -2,000 and new residual is 0. Never reduce historical total accruals to hide an adjustment.
 
-### 9.2. Phương pháp phần dư lớn nhất cho tổng không âm
+Carry-forward requires a single operation linking source and destination buckets. Decreasing the source remainder, recording the transfer movement, and increasing the destination credit must be consistent; never keep the residual on the source while also adding it to the destination.
 
-Gọi T là tổng minor unit, w_i là trọng số không âm và W là tổng trọng số, W > 0:
+The destination bucket must record a traceable carry-in amount. When extending the schema, the conservation equation must include carry-in/carry-out terms or treat them as identified transfer adjustments rather than disguising them as new usage accruals.
+
+## 9. Allocating finalized totals without losing minor units
+
+### 9.1. Why dividing evenly and rounding is not enough
+
+A total of 1.00 needs to be allocated across three equal lines:
+
+~~~text
+Independent calculation:
+  0.333... -> 0.33
+  0.333... -> 0.33
+  0.333... -> 0.33
+  Total = 0.99
+
+Sum-preserving allocation:
+  A = 0.34
+  B = 0.33
+  C = 0.33
+  Total = 1.00
+~~~
+
+Where the 0.01 goes is a rule, not a discrepancy allowed to be dropped.
+
+### 9.2. Largest remainder method for non-negative totals
+
+Let `T` be the total in minor units, `w_i` be non-negative weights, and `W` be the sum of weights (`W > 0`):
 
 ~~~text
 numerator_i = T * w_i
@@ -540,13 +540,13 @@ remainder_i = numerator_i mod W
 
 K = T - sum(base_i)
 
-Cộng thêm 1 minor cho K dòng có remainder lớn nhất.
-Nếu remainder bằng nhau, dùng thứ tự khóa nghiệp vụ ổn định do server xác định.
+Add 1 minor to the K lines with the largest remainders.
+If remainders tie, use a stable server-determined business key order.
 ~~~
 
-Dùng phép nhân số nguyên đủ lớn để tránh tràn. Không chuyển sang double rồi sắp xếp theo phần thập phân gần đúng.
+Use sufficiently wide integer multiplication to prevent overflow. Never convert to `double` and sort by approximate decimal fractions.
 
-Ví dụ Java sau minh họa phép phân bổ, với tối đa 1.000 dòng:
+The Java example below illustrates allocation with up to 1,000 lines:
 
 ~~~java
 record WeightedLine(String stableId, long weight) {}
@@ -606,25 +606,25 @@ static Map<String, Long> allocate(
 }
 ~~~
 
-Các đoạn Java trong bài cần import tương ứng từ java.math và java.util, cùng một lớp bao ngoài nếu muốn chạy thành chương trình.
+Java snippets in this article require corresponding imports from `java.math` and `java.util`, plus an enclosing class to run as a program.
 
-Hàm không kiểm tra quyền nhận tiền, giới hạn discount từng dòng hoặc độ dài ID theo hợp đồng API. Các điều kiện miền đó phải được xác minh trước khi phân bổ.
+This function does not check payout eligibility, per-line discount caps, or API ID length contracts. Those domain preconditions must be verified before allocation.
 
-### 9.3. Bảo toàn tổng chưa đồng nghĩa chống chia nhỏ
+### 9.3. Preserving the total does not automatically prevent splitting
 
-Phương pháp trên bảo toàn T, nhưng một người có thể cố chia một dòng thành nhiều dòng để tăng cơ hội nhận phần dư. Vì vậy:
+The method above preserves `T`, yet a user might try splitting one line into many lines to increase the odds of receiving remainder units. Therefore:
 
-- Phạm vi và trọng số phải lấy từ dữ liệu có thẩm quyền.
-- Các dòng thuộc cùng đối tượng kinh tế cần được gộp theo policy trước khi phân bổ nếu có yêu cầu.
-- Khóa phá hòa phải ổn định và không do client tùy ý chọn chỉ để thắng phần lẻ.
-- Snapshot phân bổ phải được lưu khi chốt.
-- Retry hoặc đảo thứ tự JSON không được tính ra một người nhận khác.
+- Scope and weights must come from authoritative data.
+- Lines belonging to the same economic item must be merged per policy before allocation if required.
+- Tie-breaking keys must be stable and not arbitrarily chosen by clients just to win fractional units.
+- Allocation snapshots must be persisted when finalizing.
+- Retries or reordering JSON must never compute a different recipient.
 
-Nếu phân bổ discount, còn cần ràng buộc discount của mỗi dòng không vượt số tiền đủ điều kiện. Nếu gặp giới hạn từng dòng, phải có thuật toán phân bổ lại đã định nghĩa, không đẩy phần còn lại cho bất kỳ dòng nào còn trống.
+When allocating discounts, also enforce that each line's discount does not exceed its eligible amount. If per-line caps are hit, a defined reallocation algorithm is required; do not push remaining amounts onto arbitrary un-capped lines.
 
-## 10. Capture một phần, hoàn tiền và điều chỉnh
+## 10. Partial capture, refunds, and adjustments
 
-Một giao dịch 1,00 đã phân bổ:
+An allocated 1.00 transaction:
 
 ~~~text
 A = 34 minor
@@ -632,200 +632,200 @@ B = 33 minor
 C = 33 minor
 ~~~
 
-Nếu hoàn lại dòng A, căn cứ là phần đã ghi nhận cho A và các khoản hoàn trước đó, không mặc định tính lại 100/3 rồi làm tròn thành 33.
+If refunding line A, the basis is the share recorded for A and prior refunds—do not default to recalculating `100/3` and rounding to 33.
 
-Nếu hoàn toàn bộ ba dòng, tổng phải theo đúng quyền hoàn của giao dịch gốc. Không cho mỗi request tự làm tròn lên để tổng hoàn vượt khoản đã thu.
+If refunding all three lines, the total must adhere strictly to the original transaction's refundable entitlement. Never let each request round up so the sum of refunds exceeds what was collected.
 
-Các yêu cầu:
+Requirements:
 
-1. Refund hoặc capture từng phần phải tham chiếu nghĩa vụ và phần phân bổ gốc.
-2. Cộng cả khoản đang chờ vào số tiền đã chiếm quyền hoàn/capture.
-3. Phân bổ cho các phần phải dùng snapshot và policy đã xác định.
-4. Mỗi thao tác có định danh nghiệp vụ chống lặp.
-5. Số tiền, phần dư, trạng thái và bút toán phải thay đổi nguyên tử.
+1. Partial refunds or captures must reference the original obligation and allocation.
+2. Include pending amounts in the sum consuming refund/capture entitlement.
+3. Allocating across parts must use the defined snapshot and policy.
+4. Every operation needs a deduplicating business identifier.
+5. Amounts, remainders, states, and ledger entries must update atomically.
 
-Điều chỉnh số âm cần chính sách riêng. Với phân bổ số âm, có thể phân bổ độ lớn không âm rồi đảo dấu theo hợp đồng đã định nghĩa; không đưa số âm vào thuật toán dành cho T >= 0 và mong rounding tự làm đúng.
+Negative adjustments require dedicated policy. For negative allocations, you may allocate the non-negative magnitude and negate per a defined contract; never feed negative numbers into an algorithm meant for `T >= 0` expecting rounding to behave properly.
 
-Khi hủy một sự kiện tích lũy đã góp phần tạo payable, không chỉ trừ nó khỏi residual hiện tại. Số tiền đó có thể đã được kết chuyển. Cần operation đảo hoặc điều chỉnh theo provenance, đồng thời xét payable đã thu/chi và quyền hoàn.
+When canceling an accrual event that already contributed to a payable, do not simply subtract it from the current residual. That money may already have been settled. A provenance-based reversal or adjustment operation is required, also accounting for collected/disbursed payables and refund rights.
 
-## 11. Các đường lạm dụng do xử lý phần lẻ không nhất quán
+## 11. Abuse paths from inconsistent fractional handling
 
-### 11.1. Chia nhỏ để phí luôn thành 0
+### 11.1. Splitting so fees always round to zero
 
-Nếu một nghĩa vụ phí được phép cộng theo hợp đồng nhưng endpoint làm tròn xuống mỗi request, nhiều request nhỏ có thể cùng tạo phí thanh toán bằng 0.
+If a fee obligation should accrue per contract but an endpoint rounds down per request, many small requests can all yield a fee of 0.
 
-Điểm chặn là xác định phạm vi tính phí theo dữ liệu nghiệp vụ và giữ phần dư ở đúng phạm vi. Rate limit chỉ giảm tốc độ khai thác; nó không sửa được công thức hoặc phạm vi sai.
+The control is determining fee scope from business data and retaining remainders within that scope. Rate limiting only slows exploitation; it does not fix an incorrect formula or scope.
 
-Phí tối thiểu, nếu có, phải là chính sách được công bố và chấp thuận. Không tự thêm phí tối thiểu vào mọi giao dịch để che một lỗi làm tròn.
+Minimum fees, if any, must be published and approved policy. Never silently inject a minimum fee on every transaction to mask a rounding bug.
 
-### 11.2. Ghi nợ và ghi có từ hai cách tính khác nhau
+### 11.2. Debiting and crediting from two different calculations
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~text
-Client yêu cầu 0,004.
-Debit bị cắt về 0,00.
-Credit hoặc điểm nhận được vẫn tính theo 0,004.
+Client requests 0.004.
+Debit is truncated to 0.00.
+Credit or points awarded are still calculated from 0.004.
 ~~~
 
-Khi hai vế dùng hai biểu diễn khác nhau, người dùng có thể nhận giá trị mà không chịu nghĩa vụ tương ứng.
+When two legs use different representations, users can receive value without bearing the corresponding obligation.
 
-Cách bảo vệ là chốt một monetary plan có thẩm quyền và sinh cả debit/credit từ plan đó. Nếu một vế nằm trong sổ có độ chính xác khác, cần phép quy đổi đơn vị rõ ràng cùng phần dư hoặc tài khoản điều chỉnh, không để sự khác biệt bị mất.
+The safeguard is finalizing an authoritative monetary plan and generating both debits and credits from that plan. If one leg resides in a ledger with different precision, use an explicit unit conversion with a remainder or adjustment account so the difference is never lost.
 
-### 11.3. Dùng hiển thị 0,00 làm bằng chứng miễn phí
+### 11.3. Using a 0.00 display as proof of zero cost
 
-Một amount dương nhưng nhỏ có thể hiển thị thành 0,00. UI không được dùng chuỗi hiển thị đó để quyết định:
+A small positive amount can display as 0.00. The UI must never use that display string to decide to:
 
-- Bỏ qua authorization.
-- Giao hàng miễn phí.
-- Đánh dấu đã thanh toán.
-- Bỏ kiểm tra hạn mức.
-- Xóa nghĩa vụ hoặc residual.
+- Skip authorization.
+- Ship goods for free.
+- Mark as paid.
+- Bypass limit checks.
+- Erase an obligation or residual.
 
-Nếu hệ thống cho phép miễn hoặc write-off khoản nhỏ, đó là một quyết định có thẩm quyền, tách khỏi thao tác format.
+If the system allows waiving or writing off small amounts, that must be an authoritative decision separate from formatting.
 
-### 11.4. Lợi dụng chuyển đổi policy hoặc kết thúc tài khoản
+### 11.4. Exploiting policy transitions or account closures
 
-Nếu mở lại tài khoản, đổi gói hoặc sang kỳ mới làm residual về 0, người dùng có thể chủ động reset nhiều lần để tránh nghĩa vụ.
+If reopening an account, changing plans, or starting a new period resets residual to 0, users can deliberately trigger resets repeatedly to evade obligations.
 
-Quy tắc xử lý phần dư phải gắn với chủ sở hữu và hợp đồng, có chuyển tiếp khi cần. Đóng tài khoản, chuyển quyền sở hữu hoặc gộp tài khoản cần một quy trình riêng, không cho phép kéo phần dư của người khác sang tài khoản đang thao tác.
+Remainder handling rules must bind to the owner and contract, carrying forward when needed. Account closure, ownership transfer, or account merging requires a dedicated workflow that never pulls another person's remainder into the active account.
 
-### 11.5. Đổi thứ tự dòng để nhận phần dư
+### 11.5. Reordering lines to claim remainders
 
-Khi thuật toán đưa minor unit cuối cho “dòng đầu tiên”, client có thể đảo danh sách để đổi người hưởng.
+When an algorithm gives the extra minor unit to the "first line," clients can reverse the list to switch the beneficiary.
 
-Khóa phá hòa phải do server xác định từ dữ liệu ổn định, và kết quả phân bổ được lưu. Không dùng thứ tự trong JSON, thời điểm thread chạy hoặc thứ tự trả về không được cam kết của database làm quyết định tiền.
+Tie-breaking keys must be server-determined from stable data, and allocation results must be persisted. Never let JSON ordering, thread scheduling, or uncommitted database return order drive monetary decisions.
 
-## 12. Chuẩn hóa API, lưu trữ và định danh chống lặp
+## 12. Standardizing APIs, storage, and deduplication IDs
 
-### 12.1. Hợp đồng dữ liệu phải nhất quán giữa các lớp
+### 12.1. Data contracts must be consistent across layers
 
-Một luồng cần kiểm tra xuyên suốt:
+Verify a flow end-to-end:
 
 ~~~text
 HTTP input
-  -> parse và kiểm tra miền giá trị
-  -> kiểu dữ liệu tiền/đơn vị
-  -> tính toán theo policy
-  -> snapshot đã chốt
+  -> parse and range check
+  -> money/unit type
+  -> policy-driven calculation
+  -> finalized snapshot
   -> database
   -> event/outbox
-  -> adapter nhà cung cấp
-  -> hiển thị
+  -> provider adapter
+  -> display
 ~~~
 
-Lỗi thường gặp là server giữ 6 chữ số nhưng cột database chỉ giữ 2, hoặc event chuyển sang số thực rồi bên nhận parse lại. Mỗi ranh giới phải quy định đơn vị, scale và việc có được làm tròn hay không.
+Common bugs occur when the server retains 6 digits while the database column keeps 2, or an event serializes to float and the consumer re-parses it. Every boundary must define units, scale, and whether rounding is permitted.
 
-Không dựa vào việc database tự ép scale để thực thi rounding policy. Nếu amount không biểu diễn được theo schema, cần phát hiện trước và xử lý theo hợp đồng, thay vì để thao tác lưu quyết định số tiền.
+Never rely on database scale coercion to enforce a rounding policy. If an amount cannot be represented in the schema, detect it upfront and handle it per contract instead of letting persistence choose the amount.
 
-Nếu event có số nguyên lớn, có thể dùng chuỗi số nguyên để tránh mất độ chính xác ở client không biểu diễn được toàn bộ miền. Định dạng và giới hạn phải được mô tả thống nhất.
+If events carry large integers, string-encoded integers can avoid precision loss in clients unable to represent the full range. Formats and limits must be documented uniformly.
 
-### 12.2. Idempotency không chỉ là hash chuỗi amount
+### 12.2. Idempotency is more than hashing the amount string
 
-Nếu API cho phép 1,23 và 1,2300 cùng đại diện một ý định, fingerprint nghiệp vụ nên dùng biểu diễn chuẩn có thẩm quyền:
+If an API allows 1.23 and 1.2300 to represent the same intent, the business fingerprint should use the authoritative canonical representation:
 
 ~~~text
 currency
-normalized minor hoặc internal units
+normalized minor or internal units
 quantum/scale policy
-đối tượng và phiên bản nghĩa vụ
-loại hành động
-các tham số ảnh hưởng kết quả
+obligation object and version
+action type
+outcome-affecting parameters
 ~~~
 
-Không biến amount thành double để chuẩn hóa. Nếu hợp đồng coi một khác biệt biểu diễn là khác payload, phải quy định rõ cách xử lý; không để các endpoint tự quyết trái nhau.
+Never convert amounts to `double` for normalization. If a contract treats a representational difference as a different payload, specify how to handle it rather than letting endpoints behave inconsistently.
 
-Với token hoặc thông điệp có chữ ký, xác minh đúng biểu diễn theo giao thức trước khi dùng nội dung. Không tự thay đổi payload ký rồi cho rằng chữ ký cũ vẫn có cùng ý nghĩa.
+For signed tokens or messages, verify the exact protocol representation before using the content. Never alter a signed payload and assume the old signature still carries the same meaning.
 
-### 12.3. Hai lớp chống lặp bổ sung nhau
+### 12.3. Two complementary deduplication layers
 
-- **Idempotency key của request:** xử lý retry cùng ý định HTTP.
-- **Định danh sự kiện hoặc nghĩa vụ:** ngăn cùng tác động nghiệp vụ bị khai lại bằng key mới.
+- **Request idempotency key:** handles retries of the same HTTP intent.
+- **Event or obligation identifier:** stops the same business effect from being replayed under a new key.
 
-Ví dụ sự kiện sử dụng E1 đã làm tăng bucket. Client retry E1 bằng key K2 vẫn không được cộng thêm. Ngược lại, E2 là sự kiện thực sự mới cần được áp dụng dù amount bằng E1.
+For example, usage event E1 incremented the bucket. A client retrying E1 with key K2 must still not add it again. Conversely, E2 is a genuinely new event and must be applied even if its amount equals E1.
 
-Cùng event ID nhưng nội dung khác phải được phát hiện. Sửa một lần đo sai cần tạo adjustment liên kết E1, không sửa âm thầm bản ghi đã áp dụng.
+Same event ID with different content must be detected. Correcting a faulty measurement requires creating an adjustment linked to E1, not silently overwriting the already applied record.
 
-Kết quả idempotency và thay đổi phần dư phải commit cùng nhau. Trước khi trả kết quả đã lưu, vẫn kiểm tra quyền xem đối tượng theo ngữ cảnh hiện tại.
+Idempotency results and remainder changes must commit together. Before returning a stored result, still verify read permissions on the object in the current context.
 
-### 12.4. Snapshot đã chốt không được tính lại khi replay
+### 12.4. Finalized snapshots must not be recalculated on replay
 
-Ví dụ snapshot hóa đơn có:
+An invoice snapshot might contain:
 
 ~~~text
 raw total
 finalized total minor
 rounding delta
-allocation từng dòng
+per-line allocation
 policy version
-nguồn đầu vào và phiên bản
+input sources and versions
 ~~~
 
-Sau khi snapshot có hiệu lực, retry, capture và refund phải dựa vào nó theo chính sách tương ứng. Không chạy lại với rounding mode mới rồi thay kết quả lịch sử.
+Once the snapshot takes effect, retries, captures, and refunds must rely on it per the corresponding policy. Never rerun with a new rounding mode and overwrite historical outcomes.
 
-Một quy trình sửa hóa đơn hoặc điều chỉnh có thể tạo phiên bản mới, nhưng cần quyền, lý do, trạng thái và bút toán liên kết. Nó không phải retry của phiên bản cũ.
+An invoice correction or adjustment workflow may create a new version, but it requires authorization, a reason, state transitions, and linked ledger entries. It is not a retry of the old version.
 
-## 13. Thanh toán bên ngoài và lỗi giữa các bước
+## 13. External payments and mid-flight failures
 
-Khi tổng payable đã được kết chuyển, việc gửi yêu cầu thanh toán là một bước tiếp theo. Không gộp “đã tính phí”, “đã lập nghĩa vụ” và “đã thu tiền” thành một trạng thái duy nhất.
+Once a payable total is settled, submitting the payment request is a subsequent step. Never collapse "fee calculated," "obligation created," and "payment collected" into a single state.
 
-Có thể có các trạng thái riêng cho nghĩa vụ thanh toán:
+Separate states can track the payment obligation:
 
 ~~~text
 PAYABLE -> PAYMENT_PENDING -> PAID
-                      \-> UNKNOWN -> xác minh kết quả
-                      \-> FAILED  -> retry theo cùng nghĩa vụ
+                      \-> UNKNOWN -> verify outcome
+                      \-> FAILED  -> retry against same obligation
 ~~~
 
-Nếu request thu 2,00 đã tới nhà cung cấp rồi response bị mất:
+If a request to collect 2.00 reached the provider and the response was lost:
 
-- Không cộng lại 500 sự kiện vào bucket.
-- Không tạo hóa đơn thứ hai cho cùng payable.
-- Không kết luận khoản thu thất bại chỉ dựa vào timeout.
-- Giữ định danh payment attempt và tra cứu hoặc retry theo hợp đồng nhà cung cấp.
+- Do not add the 500 events back into the bucket.
+- Do not create a second invoice for the same payable.
+- Do not conclude collection failed solely from a timeout.
+- Preserve the payment attempt ID and query or retry per the provider's contract.
 
-Outbox giúp phát yêu cầu sau commit, nhưng có thể phát lại. Consumer phải deduplicate theo nghĩa vụ và operation, không chỉ dựa vào một event delivery ID.
+An outbox guarantees dispatch after commit, but may redeliver. Consumers must deduplicate by obligation and operation, not just by a delivery event ID.
 
-Nếu adapter phát hiện amount payable nhỏ hơn mức tối thiểu của kênh, cần chính sách như giữ nghĩa vụ chờ gộp hoặc chọn kênh khác được phép. Không gửi amount = 0 rồi đánh dấu nghĩa vụ đã trả xong.
+If an adapter detects the payable amount is below the channel's minimum, apply a policy such as holding the obligation for batching or choosing an allowed channel. Never send `amount = 0` and mark the obligation paid.
 
-Gộp nhiều payable để thanh toán cần một payment group có liên kết tới các nghĩa vụ thành phần, bảo toàn tổng và xử lý thất bại nhất quán. Không đánh dấu tất cả đã thu khi mới tạo group.
+Batching multiple payables into one payment requires a payment group linked to constituent obligations, preserving the sum and handling failures consistently. Never mark all obligations paid when merely creating the group.
 
-## 14. Kiểm thử các bất biến và chuỗi thao tác
+## 14. Testing invariants and operation sequences
 
-Các ví dụ sau dành cho môi trường thử nghiệm được kiểm soát. Chúng mô tả các kiểm tra cần có khi triển khai hệ thống, không yêu cầu chạy tấn công trên dịch vụ thật.
+The following examples are intended for controlled test environments. They describe checks required when implementing a system, not instructions to attack live services.
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test matrix
 
-| Nhóm | Tình huống | Kết quả cần chứng minh |
+| Category | Scenario | Result to prove |
 | --- | --- | --- |
-| Input | Chuyển 1,234 khi scale thanh toán là 2 | Từ chối, không tự giảm xuống 1,23 |
-| Input | Gửi 1,2300 theo hợp đồng cho phép số 0 dư | Cùng giá trị có thẩm quyền với 1,23 |
-| Input | 0,004 cho chuyển tiền, rồi cho sự kiện tích lũy hợp lệ | Validation khác nhau đúng loại thao tác |
-| Input | Chuỗi quá dài, số mũ ngoài hợp đồng, sai currency | Từ chối có kiểm soát trước tính toán lớn |
-| Quantum | Scale 2 nhưng amount không là bội số của quantum được phép | Từ chối thao tác không biểu diễn được |
-| Rounding | 1,005 và -1,005 với các mode được hỗ trợ | Kết quả khớp policy, không nhầm DOWN và FLOOR |
-| Rounding | 1,2449 qua nhiều lớp | Không vô tình chốt hai lần |
-| Tích lũy | Ba sự kiện 4.000, U = 10.000 | Posted tăng tổng 1, residual = 2.000 |
-| Tích lũy | 500 sự kiện 4.000 | Posted = 200, residual = 0 |
-| Chia nhỏ | Một phát sinh và nhiều sự kiện con tương đương trong cùng phạm vi | Bảo toàn giá trị theo chính sách tổng hợp |
-| Đồng thời | Residual 8.000, hai sự kiện 4.000 khác nhau | Posted tăng 1, residual cuối 6.000 |
-| Retry | Cùng event nhiều lần, có thể khác HTTP key | Áp dụng đúng một lần |
-| Conflict | Cùng event ID nhưng thay lượng sử dụng hoặc đơn giá | Không áp dụng payload mới âm thầm |
-| Crash | Lỗi sau đổi residual, trước ghi payable | Rollback toàn bộ |
-| Crash | Commit xong nhưng mất response | Retry trả kết quả đã ghi, không kết chuyển lần nữa |
-| Phân bổ | T = 100, ba trọng số bằng nhau | 34/33/33 theo phá hòa ổn định, tổng 100 |
-| Phân bổ | Đảo thứ tự input nhưng giữ nguyên dòng nghiệp vụ | Cùng kết quả theo stable ID |
-| Phân bổ | T lớn, trọng số lớn | Không tràn số ở phép nhân hoặc cộng |
-| Đóng kỳ | Sự kiện đến đồng thời CLOSING | Chỉ được áp dụng theo một nhánh policy, không mất sự kiện |
-| Carry | Retry chuyển dư sang kỳ sau | Nguồn giảm và đích tăng đúng một lần |
-| Hoàn tiền | Hoàn từng phần, có hai request đồng thời | Tổng thành công và pending không vượt quyền hoàn |
-| Quyền | Client chọn bucket tenant khác hoặc residual account khác | Từ chối trước thay đổi dữ liệu |
-| Policy | Đổi policy khi bucket đang hoạt động | Không reset residual hoặc sửa snapshot đã chốt |
-| Provider | Timeout thu tiền rồi nhận kết quả thành công muộn | Không tính lại accrual hoặc thu lần hai |
+| Input | Transfer 1.234 when payment scale is 2 | Rejected, not silently truncated to 1.23 |
+| Input | Send 1.2300 under contract permitting trailing zeros | Same authoritative value as 1.23 |
+| Input | 0.004 for transfer vs. valid accrual event | Distinct validation appropriate to each operation |
+| Input | Oversized string, unsupported exponent, wrong currency | Controlled rejection before heavy computation |
+| Quantum | Scale 2 but amount is not a multiple of allowed quantum | Unrepresentable operation rejected |
+| Rounding | 1.005 and -1.005 across supported modes | Results match policy; `DOWN` and `FLOOR` not confused |
+| Rounding | 1.2449 across multiple layers | No accidental double rounding |
+| Accrual | Three 4,000 events, U = 10,000 | Posted increases by 1 total, residual = 2,000 |
+| Accrual | 500 events of 4,000 | Posted = 200, residual = 0 |
+| Splitting | One accrual vs. equivalent sub-events in the same scope | Value conserved per aggregation policy |
+| Concurrency | Residual 8,000, two distinct 4,000 events | Posted increases by 1, final residual 6,000 |
+| Retry | Same event multiple times, possibly with different HTTP keys | Applied exactly once |
+| Conflict | Same event ID with changed usage or unit price | New payload is not silently applied |
+| Crash | Error after updating residual, before writing payable | Full rollback |
+| Crash | Committed but response lost | Retry returns persisted result; no duplicate settlement |
+| Allocation | T = 100, three equal weights | 34/33/33 via stable tie-break, total 100 |
+| Allocation | Reorder input while keeping business lines intact | Same result by stable ID |
+| Allocation | Large T, large weights | No overflow in multiplication or addition |
+| Period close | Event arriving concurrently with CLOSING | Handled under one policy branch; no lost event |
+| Carry | Retry carrying remainder to next period | Source decreases and destination increases exactly once |
+| Refund | Partial refund with two concurrent requests | Sum of successful and pending does not exceed entitlement |
+| Authorization | Client selects another tenant's bucket or residual account | Rejected before any data mutation |
+| Policy | Policy changed while bucket is active | Does not reset residual or alter finalized snapshots |
+| Provider | Collection timeout followed by delayed success | No accrual recalculation or duplicate collection |
 
-Kiểm thử đồng thời cần transaction và kết nối database thực tế. Test chỉ gọi tuần tự hoặc mock một repository sẽ không chứng minh được các ràng buộc khóa và commit.
+Concurrency tests require real transactions and database connections. Sequential tests or mocked repositories will not prove locking and commit constraints.
 
-### 14.2. Thuộc tính cần kiểm tra cho mọi bước tích lũy
+### 14.2. Properties to verify for every accrual step
 
 ~~~text
 oldResidual + newAccrual
@@ -833,93 +833,93 @@ oldResidual + newAccrual
 
 0 <= newResidual < U
 
-Mỗi sự kiện được áp dụng tối đa một lần.
-Tổng các payable tăng thêm khớp biến động bucket.
-Không có dữ liệu của tenant khác bị thay đổi.
+Each event is applied at most once.
+Sum of incremental payables matches bucket changes.
+No other tenant's data is modified.
 ~~~
 
-Với toàn bucket có điều chỉnh:
+For the full bucket including adjustments:
 
 ~~~text
 accruedInternal + adjustmentInternal
     = postedMinor * U + residualInternal
 ~~~
 
-Khi có carry-in/carry-out, mở rộng phương trình theo mô hình dữ liệu đã chọn và kiểm tra cả hai đầu.
+When carry-in/carry-out exists, extend the equation per the chosen data model and verify both ends.
 
-### 14.3. Thuộc tính của phân bổ
+### 14.3. Allocation properties
 
 ~~~text
-Tất cả phần phân bổ đều là số nguyên minor.
-Tất cả phần đều không âm trong mô hình không âm.
-Tổng các phần bằng T.
-Cùng snapshot và policy cho cùng kết quả.
-Nếu W > 0, từng phần là floor(quota) hoặc ceil(quota).
+All allocated shares are integer minor units.
+All shares are non-negative in the non-negative model.
+Sum of shares equals T.
+Same snapshot and policy yield identical results.
+If W > 0, each share is floor(quota) or ceil(quota).
 ~~~
 
-Nếu hợp đồng cho phép thay đổi thứ tự nhận phần dư theo từng kỳ để chia công bằng, lịch đó cũng phải được xác định và lưu. Không dùng sự ngẫu nhiên không truy vết khi replay một snapshot.
+If a contract allows rotating remainder-recipient order across periods for fairness, that schedule must also be deterministic and stored. Never rely on untraceable randomness when replaying a snapshot.
 
-### 14.4. Kiểm thử sinh chuỗi hành động
+### 14.4. Action sequence generation testing
 
-Có thể sinh các chuỗi:
+Generate sequences such as:
 
 ~~~text
 accrue -> retry -> accrue -> close -> carry -> retry carry
-allocate -> capture một phần -> retry -> refund một phần
+allocate -> partial capture -> retry -> partial refund
 policy change -> accrue -> adjustment -> close
 payment timeout -> lookup -> webhook -> retry
 ~~~
 
-Sau mỗi bước, kiểm tra bất biến và quyền theo đối tượng. Chú ý điểm ngay trước/sau commit, vì đây là nơi các lỗi lặp và mất phần dư dễ xuất hiện.
+After each step, verify invariants and object-level permissions. Pay attention to points immediately before and after commit, as duplicate and lost-remainder bugs frequently surface there.
 
-Nếu đọc nhiều bảng để đối soát, dùng snapshot nhất quán hoặc chờ các thao tác liên quan ổn định. Đọc số tổng hợp trước commit rồi đọc journal sau commit có thể tạo báo động giả.
+When querying multiple tables for reconciliation, use a consistent snapshot or wait for related operations to stabilize. Reading aggregates before commit and journals after commit can trigger false alarms.
 
-## 15. Audit, đối soát và vận hành
+## 15. Audit, reconciliation, and operations
 
-Một kết quả tiền cần truy được về:
+A monetary outcome must trace back to:
 
 ~~~text
-Nguồn sử dụng hoặc nghĩa vụ
-  -> giá trị tính toán và đơn vị
-  -> phạm vi tổng hợp
+Usage source or obligation
+  -> calculated value and unit
+  -> aggregation scope
   -> policy version
-  -> phần payable và phần dư
-  -> allocation hoặc adjustment
-  -> bút toán
-  -> payment/refund liên quan
+  -> payable and residual parts
+  -> allocation or adjustment
+  -> ledger entry
+  -> related payment/refund
 ~~~
 
-Nên lưu các dữ liệu đủ để giải thích: tenant, chủ thể/dịch vụ, hợp đồng, bucket, source event ID, raw amount hoặc internal units, U, residual trước/sau, payable tăng thêm, snapshot phân bổ và lý do điều chỉnh.
+Store enough data to explain: tenant, actor/service, contract, bucket, source event ID, raw amount or internal units, U, before/after residual, incremental payable, allocation snapshot, and adjustment reason.
 
-Không ghi bí mật xác thực hoặc dữ liệu thanh toán nhạy cảm vào log. Dữ liệu audit tài chính cần quyền xem thích hợp; log ứng dụng chung không thay thế sổ biến động có thể đối soát.
+Do not log authentication secrets or sensitive payment data. Financial audit data requires appropriate read permissions; general application logs do not replace a reconcilable movement ledger.
 
-Theo dõi các dấu hiệu:
+Monitor for signals:
 
-- Nhiều giao dịch nằm ngay dưới bước làm tròn hoặc ngưỡng miễn phí.
-- Tăng số bucket hoặc lần mở/đóng hợp đồng của cùng chủ thể.
-- Residual âm, residual >= U hoặc sai phương trình bảo toàn.
-- Khoản điều chỉnh rounding tăng bất thường theo khách hàng hoặc nhân viên.
-- Tăng conflict event/idempotency hoặc nhiều key cho cùng nghĩa vụ.
-- Phân bổ không khớp tổng, payable không có nguồn hoặc nguồn bị áp dụng lặp.
-- Payment UNKNOWN kéo dài hoặc nhiều payable bị đánh dấu hoàn tất bằng amount 0.
+- Many transactions clustering just below a rounding step or free threshold.
+- Increases in buckets or contract open/close cycles for the same actor.
+- Negative residuals, residuals >= U, or conservation equation violations.
+- Unusual spikes in rounding adjustments by customer or staff member.
+- Rising event/idempotency conflicts or multiple keys for the same obligation.
+- Allocations mismatching totals, payables lacking sources, or sources applied repeatedly.
+- Prolonged `UNKNOWN` payments or many payables marked complete with `amount = 0`.
 
-Không tự cộng/trừ số dư để “làm cho bảng khớp” dựa trên một lần đọc. Điều chỉnh phải xác định nguồn có thẩm quyền, nguyên nhân, quyền và bút toán liên kết.
+Never arbitrarily adjust balances to "make tables balance" based on a single read. Adjustments must identify the authoritative source, root cause, authorization, and linked ledger entries.
 
-Thay đổi rounding mode, quantum, scale, phạm vi gộp hoặc cách xử lý cuối kỳ đều có thể ảnh hưởng tiền. Cần quản lý phiên bản, thời điểm hiệu lực và quy trình phê duyệt phù hợp; không coi đó chỉ là thay đổi định dạng giao diện.
+Changing rounding mode, quantum, scale, aggregation scope, or period-end handling can all affect money. Manage versions, effective times, and appropriate approval workflows; never treat them as mere UI formatting changes.
 
-## 16. Tiêu chí hoàn thành thiết kế
+## 16. Design completion criteria
 
-Trước khi cho một luồng xử lý fractional amount có hiệu lực, cần trả lời rõ:
+Before enabling a fractional amount flow, clearly answer:
 
-1. Đầu vào nào phải biểu diễn chính xác và đầu vào nào được phép có phần lẻ nội bộ?
-2. Currency, quantum, scale và đơn vị của từng trường được xác định ở đâu?
-3. Phạm vi cộng gộp là dòng, hóa đơn, hợp đồng hay kỳ; người dùng có điều khiển được không?
-4. Điểm làm tròn và mode nào có thẩm quyền?
-5. Phần dư thuộc về ai, được lưu ở đâu và xử lý thế nào khi đóng kỳ hoặc đổi hợp đồng?
-6. Transaction nào bảo vệ residual, payable, event và bút toán khỏi lặp hoặc mất cập nhật?
-7. Cách nào ngăn cùng tác động được thực hiện bằng event ID hoặc idempotency key mới?
-8. Allocation có bảo toàn tổng, phá hòa ổn định và được lưu làm snapshot không?
-9. Capture/refund từng phần có giới hạn theo quyền gốc và tính cả phần đang chờ không?
-10. Có thể đối soát từ từng minor unit đã kết chuyển về nguồn phát sinh và phần dư còn giữ không?
+1. Which inputs must be exact and which are allowed internal fractions?
+2. Where are currency, quantum, scale, and units defined for each field?
+3. Is aggregation scoped to line, invoice, contract, or period, and can users control it?
+4. Which rounding point and mode are authoritative?
+5. Who owns the remainder, where is it stored, and how is it handled at period close or contract change?
+6. Which transaction protects residuals, payables, events, and ledger entries from duplication or lost updates?
+7. How is the same effect prevented from being re-executed under a new event ID or idempotency key?
+8. Does allocation preserve the total, break ties stably, and persist as a snapshot?
+9. Are partial captures/refunds bounded by original entitlements including pending amounts?
+10. Can every settled minor unit be reconciled back to its originating sources and remaining residual?
 
-Phần tiền chưa đủ một đơn vị thanh toán vẫn cần một quy tắc có thể giải thích. Khi đơn vị, chủ sở hữu, phạm vi tổng hợp và số lần thực thi đều được bảo vệ, hệ thống mới ngăn được việc biến những chênh lệch nhỏ thành lạm dụng nghiệp vụ.
+Amounts smaller than a payment unit still require an explainable rule. Only when units, ownership, aggregation scope, and execution counts are all protected can a system prevent small discrepancies from turning into business logic abuse.

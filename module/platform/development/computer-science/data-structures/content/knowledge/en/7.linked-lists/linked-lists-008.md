@@ -1,15 +1,15 @@
-# Danh sách vòng đơn, vòng đôi và điều kiện kết thúc duyệt
+# Circular Singly, Circular Doubly Linked Lists, and Traversal Termination Conditions
 
-> **Chương:** Danh sách liên kết  
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Linked Lists  
+> **Module:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Trong danh sách liên kết tuyến tính, nút cuối thường trỏ tới `null`, giúp vòng lặp nhận biết lúc cần dừng. **Danh sách liên kết vòng** (*circular linked list*) lại nối nút cuối về đầu danh sách, hoặc nối về một nút gác (*sentinel*). Nhờ đó có thể đi quanh một chuỗi nút theo vòng, thuận tiện cho một số bài toán như luân phiên xử lý, nhưng cũng dễ tạo vòng lặp vô hạn nếu dùng sai điều kiện kết thúc.
+In a linear linked list, the last node typically points to `null`, allowing a loop to know when to stop. A **circular linked list**, by contrast, connects the last node back to the front of the list, or back to a **sentinel** node. This makes it possible to cycle around a chain of nodes—convenient for problems such as round-robin scheduling—yet also makes it easy to cause an infinite loop if the wrong termination condition is used.
 
-Bài học trình bày hai cách biểu diễn phổ biến: **danh sách liên kết vòng đơn** (*circular singly linked list*) và **danh sách liên kết vòng đôi** (*circular doubly linked list*). Trọng tâm là cách đặt `head`, `tail` hoặc `sentinel`, xác định bất biến biểu diễn, chứng minh một lượt duyệt kết thúc, và phân tích độ phức tạp thời gian lẫn bộ nhớ. Những kỹ thuật này là một phần nền tảng cấu trúc dữ liệu của `COMPUTER_SCIENCE_DATA_STRUCTURES`, bên cạnh mảng, stack, queue, bảng băm, cây, heap và đồ thị.
+This lesson presents two common representations: **circular singly linked lists** and **circular doubly linked lists**. The focus is on how to place `head`, `tail`, or `sentinel`, define representation invariants, prove that a single traversal pass terminates, and analyze time and memory complexity. These techniques are part of the data structures foundation of `COMPUTER_SCIENCE_DATA_STRUCTURES`, alongside arrays, stacks, queues, hash tables, trees, heaps, and graphs.
 
-## 1. Từ danh sách tuyến tính sang danh sách vòng
+## 1. From Linear Lists to Circular Lists
 
-Trong danh sách liên kết **đơn tuyến tính**, mỗi nút lưu giá trị và tham chiếu `next` đến nút sau. Nút cuối có `next = null`:
+In a **linear singly linked list**, each node stores a value and a `next` reference to the following node. The last node has `next = null`:
 
 ```text
 head
@@ -17,7 +17,7 @@ head
 [A] ──▶ [B] ──▶ [C] ──▶ null
 ```
 
-Ở **danh sách vòng đơn không dùng sentinel**, nút cuối trỏ trở lại nút đầu:
+In a **sentinel-free circular singly linked list**, the last node points back to the first node:
 
 ```text
         head
@@ -31,10 +31,10 @@ head
 tail.next == head
 ```
 
-Ở **danh sách vòng đôi không dùng sentinel**, mỗi nút có cả `next` lẫn `prev`; hai đầu nối thành vòng theo cả hai chiều:
+In a **sentinel-free circular doubly linked list**, each node has both `next` and `prev`; the two ends connect into a cycle in both directions:
 
 ```text
-          next đi sang phải →
+          next goes right →
        ┌─────────────────────────┐
        ▼                         │
       [A] ⇄ [B] ⇄ [C]            │
@@ -47,55 +47,55 @@ head.prev == tail
 tail.next == head
 ```
 
-Sơ đồ minh họa hai mối nối biên; ở danh sách vòng đôi, **mọi** cặp nút kề nhau đều cần thỏa `u.next = v` và `v.prev = u`. Vòng không có “điểm kết thúc vật lý” là `null` khi đang đi theo các liên kết hợp lệ.
+The diagram highlights the two boundary joints; in a circular doubly linked list, **every** adjacent pair of nodes must satisfy `u.next = v` and `v.prev = u`. The ring has no "physical endpoint" of `null` while traversing valid links.
 
-Điểm cần phân biệt: **vòng** ở đây là *chủ đích thiết kế*, không phải lỗi. Một danh sách tuyến tính vô tình có chu trình thường vi phạm bất biến của chính nó, còn danh sách vòng hợp lệ cần có đúng chu trình theo quy ước đã chọn.
+Key distinction: the **cycle** here is *intentional by design*, not a bug. A linear list that accidentally forms a cycle violates its own invariant, whereas a valid circular list must contain the exact cycle specified by the chosen convention.
 
-### 1.1. Bốn lựa chọn biểu diễn thường gặp
+### 1.1. Four Common Representation Choices
 
-| Kiểu danh sách | Nơi giữ điểm bắt đầu | Cách nhận biết một vòng hoàn chỉnh |
+| List kind | Where the start is tracked | How a full pass is detected |
 |---|---|---|
-| Vòng đơn, không sentinel | `head` hoặc `tail` với `tail.next = head` | Quay về đúng đối tượng nút `head` |
-| Vòng đôi, không sentinel | `head` và có thể `tail` | Đi tới đúng nút `head` khi duyệt tiến; hoặc quay về `tail` khi duyệt ngược |
-| Vòng đơn, có sentinel | Một nút gác được nối trong vòng `next` | Gặp lại `sentinel` |
-| Vòng đôi, có sentinel | Một nút gác với cả `next` và `prev` | Gặp lại `sentinel` theo chiều duyệt |
+| Circular singly, no sentinel | `head`, or `tail` with `tail.next = head` | Returning to the exact `head` node object |
+| Circular doubly, no sentinel | `head` and optionally `tail` | Reaching `head` again when moving forward; or returning to `tail` when moving backward |
+| Circular singly, with sentinel | A sentinel node linked inside the `next` ring | Encountering `sentinel` again |
+| Circular doubly, with sentinel | A sentinel node with both `next` and `prev` | Encountering `sentinel` again in the traversal direction |
 
-Không nên coi danh sách vòng đơn và vòng đôi là các **ADT** hoàn toàn khác nhau: cả hai đều có thể biểu diễn cùng một dãy giá trị và hỗ trợ thêm, xóa, tìm kiếm. Chúng khác chủ yếu ở **cách liên kết nút** và chi phí thao tác tương ứng.
+Do not treat circular singly and circular doubly linked lists as completely different **ADTs**: both can represent the same sequence of values and support insertion, deletion, and search. They differ primarily in **how nodes are linked** and the resulting operation costs.
 
-## 2. Bất biến biểu diễn của danh sách vòng đơn
+## 2. Representation Invariants of a Circular Singly Linked List
 
-Một cài đặt gọn có thể chỉ lưu con trỏ `tail` và biến đếm `size`. Khi danh sách không rỗng, `head` được suy từ `tail.next`. Ta chọn hợp đồng:
+A compact implementation can store only the `tail` pointer and a `size` counter. When the list is non-empty, `head` is derived from `tail.next`. We choose the contract:
 
 ```text
-Nếu size == 0:
+If size == 0:
     tail == null
 
-Nếu size > 0:
+If size > 0:
     tail != null
     head = tail.next != null
 
-    Bắt đầu từ head, đi đúng size lần qua next:
-      - gặp đúng size nút khác nhau;
-      - nút thứ size - 1 chính là tail;
-      - nút sau tail chính là head;
-      - không gặp null trên đường đi.
+    Starting from head, stepping exactly size times via next:
+      - visits exactly size distinct nodes;
+      - the (size - 1)-th node is tail;
+      - the node after tail is head;
+      - never encounters null along the way.
 
-Bất biến tổng quát: size >= 0
+General invariant: size >= 0
 ```
 
-Điều kiện “gặp đúng `size` nút khác nhau” bảo đảm không tồn tại một vòng ngắn hơn bị đếm nhầm, hoặc một đoạn nút không tới được từ `head` nhưng vẫn bị tính vào `size`. Nếu có một nút bị đứt liên kết, chẳng hạn `tail.next = null` trong danh sách không rỗng, biểu diễn đã hỏng.
+The condition "visits exactly `size` distinct nodes" ensures there is neither a shorter cycle counted wrongly nor an unlinked segment unreachable from `head` yet counted in `size`. If a node has a broken link, such as `tail.next = null` in a non-empty list, the representation is corrupted.
 
-### 2.1. Ba trạng thái biên
+### 2.1. Three Boundary States
 
-**Danh sách rỗng:**
+**Empty list:**
 
 ```text
 size = 0
 tail = null
-head không tồn tại
+head does not exist
 ```
 
-**Chỉ một nút:**
+**Single node:**
 
 ```text
 size = 1
@@ -107,7 +107,7 @@ head is tail
 tail.next is tail
 ```
 
-**Từ hai nút trở lên:**
+**Two or more nodes:**
 
 ```text
 size = 3
@@ -117,35 +117,35 @@ tail ──▶ [C] ──▶ [A] ──▶ [B] ──┐
 head = tail.next = A
 ```
 
-Trạng thái một nút là trường hợp đặc biệt quan trọng. Khi xóa phần tử duy nhất, phải chuyển `tail` về `null`. Nếu chỉ chỉnh `tail.next` mà để `tail` trỏ đến nút đã tách, danh sách có thể báo rỗng nhưng còn giữ một liên kết không hợp lệ.
+The single-node state is especially important. When deleting the only element, `tail` must be set to `null`. If you only adjust `tail.next` and leave `tail` pointing to the detached node, the list may claim to be empty while retaining an invalid link.
 
-### 2.2. Lưu `head` hay `tail`?
+### 2.2. Store `head` or `tail`?
 
-Nếu chỉ lưu `head`, thêm đầu có thể làm `O(1)` nhưng thêm cuối thường phải tìm nút cuối, tốn `O(n)`. Nếu lưu `tail` và dùng `head = tail.next`, cả thêm đầu lẫn thêm cuối đều có thể thực hiện `O(1)`, bởi ta biết ngay nút cuối và đầu. Tuy nhiên xóa **nút cuối** của danh sách vòng đơn thường vẫn `O(n)`: cần tìm nút đứng trước `tail` để đặt lại đuôi.
+If only `head` is stored, inserting at the front can be `O(1)`, but appending at the end usually requires finding the last node, costing `O(n)`. If `tail` is stored and `head = tail.next` is used, both front insertion and tail appending can be done in `O(1)`, because both the last and first nodes are immediately known. However, deleting the **last node** of a circular singly linked list usually remains `O(n)`: you need to find the node preceding `tail` to update the tail.
 
-Đối với danh sách vòng đơn, **biết nút cần xóa không phải lúc nào cũng đủ** để xóa trong `O(1)` nếu phải giữ nguyên danh tính và các tham chiếu tới nút; thường cần tham chiếu tới **nút đứng trước**. Đây là điểm khác với danh sách vòng đôi.
+For a circular singly linked list, **knowing the node to delete is not always enough** to delete in `O(1)` when node identity and references must be preserved; a reference to the **predecessor node** is typically needed. This differs from a circular doubly linked list.
 
-## 3. Bất biến biểu diễn của danh sách vòng đôi
+## 3. Representation Invariants of a Circular Doubly Linked List
 
-Với danh sách vòng đôi **không sentinel**, khi không rỗng ta có:
+For a **sentinel-free** circular doubly linked list, when non-empty we have:
 
 ```text
 tail.next is head
 head.prev is tail
 
-Với mọi nút x trong danh sách:
+For every node x in the list:
     x.next.prev is x
     x.prev.next is x
 
-Đi theo next từ head qua size nút khác nhau
-thì trở lại head; đi theo prev cũng trở lại head.
+Following next from head through size distinct nodes
+returns to head; following prev also returns to head.
 ```
 
-Ở danh sách chỉ có một nút `A`, hai liên kết đều trỏ vào chính nó: `A.next is A` và `A.prev is A`.
+In a single-node list `A`, both links point to itself: `A.next is A` and `A.prev is A`.
 
-### 3.1. Nút gác (*sentinel*) là gì?
+### 3.1. What Is a Sentinel Node?
 
-Một cách cài rất phổ biến dùng **một nút gác cố định** `S`, không chứa giá trị logic của người dùng. Nó được nối vào vòng và làm ranh giới duyệt. Khi danh sách rỗng:
+A very common implementation uses **one fixed sentinel node** `S` that holds no logical user value. It is linked into the ring and acts as a traversal boundary. When the list is empty:
 
 ```text
              ┌─────────┐
@@ -159,34 +159,34 @@ S.prev is S
 size = 0
 ```
 
-Khi có ba phần tử:
+When there are three elements:
 
 ```text
 S ⇄ [A] ⇄ [B] ⇄ [C] ⇄ S
 ↑                       ↑
-└──────── cùng S ───────┘
+└──────── same S ───────┘
 
-S.next = A        (nút đầu)
-S.prev = C        (nút cuối)
+S.next = A        (first node)
+S.prev = C        (last node)
 A.prev = S
 C.next = S
 ```
 
-Đây là một **vòng đôi có sentinel**: ngay cả danh sách rỗng, `S.next` và `S.prev` vẫn có giá trị hợp lệ. Không phải kiểm tra `head == null` để duyệt, chèn hoặc xóa tại các vị trí biên; thay vào đó kiểm tra **danh tính nút gác**.
+This is a **circular doubly linked list with a sentinel**: even when the list is empty, `S.next` and `S.prev` remain valid. There is no need to check `head == null` when traversing, inserting, or deleting at boundary positions; instead, check **sentinel node identity**.
 
-Bất biến đầy đủ gồm:
+Full invariants include:
 
-1. `S.next` và `S.prev` không bằng `null`.
-2. Nếu `size == 0`, cả hai đều trỏ về `S`.
-3. Nếu `size > 0`, đi từ `S.next` theo `next` phải gặp đúng `size` nút dữ liệu trước khi trở lại `S`; đi ngược theo `prev` cũng vậy.
-4. Với mọi nút trong vòng, kể cả `S`, `x.next.prev is x` và `x.prev.next is x`.
-5. Không đưa `S` vào số phần tử logic; `size` chỉ đếm các nút chứa dữ liệu người dùng.
+1. `S.next` and `S.prev` are never `null`.
+2. If `size == 0`, both point to `S`.
+3. If `size > 0`, stepping from `S.next` along `next` visits exactly `size` data nodes before returning to `S`; stepping backward along `prev` behaves symmetrically.
+4. For every node in the ring, including `S`, `x.next.prev is x` and `x.prev.next is x`.
+5. Do not include `S` in the logical element count; `size` counts only nodes holding user data.
 
-**Lưu ý:** “sentinel” là một lựa chọn cài đặt, không phải điều kiện bắt buộc của mọi danh sách vòng. Các vòng không sentinel vẫn hoàn toàn hợp lệ nếu tuân thủ bất biến tương ứng.
+**Note:** a "sentinel" is an implementation choice, not a requirement of every circular list. Sentinel-free rings are completely valid if they obey their corresponding invariants.
 
-## 4. Điều kiện kết thúc duyệt: khác biệt quyết định
+## 4. Traversal Termination Conditions: The Decisive Difference
 
-Trong danh sách tuyến tính, mã quen thuộc là:
+In a linear list, the familiar code is:
 
 ```python
 current = head
@@ -195,11 +195,11 @@ while current is not None:
     current = current.next
 ```
 
-Đoạn này **không dùng trực tiếp** cho danh sách vòng hợp lệ: nếu `current.next` luôn trỏ tới một nút trong vòng thì `current` không bao giờ bằng `None`. Phải chọn điều kiện dừng phù hợp **cách biểu diễn cụ thể**.
+This snippet **cannot be used directly** on a valid circular list: if `current.next` always points to a node in the ring, `current` is never `None`. You must pick a stopping condition matching **the specific representation**.
 
-### 4.1. Vòng đơn/đôi không sentinel: dừng khi quay lại nút bắt đầu
+### 4.1. Sentinel-Free Circular Singly/Doubly: Stop Upon Returning to the Start Node
 
-Đối với danh sách không rỗng có `head`, muốn xử lý đúng một lượt từ đầu đến cuối:
+For a non-empty list with `head`, to process exactly one pass from start to finish:
 
 ```python
 if head is not None:
@@ -211,9 +211,9 @@ if head is not None:
             break
 ```
 
-Lý do dùng vòng `while True` là phải **xử lý nút đầu ít nhất một lần** trước khi kiểm tra “đã quay lại đầu chưa?”. Với danh sách có đúng một nút, sau lần xử lý đầu tiên `current.next is head` nên dừng, không bỏ sót cũng không lặp vô hạn.
+The reason for using `while True` is that you must **process the first node at least once** before checking "have we returned to the start?". For a single-node list, after the first processing step `current.next is head` holds, so it stops—neither skipping the node nor looping infinitely.
 
-Một biến thể điều kiện đặt ở đầu thân vòng:
+A variant placing the condition at the top of the loop body:
 
 ```python
 if head is not None:
@@ -225,11 +225,11 @@ if head is not None:
         current = current.next
 ```
 
-Biến thể này mô phỏng mẫu `do-while` trong các ngôn ngữ hỗ trợ cú pháp đó. Điều kiện `current is not head` **một mình** ngay đầu vòng sẽ sai nếu khởi đầu `current = head`: vòng lặp sẽ không chạy lần nào.
+This variant emulates the `do-while` pattern in languages with that syntax. Checking `current is not head` **alone** at the top of the loop fails when initialized with `current = head`: the loop will run zero times.
 
-### 4.2. Danh sách vòng đôi có sentinel: dừng khi gặp nút gác
+### 4.2. Circular Doubly Linked List with Sentinel: Stop Upon Reaching the Sentinel
 
-Với nút gác `S`:
+With sentinel `S`:
 
 ```python
 current = sentinel.next
@@ -238,11 +238,11 @@ while current is not sentinel:
     current = current.next
 ```
 
-- **Rỗng:** `sentinel.next is sentinel`; vòng lặp chạy 0 lần.
-- **Một phần tử:** xử lý một nút rồi `current` trở lại `sentinel`.
-- **Nhiều phần tử:** xử lý các nút dữ liệu theo thứ tự từ `S.next` tới `S.prev` rồi dừng trước `S`.
+- **Empty:** `sentinel.next is sentinel`; loop executes 0 times.
+- **One element:** processes one node, then `current` returns to `sentinel`.
+- **Multiple elements:** processes data nodes in order from `S.next` to `S.prev`, then stops before `S`.
 
-Duyệt ngược cũng tương tự, chỉ đổi hai trường:
+Backward traversal is identical, just swapping the two fields:
 
 ```python
 current = sentinel.prev
@@ -251,40 +251,40 @@ while current is not sentinel:
     current = current.prev
 ```
 
-**Không được** xử lý `sentinel` như một phần tử dữ liệu. Nó là ranh giới cấu trúc, ngay cả khi bản thân nút gác có trường `value` hoặc dùng `None` làm giá trị giả.
+**Never** process `sentinel` as a data element. It is a structural boundary, even if the sentinel node itself has a `value` field or uses `None` as a placeholder value.
 
-### 4.3. Duyệt đúng `size` bước
+### 4.3. Traverse Exactly `size` Steps
 
-Nếu có biến `size` được duy trì chính xác:
+If a `size` variable is accurately maintained:
 
 ```python
-current = head  # giả sử size > 0 và head hợp lệ
+current = head  # assumes size > 0 and head is valid
 for _ in range(size):
     process(current)
     current = current.next
 
-assert current is head  # kiểm tra bất biến sau một vòng
+assert current is head  # verify invariant after one full cycle
 ```
 
-Ưu điểm: số lần lặp được chặn bởi `size`, thuận tiện khi cần duyệt đúng `n` nút. Nhưng **size sai không chữa được cấu trúc hỏng**: nếu đếm thiếu sẽ bỏ sót; nếu đếm thừa có thể xử lý nút nhiều lần. Khi dùng biến đếm để duyệt, cần bảo đảm bất biến `size` khớp với số nút thực sự trong vòng.
+Advantage: the iteration count is bounded by `size`, handy when exactly `n` nodes must be traversed. However, **an incorrect `size` cannot fix a broken structure**: undercounting skips nodes; overcounting processes nodes multiple times. When relying on a counter to traverse, ensure the `size` invariant matches the actual number of nodes in the ring.
 
-Nếu danh sách rỗng và `head = None`, vòng `range(0)` không truy cập `current` nên an toàn. Nhưng nếu `size > 0` mà `head = None`, đó là dấu hiệu cấu trúc đã sai.
+If the list is empty and `head = None`, `range(0)` never accesses `current`, so it is safe. Yet if `size > 0` while `head = None`, that indicates a corrupted structure.
 
-### 4.4. Bảng chọn điều kiện dừng
+### 4.4. Termination Condition Selection Table
 
-| Biểu diễn | Điểm bắt đầu | Điều kiện dừng đúng | Điều kiện sai dễ gặp |
+| Representation | Starting point | Correct stopping condition | Common buggy condition |
 |---|---|---|---|
-| Vòng không sentinel, rỗng | `head is None` | Bỏ qua việc duyệt | Ép xử lý `head.value` |
-| Vòng không sentinel, không rỗng | `head` | Dừng **sau khi** nút hiện tại chuyển về `head` | `while node is not head` ngay lúc bắt đầu |
-| Vòng có sentinel | `sentinel.next` | `node is sentinel` | `node is None` |
-| Vòng đôi có sentinel, đi ngược | `sentinel.prev` | `node is sentinel` | `node.prev is None` |
-| Duyệt theo số lượng | `head` hoặc `sentinel.next` | Sau đúng `size` nút, kiểm tra điểm kết thúc phù hợp | Dùng `capacity` hoặc số bước không liên quan |
+| Sentinel-free ring, empty | `head is None` | Skip traversal | Forcing access to `head.value` |
+| Sentinel-free ring, non-empty | `head` | Stop **after** current wraps back to `head` | `while node is not head` right at the start |
+| Ring with sentinel | `sentinel.next` | `node is sentinel` | `node is None` |
+| Doubly ring with sentinel, reverse | `sentinel.prev` | `node is sentinel` | `node.prev is None` |
+| Count-based traversal | `head` or `sentinel.next` | After `size` nodes, check expected endpoint | Using `capacity` or an unrelated step count |
 
-Điều kiện `node.next is head` kiểm tra **trước khi xử lý node** cũng dễ gây lỗi: nếu thoát tại nút cuối, ta có thể **không xử lý nút cuối**. Khi đã chọn cách kiểm tra “nút kế tiếp là đầu”, phải thiết kế thứ tự xử lý sao cho mọi nút được xử lý đúng một lần.
+Checking `node.next is head` **before processing node** is also error-prone: exiting at the last node may **skip processing the last node**. When choosing a "next node is head" check, structure the processing order so every node is processed exactly once.
 
-## 5. Ví dụ Python: danh sách vòng đơn chỉ lưu `tail`
+## 5. Python Example: Circular Singly Linked List Storing Only `tail`
 
-Mã dưới đây minh họa một lớp có `append`, `popleft`, `len` và duyệt đúng một vòng. Kiểu tham chiếu `next` của mỗi nút dùng liên kết tới **chính đối tượng nút**, nên trong điều kiện kết thúc ta dùng `is`, không so sánh bằng giá trị.
+The code below illustrates a class with `append`, `popleft`, `len`, and single-pass traversal. Each node's `next` reference links to **the node object itself**, so termination checks use `is`, not value equality.
 
 ```python
 from __future__ import annotations
@@ -312,7 +312,7 @@ class CircularSinglyList(Generic[T]):
     def append(self, value: T) -> None:
         new_node = SNode(value)
 
-        if self._tail is None:         # từ rỗng sang 1 phần tử
+        if self._tail is None:         # from empty to 1 element
             new_node.next = new_node
         else:
             new_node.next = self._tail.next
@@ -329,12 +329,12 @@ class CircularSinglyList(Generic[T]):
         head = tail.next
         assert head is not None
 
-        if head is tail:              # chỉ một nút
+        if head is tail:              # only one node
             self._tail = None
         else:
-            tail.next = head.next    # bỏ head khỏi vòng
+            tail.next = head.next    # unlink head from the ring
 
-        head.next = None             # tách nút đã xóa
+        head.next = None             # detach removed node
         self._size -= 1
         return head.value
 
@@ -351,7 +351,7 @@ class CircularSinglyList(Generic[T]):
             yield current.value
             current = current.next
             assert current is not None
-            if current is head:       # sau đúng một vòng
+            if current is head:       # after exactly one loop
                 break
 
 
@@ -359,7 +359,7 @@ items = CircularSinglyList[str]()
 assert list(items) == []
 
 items.append("A")
-assert list(items) == ["A"]         # một nút tự trỏ
+assert list(items) == ["A"]         # single self-pointing node
 items.append("B")
 items.append("C")
 assert list(items) == ["A", "B", "C"]
@@ -372,22 +372,22 @@ assert list(items) == []
 assert len(items) == 0
 ```
 
-**Giải thích thứ tự cập nhật khi thêm cuối:**
+**Explanation of the update order on append:**
 
-1. Nếu đã có `tail`, đặt `new_node.next = tail.next` để nút mới trỏ tới **đầu cũ**.
-2. Đặt `tail.next = new_node` để nối đuôi cũ tới nút mới.
-3. Cập nhật `tail = new_node` để chỉ định đuôi mới.
-4. Tăng `size` sau khi cấu trúc đã được nối đúng.
+1. If `tail` already exists, set `new_node.next = tail.next` so the new node points to the **old head**.
+2. Set `tail.next = new_node` to connect the old tail to the new node.
+3. Update `tail = new_node` to designate the new tail.
+4. Increment `size` after the structure is properly linked.
 
-Nếu bỏ bước 1, vòng có thể bị đứt. Nếu nhầm `new_node.next = None`, không còn thỏa `tail.next is head`. Khi xóa đầu, nếu danh sách còn hơn một nút thì cho `tail.next` trỏ qua nút đầu cũ; với một nút phải đưa `tail` về `None`.
+Omitting step 1 breaks the ring. Mistakenly setting `new_node.next = None` breaks `tail.next is head`. On front deletion, if more than one node remains, advance `tail.next` past the old head; with one node, reset `tail` to `None`.
 
-**Chi phí:** `append` và `popleft` là `O(1)` theo số phần tử, giả định cấp phát nút `O(1)`. `len` là `O(1)` vì có `_size`. Một lượt duyệt toàn bộ tốn `O(n)` và chỉ dùng `O(1)` bộ nhớ phụ, không tính bộ nhớ để lưu kết quả nếu người gọi chuyển thành `list(items)`.
+**Cost:** `append` and `popleft` are `O(1)` in the number of elements, assuming `O(1)` node allocation. `len` is `O(1)` because `_size` is stored. A full traversal takes `O(n)` and uses `O(1)` auxiliary memory, excluding storage for output if the caller converts it to `list(items)`.
 
-Mã dùng cho học tập và giả định **không chỉnh sửa cấu trúc trong lúc iterator đang duyệt**. Nếu thêm/xóa các nút giữa lúc trình sinh đang chạy, điểm đầu và vòng liên kết có thể đổi; cần chính sách iterator riêng (chặn thay đổi, kiểm tra phiên bản hoặc quy ước vòng chụp tại thời điểm bắt đầu).
+This code is for learning and assumes **no structural mutation while an iterator is traversing**. Inserting or removing nodes mid-iteration can change the start node and ring links; a dedicated iterator policy is needed (forbidding mutation, version checks, or snapshotting the ring at the start).
 
-## 6. Ví dụ Python: danh sách vòng đôi có sentinel
+## 6. Python Example: Circular Doubly Linked List with Sentinel
 
-Đối với danh sách vòng đôi có sentinel, thêm ở cuối và xóa ở đầu đều có thể dùng **một quy tắc nối đôi** áp dụng cả khi rỗng. Khác biệt nằm ở việc nút gác luôn tồn tại, kể cả lúc không có phần tử logic.
+For a circular doubly linked list with a sentinel, appending at the back and popping from the front can both use **one doubly-linking rule** that also applies when empty. The difference is that the sentinel node always exists, even with zero logical elements.
 
 ```python
 from __future__ import annotations
@@ -436,10 +436,10 @@ class CircularDoublyList(Generic[T]):
         second = first.next
         assert second is not None
         s.next = second
-        second.prev = s        # nếu 1 nút, second chính là s
+        second.prev = s        # if 1 node, second is s
         self._size -= 1
 
-        first.prev = None      # tách nút khỏi vòng
+        first.prev = None      # detach node from the ring
         first.next = None
         return cast(T, first.value)
 
@@ -477,13 +477,13 @@ assert list(ring) == []
 assert len(ring) == 0
 ```
 
-Lớp này cho phép một danh sách hai chiều giữ `S.next = S.prev = S` khi rỗng; `append` và `popleft` vẫn bảo toàn liên kết xuôi và ngược. Giá trị `None` của sentinel chỉ là trường bỏ qua ở nút gác. Nếu kiểu dữ liệu `T` thực sự cho phép `None`, mã vẫn phân biệt sentinel bằng **danh tính nút**, không dựa vào `value is None`. `cast(T, ...)` chỉ phục vụ kiểm tra kiểu tĩnh.
+This class allows a bidirectional list to keep `S.next = S.prev = S` when empty; `append` and `popleft` preserve both forward and backward links. The sentinel's `None` value is merely an ignored field on the sentinel node. Even if type `T` permits `None`, the code distinguishes the sentinel by **node identity**, not by `value is None`. `cast(T, ...)` serves static type checking only.
 
-Các vòng `__iter__` và `reversed_values` dừng ngay khi gặp lại **đối tượng sentinel**. Nếu danh sách rỗng, nút đầu chính là sentinel nên không xử lý gì.
+Both `__iter__` and `reversed_values` stop immediately upon reaching the **sentinel object**. If empty, the starting node is the sentinel itself, so nothing is processed.
 
-### 6.1. Xóa một nút đã biết trong vòng đôi
+### 6.1. Deleting a Known Node in a Circular Doubly Linked List
 
-Nếu đã có một nút `x` **đang thuộc đúng danh sách** (khác sentinel), việc gỡ nó có thể diễn đạt bằng:
+Given a node `x` **currently belonging to the list** (and not the sentinel), removing it can be expressed as:
 
 ```text
 left  = x.prev
@@ -497,42 +497,42 @@ x.next = null
 size -= 1
 ```
 
-Hai nút `left` và `right` có thể chính là sentinel. Do đó công thức này vẫn xử lý được xóa đầu, xóa cuối và xóa phần tử duy nhất, nếu đầu vào hợp lệ và mã cập nhật đúng. Khi xóa phần tử cuối cùng, hai liên kết của sentinel cùng trỏ về nó.
+Either `left` or `right` (or both) may be the sentinel. Thus this formula handles front deletion, back deletion, and deleting the sole element when inputs are valid and updates are accurate. When deleting the last remaining element, both sentinel links point back to the sentinel itself.
 
-**Tiền điều kiện quan trọng:** `x` phải là nút dữ liệu đang thuộc danh sách, không phải sentinel, không phải nút đã bị xóa, cũng không phải nút của một danh sách khác. Nếu không có cách xác thực quyền sở hữu nút, thao tác xóa theo handle có thể làm hỏng cấu trúc. Việc tìm `x` theo chỉ số hoặc giá trị vẫn tốn thêm `O(n)` trong trường hợp xấu nhất.
+**Important precondition:** `x` must be a data node belonging to the list—not the sentinel, not an already deleted node, and not a node from another list. Without node ownership verification, handle-based deletion can corrupt the structure. Searching for `x` by index or value still incurs `O(n)` in the worst case.
 
-## 7. Chứng minh rằng một lượt duyệt kết thúc
+## 7. Proving That a Traversal Pass Terminates
 
-Chỉ viết ra vòng lặp chạy được với ba nút chưa đủ để bảo đảm nó luôn dừng. Ta cần dựa vào **bất biến biểu diễn** và một đại lượng tiến triển hữu hạn.
+Simply writing a loop that works on three nodes is not enough to guarantee it always halts. We must rely on **representation invariants** and a finite progress measure.
 
-### 7.1. Không sentinel: đúng `n` nút rồi trở lại đầu
+### 7.1. Sentinel-Free: Exactly `n` Nodes Then Return to Start
 
-Giả sử danh sách có `n > 0` nút và thỏa bất biến: đi theo `next` từ `head` lần lượt qua đúng `n` nút khác nhau, rồi mới trở lại `head`.
+Assume the list has `n > 0` nodes and satisfies the invariant: following `next` from `head` visits `n` distinct nodes in order before returning to `head`.
 
-Ở lượt thứ `k` (đếm từ 0), biến `current` trỏ tới nút thứ `k` trong vòng. Sau khi xử lý nó, `current = current.next`:
+On iteration `k` (0-indexed), `current` points to the `k`-th node in the ring. After processing it, `current = current.next`:
 
-- Với `k < n-1`, con trỏ chưa quay về `head`; vòng tiếp tục.
-- Với `k = n-1`, con trỏ trở lại `head`; điều kiện `current is head` đúng và vòng dừng.
+- For `k < n-1`, the pointer has not returned to `head`; the loop continues.
+- For `k = n-1`, the pointer returns to `head`; `current is head` becomes true and the loop exits.
 
-Vậy vòng chạy **đúng `n` lần** và xử lý mỗi nút một lần. Với `n = 1`, nó xử lý nút đơn rồi dừng. Với `n = 0`, nhánh kiểm tra rỗng bỏ qua việc duyệt.
+Hence the loop runs **exactly `n` times** and processes each node once. For `n = 1`, it processes the single node and stops. For `n = 0`, the empty check skips traversal.
 
-Điều kiện này chỉ bảo đảm kết thúc nếu **cấu trúc thực sự đúng**. Nếu vì lỗi lập trình mà đường `next` rơi vào một chu trình khác không chứa `head`, vòng “chờ quay về head” có thể chạy mãi. Do đó chứng minh phải có bất biến “trở về `head` sau đúng `n` bước”, chứ không chỉ dựa vào “danh sách có một chu trình”.
+This guarantees termination only if **the structure is genuinely valid**. If a programming bug causes the `next` path to fall into a different cycle not containing `head`, a "wait until returning to head" loop will run forever. Therefore the proof requires the invariant "returns to `head` after exactly `n` steps," rather than merely "the list has a cycle."
 
-### 7.2. Có sentinel: gặp lại nút gác
+### 7.2. With Sentinel: Encountering the Sentinel Again
 
-Với danh sách vòng đôi có nút gác `S` và `n` nút dữ liệu, bất biến bảo đảm:
+For a circular doubly linked list with sentinel `S` and `n` data nodes, the invariant guarantees:
 
 ```text
-S.next → nút thứ 1 → ... → nút thứ n → S
+S.next → node 1 → ... → node n → S
 ```
 
-Vòng duyệt bắt đầu ở `S.next`, xử lý lần lượt `n` nút dữ liệu và dừng trước khi xử lý `S`. Nếu `n = 0` thì `S.next is S` ngay từ đầu và vòng không chạy. Duyệt qua `prev` cũng dựa trên bất biến tương tự.
+Traversal begins at `S.next`, processes the `n` data nodes sequentially, and stops before processing `S`. If `n = 0`, `S.next is S` immediately and the loop does not run. Backward traversal via `prev` relies on the symmetric invariant.
 
-### 7.3. Bất biến vòng lặp và trường hợp cấu trúc lỗi
+### 7.3. Loop Invariant and Corrupted Structure Case
 
-Một bất biến vòng lặp hữu ích là: “Trước mỗi lần xử lý, `current` là nút dữ liệu kế tiếp chưa được xử lý trong lượt duyệt hiện tại; các nút đã xử lý tạo thành tiền tố liên tiếp từ điểm bắt đầu”. Cùng với bất biến biểu diễn, ta chứng minh không bỏ sót/không xử lý lặp.
+A useful loop invariant is: "Before each processing step, `current` is the next unprocessed data node in the current pass; already-processed nodes form a contiguous prefix from the starting point." Combined with the representation invariant, this proves neither omissions nor duplicate processing occur.
 
-Trong lúc phát triển có thể **kiểm tra giới hạn bước** để phát hiện dữ liệu hỏng:
+During development, you can **enforce a step bound** to catch corrupted data:
 
 ```python
 current = head
@@ -543,141 +543,141 @@ for _ in range(size):
 assert current is head
 ```
 
-Cách này có giới hạn số bước khi `size` hữu hạn, nhưng kết luận “đúng một lượt” chỉ hợp lệ nếu `size` được duy trì chính xác. Nếu cấu trúc hỏng, lệnh `assert` giúp phát hiện một số sai lệch; nó không thay thế việc thiết kế đúng thứ tự cập nhật liên kết. Trong Python, `assert` còn có thể bị vô hiệu khi chạy chế độ tối ưu, nên không dùng làm kiểm tra tham số công khai bắt buộc.
+This bounds the iteration count when `size` is finite, though the conclusion "exactly one full pass" holds only if `size` is maintained accurately. If the structure is broken, `assert` catches certain inconsistencies; it does not replace designing the right link-update order. In Python, `assert` can also be disabled in optimized mode, so do not use it as mandatory public parameter validation.
 
-## 8. Cập nhật liên kết an toàn trong danh sách vòng
+## 8. Safe Link Updates in Circular Lists
 
-### 8.1. Chèn giữa hai nút của vòng đôi
+### 8.1. Inserting Between Two Nodes of a Circular Doubly Linked List
 
-Giả sử đã có hai nút kề nhau `left` và `right`, thỏa `left.next is right` và `right.prev is left`. Để chèn nút mới `x` vào giữa:
+Suppose we have two adjacent nodes `left` and `right`, with `left.next is right` and `right.prev is left`. To insert a new node `x` between them:
 
 ```text
-Trước:
+Before:
 left ⇄ right
 
-Bước 1:
+Step 1:
 x.prev = left
 x.next = right
 
-Bước 2:
+Step 2:
 left.next = x
 right.prev = x
 
-Sau:
+After:
 left ⇄ x ⇄ right
 ```
 
-Các mối nối `x.prev` và `x.next` được chuẩn bị trước khi nối nút mới vào vòng. Nếu đảo nhầm thứ tự hoặc quên liên kết ngược, có thể tạo trạng thái mà duyệt xuôi và duyệt ngược cho kết quả khác nhau. Trong mã tuần tự, trạng thái trung gian của vài phép gán cần được che giấu cho tới khi hoàn tất thao tác; với ngoại lệ, callback hoặc nhiều luồng, phải có cơ chế đảm bảo trạng thái hợp lệ không bị quan sát giữa chừng.
+The links `x.prev` and `x.next` are prepared before splicing the new node into the ring. Reversing the order or forgetting the backward link can leave a state where forward and backward traversals disagree. In sequential code, intermediate states across multiple assignments should remain hidden until the operation finishes; with exceptions, callbacks, or multiple threads, mechanisms must prevent invalid intermediate states from being observed.
 
-### 8.2. Lỗi thường gặp với vòng đơn
+### 8.2. Common Bug with Circular Singly Linked Lists
 
-Giả sử cần thêm `X` sau nút `B`, trong vòng `A → B → C → A`. Trình tự đúng:
+Suppose we need to insert `X` after node `B` in the ring `A → B → C → A`. Correct order:
 
 ```text
 X.next = B.next
 B.next = X
 ```
 
-Nếu làm ngược:
+If reversed:
 
 ```text
 B.next = X
 X.next = B.next
 ```
 
-thì `X.next` có thể trỏ vào chính `X`; xuất hiện một **chu trình con** và mất đường tới phần vòng ban đầu. Khi đó vòng duyệt chờ quay lại `head = A` có thể không bao giờ trở lại điểm bắt đầu.
+then `X.next` ends up pointing to `X` itself; a **sub-cycle** appears and the path to the original ring is lost. A traversal waiting to return to `head = A` will then never return to the start.
 
-### 8.3. Xóa và điểm bắt đầu duyệt
+### 8.3. Deletion and Traversal Start Point
 
-Nếu xóa chính nút `head` trong danh sách không sentinel, cần cập nhật `head` hoặc `tail.next` trước khi sử dụng điểm bắt đầu mới. Nếu iterator đã lưu `head` cũ mà nút đó bị xóa, việc kiểm tra “quay về đúng `head` ban đầu” có thể không còn hợp lệ.
+If you delete `head` itself in a sentinel-free list, `head` or `tail.next` must be updated before using the new starting point. If an iterator saved the old `head` and that node is deleted, checking "return to the exact original `head`" is no longer valid.
 
-Trong một lượt duyệt **vừa xử lý vừa xóa**, phải chọn quy tắc rõ ràng: lưu `next` trước khi gỡ nút, xử lý cập nhật nếu xóa đầu/đuôi, và xác định ranh giới dừng không dựa trên nút đã không còn thuộc danh sách. Với bài học cơ bản, cách an toàn là **không thay đổi cấu trúc khi đang duyệt**, trừ khi API iterator cung cấp thao tác xóa đặc biệt và mô tả chính xác tính hợp lệ của iterator.
+In a pass that **simultaneously processes and deletes**, establish clear rules: save `next` before unlinking a node, handle updates when deleting the head/tail, and do not base the stopping boundary on a node no longer in the list. For introductory work, the safest rule is **do not mutate the structure while traversing**, unless the iterator API provides a dedicated removal operation and precisely specifies iterator validity.
 
-## 9. Độ phức tạp thời gian và bộ nhớ
+## 9. Time and Memory Complexity
 
-Bảng giả định một nút có thể được cấp phát trong `O(1)`; `n` là số nút; danh sách vòng đơn lưu `tail`, danh sách vòng đôi dùng sentinel và có thể truy cập ngay nút đầu/cuối. Việc tìm nút theo **giá trị hoặc chỉ số** được tính riêng so với chỉnh sửa liên kết.
+The table assumes a node can be allocated in `O(1)`; `n` is the number of nodes; circular singly stores `tail`, and circular doubly uses a sentinel with direct access to front/back nodes. Locating a node by **value or index** is accounted for separately from link editing.
 
-| Thao tác | Vòng đơn có `tail` | Vòng đôi có sentinel | Lý do |
+| Operation | Circular singly with `tail` | Circular doubly with sentinel | Reason |
 |---|---|---|---|
-| Xem phần tử đầu | `O(1)` | `O(1)` | `tail.next` hoặc `sentinel.next` |
-| Xem phần tử cuối | `O(1)` | `O(1)` | `tail` hoặc `sentinel.prev` |
-| Thêm đầu | `O(1)` | `O(1)` | Thay số liên kết cố định |
-| Thêm cuối | `O(1)` | `O(1)` | Biết sẵn nút cuối |
-| Xóa đầu | `O(1)` | `O(1)` | Cập nhật đầu vòng |
-| Xóa cuối | `O(n)` xấu nhất | `O(1)` | Vòng đơn phải tìm nút trước đuôi |
-| Chèn sau nút đã biết | `O(1)` | `O(1)` | Có thể nối tại chỗ |
-| Xóa nút đã biết | Thường cần **nút trước** | `O(1)` với nút hợp lệ | Danh sách đôi có `prev` |
-| Tìm phần tử bằng giá trị | `O(n)` | `O(n)` | Duyệt các nút để so sánh |
-| Truy cập phần tử thứ `i` | `O(n)` xấu nhất | `O(n)` xấu nhất | Không tính vị trí trực tiếp như mảng |
-| Duyệt đủ `n` nút | `O(n)` | `O(n)` | Xử lý mỗi nút đúng một lần |
-| Độ dài khi duy trì `size` | `O(1)` | `O(1)` | Trả trường đếm đã cập nhật |
-| Tổng bộ nhớ | `O(n)` | `O(n)` | Nút + liên kết; vòng đôi thêm `prev` và nút gác |
+| Peek first element | `O(1)` | `O(1)` | `tail.next` or `sentinel.next` |
+| Peek last element | `O(1)` | `O(1)` | `tail` or `sentinel.prev` |
+| Insert at front | `O(1)` | `O(1)` | Fixed number of link updates |
+| Append at end | `O(1)` | `O(1)` | Last node already known |
+| Remove from front | `O(1)` | `O(1)` | Update ring front |
+| Remove from back | `O(n)` worst case | `O(1)` | Circular singly must find node before tail |
+| Insert after known node | `O(1)` | `O(1)` | Can splice in place |
+| Delete known node | Often needs **predecessor** | `O(1)` for valid node | Doubly has `prev` |
+| Search by value | `O(n)` | `O(n)` | Traverse nodes to compare |
+| Access `i`-th element | `O(n)` worst case | `O(n)` worst case | No direct address calculation like arrays |
+| Traverse all `n` nodes | `O(n)` | `O(n)` | Process each node once |
+| Length when maintaining `size` | `O(1)` | `O(1)` | Return updated counter field |
+| Total memory | `O(n)` | `O(n)` | Nodes + links; doubly adds `prev` and sentinel |
 
-Nếu xóa cuối của vòng đơn **chỉ có một nút**, thao tác là `O(1)`; cận `O(n)` trong bảng là trường hợp xấu nhất khi có nhiều nút. Nếu vòng đơn được cấp kèm con trỏ tới **nút đứng trước đuôi**, một lần xóa có thể nhanh, nhưng duy trì con trỏ này hợp lệ sau mọi thao tác là một yêu cầu thiết kế bổ sung.
+When removing the back of a circular singly list with **only one node**, the operation is `O(1)`; the `O(n)` bound in the table is the worst case with many nodes. If circular singly is given a pointer to the **node preceding tail**, one deletion can be fast, though keeping that pointer valid across all operations becomes an additional design requirement.
 
-**Bộ nhớ:** mỗi nút của danh sách vòng đơn thường có một tham chiếu `next`; danh sách vòng đôi có thêm `prev`. Sentinel chỉ thêm `O(1)` bộ nhớ, còn danh sách vòng đôi nói chung tốn thêm một liên kết trên mỗi nút so với vòng đơn. Cả hai có thể kém tính cục bộ cache hơn mảng vì các nút thường được cấp phát riêng.
+**Memory:** each node of a circular singly linked list typically holds one `next` reference; circular doubly adds `prev`. A sentinel adds only `O(1)` memory, while circular doubly overall costs one extra link per node compared to circular singly. Both can exhibit worse cache locality than arrays since nodes are usually allocated individually.
 
-**Không phải cứ “vòng” là nhanh hơn:** thuộc tính vòng giúp mô hình hóa việc quay lại đầu và đơn giản hóa một số trường hợp biên. Nó **không biến** truy cập theo chỉ số từ `O(n)` thành `O(1)` và cũng không tự làm việc tìm kiếm giá trị nhanh hơn.
+**"Circular" does not automatically mean faster:** circularity models wrap-around and simplifies some edge cases. It **does not turn** indexed access from `O(n)` into `O(1)` and does not by itself speed up value search.
 
-## 10. Khi nào nên dùng danh sách vòng?
+## 10. When Should You Use a Circular List?
 
-### 10.1. Phân phối luân phiên (*round-robin*)
+### 10.1. Round-Robin Scheduling
 
-Ví dụ có các tác vụ `A, B, C` cần được xem lần lượt, sau `C` quay lại `A`. Một vòng liên kết hỗ trợ ý tưởng:
+For example, tasks `A, B, C` must be serviced in turn, returning from `C` back to `A`. A linked ring models this directly:
 
 ```text
 A → B → C
 ↑       │
 └───────┘
 
-lượt xem: A, B, C, A, B, C, ...
+visit order: A, B, C, A, B, C, ...
 ```
 
-Ở **bài toán xử lý vô hạn theo chu kỳ**, việc **không dừng** khi quay lại đầu có thể là chủ đích. Nhưng nếu yêu cầu “xử lý **một vòng** tác vụ hiện có”, phải dừng khi quay lại nút bắt đầu hoặc sau đúng `size` tác vụ. Phân biệt hai ý định này ngay trong hợp đồng sẽ tránh vòng lặp vô hạn ngoài mong muốn.
+In **continuous cyclic processing**, **not stopping** upon returning to the start may be intentional. However, if the requirement is "process **one round** of current tasks," you must stop upon returning to the starting node or after `size` tasks. Separating these two intents in the contract prevents accidental infinite loops.
 
-Nếu số lượng tác vụ thay đổi trong khi xử lý, cần quyết định liệu các tác vụ mới có được tham gia **ngay trong lượt hiện tại** hay chỉ ở lượt sau, và xử lý thế nào nếu tác vụ bắt đầu bị xóa. Đây là vấn đề hợp đồng của bộ lập lịch, không chỉ là việc chọn `while`.
+If the number of tasks changes during processing, decide whether new tasks participate **in the current round** or only in the next round, and how to handle deleting the starting task. This is a scheduler contract issue, not just choosing `while`.
 
-### 10.2. Queue vòng và cấu trúc thay thế
+### 10.2. Circular Queues and Alternative Structures
 
-Một queue FIFO không bắt buộc cài bằng danh sách liên kết vòng. **Mảng vòng** có chỉ số `head` và `tail` (hoặc `head` và `size`) cũng hỗ trợ thêm/lấy trong `O(1)` với dung lượng cố định, thường tận dụng bộ nhớ liên tiếp tốt hơn.
+A FIFO queue does not have to be implemented with a circular linked list. A **circular array** with `head` and `tail` (or `head` and `size`) indices also supports `O(1)` enqueue/dequeue with fixed capacity and typically better contiguous memory utilization.
 
-Danh sách vòng có thể hữu ích khi cần nhiều thao tác trực tiếp trên các nút đang lưu. Nếu chủ yếu cần `enqueue/dequeue`, nên so sánh với mảng vòng và bộ đệm deque trước khi chọn cấu trúc.
+Circular lists can be useful when many direct operations on stored nodes are required. If you primarily need `enqueue/dequeue`, compare against circular arrays and deque buffers before choosing.
 
-### 10.3. Danh sách quản lý đối tượng và bộ nhớ đệm
+### 10.3. Object Management Lists and Caches
 
-Danh sách vòng đôi có sentinel có thể thuận tiện khi một bộ quản lý giữ các handle tới nút và cần đưa nút sang vị trí khác, xóa nút hoặc chèn ở hai đầu. Cơ chế này cũng liên quan đến danh sách liên kết kép trong bộ nhớ đệm LRU.
+A circular doubly linked list with a sentinel is convenient when a manager holds node handles and needs to move nodes, delete nodes, or insert at either end. This mechanism also relates to doubly linked lists in LRU caches.
 
-Nếu đầu vào là **khóa** chứ không phải handle, vẫn cần tìm nút trước. Kết hợp bảng băm ánh xạ khóa → nút có thể cho phép tìm khóa với thời gian kỳ vọng `O(1)`, rồi đổi liên kết trong `O(1)`. Không được tính riêng phần đổi liên kết rồi tuyên bố toàn thao tác theo khóa đều `O(1)` mà bỏ qua khâu tra cứu.
+If the input is a **key** rather than a handle, the node still must be found first. Pairing with a hash map `key → node` provides expected `O(1)` key lookup followed by `O(1)` relinking. Do not count only the relinking step and claim the entire key-based operation is `O(1)` while ignoring the lookup.
 
-### 10.4. Danh sách vòng so với đồ thị có chu trình
+### 10.4. Circular Lists vs. Cyclic Graphs
 
-Một danh sách vòng hợp lệ có đường liên kết xác định tạo thành **một vòng đơn** qua tất cả nút dữ liệu theo thứ tự. Đồ thị có chu trình thì tổng quát hơn: một đỉnh có thể có nhiều cạnh ra/vào và có nhiều chu trình khác nhau. Vì vậy, điều kiện dừng duyệt danh sách vòng (“quay lại `head`”) không thể áp dụng nguyên xi cho BFS/DFS trên một đồ thị bất kỳ; đồ thị thường cần tập `visited` hoặc cơ chế đánh dấu để tránh đi lặp.
+A valid circular list has deterministic links forming **a single cycle** through all data nodes in order. Cyclic graphs are more general: a vertex can have multiple incoming/outgoing edges and multiple distinct cycles. Therefore, a circular list's traversal stopping rule ("return to `head`") cannot be applied verbatim to BFS/DFS on an arbitrary graph; graphs generally require a `visited` set or marking scheme to avoid revisiting vertices.
 
-## 11. Các lỗi duyệt và cách phát hiện
+## 11. Traversal Bugs and How to Spot Them
 
-| Lỗi | Hậu quả | Cách sửa |
+| Bug | Consequence | Fix |
 |---|---|---|
-| Dùng `while current is not None` trong danh sách vòng hợp lệ | Không gặp `None`; có nguy cơ lặp vô hạn | Dừng khi quay về nút bắt đầu hoặc gặp sentinel |
-| Đặt `current = head` rồi `while current is not head` | Không xử lý nút nào | Xử lý ít nhất một lượt trước khi kiểm tra quay về đầu |
-| Thoát khi `current.next is head` **trước** khi xử lý nút cuối | Bỏ sót nút cuối | Thay thứ tự xử lý/kiểm tra hoặc dừng sau khi gán `current = current.next` |
-| So sánh `current.value == head.value` để dừng | Giá trị trùng nhau có thể khiến dừng sớm | So sánh danh tính nút: `current is head` |
-| Dùng `value is None` để nhận sentinel | Nút dữ liệu có thể chứa `None`; nhầm dữ liệu với nút gác | So sánh nút: `current is sentinel` |
-| Quên kiểm tra vòng rỗng không sentinel | Truy cập `head.next` trên `None` | Xử lý `head is None` trước |
-| Quên cập nhật `tail` sau khi xóa nút cuối cùng | `head/tail/size` mất nhất quán | Phân nhánh riêng cho 0, 1 và nhiều nút |
-| Quên cập nhật `prev` hoặc `next` ở vòng đôi | Duyệt xuôi/ngược khác nhau, chu trình bị đứt | Bảo toàn `x.next.prev is x` và `x.prev.next is x` |
-| Duyệt theo `size` nhưng `size` không đúng | Bỏ sót hoặc xử lý lặp nút | Kiểm tra `size` khớp số nút và quay lại điểm đầu |
-| Xóa hoặc đổi `head` trong lúc dùng `head` cũ làm điểm dừng | Có thể không bao giờ gặp lại nút bắt đầu | Dùng API iterator phù hợp hoặc tránh thay đổi cấu trúc khi duyệt |
-| Nghĩ cứ phát hiện chu trình là đã biết đường duyệt hợp lệ | Một chu trình có thể bỏ qua nút hoặc không chứa head | Kiểm tra đầy đủ bất biến biểu diễn, không chỉ có/không có chu trình |
+| Using `while current is not None` in a valid circular list | Never sees `None`; risks infinite loop | Stop upon returning to start node or reaching sentinel |
+| Setting `current = head` then `while current is not head` | Processes zero nodes | Process at least once before checking return to start |
+| Exiting when `current.next is head` **before** processing last node | Skips the last node | Reorder processing/check or stop after `current = current.next` |
+| Comparing `current.value == head.value` to stop | Duplicate values can cause early exit | Compare node identity: `current is head` |
+| Using `value is None` to detect sentinel | Data nodes may store `None`; confuses data with sentinel | Compare node identity: `current is sentinel` |
+| Forgetting empty check on sentinel-free ring | Accesses `head.next` on `None` | Handle `head is None` first |
+| Forgetting to update `tail` after deleting last remaining node | `head/tail/size` lose consistency | Branch separately for 0, 1, and multiple nodes |
+| Forgetting to update `prev` or `next` in circular doubly | Forward/backward traversals disagree, cycle breaks | Preserve `x.next.prev is x` and `x.prev.next is x` |
+| Traversing by `size` when `size` is wrong | Skips nodes or processes repeatedly | Verify `size` matches node count and returns to start |
+| Deleting or changing `head` while using old `head` as stop point | May never encounter start node again | Use proper iterator API or avoid mutating while traversing |
+| Assuming cycle detection proves a valid traversal path | A cycle may exclude nodes or miss `head` | Check full representation invariants, not just cycle presence |
 
-**Cần phân biệt với thuật toán Floyd (rùa–thỏ):** Floyd thường dùng để **phát hiện có chu trình** trong một danh sách mà chưa biết cấu trúc có vòng hay không. Còn khi cài một danh sách vòng theo hợp đồng, ta **đã biết** dạng chu trình phải có; nhiệm vụ là **duyệt đúng một vòng và bảo toàn bất biến**. Floyd không thay thế điều kiện kết thúc dựa trên `head`/`sentinel`, cũng không chứng minh mọi nút của danh sách đều nằm trong vòng hợp lệ.
+**Distinguish from Floyd's algorithm (tortoise and hare):** Floyd's is typically used to **detect whether a cycle exists** in a list whose structure is unknown. When implementing a circular list by contract, we **already know** the required cycle shape; the task is to **traverse exactly one pass and preserve invariants**. Floyd's does not replace `head`/`sentinel`-based termination conditions, nor does it prove all nodes in the list lie in a valid ring.
 
-## 12. Câu hỏi tự luyện và gợi ý
+## 12. Practice Questions and Hints
 
-**Bài 1 — Vòng một nút.** Một danh sách vòng đơn chỉ có nút `A`. Giá trị của `tail.next` là gì? Nếu dùng vòng duyệt dừng sau khi đi lại về `head`, nút `A` được xử lý bao nhiêu lần?
+**Exercise 1 — One-node ring.** A circular singly linked list has only node `A`. What is `tail.next`? If using a loop that stops after returning to `head`, how many times is `A` processed?
 
-*Gợi ý:* `tail.next is tail`; `head is tail`. Phải xử lý `A` **đúng một lần**, sau đó mới kiểm tra quay lại đầu.
+*Hint:* `tail.next is tail`; `head is tail`. `A` must be processed **exactly once**, and only then check whether we returned to the start.
 
-**Bài 2 — Điều kiện dừng sai.** Cho `A → B → C → A`, và đoạn mã:
+**Exercise 2 — Wrong stopping condition.** Given `A → B → C → A` and:
 
 ```python
 current = head
@@ -686,42 +686,42 @@ while current is not head:
     current = current.next
 ```
 
-Vì sao không có kết quả? Hãy sửa bằng mẫu `while True`.
+Why is there no output? Fix it using the `while True` pattern.
 
-*Gợi ý:* Ngay lần kiểm tra đầu tiên, `current is head` nên điều kiện sai. Chuyển `print` và bước `next` lên trước việc so sánh “quay về head”.
+*Hint:* On the very first check, `current is head`, so the condition is false. Move `print` and the `next` step before the "returned to head" comparison.
 
-**Bài 3 — Sentinel rỗng.** Với danh sách vòng đôi có sentinel `S` và không có dữ liệu, `S.next` và `S.prev` phải trỏ tới đâu? Vòng `while current is not S` chạy bao nhiêu lần khi `current = S.next`?
+**Exercise 3 — Empty sentinel.** For a circular doubly linked list with sentinel `S` and no data, where must `S.next` and `S.prev` point? How many times does `while current is not S` run when `current = S.next`?
 
-*Gợi ý:* Cả hai liên kết trỏ về `S`; vòng chạy **0 lần**.
+*Hint:* Both links point to `S`; the loop runs **0 times**.
 
-**Bài 4 — Thêm cuối vòng đơn.** Danh sách `A → B → C → A` có `tail = C`. Mô tả các bước để thêm nút `D` vào cuối và nêu giá trị của `tail`, `tail.next` sau khi thêm.
+**Exercise 4 — Append to circular singly.** List `A → B → C → A` has `tail = C`. Describe the steps to append node `D` and state the values of `tail` and `tail.next` afterward.
 
-*Gợi ý:* `D.next = A`, `C.next = D`, `tail = D`; khi đó `tail.next = A`.
+*Hint:* `D.next = A`, `C.next = D`, `tail = D`; then `tail.next = A`.
 
-**Bài 5 — Xóa nút duy nhất.** Danh sách vòng đơn lưu `tail` và `size`, hiện chỉ có một nút `A`. Xóa đầu cần cập nhật những trường nào? Điều gì sai nếu để `tail` trỏ tới nút vừa xóa?
+**Exercise 5 — Delete the only node.** A circular singly linked list stores `tail` and `size`, currently holding only node `A`. Which fields must be updated on front deletion? What goes wrong if `tail` is left pointing to the deleted node?
 
-*Gợi ý:* Đặt `tail = None` và `size = 0`. Nếu giữ `tail`, biểu diễn rỗng sai bất biến và có thể làm lần thêm kế tiếp nối vào nút đã loại.
+*Hint:* Set `tail = None` and `size = 0`. Leaving `tail` set violates the empty invariant and can cause the next append to link onto the removed node.
 
-**Bài 6 — Duyệt hai chiều.** Với `S ⇄ A ⇄ B ⇄ C ⇄ S`, hãy viết dãy nút được xử lý khi duyệt từ `S.next` theo `next` và từ `S.prev` theo `prev`. Nút nào là điều kiện dừng?
+**Exercise 6 — Bidirectional traversal.** Given `S ⇄ A ⇄ B ⇄ C ⇄ S`, write the sequence of nodes processed when traversing from `S.next` along `next`, and from `S.prev` along `prev`. Which node acts as the stopping condition?
 
-*Gợi ý:* Thuận: `A,B,C`; ngược: `C,B,A`. Cả hai dừng **trước khi xử lý `S`**.
+*Hint:* Forward: `A,B,C`; backward: `C,B,A`. Both stop **before processing `S`**.
 
-**Bài 7 — Xóa giữa.** Trong vòng đôi, đã có tham chiếu tới nút `B` thuộc danh sách `S ⇄ A ⇄ B ⇄ C ⇄ S`. Vì sao xóa `B` có thể `O(1)`? Nếu chỉ biết “xóa phần tử ở chỉ số 1”, toàn thao tác có còn luôn `O(1)` không?
+**Exercise 7 — Middle deletion.** In a circular doubly linked list, you hold a reference to node `B` in `S ⇄ A ⇄ B ⇄ C ⇄ S`. Why can deleting `B` be `O(1)`? If you are only told "delete the element at index 1," is the whole operation still always `O(1)`?
 
-*Gợi ý:* Khi biết nút `B`, có thể nối `A.next = C` và `C.prev = A`. Nếu cần tìm nút theo chỉ số, bước duyệt có thể tốn `O(n)` trong trường hợp xấu nhất.
+*Hint:* Knowing node `B`, we can set `A.next = C` and `C.prev = A`. If we must locate the node by index, traversal can take `O(n)` in the worst case.
 
-**Bài 8 — Chu trình sai.** Một vòng lẽ ra là `A → B → C → A`, nhưng do gán sai, `B.next = B`. Điều gì xảy ra khi duyệt từ `head = A` với điều kiện “dừng khi quay về `A`”? Bất biến nào bị vi phạm?
+**Exercise 8 — Corrupted cycle.** A ring should be `A → B → C → A`, but due to a buggy assignment `B.next = B`. What happens when traversing from `head = A` with the condition "stop upon returning to `A`"? Which invariant is violated?
 
-*Gợi ý:* Sau `A` sẽ lặp mãi tại `B`, không trở về `A`. Bất biến “đi qua đúng `size` nút khác nhau rồi về `head`” bị phá.
+*Hint:* After `A`, it loops forever at `B` and never returns to `A`. The invariant "visit `size` distinct nodes and return to `head`" is broken.
 
-**Bài 9 — Chọn cấu trúc.** Một chương trình chỉ cần thêm/lấy theo FIFO trên tối đa 1.024 phần tử, rất ít chèn hoặc xóa ở giữa. Vì sao **mảng vòng** có thể tốt hơn danh sách vòng liên kết?
+**Exercise 9 — Choosing a structure.** A program only needs FIFO enqueue/dequeue on at most 1,024 elements, with very few middle insertions or deletions. Why might a **circular array** outperform a circular linked list?
 
-*Gợi ý:* Hai cách đều đạt `O(1)` cho thêm/lấy, nhưng mảng vòng cấp bộ đệm trước và thường có tính cục bộ bộ nhớ tốt hơn, không cấp phát từng nút.
+*Hint:* Both achieve `O(1)` for enqueue/dequeue, yet a circular array pre-allocates a buffer and usually provides better memory locality without per-node allocations.
 
-**Bài 10 — Luân phiên vô hạn hay duyệt một lượt.** Trong hệ thống round-robin, khi nào là đúng khi liên tục đi theo `next` mà **không dừng** lúc quay về nút bắt đầu? Khi nào phải dừng?
+**Exercise 10 — Infinite cycling vs. single pass.** In a round-robin system, when is it right to continuously follow `next` without **stopping** upon returning to the starting node? When must you stop?
 
-*Gợi ý:* Chạy liên tục khi hợp đồng là bộ điều phối hoạt động cho đến khi nhận tín hiệu dừng. Nếu chỉ cần “xử lý mỗi tác vụ hiện tại một lần”, phải kết thúc sau đúng một vòng (hoặc một số bước đã định).
+*Hint:* Run continuously when the contract is an active scheduler running until a stop signal. If the goal is merely "process each current task once," stop after exactly one round (or a fixed step count).
 
 ---
 
-**Điểm cần nắm:** Danh sách vòng đơn nối `tail.next` về `head`; danh sách vòng đôi còn duy trì liên kết `prev` đối xứng, thường dùng sentinel để đơn giản hóa trường hợp rỗng và thao tác hai đầu. Điều kiện kết thúc duyệt phải dựa trên **quay lại đúng nút bắt đầu**, **gặp đúng sentinel**, hoặc **đủ `size` bước kèm bất biến chính xác**. Không dùng `null` để kết thúc một vòng hợp lệ. Chọn biểu diễn dựa trên thao tác thêm/xóa, nhu cầu đi ngược, chi phí truy cập theo chỉ số, bộ nhớ và khả năng duy trì liên kết nhất quán.
+**Key Points:** A circular singly linked list connects `tail.next` to `head`; a circular doubly linked list also maintains symmetric `prev` links and often uses a sentinel to simplify the empty case and both-end operations. Traversal stopping conditions must rely on **returning to the exact starting node**, **reaching the exact sentinel**, or **completing `size` steps under accurate invariants**. Never use `null` to terminate a valid ring. Choose a representation based on insertion/deletion patterns, backward traversal needs, indexed access costs, memory, and ability to keep links consistent.

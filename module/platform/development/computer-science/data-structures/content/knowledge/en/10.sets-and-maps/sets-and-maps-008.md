@@ -1,49 +1,49 @@
-# Thứ tự chèn, thứ tự sắp xếp và thứ tự duyệt không được bảo đảm
+# Insertion Order, Sorted Order, and Non-Guaranteed Iteration Order
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Tập hợp và ánh xạ
+> **Course:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Building data structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Studying invariants, operations, and time/space complexity to choose the right structure for each problem.  
+> **Chapter:** Sets and Maps
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chính xác **thứ tự chèn (insertion order)**, **thứ tự sắp xếp (sorted order)** và **thứ tự duyệt (iteration order)** của tập hợp (set) và ánh xạ (map/dictionary).
-2. Giải thích ý nghĩa của câu **“không bảo đảm thứ tự duyệt”**: không được dựa vào thứ tự quan sát tình cờ, nhưng cũng không nhất thiết mỗi lần duyệt sẽ ra một thứ tự ngẫu nhiên.
-3. Nhận diện hợp đồng thứ tự của các cấu trúc quen thuộc: **Python dict/set**, **Java HashMap/LinkedHashMap/TreeMap**, **C++ map/unordered_map** và **JavaScript Map/Set**.
-4. Chọn cách cài đặt phù hợp khi cần **giữ thứ tự xuất hiện đầu tiên**, **duyệt theo khóa tăng dần** hoặc **chỉ cần kiểm tra thành viên nhanh**.
-5. Viết kiểm thử không phụ thuộc thứ tự ngẫu nhiên của hash table; chủ động yêu cầu sắp xếp khi tạo log, kết quả API, báo cáo hoặc đầu ra cần tái lập.
-6. Phân tích đánh đổi giữa bảo đảm thứ tự và độ phức tạp thời gian, bộ nhớ của hash table, cây có thứ tự và mảng/danh sách được sắp xếp khi cần.
+1. Accurately distinguish **insertion order**, **sorted order**, and **iteration order** of sets and maps/dictionaries.
+2. Explain the meaning of **"iteration order is not guaranteed"**: you must not rely on an accidentally observed order, yet it does not necessarily produce a random order on every iteration.
+3. Identify the ordering contracts of familiar structures: **Python dict/set**, **Java HashMap/LinkedHashMap/TreeMap**, **C++ map/unordered_map**, and **JavaScript Map/Set**.
+4. Choose suitable implementations when needing to **preserve first-seen order**, **iterate in ascending key order**, or **simply perform fast membership checks**.
+5. Write tests that do not depend on arbitrary hash table order; explicitly request sorting when producing logs, API responses, reports, or reproducible outputs.
+6. Analyze trade-offs between ordering guarantees and time/space complexity across hash tables, ordered trees, and sorted arrays/lists when needed.
 
-## 1. Cùng một tập phần tử, vì sao thứ tự hiển thị có thể khác?
+## 1. For the Same Set of Elements, Why Can Display Order Differ?
 
-Giả sử một hệ thống nhận ba mã sản phẩm theo thứ tự:
+Suppose a system receives three product codes in sequence:
 
 ~~~text
-Thứ tự nhận:
+Arrival order:
     "C" -> "A" -> "B"
 
-Tập mã duy nhất:
+Unique code set:
     {"A", "B", "C"}
 ~~~
 
-Ba cách xuất kết quả đều có thể hợp lý trong những hợp đồng khác nhau:
+Three output orders can all be reasonable under different contracts:
 
-| Chính sách | Thứ tự đầu ra | Quy tắc |
+| Policy | Output order | Rule |
 | --- | --- | --- |
-| **Thứ tự chèn** | C, A, B | Mã xuất hiện trước được duyệt trước |
-| **Thứ tự sắp xếp theo khóa** | A, B, C | So sánh mã theo thứ tự từ điển |
-| **Không cam kết thứ tự** | Ví dụ B, C, A | Thứ tự phụ thuộc biểu diễn và trạng thái nội bộ |
+| **Insertion order** | C, A, B | Codes appearing earlier are iterated earlier |
+| **Sorted key order** | A, B, C | Codes compared in lexicographical order |
+| **No committed order** | e.g., B, C, A | Order depends on internal representation and state |
 
-Kết quả **B, C, A** không phải lúc nào cũng xảy ra: một hash table có thể tình cờ xuất **C, A, B** hoặc **A, B, C**. Vấn đề là **thư viện không cam kết** một trong những thứ tự ấy. Phần mềm không được xem kết quả quan sát trong một lần chạy là quy luật của mọi lần chạy.
+The output **B, C, A** does not always happen: a hash table might coincidentally emit **C, A, B** or **A, B, C**. The issue is that **the library makes no commitment** to any of those orders. Software must not treat an order observed in one run as a law across all runs.
 
-**Câu hỏi quan trọng trước khi chọn set/map:** Chương trình chỉ quan tâm **phần tử nào tồn tại**, hay cần một **thứ tự xuất hiện cụ thể khi xuất dữ liệu**?
+**Key question before choosing a set/map:** Does the program only care **which elements exist**, or does it need a **specific order when outputting data**?
 
-## 2. Set và map lưu gì?
+## 2. What Do Sets and Maps Store?
 
-### 2.1. Set là tập phần tử phân biệt
+### 2.1. A Set Is a Collection of Distinct Elements
 
-**Set** biểu diễn một tập các giá trị **không trùng theo quan hệ bằng nhau** của cấu trúc:
+A **Set** represents a collection of values **without duplicates under the structure's equality relation**:
 
 ~~~text
 insert("C")
@@ -51,15 +51,15 @@ insert("A")
 insert("B")
 insert("A")
 
-Tập phần tử logic: {"A", "B", "C"}
-Số phần tử: 3
+Logical element set: {"A", "B", "C"}
+Element count: 3
 ~~~
 
-Lần thêm "A" thứ hai **không tạo một phần tử mới** trong set thông thường. Tuy nhiên, **set không bắt buộc có một thứ tự duyệt duy nhất trong mọi ngôn ngữ và thư viện**: cần đọc hợp đồng của loại set cụ thể.
+The second insertion of "A" **does not create a new element** in a standard set. However, **sets are not required to have a single iteration order across all languages and libraries**: read the contract of the specific set type.
 
-### 2.2. Map là ánh xạ khóa → giá trị
+### 2.2. A Map Is a Key → Value Mapping
 
-**Map/dictionary** lưu các cặp khóa–giá trị; mỗi khóa phân biệt xuất hiện tối đa một lần theo quan hệ bằng nhau của khóa:
+A **Map/dictionary** stores key–value pairs; each distinct key appears at most once under the key equality relation:
 
 ~~~text
 put("C", 30)
@@ -67,98 +67,98 @@ put("A", 10)
 put("B", 20)
 put("A", 99)
 
-Ánh xạ logic:
+Logical mapping:
     "C" -> 30
     "A" -> 99
     "B" -> 20
 ~~~
 
-Lần **put("A", 99)** cập nhật **giá trị của khóa đã có**, không tạo thêm khóa "A". Một ánh xạ về mặt nội dung trả lời câu hỏi **“giá trị của khóa k là gì?”**; chính sách thứ tự duyệt là một khía cạnh **bổ sung** của hợp đồng container.
+The call **put("A", 99)** updates **the value of the existing key**, without adding a second "A" key. Content-wise, a mapping answers **"what is the value for key k?"**; iteration-order policy is an **additional** facet of the container contract.
 
-Trong nhiều ngôn ngữ, hai map có **cùng cặp khóa–giá trị** vẫn được xem là bằng nhau về mặt nội dung dù các khóa đã được chèn theo thứ tự khác nhau. Tuy nhiên, nếu API có thứ tự lặp được quy định, thứ tự đó vẫn **quan sát được** bằng phép duyệt. Cần tách **quan hệ bằng nhau** khỏi **cam kết về phép duyệt**.
+In many languages, two maps with the **same key–value pairs** are still considered equal in content even if keys were inserted in different orders. Nevertheless, if an API specifies an iteration order, that order remains **observable** via traversal. Separate **equality relations** from **iteration commitments**.
 
-## 3. Ba khái niệm thứ tự không được đánh đồng
+## 3. Three Ordering Concepts Not to Conflate
 
-### 3.1. Thứ tự chèn (insertion order)
+### 3.1. Insertion Order
 
-Đây là thứ tự các **khóa hoặc phần tử phân biệt** lần đầu được thêm vào cấu trúc.
-
-~~~text
-Thao tác: add(C), add(A), add(B)
-Thứ tự chèn: C, A, B
-~~~
-
-Nếu một cấu trúc **bảo đảm thứ tự chèn**, việc duyệt sẽ phản ánh thứ tự ấy theo hợp đồng. Các trường hợp **cập nhật phần tử đã có**, **xóa rồi thêm lại** cần được đọc chính xác theo tài liệu:
-
-- Trong các insertion-ordered container phổ biến, **cập nhật giá trị của khóa hiện có** không thay đổi vị trí của khóa.
-- Khi **xóa rồi thêm lại**, lần thêm mới thường đặt khóa vào cuối; cách xử lý cụ thể vẫn tùy API.
-- Một số cấu trúc có **thứ tự truy cập (access order)** thay vì thứ tự chèn; khi đó việc đọc một khóa cũng có thể thay đổi vị trí của nó.
-
-### 3.2. Thứ tự sắp xếp (sorted order)
-
-Thứ tự sắp xếp xuất phát từ một **quy tắc so sánh khóa/phần tử**:
+This is the order in which **distinct keys or elements** were first added to the structure.
 
 ~~~text
-Các mã:          C, A, B
-Sắp xếp tăng:    A, B, C
-Sắp xếp giảm:    C, B, A
+Operations: add(C), add(A), add(B)
+Insertion order: C, A, B
 ~~~
 
-Để nói “tăng dần” một cách có nghĩa, cần làm rõ **theo trường nào**, **đơn vị nào** và **quy tắc so sánh nào**:
+If a structure **guarantees insertion order**, iteration reflects that order per contract. Cases such as **updating an existing element** or **deleting and re-inserting** must be read carefully from documentation:
 
-- Số: 2 đứng trước 10 theo thứ tự số học.
-- Chuỗi: thứ tự từ điển theo mã ký tự không nhất thiết là thứ tự ngôn ngữ tự nhiên đối với mọi người dùng.
-- Đối tượng: có thể sắp theo ID, thời điểm tạo, giá trị hay tuple nhiều trường.
+- In common insertion-ordered containers, **updating the value of an existing key** does not change the key's position.
+- When **deleting and re-inserting**, the new insertion usually places the key at the end; exact handling still depends on the API.
+- Some structures use **access order** instead of insertion order; in that case, even reading a key can change its position.
 
-Một **ordered tree map** thường dùng comparator để duy trì khóa có thứ tự; ngược lại, một map không có thứ tự vẫn có thể **xuất danh sách khóa rồi sắp xếp** tại thời điểm cần hiển thị.
+### 3.2. Sorted Order
 
-### 3.3. Thứ tự duyệt (iteration order)
+Sorted order arises from a **key/element comparison rule**:
 
-Đây là **dãy mà bộ lặp trả về** khi ta viết vòng lặp trên container:
+~~~text
+Codes:           C, A, B
+Ascending sort:  A, B, C
+Descending sort: C, B, A
+~~~
+
+To speak meaningfully of "ascending", clarify **by which field**, **which unit**, and **which comparison rule**:
+
+- Numbers: 2 precedes 10 in numerical order.
+- Strings: lexicographical order by character code is not necessarily natural human-language order for all users.
+- Objects: can be sorted by ID, creation timestamp, value, or multi-field tuple.
+
+An **ordered tree map** typically uses a comparator to keep keys sorted; conversely, an unordered map can still **extract its key list and sort** at display time.
+
+### 3.3. Iteration Order
+
+This is **the sequence returned by the iterator** when writing a loop over the container:
 
 ~~~python
 for key in some_map:
     print(key)
 ~~~
 
-Thứ tự duyệt có thể là:
+Iteration order may be:
 
-- **Theo thứ tự chèn**, nếu hợp đồng container bảo đảm như vậy.
-- **Theo thứ tự sắp xếp khóa**, nếu container là map/set có thứ tự so sánh.
-- **Không được quy định**, nếu container không cam kết thứ tự.
+- **In insertion order**, if the container contract guarantees it.
+- **In sorted key order**, if the container is a comparison-ordered map/set.
+- **Unspecified**, if the container makes no ordering commitment.
 
-**Điểm quan trọng:** “Iteration order” là thứ tự **quan sát được**. Nó **không** tự cho biết cơ sở của thứ tự đó nếu ta chưa biết hợp đồng container.
+**Key point:** "Iteration order" is the **observed** order. It does **not** by itself reveal the basis of that order if we do not yet know the container's contract.
 
-## 4. “Không bảo đảm thứ tự” thực sự có nghĩa gì?
+## 4. What Does "Order Not Guaranteed" Actually Mean?
 
-Một số chương trình được chạy hai lần trên cùng máy và xuất cùng thứ tự khi duyệt hash set. Người viết vì thế kết luận nhầm: “Hash set này có thứ tự cố định”.
+Some programs run twice on the same machine and output the exact same order when iterating a hash set. The author therefore concludes mistakenly: "This hash set has a fixed order."
 
-Đó là suy luận không hợp lệ. **Không bảo đảm thứ tự** có nghĩa:
+That inference is invalid. **Order not guaranteed** means:
 
-1. **Không có cam kết API** rằng kết quả lặp sẽ theo thứ tự chèn hoặc thứ tự tăng dần.
-2. Một thay đổi về **phiên bản runtime**, **hàm băm**, **hash seed**, **dung lượng bảng**, **thêm/xóa**, **rehash** hoặc cách triển khai có thể thay đổi thứ tự.
-3. Thư viện có thể lặp **ổn định trong một số điều kiện**, nhưng mã sử dụng không được phụ thuộc vào điều đó nếu không nằm trong hợp đồng.
-4. Các phần tử được duyệt vẫn thuộc set/map đúng như ngữ nghĩa container; **không cam kết thứ tự không đồng nghĩa mất dữ liệu** hoặc tự thêm phần tử.
+1. **No API commitment** that iteration output follows insertion order or ascending order.
+2. Changes in **runtime version**, **hash function**, **hash seed**, **table capacity**, **insertions/deletions**, **rehashing**, or implementation can change the order.
+3. A library may iterate **consistently under some conditions**, yet calling code must not depend on it if it is not in the contract.
+4. Iterated elements still belong to the set/map per container semantics; **no order commitment does not mean losing data** or inventing elements.
 
-Một cách ghi nhớ:
+A rule to remember:
 
 ~~~text
-Không bảo đảm thứ tự
-    KHÔNG ĐỒNG NGHĨA với
-Mỗi lần duyệt phải đảo ngẫu nhiên.
+Order not guaranteed
+    DOES NOT MEAN
+Every iteration must shuffle randomly.
 
-Không bảo đảm thứ tự
-    CÓ NGHĨA là
-Mã gọi không được dựa vào một thứ tự cụ thể.
+Order not guaranteed
+    MEANS
+Calling code must not rely on any particular order.
 ~~~
 
-Đôi khi tài liệu dùng từ **unspecified order**, đôi khi **arbitrary order**. Cần hiểu đúng phạm vi bảo đảm của từng API; “arbitrary” trong ngữ cảnh này không nhất thiết là một thuật toán tạo hoán vị ngẫu nhiên.
+Documentation sometimes says **unspecified order** and sometimes **arbitrary order**. Understand each API's exact scope of guarantees; "arbitrary" in this context does not necessarily imply a random permutation algorithm.
 
-## 5. Python: dict giữ thứ tự chèn, set không cam kết
+## 5. Python: dict Preserves Insertion Order, set Does Not Commit
 
-### 5.1. Python dict bảo đảm thứ tự chèn
+### 5.1. Python dict Guarantees Insertion Order
 
-Từ **Python 3.7**, việc duyệt **dict** theo **thứ tự chèn khóa** là một bảo đảm của ngôn ngữ. CPython 3.6 đã có hành vi này như một chi tiết triển khai, nhưng không nên dùng chi tiết ấy để tuyên bố bảo đảm ngôn ngữ của bản 3.6.
+Since **Python 3.7**, iterating a **dict** in **key-insertion order** is a language guarantee. CPython 3.6 already exhibited this as an implementation detail, yet that detail should not be cited as a language guarantee for 3.6.
 
 ~~~python
 scores = {}
@@ -174,9 +174,9 @@ assert list(scores.items()) == [
 ]
 ~~~
 
-**Quan trọng:** Thứ tự chèn **không phải thứ tự sắp xếp**. Nếu muốn A, B, C, ta phải sắp xếp một cách tường minh.
+**Important:** Insertion order **is not sorted order**. If you want A, B, C, you must sort explicitly.
 
-### 5.2. Gán lại giá trị không chuyển khóa xuống cuối
+### 5.2. Reassigning a Value Does Not Move the Key to the End
 
 ~~~python
 data = {"C": 3, "A": 1, "B": 2}
@@ -186,9 +186,9 @@ assert list(data) == ["C", "A", "B"]
 assert data["A"] == 99
 ~~~
 
-Khóa **A** đã tồn tại; đổi giá trị **không tạo một lần chèn khóa mới**.
+Key **A** already existed; updating its value **does not create a new key insertion**.
 
-### 5.3. Xóa rồi thêm lại có thể đổi vị trí
+### 5.3. Deleting and Re-inserting Can Change Position
 
 ~~~python
 data = {"C": 3, "A": 1, "B": 2}
@@ -198,9 +198,9 @@ data["A"] = 100
 assert list(data) == ["C", "B", "A"]
 ~~~
 
-Với dict, đây là **một lần chèn mới** của khóa A sau khi đã xóa, nên A xuất hiện cuối cùng.
+For a dict, this is a **new insertion** of key A after deletion, so A appears last.
 
-### 5.4. Python set không bảo đảm thứ tự chèn hay thứ tự sắp xếp
+### 5.4. Python set Guarantees Neither Insertion Order Nor Sorted Order
 
 ~~~python
 items = set()
@@ -210,20 +210,20 @@ items.add("B")
 
 assert items == {"A", "B", "C"}
 
-# Không viết kiểm thử kiểu này:
+# Do not write tests like this:
 # assert list(items) == ["C", "A", "B"]
-# Cũng không được mặc định list(items) == ["A", "B", "C"].
+# Nor assume list(items) == ["A", "B", "C"].
 ~~~
 
-Thứ tự khi duyệt **set** không phải hợp đồng insertion-order hoặc sorted-order. Chuỗi in ra trong một lần chạy **không phải minh chứng** rằng set bảo đảm thứ tự.
+Iteration order of a **set** is neither an insertion-order nor a sorted-order contract. Output printed in one run **is not evidence** that `set` guarantees order.
 
-**Chú ý thuật ngữ:** Trong Python, **dict** có bảo đảm thứ tự chèn, còn **set** không. Vì vậy, câu “tất cả cấu trúc dựa trên hash đều không có thứ tự” là quá rộng và sai đối với dict hiện đại.
+**Terminology note:** In Python, **dict** guarantees insertion order, while **set** does not. Therefore, the claim "all hash-based structures are unordered" is overly broad and false for modern dicts.
 
-## 6. Chủ động chọn thứ tự trong Python
+## 6. Explicitly Choosing Order in Python
 
-Nếu đầu ra phải rõ ràng và tái lập, hãy **chọn và thực thi** thứ tự mà ứng dụng cần, thay vì phỏng đoán thứ tự nội bộ.
+If output must be clear and reproducible, **choose and enforce** the order your application needs, rather than guessing internal order.
 
-### 6.1. Muốn các giá trị phân biệt theo thứ tự tăng dần
+### 6.1. Wanting Distinct Values in Ascending Order
 
 ~~~python
 codes = ["C", "A", "B", "A", "C"]
@@ -232,13 +232,13 @@ unique_sorted = sorted(set(codes))
 assert unique_sorted == ["A", "B", "C"]
 ~~~
 
-**set(codes)** loại phần tử trùng; **sorted(...)** tạo một **list mới đã sắp xếp**. Nếu có n phần tử đầu vào và u giá trị phân biệt:
+**set(codes)** removes duplicates; **sorted(...)** creates a **new sorted list**. Given n input elements and u distinct values:
 
-- Xây set có chi phí **O(n) trung bình** với khóa băm/so sánh thông thường.
-- Sắp xếp u phần tử có chi phí **O(u log u)** trong trường hợp chung.
-- Bộ nhớ bổ sung khoảng **O(u)** cho set và danh sách kết quả, không tính payload đã có.
+- Building the set costs **O(n) average** for ordinary hashed/comparable keys.
+- Sorting u elements costs **O(u log u)** in the general case.
+- Auxiliary space is roughly **O(u)** for the set and result list, excluding existing payloads.
 
-### 6.2. Muốn giữ thứ tự xuất hiện đầu tiên khi loại trùng
+### 6.2. Wanting to Preserve First-Seen Order When Deduplicating
 
 ~~~python
 codes = ["C", "A", "B", "A", "C", "D"]
@@ -247,11 +247,11 @@ unique_in_arrival_order = list(dict.fromkeys(codes))
 assert unique_in_arrival_order == ["C", "A", "B", "D"]
 ~~~
 
-Ở Python 3.7+, **dict.fromkeys** dùng khóa theo thứ tự xuất hiện lần đầu. Lần gặp "A" hoặc "C" tiếp theo không chuyển chúng xuống cuối.
+In Python 3.7+, **dict.fromkeys** keeps keys in first-seen order. Subsequent encounters of "A" or "C" do not move them to the end.
 
-Các phần tử làm khóa phải **hashable** và có hợp đồng bằng nhau/băm phù hợp. Nếu dữ liệu là danh sách khả biến không hashable, cần một phương pháp khác hoặc chuyển sang khóa bất biến phù hợp.
+Elements used as keys must be **hashable** with compatible equality/hashing contracts. If data consists of mutable unhashable lists, use a different method or convert to suitable immutable keys.
 
-### 6.3. Muốn duyệt map theo khóa tăng dần
+### 6.3. Wanting to Iterate a Map in Ascending Key Order
 
 ~~~python
 scores = {"C": 30, "A": 10, "B": 20}
@@ -262,9 +262,9 @@ assert ordered_pairs == [
 ]
 ~~~
 
-**sorted(scores)** tạo một list khóa được sắp xếp, **không tự biến scores thành một cấu trúc sorted map**. Nếu duyệt trực tiếp scores sau đó, thứ tự vẫn theo chèn.
+**sorted(scores)** creates a list of sorted keys; it **does not turn `scores` itself into a sorted map**. If you iterate `scores` directly afterward, it remains in insertion order.
 
-### 6.4. Muốn sắp theo giá trị thay vì khóa
+### 6.4. Wanting to Sort by Value Instead of Key
 
 ~~~python
 scores = {"C": 30, "A": 10, "B": 20}
@@ -275,9 +275,9 @@ assert by_score == [
 ]
 ~~~
 
-**Quy tắc sắp xếp phải được ghi rõ.** Một yêu cầu “sắp xếp map” là chưa đủ: theo khóa hay giá trị, tăng hay giảm, và phá hòa thế nào?
+**Sorting rules must be specified explicitly.** Saying "sort the map" is insufficient: by key or by value, ascending or descending, and how are ties broken?
 
-### 6.5. Muốn kết quả ổn định ngay cả khi có khóa sắp xếp bằng nhau
+### 6.5. Wanting Deterministic Results Even When Sort Keys Tie
 
 ~~~python
 records = [
@@ -286,27 +286,27 @@ records = [
     ("C", 5),
 ]
 
-# Quy tắc: điểm tăng dần, rồi mã tăng dần.
+# Rule: ascending score, then ascending code.
 result = sorted(records, key=lambda item: (item[1], item[0]))
 assert result == [("B", 2), ("A", 5), ("C", 5)]
 ~~~
 
-Nếu chỉ sắp theo điểm, **sorted** của Python là stable: các phần tử bằng điểm giữ thứ tự xuất hiện trong **đầu vào đã cung cấp**. Nhưng nếu đầu vào sinh từ **set có thứ tự duyệt không cam kết**, tính stable của sorted **không biến thứ tự ban đầu thành một thứ tự xác định**. Muốn xác định hoàn toàn, hãy có **tie-break** rõ ràng như mã hoặc thứ tự đến.
+If sorting only by score, Python's **sorted** is stable: tied elements keep their order from the **provided input**. Yet if the input came from a **set with uncommitted iteration order**, stability of sorted **does not make the output deterministic**. For full determinism, include an explicit **tie-breaker** such as code or arrival order.
 
-## 7. Java: HashMap, LinkedHashMap và TreeMap khác nhau
+## 7. Java: HashMap, LinkedHashMap, and TreeMap Differ
 
-Trong Java, ba loại map quen thuộc minh họa trực tiếp ba hợp đồng:
+In Java, three familiar map types directly illustrate three contracts:
 
-| Cấu trúc | Bảo đảm thứ tự duyệt chính | Ghi chú |
+| Structure | Primary iteration order guarantee | Notes |
 | --- | --- | --- |
-| **HashMap** | **Không bảo đảm** thứ tự chèn hay thứ tự sắp xếp | Không được dựa vào một thứ tự quan sát |
-| **LinkedHashMap** | Mặc định **thứ tự chèn** | Có chế độ **access-order** riêng nếu cấu hình |
-| **TreeMap** | **Thứ tự sắp xếp theo khóa** | Theo natural ordering hoặc Comparator |
-| **HashSet** | **Không bảo đảm** thứ tự duyệt | Set dựa trên hash |
-| **LinkedHashSet** | **Thứ tự chèn** | Hữu ích để loại trùng nhưng giữ thứ tự xuất hiện |
-| **TreeSet** | **Thứ tự sắp xếp** | Dựa trên quan hệ so sánh phần tử |
+| **HashMap** | **No guarantee** of insertion or sorted order | Must not rely on any observed order |
+| **LinkedHashMap** | **Insertion order** by default | Has an **access-order** mode if configured |
+| **TreeMap** | **Sorted order by key** | By natural ordering or Comparator |
+| **HashSet** | **No guarantee** of iteration order | Hash-based set |
+| **LinkedHashSet** | **Insertion order** | Useful for deduplicating while preserving occurrence order |
+| **TreeSet** | **Sorted order** | Based on element comparison relation |
 
-### 7.1. Ví dụ Java với các map
+### 7.1. Java Example with Maps
 
 ~~~java
 import java.util.HashMap;
@@ -327,23 +327,23 @@ public class OrderExample {
             m.put("B", 2);
         }
 
-        // Không khẳng định thứ tự của hash.keySet().
+        // Do not assert the order of hash.keySet().
         System.out.println(hash.keySet());
 
-        // Theo hợp đồng mặc định của LinkedHashMap.
+        // Per default contract of LinkedHashMap.
         System.out.println(insertion.keySet()); // [C, A, B]
 
-        // TreeMap sắp theo khóa tăng dần trong ví dụ.
+        // TreeMap sorts ascending by key in this example.
         System.out.println(sorted.keySet());    // [A, B, C]
     }
 }
 ~~~
 
-**Lưu ý:** Bản minh họa dùng mảng các map cùng kiểu để ngắn gọn; khi viết mã Java thực tế, có thể dùng danh sách có generic rõ ràng thay vì tạo mảng generic/raw. Điều học thuật cần rút ra là **tên kiểu concrete quyết định hợp đồng thứ tự**, không phải vì tất cả đều implement Map nên thứ tự lặp giống nhau.
+**Note:** This illustration uses an array of same-typed maps for brevity; in production Java code, use a properly generic list instead of creating a generic/raw array. The pedagogical takeaway is that **the concrete type name determines the ordering contract**, not merely implementing `Map`.
 
-### 7.2. Trường hợp LinkedHashMap dạng access-order
+### 7.2. Access-Order LinkedHashMap Case
 
-**LinkedHashMap** mặc định duyệt theo thứ tự chèn. Nhưng một constructor cho phép chọn **access-order**, thường dùng khi xây cache theo kiểu **least recently used (LRU)**:
+**LinkedHashMap** iterates in insertion order by default. However, a constructor lets you select **access-order**, commonly used when building a **least recently used (LRU)** cache:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -356,24 +356,24 @@ cache.put("B", 2);
 cache.put("C", 3);
 cache.get("A");
 
-// Duyệt theo lần truy cập từ ít gần đây tới gần đây:
+// Iterates from least recently accessed to most recently accessed:
 // B, C, A
 ~~~
 
-Vì vậy, không thể nhìn vào tên **LinkedHashMap** rồi khẳng định **mọi cấu hình** đều duyệt theo thứ tự chèn. Hợp đồng cụ thể của constructor và các phép truy cập mới quyết định.
+Thus, you cannot look at the name **LinkedHashMap** and assert **every configuration** iterates in insertion order. The specific constructor and access operations determine the contract.
 
-### 7.3. Comparator trong TreeMap/TreeSet có vai trò định danh khóa
+### 7.3. Comparator in TreeMap/TreeSet Defines Key Identity
 
-Với các cấu trúc cây sắp xếp, comparator không chỉ quyết định thứ tự: nó còn quyết định khi nào hai khóa được cấu trúc xem là **tương đương theo thứ tự**. Nếu comparator trả **0** cho hai khóa khác nhau, TreeMap có thể coi chúng là **cùng một vị trí khóa**, không giữ cả hai như hai mục độc lập.
+For sorted tree structures, a comparator does more than dictate order: it also determines when two keys are viewed by the structure as **order-equivalent**. If a comparator returns **0** for two distinct keys, TreeMap may treat them as **the same key slot**, not keeping both as two independent entries.
 
-Ví dụ comparator so sánh chuỗi **chỉ theo độ dài** có thể xem "AB" và "CD" là tương đương dù nội dung khác. Nếu không mong muốn điều đó, comparator cần thêm tiêu chí phá hòa phù hợp.
+For instance, a string comparator comparing **only by length** may treat "AB" and "CD" as equivalent despite differing content. If that is undesired, the comparator must include an appropriate tie-breaking criterion.
 
-## 8. C++: std::map có thứ tự, std::unordered_map không
+## 8. C++: std::map Is Ordered, std::unordered_map Is Not
 
-Trong C++:
+In C++:
 
-- **std::map** và **std::set** sắp xếp khóa/phần tử theo đối tượng so sánh, mặc định là **std::less**.
-- **std::unordered_map** và **std::unordered_set** dựa trên hash, **không bảo đảm thứ tự duyệt**.
+- **std::map** and **std::set** sort keys/elements via a comparison object, defaulting to **std::less**.
+- **std::unordered_map** and **std::unordered_set** are hash-based and **do not guarantee iteration order**.
 
 ~~~cpp
 #include <iostream>
@@ -390,30 +390,30 @@ int main() {
         hashed[key] = 1;
     }
 
-    // std::map: theo khóa tăng dần theo comparator.
+    // std::map: ascending keys according to comparator.
     for (const auto& [key, value] : ordered) {
         std::cout << key << " ";  // A B C
     }
     std::cout << "\n";
 
-    // std::unordered_map: không được suy ra thứ tự cụ thể.
+    // std::unordered_map: no specific order may be assumed.
     for (const auto& [key, value] : hashed) {
         std::cout << key << " ";
     }
 }
 ~~~
 
-Ví dụ dùng **structured bindings** của **C++17**. Với std::map, quy tắc so sánh có thể được thay bằng comparator riêng (ví dụ thứ tự giảm). Do đó, “map luôn theo thứ tự alphabet” cũng là phát biểu quá rộng: đúng hơn là **map được duyệt theo thứ tự comparator**.
+The example uses **C++17 structured bindings**. With `std::map`, the comparison rule can be replaced with a custom comparator (such as descending order). Hence, "map is always alphabetical" is also too broad: more accurately, **map iterates according to its comparator's order**.
 
-### Tại sao rehash đáng lưu ý?
+### Why Is Rehashing Worth Noting?
 
-Trong hash table, khi bảng mở rộng hoặc tái tổ chức các bucket, **địa điểm lưu trữ theo bucket** có thể thay đổi; với C++ unordered container, rehash có các quy tắc vô hiệu hóa iterator theo đặc tả. Thứ tự duyệt vốn không cam kết nên **không được dựa vào trước/sau rehash** để xác lập thứ tự nghiệp vụ.
+In a hash table, when the table expands or reorganizes buckets, **bucket storage placements** can change; in C++ unordered containers, rehashing carries specific iterator-invalidation rules by specification. Because iteration order is uncommitted anyway, **never rely on pre/post-rehash order** to establish business ordering.
 
-Nếu cần **vừa truy cập khóa hiệu quả bằng hash vừa xuất theo thứ tự chèn**, một thiết kế có thể kết hợp **hash map tra cứu** với một cấu trúc giữ thứ tự, nhưng phải duy trì nhất quán cả hai khi chèn/xóa. Không có cấu trúc nào tự miễn phí mọi bảo đảm.
+If you need **both fast hash key access and insertion-order output**, a design can combine a **lookup hash map** with an order-preserving structure, though both must be kept consistent on every insert/delete. No structure gives every guarantee for free.
 
-## 9. JavaScript: Map và Set có thứ tự chèn
+## 9. JavaScript: Map and Set Have Insertion Order
 
-Trong JavaScript, **Map** và **Set** hiện đại có bảo đảm **duyệt theo thứ tự chèn** của khóa/giá trị:
+In JavaScript, modern **Map** and **Set** guarantee **iteration in insertion order** of keys/values:
 
 ~~~javascript
 const map = new Map();
@@ -423,93 +423,93 @@ map.set("B", 2);
 
 console.log([...map.keys()]); // ["C", "A", "B"]
 
-map.set("A", 99);             // Cập nhật, không chuyển A.
+map.set("A", 99);             // Update, does not move A.
 console.log([...map.keys()]); // ["C", "A", "B"]
 
 map.delete("A");
-map.set("A", 100);            // Chèn A lại sau khi xóa.
+map.set("A", 100);            // Re-insert A after deletion.
 console.log([...map.keys()]); // ["C", "B", "A"]
 
 const set = new Set(["C", "A", "B", "A"]);
 console.log([...set]);        // ["C", "A", "B"]
 ~~~
 
-Điều này nhắc ta không thể gom mọi ngôn ngữ vào một quy tắc kiểu **“set luôn lặp tùy ý”**. JavaScript Set có hợp đồng khác Python set.
+This reminds us not to lump every language into a rule like **"sets always iterate arbitrarily"**. JavaScript Set has a different contract from Python set.
 
-**Đừng đánh đồng JavaScript Map với Object thường.** Các quy tắc liệt kê khóa của Object có các nhóm khóa và thứ tự riêng, đặc biệt với tên thuộc tính dạng chỉ số nguyên. Nếu muốn biểu diễn ánh xạ có hợp đồng Map rõ ràng, hãy dùng đúng Map thay vì suy đoán thứ tự từ một object literal.
+**Do not equate JavaScript Map with plain Objects.** Object key enumeration rules have special key groupings and orderings, especially for integer-index-like property names. If you want a mapping with an explicit Map contract, use `Map` rather than inferring order from an object literal.
 
-## 10. Vì sao hash table có thể duyệt khác thứ tự chèn?
+## 10. Why Can a Hash Table Iterate Differently from Insertion Order?
 
-Một hash table thường ánh xạ khóa tới vị trí hoặc bucket dựa trên hàm băm. Minh họa đơn giản:
+A hash table usually maps keys to slots or buckets based on a hash function. Simple illustration:
 
 ~~~text
-Thứ tự chèn: C, A, B
+Insertion order: C, A, B
 
 hash("C") -> bucket 2
 hash("A") -> bucket 0
 hash("B") -> bucket 1
 
-Các bucket:
+Buckets:
   0: A
   1: B
   2: C
 
-Nếu duyệt theo bucket 0, 1, 2:
+If iterating buckets 0, 1, 2:
   A, B, C
 ~~~
 
-Đây chỉ là **mô hình minh họa**, không phải một mô tả cố định của HashMap, Python set hay mọi hash table. Một triển khai có thể sử dụng bucket, open addressing, con trỏ liên kết, vùng lưu trữ compact hoặc metadata giữ thứ tự.
+This is only an **illustrative model**, not a fixed description of HashMap, Python set, or every hash table. An implementation may use buckets, open addressing, linked pointers, compact storage arrays, or order-tracking metadata.
 
-### Những nguyên nhân làm thứ tự quan sát có thể đổi
+### Reasons Observed Order Can Change
 
-1. **Hàm băm và cách rải bucket:** Không gắn trực tiếp với thứ tự chèn hay thứ tự sắp xếp.
-2. **Resize/rehash:** Thêm nhiều phần tử có thể khiến bảng đổi capacity và cách bố trí.
-3. **Hash randomization:** Một số runtime dùng giá trị seed để bảo vệ trước các đầu vào gây va chạm băm; hai tiến trình có thể sắp khác nhau.
-4. **Xóa rồi thêm:** Có thể tái sử dụng slot hoặc thay đổi bố cục.
-5. **Thay runtime/phiên bản/kiến trúc:** Một hành vi tình cờ trước đây có thể đổi mà không vi phạm hợp đồng.
+1. **Hash function and bucket dispersion:** Not tied directly to insertion order or sorted order.
+2. **Resize/rehash:** Adding elements can cause the table to change capacity and layout.
+3. **Hash randomization:** Some runtimes use per-process seeds to defend against hash-collision attacks; two runs may order differently.
+4. **Delete then insert:** May reuse slots or alter internal layout.
+5. **Changing runtime/version/architecture:** Accidental prior behavior can change without breaking the contract.
 
-Điều cần nhớ là **một thứ tự ổn định quan sát trong vài thử nghiệm không biến thành bảo đảm**. Thay vì cố nhớ “hash của C rơi vào bucket nào”, hãy viết mã chỉ dựa vào những thuộc tính mà cấu trúc cam kết.
+Remember that **an apparently stable order observed across a few tests does not become a guarantee**. Instead of memorizing "which bucket C hashes into", write code relying solely on properties guaranteed by the structure.
 
-## 11. Đánh đổi thời gian và bộ nhớ khi yêu cầu thứ tự
+## 11. Time and Space Trade-Offs When Ordering Is Required
 
-Gọi n là số khóa/phần tử phân biệt. Các cận dưới đây là mức thường gặp trong mô hình so sánh/hàm băm có chi phí O(1):
+Let n be the number of distinct keys/elements. The bounds below are typical under an O(1) comparison/hashing cost model:
 
-| Cấu trúc | Tìm/kiểm tra khóa | Thêm | Xóa | Duyệt có thứ tự |
+| Structure | Search/check key | Insert | Delete | Ordered iteration |
 | --- | --- | --- | --- | --- |
-| **Hash set/map thông thường** | **O(1) trung bình**, có thể O(n) trường hợp xấu | **O(1) trung bình**, có thể O(n) trường hợp xấu | **O(1) trung bình**, có thể O(n) trường hợp xấu | **Không bảo đảm** thứ tự cụ thể |
-| **Hash + duy trì thứ tự chèn** | Thường **O(1) trung bình** | Thường **O(1) trung bình** | Thường **O(1) trung bình** khi có liên kết/handle phù hợp | **Theo chèn**, duyệt O(n) |
-| **Cây tìm kiếm cân bằng** | **O(log n)** | **O(log n)** | **O(log n)** | **Theo comparator**, duyệt O(n) |
-| **Hash map rồi sorted(keys)** | Tra cứu **O(1) trung bình** | **O(1) trung bình** | **O(1) trung bình** | Xuất theo thứ tự khóa cần **O(n log n)** |
-| **Mảng đã sắp xếp** | Tìm **O(log n)** bằng binary search | Thường **O(n)** vì dịch chuyển | Thường **O(n)** vì dịch chuyển | **Theo sắp xếp**, duyệt O(n) |
+| **Plain hash set/map** | **O(1) average**, possible O(n) worst-case | **O(1) average**, possible O(n) worst-case | **O(1) average**, possible O(n) worst-case | **No guarantee** of specific order |
+| **Hash + insertion order tracking** | Typically **O(1) average** | Typically **O(1) average** | Typically **O(1) average** with suitable links/handles | **By insertion**, O(n) iteration |
+| **Balanced search tree** | **O(log n)** | **O(log n)** | **O(log n)** | **By comparator**, O(n) iteration |
+| **Hash map then sorted(keys)** | Lookup **O(1) average** | **O(1) average** | **O(1) average** | Emitting sorted keys needs **O(n log n)** |
+| **Sorted array** | Search **O(log n)** via binary search | Usually **O(n)** due to shifting | Usually **O(n)** due to shifting | **By sort**, O(n) iteration |
 
-**Lưu ý về bộ nhớ:**
+**Memory notes:**
 
-- Hash table có thể cấp phát thêm slot dự trữ; với chiến lược capacity thông thường, tổng không gian theo n thường **O(n)**, nhưng hệ số phụ thuộc tải và cách quản lý.
-- Cấu trúc giữ thứ tự chèn có thể cần thêm liên kết hoặc metadata thứ tự.
-- Cây cân bằng lưu liên kết tới các nút và thông tin cân bằng; chi phí mỗi phần tử thường lớn hơn một phần tử mảng thuần túy.
-- Nếu sắp xếp các khóa **khi xuất**, cần thêm cấu trúc chứa các khóa và có thể thêm bản sao để sắp xếp, thường **O(n)** bộ nhớ.
+- Hash tables may allocate spare slots; under typical capacity policies, total space in n is usually **O(n)**, with a constant factor depending on load and management.
+- Structures maintaining insertion order may need extra links or ordering metadata.
+- Balanced trees store node links and balance info; per-element memory overhead is usually larger than in a plain array.
+- If sorting keys **at output time**, extra space is needed for the key list and possibly sorting scratch space, typically **O(n)** memory.
 
-**Không có lựa chọn tốt nhất cho mọi workload.** Nếu chỉ kiểm tra thành viên và không cần thứ tự, hash set là lựa chọn thường gặp. Nếu duyệt theo khóa có thứ tự là thao tác chủ đạo, một ordered tree có thể tiện hơn việc sắp xếp lại sau mỗi thay đổi. Nếu cần thứ tự chèn, dùng một loại container có hợp đồng đó thay vì dựa vào hành vi tình cờ của unordered container.
+**There is no single best choice for every workload.** If only membership checks are needed without order, a hash set is a common choice. If iterating by sorted key is dominant, an ordered tree can be more convenient than re-sorting after every change. If insertion order is needed, use a container with that contract rather than relying on accidental behavior of an unordered container.
 
-### So sánh “sắp xếp một lần” và “duy trì sắp xếp liên tục”
+### Comparing "Sort Once" vs. "Maintain Sorted Continuously"
 
-Giả sử có n phần tử và chỉ cần xuất báo cáo **một lần**:
+Suppose there are n elements and a report needs to be exported **once**:
 
 ~~~text
-Phương án A: hash map -> lấy khóa -> sorted(keys)
-    Truy cập hàng ngày nhanh theo hash
-    Đến lúc xuất mới tốn O(n log n)
+Option A: hash map -> extract keys -> sorted(keys)
+    Fast daily hash lookups
+    Pay O(n log n) only at export time
 
-Phương án B: ordered tree map
-    Mỗi chèn/tìm/xóa thường O(log n)
-    Đến lúc xuất duyệt O(n) theo khóa
+Option B: ordered tree map
+    Each insert/search/delete typically O(log n)
+    At export time, iterate O(n) by key
 ~~~
 
-Không thể đánh giá chỉ bằng chi phí một lệnh. Cần xem **tần suất cập nhật, tần suất xuất báo cáo và số lượng phần tử** để chọn tổng chi phí phù hợp.
+You cannot judge by a single call's cost alone. Consider **update frequency, report export frequency, and element count** to choose the best overall cost.
 
-## 12. Đừng trộn thứ tự khóa, thứ tự giá trị và thứ tự hàng trong báo cáo
+## 12. Do Not Mix Key Order, Value Order, and Report Row Order
 
-Với map:
+Given a map:
 
 ~~~text
 "C" -> 30
@@ -517,15 +517,15 @@ Với map:
 "B" -> 20
 ~~~
 
-Ba câu hỏi khác nhau:
+Three distinct questions:
 
-1. **Theo thứ tự chèn khóa:** C:30, A:10, B:20.
-2. **Theo khóa tăng:** A:10, B:20, C:30.
-3. **Theo giá trị giảm:** C:30, B:20, A:10.
+1. **In key insertion order:** C:30, A:10, B:20.
+2. **In ascending key order:** A:10, B:20, C:30.
+3. **In descending value order:** C:30, B:20, A:10.
 
-Ngay cả khi container là **sorted map**, sorted ở đây thường là **theo khóa**, không tự động theo giá trị. Nếu muốn **top sản phẩm có doanh số cao**, cần yêu cầu sắp xếp theo **giá trị doanh số** hoặc dùng một cấu trúc phù hợp để chọn top-k.
+Even when a container is a **sorted map**, "sorted" usually means **by key**, not automatically by value. If you want **top products by highest sales**, sort explicitly by **sales value** or use an appropriate top-k structure.
 
-### Ví dụ tạo bảng xếp hạng xác định
+### Example: Creating a Deterministic Leaderboard
 
 ~~~python
 sales = {
@@ -534,7 +534,7 @@ sales = {
     "ruler": 15,
 }
 
-# Doanh số giảm dần, hòa thì mã sản phẩm tăng dần.
+# Descending sales, tie-break by ascending product code.
 ranking = sorted(
     sales.items(),
     key=lambda pair: (-pair[1], pair[0])
@@ -547,20 +547,20 @@ assert ranking == [
 ]
 ~~~
 
-Trong đầu ra có thứ hạng, **tie-break rõ ràng** thường quan trọng để kết quả giống nhau giữa những lần chạy, kể cả khi số liệu hòa nhau.
+In ranked output, an **explicit tie-breaker** is usually vital so results stay identical across runs even when metrics tie.
 
-## 13. Khi thứ tự duyệt ảnh hưởng tính đúng của thuật toán
+## 13. When Iteration Order Affects Algorithm Correctness
 
-Không phải bài toán nào dùng set/map cũng đòi hỏi thứ tự:
+Not every problem using sets/maps requires ordering:
 
-- **Kiểm tra một ID có tồn tại hay không:** Chỉ quan tâm membership; thứ tự duyệt thường không quan trọng.
-- **Đếm tần suất từ:** Giá trị đếm là nội dung chính; nếu in báo cáo ổn định thì cần sắp xếp khi xuất.
-- **Loại mã trùng nhưng giữ thứ tự người nhập:** Cần first-seen order, không thể chỉ dùng một unordered set rồi duyệt nó.
-- **Tạo lịch xử lý:** Nếu cần FIFO phải dùng queue; nếu cần ưu tiên phải có priority queue, không nên dùng thứ tự duyệt hash map làm lịch xử lý.
+- **Checking whether an ID exists:** Cares only about membership; iteration order usually does not matter.
+- **Counting word frequencies:** Counts are the primary content; if printing a stable report, sort at output time.
+- **Deduplicating codes while preserving user input order:** Needs first-seen order; cannot just put into an unordered set and iterate it.
+- **Task scheduling:** If FIFO is needed, use a queue; if priority is needed, use a priority queue—do not use hash map iteration order as a schedule.
 
-### 13.1. Đồ thị với adjacency set
+### 13.1. Graphs with Adjacency Sets
 
-Trong một đồ thị, tập hàng xóm có thể được lưu bằng set để tránh cạnh trùng:
+In a graph, neighbor collections can be stored as sets to avoid duplicate edges:
 
 ~~~python
 graph = {
@@ -571,42 +571,42 @@ graph = {
 }
 ~~~
 
-Nếu thuật toán duyệt các hàng xóm trực tiếp từ **set**, **tập đỉnh đã thăm** vẫn có thể đúng nhưng **thứ tự BFS/DFS cụ thể** phụ thuộc thứ tự lặp của set. Với bài tập yêu cầu **một thứ tự thăm duy nhất**, hãy chọn quy tắc như “xét hàng xóm theo tên tăng dần”:
+If the algorithm iterates neighbors directly from a **set**, the **visited vertex set** may still be right, yet the **specific BFS/DFS traversal order** depends on set iteration order. For exercises requiring a **unique deterministic traversal order**, choose a rule such as "visit neighbors in ascending name order":
 
 ~~~python
 for neighbor in sorted(graph["A"]):
     print(neighbor)
 
-# In ra B rồi C; không còn phụ thuộc thứ tự set.
+# Prints B then C; no longer depends on set order.
 ~~~
 
-**Đánh đổi:** Sắp xếp hàng xóm của mỗi đỉnh có chi phí riêng. Nếu bậc đỉnh v là d(v), tổng chi phí sắp xếp có thể là **O(Σ d(v) log d(v))**. Đừng tuyên bố thuật toán vẫn giữ nguyên độ phức tạp tuyến tính chỉ vì phần duyệt set vốn nhanh.
+**Trade-off:** Sorting each vertex's neighbors adds its own cost. If vertex v has degree d(v), total sorting cost can be **O(Σ d(v) log d(v))**. Do not claim the algorithm remains linear-time just because set iteration itself is fast.
 
-### 13.2. Tính toán có nhiều phương án hợp lệ
+### 13.2. Computations with Multiple Valid Answers
 
-Một số thuật toán có thể trả nhiều kết quả đều đúng, ví dụ chọn **một** đỉnh trong số các đỉnh có cùng khóa ưu tiên hoặc chọn **một** phần tử thỏa điều kiện. Nếu muốn tái lập kết quả chính xác, cần định nghĩa **quy tắc phá hòa** hoặc sắp xếp đầu vào, thay vì trông chờ thứ tự lặp không cam kết.
+Some algorithms may return multiple equally valid answers, such as picking **one** vertex among those tied in priority or picking **one** element satisfying a condition. To reproduce exact results, define a **tie-breaking rule** or sort inputs rather than counting on uncommitted iteration order.
 
-## 14. Vì sao thứ tự xác định quan trọng cho kiểm thử, log và API?
+## 14. Why Deterministic Order Matters for Tests, Logs, and APIs
 
-### 14.1. Kiểm thử
+### 14.1. Testing
 
-Một kiểm thử sai thường viết:
+A fragile test often writes:
 
 ~~~python
 codes = {"C", "A", "B"}
 
-# DỄ SAI: giả định duyệt set đúng một danh sách cụ thể.
+# PRONE TO FAILURE: assumes iterating set yields one specific list.
 # assert list(codes) == ["A", "B", "C"]
 ~~~
 
-Nếu chỉ cần kiểm tra nội dung, nên kiểm tra theo **ngữ nghĩa set**:
+If only checking contents, test using **set semantics**:
 
 ~~~python
 assert codes == {"A", "B", "C"}
 assert len(codes) == 3
 ~~~
 
-Nếu API **có yêu cầu** xuất theo khóa tăng dần, kiểm tra **đầu ra sau sắp xếp**:
+If an API **does require** ascending key output, test the **sorted output**:
 
 ~~~python
 def export_codes_sorted(codes):
@@ -615,77 +615,77 @@ def export_codes_sorted(codes):
 assert export_codes_sorted(codes) == ["A", "B", "C"]
 ~~~
 
-**Nguyên tắc kiểm thử:** Chỉ khẳng định thứ tự nếu **thứ tự là một phần của hợp đồng** của hàm đang kiểm thử.
+**Testing principle:** Assert order only if **order is part of the contract** of the function under test.
 
-### 14.2. Log và bản ghi tái lập
+### 14.2. Logs and Reproducible Records
 
-Hai bản log chứa cùng thông tin nhưng khác thứ tự khóa có thể làm việc so sánh bằng mắt hoặc diff khó hơn. Khi cần tính ổn định, xác định **thứ tự xuất trường** và áp dụng nhất quán.
+Two log entries containing the same info in different key orders make visual comparison or diffing harder. When stability is needed, specify **field output order** and apply it consistently.
 
-Với JSON, không nên giả định “đã dùng dict thì mọi hệ thống khác sẽ so sánh chuỗi JSON thô như nhau”. Cấu trúc object JSON có thể được các ngôn ngữ/thư viện khác nhau hiển thị theo thứ tự khác nhau. Khi cần chữ ký số hoặc canonical representation, phải dùng **quy tắc chuẩn hóa/canonicalization được định nghĩa rõ**, bao gồm biểu diễn dữ liệu, quy tắc số và chuỗi, chứ không chỉ sắp xếp khóa một cách tùy tiện.
+For JSON, do not assume "since we used a dict, every other system will compare raw JSON strings identically". JSON objects can be serialized with different key orders by different languages/libraries. When digital signatures or canonical representations are needed, use a **well-defined canonicalization rule** covering data representation, number formatting, and string rules—not arbitrary key sorting alone.
 
-### 14.3. API và giao diện người dùng
+### 14.3. APIs and User Interfaces
 
-Nếu API gửi danh sách sản phẩm cho người dùng, câu “trả về các sản phẩm” không nói rõ thứ tự. Giao diện có thể tự hiển thị khác sau mỗi lần triển khai.
+If an API sends a product list to a client, "return the products" leaves order unspecified. The UI may display items differently across deployments.
 
-Hợp đồng tốt hơn:
+A better contract:
 
 ~~~text
 GET /products?sort=code_asc
-    trả danh sách theo code tăng dần
+    returns list sorted by ascending code
 
 GET /products?sort=created_at_asc
-    trả theo created_at, nếu hòa thì id tăng dần
+    returns by created_at, ties broken by ascending id
 ~~~
 
-Hợp đồng rõ giúp frontend, kiểm thử và hệ thống cache không phụ thuộc thứ tự tình cờ của map ở backend.
+An explicit contract prevents the frontend, tests, and caching layers from depending on accidental backend map ordering.
 
-## 15. Các lỗi phổ biến cần tránh
+## 15. Common Mistakes to Avoid
 
-1. **“Mọi set đều có thứ tự duyệt không xác định.”** Sai. Ví dụ JavaScript Set và Java LinkedHashSet bảo đảm thứ tự chèn; Java TreeSet bảo đảm thứ tự comparator.
-2. **“Mọi map đều theo thứ tự chèn.”** Sai. Python dict hiện đại có, nhưng Java HashMap và C++ unordered_map không cam kết như vậy.
-3. **“Hash table luôn ngẫu nhiên mỗi lần lặp.”** Sai. “Không bảo đảm” không có nghĩa phải ngẫu nhiên.
-4. **“Thứ tự chèn cũng là thứ tự sắp xếp.”** Sai nếu đầu vào chưa được chèn theo thứ tự đã sắp.
-5. **“Sắp xếp các khóa sẽ làm chính map tự được sắp.”** Không, sorted(keys) thường chỉ tạo danh sách kết quả.
-6. **“Cập nhật giá trị cũng là chèn khóa mới.”** Không với các cấu trúc map thông thường nếu khóa đã tồn tại; vị trí duyệt phụ thuộc hợp đồng cụ thể.
-7. **“Xóa rồi chèn lại chắc chắn giữ nguyên vị trí cũ.”** Không với các insertion-ordered map phổ biến; Python dict đưa khóa tái chèn xuống cuối.
-8. **“Thêm cùng giá trị hai lần vào set tạo hai bản ghi.”** Không với set thông thường; trùng được xác định theo quan hệ bằng nhau của container.
-9. **“TreeMap sắp xếp theo giá trị.”** Mặc định TreeMap sắp **theo khóa**.
-10. **“Comparator chỉ ảnh hưởng thứ tự hiển thị.”** Với ordered map/set, comparator có thể ảnh hưởng cả cách xác định khóa/phần tử tương đương.
-11. **“Python sorted luôn so sánh được mọi khóa.”** Không. Một số kiểu hỗn hợp không có thứ tự so sánh chung; cần key chuyển đổi hoặc quy tắc so sánh phù hợp.
-12. **“Kết quả chạy thử cùng thứ tự 100 lần là bảo đảm ngôn ngữ.”** Không. Bảo đảm đến từ tài liệu/hợp đồng, không phải thống kê của vài lần chạy.
-13. **“Muốn thứ tự ổn định thì luôn dùng sorted(set(data)).”** Chỉ đúng nếu cần **thứ tự sắp xếp**; nếu cần giữ thứ tự xuất hiện đầu tiên thì cách này làm mất yêu cầu.
-14. **“Chọn hash map O(1) thì cả bài toán xuất sorted report là O(1).”** Không. Sắp xếp n khóa vẫn tốn chi phí, thường O(n log n).
+1. **"All sets have unspecified iteration order."** False. For example, JavaScript Set and Java LinkedHashSet guarantee insertion order; Java TreeSet guarantees comparator order.
+2. **"All maps follow insertion order."** False. Modern Python dict does, whereas Java HashMap and C++ unordered_map make no such promise.
+3. **"Hash tables always randomize every iteration."** False. "Not guaranteed" does not mean randomized.
+4. **"Insertion order is the same as sorted order."** False if inputs were not inserted in sorted order.
+5. **"Sorting keys sorts the map itself."** No, `sorted(keys)` usually just creates a result list.
+6. **"Updating a value counts as inserting a new key."** Not in standard map structures if the key already exists; iteration position depends on the specific contract.
+7. **"Deleting and re-inserting definitely keeps the old position."** Not in common insertion-ordered maps; Python dict moves re-inserted keys to the end.
+8. **"Adding the same value twice to a set creates two entries."** Not in standard sets; duplicates are determined by the container's equality relation.
+9. **"TreeMap sorts by value."** By default, TreeMap sorts **by key**.
+10. **"A comparator only affects display order."** In ordered maps/sets, a comparator can also determine when keys/elements are equivalent.
+11. **"Python sorted can always compare any keys."** No. Mixed types may lack a common ordering; a conversion key or appropriate comparison rule is needed.
+12. **"Getting the same order in 100 test runs is a language guarantee."** No. Guarantees come from API documentation/contracts, not statistics from a few runs.
+13. **"To get stable order, always use sorted(set(data))."** Right only if **sorted order** is needed; if first-seen order must be kept, this discards the requirement.
+14. **"Choosing an O(1) hash map makes exporting a sorted report O(1)."** No. Sorting n keys still takes work, typically O(n log n).
 
-## 16. Quy trình chọn cấu trúc và thiết kế hợp đồng
+## 16. Process for Choosing Structures and Designing Contracts
 
-**Bước 1 — Xác định mục đích:** Chỉ kiểm tra thành viên, tra cứu theo khóa, loại trùng, hay tạo danh sách hiển thị?
+**Step 1 — Clarify purpose:** Membership testing only, key lookup, deduplication, or producing a display list?
 
-**Bước 2 — Xác định yêu cầu thứ tự:** Có cần giữ **first-seen/insertion order**, sắp theo **khóa**, theo **giá trị**, theo **thời gian**, hay không cần thứ tự?
+**Step 2 — Clarify ordering requirements:** Must you keep **first-seen/insertion order**, sort by **key**, by **value**, by **timestamp**, or is no order required?
 
-**Bước 3 — Xác định phá hòa:** Nếu hai mục có khóa sắp bằng nhau, chọn theo ID, thời gian đến hay một quy tắc khác?
+**Step 3 — Define tie-breakers:** If two entries tie on sort key, break ties by ID, arrival time, or another rule?
 
-**Bước 4 — Chọn container theo bảo đảm:** Hash set/map khi chỉ cần membership/lookup nhanh; insertion-ordered container khi cần giữ thứ tự chèn; ordered tree map/set khi cần thứ tự comparator thường xuyên.
+**Step 4 — Pick container by guarantee:** Hash set/map when only fast membership/lookup is needed; insertion-ordered container when preserving insertion order; ordered tree map/set when frequent comparator ordering is needed.
 
-**Bước 5 — Nếu chỉ thỉnh thoảng cần sorted output:** Có thể dùng hash map để vận hành, **sorted(...) ở bước xuất** thay vì duy trì cây có thứ tự cho mọi thao tác.
+**Step 5 — If sorted output is needed only occasionally:** You can run operations on a hash map and call **sorted(...) at export time** rather than maintaining an ordered tree on every mutation.
 
-**Bước 6 — Kiểm tra độ phức tạp toàn đường đi:** Bao gồm tìm, thêm, xóa, loại trùng, sắp xếp, sao chép và xuất dữ liệu; không chỉ tính riêng phép lookup.
+**Step 6 — Check end-to-end complexity:** Include lookup, insertion, deletion, deduplication, sorting, copying, and exporting; do not count lookup alone.
 
-**Bước 7 — Viết kiểm thử đúng hợp đồng:** Kiểm tra **nội dung** độc lập thứ tự khi không cần thứ tự; chỉ kiểm tra chính xác dãy lặp nếu container/API có cam kết.
+**Step 7 — Write contract-matched tests:** Verify **content** independent of order when order is not required; verify exact iteration sequence only if the container/API promises it.
 
-**Bước 8 — Kiểm tra hành vi cập nhật và xóa/chèn lại:** Đây là nơi insertion-ordered map, access-ordered map và unordered map thường tạo kết quả khác nhau.
+**Step 8 — Check update and delete/re-insert behavior:** This is where insertion-ordered maps, access-ordered maps, and unordered maps often diverge.
 
-## 17. Ví dụ tổng hợp: danh sách mã truy cập
+## 17. Synthesis Example: Access Code Log
 
-Một hệ thống ghi lại mã tài liệu mà người dùng đã truy cập:
+A system logs document codes accessed by users:
 
 ~~~text
-Thứ tự sự kiện:
+Event sequence:
   DOC-C, DOC-A, DOC-B, DOC-A, DOC-C, DOC-D
 ~~~
 
-Ba yêu cầu nghiệp vụ khác nhau nên cho ba đầu ra khác nhau.
+Three different business requirements produce three different outputs.
 
-### Yêu cầu A — Chỉ cần tập mã duy nhất để tra cứu
+### Requirement A — Need Only a Unique Set of Codes for Lookup
 
 ~~~python
 events = ["DOC-C", "DOC-A", "DOC-B",
@@ -694,85 +694,85 @@ events = ["DOC-C", "DOC-A", "DOC-B",
 known_codes = set(events)
 assert known_codes == {"DOC-A", "DOC-B", "DOC-C", "DOC-D"}
 
-# Mã khác có tồn tại không?
+# Does another code exist?
 assert "DOC-A" in known_codes
 ~~~
 
-**Không yêu cầu thứ tự** thì set là cấu trúc hợp lý. Không được dùng **list(known_codes)** như một danh sách mặc định theo thời gian đến.
+When **no order is required**, a set is appropriate. Do not treat **list(known_codes)** as an arrival-ordered list.
 
-### Yêu cầu B — Hiển thị mã duy nhất theo thứ tự xuất hiện đầu tiên
+### Requirement B — Display Unique Codes in First-Seen Order
 
 ~~~python
 first_seen = list(dict.fromkeys(events))
 assert first_seen == ["DOC-C", "DOC-A", "DOC-B", "DOC-D"]
 ~~~
 
-Với Python 3.7+, đây là cách dựa trên bảo đảm insertion order của dict. Nếu đang dùng Java, có thể dùng LinkedHashSet cho cùng mục đích.
+In Python 3.7+, this leverages dict's insertion-order guarantee. In Java, LinkedHashSet serves the same purpose.
 
-### Yêu cầu C — Xuất báo cáo mã theo tên tăng dần
+### Requirement C — Export Code Report in Ascending Name Order
 
 ~~~python
 alphabetical = sorted(known_codes)
 assert alphabetical == ["DOC-A", "DOC-B", "DOC-C", "DOC-D"]
 ~~~
 
-Ba kết quả đều hợp lý, nhưng **chúng trả lời ba yêu cầu khác nhau**. Sai lầm là chọn một cấu trúc rồi mong nó tự thực hiện mọi hợp đồng thứ tự.
+All three outputs are valid, yet **they answer three different requirements**. The mistake is picking one structure and expecting it to satisfy every ordering contract automatically.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-**Câu 1.** Thứ tự chèn, thứ tự sắp xếp và thứ tự duyệt khác nhau thế nào?
+**Question 1.** How do insertion order, sorted order, and iteration order differ?
 
-**Câu 2.** Với chuỗi chèn C, A, B vào một insertion-ordered set, thứ tự duyệt phải là gì? Với sorted set theo khóa tăng dần thì sao?
+**Question 2.** Given insertions C, A, B into an insertion-ordered set, what must the iteration order be? What about a sorted set in ascending key order?
 
-**Câu 3.** Vì sao không nên khẳng định **list({"C", "A", "B"})** của Python luôn là **["C", "A", "B"]**?
+**Question 3.** Why should we not assert that Python's **list({"C", "A", "B"})** is always **["C", "A", "B"]**?
 
-**Câu 4.** Python dict từ phiên bản ngôn ngữ nào bảo đảm thứ tự chèn khóa? Việc gán lại giá trị của một khóa cũ có chuyển khóa xuống cuối không?
+**Question 4.** Starting from which Python language version does `dict` guarantee key-insertion order? Does reassigning the value of an existing key move it to the end?
 
-**Câu 5.** Với **data = {"C": 3, "A": 1, "B": 2}**, sau **del data["A"]** rồi **data["A"] = 99**, thứ tự khóa trong Python dict là gì?
+**Question 5.** With **data = {"C": 3, "A": 1, "B": 2}**, after **del data["A"]** and then **data["A"] = 99**, what is the key order in Python `dict`?
 
-**Câu 6.** Trong Java, HashMap, LinkedHashMap (mặc định) và TreeMap có các quy tắc duyệt nào?
+**Question 6.** In Java, what iteration rules do `HashMap`, `LinkedHashMap` (default), and `TreeMap` follow?
 
-**Câu 7.** Trong C++, cấu trúc nào có thứ tự comparator: **std::map** hay **std::unordered_map**?
+**Question 7.** In C++, which structure follows comparator order: **std::map** or **std::unordered_map**?
 
-**Câu 8.** JavaScript Set có giống Python set về bảo đảm thứ tự chèn không?
+**Question 8.** Does JavaScript `Set` share Python `set`'s behavior regarding insertion-order guarantees?
 
-**Câu 9.** Vì sao tính stable của hàm sắp xếp không đủ làm đầu ra xác định nếu đầu vào lấy từ set không bảo đảm thứ tự, và nhiều mục có khóa sắp bằng nhau?
+**Question 9.** Why is sorting stability insufficient to make output deterministic if the input comes from an order-uncommitted set and multiple items tie on sort key?
 
-**Câu 10.** Một ứng dụng cần loại trùng nhưng giữ **lần xuất hiện đầu tiên**. Vì sao **sorted(set(data))** không phải đáp án đúng tổng quát?
+**Question 10.** An application must deduplicate while preserving **first-seen order**. Why is **sorted(set(data))** not a general correct answer?
 
-**Câu 11.** Muốn báo cáo doanh số theo giá trị giảm dần, có nên chỉ dựa vào việc map được duyệt theo khóa tăng dần không?
+**Question 11.** To report sales in descending value order, should you rely merely on the map iterating in ascending key order?
 
-**Câu 12.** Đối với map có n khóa, việc tạo danh sách khóa rồi sắp xếp thông thường tốn bao nhiêu thời gian và thêm bao nhiêu bộ nhớ?
+**Question 12.** For a map with n keys, how much time and extra space does creating a key list and sorting it typically take?
 
-**Câu 13.** Một hash set trong một lần chạy luôn in A, B, C. Điều này có chứng minh hợp đồng duyệt tăng dần không?
+**Question 13.** A hash set prints A, B, C consistently in one test run. Does that prove an ascending iteration contract?
 
-**Câu 14.** Trong ordered map/set, comparator trả 0 cho hai khóa khác nhau có thể gây hệ quả gì?
+**Question 14.** In an ordered map/set, what consequence can arise if the comparator returns 0 for two different keys?
 
-**Câu 15.** Nếu đồ thị lưu danh sách hàng xóm bằng set nhưng bài tập yêu cầu BFS xét hàng xóm theo tên tăng dần, cần làm gì? Việc đó có chi phí không?
+**Question 15.** If a graph stores neighbor lists as sets yet an exercise requires BFS to visit neighbors in ascending name order, what must be done? Does that add cost?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. **Chèn** là thời điểm lần đầu xuất hiện; **sắp xếp** là theo comparator; **duyệt** là trình tự iterator thực sự trả về và phụ thuộc hợp đồng container.
-2. Insertion order: **C, A, B**. Sorted theo khóa tăng: **A, B, C**.
-3. Python set **không cam kết** thứ tự chèn hay thứ tự sắp xếp; không được kiểm thử một dãy cố định khi API không bảo đảm.
-4. **Python 3.7**. Gán lại giá trị của khóa hiện có **không chuyển vị trí**.
-5. **C, B, A**, vì A được chèn lại sau khi xóa.
-6. HashMap: **không bảo đảm thứ tự**; LinkedHashMap mặc định: **thứ tự chèn**; TreeMap: **theo comparator của khóa**.
-7. **std::map** theo comparator; **std::unordered_map** không cam kết thứ tự duyệt.
-8. **Không giống**: JavaScript Set bảo đảm insertion order; Python set không bảo đảm.
-9. Stable sort giữ thứ tự đầu vào của các phần tử có khóa bằng nhau. Nếu thứ tự đầu vào không được cam kết thì thứ tự kết quả giữa các mục hòa vẫn không được cam kết.
-10. sorted(set(data)) **sắp theo giá trị**, không giữ first-seen order. Có thể dùng cấu trúc ordered-set hoặc dict.fromkeys trong Python 3.7+.
-11. **Không**. Cần sắp theo **giá trị**, thường có quy tắc phá hòa theo khóa.
-12. Thường **O(n log n)** thời gian sắp xếp và **O(n)** bộ nhớ cho danh sách khóa được tạo.
-13. **Không**. Một hành vi quan sát không thay thế bảo đảm từ tài liệu API.
-14. Cấu trúc có thể coi hai khóa là **tương đương**, khiến một khóa không trở thành mục riêng hoặc giá trị bị cập nhật thay vì thêm mục mới.
-15. Duyệt **sorted(neighbors)** hoặc dùng biểu diễn duy trì thứ tự phù hợp; sắp xếp có chi phí thêm, thường **O(d log d)** với d là số hàng xóm của đỉnh.
+1. **Insertion** is the time of first appearance; **sorted** is by comparator; **iteration** is the actual sequence returned by the iterator and depends on the container's contract.
+2. Insertion order: **C, A, B**. Sorted ascending by key: **A, B, C**.
+3. Python `set` **commits neither** to insertion order nor sorted order; do not test for a fixed sequence when the API does not guarantee it.
+4. **Python 3.7**. Reassigning an existing key's value **does not change position**.
+5. **C, B, A**, because A is re-inserted after deletion.
+6. HashMap: **no order guaranteed**; default LinkedHashMap: **insertion order**; TreeMap: **by key comparator**.
+7. **std::map** follows comparator order; **std::unordered_map** makes no iteration-order commitment.
+8. **Not the same**: JavaScript `Set` guarantees insertion order; Python `set` does not.
+9. Stable sort preserves input order among equal-key elements. If input order is uncommitted, the order among tied items in the result remains uncommitted.
+10. `sorted(set(data))` **sorts by value**, losing first-seen order. Use an ordered-set structure or `dict.fromkeys` in Python 3.7+.
+11. **No**. You must sort by **value**, typically with a key-based tie-breaker.
+12. Typically **O(n log n)** sorting time and **O(n)** space for the created key list.
+13. **No**. One observed run does not substitute for an API documentation guarantee.
+14. The structure may treat the two keys as **equivalent**, causing one key not to become a separate entry or updating an existing value instead of inserting.
+15. Iterate **sorted(neighbors)** or use an ordered representation; sorting adds cost, typically **O(d log d)** where d is the vertex's neighbor count.
 
 </details>
 
-## Ghi nhớ
+## Takeaways
 
-**Set và map không có một quy tắc thứ tự áp dụng chung cho mọi ngôn ngữ.** Có cấu trúc duyệt theo **thứ tự chèn**, có cấu trúc duyệt theo **comparator**, và có cấu trúc **không cam kết thứ tự**. “Không cam kết” không phải “phải ngẫu nhiên”: điều cấm là **dựa vào thứ tự tình cờ quan sát được**.
+**Sets and maps have no single universal ordering rule across all languages.** Some structures iterate in **insertion order**, some iterate by **comparator**, and some **make no order commitment**. "No commitment" does not mean "must be random": what is forbidden is **relying on an accidentally observed order**.
 
-Khi cần đầu ra xác định, hãy **chọn đúng container hoặc sắp xếp tường minh** với quy tắc phá hòa rõ ràng. Chọn cấu trúc dựa trên nhu cầu thực: **tra cứu/thành viên**, **giữ thứ tự xuất hiện**, hay **duy trì thứ tự theo khóa**; sau đó đánh giá bất biến và tổng chi phí **thời gian, bộ nhớ** của tìm, thêm, xóa, duyệt và xuất dữ liệu.
+When deterministic output is needed, **choose the right container or sort explicitly** with a clear tie-breaking rule. Select structures based on real requirements: **fast lookup/membership**, **preserving occurrence order**, or **maintaining sorted key order**; then evaluate invariants and total **time and space** costs across search, insertion, deletion, iteration, and export.

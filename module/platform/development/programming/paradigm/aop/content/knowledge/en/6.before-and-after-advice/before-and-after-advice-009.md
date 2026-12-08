@@ -1,144 +1,144 @@
-# Thiết kế advice nhỏ, rõ mục đích và ít tác dụng phụ
+# Designing Small, Focused Advice with Minimal Side Effects
 
-## 1. Vì sao thiết kế advice lại quan trọng?
+## 1. Why does advice design matter?
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP)**, *advice* là hành vi bổ sung được đưa vào một **join point** (điểm thực thi có thể can thiệp) được **pointcut** lựa chọn. Advice rất hữu ích cho các mối quan tâm cắt ngang như metrics, audit, tracing, kiểm tra chính sách hoặc dọn dẹp tài nguyên: nhiều nơi cần cùng một quy tắc nhưng mã nghiệp vụ không cần gọi lặp đi lặp lại cùng một đoạn xử lý.
+In **Aspect-Oriented Programming (AOP)**, *advice* is additional behavior injected at a **join point** (an interceptable execution point) selected by a **pointcut**. Advice is very useful for cross-cutting concerns such as metrics, auditing, tracing, policy checks, or resource cleanup: many places need the same rule, yet business code need not repeatedly call the same boilerplate helper.
 
-Đặc điểm khiến advice hữu ích cũng làm nó dễ nguy hiểm: **mã bổ sung chạy không hiển hiện ngay tại chỗ gọi nghiệp vụ**. Một advice quá lớn, nhiều tác dụng phụ hoặc tự thay đổi kết quả có thể ảnh hưởng hàng trăm phương thức mà người bảo trì không nhận ra. Vì vậy, nguyên tắc cốt lõi là:
+The very trait that makes advice useful also makes it hazardous: **the extra code runs without appearing explicitly at the business call site**. An overly large advice with heavy side effects or arbitrary result modifications can impact hundreds of methods without maintainers noticing. Therefore, the core principle is:
 
-> **Một advice nên có một mục đích rõ, hợp đồng tác động nhỏ và phạm vi pointcut vừa đủ.** Nếu chỉ được thiết kế để quan sát, nó nên giữ nguyên kết quả, ngoại lệ và số lần thực thi nghiệp vụ.
+> **An advice should have a single clear purpose, a small impact contract, and an appropriately scoped pointcut.** If designed purely for observation, it should preserve business results, exceptions, and execution counts.
 
-Ví dụ, khi gọi `submitOrder()`:
+For example, when calling `submitOrder()`:
 
-- **Core business:** kiểm tra quy tắc đặt hàng, điều chỉnh trạng thái đơn hàng và trả kết quả.
-- **Audit advice:** ghi nhận sự kiện “bắt đầu / hoàn tất / thất bại” bằng thông tin được phép lưu.
-- **Metric advice:** ghi số lần hoàn tất và độ trễ theo nhãn ổn định.
-- **Tracing advice:** gắn hoặc chuyển tiếp định danh tương quan tới hệ thống theo dõi.
+- **Core business:** validate order rules, update order state, and return the result.
+- **Audit advice:** record "started / completed / failed" events using permitted data.
+- **Metric advice:** record completion counts and latency under stable labels.
+- **Tracing advice:** attach or propagate correlation identifiers to the tracing system.
 
-Những hành vi trên có thể cùng áp dụng cho một join point nhưng **không nhất thiết nên nhét tất cả vào một advice duy nhất**. Tách nhỏ giúp đọc, thử, thay đổi và quyết định chính sách lỗi cho từng mối quan tâm mà không kéo theo phần còn lại.
+These behaviors may apply to the same join point, yet **should not necessarily be crammed into one single advice**. Splitting them makes it easier to read, test, change, and decide error policies for each concern independently without dragging along the rest.
 
-## 2. Bốn ranh giới cần làm rõ trước khi viết advice
+## 2. Four boundaries to clarify before writing advice
 
-Một thiết kế dễ bảo trì bắt đầu từ những câu hỏi cụ thể, không bắt đầu bằng một hàm `around` thật dài.
+Maintainable design starts with concrete questions, not with a massive `around` function.
 
-| Ranh giới | Câu hỏi | Ví dụ hợp đồng |
+| Boundary | Question | Contract example |
 | --- | --- | --- |
-| **Điểm áp dụng** | Advice chạy ở join point nào? | Chỉ thao tác ghi đơn hàng tại ranh giới API |
-| **Thời điểm** | Trước, sau thành công, sau lỗi hay bao quanh? | Audit thành công ở normal return; lỗi ở exceptional exit |
-| **Dữ liệu** | Advice cần nhìn và được phép lưu điều gì? | Tên thao tác và loại kết thúc, không ghi payload khách hàng |
-| **Tác động** | Advice được quyền thay đổi điều gì? | Chỉ quan sát; không sửa tham số, result hay ngoại lệ |
+| **Application point** | At which join points does advice run? | Only order-writing operations at the API boundary |
+| **Timing** | Before, after success, after error, or around? | Audit success on normal return; failure on exceptional exit |
+| **Data** | What does advice need to inspect and what may it store? | Operation name and exit kind; do not log customer payloads |
+| **Impact** | What is advice allowed to change? | Observe only; do not modify parameters, results, or exceptions |
 
-Một advice **không có pointcut hợp lý** sẽ không giải quyết đúng vấn đề: nếu pointcut quá rộng, nó ghi thừa hoặc làm chậm nhiều đoạn không liên quan; nếu quá hẹp, hành vi cần thiết bị thiếu. Nhưng **pointcut và advice vẫn là hai trách nhiệm riêng**. Pointcut diễn đạt “ở đâu”; advice diễn đạt “làm gì”.
+An advice **without a sensible pointcut** will not solve the right problem: if the pointcut is too broad, it logs excessively or slows unrelated paths; if too narrow, needed behavior is missing. Yet **pointcut and advice remain two separate responsibilities**. The pointcut expresses "where"; the advice expresses "what to do."
 
-Thiết kế “nhỏ” không được hiểu là chỉ vài dòng code. Một advice có thể gọi dịch vụ độc lập để thực hiện một chính sách phức tạp, miễn cho người đọc thấy **một mục đích duy nhất** và **hợp đồng rõ ràng** tại ranh giới can thiệp.
+Designing "small" does not mean only a few lines of code. An advice can call an independent service to enforce a complex policy, as long as readers see **one clear purpose** and **an explicit contract** at the interception boundary.
 
-## 3. Nguyên tắc một trách nhiệm: mỗi advice trả lời một câu hỏi
+## 3. Single-responsibility principle: each advice answers one question
 
-Một advice có mùi thiết kế khi nó vừa ghi audit, vừa sửa đầu vào, vừa retry, vừa quản lý cache, vừa chuyển ngoại lệ, vừa đổi kết quả trả về. Các chức năng này khác nhau ở yêu cầu, rủi ro, số lần thực thi và cách xử lý thất bại.
+An advice shows design smell when it simultaneously writes audits, mutates inputs, retries, manages caches, converts exceptions, and alters return values. Those responsibilities differ in requirements, risk, execution counts, and failure handling.
 
-So sánh:
+Comparison:
 
-| Mẫu thiết kế | Đặc điểm | Rủi ro bảo trì |
+| Design pattern | Characteristics | Maintenance risk |
 | --- | --- | --- |
-| **Advice “tất cả trong một”** | Một `around` vừa kiểm quyền, ghi log, retry, cache, đo thời gian | Thứ tự phụ thuộc ngầm; khó phân biệt lỗi do phần nào |
-| **Audit advice** | Chỉ ghi sự kiện trước/sau với dữ liệu tối thiểu | Kiểm thử chính sách audit riêng |
-| **Metric advice** | Chỉ đo/đếm bằng nhãn có giới hạn | Có thể đo overhead riêng và thay backend riêng |
-| **Authorization advice** | Chỉ áp dụng quyết định truy cập ở ranh giới đã định | Hợp đồng từ chối rõ; không che quy tắc miền |
-| **Retry advice** | Chỉ quản lý số lần chuyển tiếp theo chính sách an toàn | Kiểm soát idempotency và giới hạn thử |
-| **Transformation advice** | Chỉ thay kết quả theo một yêu cầu được công bố | Kiểm thử kiểu trả về và contract caller |
+| **"All-in-one" advice** | One `around` doing auth, logging, retry, cache, timing | Implicit ordering dependencies; hard to pinpoint which part failed |
+| **Audit advice** | Only emits pre/post events with minimal data | Audit policy can be tested separately |
+| **Metric advice** | Only measures/counts using bounded labels | Overhead can be measured and backends swapped independently |
+| **Authorization advice** | Only enforces access decisions at defined boundaries | Clear rejection contract; does not obscure domain rules |
+| **Retry advice** | Only manages forwarding attempts per safe policy | Controls idempotency and attempt limits |
+| **Transformation advice** | Only alters results per a published requirement | Tests return types and caller contracts |
 
-Không phải lúc nào cũng bắt buộc nhiều aspect: **tách về mặt trách nhiệm** mới là mục tiêu. Một engine có thể cung cấp những loại advice khác nhau trong cùng một aspect, trong khi mã triển khai vẫn được chia thành những hàm/dịch vụ có tên tốt. Ngược lại, tách thành nhiều class mà mỗi class vẫn xử lý nhiều chính sách không làm thiết kế tốt hơn.
+Separating into many aspects is not always mandatory: **separation of concerns** is the real goal. An engine can provide different advice types within the same aspect while implementation code is split into well-named functions/services. Conversely, splitting into many classes where each class still handles multiple policies does not improve design.
 
-Một kỹ thuật đặt tên hữu ích: tên advice nên chỉ ra **hành động cắt ngang** và **phạm vi** — ví dụ `recordOrderCompletion`, `countApiFailures`, `traceExternalCalls`. Tránh những tên chung như `handleEverything` hoặc `doMoreWork` khiến người đọc không thể dự đoán tác động.
+A helpful naming technique: advice names should indicate the **cross-cutting action** and **scope**—such as `recordOrderCompletion`, `countApiFailures`, `traceExternalCalls`. Avoid generic names like `handleEverything` or `doMoreWork` that prevent readers from predicting impact.
 
-## 4. Chọn loại advice ít quyền lực nhất đủ đáp ứng yêu cầu
+## 4. Choose the least powerful advice kind sufficient for the requirement
 
-Các loại advice có quyền can thiệp khác nhau. Dùng loại **đơn giản nhất đáp ứng yêu cầu**, thay vì luôn dùng `around` vì nó linh hoạt.
+Advice kinds carry different intervention powers. Use the **simplest kind that satisfies the requirement**, rather than always reaching for `around` because of its flexibility.
 
-| Nhu cầu | Kiểu advice thường phù hợp | Lưu ý |
+| Need | Usually suitable advice kind | Notes |
 | --- | --- | --- |
-| Ghi sự kiện bắt đầu | **Before** | Không có kết quả trả về |
-| Chỉ ghi hoàn tất bình thường | **After returning** | Bình thường không đồng nghĩa nghiệp vụ thành công |
-| Ghi ngoại lệ thoát khỏi join point | **After throwing** | Quan sát lỗi khác với nuốt hoặc đổi lỗi |
-| Cleanup/ghi số liệu trên cả hai nhánh | **After / finally** | Bảo toàn nguyên nhân lỗi và phạm vi cleanup |
-| Cần trực tiếp điều khiển thực thi | **Around** | Phải quản lý `proceed`, kết quả, exception và số lần gọi |
+| Record start event | **Before** | No return value available |
+| Record only normal completion | **After returning** | Normal does not equal business success |
+| Record exception escaping join point | **After throwing** | Observing errors differs from swallowing or replacing them |
+| Cleanup/metrics on both branches | **After / finally** | Preserve root error cause and cleanup scope |
+| Need direct execution control | **Around** | Must manage `proceed`, results, exceptions, and call count |
 
-Giả sử chỉ muốn in thời điểm một phương thức hoàn tất thành công. `After returning` nói đúng mục đích và không yêu cầu ta quyết định có gọi target hay không. Nếu dùng `around`, chỉ một lỗi quên `proceed` có thể khiến nghiệp vụ **không chạy**, hoặc gọi `proceed` lần hai có thể gây **tác dụng phụ lặp**.
+Suppose you only want to print when a method completes normally. `After returning` states that exact intent and does not require deciding whether to invoke the target. If you use `around`, a single mistake forgetting `proceed` can prevent business logic from **running**, or calling `proceed` twice can cause **duplicate side effects**.
 
-Tuy nhiên, **around** hoàn toàn hợp lý khi cần bao quanh lời gọi để đo thời gian chính xác qua cả hai nhánh, áp dụng caching hoặc điều khiển retry. Điều quan trọng là **thực thi đúng quyền mà hợp đồng cho phép**, không phải né tuyệt đối một loại advice.
+However, **around** is completely reasonable when you need to wrap a call to measure accurate duration across both branches, apply caching, or coordinate retries. What matters is **exercising only the authority permitted by the contract**, rather than dogmatically avoiding any advice type.
 
-## 5. Hợp đồng “ít tác dụng phụ” nghĩa là gì?
+## 5. What does a "minimal side effects" contract mean?
 
-*Side effect* là thay đổi trạng thái quan sát được ngoài giá trị trả về thuần túy. Advice được thiết kế để ghi audit hoặc metrics **vẫn có tác dụng phụ hợp lệ** — nó ghi sự kiện hoặc cập nhật bộ đếm. “Ít tác dụng phụ” không có nghĩa “không được ghi log”; nó nghĩa là **chỉ gây đúng tác dụng phụ cần cho mục đích đã công bố, với ảnh hưởng tối thiểu lên nghiệp vụ**.
+A *side effect* is an observable state change beyond a pure return value. Advice designed to write audits or metrics **still has valid side effects**—it records an event or increments a counter. "Minimal side effects" does not mean "forbidden to log"; it means **causing only the side effects required for the declared purpose, with minimal impact on business logic**.
 
-Đối với một advice chỉ quan sát, hãy dùng các bất biến làm tiêu chí thiết kế:
+For observational-only advice, use these invariants as design criteria:
 
-1. **Không thay kết quả nghiệp vụ:** caller nhận cùng giá trị và kiểu kết quả như khi không có advice.
-2. **Không thay loại và ngữ nghĩa ngoại lệ:** ngoại lệ gốc được chuyển tiếp, trừ khi có chính sách biến đổi được công bố.
-3. **Không tự ý đổi số lần gọi target:** một lời gọi qua aspect quan sát dẫn tới đúng một lời gọi nghiệp vụ nếu đường chạy vốn như vậy.
-4. **Không sửa dữ liệu đầu vào hoặc object graph kết quả:** tránh ghi dữ liệu mutable vào chỗ chia sẻ hoặc biến đổi đối tượng theo cách caller không dự đoán.
-5. **Không chèn lời gọi tốn thời gian vô hạn vào đường nóng:** hoạt động quan sát phải có chi phí và timeout hợp lý.
-6. **Không lộ dữ liệu vượt mục đích:** log thông tin tối thiểu và phân quyền khi lưu trữ.
+1. **Do not change the business result:** the caller receives the exact same value and type as without advice.
+2. **Do not change exception types or semantics:** the original exception propagates unless a published transformation policy exists.
+3. **Do not arbitrarily alter target invocation count:** one call through an observational aspect leads to exact one business invocation if the path normally does so.
+4. **Do not mutate input data or result object graphs:** avoid writing mutable data into shared places or mutating objects in ways the caller does not expect.
+5. **Do not insert unboundedly slow calls on hot paths:** observation work must have reasonable cost and timeouts.
+6. **Do not expose data beyond purpose:** log minimal information and restrict storage access.
 
-Mọi quy tắc đều có ngoại lệ theo nhu cầu hệ thống. Ví dụ authorization advice có thể cố ý từ chối truy cập, caching advice có thể bỏ gọi target, retry advice có thể gọi nhiều lần. Nhưng những khác biệt ấy cần xuất hiện trong **tên, hợp đồng, tài liệu và test**, không được ẩn sau một advice mang tên “logging”.
+Every rule has exceptions based on system needs. For instance, authorization advice may intentionally reject access, caching advice may skip calling the target, and retry advice may call multiple times. Yet those differences must appear in the **name, contract, documentation, and tests**, never hidden behind an advice named "logging."
 
-## 6. Quan sát dữ liệu an toàn: đầu vào, đầu ra, exception
+## 6. Safe data observation: inputs, outputs, exceptions
 
-Một advice có thể được cấp thông tin phương thức, đối số, kết quả hoặc ngoại lệ. Khả năng tiếp cận dữ liệu **không phải sự cho phép ghi mọi dữ liệu vào log**.
+An advice may receive method metadata, arguments, results, or exceptions. Having access to data **is not permission to log all of it**.
 
-### 6.1. Tham số và kết quả
+### 6.1. Parameters and results
 
-Không nên in `Arrays.toString(args)` hoặc serialize thẳng kết quả cho tất cả join point, đặc biệt với tài khoản, thông tin thanh toán, token, mật khẩu hoặc dữ liệu cá nhân. Thay vào đó, cân nhắc chỉ ghi:
+Do not print `Arrays.toString(args)` or blindly serialize results across all join points, especially for accounts, payment details, tokens, passwords, or personal data. Instead, consider logging only:
 
-- Tên hoặc mã thao tác đã được chuẩn hóa.
-- Mã kết quả được cho phép, không phải toàn bộ response.
-- Thời lượng, số đếm và trạng thái normal/exceptional completion.
-- Correlation ID được tạo cho mục đích quan sát, không dùng token xác thực làm trace ID.
+- Normalized operation names or codes.
+- Permitted result codes rather than full responses.
+- Duration, counts, and normal/exceptional completion status.
+- Correlation IDs generated for observation—never use auth tokens as trace IDs.
 
-`toString()` của một object cũng có thể chậm, đụng dữ liệu nhạy cảm, chứa cấu trúc rất lớn, hoặc tự ném lỗi. **Không coi `toString()` là phép quan sát luôn an toàn**. Nếu advice chỉ cần biết `result == null` hoặc loại kết quả, hãy dùng kiểm tra tối thiểu thay vì dump nội dung.
+An object's `toString()` can also be slow, touch sensitive data, traverse huge structures, or throw errors itself. **Never assume `toString()` is always safe to observe.** If advice only needs to check `result == null` or result type, use minimal checks instead of dumping contents.
 
-### 6.2. Mutable object
+### 6.2. Mutable objects
 
-Nếu method trả một `List<Order>` mutable và advice thực hiện `result.clear()`, caller sẽ thấy danh sách bị xóa dù advice không thay tham chiếu. Tương tự, advice thay đổi map đầu vào có thể khiến target xử lý dữ liệu khác. Đây là can thiệp nghiệp vụ thật, không còn là ghi nhận sự kiện.
+If a method returns a mutable `List<Order>` and advice executes `result.clear()`, the caller sees an empty list even though the advice did not swap the reference. Likewise, advice mutating an input map can cause the target to process altered data. That is real business interference, no longer just event recording.
 
-Muốn biến đổi dữ liệu có chủ đích, cần một layer có hợp đồng riêng — thường là `around` hoặc cơ chế transformation tương ứng — và test rõ hành vi trước/sau. Advice quan sát nên coi các object được nhìn thấy là **read-only về mặt chính sách**, kể cả khi Java type chưa thật sự immutable.
+When intentional data transformation is needed, use a layer with an explicit contract—typically `around` or a corresponding transformation mechanism—and test before/after behavior explicitly. Observational advice should treat visible objects as **read-only by policy**, even when the Java type is not truly immutable.
 
-### 6.3. Ngoại lệ
+### 6.3. Exceptions
 
-Advice ghi lỗi nên phân biệt **class lỗi**, nhãn xử lý và những trường có thể tiết lộ dữ liệu. Không phải message ngoại lệ nào cũng an toàn để lưu, vì nó có thể chứa email, đường dẫn nội bộ hoặc nội dung đầu vào.
+Error-recording advice should distinguish **error class**, handling tags, and fields that might expose data. Not every exception message is safe to store, as it can contain emails, internal paths, or raw user inputs.
 
-Một advice `after throwing` chỉ log rồi chuyển tiếp lỗi khác với advice bắt và **nuốt** ngoại lệ. Nuốt lỗi có thể khiến caller tưởng thao tác thành công. Nếu yêu cầu là chuyển `SQLException` thành `StorageUnavailableException` (ví dụ ý niệm), đó là một chính sách thay đổi hợp đồng cần test riêng, không nên nằm ngầm trong audit advice.
+An `after throwing` advice that only logs and forwards differs from advice catching and **swallowing** exceptions. Swallowing errors can make the caller believe an operation succeeded. If requirements call for converting `SQLException` into `StorageUnavailableException` (conceptual example), that is a contract-changing policy needing separate tests, not something hidden inside audit advice.
 
-## 7. Lỗi trong chính advice: fail-open, fail-closed và mức độ quan trọng
+## 7. Errors in advice itself: fail-open, fail-closed, and criticality
 
-Một thách thức khó nhất là **observer tự gặp lỗi**. Ví dụ backend metrics đang quá tải, audit sink không ghi được, serializer lỗi hoặc API phát sự kiện timeout. Ta phải trả lời:
+One of the hardest challenges is **the observer itself failing**. For example, the metrics backend is overloaded, the audit sink cannot write, a serializer fails, or an event-publishing API times out. We must answer:
 
-> Khi công cụ quan sát thất bại, nghiệp vụ có tiếp tục hoạt động hay cần bị từ chối?
+> When the observation tool fails, should business logic continue operating or be rejected?
 
-Có ít nhất hai chính sách:
+There are at least two policies:
 
-| Chính sách | Ý nghĩa | Khi cân nhắc | Rủi ro |
+| Policy | Meaning | When to consider | Risk |
 | --- | --- | --- | --- |
-| **Fail-open** | Cho nghiệp vụ tiếp tục dù kênh quan sát lỗi | Metrics/log kỹ thuật không bắt buộc | Mất dữ liệu quan sát, cần có dấu hiệu giám sát riêng |
-| **Fail-closed** | Không cho nghiệp vụ tiếp tục khi hành vi bắt buộc không hoàn tất | Yêu cầu kiểm soát hoặc audit bắt buộc theo hợp đồng | Giảm availability, lỗi hạ tầng có thể chặn giao dịch |
+| **Fail-open** | Let business proceed despite observation channel error | Non-mandatory technical metrics/logs | Lost observation data; needs separate monitoring signal |
+| **Fail-closed** | Prevent business from proceeding when mandatory behavior fails | Contractual control or mandatory compliance audit | Reduced availability; infrastructure issues can block transactions |
 
-**Không có một lựa chọn đúng cho mọi advice.** Nếu audit là điều kiện tuân thủ bắt buộc, âm thầm bỏ qua lỗi có thể vi phạm yêu cầu. Nếu chỉ là biểu đồ latency phụ trợ, ném exception ra caller vì hệ thống metrics ngừng hoạt động có thể không phù hợp. Chính sách phải được thống nhất trước, được đặt tên và có kiểm thử mô phỏng backend lỗi.
+**There is no single right choice for every advice.** If auditing is a mandatory compliance requirement, silently ignoring failure can violate requirements. If it is only an auxiliary latency chart, throwing an exception to the caller because the metrics system went down may be inappropriate. The policy must be agreed upon upfront, named, and tested by simulating backend failures.
 
-Với advice fail-open, cũng không nên “nuốt mọi `Throwable`” vô điều kiện: nó có thể che `Error` nghiêm trọng hoặc phá tính đúng của hệ thống. Hãy giới hạn loại lỗi hạ tầng được phép xử lý, có dấu hiệu báo sự cố và tránh fallback tạo vòng đệ quy. Với fail-closed, phải làm rõ lúc nào từ chối, trả loại lỗi nào, và khi nào có khả năng rollback hoặc hậu quả giao dịch đã xảy ra.
+Even with fail-open advice, do not blindly "swallow all `Throwable`": that can mask critical `Error`s or break system correctness. Limit caught errors to permitted infrastructure types, signal incidents, and avoid fallbacks creating recursive loops. With fail-closed, clarify when to reject, which error type to return, and when rollbacks or transaction side effects may already have occurred.
 
-**Thứ tự thời điểm quan trọng:** nếu audit bắt buộc phải hoàn tất trước khi giao dịch được chấp nhận, chỉ ghi ở `after returning` có thể quá muộn để đảm bảo tính nguyên tử. Khi có ràng buộc giao dịch, một cơ chế outbox hoặc đồng bộ dữ liệu được thiết kế phù hợp có thể cần thiết. Advice không tự biến hai hệ thống độc lập thành một giao dịch nguyên tử.
+**Timing order matters:** if mandatory auditing must finish before a transaction is accepted, writing only in `after returning` may be too late to ensure atomicity. When transactional constraints exist, an outbox pattern or appropriately designed data synchronization may be needed. Advice does not automatically turn two independent systems into a single atomic transaction.
 
-## 8. Ví dụ Java 17+ chạy được: tách audit và metrics
+## 8. Runnable Java 17+ example: separating audit and metrics
 
-Ví dụ sau triển khai **mô hình AOP tối giản bằng JDK dynamic proxy**. Mục tiêu không phải cung cấp engine pointcut tổng quát mà để nhìn rõ thiết kế:
+The following example implements a **minimal AOP model using a JDK dynamic proxy**. The goal is not to supply a general pointcut engine, but to make the design clear:
 
-- `OrderCore` chỉ chứa nghiệp vụ và ném lỗi hợp đồng khi số lượng không hợp lệ.
-- `AuditAdvice` chỉ ghi sự kiện bắt đầu/thành công/thất bại, không ghi input nhạy cảm hoặc sửa kết quả.
-- `MetricAdvice` chỉ đếm **số lời gọi hoàn tất**, gồm thành công và thất bại, bằng `AtomicInteger`.
-- Adapter `instrument()` chọn duy nhất phương thức `submit` và ghép hai advice theo thứ tự rõ ràng. `health()` không khớp nên bỏ qua hai advice.
-- `callTarget()` bóc `InvocationTargetException` để caller nhìn thấy nguyên nhân nghiệp vụ gốc.
+- `OrderCore` holds only business logic and throws a contract error when quantity is invalid.
+- `AuditAdvice` only logs start/success/failure events, without logging sensitive inputs or altering results.
+- `MetricAdvice` only counts **completed calls**, including both successes and failures, using `AtomicInteger`.
+- The `instrument()` adapter selects strictly the `submit` method and composes the two advices in a clear order. `health()` does not match, so both advices are skipped.
+- `callTarget()` unwraps `InvocationTargetException` so the caller sees the original business cause.
 
-**Đây là chương trình Java độc lập**, không phải cú pháp của một engine AOP chuyên dụng. Tạo file `SmallAdviceDemo.java`:
+**This is a standalone Java program**, not syntax of a dedicated AOP engine. Create file `SmallAdviceDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -245,14 +245,14 @@ public final class SmallAdviceDemo {
 }
 ~~~
 
-Biên dịch/chạy trên JDK 17 trở lên:
+Compile/run on JDK 17 or higher:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 SmallAdviceDemo.java
 java SmallAdviceDemo
 ~~~
 
-Đầu ra đã được kiểm chứng:
+Verified output:
 
 ~~~text
 STATUS READY
@@ -266,9 +266,9 @@ CALLER quantity must be positive
 METRIC completed=2
 ~~~
 
-### 8.1. Đọc luồng thành công
+### 8.1. Reading the success flow
 
-`health()` là phương thức không khớp; nó chỉ trả `READY` và **không sinh audit hoặc metrics**. Với `submit(2)`, adapter áp dụng `MetricAdvice` bao ngoài `AuditAdvice`:
+`health()` does not match; it simply returns `READY` and **produces neither audit nor metrics**. For `submit(2)`, the adapter applies `MetricAdvice` wrapping outside `AuditAdvice`:
 
 ~~~text
 MetricAdvice.enter
@@ -279,27 +279,27 @@ MetricAdvice.finally increments completed
 Caller receives "accepted:2"
 ~~~
 
-`AuditAdvice` không sửa `"accepted:2"` và `MetricAdvice` trả lại đúng kết quả của tầng trong. Kết quả caller nhận được bảo toàn. `MetricAdvice` chỉ đếm sau khi tầng bên trong kết thúc, không yêu cầu biết loại dữ liệu được trả về.
+`AuditAdvice` does not modify `"accepted:2"`, and `MetricAdvice` returns the exact result of the inner layer. The caller's result is preserved. `MetricAdvice` only counts after the inner layer finishes, without needing to know what data type was returned.
 
-### 8.2. Đọc luồng thất bại
+### 8.2. Reading the failure flow
 
-Với `submit(0)`, nghiệp vụ ném `IllegalArgumentException` ngay trước câu lệnh `BUSINESS submit`. `AuditAdvice` ghi loại ngoại lệ, ném lại chính đối tượng đó. `MetricAdvice` tăng bộ đếm trong `finally` và cho ngoại lệ tiếp tục đến caller. Không có `AUDIT success` hoặc `RESULT` cho lời gọi lỗi.
+For `submit(0)`, business logic throws `IllegalArgumentException` right before the `BUSINESS submit` statement. `AuditAdvice` records the exception type and rethrows that exact object. `MetricAdvice` increments the counter in `finally` and lets the exception continue to the caller. There is no `AUDIT success` or `RESULT` for the failing call.
 
-**Bộ đếm `completed=2` không phải số lượt thành công.** Nó đếm hai lần `submit` kết thúc (một normal, một exceptional). Nếu muốn success count và failure count riêng, hãy định nghĩa **hai metric có ý nghĩa rõ ràng** hoặc một cơ chế phân loại trạng thái, không đặt tên mập mờ `successes` cho một counter trong `finally`.
+**The counter `completed=2` is not the count of successes.** It counts two `submit` completions (one normal, one exceptional). If you want separate success and failure counts, define **two clearly named metrics** or a status classification mechanism, rather than ambiguously naming a `finally` counter `successes`.
 
-### 8.3. Giới hạn thiết kế của ví dụ
+### 8.3. Design limitations of the example
 
-- `System.out.println` chỉ là sink minh họa, không phải hạ tầng audit sản xuất với bảo đảm lưu trữ; nếu sink lỗi, kết quả có thể bị ảnh hưởng. Phần ví dụ **không hiện thực fail-open/fail-closed**; phải quyết định chính sách trước khi dùng thực tế.
-- Bộ chọn `method.getName().equals("submit")` được giữ đơn giản để dễ đọc. Khi có overload, cần lọc thêm chữ ký/annotation để không áp dụng nhầm.
-- JDK proxy chỉ chặn lời gọi **qua interface proxy**. Gọi trực tiếp `new OrderCore().submit(2)` không qua advice; self-invocation trong target cũng có thể bỏ qua proxy.
-- `AtomicInteger` xử lý cập nhật counter đồng thời nhưng không tự giải quyết các vấn đề chia sẻ ngữ cảnh, bảo mật và tính nguyên tử của audit.
-- Hai advice đang dùng một dạng **around wrapper** để dễ minh họa hợp đồng chuyển tiếp. Trong engine AOP có các kiểu `before`, `after returning`, `after throwing` và `finally` riêng, ta có thể phân chia vị trí thực thi thích hợp với mục đích của từng advice.
+- `System.out.println` is only an illustrative sink, not production audit infrastructure with storage guarantees; if the sink fails, the outcome can be impacted. The example **does not implement fail-open/fail-closed**; decide the policy before real use.
+- The selector `method.getName().equals("submit")` is kept simple for readability. When overloads exist, filter additionally by signature/annotation to avoid unintended application.
+- JDK proxies only intercept calls **through the interface proxy**. Calling `new OrderCore().submit(2)` directly skips advice; self-invocation inside the target can also bypass the proxy.
+- `AtomicInteger` handles concurrent counter increments yet does not automatically solve context sharing, security, or audit atomicity.
+- Both advices use a form of **around wrapper** to clearly illustrate forwarding contracts. In an AOP engine with separate `before`, `after returning`, `after throwing`, and `finally` types, place execution at the spot matching each advice's purpose.
 
-## 9. Tách điểm quan sát khỏi cơ chế ghi sự kiện
+## 9. Separating the observation point from the event-writing mechanism
 
-Một advice được viết tốt có thể đóng vai trò **adapter**: đọc context tối thiểu và gọi một dịch vụ chuyên trách. Ví dụ, advice audit không cần biết logic gửi HTTP, format JSON, vòng đời connection, retry của message broker hoặc nơi lưu trữ. Những chi tiết đó thuộc về **audit sink/transport**; pointcut và advice chỉ quyết định **khi nào phát sự kiện và dữ liệu nào cần phát**.
+Well-written advice can act as an **adapter**: reading minimal context and calling a dedicated service. For example, audit advice does not need to know HTTP shipping logic, JSON formatting, connection lifecycles, message broker retries, or storage destinations. Those details belong to the **audit sink/transport**; pointcuts and advice decide only **when to emit an event and which data to emit**.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 selected join point
@@ -317,9 +317,9 @@ selected join point
       Storage       Queue/Stream
 ~~~
 
-Sơ đồ này không phải lời khuyên phải dùng queue trong mọi tình huống. Điểm mấu chốt là **phân tách việc quyết định sự kiện với cách ghi nó**. Nếu audit có yêu cầu durability hoặc tính nhất quán với giao dịch, sink và cơ chế bảo đảm cần được lựa chọn theo yêu cầu; đưa event vào queue không tự động bảo đảm “chắc chắn không mất dữ liệu”.
+This diagram is not advice to use a queue in every situation. The key point is **separating event decision from how it is recorded**. If auditing has durability or transactional consistency requirements, choose the sink and guarantee mechanism according to requirements; pushing an event onto a queue does not automatically guarantee "zero data loss."
 
-Các interface nhỏ thường dễ fake trong kiểm thử:
+Small interfaces are easy to fake in tests:
 
 ~~~java
 interface AuditSink {
@@ -329,11 +329,11 @@ interface AuditSink {
 record AuditEvent(String operation, String outcome) {}
 ~~~
 
-Đây là **đoạn minh họa hợp đồng**, không phải chương trình chạy riêng. Advice có thể cung cấp một `AuditEvent` nhỏ, còn sink giả trong unit test ghi nhận đúng sự kiện và mô phỏng lỗi. Không cần mock cả engine AOP để kiểm tra cách serialize hoặc quyết định lưu trữ.
+This is an **illustrative contract snippet**, not a standalone runnable program. Advice can supply a small `AuditEvent`, while a fake sink in unit tests captures exact events and simulates errors. You do not need to mock the entire AOP engine to test serialization or storage decisions.
 
-## 10. Thứ tự advice và các tác dụng phụ gián tiếp
+## 10. Advice ordering and indirect side effects
 
-Hai advice đều nhỏ nhưng kết hợp sai thứ tự vẫn có thể gây hành vi không mong đợi. Giả sử có audit, authorization, retry và metrics:
+Two small advices combined in the wrong order can still cause unexpected behavior. Suppose we have auditing, authorization, retry, and metrics:
 
 ~~~text
 Timing
@@ -343,160 +343,160 @@ Timing
         Business
 ~~~
 
-Nếu authorization từ chối trước khi business chạy, audit nằm ngoài authorization có thể thấy sự kiện bị từ chối; audit nằm phía trong authorization có thể **không hề chạy**. Nếu retry bên trong metrics, một metric có thể bao toàn bộ các lần thử; nếu metrics bên trong retry, mỗi lần thử có thể được đo riêng. Tên metric phải phản ánh thứ nó thực sự đếm.
+If authorization rejects before business runs, auditing outside authorization can see the rejection event; auditing inside authorization may **never run at all**. If retry sits inside metrics, one metric may cover all attempts combined; if metrics sit inside retry, each attempt can be measured separately. Metric names must reflect what they actually count.
 
-Không có một thứ tự “chuẩn” cho mọi ứng dụng. Hãy mô tả trước:
+There is no single "standard" order for every application. Specify upfront:
 
-1. Ai được phép chặn target?
-2. Ai cần thấy cả thất bại do authorization?
-3. Số lần gọi target có thay đổi khi retry không?
-4. Advice nào bắt đầu và kết thúc phép đo?
-5. Khi một advice ném lỗi, những tầng phía ngoài sẽ thấy nó dưới dạng gì?
-6. Một advice bên trong có thay đổi kết quả trước khi advice ngoài nhìn thấy không?
+1. Who has authority to block the target?
+2. Who needs to see authorization rejections as well?
+3. Does target invocation count change when retrying?
+4. Which advice starts and stops measurements?
+5. When an advice throws, how will outer layers perceive it?
+6. Does an inner advice alter the result before an outer advice sees it?
 
-**Precedence thuộc hợp đồng AOP cụ thể**, không được đoán từ tên file, thứ tự method hay thứ tự khai báo class. Viết integration test với thứ tự đã chọn thay vì chỉ unit test riêng từng advice.
+**Precedence belongs to the concrete AOP contract**, never guessed from file names, method order, or class declaration order. Write integration tests with the chosen order rather than only unit-testing each advice alone.
 
-### 10.1. Phân biệt lỗi của target và lỗi của advice
+### 10.1. Distinguishing target errors from advice errors
 
-Giả sử after-returning advice tự ném `IllegalStateException` trong lúc serialize kết quả. Target có thể đã hoàn tất bình thường, nhưng một wrapper ngoài có thể quan sát **exceptional completion**. Nếu nó ghi “nghiệp vụ thất bại” một cách máy móc, metric sẽ sai.
+Suppose an after-returning advice itself throws `IllegalStateException` while serializing the result. The target completed normally, yet an outer wrapper may observe **exceptional completion**. If it mechanically logs "business failed," metrics will be wrong.
 
-Cần phân biệt ít nhất ba nguồn: lỗi nghiệp vụ, lỗi chính sách chủ động từ chối, và lỗi hạ tầng do chính advice. Đừng biến mọi exception trong chuỗi advice thành cùng một nhãn “business_failure”.
+Distinguish at least three sources: business errors, intentional policy rejections, and infrastructure errors caused by advice itself. Do not collapse every exception in an advice chain under the same `"business_failure"` label.
 
-### 10.2. Tránh recursion khi advice ghi log
+### 10.2. Avoiding recursion when advice logs
 
-Nếu pointcut chọn mọi lời gọi dịch vụ và audit sink cũng sử dụng một dịch vụ nằm trong tập ấy, một sự kiện audit có thể kích hoạt advice audit lần nữa, rồi tiếp tục vô hạn. Cách giảm rủi ro:
+If a pointcut selects every service call and the audit sink also uses a service within that set, an audit event can trigger the audit advice again, continuing infinitely. Ways to reduce risk:
 
-- Loại trừ lớp/hợp đồng của logging hoặc audit sink khỏi pointcut.
-- Sử dụng một ranh giới kỹ thuật rõ ràng giữa phần quan sát và phần phát sự kiện.
-- Nếu cần chặn reentrancy, quản lý guard theo phạm vi lời gọi, cleanup trong `finally`, và kiểm thử lồng nhau.
+- Exclude logging or audit sink classes/contracts from the pointcut.
+- Maintain a clear technical boundary between observation and event emission.
+- If reentrancy blocking is needed, manage a per-call scoped guard, clean up in `finally`, and test nested invocations.
 
-Không dùng biến `static boolean` toàn cục làm guard ngây thơ: nó có thể chặn nhầm giữa các thread, không xử lý lồng nhau và dễ bị giữ lại sau ngoại lệ.
+Never use a naive global `static boolean` as a guard: it can wrongly block across threads, fails with nesting, and easily gets stuck after exceptions.
 
-## 11. Trạng thái dùng chung và thread-safety
+## 11. Shared state and thread-safety
 
-Một advice có thể dùng lại qua hàng nghìn lời gọi đồng thời. Điều đó khiến các field mutable đáng cân nhắc:
+A single advice can be reused across thousands of concurrent calls. That makes mutable fields worth scrutinizing:
 
-- **Không lưu dữ liệu riêng của mỗi lời gọi trong field của singleton advice** nếu không có cơ chế cách ly. Ví dụ field `currentUserId` có thể bị thread khác ghi đè.
-- **Cấu hình bất biến** như tên service hoặc policy id thường an toàn hơn khi được khởi tạo một lần.
-- **Bộ đếm chung** có thể dùng `AtomicInteger`, `AtomicLong`, `LongAdder` hoặc hệ metrics tùy yêu cầu độ chính xác/tải.
-- **Ngữ cảnh riêng của request** có thể được cung cấp qua đối số advice, ngữ cảnh do engine quản lý hoặc cơ chế propagation thích hợp; không tự giả định `ThreadLocal` đi theo `CompletableFuture` giữa thread.
+- **Do not store per-call data in fields of a singleton advice** without isolation. For example, a `currentUserId` field can be overwritten by another thread.
+- **Immutable configuration** such as service names or policy IDs is safer when initialized once.
+- **Shared counters** can use `AtomicInteger`, `AtomicLong`, `LongAdder`, or a metrics system depending on precision/load needs.
+- **Per-request context** can be provided via advice arguments, engine-managed context, or appropriate propagation; never assume `ThreadLocal` follows `CompletableFuture` across threads.
 
-Trong ví dụ, `AuditAdvice` không giữ state theo lời gọi. `MetricAdvice` chỉ có `AtomicInteger` chung, phù hợp cho minh họa và các cập nhật đồng thời đơn giản. Với hệ thống thực, nên đo overhead và tránh nhãn metric có độ phân biệt quá lớn như mọi mã đơn hàng/user ID, vì chúng có thể làm nổ cardinality và bộ nhớ.
+In the example, `AuditAdvice` holds no per-call state. `MetricAdvice` holds only a shared `AtomicInteger`, suitable for illustration and simple concurrent updates. In production, measure overhead and avoid high-cardinality metric labels like every order ID or user ID, as they can blow up cardinality and memory.
 
-## 12. Vấn đề bất đồng bộ và kết quả trả về
+## 12. Asynchrony and return values
 
-Một phương thức `CompletableFuture<Result> start()` có thể trả Future ngay trong khi công việc bên trong chưa xong. Advice `after returning` quan sát normal return của **method**, không nhất thiết quan sát **completion của task**. Nếu audit chỉ đếm “đã nhận yêu cầu”, đó có thể là điểm phù hợp. Nếu muốn đếm “đơn hàng cuối cùng hoàn tất thành công”, phải quan sát completion của Future hoặc sự kiện nghiệp vụ tương ứng.
+A method `CompletableFuture<Result> start()` can return a Future immediately while internal work is not yet finished. `After returning` advice observes normal return of the **method**, not necessarily **task completion**. If auditing only counts "request accepted," that can be the right point. If you want to count "order ultimately completed successfully," observe Future completion or the corresponding business event.
 
-Không nên bắt mọi lời gọi bất đồng bộ bằng cách chặn thread hoặc gọi `join()` trong advice chỉ để lấy kết quả: nó có thể thay đổi latency, deadlock, điều kiện timeout và xử lý ngoại lệ. Thay vào đó, dùng callback hoặc instrumentation tương ứng khi cần, với hợp đồng xử lý cancellation và exceptional completion.
+Do not force every async call to block a thread or call `join()` inside advice merely to obtain the result: that can alter latency, deadlocks, timeouts, and exception handling. Instead, use callbacks or appropriate instrumentation when needed, with contracts for cancellation and exceptional completion.
 
-Một lời khuyên thực tế: **đặt tên metric/event theo thời điểm thật được đo**. `requestAccepted` khác `taskCompleted`; `methodReturnedNormally` khác `businessSucceeded`. Đặt tên đúng giúp tránh lẫn lộn ngay cả khi logic advice nhỏ.
+Practical tip: **name metrics/events after the actual moment measured**. `requestAccepted` differs from `taskCompleted`; `methodReturnedNormally` differs from `businessSucceeded`. Accurate naming prevents confusion even when advice logic is small.
 
-## 13. Khả năng can thiệp của công cụ là một phần hợp đồng
+## 13. Tool interception capability is part of the contract
 
-Advice tốt nhưng chạy không đúng nơi vẫn tạo hệ thống khó dự đoán. Với AOP, phải xác nhận kỹ thuật được dùng có thể quan sát loại join point đã chọn:
+Good advice running in the wrong places still yields an unpredictable system. With AOP, confirm the technology in use can observe the chosen join point kinds:
 
-| Cơ chế/đường gọi | Điều có thể khác nhau |
+| Mechanism / call path | What can differ |
 | --- | --- |
-| Proxy dựa trên interface | Thường chỉ thấy lời gọi qua interface proxy |
-| Proxy cần override method | Có hạn chế với `final`/`private`, phụ thuộc kỹ thuật |
-| Bytecode weaving | Có thể chèn sâu hơn nếu engine hỗ trợ loại điểm và lớp được weaving |
-| Self-invocation `this.method()` | Có thể bypass proxy khi gọi nội bộ |
-| Constructor, field access, exception handler | Không phải engine nào cũng hỗ trợ những join point này |
-| Tác vụ bất đồng bộ | Không đảm bảo tự truyền ngữ cảnh theo thread/task |
-| Method call và method execution | Có thể là hai join point khác nhau với phạm vi khác nhau |
+| Interface-based proxy | Typically sees only calls through the interface proxy |
+| Subclass-overriding proxy | Has limits on `final`/`private`, depending on technique |
+| Bytecode weaving | Can inject deeper if engine supports point kind and classes are woven |
+| Self-invocation `this.method()` | Can bypass proxy on internal calls |
+| Constructors, field access, exception handlers | Not every engine supports these join points |
+| Async tasks | No automatic guarantee of thread/task context propagation |
+| Method call vs. method execution | Can be two different join points with different scopes |
 
-Không nên khẳng định “đã khai báo pointcut là chắc chắn áp dụng lên mọi phương thức” hoặc “mọi engine đều có chung cú pháp advice”. Hãy kiểm thử **đường gọi thực** qua ranh giới proxy/weaving và các trường hợp không khớp. Điều này quan trọng khi dùng advice để kiểm quyền hoặc audit bắt buộc, vì một đường bypass có thể làm mất chính sách bảo vệ.
+Do not claim "declaring a pointcut guarantees applying to every method" or "every engine shares the same advice syntax." Test **real call paths** across proxy/weaving boundaries and non-matching cases. This matters especially when using advice for authorization or mandatory auditing, because a bypass path can defeat the protective policy.
 
-## 14. Quy trình refactor một advice quá lớn
+## 14. Process for refactoring an overly large advice
 
-Khi thấy một advice dài và có nhiều mối quan tâm, có thể cải tiến theo trình tự:
+When you encounter a long advice with many concerns, improve it step by step:
 
-1. **Liệt kê toàn bộ side effect hiện có:** gọi logger, ghi DB, sửa input, thay output, retry, chuyển exception, đo thời gian, cập nhật cache.
-2. **Vẽ thứ tự hành vi hiện tại:** trước target, sau normal return, sau exception, trong finally. Ghi nhận số lần `proceed` và điều kiện target bị bỏ qua.
-3. **Tách chính sách theo mục tiêu:** audit, metrics, authorization, retry, transformation. Đặt tên rõ các hợp đồng.
-4. **Di chuyển logic hạ tầng sang dịch vụ riêng:** ví dụ tách serialization và transport ra khỏi advice audit.
-5. **Quy định chính sách thất bại cho từng phần:** audit bắt buộc khác metrics phụ trợ.
-6. **Chọn loại advice với quyền kiểm soát tối thiểu:** không giữ mọi thứ trong một `around` nếu có lựa chọn đơn giản hơn.
-7. **Cố định precedence của các thành phần** và chạy các ca lỗi/return/cancellation.
-8. **So sánh hành vi trước và sau refactor:** giá trị trả, loại exception, số lần target chạy, sự kiện audit, metric và thời lượng.
-9. **Kiểm thử đường không đi qua advice:** gọi trực tiếp target, self-invocation, overload và tác vụ bất đồng bộ.
-10. **Đo overhead** trên tải đại diện, không chỉ kiểm tra tính đúng trong unit test.
+1. **List all existing side effects:** logger calls, DB writes, input mutations, output replacements, retries, exception conversions, timing, cache updates.
+2. **Trace the current order of behavior:** before target, after normal return, after exception, in finally. Note `proceed` counts and conditions where target is skipped.
+3. **Split policies by purpose:** auditing, metrics, authorization, retry, transformation. Name contracts clearly.
+4. **Move infrastructure logic to dedicated services:** e.g., extract serialization and transport out of audit advice.
+5. **Define failure policies for each part:** mandatory auditing differs from auxiliary metrics.
+6. **Pick the advice kind with minimum control power:** do not keep everything inside `around` if simpler options exist.
+7. **Fix component precedence** and run error/return/cancellation cases.
+8. **Compare behavior before and after refactoring:** return values, exception types, target invocation counts, audit events, metrics, and durations.
+9. **Test paths bypassing advice:** direct target calls, self-invocation, overloads, and async tasks.
+10. **Measure overhead** under representative load, not only correctness in unit tests.
 
-Refactor đúng không nhất thiết làm tổng số dòng ít hơn. Mục tiêu là **giảm coupling và rủi ro**, giúp thay đổi chính sách logging không làm thay đổi retry hoặc hợp đồng của API nghiệp vụ.
+Good refactoring does not necessarily mean fewer total lines. The goal is **reducing coupling and risk**, so changing a logging policy does not alter retry logic or business API contracts.
 
-## 15. Bảng kiểm thử cho một advice nhỏ và an toàn
+## 15. Test matrix for a small, safe advice
 
-| Ca thử | Mục đích | Kỳ vọng |
+| Test case | Purpose | Expectation |
 | --- | --- | --- |
-| Lời gọi được chọn, return bình thường | Giữ kết quả | Caller nhận kết quả gốc |
-| Lời gọi được chọn, ném ngoại lệ | Giữ lỗi | Caller nhận cùng nguyên nhân/loại lỗi theo hợp đồng |
-| Điểm không được chọn | Kiểm pointcut | Không sinh tác dụng phụ của advice |
-| Lời gọi được chọn lần thứ hai | Số lần chạy | Không nhân đôi target ngoài chính sách |
-| Kết quả `null` | Quan sát an toàn | Không tự phát sinh `NullPointerException` |
-| Method `void` hoặc primitive | Đúng loại dữ liệu | Không ép kiểu sai |
-| Audit sink lỗi | Chính sách lỗi | Fail-open/closed theo hợp đồng, cảnh báo phù hợp |
-| Hai advice cùng áp dụng | Kiểm thứ tự | Event và metric đúng phạm vi |
-| Lời gọi đồng thời | Trạng thái chia sẻ | Không race hoặc rò dữ liệu giữa các lần gọi |
-| Trường hợp `CompletableFuture` | Phân biệt thời điểm | Không gọi method return là task completion |
-| Gọi trực tiếp target | Kiểm interception | Không giả định advice trên proxy tự chạy |
-| Điểm lặp/đệ quy logging | Kiểm reentrancy | Không tạo chuỗi gọi vô hạn |
+| Selected call, normal return | Preserve result | Caller receives original result |
+| Selected call, throws exception | Preserve error | Caller receives same cause/error type per contract |
+| Unselected point | Verify pointcut | No advice side effects produced |
+| Selected call run a second time | Invocation count | Does not duplicate target outside policy |
+| `null` result | Safe observation | Does not raise `NullPointerException` |
+| `void` or primitive method | Correct data types | No invalid casts |
+| Audit sink fails | Error policy | Fail-open/closed per contract, appropriate alert |
+| Two advices apply together | Verify order | Events and metrics match exact scope |
+| Concurrent calls | Shared state | No races or data leaks across calls |
+| `CompletableFuture` case | Distinguish timing | Does not label method return as task completion |
+| Direct target call | Verify interception | Do not assume proxy advice runs automatically |
+| Recursive/looping logging point | Verify reentrancy | Does not create an infinite call chain |
 
-**Đừng chỉ gọi thẳng hàm advice trong unit test.** Cách ấy xác minh thuật toán advice nhưng không xác minh pointcut, weaving, proxy và thứ tự thực tế. Cần ít nhất một integration test đi qua chính đường can thiệp của ứng dụng.
+**Do not only call the advice function directly in a unit test.** That checks the advice algorithm yet fails to verify pointcuts, weaving, proxies, and actual ordering. Include at least one integration test traversing the application's real interception path.
 
-Một tiêu chí rất hữu ích là **behavior-preserving test** cho advice quan sát:
+A very useful criterion is a **behavior-preserving test** for observational advice:
 
 ~~~text
 runWithoutAdvice(input) -> (result, exceptionType, businessCallCount)
 runWithAdvice(input)    -> (result, exceptionType, businessCallCount)
 
-Kỳ vọng:
-  result và exceptionType tương đương theo hợp đồng
-  businessCallCount không tăng ngoài ý định
-  chỉ các quan sát được cho phép xuất hiện thêm
+Expectation:
+  result and exceptionType equivalent per contract
+  businessCallCount does not increase unintentionally
+  only permitted observations appear additionally
 ~~~
 
-Đây là pseudocode mô tả test, không phải mã có thể chạy riêng. Nếu advice có chủ đích thay đổi hành vi, hãy thay các assertion tương ứng bằng **hợp đồng chuyển đổi đã công bố**, thay vì lặng lẽ bỏ kiểm thử.
+This is pseudocode describing a test, not standalone runnable code. If advice intentionally alters behavior, replace the corresponding assertions with the **published transformation contract**, rather than silently dropping tests.
 
-## 16. Lỗi thiết kế thường gặp
+## 16. Common design mistakes
 
-1. **Một advice quản mọi trách nhiệm:** vừa audit, caching, retry, auth, sửa kết quả và chuyển ngoại lệ; khó cô lập lỗi và phụ thuộc ngầm.
-2. **Dùng `around` dù chỉ cần quan sát một thời điểm:** mở rộng quyền kiểm soát luồng không cần thiết.
-3. **Quên `proceed` hoặc gọi hai lần:** bỏ thực thi nghiệp vụ hoặc lặp lại tác dụng phụ.
-4. **Ghi log nguyên payload hoặc exception message nhạy cảm:** rủi ro bảo mật và chi phí lớn.
-5. **Sửa result/args mutable dù advice được mô tả “chỉ quan sát”:** caller và target nhận dữ liệu ngoài hợp đồng.
-6. **Nuốt mọi lỗi của logger:** có thể mất audit bắt buộc hoặc che lỗi hạ tầng nghiêm trọng.
-7. **Để lỗi metrics tự ném phá kết quả nghiệp vụ:** nếu chính sách định nghĩa metrics fail-open, hành vi này sai hợp đồng.
-8. **Bộ đếm không thread-safe trong advice dùng chung:** kết quả không ổn định dưới tải đồng thời.
-9. **Không kiểm tra precedence:** audit có thể bỏ lỡ từ chối auth; metrics có thể đo sai vùng hoặc đếm sai retry.
-10. **Không loại trừ logger khỏi pointcut:** tạo reentrancy và vòng gọi vô hạn.
-11. **Coi normal return là thành công nghiệp vụ:** `Result.failure` hoặc `false` có thể là kết quả bình thường.
-12. **Cho rằng proxy nhìn thấy mọi lời gọi:** self-invocation, gọi target trực tiếp và các loại join point chưa hỗ trợ có thể bypass.
-13. **Thêm network call chậm vào mọi điểm nóng:** tăng tail latency dù logic nghiệp vụ không thay đổi.
-14. **Giấu bất biến nghiệp vụ trong advice kỹ thuật:** khiến người đọc code miền không thấy điều kiện quan trọng và việc bypass trở nên nguy hiểm.
+1. **One advice managing every responsibility:** combining auditing, caching, retry, auth, result mutation, and exception conversion; hard to isolate bugs and implicit dependencies.
+2. **Using `around` when only single-point observation is needed:** needlessly expands flow-control power.
+3. **Forgetting `proceed` or calling it twice:** skips business execution or duplicates side effects.
+4. **Logging raw payloads or sensitive exception messages:** security risk and high cost.
+5. **Mutating mutable results/args when advice is described as "observe only":** caller and target receive out-of-contract data.
+6. **Swallowing all logger errors:** can lose mandatory audits or hide severe infrastructure errors.
+7. **Letting metrics errors throw and break business results:** if policy defines fail-open metrics, this breaks the contract.
+8. **Non-thread-safe counters in shared advice:** unstable counts under concurrent load.
+9. **Not checking precedence:** auditing may miss auth rejections; metrics may measure the wrong region or miscount retries.
+10. **Not excluding logger from pointcut:** creates reentrancy and infinite call loops.
+11. **Treating normal return as business success:** `Result.failure` or `false` can be normal results.
+12. **Assuming proxies see every call:** self-invocation, direct target calls, and unsupported join point kinds can bypass.
+13. **Adding slow network calls to every hot path:** increases tail latency even though business logic didn't change.
+14. **Hiding business invariants inside technical advice:** hides critical conditions from domain code readers and makes bypasses dangerous.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**Câu 1.** Advice ghi log có thể vẫn có side effect không?  
-**Đáp án:** Có. Nó ghi dữ liệu vào một nơi khác; mục tiêu là side effect **được cho phép, tối thiểu và dự đoán được**, không phải tuyệt đối không có side effect.
+**Question 1.** Can logging advice still have side effects?  
+**Answer:** Yes. It writes data somewhere else; the goal is **permitted, minimal, and predictable** side effects, not strictly zero side effects.
 
-**Câu 2.** Vì sao metrics và audit có thể nên là hai advice tách biệt?  
-**Đáp án:** Chúng có mục đích, dữ liệu, hạ tầng và chính sách xử lý lỗi khác nhau; tách trách nhiệm giúp kiểm thử và thay đổi độc lập.
+**Question 2.** Why might metrics and auditing be better as two separate advices?  
+**Answer:** They have different purposes, data, infrastructure, and error-handling policies; separating responsibilities allows independent testing and evolution.
 
-**Câu 3.** Nếu audit ghi lỗi và để exception từ logger thay exception nghiệp vụ, có phải advice “chỉ quan sát” đã bảo toàn hợp đồng không?  
-**Đáp án:** Không. Caller có thể nhìn thấy loại lỗi khác; phải quyết định fail-open/fail-closed và kiểm thử.
+**Question 3.** If auditing fails and lets the logger exception replace the business exception, has an "observe-only" advice preserved its contract?  
+**Answer:** No. The caller may see a different error type; decide fail-open/fail-closed explicitly and test it.
 
-**Câu 4.** `MetricAdvice` tăng `completed` trong `finally`. Có thể gọi đây là số giao dịch thành công không?  
-**Đáp án:** Không; bộ đếm bao gồm cả normal và exceptional completion trong phạm vi được bao.
+**Question 4.** `MetricAdvice` increments `completed` in `finally`. Can this be called the count of successful transactions?  
+**Answer:** No; the counter includes both normal and exceptional completions within the enclosed scope.
 
-**Câu 5.** Vì sao cần test `health()` không khớp pointcut?  
-**Đáp án:** Kiểm thử các trường hợp **không được chọn** giúp phát hiện overmatching, tránh advice chạy thừa.
+**Question 5.** Why test that `health()` does not match the pointcut?  
+**Answer:** Testing **non-selected** cases catches overmatching, preventing advice from running unnecessarily.
 
-**Câu 6.** Nếu một advice cần retry `submitOrder()`, giữ một lượt `proceed` có phải hợp đồng phù hợp không?  
-**Đáp án:** Retry có thể gọi nhiều lần có chủ đích; vì vậy phải xác định số lần tối đa, lỗi được phép retry, và bảo vệ idempotency/tác dụng phụ của nghiệp vụ.
+**Question 6.** If an advice needs to retry `submitOrder()`, is keeping one `proceed` the right contract?  
+**Answer:** Retry may intentionally call multiple times; therefore specify max attempts, retryable errors, and protect business idempotency/side effects.
 
-**Câu 7.** Có thể dùng một after-returning của method trả Future để kết luận task thành công không?  
-**Đáp án:** Không. Nó có thể chỉ cho biết method đã trả Future bình thường; task có thể chưa hoàn tất.
+**Question 7.** Can after-returning on a Future-returning method be used to conclude the task succeeded?  
+**Answer:** No. It may only show that the method returned the Future normally; the task might not have completed yet.
 
-## 18. Tổng kết
+## 18. Summary
 
-Một **advice tốt không chỉ “chạy đúng thời điểm” mà còn “chỉ làm đúng điều được giao”**. Hãy giới hạn mỗi advice ở một mục đích rõ, chọn loại advice ít quyền lực nhất phù hợp, thiết kế dữ liệu quan sát an toàn, và quy định riêng chính sách khi chính advice gặp lỗi. Với advice chỉ quan sát, ưu tiên **giữ nguyên giá trị trả về, ngoại lệ và số lần thực thi target**; những thay đổi có chủ đích phải là hợp đồng công khai có kiểm thử. Cuối cùng, kiểm tra thứ tự nhiều advice, trạng thái chia sẻ, phạm vi proxy/weaving và đường bất đồng bộ để các hành vi cắt ngang thực sự nâng cao tính bảo trì thay vì tạo tác dụng phụ khó truy vết.
+**Good advice not only "runs at the right time" but also "does only what it was assigned to do."** Restrict each advice to one clear purpose, select the least-privileged advice kind that fits, design safe data observation, and specify a separate policy for when the advice itself fails. For observational advice, prioritize **preserving return values, exceptions, and target invocation counts**; intentional changes must be published, tested contracts. Finally, check multi-advice ordering, shared state, proxy/weaving coverage, and async paths so cross-cutting behaviors genuinely improve maintainability instead of creating hard-to-trace side effects.

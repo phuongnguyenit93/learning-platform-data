@@ -1,85 +1,85 @@
-# Chuyển từng giai đoạn biên dịch, kiểm thử và đóng gói sang Apache Ant
+# Migrating Compilation, Testing, and Packaging Stages to Apache Ant Incrementally
 
-## 1. Vì sao nên chuyển đổi build theo giai đoạn?
+## 1. Why Migrate a Build Stage by Stage?
 
-Khi một dự án Java đang dùng script thủ công, một bộ lệnh cũ, Makefile hoặc một công cụ build khác, việc thay toàn bộ pipeline bằng **Apache Ant** trong một lần thay đổi thường làm khó việc tìm nguyên nhân nếu kết quả build khác trước. Các bước biên dịch, kiểm thử và đóng gói tuy liên quan nhưng có **đầu vào, đầu ra và tiêu chí đúng riêng**.
+When a Java project relies on manual scripts, an old command sequence, a Makefile, or another build tool, replacing the entire pipeline with **Apache Ant** in a single change makes it hard to pinpoint the cause when build outputs diverge. Compilation, testing, and packaging are related, yet each has **distinct inputs, outputs, and correctness criteria**.
 
-Thay vì chỉ đổi tên các lệnh, cần chuyển từng hành vi:
+Instead of merely renaming commands, migrate each behavior individually:
 
-1. **Biên dịch (compile):** cùng tập mã nguồn và dependency phù hợp phải tạo ra các lớp Java với cùng mức tương thích đã yêu cầu.
-2. **Kiểm thử (test):** cùng bộ test quan trọng phải được thực thi; test thất bại phải làm build thất bại, không bị bỏ qua hoặc đếm thiếu.
-3. **Đóng gói (package):** archive cuối cùng phải chứa đúng lớp, tài nguyên, manifest và cấu trúc phát hành mà người dùng hoặc hệ thống triển khai cần.
+1. **Compile:** the same source set and appropriate dependencies must produce Java classes with the required compatibility level.
+2. **Test:** the same critical test suite must execute; test failures must fail the build rather than being skipped or undercounted.
+3. **Package:** the final archive must contain the right classes, resources, manifest, and distribution layout expected by users or deployment systems.
 
-Mỗi bước được đối chiếu với đường chuẩn từ build cũ trước khi thay thế bước tương ứng. Khi cả ba bước đạt tiêu chí, mới chuyển pipeline CI/CD sang Ant làm đường build chính.
+Compare each stage against a baseline from the legacy build before replacing the corresponding step. Only when all three stages meet their criteria should CI/CD switch to Ant as the primary build path.
 
-Ví dụ một kế hoạch chuyển đổi:
+Example migration plan:
 
 ```text
-Build hiện tại
-  compile cũ --> test cũ --> package cũ --> deploy
-       |             |             |
-       v             v             v
-  Ant compile    Ant test      Ant package
-       |             |             |
-       +---- so sánh từng giai đoạn-+
-                     |
-                     v
-             Chấp nhận pipeline Ant
-                     |
-                     v
-             CI phát hành từ Ant
+Current build
+  legacy compile --> legacy test --> legacy package --> deploy
+        |                 |                |
+        v                 v                v
+   Ant compile        Ant test        Ant package
+        |                 |                |
+        +------ stage-by-stage comparison -+
+                          |
+                          v
+                 Accept Ant pipeline
+                          |
+                          v
+                 CI releases from Ant
 ```
 
-**Đích đến:** có một chuỗi Ant rõ ràng, chạy được từ checkout sạch, thất bại khi bất kỳ bước bắt buộc nào lỗi, và tạo sản phẩm có thể sử dụng theo hợp đồng phát hành đã xác định.
+**Destination:** a clear Ant sequence that runs from a clean checkout, fails whenever any required step fails, and produces an artifact usable under the defined release contract.
 
-### “Tương đương” không nhất thiết có nghĩa là cùng checksum
+### "Equivalent" Does Not Necessarily Mean Identical Checksums
 
-Trong lúc chuyển công cụ, hai file JAR có thể **khác SHA-256** do thời gian đóng gói ZIP, thứ tự entry, metadata manifest hoặc khác phiên bản compiler, dù cùng tài nguyên và hành vi. Nếu yêu cầu của dự án là **build tái lập từng byte**, phải xử lý riêng tất cả những khác biệt đó. Còn trong một lần chuyển đổi công cụ, nên kiểm tra theo mức độ:
+During a tool migration, two JAR files can have **different SHA-256 hashes** due to ZIP entry timestamps, entry ordering, manifest metadata, or compiler version differences, even when resources and behavior match. If your project requires **byte-for-byte reproducible builds**, address every source of variance separately. During a typical tool migration, verify equivalence across levels:
 
-- **Tập thành phần:** file nào nằm trong sản phẩm, đường dẫn entry, dependency, tài nguyên và manifest có đúng không.
-- **Hợp đồng kỹ thuật:** Java target/release, API public, khả năng chạy và cài đặt, quy tắc lỗi, bộ test.
-- **Tính tái lập:** nếu dự án đặt tiêu chí byte-identical, kiểm tra checksum của sản phẩm cuối và điều tra toàn bộ metadata biến động.
+- **Component set:** whether the expected files, entry paths, dependencies, resources, and manifest are inside the artifact.
+- **Technical contract:** Java target/release, public API, runnability and installability, failure rules, and test suite.
+- **Reproducibility:** if the project enforces byte-identical builds, check the final artifact checksum and investigate all volatile metadata.
 
-Không được coi “Ant báo BUILD SUCCESSFUL” là bằng chứng pipeline mới hoàn toàn tương đương.
+Never treat "Ant reported BUILD SUCCESSFUL" as proof that the new pipeline is fully equivalent.
 
-## 2. Ghi nhận đường chuẩn của build hiện tại trước khi sửa
+## 2. Capture a Baseline of the Current Build Before Making Changes
 
-Trước khi chuyển target nào, phải biết build đang làm gì. Một script cũ có thể thêm resource, chạy generator hoặc chuẩn bị manifest mà tài liệu cũ không nhắc tới.
+Before migrating any target, know what the current build actually does. An old script may add resources, run a generator, or prepare a manifest that outdated docs fail to mention.
 
-Tại một commit cố định, ghi nhận:
+At a fixed commit, record:
 
-| Nhóm | Cần biết | Vì sao |
+| Group | What to Know | Why |
 | --- | --- | --- |
-| Source | Thư mục chứa Java, generated sources, resources, file loại trừ | Tránh compile thiếu hoặc lấy nhầm test/generated code. |
-| Compiler | JDK, `--release`/`source`/`target`, encoding, flags, annotation processors | Đảm bảo bytecode và API tương thích. |
-| Dependency | Tọa độ/phiên bản JAR, classpath compile/test/runtime, cách lấy file | Không làm chương trình chạy trên classpath sai. |
-| Test | Framework, cách tìm test, profile, biến môi trường, báo cáo, exit code | Tránh tình huống pipeline xanh nhưng không chạy đủ test. |
-| Package | JAR/WAR/ZIP, manifest, tên file, tài nguyên, layout, permissions | Bảo toàn hợp đồng phát hành. |
-| CI | Thứ tự stage, điều kiện stop, upload artifact, cache, secret, deploy gate | Không chuyển nhầm job kiểm thử thành job phát hành. |
-| Runtime | Cách khởi chạy, Java version đích, thư viện đi kèm, smoke test | Chứng minh sản phẩm thực sự sử dụng được. |
+| Source | Folders with Java, generated sources, resources, excluded files | Avoid missing classes or accidentally compiling test/generated code. |
+| Compiler | JDK, `--release`/`source`/`target`, encoding, flags, annotation processors | Ensure compatible bytecode and APIs. |
+| Dependency | JAR coordinates/versions, compile/test/runtime classpaths, retrieval mechanism | Prevent running on the wrong classpath. |
+| Test | Framework, test discovery rules, profiles, env vars, reports, exit codes | Avoid green pipelines that skip tests. |
+| Package | JAR/WAR/ZIP, manifest, filename, resources, layout, permissions | Preserve the release contract. |
+| CI | Stage order, stop conditions, artifact upload, caches, secrets, deploy gates | Avoid turning a test job into a release job by mistake. |
+| Runtime | Launch command, target Java version, bundled libraries, smoke test | Prove the artifact actually works. |
 
-Một mẫu ghi nhận kết quả:
+A sample recording template:
 
 ```text
 BASELINE_COMMIT=<commit>
 JDK=<java -version>
-BUILD_TOOL=<phiên bản và lệnh build cũ>
+BUILD_TOOL=<legacy build tool version and command>
 SOURCE_LAYOUT=src/main/java, src/main/resources, src/test/java
 COMPILE_RELEASE=17
-DEPENDENCY_INPUT=<danh sách và nội dung đã khóa>
-TEST_TOTAL=<số lượng test thực sự chạy>
+DEPENDENCY_INPUT=<pinned list and contents>
+TEST_TOTAL=<actual number of tests executed>
 TEST_RESULT=PASS
 PACKAGE=dist/demo-app.jar
-PACKAGE_ENTRIES=<tập tên entry đã lưu>
-MANIFEST=<Main-Class và các thuộc tính cần thiết>
+PACKAGE_ENTRIES=<recorded entry names>
+MANIFEST=<Main-Class and required attributes>
 RUNTIME_SMOKE_TEST=PASS
 ```
 
-Các giá trị `<...>` là thông tin cần điền từ build thực tế, không phải một bộ kết quả mặc định. Nếu chưa biết rõ một phần, hãy xác định trước khi tuyên bố đã chuyển thành công phần đó.
+Values in `<...>` are placeholders to fill in from an actual build, not default results. If a part is still unclear, resolve it before declaring that stage migrated.
 
-### Chạy trên hai vùng đầu ra riêng biệt
+### Run Into Two Separate Output Areas
 
-Trong giai đoạn so sánh, cho build cũ và build Ant ghi sản phẩm vào **hai thư mục khác nhau**, chẳng hạn:
+During comparison, have the legacy build and the Ant build write artifacts into **two separate directories**, for example:
 
 ```text
 comparison/
@@ -89,11 +89,11 @@ comparison/
     └── demo-app.jar
 ```
 
-Không để hai công cụ cùng ghi `dist/demo-app.jar` rồi so sánh file sau cùng: build chạy sau có thể ghi đè kết quả của build trước. Đường dẫn đầu ra nên cấu hình được trong Ant để thuận tiện cho việc đối chiếu.
+Do not let both tools write to `dist/demo-app.jar` and compare afterward: the second build can overwrite the first build's output. Output paths should be configurable in Ant to make comparison straightforward.
 
-## 3. Thiết kế đồ thị target Ant trước khi chuyển logic
+## 3. Design the Ant Target Graph Before Migrating Logic
 
-Ant hoạt động dựa trên target và quan hệ `depends`. Một đồ thị tối thiểu:
+Ant operates on targets and `depends` edges. A minimal graph:
 
 ```text
 prepare
@@ -117,33 +117,33 @@ package
 verify-package
 ```
 
-Trong đồ thị này:
+In this graph:
 
-- `compile-main` chỉ biên dịch ứng dụng.
-- `copy-resources` đưa resource cần thiết vào classpath đầu ra.
-- `compile-tests` biên dịch nguồn test.
-- `test` thực sự chạy test và dừng khi thất bại.
-- `package` chỉ đóng gói sau khi test đã đạt.
-- `verify-package` xác minh file thành phẩm tồn tại và công bố checksum.
+- `compile-main` compiles only the application.
+- `copy-resources` places required resources onto the output classpath.
+- `compile-tests` compiles test sources.
+- `test` actually runs tests and halts on failure.
+- `package` packages only after tests pass.
+- `verify-package` verifies the packaged file exists and prints its checksum.
 
-**Không nối `clean` làm dependency bắt buộc của mọi target.** Ant cần có thể chạy build tăng dần để phát triển nhanh, còn CI hoặc lần kiểm tra tái lập sẽ gọi tường minh `ant clean verify-package`. Nếu mọi target tự xóa sản phẩm ở đầu, việc chạy riêng một giai đoạn để điều tra sẽ khó hơn.
+**Do not make `clean` a mandatory dependency of every target.** Ant should support incremental builds for fast development, while CI or reproducibility checks invoke `ant clean verify-package` explicitly. If every target wipes outputs upfront, running an isolated stage for investigation becomes harder.
 
-### Cần chú ý ý nghĩa của `depends`
+### Pay Attention to the Semantics of `depends`
 
-Ant chạy target phụ thuộc trước, mỗi target trong một lần gọi chỉ được thực thi một lần nếu xuất hiện trong nhiều nhánh phụ thuộc. Nếu có:
+Ant executes prerequisite targets first, running each target only once per invocation even if reached via multiple dependency branches. Given:
 
 ```xml
 <target name="test" depends="compile-tests"/>
 <target name="package" depends="test"/>
 ```
 
-thì `ant package` sẽ chạy cả hai bước trước đó theo quan hệ dependency. Nhưng gọi `ant compile-main` sẽ **không** tự chạy kiểm thử hoặc đóng gói, thích hợp khi đang xác minh riêng bước compile.
+running `ant package` executes both preceding steps via dependencies. Calling `ant compile-main`, however, will **not** automatically run tests or packaging, which is convenient when verifying compilation in isolation.
 
-Quyết định cho `package` phụ thuộc `test` là **chính sách chất lượng** của ví dụ. Một số dự án cho phép tạo JAR tạm ngay cả khi chưa chạy test; lúc đó có thể thiết kế `assemble` để đóng gói và `release` phụ thuộc `test,assemble`. Điều cần giữ chắc là **đường phát hành chính thức** phải có kiểm thử bắt buộc và không phát hành khi fail.
+Making `package` depend on `test` is a **quality policy** in this example. Some projects allow building temporary JARs without running tests; in that case, design `assemble` to package and make `release` depend on `test,assemble`. What must remain firm is that **the official release path** enforces testing and never publishes on failure.
 
-## 4. Dự án thực hành dùng để chuyển từng bước
+## 4. Hands-On Project for Stage-by-Stage Migration
 
-Giả sử dự án có cấu trúc sau:
+Suppose the project has the following layout:
 
 ```text
 ant-migration-demo/
@@ -160,17 +160,17 @@ ant-migration-demo/
 │           └── example/
 │               └── GreeterTest.java
 ├── lib/
-│   ├── main/                # Có thể rỗng trong ví dụ này
+│   ├── main/                # May be empty in this example
 │   └── test/
 │       ├── junit-4.13.2.jar
 │       └── hamcrest-core-1.3.jar
-├── build/                   # Ant sinh ra
-└── dist/                    # Ant sinh ra
+├── build/                   # Generated by Ant
+└── dist/                    # Generated by Ant
 ```
 
-**Điều kiện chạy:** JDK 17 trở lên, Apache Ant có khả năng `<javac release="17">`, và hai JAR JUnit 4.13.2/Hamcrest Core 1.3 có nội dung đã được xác minh, đặt đúng trong `lib/test/`. Ví dụ không tải dependency tự động. Khi đưa vào CI thật, cần dùng cơ chế quản lý dependency có phiên bản/checksum thay vì tải file tùy ý hoặc commit file không rõ nguồn.
+**Prerequisites:** JDK 17 or higher, Apache Ant supporting `<javac release="17">`, and verified JUnit 4.13.2 / Hamcrest Core 1.3 JARs placed in `lib/test/`. This example does not auto-download dependencies. In real CI, use a versioned/checksum-verified dependency mechanism instead of arbitrary downloads or committing unverified binaries.
 
-Nội dung `src/main/java/example/Greeter.java`:
+Contents of `src/main/java/example/Greeter.java`:
 
 ```java
 package example;
@@ -189,7 +189,7 @@ public final class Greeter {
 }
 ```
 
-Nội dung `src/test/java/example/GreeterTest.java`:
+Contents of `src/test/java/example/GreeterTest.java`:
 
 ```java
 package example;
@@ -205,18 +205,18 @@ public class GreeterTest {
 }
 ```
 
-Nội dung `src/main/resources/application.properties`:
+Contents of `src/main/resources/application.properties`:
 
 ```properties
 application.name=ant-migration-demo
 application.language=vi
 ```
 
-Ba tệp này giúp quan sát đầy đủ: source chính có logic, source test dùng JUnit 4, và resource phải xuất hiện trong JAR. Chỉ nhìn `.class` mà không kiểm tra resource sẽ không đủ.
+These three files exercise the full picture: main source with logic, test source using JUnit 4, and a resource that must appear in the JAR. Inspecting only `.class` files without checking resources is insufficient.
 
-## 5. Viết `build.xml` theo từng giai đoạn
+## 5. Writing `build.xml` Stage by Stage
 
-Đây là file Ant tự chứa các target cần thiết. Có thể dùng ngay cho cấu trúc ở phần trên.
+Here is a self-contained Ant file with the needed targets, usable directly with the structure above.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -224,7 +224,7 @@ Ba tệp này giúp quan sát đầy đủ: source chính có logic, source test
          default="verify-package"
          basedir=".">
 
-    <!-- 1. Input và output -->
+    <!-- 1. Inputs and outputs -->
     <property name="source.main.dir" location="src/main/java"/>
     <property name="source.test.dir" location="src/test/java"/>
     <property name="resources.dir" location="src/main/resources"/>
@@ -238,7 +238,7 @@ Ba tệp này giúp quan sát đầy đủ: source chính có logic, source test
     <property name="dist.dir" location="dist"/>
     <property name="package.file" location="dist/demo-app.jar"/>
 
-    <!-- 2. Classpath: sản phẩm chính tách khỏi test -->
+    <!-- 2. Classpaths: main artifact separated from tests -->
     <path id="main.classpath">
         <fileset dir="${lib.main.dir}">
             <include name="**/*.jar"/>
@@ -254,7 +254,7 @@ Ba tệp này giúp quan sát đầy đủ: source chính có logic, source test
         </fileset>
     </path>
 
-    <!-- 3. Dọn đầu ra, không xóa thư viện đầu vào -->
+    <!-- 3. Clean outputs without deleting input libraries -->
     <target name="clean">
         <delete dir="${build.dir}"/>
         <delete dir="${dist.dir}"/>
@@ -265,7 +265,7 @@ Ba tệp này giúp quan sát đầy đủ: source chính có logic, source test
         <mkdir dir="${test.classes.dir}"/>
     </target>
 
-    <!-- 4. Chuyển giai đoạn biên dịch mã chính -->
+    <!-- 4. Migrated main compilation stage -->
     <target name="compile-main" depends="prepare">
         <javac srcdir="${source.main.dir}"
                destdir="${classes.dir}"
@@ -277,23 +277,23 @@ Ba tệp này giúp quan sát đầy đủ: source chính có logic, source test
         </javac>
     </target>
 
-    <!-- 5. Sao chép resource vào classpath -->
+    <!-- 5. Copy resources onto the classpath -->
     <target name="copy-resources" depends="compile-main">
         <copy todir="${classes.dir}">
             <fileset dir="${resources.dir}"/>
         </copy>
     </target>
 
-    <!-- 6. Biên dịch test và báo lỗi khi thiếu JUnit -->
+    <!-- 6. Compile tests and fail if JUnit is missing -->
     <target name="check-test-libs">
         <available file="${lib.test.dir}/junit-4.13.2.jar"
                    property="junit.present"/>
         <available file="${lib.test.dir}/hamcrest-core-1.3.jar"
                    property="hamcrest.present"/>
         <fail unless="junit.present"
-              message="Thiếu lib/test/junit-4.13.2.jar"/>
+              message="Missing lib/test/junit-4.13.2.jar"/>
         <fail unless="hamcrest.present"
-              message="Thiếu lib/test/hamcrest-core-1.3.jar"/>
+              message="Missing lib/test/hamcrest-core-1.3.jar"/>
     </target>
 
     <target name="compile-tests"
@@ -308,7 +308,7 @@ Ba tệp này giúp quan sát đầy đủ: source chính có logic, source test
         </javac>
     </target>
 
-    <!-- 7. Chạy test. JUnitCore trả exit code khác 0 nếu test fail -->
+    <!-- 7. Run tests. JUnitCore returns non-zero exit code if tests fail -->
     <target name="test" depends="compile-tests">
         <java classname="org.junit.runner.JUnitCore"
               fork="true"
@@ -318,7 +318,7 @@ Ba tệp này giúp quan sát đầy đủ: source chính có logic, source test
         </java>
     </target>
 
-    <!-- 8. Chỉ package sau khi test đã thành công -->
+    <!-- 8. Package only after tests succeed -->
     <target name="package" depends="test">
         <mkdir dir="${dist.dir}"/>
         <jar destfile="${package.file}"
@@ -330,12 +330,12 @@ Ba tệp này giúp quan sát đầy đủ: source chính có logic, source test
         </jar>
     </target>
 
-    <!-- 9. Kiểm tra file phát hành và in checksum -->
+    <!-- 9. Verify the release file and print its checksum -->
     <target name="verify-package" depends="package">
         <available file="${package.file}"
                    property="package.exists"/>
         <fail unless="package.exists"
-              message="Chưa tạo được dist/demo-app.jar"/>
+              message="Failed to create dist/demo-app.jar"/>
         <checksum file="${package.file}"
                   algorithm="SHA-256"
                   property="package.sha256"/>
@@ -345,24 +345,24 @@ Ba tệp này giúp quan sát đầy đủ: source chính có logic, source test
 </project>
 ```
 
-Trong Ant, `<property>` thông thường là **immutable**: khi một thuộc tính đã được định nghĩa, lần khai báo sau không thay đổi nó. Thuộc tính truyền từ command line bằng `-D...` có thể được dùng để override giá trị mặc định vì được thiết lập trước phần khai báo property trong project. Trong dự án lớn nên kiểm soát rõ các thuộc tính được phép override; không giả định mọi giá trị sẽ bị gán lại như biến shell.
+In Ant, `<property>` elements are normally **immutable**: once a property is defined, subsequent declarations do not overwrite it. Properties passed on the command line with `-D...` can override default values because they are set before the project's property declarations are evaluated. In large projects, explicitly control which properties may be overridden rather than assuming values reassign like shell variables.
 
-> Ví dụ trên giả định các thư mục `src/main/java`, `src/main/resources`, `src/test/java`, `lib/main` và `lib/test` đã tồn tại. Thư mục `lib/main` có thể chứa một file giữ chỗ để được tạo trong checkout dù chưa dùng thư viện nào. Nếu dự án không có thư mục nào đó, cần điều chỉnh target/fileset tương ứng vì `<fileset dir="...">` có thể báo lỗi khi thư mục không tồn tại.
+> The example assumes `src/main/java`, `src/main/resources`, `src/test/java`, `lib/main`, and `lib/test` already exist. `lib/main` may contain a placeholder file so it exists on checkout even without libraries. If a project lacks one of these directories, adjust the corresponding target/fileset because `<fileset dir="...">` can fail when a directory is missing.
 
-### Tại sao cấu hình được tách như vậy?
+### Why Is the Configuration Separated This Way?
 
-- `compile-main` không cần JUnit và không đưa `lib/test` vào classpath compile. Phần test chỉ có vai trò test.
-- `copy-resources` phụ thuộc `compile-main` và đặt tài nguyên vào đúng lớp đầu ra sẽ được đóng gói.
-- `compile-tests` dùng cả class chính và dependency test, nhưng file `.class` test nằm riêng ở `build/test-classes`.
-- `test` có `fork="true"` để chạy test trong JVM riêng; `failonerror="true"` làm target thất bại nếu `JUnitCore` kết thúc với exit code khác 0.
-- `package` đóng gói **chỉ** `build/classes`, nên test class và JUnit JAR không vô tình lọt vào bản phát hành.
-- `verify-package` đọc file đã tạo và in SHA-256 để ghi nhận bằng chứng về sản phẩm. Hai lần build cho checksum khác nhau vẫn cần xem metadata JAR trước khi kết luận logic chương trình khác.
+- `compile-main` does not need JUnit and excludes `lib/test` from its compilation classpath. Tests stay strictly in a test role.
+- `copy-resources` depends on `compile-main` and places resources directly into the output classes directory to be packaged.
+- `compile-tests` uses both main classes and test dependencies, keeping test `.class` files isolated in `build/test-classes`.
+- `test` uses `fork="true"` to run tests in a separate JVM; `failonerror="true"` fails the target if `JUnitCore` exits non-zero.
+- `package` archives **only** `build/classes`, preventing test classes and JUnit JARs from leaking into the release artifact.
+- `verify-package` checks the generated file and prints its SHA-256 digest as artifact evidence. If two builds yield different checksums, still inspect JAR metadata before concluding program logic changed.
 
-Ví dụ chọn **JUnit 4** và một test class cố định để giải thích cách nối giai đoạn. Với dự án thực có hàng chục/hàng nghìn test hoặc đang dùng **JUnit 5**, phải cấu hình bộ chạy tương ứng (chẳng hạn `junitlauncher` với các thư viện JUnit Platform đúng phiên bản) và cơ chế khám phá test phù hợp; không tự thay JUnit 5 bằng JUnit 4 khi di chuyển build.
+The example selects **JUnit 4** and a single fixed test class to illustrate stage wiring. For real projects with dozens or thousands of tests, or projects using **JUnit 5**, configure the appropriate runner (such as `junitlauncher` with matching JUnit Platform libraries) and proper test discovery; never downgrade JUnit 5 to JUnit 4 during a build migration.
 
-## 6. Giai đoạn 1: chuyển biên dịch và đo mức tương đương
+## 6. Stage 1: Migrate Compilation and Measure Equivalence
 
-Lúc đầu, chưa cần cho Ant tạo JAR chính thức. Trước tiên thực thi:
+Initially, Ant does not need to build the official JAR yet. First run:
 
 ```bash
 ant -version
@@ -370,7 +370,7 @@ java -version
 ant clean compile-main
 ```
 
-Sau đó quan sát thư mục:
+Then inspect the directory:
 
 ```text
 build/
@@ -380,61 +380,61 @@ build/
 └── test-classes/
 ```
 
-`prepare` tạo `test-classes` nhưng `compile-main` chưa biên dịch test. Đây là kết quả đúng với thứ tự target.
+`prepare` creates `test-classes`, while `compile-main` does not compile tests yet. This matches the target ordering.
 
-### 6.1. Giữ nguyên compiler contract
+### 6.1. Preserve the Compiler Contract
 
-Khi chuyển từ build cũ, ít nhất cần đối chiếu:
+When migrating from a legacy build, verify at least:
 
-| Nội dung | Câu hỏi cần trả lời |
+| Aspect | Questions to Answer |
 | --- | --- |
-| JDK | Ant và build cũ đang dùng cùng JDK/compiler hay không? |
-| Java release | Tệp `.class` có tương thích Java runtime đích không? |
-| Encoding | Compiler có đọc source UTF-8 đúng như build cũ không? |
-| Classpath | Có lấy đúng dependency compile, không trộn thư viện test vào production không? |
-| Annotation processor | Có chạy đúng processor, đúng version và tạo đúng generated source không? |
-| Source include/exclude | Có biên dịch đủ lớp, không kéo thêm file không thuộc module không? |
-| Debug/lint flags | `debug` và các tham số compiler quan trọng có được giữ lại không? |
-| Incremental behavior | Lượt build sạch có giống mong đợi không? Tệp .class cũ có che giấu lỗi không? |
+| JDK | Do Ant and the legacy build use the same JDK/compiler? |
+| Java release | Are `.class` files compatible with the target Java runtime? |
+| Encoding | Does the compiler read UTF-8 sources identically to the legacy build? |
+| Classpath | Are the right compile dependencies pulled without mixing test libraries into production? |
+| Annotation processors | Do the right processors and versions run and produce expected generated sources? |
+| Source includes/excludes | Are all required classes compiled without pulling in files from outside the module? |
+| Debug/lint flags | Are `debug` and important compiler flags preserved? |
+| Incremental behavior | Does a clean build behave as expected? Could stale `.class` files mask errors? |
 
-Ở ví dụ, `release="17"` yêu cầu JDK hỗ trợ tham số `--release 17`. Khác với chỉ gán `target="17"`, tham số `--release` còn kiểm soát tập API chuẩn của Java ở phiên bản đích. Nếu ứng dụng cần Java 11, hãy kiểm tra source/dependency và thay giá trị release tương ứng thay vì mặc định giữ 17.
+In the example, `release="17"` requires a JDK supporting `--release 17`. Unlike setting `target="17"` alone, `--release` also restricts standard Java APIs to the target version. If an app targets Java 11, check sources/dependencies and adjust `release` accordingly rather than keeping 17 by default.
 
-### 6.2. So sánh đầu ra compile đúng cách
+### 6.2. Compare Compilation Outputs Properly
 
-Nếu hai build tạo các lớp tương ứng, có thể đối chiếu:
+If both builds compile the same classes, compare:
 
-- Danh sách đường dẫn `.class` tương đối trong hai cây đầu ra.
-- Phiên bản class file và chữ ký public qua `javap -verbose` hoặc API diff.
-- Nội dung bytecode khi cùng compiler/flags và đã chuẩn hóa những khác biệt có thể ảnh hưởng.
-- Một smoke test đơn giản gọi entry point mà ứng dụng dự kiến cung cấp.
+- Relative `.class` file path lists in both output trees.
+- Class file versions and public signatures via `javap -verbose` or an API diff tool.
+- Bytecode content when using the same compiler/flags after normalizing benign differences.
+- A simple smoke test calling the entry point expected by consumers.
 
-Ví dụ:
+Example:
 
 ```bash
 javap -classpath build/classes -verbose example.Greeter
 ```
 
-Với bản build cũ, thay `build/classes` bằng đúng thư mục compile của build đó. Các giá trị constant pool, debug path, thứ tự sinh và annotation có thể khác khi toolchain khác nhau. Vì vậy **khác checksum của `.class`** là tín hiệu để điều tra, không đồng nghĩa mọi hành vi đều sai; ngược lại, chỉ cùng tên file cũng chưa đủ.
+For the legacy build, replace `build/classes` with that build's compile output directory. Constant pool layout, debug paths, generation order, and annotations may vary across toolchains. Hence **differing `.class` checksums** are a signal to investigate rather than proof that behavior is broken; conversely, matching filenames alone are not enough.
 
-### 6.3. Di chuyển code generation trước hay sau compile?
+### 6.3. Migrate Code Generation Before or After Compilation?
 
-Nếu build cũ chạy generator (ví dụ tạo Java từ schema/OpenAPI/ANTLR) trước khi compile, đồ thị Ant phải thể hiện thứ tự:
+If the legacy build runs generators (such as generating Java from schemas/OpenAPI/ANTLR) before compilation, the Ant graph must express that order:
 
 ```text
 generate-sources --> compile-main --> copy-resources
 ```
 
-Nguồn generate nên nằm ở thư mục riêng như `build/generated-sources`, không ghi đè source do lập trình viên quản lý. Khi chuyển, cần so sánh cả mã generate và tool/version của generator; nếu bỏ qua, Ant có thể compile từ mã cũ đã nằm sẵn trên máy.
+Generated sources should go into a separate directory like `build/generated-sources` rather than overwriting developer-managed sources. During migration, compare both the generated code and the generator tool/version; otherwise Ant might silently compile leftover generated files already sitting on disk.
 
-## 7. Giai đoạn 2: chuyển kiểm thử, giữ nguyên quy tắc thất bại
+## 7. Stage 2: Migrate Testing While Preserving Failure Rules
 
-Sau khi compile chính đạt tiêu chí, thêm bước:
+Once main compilation meets criteria, add:
 
 ```bash
 ant clean test
 ```
 
-Với ví dụ, Ant sẽ tự chạy:
+In this example, Ant automatically executes:
 
 ```text
 prepare
@@ -445,7 +445,7 @@ prepare
   -> test
 ```
 
-Thông thường JUnit 4 `JUnitCore` in thông tin chạy test, ví dụ dạng:
+Typically JUnit 4 `JUnitCore` prints test run output resembling:
 
 ```text
 JUnit version 4.13.2
@@ -454,33 +454,33 @@ Time: ...
 OK (1 test)
 ```
 
-Đó là **ví dụ hình thức output**; thời gian và thông điệp cụ thể có thể khác theo môi trường. Quan trọng hơn là có test được chạy thực sự và exit code bằng 0 khi pass.
+That is an **illustrative output format**; timings and exact messages vary by environment. What matters is that tests actually execute and exit `0` only on pass.
 
-### 7.1. Kiểm tra trường hợp thất bại có chặn build không
+### 7.1. Verify That Failures Block the Build
 
-Cố tình đổi expected value trong `GreeterTest` thành một giá trị không đúng, rồi chạy:
+Intentionally change the expected value in `GreeterTest` to an incorrect value and re-run:
 
 ```bash
 ant clean test
 ```
 
-Khi `JUnitCore` trả exit code khác 0, `<java failonerror="true">` khiến target `test` thất bại. Vì `package` phụ thuộc `test`, lệnh `ant package` cũng phải thất bại trước khi đóng gói. Không nên đặt `failonerror="false"` chỉ để CI có trạng thái xanh.
+When `JUnitCore` exits non-zero, `<java failonerror="true">` fails the `test` target. Because `package` depends on `test`, `ant package` must also fail before packaging. Never set `failonerror="false"` just to turn CI green.
 
-Đừng xem test compile thành công là test pass. Bước `compile-tests` chỉ xác nhận test source biên dịch được; **`test` mới thực thi test** và cần có bằng chứng về số test, kết quả và lỗi.
+Never equate successful test compilation with passing tests. `compile-tests` only verifies that test sources compile; **`test` actually executes them** and requires evidence of test counts, outcomes, and failures.
 
-### 7.2. Giữ đủ test suite
+### 7.2. Preserve the Full Test Suite
 
-Ví dụ `<arg value="example.GreeterTest"/>` chạy một class cụ thể. Khi chuyển dự án thực:
+The example `<arg value="example.GreeterTest"/>` runs one specific class. In a real migration:
 
-- Liệt kê test suite cũ, nhóm unit/integration và quy tắc chọn test.
-- Chuyển cơ chế discovery/filter phù hợp; không chỉ chạy một test class minh họa.
-- Với JUnit 4, có thể cân nhắc task `<junit>` của Ant với `<batchtest>`, nhưng cần các optional Ant JUnit task/library phù hợp.
-- Với JUnit 5, dùng `<junitlauncher>` hoặc bộ chạy JUnit Platform phù hợp và đúng dependency; không thay tên task tùy tiện.
-- Kiểm soát biến môi trường, working directory, database test, timezone và test data.
-- Giữ cơ chế test report mà CI cần (ví dụ XML JUnit report) để giao diện CI vẫn hiển thị số lượng pass/fail.
-- Đảm bảo build fail khi không chạy được test bắt buộc; đặc biệt cần phát hiện “0 test được phát hiện” nếu dự án yêu cầu suite không rỗng.
+- Inventory legacy test suites, unit/integration groupings, and test-selection rules.
+- Migrate appropriate discovery/filtering mechanisms instead of running only one illustrative test class.
+- For JUnit 4, consider Ant's `<junit>` task with `<batchtest>`, provided the necessary optional Ant JUnit tasks/libraries are present.
+- For JUnit 5, use `<junitlauncher>` or an appropriate JUnit Platform runner with matching dependencies; do not swap task names arbitrarily.
+- Control environment variables, working directory, test databases, timezones, and test fixtures.
+- Preserve test report formats needed by CI (such as JUnit XML reports) so CI dashboards continue displaying pass/fail counts.
+- Ensure the build fails if mandatory tests cannot run; specifically catch "0 tests discovered" when a non-empty suite is required.
 
-**Ví dụ mở rộng JUnit 4 bằng Ant optional task** (chỉ dùng khi Ant có `ant-junit.jar` và các thư viện JUnit cần thiết):
+**Optional JUnit 4 Ant task expansion example** (use only when Ant has `ant-junit.jar` and required JUnit libraries):
 
 ```xml
 <target name="test-batch" depends="compile-tests">
@@ -501,43 +501,43 @@ Ví dụ `<arg value="example.GreeterTest"/>` chạy một class cụ thể. Khi
 </target>
 ```
 
-Trong code thật, bổ sung quy tắc kiểm soát test count khi suite có thể rỗng; Ant task tùy phiên bản có thể xử lý khác nhau khi không tìm thấy class test. Đây là một hướng mở rộng, **không phải** target đang được gọi bởi `package` trong `build.xml` mẫu. Nếu chuyển sang `test-batch`, cần thay dependency và loại bỏ đường chạy test không còn dùng.
+In production builds, add a check enforcing non-zero test counts when an empty suite is invalid; Ant tasks across versions vary in handling zero matching test classes. This is an expansion option, **not** a target called by `package` in the sample `build.xml`. If switching to `test-batch`, update dependencies and remove the obsolete test path.
 
-### 7.3. Không gộp unit test với integration test nếu cần điều kiện khác nhau
+### 7.3. Do Not Merge Unit Tests and Integration Tests If Conditions Differ
 
-Một dự án có test cần database hoặc dịch vụ ngoài nên tách target:
+A project with tests requiring databases or external services should separate targets:
 
 ```xml
 <target name="unit-test" depends="compile-tests">
-    <!-- Chạy test không yêu cầu dịch vụ ngoài -->
+    <!-- Run tests that require no external services -->
 </target>
 
 <target name="integration-test" depends="unit-test">
-    <!-- Chuẩn bị cấu hình test, chạy suite integration -->
+    <!-- Prepare test configuration, run integration suite -->
 </target>
 
 <target name="release-gate" depends="integration-test">
-    <!-- Chỉ được phát hành nếu mọi kiểm tra bắt buộc đã pass -->
+    <!-- Release only if all mandatory checks pass -->
 </target>
 ```
 
-Code trên là **đồ thị thiết kế**, các phần `<!-- ... -->` chưa phải lệnh chạy test thực. Trong quá trình chuyển đổi, phải triển khai runner thật, exit code và report rồi mới coi target là gate chất lượng. Một target Ant chỉ có `echo` vẫn có thể báo `BUILD SUCCESSFUL` dù không thực hiện kiểm thử nào.
+The snippet above is a **design graph**; the `<!-- ... -->` comments are not working test commands. During migration, implement real runners, exit codes, and reports before treating a target as a quality gate. An Ant target containing only `echo` still reports `BUILD SUCCESSFUL` despite executing zero tests.
 
-## 8. Giai đoạn 3: chuyển đóng gói và bảo toàn hợp đồng phát hành
+## 8. Stage 3: Migrate Packaging and Preserve the Release Contract
 
-Khi compiler và test đã đạt đường chuẩn, chạy:
+Once compiler and tests meet the baseline, run:
 
 ```bash
 ant clean package
 ```
 
-Với ví dụ, file xuất bản là `dist/demo-app.jar`. Mở nội dung:
+In the example, the output file is `dist/demo-app.jar`. Inspect its contents:
 
 ```bash
 jar tf dist/demo-app.jar
 ```
 
-Danh sách entry đáng mong đợi gồm:
+Expected entries include:
 
 ```text
 META-INF/
@@ -547,45 +547,45 @@ example/Greeter.class
 application.properties
 ```
 
-Thứ tự hiển thị có thể khác; cần quan tâm tới **tập entry thực tế** và đường dẫn tương đối. Test class `example/GreeterTest.class` và JUnit JAR không nên xuất hiện trong JAR production.
+Display order may vary; focus on the **actual entry set** and relative paths. `example/GreeterTest.class` and JUnit JARs must not appear in the production JAR.
 
-Thử chạy:
+Test running it:
 
 ```bash
 java -jar dist/demo-app.jar
 ```
 
-Kết quả của mã `Greeter` với tham số mặc định:
+Output of `Greeter` with default arguments:
 
 ```text
 Xin chào, Ant
 ```
 
-Nếu `java -jar` báo không tìm được main class, kiểm tra `META-INF/MANIFEST.MF`, tên package, `Main-Class` và sự có mặt của class. Nếu chương trình cần dependency bên ngoài, một JAR chứa riêng class của project **không** tự mang theo tất cả thư viện runtime; phải đóng gói hoặc phân phối dependency theo đúng contract của build cũ.
+If `java -jar` reports that the main class cannot be found, inspect `META-INF/MANIFEST.MF`, package name, `Main-Class`, and whether the class is present. If the program requires external dependencies, a JAR containing only project classes **does not** bundle runtime libraries automatically; package or distribute dependencies according to the legacy build contract.
 
-### 8.1. So sánh package qua bảng hợp đồng
+### 8.1. Compare Packages Using a Contract Table
 
-| Thành phần | Cách kiểm tra | Rủi ro nếu bỏ sót |
+| Component | How to Verify | Risk If Missed |
 | --- | --- | --- |
-| Tên và vị trí artifact | `dist/demo-app.jar` hay đường dẫn CI được công bố | Job upload/deploy lấy nhầm file hoặc không tìm thấy. |
-| Main-Class | Nội dung `META-INF/MANIFEST.MF`, `java -jar` | JAR không khởi động theo cách cũ. |
-| Lớp production | `jar tf` và smoke test | Thiếu lớp ở runtime. |
-| Resources | Liệt kê entry và kiểm tra `getResource`/logic đọc file | Chương trình chạy nhưng thiếu cấu hình/template. |
-| Test classes | Bảo đảm không nằm trong production JAR | Tăng dung lượng, lộ dữ liệu test, rối classpath. |
-| Dependencies | JAR ngoài đi kèm, classpath, manifest `Class-Path` hoặc fat-JAR | `NoClassDefFoundError` khi chạy ở máy sạch. |
-| File permission/script | ZIP/tar distribution khi có script khởi động | Bản cài đặt không chạy trên môi trường đích. |
-| Archive metadata | Timestamp, thứ tự entry, mã hóa tên, manifest | Thay đổi checksum, ảnh hưởng yêu cầu tái lập byte. |
+| Artifact name and location | `dist/demo-app.jar` or published CI path | Upload/deploy jobs grab the wrong file or fail to find it. |
+| Main-Class | Contents of `META-INF/MANIFEST.MF`, `java -jar` | JAR fails to launch as before. |
+| Production classes | `jar tf` and smoke test | Missing classes at runtime. |
+| Resources | List entries and test `getResource`/file-reading logic | Program runs but lacks config/templates. |
+| Test classes | Verify absence from production JAR | Bloated artifact, leaked test fixtures, polluted classpath. |
+| Dependencies | Accompanying external JARs, classpath, manifest `Class-Path`, or fat JAR | `NoClassDefFoundError` on a clean machine. |
+| File permissions/scripts | ZIP/tar distributions containing startup scripts | Installed bundle fails to execute in the target environment. |
+| Archive metadata | Timestamps, entry order, filename encoding, manifest | Alters checksums and breaks byte-reproducibility requirements. |
 
-### 8.2. Nếu sản phẩm cũ là WAR, ZIP hoặc bộ phân phối nhiều file
+### 8.2. When the Legacy Artifact Is a WAR, ZIP, or Multi-File Distribution
 
-Không thay mọi sản phẩm bằng `<jar>` chỉ vì Ant có task đó. Hãy chọn task tương ứng với loại sản phẩm cần bảo toàn:
+Do not replace every artifact with `<jar>` merely because Ant has that task. Choose the task matching the artifact contract to preserve:
 
-- `<jar>`: đóng gói Java archive.
-- `<war>`: tạo web archive với layout và `WEB-INF` cần thiết.
-- `<zip>`: phân phối nhiều tệp, ví dụ scripts, config và JAR.
-- `<copy>`, `<move>` hoặc mapping file: giữ layout thư mục phát hành.
+- `<jar>`: package a Java archive.
+- `<war>`: build a web archive with the required layout and `WEB-INF`.
+- `<zip>`: distribute multiple files such as scripts, configs, and JARs.
+- `<copy>`, `<move>`, or file mappers: preserve release directory layouts.
 
-Ví dụ distribution ZIP:
+Distribution ZIP example:
 
 ```xml
 <target name="package-distribution" depends="package">
@@ -602,80 +602,80 @@ Ví dụ distribution ZIP:
 </target>
 ```
 
-Đoạn này giả định thư mục `distribution/` tồn tại và chỉ chứa các tài nguyên được phép đưa vào phát hành. Nó bổ sung một sản phẩm ZIP, không làm JAR tự chứa dependency. Nếu build cũ phân phối lib runtime ngoài JAR, cần thiết kế thêm bước copy đúng những lib đó; không copy toàn bộ thư viện test vào bundle.
+This snippet assumes `distribution/` exists and contains only releasable resources. It adds a ZIP product without making the JAR self-contained. If the legacy build ships runtime libraries outside the JAR, add a copy step for exactly those runtime libraries—never copy test libraries into the bundle.
 
-### 8.3. Vì sao chỉ so sánh hash của JAR chưa đủ?
+### 8.3. Why Comparing Only JAR Hashes Is Insufficient
 
-Giả sử Ant và công cụ cũ tạo JAR có cùng các file logic bên trong nhưng timestamp của entry khác nhau. Hash của hai JAR có thể khác dù nội dung sau giải nén giống nhau. Khi đối chiếu:
+Suppose Ant and the legacy tool produce JARs with identical logical files but differing entry timestamps. Their archive hashes will differ even though unpacked contents match. When comparing:
 
-1. So sánh **tập đường dẫn** và loại archive.
-2. So sánh kích thước và SHA-256 của toàn file archive để biết có khác byte hay không.
-3. Nếu khác, giải nén hai archive vào thư mục riêng và so sánh **tên + checksum từng entry**.
-4. Nếu entry có cùng byte, kiểm tra metadata ZIP/JAR và quy trình đóng gói.
-5. Chạy smoke test với đúng command/runtime triển khai thực tế.
+1. Compare the **path set** and archive type.
+2. Compare file sizes and whole-file SHA-256 hashes to see if bytes differ.
+3. If they differ, unpack both archives into separate directories and compare **entry names + per-entry checksums**.
+4. If entries are byte-identical, inspect ZIP/JAR metadata and packaging steps.
+5. Run smoke tests using the actual deployment command and runtime.
 
-Ngược lại, checksum toàn JAR bằng nhau là bằng chứng mạnh về byte giống nhau của **JAR đó**, nhưng không chứng minh cả bộ distribution, tập dependency ngoài hoặc hành vi trong mọi môi trường đều giống.
+Conversely, matching whole-JAR checksums strongly proves identical bytes for **that JAR**, but does not prove the entire distribution bundle, external dependencies, or behavior across all environments match.
 
-## 9. Di chuyển CI theo từng cổng kiểm tra
+## 9. Migrating CI Through Staged Gates
 
-Để tránh tác động tới quá trình phát hành hiện hữu, nên coi đường Ant mới là một nhánh **shadow validation** trong giai đoạn đầu: nó build và kiểm tra, nhưng **chưa phát hành** sản phẩm.
+To avoid disrupting existing releases, treat the new Ant path initially as a **shadow validation** branch: it builds and verifies, but **does not publish** artifacts.
 
-### Giai đoạn A — Chạy compile Ant cạnh build cũ
+### Phase A — Run Ant Compilation Alongside the Legacy Build
 
 ```text
 CI:
-  legacy build ------------> vẫn là đường chính
+  legacy build ------------> remains the primary path
        |
        +-- ant clean compile-main
                |
-               +-- đối chiếu file/class/compiler flags
+               +-- compare files/classes/compiler flags
 ```
 
-Giai đoạn này nhằm tìm lỗi compiler/classpath trước khi xét tới test và package. Nếu Ant compile fail, job đối chiếu fail hoặc ghi nhận lỗi tùy chính sách thử nghiệm; vẫn giữ nguyên đường phát hành cũ.
+This phase catches compiler/classpath mismatches before tackling tests and packaging. If Ant compilation fails, fail or report the comparison job according to trial policy while keeping the legacy release path intact.
 
-### Giai đoạn B — Thêm test
+### Phase B — Add Tests
 
 ```text
 CI:
-  legacy build + tests ----> đường chính
+  legacy build + tests ----> primary path
        |
        +-- ant clean test
                |
-               +-- so sánh test list, số test, exit code, report
+               +-- compare test list, test count, exit code, reports
 ```
 
-Chỉ chuyển test gate khi Ant chạy **đủ** test bắt buộc. Cùng tổng số test vẫn chưa chứng minh cùng bộ test; nên đối chiếu tên test/class khi có thể.
+Switch the test gate only when Ant runs **all** mandatory tests. Matching total test counts alone does not prove the same tests ran; compare test/class names whenever possible.
 
-### Giai đoạn C — Thêm package
+### Phase C — Add Packaging
 
 ```text
 CI:
-  legacy package ----------> artifact được phát hành
+  legacy package ----------> published artifact
        |
        +-- ant clean verify-package
                |
                +-- jar tf + manifest + runtime smoke test
-               +-- đối chiếu distribution contents
+               +-- compare distribution contents
 ```
 
-Trong giai đoạn này, lưu artifact Ant với tên tách biệt (ví dụ artifact CI `ant-candidate`) và giữ artifact legacy có tên riêng. Không đưa cả hai vào một đường upload/release dùng chung nếu hệ thống triển khai không phân biệt phiên bản.
+During this phase, store Ant artifacts under a separate name (such as CI artifact `ant-candidate`) and keep legacy artifacts distinctly named. Never feed both into a shared upload/release destination if the deployment system cannot distinguish builds.
 
-### Giai đoạn D — Chuyển Ant thành đường chính
+### Phase D — Promote Ant to the Primary Path
 
-Khi các tiêu chí đã đạt, sửa pipeline để:
+Once criteria are met, update the pipeline to:
 
-1. Checkout cùng nguồn đã kiểm soát.
-2. Chuẩn bị đúng JDK, Ant và dependency.
-3. Gọi `ant -noinput clean verify-package`.
-4. Chạy các gate kiểm thử cần thiết và smoke test.
-5. Upload **chỉ sản phẩm Ant đã được xác minh** làm artifact phát hành.
-6. Giữ đường rollback được mô tả rõ ràng cho đến khi đủ tự tin loại bỏ pipeline cũ.
+1. Check out the same controlled source revision.
+2. Provision the exact JDK, Ant, and dependencies.
+3. Run `ant -noinput clean verify-package`.
+4. Run required test gates and smoke tests.
+5. Upload **only the verified Ant artifact** as the release artifact.
+6. Maintain a clearly documented rollback path until confident enough to retire the legacy pipeline.
 
-**Tránh tình huống hai build cùng deploy.** Trong thời gian song song, chỉ một pipeline có quyền publish/deploy production. Bản Ant nên chỉ dùng trong job kiểm tra hoặc artifact review cho đến khi có quyết định chuyển chính thức.
+**Avoid having two builds deploy simultaneously.** During parallel runs, only one pipeline may publish/deploy to production. Keep the Ant pipeline limited to verification or candidate artifact review until formal cutover.
 
-### Một job CI mẫu
+### A Sample CI Job
 
-Đây là ví dụ GitHub Actions đơn giản cho dự án thực hành:
+Here is a simple GitHub Actions example for the hands-on project:
 
 ```yaml
 name: Verify Ant build
@@ -720,19 +720,19 @@ jobs:
           if-no-files-found: error
 ```
 
-Workflow minh họa này **chưa tự chuẩn bị** hai JAR JUnit cần thiết; dự án phải có chúng qua checkout hoặc một bước resolve dependency đáng tin cậy trước khi chạy Ant. Bản cài Ant bằng `apt-get` cũng có thể thay đổi version theo kho phân phối. Khi chuyển CI production, nên quản lý phiên bản Ant/JDK/dependency chặt chẽ hơn, và bổ sung các test, report, secret/sandbox theo yêu cầu hệ thống.
+This illustrative workflow **does not provision** the two required JUnit JARs on its own; the project must supply them via checkout or a trusted dependency-resolution step prior to running Ant. Installing Ant via `apt-get` can also vary in version with distribution repositories. For production CI, pin Ant/JDK/dependency versions more tightly and add tests, reporting, and secret/sandbox controls per system requirements.
 
-Việc GitHub Actions hoặc runner khác upload được file chỉ chứng minh file tồn tại tại đường dẫn được chỉ định. Mỗi lần phát hành cần gắn artifact với commit, kết quả test và quy trình xác minh của chính build đó.
+The fact that GitHub Actions or another runner successfully uploads a file proves only that a file existed at that path. Every release must tie the artifact to the commit, test results, and verification run of that exact build.
 
-## 10. Tách cấu hình theo môi trường mà không làm sai thứ tự stage
+## 10. Separating Environment Config Without Breaking Stage Order
 
-Một build di chuyển thường có cấu hình khác nhau cho local, CI và release. Có thể truyền property qua `-D`:
+A migrated build often needs different settings for local, CI, and release runs. Properties can be passed via `-D`:
 
 ```bash
 ant "-Ddist.dir=out/ant-candidate" clean verify-package
 ```
 
-Tuy nhiên, trong `build.xml` mẫu, `package.file` được khai báo bằng `location="dist/demo-app.jar"` độc lập với `dist.dir`. Vì vậy nếu muốn override thư mục đầu ra, cần viết lại thuộc tính để liên hệ đúng với `dist.dir`:
+However, in the sample `build.xml`, `package.file` was declared with `location="dist/demo-app.jar"` independently of `dist.dir`. Therefore, to allow overriding the output directory, rewrite the property in terms of `dist.dir`:
 
 ```xml
 <property name="dist.dir" location="dist"/>
@@ -740,180 +740,180 @@ Tuy nhiên, trong `build.xml` mẫu, `package.file` được khai báo bằng `l
           location="${dist.dir}/demo-app.jar"/>
 ```
 
-Khi đó, nếu `dist.dir` được thiết lập từ dòng lệnh trước khi file được parse, `package.file` sẽ được tính dựa trên giá trị đã override. Cần kiểm tra cả target `clean`: nó sẽ xóa thư mục mà `dist.dir` trỏ tới. Không truyền một đường dẫn hệ thống hoặc thư mục chứa dữ liệu khác cho thuộc tính này rồi chạy `clean`.
+Then, if `dist.dir` is set from the command line before the file is parsed, `package.file` resolves relative to the overridden value. Also check the `clean` target: it deletes whatever directory `dist.dir` points to. Never pass a system path or a directory holding unrelated data to this property and run `clean`.
 
-### Đặc điểm Ant: property được mở rộng theo thời điểm sử dụng
+### Ant Trait: Properties Expand When Evaluated
 
-Ant không phải hệ thống biến shell. Nhiều property có semantics “set once”; một số giá trị được mở rộng ngay khi được khai báo và không tự cập nhật nếu property khác thay đổi sau đó. Khi chuyển build, định nghĩa thứ tự property rõ ràng và tránh dựa vào phép gán lại để thay đổi môi trường trong cùng một process Ant.
+Ant is not a shell variable system. Many properties have "set once" semantics; values expand when declared and do not automatically recompute if another property changes later. During migration, define property order clearly and avoid relying on reassignment to mutate environment state within a single Ant process.
 
-Với dependency, cấu hình nhánh/module cũng cần được đưa vào classpath một cách có kiểm soát. Đừng chuyển mọi thuộc tính build cũ thành `-D...` một cách máy móc mà không xác định ai là nguồn chân lý của giá trị đó.
+For dependencies, branch/module configs must also enter the classpath in a controlled manner. Do not mechanically turn every legacy build attribute into `-D...` without identifying the authoritative source of truth for each value.
 
-## 11. Kiểm soát thay đổi để tránh build “xanh giả”
+## 11. Change Controls to Avoid "False Green" Builds
 
-Có một số lỗi có thể khiến CI báo thành công nhưng pipeline Ant chưa đạt chất lượng:
+Several mistakes can make CI report success while the Ant pipeline falls short on quality:
 
-| Lỗi thiết kế | Hậu quả | Cách phát hiện/chỉnh |
+| Design Flaw | Consequence | Detection / Fix |
 | --- | --- | --- |
-| `package` không phụ thuộc `test` trong đường release | Build lỗi test vẫn đóng gói | Đặt gate test trên đường phát hành, kiểm tra tình huống cố ý làm test fail. |
-| Test target chỉ compile source test | Không có test nào được chạy | Có test runner thật, kiểm tra số test và exit code. |
-| Test runner báo fail nhưng Ant bỏ qua | CI xanh sai | `failonerror="true"` hoặc `haltonfailure/haltonerror` phù hợp. |
-| Ant lấy lại `build/classes` cũ | Source thiếu vẫn có `.class` | Chạy clean build từ checkout sạch trong CI. |
-| Thư mục source test lọt vào JAR | Sản phẩm phát hành thừa nội dung | Tách classes/test-classes và kiểm tra `jar tf`. |
-| Sao chép thiếu resources | Chương trình runtime thiếu config | So sánh entry và chạy smoke test đọc tài nguyên. |
-| Dependency test lọt vào runtime | Tăng kích thước/lỗi license/bảo mật | Tách classpath main, test và runtime. |
-| Công cụ cũ và Ant cùng ghi một thư mục | Kết quả đối chiếu bị ghi đè | Tách output, chỉ một pipeline có quyền publish. |
-| Dùng phiên bản dependency động | Cùng source tạo đầu ra khác nhau | Khóa phiên bản và nội dung, kiểm tra tập resolved dependency. |
-| Chỉ so sánh build success | Bỏ qua khác biệt API, manifest, bộ test | Có tiêu chí đo được cho từng giai đoạn. |
-| Xóa đường build cũ quá sớm | Không thể rollback khi gặp lỗi sản xuất | Hoàn thành tiêu chí và thủ tục chuyển/rollback trước. |
+| `package` does not depend on `test` on the release path | Builds with failing tests still package | Place a test gate on the release path; test with deliberate test failures. |
+| Test target only compiles test sources | Zero tests actually execute | Use a real test runner; verify test counts and exit codes. |
+| Test runner fails yet Ant ignores it | False green CI | Configure `failonerror="true"` or `haltonfailure/haltonerror`. |
+| Ant reuses stale `build/classes` | Missing sources still leave `.class` files behind | Run clean builds from a fresh checkout in CI. |
+| Test source directory leaks into JAR | Release artifact contains unwanted content | Separate classes/test-classes and inspect with `jar tf`. |
+| Missing resource copy | Runtime fails missing configs | Compare entries and run smoke tests that read resources. |
+| Test dependencies leak into runtime | Bloated size, license/security risks | Separate main, test, and runtime classpaths. |
+| Legacy tool and Ant write to the same directory | Comparison outputs overwrite each other | Isolate outputs; grant publish rights to only one pipeline. |
+| Dynamic dependency versions | Identical sources produce different outputs | Pin versions and contents; inspect resolved dependencies. |
+| Comparing only build success | Misses API, manifest, and test-suite differences | Define measurable criteria for every stage. |
+| Removing the legacy build path too early | Cannot roll back on production issues | Complete acceptance criteria and cutover/rollback procedures first. |
 
-Một phép kiểm tra nên thực hiện trong quá trình chuyển đổi là tạo lỗi có chủ đích ở từng stage, ví dụ lỗi cú pháp Java, một assertion fail, và cấu hình archive sai. Pipeline cần dừng đúng giai đoạn, không che lỗi bằng `onerror="continue"`, `failonerror="false"` hoặc echo thành công.
+A valuable check during migration is deliberate fault injection at each stage—for example, a Java syntax error, a failing assertion, and a broken archive configuration. The pipeline must halt at the appropriate stage rather than masking errors with `onerror="continue"`, `failonerror="false"`, or fake success echoes.
 
-## 12. Quản lý dependency trong lúc chuyển đổi
+## 12. Managing Dependencies During Migration
 
-Ant lõi không tự phân giải dependency Maven theo tọa độ `groupId:artifactId:version`. Tệp `build.xml` mẫu giả định JAR đã có trong `lib/`. Khi chuyển từ Maven hoặc Gradle, bỏ qua cơ chế resolve của công cụ cũ có thể làm build Ant dùng nhầm JAR.
+Core Ant does not natively resolve Maven dependencies by `groupId:artifactId:version`. The sample `build.xml` assumes JARs are already in `lib/`. When migrating from Maven or Gradle, overlooking the old tool's dependency resolution can cause Ant to use the wrong JARs.
 
-Các lựa chọn phổ biến:
+Common options:
 
-- **Giữ thư viện JAR đã pin:** phù hợp ví dụ nhỏ, nhưng phải quản lý checksum, license và nguồn gốc.
-- **Dùng Apache Ivy:** khai báo dependency và resolver riêng, thực hiện resolve/retrieve trước compile/test.
-- **Dùng artifact repository/mirror quản lý:** CI lấy dependency đã duyệt theo checksum từ nguồn tin cậy.
-- **Tách migration thành giai đoạn phụ thuộc:** trước mắt chuyển compile/test/package với tập JAR cố định, sau đó mới đổi cơ chế download nếu dự án cho phép.
+- **Keep pinned JARs:** suitable for small examples, but requires managing checksums, licenses, and provenance.
+- **Use Apache Ivy:** declare dependencies and resolvers explicitly, running resolve/retrieve before compile/test.
+- **Use a managed artifact repository/mirror:** CI fetches checksum-verified dependencies from a trusted source.
+- **Stage dependency migration separately:** first migrate compile/test/package with a fixed JAR set, then switch download mechanics if project policy permits.
 
-Khi so sánh, nên ghi nhận **toàn bộ cây dependency thực tế**, không chỉ dependency khai báo trực tiếp. Một thay đổi transitive dependency hoặc classpath order có thể làm test kết quả khác dù source giữ nguyên.
+When comparing, record **the entire resolved dependency tree**, not just direct dependencies. A change in transitive dependencies or classpath order can alter test outcomes even with unchanged sources.
 
-### Classpath compile, test và runtime không giống nhau
+### Compile, Test, and Runtime Classpaths Are Not Identical
 
 ```text
 compile-main:
-    production dependency
+    production dependencies
 
 compile-tests:
-    production classes + test classes + test dependency
+    production classes + test classes + test dependencies
 
 test runtime:
-    production classes + test classes + test dependency
+    production classes + test classes + test dependencies
 
 production runtime:
-    production classes + runtime dependency cần thiết
+    production classes + required runtime dependencies
 ```
 
-Ví dụ dự án không dùng thư viện ngoài trong `Greeter` nên JAR có thể chạy trực tiếp bằng `java -jar`. Trong ứng dụng thật, Ant cần xử lý lib runtime theo đúng loại distribution đã chọn. **Không** lấy nguyên classpath test để làm classpath phát hành.
+In this example, `Greeter` uses no external libraries, so the JAR runs directly via `java -jar`. In real applications, Ant must handle runtime libraries according to the chosen distribution format. **Never** copy the test classpath wholesale as the release runtime classpath.
 
-## 13. Đối chiếu kết quả giữa build cũ và Ant
+## 13. Comparing Results Between Legacy Build and Ant
 
-Một ma trận chấp nhận chuyển đổi giúp nhóm xác nhận tiến độ:
+A migration acceptance matrix helps the team verify progress:
 
-| Giai đoạn | Tiêu chí chấp nhận | Bằng chứng |
+| Stage | Acceptance Criteria | Evidence |
 | --- | --- | --- |
-| **Compile** | Cùng source cần thiết, JDK/`release`/dependency phù hợp, class chính có mặt | Log compile, danh sách `.class`, thông tin compiler, smoke invocation |
-| **Test** | Các test bắt buộc đã chạy, kết quả pass, build fail khi test fail | Danh sách và số test, JUnit report, exit code |
-| **Package** | Đúng định dạng/tên/manifest, đủ resource/dependency, chạy được | `jar tf`, manifest, checksum, smoke test |
-| **CI gate** | Clean build từ checkout mới, fail-fast, một đường publish duy nhất | Log CI, artifact id, commit và trạng thái job |
-| **Rollback** | Có thể quay lại đường phát hành đã biết nếu cần | Quy trình kích hoạt lại pipeline cũ, điều kiện chuyển lại |
+| **Compile** | Same required sources, compatible JDK/`release`/dependencies, main classes present | Compile logs, `.class` listing, compiler info, smoke invocation |
+| **Test** | Mandatory tests executed, passing results, build fails on test failure | Test list and counts, JUnit reports, exit code |
+| **Package** | Correct format/name/manifest, complete resources/dependencies, runnable | `jar tf`, manifest, checksum, smoke test |
+| **CI gate** | Clean build from fresh checkout, fail-fast, single publish path | CI logs, artifact ID, commit, and job status |
+| **Rollback** | Able to revert to a known release path if needed | Procedure to re-enable legacy pipeline and trigger conditions |
 
-### Ví dụ lệnh đối chiếu sản phẩm JAR
+### Example Commands to Compare JAR Artifacts
 
-Nếu đã có `comparison/legacy/demo-app.jar` và `comparison/ant/demo-app.jar`:
+Given `comparison/legacy/demo-app.jar` and `comparison/ant/demo-app.jar`:
 
 ```bash
 jar tf comparison/legacy/demo-app.jar > comparison/legacy-entries.txt
 jar tf comparison/ant/demo-app.jar > comparison/ant-entries.txt
 
-# Lệnh phổ biến trên Linux:
+# Common command on Linux:
 sha256sum comparison/legacy/demo-app.jar
 sha256sum comparison/ant/demo-app.jar
 ```
 
-Khi so sánh danh sách entry, nên chuẩn hóa **thứ tự hiển thị** (ví dụ sắp xếp) trước khi kết luận khác về tập entry. Nếu checksum khác, so sánh nội dung sau giải nén và metadata ZIP thay vì chỉ nhìn thông báo. Với artifact chứa nhiều file, cần so sánh cả bộ distribution bên ngoài JAR.
+When comparing entry lists, normalize **display ordering** (for example, sorting) before concluding entry sets differ. If checksums differ, compare unpacked contents and ZIP metadata rather than relying on raw messages. For multi-file distributions, compare the entire external distribution bundle alongside the JAR.
 
-Đừng đưa tài liệu/log từ chính phép đối chiếu vào thư mục đang được đóng gói, vì chúng có thể vô tình thay đổi tập output của lượt build tiếp theo.
+Do not place comparison docs or logs inside directories being packaged, as they could accidentally alter the output of the next build.
 
-### Smoke test phải khớp mục tiêu deploy
+### Smoke Tests Must Match the Deployment Target
 
-Trong ví dụ nhỏ, `java -jar` đủ để kiểm tra đường chạy chính. Với service, web app hoặc CLI thật, smoke test nên kiểm tra cơ chế triển khai đã có:
+In the small example, `java -jar` suffices to check the primary path. For real services, web apps, or CLIs, smoke tests should exercise the actual deployment mechanism:
 
-- CLI: chạy với một input có kiểm soát, kiểm tra exit code và output quan trọng.
-- Service: khởi động trong môi trường test, kiểm tra health endpoint và cấu hình.
-- Web archive: triển khai WAR vào servlet container phù hợp, xác minh request cơ bản.
-- Library: chạy consumer test biên dịch và gọi API public với JAR mới.
+- CLI: run with controlled inputs, checking exit codes and key outputs.
+- Service: start in a test environment, checking health endpoints and configuration.
+- Web archive: deploy the WAR into the target servlet container and verify baseline requests.
+- Library: compile and run consumer tests calling public APIs against the new JAR.
 
-Một JAR tạo ra thành công không tự chứng minh mọi dependency runtime hoặc môi trường deploy vẫn tương thích.
+A successfully built JAR does not by itself prove that all runtime dependencies or deployment environments remain compatible.
 
-## 14. Tổ chức thay đổi theo các commit dễ kiểm tra
+## 14. Organizing Changes into Easy-to-Review Commits
 
-Có thể chia migration thành những thay đổi nhỏ mà mỗi thay đổi có tiêu chí hoàn thành rõ:
+You can split the migration into small changes, each with clear completion criteria:
 
-**Thay đổi 1 — Dựng cấu trúc Ant:**
+**Change 1 — Set up Ant structure:**
 
-- Thêm `build.xml`, property, classpath và target `compile-main`.
-- Không chuyển pipeline phát hành.
-- Chứng minh có thể build từ checkout sạch, so sánh compiler contract.
+- Add `build.xml`, properties, classpaths, and `compile-main`.
+- Do not switch release pipelines.
+- Prove clean-checkout building and compare compiler contracts.
 
-**Thay đổi 2 — Chuyển test:**
+**Change 2 — Migrate testing:**
 
-- Thêm `compile-tests`, `test`, report và logic fail-fast.
-- Mở rộng runner để thực thi toàn bộ suite thực tế.
-- Chứng minh test thất bại chặn stage tiếp theo.
+- Add `compile-tests`, `test`, reports, and fail-fast logic.
+- Expand the runner to execute the full real suite.
+- Prove test failures block subsequent stages.
 
-**Thay đổi 3 — Chuyển package:**
+**Change 3 — Migrate packaging:**
 
-- Thêm `package`, `verify-package`, manifest/distribution cần thiết.
-- So sánh tập entry, resource, dependency runtime và smoke test với build cũ.
-- Lưu artifact Ant làm ứng viên, chưa tự động deploy.
+- Add `package`, `verify-package`, and required manifest/distribution packaging.
+- Compare entry sets, resources, runtime dependencies, and smoke tests with the legacy build.
+- Store the Ant artifact as a candidate without auto-deploying.
 
-**Thay đổi 4 — Chuyển CI chính:**
+**Change 4 — Cut over primary CI:**
 
-- Pin toolchain/dependency, bật clean Ant build/test/package.
-- Đổi nguồn artifact phát hành sang Ant sau khi tiêu chí chấp nhận đều đạt.
-- Theo dõi vài lần phát hành đầu và giữ đường rollback đã được xác định.
+- Pin toolchains/dependencies and enable clean Ant build/test/package.
+- Switch the release artifact source to Ant after all acceptance criteria pass.
+- Monitor the first several releases and keep the defined rollback path intact.
 
-Nếu muốn tiến độ nhanh hơn, có thể gộp commit nhưng vẫn phải giữ khả năng xác minh **riêng từng giai đoạn**. Một PR thay toàn bộ build script cùng lúc sẽ khó khoanh vùng lỗi hơn nếu thiếu những điểm đối chiếu này.
+If moving faster, commits can be combined as long as **stage-by-stage verification** remains possible. A single PR replacing all build scripts at once makes fault isolation much harder without these checkpoints.
 
-## 15. Cách rollback và tránh phát hành hai kết quả khác nhau
+## 15. How to Roll Back and Avoid Publishing Two Diverging Artifacts
 
-Chuyển đổi hoàn chỉnh cần tính tới tình huống đầu ra Ant đi qua test cơ bản nhưng gặp lỗi ở hệ thống downstream. Hãy giữ một cơ chế rõ ràng để khôi phục pipeline cũ trong giai đoạn chuyển tiếp:
+A complete migration plans for scenarios where Ant outputs pass basic tests yet fail downstream. Keep an explicit way to restore the legacy pipeline during transition:
 
-1. Gắn mỗi sản phẩm phát hành với commit nguồn, toolchain và pipeline tạo ra nó.
-2. Chỉ một workflow hoặc job có quyền xuất bản tới môi trường chính thức.
-3. Trong giai đoạn chạy song song, artifact từ Ant phải có tên hoặc nhãn rõ là **candidate**.
-4. Nếu phát hiện lỗi, dừng publish đường Ant, chuyển lại artifact đã kiểm tra từ pipeline cũ theo quy trình của dự án.
-5. Xác định nguyên nhân ở compile, test, package, dependency hoặc CI; cập nhật tiêu chí chấp nhận trước lần thử tiếp theo.
+1. Tag every release artifact with its source commit, toolchain, and producing pipeline.
+2. Allow only one workflow or job to publish to official environments.
+3. During parallel runs, explicitly label Ant artifacts as **candidate**.
+4. If a fault occurs, halt Ant publishing and revert to verified artifacts from the legacy pipeline per project policy.
+5. Isolate the root cause in compile, test, package, dependencies, or CI; update acceptance criteria before retrying.
 
-Rollback ở đây là thay đổi **đường build/phát hành**, không phải xóa toàn bộ lịch sử đổi mới. Không cần xóa source Ant khi rollback; giữ nó làm dữ liệu điều tra, nhưng đảm bảo build cũ không vô tình sử dụng các output do Ant đã sinh.
+Rollback here means switching **the build/release path**, not deleting all migration work. There is no need to delete Ant files when rolling back; keep them for investigation while ensuring the legacy build never picks up Ant-generated outputs.
 
-### Những việc không nên làm khi rollback
+### What Not to Do During Rollback
 
-- Không để hai pipeline đồng thời tạo hoặc ghi đè artifact có cùng danh tính phát hành.
-- Không khôi phục từ file build cũ chưa được xác minh, chỉ vì tên file trông giống.
-- Không âm thầm bỏ test đang fail để kịp release.
-- Không sửa manifest/cấu hình phát hành trực tiếp sau build mà không ghi lại nguồn và kết quả kiểm tra.
-- Không đặt clean target xóa cả artifact bằng chứng hoặc directory đầu ra của pipeline khác.
+- Do not allow two pipelines to produce or overwrite artifacts sharing the same release identity concurrently.
+- Do not restore from an unverified legacy build file merely because its filename looks right.
+- Do not silently disable failing tests just to ship a release.
+- Do not patch manifests or release configs directly after building without recording the source and verification results.
+- Do not configure clean targets to delete comparison evidence or another pipeline's output directory.
 
-## 16. Bài thực hành theo bốn vòng
+## 16. Four-Pass Hands-On Exercise
 
-### Vòng A — Chỉ chuyển compile
+### Pass A — Migrate Compilation Only
 
-Tạo cấu trúc dự án phần 4, thêm `Greeter.java` và `build.xml`. Chạy:
+Create the project layout from Section 4, add `Greeter.java` and `build.xml`. Run:
 
 ```bash
 ant clean compile-main
 ```
 
-Kiểm tra `build/classes/example/Greeter.class` xuất hiện, còn `dist/demo-app.jar` chưa được tạo. Giải thích vì sao target compile không thực thi test.
+Confirm `build/classes/example/Greeter.class` appears while `dist/demo-app.jar` is not yet created. Explain why the compile target does not execute tests.
 
-### Vòng B — Đưa kiểm thử vào pipeline
+### Pass B — Bring Testing into the Pipeline
 
-Thêm `GreeterTest.java` và các JAR test đã xác minh. Chạy:
+Add `GreeterTest.java` and the verified test JARs. Run:
 
 ```bash
 ant clean test
 ```
 
-Sau khi test pass, sửa một expected string trong test cho sai và chạy lại. Lệnh phải kết thúc ở trạng thái lỗi. Hoàn nguyên test trước khi tiếp tục.
+After tests pass, break an expected string in the test and re-run. The command must exit in a failed state. Revert the test before continuing.
 
-### Vòng C — Chuyển package
+### Pass C — Migrate Packaging
 
-Chạy:
+Run:
 
 ```bash
 ant clean verify-package
@@ -921,33 +921,33 @@ jar tf dist/demo-app.jar
 java -jar dist/demo-app.jar
 ```
 
-Xác nhận có `Greeter.class` và `application.properties`, không có `GreeterTest.class`; ứng dụng in lời chào. Nếu kết quả khác, xác định bước gây lỗi: resource copy, classpath hoặc manifest.
+Verify `Greeter.class` and `application.properties` are present while `GreeterTest.class` is absent, and that the app prints the greeting. If results differ, identify the failing step: resource copy, classpath, or manifest.
 
-### Vòng D — Đối chiếu với build cũ
+### Pass D — Compare Against the Legacy Build
 
-Tạo hai snapshot độc lập, một từ công cụ hiện tại và một từ Ant. Lưu:
+Create two independent snapshots, one from the current tool and one from Ant. Record:
 
-- Lệnh/compiler/JDK dùng cho mỗi phía.
-- Danh sách class và resource của mỗi sản phẩm.
-- Tổng số/nội dung test đã được thực thi.
-- Tên artifact, entry JAR, manifest, SHA-256 và kết quả smoke test.
-- Mọi khác biệt có giải thích và quyết định chấp nhận hoặc sửa.
+- Commands/compilers/JDKs used by each side.
+- Lists of classes and resources in each artifact.
+- Total tests and test identities executed.
+- Artifact names, JAR entries, manifests, SHA-256 digests, and smoke-test outcomes.
+- All differences with explanations and accept/fix decisions.
 
-Chỉ đánh dấu một stage **đã chuyển** khi có bằng chứng phù hợp, không dựa vào sự giống nhau của tên target.
+Mark a stage **migrated** only with matching evidence, never based on matching target names.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao chuyển compile, test và package trong các đợt riêng giúp xác định lỗi dễ hơn?
-2. `ant compile-main` và `ant package` trong đồ thị ví dụ khác nhau ở những target nào được chạy?
-3. Tại sao `compile-tests` thành công chưa đủ để kết luận test đã pass?
-4. Tại sao `<java failonerror="true">` quan trọng với một test runner trả exit code khác 0 khi test lỗi?
-5. Khi JAR mới khác checksum nhưng cùng nội dung entry, cần kiểm tra tiếp điều gì?
-6. Vì sao thư mục output của build cũ và Ant phải độc lập khi đối chiếu?
-7. Tại sao một JAR chạy tốt trên máy phát triển vẫn có thể thiếu dependency khi triển khai lên runner sạch?
-8. Điều kiện nào phải đạt trước khi pipeline Ant được cấp quyền publish chính thức?
+1. Why does migrating compile, test, and package in separate stages make fault isolation easier?
+2. Which targets run differently between `ant compile-main` and `ant package` in the example graph?
+3. Why is a passing `compile-tests` step insufficient to conclude that tests passed?
+4. Why does `<java failonerror="true">` matter when a test runner exits non-zero on test failure?
+5. When a new JAR has a different checksum yet identical entry contents, what should you inspect next?
+6. Why must the legacy build and Ant use separate output directories during comparison?
+7. Why might a JAR that runs fine on a developer laptop still lack dependencies when deployed to a clean runner?
+8. What conditions must hold before the Ant pipeline is granted official publish permissions?
 
-## 17. Tóm lược quy trình chuyển đổi
+## 17. Summary of the Migration Workflow
 
-Chuyển build sang Apache Ant theo giai đoạn là quá trình bảo toàn **hành vi kỹ thuật**, không đơn thuần chuyển cú pháp lệnh. Bắt đầu bằng ghi nhận build hiện tại; tiếp theo chuyển riêng `compile-main`, `compile-tests/test` và `package` với đồ thị phụ thuộc rõ; cuối cùng so sánh sản phẩm và chạy thử theo đúng môi trường phát hành. Khi từng giai đoạn có bằng chứng đạt tiêu chí và CI fail đúng khi có lỗi, mới thay đường phát hành cũ bằng Ant.
+Migrating a build incrementally to Apache Ant is about preserving **technical behavior**, not merely translating command syntax. Start by documenting the current build; then migrate `compile-main`, `compile-tests/test`, and `package` separately with an explicit dependency graph; finally compare artifacts and test them against real release environments. Replace the legacy release path with Ant only when every stage has verified evidence and CI fails reliably on errors.
 
-Điều quan trọng nhất là mỗi lần chuyển một bước đều trả lời được: **đầu vào nào được sử dụng, đầu ra nào được tạo, điều kiện nào khiến bước thất bại và kết quả đã được đối chiếu với đường chuẩn ra sao?**
+Above all, every migrated step must answer: **what inputs are consumed, what outputs are produced, what conditions fail the step, and how was the output verified against the baseline?**

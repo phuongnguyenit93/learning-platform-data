@@ -1,131 +1,131 @@
-# Rate policy measurement — Đo lường và kiểm chứng chính sách tốc độ
+# Rate policy measurement
 
-## 1. Đo lường để chứng minh điều gì?
+## 1. What Does Measurement Prove?
 
-**Rate policy measurement** là quá trình thu thập, diễn giải và đối soát bằng chứng về cách chính sách tốc độ ra quyết định, được thực thi và ảnh hưởng đến nghiệp vụ.
+**Rate policy measurement** is the process of collecting, interpreting, and reconciling evidence of how rate policies make decisions, are enforced, and affect business operations.
 
-Một dashboard có nhiều response `429` không tự chứng minh hệ thống được bảo vệ tốt. Những response đó có thể phản ánh lạm dụng bị chặn, client retry sai, account hợp lệ bị tính trùng, hoặc nhiều instance sử dụng trạng thái không nhất quán. Ngược lại, ít response `429` có thể là lưu lượng thấp, nhưng cũng có thể là một đường vào đã bỏ qua limiter.
+A dashboard showing many `429` responses does not prove the system is well protected. Those responses might reflect blocked abuse, buggy client retries, legitimate accounts being double-charged, or multiple instances operating on inconsistent state. Conversely, few `429` responses might reflect low traffic, or it might mean an entry path is bypassing the limiter altogether.
 
-Trong chương **Rate Policies** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, mục tiêu đo lường là kiểm chứng các bất biến nghiệp vụ: đúng chủ thể, đúng đơn vị công việc, đúng tốc độ, đúng số lần và đúng điểm thực thi. Việc đo phải hỗ trợ phát hiện bỏ qua kiểm tra quyền, vượt bước phê duyệt, xử lý trùng hoặc lách chính sách qua những đường vào khác nhau.
+In the **Rate Policies** chapter of module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, the goal of measurement is to verify business invariants: right subject, right work unit, right rate, right count, and right enforcement point. Measurement must help detect authorization bypasses, skipped approval steps, duplicate processing, or policy evasion across alternative entry points.
 
-Rate limit không thay thế các bất biến khác. Một thao tác được chấp nhận trong ngân sách tốc độ vẫn phải đúng quyền theo đối tượng, trạng thái, giá và chính sách nghiệp vụ.
+Rate limits do not replace other invariants. An operation admitted within rate budgets must still satisfy object-level authorization, state, pricing, and business policies.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định hợp đồng đo lường cho từng chính sách.
-- Phân biệt request, quyết định rate limit, operation duy nhất và hiệu lực nghiệp vụ.
-- Chọn counter, tổng chi phí, histogram và bằng chứng chi tiết phù hợp.
-- Đánh giá đúng fixed window, sliding window và token bucket.
-- Phát hiện cấp phép vượt, từ chối sai, đường bỏ qua và khoảng trống quan sát.
-- Thiết kế kiểm thử và vòng cải tiến chính sách dựa trên bằng chứng.
+- Define a measurement contract for each policy.
+- Distinguish requests, rate-limit decisions, unique operations, and business effects.
+- Choose appropriate counters, cost totals, histograms, and detailed evidence.
+- Properly evaluate fixed windows, sliding windows, and token buckets.
+- Detect over-admission, false rejections, bypass paths, and observability gaps.
+- Design tests and evidence-driven policy iteration loops.
 
-## 2. Viết hợp đồng đo lường trước khi tạo dashboard
+## 2. Write the Measurement Contract Before Building Dashboards
 
-### 2.1. Mỗi chính sách phải có nghĩa rõ ràng
+### 2.1. Every Policy Must Have Clear Semantics
 
-Một mô tả đo lường nên xác định:
+A measurement specification should define:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ minh họa |
+| Component | Question to Answer | Illustrative Example |
 |---|---|---|
-| Chủ thể | Ai chia sẻ ngân sách? | Account trong một tenant |
-| Nhóm thao tác | Những đường vào nào cùng dùng giới hạn? | Tạo báo cáo từ API thường và API batch |
-| Đơn vị | Đếm request hay đơn vị công việc? | Một trang được yêu cầu tạo |
-| Mô hình | Giới hạn theo thuật toán nào? | Token bucket |
-| Tham số | Burst, tốc độ hoặc cửa sổ là gì? | Capacity 10, refill 2 đơn vị/giây |
-| Điểm kiểm tra | Kiểm soát tiếp nhận hay thực thi? | Trước khi nhận job mới |
-| Điều kiện tính | Retry, lỗi và từ chối được tính thế nào? | Kết quả idempotency cũ không là job mới |
-| Chế độ | Có thực thi chặn không? | `ENFORCE` hoặc `SHADOW` |
-| Ngoại lệ | Ai được miễn và dựa trên căn cứ nào? | Ngoại lệ dịch vụ đã được cấp quyền |
-| Phiên bản | Quy tắc nào áp dụng tại thời điểm quyết định? | Policy version 7 |
+| Subject | Who shares the budget? | Account within a tenant |
+| Operation group | Which entry points share the limit? | Report creation from standard and batch APIs |
+| Unit | Counting requests or work units? | One requested report page |
+| Model | Which algorithm governs the limit? | Token bucket |
+| Parameters | What are the burst, rate, or window? | Capacity 10, refill 2 units/second |
+| Checkpoint | Controlling admission or execution? | Before admitting a new job |
+| Counting rules | How are retries, errors, and rejections counted? | Replay of old idempotency result is not a new job |
+| Mode | Actively blocking or not? | `ENFORCE` or `SHADOW` |
+| Exceptions | Who is exempt and on what basis? | Authorized service exception |
+| Version | Which rules applied at decision time? | Policy version 7 |
 
-Không so sánh “50 lần/giây” giữa hai hệ thống nếu một bên đếm HTTP request còn bên kia đếm số phần tử trong batch. Cũng không gộp số liệu tiếp nhận và thực thi thành một tốc độ chung khi hàng đợi có thể làm lệch hai đại lượng.
+Do not compare "50/second" between two systems if one counts HTTP requests while the other counts items inside batches. Nor should admission metrics and execution metrics be collapsed into one shared rate when queues can skew the two quantities.
 
-### 2.2. Metric phải gắn với một câu hỏi kiểm chứng
+### 2.2. Metrics Must Map to a Verification Question
 
-Ví dụ, câu hỏi “đã chặn bao nhiêu request?” khác với:
+For example, "how many requests were blocked?" differs from:
 
-- Một account có được cấp vượt ngân sách qua nhiều API key không?
-- Một batch 100 phần tử có thực sự tốn 100 đơn vị theo chính sách không?
-- Request bị từ chối có để lại job hoặc tác dụng phụ không?
-- Retry có tạo operation hoặc khoản thu mới không?
-- Chính sách mới có làm giảm công việc hợp lệ mà không giảm lạm dụng không?
+- Was an account granted excess budget across multiple API keys?
+- Did a 100-item batch actually cost 100 units per policy?
+- Did rejected requests leave behind jobs or side effects?
+- Did retries create new operations or charges?
+- Did a new policy reduce legitimate work without reducing abuse?
 
-Chọn metric từ câu hỏi cần trả lời. Một counter thuận tiện có sẵn không nên tự trở thành định nghĩa thành công của chính sách.
+Choose metrics from the questions you need to answer. An existing convenient counter should not become the definition of policy success by default.
 
-## 3. Phân biệt các giai đoạn và định danh
+## 3. Distinguishing Stages and Identifiers
 
-### 3.1. Một request có thể không tạo công việc mới
+### 3.1. A Request May Not Create New Work
 
 ```mermaid
 flowchart TD
-    A[Request tới hệ thống] --> B[Xác thực và kiểm tra ban đầu]
-    B --> C[Ngân sách số lần gọi nếu áp dụng]
-    C --> D[Quyền theo đối tượng và idempotency]
-    D --> E{Đã có operation?}
-    E -->|Có| F[Trả kết quả hoặc tham chiếu cũ]
-    E -->|Chưa| G[Kiểm tra tốc độ nhận công việc]
-    G --> H{Quyết định}
-    H -->|Cho phép| I[Kiểm tra các bất biến và tạo job]
-    H -->|Từ chối| J[Không nhận công việc mới]
-    I --> K[Hàng đợi và thực thi]
-    K --> L[Hiệu lực nghiệp vụ được ghi nhận]
+    A[Request arrives at system] --> B[Authentication and initial checks]
+    B --> C[Call-attempt budget if applicable]
+    C --> D[Object-level authorization and idempotency]
+    D --> E{Operation exists?}
+    E -->|Yes| F[Return stored result or reference]
+    E -->|No| G[Check work-admission rate]
+    G --> H{Decision}
+    H -->|Allow| I[Check invariants and create job]
+    H -->|Deny| J[Do not admit new work]
+    I --> K[Queue and execution]
+    K --> L[Business effect recorded]
 ```
 
-Sơ đồ là một luồng tham khảo, không quy định thứ tự duy nhất cho mọi sản phẩm. Điểm quan trọng là các phép đếm phải biết mình quan sát giai đoạn nào.
+This diagram is a reference flow, not a mandatory single order for every product. What matters is that counts know which stage they observe.
 
-### 3.2. Các định danh phục vụ mục đích khác nhau
+### 3.2. Identifiers Serve Different Purposes
 
-| Định danh | Ý nghĩa | Không nên nhầm với |
+| Identifier | Meaning | Do Not Confuse With |
 |---|---|---|
-| `request_id` | Một lần gọi hoặc lần tiếp nhận cụ thể | Một lần mua hoặc một job duy nhất |
-| `decision_id` | Một lần quyết định tại một rate gate | Toàn bộ chuỗi retry của nghiệp vụ |
-| `operation_id` | Thao tác nghiệp vụ được nhận diện ổn định | Mọi request có payload giống nhau |
-| `execution_attempt_id` | Một lần thử thực thi | Hiệu lực nghiệp vụ cuối cùng |
-| `business_effect_id` | Hiệu lực được ghi nhận theo hợp đồng | Số lần worker đã gọi một hàm |
-| `policy_id`, `policy_version` | Chính sách và phiên bản đã áp dụng | Danh tính account hoặc API key |
+| `request_id` | A specific call or intake attempt | A purchase or a unique job |
+| `decision_id` | One decision at a single rate gate | An entire business retry chain |
+| `operation_id` | Stably identified business operation | Every request sharing identical payloads |
+| `execution_attempt_id` | One execution attempt | Final business effect |
+| `business_effect_id` | Recorded effect per contract | Number of times a worker called a function |
+| `policy_id`, `policy_version` | Policy and version applied | Account or API key identity |
 
-Một message bị giao hai lần có thể làm cùng `decision_id` xuất hiện hai lần trong kho quan sát. Khi tổng hợp journal sự kiện, cần cơ chế loại trùng phù hợp; không coi hai bản sao telemetry là hai admission.
+A message delivered twice can cause the same `decision_id` to appear twice in the observability store. When aggregating event journals, proper deduplication is required; do not treat two telemetry copies as two admissions.
 
-Các mã này hữu ích để truy vết trong kho chi tiết, nhưng thường không phù hợp làm nhãn metric tổng hợp vì số lượng giá trị rất lớn.
+These IDs are useful for tracing in detailed stores, but are usually unsuitable as aggregated metric labels due to high cardinality.
 
-### 3.3. Không mặc định các tổng phải bằng nhau
+### 3.3. Do Not Assume Totals Must Be Equal
 
-Số request có thể lớn hơn số operation vì retry. Số lần worker thử chạy có thể lớn hơn số hiệu lực vì phục hồi lỗi. Một admission được cho phép có thể không tạo job do điều kiện nghiệp vụ sau đó thất bại, tùy cách tổ chức đã chọn.
+Request count can exceed operation count due to retries. Worker execution attempts can exceed business effects due to error recovery. An allowed admission might not create a job if downstream business conditions fail, depending on chosen architecture.
 
-Vì vậy, phát hiện chênh lệch là điểm bắt đầu điều tra. Cần hợp đồng rõ để biết chênh lệch nào được phép, chênh lệch nào chứng minh sai lệch.
+Therefore, noticing a discrepancy is the starting point for investigation. A clear contract is needed to know which gaps are expected and which indicate defects.
 
-## 4. Từ vựng quyết định và các phép đếm nền tảng
+## 4. Decision Vocabulary and Foundational Counts
 
-### 4.1. Phân loại kết quả không chồng lấn
+### 4.1. Non-Overlapping Outcome Classification
 
-Ví dụ, mỗi lần đi vào một rate gate được phân vào đúng một kết quả:
+For example, each entry into a rate gate maps to exactly one outcome:
 
 ```text
-ALLOW:  chính sách cho phép tại gate này
-DENY:   chính sách từ chối vì điều kiện tốc độ
-ERROR:  không xác định được kết quả đáng tin hoặc có lỗi xử lý
-EXEMPT: áp dụng ngoại lệ đã được cấp quyền và ghi nhận rõ
+ALLOW:  policy permits at this gate
+DENY:   policy rejects due to rate conditions
+ERROR:  unable to determine a reliable decision or processing failed
+EXEMPT: authorized and explicitly recorded exception applied
 ```
 
-Trong cùng phạm vi, chế độ và khoảng quan sát:
+Within the same scope, mode, and observation window:
 
 ```text
 checks = allow + deny + error + exempt
 ```
 
-Một request bị từ chối xác thực trước khi vào gate không nằm trong `checks` của gate đó. Một đường không áp dụng chính sách cũng không tự được tính là `EXEMPT`; ngoại lệ cần có căn cứ, còn việc không đi qua gate thuộc phép đo độ bao phủ.
+A request rejected by authentication before reaching the gate is not counted in `checks` for that gate. A path where the policy is not applied is not automatically `EXEMPT`; exemptions require justification, whereas bypassing the gate belongs to coverage measurement.
 
-`ERROR` không đồng nghĩa chắc chắn chưa tiêu token. Nếu nguồn trạng thái đã cập nhật nhưng response bị mất, kết quả có thể chưa rõ. Bằng chứng chi tiết nên phân biệt trạng thái như `APPLIED`, `NOT_APPLIED` hoặc `UNKNOWN` khi cần phục hồi.
+`ERROR` does not guarantee tokens were not spent. If the state store updated before the response was lost, the outcome may be uncertain. Detailed evidence should distinguish states such as `APPLIED`, `NOT_APPLIED`, or `UNKNOWN` when recovery is needed.
 
-### 4.2. Tách chế độ thực thi và chế độ quan sát
+### 4.2. Separate Enforcement Mode from Observation Mode
 
-Ở chế độ `SHADOW`, limiter có thể tính rằng đáng lẽ phải từ chối nhưng không thực sự chặn. Ghi `would_deny` hoặc trường tương đương riêng theo chế độ; không cộng vào số request đã bị chặn thật.
+In `SHADOW` mode, the limiter can compute that it would have rejected without actually blocking. Record `would_deny` or an equivalent mode-tagged field; do not add it to actually blocked requests.
 
-Tương tự, một response `429` từ gateway khác không chứng minh rate gate đang xét đã trả `DENY`. Cần phân biệt nguồn quyết định và kết quả HTTP cuối cùng.
+Similarly, a `429` response from a different gateway does not prove the rate gate under study returned `DENY`. Distinguish the decision source from the final HTTP outcome.
 
-### 4.3. Đếm số lần và cộng chi phí
+### 4.3. Counting Events and Summing Costs
 
-Các metric minh họa:
+Illustrative metrics:
 
 ```text
 rate_checks_total
@@ -137,28 +137,28 @@ rate_state_error_total
 rate_fallback_total
 ```
 
-Đây là tên khái niệm, không phải yêu cầu dùng một thư viện hoặc nền tảng cụ thể. `requested_cost` chỉ cộng khi đã xác định được chi phí hợp lệ; request sai cấu trúc cần nhóm đo riêng, không bịa chi phí rồi đưa vào tổng.
+These are conceptual names, not a mandate for a specific library or platform. `requested_cost` is summed only once valid cost is determined; malformed requests belong in a separate bucket rather than fabricating costs into the sum.
 
-Counter phải dùng cùng đơn vị chính sách. “10 request được nhận” có thể tương ứng 10 hoặc 1.000 đơn vị công việc, tùy batch và trọng số.
+Counters must use the same policy units. "10 admitted requests" may correspond to 10 or 1,000 work units, depending on batching and weights.
 
-### 4.4. Đo độ bao phủ bằng nguồn đối chiếu phù hợp
+### 4.4. Measuring Coverage Using a Proper Reference Source
 
-Một định nghĩa có thể là:
+One possible definition is:
 
 ```text
-coverage = số thao tác tại ranh giới bắt buộc có quyết định hợp lệ
-           / tổng thao tác tại ranh giới đó bắt buộc phải kiểm tra
+coverage = operations at a mandatory boundary with a valid decision
+           / total operations at that boundary required to be checked
 ```
 
-Mẫu số cần dựa trên nguồn đủ độc lập và đáng tin, chẳng hạn tập operation được chấp nhận kèm quy tắc đường vào. Chỉ lấy tổng event limiter phát ra để chứng minh “mọi thao tác đều qua limiter” sẽ bỏ sót chính các thao tác không phát event.
+The denominator must draw from a sufficiently independent and reliable source, such as the set of admitted operations combined with entry-path rules. Taking only total events emitted by the limiter to prove "every operation goes through the limiter" misses the exact operations that never emitted an event.
 
-Kết quả idempotency cũ có thể không cần quyết định admission mới. Không coi mọi retry thiếu quyết định tạo việc mới là lỗ hổng; phải xét đúng ranh giới được quy định.
+Replays of old idempotency results may not need a new admission decision. Do not flag every retry lacking a new work decision as a gap; evaluate against the exact defined boundary.
 
-## 5. Thu thập bằng chứng tại điểm quyết định
+## 5. Collecting Evidence at the Decision Point
 
-### 5.1. Sự kiện đo lường có cấu trúc
+### 5.1. Structured Measurement Events
 
-Một sự kiện minh họa cho token bucket:
+An illustrative event for a token bucket:
 
 ```json
 {
@@ -182,113 +182,113 @@ Một sự kiện minh họa cho token bucket:
 }
 ```
 
-Các số cho thấy request lấy 4 trong 6 token vừa được xác định khả dụng. Muốn kiểm chứng quá trình refill còn cần bằng chứng thời gian, trạng thái trước và semantics của nguồn có thẩm quyền.
+The numbers show the request took 4 of the 6 tokens determined to be available. Verifying the refill process also requires timestamps, prior state, and semantics of the authoritative store.
 
-Không phải mọi event đều cần lưu tất cả các trường trên. Mức chi tiết phụ thuộc yêu cầu kiểm toán và chi phí vận hành, nhưng các phép đo phải đủ để trả lời câu hỏi đã chọn.
+Not every event needs to store all fields above. Detail levels depend on audit needs and operational cost, but measurements must suffice to answer the chosen questions.
 
-### 5.2. Lấy số từ cùng quyết định nguyên tử
+### 5.2. Capture Numbers from the Same Atomic Decision
 
-Nếu limiter cập nhật bucket rồi bộ đo đọc bucket một lần nữa, request khác có thể đã thay đổi trạng thái. Giá trị đọc sau đó không chắc là `availableAfterDecision` của request ban đầu.
+If the limiter updates the bucket and telemetry reads the bucket again afterward, another request may already have mutated state. That subsequent read is not reliably the original request's `availableAfterDecision`.
 
-Các giá trị trước/sau phục vụ kiểm chứng nên được trả hoặc ghi từ cùng điểm phân xử có thẩm quyền. Thứ tự log đến hệ thống quan sát không tự là thứ tự cập nhật bucket; phiên bản trạng thái hoặc cơ chế thứ tự đáng tin cậy sẽ hữu ích khi replay.
+Before/after values used for verification should be returned or emitted from the same authoritative arbitration point. Log arrival order at the observability system is not automatically bucket update order; state versions or reliable ordering help during replay.
 
-Thông tin account, cost và phiên bản chính sách phải đến từ dữ liệu đã xác minh. Header `cost`, nhãn tenant hoặc timestamp do client tự khai không được trở thành sự thật chỉ vì đã được ghi vào log.
+Account info, cost, and policy version must come from verified data. Client-declared `cost` headers, tenant labels, or timestamps do not become truth merely by being logged.
 
-### 5.3. Metric, log và audit journal có bảo đảm khác nhau
+### 5.3. Metrics, Logs, and Audit Journals Have Different Guarantees
 
-- Metric tổng hợp phù hợp để xem xu hướng, tỷ lệ và phân phối.
-- Trace giúp nối các giai đoạn của một luồng, nhưng có thể bị sampling.
-- Log có cấu trúc hỗ trợ điều tra chi tiết, nhưng có thể mất hoặc trùng.
-- Journal được thiết kế bền vững có thể phục vụ đối soát đầy đủ hơn nếu có cơ chế ghi phù hợp.
+- Aggregate metrics suit trends, ratios, and distributions.
+- Traces connect stages of a flow, but may be sampled.
+- Structured logs aid detailed investigation, but can be dropped or duplicated.
+- Durably designed journals can support fuller reconciliation if paired with appropriate write mechanisms.
 
-Một tiến trình có thể cập nhật bucket rồi chết trước khi gửi telemetry. Không được coi việc không thấy metric là bằng chứng không có admission.
+A process can update the bucket and crash before emitting telemetry. Never treat missing metrics as proof that no admission occurred.
 
-Nếu yêu cầu bằng chứng đầy đủ, phải thiết kế cơ chế ghi hoặc phát bền vững gắn với điểm quyết định, chẳng hạn journal hoặc outbox ở nơi lưu hỗ trợ. Không giả định log ra console tự có tính nguyên tử với transaction hay với một bộ đếm ở hệ thống khác.
+If complete evidence is required, design durable recording or emission tied to the decision point, such as a journal or outbox in a supporting store. Do not assume console logging is atomic with a database transaction or a counter in another system.
 
-Lỗi hệ thống quan sát cũng không được âm thầm vô hiệu hóa rate limit. Cần xử lý khoảng trống bằng chứng và hành vi vận hành theo thiết kế, thay vì tự cho phép mọi request khi metric lỗi.
+Observability failures must not silently disable rate limiting either. Handle evidence gaps and operational behavior by design rather than allowing all requests whenever metrics fail.
 
-## 6. Kiểm chứng đúng theo mô hình chính sách
+## 6. Verifying Strictly Against the Policy Model
 
-### 6.1. Fixed window: kiểm tra đúng ranh giới cửa sổ
+### 6.1. Fixed Window: Check Exact Window Boundaries
 
-Với cửa sổ cố định cho tối đa 100 đơn vị mỗi phút lịch, cần cộng chi phí được nhận theo đúng khóa chủ thể và cửa sổ máy chủ xác định.
+For a fixed window allowing up to 100 units per calendar minute, sum admitted cost by exact subject key and server-defined window.
 
-100 đơn vị sát cuối phút và 100 đơn vị đầu phút sau có thể hợp lệ với mô hình đó. Không dùng cửa sổ trượt 60 giây trên dashboard rồi kết luận fixed window đã sai, nếu chính sách thực tế không hứa giới hạn trong mọi khoảng 60 giây.
+100 units near the end of one minute and 100 units at the start of the next can be valid under that model. Do not run a 60-second sliding window on a dashboard and conclude the fixed window broke, if the policy never promised a limit over every 60-second span.
 
-Tuy nhiên, nếu sản phẩm cần chặn burst qua ranh giới, phép đo có thể chứng minh mô hình đang chọn không đáp ứng mục tiêu. Khi đó vấn đề là chính sách hoặc thiết kế, không chỉ là lỗi counter.
+However, if the product needs to block bursts across boundaries, measurement can prove the chosen model fails the objective. In that case the issue is the policy or design, not just a counter bug.
 
-### 6.2. Sliding window: chốt độ chính xác
+### 6.2. Sliding Window: Lock Down Accuracy
 
-Với sliding window chính xác, kiểm tra tổng chi phí của các admission trong khoảng áp dụng. Nếu thuật toán dùng xấp xỉ, phép đánh giá phải xét sai số mà hệ thống thực sự bảo đảm.
+For an exact sliding window, check total cost of admissions within the applicable span. If the algorithm uses approximation, evaluation must account for the error bounds the system actually guarantees.
 
-Dữ liệu trace đã sampling không đủ để chứng minh một giới hạn cứng chưa bao giờ bị vượt. Nó chỉ phản ánh phần lưu lượng được giữ lại theo cơ chế quan sát đó.
+Sampled trace data is insufficient to prove a hard limit was never exceeded. It only reflects the subset of traffic retained by that sampling mechanism.
 
-### 6.3. Token bucket: tính cả burst
+### 6.3. Token Bucket: Account for Bursts
 
-Với capacity `B`, refill không đổi `r` và khoảng dài `dt`, một cận trên tổng quát cho lượng được nhận là:
+With capacity `B`, constant refill `r`, and interval length `dt`, a general upper bound for admitted amount is:
 
 ```text
-admitted_cost trong khoảng <= B + r × dt
+admitted_cost in interval <= B + r × dt
 ```
 
-Cận này giả định cùng bucket logic, trạng thái được bảo toàn và không có thay đổi chính sách hoặc cấp bổ sung ngoài mô hình. Nếu biết token đầu khoảng, có thể dùng cận phù hợp chặt hơn; để kiểm tra từng quyết định còn cần xét trạng thái refill và giới hạn capacity dọc lịch sử.
+This bound assumes the same logical bucket, preserved state, and no policy changes or out-of-model top-ups. If starting tokens for the interval are known, a tighter bound applies; verifying step-by-step decisions also requires tracking refills and capacity caps along history.
 
-Ví dụ `B = 100`, `r = 10 đơn vị/giây`: một đợt 100 đơn vị gần như ngay lập tức có thể hợp lệ khi bucket đầy. Chỉ thấy tốc độ ngắn hạn lớn hơn 10 rồi báo vượt là sai ý nghĩa burst.
+For example, `B = 100`, `r = 10 units/second`: an almost instantaneous spike of 100 units can be valid when the bucket is full. Seeing a short-term rate above 10 and calling it a breach misunderstands burst semantics.
 
-Ngược lại, trung bình theo giờ thấp không chứng minh mọi đợt ngắn đều đúng. Dashboard quá thô có thể che việc nhiều instance cùng cấp burst riêng cho một account.
+Conversely, a low hourly average does not prove every short burst was valid. Overly coarse dashboards can hide multiple instances each granting separate bursts to the same account.
 
-### 6.4. Replay cần đủ bằng chứng
+### 6.4. Replays Require Sufficient Evidence
 
-Để kiểm tra từng bước, cần trạng thái mở đầu hoặc checkpoint đã xác minh, chi phí, thứ tự quyết định, nguồn thời gian và phiên bản chính sách áp dụng. Khi cấu hình thay đổi giữa khoảng, phải áp dụng đúng mốc hiệu lực, không lấy tham số hiện tại gán ngược cho toàn bộ lịch sử.
+To verify step-by-step, you need a verified initial state or checkpoint, costs, decision ordering, time source, and active policy versions. When configuration changes mid-interval, apply the exact effective timestamp rather than applying current parameters retroactively to all history.
 
-Không dùng timestamp nhận log để refill nếu limiter dùng thời gian nguồn khác. Khi thiếu event, checkpoint hoặc thứ tự đáng tin, kết quả có thể là chưa đủ bằng chứng, thay vì khẳng định chắc chắn có hoặc không có vi phạm.
+Do not use log ingestion timestamps to refill if the limiter used a different time source. When events, checkpoints, or reliable ordering are missing, the verdict should be insufficient evidence rather than claiming certainty of violation or compliance.
 
-## 7. Tỷ lệ, phân phối và cách đọc số liệu
+## 7. Ratios, Distributions, and Reading Numbers
 
-### 7.1. Tỷ lệ từ chối phải có mẫu số rõ
+### 7.1. Rejection Ratios Must Have Clear Denominators
 
-Trong chế độ thực thi, một tỷ lệ thường dùng là:
+In enforcement mode, a common ratio is:
 
 ```text
 denial_ratio = deny / (allow + deny)
 ```
 
-Nó không bao gồm `ERROR` và `EXEMPT`, nên cần báo thêm hai nhóm đó. Nếu đưa lỗi vào deny, bạn có thể tưởng chính sách đang chặn lạm dụng trong khi nguồn trạng thái thực chất đang mất kết nối.
+It excludes `ERROR` and `EXEMPT`, so report those two groups separately as well. Folding errors into denials can make it look like the policy is blocking abuse when the state store is actually disconnected.
 
-Tỷ lệ theo chi phí là một đại lượng khác:
+Cost-weighted ratio is a different quantity:
 
 ```text
 weighted_denial_ratio
   = denied_cost / (admitted_cost + denied_cost)
 ```
 
-Chỉ dùng công thức khi hai tổng có cùng đơn vị và phạm vi. Mẫu số bằng 0 cần được thể hiện là không có dữ liệu phù hợp, không tự biến thành tỷ lệ thành công 100%.
+Use the formula only when both sums share the same units and scope. A zero denominator should be rendered as no applicable data, not turned into a 100% success rate.
 
-### 7.2. Ví dụ số học
+### 7.2. Arithmetic Example
 
-Một gate số lần gọi trong khoảng đo có:
+A call-attempt gate in a measurement window shows:
 
 ```text
-ALLOW  = 8.000
-DENY   = 1.800
+ALLOW  = 8,000
+DENY   = 1,800
 ERROR  =   100
 EXEMPT =   100
-Tổng checks = 10.000
+Total checks = 10,000
 
-Admitted cost = 24.000 đơn vị
-Denied cost   = 12.000 đơn vị
+Admitted cost = 24,000 units
+Denied cost   = 12,000 units
 ```
 
-Khi đó tỷ lệ từ chối trong các quyết định xác định allow/deny khoảng 18,37%; tỷ lệ lỗi trên mọi check là 1%; tỷ lệ ngoại lệ là 1%. Tỷ lệ từ chối theo chi phí khoảng 33,33%.
+Here the denial ratio among definitive allow/deny decisions is about 18.37%; error rate across all checks is 1%; exemption rate is 1%. Cost-weighted denial ratio is about 33.33%.
 
-Nếu chỉ báo “18,37% request bị giới hạn”, người đọc có thể bỏ sót việc nhóm bị từ chối chiếm tỷ trọng công việc lớn hơn số lượng request. Vẫn chưa thể kết luận các quyết định đó đúng hay sai khi chưa kiểm chứng chính sách.
+Reporting only "18.37% of requests were limited" can cause readers to miss that rejected items represented a larger share of workload than request count. Neither figure yet proves those decisions were right or wrong without verifying the policy.
 
-Trong 8.000 lần được gate số lần gọi cho qua, có thể 1.200 lần chỉ trả kết quả idempotency cũ, 600 lần bị từ chối ở điều kiện nghiệp vụ sau đó và 6.200 lần tạo job mới. Không bắt buộc số allow ở gate này bằng số job.
+Among the 8,000 calls passed by the attempt gate, 1,200 might only return old idempotency results, 600 might fail downstream business conditions, and 6,200 might create new jobs. Allows at this gate do not have to equal job count.
 
-### 7.3. Độ trễ và ảnh hưởng tài nguyên
+### 7.3. Latency and Resource Impact
 
-Đo phân phối thời gian quyết định, số lần gọi nguồn trạng thái, lỗi, timeout, hàng đợi và lượng tài nguyên phía sau. Một limiter bảo vệ đúng ngân sách nhưng thêm độ trễ lớn vẫn có thể làm giảm khả năng hoàn thành nghiệp vụ hợp lệ.
+Measure decision duration distributions, state-store call counts, errors, timeouts, queue depth, and downstream resource usage. A limiter that protects budgets accurately yet adds heavy latency can still degrade legitimate business completion.
 
-Histogram giúp tổng hợp phân phối khi cấu hình và đơn vị phù hợp. Không lấy trung bình các giá trị p95 của từng instance rồi gọi đó là p95 toàn hệ thống; các percentile không được gộp theo cách đó.
+Histograms summarize distributions when bucketed and unitized properly. Never average per-instance p95 values and call it the system-wide p95; percentiles cannot be aggregated that way.
 
-Counter tích lũy cần được diễn giải theo khoảng thời gian và xử lý việc tiến trình khởi động lại. So trực tiếp hai tổng không cùng thời gian sống có thể tạo ra kết luận sai về mức tăng hoặc giảm lưu lượng.
+Cumulative counters must be interpreted over time intervals and handle process restarts. Directly comparing two totals with different lifetimes can yield false conclusions about traffic growth or decline.

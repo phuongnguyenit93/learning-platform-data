@@ -1,84 +1,84 @@
-# Khả năng của mô hình AOP phụ thuộc ngôn ngữ và công cụ
+# AOP Model Capabilities Depend on Language and Tooling
 
-## 1. Điều cần hiểu trước tiên
+## 1. What to Understand First
 
-**Aspect-Oriented Programming (AOP)** là mô hình tổ chức những hành vi xuyên suốt nhiều phần chương trình thành các **aspect**, kết hợp hành vi ấy vào những **điểm thực thi** được chọn. Những khái niệm như *join point*, *pointcut*, *advice*, *aspect* và *weaving* giúp ta mô tả mục tiêu. Tuy nhiên, **không có bảo đảm rằng mọi ngôn ngữ hay mọi công cụ AOP đều hiện thực đầy đủ cùng một mô hình**.
+**Aspect-Oriented Programming (AOP)** is a model for organizing behaviors that span many parts of a program into **aspects**, combining those behaviors at selected **execution points**. Concepts such as *join point*, *pointcut*, *advice*, *aspect*, and *weaving* help describe the goal. However, **there is no guarantee that every programming language or every AOP tool implements the exact same model completely**.
 
-Chẳng hạn, hai công cụ cùng cho phép “chạy mã trước một phương thức” nhưng có thể khác biệt căn bản:
+For instance, two tools that both allow "running code before a method" can differ fundamentally:
 
-- Một công cụ chỉ can thiệp khi **caller gọi qua proxy**; đối tượng gốc được gọi trực tiếp sẽ không bị chặn.
-- Một công cụ dệt hành vi vào **bytecode của phương thức**, nên có thể nhìn thấy một số đường thực thi mà proxy không quan sát được.
-- Một công cụ chỉ hỗ trợ **method execution**; một công cụ khác có thể hỗ trợ thêm **method call**, truy cập trường, constructor hoặc xử lý ngoại lệ.
-- Một công cụ nhận pointcut tĩnh tại build time; một công cụ khác chọn điểm dựa trên thông tin runtime.
-- Một công cụ cho phép advice chỉ quan sát; công cụ khác cho phép thay đối số, kết quả, exception hoặc quyết định có tiếp tục target hay không.
+- One tool only intervenes when **callers invoke through a proxy**; a raw object called directly will not be intercepted.
+- Another tool weaves behavior into **method bytecode**, so it can observe execution paths a proxy cannot see.
+- One tool only supports **method execution**; another may additionally support **method call**, field access, constructors, or exception handling.
+- One tool accepts static pointcuts at build time; another selects points using runtime information.
+- One tool lets advice only observe; another allows modifying arguments, results, exceptions, or deciding whether to proceed to the target.
 
-Đây là sự khác nhau về **năng lực thực tế**, không chỉ là khác tên API. Muốn dự đoán đúng chương trình, cần xem chính xác ngôn ngữ, công cụ, phiên bản, thời điểm weaving, cách cấu hình và đường gọi.
+These are differences in **actual capabilities**, not merely differences in API names. To predict program behavior accurately, examine the exact language, tool, version, weaving time, configuration, and call paths.
 
-**Mục tiêu bài học:** Sau khi học, bạn có thể phân tích một cơ chế AOP bất kỳ bằng bộ câu hỏi nhất quán: nó quan sát được điểm gì, chọn điểm bằng gì, advice làm được gì, kết hợp mã thế nào, giới hạn tại đâu, và ta chứng minh hành vi thực tế ra sao.
+**Lesson objective:** After studying, you will be able to analyze any AOP mechanism using a consistent set of questions: what points it observes, how it selects points, what advice can do, how it weaves code, where its limits lie, and how we prove actual runtime behavior.
 
-## 2. Ba tầng quyết định khả năng AOP
+## 2. Three Layers Determining AOP Capabilities
 
-### 2.1. Tầng ngôn ngữ lập trình
+### 2.1. Programming Language Layer
 
-Đặc tính ngôn ngữ tạo ra cơ sở cho việc can thiệp:
+Language characteristics establish the foundation for intervention:
 
-- **Kiểu và dispatch:** Interface, kế thừa, virtual dispatch, phương thức tĩnh, private/final, extension method, overload và generics quyết định vị trí một lớp bọc có thể tác động.
-- **Reflection và metadata:** Có lấy được chữ ký, annotation, kiểu runtime, đối số hay không? Annotation có tồn tại ở runtime hay chỉ ở giai đoạn biên dịch?
-- **Cơ chế mở rộng:** Ngôn ngữ có decorator, macro, metaprogramming, compile-time transform, dynamic proxy hoặc API thao tác code/bytecode không?
-- **Mô hình lỗi:** Exception, kết quả biểu diễn lỗi, cancellation và cleanup có được advice quan sát hoặc thay đổi không?
-- **Concurrency:** Thread, coroutine, task bất đồng bộ, callback, event loop và cách truyền context ảnh hưởng trực tiếp đến ý nghĩa trước/sau một join point.
-- **Runtime và mã biên dịch:** Bytecode có thể biến đổi khác với binary native hoặc code bị tối ưu/inlining. Một hook ở nguồn chưa chắc tồn tại tương đương tại runtime.
+- **Types and dispatch:** Interfaces, inheritance, virtual dispatch, static methods, private/final members, extension methods, overloads, and generics decide where a wrapper layer can act.
+- **Reflection and metadata:** Can signatures, annotations, runtime types, or arguments be obtained? Do annotations persist at runtime or only during compilation?
+- **Extension mechanisms:** Does the language have decorators, macros, metaprogramming, compile-time transforms, dynamic proxies, or code/bytecode manipulation APIs?
+- **Error model:** Are exceptions, error-representing return types, cancellation, and cleanup observable or modifiable by advice?
+- **Concurrency:** Threads, coroutines, async tasks, callbacks, event loops, and context propagation directly affect the meaning of before/after a join point.
+- **Runtime and compiled code:** Bytecode can be transformed differently from native binaries or optimized/inlined code. A hook at source level does not necessarily exist identically at runtime.
 
-Ngôn ngữ cho phép một kỹ thuật **không có nghĩa công cụ cụ thể đã triển khai kỹ thuật ấy**. Ví dụ, Java có annotation và reflection, nhưng riêng việc khai báo annotation không tự chạy advice.
+The fact that a language permits a technique **does not mean a specific tool implements that technique**. For example, Java has annotations and reflection, yet declaring an annotation by itself does not run advice.
 
-### 2.2. Tầng công cụ hoặc framework AOP
+### 2.2. AOP Tool or Framework Layer
 
-Công cụ định nghĩa **join-point model**: tập điểm thực thi có thể chọn và hình thức chọn. Nó cũng quyết định loại advice, cách truyền ngữ cảnh, thứ tự ưu tiên, khả năng tạo aspect theo đối tượng hoặc luồng điều khiển, cùng cơ chế weaving.
+The tool defines the **join-point model**: the set of selectable execution points and selection forms. It also determines advice types, context passing, precedence, ability to instantiate aspects per object or control flow, and the weaving mechanism.
 
-Không nên suy luận từ một khái niệm tổng quát ra chức năng cụ thể:
+Do not extrapolate from a general concept to a concrete feature:
 
-- “Có pointcut” không kéo theo “có thể chọn mọi field access”.
-- “Có around advice” không tự bảo đảm được đổi đối số hoặc gọi tiếp nhiều lần.
-- “Có marker/annotation” không tự bảo đảm matcher kiểm tra đúng nơi marker được khai báo.
-- “Có proxy” không đồng nghĩa “can thiệp được các lời gọi nội bộ”.
-- “Có weaving” không tự bảo đảm tương thích mọi bytecode hoặc mọi môi trường nạp lớp.
+- "Has pointcuts" does not imply "can select every field access."
+- "Has around advice" does not automatically guarantee modifying arguments or proceeding multiple times.
+- "Has markers/annotations" does not guarantee the matcher checks the exact place the marker was declared.
+- "Has proxies" does not mean "intercepts internal self-calls."
+- "Has weaving" does not guarantee compatibility with all bytecode or every class-loading environment.
 
-Cần tra cứu khả năng theo **bản triển khai đang dùng**, rồi xác nhận lại bằng thử nghiệm nhỏ.
+Look up capabilities in **the exact implementation being used**, then confirm with small experiments.
 
-### 2.3. Tầng cấu hình và môi trường thực thi
+### 2.3. Configuration and Runtime Environment Layer
 
-Cùng một công cụ còn có thể hành xử khác nhau theo cấu hình:
+Even the same tool can behave differently depending on configuration:
 
-- Aspect đã được đăng ký và kích hoạt ở đúng module chưa?
-- Các lớp cần can thiệp có đi qua classloader/transformer được cấu hình không?
-- Artifact chạy có phải bản đã được weave đúng phiên bản không?
-- Runtime có cho phép instrumentation, mở module hoặc truy cập metadata cần thiết không?
-- Proxy có được trao cho caller, hay caller vẫn giữ tham chiếu tới target?
-- Thứ tự advice, cơ chế khởi tạo và trạng thái aspect có được quy định không?
+- Has the aspect been registered and enabled in the right module?
+- Do target classes pass through the configured classloader/transformer?
+- Is the running artifact the one woven with the right version?
+- Does the runtime allow instrumentation, module opening, or accessing needed metadata?
+- Is the proxy handed to callers, or do callers still hold direct references to targets?
+- Are advice ordering, instantiation mechanism, and aspect state specified?
 
-Do đó, tuyên bố “AOP hỗ trợ X” chỉ đáng tin khi hoàn chỉnh thành: **“Công cụ T, với cấu hình C và môi trường R, hỗ trợ X ở những điểm Y, với giới hạn Z.”**
+Therefore, a claim "AOP supports X" is reliable only when completed as: **"Tool T, with configuration C and environment R, supports X at points Y, with limitation Z."**
 
-## 3. Bản đồ khả năng theo từng thành phần mô hình AOP
+## 3. Capability Map Across AOP Model Components
 
-| Thành phần | Câu hỏi về khả năng | Khác biệt thường gặp |
+| Component | Capability question | Common differences |
 | --- | --- | --- |
-| **Join point** | Những sự kiện nào có thể bị can thiệp? | Method execution, method call, constructor, field get/set, exception handler hoặc chỉ lời gọi qua wrapper. |
-| **Pointcut** | Chọn các sự kiện ấy bằng thông tin gì? | Chữ ký, tên, package, kiểu, marker, đối tượng runtime, context luồng điều khiển hoặc predicate tùy biến. |
-| **Advice** | Chạy khi nào và can thiệp sâu tới đâu? | Before, after-returning, after-throwing, finally, around; quan sát thuần hoặc được phép thay hợp đồng. |
-| **Join-point context** | Advice nhìn thấy gì? | Tên phương thức, target, caller, đối số, result, exception, metadata, context runtime. |
-| **Weaving** | Hành vi được nối vào chương trình ở đâu? | Proxy runtime, biến đổi nguồn, biến đổi bytecode khi build, khi load, instrumentation runtime. |
-| **Aspect lifecycle** | Có bao nhiêu instance, trạng thái sống bao lâu? | Singleton, mỗi target, mỗi luồng/ngữ cảnh hoặc mô hình lifecycle riêng. |
-| **Precedence** | Nhiều aspect khớp cùng điểm thì chạy thứ tự nào? | Thứ tự được khai báo tường minh, mặc định của công cụ hoặc thứ tự không được bảo đảm. |
-| **Introduction** | Có thể mở rộng kiểu/interface/member? | Một số công cụ có thể giới thiệu hành vi/thành viên; nhiều cơ chế proxy đơn giản không có. |
-| **Tooling** | Debug/inspect/verify được mã đã can thiệp không? | Khác nhau về source map, bytecode inspection, log matching, trace và tích hợp trình biên dịch. |
+| **Join point** | Which events can be intervened at? | Method execution, method call, constructor, field get/set, exception handler, or only calls via wrapper. |
+| **Pointcut** | What information selects those events? | Signature, name, package, type, marker, runtime object, control-flow context, or custom predicate. |
+| **Advice** | When does it run and how deeply can it intervene? | Before, after-returning, after-throwing, finally, around; pure observation or allowed to alter contracts. |
+| **Join-point context** | What does advice see? | Method name, target, caller, arguments, result, exception, metadata, runtime context. |
+| **Weaving** | Where is behavior wired into the program? | Runtime proxy, source transform, build-time bytecode transform, load-time, runtime instrumentation. |
+| **Aspect lifecycle** | How many instances exist, how long does state live? | Singleton, per target, per thread/context, or custom lifecycle models. |
+| **Precedence** | If multiple aspects match the same point, in what order do they run? | Explicitly declared order, tool default, or unspecified order. |
+| **Introduction** | Can types/interfaces/members be extended? | Some tools can introduce behaviors/members; many simple proxy mechanisms cannot. |
+| **Tooling** | Can intervened code be debugged/inspected/verified? | Differs in source maps, bytecode inspection, match logging, traces, and compiler integration. |
 
-Hai công cụ có thể tương đương ở hàng “Advice: before” nhưng khác hoàn toàn ở hàng “Join point: field access”. Khi đánh giá AOP, phải đi theo **cột khả năng cụ thể**, không theo nhãn sản phẩm.
+Two tools may look equivalent on the row "Advice: before" yet differ completely on the row "Join point: field access." When evaluating AOP, compare **concrete capability rows**, not product labels.
 
-## 4. Join-point model: khác biệt nền tảng nhất
+## 4. Join-Point Model: The Most Fundamental Difference
 
-### 4.1. Method execution và method call không giống nhau
+### 4.1. Method Execution and Method Call Are Not Identical
 
-Xét mã minh họa:
+Consider illustrative code:
 
 ```java
 class ReportService {
@@ -86,50 +86,50 @@ class ReportService {
         save();
     }
     void save() {
-        // lưu báo cáo
+        // save report
     }
 }
 ```
 
-- **Execution join point** của `save()`: sự kiện khi phần thân `save` đang được thực thi.
-- **Call join point** của `save()`: điểm mã gọi `save()`, ở đây nằm trong `generate()`.
+- **Execution join point** of `save()`: the event when the body of `save` executes.
+- **Call join point** of `save()`: the code point calling `save()`, here located inside `generate()`.
 
-Một số ngôn ngữ/công cụ phân biệt được hai loại; một số chỉ cung cấp một loại hoặc một abstraction khác. Nếu advice gắn ở phía **caller**, ngữ nghĩa và số điểm khớp có thể khác với advice gắn ở **callee**. Ví dụ, nhiều vị trí gọi cùng `save()` tạo ra nhiều vị trí *call*, trong khi định nghĩa *execution* trỏ vào nơi phương thức chạy.
+Some languages/tools distinguish the two kinds; some provide only one kind or a different abstraction. If advice attaches on the **caller** side, semantics and match count can differ from advice attached on the **callee** side. For instance, many places calling the same `save()` produce multiple *call* points, whereas an *execution* definition points to where the method runs.
 
-Không được viết quy tắc pointcut dựa trên giả định rằng hai sự kiện là một.
+Never write pointcut rules assuming the two events are the same.
 
-### 4.2. Không phải cơ chế nào cũng thấy field, constructor và exception handler
+### 4.2. Not Every Mechanism Sees Fields, Constructors, and Exception Handlers
 
-Một số mô hình join point có thể biểu diễn:
+Some join-point models can represent:
 
-- Đọc hoặc ghi trường.
-- Khởi tạo đối tượng và/hoặc thực thi constructor.
-- Khởi tạo lớp.
-- Bắt ngoại lệ tại handler.
-- Thực thi advice hoặc những sự kiện đặc thù khác.
+- Reading or writing a field.
+- Object creation and/or constructor execution.
+- Class initialization.
+- Catching exceptions at a handler.
+- Advice execution or other specialized events.
 
-Nhưng một **dynamic proxy chỉ triển khai interface phương thức** không tự chặn phép gán `object.field = value`, truy cập `object.field`, lời gọi constructor hoặc các lệnh trong thân phương thức của target. Nếu ứng dụng cần các loại điểm ấy, cần tìm cơ chế hỗ trợ tương ứng; cũng phải đánh giá các rủi ro của việc biến đổi code.
+However, a **dynamic proxy implementing only method interfaces** does not automatically intercept `object.field = value`, `object.field` reads, constructor calls, or statements inside the target's method bodies. If an application needs those point kinds, look for a mechanism supporting them, and also evaluate the risks of code transformation.
 
-### 4.3. Các điểm bị tối ưu hoặc không tồn tại theo cùng cách
+### 4.3. Points Optimized Away or Existing Differently
 
-Ngôn ngữ động có thể cho phép thay thuộc tính của object hoặc bọc hàm lúc chạy, nhưng đóng gói, built-in/native function, module scope hay cơ chế binding có thể làm một số đường gọi không đi qua wrapper. Ngôn ngữ biên dịch có thể có inlining, generic specialization, native code và các hạn chế biến đổi binary.
+Dynamic languages may allow replacing object attributes or wrapping functions at runtime, yet closures, built-in/native functions, module scopes, or binding rules can cause some call paths to bypass wrappers. Compiled languages can involve inlining, generic specialization, native code, and binary-transformation constraints.
 
-Vì thế câu hỏi đúng không phải “ngôn ngữ này có AOP không?”, mà là **“Với điểm thực thi đang cần, công cụ này đặt hook được ở đâu và bằng chứng nào xác nhận hook được kích hoạt?”**
+Thus, the right question is not "does this language have AOP?", but **"For the needed execution point, where can this tool place a hook and what evidence confirms the hook triggers?"**
 
-## 5. Pointcut: cú pháp, khả năng biểu đạt và thời điểm đánh giá
+## 5. Pointcuts: Syntax, Expressiveness, and Evaluation Timing
 
-Một pointcut có thể sử dụng các loại tiêu chí:
+A pointcut can use several categories of criteria:
 
-| Tiêu chí | Ví dụ ý tưởng | Điều cần xác minh |
+| Criterion | Conceptual example | What to verify |
 | --- | --- | --- |
-| Chữ ký/kiểu tĩnh | Chọn `public` method ở một interface. | Có nhận diện overload, generic bridge, inherited method không? |
-| Namespace/package/module | Chọn nhóm thao tác trong một module. | Có thể loại trừ module chứa chính logging/advice để tránh recursion không? |
-| Metadata | Chọn method được gắn marker `@Observed`. | Metadata có runtime retention? Được đặt trên interface hay implementation? Có kế thừa không? |
-| Đối tượng runtime | Chọn lời gọi trên object thuộc một subtype. | Công cụ hỗ trợ binding kiểu runtime hay chỉ xét chữ ký tĩnh? |
-| Tham số/context | Chỉ chọn lời gọi ở một ngữ cảnh. | Có thể lấy đúng đối số; đánh giá predicate trước hay sau biến đổi? |
-| Control flow | Chọn sự kiện xảy ra trong phạm vi một lời gọi gốc. | Có hỗ trợ control-flow pointcut và ngữ nghĩa thread/async tương ứng không? |
+| Static signature/type | Select `public` methods on an interface. | Does it recognize overloads, generic bridges, inherited methods? |
+| Namespace/package/module | Select a group of operations in a module. | Can it exclude the module containing logging/advice itself to avoid recursion? |
+| Metadata | Select methods annotated with `@Observed`. | Does metadata have runtime retention? Placed on interface or implementation? Inherited? |
+| Runtime object | Select calls on objects of a subtype. | Does the tool support runtime type binding or check only static signatures? |
+| Arguments/context | Select calls only in a certain context. | Can arguments be retrieved properly; is predicate evaluated before or after transforms? |
+| Control flow | Select events occurring within the scope of an original call. | Are control-flow pointcuts and corresponding thread/async semantics supported? |
 
-Ví dụ mô tả **giả mã**, không phải cú pháp được bảo đảm của bất cứ engine nào:
+**Pseudocode** illustration, not syntax guaranteed by any engine:
 
 ```text
 pointcut:
@@ -138,35 +138,35 @@ pointcut:
     AND NOT insidePackage("instrumentation")
 ```
 
-Ở công cụ chỉ có API wrapper, bạn phải tự hiện thực predicate để chọn những method đi qua wrapper. Ở công cụ có ngôn ngữ pointcut, có thể khai báo một biểu thức tương đương nếu đầy đủ loại matcher cần dùng.
+In a tool with only wrapper APIs, you must implement predicates yourself to select methods passing through wrappers. In a tool with a pointcut language, an equivalent expression can be declared if all needed matchers are available.
 
-**Tĩnh và động:** Một số phần điều kiện có thể được xác định khi build/weave, nhưng một điều kiện phụ thuộc đối tượng hoặc đối số phải được kiểm tra tại runtime. Phân tách này ảnh hưởng đến khả năng tối ưu, chi phí mỗi lần gọi và cách đọc biểu thức.
+**Static and dynamic:** Parts of a condition may be resolved at build/weave time, whereas a condition depending on object instance or arguments must be checked at runtime. This split affects optimization potential, per-call overhead, and how expressions are read.
 
-**Độ phủ:** Cần phân biệt “rule chọn đúng danh sách method” với “mọi lời gọi tới method đó đều đi qua hook”. Đặc biệt ở mô hình proxy, matching chính xác vẫn chưa đủ nếu call path không qua proxy.
+**Coverage:** Distinguish "the rule selects the right list of methods" from "every call to those methods goes through the hook." Especially in proxy models, accurate matching is still insufficient if call paths bypass the proxy.
 
-## 6. Advice: tên giống nhau nhưng quyền can thiệp khác nhau
+## 6. Advice: Same Names, Different Intervention Powers
 
-Các loại advice quen thuộc gồm:
+Familiar advice types include:
 
-1. **Before:** chạy trước điểm được chọn.
-2. **After returning:** chạy khi điểm đó trả về bình thường.
-3. **After throwing:** chạy khi điểm đó kết thúc bởi lỗi/exception phù hợp.
-4. **After/finally:** xử lý khi kết thúc qua cả đường thành công và lỗi.
-5. **Around:** bao quanh quá trình thực thi, thường có cách tiếp tục vào phần bên trong.
+1. **Before:** runs before the selected point.
+2. **After returning:** runs when that point returns normally.
+3. **After throwing:** runs when that point exits via a matching error/exception.
+4. **After/finally:** cleans up on exit through both success and error paths.
+5. **Around:** wraps execution, typically providing a way to proceed into the inner part.
 
-Một số công cụ không có đủ năm loại dưới đúng những tên ấy; có thể chỉ cho phép wrapper/around rồi yêu cầu người dùng tự hiện thực hành vi trước, sau và xử lý lỗi.
+Some tools do not have all five types under those exact names; they may only provide wrappers/around and expect users to implement before, after, and error handling manually.
 
-### 6.1. `proceed` là khả năng cần khảo sát
+### 6.1. `proceed` Is a Capability to Investigate
 
-Trong mô hình around, thao tác thường gọi là `proceed` chuyển quyền thực thi cho phần bên trong chuỗi advice/target. Nhưng phải kiểm tra:
+In the around model, the operation often called `proceed` transfers control to the inner layer of the advice/target chain. Check carefully:
 
-- Có bắt buộc gọi một lần hay được gọi 0/nhiều lần?
-- Có được thay đối số khi gọi tiếp hay không?
-- Có thể sửa hoặc thay giá trị trả về không?
-- Exception có được truyền lại nguyên dạng hay bị bọc?
-- Nếu advice tự lỗi, caller quan sát loại lỗi nào?
+- Must it be called once, or can it be called zero/many times?
+- May arguments be changed when forwarding?
+- Can the return value be modified or replaced?
+- Are exceptions propagated intact or wrapped?
+- If advice itself fails, what error type does the caller observe?
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
 around():
@@ -177,72 +177,72 @@ around():
         reportDuration(monotonicClock() - started)
 ```
 
-Đây là mô tả ý tưởng. Tên hàm, cách nhận result/exception, việc truyền tham số và `finally` thực tế tùy công cụ/language. Chỉ đo thời gian một cách chính xác khi hook bao quanh đúng **khoảng công việc cần đo**.
+This is a conceptual description. Function names, how results/exceptions are obtained, parameter passing, and `finally` semantics depend on the tool/language. Duration is measured accurately only when the hook wraps the exact **work span needing measurement**.
 
-### 6.2. Tại sao khả năng “gọi nhiều lần” đáng quan tâm?
+### 6.2. Why Does "Calling Multiple Times" Matter?
 
-Nếu advice retry bằng cách gọi tiếp hai lần, một thao tác tạo hóa đơn có thể tạo **hai hóa đơn**. Kỹ thuật AOP có thể thực hiện được việc này không đồng nghĩa nó đúng về nghiệp vụ. Chỉ cho phép retry khi đã xác định idempotency, timeout tổng, loại lỗi thử lại được và cách chống trùng lặp.
+If retry advice retries by forwarding twice, an invoice-creation operation could create **two invoices**. That an AOP technique can do this does not mean it is business-correct. Permit retries only when idempotency, total timeout, retryable error classes, and deduplication are defined.
 
-### 6.3. Binding context không đồng nhất
+### 6.3. Non-Uniform Context Binding
 
-Một số API cung cấp đối số, tên method, đối tượng receiver, caller, annotation, result và exception; có API chỉ cung cấp callable để tiếp tục. Dữ liệu thu thập ở lúc **call** có thể khác dữ liệu ở lúc **execution**. Chỉ nên dùng những trường context mà công cụ thực sự có hợp đồng hỗ trợ.
+Some APIs expose arguments, method name, receiver, caller, annotations, return value, and exception; other APIs provide only a callable to proceed. Data collected at **call** time can differ from data at **execution** time. Only rely on context fields whose support is contractually provided by the tool.
 
-## 7. Weaving: cùng aspect, đường chạy có thể khác nhau
+## 7. Weaving: Same Aspect, Different Execution Paths
 
-### 7.1. Bọc lời gọi bằng proxy hoặc decorator
+### 7.1. Wrapping Calls via Proxy or Decorator
 
-Sơ đồ:
+Diagram:
 
 ```text
 client -> proxy/wrapper -> [advice] -> target.method()
 client -----------------------------> target.method()
-                                  (bỏ qua proxy)
+                                  (bypasses proxy)
 ```
 
-Cơ chế này phù hợp khi có biên đối tượng rõ và caller nhận proxy thay cho target. Với JDK dynamic proxy, proxy cài các **interface**; callback handler quan sát những lời gọi được phát qua proxy. Nó không sửa class gốc, không tự thay đổi mọi tham chiếu tới target, và không tự can thiệp lời gọi `this.otherMethod()` bên trong target.
+This mechanism fits when object boundaries are clear and callers receive proxies instead of targets. With JDK dynamic proxies, proxies implement **interfaces**; the callback handler observes calls issued through the proxy. It does not edit the original class, does not automatically replace all references to the target, and does not automatically intercept `this.otherMethod()` calls inside the target.
 
-Proxy dựa trên lớp có phạm vi khác vì thường phụ thuộc khả năng tạo subtype/override; `final`, `private` và constructor cần được xét riêng theo cơ chế cụ thể.
+Class-based proxies have a different scope because they usually depend on subclassing/overriding; `final`, `private`, and constructors must be examined specifically per mechanism.
 
-### 7.2. Dệt vào source hoặc bytecode
+### 7.2. Weaving into Source or Bytecode
 
-Một công cụ weaving có thể kết hợp advice vào mã tại compile time, sau compile, tại lúc load class, hoặc thông qua một cơ chế instrumentation runtime. Thời điểm khác nhau dẫn tới cách build/test/deploy/debug khác nhau.
+A weaving tool can integrate advice into code at compile time, post-compile, at class-load time, or via a runtime instrumentation mechanism. Different timings lead to different build/test/deploy/debug workflows.
 
-Các câu hỏi kiểm chứng:
+Verification questions:
 
-- File nguồn/bytecode nào đã được weave?
-- Module và classloader nào nằm trong phạm vi?
-- Có tình huống class đã được load trước khi agent/transformer kích hoạt không?
-- Mã đã tối ưu, mã sinh tự động và các dependency có nằm trong vùng hỗ trợ không?
-- Có cách inspect bytecode hoặc xác nhận danh sách join point thật sự được chọn không?
-- Thay phiên bản JDK/compiler/tool có thay tập điểm hỗ trợ không?
+- Which source/bytecode files were woven?
+- Which modules and classloaders fall within scope?
+- Can classes be loaded before the agent/transformer activates?
+- Are optimized code, generated code, and dependencies inside the supported area?
+- Is there a way to inspect bytecode or verify the list of actually selected join points?
+- Does upgrading JDK/compiler/tool versions change the supported point set?
 
-Không nên coi weaving tự động “mạnh hơn trên mọi phương diện”. Nó có thể cho phạm vi join point rộng nhưng chi phí build, độ khó gỡ lỗi, yêu cầu tương thích bytecode và nguy cơ thay đổi nhiều module cũng lớn hơn.
+Do not assume automatic weaving is "stronger in every aspect." It can offer a wider join-point scope, yet build cost, debugging difficulty, bytecode compatibility requirements, and risk of modifying many modules are also higher.
 
-### 7.3. Metadata không tự thực thi
+### 7.3. Metadata Does Not Execute by Itself
 
-Annotation/attribute chỉ là thông tin. Để tạo hành vi, cần **một thành phần đọc metadata**, chọn điểm can thiệp và gắn advice. Trên Java, annotation processing tiêu chuẩn chủ yếu xử lý thông tin trong quá trình biên dịch và có thể sinh file; nó **không mặc nhiên viết lại phần thân mọi phương thức**. Muốn thực hiện kiểu đó phải dùng cơ chế biến đổi hoặc weaving phù hợp.
+Annotations/attributes are merely information. To produce behavior, there must be **a component reading metadata**, selecting interception points, and attaching advice. In Java, standard annotation processing mainly processes information during compilation and can generate files; it **does not by default rewrite the body of every method**. Doing that requires an appropriate transformation or weaving mechanism.
 
-## 8. So sánh các họ kỹ thuật
+## 8. Comparing Technical Families
 
-Bảng sau là **phân loại kỹ thuật**, không phải lời hứa mọi thư viện thuộc một họ đều hỗ trợ toàn bộ thuộc tính.
+The table below is a **technical classification**, not a promise that every library in a family supports every property.
 
-| Họ triển khai | Điểm thường nhìn thấy | Cơ chế | Giới hạn nổi bật |
+| Implementation family | Typically visible points | Mechanism | Notable limits |
 | --- | --- | --- | --- |
-| **Wrapper/decorator tường minh** | Lời gọi qua wrapper. | Object gọi object khác với logic trước/sau. | Chỉ áp dụng nơi chủ động dùng wrapper. |
-| **Dynamic proxy theo interface** | Lời gọi các method interface qua proxy. | Runtime tạo đối tượng proxy và handler. | Target trực tiếp và self-call không tự đi qua handler; phụ thuộc interface. |
-| **Class proxy/subclass** | Lời gọi có thể dispatch qua method được ghi đè/chặn. | Lớp đại diện hoặc subclass. | Phụ thuộc override, visibility, finality, construction và khả năng runtime sinh lớp. |
-| **Source/AST transformation** | Những cấu trúc nguồn công cụ có thể nhận diện. | Biến đổi chương trình trước/sát lúc biên dịch. | Ràng buộc compiler, syntax và pipeline build. |
-| **Bytecode weaving** | Những join point có thể biểu diễn trong bytecode và được công cụ hỗ trợ. | Chỉnh bytecode trước hoặc trong quá trình nạp/chạy. | Tương thích định dạng bytecode, classloader, agent/build và debugging. |
-| **Runtime instrumentation** | Những điểm runtime mà bộ instrumenter có thể can thiệp. | Transformer/hook tại runtime. | Tính khả dụng của API instrumentation; có thể chịu ràng buộc về quyền, startup và tải lớp. |
-| **Language-level decorator/macro/metaprogramming** | Các function, method hoặc cú pháp ngôn ngữ cho phép bọc/biến đổi. | Mở rộng/ngữ nghĩa tích hợp của ngôn ngữ hoặc thư viện. | Độ phủ chịu giới hạn binding, đặc tính gọi hàm và khả năng truy cập implementation. |
+| **Explicit wrapper/decorator** | Calls through wrapper. | Object calls another object with before/after logic. | Applies only where wrapper is explicitly used. |
+| **Interface-based dynamic proxy** | Calls to interface methods through proxy. | Runtime creates proxy object and handler. | Direct target and self-calls do not automatically pass through handler; depends on interfaces. |
+| **Class proxy/subclass** | Calls dispatchable through overridden/intercepted methods. | Representative class or subclass. | Depends on overriding, visibility, finality, construction, and runtime class generation. |
+| **Source/AST transformation** | Source constructs recognizable by the tool. | Transforms program before/near compile time. | Compiler, syntax, and build-pipeline constraints. |
+| **Bytecode weaving** | Join points expressible in bytecode and supported by tool. | Edits bytecode before or during loading/execution. | Bytecode format compatibility, classloaders, agent/build, and debugging. |
+| **Runtime instrumentation** | Runtime points the instrumenter can intervene at. | Runtime transformer/hook. | Availability of instrumentation APIs; subject to permissions, startup, and class-loading constraints. |
+| **Language-level decorator/macro/metaprogramming** | Functions, methods, or language constructs supporting wrapping/transform. | Built-in extension/semantics of language or library. | Coverage bounded by binding, call semantics, and implementation accessibility. |
 
-**Cẩn thận với từ “AOP”:** Một decorator hoặc proxy tự viết có thể hiện thực một phần ý tưởng AOP nhưng không tự trở thành hệ thống pointcut/weaving hoàn chỉnh. Ngược lại, công cụ trình biên dịch có thể hỗ trợ join point ít thấy ở proxy mà không cho phép thay đổi mọi hành vi runtime.
+**Be careful with the word "AOP":** A hand-written decorator or proxy can realize part of the AOP idea without becoming a full pointcut/weaving system. Conversely, a compiler tool may support join points rarely seen in proxies while not allowing arbitrary runtime behavior changes.
 
-## 9. Ví dụ Java 17 — chứng minh một khả năng và giới hạn của JDK dynamic proxy
+## 9. Java 17 Example — Proving One Capability and One Limit of JDK Dynamic Proxy
 
-Chương trình dùng Java chuẩn: interface `TaskApi`, target `TaskService`, annotation `@Tracked` ở method interface và `InvocationHandler`. Handler chỉ ghi advice cho lời gọi phương thức có marker. Cách triển khai này minh họa **pointcut rất nhỏ bằng predicate Java** và **before/after** trên method invocation qua proxy. Đây **không phải** một bộ engine AOP tổng quát.
+The program uses standard Java: interface `TaskApi`, target `TaskService`, `@Tracked` annotation on an interface method, and `InvocationHandler`. The handler only runs advice for calls to methods carrying the marker. This implementation illustrates a **tiny pointcut as a Java predicate** and **before/after** on proxied method invocations. It is **not** a general AOP engine.
 
-Tạo tệp **`AopCapabilityDemo.java`**:
+Create file **`AopCapabilityDemo.java`**:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -327,14 +327,14 @@ public class AopCapabilityDemo {
 }
 ```
 
-Biên dịch/chạy với JDK 17 trở lên:
+Compile/run with JDK 17 or newer:
 
 ```bash
 javac AopCapabilityDemo.java
 java AopCapabilityDemo
 ```
 
-Đầu ra chuẩn:
+Standard output:
 
 ```text
 ADVICE before run
@@ -350,45 +350,45 @@ TARGET run DIRECT
 CALLER DONE DIRECT
 ```
 
-### Những điều chương trình **thật sự** chứng minh
+### What the Program **Actually** Proves
 
-1. **Có can thiệp phương thức ở biên interface:** `proxy.run(...)` đi qua handler. Đây là khả năng của đối tượng do `Proxy.newProxyInstance` tạo.
-2. **Có chọn điểm bằng metadata:** Handler nhận `Method` từ lời gọi interface và kiểm tra `@Tracked`. Phương thức `status()` vẫn được chuyển qua handler nhưng không kích hoạt các dòng `ADVICE`.
-3. **Có quan sát đường thành công/lỗi:** Khi `run` trả về bình thường, handler in `returning`; khi target ném `IllegalArgumentException`, reflective invocation bọc nó vào `InvocationTargetException`; handler gỡ nguyên nhân rồi in `throwing`, caller nhận lỗi gốc.
-4. **Gọi trực tiếp bỏ qua cơ chế:** `target.run("DIRECT")` chạy nghiệp vụ mà không có `ADVICE`. Điều này chứng minh đường gọi quan trọng hơn việc phương thức interface có annotation.
-5. **Marker nằm trên interface:** Nếu chỉ chuyển annotation sang implementation, biểu thức `method.isAnnotationPresent(Tracked.class)` trong ví dụ sẽ không tự tìm annotation trên phương thức triển khai. Điểm nào được chọn phụ thuộc đúng cách viết matcher.
+1. **Method interception at the interface boundary:** `proxy.run(...)` passes through the handler. This is a capability of objects created by `Proxy.newProxyInstance`.
+2. **Metadata-based point selection:** The handler receives the `Method` from the interface call and checks `@Tracked`. `status()` still goes through the handler yet does not trigger the `ADVICE` lines.
+3. **Success/error path observation:** When `run` returns normally, the handler prints `returning`; when the target throws `IllegalArgumentException`, reflective invocation wraps it in `InvocationTargetException`; the handler unwraps the cause and prints `throwing`, while the caller receives the original error.
+4. **Direct calls bypass the mechanism:** `target.run("DIRECT")` runs business logic with no `ADVICE`. This proves call path matters more than whether an interface method has an annotation.
+5. **Marker sits on the interface:** Moving the annotation solely to the implementation causes `method.isAnnotationPresent(Tracked.class)` in the example not to find the annotation on the implementation method automatically. Which point gets selected depends on how the matcher is written.
 
-### Những điều ví dụ **không** chứng minh
+### What the Example **Does Not** Prove
 
-- Không chứng minh can thiệp được constructor, field access, `private` method hoặc internal call trên `this`.
-- Không chứng minh được capabilities của class proxy hay bytecode weaving.
-- Không có pointcut DSL, `proceed` tổng quát, join point context hoàn chỉnh, aspect precedence hoặc lifecycle đa dạng.
-- Không cung cấp audit bền vững, bảo mật, retry an toàn hay tracing xuyên tác vụ async.
-- Không chứng minh overhead đáng kể hay nhỏ; cần đo trên workload tương ứng.
+- Does not prove interception of constructors, field access, `private` methods, or internal calls on `this`.
+- Does not prove capabilities of class proxies or bytecode weaving.
+- Has no pointcut DSL, general `proceed`, complete join-point context, aspect precedence, or varied lifecycles.
+- Does not provide durable auditing, security, safe retries, or cross-async tracing.
+- Does not prove overhead is large or small; measure on the corresponding workload.
 
-**Bài thực hành có ích:** Thêm một method không có marker, gọi qua proxy và kiểm tra không in advice; thêm marker vào method interface rồi gọi lại; thử gọi target trực tiếp. Từ ba phép thử, hãy viết **ma trận positive/negative** cho đúng đường gọi đang dùng.
+**Useful exercise:** Add a method without the marker, call it through the proxy and verify no advice prints; add the marker to the interface method and call again; try calling the target directly. From these three checks, write a **positive/negative matrix** for your exact call path.
 
-## 10. Sự khác biệt trong kiểu, kế thừa và metadata
+## 10. Differences in Types, Inheritance, and Metadata
 
-### 10.1. Visibility, finality và kế thừa
+### 10.1. Visibility, Finality, and Inheritance
 
-Với cơ chế tạo subclass để override, những method không thể override sẽ không thể bị chặn theo cách override thông thường. Với proxy interface, phạm vi là những method biểu diễn được trên các interface proxy cài. Với weaving bytecode, tập điểm can thiệp có thể khác; **đừng đem quy tắc của một họ triển khai áp vào họ khác**.
+With mechanisms that create subclasses to override methods, methods that cannot be overridden cannot be intercepted via ordinary overriding. With interface proxies, scope is methods expressible on the implemented interfaces. With bytecode weaving, the interceptable point set can differ; **never apply one implementation family's rules to another family**.
 
-Ở Java, một lời gọi có thể đến method kế thừa, method bị override, bridge method do compiler sinh ra hoặc overload khác. Metadata gắn ở đâu, matcher nhìn vào đối tượng `Method` nào và JVM dispatch tới body nào là các câu hỏi khác nhau.
+In Java, a call can hit an inherited method, an overridden method, a compiler-generated bridge method, or another overload. Where metadata is attached, which `Method` object the matcher inspects, and which body the JVM dispatches to are separate questions.
 
-### 10.2. Annotation retention và nơi khai báo
+### 10.2. Annotation Retention and Declaration Location
 
-Một marker được dùng để chọn pointcut tại runtime chỉ hữu dụng nếu metadata cần thiết còn có thể đọc tại runtime hoặc đã được công cụ xử lý ở thời điểm trước đó. Trên Java, `RetentionPolicy.RUNTIME` cho phép API reflection đọc annotation ở runtime; `SOURCE` và `CLASS` có ý nghĩa khác. Việc một annotation đánh dấu method trên interface **không bảo đảm** tự xuất hiện như một annotation trên implementation khi reflection được gọi ở đối tượng khác. Công cụ có thể tự xây matcher mạnh hơn, nhưng đó là **quyết định công cụ**.
+A marker used for runtime pointcut selection is useful only if required metadata remains readable at runtime or was processed earlier by the tool. In Java, `RetentionPolicy.RUNTIME` lets reflection APIs read annotations at runtime; `SOURCE` and `CLASS` have different meanings. Annotating a method on an interface **does not guarantee** it automatically appears as an annotation on the implementation when reflection inspects another object. A tool may build a smarter matcher, yet that is a **tool decision**.
 
-### 10.3. Generic và method bridge
+### 10.3. Generics and Bridge Methods
 
-Compiler có thể tạo phương thức cầu nối (*bridge*) để duy trì dispatch sau type erasure. Một matcher dựa trên chữ ký thô có thể nhìn thấy method khác với chữ ký source mà người viết tưởng tượng. Công cụ thường có chiến lược riêng để xử lý bridge, synthetic, inherited và overridden methods. Khi phạm vi can thiệp quan trọng, nên thử tình huống generic và kế thừa thật thay vì chỉ dùng ví dụ không có inheritance.
+The compiler can generate *bridge* methods to preserve dispatch after type erasure. A matcher relying on raw signatures might see a method different from the source signature a developer imagines. Tools typically have dedicated strategies for handling bridge, synthetic, inherited, and overridden methods. When interception scope is critical, test real generics and inheritance scenarios instead of inheritance-free examples only.
 
-## 11. Nhiều aspect: thứ tự, phạm vi và trạng thái
+## 11. Multiple Aspects: Ordering, Scope, and State
 
-### 11.1. Thứ tự advice có thể làm thay đổi ý nghĩa
+### 11.1. Advice Order Can Change Meaning
 
-Hai advice dạng around có thể lồng nhau:
+Two around-style advice definitions can nest:
 
 ```text
 A.before
@@ -398,125 +398,125 @@ A.before
 A.after
 ```
 
-Nếu đảo A/B, một advice đo thời gian có thể bao gồm hoặc loại trừ công việc của advice khác. Với retry, đo bên ngoài vòng retry cho **tổng thời gian**, đo bên trong có thể cho **thời gian từng lần thử**. Với audit hoặc transaction, thứ tự có thể quyết định liệu “thành công” được ghi trước hay sau một thao tác hoàn tất.
+If A/B are swapped, timing advice may include or exclude another advice's work. With retry, measuring outside the retry loop gives **total duration**, while measuring inside can give **per-attempt duration**. With auditing or transactions, ordering can decide whether "success" is logged before or after an operation commits.
 
-Thứ tự phải được xác nhận bằng khả năng *precedence/order* của công cụ và ca kiểm thử, không dựa vào thứ tự ngẫu nhiên trong cấu hình.
+Ordering must be confirmed via the tool's *precedence/order* feature and test cases, not left to accidental ordering in configuration.
 
-### 11.2. Lifecycle của aspect có thể khác
+### 11.2. Aspect Lifecycles Can Differ
 
-Một mô hình cung cấp aspect singleton chia sẻ trạng thái giữa mọi lời gọi; mô hình khác hỗ trợ instance theo target hoặc theo một luồng điều khiển. Trạng thái mutable trong aspect singleton cần được bảo vệ trước cạnh tranh. Một aspect theo đối tượng có quy tắc vòng đời khác, nhưng chỉ sử dụng được nếu công cụ hỗ trợ rõ.
+One model provides singleton aspects sharing state across all calls; another supports instances per target or per control flow. Mutable state in singleton aspects must be protected against races. Per-object aspects have different lifecycle rules, usable only when explicitly supported by the tool.
 
-Những thuật ngữ như *per-object*, *per-control-flow* mô tả **các lựa chọn có thể có trong một số công nghệ**, không phải phần bắt buộc trong mọi AOP.
+Terms like *per-object* and *per-control-flow* describe **options available in some technologies**, not mandatory parts of every AOP system.
 
-### 11.3. Aspect có thể gây recursion/reentrancy
+### 11.3. Aspects Can Cause Recursion/Reentrancy
 
-Giả sử advice ghi log bằng một method nằm trong chính tập pointcut. Việc ghi log có thể tiếp tục kích hoạt advice, dẫn tới đệ quy không mong muốn. Biên giới chọn điểm và loại trừ module instrumentation quan trọng hơn việc đổi tên advice. Nếu công cụ hỗ trợ biểu thức chọn theo control flow, cần hiểu cả ngữ nghĩa lồng nhau và tác vụ bất đồng bộ.
+Suppose advice logs via a method that itself lies inside the pointcut set. Logging can trigger advice again, causing unintended recursion. Selection boundaries and excluding instrumentation modules matter more than renaming advice. If a tool supports control-flow selection expressions, also understand nesting semantics and asynchronous tasks.
 
-## 12. Async, exception và runtime context: nơi mô hình dễ bị hiểu sai
+## 12. Async, Exceptions, and Runtime Context: Where Models Are Misunderstood
 
-### 12.1. “After returning” khác “công việc đã xong”
+### 12.1. "After Returning" Differs from "Work Completed"
 
-Một phương thức có thể trả về `Future`, promise hoặc handle rất nhanh rồi hoàn tất công việc sau đó. Advice after-returning trên lần gọi **chỉ biết lần gọi trả handle đã hoàn tất**, trừ khi công cụ cung cấp hook theo ngữ nghĩa hoàn tất tác vụ.
+A method may return a `Future`, promise, or handle very quickly and finish work later. After-returning advice on the call **only knows the call returned the handle**, unless the tool provides hooks aligned with task-completion semantics.
 
-Muốn đo toàn bộ thời gian hoặc lỗi cuối cùng, phải quan sát completion của tác vụ, không chỉ thời điểm tạo handle. Trên coroutine/event loop, thời điểm suspend/resume cũng có thể đòi hỏi hook riêng.
+To measure total duration or final errors, observe task completion rather than merely handle creation time. On coroutines/event loops, suspend/resume moments may also require dedicated hooks.
 
-### 12.2. Thread-local context không mặc nhiên đi theo mọi tác vụ
+### 12.2. Thread-Local Context Does Not Automatically Follow Every Task
 
-Nhiều hệ thống dùng correlation ID, trace context hoặc dữ liệu xác thực theo thread. Nếu công việc chuyển sang thread khác hay callback, context có thể không tự đi cùng. Một AOP engine có hook ở phương thức không tự bảo đảm truyền context xuyên scheduler. Phải kiểm tra mô hình concurrency, chính sách propagation, cleanup và đường cancellation.
+Many systems store correlation IDs, trace context, or auth data per thread. If work switches to another thread or callback, context may not automatically travel along. An AOP engine with method hooks does not guarantee propagating context across schedulers. Inspect the concurrency model, propagation policy, cleanup, and cancellation paths.
 
-### 12.3. Exception có thể bị bọc hoặc đổi loại
+### 12.3. Exceptions Can Be Wrapped or Changed in Type
 
-Reflective invocation của Java có thể gói exception từ target trong `InvocationTargetException`, như ví dụ ở trên. Wrapper, coroutine hoặc task cũng có cơ chế biểu diễn lỗi khác. Advice muốn “giữ nguyên lỗi” phải xử lý theo đúng abstraction, không nuốt lỗi hoặc vô tình biến lỗi thành thành công.
+Java reflective invocation can wrap target exceptions in `InvocationTargetException`, as shown above. Wrappers, coroutines, or tasks also have distinct error representations. Advice intending to "preserve errors" must handle the exact abstraction without swallowing errors or inadvertently turning errors into success.
 
-Nếu advice tự ném exception trong `finally`, nó có thể che mất exception ban đầu. Với logging/metrics nên xác định fail-open hay fail-closed dựa trên hợp đồng; với audit bắt buộc hoặc kiểm tra quyền, quyết định này liên quan trực tiếp tính đúng đắn và cần thiết kế rõ ràng.
+If advice itself throws an exception inside `finally`, it can mask the original exception. For logging/metrics, decide fail-open vs. fail-closed based on the contract; for mandatory auditing or authorization checks, this decision directly impacts correctness and requires explicit design.
 
-## 13. Kiểm chứng năng lực công cụ bằng ma trận, không bằng khẩu hiệu
+## 13. Verifying Tool Capabilities with a Matrix, Not Slogans
 
-Một thử nghiệm AOP nghiêm túc nên có **hai chiều**: loại join point và đường gọi. Ví dụ:
+A rigorous AOP verification has **two dimensions**: join-point kind and call path. For example:
 
-| Thử nghiệm | Câu hỏi cần chứng minh |
+| Test | Question to prove |
 | --- | --- |
-| Phương thức được chọn qua proxy | Advice có chạy đúng một lần, đúng thứ tự không? |
-| Phương thức không được chọn qua proxy | Advice có thực sự không chạy không? |
-| Gọi thẳng target | Handler có bị bỏ qua như dự kiến không? |
-| Target tự gọi method khác | Self-invocation có đi qua hook theo cơ chế được chọn không? |
-| Method overloaded/override/inherited | Matcher lấy đúng chữ ký và metadata không? |
-| Method private/final/static | Điểm đó có nằm trong join-point model thực tế không? |
-| Constructor hoặc field access | Cơ chế có hỗ trợ loại join point này không? |
-| Target ném exception | Advice nào chạy; caller nhận lỗi gốc hay lỗi đã biến đổi? |
-| Nhiều advice cùng khớp | Thứ tự có cố định và đúng hợp đồng không? |
-| Tác vụ asynchronous | Advice đang quan sát việc gọi hay sự kiện hoàn tất thực? |
-| Runtime/classloader khác | Hook có thực sự được cài trong artifact sẽ triển khai không? |
-| Tải cao hoặc recursion | Advice có gây overhead, vòng lặp, rò context hoặc lộ dữ liệu không? |
+| Selected method via proxy | Does advice run once, in the right order? |
+| Unselected method via proxy | Does advice truly not run? |
+| Direct call to target | Is the handler bypassed as expected? |
+| Target calls another method on itself | Does self-invocation cross the hook per the chosen mechanism? |
+| Overloaded/overridden/inherited method | Does matcher resolve the right signature and metadata? |
+| Private/final/static method | Does that point belong to the actual join-point model? |
+| Constructor or field access | Does the mechanism support this join-point kind? |
+| Target throws exception | Which advice runs; does caller get original or transformed error? |
+| Multiple aspects match together | Is ordering fixed and faithful to the contract? |
+| Asynchronous task | Is advice observing invocation or actual completion events? |
+| Different runtime/classloader | Is the hook truly installed in the artifact being deployed? |
+| High load or recursion | Does advice cause overhead, infinite loops, context leaks, or data exposure? |
 
-Không nhất thiết mọi hàng đều phải “có”. Một thiết kế đúng có thể **cố ý không hỗ trợ** một số điểm. Mục tiêu kiểm thử là khớp với **hợp đồng được tuyên bố**, không phải biến một cơ chế nhỏ thành công cụ làm mọi việc.
+Not every row has to be "yes." A sound design may **intentionally not support** certain points. The goal of testing is matching the **declared contract**, not forcing a small mechanism to do everything.
 
-### Checklist lựa chọn cơ chế
+### Mechanism Selection Checklist
 
-Trước khi nhận một công cụ AOP vào dự án, trả lời theo thứ tự:
+Before adopting an AOP tool into a project, answer in sequence:
 
-1. **Chính sách cần tách là gì?** Có thực sự là hành vi kỹ thuật dùng chung, hay là quyết định nghiệp vụ cần tường minh?
-2. **Cần loại join point nào?** Method execution/call, constructor, field access, xử lý lỗi hay hoàn tất tác vụ async?
-3. **Cần pointcut biểu đạt gì?** Chữ ký, marker, kiểu runtime, đối số, ngữ cảnh luồng điều khiển?
-4. **Advice có quyền gì?** Chỉ quan sát, thay input/output, gọi lại, chặn, hay tạo side effect?
-5. **Weaving đặt ở đâu?** Interface wrapper, class proxy, build tool, classloader hay runtime agent?
-6. **Các giới hạn nào quan trọng?** Self-call, method visibility, module/classloader, reflection, generic bridge, native runtime?
-7. **Thứ tự và trạng thái ra sao?** Precedence, lifecycle, concurrency, exception và cleanup có contract không?
-8. **Có chứng minh được không?** Positive test, negative test, integration test qua pipeline thật và benchmark phù hợp?
+1. **What policy needs separating?** Is it genuinely shared technical behavior, or a business decision that should stay explicit?
+2. **Which join-point kinds are needed?** Method execution/call, constructors, field access, error handling, or async task completion?
+3. **What must pointcuts express?** Signatures, markers, runtime types, arguments, control-flow context?
+4. **What authority does advice have?** Observation only, modifying input/output, retrying, blocking, or creating side effects?
+5. **Where does weaving sit?** Interface wrapper, class proxy, build tool, classloader, or runtime agent?
+6. **Which limits matter?** Self-calls, method visibility, modules/classloaders, reflection, generic bridges, native runtimes?
+7. **What about ordering and state?** Are precedence, lifecycle, concurrency, exceptions, and cleanup covered by a contract?
+8. **Can it be proved?** Positive tests, negative tests, integration tests across real pipelines, and appropriate benchmarks?
 
-Nếu giải pháp chỉ đòi hỏi bọc vài object, decorator/interface proxy có thể đủ và dễ kiểm soát. Nếu yêu cầu điểm can thiệp sâu hơn, cần xem khả năng weaving cụ thể cùng chi phí kiểm thử, build và bảo trì. Nếu chính sách làm thay đổi quyết định nghiệp vụ, có thể cần domain policy hoặc workflow tường minh thay vì aspect.
+If the solution only needs wrapping a few objects, decorators/interface proxies may be enough and easy to control. If deeper interception points are required, evaluate specific weaving capabilities alongside testing, build, and maintenance costs. If a policy alters business decisions, an explicit domain policy or workflow may be preferable to an aspect.
 
-## 14. Tình huống phân tích nâng cao
+## 14. Advanced Analysis Scenarios
 
-### Tình huống A — Đo thời gian lưu dữ liệu qua interface
+### Scenario A — Timing Data Persistence Through an Interface
 
-**Yêu cầu:** Mọi lời gọi tới interface lưu trữ thông qua lớp ứng dụng đều cần ghi latency, không sửa giá trị trả về. **Phương án:** Dùng wrapper/proxy nếu kiểm soát được đường gọi và các điểm không đi qua wrapper đã được loại trừ. **Cần chứng minh:** Mọi caller dùng object được bọc, exception được bảo toàn và overhead chấp nhận được.
+**Requirement:** Every call to the storage interface through the application layer must record latency without modifying return values. **Approach:** Use a wrapper/proxy if call paths are controlled and non-wrapper paths are excluded. **What to prove:** All callers use the wrapped object, exceptions are preserved, and overhead is acceptable.
 
-### Tình huống B — Cần can thiệp lúc ghi một field
+### Scenario B — Need to Intervene When Writing a Field
 
-**Yêu cầu:** Kiểm tra một sự kiện thay đổi trạng thái ngay khi lệnh ghi field diễn ra. **Giới hạn:** Interface dynamic proxy thông thường không chặn được thao tác ghi field trực tiếp. **Phương án:** Tốt nhất có thể là thiết kế lại setter/domain method tường minh; nếu cần AOP trên field access, phải dùng công cụ hỗ trợ join point đó và kiểm thử trên bytecode thật. Không suy ra khả năng từ từ khóa “AOP”.
+**Requirement:** Check a state-change event immediately when a field write occurs. **Limitation:** Standard interface dynamic proxies cannot intercept direct field writes. **Approach:** Best may be redesigning to explicit setters/domain methods; if field-access AOP is needed, use a tool supporting that join point and test on actual bytecode. Do not deduce capability from the keyword "AOP."
 
-### Tình huống C — Muốn dùng aspect để bảo vệ mọi đường truy cập dữ liệu
+### Scenario C — Wanting an Aspect to Guard Every Data Access Path
 
-**Yêu cầu:** Không một lệnh truy cập trái phép nào được vượt qua. **Rủi ro:** Một nhánh gọi trực tiếp target, method không khớp pointcut hoặc module chưa được weave có thể bỏ qua chính sách. **Phương án:** Đặt kiểm tra quyền tại biên tin cậy và các bất biến nghiệp vụ; AOP có thể bổ sung kiểm tra kỹ thuật ở điểm đã được chứng minh, nhưng không được mặc định là lớp bảo vệ duy nhất.
+**Requirement:** No unauthorized access may get through. **Risk:** A branch calling the target directly, a method not matching the pointcut, or an unwoven module can bypass the policy. **Approach:** Place permission checks at trusted boundaries and domain invariants; AOP may add technical checks at proven points, yet must not be assumed the sole defense layer.
 
-### Tình huống D — Đo thời gian một công việc bất đồng bộ
+### Scenario D — Timing an Asynchronous Job
 
-**Yêu cầu:** Đo từ lúc gửi task đến lúc task thật sự hoàn tất. **Giới hạn:** Advice bao quanh method trả `Future` có thể chỉ đo thời gian tạo/sắp xếp task. **Phương án:** Quan sát completion của task/future bằng abstraction thích hợp; xác định riêng timeout, cancellation, exception và context propagation.
+**Requirement:** Measure from task submission until the task actually completes. **Limitation:** Advice wrapping a `Future`-returning method may measure only task creation/scheduling time. **Approach:** Observe task/future completion via an appropriate abstraction; separately define timeout, cancellation, exceptions, and context propagation.
 
-### Tình huống E — Tác động vào nhiều method có cùng marker
+### Scenario E — Targeting Many Methods Sharing a Marker
 
-**Yêu cầu:** Gắn chính sách vào nhóm method khai báo marker. **Cần kiểm tra:** Marker ở interface hay implementation, retention, cơ chế tìm annotation, method được kế thừa/override, tên và chữ ký thay đổi sau refactor. Nếu matcher không tìm đúng metadata, aspect có thể không chạy dù source trông đã đánh dấu đủ.
+**Requirement:** Attach a policy to methods declaring a marker. **What to check:** Marker on interface vs. implementation, retention, annotation-lookup mechanism, inherited/overridden methods, and name/signature changes after refactoring. If the matcher fails to locate metadata properly, the aspect may not run even though source appears thoroughly annotated.
 
-## 15. Ngộ nhận thường gặp
+## 15. Common Misconceptions
 
-**“Định nghĩa AOP có field join point, nên công cụ AOP tôi dùng cũng phải có.”** Sai: tập join point là một phần năng lực của công cụ.
+**"The definition of AOP includes field join points, so my AOP tool must have them too."** False: the join-point set is part of a tool's capabilities.
 
-**“Dùng annotation là đủ để phương thức được can thiệp.”** Sai: annotation chỉ là metadata; cần matcher và cơ chế kết hợp hành vi.
+**"Adding an annotation is enough for a method to be intervened."** False: annotations are just metadata; you need a matcher and a behavior-combination mechanism.
 
-**“Proxy chặn được tất cả method cùng tên.”** Sai: phải xác định call path, interface/class proxy, visibility, dispatch và cách chọn method.
+**"Proxies intercept every method with the same name."** False: examine call paths, interface/class proxies, visibility, dispatch, and method selection.
 
-**“Weaving nghĩa là mọi thứ đều được can thiệp.”** Sai: weaving vẫn có tập điểm hỗ trợ, phạm vi artifact/classloader và cấu hình cụ thể.
+**"Weaving means everything is intervened."** False: weaving still has supported point sets, artifact/classloader scopes, and specific configurations.
 
-**“Sau khi method trả về có nghĩa async job đã hoàn tất.”** Sai với method trả handle cho công việc tương lai, trừ khi có hook quan sát completion riêng.
+**"After a method returns means the async job is done."** False for methods returning handles to future work, unless a dedicated completion hook exists.
 
-**“Nếu test target trực tiếp chạy đúng, advice cũng sẽ chạy đúng.”** Sai: muốn kiểm tra AOP phải dùng cơ chế thật, cả test được chọn lẫn test loại trừ.
+**"If direct target tests pass, advice will also run right."** False: testing AOP requires using the real mechanism, covering both selected and excluded cases.
 
-**“Một aspect hoạt động trong demo nên an toàn cho toàn ứng dụng.”** Sai: nhiều aspect, side effect, concurrency, exception, error handling và chi phí thực thi phải được kiểm chứng riêng.
+**"An aspect worked in a demo so it is safe for the whole app."** False: multiple aspects, side effects, concurrency, exceptions, error handling, and runtime cost must be verified separately.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Hai công cụ đều có before advice, nhưng chỉ một công cụ can thiệp được constructor. Đây là khác biệt của thành phần nào trong mô hình AOP?
-2. Vì sao kiểm tra `method.isAnnotationPresent` trên một `Method` của interface có thể cho kết quả khác khi marker chỉ đặt trên implementation?
-3. Một `TaskService` được đưa vào proxy, nhưng nơi khác vẫn giữ `new TaskService()` rồi gọi trực tiếp. Điều gì xảy ra với advice của proxy?
-4. Vì sao cần phân biệt method call và method execution khi viết pointcut?
-5. Một around advice đo method trả `Future` sau 2 ms, trong khi tác vụ mất 5 giây. Số đo 2 ms phản ánh điều gì?
-6. Công cụ hỗ trợ bytecode weaving. Có thể kết luận chắc chắn nó chặn được mọi thao tác đọc trường và mọi constructor không? Vì sao?
-7. Nếu một advice ghi log chính method được pointcut chọn, nguy cơ nào xuất hiện?
-8. Cần những kiểm thử nào trước khi tuyên bố một chính sách đã bao phủ đủ điểm thực thi?
+1. Two tools both have before advice, yet only one can intercept constructors. Which component of the AOP model accounts for this difference?
+2. Why can calling `method.isAnnotationPresent` on an interface `Method` give a different result when the marker is placed only on the implementation?
+3. A `TaskService` is wrapped in a proxy, yet another place still keeps `new TaskService()` and calls it directly. What happens to the proxy's advice?
+4. Why is it necessary to distinguish method call from method execution when writing pointcuts?
+5. An around advice measures a `Future`-returning method at 2 ms, while the job takes 5 seconds. What does the 2 ms measurement reflect?
+6. A tool supports bytecode weaving. Can you conclude with certainty that it intercepts every field read and every constructor? Why?
+7. If advice logs via a method selected by its own pointcut, what risk arises?
+8. Which tests are needed before declaring that a policy sufficiently covers all intended execution points?
 
-**Đáp án gợi ý:** (1) Join-point model. (2) Runtime matcher nhận một `Method` cụ thể; metadata không mặc nhiên chuyển từ method triển khai sang method interface hay ngược lại. (3) Lời gọi trực tiếp bỏ qua proxy. (4) Chúng là hai loại sự kiện/điểm đặt hook có ngữ nghĩa khác nhau. (5) Thời gian gọi/đăng ký tác vụ, chưa chắc là thời gian hoàn tất. (6) Không; phải xác nhận loại join point, phạm vi bytecode, phiên bản và cấu hình. (7) Reentrant/recursive advice có thể chạy lặp vô hạn. (8) Positive/negative path, direct call, self-call, error, nhiều advice, async, cấu hình weave và benchmark theo yêu cầu.
+**Suggested answers:** (1) The join-point model. (2) Runtime matchers receive a specific `Method`; metadata does not automatically transfer from implementation methods to interface methods or vice versa. (3) Direct calls bypass the proxy. (4) They are two event/hook-placement kinds with different semantics. (5) Task invocation/scheduling time, not necessarily completion time. (6) No; verify join-point kinds, bytecode scope, versions, and configuration. (7) Reentrant/recursive advice may loop infinitely. (8) Positive/negative paths, direct calls, self-calls, errors, multiple aspects, async, weaving config, and benchmarks per requirements.
 
-## Kết luận
+## Conclusion
 
-Mô hình AOP cung cấp **ngôn ngữ tư duy chung** để nói về concern, aspect, join point, pointcut, advice và weaving. Nhưng **năng lực thực thi** không chỉ đến từ định nghĩa; nó xuất hiện từ giao điểm của đặc tính ngôn ngữ, kỹ thuật công cụ và môi trường chạy. Hiểu giới hạn này giúp bạn chọn đúng kỹ thuật, kiểm soát phạm vi tác động và tránh áp đặt lên một proxy nhỏ những khả năng chỉ tồn tại ở một công cụ weaving khác. Trước khi tin rằng aspect sẽ chạy, hãy xác định **điểm nào được hỗ trợ, đường gọi nào đi qua hook, matcher nào đang dùng và phép thử nào chứng minh điều đó**.
+The AOP model provides a **shared conceptual language** for discussing concerns, aspects, join points, pointcuts, advice, and weaving. Yet **execution capability** does not come from definitions alone; it emerges from the intersection of language traits, tool techniques, and runtime environment. Understanding these limits helps you choose the right technique, control impact scope, and avoid projecting onto a small proxy capabilities that exist only in another weaving tool. Before trusting that an aspect will run, identify **which points are supported, which call paths pass through the hook, which matcher is used, and which tests prove it**.

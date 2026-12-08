@@ -1,16 +1,16 @@
-# So sánh và diff trong DSL
+# Comparison and Diff in DSLs
 
-Trong quá trình lưu trữ và trao đổi các mô hình của ngôn ngữ đặc tả miền (Domain-Specific Language, DSL), một hệ thống thường cần biết hai phiên bản khác nhau ở đâu. Mô hình có thể được lưu dưới dạng văn bản DSL, JSON, YAML, XML, AST đã tuần tự hóa hoặc một định dạng trung gian. Khi người dùng sửa một quy tắc, nâng cấp schema, nhập một bản cấu hình mới hoặc đồng bộ dữ liệu giữa các dịch vụ, việc so sánh giúp xác định chính xác điều gì đã thay đổi.
+During persistence and exchange of models in a Domain-Specific Language (DSL), a system often needs to know where two versions differ. Models may be stored as DSL text, JSON, YAML, XML, serialized ASTs, or an intermediate format. When users modify a rule, upgrade a schema, import a new configuration, or synchronize data between services, comparison helps pinpoint exactly what changed.
 
-**So sánh** (*comparison*) là quá trình xác định mức độ giống và khác nhau giữa hai tài liệu hoặc hai mô hình. **Diff** là biểu diễn những khác biệt đó dưới dạng có thể đọc, lưu trữ, áp dụng hoặc trao đổi. Diff có thể chỉ ra dòng văn bản được thêm và xóa, hoặc mô tả thay đổi ở cấp cấu trúc như thêm một trường, đổi kiểu thuộc tính, sửa điều kiện của rule hay xóa một bước workflow.
+**Comparison** is the process of determining the degree of similarity and difference between two documents or models. A **diff** is a representation of those differences in a form that can be read, stored, applied, or exchanged. A diff may indicate added and removed text lines, or describe structural changes such as adding a field, changing an attribute type, editing a rule condition, or deleting a workflow step.
 
-Với DSL, so sánh văn bản thường chưa đủ. Hai file có thể khác khoảng trắng nhưng mang cùng ý nghĩa; ngược lại, một thay đổi nhỏ trong biểu thức có thể làm hành vi nghiệp vụ thay đổi đáng kể. Vì vậy, hệ thống cần chọn đúng mức so sánh: văn bản, cấu trúc, kiểu dữ liệu hoặc ngữ nghĩa miền. Cần hiểu rõ sự khác nhau này để review, đồng bộ, merge và kiểm soát phiên bản mô hình một cách an toàn.
+For DSLs, text comparison alone is often insufficient. Two files may differ in whitespace yet carry the exact same meaning; conversely, a small change in an expression can alter business behavior significantly. Therefore, a system must choose the right level of comparison: text, structure, data types, or domain semantics. Understanding this distinction is essential for reviewing, synchronizing, merging, and versioning models safely.
 
-## 1. So sánh và diff là gì?
+## 1. What are comparison and diff?
 
-### 1.1. So sánh hai phiên bản
+### 1.1. Comparing two versions
 
-Giả sử một rule được lưu ở hai phiên bản:
+Suppose a rule is stored in two versions:
 
 ~~~text
 rule MemberDiscount {
@@ -19,7 +19,7 @@ rule MemberDiscount {
 }
 ~~~
 
-Phiên bản sau:
+Later version:
 
 ~~~text
 rule MemberDiscount {
@@ -29,90 +29,90 @@ rule MemberDiscount {
 }
 ~~~
 
-Một phép so sánh có thể cho biết:
+A comparison can tell us:
 
-- Điều kiện mới được thêm vào.
-- Giá trị tỷ lệ giảm giá thay đổi từ 0.10 thành 0.15.
-- Tên rule và hành động vẫn giữ nguyên.
+- A new condition was added.
+- The discount rate changed from `0.10` to `0.15`.
+- The rule name and action remained unchanged.
 
-Thông tin này có ích hơn việc chỉ biết hai file có hash khác nhau.
+This information is far more useful than merely knowing two files have different hashes.
 
-### 1.2. Diff là đầu ra của phép so sánh
+### 1.2. Diff as the output of comparison
 
-Diff thường biểu diễn các thay đổi bằng thao tác:
+Diffs typically represent changes using operations:
 
-- Add: thêm một phần tử hoặc đoạn nội dung.
-- Remove: xóa một phần tử hoặc đoạn nội dung.
-- Replace: thay một giá trị bằng giá trị khác.
-- Move: di chuyển phần tử nếu định dạng và thuật toán hỗ trợ nhận diện.
-- Rename: đổi tên định danh hoặc tài nguyên.
-- Change: thay đổi một thuộc tính hoặc metadata.
+- Add: insert an element or content fragment.
+- Remove: delete an element or content fragment.
+- Replace: swap one value for another.
+- Move: relocate an element if the format and algorithm support tracking it.
+- Rename: change the name of an identifier or resource.
+- Change: modify an attribute or metadata.
 
-Với diff văn bản, các thao tác thường được thể hiện thành dòng thêm và dòng xóa. Với diff cấu trúc, chúng có thể được biểu diễn bằng đường dẫn đến node hoặc thuộc tính.
+In text diffs, operations are usually expressed as added and deleted lines. In structural diffs, they can be expressed via paths to nodes or properties.
 
-### 1.3. So sánh bằng nhau không chỉ có một nghĩa
+### 1.3. Equality has more than one meaning
 
-Hai tài liệu có thể được xem là bằng nhau theo nhiều tiêu chí:
+Two documents can be considered equal under multiple criteria:
 
-| Mức so sánh | Câu hỏi | Ví dụ |
+| Comparison level | Question | Example |
 |---|---|---|
-| Byte | Nội dung byte có giống hệt không? | Khác kiểu xuống dòng làm byte khác nhau |
-| Văn bản | Chuỗi ký tự có giống nhau không? | Khác khoảng trắng hoặc comment |
-| Cấu trúc | Cây cú pháp hoặc dữ liệu có cùng cấu trúc không? | JSON có thứ tự key khác nhưng cùng object |
-| Kiểu | Các kiểu, trường và chữ ký có giống nhau không? | Đổi Integer thành Decimal |
-| Ngữ nghĩa | Chương trình có hành vi tương đương theo mô hình được xét không? | Hai biểu thức khác cú pháp nhưng cho cùng kết quả |
-| Miền nghiệp vụ | Các quy tắc nghiệp vụ có cùng tác động không? | Tăng mức chiết khấu làm thay đổi quyền lợi |
+| Byte | Are the byte contents identical? | Different line endings cause bytes to differ |
+| Text | Are character strings identical? | Differing whitespace or comments |
+| Structural | Do syntax or data trees share the same structure? | JSON with different key order yet identical object |
+| Type | Are types, fields, and signatures identical? | Changing `Integer` to `Decimal` |
+| Semantic | Do programs behave equivalently under the model considered? | Two syntactically different expressions yielding the same result |
+| Business domain | Do business rules have the same impact? | Increasing a discount rate changes entitlements |
 
-Không có một phép so sánh duy nhất phù hợp cho mọi mục đích. Công cụ cần nói rõ nó đang so sánh ở mức nào.
+No single comparison suits every purpose. Tools must clarify which level they are comparing at.
 
-## 2. Vì sao cần diff cho DSL?
+## 2. Why are diffs needed for DSLs?
 
-### 2.1. Review thay đổi mô hình
+### 2.1. Reviewing model changes
 
-Khi một nhóm sửa DSL, reviewer cần hiểu thay đổi ảnh hưởng đến rule, schema, workflow hoặc query nào. Diff giúp tập trung vào phần thay đổi và giảm nhu cầu đọc lại toàn bộ tài liệu.
+When a team modifies a DSL, reviewers need to understand which rules, schemas, workflows, or queries are affected. Diffs focus attention on changed regions and reduce the need to re-read entire documents.
 
-### 2.2. Theo dõi lịch sử
+### 2.2. Tracking history
 
-Lịch sử diff cho phép trả lời:
+Diff history helps answer:
 
-- Ai đã thay đổi quy tắc?
-- Thay đổi diễn ra khi nào?
-- Giá trị cũ và mới là gì?
-- Thay đổi nào đã được phê duyệt?
-- Phiên bản nào đang được triển khai?
+- Who changed the rule?
+- When did the change happen?
+- What were the old and new values?
+- Which changes were approved?
+- Which version is currently deployed?
 
-### 2.3. Đồng bộ giữa môi trường
+### 2.3. Synchronizing across environments
 
-Một mô hình có thể được phát triển ở local, kiểm thử ở staging và triển khai ở production. Diff giúp so sánh cấu hình giữa các môi trường để phát hiện sai lệch.
+A model may be developed locally, tested in staging, and deployed to production. Diffs compare configurations across environments to detect drift.
 
-### 2.4. Phát hiện thay đổi ngoài ý muốn
+### 2.4. Detecting unintended changes
 
-Một lần tái sinh mã hoặc nâng cấp generator có thể tạo ra diff lớn. So sánh cấu trúc giúp phân biệt thay đổi thực sự của mô hình với thay đổi do formatter, serializer hoặc phiên bản công cụ.
+Regenerating code or upgrading a generator can produce massive diffs. Structural comparison separates actual model changes from changes caused by formatters, serializers, or tool versions.
 
-### 2.5. Hỗ trợ migration
+### 2.5. Supporting migrations
 
-Khi schema thay đổi, hệ thống cần biết trường nào được thêm, xóa, đổi kiểu hoặc đổi tên. Diff cấu trúc có thể cung cấp dữ liệu đầu vào cho migration planner.
+When a schema changes, the system must know which fields were added, deleted, retyped, or renamed. Structural diffs can supply input for a migration planner.
 
-### 2.6. Kiểm soát tương thích
+### 2.6. Controlling compatibility
 
-Diff API hoặc schema giúp nhận diện thay đổi có thể phá vỡ consumer, chẳng hạn xóa trường bắt buộc, đổi kiểu kết quả hoặc thay đổi ý nghĩa của enum.
+API or schema diffs help spot changes that might break consumers, such as removing a required field, changing a return type, or altering an enum's meaning.
 
-### 2.7. Hỗ trợ merge và cộng tác
+### 2.7. Supporting merges and collaboration
 
-Nhiều người có thể chỉnh sửa cùng một tài liệu DSL. Diff và merge giúp xác định những vùng thay đổi độc lập và những nơi cần giải quyết xung đột.
+Multiple people can edit the same DSL document. Diff and merge identify independent change regions and places requiring conflict resolution.
 
-## 3. Các loại diff
+## 3. Types of diffs
 
 ### 3.1. Text diff
 
-Text diff so sánh nội dung văn bản theo dòng hoặc theo ký tự. Nó phù hợp với:
+Text diff compares text content line by line or character by character. It works well for:
 
-- Review file DSL trong Git.
-- Kiểm tra thay đổi template.
-- So sánh log hoặc tài liệu.
-- Xem khác biệt định dạng và comment.
+- Reviewing DSL files in Git.
+- Checking template changes.
+- Comparing logs or documentation.
+- Inspecting formatting and comment differences.
 
-Ví dụ:
+Example:
 
 ~~~diff
  rule MemberDiscount {
@@ -122,40 +122,40 @@ Ví dụ:
  }
 ~~~
 
-Text diff không cần hiểu grammar của DSL. Tuy nhiên, nó có thể tạo nhiều khác biệt gây nhiễu nếu formatter thay đổi hoặc các phần tử được sắp xếp lại.
+Text diff does not need to understand the DSL grammar. However, it can generate substantial noise if formatting changes or elements are reordered.
 
 ### 3.2. Line diff
 
-Line diff xem mỗi dòng là một đơn vị. Nó dễ đọc và phổ biến trong hệ thống version control. Điểm yếu là một dòng dài chứa nhiều biểu thức có thể chỉ ra thay đổi quá rộng.
+Line diff treats each line as a unit. It is readable and standard in version control systems. Its weakness is that a long line containing multiple expressions can report an overly broad change.
 
-### 3.3. Word hoặc token diff
+### 3.3. Word or token diff
 
-Token diff chia dòng thành từ, token hoặc ký hiệu. Nó có thể làm nổi bật phần thay đổi nhỏ bên trong một dòng:
+Token diff splits lines into words, tokens, or symbols. It can highlight small changes within a line:
 
 ~~~text
 applyDiscount(order, [-0.10-]{+0.15+})
 ~~~
 
-Token diff hữu ích khi DSL có cú pháp ổn định và tên, literal được nhận diện rõ.
+Token diff is helpful when the DSL has stable syntax and clearly recognizable names and literals.
 
 ### 3.4. AST diff
 
-AST diff so sánh hai cây cú pháp trừu tượng. Nó có thể nhận diện:
+AST diff compares two abstract syntax trees. It can identify:
 
-- Thêm hoặc xóa khai báo.
-- Thay literal.
-- Thêm điều kiện.
-- Đổi toán tử.
-- Thay đổi lời gọi hàm.
-- Di chuyển node trong cấu trúc.
+- Adding or deleting declarations.
+- Changing literals.
+- Adding conditions.
+- Changing operators.
+- Modifying function calls.
+- Moving nodes within the structure.
 
-AST diff bỏ qua những khác biệt không ảnh hưởng cấu trúc như khoảng trắng hoặc comment nếu parser không giữ chúng trong AST.
+AST diff ignores non-structural differences such as whitespace or comments if the parser omits them from the AST.
 
 ### 3.5. Model diff
 
-Model diff so sánh các đối tượng miền đã được phân giải, chẳng hạn entity, field, rule, action, workflow state hoặc API operation.
+Model diff compares resolved domain objects, such as entities, fields, rules, actions, workflow states, or API operations.
 
-Ví dụ:
+Example:
 
 ~~~text
 Entity: Customer
@@ -165,54 +165,54 @@ Entity: Customer
     email: String -> Optional<String>
 ~~~
 
-Model diff có thể dễ hiểu với chuyên gia miền hơn AST diff vì nó dùng tên khái niệm của mô hình.
+Model diff can be easier for domain experts to understand than AST diff because it uses domain concept names.
 
 ### 3.6. Semantic diff
 
-Semantic diff cố gắng mô tả sự thay đổi về ý nghĩa hoặc hành vi. Ví dụ:
+Semantic diff attempts to describe changes in meaning or behavior. For example:
 
-- Điều kiện áp dụng rule trở nên chặt hơn.
-- Mức giảm giá tăng.
-- Workflow cho phép thêm một đường chuyển trạng thái.
-- Một API không còn chấp nhận một loại đầu vào.
+- Rule eligibility condition became stricter.
+- Discount rate increased.
+- Workflow permits an additional state transition path.
+- An API no longer accepts a class of inputs.
 
-Semantic diff đòi hỏi kiến thức về ngôn ngữ và miền. Nó không thể luôn chứng minh hai chương trình tương đương trong mọi trường hợp.
+Semantic diff requires knowledge of the language and domain. It cannot always prove two programs equivalent in all cases.
 
 ### 3.7. Binary diff
 
-Binary diff so sánh các artifact nhị phân như bytecode, file nén hoặc gói đã biên dịch. Nó hữu ích cho phân phối artifact nhưng thường khó giải thích thay đổi ở cấp DSL.
+Binary diff compares binary artifacts such as bytecode, compressed archives, or compiled packages. It is useful for artifact distribution yet usually hard to explain changes at the DSL level.
 
-Một hệ thống có thể dùng binary diff để truyền dữ liệu tiết kiệm, đồng thời cung cấp model diff để reviewer hiểu nội dung.
+A system can use binary diff for bandwidth-efficient transmission while providing model diff so reviewers understand the content.
 
-## 4. Chọn đúng mức so sánh
+## 4. Choosing the right comparison level
 
-### 4.1. Mục đích quyết định loại diff
+### 4.1. Purpose determines diff type
 
-| Mục đích | Loại diff phù hợp |
+| Purpose | Appropriate diff type |
 |---|---|
-| Kiểm tra thay đổi ký tự | Byte hoặc text diff |
-| Review DSL trong pull request | Text diff kết hợp token diff |
-| Xác định thay đổi schema | Structural hoặc model diff |
-| Tạo migration | Schema-aware diff |
-| Đánh giá tác động nghiệp vụ | Semantic diff |
-| Kiểm tra artifact phát hành | Binary hash hoặc binary diff |
-| Merge chỉnh sửa đồng thời | Three-way structural diff khi có thể |
+| Inspect character changes | Byte or text diff |
+| Review DSL in pull requests | Text diff combined with token diff |
+| Identify schema changes | Structural or model diff |
+| Generate migrations | Schema-aware diff |
+| Assess business impact | Semantic diff |
+| Verify release artifacts | Binary hash or binary diff |
+| Merge concurrent edits | Three-way structural diff where possible |
 
-### 4.2. Không nên bỏ text diff
+### 4.2. Do not discard text diff
 
-Structural diff không thay thế hoàn toàn text diff. Comment, tài liệu nội tuyến, format hoặc annotation có thể quan trọng với người viết nhưng không nằm trong mô hình ngữ nghĩa.
+Structural diff does not completely replace text diff. Comments, inline documentation, formatting, or annotations may matter to authors even if omitted from the semantic model.
 
-Một công cụ review tốt có thể hiển thị nhiều lớp: thay đổi cấu trúc ở một panel và thay đổi văn bản ở panel khác.
+A good review tool can present multiple layers: structural changes in one panel and textual changes in another.
 
-### 4.3. Diff phải công bố giới hạn
+### 4.3. Diffs must disclose limitations
 
-Nếu semantic diff chỉ nhận diện được một số loại thay đổi, giao diện cần thể hiện rõ. Không nên trình bày một kết quả phân tích hạn chế như bằng chứng rằng hai chương trình tương đương hoàn toàn.
+If a semantic diff only detects certain classes of changes, the interface must make that clear. Never present a limited analysis result as proof that two programs are completely equivalent.
 
-## 5. Chuẩn hóa trước khi so sánh
+## 5. Normalization before comparison
 
-### 5.1. Vì sao cần chuẩn hóa?
+### 5.1. Why normalize?
 
-Hai tài liệu có thể khác hình thức nhưng giống cấu trúc:
+Two documents may differ in form yet share identical structure:
 
 ~~~text
 {"name":"Customer","active":true}
@@ -225,52 +225,52 @@ Hai tài liệu có thể khác hình thức nhưng giống cấu trúc:
 }
 ~~~
 
-Nếu định dạng là JSON object, thứ tự key không mang ý nghĩa. Text diff sẽ báo nhiều thay đổi, trong khi structural diff có thể kết luận hai object giống nhau.
+If the format is a JSON object, key order carries no meaning. Text diff reports multiple changes, while structural diff can conclude both objects are identical.
 
 ### 5.2. Canonicalization
 
-Canonicalization chuyển tài liệu về một dạng chuẩn trước khi so sánh. Các bước có thể gồm:
+Canonicalization converts documents into a standard form before comparison. Steps may include:
 
-- Chuẩn hóa encoding.
-- Chuẩn hóa xuống dòng.
-- Chuẩn hóa khoảng trắng không có ý nghĩa.
-- Sắp xếp key của map nếu thứ tự không quan trọng.
-- Chuẩn hóa cách biểu diễn số hoặc ngày theo quy tắc.
-- Chuẩn hóa tên hoặc Unicode theo chính sách.
-- Chuẩn hóa thứ tự các phần tử không có ngữ nghĩa thứ tự.
+- Normalizing encoding.
+- Normalizing line endings.
+- Normalizing insignificant whitespace.
+- Sorting map keys if order does not matter.
+- Standardizing numeric or date representations per rules.
+- Normalizing names or Unicode per policy.
+- Normalizing order of elements lacking semantic ordering.
 
-Canonicalization phải dựa trên đặc tả. Không được sắp xếp một danh sách nếu thứ tự phần tử có ý nghĩa.
+Canonicalization must follow the specification. Never sort a list if element order is meaningful.
 
-### 5.3. Formatter và canonical serializer
+### 5.3. Formatters and canonical serializers
 
-Formatter trình bày nội dung cho con người. Canonical serializer tạo biểu diễn ổn định cho so sánh, hash hoặc trao đổi. Hai công cụ có thể dùng chung một số quy tắc nhưng mục tiêu không hoàn toàn giống nhau.
+Formatters present content for humans. Canonical serializers produce stable representations for comparison, hashing, or exchange. Both tools may share rules, yet their goals are not identical.
 
-Formatter có thể ưu tiên dễ đọc; canonical serializer ưu tiên tính xác định và không mơ hồ.
+Formatters may prioritize readability; canonical serializers prioritize determinism and unambiguity.
 
-### 5.4. Chuẩn hóa comment
+### 5.4. Normalizing comments
 
-Comment có thể:
+Comments may:
 
-- Không ảnh hưởng ngữ nghĩa.
-- Chứa metadata như owner, issue hoặc deprecation.
-- Là một phần tài liệu cần review.
-- Được công cụ dùng để điều khiển generator.
+- Have no semantic effect.
+- Contain metadata such as owner, issue, or deprecation.
+- Be part of reviewable documentation.
+- Be used by tools to steer generators.
 
-Không nên loại bỏ comment trước khi diff nếu comment có metadata hoặc ý nghĩa đối với quy trình.
+Do not strip comments before diffing if comments carry metadata or process significance.
 
-### 5.5. Chuẩn hóa số và đơn vị
+### 5.5. Normalizing numbers and units
 
-Các biểu diễn 1.0 và 1.00 có thể cùng giá trị số nhưng khác độ chính xác được khai báo. 1000 ms và 1 s có thể tương đương về lượng nhưng khác đơn vị gốc. Việc chuẩn hóa phải biết DSL có xem scale và đơn vị là metadata hay không.
+Representations `1.0` and `1.00` may share the same numeric value yet differ in declared precision. `1000 ms` and `1 s` may represent equal quantities yet preserve different original units. Normalization must know whether the DSL treats scale and units as metadata.
 
-### 5.6. Unicode và tên
+### 5.6. Unicode and names
 
-Hai chuỗi tên có thể có biểu diễn Unicode khác nhau nhưng nhìn giống nhau. Canonicalization có thể chuẩn hóa theo một dạng Unicode đã chọn, nhưng cần bảo toàn chính sách phân biệt tên và không làm nhập nhằng các định danh mà DSL coi là khác nhau.
+Two name strings may have different Unicode representations yet look identical. Canonicalization can normalize to a chosen Unicode form, yet must preserve name-distinction policies and avoid conflating identifiers that the DSL treats as distinct.
 
-## 6. So sánh cấu trúc AST
+## 6. Comparing AST structures
 
-### 6.1. AST là cây
+### 6.1. ASTs are trees
 
-AST biểu diễn chương trình bằng các node có quan hệ cha-con. Ví dụ:
+An AST represents a program using nodes with parent-child relationships. Example:
 
 ~~~text
 Rule
@@ -289,38 +289,38 @@ Rule
       Argument(DecimalLiteral(0.15))
 ~~~
 
-AST diff so sánh loại node, thuộc tính và các node con. Nó có thể chỉ ra một điều kiện mới được thêm thay vì chỉ hiển thị các dòng bị thay đổi.
+AST diff compares node types, attributes, and child nodes. It can point out a newly added condition rather than merely showing changed lines.
 
 ### 6.2. Node identity
 
-Để nhận diện một node giữa hai phiên bản, hệ thống cần xác định node nào tương ứng với node nào. Dựa vào vị trí trong cây có thể không ổn định khi một node được chèn phía trước.
+To track a node across two versions, the system must determine which node corresponds to which. Relying on tree position can be unstable when a node is inserted earlier.
 
-Các chiến lược có thể gồm:
+Strategies may include:
 
-- ID ổn định được lưu trong mô hình.
-- Tên định danh và namespace.
-- Loại node cùng thuộc tính khóa.
-- Đường dẫn cấu trúc.
-- So khớp nội dung và ngữ cảnh.
+- Stable IDs stored in the model.
+- Identifier names and namespaces.
+- Node kind plus key attributes.
+- Structural paths.
+- Content and context matching.
 
-Không có chiến lược nào luôn đúng. Với entity có tên duy nhất, tên có thể là khóa tốt. Với biểu thức vô danh, cần kết hợp cấu trúc và vị trí.
+No single strategy always works. For entities with unique names, the name can serve as a good key. For anonymous expressions, combine structure and position.
 
 ### 6.3. Structural matching
 
-Thuật toán matching tìm node tương ứng dựa trên:
+Matching algorithms locate corresponding nodes based on:
 
-- Loại node.
-- Tên và thuộc tính.
-- Kiểu.
-- Quan hệ cha-con.
-- Các node lân cận.
-- Nội dung biểu thức.
+- Node kind.
+- Name and attributes.
+- Type.
+- Parent-child relationships.
+- Neighboring nodes.
+- Expression content.
 
-Một thuật toán tốt hạn chế việc xem một node đã di chuyển là node bị xóa rồi thêm lại.
+A good algorithm avoids misclassifying a moved node as deleted and re-added.
 
-### 6.4. Thêm, xóa và thay đổi
+### 6.4. Additions, deletions, and modifications
 
-Ví dụ model diff:
+Example model diff:
 
 ~~~text
 Rule MemberDiscount
@@ -328,30 +328,30 @@ Rule MemberDiscount
   ~ action.rate: 0.10 -> 0.15
 ~~~
 
-Ký hiệu + biểu thị thêm; ~ biểu thị thay đổi. Định dạng cụ thể tùy công cụ.
+The `+` symbol denotes addition; `~` denotes modification. Exact formatting depends on the tool.
 
-### 6.5. Di chuyển node
+### 6.5. Moving nodes
 
-Nếu một trường được chuyển từ vị trí này sang vị trí khác nhưng giữ cùng ID, diff có thể nhận diện là move. Nếu không có ID, thuật toán có thể không phân biệt được move với remove và add.
+If a field is moved from one position to another while keeping the same ID, the diff can recognize it as a move. Without an ID, the algorithm may not distinguish a move from a remove and add.
 
-### 6.6. Đổi tên
+### 6.6. Renaming
 
-Đổi tên một entity hoặc field có thể được hiểu là:
+Renaming an entity or field can be interpreted as:
 
-- Xóa tên cũ và thêm tên mới.
-- Rename một node có identity ổn định.
+- Deleting the old name and adding a new name.
+- Renaming a node with stable identity.
 
-Nhận diện rename rất quan trọng vì migration cần biết liệu dữ liệu cũ có cần chuyển tên hay không.
+Recognizing renames is vital because migrations need to know whether legacy data requires name mapping.
 
-## 7. Identity và khóa ổn định của mô hình
+## 7. Identity and stable keys in models
 
-### 7.1. Vì sao tên không phải lúc nào cũng đủ?
+### 7.1. Why names are not always enough
 
-Tên có thể thay đổi, trùng trong các namespace khác nhau hoặc được tái sử dụng sau khi xóa. Nếu tên là định danh duy nhất duy nhất, một lần rename có thể khiến hệ thống coi đối tượng cũ đã biến mất và đối tượng mới vừa được tạo.
+Names can change, collide across namespaces, or be reused after deletion. If a name is the sole identifier, a single rename can cause the system to view the old object as vanished and a brand-new object as created.
 
-### 7.2. Stable ID
+### 7.2. Stable IDs
 
-Một mô hình có thể lưu ID độc lập với tên:
+A model can store an ID independently of the name:
 
 ~~~yaml
 id: customer-field-42
@@ -359,7 +359,7 @@ name: loyaltyLevel
 type: LoyaltyLevel
 ~~~
 
-Khi đổi tên:
+When renamed:
 
 ~~~yaml
 id: customer-field-42
@@ -367,41 +367,41 @@ name: membershipLevel
 type: LoyaltyLevel
 ~~~
 
-Diff có thể nhận ra cùng một field được rename.
+The diff can recognize the same field being renamed.
 
-### 7.3. ID trong mô hình trao đổi
+### 7.3. IDs in interchange models
 
-Stable ID cần:
+Stable IDs must:
 
-- Duy nhất trong phạm vi đã định nghĩa.
-- Không thay đổi khi rename nếu vẫn là cùng đối tượng.
-- Không được tái sử dụng tùy tiện sau khi xóa.
-- Có quy tắc tạo khi import tài liệu không có ID.
-- Có cách xử lý khi hai nhánh tạo cùng ID độc lập.
+- Be unique within the defined scope.
+- Remain unchanged across renames if referring to the same object.
+- Not be reused arbitrarily after deletion.
+- Have a generation rule when importing documents lacking IDs.
+- Have handling when two branches generate the same ID independently.
 
-### 7.4. ID sinh tự động
+### 7.4. Auto-generated IDs
 
-UUID hoặc ID ngẫu nhiên có thể bảo đảm tính duy nhất nhưng làm diff khó đọc nếu được tạo lại mỗi lần parse. ID nên được lưu trong nguồn hoặc được tạo bằng một quy tắc ổn định khi phù hợp.
+UUIDs or random IDs ensure uniqueness yet make diffs hard to read if regenerated on every parse. IDs should be persisted in the source or generated by a deterministic rule where appropriate.
 
-### 7.5. Composite key
+### 7.5. Composite keys
 
-Một số mô hình dùng tổ hợp module, loại đối tượng và tên làm khóa. Cách này dễ đọc nhưng rename làm thay đổi khóa. Nếu cần theo dõi identity qua rename, nên có ID riêng.
+Some models use a combination of module, object kind, and name as a key. This is readable, yet renaming changes the key. If identity must be tracked across renames, a dedicated ID should be used.
 
-## 8. So sánh schema và dữ liệu có kiểu
+## 8. Comparing schemas and typed data
 
 ### 8.1. Schema diff
 
-Schema diff tập trung vào cấu trúc dữ liệu:
+Schema diff focuses on data structure:
 
-- Thêm hoặc xóa entity.
-- Thêm hoặc xóa field.
-- Đổi kiểu.
-- Đổi nullable hoặc required.
-- Đổi default.
-- Đổi constraint.
-- Đổi khóa chính hoặc quan hệ.
+- Adding or deleting entities.
+- Adding or deleting fields.
+- Changing types.
+- Changing nullable or required status.
+- Changing defaults.
+- Changing constraints.
+- Changing primary keys or relationships.
 
-Ví dụ:
+Example:
 
 ~~~text
 Customer
@@ -410,47 +410,47 @@ Customer
   - legacyCode: String
 ~~~
 
-### 8.2. Thay đổi tương thích và phá vỡ tương thích
+### 8.2. Compatible and breaking changes
 
-Không phải mọi thay đổi schema đều có tác động giống nhau:
+Not all schema changes have the same impact:
 
-| Thay đổi | Khả năng tương thích thường gặp |
+| Change | Typical compatibility |
 |---|---|
-| Thêm field optional có default | Thường tương thích với reader cũ nếu định dạng hỗ trợ |
-| Thêm field bắt buộc không default | Có thể phá vỡ producer cũ |
-| Xóa field | Có thể phá vỡ consumer đang đọc field |
-| Đổi tên field | Thường phá vỡ nếu không có alias |
-| Đổi kiểu sang kiểu rộng hơn | Có thể tương thích tùy hệ kiểu và serializer |
-| Đổi nullable thành required | Có thể phá vỡ dữ liệu cũ |
-| Thay enum bằng tập giá trị khác | Có thể phá vỡ consumer xử lý exhaustively |
+| Add optional field with default | Usually compatible with old readers if format supports |
+| Add required field without default | Can break old producers |
+| Remove field | Can break consumers reading the field |
+| Rename field | Usually breaking without aliases |
+| Widen field type | Possibly compatible depending on type system and serializer |
+| Change nullable to required | Can break old data |
+| Replace enum with different value set | Can break consumers handling exhaustively |
 
-Khả năng tương thích cần xét cả producer, consumer, dữ liệu đang lưu và phiên bản runtime.
+Compatibility must consider producers, consumers, stored data, and runtime versions.
 
 ### 8.3. Schema evolution
 
-Schema evolution là quá trình thay đổi schema theo thời gian mà vẫn quản lý được dữ liệu và consumer hiện có. Diff là đầu vào để xác định migration cần thiết.
+Schema evolution is the process of changing schemas over time while managing existing data and consumers. Diffs serve as input to determine needed migrations.
 
-Ví dụ, đổi email từ String bắt buộc thành Optional<String> có thể cần:
+For example, changing `email` from required `String` to `Optional<String>` may require:
 
-- Cập nhật generated model.
-- Cập nhật validation.
-- Cập nhật consumer.
-- Quy định cách đọc dữ liệu cũ.
-- Cập nhật tài liệu API.
+- Updating generated models.
+- Updating validation.
+- Updating consumers.
+- Defining how legacy data is read.
+- Updating API documentation.
 
-### 8.4. Default value
+### 8.4. Default values
 
-Thêm default có thể giúp dữ liệu cũ được đọc theo schema mới. Tuy nhiên, default cần có ngữ nghĩa ổn định. Một default phụ thuộc thời gian hiện tại hoặc người dùng hiện tại không phải lúc nào cũng an toàn để áp dụng khi đọc lại dữ liệu cũ.
+Adding a default can let old data be read under a new schema. However, defaults must have stable semantics. A default depending on current time or current user is not always safe to apply when re-reading historical data.
 
-### 8.5. Enum diff
+### 8.5. Enum diffs
 
-Thêm enum value có thể làm consumer cũ gặp giá trị chưa biết. Xóa enum value có thể làm dữ liệu đã lưu trở nên không hợp lệ. Diff nên liệt kê từng giá trị được thêm, xóa hoặc đổi tên.
+Adding an enum value can expose old consumers to unknown values. Deleting an enum value can render stored data invalid. Diffs should list each added, deleted, or renamed value.
 
-## 9. So sánh ngữ nghĩa
+## 9. Semantic comparison
 
-### 9.1. Cú pháp khác nhưng ý nghĩa có thể giống
+### 9.1. Different syntax, potentially identical meaning
 
-Hai biểu thức:
+Two expressions:
 
 ~~~text
 amount >= 100
@@ -460,78 +460,78 @@ amount >= 100
 not (amount < 100)
 ~~~
 
-có thể tương đương nếu hệ kiểu và semantics của phép so sánh là hai giá trị thông thường, không có null hoặc unknown. Nếu DSL có ba giá trị logic, chúng có thể không tương đương trong mọi trường hợp.
+can be equivalent if the type system and comparison semantics follow standard two-valued logic without `null` or `unknown`. If the DSL has three-valued logic, they may not be equivalent in all cases.
 
-### 9.2. Chuẩn hóa biểu thức
+### 9.2. Normalizing expressions
 
-Một semantic diff có thể chuẩn hóa biểu thức về dạng IR hoặc dạng logic trung gian trước khi so sánh. Ví dụ, bỏ ngoặc dư hoặc chuẩn hóa literal.
+A semantic diff can normalize expressions into an IR or intermediate logical form before comparison—for example, stripping redundant parentheses or normalizing literals.
 
-Tuy nhiên, việc biến đổi biểu thức phải được chứng minh là bảo toàn semantics trong phạm vi hệ kiểu của DSL.
+However, expression transformations must be proven semantics-preserving within the DSL's type system.
 
-### 9.3. Tương đương ngữ nghĩa khó chứng minh
+### 9.3. Semantic equivalence is hard to prove
 
-Việc xác định hai chương trình bất kỳ có cùng hành vi trong mọi đầu vào có thể rất khó, thậm chí không quyết định được với ngôn ngữ đủ mạnh.
+Determining whether any two arbitrary programs behave identically across all inputs can be very hard, or even undecidable in sufficiently expressive languages.
 
-Vì vậy, semantic diff thực tế thường dùng các quy tắc cục bộ và heuristic:
+Thus, practical semantic diffs typically rely on local rules and heuristics:
 
-- So sánh AST sau normalization.
-- So sánh IR.
-- Nhận diện thay đổi toán tử hoặc literal.
-- Phân tích điều kiện và luồng điều khiển.
-- Đánh giá trên một tập test hoặc mẫu dữ liệu.
+- Comparing ASTs after normalization.
+- Comparing IRs.
+- Detecting operator or literal changes.
+- Analyzing conditions and control flow.
+- Evaluating against a test suite or sample datasets.
 
-Kết quả nên được trình bày như mức độ hoặc nhóm thay đổi được nhận diện, không phải lời khẳng định tuyệt đối về tương đương.
+Results should be presented as detected categories or degrees of change rather than absolute claims of equivalence.
 
-### 9.4. Thay đổi hành vi nghiệp vụ
+### 9.4. Changes in business behavior
 
-Ví dụ:
+Example:
 
 ~~~text
 when order.total >= 1000000 VND
 then freeShipping()
 ~~~
 
-đổi thành:
+changed to:
 
 ~~~text
 when order.total >= 500000 VND
 then freeShipping()
 ~~~
 
-Structural diff cho biết literal threshold thay đổi. Semantic diff có thể diễn giải rằng phạm vi đơn hàng đủ điều kiện miễn phí vận chuyển được mở rộng.
+Structural diff reports that the literal threshold changed. Semantic diff can interpret that the range of orders eligible for free shipping broadened.
 
-### 9.5. Độ nhạy theo context
+### 9.5. Context sensitivity
 
-Một rule có thể có cùng văn bản nhưng cho kết quả khác khi:
+A rule can have identical text yet yield different outcomes when:
 
-- Schema thay đổi.
-- Built-in function thay đổi.
-- Currency hoặc timezone mặc định thay đổi.
-- Quyền hoặc context runtime thay đổi.
-- Phiên bản engine thay đổi.
+- The schema changes.
+- Built-in functions change.
+- Default currency or timezone changes.
+- Permissions or runtime context change.
+- The engine version changes.
 
-Do đó, semantic comparison nên ghi nhận phiên bản dependency và context liên quan.
+Therefore, semantic comparison should record relevant dependency versions and context.
 
-## 10. Diff dạng operation và patch
+## 10. Operation-based diffs and patches
 
-### 10.1. Diff và patch khác nhau
+### 10.1. Diffs and patches differ
 
-Diff mô tả sự khác biệt. Patch là tập thao tác có thể áp dụng lên tài liệu hoặc mô hình để biến phiên bản cũ thành phiên bản mới.
+A diff describes differences. A patch is a set of operations applicable to a document or model to transform the old version into the new version.
 
-Một patch có thể chứa:
+A patch may contain:
 
 ~~~text
 ADD    /rules/MemberDiscount/condition/and
 REPLACE /rules/MemberDiscount/action/rate 0.10 -> 0.15
 ~~~
 
-Đường dẫn phải được định nghĩa theo định dạng dữ liệu hoặc mô hình.
+Paths must be defined according to the data format or model.
 
 ### 10.2. JSON Patch
 
-JSON Patch là định dạng chuẩn biểu diễn các thao tác trên JSON document, thường gồm add, remove, replace, move, copy và test.
+JSON Patch is a standard format representing operations on JSON documents, typically including `add`, `remove`, `replace`, `move`, `copy`, and `test`.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~json
 [
@@ -552,48 +552,48 @@ Ví dụ minh họa:
 ]
 ~~~
 
-JSON Patch thao tác trên cấu trúc JSON. Nếu DSL có semantics riêng, hệ thống vẫn cần validate patch sau khi áp dụng.
+JSON Patch operates on JSON structure. If a DSL has custom semantics, the system still needs to validate the patch after applying it.
 
 ### 10.3. JSON Merge Patch
 
-JSON Merge Patch là một cách biểu diễn cập nhật JSON theo cấu trúc object. Nó có thể đơn giản cho những thay đổi thuộc tính, nhưng việc biểu diễn xóa giá trị null và thao tác với array có giới hạn cần được hiểu đúng theo đặc tả.
+JSON Merge Patch is a way to express JSON updates via object structures. It can be simple for property updates, yet its handling of `null` deletions and array limitations must be understood per the specification.
 
-Không nên chọn Merge Patch nếu cần thao tác chính xác với từng phần tử mảng hoặc cần biểu diễn move.
+Do not choose Merge Patch if precise manipulation of individual array elements or `move` operations are needed.
 
-### 10.4. Patch có điều kiện
+### 10.4. Conditional patches
 
-Một patch có thể yêu cầu giá trị cũ đúng như mong đợi trước khi thay:
+A patch can require the old value to match expectations before replacing:
 
 ~~~text
 TEST /rules/MemberDiscount/rate == 0.10
 REPLACE /rules/MemberDiscount/rate = 0.15
 ~~~
 
-Điều này ngăn patch áp dụng nhầm lên một phiên bản đã thay đổi.
+This prevents a patch from accidentally applying to an already modified version.
 
-### 10.5. Atomic patch
+### 10.5. Atomic patches
 
-Nếu patch có nhiều thao tác, hệ thống cần quyết định áp dụng tất cả hoặc không áp dụng thao tác nào. Với mô hình có quan hệ phụ thuộc, cập nhật từng phần có thể để lại trạng thái không hợp lệ.
+If a patch has multiple operations, the system must decide whether to apply all or none. For models with interdependencies, partial updates can leave an invalid state.
 
-### 10.6. Patch idempotent
+### 10.6. Idempotent patches
 
-Một patch idempotent khi áp dụng lặp lại vẫn tạo cùng trạng thái cuối. Không phải mọi thao tác add đều idempotent. Nếu cần retry qua mạng, nên có version check hoặc operation ID để tránh thêm phần tử hai lần.
+A patch is idempotent when repeated application yields the same final state. Not every `add` operation is idempotent. If network retries are needed, include version checks or operation IDs to avoid inserting elements twice.
 
-## 11. Merge và three-way diff
+## 11. Merging and three-way diff
 
 ### 11.1. Two-way diff
 
-Two-way diff so sánh hai phiên bản A và B. Nó cho biết điểm khác nhau nhưng không nhất thiết xác định ai đã thay đổi hoặc thay đổi dựa trên phiên bản gốc nào.
+Two-way diff compares two versions A and B. It identifies differences, yet cannot necessarily tell who changed what or which original version the edits started from.
 
 ### 11.2. Three-way merge
 
-Three-way merge dùng:
+Three-way merge uses:
 
-- Base: phiên bản chung ban đầu.
-- Ours: phiên bản được chỉnh ở nhánh hiện tại.
-- Theirs: phiên bản được chỉnh ở nhánh khác.
+- Base: the common original version.
+- Ours: the version edited on the current branch.
+- Theirs: the version edited on another branch.
 
-Mục tiêu là kết hợp các thay đổi độc lập và phát hiện xung đột khi cả hai phía cùng sửa một phần không thể tự động hợp nhất.
+The goal is to combine independent changes and detect conflicts where both sides modified the same part in ways that cannot merge automatically.
 
 ~~~mermaid
 flowchart TD
@@ -605,31 +605,31 @@ flowchart TD
     D --> F["Conflict report"]
 ~~~
 
-### 11.3. Thay đổi độc lập
+### 11.3. Independent changes
 
-Base có hai field name và email. Ours đổi name; Theirs đổi email. Nếu hai thay đổi không phụ thuộc nhau, merge có thể giữ cả hai.
+Base has two fields `name` and `email`. Ours changes `name`; Theirs changes `email`. Since these two changes are independent, the merge can keep both.
 
-### 11.4. Xung đột cùng thuộc tính
+### 11.4. Same-property conflicts
 
-Nếu Ours đổi rate từ 0.10 thành 0.15 và Theirs đổi từ 0.10 thành 0.20, hệ thống không thể tự chọn kết quả nếu không có chính sách nghiệp vụ. Đây là conflict cần người dùng giải quyết.
+If Ours changes `rate` from `0.10` to `0.15` and Theirs changes `0.10` to `0.20`, the system cannot pick a result automatically without a business policy. This is a conflict requiring human resolution.
 
-### 11.5. Xung đột cấu trúc
+### 11.5. Structural conflicts
 
-Một nhánh xóa field trong khi nhánh kia đổi kiểu field đó. Đây là delete-modify conflict. Structural merge cần nhận diện node identity và trình bày đủ ngữ cảnh.
+One branch deletes a field while the other branch changes that field's type. This is a delete-modify conflict. Structural merge must recognize node identity and present full context.
 
-### 11.6. Xung đột rename
+### 11.6. Rename conflicts
 
-Hai nhánh có thể đổi cùng một entity sang hai tên khác nhau. Nếu có stable ID, hệ thống biết đây là cùng một entity và có thể báo rename conflict. Nếu chỉ dựa trên tên, hệ thống có thể nhầm thành xóa và thêm.
+Two branches may rename the same entity to two different names. With stable IDs, the system knows it is the same entity and reports a rename conflict. Relying only on names, the system might mistake it for deletions and additions.
 
-### 11.7. Không tự merge khi semantics không rõ
+### 11.7. Do not auto-merge when semantics are unclear
 
-Nếu hai thay đổi riêng rẽ tạo ra mô hình vi phạm bất biến khi kết hợp, merge cần chạy semantic validation trên kết quả. Một phép merge cấu trúc thành công chưa chắc tạo ra mô hình hợp lệ.
+If two separate changes produce a model violating invariants when combined, the merge must run semantic validation on the outcome. A structurally successful merge does not guarantee a valid model.
 
-## 12. Diff theo đường dẫn và định dạng trao đổi
+## 12. Path-based diffs and interchange formats
 
 ### 12.1. Path-based diff
 
-Diff cấu trúc thường chỉ rõ đường dẫn đến phần thay đổi:
+Structural diffs typically pinpoint paths to changed parts:
 
 ~~~text
 /entities/Customer/fields/email/type
@@ -637,33 +637,33 @@ Diff cấu trúc thường chỉ rõ đường dẫn đến phần thay đổi:
 /workflows/Order/states/PAID/transitions
 ~~~
 
-Đường dẫn giúp công cụ điều hướng đến node và áp dụng patch.
+Paths help tools navigate to nodes and apply patches.
 
 ### 12.2. JSON Pointer
 
-Nếu mô hình được tuần tự hóa thành JSON, JSON Pointer có thể dùng để chỉ vị trí trong cấu trúc. Đường dẫn cần escape đúng các ký tự đặc biệt theo chuẩn.
+If models are serialized as JSON, JSON Pointer can indicate positions within the structure. Paths must escape special characters properly per the standard.
 
-### 12.3. XML và XPath
+### 12.3. XML and XPath
 
-Với XML, công cụ có thể dùng XPath hoặc ID của element để xác định node. Namespace XML cần được xử lý chính xác khi so sánh.
+For XML, tools can use XPath or element IDs to identify nodes. XML namespaces must be handled accurately during comparison.
 
 ### 12.4. YAML
 
-YAML có cú pháp và kiểu dữ liệu riêng. Một parser có thể chuyển YAML thành object model rồi so sánh cấu trúc. Cần chú ý anchor, alias, scalar typing và cách serializer biểu diễn giá trị.
+YAML has its own syntax and data types. A parser can convert YAML into an object model before structural comparison. Pay attention to anchors, aliases, scalar typing, and how serializers represent values.
 
-### 12.5. DSL văn bản
+### 12.5. Textual DSLs
 
-Với DSL có grammar riêng, nên parse thành AST hoặc model trước khi tạo structural diff. Không nên cố xử lý mọi thay đổi bằng regex vì cấu trúc lồng nhau và literal có thể làm quy tắc văn bản trở nên mong manh.
+For DSLs with custom grammars, parse into an AST or model before generating structural diffs. Avoid trying to handle all changes via regex, as nested structures and literals make text rules brittle.
 
-### 12.6. Định dạng diff cần có version
+### 12.6. Diff formats must be versioned
 
-Nếu diff được lưu hoặc gửi qua API, schema của diff cần có phiên bản. Consumer phải biết ý nghĩa operation, path, ID và metadata tương ứng.
+If diffs are saved or sent via an API, the diff schema needs a version. Consumers must know the meaning of corresponding operations, paths, IDs, and metadata.
 
-## 13. Định dạng diff dễ đọc cho con người
+## 13. Human-readable diff formatting
 
-### 13.1. Hiển thị theo nhóm
+### 13.1. Grouping in display
 
-Một báo cáo có thể nhóm thay đổi:
+A report can group changes:
 
 ~~~text
 Model: Customer
@@ -680,133 +680,133 @@ Rule: MemberDiscount
     action.rate: 0.10 -> 0.15
 ~~~
 
-### 13.2. Mức độ tác động
+### 13.2. Impact levels
 
-Diff có thể phân loại thay đổi theo tác động:
+Diffs can classify changes by impact:
 
-- Informational: thay đổi comment hoặc format.
-- Compatible: thay đổi không phá vỡ consumer theo quy tắc đã chọn.
-- Potentially breaking: cần kiểm tra consumer hoặc dữ liệu cũ.
-- Breaking: thay đổi chắc chắn làm mất khả năng tương thích theo hợp đồng.
+- Informational: comment or formatting changes.
+- Compatible: changes not breaking consumers under chosen rules.
+- Potentially breaking: requires inspecting consumers or legacy data.
+- Breaking: changes guaranteed to break compatibility per the contract.
 
-Mức độ này phụ thuộc vào phiên bản producer/consumer và chính sách hệ thống. Không nên gắn nhãn breaking chỉ dựa vào tên thao tác mà không xét ngữ cảnh.
+Impact level depends on producer/consumer versions and system policy. Do not label breaking solely based on operation name without considering context.
 
-### 13.3. Tóm tắt và chi tiết
+### 13.3. Summary and detail
 
-Giao diện có thể hiển thị số lượng node thêm, xóa, sửa ở đầu báo cáo, sau đó cho phép mở từng thay đổi. Tóm tắt không nên thay thế danh sách chi tiết hoặc che giấu những thay đổi quan trọng.
+An interface can display counts of added, deleted, and modified nodes at the top of the report, then allow expanding each change. Summaries should not replace detailed lists or obscure critical changes.
 
-### 13.4. Hiển thị giá trị nhạy cảm
+### 13.4. Displaying sensitive values
 
-Nếu mô hình chứa secret hoặc dữ liệu cá nhân, diff cần che giá trị hoặc chỉ hiển thị trạng thái thay đổi. Không nên đưa secret cũ và mới vào log hoặc báo cáo rộng rãi.
+If a model contains secrets or personal data, diffs must mask values or show only changed status. Never expose old and new secrets in logs or broadly accessible reports.
 
-## 14. Thuật toán diff văn bản
+## 14. Text diff algorithms
 
 ### 14.1. Longest Common Subsequence
 
-Một thuật toán kinh điển để so sánh hai chuỗi dòng là tìm dãy con chung dài nhất (Longest Common Subsequence, LCS). Những dòng nằm trong LCS được xem là không đổi; các dòng còn lại được phân loại thành thêm hoặc xóa.
+A classic algorithm for comparing two line sequences is finding the Longest Common Subsequence (LCS). Lines inside the LCS are considered unchanged; remaining lines are classified as additions or deletions.
 
 ### 14.2. Myers diff
 
-Thuật toán Myers tìm edit script ngắn theo số thao tác thêm và xóa cho hai chuỗi. Nó được dùng rộng rãi trong các công cụ diff văn bản.
+Myers' algorithm finds a short edit script in terms of insertions and deletions between two sequences. It is widely used in text diff tools.
 
-### 14.3. Diff theo token
+### 14.3. Token-based diff
 
-Đối với một dòng dài, công cụ có thể tokenize thành từ hoặc ký hiệu rồi chạy thuật toán so sánh trên chuỗi token. Điều này giúp highlight vùng thay đổi chính xác hơn.
+For long lines, tools can tokenize into words or symbols and run comparison on token sequences. This highlights modified regions more accurately.
 
-### 14.4. Heuristic
+### 14.4. Heuristics
 
-Một số công cụ dùng heuristic để cân bằng chất lượng và tốc độ, ví dụ ưu tiên những dòng có cấu trúc giống nhau hoặc những đoạn gần vị trí tương ứng.
+Some tools apply heuristics to balance quality and speed, such as prioritizing structurally similar lines or nearby regions.
 
-Heuristic có thể tạo kết quả khác nhau trong các trường hợp mơ hồ. Diff hiển thị không nhất thiết là một phép biến đổi duy nhất có thể chứng minh là tối ưu.
+Heuristics can produce varying outputs in ambiguous cases. The displayed diff is not necessarily a single provably optimal transformation.
 
-### 14.5. Chi phí tính toán
+### 14.5. Computational cost
 
-Với tài liệu rất lớn, so sánh toàn bộ có thể tốn thời gian và bộ nhớ. Có thể:
+For very large documents, full comparison can consume significant time and memory. One can:
 
-- Chia tài liệu theo module hoặc section.
-- Dùng hash để bỏ qua phần giống hệt.
-- Dùng stable ID để tìm node tương ứng.
-- Chỉ diff các vùng đã thay đổi.
-- Giới hạn số lượng chi tiết hiển thị.
+- Partition documents by module or section.
+- Use hashes to skip identical parts.
+- Use stable IDs to match corresponding nodes.
+- Diff only changed regions.
+- Limit displayed detail count.
 
-## 15. Thuật toán structural diff
+## 15. Structural diff algorithms
 
-### 15.1. So sánh node theo loại và thuộc tính
+### 15.1. Comparing nodes by kind and attributes
 
-Với mỗi node tương ứng, thuật toán so sánh:
+For each matched node, the algorithm compares:
 
-- Loại node.
-- ID hoặc key.
-- Tên.
-- Kiểu.
-- Thuộc tính scalar.
-- Danh sách node con.
+- Node kind.
+- ID or key.
+- Name.
+- Type.
+- Scalar attributes.
+- List of child nodes.
 
-Nếu loại node khác nhau, có thể xem là replace. Nếu cùng loại nhưng thuộc tính khác, tạo operation change cho thuộc tính.
+If node kinds differ, it can be treated as a replace. If same kind but differing attributes, generate change operations for those attributes.
 
-### 15.2. So sánh danh sách
+### 15.2. Comparing lists
 
-Danh sách có thể:
+Lists may be:
 
-- Có thứ tự quan trọng, như thứ tự bước workflow.
-- Không có thứ tự, như tập permission.
-- Có key riêng, như danh sách field theo ID.
+- Order-significant, such as workflow step order.
+- Unordered, such as a set of permissions.
+- Keyed, such as a list of fields keyed by ID.
 
-Thuật toán cần biết semantics collection để quyết định so sánh theo index, key hoặc nội dung.
+The algorithm must know collection semantics to decide whether to compare by index, key, or content.
 
 ### 15.3. Sequence alignment
 
-Với danh sách có thứ tự, sequence alignment tìm cách ghép phần tử cũ và mới. Chèn một phần tử ở đầu không nên khiến mọi phần tử phía sau bị báo là thay thế nếu chúng vẫn tương ứng.
+For ordered lists, sequence alignment pairs old and new elements. Inserting an element at the beginning should not cause all subsequent elements to be reported as replaced if they still correspond.
 
 ### 15.4. Tree edit distance
 
-Tree edit distance là nhóm thuật toán tính chi phí biến đổi giữa hai cây thông qua thêm, xóa và sửa node. Nó có thể hữu ích cho AST diff nhưng chi phí phụ thuộc kích thước cây và thuật toán được chọn.
+Tree edit distance is a family of algorithms computing the transformation cost between two trees via inserting, deleting, and editing nodes. It can be useful for AST diff, though cost depends on tree size and chosen algorithm.
 
-### 15.5. Hash theo node
+### 15.5. Node hashing
 
-Có thể tính hash nội dung chuẩn hóa của node và các node con. Nếu hash giống nhau, subtree có thể được bỏ qua nhanh. Hash là bộ lọc hiệu quả nhưng không nên thay thế so sánh chính xác khi cần bảo đảm không có va chạm.
+One can hash the normalized content of a node and its children. If hashes match, the subtree can be skipped quickly. Hashing is an effective filter, yet should not replace exact comparison when collision-free guarantees are required.
 
-### 15.6. Kết hợp ID và cấu trúc
+### 15.6. Combining IDs and structure
 
-Stable ID giúp nhận diện đối tượng; cấu trúc giúp xác nhận nội dung. Kết hợp cả hai thường bền hơn chỉ dựa vào vị trí hoặc tên.
+Stable IDs identify objects; structure confirms content. Combining both is typically more resilient than relying solely on position or name.
 
-## 16. So sánh và diff trong Git
+## 16. Comparison and diff in Git
 
-### 16.1. Git diff ở cấp văn bản
+### 16.1. Git diff at the text level
 
-Git lưu snapshot của file và hiển thị diff văn bản theo dòng. Nó rất phù hợp để review DSL dưới dạng text.
+Git stores file snapshots and displays line-based text diffs. It works very well for reviewing text-based DSLs.
 
-### 16.2. File được sinh tự động
+### 16.2. Auto-generated files
 
-Nếu DSL hoặc schema sinh ra nhiều artifact, repository có thể lưu:
+If a DSL or schema generates many artifacts, a repository may store:
 
-- Chỉ nguồn DSL.
-- Nguồn DSL và generated source.
-- Nguồn cùng artifact đã biên dịch.
+- DSL source only.
+- DSL source and generated source.
+- Source alongside compiled artifacts.
 
-Mỗi lựa chọn có trade-off. Nếu commit mã sinh, diff có thể lớn nhưng reviewer thấy rõ output. Nếu không commit, build cần tái tạo artifact đúng phiên bản.
+Each choice has trade-offs. Committing generated code can yield large diffs, yet reviewers see exact outputs. Not committing requires builds to reproduce artifacts deterministically at the right version.
 
-### 16.3. Custom diff driver
+### 16.3. Custom diff drivers
 
-Git cho phép cấu hình công cụ diff riêng cho một số loại file. Một DSL có thể dùng formatter hoặc structural diff tool để hiển thị khác biệt theo cú pháp.
+Git allows configuring custom diff tools for specific file types. A DSL can use a formatter or structural diff tool to display syntactic differences.
 
-### 16.4. Merge driver
+### 16.4. Merge drivers
 
-Một định dạng có thể dùng merge driver chuyên biệt để hợp nhất cấu trúc. Driver cần xử lý conflict và không được tự chọn dữ liệu khi hai thay đổi xung đột về ý nghĩa.
+A format can use a specialized merge driver to merge structures. The driver must handle conflicts and never arbitrarily pick data when two changes conflict semantically.
 
-### 16.5. Review semantic change
+### 16.5. Reviewing semantic changes
 
-Pull request có thể trình bày text diff và báo cáo model diff. Reviewer có thể xem cả cách viết và tác động cấu trúc.
+Pull requests can present text diffs alongside model diff reports. Reviewers can inspect both writing style and structural impact.
 
-## 17. So sánh phiên bản và quản lý lịch sử
+## 17. Version comparison and history management
 
-### 17.1. Snapshot
+### 17.1. Snapshots
 
-Snapshot lưu trạng thái đầy đủ của mô hình tại một thời điểm. So sánh hai snapshot cho biết khác biệt, nhưng cần metadata để xác định nguồn và phiên bản.
+A snapshot stores the complete state of a model at a point in time. Comparing two snapshots reveals differences, yet requires metadata to identify sources and versions.
 
-### 17.2. Change log
+### 17.2. Change logs
 
-Change log lưu các sự kiện hoặc thao tác đã xảy ra:
+A change log records events or operations that occurred:
 
 ~~~text
 2026-11-01: Added Customer.loyaltyLevel
@@ -814,72 +814,72 @@ Change log lưu các sự kiện hoặc thao tác đã xảy ra:
 2026-11-05: Removed legacyCode
 ~~~
 
-Change log dễ đọc nhưng không nhất thiết đủ để tái tạo trạng thái nếu thiếu operation chính xác hoặc thứ tự.
+Change logs are readable yet not necessarily sufficient to reconstruct state if exact operations or ordering are missing.
 
-### 17.3. Event sourcing và model snapshot
+### 17.3. Event sourcing and model snapshots
 
-Một hệ thống có thể lưu event thay đổi mô hình và định kỳ tạo snapshot. Khi khôi phục, nó tải snapshot rồi áp dụng các event tiếp theo.
+A system can store events modifying a model and periodically take snapshots. Upon recovery, it loads a snapshot and applies subsequent events.
 
-Event cần có version, thứ tự, định danh và chính sách replay. Diff giữa snapshot vẫn hữu ích để xác nhận kết quả sau replay.
+Events need versions, ordering, identifiers, and replay policies. Snapshot diffs remain useful for verifying post-replay results.
 
 ### 17.4. Provenance
 
-Diff nên có thể ghi nhận:
+Diffs should be able to record:
 
-- Phiên bản nguồn.
-- Tác giả hoặc actor.
-- Thời điểm.
-- Công cụ tạo diff.
-- Phiên bản schema.
-- Commit hoặc revision ID.
-- Môi trường và context liên quan.
+- Source version.
+- Author or actor.
+- Timestamp.
+- Diff-generating tool.
+- Schema version.
+- Commit or revision ID.
+- Relevant environment and context.
 
-Metadata giúp điều tra khi một thay đổi được tạo tự động hoặc đồng bộ qua nhiều hệ thống.
+Metadata aids investigation when a change is auto-generated or synced across multiple systems.
 
-### 17.5. Lưu trữ diff hay snapshot?
+### 17.5. Storing diffs or snapshots?
 
-Snapshot giúp đọc trực tiếp trạng thái hiện tại. Diff tiết kiệm hơn khi thay đổi nhỏ nhưng cần base chính xác để áp dụng. Nhiều hệ thống kết hợp cả hai.
+Snapshots allow reading current state directly. Diffs save space for small changes yet require an exact base to apply. Many systems combine both.
 
-## 18. Đồng bộ và phát hiện xung đột
+## 18. Synchronization and conflict detection
 
 ### 18.1. Optimistic concurrency
 
-Khi một client đọc mô hình ở version 12 rồi gửi patch, server có thể yêu cầu version hiện tại vẫn là 12. Nếu mô hình đã lên version 13, server từ chối patch hoặc yêu cầu client merge lại.
+When a client reads a model at version 12 and submits a patch, the server can require the current version to still be 12. If the model has reached version 13, the server rejects the patch or asks the client to re-merge.
 
-### 18.2. ETag hoặc revision
+### 18.2. ETags or revisions
 
-Một tài liệu có thể mang ETag, hash hoặc revision number. Client gửi điều kiện cập nhật dựa trên revision đã đọc để tránh ghi đè thay đổi mới hơn.
+A document can carry an ETag, hash, or revision number. Clients submit conditional updates based on the read revision to avoid overwriting newer changes.
 
-### 18.3. Đồng bộ hai chiều
+### 18.3. Bidirectional synchronization
 
-Khi local và remote đều có thay đổi, cần base chung để phân biệt:
+When both local and remote have changes, a common base is needed to distinguish:
 
-- Thay đổi chỉ có ở local.
-- Thay đổi chỉ có ở remote.
-- Thay đổi cùng nội dung ở cả hai.
-- Thay đổi xung đột.
+- Local-only changes.
+- Remote-only changes.
+- Identical changes on both sides.
+- Conflicting changes.
 
 ### 18.4. Last-write-wins
 
-Chính sách lấy bản ghi mới nhất có thể đơn giản nhưng dễ làm mất thay đổi hợp lệ nếu hai người sửa độc lập. Nó chỉ phù hợp khi domain chấp nhận semantics đó hoặc dữ liệu có thể được tái tạo.
+A policy taking the newest record can be simple, yet easily drops valid changes when two people edit independently. It is only suitable when the domain accepts those semantics or data can be regenerated.
 
 ### 18.5. Conflict resolution
 
-Xung đột có thể được giải quyết bằng:
+Conflicts can be resolved by:
 
-- Chọn một phía.
-- Kết hợp thủ công.
-- Áp dụng quy tắc miền.
-- Chạy merge tool.
-- Yêu cầu người có quyền phê duyệt.
+- Choosing one side.
+- Combining manually.
+- Applying domain rules.
+- Running a merge tool.
+- Requiring authorized approval.
 
-Với thay đổi rule hoặc quyền truy cập, tự động chọn một phía có thể gây hậu quả lớn; cần policy và audit trail.
+For rule or access-permission changes, automatically picking one side can have severe consequences; policies and audit trails are needed.
 
-## 19. Diff và migration
+## 19. Diffs and migrations
 
-### 19.1. Từ schema diff đến migration plan
+### 19.1. From schema diff to migration plan
 
-Schema diff có thể được chuyển thành kế hoạch migration:
+A schema diff can be translated into a migration plan:
 
 ~~~text
 ADD COLUMN customers.loyalty_level
@@ -887,152 +887,152 @@ RENAME COLUMN customers.legacy_code TO customers.external_code
 ALTER COLUMN customers.email DROP NOT NULL
 ~~~
 
-Các câu lệnh trên chỉ minh họa. Migration thực tế cần theo hệ quản trị dữ liệu và chính sách dữ liệu.
+These statements are illustrative only. Actual migrations must follow the specific DBMS and data policies.
 
-### 19.2. Thay đổi cần migration dữ liệu
+### 19.2. Changes requiring data migration
 
-Đổi tên field có thể yêu cầu di chuyển dữ liệu. Đổi kiểu có thể cần chuyển đổi giá trị. Xóa field có thể cần xác nhận dữ liệu không còn được sử dụng.
+Renaming a field may require moving data. Changing types may require value conversion. Deleting a field may require verifying data is no longer in use.
 
-### 19.3. Migration tự động và thủ công
+### 19.3. Automatic and manual migrations
 
-Một số thay đổi có thể tạo migration tự động, ví dụ thêm field nullable. Những thay đổi khác cần logic thủ công, ví dụ tách fullName thành firstName và lastName.
+Some changes can generate automatic migrations, such as adding a nullable field. Others require manual logic, such as splitting `fullName` into `firstName` and `lastName`.
 
-Diff tool nên phân loại mức độ tự động hóa và không tự tạo migration phá hủy nếu chưa có chính sách.
+Diff tools should classify automation levels and never auto-generate destructive migrations without an explicit policy.
 
-### 19.4. Dry run migration
+### 19.4. Dry-run migrations
 
-Dry run có thể báo:
+A dry run can report:
 
-- Số bản ghi bị ảnh hưởng.
-- Giá trị không chuyển đổi được.
-- Dữ liệu sẽ bị xóa hoặc biến đổi.
-- Thao tác cần downtime.
-- Rollback có khả thi không.
+- Number of affected records.
+- Unconvertible values.
+- Data that will be deleted or transformed.
+- Operations requiring downtime.
+- Whether rollback is feasible.
 
 ### 19.5. Rollback
 
-Không phải mọi migration đều đảo ngược được. Nếu một field bị xóa hoặc giá trị bị làm tròn, dữ liệu gốc có thể mất. Migration plan cần mô tả khả năng rollback và yêu cầu backup.
+Not all migrations are reversible. If a field is dropped or values are rounded, original data may be lost. Migration plans must state rollback capability and backup requirements.
 
-## 20. Bảo mật khi tạo và áp dụng diff
+## 20. Security when generating and applying diffs
 
-### 20.1. Diff có thể làm lộ dữ liệu
+### 20.1. Diffs can expose data
 
-Một báo cáo diff có thể hiển thị secret cũ và mới, token, thông tin cá nhân hoặc cấu hình nội bộ. Cần áp dụng masking theo loại trường và quyền người xem.
+A diff report may show old and new secrets, tokens, personal info, or internal configuration. Apply masking based on field type and viewer permissions.
 
-### 20.2. Kiểm tra quyền truy cập
+### 20.2. Checking access permissions
 
-Không phải ai đọc được tài liệu cũng có quyền xem mọi trường. Structural diff phải áp dụng quyền ở cả node và giá trị, tránh rò rỉ qua báo cáo thay đổi.
+Not everyone who can read a document has permission to view every field. Structural diffs must enforce permissions at both node and value levels to avoid leaks via change reports.
 
-### 20.3. Patch không đáng tin cậy
+### 20.3. Untrusted patches
 
-Patch nhận từ client hoặc hệ thống ngoài cần được validate:
+Patches received from clients or external systems must be validated:
 
-- Đường dẫn có nằm trong phạm vi cho phép không?
-- Operation có hợp lệ không?
-- Kiểu giá trị có phù hợp không?
-- Có thể thay đổi trường protected không?
-- Patch có tạo chu trình hoặc trạng thái không hợp lệ không?
+- Are paths within permitted scopes?
+- Are operations valid?
+- Do value types match?
+- Can protected fields be modified?
+- Does the patch introduce cycles or invalid states?
 
-### 20.4. Chống replay và áp dụng nhầm phiên bản
+### 20.4. Preventing replay and misapplied versions
 
-Patch nên gắn với base revision hoặc hash. Nếu áp dụng lên một base khác, hệ thống cần từ chối hoặc yêu cầu merge lại.
+Patches should bind to a base revision or hash. If applied to a different base, the system must reject or require re-merging.
 
-### 20.5. Giới hạn tài nguyên
+### 20.5. Resource limits
 
-Tài liệu có thể rất lớn hoặc được tạo có chủ đích để khiến diff tốn thời gian. Cần giới hạn kích thước, độ sâu, số node và thời gian xử lý.
+Documents may be huge or intentionally crafted to make diffing slow. Limit size, depth, node count, and processing time.
 
-### 20.6. Audit
+### 20.6. Auditing
 
-Việc áp dụng patch nên ghi lại actor, thời điểm, base revision, kết quả và operation. Audit log cần bảo vệ khỏi sửa đổi trái phép.
+Patch application should record actor, timestamp, base revision, outcome, and operations. Audit logs must be protected against unauthorized tampering.
 
-## 21. Hiệu năng và khả năng mở rộng
+## 21. Performance and scalability
 
-### 21.1. Bỏ qua nội dung không đổi bằng hash
+### 21.1. Skipping unchanged content via hashes
 
-Hash nội dung chuẩn hóa có thể giúp xác định nhanh những phần không thay đổi. Nếu hash giống nhau, có thể bỏ qua so sánh sâu theo cấu trúc trong phạm vi giả định hash đáng tin cậy và collision được xử lý phù hợp.
+Hashes of normalized content can quickly identify unchanged sections. When hashes match, deep structural comparison can be skipped under the assumption of trustworthy hashes and proper collision handling.
 
-### 21.2. Chia theo module hoặc subtree
+### 21.2. Splitting by module or subtree
 
-Một mô hình lớn có thể được chia thành module, entity hoặc rule. Diff từng phần giúp giới hạn vùng tính toán và dễ hiển thị.
+Large models can be split into modules, entities, or rules. Partial diffing bounds computation regions and simplifies display.
 
 ### 21.3. Incremental diff
 
-Nếu hệ thống đã biết vùng nào thay đổi, có thể chỉ tính diff cho subtree bị ảnh hưởng. Điều này hữu ích trong IDE và hệ thống đồng bộ thường xuyên.
+If the system already knows which region changed, it can compute diffs only for the affected subtree. This is useful in IDEs and frequent synchronization systems.
 
 ### 21.4. Lazy rendering
 
-Một báo cáo có hàng nghìn thay đổi không cần render tất cả ngay lập tức. Có thể hiển thị summary và tải chi tiết khi người dùng mở từng nhóm.
+A report with thousands of changes does not need to render all details immediately. Display summaries and load details as the user expands groups.
 
-### 21.5. Giới hạn heuristic
+### 21.5. Bounding heuristics
 
-Structural matching phức tạp có thể tốn CPU. Có thể đặt ngưỡng để chuyển sang diff đơn giản hơn và thông báo rằng kết quả matching có thể kém chính xác hơn.
+Complex structural matching can be CPU-intensive. Set thresholds to fall back to simpler diffs and inform the user that matching accuracy may be lower.
 
-### 21.6. Đo lường
+### 21.6. Measurement
 
-Nên đo:
+Measure:
 
-- Thời gian parse hai phiên bản.
-- Thời gian canonicalization.
-- Thời gian matching.
-- Số node được so sánh.
-- Số operation tạo ra.
-- Bộ nhớ dùng.
-- Thời gian serialize và render.
+- Parse time for both versions.
+- Canonicalization time.
+- Matching time.
+- Number of nodes compared.
+- Number of operations generated.
+- Memory consumed.
+- Serialization and rendering time.
 
-Những số liệu này giúp tìm đúng nút thắt thay vì tối ưu toàn bộ thuật toán một cách mù quáng.
+These metrics pinpoint bottlenecks rather than blindly optimizing the whole algorithm.
 
-## 22. Kiểm thử công cụ so sánh và diff
+## 22. Testing comparison and diff tools
 
-### 22.1. Test bằng nhau
+### 22.1. Equality tests
 
-Tài liệu giống hệt, tài liệu khác format nhưng cùng cấu trúc và tài liệu có comment khác nhau cần cho kết quả theo đúng mức so sánh được chọn.
+Identical documents, differently formatted documents with the same structure, and documents with different comments must return results per the chosen comparison level.
 
-### 22.2. Test thêm, xóa và sửa
+### 22.2. Add, remove, and modify tests
 
-Tạo các fixture có:
+Create fixtures containing:
 
-- Thêm một field.
-- Xóa một rule.
-- Đổi kiểu.
-- Sửa literal.
-- Thêm node con.
-- Di chuyển phần tử.
-- Đổi tên có stable ID.
+- Adding a field.
+- Deleting a rule.
+- Changing a type.
+- Editing a literal.
+- Adding a child node.
+- Moving an element.
+- Renaming with a stable ID.
 
-### 22.3. Test thứ tự collection
+### 22.3. Collection order tests
 
-Xác nhận collection có thứ tự được diff theo vị trí, còn set hoặc map được so sánh theo key nếu semantics quy định như vậy.
+Verify ordered collections diff by position, while sets or maps compare by key when semantics specify.
 
-### 22.4. Test patch round trip
+### 22.4. Patch round-trip tests
 
-Với tài liệu A và B:
+Given documents A and B:
 
-1. Tạo diff hoặc patch từ A sang B.
-2. Áp dụng patch lên bản sao A.
-3. Chuẩn hóa kết quả.
-4. So sánh với B.
+1. Generate a diff or patch from A to B.
+2. Apply the patch to a copy of A.
+3. Normalize the result.
+4. Compare with B.
 
-Kết quả cần tương đương theo tiêu chí đã chọn.
+The result must be equivalent per the chosen criteria.
 
-### 22.5. Test three-way merge
+### 22.5. Three-way merge tests
 
-Kiểm tra thay đổi độc lập được kết hợp, thay đổi cùng field được báo conflict, delete-modify được nhận diện và kết quả merge vượt qua semantic validation.
+Verify independent changes combine, same-field changes report conflicts, delete-modify is detected, and merged outputs pass semantic validation.
 
-### 22.6. Test tương thích
+### 22.6. Compatibility tests
 
-Các schema version khác nhau cần được so sánh theo đúng quy tắc compatibility. Kiểm thử cả producer cũ với consumer mới và producer mới với consumer cũ nếu hệ thống yêu cầu.
+Different schema versions must be compared per compatibility rules. Test both old producers with new consumers and new producers with old consumers if required by the system.
 
-### 22.7. Test dữ liệu nhạy cảm
+### 22.7. Sensitive data tests
 
-Xác nhận secret và trường protected không xuất hiện trong diff cho người không có quyền.
+Confirm secrets and protected fields do not appear in diffs for unauthorized viewers.
 
-### 22.8. Test tài liệu lớn và lỗi định dạng
+### 22.8. Large document and malformed input tests
 
-Kiểm tra giới hạn kích thước, độ sâu, node lỗi, Unicode, encoding và file bị cắt cụt.
+Test size limits, depth limits, invalid nodes, Unicode, encoding, and truncated files.
 
-## 23. Ví dụ tổng hợp: so sánh hai phiên bản mô hình đơn hàng
+## 23. Comprehensive example: comparing two versions of an order model
 
-Phiên bản cũ:
+Old version:
 
 ~~~yaml
 entity: Order
@@ -1052,7 +1052,7 @@ rules:
     action: freeShipping
 ~~~
 
-Phiên bản mới:
+New version:
 
 ~~~yaml
 entity: Order
@@ -1077,7 +1077,7 @@ rules:
 
 ### 23.1. Text diff
 
-Text diff cho thấy dòng type của note thay đổi, một field channel được thêm và điều kiện rule được sửa. Nếu serializer sắp xếp lại key, text diff có thể lớn hơn thay đổi thực tế.
+Text diff shows the `type` line of `note` changing, a `channel` field added, and the rule condition modified. If the serializer reorders keys, the text diff may look larger than the actual changes.
 
 ### 23.2. Structural diff
 
@@ -1094,98 +1094,98 @@ Entity Order
       threshold: 1000000 VND -> 750000 VND
 ~~~
 
-### 23.3. Đánh giá tương thích
+### 23.3. Compatibility assessment
 
-Thay đổi note từ String thành Optional<String> có thể yêu cầu cập nhật consumer. Thêm channel bắt buộc có thể phá vỡ dữ liệu cũ nếu không có default hoặc migration. Hạ ngưỡng miễn phí vận chuyển có thể thay đổi kết quả nghiệp vụ.
+Changing `note` from `String` to `Optional<String>` may require consumer updates. Adding required `channel` can break old data without a default or migration. Lowering the free-shipping threshold alters business outcomes.
 
 ### 23.4. Migration plan
 
-Một kế hoạch có thể:
+A plan might:
 
-1. Thêm cột channel.
-2. Gán giá trị cho các bản ghi hiện có hoặc cho phép trạng thái chưa xác định trong giai đoạn chuyển tiếp.
-3. Cập nhật consumer đọc note theo Optional.
-4. Triển khai rule mới.
-5. Kiểm tra kết quả trên dữ liệu thử nghiệm.
+1. Add the `channel` column.
+2. Assign values to existing records or allow an undetermined state during transition.
+3. Update consumers to read `note` as `Optional`.
+4. Deploy the new rule.
+5. Verify results on test data.
 
-### 23.5. Merge hai thay đổi độc lập
+### 23.5. Merging two independent changes
 
-Giả sử một nhánh thêm field channel, nhánh khác sửa threshold. Structural three-way merge có thể kết hợp hai thay đổi nếu chúng không xung đột, sau đó chạy semantic validation trên mô hình kết quả.
+Suppose one branch adds the `channel` field while another modifies the threshold. Structural three-way merge can combine both changes if they do not conflict, then run semantic validation on the resulting model.
 
-## 24. Những sai lầm thường gặp
+## 24. Common pitfalls
 
-### 24.1. Dùng text diff cho mọi mục đích
+### 24.1. Using text diff for everything
 
-Text diff có thể báo nhiều khác biệt hình thức và bỏ qua ý nghĩa cấu trúc. Với schema hoặc mô hình miền, nên bổ sung structural diff.
+Text diff can report noisy surface differences while missing structural meaning. For schemas or domain models, supplement with structural diff.
 
-### 24.2. Chuẩn hóa quá mức
+### 24.2. Over-normalizing
 
-Sắp xếp lại list hoặc loại bỏ comment có ý nghĩa có thể làm mất thông tin. Chỉ chuẩn hóa những gì đặc tả xác định là không quan trọng.
+Reordering lists or stripping meaningful comments can lose information. Only normalize what the specification marks as insignificant.
 
-### 24.3. Dựa hoàn toàn vào tên để matching
+### 24.3. Relying solely on names for matching
 
-Rename có thể bị hiểu thành xóa và thêm. Stable ID hoặc matching theo cấu trúc giúp giữ identity.
+Renames can be misread as deletions and additions. Stable IDs or structural matching preserve identity.
 
-### 24.4. Xem mọi thay đổi kiểu là tương thích
+### 24.4. Treating every type widening as compatible
 
-Một kiểu rộng hơn về mặt số học chưa chắc tương thích với consumer, serializer hoặc hệ thống lưu trữ. Cần xét toàn bộ hợp đồng.
+An arithmetically wider type is not necessarily compatible with consumers, serializers, or storage systems. Evaluate the full contract.
 
-### 24.5. Coi structural diff là semantic proof
+### 24.5. Treating structural diff as semantic proof
 
-AST giống nhau không đảm bảo hành vi giống nhau nếu schema, built-in hoặc runtime khác phiên bản. Ngược lại, AST khác nhau không có nghĩa hành vi luôn khác.
+Identical ASTs do not guarantee identical behavior if schemas, built-ins, or runtimes differ in version. Conversely, different ASTs do not always mean behavior differs.
 
-### 24.6. Áp dụng patch không kiểm tra base
+### 24.6. Applying patches without checking base
 
-Patch được tạo từ revision cũ có thể ghi đè thay đổi mới. Cần version check, hash hoặc precondition.
+Patches built from an old revision can overwrite newer changes. Require version checks, hashes, or preconditions.
 
-### 24.7. Merge thành công nhưng mô hình không hợp lệ
+### 24.7. Successful merge yielding an invalid model
 
-Kết quả merge cấu trúc vẫn có thể vi phạm kiểu, reference hoặc invariant. Phải validate mô hình sau merge.
+A structurally merged result can still violate types, references, or invariants. Always validate the model after merging.
 
-### 24.8. Hiển thị secret trong diff
+### 24.8. Exposing secrets in diffs
 
-Diff có thể vô tình đưa giá trị nhạy cảm vào log, pull request hoặc email. Cần masking và kiểm soát quyền.
+Diffs can inadvertently leak sensitive values into logs, pull requests, or emails. Apply masking and access control.
 
-### 24.9. Không version hóa định dạng diff
+### 24.9. Not versioning diff formats
 
-Nếu operation hoặc path semantics thay đổi, consumer cũ có thể áp dụng sai patch. Định dạng trao đổi cần version.
+If operation or path semantics change, old consumers may misapply patches. Interchange diff formats need versions.
 
-## 25. Quy trình xây dựng chức năng so sánh và diff
+## 25. Process for building comparison and diff capabilities
 
-Một quy trình triển khai có thể gồm:
+An implementation workflow can include:
 
-1. **Xác định mục đích:** review văn bản, so sánh cấu trúc, đánh giá tương thích hay tạo migration.
-2. **Chọn biểu diễn đầu vào:** text, AST, model, schema hoặc artifact.
-3. **Xác định equality:** byte, text, structural, type hay semantic.
-4. **Định nghĩa canonicalization:** encoding, thứ tự, literal, Unicode và comment.
-5. **Thiết kế identity:** stable ID, key hoặc matching heuristic.
-6. **Triển khai matching:** node, list, map và rename.
-7. **Tạo operation:** add, remove, replace, move và metadata.
-8. **Thiết kế patch:** path, precondition, version và atomicity.
-9. **Xử lý merge:** base, hai nhánh, conflict và validation sau merge.
-10. **Đánh giá compatibility:** producer, consumer, dữ liệu và runtime.
-11. **Thiết kế hiển thị:** summary, detail, severity và masking.
-12. **Kiểm thử:** round trip, conflict, dữ liệu lớn và bảo mật.
-13. **Theo dõi hiệu năng:** parse, match, diff và render.
-14. **Version hóa:** schema diff, patch format và metadata nguồn.
+1. **Define purpose:** text review, structural comparison, compatibility assessment, or migration generation.
+2. **Choose input representations:** text, AST, model, schema, or artifact.
+3. **Define equality:** byte, text, structural, type, or semantic.
+4. **Define canonicalization:** encoding, ordering, literals, Unicode, and comments.
+5. **Design identity:** stable IDs, keys, or matching heuristics.
+6. **Implement matching:** nodes, lists, maps, and renames.
+7. **Generate operations:** add, remove, replace, move, and metadata.
+8. **Design patches:** paths, preconditions, versions, and atomicity.
+9. **Handle merging:** base, two branches, conflicts, and post-merge validation.
+10. **Assess compatibility:** producers, consumers, data, and runtime.
+11. **Design presentation:** summary, detail, severity, and masking.
+12. **Test:** round-trips, conflicts, large documents, and security.
+13. **Monitor performance:** parsing, matching, diffing, and rendering.
+14. **Version:** schema diffs, patch formats, and source metadata.
 
-## 26. Câu hỏi tự đánh giá
+## 26. Self-assessment questions
 
-1. Phân biệt so sánh và diff.
-2. Text diff khác structural diff và semantic diff như thế nào?
-3. Vì sao cần canonicalization trước khi so sánh một số định dạng?
-4. Stable ID giúp nhận diện rename ra sao?
-5. Vì sao thứ tự list và thứ tự key map cần được xử lý khác nhau?
-6. Structural diff có thể tạo ra migration plan như thế nào?
-7. JSON Patch khác JSON Merge Patch ở mục đích và khả năng biểu diễn ra sao?
-8. Three-way merge cần những phiên bản nào?
-9. Vì sao kết quả merge vẫn cần semantic validation?
-10. Optimistic concurrency giúp tránh ghi đè thay đổi như thế nào?
-11. Những thông tin nhạy cảm nào có thể bị lộ qua diff?
-12. Làm thế nào để kiểm tra patch round trip?
+1. Distinguish comparison from diff.
+2. How does text diff differ from structural diff and semantic diff?
+3. Why is canonicalization necessary before comparing certain formats?
+4. How do stable IDs help recognize renames?
+5. Why must list ordering and map key ordering be handled differently?
+6. How can structural diffs generate migration plans?
+7. How do JSON Patch and JSON Merge Patch differ in purpose and expressiveness?
+8. Which versions are needed for a three-way merge?
+9. Why does a merged result still require semantic validation?
+10. How does optimistic concurrency prevent overwriting changes?
+11. What sensitive information can be leaked through diffs?
+12. How do you test a patch round-trip?
 
-## Kết luận
+## Conclusion
 
-So sánh và diff giúp theo dõi sự thay đổi của tài liệu, schema và mô hình DSL trong quá trình lưu trữ, review, đồng bộ và triển khai. Text diff phù hợp với thay đổi văn bản; AST và model diff mô tả thay đổi cấu trúc; semantic diff cố gắng giải thích tác động đến hành vi. Mỗi mức có mục đích và giới hạn riêng.
+Comparison and diff help track changes across DSL documents, schemas, and models during storage, review, synchronization, and deployment. Text diff suits textual changes; AST and model diffs describe structural changes; semantic diff attempts to explain behavioral impact. Each level has its own purpose and limitations.
 
-Một hệ thống diff đáng tin cậy cần xác định tiêu chí equality, chuẩn hóa đúng những khác biệt không có ý nghĩa, nhận diện node bằng identity ổn định, tạo operation có đường dẫn rõ và kiểm tra patch trên đúng base revision. Three-way merge cần phát hiện xung đột và xác thực kết quả sau khi hợp nhất. Khi kết hợp diff với versioning, migration, quyền truy cập và source metadata, nhóm phát triển có thể hiểu và kiểm soát thay đổi DSL một cách chính xác hơn.
+A reliable diff system must define equality criteria, normalize insignificant differences appropriately, identify nodes via stable identity, produce path-explicit operations, and validate patches against the right base revision. Three-way merges must detect conflicts and validate results after merging. When combining diffs with versioning, migrations, access controls, and source metadata, development teams can understand and govern DSL changes far more accurately.

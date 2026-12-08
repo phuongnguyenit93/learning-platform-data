@@ -1,32 +1,32 @@
-# Kiểm thử
+# Testing
 
-## Yêu cầu từng phần dữ liệu để xác minh áp lực ngược
+## Requesting Data Incrementally to Verify Backpressure
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Ta thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Backpressure cho phép Subscriber điều tiết lượng dữ liệu mà Publisher được phép phát. Để xác minh một pipeline tôn trọng cơ chế này, bài kiểm thử cần điều khiển demand theo từng đợt, quan sát những phần tử được phát và xác nhận nguồn không vượt quá lượng yêu cầu tại ranh giới đang kiểm tra.
+In the **REACTIVE_PROGRAMMING** module, we learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. We practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. Backpressure lets a Subscriber regulate how much data a Publisher is allowed to emit. To verify that a pipeline respects this mechanism, a test needs to control demand in batches, observe emitted elements, and confirm that the source does not exceed the requested amount at the boundary under test.
 
-Trong Reactor Test, `StepVerifier` cung cấp một cách tự nhiên để làm việc đó. Thay vì yêu cầu toàn bộ dữ liệu ngay khi subscribe, ta khởi tạo verifier với demand ban đầu bằng 0, sau đó gọi `thenRequest(n)` để yêu cầu từng phần. Ta có thể kiểm tra phần tử chỉ xuất hiện sau khi có demand, yêu cầu thêm dữ liệu ở bước kế tiếp, quan sát tín hiệu hoàn tất và hủy subscription khi không còn cần dữ liệu.
+In Reactor Test, `StepVerifier` provides a natural way to do this. Instead of requesting all data immediately upon subscription, we initialize the verifier with zero initial demand, then call `thenRequest(n)` to request incrementally. We can verify that elements appear only after demand is issued, request more data in the next step, observe completion, and cancel the subscription when data is no longer needed.
 
-Một bài kiểm thử demand tốt cũng cần phân biệt **demand ở downstream** với **request được chuyển tiếp tới upstream**. Các toán tử như `publishOn`, `flatMap` hoặc `limitRate` có thể prefetch, chia nhỏ hoặc điều chỉnh request. Vì vậy, số phần tử mà Subscriber cuối yêu cầu không nhất thiết bằng chính xác số phần tử mà nguồn gốc nhận trong một lần gọi `request`. Ta phải kiểm tra đúng ranh giới và hợp đồng mà ứng dụng muốn bảo vệ.
+A good demand test also needs to distinguish **downstream demand** from **requests forwarded upstream**. Operators such as `publishOn`, `flatMap`, or `limitRate` may prefetch, split, or adjust requests. Therefore, the number of elements requested by the final Subscriber does not necessarily equal the exact number of elements the root source receives in a single `request` call. We must test the exact boundary and contract the application intends to protect.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích demand và cách `request(n)` điều khiển tín hiệu `onNext`.
-- Dùng `StepVerifier.create(publisher, 0)` để bắt đầu với demand bằng 0.
-- Dùng `thenRequest(n)` để yêu cầu dữ liệu theo từng đợt.
-- Xác minh không có phần tử được phát trước khi Subscriber yêu cầu.
-- Quan sát request upstream bằng `doOnRequest` tại một ranh giới xác định.
-- Phân biệt demand của Subscriber với prefetch và buffer của toán tử.
-- Kiểm tra hoàn tất, lỗi và cancellation trong điều kiện demand từng phần.
-- Dùng thời gian ảo khi kiểm thử nguồn bất đồng bộ có timer mà không làm mất kiểm soát demand.
-- Tránh các assertion phụ thuộc chi tiết nội bộ không thuộc hợp đồng của pipeline.
+- Explain demand and how `request(n)` governs `onNext` signals.
+- Use `StepVerifier.create(publisher, 0)` to start with zero demand.
+- Use `thenRequest(n)` to request data in batches.
+- Verify that no elements are emitted before the Subscriber requests them.
+- Observe upstream requests using `doOnRequest` at a specific boundary.
+- Distinguish Subscriber demand from operator prefetching and buffering.
+- Test completion, error, and cancellation under partial-demand conditions.
+- Use virtual time when testing asynchronous timer-based sources without losing control over demand.
+- Avoid assertions that depend on internal details outside the pipeline's contract.
 
-## 1. Demand là hợp đồng giữa Subscriber và Publisher
+## 1. Demand Is the Contract Between Subscriber and Publisher
 
-Trong Reactive Streams, Subscriber điều khiển lượng phần tử có thể nhận bằng cách gọi `Subscription.request(n)`. Giá trị `n` phải lớn hơn 0. Demand là số phần tử còn được phép phát; mỗi tín hiệu `onNext` tiêu thụ một đơn vị demand.
+In Reactive Streams, a Subscriber controls how many elements it can receive by calling `Subscription.request(n)`. The value `n` must be greater than 0. Demand is the remaining count of elements permitted to be emitted; each `onNext` signal consumes one unit of demand.
 
-Ví dụ, Subscriber yêu cầu hai phần tử:
+For example, the Subscriber requests two elements:
 
 ~~~text
 request(2)
@@ -34,27 +34,27 @@ onNext(A)
 onNext(B)
 ~~~
 
-Sau hai phần tử, demand đã dùng hết. Publisher cần chờ request tiếp theo trước khi phát thêm phần tử. Nếu Subscriber yêu cầu thêm một phần tử, Publisher có thể phát phần tử kế tiếp:
+After two elements, demand is exhausted. The Publisher must wait for the next request before emitting further elements. If the Subscriber requests one more element, the Publisher can emit the next one:
 
 ~~~text
 request(1)
 onNext(C)
 ~~~
 
-Demand được cộng dồn. Nếu Subscriber gọi `request(2)` rồi gọi `request(3)` trước khi nhận dữ liệu, tổng demand có thể là năm phần tử. Gọi `request(Long.MAX_VALUE)` biểu thị demand không giới hạn trong thực tế; nhiều Subscriber và công cụ kiểm thử mặc định sử dụng cách này để tiêu thụ toàn bộ luồng.
+Demand is cumulative. If the Subscriber calls `request(2)` and then `request(3)` before receiving data, total demand can be five elements. Calling `request(Long.MAX_VALUE)` represents unbounded demand in practice; many Subscribers and test tools use this by default to consume the entire stream.
 
-Các tín hiệu kết thúc có quy tắc riêng:
+Terminal signals follow their own rules:
 
-- `onComplete` và `onError` không cần demand để được phát.
-- `onNext` phải tuân thủ demand.
-- Sau `cancel()`, Subscriber không còn yêu cầu phần tử tiếp theo.
-- Publisher không được phát `onNext` vượt quá demand đã nhận.
+- `onComplete` and `onError` do not require demand to be emitted.
+- `onNext` must obey demand.
+- After `cancel()`, the Subscriber no longer requests subsequent elements.
+- A Publisher must not emit `onNext` beyond the demand it has received.
 
-Vì thế, kiểm thử áp lực ngược cần tập trung vào số lượng và thời điểm của `onNext`, đồng thời xác minh đúng hành vi terminal và cancellation.
+Therefore, backpressure testing needs to focus on the count and timing of `onNext`, while properly verifying terminal and cancellation behavior.
 
-## 2. Vì sao StepVerifier mặc định có thể che giấu lỗi backpressure?
+## 2. Why Default StepVerifier Can Hide Backpressure Bugs
 
-Cách viết phổ biến:
+A common way to write tests:
 
 ~~~java
 StepVerifier.create(Flux.range(1, 5))
@@ -62,11 +62,11 @@ StepVerifier.create(Flux.range(1, 5))
     .verifyComplete();
 ~~~
 
-`StepVerifier.create(publisher)` mặc định yêu cầu demand ban đầu không giới hạn. Test tiêu thụ tất cả phần tử mà không mô phỏng một Subscriber yêu cầu dữ liệu chậm hoặc theo từng phần.
+`StepVerifier.create(publisher)` requests unbounded initial demand by default. The test consumes all elements without simulating a Subscriber that requests data slowly or in batches.
 
-Cách viết này hữu ích để xác minh giá trị, thứ tự và tín hiệu kết thúc. Nhưng nó không đủ để chứng minh pipeline hoạt động đúng khi downstream chỉ yêu cầu một số phần tử giới hạn.
+This style is useful for verifying values, ordering, and terminal signals. However, it is not enough to prove the pipeline works properly when downstream requests only a limited number of elements.
 
-Muốn kiểm tra backpressure, đặt demand ban đầu bằng 0:
+To test backpressure, set initial demand to 0:
 
 ~~~java
 StepVerifier.create(Flux.range(1, 5), 0)
@@ -79,21 +79,21 @@ StepVerifier.create(Flux.range(1, 5), 0)
     .verify();
 ~~~
 
-Trình tự kiểm thử:
+Test sequence:
 
-1. Subscribe với demand bằng 0.
-2. Xác nhận subscription đã được thiết lập.
-3. Yêu cầu hai phần tử.
-4. Xác nhận chỉ nhận phần tử thứ nhất và thứ hai.
-5. Yêu cầu thêm một phần tử.
-6. Xác nhận nhận phần tử thứ ba.
-7. Hủy subscription khi không cần đọc phần còn lại.
+1. Subscribe with zero demand.
+2. Confirm the subscription is established.
+3. Request two elements.
+4. Confirm only the first and second elements are received.
+5. Request one more element.
+6. Confirm the third element is received.
+7. Cancel the subscription when the remainder is not needed.
 
-Điểm quan trọng là `thenRequest(n)` phát sinh request tại đúng vị trí trong kịch bản. Ta có thể kiểm tra luồng theo từng bước thay vì để verifier yêu cầu toàn bộ dữ liệu từ đầu.
+The key point is that `thenRequest(n)` issues a request at that exact position in the scenario. We can inspect the stream step by step instead of letting the verifier request all data from the start.
 
-## 3. Dùng initialRequest bằng 0
+## 3. Using an initialRequest of 0
 
-Overload `StepVerifier.create(Publisher, long initialRequest)` cho phép chỉ định demand ban đầu. Giá trị 0 đặc biệt hữu ích khi muốn tự điều khiển mọi lần request:
+The `StepVerifier.create(Publisher, long initialRequest)` overload lets you specify initial demand. The value 0 is especially useful when you want to control every request yourself:
 
 ~~~java
 Flux<Integer> source = Flux.range(1, 6);
@@ -110,9 +110,9 @@ StepVerifier.create(source, 0)
     .verify();
 ~~~
 
-Test mô phỏng một Subscriber tiêu thụ theo các đợt 1, 2 và 1 phần tử. Các phần tử 5 và 6 không được yêu cầu; `thenCancel()` kết thúc subscription trước khi chúng được phát.
+The test simulates a Subscriber consuming in batches of 1, 2, and 1 element. Elements 5 and 6 are never requested; `thenCancel()` ends the subscription before they are emitted.
 
-Nếu muốn mô tả cấu hình rõ ràng hơn, có thể dùng `StepVerifierOptions`:
+If you want to express configuration more explicitly, you can use `StepVerifierOptions`:
 
 ~~~java
 StepVerifierOptions options =
@@ -127,11 +127,11 @@ StepVerifier.create(source, options)
     .verify();
 ~~~
 
-Cả hai cách đều phục vụ cùng mục đích. Dùng overload đơn giản khi chỉ cần điều chỉnh demand ban đầu; dùng options khi test còn cần cấu hình khác như scenario name hoặc context.
+Both approaches serve the same purpose. Use the simple overload when only adjusting initial demand; use options when the test also needs other settings such as a scenario name or context.
 
-## 4. Xác minh không có dữ liệu trước khi request
+## 4. Verifying No Data Arrives Before a Request
 
-Với nguồn đồng bộ có khả năng tôn trọng demand như `Flux.range`, ta có thể xác nhận Subscriber chưa nhận `onNext` khi demand bằng 0:
+With a synchronous source that respects demand such as `Flux.range`, we can confirm the Subscriber receives no `onNext` while demand is 0:
 
 ~~~java
 StepVerifier.create(Flux.range(1, 3), 0)
@@ -143,15 +143,15 @@ StepVerifier.create(Flux.range(1, 3), 0)
     .verify();
 ~~~
 
-`expectNoEvent` xác nhận không có tín hiệu nào trong khoảng thời gian chỉ định. Nó cũng xem subscription là một tín hiệu; do đó, cần gọi `expectSubscription()` trước khi dùng `expectNoEvent`. Nếu đặt `expectNoEvent` ngay sau khi bắt đầu verifier, test có thể thất bại vì `onSubscribe` đã xảy ra.
+`expectNoEvent` verifies that no signals arrive during the specified duration. It also treats subscription as a signal; therefore, call `expectSubscription()` before using `expectNoEvent`. If you place `expectNoEvent` right after starting the verifier, the test can fail because `onSubscribe` already occurred.
 
-Trong ví dụ, sau khi subscription được xác nhận, verifier đợi 50 ms mà không yêu cầu phần tử nào. Khi gọi `thenRequest(1)`, phần tử đầu tiên mới được phát.
+In the example, after the subscription is confirmed, the verifier waits 50 ms without requesting any element. When `thenRequest(1)` is called, the first element is emitted.
 
-Khoảng đợi ở đây chỉ nhằm kiểm tra rằng nguồn không tự phát dữ liệu trong lúc không có demand. Với nguồn đồng bộ như `Flux.range`, có thể dùng khoảng ngắn; với nguồn bất đồng bộ, cần kiểm soát scheduler và timer để test không phụ thuộc thời gian thực ngoài ý muốn.
+The wait here only checks that the source does not emit data spontaneously without demand. For synchronous sources like `Flux.range`, a short interval suffices; for asynchronous sources, control schedulers and timers so the test does not depend unintentionally on real time.
 
-### Terminal signal không bị chặn bởi demand
+### Terminal Signals Are Not Blocked by Demand
 
-Không nên hiểu rằng demand bằng 0 thì Publisher không được phát bất kỳ tín hiệu nào. Một nguồn rỗng có thể hoàn tất ngay mà không cần Subscriber yêu cầu phần tử:
+Do not misunderstand zero demand to mean the Publisher cannot emit any signal at all. An empty source can complete immediately without the Subscriber requesting elements:
 
 ~~~java
 StepVerifier.create(Flux.<Integer>empty(), 0)
@@ -159,7 +159,7 @@ StepVerifier.create(Flux.<Integer>empty(), 0)
     .verifyComplete();
 ~~~
 
-Tương tự, nguồn lỗi có thể phát `onError` mà không cần demand:
+Similarly, an errored source can emit `onError` without demand:
 
 ~~~java
 StepVerifier.create(
@@ -171,11 +171,11 @@ StepVerifier.create(
     .verify();
 ~~~
 
-Điều cần kiểm tra là Publisher không phát `onNext` vượt demand. Các tín hiệu `onComplete` và `onError` không tiêu thụ demand.
+What needs checking is that the Publisher does not emit `onNext` beyond demand. `onComplete` and `onError` signals do not consume demand.
 
-## 5. Quan sát request tại nguồn bằng doOnRequest
+## 5. Observing Requests at the Source with doOnRequest
 
-Ngoài việc kiểm tra phần tử đầu ra, có thể quan sát các request mà một Publisher nhận được bằng `doOnRequest`. Điều này hữu ích để xác minh request được chuyển tới nguồn tại một ranh giới cụ thể.
+In addition to checking output elements, you can observe the requests a Publisher receives using `doOnRequest`. This is useful to verify that requests are forwarded to the source at a specific boundary.
 
 ~~~java
 AtomicLong requested = new AtomicLong();
@@ -197,20 +197,20 @@ StepVerifier.create(source, 0)
     .verify(Duration.ofSeconds(5));
 ~~~
 
-Trong pipeline đơn giản này, `doOnRequest` đặt trực tiếp trên nguồn nên có thể quan sát lượng request được chuyển tới `Flux.range`. Test xác nhận:
+In this simple pipeline, `doOnRequest` is placed directly on the source so it observes the demand forwarded to `Flux.range`. The test confirms:
 
-- Trước request đầu tiên, nguồn chưa nhận demand.
-- Sau `thenRequest(2)`, tổng demand nguồn nhận là 2.
-- Sau `thenRequest(1)`, tổng demand nguồn nhận là 3.
-- Subscription được hủy sau khi đã kiểm tra ba phần tử.
+- Before the first request, the source has received no demand.
+- After `thenRequest(2)`, the total demand received by the source is 2.
+- After `thenRequest(1)`, the total demand received by the source is 3.
+- The subscription is cancelled after verifying three elements.
 
-Dùng `AtomicLong` vì callback request có thể được gọi từ thread khác trong các pipeline bất đồng bộ. Với một nguồn đồng bộ chỉ chạy trên test thread, biến cục bộ có thể đủ, nhưng atomic giúp ví dụ an toàn hơn khi thay đổi pipeline.
+`AtomicLong` is used because the request callback may be invoked from a different thread in asynchronous pipelines. For a synchronous source running only on the test thread, a local variable might suffice, but an atomic makes the example safer as the pipeline changes.
 
-### Đặt doOnRequest ở đâu rất quan trọng
+### Where You Place doOnRequest Matters
 
-`doOnRequest` quan sát request tại vị trí nó được đặt. Nếu có toán tử ở giữa, lượng request nhìn thấy tại nguồn có thể khác lượng request từ Subscriber cuối.
+`doOnRequest` observes requests at the exact position where it is placed. If there are operators in between, the request count seen at the source may differ from the requests sent by the final Subscriber.
 
-Ví dụ:
+For example:
 
 ~~~java
 Flux<Integer> pipeline =
@@ -220,46 +220,46 @@ Flux<Integer> pipeline =
         .map(this::transform);
 ~~~
 
-Subscriber cuối yêu cầu một số phần tử từ pipeline. `limitRate` có thể điều chỉnh cách request được chuyển upstream và yêu cầu theo các đợt. Vì vậy, log ở nguồn phản ánh request mà nguồn nhận từ `limitRate`, không nhất thiết là từng lời gọi `request(n)` trực tiếp của Subscriber cuối.
+The final Subscriber requests some elements from the pipeline. `limitRate` can reshape how requests are forwarded upstream and request in batches. Therefore, the log at the source reflects requests the source receives from `limitRate`, not necessarily each direct `request(n)` call from the final Subscriber.
 
-Đây là điều cần thiết để hiểu đúng backpressure: demand được điều phối qua từng toán tử, và mỗi toán tử có thể có chính sách prefetch hoặc buffer riêng.
+This is essential to understanding backpressure properly: demand is mediated through each operator, and each operator may have its own prefetch or buffering policy.
 
-## 6. Demand và prefetch là hai khái niệm khác nhau
+## 6. Demand and Prefetch Are Two Different Concepts
 
-Demand là số phần tử downstream cho phép nhận. Prefetch là lượng dữ liệu một toán tử có thể yêu cầu trước từ upstream để duy trì hoạt động hoặc làm đầy buffer nội bộ.
+Demand is the number of elements downstream permits to receive. Prefetch is the amount of data an operator can request ahead from upstream to keep work moving or fill an internal buffer.
 
-Ví dụ, `publishOn` có thể prefetch một số phần tử vào hàng đợi trước khi downstream xử lý hết. `flatMap` có thể subscribe nhiều Publisher con và yêu cầu dữ liệu từ mỗi inner. Các hành vi đó không vi phạm backpressure nếu toán tử vẫn quản lý demand và buffer theo hợp đồng của nó.
+For example, `publishOn` may prefetch a number of elements into a queue before downstream finishes processing all of them. `flatMap` may subscribe to multiple inner Publishers and request data from each inner. Those behaviors do not violate backpressure as long as the operator still manages demand and buffers according to its contract.
 
-Một pipeline có thể có dạng:
+A pipeline may look like:
 
 ~~~text
-Subscriber cuối
+Final Subscriber
     request(2)
        |
        v
 publishOn / buffer
-    có thể prefetch upstream
+    may prefetch upstream
        |
        v
-Nguồn
+Source
 ~~~
 
-Do có prefetch, không nên đặt một assertion tổng quát rằng "downstream request 2 thì nguồn gốc chỉ nhận đúng request 2" cho mọi pipeline. Điều đó chỉ đúng ở một số ranh giới đơn giản không có toán tử thay đổi demand.
+Because of prefetching, do not write a blanket assertion that "downstream requesting 2 means the root source receives exactly request(2)" for every pipeline. That holds only at simple boundaries without operators that alter demand.
 
-Khi kiểm thử, hãy phân chia mục tiêu:
+When testing, separate your goals:
 
-- **Hợp đồng đầu ra:** Subscriber không nhận nhiều hơn số phần tử đã yêu cầu.
-- **Hành vi nguồn:** nguồn nhận request theo cách toán tử trung gian được thiết kế.
-- **Giới hạn bộ đệm:** toán tử không giữ dữ liệu vô hạn trong điều kiện tải đã kiểm tra.
-- **Hủy:** cancellation được truyền tới nguồn hoặc Publisher con theo khả năng của chúng.
+- **Output contract:** the Subscriber does not receive more elements than it requested.
+- **Source behavior:** the source receives requests in the way intermediate operators are designed to issue them.
+- **Buffer bounds:** operators do not retain unbounded data under tested load conditions.
+- **Cancellation:** cancellation propagates to the source or inner Publishers according to their capabilities.
 
-Không nên phụ thuộc vào một con số prefetch mặc định nếu đó là chi tiết triển khai có thể thay đổi theo phiên bản Reactor. Chỉ assert chính xác request upstream khi con số đó là một phần hợp đồng mà ứng dụng tự cấu hình và muốn bảo vệ.
+Do not depend on a default prefetch number if it is an implementation detail that can vary across Reactor versions. Assert exact upstream requests only when that number is part of a contract the application configures and intends to protect.
 
-## 7. Kiểm thử demand qua một pipeline có limitRate
+## 7. Testing Demand Through a Pipeline with limitRate
 
-`limitRate(highTide)` điều chỉnh request upstream thành các đợt có kích thước giới hạn. Nó hữu ích để tránh yêu cầu một lượng dữ liệu lớn cùng lúc từ nguồn.
+`limitRate(highTide)` shapes upstream requests into bounded batches. It is useful to avoid requesting a large amount of data from a source all at once.
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<Integer> source =
@@ -278,9 +278,9 @@ StepVerifier.create(limited, 0)
     .verify();
 ~~~
 
-Test này xác minh hợp đồng quan sát được ở downstream: chỉ hai phần tử được yêu cầu và nhận trong mỗi đợt. Nó không khẳng định rằng nguồn chỉ nhận request 2 ở mỗi bước. `limitRate` có thể prefetch theo cấu hình high tide và low tide của nó.
+This test verifies the observable downstream contract: only two elements are requested and received in each batch. It does not assert that the source receives a request of 2 at each step. `limitRate` may prefetch according to its high-tide and low-tide configuration.
 
-Nếu cần kiểm tra cách `limitRate` điều tiết upstream, đặt `doOnRequest` ở trước hoặc sau toán tử theo đúng ranh giới muốn quan sát:
+If you need to inspect how `limitRate` throttles upstream, place `doOnRequest` before or after the operator at the exact boundary you want to observe:
 
 ~~~java
 AtomicLong upstreamDemand = new AtomicLong();
@@ -291,13 +291,13 @@ Flux<Integer> limited =
         .limitRate(4);
 ~~~
 
-Khi viết assertion cho `upstreamDemand`, cần hiểu cấu hình và ngữ nghĩa của overload `limitRate` đang dùng. Một số chi tiết replenishment phụ thuộc high tide, low tide và phiên bản Reactor. Nếu mục tiêu của test chỉ là chứng minh Subscriber cuối nhận đúng lượng dữ liệu theo demand, assertion ở đầu ra thường ổn định hơn.
+When writing assertions for `upstreamDemand`, understand the configuration and semantics of the `limitRate` overload in use. Some replenishment details depend on high tide, low tide, and Reactor version. If the test's goal is merely to prove the final Subscriber receives data strictly according to demand, assertions on the output are usually more stable.
 
-## 8. Kiểm thử demand với flatMap
+## 8. Testing Demand with flatMap
 
-`flatMap` có thể xử lý nhiều Publisher con đồng thời. Nó cũng quản lý demand và prefetch cho các inner. Vì vậy, test nên xác minh hai thuộc tính riêng: số phần tử downstream nhận được và giới hạn số inner đang hoạt động.
+`flatMap` can process multiple inner Publishers concurrently. It also manages demand and prefetching for the inners. Therefore, tests should verify two separate properties: the number of elements downstream receives and the limit on active inners.
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<String> results =
@@ -317,15 +317,15 @@ StepVerifier.create(results, 0)
     .verify();
 ~~~
 
-Test xác minh downstream chỉ nhận hai phần tử sau hai lần request. Tham số concurrency bằng 2 giới hạn số Publisher con được subscribe đồng thời; nó không có nghĩa Subscriber cuối đã yêu cầu hai phần tử và cũng không phải số thread.
+The test verifies that downstream receives only two elements after two requests. The concurrency parameter of 2 limits how many inner Publishers are subscribed to concurrently; it does not mean the final Subscriber requested two elements, nor is it a thread count.
 
-Nếu muốn kiểm tra concurrency thực tế, dùng một bộ đếm tăng khi inner bắt đầu và giảm khi inner kết thúc. Sau đó xác minh giá trị lớn nhất không vượt giới hạn đã cấu hình. Đó là một kiểm thử khác với kiểm thử demand, dù cả hai cùng liên quan tới việc điều tiết công việc.
+If you want to verify actual concurrency, use a counter incremented when an inner starts and decremented when it ends. Then verify that the maximum value does not exceed the configured limit. That is a different test from a demand test, even though both relate to throttling work.
 
-Không nên assert thứ tự đầu ra của `flatMap` nếu các inner bất đồng bộ có thể hoàn tất theo thứ tự khác. Nếu yêu cầu bảo toàn thứ tự, hãy chọn `flatMapSequential` hoặc `concatMap` và kiểm thử đúng hợp đồng thứ tự đó.
+Do not assert output ordering of `flatMap` if asynchronous inners can complete in a different order. If order preservation is required, choose `flatMapSequential` or `concatMap` and test that ordering contract.
 
-## 9. Kiểm thử cancellation sau khi tiêu thụ một phần dữ liệu
+## 9. Testing Cancellation After Consuming Partial Data
 
-Một Subscriber có thể yêu cầu một vài phần tử rồi hủy vì không còn cần dữ liệu. Test cần xác minh cancellation được truyền tới nguồn và cleanup được gọi.
+A Subscriber may request a few elements and then cancel because it no longer needs data. Tests must verify that cancellation propagates to the source and cleanup is invoked.
 
 ~~~java
 AtomicBoolean cancelled = new AtomicBoolean();
@@ -344,17 +344,17 @@ StepVerifier.create(source, 0)
 assertThat(cancelled).isTrue();
 ~~~
 
-Nguồn `Flux.range` chỉ cần phát hai phần tử theo demand. Khi verifier hủy subscription, callback `doOnCancel` được gọi.
+The `Flux.range` source only needs to emit two elements per demand. When the verifier cancels the subscription, the `doOnCancel` callback runs.
 
-Trong pipeline thực tế, nguồn có thể là listener, cursor hoặc HTTP response body. Hãy kiểm tra rằng cancellation dẫn tới cleanup thích hợp: listener được gỡ, cursor được đóng, connection được trả về pool hoặc request phụ thuộc được hủy nếu adapter hỗ trợ.
+In real pipelines, the source may be a listener, cursor, or HTTP response body. Verify that cancellation leads to appropriate cleanup: the listener is removed, the cursor is closed, the connection is returned to the pool, or the dependent request is cancelled if the adapter supports it.
 
-Cancellation không bảo đảm một tác dụng phụ đã gửi tới hệ thống từ xa được rollback. Nếu thao tác ghi đã được commit, cần idempotency hoặc đối soát thay vì giả định `cancel()` đảo ngược nó.
+Cancellation does not guarantee that a side effect already sent to a remote system is rolled back. If a write has already been committed, you need idempotency or reconciliation rather than assuming `cancel()` reverses it.
 
-## 10. Kiểm thử nguồn bất đồng bộ với demand từng phần
+## 10. Testing Asynchronous Sources with Incremental Demand
 
-Nguồn có timer hoặc phát dữ liệu bất đồng bộ có thể kiểm thử bằng `StepVerifier.withVirtualTime`. Khi dùng thời gian ảo, hãy tạo Publisher bên trong supplier để scheduler ảo được cài trước khi pipeline được lắp ráp.
+Sources with timers or asynchronous emissions can be tested with `StepVerifier.withVirtualTime`. When using virtual time, create the Publisher inside the supplier so the virtual scheduler is installed before the pipeline is assembled.
 
-Ví dụ:
+Example:
 
 ~~~java
 StepVerifier.withVirtualTime(
@@ -373,20 +373,20 @@ StepVerifier.withVirtualTime(
     .verify();
 ~~~
 
-Test tiến thời gian ảo ba giây trong khi demand vẫn bằng 0. `Flux.interval` là nguồn theo nhịp và không tự chờ demand; nếu không có buffer, nó có thể phát lỗi overflow khi tick đến mà Subscriber chưa yêu cầu. `onBackpressureBuffer(10)` làm rõ chính sách của ví dụ: giữ tối đa 10 tick đang chờ. Sau ba giây, test yêu cầu hai phần tử và nhận 0, 1; sau tick tiếp theo, yêu cầu thêm một phần tử và nhận 2. Nếu buffer vượt sức chứa, pipeline sẽ lỗi theo chính sách overflow của toán tử. Test này minh họa demand từng phần cùng một buffer có giới hạn, không phải cách cấu hình mặc định cho mọi luồng sự kiện.
+The test advances virtual time by three seconds while demand remains 0. `Flux.interval` is a paced source and does not wait for demand on its own; without buffering, it can emit an overflow error when a tick arrives while the Subscriber has not requested yet. `onBackpressureBuffer(10)` makes the example's policy explicit: hold at most 10 pending ticks. After three seconds, the test requests two elements and receives 0 and 1; after the next tick, it requests one more element and receives 2. If the buffer exceeds capacity, the pipeline errors according to the operator's overflow policy. This test illustrates incremental demand alongside a bounded buffer, not a default configuration for every event stream.
 
-Với nguồn bất đồng bộ, thời gian và demand là hai trục độc lập:
+With asynchronous sources, time and demand are two independent axes:
 
-- `thenAwait` điều khiển thời gian test tiến lên.
-- `thenRequest(n)` điều khiển lượng phần tử Subscriber cho phép nhận.
-- `expectNext` xác minh các phần tử được phát.
-- `thenCancel` kết thúc subscription.
+- `thenAwait` controls advancing test time.
+- `thenRequest(n)` controls how many elements the Subscriber allows receiving.
+- `expectNext` verifies emitted elements.
+- `thenCancel` terminates the subscription.
 
-Không dùng `Thread.sleep` trong test backpressure. Thời gian ảo giúp test chạy nhanh và tránh phụ thuộc tốc độ máy, nhưng nó không thay thế kiểm thử tích hợp cho transport hoặc driver thật.
+Do not use `Thread.sleep` in backpressure tests. Virtual time keeps tests fast and avoids machine-speed dependence, though it does not replace integration testing for real transports or drivers.
 
-## 11. Kiểm tra terminal signal khi demand bằng 0
+## 11. Checking Terminal Signals When Demand Is 0
 
-Một số test cần xác minh nguồn hoàn tất hoặc lỗi mà không phát phần tử. Các terminal signal không cần demand, nên có thể kiểm tra với initial request bằng 0:
+Some tests need to verify that a source completes or errors without emitting elements. Terminal signals do not require demand, so they can be checked with an initial request of 0:
 
 ~~~java
 StepVerifier.create(Mono.<String>empty(), 0)
@@ -394,7 +394,7 @@ StepVerifier.create(Mono.<String>empty(), 0)
     .verifyComplete();
 ~~~
 
-Với lỗi:
+With an error:
 
 ~~~java
 StepVerifier.create(
@@ -406,33 +406,33 @@ StepVerifier.create(
     .verify();
 ~~~
 
-Đây là kiểm thử quan trọng khi một pipeline có thể hoàn tất rỗng hoặc thất bại trước khi phát dữ liệu. Nếu test chỉ chờ `onNext` mới kết thúc, nó có thể bị treo dù Publisher đã phát terminal signal hợp lệ.
+This is an important check when a pipeline can complete empty or fail before emitting data. If a test waits for `onNext` before finishing, it can hang even though the Publisher already emitted a valid terminal signal.
 
-Với một nguồn có cả dữ liệu và terminal signal, terminal chỉ có thể tới sau khi các phần tử đã được phát theo demand hoặc khi nguồn lỗi. Không được dùng initial request bằng 0 để suy luận rằng Publisher phải chờ request mới được phát lỗi.
+For a source with both data and a terminal signal, completion can arrive only after elements are emitted per demand, or the source errors. Do not use an initial request of 0 to deduce that a Publisher must wait for a request before emitting an error.
 
-## 12. Kiểm tra vi phạm demand và nguồn không tuân thủ
+## 12. Testing Demand Violations and Non-Compliant Sources
 
-Các nguồn tuân thủ Reactive Streams không phát `onNext` vượt demand. Tuy nhiên, một adapter tự viết hoặc thư viện callback có thể phát nhanh hơn khả năng tiêu thụ.
+Reactive Streams–compliant sources do not emit `onNext` exceeding demand. However, a custom adapter or callback library might emit faster than consumption capacity.
 
-Khi tích hợp nguồn ngoài, cần xác định:
+When integrating an external source, determine:
 
-- Nguồn có hỗ trợ pull/demand hay chỉ callback push?
-- Adapter buffer ở đâu và có giới hạn không?
-- Khi buffer đầy, nguồn có thể pause, drop, fail hoặc phải lưu bền vững?
-- Callback có thể đến sau cancellation không?
-- Có thể nhận hai callback đồng thời không?
-- Tài nguyên của phần tử bị loại bỏ có cần cleanup không?
+- Does the source support pull/demand, or only push callbacks?
+- Where does the adapter buffer, and is it bounded?
+- When the buffer is full, can the source pause, drop, fail, or must it persist durably?
+- Can callbacks arrive after cancellation?
+- Can two callbacks arrive concurrently?
+- Do resources of dropped elements need cleanup?
 
-Với nguồn callback push, `Flux.create` cung cấp các overflow strategy như `BUFFER`, `DROP`, `LATEST` và `ERROR`. Chọn chiến lược theo ý nghĩa dữ liệu:
+For push callback sources, `Flux.create` provides overflow strategies such as `BUFFER`, `DROP`, `LATEST`, and `ERROR`. Choose the strategy based on data semantics:
 
-| Strategy | Hành vi khi nguồn phát nhanh hơn demand | Phù hợp khi |
+| Strategy | Behavior When Source Emits Faster Than Demand | Suitable When |
 |---|---|---|
-| `BUFFER` | Giữ phần tử chờ demand | Dữ liệu cần giữ, nhưng phải kiểm soát dung lượng và nguy cơ bộ nhớ |
-| `DROP` | Bỏ phần tử mới khi không thể chuyển tiếp | Một số cập nhật có thể bỏ qua |
-| `LATEST` | Giữ giá trị mới nhất thay cho giá trị cũ đang chờ | Trạng thái mới nhất quan trọng hơn mọi mẫu trung gian |
-| `ERROR` | Phát lỗi khi vượt khả năng tiêu thụ | Muốn phát hiện producer vượt hợp đồng |
+| `BUFFER` | Holds elements awaiting demand | Data must be kept, but capacity and memory risk must be controlled |
+| `DROP` | Discards new elements when they cannot be forwarded | Some updates can be skipped |
+| `LATEST` | Keeps only the latest value, overwriting older waiting values | Latest state matters more than intermediate samples |
+| `ERROR` | Emits an error when consumption capacity is exceeded | Wanting to detect a producer violating the contract |
 
-Ví dụ nguồn trạng thái chỉ cần giá trị mới nhất:
+Example of a state source needing only the latest value:
 
 ~~~java
 Flux<Reading> readings =
@@ -443,17 +443,17 @@ Flux<Reading> readings =
     }, FluxSink.OverflowStrategy.LATEST);
 ~~~
 
-Test demand từng phần có thể xác minh downstream chỉ nhận dữ liệu khi request, nhưng cũng cần test riêng chính sách overflow. Không thể chỉ dựa vào `StepVerifier` để chứng minh buffer của adapter có giới hạn nếu test không tạo tải vượt khả năng tiêu thụ.
+Incremental demand tests can verify that downstream receives data only when requested, yet you also need separate tests for overflow policies. You cannot rely solely on `StepVerifier` to prove an adapter's buffer is bounded if the test does not generate load exceeding consumption rate.
 
-### Test nguồn không tuân thủ bằng công cụ chuyên dụng
+### Testing Non-Compliant Sources with Specialized Tools
 
-Reactor Test có `TestPublisher` để tạo nguồn có thể điều khiển trong test. Nó hỗ trợ các chế độ tuân thủ và không tuân thủ Reactive Streams, giúp mô phỏng nguồn phát sai hợp đồng hoặc callback đến muộn. Chỉ nên dùng chế độ không tuân thủ khi mục tiêu test là xác minh adapter xử lý được một nguồn ngoài không đáng tin cậy; không dùng nó làm ví dụ cho cách xây dựng Publisher thông thường.
+Reactor Test has `TestPublisher` to create controllable sources in tests. It supports both compliant and non-compliant Reactive Streams modes, helping simulate sources emitting out of contract or late callbacks. Use non-compliant mode only when the test goal is verifying that an adapter handles an untrusted external source; do not use it as a pattern for building ordinary Publishers.
 
-Khi test nguồn không tuân thủ, xác định rõ hành vi mong muốn của adapter: chuyển lỗi, drop, buffer có giới hạn, giải phóng tài nguyên hoặc ghi nhận callback đến muộn. Tránh tạo một test chỉ xác minh Reactor ném exception mà không kiểm tra chính sách của ứng dụng.
+When testing a non-compliant source, define the adapter's expected output behavior clearly: translate to an error, drop, bound the buffer, release resources, or log late callbacks. Avoid writing a test that merely confirms Reactor throws an exception without verifying the application's policy.
 
-## 13. Giới hạn thời gian và tránh test bị treo
+## 13. Timeouts and Avoiding Hanging Tests
 
-Một test backpressure có thể treo nếu verifier chờ một phần tử mà chưa phát request đủ, hoặc nguồn không bao giờ hoàn tất. Nên đặt timeout cho việc verify:
+A backpressure test can hang if the verifier waits for an element without issuing enough requests, or if the source never completes. Set a timeout for verification:
 
 ~~~java
 StepVerifier.create(Flux.range(1, 10), 0)
@@ -464,45 +464,45 @@ StepVerifier.create(Flux.range(1, 10), 0)
     .verify(Duration.ofSeconds(5));
 ~~~
 
-Timeout ở đây là giới hạn thời gian chạy test, không phải toán tử `timeout` của Publisher. Nếu verifier không nhận được tín hiệu mong đợi, test kết thúc thất bại thay vì giữ tiến trình vô thời hạn.
+The timeout here is a limit on test execution time, not the Publisher's `timeout` operator. If the verifier does not receive the expected signals, the test fails instead of holding the process indefinitely.
 
-Với test dùng `withVirtualTime`, dùng `thenAwait` để tiến thời gian ảo thay vì đặt thời gian chờ thật quá dài. Tuy nhiên, timeout của `verify(Duration)` vẫn hữu ích như một giới hạn an toàn cho test runner.
+For tests using `withVirtualTime`, use `thenAwait` to advance virtual time instead of setting long real wait times. However, the `verify(Duration)` timeout remains useful as a safety bound for the test runner.
 
-Đừng đặt timeout quá ngắn đến mức máy CI tải cao làm test thất bại ngẫu nhiên. Chọn giới hạn đủ rộng cho overhead test, còn các mốc thời gian nghiệp vụ nên được điều khiển bằng virtual time.
+Do not set timeouts so short that high CI load makes tests fail randomly. Choose a limit wide enough for test overhead, while controlling business deadlines with virtual time.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-- **StepVerifier mặc định kiểm tra backpressure:** demand mặc định thường không giới hạn; dùng initial request bằng 0 để điều khiển từng đợt.
-- **request(2) nghĩa là Publisher phải phát đúng hai phần tử ngay lập tức:** Publisher có thể chưa có dữ liệu; request chỉ cho phép phát tối đa hai phần tử.
-- **Demand bằng 0 chặn cả onComplete và onError:** terminal signal không cần demand; chỉ `onNext` bị giới hạn bởi demand.
-- **Mỗi thenRequest tương ứng chính xác một request ở nguồn gốc:** toán tử trung gian có thể prefetch hoặc điều chỉnh request.
-- **Concurrency là demand:** concurrency giới hạn số Publisher con hoạt động; demand giới hạn số phần tử downstream được phép nhận.
-- **limitRate giới hạn mọi buffer của hệ thống:** nó điều chỉnh request upstream trong một ranh giới; các queue khác vẫn cần giới hạn riêng.
-- **expectNoEvent có thể đặt trước expectSubscription:** subscription cũng là một tín hiệu; hãy xác nhận subscription trước khi kiểm tra khoảng không có sự kiện.
-- **thenAwait tự tạo demand:** thời gian trôi qua không đồng nghĩa Subscriber đã yêu cầu dữ liệu; dùng `thenRequest` riêng.
-- **Hủy sau vài phần tử làm rollback công việc:** cancellation yêu cầu dừng luồng; tác dụng phụ đã commit không tự được hoàn tác.
-- **Một test demand chứng minh adapter callback có buffer hữu hạn:** cần tạo tải vượt tốc độ tiêu thụ và kiểm tra overflow policy, dung lượng buffer hoặc hành vi từ chối.
-- **Có thể assert mọi con số prefetch mặc định:** chi tiết nội bộ có thể thay đổi theo toán tử và phiên bản; chỉ kiểm tra chính xác khi đó là cấu hình/hợp đồng của ứng dụng.
+- **Default StepVerifier tests backpressure:** default demand is usually unbounded; use an initial request of 0 to control batches.
+- **request(2) means the Publisher must emit two elements immediately:** the Publisher may not have data yet; a request merely permits emitting up to two elements.
+- **Zero demand blocks onComplete and onError too:** terminal signals do not require demand; only `onNext` is constrained by demand.
+- **Each thenRequest maps to one exact request at the root source:** intermediate operators may prefetch or adjust requests.
+- **Concurrency equals demand:** concurrency limits active inner Publishers; demand limits how many elements downstream is permitted to receive.
+- **limitRate limits every buffer in the system:** it throttles upstream requests at one boundary; other queues still need their own bounds.
+- **expectNoEvent can come before expectSubscription:** subscription is also a signal; confirm subscription before checking a silent window.
+- **thenAwait creates demand automatically:** elapsed time does not mean the Subscriber requested data; use `thenRequest` separately.
+- **Cancelling after a few elements rolls back work:** cancellation asks the stream to stop; committed side effects are not automatically undone.
+- **One demand test proves a callback adapter has a bounded buffer:** you must generate load exceeding consumption speed and test the overflow policy, buffer capacity, or rejection behavior.
+- **Every default prefetch number should be asserted:** internal details can change by operator and version; verify exact numbers only when they are part of application configuration/contracts.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercise
 
-Một API trả về `Flux<Reading>` gồm các mẫu cảm biến. Client chỉ xử lý được từng nhóm nhỏ và có thể hủy stream sau khi nhận đủ dữ liệu.
+An API returns a `Flux<Reading>` consisting of sensor samples. The client can process only small batches at a time and may cancel the stream after receiving enough data.
 
-Hãy thiết kế bộ kiểm thử:
+Design a test suite:
 
-1. Tạo nguồn gồm 10 phần tử bằng `Flux.range` hoặc nguồn giả.
-2. Khởi tạo `StepVerifier` với initial request bằng 0.
-3. Xác minh không có `onNext` trước request đầu tiên.
-4. Yêu cầu hai phần tử và xác minh chỉ nhận hai mẫu đầu.
-5. Yêu cầu thêm ba phần tử và xác minh đúng nhóm tiếp theo.
-6. Quan sát request ở nguồn bằng `doOnRequest`; giải thích vì sao vị trí đặt callback ảnh hưởng số liệu.
-7. Hủy subscription sau năm phần tử và xác minh cleanup được gọi.
-8. Thêm một toán tử có prefetch như `publishOn` hoặc `limitRate`; xác minh hợp đồng downstream mà không giả định request upstream phải bằng demand cuối.
-9. Nếu nguồn cảm biến phát callback nhanh hơn Subscriber, chọn overflow strategy nào và vì sao?
-10. Viết thêm test cho nguồn hoàn tất rỗng và nguồn phát lỗi khi demand bằng 0.
+1. Create a 10-element source using `Flux.range` or a fake source.
+2. Initialize `StepVerifier` with an initial request of 0.
+3. Verify there is no `onNext` before the first request.
+4. Request two elements and verify only the first two samples arrive.
+5. Request three more elements and verify the exact next batch.
+6. Observe requests at the source with `doOnRequest`; explain why callback placement affects the observed counts.
+7. Cancel the subscription after five elements and verify cleanup is invoked.
+8. Add a prefetching operator such as `publishOn` or `limitRate`; verify the downstream contract without assuming upstream requests must equal final demand.
+9. If the sensor source fires callbacks faster than the Subscriber, which overflow strategy should you choose and why?
+10. Write additional tests for a source completing empty and a source emitting an error when demand is 0.
 
-**Gợi ý:** dùng `StepVerifier.create(source, 0)`, `expectSubscription()`, `thenRequest(n)`, `expectNext(...)`, `thenCancel()` và `verify(Duration)`. Dùng `AtomicLong` trong `doOnRequest` để quan sát request ở một ranh giới đơn giản. Khi thêm toán tử prefetch, kiểm tra số phần tử downstream thực nhận và đo request upstream như một hành vi riêng. Với nguồn callback, chọn `LATEST` nếu chỉ cần trạng thái mới nhất; chọn buffer có giới hạn hoặc lưu bền vững nếu không được phép mất sự kiện.
+**Hint:** use `StepVerifier.create(source, 0)`, `expectSubscription()`, `thenRequest(n)`, `expectNext(...)`, `thenCancel()`, and `verify(Duration)`. Use `AtomicLong` inside `doOnRequest` to observe requests at a simple boundary. When adding a prefetching operator, verify the actual count of downstream elements received and measure upstream requests as a separate behavior. For callback sources, choose `LATEST` if only the newest state matters; choose a bounded buffer or durable persistence if events must not be lost.
 
-## Kết luận
+## Conclusion
 
-Để xác minh backpressure, hãy điều khiển demand thay vì để `StepVerifier` yêu cầu toàn bộ dữ liệu ngay khi subscribe. Khởi tạo với demand bằng 0, yêu cầu từng phần bằng `thenRequest(n)`, xác nhận các phần tử được phát đúng giới hạn rồi kiểm tra cancellation, complete hoặc error. Dùng `doOnRequest` để quan sát request tại một ranh giới cụ thể, nhưng nhớ rằng các toán tử có thể prefetch và điều chỉnh demand upstream. Kiểm thử cần tách hợp đồng đầu ra khỏi chi tiết buffer nội bộ, đồng thời xác minh chính sách overflow của nguồn callback khi producer nhanh hơn consumer. Những test này giúp phát hiện pipeline phát vượt demand, giữ dữ liệu không kiểm soát hoặc không dừng công việc khi Subscriber không còn cần dữ liệu.
+To verify backpressure, control demand rather than letting `StepVerifier` request all data immediately upon subscription. Initialize with zero demand, request incrementally with `thenRequest(n)`, confirm emitted elements stay within bounds, and verify cancellation, completion, or error. Use `doOnRequest` to observe requests at a specific boundary, while remembering that operators may prefetch and adjust upstream demand. Tests should separate the output contract from internal buffer details, while also verifying the overflow policy of callback sources when producers outpace consumers. These tests help catch pipelines that over-emit past demand, retain data uncontrollably, or fail to stop work when the Subscriber no longer needs data.

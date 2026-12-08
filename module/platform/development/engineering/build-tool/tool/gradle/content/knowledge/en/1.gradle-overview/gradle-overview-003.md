@@ -1,17 +1,17 @@
-# Gradle: mô hình Project, Task, Plugin và Dependency cùng mối quan hệ
+# Gradle: The Project, Task, Plugin, and Dependency Model and Their Relationships
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Gradle là công cụ tự động hóa build. Khi chạy một lệnh như `./gradlew :app:build`, Gradle không chỉ thực thi một đoạn script theo thứ tự từ trên xuống; nó tạo mô hình build, xác định các công việc cần chạy rồi thực thi chúng theo quan hệ phụ thuộc.
+Gradle is a build automation tool. When you run a command like `./gradlew :app:build`, Gradle does not simply execute a script top-to-bottom; it constructs a build model, determines which work needs to run, and executes tasks according to their dependency relationships.
 
-| Thành phần | Câu hỏi trả lời | Vai trò chính | Ví dụ |
+| Component | Question Answered | Primary Role | Example |
 | --- | --- | --- | --- |
-| **Project** | Đang cấu hình và build phần nào? | Đơn vị tổ chức trong một build; chứa cấu hình, plugin, task và dependency. | Project gốc `:`; project con `:core`, `:app`. |
-| **Plugin** | Project này có năng lực build nào? | Bổ sung quy ước, task, extension và configuration vào Project. | `java-library`, `application`. |
-| **Task** | Cần thực hiện công việc gì? | Đơn vị thực thi của Gradle, có thể có action, đầu vào/đầu ra và quan hệ với các task khác. | `:app:compileJava`, `:app:run`, `:app:build`. |
-| **Dependency** | Mã nguồn cần thành phần nào để biên dịch/chạy? | Khai báo thư viện, module, project hoặc file dùng trên classpath/các cấu hình khác. | `implementation project(':core')`, `implementation 'group:name:version'`. |
+| **Project** | What part is being configured and built? | Organizational unit in a build; holds configuration, plugins, tasks, and dependencies. | Root project `:`; subprojects `:core`, `:app`. |
+| **Plugin** | What build capabilities does this project have? | Adds conventions, tasks, extensions, and configurations to a Project. | `java-library`, `application`. |
+| **Task** | What work needs to be performed? | Gradle's unit of execution; can have actions, inputs/outputs, and relationships with other tasks. | `:app:compileJava`, `:app:run`, `:app:build`. |
+| **Dependency** | What components does the code need to compile/run? | Declares libraries, modules, projects, or files used on classpaths or other configurations. | `implementation project(':core')`, `implementation 'group:name:version'`. |
 
-**Mối quan hệ cốt lõi:** một build có một hoặc nhiều Project; Plugin được áp dụng vào Project và tạo/cấu hình các thành phần của Project; Project sở hữu các Task; các Dependency nằm trong những configuration của Project; Gradle chọn và sắp thứ tự Task cần chạy để cung cấp artifact, biên dịch, kiểm thử và đóng gói.
+**Core relationship:** a build has one or more Projects; Plugins are applied to a Project and create/configure the Project's elements; a Project owns its Tasks; Dependencies live inside the Project's configurations; Gradle selects and orders the Tasks to execute in order to provide artifacts, compile, test, and package.
 
 ```text
 Build (settings.gradle)
@@ -25,15 +25,15 @@ Build (settings.gradle)
         ├── Task: compileJava, run, build, ...
         └── Dependency: implementation project(':core')
 
-Task graph: các task liên hệ qua dependsOn và yêu cầu tạo artifact.
-Dependency graph: các module/artifact liên hệ qua các khai báo dependency.
+Task graph: tasks connected via dependsOn and artifact production requirements.
+Dependency graph: modules/artifacts connected via dependency declarations.
 ```
 
-Hai loại đồ thị trên **liên quan nhưng không đồng nhất**: `implementation project(':core')` mô tả phụ thuộc mã/thư viện; `dependsOn tasks.named('check')` mô tả quan hệ thực thi giữa task.
+These two graphs are **related but not identical**: `implementation project(':core')` describes a code/library dependency; `dependsOn tasks.named('check')` describes an execution relationship between tasks.
 
-## 2. Project — đơn vị tổ chức build
+## 2. Project — The Unit of Build Organization
 
-Đối tượng `Project` đại diện cho một thành phần trong build Gradle. Mỗi project có đường dẫn logic, ví dụ `:` (root), `:core`, `:app`, và thường có file build riêng (`build.gradle` dùng Groovy DSL hoặc `build.gradle.kts` dùng Kotlin DSL). `settings.gradle`/`settings.gradle.kts` định nghĩa cấu trúc build, đặc biệt những project nào được `include`.
+A `Project` object represents a component in a Gradle build. Each project has a logical path, such as `:` (root), `:core`, `:app`, and typically has its own build file (`build.gradle` using Groovy DSL or `build.gradle.kts` using Kotlin DSL). `settings.gradle`/`settings.gradle.kts` defines the build structure, especially which projects are included via `include`.
 
 ```groovy
 // settings.gradle
@@ -41,13 +41,13 @@ rootProject.name = 'gradle-model-demo'
 include 'core', 'app'
 ```
 
-Với cấu hình này, `:core` và `:app` là hai project con cùng thuộc một build; tên trong `include` là đường dẫn project, không phải tên class Java. Project gốc vẫn tồn tại ngay cả khi không có mã nguồn Java. Các project con thường tương ứng với thư mục, nhưng Gradle cũng cho phép ánh xạ `projectDir` sang thư mục khác.
+With this configuration, `:core` and `:app` are two subprojects belonging to the same build; the names in `include` are project paths, not Java class names. The root project still exists even if it contains no Java source code. Subprojects usually map to directories, though Gradle also allows mapping `projectDir` to another directory.
 
-Trong `build.gradle`, các khối `plugins`, `repositories`, `dependencies`, `tasks` và các extension của plugin đều đang cấu hình **project hiện tại**. Vì vậy `:app:build` nghĩa là task tên `build` của project `:app`, trong khi `:core:build` là task khác. Một build đa project chia sẻ cùng lần chạy Gradle nhưng không có nghĩa mọi project dùng cùng plugin hay thư viện.
+Inside `build.gradle`, blocks such as `plugins`, `repositories`, `dependencies`, `tasks`, and plugin extensions all configure the **current project**. Therefore `:app:build` refers to the task named `build` in project `:app`, while `:core:build` is a separate task. A multi-project build shares a single Gradle invocation, but that does not mean every project uses the same plugins or libraries.
 
-## 3. Plugin — bổ sung năng lực và quy ước
+## 3. Plugin — Adding Capabilities and Conventions
 
-Plugin là mã cấu hình được áp dụng cho một Project. Ví dụ:
+A plugin is configuration code applied to a Project. For example:
 
 ```groovy
 plugins {
@@ -55,26 +55,26 @@ plugins {
 }
 ```
 
-Plugin `java-library` hỗ trợ build thư viện Java: tích hợp chức năng của Java plugin, thêm task liên quan đến biên dịch/đóng gói/kiểm thử, cùng các configuration như `api`, `implementation`, `testImplementation`. Plugin `application` bổ sung cách xác định main class và task `run` để chạy ứng dụng Java.
+The `java-library` plugin supports building Java libraries: it integrates the Java plugin's features, adds tasks for compilation, packaging, and testing, along with configurations such as `api`, `implementation`, and `testImplementation`. The `application` plugin adds a way to specify the main class and a `run` task to launch the Java application.
 
-Plugin **không phải một task được chạy mỗi lần build**. Nó tham gia quá trình cấu hình Project; các task do plugin tạo ra chỉ chạy khi nằm trong đồ thị task được yêu cầu. Plugin có thể đóng góp các thành phần sau:
+A plugin is **not a task executed on every build**. It participates in configuring the Project; tasks created by the plugin only run when they are part of the requested task graph. A plugin can contribute the following elements:
 
-- **Task** (ví dụ `compileJava`, `test`, `jar`, `run`) và quan hệ giữa chúng.
-- **Extension** để người dùng cung cấp cấu hình, như `application { mainClass = 'demo.app.Main' }`.
-- **Configuration** để khai báo/giải quyết/cung cấp dependency, như `implementation` và `runtimeClasspath`.
-- **Quy ước** về đường dẫn mã nguồn (`src/main/java`), artifact, test và các thuộc tính liên quan.
+- **Tasks** (for example `compileJava`, `test`, `jar`, `run`) and relationships between them.
+- **Extensions** so users can provide configuration, such as `application { mainClass = 'demo.app.Main' }`.
+- **Configurations** to declare, resolve, or expose dependencies, such as `implementation` and `runtimeClasspath`.
+- **Conventions** for source paths (`src/main/java`), artifacts, tests, and related properties.
 
-Plugin có thể được áp dụng bởi `plugins { id '...' }` hoặc theo cơ chế `apply plugin: '...'` trong các tình huống phù hợp. Với plugin cộng đồng, thường cần phiên bản/plugin repository; hai plugin có sẵn trong ví dụ này (`java-library`, `application`) không cần tự ghi phiên bản. Khai báo plugin trong một project không tự động áp dụng plugin đó cho mọi project con.
+Plugins can be applied via `plugins { id '...' }` or via `apply plugin: '...'` in appropriate situations. Community plugins usually require a version and plugin repository; the two built-in plugins in this example (`java-library`, `application`) do not need explicit versions. Declaring a plugin in one project does not automatically apply it to all subprojects.
 
-## 4. Task — đơn vị thực thi và đồ thị công việc
+## 4. Task — Execution Unit and Work Graph
 
-Task là một công việc Gradle có tên, thuộc một Project và có thể chứa action thực hiện lúc chạy. Task cũng có thể là task vòng đời (`build`, `check`) chỉ phối hợp các task khác thay vì tự xử lý file.
+A task is a named piece of Gradle work belonging to a Project and may contain actions that execute at runtime. A task can also be a lifecycle task (`build`, `check`) that merely coordinates other tasks instead of processing files itself.
 
 ```groovy
 // app/build.gradle
 tasks.register('sayHello') {
     group = 'learning'
-    description = 'In lời chào khi task chạy'
+    description = 'Print a greeting when the task runs'
     doLast {
         println 'Xin chào từ task Gradle'
     }
@@ -89,66 +89,66 @@ tasks.register('prepareDemo') {
 }
 ```
 
-`tasks.register` đăng ký task theo cách trì hoãn cấu hình (configuration avoidance): Gradle không cần hiện thực hóa mọi task không liên quan. `doLast` là action thực thi khi task chạy; phần cấu hình xung quanh được Gradle đánh giá để tạo mô hình. Chạy `:app:prepareDemo` sẽ yêu cầu `:app:sayHello` chạy trước.
+`tasks.register` registers a task lazily (configuration avoidance): Gradle does not have to realize unrelated tasks. `doLast` is the action executed when the task runs; the surrounding configuration block is evaluated by Gradle to construct the model. Running `:app:prepareDemo` requires `:app:sayHello` to run first.
 
-**Phân biệt các quan hệ giữa task:**
+**Distinguishing task relationships:**
 
-- `dependsOn`: task đích thực sự phụ thuộc vào task khác; Gradle thêm task phụ thuộc vào đồ thị và chạy nó trước khi task đích có thể hoàn tất.
-- `mustRunAfter`: áp thứ tự nếu **cả hai** task đều đã được chọn; bản thân nó không buộc task kia xuất hiện trong đồ thị.
-- `shouldRunAfter`: gợi ý thứ tự yếu hơn, cũng không kéo task kia vào đồ thị.
-- `finalizedBy`: yêu cầu task dọn dẹp/kết thúc sau task được finalizer gắn vào, thường dùng cho cleanup.
+- `dependsOn`: the target task genuinely depends on another task; Gradle adds the dependency task to the graph and runs it before the target task can complete.
+- `mustRunAfter`: enforces ordering if **both** tasks are already selected; by itself it does not force the other task into the graph.
+- `shouldRunAfter`: a weaker ordering hint, which also does not pull the other task into the graph.
+- `finalizedBy`: schedules a cleanup/finalizer task to run after the task to which the finalizer is attached, commonly used for cleanup.
 
-Trong các plugin Java, task `build` thường phụ thuộc vào `assemble` và `check`; `assemble` phụ thuộc vào các task tạo artifact cần thiết; `check` kết nối các bước xác minh. Đồ thị có thứ tự theo ràng buộc, không nhất thiết trùng với thứ tự khai báo trong file `build.gradle`. Gradle có thể chạy song song những task không bị ràng buộc thứ tự (khi được cấu hình phù hợp). Quan hệ phụ thuộc vòng tròn giữa task là lỗi cấu hình.
+In Java plugins, the `build` task normally depends on `assemble` and `check`; `assemble` depends on tasks producing required artifacts; `check` wires up verification steps. The graph is ordered by constraints, not necessarily matching the declaration order in `build.gradle`. Gradle can run tasks without ordering constraints in parallel (when appropriately configured). Circular dependencies between tasks are a configuration error.
 
-Để Gradle quyết định task có cần chạy lại, plugin/task có thể công bố input, output, hoặc cacheability. Khi input/output không đổi, Gradle có thể báo `UP-TO-DATE` hoặc dùng kết quả cache (nếu điều kiện cho phép). Một task tùy biến chỉ có `doLast { println ... }` như trên không tự nhiên có output file để kiểm tra up-to-date.
+To help Gradle decide whether a task needs to rerun, plugins/tasks can declare inputs, outputs, or cacheability. When inputs/outputs have not changed, Gradle can report `UP-TO-DATE` or reuse cached results (when conditions allow). A custom task with only `doLast { println ... }` as above does not naturally have output files for up-to-date checks.
 
-## 5. Dependency — mô hình thư viện và classpath
+## 5. Dependency — Library and Classpath Model
 
-Dependency là đầu vào mà project cần để build, kiểm thử hoặc chạy chương trình. Khai báo nằm trong một **configuration** do plugin cung cấp hoặc người dùng tự tạo. Thường gặp ba loại:
+A dependency is an input a project needs to build, test, or run the program. Declarations belong to a **configuration** provided by a plugin or defined by the user. Three common forms are:
 
 ```groovy
 dependencies {
-    implementation project(':core')               // project khác trong cùng build
-    implementation 'org.apache.commons:commons-lang3:3.17.0' // module bên ngoài
-    // implementation files('libs/local-library.jar')       // file JAR cục bộ
+    implementation project(':core')               // another project in the same build
+    implementation 'org.apache.commons:commons-lang3:3.17.0' // external module
+    // implementation files('libs/local-library.jar')       // local JAR file
 }
 ```
 
-Đoạn trên chỉ minh họa các hình thức khai báo: nếu dùng thư viện ngoài phải khai báo repository như `repositories { mavenCentral() }`, và máy cần truy cập/có cache artifact. Ví dụ chạy ở phần 7 chỉ dùng `project(':core')` nên không bắt buộc tải thư viện ngoài.
+The snippet above only illustrates declaration forms: if external libraries are used, a repository like `repositories { mavenCentral() }` must be declared, and the machine needs access to or cached copies of the artifacts. The runnable example in section 7 uses only `project(':core')`, so downloading external libraries is not required.
 
-Trong dự án Java, các configuration thường dùng có ý nghĩa khác nhau:
+In Java projects, commonly used configurations have distinct meanings:
 
-| Configuration | Ý nghĩa điển hình |
+| Configuration | Typical Meaning |
 | --- | --- |
-| `implementation` | Cần cho biên dịch mã của project và khi chạy; với `java-library` không đưa dependency triển khai đó vào compile classpath của project tiêu thụ. |
-| `api` | Do plugin `java-library` cung cấp; dependency là một phần API công khai của thư viện và được đưa đến compile classpath của project tiêu thụ. |
-| `compileOnly` | Cần lúc biên dịch nhưng không tự được đưa vào runtime classpath. |
-| `runtimeOnly` | Chỉ cần lúc chạy, không có mặt trên compile classpath chính. |
-| `testImplementation` | Dùng cho biên dịch/chạy kiểm thử của project; không mặc nhiên là dependency của sản phẩm phát hành. |
-| `testRuntimeOnly` | Chỉ cần ở runtime của kiểm thử. |
+| `implementation` | Needed to compile the project's code and at runtime; with `java-library`, does not leak that implementation dependency onto the compile classpath of consuming projects. |
+| `api` | Provided by the `java-library` plugin; the dependency is part of the library's public API and is exposed on the compile classpath of consuming projects. |
+| `compileOnly` | Needed at compile time but not automatically included on the runtime classpath. |
+| `runtimeOnly` | Needed only at runtime, not present on the main compile classpath. |
+| `testImplementation` | Used to compile/run the project's tests; not automatically a dependency of the published artifact. |
+| `testRuntimeOnly` | Needed only at test runtime. |
 
-Ví dụ, nếu public method của `:core` trả về một kiểu từ thư viện `X`, phía sử dụng `:core` có thể cần `X` trên compile classpath: trong `java-library`, cân nhắc `api 'group:x:version'`. Nếu `X` chỉ được dùng bên trong implementation của `:core`, dùng `implementation` để hạn chế lộ chi tiết triển khai. Không gán `api` cho mọi thư viện theo thói quen.
+For example, if a public method in `:core` returns a type from library `X`, consumers of `:core` may need `X` on their compile classpath: in `java-library`, consider `api 'group:x:version'`. If `X` is only used internally inside `:core`'s implementation, use `implementation` to avoid leaking implementation details. Do not assign `api` to every library out of habit.
 
-Gradle phân biệt **declarable configuration** để khai báo phụ thuộc (như `implementation`) với **resolvable configuration** để giải quyết classpath (như `compileClasspath`, `runtimeClasspath`) và configuration tiêu thụ artifact/variant. Các plugin tạo các liên hệ giữa chúng. Lúc thực sự cần classpath, Gradle giải quyết module, phiên bản, phụ thuộc bắc cầu và biến thể thích hợp.
+Gradle distinguishes **declarable configurations** for declaring dependencies (such as `implementation`) from **resolvable configurations** for resolving classpaths (such as `compileClasspath`, `runtimeClasspath`) and consumable configurations that expose artifacts/variants. Plugins wire these together. When a classpath is actually needed, Gradle resolves modules, versions, transitive dependencies, and appropriate variants.
 
-Một dependency bên ngoài cũng không phải task: `implementation 'group:name:version'` không làm xuất hiện một task tên `name`. Ngược lại, `dependsOn` không cung cấp classpath cho Java. Với `implementation project(':core')`, Gradle vừa chọn artifact/variant do `:core` cung cấp, vừa có thể thiết lập quan hệ với các task sản xuất artifact cần thiết; không nên thêm `dependsOn(':core:build')` một cách máy móc để thay thế dependency project.
+An external dependency is not a task either: `implementation 'group:name:version'` does not create a task named `name`. Conversely, `dependsOn` does not provide a Java classpath. With `implementation project(':core')`, Gradle both selects the artifact/variant provided by `:core` and establishes relationships with the producer tasks that build the required artifact; do not mechanically add `dependsOn(':core:build')` in place of a project dependency.
 
-## 6. Các thành phần phối hợp như thế nào?
+## 6. How Do the Components Work Together?
 
-Xét yêu cầu `./gradlew :app:run`:
+Consider the command `./gradlew :app:run`:
 
-1. `settings.gradle` xác định build có `:core` và `:app` (các đối tượng Project).
-2. Gradle cấu hình những project cần thiết, áp dụng `java-library` cho `:core` và `application` cho `:app` (Plugin). Các plugin tạo task, configuration và extension.
-3. `:app` khai báo `implementation project(':core')` (Dependency). Khi `:app` cần compile/runtime classpath, Gradle chọn đầu ra phù hợp từ `:core` và các dependency liên quan.
-4. Task `:app:run` có các yêu cầu về lớp đã biên dịch và runtime classpath. Gradle dựng task graph với các task sản xuất dữ liệu cần thiết, ví dụ những task biên dịch của `:core` và `:app`.
-5. Gradle chạy các task theo ràng buộc. Chương trình Java trong `:app` gọi lớp của `:core` qua classpath đã được giải quyết.
+1. `settings.gradle` identifies that the build contains `:core` and `:app` (Project objects).
+2. Gradle configures the necessary projects, applying `java-library` to `:core` and `application` to `:app` (Plugins). The plugins create tasks, configurations, and extensions.
+3. `:app` declares `implementation project(':core')` (Dependency). When `:app` needs its compile/runtime classpath, Gradle selects the appropriate outputs from `:core` and related dependencies.
+4. The `:app:run` task requires compiled classes and a runtime classpath. Gradle builds the task graph with the tasks that produce the required data, such as the compilation tasks of `:core` and `:app`.
+5. Gradle executes tasks according to constraints. The Java program in `:app` invokes classes from `:core` through the resolved classpath.
 
 ```text
 Project :app
   application plugin
-       | tạo/cấu hình
+       | creates/configures
        v
-  Task :app:run  ----------> cần classes + runtimeClasspath
+  Task :app:run  ----------> needs classes + runtimeClasspath
                                    |
                                    v
                            Dependency project(':core')
@@ -156,14 +156,14 @@ Project :app
                                    v
                             Project :core
                               java-library plugin
-                              các task sản xuất classes/JAR
+                              tasks producing classes/JAR
 ```
 
-**Điểm mấu chốt:** Dependency graph quyết định *thành phần phần mềm nào cần được cung cấp*; task graph quyết định *công việc nào và theo thứ tự nào tạo/tiêu thụ các thành phần ấy*. Hai đồ thị được nối với nhau qua task input/output, artifact và cơ chế variant-aware dependency resolution của Gradle.
+**Key point:** The dependency graph determines *which software components need to be supplied*; the task graph determines *which work, and in what order, produces and consumes those components*. The two graphs are connected via task inputs/outputs, artifacts, and Gradle's variant-aware dependency resolution.
 
-## 7. Ví dụ hoàn chỉnh có thể chạy với Java 17+ (Groovy DSL)
+## 7. Complete Runnable Example with Java 17+ (Groovy DSL)
 
-Ví dụ gồm thư viện `core` và ứng dụng `app`. Ta không cần dependency ngoài để kiểm chứng cơ chế liên kết hai project.
+The example consists of the `core` library and the `app` application. We do not need external dependencies to verify the linking mechanism between the two projects.
 
 ```text
 gradle-model-demo/
@@ -176,14 +176,14 @@ gradle-model-demo/
     └── src/main/java/demo/app/Main.java
 ```
 
-**File `settings.gradle` — khai báo mô hình Project:**
+**File `settings.gradle` — declares the Project model:**
 
 ```groovy
 rootProject.name = 'gradle-model-demo'
 include 'core', 'app'
 ```
 
-**File `core/build.gradle` — thư viện Java:**
+**File `core/build.gradle` — Java library:**
 
 ```groovy
 plugins {
@@ -206,7 +206,7 @@ public final class Greeting {
 }
 ```
 
-**File `app/build.gradle` — ứng dụng có project dependency và task riêng:**
+**File `app/build.gradle` — application with a project dependency and custom tasks:**
 
 ```groovy
 plugins {
@@ -223,7 +223,7 @@ dependencies {
 
 tasks.register('sayHello') {
     group = 'learning'
-    description = 'Minh họa một task do người dùng khai báo'
+    description = 'Illustrates a user-declared task'
     doLast {
         println 'Xin chào từ task Gradle'
     }
@@ -255,10 +255,10 @@ public final class Main {
 }
 ```
 
-Điều kiện chạy: cài JDK 17+ và dùng bản Gradle tương thích với JDK. Nếu dự án đã có Gradle Wrapper thì dùng wrapper hiện có; nếu chưa có, từ thư mục gốc chạy `gradle wrapper` một lần trên máy đã cài Gradle. Wrapper sẽ tạo các file `gradlew`, `gradlew.bat`, `gradle/wrapper/...`, giúp nhóm sử dụng phiên bản Gradle được cấu hình thống nhất.
+Prerequisites to run: install JDK 17+ and use a Gradle version compatible with that JDK. If the project already has a Gradle Wrapper, use the existing wrapper; if not, run `gradle wrapper` once from the root directory on a machine with Gradle installed. The Wrapper generates `gradlew`, `gradlew.bat`, and `gradle/wrapper/...`, helping the team use a consistent configured Gradle version.
 
 ```bash
-# macOS/Linux, tại thư mục gradle-model-demo
+# macOS/Linux, in the gradle-model-demo directory
 ./gradlew projects
 ./gradlew :app:run
 ./gradlew :app:prepareDemo
@@ -267,68 +267,68 @@ public final class Main {
 ./gradlew :app:prepareDemo --dry-run
 ```
 
-Trên Windows, dùng `gradlew.bat` tương ứng, ví dụ `gradlew.bat :app:run` tại thư mục gốc.
+On Windows, use the corresponding `gradlew.bat`, for example `gradlew.bat :app:run` in the root directory.
 
-Kết quả chương trình Java của `:app:run` in ra dòng sau (Gradle còn có thể in các dòng trạng thái task/build):
+The Java program output of `:app:run` prints the following line (Gradle may also print task/build status lines):
 
 ```text
 Xin chào từ core
 ```
 
-Khi chạy `:app:prepareDemo`, các action của hai custom task in đúng thứ tự:
+When running `:app:prepareDemo`, the actions of the two custom tasks print in exact order:
 
 ```text
 Xin chào từ task Gradle
 Đã chuẩn bị xong
 ```
 
-Ở đây `:app:prepareDemo` chạy `sayHello` trước nhờ `dependsOn`; nó không cần biên dịch `core` hay `app` vì bản thân hai custom task không tiêu thụ Java class. Ngược lại `:app:run` cần classpath và sẽ kéo vào đồ thị những task tạo output cần thiết. Dùng `--dry-run` để xem task được lựa chọn và quan hệ thứ tự mà không chạy action; dùng `dependencies` để xem dependency graph của `runtimeClasspath`. Các task cụ thể và trạng thái `UP-TO-DATE`/`FROM-CACHE` có thể thay đổi theo phiên bản Gradle và trạng thái build.
+Here `:app:prepareDemo` runs `sayHello` first thanks to `dependsOn`; it does not need to compile `core` or `app` because these two custom tasks themselves do not consume Java classes. By contrast, `:app:run` needs the classpath and pulls into the graph the tasks that produce the required outputs. Use `--dry-run` to see selected tasks and ordering constraints without executing actions; use `dependencies` to inspect the dependency graph of `runtimeClasspath`. Specific tasks and `UP-TO-DATE`/`FROM-CACHE` states may vary with Gradle version and build state.
 
-## 8. Vòng đời Gradle và vị trí của bốn thành phần
+## 8. The Gradle Lifecycle and Where the Four Components Fit
 
-Gradle thường mô tả ba giai đoạn logic:
+Gradle typically describes three logical phases:
 
-1. **Initialization:** xác định settings, build và các project tham gia.
-2. **Configuration:** đọc/cấu hình build scripts, áp dụng plugin, khai báo dependency và đăng ký/cấu hình task cần thiết. `tasks.register` giúp tránh hiện thực hóa task không liên quan; dependency thường chỉ được giải quyết khi classpath thật sự được yêu cầu.
-3. **Execution:** xây dựng/thực thi đồ thị task đã chọn theo ràng buộc và cơ chế kiểm tra input/output, cache, incremental work.
+1. **Initialization:** determines settings, the build, and participating projects.
+2. **Configuration:** reads/configures build scripts, applies plugins, declares dependencies, and registers/configures needed tasks. `tasks.register` helps avoid realizing unrelated tasks; dependencies are usually only resolved when a classpath is actually requested.
+3. **Execution:** builds and executes the selected task graph according to constraints, input/output checks, caching, and incremental work.
 
-Phân biệt cấu hình và thực thi qua ví dụ:
+Distinguishing configuration from execution through an example:
 
 ```groovy
 tasks.register('explain') {
-    println 'Đang cấu hình task khi task được hiện thực hóa'
+    println 'Configuring task when the task is realized'
     doLast {
-        println 'Đang chạy action của task'
+        println 'Running task action'
     }
 }
 ```
 
-Dòng `println` trực tiếp trong khối đăng ký chạy **khi cấu hình task được hiện thực hóa**, không phải mỗi lần action được chạy; `doLast` chạy ở giai đoạn thực thi nếu task được chọn và không bị skip. Vì `register` trì hoãn hiện thực hóa, không được suy luận rằng mọi dòng cấu hình task đều chạy ngay khi Gradle đọc script.
+The `println` directly inside the registration block runs **when task configuration is realized**, not every time the action runs; `doLast` runs during the execution phase if the task is selected and not skipped. Because `register` defers realization, do not assume every task configuration line runs immediately when Gradle reads the script.
 
-## 9. Những nhầm lẫn thường gặp và cách kiểm tra
+## 9. Common Misconceptions and How to Verify
 
-| Nhầm lẫn | Cách hiểu đúng / hành động |
+| Misconception | Correct Understanding / Action |
 | --- | --- |
-| "Một `build.gradle` là một task." | `build.gradle` là script cấu hình Project; một Project có thể có nhiều task. |
-| "Áp dụng plugin là chạy hết task của plugin." | Plugin thêm năng lực; chỉ task được yêu cầu hoặc là dependency trong task graph mới chạy. |
-| "`implementation` giống `dependsOn`." | `implementation` mô tả dependency phần mềm/classpath; `dependsOn` mô tả quan hệ thực thi task. |
-| "Khai báo project dependency thì phải `dependsOn(':core:build')`." | Hãy dùng `project(':core')` để Gradle xác định đầu ra/producer tasks; chỉ thêm quan hệ task thủ công khi có lý do riêng. |
-| "Dùng `api` và `implementation` như nhau." | Với `java-library`, `api` lộ dependency ra compile classpath của consumer; `implementation` che chi tiết triển khai khỏi compile classpath của consumer. |
-| "Task chạy theo thứ tự được viết." | Task chạy theo đồ thị phụ thuộc và ràng buộc thứ tự; có thể chạy song song nếu được phép. |
-| "Không thấy task custom vì Gradle bị lỗi." | Kiểm tra đã áp dụng plugin đúng project, dùng đúng path `:app:taskName` và chạy `./gradlew :app:tasks --all`. |
-| "`project(':core')` vẫn không tìm thấy." | Kiểm tra `settings.gradle` có `include 'core'`, đường dẫn logic chính xác và `:core` cung cấp artifact/variant phù hợp. |
-| "Thêm thư viện ngoài mà Gradle không tải được." | Kiểm tra repository, tọa độ `group:name:version`, mạng/offline và khả năng tương thích của artifact. |
+| "A `build.gradle` is a task." | `build.gradle` is a Project configuration script; one Project can have many tasks. |
+| "Applying a plugin runs all of the plugin's tasks." | A plugin adds capabilities; only tasks requested or required as dependencies in the task graph run. |
+| "`implementation` is the same as `dependsOn`." | `implementation` describes a software/classpath dependency; `dependsOn` describes a task execution relationship. |
+| "Declaring a project dependency requires `dependsOn(':core:build')`." | Use `project(':core')` so Gradle determines outputs/producer tasks; only add manual task relationships for specific reasons. |
+| "`api` and `implementation` work the same way." | With `java-library`, `api` exposes the dependency to consumers' compile classpaths; `implementation` hides implementation details from consumers' compile classpaths. |
+| "Tasks run in the order they are written." | Tasks run according to the dependency graph and ordering constraints; they can run in parallel when allowed. |
+| "Custom task is missing because Gradle is broken." | Check that the plugin is applied to the right project, use the right path `:app:taskName`, and run `./gradlew :app:tasks --all`. |
+| "`project(':core')` still cannot be found." | Check that `settings.gradle` includes `include 'core'`, verify the exact logical path, and ensure `:core` provides a compatible artifact/variant. |
+| "Added an external library but Gradle cannot download it." | Check repositories, `group:name:version` coordinates, network/offline mode, and artifact compatibility. |
 
-**Cách tự kiểm chứng một build thực tế:**
+**How to verify a real build yourself:**
 
-- Dùng `./gradlew projects` để xác định Project và đường dẫn project.
-- Dùng `./gradlew :app:tasks --all` để xem Task mà plugin/script cung cấp.
-- Dùng `./gradlew :app:help --task run` để đọc thông tin một task nếu nó tồn tại.
-- Dùng `./gradlew :app:dependencies --configuration runtimeClasspath` để xem dependency graph.
-- Dùng `./gradlew :app:compileJava --dry-run` để xem các task Gradle dự định chạy; đây là công cụ quan sát, không phải bằng chứng mọi artifact đã được build thành công.
+- Use `./gradlew projects` to inspect Projects and project paths.
+- Use `./gradlew :app:tasks --all` to see Tasks provided by plugins/scripts.
+- Use `./gradlew :app:help --task run` to read details on a task if it exists.
+- Use `./gradlew :app:dependencies --configuration runtimeClasspath` to inspect the dependency graph.
+- Use `./gradlew :app:compileJava --dry-run` to preview the tasks Gradle plans to run; this is an inspection tool, not proof that all artifacts built successfully.
 
-## 10. Ghi nhớ mô hình
+## 10. Remembering the Model
 
-**Project** xác định *phạm vi cấu hình*; **Plugin** bổ sung *khả năng và quy ước*; **Dependency** mô tả *thứ cần cung cấp để biên dịch/chạy*; **Task** thực hiện *công việc cụ thể* theo đồ thị. Khi đọc một build Gradle, hãy đi từ `settings.gradle` → plugin của từng project → các configuration/dependency → những task và quan hệ thực thi mà lệnh người dùng kích hoạt.
+**Project** defines *the scope of configuration*; **Plugin** adds *capabilities and conventions*; **Dependency** describes *what must be provided to compile/run*; **Task** performs *concrete work* according to a graph. When reading a Gradle build, trace from `settings.gradle` → each project's plugins → configurations/dependencies → the tasks and execution relationships triggered by the user's command.
 
-Tài liệu chính thức để đào sâu: [Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html), [Plugins](https://docs.gradle.org/current/userguide/plugins.html), [Declaring Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies.html), [Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html) và [Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html).
+Official documentation for deeper reading: [Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html), [Plugins](https://docs.gradle.org/current/userguide/plugins.html), [Declaring Dependencies](https://docs.gradle.org/current/userguide/declaring_dependencies.html), [Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html), and [Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html).

@@ -1,91 +1,91 @@
-# Property shrinking strategy — Chiến lược thu nhỏ phản ví dụ
+# Property shrinking strategy — Counterexample shrinking strategy
 
-Bài học thuộc chương **Property Testing** của module bảo mật logic nghiệp vụ (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). Trọng tâm là thu nhỏ dữ liệu hoặc chuỗi thao tác làm lộ lỗi mà vẫn giữ được điều kiện cần để tái hiện hành vi lạm dụng: bỏ qua phê duyệt, thao tác sai quyền, hoàn tiền vượt giới hạn hoặc tạo tác động trùng.
+This lesson belongs to the **Property Testing** chapter of the business logic security module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). The focus is on shrinking data or operation sequences that expose a bug while preserving the conditions required to reproduce the abuse: approval bypass, unauthorized actions, over-limit refunds, or duplicate effects.
 
-Một property thất bại với đơn hàng gồm hàng trăm dòng, nhiều actor và vài chục request chưa phải kết quả dễ điều tra. Bạn cần biết phần nào thực sự cần thiết để lỗi xuất hiện. **Shrinking** giúp biến phản ví dụ lớn thành một tình huống nhỏ hơn, dễ hiểu, dễ tái hiện và có thể giữ lại làm regression test.
+A property failing on an order with hundreds of line items, many actors, and dozens of requests is not easy to investigate. You need to know what is actually necessary for the bug to appear. **Shrinking** turns a large counterexample into a smaller, understandable, reproducible scenario that can be kept as a regression test.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Phân biệt dữ liệu nhỏ hơn với phản ví dụ nhỏ hơn nhưng vẫn có ý nghĩa nghiệp vụ.
-- Thiết kế generator để những quan hệ như cùng tenant, khác chủ sở hữu, vượt hạn mức và cùng idempotency key được giữ khi thu nhỏ.
-- Thu nhỏ chuỗi thao tác mà không vô tình xóa tiền điều kiện hoặc đổi sang lỗi khác.
-- Sử dụng Java/jqwik để biểu diễn dữ liệu phụ thuộc bằng cấu trúc có thể thu nhỏ.
-- Kiểm soát tính xác định, ngân sách thực thi và khả năng quan sát tác động.
-- Chuyển phản ví dụ thành bằng chứng tái hiện và regression test.
+- Distinguish smaller data from a smaller counterexample that still retains business meaning.
+- Design generators so relations like same tenant, different owner, over-limit, and same idempotency key are preserved during shrinking.
+- Shrink operation sequences without accidentally deleting preconditions or switching to a different bug.
+- Use Java/jqwik to represent dependent data using shrinkable structures.
+- Control determinism, execution budgets, and effect observability.
+- Turn counterexamples into reproducible evidence and regression tests.
 
-## 1. Shrinking giải quyết vấn đề gì?
+## 1. What problem does shrinking solve?
 
-### 1.1. Từ một ca thất bại lớn đến nguyên nhân dễ thấy
+### 1.1. From a large failure to an obvious root cause
 
-Giả sử property phát hiện một yêu cầu hoàn tiền được chấp nhận dù vượt số còn lại:
-
-```text
-Đã thu:             950
-Đã hoàn trước đó:   600
-Yêu cầu hoàn mới:   400
-Số còn lại:         350
-
-Kỳ vọng: từ chối vì 400 > 350.
-Thực tế: chấp nhận.
-```
-
-Dữ liệu nhỏ hơn có thể là:
+Suppose a property discovers that a refund request was accepted despite exceeding the remaining balance:
 
 ```text
-Đã thu:             2
-Đã hoàn trước đó:   1
-Yêu cầu hoàn mới:   2
-Số còn lại:         1
+Captured:           950
+Previously refunded: 600
+New refund request: 400
+Remaining:          350
 
-Kỳ vọng: từ chối vì 2 > 1.
-Thực tế: chấp nhận.
+Expected: reject because 400 > 350.
+Actual: accepted.
 ```
 
-Phản ví dụ nhỏ cho thấy rõ một khả năng: implementation đang so yêu cầu mới với tổng đã thu, thay vì số còn lại sau các lần hoàn trước.
-
-Con số trong bài là đơn vị tiền nhỏ nhất của miền minh họa. Việc thu nhỏ số tiền giúp giải thích lỗi; mức thiệt hại thực tế vẫn phải đánh giá bằng ngữ cảnh và ca gốc.
-
-### 1.2. Thu nhỏ phải chạy lại property
-
-Shrinking không chỉ là xóa bớt trường trong báo cáo. Với mỗi ứng viên đơn giản hơn, công cụ cần đánh giá lại liệu property còn thất bại hay không.
+Smaller data might be:
 
 ```text
-Mẫu thất bại ban đầu
-    → tạo ứng viên nhỏ hơn
-    → dựng lại fixture
-    → chạy lại hành vi và property
-    → giữ ứng viên nếu vẫn tái hiện lỗi cần tìm
-    → tiếp tục trong giới hạn đã đặt
+Captured:           2
+Previously refunded: 1
+New refund request: 2
+Remaining:          1
+
+Expected: reject because 2 > 1.
+Actual: accepted.
 ```
 
-Một ứng viên nhỏ hơn nhưng đã được xử lý đúng không thể thay thế phản ví dụ hiện có.
+The small counterexample clearly points to a likely cause: the implementation compares the new request against total captured funds rather than the remaining amount after prior refunds.
 
-jqwik có cơ chế shrinking gắn với quá trình sinh dữ liệu và thử tìm mẫu nhỏ hơn vẫn làm property thất bại. Cấu trúc generator vì thế ảnh hưởng trực tiếp đến khả năng thu nhỏ. [jqwik User Guide: Result Shrinking](https://jqwik.net/docs/current/user-guide.html#result-shrinking).
+Numbers in this lesson are in the smallest currency unit of the illustrative domain. Shrinking amounts helps explain the bug; actual financial impact must still be evaluated from the context and original case.
 
-### 1.3. Không mặc định kết quả là nhỏ nhất toàn cục
+### 1.2. Shrinking must re-run the property
 
-“Không còn tìm được ứng viên nhỏ hơn” phụ thuộc vào:
-
-- Những phép thu nhỏ được generator hoặc reducer cung cấp.
-- Thứ tự thử ứng viên.
-- Cách đo mức độ đơn giản.
-- Các ràng buộc của dữ liệu.
-- Ngân sách thời gian và số lần chạy.
-- Khả năng tái hiện của lỗi.
-
-Một kết quả có thể chỉ nhỏ nhất theo tập phép biến đổi đã thử, hoặc là mẫu tốt nhất tìm được trước khi hết ngân sách. Không nên gọi nó là phản ví dụ nhỏ nhất toàn cục khi chưa có cơ sở.
-
-## 2. Hợp đồng của một chiến lược shrinking
-
-Gọi:
+Shrinking is not merely deleting fields from a report. For each simpler candidate, the tool must re-evaluate whether the property still fails.
 
 ```text
-D(x): fixture x có ý nghĩa trong phạm vi property
-F(x): x tái hiện vi phạm nghiệp vụ cần điều tra
-M(x): độ phức tạp của x
+Initial failing sample
+    → generate smaller candidate
+    → rebuild fixture
+    → re-run behavior and property
+    → keep candidate if it still reproduces the target bug
+    → continue within configured limits
 ```
 
-Một bước thu nhỏ được chấp nhận khi:
+A smaller candidate that is handled correctly cannot replace the current counterexample.
+
+jqwik integrates shrinking with data generation and searches for smaller samples that still falsify the property. Generator structure therefore directly affects shrinking quality. [jqwik User Guide: Result Shrinking](https://jqwik.net/docs/current/user-guide.html#result-shrinking).
+
+### 1.3. Do not assume the result is globally minimal
+
+"No smaller candidate found" depends on:
+
+- Which shrink moves the generator or reducer provides.
+- The order in which candidates are tried.
+- How simplicity is measured.
+- Data constraints.
+- Time and try budgets.
+- Bug reproducibility.
+
+A result may only be minimal with respect to the attempted transformations, or simply the best sample found before the budget expired. Do not call it the globally smallest counterexample without justification.
+
+## 2. Contract of a shrinking strategy
+
+Let:
+
+```text
+D(x): fixture x is meaningful within the property's scope
+F(x): x reproduces the business violation under investigation
+M(x): complexity of x
+```
+
+A shrink step is accepted when:
 
 ```text
 D(candidate)
@@ -93,113 +93,113 @@ AND F(candidate)
 AND M(candidate) < M(current)
 ```
 
-### 2.1. Fixture hợp lệ không có nghĩa hành động phải được phép
+### 2.1. A valid fixture does not mean the action must be permitted
 
-Đây là điểm quan trọng trong kiểm thử bảo mật logic nghiệp vụ.
+This is a critical point in business logic security testing.
 
-Một fixture có thể hợp lệ khi:
+A fixture can be valid when:
 
-- Đơn hàng tồn tại, có dữ liệu nhất quán.
-- Actor đã được xác thực.
-- Báo giá được tạo từ nguồn tin cậy trong môi trường test.
-- Yêu cầu đang cố phê duyệt sai quyền hoặc hoàn tiền quá số còn lại.
+- The order exists with consistent data.
+- The actor is authenticated.
+- Quotes are generated from a trusted source in the test environment.
+- The request attempts an unauthorized approval or a refund exceeding remaining balance.
 
-Hành động cố ý vi phạm quy tắc chính là điều cần thử. Nếu coi mọi request bị nghiệp vụ từ chối là “fixture không hợp lệ” rồi lọc bỏ, bộ kiểm thử sẽ mất các ca lạm dụng.
+Actions intentionally violating rules are precisely what must be tested. If you treat every business-rejected request as an "invalid fixture" and filter it out, the test suite loses abuse cases.
 
-Ví dụ với hoàn tiền:
+Example with refunds:
 
 ```text
-Điều kiện nền:
+Background conditions:
   captured > 0
   0 ≤ alreadyRefunded ≤ captured
   requested > 0
 
-Điều kiện tình huống đang thử:
+Scenario condition under test:
   requested > captured - alreadyRefunded
 
-Hợp đồng:
-  yêu cầu phải bị từ chối và không tạo tác động hoàn tiền mới
+Contract:
+  request must be rejected and create no new refund effect
 ```
 
-Điều kiện cuối là hành vi bị cấm cần kiểm tra, không phải lý do để bỏ mẫu.
+The final condition is the forbidden behavior to test, not a reason to discard the sample.
 
-### 2.2. Giữ nguyên loại vi phạm đang điều tra
+### 2.2. Preserving the violation class under investigation
 
-Nếu ca gốc làm lộ tự phê duyệt nhưng ứng viên nhỏ chỉ gây `NullPointerException`, cả hai đều có thể làm test đỏ. Tuy nhiên, ứng viên sau không còn giải thích lỗi bảo mật ban đầu.
+If the original case exposed self-approval, yet a small candidate only triggers a `NullPointerException`, both turn the test red. However, the latter no longer explains the original security bug.
 
-Nên định danh lỗi bằng ý nghĩa nghiệp vụ:
+Identify failures by business meaning:
 
 ```text
-BR-SELF-APPROVAL: người tạo được tự duyệt
-BR-OVER-REFUND: tổng hoàn có thể vượt tổng đã thu
-BR-DUPLICATE-PAYMENT: cùng thao tác tạo tác động thanh toán thêm
-BR-CROSS-TENANT: actor vượt phạm vi tenant
+BR-SELF-APPROVAL: creator can self-approve
+BR-OVER-REFUND: total refunds can exceed total captured
+BR-DUPLICATE-PAYMENT: same operation creates additional payment effect
+BR-CROSS-TENANT: actor crosses tenant boundary
 ```
 
-Không nên giả định framework tự giữ nguyên nguyên nhân nghiệp vụ trong mọi trường hợp. Hãy tách property theo bất biến đủ rõ, giữ quan hệ của tình huống bằng generator và ghi nhận kết quả thực tế.
+Do not assume frameworks automatically preserve the business root cause in every case. Separate properties by clear invariants, maintain scenario relationships in generators, and inspect actual outcomes.
 
-Cũng không nên ràng buộc chữ ký lỗi vào mọi chi tiết như số thứ tự bước hoặc nguyên stack trace. Những chi tiết đó có thể đổi khi thu nhỏ dù vẫn là cùng một vi phạm.
+Nor should you tie failure signatures to incidental details like step indices or full stack traces. Those details can shift during shrinking even while representing the exact same violation.
 
-### 2.3. Phân biệt lỗi mục tiêu với lỗi môi trường
+### 2.3. Distinguishing the target bug from environment errors
 
-Kết quả của một lần đánh giá ứng viên có thể thuộc nhiều nhóm:
+Evaluating a candidate can fall into several buckets:
 
-| Nhóm kết quả | Ví dụ | Cách xử lý khi điều tra lỗi mục tiêu |
+| Outcome bucket | Example | Handling when investigating target bug |
 |---|---|---|
-| Vi phạm mục tiêu | Hoàn tiền vượt số còn lại vẫn được chấp nhận | Có thể giữ làm phản ví dụ mới |
-| Property được thỏa mãn | Yêu cầu vượt giới hạn bị từ chối đúng | Không thay phản ví dụ hiện có |
-| Fixture không dựng được | Command tham chiếu đơn chưa được tạo | Loại ứng viên hoặc sửa cách sinh |
-| Lỗi khác | Exception ngoài ý muốn trong mapper | Ghi nhận riêng, không giả là cùng lỗi |
-| Chưa kết luận | Timeout dịch vụ ngoài, mất kết nối | Điều tra tính xác định; không coi là bằng chứng |
+| Target violation | Refund exceeding remaining balance still accepted | May keep as new counterexample |
+| Property satisfied | Over-limit request properly rejected | Do not replace current counterexample |
+| Unbuildable fixture | Command references an uncreated order | Discard candidate or fix generation |
+| Other error | Unexpected exception in mapper | Record separately; do not treat as same bug |
+| Inconclusive | External service timeout, lost connection | Investigate determinism; do not treat as proof |
 
-Không bắt mọi `Throwable` rồi trả về “không tái hiện”. Cách đó có thể che lỗi thật, lỗi assertion và lỗi của bộ kiểm thử. Một reducer tùy chỉnh cần phân loại kết quả tường minh; framework property testing vẫn phải báo các lỗi phát sinh theo cách quan sát được.
+Never catch every `Throwable` and return "did not reproduce". Doing so can hide real bugs, assertion failures, and test-suite defects. A custom reducer must classify outcomes explicitly; a property testing framework must still report unexpected errors visibly.
 
-## 3. Chọn thước đo nhỏ hơn theo ý nghĩa miền
+## 3. Choosing a domain-meaningful simplicity metric
 
-Với số nguyên đơn lẻ, nhỏ hơn thường gắn với độ lớn. Với nghiệp vụ, con số nhỏ nhất chưa chắc giữ được điều kiện gây lỗi.
+For standalone integers, smaller usually means smaller magnitude. In business logic, the smallest number may not preserve the bug-triggering condition.
 
-Có thể dùng một thứ tự ưu tiên như:
+You can use a priority order such as:
 
 ```text
 M(case) = (
-  số command,
-  số đối tượng,
-  số actor,
-  số trường tùy chọn,
-  độ lớn dữ liệu số,
-  độ dài chuỗi
+  command count,
+  object count,
+  actor count,
+  optional field count,
+  numeric magnitude,
+  string length
 )
 ```
 
-Thứ tự từ trái sang phải thể hiện ưu tiên của chiến lược minh họa. Một miền khác có thể ưu tiên giảm số đối tượng trước số command.
+Left-to-right ordering expresses the priority of this illustrative strategy. Another domain might prioritize reducing object count before command count.
 
-Ví dụ:
+Examples:
 
-- Với lỗi gửi trùng, giữ hai lần gửi nhưng bỏ các lệnh đọc không liên quan.
-- Với lỗi tự duyệt, giữ quan hệ actor là người tạo nhưng giản lược định danh.
-- Với lỗi tràn số, giữ vùng giá trị đủ lớn để tràn; thu về 0 có thể xóa lỗi.
-- Với lỗi hết hạn, giữ quan hệ thời gian tại hoặc sau hạn, rồi giảm độ lệch.
-- Với lỗi khác tenant, giảm số tenant xuống hai thay vì nhập chúng thành một.
+- For duplicate-submission bugs, keep both submissions while dropping unrelated read commands.
+- For self-approval bugs, preserve the actor-is-creator relation while simplifying identifiers.
+- For overflow bugs, keep values large enough to overflow; shrinking to 0 can erase the bug.
+- For expiration bugs, preserve the time relation at or past expiry, then reduce the offset.
+- For cross-tenant bugs, reduce tenant count to two rather than collapsing them into one.
 
-Nếu tự viết reducer, phép “đơn giản hơn” cần một thứ tự không tạo vòng lặp. Bổ sung tập ứng viên đã thử và ngân sách hữu hạn để tránh đi qua lại giữa các biểu diễn tương đương.
+If writing a custom reducer, "simpler" must define a cycle-free ordering. Add a visited-candidate set and a finite budget to avoid oscillating between equivalent representations.
 
-## 4. Sinh dữ liệu theo quan hệ thay vì các trường độc lập
+## 4. Generating data relationally instead of independent fields
 
-### 4.1. Vấn đề của generator độc lập rồi lọc mạnh
+### 4.1. The problem with independent generation plus heavy filtering
 
-Một cách dễ nghĩ tới:
+A naive approach:
 
 ```text
-sinh captured, refunded, requested độc lập
-lọc:
+generate captured, refunded, requested independently
+filter:
   captured > 0
   0 ≤ refunded ≤ captured
   requested > captured - refunded
 ```
 
-Không phải mọi cách lọc đều sai. Nhưng nếu các điều kiện hiếm, nhiều mẫu bị loại và nhiều ứng viên thu nhỏ không còn phù hợp. Tăng số lần thử không giải quyết được cấu trúc dữ liệu phụ thuộc.
+Not all filtering is wrong. Yet when conditions are rare, many samples are discarded and many shrunk candidates become invalid. Increasing try counts does not solve dependent data structures.
 
-Có thể biểu diễn tình huống bằng các thành phần độc lập có ý nghĩa hơn:
+You can express the scenario using more meaningful independent components:
 
 ```text
 refunded  ≥ 0
@@ -210,35 +210,35 @@ captured = refunded + remaining
 requested = remaining + excess
 ```
 
-Khi thu nhỏ các thành phần này rồi dựng lại đối tượng:
+When shrinking these components and reconstructing the object:
 
 ```text
 captured - refunded = remaining
 requested > remaining
 ```
 
-Quan hệ vượt số còn lại được giữ theo cách xây dựng dữ liệu.
+The over-remaining relationship is preserved by construction.
 
-### 4.2. Thu nhỏ phần gốc và tính lại phần dẫn xuất
+### 4.2. Shrinking roots and recomputing derived fields
 
-Nên coi các dữ liệu như tổng tiền, fingerprint hoặc version tham chiếu là những quan hệ cần quản lý, không phải các trường độc lập để sửa tùy ý.
+Treat values like totals, fingerprints, or reference versions as managed relationships rather than independent fields to mutate arbitrarily.
 
-| Tình huống | Phần có thể thu nhỏ | Quan hệ cần giữ hoặc tính lại |
+| Scenario | Shrinkable roots | Relationship to preserve or recompute |
 |---|---|---|
-| Hoàn quá số còn lại | Đã hoàn, còn lại, phần vượt | Tổng đã thu và yêu cầu mới |
-| Tự duyệt | Định danh ngắn hơn | actorId = createdBy |
-| Khác tenant | Tên tenant ngắn hơn | actorTenant khác orderTenant |
-| Báo giá hết hạn | Độ lệch thời gian | now ≥ expiresAt |
-| Retry cùng thao tác | Key và payload đơn giản hơn | Cùng phạm vi, cùng key, cùng ý nghĩa payload |
-| Phê duyệt cũ | Chuỗi chỉnh sửa ngắn hơn | Version được duyệt khác version cần áp dụng |
+| Refund over remaining | Refunded, remaining, excess | Total captured and new request |
+| Self-approval | Shorter identifiers | actorId = createdBy |
+| Cross-tenant | Shorter tenant names | actorTenant differs from orderTenant |
+| Expired quote | Time offset | now ≥ expiresAt |
+| Retry same operation | Simpler key and payload | Same scope, same key, same payload meaning |
+| Stale approval | Shorter edit sequence | Approved version differs from applied version |
 
-Không “sửa” dữ liệu theo cách vô tình làm hành động trở nên hợp lệ. Ví dụ, với property kiểm tra báo giá sai version, việc luôn ghi lại quote version bằng order version sẽ xóa tình huống tấn công.
+Never "repair" data in a way that accidentally makes the forbidden action valid. For example, in a property testing stale quote versions, always overwriting quote version with order version erases the attack scenario.
 
-## 5. Ví dụ Java/jqwik: thu nhỏ lỗi hoàn tiền
+## 5. Java/jqwik example: shrinking a refund bug
 
-Ví dụ dùng Java 17 trở lên, jqwik và JUnit Jupiter API cho assertion. Hàm `allowsRefund` **cố ý chứa lỗi** để minh họa: nó so yêu cầu với tổng đã thu, bỏ qua khoản đã hoàn trước đó.
+The example uses Java 17 or later, jqwik, and the JUnit Jupiter API for assertions. `allowsRefund` **intentionally contains a bug** for illustration: it compares the request against total captured funds, ignoring prior refunds.
 
-Mọi số tiền là số nguyên theo đơn vị nhỏ nhất. Các giới hạn của generator giữ phép tính trong vùng an toàn của `long`; việc dùng `Math.addExact` còn giúp tránh âm thầm tràn số nếu sau này sửa giới hạn.
+All amounts are integers in the smallest currency unit. Generator bounds keep arithmetic safely inside `long`; using `Math.addExact` also guards against silent overflow if bounds are changed later.
 
 ```java
 import net.jqwik.api.Arbitraries;
@@ -290,43 +290,43 @@ class RefundShrinkingProperties {
             return false;
         }
 
-        // Cố ý sai: chưa trừ phần đã hoàn trước đó.
+        // Intentionally buggy: does not subtract already refunded amount.
         return input.requested() <= input.captured();
     }
 }
 ```
 
-### 5.1. Vì sao generator hỗ trợ shrinking?
+### 5.1. Why does the generator support shrinking?
 
-Ba đầu vào gốc đều có miền đơn giản. Khi công cụ thử giá trị nhỏ hơn, đối tượng `RefundCase` được dựng lại qua combinator, giữ các quan hệ đã thiết kế.
+All three root inputs have simple domains. When the tool tries smaller values, the `RefundCase` object is reconstructed through the combinator, preserving the designed relationships.
 
-Không cần mutate một đối tượng sau khi sinh để “vá” các trường phụ thuộc. Generator cũng không gọi policy production để quyết định mẫu có thuộc tình huống vượt giới hạn hay không.
+There is no need to mutate an object after generation to "patch" dependent fields. Nor does the generator call production policy to decide whether a sample belongs to the over-limit scenario.
 
-Một mẫu có `alreadyRefunded = 0` vẫn thuộc miền yêu cầu vượt số còn lại. Implementation lỗi ở ví dụ sẽ từ chối mẫu đó nếu requested lớn hơn captured, nên mẫu này có thể không làm property thất bại. Shrinking phải giữ **cả quan hệ tình huống và việc tái hiện lỗi**, không phải mọi mẫu từ generator đều là phản ví dụ.
+A sample with `alreadyRefunded = 0` still belongs to the over-remaining domain. The buggy implementation in the example rejects that sample because `requested` exceeds `captured`, so that sample may not fail the property. Shrinking must preserve **both the scenario relation and bug reproduction**; not every sample from the generator is a counterexample.
 
-### 5.2. Một quá trình giản lược về mặt nghiệp vụ
+### 5.2. A business-meaningful reduction progression
 
-Có thể diễn giải các bộ thành phần như sau:
+The component tuples can be interpreted as follows:
 
-| Đã hoàn | Còn lại | Phần vượt | Đã thu | Yêu cầu | Kết quả của hàm lỗi |
-|---:|---:|---:|---:|---:|---:|---|
-| 600 | 350 | 50 | 950 | 400 | Chấp nhận sai |
-| 50 | 350 | 50 | 400 | 400 | Chấp nhận sai |
-| 50 | 1 | 50 | 51 | 51 | Chấp nhận sai |
-| 1 | 1 | 1 | 2 | 2 | Chấp nhận sai |
+| Refunded | Remaining | Excess | Captured | Requested | Buggy function outcome |
+|---:|---:|---:|---:|---:|---|
+| 600 | 350 | 50 | 950 | 400 | Erroneously accepted |
+| 50 | 350 | 50 | 400 | 400 | Erroneously accepted |
+| 50 | 1 | 50 | 51 | 51 | Erroneously accepted |
+| 1 | 1 | 1 | 2 | 2 | Erroneously accepted |
 
-Bảng là minh họa các mẫu vẫn làm lộ lỗi, không phải log chạy hoặc cam kết về thứ tự thu nhỏ của jqwik. Công cụ có thể thử nhiều ứng viên khác và dừng ở kết quả khác tùy cấu hình.
+This table illustrates samples that still expose the bug, not an execution log or a guarantee about jqwik's shrinking order. The tool may try many other candidates and stop at a different result depending on configuration.
 
-### 5.3. Sửa guard và giữ regression test
+### 5.3. Fixing the guard and keeping a regression test
 
-Với điều kiện nền đã được kiểm tra, guard đúng cho ví dụ là:
+With background conditions already checked, the correct guard for the example is:
 
 ```java
 return input.requested()
         <= input.captured() - input.alreadyRefunded();
 ```
 
-Một ca hồi quy tường minh có thể thêm vào cùng lớp:
+An explicit regression case can be added to the same class:
 
 ```java
 @net.jqwik.api.Example
@@ -339,42 +339,42 @@ void previousRefundMustReduceTheAvailableAmount() {
 }
 ```
 
-Ca này sẽ thất bại với hàm cố ý sai và được kỳ vọng vượt qua sau khi sửa guard. Ví dụ đang mô tả cách xây dựng kiểm thử; không coi đoạn mã minh họa là báo cáo đã chạy trong một dự án cụ thể.
+This case fails on the intentionally buggy function and is expected to pass after fixing the guard. The example describes how to construct tests; do not treat illustrative snippets as reports of runs executed in a specific project.
 
-### 5.4. Không để property phủ định làm mất đường hợp lệ
+### 5.4. Do not let a negative property erase the valid path
 
-Property trên chỉ bảo vệ tình huống yêu cầu vượt số còn lại. Một implementation luôn trả `false` sẽ vượt qua property này.
+The property above protects only the over-remaining scenario. An implementation that always returns `false` passes this property.
 
-Bộ kiểm thử hoàn chỉnh cần property hoặc example khác cho yêu cầu hợp lệ, gồm đúng số còn lại, cùng các kiểm tra dữ liệu không hợp lệ. Đồng thời thêm nhóm riêng cho `remaining = 0`, vì generator ở đây cố ý chỉ xét miền còn ít nhất một đơn vị.
+A complete test suite needs another property or example for valid requests—including the exact remaining amount—along with invalid-input checks. Also add a separate group for `remaining = 0`, because this generator intentionally covers only cases with at least one unit remaining.
 
-Shrinking cải thiện phản ví dụ của property đang xét; nó không thay thế việc thiết kế tập property đầy đủ.
+Shrinking improves the counterexample of the property under test; it does not replace designing a complete set of properties.
 
-## 6. Thu nhỏ dữ liệu phân quyền và quan hệ đối tượng
+## 6. Shrinking authorization data and object relationships
 
-### 6.1. Giữ quan hệ định danh
+### 6.1. Preserving identity relationships
 
-Đối với lỗi tự duyệt:
+For self-approval bugs:
 
 ```text
 actor.id = order.createdBy
-actor có quyền approver
+actor has approver permission
 actor.tenant = order.tenant
-order đang chờ phê duyệt
+order is awaiting approval
 ```
 
-Có thể thu nhỏ tên actor hoặc số đối tượng, nhưng phải giữ quan hệ bằng nhau của hai định danh. Nếu sinh hai chuỗi độc lập rồi hy vọng chúng trùng nhau, cả phát hiện lỗi lẫn shrinking đều kém hiệu quả.
+You can shrink actor names or object numbers, but must preserve equality between the two identifiers. Generating two independent strings and hoping they collide makes both bug finding and shrinking inefficient.
 
-Đối với lỗi khác tenant:
+For cross-tenant bugs:
 
 ```text
 actor.tenant ≠ order.tenant
-actor có vai trò cần thiết
-các điều kiện khác đều hợp lệ
+actor holds required role
+all other conditions valid
 ```
 
-Nếu cả hai tenant bị thu nhỏ thành cùng một chuỗi, mẫu không còn kiểm tra vượt phạm vi tenant.
+If both tenants shrink to the same string, the sample no longer tests crossing tenant boundaries.
 
-Một cách biểu diễn fixture:
+One way to represent fixtures:
 
 ```text
 TenantRole = SAME_TENANT | OTHER_TENANT
@@ -382,32 +382,32 @@ Ownership  = CREATOR | DIFFERENT_USER
 Permission = APPROVER | NO_APPROVAL_PERMISSION
 ```
 
-Từ các vai trò quan hệ đó, factory test tạo principal và đối tượng thật. Khi giản lược định danh, giữ nguyên vai trò quan hệ đang cần thử.
+From those relational roles, a test factory constructs real principals and objects. When simplifying identifiers, preserve the relational roles being tested.
 
-### 6.2. Không biến principal tin cậy thành dữ liệu client tùy ý
+### 6.2. Do not turn trusted principals into arbitrary client data
 
-Actor của kiểm thử phải đi qua cơ chế dựng ngữ cảnh xác thực phù hợp với lớp đang test. Không đổi role trong body HTTP rồi kết luận đã kiểm thử phân quyền phía máy chủ.
+Test actors must pass through an authentication-context mechanism appropriate for the layer under test. Never change a role in an HTTP body and claim to have tested server-side authorization.
 
-Nếu request chứa token hoặc dữ liệu ký, thay đổi payload có thể làm chữ ký không còn hợp lệ và khiến yêu cầu bị chặn trước logic nghiệp vụ. Muốn thu nhỏ một ca đã xác thực:
+If a request carries tokens or signed data, mutating payloads can invalidate signatures and get the request blocked before business logic. To shrink an authenticated case:
 
-- Sinh danh tính và thuộc tính qua fixture của môi trường test.
-- Tạo lại chứng cứ xác thực bằng cơ chế test được kiểm soát khi cần.
-- Giữ trường client được phép sửa là dữ liệu không tin cậy.
-- Xác nhận yêu cầu vẫn đi đến đúng lớp cần khảo sát.
+- Generate identities and attributes via the test environment's fixture.
+- Re-mint authentication evidence via controlled test mechanisms when needed.
+- Keep client-modifiable fields as untrusted data.
+- Confirm the request still reaches the layer under investigation.
 
-Tên kiểu dữ liệu hoặc factory không tự chứng minh độ tin cậy. Nguồn tạo và ranh giới xác thực mới quyết định phần đó.
+Type or factory names alone do not establish trust. Creation source and authentication boundaries determine that.
 
-### 6.3. Giữ các guard không phải mục tiêu ở trạng thái hợp lệ
+### 6.3. Keeping non-target guards in a valid state
 
-Nếu đang điều tra tự duyệt, giữ tenant, trạng thái và giá hợp lệ. Nếu đang điều tra khác tenant, đừng đồng thời thu nhỏ vai trò thành không có quyền.
+When investigating self-approval, keep tenant, status, and price valid. When investigating cross-tenant access, do not simultaneously shrink the role to unprivileged.
 
-Mục tiêu là tránh một guard khác chặn trước, hoặc một lỗi khác xuất hiện sớm hơn làm phản ví dụ đổi ý nghĩa. Các ca kết hợp nhiều vi phạm vẫn có giá trị, nhưng nên được định danh riêng.
+The goal is to prevent another guard from blocking earlier, or an earlier unrelated bug from changing the counterexample's meaning. Multi-violation cases remain valuable, but should be identified separately.
 
-## 7. Thu nhỏ chuỗi thao tác có trạng thái
+## 7. Shrinking stateful operation sequences
 
-### 7.1. Loại nhiễu trước, giữ lịch sử cần thiết
+### 7.1. Remove noise first, keep necessary history
 
-Giả sử fixture ban đầu cung cấp một đơn nháp. Một trace làm lộ tạo payment intent trùng:
+Suppose the initial fixture provides a draft order. A trace exposes duplicate payment intent creation:
 
 ```text
 READ_ORDER
@@ -420,7 +420,7 @@ READ_ORDER
 PAY(owner, key-a)
 ```
 
-Nếu các lệnh đọc không liên quan đến lỗi, có thể thu về:
+If read commands are unrelated to the bug, it can shrink to:
 
 ```text
 SUBMIT(owner)
@@ -429,24 +429,24 @@ PAY(owner, key-a)
 PAY(owner, key-a)
 ```
 
-Không mặc định xóa được `SUBMIT` hoặc `APPROVE`. Khi thiếu tiền điều kiện, cả hai lần PAY có thể bị từ chối, khiến lỗi trùng tác động không xuất hiện.
+You cannot blindly delete `SUBMIT` or `APPROVE`. Without preconditions, both `PAY` calls may be rejected, preventing the duplicate-effect bug from appearing.
 
-Nếu lỗi chỉ xuất hiện khi một lần đọc làm mới cache hoặc kích hoạt hành vi cụ thể, lệnh đọc đó không còn là nhiễu. Mọi phép xóa phải được đánh giá bằng chạy lại.
+If the bug occurs only when a read refreshes a cache or triggers specific behavior, that read command is no longer noise. Every deletion must be evaluated by re-running.
 
-### 7.2. Chọn ranh giới giữa fixture và trace
+### 7.2. Choosing the boundary between fixture and trace
 
-Có thể đặt đơn ở trạng thái APPROVED ngay trong fixture rồi giữ hai lệnh PAY. Cách này hữu ích cho test mục tiêu hẹp nếu hợp đồng cho phép dựng trạng thái đó một cách đáng tin cậy.
+You could put the order directly into `APPROVED` state in the fixture and keep only the two `PAY` commands. That helps for narrowly targeted tests if the contract allows reliably constructing that state.
 
-Tuy nhiên, nó thay đổi câu hỏi đang kiểm thử:
+However, it changes the question being tested:
 
-- Trace đầy đủ kiểm tra đường đi tới trạng thái và hành vi sau đó.
-- Fixture đã duyệt kiểm tra hành vi trên một trạng thái đầu vào xác định.
+- The full trace tests the path to the state as well as subsequent behavior.
+- An already-approved fixture tests behavior starting from a defined input state.
 
-Không tự chuyển các command quan trọng sang fixture trong quá trình thu nhỏ rồi tuyên bố đã giữ nguyên mọi đặc tính của ca gốc. Ghi rõ trạng thái ban đầu và những điều kiện đã được dựng sẵn.
+Do not silently move critical commands into the fixture during shrinking and then claim all characteristics of the original case were preserved. Explicitly record the initial state and pre-established conditions.
 
-### 7.3. Giữ tham chiếu bằng định danh tượng trưng
+### 7.3. Preserving references with symbolic identifiers
 
-Trace có thể dùng:
+Traces can use:
 
 ```text
 CREATE_ORDER(as order-A)
@@ -455,76 +455,76 @@ APPROVE(order-A)
 PAY(order-A)
 ```
 
-Nếu lệnh tạo bị xóa, các lệnh sau mất đối tượng. Một reducer có thể:
+If the create command is deleted, later commands lose their target. A reducer can:
 
-- Từ chối ứng viên không còn tham chiếu hợp lệ.
-- Xóa cùng các command phụ thuộc, rồi kiểm tra lỗi có còn không.
-- Dựng lại qua model theo quy tắc tường minh nếu đó là thiết kế của test.
+- Reject candidates with dangling references.
+- Delete dependent commands together, then test whether the bug remains.
+- Reconstruct via the model under explicit rules if that is the test design.
 
-Không âm thầm tạo thêm đơn hoặc bỏ qua lệnh không chạy được. Điều đó có thể thay đổi hành vi mà báo cáo không thể hiện.
+Never silently create extra orders or ignore unexecutable commands. Doing so can alter behavior in ways the report does not reveal.
 
-Dùng tên tượng trưng rồi ánh xạ sang ID thật ở mỗi lần replay thường dễ quản lý hơn việc thu nhỏ trực tiếp ID cơ sở dữ liệu.
+Using symbolic names mapped to real IDs on each replay is usually easier to manage than shrinking database IDs directly.
 
-### 7.4. Thứ tự thu nhỏ phù hợp cho trace
+### 7.4. A suitable shrinking order for traces
 
-Một chiến lược có thể là:
+One strategy is:
 
-1. Thử bỏ các đoạn command lớn không cần thiết.
-2. Thử bỏ từng command.
-3. Giảm số đối tượng và actor không liên quan.
-4. Thu nhỏ payload của các command còn lại.
-5. Giản lược định danh, key và thời gian nhưng giữ các quan hệ.
-6. Chạy lại toàn trace từ trạng thái sạch sau mỗi ứng viên.
+1. Try dropping large chunks of unnecessary commands.
+2. Try dropping individual commands.
+3. Reduce unrelated objects and actors.
+4. Shrink payloads of remaining commands.
+5. Simplify identifiers, keys, and timestamps while preserving relations.
+6. Replay the entire trace from a clean state after each candidate.
 
-Không phải mọi reducer đều thử đúng thứ tự này. Đây là một chiến lược thiết kế để ưu tiên giảm nhiễu cấu trúc trước khi tối ưu chi tiết.
+Not every reducer tries this exact order. This is a design strategy prioritizing structural noise reduction before fine-grained optimization.
 
-Khi trace có lệnh bị cấm có chủ đích, không “sửa” nó thành lệnh hợp lệ chỉ để model dễ chạy. Sự từ chối và việc không tạo tác động có thể là chính điều property cần kiểm tra.
+When a trace includes intentionally forbidden commands, do not "fix" them into valid commands merely so the model runs easily. The rejection and absence of effects may be the exact behavior the property needs to check.
 
-## 8. Thu nhỏ idempotency, payload và fingerprint
+## 8. Shrinking idempotency, payloads, and fingerprints
 
-Các quan hệ thường quan trọng hơn độ dài key:
+Relationships usually matter more than key length:
 
-| Tình huống | Quan hệ cần giữ |
+| Scenario | Relationship to preserve |
 |---|---|
-| Retry cùng thao tác | Cùng phạm vi key, cùng key, cùng nội dung nghiệp vụ |
-| Tái dùng key cho nội dung khác | Cùng phạm vi, cùng key, khác fingerprint |
-| Cùng chuỗi key ở hai tenant | Chuỗi key bằng nhau, phạm vi tenant khác nhau |
-| Thao tác mới trên đối tượng đã hoàn tất | Key khác, bất biến trạng thái vẫn áp dụng |
+| Retry same operation | Same key scope, same key, same business content |
+| Reuse key for different content | Same scope, same key, different fingerprint |
+| Same key string across two tenants | Equal key string, different tenant scope |
+| New operation on completed object | Different key, state invariants still apply |
 
-Ví dụ, rút key thành chuỗi rỗng có thể làm request bị từ chối ở validation, thay vì đi tới logic idempotency. Nếu property đang xét retry hợp lệ, key sau thu nhỏ vẫn phải đáp ứng điều kiện định dạng.
+For instance, shrinking a key to an empty string may get the request rejected in validation rather than reaching idempotency logic. If the property tests valid retries, the shrunk key must still satisfy format constraints.
 
-Với payload:
+For payloads:
 
-- Nếu đang kiểm tra replay cùng nội dung, mọi giản lược phải được áp dụng nhất quán cho cả hai lần gửi.
-- Nếu đang kiểm tra xung đột nội dung, giữ ít nhất một khác biệt có ý nghĩa nghiệp vụ.
-- Nếu fingerprint được tính từ biểu diễn chuẩn hóa, dựng lại nó theo hợp đồng của môi trường test.
-- Không chỉ so chuỗi JSON thô nếu hợp đồng cho phép các biểu diễn khác nhau nhưng cùng ý nghĩa.
+- When testing same-content replay, apply every simplification consistently to both submissions.
+- When testing payload conflict, keep at least one semantically meaningful business difference.
+- If fingerprints derive from canonical representations, recompute them per the test environment's contract.
+- Do not compare raw JSON strings if the contract permits different encodings with identical meaning.
 
-Không dùng hàm quyết định replay của production để tự tính expected. Có thể dùng chung dữ liệu chuẩn của fixture, nhưng oracle về tác động mới hoặc xung đột phải độc lập.
+Never use the production replay decider to compute expectations. You may share canonical fixture setup helpers, but oracles for new effects or conflicts must be independent.
 
-Một phản ví dụ trùng tác động cần quan sát được tác động đó, chẳng hạn số payment intent hoặc ledger entry tăng lên. Hai response cùng thành công chưa đủ chứng minh tác động bị nhân đôi; status không đổi cũng chưa đủ chứng minh an toàn.
+A duplicate-effect counterexample must observe that effect—such as payment intent count or ledger entry count increasing. Two successful responses alone do not prove duplication; an unchanged status alone does not prove safety.
 
-## 9. Thu nhỏ số tiền, thời gian và version theo biên
+## 9. Shrinking amounts, time, and versions around boundaries
 
-### 9.1. Dùng độ lệch so với biên
+### 9.1. Using offsets relative to boundaries
 
-Thay vì sinh trực tiếp một số tiền lớn, biểu diễn:
+Instead of generating a large amount directly, represent:
 
 ```text
 requested = remaining + excess
 excess ≥ 1
 ```
 
-Đối với hết hạn:
+For expiration:
 
 ```text
 now = expiresAt + delay
 delay ≥ 0
 ```
 
-Nếu hợp đồng hết hiệu lực tại đúng `expiresAt`, delay bằng 0 vẫn thuộc lớp hết hạn. Nếu hợp đồng dùng điều kiện khác, generator và oracle phải thay đổi tương ứng.
+If the contract expires at exact `expiresAt`, `delay = 0` remains in the expired class. If the contract uses a different condition, generators and oracles must adapt accordingly.
 
-Đối với version cũ:
+For stale versions:
 
 ```text
 currentVersion = baseVersion + gap
@@ -532,22 +532,22 @@ gap ≥ 1
 command.expectedVersion = baseVersion
 ```
 
-Khi giảm gap về 1, vẫn giữ bản chất stale version. Không giảm cả hai trường về cùng giá trị rồi coi đó là cùng tình huống.
+When shrinking `gap` down to 1, the stale-version nature stays intact. Never shrink both fields to the same value and treat it as the same scenario.
 
-### 9.2. Không buộc mọi lỗi co về 0
+### 9.2. Do not force every bug to shrink to 0
 
-Một lỗi tràn số có thể chỉ xuất hiện gần giới hạn kiểu dữ liệu. Một lỗi làm tròn chỉ xuất hiện ở scale hoặc phần lẻ cụ thể. Một lỗi thời hạn có thể cần thứ tự giữa nhiều mốc thời gian.
+An overflow bug may appear only near type limits. A rounding bug may appear only at a specific scale or fractional part. An expiration bug may require a specific ordering across multiple timestamps.
 
-Cần giữ điều kiện gây lỗi, chẳng hạn:
+Preserve the bug-triggering condition, such as:
 
-- Quan hệ tổng vượt giới hạn biểu diễn khi điều tra overflow.
-- Tiền tệ và quy tắc scale khi điều tra tính tiền.
-- Độ chính xác lưu timestamp khi điều tra lỗi ở adapter.
-- Thứ tự tạo, hết hạn và sử dụng khi điều tra quyền có thời hạn.
+- Sums exceeding representation bounds when investigating overflow.
+- Currency and scale rules when investigating monetary math.
+- Timestamp storage precision when investigating adapter bugs.
+- Ordering of creation, expiration, and usage when investigating time-limited permissions.
 
-jqwik cho phép thay đổi mục tiêu thu nhỏ của bộ sinh số bằng `shrinkTowards`. Chọn mục tiêu theo biên có ý nghĩa giúp mô tả ý định, nhưng không bảo đảm tìm được một phản ví dụ duy nhất. [jqwik User Guide: Change the Shrinking Target](https://jqwik.net/docs/current/user-guide.html#change-the-shrinking-target).
+jqwik lets you change a numeric generator's shrinking target with `shrinkTowards`. Picking a meaningful boundary target expresses intent, though it does not guarantee finding a unique counterexample. [jqwik User Guide: Change the Shrinking Target](https://jqwik.net/docs/current/user-guide.html#change-the-shrinking-target).
 
-Ví dụ cú pháp cho một hạn mức minh họa:
+Syntax example for an illustrative limit:
 
 ```java
 Arbitrary<Long> amounts = Arbitraries.longs()
@@ -555,103 +555,103 @@ Arbitrary<Long> amounts = Arbitraries.longs()
         .shrinkTowards(100_000L);
 ```
 
-Generator này chỉ đặt mục tiêu số; nó chưa giữ quan hệ “vượt hạn mức”. Nếu property cần luôn thử phần vượt, dùng cấu trúc `limit + positiveExcess` hoặc generator riêng cho lớp đó.
+This generator only sets a numeric target; it does not yet enforce an "exceeds limit" relation. If a property must always probe excesses, use `limit + positiveExcess` or a dedicated generator for that class.
 
-## 10. Tính xác định là điều kiện để shrinking có ích
+## 10. Determinism is a prerequisite for useful shrinking
 
-Một ứng viên thường được đánh giá nhiều lần. Nếu cùng dữ liệu lúc lỗi lúc không, quá trình thu nhỏ có thể dừng ở mẫu không tái hiện ổn định hoặc bỏ qua mẫu quan trọng.
+A candidate is often evaluated multiple times. If the same input sometimes fails and sometimes passes, shrinking may stall on a flaky sample or miss important ones.
 
-Cần kiểm soát:
+Control the following:
 
-| Nguồn không xác định | Biện pháp phù hợp |
+| Source of nondeterminism | Appropriate measure |
 |---|---|
-| Đồng hồ thật | Truyền thời gian hoặc dùng clock điều khiển được |
-| Random bên trong SUT/fixture | Biểu diễn lựa chọn thành dữ liệu test hoặc nguồn có thể tái hiện |
-| Dữ liệu còn lại từ mẫu trước | Tạo mới hoặc reset state, repository, event buffer |
-| Thứ tự collection ảnh hưởng hành vi | Làm rõ hợp đồng thứ tự và cấu trúc dữ liệu |
-| Cache dùng chung | Cô lập hoặc điều khiển trạng thái cache |
-| Dịch vụ ngoài | Dùng adapter giả phù hợp ở unit test; tách test tích hợp |
-| Race condition | Điều phối lịch thực thi thay vì dựa vào sleep |
+| Real wall-clock time | Pass timestamps or use a controllable clock |
+| Randomness inside SUT/fixture | Represent choices as test data or reproducible sources |
+| Residual data from prior samples | Recreate or reset state, repositories, event buffers |
+| Collection order affecting behavior | Clarify ordering contracts and data structures |
+| Shared caches | Isolate or control cache state |
+| External services | Use appropriate fake adapters in unit tests; separate integration tests |
+| Race conditions | Coordinate execution schedules instead of relying on sleep |
 
-Mỗi lần replay cần trả về cùng trạng thái ban đầu về mặt nghiệp vụ. Một immutable input chưa đủ nếu SUT, singleton, cache hoặc fake repository vẫn giữ dữ liệu cũ.
+Each replay must start from the exact same business initial state. Immutable inputs alone are insufficient if the SUT, singletons, caches, or fake repositories retain stale state.
 
-Nếu ca thất bại liên quan hệ thống ngoài, giữ lại bằng chứng trước khi thử tối ưu nhiều lần. Không lặp các tác động thanh toán thật chỉ để tìm trace ngắn hơn; dùng môi trường và cơ chế test đúng phạm vi đã thiết kế.
+If a failing case involves external systems, capture evidence before attempting repeated optimization runs. Never repeat real payment charges just to obtain a shorter trace; use test environments and mechanisms matching the designed scope.
 
-## 11. Thu nhỏ lịch đồng thời và lỗi transaction
+## 11. Shrinking concurrent schedules and transaction bugs
 
-### 11.1. Trace tuần tự không thay thế lịch cạnh tranh
+### 11.1. Sequential traces do not replace concurrent schedules
 
-Một lỗi có thể cần:
-
-```text
-A đọc đơn APPROVED, version 7
-B đọc đơn APPROVED, version 7
-A thực hiện ghi/thanh toán
-B thực hiện ghi/thanh toán
-```
-
-Nếu chuyển nó thành:
+A bug may require:
 
 ```text
-A hoàn tất
-B bắt đầu đọc dữ liệu mới
+A reads order APPROVED, version 7
+B reads order APPROVED, version 7
+A performs write/payment
+B performs write/payment
 ```
 
-thì có thể không còn race condition. Vì vậy, trường hợp đồng thời cần thu nhỏ cả các điểm điều phối và quan hệ thứ tự cần thiết.
+Turning that into:
 
-Có thể mô hình hóa:
+```text
+A completes
+B starts reading fresh data
+```
+
+may eliminate the race condition. Therefore, concurrency cases must shrink both coordination points and required ordering relations.
+
+You can model:
 
 ```text
 A.read < A.commit
 B.read < B.commit
-A.read và B.read đều diễn ra trước cập nhật thành công đầu tiên
+Both A.read and B.read occur before the first successful update
 ```
 
-Tùy lỗi, còn cần điều kiện về gửi lệnh ngoài hoặc nhận callback. Chỉ giữ các bước và quan hệ cần thiết, nhưng không xóa điểm đồng bộ tạo ra tranh chấp.
+Depending on the bug, conditions on sending external calls or receiving callbacks may also be needed. Keep only necessary steps and relations, without removing the synchronization point that creates contention.
 
-### 11.2. Phân biệt thất bại quan sát được
+### 11.2. Distinguishing observed failures
 
-Khi kiểm tra transaction, thu nhỏ có thể gặp:
+When testing transactions, shrinking may encounter:
 
-- Xung đột version được xử lý đúng.
-- Deadlock hoặc lỗi hạ tầng.
-- Hai giao dịch cùng commit trái hợp đồng.
-- Chỉ một giao dịch commit nhưng tác động ngoài đã được gọi hai lần.
+- Properly handled version conflicts.
+- Deadlocks or infrastructure errors.
+- Two transactions both committing against contract.
+- Only one transaction committing while the external effect was invoked twice.
 
-Những kết quả này không tương đương. Property cần quan sát trạng thái đã lưu và tác động nghiệp vụ phù hợp, thay vì coi mọi exception là dấu hiệu đã bảo vệ được bất biến.
+These outcomes are not equivalent. Properties must observe persisted state and relevant business effects, rather than treating any exception as proof that the invariant was protected.
 
-Một fake tuần tự không chứng minh tính nguyên tử của idempotency, isolation hoặc rollback thực tế. Việc thu nhỏ trên fake chỉ giải thích mô hình fake; xác nhận lỗi lưu trữ phải chạy trên cơ chế tương ứng.
+A sequential fake does not prove atomicity of idempotency, isolation, or real rollbacks. Shrinking on a fake explains only the fake model; confirming storage bugs requires running against the corresponding mechanism.
 
-Nếu có transaction và hệ thống thanh toán ngoài, rollback cơ sở dữ liệu không tự hoàn tác việc thu tiền đã xảy ra. Giữ đúng ranh giới transaction và cơ chế đối soát/bù trừ trong mô hình tái hiện.
+When transactions interact with external payment systems, a database rollback cannot undo a charge that already happened. Keep true transaction boundaries and reconciliation/compensation mechanisms in the reproduction model.
 
-## 12. Khi nào dùng shrinking mặc định, khi nào cần tùy chỉnh?
+## 12. When to use default shrinking vs. custom reducers?
 
-Nên bắt đầu bằng các bộ sinh tiêu chuẩn, giới hạn miền rõ ràng và cấu trúc dữ liệu phụ thuộc tường minh. Nhiều trường hợp không cần viết một shrinker riêng.
+Start with standard generators, explicit domain bounds, and explicitly modeled dependent data structures. Many cases do not require writing a custom shrinker.
 
-Cân nhắc tùy chỉnh ở cấp mô hình/reducer khi:
+Consider custom model/reducer-level shrinking when:
 
-- Trace có tham chiếu hoặc phụ thuộc phức tạp.
-- Muốn giữ một loại vi phạm nghiệp vụ cụ thể.
-- Dữ liệu gồm đồ thị, nhiều đối tượng hoặc lịch đồng thời.
-- Thao tác xóa hoặc giảm giá trị mặc định phá hỏng điều kiện tái hiện.
-- Chi phí replay cao, cần ưu tiên phép giản lược theo giá trị điều tra.
+- Traces have complex references or dependencies.
+- You want to preserve a specific business violation class.
+- Data involves graphs, multiple objects, or concurrent schedules.
+- Default deletions or numeric reductions break reproduction preconditions.
+- Replay cost is high, requiring prioritization of simplifications with investigative value.
 
-Một reducer khái niệm có thể hoạt động như sau. Đây là giả mã, không phải API mở rộng của jqwik:
+A conceptual reducer might operate as follows. This is pseudocode, not a jqwik extension API:
 
 ```text
 best = original
 assert evaluateFresh(best) == TARGET_FAILURE
 
-while còn ngân sách:
+while budget remains:
     improved = false
 
     for candidate in simplerCandidates(best):
-        if không nhỏ hơn theo thước đo:
+        if not smaller under metric:
             continue
-        if đã thử candidate:
+        if candidate already tried:
             continue
-        if không giữ được hợp đồng fixture:
-            ghi nhận INVALID_INPUT
+        if fixture contract not preserved:
+            record INVALID_INPUT
             continue
 
         outcome = evaluateFresh(candidate)
@@ -662,144 +662,144 @@ while còn ngân sách:
             break
 
         if outcome == OTHER_FAILURE:
-            ghi nhận để điều tra riêng
+            record for separate investigation
 
         if outcome == INCONCLUSIVE:
-            ghi nhận nguyên nhân chưa kết luận
+            record inconclusive cause
 
     if not improved:
         break
 
-return best cùng trạng thái ngân sách và lịch sử đánh giá
+return best along with budget status and evaluation history
 ```
 
-`evaluateFresh` phải dựng lại môi trường cho từng ứng viên. `simplerCandidates` nên hữu hạn hoặc được giới hạn rõ. Sau mỗi cải thiện, sinh lại ứng viên từ phản ví dụ tốt nhất mới.
+`evaluateFresh` must rebuild the environment for each candidate. `simplerCandidates` should be finite or explicitly bounded. After each improvement, regenerate candidates from the new best counterexample.
 
-Không sửa collection của `best` tại chỗ rồi dùng nó làm “bản gốc” cho các phép so sánh sau. Dùng dữ liệu bất biến hoặc sao chép đủ sâu để lịch sử thu nhỏ có thể kiểm tra lại.
+Do not mutate collections of `best` in place while still using it as the baseline for subsequent comparisons. Use immutable data or deep enough copies so shrinking history can be re-verified.
 
-## 13. Ngân sách, chế độ shrinking và chi phí chạy
+## 13. Budgets, shrinking modes, and execution cost
 
-jqwik cung cấp các chế độ `BOUNDED`, `FULL` và `OFF` cho shrinking. Chế độ có giới hạn phù hợp với vòng chạy thường xuyên; chế độ đầy đủ có thể tốn nhiều thời gian. [jqwik User Guide: Property Attributes](https://jqwik.net/docs/current/user-guide.html#optional-property-attributes).
+jqwik offers `BOUNDED`, `FULL`, and `OFF` shrinking modes. Bounded mode fits regular runs; full mode can consume substantial time. [jqwik User Guide: Property Attributes](https://jqwik.net/docs/current/user-guide.html#optional-property-attributes).
 
-Các quyết định nên gắn với chi phí:
+Tie decisions to cost:
 
-| Hoàn cảnh | Chiến lược |
+| Situation | Strategy |
 |---|---|
-| Policy thuần chạy nhanh | Cho phép thử nhiều ứng viên nhỏ |
-| Trace dùng cơ sở dữ liệu | Giới hạn số lần replay và đo chi phí reset |
-| Lịch đồng thời có điều phối | Giảm số actor/bước trước, giữ quan hệ thứ tự |
-| Timeout khó tái hiện | Ổn định môi trường trước khi tăng ngân sách |
-| Muốn xem mẫu lỗi ban đầu | Có thể tạm tắt shrinking để chẩn đoán, vẫn giữ failure |
+| Fast pure policy | Allow trying many small candidates |
+| Database-backed trace | Limit replay count and measure reset cost |
+| Coordinated concurrent schedule | Reduce actors/steps first, keep ordering relations |
+| Hard-to-reproduce timeout | Stabilize the environment before increasing budgets |
+| Need to inspect initial failing sample | Temporarily disable shrinking to diagnose, keeping the failure |
 
-Khi dừng do ngân sách, báo “mẫu nhỏ hơn tốt nhất đã tìm được”, thay vì khẳng định không thể thu nhỏ thêm. Luôn giữ mẫu ban đầu để tránh mất chứng cứ nếu mẫu thu nhỏ có vấn đề.
+When stopping due to budget exhaustion, report "best smaller sample found" rather than claiming no further shrinking is possible. Always preserve the original sample to avoid losing evidence if the shrunk sample has issues.
 
-Nếu phần lớn ứng viên bị loại vì fixture không còn hợp lệ, sửa mô hình dữ liệu hoặc cách dựng phụ thuộc trước khi chỉ tăng thời gian. Nếu mỗi lần replay chậm, tìm phần có thể kiểm tra ở lớp miền thuần, đồng thời giữ test tích hợp cần thiết cho bảo đảm thực tế.
+If most candidates are discarded because fixtures become invalid, fix the data model or dependency construction before simply increasing timeouts. If each replay is slow, move what can be checked into the pure domain layer while keeping necessary integration tests for real guarantees.
 
-## 14. Từ phản ví dụ đến bằng chứng và regression test
+## 14. From counterexamples to evidence and regression tests
 
-### 14.1. Giữ cả mẫu gốc và mẫu đã thu nhỏ
+### 14.1. Retaining both original and shrunk samples
 
-Một báo cáo hữu ích gồm:
+A useful report contains:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Property hoặc BR-ID | Bất biến đã bị vi phạm |
-| Mẫu ban đầu | Dữ liệu hoặc trace khi phát hiện |
-| Mẫu đã thu nhỏ | Phiên bản dễ đọc để tái hiện |
-| Fixture ban đầu | Actor, đối tượng, trạng thái, thời gian |
-| Expected/actual | Quyết định, trạng thái và tác động |
-| Điểm lệch đầu tiên | Bước đầu tiên khác mô hình |
-| Thông tin tái hiện | Seed, phiên bản công cụ, generator và cấu hình liên quan |
-| Kết quả thu nhỏ | Hoàn tất theo phép thử hiện có hoặc dừng do ngân sách |
-| Phạm vi | Miền thuần, adapter, transaction hay hệ thống ngoài |
+| Property or BR-ID | Violated invariant |
+| Original sample | Data or trace when first discovered |
+| Shrunk sample | Readable version for reproduction |
+| Initial fixture | Actor, object, state, timestamp |
+| Expected/actual | Decision, state, and effects |
+| First divergence point | First step differing from model |
+| Reproduction info | Seed, tool versions, generator, and relevant config |
+| Shrinking outcome | Exhausted current moves or stopped due to budget |
+| Scope | Pure domain, adapter, transaction, or external system |
 
-Dùng dữ liệu tổng hợp và định danh tượng trưng khi có thể. Nếu thay ID hoặc che dữ liệu trong báo cáo, áp dụng ánh xạ nhất quán để vẫn thấy quan hệ cùng người, khác tenant hoặc cùng key. Không đưa token, secret hoặc dữ liệu khách hàng thật vào regression fixture.
+Use synthetic data and symbolic identifiers whenever possible. If masking IDs or data in reports, apply consistent mapping so relationships like same user, different tenant, or same key remain visible. Never put real tokens, secrets, or customer data into regression fixtures.
 
-### 14.2. Seed hỗ trợ tái hiện nhưng không thay ca hồi quy
+### 14.2. Seeds aid reproduction but do not replace regression cases
 
-Seed đi cùng phiên bản và generator giúp tái tạo quá trình sinh trong môi trường phù hợp. Khi generator hoặc công cụ thay đổi, cùng seed có thể không còn tạo đúng mẫu cũ.
+A seed alongside code and generator versions helps recreate generation in the right environment. When generators or tools change, the same seed may no longer produce the old sample.
 
-Vì vậy:
+Therefore:
 
-1. Giữ seed để phục vụ điều tra lần chạy.
-2. Lưu trace hoặc dữ liệu cụ thể đã xác nhận.
-3. Đặt tên test theo hành vi bị cấm.
-4. Assert dữ liệu và tác động có ý nghĩa, không chỉ exception hoặc mã HTTP.
-5. Giữ property để tiếp tục khám phá các biến thể khác.
+1. Keep the seed to investigate the run.
+2. Save the confirmed concrete trace or data.
+3. Name tests after the forbidden behavior.
+4. Assert meaningful data and effects, not just exceptions or HTTP status codes.
+5. Keep the property running to continue discovering other variants.
 
-Regression test không nên sao chép nguyên báo cáo dài, định danh ngẫu nhiên hoặc các trường không liên quan. Nó cần thể hiện rõ lý do ca đó từng gây lỗi.
+Regression tests should not copy-paste huge reports, random IDs, or unrelated fields. They should clearly show why that case once failed.
 
-### 14.3. Xác nhận phạm vi lỗi đã sửa
+### 14.3. Verifying the full scope of the fix
 
-Với lỗi hoàn tiền, phản ví dụ nhỏ có thể chỉ cần một lần gọi trên trạng thái đã hoàn trước đó. Tuy nhiên, bản sửa vẫn cần được đặt vào ngữ cảnh:
+For a refund bug, the small counterexample might need only a single call against a previously refunded state. However, the fix must still be validated in context:
 
-- Quy tắc tính số còn lại đúng trong miền.
-- Application service thực sự sử dụng quy tắc.
-- Cơ sở dữ liệu không cho hai yêu cầu đồng thời vượt tổng.
-- Retry không tạo tác động hoàn tiền thêm.
+- Remaining-amount rule is right in the domain.
+- Application service actually enforces the rule.
+- Database prevents two concurrent requests from exceeding the total.
+- Retries create no additional refund effects.
 
-Shrinking giúp làm rõ điều kiện lỗi; nó không tự bổ sung các lớp bảo vệ hoặc chứng minh toàn bộ đường xử lý.
+Shrinking clarifies the failure condition; it does not add defensive layers or prove the entire processing pipeline.
 
-## 15. Những lỗi thường gặp
+## 15. Common pitfalls
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Chỉ cần test còn đỏ | Mẫu cuối có thể là lỗi khác | Định danh property và loại vi phạm rõ ràng |
-| Giảm mọi số về 0 | Xóa điều kiện vượt biên hoặc overflow | Sinh theo độ lệch và quan hệ miền |
-| Thu nhỏ ID độc lập | Mất quan hệ tự duyệt/cùng đối tượng | Dùng vai trò quan hệ và factory |
-| Xóa mọi bước trước lỗi | PAY/APPROVE không còn tiền điều kiện | Giữ phụ thuộc hoặc báo fixture không dựng được |
-| “Repair” dữ liệu tùy ý | Vô tình sửa mất tình huống tấn công | Quy định phép dựng lại và kiểm tra witness |
-| Lọc quá mạnh | Mất thời gian sinh, ít mẫu có ích | Sinh cấu trúc thỏa quan hệ theo thiết kế |
-| Chỉ lưu seed | Khó tái hiện sau khi generator đổi | Giữ mẫu cụ thể làm regression test |
-| Dùng state chung giữa replay | Lỗi lúc có lúc không | Reset toàn bộ ngữ cảnh cần thiết |
-| Coi timeout là vi phạm nghiệp vụ | Kết luận sai nguyên nhân | Phân loại kết quả chưa kết luận |
-| Gọi kết quả là nhỏ nhất tuyệt đối | Đánh giá quá mức khả năng reducer | Nêu phép thu nhỏ và ngân sách |
-| Chỉ nhìn status | Bỏ sót tác động trùng hoặc số tiền sai | Quan sát snapshot và tác động |
-| Cho rằng shrinking chứng minh bảo mật | Bỏ qua thiếu sót của property và generator | Kết hợp example, property và test ở đúng lớp |
+| Caring only that the test stays red | Final sample may be a different bug | Clearly identify properties and violation classes |
+| Shrinking every number to 0 | Erases boundary or overflow conditions | Generate via offsets and domain relations |
+| Shrinking IDs independently | Breaks self-approval or same-object links | Use relational roles and factories |
+| Deleting all steps before failure | PAY/APPROVE loses preconditions | Preserve dependencies or report unbuildable fixture |
+| Arbitrarily "repairing" data | Accidentally repairs away the attack scenario | Specify reconstruction rules and verify witnesses |
+| Overly aggressive filtering | Wastes generation time, yields few useful samples | Construct structures satisfying relations by design |
+| Saving only the seed | Hard to reproduce after generators evolve | Save concrete sample as a regression test |
+| Sharing state across replays | Flaky failures | Reset all required context |
+| Treating timeouts as business violations | Wrong root-cause conclusions | Classify inconclusive outcomes |
+| Calling results globally minimal | Overstates reducer capabilities | Report shrink moves and budget |
+| Checking only status | Misses duplicate effects or wrong amounts | Observe snapshots and effects |
+| Assuming shrinking proves security | Overlooks gaps in properties and generators | Combine examples, properties, and tests at the right layers |
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-### Bài tập 1: Hoàn tiền vượt số còn lại
+### Exercise 1: Refund exceeding remaining balance
 
-Dùng generator trong ví dụ, giải thích vì sao quan hệ vượt số còn lại được giữ khi ba thành phần gốc giảm.
+Using the generator in the example, explain why the over-remaining relation holds as all three root components shrink.
 
-Tìm một bộ dữ liệu nhỏ làm lộ lỗi so sánh với tổng đã thu. Sau đó thêm property cho trường hợp hợp lệ để implementation luôn từ chối không thể vượt qua cả bộ kiểm thử.
+Find a small dataset exposing the comparison against total captured amount. Then add a property for valid cases so an always-reject implementation cannot pass the suite.
 
-### Bài tập 2: Thu nhỏ tự phê duyệt
+### Exercise 2: Shrinking self-approval
 
-Thiết kế fixture có actor là người tạo, cùng tenant và có quyền approver. Mô tả phép giản lược định danh vẫn giữ quan hệ này.
+Design a fixture where the actor is the creator, in the same tenant, with approver permission. Describe identifier simplifications that preserve this relationship.
 
-Chỉ ra vì sao giảm role thành người dùng thường hoặc đổi tenant sẽ làm phản ví dụ không còn tập trung vào tự duyệt.
+Explain why downgrading the role to a regular user or switching tenants causes the counterexample to lose focus on self-approval.
 
-### Bài tập 3: Trace gửi thanh toán trùng
+### Exercise 3: Duplicate payment submission trace
 
-Bắt đầu từ trace có submit, approve, hai lần PAY cùng key và nhiều lệnh đọc. Đề xuất thứ tự thử xóa từng nhóm command.
+Start with a trace containing submit, approve, two `PAY` calls with the same key, and many read commands. Propose an order for attempting to delete command groups.
 
-Ghi rõ fixture ban đầu, các tiền điều kiện không được mất và quan sát nào chứng minh có payment intent thứ hai.
+Specify the initial fixture, preconditions that must not be lost, and observations proving a second payment intent occurred.
 
-### Bài tập 4: Quyết định phê duyệt cũ
+### Exercise 4: Stale approval decision
 
-Dựng chuỗi submit, approve, sửa tổng tiền rồi thanh toán theo chính sách yêu cầu duyệt lại. Thu nhỏ tổng tiền và version nhưng giữ việc quyết định cũ không bao phủ dữ liệu mới.
+Build a sequence of submit, approve, edit total amount, then pay under a re-approval policy. Shrink total amounts and versions while preserving that the old decision does not cover the new data.
 
-Phân biệt ứng viên không còn gây lỗi với ứng viên làm phát sinh exception khác.
+Distinguish candidates that stop reproducing the bug from candidates that trigger a different exception.
 
-### Bài tập 5: Thu nhỏ lịch cạnh tranh
+### Exercise 5: Shrinking a concurrent schedule
 
-Mô tả hai yêu cầu cùng đọc version trước khi ghi. Chọn các điểm đồng bộ tối thiểu cần giữ để tái hiện một vi phạm mà bạn xác định.
+Describe two requests reading the same version before writing. Choose the minimal synchronization points that must stay to reproduce a specific violation you define.
 
-Nêu rõ giới hạn của mô hình trong bộ nhớ và điều cần xác nhận với transaction/cơ chế lưu thực tế.
+State the limits of an in-memory model and what must be confirmed with real transactions/storage mechanisms.
 
-## 17. Tiêu chí đánh giá chiến lược shrinking
+## 17. Evaluation criteria for a shrinking strategy
 
-- Mẫu thu nhỏ vẫn thể hiện cùng vi phạm nghiệp vụ cần điều tra.
-- Dữ liệu nền có ý nghĩa, trong khi hành vi lạm dụng không bị lọc bỏ.
-- Những quan hệ bằng nhau, khác nhau, vượt biên và phụ thuộc thời gian được giữ.
-- Trace không mất đối tượng tham chiếu hoặc tiền điều kiện một cách âm thầm.
-- Mỗi ứng viên được replay từ trạng thái sạch và có thể tái hiện.
-- Lỗi khác hoặc timeout được ghi nhận tách biệt với lỗi mục tiêu.
-- Phép đơn giản hóa có thứ tự rõ, không tạo vòng lặp và có ngân sách.
-- Báo cáo giữ được mẫu gốc, mẫu thu nhỏ, expected/actual và phạm vi bảo đảm.
-- Phản ví dụ đã xác nhận được chuyển thành regression test dễ đọc.
-- Các bảo đảm về transaction, idempotency và đồng thời được kiểm tra ở đúng lớp.
+- Shrunk sample still exhibits the same business violation under investigation.
+- Background data is meaningful while abusive behavior is not filtered out.
+- Equality, inequality, boundary-exceeding, and time-dependent relations are preserved.
+- Traces do not silently lose referenced objects or preconditions.
+- Every candidate replays from a clean state and is reproducible.
+- Unrelated errors or timeouts are recorded separately from the target bug.
+- Simplification moves have a clear, cycle-free order and a budget.
+- Reports retain original sample, shrunk sample, expected/actual, and guarantee scope.
+- Confirmed counterexamples are turned into readable regression tests.
+- Transaction, idempotency, and concurrency guarantees are tested at the appropriate layer.
 
-Một chiến lược shrinking tốt giúp nhóm phát triển nhìn thấy quan hệ nghiệp vụ bị phá vỡ trong tình huống ít nhiễu nhất có thể. Giá trị của kết quả nằm ở việc lỗi còn nguyên ý nghĩa, tái hiện được và dẫn đến một kiểm thử hồi quy rõ ràng.
+A good shrinking strategy helps engineering teams see the broken business relationship in the least noisy scenario possible. Its value lies in keeping the bug meaningful, reproducible, and directly translatable into a clear regression test.

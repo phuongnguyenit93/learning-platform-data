@@ -1,71 +1,71 @@
 # Cross service invariant
 
-## 1. Bất biến liên dịch vụ là gì?
+## 1. What is a cross-service invariant?
 
-**Cross service invariant** là quy tắc nghiệp vụ phải luôn được giữ trong một phạm vi xác định, nhưng dữ liệu hoặc hành động liên quan nằm ở nhiều dịch vụ.
+A **cross service invariant** is a business rule that must always hold within a defined scope, even though the relevant data or actions reside across multiple services.
 
-Ví dụ: hệ thống chỉ được cho phép giao một đơn khi có căn cứ thanh toán đúng nội dung được duyệt và có hàng đã được cấp chắc chắn cho đơn đó. Order Service, Payment Service và Inventory Service có thể mỗi nơi đều có transaction đúng, trong khi quy tắc chung vẫn bị phá vỡ.
+For example, the system may only authorize shipment for an order when there is payment evidence matching the approved order content and inventory has been firmly allocated to that order. Order Service, Payment Service, and Inventory Service may each execute locally valid transactions, while the overall rule is still violated.
 
-Trong module bảo mật logic nghiệp vụ, mục tiêu không chỉ là đồng bộ các bảng cho giống nhau. Mục tiêu là ngăn người gọi khai thác khoảng trễ, retry, dữ liệu cũ hoặc đường gọi khác nhau để:
+In the business logic security module, the goal is not merely to keep tables synchronized so they look alike. The goal is to prevent callers from exploiting latency, retries, stale data, or alternative call paths to:
 
-- Nhận hàng khi chưa đáp ứng điều kiện thanh toán.
-- Giữ hoặc tiêu thụ cùng một đơn vị hàng cho nhiều đơn.
-- Trả tiền theo phiên bản giá khác với phiên bản được duyệt.
-- Kích hoạt giao hàng hoặc thu tiền nhiều lần.
-- Dùng kết quả của tenant, đơn hàng hoặc lượt thực thi khác.
-- Hủy, hoàn tiền hoặc giải phóng tài nguyên theo thứ tự không được phép.
+- Receive goods when payment conditions have not been satisfied.
+- Hold or consume the same unit of inventory for multiple orders.
+- Pay according to a different price version than the approved version.
+- Trigger shipment or payment capture multiple times.
+- Use results belonging to another tenant, order, or execution run.
+- Cancel, refund, or release resources in a disallowed order.
 
-Sau bài học, bạn có thể viết một bất biến liên dịch vụ có phạm vi rõ ràng, chỉ ra bên có thẩm quyền với từng dữ kiện, thiết kế giao thức giữ bất biến và kiểm thử các lịch lỗi quan trọng.
+After this lesson, you will be able to write a cross-service invariant with a clear scope, identify the authoritative source for each fact, design a protocol that enforces the invariant, and test critical failure schedules.
 
-## 2. Ví dụ xuyên suốt: chỉ cho giao một đơn đủ điều kiện
+## 2. Running example: only allow shipping an eligible order
 
-### 2.1. Hợp đồng minh họa
+### 2.1. Illustrative contract
 
-Giả sử một đơn có một mặt hàng, một kiện giao và phải thu tiền trước khi cho phép giao:
+Suppose an order has one line item, one shipment parcel, and must be captured before dispatch is authorized:
 
-| Dữ kiện | Giá trị minh họa |
+| Fact | Illustrative value |
 |---|---|
 | Tenant | T-1 |
-| Đơn hàng | O-981 |
-| Phiên bản nội dung được duyệt | 7 |
-| Mặt hàng | SKU-9, số lượng 1 |
-| Tổng tiền được duyệt | 500.000 VND |
+| Order | O-981 |
+| Approved content version | 7 |
+| Item | SKU-9, quantity 1 |
+| Approved total amount | 500,000 VND |
 | Workflow operation | WF-501 |
-| Thế hệ thực thi hiện tại | 3 |
-| Chính sách giao | Thu tiền thành công và có cấp hàng chắc chắn trước khi cấp phép giao |
+| Current execution generation | 3 |
+| Dispatch policy | Payment captured successfully and inventory firmly allocated before granting dispatch authorization |
 
-Thế hệ thực thi, gọi là generation trong bài, phân biệt một lượt điều phối còn hiệu lực với các lượt cũ đã bị thay thế hoặc hủy. Nó không thay thế danh tính đơn hàng hay operation nghiệp vụ.
+The execution generation, referred to as `generation` in this lesson, distinguishes an active orchestration attempt from older attempts that have been superseded or cancelled. It does not replace the order identity or business operation identity.
 
-Đây là hợp đồng cụ thể của ví dụ. Hệ thống cho phép giao khi mới được ủy quyền thanh toán, giao COD hoặc chia nhiều kiện phải có bất biến tương ứng, không dùng nguyên quy tắc trên.
+This is the specific contract for this example. Systems that allow dispatch upon payment authorization only, cash-on-delivery (COD), or split shipments across multiple parcels must define their own corresponding invariants rather than reusing this exact rule unchanged.
 
-### 2.2. Dữ liệu có thẩm quyền nằm ở đâu?
+### 2.2. Where does authoritative data live?
 
-| Dịch vụ | Quyết định hoặc dữ liệu có thẩm quyền | Không tự chứng minh được |
+| Service | Authoritative decision or data | Cannot prove on its own |
 |---|---|---|
-| Order Service | Snapshot được duyệt, trạng thái điều phối, quyết định hủy hoặc cho giao | Tiền đã được nhà cung cấp thu thành công |
-| Inventory Service | Số lượng có thể cấp, reservation và allocation cho từng đơn | Đơn đã thanh toán đủ |
-| Payment Service | Payment operation, số tiền, tiền tệ, kết quả thu tiền được xác nhận | Hàng vẫn được cấp cho đúng đơn |
-| Fulfillment Service | Operation giao hàng và việc chống áp dụng trùng tại đầu ra | Một cờ paid do client gửi là đáng tin |
+| Order Service | Approved snapshot, orchestration state, decision to cancel or grant dispatch | Money has been successfully captured by the provider |
+| Inventory Service | Allocatable quantity, reservation, and allocation per order | The order has been paid in full |
+| Payment Service | Payment operation, amount, currency, confirmed capture result | Inventory is still allocated to the right order |
+| Fulfillment Service | Shipment operation and deduplication of outbound dispatch application | A `paid` flag sent by the client is trustworthy |
 
-Nếu Order Service có cột payment_status, đó thường là bản sao về tiến độ thanh toán. Cần phân biệt bản sao với bằng chứng phát ra từ nguồn có thẩm quyền.
+If Order Service has a `payment_status` column, that is usually a replicated copy of payment progress. You must distinguish a replicated copy from evidence emitted by the authoritative source.
 
-Nếu Payment Service nhận amount từ một request nội bộ, nó vẫn cần biết amount ấy gắn với phê duyệt nào. Việc request đến từ một service được xác thực không tự chứng minh mọi nội dung đều đúng nghiệp vụ.
+If Payment Service receives an `amount` from an internal request, it still needs to know which approval that amount is bound to. The fact that a request comes from an authenticated service does not by itself prove that all payload contents are business-valid.
 
-### 2.3. Viết bất biến theo đúng thời điểm
+### 2.3. Writing the invariant at the right point in time
 
-Với thiết kế minh họa:
+With the illustrative design:
 
 ~~~text
-Khi cấp phép giao lần đầu cho (tenant, order, generation):
+When granting dispatch authorization for the first time for (tenant, order, generation):
 
-1. Snapshot đơn hàng phải là snapshot được duyệt và còn được phép thực thi.
-2. Có xác nhận thu tiền phù hợp với snapshot đó.
-3. Có allocation hàng đã commit, không tự hết hạn trong lúc chờ giao.
-4. Quyết định cho giao không được đồng thời thua một quyết định hủy đã có hiệu lực.
-5. Chỉ tạo một operation giao logic cho đơn theo hợp đồng một kiện.
+1. The order snapshot must be the approved snapshot and still permitted to execute.
+2. There is capture confirmation matching that snapshot.
+3. There is a committed inventory allocation that does not auto-expire while awaiting dispatch.
+4. The decision to dispatch must not simultaneously lose to a cancellation decision already in effect.
+5. Only one logical shipment operation is created for the order under the single-parcel contract.
 ~~~
 
-Có thể viết ngắn:
+Written concisely:
 
 ~~~text
 GrantDispatch(order, generation)
@@ -74,72 +74,72 @@ GrantDispatch(order, generation)
   AND DispatchDecisionIsCurrent(order, generation)
 ~~~
 
-Các bằng chứng phải khớp về tenant, đơn hàng, operation hoặc quan hệ operation được phép, phiên bản, loại hành động, lượng hàng, số tiền và tiền tệ.
+The pieces of evidence must match on tenant, order, operation or permitted operation relationship, version, action type, item quantity, amount, and currency.
 
-Không chỉ kiểm tra ba giá trị boolean ở ba nơi rồi kết luận chúng thuộc cùng một ý định.
+Do not merely check three booleans in three places and conclude they belong to the same intent.
 
-Quy tắc trên xét tại điểm cấp phép giao. Việc khách trả hàng hoặc phát sinh hoàn tiền sau giao là quy trình khác; không diễn giải rằng payment_status phải vĩnh viễn là CAPTURED sau mọi sự kiện tương lai.
+This rule is evaluated at the dispatch authorization point. Customer returns or post-dispatch refunds are separate workflows; do not interpret this as requiring `payment_status` to remain `CAPTURED` forever after all future events.
 
-## 3. Vì sao từng service đúng mà toàn hệ thống vẫn sai?
+## 3. Why can each service be locally correct while the whole system fails?
 
-### 3.1. Hai kết quả đúng nhưng thuộc hai phiên bản
+### 3.1. Two valid results belonging to two different versions
 
-Lịch sau có thể xuất hiện:
-
-~~~text
-Order phiên bản 7: tổng tiền 500.000 VND.
-Payment thu thành công theo phiên bản 7.
-Order bị sửa thành phiên bản 8: thêm hàng, tổng tiền 800.000 VND.
-Inventory cấp đủ hàng theo phiên bản 8.
-Order chỉ kiểm tra "payment success" và "inventory success".
-Fulfillment giao toàn bộ nội dung phiên bản 8.
-~~~
-
-Payment Service không thu sai command của nó. Inventory Service không cấp sai command của nó. Sai ở quan hệ giữa các command và nội dung đơn được phép giao.
-
-Cần gắn dữ kiện với một snapshot nghiệp vụ xác định. Nếu thay đổi nội dung sau phê duyệt, phải có quy tắc duyệt lại hoặc một workflow điều chỉnh được phép.
-
-### 3.2. “Có hàng” không phải một cam kết giữ hàng
-
-Một câu GET trả available = 1 không giữ đơn vị hàng đó cho người gọi.
+The following schedule can occur:
 
 ~~~text
-Order A đọc available = 1.
-Order B đọc available = 1.
-Cả hai đều quyết định có thể giao.
+Order version 7: total amount 500,000 VND.
+Payment captures successfully for version 7.
+Order is modified to version 8: items added, total amount 800,000 VND.
+Inventory allocates enough stock for version 8.
+Order only checks "payment success" and "inventory success".
+Fulfillment ships the entire contents of version 8.
 ~~~
 
-Dịch vụ tồn kho phải tự phân xử việc cấp tài nguyên bằng một thao tác có thẩm quyền. Không để nhiều bên dùng cùng một giá trị đọc để độc lập tiêu thụ một tài nguyên.
+Payment Service did not mis-capture its command. Inventory Service did not mis-allocate its command. The failure lies in the relationship between the commands and the order content permitted to ship.
 
-### 3.3. Thành công cũ đến sau quyết định hủy
+Facts must be bound to a specific business snapshot. If content changes after approval, there must be a re-approval rule or an authorized adjustment workflow.
+
+### 3.2. "In stock" is not a commitment to hold inventory
+
+A GET request returning `available = 1` does not reserve that unit of stock for the caller.
 
 ~~~text
-Generation 2 đang chờ thanh toán.
-Workflow bị hủy hoặc thay thế bằng generation 3.
-Event PaymentCaptured của generation 2 đến trễ.
-Handler chỉ nhìn tên event và đổi đơn hiện tại sang "ready".
+Order A reads available = 1.
+Order B reads available = 1.
+Both decide inventory is available to ship.
 ~~~
 
-Event có thể là dữ kiện lịch sử thật nhưng không còn đủ quyền làm tiến triển workflow hiện tại.
+The inventory service must arbitrate resource allocation itself using an authoritative operation. Do not let multiple parties use the same read value to independently consume a resource.
 
-Không xóa dữ kiện thu tiền thật chỉ vì event cũ. Cần lưu hoặc chuyển nó sang nhánh đối soát, đồng thời ngăn nó kích hoạt giao hàng sai generation.
+### 3.3. Stale success arriving after a cancellation decision
 
-### 3.4. Timeout bị hiểu thành thất bại chắc chắn
+~~~text
+Generation 2 is awaiting payment.
+Workflow is cancelled or superseded by generation 3.
+PaymentCaptured event from generation 2 arrives late.
+Handler only checks the event name and transitions the current order to "ready".
+~~~
 
-Payment Service đã thu tiền, nhưng Order Service không nhận được phản hồi. Nếu Order Service:
+The event may be a true historical fact while no longer having authority to advance the current workflow.
 
-1. Coi timeout là chưa thu.
-2. Tạo payment operation mới.
-3. Giải phóng hàng cũ và cho khách thử lại.
+Do not delete true capture records just because an event is stale. Persist or route it to a reconciliation branch, while preventing it from triggering shipment for the wrong generation.
 
-thì có thể thu thêm lần nữa hoặc mất liên kết giữa tiền đã thu và tài nguyên của đơn.
+### 3.4. Timeout interpreted as confirmed failure
 
-Timeout chỉ mô tả việc chưa quan sát được kết quả. Phải có trạng thái chưa rõ và đường phục hồi bằng danh tính operation ổn định.
+Payment Service captured the funds, but Order Service did not receive the response. If Order Service:
 
-### 3.5. Transaction cục bộ không truyền qua HTTP
+1. Treats the timeout as not captured.
+2. Creates a new payment operation.
+3. Releases the old inventory and lets the customer retry.
+
+then it may capture a second time or lose the link between the captured funds and the order's resources.
+
+A timeout only describes that the outcome has not yet been observed. There must be an unknown state and a recovery path using a stable operation identity.
+
+### 3.5. Local transactions do not propagate over HTTP
 
 ~~~java
-// Cách hiểu sai: annotation không tự bao trùm hai database từ xa.
+// Misconception: the annotation does not automatically span two remote databases.
 @Transactional
 public void confirmOrder(Order order) {
     inventoryClient.allocate(order);
@@ -148,150 +148,150 @@ public void confirmOrder(Order order) {
 }
 ~~~
 
-Rollback database của Order Service không tự hủy allocation hoặc khoản thu đã commit ở dịch vụ khác. Không gọi đó là một giao dịch nguyên tử toàn hệ thống nếu không có giao thức và tài nguyên thực sự tham gia cơ chế như vậy.
+Rolling back the Order Service database does not automatically undo an allocation or capture committed in other services. Do not call that a system-wide atomic transaction unless there is a protocol and resources that genuinely participate in such a mechanism.
 
-## 4. Phân biệt bất biến an toàn với độ trễ đồng bộ
+## 4. Distinguishing safety invariants from synchronization lag
 
-Có những khác biệt tạm thời chấp nhận được:
-
-~~~text
-Payment đã ghi CAPTURED.
-Event chưa tới Order.
-Order vẫn hiển thị PAYMENT_PENDING.
-~~~
-
-Nếu đơn chưa được phép giao, đây có thể là độ trễ của bản sao trạng thái, cần được theo dõi và xử lý để workflow tiến triển.
-
-Có những khác biệt không thể chấp nhận:
+Some temporary differences are acceptable:
 
 ~~~text
-Fulfillment đã cho giao.
-Chưa có căn cứ thu tiền theo hợp đồng.
-Hoặc allocation dùng để cho giao đã hết hiệu lực.
+Payment has recorded CAPTURED.
+The event has not yet reached Order.
+Order still displays PAYMENT_PENDING.
 ~~~
 
-Đồng bộ dữ liệu sau đó không thu hồi được một kiện hàng đã rời kho.
+As long as the order has not been authorized for dispatch, this may be state-replica lag that needs to be monitored and processed so the workflow can advance.
 
-Phân biệt hai mục tiêu:
+Some differences are unacceptable:
 
-| Mục tiêu | Câu hỏi |
+~~~text
+Fulfillment has authorized shipment.
+There is no capture evidence per the contract.
+Or the allocation used to authorize dispatch has already expired.
+~~~
+
+Syncing data afterward cannot pull back a parcel that has already left the warehouse.
+
+Distinguish two goals:
+
+| Goal | Question |
 |---|---|
-| Safety | Có bao giờ chấp nhận hành động bị cấm, như giao sai điều kiện hoặc thu trùng? |
-| Liveness | Khi đủ điều kiện và hạ tầng phục hồi, workflow có tiến tới kết quả hoặc được đưa ra xử lý rõ ràng không? |
+| Safety | Is a prohibited action ever accepted, such as shipping without meeting conditions or capturing twice? |
+| Liveness | When conditions are met and infrastructure recovers, does the workflow progress to an outcome or get surfaced clearly for handling? |
 
-Eventual consistency không cho phép bỏ qua safety tại bước có tác dụng không thể đảo ngược dễ dàng. Nó cũng không tự bảo đảm mọi workflow sẽ hoàn tất trong một thời hạn cố định khi mạng hoặc participant lỗi kéo dài.
+Eventual consistency does not permit bypassing safety at steps with effects that cannot be easily reversed. Nor does it guarantee that every workflow will finish within a fixed deadline when network or participant failures persist.
 
-Khi thiếu căn cứ có thẩm quyền, hệ thống có thể giữ PENDING hoặc RECONCILIATION_REQUIRED thay vì suy đoán thành công. Đổi lại, phải có cách khôi phục tiến độ và xử lý tài nguyên đang giữ.
+When authoritative evidence is missing, the system can remain in `PENDING` or `RECONCILIATION_REQUIRED` instead of guessing success. In return, there must be a way to restore progress and handle held resources.
 
-## 5. Đặt chủ sở hữu cho bất biến và thiết kế cam kết
+## 5. Assigning invariant ownership and designing commitments
 
-### 5.1. Mỗi tài nguyên cần một bên phân xử rõ ràng
+### 5.1. Every resource needs a clear arbiter
 
-Inventory Service quyết định ai được cấp cùng một đơn vị hàng. Payment Service quyết định cách nhận diện và theo dõi một lần thu. Order Service sở hữu quyết định giữa hủy và cho giao của đơn trong ví dụ.
+Inventory Service decides who is allocated the same unit of stock. Payment Service decides how a capture is identified and tracked. Order Service owns the decision between cancelling and authorizing dispatch for the order in this example.
 
-“Có một owner” không bắt buộc chỉ có một process. Owner có thể được triển khai bằng nhiều replica, nhưng các replica phải cùng tuân thủ một nguồn trạng thái và cơ chế phân xử đúng.
+"Having one owner" does not require running a single process. An owner can be deployed as multiple replicas, provided the replicas adhere to a single source of state and a proper arbitration mechanism.
 
-Nếu mọi service tự quyết định “đơn đủ điều kiện” từ cache riêng, không có một nơi đảm bảo hai quyết định mâu thuẫn bị loại trừ.
+If every service independently decides "the order is eligible" from its own cache, there is no single place ensuring conflicting decisions are mutually exclusive.
 
-### 5.2. Reservation và commitment có hợp đồng khác nhau
+### 5.2. Reservation and commitment have different contracts
 
-Một reservation có lease có thể hết hạn. Nó phù hợp cho giữ hàng tạm thời, nhưng không thể dùng như một cam kết còn hiệu lực vô thời hạn.
+A reservation has a lease that can expire. It is suitable for temporarily holding stock, but cannot be treated as an indefinitely valid commitment.
 
-Trong giao thức minh họa:
+In the illustrative protocol:
 
 ~~~text
 RESERVED:
-  Giữ hàng tạm thời, có chính sách hết hạn.
+  Temporary hold on inventory, subject to an expiration policy.
 
 COMMITTED:
-  Hàng đã được cấp chắc chắn cho snapshot và generation.
-  Không tự hết hạn trong khi chờ quyết định giao.
-  Chỉ giải phóng qua thao tác được phép bởi giao thức hủy.
+  Inventory firmly allocated to a snapshot and generation.
+  Does not auto-expire while awaiting the dispatch decision.
+  Only released through an operation permitted by the cancellation protocol.
 
 RELEASED:
-  Không còn được dùng làm căn cứ cho giao hàng.
+  Can no longer be used as evidence for shipment.
 ~~~
 
-Inventory phải tự kiểm tra transition RESERVED -> COMMITTED, bao gồm reservation còn hợp lệ và đủ số lượng. Không chỉ để Order đặt một cờ committed trên bản sao của nó.
+Inventory itself must verify the `RESERVED -> COMMITTED` transition, including checking that the reservation is still valid and sufficient quantity exists. Do not simply let Order set a `committed` flag on its own copy.
 
-Giữ commitment lâu tạo chi phí tài nguyên. Cần reconciliation và chính sách xử lý workflow mắc kẹt, thay vì âm thầm hết hạn nó trong khi một quyết định giao hợp lệ vẫn có thể được thực thi.
+Holding commitments for a long time incurs resource cost. Reconciliation and policies for handling stuck workflows are needed, rather than silently expiring commitments while a valid dispatch decision could still execute.
 
-### 5.3. Bằng chứng phải còn dùng được tại điểm quyết định
+### 5.3. Evidence must still be usable at the decision point
 
-Hai lần GET “thanh toán tốt” và “reservation còn hạn” không tạo một snapshot nguyên tử qua hai service. Trạng thái có thể đổi giữa lúc đọc và lúc dùng.
+Two GET requests returning "payment good" and "reservation still valid" do not form an atomic snapshot across two services. State can change between the read and the use.
 
-Để đưa ra quyết định an toàn, cần một trong những thiết kế phù hợp:
+To make a safe decision, one of the following appropriate designs is needed:
 
-- Dùng các cam kết bền vững với quy tắc không bị thu hồi tùy ý.
-- Đưa phần quyết định bắt buộc nguyên tử về cùng một authority hoặc transaction boundary.
-- Dùng giao thức phối hợp có khả năng loại trừ các quyết định xung đột.
-- Dùng distributed transaction khi mọi participant và tài nguyên thực sự hỗ trợ, với giới hạn vận hành được chấp nhận.
+- Use durable commitments with rules prohibiting arbitrary revocation.
+- Co-locate the parts of the decision that must be atomic under the same authority or transaction boundary.
+- Use a coordination protocol capable of mutually excluding conflicting decisions.
+- Use distributed transactions when all participants and resources genuinely support them, within acceptable operational limits.
 
-Không có một phép đọc thông thường nào tự biến dữ liệu có thể bị thu hồi thành cam kết không thể thay đổi.
+No ordinary read by itself turns revocable data into an immutable commitment.
 
-## 6. Thiết kế một giao thức điều phối có thể kiểm tra
+## 6. Designing a testable orchestration protocol
 
-Thiết kế dưới đây dùng Order Service làm orchestrator. Đây là một giao thức minh họa cần được triển khai và kiểm thử ở từng participant, không phải bảo đảm có được chỉ bằng cách thêm một service điều phối.
+The design below uses Order Service as the orchestrator. This is an illustrative protocol that must be implemented and tested at each participant, not a guarantee obtained merely by adding an orchestrator service.
 
-### 6.1. Cố định snapshot trước khi tiêu thụ tài nguyên
+### 6.1. Fix the snapshot before consuming resources
 
-Order lưu snapshot bất biến gồm:
+Order stores an immutable snapshot containing:
 
 ~~~text
 tenant
 order
 approved_snapshot_id
 approved_version
-các dòng hàng và số lượng
-tổng tiền và tiền tệ
-tham chiếu địa chỉ giao đã được cho phép
-các điều kiện phê duyệt liên quan
+line items and quantities
+total amount and currency
+approved shipping address reference
+relevant approval conditions
 ~~~
 
-Các command đến Inventory và Payment cùng gắn với snapshot này.
+Commands sent to Inventory and Payment are bound to this same snapshot.
 
-Nếu thay đổi một trường làm thay đổi ý nghĩa phê duyệt, cần tạo snapshot hoặc quy trình điều chỉnh mới. Không sửa âm thầm snapshot cũ rồi tiếp tục dùng bằng chứng của nó.
+If a field changes in a way that alters the approval meaning, a new snapshot or adjustment workflow must be created. Do not silently mutate the old snapshot and keep using its evidence.
 
-### 6.2. Mỗi participant xác nhận bằng transaction cục bộ
+### 6.2. Each participant confirms via a local transaction
 
-Inventory tiếp nhận yêu cầu giữ hàng bằng định danh nghiệp vụ ổn định, phân xử số lượng và lưu reservation.
+Inventory accepts the stock-hold request using a stable business identifier, arbitrates the quantity, and persists the reservation.
 
-Sau đó, Inventory chuyển reservation hợp lệ thành COMMITTED và phát bằng chứng allocation tương ứng. Chuyển trạng thái và lưu ý định phát event phải nằm trong cùng transaction cục bộ.
+Next, Inventory transitions a valid reservation to `COMMITTED` and emits corresponding allocation evidence. The state transition and the intent to publish the event must reside in the same local transaction.
 
-Trong luồng minh họa, sau khi có commitment hàng, orchestrator mới yêu cầu thu tiền. Lựa chọn này có thể giữ hàng lâu nếu thanh toán bị chậm; phần phục hồi phải xử lý rõ chi phí đó.
+In the illustrative flow, only after obtaining the inventory commitment does the orchestrator request payment capture. This choice can hold inventory longer if payment is slow; recovery logic must explicitly manage that cost.
 
-Payment thực hiện hoặc đối soát một payment operation ổn định. Nó chỉ phát sự kiện thu tiền thành công khi có căn cứ theo giao thức thanh toán, không khi mới gửi request đi.
+Payment executes or reconciles a stable payment operation. It emits a capture-success event only when grounded in the payment protocol, not merely upon sending the outbound request.
 
-Nếu Payment trả kết quả từ một read model chưa có thẩm quyền hoặc mới chỉ AUTHORIZED, đó chưa phải bằng chứng CAPTURED theo hợp đồng giao hàng của bài.
+If Payment returns a result from a non-authoritative read model or is only `AUTHORIZED`, that is not `CAPTURED` evidence under this lesson's dispatch contract.
 
-### 6.3. Lưu bằng chứng, không chỉ nhận callback rồi đổi cờ
+### 6.3. Store evidence, do not just receive a callback and flip a flag
 
-Orchestrator xác minh nguồn phát và quan hệ của từng bằng chứng với workflow:
+The orchestrator verifies the origin and relationship of each piece of evidence to the workflow:
 
-- Đúng tenant và đơn.
-- Đúng snapshot được duyệt.
-- Đúng payment operation hoặc inventory allocation dự kiến.
-- Đúng generation đối với tiến trình điều phối hiện tại.
-- Đúng số tiền, tiền tệ, dòng hàng và số lượng.
-- Đúng loại kết quả và transition được phép.
+- Correct tenant and order.
+- Correct approved snapshot.
+- Correct expected payment operation or inventory allocation.
+- Correct generation for the current orchestration run.
+- Correct amount, currency, line items, and quantities.
+- Correct result type and permitted transition.
 
-Sau đó lưu dữ kiện và tiến độ bằng transaction của Order.
+It then persists the facts and progress in an Order transaction.
 
-Chỉ khi đủ điều kiện mới chuyển sang READY_TO_DISPATCH.
+Only when all conditions are met does it transition to `READY_TO_DISPATCH`.
 
-### 6.4. Phân xử giữa hủy và cấp phép giao
+### 6.4. Arbitrating between cancellation and dispatch authorization
 
-Tại Order Service, hai quyết định phải loại trừ nhau:
+At Order Service, the two decisions must be mutually exclusive:
 
 ~~~text
 READY_TO_DISPATCH -> DISPATCH_COMMITTED
 
-PREPARING hoặc READY_TO_DISPATCH -> CANCEL_COMMITTED
+PREPARING or READY_TO_DISPATCH -> CANCEL_COMMITTED
 ~~~
 
-Chúng phải tranh chấp trên cùng một trạng thái có thẩm quyền bằng khóa, version hoặc conditional update thích hợp.
+They must contend over the same authoritative state using appropriate locking, versioning, or conditional updates.
 
-Ví dụ rút gọn cho nhánh giao:
+Simplified example for the dispatch branch:
 
 ~~~sql
 UPDATE order_workflow
@@ -309,31 +309,31 @@ WHERE tenant_id = :tenant_id
   AND inventory_commitment_id IS NOT NULL;
 ~~~
 
-Trong cùng transaction, tạo dispatch operation và outbox command gắn với quyết định này. Chỉ số dòng cập nhật bằng 1 mới cho phép nhánh đó tiếp tục.
+In the same transaction, create the dispatch operation and outbox command tied to this decision. Only when the updated row count equals 1 may that branch proceed.
 
-Các cột bằng chứng trong câu SQL phải được ghi bởi handler đã xác minh dữ liệu có thẩm quyền. Một ID hoặc snapshot_id do client tự khai không tự trở thành bằng chứng vì xuất hiện trong WHERE.
+The evidence columns in the SQL statement must be written by handlers that have verified authoritative data. A client-asserted ID or `snapshot_id` does not become evidence merely by appearing in the `WHERE` clause.
 
-Câu SQL cũng không tự làm cho commitment từ xa còn hiệu lực. Bảo đảm đó đến từ giao thức: allocation COMMITTED không tự hết hạn, và việc giải phóng phải đi qua nhánh hủy được phép.
+Nor does the SQL statement by itself keep remote commitments valid. That guarantee comes from the protocol: a `COMMITTED` allocation does not auto-expire, and releasing it must go through a permitted cancellation branch.
 
-Nếu CANCEL_COMMITTED thắng, không tạo permit giao. Nếu DISPATCH_COMMITTED thắng, nhánh hủy trước giao không được giải phóng hàng hoặc hoàn tiền như thể chưa có quyết định giao. Yêu cầu thay đổi sau mốc này phải theo một quy trình được thiết kế riêng.
+If `CANCEL_COMMITTED` wins, no dispatch permit is created. If `DISPATCH_COMMITTED` wins, the pre-dispatch cancellation branch must not release inventory or refund money as if no dispatch decision existed. Change requests after this point must follow a separately designed workflow.
 
-### 6.5. Fulfillment chỉ nhận quyết định giao có thẩm quyền
+### 6.5. Fulfillment only accepts authoritative dispatch decisions
 
-Fulfillment không tự suy luận quyền giao từ một event thanh toán đơn lẻ. Nó nhận command giao gắn với dispatch operation đã được Order commit.
+Fulfillment does not infer permission to ship from an isolated payment event. It receives a dispatch command bound to a dispatch operation committed by Order.
 
-Tại Fulfillment:
+At Fulfillment:
 
-1. Xác minh nguồn và phạm vi lệnh.
-2. Kiểm tra tenant, order, snapshot và dispatch operation.
-3. Nhận diện lệnh lặp.
-4. Tạo một operation giao logic trong transaction cục bộ.
-5. Lưu công việc cần gửi xuống hệ thống kho hoặc vận chuyển.
+1. Verify command origin and scope.
+2. Check tenant, order, snapshot, and dispatch operation.
+3. Detect duplicate commands.
+4. Create one logical shipment operation in a local transaction.
+5. Persist the work to be sent to the warehouse or carrier system.
 
-Với hợp đồng một kiện, ràng buộc chống tạo operation giao thứ hai phải bao phủ đơn hàng, không chỉ generation. Đổi generation không được làm một đơn đã giao trở thành đơn chưa giao.
+Under the single-parcel contract, the constraint preventing creation of a second shipment operation must cover the order, not just the generation. Changing generation must not turn an already-shipped order into an unshipped order.
 
-Nếu hệ thống kho bên ngoài có thể nhận lệnh lặp, nó cũng cần hợp đồng idempotency hoặc cách đối soát theo định danh giao ổn định. Chỉ chống trùng trong database của Fulfillment chưa chứng minh rằng không thể gửi hai kiện ngoài thực tế.
+If an external warehouse system can receive duplicate commands, it also needs an idempotency contract or reconciliation by stable shipment identifier. Deduplicating solely inside Fulfillment's database does not prove two parcels cannot be dispatched in the physical world.
 
-### 6.6. Luồng thành công
+### 6.6. Success flow
 
 ~~~mermaid
 sequenceDiagram
@@ -341,98 +341,98 @@ sequenceDiagram
     participant I as Inventory
     participant P as Payment
     participant F as Fulfillment
-    O->>I: Reserve và commit hàng cho snapshot 7
-    I-->>O: InventoryCommitted với allocation ID
-    O->>P: Capture theo snapshot 7, payment operation ổn định
-    P-->>O: PaymentCaptured với số tiền và tiền tệ
-    Note over O: Xác minh bằng chứng cùng workflow và snapshot
-    O->>O: Phân xử hủy hoặc giao bằng transaction
-    O->>O: Commit DISPATCH_COMMITTED và outbox
-    O->>F: Dispatch command cho dispatch operation
-    F->>F: Nhận lặp an toàn, tạo operation giao một lần
+    O->>I: Reserve and commit stock for snapshot 7
+    I-->>O: InventoryCommitted with allocation ID
+    O->>P: Capture for snapshot 7, stable payment operation
+    P-->>O: PaymentCaptured with amount and currency
+    Note over O: Verify evidence matches workflow and snapshot
+    O->>O: Arbitrate cancel vs dispatch in transaction
+    O->>O: Commit DISPATCH_COMMITTED and outbox
+    O->>F: Dispatch command for dispatch operation
+    F->>F: Handle duplicates safely, create shipment operation once
 ~~~
 
-Các mũi tên là quan hệ nghiệp vụ; việc giao có thể qua broker và có thể lặp. Không giả định mỗi mũi tên là một lần truyền thành công duy nhất.
+The arrows represent business relationships; delivery may go through a broker and may be duplicated. Do not assume each arrow is a single successful delivery.
 
-## 7. Outbox, inbox và idempotency bảo vệ từng ranh giới
+## 7. Outbox, inbox, and idempotency protecting each boundary
 
-### 7.1. Outbox giải quyết việc ghi dữ liệu rồi phát event
+### 7.1. Outbox solves persisting data and publishing events
 
-Mẫu outbox lưu thay đổi nghiệp vụ và ý định phát event trong cùng transaction của một service. Tài liệu [Transactional outbox của AWS](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) mô tả vấn đề dual write và nhu cầu xử lý message trùng ở phía nhận.
+The outbox pattern stores business state changes and the intent to publish an event within the same transaction of a service. AWS documentation on [Transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) describes the dual-write problem and the need for duplicate-message handling on the receiving side.
 
-Ví dụ tại Inventory:
+Example at Inventory:
 
 ~~~text
 BEGIN
-  Nhận diện command hoặc allocation intent đã có.
-  Kiểm tra quyền và các điều kiện cấp hàng.
-  Chuyển reservation hợp lệ sang COMMITTED.
-  Lưu bằng chứng allocation gắn snapshot.
-  Ghi outbox InventoryCommitted.
+  Identify existing command or allocation intent.
+  Verify authorization and allocation preconditions.
+  Transition valid reservation to COMMITTED.
+  Store allocation evidence bound to snapshot.
+  Write InventoryCommitted outbox record.
 COMMIT
 ~~~
 
-Nếu commit thành công rồi process chết trước khi publish, relay còn dữ liệu để gửi lại. Nếu transaction rollback, không được phát bằng chứng thành công tương ứng.
+If the commit succeeds and the process crashes before publishing, the relay still has the data to resend. If the transaction rolls back, no corresponding success evidence may be emitted.
 
-Outbox không tạo một transaction nguyên tử bao trùm Order, Payment và Inventory. Nó bảo vệ quan hệ giữa dữ liệu cục bộ với công việc phát thông điệp của service đó.
+An outbox does not create an atomic transaction spanning Order, Payment, and Inventory. It protects the relationship between a service's local data and its outbound messaging work.
 
-### 7.2. Inbox phối hợp việc nhận với áp dụng dữ kiện
+### 7.2. Inbox coordinates receiving with applying facts
 
-Ở service nhận:
+At the receiving service:
 
 ~~~text
-Xác minh nguồn và kiểm tra cấu trúc message.
+Verify source and validate message structure.
 
 BEGIN
-  Claim danh tính message bằng ràng buộc duy nhất.
-  Nếu đã xử lý, trả kết quả hoặc kết thúc theo hợp đồng.
+  Claim message identity via unique constraint.
+  If already processed, return result or finish per contract.
 
-  Kiểm tra quan hệ với workflow và snapshot.
-  Áp dụng transition hợp lệ hoặc lưu vào nhánh đối soát.
-  Ghi các outbox command tiếp theo nếu cần.
-  Hoàn thiện dấu đã xử lý.
+  Check relationship to workflow and snapshot.
+  Apply valid transition or store in reconciliation branch.
+  Write subsequent outbox commands if needed.
+  Finalize processed marker.
 COMMIT
 
-ACK sau khi hoàn tất bước xử lý được phép.
+ACK after completing permitted processing steps.
 ~~~
 
-Nếu chỉ ACK trước rồi mới ghi dữ liệu, có thể mất công việc. Nếu ghi dữ liệu rồi chết trước ACK, message có thể được giao lại; local transaction và ràng buộc chống trùng phải xử lý được trường hợp đó.
+If you ACK first and write data afterward, work can be lost. If you write data and crash before ACK, the message may be redelivered; the local transaction and deduplication constraints must handle that case.
 
-Message sai tenant, nguồn không hợp lệ hoặc payload mâu thuẫn không được ACK như thành công nghiệp vụ. Có thể cách ly hoặc từ chối theo chính sách xử lý message lỗi.
+Messages with the wrong tenant, invalid source, or conflicting payload must not be ACKed as business success. They can be quarantined or rejected according to the malformed-message policy.
 
-### 7.3. Chống trùng message chưa đủ cho chống trùng nghiệp vụ
+### 7.3. Message deduplication is not enough for business deduplication
 
-Một command được gửi lại với event ID mới vẫn có thể cùng một ý định.
+A command resent with a new event ID can still represent the same intent.
 
-Cần phân biệt:
+Distinguish:
 
 ~~~text
 Message identity:
-  (source, event_id) trong phạm vi hệ thống đã quy định.
+  (source, event_id) within the defined system scope.
 
 Business identity:
-  tenant + order/intent + loại hành động hoặc operation ổn định.
+  tenant + order/intent + action type or stable operation.
 ~~~
 
-Ví dụ hai message ID khác nhau cùng yêu cầu capture cho PAY-501 không được tạo hai payment operation độc lập.
+For example, two different message IDs both requesting capture for `PAY-501` must not create two independent payment operations.
 
-Bài viết [Making retries safe with idempotent APIs của Amazon Builders’ Library](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/) giải thích vai trò của định danh yêu cầu do caller cung cấp, việc ràng buộc ý định và xử lý yêu cầu đến trễ. Khi áp dụng, mỗi API vẫn cần một scope và hợp đồng nội dung cụ thể.
+The Amazon Builders' Library article [Making retries safe with idempotent APIs](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/) explains the role of caller-provided request identifiers, intent binding, and handling late requests. When applied, each API still needs an explicit scope and payload contract.
 
-Không đổi định danh payment operation cho mỗi lần retry. Cũng không tự coi một generation mới là quyền thu tiền thêm khi kết quả của generation cũ chưa rõ.
+Do not change the payment operation identifier on each retry. Nor should you treat a new generation as permission to capture additional funds while the outcome of an older generation is unknown.
 
-### 7.4. Broker không tự đảm bảo tác dụng bên ngoài xảy ra một lần
+### 7.4. Brokers do not guarantee external side effects happen once
 
-Tài liệu [Message Delivery Semantics của Apache Kafka](https://kafka.apache.org/44/design/design/#message-delivery-semantics) phân biệt phạm vi xử lý trong Kafka với việc ghi sang hệ thống đích khác, nơi cần sự phối hợp của đích.
+The Apache Kafka documentation on [Message Delivery Semantics](https://kafka.apache.org/44/design/design/#message-delivery-semantics) distinguishes processing scope within Kafka from writing to another target system, where cooperation from the target is required.
 
-Vì vậy, một tùy chọn “exactly once” của broker hoặc stream processor không tự bao trùm việc thu tiền, cập nhật một database độc lập hay gửi một kiện hàng.
+Therefore, an "exactly once" option in a broker or stream processor does not automatically cover charging money, updating an independent database, or dispatching a parcel.
 
-Cần nêu rõ điểm nào có transaction, điểm nào có dedupe và điểm nào phải đối soát khi chưa rõ kết quả.
+You must explicitly state where transactions exist, where deduplication exists, and where reconciliation is required when outcomes are unknown.
 
-## 8. Event cũ, sai thứ tự và worker còn sống sau lease
+## 8. Stale events, out-of-order events, and workers alive past lease expiry
 
-### 8.1. Envelope phải chứa đủ quan hệ nghiệp vụ
+### 8.1. Envelopes must carry sufficient business relationships
 
-Một event thanh toán minh họa:
+An illustrative payment event:
 
 ~~~json
 {
@@ -452,314 +452,314 @@ Một event thanh toán minh họa:
 }
 ~~~
 
-Trường source trong JSON chỉ là dữ liệu. Tính xác thực của nguồn phải đến từ kênh, danh tính publisher, chữ ký hoặc cơ chế bảo vệ được triển khai.
+The `source` field in JSON is only data. Source authenticity must come from the channel, publisher identity, signature, or deployed protection mechanism.
 
-Tương tự, một snapshot ID cần liên kết được với dữ liệu được duyệt có thẩm quyền; không chỉ là chuỗi trùng nhau giữa hai request do client kiểm soát.
+Similarly, a snapshot ID must link back to authoritative approved data; it cannot merely be a matching string across two client-controlled requests.
 
-### 8.2. Version không tự tạo thứ tự toàn hệ thống
+### 8.2. Versions do not create a global system-wide ordering
 
-aggregateVersion = 12 của Inventory không lớn hơn theo nghĩa nghiệp vụ so với aggregateVersion = 4 của Payment. Chúng thuộc hai đối tượng hoặc luồng khác nhau.
+Inventory's `aggregateVersion = 12` is not business-wise greater than Payment's `aggregateVersion = 4`. They belong to two different entities or streams.
 
-Nên theo dõi tiến độ từng nguồn và quan hệ phụ thuộc cần thiết. Không dùng timestamp lớn nhất hoặc một biến lastVersion chung cho mọi service để quyết định tất cả event mới hay cũ.
+Track progress per source and required dependencies. Do not use the largest timestamp or a shared `lastVersion` variable across all services to decide whether any event is new or old.
 
-Nếu thấy khoảng trống version trong một luồng cần đủ dữ kiện, có thể phải đợi, backfill hoặc tra cứu nguồn có thẩm quyền. Không mặc định bỏ qua mọi event có số nhỏ hơn mà không xét loại dữ kiện.
+If a version gap is observed in a stream where all facts are required, you may need to wait, backfill, or query the authoritative source. Do not blindly discard every event with a smaller number without considering the fact type.
 
-### 8.3. Event cũ có thể không được tiến triển nhưng vẫn phải được đối soát
+### 8.3. Stale events may not advance workflows yet still require reconciliation
 
-Một PaymentCaptured của generation đã hủy không được làm sống lại workflow hiện tại.
+A `PaymentCaptured` from a cancelled generation must not revive the current workflow.
 
-Nhưng khoản thu đó vẫn có thể thật. Handler phải bảo toàn bằng chứng và đưa vào quy trình đối soát hoặc hoàn tiền thích hợp, không đơn giản vứt bỏ toàn bộ event như thể tiền chưa từng được thu.
+However, that capture may still be real. The handler must preserve the evidence and route it to the appropriate reconciliation or refund workflow, rather than simply dropping the entire event as if money had never been collected.
 
-Tách hai quyết định:
+Separate two decisions:
 
 ~~~text
-Có ghi nhận dữ kiện lịch sử này không?
-Dữ kiện này có được phép làm tiến triển workflow hiện tại không?
+Should this historical fact be recorded?
+Is this fact permitted to advance the current workflow?
 ~~~
 
-Hai câu hỏi có thể có hai câu trả lời khác nhau.
+The two questions can have two different answers.
 
-### 8.4. Lease hết hạn không chứng minh worker cũ đã dừng
+### 8.4. An expired lease does not prove the old worker has stopped
 
-Một worker giữ lease rồi bị pause. Worker mới nhận quyền làm việc. Worker cũ tỉnh lại và tiếp tục ghi hoặc gửi lệnh cũ.
+A worker holds a lease and gets paused. A new worker acquires ownership. The old worker wakes up and continues writing or sending stale commands.
 
-Fencing token có thể giúp bên quản lý tài nguyên từ chối quyền ghi lỗi thời. Phân tích gốc của Martin Kleppmann về [distributed locking và fencing](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html) nhấn mạnh rằng phía tài nguyên phải thực sự kiểm tra token.
+Fencing tokens can help resource managers reject stale write authority. Martin Kleppmann's original analysis on [distributed locking and fencing](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html) emphasizes that the resource side must actually check the token.
 
-Generation hoặc fencing token cần được authority kiểm tra nguyên tử với thao tác được bảo vệ. Chỉ thêm số generation vào log hoặc payload mà nơi nhận không kiểm tra thì không ngăn được gì.
+The generation or fencing token must be checked by the authority atomically with the protected operation. Simply adding a generation number to logs or payloads without the receiver checking it prevents nothing.
 
-Token lớn hơn cũng không thay thế quyền nghiệp vụ: worker có generation mới vẫn không được thu tiền sai snapshot hoặc giao một đơn đã hoàn tất trước đó.
+Nor does a higher token replace business authorization: a worker with a new generation still cannot capture against the wrong snapshot or ship an already-completed order.
 
-## 9. Saga và bù trừ phải giữ đúng ý nghĩa nghiệp vụ
+## 9. Sagas and compensation must preserve business meaning
 
-Saga điều phối các transaction cục bộ và các bước phục hồi tương ứng. Tài liệu [Saga orchestration của AWS](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/saga-orchestration.html) nêu các vấn đề về idempotency, dữ liệu cũ và việc saga không tự cung cấp isolation như một transaction đơn.
+Sagas coordinate local transactions and corresponding recovery steps. AWS documentation on [Saga orchestration](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/saga-orchestration.html) highlights issues with idempotency, stale data, and the fact that sagas do not automatically provide isolation like a single transaction.
 
-### 9.1. Không nhầm bù trừ với rollback toàn hệ thống
+### 9.1. Do not confuse compensation with system-wide rollback
 
-Nếu đã thu tiền rồi hoàn tiền, lịch sử là “đã thu và đã hoàn”, không phải “chưa từng thu”.
+If funds were captured and then refunded, the history is "captured and refunded," not "never captured."
 
-Nếu hàng đã rời kho, một lệnh release reservation không làm kiện hàng quay lại. Cần quy trình trả hàng hoặc xử lý hậu quả tương ứng.
+If goods have already left the warehouse, a release-reservation command does not bring the parcel back. A return workflow or corresponding consequence handling is required.
 
-Bù trừ là một thao tác nghiệp vụ có:
+Compensation is a business operation that has:
 
-- Điều kiện được phép thực hiện.
-- Danh tính ổn định và cơ chế chống thực hiện trùng.
-- Trạng thái đang chờ, thành công, thất bại hoặc chưa rõ.
-- Quan hệ với quyết định hủy có thẩm quyền.
-- Cách retry, đối soát và can thiệp khi không thể tự hoàn tất.
+- Preconditions permitting execution.
+- A stable identity and deduplication mechanism.
+- Pending, succeeded, failed, or unknown states.
+- A relationship to an authoritative cancellation decision.
+- Retry, reconciliation, and intervention paths when it cannot complete automatically.
 
-Không coi việc đã gửi command Refund hoặc Release là bằng chứng bù trừ đã hoàn thành.
+Do not treat merely having sent a `Refund` or `Release` command as proof that compensation has completed.
 
-### 9.2. Tách quyết định hủy khỏi việc hoàn tất hủy
+### 9.2. Separate the cancellation decision from cancellation completion
 
 ~~~text
 CANCEL_COMMITTED:
-  Đã chọn nhánh hủy; không được cấp phép giao theo workflow này.
+  Cancellation branch chosen; no dispatch authorization may be granted under this workflow.
 
 COMPENSATING:
-  Đang giải phóng tài nguyên hoặc xử lý tiền theo nhánh hủy.
+  Releasing resources or settling funds under the cancellation branch.
 
 CANCELLED:
-  Các nghĩa vụ hủy theo hợp đồng đã được xác nhận hoàn tất.
+  Contractual cancellation obligations have been confirmed complete.
 ~~~
 
-Nếu một PaymentCaptured đến sau CANCEL_COMMITTED, không chuyển sang READY_TO_DISPATCH. Ghi nhận khoản thu và xử lý theo nhánh hoàn tiền/đối soát của quyết định hủy.
+If a `PaymentCaptured` arrives after `CANCEL_COMMITTED`, do not transition to `READY_TO_DISPATCH`. Record the capture and handle it under the cancellation decision's refund/reconciliation branch.
 
-Nếu DISPATCH_COMMITTED đã thắng trước đó, không chạy nhánh hủy trước giao để tùy ý hoàn tiền và giải phóng hàng. Cần một quy trình sau quyết định giao với điều kiện riêng.
+If `DISPATCH_COMMITTED` already won earlier, do not run the pre-dispatch cancellation branch to arbitrarily refund and release stock. A post-dispatch-decision workflow with its own conditions is required.
 
-### 9.3. Phân loại lỗi theo bằng chứng thực tế
+### 9.3. Classify failures based on actual evidence
 
-| Tình huống | Điều đã biết | Hành động an toàn theo giao thức minh họa |
+| Scenario | What is known | Safe action under the illustrative protocol |
 |---|---|---|
-| Reservation bị từ chối | Chưa có hàng được giữ theo yêu cầu đó | Không tiến tới bước giao; kết thúc hoặc điều chỉnh theo chính sách |
-| Commit allocation thất bại chắc chắn | Không có commitment hàng hợp lệ | Không dùng reservation cũ làm bằng chứng cho giao |
-| Capture timeout | Chưa rõ tiền đã thu hay chưa | Đối soát cùng payment operation; chưa cấp phép giao |
-| Capture thất bại cuối cùng được xác nhận | Không đủ căn cứ thanh toán cho giao | Chọn nhánh hủy và giải phóng commitment theo giao thức |
-| PaymentCaptured đến sau hủy | Có khoản thu cần xử lý nhưng workflow không còn được giao | Đối soát hoặc hoàn tiền, không làm sống lại workflow |
-| Refund timeout | Chưa rõ nghĩa vụ hoàn tiền đã hoàn tất | Giữ trạng thái cần đối soát, không kết luận CANCELLED thiếu căn cứ |
-| Relay hoặc consumer restart | Công việc có thể được giao lại | Dùng lại operation và ràng buộc chống áp dụng trùng |
+| Reservation rejected | No inventory held for that request | Do not proceed to dispatch; terminate or adjust per policy |
+| Allocation commit definitively failed | No valid inventory commitment | Do not use old reservation as dispatch evidence |
+| Capture timeout | Unknown whether funds were captured | Reconcile with the same payment operation; do not grant dispatch yet |
+| Final capture failure confirmed | Insufficient payment evidence for dispatch | Choose cancellation branch and release commitments per protocol |
+| `PaymentCaptured` arrives after cancellation | A capture requires handling, but workflow may no longer dispatch | Reconcile or refund; do not revive the workflow |
+| Refund timeout | Unknown whether refund obligation completed | Keep state requiring reconciliation; do not conclude `CANCELLED` without evidence |
+| Relay or consumer restart | Work may be redelivered | Reuse operation and deduplication constraints |
 
-Nếu chọn hủy trong lúc thanh toán chưa rõ, có thể thiết kế giải phóng hàng sau khi quyết định hủy đã chắc chắn loại trừ giao. Tuy nhiên, nghĩa vụ đối soát tiền vẫn còn; không được đóng workflow như thể chưa từng có khả năng thu tiền.
+If cancellation is chosen while payment is unknown, you can design inventory release after the cancellation decision has definitively excluded dispatch. However, the payment reconciliation obligation remains; do not close the workflow as if no capture could have occurred.
 
-### 9.4. Giới hạn sự tích tụ tài nguyên đang giữ
+### 9.4. Bound the accumulation of held resources
 
-Cam kết bền vững cần đi cùng quản lý tiến độ:
+Durable commitments must be paired with progress management:
 
-- Giới hạn số workflow và lượng tài nguyên đang giữ theo principal hoặc tenant.
-- Theo dõi tuổi của các commitment chưa có kết quả.
-- Có deadline nghiệp vụ và hành động hủy được điều phối đúng.
-- Tách xử lý tự động khỏi trường hợp cần quyết định của người vận hành.
-- Không cấp commitment vô hạn chỉ vì mỗi request riêng lẻ hợp lệ.
+- Limit the number of workflows and amount of held resources per principal or tenant.
+- Track the age of commitments without outcomes.
+- Enforce business deadlines and properly orchestrated cancellation actions.
+- Separate automated handling from cases requiring operator judgment.
+- Do not grant unlimited commitments simply because each individual request looks valid.
 
-Nếu không, người gọi có thể tạo nhiều workflow hợp lệ nhưng bỏ dở để làm cạn hàng hoặc hạn mức, dù chưa từng nhận một kiện hàng trái phép.
+Otherwise, callers can open many valid workflows and abandon them to exhaust stock or quotas, without ever receiving an unauthorized parcel.
 
-## 10. Quyền theo đối tượng vẫn phải được thực thi qua các service
+## 10. Object-level authorization must still be enforced across services
 
-### 10.1. Xác thực service không thay thế kiểm tra command
+### 10.1. Service authentication does not replace command validation
 
-Một service identity được xác thực cho biết ai đang gọi, nhưng chưa trả lời:
+An authenticated service identity tells you who is calling, but does not answer:
 
-- Nó có được gửi loại command này không?
-- Nó có được tác động tới tenant này không?
-- Đơn hàng và payment operation có thực sự liên quan không?
-- Số tiền, số lượng và snapshot có nằm trong phê duyệt không?
-- Nó có được ra lệnh giao sau khi nhánh hủy đã thắng không?
+- Is it allowed to send this command type?
+- Is it allowed to act on this tenant?
+- Are the order and payment operation genuinely linked?
+- Are the amount, quantity, and snapshot within the approval?
+- Is it allowed to command dispatch after the cancellation branch has won?
 
-Danh tính workload, quyền gọi API và quyền nghiệp vụ của một command cần được phối hợp.
+Workload identity, API call permissions, and command-level business permissions must work together.
 
-### 10.2. Truyền ngữ cảnh được ủy quyền có phạm vi rõ ràng
+### 10.2. Propagate delegated context with explicit scope
 
-Khi cần mang ngữ cảnh người dùng qua các bước, xác định rõ:
-
-~~~text
-Ai là chủ thể gốc?
-Service nào đang hành động thay?
-Được tác động tới tenant và đối tượng nào?
-Được phép thực hiện hành động nào?
-Bằng chứng phê duyệt nào cho phép hành động đó?
-Ngữ cảnh được chấp nhận trong điều kiện hoặc thời hạn nào?
-~~~
-
-Không tin các header actor_id hoặc tenant_id do client tùy ý đặt. Không để một event chỉ có orderId đủ để một consumer truy cập mọi tenant.
-
-Một event của nhà cung cấp thanh toán phải được gắn đúng tài khoản tích hợp, merchant hoặc phạm vi tương ứng trước khi ánh xạ vào đơn hàng nội bộ.
-
-### 10.3. Mọi đường tạo tác dụng phải tuân thủ cùng bất biến
-
-Người dùng có thể gọi API trực tiếp, retry từ mobile, kích hoạt webhook hoặc đi qua một công cụ vận hành.
-
-Nếu đường giao hàng từ giao diện yêu cầu dispatch permit nhưng endpoint quản trị lại cho tạo shipment chỉ từ orderId, bất biến vẫn có đường bị bỏ qua.
-
-Công cụ sửa lỗi, batch job và quy trình replay message phải sử dụng cùng các điều kiện nghiệp vụ hoặc một quy trình ngoại lệ được định nghĩa rõ. Không sửa trạng thái thành “thành công” chỉ để làm dashboard bớt báo lỗi.
-
-## 11. Reconciliation là một phần của giao thức
-
-### 11.1. Đối soát dựa trên danh tính ổn định
-
-Một tác vụ đối soát có thể:
-
-1. Tìm workflow ở trạng thái chưa có kết quả sau deadline.
-2. Tra Payment bằng payment operation hoặc provider reference đã lưu.
-3. Tra Inventory bằng allocation intent và commitment ID.
-4. Đọc quyết định hủy/giao hiện tại từ Order.
-5. Tiếp tục, bù trừ hoặc đưa ra xử lý theo state machine.
-6. Lưu hành động phục hồi với idempotency và version phù hợp.
-
-Không tạo một workflow mới chỉ vì bản ghi cũ trông như bị kẹt. Workflow cũ có thể đã tạo tác dụng mà bản sao trạng thái chưa biết.
-
-### 11.2. Bất biến có thể được kiểm tra bằng dữ liệu đối soát
-
-Ví dụ các truy vấn logic cần hỗ trợ:
+When user context must be carried across steps, explicitly define:
 
 ~~~text
-Dispatch operation nào thiếu căn cứ thu tiền đúng snapshot?
-
-Đơn nào có nhiều operation giao logic trái hợp đồng một kiện?
-
-Payment operation nào thành công nhưng chưa được gắn với workflow xử lý?
-
-Allocation nào vẫn COMMITTED cho một nhánh hủy đã đủ điều kiện release?
-
-Workflow nào đã CANCEL_COMMITTED nhưng chưa kết thúc nghĩa vụ hoàn tiền?
-
-Event nào thuộc tenant, snapshot hoặc generation không khớp?
+Who is the original principal?
+Which service is acting on their behalf?
+Which tenant and object may be acted upon?
+Which action is permitted?
+Which approval evidence authorizes that action?
+Under what conditions or expiration is the context accepted?
 ~~~
 
-Tác vụ đối soát giúp phát hiện và phục hồi sai lệch. Nó không thay thế cơ chế chặn tại bước cấp phép giao, vì phát hiện sau đó có thể đã quá muộn để ngăn mất tài sản.
+Do not trust arbitrary `actor_id` or `tenant_id` headers set by clients. Do not let an event containing only `orderId` allow a consumer to access any tenant.
 
-### 11.3. Theo dõi quan hệ nhân quả, không chỉ thời gian đồng hồ
+A payment provider event must be bound to the proper integration account, merchant, or corresponding scope before mapping to an internal order.
 
-Log và trace nên có tenant, order, snapshot, workflow, generation, operation, event ID, loại transition và căn cứ đã dùng.
+### 10.3. Every effect-producing path must obey the same invariants
 
-Timestamp hữu ích để điều tra độ trễ, nhưng đồng hồ của các service có thể lệch. Muốn biết quyết định nào có hiệu lực trước, cần dựa vào version, transaction và quan hệ nhân quả của giao thức, không chỉ so sánh hai dòng log theo giây.
+Users may call APIs directly, retry from mobile, trigger webhooks, or go through an operations tool.
 
-Các chỉ số hữu ích gồm:
+If the UI dispatch path requires a dispatch permit while an admin endpoint allows creating a shipment solely from `orderId`, the invariant still has a bypass path.
 
-- Tuổi lớn nhất và phân bố tuổi của workflow chưa rõ kết quả.
-- Số commitment đang giữ mà chưa tiến triển.
-- Số retry và event bị nhận diện là trùng.
-- Số event cũ bị chặn tiến triển nhưng còn cần đối soát.
-- Số lần xung đột giữa nhánh hủy và giao.
-- Số bất thường khi đối chiếu payment, inventory và fulfillment.
+Fix tools, batch jobs, and message replay procedures must use the same business conditions or a clearly defined exception workflow. Do not flip statuses to "succeeded" just to clear dashboard errors.
 
-## 12. Chọn mức phối hợp theo quy tắc cần bảo vệ
+## 11. Reconciliation is part of the protocol
 
-| Yêu cầu | Hướng thiết kế phù hợp để xem xét |
+### 11.1. Reconcile using stable identities
+
+A reconciliation job can:
+
+1. Find workflows in unresolved states past their deadline.
+2. Query Payment using the stored payment operation or provider reference.
+3. Query Inventory using the allocation intent and commitment ID.
+4. Read the current cancel/dispatch decision from Order.
+5. Resume, compensate, or escalate per the state machine.
+6. Persist recovery actions with appropriate idempotency and versioning.
+
+Do not create a new workflow simply because the old record looks stuck. The old workflow may already have produced effects unknown to a state copy.
+
+### 11.2. Invariants can be verified via reconciliation data
+
+Examples of logical queries to support:
+
+~~~text
+Which dispatch operations lack capture evidence matching the snapshot?
+
+Which orders have multiple logical shipment operations violating the single-parcel contract?
+
+Which payment operations succeeded without being bound to a handling workflow?
+
+Which allocations remain COMMITTED for a cancellation branch already eligible for release?
+
+Which workflows are CANCEL_COMMITTED without having settled their refund obligations?
+
+Which events belong to mismatched tenants, snapshots, or generations?
+~~~
+
+Reconciliation detects and recovers from discrepancies. It does not replace blocking checks at the dispatch-authorization step, because detecting issues afterward may be too late to prevent asset loss.
+
+### 11.3. Track causal relationships, not just wall-clock time
+
+Logs and traces should include tenant, order, snapshot, workflow, generation, operation, event ID, transition type, and evidence used.
+
+Timestamps are useful for investigating latency, but clocks across services can skew. To know which decision took effect first, rely on versions, transactions, and protocol causality, not just comparing two log lines by the second.
+
+Useful metrics include:
+
+- Maximum age and age distribution of workflows with unknown outcomes.
+- Number of held commitments making no progress.
+- Number of retries and events detected as duplicates.
+- Number of stale events blocked from advancing workflows yet still needing reconciliation.
+- Number of conflicts between cancellation and dispatch branches.
+- Number of anomalies when reconciling payment, inventory, and fulfillment.
+
+## 12. Choosing coordination level based on the rule to protect
+
+| Requirement | Suitable design direction to consider |
 |---|---|
-| Một tài nguyên khan hiếm không được cấp hai lần | Authority duy nhất về mặt logic, conditional update hoặc reservation tại nguồn |
-| Quyết định cần dữ kiện ổn định từ nhiều nơi | Cam kết có hợp đồng rõ ràng và bước quyết định có thẩm quyền |
-| Quy trình có trạng thái trung gian được chấp nhận | Workflow/saga bền vững, idempotency, bù trừ và đối soát |
-| Nhiều thay đổi bắt buộc nguyên tử tức thời | Đưa về cùng boundary hoặc dùng giao thức transaction được các tài nguyên hỗ trợ |
-| Màn hình cần cập nhật nhanh nhưng chấp nhận trễ | Read model bất đồng bộ, có cách biểu đạt trạng thái đang xử lý |
-| Tác dụng bên ngoài không có API chống trùng | Cần khả năng tra cứu/đối soát và chính sách cho kết quả chưa rõ; giới hạn bảo đảm phải được nêu |
+| A scarce resource must not be allocated twice | Logically single authority, conditional updates, or source-side reservations |
+| A decision requires stable facts from multiple places | Commitments with explicit contracts and an authoritative decision step |
+| Workflows with acceptable intermediate states | Durable workflows/sagas, idempotency, compensation, and reconciliation |
+| Multiple changes strictly atomic instantaneously | Co-locate within the same boundary or use a transaction protocol supported by the resources |
+| Screens needing fast updates while tolerating lag | Asynchronous read models with clear representation of in-progress states |
+| External side effects lacking deduplication APIs | Lookup/reconciliation capability and policies for unknown outcomes; guarantee limits must be stated |
 
-Một số nguồn dữ liệu và transaction manager có thể hỗ trợ distributed transaction. Chỉ chọn khi tất cả participant liên quan thực sự tham gia, và chấp nhận được cách hệ thống giữ tài nguyên hoặc xử lý lỗi. Một API thanh toán hay kho vận độc lập thường có hợp đồng riêng cần tích hợp.
+Some data sources and transaction managers can support distributed transactions. Choose them only when all involved participants truly participate and the way resources are held or failures are handled is acceptable. Independent payment or warehouse APIs typically have their own contracts requiring integration.
 
-Đừng chọn cách chia service rồi mới cố ép một bất biến tức thời vào những lần GET và PUT rời rạc. Phạm vi dữ liệu bắt buộc nhất quán là một căn cứ để quyết định ranh giới dịch vụ.
+Do not split services first and then try to force an immediate invariant across fragmented GET and PUT calls. The scope of data requiring consistency is a basis for deciding service boundaries.
 
-Khi thiếu liên lạc với authority, một bước nhạy cảm có thể phải trì hoãn hoặc từ chối tạm thời. Cho phép tiếp tục bằng cache cũ chỉ để luôn trả thành công có thể làm mất bảo đảm nghiệp vụ.
+When communication with the authority is unavailable, a sensitive step may need to be delayed or temporarily rejected. Allowing continuation from a stale cache merely to always return success can break business guarantees.
 
-## 13. Chuyển bất biến thành kiểm thử liên dịch vụ
+## 13. Turning invariants into cross-service tests
 
-### 13.1. Kiểm tra tác dụng, không chỉ trạng thái cuối
+### 13.1. Verify effects, not just final state
 
-Một đơn cuối cùng là CANCELLED không chứng minh rằng trước đó chưa từng được giao trái điều kiện.
+An order ending up `CANCELLED` does not prove it was never improperly shipped beforehand.
 
-Cần quan sát:
+Observe:
 
-- Quyết định cấp phép giao và các bằng chứng nó tham chiếu.
-- Operation thu tiền và kết quả đã được xác nhận.
-- Lịch sử allocation, release và thay đổi generation.
-- Operation giao logic và tác dụng ở hệ thống kho/nhà cung cấp.
-- Các nghĩa vụ bù trừ chưa hoàn thành.
+- Dispatch authorization decisions and the evidence they reference.
+- Capture operations and confirmed outcomes.
+- History of allocations, releases, and generation changes.
+- Logical shipment operations and side effects in the warehouse/carrier system.
+- Unsettled compensation obligations.
 
-Một assertion minh họa:
+An illustrative assertion:
 
 ~~~text
-Với mọi dispatch permit được commit:
-  payment evidence thuộc đúng tenant/order/snapshot.
-  inventory commitment thuộc đúng tenant/order/snapshot.
-  điều kiện của giao thức còn được bảo vệ tại điểm cấp permit.
-  quyết định hủy có hiệu lực trước đó không bị vượt qua.
+For every committed dispatch permit:
+  payment evidence belongs to the right tenant/order/snapshot.
+  inventory commitment belongs to the right tenant/order/snapshot.
+  protocol conditions are still upheld at the permit-granting point.
+  no earlier effective cancellation decision was bypassed.
 
-Với mọi operation giao:
-  có dispatch decision hợp lệ.
-  không có operation giao thứ hai cho cùng đơn theo hợp đồng một kiện.
+For every shipment operation:
+  a valid dispatch decision exists.
+  no second shipment operation exists for the same order under the single-parcel contract.
 ~~~
 
-Đối với giao hàng vật lý, cần quan sát cả bên thực hiện tác dụng. Một bảng shipment chỉ có một dòng chưa đủ nếu worker có thể tạo hai lần yêu cầu gửi hàng bên ngoài.
+For physical fulfillment, observe the effect-executing side as well. Having only one row in a shipment table is insufficient if a worker can issue two outbound shipping requests.
 
-### 13.2. Ma trận lịch lỗi quan trọng
+### 13.2. Matrix of critical failure schedules
 
-| Ca kiểm thử | Lịch cần tạo | Điều phải giữ |
+| Test case | Schedule to construct | Condition that must hold |
 |---|---|---|
-| Hai đơn tranh hàng cuối | Cả hai cùng yêu cầu cấp một đơn vị | Inventory không cấp vượt tài nguyên |
-| Thanh toán đúng snapshot cũ | Thu theo v7, sửa đơn sang v8 | Không giao v8 bằng bằng chứng thanh toán v7 |
-| Reservation hết hạn | Đến bước commit sau khi lease không còn hiệu lực | Không phát commitment giả |
-| Mất phản hồi capture | Thu thành công, ngắt trước phản hồi | Đối soát cùng payment operation, không thu thêm bằng ID mới |
-| Event thanh toán đến trễ | Hủy đã thắng rồi mới nhận success cũ | Không cấp phép giao; khoản thu vẫn được xử lý |
-| Hủy và giao đồng thời | Hai transition tranh cùng authority | Chỉ một quyết định thắng theo hợp đồng |
-| Worker cũ tỉnh lại | Lease/generation bị thay thế rồi worker cũ ghi | Authority từ chối quyền ghi lỗi thời |
-| Message được giao lại | Chết sau local commit nhưng trước ACK | Không áp dụng tác dụng lần hai |
-| Hai event ID cho cùng ý định | Đóng gói lại command nhưng giữ operation | Chống trùng theo nghiệp vụ vẫn có hiệu lực |
-| Giả tenant hoặc snapshot | Payload tham chiếu đối tượng khác phạm vi | Bị từ chối, không làm tiến triển workflow |
-| Bù trừ thất bại | Refund hoặc release timeout | Không tuyên bố đã hủy hoàn tất thiếu căn cứ |
-| Orchestrator restart | Đã gửi command nhưng chưa lưu phản hồi | Phục hồi từ trạng thái bền vững và định danh cũ |
-| Kho nhận lặp | Giao lại dispatch command sau lỗi mạng | Không tạo thêm tác dụng giao theo hợp đồng của bên nhận |
+| Two orders racing for last item | Both request allocation of the single unit | Inventory does not over-allocate the resource |
+| Payment matches stale snapshot | Capture for v7, modify order to v8 | Do not ship v8 using v7 payment evidence |
+| Reservation expires | Reach commit step after lease is no longer valid | Do not emit a false commitment |
+| Capture response lost | Capture succeeds, disconnect before response | Reconcile the same payment operation; do not capture again with a new ID |
+| Late payment event | Cancellation already won before stale success arrives | Do not authorize dispatch; capture is still processed |
+| Concurrent cancel and dispatch | Two transitions contend on the same authority | Only one decision wins per contract |
+| Stale worker wakes up | Lease/generation superseded, then old worker writes | Authority rejects stale write authority |
+| Message redelivered | Crash after local commit but before ACK | Do not apply side effect a second time |
+| Two event IDs for same intent | Rewrap command while keeping operation | Business-level deduplication still holds |
+| Spoofed tenant or snapshot | Payload references an out-of-scope object | Rejected; does not advance workflow |
+| Compensation fails | Refund or release times out | Do not declare cancellation complete without evidence |
+| Orchestrator restarts | Command sent, response not yet saved | Recover from durable state and old identity |
+| Warehouse receives duplicate | Redeliver dispatch command after network error | Does not create another shipment effect per receiver contract |
 
-### 13.3. Điều phối lịch thay vì chỉ tăng tải
+### 13.3. Orchestrate schedules rather than merely increasing load
 
-Dùng điểm đồng bộ, fault injection và các mốc xử lý có thể quan sát để:
+Use synchronization points, fault injection, and observable processing milestones to:
 
-- Giữ một event rồi giao nó sau khi nhánh hủy commit.
-- Dừng worker sau khi provider thực hiện nhưng trước khi ứng dụng lưu kết quả.
-- Restart consumer sau khi local transaction commit nhưng trước ACK.
-- Cho hai transition hủy/giao cùng tranh một version.
-- Giao lại message với event ID cũ và với event ID mới nhưng cùng operation.
+- Hold an event and deliver it after the cancellation branch commits.
+- Pause a worker after the provider executes but before the application saves the result.
+- Restart a consumer after the local transaction commits but before ACK.
+- Make cancel and dispatch transitions contend on the same version.
+- Redeliver a message with the old event ID and with a new event ID for the same operation.
 
-Mỗi test cần dữ liệu riêng, timeout có giới hạn và bằng chứng rằng lịch dự định đã thực sự xảy ra.
+Each test needs isolated data, bounded timeouts, and proof that the intended schedule actually occurred.
 
-Khi xác minh kết quả cuối, chờ các công việc liên quan đạt mốc hoàn tất hoặc đối soát đã định nghĩa. Một khoảng sleep rồi “chưa thấy shipment thứ hai” không chứng minh tác dụng trùng sẽ không xuất hiện sau đó.
+When verifying final outcomes, wait for related jobs to reach their defined completion or reconciliation milestones. A fixed sleep followed by "no second shipment seen yet" does not prove a duplicate effect will not appear afterward.
 
-Ngoài các ca có lịch cụ thể, kiểm thử sinh chuỗi trạng thái có thể kết hợp retry, reorder, cancel và restart. Sau mỗi transition được commit, kiểm tra bất biến và lưu seed cùng lịch sự kiện để tái hiện.
+In addition to specific schedules, state-sequence generative testing can combine retries, reordering, cancellations, and restarts. After each committed transition, check invariants and save the seed along with the event schedule for reproduction.
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-### Bài tập 1: Viết bất biến không mơ hồ
+### Exercise 1: Write an unambiguous invariant
 
-Một hệ thống cấp quyền tải nội dung sau thanh toán. Payment và Entitlement là hai service riêng.
+A system grants content download entitlement after payment. Payment and Entitlement are two separate services.
 
-Hãy xác định:
+Determine:
 
-- Thanh toán nào được xem là đủ điều kiện?
-- Quyền tải gắn với tenant, người dùng và sản phẩm nào?
-- Hoàn tiền tác động tới quyền đã cấp theo chính sách nào?
-- Event thanh toán cũ có được cấp lại quyền đã bị thu hồi không?
-- Authority nào phân xử các quyết định mâu thuẫn?
+- Which payment is considered eligible?
+- Which tenant, user, and product is the download entitlement bound to?
+- Under what policy do refunds affect granted entitlements?
+- May a stale payment event re-grant a revoked entitlement?
+- Which authority arbitrates conflicting decisions?
 
-Tránh chỉ viết “payment và entitlement phải đồng bộ”.
+Avoid writing merely "payment and entitlement must be in sync."
 
-### Bài tập 2: Tìm cửa sổ sai phiên bản
+### Exercise 2: Find the version-mismatch window
 
-Order đọc payment success, sau đó nội dung đơn bị sửa, rồi Order đọc inventory success.
+Order reads payment success, then order contents are modified, and then Order reads inventory success.
 
-Thiết kế lại dữ liệu và giao thức để hai success không bị gộp nhầm. Nêu rõ snapshot nào bất biến và sự kiện nào buộc phải duyệt lại.
+Redesign the data and protocol so the two successes cannot be mistakenly combined. Specify which snapshot is immutable and which events require re-approval.
 
-### Bài tập 3: Hủy trong lúc capture chưa rõ
+### Exercise 3: Cancelling while capture is unknown
 
-Capture timeout nhưng có thể đã thu tiền. Người dùng bấm hủy.
+Capture timed out and may have collected funds. The user clicks cancel.
 
-Thiết kế các trạng thái, thời điểm cấm giao, cách giải phóng hàng và cách đối soát tiền. Chỉ ra điều kiện để cuối cùng được đánh dấu CANCELLED.
+Design the states, the point where dispatch is forbidden, how inventory is released, and how funds are reconciled. Specify the conditions required to finally mark `CANCELLED`.
 
-### Bài tập 4: Phát hiện giới hạn bảo đảm
+### Exercise 4: Spot guarantee boundaries
 
-Fulfillment có unique constraint theo order nhưng gọi một hệ thống kho không hỗ trợ idempotency và không tra cứu được kết quả.
+Fulfillment has a unique constraint per order, but calls a warehouse system that does not support idempotency and cannot be queried for outcomes.
 
-Phân tích trường hợp kho đã nhận lệnh nhưng phản hồi bị mất. Nêu điều gì còn có thể bảo đảm và thông tin/giao thức nào cần bổ sung để ngăn gửi hai kiện khi retry.
+Analyze the case where the warehouse received the command but the response was lost. State what can still be guaranteed and what information or protocol changes are needed to prevent shipping two parcels on retry.
 
-## 15. Điểm cần nhớ
+## 15. Key takeaways
 
-Bất biến liên dịch vụ là quan hệ giữa các hành động và dữ kiện có thẩm quyền, gắn với đúng tenant, đối tượng, snapshot và ý định nghiệp vụ.
+A cross-service invariant is a relationship among authoritative actions and facts, bound to the right tenant, object, snapshot, and business intent.
 
-Một thiết kế đáng tin cậy cần chỉ ra ai phân xử tài nguyên, cam kết nào còn hiệu lực, nơi nào quyết định giữa các nhánh xung đột và cách nhận diện cùng một operation qua retry. Outbox, inbox, saga, version và fencing hỗ trợ những phần khác nhau của giao thức; chúng không thay thế việc viết rõ bất biến.
+A reliable design must specify who arbitrates resources, which commitments remain valid, where conflicting branches are decided, and how the same operation is identified across retries. Outbox, inbox, sagas, versioning, and fencing support different parts of the protocol; they do not replace writing the invariant clearly.
 
-Trong ví dụ đặt hàng, sự đồng thuận của các cờ success chưa đủ. Điều quyết định là có căn cứ phù hợp, có cam kết tài nguyên được bảo vệ và có một quyết định giao hợp lệ không thể bị vượt qua bởi hủy, event cũ hoặc đường gọi khác.
+In the ordering example, agreement among success flags is not enough. What decides correctness is having matching evidence, protected resource commitments, and a valid dispatch decision that cannot be bypassed by cancellations, stale events, or alternative call paths.

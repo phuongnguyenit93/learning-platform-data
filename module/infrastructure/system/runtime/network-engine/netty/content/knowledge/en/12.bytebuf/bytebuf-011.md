@@ -1,15 +1,15 @@
-# CompositeByteBuf và ghép dữ liệu từ nhiều vùng nhớ
+# CompositeByteBuf and Assembling Data from Multiple Memory Regions
 
-## 1. Bài toán: một thông điệp nằm ở nhiều vùng nhớ
+## 1. The Problem: A Message Spread Across Multiple Memory Regions
 
-Trong ứng dụng Netty, dữ liệu của một thông điệp không nhất thiết nằm trong một vùng nhớ liên tục. Một TCP response có thể gồm **header 4 byte**, **phần metadata** và **payload** đã có sẵn trong những `ByteBuf` khác nhau. Nếu cứ tạo một buffer lớn rồi `writeBytes()` từng phần vào đó, ứng dụng phải sao chép lại nội dung, tăng chi phí CPU và băng thông bộ nhớ.
+In a Netty application, a single message's data does not necessarily reside in one contiguous memory block. A TCP response may combine a **4-byte header**, **metadata**, and a **payload** already held in separate `ByteBuf` instances. Allocating a large buffer and calling `writeBytes()` for each piece forces the application to copy contents again, increasing CPU usage and memory bandwidth.
 
-`CompositeByteBuf` giải quyết bài toán bằng cách **biểu diễn nhiều vùng nhớ như một ByteBuf logic duy nhất**. Các thành phần ban đầu không nhất thiết bị sao chép khi được ghép; một thao tác đọc qua `CompositeByteBuf` có thể vượt qua ranh giới nhiều buffer.
+`CompositeByteBuf` solves this problem by **presenting multiple memory regions as a single logical `ByteBuf`**. Existing components do not necessarily get copied when assembled; reading through `CompositeByteBuf` can transparently cross boundaries between underlying buffers.
 
 ~~~text
-Ba vùng nhớ vật lý (các component ByteBuf)
+Three physical memory regions (component ByteBufs)
 
-  Vùng 1 / heap          Vùng 2 / direct        Vùng 3 / heap
+  Region 1 / heap        Region 2 / direct      Region 3 / heap
   +---------------+      +----------------+      +-------------+
   | HEADER: 4 B   |      | BODY: 1000 B   |      | CRC: 4 B    |
   +---------------+      +----------------+      +-------------+
@@ -21,98 +21,98 @@ Ba vùng nhớ vật lý (các component ByteBuf)
                  +----------------------------------+
   Logical index: | 0 ... 3 | 4 ... 1003 | 1004...1007 |
                  +----------------------------------+
-                       Một ByteBuf nhìn từ caller
-                    (không nhất thiết contiguous)
+                       One ByteBuf from caller's view
+                       (not necessarily contiguous)
 ~~~
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, kỹ thuật này hữu ích khi xây server/client TCP/UDP bất đồng bộ với `EventLoop`, `ChannelPipeline`, codec và `ByteBuf`. Nó cũng làm lộ một điểm rất quan trọng: **ghép logic không xóa trách nhiệm reference counting**. Ai sở hữu từng component trước và sau khi ghép quyết định liệu chương trình có an toàn hay bị leak, double release hoặc use-after-release.
+In module **RUNTIME_NETWORK_ENGINE_NETTY**, this technique is useful when building asynchronous TCP/UDP servers and clients with `EventLoop`, `ChannelPipeline`, codecs, and `ByteBuf`. It also exposes a crucial truth: **logical assembly does not eliminate reference-counting duties**. Who owns each component before and after joining determines whether the program is safe or suffers leaks, double releases, or use-after-release bugs.
 
-**Mục tiêu bài học:**
+**Lesson objectives:**
 
-- Nắm cách CompositeByteBuf ánh xạ nhiều thành phần vào các chỉ số logic.
-- Sử dụng `addComponent(s)` và phân biệt ghép không copy với `writeBytes()`.
-- Quản lý quyền sở hữu các component và derived buffer.
-- Biết khi nào nên `consolidate()`, `discardReadComponents()` hoặc chọn cách khác.
-- Xây frame TCP có length prefix và kiểm thử bằng `EmbeddedChannel`.
-- Hiểu ranh giới “zero-copy ở mức ghép ByteBuf” với việc truyền qua mạng thực tế.
+- Understand how `CompositeByteBuf` maps multiple components onto logical indices.
+- Use `addComponent(s)` and distinguish non-copying assembly from `writeBytes()`.
+- Manage ownership of components and derived buffers.
+- Know when to call `consolidate()`, `discardReadComponents()`, or choose another approach.
+- Build length-prefixed TCP frames and test with `EmbeddedChannel`.
+- Understand the boundary between "zero-copy at `ByteBuf` assembly" and actual network transmission.
 
-## 2. ByteBuf nền tảng: indices, capacity và readable bytes
+## 2. ByteBuf Fundamentals: Indices, Capacity, and Readable Bytes
 
-Trước khi ghép, cần nhớ mỗi `ByteBuf` có các khái niệm riêng:
+Before assembling, remember each `ByteBuf` has its own concepts:
 
 ~~~text
 0            readerIndex       writerIndex          capacity
 |-----------------|-----------------|------------------|
-  đã đọc / bỏ qua    readable bytes     còn chỗ có thể ghi
+  read / skipped     readable bytes     writable space
 
 readableBytes() = writerIndex - readerIndex
 ~~~
 
-- `capacity()` là không gian byte mà buffer biểu diễn/có thể chứa; **không** đồng nghĩa số byte hợp lệ cần gửi.
-- `readerIndex()` và `writerIndex()` xác định cửa sổ byte có thể đọc.
-- `readableBytes()` là số byte thực sự thuộc dữ liệu chưa đọc.
-- `getByte(index)`/`getInt(index)` không thay đổi reader index; `readByte()`/`readInt()` thay đổi nó.
-- `ByteBuf` có thể được cấp phát ở heap, direct memory, pooled hoặc unpooled tùy allocator và cách tạo.
+- `capacity()` is the byte space the buffer represents or can hold; **not** synonymous with valid bytes to send.
+- `readerIndex()` and `writerIndex()` define the window of readable bytes.
+- `readableBytes()` is the count of unread data bytes.
+- `getByte(index)`/`getInt(index)` do not change `readerIndex`; `readByte()`/`readInt()` do.
+- `ByteBuf` can be allocated on heap or direct memory, pooled or unpooled, depending on the allocator and creation method.
 
-Một `CompositeByteBuf` cũng có `readerIndex`, `writerIndex`, `capacity` **ở mức logic**, cho phép decoder/handler dùng API đọc thông thường mà không tự tính offset của từng component.
+A `CompositeByteBuf` also maintains a **logical** `readerIndex`, `writerIndex`, and `capacity`, allowing decoders and handlers to use standard read APIs without manually computing per-component offsets.
 
-### Ghép phần nào của các component?
+### Which Portion of Each Component Is Assembled?
 
-Khi dùng các API thêm component, cần chú ý **vùng dữ liệu còn đọc được** trong `ByteBuf` đầu vào. Nếu một component đã có `readerIndex > 0`, đừng giả định tất cả byte từ offset 0 của buffer gốc đều thuộc payload cần gửi.
+When calling APIs to add components, watch the **readable data region** of each input `ByteBuf`. If a component already has `readerIndex > 0`, never assume every byte starting from offset 0 of the original buffer belongs to the payload to send.
 
-Ví dụ:
+Example:
 
 ~~~java
 ByteBuf source = Unpooled.copiedBuffer("XXDATA", StandardCharsets.US_ASCII);
 source.skipBytes(2);
 
-// Phần có thể đọc tại thời điểm này là "DATA", không phải "XXDATA".
+// The readable portion right now is "DATA", not "XXDATA".
 System.out.println(source.readableBytes());  // 4
 ~~~
 
-Trong những API xử lý offset phức tạp, nên dùng `retainedSlice(readerIndex, readableBytes)` hoặc sao chép rõ ràng vùng cần dùng thay vì dựa vào chỉ số ẩn.
+In APIs with complex offset handling, prefer `retainedSlice(readerIndex, readableBytes)` or explicitly copying the needed region rather than relying on hidden index assumptions.
 
-## 3. CompositeByteBuf là gì và không phải là gì?
+## 3. What CompositeByteBuf Is and What It Is Not
 
-`CompositeByteBuf` là một subtype của `ByteBuf` trong Netty, chứa một **danh sách thành phần** nội bộ. Caller đọc/ghi thông qua các chỉ số logic; Netty tìm component chứa byte tương ứng.
+`CompositeByteBuf` is a `ByteBuf` subtype in Netty holding an internal **component list**. Callers read and write via logical indices; Netty resolves the component holding each byte.
 
-| Khái niệm | CompositeByteBuf | ByteBuf thông thường chứa vùng liên tục |
+| Concept | `CompositeByteBuf` | Ordinary contiguous `ByteBuf` |
 | --- | --- | --- |
-| Mô hình bộ nhớ | Nhiều component riêng biệt | Thường một vùng nền liên tục |
-| Đọc qua ranh giới | Có, qua API ByteBuf | Không có ranh giới component |
-| Ghép header + body có sẵn | Thường không cần copy payload | Thường phải `writeBytes()`/copy |
-| Số đoạn NIO | Có thể nhiều `ByteBuffer` | Thường ít hơn, tùy triển khai |
-| `array()` | Không nên giả định có mảng liên tục | Chỉ dùng nếu `hasArray() == true` |
-| Quản lý reference | Composite chịu trách nhiệm cho component nó sở hữu | Buffer đơn có vòng đời của chính nó |
-| Chi phí truy cập ngẫu nhiên | Có thể thêm bước tìm component | Thường đơn giản hơn |
-| Số allocation metadata | Có cấu trúc component đi kèm | Không có danh sách component |
+| Memory model | Multiple distinct components | Typically one contiguous backing block |
+| Cross-boundary reads | Yes, via `ByteBuf` API | No component boundaries |
+| Joining existing header + body | Usually requires no payload copy | Usually requires `writeBytes()` / copy |
+| NIO segment count | May span multiple `ByteBuffer`s | Usually fewer, implementation-dependent |
+| `array()` | Must not assume a contiguous array | Only use if `hasArray() == true` |
+| Reference management | Composite owns components transferred to it | Single buffer manages its own lifecycle |
+| Random-access overhead | May incur component-lookup cost | Typically simpler |
+| Metadata allocations | Carries component-list structure | No component list |
 
-Đừng đồng nhất ba cụm từ:
+Do not conflate three distinct concepts:
 
-1. **Ghép logic không copy:** việc đưa các component vào composite thường không sao chép byte payload.
-2. **Scatter/gather I/O:** một transport có thể lấy nhiều `ByteBuffer` để thực hiện một thao tác gửi/nhận phù hợp.
-3. **Zero-copy mạng end-to-end:** không bảo đảm toàn bộ đường đi từ ứng dụng, mã hóa TLS, JVM, kernel tới thiết bị mạng đều không copy. `CompositeByteBuf` **không** hứa điều đó.
+1. **Non-copying logical assembly:** adding components into a composite normally does not copy payload bytes.
+2. **Scatter/gather I/O:** a transport may take multiple `ByteBuffer`s to perform a single send/receive system call where supported.
+3. **End-to-end network zero-copy:** no guarantee that the entire path from application through TLS encryption, JVM, kernel, and NIC does zero copies. `CompositeByteBuf` **makes no such promise**.
 
-Khi dùng TLS hoặc codec cần vùng contiguous, có thể vẫn có bước gom/copy/encrypt. Vì thế hiệu quả thực tế phải được đo, không chỉ dựa vào chữ “zero-copy”.
+With TLS or codecs requiring contiguous blocks, consolidation, copying, or encryption steps may still occur. Actual gains must be measured rather than assumed from the phrase "zero-copy".
 
-## 4. Tạo CompositeByteBuf và ghép component
+## 4. Creating CompositeByteBuf and Adding Components
 
-Có thể tạo composite qua allocator hoặc tiện ích `Unpooled`:
+A composite can be created via an allocator or the `Unpooled` utility:
 
 ~~~java
 ByteBufAllocator allocator = channel.alloc();
 
 CompositeByteBuf composite = allocator.compositeBuffer();
-// Hoặc đặt giới hạn component mong muốn:
+// Or specify a target component limit:
 CompositeByteBuf bounded = allocator.compositeBuffer(16);
 
-// Không phụ thuộc Channel trong ví dụ đơn giản:
+// Without depending on a Channel in simple examples:
 CompositeByteBuf unpooled = Unpooled.compositeBuffer();
 ~~~
 
-Đây là những đoạn minh họa cách tạo; mỗi buffer được tạo mà chưa chuyển ownership cho nơi khác phải được `release()` khi dùng xong.
+These illustrate creation; every newly created buffer whose ownership has not been handed off must be `release()`d when finished.
 
-### Ghép hai ByteBuf không copy payload
+### Joining Two ByteBufs Without Copying Payload
 
 ~~~java
 ByteBuf left =
@@ -122,73 +122,73 @@ ByteBuf right =
 
 CompositeByteBuf combined = Unpooled.compositeBuffer(2);
 
-// true: tăng writerIndex của composite theo phần byte được thêm.
+// true: advances composite's writerIndex by the added bytes.
 combined.addComponents(true, left, right);
 
-// Từ lúc addComponents thành công, combined sở hữu các component.
-// KHÔNG release left/right lần nữa theo biến tham chiếu gốc.
+// Once addComponents succeeds, combined owns the components.
+// DO NOT release left/right again via the original variables.
 try {
     System.out.println(combined.readableBytes()); // 11
     System.out.println(combined.toString(StandardCharsets.UTF_8));
     // "Hello Netty"
 
-    System.out.println(combined.numComponents()); // Thường là 2
+    System.out.println(combined.numComponents()); // Usually 2
     System.out.println((char) combined.getByte(6)); // 'N'
 } finally {
-    combined.release(); // Giải phóng composite và các component do nó giữ.
+    combined.release(); // Frees composite and its owned components.
 }
 ~~~
 
-Chú ý rằng `Unpooled.copiedBuffer(...)` **đã copy từ String sang buffer khi tạo component**. Điều tránh được ở đây là **copy lần nữa khi nối các component**.
+Note that `Unpooled.copiedBuffer(...)` **already copied from `String` into buffers when creating components**. What is avoided here is **copying a second time when concatenating the components**.
 
-### Vai trò của cờ increaseWriterIndex
+### Role of the `increaseWriterIndex` Flag
 
-Một lỗi dễ gặp là dùng overload không tăng `writerIndex`:
+An easy mistake is calling an overload that does not advance `writerIndex`:
 
 ~~~java
 CompositeByteBuf c = Unpooled.compositeBuffer(2);
 c.addComponent(false, first);
-// c.capacity() có thể tăng nhưng c.readableBytes() vẫn bằng 0.
+// c.capacity() may increase, yet c.readableBytes() remains 0.
 ~~~
 
-Nếu bạn định gửi/đọc ngay toàn bộ dữ liệu mới ghép, dùng `addComponent(true, ...)` hoặc `addComponents(true, ...)`. Tạo vùng nhớ logic và **đánh dấu byte đã viết** là hai thao tác khác nhau. Không tự tăng writer index tùy tiện nếu các byte trong vùng đó chưa hợp lệ.
+If you intend to read or transmit all newly joined data immediately, pass `addComponent(true, ...)` or `addComponents(true, ...)`. Attaching logical storage and **marking bytes as written** are two separate actions. Never advance `writerIndex` arbitrarily if bytes in that span are not valid.
 
-Các API liên quan thường gặp:
+Commonly used related APIs:
 
-| API | Mục đích |
+| API | Purpose |
 | --- | --- |
-| `addComponent(true, buf)` | Thêm một thành phần và tính byte vào writer index |
-| `addComponents(true, a, b, ...)` | Thêm nhiều thành phần theo thứ tự |
-| `numComponents()` | Số component đang được quản lý |
-| `maxNumComponents()` | Giới hạn số component được cấu hình |
-| `component(index)` | Truy cập component cụ thể; cần cẩn thận với ownership và index |
-| `consolidate()` | Gom/copy các component thành vùng biểu diễn ít component hơn |
-| `discardReadComponents()` | Bỏ các component đã đọc hết để giảm bộ nhớ giữ lại |
-| `nioBufferCount()` / `nioBuffers()` | Quan sát các đoạn NIO tương ứng vùng dữ liệu đọc được |
+| `addComponent(true, buf)` | Adds one component and includes its bytes in `writerIndex` |
+| `addComponents(true, a, b, ...)` | Adds multiple components in order |
+| `numComponents()` | Number of currently managed components |
+| `maxNumComponents()` | Configured component count limit |
+| `component(index)` | Accesses a specific component; handle ownership and indices carefully |
+| `consolidate()` | Merges/copies components into fewer regions |
+| `discardReadComponents()` | Drops completely read components to reclaim retained memory |
+| `nioBufferCount()` / `nioBuffers()` | Inspects NIO segments backing the readable region |
 
-**Không gọi `component(index).release()` chỉ vì vừa lấy component ra để xem.** Composite đang sở hữu reference của nó; release thủ công khi chưa chuyển ownership có thể phá trạng thái của composite.
+**Never call `component(index).release()` simply after inspecting a component.** The composite owns its reference; releasing manually without transferring ownership corrupts the composite's state.
 
-## 5. Mô hình ownership: chuyển cho composite, không phải nhân bản
+## 5. Ownership Model: Transfer to Composite, Not Cloning
 
-Khi thêm một `ByteBuf` vào composite theo API thành phần, hãy xem đây là **chuyển quyền sở hữu component cho composite**. Không cho rằng add tự giữ một bản copy độc lập hoặc tự thêm refcount để cả hai phía đều sở hữu.
+When adding a `ByteBuf` to a composite via component APIs, treat it as **transferring component ownership to the composite**. Do not assume adding creates an independent copy or automatically increments `refCnt` so both sides keep ownership.
 
 ~~~text
-Trước add:
-  Caller sở hữu header [refCnt=1]
-  Caller sở hữu body   [refCnt=1]
+Before add:
+  Caller owns header [refCnt=1]
+  Caller owns body   [refCnt=1]
 
-Sau addComponents(true, header, body) thành công:
-  Composite sở hữu header
-  Composite sở hữu body
-  Caller không còn quyền giải phóng độc lập hai component này
+After addComponents(true, header, body) succeeds:
+  Composite owns header
+  Composite owns body
+  Caller no longer has authority to release these two components independently
 
-Sau composite.release() khi refcount composite về 0:
-  Composite giải phóng các component mình sở hữu
+After composite.release() when composite refCnt hits 0:
+  Composite releases the components it owns
 ~~~
 
-Các biến `header` và `body` vẫn tồn tại trong Java sau khi add, nhưng **tham chiếu Java không phải bằng chứng ownership**. Không truy cập/chỉnh sửa chúng sau khi composite đã được chuyển tiếp qua pipeline, đặc biệt khi Netty có thể release nó ở thread khác.
+The Java variables `header` and `body` still exist after adding, yet **a Java variable reference is not proof of ownership**. Never access or mutate them after the composite has been handed off through the pipeline, especially since Netty may release it on another thread.
 
-### Lỗi double release
+### Double-Release Error
 
 ~~~java
 ByteBuf header = Unpooled.buffer(4).writeInt(3);
@@ -197,25 +197,25 @@ ByteBuf body = Unpooled.copiedBuffer("abc", StandardCharsets.US_ASCII);
 CompositeByteBuf frame = Unpooled.compositeBuffer(2);
 frame.addComponents(true, header, body);
 
-// SAI: composite đã sở hữu header và body.
+// WRONG: composite already owns header and body.
 header.release();
 body.release();
 
-// frame vẫn có vẻ là ByteBuf nhưng component có thể đã bị giải phóng.
+// frame still looks like a ByteBuf, yet its components may be freed.
 frame.release();
 ~~~
 
-Lỗi này có thể tạo `IllegalReferenceCountException` hoặc lỗi dữ liệu khi đọc/ghi qua composite.
+This bug can raise `IllegalReferenceCountException` or corrupt data when reading/writing through the composite.
 
-### Khi cần giữ một component để sử dụng độc lập
+### When You Must Keep a Component for Independent Use
 
-Nếu vẫn cần dữ liệu của một component **sau khi chuyển quyền sở hữu cho composite**, cần tạo reference riêng theo hợp đồng:
+If you still need a component's data **after transferring ownership to the composite**, create a separate reference per contract:
 
 ~~~java
 ByteBuf payload = Unpooled.copiedBuffer(
     "shared-by-design", StandardCharsets.UTF_8);
 
-// Tạo một view được retain để composite sở hữu riêng.
+// Create a retained view for the composite to own separately.
 ByteBuf viewForComposite =
     payload.retainedSlice(payload.readerIndex(), payload.readableBytes());
 
@@ -223,37 +223,37 @@ CompositeByteBuf composite = Unpooled.compositeBuffer(1);
 composite.addComponent(true, viewForComposite);
 
 try {
-    // Caller vẫn sở hữu payload gốc.
-    // Composite sở hữu viewForComposite được retain.
+    // Caller still owns original payload.
+    // Composite owns the retained viewForComposite.
     System.out.println(composite.readableBytes());
 } finally {
-    composite.release(); // Giải phóng reference/view của composite.
-    payload.release();   // Caller giải phóng reference của mình.
+    composite.release(); // Releases composite's reference/view.
+    payload.release();   // Caller releases its own reference.
 }
 ~~~
 
-`retainedSlice()` thường không copy dữ liệu; hai view có thể chia sẻ bộ nhớ và reference count liên quan. **Không ghi đồng thời** vào cùng vùng nội dung từ nhiều thread hoặc chỉnh sửa nội dung sau khi đã quyết định message phải bất biến.
+`retainedSlice()` usually does not copy data; both views can share underlying memory and reference counting. **Never write concurrently** to the same content from multiple threads, or mutate contents after declaring a message immutable.
 
-Khi cần độc lập hoàn toàn cả vòng đời lẫn nội dung, dùng `copy()` thay cho retained view và chấp nhận chi phí sao chép.
+When complete independence of both lifetime and contents is required, use `copy()` instead of a retained view and accept the copy cost.
 
-## 6. Ví dụ wire protocol: ghép header độ dài với payload
+## 6. Wire Protocol Example: Joining Length Header and Payload
 
-Giả sử TCP protocol quy định:
+Suppose a TCP protocol specifies:
 
 ~~~text
 Frame:
 +-----------------------+--------------------------+
-| 4 byte payload length | payload UTF-8            |
-| big-endian, unsigned? | đúng số byte được khai báo|
+| 4-byte payload length | UTF-8 payload            |
+| big-endian, non-neg   | exact declared byte count|
 +-----------------------+--------------------------+
 
-Ví dụ payload "PING":
+Example payload "PING":
 00 00 00 04 | 50 49 4E 47
 ~~~
 
-Ở đây độ dài được biểu diễn bằng **32-bit signed integer không âm** theo chuẩn big-endian mặc định của ByteBuf; không cho payload âm hoặc vượt giới hạn cho phép. Byte order ở sender và decoder phải thống nhất.
+Here length is a **non-negative 32-bit signed integer** using `ByteBuf`'s default big-endian byte order; negative or over-limit payloads are forbidden. Sender and decoder must agree on byte order.
 
-### Build frame bằng CompositeByteBuf
+### Building a Frame with CompositeByteBuf
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -278,7 +278,7 @@ public final class CompositeFrameDemo {
         CompositeByteBuf frame = Unpooled.compositeBuffer(2);
         frame.addComponents(true, header, payload);
 
-        // Từ đây frame sở hữu cả header và payload.
+        // From here frame owns both header and payload.
         try {
             if (frame.readableBytes() != 8) {
                 throw new AssertionError("Wrong frame length");
@@ -293,42 +293,42 @@ public final class CompositeFrameDemo {
 
             System.out.println("PASS: composite length-prefixed frame");
         } finally {
-            frame.release(); // Không release header/payload một lần nữa.
+            frame.release(); // Do not release header/payload again.
         }
     }
 }
 ~~~
 
-Đây là chương trình Java chạy với các thư viện Netty 4.x. Dòng `addComponents(true, ...)` là điểm **chuyển quyền sở hữu**; ví dụ giả định thao tác tạo/thêm thành phần thành công. Trong code sản xuất, nếu việc cấp phát/ghép buffer thất bại giữa chừng, phải xử lý exception sao cho **mỗi reference được giải phóng đúng một lần**, phân biệt component đã bàn giao và component chưa bàn giao.
+This is a Java program runnable with Netty 4.x libraries. The `addComponents(true, ...)` call is the **ownership transfer point**; the example assumes allocation and addition succeed. In production code, if allocation or addition throws mid-way, handle exceptions so **every reference is released exactly once**, separating transferred components from un-transferred ones.
 
-### Vì sao đọc được int qua ranh giới component?
+### Why Can an int Be Read Across Component Boundaries?
 
-Trong ví dụ trên, header bốn byte nằm gọn trong component đầu. Nhưng các API `getInt()` và `readInt()` của `CompositeByteBuf` vẫn có thể xử lý byte qua ranh giới giữa nhiều component. Caller không cần cắt riêng từng thành phần khi truy cập logic.
+In the example above, the four-byte header sits entirely in the first component. Even so, `CompositeByteBuf`'s `getInt()` and `readInt()` APIs can read bytes spanning across component boundaries. Callers do not need to split components manually during logical access.
 
-Điều này không đồng nghĩa mọi thao tác đều có cùng chi phí với một vùng nhớ liên tục: đọc một primitive chạy qua nhiều component thường đòi hỏi thêm phép truy cập nội bộ.
+That does not mean every operation costs the same as contiguous memory: reading a primitive spanning multiple components usually requires extra internal lookups.
 
-## 7. Các thao tác read, slice, duplicate và copy
+## 7. read, slice, duplicate, and copy Operations
 
-Với composite, có thể dùng phần lớn API quen thuộc của `ByteBuf`:
+On a composite, most familiar `ByteBuf` APIs work normally:
 
 ~~~java
-int first = composite.getUnsignedByte(0);  // Không đổi readerIndex.
-int length = composite.readInt();           // Tiêu thụ 4 byte.
-int rest = composite.readableBytes();        // Số byte còn đọc được.
-ByteBuf copied = composite.copy();          // Tạo bản sao độc lập.
+int first = composite.getUnsignedByte(0);  // Does not change readerIndex.
+int length = composite.readInt();           // Consumes 4 bytes.
+int rest = composite.readableBytes();        // Remaining readable bytes.
+ByteBuf copied = composite.copy();          // Creates an independent copy.
 ~~~
 
-**Lưu ý ownership:** `copied` là buffer mới do caller sở hữu và cần `release()` khi không còn dùng. Các view khác nhau có semantics reference counting riêng; cần phân biệt `slice()` với `retainedSlice()`:
+**Ownership note:** `copied` is a new buffer owned by the caller and must be `release()`d when done. Different views have distinct reference-counting semantics; distinguish `slice()` from `retainedSlice()`:
 
-| API | Ý nghĩa | Khi nào chọn |
+| API | Meaning | When to choose |
 | --- | --- | --- |
-| `slice(index, length)` | View chia sẻ nội dung, thường không tăng refcount | Chỉ dùng khi bảo đảm buffer gốc còn sống |
-| `retainedSlice(index, length)` | View chia sẻ nội dung, có thêm reference phù hợp | Truyền view sang handler/worker cần sống độc lập về reference |
-| `duplicate()` | View toàn bộ vùng tương ứng với index riêng, không mặc định retain | Dùng ngắn hạn trong vòng đời chủ sở hữu |
-| `retainedDuplicate()` | View có reference được giữ | Truyền view cho bên khác theo ownership rõ |
-| `copy()` | Tạo bản sao byte độc lập | Khi cần sửa/giữ dữ liệu mà không liên quan vùng gốc |
+| `slice(index, length)` | View sharing content, usually without incrementing `refCnt` | Only when source buffer is guaranteed to stay alive |
+| `retainedSlice(index, length)` | View sharing content with an appropriate extra reference | Passing view to handler/worker needing independent lifetime |
+| `duplicate()` | Full-range view with separate indices, not retained by default | Short-term use within owner's lifetime |
+| `retainedDuplicate()` | View with a retained reference | Passing view to another party with explicit ownership |
+| `copy()` | Creates an independent byte copy | When data must be mutated or kept decoupled from original storage |
 
-Ví dụ truyền payload của một composite cho worker:
+Example passing a composite's payload to a worker:
 
 ~~~java
 ByteBuf payloadForWorker = composite.retainedSlice(
@@ -343,25 +343,25 @@ workerExecutor.execute(() -> {
 });
 ~~~
 
-Đoạn này là **khung minh họa**: `workerExecutor` và `consumePayload()` do ứng dụng cung cấp. Khi executor từ chối task, caller phải release `payloadForWorker`. Không đọc/ghi đồng thời lên vùng nhớ chia sẻ không an toàn. Nếu payload có chứa byte chưa cần gửi, chọn offset/length chính xác; không giữ toàn bộ composite lớn chỉ vì cần một phần dữ liệu nhỏ nếu có thể copy phần cần thiết.
+This is an **illustrative skeleton**: `workerExecutor` and `consumePayload()` are application-provided. If the executor rejects the task, the caller must release `payloadForWorker`. Never read/write concurrently on shared memory unsafely. If the payload includes unwanted trailing/leading bytes, slice the exact offset/length; avoid keeping an entire huge composite alive when you only need a small slice that can be copied.
 
-## 8. Composite so với writeBytes và sao chép liên tục
+## 8. Composite vs. writeBytes and Contiguous Copying
 
-Hai cách nối header và payload có thể tạo cùng byte logic nhưng chi phí khác nhau.
+Two ways of joining header and payload produce identical logical bytes yet differ in cost.
 
-**Cách A — copy vào ByteBuf mới:**
+**Approach A — Copy into a new `ByteBuf`:**
 
 ~~~java
 ByteBuf frame = alloc.buffer(4 + payload.readableBytes());
 frame.writeInt(payload.readableBytes());
 frame.writeBytes(payload, payload.readerIndex(), payload.readableBytes());
 
-// Frame mới chứa toàn bộ byte (contiguous), nhưng payload bị copy.
+// New frame holds all bytes contiguously, yet payload was copied.
 ~~~
 
-Caller vẫn sở hữu `payload` ban đầu và buffer `frame` vừa cấp phát; phải quản lý release cho từng reference theo chính sách sử dụng.
+The caller still owns original `payload` and newly allocated `frame`, and must manage releasing each reference per policy.
 
-**Cách B — composite:**
+**Approach B — Composite:**
 
 ~~~java
 ByteBuf header = alloc.buffer(4);
@@ -370,48 +370,48 @@ header.writeInt(payload.readableBytes());
 CompositeByteBuf frame = alloc.compositeBuffer(2);
 frame.addComponents(true, header, payload);
 
-// Ghép logic không copy nội dung payload.
-// Frame sở hữu cả header và payload sau khi thêm thành công.
+// Logical assembly without copying payload contents.
+// Frame owns both header and payload after successful add.
 ~~~
 
-| Đặc tính | Copy vào một ByteBuf | CompositeByteBuf |
+| Characteristic | Copy into one `ByteBuf` | `CompositeByteBuf` |
 | --- | --- | --- |
-| Số byte payload phải copy khi ghép | Bằng payload length | Thông thường 0 tại bước add |
-| Cấp phát data buffer mới | Có, đủ chứa frame | Không nhất thiết, nhưng có metadata của component |
-| Truy cập tuần tự/primitive | Dễ tối ưu do contiguous | Có thể qua nhiều component |
-| Áp lực số component | Không có | Cần giới hạn/đôi khi consolidate |
-| API cần mảng byte liên tục | Thuận tiện hơn | Có thể phải copy hoặc consolidate |
-| Truyền scatter/gather | Không cần chia nhiều đoạn | Có thể tận dụng nhiều NIO ByteBuffer |
-| Ownership | Buffer mới độc lập, source còn nguyên | Component được chuyển ownership vào composite |
+| Payload bytes copied during assembly | Equals payload length | Normally 0 at add step |
+| New data buffer allocation | Yes, sized for full frame | Not required, though component metadata is allocated |
+| Sequential/primitive access | Easy to optimize due to contiguity | May cross multiple components |
+| Component-count pressure | None | Needs limits / occasional consolidation |
+| APIs expecting contiguous byte array | More convenient | May require copy or `consolidate` |
+| Scatter/gather transmission | Needs no multi-segment splitting | Can leverage multiple NIO `ByteBuffer`s |
+| Ownership | New buffer independent; source intact | Components transfer ownership into composite |
 
-**Không có phương án thắng tuyệt đối.** Với payload nhỏ và rất nhiều component, chi phí quản lý component, lookup và thao tác NIO có thể lớn hơn lợi ích bỏ copy. Với header nhỏ + payload lớn đã có sẵn, composite thường đáng cân nhắc.
+**Neither option wins universally.** For tiny payloads across very many components, metadata management, lookups, and NIO array overhead can exceed the savings from skipping copies. For a small header plus an already-allocated large payload, composite is often worth considering.
 
-## 9. Component count, consolidate và discardReadComponents
+## 9. Component Count, consolidate, and discardReadComponents
 
-Một composite gồm vài component thường đơn giản. Nhưng nếu thêm một component cho từng packet nhỏ liên tiếp, số component có thể tăng nhanh:
+A composite with a handful of components is simple. Yet appending a new component for every tiny incoming packet causes component count to grow rapidly:
 
 ~~~text
 Composite
     [chunk1][chunk2][chunk3]...[chunk10000]
 
-=> nhiều object/component metadata
-=> tìm vị trí, tạo NIO views, quản lý refcount tốn thêm
-=> retention của buffer cũ khi readerIndex đã đi qua
+=> many component objects / metadata entries
+=> higher cost for offset lookup, NIO view creation, and refCnt management
+=> retaining old buffers even after readerIndex passed them
 ~~~
 
 ### maxNumComponents
 
-Khi tạo `allocator.compositeBuffer(maxNumComponents)`, bạn đặt số component tối đa mong muốn. Netty có thể **consolidate** các component khi giới hạn bị vượt theo cơ chế triển khai, kéo theo sao chép dữ liệu. Vì vậy đặt `maxNumComponents` không có nghĩa “luôn không copy”.
+When calling `allocator.compositeBuffer(maxNumComponents)`, you specify a desired component cap. Netty may **consolidate** components when the threshold is exceeded per implementation policy, which copies data. Therefore, setting `maxNumComponents` does not mean "never copies".
 
 ~~~java
 CompositeByteBuf composite = alloc.compositeBuffer(16);
 ~~~
 
-Cần chọn giới hạn dựa trên kích thước frame và đặc điểm workload, không phải cứ đặt số thật lớn để tránh mọi thao tác consolidate.
+Choose limits based on frame sizes and workload traits rather than setting a gigantic number to avoid every consolidation.
 
 ### consolidate()
 
-`consolidate()` gom nội dung các component thành ít vùng nhớ hơn (thường một component), có chi phí cấp phát/copy và thay đổi danh sách component. Nó hữu ích khi downstream yêu cầu contiguous memory hoặc khi quá nhiều component làm giảm hiệu năng.
+`consolidate()` merges component contents into fewer regions (typically one component), incurring allocation/copy cost and mutating the component list. It is useful when downstream requires contiguous memory or too many components degrade performance.
 
 ~~~java
 if (composite.numComponents() > 16) {
@@ -419,30 +419,30 @@ if (composite.numComponents() > 16) {
 }
 ~~~
 
-Sau consolidate, đừng tiếp tục dùng tham chiếu thô tới component cũ như thể chúng vẫn còn được composite sở hữu nguyên trạng. Nếu có bên khác cần giữ phần dữ liệu cũ, nó phải có reference riêng hợp lệ trước khi thao tác thay đổi cấu trúc.
+After consolidating, never continue using raw references to old components as if the composite still held them untouched. If another party needs old data, it must hold its own valid reference prior to structural changes.
 
 ### discardReadComponents()
 
-Sau khi reader index đã vượt hẳn một số component, `discardReadComponents()` có thể bỏ những component **đã được đọc hết** và điều chỉnh lại các chỉ số logic, giúp tránh giữ vùng nhớ không còn cần thiết.
+Once `readerIndex` has completely passed several leading components, `discardReadComponents()` can drop **fully read** components and adjust logical indices, helping avoid retaining unneeded memory.
 
 ~~~text
-Trước:
-  [A: đã đọc hết] [B: đã đọc hết] [C: còn 6 byte] [D: còn 10 byte]
+Before:
+  [A: fully read] [B: fully read] [C: 6 bytes left] [D: 10 bytes left]
                   ^
-             readerIndex đã tiến qua A và B
+             readerIndex passed A and B
 
-Sau discardReadComponents():
-  [C: còn 6 byte] [D: còn 10 byte]
-  component A/B không còn được composite giữ
+After discardReadComponents():
+  [C: 6 bytes left] [D: 10 bytes left]
+  components A/B are no longer retained by composite
 ~~~
 
-Thao tác này **khác** `clear()`. `clear()` chủ yếu điều chỉnh chỉ số đọc/ghi; không phải lệnh thu hồi toàn bộ component hay xóa các byte đã từng chứa.
+This differs from `clear()`. `clear()` primarily resets read/write indices; it is not a command to release all components or wipe stored bytes.
 
-**Đừng gọi `discardReadComponents()` vô điều kiện trên mọi lần đọc**: thay đổi cấu trúc component có chi phí và có thể ảnh hưởng các view/offset mà code đang quản lý. Chỉ áp dụng khi có chính sách cụ thể, không có người sử dụng offset cũ trái hợp đồng và đã xác định rõ ownership.
+**Never call `discardReadComponents()` unconditionally on every read**: restructuring components incurs overhead and can invalidate offsets or views managed elsewhere. Apply it only under a clear policy when no callers depend on old offsets and ownership is settled.
 
-## 10. NIO ByteBuffer, gathering write và giới hạn zero-copy
+## 10. NIO ByteBuffer, Gathering Writes, and Zero-Copy Limits
 
-Một composite có thể cung cấp nhiều vùng NIO qua API:
+A composite can expose multiple NIO segments via:
 
 ~~~java
 int segments = composite.nioBufferCount();
@@ -450,85 +450,85 @@ ByteBuffer[] views = composite.nioBuffers(
     composite.readerIndex(), composite.readableBytes());
 ~~~
 
-Mỗi `ByteBuffer` trong mảng biểu diễn một đoạn dữ liệu có thể truy cập bằng NIO. Một số transport có thể tận dụng mô hình **gathering write** để gửi nhiều đoạn trong ít thao tác hệ thống hơn. Tuy nhiên:
+Each `ByteBuffer` in the array represents an NIO-accessible data segment. Some transports can leverage **gathering writes** to send multiple segments in fewer system calls. However:
 
-- `nioBufferCount()` không nhất thiết luôn trùng chính xác số component logic nếu cách biểu diễn bên dưới khác nhau.
-- `nioBuffers()` trả view, không biến composite thành một mảng byte duy nhất.
-- `nioBuffer()` hoặc một API yêu cầu **một** vùng NIO có thể phát sinh copy nếu dữ liệu nằm ở nhiều component.
-- `composite.hasArray()` thường không phù hợp để suy ra có một byte array contiguous. Chỉ gọi `array()` nếu `hasArray()` cho phép và bạn hiểu offset của buffer.
-- TLS encryption, codec, kernel networking, scatter/gather limits và quyết định của transport có thể tạo thêm copy.
+- `nioBufferCount()` does not necessarily match logical component count exactly if underlying representations differ.
+- `nioBuffers()` returns views; it does not turn the composite into a single byte array.
+- `nioBuffer()` or an API requiring **one** NIO buffer may trigger a copy when data spans multiple components.
+- `composite.hasArray()` generally cannot be relied on for a single contiguous byte array. Only call `array()` if `hasArray()` permits and you handle buffer offsets.
+- TLS encryption, codecs, kernel networking, scatter/gather limits, and transport behavior can still introduce copies.
 
-Netty có thể xử lý `CompositeByteBuf` như một `ByteBuf` outbound bình thường, nhưng **không hứa mọi đường truyền là zero-copy**. Muốn kết luận tối ưu hiệu năng, cần đo p50/p95/p99 latency, throughput, CPU, allocation và direct memory trên transport thực tế (NIO, epoll hoặc kqueue tùy môi trường).
+Netty handles `CompositeByteBuf` like an ordinary outbound `ByteBuf`, yet **does not promise every transport path is zero-copy**. To draw performance conclusions, measure p50/p95/p99 latency, throughput, CPU, allocation rate, and direct memory on the actual transport (NIO, epoll, or kqueue depending on environment).
 
-## 11. Kết nối với TCP framing và ByteToMessageDecoder
+## 11. Connecting to TCP Framing and ByteToMessageDecoder
 
-TCP gửi **byte stream**, không giữ ranh giới giữa các lần `write()` của ứng dụng. `CompositeByteBuf` chỉ ghép vùng nhớ; nó **không tự quyết định** byte nào thuộc về request nào.
+TCP transmits a **byte stream** without preserving application `write()` boundaries. `CompositeByteBuf` only joins memory regions; it **does not decide** which bytes belong to which request.
 
 ~~~text
 Client writes: frame A | frame B
-TCP reads:     [nửa A] [cuối A + đầu B] [cuối B]
+TCP reads:     [half A] [end A + start B] [end B]
                         |
                         v
               ByteToMessageDecoder
-              theo length prefix / delimiter
+              by length prefix / delimiter
                         |
                         v
-              Frame A, Frame B riêng
+              Separate Frame A, Frame B
 ~~~
 
-Với length-prefix frame ở mục 6, có thể dùng:
+For the length-prefixed frame in Section 6, you can configure:
 
 ~~~java
 pipeline.addLast("frame",
     new LengthFieldBasedFrameDecoder(
-        1024, // maxFrameLength tính cả header
+        1024, // maxFrameLength including header
         0,    // lengthFieldOffset
         4,    // lengthFieldLength
         0,    // lengthAdjustment
-        4     // initialBytesToStrip: bỏ header
+        4     // initialBytesToStrip: strip header
     ));
 ~~~
 
-Nếu payload length = 4, decoder đợi đủ 4 byte length + 4 byte payload rồi phát ra một frame có phần nội dung `PING`. Giới hạn `maxFrameLength` bảo vệ trước frame quá lớn; phải xử lý lỗi framing theo giao thức.
+If payload length is 4, the decoder waits for 4 length bytes + 4 payload bytes and then emits a frame containing `"PING"`. Bounding `maxFrameLength` protects against oversized frames; handle framing errors per protocol.
 
-### MERGE_CUMULATOR và COMPOSITE_CUMULATOR
+### MERGE_CUMULATOR and COMPOSITE_CUMULATOR
 
-`ByteToMessageDecoder` của Netty 4.x có hai chiến lược tích lũy byte đáng biết:
+Netty 4.x's `ByteToMessageDecoder` offers two notable byte-accumulation strategies:
 
-- `MERGE_CUMULATOR`: ghép dữ liệu đến với dữ liệu đang chờ bằng cách ghi/copy khi cần.
-- `COMPOSITE_CUMULATOR`: có thể giữ nhiều vùng nhớ làm các component thay vì copy toàn bộ byte mỗi lần tích lũy.
+- `MERGE_CUMULATOR`: merges incoming bytes with pending bytes by writing/copying as needed.
+- `COMPOSITE_CUMULATOR`: can retain multiple memory regions as components instead of copying all bytes on every accumulation step.
 
-Các chiến lược này **không biến TCP thành giao thức message-oriented**: decoder vẫn phải định nghĩa khi nào đủ byte để phát frame. Composite cumulation có thể giảm sao chép nhưng làm tăng số đoạn bộ nhớ và chi phí quản lý; cần đo theo payload, fragment size, tốc độ kết nối, allocator và giới hạn frame.
+Neither strategy **turns TCP into a message-oriented protocol**: the decoder must still determine when enough bytes have arrived to emit a frame. Composite cumulation can reduce copying while increasing memory segments and management overhead; benchmark with real payloads, fragment sizes, connection rates, allocators, and frame bounds.
 
-Trong một decoder tùy biến (khi API Netty sử dụng hỗ trợ), có thể cấu hình:
+In a custom decoder (where the Netty API permits), you can configure:
 
 ~~~java
 decoder.setCumulator(ByteToMessageDecoder.COMPOSITE_CUMULATOR);
 ~~~
 
-Đây là đoạn cấu hình minh họa với `decoder` là một `ByteToMessageDecoder` phù hợp. **Không nên tự tạo một CompositeByteBuf trong mỗi lần `channelRead` để ghép request TCP** nếu đã có decoder chuyên dụng; việc tích lũy byte và chuyển ownership nên do codec quản lý có kỷ luật.
+This illustrates configuration where `decoder` is a compatible `ByteToMessageDecoder`. **Never manually build a `CompositeByteBuf` inside every `channelRead` to stitch TCP requests** when a dedicated decoder already handles it; let codecs manage cumulation and ownership cleanly.
 
-## 12. Outbound encoder: giữ ownership đúng khi tạo composite
+## 12. Outbound Encoders: Preserving Ownership When Building Composites
 
-Giả sử handler nghiệp vụ đã có `ByteBuf payload` và muốn gửi một frame length-prefixed. Nếu encoder là `MessageToMessageEncoder<ByteBuf>`, cần biết **input sẽ được encoder/framework giải phóng theo hợp đồng auto-release** sau xử lý.
+Suppose a business handler already produced a `ByteBuf payload` and wants to send a length-prefixed frame. In a `MessageToMessageEncoder<ByteBuf>`, note that **the input is automatically released by the encoder/framework per its auto-release contract** after encoding.
 
-Sai lầm thường gặp:
+Common mistake:
 
 ~~~java
-// Trong MessageToMessageEncoder<ByteBuf>.encode(...):
+// Inside MessageToMessageEncoder<ByteBuf>.encode(...):
 CompositeByteBuf frame = ctx.alloc().compositeBuffer(2);
 frame.addComponents(true, header, msg);
 out.add(frame);
 
-// Nguy hiểm: input msg sẽ được lớp encoder release sau callback;
-// composite cũng đang trông đợi sở hữu chính reference đó.
+// Dangerous: input msg will be released by the encoder layer after callback;
+// composite also expects to own that exact reference.
 ~~~
 
-Nếu muốn composite sống sau callback, tạo reference riêng cho phần dữ liệu cần ghép:
+If the composite must survive past the callback, create a separate retained reference for the data segment:
 
 ~~~java
-// Khung minh họa trong MessageToMessageEncoder<ByteBuf>.encode(...):
-// msg vẫn là input do encoder quản lý, có auto-release.
+// Illustrative skeleton inside MessageToMessageEncoder<ByteBuf>.encode(...):
+// msg remains encoder-managed input with auto-release.
 ByteBuf payloadPart = msg.retainedSlice(
     msg.readerIndex(), msg.readableBytes());
 
@@ -539,19 +539,19 @@ CompositeByteBuf frame = ctx.alloc().compositeBuffer(2);
 frame.addComponents(true, header, payloadPart);
 out.add(frame);
 
-// Lớp encoder release input msg theo hợp đồng;
-// composite đã sở hữu payloadPart được retain.
+// Encoder layer releases input msg per contract;
+// composite now owns the retained payloadPart.
 ~~~
 
-Đây là **khung giải thích ownership**, không phải implementation hoàn chỉnh với các nhánh exception. Code sản xuất phải cleanup phần đã tạo nếu lỗi xuất hiện **trước lúc ownership chuyển thành công**, và không release hai lần component đã chuyển. Ngoài ra phải có frame-length limit và xử lý `ChannelPromise`/future ở phía gọi.
+This is an **ownership-explanation skeleton**, not a complete implementation covering every exception branch. Production code must clean up created objects if an error happens **before ownership transfers successfully**, and never double-release transferred components. Also enforce frame-length limits and honor `ChannelPromise`/futures at the call site.
 
-### Không cần CompositeByteBuf ở mọi encoder
+### CompositeByteBuf Is Not Needed in Every Encoder
 
-Nếu payload rất nhỏ, việc cấp một `ByteBuf` contiguous và `writeInt/writeBytes` có thể đơn giản, ít metadata, dễ tương thích với downstream. Nếu payload đã là một vùng direct lớn hoặc cần ghép nhiều body part, composite có thể giảm đáng kể byte copy. Quyết định dựa trên benchmark, không phải chỉ số dòng code.
+If payloads are very small, allocating one contiguous `ByteBuf` and calling `writeInt`/`writeBytes` can be simpler, carry less metadata, and integrate more cleanly downstream. When payloads are already large direct regions or combine multiple body parts, composite can cut byte copying significantly. Decide based on benchmarks, not line count.
 
-## 13. Gửi CompositeByteBuf qua Channel và quan sát future
+## 13. Sending CompositeByteBuf Over a Channel and Observing Futures
 
-Sau khi dựng composite chứa frame hợp lệ, có thể gửi như một `ByteBuf` thường:
+Once a composite holding a valid frame is built, send it like any ordinary `ByteBuf`:
 
 ~~~java
 CompositeByteBuf response = buildCompositeResponse(payload);
@@ -559,31 +559,31 @@ CompositeByteBuf response = buildCompositeResponse(payload);
 ChannelFuture writeFuture = channel.writeAndFlush(response);
 writeFuture.addListener((ChannelFutureListener) future -> {
     if (!future.isSuccess()) {
-        // Ghi log/metric nhẹ; xem xét đóng channel theo protocol.
+        // Lightweight log/metric; consider closing channel per protocol.
         handleWriteFailure(future.cause());
     }
 });
 ~~~
 
-`buildCompositeResponse(...)` và `handleWriteFailure(...)` là hàm ứng dụng. Khi gọi `writeAndFlush(response)` thành công về mặt lời gọi, **quyền sở hữu response thường được trao cho outbound pipeline**. Không gọi `response.release()` ngay sau đó vì khi I/O hoàn tất Netty/handler có thể đang sử dụng và giải phóng nó.
+`buildCompositeResponse(...)` and `handleWriteFailure(...)` are application helpers. Once `writeAndFlush(response)` is invoked, **ownership of `response` normally transfers to the outbound pipeline**. Never call `response.release()` right afterward, because Netty/handlers may still be writing and releasing it on I/O completion.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Future của write thành công:** Netty đã hoàn thành thao tác ghi theo hợp đồng của nó.
-- **Client đã nhận đủ frame:** có thể còn phụ thuộc vào mạng và TCP.
-- **Client đã xử lý request:** chỉ được chứng minh khi có ACK/response theo giao thức ứng dụng.
+- **Write future succeeds:** Netty completed the write operation per its local contract.
+- **Client received the full frame:** still depends on the network and TCP.
+- **Client processed the request:** only proven by an application-level ACK or reply.
 
-Với `ByteBuf` ghép nhiều component, một lệnh ghi lỗi không có nghĩa ứng dụng nên release lại những component đã trao ownership lần nữa; Netty xử lý thông điệp outbound theo pipeline. Điều quan trọng là xác định **điểm chuyển quyền** rõ ràng trước/sau khi gọi write.
+With a multi-component `ByteBuf`, a failed write does not mean the application should re-release components whose ownership was already transferred; Netty handles outbound messages along the pipeline. The key is establishing clear **handoff points** before and after writing.
 
-### Netty EventLoop vẫn phải nhẹ
+### Keep the Netty EventLoop Lightweight
 
-Composite giảm copy tiềm năng, nhưng không giải quyết việc handler gọi JDBC blocking, `Thread.sleep()`, `Future.join()` hay thực hiện mã hóa CPU nặng trên I/O `EventLoop`. Khi cần xử lý nặng, sử dụng executor có giới hạn hoặc API bất đồng bộ thật, đồng thời quản lý refcount của dữ liệu đưa qua thread.
+Composites may reduce copying, yet they do not excuse handlers from running blocking JDBC, `Thread.sleep()`, `Future.join()`, or heavy CPU crypto on the I/O `EventLoop`. Offload heavy work to bounded executors or truly asynchronous APIs, while managing reference counts across thread boundaries.
 
-## 14. TLS, UDP và backpressure liên quan thế nào?
+## 14. How Do TLS, UDP, and Backpressure Interact?
 
-### TLS có thể làm thay đổi đường đi dữ liệu
+### TLS Can Alter the Data Path
 
-Với Netty TLS pipeline:
+In a Netty TLS pipeline:
 
 ~~~text
 Outbound:
@@ -593,27 +593,27 @@ Inbound:
 TCP transport -> SslHandler -> FrameDecoder -> BusinessHandler
 ~~~
 
-Một `CompositeByteBuf` chứa plaintext có thể phải được mã hóa thành TLS records; `SslHandler` hoặc SSL engine có thể cần các bước xử lý/cấp phát riêng. Vì vậy không khẳng định ghép composite là “zero-copy TLS”. Cũng không đưa byte ciphertext vào frame decoder plaintext trước khi qua `SslHandler`.
+A `CompositeByteBuf` holding plaintext must still be encrypted into TLS records; `SslHandler` or the SSL engine may require its own processing and allocations. Never claim composite assembly gives "zero-copy TLS". Also never feed ciphertext into a plaintext frame decoder before `SslHandler`.
 
-### UDP giữ ranh giới datagram
+### UDP Preserves Datagram Boundaries
 
-Với UDP `DatagramPacket`, payload có thể là một `ByteBuf`, kể cả composite nếu transport/encoder hỗ trợ. Nhưng cần kiểm soát tổng kích thước datagram và xử lý tình huống vượt MTU/fragmentation của mạng. Ghép nhiều component thành một packet **không biến nhiều datagram thành một luồng TCP đáng tin cậy**, và không bảo đảm packet tới peer.
+In UDP `DatagramPacket`, the payload can be a `ByteBuf`, including a composite if supported by the transport/encoder. Keep total datagram sizes bounded and account for MTU/IP fragmentation. Joining multiple components into one packet **does not turn datagrams into a reliable TCP stream**, nor guarantee delivery to the peer.
 
-### Backpressure là quản lý tải, không chỉ tối ưu copy
+### Backpressure Is Load Management, Not Just Copy Reduction
 
-Dù composite hạn chế copy lúc ghép, nếu phía nhận chậm thì nhiều `CompositeByteBuf` có thể tồn tại trong outbound queue, giữ sống **tất cả các component** của chúng. Theo dõi:
+Even if composites avoid copies during assembly, slow-reading peers cause many `CompositeByteBuf` instances to accumulate in the outbound queue, keeping **all their components** alive. Monitor:
 
-- `Channel.isWritable()` và `channelWritabilityChanged()` cho outbound write-buffer watermarks.
-- Số message và tổng số byte đang chờ ghi.
-- Số component trung bình/cao nhất, mức direct memory và số buffer được retain.
-- In-flight request, worker queue, timeout, event-loop lag.
-- Giới hạn frame, số kết nối và quota theo client.
+- `Channel.isWritable()` and `channelWritabilityChanged()` for outbound write-buffer watermarks.
+- Pending message counts and total queued bytes.
+- Average/peak component counts, direct memory usage, and retained buffer counts.
+- In-flight requests, worker queues, timeouts, and EventLoop lag.
+- Frame limits, connection limits, and per-client quotas.
 
-`setAutoRead(false)` có thể giúp tạm ngừng tự đọc khi quá tải, nhưng không xóa các request đã decode hoặc buffer đã giữ. Cần chính sách nhận lại dữ liệu khi có công suất; không để connection bị tắt đọc mãi.
+`setAutoRead(false)` can pause reading under overload, though it does not discard already-decoded requests or retained buffers. Ensure a policy to resume reading once capacity frees up; never leave connections read-disabled permanently.
 
-## 15. Kiểm thử bằng EmbeddedChannel: đọc frame ghép từ hai vùng
+## 15. Testing with EmbeddedChannel: Reading a Two-Region Composite Frame
 
-`EmbeddedChannel` giúp xác minh frame do composite tạo ra có thể được decode chính xác mà không mở TCP socket thật. Ví dụ dưới dùng `LengthFieldBasedFrameDecoder` và payload UTF-8.
+`EmbeddedChannel` verifies that a composite-assembled frame decodes properly without opening real TCP sockets. The example below uses `LengthFieldBasedFrameDecoder` and a UTF-8 payload.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -652,7 +652,7 @@ public final class CompositeFrameCheck {
         );
 
         try {
-            // Chuyển ownership của frame cho inbound pipeline.
+            // Transfer ownership of frame to inbound pipeline.
             decoder.writeInbound(frame);
 
             ByteBuf decoded = decoder.readInbound();
@@ -667,7 +667,7 @@ public final class CompositeFrameCheck {
                     throw new AssertionError(actual);
                 }
             } finally {
-                decoded.release(); // Test sở hữu output đã đọc ra.
+                decoded.release(); // Test owns the read output.
             }
 
             if (decoder.readInbound() != null) {
@@ -681,101 +681,101 @@ public final class CompositeFrameCheck {
 }
 ~~~
 
-**Ownership trong test:** sau khi `addComponents(true, ...)`, không release `header` hoặc `payload` riêng; composite sở hữu chúng. Sau `decoder.writeInbound(frame)`, inbound pipeline sở hữu frame. `decoded` lấy từ `readInbound()` là output mới được chuyển cho test, nên test phải release nó. `finishAndReleaseAll()` dọn những message còn do EmbeddedChannel giữ.
+**Ownership in the test:** after `addComponents(true, ...)`, never release `header` or `payload` separately; the composite owns them. After `decoder.writeInbound(frame)`, the inbound pipeline owns `frame`. `decoded` retrieved from `readInbound()` is newly transferred to the test, so the test must release it. `finishAndReleaseAll()` frees remaining messages held by `EmbeddedChannel`.
 
-Test này chứng minh **byte logic** của frame composite được codec hiểu đúng. Nó không tự chứng minh không có copy bên trong decoder, số syscall gửi thực, TLS handshake hay hiệu năng dưới tải.
+This test proves the **logical bytes** of a composite frame are understood by the codec. It does not prove zero internal copying in the decoder, real syscall counts, TLS handshakes, or performance under load.
 
-### Kiểm thử thêm khi input bị chia mảnh
+### Additional Tests for Fragmented Input
 
-Để xác minh decoder không phụ thuộc vào việc TCP chuyển một frame trong một lần đọc:
+To verify the decoder does not rely on TCP delivering one frame per read:
 
-1. Đưa 2 byte đầu của length header vào `EmbeddedChannel.writeInbound(...)`; chưa được có frame output.
-2. Đưa 2 byte còn lại của header và một phần payload; vẫn chưa đủ dữ liệu nếu length đã khai báo lớn hơn.
-3. Đưa phần còn lại; chỉ khi đó decoder mới phát message.
-4. Thử hai frame gộp vào một lần inbound; phải nhận hai output đúng thứ tự.
-5. Thử khai báo length vượt giới hạn 1024; phải xử lý ngoại lệ/đóng theo giao thức, không cấp phát vô hạn.
+1. Feed the first 2 bytes of the length header to `EmbeddedChannel.writeInbound(...)`; no frame should be emitted yet.
+2. Feed the remaining 2 header bytes and part of the payload; still incomplete if the declared length is larger.
+3. Feed the rest; only then should the decoder emit the message.
+4. Feed two frames coalesced into one inbound call; two outputs must emerge in order.
+5. Feed a declared length exceeding the 1024 limit; protocol exception/close must trigger without unbounded allocation.
 
-Đó là kiểm thử **framing TCP**, khác với việc ghép các component thành một composite outbound.
+That tests **TCP framing**, separate from assembling components into an outbound composite.
 
-## 16. Kiểm thử hiệu năng và lựa chọn chiến lược
+## 16. Benchmarking Performance and Choosing a Strategy
 
-Giả sử hai giải pháp tạo frame 4-byte header + body:
+Suppose two approaches build a 4-byte header + body frame:
 
-- **A — contiguous:** cấp phát frame mới, `writeInt()` rồi `writeBytes(payload)`.
-- **B — composite:** tạo header riêng và `addComponents(true, header, payload)`.
+- **A — contiguous:** allocate a new frame, `writeInt()`, then `writeBytes(payload)`.
+- **B — composite:** allocate a separate header and `addComponents(true, header, payload)`.
 
-Cần benchmark trong môi trường có tải tiêu biểu:
+Benchmark under representative load:
 
-| Yếu tố đo | Vì sao quan trọng |
+| Factor to measure | Why it matters |
 | --- | --- |
-| Kích thước payload (64 B, 1 KiB, 64 KiB, 1 MiB...) | Bỏ copy giá trị lớn thường đáng tiền hơn |
-| Số component mỗi frame | Quá nhiều component làm tăng overhead tìm kiếm và NIO views |
-| Heap/direct/pooled allocator | Allocation và việc giải phóng ảnh hưởng throughput/GC |
-| NIO/epoll/kqueue | Transport có chiến lược đọc/ghi và giới hạn gather khác nhau |
-| Có/không có TLS | Encryption có thể cần copy/buffer trung gian |
-| p50/p95/p99 latency | Trung bình thấp có thể che tail latency xấu |
-| CPU và allocation rate | Xem lợi ích giảm memory copy có đổi thành metadata/GC không |
-| Direct memory và leak metrics | Composite giữ sống nhiều component đến lúc write xong |
-| Client đọc chậm, nhiều connection | Backpressure và retention dễ lộ ở tải cao |
+| Payload size (64 B, 1 KiB, 64 KiB, 1 MiB...) | Skipping large copies pays off much more |
+| Components per frame | Too many components increase lookup and NIO view overhead |
+| Heap/direct/pooled allocator | Allocation and release impact throughput and GC |
+| NIO/epoll/kqueue | Transports vary in read/write strategies and gather limits |
+| With/without TLS | Encryption may require intermediate buffers/copies |
+| p50/p95/p99 latency | Low averages can hide poor tail latency |
+| CPU and allocation rate | Check whether saving memory copies traded into metadata/GC cost |
+| Direct memory and leak metrics | Composites pin multiple components until writes finish |
+| Slow-reading clients, high connection count | Backpressure and retention surface under load |
 
-Đừng chỉ benchmark vòng lặp `addComponents()` rồi kết luận nhanh hơn toàn server. Phần giải mã, SSL, kết nối thật, chi phí syscall và pressure lên write queue có thể quyết định hiệu năng cuối.
+Never benchmark just an `addComponents()` loop and declare the whole server faster. Decoding, SSL, real sockets, syscall costs, and write-queue pressure can dominate end-to-end performance.
 
-**Gợi ý quyết định:**
+**Decision guidelines:**
 
-- Header nhỏ + payload lớn đã tồn tại: ưu tiên thử composite.
-- Rất nhiều mảnh nhỏ, downstream cần contiguous: thử copy/consolidate, đo tổng chi phí.
-- Ghép từ 2–4 component: composite thường dễ hiểu và chi phí metadata vừa phải.
-- Long-lived accumulator giữ hàng nghìn mảnh: cần chính sách `maxNumComponents`, `discardReadComponents` và hạn mức dung lượng.
-- Chỉ cần vài byte của buffer lớn: cân nhắc `copy()` phần nhỏ để tránh giữ sống toàn bộ vùng lớn qua retained view.
+- Small header + existing large payload: test composite first.
+- Many tiny fragments where downstream needs contiguous data: test copy/consolidate and measure total cost.
+- Joining 2–4 components: composite is usually easy to reason about with modest metadata cost.
+- Long-lived accumulator holding thousands of pieces: enforce `maxNumComponents`, `discardReadComponents`, and size caps.
+- Needing only a few bytes from a large buffer: consider `copy()` of the small excerpt to avoid pinning the entire large allocation via a retained view.
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách làm đúng |
+| Mistake | Consequence | Right approach |
 | --- | --- | --- |
-| `addComponents(false, ...)` rồi lập tức gửi | `writerIndex` chưa phản ánh dữ liệu nên frame có thể rỗng | Dùng `true` khi muốn byte mới là readable |
-| Tự release từng component sau khi add thành công | Double release hoặc component mất hiệu lực | Để composite sở hữu và release ở đúng cuối vòng đời |
-| Release composite rồi vẫn dùng view không retain | Use-after-release | Tạo retained view/copy nếu cần sống độc lập |
-| Cho rằng mỗi component là một request TCP | Sai framing, mất byte | Dùng frame decoder theo protocol |
-| Dùng `capacity()` thay cho `readableBytes()` làm length | Gửi byte rác/chưa ghi hoặc length sai | Tính độ dài theo readable window |
-| Gọi `array()` vô điều kiện | Composite không bảo đảm một mảng contiguous | Kiểm tra `hasArray()` hoặc copy/nioBuffers |
-| Coi composite là zero-copy toàn đường mạng | Kỳ vọng sai với TLS/codec/kernel | Chỉ khẳng định không copy khi ghép logic; đo runtime |
-| Tạo vô hạn component trong accumulator | Metadata/memory overhead, tail latency | Giới hạn component và total bytes; consolidate khi cần |
-| Gỡ component đã đọc nhưng có code giữ offset cũ | Sai chỉ số/data | Quy hoạch chỉ số và ownership trước khi discard |
-| Encoder auto-release input mà đưa thẳng vào composite | Refcount về 0 trước khi outbound dùng | Dùng retained slice/copy cho reference đưa vào composite |
-| Gửi composite rồi release ngay tại caller | ByteBuf bị giải phóng trong lúc Netty chưa ghi xong | Chuyển ownership cho outbound pipeline |
-| Thấy write future success rồi kết luận peer đã xử lý | Sai nghĩa completion | ACK ở tầng ứng dụng nếu cần |
-| Giữ composite trong worker không deadline | Leak/retention khi peer disconnect | Hạn mức, cancellation và release đầy đủ |
-| Dùng `setAutoRead(false)` như cơ chế duy nhất chống quá tải | Request đã decode vẫn tồn tại | Giới hạn in-flight và queue riêng |
-| Chỉ chạy unit test không kiểm tra TCP socket thật | Không biết performance/TLS/backpressure | Có integration/load test thêm |
+| `addComponents(false, ...)` then sending immediately | `writerIndex` does not reflect data so frame appears empty | Pass `true` when added bytes must be readable |
+| Releasing components manually after a successful add | Double release or invalidated components | Let composite own and release at lifecycle end |
+| Releasing composite while keeping an unretained view | Use-after-release | Create retained view/copy if independent survival is needed |
+| Treating each component as one TCP request | Broken framing, lost bytes | Use a protocol frame decoder |
+| Using `capacity()` instead of `readableBytes()` as length | Sends garbage/unwritten bytes or wrong length | Compute length from the readable window |
+| Calling `array()` unconditionally | Composite does not guarantee a single contiguous array | Check `hasArray()` or copy/`nioBuffers` |
+| Treating composite as zero-copy across the whole network | Misleading expectations under TLS/codecs/kernel | Claim zero-copy only at logical assembly; measure runtime |
+| Adding unbounded components in an accumulator | Metadata/memory overhead and tail latency | Bound components and total bytes; consolidate when needed |
+| Discarding read components while code holds old offsets | Wrong indices/data | Plan indices and ownership before discarding |
+| Auto-releasing encoder adds raw input directly to composite | `refCnt` hits 0 before outbound uses it | Use retained slice or copy for composite reference |
+| Writing composite then immediately releasing in caller | `ByteBuf` freed while Netty is still writing | Hand off ownership to outbound pipeline |
+| Assuming write future success means peer processed request | Wrong completion semantics | Use application-level ACKs when needed |
+| Holding composites in workers without deadlines | Leak/retention when peer disconnects | Quotas, cancellation, and complete release |
+| Using `setAutoRead(false)` as the only overload defense | Already-decoded requests remain in memory | Bound in-flight work and queues separately |
+| Running only unit tests without real TCP sockets | Blind to real performance/TLS/backpressure | Add integration and load tests |
 
-## 18. Bài tập vận dụng
+## 18. Applied Exercise
 
-**Tình huống:** một gateway Netty cần gửi thông điệp có header 4 byte độ dài, payload đã nằm trong một direct `ByteBuf` 128 KiB và trailer CRC 4 byte. Có 10.000 kết nối, một phần client đọc rất chậm.
+**Scenario:** A Netty gateway must send messages containing a 4-byte length header, a payload already in a 128 KiB direct `ByteBuf`, and a 4-byte CRC trailer. There are 10,000 connections, and some clients read very slowly.
 
-1. **Composite có ích ở đâu?** Có thể ghép header, payload, trailer thành một ByteBuf logic mà không phải copy lại 128 KiB payload chỉ để nối frame.
-2. **Độ dài trong header là gì?** Phải theo đúng hợp đồng giao thức: nếu length chỉ tính payload thì dùng `payload.readableBytes()`; nếu gồm cả trailer phải định nghĩa/điều chỉnh decoder tương ứng.
-3. **Ai release payload sau khi add vào composite?** Composite sở hữu component khi bàn giao thành công. Caller không release payload lần nữa bằng tham chiếu cũ.
-4. **Nếu worker vẫn cần đọc payload sau khi gửi?** Tạo reference riêng (retained slice/duplicate) hoặc bản copy, quản lý release đúng; không tự dùng reference đã chuyển quyền.
-5. **Nếu client chậm đọc, composite có tự giải phóng sớm các component không?** Không. Những component có thể bị giữ tới khi outbound write/cleanup xử lý xong; cần backpressure và giới hạn byte pending.
-6. **Nếu có 5.000 component nhỏ trong một frame?** Cần cân nhắc consolidation và giới hạn component; metadata/access overhead có thể lớn.
-7. **Nếu `nioBufferCount() > 1` thì đã bảo đảm không có copy ở TLS chưa?** Chưa. TLS engine có thể xử lý/copy/encrypt theo cách riêng.
-8. **Nếu input TCP thành ba fragment header/payload, có cần tự dùng CompositeByteBuf trong business handler để ghép không?** Thường không; dùng `ByteToMessageDecoder`/frame decoder để quản lý cumulation và framing.
-9. **Nếu `MessageToMessageEncoder<ByteBuf>` tự release input sau callback, có thể add nguyên input vào composite không?** Không an toàn nếu không retain/copy reference hợp lệ cho output.
-10. **Nên dùng `EmbeddedChannel` kiểm tra điều gì?** Logical bytes, length-prefix framing, các fragment, đường release và lỗi frame quá dài; thêm socket/load test để đánh giá I/O thật.
+1. **Where does composite help?** It can join header, payload, and trailer into one logical `ByteBuf` without copying the 128 KiB payload just to frame it.
+2. **What is the length in the header?** Follow the exact protocol contract: if length counts only payload, use `payload.readableBytes()`; if it includes the trailer, define and adjust the decoder accordingly.
+3. **Who releases `payload` after adding to the composite?** The composite owns the component once handoff succeeds. The caller never releases `payload` again through the old reference.
+4. **What if a worker still needs to read `payload` after sending?** Create a dedicated reference (retained slice/duplicate) or a copy and release properly; never access a handed-off reference.
+5. **If the client reads slowly, does the composite release components early?** No. Components stay pinned until outbound write/cleanup completes; apply backpressure and pending-byte limits.
+6. **What if a frame has 5,000 tiny components?** Consider consolidation and component caps; metadata and access overhead can become significant.
+7. **If `nioBufferCount() > 1`, does that guarantee no copying in TLS?** No. The TLS engine can still process, copy, and encrypt in its own buffers.
+8. **If TCP input arrives in three fragments (header/payload), should business handlers manually use `CompositeByteBuf` to stitch them?** Usually no; use `ByteToMessageDecoder`/frame decoders to handle cumulation and framing.
+9. **If `MessageToMessageEncoder<ByteBuf>` auto-releases input after the callback, can you add the raw input to a composite?** Unsafe unless you retain or copy a valid reference for output.
+10. **What should `EmbeddedChannel` verify?** Logical bytes, length-prefix framing, fragments, release paths, and oversized-frame errors; add socket/load tests to evaluate real I/O.
 
-### Checklist khi dùng CompositeByteBuf
+### CompositeByteBuf Checklist
 
-- [ ] Biết mỗi component đang chứa vùng readable nào, không nhầm capacity với payload length.
-- [ ] Hiểu `addComponent(s)` là bàn giao ownership, không tự release component lần nữa.
-- [ ] Sử dụng `increaseWriterIndex=true` khi phần ghép phải được đọc/gửi ngay.
-- [ ] Không truy cập/mutate component gốc sau khi đã chuyển quyền cho pipeline.
-- [ ] Tách rõ `slice/duplicate` với `retainedSlice/retainedDuplicate/copy`.
-- [ ] Giới hạn tổng byte, kích thước frame và số component.
-- [ ] Chỉ `consolidate/discardReadComponents` khi có lý do và hiểu chi phí/chỉ số.
-- [ ] Không phụ thuộc `array()`; dùng ByteBuf API hoặc NIO views có kiểm tra hỗ trợ.
-- [ ] Với TCP, vẫn có framing decoder; với UDP, vẫn theo giới hạn datagram.
-- [ ] Với TLS, không giả định zero-copy end-to-end.
-- [ ] Khi write, transfer ownership và theo dõi ChannelFuture; không release sớm.
-- [ ] Kiểm thử bằng `EmbeddedChannel` và thêm integration/load test khi đánh giá hệ thống thật.
+- [ ] Know which readable range each component holds; never confuse capacity with payload length.
+- [ ] Understand `addComponent(s)` transfers ownership; never release components twice.
+- [ ] Use `increaseWriterIndex=true` when joined parts must be read/sent immediately.
+- [ ] Never access or mutate original components after transferring ownership to the pipeline.
+- [ ] Distinguish `slice/duplicate` from `retainedSlice/retainedDuplicate/copy`.
+- [ ] Bound total bytes, frame size, and component count.
+- [ ] Call `consolidate/discardReadComponents` only with justification and awareness of copy/index effects.
+- [ ] Do not rely on `array()`; use `ByteBuf` APIs or checked NIO views.
+- [ ] For TCP, still enforce frame decoding; for UDP, still respect datagram limits.
+- [ ] For TLS, never assume end-to-end zero-copy.
+- [ ] On write, transfer ownership and monitor `ChannelFuture`; never release early.
+- [ ] Test with `EmbeddedChannel` and add integration/load tests for production evaluation.
 
-**Ghi nhớ:** `CompositeByteBuf` cung cấp **một cửa sổ byte logic trên nhiều vùng nhớ**, giúp ghép header/payload/trailer mà thường không copy lại nội dung tại bước add. Lợi ích này chỉ an toàn khi quản lý đúng **reader/writer indices, quyền sở hữu các component và reference counting**. Hãy giới hạn số component, hiểu khi nào consolidate làm phát sinh copy, dùng framing TCP đúng cách và đo hiệu năng thực tế thay vì coi composite tự động là zero-copy trên toàn bộ đường mạng.
+**Key takeaway:** `CompositeByteBuf` provides **a single logical byte window over multiple memory regions**, letting you join headers, payloads, and trailers without copying contents at assembly time. This benefit is only safe when **reader/writer indices, component ownership, and reference counting** are properly managed. Bound component counts, understand when `consolidate` triggers copies, maintain proper TCP framing, and measure actual runtime performance rather than assuming composites automatically give end-to-end zero-copy over the network.

@@ -1,491 +1,491 @@
-# Xây danh mục rủi ro và xác định người phụ trách theo dõi
+# Building a Risk Register and Assigning Tracking Owners
 
-Trong chiến lược kiểm thử xác thực (**VALIDATION_TESTING_STRATEGY**), danh mục rủi ro giúp nhóm nhận diện những điều chưa chắc chắn có thể ảnh hưởng đến chất lượng, tiến độ và quyết định phát hành. Danh mục chỉ có giá trị khi mỗi rủi ro được mô tả rõ, được ưu tiên theo mức ảnh hưởng và có người chịu trách nhiệm theo dõi đến khi rủi ro được xử lý hoặc được chấp nhận.
+In a validation testing strategy (**VALIDATION_TESTING_STRATEGY**), a risk register helps the team identify uncertainties that may affect quality, schedule, and release decisions. A register is valuable only when each risk is clearly described, prioritized by impact, and assigned to someone responsible for tracking it until it is resolved or accepted.
 
-Rủi ro không biến mất chỉ vì nhóm đã ghi nó vào bảng. Nhóm cần nhận biết dấu hiệu thay đổi, thực hiện hành động giảm thiểu, chuẩn bị phương án dự phòng và báo cáo đúng lúc. Bài học này hướng dẫn cách xây dựng danh mục rủi ro thực tế cho hoạt động kiểm thử, phân công người phụ trách và duy trì danh mục trong suốt vòng đời xác minh.
+Risks do not vanish simply because the team logs them in a table. The team must watch for warning signs of change, execute mitigation actions, prepare contingency plans, and report on time. This lesson guides how to build a practical risk register for testing activities, assign owners, and maintain the register throughout the verification lifecycle.
 
-## 1. Hiểu đúng về rủi ro trong kiểm thử
+## 1. Understanding Risk Properly in Testing
 
-### 1.1. Rủi ro là một sự kiện chưa chắc chắn trong tương lai
+### 1.1. Risk Is an Uncertain Future Event
 
-Rủi ro là một sự kiện hoặc điều kiện chưa chắc chắn; nếu xảy ra, nó có thể ảnh hưởng đến mục tiêu. Trong kiểm thử phần mềm, ảnh hưởng đó có thể là lỗi nghiêm trọng lọt đến người dùng, bằng chứng kiểm thử không đáng tin cậy, chậm tiến độ, chi phí tăng hoặc quyết định phát hành dựa trên thông tin thiếu hụt.
+A risk is an uncertain event or condition; if it occurs, it can affect objectives. In software testing, that impact could be severe bugs reaching users, unreliable test evidence, schedule delays, increased costs, or release decisions made on incomplete information.
 
-Một mô tả rủi ro hữu ích thường có ba phần:
+A useful risk description usually has three parts:
 
-**Do nguyên nhân X, sự kiện Y có thể xảy ra, dẫn đến hậu quả Z.**
+**Due to cause X, event Y may occur, leading to consequence Z.**
 
-Ví dụ: “Do môi trường kiểm thử dùng phiên bản cấu hình khác production, luồng xác thực có thể hoạt động đúng trên staging nhưng thất bại sau triển khai, dẫn đến người dùng không đăng nhập được.”
+Example: "Due to the test environment using a different configuration version than production, the authentication flow may work properly on staging yet fail after deployment, leading to users being unable to log in."
 
-Cách mô tả này chỉ ra nguyên nhân, sự kiện có thể xảy ra và hậu quả. Nhóm có thể từ đó chọn hành động cụ thể như đồng bộ cấu hình, kiểm tra khác biệt và xác minh luồng xác thực trên môi trường gần production.
+This description pinpoints the cause, the event that may occur, and the consequence. From there, the team can select concrete actions such as syncing configurations, checking differences, and verifying the authentication flow on a production-like environment.
 
-### 1.2. Phân biệt rủi ro với vấn đề đã xảy ra
+### 1.2. Distinguishing Risk from Occurred Issues
 
-Rủi ro nói về điều có thể xảy ra; vấn đề (issue) là điều đã xảy ra và cần xử lý ngay. Hai loại thông tin liên quan nhưng không nên nhập làm một.
+Risk speaks to what may happen; an issue is what has already happened and requires immediate handling. The two concepts are related but should not be conflated.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Rủi ro | Sự kiện chưa chắc chắn có thể ảnh hưởng mục tiêu. | Dịch vụ thanh toán bên ngoài có thể gián đoạn trong đợt kiểm thử đầu cuối. |
-| Vấn đề (issue) | Sự cố hoặc trở ngại đã hiện hữu. | Sandbox thanh toán đang trả lỗi 503 và các ca đầu cuối không thể chạy. |
-| Giả định | Điều đang được tạm xem là đúng để lập kế hoạch, nhưng cần xác nhận. | Nhà cung cấp sẽ cấp tài khoản sandbox trước ngày kiểm thử tích hợp. |
-| Phụ thuộc | Thành phần, nhóm hoặc sự kiện bên ngoài cần có để công việc tiến hành. | Nhóm hạ tầng phải cấp chứng thư và mở kết nối mạng cho môi trường staging. |
+| Risk | An uncertain event that may affect objectives. | External payment service may suffer downtime during end-to-end testing. |
+| Issue | An existing incident or obstacle. | Payment sandbox is returning 503 errors and end-to-end tests cannot run. |
+| Assumption | Something temporarily treated as true for planning, yet needing confirmation. | The vendor will provide sandbox accounts before the integration testing date. |
+| Dependency | An external component, team, or event needed for work to proceed. | Infrastructure team must provision certificates and open network connections for staging. |
 
-Một rủi ro có thể chuyển thành vấn đề khi sự kiện xảy ra. Khi đó, hãy cập nhật trạng thái và liên kết bản ghi vấn đề hoặc công việc xử lý để nhóm không tiếp tục theo dõi nó như một khả năng chưa xảy ra.
+A risk can turn into an issue when the event occurs. When that happens, update the status and link the issue or remediation task so the team stops tracking it as an unrealized possibility.
 
-### 1.3. Phân biệt rủi ro sản phẩm và rủi ro dự án kiểm thử
+### 1.3. Distinguishing Product Risks and Test Project Risks
 
-Nhóm nên xem xét ít nhất hai góc độ:
+The team should examine at least two perspectives:
 
-- **Rủi ro sản phẩm:** khả năng phần mềm có hành vi sai hoặc không đáp ứng yêu cầu, chẳng hạn sai tính tiền, lộ dữ liệu, mất dữ liệu hoặc không chịu được tải.
-- **Rủi ro dự án kiểm thử:** khả năng hoạt động kiểm thử không tạo ra bằng chứng đủ tin cậy hoặc không hoàn thành đúng lúc, chẳng hạn môi trường không ổn định, thiếu dữ liệu, thiếu kỹ năng, bộ kiểm thử flaky hoặc phụ thuộc chưa sẵn sàng.
+- **Product risk:** the possibility that the software behaves incorrectly or fails to meet requirements, such as miscalculating money, leaking data, losing data, or failing under load.
+- **Test project risk:** the possibility that testing activities fail to produce sufficiently reliable evidence or finish on time, such as unstable environments, data shortages, skill gaps, flaky test suites, or unready dependencies.
 
-Rủi ro sản phẩm giúp quyết định cần kiểm tra sâu phần nào. Rủi ro dự án kiểm thử giúp bảo đảm nhóm có thể thực hiện việc kiểm tra đó và diễn giải kết quả chính xác.
+Product risks help decide which areas need deep verification. Test project risks help ensure the team can execute that verification and interpret results accurately.
 
-## 2. Nhận diện rủi ro có hệ thống
+## 2. Systematic Risk Identification
 
-Không nên chỉ liệt kê những lo ngại xuất hiện trong cuộc họp gần nhất. Hãy tìm rủi ro từ yêu cầu, kiến trúc, thay đổi, dữ liệu, môi trường, cách kiểm thử và kế hoạch phát hành.
+Do not list only concerns raised in the latest meeting. Look for risks across requirements, architecture, changes, data, environments, testing approaches, and release plans.
 
-### 2.1. Xem xét yêu cầu và luồng nghiệp vụ
+### 2.1. Reviewing Requirements and Business Flows
 
-Đọc yêu cầu và tiêu chí chấp nhận để tìm những phần:
+Read requirements and acceptance criteria to spot areas that:
 
-- Có hậu quả lớn nếu xử lý sai, như thanh toán, quyền truy cập hoặc dữ liệu cá nhân.
-- Mơ hồ, mâu thuẫn hoặc chưa có quy tắc xử lý trường hợp biên.
-- Có nhiều trạng thái, vai trò, điều kiện hoặc biến thể đầu vào.
-- Khó quan sát hoặc khó khôi phục khi xảy ra lỗi.
-- Có thay đổi gần đây nhưng chưa có kiểm thử hồi quy phù hợp.
+- Carry heavy consequences if mishandled, such as payments, access rights, or personal data.
+- Are ambiguous, contradictory, or lack rules for boundary cases.
+- Involve multiple states, roles, conditions, or input variants.
+- Are hard to observe or hard to recover when errors occur.
+- Have recent changes without appropriate regression tests.
 
-Ví dụ, yêu cầu “người dùng có thể hủy đơn hàng” chưa nói rõ thời điểm nào được hủy, xử lý hoàn tiền ra sao, điều gì xảy ra khi kho đã gửi hàng hoặc khi yêu cầu hủy được gửi lặp. Những điểm chưa rõ này có thể tạo ra rủi ro về quy tắc nghiệp vụ và dữ liệu.
+For example, a requirement stating "users can cancel orders" does not clarify when cancellation is allowed, how refunds are processed, what happens once the warehouse ships, or when duplicate cancel requests arrive. These ambiguities create business-rule and data risks.
 
-### 2.2. Xem xét kiến trúc và phụ thuộc
+### 2.2. Reviewing Architecture and Dependencies
 
-Lần theo luồng dữ liệu và giao tiếp giữa các thành phần. Chú ý đến dịch vụ bên ngoài, message broker, cơ sở dữ liệu, cache, hàng đợi, lịch chạy nền, xác thực, mạng và cấu hình triển khai.
+Trace data flows and inter-component communication. Pay attention to external services, message brokers, databases, caches, queues, background jobs, authentication, networking, and deployment configurations.
 
-Các câu hỏi hữu ích:
+Useful questions:
 
-- Nếu một dịch vụ phụ thuộc chậm hoặc ngừng hoạt động thì hệ thống phản ứng thế nào?
-- Có thể gửi lại một yêu cầu mà không tạo giao dịch trùng lặp không?
-- Dữ liệu có thể bị cập nhật đồng thời hoặc đến sai thứ tự không?
-- Có cách kiểm tra tích hợp trên môi trường đại diện không?
-- Khi triển khai phiên bản mới, các thành phần cũ và mới có tương thích không?
+- If a dependent service slows down or stops, how does the system respond?
+- Can a request be retried without creating duplicate transactions?
+- Can data be updated concurrently or arrive out of order?
+- Is there a way to test integration on a representative environment?
+- When deploying a new version, are old and new components compatible?
 
-Phụ thuộc càng khó kiểm soát hoặc càng ít khả năng quan sát thì nhóm càng cần ghi rõ giới hạn và phương án dự phòng.
+The harder a dependency is to control or observe, the more explicitly the team needs to document limitations and contingency plans.
 
-### 2.3. Xem xét thay đổi và lịch sử lỗi
+### 2.3. Reviewing Changes and Defect History
 
-So sánh thay đổi hiện tại với phiên bản trước: mã nguồn, schema, API, cấu hình, thư viện, quyền truy cập và artifact triển khai. Một thay đổi nhỏ ở thành phần dùng chung có thể ảnh hưởng nhiều luồng.
+Compare current changes against the previous version: source code, schemas, APIs, configurations, libraries, access permissions, and deployment artifacts. A small change in a shared component can affect multiple flows.
 
-Lịch sử lỗi cũng là nguồn nhận diện tốt. Lỗi từng tái diễn, lỗi khó tái lập, lỗi chỉ xuất hiện ở production hoặc lỗi có nguyên nhân chưa được loại bỏ nên được xem xét như dấu hiệu rủi ro. Không nên coi việc lỗi đã được sửa là bằng chứng rằng mọi nguyên nhân liên quan đã được xử lý.
+Defect history is also a strong identification source. Recurring bugs, hard-to-reproduce bugs, production-only bugs, or bugs whose root causes were never eliminated should be treated as risk indicators. Do not treat a fixed bug as proof that all related causes have been addressed.
 
-### 2.4. Xem xét khả năng thực hiện kiểm thử
+### 2.4. Reviewing Test Execution Capability
 
-Rà soát các yếu tố có thể làm giảm chất lượng bằng chứng:
+Examine factors that can degrade evidence quality:
 
-- Môi trường không ổn định hoặc khác biệt đáng kể so với production.
-- Thiếu dữ liệu đại diện, dữ liệu biên hoặc dữ liệu trạng thái lịch sử.
-- Bộ kiểm thử tự động chạy không ổn định hoặc phụ thuộc thứ tự.
-- Thiếu quyền truy cập, tài khoản, chứng thư hoặc công cụ cần thiết.
-- Thiếu người có kỹ năng phù hợp hoặc một cá nhân nắm giữ kiến thức quan trọng.
-- Thời gian không đủ cho kiểm thử hồi quy, hiệu năng hoặc bảo mật.
-- Không thể quan sát log, metric, trace hoặc kết quả từ hệ thống phụ thuộc.
+- Unstable environments or significant differences from production.
+- Lack of representative data, boundary data, or historical state data.
+- Automated test suites running unstably or depending on execution order.
+- Missing access permissions, accounts, certificates, or required tools.
+- Lack of people with the right skills or single-person knowledge silos.
+- Insufficient time for regression, performance, or security testing.
+- Inability to observe logs, metrics, traces, or outputs from dependent systems.
 
-### 2.5. Kết hợp nhiều phương pháp nhận diện
+### 2.5. Combining Multiple Identification Methods
 
-| Phương pháp | Cách thực hiện | Khi hữu ích |
+| Method | How to execute | When useful |
 |---|---|---|
-| Workshop nhóm | Mời phát triển, kiểm thử, vận hành, sản phẩm và bảo mật cùng nêu rủi ro. | Khi thay đổi ảnh hưởng nhiều nhóm hoặc nhiều dịch vụ. |
-| Phân tích kiến trúc | Vẽ luồng dữ liệu, giao tiếp và phụ thuộc; tìm điểm lỗi đơn lẻ. | Khi hệ thống phân tán hoặc có tích hợp phức tạp. |
-| Phân tích thay đổi | Đối chiếu commit, schema, cấu hình và phiên bản với phạm vi trước đó. | Khi đánh giá một bản phát hành cụ thể. |
-| Xem lại lỗi cũ | Phân loại lỗi production, lỗi kiểm thử và sự cố phát hành trước đây. | Khi có lịch sử vận hành hoặc kiểm thử đủ dữ liệu. |
-| Phân tích giả định | Ghi các giả định về môi trường, dữ liệu, nhân lực và nhà cung cấp; xác định cách xác nhận. | Khi kế hoạch phụ thuộc vào điều chưa được bảo đảm. |
-| Kịch bản “điều gì có thể sai?” | Lần theo một luồng và hỏi điều gì xảy ra khi từng bước thất bại. | Khi cần tìm lỗi biên, lỗi phục hồi hoặc lỗi vận hành. |
+| Team workshop | Invite dev, test, ops, product, and security to surface risks together. | When changes span multiple teams or multiple services. |
+| Architecture analysis | Map data flows, communications, and dependencies; locate single points of failure. | When the system is distributed or has complex integrations. |
+| Change analysis | Compare commits, schemas, configs, and versions against prior scope. | When assessing a specific release. |
+| Past bug review | Classify production bugs, test bugs, and prior release incidents. | When sufficient operational or testing history exists. |
+| Assumption analysis | Log assumptions about environments, data, staffing, and vendors; define verification ways. | When plans rely on unguaranteed conditions. |
+| "What could go wrong?" scenarios | Walk through a flow and ask what happens if each step fails. | When hunting for boundary, recovery, or operational defects. |
 
-Một buổi nhận diện tốt nên kết thúc bằng các mô tả có thể hành động, không chỉ là danh sách từ khóa như “hiệu năng”, “tích hợp” hay “nhân lực”.
+A good identification session should conclude with actionable descriptions, not just a list of keywords like "performance", "integration", or "staffing".
 
-## 3. Xây dựng danh mục rủi ro
+## 3. Building the Risk Register
 
-Danh mục rủi ro (risk register) là nơi lưu thông tin nhất quán để nhóm đánh giá, phân công, theo dõi và báo cáo. Có thể quản lý bằng bảng tính, công cụ quản lý công việc hoặc hệ thống quản trị rủi ro sẵn có. Công cụ không quan trọng bằng việc dữ liệu rõ ràng, có người cập nhật và có lịch xem xét.
+A risk register is the central place storing consistent information for the team to assess, assign, track, and report. It can be managed in a spreadsheet, a task-tracking tool, or an existing risk management system. The tool matters less than keeping data clear, updated by someone, and reviewed on schedule.
 
-### 3.1. Các trường thông tin nên có
+### 3.1. Recommended Fields
 
-Một bản ghi rủi ro nên có những trường sau:
+A risk record should contain the following fields:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 |---|---|
-| ID | Mã duy nhất, ví dụ RISK-012, để tham chiếu trong cuộc họp và báo cáo. |
-| Ngày ghi nhận và nguồn | Thời điểm phát hiện và nguồn phát hiện như yêu cầu, workshop, lỗi cũ hoặc phân tích kiến trúc. |
-| Mô tả rủi ro | Nguyên nhân, sự kiện có thể xảy ra và hậu quả. |
-| Danh mục | Nhóm sản phẩm, tích hợp, dữ liệu, môi trường, bảo mật, tiến độ, nhân lực hoặc vận hành. |
-| Phạm vi bị ảnh hưởng | Tính năng, dịch vụ, phiên bản, nhóm người dùng hoặc mốc phát hành liên quan. |
-| Khả năng xảy ra | Mức đánh giá khả năng sự kiện xảy ra trong khoảng thời gian xác định. |
-| Mức ảnh hưởng | Hậu quả nếu sự kiện xảy ra đối với người dùng, dữ liệu, vận hành, chi phí hoặc tiến độ. |
-| Mức ưu tiên | Kết quả đánh giá tổng hợp cùng mức khẩn cấp và thời điểm có thể xảy ra. |
-| Người phụ trách rủi ro | Một cá nhân hoặc vai trò chịu trách nhiệm theo dõi và điều phối phản ứng. |
-| Hành động và người thực hiện | Việc giảm thiểu, dự phòng, thời hạn và người trực tiếp thực hiện từng việc. |
-| Dấu hiệu cảnh báo | Tín hiệu hoặc ngưỡng cho biết rủi ro đang tăng hoặc sự kiện sắp xảy ra. |
-| Trạng thái và ngày xem xét | Trạng thái hiện tại, lần cập nhật gần nhất và ngày xem xét tiếp theo. |
-| Rủi ro còn lại | Mức rủi ro sau khi áp dụng hành động giảm thiểu; ghi rõ nếu cần chấp nhận. |
+| ID | Unique code, e.g., RISK-012, for referencing in meetings and reports. |
+| Logged date and source | Discovery time and source such as requirements, workshop, past bugs, or architecture analysis. |
+| Risk description | Cause, event that may occur, and consequence. |
+| Category | Product, integration, data, environment, security, schedule, staffing, or operations. |
+| Affected scope | Related feature, service, version, user group, or release milestone. |
+| Likelihood | Assessed likelihood of the event occurring within the defined timeframe. |
+| Impact level | Consequence if the event occurs on users, data, operations, cost, or schedule. |
+| Priority level | Overall assessment outcome along with urgency and plausible timing. |
+| Risk owner | An individual or role responsible for tracking and coordinating responses. |
+| Actions and action owners | Mitigations, contingencies, deadlines, and the person directly executing each task. |
+| Warning signs | Signals or thresholds indicating risk is increasing or the event is approaching. |
+| Status and review date | Current status, last update, and next review date. |
+| Residual risk | Risk level after mitigation actions; specify if acceptance is required. |
 
-Không nhất thiết phải có mọi trường trong một bảng nhỏ, nhưng tối thiểu phải biết rủi ro là gì, vì sao quan trọng, ai chịu trách nhiệm và khi nào cần hành động.
+Not every field is mandatory in a small table, but at minimum one must know what the risk is, why it matters, who is responsible, and when action is required.
 
-### 3.2. Viết mô tả rủi ro cụ thể
+### 3.2. Writing Specific Risk Descriptions
 
-Tránh mô tả chỉ gồm một chủ đề như “thiếu dữ liệu” hoặc “API không ổn định”. Hãy dùng cấu trúc nguyên nhân – sự kiện – hậu quả.
+Avoid descriptions consisting only of a topic such as "lack of data" or "unstable API". Use the cause – event – consequence structure.
 
-| Mô tả chưa đủ rõ | Mô tả có thể hành động |
+| Unclear description | Actionable description |
 |---|---|
-| Thiếu dữ liệu kiểm thử. | Do bộ dữ liệu staging chỉ có tài khoản mới, luồng gia hạn với dữ liệu lịch sử có thể không được kiểm tra, dẫn đến lỗi gia hạn lọt đến người dùng hiện tại. |
-| Tích hợp thanh toán có rủi ro. | Do sandbox của nhà cung cấp không mô phỏng callback đến trễ, hệ thống có thể cập nhật trạng thái đơn không nhất quán khi callback thực tế đến sau timeout. |
-| Test tự động không ổn định. | Do các ca kiểm thử dùng chung dữ liệu và phụ thuộc thứ tự chạy, pipeline có thể thất bại ngẫu nhiên, làm nhóm bỏ qua tín hiệu lỗi thật hoặc trì hoãn phát hành. |
+| Lack of test data. | Due to the staging dataset containing only new accounts, renewal flows with historical data may go untested, leading to renewal defects reaching existing users. |
+| Payment integration has risk. | Due to the vendor sandbox not simulating delayed callbacks, the system may update order statuses inconsistently when real callbacks arrive after timeout. |
+| Automated tests are unstable. | Due to test cases sharing data and depending on execution order, the pipeline may fail randomly, causing the team to ignore real failure signals or delay releases. |
 
-Một mô tả cụ thể giúp người phụ trách biết cần theo dõi tín hiệu gì và nhóm cần giảm thiểu nguyên nhân nào.
+A specific description tells the owner what signals to watch and tells the team which cause to mitigate.
 
-### 3.3. Tránh bản ghi trùng lặp hoặc quá rộng
+### 3.3. Avoiding Duplicate or Overly Broad Records
 
-Nếu hai mô tả có cùng nguyên nhân, sự kiện và hậu quả, hãy cân nhắc gộp chúng và liên kết đến nhiều thành phần bị ảnh hưởng. Nếu một bản ghi chứa nhiều sự kiện khác nhau với cách xử lý khác nhau, hãy tách thành các rủi ro riêng.
+If two descriptions share the same cause, event, and consequence, consider merging them and linking multiple affected components. If a record contains multiple distinct events requiring different handling, split them into separate risks.
 
-Ví dụ, “dịch vụ bên ngoài không sẵn sàng” có thể cần tách thành rủi ro về môi trường kiểm thử không cấp được sandbox và rủi ro về dịch vụ production gián đoạn. Hai sự kiện có người phụ trách, dấu hiệu cảnh báo và phương án xử lý khác nhau.
+For instance, "external service unavailable" may need splitting into a test environment risk of failing to provision the sandbox and a production service outage risk. The two events have different owners, warning signs, and treatments.
 
-## 4. Đánh giá và ưu tiên rủi ro
+## 4. Assessing and Prioritizing Risks
 
-Không phải mọi rủi ro đều cần hành động ngay. Nhóm cần đánh giá để tập trung thời gian vào những rủi ro có thể gây hậu quả lớn hoặc có khả năng xảy ra cao.
+Not every risk requires immediate action. The team must assess risks to focus time on those that can cause major consequences or carry high likelihood.
 
-### 4.1. Đánh giá khả năng xảy ra
+### 4.1. Assessing Likelihood
 
-Có thể dùng thang định tính năm mức. Nhóm cần thống nhất cách hiểu và khoảng thời gian đánh giá để các thành viên chấm nhất quán.
+A five-level qualitative scale can be used. The team needs to align on definitions and assessment timeframes so members score consistently.
 
-| Mức | Diễn giải tham khảo |
+| Level | Reference interpretation |
 |---|---|
-| 1 – Rất thấp | Khó xảy ra trong phạm vi và thời gian đang xét; chưa có dấu hiệu đáng kể. |
-| 2 – Thấp | Có thể xảy ra nhưng ít khả năng; điều kiện kích hoạt hiếm gặp. |
-| 3 – Trung bình | Có khả năng xảy ra; đã có yếu tố hoặc tiền lệ liên quan. |
-| 4 – Cao | Khả năng xảy ra đáng kể; điều kiện kích hoạt đang hiện diện hoặc thường gặp. |
-| 5 – Rất cao | Gần như chắc chắn hoặc đã có dấu hiệu mạnh cho thấy sự kiện sắp xảy ra. |
+| 1 – Very low | Unlikely to occur within the scope and timeframe considered; no significant indicators. |
+| 2 – Low | Possible but low likelihood; triggering conditions are rare. |
+| 3 – Medium | Possible to occur; relevant factors or precedents exist. |
+| 4 – High | Significant likelihood; triggering conditions are present or common. |
+| 5 – Very high | Almost certain or strong indicators show the event is imminent. |
 
-Khả năng xảy ra cần gắn với một khoảng thời gian, chẳng hạn trong chu kỳ kiểm thử hiện tại hoặc trước ngày phát hành. Không nên chấm điểm mà không nói rõ đang đánh giá giai đoạn nào.
+Likelihood must be tied to a timeframe, such as the current test cycle or before release date. Do not score without stating which period is being assessed.
 
-### 4.2. Đánh giá mức ảnh hưởng
+### 4.2. Assessing Impact
 
-Mức ảnh hưởng nên phản ánh hậu quả nếu sự kiện xảy ra. Có thể xem xét nhiều khía cạnh:
+Impact should reflect consequences if the event occurs. Multiple dimensions can be considered:
 
-- Người dùng: số lượng người bị ảnh hưởng, khả năng tiếp tục sử dụng và mức độ gián đoạn.
-- Dữ liệu: mất mát, sai lệch, rò rỉ hoặc không thể khôi phục.
-- Bảo mật và tuân thủ: truy cập trái phép, lộ thông tin hoặc vi phạm nghĩa vụ.
-- Vận hành: thời gian gián đoạn, khả năng phục hồi và tải hỗ trợ.
-- Kinh doanh: giao dịch thất bại, doanh thu, uy tín và nghĩa vụ với khách hàng.
-- Dự án: chậm mốc kiểm thử, phát hành hoặc tăng chi phí đáng kể.
+- Users: number of affected users, ability to continue usage, and degree of disruption.
+- Data: loss, corruption, leakage, or irrecoverability.
+- Security and compliance: unauthorized access, information disclosure, or breach of obligations.
+- Operations: downtime, recoverability, and support load.
+- Business: failed transactions, revenue, reputation, and customer commitments.
+- Project: delayed testing or release milestones, or significant cost increases.
 
-| Mức | Diễn giải tham khảo |
+| Level | Reference interpretation |
 |---|---|
-| 1 – Không đáng kể | Ảnh hưởng nhỏ, dễ khắc phục, không tác động đáng kể đến người dùng hoặc mục tiêu. |
-| 2 – Nhẹ | Ảnh hưởng giới hạn, có cách xử lý đơn giản và ít làm gián đoạn công việc. |
-| 3 – Trung bình | Một luồng hoặc nhóm người dùng bị ảnh hưởng; cần công sức đáng kể để khắc phục. |
-| 4 – Nghiêm trọng | Chức năng quan trọng bị gián đoạn, dữ liệu hoặc hoạt động kinh doanh chịu ảnh hưởng lớn. |
-| 5 – Rất nghiêm trọng | Có nguy cơ mất dữ liệu, lộ thông tin, vi phạm nghiêm trọng hoặc ngừng hoạt động trên diện rộng. |
+| 1 – Negligible | Minor effect, easy to fix, no significant impact on users or goals. |
+| 2 – Minor | Limited effect, simple workaround, minimal disruption to work. |
+| 3 – Moderate | A flow or user group is affected; significant effort needed to remediate. |
+| 4 – Severe | Critical feature disrupted; data or business operations heavily impacted. |
+| 5 – Critical | Potential data loss, information exposure, severe violations, or widespread outage. |
 
-Khi một rủi ro ảnh hưởng nhiều khía cạnh, hãy dùng hậu quả nghiêm trọng nhất có căn cứ hoặc ghi riêng từng khía cạnh. Không nên lấy trung bình để làm nhẹ đi một tác động bảo mật hay dữ liệu đặc biệt nghiêm trọng.
+When a risk impacts multiple dimensions, use the most severe substantiated consequence or record each dimension separately. Do not average scores to downplay a particularly severe security or data impact.
 
-### 4.3. Dùng ma trận để hỗ trợ ưu tiên
+### 4.3. Using a Matrix to Support Prioritization
 
-Một cách đơn giản là nhân điểm khả năng xảy ra với điểm ảnh hưởng:
+A simple approach is multiplying likelihood score by impact score:
 
-**Điểm rủi ro = Khả năng xảy ra × Mức ảnh hưởng**
+**Risk score = Likelihood × Impact level**
 
-Với thang 1–5, điểm nằm trong khoảng 1–25. Có thể dùng ngưỡng minh họa sau, sau đó điều chỉnh theo khẩu vị rủi ro và quy định của dự án:
+With a 1–5 scale, scores fall between 1–25. The following illustrative thresholds can be used, then tuned to project risk appetite and rules:
 
-| Điểm | Mức tham khảo | Hướng xử lý |
+| Score | Reference level | Handling direction |
 |---|---|---|
-| 1–4 | Thấp | Theo dõi định kỳ; ghi nhận nếu có thay đổi. |
-| 5–9 | Trung bình | Xác định biện pháp phù hợp và người theo dõi. |
-| 10–16 | Cao | Có kế hoạch giảm thiểu, thời hạn và dấu hiệu cảnh báo rõ ràng. |
-| 17–25 | Rất cao | Báo cáo cấp có thẩm quyền sớm; cần quyết định về giảm thiểu, trì hoãn hoặc chấp nhận rủi ro. |
+| 1–4 | Low | Periodic monitoring; note if changes occur. |
+| 5–9 | Medium | Define appropriate measures and a monitor. |
+| 10–16 | High | Establish clear mitigation plan, deadline, and warning signs. |
+| 17–25 | Very high | Escalate early to authorized decision-makers; requires decision to mitigate, delay, or accept risk. |
 
-Đây là cách xếp hạng hỗ trợ thảo luận, không phải xác suất toán học hay tiêu chuẩn chung cho mọi tổ chức. Nhóm cần áp dụng cùng một thang đo và ghi lại lý do khi điều chỉnh mức ưu tiên.
+This is a ranking method to aid discussion, not mathematical probability or a universal standard for every organization. The team needs to apply the same scale consistently and document reasons when adjusting priority levels.
 
-Điểm số cũng không nên là yếu tố duy nhất. Một rủi ro có ảnh hưởng rất nghiêm trọng có thể cần ưu tiên ngay cả khi khả năng xảy ra thấp. Thời điểm xảy ra, tốc độ lan rộng, khả năng phát hiện và thời gian cần để giảm thiểu cũng ảnh hưởng đến mức khẩn cấp.
+Scores should also not be the sole factor. A risk with critical impact may need priority even when likelihood is low. Timing, spread speed, detectability, and time needed to mitigate also affect urgency.
 
-### 4.4. Đánh giá lại sau khi có hành động
+### 4.4. Reassessing After Actions
 
-Phân biệt:
+Distinguish:
 
-- **Rủi ro vốn có:** mức rủi ro trước khi áp dụng biện pháp kiểm soát bổ sung.
-- **Rủi ro còn lại:** mức rủi ro vẫn tồn tại sau khi hành động giảm thiểu đã được thực hiện.
+- **Inherent risk:** risk level before applying additional control measures.
+- **Residual risk:** risk level still existing after mitigation actions have been executed.
 
-Ví dụ, bổ sung kiểm thử hợp đồng và cơ chế thử lại có thể giảm khả năng xảy ra lỗi tích hợp. Tuy nhiên, nhà cung cấp vẫn có thể ngừng hoạt động, nên rủi ro còn lại cần được theo dõi và có phương án dự phòng.
+For example, adding contract tests and retry mechanisms can reduce integration failure likelihood. However, the vendor can still suffer outages, so residual risk needs monitoring and a contingency plan.
 
-Không được tự động hạ điểm chỉ vì một hành động đã được lên kế hoạch. Chỉ đánh giá lại khi có bằng chứng rằng hành động đã hoàn tất và thực sự làm thay đổi khả năng xảy ra hoặc mức ảnh hưởng.
+Never automatically lower scores simply because an action has been planned. Reassess only when evidence confirms the action is complete and genuinely alters likelihood or impact.
 
-## 5. Xác định người phụ trách rủi ro
+## 5. Assigning the Risk Owner
 
-Một danh mục có nhiều bản ghi nhưng không có người chịu trách nhiệm sẽ nhanh chóng lỗi thời. Mỗi rủi ro quan trọng nên có một người phụ trách rõ ràng, có khả năng theo dõi và đưa vấn đề đến đúng người ra quyết định.
+A register full of records without assigned owners quickly becomes outdated. Every critical risk should have a clear owner capable of tracking it and escalating issues to the right decision-makers.
 
-### 5.1. Người phụ trách rủi ro chịu trách nhiệm điều gì?
+### 5.1. What Is the Risk Owner Responsible For?
 
-Người phụ trách rủi ro (risk owner) là người chịu trách nhiệm tổng thể đối với việc theo dõi và điều phối cách ứng phó. Họ cần:
+The risk owner holds overall accountability for tracking and coordinating the response. They must:
 
-- Hiểu nguyên nhân, sự kiện, hậu quả và phạm vi bị ảnh hưởng.
-- Theo dõi dấu hiệu cảnh báo và thay đổi về mức rủi ro.
-- Bảo đảm có hành động giảm thiểu hoặc phương án dự phòng phù hợp.
-- Phối hợp với người thực hiện hành động và các nhóm phụ thuộc.
-- Cập nhật trạng thái, điểm đánh giá và rủi ro còn lại.
-- Báo cáo hoặc xin quyết định khi vượt thẩm quyền.
-- Xác nhận khi rủi ro đã được xử lý, chuyển thành vấn đề hoặc được chấp nhận đúng thẩm quyền.
+- Understand causes, events, consequences, and affected scope.
+- Watch warning signs and changes in risk level.
+- Ensure appropriate mitigation actions or contingency plans exist.
+- Coordinate with action owners and dependent teams.
+- Update status, assessment scores, and residual risk.
+- Report or request decisions when exceeding their authority.
+- Confirm when the risk is resolved, converted into an issue, or accepted by proper authority.
 
-Người phụ trách không nhất thiết phải tự thực hiện mọi công việc kỹ thuật. Trách nhiệm của họ là bảo đảm rủi ro được quản lý và không bị bỏ quên.
+The risk owner does not necessarily execute every technical task themselves. Their responsibility is ensuring the risk is managed and never forgotten.
 
-### 5.2. Phân biệt người phụ trách rủi ro với người thực hiện hành động
+### 5.2. Distinguishing Risk Owner from Action Owner
 
-Một rủi ro có thể cần nhiều hành động do nhiều người thực hiện. Cần phân biệt trách nhiệm tổng thể với trách nhiệm hoàn thành từng công việc.
+One risk may require multiple actions executed by different people. Separate overall accountability from responsibility for completing individual tasks.
 
-| Vai trò | Trách nhiệm | Ví dụ |
+| Role | Responsibility | Example |
 |---|---|---|
-| Người phụ trách rủi ro (risk owner) | Theo dõi toàn bộ rủi ro, điều phối phản ứng và báo cáo. | QA lead chịu trách nhiệm rủi ro thiếu dữ liệu hồi quy. |
-| Người thực hiện hành động (action owner) | Hoàn thành một biện pháp cụ thể theo thời hạn. | Kỹ sư dữ liệu tạo tập dữ liệu lịch sử đã ẩn danh. |
-| Người ra quyết định/chấp nhận | Có thẩm quyền chấp nhận rủi ro còn lại hoặc thay đổi quyết định phát hành. | Release manager hoặc chủ sở hữu sản phẩm theo quy định dự án. |
-| Người được tham vấn | Cung cấp chuyên môn hoặc đánh giá tác động. | Kỹ sư bảo mật đánh giá rủi ro lộ dữ liệu. |
+| Risk owner | Monitors the overall risk, coordinates response, and reports. | QA lead owns the risk of lacking regression data. |
+| Action owner | Completes a specific measure by the deadline. | Data engineer builds an anonymized historical dataset. |
+| Decision-maker / Acceptor | Holds authority to accept residual risk or alter release decisions. | Release manager or product owner per project rules. |
+| Consulted party | Provides specialist expertise or impact evaluation. | Security engineer assesses data exposure risk. |
 
-Một người có thể đảm nhiệm nhiều vai trò nếu phù hợp, nhưng tên người chịu trách nhiệm tổng thể phải được xác định rõ. Tránh ghi chung “QA team”, “Dev team” hoặc “mọi người” làm chủ sở hữu vì không ai có trách nhiệm cuối cùng để nhắc việc và báo cáo.
+One person can hold multiple roles when appropriate, but the name of the person holding overall accountability must be clearly identified. Avoid writing generic labels like "QA team", "Dev team", or "everyone" as owner, because nobody holds ultimate accountability to follow up and report.
 
-### 5.3. Tiêu chí chọn người phụ trách
+### 5.3. Criteria for Selecting an Owner
 
-Chọn người dựa trên khả năng kiểm soát và hiểu biết về rủi ro, không chỉ dựa trên chức danh. Người phù hợp nên:
+Select someone based on control capability and understanding of the risk, not solely by job title. An appropriate person should:
 
-- Có kiến thức về thành phần hoặc quy trình bị ảnh hưởng.
-- Có quyền tiếp cận thông tin và các nhóm liên quan.
-- Có khả năng yêu cầu hoặc điều phối hành động giảm thiểu.
-- Có thời gian theo dõi trong suốt giai đoạn rủi ro tồn tại.
-- Biết ngưỡng nào cần báo cáo hoặc xin quyết định.
-- Có người thay thế hoặc cơ chế bàn giao khi vắng mặt.
+- Have knowledge of the affected component or process.
+- Have access to relevant information and teams.
+- Have the ability to request or coordinate mitigation actions.
+- Have availability to track the risk throughout its lifespan.
+- Know which thresholds require reporting or requesting decisions.
+- Have a backup or handover mechanism when absent.
 
-Nếu rủi ro nằm ngoài quyền kiểm soát của người phụ trách, họ vẫn có thể theo dõi nhưng cần ghi rõ bên có thẩm quyền quyết định và cơ chế leo thang.
+If a risk lies outside the owner's direct control, they can still track it, provided the decision authority and escalation path are explicitly noted.
 
-### 5.4. Gán trách nhiệm theo loại rủi ro
+### 5.4. Assigning Responsibility by Risk Type
 
-Bảng sau là gợi ý để chọn vai trò phù hợp; dự án cần chỉ định người cụ thể theo cơ cấu thực tế.
+The table below suggests suitable roles; the project must assign specific individuals based on its actual structure.
 
-| Loại rủi ro | Vai trò thường phù hợp làm người phụ trách | Nhóm có thể thực hiện hành động |
+| Risk type | Typically suitable owner role | Groups that can execute actions |
 |---|---|---|
-| Độ bao phủ và chất lượng kiểm thử | QA lead hoặc test manager | QA engineer, developer |
-| Lỗi logic hoặc thay đổi kiến trúc | Tech lead hoặc engineering lead | Developer, architect |
-| Môi trường và triển khai | DevOps/SRE lead | Kỹ sư hạ tầng, vận hành |
-| Dữ liệu và migration | Data lead hoặc database owner | Kỹ sư dữ liệu, DBA, developer |
-| Bảo mật và quyền riêng tư | Security owner hoặc người được phân quyền | Security engineer, developer, privacy specialist |
-| Tích hợp bên thứ ba | Owner của dịch vụ tích hợp | Developer tích hợp, nhà cung cấp |
-| Tiến độ và phụ thuộc liên nhóm | Project manager hoặc delivery lead | Các trưởng nhóm liên quan |
-| Quyết định phát hành và chấp nhận rủi ro | Release manager hoặc product owner theo thẩm quyền | QA lead, engineering lead cung cấp bằng chứng |
+| Test coverage and quality | QA lead or test manager | QA engineer, developer |
+| Logic bugs or architectural changes | Tech lead or engineering lead | Developer, architect |
+| Environment and deployment | DevOps/SRE lead | Infrastructure, operations engineers |
+| Data and migrations | Data lead or database owner | Data engineer, DBA, developer |
+| Security and privacy | Security owner or delegated role | Security engineer, developer, privacy specialist |
+| Third-party integration | Owner of the integrating service | Integration developer, vendor |
+| Schedule and cross-team dependencies | Project manager or delivery lead | Relevant team leads |
+| Release decisions and risk acceptance | Release manager or product owner per authority | QA lead, engineering lead supplying evidence |
 
-Không chuyển trách nhiệm của rủi ro sản phẩm sang riêng nhóm kiểm thử. Nhóm kiểm thử có thể phát hiện và báo cáo rủi ro, nhưng chủ sở hữu thành phần hoặc người có thẩm quyền nghiệp vụ thường phải tham gia quyết định xử lý.
+Do not shift ownership of product risks exclusively onto the testing team. The testing team can uncover and report risks, but component owners or business authorities generally must participate in deciding treatments.
 
-## 6. Lập kế hoạch ứng phó và dấu hiệu cảnh báo
+## 6. Planning Responses and Warning Signs
 
-Sau khi ưu tiên và phân công, hãy xác định cách ứng phó. Một hành động tốt cần chỉ rõ việc phải làm, kết quả mong đợi, người thực hiện, thời hạn và bằng chứng hoàn tất.
+After prioritizing and assigning, determine how to respond. A good action clearly states what to do, expected outcome, executor, deadline, and completion evidence.
 
-### 6.1. Các chiến lược ứng phó phổ biến
+### 6.1. Common Response Strategies
 
-| Chiến lược | Ý nghĩa | Ví dụ trong kiểm thử |
+| Strategy | Meaning | Example in testing |
 |---|---|---|
-| Tránh (avoid) | Thay đổi kế hoạch hoặc thiết kế để loại bỏ nguyên nhân hoặc không tiếp xúc với rủi ro. | Hoãn bật tính năng mới cho đến khi hoàn tất kiểm thử bảo mật bắt buộc. |
-| Giảm thiểu (mitigate) | Giảm khả năng xảy ra hoặc mức ảnh hưởng. | Bổ sung contract test, kiểm thử retry và cảnh báo cho tích hợp thanh toán. |
-| Chuyển giao/chia sẻ (transfer/share) | Chuyển một phần trách nhiệm hoặc tác động theo thỏa thuận phù hợp. | Dùng dịch vụ kiểm thử chuyên biệt theo hợp đồng có quy định trách nhiệm rõ ràng. |
-| Chấp nhận (accept) | Có chủ đích giữ lại rủi ro khi người có thẩm quyền hiểu và đồng ý với hậu quả. | Chấp nhận chưa kiểm thử một trình duyệt đã hết hỗ trợ vì nằm ngoài cam kết sản phẩm. |
+| Avoid | Change plan or design to remove the cause or avoid exposure to the risk. | Delay enabling a new feature until mandatory security tests pass. |
+| Mitigate | Reduce likelihood or impact level. | Add contract tests, retry testing, and alerting for payment integration. |
+| Transfer/share | Shift part of responsibility or impact under an appropriate agreement. | Engage a specialized testing vendor under a contract with clear liability terms. |
+| Accept | Intentionally retain the risk when authorized stakeholders understand and agree to consequences. | Accept leaving an end-of-life browser untested because it falls outside product commitments. |
 
-Chuyển giao không làm rủi ro biến mất. Ví dụ, thuê nhà cung cấp thực hiện kiểm thử tải có thể chuyển phần công việc, nhưng nhóm vẫn cần xem xét chất lượng kết quả và trách nhiệm với quyết định phát hành.
+Transferring does not make the risk disappear. For example, hiring a vendor to perform load testing shifts execution work, yet the team still needs to review result quality and remains accountable for release decisions.
 
-### 6.2. Tách hành động giảm thiểu và phương án dự phòng
+### 6.2. Separating Mitigation Actions and Contingency Plans
 
-Hành động giảm thiểu nhằm giảm khả năng hoặc tác động trước khi sự kiện xảy ra. Phương án dự phòng (contingency plan) mô tả điều cần làm nếu sự kiện vẫn xảy ra.
+Mitigation actions aim to reduce likelihood or impact before the event happens. A contingency plan describes what to do if the event still occurs.
 
-Ví dụ với rủi ro nhà cung cấp thanh toán không sẵn sàng:
+Example for payment vendor unavailability risk:
 
-- **Giảm thiểu:** xác nhận lịch bảo trì, kiểm tra sandbox sớm, thêm contract test và thống nhất đầu mối hỗ trợ.
-- **Dấu hiệu cảnh báo:** tỷ lệ timeout tăng, sandbox trả lỗi liên tục hoặc nhà cung cấp thông báo gián đoạn.
-- **Phương án dự phòng:** chuyển sang bộ kiểm thử mô phỏng đã được xác nhận cho phần kiểm tra nội bộ, đánh dấu phần tích hợp thật chưa có bằng chứng và xin quyết định về mốc phát hành.
-- **Điều kiện leo thang:** không có bằng chứng tích hợp thật trước thời điểm chốt phát hành hoặc luồng thanh toán trọng yếu chưa được xác minh.
+- **Mitigation:** confirm maintenance windows, test sandbox early, add contract tests, and align on support contacts.
+- **Warning signs:** rising timeout rates, sandbox returning continuous errors, or vendor announcing an outage.
+- **Contingency plan:** switch to a validated mock test suite for internal checks, flag real integration as lacking evidence, and request a release milestone decision.
+- **Escalation condition:** no real integration evidence before release freeze or critical payment flow remains unverified.
 
-Phương án dự phòng cần có người kích hoạt, điều kiện kích hoạt và hành động cụ thể. Nếu không, nó chỉ là một ý định chung chung.
+Contingency plans need a trigger person, trigger conditions, and concrete actions. Otherwise, they remain vague intentions.
 
-### 6.3. Xác định dấu hiệu cảnh báo có thể quan sát
+### 6.3. Defining Observable Warning Signs
 
-Dấu hiệu cảnh báo (risk trigger) là tín hiệu cho biết rủi ro đang tăng hoặc sự kiện có thể sắp xảy ra. Hãy chọn tín hiệu có thể đo hoặc quan sát, chẳng hạn:
+A risk trigger is a signal indicating risk is growing or an event may be imminent. Choose measurable or observable signals, such as:
 
-- Tỷ lệ lỗi hoặc timeout vượt ngưỡng trong một khoảng thời gian.
-- Số lượng ca kiểm thử flaky tăng qua các lần chạy.
-- Môi trường không sẵn sàng trước mốc kiểm thử đã cam kết.
-- Tập dữ liệu chưa được xác nhận trước ngày bắt đầu kiểm thử.
-- Một lỗi nghiêm trọng mới xuất hiện ở luồng nghiệp vụ quan trọng.
-- Thay đổi cấu hình hoặc artifact không khớp với phiên bản đã kiểm thử.
-- Người phụ trách hoặc nhà cung cấp không phản hồi trước thời hạn đã thống nhất.
+- Error or timeout rate exceeding a threshold over a time window.
+- Increasing count of flaky test cases across runs.
+- Environment not ready before the committed testing milestone.
+- Dataset unconfirmed before test start date.
+- A new severe bug appearing in a critical business flow.
+- Configuration or artifact mismatches against the tested version.
+- Owner or vendor failing to respond by an agreed deadline.
 
-Tránh trigger mơ hồ như “nếu tình hình xấu đi”. Ghi ngưỡng, nguồn tín hiệu, người quan sát và hành động cần thực hiện khi ngưỡng bị vượt.
+Avoid vague triggers like "if things get worse". Record thresholds, signal sources, observers, and actions required when thresholds are breached.
 
-## 7. Ví dụ danh mục rủi ro cho một đợt kiểm thử
+## 7. Example Risk Register for a Test Cycle
 
-Giả sử nhóm chuẩn bị phát hành chức năng thanh toán mới. Danh mục ban đầu có thể gồm:
+Suppose a team is preparing to release a new payment feature. The initial register might include:
 
-| ID | Mô tả ngắn | Khả năng | Ảnh hưởng | Điểm | Người phụ trách |
+| ID | Short description | Likelihood | Impact | Score | Owner |
 |---|---|---:|---:|---:|---|
-| RISK-001 | Sandbox không mô phỏng đầy đủ callback đến trễ, có thể làm bỏ sót lỗi cập nhật trạng thái thanh toán. | 3 | 4 | 12 | Payment service owner |
-| RISK-002 | Dữ liệu staging thiếu đơn hàng lịch sử, có thể làm kiểm thử migration không phát hiện lỗi tương thích. | 3 | 4 | 12 | Data lead |
-| RISK-003 | Bộ kiểm thử đầu cuối dùng chung tài khoản và dữ liệu, có thể thất bại ngẫu nhiên khi chạy song song. | 4 | 3 | 12 | QA lead |
-| RISK-004 | Cấu hình retry ở staging khác production, có thể tạo hành vi timeout khác sau triển khai. | 2 | 5 | 10 | DevOps lead |
-| RISK-005 | Kiểm thử tải chưa bao phủ thời điểm nhiều callback đồng thời, có thể gây nghẽn khi lưu lượng tăng. | 3 | 5 | 15 | Engineering lead |
+| RISK-001 | Sandbox does not fully simulate delayed callbacks, potentially missing payment status update bugs. | 3 | 4 | 12 | Payment service owner |
+| RISK-002 | Staging data lacks historical orders, potentially causing migration tests to miss compatibility bugs. | 3 | 4 | 12 | Data lead |
+| RISK-003 | End-to-end test suite shares accounts and data, potentially failing randomly during parallel runs. | 4 | 3 | 12 | QA lead |
+| RISK-004 | Staging retry configuration differs from production, potentially creating different timeout behavior post-deploy. | 2 | 5 | 10 | DevOps lead |
+| RISK-005 | Load tests do not yet cover concurrent callback spikes, potentially causing bottlenecks under rising traffic. | 3 | 5 | 15 | Engineering lead |
 
-Điểm số chỉ là đánh giá ban đầu. Người phụ trách cần xác minh giả định, bổ sung dấu hiệu cảnh báo và điều chỉnh mức rủi ro khi có bằng chứng mới.
+Scores are initial assessments only. Owners need to verify assumptions, add warning signs, and adjust risk levels when new evidence emerges.
 
-### 7.1. Ví dụ chi tiết một bản ghi
+### 7.1. Detailed Example of One Record
 
 **ID:** RISK-001
 
-**Mô tả:** Do sandbox của nhà cung cấp không mô phỏng đầy đủ callback đến trễ và gửi lặp, hệ thống có thể cập nhật trạng thái thanh toán không nhất quán trong production, dẫn đến đơn hàng đã thanh toán nhưng vẫn hiển thị chưa thanh toán hoặc phát sinh xử lý trùng.
+**Description:** Due to the vendor sandbox not fully simulating delayed and duplicate callbacks, the system may update payment statuses inconsistently in production, leading to paid orders still displaying as unpaid or triggering duplicate processing.
 
-**Phạm vi:** Payment callback handler, payment-api, luồng xác nhận đơn hàng của release candidate.
+**Scope:** Payment callback handler, payment-api, order confirmation flow of the release candidate.
 
-**Đánh giá ban đầu:** Khả năng 3/5, ảnh hưởng 4/5, điểm 12/25 — mức cao theo ngưỡng tham khảo của dự án.
+**Initial assessment:** Likelihood 3/5, impact 4/5, score 12/25 — high level per project reference thresholds.
 
-**Người phụ trách rủi ro:** Payment service owner.
+**Risk owner:** Payment service owner.
 
-**Hành động giảm thiểu:**
-1. Bổ sung kiểm thử contract cho định dạng callback và chữ ký.
-2. Tạo kịch bản kiểm thử gửi callback trễ, lặp và sai thứ tự.
-3. Xác minh cơ chế idempotency và đối soát trạng thái đơn hàng.
-4. Thu thập log và trace để phát hiện cập nhật trạng thái bất thường.
+**Mitigation actions:**
+1. Add contract tests for callback format and signatures.
+2. Create test scenarios sending delayed, duplicate, and out-of-order callbacks.
+3. Verify idempotency mechanisms and order status reconciliation.
+4. Collect logs and traces to detect abnormal status updates.
 
-**Người thực hiện:** Developer phụ trách callback handler và QA engineer phụ trách kịch bản tích hợp.
+**Action owners:** Developer owning callback handler and QA engineer owning integration scenarios.
 
-**Dấu hiệu cảnh báo:** Tỷ lệ callback trùng hoặc timeout tăng; số đơn có trạng thái payment và order không khớp vượt ngưỡng giám sát đã thống nhất.
+**Warning signs:** Rising duplicate callback or timeout rates; count of orders with mismatched payment and order statuses exceeding agreed monitoring thresholds.
 
-**Phương án dự phòng:** Dừng bật tính năng cho toàn bộ người dùng, chuyển về luồng đã ổn định nếu cơ chế rollback cho phép và điều tra các giao dịch có trạng thái không nhất quán.
+**Contingency plan:** Stop enabling the feature for all users, revert to the stable flow if rollback allows, and investigate transactions with inconsistent statuses.
 
-**Điều kiện báo cáo:** Không hoàn thành xác minh idempotency hoặc chưa có phương án đối soát trước thời điểm phê duyệt phát hành.
+**Reporting condition:** Failing to complete idempotency verification or lacking a reconciliation plan before release approval time.
 
-**Rủi ro còn lại:** Nhà cung cấp vẫn có thể gặp sự cố ngoài khả năng kiểm soát; cần theo dõi production và có quy trình xử lý giao dịch bất thường.
+**Residual risk:** Vendor may still suffer outages beyond team control; production monitoring and a process for handling anomalous transactions are required.
 
-Ví dụ này cho thấy một bản ghi có thể được theo dõi xuyên suốt: từ nhận diện, đánh giá, phân công, hành động, trigger đến quyết định về rủi ro còn lại.
+This example shows how a single record can be tracked end-to-end: from identification, assessment, assignment, actions, and triggers to residual risk decisions.
 
-## 8. Theo dõi, cập nhật và báo cáo danh mục
+## 8. Tracking, Updating, and Reporting the Register
 
-Danh mục rủi ro cần được cập nhật khi có thông tin mới, không chỉ vào ngày lập kế hoạch. Người phụ trách phải biết khi nào xem xét lại và điều gì cần được báo cáo.
+The risk register must be updated when new information arrives, not just on planning day. Owners must know when to review and what needs reporting.
 
-### 8.1. Thiết lập nhịp xem xét
+### 8.1. Establishing a Review Cadence
 
-Có thể xem xét rủi ro theo các mốc:
+Risks can be reviewed at these milestones:
 
-- Khi lập kế hoạch kiểm thử và xác định phạm vi.
-- Trước khi bắt đầu một giai đoạn kiểm thử quan trọng.
-- Trong các buổi họp theo dõi tiến độ hoặc họp rủi ro định kỳ.
-- Khi có thay đổi lớn về yêu cầu, mã, cấu hình, môi trường hoặc phụ thuộc.
-- Khi xuất hiện lỗi nghiêm trọng, sự cố hoặc trigger vượt ngưỡng.
-- Trước khi ra quyết định phát hành và khi bàn giao sang vận hành.
+- During test planning and scope definition.
+- Before starting a major testing phase.
+- During progress tracking or periodic risk meetings.
+- Whenever major changes occur to requirements, code, config, environments, or dependencies.
+- When severe defects, incidents, or breached triggers appear.
+- Before release decisions and during handover to operations.
 
-Tần suất nên dựa trên mức độ rủi ro và tốc độ thay đổi. Rủi ro rất cao có thể cần theo dõi hằng ngày hoặc theo sự kiện; rủi ro thấp có thể xem xét theo chu kỳ ngắn gọn hơn.
+Frequency should match risk level and rate of change. Very high risks may need daily or event-driven tracking; low risks can be reviewed on a lighter cadence.
 
-### 8.2. Cập nhật trạng thái nhất quán
+### 8.2. Updating Statuses Consistently
 
-Có thể dùng các trạng thái sau:
+The following statuses can be used:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| Mới ghi nhận | Rủi ro vừa được phát hiện, chưa đánh giá đầy đủ. |
-| Đang đánh giá | Đang xác minh nguyên nhân, khả năng, ảnh hưởng hoặc người phụ trách. |
-| Đang giảm thiểu | Các hành động giảm thiểu đã được giao và đang thực hiện. |
-| Đang theo dõi | Biện pháp đã triển khai hoặc rủi ro được chấp nhận có điều kiện; cần theo dõi trigger. |
-| Đã xảy ra / Chuyển thành issue | Sự kiện đã xảy ra và cần quản lý như một vấn đề. |
-| Đã đóng | Rủi ro không còn áp dụng hoặc đã được xử lý với bằng chứng phù hợp. |
-| Đã chấp nhận | Người có thẩm quyền đã chấp nhận rủi ro còn lại và điều kiện theo dõi nếu có đã được ghi nhận. |
+| Newly logged | Risk just discovered, not yet fully assessed. |
+| Assessing | Verifying causes, likelihood, impact, or owner. |
+| Mitigating | Mitigation actions assigned and in progress. |
+| Monitoring | Measures deployed or risk conditionally accepted; triggers being watched. |
+| Occurred / Converted to issue | Event has happened and needs management as an issue. |
+| Closed | Risk no longer applies or has been addressed with appropriate evidence. |
+| Accepted | Authorized person accepted residual risk and monitoring conditions if any are recorded. |
 
-Không đóng rủi ro chỉ vì một ticket hành động đã hoàn tất. Cần xác minh biện pháp có hiệu quả, đánh giá rủi ro còn lại và ghi lý do đóng hoặc chấp nhận.
+Do not close a risk merely because an action ticket is marked done. Verify whether the measure is effective, assess residual risk, and log the closure or acceptance rationale.
 
-### 8.3. Báo cáo theo điều người ra quyết định cần biết
+### 8.3. Reporting What Decision-Makers Need to Know
 
-Báo cáo không nên chỉ đếm số lượng rủi ro. Hãy nêu:
+Reports should not merely count risks. State:
 
-- Rủi ro rất cao hoặc cao đang tồn tại và xu hướng tăng/giảm.
-- Rủi ro có trigger đã xuất hiện hoặc sắp vượt ngưỡng.
-- Hành động quá hạn và người cần hỗ trợ.
-- Rủi ro còn lại có thể ảnh hưởng đến quyết định phát hành.
-- Các quyết định cần cấp quản lý hoặc chủ sở hữu sản phẩm đưa ra.
-- Thay đổi trong phạm vi, giả định hoặc mức đánh giá kể từ lần báo cáo trước.
+- Existing very high or high risks and upward/downward trends.
+- Risks with triggers that have fired or are nearing thresholds.
+- Overdue actions and people needing support.
+- Residual risks that may affect release decisions.
+- Decisions required from management or product owners.
+- Changes in scope, assumptions, or ratings since the last report.
 
-Nếu cần chấp nhận rủi ro, bản ghi phải nêu rõ người có thẩm quyền, lý do, phạm vi chấp nhận, thời hạn hiệu lực và điều kiện xem xét lại. Người phụ trách rủi ro có thể đề xuất nhưng không tự chấp nhận vượt thẩm quyền được giao.
+If risk acceptance is required, the record must specify the authorized person, rationale, acceptance scope, validity period, and re-review conditions. The risk owner may propose acceptance, but cannot unilaterally accept beyond granted authority.
 
-### 8.4. Bàn giao trách nhiệm khi thay đổi nhân sự
+### 8.4. Handing Over Responsibility During Staff Changes
 
-Khi người phụ trách chuyển nhóm, nghỉ phép dài ngày hoặc không còn quyền kiểm soát, cần chỉ định người thay thế. Bàn giao gồm mô tả rủi ro, trạng thái, trigger, hành động đang mở, thời hạn, các quyết định đã đưa ra và đầu mối liên quan.
+When an owner changes teams, takes extended leave, or loses control authority, designate a replacement. Handover includes risk description, status, triggers, open actions, deadlines, past decisions, and relevant contacts.
 
-Không để một rủi ro quan trọng ở trạng thái không có người phụ trách. Nếu chưa thể chỉ định người thay thế, hãy báo cáo như một khoảng trống quản trị cần được xử lý.
+Never leave a critical risk unowned. If a replacement cannot yet be assigned, report it as a governance gap needing resolution.
 
-## 9. Mẫu danh mục và mẫu rà soát rủi ro
+## 9. Register Template and Review Template
 
-Có thể dùng mẫu sau để tạo danh mục cho dự án. Các trường có thể được điều chỉnh theo quy trình nội bộ, nhưng cần giữ được mối liên hệ giữa mô tả, ưu tiên, người phụ trách, hành động và việc theo dõi.
+The template below can be used to create a project register. Fields can be adjusted to internal processes, while preserving the link between description, priority, owner, actions, and tracking.
 
 ~~~text
 ID:
-Ngày ghi nhận:
-Nguồn phát hiện:
-Danh mục rủi ro:
+Logged date:
+Discovery source:
+Risk category:
 
-Mô tả (nguyên nhân - sự kiện - hậu quả):
-Phạm vi / phiên bản bị ảnh hưởng:
-Khả năng xảy ra (1-5):
-Mức ảnh hưởng (1-5):
-Điểm và mức ưu tiên:
-Lý do đánh giá:
+Description (cause - event - consequence):
+Affected scope / version:
+Likelihood (1-5):
+Impact level (1-5):
+Score and priority level:
+Assessment rationale:
 
-Người phụ trách rủi ro:
-Người thực hiện hành động:
-Hành động giảm thiểu:
-Thời hạn:
-Bằng chứng hoàn tất:
+Risk owner:
+Action owner(s):
+Mitigation actions:
+Deadline:
+Completion evidence:
 
-Dấu hiệu cảnh báo / ngưỡng kích hoạt:
-Nguồn theo dõi:
-Phương án dự phòng:
-Điều kiện báo cáo / leo thang:
+Warning signs / trigger thresholds:
+Monitoring source:
+Contingency plan:
+Reporting / escalation condition:
 
-Rủi ro vốn có:
-Rủi ro còn lại:
-Trạng thái:
-Người chấp nhận (nếu có):
-Ngày xem xét gần nhất:
-Ngày xem xét tiếp theo:
+Inherent risk:
+Residual risk:
+Status:
+Acceptor (if applicable):
+Last review date:
+Next review date:
 ~~~
 
-Trong mỗi buổi rà soát, người phụ trách có thể trả lời ngắn gọn:
+In each review session, the owner can briefly answer:
 
-1. Điều gì đã thay đổi kể từ lần cập nhật trước?
-2. Khả năng xảy ra hoặc mức ảnh hưởng có tăng không? Bằng chứng là gì?
-3. Trigger nào đã xuất hiện hoặc đang tiến gần ngưỡng?
-4. Hành động nào đã hoàn tất, hành động nào quá hạn?
-5. Rủi ro còn lại có cần quyết định hoặc hỗ trợ không?
-6. Ai chịu trách nhiệm cho bước tiếp theo và thời hạn là khi nào?
+1. What has changed since the last update?
+2. Have likelihood or impact increased? What is the evidence?
+3. Which triggers have fired or are approaching thresholds?
+4. Which actions are complete, and which are overdue?
+5. Does residual risk require a decision or support?
+6. Who is responsible for the next step and what is the deadline?
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-- **Ghi rủi ro quá chung chung:** “hiệu năng kém” không chỉ ra nguyên nhân hay hậu quả. Hãy mô tả sự kiện cụ thể trong một luồng và điều kiện có thể kích hoạt.
-- **Không phân biệt rủi ro với issue:** sự cố đã xảy ra cần được xử lý như vấn đề; rủi ro còn lại cần tiếp tục theo dõi.
-- **Chấm điểm theo cảm giác:** thống nhất thang đo, thời gian đánh giá và lý do để tránh điểm số tùy ý.
-- **Chỉ ghi điểm mà không có hành động:** rủi ro cao cần người phụ trách, biện pháp, thời hạn và trigger.
-- **Gán chủ sở hữu cho cả một nhóm:** chỉ định một người chịu trách nhiệm tổng thể, sau đó phân công người thực hiện từng hành động.
-- **Đồng nhất người phụ trách với người làm:** người thực hiện một ticket chưa chắc chịu trách nhiệm theo dõi toàn bộ rủi ro.
-- **Hạ điểm khi hành động chưa hoàn tất:** chỉ đánh giá lại khi có bằng chứng về hiệu quả của biện pháp.
-- **Chấp nhận rủi ro không đúng thẩm quyền:** ghi rõ người quyết định, phạm vi và thời hạn chấp nhận.
-- **Không cập nhật trigger:** dấu hiệu cảnh báo phải gắn với nguồn dữ liệu và người quan sát.
-- **Không bàn giao:** rủi ro mất chủ sở hữu dễ bị bỏ quên khi thay đổi nhân sự hoặc giai đoạn dự án.
+- **Writing overly generic risks:** "poor performance" specifies neither cause nor consequence. Describe a concrete event in a flow and its triggering conditions.
+- **Failing to separate risks from issues:** incidents that have happened need issue handling; remaining risks need ongoing monitoring.
+- **Scoring by gut feel:** agree on scales, assessment timeframes, and rationales to avoid arbitrary scores.
+- **Logging scores without actions:** high risks need an owner, measures, deadlines, and triggers.
+- **Assigning ownership to an entire group:** designate one individual with overall accountability, then assign action owners per task.
+- **Conflating risk owner with task executor:** someone executing one ticket is not necessarily accountable for tracking the whole risk.
+- **Lowering scores before actions finish:** reassess only once evidence of measure effectiveness exists.
+- **Accepting risks without proper authority:** record the decision-maker, scope, and validity period of acceptance.
+- **Failing to update triggers:** warning signs must tie to data sources and observers.
+- **Failing to hand over:** unowned risks are easily forgotten during staffing or project phase transitions.
 
-## 11. Danh sách rà soát trước khi chốt danh mục
+## 11. Pre-Finalization Register Review Checklist
 
-- [ ] Rủi ro được nhận diện từ yêu cầu, kiến trúc, thay đổi, dữ liệu, môi trường và kế hoạch kiểm thử.
-- [ ] Mỗi mô tả có nguyên nhân, sự kiện và hậu quả cụ thể.
-- [ ] Rủi ro được phân biệt với vấn đề đã xảy ra, giả định và phụ thuộc.
-- [ ] Phạm vi và phiên bản bị ảnh hưởng được ghi rõ.
-- [ ] Thang khả năng, ảnh hưởng và ngưỡng ưu tiên được thống nhất.
-- [ ] Rủi ro nghiêm trọng được ưu tiên dựa trên hậu quả và thời điểm, không chỉ dựa vào điểm số.
-- [ ] Mỗi rủi ro quan trọng có một người phụ trách cụ thể.
-- [ ] Người thực hiện, hành động và thời hạn được xác định.
-- [ ] Dấu hiệu cảnh báo, nguồn theo dõi và điều kiện leo thang có thể quan sát.
-- [ ] Phương án dự phòng được ghi cho rủi ro cần thiết.
-- [ ] Rủi ro còn lại và quyết định chấp nhận có căn cứ, đúng thẩm quyền.
-- [ ] Có lịch xem xét, cập nhật trạng thái và cơ chế bàn giao.
+- [ ] Risks are identified from requirements, architecture, changes, data, environments, and test plans.
+- [ ] Each description contains concrete cause, event, and consequence.
+- [ ] Risks are separated from occurred issues, assumptions, and dependencies.
+- [ ] Affected scope and versions are clearly noted.
+- [ ] Likelihood, impact scales, and priority thresholds are agreed upon.
+- [ ] Severe risks are prioritized based on consequences and timing, not scores alone.
+- [ ] Every critical risk has a specific owner.
+- [ ] Action owners, actions, and deadlines are defined.
+- [ ] Warning signs, monitoring sources, and escalation conditions are observable.
+- [ ] Contingency plans are recorded for necessary risks.
+- [ ] Residual risks and acceptance decisions have solid bases and proper authority.
+- [ ] Review cadence, status updates, and handover mechanisms exist.
 
-## Kết luận
+## Conclusion
 
-Danh mục rủi ro là công cụ giúp nhóm biến sự không chắc chắn thành thông tin có thể theo dõi và hành động. Mỗi rủi ro cần được mô tả bằng nguyên nhân, sự kiện và hậu quả; được ưu tiên theo khả năng xảy ra và mức ảnh hưởng; có người phụ trách chịu trách nhiệm điều phối; và có hành động, dấu hiệu cảnh báo, phương án dự phòng cùng lịch xem xét rõ ràng. Khi danh mục được duy trì bằng bằng chứng và quyết định minh bạch, nhóm có thể tập trung kiểm thử vào những rủi ro quan trọng và đưa ra quyết định phát hành có cơ sở hơn.
+A risk register helps the team turn uncertainty into trackable, actionable information. Each risk needs to be described by cause, event, and consequence; prioritized by likelihood and impact; assigned to an owner coordinating the response; and backed by clear actions, warning signs, contingency plans, and review schedules. When maintained with transparent evidence and decisions, the register lets the team focus testing on critical risks and make better-grounded release decisions.

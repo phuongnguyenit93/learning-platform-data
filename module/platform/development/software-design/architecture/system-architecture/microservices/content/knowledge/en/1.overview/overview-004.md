@@ -1,115 +1,115 @@
-# Đặc trưng tự chủ, triển khai độc lập và sở hữu theo năng lực nghiệp vụ
+# Autonomy, Independent Deployment, and Business-Capability Ownership
 
-## 1. Vị trí của ba đặc trưng trong kiến trúc Microservices
+## 1. Role of These Three Characteristics in Microservices Architecture
 
-Microservices là cách tổ chức một hệ thống thành các dịch vụ nhỏ tương đối độc lập, mỗi dịch vụ đảm nhận một phần nghiệp vụ có ranh giới rõ ràng. Ba đặc trưng quan trọng liên kết chặt chẽ với nhau:
+Microservices is an approach to organizing a system into relatively small, independent services, each responsible for a business domain with clear boundaries. Three important characteristics are tightly interconnected:
 
-- **Tự chủ (autonomy):** dịch vụ có quyền quyết định và kiểm soát phần nghiệp vụ, dữ liệu, triển khai và vận hành thuộc phạm vi của mình.
-- **Triển khai độc lập (independent deployment):** có thể đưa một thay đổi của một dịch vụ lên môi trường chạy mà không phải đồng thời phát hành những dịch vụ không liên quan.
-- **Sở hữu theo năng lực nghiệp vụ (business-capability ownership):** ranh giới dịch vụ và trách nhiệm của đội ngũ được xác định bởi kết quả nghiệp vụ mà họ chịu trách nhiệm, ví dụ quản lý đơn hàng, thanh toán hoặc tồn kho.
+- **Autonomy:** a service has decision authority and control over the business logic, data, deployment, and operations within its scope.
+- **Independent deployment:** a change to one service can be pushed to a runtime environment without simultaneously releasing unrelated services.
+- **Business-capability ownership:** service boundaries and team responsibilities are defined by the business outcomes they own, such as order management, payments, or inventory.
 
-Ba yếu tố tạo thành một quan hệ nhân quả: **ranh giới nghiệp vụ rõ → quyền sở hữu rõ → ít phụ thuộc thay đổi → triển khai độc lập khả thi**. Chỉ tách mã nguồn thành nhiều ứng dụng không tự động đem lại các lợi ích này. Nếu mọi thay đổi đều phải sửa đồng loạt năm dịch vụ, chờ một lịch phát hành chung và truy cập trực tiếp cùng một cơ sở dữ liệu, hệ thống vẫn bị ghép chặt dù chạy qua mạng.
+These three elements form a causal chain: **clear business boundaries → clear ownership → low change coupling → feasible independent deployment**. Simply splitting source code into multiple applications does not automatically yield these benefits. If every change requires updating five services at once, waiting for a shared release train, and accessing the same database directly, the system remains tightly coupled even across the network.
 
-Một microservice không cần “độc lập tuyệt đối”. Dịch vụ vẫn phối hợp qua API, sự kiện, hạ tầng chung và chính sách kỹ thuật chung. Mục tiêu là **kiểm soát phụ thuộc tại các ranh giới đã công bố**, đặc biệt là phụ thuộc khiến thay đổi của một nhóm kéo theo thay đổi bắt buộc của nhóm khác.
+A microservice does not need "absolute independence." Services still collaborate via APIs, events, shared infrastructure, and common engineering policies. The goal is to **control dependencies at published boundaries**, especially dependencies where one team's change forces mandatory changes by another team.
 
-## 2. Tự chủ của một microservice nghĩa là gì?
+## 2. What Does Autonomy Mean for a Microservice?
 
-Tự chủ không đơn giản là mỗi dịch vụ có tiến trình riêng. Đó là khả năng đưa ra thay đổi trong phạm vi mình sở hữu, với hợp đồng tương tác ổn định và trách nhiệm vận hành xác định.
+Autonomy is not simply having a separate process per service. It is the ability to deliver changes within one's owned scope, backed by stable interaction contracts and clear operational accountability.
 
-| Khía cạnh | Biểu hiện của tự chủ | Dấu hiệu bị ghép chặt |
+| Dimension | Sign of Autonomy | Sign of Tight Coupling |
 | --- | --- | --- |
-| Nghiệp vụ | Quy tắc và trạng thái của một năng lực được quản lý trong một ranh giới | Một quy tắc phải sửa đồng thời ở nhiều dịch vụ |
-| Mã nguồn | Dịch vụ có mã nguồn, kiểm thử và chu kỳ thay đổi rõ | Nhiều dịch vụ bắt buộc cập nhật chung một thư viện nghiệp vụ |
-| Dữ liệu | Dịch vụ là chủ sở hữu việc ghi và diễn giải dữ liệu của mình | Dịch vụ khác cập nhật trực tiếp bảng dữ liệu nội bộ |
-| Hợp đồng | Khách hàng dùng API hoặc event có phiên bản, quy tắc tương thích | Khách hàng phụ thuộc cột DB, class nội bộ hoặc thứ tự gọi ngầm |
-| Triển khai | Có pipeline, gói triển khai và khả năng rollback/roll-forward phù hợp | Chỉ phát hành được khi toàn bộ hệ thống cùng lên phiên bản mới |
-| Vận hành | Có metric, log, trace, cảnh báo, SLO và người chịu trách nhiệm | Lỗi xảy ra nhưng không xác định được dịch vụ/người sở hữu |
+| Business | Rules and state of a capability are managed within one boundary | One rule must be modified across multiple services simultaneously |
+| Source code | Service has clear codebase, tests, and change cadence | Multiple services must update a shared business library together |
+| Data | Service owns writes and interpretation of its data | Other services directly update internal tables |
+| Contract | Consumers use versioned APIs or events with compatibility rules | Consumers rely on DB columns, internal classes, or implicit call order |
+| Deployment | Has its own pipeline, deployable package, and rollback/roll-forward capability | Can only release when the entire system upgrades together |
+| Operations | Has metrics, logs, traces, alerts, SLOs, and accountable owners | Incidents occur without knowing which service or owner is responsible |
 
-### 2.1. Tự chủ nghiệp vụ
+### 2.1. Business Autonomy
 
-Một dịch vụ nên tự thực thi các **bất biến nghiệp vụ** (business invariants) nằm trong ranh giới của nó. Ví dụ, Inventory Service phải giữ quy tắc “không xác nhận giữ hàng vượt quá tồn kho khả dụng”; Payment Service kiểm soát trạng thái giao dịch thanh toán; Order Service kiểm soát vòng đời đơn hàng.
+A service should enforce the **business invariants** within its boundary. For example, Inventory Service must enforce the rule "do not confirm reservations exceeding available stock"; Payment Service controls payment transaction states; Order Service controls the order lifecycle.
 
-Không nên yêu cầu Order Service tự cập nhật bảng tồn kho để tạo đơn, vì như vậy Order Service phải biết cấu trúc dữ liệu và quy tắc riêng của Inventory. Nó nên gửi yêu cầu giữ hàng qua giao diện công bố, hoặc tham gia một quy trình phối hợp được thiết kế rõ ràng.
+Order Service should not directly update inventory tables to create an order, because that forces Order Service to know Inventory's data structures and private rules. Instead, it should send a reservation request via a published interface or participate in a clearly designed coordination flow.
 
-### 2.2. Tự chủ dữ liệu
+### 2.2. Data Autonomy
 
-“Sở hữu dữ liệu” có nghĩa là một dịch vụ chịu trách nhiệm **nguồn sự thật** (source of truth), quy tắc ghi và ý nghĩa của dữ liệu thuộc năng lực đó. Có thể sử dụng chung máy chủ cơ sở dữ liệu vì lý do hạ tầng, nhưng cần ranh giới quyền truy cập rõ: lý tưởng là mỗi dịch vụ có database/schema và tài khoản riêng; dịch vụ khác không ghi trực tiếp vào bảng của chủ sở hữu.
+"Data ownership" means one service is responsible as the **source of truth**, governing write rules and the semantics of data belonging to that capability. Infrastructure reasons may justify sharing a database server, but access boundaries must be explicit: ideally each service has its own database/schema and credentials, and other services never write directly to the owner's tables.
 
-Ví dụ, Payment Service là nguồn sự thật cho giao dịch thanh toán. Order Service có thể lưu bản chiếu (projection) trạng thái thanh toán để phục vụ hiển thị, nhưng bản chiếu này phải được đồng bộ qua hợp đồng API hoặc event, không được coi là chủ sở hữu chính thức của dữ liệu thanh toán.
+For example, Payment Service is the source of truth for payment transactions. Order Service may store a projection of payment status for display purposes, but that projection must be synchronized via API or event contracts and must never be treated as the authoritative owner of payment data.
 
-### 2.3. Tự chủ công nghệ và vận hành
+### 2.3. Technological and Operational Autonomy
 
-Tự chủ có thể cho phép một dịch vụ dùng ngôn ngữ hoặc kho dữ liệu phù hợp với yêu cầu riêng. Tuy nhiên, **tự do công nghệ không đồng nghĩa chọn công nghệ tùy ý**. Tiêu chuẩn bảo mật, quan sát hệ thống, quản lý bí mật, giao thức giao tiếp và quy trình khôi phục vẫn cần thống nhất đủ mức để hệ thống có thể vận hành.
+Autonomy can allow a service to choose a language or data store suited to its specific requirements. However, **technology freedom does not mean arbitrary technology choices**. Standards for security, observability, secret management, communication protocols, and recovery procedures still require enough alignment for the system to remain operable.
 
-Một đội được xem là sở hữu dịch vụ trọn vòng đời khi họ có khả năng hiểu yêu cầu, phát triển, kiểm thử, triển khai, theo dõi, xử lý sự cố và cải thiện chính dịch vụ đó; việc này có thể được hỗ trợ bởi đội nền tảng và đội vận hành chung.
+A team is considered to own a service end-to-end when they can understand requirements, develop, test, deploy, monitor, resolve incidents, and improve that service; they can be supported by a platform team and shared operations.
 
-## 3. Thiết kế ranh giới theo năng lực nghiệp vụ
+## 3. Designing Boundaries Around Business Capabilities
 
-**Năng lực nghiệp vụ (business capability)** mô tả một việc doanh nghiệp cần làm để tạo giá trị, chẳng hạn “quản lý đơn hàng”, “thu tiền” hoặc “kiểm soát tồn kho”. Đây là cơ sở tốt hơn tên lớp kỹ thuật khi quyết định ranh giới dịch vụ.
+A **business capability** describes something the business needs to do to deliver value, such as "manage orders," "collect payments," or "control inventory." This is a better foundation than technical layer names when deciding service boundaries.
 
-Xét hệ thống bán hàng trực tuyến:
+Consider an online retail system:
 
-| Năng lực | Dịch vụ minh họa | Trách nhiệm cốt lõi và dữ liệu sở hữu |
+| Capability | Illustrative Service | Core Responsibilities and Owned Data |
 | --- | --- | --- |
-| Quản lý danh mục | Catalog Service | Sản phẩm, mô tả, trạng thái công bố |
-| Quản lý đơn hàng | Order Service | Vòng đời đơn hàng, dòng hàng đã đặt, trạng thái đơn |
-| Quản lý tồn kho | Inventory Service | Số lượng khả dụng, giữ hàng, xuất/hoàn tồn |
-| Thanh toán | Payment Service | Yêu cầu thanh toán, giao dịch, hoàn tiền |
-| Giao vận | Shipping Service | Lệnh giao hàng, trạng thái giao, vận đơn |
+| Catalog management | Catalog Service | Products, descriptions, publication status |
+| Order management | Order Service | Order lifecycle, ordered line items, order statuses |
+| Inventory management | Inventory Service | Available quantity, stock reservations, stock deduction/restoration |
+| Payment | Payment Service | Payment requests, transactions, refunds |
+| Shipping | Shipping Service | Shipping orders, delivery status, waybills |
 
-Các tên gọi trên chỉ là **mô hình minh họa**. Ranh giới thực tế phải xuất phát từ miền nghiệp vụ, cách tổ chức vận hành, quy tắc giao dịch, nhu cầu mở rộng và tần suất thay đổi. Một năng lực có thể đủ nhỏ để nằm trong một dịch vụ, hoặc cần chia tiếp thành nhiều bounded context khi miền nghiệp vụ lớn và các mô hình có ý nghĩa khác nhau.
+These names are only an **illustrative model**. Real boundaries must come from the business domain, operational structure, transaction rules, scaling needs, and change frequency. A capability may be small enough for a single service, or require splitting into multiple bounded contexts when the domain is large and models diverge in meaning.
 
-### 3.1. Liên hệ với DDD và bounded context
+### 3.1. Connection to DDD and Bounded Context
 
-Trong Domain-Driven Design (DDD), **bounded context** là ranh giới trong đó một mô hình, thuật ngữ và tập quy tắc nghiệp vụ có ý nghĩa nhất quán. Đây là một gợi ý mạnh để nhận diện ranh giới dịch vụ; không nhất thiết mọi bounded context đều phải được triển khai thành một microservice riêng.
+In Domain-Driven Design (DDD), a **bounded context** is a boundary within which a domain model, terminology, and set of business rules have consistent meaning. It is a strong guide for identifying service boundaries, though not every bounded context must be deployed as a separate microservice.
 
-Ví dụ, “trạng thái đơn hàng” trong Order Service và “trạng thái giao dịch” trong Payment Service là hai mô hình khác nhau. Tránh dùng chung một entity Order chứa toàn bộ thông tin thanh toán, tồn kho, giao vận và bắt mọi dịch vụ phụ thuộc vào entity này.
+For example, "order status" in Order Service and "transaction status" in Payment Service are two distinct models. Avoid sharing one giant `Order` entity containing all payment, inventory, and shipping details and forcing every service to depend on it.
 
-Các câu hỏi hữu ích khi xác định ranh giới:
+Helpful questions when defining boundaries:
 
-1. Năng lực nào thay đổi do cùng một nhóm quy tắc nghiệp vụ?
-2. Dữ liệu nào cần đảm bảo nhất quán mạnh trong **một giao dịch cục bộ**?
-3. Ai có thể giải thích và chịu trách nhiệm về các quyết định nghiệp vụ?
-4. Những thay đổi nào thường đi cùng nhau, và những thay đổi nào nên tách nhau?
-5. API/event nào đủ ổn định để hợp tác với các dịch vụ khác?
-6. Ranh giới này có giúp một đội triển khai và xử lý sự cố mà không cần phối hợp rộng hay không?
+1. Which capabilities change due to the same group of business rules?
+2. Which data requires strong consistency within **one local transaction**?
+3. Who can explain and take accountability for these business decisions?
+4. Which changes typically travel together, and which should be separated?
+5. Which APIs/events are stable enough for collaborating with other services?
+6. Does this boundary allow one team to deploy and handle incidents without broad coordination?
 
-### 3.2. Tránh chia dịch vụ theo tầng kỹ thuật
+### 3.2. Avoid Splitting Services by Technical Layer
 
-Cách chia “Controller Service – Business Logic Service – Database Service” chỉ tái hiện mô hình phân tầng qua mạng. Mỗi yêu cầu buộc đi qua nhiều dịch vụ và mỗi tính năng thường đụng tất cả các tầng; các nhóm khó triển khai độc lập.
+Splitting into "Controller Service – Business Logic Service – Database Service" merely recreates a layered architecture over the network. Every request must traverse multiple services, and most features touch all layers; teams struggle to deploy independently.
 
-Ngược lại, Order Service có thể **chứa đầy đủ controller, application service, domain model và repository của riêng nó**. Catalog Service cũng như vậy. Mỗi dịch vụ là một lát cắt dọc theo năng lực nghiệp vụ, thay vì một lát cắt ngang theo công nghệ.
+Instead, Order Service should **contain its own controller, application service, domain model, and repository**. Catalog Service does the same. Each service is a vertical slice along a business capability rather than a horizontal slice along technology layers.
 
-Một dấu hiệu ranh giới quá vụn là “một endpoint CRUD = một microservice” dù các endpoint cùng thuộc một giao dịch hoặc cùng một mô hình nghiệp vụ. Dịch vụ càng nhỏ không mặc nhiên càng tốt; chi phí liên lạc mạng, triển khai, quan sát và quản trị cũng tăng.
+A sign of overly fragmented boundaries is "one CRUD endpoint = one microservice" even when endpoints share a transaction or a single business model. Smaller services are not inherently better; network communication, deployment, observability, and governance overhead all increase.
 
-## 4. Triển khai độc lập: định nghĩa và điều kiện thực tế
+## 4. Independent Deployment: Definition and Practical Conditions
 
-**Triển khai độc lập** nghĩa là khi Order Service bổ sung một trường trả về tương thích, nhóm Order có thể build, kiểm thử, phát hành và theo dõi phiên bản mới mà không cần buộc Payment Service hoặc Inventory Service lên phiên bản mới tại cùng thời điểm.
+**Independent deployment** means when Order Service adds a compatible response field, the Order team can build, test, release, and monitor the new version without forcing Payment Service or Inventory Service to upgrade at the exact same time.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Triển khai độc lập:** một thành phần có thể phát hành một mình.
-- **Thay đổi nghiệp vụ độc lập:** thay đổi có thể hoàn thành trong một ranh giới nghiệp vụ; một tính năng liên miền vẫn có thể yêu cầu nhiều đội phối hợp.
-- **Mở rộng độc lập:** tăng/giảm số instance hoặc tài nguyên cho riêng dịch vụ có nhu cầu.
-- **Khả năng sẵn sàng độc lập:** một dịch vụ có thể giảm ảnh hưởng khi phụ thuộc lỗi, nhưng không bảo đảm mọi luồng nghiệp vụ vẫn hoạt động khi dịch vụ khác ngừng.
+- **Independent deployment:** one component can release on its own.
+- **Independent business change:** a change can be completed within one business boundary; a cross-domain feature may still require multiple teams to coordinate.
+- **Independent scaling:** increasing/decreasing instances or resources for just the service that needs it.
+- **Independent availability:** a service can limit impact when a dependency fails, though not every business flow can continue working if another service stops.
 
-### 4.1. Các điều kiện cần
+### 4.1. Necessary Conditions
 
-**Hợp đồng tương thích:** API và event cần cho phép client cũ cùng tồn tại với phiên bản server mới trong giai đoạn chuyển đổi. Thêm trường tùy chọn thường an toàn hơn xóa/đổi nghĩa trường đang dùng; không được giả định mọi consumer tự chấp nhận thay đổi.
+**Compatible contracts:** APIs and events must allow older clients to coexist with newer server versions during transitions. Adding optional fields is usually safer than deleting or changing the semantics of active fields; never assume all consumers will accept changes automatically.
 
-**Pipeline riêng:** mỗi dịch vụ có thể tạo artifact bất biến, chạy kiểm thử tự động, kiểm tra bảo mật, phát hành và theo dõi kết quả. Có thể dùng chung công cụ CI/CD, nhưng không buộc mọi dịch vụ cùng phát hành.
+**Dedicated pipelines:** each service can produce immutable artifacts, run automated tests, perform security checks, release, and monitor outcomes. Shared CI/CD tooling is fine, as long as services are not forced to release together.
 
-**Thay đổi dữ liệu an toàn:** migration phải được thiết kế để phiên bản ứng dụng đang chạy và phiên bản mới có thể cùng làm việc trong thời gian chuyển đổi. Một migration phá vỡ schema ngay khi deploy sẽ làm mất tính độc lập.
+**Safe data changes:** migrations must be designed so the currently running version and the new version can both operate during rollout. A migration that breaks the schema immediately upon deploy destroys independence.
 
-**Tài nguyên và cấu hình tách bạch:** dịch vụ có cấu hình, secret, chính sách tài nguyên và health check phù hợp; quy trình deploy của một dịch vụ không thay thế hoặc restart không cần thiết toàn bộ hệ thống.
+**Isolated resources and configuration:** services have their own configuration, secrets, resource policies, and health checks; deploying one service does not unnecessarily replace or restart the whole system.
 
-**Khả năng phát hiện và phục hồi:** metric, distributed tracing, log có correlation ID, cảnh báo, rollback hoặc roll-forward, và cách xử lý lỗi dữ liệu cho phép đội ngũ đánh giá nhanh bản phát hành.
+**Detection and recovery capability:** metrics, distributed tracing, logs with correlation IDs, alerts, rollback or roll-forward mechanisms, and data error recovery enable teams to evaluate releases quickly.
 
-**Quản lý phụ thuộc:** hợp đồng dịch vụ, thư viện dùng chung và chính sách thay đổi được kiểm soát; tránh bắt tất cả repository nâng phiên bản thư viện nghiệp vụ trong một lần phát hành.
+**Dependency management:** service contracts, shared libraries, and change policies are controlled; avoid forcing every repository to bump a business library version in a single coordinated release.
 
-### 4.2. Ví dụ thay đổi API theo hướng tương thích
+### 4.2. Example of a Backward-Compatible API Change
 
-Giả sử Order Service có API:
+Suppose Order Service has the API:
 
 ~~~http
 GET /orders/ORD-1001
@@ -124,50 +124,50 @@ Content-Type: application/json
 }
 ~~~
 
-Nhóm Order muốn thêm thời điểm xác nhận. Cách triển khai thường phù hợp là thêm trường **confirmedAt** tùy chọn và giữ nguyên nghĩa các trường cũ; cần xác nhận consumer hiện tại xử lý được trường mới. Nếu cần đổi tên hoặc xóa **status**, có thể đi theo chu kỳ mở rộng rồi thu hẹp (*expand–migrate–contract*):
+The Order team wants to add the confirmation timestamp. A generally suitable approach is adding an optional **`confirmedAt`** field while preserving the meaning of existing fields; verify that current consumers tolerate the new field. If renaming or removing **`status`** is needed, follow an **expand–migrate–contract** cycle:
 
-1. **Mở rộng:** cung cấp cả giao diện cũ và mới; bổ sung trường hoặc endpoint mới mà chưa bỏ phiên bản cũ.
-2. **Di chuyển consumer:** cập nhật lần lượt các consumer, theo dõi mức sử dụng và kiểm thử hợp đồng.
-3. **Thu hẹp:** chỉ bỏ giao diện cũ khi không còn consumer phụ thuộc và đã thông báo/chốt chính sách tương thích.
+1. **Expand:** expose both old and new interfaces; add new fields or endpoints without removing the old version yet.
+2. **Migrate consumers:** update consumers one by one, monitor usage, and run contract tests.
+3. **Contract:** remove the old interface only when no consumers depend on it and compatibility notices/windows have elapsed.
 
-Thay đổi event schema cũng cần quy tắc tương tự. Sự kiện đã lưu hoặc đang nằm trong hàng đợi có thể được đọc bởi consumer ở phiên bản khác; cần kiểm thử cả dữ liệu cũ lẫn mới.
+Event schema changes follow similar rules. Events already stored or sitting in queues may be read by consumers running a different version; test with both old and new payloads.
 
-### 4.3. Ví dụ migration cơ sở dữ liệu
+### 4.3. Example of Database Migration
 
-Nếu cần thay cột tên khách hàng từ **customer_name** sang **customer_display_name**, không nên xóa cột cũ ngay trước khi tất cả instance chuyển phiên bản. Có thể triển khai theo giai đoạn:
+If a customer name column needs to change from **`customer_name`** to **`customer_display_name`**, do not drop the old column before all instances switch versions. Roll out in phases:
 
-1. Thêm cột mới và cập nhật code để đọc/ghi tương thích trong giai đoạn chuyển tiếp.
-2. Chạy backfill, theo dõi dữ liệu và di chuyển hết các instance/consumer.
-3. Ngừng dùng cột cũ, rồi xóa ở một đợt migration sau khi xác minh an toàn.
+1. Add the new column and update code to read/write compatibly during the transition period.
+2. Backfill data, monitor integrity, and migrate all instances/consumers.
+3. Stop using the old column, then drop it in a subsequent migration after verifying safety.
 
-Chiến lược cụ thể phụ thuộc DB, cơ chế ghi, thời gian hỗ trợ hai phiên bản và yêu cầu nhất quán. Nguyên tắc cốt lõi là **một lần phát hành không được buộc tất cả phiên bản khác chuyển đổi đồng thời**.
+The specific strategy depends on the database engine, write patterns, dual-version support window, and consistency needs. The core rule is **a single release must not force all other versions to switch over simultaneously**.
 
-## 5. Sở hữu theo năng lực nghiệp vụ và trách nhiệm của đội ngũ
+## 5. Business-Capability Ownership and Team Responsibilities
 
-Sở hữu ở đây bao gồm **quyền quyết định có giới hạn và trách nhiệm đến cùng** đối với một năng lực. Một đội phụ trách Payment Service cần biết điều gì tạo nên một giao dịch hợp lệ, cách xử lý xác nhận chậm, hoàn tiền, đối soát và sự cố liên quan đến thanh toán.
+Ownership here includes **bounded decision authority and end-to-end accountability** for a capability. A team responsible for Payment Service must know what constitutes a valid transaction, how to handle delayed confirmations, refunds, reconciliation, and payment-related incidents.
 
-Một mô hình trách nhiệm tối thiểu thường gồm:
+A baseline responsibility model typically covers:
 
-| Hạng mục | Nhóm sở hữu dịch vụ chịu trách nhiệm |
+| Area | Owning Team Responsibility |
 | --- | --- |
-| Quy tắc nghiệp vụ | Hiểu yêu cầu, duy trì bất biến và quyết định thay đổi |
-| Giao diện công bố | API/event schema, phiên bản, tài liệu, kiểm thử hợp đồng |
-| Dữ liệu | Mô hình, migration, chất lượng dữ liệu, quyền truy cập và phục hồi |
-| Chất lượng | Unit/integration/contract tests và kiểm thử các luồng quan trọng |
-| Phát hành | Pipeline, chiến lược rollout, giám sát, rollback/roll-forward |
-| Vận hành | Dashboard, SLO, alert, runbook, xử lý và điều tra sự cố |
+| Business rules | Understand requirements, enforce invariants, and decide changes |
+| Published interface | API/event schemas, versioning, documentation, contract tests |
+| Data | Schema model, migrations, data quality, access controls, recovery |
+| Quality | Unit/integration/contract tests and testing of critical flows |
+| Release | Pipeline, rollout strategy, monitoring, rollback/roll-forward |
+| Operations | Dashboards, SLOs, alerts, runbooks, incident investigation and resolution |
 
-**End-to-end ownership** không nhất thiết đòi một đội tự vận hành toàn bộ máy chủ, message broker, Kubernetes hay mạng. Một platform team có thể cung cấp hạ tầng chuẩn, template CI/CD, giám sát và cơ chế bảo mật dùng chung; nhóm sở hữu dịch vụ vẫn chịu trách nhiệm chất lượng và hành vi nghiệp vụ của dịch vụ.
+**End-to-end ownership** does not require every team to operate all servers, message brokers, Kubernetes clusters, or networking themselves. A platform team can provide standard infrastructure, CI/CD templates, observability, and shared security mechanisms; the service-owning team remains accountable for the service's quality and business behavior.
 
-Cũng không nên diễn giải ownership thành “không ai được cộng tác”. Một quy trình liên miền, ví dụ đặt hàng và thanh toán, cần thỏa thuận rõ API, hành vi lỗi, thời gian chờ và trách nhiệm xử lý sự cố giữa các đội. Sở hữu rõ ràng giúp phối hợp có người chịu trách nhiệm, thay vì khiến mọi quyết định phải qua một nhóm trung tâm.
+Nor should ownership be misinterpreted as "nobody is allowed to collaborate." A cross-domain workflow, such as ordering and payment, requires clear agreement between teams on APIs, error behavior, timeouts, and incident ownership. Clear ownership makes collaboration accountable rather than routing every decision through a central committee.
 
-## 6. Cách các dịch vụ phối hợp mà vẫn giữ tự chủ
+## 6. How Services Collaborate While Staying Autonomous
 
-Microservices cần phối hợp để hoàn thành quy trình lớn hơn từng năng lực. Hai cách thường gặp là **gọi đồng bộ** (HTTP/gRPC) và **trao đổi bất đồng bộ** (event/message). Không có cách nào tự động bảo đảm tự chủ; thiết kế hợp đồng, dữ liệu và lỗi mới quyết định mức độ ghép chặt.
+Microservices must collaborate to complete workflows larger than any individual capability. Two common approaches are **synchronous calls** (HTTP/gRPC) and **asynchronous exchange** (events/messages). Neither automatically guarantees autonomy; contract, data, and failure design determine the degree of coupling.
 
-### 6.1. Gọi đồng bộ qua API
+### 6.1. Synchronous Calls via API
 
-Ví dụ, Order Service gửi yêu cầu tới Inventory Service:
+For example, Order Service sends a request to Inventory Service:
 
 ~~~http
 POST /reservations
@@ -182,13 +182,13 @@ Idempotency-Key: ORD-1001-reserve-v1
 }
 ~~~
 
-Inventory Service tự xác định có thể giữ hàng hay không và trả về trạng thái rõ ràng. Order Service **không sửa bảng tồn kho**; Inventory không cần biết database của Order. Giao diện cần mô tả timeout, lỗi tạm thời, idempotency, retry và trường hợp kết quả chưa xác định.
+Inventory Service determines on its own whether stock can be reserved and returns an explicit status. Order Service **does not edit inventory tables**; Inventory does not need to know Order's database. The interface must specify timeouts, transient errors, idempotency, retries, and uncertain-outcome cases.
 
-Nhược điểm của lời gọi đồng bộ là độ trễ và tính sẵn sàng của luồng nghiệp vụ có thể phụ thuộc vào các dịch vụ được gọi. Tránh chuỗi gọi quá dài, retry vô hạn và giả định mạng luôn thành công. Dùng timeout, giới hạn retry có backoff, circuit breaker khi phù hợp và bảo vệ nguồn lực.
+The drawback of synchronous calls is that latency and availability of the business flow can depend on the called services. Avoid overly deep call chains, unbounded retries, and assuming the network always succeeds. Use timeouts, bounded retries with backoff, circuit breakers when appropriate, and resource protection.
 
-### 6.2. Giao tiếp qua sự kiện
+### 6.2. Event-Based Communication
 
-Sau khi đơn hàng được tạo, Order Service có thể phát sự kiện:
+After an order is created, Order Service can publish an event:
 
 ~~~json
 {
@@ -203,24 +203,24 @@ Sau khi đơn hàng được tạo, Order Service có thể phát sự kiện:
 }
 ~~~
 
-Inventory Service có thể nhận sự kiện để xử lý giữ hàng; một dịch vụ phân tích có thể tạo báo cáo mà không cần Order Service gọi trực tiếp. Người phát không cần biết mọi consumer, giúp tách nhịp thay đổi. Tuy nhiên, consumer cần chấp nhận **giao hàng lặp, trễ, đảo thứ tự** tùy cơ chế message broker và thiết kế hệ thống.
+Inventory Service can consume the event to handle reservation; an analytics service can build reports without Order Service calling it directly. The publisher does not need to know every consumer, decoupling cadences of change. However, consumers must handle **duplicate delivery, delays, and out-of-order events** depending on broker mechanics and system design.
 
-Các biện pháp thường dùng gồm khóa **eventId** để xử lý idempotent, outbox pattern để gắn sự kiện với thay đổi dữ liệu cục bộ, retry có giới hạn, dead-letter queue, theo dõi độ trễ và cơ chế đối soát. Không nên giả định “publish xong là toàn hệ thống đã cập nhật tức thì”.
+Common safeguards include an **`eventId`** key for idempotent handling, the outbox pattern to tie events to local data changes, bounded retries, dead-letter queues, lag monitoring, and reconciliation mechanisms. Never assume "once published, the entire system is updated instantaneously."
 
-### 6.3. Nhất quán dữ liệu qua các ranh giới
+### 6.3. Data Consistency Across Boundaries
 
-Giao dịch ACID cục bộ thường chỉ bảo vệ dữ liệu bên trong một dịch vụ. Một quy trình đi qua Order, Inventory và Payment có thể cần **nhất quán cuối cùng** (*eventual consistency*) và cơ chế xử lý bù (*compensation*). Cách thiết kế phổ biến là Saga; nó có thể được phối hợp bởi một orchestrator hoặc qua các sự kiện choreography, tùy mức phức tạp và khả năng theo dõi.
+Local ACID transactions usually protect only data inside a single service. A workflow spanning Order, Inventory, and Payment may need **eventual consistency** and **compensation** mechanisms. A common design is a Saga; it can be coordinated by an orchestrator or via choreographed events, depending on complexity and observability needs.
 
-Chẳng hạn, khi thanh toán thất bại sau khi giữ hàng, quy trình phải yêu cầu Inventory giải phóng phần giữ hàng. Lệnh giải phóng cần idempotent để retry không làm tăng tồn kho hai lần. Order Service hiển thị **PENDING_PAYMENT** trong lúc chờ thay vì cam kết ngay một trạng thái **CONFIRMED** chưa được xác minh.
+For instance, when payment fails after reserving stock, the workflow must ask Inventory to release the reservation. The release command must be idempotent so retries do not increment stock twice. Order Service displays **`PENDING_PAYMENT`** while waiting rather than prematurely committing an unverified **`CONFIRMED`** status.
 
-**Ranh giới dịch vụ làm lộ ra các vấn đề phân tán:** trễ mạng, thông điệp trùng, mất kết nối, thay đổi schema, trạng thái tạm thời không đồng bộ. Đây là chi phí cần chấp nhận và thiết kế nếu lựa chọn microservices.
+**Service boundaries expose distributed challenges:** network latency, duplicate messages, lost connections, schema evolution, and temporary state divergence. These are costs to accept and design for when choosing microservices.
 
-## 7. Minh họa xuyên suốt: xử lý đơn hàng
+## 7. End-to-End Illustration: Order Processing
 
-Giả sử khách hàng đặt hai sản phẩm và chọn thanh toán điện tử. Một thiết kế chia theo năng lực có thể như sau:
+Suppose a customer orders two items and chooses electronic payment. A capability-based design could look like this:
 
 ~~~text
-Khách hàng / Web App
+Customer / Web App
          |
       API / BFF
          |
@@ -234,99 +234,99 @@ Khách hàng / Web App
                             | Shipping DB
 ~~~
 
-Các mũi tên thể hiện tương tác qua hợp đồng công bố; thực tế có thể là API, message hoặc kết hợp. BFF/API Gateway là lớp truy cập phù hợp khi cần, không phải điều kiện bắt buộc cho microservices.
+Arrows indicate interactions through published contracts; in practice these can be APIs, messages, or a combination. A BFF/API Gateway is an optional access layer where appropriate, not a mandatory requirement for microservices.
 
-Một luồng minh họa:
+An illustrative flow:
 
-1. **Order Service** nhận yêu cầu và tạo đơn ở trạng thái **PENDING_STOCK** với mã đơn duy nhất.
-2. **Inventory Service** nhận yêu cầu giữ hàng, kiểm tra tồn khả dụng và ghi nhận reservation trong dữ liệu của nó. Kết quả có thể là **RESERVED**, **REJECTED** hoặc đang chờ xác nhận.
-3. Khi giữ hàng thành công, quy trình chuyển sang **PENDING_PAYMENT** và tạo yêu cầu thanh toán qua **Payment Service**.
-4. **Payment Service** làm việc với bên thanh toán và ghi lại trạng thái giao dịch. Sau khi nhận xác nhận có hiệu lực, nó trả kết quả hoặc phát sự kiện.
-5. **Order Service** xác nhận đơn (**CONFIRMED**) khi các điều kiện đã thỏa; **Shipping Service** tiếp nhận yêu cầu giao hàng theo hợp đồng riêng.
-6. Nếu thanh toán bị từ chối, quy trình chuyển trạng thái đơn phù hợp và gửi yêu cầu giải phóng reservation. Các bước lỗi phải có cơ chế thử lại, bù và đối soát.
+1. **Order Service** receives the request and creates the order in **`PENDING_STOCK`** with a unique order ID.
+2. **Inventory Service** receives the reservation request, checks available stock, and records a reservation in its data store. Outcomes can be **`RESERVED`**, **`REJECTED`**, or awaiting confirmation.
+3. Once reserved, the workflow moves to **`PENDING_PAYMENT`** and creates a payment request via **Payment Service**.
+4. **Payment Service** interacts with the payment provider and records transaction status. After receiving a valid confirmation, it returns the result or publishes an event.
+5. **Order Service** confirms the order (**`CONFIRMED`**) once conditions are met; **Shipping Service** accepts the delivery request under its own contract.
+6. If payment is declined, the workflow updates order status appropriately and requests releasing the reservation. Failure steps must support retries, compensation, and reconciliation.
 
-Điểm cần quan sát: Order Service không tự tính tồn kho; Payment Service không quyết định trạng thái giao hàng; Shipping Service không thay đổi bản ghi thanh toán. Mỗi dịch vụ giữ quyền sở hữu quy tắc và dữ liệu, trong khi toàn bộ quy trình hoàn thành bằng hợp đồng giữa các năng lực.
+Key observation: Order Service does not compute stock directly; Payment Service does not decide shipping status; Shipping Service does not alter payment records. Each service retains ownership of its rules and data, while the end-to-end process completes through inter-capability contracts.
 
-### 7.1. Một thay đổi được phát hành độc lập
+### 7.1. A Change Released Independently
 
-Nhóm Payment cần bổ sung phương thức thanh toán mới. Nếu thay đổi nằm sau hợp đồng hiện có và các consumer tương thích, nhóm Payment có thể triển khai phiên bản mới mà không bắt Order, Inventory và Shipping cùng phát hành. Họ vẫn phải kiểm thử hợp đồng, bảo đảm phương thức cũ hoạt động và quan sát lỗi tăng sau rollout.
+The Payment team needs to add a new payment method. If the change sits behind the existing contract and consumers remain compatible, the Payment team can deploy the new version without forcing Order, Inventory, and Shipping to release too. They still must run contract tests, verify old payment methods still work, and monitor error rates post-rollout.
 
-Ngược lại, nếu cả ba dịch vụ đều đọc trực tiếp cột **payment_method** trong bảng chung và giả định một tập giá trị cố định, việc thêm phương thức mới có thể đòi deploy đồng loạt. Đây là dấu hiệu phụ thuộc bị rò rỉ qua ranh giới dữ liệu, làm suy yếu tính tự chủ.
+Conversely, if all three services read a **`payment_method`** column directly in a shared table and assume a fixed set of values, adding a new method may force a synchronized deployment. That is a sign of coupling leaking across data boundaries, undermining autonomy.
 
-### 7.2. Một thay đổi đòi phối hợp nhưng không cần phát hành đồng thời
+### 7.2. A Change Requiring Coordination Without Simultaneous Deployment
 
-Doanh nghiệp muốn hỗ trợ **thanh toán từng phần**. Đây là thay đổi liên miền ảnh hưởng tới Order và Payment. Hai đội vẫn phải thống nhất khái niệm, trạng thái và hợp đồng, nhưng có thể triển khai theo từng bước: Payment bổ sung khả năng mới có tương thích, Order chuyển dần sang hợp đồng mới, rồi dọn hợp đồng cũ sau khi hoàn tất. **Phối hợp về nghiệp vụ không đồng nghĩa bắt buộc deploy cùng một thời điểm.**
+The business wants to support **partial payments**. This is a cross-domain change affecting both Order and Payment. Both teams must align on concepts, states, and contracts, yet they can roll out incrementally: Payment adds the new capability compatibly, Order migrates gradually to the new contract, and the old contract is retired afterward. **Business coordination does not mean simultaneous deployment is mandatory.**
 
-## 8. Những nguyên tắc vận hành giúp ba đặc trưng tồn tại lâu dài
+## 8. Operational Principles That Keep These Three Characteristics Sustainable
 
-### Hợp đồng và quản trị thay đổi
+### Contracts and Change Governance
 
-Công bố API/event schema rõ ràng, có kiểm thử tương thích giữa producer và consumer, có chính sách deprecation và thời gian chuyển đổi. Tránh dùng một model chia sẻ khắp hệ thống như giao diện ngầm giữa các dịch vụ. Khi cần thư viện chung, ưu tiên các tiện ích kỹ thuật ít thay đổi; mô hình nghiệp vụ thường nên thuộc về từng bounded context.
+Publish explicit API/event schemas, run producer-consumer compatibility tests, and maintain deprecation policies with transition windows. Avoid sharing a system-wide domain model as a hidden interface between services. When shared libraries are needed, stick to stable technical utilities; business models generally belong inside each bounded context.
 
-### Dữ liệu, bảo mật và quyền truy cập
+### Data, Security, and Access Control
 
-Chỉ chủ sở hữu được phép thay đổi dữ liệu nguồn sự thật của mình. Dịch vụ khác truy cập qua API, sự kiện hoặc bản chiếu được phép. Áp dụng xác thực, phân quyền theo vai trò dịch vụ, mã hóa, quản lý secret và nguyên tắc đặc quyền tối thiểu. Ranh giới dữ liệu đồng thời là ranh giới quyền hạn và trách nhiệm.
+Only the owner may mutate its source-of-truth data. Other services access it via APIs, events, or authorized projections. Apply authentication, service-role authorization, encryption, secret management, and least privilege. Data boundaries are simultaneously authority and accountability boundaries.
 
-### Tự động hóa phát hành và quan sát
+### Release Automation and Observability
 
-Mỗi dịch vụ nên có artifact phiên bản hóa, kiểm thử tự động, quy trình release riêng, health/readiness probe, dashboard, log và tracing có khả năng liên kết các bước trong một yêu cầu. Với thay đổi rủi ro cao, cân nhắc canary/rolling rollout, feature flag và phương án rollback hoặc roll-forward. Một pipeline “xanh” chưa đủ nếu không theo dõi hành vi sau phát hành.
+Each service should have versioned artifacts, automated tests, its own release workflow, health/readiness probes, dashboards, logs, and tracing able to correlate steps within a request. For high-risk changes, consider canary/rolling rollouts, feature flags, and rollback or roll-forward plans. A "green" pipeline is insufficient without observing post-release behavior.
 
-### Đội nền tảng và tiêu chuẩn chung
+### Platform Team and Shared Standards
 
-Tận dụng nền tảng chung để giảm chi phí nhận thức của từng nhóm: logging, observability, service discovery, configuration, CI/CD templates, secret management và policy bảo mật. Các tiêu chuẩn này phải đủ mạnh để hệ thống nhất quán mà không biến mọi thay đổi nhỏ thành yêu cầu xin phép tập trung.
+Leverage a shared platform to reduce cognitive load per team: logging, observability, service discovery, configuration, CI/CD templates, secret management, and security policies. These standards should be strong enough to keep the system coherent without turning every minor change into a central approval request.
 
-## 9. Đánh giá mức độ tự chủ bằng bằng chứng
+## 9. Evaluating Autonomy with Evidence
 
-Thay vì chỉ đếm số dịch vụ, hãy xem các câu hỏi có thể kiểm chứng:
+Instead of counting services, check verifiable questions:
 
-| Câu hỏi | Bằng chứng cần tìm |
+| Question | Evidence to Look For |
 | --- | --- |
-| Một sửa lỗi của Order có cần phát hành Payment không? | Lịch sử release, dependency và hợp đồng tương thích |
-| Ai quyết định sửa quy tắc giữ hàng? | Owner rõ ràng, tài liệu bất biến và quyền thay đổi |
-| Service nào là nguồn sự thật của trạng thái thanh toán? | Sơ đồ ownership dữ liệu, quyền DB và luồng đồng bộ |
-| Đổi schema có buộc dừng cả hệ thống? | Kế hoạch migration, kiểm thử hỗ trợ phiên bản cũ/mới |
-| Một dịch vụ lỗi có lan thành sự cố diện rộng? | Timeout/retry, dashboard dependency, kiến trúc chịu lỗi |
-| Khi sự cố xảy ra, ai nhận cảnh báo và xử lý? | SLO, on-call, runbook, trace và lịch sử incident |
+| Does an Order bug fix require releasing Payment? | Release history, dependencies, and compatibility contracts |
+| Who decides changes to stock reservation rules? | Clear owner, invariant documentation, and change authority |
+| Which service is the source of truth for payment status? | Data ownership diagram, DB permissions, and sync flows |
+| Does a schema change force system-wide downtime? | Migration plan, backward/forward version compatibility tests |
+| Does one failing service cascade into a broad outage? | Timeout/retry configs, dependency dashboards, fault-tolerant design |
+| When an incident occurs, who gets paged and resolves it? | SLOs, on-call rotation, runbooks, traces, and incident history |
 
-Các chỉ báo phụ trợ có thể gồm **deployment frequency**, **lead time for changes**, **change failure rate**, **time to restore service**, số lần cần phát hành đồng thời và tỉ lệ thay đổi phải phối hợp nhiều repository. Không dùng một chỉ số đơn lẻ để kết luận kiến trúc tốt hay xấu; cần đánh giá cùng bối cảnh đội ngũ và độ phức tạp nghiệp vụ.
+Supporting indicators include **deployment frequency**, **lead time for changes**, **change failure rate**, **time to restore service**, count of simultaneous releases needed, and percentage of changes requiring cross-repository coordination. Never judge architectural health from a single metric alone; evaluate alongside team context and business complexity.
 
-## 10. Hiểu lầm và phản ví dụ thường gặp
+## 10. Common Misconceptions and Counterexamples
 
-**“Mỗi microservice phải có một ngôn ngữ và database engine khác.”** Không đúng. Tự chủ là quyền thay đổi trong ranh giới phù hợp; thống nhất stack thường giúp giảm chi phí vận hành. Sự khác biệt công nghệ chỉ có ích khi có lý do đáng kể.
+**"Every microservice must use a different language and database engine."** Not true. Autonomy is the right to evolve within proper boundaries; standardizing stacks often lowers operational cost. Technological divergence is useful only when strongly justified.
 
-**“Có container riêng tức là triển khai độc lập.”** Container chỉ hỗ trợ đóng gói. Nếu tất cả container phải cùng đổi phiên bản API/schema, hệ thống vẫn cần release đồng bộ.
+**"Having a separate container means independent deployment."** Containers are merely a packaging mechanism. If all containers must still upgrade APIs/schemas together, the system still requires synchronized releases.
 
-**“Dịch vụ chỉ gọi qua API thì đã lỏng ghép.”** API có thể ghép chặt nếu hợp đồng quá chi tiết, phụ thuộc thứ tự gọi, buộc release đồng thời, hoặc chuỗi gọi đồng bộ dài. Chất lượng hợp đồng và hành vi khi lỗi quan trọng hơn giao thức.
+**"Services only call each other via APIs, so they are loosely coupled."** APIs can still be tightly coupled if contracts are overly granular, rely on strict call order, force simultaneous releases, or form long synchronous chains. Contract quality and failure behavior matter more than protocol.
 
-**“Tách database chắc chắn giải quyết mọi phụ thuộc.”** Cô lập DB chặn phụ thuộc truy cập trực tiếp, nhưng phụ thuộc vẫn có thể đi qua event schema không tương thích, shared library hoặc luồng nghiệp vụ quá chặt. Cần thiết kế nhất quán tổng thể.
+**"Separating databases solves all coupling."** Database isolation blocks direct table access, yet coupling can persist through incompatible event schemas, shared libraries, or overly rigid business flows. Holistic design is required.
 
-**“Đội sở hữu dịch vụ có thể bỏ qua tiêu chuẩn chung.”** Quyền sở hữu bao gồm trách nhiệm tuân thủ các hợp đồng và yêu cầu hệ thống: bảo mật, khả năng quan sát, quản trị lỗi và bảo vệ dữ liệu.
+**"Service-owning teams can ignore shared standards."** Ownership includes accountability for meeting system-wide contracts and requirements: security, observability, error governance, and data protection.
 
-**“Nhiều dịch vụ hơn luôn tốt hơn.”** Ranh giới chia quá nhỏ làm tăng chi phí phân tán, độ trễ và phối hợp. Nếu một tính năng thường buộc sửa đồng loạt nhiều dịch vụ, cần xem lại ranh giới; một modular monolith có thể là bước đi phù hợp hơn khi tổ chức và nền tảng chưa cần nhiều release độc lập.
+**"More services is always better."** Overly granular boundaries raise distribution, latency, and coordination costs. If a feature routinely requires editing many services at once, revisit the boundaries; a modular monolith may fit better when the organization and platform do not yet need many independent releases.
 
-## 11. Cách áp dụng khi thiết kế một hệ thống mới
+## 11. Applying This When Designing a New System
 
-Một trình tự suy nghĩ thực tế:
+A practical thinking sequence:
 
-1. Xác định **năng lực nghiệp vụ** từ quy trình, thuật ngữ và kết quả đầu ra; trao đổi với người hiểu nghiệp vụ.
-2. Nhóm các quy tắc và dữ liệu cần nhất quán cục bộ; phác thảo **bounded context** và người sở hữu từng phạm vi.
-3. Vẽ luồng giữa các context, chỉ ra thông tin trao đổi qua **API/event** và tình huống lỗi cần xử lý.
-4. Chọn ranh giới dịch vụ dựa trên **nhu cầu thay đổi, mức độc lập cần thiết và chi phí vận hành**; không bắt buộc triển khai mỗi context thành một process.
-5. Quy định rõ dữ liệu nguồn sự thật, hợp đồng có phiên bản, cách migration tương thích và quyền truy cập.
-6. Chuẩn bị pipeline, kiểm thử hợp đồng, đo lường, tracing và trách nhiệm trực vận hành trước khi tăng số dịch vụ.
-7. Kiểm chứng bằng một thay đổi thật: thử phát hành một dịch vụ độc lập trong khi consumer giữ phiên bản cũ và đánh giá tác động.
+1. Identify **business capabilities** from workflows, terminology, and outcomes; collaborate with domain experts.
+2. Group rules and data requiring local consistency; sketch **bounded contexts** and owners for each scope.
+3. Map flows between contexts, specifying data exchanged via **APIs/events** and failure scenarios to handle.
+4. Choose service boundaries based on **rates of change, needed independence, and operational cost**; do not force every context into a separate process.
+5. Clearly specify data sources of truth, versioned contracts, compatible migrations, and access permissions.
+6. Put pipelines, contract tests, metrics, tracing, and on-call ownership in place before growing the number of services.
+7. Validate with a real change: try releasing one service independently while consumers remain on older versions and assess the impact.
 
-### Bài tập tư duy
+### Thought Exercise
 
-Giả sử ứng dụng bán vé có **Booking**, **Payment** và **Seat Inventory**. Hiện tại, cả ba truy cập chung bảng **booking** và một lần thêm trạng thái **REFUNDED** phải triển khai cả ba ứng dụng cùng lúc.
+Suppose a ticketing application has **Booking**, **Payment**, and **Seat Inventory**. Currently, all three share a **`booking`** table, and adding a **`REFUNDED`** status forces deploying all three applications simultaneously.
 
-Hãy phác họa ranh giới sở hữu: ai nắm giữ ghế, ai quản lý booking, ai nắm giao dịch hoàn tiền; dữ liệu nào phải được di chuyển khỏi DB chung; hợp đồng API hoặc event nào thay thế truy cập bảng trực tiếp; làm sao thêm **REFUNDED** qua hai giai đoạn mà consumer cũ vẫn chạy. Cuối cùng, mô tả cách thử lại và xử lý bù nếu hoàn tiền thành công nhưng thông báo cập nhật booking bị trễ.
+Sketch ownership boundaries: who holds seat availability, who manages bookings, and who owns refund transactions; which data must move out of the shared DB; which API or event contracts replace direct table access; and how to add **`REFUNDED`** in two phases while older consumers keep running. Finally, describe how to retry and compensate if a refund succeeds while the booking-update notification is delayed.
 
-Mục tiêu của bài tập là thấy rằng **tự chủ phải được tạo ra từ ranh giới nghiệp vụ, dữ liệu và hợp đồng**, còn khả năng triển khai độc lập là bằng chứng vận hành của thiết kế đó.
+The goal of this exercise is to see that **autonomy must be engineered through business, data, and contract boundaries**, while independent deployability is the operational proof of that design.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- **Autonomy:** từng dịch vụ sở hữu quyết định, quy tắc và dữ liệu trong ranh giới của mình; phối hợp qua hợp đồng rõ.
-- **Independent deployment:** thay đổi tương thích có thể lên production theo nhịp riêng, với pipeline, migration và quan sát hỗ trợ.
-- **Business-capability ownership:** mỗi dịch vụ/đội ngũ gắn với một kết quả nghiệp vụ, có trách nhiệm xuyên suốt từ thay đổi tới vận hành.
-- **Đánh đổi:** tăng quyền thay đổi độc lập đồng thời làm phát sinh chi phí về mạng, dữ liệu phân tán, hợp đồng, giám sát và vận hành. Chỉ nên tách khi lợi ích tự chủ tương xứng với chi phí này.
+- **Autonomy:** each service owns decisions, rules, and data within its boundary and collaborates via explicit contracts.
+- **Independent deployment:** compatible changes can reach production at their own pace, supported by pipelines, migrations, and observability.
+- **Business-capability ownership:** each service/team maps to a business outcome with end-to-end responsibility from change through operations.
+- **Trade-offs:** increasing independent change capability simultaneously introduces costs in networking, distributed data, contracts, monitoring, and operations. Split only when the benefits of autonomy justify these costs.

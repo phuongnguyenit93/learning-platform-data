@@ -1,45 +1,45 @@
-# Đồng hồ, thứ tự sự kiện và quan hệ nhân quả trong hệ thống phân tán
+# Clocks, Event Ordering, and Causality in Distributed Systems
 
-## 1. Vì sao thời gian trở thành vấn đề trong Microservices?
+## 1. Why Does Time Become a Problem in Microservices?
 
-Trong một tiến trình đơn, chương trình thường có một luồng thực thi hoặc cơ chế đồng bộ cho biết thao tác nào đi trước thao tác nào. Trong Microservices, các dịch vụ chạy trên nhiều máy, có đồng hồ riêng, trao đổi thông điệp qua mạng và có thể xử lý song song. Không có một đồng hồ vật lý toàn cục mà mọi tiến trình đều đọc với độ chính xác tuyệt đối.
+In a single process, a program usually has a single execution flow or synchronization mechanism showing which operation precedes another. In microservices, services run across multiple machines, each with its own clock, exchanging messages over networks and processing concurrently. There is no single global physical clock that every process reads with absolute precision.
 
-Giả sử luồng đặt hàng gồm:
+Suppose an order workflow involves:
 
-1. **Order Service** tạo đơn hàng.
-2. **Payment Service** ghi nhận thanh toán sau khi nhận yêu cầu từ Order.
-3. **Inventory Service** giữ hàng, độc lập với việc xử lý thanh toán.
-4. **Shipping Service** chỉ được xuất hàng sau khi đã có cả xác nhận thanh toán và giữ hàng thành công.
+1. **Order Service** creates an order.
+2. **Payment Service** records payment after receiving a request from Order.
+3. **Inventory Service** reserves stock, independently of payment processing.
+4. **Shipping Service** may ship goods only after both payment confirmation and stock reservation have succeeded.
 
-Các câu hỏi cần giải đáp là: sự kiện nào xảy ra trước sự kiện nào, sự kiện nào có quan hệ nguyên nhân–kết quả, và sự kiện nào thực sự độc lập? Nếu Payment ghi thời gian 10:00:00.120 còn Order ghi 10:00:00.180, liệu Payment đã xảy ra trước Order? **Không thể kết luận như vậy chỉ từ hai timestamp**, vì đồng hồ của các máy có thể lệch nhau.
+The questions to answer are: which event happened before which, which events have a cause–effect relationship, and which events are truly independent? If Payment logs `10:00:00.120` while Order logs `10:00:00.180`, did Payment happen before Order? **You cannot conclude that from two timestamps alone**, because machine clocks can be skewed relative to one another.
 
-Bài này phân biệt ba khái niệm:
+This lesson distinguishes three concepts:
 
-- **Thời gian vật lý (physical time):** gần với thời gian ngoài đời thực, hữu ích cho lịch, báo cáo, SLA và thời hạn.
-- **Thứ tự (ordering):** quy tắc sắp xếp các sự kiện, có thể chỉ có trong từng tiến trình, từng aggregate hoặc trên toàn hệ thống.
-- **Quan hệ nhân quả (causality):** sự kiện nào có thể ảnh hưởng đến sự kiện nào thông qua trình tự xử lý và trao đổi thông điệp.
+- **Physical time:** closely tied to real-world wall time; useful for schedules, reporting, SLAs, and expiration windows.
+- **Ordering:** rules for sequencing events, scoped within a single process, a single aggregate, or system-wide.
+- **Causality:** which events can influence other events through execution order and message exchanges.
 
-Ba khái niệm có liên hệ nhưng không đồng nhất. Muốn thiết kế đúng phải chọn loại thông tin phù hợp với điều hệ thống cần bảo đảm.
+These three concepts are related but not identical. Correct design requires choosing the type of ordering information that matches the invariants the system must uphold.
 
-## 2. Đồng hồ vật lý: wall clock, monotonic clock và sai lệch giữa các nút
+## 2. Physical Clocks: Wall Clocks, Monotonic Clocks, and Inter-Node Skew
 
-### 2.1. Wall clock
+### 2.1. Wall Clock
 
-Wall clock biểu diễn một thời điểm trên lịch, thường lưu bằng timestamp UTC: ví dụ 2026-11-11T03:45:12.345Z. Trong Java, có thể dùng **Instant.now()** cho mục đích ghi thời gian tạo bản ghi, thời gian hiển thị, audit hoặc đối soát.
+A wall clock represents a calendar point in time, typically stored as a UTC timestamp: e.g., `2026-11-11T03:45:12.345Z`. In Java, **`Instant.now()`** can be used for recording creation times, display timestamps, auditing, or reconciliation.
 
-Nhưng wall clock trên hai máy có thể không trùng nhau:
+However, wall clocks on two machines need not agree:
 
-- **Clock offset/skew:** hai máy đang hiển thị thời gian khác nhau tại cùng một thời điểm thực.
-- **Clock drift:** tốc độ chạy của đồng hồ không hoàn toàn giống nhau; sai lệch có thể tăng dần.
-- **Điều chỉnh thời gian:** dịch vụ đồng bộ như NTP có thể điều chỉnh hoặc làm trôi tốc độ đồng hồ; cách hệ điều hành xử lý bước nhảy và leap second khác nhau.
-- **Độ chính xác và độ phân giải:** timestamp có thể bị làm tròn, nhiều thao tác cùng giá trị dù diễn ra khác lúc.
-- **Độ trễ mạng và xử lý:** thời điểm gửi, nhận, ghi vào database và hoàn tất giao dịch là những sự kiện khác nhau.
+- **Clock offset/skew:** two machines show different times at the exact same physical instant.
+- **Clock drift:** clocks run at slightly different rates; skew can grow over time.
+- **Time adjustments:** synchronization services like NTP may step or slew clock rates; OS handling of jumps and leap seconds varies.
+- **Precision and resolution:** timestamps may be rounded, giving distinct operations identical values.
+- **Network and processing delays:** send time, receive time, database write time, and transaction completion time are distinct events.
 
-NTP/PTP giúp giảm sai lệch; chúng **không biến các timestamp thành bằng chứng chắc chắn về thứ tự nhân quả** trong mọi tình huống. Hạ tầng có đồng hồ đồng bộ tốt vẫn cần mô hình phân tán xử lý timeout, message delay và lỗi từng phần.
+NTP/PTP reduce skew; they **do not turn timestamps into guaranteed proof of causal order** in every scenario. Infrastructure with well-synchronized clocks still needs distributed designs handling timeouts, delayed messages, and partial failures.
 
-### 2.2. Monotonic clock
+### 2.2. Monotonic Clock
 
-Monotonic clock dùng để đo **khoảng thời gian trong cùng một tiến trình hoặc miền đồng hồ**; nó được thiết kế để không đi ngược do việc chỉnh wall clock. Trong Java, dùng **System.nanoTime()** để tính thời gian đã trôi qua:
+A monotonic clock measures **elapsed durations within a single process or clock domain**; it is designed not to jump backward due to wall-clock adjustments. In Java, use **`System.nanoTime()`** to measure elapsed duration:
 
 ~~~java
 long started = System.nanoTime();
@@ -51,34 +51,34 @@ try {
 }
 ~~~
 
-Giá trị nanoTime không phải Unix timestamp. **Không gửi giá trị nanoTime của máy A sang máy B rồi so sánh trực tiếp**: hai máy không chia sẻ cùng một mốc đếm có ý nghĩa để so thứ tự hoặc độ trễ đầu cuối.
+`nanoTime` values are not Unix timestamps. **Never send machine A's `nanoTime` value to machine B and compare them directly**: the two machines share no meaningful origin for comparing order or end-to-end latency.
 
-Khi cần xác định thời hạn trong tiến trình, hãy tính deadline từ monotonic clock và cấu hình timeout rõ ràng. Khi cần lưu lịch biểu diễn cho người dùng, dùng Instant/UTC. Các yêu cầu độ chính xác rất cao cần hiểu đặc tính hệ điều hành, độ lệch đồng hồ và hệ thống đồng bộ thời gian thực tế.
+When tracking timeouts inside a process, calculate deadlines from a monotonic clock with explicit timeout limits. When persisting user-facing schedules, use `Instant`/UTC. Ultra-high-precision requirements demand understanding OS clock characteristics, clock skew bounds, and actual time-synchronization guarantees.
 
-### 2.3. Minh họa lỗi khi sắp xếp theo thời gian ghi nhận
+### 2.3. Illustration of Errors When Sorting by Recorded Time
 
-Giả sử đồng hồ Order đi nhanh 150 ms so với đồng hồ Payment:
+Suppose Order's clock runs 150 ms ahead of Payment's clock:
 
-| Sự kiện thực tế | Timestamp cục bộ được ghi |
+| Actual Event | Locally Recorded Timestamp |
 | --- | --- |
-| Order tạo đơn và gửi thông điệp | Order: 12:00:00.250 |
-| Payment nhận thông điệp và chấp nhận thanh toán sau đó | Payment: 12:00:00.180 |
+| Order creates order and sends message | Order: `12:00:00.250` |
+| Payment receives message and authorizes afterward | Payment: `12:00:00.180` |
 
-Nếu sắp xếp tăng dần theo timestamp, Payment xuất hiện trước Order, dù Payment chỉ có thể xảy ra sau khi nhận thông điệp của Order. Timestamp chỉ phản ánh quan sát tại từng máy; nó không diễn tả đầy đủ mối quan hệ nhân quả.
+Sorting ascending by timestamp places Payment before Order, even though Payment could only act after receiving Order's message. Timestamps only reflect local observations; they do not reliably capture causality.
 
-**Nguyên tắc:** lưu thời gian vật lý để quan sát và đối soát, nhưng dùng các cơ chế thứ tự và phiên bản nghiệp vụ khi tính đúng đắn phụ thuộc vào quan hệ trước–sau.
+**Principle:** store physical time for observability and auditing, but use ordering mechanisms and business versions when correctness depends on before–after relationships.
 
-## 3. Quan hệ “happens-before” của Lamport
+## 3. Lamport's "Happens-Before" Relation
 
-Ký hiệu **a → b** (“a happens-before b”) nghĩa là sự kiện a có quan hệ nhân quả đi trước b. Quan hệ này được xác định từ ba quy tắc:
+The notation **`a → b`** ("a happens-before b") means event `a` causally precedes `b`. It is defined by three rules:
 
-1. **Thứ tự trong cùng một tiến trình:** nếu a diễn ra trước b theo thứ tự thực thi của một tiến trình, thì a → b.
-2. **Gửi và nhận thông điệp:** nếu a là hành động gửi một thông điệp, b là hành động nhận chính thông điệp đó, thì a → b.
-3. **Tính bắc cầu:** nếu a → b và b → c thì a → c.
+1. **Same-process order:** if `a` occurs before `b` in the execution order of a single process, then `a → b`.
+2. **Send and receive:** if `a` is the sending of a message and `b` is the receipt of that exact message, then `a → b`.
+3. **Transitivity:** if `a → b` and `b → c`, then `a → c`.
 
-Nếu cả a → b lẫn b → a đều không có, gọi a và b là **đồng thời về mặt nhân quả (concurrent)**, ký hiệu a ∥ b. “Concurrent” không có nghĩa hai sự kiện xảy ra đúng cùng một phần nghìn giây; nó có nghĩa mô hình không xác lập đường ảnh hưởng nhân quả giữa chúng.
+If neither `a → b` nor `b → a` holds, `a` and `b` are **causally concurrent**, denoted `a ∥ b`. "Concurrent" does not mean two events occurred in the exact same millisecond; it means the model establishes no causal path of influence between them.
 
-### 3.1. Ví dụ ba dịch vụ
+### 3.1. Three-Service Example
 
 ~~~text
 Order Service           Payment Service         Inventory Service
@@ -92,45 +92,45 @@ Order Service           Payment Service         Inventory Service
      |                         |                         |
 ~~~
 
-Có thể khẳng định a → b → c khi a là sự kiện tạo và gửi OrderCreated, b nhận thông điệp, c thực hiện theo kết quả nhận. Việc giữ hàng d là một nhánh khác được kích hoạt sau a. **Không thể mặc định c → d hoặc d → c** nếu không có thông điệp hoặc phụ thuộc nào nối hai nhánh.
+We can assert `a → b → c` because `a` creates and sends `OrderCreated`, `b` receives it, and `c` executes upon receipt. Stock reservation `d` is a separate branch triggered after `a`. **You cannot assume `c → d` or `d → c`** without a message or dependency linking those two branches.
 
-Bởi vậy Shipping không được kiểm tra “timestamp thanh toán lớn hơn timestamp giữ hàng” để quyết định điều kiện xuất hàng. Shipping cần biết **cả hai điều kiện nghiệp vụ đã hoàn tất**, bất kể chúng đến theo thứ tự nào.
+Thus, Shipping must not check "payment timestamp > reservation timestamp" to decide eligibility to ship. Shipping must know **both business preconditions have completed**, regardless of arrival order.
 
-### 3.2. Thứ tự một phần và thứ tự toàn phần
+### 3.2. Partial Order vs. Total Order
 
-Happens-before tạo thành **thứ tự một phần (partial order)**: nó chỉ so sánh được những sự kiện có đường nhân quả. Một hệ thống có thể tạo **thứ tự toàn phần (total order)** bằng cách thêm quy tắc giải hòa để mọi cặp sự kiện đều so sánh được; ví dụ dùng số thứ tự kèm ID nút.
+Happens-before forms a **partial order**: it compares only events linked by causal paths. A system can build a **total order** by adding tie-breaking rules so every pair of events is comparable, such as sequence numbers paired with node IDs.
 
-Điểm cần nhớ: **một thứ tự toàn phần được tạo ra không đồng nghĩa mọi cặp sự kiện đều có quan hệ nhân quả**. Việc gán sự kiện độc lập A đứng trước B là một quyết định sắp xếp, không chứng minh A gây ra B.
+Point to remember: **constructing a total order does not mean every pair of events has a causal relationship**. Placing independent event A ahead of B is an ordering choice, not proof that A caused B.
 
-## 4. Lamport logical clock
+## 4. Lamport Logical Clocks
 
-Lamport clock là một bộ đếm logic giúp duy trì tính chất: **nếu a → b thì L(a) < L(b)**, trong đó L là timestamp logic của sự kiện.
+A Lamport clock is a logical counter maintaining the property: **if `a → b`, then `L(a) < L(b)`**, where `L` is the event's logical timestamp.
 
-Mỗi tiến trình i duy trì một số nguyên Li:
+Each process `i` maintains an integer `Li`:
 
-1. Trước một sự kiện cục bộ hoặc khi gửi thông điệp, tăng Li lên 1 và gắn giá trị mới cho sự kiện.
-2. Khi gửi thông điệp, đính kèm Li.
-3. Khi nhận thông điệp mang giá trị T, cập nhật Li = max(Li, T) + 1; sự kiện nhận mang giá trị vừa cập nhật.
+1. Before a local event or sending a message, increment `Li` by 1 and assign the new value to the event.
+2. When sending a message, attach `Li`.
+3. Upon receiving a message carrying value `T`, update `Li = max(Li, T) + 1`; the receive event takes the updated value.
 
-### 4.1. Ví dụ tính từng bước
+### 4.1. Step-by-Step Calculation Example
 
-Giả sử Order và Payment bắt đầu với đồng hồ logic 0.
+Suppose Order and Payment start with logical clock 0.
 
-| Bước | Tiến trình | Hành động | Lamport clock |
+| Step | Process | Action | Lamport Clock |
 | --- | --- | --- | --- |
-| 1 | Order | Tạo đơn (sự kiện nội bộ) | 1 |
-| 2 | Order | Gửi OrderCreated | 2, mang theo T=2 |
-| 3 | Payment | Nhận OrderCreated | max(0, 2)+1 = 3 |
-| 4 | Payment | Chấp nhận thanh toán | 4 |
-| 5 | Inventory | Xử lý một tác vụ độc lập, bắt đầu từ 0 | 1 |
+| 1 | Order | Create order (local event) | 1 |
+| 2 | Order | Send `OrderCreated` | 2, carries `T=2` |
+| 3 | Payment | Receive `OrderCreated` | `max(0, 2)+1 = 3` |
+| 4 | Payment | Authorize payment | 4 |
+| 5 | Inventory | Process an independent task, starting from 0 | 1 |
 
-Order gửi thông điệp tại L=2 và Payment nhận tại L=3, nên hai sự kiện được đánh số đúng theo quan hệ gửi–nhận. Inventory có L=1 không có nghĩa sự kiện của Inventory đã xảy ra trước sự kiện Payment trong thời gian thực.
+Order sends at `L=2` and Payment receives at `L=3`, numbering the events consistently with send–receive causality. Inventory having `L=1` does not mean Inventory's event occurred before Payment's event in real physical time.
 
-**Giới hạn:** chiều ngược lại không đúng: L(a) < L(b) **không đủ để kết luận a → b**. Một sự kiện ở tiến trình độc lập có thể có số nhỏ hơn nhưng không có quan hệ nhân quả.
+**Limitation:** the converse does not hold: `L(a) < L(b)` **is insufficient to conclude `a → b`**. An event in an independent process can have a smaller logical number without any causal link.
 
-Có thể tạo một thứ tự toàn phần ổn định bằng cặp **(Lamport timestamp, node ID)** và quy tắc so sánh từ trái sang phải. Đây vẫn chỉ là thứ tự được chọn khi cần phân xử, không phải phép đo thời gian thực.
+A deterministic total order can be formed using **`(Lamport timestamp, node ID)`** compared lexicographically. This remains an arbitration order when needed, not a measurement of real time.
 
-### 4.2. Ví dụ triển khai tối thiểu bằng Java
+### 4.2. Minimal Java Implementation Example
 
 ~~~java
 import java.util.concurrent.atomic.AtomicLong;
@@ -138,12 +138,12 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class LamportClock {
     private final AtomicLong value = new AtomicLong(0);
 
-    // Gọi cho sự kiện nội bộ hoặc ngay trước khi gửi thông điệp.
+    // Call for local events or immediately before sending a message.
     public long tick() {
         return value.incrementAndGet();
     }
 
-    // Gọi khi nhận thông điệp có Lamport timestamp từ nút khác.
+    // Call when receiving a message with a Lamport timestamp from another node.
     public long onReceive(long remoteTimestamp) {
         return value.updateAndGet(
             current -> Math.max(current, remoteTimestamp) + 1
@@ -156,7 +156,7 @@ public final class LamportClock {
 }
 ~~~
 
-Ví dụ sử dụng:
+Usage example:
 
 ~~~java
 LamportClock orderClock = new LamportClock();
@@ -168,85 +168,85 @@ long receivedTimestamp =
 long authorizedTimestamp = paymentClock.tick();    // 3
 ~~~
 
-Trong thực tế, gắn timestamp logic vào metadata của message và duy trì state đúng theo vòng đời của producer/consumer; khởi động lại tiến trình cần chiến lược giữ trạng thái hoặc đổi định danh epoch. Bộ đếm Java ở trên chỉ minh họa thuật toán cục bộ, chưa xử lý lưu bền, tràn số hay các đặc tính lỗi của hệ thống sản xuất.
+In practice, attach logical timestamps to message metadata and manage state properly across producer/consumer lifecycles; process restarts require durable persistence or epoch identifiers. The Java counter above illustrates only the local algorithm, without persistence, overflow handling, or production failure handling.
 
-## 5. Vector clock: nhận biết quan hệ nhân quả và sự kiện đồng thời
+## 5. Vector Clocks: Detecting Causality and Concurrency
 
-Lamport clock bảo đảm chiều a → b kéo theo timestamp tăng, nhưng không quyết định được hai sự kiện có concurrent hay không. **Vector clock** dùng một vector bộ đếm, mỗi thành phần gắn với một tiến trình hoặc tác nhân tham gia.
+Lamport clocks ensure `a → b` implies increasing timestamps, yet cannot tell whether two events are concurrent. A **Vector clock** uses a vector of counters, one component per participating process or actor.
 
-Với hai tiến trình A và B, vector có dạng [vA, vB]:
+With two processes A and B, the vector has form `[vA, vB]`:
 
-- Bắt đầu tại [0, 0].
-- Mỗi sự kiện cục bộ tại A tăng thành phần A; tại B tăng thành phần B.
-- Khi gửi, mang theo vector hiện tại.
-- Khi nhận, lấy **max theo từng thành phần** giữa vector cục bộ và vector nhận, rồi tăng thành phần của tiến trình nhận.
+- Start at `[0, 0]`.
+- Each local event at A increments component A; at B increments component B.
+- On send, attach the current vector.
+- On receive, take the **component-wise max** of the local and received vectors, then increment the receiving process's component.
 
-### 5.1. So sánh hai vector
+### 5.1. Comparing Two Vectors
 
-Với hai vector X và Y có cùng tập thành phần:
+Given two vectors `X` and `Y` over the same components:
 
-- **X < Y** khi với mọi i, X[i] ≤ Y[i] và tồn tại ít nhất một i có X[i] < Y[i]. Trong mô hình vector clock chuẩn, sự kiện X có quan hệ nhân quả trước sự kiện Y.
-- **X = Y** khi từng thành phần bằng nhau.
-- **X và Y concurrent** nếu có thành phần X lớn hơn Y và có thành phần khác X nhỏ hơn Y; không vector nào nhỏ hơn vector kia theo thứ tự thành phần.
+- **`X < Y`** when for all `i`, `X[i] <= Y[i]` and there exists at least one `i` with `X[i] < Y[i]`. In the standard vector clock model, event X causally precedes event Y.
+- **`X = Y`** when every component matches.
+- **`X` and `Y` are concurrent** if some component of X is greater than Y and another component of X is less than Y; neither vector is component-wise smaller than the other.
 
-Ví dụ:
+Example:
 
-| Sự kiện | Vector clock | Kết luận |
+| Event | Vector Clock | Conclusion |
 | --- | --- | --- |
-| A chỉnh sửa hồ sơ độc lập | [1, 0] | — |
-| B chỉnh sửa hồ sơ độc lập | [0, 1] | [1,0] và [0,1] concurrent |
-| B nhận bản cập nhật A rồi xử lý tiếp | [1, 2] | [1,0] < [1,2] và [0,1] < [1,2] |
+| A edits profile independently | `[1, 0]` | — |
+| B edits profile independently | `[0, 1]` | `[1,0]` and `[0,1]` are concurrent |
+| B receives A's update then processes further | `[1, 2]` | `[1,0] < [1,2]` and `[0,1] < [1,2]` |
 
-Khi A và B chỉnh cùng một đối tượng trong lúc mất kết nối, hai bản cập nhật concurrent có thể cần **phát hiện xung đột và hòa giải**, thay vì chọn bản có timestamp vật lý mới nhất rồi âm thầm mất dữ liệu.
+When A and B edit the same object while disconnected, concurrent updates may require **conflict detection and reconciliation**, rather than picking the newest wall-clock timestamp and silently losing data.
 
-### 5.2. Chi phí của vector clock
+### 5.2. Cost of Vector Clocks
 
-Vector clock cần metadata tăng theo số tác nhân; quản lý thành viên tham gia, restart, xoá thành phần và quy mô lớn phức tạp. Hệ thống thực tế có thể dùng version vector, dotted version vector hoặc cơ chế chuyên biệt khác. Không nhất thiết áp dụng vector clock cho mọi API; nhiều luồng nghiệp vụ chỉ cần version tăng dần theo aggregate hoặc một hàng đợi có thứ tự trong phạm vi khóa.
+Vector clocks carry metadata growing with the number of actors; managing membership changes, restarts, deletions, and large scale adds complexity. Real systems often use version vectors, dotted version vectors, or specialized mechanisms. You do not need vector clocks on every API; many business flows need only monotonically increasing per-aggregate versions or single-key ordered queues.
 
-## 6. Hybrid Logical Clock (HLC) và ranh giới sử dụng
+## 6. Hybrid Logical Clocks (HLC) and Usage Boundaries
 
-**Hybrid Logical Clock** kết hợp giá trị thời gian vật lý với thành phần logic để cung cấp timestamp gần với wall clock, đồng thời giữ một số bảo đảm về thứ tự nhân quả khi các nút trao đổi metadata đúng giao thức.
+A **Hybrid Logical Clock** combines a physical time component with a logical component to provide timestamps close to wall clock while preserving causal ordering properties when nodes exchange metadata per protocol.
 
-HLC thường được biểu diễn bằng cặp như **(physical, logical)**. Khi đồng hồ vật lý không tiến đủ nhanh để phân biệt sự kiện hoặc khi nhận timestamp lớn hơn từ nút khác, thành phần logic giúp giữ thứ tự. Điều này hữu ích trong một số cơ sở dữ liệu phân tán và quy trình quản lý phiên bản.
+HLCs are often represented as pairs like **`(physical, logical)`**. When the physical clock does not advance fast enough to distinguish events or when a higher remote timestamp arrives, the logical component preserves ordering. This is useful in certain distributed databases and versioning pipelines.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Lamport clock:** đơn giản, bảo đảm thứ tự tăng theo happens-before, không phản ánh giờ thực.
-- **Vector clock:** có thể phân biệt nhân quả với đồng thời trong mô hình tác nhân đã định nghĩa; metadata lớn hơn.
-- **HLC:** gần với thời gian vật lý và duy trì ràng buộc nhân quả nhất định; **không mặc nhiên thay thế vector clock** để kết luận hai cập nhật có concurrent.
-- **Timestamp UTC:** phù hợp cho lịch, audit và hiển thị; tự nó không tạo bảo đảm thứ tự nhân quả.
+- **Lamport clock:** simple, guarantees monotonic increase along happens-before, does not reflect wall time.
+- **Vector clock:** distinguishes causality from concurrency within its modeled actor set; larger metadata.
+- **HLC:** stays close to physical time while maintaining causal constraints; **does not automatically replace vector clocks** for concluding whether two updates are concurrent.
+- **UTC timestamp:** suitable for schedules, audits, and display; provides no causal-ordering guarantee by itself.
 
-Chọn cơ chế theo invariant cần giữ, thay vì đưa mọi loại timestamp vào một trường rồi cho rằng chúng có cùng ý nghĩa.
+Choose mechanisms by the invariants to preserve, rather than dumping all timestamps into one field and assuming identical semantics.
 
-## 7. Các cấp độ thứ tự trong Microservices
+## 7. Ordering Scopes in Microservices
 
-| Phạm vi cần thứ tự | Có thể đạt bằng | Giới hạn quan trọng |
+| Required Ordering Scope | Achievable Via | Key Limitations |
 | --- | --- | --- |
-| Trong một luồng hoặc một transaction cục bộ | Thứ tự chương trình, lock, giao dịch DB | Không tự lan qua các tiến trình khác. |
-| Trong một aggregate (ví dụ cùng orderId) | Version tăng dần, optimistic concurrency, single writer hoặc partition theo khóa | Chỉ bảo đảm cho aggregate/khóa được định nghĩa. |
-| Trong một partition của message log | Offset và thứ tự log của partition | Không bảo đảm thứ tự chung giữa nhiều partition; xử lý song song cần giữ đúng thứ tự cần thiết. |
-| Thứ tự nhân quả giữa các dịch vụ | Quan hệ thông điệp, metadata logic/causal dependency | Chỉ so sánh những sự kiện có quan hệ nhân quả; các sự kiện độc lập có thể concurrent. |
-| Một thứ tự toàn phần trên phạm vi xác định | Sequencer/leader, replicated log hay giao thức đồng thuận | Thêm phối hợp, chi phí và giới hạn thông lượng/độ trễ; phải nêu rõ phạm vi và mô hình lỗi. |
+| Within one thread or local transaction | Program order, locks, DB transactions | Does not automatically extend to other processes. |
+| Within one aggregate (e.g., same `orderId`) | Monotonic version, optimistic concurrency, single writer, or key partitioning | Guarantees apply only to the defined aggregate/key. |
+| Within one message log partition | Partition offsets and log order | Does not guarantee cross-partition global order; parallel consumers must preserve needed ordering. |
+| Causal order across services | Message links, logical/causal metadata | Compares only causally related events; independent events remain concurrent. |
+| Total order over a defined scope | Sequencer/leader, replicated log, or consensus protocol | Adds coordination, cost, and throughput/latency limits; scope and fault model must be specified. |
 
-**“Message broker bảo đảm ordering” là phát biểu thiếu phạm vi.** Ví dụ với Apache Kafka, thứ tự offset được duy trì **trong từng partition**, không phải toàn topic khi có nhiều partition. Producer, consumer và quy trình retry cần được cấu hình và thiết kế để duy trì thứ tự xử lý nghiệp vụ cần thiết; một consumer xử lý đa luồng hoặc gửi lại vào luồng khác có thể làm kết quả xử lý lệch thứ tự nhận.
+**"The message broker guarantees ordering" is an underspecified claim.** For example, in Apache Kafka, offset order is maintained **per partition**, not across an entire multi-partition topic. Producers, consumers, and retry pipelines must be configured and designed to preserve required business order; multithreaded consumers or side-channel retries can process messages out of receipt order.
 
-Không có một “total order tự nhiên” cho tất cả sự kiện trên mọi máy. Nếu thực sự cần thứ tự toàn phần để xử lý một tài nguyên chung, phải chỉ rõ cơ chế xác lập thứ tự, thời điểm commit và cách xử lý failover. Đôi khi chỉ cần thứ tự **theo từng đơn hàng**, giúp hệ thống phân tán tải tốt hơn.
+There is no "natural total order" across all events on all machines. If total order is truly required for a shared resource, specify the ordering mechanism, commit point, and failover handling. Often, ordering **per order ID** suffices and scales far better.
 
-## 8. Thứ tự đến, thứ tự xử lý và thứ tự nghiệp vụ không giống nhau
+## 8. Arrival Order, Processing Order, and Business Order Are Not the Same
 
-Một event có thể trải qua các mốc:
+An event may pass through several milestones:
 
-1. Nghiệp vụ phát sinh tại producer.
-2. Dữ liệu được commit vào database.
-3. Event được đưa vào outbox hoặc broker.
-4. Broker xác nhận đã lưu event.
-5. Consumer nhận event.
-6. Consumer hoàn thành xử lý và commit trạng thái.
-7. Consumer xác nhận đã xử lý.
+1. Business action occurs at producer.
+2. Data commits to the database.
+3. Event is written to outbox or broker.
+4. Broker acknowledges persistence.
+5. Consumer receives event.
+6. Consumer finishes processing and commits state.
+7. Consumer acknowledges completion.
 
-Các mốc này có timestamp khác nhau. Một consumer nhanh có thể hoàn thành trước consumer nhận event sớm hơn. Khi network retry, event gửi trước cũng có thể đến sau. Cần ghi rõ trường timestamp đại diện cho mốc nào, ví dụ **occurredAt**, **publishedAt**, **ingestedAt**, **processedAt**, không dùng chung một trường mơ hồ.
+Each milestone has a different timestamp. A fast consumer can finish ahead of a consumer that received an earlier event. Network retries can also cause an earlier-sent event to arrive later. Name timestamp fields explicitly—such as **`occurredAt`**, **`publishedAt`**, **`ingestedAt`**, **`processedAt`**—instead of one ambiguous timestamp field.
 
-Ví dụ một luồng cập nhật trạng thái:
+Example state update stream:
 
 ~~~text
 OrderCreated (version 1)
@@ -254,13 +254,13 @@ OrderPaid    (version 2)
 OrderShipped (version 3)
 ~~~
 
-Nếu consumer nhận version 3 trước version 2, không được suy ra đơn đã thanh toán chỉ vì 3 có timestamp lớn. Có thể dùng state machine cùng version và cơ chế phát hiện thiếu sự kiện: chỉ áp dụng version kế tiếp, chờ sự kiện thiếu, đọc lại snapshot đáng tin cậy hoặc yêu cầu tái đồng bộ.
+If a consumer receives version 3 before version 2, do not assume the order was paid merely because version 3 has a larger timestamp. Use a state machine with versions and gap detection: apply only the next expected version, wait for missing versions, fetch a trusted snapshot, or request resynchronization.
 
-Tùy nghiệp vụ, consumer có thể xử lý event cũ bằng cách bỏ qua nếu state đã mới hơn, nhưng phải chứng minh hành vi là an toàn. Chẳng hạn cập nhật một giá trị cộng dồn không thể đơn giản “bỏ event cũ” nếu mỗi event mang một delta cần áp dụng chính xác một lần.
+Depending on domain rules, a consumer might ignore older events when state is already newer, but you must prove that behavior is safe. For instance, accumulating balance deltas cannot simply "ignore old events" if each event carries a delta that must be applied once.
 
-## 9. Thiết kế event metadata để tái dựng quan hệ
+## 9. Designing Event Metadata to Reconstruct Relationships
 
-Một schema event tối thiểu hữu ích có thể chứa:
+A minimal useful event schema might include:
 
 ~~~json
 {
@@ -280,23 +280,23 @@ Một schema event tối thiểu hữu ích có thể chứa:
 }
 ~~~
 
-Ý nghĩa chính:
+Key meanings:
 
-- **eventId:** định danh ổn định để phát hiện giao hàng lặp.
-- **aggregateId:** khóa nghiệp vụ cho ordering/routing theo từng đối tượng.
-- **aggregateVersion:** thứ tự thay đổi được nguồn sở hữu cấp cho cùng aggregate; cần quản lý tăng số một cách nguyên tử.
-- **occurredAt:** thời gian vật lý để quan sát; không dùng một mình để áp các quy tắc nhân quả.
-- **correlationId:** nối các hoạt động cùng một yêu cầu hoặc workflow cho tracing.
-- **causationId:** chỉ sự kiện/yêu cầu trực tiếp kích hoạt event hiện tại; giúp tái dựng đồ thị nhân quả ở mức ứng dụng.
-- **producer:** nguồn phát sinh và phạm vi chịu trách nhiệm.
+- **`eventId`:** stable identifier for duplicate-delivery detection.
+- **`aggregateId`:** business key for per-entity ordering/routing.
+- **`aggregateVersion`:** change sequence issued atomically by the owning source for that aggregate.
+- **`occurredAt`:** physical time for observability; never used alone to enforce causal rules.
+- **`correlationId`:** ties together operations across a request or workflow for tracing.
+- **`causationId`:** points to the direct event/command that triggered this event; aids application-level causal graph reconstruction.
+- **`producer`:** origin service and accountability boundary.
 
-Không nhất thiết mọi event đều cần mọi trường. Không cho rằng correlationId tự bảo đảm thứ tự: nhiều event cùng correlationId vẫn có thể chạy song song. CausationId giúp truy vết khi producer thiết lập đúng, nhưng không thay thế transaction, version hay các quy tắc kiểm soát trạng thái.
+Not every event needs every field. Never assume `correlationId` guarantees order: multiple events sharing a `correlationId` can execute concurrently. `causationId` aids tracing when set accurately by producers, yet cannot replace transactions, versions, or state transition guards.
 
-## 10. Những mẫu thiết kế xử lý đúng sự kiện ngoài thứ tự
+## 10. Design Patterns for Correctly Handling Out-of-Order Events
 
-### 10.1. Optimistic concurrency và version theo aggregate
+### 10.1. Optimistic Concurrency and Per-Aggregate Versioning
 
-Với trạng thái Order, cơ sở dữ liệu có thể kiểm tra version cũ trước khi cập nhật:
+For Order state, the database can verify the expected prior version before updating:
 
 ~~~sql
 UPDATE orders
@@ -307,55 +307,55 @@ WHERE id = :orderId
   AND status = 'AWAITING_PAYMENT';
 ~~~
 
-Nếu số hàng bị cập nhật bằng 0, phải đọc trạng thái hiện tại và quyết định đó là xung đột, event lặp, trạng thái không hợp lệ hay cần retry. Đừng tăng version mù hoặc ghi đè theo timestamp từ dịch vụ khác.
+If zero rows are affected, read current state and decide whether it is a conflict, duplicate event, invalid state, or retryable race. Never blindly bump versions or overwrite based on timestamps from another service.
 
-Bộ đếm version theo aggregate thường đủ cho nhiều use case có **một nguồn sở hữu trạng thái**. Nếu có nhiều writer độc lập chấp nhận ghi đồng thời, cần cơ chế giải quyết tranh chấp rõ hơn.
+A per-aggregate version counter suffices for many use cases with **one state-owning authority**. Where multiple independent writers accept concurrent writes, stronger conflict resolution is required.
 
-### 10.2. Transactional outbox để gắn dữ liệu và event
+### 10.2. Transactional Outbox to Bind Data and Events
 
-Nếu cập nhật đơn hàng thành công nhưng service chết trước khi publish event, các hệ thống khác không biết trạng thái mới. Mẫu **transactional outbox** ghi thay đổi nghiệp vụ và bản ghi event trong **cùng transaction cục bộ**. Sau đó worker/CDC đưa event ra broker.
+If an order update succeeds but the service crashes before publishing the event, other systems remain unaware of the change. The **transactional outbox** pattern writes business changes and the event record in **the same local transaction**. A worker or CDC pipeline then forwards the event to the broker.
 
-Outbox xử lý khoảng hở giữa commit và publish, nhưng **không tự bảo đảm chỉ giao một lần**; khi retry vẫn có thể phát event lặp. Consumer cần idempotency hoặc deduplication, và publisher cần giữ thứ tự thích hợp cho aggregate khi có nhiều worker. Nếu dùng CDC, hiểu rõ thứ tự commit có thể được bảo toàn trong log nguồn ở phạm vi nào và việc phân phối sang broker thay đổi ra sao.
+Outbox closes the gap between commit and publish, yet **does not guarantee single delivery**; retries can emit duplicate events. Consumers still need idempotency or deduplication, and publishers must preserve per-aggregate order when running multiple workers. When using CDC, verify how commit order is preserved in the source log and how broker partitioning affects distribution.
 
-### 10.3. Idempotent consumer và deduplication
+### 10.3. Idempotent Consumers and Deduplication
 
-Khi nhận lại eventId đã xử lý, consumer phải không tạo thêm tác động không mong muốn. Một phương án là lưu eventId đã xử lý trong bảng dedup cùng transaction với cập nhật nghiệp vụ. Một phương án khác là thiết kế thao tác đặt trạng thái có điều kiện thay vì cộng/trừ không kiểm soát.
+Upon seeing an already-processed `eventId`, a consumer must avoid repeating unintended effects. One approach stores processed `eventId`s in a dedup table inside the same transaction as business updates. Another designs conditional state transitions rather than unguarded increments/decrements.
 
-Không nhầm **idempotent** với **có thứ tự**. Hai bản sao của cùng event có thể được xử lý an toàn nhờ dedup, nhưng hai event hợp lệ về cùng aggregate vẫn có thể cần version để phân định thứ tự.
+Do not confuse **idempotent** with **ordered**. Two copies of the same event are safely absorbed by deduplication, while two distinct valid events for the same aggregate still require versions to determine order.
 
-### 10.4. Giữ, xử lý lại hoặc tái đồng bộ khi thiếu tiền đề
+### 10.4. Hold, Retry, or Resync When Prerequisites Are Missing
 
-Nếu Shipping nhận OrderShipped trước OrderPaid (do đường truyền, retry hoặc sai logic upstream), các lựa chọn gồm:
+If Shipping receives `OrderShipped` before `OrderPaid` (due to network routing, retries, or upstream bugs), options include:
 
-- Giữ event chờ tiền đề kèm timeout và giới hạn bộ đệm.
-- Đọc trạng thái chuẩn từ service chủ sở hữu.
-- Từ chối chuyển trạng thái và đưa vào retry/DLQ có kiểm soát.
-- Đưa workflow về trạng thái cần hòa giải nếu đã có side effect không thể đảo.
+- Buffer the event awaiting prerequisites with bounded buffer limits and timeouts.
+- Fetch authoritative state directly from the owning service.
+- Reject the transition and route to controlled retry/DLQ.
+- Transition the workflow to a reconciliation state if irreversible side effects already occurred.
 
-Việc chờ vô hạn khiến hệ thống nghẽn; cần có cảnh báo khi thiếu event, cấu hình replay và quy trình xử lý thủ công cho ngoại lệ. Không dùng sleep cố định để “đợi event tới đúng thứ tự”.
+Waiting indefinitely clogs the system; add alerts for missing events, replay tooling, and manual exception handling. Never use fixed `sleep` delays to "wait for events to arrive in order".
 
-### 10.5. Saga và quan hệ nhân quả nghiệp vụ
+### 10.5. Sagas and Business Causality
 
-Saga điều phối các bước giao dịch xuyên dịch vụ và hành động bù trừ khi lỗi. Saga giúp thể hiện **thứ tự phụ thuộc** (chẳng hạn PaymentAuthorized mới được ConfirmOrder), nhưng không tự biến toàn bộ hệ thống thành một transaction ACID. Một bước bù trừ không nhất thiết xóa hoàn toàn tác động đã quan sát bên ngoài.
+Sagas coordinate cross-service transaction steps and compensating actions on failure. Sagas express **dependency order** (e.g., `PaymentAuthorized` precedes `ConfirmOrder`), yet do not turn the whole system into an ACID transaction. Compensations cannot always erase externally observed effects.
 
-Cần phân biệt điều kiện “Payment và Inventory đều xong” với yêu cầu “Payment phải diễn ra trước Inventory”. Hai bước đầu có thể concurrent; chỉ bước Shipping phụ thuộc cả hai kết quả.
+Distinguish "both Payment and Inventory succeeded" from "Payment must happen before Inventory". The first two steps can run concurrently; only Shipping depends on both outcomes.
 
-## 11. Event time, processing time và dữ liệu đến muộn
+## 11. Event Time, Processing Time, and Late Data
 
-Trong xử lý stream, có ít nhất hai khái niệm:
+In stream processing, distinguish at least two notions of time:
 
-- **Event time:** thời điểm sự kiện được cho là phát sinh tại nguồn, có thể bị lệch đồng hồ hoặc đến muộn.
-- **Processing time:** thời điểm hệ thống xử lý stream nhận và tính toán event.
+- **Event time:** when an event supposedly occurred at its source, subject to clock skew and delivery delays.
+- **Processing time:** when the stream processor receives and evaluates the event.
 
-Ví dụ một lượt mua phát sinh lúc 10:02 theo nguồn nhưng do mất mạng tới hệ thống tổng hợp lúc 10:09. Nếu thống kê “số đơn mỗi 5 phút” theo event time, lượt mua có thể thuộc cửa sổ 10:00–10:05 dù đến sau khi cửa sổ ban đầu được tính.
+For example, a purchase occurs at 10:02 per source time but reaches the aggregator at 10:09 due to network loss. When counting "orders per 5-minute window" by event time, that purchase belongs to the `10:00–10:05` window even though it arrives after the window initially closed.
 
-**Watermark** là cơ chế ước lượng tiến độ event time để hệ thống biết khi nào có thể đóng/hoàn thiện một cửa sổ theo chính sách chấp nhận dữ liệu đến muộn. Watermark không bảo đảm rằng sẽ không còn bất kỳ event cũ nào; cần quyết định cách xử lý dữ liệu rất muộn: cập nhật lại kết quả, phát correction, đưa vào side output hoặc bỏ theo hợp đồng sản phẩm.
+A **watermark** estimates event-time progress so the system knows when to close/finalize windows under a late-data tolerance policy. Watermarks do not guarantee zero older events will ever arrive afterward; decide how to handle very late data: update aggregates, emit corrections, route to side outputs, or drop per product contract.
 
-Đặc biệt, **event time window không giải quyết mặc nhiên causal ordering**. Một bảng điều khiển doanh thu có thể cho phép cập nhật lại số liệu; trạng thái thanh toán hoặc tồn kho lại cần invariant và state transition chặt chẽ hơn.
+Notably, **event-time windowing does not automatically solve causal ordering**. A revenue dashboard can tolerate retroactive adjustments; payment or inventory state requires strict invariants and guarded transitions.
 
-## 12. Một ví dụ từ đầu đến cuối: Checkout có event đến sai thứ tự
+## 12. End-to-End Example: Checkout with Out-of-Order Events
 
-Giả sử Order Service cấp version tăng dần cho mỗi đơn. Payment và Inventory xử lý hai nhánh song song; Order nhận các kết quả rồi ra quyết định.
+Suppose Order Service assigns incrementing versions per order. Payment and Inventory execute two branches concurrently; Order collects outcomes and decides.
 
 ~~~text
 Order #O42:
@@ -368,93 +368,93 @@ v1: OrderCreated
                                              +--> ShipmentRequested
 ~~~
 
-Giả sử các timestamp được ghi:
+Suppose recorded timestamps are:
 
-| Event | Thời gian trên service phát sinh | Quan hệ quan trọng |
+| Event | Originating Service Time | Key Relationship |
 | --- | --- | --- |
-| OrderCreated | 10:00:00.200 | Tiền đề của hai yêu cầu Payment và Inventory. |
-| PaymentAuthorized | 10:00:00.150 | Vẫn xảy ra sau khi Payment nhận yêu cầu; đồng hồ Payment chạy chậm. |
-| StockReserved | 10:00:00.310 | Song song về nhân quả với PaymentAuthorized nếu không có phụ thuộc thêm. |
-| OrderConfirmed | 10:00:00.275 | Chỉ được tạo khi đã biết cả Payment và Inventory thành công; đồng hồ Order lệch. |
+| `OrderCreated` | `10:00:00.200` | Prerequisite for both Payment and Inventory requests. |
+| `PaymentAuthorized` | `10:00:00.150` | Still happened after Payment received request; Payment's clock is slow. |
+| `StockReserved` | `10:00:00.310` | Causally concurrent with `PaymentAuthorized` absent extra dependencies. |
+| `OrderConfirmed` | `10:00:00.275` | Created only after knowing both Payment and Inventory succeeded; Order's clock differs. |
 
-Thứ tự timestamp là PaymentAuthorized → OrderCreated → OrderConfirmed → StockReserved, nhưng **đó không phải thứ tự hợp lệ của workflow**.
+Timestamp order is `PaymentAuthorized → OrderCreated → OrderConfirmed → StockReserved`, yet **that is not a valid workflow order**.
 
-Thiết kế phù hợp:
+Appropriate design:
 
-1. Order sở hữu state machine của đơn và tăng version theo từng lần chuyển trạng thái được commit.
-2. Các sự kiện phản hồi có eventId/correlationId, được dedup khi nhận.
-3. PaymentAuthorized và StockReserved có thể tới theo thứ tự bất kỳ; Order ghi nhận hai cờ điều kiện riêng.
-4. Chỉ khi đủ điều kiện và chuyển trạng thái thành công, Order phát OrderConfirmed từ outbox.
-5. Shipping xử lý OrderConfirmed bằng idempotency và kiểm tra trạng thái hợp lệ, thay vì dựa trên chênh lệch timestamp.
-6. Tracing dùng correlationId/causationId để tái dựng luồng; timestamp UTC phục vụ theo dõi độ trễ với lưu ý sai lệch đồng hồ.
+1. Order owns the order state machine and increments version on every committed transition.
+2. Response events carry `eventId`/`correlationId` and are deduplicated on receipt.
+3. `PaymentAuthorized` and `StockReserved` may arrive in either order; Order records two independent condition flags.
+4. Only once both conditions hold and the transition commits does Order emit `OrderConfirmed` via outbox.
+5. Shipping handles `OrderConfirmed` idempotently with valid state checks rather than comparing timestamps.
+6. Tracing uses `correlationId`/`causationId` to reconstruct the flow; UTC timestamps aid latency tracking with clock-skew caveats.
 
-Cách làm này diễn tả **quan hệ nhân quả bằng trạng thái, thông điệp và điều kiện nghiệp vụ**, còn thời gian vật lý chỉ là dữ liệu quan sát bổ sung.
+This approach models **causality through state, messages, and business preconditions**, treating physical time as supplementary observability data.
 
-## 13. Kiểm thử các giả định về thời gian và thứ tự
+## 13. Testing Time and Ordering Assumptions
 
-Các bài thử có giá trị cho Microservices thường chủ động gây ra những tình huống mà môi trường phát triển ít gặp:
+Valuable tests for microservices deliberately provoke scenarios rare in local development:
 
-- **Clock skew:** cho các service ghi timestamp với độ lệch giả lập; bảo đảm dữ liệu nghiệp vụ vẫn hợp lệ.
-- **Reorder:** giao event version n+1 trước n; xác minh consumer đợi, retry hoặc tái đồng bộ theo hợp đồng.
-- **Duplicate delivery:** gửi lại cùng eventId, kiểm tra side effect chỉ xuất hiện theo thiết kế.
-- **Delayed delivery:** giữ event nhiều giây hoặc phút, kiểm tra timeout và xử lý trễ.
-- **Concurrent updates:** hai tiến trình cùng sửa một aggregate, kiểm tra optimistic lock hoặc conflict resolution.
-- **Consumer restart:** khởi động lại giữa cập nhật database và acknowledgment; xác minh không mất tác vụ, xử lý retry đúng.
-- **Partition/failover:** cắt kết nối hoặc đổi leader/worker, kiểm tra ordering scope và replay.
-- **Late stream events:** gửi event của cửa sổ đã qua watermark; kiểm tra chính sách correction hoặc bỏ qua.
+- **Clock skew:** configure services to log skewed timestamps; verify business state stays valid.
+- **Reordering:** deliver event version `n+1` before `n`; verify consumers wait, retry, or resync per contract.
+- **Duplicate delivery:** redeliver the same `eventId`; verify side effects occur only as designed.
+- **Delayed delivery:** hold events for seconds or minutes; test timeouts and late handling.
+- **Concurrent updates:** two processes modify the same aggregate simultaneously; verify optimistic locks or conflict resolution.
+- **Consumer restart:** restart between database update and acknowledgment; verify no lost work and safe retry handling.
+- **Partition/failover:** sever connections or switch leaders/workers; verify ordering scope and replay.
+- **Late stream events:** send events belonging to past watermarked windows; verify correction or drop policy.
 
-Điều quan trọng là test **invariant nghiệp vụ**. Ví dụ, “không xuất hàng trước khi thỏa điều kiện thanh toán và tồn kho”, “một giao dịch không bị trừ tiền hai lần”, “version đã commit không bị bản cũ ghi đè”. Kiểm tra rằng log được sắp xếp đẹp theo timestamp là chưa đủ.
+Crucially, test **business invariants**: e.g., "never ship before payment and stock conditions hold", "never charge a transaction twice", "a committed version is never overwritten by an older event". Checking that logs look nicely sorted by timestamp is insufficient.
 
-## 14. Chọn cơ chế theo câu hỏi cần trả lời
+## 14. Choosing a Mechanism by the Question You Need Answered
 
-| Câu hỏi nghiệp vụ/kỹ thuật | Cơ chế nên xem xét |
+| Business / Technical Question | Mechanism to Consider |
 | --- | --- |
-| Giao dịch diễn ra vào ngày giờ nào để hiển thị hoặc audit? | Timestamp UTC có nguồn và định nghĩa mốc rõ ràng. |
-| Một hàm mất bao lâu để chạy? | Monotonic clock trong cùng tiến trình. |
-| Sau khi nhận message, làm sao đảm bảo timestamp logic tăng? | Lamport clock hoặc cơ chế logical time phù hợp. |
-| Hai phiên bản có quan hệ nhân quả hay concurrent? | Vector clock/version vector hoặc tracking causal dependency. |
-| Cập nhật Order nào mới hơn trong cùng nguồn sở hữu? | Aggregate version, optimistic concurrency và state machine. |
-| Giữ thứ tự event cho cùng một orderId? | Partition theo orderId và/hoặc single writer, version trong consumer. |
-| Cần thứ tự toàn phần cho mọi thao tác trên tài nguyên chung? | Sequencer, leader log hoặc cơ chế đồng thuận với phạm vi rõ ràng. |
-| Tính báo cáo theo thời điểm event thực sự phát sinh? | Event time, window, watermark và chính sách late data. |
-| Tái dựng đường đi của request xuyên dịch vụ? | Trace context, correlationId, causationId và log có timestamp. |
+| What date/time did a transaction occur for display or audit? | UTC timestamp with clear source and milestone definition. |
+| How long did a function take to run? | Monotonic clock within the same process. |
+| After receiving a message, how to ensure logical time advances? | Lamport clock or appropriate logical time mechanism. |
+| Are two versions causally ordered or concurrent? | Vector clock / version vector or explicit causal dependency tracking. |
+| Which Order update is newer within its owning source? | Aggregate version, optimistic concurrency, and state machine. |
+| How to keep events ordered for the same `orderId`? | Partition by `orderId` and/or single writer, plus consumer version checks. |
+| Need total order across all operations on a shared resource? | Sequencer, leader log, or consensus mechanism with clear scope. |
+| Compute reports by when events actually occurred? | Event time, windows, watermarks, and late-data policies. |
+| Reconstruct a request's path across services? | Trace context, `correlationId`, `causationId`, and timestamped logs. |
 
-Các lựa chọn có thể kết hợp. Ví dụ Order Service dùng transaction + aggregateVersion để giữ tính đúng đắn, Kafka partition key theo orderId để giảm khả năng đảo thứ tự, outbox để tránh mất event, và tracing với timestamp UTC để vận hành.
+Mechanisms can be combined. For instance, Order Service uses transactions + `aggregateVersion` for correctness, Kafka partition keys by `orderId` to reduce reordering, outbox to prevent lost events, and tracing with UTC timestamps for operations.
 
-## 15. Câu hỏi tự luyện và đáp án
+## 15. Self-Practice Questions and Answers
 
-### Bài 1: Timestamp nhỏ hơn có xảy ra trước không?
+### Exercise 1: Does a Smaller Timestamp Mean It Happened Earlier?
 
-Service A gửi thông điệp lúc đồng hồ A hiển thị 15:30:10.200. Service B nhận thông điệp đó lúc đồng hồ B hiển thị 15:30:10.150. Event nào trước?
+Service A sends a message when A's clock reads `15:30:10.200`. Service B receives that exact message when B's clock reads `15:30:10.150`. Which event occurred first?
 
-**Đáp án:** Hành động gửi trước hành động nhận theo quan hệ happens-before. Timestamp vật lý không đủ tin cậy để đảo kết luận này; đồng hồ hai service có thể lệch.
+**Answer:** The send action happened before the receive action under the happens-before relation. Physical timestamps are not reliable enough to overturn this conclusion; the two services' clocks may be skewed.
 
-### Bài 2: Hai vector clock có đồng thời không?
+### Exercise 2: Are Two Vector Clocks Concurrent?
 
-Cho X = [3, 1, 0] và Y = [2, 2, 0]. Quan hệ giữa X và Y?
+Given `X = [3, 1, 0]` and `Y = [2, 2, 0]`, what is the relationship between X and Y?
 
-**Đáp án:** Concurrent. X lớn hơn Y ở thành phần thứ nhất nhưng nhỏ hơn ở thành phần thứ hai. Không vector nào nhỏ hơn vector kia theo thứ tự thành phần.
+**Answer:** Concurrent. X is greater than Y in the first component (`3 > 2`) yet smaller in the second (`1 < 2`). Neither vector is component-wise smaller than the other.
 
-### Bài 3: Hai event có cùng aggregateId nhưng đến đảo thứ tự
+### Exercise 3: Two Events with the Same `aggregateId` Arrive Out of Order
 
-Consumer nhận OrderUpdated version 8 trước version 7. Có nên sắp xếp bằng occurredAt để áp version 7 rồi 8?
+A consumer receives `OrderUpdated` version 8 before version 7. Should it sort by `occurredAt` to apply version 7 then 8?
 
-**Đáp án:** Không cần và không nên dựa vào occurredAt để xác lập thứ tự nghiệp vụ. Dùng version từ nguồn sở hữu và chính sách xử lý event thiếu: giữ version 8, chờ hoặc lấy lại version 7/snapshot khi phù hợp, và áp trạng thái theo invariant.
+**Answer:** No, neither necessary nor safe to rely on `occurredAt` for business order. Use the authoritative version and missing-event policy: hold version 8, wait for or fetch version 7/snapshot as appropriate, and apply transitions per invariants.
 
-### Bài 4: Có cần global total order cho toàn bộ đơn hàng?
+### Exercise 4: Is Global Total Order Needed for All Orders?
 
-Một sàn thương mại có hàng triệu đơn độc lập nhưng chỉ cần bảo đảm cập nhật đúng thứ tự trong **mỗi** đơn. Cần một sequencer duy nhất cho mọi đơn không?
+An e-commerce platform has millions of independent orders and only needs updates ordered correctly within **each** order. Does it need a single global sequencer across all orders?
 
-**Đáp án:** Thường không. Có thể thiết kế ordering theo orderId/aggregate và phân vùng tải; global total order làm tăng phối hợp không cần thiết. Chỉ chọn thứ tự toàn phần rộng hơn nếu một invariant thật sự liên kết các đơn.
+**Answer:** Usually no. You can scope ordering by `orderId`/aggregate and partition load; a global total order adds unnecessary coordination overhead. Choose a broader total order only if a real invariant couples multiple orders together.
 
-## 16. Tóm tắt kiến thức cốt lõi
+## 16. Summary of Core Takeaways
 
-1. **Wall clock cho biết giờ quan sát**, không tự chứng minh nhân quả giữa các máy. Dùng monotonic clock để đo khoảng thời gian cục bộ.
-2. **Happens-before** dựa trên thứ tự tiến trình, gửi–nhận thông điệp và tính bắc cầu; nhiều cặp sự kiện có thể concurrent.
-3. **Lamport clock** bảo đảm quan hệ nhân quả kéo theo số logic tăng; số logic tăng không chứng minh nhân quả theo chiều ngược lại.
-4. **Vector clock** phân biệt được trước–sau nhân quả và concurrent trong mô hình của nó, với chi phí metadata lớn hơn.
-5. **HLC** cân bằng thông tin gần thời gian vật lý với thứ tự logic, nhưng không tự động giải quyết mọi xung đột hoặc bảo đảm total order toàn cục.
-6. **Ordering phải được nêu rõ phạm vi**: trong transaction, theo aggregate, theo partition, theo nhân quả hoặc toàn cục.
-7. Với Microservices, tính đúng đắn thường đến từ **state machine, aggregate version, idempotency, outbox và invariant nghiệp vụ**; timestamp và tracing đóng vai trò hỗ trợ quan sát.
+1. **Wall clocks give observational time**, not cross-machine proof of causality. Use monotonic clocks for measuring local intervals.
+2. **Happens-before** builds on process order, message send–receive, and transitivity; many pairs of events are concurrent.
+3. **Lamport clocks** guarantee causality implies increasing logical numbers; increasing logical numbers do not prove causality in reverse.
+4. **Vector clocks** distinguish causal order from concurrency within their model at higher metadata cost.
+5. **HLCs** balance proximity to physical time with logical ordering, yet do not automatically resolve conflicts or establish global total order.
+6. **Ordering must always state its scope**: within a transaction, per aggregate, per partition, causal, or global.
+7. In microservices, correctness typically stems from **state machines, aggregate versions, idempotency, outbox, and business invariants**; timestamps and tracing serve observability.
 
-Câu hỏi cần đặt ra khi thiết kế không chỉ là “sự kiện nào có timestamp nhỏ hơn?”, mà là **“hệ thống có bằng chứng gì về quan hệ trước–sau, và quy tắc nghiệp vụ thực sự cần loại thứ tự nào?”**
+The key design question is not merely "which event has the smaller timestamp?", but **"what evidence does the system have of before–after relationships, and what kind of ordering does the business rule actually require?"**

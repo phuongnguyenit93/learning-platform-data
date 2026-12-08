@@ -1,26 +1,26 @@
-# Khai báo KEYS, ARGV và truy cập khóa đúng quy tắc trong Redis Lua và Functions
+# Declaring KEYS, ARGV, and Key Access Rules in Redis Lua and Functions
 
-Lua scripting cho phép gộp một chuỗi thao tác Redis thành **một lần thực thi phía server**: kiểm tra giá trị, quyết định điều kiện và thay đổi dữ liệu mà không phải gửi nhiều request từ ứng dụng Java. Redis Functions đưa ý tưởng đó vào các hàm được đăng ký sẵn trên server. Điểm quan trọng để viết đúng, nhất là trên **Redis Cluster**, là phân biệt **khóa mà chương trình sẽ truy cập** với **giá trị đầu vào dùng để xử lý**.
+Lua scripting lets you combine a sequence of Redis operations into **a single server-side execution**: checking values, evaluating conditions, and modifying data without sending multiple requests from a Java application. Redis Functions bring that model into server-registered functions. The key requirement for writing them correctly—especially on **Redis Cluster**—is distinguishing **the keys the program will access** from **the input values used for processing**.
 
-Trong chương **Lua và Functions** thuộc module `DATABASE_ENGINE_KEY_VALUE_REDIS`, bài này tập trung vào hai khái niệm:
+Within the **Lua and Functions** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, this lesson focuses on two concepts:
 
-- **`KEYS`**: danh sách **tên Redis key** được client khai báo tường minh để script truy cập.
-- **`ARGV`**: danh sách **đối số thông thường** như số lượng, giá trị cần ghi, thời hạn TTL, mã nghiệp vụ.
+- **`KEYS`**: the list of **Redis key names** explicitly declared by the client for the script to access.
+- **`ARGV`**: the list of **ordinary arguments** such as quantities, values to write, TTL durations, or business codes.
 
-Tách hai nhóm này không chỉ giúp code rõ ràng. Đây còn là **quy tắc hợp đồng của Redis**: những key mà script hoặc function truy cập phải được truyền qua danh sách key đầu vào, thay vì tự đặt tên key bằng cách nối chuỗi, suy từ giá trị lưu trong Redis hoặc lấy tên key từ `ARGV`. Điều này cần thiết để kiểm soát định tuyến, quyền và tính đúng đắn trong môi trường cluster.
+Separating these two groups does more than keep code clean. It is also **Redis's contract rule**: every key a script or function accesses must be passed through the key input list, rather than constructing key names via string concatenation, inferring them from values stored in Redis, or reading key names from `ARGV`. This is necessary to control routing, permissions, and correctness in a cluster environment.
 
-**Sau bài học, bạn cần làm được:**
+**After this lesson, you should be able to:**
 
-1. Gọi `EVAL`/`EVALSHA` với `numkeys` chính xác và truy cập `KEYS[1]`, `ARGV[1]` trong Lua.
-2. Phân biệt tên key, giá trị field, dữ liệu payload và khóa phát sinh; khai báo **mọi key được đụng tới**.
-3. Hiểu ảnh hưởng của hash slot trong Redis Cluster và đặt tên key có hash tag đúng phạm vi giao dịch.
-4. Dùng `redis.call`/`redis.pcall`, chuyển kiểu, kiểm tra input và xử lý lỗi một cách có chủ đích.
-5. Viết ví dụ đọc/ghi nguyên tử, idempotency và Function với cặp `keys, args`.
-6. Truyền key/argument từ Java Spring Data Redis, kiểm tra tính nguyên tử, giới hạn hiệu năng và lỗi thường gặp.
+1. Call `EVAL`/`EVALSHA` with the exact `numkeys` and access `KEYS[1]`, `ARGV[1]` in Lua.
+2. Distinguish key names, field names, payload data, and derived keys; declare **every key touched**.
+3. Understand how hash slots affect Redis Cluster and name keys with hash tags matching the transaction boundary.
+4. Use `redis.call`/`redis.pcall`, perform type conversions, validate inputs, and handle errors intentionally.
+5. Write examples for atomic read/write, idempotency, and Functions using the `keys, args` pair.
+6. Pass keys/arguments from Java Spring Data Redis, verify atomicity, enforce performance bounds, and avoid common mistakes.
 
-## 1. Redis Lua script khác nhiều lệnh Redis riêng rẽ ở điểm nào?
+## 1. How Is a Redis Lua Script Different from Separate Redis Commands?
 
-Xét yêu cầu “chỉ giảm tồn kho nếu số lượng còn đủ”:
+Consider the requirement "deduct inventory only if enough stock remains":
 
 ```text
 GET stock:sku42
@@ -28,9 +28,9 @@ if stock >= requested:
     DECRBY stock:sku42 requested
 ```
 
-Nếu ứng dụng Java gửi `GET` rồi `DECRBY` như **hai request độc lập**, hai worker có thể đều nhìn thấy tồn kho đủ và cùng trừ. Đặc biệt, một thao tác `GET` ở client không tự khóa key.
+If a Java application sends `GET` and then `DECRBY` as **two independent requests**, two workers can both see sufficient stock and both deduct. Notably, a client-side `GET` does not lock the key.
 
-Lua script đưa quyết định về phía Redis:
+A Lua script moves the decision onto Redis:
 
 ```lua
 local current = tonumber(redis.call('GET', KEYS[1]) or '0')
@@ -46,43 +46,43 @@ redis.call('DECRBY', KEYS[1], quantity)
 return 1
 ```
 
-Redis thực thi script như một đơn vị đối với các lệnh khác trên primary: một client khác **không chen vào giữa** lệnh `GET` và `DECRBY` của script. Tuy nhiên script **không tự có rollback nếu xảy ra lỗi sau khi đã ghi**, và điều kiện `current` phải được thiết kế phù hợp với dữ liệu thật.
+Redis executes the script as a unit relative to other commands on the primary: another client **cannot interleave between** the script's `GET` and `DECRBY`. However, scripts **do not automatically roll back if an error happens after a write**, and the `current` check must match real data semantics.
 
-Lưu ý đây là ví dụ để hiểu `KEYS/ARGV`, chưa bao gồm giới hạn số nguyên, ACL, trạng thái thiếu key, retry khi mất phản hồi và idempotency. Các phần sau sẽ xây phiên bản chặt chẽ hơn.
+Note that this is an example for understanding `KEYS/ARGV` and does not yet include integer bounds, ACLs, missing-key states, lost-reply retries, or idempotency. Later sections build a stricter version.
 
-## 2. EVAL: client chỉ định phần nào là key, phần nào là đối số
+## 2. EVAL: The Client Specifies Which Arguments Are Keys vs. Values
 
-Cú pháp:
+Syntax:
 
 ```text
 EVAL script numkeys [key [key ...]] [arg [arg ...]]
 ```
 
-Các thành phần:
+Components:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| `script` | `"return redis.call('GET', KEYS[1])"` | Mã nguồn Lua |
-| `numkeys` | `1` hoặc `2` | Số lượng tên **key** được đưa ngay sau đó |
-| `key ...` | `stock:{sku42}` | Redis key mà script sẽ đọc/ghi |
-| `arg ...` | `"3"`, `"3600"` | Tham số dữ liệu, **không** phải tên key |
+| `script` | `"return redis.call('GET', KEYS[1])"` | Lua source code |
+| `numkeys` | `1` or `2` | Number of **key** names immediately following |
+| `key ...` | `stock:{sku42}` | Redis keys that the script will read/write |
+| `arg ...` | `"3"`, `"3600"` | Data parameters, **not** key names |
 
-Ví dụ với một key:
+Single-key example:
 
 ```bash
 redis-cli SET lab:lua:003:greeting hello
 redis-cli EVAL "return redis.call('GET', KEYS[1])" 1 lab:lua:003:greeting
 ```
 
-Kết quả trả `"hello"`. Phần `1` là **`numkeys`**, không phải chỉ số của key trong Redis hay số lượng kết quả.
+Returns `"hello"`. The `1` is **`numkeys`**, not a Redis key index or result count.
 
-### 2.1. numkeys quyết định cách Redis chia phần đầu vào
+### 2.1. numkeys Determines How Redis Splits Input Arguments
 
 ```bash
 redis-cli EVAL "return {#KEYS, #ARGV, KEYS[1], ARGV[1]}" 1 lab:lua:003:counter 10
 ```
 
-Trong Lua:
+Inside Lua:
 
 ```text
 KEYS[1] = "lab:lua:003:counter"
@@ -91,17 +91,17 @@ ARGV[1] = "10"
 #ARGV   = 1
 ```
 
-Nếu **cùng danh sách từ sau script** nhưng `numkeys=0`, chuỗi `"lab:lua:003:counter"` lại trở thành `ARGV[1]`, không phải `KEYS[1]`. Vì vậy thứ tự arguments rất quan trọng: Redis không tự đoán chuỗi nào “trông giống key”.
+With **the exact same tokens after the script** but `numkeys=0`, the string `"lab:lua:003:counter"` becomes `ARGV[1]` instead of `KEYS[1]`. Thus argument order matters greatly: Redis does not guess which strings "look like keys."
 
-### 2.2. Gọi với hai key, ba đối số
+### 2.2. Calling with Two Keys and Three Arguments
 
 ```bash
 redis-cli EVAL "return {#KEYS, #ARGV, KEYS[1], KEYS[2], ARGV[1], ARGV[2], ARGV[3]}" 2 lab:lua:003:source lab:lua:003:dest 42 true 600
 ```
 
-Redis truyền:
+Redis passes:
 
-| Biểu thức Lua | Giá trị |
+| Lua expression | Value |
 | --- | --- |
 | `KEYS[1]` | `lab:lua:003:source` |
 | `KEYS[2]` | `lab:lua:003:dest` |
@@ -109,11 +109,11 @@ Redis truyền:
 | `ARGV[2]` | `"true"` |
 | `ARGV[3]` | `"600"` |
 
-`ARGV[2]` là **chuỗi `"true"`**, không phải boolean Lua `true`. Tương tự, `ARGV[1]` là chuỗi `"42"`, không phải kiểu số nguyên. Trách nhiệm chuyển kiểu và xác thực thuộc script.
+`ARGV[2]` is the **string `"true"`**, not the Lua boolean `true`. Likewise, `ARGV[1]` is the string `"42"`, not an integer type. Type conversion and validation are the script's responsibility.
 
-## 3. KEYS và ARGV là mảng Lua đánh số từ 1
+## 3. KEYS and ARGV Are 1-Based Lua Arrays
 
-Redis đưa hai bảng Lua:
+Redis provides two Lua tables:
 
 ```lua
 local firstKey = KEYS[1]
@@ -121,11 +121,11 @@ local secondKey = KEYS[2]
 local amount = ARGV[1]
 ```
 
-**Lua dùng chỉ số bắt đầu từ `1`**, không phải `0` như array/list Java. Khi truyền hai key, `KEYS[0]` không biểu diễn key đầu tiên.
+**Lua uses 1-based indexing**, not 0-based like Java arrays/lists. When passing two keys, `KEYS[0]` does not represent the first key.
 
-Nếu script mong hai key nhưng client chỉ khai báo một, `KEYS[2]` sẽ không có giá trị phù hợp. Đưa nó thẳng vào `redis.call` thường dẫn tới lỗi tham số thay vì tự động lấy một key mặc định.
+If a script expects two keys but the client only declares one, `KEYS[2]` will not hold a valid value. Passing it straight to `redis.call` typically raises an argument error rather than picking a default key.
 
-### 3.1. Kiểm tra số lượng đầu vào trước khi thao tác
+### 3.1. Validating Input Counts Before Operating
 
 ```lua
 if #KEYS ~= 2 then
@@ -142,26 +142,26 @@ local requestId = ARGV[2]
 local ttlText = ARGV[3]
 ```
 
-Các phép kiểm tra này giúp báo lỗi dễ hiểu trước khi ghi. Dù vậy, việc `#KEYS == 2` không tự kiểm chứng hai key cùng hash slot hoặc người dùng có quyền thao tác trên chúng.
+These checks give clear errors before writing. Still, `#KEYS == 2` does not verify that the two keys share a hash slot or that the caller has permission to access them.
 
-### 3.2. Redis key có phải Lua variable đặc biệt?
+### 3.2. Is a Redis Key a Special Lua Variable?
 
-Không. Redis key đơn giản là **chuỗi byte định danh dữ liệu**:
+No. A Redis key is simply a **byte string identifying data**:
 
 ```text
 KEYS[1] = "lab:lua:003:stock:{tenant42:sku42}"
 ```
 
-`KEYS[1]` chỉ là tên key. Redis không tự biến những thành phần `stock`, `tenant42`, `sku42` thành metadata ứng dụng. Quy ước tên, tenant isolation, phiên bản và ACL phải được thiết kế ở tầng triển khai.
+`KEYS[1]` is just the key name. Redis does not turn segments like `stock`, `tenant42`, and `sku42` into application metadata. Naming conventions, tenant isolation, versioning, and ACLs must be designed at the implementation layer.
 
-## 4. Quy tắc quan trọng nhất: mọi key truy cập phải được khai báo qua KEYS
+## 4. The Most Important Rule: Every Accessed Key Must Be Declared via KEYS
 
-**Quy tắc Redis scripting:** tất cả tên key mà script truy cập phải được truyền **tường minh** dưới dạng tham số key. Không tạo key mới bằng cách lập trình tên trong script hoặc tìm key thông qua nội dung lưu trữ rồi tiếp tục truy cập key vừa tìm.
+**Redis scripting rule:** all key names accessed by a script must be passed **explicitly** as key arguments. Do not construct new keys programmatically inside the script or read a key name from stored data and then access that discovered key.
 
-### 4.1. Ví dụ đúng: hai key đều xuất hiện trong numkeys
+### 4.1. Good Example: Both Keys Appear in numkeys
 
 ```lua
--- Client truyền:
+-- Client passes:
 -- KEYS[1] = user:{42}:profile
 -- KEYS[2] = user:{42}:last-login
 -- ARGV[1] = "2026-11-29T01:00:00Z"
@@ -170,53 +170,53 @@ redis.call('SET', KEYS[2], ARGV[1])
 return 1
 ```
 
-Lời gọi minh họa:
+Illustrative call:
 
 ```text
 EVAL <lua-source> 2 user:{42}:profile user:{42}:last-login 2026-11-29T01:00:00Z
 ```
 
-Ở đây **hai key được client khai báo trước**, còn timestamp nằm trong `ARGV`. Chúng ta không lấy tên key thứ hai bằng cách nối chuỗi từ tên key thứ nhất trong Lua.
+Here **both keys are declared upfront by the client**, while the timestamp sits in `ARGV`. We do not derive the second key name by string concatenation from the first key inside Lua.
 
-### 4.2. Ví dụ sai: tự ghép tên key trong script
+### 4.2. Bad Example: Concatenating Key Names Inside the Script
 
 ```lua
--- KHÔNG NÊN:
+-- AVOID:
 local userId = ARGV[1]
 local profileKey = 'user:' .. userId .. ':profile'
 return redis.call('HGETALL', profileKey)
 ```
 
-Kể cả nếu trên standalone script này tình cờ hoạt động, nó **vi phạm quy tắc công bố key đầu vào**, gây khó khăn cho routing Redis Cluster, ACL/key access policy và tính dễ kiểm tra. Tên key phải được tính ở phía client rồi đưa vào danh sách key:
+Even if this happens to run on standalone Redis, it **violates the input-key declaration rule**, breaking Redis Cluster routing, ACL/key-access policies, and auditability. Key names must be computed client-side and supplied in the key list:
 
 ```lua
--- ĐÚNG:
+-- CORRECT:
 return redis.call('HGETALL', KEYS[1])
 ```
 
-### 4.3. Ví dụ sai: đặt tên key ở ARGV
+### 4.3. Bad Example: Placing Key Names in ARGV
 
 ```lua
--- KHÔNG NÊN:
+-- AVOID:
 local target = ARGV[1]
 return redis.call('GET', target)
 ```
 
-`ARGV` không phải vị trí khai báo Redis key. Nếu giá trị `ARGV[1]` được dùng như key, Redis Cluster/client có thể không biết key nào phải tham gia định tuyến và kiểm tra same-slot. Chuyển target thành `KEYS[1]`.
+`ARGV` is not where Redis keys are declared. If `ARGV[1]` is used as a key, Redis Cluster and clients cannot tell which keys participate in routing and same-slot validation. Move `target` to `KEYS[1]`.
 
-### 4.4. Ví dụ sai: truy cập tên key lấy từ dữ liệu Redis
+### 4.4. Bad Example: Accessing a Key Name Read from Redis Data
 
 ```lua
--- KHÔNG NÊN:
+-- AVOID:
 local nextKey = redis.call('GET', KEYS[1])
 return redis.call('GET', nextKey)
 ```
 
-Dù `KEYS[1]` đã được khai báo, `nextKey` đọc được từ nội dung Redis **không tự trở thành một key đã khai báo**. Cần thay thiết kế: client xác định những key sẽ đọc hoặc dùng một cấu trúc dữ liệu khác để lưu các field dưới cùng key đã khai báo.
+Even though `KEYS[1]` was declared, `nextKey` read from Redis **does not become a declared key**. Change the design: have the client identify the keys to read, or store fields under a single declared key structure.
 
-### 4.5. Trường hợp key chỉ được truy cập có điều kiện
+### 4.5. Conditionally Accessed Keys
 
-Nếu script có hai nhánh:
+If a script has two branches:
 
 ```lua
 if ARGV[1] == 'profile' then
@@ -226,23 +226,23 @@ else
 end
 ```
 
-Client nên truyền **cả những key có thể được truy cập trong logic** và đếm đúng `numkeys` theo hợp đồng script. Không xây key động trong nhánh else bằng cách lấy từ `ARGV` để tránh việc phải khai báo trước.
+The client should pass **all keys that the logic may touch** and set `numkeys` according to the script contract. Do not dynamically build a key in the `else` branch from `ARGV` to skip declaring it upfront.
 
-## 5. Tên key, field và giá trị là ba khái niệm khác nhau
+## 5. Key Names, Fields, and Values Are Three Different Concepts
 
-Ví dụ Hash:
+Hash example:
 
 ```text
 HSET user:{42}:profile displayName "An" locale "vi"
 ```
 
-Ở lệnh này:
+In this command:
 
-- `user:{42}:profile` là **Redis key**.
-- `displayName` và `locale` là **tên field trong Hash**, không phải key Redis độc lập.
-- `"An"` và `"vi"` là **giá trị field**.
+- `user:{42}:profile` is the **Redis key**.
+- `displayName` and `locale` are **field names inside the Hash**, not independent Redis keys.
+- `"An"` and `"vi"` are **field values**.
 
-Vì vậy trong Lua:
+Therefore, inside Lua:
 
 ```lua
 -- KEYS[1] = "user:{42}:profile"
@@ -252,39 +252,39 @@ redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
 return redis.call('HGET', KEYS[1], ARGV[1])
 ```
 
-Ở đây việc truyền **tên Hash field qua `ARGV` là hợp lệ** vì field không phải Redis key. Cùng quy tắc áp dụng cho member của Set, member và score của Sorted Set, stream field/value, TTL và tham số số lượng: chúng thường là **đối số dữ liệu**, không phải danh sách key.
+Passing **Hash field names in `ARGV` is valid** because fields are not Redis keys. The same rule applies to Set members, Sorted Set members and scores, Stream fields/values, TTLs, and quantities: they are **data arguments**, not keys.
 
-### 5.1. Bảng phân loại cho các lệnh phổ biến
+### 5.1. Classification Table for Common Commands
 
-| Lệnh trong script | Redis key cần đưa vào KEYS | Dữ liệu thường đưa vào ARGV |
+| Command in script | Redis keys for KEYS | Data typically in ARGV |
 | --- | --- | --- |
-| `GET k` | `k` | Không cần |
+| `GET k` | `k` | None needed |
 | `SET k value EX ttl` | `k` | `value`, `ttl` |
 | `HSET k field value` | `k` | `field`, `value` |
 | `SADD k member` | `k` | `member` |
 | `ZADD k score member` | `k` | `score`, `member` |
 | `XADD k * field value` | `k` | `field`, `value` |
-| `MGET k1 k2` | `k1`, `k2` | Không cần |
-| `RENAME old new` | `old`, `new` | Không cần |
+| `MGET k1 k2` | `k1`, `k2` | None needed |
+| `RENAME old new` | `old`, `new` | None needed |
 | `EXPIRE k seconds` | `k` | `seconds` |
 
-Đừng xếp một string vào `KEYS` chỉ vì nó “trông giống ID” (như `orderId=42`). Chỉ những tham số **được Redis command xem là tên key** mới thuộc KEYS.
+Do not put a string in `KEYS` merely because it "looks like an ID" (such as `orderId=42`). Only arguments **treated as key names by Redis commands** belong in `KEYS`.
 
-## 6. Truy cập key bằng redis.call và redis.pcall
+## 6. Accessing Keys with redis.call and redis.pcall
 
-Trong Lua của Redis, hai API phổ biến là:
+In Redis Lua, the two standard APIs are:
 
 ```lua
 redis.call('GET', KEYS[1])
 redis.pcall('GET', KEYS[1])
 ```
 
-Khác biệt:
+Difference:
 
-- `redis.call`: nếu Redis command lỗi, lỗi được phát sinh từ script và thường khiến script dừng ở điểm đó.
-- `redis.pcall`: trả một đối tượng phản hồi lỗi để Lua có thể kiểm tra và xử lý mà **không bắt buộc dừng ngay**.
+- `redis.call`: if the Redis command errors, an error is raised from the script and normally aborts execution at that point.
+- `redis.pcall`: returns an error reply object so Lua can inspect and handle it **without necessarily aborting immediately**.
 
-Ví dụ xử lý lỗi có chủ đích:
+Intentional error-handling example:
 
 ```lua
 local result = redis.pcall('GET', KEYS[1])
@@ -294,9 +294,9 @@ end
 return result
 ```
 
-Khi key chứa Hash thay vì String, `GET` báo `WRONGTYPE`. Dùng `pcall` không tự sửa được kiểu dữ liệu; nó chỉ cho script **quyết định phản hồi và nhánh xử lý**.
+When a key holds a Hash instead of a String, `GET` returns `WRONGTYPE`. Using `pcall` does not fix the data type; it simply lets the script **choose the response and branch**.
 
-### 6.1. Lệnh có lỗi sau thao tác ghi vẫn có thể để lại thay đổi
+### 6.1. Errors After a Write Can Still Leave Partial Changes
 
 ```lua
 redis.call('SET', KEYS[1], 'done')
@@ -304,15 +304,15 @@ redis.call('LPUSH', KEYS[1], 'unexpected-list-item')
 return 1
 ```
 
-Lệnh đầu đã ghi String, lệnh sau lỗi `WRONGTYPE`. **Không được mặc định** Redis rollback `SET` khi script báo lỗi. Nguyên tử theo nghĩa lệnh client khác không chen giữa thực thi script **không đồng nghĩa transaction rollback kiểu SQL**. Cần kiểm tra các điều kiện có thể kiểm tra **trước lệnh ghi đầu tiên** và giữ logic đơn giản.
+The first command wrote a String; the second fails with `WRONGTYPE`. **Do not assume** Redis rolls back `SET` when the script errors. Atomicity in the sense of no other client commands interleaving **does not mean SQL-style transactional rollback**. Perform all checkable validations **before the first write** and keep the logic simple.
 
-### 6.2. Tránh nuốt lỗi tùy tiện
+### 6.2. Avoid Swallowing Errors Indiscriminately
 
-`redis.pcall` không nên được dùng để bỏ qua mọi lỗi rồi trả `OK`. Ví dụ lỗi `NOPERM`, thiếu bộ nhớ, `WRONGTYPE` hoặc lỗi định tuyến cần được ghi nhận, xử lý và cảnh báo phù hợp. Nếu script tiếp tục sau lỗi, hãy chắc chắn trạng thái dữ liệu vẫn thỏa các bất biến nghiệp vụ.
+`redis.pcall` should not be used to ignore every error and return `OK`. Errors like `NOPERM`, out-of-memory, `WRONGTYPE`, or routing failures must be logged, handled, and alerted appropriately. If a script continues after an error, ensure data invariants still hold.
 
-## 7. ARGV là chuỗi/byte: validate trước khi ghi
+## 7. ARGV Values Are Strings/Bytes: Validate Before Writing
 
-Dù client Java truyền số, Redis đưa các tham số vào script qua chuỗi byte. Cần chuyển kiểu khi làm toán:
+Even when a Java client passes numbers, Redis delivers arguments to scripts as byte strings. Convert types before arithmetic:
 
 ```lua
 local quantity = tonumber(ARGV[1])
@@ -326,15 +326,15 @@ if not ttl or ttl ~= math.floor(ttl) or ttl < 1 or ttl > 86400 then
 end
 ```
 
-Ngoài ra:
+In addition:
 
-- Các giá trị `"false"` hoặc `"true"` vẫn là **chuỗi Lua có truthiness = true**; muốn boolean, so sánh tường minh `ARGV[1] == 'true'`.
-- `tonumber` có thể trả `nil` nếu chuỗi không phải số; cần kiểm tra trước `INCRBY`/`DECRBY`.
-- Lua 5.1 trong Redis dùng số Lua với giới hạn độ chính xác; **tránh tự làm toán với số nguyên quá lớn** rồi giả định không bị làm tròn. Redis command có những giới hạn số nguyên riêng.
-- Chuỗi từ client có thể chứa byte đặc biệt; đừng ghi log raw token/PII và đừng tự giải mã embedding nhị phân thành văn bản UTF-8.
-- Không để các biểu thức `redis.call` nhận tham số `nil` ngoài dự kiến.
+- Strings `"false"` or `"true"` are still **Lua strings with truthiness = true**; for booleans, compare explicitly like `ARGV[1] == 'true'`.
+- `tonumber` returns `nil` if the string is not numeric; check it before `INCRBY`/`DECRBY`.
+- Lua 5.1 in Redis uses Lua numbers with precision limits; **avoid doing arithmetic on huge integers** and assuming no rounding occurs. Redis commands have their own integer limits.
+- Client strings can contain special bytes; avoid logging raw tokens/PII and never decode binary embeddings as UTF-8 text.
+- Never let `redis.call` expressions receive an unexpected `nil` argument.
 
-### 7.1. Ví dụ SET với TTL từ ARGV
+### 7.1. Example: SET with TTL from ARGV
 
 ```bash
 redis-cli EVAL "return redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])" 1 lab:lua:003:notice active 60
@@ -342,62 +342,62 @@ redis-cli GET lab:lua:003:notice
 redis-cli TTL lab:lua:003:notice
 ```
 
-`KEYS[1]` là tên key; `ARGV[1]` là `"active"` và `ARGV[2]` là `"60"`. Đây là cách đúng để truyền TTL mà không cần định nghĩa một key phụ.
+`KEYS[1]` is the key name; `ARGV[1]` is `"active"` and `ARGV[2]` is `"60"`. This is the proper way to pass a TTL without inventing a dummy key.
 
-## 8. Redis Cluster: mọi key phải cùng hash slot theo ràng buộc script
+## 8. Redis Cluster: All Keys Must Share a Hash Slot per Script Constraints
 
-Redis Cluster phân chia dữ liệu theo **hash slot** của Redis key. Lời gọi `EVAL`/`EVALSHA`/`FCALL` trên nhiều key phải thỏa ràng buộc key của cluster, thường là **cùng một hash slot**. Nếu nhiều key thuộc slot khác nhau, Redis có thể trả `CROSSSLOT` hoặc lỗi truy cập key không hợp lệ trong ngữ cảnh cluster.
+Redis Cluster shards data by the **hash slot** of each Redis key. Multi-key `EVAL`/`EVALSHA`/`FCALL` calls must obey Cluster key constraints—typically **the same hash slot**. If keys belong to different slots, Redis may return `CROSSSLOT` or invalid key-access errors in cluster mode.
 
-Hai tên key bất kỳ:
+Two arbitrary key names:
 
 ```text
 stock:tenant42:sku42
 reservation:tenant42:req123
 ```
 
-không được bảo đảm có cùng hash slot. Có thể đặt **hash tag** là đoạn trong ngoặc nhọn:
+are not guaranteed to share a hash slot. You can place a **hash tag** inside curly braces:
 
 ```text
 stock:{tenant42:sku42}
 reservation:{tenant42:sku42}:req123
 ```
 
-Hai key này dùng cùng chuỗi `{tenant42:sku42}` để xác định hash slot. Nhờ đó một script có thể kiểm tra tồn kho và ghi reservation trên một primary phụ trách slot tương ứng.
+Both keys use the exact substring `{tenant42:sku42}` to compute their hash slot. Thus a script can check inventory and record a reservation on the single primary owning that slot.
 
-### 8.1. Kiểm tra slot trong Redis Cluster
+### 8.1. Checking Slots in Redis Cluster
 
 ```bash
 redis-cli CLUSTER KEYSLOT 'stock:{tenant42:sku42}'
 redis-cli CLUSTER KEYSLOT 'reservation:{tenant42:sku42}:req123'
 ```
 
-Khi đang nối tới một Redis Cluster có hỗ trợ lệnh, hai kết quả phải giống nhau. Trên standalone hoặc managed proxy, `CLUSTER KEYSLOT` có thể bị từ chối hoặc không có ý nghĩa theo cấu hình. Không coi lỗi này là bằng chứng script thiếu `KEYS`.
+When connected to a Redis Cluster supporting the command, both results must match. On standalone Redis or certain managed proxies, `CLUSTER KEYSLOT` may be rejected or meaningless depending on configuration. Do not treat such an error as proof that the script lacks `KEYS`.
 
-### 8.2. Đánh đổi của hash tag
+### 8.2. Hash Tag Trade-Offs
 
-Không nên gom toàn bộ tenant thành một tag `{tenant42}` nếu chỉ cần transaction trên từng SKU: mọi key cùng slot có thể tập trung tải vào một primary. Cân nhắc tag theo **đơn vị cần tính nguyên tử**, như `{tenant42:sku42}`.
+Do not collapse an entire tenant into one tag `{tenant42}` if transactions are only needed per SKU: placing all keys in one slot can concentrate load onto a single primary. Scope the tag to **the unit needing atomicity**, such as `{tenant42:sku42}`.
 
-| Nhu cầu | Key cùng slot? | Thiết kế |
+| Need | Same-slot keys? | Design |
 | --- | --- | --- |
-| Một script đọc/ghi duy nhất key tồn kho | Tự nhiên có một key | `stock:{tenant42:sku42}` |
-| Script cập nhật tồn kho và reservation cùng SKU | Cần cùng slot | Tag `{tenant42:sku42}` ở cả hai |
-| Script chuyển giữa hai SKU ở slot khác nhau | Không đáp ứng một script đa-slot thông thường | Thiết kế quy trình phối hợp khác |
-| Truy vấn độc lập hai key không cần nguyên tử | Không cần cố gộp vào một script | Hai request phù hợp hoặc cấu trúc khác |
+| Script reading/writing a single inventory key | Naturally one key | `stock:{tenant42:sku42}` |
+| Script updating inventory and reservation for one SKU | Must share slot | Tag `{tenant42:sku42}` on both |
+| Script transferring between two SKUs in different slots | Cannot use a standard multi-slot script | Use a different coordination workflow |
+| Independent reads of two keys not needing atomicity | No need to force into one script | Separate requests or different schema |
 
-**Quan trọng:** client Java có khả năng cluster-aware **không làm hợp lệ một transaction/script cross-slot**. Việc định tuyến sẽ được thực hiện theo key đầu vào; đây chính là một lý do Redis yêu cầu khai báo đầy đủ các tên key.
+**Important:** a cluster-aware Java client **does not make a cross-slot transaction/script valid**. Routing relies on the declared input keys—one major reason Redis requires full key declaration.
 
-## 9. Ví dụ sai và ví dụ đúng khi cần tạo nhiều key
+## 9. Wrong vs. Right Examples When Creating Multiple Keys
 
-Giả sử ứng dụng tạo reservation cho đơn hàng. Thay vì để Lua tự tính key từ mã đặt hàng:
+Suppose an application creates an order reservation. Instead of letting Lua compute the key from the order ID:
 
 ```lua
--- SAI THEO QUY TẮC CÔNG BỐ KEY:
+-- WRONG ACCORDING TO KEY DECLARATION RULES:
 local reservationKey = 'reservation:' .. ARGV[1]
 redis.call('SET', reservationKey, 'pending')
 return 1
 ```
 
-Hãy tạo key ở Java hoặc tầng client:
+Build the key in Java or the client layer:
 
 ```text
 requestId = "req123"
@@ -405,7 +405,7 @@ reservationKey = "reservation:{tenant42:sku42}:req123"
 EVAL <script> 2 stock:{tenant42:sku42} reservation:{tenant42:sku42}:req123 2 req123
 ```
 
-Script chỉ thao tác trên `KEYS[1]` và `KEYS[2]`:
+The script operates only on `KEYS[1]` and `KEYS[2]`:
 
 ```lua
 local stockKey = KEYS[1]
@@ -413,22 +413,22 @@ local reservationKey = KEYS[2]
 local quantity = tonumber(ARGV[1])
 local requestId = ARGV[2]
 
--- ... validate và xử lý theo nghiệp vụ ...
+-- ... validate and process per business rules ...
 ```
 
-Việc **tạo tên key ở client** không tự động bảo vệ chống key injection/tenant escape. Client vẫn phải kiểm tra tenant, requestId, format và quyền; chỉ cho phép lấy tenant từ context đã xác thực, không lấy trực tiếp từ input không đáng tin.
+**Building key names client-side** does not automatically protect against key injection or tenant escape. The client must still validate tenant, `requestId`, format, and permissions; derive tenant only from an authenticated context, never straight from untrusted input.
 
-## 10. Ví dụ hoàn chỉnh: giữ hàng tồn kho và chống xử lý trùng
+## 10. Complete Example: Reserving Inventory with Duplicate Prevention
 
-Bài toán: một worker cần **trừ tồn kho** và **ghi nhận reservation** đúng một lần trong một khoảng thời gian:
+Problem: a worker needs to **deduct stock** and **record a reservation** at most once within a time window:
 
-- `KEYS[1]`: key lưu số tồn kho.
-- `KEYS[2]`: key đánh dấu request đã giữ hàng.
-- `ARGV[1]`: số lượng muốn giữ.
-- `ARGV[2]`: mã request để lưu vào reservation.
-- `ARGV[3]`: TTL của dấu reservation tính bằng giây.
+- `KEYS[1]`: key holding current stock count.
+- `KEYS[2]`: key marking that the request has already reserved stock.
+- `ARGV[1]`: quantity to reserve.
+- `ARGV[2]`: request ID stored in the reservation.
+- `ARGV[3]`: reservation marker TTL in seconds.
 
-### 10.1. Script minh họa (Lua Redis)
+### 10.1. Illustrative Script (Redis Lua)
 
 ```lua
 -- KEYS[1] = stock:{tenant42:sku42}
@@ -455,14 +455,14 @@ if KEYS[1] == KEYS[2] then
     return redis.error_reply('ERR stock and reservation keys must differ')
 end
 
--- Mã yêu cầu đã được ghi: không giảm tồn kho lần nữa.
+-- Request ID already recorded: do not deduct stock again.
 if redis.call('EXISTS', KEYS[2]) == 1 then
     return 2
 end
 
 local rawStock = redis.call('GET', KEYS[1])
 if not rawStock then
-    return -1 -- thiếu key stock, không tự tạo tồn kho bằng 0
+    return -1 -- stock key missing; do not initialize to 0
 end
 local stock = tonumber(rawStock)
 if not stock or stock ~= math.floor(stock) or stock < 0 then
@@ -477,79 +477,79 @@ redis.call('SET', KEYS[2], ARGV[2], 'EX', ttl)
 return 1
 ```
 
-Quy ước phản hồi:
+Response convention:
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | ---: | --- |
-| `1` | Đã giảm tồn kho và tạo reservation |
-| `2` | Reservation key đã tồn tại; không giảm lại |
-| `0` | Không đủ tồn kho |
-| `-1` | Key tồn kho chưa có |
-| Redis error | Đầu vào hoặc dữ liệu nguồn không hợp lệ, hoặc lỗi Redis |
+| `1` | Deducted stock and created reservation |
+| `2` | Reservation key already exists; did not deduct again |
+| `0` | Insufficient stock |
+| `-1` | Stock key missing |
+| Redis error | Invalid input or source data, or Redis error |
 
-Vì Redis thực thi script không để client khác chen giữa, hai worker sử dụng **cùng reservation key** không thể cùng vượt qua kiểm tra `EXISTS=0` mà không có thao tác xóa hoặc expiry xen giữa.
+Because Redis executes the script without other clients interleaving, two workers using **the same reservation key** cannot both pass the `EXISTS=0` check without an intervening delete or expiration.
 
-**Giới hạn quan trọng:** script là minh họa cho hợp đồng `KEYS/ARGV`, **không phải hệ thống đặt hàng production hoàn chỉnh**:
+**Important limitations:** this script demonstrates the `KEYS/ARGV` contract, **not a complete production ordering system**:
 
-- TTL của reservation làm giới hạn **cửa sổ chống trùng**. Sau khi key hết hạn, gửi lại cùng request ID có thể trừ kho lần nữa.
-- Khi reservation đã tồn tại, script trả `2` mà **không xác minh quantity/subject của request cũ**; production cần lưu và đối chiếu dữ liệu idempotency chi tiết.
-- Nếu `SET` reservation gặp lỗi sau khi `DECRBY` đã chạy (ví dụ lỗi tài nguyên/giới hạn hệ thống), Redis không tự rollback `DECRBY`.
-- `DECRBY` nhận số nguyên Redis với giới hạn riêng; cần xác minh phạm vi số nguyên của stock/quantity và không dùng Lua number để tính số vượt mức chính xác.
-- Sự bền vững qua RDB/AOF, replication, failover và việc phục hồi đơn hàng phải được thiết kế cùng database/nguồn sự thật nghiệp vụ.
+- The reservation TTL bounds **the deduplication window**. Once the key expires, resending the same request ID can deduct stock again.
+- When a reservation already exists, the script returns `2` without **verifying the prior request's quantity/subject**; production must store and compare detailed idempotency metadata.
+- If `SET` on the reservation key fails after `DECRBY` ran (e.g., resource/system limit error), Redis does not auto-rollback `DECRBY`.
+- `DECRBY` accepts Redis integers with its own bounds; verify the integer range of stock/quantity and avoid imprecise Lua arithmetic on huge numbers.
+- Durability via RDB/AOF, replication, failover, and order recovery must be designed alongside the authoritative database/source of truth.
 
-### 10.2. Chuẩn bị và kiểm chứng trong lab
+### 10.2. Setup and Verification in the Lab
 
-**Thiết lập stock** trong môi trường Redis thử nghiệm:
+**Initialize stock** in a test Redis environment:
 
 ```bash
 redis-cli DEL 'stock:{tenant42:sku42}' 'reservation:{tenant42:sku42}:req123'
 redis-cli SET 'stock:{tenant42:sku42}' 10
 ```
 
-Do script dài, cách dễ chạy là lưu mã Lua thành file **ở môi trường lab riêng** rồi dùng:
+Because the script is long, an easy way to run it is saving the Lua code to a file **in your private lab environment** and running:
 
 ```bash
-# Ví dụ cú pháp redis-cli; reserve.lua là tệp lab do người học tự tạo.
+# Example redis-cli syntax; reserve.lua is a lab file created by the learner.
 redis-cli --eval reserve.lua 'stock:{tenant42:sku42}' 'reservation:{tenant42:sku42}:req123' , 3 req123 3600
 ```
 
-**Ý nghĩa cú pháp `redis-cli --eval`:** các đối số **trước dấu phẩy `,`** là key, các đối số **sau dấu phẩy** là `ARGV`. Không truyền dấu phẩy như một phần giá trị key.
+**Meaning of `redis-cli --eval` syntax:** arguments **before the comma `,`** are keys, and arguments **after the comma** are `ARGV`. Do not pass a comma as part of a key value.
 
-Kỳ vọng với stock=10:
+Expected with stock=10:
 
-1. Lần đầu trả `1`, stock còn `7`, reservation được tạo với TTL.
-2. Lần hai cùng request/key trả `2`, stock vẫn `7`.
-3. Nếu xóa key reservation trong lab và yêu cầu quantity=8 khi stock=7, trả `0`, stock không đổi.
+1. First run returns `1`, stock drops to `7`, and reservation is created with a TTL.
+2. Second run with the same request/key returns `2`, stock remains `7`.
+3. If you delete the reservation key in the lab and request quantity=8 when stock=7, it returns `0` and stock is unchanged.
 
-Nếu không muốn tạo file script, có thể gửi mã Lua qua API client hoặc dùng `EVAL` với nội dung đầy đủ theo cú pháp `EVAL script numkeys ...`. Bài hướng dẫn không đòi tạo thêm file trong workspace module.
+If you prefer not to create a script file, send the Lua code via a client API or use `EVAL` with the full text following `EVAL script numkeys ...`. This guide does not require creating extra files in the module workspace.
 
-## 11. Tại sao không dùng Redis KEYS/SCAN để tự tìm key trong script?
+## 11. Why Not Use Redis KEYS/SCAN to Discover Keys Inside a Script?
 
-Một kiểu thiết kế dễ mắc lỗi:
+An error-prone pattern:
 
 ```lua
--- KHÔNG NÊN:
+-- AVOID:
 local allKeys = redis.call('KEYS', 'user:*')
 for _, k in ipairs(allKeys) do
     redis.call('GET', k)
 end
 ```
 
-Vấn đề:
+Problems:
 
-1. Script truy cập **những key chưa được khai báo** qua `KEYS` đầu vào.
-2. Trên Redis Cluster, các key có thể nằm ở nhiều slot/nhiều primary khác nhau; script không thể tùy ý đi xuyên node.
-3. `KEYS` có thể quét lượng key rất lớn; gọi bên trong script làm Redis bị chặn lâu.
-4. Ngay cả `SCAN` cũng không làm quy tắc khai báo key biến mất, và loop nhiều lần trong script vẫn tăng thời gian chiếm event loop.
-5. Khi keyspace thay đổi hoặc TTL hết hạn, script không bảo đảm có “snapshot toàn hệ thống” theo ý nghĩa ứng dụng mong muốn.
+1. The script accesses **keys not declared** via input `KEYS`.
+2. In Redis Cluster, matching keys may live across multiple slots/primaries; a script cannot arbitrarily hop across nodes.
+3. `KEYS` can scan a huge number of keys; calling it inside a script blocks Redis for a long time.
+4. Even `SCAN` does not remove the key-declaration rule, and looping inside a script still monopolizes the event loop.
+5. When the keyspace mutates or TTLs expire, the script does not provide the "global system snapshot" the application expects.
 
-**Phương án tốt hơn:** tạo danh sách key ở client (nếu số lượng nhỏ và biết trước), dùng các cấu trúc tập hợp/Hash để tổ chức dữ liệu trong một key, hoặc thiết kế bài toán thành nhiều thao tác độc lập có cơ chế phối hợp ngoài script.
+**Better alternatives:** build the key list client-side (if small and known), organize data under a single declared key using Sets/Hashes, or split the problem into independent operations coordinated outside the script.
 
-## 12. Redis.call nhận những giá trị kiểu nào?
+## 12. What Types Does redis.call Receive?
 
-Redis dùng Lua 5.1 cho script/function Lua. `KEYS`/`ARGV` do Redis cung cấp, còn kết quả từ các lệnh Redis có thể được ánh xạ sang kiểu Lua.
+Redis uses Lua 5.1 for Lua scripts/functions. `KEYS`/`ARGV` are supplied by Redis, and command results are mapped to Lua types.
 
-Ví dụ:
+Example:
 
 ```lua
 local result = redis.call('GET', KEYS[1])
@@ -559,9 +559,9 @@ end
 return result
 ```
 
-Với chế độ reply thông dụng, `GET` trên key không có có thể được biểu diễn thành `false` trong Lua; **không** nên giả định mọi client/library hoặc chế độ RESP sẽ trả một kiểu Java giống hệt như vậy. Ở phía Java, hãy xác minh cách thư viện giải mã kết quả của `EVAL`/`FCALL`.
+Under default reply rules, `GET` on a missing key is represented as `false` in Lua; **do not** assume every client/library or RESP mode produces an identical Java type. In Java, verify how your library decodes `EVAL`/`FCALL` replies.
 
-### 12.1. Lua numbers và chuyển kiểu khi gửi lệnh
+### 12.1. Lua Numbers and Type Conversion When Sending Commands
 
 ```lua
 local n = tonumber(ARGV[1])
@@ -571,9 +571,9 @@ end
 return redis.call('INCRBY', KEYS[1], n)
 ```
 
-Không nên dùng Lua để cộng hai số nguyên cực lớn (vượt phạm vi biểu diễn chính xác của kiểu number) rồi gửi lại Redis. Nhiều lệnh Redis core hỗ trợ số nguyên signed 64-bit, nhưng cách chuyển số qua Lua có thể mất chính xác nếu không thiết kế cẩn thận.
+Do not use Lua to add huge integers (beyond exact `number` precision) and send them back to Redis. Many core Redis commands support 64-bit signed integers, whereas passing numbers through Lua can lose precision if not designed carefully.
 
-### 12.2. Cờ và chuỗi nên có quy ước rõ
+### 12.2. Flags and Strings Should Follow Clear Conventions
 
 ```lua
 local enabled = (ARGV[1] == 'true')
@@ -583,31 +583,31 @@ end
 return redis.call('SET', KEYS[1], 'disabled')
 ```
 
-Không dùng `if ARGV[1] then ...` để hiểu chuỗi `"false"` là sai, vì chuỗi không rỗng trong Lua vẫn là truthy. Nếu input có enum, whitelist các giá trị được chấp nhận.
+Do not write `if ARGV[1] then ...` expecting `"false"` to be falsy, because non-empty strings in Lua are truthy. For enum inputs, whitelist allowed values.
 
-### 12.3. Không tin vào thứ tự biến mất của key và TTL
+### 12.3. Do Not Rely on Key Expiration Ordering and TTL Implicitly
 
-Các key có thể chưa tồn tại hoặc hết hạn. Hãy quy định rõ:
+Keys may not exist yet or may have expired. Define clearly:
 
-- `GET` trên key chưa có nghĩa là mặc định 0, lỗi nghiệp vụ hay cần tạo key?
-- TTL của key có được thay đổi khi script `SET` không dùng `KEEPTTL`?
-- Khi `SET` ghi đè một key đang có TTL, deadline có thể bị thay đổi/xóa theo tùy chọn lệnh.
-- Khi script trừ số lượng và tạo reservation mới, các key có cùng hash slot nhưng **khác TTL**; việc key reservation hết hạn không tự “hoàn kho”.
+- Does `GET` on a missing key mean default 0, a business error, or creating the key?
+- Should a key's TTL change when the script calls `SET` without `KEEPTTL`?
+- Overwriting a key that has a TTL with `SET` can alter or remove its deadline depending on command options.
+- When a script deducts stock and creates a reservation, the keys share a hash slot but have **different TTLs**; expiration of the reservation key does not automatically "restock."
 
-Những quy tắc này quyết định tính đúng đắn của cache/đặt hàng, không phải chỉ việc truyền đúng KEYS/ARGV.
+These rules govern correctness of caching/ordering, not just passing `KEYS`/`ARGV` properly.
 
-## 13. Redis Functions: cùng nguyên tắc, hình thức đầu vào khác
+## 13. Redis Functions: Same Principles, Different Input Signature
 
-Redis Functions (từ Redis 7.0) cho phép đăng ký các hàm Lua dưới một thư viện trên server, rồi gọi chúng bằng `FCALL`/`FCALL_RO`. Thay vì truyền **toàn bộ script text** như `EVAL`, client gọi **tên function**.
+Redis Functions (since Redis 7.0) register Lua functions inside a server-managed library, invoked via `FCALL`/`FCALL_RO`. Instead of sending **the full script text** like `EVAL`, clients call **the function name**.
 
-Cú pháp:
+Syntax:
 
 ```text
 FCALL function numkeys [key ...] [arg ...]
 FCALL_RO function numkeys [key ...] [arg ...]
 ```
 
-Trên Lua function được đăng ký bằng `redis.register_function`, handler thường nhận **hai tham số `keys` và `args`**, thay vì dựa vào hai biến global `KEYS`/`ARGV` của EVAL:
+In a Lua function registered with `redis.register_function`, the handler receives **two parameters `keys` and `args`**, rather than relying on `EVAL`'s global `KEYS`/`ARGV` tables:
 
 ```lua
 #!lua name=stocklib
@@ -637,14 +637,14 @@ redis.register_function('stock_take_if_enough', function(keys, args)
 end)
 ```
 
-Trong đoạn này:
+In this snippet:
 
-- `keys[1]` giữ vai trò của `KEYS[1]` trong EVAL.
-- `args[1]` giữ vai trò của `ARGV[1]` trong EVAL.
-- Lệnh `FCALL` vẫn phải khai báo `numkeys` và đưa key trước các arg.
-- Không được tự ghép tên key từ `args`, cũng không được truy cập những key được khám phá từ dữ liệu Redis.
+- `keys[1]` plays the role of `KEYS[1]` in `EVAL`.
+- `args[1]` plays the role of `ARGV[1]` in `EVAL`.
+- `FCALL` still requires declaring `numkeys` and placing keys before args.
+- Do not concatenate key names from `args`, and do not access keys discovered from Redis data.
 
-Nếu thư viện `stocklib` đã được nạp thành công trên server, gọi:
+Once library `stocklib` is loaded on the server, invoke:
 
 ```bash
 redis-cli SET 'stock:{tenant42:sku42}' 8
@@ -652,105 +652,105 @@ redis-cli FCALL stock_take_if_enough 1 'stock:{tenant42:sku42}' 3
 redis-cli GET 'stock:{tenant42:sku42}'
 ```
 
-Kỳ vọng trả `1` và stock giảm từ 8 xuống 5. Trong thực tế, phải dùng `FUNCTION LOAD` qua quy trình triển khai để nạp library (với quyền phù hợp); **chỉ gọi FCALL không tự tạo function**.
+Expected result is `1` and stock drops from 8 to 5. In practice, load the library via `FUNCTION LOAD` in your deployment pipeline (with appropriate permissions); **calling `FCALL` alone does not create the function**.
 
-### 13.1. So sánh EVAL và Functions
+### 13.1. Comparing EVAL and Functions
 
-| Tiêu chí | Lua script qua EVAL/EVALSHA | Redis Functions |
+| Criterion | Lua script via EVAL/EVALSHA | Redis Functions |
 | --- | --- | --- |
-| Cách cung cấp logic | Mã Lua hoặc SHA của script | Function/library đã đăng ký |
-| Lời gọi client | `EVAL` / `EVALSHA` | `FCALL` / `FCALL_RO` |
-| Đầu vào key/value | `KEYS` và `ARGV` | `keys` và `args` của handler |
-| Số key truyền vào | `numkeys` | `numkeys` |
-| Quy tắc key declaration | Mọi key được truy cập phải khai báo | **Cùng quy tắc** |
-| Vòng đời triển khai | Script cache có thể bị evict/flush | Library/function được quản lý bằng cơ chế Functions |
-| Phụ thuộc phiên bản | EVAL/EVALSHA có từ Redis cũ | Redis 7.0+ |
+| How logic is supplied | Lua code or script SHA | Registered function/library |
+| Client call | `EVAL` / `EVALSHA` | `FCALL` / `FCALL_RO` |
+| Key/value inputs | `KEYS` and `ARGV` | Handler parameters `keys` and `args` |
+| Key count parameter | `numkeys` | `numkeys` |
+| Key declaration rule | Every accessed key must be declared | **Same rule** |
+| Deployment lifecycle | Script cache may be evicted/flushed | Libraries/functions managed via Functions commands |
+| Version dependency | `EVAL`/`EVALSHA` available in older Redis | Redis 7.0+ |
 
-Không dùng lệnh `FCALL_RO` với hàm có thao tác ghi chỉ để “tăng tốc”. Hàm chỉ đọc cần được khai báo/đánh dấu phù hợp với quy tắc của Redis Functions và không thực thi lệnh ghi.
+Do not call `FCALL_RO` on a writing function just to "go faster." Read-only functions must be declared/flagged per Redis Functions rules and must not execute write commands.
 
-## 14. EVALSHA, SCRIPT LOAD, NOSCRIPT và vòng đời script
+## 14. EVALSHA, SCRIPT LOAD, NOSCRIPT, and Script Lifecycle
 
-Khi gọi `EVAL` với một mã Lua, Redis có thể cache nội dung script và sử dụng SHA1 làm định danh. Client có thể dùng:
+When calling `EVAL` with Lua code, Redis may cache the script body and use its SHA1 as an identifier. Clients can use:
 
 ```text
 SCRIPT LOAD script
 EVALSHA sha1 numkeys [key ...] [arg ...]
 ```
 
-Ví dụ ngắn:
+Short example:
 
 ```bash
 redis-cli SCRIPT LOAD "return redis.call('GET', KEYS[1])"
 ```
 
-Kết quả là một SHA1. Client có thể dùng SHA này trong `EVALSHA` với **key và arg đúng thứ tự**, ví dụ khái niệm:
+This returns a SHA1. The client can pass this SHA to `EVALSHA` with **keys and args in the exact order**, conceptually:
 
 ```text
 EVALSHA <sha1-returned-by-SCRIPT-LOAD> 1 lab:lua:003:greeting
 ```
 
-Nếu server không có script SHA đó trong cache (do restart, failover, flush hoặc cơ chế quản lý/eviction), `EVALSHA` có thể trả `NOSCRIPT`. Ứng dụng cần **nạp lại hoặc chuyển về EVAL** có kiểm soát.
+If the server lacks that script SHA in cache (due to restart, failover, flush, or cache eviction), `EVALSHA` returns `NOSCRIPT`. Applications must **reload or fall back to `EVAL`** in a controlled way.
 
-**Điều không đổi:** thay `EVAL` bằng `EVALSHA` **không thay đổi** quy tắc `numkeys`, phân chia `KEYS/ARGV`, hash slot, ACL, tính nguyên tử hay xử lý lỗi. SHA là phương thức nhận diện **mã nguồn**, không phải ID giao dịch hoặc ID của key.
+**What stays the same:** replacing `EVAL` with `EVALSHA` **does not change** `numkeys`, `KEYS/ARGV` splitting, hash slots, ACLs, atomicity, or error handling. The SHA identifies **the source code**, not a transaction ID or key ID.
 
-Trên Redis mới, cache có thể có chính sách loại bỏ những script được tạo bằng `EVAL`; không nên xem script cache là kho lưu mã vĩnh viễn hoặc bảo đảm sẽ sống qua failover. Redis Functions có vòng đời triển khai riêng phù hợp với code được quản lý trên server.
+In newer Redis versions, the cache can evict scripts created by `EVAL`; do not treat the script cache as permanent storage or assume it survives failover. Redis Functions have a separate deployment lifecycle suited for server-managed code.
 
-## 15. Quyền truy cập, ACL và script không phải nơi vượt quyền
+## 15. Access Control, ACLs, and Why Scripts Cannot Bypass Permissions
 
-Không vì đưa logic vào Lua mà được phép tùy ý truy cập key hoặc lệnh bị cấm. Redis ACL, key patterns, chức năng script và cấu hình endpoint có thể giới hạn những thao tác mà tài khoản ứng dụng được thực hiện.
+Putting logic inside Lua does not grant permission to access forbidden keys or commands. Redis ACLs, key patterns, scripting settings, and endpoint policies can restrict what an application account may run.
 
-Ví dụ ứng dụng chỉ được đọc/ghi các key:
+For example, an application may only be permitted to read/write keys matching:
 
 ```text
 stock:{tenant42:sku42}
 reservation:{tenant42:sku42}:*
 ```
 
-Không được nhận trực tiếp `KEYS[1]`/`KEYS[2]` từ request HTTP không xác thực rồi chuyển cho `EVAL`. Trên backend phải xác thực tenant, kiểm tra SKU và định danh request, rồi tạo key theo một namespace có chủ đích.
+Never accept `KEYS[1]`/`KEYS[2]` straight from an unauthenticated HTTP request and forward them to `EVAL`. The backend must authenticate the tenant, validate the SKU and request ID, and construct keys within an intentional namespace.
 
-### 15.1. Phân biệt lỗi thường gặp
+### 15.1. Diagnosing Common Errors
 
-| Triệu chứng | Khả năng nguyên nhân | Xử lý |
+| Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `ERR wrong number of arguments` | `numkeys` hoặc cú pháp Redis sai | Xem lại số key và args |
-| Script báo `expected 2 keys` | Client truyền thiếu/thừa key | Đồng bộ API contract |
-| `CROSSSLOT` | Key ở nhiều hash slot | Thiết kế lại hash tag/phạm vi transaction |
-| `NOPERM` | ACL không cho gọi lệnh hoặc truy cập key | Cấp quyền tối thiểu đúng phạm vi; không bypass |
-| `NOSCRIPT` | EVALSHA với SHA chưa có ở server đang kết nối | SCRIPT LOAD/EVAL fallback theo chính sách |
-| `WRONGTYPE` | Kiểu Redis key không tương thích | Kiểm tra `TYPE`, schema/namespace |
-| `ERR invalid quantity` | Input `ARGV` không hợp lệ theo script | Validate phía client và server |
-| Timeout sau gửi EVAL/FCALL | Không chắc script đã thực thi chưa | Reconcile/idempotency, tránh retry mù |
-| Script chạy lâu | Loop lớn/quét key/logic nặng | Giảm lượng xử lý, phân lô bên ngoài |
+| `ERR wrong number of arguments` | Wrong `numkeys` or Redis command syntax | Check key count and arguments |
+| Script reports `expected 2 keys` | Client passed too few/many keys | Align API contract |
+| `CROSSSLOT` | Keys reside in multiple hash slots | Redesign hash tags / transaction scope |
+| `NOPERM` | ACL denies command or key access | Grant least-privilege scope; do not bypass |
+| `NOSCRIPT` | `EVALSHA` with SHA absent on connected server | `SCRIPT LOAD`/`EVAL` fallback per policy |
+| `WRONGTYPE` | Incompatible Redis key type | Inspect `TYPE`, schema/namespace |
+| `ERR invalid quantity` | Invalid `ARGV` input per script | Validate client-side and server-side |
+| Timeout after sending `EVAL`/`FCALL` | Unclear whether script executed | Reconcile/use idempotency; avoid blind retries |
+| Slow script execution | Large loop / key scan / heavy logic | Reduce work, batch externally |
 
-**Lưu ý về ACL:** kết quả cụ thể còn phụ thuộc Redis version và cách client gọi script/function, nhưng bảo mật phải được kiểm thử **với đúng service account** đang chạy ứng dụng, không chỉ tài khoản admin trong lab.
+**Note on ACLs:** exact behavior depends on Redis version and how the client invokes scripts/functions, so security must be tested **with the actual service account** used by the app, not just an admin account in a lab.
 
-## 16. Nguyên tử, Redis event loop và giới hạn hiệu năng
+## 16. Atomicity, the Redis Event Loop, and Performance Bounds
 
-Redis thực thi các script/Functions theo cơ chế không cho lệnh của client khác chen vào giữa quá trình thực thi script trên một Redis primary. Điều này tạo lợi ích rất lớn cho các thao tác “kiểm tra rồi ghi”, nhưng cũng là lý do **script dài có thể làm chậm Redis**.
+Redis runs scripts/Functions so that commands from other clients do not interleave during execution on a primary. That provides huge benefits for "check-then-write" operations, but it is also why **a long script can slow down Redis**.
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-1. Không gọi `KEYS *`, lặp vô hạn hoặc duyệt hàng triệu phần tử trong một script.
-2. Không đưa I/O mạng, lời gọi HTTP hoặc thao tác file từ Lua Redis vào thiết kế; runtime scripting bị giới hạn và không phải môi trường thực thi ứng dụng tổng quát.
-3. Tính trước payload/điều kiện có thể tính ở Java, rồi chỉ dùng Lua cho phần **cần nguyên tử**.
-4. Validate số lượng keys/args và kiểu dữ liệu **trước khi có ghi**.
-5. Cấu hình timeout/giới hạn script và quan sát độ trễ p95/p99; tránh “chữa” một script chậm bằng cách nâng timeout client vô hạn.
-6. Nếu script chứa nhiều lệnh ghi có thể lỗi ở giữa, không coi `redis.call`/`pcall` là cơ chế rollback.
-7. Tách các workflow dài thành nhiều bước có trạng thái, idempotency và nguồn dữ liệu bền vững.
+1. Never call `KEYS *`, run infinite loops, or iterate over millions of elements inside a script.
+2. Do not design network I/O, HTTP calls, or file access inside Redis Lua; the scripting runtime is sandboxed and not a general application environment.
+3. Precompute payloads and conditions in Java wherever possible, keeping only **what must be atomic** in Lua.
+4. Validate key/arg counts and data types **before any writes**.
+5. Set timeouts/script limits and monitor p95/p99 latency; do not "fix" a slow script by raising client timeouts indefinitely.
+6. If a script contains multiple writes that might fail midway, do not treat `redis.call`/`pcall` as a rollback mechanism.
+7. Break long workflows into stateful steps with idempotency and a durable data store.
 
-### 16.1. Script có tự đảm bảo durability không?
+### 16.1. Does a Script Guarantee Durability?
 
-**Không.** Một reply thành công của `EVAL`/`FCALL` không tự chứng minh dữ liệu đã được fsync vào AOF hoặc đồng bộ đến mọi replica. RDB/AOF, replication, failover, thời điểm mất kết nối và sự nhất quán với DB bên ngoài vẫn cần được thiết kế.
+**No.** A successful `EVAL`/`FCALL` reply does not prove the data has been fsynced to AOF or replicated to every replica. RDB/AOF, replication, failover, disconnect windows, and consistency with external databases still require explicit design.
 
-Với ví dụ reservation: nếu Redis primary đã giảm tồn kho nhưng Java bị timeout trước khi nhận reply, Java **không thể suy** rằng thao tác không xảy ra. Dùng `requestId` và cơ chế lưu trạng thái idempotent để reconcile.
+In the reservation example: if the Redis primary deducted stock but Java timed out before reading the reply, Java **cannot deduce** that the operation did not occur. Use `requestId` and idempotent state storage to reconcile.
 
-### 16.2. Không trộn nhiều external transaction
+### 16.2. Do Not Mix Multiple External Transactions
 
-Lua Redis không thể rollback một SQL transaction đã commit, cũng không giữ đồng bộ hai chiều với Kafka/HTTP API. Nếu nghiệp vụ cần đồng bộ Redis với hệ thống khác, cân nhắc transactional outbox/inbox, idempotency và cơ chế bù phù hợp.
+Redis Lua cannot roll back a committed SQL transaction, nor keep two-way synchronization with Kafka/HTTP APIs. When business workflows must synchronize Redis with other systems, consider transactional outbox/inbox, idempotency, and compensating mechanisms.
 
-## 17. Java Spring Data Redis: truyền KEYS và ARGV đúng vị trí
+## 17. Java Spring Data Redis: Passing KEYS and ARGV in Position
 
-Spring Data Redis hỗ trợ chạy script qua `RedisTemplate`/`StringRedisTemplate` và `RedisScript`. Mẫu dưới đây sử dụng `DefaultRedisScript<Long>` để lấy kết quả số nguyên của một script đơn giản.
+Spring Data Redis supports running scripts via `RedisTemplate`/`StringRedisTemplate` and `RedisScript`. The sample below uses `DefaultRedisScript<Long>` to retrieve an integer result from a simple script.
 
 ```java
 import java.util.List;
@@ -782,7 +782,7 @@ public final class StockService {
         if (quantity < 1 || quantity > 1_000_000L) {
             throw new IllegalArgumentException("Invalid quantity");
         }
-        // tenant, sku phải đến từ ngữ cảnh đã xác thực/được validate.
+        // tenant and sku must come from an authenticated/validated context.
         String key = "stock:{" + tenant + ":" + sku + "}";
         Long result = redis.execute(
             takeIfEnough,
@@ -797,22 +797,22 @@ public final class StockService {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `List.of(key)` là danh sách **key**; Spring Data Redis truyền qua phần `numkeys/key arguments` tương ứng.
-- `Long.toString(quantity)` là **giá trị ARGV**, không phải Redis key.
-- `setResultType(Long.class)` yêu cầu thư viện giải mã phản hồi kiểu số.
-- `redis.execute(...)` có thể chọn EVALSHA rồi fallback EVAL theo cách triển khai của client/script executor; không nên tự hardcode giả định “SHA luôn đã có”.
-- Ví dụ Java này giảm một key và trả `true/false`, chưa xây hệ thống đặt hàng có reservation/idempotency; cần thiết kế riêng cho lỗi sau script và retry.
+- `List.of(key)` is the **key** list; Spring Data Redis maps it to `numkeys` and key arguments.
+- `Long.toString(quantity)` is an **`ARGV` value**, not a Redis key.
+- `setResultType(Long.class)` tells the library to decode a numeric reply.
+- `redis.execute(...)` may use `EVALSHA` with `EVAL` fallback depending on the client/script executor implementation; do not hardcode an assumption that "the SHA is always cached."
+- This Java example decrements one key and returns `true/false` without building reservation/idempotency; add dedicated handling for post-script errors and retries.
 
-**Kiểm tra phiên bản:** overload và generic của Spring Data Redis có thể thay đổi. Mẫu cần được kiểm chứng với serializer, client Lettuce/Jedis, môi trường Redis Cluster và phiên bản thư viện của dự án. Trong pipeline/transaction, kết quả trả tức thời có thể khác so với lời gọi đồng bộ.
+**Version check:** Spring Data Redis overloads and generics can vary. Verify samples against your project's serializers, Lettuce/Jedis driver, Redis Cluster environment, and library version. Inside pipelines or transactions, immediate return values may differ from synchronous calls.
 
-### 17.1. Truyền nhiều key trong Java
+### 17.1. Passing Multiple Keys in Java
 
-Với script hai key phần 10:
+For the two-key script in Section 10:
 
 ```java
-String tag = tenant + ":" + sku; // giá trị được validate
+String tag = tenant + ":" + sku; // validated values
 String stockKey = "stock:{" + tag + "}";
 String reservationKey = "reservation:{" + tag + "}:" + requestId;
 
@@ -827,28 +827,28 @@ Long result = stringRedisTemplate.execute(
 );
 ```
 
-`reservationScript` và `stringRedisTemplate` là các biến được tạo/cấu hình trong ứng dụng. Trình tự của `keys` **phải đúng hợp đồng** script: đảo hai key có thể làm Redis trừ một reservation hoặc báo lỗi, không có hệ thống kiểu tĩnh nào tự hiểu ý nghĩa `KEYS[1]`.
+`reservationScript` and `stringRedisTemplate` are application-configured instances. The ordering of `keys` **must match the script contract**: swapping two keys can deduct a reservation key or fail, and no static type system knows the meaning of `KEYS[1]`.
 
-### 17.2. Không đưa dữ liệu nhạy cảm vào tên key tùy tiện
+### 17.2. Do Not Put Sensitive Data into Arbitrary Key Names
 
-Tên key có thể xuất hiện trong metric, log, monitoring, ACL pattern hoặc công cụ quản trị. Nếu chứa email/điện thoại, PII có thể bị lộ ngoài ý muốn. Dùng định danh kỹ thuật đã chuẩn hóa và không log payload bí mật của `ARGV` khi ghi lỗi.
+Key names can surface in metrics, logs, monitoring, ACL patterns, and admin tools. Including emails or phone numbers can accidentally expose PII. Use normalized technical identifiers and avoid logging secret `ARGV` payloads on errors.
 
-## 18. Thiết kế API có hợp đồng KEYS/ARGV rõ ràng
+## 18. Designing an API with a Clear KEYS/ARGV Contract
 
-Một script production nên được mô tả giống một function API:
+A production script should be documented like a function API:
 
-| Thành phần | Tên | Kiểu | Quy tắc |
+| Component | Name | Type | Rule |
 | --- | --- | --- | --- |
-| `KEYS[1]` | `stockKey` | Redis String key | Có sẵn, chứa integer tồn kho |
-| `KEYS[2]` | `reservationKey` | Redis String key | Cùng slot với stock, unique theo request |
-| `ARGV[1]` | `quantity` | Số nguyên dương | 1..1.000.000 theo ví dụ |
-| `ARGV[2]` | `requestId` | Chuỗi non-empty | Idempotency key do backend quản lý |
-| `ARGV[3]` | `ttlSeconds` | Số nguyên dương | 1..86.400 theo ví dụ |
-| `return` | `status` | Số nguyên | 1 success, 2 already, 0 insufficient, -1 missing |
+| `KEYS[1]` | `stockKey` | Redis String key | Existing key holding integer stock |
+| `KEYS[2]` | `reservationKey` | Redis String key | Same slot as stock, unique per request |
+| `ARGV[1]` | `quantity` | Positive integer | 1..1,000,000 in the example |
+| `ARGV[2]` | `requestId` | Non-empty string | Backend-managed idempotency key |
+| `ARGV[3]` | `ttlSeconds` | Positive integer | 1..86,400 in the example |
+| `return` | `status` | Integer | 1 success, 2 already, 0 insufficient, -1 missing |
 
-### 18.1. Version hóa script và contract
+### 18.1. Versioning Scripts and Contracts
 
-Khi thay đổi thứ tự key hoặc thêm tham số, hãy thay đổi version contract cùng với code client:
+When changing key order or adding arguments, version the contract alongside client code:
 
 ```text
 reserveStockV1:
@@ -862,45 +862,45 @@ reserveStockV2:
   ...
 ```
 
-Không thay script server trước rồi mới đổi Java client tùy tiện, vì trong rolling deployment các pod phiên bản cũ và mới có thể cùng chạy. Redis Functions cũng cần quy trình quản lý library/function names và khả năng tương thích khi nâng cấp.
+Do not arbitrarily update the server script before the Java client, because old and new pods coexist during rolling deployments. Redis Functions also require managing library/function names and upgrade compatibility.
 
-### 18.2. Khi nào nên dùng Lua?
+### 18.2. When Should You Use Lua?
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 | --- | --- |
-| Chỉ tăng bộ đếm | `INCR`/`INCRBY` trực tiếp |
-| Chỉ ghi key nếu chưa tồn tại | `SET key value NX` trực tiếp |
-| Đặt value kèm TTL nguyên tử | `SET key value EX seconds` trực tiếp |
-| Kiểm tra điều kiện trong một key rồi sửa key đó | Lua/Function hoặc lệnh core đặc thù |
-| Kiểm tra và sửa nhiều key cùng slot | Lua/Function, có kiểm soát lỗi và giới hạn |
-| Giao dịch nhiều key khác slot hoặc nhiều hệ thống | Không dùng một Lua script đơn lẻ; kiến trúc phối hợp |
-| Workflow dài nhiều phút | State machine/queue/saga; không giữ script chạy |
+| Increment a counter | Direct `INCR`/`INCRBY` |
+| Write a key only if absent | Direct `SET key value NX` |
+| Set value with atomic TTL | Direct `SET key value EX seconds` |
+| Check condition on one key then mutate it | Lua/Function or specialized core command |
+| Check and mutate multiple same-slot keys | Lua/Function with error controls and bounds |
+| Transaction across different slots or multiple systems | Not a single Lua script; coordination architecture |
+| Multi-minute workflow | State machine/queue/saga; do not keep a script running |
 
-**Nguyên tắc:** nếu Redis đã có một lệnh nguyên tử thỏa yêu cầu, thường nên dùng lệnh đó thay vì viết script dài, khó kiểm thử và tốn thời gian Redis event loop.
+**Rule of thumb:** if Redis already provides a single atomic command that meets the requirement, usually prefer it over writing a longer script that is harder to test and consumes Redis event-loop time.
 
-## 19. Lab thực hành KEYS/ARGV (chỉ Redis test)
+## 19. KEYS/ARGV Practice Lab (Test Redis Only)
 
-Lab sử dụng tiền tố `lab:lua:003:`; chỉ chạy trên Redis thử nghiệm được phép. Các lệnh `DEL` chỉ làm sạch những key lab do bài thực hành tạo.
+The lab uses the `lab:lua:003:` prefix; run only on an authorized test Redis instance. `DEL` commands only clean up lab keys created by these exercises.
 
-### Bài A — Khảo sát KEYS và ARGV
+### Exercise A — Inspecting KEYS and ARGV
 
 ```bash
 redis-cli EVAL "return {#KEYS, #ARGV, KEYS[1], ARGV[1]}" 1 lab:lua:003:k1 hello
 redis-cli EVAL "return {#KEYS, #ARGV, ARGV[1], ARGV[2]}" 0 lab:lua:003:k1 hello
 ```
 
-Giải thích vì sao cùng `lab:lua:003:k1` ở lệnh đầu là `KEYS[1]` nhưng ở lệnh thứ hai là `ARGV[1]`.
+Explain why `lab:lua:003:k1` is `KEYS[1]` in the first command but `ARGV[1]` in the second.
 
-### Bài B — GET theo KEYS
+### Exercise B — GET via KEYS
 
 ```bash
 redis-cli SET lab:lua:003:message "hello redis"
 redis-cli EVAL "return redis.call('GET', KEYS[1])" 1 lab:lua:003:message
 ```
 
-Đổi `numkeys=0` mà vẫn dùng `KEYS[1]` trong Lua; quan sát lỗi và giải thích cách sửa đúng, không đưa key vào `ARGV` rồi dùng làm key.
+Change `numkeys=0` while keeping `KEYS[1]` in Lua; observe the error and explain the proper fix without putting the key into `ARGV` to use as a key.
 
-### Bài C — HSET với field/value là ARGV
+### Exercise C — HSET with Field/Value in ARGV
 
 ```bash
 redis-cli DEL lab:lua:003:profile
@@ -908,9 +908,9 @@ redis-cli EVAL "redis.call('HSET', KEYS[1], ARGV[1], ARGV[2]); return redis.call
 redis-cli HGETALL lab:lua:003:profile
 ```
 
-Chỉ có **một Redis key** là `profile`. `displayName` là tên Hash field, không cần khai báo như một key.
+There is only **one Redis key**, `profile`. `displayName` is a Hash field name and does not need to be declared as a key.
 
-### Bài D — SET với EX qua ARGV
+### Exercise D — SET with EX via ARGV
 
 ```bash
 redis-cli EVAL "return redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])" 1 lab:lua:003:ttl-key active 30
@@ -918,20 +918,20 @@ redis-cli GET lab:lua:003:ttl-key
 redis-cli TTL lab:lua:003:ttl-key
 ```
 
-Giải thích vì sao `30` là `ARGV[2]`, không phải một Redis key thứ hai.
+Explain why `30` is `ARGV[2]`, not a second Redis key.
 
-### Bài E — Kiểm tra hai key có cùng slot
+### Exercise E — Checking Whether Two Keys Share a Slot
 
-Trên Redis Cluster:
+On Redis Cluster:
 
 ```bash
 redis-cli CLUSTER KEYSLOT 'stock:{tenant42:sku42}'
 redis-cli CLUSTER KEYSLOT 'reservation:{tenant42:sku42}:req123'
 ```
 
-So sánh với hai key không có hash tag. Giải thích vì sao mỗi key nằm trong đúng danh sách `KEYS` vẫn **chưa đủ** nếu chúng thuộc hai slot khác nhau.
+Compare with two keys lacking hash tags. Explain why listing both keys in `KEYS` is **still insufficient** if they fall in different slots.
 
-### Bài F — Script kiểm tra tồn kho
+### Exercise F — Inventory Check Script
 
 ```bash
 redis-cli SET lab:lua:003:stock 5
@@ -939,11 +939,11 @@ redis-cli EVAL "local n=tonumber(ARGV[1]); if not n or n<1 or n~=math.floor(n) t
 redis-cli GET lab:lua:003:stock
 ```
 
-Kỳ vọng: script trả `1`, tồn kho còn `3`. Gọi lại với `n=4`: script trả `0`, tồn kho vẫn `3`. Nêu lý do tính nguyên tử khác hai request `GET`/`DECRBY` từ client.
+Expected: script returns `1`, stock drops to `3`. Call again with `n=4`: script returns `0`, stock stays `3`. Explain how atomicity differs from two client `GET`/`DECRBY` requests.
 
-### Bài G — Xử lý lỗi trước và sau ghi
+### Exercise G — Error Handling Before and After Writes
 
-Trên key lab:
+On a lab key:
 
 ```bash
 redis-cli DEL lab:lua:003:error
@@ -951,19 +951,19 @@ redis-cli EVAL "redis.call('SET', KEYS[1], 'written'); return redis.call('LPUSH'
 redis-cli GET lab:lua:003:error
 ```
 
-Lệnh `LPUSH` lỗi `WRONGTYPE` nhưng `GET` vẫn thấy `written`. Hãy giải thích vì sao **script nguyên tử không tự rollback khi lỗi runtime**.
+`LPUSH` fails with `WRONGTYPE`, yet `GET` still sees `written`. Explain why **an atomic script does not auto-rollback on runtime errors**.
 
-### Bài H — EVALSHA và NOSCRIPT
+### Exercise H — EVALSHA and NOSCRIPT
 
 ```bash
 redis-cli SCRIPT LOAD "return redis.call('GET', KEYS[1])"
 ```
 
-Ghi SHA trả về. Sau đó dùng `EVALSHA sha 1 lab:lua:003:message`. Hãy giải thích vì sao SHA có thể không còn trong cache sau thay đổi phiên bản, restart hoặc failover, và tại sao client cần fallback.
+Record the returned SHA. Then run `EVALSHA sha 1 lab:lua:003:message`. Explain why the SHA may disappear from cache after version changes, restarts, or failovers, and why clients need a fallback.
 
-### Bài I — Đọc hợp đồng keys/args của Function
+### Exercise I — Reading a Function's keys/args Contract
 
-Giả sử thư viện `stocklib` ở mục 13 đã được nạp:
+Assuming library `stocklib` from Section 13 is loaded:
 
 ```bash
 redis-cli SET 'stock:{tenant42:sku42}' 8
@@ -971,65 +971,65 @@ redis-cli FCALL stock_take_if_enough 1 'stock:{tenant42:sku42}' 3
 redis-cli GET 'stock:{tenant42:sku42}'
 ```
 
-Giải thích vì sao handler dùng `keys[1]`/`args[1]`, không phải `ARGV[1]` global từ `EVAL`. Nếu function chưa được đăng ký, việc gọi có thể báo lỗi “function not found”; cần nạp library bằng quy trình được cấp quyền.
+Explain why the handler uses `keys[1]`/`args[1]` rather than global `ARGV[1]` from `EVAL`. If the function is not registered yet, calling it returns a "function not found" error; the library must be loaded via an authorized deployment step.
 
-### Bài J — Dọn các key lab
+### Exercise J — Cleaning Up Lab Keys
 
-Chỉ dọn key lab đã tạo và xác minh đang dùng trên môi trường test:
+Clean up only the lab keys you created and verify you are on a test environment:
 
 ```bash
 redis-cli DEL lab:lua:003:greeting lab:lua:003:message lab:lua:003:profile lab:lua:003:notice lab:lua:003:ttl-key lab:lua:003:stock lab:lua:003:error
 ```
 
-Không dùng `SCRIPT FLUSH`, `FUNCTION FLUSH`, `FLUSHDB` hoặc `FLUSHALL` chỉ để dọn vài key trong một Redis dùng chung: chúng có thể tác động tới ứng dụng khác.
+Do not run `SCRIPT FLUSH`, `FUNCTION FLUSH`, `FLUSHDB`, or `FLUSHALL` just to remove a few keys on a shared Redis server: they can impact other applications.
 
-## 20. Hiểu nhầm thường gặp
+## 20. Common Misunderstandings
 
-| Nhận định sai | Cách hiểu đúng |
+| False statement | Correct understanding |
 | --- | --- |
-| “KEYS là câu lệnh liệt kê mọi Redis key.” | `KEYS` ở đây là **mảng input Lua**; khác lệnh `KEYS pattern` |
-| “KEYS[0] là key đầu tiên vì Java dùng chỉ số 0.” | Lua dùng chỉ số **1** |
-| “numkeys là số lượng tất cả đối số.” | Chỉ đếm các **Redis key names** |
-| “ARGV[1] có thể dùng trực tiếp làm tên key.” | Redis yêu cầu key truy cập được khai báo trong KEYS |
-| “Script được phép nối userId để tạo mọi key tùy ý.” | Không được dựa vào tên key lập trình/khám phá thay vì khai báo |
-| “Tên Hash field phải đưa vào KEYS.” | Hash field là dữ liệu; thường nằm ở ARGV |
-| “ARGV[1]='false' tự thành Lua false.” | Chuỗi `'false'` vẫn truthy |
-| “ARGV[1]='12' tự động là số 12.” | Cần chuyển kiểu có kiểm tra |
-| “Một script có KEYS[1], KEYS[2] sẽ chạy cross-slot.” | Trên Redis Cluster phải xét **same hash slot** |
-| “Dùng hash tag cho toàn tenant lúc nào cũng tốt.” | Có thể gây **hot slot** |
-| “redis.pcall tự rollback lỗi.” | Chỉ cho phép bắt/đọc reply lỗi |
-| “Script báo lỗi nghĩa là mọi lệnh ghi trước đó bị undo.” | Không có rollback SQL tổng quát |
-| “EVALSHA không cần numkeys.” | Vẫn cần numkeys, key list và args |
-| “EVALSHA SHA được lưu bền vô thời hạn.” | Script cache có thể mất/evict |
-| “FCALL nhận global KEYS/ARGV giống EVAL.” | Handler Lua Function nhận `keys, args` |
-| “FCALL_RO dùng cho bất kỳ hàm nào.” | Chỉ cho chức năng read-only phù hợp |
-| “Script dài không ảnh hưởng request khác.” | Script chiếm thời gian xử lý Redis, tăng latency |
-| “Lua script bảo đảm fsync lên mọi replica.” | Durability/replication phải thiết kế riêng |
-| “Client timeout nghĩa là script chưa chạy.” | Kết quả commit có thể không chắc chắn |
-| “RedisScript trong Java tự xác thực tenant.” | Backend vẫn phải validate key/ACL và quyền |
+| "KEYS is the command listing all Redis keys." | Here `KEYS` is the **Lua input array**, distinct from the `KEYS pattern` command |
+| "KEYS[0] is the first key because Java uses 0-based indexing." | Lua uses **1-based** indexing |
+| "numkeys is the total number of all arguments." | It only counts **Redis key names** |
+| "ARGV[1] can be used directly as a key name." | Redis requires accessed keys to be declared in `KEYS` |
+| "Scripts are allowed to concatenate userId to build arbitrary keys." | Do not rely on computed/discovered key names instead of declaration |
+| "Hash field names must go into KEYS." | Hash fields are data; they normally belong in `ARGV` |
+| "ARGV[1]='false' automatically becomes Lua false." | The string `'false'` is still truthy |
+| "ARGV[1]='12' is automatically the number 12." | Must convert and validate explicitly |
+| "A script with KEYS[1], KEYS[2] runs cross-slot." | Redis Cluster requires the **same hash slot** |
+| "Putting the whole tenant in a hash tag is always good." | Can create a **hot slot** |
+| "redis.pcall automatically rolls back errors." | It only lets Lua catch/read the error reply |
+| "If a script errors, all earlier writes are undone." | There is no general SQL-style rollback |
+| "EVALSHA does not need numkeys." | It still requires `numkeys`, the key list, and args |
+| "EVALSHA SHAs are stored durably forever." | Script cache can be lost or evicted |
+| "FCALL receives global KEYS/ARGV like EVAL." | Lua Function handlers receive `keys, args` |
+| "FCALL_RO works for any function." | Only for properly declared read-only functions |
+| "Long scripts do not affect other requests." | Scripts occupy Redis processing time and raise latency |
+| "Lua scripts guarantee fsync to every replica." | Durability and replication must be designed separately |
+| "A client timeout means the script did not run." | Commit outcome is uncertain |
+| "RedisScript in Java automatically authenticates tenants." | Backend must still validate keys, ACLs, and permissions |
 
-## 21. Câu hỏi ôn tập và bài tập thiết kế
+## 21. Review Questions and Design Exercises
 
-1. Phân biệt `KEYS` và `ARGV` trong Redis Lua. Vì sao Redis yêu cầu tách hai nhóm?
-2. `EVAL "return {#KEYS,#ARGV}" 2 k1 k2 5 6 7` sẽ trả các số nào?
-3. Vì sao `KEYS[0]` không phải Redis key đầu tiên trong Lua?
-4. Tên Hash field `status` truyền qua `KEYS` hay `ARGV` khi script dùng `HSET key status value`?
-5. Viết cú pháp `EVAL` nhận hai key `counterA`, `counterB` và một số `delta`; chúng ánh xạ vào `KEYS/ARGV` như thế nào?
-6. Nếu một script lấy `userId` từ `ARGV` rồi tạo key `"user:" .. userId`, vấn đề gì có thể xảy ra ở Cluster?
-7. Một script đọc key `KEYS[1]`, lấy giá trị là tên của một key khác, sau đó `GET` key đó. Nó vi phạm quy tắc nào?
-8. Vì sao cần validate `#KEYS`/`#ARGV` ở đầu script?
-9. `tonumber(ARGV[1])` trả `nil` trong trường hợp nào? Nếu quên kiểm tra sẽ gặp lỗi gì?
-10. Một client gửi `ARGV[1]="false"`. Vì sao `if ARGV[1] then ...` có thể chạy nhánh ngoài dự kiến?
-11. Viết một script `SET key value EX ttl`: key nào đưa vào KEYS, những giá trị nào thuộc ARGV?
-12. Hai key `stock:{sku42}` và `reservation:{sku42}:r1` có điểm gì giúp chúng cùng slot? Khi nào vẫn nên kiểm tra `CLUSTER KEYSLOT`?
-13. Khi nào nên dùng `redis.call` và khi nào dùng `redis.pcall`? Tại sao pcall không có rollback?
-14. Một Lua script đã `DECRBY stock` rồi gặp lỗi khi `SET reservation`. Có thể khẳng định stock được phục hồi không?
-15. `EVAL` và `EVALSHA` có khác nhau về cách truyền KEYS/ARGV hay không? `NOSCRIPT` nghĩa là gì?
-16. Redis Functions nhận `keys, args` như thế nào? Phân biệt `FCALL` với `FCALL_RO`.
-17. Trong Java Spring Data Redis, tham số `List<String> keys` đứng ở đâu và truyền quantity như thế nào để tạo `ARGV[1]`?
-18. Nếu script chạy 30 giây và block Redis, hệ quả đến p99 latency là gì và nên sửa thiết kế như thế nào?
-19. Client timeout sau gửi `EVAL` giảm tồn kho. Vì sao không được retry mù? Request ID hỗ trợ ra sao?
-20. Thiết kế contract cho script gồm hai key và ba args để đặt giữ chỗ: nêu tên, kiểu, validation, TTL, response code, idempotency và giới hạn cluster.
-21. Nếu vừa cần cập nhật Redis vừa cần commit SQL, vì sao không thể chỉ dùng EVAL để bảo đảm exactly-once xuyên hai hệ thống?
+1. Distinguish `KEYS` and `ARGV` in Redis Lua. Why does Redis require separating them?
+2. What numbers will `EVAL "return {#KEYS,#ARGV}" 2 k1 k2 5 6 7` return?
+3. Why is `KEYS[0]` not the first Redis key in Lua?
+4. When a script runs `HSET key status value`, should Hash field name `status` be passed via `KEYS` or `ARGV`?
+5. Write an `EVAL` call taking two keys `counterA`, `counterB` and a number `delta`; how do they map into `KEYS/ARGV`?
+6. If a script reads `userId` from `ARGV` and builds `"user:" .. userId`, what can go wrong in Cluster?
+7. A script reads `KEYS[1]`, takes its value as the name of another key, and `GET`s that key. Which rule does it violate?
+8. Why validate `#KEYS`/`#ARGV` at the start of a script?
+9. When does `tonumber(ARGV[1])` return `nil`? What error occurs if you forget to check?
+10. A client sends `ARGV[1]="false"`. Why might `if ARGV[1] then ...` take an unexpected branch?
+11. Write a `SET key value EX ttl` script: which item goes into `KEYS`, and which values belong in `ARGV`?
+12. What makes `stock:{sku42}` and `reservation:{sku42}:r1` share a slot? When should you still verify with `CLUSTER KEYSLOT`?
+13. When should you use `redis.call` vs. `redis.pcall`? Why does `pcall` not provide rollback?
+14. A Lua script runs `DECRBY stock` and then errors on `SET reservation`. Can you assert that stock was restored?
+15. Do `EVAL` and `EVALSHA` differ in how `KEYS/ARGV` are passed? What does `NOSCRIPT` mean?
+16. How do Redis Functions receive `keys, args`? Distinguish `FCALL` from `FCALL_RO`.
+17. In Java Spring Data Redis, where does `List<String> keys` go and how do you pass `quantity` to become `ARGV[1]`?
+18. If a script runs for 30 seconds and blocks Redis, what happens to p99 latency and how should the design be fixed?
+19. A client times out after sending an inventory-decrement `EVAL`. Why must it not retry blindly? How does a request ID help?
+20. Design a contract for a two-key, three-arg reservation script: specify names, types, validation, TTL, response codes, idempotency, and cluster constraints.
+21. If both Redis must be updated and SQL committed, why can't `EVAL` alone guarantee cross-system exactly-once?
 
-**Ghi nhớ:** Trong Redis Lua, `EVAL script numkeys key... arg...` phân chia danh sách đầu vào thành **`KEYS`** và **`ARGV`**; Lua đánh chỉ số từ **1**. **Mọi Redis key mà script/function truy cập phải được khai báo tường minh như một key argument**, không được suy tên key từ `ARGV`, nối chuỗi hoặc đọc tên key động từ dữ liệu. Field, member, score, TTL và giá trị nghiệp vụ là **args** khi chúng không phải Redis key. Trên Redis Cluster, các key của một lời gọi nguyên tử phải thỏa điều kiện **cùng hash slot** theo ràng buộc của cluster. `redis.call`/`redis.pcall` không tạo rollback sau lỗi; cần validate trước khi ghi, giữ script ngắn, quản lý idempotency và xác minh durability. Redis Functions tuân theo cùng nguyên tắc qua `keys, args`, còn Java client phải truyền danh sách key và tham số đúng hợp đồng.
+**Key takeaway:** In Redis Lua, `EVAL script numkeys key... arg...` partitions inputs into **`KEYS`** and **`ARGV`**; Lua uses **1-based** indexing. **Every Redis key accessed by a script or function must be explicitly declared as a key argument**—never inferred from `ARGV`, concatenated, or read dynamically from stored data. Fields, members, scores, TTLs, and business values are **args** when they are not Redis keys. On Redis Cluster, keys in one atomic call must satisfy the **same hash slot** constraint. `redis.call`/`redis.pcall` do not roll back after errors; validate before writing, keep scripts short, manage idempotency, and verify durability. Redis Functions follow the same principles via `keys, args`, and Java clients must pass keys and parameters per the contract.

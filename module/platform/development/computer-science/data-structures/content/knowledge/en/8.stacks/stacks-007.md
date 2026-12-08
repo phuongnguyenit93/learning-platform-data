@@ -1,50 +1,50 @@
-# Ứng dụng kiểm tra dấu ngoặc và lưu trạng thái xử lý
+# Application: Bracket Matching and Saving Execution State
 
-## 1. Bài toán: khi công việc mới phải hoàn tất trước công việc cũ
+## 1. The Problem: When Newer Work Must Finish Before Older Work
 
-Trong một biểu thức, dấu ngoặc được mở **sau cùng** phải được đóng **trước tiên**. Khi xử lý một nhánh con của cây, chương trình thường cần hoàn tất nhánh đó rồi quay lại công việc còn dang dở ở nút cha. Khi người dùng chọn **Hoàn tác**, thay đổi mới nhất thường được hủy trước.
+In an expression, the bracket opened **last** must be closed **first**. When processing a subtree, a program often needs to finish that branch before returning to unfinished work at the parent node. When a user clicks **Undo**, the newest change is typically reverted first.
 
-Ba tình huống trên có cùng một nguyên tắc: **vào sau, ra trước** (*last in, first out — LIFO*). **Ngăn xếp** (*stack*) là kiểu dữ liệu trừu tượng phù hợp với nguyên tắc này.
+These three situations share the same rule: **last in, first out (LIFO)**. A **stack** is the abstract data type tailored to this rule.
 
-Ví dụ chuỗi `{[()]}` có thứ tự mở là `{`, `[`, `(`, nhưng thứ tự đóng là `)`, `]`, `}`. Nếu lưu các dấu mở vào stack, dấu cần kiểm tra tiếp theo luôn nằm ở **đỉnh stack**, không phải phần tử đã vào sớm nhất.
+For example, the string `{[()]}` has opening order `{`, `[`, `(`, yet closing order `)`, `]`, `}`. If opening brackets are stored on a stack, the next bracket to check is always on **top of the stack**, not the one entered earliest.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, stack liên hệ trực tiếp tới mảng, danh sách liên kết, queue, bảng băm, cây, heap và đồ thị. Bài này tập trung vào hai ứng dụng quan trọng: **kiểm tra dấu ngoặc hợp lệ** và **lưu trạng thái xử lý còn dang dở**. Ta sẽ dùng bất biến để chứng minh tính đúng, rồi phân tích thời gian, bộ nhớ và lựa chọn cách cài đặt.
+In **COMPUTER_SCIENCE_DATA_STRUCTURES**, stacks connect directly to arrays, linked lists, queues, hash tables, trees, heaps, and graphs. This lesson focuses on two core applications: **validating balanced brackets** and **saving pending execution state**. We use invariants to prove correctness, then analyze time, space, and implementation choices.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Sử dụng các thao tác `push`, `pop` và `peek` đúng theo LIFO.
-2. Xây dựng bộ kiểm tra ba kiểu dấu ngoặc `()`, `[]` và `{}`, đồng thời quy định rõ phạm vi xử lý các ký tự khác.
-3. Phát hiện ngoặc đóng dư, sai loại, thiếu ngoặc đóng và vị trí phát sinh lỗi.
-4. Lưu được **khung trạng thái** để tạm dừng rồi tiếp tục một tác vụ xử lý lồng nhau.
-5. Giải thích tại sao một stack có thể mô phỏng tiến trình đệ quy trong duyệt cây/đồ thị, nhưng **không thay thế hoàn toàn** mọi cơ chế xử lý trạng thái.
+1. Use `push`, `pop`, and `peek` strictly according to LIFO.
+2. Build a validator for three bracket types `()`, `[]`, and `{}`, while clearly specifying how other characters are handled.
+3. Detect extra closing brackets, mismatched types, unclosed opening brackets, and error positions.
+4. Store **state frames** to pause and resume a nested processing task.
+5. Explain why a stack can simulate recursive progress in tree/graph traversal, yet **does not completely replace** every state-management mechanism.
 
-## 2. Nhắc lại đặc tả của stack
+## 2. Reviewing the Stack Specification
 
-Một stack chứa dãy phần tử có **đáy** và **đỉnh**. Ta chỉ thêm hoặc lấy phần tử ở **đỉnh**.
+A stack holds a sequence of elements with a **bottom** and a **top**. We only add or remove elements at the **top**.
 
-| Thao tác | Ý nghĩa | Với stack có `n` phần tử |
+| Operation | Meaning | On a stack of `n` elements |
 | --- | --- | --- |
-| `push(x)` | Đặt `x` lên đỉnh | Tạo dãy `[..., x]` |
-| `pop()` | Lấy và loại bỏ phần tử đỉnh | Phải kiểm tra stack có phần tử |
-| `peek()/top()` | Xem đỉnh nhưng không loại bỏ | Phải kiểm tra stack có phần tử |
-| `is_empty()` | Kiểm tra không có phần tử | Đúng khi `n = 0` |
-| `size()` | Số phần tử đang lưu | `n` |
+| `push(x)` | Place `x` on top | Produces sequence `[..., x]` |
+| `pop()` | Retrieve and remove the top element | Must check stack is non-empty |
+| `peek()/top()` | Inspect top without removing | Must check stack is non-empty |
+| `is_empty()` | Check if no elements exist | True when `n = 0` |
+| `size()` | Number of stored elements | `n` |
 
-Ví dụ:
+Example:
 
 ```text
-Ban đầu:    []                 (rỗng)
-push("{"):  ["{"]              đỉnh = "{"
-push("["):  ["{", "["]         đỉnh = "["
-push("("):  ["{", "[", "("]    đỉnh = "("
-pop():      ["{", "["]         lấy "("
-pop():      ["{"]              lấy "["
-pop():      []                 lấy "{"
+Initial:    []                 (empty)
+push("{"):  ["{"]              top = "{"
+push("["):  ["{", "["]         top = "["
+push("("):  ["{", "[", "("]    top = "("
+pop():      ["{", "["]         returns "("
+pop():      ["{"]              returns "["
+pop():      []                 returns "{"
 ```
 
-### 2.1. Cài stack bằng mảng động
+### 2.1. Implementing a Stack with a Dynamic Array
 
-Trong Python, `list.append` thêm ở cuối, `list.pop()` lấy ở cuối, `stack[-1]` đọc đỉnh:
+In Python, `list.append` appends at the end, `list.pop()` removes from the end, and `stack[-1]` reads the top:
 
 ```python
 stack = []
@@ -53,115 +53,115 @@ stack.append("B")            # push
 print(stack[-1])            # B: peek
 print(stack.pop())          # B
 print(stack.pop())          # A
-print(not stack)            # True: rỗng
+print(not stack)            # True: empty
 ```
 
-Chèn/lấy **cuối** một mảng động thường có thời gian `O(1)` amortized cho thao tác thêm, `O(1)` cho lấy cuối, vì không cần dịch các phần tử ở giữa. Một lần tăng capacity có thể làm `push` tốn `O(n)` do phải di chuyển vùng chứa. Khi dùng danh sách liên kết đơn, có thể cài stack bằng thao tác ở **đầu** trong `O(1)` nhưng phải trả chi phí cấp phát và liên kết mỗi nút.
+Inserting/removing at the **end** of a dynamic array typically runs in amortized `O(1)` time for pushing and `O(1)` for popping at the end, since middle elements do not shift. A capacity growth step can make `push` take `O(n)` due to relocating the buffer. With a singly linked list, you can implement a stack operating at the **head** in `O(1)`, trading per-node allocation and link overhead.
 
-**Phân biệt:** `list.pop(0)` lấy **đầu** list Python, phải dịch nhiều tham chiếu và có thể mất `O(n)`. Nó không phải thao tác pop đỉnh thông thường khi chọn **cuối list** làm đỉnh stack.
+**Distinction:** `list.pop(0)` removes from the **front** of a Python list, shifting many references and taking `O(n)`. It is not a standard top pop when the **end of the list** is chosen as the stack top.
 
-### 2.2. Bất biến tổng quát
+### 2.2. General Invariant
 
-Mọi thao tác phải đảm bảo phần tử được `pop` tiếp theo chính là phần tử được `push` gần nhất **trong số các phần tử chưa bị lấy ra**. Không được gọi `pop` hoặc `peek` khi stack rỗng nếu API không quy định một giá trị thay thế rõ ràng.
+Every operation must ensure that the next element popped is the most recently pushed element **among those not yet removed**. Never call `pop` or `peek` on an empty stack unless the API explicitly defines an alternative return convention.
 
-Trong Python, `pop()` trên list rỗng phát sinh `IndexError`. Ở cấp thuật toán, ta nên **kiểm tra trước** và báo lỗi có ý nghĩa thay vì để thao tác vượt điều kiện hợp lệ.
+In Python, `pop()` on an empty list raises `IndexError`. At the algorithm level, you should **check beforehand** and report a meaningful error rather than letting an operation violate preconditions.
 
-## 3. Kiểm tra dấu ngoặc đúng: phải xét cả loại lẫn thứ tự lồng nhau
+## 3. Bracket Validation: Both Type and Nesting Order Matter
 
-Xét các dấu:
+Consider the pairs:
 
-| Dấu mở | Dấu đóng tương ứng |
+| Opening | Matching closing |
 | --- | --- |
 | `(` | `)` |
 | `[` | `]` |
 | `{` | `}` |
 
-Một dãy ngoặc **hợp lệ** khi:
+A bracket sequence is **valid** when:
 
-1. Mỗi dấu đóng ghép với đúng **loại dấu mở** gần nhất còn chưa được đóng.
-2. Không có dấu đóng khi chưa có dấu mở tương ứng đang chờ.
-3. Sau khi đọc hết đầu vào, không còn dấu mở chưa được đóng.
+1. Every closing bracket matches the **most recent unclosed opening bracket's type**.
+2. No closing bracket appears without a pending matching opening bracket.
+3. After scanning the entire input, no unclosed opening brackets remain.
 
-| Đầu vào | Hợp lệ? | Lý do |
+| Input | Valid? | Reason |
 | --- | --- | --- |
-| `()[]{}` | Có | Các cặp độc lập đều đóng đúng |
-| `{[()]}` | Có | Đóng đúng thứ tự lồng nhau |
-| `([)]` | Không | Gặp `)` khi đỉnh đang là `[` |
-| `(()` | Không | Còn `(` chưa được đóng khi hết chuỗi |
-| `())` | Không | Dấu `)` cuối xuất hiện khi stack rỗng |
-| `][` | Không | Dấu đóng xuất hiện trước dấu mở |
-| Chuỗi rỗng | Có | Không có cặp nào vi phạm |
+| `()[]{}` | Yes | Independent pairs each close properly |
+| `{[()]}` | Yes | Closed in proper nested order |
+| `([)]` | No | Saw `)` while top was `[` |
+| `(()` | No | Unclosed `(` remains at end of string |
+| `())` | No | Final `)` appears when stack is empty |
+| `][` | No | Closing bracket appears before opening bracket |
+| Empty string | Yes | No pair violates the rules |
 
-Đếm số lượng dấu mở và dấu đóng **không đủ**. `([)]` có một cặp tròn và một cặp vuông về số lượng, nhưng thứ tự đóng **cắt nhau**, nên không hợp lệ. Stack giải quyết phần **thứ tự lồng nhau** đó.
+Counting opening and closing brackets is **not enough**. `([)]` has one round pair and one square pair by count, yet their closing order **crosses**, making it invalid. A stack resolves that **nesting order**.
 
-### 3.1. Ý tưởng thuật toán
+### 3.1. Algorithm Idea
 
-Ta đọc chuỗi **từ trái sang phải**. Stack chứa các **dấu mở chưa được ghép**, theo thứ tự chúng xuất hiện:
+Scan the string **from left to right**. The stack stores **unmatched opening brackets** in the order they appear:
 
-- Gặp dấu mở: `push` vào stack.
-- Gặp dấu đóng: kiểm tra stack không rỗng và dấu trên đỉnh có cùng loại. Nếu đúng thì `pop`, nếu không thì báo lỗi.
-- Gặp ký tự khác: trong **phiên bản minh họa** này, bỏ qua.
-- Đọc hết: chuỗi hợp lệ **khi và chỉ khi** stack rỗng.
+- On an opening bracket: `push` it onto the stack.
+- On a closing bracket: check that the stack is non-empty and the top has the matching type. If so, `pop`; otherwise report an error.
+- On any other character: in this **illustrative version**, skip it.
+- At the end: the string is valid **if and only if** the stack is empty.
 
-### 3.2. Sơ đồ hoạt động
+### 3.2. Flowchart
 
 ```mermaid
 flowchart TD
-    A[Khởi tạo stack rỗng] --> B{Còn ký tự?}
-    B -->|Không| C{Stack rỗng?}
-    C -->|Có| D[Hợp lệ]
-    C -->|Không| E[Còn dấu mở chưa đóng]
-    B -->|Có| F[Đọc ký tự tiếp theo]
-    F --> G{Dấu mở?}
-    G -->|Có| H[Push dấu mở]
+    A[Initialize empty stack] --> B{More characters?}
+    B -->|No| C{Stack empty?}
+    C -->|Yes| D[Valid]
+    C -->|No| E[Unclosed opening bracket remains]
+    B -->|Yes| F[Read next character]
+    F --> G{Opening bracket?}
+    G -->|Yes| H[Push opening bracket]
     H --> B
-    G -->|Không| I{Dấu đóng?}
-    I -->|Không| B
-    I -->|Có| J{Đỉnh khớp loại?}
-    J -->|Không| K[Báo lỗi dấu đóng]
-    J -->|Có| L[Pop dấu mở tương ứng]
+    G -->|No| I{Closing bracket?}
+    I -->|No| B
+    I -->|Yes| J{Top matches type?}
+    J -->|No| K[Report closing bracket error]
+    J -->|Yes| L[Pop matching opening bracket]
     L --> B
 ```
 
-Trong nút **Đỉnh khớp loại?**, điều kiện bao gồm **stack không rỗng**. Như vậy, cả trường hợp `pop` trên stack rỗng lẫn trường hợp dấu đóng sai loại đều được xử lý.
+In the **Top matches type?** decision, the condition includes **stack is non-empty**. Thus both popping an empty stack and encountering a mismatched closing type are handled.
 
-## 4. Theo dấu từng ký tự: ví dụ `{[()]}`
+## 4. Character-by-Character Trace: Example `{[()]}`
 
-Quy ước trong bảng: đỉnh stack nằm **bên phải**.
+Table convention: the top of the stack is on the **right**.
 
-| Bước | Ký tự | Thao tác | Stack sau bước |
+| Step | Char | Action | Stack after step |
 | ---: | :---: | --- | --- |
-| 0 | Chưa đọc | Khởi tạo | `[]` |
+| 0 | None yet | Initialize | `[]` |
 | 1 | `{` | Push `{` | `["{"]` |
 | 2 | `[` | Push `[` | `["{", "["]` |
 | 3 | `(` | Push `(` | `["{", "[", "("]` |
-| 4 | `)` | Đỉnh là `(`, pop | `["{", "["]` |
-| 5 | `]` | Đỉnh là `[`, pop | `["{"]` |
-| 6 | `}` | Đỉnh là `{`, pop | `[]` |
+| 4 | `)` | Top is `(`, pop | `["{", "["]` |
+| 5 | `]` | Top is `[`, pop | `["{"]` |
+| 6 | `}` | Top is `{`, pop | `[]` |
 
-Kết thúc, stack rỗng nên đầu vào hợp lệ.
+At the end, the stack is empty, so the input is valid.
 
-So với chuỗi `([)]`:
+Compare with `([)]`:
 
 ```text
-Đọc '('  → stack = ['(']
-Đọc '['  → stack = ['(', '[']
-Đọc ')'  → cần '(' nhưng đỉnh là '['
-           ⇒ sai tại dấu ')' hiện tại
+Read '('  → stack = ['(']
+Read '['  → stack = ['(', '[']
+Read ')'  → expected '(' but top is '['
+            ⇒ invalid at current ')'
 ```
 
-Điểm quan trọng là **dấu mở ở đỉnh mới được xét**, không được tìm ngược sâu trong stack một dấu cùng loại rồi bỏ qua dấu mở ở trên. Làm như vậy sẽ chấp nhận sai các cặp ngoặc cắt nhau.
+Crucially, **only the top opening bracket is checked**—never search deeper in the stack for a matching bracket and skip over an inner unclosed one. Doing so would falsely accept crossing bracket pairs.
 
-## 5. Cài đặt Python: kiểm tra và trả thông tin lỗi
+## 5. Python Implementation: Validating and Reporting Error Details
 
-Phiên bản sau lưu vào stack cả **loại dấu mở** và **vị trí trong chuỗi**. Nhờ đó có thể giải thích lỗi hữu ích hơn chỉ trả `True`/`False`.
+The version below stores both the **opening bracket type** and its **position in the string** on the stack. This allows richer error reporting than just `True`/`False`.
 
 ```python
 OPENING = "([{"
 PAIRS = {")": "(", "]": "[", "}": "{"}
 
 def check_brackets(text):
-    # Mỗi phần tử: (dấu mở, vị trí 0-based)
+    # Each item: (opening bracket, 0-based position)
     stack = []
 
     for position, char in enumerate(text):
@@ -210,71 +210,71 @@ for text in tests:
     print(repr(text), "=>", check_brackets(text))
 ```
 
-**Đặc tả của hàm:**
+**Function specification:**
 
-- Chỉ kiểm tra ba kiểu ngoặc `()`, `[]`, `{}`. Các ký tự khác được **bỏ qua**, kể cả chữ cái, khoảng trắng và toán tử.
-- Vị trí trong kết quả là chỉ số **bắt đầu từ 0**, tính theo **ký tự Python được duyệt**, không phải offset byte UTF-8.
-- `mismatched_closing` xảy ra khi có dấu mở ở đỉnh nhưng khác loại dấu cần đóng; `unexpected_closing` xảy ra khi gặp dấu đóng mà stack đã rỗng.
-- `unclosed_opening` được báo **sau khi đọc hết chuỗi**, tại dấu mở chưa đóng nằm trên đỉnh. Nếu còn nhiều dấu mở, hàm trả vị trí của dấu mở chưa đóng gần cuối nhất.
-- Một dấu đóng sai loại **không được phép** ghép với dấu mở nằm sâu hơn trong stack. Hàm kết thúc khi phát hiện lỗi đầu tiên theo thứ tự duyệt.
+- Validates only the three bracket pairs `()`, `[]`, `{}`. Other characters are **ignored**, including letters, whitespace, and operators.
+- Positions in results are **0-based** indices counted by **iterated Python characters**, not UTF-8 byte offsets.
+- `mismatched_closing` occurs when an opening bracket sits on top but does not match the closing bracket's type; `unexpected_closing` occurs when a closing bracket appears while the stack is empty.
+- `unclosed_opening` is reported **after scanning the whole string**, for the unclosed opening bracket on top. If multiple unclosed brackets remain, it reports the position of the latest unclosed one.
+- A mismatched closing bracket **may not** skip past the top to match an opening bracket deeper down. The function stops upon finding the first error in scan order.
 
-### 5.1. Bất biến của vòng lặp
+### 5.1. Loop Invariant
 
-Sau khi xử lý `k` ký tự đầu, với giả định chưa phát hiện lỗi:
+After processing the first `k` characters, assuming no error has been detected yet:
 
-> Stack chứa **chính xác các dấu mở chưa ghép** trong phần đầu vào đã đọc, theo thứ tự xuất hiện của chúng. Phần tử đỉnh là dấu mở gần nhất còn đang chờ dấu đóng.
+> The stack contains **the exact unmatched opening brackets** in the prefix read so far, in order of appearance. The top element is the most recent opening bracket still awaiting closure.
 
-Ta kiểm tra bất biến theo ba bước:
+We verify the invariant in three steps:
 
-1. **Khởi tạo:** trước khi đọc ký tự nào, chưa có dấu mở, stack rỗng; bất biến đúng.
-2. **Duy trì:** gặp dấu mở thì thêm đúng dấu chưa ghép; gặp dấu đóng đúng loại thì loại bỏ dấu mở trên đỉnh; ký tự khác không thay đổi trạng thái. Nếu dấu đóng sai loại hoặc stack rỗng, quy tắc ghép không thể tiếp tục đúng, nên báo lỗi.
-3. **Kết thúc:** nếu hết chuỗi mà stack rỗng, mọi dấu mở đã có dấu đóng phù hợp, đúng thứ tự. Nếu stack còn phần tử, tồn tại dấu mở chưa được đóng; chuỗi không hợp lệ.
+1. **Initialization:** before reading any character, no opening brackets exist and the stack is empty; invariant holds.
+2. **Maintenance:** an opening bracket pushes a new unmatched opener; a matching closing bracket pops the top opener; other characters leave state unchanged. If a closing bracket mismatches or the stack is empty, valid pairing cannot continue, so an error is reported.
+3. **Termination:** if at the end the stack is empty, every opening bracket had a matching closer in proper order. If items remain, unclosed opening brackets exist; the string is invalid.
 
-Lập luận này cho thấy **vì sao stack là đủ**, không chỉ cho thấy một đoạn mã chạy được vài ví dụ.
+This argument shows **why a stack is sufficient**, not merely that a snippet passes a few examples.
 
-### 5.2. Thời gian và bộ nhớ
+### 5.2. Time and Space
 
-Gọi `n` là số ký tự, `d` là **độ sâu ngoặc mở chưa đóng lớn nhất** trong quá trình quét.
+Let `n` be character count and `d` be the **maximum unclosed bracket depth** during the scan.
 
-| Thành phần | Độ phức tạp | Giải thích |
+| Component | Complexity | Explanation |
 | --- | --- | --- |
-| Duyệt chuỗi | `O(n)` | Mỗi ký tự được xem tối đa một lần |
-| Push/pop/peek | `O(1)` điển hình | Mỗi dấu mở được push tối đa một lần và pop tối đa một lần |
-| Tổng thời gian | `O(n)` | Các phép xử lý trên mỗi ký tự là hằng số, theo mô hình stack thông thường |
-| Bộ nhớ stack | `O(d)` | Chỉ giữ dấu mở chưa đóng |
-| Trường hợp xấu nhất | `O(n)` bộ nhớ | Nếu toàn bộ `n` ký tự đều là dấu mở |
+| String scan | `O(n)` | Each character is inspected at most once |
+| Push/pop/peek | Typically `O(1)` | Each opener is pushed at most once and popped at most once |
+| Total time | `O(n)` | Per-character work is constant under standard stack models |
+| Stack space | `O(d)` | Holds only unclosed opening brackets |
+| Worst-case space | `O(n)` | When all `n` characters are opening brackets |
 
-Với stack dùng mảng động, `push` cuối có thể gặp lần resize `O(d)` riêng lẻ; phân tích `O(n)` tổng vẫn đúng khi chiến lược tăng capacity cho thời gian thêm cuối **amortized `O(1)`**.
+With a dynamic-array stack, an individual end `push` can trigger an `O(d)` resize; the `O(n)` total analysis still holds when capacity growth yields **amortized `O(1)`** end insertion.
 
-### 5.3. Lưu ý với mã nguồn thực tế
+### 5.3. Note on Real Source Code
 
-Hàm `check_brackets` trên là bộ kiểm tra **chuỗi ngoặc trừu tượng**, **không phải parser đầy đủ của Python, JavaScript hay C++**.
+`check_brackets` above validates **abstract bracket strings**, **not full Python, JavaScript, or C++ syntax**.
 
-Ví dụ:
+For example:
 
 ```python
 sample = 'print(")")'
 print(check_brackets(sample))
-# Không hợp lệ theo phiên bản đơn giản:
-# Dấu ')' nằm trong chuỗi ký tự vẫn bị tính như ngoặc.
+# Invalid under the simple version:
+# The ')' inside the string literal is still counted as a bracket.
 ```
 
-Trong trình phân tích mã nguồn thật, cần có bước **phân tích từ vựng** (*lexing/tokenization*) để bỏ qua ngoặc xuất hiện trong string literal, comment hoặc biểu diễn đặc biệt của ngôn ngữ. Đồng thời phải xử lý escape `\`, các dạng dấu nháy, chuỗi nhiều dòng, nội suy biểu thức và quy tắc ngôn ngữ cụ thể.
+In a real source-code parser, a **lexing/tokenization** pass is needed to ignore brackets inside string literals, comments, or special language constructs. It must also handle escapes `\`, quote styles, multiline strings, string interpolation, and language-specific rules.
 
-Kỹ thuật vẫn là stack; khác biệt nằm ở **thông tin được đưa vào stack** và **những token được coi là dấu ngoặc có ý nghĩa cú pháp**. Việc chỉ thêm điều kiện “đang ở trong cặp dấu nháy” thường không đủ cho mọi ngôn ngữ.
+The technique is still a stack; the difference lies in **what goes onto the stack** and **which tokens count as syntactic brackets**. Merely adding an "inside quotes" boolean is often insufficient for real languages.
 
-## 6. Bài toán thứ hai: stack lưu trạng thái xử lý còn dang dở
+## 6. Second Problem: Using a Stack to Save Pending Execution State
 
-Khi một hàm gọi một hàm khác, hệ thống cần nhớ **trở lại đâu** và **các biến cục bộ nào còn cần dùng**. Trong một trình duyệt cây theo chiều sâu, khi gặp nút con, ta cần xử lý con trước rồi tiếp tục từ **đứa con kế tiếp** của nút cha.
+When one function calls another, the system must remember **where to return** and **which local variables are still needed**. In a depth-first tree traversal, when encountering a child node, you must finish that child before resuming at the parent's **next child**.
 
-Một **khung trạng thái** (*frame*) thường gồm:
+A **state frame** typically includes:
 
-- **Đối tượng hiện tại**: nút cây, đỉnh đồ thị, tác vụ hoặc biểu thức.
-- **Tiến độ**: chỉ số nhánh con tiếp theo hoặc bước xử lý tiếp theo.
-- **Ngữ cảnh**: kết quả trung gian, giá trị cần phục hồi, biến cục bộ cần giữ lại.
-- **Giai đoạn**: chẳng hạn `ENTER` (bắt đầu xử lý), `CHILDREN` (đang xử lý con), `EXIT` (kết thúc).
+- **Current object**: tree node, graph vertex, task, or expression.
+- **Progress**: next child index or next step.
+- **Context**: intermediate results, values to restore, locals to retain.
+- **Phase**: e.g., `ENTER` (begin processing), `CHILDREN` (processing children), `EXIT` (finish).
 
-Ví dụ đang duyệt cây:
+Example while traversing a tree:
 
 ```text
              A
@@ -283,57 +283,57 @@ Ví dụ đang duyệt cây:
          /
         D
 
-Khi đang ở D:
+While at D:
 
-Đáy stack       [A, con tiếp theo = C]
-                [B, không còn con nào sau D]
-Đỉnh stack      [D, chưa xử lý xong]
+Stack bottom    [A, next child = C]
+                [B, no children left after D]
+Stack top       [D, not yet finished]
 ```
 
-Sau khi hoàn tất `D`, ta pop khung của `D` và quay lại `B`. Xong `B`, pop khung của `B` và tiếp tục `A` để xử lý `C`. Đây chính là LIFO của **công việc đang treo**, thay vì LIFO của các dấu mở.
+After finishing `D`, pop `D`'s frame and return to `B`. Once `B` finishes, pop `B`'s frame and resume `A` to process `C`. That is LIFO over **suspended work**, rather than LIFO over opening brackets.
 
-**Chú ý:** stack dữ liệu (*stack ADT*) không phải khái niệm đồng nhất với **call stack** (vùng trạng thái lời gọi hàm do runtime quản lý). Ta có thể cài stack dữ liệu bằng mảng động trên heap memory, rồi dùng nó để mô phỏng nhiều hành vi của lời gọi đệ quy.
+**Note:** a data stack (*stack ADT*) is not identical to the **call stack** (the function-call state area managed by the runtime). You can implement a data stack via a dynamic array on heap memory and use it to simulate many behaviors of recursive calls.
 
-## 7. Duyệt cây không dùng đệ quy: mỗi khung lưu vị trí con kế tiếp
+## 7. Non-Recursive Tree Traversal: Storing Next Child Index in Each Frame
 
-Giả sử có cây gốc, mỗi nút lưu danh sách con theo thứ tự. Ta muốn ghi hai sự kiện:
+Suppose we have a rooted tree where each node stores an ordered list of children. We want to emit two events:
 
-- `enter(node)`: bắt đầu xử lý nút.
-- `exit(node)`: đã xử lý xong **toàn bộ** các con của nút.
+- `enter(node)`: start processing the node.
+- `exit(node)`: finished processing **all** children of the node.
 
-Nếu chỉ lưu tên nút, sau khi quay về nút cha ta có thể không biết còn con nào chưa xử lý. Vì vậy mỗi khung gồm `(node, next_child_index)`.
+If you store only the node name, upon returning to the parent you may not know which children remain. Thus each frame holds `(node, next_child_index)`.
 
-### 7.1. Thuật toán
+### 7.1. Algorithm
 
 ```text
-Đặt khung (root, 0) lên stack
-Ghi sự kiện enter(root)
+Push frame (root, 0) onto stack
+Record event enter(root)
 
-Trong khi stack không rỗng:
-    (node, i) = khung ở đỉnh
-    nếu i bằng số con của node:
-        ghi exit(node)
-        pop khung của node
-    ngược lại:
-        child = con thứ i của node
-        cập nhật khung đỉnh để next_child_index = i + 1
-        ghi enter(child)
+While stack is not empty:
+    (node, i) = top frame
+    if i equals number of children of node:
+        record exit(node)
+        pop frame of node
+    else:
+        child = i-th child of node
+        update top frame to next_child_index = i + 1
+        record enter(child)
         push (child, 0)
 ```
 
-Ta **tăng chỉ số con kế tiếp của cha trước khi đi xuống con**. Vì thế khi khung con bị pop, cha tiếp tục chính xác tại con chưa xử lý tiếp theo, không xử lý lại con cũ.
+We **increment the parent's next child index before descending into the child**. Thus when the child frame is popped, the parent resumes directly at the next unprocessed child without revisiting old ones.
 
-### 7.2. Ví dụ Python
+### 7.2. Python Example
 
 ```python
 def walk_tree_events(tree, root):
-    # Tiền điều kiện: tree là cây gốc hữu hạn, không có chu trình;
-    # mỗi con xuất hiện trong tập khóa, và nút con có đúng một cha.
+    # Precondition: tree is a finite, acyclic rooted tree;
+    # every child appears as a key, and each non-root node has one parent.
     if root not in tree:
-        raise KeyError("Không tìm thấy gốc")
+        raise KeyError("Root not found")
 
     events = [("enter", root)]
-    # Frame là [node, next_child_index].
+    # Frame is [node, next_child_index].
     stack = [[root, 0]]
 
     while stack:
@@ -366,42 +366,42 @@ print(walk_tree_events(tree, "A"))
 #  ('exit', 'C'), ('exit', 'A')]
 ```
 
-Mỗi khung của một nút lưu hai thông tin: **nút đang xử lý** và **chỉ số con tiếp theo**. Stack đảm bảo khung đang hoạt động sâu nhất ở đỉnh. Kết quả có thứ tự **vào nút trước khi duyệt con**, **ra nút sau khi duyệt hết con**.
+Each node's frame stores two pieces of data: the **node being processed** and the **next child index**. The stack guarantees the deepest active frame sits on top. The output enters each node before visiting its children and exits it after all children finish.
 
-### 7.3. Bất biến và độ phức tạp
+### 7.3. Invariants and Complexity
 
-Trong vòng lặp:
+Throughout the loop:
 
-1. Stack chứa một **đường đi từ gốc tới nút đang xử lý sâu nhất**.
-2. Ở mỗi khung `(node, i)`, các con có chỉ số **nhỏ hơn `i`** đã được chọn để xử lý; con số `i` là vị trí tiếp theo sẽ được chọn. Các con chưa được chọn có chỉ số **từ `i` trở đi**.
-3. Khi khung con được pop, cha còn nguyên tiến độ để tiếp tục.
-4. Một nút chỉ có thể phát sinh `exit` sau khi toàn bộ các con của nút đã hoàn thành.
+1. The stack holds a **path from the root to the deepest active node**.
+2. In each frame `(node, i)`, children at indices **less than `i`** have already been selected for processing; `i` is the next position to select. Children from **`i` onward** have not yet been selected.
+3. When a child frame is popped, the parent keeps its progress intact to continue.
+4. A node can emit `exit` only after all its children have completed.
 
-Với cây `V` nút và `E = V - 1` cạnh, ta push và pop một lần cho mỗi nút, xem mỗi liên kết cha–con một lần. **Thời gian `O(V + E) = O(V)`**. Stack khung có kích thước theo **chiều cao cây `h`**, tức `O(h)`; nhưng danh sách `events` ở ví dụ chứa **`2V` sự kiện**, nên **toàn bộ bộ nhớ bổ sung của hàm là `O(h + V)`**. Nếu xuất sự kiện ngay qua luồng/generator thay vì lưu toàn bộ, có thể giảm phần bộ nhớ kết quả, tùy API.
+For a tree with `V` nodes and `E = V - 1` edges, we push and pop once per node and inspect each parent–child link once. **Time is `O(V + E) = O(V)`**. The frame stack size follows **tree height `h`**, i.e., `O(h)`; however, the `events` list in the example stores **`2V` events**, making the function's **total auxiliary space `O(h + V)`**. Streaming/yielding events via a generator instead of collecting them all can cut output storage depending on the API.
 
-Độ cao cây tính theo số nút trên đường dài nhất. Với cây suy biến dạng chuỗi, `h = V`; với cây cân bằng, `h` thường nhỏ hơn nhiều.
+Tree height counts nodes along the longest path. For a degenerate chain-like tree, `h = V`; for a balanced tree, `h` is typically much smaller.
 
-## 8. Khi dữ liệu là đồ thị: cần thêm trạng thái đã thăm
+## 8. When the Data Is a Graph: Visited State Must Be Added
 
-Ví dụ trước giả định là **cây**: không có chu trình và mỗi nút con chỉ được thăm theo một đường. Với **đồ thị**, một đỉnh có thể có nhiều đường đi tới hoặc có cạnh quay lại đỉnh đã nằm trên stack. Nếu cứ push mọi đỉnh kề, thuật toán có thể xử lý lặp vô hạn hoặc duyệt trùng.
+The previous example assumed a **tree**: acyclic, with each child reachable via a single path. In a **graph**, a vertex may have multiple incoming paths or edges leading back to a vertex already on the stack. Blindly pushing every neighbor can cause infinite loops or duplicate work.
 
-Ta có thể dùng trạng thái:
+We can track vertex states:
 
-- `WHITE = 0`: chưa được phát hiện.
-- `GRAY = 1`: đã phát hiện và đang nằm trên nhánh xử lý.
-- `BLACK = 2`: đã xử lý xong, không còn trong stack.
+- `WHITE = 0`: undiscovered.
+- `GRAY = 1`: discovered and currently on the active path.
+- `BLACK = 2`: completely processed, no longer on the stack.
 
-Các màu là **trạng thái thuật toán**, không phải dữ liệu đồ họa. Một đỉnh được chuyển `WHITE → GRAY` khi bắt đầu xử lý, và `GRAY → BLACK` khi hoàn thành. Trong duyệt chiều sâu có hướng, một cạnh đi tới đỉnh `GRAY` có thể cho thấy **chu trình có hướng**, nếu các giả định của DFS được thỏa.
+Colors represent **algorithmic states**, not graphics data. A vertex transitions `WHITE → GRAY` when processing starts, and `GRAY → BLACK` when finished. In directed depth-first traversal, an edge into a `GRAY` vertex indicates a **directed cycle**, assuming DFS preconditions hold.
 
-### 8.1. DFS lặp với các khung có chỉ số hàng xóm
+### 8.1. Iterative DFS with Neighbor-Index Frames
 
 ```python
 WHITE, GRAY, BLACK = 0, 1, 2
 
 def dfs_graph_events(adj, start):
-    # Tiền điều kiện: mọi đỉnh kề đều là khóa của adj.
+    # Precondition: every neighbor is a key in adj.
     if start not in adj:
-        raise KeyError("Đỉnh bắt đầu không tồn tại")
+        raise KeyError("Start vertex does not exist")
 
     color = {node: WHITE for node in adj}
     color[start] = GRAY
@@ -438,217 +438,217 @@ print(dfs_graph_events(graph, "A"))
 #  ('exit', 'C'), ('exit', 'B'), ('exit', 'A')]
 ```
 
-Khi `C` gặp lại `A`, `color["A"] == GRAY`, nên không đẩy `A` lần nữa. Thuật toán duyệt **thành phần có thể đi tới từ `start`**; nếu cần duyệt cả đồ thị có nhiều thành phần rời nhau, phải khởi động một lần DFS từ mỗi đỉnh còn `WHITE`.
+When `C` encounters `A` again, `color["A"] == GRAY`, so `A` is not pushed again. The algorithm traverses the **component reachable from `start`**; to traverse a disconnected graph, launch a DFS from each remaining `WHITE` vertex.
 
-Với danh sách kề của một đồ thị hữu hạn, thời gian xử lý từ một gốc là `O(V_r + E_r)`, trong đó `V_r` là số đỉnh đến được và `E_r` là số mục cạnh đi ra từ chúng. Bộ nhớ `color` chứa một mục cho **mọi đỉnh là khóa trong `adj`**, tức `O(V)`; stack chứa tối đa `O(V_r)` khung, và danh sách kết quả có `O(V_r)` sự kiện. Nếu `V_r = V`, thời gian trở thành `O(V + E)`.
+With an adjacency list of a finite graph, processing from one root takes `O(V_r + E_r)` time, where `V_r` is reachable vertices and `E_r` is outgoing edge entries from them. The `color` map holds an entry for **every vertex key in `adj`**, i.e., `O(V)`; the stack holds at most `O(V_r)` frames, and the result list has `O(V_r)` events. When `V_r = V`, time becomes `O(V + E)`.
 
-**So với BFS:** DFS dùng **stack** để ưu tiên nhánh mới nhất, còn BFS dùng **queue** để xử lý theo lớp khoảng cách trong đồ thị không trọng số. Đổi stack thành queue không chỉ là thay API; nó thay đổi **thứ tự và ý nghĩa** của quá trình xử lý.
+**Compared to BFS:** DFS uses a **stack** to prioritize the newest branch, whereas BFS uses a **queue** to process by distance layers in unweighted graphs. Swapping a stack for a queue is not merely an API swap; it changes the **order and meaning** of traversal.
 
-## 9. Lưu trạng thái để hoàn tác và quay lui
+## 9. Saving State for Undo and Backtracking
 
-### 9.1. Undo: nhớ trạng thái trước khi sửa
+### 9.1. Undo: Remembering State Before Modifying
 
-Nếu một thao tác thay đổi trạng thái đối tượng, ta có thể lưu **thông tin hoàn tác** lên stack trước khi sửa. Khi người dùng yêu cầu **undo**, lấy mục gần nhất và khôi phục:
+When an operation modifies an object's state, you can push **undo information** onto a stack before mutating. On **undo**, pop the most recent entry and restore it:
 
 ```python
-document = {"title": "Bản nháp"}
+document = {"title": "Draft"}
 undo_stack = []
 
 def set_title(new_title):
-    undo_stack.append(document["title"])  # Lưu trạng thái cũ
+    undo_stack.append(document["title"])  # Save old state
     document["title"] = new_title
 
 def undo_title():
     if not undo_stack:
-        raise IndexError("Không có thay đổi để hoàn tác")
+        raise IndexError("No changes to undo")
     document["title"] = undo_stack.pop()
 
 
-set_title("Chương 1")
-set_title("Chương 1 - đã sửa")
-print(document["title"])    # Chương 1 - đã sửa
+set_title("Chapter 1")
+set_title("Chapter 1 - edited")
+print(document["title"])    # Chapter 1 - edited
 undo_title()
-print(document["title"])    # Chương 1
+print(document["title"])    # Chapter 1
 undo_title()
-print(document["title"])    # Bản nháp
+print(document["title"])    # Draft
 ```
 
-Ví dụ này đơn giản vì chỉ có **một trường chuỗi bất biến**. Trong ứng dụng thật, undo có thể lưu **lệnh đảo ngược** (*inverse command*), bản ghi trước/sau hoặc snapshot tùy mức độ cần khôi phục. Nếu trạng thái chứa đối tượng khả biến mà chỉ lưu **tham chiếu** tới nó, đối tượng vẫn có thể bị sửa và bản ghi undo không còn là ảnh chụp độc lập. Khi đó cần sao chép phần dữ liệu cần giữ hoặc ghi nhận các thay đổi cụ thể.
+This example is simple because it tracks only a **single immutable string field**. In real applications, undo may store an **inverse command**, before/after records, or snapshots depending on recovery needs. If state holds a mutable object and you only push a **reference** to it, the object can still be mutated in place and the undo entry ceases to be an independent snapshot. In that case, copy the retained data or record explicit deltas.
 
-**Giới hạn:** stack undo một chiều chưa đủ để hỗ trợ redo, giao dịch nguyên tử, đồng bộ nhiều người dùng hoặc khôi phục sau khi tiến trình bị tắt. Redo thường cần một stack khác hoặc một lịch sử lệnh với vị trí hiện tại. Nếu có thao tác mới sau undo, chính sách thông thường là xóa lịch sử redo, nhưng đó là **quy tắc ứng dụng**, không phải bất biến của stack.
+**Limitations:** a one-way undo stack alone does not support redo, atomic transactions, multi-user synchronization, or crash recovery after process restart. Redo usually needs a second stack or a command history with a cursor. Clearing redo history on a new edit after undo is a common **application rule**, not a stack invariant.
 
-### 9.2. Quay lui (*backtracking*): cất lựa chọn và đường trở về
+### 9.2. Backtracking: Storing Choices and Return Paths
 
-Trong bài toán tìm đường, thử tổ hợp hoặc giải mê cung, mỗi quyết định có thể cần một khung gồm **lựa chọn hiện tại** và **lựa chọn tiếp theo sẽ thử**. Khi nhánh hiện tại thất bại, pop để quay về trạng thái ngay trước đó.
+In pathfinding, combination generation, or maze solving, each decision may need a frame holding the **current choice** and **next option to try**. When the current branch fails, pop to return to the immediately preceding state.
 
 ```text
 Frame:
-    state = trạng thái hiện tại
-    next_choice = vị trí lựa chọn kế tiếp
-    restore_info = thông tin để phục hồi thay đổi đã làm
+    state = current state
+    next_choice = index of next option
+    restore_info = info to revert applied changes
 
-Nếu còn lựa chọn:
-    cập nhật next_choice ở khung hiện tại
-    áp dụng lựa chọn
-    push khung cho trạng thái mới
-Nếu hết lựa chọn:
-    pop khung hiện tại
-    khôi phục thay đổi nếu cần
+If options remain:
+    update next_choice in current frame
+    apply option
+    push frame for new state
+If no options remain:
+    pop current frame
+    revert changes if needed
 ```
 
-Nếu có nhánh dùng chung đối tượng khả biến, **phục hồi trạng thái** sau mỗi lần thử là bắt buộc để những nhánh khác không bị ảnh hưởng. Các cách thực hiện gồm lưu hành động ngược, snapshot phù hợp hoặc dùng cấu trúc dữ liệu bất biến.
+When branches share mutable objects, **restoring state** after each attempt is mandatory so other branches stay uncorrupted. Ways to do this include storing inverse actions, suitable snapshots, or using immutable data structures.
 
-### 9.3. Nhận biết hai kiểu dữ liệu lưu trên stack
+### 9.3. Recognizing Two Kinds of Data Stored on a Stack
 
-| Ứng dụng | Mỗi mục stack chứa gì? | Khi nào push? | Khi nào pop? |
+| Application | What does each stack item hold? | When to push? | When to pop? |
 | --- | --- | --- | --- |
-| Kiểm tra ngoặc | Dấu mở, vị trí | Gặp dấu mở | Gặp dấu đóng đúng loại |
-| DFS cây | Nút, chỉ số con tiếp theo | Bắt đầu xử lý nút | Đã xử lý hết con |
-| DFS đồ thị | Đỉnh, chỉ số cạnh tiếp theo | Phát hiện đỉnh `WHITE` | Hoàn tất cạnh kề |
-| Undo | Trạng thái cũ hoặc lệnh đảo ngược | Trước khi áp dụng sửa đổi | Có yêu cầu hoàn tác |
-| Backtracking | Trạng thái, lựa chọn còn lại, thông tin phục hồi | Đi sâu vào một nhánh | Nhánh đã xong hoặc thất bại |
+| Bracket checking | Opening bracket, position | Encounter opening bracket | Encounter matching closing bracket |
+| Tree DFS | Node, next child index | Start processing node | All children finished |
+| Graph DFS | Vertex, next edge index | Discover `WHITE` vertex | Finish adjacent edges |
+| Undo | Old state or inverse command | Before applying edit | Undo requested |
+| Backtracking | State, remaining options, restoration info | Enter a branch | Branch finished or failed |
 
-Điểm chung không phải mọi stack đều lưu cùng loại phần tử, mà là **công việc mới nhất cần giải quyết trước khi quay lại công việc trước đó**.
+The common thread is not that every stack holds the same kind of item, but that **the newest unfinished task must be resolved before returning to earlier tasks**.
 
-## 10. So sánh stack cài bằng mảng động và danh sách liên kết
+## 10. Comparing Dynamic-Array and Linked-List Stacks
 
-| Tiêu chí | Stack dựa trên mảng động | Stack dựa trên danh sách liên kết đơn |
+| Criterion | Dynamic-array stack | Singly linked list stack |
 | --- | --- | --- |
-| Vị trí đỉnh | Thường là cuối mảng | Thường là nút đầu |
-| `push` | `O(1)` amortized; resize có thể `O(n)` | `O(1)` khi cấp phát nút thành công |
-| `pop`, `peek` | Thường `O(1)` | `O(1)` |
-| Bộ nhớ phụ | Capacity dự phòng và metadata mảng | Con trỏ `next` và chi phí cấp phát mỗi nút |
-| Tính cục bộ bộ nhớ | Thường thuận lợi vì các ô mảng gần nhau | Nút có thể nằm phân tán |
-| Giới hạn dung lượng | Tùy capacity, có thể mở rộng | Tùy bộ nhớ và chính sách cấp phát |
-| Khi phù hợp | Stack thuật toán thông thường, thao tác cuối dãy | Khi đã quản lý node/pool hoặc cần đặc tính triển khai riêng |
+| Top position | Usually end of array | Usually head node |
+| `push` | `O(1)` amortized; resize can be `O(n)` | `O(1)` when node allocation succeeds |
+| `pop`, `peek` | Usually `O(1)` | `O(1)` |
+| Extra space | Spare capacity and array metadata | `next` pointer and per-node allocation overhead |
+| Memory locality | Usually favorable due to contiguous slots | Nodes may be scattered |
+| Capacity limits | Dependent on capacity, expandable | Dependent on memory and allocation policy |
+| When suitable | General algorithmic stacks, end-of-sequence operations | When using node pools or needing specific implementation traits |
 
-**Stack không phải vùng nhớ call stack.** Một stack thuật toán có thể được cài bằng mảng cấp phát động. Ngược lại, các lời gọi hàm đệ quy dùng call stack do runtime quản lý, với giới hạn độ sâu và quy tắc khác. Dùng stack tường minh thường giúp kiểm soát kiểu thông tin lưu trữ và tránh một số giới hạn độ sâu đệ quy, nhưng không làm biến mất nhu cầu bộ nhớ để lưu trạng thái.
+**A stack is not the call stack memory region.** An algorithmic stack can live in a dynamically allocated array on the heap. Recursive function calls, conversely, use the runtime-managed call stack with different depth limits and rules. Using an explicit stack lets you control stored frame fields and bypass certain recursion-depth limits, without eliminating the memory needed to retain state.
 
-### Stack có thể là lựa chọn sai khi nào?
+### When Can a Stack Be the Wrong Choice?
 
-- Nếu bài toán cần **phục vụ yêu cầu cũ nhất trước**, đó là **FIFO**, nên dùng **queue**.
-- Nếu cần **lấy công việc theo ưu tiên**, nên cân nhắc **heap/priority queue**, không phải LIFO.
-- Nếu cần **tra cứu một tác vụ theo khóa** nhanh, có thể kết hợp bảng băm; riêng stack không hỗ trợ tìm theo khóa `O(1)`.
-- Nếu phải truy cập tùy ý mọi phần tử theo chỉ số, cấu trúc mảng là lựa chọn cơ sở trực tiếp hơn.
-- Nếu xử lý đồ thị, stack là **bộ phận điều phối duyệt**, còn danh sách kề, mảng trạng thái và các cấu trúc khác vẫn cần thiết.
+- If the problem must **serve the oldest request first**, that is **FIFO**—use a **queue**.
+- If you need to **pick work by priority**, consider a **heap/priority queue**, not LIFO.
+- If you need fast **key lookup** of a task, combine a hash table; a stack alone does not support `O(1)` lookup by key.
+- If you need arbitrary random access by index, an array is the more direct foundation.
+- In graph processing, a stack is only the **traversal coordinator**; adjacency lists, state arrays, and other structures are still necessary.
 
-## 11. Các lỗi thường gặp khi áp dụng stack
+## 11. Common Mistakes When Applying Stacks
 
-### Lỗi 1 — Chỉ đếm số ngoặc mở và đóng
+### Mistake 1 — Counting Only Opening and Closing Brackets
 
-`([)]` có đủ số dấu nhưng sai thứ tự ghép. Phải dùng stack để đối chiếu đúng **loại dấu mở ở đỉnh**.
+`([)]` has matching counts yet invalid pairing order. Use a stack to check the exact **opening bracket type on top**.
 
-### Lỗi 2 — Pop khi stack rỗng
+### Mistake 2 — Popping When the Stack Is Empty
 
-Gặp `)` ngay đầu chuỗi không có dấu mở tương ứng. Kiểm tra stack không rỗng **trước khi peek/pop**, nếu không chương trình có thể báo lỗi runtime thay vì lỗi cú pháp có nghĩa.
+Seeing `)` right at the start of a string has no matching opener. Check non-empty **before peeking/popping**, or the program may raise a runtime error instead of a meaningful syntax error.
 
-### Lỗi 3 — Chỉ kiểm tra giữa chừng mà quên xét cuối chuỗi
+### Mistake 3 — Checking Only Mid-Scan and Forgetting the End of the String
 
-`(([]` không có dấu đóng “sai” khi đang quét, nhưng vẫn còn dấu mở chưa ghép. Phải kiểm tra stack rỗng **sau vòng lặp**.
+`(([]` shows no "bad" closer mid-scan, yet unclosed openers remain. Always check that the stack is empty **after the loop**.
 
-### Lỗi 4 — Ghép với một dấu mở nằm sâu hơn đỉnh
+### Mistake 4 — Matching Against an Opener Deeper Than the Top
 
-Với `([)]`, không được bỏ qua `[` để ghép `)` với `(`. Cách làm đó bỏ qua quy tắc lồng nhau và có thể chấp nhận cú pháp sai.
+For `([)]`, never skip `[` to match `)` with `(`. That breaks nesting rules and accepts invalid syntax.
 
-### Lỗi 5 — Kiểm tra ngoặc trong mã nguồn mà không tách token
+### Mistake 5 — Checking Source-Code Brackets Without Tokenizing
 
-Dấu ngoặc trong chuỗi ký tự, comment hoặc cú pháp escape có thể không phải ngoặc cấu trúc. Bộ kiểm tra ví dụ ở trên **chỉ phù hợp chuỗi ký tự trừu tượng**, không thay thế parser cho một ngôn ngữ cụ thể.
+Brackets in string literals, comments, or escapes may not be structural brackets. The example validator above **suits abstract character strings only** and does not replace a language parser.
 
-### Lỗi 6 — Lưu mỗi nút mà không lưu tiến độ
+### Mistake 6 — Storing Only the Node Without Storing Progress
 
-Trong DFS có yêu cầu tiếp tục xử lý các con kế tiếp, chỉ lưu `node` có thể khiến chương trình **xem lại con đã làm** hoặc không biết lúc nào đã xử lý hết con. Khung cần chứa `next_child_index` hoặc trạng thái tương đương.
+In DFS where remaining children must be resumed later, storing only `node` can cause the program to **revisit finished children** or fail to detect when all children are done. Frames need `next_child_index` or equivalent state.
 
-### Lỗi 7 — Quên trạng thái đã thăm trong đồ thị
+### Mistake 7 — Forgetting Visited State in Graphs
 
-Stack không tự ngăn việc đi vào chu trình. Dùng `visited` hoặc `WHITE/GRAY/BLACK` và đánh dấu **trước khi push** đỉnh mới để tránh đưa cùng đỉnh nhiều lần.
+A stack does not prevent cycles on its own. Use `visited` or `WHITE/GRAY/BLACK` and mark **before pushing** new vertices to prevent duplicate pushes.
 
-### Lỗi 8 — Nhầm bộ nhớ stack với toàn bộ bộ nhớ thuật toán
+### Mistake 8 — Confusing Stack Space With Total Algorithm Space
 
-DFS có thể chỉ cần `O(h)` khung khi duyệt cây, nhưng còn dữ liệu cây, mảng `visited` hoặc danh sách kết quả. Phải tính **các cấu trúc được giữ đồng thời**, không chỉ khung trên stack.
+Tree DFS may need only `O(h)` frames, yet the tree itself, `visited` arrays, or result lists still exist. Account for **all concurrently retained structures**, not just stack frames.
 
-### Lỗi 9 — Lưu tham chiếu khả biến làm “snapshot”
+### Mistake 9 — Storing Mutable References as "Snapshots"
 
-Nếu một mục undo tham chiếu đến cùng list mà chương trình tiếp tục sửa, việc pop nó không khôi phục trạng thái cũ. Cần quyết định rõ **sao chép nông, sao chép sâu, bất biến hoặc lưu lệnh đảo ngược** tùy dữ liệu.
+If an undo entry references the same list the program keeps mutating, popping it will not restore the old state. Decide explicitly between **shallow copy, deep copy, immutability, or inverse commands** based on your data.
 
-### Lỗi 10 — Sử dụng stack chung giữa các luồng mà không đồng bộ
+### Mistake 10 — Sharing a Mutable Stack Across Threads Without Synchronization
 
-LIFO không tự bảo đảm **thread safety**. Khi nhiều luồng cùng push/pop trên một cấu trúc có thể thay đổi, cần API concurrent hoặc cơ chế đồng bộ phù hợp.
+LIFO does not automatically guarantee **thread safety**. When multiple threads push/pop on a shared mutable structure, use a concurrent API or proper synchronization.
 
-## 12. Cách kiểm thử một giải pháp dựa trên stack
+## 12. How to Test a Stack-Based Solution
 
-### 12.1. Trường hợp kiểm tra ngoặc
+### 12.1. Bracket-Checking Test Cases
 
-| Loại kiểm thử | Đầu vào | Kỳ vọng |
+| Test category | Input | Expected |
 | --- | --- | --- |
-| Rỗng | `""` | Hợp lệ |
-| Một cặp | `"()"` | Hợp lệ |
-| Nhiều loại độc lập | `"()[]{}"` | Hợp lệ |
-| Lồng nhiều cấp | `"{[()]}"` | Hợp lệ |
-| Dư dấu đóng | `")"` | Không hợp lệ |
-| Thiếu dấu đóng | `"([{"` | Không hợp lệ |
-| Sai loại ở đỉnh | `"([)]"` | Không hợp lệ |
-| Ký tự khác | `"x + (y * [z])"` | Hợp lệ theo quy ước bỏ qua ký tự khác |
-| Dấu ngoặc trong chuỗi nháy | `'print(")")'` | Không hợp lệ theo kiểm tra ký tự thô; parser mã nguồn có kết quả khác |
+| Empty | `""` | Valid |
+| Single pair | `"()"` | Valid |
+| Multiple independent types | `"()[]{}"` | Valid |
+| Multi-level nesting | `"{[()]}"` | Valid |
+| Extra closer | `")"` | Invalid |
+| Missing closer | `"([{"` | Invalid |
+| Wrong type at top | `"([)]"` | Invalid |
+| Other characters | `"x + (y * [z])"` | Valid per ignore-other-chars convention |
+| Bracket inside quoted string | `'print(")")'` | Invalid under raw char check; language parser differs |
 
-Có thể bổ sung **kiểm thử thuộc tính**:
+You can add **property-based checks**:
 
-- Với chuỗi ngoặc hợp lệ `s`, bọc nó bằng một cặp `(s)`, `[s]` hoặc `{s}` vẫn tạo chuỗi hợp lệ.
-- Ghép hai chuỗi ngoặc hợp lệ liên tiếp vẫn tạo chuỗi hợp lệ.
-- Khi đổi một dấu đóng thành loại không khớp với đỉnh trong một chuỗi cân bằng, bộ kiểm tra phải phát hiện sai.
+- Wrapping a valid bracket string `s` in `(s)`, `[s]`, or `{s}` still yields a valid string.
+- Concatenating two valid bracket strings still yields a valid string.
+- Changing one closing bracket in a balanced string to a non-matching type must be caught as invalid.
 
-Những thuộc tính này giúp tạo dữ liệu kiểm thử đa dạng, nhưng **không thay thế** các trường hợp biên và kiểm thử vị trí lỗi cụ thể.
+These properties help generate diverse test inputs, though they **do not replace** explicit boundary tests and error-position assertions.
 
-### 12.2. Trường hợp lưu trạng thái DFS
+### 12.2. State-Saving DFS Test Cases
 
-Hãy kiểm tra:
+Test:
 
-1. Cây chỉ có một nút: phải có `enter` rồi `exit` cho đúng nút đó.
-2. Cây dạng chuỗi: stack khung có thể sâu tới số nút.
-3. Cây có nhiều con: thứ tự `enter/exit` phải phản ánh đúng thứ tự danh sách con.
-4. Nút lá: pop ngay sau khi vào vì không còn con cần xử lý.
-5. Đồ thị có cạnh vòng: một đỉnh không được push lặp liên tục.
-6. Đồ thị không liên thông: chạy từ một gốc chỉ thăm các đỉnh đến được, trừ khi có vòng ngoài duyệt các gốc còn chưa thăm.
-7. Bản ghi undo liên tiếp: mỗi lần hoàn tác phải trở về trạng thái **ngay trước lần sửa gần nhất**.
+1. Single-node tree: must emit `enter` then `exit` for that node.
+2. Chain-shaped tree: frame stack grows up to node count.
+3. Multi-child tree: `enter/exit` order must reflect child list order.
+4. Leaf node: popped right after entering since no children exist.
+5. Cyclic graph: a vertex must never be pushed endlessly.
+6. Disconnected graph: starting from one root visits only reachable vertices unless an outer loop starts from unvisited roots.
+7. Consecutive undo entries: each undo must restore the state **immediately before the most recent edit**.
 
-## 13. Quy trình chọn stack và thiết kế khung trạng thái
+## 13. Workflow for Choosing a Stack and Designing State Frames
 
-Khi nhận một bài toán có thao tác lồng nhau hoặc cần phục hồi tiến độ:
+When tackling a problem with nested operations or resumable progress:
 
-1. **Tìm quy tắc thứ tự.** Công việc mới nhất có phải hoàn tất trước công việc đang chờ không? Nếu đúng, LIFO là ứng viên tốt.
-2. **Xác định phần tử stack.** Chỉ cần dấu mở, hay cần `(dấu, vị trí)`; chỉ cần đỉnh cây, hay cần `(nút, con kế tiếp)`?
-3. **Viết bất biến.** Sau mỗi bước, stack đang mô tả chính xác những việc gì còn dang dở?
-4. **Quy định điều kiện push/pop.** Khi nào một mục được tạo? Khi nào đủ điều kiện hoàn thành? Pop khi rỗng phải xử lý thế nào?
-5. **Kiểm soát dữ liệu khả biến.** Frame đang giữ giá trị, tham chiếu sống hay snapshot? Điều đó ảnh hưởng undo/backtracking ra sao?
-6. **Phân tích chi phí.** Mỗi mục được push và pop bao nhiêu lần? Độ sâu tối đa là bao nhiêu? Có `visited`, queue hoặc kết quả phụ cần tính bộ nhớ không?
-7. **Kiểm thử biên.** Chuỗi rỗng, ngoặc sai loại, đồ thị có chu trình, cây sâu và lịch sử undo rỗng.
+1. **Check ordering rules.** Must the newest task finish before pending older work? If so, LIFO is a strong candidate.
+2. **Define stack items.** Is an opening bracket enough, or `(bracket, position)`? Is a tree node enough, or `(node, next_child)`?
+3. **State the invariant.** After each step, what exact pending work does the stack describe?
+4. **Specify push/pop conditions.** When is an item created? When is it ready to finish? How is popping when empty handled?
+5. **Control mutable data.** Do frames hold values, live references, or snapshots? How does that affect undo/backtracking?
+6. **Analyze cost.** How many times is each item pushed/popped? What is max depth? Are there `visited`, queues, or output lists to count in space?
+7. **Test boundaries.** Empty input, mismatched brackets, cyclic graphs, deep trees, and empty undo history.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài 1 — Theo dấu stack.** Với chuỗi `"{(a+[b])}"`, hãy ghi stack sau mỗi ký tự là dấu ngoặc và cho biết kết quả cuối cùng.
+**Exercise 1 — Stack trace.** For `"{(a+[b])}"`, write the stack after each bracket character and state the final result.
 
-**Bài 2 — Phân loại lỗi.** Dùng quy tắc trong bài để tìm loại lỗi đầu tiên và vị trí 0-based cho các chuỗi `"]"`, `"([)]"`, `"(()"` và `"()}"`. Nếu còn dấu mở khi hết chuỗi, vị trí nào được báo theo hàm `check_brackets`?
+**Exercise 2 — Error classification.** Using the rules in this lesson, find the first error kind and 0-based position for `"]"`, `"([)]"`, `"(()"`, and `"()}"`. If opening brackets remain at the end, which position does `check_brackets` report?
 
-**Bài 3 — Chứng minh tính đúng.** Phát biểu bất biến của stack sau khi đã quét `k` ký tự của chuỗi ngoặc. Dùng nó để giải thích vì sao chuỗi hợp lệ khi đọc hết và stack rỗng.
+**Exercise 3 — Proof of correctness.** State the stack invariant after scanning `k` characters of a bracket string. Use it to explain why the string is valid when scanning finishes with an empty stack.
 
-**Bài 4 — Độ phức tạp.** Cho chuỗi dài `n` có độ sâu lồng nhau lớn nhất `d`. Phân tích thời gian và bộ nhớ của thuật toán kiểm tra ngoặc. Khi nào bộ nhớ đạt `Θ(n)`?
+**Exercise 4 — Complexity.** Given a string of length `n` with maximum nesting depth `d`, analyze time and space of bracket checking. When does space reach `Θ(n)`?
 
-**Bài 5 — Sửa khung DFS.** Cây `A → [B, C]`, `B → [D, E]`, `C, D, E` đều là lá. Viết danh sách sự kiện `enter/exit` theo thứ tự xuất hiện, và ghi tiến độ khung của `A` sau khi `B` hoàn tất.
+**Exercise 5 — DFS frames.** Tree `A → [B, C]`, `B → [D, E]`, with `C, D, E` as leaves. Write the `enter/exit` event list in order, and note `A`'s frame progress right after `B` finishes.
 
-**Bài 6 — Đồ thị có chu trình.** Cho danh sách kề `{0: [1], 1: [2], 2: [0]}`. Điều gì xảy ra nếu DFS lặp không có `visited` hoặc màu? Giải thích ý nghĩa của `GRAY` khi thăm lại đỉnh `0` từ `2`.
+**Exercise 6 — Cyclic graph.** Given adjacency list `{0: [1], 1: [2], 2: [0]}`, what happens if iterative DFS has no `visited` or colors? Explain the meaning of `GRAY` when revisiting `0` from `2`.
 
-**Bài 7 — Undo.** Một ứng dụng lưu tham chiếu đến một list lên `undo_stack`, sau đó tiếp tục thay đổi chính list đó. Vì sao không thể coi mục stack là ảnh chụp trạng thái cũ? Hãy nêu ít nhất hai cách thiết kế lại.
+**Exercise 7 — Undo.** An app pushes a reference to a list onto `undo_stack`, then keeps mutating that same list. Why can't the stack item serve as an old-state snapshot? Suggest at least two redesigns.
 
-**Bài 8 — Chọn kiểu dữ liệu.** Với ba hệ thống: lịch sử undo, hệ thống xử lý công việc FIFO và bộ xử lý công việc theo mức ưu tiên, hãy chọn lần lượt stack, queue hoặc priority queue và giải thích **bất biến thứ tự** của từng hệ thống.
+**Exercise 8 — Choosing a structure.** For three systems—undo history, a FIFO job processor, and a priority-based task scheduler—pick stack, queue, or priority queue respectively and explain the **ordering invariant** of each.
 
-**Bài 9 — Mở rộng bài.** Thiết kế bộ kiểm tra ngoặc của một ngôn ngữ có chuỗi ký tự và comment. Phác thảo bước lexer cần làm để chỉ đưa các token ngoặc **có ý nghĩa cấu trúc** đến stack; không cần cài đặt parser đầy đủ.
+**Exercise 9 — Extension.** Design a bracket checker for a language with string literals and comments. Outline what the lexer step must do so only **structurally meaningful** bracket tokens reach the stack; a full parser is not needed.
 
-### Gợi ý đối chiếu
+### Reference Hints
 
-- **Bài 2:** `"]"`: `unexpected_closing` ở 0; `"([)]"`: `mismatched_closing` tại 2; `"(()"`: `unclosed_opening` tại 0; `"()}"`: `unexpected_closing` tại 2.
-- **Bài 4:** thời gian `O(n)`, bộ nhớ stack `O(d)`, và `d = n` khi tất cả ký tự đều là dấu mở.
-- **Bài 5:** `enter A, enter B, enter D, exit D, enter E, exit E, exit B, enter C, exit C, exit A`. Khi `B` hoàn tất, khung của `A` có `next_child_index = 1` để xử lý `C`.
-- **Bài 6:** nếu không ghi nhận đã thăm, có thể push `0 → 1 → 2 → 0` lặp vô hạn. `GRAY` nghĩa là đỉnh đang thuộc đường xử lý hiện tại.
+- **Exercise 2:** `"]"`: `unexpected_closing` at 0; `"([)]"`: `mismatched_closing` at 2; `"(()"`: `unclosed_opening` at 0; `"()}"`: `unexpected_closing` at 2.
+- **Exercise 4:** time `O(n)`, stack space `O(d)`, and `d = n` when all characters are opening brackets.
+- **Exercise 5:** `enter A, enter B, enter D, exit D, enter E, exit E, exit B, enter C, exit C, exit A`. When `B` finishes, `A`'s frame has `next_child_index = 1` to process `C`.
+- **Exercise 6:** without visited tracking, it pushes `0 → 1 → 2 → 0` indefinitely. `GRAY` means the vertex lies on the current active path.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Stack** duy trì trật tự **LIFO**: phần tử mới nhất chưa hoàn thành nằm ở đỉnh. Khi kiểm tra dấu ngoặc, stack lưu **các dấu mở chưa ghép**; gặp dấu đóng thì đối chiếu với đỉnh, và chuỗi chỉ hợp lệ nếu không phát hiện sai loại/dư dấu đóng và stack rỗng khi hết đầu vào. Khi xử lý cây, đồ thị hoặc thuật toán quay lui, mỗi mục stack có thể là **khung trạng thái** gồm nút, tiến độ, kết quả trung gian và thông tin phục hồi; pop giúp quay về tác vụ trước. Muốn dùng đúng, phải xác định **bất biến**, thời điểm push/pop, nhu cầu phát hiện chu trình, chi phí bộ nhớ theo độ sâu và tính khả biến của dữ liệu lưu trên stack.
+**A stack** preserves **LIFO** ordering: the newest unfinished task sits on top. In bracket validation, the stack stores **unmatched opening brackets**; each closing bracket is checked against the top, and the string is valid only if no mismatch/extra closer occurs and the stack ends empty. In trees, graphs, or backtracking, each stack entry can be a **state frame** holding a node, progress, intermediate results, and restoration info; popping returns to the prior task. To use a stack correctly, specify **invariants**, push/pop timing, cycle detection, depth-based space cost, and mutability of stored data.

@@ -1,294 +1,294 @@
-# Chi phí khóa nhà cung cấp
+# Vendor Lock-In Costs
 
-Khi lựa chọn một framework hoặc workbench cho ngôn ngữ đặc tả miền (Domain-Specific Language, DSL), nhóm phát triển thường quan tâm đến tính năng, hiệu năng, khả năng mở rộng và tốc độ triển khai. Tuy nhiên, một quyết định công nghệ còn tạo ra chi phí dài hạn nếu dự án ngày càng phụ thuộc vào một nhà cung cấp. Hiện tượng này được gọi là **khóa nhà cung cấp** (*vendor lock-in*).
+When choosing a framework or workbench for a Domain-Specific Language (DSL), development teams typically focus on features, performance, extensibility, and delivery speed. However, technology choices also generate long-term costs if a project becomes increasingly dependent on a single vendor. This phenomenon is known as **vendor lock-in**.
 
-Khóa nhà cung cấp xảy ra khi việc tiếp tục sử dụng một sản phẩm trở nên dễ hơn đáng kể so với việc chuyển sang giải pháp khác, bởi vì dữ liệu, mô hình, API, plugin, quy trình build, runtime hoặc kỹ năng đã gắn chặt với sản phẩm đó. **Chi phí khóa nhà cung cấp** là tổng chi phí trực tiếp và gián tiếp phát sinh từ sự phụ thuộc này trong suốt vòng đời hệ thống, đặc biệt khi cần thay đổi nhà cung cấp, nền tảng hoặc kiến trúc.
+Vendor lock-in arises when continuing to use a product becomes dramatically easier than switching to an alternative because data, models, APIs, plugins, build processes, runtimes, or team skills are tightly bound to that product. **Vendor lock-in cost** is the sum of direct and indirect costs created by that dependency across the system lifecycle—especially when migrating vendors, platforms, or architectures.
 
-Trong hệ sinh thái DSL, sự phụ thuộc có thể nằm ở cú pháp riêng, định dạng mô hình độc quyền, compiler, plugin API, workbench, dịch vụ lưu trữ, công cụ sinh mã và môi trường thực thi. Một framework có thể giúp nhóm phát triển nhanh trong giai đoạn đầu nhưng tạo ra chi phí đáng kể khi mở rộng, tích hợp hoặc di chuyển sau nhiều năm. Vì vậy, cần đánh giá chi phí khóa nhà cung cấp ngay khi chọn framework và thiết kế kiến trúc.
+In a DSL ecosystem, dependencies can live in proprietary syntax, proprietary model formats, compilers, plugin APIs, workbenches, hosting services, code generators, and execution environments. A framework can accelerate early delivery while creating heavy costs years later during scaling, integration, or migration. Evaluate vendor lock-in costs right when selecting frameworks and designing architectures.
 
-## 1. Khóa nhà cung cấp là gì?
+## 1. What Is Vendor Lock-In?
 
-### 1.1. Khái niệm
+### 1.1. Definition
 
-Vendor lock-in là tình trạng một tổ chức phụ thuộc nhiều vào sản phẩm hoặc dịch vụ của một nhà cung cấp đến mức việc rời khỏi hệ sinh thái đó trở nên khó khăn, tốn kém hoặc có rủi ro cao.
+Vendor lock-in is the condition where an organization depends so heavily on one vendor's product or service that leaving its ecosystem becomes difficult, expensive, or risky.
 
-Sự phụ thuộc có thể xuất phát từ:
+Dependency can stem from:
 
-- Định dạng dữ liệu chỉ sản phẩm đó đọc được.
-- Cú pháp DSL hoặc semantics độc quyền.
-- API không có chuẩn thay thế.
-- Plugin chỉ chạy trong một workbench.
-- Runtime gắn với một nền tảng triển khai.
-- Quy trình build và release phụ thuộc công cụ riêng.
-- Dữ liệu bị lưu trong dịch vụ hosted khó xuất.
-- Kỹ năng của đội ngũ chỉ phù hợp với một hệ sinh thái.
-- Hợp đồng, license hoặc chi phí chuyển đổi cao.
+- Data formats readable only by that product.
+- Proprietary DSL syntax or semantics.
+- APIs with no standard alternative.
+- Plugins that run only inside one workbench.
+- Runtimes bound to a single deployment platform.
+- Build and release pipelines dependent on proprietary tooling.
+- Data trapped in hosted services with difficult export paths.
+- Team skills specialized around a single vendor ecosystem.
+- Contracts, licenses, or high switching fees.
 
-Khóa nhà cung cấp không nhất thiết là một quyết định sai. Một sản phẩm chuyên biệt có thể mang lại giá trị lớn. Vấn đề là cần hiểu mức độ phụ thuộc, lợi ích nhận được và chi phí thoát khỏi hệ sinh thái nếu điều kiện thay đổi.
+Lock-in is not inherently wrong. A specialized product can deliver tremendous value. What matters is understanding the degree of dependency, the benefits gained, and the cost of exiting the ecosystem if conditions change.
 
-### 1.2. Chi phí khóa nhà cung cấp khác phí license
+### 1.2. Vendor Lock-In Cost vs. License Fees
 
-Phí license là một khoản chi trực tiếp để sử dụng sản phẩm. Chi phí khóa nhà cung cấp rộng hơn nhiều:
+License fees are merely the direct price of using a product. Vendor lock-in costs are far broader:
 
-| Khoản chi | Ví dụ |
+| Cost Category | Examples |
 |---|---|
-| License và subscription | Phí theo user, workspace, node hoặc lượt thực thi |
-| Tích hợp | Adapter, connector và custom extension chỉ dùng với framework đó |
-| Di chuyển | Chuyển model, rule, dữ liệu, workflow và artifact |
-| Viết lại | Thay compiler, runtime, plugin hoặc generated code |
-| Đào tạo | Đào tạo lại developer, analyst và operator |
-| Vận hành song song | Duy trì hai hệ thống trong giai đoạn chuyển đổi |
-| Gián đoạn | Downtime, giảm năng suất hoặc chậm phát hành |
-| Rủi ro | Lỗi chuyển đổi, mất dữ liệu, sai semantics hoặc không tương thích |
-| Hợp đồng | Phí chấm dứt, phí xuất dữ liệu hoặc cam kết thời hạn |
+| Licenses and subscriptions | Fees per user, workspace, node, or execution |
+| Integration | Adapters, connectors, and custom extensions tied to that framework |
+| Migration | Converting models, rules, data, workflows, and artifacts |
+| Reimplementation | Replacing compilers, runtimes, plugins, or generated code |
+| Training | Retraining developers, analysts, and operators |
+| Parallel operation | Running two systems concurrently during transition |
+| Disruption | Downtime, reduced velocity, or delayed releases |
+| Risk | Conversion bugs, data loss, semantic drift, or incompatibility |
+| Contractual | Termination fees, data export fees, or minimum term commitments |
 
-Một sản phẩm có license thấp vẫn có thể tạo chi phí khóa cao nếu mọi mô hình và quy trình đều phụ thuộc vào định dạng riêng.
+A low-license product can still impose high lock-in costs if every model and workflow depends on proprietary formats.
 
-### 1.3. Khóa nhà cung cấp khác chi phí chuyển đổi thông thường
+### 1.3. Vendor Lock-In vs. Normal Switching Costs
 
-Mọi thay đổi công nghệ đều có chi phí: phân tích, triển khai, kiểm thử và đào tạo. Chi phí khóa nhà cung cấp là phần chi phí tăng thêm do sự phụ thuộc đặc thù vào một hệ sinh thái.
+Every technology transition carries baseline costs: analysis, implementation, testing, and training. Vendor lock-in cost is the *additional* overhead induced by ecosystem-specific dependencies.
 
-Ví dụ, thay database có thể luôn cần migration. Nhưng nếu framework DSL chỉ có connector độc quyền và không cung cấp export schema, chi phí chuyển đổi tăng thêm chính là một biểu hiện của lock-in.
+For instance, changing databases always involves migration. Yet if a DSL framework offers only proprietary connectors and lacks schema export, that extra migration overhead is lock-in.
 
-### 1.4. Khóa nhà cung cấp có nhiều mức độ
+### 1.4. Lock-In Exists on a Spectrum
 
-Một dự án có thể:
+A project might:
 
-- Dùng framework nhưng lưu model ở định dạng mở.
-- Dùng DSL độc quyền nhưng có compiler độc lập.
-- Dùng compiler và runtime cùng nhà cung cấp.
-- Dùng cả workbench, repository, deployment service và monitoring độc quyền.
+- Use a framework while storing models in open formats.
+- Use a proprietary DSL paired with an independent compiler.
+- Use a compiler and runtime from the same vendor.
+- Use proprietary workbenches, repositories, deployment services, and monitoring together.
 
-Mức phụ thuộc tăng khi càng nhiều phần quan trọng chỉ hoạt động trong cùng một hệ sinh thái.
+Dependency deepens as more critical layers work strictly inside a single ecosystem.
 
-## 2. Vì sao cần đánh giá lock-in khi chọn framework và workbench?
+## 2. Why Evaluate Lock-In When Choosing Frameworks and Workbenches?
 
-### 2.1. Framework thường trở thành nền tảng dài hạn
+### 2.1. Frameworks Become Long-Term Foundations
 
-Framework DSL có thể định hình cách nhóm:
+A DSL framework shapes how teams:
 
-- Mô hình hóa miền.
-- Viết và kiểm tra rule.
-- Sinh mã.
-- Quản lý plugin.
-- Tổ chức dự án.
-- Triển khai runtime.
-- Debug và giám sát.
+- Model the domain.
+- Author and validate rules.
+- Generate code.
+- Manage plugins.
+- Structure projects.
+- Deploy runtimes.
+- Debug and monitor systems.
 
-Sau khi có hàng trăm mô hình, plugin và pipeline, thay framework không còn là việc thay một dependency. Nó có thể trở thành một dự án chuyển đổi lớn.
+Once hundreds of models, plugins, and pipelines exist, swapping frameworks is no longer replacing a library—it becomes a major transformation program.
 
-### 2.2. Workbench ảnh hưởng đến quy trình của con người
+### 2.2. Workbenches Shape Human Workflows
 
-Workbench thường chứa editor, model repository, diagram, validation, collaboration, versioning và deployment workflow. Nhóm có thể phụ thuộc vào:
+Workbenches often bundle editors, model repositories, diagrams, validation, collaboration, versioning, and deployment workflows. Teams can become dependent on:
 
-- Giao diện thiết kế mô hình.
-- Cách lưu và review thay đổi.
-- Quy trình phê duyệt.
-- Plugin tích hợp.
-- Tính năng cộng tác.
-- Tài khoản và quyền truy cập.
+- Visual modeling interfaces.
+- Storage and change-review flows.
+- Approval workflows.
+- Integrated plugins.
+- Collaboration features.
+- User identity and permission models.
 
-Ngay cả khi DSL có thể được chạy bên ngoài workbench, việc rời workbench vẫn có thể làm mất quy trình và lịch sử quan trọng.
+Even if DSL code can execute outside the workbench, leaving it can sever critical operational workflows and audit histories.
 
-### 2.3. Điều kiện thương mại có thể thay đổi
+### 2.3. Commercial Terms Can Shift
 
-Nhà cung cấp có thể thay đổi giá, giới hạn sử dụng, chính sách license, roadmap, support hoặc phạm vi sản phẩm. Nếu chi phí thay đổi đáng kể mà hệ thống khó chuyển đi, tổ chức có ít lựa chọn đàm phán hơn.
+Vendors can revise pricing, usage caps, licensing policies, product roadmaps, support levels, or product scope. When costs jump sharply and migrating away is hard, the organization loses negotiating leverage.
 
-### 2.4. Rủi ro về vòng đời sản phẩm
+### 2.4. Product Lifecycle Risks
 
-Nhà cung cấp có thể:
+A vendor may:
 
-- Ngừng hỗ trợ một phiên bản.
-- Thay đổi API.
-- Dừng một tính năng.
-- Hợp nhất hoặc bán sản phẩm.
-- Thay đổi chính sách hosted service.
-- Ngừng hoạt động hoặc thay đổi chiến lược kinh doanh.
+- End support for a version.
+- Break APIs.
+- Retire features.
+- Merge or sell the product.
+- Alter hosted service terms.
+- Cease operations or pivot strategy.
 
-Đánh giá lock-in giúp chuẩn bị phương án khi sản phẩm không còn phù hợp hoặc không còn được duy trì.
+Evaluating lock-in prepares contingency plans when a product stops fitting or stops being maintained.
 
-### 2.5. Khả năng mở rộng và tích hợp
+### 2.5. Scalability and Integration Needs
 
-Khi dự án lớn lên, có thể cần backend mới, cloud mới, công cụ bảo mật hoặc hệ thống dữ liệu khác. Nếu framework không cho phép mở rộng qua API công khai, nhóm có thể phải chờ roadmap của nhà cung cấp.
+As projects mature, they may require new backends, clouds, security tools, or data systems. If the framework forbids extensions via public APIs, teams are forced to wait on the vendor's roadmap.
 
-## 3. Những nguồn tạo khóa nhà cung cấp trong DSL
+## 3. Sources of Vendor Lock-In in DSLs
 
-### 3.1. Cú pháp và semantics độc quyền
+### 3.1. Proprietary Syntax and Semantics
 
-Một DSL có thể sử dụng cú pháp hoặc semantics chỉ được hỗ trợ bởi compiler của một nhà cung cấp. Khi đó, source DSL không thể được đưa sang compiler khác nếu không có parser và chuyển đổi riêng.
+A DSL may use syntax or semantics supported solely by one vendor's compiler. Source files cannot move to another compiler without building a custom parser and translator.
 
-Rủi ro tăng nếu:
+Risk rises when:
 
-- Grammar không được công bố đầy đủ.
-- Semantics chỉ được mô tả trong tài liệu nội bộ.
-- Built-in function không có đặc tả độc lập.
-- Không có export AST hoặc IR.
-- Một số cú pháp phụ thuộc vào extension riêng.
+- The grammar is not fully published.
+- Semantics live only in internal or incomplete docs.
+- Built-in functions lack independent specifications.
+- No AST or IR export exists.
+- Key syntax relies on proprietary extensions.
 
-### 3.2. Định dạng model độc quyền
+### 3.2. Proprietary Model Formats
 
-Workbench có thể lưu mô hình trong file nhị phân hoặc database nội bộ. Người dùng chỉ xem và chỉnh sửa qua giao diện. Nếu không có API export đầy đủ, việc chuyển mô hình sang công cụ khác có thể khó.
+A workbench may store models in binary files or internal databases, editable only through its UI. Without comprehensive export APIs, migrating models becomes arduous.
 
-Ngay cả khi có export JSON hoặc XML, định dạng đó chưa chắc chứa đủ thông tin về:
+Even when JSON or XML export exists, it may omit critical details:
 
-- Identity của node.
-- Quan hệ tham chiếu.
-- Constraint.
-- Comment và documentation.
+- Node identities.
+- Reference links.
+- Constraints.
+- Comments and documentation.
 - Version history.
-- Permission.
-- Metadata của plugin.
-- Layout diagram.
+- Permissions.
+- Plugin metadata.
+- Diagram layouts.
 
-### 3.3. Compiler và IR độc quyền
+### 3.3. Proprietary Compilers and IRs
 
-Nếu compiler tạo bytecode chỉ runtime của nhà cung cấp hiểu, chương trình phụ thuộc cả compiler lẫn runtime. Nếu IR được công bố và có schema version rõ, khả năng chuyển đổi thường tốt hơn.
+If a compiler emits bytecode understood only by the vendor's runtime, programs lock into both compiler and runtime. Published, versioned IR schemas improve portability.
 
-### 3.4. Plugin API
+### 3.4. Plugin APIs
 
-Plugin API có thể là một nguồn lock-in lớn. Nhóm có thể đầu tư nhiều vào:
+Plugin APIs can create severe lock-in. Teams often invest heavily in:
 
-- Custom validator.
-- Function provider.
-- Backend.
-- Data connector.
-- Editor extension.
-- Build plugin.
+- Custom validators.
+- Function providers.
+- Backends.
+- Data connectors.
+- Editor extensions.
+- Build plugins.
 
-Nếu API chỉ hoạt động trong một host và không có adapter, toàn bộ extension cần được viết lại khi chuyển framework.
+If APIs run only inside one host without adapters, every extension must be rewritten when changing frameworks.
 
-### 3.5. Generated code
+### 3.5. Generated Code
 
-Mã sinh có thể phụ thuộc vào:
+Generated code may depend on:
 
-- Runtime library riêng.
-- Annotation hoặc base class độc quyền.
-- Helper method không có implementation thay thế.
-- Naming convention đặc thù.
-- Build plugin chỉ chạy với toolchain của nhà cung cấp.
+- Proprietary runtime libraries.
+- Vendor-specific annotations or base classes.
+- Helper methods lacking alternative implementations.
+- Custom naming conventions.
+- Build plugins tied to the vendor toolchain.
 
-Dù generated source được xuất ra, nó chưa chắc độc lập nếu còn cần runtime proprietary.
+Even when generated sources are accessible, they are not truly portable if they depend on proprietary runtimes.
 
-### 3.6. Runtime và deployment
+### 3.6. Runtimes and Deployment
 
-Một DSL có thể chỉ chạy trên managed runtime hoặc hosted execution service của nhà cung cấp. Các thành phần như scheduler, secrets, identity, event bus, transaction và monitoring có thể được tích hợp chặt.
+A DSL may run exclusively on a vendor's managed runtime or hosted execution service. Schedulers, secrets, identity, event buses, transactions, and monitoring may be deeply intertwined.
 
-Chuyển runtime khi đó có thể yêu cầu thay cả mô hình thực thi và vận hành.
+Switching runtimes then requires re-architecting execution and operations.
 
-### 3.7. Workbench và repository
+### 3.7. Workbenches and Repositories
 
-Workbench có thể giữ:
+A workbench may hold:
 
-- Model repository.
-- Lịch sử phiên bản.
-- Review và approval.
-- Diagram layout.
-- User identity và role.
-- Project configuration.
-- Deployment history.
+- Model repositories.
+- Revision histories.
+- Reviews and approvals.
+- Diagram layouts.
+- User identities and roles.
+- Project configurations.
+- Deployment histories.
 
-Nếu chỉ export source mà không export metadata, tổ chức có thể mất khả năng tái dựng quy trình đã dùng để tạo và phê duyệt mô hình.
+Exporting raw source without metadata can strip an organization's ability to reconstruct how models were authored and approved.
 
-### 3.8. Hosted service và dữ liệu
+### 3.8. Hosted Services and Data
 
-Hosted service có thể giữ dữ liệu, logs, execution history, artifacts và secrets. Phí export, giới hạn API, tốc độ tải hoặc định dạng dữ liệu có thể làm tăng chi phí rời đi.
+Hosted services store data, logs, execution histories, artifacts, and secrets. Export fees, API rate limits, download speeds, or formats can inflate exit costs.
 
-### 3.9. Kỹ năng và quy trình
+### 3.9. Skills and Processes
 
-Developer, analyst và operator có thể được đào tạo theo cách làm riêng của workbench. Tài liệu, template, automation và quy trình phê duyệt cũng có thể phụ thuộc vào sản phẩm.
+Developers, analysts, and operators train around a workbench's idioms. Documentation, templates, automation, and approval gates can also become product-bound.
 
-### 3.10. License và hợp đồng
+### 3.10. Licensing and Contracts
 
-Một số sản phẩm có điều khoản:
+Terms may include:
 
-- Phí theo số người dùng hoặc môi trường.
-- Phí theo lượng dữ liệu hoặc execution.
-- Cam kết sử dụng tối thiểu.
-- Phí chấm dứt sớm.
-- Phí xuất dữ liệu.
-- Hạn chế dùng công cụ thay thế.
-- Quyền sở hữu hoặc sử dụng generated artifact.
+- Per-user or per-environment pricing.
+- Data-volume or execution-metered fees.
+- Minimum usage commitments.
+- Early termination penalties.
+- Data extraction fees.
+- Restrictions on competing tools.
+- Ownership or usage clauses on generated artifacts.
 
-Những điều khoản này ảnh hưởng trực tiếp đến khả năng thoát khỏi hệ sinh thái.
+These contractual clauses directly constrain exit feasibility.
 
-## 4. Chi phí trực tiếp và gián tiếp
+## 4. Direct and Indirect Costs
 
-### 4.1. Chi phí trực tiếp
+### 4.1. Direct Costs
 
-Chi phí trực tiếp thường dễ đo:
+Direct costs are easy to observe:
 
-- License và subscription.
-- Phí triển khai.
-- Phí support.
-- Phí export hoặc API.
-- Hạ tầng cần thiết.
-- Dịch vụ tư vấn của nhà cung cấp.
-- Phí đào tạo chính thức.
+- Licenses and subscriptions.
+- Implementation fees.
+- Support contracts.
+- Export or API fees.
+- Required infrastructure.
+- Vendor consulting services.
+- Official training fees.
 
-### 4.2. Chi phí kỹ thuật khi chuyển đổi
+### 4.2. Technical Migration Costs
 
-Chi phí kỹ thuật có thể gồm:
+Technical effort can include:
 
-- Viết parser hoặc importer mới.
-- Chuyển đổi model và schema.
-- Viết lại plugin.
-- Thay backend sinh mã.
-- Thay runtime binding.
-- Xây dựng adapter.
-- Chuyển dữ liệu và lịch sử.
-- Viết lại CI/CD.
-- Tạo lại dashboard và alert.
+- Building new parsers or importers.
+- Converting models and schemas.
+- Rewriting plugins.
+- Replacing code-generation backends.
+- Replacing runtime bindings.
+- Writing adapters.
+- Migrating data and history.
+- Rebuilding CI/CD pipelines.
+- Recreating dashboards and alerts.
 
-### 4.3. Chi phí nhân lực
+### 4.3. Personnel Costs
 
-Chuyển đổi cần thời gian của:
+Migrations consume time from:
 
-- Kiến trúc sư.
-- Developer.
-- Domain expert.
-- QA và automation engineer.
-- DevOps/SRE.
-- Security và compliance.
-- Product owner và người phê duyệt.
+- Architects.
+- Developers.
+- Domain experts.
+- QA and automation engineers.
+- DevOps/SRE teams.
+- Security and compliance teams.
+- Product owners and approvers.
 
-Chi phí nhân lực không chỉ là số ngày lập trình. Người có kiến thức sâu về mô hình cũ có thể cần tham gia giải thích semantics và xác nhận kết quả.
+Personnel cost is not just coding days. Specialists familiar with legacy models must explain semantics and validate equivalence.
 
-### 4.4. Chi phí gián đoạn
+### 4.4. Disruption Costs
 
-Trong giai đoạn chuyển đổi, tổ chức có thể:
+During migration, organizations may face:
 
-- Chậm phát hành tính năng.
-- Tạm dừng thay đổi model.
-- Duy trì hai runtime.
-- Phải chạy kiểm thử song song.
-- Chấp nhận thời gian downtime.
-- Tạm thời giảm khả năng hỗ trợ người dùng.
+- Slower feature delivery.
+- Freezes on model changes.
+- Maintaining dual runtimes.
+- Parallel test execution.
+- Planned downtime.
+- Temporarily reduced user support capacity.
 
-### 4.5. Chi phí rủi ro
+### 4.5. Risk Costs
 
-Một migration có thể tạo lỗi khó phát hiện:
+Migrations can introduce subtle bugs:
 
-- Rule cho kết quả khác.
-- Sai rounding hoặc timezone.
-- Mất metadata.
-- Thay đổi thứ tự đánh giá.
-- Khác biệt xử lý null.
-- Permission không được giữ nguyên.
-- Event hoặc transaction bị thực hiện hai lần.
+- Rules producing different results.
+- Rounding or timezone discrepancies.
+- Lost metadata.
+- Altered evaluation ordering.
+- Different null handling.
+- Dropped permissions.
+- Duplicate events or transactions.
 
-Chi phí rủi ro có thể bao gồm điều tra, khắc phục, bồi thường, vi phạm SLA hoặc hậu quả nghiệp vụ.
+Risk costs encompass investigation, remediation, SLA penalties, compensation, and business fallout.
 
-### 4.6. Chi phí cơ hội
+### 4.6. Opportunity Costs
 
-Khi đội ngũ phải dành nhiều thời gian duy trì hệ sinh thái cũ hoặc xây workaround, họ không thể dùng thời gian đó cho sản phẩm và cải tiến khác. Đây là chi phí cơ hội, thường không xuất hiện trên hóa đơn nhưng có ảnh hưởng đáng kể.
+Time spent maintaining workarounds or legacy ecosystems cannot go toward new products and improvements. Opportunity costs rarely appear on invoices yet carry substantial weight.
 
-## 5. Total Cost of Ownership và chi phí khóa
+## 5. Total Cost of Ownership and Lock-In Cost
 
 ### 5.1. TCO
 
-Total Cost of Ownership (TCO) là tổng chi phí sở hữu một giải pháp trong khoảng thời gian xác định. TCO nên xét cả chi phí ban đầu, vận hành, hỗ trợ, nâng cấp, tích hợp và kết thúc vòng đời.
+Total Cost of Ownership (TCO) captures the complete cost of owning a solution over a defined horizon, spanning upfront, operational, support, upgrade, integration, and end-of-life costs.
 
-Một mô hình khái quát:
+Conceptual model:
 
 ~~~text
 TCO =
@@ -300,11 +300,11 @@ TCO =
   + Exit Cost
 ~~~
 
-TCO không phải chỉ là tổng license. Một framework miễn phí có thể có TCO cao nếu cần nhiều nhân lực để vận hành hoặc chuyển đổi.
+TCO is never just license spend. A free framework can yield high TCO if it demands heavy engineering effort to operate or migrate.
 
-### 5.2. Phần chi phí do lock-in
+### 5.2. Lock-In Exposure
 
-Để đánh giá lock-in, cần so sánh chi phí trong kịch bản tiếp tục sử dụng với chi phí trong kịch bản có thể chuyển đổi:
+Evaluating lock-in compares continuing on the current dependency against moving to a credible alternative:
 
 ~~~text
 Lock-in Exposure =
@@ -312,11 +312,11 @@ Lock-in Exposure =
   - Cost under a Credible Alternative
 ~~~
 
-Đây là cách nhìn khái niệm, không phải một công thức kế toán duy nhất. Cần so sánh cùng phạm vi chức năng, thời gian, mức dịch vụ và rủi ro.
+This is a conceptual lens rather than a single accounting formula. Compare equal functional scope, time horizons, service levels, and risk profiles.
 
-### 5.3. Chi phí chuyển đổi
+### 5.3. Switching Costs
 
-Một mô hình ước lượng:
+Estimation model:
 
 ~~~text
 Switching Cost =
@@ -332,242 +332,242 @@ Switching Cost =
   - Recoverable Value
 ~~~
 
-Recoverable value có thể là giá trị của tài sản tái sử dụng như source DSL, model export, test suite hoặc adapter độc lập. Không nên trừ giá trị này nếu chưa có bằng chứng rằng nó thực sự dùng lại được.
+Recoverable value represents reusable assets such as DSL sources, model exports, test suites, or decoupled adapters. Never subtract recoverable value without proving those assets actually transfer cleanly.
 
-### 5.4. Chi phí theo thời gian
+### 5.4. Costs Over Time
 
-Một giải pháp có thể rẻ trong năm đầu nhưng đắt hơn sau năm thứ ba vì phí tăng theo user hoặc execution. Ngược lại, giải pháp có chi phí đầu tư ban đầu cao có thể giảm chi phí vận hành dài hạn.
+One option may look cheap in year one yet become costly by year three as user or execution fees scale. Conversely, higher upfront investment can reduce long-term operating expense.
 
-So sánh cần dùng cùng một khoảng thời gian và giả định tăng trưởng phù hợp.
+Compare options across identical time horizons and realistic growth assumptions.
 
-### 5.5. Giá trị hiện tại
+### 5.5. Present Value
 
-Với các khoản chi phát sinh ở nhiều thời điểm, có thể dùng giá trị hiện tại ròng để so sánh:
+When costs accrue over multiple periods, net present value enables comparison:
 
 \[
 PV = \sum_{t=0}^{n} \frac{C_t}{(1+r)^t}
 \]
 
-Trong đó:
+Where:
 
-- \(C_t\) là dòng chi phí tại thời điểm \(t\).
-- \(r\) là tỷ lệ chiết khấu được chọn.
-- \(n\) là số kỳ phân tích.
+- \(C_t\) is the cost cash flow in period \(t\).
+- \(r\) is the chosen discount rate.
+- \(n\) is the number of analysis periods.
 
-Giả định về tỷ lệ chiết khấu, tăng giá, tăng user và chi phí nhân lực cần được ghi rõ. Công thức không thay thế đánh giá rủi ro hoặc tính phù hợp kỹ thuật.
+State assumptions on discount rates, price escalations, user growth, and labor rates explicitly. Formulas supplement—never replace—risk and technical assessments.
 
-## 6. Mô hình định lượng chi phí chuyển đổi
+## 6. Quantitative Switching Cost Modeling
 
-### 6.1. Chia thành các hạng mục có thể ước lượng
+### 6.1. Breaking Work into Estimable Units
 
-Thay vì đưa ra một con số tổng không giải thích được, hãy chia thành các gói công việc:
+Rather than guessing one unexplained lump sum, break migration into work packages:
 
-| Hạng mục | Đơn vị ước lượng | Ví dụ đầu ra |
+| Category | Estimation Unit | Sample Deliverable |
 |---|---|---|
-| Inventory | Số model, rule, plugin | Danh mục tài sản |
-| Export | Số loại dữ liệu và dung lượng | Bản export có thể đọc |
-| Model conversion | Số node hoặc schema | Model đích |
-| Runtime rewrite | Số function/action | Runtime adapter |
-| Plugin rewrite | Số extension | Plugin mới |
-| Validation | Số test và scenario | Kết quả so sánh |
-| Training | Số vai trò và người | Nhóm vận hành được đào tạo |
-| Parallel run | Thời gian | Báo cáo sai khác |
-| Cutover | Số môi trường | Chuyển đổi production |
+| Inventory | Count of models, rules, plugins | Asset catalog |
+| Export | Data kinds and volumes | Readable exports |
+| Model conversion | Nodes or schemas | Target models |
+| Runtime rewrite | Functions/actions | Runtime adapters |
+| Plugin rewrite | Extensions | Replacement plugins |
+| Validation | Tests and scenarios | Equivalence reports |
+| Training | Roles and headcount | Trained operators |
+| Parallel run | Duration | Discrepancy reports |
+| Cutover | Environments | Production switchover |
 
-### 6.2. Ước lượng theo độ phức tạp
+### 6.2. Complexity-Adjusted Estimation
 
-Không phải mọi rule đều có cùng chi phí:
+Not every rule costs the same to migrate:
 
-- Rule chỉ dùng biểu thức cơ bản thường dễ chuyển.
-- Rule dùng built-in độc quyền cần mapping.
-- Rule gọi plugin cần thay provider.
-- Workflow có trạng thái và side effect cần kiểm thử sâu.
-- Model chứa metadata hoặc reference nội bộ cần importer chuyên biệt.
+- Rules using basic expressions migrate easily.
+- Rules calling proprietary built-ins require mappings.
+- Rules invoking plugins require replacement providers.
+- Stateful workflows with side effects require deep verification.
+- Models holding internal metadata or references require custom importers.
 
-Có thể phân loại đơn giản, trung bình và phức tạp, sau đó ước lượng bằng mẫu đã chuyển thử. Tránh nhân một đơn giá chung với số lượng rule mà không xét độ phức tạp.
+Tier assets into simple, medium, and complex buckets, then calibrate using pilot migrations instead of multiplying a flat unit cost across all rules.
 
-### 6.3. Ước lượng bằng mẫu thử
+### 6.3. Sample-Based Estimation
 
-Một cách thực tế là chọn tập mẫu đại diện:
+Pick a representative pilot sample:
 
-1. Một model đơn giản.
-2. Một model có quan hệ phức tạp.
-3. Một rule có nhiều biểu thức.
-4. Một workflow có side effect.
-5. Một plugin hoặc backend.
-6. Một pipeline triển khai.
+1. A simple model.
+2. A model with complex relationships.
+3. A rule with dense expressions.
+4. A workflow with side effects.
+5. A plugin or backend.
+6. A deployment pipeline.
 
-Chuyển thử các mẫu sang giải pháp thay thế để đo effort thật. Dùng kết quả đó làm cơ sở ước lượng cho phần còn lại.
+Migrate the pilot samples to measure real effort, then extrapolate to the full inventory.
 
-### 6.4. Kịch bản lạc quan, cơ sở và bi quan
+### 6.4. Optimistic, Baseline, and Pessimistic Scenarios
 
-Ước lượng nên có ít nhất ba kịch bản:
+Provide at least three scenarios:
 
-- Lạc quan: định dạng export đầy đủ, semantics tương thích và ít plugin.
-- Cơ sở: cần adapter, migration và kiểm thử đáng kể.
-- Bi quan: thiếu metadata, runtime phụ thuộc sâu và phải viết lại nhiều logic.
+- Optimistic: complete exports, compatible semantics, few plugins.
+- Baseline: significant adapters, migrations, and testing required.
+- Pessimistic: missing metadata, deep runtime coupling, substantial rewrites.
 
-Không nên trình bày một con số chính xác giả tạo khi đầu vào còn chưa chắc chắn.
+Avoid presenting false precision when inputs carry uncertainty.
 
-### 6.5. Expected cost
+### 6.5. Expected Cost
 
-Nếu các kịch bản có xác suất ước lượng, có thể tính chi phí kỳ vọng:
+When scenarios carry estimated probabilities, expected cost can be computed:
 
 \[
 E(C) = \sum_i p_i C_i
 \]
 
-Trong đó \(p_i\) là xác suất của kịch bản \(i\), còn \(C_i\) là chi phí của kịch bản đó. Xác suất cần có cơ sở từ dữ liệu, thử nghiệm hoặc đánh giá chuyên môn.
+Where \(p_i\) is the probability of scenario \(i\), and \(C_i\) is its cost. Probabilities should rest on empirical evidence, pilots, or expert assessment.
 
-## 7. Mức độ lock-in theo từng lớp kiến trúc
+## 7. Lock-In Assessment by Architectural Layer
 
-### 7.1. Source language
+### 7.1. Source Language
 
-Đánh giá:
+Check:
 
-- Grammar có được công bố không?
-- Có parser hoặc grammar specification độc lập không?
-- Có thể export source dưới dạng văn bản thuần không?
-- Có công cụ format hoặc validate bên ngoài không?
-- Semantics có được tài liệu hóa không?
+- Is the grammar published?
+- Are standalone parsers or grammar specs available?
+- Can sources export as plain text?
+- Do external formatters or validators exist?
+- Are semantics documented?
 
-Source text dễ xuất chưa chắc dễ chuyển nếu semantics chỉ tồn tại trong compiler độc quyền.
+Easy text export helps little if semantics exist solely inside a proprietary compiler.
 
-### 7.2. Model repository
+### 7.2. Model Repository
 
-Đánh giá:
+Check:
 
-- Model được lưu dưới định dạng nào?
-- Có export toàn bộ model và metadata không?
-- ID của node có ổn định không?
-- Có lấy được lịch sử và quan hệ không?
-- Có API bulk export không?
-- Có giới hạn hoặc phí khi xuất dữ liệu không?
+- How are models persisted?
+- Can full models and metadata be exported?
+- Are node IDs stable?
+- Are histories and relationships exportable?
+- Are bulk export APIs available?
+- Are there export quotas or fees?
 
-### 7.3. Compiler và IR
+### 7.3. Compiler and IR
 
-Đánh giá:
+Check:
 
-- Compiler có chạy độc lập với workbench không?
-- IR có được mô tả và version hóa không?
-- Có thể xuất AST hoặc model chuẩn hóa không?
-- Có backend thứ hai không?
-- Có thể thay compiler mà giữ source không?
+- Does the compiler run independently of the workbench?
+- Is the IR documented and versioned?
+- Can ASTs or canonical models be exported?
+- Is there a second backend?
+- Can the compiler be swapped while keeping source files?
 
-### 7.4. Plugin ecosystem
+### 7.4. Plugin Ecosystem
 
-Đánh giá:
+Check:
 
-- Plugin API có public không?
-- Có tài liệu và test kit không?
-- Có quy tắc version compatibility không?
-- Plugin có phụ thuộc internal API không?
-- Có thể chạy plugin ngoài host không?
-- Plugin source hoặc package có thể được giữ lại không?
+- Are plugin APIs public?
+- Are docs and test kits provided?
+- Are version compatibility rules clear?
+- Do plugins rely on internal APIs?
+- Can plugins run outside the host?
+- Do you retain plugin sources and packages?
 
 ### 7.5. Runtime
 
-Đánh giá:
+Check:
 
-- Có runtime self-hosted không?
-- Có container hoặc binary triển khai độc lập không?
-- Runtime có cần license server không?
-- Có thể thay service provider không?
-- Có thể export execution history và state không?
+- Is a self-hosted runtime available?
+- Are standalone containers or binaries deployable?
+- Does the runtime require a license server?
+- Can service providers be swapped?
+- Can execution histories and state be exported?
 
 ### 7.6. Workbench
 
-Đánh giá:
+Check:
 
-- Có thể làm việc ngoài IDE của nhà cung cấp không?
-- Có CLI và API đầy đủ không?
-- Có export project và history không?
-- Có định dạng text hoặc source control integration không?
-- Có thể thay editor hoặc diagram tool không?
+- Can teams work outside the vendor IDE?
+- Are full CLIs and APIs offered?
+- Can projects and history be exported?
+- Does it integrate with text formats or standard VCS?
+- Can editors or diagram tools be replaced?
 
-### 7.7. Build và CI/CD
+### 7.7. Build and CI/CD
 
-Đánh giá:
+Check:
 
-- Build có chạy trong CI độc lập không?
-- Có cần server license hoặc tài khoản tương tác không?
-- Plugin build có được version hóa không?
-- Artifact có thể tái tạo từ source không?
-- Có thể dùng công cụ chuẩn để package và deploy không?
+- Do builds run in standard CI independently?
+- Are license servers or interactive logins required?
+- Are build plugins versioned?
+- Are artifacts reproducible from source?
+- Can standard tools package and deploy outputs?
 
-### 7.8. Operations và observability
+### 7.8. Operations and Observability
 
-Đánh giá:
+Check:
 
-- Log và trace có export được không?
-- Metrics có dùng định dạng phổ biến không?
-- Có thể chuyển alert và dashboard không?
-- Có thể truy xuất execution history?
-- Có thể vận hành runtime trên hạ tầng khác?
+- Can logs and traces be exported?
+- Do metrics follow standard formats?
+- Can alerts and dashboards transfer?
+- Is execution history retrievable?
+- Can the runtime run on alternative infrastructure?
 
-## 8. Đánh giá framework và workbench trước khi chọn
+## 8. Pre-Selection Evaluation of Frameworks and Workbenches
 
-### 8.1. Yêu cầu portability ngay từ đầu
+### 8.1. Require Portability Upfront
 
-Đưa yêu cầu xuất dữ liệu, source ownership, API và khả năng triển khai độc lập vào tiêu chí lựa chọn. Đừng đợi đến khi cần chuyển đổi mới phát hiện không có đường xuất.
+Include exportability, source ownership, open APIs, and standalone deployment in selection criteria from day one. Do not wait until migration to discover there is no exit path.
 
-### 8.2. Kiểm tra export thực tế
+### 8.2. Test Real Exports
 
-Không chỉ hỏi nhà cung cấp có export hay không. Cần thử:
+Do not take vendor export claims at face value. Test:
 
-- Export một project nhỏ.
-- Export project có plugin và dependency.
-- Export metadata và lịch sử.
-- Import vào môi trường sạch.
-- Xác nhận nội dung không mất.
-- Kiểm tra có thể parse bằng công cụ độc lập không.
+- Exporting a small project.
+- Exporting a project with plugins and dependencies.
+- Exporting metadata and history.
+- Importing into a clean environment.
+- Verifying zero data loss.
+- Parsing outputs with an independent tool.
 
-### 8.3. Kiểm tra API
+### 8.3. Test APIs
 
-Thử lấy model, cập nhật model, truy vấn diagnostics, quản lý plugin và lấy execution history qua API. Đánh giá giới hạn rate, pagination, authentication và versioning.
+Exercise reading models, updating models, fetching diagnostics, managing plugins, and extracting execution history via APIs. Evaluate rate limits, pagination, authentication, and versioning.
 
-### 8.4. Kiểm tra khả năng tự lưu trữ
+### 8.4. Verify Self-Hosting
 
-Nếu sản phẩm có hosted service, xác định có bản self-hosted hoặc chế độ offline không. So sánh khác biệt tính năng, license và chi phí vận hành.
+If a product offers hosted services, check whether self-hosted or offline modes exist. Compare feature parity, licensing, and operational overhead.
 
-### 8.5. Kiểm tra điều khoản hợp đồng
+### 8.5. Review Contractual Terms
 
-Làm rõ:
+Clarify:
 
-- Quyền sở hữu source, model và generated artifact.
-- Quyền sử dụng plugin và template.
-- Quyền xuất dữ liệu khi chấm dứt.
-- Định dạng và thời hạn export.
-- Phí chấm dứt hoặc phí chuyển dữ liệu.
-- Thời gian lưu trữ sau khi kết thúc hợp đồng.
-- Quyền truy cập lịch sử và backup.
-- Hỗ trợ trong giai đoạn chuyển đổi.
+- Ownership of sources, models, and generated artifacts.
+- Usage rights for plugins and templates.
+- Data retrieval rights upon termination.
+- Export formats and delivery deadlines.
+- Termination or data extraction fees.
+- Post-termination data retention windows.
+- Access to historical records and backups.
+- Transition assistance obligations.
 
-Các điều khoản pháp lý cần được xem xét bởi bộ phận có thẩm quyền của tổ chức.
+Have qualified legal counsel review all contract terms.
 
-### 8.6. Proof of concept có mục tiêu thoát
+### 8.6. Run an Exit-Focused PoC
 
-POC không chỉ chứng minh framework làm được demo. Nó nên thử một tình huống chuyển đổi: xuất model, đọc bằng parser khác, chạy test độc lập hoặc chuyển một backend mẫu.
+A PoC should prove more than a feature demo. Test an exit scenario: export a model, parse it externally, run standalone tests, or swap a sample backend.
 
-### 8.7. Đánh giá nhà cung cấp và cộng đồng
+### 8.7. Assess Vendor and Community Health
 
-Xem xét roadmap, lịch sử phát hành, chính sách deprecation, mức độ mở của API, tài liệu, cộng đồng, số lượng tích hợp và khả năng duy trì dài hạn. Đây là yếu tố rủi ro, không phải bảo đảm nhà cung cấp sẽ luôn tồn tại.
+Review roadmaps, release histories, deprecation policies, API openness, documentation, communities, ecosystem integrations, and long-term viability. These inform risk—not guarantees of vendor permanence.
 
-## 9. Các chiến lược giảm lock-in ở cấp kiến trúc
+## 9. Architectural Strategies to Reduce Lock-In
 
-### 9.1. Giữ source DSL ở định dạng có thể quản lý
+### 9.1. Keep DSL Sources in Manageable Formats
 
-Ưu tiên source text hoặc định dạng có schema được công bố, có thể lưu trong version control và đọc bằng công cụ độc lập.
+Prefer plain text or formats with published schemas stored in version control and readable by independent tools.
 
-Nếu phải dùng model repository độc quyền, cần có quy trình export thường xuyên và kiểm tra khả năng nhập lại.
+If a proprietary model repository is unavoidable, schedule automated exports and verify re-import regularly.
 
-### 9.2. Tách model khỏi workbench
+### 9.2. Decouple Models from the Workbench
 
-Workbench nên là công cụ chỉnh sửa và quản lý model, không nhất thiết là nơi duy nhất chứa model. Lưu source hoặc canonical model bên ngoài giúp giảm phụ thuộc vào giao diện.
+The workbench should edit and manage models—not serve as the sole storage location. Persisting sources or canonical models externally lowers UI lock-in.
 
-### 9.3. Dùng IR hoặc model trung gian
+### 9.3. Use an IR or Intermediate Model
 
-Một IR ổn định có thể tách frontend khỏi backend:
+A stable IR decouples frontends from backends:
 
 ~~~text
 Vendor DSL / Model
@@ -584,11 +584,11 @@ Vendor DSL / Model
 Backend A  Backend B
 ~~~
 
-IR cần được thiết kế đủ biểu đạt semantics, có version và không chứa quá nhiều khái niệm chỉ một vendor hiểu.
+Design the IR to capture semantics cleanly, version it, and avoid vendor-only constructs.
 
-### 9.4. Tạo abstraction cho runtime service
+### 9.4. Abstract Runtime Services
 
-Thay vì để rule gọi trực tiếp API độc quyền, dùng interface miền:
+Instead of letting rules call proprietary APIs directly, define domain interfaces:
 
 ~~~java
 public interface PaymentService {
@@ -596,514 +596,514 @@ public interface PaymentService {
 }
 ~~~
 
-Adapter của từng nhà cung cấp triển khai interface đó. Khi đổi payment provider, phần rule và application service có thể ít thay đổi hơn.
+Vendor adapters implement those interfaces. When changing providers, rules and application services require minimal edits.
 
-### 9.5. Hạn chế extension phụ thuộc internal API
+### 9.5. Avoid Extensions Coupled to Internal APIs
 
-Plugin nên dùng public API. Nếu cần một extension point chưa có, yêu cầu nhà cung cấp công bố API hoặc cân nhắc đặt logic trong module độc lập.
+Plugins should rely strictly on public APIs. If a needed extension point is missing, request an official API or isolate custom logic in an external module.
 
-### 9.6. Tách generated code khỏi handwritten code
+### 9.6. Separate Generated Code from Handwritten Code
 
-Generated source cần được tạo lại từ source model và template. Logic ứng dụng nên nằm ở interface, adapter, composition hoặc extension module có thể giữ khi đổi generator.
+Generated code should always regenerate cleanly from source models and templates. Keep application logic in interfaces, adapters, composition layers, or extension modules that survive generator swaps.
 
-### 9.7. Giữ test độc lập
+### 9.7. Keep Tests Independent
 
-Test nghiệp vụ không nên chỉ chạy qua workbench hoặc hosted service. Có thể tạo test fixture và contract test chạy trong CI độc lập để xác nhận semantics.
+Business tests should not run solely inside a vendor workbench or hosted portal. Maintain standalone test fixtures and contract tests in CI to verify semantics independently.
 
-### 9.8. Chuẩn hóa quan sát
+### 9.8. Standardize Observability
 
-Dùng log, metrics và trace format có thể export. Tránh để toàn bộ vận hành phụ thuộc vào một dashboard mà không có cách lấy dữ liệu thô.
+Emit exportable logs, metrics, and traces. Avoid tying operations entirely to a single proprietary dashboard with no raw data export.
 
-### 9.9. Giữ quyền sở hữu pipeline
+### 9.9. Own the Pipeline
 
-Source, build script, test, deployment manifest và cấu hình cần được lưu trong repository do tổ chức kiểm soát. Một thao tác triển khai quan trọng không nên chỉ thực hiện được bằng giao diện hosted không có API hoặc audit.
+Keep sources, build scripts, tests, deployment manifests, and configs in repositories controlled by your organization. Critical deployments should never require manual clicks in a hosted UI lacking APIs or audit logs.
 
-## 10. Chuẩn mở và khả năng tương tác
+## 10. Open Standards and Interoperability
 
-### 10.1. Chuẩn mở giúp giảm rủi ro
+### 10.1. Open Standards Reduce Risk
 
-Định dạng và giao thức được công bố có thể giúp nhiều công cụ đọc, ghi hoặc trao đổi dữ liệu. Ví dụ:
+Published formats and protocols enable multiple tools to read, write, and exchange data:
 
-- JSON, YAML hoặc XML với schema rõ.
-- OpenAPI cho mô tả HTTP API.
-- Protocol Buffers hoặc Avro cho schema dữ liệu.
-- Language Server Protocol cho giao tiếp editor-language server.
-- OCI image format cho container artifact.
-- Git cho version control.
+- JSON, YAML, or XML with explicit schemas.
+- OpenAPI for HTTP APIs.
+- Protocol Buffers or Avro for data schemas.
+- Language Server Protocol (LSP) for editor-server communication.
+- OCI image formats for containers.
+- Git for version control.
 
-Chuẩn mở không tự động bảo đảm không lock-in. Vendor có thể thêm extension riêng hoặc semantics ngoài chuẩn.
+Open standards do not eliminate lock-in automatically—vendors can still introduce proprietary extensions or non-standard semantics.
 
 ### 10.2. Conformance
 
-Một công cụ tuyên bố hỗ trợ định dạng cần có test xác nhận tuân thủ. Cần kiểm tra các edge case, version và extension được sử dụng.
+Verify standard compliance with tests covering edge cases, versions, and extensions actually used.
 
-### 10.3. Vendor extension
+### 10.3. Vendor Extensions
 
-Nếu dùng extension riêng, cần ghi nhận:
+When using proprietary extensions, document:
 
-- Tên và phạm vi extension.
-- Cách biểu diễn trong export.
-- Cách xử lý khi consumer không hỗ trợ.
-- Khả năng chuyển đổi sang tính năng chuẩn.
-- Những semantics phụ thuộc vendor.
+- Extension name and scope.
+- How it serializes in exports.
+- How unsupported consumers handle it.
+- Feasibility of translating to standard features.
+- Vendor-dependent semantics.
 
-### 10.4. Open source không đồng nghĩa không lock-in
+### 10.4. Open Source Does Not Mean Zero Lock-In
 
-Một framework có source mở vẫn có thể tạo lock-in qua định dạng độc quyền, hosted service, plugin ecosystem, kỹ năng hoặc dữ liệu. Ngược lại, sản phẩm thương mại vẫn có thể giảm lock-in nếu hỗ trợ export, API và runtime portable.
+An open-source framework can still impose lock-in through proprietary formats, hosted services, plugin ecosystems, specialized skills, or trapped data. Conversely, commercial tools can minimize lock-in through clean exports, open APIs, and portable runtimes.
 
-### 10.5. Chuẩn hóa đúng phạm vi
+### 10.5. Standardize at the Right Scope
 
-Không cần ép mọi chi tiết vào một chuẩn tổng quát nếu điều đó làm mất semantics của miền. Có thể giữ phần mở rộng riêng nhưng phải phân biệt rõ core portable và vendor-specific extension.
+Do not force every domain detail into an overly generic standard if doing so erases domain semantics. Keep custom extensions if valuable, while cleanly separating portable core constructs from vendor-specific extensions.
 
-## 11. Khả năng di chuyển dữ liệu và mô hình
+## 11. Data and Model Portability
 
-### 11.1. Data portability
+### 11.1. Data Portability
 
-Khả năng di chuyển dữ liệu không chỉ là tải một file export. Tổ chức cần lấy được dữ liệu ở dạng đầy đủ, có cấu trúc và có thể tái sử dụng.
+Portability means more than downloading an export file. Organizations need complete, structured, reusable data.
 
-### 11.2. Những gì cần export
+### 11.2. What Should Be Exported
 
-Với một DSL workbench, danh mục có thể gồm:
+For a DSL workbench, export inventories may cover:
 
-- Source DSL.
-- Model và schema.
-- Stable IDs và quan hệ tham chiếu.
-- Plugin metadata và version.
-- Template và cấu hình generator.
-- Dependency lockfile.
-- Test và fixture.
+- DSL sources.
+- Models and schemas.
+- Stable IDs and reference links.
+- Plugin metadata and versions.
+- Templates and generator configs.
+- Dependency lockfiles.
+- Tests and fixtures.
 - Documentation.
-- Version history và audit nếu được phép.
-- Deployment configuration.
-- Execution logs và metadata cần giữ.
+- Version histories and audit trails where permitted.
+- Deployment configurations.
+- Execution logs and retained metadata.
 
-### 11.3. Export theo lô
+### 11.3. Bulk Export
 
-API export cần hỗ trợ pagination hoặc bulk export cho project lớn. Cần xác định giới hạn dung lượng, thời gian, định dạng và khả năng tiếp tục khi gián đoạn.
+Export APIs need pagination or bulk export for large projects. Verify size limits, timeouts, formats, and resumability on interruption.
 
-### 11.4. Import và round trip
+### 11.4. Import and Round-Tripping
 
-Sau khi export, thử import vào một instance sạch hoặc parser độc lập. Kiểm tra:
+After exporting, test importing into a clean instance or independent parser. Check:
 
-- Số lượng model và node.
-- ID và reference.
-- Kiểu và constraint.
-- Comment và documentation.
-- Plugin dependency.
-- Version history.
+- Model and node counts.
+- IDs and cross-references.
+- Types and constraints.
+- Comments and documentation.
+- Plugin dependencies.
+- Version histories.
 
-Export thành công nhưng không thể import hoặc tái tạo semantics thì portability vẫn chưa đầy đủ.
+An export that fails to re-import or reconstruct original semantics provides incomplete portability.
 
-### 11.5. Lịch sử phiên bản
+### 11.5. Version History
 
-Chỉ export snapshot hiện tại có thể làm mất khả năng audit và tái tạo quyết định trước đây. Cần xác định lịch sử nào phải được giữ và cách ánh xạ revision sang version control bên ngoài.
+Exporting only the latest snapshot loses audit trails and historical decision context. Determine which history must survive and how internal revisions map to external version control.
 
-### 11.6. Secret và dữ liệu nhạy cảm
+### 11.6. Secrets and Sensitive Data
 
-Secret thường không nên nằm trong model export. Thay vào đó, export reference đến secret store và tài liệu về cách cấu hình lại ở môi trường đích.
+Secrets generally should not reside in model exports. Export references to secret stores instead, accompanied by instructions for rebinding in the target environment.
 
-## 12. Khả năng di chuyển plugin và extension
+## 12. Plugin and Extension Portability
 
-### 12.1. Inventory plugin
+### 12.1. Plugin Inventory
 
-Trước khi chuyển framework, lập danh sách:
+Before switching frameworks, catalog:
 
-- Plugin ID và version.
-- Extension point sử dụng.
-- API phụ thuộc.
-- Dependency khác.
-- Dữ liệu hoặc service cần truy cập.
-- Mức độ quan trọng.
-- Chủ sở hữu.
+- Plugin IDs and versions.
+- Extension points consumed.
+- API dependencies.
+- External dependencies.
+- Data or services accessed.
+- Criticality.
+- Owners.
 
-### 12.2. Phân loại khả năng tái sử dụng
+### 12.2. Classifying Reusability
 
-Plugin có thể:
+Plugins can be:
 
-- Dùng lại trực tiếp nếu API tương thích.
-- Đóng gói thành service độc lập.
-- Chuyển thành adapter cho host mới.
-- Viết lại một phần.
-- Thay bằng tính năng có sẵn.
-- Ngừng sử dụng nếu không còn cần thiết.
+- Reused directly if APIs are compatible.
+- Wrapped as standalone services.
+- Adapted to the new host.
+- Partially rewritten.
+- Replaced by built-in features.
+- Retired if obsolete.
 
-### 12.3. Tách logic khỏi API vendor
+### 12.3. Decoupling Logic from Vendor APIs
 
-Logic nghiệp vụ nên được đặt trong module độc lập, còn plugin adapter chỉ chuyển đổi giữa API host và logic đó. Cách này giúp giữ lại phần có giá trị khi đổi framework.
+Keep business logic in standalone modules, confining vendor-specific code to thin adapter layers. This preserves core investments across framework migrations.
 
-### 12.4. Contract test cho extension
+### 12.4. Contract Tests for Extensions
 
-Test nên mô tả hành vi mong đợi của plugin thay vì chỉ kiểm tra implementation cụ thể. Khi thay host, có thể chạy cùng contract test trên adapter mới.
+Tests should specify expected plugin behavior rather than implementation internals. When switching hosts, run the same contract suite against the new adapter.
 
-### 12.5. Plugin có tác dụng phụ
+### 12.5. Plugins with Side Effects
 
-Plugin đọc hoặc ghi dữ liệu cần kiểm tra transaction, retry, idempotency và quyền. Không nên chỉ chuyển method signature rồi coi migration hoàn tất.
+Plugins reading or writing external systems require checks on transactions, retries, idempotency, and permissions. Adapting method signatures alone does not complete migration.
 
-## 13. Chi phí khóa trong runtime và deployment
+## 13. Lock-In Costs in Runtimes and Deployment
 
-### 13.1. Runtime dependency
+### 13.1. Runtime Dependencies
 
-Nếu chương trình DSL chỉ chạy trên runtime proprietary, chuyển đổi cần thay cách đánh giá biểu thức, gọi hàm, quản lý state và xử lý lỗi.
+If DSL programs execute exclusively on a proprietary runtime, migration entails replacing expression evaluation, function dispatch, state management, and error handling.
 
-### 13.2. Hosted execution
+### 13.2. Hosted Execution
 
-Hosted execution có thể cung cấp scaling, monitoring và availability. Đổi lại, chương trình phụ thuộc vào API, quota, network và chính sách dịch vụ.
+Hosted services offer managed scaling, monitoring, and availability while binding programs to vendor APIs, quotas, networking, and service terms.
 
-### 13.3. Self-hosted option
+### 13.3. Self-Hosted Options
 
-Self-hosting có thể tăng quyền kiểm soát nhưng tạo chi phí vận hành:
+Self-hosting increases control while shifting operational duties onto internal teams:
 
-- Cấp phát hạ tầng.
-- Upgrade runtime.
-- Backup và recovery.
+- Infrastructure provisioning.
+- Runtime upgrades.
+- Backups and recovery.
 - Monitoring.
-- Security patch.
+- Security patching.
 - Scaling.
-- On-call.
+- On-call rotations.
 
-Self-hosted không mặc nhiên rẻ hơn; nó chuyển một phần chi phí từ nhà cung cấp sang đội vận hành.
+Self-hosting is not automatically cheaper; it trades vendor fees for operational engineering load.
 
-### 13.4. Container và artifact portable
+### 13.4. Portable Containers and Artifacts
 
-Container image hoặc artifact có thể giúp chuyển môi trường, nhưng chỉ khi runtime và dependency không bị khóa vào service độc quyền. Cần kiểm tra license và yêu cầu kết nối khi chạy.
+Containers and portable binaries ease environment moves only if runtimes do not phone home to proprietary services or license servers. Check license checks and runtime connectivity needs.
 
-### 13.5. State portability
+### 13.5. State Portability
 
-Workflow hoặc runtime có thể lưu trạng thái đang chạy. Chuyển engine cần chuyển cả state và lịch sử transition, không chỉ định nghĩa workflow. Nếu không thể export state, có thể phải chờ workflow hoàn tất hoặc chạy hai hệ thống song song.
+Long-running workflows persist live execution state. Engine migrations must migrate in-flight state and transition histories—not just static definitions. Without state export, teams must drain workflows or run engines in parallel.
 
-### 13.6. Observability portability
+### 13.6. Observability Portability
 
-Log, trace và metrics nên có thể xuất sang hệ thống quan sát khác. Cần giữ correlation ID và metadata đủ để tiếp tục điều tra sự cố sau migration.
+Logs, traces, and metrics should export cleanly to external observability platforms. Preserve correlation IDs and metadata so incident investigations remain continuous after migration.
 
-## 14. Chi phí khóa trong workbench và quy trình phát triển
+## 14. Lock-In Costs in Workbenches and Development Workflows
 
-### 14.1. Editor và modeler
+### 14.1. Editors and Modelers
 
-Nếu nhóm chỉ có thể tạo hoặc sửa model qua một editor, cần đánh giá khả năng export source và chỉnh sửa bằng công cụ khác.
+If teams can edit models only inside a single vendor editor, test exporting sources and editing them externally.
 
-### 14.2. Diagram và layout
+### 14.2. Diagrams and Layouts
 
-Workbench có thể lưu vị trí node, màu sắc, grouping và layout. Đây có thể là metadata trình bày chứ không phải semantics, nhưng vẫn có giá trị với người dùng. Cần biết nó có export được hay không.
+Workbenches store node coordinates, colors, groupings, and layouts. Though often presentation metadata rather than semantics, layouts hold high value for users—check exportability.
 
 ### 14.3. Collaboration
 
-Comments, approvals, assignments và review history có thể nằm trong dịch vụ riêng. Khi chuyển, có thể cần chuyển workflow phê duyệt sang công cụ khác.
+Comments, approvals, assignments, and review histories may reside in proprietary services. Migration may require transitioning review workflows to external tools.
 
-### 14.4. Version control
+### 14.4. Version Control
 
-Tích hợp Git hoặc một VCS chuẩn giúp lưu lịch sử source. Nếu workbench có repository riêng, cần hiểu quan hệ giữa revision nội bộ và commit bên ngoài.
+Git or standard VCS integration preserves source history. If a workbench uses its own repository, map internal revisions to external commits clearly.
 
 ### 14.5. Automation
 
-Các thao tác trong giao diện có thể được tự động hóa bằng API hoặc CLI. Nếu chỉ có thao tác thủ công, quy trình CI/CD và migration khó tái tạo.
+UI actions should have API or CLI equivalents. Manual-only UI workflows hinder CI/CD and automated migrations.
 
-### 14.6. Đào tạo
+### 14.6. Training
 
-Tài liệu, khóa học và chứng chỉ của nhà cung cấp có thể tạo giá trị, nhưng kỹ năng nên được xây dựng quanh nguyên lý DSL, compiler, model và runtime có thể chuyển giao.
+Vendor docs, courses, and certifications help onboard teams, yet core training should emphasize transferable DSL, compiler, modeling, and runtime principles.
 
-## 15. Chiến lược quản lý lock-in theo vòng đời
+## 15. Lifecycle Lock-In Management Strategies
 
-### 15.1. Giai đoạn lựa chọn
+### 15.1. Selection Phase
 
-Trước khi mua hoặc chuẩn hóa:
+Before purchasing or standardizing:
 
-- Xác định yêu cầu portability.
-- Kiểm tra API và export.
-- Đánh giá license.
-- Thử plugin và backend.
-- Làm POC chuyển đổi.
-- Ghi nhận rủi ro và giả định.
+- Define portability requirements.
+- Test APIs and exports.
+- Review licensing.
+- Test plugins and backends.
+- Run a migration PoC.
+- Document risks and assumptions.
 
-### 15.2. Giai đoạn thiết kế
+### 15.2. Design Phase
 
-Trong kiến trúc:
+In architecture:
 
-- Tách domain model khỏi vendor API.
-- Giữ source trong version control.
-- Dùng adapter cho dịch vụ bên ngoài.
-- Hạn chế extension proprietary.
-- Thiết kế test độc lập.
-- Ghi rõ version và dependency.
+- Decouple domain models from vendor APIs.
+- Store sources in version control.
+- Wrap external services behind adapters.
+- Limit proprietary extensions.
+- Keep tests independent.
+- Document versions and dependencies.
 
-### 15.3. Giai đoạn phát triển
+### 15.3. Development Phase
 
-Trong quá trình phát triển:
+During active development:
 
-- Không để model chỉ tồn tại trong workbench.
-- Tái tạo build từ source.
-- Lưu plugin và template version.
-- Export định kỳ.
-- Kiểm tra khả năng import.
-- Theo dõi deprecated API.
+- Never keep models solely inside the workbench.
+- Reproduce builds from source.
+- Pin plugin and template versions.
+- Run scheduled exports.
+- Test re-importing.
+- Track deprecated APIs.
 
-### 15.4. Giai đoạn vận hành
+### 15.4. Operations Phase
 
-Trong production:
+In production:
 
-- Backup dữ liệu theo định dạng có thể khôi phục.
-- Export logs và execution metadata.
-- Theo dõi thay đổi giá và quota.
-- Đánh giá service health và roadmap.
-- Kiểm tra quyền truy cập và thời hạn lưu trữ.
+- Back up data in recoverable formats.
+- Export logs and execution metadata.
+- Monitor pricing and quota changes.
+- Watch service health and vendor roadmaps.
+- Audit access rights and retention windows.
 
-### 15.5. Giai đoạn thoát hoặc chuyển đổi
+### 15.5. Exit or Migration Phase
 
-Khi cần chuyển:
+When migrating:
 
-1. Xác định phạm vi và tiêu chí thành công.
-2. Đóng băng hoặc quản lý thay đổi model.
-3. Export source, model, metadata và dữ liệu.
-4. Chuyển đổi sang định dạng đích.
-5. Viết lại hoặc adapter plugin.
-6. Chạy test tương đương.
-7. Vận hành song song.
-8. So sánh kết quả.
-9. Cutover có kiểm soát.
-10. Lưu trữ artifact và audit theo yêu cầu.
+1. Define scope and success criteria.
+2. Freeze or tightly govern model changes.
+3. Export sources, models, metadata, and data.
+4. Convert to target formats.
+5. Rewrite or adapt plugins.
+6. Run equivalence tests.
+7. Operate in parallel.
+8. Compare outputs.
+9. Execute controlled cutover.
+10. Archive legacy artifacts and audit trails per policy.
 
-## 16. Exit plan và quyền rời nhà cung cấp
+## 16. Exit Plans and the Right to Leave
 
-### 16.1. Exit plan
+### 16.1. Exit Plans
 
-Exit plan là kế hoạch cụ thể để rời một nhà cung cấp hoặc chuyển sang nền tảng khác. Nó cần có:
+An exit plan outlines concrete steps to leave a vendor or switch platforms. It must specify:
 
-- Người chịu trách nhiệm.
-- Danh sách tài sản.
-- Quy trình export.
-- Định dạng và công cụ chuyển đổi.
-- Mốc thời gian.
-- Kế hoạch kiểm thử.
-- Phương án rollback.
-- Kế hoạch truyền thông và đào tạo.
+- Owners.
+- Asset inventory.
+- Export procedures.
+- Target formats and conversion tools.
+- Timelines.
+- Test plans.
+- Rollback procedures.
+- Communication and training plans.
 
-### 16.2. Exit test
+### 16.2. Exit Tests
 
-Không nên chỉ viết tài liệu exit plan rồi để đó. Hãy thực hiện một exit test định kỳ trên một tập model đại diện:
+Never let an exit plan sit untested in a wiki. Execute periodic exit drills on representative models:
 
 - Export.
-- Tái tạo project.
-- Chạy compiler hoặc parser độc lập.
-- Chạy test.
-- Khôi phục dữ liệu mẫu.
+- Reconstruct the project.
+- Run an independent compiler or parser.
+- Run tests.
+- Restore sample data.
 
-Exit test cho biết tài liệu có phản ánh khả năng thực tế hay không.
+Exit tests prove documentation matches reality.
 
-### 16.3. Exit clause
+### 16.3. Exit Clauses
 
-Hợp đồng có thể quy định:
+Contracts can establish:
 
-- Quyền lấy lại dữ liệu.
-- Định dạng export.
-- Thời hạn hỗ trợ sau khi chấm dứt.
-- Quyền truy cập tạm thời.
-- Phí export.
-- Thời gian xóa dữ liệu.
-- Hỗ trợ chuyển đổi.
+- Data retrieval rights.
+- Export formats.
+- Post-termination transition support.
+- Temporary read access.
+- Export fees.
+- Data deletion schedules.
+- Migration assistance.
 
-### 16.4. Continuity plan
+### 16.4. Continuity Plans
 
-Nếu nhà cung cấp ngừng dịch vụ đột ngột, tổ chức cần biết có thể:
+If a vendor abruptly shuts down services, confirm your team can:
 
-- Khôi phục từ backup.
-- Chạy runtime self-hosted.
-- Lấy artifact đã build.
-- Truy cập source và model.
-- Thay service quan trọng.
+- Restore from backups.
+- Run self-hosted runtimes.
+- Retrieve built artifacts.
+- Access sources and models.
+- Replace critical services.
 
-### 16.5. Không cần thoát ngay để giảm lock-in
+### 16.5. Reducing Lock-In Without Immediate Exit
 
-Một hệ thống có thể tiếp tục dùng framework hiện tại nhưng giảm phụ thuộc dần bằng cách giữ source, export dữ liệu, tách adapter và xây test tương đương. Mục tiêu là duy trì lựa chọn thực tế.
+A team can continue using its current framework while steadily reducing dependency by retaining plain sources, exporting data, isolating adapters, and building independent equivalence tests. The goal is preserving credible options.
 
-## 17. So sánh giải pháp bằng ma trận lock-in
+## 17. Comparing Options with a Lock-In Matrix
 
-### 17.1. Tiêu chí đánh giá
+### 17.1. Evaluation Criteria
 
-Một ma trận có thể gồm:
+A matrix may evaluate:
 
-| Tiêu chí | Câu hỏi đánh giá |
+| Criterion | Evaluation Question |
 |---|---|
-| Source portability | Có thể lấy source đầy đủ và dùng ngoài workbench không? |
-| Model portability | Có export/import model và metadata không? |
-| API openness | Plugin và integration API có được công bố không? |
-| Runtime portability | Có thể tự host hoặc đổi runtime không? |
-| Data portability | Có thể xuất dữ liệu và history không? |
-| Build portability | Có thể build trong CI độc lập không? |
-| Plugin portability | Extension có thể tách hoặc chuyển không? |
-| Contract flexibility | Có điều khoản export và exit hợp lý không? |
-| Ecosystem health | Có tài liệu, cộng đồng và roadmap đáng tin không? |
-| Migration effort | Có POC hoặc estimate chuyển đổi không? |
+| Source portability | Can full sources be retrieved and used outside the workbench? |
+| Model portability | Can models and metadata be exported and re-imported? |
+| API openness | Are plugin and integration APIs publicly documented? |
+| Runtime portability | Can the runtime be self-hosted or swapped? |
+| Data portability | Can data and execution histories be exported? |
+| Build portability | Can builds run independently in standard CI? |
+| Plugin portability | Can extensions be decoupled or ported? |
+| Contract flexibility | Are export and exit terms fair and explicit? |
+| Ecosystem health | Are documentation, community, and roadmap trustworthy? |
+| Migration effort | Have PoCs or conversion estimates been measured? |
 
-### 17.2. Thang điểm
+### 17.2. Scoring Scale
 
-Có thể dùng thang 1 đến 5:
+A 1-to-5 scale can be used:
 
-- 1: phụ thuộc mạnh, ít khả năng xuất hoặc thay thế.
-- 2: có export hạn chế, cần công cụ riêng.
-- 3: có API hoặc định dạng chuyển đổi nhưng còn nhiều phần độc quyền.
-- 4: phần lớn model và quy trình có thể chuyển.
-- 5: có định dạng mở, test độc lập và nhiều implementation tương thích.
+- 1: heavy dependency, minimal export or replacement options.
+- 2: limited export requiring proprietary tools.
+- 3: conversion APIs or formats exist, yet many proprietary parts remain.
+- 4: most models and workflows transfer cleanly.
+- 5: open formats, independent tests, and multiple compatible implementations.
 
-Điểm số cần đi kèm bằng chứng, ví dụ file export mẫu, tài liệu API hoặc kết quả POC. Không nên chấm chỉ dựa vào lời giới thiệu sản phẩm.
+Back every score with evidence—sample exports, API docs, or PoC results—never marketing claims alone.
 
-### 17.3. Trọng số
+### 17.3. Weighting
 
-Tổ chức có thể đặt trọng số theo mức quan trọng. Với hệ thống lưu trữ model cốt lõi, data portability có thể có trọng số cao. Với compiler nhúng trong sản phẩm, runtime portability và license có thể quan trọng hơn.
+Weight criteria by business priority. Core model repositories prioritize data portability; embedded product compilers prioritize runtime portability and licensing.
 
-### 17.4. Đừng gộp mọi rủi ro thành một điểm
+### 17.4. Do Not Collapse All Risk into One Score
 
-Một điểm tổng có thể che giấu một rủi ro nghiêm trọng. Ví dụ, sản phẩm có API tốt nhưng không cho export dữ liệu production. Cần xem các tiêu chí bắt buộc riêng bên cạnh điểm tổng.
+An overall score can mask a fatal flaw—such as great APIs paired with zero production data export. Track hard blockers separately alongside composite scores.
 
-## 18. Ví dụ định lượng giả định
+## 18. Hypothetical Quantitative Example
 
-Giả sử một tổ chức đang sử dụng framework DSL thương mại. Họ cân nhắc chuyển sang một framework khác sau ba năm. Các con số dưới đây chỉ minh họa cách lập mô hình; không đại diện giá thị trường hoặc báo giá của nhà cung cấp.
+Suppose an organization runs a commercial DSL framework and evaluates migrating after three years. Numbers below illustrate modeling mechanics only, not market pricing or vendor quotes.
 
-### 18.1. Các nhóm công việc
+### 18.1. Work Packages
 
-| Nhóm | Ước lượng minh họa |
+| Work Package | Illustrative Effort |
 |---|---:|
-| Inventory và discovery | 15 ngày công |
-| Export và chuyển model | 30 ngày công |
-| Viết lại 8 plugin | 50 ngày công |
-| Thay runtime adapter | 25 ngày công |
-| Build và CI migration | 12 ngày công |
-| Test và parallel run | 35 ngày công |
-| Đào tạo và cutover | 18 ngày công |
-| Tổng effort cơ sở | 185 ngày công |
+| Inventory and discovery | 15 person-days |
+| Export and model conversion | 30 person-days |
+| Rewriting 8 plugins | 50 person-days |
+| Replacing runtime adapters | 25 person-days |
+| Build and CI migration | 12 person-days |
+| Testing and parallel run | 35 person-days |
+| Training and cutover | 18 person-days |
+| Baseline total effort | 185 person-days |
 
-Ước lượng thực tế cần dựa trên mẫu chuyển đổi, mức độ phức tạp và năng lực đội ngũ.
+Real estimates must reflect pilot conversions, complexity tiers, and team skill levels.
 
-### 18.2. Chi phí tiền tệ
+### 18.2. Monetary Cost
 
-Nếu tổ chức có đơn giá nội bộ cho ngày công, có thể nhân effort theo vai trò với đơn giá tương ứng, rồi cộng:
+Multiply role-specific effort by internal daily rates, then add:
 
-- Hạ tầng chạy song song.
-- License trong giai đoạn overlap.
-- Dịch vụ tư vấn.
-- Chi phí downtime hoặc hỗ trợ.
-- Dự phòng rủi ro.
+- Parallel-run infrastructure.
+- Overlap licensing.
+- Consulting support.
+- Downtime or support overhead.
+- Risk contingency.
 
-Không nên dùng một đơn giá duy nhất nếu kiến trúc sư, developer và operator có chi phí khác nhau đáng kể.
+Avoid using a single blended rate when architect, developer, and operator costs diverge sharply.
 
-### 18.3. So sánh với tiếp tục sử dụng
+### 18.3. Comparing Against Staying
 
-Kịch bản tiếp tục sử dụng cần tính:
+Staying scenarios must project:
 
-- Subscription tương lai.
-- Tăng giá dự kiến.
-- Phí support.
-- Chi phí workaround.
-- Chi phí nâng cấp bắt buộc.
-- Rủi ro sản phẩm bị ngừng hỗ trợ.
+- Future subscriptions.
+- Expected price hikes.
+- Support fees.
+- Workaround engineering.
+- Mandatory upgrade costs.
+- End-of-support risk.
 
-So sánh hai kịch bản trong cùng thời hạn, cùng khối lượng công việc và cùng mức dịch vụ.
+Compare staying and switching across identical horizons, workloads, and service levels.
 
-### 18.4. Phân tích độ nhạy
+### 18.4. Sensitivity Analysis
 
-Thử thay đổi:
+Vary key assumptions:
 
-- Số plugin cần viết lại.
-- Tỷ lệ model có thể export trực tiếp.
-- Thời gian parallel run.
-- Đơn giá nhân lực.
-- Mức tăng subscription.
-- Xác suất phải migration khẩn cấp.
+- Number of plugins needing rewrites.
+- Share of models exporting cleanly.
+- Parallel-run duration.
+- Labor rates.
+- Subscription escalation rates.
+- Probability of forced emergency migration.
 
-Nếu quyết định thay đổi khi một giả định nhỏ thay đổi, cần thu thập dữ liệu tốt hơn trước khi chốt.
+If small assumption tweaks flip the recommendation, gather empirical data before deciding.
 
-## 19. Khi nào lock-in có thể chấp nhận được?
+## 19. When Is Lock-In Acceptable?
 
-### 19.1. Lợi ích lớn hơn chi phí
+### 19.1. Benefits Outweigh Costs
 
-Một vendor có thể cung cấp năng lực chuyên biệt, hỗ trợ, bảo mật hoặc thời gian đưa sản phẩm ra thị trường mà tổ chức khó tự xây dựng. Lock-in có thể chấp nhận nếu tổng giá trị vượt chi phí và rủi ro.
+A vendor may supply specialized capabilities, support, security, or speed-to-market that would be prohibitively expensive to build internally. Lock-in can be rational when total delivered value exceeds switching risks and costs.
 
-### 19.2. Năng lực không phải trọng tâm cạnh tranh
+### 19.2. Non-Core Differentiator
 
-Nếu DSL framework chỉ là công cụ nội bộ cho một quy trình ít thay đổi, việc tự xây compiler hoặc duy trì nhiều backend có thể tốn kém hơn mức phụ thuộc được chấp nhận.
+If the DSL framework powers a stable internal workflow rather than a core competitive advantage, building custom compilers or maintaining multiple backends may cost far more than accepted vendor dependency.
 
-### 19.3. Thời gian sử dụng ngắn
+### 19.3. Short Time Horizons
 
-Một POC hoặc dự án ngắn hạn có thể chấp nhận mức phụ thuộc cao hơn, miễn là dữ liệu và tài sản quan trọng không bị mất.
+A PoC or short-lived project can tolerate higher lock-in provided critical data and assets remain recoverable.
 
-### 19.4. Có exit path đáng tin
+### 19.4. Credible Exit Paths Exist
 
-Lock-in có thể quản lý được nếu có export đầy đủ, test tương đương, adapter và kế hoạch chuyển đổi đã thử nghiệm.
+Lock-in stays manageable when complete exports, equivalence tests, adapters, and tested migration plans exist.
 
-### 19.5. Chi phí đa nền tảng cũng có thể cao
+### 19.5. Multi-Platform Abstraction Has Its Own Cost
 
-Cố tránh mọi phụ thuộc bằng cách hỗ trợ nhiều framework, nhiều runtime và nhiều định dạng cùng lúc có thể tạo thêm chi phí phát triển và kiểm thử. Cần cân bằng portability với sự đơn giản và giá trị thực tế.
+Eliminating every dependency by supporting multiple frameworks, runtimes, and formats simultaneously inflates engineering and testing complexity. Balance portability against simplicity and tangible value.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-### 20.1. Chỉ so sánh giá license
+### 20.1. Comparing License Prices Alone
 
-License chỉ là một phần TCO. Cần tính tích hợp, migration, support, đào tạo và exit cost.
+Licenses are only a slice of TCO. Account for integration, migration, support, training, and exit costs.
 
-### 20.2. Tin rằng export đồng nghĩa portability
+### 20.2. Equating Export with Portability
 
-Một file export không đủ nếu thiếu metadata, identity, plugin dependency, history hoặc semantics. Cần thử import và chạy lại.
+An export file fails if it omits metadata, identities, plugin dependencies, histories, or semantics. Always test re-importing and running.
 
-### 20.3. Coi open source là không lock-in
+### 20.3. Assuming Open Source Means Zero Lock-In
 
-Source mở không bảo đảm định dạng, runtime, dữ liệu và quy trình có thể chuyển. Phải đánh giá từng lớp.
+Open source does not guarantee portable formats, runtimes, data, or workflows. Assess every architectural layer.
 
-### 20.4. Xây abstraction cho mọi thứ
+### 20.4. Over-Abstracting Everything
 
-Abstraction quá mức làm tăng độ phức tạp và có thể che mất khả năng của framework. Chỉ nên trừu tượng hóa những ranh giới có khả năng thay đổi hoặc có giá trị dùng chung.
+Excessive abstraction adds complexity and hides valuable framework features. Abstract only boundaries likely to change or share across targets.
 
-### 20.5. Không giữ test độc lập
+### 20.5. Neglecting Independent Tests
 
-Nếu mọi test chỉ chạy trong workbench, nhóm khó chứng minh semantics được giữ nguyên sau migration. Test nghiệp vụ nên có thể chạy ngoài giao diện vendor khi khả thi.
+If tests run only inside the vendor's workbench, proving semantic equivalence after migration becomes difficult. Keep business tests runnable outside vendor UIs whenever feasible.
 
-### 20.6. Không kiểm tra plugin dependency
+### 20.6. Overlooking Plugin Dependencies
 
-Một model có thể export được nhưng vẫn không chạy vì phụ thuộc plugin độc quyền. Cần inventory và phân loại extension.
+An exported model still fails to execute if it relies on proprietary plugins. Inventory and classify all extensions.
 
-### 20.7. Không có exit test
+### 20.7. Skipping Exit Drills
 
-Exit plan chưa được thử có thể không khả thi khi cần dùng. Thực hiện thử nghiệm nhỏ định kỳ giúp phát hiện vấn đề sớm.
+Untested exit plans frequently fail under real pressure. Small periodic drills uncover gaps early.
 
-### 20.8. Không xét hợp đồng
+### 20.8. Ignoring Contract Clauses
 
-Quyền xuất dữ liệu và sử dụng generated artifact cần được làm rõ trước khi ký hợp đồng, không phải sau khi có tranh chấp.
+Data retrieval and generated-artifact rights must be clarified before signing—not during a dispute.
 
-### 20.9. Chỉ tính chi phí chuyển đổi một lần
+### 20.9. Treating Migration as a One-Time Cost
 
-Sau khi chuyển, giải pháp mới cũng có thể tạo lock-in mới. Cần đánh giá khả năng portability của đích đến để tránh lặp lại vấn đề.
+The target platform introduces its own lock-in profile. Assess portability of the destination to avoid repeating the trap.
 
-## 21. Quy trình đánh giá và quản lý chi phí khóa
+## 21. Workflow for Assessing and Managing Lock-In Costs
 
-Một quy trình có thể gồm:
+A governance process can follow:
 
-1. **Xác định phạm vi:** framework, workbench, compiler, runtime, dữ liệu, plugin và quy trình.
-2. **Lập inventory:** liệt kê model, source, extension, artifact, service và dependency.
-3. **Xác định nguồn lock-in:** đánh giá định dạng, API, semantics, hosted service, license và kỹ năng.
-4. **Thu thập bằng chứng:** thử export, import, build độc lập và API integration.
-5. **Xây kịch bản thay thế:** xác định framework hoặc kiến trúc có thể thay thế.
-6. **Ước lượng effort:** dùng mẫu đại diện và phân loại độ phức tạp.
-7. **Tính TCO:** tính license, vận hành, nâng cấp và exit cost trong cùng thời hạn.
-8. **Phân tích rủi ro:** xét downtime, dữ liệu, semantics, bảo mật và phụ thuộc hợp đồng.
-9. **Thiết kế mitigation:** source ownership, portable model, adapter, test và backup.
-10. **Viết exit plan:** người phụ trách, quy trình, timeline và rollback.
-11. **Thực hiện exit test:** xác minh có thể xuất và tái tạo hệ thống.
-12. **Theo dõi định kỳ:** cập nhật chi phí, version, roadmap và dependency.
+1. **Define scope:** frameworks, workbenches, compilers, runtimes, data, plugins, and workflows.
+2. **Build an inventory:** catalog models, sources, extensions, artifacts, services, and dependencies.
+3. **Identify lock-in sources:** evaluate formats, APIs, semantics, hosted services, licensing, and skills.
+4. **Gather evidence:** test exports, imports, standalone builds, and API integrations.
+5. **Model alternatives:** identify credible replacement frameworks or architectures.
+6. **Estimate effort:** use pilot samples and complexity tiers.
+7. **Calculate TCO:** factor licenses, operations, upgrades, and exit costs over a shared horizon.
+8. **Analyze risks:** evaluate downtime, data integrity, semantics, security, and contractual dependencies.
+9. **Design mitigations:** source ownership, portable models, adapters, independent tests, and backups.
+10. **Draft an exit plan:** owners, procedures, timelines, and rollbacks.
+11. **Execute exit drills:** verify systems export and reconstruct cleanly.
+12. **Review periodically:** track cost shifts, versions, roadmaps, and dependencies.
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-Check Questions
 
-1. Vendor lock-in là gì và khác chi phí chuyển đổi thông thường như thế nào?
-2. Vì sao phí license không phản ánh đầy đủ chi phí khóa nhà cung cấp?
-3. Những lớp nào của DSL framework và workbench có thể tạo lock-in?
-4. TCO cần bao gồm những khoản chi nào?
-5. Làm thế nào ước lượng switching cost bằng mẫu chuyển đổi?
-6. Vì sao export file chưa đủ chứng minh data portability?
-7. Stable model format và IR giúp giảm phụ thuộc ra sao?
-8. Plugin API và generated runtime có thể làm tăng switching cost như thế nào?
-9. Open source có loại bỏ hoàn toàn lock-in không?
-10. Exit plan cần có những nội dung nào?
-11. Vì sao cần exit test thay vì chỉ lưu tài liệu?
-12. Khi nào tổ chức có thể chấp nhận mức lock-in cao?
+1. What is vendor lock-in, and how does it differ from normal switching costs?
+2. Why do license fees fail to capture full vendor lock-in costs?
+3. Which layers of a DSL framework and workbench can introduce lock-in?
+4. What cost categories belong in TCO?
+5. How can switching costs be estimated using pilot conversion samples?
+6. Why is having an export file insufficient proof of data portability?
+7. How do stable model formats and IRs reduce dependency?
+8. How can plugin APIs and generated runtimes escalate switching costs?
+9. Does open source completely eliminate lock-in?
+10. What components belong in an exit plan?
+11. Why run exit drills instead of merely archiving documentation?
+12. Under what conditions can an organization rationally accept higher lock-in?
 
-## Kết luận
+## Conclusion
 
-Chi phí khóa nhà cung cấp là tổng tác động kinh tế, kỹ thuật và vận hành phát sinh khi một hệ thống phụ thuộc sâu vào framework, workbench hoặc dịch vụ của một vendor. Với DSL, nguồn phụ thuộc có thể nằm trong cú pháp và semantics độc quyền, model repository, compiler, IR, plugin API, generated code, runtime, hosted service, quy trình cộng tác và hợp đồng.
+Vendor lock-in cost encompasses the economic, technical, and operational impacts created when a system becomes deeply coupled to a single vendor's framework, workbench, or service. In DSL platforms, lock-in can arise from proprietary syntax and semantics, model repositories, compilers, IRs, plugin APIs, generated code, runtimes, hosted services, collaboration workflows, and contracts.
 
-Đánh giá đúng cần nhìn toàn bộ vòng đời thông qua TCO và switching cost, dùng bằng chứng từ export/import, POC và mẫu chuyển đổi. Tổ chức có thể giảm rủi ro bằng cách giữ source và model ở định dạng quản lý được, tách domain logic khỏi vendor API, dùng adapter, version hóa dependency, giữ test độc lập, export dữ liệu và thực hiện exit test định kỳ. Mục tiêu không phải loại bỏ mọi phụ thuộc, mà là hiểu rõ giá trị và chi phí của chúng, duy trì lựa chọn thực tế và tránh để một quyết định công nghệ ngắn hạn trở thành ràng buộc không thể kiểm soát về sau.
+Accurate assessment requires looking across the entire lifecycle through TCO and switching-cost modeling backed by evidence from export/import tests, PoCs, and pilot conversions. Organizations reduce risk by keeping sources and models in manageable formats, isolating domain logic from vendor APIs via adapters, versioning dependencies, maintaining standalone tests, exporting data, and running periodic exit drills. The objective is not to eliminate every dependency, but to understand its true value and cost, preserve realistic options, and prevent short-term tooling decisions from becoming unmanageable long-term constraints.

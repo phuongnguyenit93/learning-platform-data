@@ -1,6 +1,6 @@
-# Mã diễn đạt ý định và mô hình bài toán
+# Code That Expresses Intent and the Problem Model
 
-Hãy tưởng tượng bạn nhận nhiệm vụ sửa chức năng đăng ký khóa học. Trong một phương thức dài có câu lệnh:
+Imagine you are assigned to fix a course registration feature. Inside a long method, there is a statement:
 
 ~~~java
 if (s == 1 && n < max && !ids.contains(id)) {
@@ -8,83 +8,83 @@ if (s == 1 && n < max && !ids.contains(id)) {
 }
 ~~~
 
-Đoạn mã ngắn và không khó đọc về mặt cú pháp Java. Nhưng để biết nó **đúng hay sai**, bạn phải tự hỏi: `s == 1` là trạng thái gì, `n` đang đếm gì, `max` là giới hạn nào, và vì sao không được có `id` trong danh sách? Nếu cần sửa quy tắc đăng ký, bạn còn phải tìm xem các điều kiện tương tự có xuất hiện ở nơi khác không.
+The snippet is short and not hard to read in terms of Java syntax. Yet to know whether it is **right or wrong**, you have to ask yourself: what state does `s == 1` represent, what is `n` counting, which limit is `max`, and why must `id` not be in the list? If you need to change the registration rules, you also have to search whether similar conditions appear elsewhere.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Bài thuộc chương **Khả năng đọc** này tập trung vào một năng lực quan trọng: **mã nguồn phải giúp người đọc nhận ra ý định của người viết và các khái niệm của bài toán**, thay vì buộc họ lần theo chi tiết kỹ thuật để đoán quy tắc nghiệp vụ.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the properties that make source code **reliable, easy to understand, and easy to change**. This lesson in the **Readability** chapter focuses on a crucial capability: **source code should help readers recognize the author's intent and the domain concepts**, rather than forcing them to trace technical details to guess business rules.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **ý định nghiệp vụ** với **cách thực hiện bằng câu lệnh Java**.
-- Đặt tên biến, hàm và kiểu dữ liệu theo những khái niệm có ý nghĩa trong bài toán.
-- Đưa các quy tắc liên quan về đúng đối tượng hoặc thao tác để người đọc thấy được **bất biến** và **điều kiện hợp lệ**.
-- Nhận ra khi nào cần một kiểu dữ liệu riêng, khi nào một phương thức đơn giản là đủ và khi nào việc trừu tượng hóa làm mã khó hiểu hơn.
-- Đánh giá khả năng đọc qua các câu hỏi thực tế trong review, không chỉ qua độ ngắn hoặc số dòng mã.
+- Distinguish **business intent** from **implementation using Java statements**.
+- Name variables, methods, and data types after meaningful concepts in the problem domain.
+- Place related rules into the right object or operation so readers can see **invariants** and **validity conditions**.
+- Recognize when a dedicated data type is needed, when a simple method is sufficient, and when abstraction makes code harder to understand.
+- Evaluate readability through practical code review questions, not merely by brevity or line count.
 
-## 1. Mã có thể dễ đọc cú pháp nhưng khó hiểu ý định
+## 1. Code Can Be Syntactically Easy to Read Yet Hard to Understand in Intent
 
-So sánh hai cách mô tả cùng một ý tưởng:
+Compare two ways of expressing the same idea:
 
 ~~~java
-// Cách A: người đọc phải giải mã điều kiện.
+// Approach A: the reader has to decode the condition.
 if (s == 1 && n < max && !ids.contains(id)) {
     ids.add(id);
 }
 ~~~
 
 ~~~java
-// Cách B: tên thao tác nói lên mục đích.
+// Approach B: the operation name states the purpose.
 course.enroll(studentId);
 ~~~
 
-Ở **cách A**, người đọc phải giải mã từng biến rồi tự tổng hợp quy tắc. Ở **cách B**, người đọc nhận ra hành động *đăng ký học viên vào khóa học*. Các điều kiện về trạng thái mở đăng ký, sức chứa và đăng ký trùng có thể được đóng gói phía sau thao tác `enroll`.
+In **Approach A**, the reader must decode each variable and piece together the rule on their own. In **Approach B**, the reader immediately recognizes the action *enrolling a student into a course*. The conditions regarding open registration status, capacity, and duplicate enrollment can be encapsulated behind the `enroll` operation.
 
-Điều này không có nghĩa cách B luôn đúng. Nếu `enroll` bỏ qua quy tắc, tên hay cũng không cứu được chương trình. **Tên gọi rõ ràng giúp truyền đạt ý định; thiết kế và kiểm thử phải bảo đảm phần triển khai thực hiện đúng ý định đó.**
+This does not mean Approach B is always correct. If `enroll` skips rules, a good name cannot save the program. **Clear naming communicates intent; design and testing must ensure the implementation fulfills that intent.**
 
-Có thể phân biệt ba tầng thông tin:
+Three layers of information can be distinguished:
 
-| Tầng | Câu hỏi người đọc cần trả lời | Ví dụ |
+| Layer | Question the reader needs answered | Example |
 | --- | --- | --- |
-| **Ý định** | Đang muốn đạt điều gì? | Đăng ký một học viên vào khóa học |
-| **Quy tắc bài toán** | Khi nào việc đó hợp lệ? | Khóa học còn mở, còn chỗ và học viên chưa đăng ký |
-| **Cơ chế triển khai** | Java thực hiện bằng cấu trúc nào? | Kiểm tra `enum`, so sánh số lượng, tra cứu `Set` rồi thêm phần tử |
+| **Intent** | What is trying to be achieved? | Enroll a student in a course |
+| **Domain rules** | When is that action valid? | The course is open, has available seats, and the student is not yet enrolled |
+| **Implementation mechanism** | Which Java constructs execute it? | Check an `enum`, compare counts, look up in a `Set`, and add the element |
 
-Mã dễ hiểu là mã cho phép người bảo trì đi từ **ý định → quy tắc → cơ chế** khi họ cần, thay vì bắt đầu với những thao tác máy tính rồi suy ngược ra mục tiêu nghiệp vụ.
+Readable code allows maintainers to move from **intent → rules → mechanism** when needed, rather than starting from machine-level operations and working backward to infer the business goal.
 
-## 2. Bắt đầu từ ngôn ngữ của bài toán
+## 2. Start from the Language of the Problem Domain
 
-Giả sử yêu cầu nghiệp vụ của một hệ thống đào tạo như sau:
+Suppose the business requirements for a training system are as follows:
 
-> Một khóa học có sức chứa cố định. Học viên được đăng ký nếu khóa học đang mở, còn chỗ và học viên đó chưa đăng ký. Khóa học đã đóng không nhận thêm học viên.
+> A course has a fixed capacity. A student can be enrolled if the course is open, has available seats, and that student is not already enrolled. A closed course accepts no further students.
 
-Trước khi viết mã, ta xác định những khái niệm quan trọng:
+Before writing code, we identify the key concepts:
 
-| Tên trong nghiệp vụ | Ý nghĩa được thống nhất | Biểu diễn Java khả dĩ |
+| Term in the domain | Agreed meaning | Possible Java representation |
 | --- | --- | --- |
-| Khóa học | Đơn vị nhận học viên và quản lý sức chứa | `Course` |
-| Học viên | Người có định danh duy nhất trong phạm vi hệ thống | `StudentId` |
-| Trạng thái đăng ký | Đang mở hoặc đã đóng | `CourseStatus.OPEN`, `CourseStatus.CLOSED` |
-| Sức chứa | Số học viên tối đa được chấp nhận | `capacity` |
-| Danh sách đã đăng ký | Tập định danh học viên đã được nhận | `Set<StudentId>` |
-| Còn chỗ | Số lượng đăng ký nhỏ hơn sức chứa | `hasAvailableSeat()` |
-| Đăng ký | Hành động thêm học viên nếu các điều kiện hợp lệ | `enroll(studentId)` |
+| Course | Unit that accepts students and manages capacity | `Course` |
+| Student | Person with a unique identifier within the system scope | `StudentId` |
+| Registration status | Open or closed | `CourseStatus.OPEN`, `CourseStatus.CLOSED` |
+| Capacity | Maximum number of students accepted | `capacity` |
+| Enrolled list | Set of identifiers of accepted students | `Set<StudentId>` |
+| Available seat | Current enrollment count is less than capacity | `hasAvailableSeat()` |
+| Enroll | Action of adding a student if conditions are valid | `enroll(studentId)` |
 
-Những tên này hình thành một **ngôn ngữ chung** giữa người làm sản phẩm, người viết mã và người kiểm thử. Khi yêu cầu thay đổi, mọi người có thể trao đổi về “khóa học đã đóng”, “đăng ký trùng” hoặc “sức chứa” mà không cần nói vòng qua `flag`, `list` và `count`.
+These names form a **ubiquitous language** among product owners, developers, and testers. When requirements change, everyone can talk about a “closed course”, “duplicate enrollment”, or “capacity” without talking around `flag`, `list`, and `count`.
 
-Tên trong mã nên phản ánh **định nghĩa đã thống nhất**, không nhất thiết sao chép nguyên văn một thuật ngữ tiếng Anh. Chẳng hạn, nếu sản phẩm phân biệt *đăng ký* (`enrollment`) và *giữ chỗ tạm thời* (`reservation`), không nên dùng chung tên `register` cho cả hai hành vi. Một cái tên có ý nghĩa chỉ khi người trong dự án hiểu nó theo cùng một cách.
+Names in code should reflect the **agreed definition**, not necessarily copy an English term verbatim. For instance, if the product distinguishes *enrollment* from a *temporary reservation*, you should not share the name `register` for both behaviors. A name is meaningful only when everyone on the project understands it the same way.
 
-### Từ ngữ chung không có nghĩa tạo kiểu riêng cho mọi danh từ
+### Shared Terminology Does Not Mean Creating a Custom Type for Every Noun
 
-Không cần lập lớp `Capacity` chỉ vì nghiệp vụ có từ “sức chứa”. Trong ví dụ đơn giản, `int capacity` với điều kiện lớn hơn 0 có thể đã đủ rõ. Ngược lại, nếu định danh học viên và định danh khóa học đều là `String` nhưng thường bị truyền nhầm cho nhau, hai kiểu `StudentId` và `CourseId` có thể giúp làm rõ ý định ngay tại chữ ký phương thức.
+There is no need to create a `Capacity` class just because the domain mentions “capacity”. In a simple example, `int capacity` constrained to be greater than 0 may already be clear enough. Conversely, if both student IDs and course IDs are `String` values that often get passed in the wrong order, two types `StudentId` and `CourseId` can clarify intent right in the method signature.
 
-**Chọn biểu diễn nhỏ nhất vẫn làm rõ được ý nghĩa và các quy tắc quan trọng.**
+**Choose the smallest representation that still makes the meaning and important rules clear.**
 
-## 3. Đưa quy tắc vào đúng nơi: ví dụ Java
+## 3. Put Rules in the Right Place: A Java Example
 
-Nếu mã kiểm tra điều kiện được rải ở giao diện, controller và service, mỗi nơi có thể dần diễn giải quy tắc khác nhau. Thay vì buộc mọi nơi tự ghép điều kiện, ta có thể đưa quyết định đăng ký vào đối tượng `Course`.
+If condition checks are scattered across the UI, controllers, and services, each place can gradually drift in how it interprets the rules. Instead of forcing every caller to assemble the conditions manually, we can place the enrollment decision inside the `Course` object.
 
-Ví dụ sau sử dụng **Java 17 trở lên** và giả định việc thao tác với đối tượng diễn ra trong một luồng; phần đồng thời và lưu trữ được bàn riêng ở cuối bài.
+The following example uses **Java 17 or later** and assumes object operations occur on a single thread; concurrency and persistence are discussed separately at the end of the lesson.
 
 ~~~java
 public enum CourseStatus {
@@ -93,7 +93,7 @@ public enum CourseStatus {
 }
 ~~~
 
-Sử dụng `enum` giúp người đọc thấy tập trạng thái được hỗ trợ, thay cho các số không có tên như `1` hoặc `2`.
+Using an `enum` shows the reader the supported set of statuses, replacing unnamed numbers like `1` or `2`.
 
 ~~~java
 public record StudentId(String value) {
@@ -107,9 +107,9 @@ public record StudentId(String value) {
 }
 ~~~
 
-`StudentId` là một **kiểu giá trị (value object)** nhỏ. Nó biểu thị rằng giá trị đang được dùng là định danh học viên và ngăn tạo định danh trống. Với Java `record`, các đối tượng `StudentId` có cùng `value` được xem là bằng nhau, nên phù hợp để lưu trong `Set`.
+`StudentId` is a small **value object**. It indicates that the value being used is a student identifier and prevents creating blank identifiers. With a Java `record`, `StudentId` instances with the same `value` are considered equal, making them suitable for storage in a `Set`.
 
-Phần quản lý đăng ký:
+The enrollment management class:
 
 ~~~java
 import java.util.HashSet;
@@ -165,7 +165,7 @@ public final class Course {
 }
 ~~~
 
-Ở mức gọi, ý định được thể hiện ngắn gọn:
+At the call site, intent is expressed concisely:
 
 ~~~java
 Course course = new Course(2, CourseStatus.OPEN);
@@ -174,51 +174,51 @@ StudentId studentId = new StudentId("ST-001");
 course.enroll(studentId);
 ~~~
 
-Người đọc đoạn gọi không cần biết dữ liệu được giữ bằng `HashSet` hay cơ chế nào khác. Khi cần xem **vì sao việc đăng ký hợp lệ**, họ có thể mở phương thức `canEnroll` và đọc một câu gần với quy tắc nghiệp vụ.
+Readers of the call site do not need to know whether the data is held in a `HashSet` or another structure. When they need to see **why enrollment is valid**, they can open the `canEnroll` method and read an expression close to the business rule.
 
-### Những quyết định thiết kế cụ thể
+### Specific Design Decisions
 
-1. **Dùng `CourseStatus`:** trạng thái có tên và tập giá trị xác định. Không cần nhớ `1` tương đương “đang mở”.
-2. **Dùng `StudentId`:** cho thấy tham số là định danh học viên. Kiểu này cũng kiểm tra dữ liệu đầu vào quan trọng.
-3. **Dùng `Set<StudentId>`:** tập hợp diễn đạt yêu cầu mỗi học viên chỉ xuất hiện một lần. Tuy nhiên, bản thân `Set` chưa đủ để phát sinh lỗi khi đăng ký trùng, vì thao tác `add` có thể chỉ trả `false`; phương thức `enroll` vẫn cần kiểm tra quy tắc.
-4. **Đặt `hasAvailableSeat()` trong `Course`:** công thức đếm chỗ trống là chi tiết có thể được thay đổi ở một nơi.
-5. **Dùng `enroll()` để bảo vệ điều kiện:** bên gọi yêu cầu “đăng ký” và đối tượng quyết định có được chấp nhận hay không. Việc bên gọi chỉ kiểm tra `canEnroll()` không đủ thay thế cho kiểm tra bên trong `enroll()`.
-6. **Không trả ra tập nội bộ có thể sửa:** nếu cho phép bên ngoài tự thêm hoặc xóa phần tử trong `enrolledStudents`, bên ngoài có thể vượt qua quy tắc đăng ký.
+1. **Use `CourseStatus`:** statuses have names and a defined set of values. There is no need to remember that `1` means “open”.
+2. **Use `StudentId`:** shows that the parameter is a student identifier. This type also validates critical input data.
+3. **Use `Set<StudentId>`:** a set expresses the requirement that each student appears only once. However, `Set` alone is not enough to raise an error on duplicate enrollment, because `add` would simply return `false`; the `enroll` method still needs to enforce the rule.
+4. **Place `hasAvailableSeat()` inside `Course`:** the formula for counting available seats is a detail that can be changed in a single place.
+5. **Use `enroll()` to guard the condition:** the caller requests “enrollment” and the object decides whether it is accepted. Having the caller check `canEnroll()` does not replace checking inside `enroll()`.
+6. **Do not expose the mutable internal set:** if external code were allowed to add or remove elements in `enrolledStudents` directly, it could bypass the enrollment rules.
 
-Ví dụ này chỉ minh họa cách mã diễn đạt ý định. Trong sản phẩm thực tế, cần thêm các quy tắc được xác nhận, chẳng hạn quyền đăng ký, học viên đã đóng học phí hay chưa, hoặc cách xử lý danh sách chờ. Không nên tự thêm chúng nếu yêu cầu chưa quy định.
+This example only illustrates how code expresses intent. In a real product, confirmed rules would need to be added—such as enrollment permissions, whether the student has paid tuition, or how waitlists are handled. Do not invent and add them if the requirements have not specified them.
 
-## 4. Đặt tên để giảm suy luận
+## 4. Name Things to Reduce Inference
 
-Tên tốt giúp người đọc trả lời **“dữ liệu này có nghĩa gì?”** và **“hành động này làm gì?”** ngay khi nhìn vào mã.
+Good names help readers answer **“what does this data mean?”** and **“what does this action do?”** the moment they look at the code.
 
-| Tên khó hiểu | Tên rõ nghĩa hơn | Lý do |
+| Confusing name | Clearer name | Reason |
 | --- | --- | --- |
-| `s` | `registrationStatus` | Cho biết đây là trạng thái của việc đăng ký |
-| `max` | `capacity` | Nói rõ giới hạn sức chứa khóa học |
-| `list` | `enrolledStudents` | Cho biết tập dữ liệu chứa những ai |
-| `check()` | `canEnroll(studentId)` | Biểu diễn câu hỏi đúng/sai cụ thể |
-| `handle()` | `enroll(studentId)` | Biểu diễn hành động nghiệp vụ |
-| `getN()` | `remainingSeats()` | Trả về một khái niệm có đơn vị ngầm rõ ràng |
-| `doProcess()` | `closeRegistration()` | Tên nói rõ thay đổi trạng thái |
+| `s` | `registrationStatus` | Shows this is the status of registration |
+| `max` | `capacity` | Clearly states the course capacity limit |
+| `list` | `enrolledStudents` | Shows who the collection contains |
+| `check()` | `canEnroll(studentId)` | Expresses a specific true/false question |
+| `handle()` | `enroll(studentId)` | Expresses a domain action |
+| `getN()` | `remainingSeats()` | Returns a concept with a clear implied unit |
+| `doProcess()` | `closeRegistration()` | Name states the state transition clearly |
 
-Tên không nên quá dài chỉ để kể lại mọi chi tiết. `isCourseCurrentlyOpenForReceivingOneMoreStudentRegistration` dài hơn `canEnroll` nhưng chưa chắc hữu ích hơn. Nếu hành động và đối tượng đã tạo đủ ngữ cảnh, một tên ngắn và chính xác sẽ dễ đọc hơn.
+Names should not be overly long just to recount every detail. `isCourseCurrentlyOpenForReceivingOneMoreStudentRegistration` is longer than `canEnroll` without necessarily being more helpful. When the action and receiver already provide sufficient context, a short and precise name is easier to read.
 
-### Phân biệt tên trả lời câu hỏi và tên ra lệnh
+### Distinguish Question Names from Command Names
 
-Nên tách rõ:
+Keep these separated clearly:
 
-- **Câu hỏi:** `canEnroll(studentId)` trả về `boolean`, không thay đổi danh sách đăng ký.
-- **Mệnh lệnh:** `enroll(studentId)` thực hiện đăng ký hoặc báo lỗi theo hợp đồng.
-- **Truy vấn dữ liệu:** `remainingSeats()` trả về số chỗ còn lại.
+- **Question:** `canEnroll(studentId)` returns a `boolean` and does not modify the enrollment list.
+- **Command:** `enroll(studentId)` performs the enrollment or reports an error according to the contract.
+- **Data query:** `remainingSeats()` returns the number of seats left.
 
-Khi phương thức có tên `isEligible()` nhưng đồng thời tự thêm học viên vào danh sách, người đọc dễ hiểu sai vì một **câu hỏi** lại phát sinh tác dụng phụ. Giữ vai trò của tên phương thức nhất quán giúp tránh sử dụng nhầm.
+When a method is named `isEligible()` yet also adds the student to the list, readers are easily misled because a **question** produces a side effect. Keeping the role of method names consistent helps prevent misuse.
 
-## 5. Mô hình bài toán phải chứa cả quy tắc, không chỉ chứa dữ liệu
+## 5. The Problem Model Must Hold Both Rules and Data
 
-Một cách tổ chức thường gặp là đối tượng `Course` chỉ có các trường dữ liệu và getter/setter. Mọi đoạn mã bên ngoài tự thực hiện:
+A common way to organize code is for the `Course` object to contain only fields and getters/setters, while all external code performs the logic itself:
 
 ~~~java
-// Bên ngoài tự ghép và tự duy trì quy tắc.
+// External callers assemble and maintain the rules themselves.
 if (course.getStatus() == CourseStatus.OPEN
         && course.getEnrolledCount() < course.getCapacity()
         && !course.getStudentIds().contains(studentId)) {
@@ -226,33 +226,33 @@ if (course.getStatus() == CourseStatus.OPEN
 }
 ~~~
 
-Đoạn mã này có ba vấn đề về khả năng đọc và thay đổi:
+This snippet has three issues regarding readability and modifiability:
 
-1. Quy tắc “được đăng ký khi nào” bị giấu trong một biểu thức dài ở nơi gọi.
-2. Các nơi khác có thể sao chép biểu thức và vô tình bỏ sót điều kiện.
-3. Việc cấp quyền sửa trực tiếp tập học viên khiến đối tượng `Course` không thể tự bảo vệ điều kiện “không trùng” hoặc “không vượt sức chứa”.
+1. The rule for “when enrollment is allowed” is buried inside a long expression at the call site.
+2. Other places may copy the expression and accidentally omit a condition.
+3. Granting direct write access to the student collection prevents the `Course` object from protecting its own “no duplicates” or “never exceed capacity” invariants.
 
-Mô hình tốt không nhất thiết phải có nhiều lớp. Điểm chính là **quy tắc thuộc trách nhiệm nào thì nên được diễn đạt và bảo vệ ở trách nhiệm đó**. Khi quy tắc đăng ký thay đổi, người bảo trì có thể tìm đến `Course.enroll()` thay vì dò nhiều controller, handler hoặc service.
+A good model does not necessarily have many classes. The key point is that **rules belonging to a responsibility should be expressed and protected within that responsibility**. When registration rules change, maintainers can go to `Course.enroll()` instead of hunting through multiple controllers, handlers, or services.
 
-### Bất biến nói gì về ý định của mô hình?
+### What Do Invariants Say About the Model's Intent?
 
-**Bất biến (invariant)** là điều kiện cần luôn đúng trong phạm vi đã xác định. Với mô hình ví dụ:
+An **invariant** is a condition that must always hold true within a defined scope. In the example model:
 
-- Sức chứa `capacity` là số nguyên dương.
-- Số học viên đã đăng ký không vượt quá sức chứa.
-- Mỗi `StudentId` chỉ xuất hiện một lần trong tập đã đăng ký.
-- Một thao tác đăng ký thành công chỉ được thực hiện khi khóa học đang mở.
+- `capacity` is a positive integer.
+- The number of enrolled students never exceeds `capacity`.
+- Each `StudentId` appears at most once in the enrolled set.
+- A successful enrollment operation can only occur when the course is open.
 
-Nếu mô hình có phương thức `setCapacity(-5)` hay cho bên ngoài lấy `Set` và tự thêm học viên, người đọc khó tin rằng các bất biến trên thực sự được bảo vệ. **Thiết kế kiểu và API** nên làm cho trạng thái sai khó hình thành, hoặc ít nhất khiến đường dẫn gây lỗi trở nên rõ ràng và có thể kiểm soát.
+If the model exposes `setCapacity(-5)` or lets callers obtain the `Set` and add students directly, readers can hardly trust that these invariants are actually protected. **Type and API design** should make invalid states hard to construct, or at least make error paths explicit and controllable.
 
-Tuy nhiên, việc đóng gói không tự bảo đảm mọi tình huống vận hành. Nếu nhiều yêu cầu đăng ký một lúc, hai luồng có thể cùng thấy `hasAvailableSeat() == true` và vượt sức chứa. Đối tượng `Course` minh họa ở trên **không an toàn cho truy cập đồng thời**. Hệ thống thực tế có thể cần khóa, kiểm soát phiên bản lạc quan, transaction và ràng buộc cơ sở dữ liệu phù hợp với kiến trúc lưu trữ. Điều quan trọng là quy tắc nghiệp vụ vẫn được phát biểu rõ và được bảo vệ tại những ranh giới cần thiết.
+However, encapsulation alone does not guarantee correctness in every operational scenario. If multiple enrollment requests arrive concurrently, two threads could both observe `hasAvailableSeat() == true` and exceed capacity. The `Course` object shown above is **not thread-safe for concurrent access**. A production system may require locking, optimistic version control, transactions, and database constraints appropriate to the persistence architecture. What matters is that the business rules remain clearly stated and enforced at the necessary boundaries.
 
-## 6. Ý định của mã không dừng ở tên lớp
+## 6. Code Intent Does Not Stop at Class Names
 
-Người đọc còn cần hiểu **dòng chảy công việc**. So sánh:
+Readers also need to understand the **workflow**. Compare:
 
 ~~~java
-// Khó hiểu: các bước kỹ thuật che khuất lý do thực hiện.
+// Hard to understand: technical steps obscure why they are executed.
 var data = repository.findById(id);
 if (data != null && data.getStatus() == 1) {
     data.setStatus(2);
@@ -261,75 +261,75 @@ if (data != null && data.getStatus() == 1) {
 }
 ~~~
 
-với luồng được mô tả bằng những khái niệm có ý nghĩa:
+with a flow described using meaningful concepts:
 
 ~~~java
-// Phác thảo cách tổ chức ý định, không phải cài đặt hoàn chỉnh.
+// Sketch of how to organize intent, not a complete implementation.
 Order order = orderRepository.requireById(orderId);
 order.confirm();
 orderRepository.save(order);
 orderEvents.publishConfirmed(order.id());
 ~~~
 
-Ở ví dụ thứ hai, người đọc có thể nhận ra: **lấy đơn hàng → xác nhận → lưu → thông báo**. Nhưng việc xác nhận và phát sự kiện đúng đắn trong thực tế còn phụ thuộc quy tắc giao dịch, xử lý lỗi và phát lại; chỉ đổi tên phương thức không làm những vấn đề ấy biến mất.
+In the second example, the reader can immediately recognize: **load order → confirm → save → notify**. However, confirming and publishing events reliably in practice still depends on transaction rules, error handling, and replay; renaming methods alone does not make those problems disappear.
 
-Một cách tổ chức có ích là để các lớp điều phối trình bày **trình tự công việc**, còn đối tượng hoặc thành phần nghiệp vụ thể hiện **quy tắc quyết định**. Các chi tiết như JDBC, HTTP, JSON hoặc cơ chế lưu trữ nên được đặt ở nơi chuyên trách khi chúng cản trở người đọc hiểu ý định chính.
+A useful way to organize code is to let orchestration layers present the **sequence of work**, while domain objects or components express the **decision rules**. Details such as JDBC, HTTP, JSON, or storage mechanics should live in dedicated places when they obstruct the reader from understanding the main intent.
 
-Không cần che giấu mọi chi tiết kỹ thuật. Nếu đang đọc một lớp chuyên trách truy vấn database, các tên như `executeQuery`, `batchSize`, `transaction` lại chính là ngôn ngữ đúng của lớp đó. **Tên phù hợp tùy theo mức trừu tượng và trách nhiệm của đoạn mã.**
+Not all technical details need to be hidden. If you are reading a class dedicated to database queries, names like `executeQuery`, `batchSize`, and `transaction` are the exact right language for that class. **Appropriate naming depends on the abstraction level and responsibility of the code.**
 
-## 7. Khi nào nên tạo phương thức, kiểu hoặc lớp mới?
+## 7. When Should You Create a New Method, Type, or Class?
 
-Việc tách mã nên được dẫn dắt bởi **khái niệm có ý nghĩa và trách nhiệm rõ ràng**, thay vì áp đặt một độ dài phương thức cố định.
+Splitting code should be guided by **meaningful concepts and clear responsibilities**, rather than enforcing a fixed method length.
 
-| Tình huống | Có thể làm gì? | Vì sao? |
+| Situation | What can you do? | Why? |
 | --- | --- | --- |
-| Một điều kiện có ý nghĩa nghiệp vụ và xuất hiện nhiều nơi | Tạo phương thức `canEnroll()` | Quy tắc có tên, dễ tìm và thay đổi |
-| Hai loại định danh `String` dễ bị truyền nhầm | Tạo `StudentId`, `CourseId` | Kiểu giúp phân biệt ý nghĩa |
-| Một tổ hợp số/trường có quy tắc luôn phải đúng | Cân nhắc value object | Tập trung việc kiểm tra bất biến |
-| Một phương thức chứa nhiều bước thuộc các trách nhiệm khác nhau | Tách các bước theo tên mô tả mục đích | Luồng chính rõ ràng hơn |
-| Một biểu thức chỉ dùng một lần và đã đủ rõ | Giữ nguyên | Tránh phải chuyển qua nhiều hàm vô ích |
-| Chưa có nhiều cách xử lý thực tế | Chưa cần interface hoặc strategy phức tạp | Giảm lớp trung gian và chi phí đọc |
+| A condition has domain meaning and appears in multiple places | Create a `canEnroll()` method | The rule has a name, making it easy to find and update |
+| Two `String` identifiers are easily confused when passed | Create `StudentId`, `CourseId` | Types distinguish their meaning |
+| A group of numbers/fields has a rule that must always hold | Consider a value object | Centralizes invariant validation |
+| A method contains multiple steps with different responsibilities | Extract steps with purpose-describing names | The main flow becomes clearer |
+| An expression is used only once and is already clear | Keep it inline | Avoids pointless jumps across functions |
+| There are not yet multiple real implementations | No need for complex interfaces or strategies yet | Reduces indirection and reading overhead |
 
-**Ví dụ trừu tượng hóa quá mức:** nếu hệ thống chỉ có một quy tắc “khóa học mở và còn chỗ thì được đăng ký”, việc tạo `EnrollmentEligibilityStrategyFactory`, `EligibilityRuleRegistry` và hàng loạt lớp cấu hình có thể làm người đọc khó tìm ra điều kiện thật sự.
+**Example of over-abstraction:** if the system only has a single rule “a student can enroll when the course is open and has seats”, creating `EnrollmentEligibilityStrategyFactory`, `EligibilityRuleRegistry`, and a slew of configuration classes can make it harder for readers to locate the actual condition.
 
-Ngược lại, nếu chính sách khác nhau theo loại khóa học, kỳ tuyển sinh và quy định của nhiều tổ chức, một đối tượng chính sách riêng có thể cần thiết. Quyết định phải dựa vào **sự biến thiên có thật trong bài toán** và mức độ khó hiểu mà cách tổ chức hiện tại gây ra.
+Conversely, if policies vary by course type, enrollment term, and multiple organizational regulations, a dedicated policy object may be necessary. Decisions should be based on **real variation in the problem domain** and the level of confusion caused by the current structure.
 
-## 8. Bình luận, tài liệu và ví dụ phải bổ sung ý định
+## 8. Comments, Documentation, and Examples Should Supplement Intent
 
-Bình luận lặp lại chính câu lệnh thường ít giá trị:
+Comments that merely repeat the statement add little value:
 
 ~~~java
-// Kiểm tra xem còn chỗ không.
+// Check if there are seats left.
 if (enrolledStudents.size() < capacity) {
-    // Thêm học viên.
+    // Add the student.
     enrolledStudents.add(studentId);
 }
 ~~~
 
-Những bình luận này không giải thích **vì sao** điều kiện tồn tại hoặc quy tắc được quyết định như vậy.
+These comments do not explain **why** the condition exists or why the rule was decided that way.
 
-Một bình luận hữu ích hơn có thể ghi rõ **lý do không hiển nhiên**:
+A more useful comment explains a **non-obvious rationale**:
 
 ~~~java
-// Chính sách kỳ tuyển sinh này chỉ chấp nhận các chỗ còn trống thực sự;
-// chỗ đang giữ tạm không được tính là chỗ có thể đăng ký.
+// Policy for this enrollment term only counts truly vacant seats;
+// temporarily held seats are not considered available for enrollment.
 int seatsAvailableForEnrollment = capacity
     - confirmedEnrollments
     - reservedSeats;
 ~~~
 
-Ở đây, cả tên biến và bình luận cùng truyền đạt quy tắc. Bình luận phải khớp với quyết định nghiệp vụ mới nhất; một bình luận cũ sai có thể nguy hiểm hơn việc không có bình luận.
+Here, both the variable name and the comment work together to communicate the rule. Comments must match the latest business decision; an outdated, inaccurate comment can be more dangerous than no comment at all.
 
-Nên ưu tiên:
+Prefer:
 
-- **Tên** để diễn đạt điều dữ liệu hoặc thao tác đại diện.
-- **Cấu trúc mã** để biểu diễn trách nhiệm và quan hệ giữa các bước.
-- **Kiểm thử và ví dụ** để minh họa các trường hợp được phép, bị từ chối và tình huống biên.
-- **Bình luận** để giải thích lý do, ràng buộc đặc biệt hoặc đánh đổi không thể thể hiện gọn bằng mã.
+- **Names** to express what data or operations represent.
+- **Code structure** to represent responsibilities and relationships between steps.
+- **Tests and examples** to illustrate allowed cases, rejected cases, and edge conditions.
+- **Comments** to explain rationales, special constraints, or trade-offs that cannot be cleanly expressed in code.
 
-## 9. Kiểm thử cũng là tài liệu về mô hình
+## 9. Tests Are Also Documentation of the Model
 
-Kiểm thử với tên và dữ liệu rõ nghĩa có thể giúp người mới hiểu quy tắc đăng ký:
+Tests with clear names and data can help newcomers understand registration rules:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -384,26 +384,26 @@ class CourseTest {
 }
 ~~~
 
-Tên test thể hiện **điều kiện và kết quả**, không chỉ tên phương thức được gọi. Người đọc nhìn vào `rejectsDuplicateEnrollment` biết ngay một quy tắc có thể kiểm tra. Dù vậy, test chỉ chứng minh các trường hợp đã thực thi; nó không thay thế cho việc xác nhận quy tắc với người phụ trách nghiệp vụ.
+Test names express **condition and outcome**, not just the name of the method being called. Looking at `rejectsDuplicateEnrollment`, a reader immediately knows a testable rule. Even so, tests only prove the executed cases; they do not replace confirming rules with the business owner.
 
-## 10. Cách đánh giá mã có thực sự diễn đạt ý định
+## 10. How to Evaluate Whether Code Truly Expresses Intent
 
-Trong code review, thay vì chỉ hỏi “đã đúng format chưa?”, hãy tự kiểm tra:
+During code review, instead of only asking “is it formatted properly?”, ask yourself:
 
-1. **Sau khi đọc tên lớp và phương thức, tôi có đoán được trách nhiệm và kết quả mong muốn không?** Nếu không, hãy tìm thuật ngữ nghiệp vụ phù hợp hơn.
-2. **Điều kiện quan trọng có tên rõ nghĩa không?** Những biểu thức dài hoặc chứa `magic number` có thể đang che giấu quy tắc.
-3. **Thông tin nào phải đọc từ nơi khác mới hiểu được?** Nhiều bước nhảy giữa các helper nhỏ cũng có thể khiến ý định bị phân mảnh.
-4. **Một quy tắc có bị lặp ở nhiều chỗ không?** Nếu có, thay đổi yêu cầu có thể khiến các nơi xử lý lệch nhau.
-5. **Kiểu dữ liệu có thể hiện ý nghĩa và đơn vị không?** `amountVnd` rõ hơn `amount` khi cùng hệ thống có nhiều đồng tiền; `StudentId` rõ hơn một `String` dễ nhầm.
-6. **Trạng thái không hợp lệ có thể được tạo ra quá dễ dàng không?** Hãy xem constructor, setter và các collection nội bộ có bảo vệ bất biến không.
-7. **Tên và bình luận có đúng với hành vi hiện tại không?** Tên tốt nhưng sai thực tế vẫn gây hiểu lầm.
-8. **Mức độ trừu tượng có hợp lý không?** Người đọc có thể hiểu luồng chính mà không phải đi qua nhiều lớp vô nghĩa, và khi cần vẫn tìm được cơ chế thực hiện.
+1. **After reading class and method names, can I predict their responsibilities and expected outcomes?** If not, look for more accurate domain terminology.
+2. **Do important conditions have meaningful names?** Long expressions or those containing `magic number` values may be hiding rules.
+3. **What information do I have to read from elsewhere to understand this?** Too many hops across tiny helpers can also fragment intent.
+4. **Is a single rule duplicated in multiple places?** If so, changing requirements can cause implementations to diverge.
+5. **Do data types convey meaning and units?** `amountVnd` is clearer than `amount` when a system uses multiple currencies; `StudentId` is clearer than an easily confused `String`.
+6. **Can invalid state be created too easily?** Check constructors, setters, and internal collections to see if invariants are protected.
+7. **Do names and comments match the actual current behavior?** Good names that contradict reality still mislead readers.
+8. **Is the abstraction level reasonable?** Readers should understand the main flow without wading through meaningless layers, while still being able to find the execution mechanism when needed.
 
-Khả năng đọc luôn có yếu tố bối cảnh: một người mới học Java và một người hiểu hệ thống lâu năm có thể đọc cùng đoạn mã với mức nỗ lực khác nhau. Dù vậy, cách đặt tên nhất quán theo khái niệm nghiệp vụ, các phương thức có trách nhiệm rõ ràng và kiểm thử có ý nghĩa thường giúp **giảm lượng kiến thức ngầm** mà người bảo trì phải tự đoán.
+Readability always has a contextual element: a Java beginner and someone familiar with the system for years may read the same snippet with different levels of effort. Nevertheless, consistent naming aligned with domain concepts, methods with clear responsibilities, and meaningful tests generally **reduce the amount of implicit knowledge** a maintainer must guess.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Bạn được giao review đoạn mã mô phỏng:
+You are asked to review the following simulated snippet:
 
 ~~~java
 void add(String x) {
@@ -413,24 +413,24 @@ void add(String x) {
 }
 ~~~
 
-Giả sử nhóm nghiệp vụ xác nhận: `mode == 1` nghĩa là khóa học đang mở đăng ký; `list` chứa định danh học viên đã ghi danh; `limit` là sức chứa; học viên không được ghi danh hai lần.
+Suppose the business team confirms: `mode == 1` means the course is open for registration; `list` holds the IDs of enrolled students; `limit` is capacity; a student cannot enroll twice.
 
-**Câu hỏi A.** Hãy đề xuất tên mới cho phương thức, tham số và các biến quan trọng để diễn đạt đúng ý định.
+**Question A.** Propose new names for the method, parameter, and key variables to express the intent accurately.
 
-**Câu hỏi B.** Hành vi nào của đoạn mã hiện tại chưa được mô tả rõ và cần hỏi lại người phụ trách nghiệp vụ?
+**Question B.** Which behaviors of the current snippet are not yet clearly specified and need to be clarified with the business owner?
 
-**Câu hỏi C.** Nếu nhiều yêu cầu đăng ký có thể chạy đồng thời, cần lưu ý điều gì trước khi khẳng định chương trình giữ đúng sức chứa?
+**Question C.** If multiple enrollment requests can execute concurrently, what must be considered before claiming the program maintains the capacity limit?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**A.** Có thể dùng `enroll(StudentId studentId)`, `registrationStatus`, `enrolledStudents`, `capacity`. Đặt hành vi kiểm tra vào `Course.canEnroll(studentId)` và gọi từ `Course.enroll(studentId)`.
+**A.** You can use `enroll(StudentId studentId)`, `registrationStatus`, `enrolledStudents`, and `capacity`. Put the check behavior in `Course.canEnroll(studentId)` and invoke it from `Course.enroll(studentId)`.
 
-**B.** Cần làm rõ: khi khóa học đầy hoặc đã đóng thì trả kết quả gì, đăng ký trùng có báo lỗi hay bỏ qua, xử lý định danh trống hoặc không hợp lệ thế nào, có chính sách danh sách chờ hay không, ai có quyền mở/đóng đăng ký. Không nên tự đặt các quy tắc mới rồi coi đó là yêu cầu đã có.
+**B.** Need to clarify: what result is returned when the course is full or closed, whether duplicate enrollment raises an error or is ignored, how blank or invalid identifiers are handled, whether there is a waitlist policy, and who has permission to open/close registration. Do not invent new rules and treat them as existing requirements.
 
-**C.** Phép kiểm tra `list.size() < limit` rồi thêm phần tử là thao tác gồm nhiều bước, có thể không an toàn khi hai yêu cầu chạy cùng lúc. Cần thiết kế bảo vệ tính nhất quán ở mức phù hợp, chẳng hạn transaction, khóa hoặc kiểm soát phiên bản, và kiểm thử tình huống cạnh tranh.
+**C.** Checking `list.size() < limit` and then adding an element is a multi-step operation that may be unsafe when two requests run concurrently. Consistency protection must be designed at an appropriate level—such as transactions, locks, or version control—and tested under race conditions.
 
-## Ghi nhớ
+## Key Takeaways
 
-Mã nguồn diễn đạt tốt ý định khi người đọc nhìn thấy **những khái niệm, hành động và quy tắc của bài toán** ngay trong tên gọi, kiểu dữ liệu và cấu trúc phương thức. Mục đích là giảm suy luận, giúp dễ kiểm tra tính đúng đắn và dễ thay đổi khi yêu cầu phát triển.
+Source code expresses intent well when readers see **the concepts, actions, and rules of the problem domain** directly in names, data types, and method structure. The goal is to reduce guesswork, make correctness easier to verify, and make code easier to change as requirements evolve.
 
-Một mô hình dễ đọc cần đặt **trách nhiệm đúng chỗ**, bảo vệ **bất biến quan trọng**, sử dụng **ngôn ngữ thống nhất với nghiệp vụ**, và chọn mức trừu tượng vừa đủ. Những tên gọi đẹp chỉ có giá trị khi hành vi thực tế và các phép kiểm tra cùng phản ánh đúng mô hình đó.
+A readable model places **responsibilities in the right places**, protects **key invariants**, uses a **language aligned with the domain**, and chooses a just-right level of abstraction. Good names are only valuable when actual behavior and checks consistently reflect that model.

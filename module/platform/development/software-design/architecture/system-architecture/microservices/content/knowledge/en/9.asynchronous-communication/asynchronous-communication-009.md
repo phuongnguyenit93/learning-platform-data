@@ -1,10 +1,10 @@
-# Thời gian lưu, phát lại và tác dụng phụ khi tái xử lý
+# Retention, Replay, and Side Effects During Reprocessing
 
-## 1. Vì sao cần thiết kế retention và replay từ đầu?
+## 1. Why Must Retention and Replay Be Designed from the Start?
 
-Trong kiến trúc microservices giao tiếp bất đồng bộ, producer công bố event và consumer xử lý chúng vào thời điểm có thể khác nhau. Consumer có thể mất kết nối, gặp lỗi, bị triển khai sai, hoặc cần xây dựng lại dữ liệu đọc từ lịch sử. Khi đó, hệ thống thường phải **đọc lại thông điệp cũ** (*replay*) và **xử lý lại** (*reprocessing*).
+In asynchronously communicating microservices architectures, producers publish events and consumers process them at potentially different times. Consumers can disconnect, crash, deploy buggy code, or need to rebuild read models from history. When that happens, systems often have to **re-read old messages** (*replay*) and **reprocess** them (*reprocessing*).
 
-Ví dụ một hệ thống thương mại điện tử có các event:
+For example, an e-commerce system has events:
 
 ~~~text
 Order Service
@@ -22,82 +22,82 @@ Event Broker
     +----> Fulfillment Workflow
 ~~~
 
-Nếu Search Projection bị lỗi ba ngày, nhóm có thể muốn phát lại event để xây dựng lại chỉ mục tìm kiếm. Nhưng cùng một luồng event mà vô tình chạy lại Email Notification có thể khiến khách nhận email xác nhận đơn hàng lần thứ hai. Nếu handler thanh toán chạy lại thiếu kiểm soát, tác dụng phụ còn nghiêm trọng hơn.
+If Search Projection had a bug for three days, the team may want to replay events to rebuild the search index. Yet running the same event stream accidentally through Email Notification could send customers order confirmation emails a second time. If a payment handler re-runs without controls, side effects are far worse.
 
-Thiết kế đúng phải trả lời cả hai câu hỏi:
+Proper design must answer both questions:
 
-1. **Dữ liệu sự kiện được giữ bao lâu, có còn đủ để khôi phục không?**
-2. **Khi xử lý lại, tác dụng phụ nào được phép xảy ra, tác dụng phụ nào phải bị chặn hoặc đối soát?**
+1. **How long is event data retained, and is enough preserved for recovery?**
+2. **During reprocessing, which side effects are permitted to execute, and which must be blocked or reconciled?**
 
-Học xong bài này, bạn có thể:
+After completing this lesson, you can:
 
-- Phân biệt retention, replay, redelivery, retry, dead-letter và reprocessing.
-- Chọn cách lưu thông điệp phù hợp với nhu cầu khôi phục, kiểm toán và chi phí.
-- Hiểu giới hạn của event log, message queue, log compaction và snapshot.
-- Xác định consumer nào có thể tái dựng an toàn và consumer nào tạo tác dụng phụ.
-- Thiết kế idempotency, inbox, outbox và cơ chế ngăn tác dụng phụ lặp.
-- Lập runbook phát lại có phạm vi, điểm bắt đầu/kết thúc, quyền kiểm soát và phép đo.
-- Kiểm thử tình huống consumer lỗi, broker xóa dữ liệu, duplicate và replay nhiều lần.
+- Distinguish retention, replay, redelivery, retry, dead-lettering, and reprocessing.
+- Choose message storage approaches matching recovery, audit, and cost requirements.
+- Understand limits of event logs, message queues, log compaction, and snapshots.
+- Identify which consumers can rebuild safely and which produce external side effects.
+- Design idempotency, inbox, outbox, and mechanisms preventing duplicate side effects.
+- Create replay runbooks with clear scope, start/end boundaries, access controls, and metrics.
+- Test scenarios involving consumer failures, broker data deletion, duplicates, and repeated replays.
 
-**Nguyên tắc quan trọng:** replay là hành động có thể gây thay đổi hệ thống. Khả năng đọc lại một event không tự đảm bảo việc chạy lại handler là an toàn.
+**Key principle:** replay is an action capable of mutating the system. Being able to re-read an event does not automatically guarantee running the handler again is safe.
 
-## 2. Phân biệt các khái niệm thường bị trộn lẫn
+## 2. Distinguishing Frequently Conflated Concepts
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| **Retention** | Chính sách giữ thông điệp trong broker hoặc kho lịch sử | Giữ event theo thời gian hoặc dung lượng cấu hình |
-| **Replay** | Đọc lại các event đã được ghi nhận trước đó | Đọc lại OrderCreated để dựng lại search index |
-| **Reprocessing** | Chạy lại logic xử lý event; có thể tạo trạng thái/tác dụng phụ mới | Consumer dựng lại projection từ những event cũ |
-| **Redelivery** | Broker chuyển lại thông điệp chưa được xử lý/xác nhận thành công | Consumer crash trước ack, message được giao lại |
-| **Retry** | Thử lại xử lý sau một lỗi có thể hồi phục | Gọi lại API phụ thuộc với backoff |
-| **Dead-letter queue (DLQ)** | Nơi cách ly message không xử lý được theo policy | Event sai schema hoặc luôn gây lỗi validation |
-| **Checkpoint / offset** | Dấu mốc consumer đã đọc hoặc xử lý đến đâu | Kafka consumer group offset |
-| **Snapshot** | Trạng thái tổng hợp tại một mốc, giúp tái dựng nhanh hơn | Số dư/aggregate version tại một sequence |
-| **Log compaction** | Giữ các bản ghi mới nhất theo key theo chính sách cleanup | Key trạng thái của một thực thể |
-| **Tombstone** | Dấu hiệu xóa trong một số mô hình keyed log/compaction | Key với giá trị null trên Kafka compacted topic |
+| **Retention** | Policy governing how long messages stay in a broker or history store | Retain events by configured time or storage size |
+| **Replay** | Re-reading previously recorded events | Re-reading `OrderCreated` to rebuild a search index |
+| **Reprocessing** | Re-running event-handling logic; may create new states or side effects | Consumer rebuilding projections from older events |
+| **Redelivery** | Broker re-sending messages not yet processed/confirmed | Consumer crashes before ack; message redelivered |
+| **Retry** | Re-attempting processing after a recoverable error | Calling a dependent API again with backoff |
+| **Dead-letter queue (DLQ)** | Isolation location for messages unprocessable per policy | Event with invalid schema or repeated validation error |
+| **Checkpoint / offset** | Marker showing how far a consumer has read or processed | Kafka consumer group offset |
+| **Snapshot** | Aggregated state at a checkpoint enabling faster rebuilds | Balance / aggregate version at a specific sequence |
+| **Log compaction** | Retaining latest records per key under cleanup policies | Latest entity status per key |
+| **Tombstone** | Deletion marker in certain keyed log/compaction models | Key with null value on a Kafka compacted topic |
 
-Các thao tác này không tương đương. **Redelivery** có thể xảy ra tự động ngay trong hoạt động bình thường; **replay lịch sử** thường là quyết định có chủ đích để khôi phục hoặc xây dựng lại dữ liệu. Một DLQ không mặc định là kho lịch sử đầy đủ. Snapshot giúp khôi phục trạng thái nhanh nhưng có thể không chứa tất cả biến cố đã xảy ra.
+These actions are not equivalent. **Redelivery** happens automatically during normal operations; **historical replay** is usually a deliberate decision to recover or rebuild data. A DLQ is not by default a complete history store. Snapshots speed up state recovery yet may omit intermediate occurrences.
 
-## 3. Thời gian lưu phải trả lời nhu cầu nào?
+## 3. What Needs Must Retention Answer?
 
-Không nên chọn retention bằng cách lấy một con số phổ biến rồi áp vào mọi topic. Hãy xác định mục đích giữ dữ liệu:
+Do not pick retention by copying a popular number across every topic. Identify retention goals:
 
-1. **Chống consumer ngừng hoạt động tạm thời.** Nếu consumer ngừng hai ngày, log phải còn những event chưa đọc khi quay lại.
-2. **Khôi phục khi logic xử lý có lỗi.** Nếu một bug làm dữ liệu projection sai trong nhiều ngày trước khi được phát hiện, cần lịch sử đủ xa để tái dựng.
-3. **Onboarding consumer mới.** Một consumer phân tích mới có thể cần đọc từ một thời điểm lịch sử.
-4. **Đối soát và điều tra sự cố.** Cần dữ liệu sự kiện, correlation ID và thay đổi trạng thái tương ứng.
-5. **Yêu cầu lưu trữ hoặc xóa dữ liệu.** Không phải dữ liệu nào cũng được phép giữ lâu; bảo mật và chính sách xóa dữ liệu có thể đặt giới hạn ngược lại.
-6. **Kiểm soát chi phí và hiệu năng.** Broker không phải kho lưu trữ miễn phí; dung lượng, replica, IO, egress và thời gian khôi phục đều có chi phí.
+1. **Survive temporary consumer outages.** If a consumer goes down for two days, unread events must still exist when it returns.
+2. **Recover from buggy processing logic.** If a bug corrupts projection data for days before detection, enough history is needed to rebuild.
+3. **Onboard new consumers.** A new analytics consumer may need to read from a historical starting point.
+4. **Reconcile and investigate incidents.** Requires event payloads, correlation IDs, and corresponding state transitions.
+5. **Data retention or deletion mandates.** Not all data may be kept long; privacy and deletion policies impose upper bounds too.
+6. **Control cost and performance.** Brokers are not free archival storage; disk, replicas, I/O, egress, and recovery time all carry costs.
 
-Một ước lượng khởi đầu cho cửa sổ giữ:
-
-~~~text
-Retention window cần thiết >=
-    thời gian ngừng consumer tối đa dự kiến
-  + thời gian phát hiện, xử lý sự cố và khôi phục
-  + khoảng đệm cho vận hành / tải bất thường
-~~~
-
-Đây là cách tư duy lập kế hoạch, **không phải công thức bảo đảm**: cần tính cả chính sách xóa theo dung lượng, hành vi cleanup của broker, khả năng phát hiện lỗi muộn và nhu cầu backfill dài hạn. Nếu muốn replay sự kiện nhiều tháng mà chỉ giữ broker log vài ngày, hãy có kho lịch sử riêng hoặc kế hoạch tái dựng từ nguồn sự thật.
-
-### 3.1. Ví dụ ước lượng dung lượng
-
-Giả sử topic nhận khoảng **2 triệu event/ngày**, mỗi event trung bình **1 KiB**:
+A starting estimate for the retention window:
 
 ~~~text
-Khối lượng logic mỗi ngày  ≈ 2.000.000 KiB ≈ 1,91 GiB
-Trong 14 ngày             ≈ 26,7 GiB dữ liệu payload
+Required retention window >=
+    maximum expected consumer downtime
+  + time to detect, resolve, and recover from incidents
+  + buffer for operations / abnormal load
 ~~~
 
-Đây chỉ là số lượng payload logic theo giả định. Dung lượng thực tế phụ thuộc key, header, index, compression, segment, replica, cơ chế lưu trữ, retention-by-size và overhead của broker. Cần đo trên workload thật, rồi ước tính cả chi phí đọc lại khi cần replay.
+This is planning guidance, **not a guaranteed formula**: factor in size-based deletion policies, broker cleanup behavior, late bug discovery, and long-term backfill needs. If you need months of replay while keeping broker logs for only a few days, maintain a separate history archive or plan rebuilds from the source of truth.
 
-Nếu consumer chỉ cần khôi phục sau vài giờ nhưng nhóm nghiệp vụ cần điều tra lịch sử sáu tháng, có thể phân tầng: broker phục vụ dòng sự kiện vận hành; kho archive/ledger đáng tin cậy phục vụ lịch sử dài hạn theo chính sách.
+### 3.1. Storage Estimation Example
 
-## 4. Các kiểu lưu thông điệp và giới hạn của chúng
+Suppose a topic receives roughly **2 million events/day**, averaging **1 KiB** each:
 
-### 4.1. Append-only event log
+~~~text
+Logical daily volume      ≈ 2,000,000 KiB ≈ 1.91 GiB
+Over 14 days              ≈ 26.7 GiB of payload data
+~~~
 
-Một log có tính chất cho phép consumer đọc theo vị trí đã lưu và có thể đọc lại phần vẫn còn được giữ. Ví dụ điển hình là Kafka topic có retention.
+This counts only assumed logical payload bytes. Actual disk consumption depends on keys, headers, indexes, compression, segments, replication factors, storage engines, size-based retention, and broker overhead. Measure on real workloads and estimate re-read costs during replays too.
+
+If consumers only need hours of outage recovery while business teams need six months of historical audits, split tiers: brokers serve live operational streams; reliable archives/ledgers serve long-term policy-governed history.
+
+## 4. Message Storage Models and Their Limits
+
+### 4.1. Append-Only Event Log
+
+A log allows consumers to read from saved positions and re-read data still retained. A classic example is a Kafka topic with retention.
 
 ~~~text
 Partition 0:
@@ -105,74 +105,74 @@ offset 100 -> 101 -> 102 -> ... -> 350
                   ^           ^
               checkpoint     latest
 
-Consumer có thể seek lại các offset còn tồn tại.
+Consumers can seek back to offsets still present.
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- Offset là vị trí trong partition, **không phải định danh nghiệp vụ toàn cục**.
-- Consumer group lưu tiến độ; topic có thể vẫn giữ dữ liệu sau khi consumer đã đọc.
-- Retention theo thời gian/dung lượng có thể loại bỏ bản ghi cũ dù consumer chưa xử lý.
-- Khi một offset quá cũ đã bị xóa, việc seek đến đó không làm dữ liệu tự xuất hiện trở lại.
-- Thứ tự thường được đảm bảo trong **một partition**, không phải toàn bộ topic nhiều partition.
-- Topic được compact có thể không còn mọi lần thay đổi cũ.
+- Offset is a position within a partition, **not a global business identifier**.
+- Consumer groups store progress; topics can retain records after consumers read them.
+- Time/size retention can purge older records even if a consumer has not processed them yet.
+- Once an old offset is deleted, seeking to it will not make deleted records reappear.
+- Ordering is generally guaranteed **within one partition**, not across an entire multi-partition topic.
+- Compacted topics may no longer retain every historical mutation.
 
-### 4.2. Work queue
+### 4.2. Work Queue
 
-Một message queue có thể tối ưu cho việc giao công việc cho consumer và xóa/đánh dấu hoàn tất sau ack. Hành vi lưu và replay phụ thuộc broker cụ thể: RabbitMQ queue, SQS, Kafka log và các hệ thống khác có cơ chế hoàn toàn khác nhau.
+A message queue optimizes assigning jobs to consumers and deleting/marking complete upon ack. Storage and replay behavior depends on the specific broker: RabbitMQ queues, SQS, Kafka logs, and others operate completely differently.
 
-**Không giả định** rằng “message được ack rồi vẫn replay được”. Với nhiều work queue, message đã hoàn tất không còn trong queue. Nếu có yêu cầu xây dựng lại lịch sử, cần event store, archive hoặc một log độc lập.
+**Never assume** that "once a message is acked, it can still be replayed." In many work queues, completed messages vanish from the queue. If historical rebuilds are required, maintain an event store, archive, or separate log.
 
-### 4.3. Dead-letter queue không thay thế archive
+### 4.3. Dead-Letter Queues Do Not Replace Archives
 
-DLQ thường chỉ chứa **những thông điệp không xử lý được**, nên không có đủ event thành công để dựng lại trạng thái. DLQ cũng có retention, giới hạn dung lượng, payload có thể chứa dữ liệu nhạy cảm và nguy cơ bị gửi lại nhiều lần.
+DLQs typically hold only **failed messages**, lacking successful events needed to reconstruct state. DLQs also have retention limits, capacity caps, potential sensitive data, and re-drive risks.
 
-Quy trình xử lý DLQ cần nêu rõ:
+DLQ procedures must clarify:
 
-- Khi nào đẩy message vào DLQ?
-- Lý do thất bại và số lần retry ở đâu?
-- Ai quyết định sửa schema/code hoặc bỏ event không hợp lệ?
-- Khi phát lại từ DLQ có dùng lại event ID và idempotency key không?
-- Thứ tự với các event mới và phiên bản dữ liệu hiện tại được xử lý thế nào?
-- Khi nào cần dừng replay để tránh tiếp tục tạo lỗi?
+- When do messages move to DLQ?
+- Where are failure reasons and retry counts recorded?
+- Who decides to patch schemas/code or discard invalid events?
+- When replaying from DLQ, are the original event ID and idempotency keys reused?
+- How is ordering handled relative to newer events and current data versions?
+- When must replay stop to avoid generating further failures?
 
-## 5. Retention theo thời gian, dung lượng và compaction
+## 5. Time-Based, Size-Based Retention, and Compaction
 
-Trong hệ thống dùng Kafka, cần phân biệt ít nhất ba chính sách:
+In Kafka-based systems, distinguish at least three policies:
 
-### 5.1. Time-based retention
+### 5.1. Time-Based Retention
 
-Broker có thể giữ log theo cấu hình thời gian, nhưng việc xóa diễn ra theo segment và cleanup policy, không có nghĩa mọi message biến mất chính xác tại một mili giây cụ thể. Đừng biến retention time thành lời hứa lưu đến đúng thời điểm nếu chưa kiểm tra behavior vận hành.
+Brokers keep logs per configured duration, yet deletion runs per segment and cleanup policy—meaning records do not vanish at an exact millisecond boundary. Do not treat retention duration as a strict millisecond SLA without testing operational cleanup behavior.
 
-### 5.2. Size-based retention
+### 5.2. Size-Based Retention
 
-Một topic có thể được giới hạn dung lượng. Khi lưu lượng tăng đột biến, dữ liệu cũ có thể bị xóa sớm hơn khoảng thời gian bạn dự tính từ chính sách theo thời gian. Khi các điều kiện retention cùng có hiệu lực, cần kiểm tra điều kiện cleanup thực tế của broker và từng partition.
+Topics can enforce storage-size caps. During traffic surges, old records can purge sooner than expected under time settings. When multiple retention limits apply simultaneously, inspect actual broker and per-partition cleanup rules.
 
-Vì vậy, **cửa sổ replay hiệu dụng** phải được đo, không chỉ đọc giá trị retention trong file cấu hình.
+Therefore, the **effective replay window** must be measured directly, not inferred purely from config values.
 
-### 5.3. Log compaction
+### 5.3. Log Compaction
 
-Log compaction giữ lại các bản ghi theo **key** để consumer có thể xây dựng trạng thái keyed gần nhất; nó không giữ toàn bộ lịch sử thay đổi của từng key.
+Log compaction retains records by **key** so consumers can build the latest keyed state; it does not preserve full change histories for every key.
 
-Ví dụ:
+Example:
 
 ~~~text
-Event theo key = order-42:
+Events for key = order-42:
 
 offset 10: status = CREATED
 offset 25: status = PAID
 offset 81: status = SHIPPED
 
-Sau compaction, một số bản ghi cũ có thể không còn.
+After compaction, some older records may no longer exist.
 ~~~
 
-Nếu mục đích là dựng trạng thái mới nhất của bảng tham chiếu, compacted log có thể phù hợp. Nếu cần phát lại **đầy đủ mọi bước nghiệp vụ** để tính kiểm toán hay thanh toán, compacted log không bảo đảm dữ liệu cần thiết.
+If the goal is building the latest lookup-table state, compacted logs can work. If you must replay **every business transition** for auditing or billing, compacted logs do not guarantee necessary data remains.
 
-Tombstone biểu diễn việc xóa key trong compacted topic và có vòng đời retention riêng. Nếu consumer mới phục hồi từ snapshot cũ nhưng không còn nhìn thấy tombstone cần thiết, dữ liệu đã xóa có thể bị hồi sinh trong projection. Phải đưa quy trình xóa và compaction vào chiến lược replay.
+Tombstones represent key deletions in compacted topics and carry their own retention lifetimes. If a new consumer restores from an older snapshot missing required tombstones, deleted entities can resurrect in projections. Include deletion workflows and compaction behavior in replay strategies.
 
-## 6. Sự kiện cần có định danh và ngữ nghĩa ổn định
+## 6. Events Need Stable Identity and Semantics
 
-Ví dụ envelope cho event đặt hàng:
+Example envelope for an order-creation event:
 
 ~~~json
 {
@@ -192,68 +192,68 @@ Ví dụ envelope cho event đặt hàng:
 }
 ~~~
 
-Các trường phục vụ mục đích khác nhau:
+Fields serve distinct purposes:
 
-| Trường | Dùng cho | Lưu ý |
+| Field | Used For | Notes |
 |---|---|---|
-| **eventId** | Nhận diện một event khi dedup/replay | ID phải ổn định khi redelivery hoặc replay cùng event |
-| **eventType/version** | Chọn handler và schema | Version phải phản ánh tương thích ngữ nghĩa |
-| **aggregateId** | Nhóm event theo thực thể | Có thể dùng làm partition key để giữ thứ tự theo aggregate |
-| **aggregateVersion** | Phát hiện event cũ, out-of-order hoặc thiếu version | Phải được producer tăng và bảo vệ đúng |
-| **occurredAt** | Thời điểm nghiệp vụ/event được tạo | Khác thời điểm consumer xử lý |
-| **correlationId** | Truy vết luồng yêu cầu | Không dùng thay eventId |
-| **producer** | Xác định chủ sở hữu sự kiện | Consumer không được tự sửa dữ liệu của producer |
-| **payload** | Dữ liệu hợp đồng cho consumer | Hạn chế PII; không giả định chứa mọi trường nội bộ |
+| **`eventId`** | Identifying an event during dedup/replay | ID must stay stable across redeliveries or replays of the same event |
+| **`eventType`/`version`** | Selecting handlers and schemas | Versions must reflect semantic compatibility |
+| **`aggregateId`** | Grouping events by entity | Can serve as partition key for per-aggregate ordering |
+| **`aggregateVersion`** | Detecting stale, out-of-order, or missing versions | Must be incremented and guarded by producer |
+| **`occurredAt`** | Business/event creation timestamp | Distinct from consumer processing time |
+| **`correlationId`** | Tracing request flows | Do not substitute for `eventId` |
+| **`producer`** | Identifying event owner | Consumers must never mutate producer-owned data directly |
+| **`payload`** | Contract data for consumers | Minimize PII; avoid assuming internal fields are present |
 
-Có event ID **không đủ** để bảo đảm idempotency. Consumer phải lưu và kiểm tra ID một cách bền vững. Nếu producer phát hai event với ID khác nhau cho cùng một thao tác nghiệp vụ, dedup bằng eventId không nhận ra chúng trùng: cần business operation ID hoặc invariant theo domain.
+Having an `eventId` is **not enough** for idempotency. Consumers must durably store and check IDs. If a producer emits two events with different IDs for the same business operation, `eventId` dedup misses the overlap: you need a business operation ID or domain invariant.
 
-## 7. Event được giao lại là tình huống bình thường
+## 7. Redelivered Events Are Normal
 
-Giả sử consumer làm các bước:
+Suppose a consumer executes:
 
 ~~~text
-1. Broker giao OrderCreated
-2. Consumer ghi dữ liệu vào database
-3. Consumer commit thành công
-4. Consumer crash trước khi ack / commit offset
-5. Broker giao lại cùng event
+1. Broker delivers OrderCreated
+2. Consumer writes to database
+3. Consumer commits successfully
+4. Consumer crashes before ack / offset commit
+5. Broker redelivers the same event
 ~~~
 
-Nếu handler ghi thêm bản ghi hoặc trừ số dư thêm một lần, hệ thống sẽ sai dù lần đầu xử lý thành công. Đây là tình huống **at-least-once delivery** thông dụng.
+If the handler inserts another row or deducts a balance again, state breaks even though the first run succeeded. This is standard **at-least-once delivery**.
 
-Một số hệ thống có chức năng transaction hoặc “exactly once processing” trong phạm vi stream/broker được định nghĩa rõ. Tuy nhiên, không được suy ra **exactly once business effect trên mọi hệ thống bên ngoài**. Gọi HTTP tới cổng thanh toán, gửi email hoặc ghi vào database không cùng transaction với broker vẫn có thể bị lặp khi crash.
+Some platforms offer transactions or "exactly-once processing" within tightly scoped stream/broker boundaries. Never extrapolate that into **exactly-once business effects across all external systems**. HTTP payment calls, emails, or databases outside the broker's transaction can still duplicate on crash.
 
-Một consumer an toàn cần phân biệt:
+A safe consumer separates:
 
-- **Delivery:** message có thể đến một hay nhiều lần.
-- **Processing:** handler có thể được chạy lại.
-- **Business effect:** kết quả nghiệp vụ có được tạo thêm lần nữa không.
+- **Delivery:** messages may arrive once or many times.
+- **Processing:** handlers may re-execute.
+- **Business effect:** does the business outcome happen more than once?
 
-Điều cần bảo vệ thường là **một hiệu ứng nghiệp vụ duy nhất cho một thao tác logic**, trong phạm vi idempotency đã xác định.
+What usually needs protecting is **a single business effect per logical operation**, within defined idempotency bounds.
 
-## 8. Tác dụng phụ khi reprocessing: phân loại trước khi replay
+## 8. Side Effects During Reprocessing: Classify Before Replaying
 
-Không phải mọi consumer đều có thể được phát lại theo cùng một cách.
+Not every consumer can be replayed the same way.
 
-| Consumer / tác vụ | Khi phát lại event cũ | Chiến lược an toàn |
+| Consumer / Task | When Replaying Old Events | Safe Strategy |
 |---|---|---|
-| **Search projection** | Cập nhật hoặc tái tạo chỉ mục | Xây dựng vào index mới, dùng version/ordering, đổi alias sau khi xác minh |
-| **Read model / CQRS projection** | Tái dựng trạng thái từ event | Dựng bảng mới, xử lý có thứ tự, atomically switch khi đúng |
-| **Analytics** | Có thể cộng số liệu thêm lần nữa | Tái tính vào dataset mới hoặc upsert theo event/business key |
-| **Email/SMS** | Có thể gửi trùng thông báo | Tắt tác dụng phụ trong chế độ rebuild, dedup theo notification intent |
-| **Inventory reservation** | Có thể giữ hàng lần thứ hai | Không replay trực tiếp lệnh tác động tồn kho; kiểm tra trạng thái và invariant |
-| **Payment / refund** | Có nguy cơ thu/hoàn tiền hai lần | Đối soát với provider, dùng idempotency key và trạng thái thao tác |
-| **Webhook tới đối tác** | Có thể kích hoạt xử lý bên thứ ba | Phát lại qua cơ chế có kiểm soát, policy đối tác, event ID ổn định |
-| **Audit log** | Có thể ghi thêm dòng giống hành động mới | Ghi nhận nguồn replay, xử lý event identity ổn định, không giả mạo thời điểm |
-| **Cache** | Có thể ghi đè bản mới bằng dữ liệu cũ | Kiểm tra version/fencing hoặc invalidate rồi rebuild |
+| **Search projection** | Updates or rebuilds search index | Build into a new index, enforce version/ordering, swap alias after verification |
+| **Read model / CQRS projection** | Reconstructs state from events | Build fresh tables, process in order, atomically switch when verified |
+| **Analytics** | Risk of double-counting metrics | Recompute into a fresh dataset or upsert by event/business key |
+| **Email/SMS** | Risk of sending duplicate alerts | Disable side effects during rebuild mode; dedup by notification intent |
+| **Inventory reservation** | Risk of double-reserving stock | Never blindly replay stock commands; verify state and invariants |
+| **Payment / refund** | Risk of double charging/refunding | Reconcile with provider, enforce idempotency keys and operation state |
+| **Partner webhooks** | May re-trigger third-party workflows | Replay only under controlled policy, partner contracts, and stable event IDs |
+| **Audit logs** | Risk of logging duplicates looking like new actions | Tag replay origin, keep stable event identity, never falsify timestamps |
+| **Caches** | Risk of overwriting newer data with stale values | Check versions/fencing or invalidate and rebuild |
 
-**Không nên phát lại mọi consumer trên cùng topic chỉ để sửa một projection.** Tách nhóm consumer và đường xử lý để replay có phạm vi rõ. Có thể dùng một consumer group riêng hoặc pipeline rebuild riêng để không ảnh hưởng luồng live.
+**Never replay every consumer on a topic just to fix one projection.** Isolate consumer groups and pipelines so replays stay scoped. Use a separate consumer group or rebuild pipeline without disrupting live traffic.
 
-## 9. Thiết kế handler idempotent cho trạng thái nội bộ
+## 9. Designing Idempotent Handlers for Internal State
 
-Với dữ liệu được ghi trong **cùng database**, một mô hình thường dùng là **inbox** / bảng các event đã xử lý. Lưu marker dedup và thay đổi nghiệp vụ trong **cùng transaction**.
+For state stored in **the same database**, a common pattern is an **inbox** / processed-events table. Save the dedup marker and business mutation in **the same transaction**.
 
-Ví dụ lược đồ PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE consumer_inbox (
@@ -270,27 +270,27 @@ CREATE TABLE order_projection (
 );
 ~~~
 
-Quy trình xử lý:
+Processing flow:
 
 ~~~text
 BEGIN TRANSACTION
 
-  INSERT (consumer_name, event_id) vào consumer_inbox
-  với UNIQUE constraint;
+  INSERT (consumer_name, event_id) into consumer_inbox
+  with UNIQUE constraint;
 
-  Nếu event đã tồn tại:
-      bỏ qua hiệu ứng nghiệp vụ;
+  If event already existed:
+      skip business effect;
 
-  Nếu event chưa tồn tại:
-      áp dụng thay đổi lên projection theo aggregate version;
+  If event is new:
+      apply projection update guarded by aggregate version;
 
 COMMIT TRANSACTION
 
-Sau khi commit thành công:
-  ack message / commit offset tương ứng.
+After commit succeeds:
+  ack message / commit matching offset.
 ~~~
 
-Ví dụ Java với Spring JdbcTemplate, giả định consumer được gọi trong một transaction Spring quản lý:
+Java example using Spring `JdbcTemplate`, assuming the consumer runs inside a Spring-managed transaction:
 
 ~~~java
 @Service
@@ -313,7 +313,7 @@ public class OrderProjectionHandler {
         );
 
         if (accepted == 0) {
-            return; // Event này đã được xử lý trong cùng consumer scope.
+            return; // Event was already processed in this consumer scope.
         }
 
         jdbc.update("""
@@ -336,53 +336,53 @@ public class OrderProjectionHandler {
 }
 ~~~
 
-Mã trên minh họa **gắn marker và projection trong một local transaction**; còn phần nhận message, ack, mapping event, thứ tự và quyền truy cập phải được triển khai phù hợp thực tế.
+This code illustrates **combining marker and projection inside one local transaction**; message receipt, acks, event mapping, ordering, and access controls must be implemented appropriately for production.
 
-Các điều kiện quan trọng:
+Key conditions:
 
-1. **Consumer identity + event ID** tạo phạm vi dedup cụ thể.
-2. Marker inbox và thay đổi projection phải commit hoặc rollback cùng nhau. Nếu đánh dấu “đã xử lý” trước khi ghi trạng thái rồi crash, event có thể mất hiệu ứng.
-3. Ack/commit offset sau khi local transaction thành công. Nếu crash sau commit nhưng trước ack, event có thể đến lại; unique constraint khiến handler bỏ qua.
-4. Version guard giúp event cũ không ghi đè trạng thái mới; nhưng logic xử lý sự kiện nghiệp vụ có thể cần phát hiện **khoảng trống version** thay vì chỉ so lớn hơn.
-5. Nếu cần rebuild lại toàn bộ dữ liệu bằng phiên bản handler mới, không dùng marker inbox cũ để vô tình bỏ qua toàn bộ sự kiện. Dựng projection/inbox mới theo namespace mới rồi kiểm chứng.
-6. Với nhiều nguồn sự kiện hoặc không có aggregateVersion, cần một chiến lược ordering cụ thể; không giả định version luôn tồn tại.
+1. **Consumer identity + event ID** defines the dedup scope.
+2. Inbox markers and projection mutations must commit or roll back together. Marking "processed" before writing state risks losing effects on crash.
+3. Ack/commit offset only after the local transaction succeeds. On crash after commit before ack, redeliveries hit the unique constraint and safely no-op.
+4. Version guards keep older events from overwriting newer state; however, domain logic may also need **version gap detection** rather than simple greater-than checks.
+5. When rebuilding everything under a new handler version, do not share old inbox markers that would skip every event. Provision fresh projection/inbox namespaces and verify.
+6. With multiple sources or missing `aggregateVersion`, design an explicit ordering strategy; never assume versions always exist.
 
-### 9.1. Giới hạn của kho dedup
+### 9.1. Limits of Dedup Stores
 
-Giả sử broker giữ event 30 ngày, nhưng bảng inbox xóa marker sau 2 ngày. Khi replay một event cũ 10 ngày, inbox đã quên event đó và handler có thể thực hiện tác dụng phụ lần thứ hai.
+Suppose the broker retains events for 30 days, while the inbox table purges markers after 2 days. Replaying a 10-day-old event finds an expired inbox record and triggers side effects a second time.
 
-Vì vậy, **thời hạn dedup phải tương thích với cửa sổ mà event có thể xuất hiện lại và với yêu cầu nghiệp vụ**. Có domain cần giữ định danh thao tác hoặc trạng thái chống lặp lâu hơn broker retention. Không nhất thiết giữ mọi event marker vô hạn: có thể dùng business key, trạng thái cuối, snapshot, archive hoặc chính sách lưu có căn cứ. Nhưng xóa dedup marker phải là quyết định rõ ràng.
+Therefore, **dedup retention must match the window during which events can reappear and business rules**. Some domains retain operation IDs or dedup state longer than broker retention. You do not always need infinite markers: use business keys, terminal states, snapshots, archives, or justified retention policies. Deleting dedup markers must be a deliberate decision.
 
-## 10. Side effect bên ngoài database cần thiết kế riêng
+## 10. External Side Effects Outside the Database Need Dedicated Design
 
-Một local transaction không bao trùm API gửi email, cổng thanh toán hay webhook đối tác.
+A local transaction cannot span email APIs, payment gateways, or partner webhooks.
 
-### 10.1. Tránh kiểu xử lý không an toàn
+### 10.1. Avoid Unsafe Patterns
 
 ~~~text
-Nhận OrderPaid
+Receive OrderPaid
   |
-Gọi Email Provider: gửi mail thành công
+Call Email Provider: email sent
   |
-Consumer crash trước ack
+Consumer crashes before ack
   |
-OrderPaid được giao lại
+OrderPaid redelivered
   |
-Gọi Email Provider lần nữa -> mail trùng
+Call Email Provider again -> duplicate email
 ~~~
 
-Đánh dấu event đã xử lý **trước** khi gửi email cũng không giải quyết trọn vẹn: nếu crash trước khi gửi, thông báo có thể bị mất.
+Marking the event processed **before** sending the email does not solve it either: crashing before the send drops the notification.
 
-### 10.2. Transactional outbox và idempotent dispatch
+### 10.2. Transactional Outbox and Idempotent Dispatch
 
-Một thiết kế thường dùng:
+A common pattern:
 
-1. Consumer nhận event và kiểm tra idempotency.
-2. Trong transaction nội bộ, ghi thay đổi dữ liệu, inbox marker và một **notification intent** vào outbox.
-3. Transaction commit; event đầu vào được ack theo quy tắc.
-4. Worker gửi notification intent tới provider.
-5. Khi worker bị crash/timeout, retry bằng **cùng intent ID/idempotency key** nếu provider hỗ trợ.
-6. Nếu provider không cung cấp idempotency, chỉ có thể giảm rủi ro bằng trạng thái gửi, xác nhận/đối soát, quy tắc retry và hạn mức; không hứa exactly-once gửi ra ngoài.
+1. Consumer receives the event and checks idempotency.
+2. In one internal transaction, persists data updates, inbox marker, and a **notification intent** into an outbox.
+3. Transaction commits; input event is acked per policy.
+4. A worker dispatches the notification intent to the provider.
+5. On crash/timeout, the worker retries with **the same intent ID / idempotency key** if supported by the provider.
+6. If the provider lacks idempotency, reduce risk via delivery states, confirmations/reconciliation, retry rules, and caps—without promising external exactly-once.
 
 ~~~text
 OrderPaid event
@@ -400,411 +400,411 @@ COMMIT
 Outbox Dispatcher --(stable request ID)--> Email Provider
 ~~~
 
-**Outbox bảo đảm ý định phát đi được ghi bền vững cùng transaction**, nhưng worker có thể gửi trùng khi không biết provider đã xử lý hay chưa. Muốn một hiệu ứng bên ngoài chính xác một lần cần sự hợp tác của provider, khóa idempotency hợp lệ và/hoặc quy trình đối soát.
+**Outbox guarantees emit intent persists atomically with the transaction**, yet workers can still send duplicates when uncertain whether the provider finished. True external once-only execution requires provider cooperation, valid idempotency keys, and/or reconciliation.
 
-### 10.3. Không biến replay thành gửi lại tác dụng phụ
+### 10.3. Never Turn Replays into Re-Sent Side Effects
 
-Trong chế độ rebuild, một handler có thể:
+During rebuild mode, a handler can:
 
-- Ghi dữ liệu vào projection mới nhưng **không** tạo thêm notification intent.
-- Ghi intent giả lập vào bảng kiểm kê để đo tác động mà không dispatch.
-- Chỉ tái phát hành những tác vụ bị thiếu, sau khi đã đối chiếu business status và dedup key.
-- Có quyền cấu hình riêng cho replay, được ghi lại trong runbook và quan sát qua metrics.
+- Write to the new projection while **suppressing** notification intents.
+- Log simulated intents to an audit table to measure impact without dispatching.
+- Re-issue only missing actions after reconciling business state and dedup keys.
+- Restrict replay configuration strictly, governed by runbooks and metrics.
 
-Cờ **replayMode** không được truyền tùy tiện từ client bên ngoài để làm thay đổi bảo đảm nghiệp vụ. Nó là chế độ vận hành được quản lý, giới hạn quyền và phạm vi. Phải tránh một biến toàn cục có thể vô tình tắt notifications ở luồng live.
+Never accept a **`replayMode`** flag arbitrarily from external clients to alter business guarantees. It is an operations-controlled mode with restricted permissions and scope. Avoid global toggles that could accidentally silence live notifications.
 
-## 11. Tái dựng projection khác với tái kích hoạt workflow
+## 11. Rebuilding Projections vs. Re-Triggering Workflows
 
-Đây là khác biệt thiết kế rất quan trọng:
+This is a critical architectural distinction:
 
-**Projection rebuild** đọc event lịch sử để tạo lại cách nhìn dữ liệu. Ví dụ, từ OrderCreated, OrderPaid, OrderShipped, dựng một bảng trạng thái đơn hàng hiện tại. Nếu thực hiện đúng, việc đọc lại nhiều lần có thể tạo ra cùng projection mà không gửi lệnh nghiệp vụ mới.
+**Projection rebuild** reads historical events to reconstruct a data view. For instance, turning `OrderCreated`, `OrderPaid`, `OrderShipped` into a current order-status table. Done right, reading repeatedly converges on the same projection without issuing new business commands.
 
-**Workflow re-execution** chạy lại quá trình ra quyết định và có thể phát command mới. Nếu đọc lại OrderCreated rồi tự gửi ReserveInventory lần nữa, workflow có thể khởi động lại việc giữ hàng vốn đã xảy ra.
+**Workflow re-execution** re-runs decision logic and may emit new commands. Re-reading `OrderCreated` and blindly issuing `ReserveInventory` again could re-trigger reservations that already occurred.
 
-Cần tách:
+Separate them:
 
 ~~~text
 Historical events
       |
       +--> Pure / idempotent projection rebuild --> New read model
       |
-      +--> Workflow handler có side effect
+      +--> Side-effecting workflow handler
                 |
-                +--> Chỉ chạy theo policy và trạng thái nghiệp vụ
+                +--> Runs only per policy and current business state
 ~~~
 
-Một event cũ không có nghĩa hành động tương ứng **nên được thực hiện lại ở hiện tại**. Những điều kiện nghiệp vụ đã thay đổi: giá, số lượng tồn, chính sách hoàn tiền, trạng thái order hoặc quyền khách hàng. Đừng áp lại luật hôm nay lên lệnh cũ mà không có kế hoạch đối soát và phiên bản quy tắc.
+An old event does not mean its action **should re-run in the present**. Business conditions changed: prices, stock levels, refund rules, order status, or customer permissions. Never re-apply today's rules to historical commands without reconciliation and rule versioning.
 
-## 12. Định nghĩa phạm vi replay chính xác
+## 12. Defining Replay Scope Precisely
 
-Không nên vận hành bằng chỉ dẫn mơ hồ “replay cả topic từ đầu”. Kế hoạch cần xác định:
+Never operate with vague instructions like "replay the whole topic from the start." Plans must specify:
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 |---|---|
-| **Nguồn** | Topic/partition, archive, event store hay snapshot nào? |
-| **Mốc bắt đầu** | Offset, timestamp, sequence hoặc event ID nào? |
-| **Mốc kết thúc** | High-watermark/snapshot cutoff nào? |
-| **Consumer mục tiêu** | Chỉ projection mới hay cả nhóm live? |
-| **Kiểu xử lý** | Rebuild state, retry lỗi thiếu, đối soát, hay re-execute workflow? |
-| **Tác dụng phụ** | Gửi email, gọi payment, update inventory, webhook có bị cấm không? |
-| **Schema** | Event cũ có tương thích với handler hiện tại không? |
-| **Thứ tự** | Ordering/partition key/aggregate version có được bảo vệ không? |
-| **Hiệu năng** | Throughput tối đa, throttle, rate limit và tác động tới broker? |
-| **Checkpoint** | Lưu tiến độ và resume ra sao khi replay dở? |
-| **Điều kiện dừng** | Trường hợp nào phải ngừng lập tức? |
-| **Xác minh** | Đếm record, checksum, aggregate state, KPI nào? |
+| **Source** | Which topic/partition, archive, event store, or snapshot? |
+| **Start point** | Which offset, timestamp, sequence, or event ID? |
+| **End point** | Which high-watermark / snapshot cutoff? |
+| **Target consumer** | Only a new projection or live groups too? |
+| **Processing mode** | Rebuild state, retry missed errors, reconcile, or re-execute workflow? |
+| **Side effects** | Are emails, payments, inventory updates, and webhooks blocked? |
+| **Schemas** | Are older events compatible with current handlers? |
+| **Ordering** | Are ordering, partition keys, and aggregate versions guarded? |
+| **Performance** | Max throughput, throttling, rate limits, and broker impact? |
+| **Checkpoints** | How is progress saved and resumed if replay interrupts? |
+| **Stop conditions** | Under what signals must replay halt immediately? |
+| **Verification** | Which record counts, checksums, aggregate states, and KPIs confirm correctness? |
 
-Mốc replay nên có khả năng tái lập. Timestamp có thể khó xác định chính xác khi event trễ hoặc nhiều partition; offset phải được ghi **theo từng partition**. Nếu dùng một thời điểm “đến hiện tại”, bạn cần một cutoff rõ ràng để biết lúc nào đã bắt kịp stream.
+Replay boundaries must be reproducible. Timestamps can be imprecise with late events or multiple partitions; offsets must be recorded **per partition**. When catching up "to present," pick an explicit cutoff so you know when the replay caught up to the stream.
 
-## 13. Quy trình replay an toàn từ đầu đến cuối
+## 13. End-to-End Safe Replay Procedure
 
-### Bước 1: Xác định vấn đề và phạm vi
+### Step 1: Define the Problem and Scope
 
-Ví dụ: consumer Search Projection có bug làm sai trạng thái tìm kiếm của đơn hàng trong một tuần. Mục tiêu là dựng lại search index, **không** gửi email hoặc tạo lệnh fulfillment mới.
+Example: Search Projection consumer had a bug corrupting order search status for one week. Goal: rebuild the search index, **without** sending emails or issuing fulfillment commands.
 
-Ghi ticket, người phụ trách, phạm vi dữ liệu, phiên bản handler, window lịch sử và nguồn khôi phục. Kiểm tra có đủ event tương ứng để dựng lại không.
+Document ticket, owner, data scope, handler version, historical window, and recovery source. Verify required events exist to rebuild.
 
-### Bước 2: Chọn cách phục hồi
+### Step 2: Pick the Recovery Strategy
 
-Ưu tiên phương án ít ảnh hưởng:
+Prefer least-disruptive options:
 
-- Khôi phục từ snapshot đầy đủ rồi đọc phần event tiếp theo.
-- Đọc toàn bộ retained log vào projection mới.
-- Dùng archive/event store khi broker retention không đủ.
-- Đối soát từ nguồn dữ liệu nghiệp vụ có thẩm quyền nếu event history bị thiếu.
+- Restore from a full snapshot and replay subsequent events.
+- Read the retained log into a fresh projection.
+- Use archives/event stores when broker retention is insufficient.
+- Reconcile from authoritative business databases if event history is incomplete.
 
-**Không suy đoán dữ liệu đã tồn tại trong broker chỉ vì cấu hình nói giữ bảy ngày.** Xác minh earliest/latest offset hoặc mốc sự kiện thực tế trước khi bắt đầu.
+**Never assume events exist in the broker merely because config says 7-day retention.** Check actual earliest/latest offsets or milestones before starting.
 
-### Bước 3: Cách ly pipeline replay
+### Step 3: Isolate the Replay Pipeline
 
-Tạo consumer group riêng hoặc job rebuild riêng để tránh làm thay đổi offset của consumer live. Ghi kết quả vào **bảng/index mới**, tránh ghi đè trạng thái production đang phục vụ.
+Use a dedicated consumer group or rebuild job to avoid shifting live consumer offsets. Write results into **new tables/indexes** instead of overwriting live production views mid-rebuild.
 
 ~~~text
 Live consumer group   ---> Active read model
 
 Replay consumer group ---> Shadow read model
                               |
-                        Xác minh đầy đủ
+                        Full verification
                               |
-                        Đổi alias/route đọc
+                        Swap read alias/route
 ~~~
 
-Đối với hệ thống không thể dựng song song, phải có phương án maintenance, backup, rollback và giới hạn tác động rõ ràng trước khi reset offset hoặc xóa dữ liệu hiện hành.
+For systems unable to build side-by-side, arrange maintenance windows, backups, rollbacks, and blast-radius limits before resetting offsets or wiping existing data.
 
-### Bước 4: Bật chính sách side effect phù hợp
+### Step 4: Enforce Appropriate Side-Effect Policy
 
-Replay chỉ phục vụ projection phải loại bỏ hoặc thay thế side effect ra ngoài. Nếu cần khôi phục những tác vụ thất bại, dùng danh sách operation đã được đối soát và idempotency key ổn định. Đừng chỉ dựa vào “chắc handler sẽ không gửi lại”.
+Projection-only replays must strip or stub external side effects. If recovering missed real operations, work from a reconciled operation list with stable idempotency keys rather than trusting "the handler probably won't resend."
 
-### Bước 5: Ghim điểm bắt đầu, điểm kết thúc và version
+### Step 5: Pin Start, Cutoff, and Versions
 
-Chụp cutoff theo partition (hoặc mô hình sequence tương đương), kiểm tra schema handler phù hợp với event cũ, ghi lại version code đang chạy. Nếu lượng event lớn, có thể bắt đầu từ snapshot hợp lệ rồi replay phần sau.
+Capture per-partition cutoffs (or equivalent sequence bounds), confirm handler compatibility with old event schemas, and record deployed code versions. For huge histories, start from a verified snapshot and replay forward.
 
-### Bước 6: Chạy có kiểm soát
+### Step 6: Execute Under Control
 
-Thực thi với giới hạn throughput, concurrency và số retry. Theo dõi consumer lag, error rate, độ trễ broker, DB load và queue depth. Hệ thống live không nên bị suy giảm đáng kể chỉ vì pipeline replay đang hút hết băng thông.
+Run with capped throughput, concurrency, and retries. Monitor consumer lag, error rates, broker latency, DB load, and queue depths. Live traffic must never degrade sharply because a replay saturates shared resources.
 
-### Bước 7: Xác minh trước khi chuyển đổi
+### Step 7: Verify Before Cutover
 
-So sánh tổng số bản ghi, tổng hợp nghiệp vụ, version tối đa, số event bỏ qua, số dead-letter và checkpoint đã đến cutoff. Với projection nhạy cảm, đối soát thêm các mẫu cụ thể theo business ID.
+Compare total record counts, business totals, max versions, skipped events, DLQ counts, and checkpoint arrival at cutoff. For sensitive projections, spot-check samples by business ID.
 
-### Bước 8: Chuyển sang trạng thái mới và theo dõi
+### Step 8: Cut Over and Monitor
 
-Nếu dùng shadow projection, thực hiện cutover theo cơ chế an toàn (ví dụ đổi alias/route) và tiếp tục đọc live stream mà không bỏ sót sự kiện giữa cutoff và thời điểm đổi. Giữ khả năng rollback trong thời gian quan sát.
+For shadow projections, cut over safely (e.g., swapping aliases/routes) and continue tailing live events without dropping records between cutoff and switch time. Keep rollback readiness during observation.
 
-### Bước 9: Lưu bằng chứng
+### Step 9: Record Evidence
 
-Ghi lại phạm vi, mốc offset, version consumer, số event đã đọc/được áp dụng/bỏ qua, lỗi, kết quả đối soát, người quyết định và sự cố phát sinh. Nhờ vậy lần khôi phục sau có thể lặp lại quy trình.
+Log scope, offset ranges, consumer version, counts of read/applied/skipped events, errors, reconciliation results, decision owners, and incidents. That makes future recoveries repeatable.
 
-## 14. Kafka: replay offset có những bẫy nào?
+## 14. Kafka: Traps When Replaying Offsets
 
-Kafka được dùng làm ví dụ cơ chế log; hành vi chi tiết còn tùy phiên bản, thư viện và cấu hình cluster.
+Kafka serves here as an example log system; exact behavior depends on version, client libraries, and cluster config.
 
-### 14.1. Consumer group và offset
+### 14.1. Consumer Groups and Offsets
 
-Một consumer group đã commit offset sẽ tiếp tục từ vị trí đã lưu theo quy tắc của group. Việc đặt **auto.offset.reset=earliest** thường chỉ áp dụng khi group **không có offset hợp lệ**, không tự reset group đang chạy về đầu.
+A consumer group with committed offsets resumes from its saved position per group rules. **`auto.offset.reset=earliest`** generally applies only when a group **has no valid committed offset**—it does not rewind an active group to the beginning.
 
-Muốn replay có kiểm soát có thể:
+Controlled replay approaches:
 
-- Tạo consumer group mới và xác định vị trí đọc.
-- Dùng API **seek** tới các offset mong muốn.
-- Reset offset của một group theo quy trình vận hành phù hợp khi group đã dừng, nếu công cụ/cluster cho phép.
+- Spin up a new consumer group and set the starting position.
+- Use the **`seek`** API to target specific offsets.
+- Reset a stopped group's offsets via operational tooling where cluster policy allows.
 
-**Cảnh báo:** reset offset của group đang phục vụ live có thể khiến handler nhận lại nhiều event và tạo tác dụng phụ ngoài ý muốn. Lựa chọn group riêng cho rebuild thường dễ cách ly hơn.
+**Warning:** resetting offsets of a live group can make handlers reprocess events and trigger unintended side effects. Using an isolated group for rebuilds is usually much cleaner.
 
-### 14.2. Retention và earliest offset
+### 14.2. Retention and Earliest Offsets
 
-Topic có thể còn offset 2000–9000 nhưng checkpoint của consumer là 1500. Nếu các record trước offset 2000 đã bị xóa, Kafka không thể phục hồi chúng từ chính topic. Cần archive/snapshot hoặc nguồn dữ liệu có thẩm quyền khác.
+A topic might hold offsets 2000–9000 while a consumer's checkpoint is 1500. If records before 2000 were deleted, Kafka cannot recover them from that topic. Use archives, snapshots, or authoritative sources.
 
-Khi retention theo size/time hoạt động đồng thời, hãy kiểm tra **earliest available offset theo partition**. Không dựa vào ngày ước lượng hoặc thông số retention duy nhất.
+When time and size retention both apply, inspect the actual **earliest available offset per partition** rather than guessing from retention days.
 
-### 14.3. Ordering theo partition
+### 14.3. Partition Ordering
 
-Kafka đảm bảo thứ tự các record trong một partition theo offset. Nếu event cùng aggregate được gửi vào nhiều partition, **không có thứ tự toàn cục** để dựng trạng thái chỉ bằng cách sort offset. Dùng partition key ổn định khi cần thứ tự theo aggregate và bảo vệ version tại consumer.
+Kafka orders records within a partition by offset. If events for one aggregate hit multiple partitions, **no global order** lets you reconstruct state simply by sorting offsets. Use stable partition keys when per-aggregate order matters and enforce consumer version guards.
 
-Nếu replay dùng nhiều worker, đảm bảo không có hai worker ghi trạng thái của cùng aggregate theo thứ tự đảo ngược; version guard, fencing hoặc partition affinity có thể cần thiết.
+If replaying with multiple workers, ensure two workers never write state for the same aggregate out of order; version guards, fencing, or partition affinity may be necessary.
 
-### 14.4. Compaction và tombstones
+### 14.4. Compaction and Tombstones
 
-Một topic compacted có thể phù hợp dựng trạng thái mới nhất theo key nhưng **không** phù hợp tái dựng mọi biến cố từng xảy ra. Tombstone có thể bị cleanup theo policy; nếu dùng snapshot quá cũ và bỏ lỡ tombstone, projection có thể hồi sinh dữ liệu đáng lẽ phải xóa.
+Compacted topics can restore latest keyed state yet are **unsuitable** for rebuilding every historical occurrence. Tombstones can purge after their retention window; restoring from an overly old snapshot missing tombstones can resurrect deleted records in projections.
 
-### 14.5. “Exactly once” cần ghi rõ phạm vi
+### 14.5. "Exactly Once" Must State Its Scope
 
-Các tính năng Kafka transactions, idempotent producer và Kafka Streams có thể cung cấp những bảo đảm xử lý cụ thể trong **phạm vi Kafka** khi cấu hình và thực hiện đúng. Chúng không tự biến lời gọi tới Email Provider, Payment Gateway hoặc một database ngoài transaction Kafka thành một hiệu ứng ngoài hệ thống chính xác một lần.
+Kafka transactions, idempotent producers, and Kafka Streams offer specific processing guarantees **within Kafka** when configured and run properly. They do not turn calls to Email Providers, Payment Gateways, or databases outside Kafka transactions into once-only external effects.
 
-## 15. Schema evolution và replay event cũ
+## 15. Schema Evolution and Replaying Old Events
 
-Một producer có thể đã đổi event schema qua nhiều phiên bản. Consumer mới đọc dữ liệu cũ cần hiểu:
+Producers change event schemas over time. Consumers reading old records must know:
 
-- Event type/version được nhận diện bằng gì?
-- Field nào từng không tồn tại hoặc có ý nghĩa khác?
-- Default values cũ có hợp lệ theo nghiệp vụ hiện tại không?
-- Có migration/upcaster từ v1 sang mô hình hiện hành không?
-- Tên enum hoặc đơn vị tiền tệ đã thay đổi thế nào?
-- Schema registry giữ đủ schema lịch sử trong thời hạn replay không?
-- Consumer có xử lý event bị thiếu hoặc đến sai thứ tự không?
+- How event types/versions are identified.
+- Which fields did not exist or meant something else previously.
+- Whether old default values still satisfy current business rules.
+- Whether migrations/upcasters convert v1 into the current model.
+- How enum names or currency units changed.
+- Whether the schema registry keeps historical schemas for the whole replay window.
+- How consumers handle missing or out-of-order events.
 
-Ví dụ, một event cũ ghi số tiền bằng đơn vị đồng, event mới ghi đơn vị nhỏ nhất kèm currency. Nếu consumer áp cách parse của phiên bản mới lên bản cũ, projection có thể sai hệ số rất lớn. **Đừng dựa vào giá trị mặc định hiện tại để diễn giải lại lịch sử** khi hợp đồng nghiệp vụ đã thay đổi.
+For example, older events stored amounts in major units while newer events use minor units plus currency. Parsing old events with new assumptions shifts values by orders of magnitude. **Never reinterpret history using current defaults** when business contracts changed.
 
-Có thể viết *upcaster* chuyển representation của event cũ sang dạng chung cho consumer, nhưng không nên biến đổi trái với ý nghĩa ban đầu. Giữ bản ghi gốc có kiểm soát để đối soát.
+Write *upcasters* translating historical event shapes into a unified consumer model without distorting original meaning, while preserving controlled access to original records for reconciliation.
 
-## 16. Event time, processing time và dữ liệu đến trễ
+## 16. Event Time, Processing Time, and Late Data
 
-Trong replay, ba thời điểm có thể rất khác nhau:
+During replay, three timestamps diverge sharply:
 
-| Thời điểm | Ý nghĩa |
+| Timestamp | Meaning |
 |---|---|
-| **occurredAt** | Khi sự kiện xảy ra theo hệ thống nguồn |
-| **publishedAt** | Khi sự kiện được công bố hoặc broker nhận |
-| **processedAt** | Khi consumer xử lý event |
+| **`occurredAt`** | When the event happened in the source system |
+| **`publishedAt`** | When the event was published or received by broker |
+| **`processedAt`** | When the consumer processed the event |
 
-Nếu một event đặt hàng ngày 01/11 được replay ngày 11/11, **processedAt là 11/11**, nhưng doanh thu/đơn hàng phải được tổng hợp theo **ngày nghiệp vụ phù hợp**, thường từ event time đã được xác minh. Nếu consumer dùng thời gian xử lý để cộng doanh thu hôm nay, replay sẽ làm sai báo cáo.
+If an order from Nov 1 is replayed on Nov 11, **`processedAt` is Nov 11**, yet revenue/orders must aggregate under the **appropriate business date**, normally derived from verified event time. Summing into today's revenue based on processing time corrupts reports during replays.
 
-Với stream processing và window aggregation, cần chính sách late events, watermark, allowed lateness và window state retention. Một cửa sổ đã đóng có được cập nhật lại khi event cũ đến không? Nếu không, pipeline cần backfill riêng hoặc xây dựng lại toàn bộ window.
+For windowed stream processing, define late-event policies, watermarks, allowed lateness, and window state retention. Can closed windows update when late events arrive? If not, pipelines need explicit backfills or full window rebuilds.
 
-Không tự cho rằng event time luôn đáng tin: producer có thể sai đồng hồ, gửi trễ, hoặc có mô hình hiệu lực nghiệp vụ khác thời điểm phát. Tài liệu phải phân biệt mốc nghiệp vụ với mốc hệ thống.
+Do not blindly trust event time either: producer clocks can skew, publishes can delay, or business effective dates may differ from emission time. Documentation must distinguish business timestamps from system timestamps.
 
-## 17. Snapshot giúp khôi phục nhưng cũng tạo rủi ro
+## 17. Snapshots Speed Recovery Yet Introduce Risks
 
-Giả sử có 100 triệu event, đọc lại tất cả mất nhiều giờ. Có thể dùng snapshot của aggregate/projection tại sequence 95 triệu, rồi áp những event sau snapshot.
+Suppose 100 million events take hours to replay. You can load an aggregate/projection snapshot at sequence 95 million and replay only subsequent events.
 
 ~~~text
-Event history: 1 ......................... 100.000.000
+Event history: 1 ......................... 100,000,000
                             |
                         snapshot
-                      seq=95.000.000
+                      seq=95,000,000
                             |
-                   replay 95.000.001 ...
+                   replay 95,000,001 ...
 ~~~
 
-Snapshot phải có:
+Snapshots require:
 
-- Mốc sequence/offset hợp lệ và đủ để biết event nào đã phản ánh trong snapshot.
-- Version của mô hình dữ liệu và code tạo snapshot.
-- Checksum hoặc biện pháp kiểm tra tính toàn vẹn.
-- Bằng chứng rằng snapshot và checkpoint nhất quán với nhau.
-- Chính sách loại bỏ/tái tạo snapshot cũ.
-- Xử lý tombstone và các yêu cầu xóa dữ liệu.
+- Exact sequence/offset markers showing which events are reflected inside the snapshot.
+- Data model and snapshot-builder code versions.
+- Checksums or integrity validation.
+- Proof that snapshot state and checkpoint offsets align consistently.
+- Policies for retiring/rebuilding stale snapshots.
+- Handling of tombstones and data deletion requests.
 
-Nếu snapshot được chụp giữa một batch nhưng checkpoint lại chỉ đến cuối batch, replay có thể **bỏ sót** những event không thực sự nằm trong snapshot. Ngược lại, nếu checkpoint quá cũ, có thể **áp dụng trùng** sự kiện. Quy tắc tạo snapshot/checkpoint phải bảo đảm một cut nhất quán hoặc consumer idempotent đủ mạnh để chịu replay.
+If a snapshot captures mid-batch while the checkpoint saves end-of-batch, replay **skips** events omitted from the snapshot. Conversely, an older checkpoint **re-applies** events. Snapshot/checkpoint generation must ensure consistent cuts or rely on strongly idempotent consumers.
 
-## 18. Xóa dữ liệu, quyền riêng tư và replay
+## 18. Data Deletion, Privacy, and Replay
 
-Giữ event càng lâu càng tốt **không phải luôn đúng**. Event có thể chứa tên, email, địa chỉ, giao dịch hoặc dữ liệu cá nhân. Một hệ thống phải tuân thủ chính sách lưu trữ và quyền xóa dữ liệu được áp dụng.
+Retaining events forever is **not always legal or safe**. Events can carry names, emails, addresses, transactions, or personal data. Systems must comply with applicable retention and right-to-erasure policies.
 
-Các câu hỏi thiết kế:
+Design questions:
 
-1. Event nào bắt buộc lưu để đối soát; event nào có thể thay bằng dữ liệu tối thiểu?
-2. Dữ liệu cá nhân có thể được tách khỏi event payload, tokenize hoặc quản lý khóa mã hóa không?
-3. Khi thực hiện yêu cầu xóa, archive, backup, DLQ, snapshot và hệ thống phân tích được xử lý ra sao?
-4. Replay từ archive cũ có thể **tái tạo dữ liệu đã xóa** vào read model mới không?
-5. Cơ chế tombstone, deletion registry hoặc denylist có được đưa vào quy trình rebuild không?
-6. Ai có quyền truy cập dữ liệu lịch sử và ai được khởi chạy replay?
+1. Which events must persist for reconciliation, and which can use minimal data?
+2. Can personal data be kept outside event payloads, tokenized, or crypto-shredded?
+3. When handling deletion requests, how are archives, backups, DLQs, snapshots, and analytics updated?
+4. Could replaying an old archive **resurrect deleted user data** in a rebuilt read model?
+5. Are tombstones, deletion registries, or denylists integrated into rebuild pipelines?
+6. Who is authorized to access historical data and trigger replays?
 
-Đừng giả định xóa bản ghi trong database production là đủ nếu broker, archive và projection vẫn giữ bản sao. Cần kế hoạch xóa xuyên toàn vòng đời dữ liệu và kiểm thử rằng replay không hồi sinh thông tin đã bị loại bỏ.
+Never assume deleting a row in production DB suffices while brokers, archives, and projections keep copies. Plan deletion across the entire data lifecycle and test that replays never resurrect erased information.
 
-## 19. Khi retention không đủ: kế hoạch phục hồi
+## 19. When Retention Falls Short: Recovery Plans
 
-Tình huống giả định:
+Hypothetical scenario:
 
 ~~~text
-Broker giữ event trong khoảng 72 giờ.
-Consumer Inventory Analytics ngừng hoạt động 5 ngày.
-Earliest available offset đã vượt checkpoint của consumer.
+Broker retains events for ~72 hours.
+Inventory Analytics consumer goes down for 5 days.
+Earliest available offset surpassed consumer checkpoint.
 ~~~
 
-Lúc này, consumer **không thể chỉ resume** để nhận toàn bộ sự kiện bị bỏ lỡ. Cần một phương án:
+The consumer **cannot simply resume** and catch every missed event. Options:
 
-- Dùng archive/event store có đầy đủ event lịch sử.
-- Khôi phục snapshot có mốc thời gian phù hợp, sau đó bắt kịp log còn lại.
-- Đối soát và dựng lại từ cơ sở dữ liệu nghiệp vụ có thẩm quyền.
-- Trường hợp không có đủ nguồn: công bố **data gap**, xác định ảnh hưởng và kế hoạch bù dữ liệu thay vì tuyên bố đã khôi phục đầy đủ.
+- Replay from an archive/event store holding complete historical events.
+- Restore a snapshot from a valid point and catch up on remaining log data.
+- Reconcile and rebuild from authoritative business databases.
+- When no complete source remains: declare a **data gap**, quantify impact, and execute backfill plans instead of claiming full recovery.
 
-Nếu dữ liệu cần cho thuế, hóa đơn hoặc báo cáo quan trọng, không tự điền số 0 cho những ngày mất event. Phải xác định nguồn sự thật đáng tin và đánh dấu phần dữ liệu chưa thể đối soát.
+For tax, invoicing, or critical reporting, never silently fill missing days with zeros. Identify authoritative sources and flag unreconciled gaps.
 
-## 20. Retry lỗi tạm thời và replay lịch sử cần khác chính sách
+## 20. Transient Retries vs. Historical Replays Need Separate Policies
 
-Một message thất bại vì dependency tạm thời có thể retry với backoff và số lần giới hạn. Một message thất bại vì schema không tương thích cần sửa code/schema; retry cùng dữ liệu hàng nghìn lần chỉ tạo tải vô ích.
+Messages failing on transient dependencies can retry with bounded backoff. Messages failing due to schema incompatibility need code/schema fixes; retrying identical data thousands of times wastes resources.
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling Approach |
 |---|---|
-| HTTP 503 tạm thời | Retry giới hạn, backoff có jitter |
-| Rate limit 429 | Tuân theo retry-after khi có và kiểm soát tổng tải |
-| Lỗi parse schema cũ | Dừng/đưa DLQ, bổ sung compatibility hoặc upcaster |
-| Lỗi invariant nghiệp vụ | Cách ly và điều tra, không retry mù |
-| Replay sửa projection | Đọc lại có phạm vi, tắt side effect |
-| Tái gửi notification bị thiếu | Đối chiếu intent + trạng thái provider, không gửi lại hàng loạt |
-| Consumer ngừng lâu hơn retention | Phục hồi từ archive/snapshot hoặc báo data gap |
+| Transient HTTP 503 | Bounded retries, backoff with jitter |
+| Rate limit 429 | Honor `Retry-After` when present and cap total load |
+| Legacy schema parse error | Halt/DLQ, add compatibility or upcaster |
+| Business invariant violation | Isolate and investigate; no blind retries |
+| Projection-repair replay | Scoped re-read with side effects disabled |
+| Resending missed notifications | Reconcile intents + provider status; never bulk resend blindly |
+| Consumer down past retention | Recover from archive/snapshot or declare data gap |
 
-Phân biệt **poison message** với **transient failure**. Một poison message có thể chặn cả partition nếu consumer không có policy xử lý; nhưng bỏ qua nó tùy tiện cũng có thể phá vỡ trạng thái. Hành vi skip, quarantine, patch và replay phải được quy định.
+Separate **poison messages** from **transient failures**. One poison message can stall a partition unless policy governs skipping, quarantining, patching, and replaying.
 
-## 21. Kiểm thử tính an toàn của replay
+## 21. Testing Replay Safety
 
-Đừng chỉ kiểm thử consumer nhận được event. Hãy kiểm tra trạng thái và hiệu ứng sau khi chạy lại nhiều lần:
+Do not test only that a consumer receives an event. Verify states and side effects after repeated execution:
 
-| Kịch bản | Hành động | Kỳ vọng |
+| Scenario | Action | Expectation |
 |---|---|---|
-| Redelivery sau commit | Crash sau DB commit, trước ack | Không tạo hiệu ứng nghiệp vụ lần hai |
-| Retry cùng eventId | Gửi event hai lần | Inbox/unique constraint ngăn trùng |
-| Replay projection toàn bộ | Dựng read model mới hai lần | Kết quả cuối giống nhau theo quy tắc |
-| Event out-of-order | Gửi version 3 rồi version 2 | Không ghi đè trạng thái mới bằng cũ |
-| Event bị thiếu | Bỏ version 2 rồi gửi version 3 | Phát hiện gap nếu domain yêu cầu liên tục |
-| Schema cũ | Replay v1 khi consumer hiểu v2 | Upcaster/compatibility xử lý đúng |
-| Replay notification | Phát lại OrderPaid | Không gửi email hàng loạt ngoài chủ đích |
-| Payment timeout | Provider xử lý nhưng mất response | Không thu tiền hai lần; đối soát được |
-| Inbox marker đã hết hạn | Replay event cũ | Có business safeguard, không tạo tác dụng phụ trùng |
-| Replay từ archive | Archive có tombstone/xóa | Không hồi sinh dữ liệu đã xóa |
-| Consumer catch-up | Đọc đến cutoff rồi tiếp tục live | Không mất event ở khoảng chuyển tiếp |
-| Replay quá tải | Tăng tốc đọc lịch sử | Throttle, backpressure và guardrails hoạt động |
-| Broker retention ngắn | Earliest offset vượt checkpoint | Báo thiếu dữ liệu, dùng nguồn phục hồi khác |
+| Redelivery after commit | Crash after DB commit, before ack | No second business effect |
+| Retry same `eventId` | Send event twice | Inbox/unique constraint prevents duplicate |
+| Full projection replay | Rebuild new read model twice | Converges to identical final state per rules |
+| Out-of-order events | Send version 3 then version 2 | Newer state is not overwritten by stale event |
+| Missing event | Skip version 2, send version 3 | Gap detected if domain requires continuity |
+| Legacy schema | Replay v1 when consumer expects v2 | Upcaster/compatibility handles properly |
+| Notification replay | Replay `OrderPaid` | Does not blast duplicate emails unintentionally |
+| Payment timeout | Provider succeeds, response lost | No double charge; reconciled cleanly |
+| Expired inbox marker | Replay old event | Business safeguards prevent duplicate side effects |
+| Replay from archive | Archive holds tombstones/deletes | Deleted records stay deleted |
+| Consumer catch-up | Read to cutoff then tail live | Zero missed events at cutover boundary |
+| Replay overload | Speed up historical read | Throttling, backpressure, and guardrails hold |
+| Short broker retention | Earliest offset passes checkpoint | Missing data flagged; alternate recovery used |
 
-### 21.1. Ví dụ kiểm thử tính idempotent
+### 21.1. Idempotency Testing Example
 
-Với event **OrderPaid(eventId=evt-88, orderId=ord-10)**:
+For event **`OrderPaid(eventId=evt-88, orderId=ord-10)`**:
 
-1. Gửi event lần đầu; hệ thống tạo đúng một trạng thái **PAID**.
-2. Gửi lại event có cùng eventId; không tạo thêm khoản thanh toán hay email.
-3. Crash ngay sau local DB commit nhưng trước ack, rồi redeliver.
-4. Xác minh database, outbox và trạng thái provider vẫn chỉ phản ánh **một thao tác logic**.
-5. Dùng cùng business operation với eventId khác để kiểm tra tầng chống trùng bằng operation ID, không chỉ bằng event ID.
+1. Deliver event initially; system creates one `PAID` state.
+2. Re-send event with the same `eventId`; no extra payment or email created.
+3. Crash right after local DB commit yet before ack, then redeliver.
+4. Verify database, outbox, and provider state still reflect **one logical operation**.
+5. Send the same business operation with a different `eventId` to test operation-ID deduplication, not just `eventId` checks.
 
-Nếu chỉ kiểm tra “handler return success”, test có thể bỏ qua lỗi side effect nghiêm trọng.
+Testing only "handler returns success" misses dangerous side-effect bugs.
 
-## 22. Quan sát retention và quá trình replay
+## 22. Observing Retention and Replay Execution
 
-Các metric và log nên có:
+Metrics and logs to maintain:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Earliest/latest available offset theo partition | Đo thực tế vùng dữ liệu còn replay được |
-| Consumer lag theo thời gian và số bản ghi | Phát hiện consumer bị tụt |
-| Topic/storage growth và cleanup | Theo dõi retention thực, capacity và chi phí |
-| Replay throughput, checkpoint, estimated backlog | Biết tiến độ và khả năng hoàn thành |
-| Số event accepted/skipped/duplicated/failed | Kiểm chứng độ đầy đủ |
-| DLQ volume/age và poison message count | Phát hiện lỗi không hồi phục |
-| Projection mismatch / reconciliation errors | Đo tính đúng đắn của dữ liệu dựng lại |
-| External side-effect calls trong replay | Phát hiện email/webhook/payment không mong muốn |
-| Outbox pending age / retry count | Theo dõi lệnh gửi bên ngoài chưa hoàn tất |
-| Schema upcast failures | Phát hiện event lịch sử không tương thích |
-| Deleted data resurrected | Phát hiện vi phạm chính sách xóa sau rebuild |
+| Earliest/latest available offset per partition | Measures actual replayable history window |
+| Consumer lag by time and record count | Detects lagging consumers |
+| Topic/storage growth and cleanup | Tracks real retention, capacity, and costs |
+| Replay throughput, checkpoints, estimated backlog | Tracks progress and ETA |
+| Accepted/skipped/duplicated/failed event counts | Verifies completeness |
+| DLQ volume/age and poison message counts | Spots unrecoverable errors |
+| Projection mismatch / reconciliation errors | Measures accuracy of rebuilt views |
+| External side-effect calls during replay | Catches unintended emails/webhooks/payments |
+| Outbox pending age / retry count | Tracks unfinished outbound actions |
+| Schema upcast failures | Catches incompatible historical events |
+| Deleted data resurrected | Catches privacy/deletion violations after rebuilds |
 
-Bổ sung runbook và cảnh báo trước khi retention bị vượt bởi consumer lag. Nếu chỉ phát hiện sau khi broker xóa dữ liệu, việc khôi phục sẽ phụ thuộc archive/snapshot.
+Configure alerts and runbooks well before consumer lag risks crossing retention limits. Detecting loss after broker cleanup forces fallback to archives/snapshots.
 
-Cẩn trọng khi đưa eventId, aggregateId và customerId làm label metric có độ phân biệt cực cao; nên ghi chúng vào log/tracing có kiểm soát, metric dùng nhãn tổng hợp ít cardinality.
+Avoid putting high-cardinality `eventId`, `aggregateId`, or `customerId` into metric labels; record them in access-controlled logs/traces while keeping metric labels low-cardinality.
 
-## 23. Mẫu quyết định retention và replay cho một topic
+## 23. Decision Template for Topic Retention and Replay
 
 ~~~markdown
-# Retention & Replay Contract: <topic hoặc stream>
+# Retention & Replay Contract: <topic or stream>
 
-## A. Sở hữu và mục đích
-- Producer và business capability:
+## A. Ownership and Purpose
+- Producer and business capability:
 - Event types / schema versions:
-- Consumer chính:
-- Dữ liệu nhạy cảm và quyền truy cập:
+- Primary consumers:
+- Sensitive data and access controls:
 
 ## B. Retention
 - Broker / cleanup policy:
-- Retention theo thời gian:
-- Retention theo dung lượng:
-- Compaction/tombstone nếu có:
-- Earliest available thực tế và cách giám sát:
-- Kho archive/snapshot và thời hạn riêng:
-- Cơ chế xóa dữ liệu, backup và nghĩa vụ tuân thủ:
+- Time-based retention:
+- Size-based retention:
+- Compaction/tombstones if enabled:
+- Actual earliest available offset and monitoring:
+- Archive/snapshot store and separate retention:
+- Data deletion, backup, and compliance mechanisms:
 
-## C. Hợp đồng sự kiện
+## C. Event Contract
 - eventId / aggregateId / aggregateVersion:
-- Partition key và ordering:
+- Partition key and ordering:
 - occurredAt / publishedAt:
-- Schema registry và cách đọc version cũ:
+- Schema registry and legacy-version reading:
 
-## D. Tiêu thụ
+## D. Consumption
 - Delivery semantics:
-- Ack/checkpoint sau bước nào:
-- Inbox/dedup scope và retention:
+- Ack/checkpoint after which step:
+- Inbox/dedup scope and retention:
 - Retry/backoff/DLQ policy:
-- Tác dụng phụ và idempotency bên ngoài:
+- External side effects and idempotency:
 
 ## E. Replay
-- Mục đích và điều kiện kích hoạt:
-- Người được phép thực hiện:
-- Nguồn, phạm vi, mốc bắt đầu và cutoff:
-- Consumer group / pipeline cách ly:
+- Purpose and trigger conditions:
+- Authorized operators:
+- Source, scope, start point, and cutoff:
+- Isolated consumer group / pipeline:
 - Side-effect policy:
-- Shadow projection và phương pháp cutover:
-- Rate limit, guardrails và điều kiện dừng:
+- Shadow projection and cutover method:
+- Rate limits, guardrails, and stop conditions:
 - Resume/checkpoint/rollback:
-- Verification và reconciliation:
+- Verification and reconciliation:
 
-## F. Vận hành
-- Dashboard, alert, runbook:
-- SLA/SLO và khả năng phục hồi:
-- Người chịu trách nhiệm:
-- Ngày xem xét lại:
+## F. Operations
+- Dashboards, alerts, runbooks:
+- SLAs/SLOs and recoverability:
+- Accountable owner:
+- Review date:
 ~~~
 
-Các giá trị trong mẫu phải phản ánh **cấu hình và behavior thực tế**, không chỉ mong muốn. Nếu không có archive hoặc dedup đủ dài, ghi rõ giới hạn phục hồi để consumer không nghĩ có thể replay vô hạn.
+Values in this contract must match **actual configuration and observed behavior**, not wishful thinking. Without archives or long dedup windows, document recovery boundaries explicitly so consumers do not assume infinite replay.
 
-## 24. Bài tập thực hành
+## 24. Hands-On Exercise
 
-Một hệ thống đặt hàng dùng Kafka, có ba consumer:
+An ordering system uses Kafka with three consumers:
 
-- **OrderSearch** xây dựng chỉ mục tìm kiếm.
-- **CustomerEmail** gửi email mỗi khi đơn được thanh toán.
-- **RevenueAnalytics** cộng doanh thu theo ngày nghiệp vụ.
+- **`OrderSearch`** builds the search index.
+- **`CustomerEmail`** sends emails whenever an order is paid.
+- **`RevenueAnalytics`** aggregates revenue by business date.
 
-Giả sử topic OrderEvents có retention theo thời gian **7 ngày**, nhưng lưu lượng cao có thể khiến giới hạn dung lượng xóa record cũ sớm hơn. OrderSearch bị lỗi logic và sai dữ liệu từ 10 ngày trước; CustomerEmail và RevenueAnalytics vẫn hoạt động bình thường. Các email đã gửi thành công không cần gửi lại.
+Suppose `OrderEvents` has **7-day** time retention, yet high volume can trigger size-based deletion earlier. `OrderSearch` suffered a logic bug corrupting data starting 10 days ago; `CustomerEmail` and `RevenueAnalytics` stayed healthy. Already-sent emails must not be re-sent.
 
-Hãy thực hiện:
+Tasks:
 
-1. Giải thích vì sao chỉ đặt **auto.offset.reset=earliest** không đủ để dựng lại toàn bộ 10 ngày.
-2. Chọn nguồn phục hồi phù hợp: archive, snapshot hoặc dữ liệu Order nguồn. Nêu cách xác minh không còn data gap.
-3. Thiết kế replay **chỉ cho OrderSearch**, gồm consumer group, cutoff, shadow index và cutover.
-4. Chỉ ra cách đảm bảo CustomerEmail không gửi trùng khi OrderEvents được đọc lại.
-5. Nếu RevenueAnalytics cần rebuild, hãy giải thích khác nhau giữa **occurredAt** và **processedAt** để không ghi doanh thu ngày cũ vào ngày replay.
-6. Nếu broker đã xóa tombstone về một đơn bị xóa theo chính sách, hệ thống phải xử lý gì trước khi đưa chỉ mục mới vào hoạt động?
-7. Đề xuất ba metric và hai điều kiện dừng để vận hành replay an toàn.
-8. Nêu cách kiểm thử redelivery sau DB commit và trước ack.
+1. Explain why setting **`auto.offset.reset=earliest`** alone cannot rebuild the full 10 days.
+2. Choose an appropriate recovery source: archive, snapshot, or authoritative Order DB. Explain how to verify zero data gaps.
+3. Design a replay **only for `OrderSearch`**, covering consumer group, cutoff, shadow index, and cutover.
+4. Show how to guarantee `CustomerEmail` never sends duplicate emails when `OrderEvents` are re-read.
+5. If `RevenueAnalytics` ever needs rebuilding, explain **`occurredAt`** vs. **`processedAt`** so old revenue is not booked onto replay day.
+6. If the broker already purged tombstones for a policy-deleted order, what must the system handle before activating the new index?
+7. Propose three metrics and two stop conditions to operate replay safely.
+8. Explain how to test redelivery after DB commit and before ack.
 
-**Gợi ý hướng giải:** dùng nguồn lịch sử đủ phủ 10 ngày; dựng chỉ mục bóng với handler không gửi side effect; đánh dấu cutoff theo partition; so sánh số record, trạng thái, version và các trường hợp xóa; chuyển alias sau khi bắt kịp live. Nếu không còn nguồn tin cậy, phải ghi nhận phần dữ liệu chưa thể khôi phục thay vì tuyên bố thành công.
+**Solution hints:** use a historical source spanning 10 days; build a shadow index with side-effect-free handlers; record per-partition cutoffs; reconcile record counts, states, versions, and deletions; swap aliases after catching up to live. If no authoritative source covers the whole window, explicitly report the unrecoverable data gap rather than declaring success.
 
-## 25. Checklist trước khi triển khai
+## 25. Pre-Deployment Checklist
 
-- [ ] Có lý do giữ dữ liệu theo nghiệp vụ, recovery và pháp lý.
-- [ ] Biết loại broker/queue và khả năng replay sau ack.
-- [ ] Đã tính retention theo thời gian, dung lượng, compaction và chi phí.
-- [ ] Có cảnh báo khi consumer lag đe dọa cửa sổ retention.
-- [ ] Có archive/snapshot hoặc quy trình giải quyết trường hợp broker log không đủ.
-- [ ] Event có identity, schema version và ordering semantics rõ.
-- [ ] Consumer có idempotency và ranh giới transaction phù hợp.
-- [ ] Đã xác định policy chống trùng khi replay sau khi dedup marker hết hạn.
-- [ ] External side effects có outbox, idempotency hoặc cơ chế đối soát.
-- [ ] Projection rebuild được tách khỏi workflow tạo lệnh nghiệp vụ.
-- [ ] Replay có phạm vi, cutoff, checkpoint, throttle, guardrail và rollback.
-- [ ] Sự kiện cũ và schema cũ có đường đọc tương thích.
-- [ ] Có chính sách tombstone và không hồi sinh dữ liệu bị xóa.
-- [ ] Có test duplicate, redelivery, out-of-order, failure và side-effect suppression.
-- [ ] Có bằng chứng đối soát trước khi chuyển shadow projection sang live.
+- [ ] Retention justified by business, recovery, and compliance needs.
+- [ ] Understood broker/queue type and replayability after ack.
+- [ ] Accounted for time retention, size retention, compaction, and cost.
+- [ ] Alerts fire before consumer lag hits retention limits.
+- [ ] Archives/snapshots or fallback procedures exist if broker logs fall short.
+- [ ] Events carry explicit identity, schema versions, and ordering semantics.
+- [ ] Consumers enforce idempotency and proper transaction boundaries.
+- [ ] Dedup expiration policy covers late replays without repeating side effects.
+- [ ] External side effects use outbox, idempotency, or reconciliation.
+- [ ] Projection rebuilds stay separated from command-emitting workflows.
+- [ ] Replays enforce scope, cutoffs, checkpoints, throttling, guardrails, and rollback.
+- [ ] Legacy events and schemas have compatible reading paths.
+- [ ] Tombstone policies prevent resurrecting deleted data.
+- [ ] Tests cover duplicates, redeliveries, out-of-order, failures, and side-effect suppression.
+- [ ] Reconciliation evidence collected before switching shadow projections live.
 
-## 26. Ghi nhớ
+## 26. Takeaways
 
-**Retention quyết định phần lịch sử nào còn có thể đọc lại; replay quyết định phần lịch sử ấy được đọc như thế nào; reprocessing quyết định hệ thống sẽ thay đổi ra sao khi event cũ được xử lý lại.** Một broker có thể giao lại cùng message, một compacted topic có thể thiếu event cũ và một consumer có thể chạy lại side effect sau crash. Thiết kế đáng tin cậy cần kết hợp chính sách lưu phù hợp, event identity, idempotency, ownership dữ liệu, ranh giới transaction, kiểm soát side effect, archive/snapshot, quan sát và runbook replay. Mục tiêu không chỉ khôi phục dữ liệu đọc mà còn **tránh tạo lại những hành động nghiệp vụ không còn hợp lệ**.
+**Retention determines which history remains readable; replay determines how that history is read; reprocessing determines how the system changes when old events run again.** Brokers can redeliver identical messages, compacted topics can lack older events, and consumers can re-execute side effects after crashes. Reliable designs combine aligned retention policies, event identities, idempotency, data ownership, transaction boundaries, side-effect controls, archives/snapshots, observability, and replay runbooks. The goal is not merely restoring read views, but **preventing obsolete business actions from firing anew**.

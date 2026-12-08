@@ -1,51 +1,51 @@
-# Tách ảnh hưởng của khởi động, cấp phát, thu gom rác và bộ nhớ đệm
+# Isolating Effects of Startup, Allocation, Garbage Collection, and Caching
 
-## Vì sao cần tách các nguồn chi phí?
+## Why Isolate Cost Sources?
 
-Khi đo hiệu năng một cấu trúc dữ liệu, thời gian quan sát được thường bao gồm nhiều thành phần: khởi động tiến trình, nạp thư viện, biên dịch mã, cấp phát bộ nhớ, thu gom rác, truy cập cache và công việc của chính thao tác cần đo. Nếu chỉ bấm giờ toàn bộ chương trình rồi gán kết quả cho cấu trúc dữ liệu, ta có thể kết luận sai.
+When measuring the performance of a data structure, observed time typically includes multiple components: process startup, library loading, code compilation, memory allocation, garbage collection, cache accesses, and the work of the target operation itself. Simply timing the entire program and attributing the result to the data structure can lead to wrong conclusions.
 
-Ví dụ, một phép tìm kiếm trên mảng có thể nhanh hơn danh sách liên kết vì dữ liệu nằm liên tiếp và tận dụng cache CPU tốt hơn. Nhưng nếu chương trình tạo mảng lớn bên trong vùng đo còn danh sách liên kết được tạo từ trước, phép so sánh đã tính cả chi phí khởi tạo của một bên. Tương tự, lần chạy đầu của chương trình dùng runtime có JIT có thể chậm do nạp lớp và biên dịch mã; các lần sau nhanh hơn dù thuật toán không đổi.
+For example, searching an array can be faster than searching a linked list because contiguous data utilizes the CPU cache better. Yet if a program builds a large array inside the timed region while the linked list was built beforehand, the comparison includes initialization cost for only one side. Similarly, the first run of a program on a JIT-enabled runtime can be slow due to class loading and code compilation; later runs become faster even though the algorithm has not changed.
 
-Trong module cấu trúc dữ liệu, ta quan tâm đến thao tác, bất biến, độ phức tạp thời gian và bộ nhớ. Muốn đánh giá đúng các lựa chọn đó, cần thiết kế thí nghiệm để phân biệt **chi phí của thao tác**, **chi phí quản lý bộ nhớ**, **chi phí khởi động** và **chi phí do hệ thống phân cấp bộ nhớ**.
+In the data structures module, we care about operations, invariants, and time and memory complexity. To evaluate those choices accurately, experiments must be designed to separate **operation cost**, **memory management cost**, **startup cost**, and **memory-hierarchy cost**.
 
-## Mô hình thời gian quan sát
+## Observed Time Model
 
-Một phép đo tổng thể có thể được hình dung như sau:
+An overall measurement can be conceptualized as:
 
 `T_observed = T_startup + T_setup + T_operation + T_allocation + T_GC + T_cache_effects + T_noise`
 
-Đây là cách phân loại để suy nghĩ, không phải công thức cộng các thành phần độc lập một cách chính xác. Một số chi phí chồng lấn hoặc tương tác với nhau. Chẳng hạn, cấp phát có thể làm tăng áp lực GC; GC có thể làm thay đổi cache; khởi động có thể nạp dữ liệu vào cache trước khi thao tác được đo.
+This is a categorization for reasoning, not an exact additive formula of independent components. Several costs overlap or interact. For instance, allocation can increase GC pressure; GC can alter cache contents; startup can warm data into caches before the target operation is measured.
 
-Hãy xác định trước mục tiêu:
+Define the goal up front:
 
-- **Thời gian khởi động:** từ lúc yêu cầu chạy chương trình đến khi dịch vụ sẵn sàng nhận công việc.
-- **Độ trễ lần đầu:** thời gian xử lý thao tác đầu tiên, có thể gồm nạp dữ liệu, khởi tạo cấu trúc hoặc JIT.
-- **Hiệu năng ổn định:** thời gian hoặc thông lượng sau khi hệ thống đã khởi động và đạt trạng thái vận hành đại diện.
-- **Chi phí bộ nhớ:** lượng bộ nhớ sử dụng, số byte cấp phát, tần suất GC và thời gian dừng do GC.
-- **Hiệu quả truy cập dữ liệu:** ảnh hưởng của cache CPU, TLB, cache của hệ điều hành và thiết bị lưu trữ.
+- **Startup time:** from the request to launch the program until the service is ready to accept work.
+- **First-operation latency:** time to handle the very first operation, potentially including data loading, structure initialization, or JIT.
+- **Steady-state performance:** time or throughput after the system has started up and reached a representative operating state.
+- **Memory cost:** memory usage, allocated bytes, GC frequency, and GC pause times.
+- **Data access efficiency:** impact of CPU caches, TLB, OS page cache, and storage devices.
 
-Không có một phép đo duy nhất đại diện cho tất cả mục tiêu. Nếu người dùng cần biết thời gian từ khi mở ứng dụng đến khi có kết quả đầu tiên, phải giữ chi phí khởi động trong phép đo. Nếu muốn so sánh độ phức tạp của thao tác tìm kiếm, cần đo riêng phần thao tác sau khi dữ liệu và cấu trúc đã sẵn sàng.
+No single measurement represents all goals. If users care about time from opening an application to the first result, startup cost must remain in the measurement. If you want to compare the complexity of a search operation, measure the operation separately after data and structure are ready.
 
-## 1. Tách chi phí khởi động
+## 1. Isolating Startup Cost
 
-### Khởi động bao gồm những gì?
+### What Does Startup Include?
 
-Khi một tiến trình bắt đầu, hệ điều hành và runtime có thể thực hiện nhiều công việc:
+When a process starts, the OS and runtime may perform many tasks:
 
-- Tạo tiến trình, ánh xạ vùng nhớ và nạp thư viện.
-- Khởi tạo runtime, bộ cấp phát, bộ thu gom rác và các thành phần dùng chung.
-- Nạp lớp, module, cấu hình hoặc dữ liệu ban đầu.
-- Tạo cấu trúc dữ liệu và xây dựng chỉ mục.
-- Biên dịch mã theo yêu cầu trong runtime có JIT.
-- Tạo kết nối, mở file hoặc khởi tạo thread pool.
+- Creating the process, mapping memory regions, and loading libraries.
+- Initializing the runtime, allocator, garbage collector, and shared components.
+- Loading classes, modules, configuration, or initial data.
+- Building data structures and indices.
+- Compiling code on demand in a JIT runtime.
+- Opening connections, files, or initializing thread pools.
 
-Vì vậy, thời gian khởi động không đồng nghĩa với thời gian thực hiện một thao tác dữ liệu. Một chương trình nhỏ có thể mất phần lớn thời gian ở giai đoạn khởi tạo; khi chạy lâu, phần chi phí này được phân bổ trên nhiều yêu cầu.
+Therefore, startup time is not synonymous with the time to execute a data operation. A small program may spend most of its time initializing; in long-running services, this cost is amortized across many requests.
 
-### Đo thời gian từ tiến trình mới
+### Timing from a Fresh Process
 
-Để đo cold start, hãy chạy mỗi mẫu trong một tiến trình mới. Bên ngoài tiến trình, dùng đồng hồ đơn điệu độ phân giải cao để đo từ lúc bắt đầu khởi chạy đến khi chương trình phát tín hiệu sẵn sàng.
+To measure cold start, run each sample in a fresh process. Outside the process, use a high-resolution monotonic clock to measure from launch initiation until the program emits a ready signal.
 
-Ví dụ:
+For example:
 
 ~~~
 for each sample:
@@ -57,180 +57,180 @@ for each sample:
     stop(process)
 ~~~
 
-Tín hiệu sẵn sàng phải được định nghĩa rõ. Nếu chương trình chỉ mở socket rồi mới nạp dữ liệu nền, “socket đã mở” và “đã sẵn sàng phục vụ truy vấn” là hai mốc khác nhau. Hãy chọn mốc tương ứng với trải nghiệm hoặc hợp đồng dịch vụ cần đánh giá.
+The ready signal must be clearly defined. If a program merely opens a socket and loads data in the background afterward, "socket opened" and "ready to serve queries" are two different milestones. Choose the milestone matching the user experience or service contract being evaluated.
 
-Thực hiện nhiều lần khởi chạy độc lập. Không nên chỉ lấy một lần chạy đầu vì hệ điều hành, bộ nhớ đệm file, trạng thái máy và tác vụ nền có thể làm kết quả dao động.
+Perform multiple independent launches. Do not take only the first run because the OS, file caches, machine state, and background tasks can cause results to fluctuate.
 
-### Đo hiệu năng sau khởi động
+### Measuring Post-Startup Performance
 
-Nếu mục tiêu là đo thao tác, hãy tách khởi tạo khỏi vùng bấm giờ:
+If the goal is measuring operations, separate initialization from the timed region:
 
-1. Khởi chạy chương trình.
-2. Nạp hoặc tạo dữ liệu kiểm thử.
-3. Xây dựng cấu trúc dữ liệu.
-4. Thực hiện các lượt warm-up nếu runtime cần ổn định.
-5. Bắt đầu đo các thao tác mục tiêu.
-6. Ghi kết quả và dừng phép đo.
+1. Launch the program.
+2. Load or generate test data.
+3. Build the data structure.
+4. Run warm-up passes if the runtime needs to stabilize.
+5. Start measuring the target operations.
+6. Record results and stop measurement.
 
-Điều này không có nghĩa là bỏ qua chi phí khởi tạo trong mọi báo cáo. Hãy báo cáo riêng thời gian khởi động và thời gian thao tác để người đọc biết hệ thống trả giá ở giai đoạn nào.
+This does not mean omitting initialization cost from all reports. Report startup time and operation time separately so readers know at which stage the system pays the cost.
 
-### JIT và warm-up
+### JIT and Warm-Up
 
-Trong runtime có biên dịch JIT, mã có thể được thực thi bằng trình thông dịch hoặc mã chưa tối ưu trước khi được biên dịch thành mã máy tối ưu. Vì thế, vài lần gọi đầu có thể chậm hơn đáng kể.
+In a runtime with JIT compilation, code may run via an interpreter or unoptimized code before being compiled into optimized machine code. Thus, the first few calls can be noticeably slower.
 
-Warm-up là thực hiện một số thao tác đại diện trước khi đo. Số lượt warm-up nên đủ để hiệu năng và trạng thái biên dịch ổn định, thay vì chọn tùy tiện một con số rồi giả định mọi chương trình đều giống nhau. Có thể theo dõi thời gian từng lô để nhận biết xu hướng ổn định.
+Warm-up means executing representative operations before measuring. The number of warm-up iterations should be sufficient for performance and compilation state to stabilize, rather than picking an arbitrary number and assuming all programs behave identically. You can track per-batch timings to observe the stabilization trend.
 
-Không nên dùng warm-up khi mục tiêu chính là cold start hoặc độ trễ lần đầu. Với dịch vụ thực tế, có thể cần báo cáo cả cold start, first-request latency và steady-state latency.
+Do not use warm-up when the primary goal is cold start or first-request latency. For real services, it may be necessary to report cold start, first-request latency, and steady-state latency.
 
-## 2. Tách chi phí cấp phát bộ nhớ
+## 2. Isolating Memory Allocation Cost
 
-### Cấp phát nằm ở đâu trong phép đo?
+### Where Does Allocation Sit in the Measurement?
 
-Cấp phát (allocation) là việc yêu cầu vùng nhớ để lưu đối tượng hoặc phần tử mới. Chi phí có thể gồm:
+Allocation is requesting memory to store a new object or element. Costs can include:
 
-- Tìm vùng nhớ phù hợp trong allocator.
-- Cập nhật metadata và căn chỉnh địa chỉ.
-- Khởi tạo hoặc xóa nội dung vùng nhớ.
-- Mở rộng vùng heap hoặc yêu cầu thêm trang từ hệ điều hành.
-- Tạo áp lực lên bộ thu gom rác trong runtime quản lý bộ nhớ.
+- Finding a suitable memory block in the allocator.
+- Updating metadata and aligning addresses.
+- Initializing or zeroing memory contents.
+- Growing the heap or requesting additional pages from the OS.
+- Putting pressure on the garbage collector in managed runtimes.
 
-Hai cách đo có ý nghĩa khác nhau:
+Two measurement approaches answer different questions:
 
-**Đo riêng thao tác trên cấu trúc đã tồn tại:** tạo cấu trúc và dữ liệu trước vùng đo, sau đó chỉ đo tìm kiếm, duyệt hoặc cập nhật mục tiêu.
+**Measuring operations on an existing structure:** build the structure and data before the timed region, then measure only the target search, traversal, or update.
 
-**Đo toàn bộ đường đi của ứng dụng:** bao gồm cấp phát nút, mở rộng mảng, tạo đối tượng và giải phóng hoặc thu gom rác như khi hệ thống chạy thật.
+**Measuring the full application path:** include node allocations, array expansions, object creation, and freeing or garbage collection just as the system runs in production.
 
-Nếu ứng dụng thực tế phải tạo một nút mới cho mỗi lần thêm vào danh sách liên kết, chi phí cấp phát là một phần của workload và không nên bị loại khỏi phép đo tổng thể. Nhưng nếu đang so sánh riêng chi phí tìm kiếm, hãy chuẩn bị dữ liệu trước để việc cấp phát không làm nhiễu kết quả.
+If a real application must allocate a new node for every linked-list insertion, allocation cost is part of the workload and should not be excluded from the overall measurement. However, when comparing lookup cost alone, prepare data beforehand so allocation does not distort the result.
 
-### Ví dụ: mảng động và danh sách liên kết
+### Example: Dynamic Array vs. Linked List
 
-Giả sử cần thêm `N` phần tử:
+Suppose `N` elements need to be added:
 
-- Mảng động có thể cấp phát một vùng liên tục và tăng dung lượng theo từng đợt. Thao tác thêm cuối thường `O(1)` khấu hao, nhưng khi mở rộng có thể sao chép `O(n)` phần tử.
-- Danh sách liên kết thường cấp phát một nút cho mỗi phần tử. Mỗi lần thêm tại đầu hoặc tại vị trí đã biết có thể `O(1)` về số liên kết, nhưng có thêm chi phí allocator và metadata của nút.
+- A dynamic array can allocate a contiguous region and grow capacity in batches. Appending is typically `O(1)` amortized, though resizing may copy `O(n)` elements.
+- A linked list typically allocates one node per element. Inserting at the head or a known position can be `O(1)` in pointer updates, but incurs allocator and node-metadata overhead.
 
-Nếu chỉ đo thời gian cập nhật liên kết mà không tính cấp phát, ta đang đo một phần của thao tác. Nếu muốn biết chi phí thực tế khi thêm phần tử mới, hãy tính cả cấp phát và ảnh hưởng bộ nhớ.
+Measuring only link updates without allocation measures only part of the operation. To know the actual cost of inserting new elements, include allocation and memory impact.
 
-### Đo số byte cấp phát
+### Measuring Allocated Bytes
 
-Ngoài thời gian, hãy ghi nhận:
+Besides time, record:
 
-- Tổng byte được cấp phát trong một thao tác hoặc một lô.
-- Số lần cấp phát.
-- Kích thước đối tượng trung bình và phân bố kích thước.
-- Dung lượng heap đang dùng và đỉnh sử dụng.
-- Số lần mở rộng vùng lưu trữ.
+- Total bytes allocated in an operation or batch.
+- Number of allocations.
+- Average object size and size distribution.
+- Live heap usage and peak usage.
+- Number of backing-storage expansions.
 
-Có thể dùng profiler, bộ đếm của runtime hoặc allocator instrumentation. Cần kiểm tra công cụ có làm thay đổi hành vi chương trình hay không; việc theo dõi từng lần cấp phát có thể tạo overhead đáng kể.
+You can use profilers, runtime counters, or allocator instrumentation. Verify whether the tool alters program behavior; tracking every single allocation can introduce significant overhead.
 
-### Tránh để trình biên dịch loại bỏ công việc
+### Preventing the Compiler from Eliminating Work
 
-Nếu tạo đối tượng nhưng không bao giờ sử dụng kết quả, trình biên dịch có thể tối ưu bỏ một phần hoặc toàn bộ công việc. Benchmark cần tiêu thụ kết quả theo cách mà harness hỗ trợ, chẳng hạn kiểm tra checksum hoặc đưa kết quả vào một biến quan sát được.
+If objects are created but their results are never used, the compiler may optimize away part or all of the work. Benchmarks must consume results in a way supported by the harness, such as checking a checksum or passing results into an observable sink.
 
-Ngược lại, không nên thêm thao tác quá nặng vào vùng đo chỉ để “giữ” kết quả. Phần tiêu thụ kết quả phải đủ nhẹ và được áp dụng như nhau cho các phương án.
+Conversely, do not add heavy work inside the timed region just to "keep" results. Result consumption must be lightweight and applied equally across alternatives.
 
-## 3. Tách ảnh hưởng của thu gom rác
+## 3. Isolating Garbage Collection Effects
 
-### GC hoạt động như thế nào?
+### How Does GC Work?
 
-Trong runtime quản lý bộ nhớ tự động, đối tượng không còn được tham chiếu có thể được thu gom sau đó. GC có thể chạy khi heap đạt ngưỡng, khi áp lực cấp phát tăng hoặc theo chính sách của runtime.
+In runtimes with automatic memory management, unreferenced objects may be reclaimed later. GC may run when the heap hits a threshold, when allocation pressure rises, or according to runtime policy.
 
-Một số GC dừng các luồng ứng dụng trong một khoảng thời gian (stop-the-world); một số GC thực hiện một phần công việc đồng thời với ứng dụng. Dù cách triển khai khác nhau, GC vẫn có thể ảnh hưởng tới:
+Some collectors pause application threads for a period (stop-the-world); others perform part of their work concurrently with the application. Regardless of implementation, GC can affect:
 
-- Độ trễ do pause.
-- Thông lượng CPU do công việc thu gom.
-- Lượng bộ nhớ cần giữ để tránh thu gom quá thường xuyên.
-- Locality do đối tượng được di chuyển hoặc vùng nhớ được tái sử dụng.
-- Độ trễ đuôi (tail latency) khi một request trùng với giai đoạn GC.
+- Latency due to pauses.
+- CPU throughput due to collection work.
+- Memory headroom needed to avoid overly frequent collections.
+- Locality as objects are moved or memory regions are reused.
+- Tail latency when a request coincides with a GC phase.
 
-Vì vậy, hai cấu trúc có thời gian thao tác trung bình gần nhau vẫn có thể có p99 khác nhau nếu một cấu trúc tạo nhiều đối tượng tạm.
+Thus, two structures with similar average operation times can still have different p99 latencies if one creates many temporary objects.
 
-### Thiết kế hai kiểu thí nghiệm
+### Designing Two Experiment Types
 
-**Thí nghiệm thao tác với dữ liệu đã cấp phát:** tạo cấu trúc và phần tử trước vùng đo, sau đó đo tìm kiếm hoặc duyệt. Mục tiêu là hạn chế GC phát sinh do khởi tạo dữ liệu trong lúc đo.
+**Experiment on preallocated data:** build the structure and elements before the timed region, then measure lookups or traversals. The goal is to limit GC triggered by data setup during measurement.
 
-**Thí nghiệm workload thực tế có cấp phát:** chạy chuỗi thêm, xóa, cập nhật và truy vấn trong thời gian đủ dài để GC xuất hiện theo điều kiện vận hành. Mục tiêu là đo cả chi phí cấp phát, thu gom và độ trễ mà người dùng có thể gặp.
+**Realistic allocation workload experiment:** run sequences of inserts, deletes, updates, and queries long enough for GC to occur under operating conditions. The goal is to measure allocation, collection, and the latencies users may encounter.
 
-Hai kết quả trả lời hai câu hỏi khác nhau. Không nên tắt GC trong phép đo rồi dùng kết quả đó làm đại diện cho ứng dụng vốn luôn chạy GC.
+The two results answer different questions. Do not disable GC during measurement and treat that result as representative of an application that always runs with GC.
 
-### Không ép GC trước từng lần đo một cách tùy tiện
+### Do Not Arbitrarily Force GC Before Every Sample
 
-Gọi thủ công hàm yêu cầu GC trước mỗi mẫu có thể tạo một trạng thái heap không giống khi vận hành. Nó cũng thêm thời gian dừng và có thể làm nóng hoặc làm nguội cache theo cách riêng. Một số runtime còn không bảo đảm yêu cầu đó sẽ thực hiện một chu kỳ thu gom đầy đủ ngay lập tức.
+Manually calling a GC trigger before each sample can produce an unrealistic heap state. It also adds pause time and can warm or cool caches in unnatural ways. Some runtimes do not even guarantee that the request triggers an immediate full collection.
 
-Nếu cần đo trạng thái heap sạch, hãy mô tả rõ cách chuẩn bị và đo riêng chi phí chuẩn bị. Với workload dài hạn, nên để GC hoạt động tự nhiên và ghi nhận số lần thu gom, thời gian pause và lượng dữ liệu được thu gom.
+If a clean heap state is needed, describe preparation clearly and measure preparation cost separately. For long-running workloads, let GC run naturally and record collection counts, pause times, and reclaimed volume.
 
-### Những số liệu GC nên ghi nhận
+### GC Metrics to Record
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Allocation rate | Tốc độ cấp phát, ví dụ byte/giây |
-| Allocated bytes/op | Số byte cấp phát trung bình trên một thao tác |
-| GC count | Số chu kỳ thu gom theo từng thế hệ hoặc loại |
-| GC pause time | Thời gian ứng dụng bị dừng hoặc bị ảnh hưởng bởi GC |
-| Heap occupancy | Lượng heap đang được sử dụng |
-| Promotion rate | Tốc độ đối tượng sống lâu được chuyển sang vùng/thế hệ lâu dài |
-| Tail latency | Độ trễ p95/p99 để thấy các đợt dừng hiếm nhưng dài |
+| Allocation rate | Rate of allocation, e.g., bytes/second |
+| Allocated bytes/op | Average bytes allocated per operation |
+| GC count | Number of collection cycles by generation or type |
+| GC pause time | Time application threads are paused or affected by GC |
+| Heap occupancy | Amount of heap currently in use |
+| Promotion rate | Rate at which long-lived objects move to older generations/regions |
+| Tail latency | p95/p99 latency revealing rare but long pauses |
 
-Tên và khả năng đo các chỉ số phụ thuộc runtime. Hãy ghi rõ công cụ và định nghĩa chỉ số khi báo cáo.
+Exact metric names and availability depend on the runtime. Document the tools and metric definitions when reporting.
 
-## 4. Tách ảnh hưởng của bộ nhớ đệm
+## 4. Isolating Caching Effects
 
-Từ “cache” có thể chỉ nhiều tầng khác nhau. Không nên gộp chúng thành một khái niệm duy nhất.
+The word "cache" can refer to several distinct layers. Do not conflate them into a single concept.
 
-### Cache CPU và TLB
+### CPU Caches and TLB
 
-CPU có nhiều tầng cache, thường gồm L1, L2 và L3/LLC. Cache giữ các dòng dữ liệu gần CPU để giảm thời gian truy cập RAM. TLB lưu ánh xạ địa chỉ ảo sang địa chỉ vật lý; TLB miss có thể phát sinh thêm chi phí tra cứu bảng trang.
+CPUs have multiple cache levels, typically L1, L2, and L3/LLC. Caches keep data lines close to the CPU to reduce RAM access latency. The TLB caches virtual-to-physical address translations; TLB misses can incur page-table walk overhead.
 
-Mảng lưu phần tử liên tiếp nên khi truy cập một phần tử, các phần tử lân cận có thể được nạp cùng cache line. Danh sách liên kết thường phải đi theo con trỏ từ nút này sang nút khác; nếu các nút nằm rải rác, CPU khó dự đoán địa chỉ tiếp theo và có thể gặp nhiều cache miss.
+Arrays store elements contiguously, so accessing one element can bring neighboring elements into the same cache line. Linked lists usually chase pointers from node to node; if nodes are scattered, the CPU struggles to predict the next address and may suffer frequent cache misses.
 
-Đây là lý do hai cấu trúc có cùng độ phức tạp `O(n)` khi duyệt nhưng thời gian thực tế có thể rất khác nhau.
+This explains why two structures with the same `O(n)` traversal complexity can have vastly different actual runtimes.
 
-### Cache nóng và cache lạnh
+### Warm Cache vs. Cold Cache
 
-- **Cache nóng (warm cache):** dữ liệu hoặc phần lớn dữ liệu cần dùng đã có trong cache phù hợp.
-- **Cache lạnh (cold cache):** dữ liệu cần dùng chưa có trong cache đó và phải được lấy từ tầng bộ nhớ thấp hơn.
+- **Warm cache:** needed data, or most of it, already resides in the relevant cache.
+- **Cold cache:** needed data is not yet in that cache and must be fetched from a lower memory tier.
 
-Để đo warm-cache, có thể chạy một hoặc nhiều lượt quét dữ liệu trước khi bắt đầu phép đo. Cần xác định cache nào đang được làm nóng: CPU cache, page cache của hệ điều hành hay cache ứng dụng.
+To measure warm-cache performance, run one or more scans over the data before starting measurement. Specify which cache is being warmed: CPU cache, OS page cache, or application cache.
 
-Để đo cold-cache, phải kiểm soát tầng cache cụ thể. Khởi động lại tiến trình không đồng nghĩa đã xóa page cache của hệ điều hành hoặc làm sạch mọi cache phần cứng. Xóa cache hệ điều hành có thể cần quyền quản trị và ảnh hưởng các tiến trình khác; không nên dùng thao tác đó mà không ghi rõ điều kiện thí nghiệm.
+Measuring cold-cache performance requires controlling the specific cache layer. Restarting a process does not necessarily flush the OS page cache or clean all hardware caches. Flushing OS caches may require admin privileges and affect other processes; do not use such operations without explicitly documenting experimental conditions.
 
-Một cách thực tế hơn để khảo sát cache CPU là thay đổi working set:
+A more practical way to study CPU caching is varying the working set:
 
-- Working set nhỏ hơn cache mục tiêu: dữ liệu có thể vừa trong cache sau warm-up.
-- Working set lớn hơn LLC: dữ liệu khó nằm trọn trong cache CPU cuối.
-- Truy cập tuần tự: khai thác locality không gian và prefetch phần cứng.
-- Truy cập ngẫu nhiên: giảm khả năng dự đoán địa chỉ tiếp theo và tăng áp lực cache/TLB.
+- Working set smaller than target cache: data can fit in cache after warm-up.
+- Working set larger than LLC: data cannot fit entirely in the last-level CPU cache.
+- Sequential access: exploits spatial locality and hardware prefetching.
+- Random access: reduces address predictability and increases cache/TLB pressure.
 
-Kích thước working set phải tính cả metadata và cấu trúc phụ, không chỉ payload.
+Working-set size must count metadata and auxiliary structures, not just payload.
 
-### Cache ứng dụng và page cache của hệ điều hành
+### Application Cache vs. OS Page Cache
 
-Cache ứng dụng có thể lưu kết quả truy vấn, bản ghi đã đọc hoặc đối tượng đã giải mã. Page cache của hệ điều hành lưu các trang file trong RAM để giảm lần đọc thiết bị lưu trữ. Chúng khác với cache CPU.
+An application cache may store query results, parsed records, or decoded objects. The OS page cache stores file pages in RAM to reduce storage device reads. These are distinct from CPU caches.
 
-Nếu benchmark đọc file, lần đọc đầu có thể cần I/O thiết bị còn lần sau có thể lấy dữ liệu từ page cache. Nếu benchmark gọi API có cache ứng dụng, lần đầu có thể truy vấn nguồn dữ liệu còn lần sau trả về kết quả cache. Cần ghi rõ đang đo đường đi nào.
+If a benchmark reads files, the first read may hit storage I/O while subsequent reads may hit the page cache. If a benchmark calls an API with an application cache, the first call queries the data source while subsequent calls return cached results. State clearly which path is being measured.
 
-Không nên gọi kết quả “đọc đĩa lạnh” nếu thực tế chỉ tạo tiến trình mới nhưng file vẫn nằm trong page cache.
+Do not label a result "cold disk read" if you merely restarted the process while the file remained in the OS page cache.
 
-## 5. Thiết kế thí nghiệm để tách từng yếu tố
+## 5. Designing Experiments to Isolate Each Factor
 
-### Xây dựng ma trận thử nghiệm
+### Building an Experiment Matrix
 
-Thay vì trộn mọi yếu tố trong một lần đo, hãy tạo các kịch bản có mục tiêu rõ:
+Instead of mixing all factors in a single run, design scenarios with clear targets:
 
-| Kịch bản | Khởi động | Cấp phát trong vùng đo | GC | Trạng thái cache | Câu hỏi |
+| Scenario | Startup | Allocation in Timed Region | GC | Cache State | Question |
 |---|---|---|---|---|---|
-| A. Cold start | Tiến trình mới | Theo đường khởi động thật | Tự nhiên | Ghi rõ trạng thái | Mất bao lâu để sẵn sàng? |
-| B. First operation | Tiến trình mới | Theo thao tác đầu | Tự nhiên | Lần truy cập đầu | Độ trễ lần đầu là bao nhiêu? |
-| C. Steady-state | Đã khởi động và warm-up | Không tạo dữ liệu kiểm thử mới | Hạn chế phát sinh từ setup | Warm | Chi phí thao tác ổn định là bao nhiêu? |
-| D. Allocation-heavy | Đã khởi động | Có cấp phát như workload | Tự nhiên | Ghi nhận nóng/lạnh | Cấp phát và GC ảnh hưởng ra sao? |
-| E. Preallocated | Đã khởi động | Dữ liệu được tạo trước | Theo dõi GC | Warm | Chi phí thao tác khi không cấp phát là bao nhiêu? |
-| F. Large/random working set | Đã khởi động | Theo thiết kế workload | Tự nhiên hoặc được ghi nhận | Vượt cache mục tiêu, truy cập ngẫu nhiên | Locality ảnh hưởng ra sao? |
+| A. Cold start | Fresh process | Follows real startup path | Natural | Documented | How long until ready? |
+| B. First operation | Fresh process | Follows first operation | Natural | First access | What is the first-operation latency? |
+| C. Steady-state | Started and warmed up | No test-data creation | Minimized from setup | Warm | What is steady-state operation cost? |
+| D. Allocation-heavy | Started | Allocates per workload | Natural | Recorded warm/cold | How do allocation and GC affect it? |
+| E. Preallocated | Started | Data created beforehand | Monitored | Warm | What is operation cost without allocation? |
+| F. Large/random working set | Started | Per workload design | Natural or recorded | Exceeds target cache, random access | How does locality affect it? |
 
-Ma trận không bắt buộc phải chạy đủ mọi tổ hợp. Chọn các kịch bản trực tiếp trả lời câu hỏi thiết kế, và giữ các yếu tố còn lại giống nhau khi so sánh hai cấu trúc.
+The matrix does not require running every combination. Pick scenarios that directly answer your design questions while holding other factors constant when comparing two structures.
 
-### Quy trình cho một microbenchmark
+### Microbenchmark Flow
 
-Một benchmark thao tác đơn giản có thể tổ chức như sau:
+A simple operation benchmark can be structured as follows:
 
 ~~~
 prepare:
@@ -261,128 +261,128 @@ report:
     gc_after - gc_before
 ~~~
 
-Các bước tạo dữ liệu, xây dựng cấu trúc và tạo truy vấn nằm ngoài vùng đo nếu mục tiêu là chi phí thao tác trên cấu trúc đã có. Nếu mục tiêu là đo xây dựng cấu trúc, hãy chuyển riêng bước xây dựng vào vùng đo và không trộn với thời gian truy vấn.
+Data generation, structure construction, and query generation sit outside the measured region when the goal is operation cost on an existing structure. If the goal is measuring structure construction, move only construction into the measured region and do not mix it with query time.
 
-Đồng hồ dùng để đo thời lượng nên là đồng hồ đơn điệu (monotonic clock), không bị nhảy khi đồng hồ hệ thống được chỉnh. Với thao tác rất ngắn, đo một thao tác riêng lẻ có thể bị nhiễu bởi overhead của timer; hãy đo một lô đủ lớn rồi chia cho số thao tác, đồng thời giữ kích thước lô giống nhau giữa các phương án.
+The clock used for timing should be a monotonic clock, unaffected by system wall-clock adjustments. For very short operations, timing a single call can be noisy due to timer overhead; measure a large enough batch and divide by operation count, keeping batch size identical across options.
 
-### Dùng cùng dữ liệu và cùng thao tác
+### Using Identical Data and Operations
 
-Khi so sánh mảng và danh sách liên kết:
+When comparing an array and a linked list:
 
-- Dùng cùng tập giá trị và cùng thứ tự logic.
-- Thực hiện cùng số lần tìm kiếm hoặc duyệt.
-- Dùng cùng phân bố truy vấn, chẳng hạn cùng các chỉ số hoặc khóa.
-- Tách riêng thời gian xây dựng khỏi thời gian truy vấn nếu đang so sánh truy vấn.
-- Nếu đo xây dựng, dùng cùng nguồn dữ liệu và tính cả cấp phát cho cả hai.
-- Không để một phương án dùng cache kết quả hoặc chỉ mục phụ mà phương án kia không có.
+- Use the same set of values and the same logical order.
+- Execute the same number of lookups or traversals.
+- Use the same query distribution, such as the same indices or keys.
+- Separate build time from query time when comparing queries.
+- When measuring build time, use the same data source and include allocation for both.
+- Do not allow one option to use a result cache or secondary index that the other lacks.
 
-Nếu muốn khảo sát truy cập tuần tự và ngẫu nhiên, tạo hai workload riêng. Đừng thay đổi mẫu truy cập giữa các cấu trúc vì khi đó kết quả không còn là so sánh cùng điều kiện.
+To study sequential versus random access, create two separate workloads. Do not change the access pattern between compared structures, as the comparison would no longer share equal conditions.
 
-## 6. Lặp lại, thống kê và kiểm soát nhiễu
+## 6. Repetition, Statistics, and Noise Control
 
-Một lần đo không đủ để kết luận. Hiệu năng có thể thay đổi do scheduler, tác vụ nền, tần số CPU, nhiệt độ, trạng thái cache, GC và các tiến trình khác.
+A single measurement is not enough to draw conclusions. Performance fluctuates due to scheduling, background tasks, CPU frequency scaling, temperature, cache state, GC, and other processes.
 
-### Cách lấy mẫu
+### Sampling Practices
 
-- Chạy nhiều lần độc lập; với chương trình có JIT, cân nhắc nhiều tiến trình mới để tránh chỉ đo một trạng thái runtime.
-- Xen kẽ hoặc xáo trộn thứ tự các phương án để tránh một cấu trúc luôn được đo khi máy đang mát hoặc cache vừa được làm nóng.
-- Giữ cùng số thao tác, dữ liệu và điều kiện giữa các mẫu.
-- Ghi lại từng mẫu thay vì chỉ lưu trung bình.
-- Dùng median để giảm ảnh hưởng của một số mẫu ngoại lệ; dùng p95/p99 khi độ trễ đuôi quan trọng.
-- Báo cáo độ phân tán, chẳng hạn IQR hoặc khoảng tin cậy, cùng với số mẫu.
+- Run multiple independent trials; for JIT programs, consider multiple fresh processes to avoid measuring a single runtime state.
+- Interleave or shuffle the order of alternatives so one structure is not always measured on a cool machine or freshly warmed cache.
+- Keep operation counts, data, and conditions identical across samples.
+- Record individual samples rather than storing only the mean.
+- Use the median to reduce sensitivity to outliers; use p95/p99 when tail latency matters.
+- Report dispersion, such as IQR or confidence intervals, alongside sample count.
 
-Trung bình có thể hữu ích cho tổng thông lượng nhưng dễ bị kéo lệch bởi một lần pause GC dài. Median cho biết mẫu điển hình; p99 cho thấy những lần chậm hiếm nhưng có thể ảnh hưởng trải nghiệm.
+The mean can be useful for total throughput but is easily skewed by a single long GC pause. The median reflects typical behavior; p99 reveals rare slowdowns that can hurt user experience.
 
-### Kiểm soát môi trường
+### Controlling the Environment
 
-Ghi lại ít nhất:
+Record at minimum:
 
-- CPU, số lõi, RAM và thiết bị lưu trữ.
-- Hệ điều hành, runtime, phiên bản compiler và các cờ tối ưu.
-- Kích thước heap, chính sách GC và cấu hình allocator nếu có.
-- Kích thước dữ liệu, phân bố khóa, tỷ lệ đọc/ghi và mẫu truy cập.
-- Số luồng, thời gian warm-up và số lần lặp.
-- Trạng thái cache được chủ động tạo ra hoặc cách xác định trạng thái đó.
+- CPU, core count, RAM, and storage device.
+- OS, runtime, compiler version, and optimization flags.
+- Heap size, GC policy, and allocator settings if applicable.
+- Data size, key distribution, read/write ratio, and access pattern.
+- Thread count, warm-up duration, and repetition count.
+- Cache state intentionally established or how that state was determined.
 
-Tránh chạy benchmark đồng thời với build lớn, quét virus, đồng bộ file hoặc các tác vụ tải CPU/đĩa không liên quan. Nếu môi trường CI dùng chung không kiểm soát được, hãy ghi nhận đó là nguồn nhiễu và tránh diễn giải các chênh lệch nhỏ như kết luận chắc chắn.
+Avoid running benchmarks alongside large builds, antivirus scans, file syncing, or unrelated CPU/disk loads. If a shared CI environment cannot be fully controlled, document it as a noise source and avoid treating small differences as definitive conclusions.
 
-### Không trừ chi phí một cách máy móc
+### Do Not Subtract Overhead Mechanically
 
-Có thể đo thời gian của vòng lặp rỗng để ước lượng overhead harness, nhưng không nên luôn lấy thời gian benchmark trừ thời gian vòng lặp rỗng rồi coi phần còn lại là “thời gian thật”. Trình biên dịch có thể tối ưu hai đoạn mã khác nhau; timer, nhánh, tiêu thụ kết quả và cache cũng tương tác.
+You can measure an empty loop to estimate harness overhead, but you should not always subtract empty-loop time from benchmark time and treat the remainder as "true time." Compilers can optimize two code snippets differently; timers, branches, result consumption, and caches also interact.
 
-Hãy giữ overhead nhỏ bằng cách đo lô đủ lớn, dùng cùng harness cho mọi phương án và báo cáo cách đo. Nếu cần hiệu chỉnh, hãy trình bày cả số đo gốc lẫn phương pháp hiệu chỉnh.
+Keep overhead small by measuring sufficiently large batches, using the same harness for all alternatives, and documenting the methodology. If applying adjustments, present both raw measurements and the adjustment method.
 
-## 7. Đọc kết quả và tránh kết luận sai
+## 7. Reading Results and Avoiding Misinterpretation
 
-Giả sử một phép thử duyệt `N` phần tử có kết quả:
+Suppose an experiment traversing `N` elements yields:
 
-| Cấu trúc | Warm-cache | Working set lớn hơn LLC |
+| Structure | Warm Cache | Working Set Larger Than LLC |
 |---|---:|---:|
-| Mảng | 8 ms | 31 ms |
-| Danh sách liên kết | 19 ms | 86 ms |
+| Array | 8 ms | 31 ms |
+| Linked list | 19 ms | 86 ms |
 
-Các số trên chỉ là ví dụ minh họa. Kết quả có thể gợi ý mảng hưởng lợi từ truy cập liên tiếp và locality tốt hơn. Tuy nhiên, cần xác minh hai phương án dùng cùng số phần tử, cùng thứ tự duyệt, cùng cách chuẩn bị dữ liệu và cùng cách tính cấp phát.
+The numbers above are illustrative examples only. The results suggest the array benefits from contiguous access and better locality. However, verify that both options used the same element count, traversal order, data preparation, and allocation accounting.
 
-Nếu danh sách liên kết được cấp phát từng nút còn mảng được cấp phát một lần, chênh lệch có thể gồm cả allocator và bố trí bộ nhớ. Đó có thể là chi phí thật của cách triển khai, nhưng không nên quy toàn bộ chênh lệch cho số phép toán của thuật toán.
+If the linked list was allocated node by node while the array was allocated once, the difference may reflect both the allocator and memory layout. That can be a genuine implementation cost, but the entire gap should not be attributed solely to algorithmic operation count.
 
-### Dùng bộ đếm phần cứng khi cần
+### Use Hardware Counters When Needed
 
-Profiler hoặc bộ đếm hiệu năng phần cứng có thể giúp quan sát:
+Profilers or hardware performance counters can help observe:
 
-- Cache references và cache misses.
-- Số chu kỳ CPU và số instruction.
+- Cache references and cache misses.
+- CPU cycles and instruction counts.
 - Branch misses.
 - TLB misses.
 - Page faults.
 - Memory bandwidth.
 
-Các bộ đếm này giúp kiểm tra giả thuyết, ví dụ danh sách liên kết chậm do nhiều cache miss. Nhưng số liệu phụ thuộc CPU, hệ điều hành, công cụ và cách sự kiện được định nghĩa. Hãy dùng chúng cùng với thời gian đo, không xem một bộ đếm đơn lẻ là bằng chứng đầy đủ.
+These counters help test hypotheses, such as whether a linked list is slow due to cache misses. However, readings depend on CPU, OS, tooling, and event definitions. Use them alongside wall-clock measurements rather than treating a single counter as complete proof.
 
-### Phân biệt tương quan và nguyên nhân
+### Distinguish Correlation from Causation
 
-Nếu benchmark có GC pause đồng thời với một mẫu chậm, điều đó chưa chứng minh GC là nguyên nhân duy nhất. Có thể heap lớn hơn làm tăng cache miss, hoặc workload trong mẫu đó tạo nhiều đối tượng hơn. Hãy thiết kế một thí nghiệm đối chứng: giữ workload giống nhau, thay đổi chính sách cấp phát hoặc quan sát các bộ đếm GC qua nhiều lần chạy.
+If a benchmark shows a GC pause alongside a slow sample, that alone does not prove GC was the sole cause. A larger heap might increase cache misses, or the workload in that sample might create more objects. Design a control experiment: keep the workload fixed, vary allocation policy, or observe GC counters across multiple runs.
 
-Tương tự, working set lớn hơn LLC thường làm tăng truy cập RAM, nhưng không phải mọi chênh lệch đều do cache. Băng thông bộ nhớ, TLB, prefetch và bố trí dữ liệu cũng có thể góp phần.
+Similarly, a working set larger than LLC typically increases RAM traffic, but not every gap comes from cache alone. Memory bandwidth, TLB, prefetching, and data layout can also contribute.
 
-## 8. Những sai lầm thường gặp
+## 8. Common Mistakes
 
-**Đo từ lúc khởi chạy rồi kết luận về thuật toán.** Thời gian nạp runtime hoặc JIT có thể lấn át thao tác. Hãy báo cáo startup riêng với steady-state.
+**Timing from launch and drawing algorithmic conclusions.** Runtime loading or JIT can dominate the operation. Report startup separately from steady-state.
 
-**Warm-up một benchmark cần đo cold start.** Warm-up loại bỏ chính chi phí cần quan sát. Hãy chọn quy trình theo mục tiêu đo.
+**Warming up a benchmark meant to measure cold start.** Warm-up removes the very cost you wanted to observe. Match the procedure to the measurement goal.
 
-**Tạo dữ liệu trong một phương án nhưng tái sử dụng dữ liệu ở phương án kia.** Đây là so sánh không công bằng. Tách setup hoặc tính setup cho cả hai.
+**Building data in one option while reusing it in another.** That is an unfair comparison. Isolate setup or include setup for both.
 
-**Tắt GC rồi suy ra hiệu năng ứng dụng thật.** Kết quả chỉ mô tả một môi trường đã thay đổi. Hãy có phép đo workload với GC tự nhiên nếu ứng dụng dùng GC.
+**Disabling GC and inferring real application performance.** Results only describe an altered environment. Include a workload measurement with natural GC if the application uses GC.
 
-**Ép GC trước mọi mẫu.** Điều này có thể tạo trạng thái heap và cache không đại diện, đồng thời thêm overhead.
+**Forcing GC before every sample.** This can produce an unrepresentative heap and cache state while adding overhead.
 
-**Khởi động lại tiến trình rồi gọi đó là cold cache.** Page cache của hệ điều hành và cache phần cứng không nhất thiết bị xóa khi tiến trình kết thúc.
+**Restarting a process and calling it a cold cache.** The OS page cache and hardware caches are not necessarily cleared when a process exits.
 
-**Chỉ đo một lần hoặc chỉ báo cáo trung bình.** Một lần pause hoặc tác vụ nền có thể làm sai kết luận. Hãy lặp lại và báo cáo phân bố.
+**Measuring once or reporting only the mean.** A single pause or background task can skew conclusions. Repeat runs and report distributions.
 
-**Không tiêu thụ kết quả.** Trình biên dịch có thể loại bỏ công việc không tạo ra hiệu ứng quan sát được.
+**Not consuming results.** The compiler can eliminate work that produces no observable effect.
 
-**Dùng dữ liệu quá nhỏ.** Dữ liệu có thể vừa trong cache và không đại diện cho quy mô sản xuất. Hãy thử nhiều kích thước working set.
+**Using data that is too small.** Data can fit in cache and fail to represent production scale. Test multiple working-set sizes.
 
-**Đưa profiler quá nặng vào phép đo.** Công cụ có thể làm thay đổi chính hành vi đang quan sát. Hãy tách profiling chẩn đoán khỏi phép đo thời gian cuối cùng.
+**Putting heavy profilers inside timing runs.** Instrumentation can alter the very behavior under observation. Separate diagnostic profiling from final timing measurements.
 
-## Quy trình thực hành
+## Practical Workflow
 
-Khi đánh giá một cấu trúc dữ liệu, hãy thực hiện theo thứ tự:
+When evaluating a data structure, proceed in order:
 
-1. **Nêu câu hỏi đo:** cần biết cold start, first operation, steady-state, chi phí cấp phát hay hiệu quả cache?
-2. **Định nghĩa mốc thời gian:** bắt đầu và kết thúc ở đâu; dùng đồng hồ đơn điệu nào?
-3. **Chuẩn hóa dữ liệu:** cùng số phần tử, cùng phân bố và cùng thao tác.
-4. **Tách setup:** đặt khởi tạo và xây dựng cấu trúc ngoài vùng đo khi không phải đối tượng nghiên cứu.
-5. **Thiết kế biến thể cấp phát:** một kịch bản preallocated và một kịch bản có cấp phát theo workload.
-6. **Ghi nhận GC:** giữ cấu hình runtime nhất quán và thu thập pause, allocation rate cùng heap usage.
-7. **Thiết kế working set:** thử dữ liệu vừa cache và dữ liệu lớn hơn cache mục tiêu; tách truy cập tuần tự và ngẫu nhiên.
-8. **Warm-up đúng mục tiêu:** chỉ warm-up khi cần steady-state, không warm-up phép đo cold start.
-9. **Lặp lại và xáo trộn:** lấy nhiều mẫu trong điều kiện tương đương.
-10. **Báo cáo đủ bối cảnh:** thời gian, phân vị, độ phân tán, byte cấp phát, GC, cache và môi trường.
+1. **State the measurement question:** do you need cold start, first operation, steady-state, allocation cost, or cache efficiency?
+2. **Define timing boundaries:** where does timing start and end; which monotonic clock is used?
+3. **Standardize data:** same element count, same distribution, and same operations.
+4. **Isolate setup:** place initialization and structure building outside the timed region when they are not the subject of study.
+5. **Design allocation variants:** one preallocated scenario and one scenario allocating per workload.
+6. **Record GC:** keep runtime configuration consistent and capture pauses, allocation rate, and heap usage.
+7. **Design working sets:** test data fitting in cache and data exceeding the target cache; separate sequential and random access.
+8. **Warm up appropriately:** warm up only for steady-state; do not warm up cold-start measurements.
+9. **Repeat and shuffle:** collect multiple samples under equivalent conditions.
+10. **Report full context:** timings, percentiles, dispersion, allocated bytes, GC, cache, and environment.
 
-## Kết luận
+## Conclusion
 
-Thời gian benchmark không chỉ phản ánh thuật toán. Khởi động có thể chi phối lần chạy đầu; cấp phát làm tăng chi phí bộ nhớ và áp lực GC; GC ảnh hưởng thông lượng lẫn độ trễ đuôi; cache và locality quyết định dữ liệu được lấy từ tầng bộ nhớ nào.
+Benchmark time reflects more than just the algorithm. Startup can dominate the first run; allocation increases memory cost and GC pressure; GC affects both throughput and tail latency; caching and locality determine which memory tier serves the data.
 
-Muốn so sánh cấu trúc dữ liệu công bằng, hãy xác định rõ mục tiêu, giữ workload tương đương và tách từng nguồn chi phí bằng các kịch bản có kiểm soát. Báo cáo cả thời gian thao tác, chi phí bộ nhớ và điều kiện cache sẽ giúp giải thích vì sao một cấu trúc nhanh hơn, đồng thời cho biết kết luận có áp dụng được vào workload thực tế hay không.
+To compare data structures fairly, define goals clearly, keep workloads equivalent, and isolate each cost source via controlled scenarios. Reporting operation time alongside memory cost and cache conditions explains why a structure is faster and indicates whether the conclusion carries over to real workloads.

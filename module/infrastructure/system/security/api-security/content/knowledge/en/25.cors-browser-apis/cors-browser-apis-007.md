@@ -1,153 +1,153 @@
-# Kiểm thử behavior ở browser thật
+# Testing Behavior in Real Browsers
 
-## 1. Vì sao phải kiểm thử CORS trong browser thật?
+## 1. Why must CORS be tested in real browsers?
 
-Cross-Origin Resource Sharing (CORS) là cơ chế do browser thực thi để kiểm soát JavaScript ở một origin có được đọc response từ origin khác hay không. Cấu hình CORS ở backend có thể trông đúng trong unit test hoặc khi gọi bằng curl, nhưng hành vi thực tế còn phụ thuộc vào same-origin policy, preflight, credential mode, cookie policy, cache, redirect và browser engine.
+Cross-Origin Resource Sharing (CORS) is a browser-enforced mechanism that controls whether JavaScript at one origin can read a response from another origin. A backend CORS configuration can look right in unit tests or when invoked with `curl`, yet actual behavior still depends on the same-origin policy, preflight, credential mode, cookie policies, caching, redirects, and the browser engine.
 
-Một API trả Access-Control-Allow-Origin đúng chưa chắc ứng dụng browser đọc được response. Ngược lại, browser có thể gửi request đến server nhưng chặn JavaScript đọc response. Hai tình huống này khác nhau về tác động bảo mật và cần được kiểm thử riêng.
+An API returning the right `Access-Control-Allow-Origin` does not guarantee a browser application can read the response. Conversely, a browser may send a request to the server yet block JavaScript from reading the response. These two situations differ in security impact and must be tested separately.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Backend cho phép origin nhưng thiếu header trên response lỗi 401, 403, 429 hoặc 500.
-- Request đơn giản được gửi tới server dù response sau đó bị browser chặn.
-- Request có Authorization hoặc Content-Type: application/json cần preflight nhưng OPTIONS bị authentication middleware từ chối.
-- CORS cho phép credentials nhưng dùng wildcard origin hoặc thiếu Access-Control-Allow-Credentials.
-- Cookie bị browser chặn do SameSite, Secure hoặc third-party cookie policy dù CORS header hợp lệ.
-- Response header có trong HTTP response nhưng JavaScript không được phép đọc vì thiếu Access-Control-Expose-Headers.
-- Preflight cache khiến kết quả test khác nhau giữa browser context mới và context đã gọi API.
-- Redirect hoặc proxy làm origin thực tế khác với origin được kiểm tra.
-- Test dùng curl, Postman hoặc HTTP client nên không hề chạy same-origin policy.
+- The backend allows the origin, yet omits CORS headers on `401`, `403`, `429`, or `500` error responses.
+- A simple request is sent to the server even though the response is later blocked by the browser.
+- A request with `Authorization` or `Content-Type: application/json` requires a preflight, but `OPTIONS` is rejected by authentication middleware.
+- CORS permits credentials yet uses a wildcard origin or omits `Access-Control-Allow-Credentials`.
+- Cookies are blocked by the browser due to `SameSite`, `Secure`, or third-party cookie policies despite valid CORS headers.
+- Response headers appear in the HTTP response, yet JavaScript cannot read them because `Access-Control-Expose-Headers` is missing.
+- Preflight caching causes test results to differ between a fresh browser context and a context that already called the API.
+- Redirects or proxies make the effective origin differ from the checked origin.
+- Tests use `curl`, Postman, or an HTTP client and therefore never execute the same-origin policy.
 
-Trong phạm vi SECURITY_API_SECURITY, CORS cần được kiểm thử ở nơi nó được thực thi: browser. Test phải xác nhận cả request có được gửi hay không, server nhận gì, browser cho JavaScript đọc response hay không và cookie/credential có thực sự được gửi hay không.
+Within the scope of `SECURITY_API_SECURITY`, CORS must be tested where it is enforced: in the browser. Tests must verify both whether a request was sent, what the server received, whether the browser lets JavaScript read the response, and whether cookies/credentials were actually sent.
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Tạo test environment với hai origin thực sự khác nhau.
-2. Kiểm tra same-origin policy, CORS-safelisted request và preflight.
-3. Kiểm tra credentials, cookie, exposed response headers và cache.
-4. Phân biệt CORS failure với authentication, authorization, network và application failure.
-5. Kiểm thử Fetch, XMLHttpRequest, EventSource, WebSocket và browser resource APIs.
-6. Viết browser automation bằng Playwright hoặc công cụ tương đương.
-7. Thiết kế test matrix chạy trên nhiều browser engine và xác minh cấu hình production.
+1. Build a test environment with two genuinely distinct origins.
+2. Test the same-origin policy, CORS-safelisted requests, and preflight.
+3. Test credentials, cookies, exposed response headers, and caching.
+4. Distinguish CORS failures from authentication, authorization, network, and application failures.
+5. Test Fetch, XMLHttpRequest, EventSource, WebSocket, and browser resource APIs.
+6. Write browser automation using Playwright or an equivalent tool.
+7. Design a test matrix running across multiple browser engines and verify production configurations.
 
-## 2. Browser thực thi CORS như thế nào?
+## 2. How do browsers enforce CORS?
 
-Browser áp dụng same-origin policy để giới hạn việc một document hoặc script đọc tài nguyên từ origin khác. Origin được xác định bởi bộ ba:
+Browsers apply the same-origin policy to restrict how a document or script reads resources from another origin. An origin is defined by the tuple:
 
-- Scheme, ví dụ https.
-- Host, ví dụ app.example.test.
-- Port, ví dụ 443.
+- Scheme, for example `https`.
+- Host, for example `app.example.test`.
+- Port, for example `443`.
 
-Ba URL sau có origin khác nhau:
+The following three URLs have different origins:
 
-| URL thứ nhất | URL thứ hai | Lý do khác origin |
+| First URL | Second URL | Reason for different origin |
 |---|---|---|
-| https://app.example.test | http://app.example.test | Khác scheme |
-| https://app.example.test | https://api.example.test | Khác host |
-| https://app.example.test | https://app.example.test:8443 | Khác port |
+| `https://app.example.test` | `http://app.example.test` | Different scheme |
+| `https://app.example.test` | `https://api.example.test` | Different host |
+| `https://app.example.test` | `https://app.example.test:8443` | Different port |
 
-Path không tham gia vào origin. https://app.example.test/home và https://app.example.test/profile vẫn cùng origin.
+The path does not participate in the origin. `https://app.example.test/home` and `https://app.example.test/profile` remain same-origin.
 
-CORS là cơ chế cho phép server nới lỏng một phần giới hạn đọc dữ liệu cross-origin. Server phản hồi bằng các HTTP response header; browser đọc các header đó và quyết định có trao response cho JavaScript hay không.
+CORS is a mechanism letting the server selectively relax cross-origin data-reading restrictions. The server responds with HTTP response headers; the browser reads those headers and decides whether to hand the response to JavaScript.
 
-### 2.1. CORS không phải là firewall cho request
+### 2.1. CORS is not a request firewall
 
-Với một số request đơn giản, browser gửi request cross-origin trước rồi mới kiểm tra response. Nếu response không có CORS header hợp lệ, JavaScript không đọc được response, nhưng request có thể đã tới server và gây side effect.
+For certain simple requests, the browser sends the cross-origin request first and inspects the response afterward. If the response lacks valid CORS headers, JavaScript cannot read the response, yet the request may already have reached the server and caused side effects.
 
-Ví dụ một form POST với content type được safelist có thể được gửi mà không cần preflight. Nếu server thực hiện chuyển tiền chỉ dựa vào việc browser có đọc được response hay không, thiết kế đó không an toàn.
+For example, a form POST with a safelisted content type can be sent without a preflight. If the server executes a fund transfer relying merely on whether the browser can read the response, that design is insecure.
 
-Vì vậy:
+Therefore:
 
-- CORS kiểm soát khả năng JavaScript đọc response.
-- Authentication xác minh caller hoặc credential.
-- Authorization quyết định caller có quyền thực hiện hành động.
-- CSRF protection bảo vệ endpoint dùng ambient credentials như cookie khỏi request được kích hoạt từ site khác.
-- Rate limit và validation bảo vệ tài nguyên và dữ liệu.
+- CORS controls JavaScript's ability to read responses.
+- Authentication verifies the caller or credentials.
+- Authorization decides whether the caller has permission to execute an action.
+- CSRF protection protects endpoints using ambient credentials such as cookies from requests triggered by other sites.
+- Rate limiting and validation protect resources and data.
 
-Không dùng CORS thay cho authorization hoặc CSRF defense.
+Do not use CORS in place of authorization or CSRF defense.
 
-### 2.2. Phân biệt origin và site
+### 2.2. Distinguishing origin and site
 
-Origin và site không giống nhau. app.example.test và api.example.test khác origin nhưng thường cùng site theo cách browser tính schemeful site. Điều này ảnh hưởng cookie SameSite.
+Origin and site are not the same. `app.example.test` and `api.example.test` are different origins, yet usually the same site under how browsers compute schemeful sites. This affects `SameSite` cookies.
 
-Khi kiểm thử, cần tạo riêng tình huống:
+When testing, create separate scenarios for:
 
-- Cross-origin nhưng same-site: hai subdomain khác nhau.
-- Cross-site: hai registrable domain khác nhau.
-- Same-origin: cùng scheme, host và port.
+- Cross-origin but same-site: two different subdomains.
+- Cross-site: two different registrable domains.
+- Same-origin: same scheme, host, and port.
 
-Nếu chỉ test hai subdomain, bạn có thể kiểm tra CORS nhưng chưa kiểm tra đầy đủ hành vi cookie cross-site.
+Testing only two subdomains checks CORS without fully testing cross-site cookie behavior.
 
-## 3. Chuẩn bị môi trường test có hai origin
+## 3. Preparing a two-origin test environment
 
-Browser test phải chạy từ một trang được tải ở origin A và gọi API ở origin B. Không chỉ tạo hai URL giả trong test code; hai server phải thực sự lắng nghe và browser phải phân biệt chúng.
+Browser tests must run from a page loaded at origin A calling an API at origin B. Do not simply construct two fake URLs in test code; two servers must actually listen and the browser must distinguish them.
 
-Ví dụ:
+Example:
 
-| Vai trò | Origin |
+| Role | Origin |
 |---|---|
-| Web application | https://app.example.test |
-| API | https://api.other.test |
-| Untrusted web origin | https://attacker.other.test |
-| Same-site API variant | https://api.example.test |
+| Web application | `https://app.example.test` |
+| API | `https://api.other.test` |
+| Untrusted web origin | `https://attacker.other.test` |
+| Same-site API variant | `https://api.example.test` |
 
-Có thể ánh xạ các hostname test vào loopback trong môi trường local và dùng certificate phù hợp. Với test cookie Secure, SameSite=None và HTTPS behavior, nên dùng HTTPS local thay vì phụ thuộc vào ngoại lệ của localhost.
+Test hostnames can be mapped to loopback in a local environment with appropriate certificates. To test `Secure` cookies, `SameSite=None`, and HTTPS behavior, use local HTTPS instead of relying on `localhost` exemptions.
 
-### 3.1. Không dùng file:// để kiểm thử CORS
+### 3.1. Do not use file:// to test CORS
 
-Trang mở từ file:// có thể có origin opaque hoặc được browser biểu diễn thành null. Điều này không đại diện cho web application production thông thường và có thể tạo kết quả khó hiểu.
+Pages opened from `file://` may have an opaque origin or be serialized by browsers as `null`. This does not represent normal production web applications and can produce confusing results.
 
-Dùng web server thực để phục vụ trang test. Không cấu hình allowlist production cho origin null chỉ để test file local.
+Use a real web server to serve test pages. Never configure a production allowlist for the `null` origin just to test local files.
 
-### 3.2. Tách API test fixture khỏi API nghiệp vụ
+### 3.2. Separate API test fixtures from business APIs
 
-API fixture nên cung cấp các endpoint có hành vi xác định:
+An API fixture should provide endpoints with deterministic behavior:
 
-- Endpoint trả JSON và CORS allow.
-- Endpoint không có CORS header.
-- Endpoint chỉ cho phép một origin cụ thể.
-- Endpoint yêu cầu preflight.
-- Endpoint cho phép credentials.
-- Endpoint trả response header cần expose.
-- Endpoint trả 401, 403, 429 và 500.
-- Endpoint redirect sang cùng origin hoặc origin khác.
-- Endpoint ghi lại request method/header để test xác nhận server đã nhận request nào.
+- An endpoint returning JSON with CORS allow.
+- An endpoint with no CORS headers.
+- An endpoint allowing only one specific origin.
+- An endpoint requiring preflight.
+- An endpoint allowing credentials.
+- An endpoint returning response headers to be exposed.
+- Endpoints returning `401`, `403`, `429`, and `500`.
+- An endpoint redirecting to the same origin or another origin.
+- An endpoint recording request methods/headers so tests can verify which requests the server received.
 
-Không dùng dữ liệu production hoặc credential thật trong fixture. Ghi log test nên có request ID và metadata cần thiết, không lưu raw secret.
+Do not use production data or real credentials in fixtures. Test logs should contain request IDs and needed metadata without storing raw secrets.
 
-### 3.3. Đảm bảo request thực sự đi qua browser
+### 3.3. Ensure requests actually pass through the browser
 
-Dùng Playwright page.evaluate, thao tác trên UI hoặc Selenium/WebDriver để tạo request từ trang đã load. Không thay bằng:
+Use Playwright `page.evaluate`, UI interactions, or Selenium/WebDriver to issue requests from a loaded page. Do not substitute:
 
-- curl.
+- `curl`.
 - Postman.
-- Java HttpClient.
-- Playwright APIRequestContext.
-- Test gọi trực tiếp controller bằng MockMvc mà không có browser.
+- Java `HttpClient`.
+- Playwright `APIRequestContext`.
+- Tests calling controllers directly with `MockMvc` without a browser.
 
-Các công cụ này hữu ích cho API contract hoặc integration test, nhưng không tự thực thi đầy đủ browser CORS behavior.
+These tools are useful for API contract or integration testing, but they do not execute full browser CORS behavior.
 
-### 3.4. Không cố tự đặt Origin từ JavaScript
+### 3.4. Do not try to set Origin from JavaScript
 
-JavaScript trong browser không được tự do đặt Origin request header. Browser tự tạo giá trị này từ document origin. Đây là một lý do quan trọng để test bằng trang thật: test phải quan sát Origin do browser gửi, không giả lập bằng header do test code tự gán.
+JavaScript in a browser cannot freely set the `Origin` request header. The browser generates this value automatically from the document origin. This is a key reason to test with a real page: tests must observe the `Origin` sent by the browser, not simulate it with a manually assigned header in test code.
 
-## 4. Request đơn giản và preflight
+## 4. Simple requests and preflight
 
-Browser có thể gửi một số CORS-safelisted request mà không gửi preflight. Những request khác cần gửi OPTIONS trước để hỏi server xem method và request header có được phép không.
+Browsers can send certain CORS-safelisted requests without sending a preflight. Other requests require sending `OPTIONS` first to ask the server whether the method and request headers are permitted.
 
-### 4.1. CORS-safelisted request
+### 4.1. CORS-safelisted requests
 
-Một request có thể không cần preflight nếu method, header và giá trị header thỏa điều kiện safelist. Những trường hợp phổ biến:
+A request may avoid preflight if its method, headers, and header values satisfy safelist conditions. Common cases:
 
-- Method là GET, HEAD hoặc POST.
-- Request header chỉ gồm các header safelisted và các điều kiện giá trị tương ứng được đáp ứng.
-- Content-Type nằm trong một số media type được safelist như application/x-www-form-urlencoded, multipart/form-data hoặc text/plain.
+- Method is `GET`, `HEAD`, or `POST`.
+- Request headers consist only of safelisted headers and meet corresponding value constraints.
+- `Content-Type` is within safelisted media types such as `application/x-www-form-urlencoded`, `multipart/form-data`, or `text/plain`.
 
-Không nên gọi mọi POST là simple request. Ví dụ POST với Content-Type: application/json thường cần preflight. Thêm header Authorization, X-Request-ID hoặc một application-specific header cũng thường khiến browser preflight.
+Do not call every `POST` a simple request. For example, a `POST` with `Content-Type: application/json` usually requires preflight. Adding `Authorization`, `X-Request-ID`, or an application-specific header also normally causes the browser to preflight.
 
-### 4.2. Preflight request
+### 4.2. Preflight requests
 
-Khi cần preflight, browser gửi request OPTIONS đến API. Ví dụ:
+When preflight is required, the browser sends an `OPTIONS` request to the API. Example:
 
 ```http
 OPTIONS /v1/orders HTTP/1.1
@@ -157,7 +157,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization, content-type
 ```
 
-Server có thể trả:
+The server may respond:
 
 ```http
 HTTP/1.1 204 No Content
@@ -168,72 +168,72 @@ Access-Control-Max-Age: 300
 Vary: Origin
 ```
 
-Sau khi preflight thành công, browser mới gửi request thực tế. Nếu preflight thất bại, request method thực tế thường không được gửi.
+After the preflight succeeds, the browser sends the actual request. If the preflight fails, the actual request method is normally not sent.
 
-### 4.3. Preflight không phải request nghiệp vụ
+### 4.3. Preflight is not a business request
 
-Preflight là request do browser tạo để kiểm tra quyền CORS. Server không nên yêu cầu user access token hoặc session cookie trên preflight như thể đó là request nghiệp vụ. Preflight thường không mang credential của request cross-origin; middleware authentication có thể chặn OPTIONS trước khi CORS middleware trả lời.
+Preflight is a request generated by the browser to check CORS permissions. The server should not require a user access token or session cookie on preflight as if it were a business request. Preflight normally does not carry the cross-origin request's credentials; authentication middleware may block `OPTIONS` before CORS middleware responds.
 
-Cần cấu hình CORS xử lý preflight ở đúng vị trí trong middleware chain. Điều này không có nghĩa mở mọi OPTIONS operation cho anonymous access: preflight chỉ trả metadata CORS, còn request thực tế vẫn phải authentication và authorization.
+Configure CORS to handle preflight at the right position in the middleware chain. This does not mean opening every `OPTIONS` operation to anonymous access: preflight only returns CORS metadata, while the actual request still requires authentication and authorization.
 
-### 4.4. Kiểm tra cả preflight và actual request
+### 4.4. Verify both preflight and actual request
 
-Khi test request cần preflight, ghi nhận hai sự kiện:
+When testing a request that needs preflight, observe two events:
 
-1. Browser gửi OPTIONS với Origin, requested method và requested headers đúng.
-2. Chỉ khi preflight được chấp nhận, browser mới gửi method thực tế.
+1. The browser sends `OPTIONS` with the correct `Origin`, requested method, and requested headers.
+2. Only when the preflight is accepted does the browser send the actual method.
 
-Không chỉ assert response của OPTIONS. Một server có thể trả preflight đúng nhưng response của POST lại thiếu Access-Control-Allow-Origin, khiến JavaScript vẫn không đọc được kết quả.
+Do not assert only the `OPTIONS` response. A server might return a valid preflight while the `POST` response lacks `Access-Control-Allow-Origin`, still preventing JavaScript from reading the result.
 
-## 5. Kiểm thử Origin allowlist
+## 5. Testing the Origin allowlist
 
-Origin được browser gửi tự động và chứa scheme, host, port. Nó không chứa path. Server cần so sánh origin với allowlist có cấu trúc, không dùng substring hoặc regex quá rộng.
+`Origin` is sent automatically by the browser and contains scheme, host, and port. It does not contain a path. The server must compare the origin against a structured allowlist rather than using substring checks or overly broad regexes.
 
-### 5.1. Các case phải có
+### 5.1. Required cases
 
-| Origin gửi từ browser | Policy | Kết quả mong đợi |
+| Origin sent by browser | Policy | Expected result |
 |---|---|---|
-| https://app.example.test | Được phép | JavaScript đọc được response nếu các điều kiện khác đúng |
-| https://admin.example.test | Không được phép | Browser chặn JavaScript đọc response |
-| http://app.example.test | Chỉ HTTPS được phép | Bị từ chối |
-| https://app.example.test:8443 | Port không nằm trong allowlist | Bị từ chối |
-| https://evil-app.example.test | Host gần giống nhưng không khớp | Bị từ chối |
-| null | Không có policy riêng | Bị từ chối |
+| `https://app.example.test` | Allowed | JavaScript reads response if other conditions hold |
+| `https://admin.example.test` | Disallowed | Browser blocks JavaScript from reading response |
+| `http://app.example.test` | HTTPS-only allowed | Rejected |
+| `https://app.example.test:8443` | Port not in allowlist | Rejected |
+| `https://evil-app.example.test` | Similar host that does not match | Rejected |
+| `null` | No dedicated policy | Rejected |
 
-### 5.2. Không phản chiếu Origin tùy ý
+### 5.2. Do not reflect Origin arbitrarily
 
-Một cấu hình nguy hiểm là nhận mọi Origin rồi trả lại đúng giá trị đó trong Access-Control-Allow-Origin. Nếu kết hợp với credentials, một trang độc hại có thể đọc dữ liệu người dùng đang đăng nhập.
+A dangerous configuration is accepting any `Origin` and returning that exact value in `Access-Control-Allow-Origin`. Combined with credentials, a malicious page could read a logged-in user's data.
 
-Nếu cần dynamic allowlist:
+If a dynamic allowlist is needed:
 
-1. Parse Origin.
-2. So sánh scheme, host và port với allowlist.
-3. Chỉ phản hồi origin đã khớp.
-4. Thêm Vary: Origin khi response phụ thuộc Origin.
-5. Không chấp nhận giá trị null trừ khi có use case và threat model cụ thể.
-6. Không dùng suffix check thiếu domain boundary.
+1. Parse `Origin`.
+2. Compare scheme, host, and port against the allowlist.
+3. Return only the matched origin.
+4. Add `Vary: Origin` when responses depend on `Origin`.
+5. Reject `null` unless there is a specific use case and threat model.
+6. Avoid suffix checks lacking domain boundaries.
 
-### 5.3. Không trả nhiều Access-Control-Allow-Origin
+### 5.3. Do not return multiple Access-Control-Allow-Origin headers
 
-Response không được ghép nhiều origin thành một giá trị comma-separated để browser chọn. Access-Control-Allow-Origin cần chứa một origin cụ thể hoặc wildcard trong trường hợp phù hợp. Nếu server hoặc proxy tạo duplicate header, browser có thể từ chối response.
+Responses must not combine multiple origins into a comma-separated value for the browser to pick from. `Access-Control-Allow-Origin` must hold a single specific origin or a wildcard when appropriate. If the server or a proxy produces duplicate headers, browsers may reject the response.
 
-Test phải kiểm tra cả header raw/response đã nhận và kết quả fetch trong browser.
+Tests must inspect both raw/received response headers and the fetch outcome in the browser.
 
-## 6. Kiểm thử credentials và cookie
+## 6. Testing credentials and cookies
 
-Credentials làm thay đổi yêu cầu CORS. Với Fetch API, credentials có các mode omit, same-origin và include. Mặc định là same-origin; muốn gửi credential trong request cross-origin thường phải chọn include.
+Credentials change CORS requirements. In the Fetch API, `credentials` supports `omit`, `same-origin`, and `include`. The default is `same-origin`; to send credentials in cross-origin requests, `include` is typically required.
 
-### 6.1. CORS headers cho credentialed request
+### 6.1. CORS headers for credentialed requests
 
-Khi browser gửi request cross-origin có credentials:
+When the browser sends a credentialed cross-origin request:
 
-- Access-Control-Allow-Origin phải là origin cụ thể, không được là *.
-- Server phải trả Access-Control-Allow-Credentials: true.
-- Origin phải nằm trong allowlist.
-- Response thực tế phải có các CORS header cần thiết.
-- Cookie vẫn phải thỏa chính sách cookie của browser.
+- `Access-Control-Allow-Origin` must be a specific origin, never `*`.
+- The server must return `Access-Control-Allow-Credentials: true`.
+- The origin must be in the allowlist.
+- The actual response must include the required CORS headers.
+- Cookies must still satisfy the browser's cookie policies.
 
-Ví dụ:
+Example:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -241,9 +241,9 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Giá trị true của Access-Control-Allow-Credentials phân biệt chữ hoa/thường theo quy tắc CORS. Không trả True hoặc TRUE.
+The `true` value of `Access-Control-Allow-Credentials` is case-sensitive under CORS rules. Never return `True` or `TRUE`.
 
-### 6.2. Test Fetch credentials
+### 6.2. Testing Fetch credentials
 
 ```javascript
 const response = await fetch("https://api.other.test/v1/profile", {
@@ -255,78 +255,78 @@ const response = await fetch("https://api.other.test/v1/profile", {
 const profile = await response.json();
 ```
 
-Test cần xác nhận cả hai phía:
+Tests must confirm both sides:
 
-- Browser có thực sự gửi cookie/credential không?
-- Server có nhận đúng session/user dự kiến không?
-- Response có exact allowed origin và Access-Control-Allow-Credentials: true không?
-- JavaScript có đọc được body không?
+- Did the browser actually send the cookie/credential?
+- Did the server receive the expected session/user?
+- Does the response contain the exact allowed origin and `Access-Control-Allow-Credentials: true`?
+- Can JavaScript read the body?
 
-Không chỉ kiểm tra response.ok, vì một response có thể không được browser expose do CORS.
+Do not check only `response.ok`, because a response may fail to be exposed by the browser due to CORS.
 
-### 6.3. SameSite và Secure
+### 6.3. SameSite and Secure
 
-Cookie cross-site cần đáp ứng cookie policy độc lập với CORS. Ví dụ, cookie muốn được gửi trong cross-site context thường cần SameSite=None; Secure. Cookie Secure chỉ được gửi qua secure transport theo quy tắc browser.
+Cross-site cookies must satisfy cookie policies independently of CORS. For instance, cookies intended to be sent in cross-site contexts generally require `SameSite=None; Secure`. `Secure` cookies are sent only over secure transport per browser rules.
 
-Nếu cookie không được gửi, có thể nguyên nhân là:
+If a cookie is not sent, possible causes include:
 
-- SameSite=Lax hoặc Strict.
-- Thiếu Secure khi dùng SameSite=None.
-- Domain hoặc Path không khớp.
-- Cookie hết hạn hoặc bị xóa.
-- Browser chặn third-party cookie.
-- Privacy setting hoặc tracking protection của browser.
-- Cookie partitioning policy.
+- `SameSite=Lax` or `Strict`.
+- Missing `Secure` when using `SameSite=None`.
+- Mismatched `Domain` or `Path`.
+- Expired or cleared cookie.
+- Browser blocking third-party cookies.
+- Browser privacy settings or tracking protection.
+- Cookie partitioning policies.
 
-CORS không thể ép browser gửi cookie đã bị cookie policy chặn. Test phải kiểm tra cookie jar và request thực tế trong browser context.
+CORS cannot force the browser to send a cookie blocked by cookie policy. Tests must inspect the cookie jar and actual requests inside the browser context.
 
 ### 6.4. Third-party cookie restrictions
 
-Ngay cả khi CORS header chính xác, browser có thể hạn chế third-party cookie theo cấu hình privacy hoặc chính sách trình duyệt. Do đó, test cross-site credential cần chạy trong browser version và privacy mode mà sản phẩm hỗ trợ.
+Even when CORS headers are exact, browsers may restrict third-party cookies based on privacy settings or browser policies. Therefore, cross-site credential tests must run in the browser versions and privacy modes supported by the product.
 
-Không tắt toàn bộ privacy protection trong CI rồi kết luận production cookie flow hoạt động. Nếu ứng dụng cần cookie cross-site, đánh giá thêm kiến trúc đăng nhập, top-level navigation, partitioned cookie và chính sách browser mục tiêu.
+Do not disable all privacy protections in CI and conclude that production cookie flows work. If the application needs cross-site cookies, also evaluate login architecture, top-level navigation, partitioned cookies, and target browser policies.
 
-### 6.5. Không dùng wildcard với credentials
+### 6.5. Never use wildcards with credentials
 
-Cặp cấu hình sau không hợp lệ cho credentialed CORS:
+The following configuration pair is invalid for credentialed CORS:
 
 ```http
 Access-Control-Allow-Origin: *
 Access-Control-Allow-Credentials: true
 ```
 
-Browser không cho JavaScript đọc response theo cấu hình này. Test cần xác nhận wildcard vẫn có thể hoạt động cho request không credential trong use case công khai, nhưng phải thất bại khi request dùng credentials.
+Browsers do not let JavaScript read responses under this configuration. Tests should confirm wildcards can still work for uncredentialed requests in public use cases, while failing when requests use credentials.
 
-## 7. Kiểm thử request header và method
+## 7. Testing request headers and methods
 
-Một API có thể cho phép origin nhưng chỉ cho một số method và header.
+An API may allow an origin while permitting only certain methods and headers.
 
-Test cần bao phủ:
+Tests must cover:
 
-- GET, HEAD, POST, PUT, PATCH, DELETE.
-- Authorization.
-- Content-Type: application/json.
-- X-Request-ID, Idempotency-Key hoặc header ứng dụng.
-- Header không được phép.
-- Header có tên viết hoa/thường khác nhau.
-- Nhiều header được yêu cầu trong cùng preflight.
-- Method không được phép.
+- `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`.
+- `Authorization`.
+- `Content-Type: application/json`.
+- `X-Request-ID`, `Idempotency-Key`, or application headers.
+- Disallowed headers.
+- Header names with varying uppercase/lowercase casing.
+- Multiple headers requested in the same preflight.
+- Disallowed methods.
 
 ### 7.1. Access-Control-Allow-Methods
 
-Header này cho browser biết các method được phép trong CORS. Nó không cấp quyền nghiệp vụ cho user và không thay thế method authorization.
+This header tells the browser which methods are permitted in CORS. It does not grant business permissions to users and does not replace method authorization.
 
-Nếu preflight yêu cầu DELETE nhưng server chỉ cho phép GET, POST, browser không gửi actual DELETE. Nếu browser gửi một request đơn giản không cần preflight, server vẫn phải tự kiểm tra method và quyền.
+If preflight requests `DELETE` while the server only permits `GET, POST`, the browser will not send the actual `DELETE`. If the browser sends a simple request that needs no preflight, the server must still enforce method and permission checks itself.
 
 ### 7.2. Access-Control-Allow-Headers
 
-Server cần cho phép các request header mà client cần dùng. Authorization nên được liệt kê rõ ràng khi API yêu cầu bearer token. Không giả định wildcard header sẽ bao phủ mọi header trong mọi trường hợp, đặc biệt khi request có credentials.
+The server must permit the request headers clients need to send. `Authorization` should be explicitly listed when the API requires bearer tokens. Do not assume a header wildcard covers all headers in all cases, especially when requests carry credentials.
 
-Test cần kiểm tra một header được phép và một header không được phép. Browser phải từ chối trước actual request khi preflight không cho phép header cần thiết.
+Tests must verify an allowed header and a disallowed header. The browser must abort before the actual request when preflight does not allow a required header.
 
-### 7.3. Header không phải safelisted
+### 7.3. Non-safelisted headers
 
-Ví dụ:
+Example:
 
 ```javascript
 await fetch("https://api.other.test/v1/orders", {
@@ -340,19 +340,19 @@ await fetch("https://api.other.test/v1/orders", {
 });
 ```
 
-Request này cần preflight. Test nên xác nhận server trả allow headers tương ứng và actual POST chỉ xuất hiện khi preflight được chấp nhận.
+This request requires preflight. Tests should confirm the server returns matching allow headers and the actual `POST` appears only when the preflight is accepted.
 
-## 8. Kiểm thử response headers được expose
+## 8. Testing exposed response headers
 
-Browser chỉ cho JavaScript đọc một tập response header safelisted theo mặc định. Header khác cần được liệt kê trong Access-Control-Expose-Headers.
+Browsers allow JavaScript to read only a safelisted set of response headers by default. Other headers must be listed in `Access-Control-Expose-Headers`.
 
-Ví dụ server muốn client đọc X-Request-ID và Content-Disposition:
+For example, the server wants the client to read `X-Request-ID` and `Content-Disposition`:
 
 ```http
 Access-Control-Expose-Headers: X-Request-ID, Content-Disposition
 ```
 
-Trong browser:
+In the browser:
 
 ```javascript
 const response = await fetch("https://api.other.test/v1/export");
@@ -360,88 +360,88 @@ const requestId = response.headers.get("X-Request-ID");
 const disposition = response.headers.get("Content-Disposition");
 ```
 
-Test nên xác nhận:
+Tests should verify:
 
-- Header safelisted đọc được theo mặc định.
-- Header custom không đọc được khi chưa expose.
-- Header custom đọc được khi đã expose.
-- Set-Cookie không được expose cho JavaScript.
-- Header có trong DevTools không đồng nghĩa JavaScript được phép đọc.
+- Safelisted headers are readable by default.
+- Custom headers are unreadable when not exposed.
+- Custom headers are readable once exposed.
+- `Set-Cookie` is not exposed to JavaScript.
+- A header visible in DevTools does not mean JavaScript is permitted to read it.
 
-Không đưa token hoặc secret vào response header chỉ vì muốn client JavaScript đọc. Cookie HttpOnly được browser quản lý và không nên truy cập bằng JavaScript.
+Do not place tokens or secrets into response headers simply so client JavaScript can read them. `HttpOnly` cookies are managed by the browser and must not be accessible to JavaScript.
 
-## 9. Kiểm thử lỗi và response không thành công
+## 9. Testing errors and unsuccessful responses
 
-CORS phải được xử lý nhất quán trên response thành công và lỗi. Nếu chỉ response 200 có CORS header, frontend có thể nhận TypeError chung khi API trả 401 hoặc 500, khiến ứng dụng khó xử lý và khó debug.
+CORS must be handled consistently across success and error responses. If only `200` responses have CORS headers, the frontend may receive a generic `TypeError` when the API returns `401` or `500`, making error handling and debugging difficult.
 
-Cần kiểm tra:
+Checks needed:
 
-| HTTP response | Điều cần xác minh |
+| HTTP response | What to verify |
 |---|---|
-| 200 | Browser đọc được status, body và header được expose |
-| 201 | Response tạo resource có CORS header |
-| 204 | Không có body nhưng response vẫn được expose |
-| 400 | Frontend đọc được error contract |
-| 401 | CORS header có mặt; authentication error được phân biệt |
-| 403 | Authorization error được expose đúng |
-| 404 | Error behavior đúng theo contract |
-| 413 | Payload limit error đọc được |
-| 429 | Rate limit response và Retry-After được expose nếu cần |
-| 500 | Không lộ stack trace nhưng frontend đọc được error code an toàn |
+| `200` | Browser reads status, body, and exposed headers |
+| `201` | Resource-creation response carries CORS headers |
+| `204` | No body, yet response is still exposed |
+| `400` | Frontend can read the error contract |
+| `401` | CORS headers are present; authentication error is distinguishable |
+| `403` | Authorization error is exposed properly |
+| `404` | Error behavior matches contract |
+| `413` | Payload limit error is readable |
+| `429` | Rate-limit response and `Retry-After` are exposed if needed |
+| `500` | Stack trace not leaked, yet frontend reads safe error code |
 
-Nếu response bị browser chặn vì thiếu CORS header, JavaScript thường chỉ nhận một network-style error và không đọc được status/body. Điều này khác với response.status === 401 hoặc 403 mà browser đã cho phép expose.
+If a response is blocked by the browser due to missing CORS headers, JavaScript normally receives only a network-style error and cannot read status/body. This differs from `response.status === 401` or `403` that the browser has permitted to be exposed.
 
-## 10. Kiểm thử Fetch API
+## 10. Testing the Fetch API
 
-Fetch API là cách phổ biến để frontend gọi REST API. Cần test các mode và option ảnh hưởng tới CORS.
+The Fetch API is the standard way frontends call REST APIs. Test the modes and options affecting CORS.
 
 ### 10.1. mode=cors
 
-mode: cors cho phép request cross-origin theo CORS protocol. Browser có thể gửi preflight và chỉ expose response khi CORS check thành công.
+`mode: cors` enables cross-origin requests under the CORS protocol. The browser may send a preflight and exposes the response only when the CORS check passes.
 
 Test:
 
-- Origin được phép.
-- Origin không được phép.
-- Request cần preflight.
-- Request không cần preflight.
-- Credential omit, same-origin, include.
+- Allowed origin.
+- Disallowed origin.
+- Request requiring preflight.
+- Request not requiring preflight.
+- Credentials `omit`, `same-origin`, `include`.
 - Response header exposure.
-- Redirect và error response.
+- Redirects and error responses.
 
 ### 10.2. mode=no-cors
 
-mode: no-cors không phải cách bỏ qua CORS để đọc response. Response thường là opaque: JavaScript không đọc được status, headers hoặc body. Request cũng bị giới hạn method/header theo chế độ này.
+`mode: no-cors` is not a way to bypass CORS to read responses. The response is normally opaque: JavaScript cannot read status, headers, or body. Requests are also restricted in methods/headers in this mode.
 
-Test cần xác nhận opaque response không thể dùng làm workaround cho API cần JSON. Không khuyến nghị chuyển sang no-cors chỉ để loại bỏ CORS error.
+Tests should confirm opaque responses cannot be used as a workaround for APIs requiring JSON. Switching to `no-cors` simply to eliminate CORS errors is not recommended.
 
-### 10.3. Abort và timeout
+### 10.3. Abort and timeout
 
-Fetch hỗ trợ AbortController; test có thể abort request để xác minh UI cleanup và behavior khi request bị hủy. Abort không phải CORS failure. Phân biệt:
+Fetch supports `AbortController`; tests can abort requests to verify UI cleanup and behavior when requests are canceled. An abort is not a CORS failure. Distinguish:
 
-- Browser chặn do CORS.
-- Request bị abort từ application.
+- Browser blocks due to CORS.
+- Request aborted by the application.
 - DNS/TLS/network failure.
-- Server trả HTTP error.
-- Request timeout ở proxy hoặc backend.
+- Server returns HTTP error.
+- Request times out at proxy or backend.
 
-### 10.4. Fetch và redirect mode
+### 10.4. Fetch and redirect modes
 
-Fetch có redirect mode như follow, error và manual. Cần test redirect từ API đến:
+Fetch supports redirect modes such as `follow`, `error`, and `manual`. Test redirects from the API to:
 
-- Cùng origin.
-- Origin khác được phép.
-- Origin khác không được phép.
-- HTTPS sang HTTP.
-- Endpoint trả redirect sau preflight.
+- Same origin.
+- Another allowed origin.
+- Another disallowed origin.
+- HTTPS to HTTP.
+- Endpoint returning a redirect after preflight.
 
-Redirect trong CORS có các quy tắc và khác biệt tương thích theo browser/version. Với API cần behavior ổn định, tránh redirect không cần thiết và kiểm thử toàn bộ redirect chain bằng browser mục tiêu.
+Redirects in CORS have compatibility rules and differences across browsers/versions. For APIs requiring predictable behavior, avoid unnecessary redirects and test the entire redirect chain in target browsers.
 
-## 11. Kiểm thử XMLHttpRequest
+## 11. Testing XMLHttpRequest
 
-Một số ứng dụng cũ hoặc thư viện vẫn dùng XMLHttpRequest (XHR). CORS credential behavior của XHR dùng withCredentials.
+Some legacy applications or libraries still use `XMLHttpRequest` (XHR). XHR's CORS credential behavior uses `withCredentials`.
 
-Ví dụ:
+Example:
 
 ```javascript
 const xhr = new XMLHttpRequest();
@@ -460,151 +460,151 @@ xhr.onerror = () => {
 xhr.send();
 ```
 
-Test cần xác nhận:
+Tests must verify:
 
-- withCredentials = true có gửi credential khi cookie policy cho phép.
-- Response có Access-Control-Allow-Credentials: true.
-- Origin response là origin cụ thể, không phải wildcard.
-- withCredentials = false có behavior phù hợp.
-- onerror không bị nhầm với HTTP 401 hoặc 403.
-- Custom request header kích hoạt preflight như dự kiến.
+- `withCredentials = true` sends credentials when cookie policy permits.
+- Response includes `Access-Control-Allow-Credentials: true`.
+- Response origin is a specific origin, not a wildcard.
+- `withCredentials = false` behaves appropriately.
+- `onerror` is not confused with HTTP `401` or `403`.
+- Custom request headers trigger preflight as expected.
 
-Không giả định Fetch và XHR có cùng API surface hoặc cùng cách báo lỗi. Test các client API mà sản phẩm thực sự dùng.
+Do not assume Fetch and XHR share the exact same API surface or error reporting. Test the client APIs the product actually uses.
 
-## 12. EventSource, WebSocket và các browser API khác
+## 12. EventSource, WebSocket, and other browser APIs
 
-Không phải mọi browser API đều sử dụng CORS giống Fetch.
+Not every browser API uses CORS the same way Fetch does.
 
 ### 12.1. EventSource
 
-EventSource dùng để nhận server-sent events. Khi mở cross-origin stream, browser áp dụng CORS; API có tùy chọn withCredentials cho credential mode.
+`EventSource` is used to receive server-sent events. When opening a cross-origin stream, browsers apply CORS; the API provides a `withCredentials` option for credential mode.
 
-Test cần xác minh:
+Tests must verify:
 
-- Origin được phép/không được phép.
-- Response có đúng media type text/event-stream.
-- Credential mode và cookie policy.
-- Stream giữ kết nối lâu nhưng vẫn có CORS header hợp lệ.
-- Reconnect sau khi mất kết nối.
-- Response lỗi khi stream bắt đầu hoặc khi reconnect.
-- Cache/proxy không buffer hoặc làm sai stream theo cấu hình.
+- Allowed/disallowed origins.
+- Response has the correct `text/event-stream` media type.
+- Credential mode and cookie policy.
+- Long-lived stream maintains valid CORS headers.
+- Reconnect after connection loss.
+- Error responses at stream start or reconnect.
+- Caches/proxies do not buffer or corrupt the stream per configuration.
 
-### 12.2. WebSocket không dùng CORS handshake như Fetch
+### 12.2. WebSockets do not use a CORS handshake like Fetch
 
-WebSocket handshake không được bảo vệ bởi CORS response-header check theo cách Fetch/XHR dùng. Browser gửi Origin trong handshake; server cần tự kiểm tra Origin theo allowlist, xác thực session/token và authorization cho channel/subscription.
+A WebSocket handshake is not protected by a CORS response-header check in the way Fetch/XHR uses it. The browser sends `Origin` in the handshake; the server must explicitly validate `Origin` against an allowlist, authenticate the session/token, and enforce authorization on channels/subscriptions.
 
-Đặc biệt với cookie authentication, kiểm tra Origin giúp giảm Cross-Site WebSocket Hijacking (CSWSH). Không dựa vào Access-Control-Allow-Origin để bảo vệ WebSocket.
+Particularly with cookie authentication, checking `Origin` helps mitigate Cross-Site WebSocket Hijacking (CSWSH). Never rely on `Access-Control-Allow-Origin` to protect WebSockets.
 
-Test WebSocket cần bao gồm:
+WebSocket tests must include:
 
-- Origin hợp lệ.
-- Origin không được phép.
-- Origin null nếu có thể phát sinh trong môi trường hỗ trợ.
-- Không có credential.
-- Session hết hạn.
-- User không có quyền subscribe channel.
-- Origin hợp lệ nhưng user không có quyền trên resource.
-- Reconnect và session revocation.
+- Valid origin.
+- Disallowed origin.
+- `null` origin if it can occur in supported environments.
+- Missing credentials.
+- Expired session.
+- User lacking permission to subscribe to a channel.
+- Valid origin, yet user lacks permission on the resource.
+- Reconnect and session revocation.
 
-### 12.3. Image, canvas và font
+### 12.3. Images, canvas, and fonts
 
-Một ảnh cross-origin có thể hiển thị trong trang nhưng việc đọc pixel qua canvas bị hạn chế nếu resource không được tải với CORS mode phù hợp. Khi canvas bị taint, thao tác đọc pixel như getImageData hoặc export có thể bị chặn.
+A cross-origin image can be displayed on a page, yet reading pixels via canvas is restricted unless the resource is loaded with an appropriate CORS mode. When a canvas becomes tainted, pixel-reading operations like `getImageData` or export can be blocked.
 
-Font, module script và một số resource type có quy tắc cross-origin riêng. Test resource API cần kiểm tra hành vi browser thực tế thay vì áp một kết luận từ Fetch cho mọi loại resource.
+Fonts, module scripts, and certain resource types follow distinct cross-origin rules. Testing resource APIs requires checking actual browser behavior rather than generalizing Fetch results to every resource type.
 
-### 12.4. Service worker
+### 12.4. Service workers
 
-Service worker có thể thực hiện fetch thay mặt trang và can thiệp request/response trong phạm vi origin của nó. Test cần xác minh:
+A service worker can perform fetches on a page's behalf and intercept requests/responses within its origin scope. Tests must verify:
 
-- Service worker có đang cache response cũ không.
-- CORS failure được xử lý như thế nào.
-- Cache Storage có giữ response không còn hợp lệ không.
-- Update service worker có thay đổi request mode hoặc credential behavior không.
-- Test context mới có cài service worker cũ hay không.
+- Whether the service worker caches stale responses.
+- How CORS failures are handled.
+- Whether Cache Storage retains responses that are no longer valid.
+- Whether updating the service worker alters request modes or credential behavior.
+- Whether a fresh test context has an old service worker installed.
 
-Khi kiểm thử, quyết định rõ có bật service worker thật hay dùng context sạch để cô lập CORS behavior.
+When testing, decide explicitly whether to enable the real service worker or use a clean context to isolate CORS behavior.
 
-## 13. Redirect và CORS behavior
+## 13. Redirects and CORS behavior
 
-Redirect là một nguồn lỗi khó chẩn đoán vì request có thể đi qua nhiều origin. Một API gateway có thể redirect HTTP sang HTTPS, route version cũ sang version mới hoặc chuyển tới CDN.
+Redirects are a hard-to-diagnose source of errors because a request can traverse multiple origins. An API gateway may redirect HTTP to HTTPS, route an old version to a new version, or forward to a CDN.
 
-Cần test:
+Test:
 
-1. Request ban đầu có cần preflight không?
-2. Browser có chấp nhận preflight response không?
-3. Redirect response có CORS header cần thiết theo flow không?
-4. Origin cuối cùng có được phép không?
-5. Method và body có được giữ hay thay đổi theo status redirect?
-6. Credential có bị gửi sang origin khác không?
-7. Response cuối có CORS header phù hợp không?
+1. Does the initial request require a preflight?
+2. Does the browser accept the preflight response?
+3. Do redirect responses carry the CORS headers required by the flow?
+4. Is the final origin permitted?
+5. Are the method and body preserved or altered according to the redirect status?
+6. Are credentials forwarded to another origin?
+7. Does the final response carry appropriate CORS headers?
 
-Không chuyển tiếp bearer token hoặc cookie sang origin không được tin cậy. Redirect 301, 302, 303, 307, 308 có semantics khác nhau về method/body; test phải dùng đúng status mà API thực tế trả.
+Never forward bearer tokens or cookies to untrusted origins. Redirects `301`, `302`, `303`, `307`, and `308` have different semantics for method/body; tests must use the exact status codes the API actually returns.
 
-Nếu có thể, trả response trực tiếp từ canonical API origin và tránh redirect trong luồng XHR/Fetch cross-origin.
+Whenever possible, return responses directly from the canonical API origin and avoid redirects in cross-origin XHR/Fetch flows.
 
-## 14. Preflight cache và HTTP cache
+## 14. Preflight cache and HTTP cache
 
-Browser có thể cache kết quả preflight theo Access-Control-Max-Age, trong giới hạn do browser áp dụng. Điều này khiến test liên tiếp có thể không gửi lại OPTIONS.
+Browsers can cache preflight results per `Access-Control-Max-Age`, within browser-enforced limits. This causes consecutive tests potentially not to resend `OPTIONS`.
 
-### 14.1. Test cold và warm preflight
+### 14.1. Testing cold and warm preflight
 
-- Context mới: xác minh browser gửi OPTIONS.
-- Gọi lần thứ hai với cùng origin/method/header: kiểm tra preflight cache.
-- Thay method: kiểm tra cache key/decision mới.
-- Thay request header: kiểm tra preflight lại khi cần.
-- Thay origin: xác minh origin policy được đánh giá đúng.
-- Thay browser context: xác minh cache không bị chia sẻ ngoài dự kiến.
+- Fresh context: verify the browser sends `OPTIONS`.
+- Second call with the same origin/method/headers: verify preflight cache.
+- Changing method: verify new cache key/decision.
+- Changing request headers: verify re-preflight when required.
+- Changing origin: verify origin policy is evaluated properly.
+- Changing browser context: verify cache is not unexpectedly shared.
 
-Không phụ thuộc một con số Access-Control-Max-Age cố định vì browser có thể áp trần riêng.
+Do not depend on a fixed `Access-Control-Max-Age` number, as browsers may enforce their own upper bound.
 
 ### 14.2. Vary: Origin
 
-Nếu server phản hồi Access-Control-Allow-Origin theo Origin request, response cache cần phân biệt các Origin. Vary: Origin giúp cache HTTP biết response phụ thuộc header này.
+If the server responds with `Access-Control-Allow-Origin` based on the request's `Origin`, cached responses must distinguish origins. `Vary: Origin` informs HTTP caches that the response depends on this header.
 
-Thiếu Vary: Origin có thể khiến response đã được cache cho origin A được phục vụ cho origin B với CORS header không phù hợp. Test cần đi qua cache/CDN thật hoặc test proxy tương đương, không chỉ gọi application trực tiếp.
+Omitting `Vary: Origin` can cause a response cached for origin A to be served to origin B with inappropriate CORS headers. Tests should go through a real cache/CDN or an equivalent test proxy rather than calling the application directly.
 
-### 14.3. Cache không được làm rò dữ liệu tenant
+### 14.3. Caches must not leak tenant data
 
-Nếu response phụ thuộc user, tenant hoặc cookie, CORS không bảo đảm cache isolation. Kiểm tra Cache-Control, cache key và Vary theo đúng auth/data semantics. Không cache response nhạy cảm một cách công khai chỉ vì CORS allow một origin.
+If responses depend on user, tenant, or cookie, CORS does not guarantee cache isolation. Verify `Cache-Control`, cache keys, and `Vary` against auth/data semantics. Never publicly cache sensitive responses simply because CORS allows an origin.
 
-## 15. Test origin null và sandboxed document
+## 15. Testing null origin and sandboxed documents
 
-Một số context có thể tạo opaque origin được serialize thành null, ví dụ sandboxed iframe không có allow-same-origin, một số data URL hoặc file context.
+Some contexts can create an opaque origin serialized as `null`, such as a sandboxed iframe without `allow-same-origin`, certain data URLs, or file contexts.
 
-Không nên allow null chung chung. Nhiều document khác nhau có thể cùng gửi Origin null, nên giá trị này không xác định một site tin cậy cụ thể.
+Do not allow `null` generally. Many unrelated documents can all send `Origin: null`, so this value does not identify a specific trusted site.
 
-Nếu có use case cần sandboxed document:
+If a use case requires sandboxed documents:
 
-- Tạo test fixture đúng sandbox attributes.
-- Xác minh origin được browser gửi.
-- Không dùng null như danh tính tenant hoặc user.
-- Dùng token capability riêng có scope và thời hạn nếu cần truy cập.
-- Kiểm tra không thể đọc dữ liệu của session người dùng khác.
-- Đánh giá lại threat model trước khi cho phép.
+- Create a test fixture with exact sandbox attributes.
+- Verify the origin sent by the browser.
+- Do not use `null` as a tenant or user identity.
+- Use scoped, time-limited capability tokens if access is needed.
+- Verify it cannot read data from another user's session.
+- Re-evaluate the threat model before allowing it.
 
-## 16. CORS và CSRF: kiểm thử hai cơ chế riêng
+## 16. CORS and CSRF: testing two distinct mechanisms
 
-CORS và CSRF có quan hệ nhưng không thay thế nhau.
+CORS and CSRF are related but do not replace each other.
 
-Một request form đơn giản có thể được browser gửi cross-site bằng cookie, dù JavaScript ở site nguồn không đọc được response. Nếu endpoint thay đổi trạng thái và dựa vào cookie session, cần CSRF defense phù hợp.
+A simple form request can be sent cross-site with cookies by the browser, even when JavaScript on the source site cannot read the response. If the endpoint mutates state and relies on session cookies, appropriate CSRF defenses are needed.
 
-Các kiểm thử nên có:
+Tests should cover:
 
-- Request cross-site đơn giản với cookie session.
-- Request có CSRF token hợp lệ.
-- Request thiếu hoặc sai CSRF token.
-- SameSite cookie behavior.
-- Origin/Referer validation nếu hệ thống dùng.
-- CORS response allow/deny.
-- Authorization và business permission.
+- Cross-site simple request with a session cookie.
+- Request with a valid CSRF token.
+- Request missing or carrying an invalid CSRF token.
+- `SameSite` cookie behavior.
+- `Origin`/`Referer` validation if used by the system.
+- CORS allow/deny response.
+- Authorization and business permissions.
 
-Một test CORS thành công không chứng minh endpoint chống CSRF. Một test CSRF token thất bại cũng không chứng minh CORS được cấu hình đúng.
+A passing CORS test does not prove an endpoint resists CSRF. A failing CSRF token test likewise does not prove CORS is configured properly.
 
-## 17. Kiểm thử browser thật bằng Playwright
+## 17. Testing in real browsers with Playwright
 
-Playwright có thể chạy Chromium, Firefox và WebKit. Dùng page thật để browser tự tạo Origin, preflight và enforce CORS.
+Playwright can run Chromium, Firefox, and WebKit. Use real pages so the browser automatically generates `Origin`, sends preflights, and enforces CORS.
 
-Ví dụ dưới đây giả định hai test server đang chạy ở hai origin khác nhau và API fixture có endpoint /cors/allow:
+The example below assumes two test servers running at two different origins and an API fixture exposing `/cors/allow`:
 
 ```typescript
 import { test, expect } from "@playwright/test";
@@ -629,9 +629,9 @@ test("browser can read an allowed cross-origin response", async ({ page }) => {
 });
 ```
 
-Test này chứng minh browser có thể đọc response từ origin được cho phép. Nó không thay thế test preflight, credentials hoặc negative cases.
+This test proves the browser can read a response from an allowed origin. It does not replace preflight, credential, or negative-case tests.
 
-### 17.1. Test CORS deny
+### 17.1. Testing CORS denial
 
 ```typescript
 test("browser rejects an origin outside the allowlist", async ({ page }) => {
@@ -650,9 +650,9 @@ test("browser rejects an origin outside the allowlist", async ({ page }) => {
 });
 ```
 
-Test này chỉ xác nhận JavaScript không đọc được response. Với request đơn giản, server vẫn có thể đã nhận request. Hãy kiểm tra fixture server log/counter để biết request có tới hay không.
+This test only confirms JavaScript cannot read the response. For a simple request, the server may still have received the request. Inspect the fixture server logs/counters to verify whether the request arrived.
 
-### 17.2. Test preflight bằng custom header
+### 17.2. Testing preflight with custom headers
 
 ```typescript
 test("browser preflights a request with Authorization", async ({ page }) => {
@@ -688,9 +688,9 @@ test("browser preflights a request with Authorization", async ({ page }) => {
 });
 ```
 
-Trong test thực tế, cần assert response và server-side request log nữa. Nếu preflight bị từ chối, POST không được gửi. Dùng test token giả, không đặt secret thật trong source hoặc trace.
+In real tests, also assert the response and server-side request logs. If the preflight is rejected, `POST` must not be sent. Use fake test tokens; never place real secrets in source code or traces.
 
-### 17.3. Test preflight bị từ chối
+### 17.3. Testing rejected preflight
 
 ```typescript
 test("failed preflight prevents the actual method", async ({ page }) => {
@@ -722,9 +722,9 @@ test("failed preflight prevents the actual method", async ({ page }) => {
 });
 ```
 
-Test này kiểm tra khác biệt quan trọng giữa preflight failure và simple request bị chặn ở response. Với preflight failure, browser không gửi actual DELETE.
+This test verifies an important distinction between a preflight failure and a simple request blocked at response time. On preflight failure, the browser does not send the actual `DELETE`.
 
-### 17.4. Test credentials
+### 17.4. Testing credentials
 
 ```typescript
 test("credentialed CORS response is readable with exact origin", async ({ page }) => {
@@ -750,25 +750,25 @@ test("credentialed CORS response is readable with exact origin", async ({ page }
 });
 ```
 
-Test này chỉ pass nếu cookie đã được thiết lập hợp lệ trong browser context, cookie policy cho phép gửi và server trả đúng CORS headers. Nên có test riêng xác minh request thực tế có cookie và test negative với origin không được phép.
+This test passes only if a valid cookie has been set in the browser context, cookie policy allows sending it, and the server returns the exact CORS headers. Separate tests should verify the actual request carries the cookie, along with negative tests using disallowed origins.
 
-### 17.5. Không dùng APIRequestContext để kết luận CORS
+### 17.5. Do not use APIRequestContext to conclude CORS behavior
 
-Playwright APIRequestContext là HTTP client phục vụ API testing, không phải page JavaScript chịu same-origin policy. Test qua APIRequestContext có thể xác minh status/header ở tầng HTTP nhưng không chứng minh browser CORS behavior.
+Playwright `APIRequestContext` is an HTTP client for API testing, not page JavaScript subject to the same-origin policy. Tests via `APIRequestContext` can verify status/headers at the HTTP layer, but they do not prove browser CORS behavior.
 
-Dùng page.goto để tạo document origin rồi gọi fetch trong page.evaluate hoặc thao tác qua UI.
+Use `page.goto` to establish a document origin and then invoke `fetch` inside `page.evaluate` or interact through the UI.
 
-## 18. Chạy test trên nhiều browser engine
+## 18. Running tests across multiple browser engines
 
-Browser có thể khác nhau về preflight cache, redirect behavior, cookie privacy, error message và tính năng mới. Nên chạy test trên các engine mà sản phẩm hỗ trợ.
+Browsers can differ in preflight caching, redirect behavior, cookie privacy, error messages, and new features. Run tests on the engines supported by the product.
 
-| Engine | Bộ kiểm thử |
+| Engine | Test suite |
 |---|---|
-| Chromium | CORS, credentials, cookie, preflight, redirect, cache |
-| Firefox | CORS, credentials, cookie, preflight, redirect, cache |
-| WebKit | CORS, credentials, cookie, preflight, redirect, cache |
+| Chromium | CORS, credentials, cookies, preflight, redirects, caching |
+| Firefox | CORS, credentials, cookies, preflight, redirects, caching |
+| WebKit | CORS, credentials, cookies, preflight, redirects, caching |
 
-Ví dụ cấu hình Playwright:
+Example Playwright configuration:
 
 ```typescript
 import { defineConfig, devices } from "@playwright/test";
@@ -791,200 +791,199 @@ export default defineConfig({
 });
 ```
 
-Cấu hình này chỉ định project browser; cần cài browser binaries tương ứng trong CI. Ghi lại browser version để có thể giải thích thay đổi behavior sau khi nâng cấp.
+This configuration specifies browser projects; corresponding browser binaries must be installed in CI. Record browser versions so behavior changes after upgrades can be explained.
 
-### 18.1. Test browser context sạch
+### 18.1. Test in clean browser contexts
 
-Mỗi test độc lập nên dùng context mới hoặc chủ động xóa cookie/cache/service worker. Nếu dùng lại context, preflight cache và cookie từ test trước có thể làm kết quả không ổn định.
+Each independent test should use a fresh context or explicitly clear cookies/cache/service workers. Reusing contexts allows preflight caches and cookies from earlier tests to cause flaky results.
 
-Với test preflight cache, tạo hai lượt có chủ đích trong cùng context; với test cold preflight, dùng context mới. Không xóa cache giữa hai lượt nếu đang muốn xác minh cache behavior.
+For preflight cache tests, purposefully issue two calls within the same context; for cold preflight tests, use a fresh context. Do not clear cache between the two calls when verifying cache behavior.
 
-### 18.2. Test desktop và mobile browser
+### 18.2. Testing desktop and mobile browsers
 
-Nếu sản phẩm hỗ trợ browser mobile, cần test ít nhất các browser/version mục tiêu trên thiết bị hoặc emulator phù hợp. Cookie policy, WebView và embedded browser có thể khác desktop browser.
+If the product supports mobile browsers, test at least the target browsers/versions on appropriate devices or emulators. Cookie policies, WebViews, and embedded browsers can differ from desktop browsers.
 
-Không suy ra behavior của iOS WebView hoặc Android WebView chỉ từ Safari/Chrome desktop. Ghi rõ browser engine, OS và version trong kết quả.
+Do not infer iOS WebView or Android WebView behavior solely from desktop Safari/Chrome. Record browser engine, OS, and version in test results.
 
-## 19. Ma trận kiểm thử CORS toàn diện
+## 19. Comprehensive CORS test matrix
 
-Một test suite nên có các nhóm sau:
+A test suite should include the following categories:
 
-| Nhóm | Case dương | Case âm |
+| Category | Positive case | Negative case |
 |---|---|---|
-| Origin | Origin nằm trong allowlist | Origin lạ, scheme/port khác, null |
-| Method | Method được cho phép | Method không được cho phép |
-| Header | Header được cho phép | Custom header không được cho phép |
-| Preflight | OPTIONS hợp lệ rồi actual request | OPTIONS deny, actual request không được gửi |
-| Credentials | Exact origin + ACAC + cookie hợp lệ | Wildcard + credentials, thiếu ACAC |
-| Cookie | SameSite/Secure đúng | Cookie bị chặn hoặc domain/path sai |
-| Response headers | Exposed header đọc được | Header không expose không đọc được |
-| Error | 401/403/429/500 có CORS header | Error response thiếu CORS header |
-| Cache | Vary Origin đúng | Cache response của origin A phục vụ origin B |
-| Redirect | Redirect chain được phép | Redirect sang origin không được phép |
-| Fetch mode | CORS response đọc được | no-cors trả opaque response |
-| XHR | withCredentials đúng | CORS error và HTTP error được phân biệt |
-| EventSource | Stream được phép | Origin hoặc credential không hợp lệ |
-| WebSocket | Origin và user hợp lệ | Origin lạ, user thiếu quyền |
-| Resource API | Canvas đọc được khi CORS đúng | Canvas bị taint khi thiếu CORS |
-| Browser engine | Behavior đúng trên engine hỗ trợ | Sai khác engine/version được phát hiện |
+| Origin | Origin in allowlist | Unknown origin, different scheme/port, `null` |
+| Method | Allowed method | Disallowed method |
+| Header | Allowed header | Disallowed custom header |
+| Preflight | Valid `OPTIONS` then actual request | `OPTIONS` denied, actual request not sent |
+| Credentials | Exact origin + ACAC + valid cookie | Wildcard + credentials, missing ACAC |
+| Cookie | Proper `SameSite`/`Secure` | Blocked cookie or wrong domain/path |
+| Response headers | Exposed header readable | Unexposed header unreadable |
+| Error | `401`/`403`/`429`/`500` has CORS headers | Error response missing CORS headers |
+| Cache | Proper `Vary: Origin` | Cached response from origin A served to origin B |
+| Redirect | Permitted redirect chain | Redirect to disallowed origin |
+| Fetch mode | CORS response readable | `no-cors` returns opaque response |
+| XHR | Proper `withCredentials` | CORS error and HTTP error distinguished |
+| EventSource | Permitted stream | Invalid origin or credentials |
+| WebSocket | Valid origin and user | Unknown origin, unauthorized user |
+| Resource API | Canvas readable when CORS is right | Canvas tainted when CORS is missing |
+| Browser engine | Correct behavior on supported engines | Engine/version differences detected |
 
-### 19.1. Ghi nhận cả browser và server
+### 19.1. Recording both browser and server evidence
 
-Mỗi case nên thu thập:
+Each test case should collect:
 
-- Browser engine và version.
+- Browser engine and version.
 - Document origin.
 - API origin.
-- Request mode và credentials mode.
-- Request method và request headers.
-- Có preflight hay không.
-- Response status và CORS headers.
+- Request mode and credentials mode.
+- Request method and request headers.
+- Whether preflight occurred.
+- Response status and CORS headers.
 - JavaScript result/error.
 - Server-side request log.
-- Cookie được gửi hay không.
-- Redirect chain và cache behavior.
+- Whether cookies were sent.
+- Redirect chain and cache behavior.
 
-Không dùng mỗi screenshot console làm bằng chứng duy nhất. Kết hợp browser automation assertion, network event và server-side log.
+Do not rely solely on console screenshots as proof. Combine browser automation assertions, network events, and server-side logs.
 
-## 20. Chẩn đoán CORS failure trong DevTools
+## 20. Diagnosing CORS failures in DevTools
 
-Khi browser chặn response, JavaScript thường chỉ thấy một thông báo tổng quát. DevTools giúp phân biệt lỗi preflight, response header, network và cookie.
+When the browser blocks a response, JavaScript typically sees only a generic message. DevTools helps distinguish preflight, response-header, network, and cookie errors.
 
-### 20.1. Kiểm tra Network panel
+### 20.1. Inspecting the Network panel
 
-- Tìm request OPTIONS nếu request cần preflight.
-- Kiểm tra Origin.
-- Kiểm tra Access-Control-Request-Method.
-- Kiểm tra Access-Control-Request-Headers.
-- Xem status và response headers của preflight.
-- Xác nhận actual request có được gửi không.
-- Kiểm tra response headers của actual request.
-- Xem redirect chain.
-- Xem cookie request/blocked reason nếu DevTools hỗ trợ.
+- Look for the `OPTIONS` request if the request requires preflight.
+- Inspect `Origin`.
+- Inspect `Access-Control-Request-Method`.
+- Inspect `Access-Control-Request-Headers`.
+- Check the status and response headers of the preflight.
+- Confirm whether the actual request was sent.
+- Inspect response headers of the actual request.
+- Review the redirect chain.
+- Inspect request cookies/blocked reasons if DevTools supports them.
 
-### 20.2. Các dấu hiệu thường gặp
+### 20.2. Common symptoms
 
-| Dấu hiệu | Nguyên nhân có thể |
+| Symptom | Possible cause |
 |---|---|
-| OPTIONS trả 401/403 | Authentication middleware chặn preflight |
-| OPTIONS thành công nhưng POST không gửi | Allow method/header không khớp |
-| POST đã tới server nhưng JS báo CORS | Actual response thiếu hoặc sai CORS header |
-| 200 trong Network nhưng fetch reject | Browser không cho expose response |
-| Cookie không có trong request | SameSite, Secure, domain/path hoặc third-party cookie policy |
-| response.headers.get() trả null | Header chưa được expose hoặc không có |
-| Chỉ lỗi sau deploy/CDN | Cache thiếu Vary: Origin hoặc edge config khác |
-| Chỉ lỗi khi redirect | Origin cuối hoặc preflight/redirect behavior không tương thích |
-| Chỉ lỗi ở một browser | Khác biệt engine, privacy policy hoặc version |
+| `OPTIONS` returns `401`/`403` | Authentication middleware blocks preflight |
+| `OPTIONS` succeeds yet `POST` is not sent | Allowed method/header mismatch |
+| `POST` reached the server yet JS reports CORS | Actual response lacks or has incorrect CORS headers |
+| `200` in Network yet `fetch` rejects | Browser refuses to expose the response |
+| Cookie absent from request | `SameSite`, `Secure`, domain/path, or third-party cookie policy |
+| `response.headers.get()` returns `null` | Header not exposed or absent |
+| Fails only after deploy/CDN | Cache missing `Vary: Origin` or different edge config |
+| Fails only on redirect | Final origin or preflight/redirect behavior incompatible |
+| Fails only in one browser | Engine, privacy policy, or version differences |
 
-### 20.3. Console không phải toàn bộ câu trả lời
+### 20.3. Console is not the whole answer
 
-CORS error message có thể khác nhau theo browser. Test automation nên assert behavior observable như fetch resolve/reject, status/body và server log; tránh assert nguyên văn console message vì nội dung không ổn định giữa phiên bản.
+CORS error messages can differ across browsers. Test automation should assert observable behavior such as fetch resolve/reject, status/body, and server logs; avoid asserting verbatim console message text because phrasing is unstable across versions.
 
-## 21. Private Network Access và browser policy thay đổi
+## 21. Private Network Access and changing browser policies
 
-Một số browser triển khai hoặc thử nghiệm các cơ chế bổ sung khi một trang public truy cập tài nguyên ở mạng private. Các thay đổi này có thể bổ sung preflight hoặc yêu cầu response header riêng tùy browser/version và cấu hình.
+Some browsers implement or experiment with additional mechanisms when a public page accesses resources on a private network. These changes can add preflights or require dedicated response headers depending on browser/version and configuration.
 
-Nếu ứng dụng truy cập API trong mạng nội bộ từ một public origin:
+If an application accesses an internal-network API from a public origin:
 
-- Kiểm tra browser/version thực tế được hỗ trợ.
-- Test preflight liên quan đến private network nếu browser mục tiêu sử dụng.
-- Cấu hình server theo tài liệu của browser và môi trường triển khai.
-- Không xem browser permission là thay thế network segmentation hoặc authentication.
-- Không dựa vào một browser feature đang thay đổi để làm ranh giới bảo mật duy nhất.
+- Check the actual supported browsers/versions.
+- Test private-network-related preflights if used by target browsers.
+- Configure the server per browser documentation and deployment environment.
+- Never treat browser permissions as a replacement for network segmentation or authentication.
+- Never rely on an evolving browser feature as the sole security boundary.
 
-Ghi rõ version và flag trong CI khi test tính năng này. Tránh bật flag đặc biệt chỉ để test pass nếu production browser không có cùng cấu hình.
+Record versions and flags in CI when testing such features. Avoid enabling special flags just to make tests pass if production browsers lack the same configuration.
 
-## 22. Tích hợp browser tests vào CI/CD
+## 22. Integrating browser tests into CI/CD
 
-Browser CORS tests cần chạy như một phần của security regression suite.
+Browser CORS tests should run as part of the security regression suite.
 
-Một pipeline tham khảo:
+Reference pipeline:
 
-1. Khởi chạy frontend test origin và API fixture origin.
-2. Cấu hình DNS/hosts và HTTPS certificate cho test domains.
-3. Khởi chạy gateway/reverse proxy nếu production có sử dụng.
-4. Seed dữ liệu test và credential giả.
-5. Chạy unit/integration test cho policy và middleware.
-6. Chạy Playwright trên Chromium, Firefox và WebKit.
-7. Thu thập browser trace, screenshot và server request log khi fail.
-8. Dọn context, cookie, storage và test data.
-9. Chặn release nếu origin lạ đọc được dữ liệu hoặc preflight policy sai.
+1. Start the frontend test origin and API fixture origin.
+2. Configure DNS/hosts and HTTPS certificates for test domains.
+3. Start the gateway/reverse proxy if production uses one.
+4. Seed test data and fake credentials.
+5. Run unit/integration tests for policy and middleware.
+6. Run Playwright on Chromium, Firefox, and WebKit.
+7. Collect browser traces, screenshots, and server request logs on failure.
+8. Clean up contexts, cookies, storage, and test data.
+9. Block release if an unknown origin can read data or preflight policy is wrong.
 
-### 22.1. Giữ test deterministic
+### 22.1. Keeping tests deterministic
 
-- Dùng fixture server có response cố định.
-- Không phụ thuộc API Internet bên thứ ba.
-- Đồng bộ clock khi test expiry.
-- Tạo context mới cho test độc lập.
-- Đợi server log bằng correlation ID thay vì sleep cố định.
-- Không dùng browser cache chung giữa test nếu không kiểm soát.
-- Ghi browser version và test environment.
-- Retry test chỉ để điều tra flakiness, không che lỗi security.
+- Use a fixture server with fixed responses.
+- Do not depend on third-party Internet APIs.
+- Synchronize clocks when testing expiry.
+- Create fresh contexts for independent tests.
+- Wait for server logs using a correlation ID rather than fixed sleeps.
+- Avoid sharing browser caches across tests unless controlled.
+- Record browser versions and test environment details.
+- Retry tests only to investigate flakiness, never to mask security failures.
 
-### 22.2. Test qua gateway thật hoặc cấu hình tương đương
+### 22.2. Testing through a real gateway or equivalent configuration
 
-Nếu production CORS header được thêm ở CDN/API gateway, test chỉ gọi application port có thể bỏ sót cấu hình thực tế. Nên có ít nhất một suite qua cùng gateway configuration hoặc một deployment test tương đương.
+If production CORS headers are added at the CDN/API gateway, tests hitting only the application port can miss actual behavior. Include at least one suite running through the same gateway configuration or an equivalent test deployment.
 
-Đảm bảo gateway và application không cùng thêm duplicate Access-Control-Allow-Origin, không ghi đè Vary và không bỏ CORS header trên error response.
+Ensure the gateway and application do not both add duplicate `Access-Control-Allow-Origin` headers, overwrite `Vary`, or drop CORS headers on error responses.
 
-## 23. Những lỗi thiết kế thường gặp
+## 23. Common design mistakes
 
-1. **Dùng curl để chứng minh CORS hoạt động.** curl không thực thi same-origin policy.
-2. **Dùng Playwright APIRequestContext để test browser CORS.** Đây là HTTP client, không phải page context.
-3. **Chỉ kiểm tra OPTIONS.** Actual response vẫn có thể thiếu CORS header.
-4. **Chỉ kiểm tra fetch reject.** Không biết simple request đã tới server hay chưa.
-5. **Cho phép mọi Origin bằng reflection.** Có thể cho website độc hại đọc dữ liệu.
-6. **Dùng wildcard với credentials.** Browser từ chối expose response.
-7. **Quên Vary: Origin.** Cache có thể phục vụ response với CORS header sai.
-8. **Bắt authentication trên preflight.** OPTIONS bị 401/403 trước khi CORS middleware xử lý.
-9. **Cho rằng CORS ngăn CSRF.** Simple request vẫn có thể tới server.
-10. **Cho rằng CORS áp dụng cho WebSocket giống Fetch.** WebSocket cần kiểm tra Origin và authorization ở handshake/server.
-11. **Nhầm origin với site.** Test subdomain không bao phủ cookie cross-site.
-12. **Bỏ qua third-party cookie policy.** CORS đúng nhưng cookie vẫn không được gửi.
-13. **Chỉ test response 200.** Error response thiếu CORS header làm frontend không đọc được lỗi.
-14. **Không test preflight cache.** Test có thể pass do cache cũ.
-15. **Dùng Origin null như trusted origin.** Opaque origin không xác định site tin cậy.
-16. **Không test redirect.** Request có thể kết thúc ở origin khác.
-17. **Chỉ chạy Chromium.** Khác biệt Firefox/WebKit không được phát hiện.
-18. **Test qua controller mà bỏ gateway.** Header có thể bị thêm, xóa hoặc duplicate ở edge.
-19. **Assert nguyên văn browser console message.** Test dễ vỡ khi browser đổi cách diễn đạt.
-20. **Đưa credential production vào test.** Trace hoặc report có thể làm lộ secret.
+1. **Using `curl` to prove CORS works.** `curl` does not enforce the same-origin policy.
+2. **Using Playwright `APIRequestContext` to test browser CORS.** It is an HTTP client, not a page context.
+3. **Checking only `OPTIONS`.** The actual response can still lack CORS headers.
+4. **Checking only that `fetch` rejects.** Does not reveal whether a simple request reached the server.
+5. **Allowing every `Origin` via reflection.** Can let malicious websites read data.
+6. **Using a wildcard with credentials.** Browsers refuse to expose the response.
+7. **Forgetting `Vary: Origin`.** Caches may serve responses with the wrong CORS headers.
+8. **Requiring authentication on preflight.** `OPTIONS` gets `401`/`403` before CORS middleware runs.
+9. **Assuming CORS prevents CSRF.** Simple requests can still reach the server.
+10. **Assuming CORS applies to WebSockets like Fetch.** WebSockets require server-side `Origin` validation and authorization during handshake.
+11. **Confusing origin with site.** Testing subdomains does not cover cross-site cookies.
+12. **Ignoring third-party cookie policies.** CORS is valid yet cookies are still withheld.
+13. **Testing only `200` responses.** Error responses missing CORS headers prevent the frontend from reading errors.
+14. **Not testing preflight caching.** Tests can pass due to stale cached entries.
+15. **Using `Origin: null` as a trusted origin.** Opaque origins do not identify a trusted site.
+16. **Not testing redirects.** Requests may terminate at a different origin.
+17. **Running only Chromium.** Firefox/WebKit differences go undetected.
+18. **Testing controllers while bypassing the gateway.** Headers may be added, stripped, or duplicated at the edge.
+19. **Asserting verbatim browser console messages.** Tests become brittle when browsers reword messages.
+20. **Putting production credentials into tests.** Traces or reports can leak secrets.
 
-## 24. Checklist kiểm thử browser CORS
+## 24. Browser CORS testing checklist
 
-Trước khi phát hành thay đổi CORS, hãy xác nhận:
+Before releasing CORS changes, verify:
 
-- [ ] Test chạy từ một document origin thật và gọi một API origin khác.
-- [ ] Có test same-origin, cross-origin same-site và cross-site.
-- [ ] Test dùng browser page context, không chỉ curl hoặc APIRequestContext.
-- [ ] Origin được browser tạo tự động; test không giả lập bằng header tự đặt.
-- [ ] Có case origin allow, deny, scheme/port khác và null.
-- [ ] Có case request safelisted không preflight.
-- [ ] Có case request cần preflight do method/header/content type.
-- [ ] Preflight được xử lý trước authentication middleware phù hợp.
-- [ ] Test xác nhận actual request không gửi khi preflight thất bại.
-- [ ] Test xác nhận simple request có thể tới server dù JS không đọc được response.
-- [ ] Credentials test dùng exact allowed origin và ACAC true.
-- [ ] Wildcard origin với credentials bị từ chối.
-- [ ] Cookie test kiểm tra SameSite, Secure, domain, path và third-party policy.
-- [ ] Custom response header chỉ đọc được khi được expose.
-- [ ] Error response 4xx/5xx có CORS behavior đúng.
-- [ ] Cache test kiểm tra Vary: Origin và cold/warm preflight.
-- [ ] Redirect chain được kiểm tra qua browser thật.
-- [ ] Fetch, XHR và EventSource được test nếu ứng dụng sử dụng.
-- [ ] WebSocket có Origin validation và authorization riêng.
-- [ ] Resource APIs như image/canvas được test nếu ứng dụng cần đọc dữ liệu cross-origin.
-- [ ] Chạy trên browser engine/version mà sản phẩm hỗ trợ.
-- [ ] Có server-side log để đối chiếu request thực tế.
-- [ ] CI giữ trace/screenshot khi fail nhưng không ghi credential thật.
-- [ ] Test qua gateway hoặc deployment tương đương production.
-- [ ] CORS được xem là response-sharing policy, không thay authorization hoặc CSRF protection.
+- [ ] Tests run from a real document origin calling a different API origin.
+- [ ] Same-origin, cross-origin same-site, and cross-site cases are tested.
+- [ ] Tests use a browser page context, not only `curl` or `APIRequestContext`.
+- [ ] `Origin` is generated automatically by the browser; tests do not mock it with manually set headers.
+- [ ] Cases cover allowed origin, denied origin, differing scheme/port, and `null`.
+- [ ] Cases cover safelisted requests without preflight.
+- [ ] Cases cover requests requiring preflight due to method/header/content type.
+- [ ] Preflight is processed before appropriate authentication middleware.
+- [ ] Tests confirm the actual request is not sent when preflight fails.
+- [ ] Tests confirm simple requests can reach the server even if JS cannot read the response.
+- [ ] Credential tests use an exact allowed origin and `ACAC: true`.
+- [ ] Wildcard origins with credentials are rejected.
+- [ ] Cookie tests verify `SameSite`, `Secure`, domain, path, and third-party policies.
+- [ ] Custom response headers are readable only when exposed.
+- [ ] `4xx`/`5xx` error responses exhibit proper CORS behavior.
+- [ ] Cache tests check `Vary: Origin` and cold/warm preflight.
+- [ ] Redirect chains are verified through a real browser.
+- [ ] Fetch, XHR, and EventSource are tested if used by the application.
+- [ ] WebSockets have dedicated `Origin` validation and authorization.
+- [ ] Resource APIs such as image/canvas are tested if cross-origin data reading is needed.
+- [ ] Tests run on product-supported browser engines/versions.
+- [ ] Server-side logs exist to correlate actual requests.
+- [ ] CI retains traces/screenshots on failure without recording real credentials.
+- [ ] Tests run through a gateway or production-equivalent deployment.
+- [ ] CORS is treated as a response-sharing policy, not a replacement for authorization or CSRF protection.
 
-## 25. Kết luận
+## 25. Conclusion
 
-CORS là cơ chế browser thực thi, vì vậy một cấu hình chỉ được xem là đã kiểm chứng khi được thử từ một document origin thật trong browser. Test phải phân biệt request có preflight và không có preflight, xác nhận cả OPTIONS lẫn actual response, và đối chiếu kết quả JavaScript với request mà server thực sự nhận.
+CORS is a browser-enforced mechanism, so a configuration is considered verified only when tested from a real document origin inside a browser. Tests must distinguish preflighted from non-preflighted requests, assert both `OPTIONS` and actual responses, and correlate JavaScript outcomes with what the server actually received.
 
-Credentials và cookie cần được kiểm tra cùng Access-Control-Allow-Origin, Access-Control-Allow-Credentials, SameSite, Secure và third-party cookie policy. Response header cần được expose đúng; cache phải phân biệt Origin; redirect, error response và browser API khác cũng cần test theo behavior thực tế.
+Credentials and cookies must be checked together with `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`, `SameSite`, `Secure`, and third-party cookie policies. Response headers must be properly exposed; caches must differentiate `Origin`; redirects, error responses, and other browser APIs must also be tested against actual behavior.
 
-Một suite tốt chạy trên các browser engine mục tiêu, dùng context sạch và fixture hai origin, lưu server-side evidence và kiểm thử qua gateway gần production. CORS không thay authorization hay CSRF defense. Khi kiểm thử đúng nơi browser thực thi policy, nhóm phát triển có thể phát hiện lỗi mà unit test hoặc HTTP client thông thường không nhìn thấy.
-
+A strong suite runs across target browser engines, uses clean contexts and a two-origin fixture, captures server-side evidence, and tests through a production-like gateway. CORS does not replace authorization or CSRF defense. By testing right where the browser enforces policy, engineering teams catch issues that unit tests and ordinary HTTP clients miss.

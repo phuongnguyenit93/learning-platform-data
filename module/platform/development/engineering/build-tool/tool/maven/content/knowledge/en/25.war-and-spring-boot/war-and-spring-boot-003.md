@@ -1,39 +1,39 @@
-# Tài nguyên web, cấu hình WAR và kiểm tra sản phẩm bàn giao trong Maven và Spring Boot
+# Web Resources, WAR Configuration, and Deliverable Inspection in Maven and Spring Boot
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Khi xây dựng ứng dụng Java phục vụ HTTP trên servlet container, **WAR (Web Application Archive)** là một định dạng bàn giao phổ biến. Khác JAR thư viện thông thường, WAR có quy ước riêng cho **web root**, **classpath của ứng dụng**, **thư viện trong WEB-INF/lib** và **deployment descriptors**. Maven WAR Plugin tạo cấu trúc đó; Spring Boot Maven Plugin có thể tiếp tục **repackage** thành một WAR vừa triển khai trong servlet container tương thích, vừa chạy độc lập với `java -jar`.
+When building a Java application serving HTTP on a servlet container, **WAR (Web Application Archive)** is a common deliverable format. Unlike a regular library JAR, a WAR has specific conventions for **web root**, **application classpath**, **libraries in `WEB-INF/lib`**, and **deployment descriptors**. The Maven WAR Plugin generates that structure; the Spring Boot Maven Plugin can further **repackage** it into a WAR that both deploys in a compatible servlet container and runs standalone with `java -jar`.
 
-Một thay đổi tưởng nhỏ như đặt file HTML vào `src/main/resources` thay vì `src/main/webapp` có thể làm thay đổi vị trí của file trong WAR. Một file xuất hiện trong `target/classes` không chứng minh file cuối cùng đã có đúng path; một build `BUILD SUCCESS` cũng chưa chứng minh WAR chạy được trên container đích.
+A seemingly minor change—such as placing an HTML file in `src/main/resources` instead of `src/main/webapp`—can change where the file ends up inside the WAR. A file appearing in `target/classes` does not prove the final file has the right path; a `BUILD SUCCESS` build also does not prove the WAR runs on the target container.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-1. Hiểu `<packaging>war</packaging>`, phase `package` và goal `war:war`.
-2. Tách đúng **web assets**, **application classpath resources**, **test fixtures** và dữ liệu cấu hình runtime.
-3. Dùng `src/main/webapp`, `src/main/resources`, `webResources`, `targetPath`, `includes` và `excludes` đúng mục đích.
-4. Cấu hình Maven WAR Plugin, xử lý `web.xml` hoặc khởi tạo Servlet bằng Java/Spring Boot.
-5. Phân biệt **WAR truyền thống** với **Spring Boot executable WAR**, classpath `WEB-INF/lib` và `WEB-INF/lib-provided`.
-6. Đọc và kiểm tra artifact cuối bằng `jar tf`, `java.util.zip.ZipFile`, test và HTTP smoke test.
-7. Khoanh vùng lỗi deployment, resource 404, context path, xung đột servlet API, thiếu dependencies và file bí mật lọt vào WAR.
-8. Xây dựng một dự án Java 17 + Spring Boot 3.3.5 có unit/integration-style MockMvc tests và một chương trình kiểm tra WAR sau package.
+1. Understand `<packaging>war</packaging>`, the `package` phase, and the `war:war` goal.
+2. Properly separate **web assets**, **application classpath resources**, **test fixtures**, and runtime configuration data.
+3. Use `src/main/webapp`, `src/main/resources`, `webResources`, `targetPath`, `includes`, and `excludes` for their intended purposes.
+4. Configure the Maven WAR Plugin, handle `web.xml`, or initialize Servlets via Java/Spring Boot.
+5. Distinguish a **traditional WAR** from a **Spring Boot executable WAR**, and `WEB-INF/lib` from `WEB-INF/lib-provided`.
+6. Read and verify the final artifact with `jar tf`, `java.util.zip.ZipFile`, tests, and HTTP smoke tests.
+7. Isolate deployment errors, 404 resources, context paths, servlet API conflicts, missing dependencies, and secrets leaking into the WAR.
+8. Build a Java 17 + Spring Boot 3.3.5 project with unit/integration-style MockMvc tests and a post-package WAR inspection program.
 
-**Điểm chốt:** bàn giao WAR phải được đánh giá từ **file `.war` cuối cùng và môi trường triển khai thật**, không chỉ từ source tree hoặc trạng thái IDE.
+**Key takeaway:** a WAR deliverable must be evaluated from **the final `.war` file and the real deployment environment**, not just from the source tree or IDE state.
 
-## 2. WAR, JAR, plugin và lifecycle khác nhau thế nào?
+## 2. How Do WAR, JAR, Plugins, and Lifecycle Differ?
 
-| Khái niệm | Ví dụ | Tác dụng |
+| Concept | Example | Effect |
 | --- | --- | --- |
-| Project packaging | `war` | Chọn main artifact WAR và default lifecycle bindings |
-| Maven build phase | `package` | Mốc đóng gói trong default lifecycle |
-| Plugin | `org.apache.maven.plugins:maven-war-plugin:3.4.0` | Tạo nội dung và file WAR |
-| Plugin goal | `war:war` | Đóng gói WAR từ project hiện tại |
-| Main artifact | `demo:war-delivery-lab:1.0.0`, extension `war` | Artifact chính để install/deploy |
-| Web root | `src/main/webapp` | Tài nguyên nằm gần gốc WAR hoặc dưới WEB-INF |
-| Classpath resource | `src/main/resources` | Resource đi qua `target/classes` tới `WEB-INF/classes` |
-| Dependency | `spring-webmvc`, `jakarta.servlet-api`, Tomcat... | Được đặt vào WAR tùy Maven scope và repackaging |
-| Spring Boot repackage | `spring-boot:repackage` | Tạo executable WAR với Boot loader và layout tương ứng |
+| Project packaging | `war` | Selects WAR main artifact and default lifecycle bindings |
+| Maven build phase | `package` | Packaging milestone in the default lifecycle |
+| Plugin | `org.apache.maven.plugins:maven-war-plugin:3.4.0` | Builds WAR contents and archive |
+| Plugin goal | `war:war` | Packages WAR from the current project |
+| Main artifact | `demo:war-delivery-lab:1.0.0`, extension `war` | Main artifact to install/deploy |
+| Web root | `src/main/webapp` | Resources near the WAR root or under `WEB-INF` |
+| Classpath resource | `src/main/resources` | Resources flowing through `target/classes` to `WEB-INF/classes` |
+| Dependency | `spring-webmvc`, `jakarta.servlet-api`, Tomcat... | Placed in the WAR according to Maven scope and repackaging |
+| Spring Boot repackage | `spring-boot:repackage` | Builds executable WAR with Boot loader and corresponding layout |
 
-Một project Maven bình thường có thể có:
+A normal Maven project might have:
 
 ```xml
 <modelVersion>4.0.0</modelVersion>
@@ -43,15 +43,15 @@ Một project Maven bình thường có thể có:
 <packaging>war</packaging>
 ```
 
-Theo default lifecycle, `war:war` được gắn ở phase `package`. Với `finalName` mặc định, Maven có thể sinh:
+In the default lifecycle, `war:war` is bound to the `package` phase. With the default `finalName`, Maven produces:
 
 ```text
 target/war-delivery-lab-1.0.0.war
 ```
 
-Khác với file `.jar`, project `war` được thiết kế theo layout **Servlet web application**. Nó không mặc nhiên cần phương thức `main` nếu chỉ triển khai vào một servlet container bên ngoài.
+Unlike a `.jar` file, a `war` project is designed around the **Servlet web application** layout. It does not inherently require a `main` method if it is only deployed to an external servlet container.
 
-### 2.1. Các lệnh Maven cần phân biệt
+### 2.1. Maven Commands to Distinguish
 
 ```bash
 mvn -B test
@@ -60,16 +60,16 @@ mvn -B clean verify
 mvn org.apache.maven.plugins:maven-war-plugin:3.4.0:war
 ```
 
-- `mvn test` chạy compile và test theo lifecycle, thường **chưa** đóng gói WAR.
-- `mvn package` chạy các phase trước và tạo WAR.
-- `mvn clean verify` xóa output cũ, đi qua packaging và các phase tiếp theo; phù hợp để kiểm chứng build sạch.
-- Gọi **goal `war:war` trực tiếp** không tự chạy mọi phase của default lifecycle. Nếu class, resource hoặc generated output còn thiếu, file WAR có thể sai hoặc build fail.
+- `mvn test` runs compile and test per the lifecycle, usually **not** packaging the WAR yet.
+- `mvn package` runs earlier phases and builds the WAR.
+- `mvn clean verify` clears old output, goes through packaging and subsequent phases; suitable for verifying a clean build.
+- Calling **the `war:war` goal directly** does not automatically run all default lifecycle phases. If classes, resources, or generated outputs are missing, the WAR may be wrong or the build may fail.
 
-**Không thay thế clean verify bằng lời gọi trực tiếp goal `war:war`** trong quy trình QA. Một archive có thể tồn tại dù pipeline test chưa chạy đúng.
+**Do not replace `clean verify` with a direct call to `war:war`** in QA workflows. An archive may still be produced even if the test pipeline has not run properly.
 
-## 3. Cấu trúc chuẩn của WAR truyền thống
+## 3. Standard Structure of a Traditional WAR
 
-Một WAR có thể được hình dung như sau:
+A WAR can be visualized as follows:
 
 ```text
 war-delivery-lab-1.0.0.war
@@ -86,43 +86,43 @@ war-delivery-lab-1.0.0.war
     │   ├── application.properties
     │   └── static/assets/site.css
     ├── lib/
-    │   └── <cac-thu-vien-runtime>.jar
-    ├── lib-provided/          (khi Spring Boot repackage executable WAR)
-    │   └── <thu-vien-container-provided>.jar
+    │   └── <runtime-libraries>.jar
+    ├── lib-provided/          (when Spring Boot repackages an executable WAR)
+    │   └── <container-provided-libraries>.jar
     └── private-note.txt
 ```
 
-Đây là **sơ đồ có chọn lọc**, không phải danh sách đầy đủ mọi entry của plugin/framework. WAR thật có thể có thêm Boot loader, Maven metadata, resource/class khác và những directory entries của ZIP.
+This is a **selective diagram**, not an exhaustive list of every plugin/framework entry. A real WAR may also have the Boot loader, Maven metadata, other resources/classes, and ZIP directory entries.
 
-Các vùng quan trọng:
+Important regions:
 
-- **Web root**: `pages/about.html`, images, CSS, JS ở gốc webapp. Servlet container có thể phục vụ tài nguyên phù hợp theo các quy tắc bảo vệ/servlet mapping của nó.
-- **`WEB-INF`**: vùng nội bộ của ứng dụng web. Servlet container chuẩn không trực tiếp phục vụ file ở đây như một static URL công khai.
-- **`WEB-INF/classes`**: class sản phẩm và application resources. Đây là một classpath root khi ứng dụng triển khai theo mô hình WAR.
-- **`WEB-INF/lib`**: các JAR cần ở runtime theo scope/packaging, được container đưa vào application classloader.
-- **`WEB-INF/lib-provided`**: vùng do Spring Boot executable WAR sử dụng cho dependencies cung cấp bởi container bên ngoài khi deploy; Boot loader có thể sử dụng chúng khi chạy `java -jar`.
-- **`META-INF/MANIFEST.MF`**: metadata, không đồng nghĩa toàn bộ nội dung deployment.
+- **Web root**: `pages/about.html`, images, CSS, JS at the webapp root. The servlet container can serve suitable resources per its protection/servlet mapping rules.
+- **`WEB-INF`**: internal area of the web application. A standard servlet container does not directly serve files here as public static URLs.
+- **`WEB-INF/classes`**: production classes and application resources. This acts as a classpath root when the application is deployed as a WAR.
+- **`WEB-INF/lib`**: JARs needed at runtime per scope/packaging, loaded into the application classloader by the container.
+- **`WEB-INF/lib-provided`**: area used by a Spring Boot executable WAR for dependencies supplied by an external container upon deploy; the Boot loader uses them when running `java -jar`.
+- **`META-INF/MANIFEST.MF`**: metadata, not equivalent to full deployment contents.
 
-**Không được coi `WEB-INF` là kho bí mật an toàn tuyệt đối.** Nó bị ngăn truy cập HTTP trực tiếp theo tiêu chuẩn container, nhưng bất kỳ ai nhận được WAR vẫn có thể giải nén archive và đọc file. Secrets cần secret manager/config runtime, không nhúng vào WAR.
+**Do not treat `WEB-INF` as an absolute secret vault.** Direct HTTP access is blocked by container standards, but anyone who obtains the WAR can still extract the archive and read the files. Secrets belong in a secret manager/runtime config, not embedded in the WAR.
 
-## 4. Bốn nhóm tài nguyên cần tách
+## 4. Four Resource Groups to Separate
 
-| Nhóm | Đường dẫn input phổ biến | Đường dẫn trong WAR | Ý nghĩa |
+| Group | Common Input Path | Path Inside WAR | Meaning |
 | --- | --- | --- | --- |
-| Web-root assets | `src/main/webapp/pages/about.html` | `pages/about.html` | Nội dung thuộc webapp root |
-| App classpath resources | `src/main/resources/static/assets/site.css` | `WEB-INF/classes/static/assets/site.css` | Spring Boot static resource handler phục vụ HTTP khi cấu hình mặc định phù hợp |
-| Java bytecode | `src/main/java/demo/war/...java` | `WEB-INF/classes/demo/war/...class` | Code servlet/controller của ứng dụng |
-| Test-only files | `src/test/resources/fixtures/test-only.txt` | Thường **không có** trong WAR | Chỉ có trên test classpath |
-| Extra webResources | `src/main/war-assets/release.txt` | Ví dụ `meta/release.txt` | Thêm resource từ directory riêng bằng WAR Plugin |
-| External runtime secrets | Environment variable / secret mount / config service | **Không đóng gói** | Dữ liệu chỉ cấp khi deploy/runtime |
+| Web-root assets | `src/main/webapp/pages/about.html` | `pages/about.html` | Content belonging to webapp root |
+| App classpath resources | `src/main/resources/static/assets/site.css` | `WEB-INF/classes/static/assets/site.css` | Spring Boot static resource handler serves over HTTP when default config applies |
+| Java bytecode | `src/main/java/demo/war/...java` | `WEB-INF/classes/demo/war/...class` | Application servlet/controller code |
+| Test-only files | `src/test/resources/fixtures/test-only.txt` | Typically **absent** from WAR | Present only on test classpath |
+| Extra webResources | `src/main/war-assets/release.txt` | e.g. `meta/release.txt` | Adds resources from a separate directory via WAR Plugin |
+| External runtime secrets | Environment variable / secret mount / config service | **Not packaged** | Data supplied only at deploy/runtime |
 
-Sự khác biệt giữa hai thư mục quan trọng nhất:
+The distinction between the two most important directories:
 
-### 4.1. src/main/webapp là web root
+### 4.1. `src/main/webapp` Is the Web Root
 
-Maven WAR Plugin có parameter `warSourceDirectory`, mặc định là `${basedir}/src/main/webapp`. Nội dung trong đó được đưa vào webapp root theo cấu hình.
+The Maven WAR Plugin has the `warSourceDirectory` parameter, defaulting to `${basedir}/src/main/webapp`. Its contents are placed into the webapp root per configuration.
 
-Ví dụ:
+Example:
 
 ```text
 src/main/webapp/
@@ -130,18 +130,18 @@ src/main/webapp/
 └── WEB-INF/private-note.txt
 ```
 
-Khi `war:war` chạy, file thường tương ứng với entries:
+When `war:war` runs, the files correspond to entries:
 
 ```text
 pages/about.html
 WEB-INF/private-note.txt
 ```
 
-`pages/about.html` là asset ở web root. `WEB-INF/private-note.txt` thuộc nội bộ container; tên "private" trong bài chỉ là minh họa vị trí, **không lưu thông tin nhạy cảm thật** trong đó.
+`pages/about.html` is a web root asset. `WEB-INF/private-note.txt` is internal to the container; the name "private" here only illustrates placement, **do not store real sensitive information** in it.
 
-### 4.2. src/main/resources là Java classpath resources
+### 4.2. `src/main/resources` Is Java Classpath Resources
 
-Với Maven Resources Plugin, `src/main/resources` thường được copy vào `target/classes` ở phase `process-resources`. WAR Plugin đặt những file này dưới `WEB-INF/classes`:
+With the Maven Resources Plugin, `src/main/resources` is normally copied to `target/classes` in the `process-resources` phase. The WAR Plugin places these files under `WEB-INF/classes`:
 
 ```text
 src/main/resources/static/assets/site.css
@@ -151,79 +151,79 @@ target/classes/static/assets/site.css
 WEB-INF/classes/static/assets/site.css
 ```
 
-Trong Spring Boot MVC, thư mục classpath `/static` nằm trong nhóm static resource locations mặc định. Với cấu hình thích hợp, HTTP path `/assets/site.css` được map tới resource `/static/assets/site.css`. **Không nhầm đường dẫn HTTP với đường dẫn vật lý bên trong WAR**.
+In Spring Boot MVC, the classpath directory `/static` is one of the default static resource locations. With appropriate configuration, the HTTP path `/assets/site.css` maps to the resource `/static/assets/site.css`. **Do not confuse the HTTP path with the physical path inside the WAR.**
 
-Một ứng dụng thuần Servlet không tự nhận toàn bộ quy tắc static resource của Spring Boot; Servlet container và servlet mappings quyết định cách resource được phục vụ.
+A plain Servlet application does not automatically inherit Spring Boot's static resource rules; the Servlet container and servlet mappings determine how resources are served.
 
-### 4.3. src/test/resources không phải web asset phát hành
+### 4.3. `src/test/resources` Is Not a Release Web Asset
 
-Các file `src/test/resources` đi vào `target/test-classes`, phục vụ unit/integration tests, và **không được thêm vào main WAR mặc định**. Nếu test fixture xuất hiện trong WAR, cần kiểm tra build/resource roots hoặc cấu hình WAR Plugin có copy quá rộng không.
+Files in `src/test/resources` go to `target/test-classes` for unit/integration tests and **are not added to the main WAR by default**. If a test fixture appears inside the WAR, check the build/resource roots or whether the WAR Plugin configuration copies too broadly.
 
-Một phép thử JUnit đọc được fixture **không chứng minh** fixture đã bị/không bị đóng gói; phải kiểm tra archive `.war` sau phase `package`.
+A JUnit test being able to read a fixture **does not prove** whether the fixture was or was not packaged; you must inspect the `.war` archive after the `package` phase.
 
-## 5. Maven WAR Plugin: cấu hình nào ảnh hưởng nội dung?
+## 5. Maven WAR Plugin: Which Settings Affect Contents?
 
-Các parameter của `maven-war-plugin:3.4.0:war` đáng chú ý:
+Notable parameters of `maven-war-plugin:3.4.0:war`:
 
-| Parameter | Tác dụng và rủi ro |
+| Parameter | Effect and Risk |
 | --- | --- |
-| `warSourceDirectory` | Web root input, mặc định `src/main/webapp` |
-| `warSourceIncludes` / `warSourceExcludes` | Chọn file trong web root; có thể vô tình bỏ asset |
-| `webResources` | Thêm resource từ directory khác, có `filtering`, `targetPath`, include/exclude |
-| `webXml` | Chỉ định deployment descriptor khi dự án cần |
-| `failOnMissingWebXml` | Cách xử lý khi không có web.xml; dự án Servlet hiện đại có thể không cần |
-| `packagingIncludes` / `packagingExcludes` | Lọc entries trước khi package; sai pattern có thể loại `WEB-INF/lib` |
-| `webappDirectory` | Thư mục staging WAR exploded, thường `target/<finalName>` |
-| `outputDirectory` | Thư mục chứa file WAR, thường `target` |
-| `primaryArtifact` | Có xem output này là artifact chính không; mặc định true |
-| `classifier` | Tạo WAR attached khi đặt classifier, thay vì main WAR |
-| `overlays` | Gộp nội dung từ WAR dependencies, phải quản lý collisions |
-| `resourceEncoding` / `propertiesEncoding` | Encoding cho filtered resources |
-| `delimiters` / `useDefaultDelimiters` | Quy tắc placeholder interpolation |
-| `outputTimestamp` | Hỗ trợ archive entry timestamp ổn định |
+| `warSourceDirectory` | Web root input, defaults to `src/main/webapp` |
+| `warSourceIncludes` / `warSourceExcludes` | Selects files in web root; may accidentally drop assets |
+| `webResources` | Adds resources from other directories, with `filtering`, `targetPath`, include/exclude |
+| `webXml` | Specifies deployment descriptor when needed by project |
+| `failOnMissingWebXml` | Behavior when `web.xml` is missing; modern Servlet projects may not need it |
+| `packagingIncludes` / `packagingExcludes` | Filters entries before packaging; wrong patterns can drop `WEB-INF/lib` |
+| `webappDirectory` | Exploded WAR staging directory, usually `target/<finalName>` |
+| `outputDirectory` | Directory holding the WAR file, usually `target` |
+| `primaryArtifact` | Whether to treat this output as primary artifact; defaults to true |
+| `classifier` | Produces an attached WAR when set, instead of main WAR |
+| `overlays` | Merges contents from WAR dependencies; collisions must be managed |
+| `resourceEncoding` / `propertiesEncoding` | Encoding for filtered resources |
+| `delimiters` / `useDefaultDelimiters` | Placeholder interpolation rules |
+| `outputTimestamp` | Supports deterministic archive entry timestamps |
 
-**Không tự suy ra mọi parameter đều có user property CLI `-D` cùng tên.** Tra trang goal của đúng version. Đặc biệt, `packagingExcludes` là một bộ lọc cuối trên archive, **không phải lý do để bỏ kiểm thử asset**.
+**Do not assume every parameter has a CLI `-D` user property of the same name.** Check the goal documentation for the exact version. In particular, `packagingExcludes` is a final filter on the archive, **not an excuse to skip asset testing**.
 
-### 5.1. Thư mục staging và WAR file là hai đầu ra khác nhau
+### 5.1. Staging Directory and WAR File Are Two Different Outputs
 
-Khi Maven WAR Plugin chạy, nó có thể tạo:
+When the Maven WAR Plugin runs, it may create:
 
 ```text
 target/war-delivery-lab-1.0.0/
 target/war-delivery-lab-1.0.0.war
 ```
 
-Thư mục thứ nhất là **exploded/staging webapp directory**; file thứ hai là **artifact bàn giao**. Một file có trong staging nhưng bị exclude khi đóng gói có thể không nằm trong `.war`. QA cuối phải kiểm tra **ZIP entries bên trong WAR**, không chỉ xem staging directory.
+The first is the **exploded/staging webapp directory**; the second is the **deliverable artifact**. A file present in staging but excluded during packaging might be absent from `.war`. Final QA must inspect the **ZIP entries inside the WAR**, not just the staging directory.
 
-Nếu Spring Boot Maven Plugin chạy `repackage` sau WAR Plugin, file `.war` có thể được viết lại với Boot loader và nested dependencies. Khi đó phải kiểm tra **WAR cuối sau repackage**, không chỉ bản archive tạm trước đó.
+If the Spring Boot Maven Plugin runs `repackage` after the WAR Plugin, the `.war` file may be rewritten with the Boot loader and nested dependencies. In that case, inspect the **final WAR after repackaging**, not just the intermediate archive before it.
 
-## 6. Có cần WEB-INF/web.xml không?
+## 6. Is `WEB-INF/web.xml` Needed?
 
-Trong các ứng dụng Servlet cũ, `WEB-INF/web.xml` khai báo servlet, filters, listeners, mappings, startup và những metadata triển khai khác. Ví dụ khái niệm:
+In older Servlet applications, `WEB-INF/web.xml` declares servlets, filters, listeners, mappings, startup settings, and other deployment metadata. Conceptual example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
          version="6.0">
-    <!-- Có thể khai báo servlet/filter nếu ứng dụng cần -->
+    <!-- Servlets/filters can be declared here if needed -->
 </web-app>
 ```
 
-Đây chỉ là **mẫu cấu trúc để nhận biết descriptor**, không phải cấu hình ứng dụng runnable trong bài. Một `web.xml` thật phải tuân schema Jakarta EE/Servlet version cụ thể của container.
+This is only a **structural pattern to recognize a descriptor**, not the configuration of a runnable application in this lesson. A real `web.xml` must conform to the specific Jakarta EE/Servlet version schema of the container.
 
-Với Servlet 3.0+ và Spring Boot theo hướng annotation/`SpringBootServletInitializer`, project thường **không cần** file `web.xml`. Maven WAR Plugin 3.4.0 có `failOnMissingWebXml`; theo tài liệu, từ 3.1.0 default có thể là false nếu project có dependency Servlet 3.0 API hoặc mới hơn. Để tránh phụ thuộc suy đoán, ví dụ trong bài đặt tường minh:
+With Servlet 3.0+ and Spring Boot following annotations/`SpringBootServletInitializer`, projects usually **do not need** `web.xml`. Maven WAR Plugin 3.4.0 has `failOnMissingWebXml`; per documentation, since 3.1.0 it can default to false if the project has a Servlet 3.0 API or newer dependency. To avoid relying on inference, the lesson's example sets it explicitly:
 
 ```xml
 <failOnMissingWebXml>false</failOnMissingWebXml>
 ```
 
-**Không vì thiếu web.xml mà tự thêm một file rỗng để "sửa" Spring Boot WAR.** Hãy xác định ứng dụng dùng ServletInitializer/annotation hay descriptor truyền thống. Ngược lại, nếu một hệ thống legacy phụ thuộc web.xml, không thể chỉ đổi flag để ứng dụng hoạt động mà bỏ cấu hình bắt buộc.
+**Do not add an empty `web.xml` just to "fix" a missing descriptor in a Spring Boot WAR.** Determine whether the app uses `ServletInitializer`/annotations or a traditional descriptor. Conversely, if a legacy system depends on `web.xml`, merely toggling the flag will not make it work without the required configuration.
 
-## 7. Cấu hình thêm tài nguyên web bằng webResources
+## 7. Configuring Additional Web Resources with `webResources`
 
-Mặc định `src/main/webapp` đã được WAR Plugin nhận diện. Nhưng có thể cần đưa file từ directory khác vào WAR, ví dụ build metadata công khai hoặc các asset đã được pipeline tạo từ trước.
+By default, `src/main/webapp` is recognized by the WAR Plugin. However, you may need to bring files from another directory into the WAR, such as public build metadata or assets pre-built by a pipeline.
 
-Ví dụ POM:
+POM example:
 
 ```xml
 <plugin>
@@ -250,124 +250,124 @@ Ví dụ POM:
 </plugin>
 ```
 
-Đây là **đoạn plugin**; khi cần thêm vào POM thật, phải hợp nhất với cấu hình WAR Plugin đang có, không khai báo hai plugin khác version vô tình ghi đè nhau.
+This is a **plugin snippet**; when adding it to a real POM, merge it with the existing WAR Plugin configuration rather than declaring two plugins with different versions that inadvertently override each other.
 
-Nếu file `src/main/war-assets/release.txt` chứa:
+If `src/main/war-assets/release.txt` contains:
 
 ```text
 build.version=@project.version@
 ```
 
-và version project là `1.0.0`, đầu ra mong đợi trong WAR:
+and the project version is `1.0.0`, the expected output in the WAR is:
 
 ```text
 meta/release.txt
 ```
 
-với nội dung:
+with contents:
 
 ```text
 build.version=1.0.0
 ```
 
-`targetPath` chỉ vị trí file trong WAR **tương đối với web root**, không tạo một main Java source root. `<filtering>true</filtering>` yêu cầu thay token, còn việc giới hạn `includes` giúp tránh filter nhầm ảnh hay JAR nhị phân.
+`targetPath` specifies the file's location in the WAR **relative to the web root**; it does not create a main Java source root. `<filtering>true</filtering>` enables token substitution, while restricting `includes` avoids accidentally filtering images or binary JARs.
 
-### 7.1. Filtering và dữ liệu nhạy cảm
+### 7.1. Filtering and Sensitive Data
 
-Filtering là phép thay **giá trị build-time** vào file. Nó phù hợp cho version/name không nhạy cảm nhưng có rủi ro:
+Filtering substitutes **build-time values** into files. It works well for non-sensitive versions/names, but carries risks:
 
-- Giá trị environment-specific khiến WAR từ cùng commit có byte khác nhau.
-- Một token của JavaScript/template/framework bị thay ngoài ý muốn.
-- File binary bị hỏng khi lọc như text.
-- Secrets được ghi thẳng vào artifact hoặc CI log.
+- Environment-specific values cause WARs from the same commit to differ byte-for-byte.
+- A JavaScript/template/framework token is replaced unintentionally.
+- Binary files get corrupted when filtered as text.
+- Secrets are written directly into artifacts or CI logs.
 
-Chỉ filter **những file text được chỉ định**; giữ các assets khác không filtering. Với file JSON/YAML phức tạp, phải parse/validate output, không chỉ thấy token đã được thay. Với token runtime như `${DB_PASSWORD}` hay `${SPRING_PROFILES_ACTIVE}`, đừng để Maven filtering thay và nhúng secret trong WAR. Dùng runtime configuration từ môi trường triển khai.
+Only filter **explicitly specified text files**; leave other assets unfiltered. For complex JSON/YAML files, parse/validate the output rather than merely checking that a token was replaced. For runtime tokens such as `${DB_PASSWORD}` or `${SPRING_PROFILES_ACTIVE}`, do not let Maven filtering substitute and embed secrets into the WAR. Use runtime configuration from the deployment environment.
 
-### 7.2. Binary assets cần bảo toàn byte
+### 7.2. Binary Assets Need Byte Preservation
 
-WAR có thể chứa PNG, JPEG, font, PDF, ZIP và nhiều loại file binary. Nếu hệ thống cần bảo đảm byte còn nguyên vẹn, hãy để chúng đi qua **copy không filtering** và so SHA-256 trước/sau khi trích xuất từ WAR.
+A WAR may contain PNGs, JPEGs, fonts, PDFs, ZIPs, and many other binary files. If byte integrity must be preserved, pass them through an **unfiltered copy** and compare SHA-256 hashes before and after extraction from the WAR.
 
-Maven WAR Plugin hỗ trợ `nonFilteredFileExtensions` khi dùng webResources filtering; tuy nhiên việc tách hẳn filtered text ra directory/`includes` riêng thường dễ review hơn. Đừng coi phần mở rộng filename là bằng chứng file hợp lệ; công cụ nên kiểm tra nội dung thật.
+The Maven WAR Plugin supports `nonFilteredFileExtensions` when using `webResources` filtering; however, separating filtered text into its own directory/`includes` is usually easier to review. Do not treat a filename extension as proof of file validity; tooling should inspect actual content.
 
-### 7.3. Excludes có thể loại bỏ các file quan trọng
+### 7.3. Excludes Can Remove Critical Files
 
-Đoạn cấu hình:
+The configuration snippet:
 
 ```xml
 <packagingExcludes>**/*.bak,**/.DS_Store</packagingExcludes>
 ```
 
-được dùng trong ví dụ runnable để loại backup/editor noise khỏi archive. Nhưng cần đặc biệt thận trọng khi viết pattern rộng hơn, ví dụ loại nhầm `WEB-INF/lib/**`, `WEB-INF/classes/**`, service descriptors hoặc JSP dependency. WAR vẫn có thể tạo ra nhưng không chạy được.
+is used in the runnable example to exclude backup/editor noise from the archive. Be very careful when writing broader patterns, such as accidentally excluding `WEB-INF/lib/**`, `WEB-INF/classes/**`, service descriptors, or JSP dependencies. The WAR may still be built, yet fail to run.
 
-## 8. WAR truyền thống so với Spring Boot WAR
+## 8. Traditional WAR vs. Spring Boot WAR
 
-| Đặc điểm | WAR truyền thống | Spring Boot executable WAR |
+| Characteristic | Traditional WAR | Spring Boot Executable WAR |
 | --- | --- | --- |
 | Maven packaging | `war` | `war` |
-| Bước chính | `maven-war-plugin:war` | WAR Plugin, sau đó Boot `repackage` |
-| Cần container bên ngoài? | Thường có | Có thể deploy ngoài **hoặc** chạy embedded |
-| Khởi chạy `java -jar` | Không mặc định | Có khi Boot plugin đóng gói executable WAR |
-| Entry trong manifest | Không bắt buộc có Java Main-Class | Boot launcher `WarLauncher` và `Start-Class` |
-| Class sản phẩm | `WEB-INF/classes` | `WEB-INF/classes` |
-| Libraries thông thường | `WEB-INF/lib` | `WEB-INF/lib` |
-| Dependencies provided | Không đóng gói vào runtime libs của WAR truyền thống | Boot repackage có thể đặt ở `WEB-INF/lib-provided` |
-| Khởi tạo web app | web.xml/Servlet initializer/annotations | `SpringBootServletInitializer` khi deploy ngoài |
-| Static files | Servlet container/config framework quyết định | Boot MVC tự cấu hình static locations như `classpath:/static/` |
-| Tính tương thích | Phụ thuộc Servlet spec và container | Phụ thuộc thêm Boot/Spring/Jakarta namespace versions |
+| Main steps | `maven-war-plugin:war` | WAR Plugin, then Boot `repackage` |
+| External container required? | Usually yes | Can deploy externally **or** run embedded |
+| `java -jar` launch | Not by default | Yes, when Boot plugin packages executable WAR |
+| Manifest entry | Java `Main-Class` not mandatory | Boot launcher `WarLauncher` and `Start-Class` |
+| Production classes | `WEB-INF/classes` | `WEB-INF/classes` |
+| Regular libraries | `WEB-INF/lib` | `WEB-INF/lib` |
+| Provided dependencies | Not packaged into runtime libs of traditional WAR | Boot repackage can place them in `WEB-INF/lib-provided` |
+| Web app initialization | `web.xml`/Servlet initializer/annotations | `SpringBootServletInitializer` on external deploy |
+| Static files | Decided by Servlet container/framework config | Boot MVC auto-configures static locations such as `classpath:/static/` |
+| Compatibility | Depends on Servlet spec and container | Also depends on Boot/Spring/Jakarta namespace versions |
 
-**Không phải mọi Spring Boot application đều nên dùng WAR.** Nhiều dịch vụ Spring Boot được phát hành dưới dạng executable JAR. WAR đặc biệt có ý nghĩa khi phải triển khai vào một servlet container bên ngoài, cần tương thích một môi trường WAR legacy, hoặc có yêu cầu phân phối riêng.
+**Not every Spring Boot application should use WAR.** Many Spring Boot services are shipped as executable JARs. WAR makes particular sense when deploying to an externally managed servlet container, integrating with a legacy WAR environment, or meeting specific distribution requirements.
 
-### 8.1. Spring Boot WAR cần SpringBootServletInitializer
+### 8.1. Spring Boot WAR Needs `SpringBootServletInitializer`
 
-Với Spring Boot MVC, một class ứng dụng có thể mở rộng `SpringBootServletInitializer` và override `configure(SpringApplicationBuilder)`. Khi servlet container truyền thống khởi tạo WAR, đường này giúp xây dựng Spring ApplicationContext.
+With Spring Boot MVC, an application class can extend `SpringBootServletInitializer` and override `configure(SpringApplicationBuilder)`. When a traditional servlet container starts the WAR, this path builds the Spring `ApplicationContext`.
 
-Phương thức `public static void main` vẫn cần cho kiểu chạy độc lập với Boot launcher. Dự án ví dụ ở phần 12 thực hiện **cả hai**.
+A `public static void main` method is still needed for standalone execution with the Boot launcher. The example project in Section 12 supports **both**.
 
-### 8.2. Phạm vi provided của embedded Tomcat
+### 8.2. `provided` Scope for Embedded Tomcat
 
-Khi WAR được deploy vào Tomcat bên ngoài, servlet container cung cấp Tomcat/Servlet engine. Nếu ứng dụng cũng đưa engine khác version vào `WEB-INF/lib`, có thể xảy ra xung đột classloader hoặc API.
+When a WAR is deployed to an external Tomcat, the servlet container supplies the Tomcat/Servlet engine. If the app also puts a different engine version into `WEB-INF/lib`, classloader or API conflicts can occur.
 
-Theo hướng dẫn Spring Boot, với Maven có thể khai báo `spring-boot-starter-tomcat` ở scope `provided`. Với executable WAR được Boot plugin repackage, các dependency provided cần thiết khi tự chạy có thể được đặt ở `WEB-INF/lib-provided`. Boot `WarLauncher` biết đọc chúng khi chạy `java -jar`; Tomcat bên ngoài không tự xem chúng là application libraries trong `WEB-INF/lib`.
+Per Spring Boot guidelines, in Maven you can declare `spring-boot-starter-tomcat` with `provided` scope. With an executable WAR repackaged by the Boot plugin, `provided` dependencies needed for standalone execution can be placed in `WEB-INF/lib-provided`. Boot `WarLauncher` knows how to read them on `java -jar`; an external Tomcat does not automatically treat them as application libraries in `WEB-INF/lib`.
 
-Lưu ý scope dependency của Spring Boot cần được Maven Resolver quyết định theo effective POM. Đừng chỉ đoán từ dependency tree của riêng `spring-boot-starter-web` khi project có nhiều dependency trực tiếp/gián tiếp.
+Note that Spring Boot dependency scopes are resolved by the Maven Resolver from the effective POM. Do not guess solely from the dependency tree of `spring-boot-starter-web` when a project has many direct/transitive dependencies.
 
-### 8.3. Cần chọn Servlet container/JDK phù hợp
+### 8.3. Choosing a Compatible Servlet Container and JDK
 
-Spring Boot 3.x dùng hệ sinh thái **Jakarta**; Tomcat 10.1 là một ví dụ servlet container phù hợp dòng Servlet 6.0. Tomcat 9 dùng các API `javax.servlet` cũ và **không phải** môi trường tương đương để triển khai WAR Spring Boot 3.x như ví dụ.
+Spring Boot 3.x uses the **Jakarta** ecosystem; Tomcat 10.1 is an example servlet container matching the Servlet 6.0 line. Tomcat 9 uses legacy `javax.servlet` APIs and is **not** an equivalent environment for deploying a Spring Boot 3.x WAR like the example.
 
-Cần kiểm tra:
+Check:
 
-- Java bytecode target release, JDK chạy Maven và JDK chạy servlet container.
-- Servlet API/package namespace và phiên bản Tomcat/Jetty/Undertow được hỗ trợ.
-- Cấu hình context path và reverse proxy của môi trường đích.
-- Cách container cung cấp servlet engine và các JAR có scope provided.
-- Hướng dẫn phát hành thực tế của Boot/container version, không chỉ coi “file có đuôi war” là tương thích.
+- Java bytecode target release, JDK running Maven, and JDK running the servlet container.
+- Servlet API/package namespace and supported Tomcat/Jetty/Undertow version.
+- Context path and reverse proxy configuration of the target environment.
+- How the container supplies the servlet engine and `provided`-scoped JARs.
+- Actual release notes for the Boot/container version, rather than assuming "any `.war` file" is compatible.
 
-**Spring WebFlux** không được hỗ trợ theo đường deploy WAR Servlet truyền thống trong hướng dẫn Spring Boot; không chuyển `packaging` của ứng dụng reactive Netty sang war rồi mặc định tương đương với Spring MVC.
+**Spring WebFlux** is not supported for traditional Servlet WAR deployment in Spring Boot guidelines; do not change the `packaging` of a reactive Netty app to `war` and assume it behaves like Spring MVC.
 
-## 9. Bảo mật của WEB-INF, META-INF và dữ liệu bàn giao
+## 9. Security of `WEB-INF`, `META-INF`, and Deliverable Data
 
-Các file trong `WEB-INF` thường không được servlet container phục vụ trực tiếp qua URL. Tuy nhiên:
+Files inside `WEB-INF` are usually not served directly by the servlet container over a URL. However:
 
-1. **WAR có thể bị trích xuất bằng công cụ ZIP** nên dữ liệu trong đó không được xem là bí mật.
-2. Java class/resource trên classpath có thể đọc file `WEB-INF/classes/...` nếu chương trình có quyền truy cập.
-3. Một static asset ở web root có thể được phục vụ bởi container hoặc resource handler, tùy cấu hình.
-4. Nếu cấu hình sai đã copy `secrets.properties` vào web root thay vì runtime config, hệ thống có nguy cơ rò rỉ.
-5. Nếu file nằm trong WAR mà không dùng ở runtime, nó vẫn tăng bề mặt kiểm tra bảo mật và kích thước phân phối.
+1. **A WAR can be extracted with ZIP tools**, so data inside it must not be considered secret.
+2. Java classes/resources on the classpath can read `WEB-INF/classes/...` if the program has access.
+3. Static assets in the web root can be served by the container or resource handler, depending on configuration.
+4. If a misconfiguration copies `secrets.properties` into the web root instead of runtime config, the system risks data exposure.
+5. Even unused files inside a WAR increase security audit surface and distribution size.
 
-Không đóng gói password, private key, database dump, test fixture chứa dữ liệu thật hoặc file môi trường nội bộ vào WAR. Dùng secret manager, environment variables, mounted files hoặc config provider phù hợp.
+Do not package passwords, private keys, database dumps, test fixtures containing real data, or internal environment files into a WAR. Use a secret manager, environment variables, mounted files, or an appropriate config provider.
 
-**Một file `WEB-INF/private-note.txt` trong ví dụ chỉ chứa chữ demo**, không chứng minh nên lưu credential tại đó.
+**A `WEB-INF/private-note.txt` file in the example only holds demo text**; it does not mean credentials should be stored there.
 
-## 10. Build outputs cần kiểm chứng theo thứ tự
+## 10. Build Outputs to Verify in Order
 
-Đối với một project WAR:
+For a WAR project:
 
 ```text
 src/main/java                   → compile                → target/classes
 src/main/resources              → process-resources     → target/classes
-src/main/webapp                 → war:war               → root entries của WAR
-src/main/war-assets             → war:webResources      → meta/... trong WAR
+src/main/webapp                 → war:war               → root entries of the WAR
+src/main/war-assets             → war:webResources      → meta/... inside the WAR
 src/test/java                   → test-compile          → target/test-classes
 src/test/resources              → process-test-resources → target/test-classes
 target/classes                  → war:war               → WEB-INF/classes
@@ -375,64 +375,64 @@ Maven runtime dependencies      → war:war               → WEB-INF/lib
 Spring Boot Maven Plugin        → repackage             → Boot loader + executable WAR layout
 ```
 
-Đây là sơ đồ logic; danh sách plugin goals/phase và thứ tự execution thực tế phụ thuộc POM. Bài demo sẽ dùng Spring Boot starter parent, WAR Plugin và Boot Maven Plugin với repackage binding do parent cung cấp.
+This is a logical diagram; actual plugin goals/phases and execution order depend on the POM. The demo uses the Spring Boot starter parent, WAR Plugin, and Boot Maven Plugin with the `repackage` binding provided by the parent.
 
-### 10.1. Không kiểm tra nhầm output tạm
+### 10.1. Do Not Inspect the Wrong Intermediate Output
 
-- `target/classes`: chứng minh compiler/resources đã chạy.
-- `target/test-classes`: chứng minh test source/resource đã được chuẩn bị.
+- `target/classes`: proves compiler/resources ran.
+- `target/test-classes`: proves test sources/resources were prepared.
 - `target/<finalName>/`: WAR staging/exploded layout.
-- `target/<finalName>.war`: **file bàn giao**.
-- `target/surefire-reports`: bằng chứng unit test, không phải WAR content.
-- `target/<finalName>.war.original` hoặc một bản dự phòng tương tự: có thể được Boot Plugin tạo khi repackage; không phải tự động là artifact bàn giao.
-- `target/reports`: không phải nơi chứa WAR chính.
+- `target/<finalName>.war`: **the deliverable file**.
+- `target/surefire-reports`: unit test evidence, not WAR contents.
+- `target/<finalName>.war.original` or similar backup: may be created by Boot Plugin on repackage; not automatically the deliverable artifact.
+- `target/reports`: not the location of the main WAR.
 
-Trong CI, cần thu đúng WAR **sau tất cả các plugin post-processing**, tránh đưa nhầm bản WAR tiền repackage lên server.
+In CI, collect the exact WAR **after all post-processing plugins**, avoiding uploading the pre-repackage WAR to the server by mistake.
 
-## 11. Context path và URL khi deploy
+## 11. Context Path and URLs on Deployment
 
-Cùng một WAR có thể chạy theo hai cách:
+The same WAR can run in two ways:
 
-1. **Chạy standalone** bằng `java -jar`: Boot dùng embedded container; với cấu hình mặc định thường lắng nghe ở port 8080 và context path root `/`.
-2. **Deploy vào Tomcat bên ngoài**: WAR được đặt vào một context; Tomcat thường suy ra context path từ tên file WAR khi dùng auto-deployment, ví dụ `war-delivery-lab.war` → `/war-delivery-lab`, nhưng cấu hình host/context cụ thể có thể ghi đè.
+1. **Standalone** via `java -jar`: Boot uses the embedded container; with default configuration it typically listens on port 8080 and root context path `/`.
+2. **Deployed to external Tomcat**: the WAR is placed at a context; Tomcat typically derives the context path from the WAR filename when using auto-deployment, e.g. `war-delivery-lab.war` → `/war-delivery-lab`, though specific host/context configurations can override it.
 
-Vì vậy endpoint controller `/api/hello` có thể được gọi bằng:
+Thus, the controller endpoint `/api/hello` can be called via:
 
 ```text
 http://localhost:8080/api/hello                    (standalone, root context)
-http://localhost:8080/war-delivery-lab/api/hello    (external Tomcat, context path tương ứng)
+http://localhost:8080/war-delivery-lab/api/hello    (external Tomcat, corresponding context path)
 ```
 
-Đây là **các URL ví dụ cho môi trường người học đã tự khởi động**, không phải dịch vụ thật đang hoạt động. Nếu deploy lên một context khác, phải thay prefix URL đúng với cấu hình container hoặc reverse proxy.
+These are **example URLs for an environment the learner has started**, not a live service. If deploying to another context, update the URL prefix to match the container or reverse proxy configuration.
 
-**Không cố giải quyết mọi lỗi 404 bằng việc copy thêm tài nguyên**. Trước tiên kiểm tra context path, dispatcher mappings, static resource handler, welcome file và URL thực tế mà HTTP client đang gọi.
+**Do not try to solve every 404 by copying resources into multiple places.** First check the context path, dispatcher mappings, static resource handler, welcome file, and the actual URL the HTTP client is requesting.
 
-## 12. Dự án thực hành hoàn chỉnh: Java 17 + Spring Boot WAR
+## 12. Complete Hands-On Project: Java 17 + Spring Boot WAR
 
-Ví dụ này có:
+This example includes:
 
-- **Spring Boot MVC** với một REST endpoint `GET /api/hello`.
-- File CSS ở **classpath static resources**.
-- File HTML ở **web root** `src/main/webapp`.
-- File resource nội bộ dưới `WEB-INF` (chỉ chứa nội dung minh họa).
-- `webResources` lọc một file release metadata vào `meta/release.txt`.
-- Fixture chỉ có trên **test classpath**.
-- Bốn JUnit tests dùng Spring Boot MockMvc và classpath.
-- `spring-boot-maven-plugin:repackage` để WAR vừa chạy `java -jar` vừa phù hợp external container khi môi trường tương thích.
-- Một tool Java 17 đọc chính WAR cuối để kiểm chứng layout, file filtering, manifest và absence của test fixture.
+- **Spring Boot MVC** with a REST endpoint `GET /api/hello`.
+- A CSS file in **classpath static resources**.
+- An HTML file in the **web root** `src/main/webapp`.
+- An internal resource file under `WEB-INF` (demo text only).
+- `webResources` filtering a release metadata file into `meta/release.txt`.
+- A fixture present only on the **test classpath**.
+- Four JUnit tests using Spring Boot MockMvc and the classpath.
+- `spring-boot-maven-plugin:repackage` so the WAR both runs with `java -jar` and fits an external container when the environment is compatible.
+- A Java 17 tool reading the final WAR itself to verify layout, file filtering, manifest, and absence of the test fixture.
 
-### 12.1. Điều kiện và phiên bản
+### 12.1. Prerequisites and Versions
 
-- **JDK 17+**; ví dụ biên dịch nhắm Java 17.
-- Maven 3.6.3+ tương thích với các plugin được chọn.
-- Spring Boot **3.3.5** và dependency versions được Spring Boot BOM quản lý.
-- Maven WAR Plugin **3.4.0**, được khai báo tường minh.
-- Có quyền truy cập Maven repository chứa dependencies/plugins, hoặc cache hợp lệ.
-- Nếu muốn deploy external, sử dụng servlet container tương thích, ví dụ **Tomcat 10.1** với Java hỗ trợ.
+- **JDK 17+**; the example compiles targeting Java 17.
+- Maven 3.6.3+ compatible with the selected plugins.
+- Spring Boot **3.3.5** and dependency versions managed by the Spring Boot BOM.
+- Maven WAR Plugin **3.4.0**, declared explicitly.
+- Access to a Maven repository containing dependencies/plugins, or a valid cache.
+- For external deployment, a compatible servlet container such as **Tomcat 10.1** on a supported Java runtime.
 
-Các phiên bản được chọn để bài thực hành ổn định, **không phải khẳng định mới nhất tại thời điểm đọc**. Với dự án sản xuất cần theo chính sách security/support và cập nhật các bản vá được phê duyệt.
+These versions are chosen for lab stability and **are not claimed to be the latest at the time of reading**. For production projects, follow security/support policies and apply approved patches.
 
-### 12.2. Cây thư mục
+### 12.2. Directory Tree
 
 ```text
 war-delivery-lab/
@@ -457,11 +457,11 @@ war-delivery-lab/
     └── InspectWar.java
 ```
 
-`tools/InspectWar.java` nằm ngoài Maven Java source roots; nó là công cụ kiểm tra sau package bằng Java source-file mode. Không cần thêm nó vào main WAR.
+`tools/InspectWar.java` sits outside Maven Java source roots; it is a post-package inspection tool run via Java source-file mode. It does not need to be added to the main WAR.
 
-### 12.3. pom.xml hoàn chỉnh
+### 12.3. Complete `pom.xml`
 
-Tệp `war-delivery-lab/pom.xml`:
+File `war-delivery-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -549,22 +549,22 @@ Tệp `war-delivery-lab/pom.xml`:
 </project>
 ```
 
-**Vì sao cấu hình này có thể chạy?**
+**Why does this configuration work?**
 
-1. `spring-boot-starter-parent:3.3.5` quản lý một tập dependency/plugin versions và cấu hình **`repackage`** cho Spring Boot Maven Plugin khi plugin được khai báo trong build.
-2. `packaging=war` khiến Maven WAR Plugin tạo WAR ở phase `package`; Boot Plugin tiếp tục `repackage` vào executable WAR theo cấu hình parent.
-3. `spring-boot-starter-web` cung cấp MVC và các thành phần ứng dụng web.
-4. Khai báo trực tiếp `spring-boot-starter-tomcat` với scope `provided` là hướng dẫn của Spring Boot để tránh trùng container khi external deploy. Với Boot repackage, các dependency provided cần cho standalone run được đưa vào `WEB-INF/lib-provided`.
-5. WAR Plugin dùng `webResources` để copy/filter đúng một file text. Những file `src/main/webapp` khác được copy theo war source.
-6. Không có `web.xml`; Spring Boot application sẽ dùng `SpringBootServletInitializer` và cơ chế Servlet initializer.
-7. Các `*.java` được compile vào `WEB-INF/classes`; `src/test` không được đóng vào main WAR.
-8. `project.build.outputTimestamp` giúp ổn định archive entry timestamps; nó **không tự bảo đảm** WAR tái lập từng byte nếu những inputs khác vẫn thay đổi.
+1. `spring-boot-starter-parent:3.3.5` manages a set of dependency/plugin versions and configures **`repackage`** for the Spring Boot Maven Plugin when declared in the build.
+2. `packaging=war` makes the Maven WAR Plugin build the WAR in the `package` phase; the Boot Plugin then runs `repackage` into an executable WAR per parent config.
+3. `spring-boot-starter-web` provides MVC and web application components.
+4. Directly declaring `spring-boot-starter-tomcat` with `provided` scope follows Spring Boot guidance to avoid container conflicts on external deployment. With Boot `repackage`, `provided` dependencies needed for standalone runs go into `WEB-INF/lib-provided`.
+5. The WAR Plugin uses `webResources` to copy/filter a single text file. Other `src/main/webapp` files are copied as war sources.
+6. There is no `web.xml`; the Spring Boot application uses `SpringBootServletInitializer` and the Servlet initializer mechanism.
+7. `*.java` files compile into `WEB-INF/classes`; `src/test` is not packaged into the main WAR.
+8. `project.build.outputTimestamp` stabilizes archive entry timestamps; it **does not by itself guarantee** byte-for-byte WAR reproducibility if other inputs change.
 
-**Lưu ý:** vì dùng Spring Boot starter parent, POM mẫu **không tự khai báo thêm execution `spring-boot:repackage` lần hai**. Nếu dự án của bạn không dùng starter parent, phải cấu hình plugin execution phù hợp theo tài liệu Boot Maven Plugin; không sao chép mù cấu hình này sang POM có parent/BOM khác.
+**Note:** because the starter parent is used, the sample POM **does not declare a second `spring-boot:repackage` execution**. If your project does not use the starter parent, you must configure the plugin execution per Boot Maven Plugin documentation; do not copy this configuration blindly into a POM with a different parent/BOM.
 
-### 12.4. Lớp ứng dụng: WarLabApplication.java
+### 12.4. Application Class: `WarLabApplication.java`
 
-Tệp `src/main/java/demo/war/WarLabApplication.java`:
+File `src/main/java/demo/war/WarLabApplication.java`:
 
 ```java
 package demo.war;
@@ -589,13 +589,13 @@ public class WarLabApplication extends SpringBootServletInitializer {
 }
 ```
 
-Phương thức `configure` phục vụ startup khi WAR được triển khai trong external servlet container. Phương thức `main` phục vụ executable WAR chạy với Boot loader. Chúng phải cùng cấu hình application sources để tránh hai cách khởi động cho hành vi khác nhau.
+The `configure` method handles startup when the WAR is deployed into an external servlet container. The `main` method runs the executable WAR with the Boot loader. Both must share the same application sources configuration so the two launch paths do not behave differently.
 
-Chúng ta dùng package `demo.war` làm package gốc, nên Spring Boot component scanning có thể nhận controller ở cùng package.
+We use `demo.war` as the root package so Spring Boot component scanning detects the controller in the same package.
 
-### 12.5. REST endpoint: GreetingController.java
+### 12.5. REST Endpoint: `GreetingController.java`
 
-Tệp `src/main/java/demo/war/GreetingController.java`:
+File `src/main/java/demo/war/GreetingController.java`:
 
 ```java
 package demo.war;
@@ -615,25 +615,25 @@ public class GreetingController {
 }
 ```
 
-Đây là REST endpoint rất nhỏ, không truy cập database/network bên ngoài. Với Spring MVC ứng dụng chạy tại root context, HTTP GET `/api/hello` trả response body chính xác:
+This is a minimal REST endpoint with no external database/network access. With Spring MVC running at the root context, HTTP GET `/api/hello` returns the exact response body:
 
 ```text
 WAR OK
 ```
 
-Dòng trên là **HTTP response body**, không phải toàn bộ console log khi khởi động Spring Boot. Header, status line và stack trace startup không được viết như một stdout cố định.
+That line is the **HTTP response body**, not the full Spring Boot startup console log. Headers, status line, and startup output are not represented as a fixed stdout block.
 
-### 12.6. Application properties và static CSS trên classpath
+### 12.6. Application Properties and Static CSS on the Classpath
 
-Tệp `src/main/resources/application.properties`:
+File `src/main/resources/application.properties`:
 
 ```properties
 spring.application.name=war-delivery-lab
 ```
 
-Không đặt `server.servlet.context-path` hay `server.port` trong bài để giữ giá trị mặc định khi chạy standalone. Khi external deploy, servlet container/context settings có quyền quyết định prefix URL.
+Neither `server.servlet.context-path` nor `server.port` is set in the lesson so defaults apply when running standalone. On external deployment, the servlet container/context settings determine the URL prefix.
 
-Tệp `src/main/resources/static/assets/site.css`:
+File `src/main/resources/static/assets/site.css`:
 
 ```css
 body {
@@ -641,23 +641,23 @@ body {
 }
 ```
 
-Sau process-resources, CSS nằm ở `target/classes/static/assets/site.css`. Trong WAR, đường dẫn tương ứng là:
+After `process-resources`, the CSS is in `target/classes/static/assets/site.css`. In the WAR, the corresponding path is:
 
 ```text
 WEB-INF/classes/static/assets/site.css
 ```
 
-Với Spring Boot MVC static resource handler mặc định, HTTP path tương ứng khi chạy tại root context là:
+With the default Spring Boot MVC static resource handler, the corresponding HTTP path when running at the root context is:
 
 ```text
 /assets/site.css
 ```
 
-Đừng mở URL `/WEB-INF/classes/static/assets/site.css`: đó là **internal archive path**, không phải public HTTP URL.
+Do not open `/WEB-INF/classes/static/assets/site.css`: that is an **internal archive path**, not a public HTTP URL.
 
-### 12.7. Web-root page và internal WEB-INF resource
+### 12.7. Web-Root Page and Internal `WEB-INF` Resource
 
-Tệp `src/main/webapp/pages/about.html`:
+File `src/main/webapp/pages/about.html`:
 
 ```html
 <!doctype html>
@@ -673,57 +673,57 @@ Tệp `src/main/webapp/pages/about.html`:
 </html>
 ```
 
-Sau WAR packaging, phải có entry:
+After WAR packaging, the archive must contain the entry:
 
 ```text
 pages/about.html
 ```
 
-Việc HTTP request `/pages/about.html` có được phục vụ hay không còn chịu ảnh hưởng Servlet container, DispatcherServlet mappings và resource handler, nhất là khi deploy ngoài. Bài thực hành **kiểm tra WAR entry này**, không mặc định coi một URL chưa test là thành công.
+Whether an HTTP request to `/pages/about.html` is served is also affected by the Servlet container, DispatcherServlet mappings, and resource handler, especially on external deployment. This lab **verifies the WAR entry** and does not assume an untested URL works.
 
-Tệp `src/main/webapp/WEB-INF/private-note.txt`:
+File `src/main/webapp/WEB-INF/private-note.txt`:
 
 ```text
 Internal demo resource, not a secret.
 ```
 
-Đầu ra là `WEB-INF/private-note.txt`. Servlet container chuẩn không đưa file này ra public static URL, nhưng bất kỳ ai có file WAR đều có thể giải nén và đọc nó. Không thay nội dung demo bằng credential thật.
+The output is `WEB-INF/private-note.txt`. Standard servlet containers do not expose this file at a public static URL, yet anyone with the WAR file can extract and read it. Do not replace the demo content with real credentials.
 
-### 12.8. File được WAR Plugin filtering
+### 12.8. File Filtered by the WAR Plugin
 
-Tệp `src/main/war-assets/release.txt`:
+File `src/main/war-assets/release.txt`:
 
 ```text
 build.version=@project.version@
 ```
 
-WAR Plugin được cấu hình `webResources`, `filtering=true`, delimiter `@` và `targetPath=meta`. Vì POM khai báo `<version>1.0.0</version>`, file trong WAR phải là:
+The WAR Plugin is configured with `webResources`, `filtering=true`, delimiter `@`, and `targetPath=meta`. Since the POM declares `<version>1.0.0</version>`, the file inside the WAR must be:
 
 ```text
 meta/release.txt
 ```
 
-với nội dung:
+with contents:
 
 ```text
 build.version=1.0.0
 ```
 
-Đây là ví dụ build metadata **không nhạy cảm**. Nếu dùng `@DB_PASSWORD@` trong cùng cơ chế, WAR có thể nhúng secret vào artifact, cần tránh.
+This is an example of **non-sensitive** build metadata. Using `@DB_PASSWORD@` with the same mechanism would embed secrets into the WAR artifact and must be avoided.
 
-### 12.9. Fixture dành riêng cho test
+### 12.9. Test-Only Fixture
 
-Tệp `src/test/resources/fixtures/test-only.txt`:
+File `src/test/resources/fixtures/test-only.txt`:
 
 ```text
 fixture-only
 ```
 
-Maven copy tới `target/test-classes/fixtures/test-only.txt` khi chạy test. Nó **không** được đưa vào main WAR mặc định. Bài test sẽ xác nhận fixture có trên test classpath, còn công cụ kiểm tra WAR sẽ xác nhận không có entry `fixtures/test-only.txt`.
+Maven copies this to `target/test-classes/fixtures/test-only.txt` when running tests. It is **not** included in the main WAR by default. The test confirms the fixture is on the test classpath, while the WAR inspection tool confirms `fixtures/test-only.txt` is absent.
 
-### 12.10. Bốn bài kiểm thử bằng Spring Boot Test và MockMvc
+### 12.10. Four Tests Using Spring Boot Test and MockMvc
 
-Tệp `src/test/java/demo/war/WarLabApplicationTests.java`:
+File `src/test/java/demo/war/WarLabApplicationTests.java`:
 
 ```java
 package demo.war;
@@ -792,58 +792,58 @@ class WarLabApplicationTests {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `@SpringBootTest` và `@AutoConfigureMockMvc` tạo Spring context và mô phỏng HTTP qua MockMvc **không cần khởi chạy một Tomcat thật trên cổng TCP**.
-- Hai test đầu kiểm tra controller và static resource handler.
-- Test thứ ba xác nhận CSS cũng hiện diện trên classpath, không chỉ có một HTTP mapping tình cờ trả nội dung khác.
-- Test cuối chứng minh fixture chỉ phục vụ test classpath, **chưa chứng minh** fixture vắng trong WAR. Điều đó sẽ được kiểm tra ở `tools/InspectWar.java`.
-- Cả bốn test dùng Java 17, JUnit Jupiter 5 và các thư viện test được `spring-boot-starter-test` quản lý.
-- Test MockMvc **không** thay thế smoke test trên external Tomcat. Cần deployment smoke test riêng để xác nhận context path, container API, classloading và static resources thật.
+- `@SpringBootTest` and `@AutoConfigureMockMvc` create a Spring context and simulate HTTP via MockMvc **without starting a real Tomcat on a TCP port**.
+- The first two tests verify the controller and static resource handler.
+- The third test confirms the CSS also exists on the classpath, not just via an HTTP mapping returning something else.
+- The last test proves the fixture is present on the test classpath, **not yet proving** it is absent from the WAR. That is verified in `tools/InspectWar.java`.
+- All four tests use Java 17, JUnit Jupiter 5, and test libraries managed by `spring-boot-starter-test`.
+- MockMvc tests **do not** replace a smoke test on an external Tomcat. A separate deployment smoke test is required to verify context path, container API, classloading, and real static resources.
 
-## 13. Kiểm tra dự án sau mvn clean verify
+## 13. Inspecting the Project After `mvn clean verify`
 
-Từ thư mục `war-delivery-lab/`:
+From `war-delivery-lab/`:
 
 ```bash
 mvn -version
 mvn -B clean verify
 ```
 
-Khi project, Maven repository và JDK phù hợp, thứ tự dự kiến:
+With matching project, Maven repository, and JDK, expected sequence:
 
-1. Clean Plugin xóa `target` cũ.
-2. Resources Plugin copy `application.properties` và `static/assets/site.css`.
-3. Compiler Plugin biên dịch `WarLabApplication` và `GreetingController`.
-4. Test resources và test compilation chuẩn bị fixture cùng test class.
-5. Surefire chạy **4 tests**, dự kiến `0 failures, 0 errors, 0 skipped`.
-6. WAR Plugin tạo `target/war-delivery-lab-1.0.0.war` theo layout Servlet WAR.
-7. Spring Boot Maven Plugin repackage WAR, thêm Boot loader, nested dependencies và manifest cho executable WAR.
-8. Maven đi tới phase `verify`, báo thành công nếu mọi goal bắt buộc đã hoàn tất.
+1. Clean Plugin deletes old `target`.
+2. Resources Plugin copies `application.properties` and `static/assets/site.css`.
+3. Compiler Plugin compiles `WarLabApplication` and `GreetingController`.
+4. Test resources and test compilation prepare the fixture and test class.
+5. Surefire runs **4 tests**, expecting `0 failures, 0 errors, 0 skipped`.
+6. WAR Plugin builds `target/war-delivery-lab-1.0.0.war` in Servlet WAR layout.
+7. Spring Boot Maven Plugin repackages the WAR, adding the Boot loader, nested dependencies, and manifest for an executable WAR.
+8. Maven reaches the `verify` phase and reports success if all required goals completed.
 
-Tệp bàn giao chính:
+Main deliverable file:
 
 ```text
 target/war-delivery-lab-1.0.0.war
 ```
 
-Báo cáo unit test thường ở:
+Unit test reports are typically at:
 
 ```text
 target/surefire-reports/
 ```
 
-**Không suy ra 4 tests đã chạy chỉ từ exit code Maven** nếu POM đã bị người học sửa thành skip tests. Đọc các XML/TXT mới của Surefire.
+**Do not infer that 4 tests ran just from the Maven exit code** if the POM was modified to skip tests. Read the fresh Surefire XML/TXT files.
 
-### 13.1. Kiểm tra WAR entries với jar tf
+### 13.1. Inspecting WAR Entries with `jar tf`
 
-Từ project root:
+From the project root:
 
 ```bash
 jar tf target/war-delivery-lab-1.0.0.war
 ```
 
-Tìm các entries:
+Look for entries:
 
 ```text
 META-INF/MANIFEST.MF
@@ -857,9 +857,9 @@ meta/release.txt
 org/springframework/boot/loader/launch/WarLauncher.class
 ```
 
-Đây là **tập entry quan trọng**, không phải toàn bộ output của `jar tf`. Spring Boot repackage còn tạo các nested JAR dưới `WEB-INF/lib` và `WEB-INF/lib-provided`, cộng những metadata khác.
+This is the **set of key entries**, not the full `jar tf` output. Spring Boot repackaging also creates nested JARs under `WEB-INF/lib` and `WEB-INF/lib-provided`, plus additional metadata.
 
-Main WAR **không nên có**:
+The main WAR **should not contain**:
 
 ```text
 WEB-INF/classes/demo/war/WarLabApplicationTests.class
@@ -867,25 +867,25 @@ fixtures/test-only.txt
 WEB-INF/classes/fixtures/test-only.txt
 ```
 
-Test class và fixture không thuộc nguồn sản phẩm. Nếu chúng xuất hiện, cần điều tra Maven resources/test resources và plugin copy/packaging, không coi đó là bình thường chỉ vì test đã pass.
+Test classes and fixtures do not belong in production sources. If they appear, investigate Maven `resources`/`testResources` and plugin copy/packaging rather than treating it as normal just because tests passed.
 
-### 13.2. Kiểm tra file release đã được thay thế placeholder
+### 13.2. Checking That the Release File Placeholder Was Replaced
 
-Chỉ nhìn `jar tf` thấy `meta/release.txt` **không đủ** chứng minh filtering thành công. Cần đọc nội dung entry. Có thể dùng `jar xf` vào một thư mục xem tạm hoặc chương trình Java ở phần 14.
+Seeing `meta/release.txt` in `jar tf` **is not enough** to prove filtering succeeded. You must read the entry contents. You can use `jar xf` into a temporary directory or the Java program in Section 14.
 
-Giá trị mong đợi chính xác:
+Exact expected value:
 
 ```text
 build.version=1.0.0
 ```
 
-Nếu vẫn thấy `@project.version@`, kiểm tra `webResources`, `filtering`, `delimiters` và plugin version. Nếu output khác version POM, kiểm tra user property/profile/effective POM trước khi sửa file WAR bằng tay.
+If `@project.version@` still appears, check `webResources`, `filtering`, `delimiters`, and plugin version. If the output differs from the POM version, inspect user properties/profiles/effective POM instead of editing the WAR file manually.
 
-## 14. Công cụ Java 17 kiểm tra **chính WAR bàn giao**
+## 14. Java 17 Tool to Inspect the **Actual Deliverable WAR**
 
-Dùng `java.util.zip.ZipFile` để đọc archive và `java.util.jar.Manifest` để đọc manifest. Bởi vì đây là WAR được Spring Boot repackage, chúng ta kiểm tra cả **WAR layout chuẩn** lẫn **Boot launcher**, chứ không chỉ kiểm tra file tồn tại.
+Use `java.util.zip.ZipFile` to read the archive and `java.util.jar.Manifest` to read the manifest. Because this is a WAR repackaged by Spring Boot, we inspect both **standard WAR layout** and **Boot launcher**, not merely file existence.
 
-Tệp `tools/InspectWar.java`:
+File `tools/InspectWar.java`:
 
 ```java
 import java.io.InputStream;
@@ -963,13 +963,13 @@ public final class InspectWar {
 }
 ```
 
-Java 17 hỗ trợ **source-file mode**. Sau khi tạo file `tools/InspectWar.java`, từ project root chạy:
+Java 17 supports **source-file mode**. After creating `tools/InspectWar.java`, run from the project root:
 
 ```bash
 java tools/InspectWar.java target/war-delivery-lab-1.0.0.war
 ```
 
-Với POM mẫu và Spring Boot 3.3.5 repackage đúng, **stdout dự kiến của riêng lệnh này**:
+With the sample POM and proper Spring Boot 3.3.5 repackaging, **expected stdout for this command alone**:
 
 ```text
 WAR main: org.springframework.boot.loader.launch.WarLauncher
@@ -984,52 +984,52 @@ Boot loader: true
 Provided libs: true
 ```
 
-Các dòng này dựa trên cấu trúc đã khai báo. Nếu actual stdout khác, **không sửa stdout mẫu để che lỗi**: dùng chính khác biệt để chẩn đoán Spring Boot repackage, WAR Plugin/webResources hoặc nguồn test bị đóng nhầm. Chương trình kiểm tra có thể vẫn in giá trị false mà không trả exit code khác 0, nên để dùng trong CI thực sự cần thêm assertions/exit policy cho từng điều kiện bắt buộc, hoặc một script parse output có kiểm chứng.
+These lines follow the declared structure. If actual stdout differs, **do not alter the expected output to hide errors**: use the discrepancy to diagnose Spring Boot repackaging, WAR Plugin/`webResources`, or mispackaged test sources. The inspection program prints `false` without returning a non-zero exit code, so for real CI use you should add assertions/exit policy for every mandatory condition or a script that validates the output.
 
-### 14.1. Java API kiểm tra khác với unzip thủ công
+### 14.1. Java Inspection API vs. Manual Unzip
 
-`jar tf` cho thấy **tên file trong WAR**. `ZipFile` giúp kiểm tra:
+`jar tf` shows **filenames inside the WAR**. `ZipFile` verifies:
 
-- Manifest có `Main-Class`/`Start-Class` phù hợp không?
-- Class/controller đã vào `WEB-INF/classes`?
-- CSS có đúng entry thuộc classpath static resources?
-- Webroot HTML và filtered metadata có trong archive?
-- Test class/fixture đã bị loại khỏi sản phẩm?
-- Boot loader và `WEB-INF/lib-provided` có sau repackage?
+- Does the manifest have the right `Main-Class`/`Start-Class`?
+- Did the controller/application classes land in `WEB-INF/classes`?
+- Does the CSS have the right entry for classpath static resources?
+- Are the webroot HTML and filtered metadata present in the archive?
+- Were test classes/fixtures excluded from the deliverable?
+- Are the Boot loader and `WEB-INF/lib-provided` present after repackaging?
 
-Đây là kiểm tra **artifact của đúng lần build**, mạnh hơn việc chỉ thấy một thư mục `target` trong workspace.
+This validates the **artifact from the actual build**, which is stronger than merely seeing a `target` directory in the workspace.
 
-Nếu muốn kiểm tra binary assets, lấy đúng bytes của ZipEntry và so checksum với input. Không dùng `String` để so file binary như PNG/PDF.
+To verify binary assets, read the exact bytes of the `ZipEntry` and compare checksums with the input. Do not use `String` to compare binary files such as PNG or PDF.
 
-## 15. Chạy standalone executable WAR
+## 15. Running the Standalone Executable WAR
 
-Sau `mvn -B clean verify`:
+After `mvn -B clean verify`:
 
 ```bash
 java -jar target/war-delivery-lab-1.0.0.war
 ```
 
-Đây là tiến trình server chạy liên tục, **không phải một lệnh in một dòng rồi thoát**. Nếu port 8080 còn trống và môi trường hợp lệ, Spring Boot khởi động embedded Tomcat. Console có nhiều log startup phụ thuộc Boot/logging/JDK, nên bài học không giả vờ cung cấp stdout startup chính xác.
+This is a continuous server process, **not a command that prints one line and exits**. If port 8080 is free and the environment is valid, Spring Boot starts embedded Tomcat. The console produces many startup logs depending on Boot/logging/JDK, so the lesson does not pretend to provide exact startup stdout.
 
-Mở **terminal thứ hai** để thử API:
+Open a **second terminal** to test the API:
 
 ```bash
 curl -fsS http://localhost:8080/api/hello
 ```
 
-Response body kỳ vọng:
+Expected response body:
 
 ```text
 WAR OK
 ```
 
-Kiểm tra CSS:
+Check the CSS:
 
 ```bash
 curl -fsS http://localhost:8080/assets/site.css
 ```
 
-Response body kỳ vọng chứa:
+Expected response body contains:
 
 ```css
 body {
@@ -1037,88 +1037,88 @@ body {
 }
 ```
 
-Nếu yêu cầu byte-for-byte, kết quả có thể có hoặc không có newline ở cuối tùy file được tạo; nội dung CSS chính là file `site.css` trong source.
+If checking byte-for-byte, the result may or may not have a trailing newline depending on how the file was created; the CSS content is `site.css` from source.
 
-**Không yêu cầu `curl` truy cập `/WEB-INF/classes/...`**: đó là đường dẫn đóng gói nội bộ, không phải URL public của Spring MVC static resources.
+**Do not ask `curl` to access `/WEB-INF/classes/...`**: that is an internal packaging path, not a public Spring MVC static resource URL.
 
-Dừng server bằng cơ chế bình thường (ví dụ Ctrl+C trên terminal đã khởi chạy). Nếu port 8080 bận, truyền runtime option được Boot hỗ trợ:
+Stop the server normally (e.g., Ctrl+C in the terminal that launched it). If port 8080 is busy, pass the Boot-supported runtime option:
 
 ```bash
 java -jar target/war-delivery-lab-1.0.0.war --server.port=8081
 ```
 
-Sau đó thử `http://localhost:8081/api/hello`. Tùy chọn này áp dụng khi chạy Boot standalone; với Tomcat bên ngoài, HTTP connector/port thường do external container quản lý chứ không phải chỉ thay `server.port` trong WAR.
+Then test `http://localhost:8081/api/hello`. This option applies when running Boot standalone; on external Tomcat, HTTP connectors/ports are usually managed by the external container rather than just changing `server.port` in the WAR.
 
-## 16. Deploy cùng WAR lên external Tomcat
+## 16. Deploying the Same WAR to External Tomcat
 
-Một WAR Spring Boot MVC được cấu hình với `SpringBootServletInitializer` và Tomcat scope provided có thể deploy vào **Tomcat bên ngoài tương thích**. Ví dụ Tomcat 10.1 với Java hỗ trợ và không có xung đột ứng dụng/container.
+A Spring Boot MVC WAR configured with `SpringBootServletInitializer` and Tomcat `provided` scope can be deployed to a **compatible external Tomcat**, such as Tomcat 10.1 with a supported Java version and no application/container conflicts.
 
-Quy trình khái niệm:
+Conceptual procedure:
 
-1. Xác nhận WAR final đã pass Maven build/test và artifact inspection.
-2. Xác nhận version Tomcat/Servlet/JDK theo compatibility matrix.
-3. Dừng hoặc dùng cơ chế deploy an toàn theo quy trình vận hành.
-4. Deploy file WAR đã được kiểm chứng vào context được phép.
-5. Đợi container báo application startup thành công.
-6. Thử endpoint cùng context path thực tế.
-7. Kiểm tra static assets và external configuration/secret injection.
-8. Theo dõi server logs và quy trình rollback.
+1. Confirm the final WAR passed Maven build/tests and artifact inspection.
+2. Confirm Tomcat/Servlet/JDK versions against the compatibility matrix.
+3. Stop or use safe deployment mechanisms per operational procedures.
+4. Deploy the verified WAR file to the permitted context.
+5. Wait for the container to report successful application startup.
+6. Test endpoints with the actual context path.
+7. Verify static assets and external configuration/secret injection.
+8. Monitor server logs and rollback procedures.
 
-Nếu Tomcat dùng auto-deploy của thư mục `webapps` và file được đặt tên `war-delivery-lab.war`, context thường là `/war-delivery-lab`. Khi đó URL có thể là:
+If Tomcat uses auto-deploy in the `webapps` directory and the file is named `war-delivery-lab.war`, the context is typically `/war-delivery-lab`. The URL can then be:
 
 ```text
 http://localhost:8080/war-delivery-lab/api/hello
 ```
 
-Response body vẫn là `WAR OK` nếu app khởi động thành công. **Không tự kết luận context path từ artifactId nếu môi trường deploy dùng cấu hình riêng**, chẳng hạn file `context.xml`, virtual host, proxy rewrite hoặc root context.
+The response body remains `WAR OK` if the app starts properly. **Do not assume the context path from `artifactId` if the deployment environment uses custom configuration**, such as `context.xml`, virtual hosts, proxy rewrites, or root context.
 
-### 16.1. Tại sao deploy ngoài không cần embedded Tomcat trong WEB-INF/lib?
+### 16.1. Why Does External Deployment Not Need Embedded Tomcat in `WEB-INF/lib`?
 
-Tomcat bên ngoài tự cấp engine Servlet; những bản tomcat-embed nằm trong `WEB-INF/lib-provided` của **Boot executable WAR** không được container đối xử như thư viện webapp thông thường tại `WEB-INF/lib`. Khi chạy `java -jar`, Boot loader lại có khả năng đưa các dependency provided đó vào classpath standalone.
+External Tomcat provides the Servlet engine itself; `tomcat-embed` libraries inside `WEB-INF/lib-provided` of a **Boot executable WAR** are not treated by the container as regular webapp libraries from `WEB-INF/lib`. When running `java -jar`, the Boot loader adds those `provided` dependencies to the standalone classpath.
 
-Đây là một điểm cốt lõi khiến **Spring Boot executable WAR** khác WAR truyền thống chỉ có `WEB-INF/classes` và `WEB-INF/lib`. Đừng tự copy các JAR từ `WEB-INF/lib-provided` vào `WEB-INF/lib` như một bước deploy nếu không có hướng dẫn tương thích cụ thể.
+This is a core difference between a **Spring Boot executable WAR** and a traditional WAR containing only `WEB-INF/classes` and `WEB-INF/lib`. Do not manually copy JARs from `WEB-INF/lib-provided` into `WEB-INF/lib` as a deployment step unless specifically instructed for compatibility.
 
-### 16.2. Chọn giữa JAR và WAR
+### 16.2. Choosing Between JAR and WAR
 
-Nếu ứng dụng chỉ cần chạy standalone/container image, executable Spring Boot JAR thường đơn giản hơn. Chọn WAR khi có lý do rõ ràng: external servlet container do tổ chức quản lý, integration với hệ thống WAR hiện có hoặc hợp đồng deploy cụ thể.
+If the application only needs to run standalone or in a container image, an executable Spring Boot JAR is usually simpler. Choose WAR when there is a clear reason: an organization-managed external servlet container, integration with an existing WAR platform, or a specific deployment contract.
 
-Không gắn chiến lược external WAR cho ứng dụng Spring WebFlux với Reactor Netty theo giả định nó giống Spring MVC. Theo hướng dẫn Spring Boot, **WebFlux traditional WAR deployment không được hỗ trợ** theo cách này.
+Do not attach an external WAR strategy to a Spring WebFlux application on Reactor Netty assuming it behaves like Spring MVC. Per Spring Boot guidance, **WebFlux traditional WAR deployment is not supported** in this manner.
 
-## 17. Kiểm tra bản bàn giao, không chỉ file xuất hiện
+## 17. Verifying the Deliverable, Not Just File Presence
 
-Một lần bàn giao WAR có thể gồm:
+A WAR delivery verification can include:
 
-| Bằng chứng | Cần xác nhận |
+| Evidence | What to Confirm |
 | --- | --- |
-| Maven command | `mvn -B clean verify` từ đúng commit/module |
-| Maven exit code | Thành công và không che lỗi bằng cờ skip |
-| Test report | JUnit/Surefire XML mới, số test phù hợp, không có failure/error ngoài policy |
-| Artifact path | `target/war-delivery-lab-1.0.0.war` là file cuối sau repackage |
-| Archive integrity | File đọc được bằng `jar tf`/`ZipFile`, không bị hỏng |
-| Class layout | `WEB-INF/classes` có controller/application |
-| Static assets | `WEB-INF/classes/static/assets/site.css` và `pages/about.html` ở vị trí đúng |
-| Filtered resource | `meta/release.txt` chứa đúng version, không còn placeholder |
-| Internal resources | Không nhúng secrets; `WEB-INF` không được xem là hệ thống bảo vệ credential |
-| Dependencies | `WEB-INF/lib`/`WEB-INF/lib-provided` đúng theo cách triển khai |
-| Boot manifest | `WarLauncher` và `Start-Class` đúng khi cần executable WAR |
-| Test artifacts | Không có test class/fixture/Surefire reports trong WAR |
-| Runtime smoke | API, static assets và context path hoạt động ở môi trường đã chọn |
-| Security/provenance | SHA-256, scan dependencies, chính sách phát hành và nơi lưu artifact |
-| Rollback | Có đúng version/artifact trước và cách quay lại trạng thái ổn định |
+| Maven command | `mvn -B clean verify` from the exact commit/module |
+| Maven exit code | Success without masking errors via skip flags |
+| Test report | Fresh JUnit/Surefire XML, expected test count, no disallowed failures/errors |
+| Artifact path | `target/war-delivery-lab-1.0.0.war` is the final post-repackage file |
+| Archive integrity | Readable by `jar tf`/`ZipFile`, uncorrupted |
+| Class layout | `WEB-INF/classes` contains controller/application |
+| Static assets | `WEB-INF/classes/static/assets/site.css` and `pages/about.html` in right paths |
+| Filtered resource | `meta/release.txt` contains exact version, no remaining placeholder |
+| Internal resources | No embedded secrets; `WEB-INF` not treated as credential protection |
+| Dependencies | `WEB-INF/lib`/`WEB-INF/lib-provided` match deployment mode |
+| Boot manifest | `WarLauncher` and `Start-Class` correct when executable WAR is required |
+| Test artifacts | No test classes/fixtures/Surefire reports inside WAR |
+| Runtime smoke | API, static assets, and context path work in chosen environment |
+| Security/provenance | SHA-256, dependency scan, release policy, and artifact storage |
+| Rollback | Exact previous version/artifact and recovery plan ready |
 
-**Mục đích:** kiểm chứng được **nội dung**, **khả năng chạy** và **khả năng tái hiện nguồn gốc** của artifact, không chỉ việc Maven đã tạo ra một file có đuôi `.war`.
+**Goal:** verify the **contents**, **runnability**, and **source provenance** of the artifact, not just that Maven produced a file ending in `.war`.
 
-### 17.1. Tên file local, artifact coordinates và classifier
+### 17.1. Local Filename, Artifact Coordinates, and Classifier
 
-Với project GAV `demo:war-delivery-lab:1.0.0` và `packaging=war`, main artifact thường là WAR classifier rỗng. Thay `project.build.finalName` có thể đổi tên file trong `target` nhưng không tự đổi GAV trên Maven repository.
+For a project with GAV `demo:war-delivery-lab:1.0.0` and `packaging=war`, the main artifact is usually the WAR with an empty classifier. Changing `project.build.finalName` changes the filename in `target` but does not automatically alter the GAV in the Maven repository.
 
-Khi build thêm attached WAR có classifier hoặc Boot Plugin được cấu hình để attach một artifact khác, cần biết **file nào được install/deploy**. Không upload một file `*.war` tùy ý vì tên giống, nhất là khi còn bản `original`/`plain` hoặc nhiều classifier.
+When also building an attached WAR with a classifier or configuring the Boot Plugin to attach a different artifact, know **which file is installed/deployed**. Do not upload an arbitrary `*.war` because names look similar, especially when an `original`/`plain` archive or multiple classifiers exist.
 
-### 17.2. Tính tái lập và checksum
+### 17.2. Reproducibility and Checksums
 
-Maven WAR Plugin và Spring Boot Maven Plugin có cơ chế hỗ trợ timestamp ổn định. Nhưng WAR vẫn có thể khác byte giữa hai build vì version dependency/plugin, output sinh động, manifest, file order, encoding và runtime JDK.
+Both the Maven WAR Plugin and Spring Boot Maven Plugin have mechanisms supporting deterministic timestamps. Still, a WAR can differ byte-for-byte across builds due to dependency/plugin versions, dynamic outputs, manifests, file ordering, encoding, and runtime JDK.
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 sha256sum target/war-delivery-lab-1.0.0.war
@@ -1130,11 +1130,11 @@ Windows PowerShell:
 Get-FileHash -Algorithm SHA256 target\war-delivery-lab-1.0.0.war
 ```
 
-Đây là lệnh đọc checksum thực tế; bài không đưa một giá trị SHA-256 cố định vì byte artifact phụ thuộc build. Nếu hai clean builds cùng commit khác hash, đừng vội kết luận WAR Plugin lỗi; phân tích toàn bộ build inputs và packaging stages.
+These are commands to read actual checksums; the lesson does not list a fixed SHA-256 because artifact bytes depend on the build. If two clean builds from the same commit produce different hashes, do not jump to blaming the WAR Plugin; analyze all build inputs and packaging stages.
 
-## 18. CI: nên thu những gì khi build WAR?
+## 18. CI: What Should Be Collected When Building a WAR?
 
-Một quy trình CI khái niệm:
+A conceptual CI flow:
 
 ```text
 Checkout / resolve Maven Wrapper / JDK
@@ -1142,24 +1142,24 @@ Checkout / resolve Maven Wrapper / JDK
           ▼
 mvn -B clean verify
           │
-          ├── Surefire TEST-*.xml để publish kết quả kiểm thử
+          ├── Surefire TEST-*.xml to publish test results
           │
-          └── target/*.war đã được đóng gói và repackage
+          └── packaged and repackaged target/*.war
                     │
                     ▼
             jar tf / ZipFile inspection
                     │
                     ▼
-            kiểm tra manifest, assets, version, test leakage
+            check manifest, assets, version, test leakage
                     │
                     ▼
-            smoke deploy/running qua môi trường phù hợp
+            smoke deploy/run in suitable environment
                     │
                     ▼
-            archive signed/checksummed artifact, promote nếu QA pass
+            archive signed/checksummed artifact, promote if QA passes
 ```
 
-Các lệnh kiểm tra artifact demo:
+Commands to verify the demo artifact:
 
 ```bash
 mvn -B clean verify
@@ -1167,13 +1167,13 @@ jar tf target/war-delivery-lab-1.0.0.war
 java tools/InspectWar.java target/war-delivery-lab-1.0.0.war
 ```
 
-CI phải lưu Surefire XML **cả khi Maven fail**. Nếu chỉ upload report/artifact trong nhánh success, failure quan trọng có thể mất log chẩn đoán. Đồng thời không nên publish WAR cho environment thật nếu test/inspection/smoke checks chưa đạt theo policy.
+CI must archive Surefire XML **even when Maven fails**. If reports/artifacts are only uploaded on the success branch, critical diagnostic logs may be lost on failure. At the same time, do not publish a WAR to live environments if tests/inspection/smoke checks fail policy.
 
-**Không archive cả thư mục `target` vô điều kiện**: nó có thể chứa intermediate outputs, test reports nhạy cảm, bản WAR trước repackage hoặc file tạm. Thu đúng đường dẫn/extension và kiểm tra quyền truy cập artifact.
+**Do not archive the entire `target` directory unconditionally**: it can contain intermediate outputs, sensitive test reports, pre-repackage WARs, or temporary files. Collect exact paths/extensions and control artifact access permissions.
 
-### 18.1. Nếu Java InspectWar chỉ in true/false, CI nên fail thế nào?
+### 18.1. If Java `InspectWar` Only Prints true/false, How Should CI Fail?
 
-Chương trình demo được tối ưu để quan sát kiến thức, nên nó in kết quả thay vì chấm tất cả lỗi bằng exit code. Khi đưa vào CI sản xuất, có thể chuyển các điều kiện sang:
+The demo program is optimized for learning visibility, printing results rather than failing every check with an exit code. In production CI, conditions can be converted to:
 
 ```java
 if (zip.getEntry("WEB-INF/classes/demo/war/GreetingController.class") == null) {
@@ -1181,132 +1181,132 @@ if (zip.getEntry("WEB-INF/classes/demo/war/GreetingController.class") == null) {
 }
 ```
 
-Đây chỉ là **đoạn nâng cấp cho bên trong block try của InspectWar**, không phải class Java độc lập. Tương tự, nếu fixture test xuất hiện, cần báo fail. Khi chương trình ném exception không được bắt, `java` trả exit code khác 0, giúp CI chặn bàn giao không hợp lệ.
+This is an **enhancement snippet for inside `InspectWar`'s try block**, not a standalone Java class. Likewise, if a test fixture appears, throw a failure. When the program throws an uncaught exception, `java` returns a non-zero exit code, allowing CI to block invalid deliverables.
 
-Kiểm tra **response HTTP thực tế** cũng nên có expected status/body rõ ràng, không chỉ dùng curl để tải URL rồi bỏ qua response.
+Checking the **actual HTTP response** should also enforce expected status/body explicitly, rather than running `curl` and ignoring the response.
 
-## 19. Các tình huống lỗi phổ biến và cách chẩn đoán
+## 19. Common Failure Scenarios and Diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra / xử lý |
+| Symptom | Common Cause | Check / Resolution |
 | --- | --- | --- |
-| Không thấy `target/*.war` | `packaging` không phải war, build dừng trước package hoặc tên file khác | Xem POM, lifecycle log, `project.build.finalName` |
-| WAR tạo được nhưng thiếu class | Compiler chưa chạy, source root sai, output bị exclude | Xem `target/classes` và `WEB-INF/classes` trong WAR |
-| Có CSS ở `target/classes` nhưng request HTTP 404 | Sai URL/static handler/context path hoặc file không nằm đúng entry | So `WEB-INF/classes/static/...` và HTTP mapping |
-| `src/main/webapp/pages/about.html` không vào WAR | WAR source directory/includes/excludes sai | Xem `warSourceDirectory`, `jar tf` |
-| `meta/release.txt` thiếu | `webResources` sai directory/targetPath/includes | Kiểm tra POM WAR Plugin và WAR entries |
-| File release còn `@project.version@` | Filtering chưa bật/delimiter khác | Xem `webResources filtering`, plugin version |
-| PNG/font bị hỏng | Filtering nhị phân, encoding hoặc bước frontend build | Copy không filter, so checksum input/entry |
-| WAR báo thiếu `web.xml` | Cấu hình WAR plugin/Servlet API/legacy descriptor không phù hợp | Dùng `failOnMissingWebXml=false` khi app thực sự không cần |
-| Spring Boot WAR chạy với `java -jar` báo thiếu main | Boot repackage chưa chạy hoặc manifest sai | Kiểm tra Boot Plugin, parent/execution, WarLauncher |
-| Có `WEB-INF/lib-provided` nhưng external container lỗi | Container/JDK/Servlet namespace không tương thích | So Tomcat, Boot, Jakarta Servlet và dependency scope |
-| `ClassNotFoundException javax.servlet.*` | Dùng thư viện/container Servlet cũ với Boot 3.x Jakarta | Nâng libraries/container theo compatibility |
-| `NoClassDefFoundError` một thư viện ứng dụng | Dependency scope sai, WAR lib thiếu hoặc collision | Xem `WEB-INF/lib` và dependency tree |
-| Test pass nhưng deploy fail | MockMvc chưa kiểm tra container thật, context path/container config khác | Smoke test trên Tomcat và xem server logs |
-| 404 sau deploy ngoài nhưng standalone chạy | External context path khác root, servlet mapping khác | Kiểm tra context/virtual host/reverse proxy |
-| Test fixture xuất hiện trong WAR | Copy cả `src/test` hoặc output test vào web root | So resources/testResources và WAR excludes |
-| Secrets lọt vào WAR | Filter/packaging đã nhúng cấu hình runtime | Xử lý credential, sửa pipeline và đánh giá artifact đã phát hành |
-| Không có file WAR sau `mvn test` | Chưa chạy phase `package` | Dùng `mvn package`/`verify` |
-| Chạy direct `war:war` cho WAR thiếu resource | Bỏ qua lifecycle compile/process-resources | Gọi `mvn clean package` |
-| Spring Boot repackaging tạo nhiều file | Có bản archive tiền repackage/attached classifier | Xác định artifact cuối được install/deploy |
-| WAR thiếu JAR khi chạy ngoài Tomcat | Scope/transitive resolution hoặc config skinny WAR sai | Đọc WAR lib layout và dependency tree |
-| Tomcat 9 không chạy Boot 3.x WAR | Namespace `javax` không tương thích `jakarta` | Chọn Tomcat phù hợp Servlet/Jakarta version |
-| Tệp trong `WEB-INF` vẫn đọc được bằng unzip | Đây là bản archive, không phải vault mã hóa | Không lưu secret trong WAR |
-| Deploy WAR xong nhưng server port bận | Port/container configuration không đúng | Kiểm tra log startup, port binding và external server |
-| Hai WAR giống source khác checksum | Timestamp, resource filter, nested dependencies hoặc JDK khác | Pin build inputs, kiểm tra outputTimestamp |
-| JSP hoạt động local nhưng fail ở deployment khác | JSP compiler/servlet container/Jasper khác nhau | Kiểm tra JSP support và version/container |
-| CI lấy nhầm WAR original | Bản trung gian trước Boot repackage được chọn | Kiểm tra manifest `WarLauncher` và artifact path cuối |
+| Missing `target/*.war` | `packaging` not `war`, build stopped before `package`, or different filename | Check POM, lifecycle log, `project.build.finalName` |
+| WAR built but missing classes | Compiler did not run, wrong source root, or output excluded | Check `target/classes` and `WEB-INF/classes` in WAR |
+| CSS in `target/classes` but HTTP 404 | Wrong URL/static handler/context path or wrong entry path | Compare `WEB-INF/classes/static/...` and HTTP mapping |
+| `src/main/webapp/pages/about.html` missing from WAR | Wrong WAR source directory/includes/excludes | Check `warSourceDirectory`, `jar tf` |
+| `meta/release.txt` missing | `webResources` wrong directory/targetPath/includes | Check POM WAR Plugin and WAR entries |
+| Release file still shows `@project.version@` | Filtering disabled / different delimiter | Check `webResources` filtering, plugin version |
+| PNG/font corrupted | Binary filtering, encoding, or frontend build step | Copy unfiltered, compare input/entry checksums |
+| WAR reports missing `web.xml` | WAR plugin/Servlet API/legacy descriptor mismatch | Use `failOnMissingWebXml=false` when app truly needs no descriptor |
+| Spring Boot WAR `java -jar` reports missing main | Boot repackage did not run or wrong manifest | Check Boot Plugin, parent/execution, `WarLauncher` |
+| `WEB-INF/lib-provided` present but external container fails | Container/JDK/Servlet namespace incompatible | Check Tomcat, Boot, Jakarta Servlet, and dependency scope |
+| `ClassNotFoundException javax.servlet.*` | Legacy Servlet library/container used with Boot 3.x Jakarta | Upgrade libraries/container per compatibility |
+| `NoClassDefFoundError` for an app library | Wrong dependency scope, missing WAR lib, or collision | Inspect `WEB-INF/lib` and dependency tree |
+| Tests pass but deploy fails | MockMvc did not test real container; context path/container config differs | Smoke test on Tomcat and check server logs |
+| 404 on external deploy while standalone works | External context path is not root, servlet mapping differs | Check context/virtual host/reverse proxy |
+| Test fixture appears in WAR | Copied `src/test` or test output into web root | Check `resources`/`testResources` and WAR excludes |
+| Secrets leak into WAR | Filtering/packaging embedded runtime config | Rotate credentials, fix pipeline, and audit released artifacts |
+| No WAR file after `mvn test` | `package` phase has not run | Run `mvn package`/`verify` |
+| Direct `war:war` produces WAR missing resources | Skipped lifecycle `compile`/`process-resources` | Run `mvn clean package` |
+| Spring Boot repackaging creates multiple files | Pre-repackage archive/attached classifier present | Identify the final artifact to install/deploy |
+| WAR missing JARs when run outside Tomcat | Wrong scope/transitive resolution or skinny WAR config | Check WAR lib layout and dependency tree |
+| Tomcat 9 fails to run Boot 3.x WAR | `javax` namespace incompatible with `jakarta` | Choose Tomcat matching Servlet/Jakarta version |
+| File in `WEB-INF` still readable via unzip | It is an archive, not an encrypted vault | Do not store secrets in WAR |
+| WAR deploys but server port is busy | Wrong port/container configuration | Check startup logs, port binding, and external server |
+| Identical sources produce WARs with different checksums | Timestamps, resource filters, nested dependencies, or JDK differ | Pin build inputs, inspect `outputTimestamp` |
+| JSP works locally but fails on another deployment | JSP compiler/servlet container/Jasper differ | Check JSP support and container version |
+| CI picks up wrong `.war.original` | Intermediate pre-repackage archive selected | Check `WarLauncher` manifest and final artifact path |
 
-### 19.1. Thứ tự chẩn đoán khi ứng dụng báo 404
+### 19.1. Diagnostic Order When Application Returns 404
 
-1. Ghi **URL đầy đủ** gồm scheme/host/port/context path.
-2. Kiểm tra app đã deploy/start thành công trong container chưa.
-3. Xác định endpoint là **Spring MVC controller**, **classpath static resource**, **web-root resource**, JSP hay Servlet mapping.
-4. Nếu là controller, xác nhận Spring component scan và path mapping.
-5. Nếu là static CSS, kiểm tra WAR entry `WEB-INF/classes/static/assets/site.css` và URL `/assets/site.css` ở đúng context.
-6. Nếu là webroot HTML, kiểm tra entry `pages/about.html` và config của container/DispatcherServlet.
-7. Xem reverse proxy, auth filters, Spring Security và error logs nếu có.
-8. Test lại bằng một HTTP client gửi request rõ ràng, không dựa vào browser cache.
+1. Record the **full URL** including scheme/host/port/context path.
+2. Check whether the app deployed/started successfully in the container.
+3. Identify whether the endpoint is a **Spring MVC controller**, **classpath static resource**, **web-root resource**, JSP, or Servlet mapping.
+4. If a controller, confirm Spring component scan and path mapping.
+5. If static CSS, verify WAR entry `WEB-INF/classes/static/assets/site.css` and URL `/assets/site.css` under the right context.
+6. If webroot HTML, verify entry `pages/about.html` and container/DispatcherServlet configuration.
+7. Check reverse proxy, auth filters, Spring Security, and error logs if any.
+8. Retest with an HTTP client sending an explicit request, without relying on browser cache.
 
-**Lỗi 404 không chứng minh WAR thiếu file**; có thể file đúng trong archive nhưng URL bị rewrite hoặc resource handler không map tới vị trí đó.
+**A 404 error does not prove the WAR is missing the file**; the file may be right inside the archive while the URL is rewritten or the resource handler does not map to that location.
 
-### 19.2. Phân biệt lỗi build, package và runtime
+### 19.2. Distinguishing Build, Package, and Runtime Errors
 
-- `mvn compile` fail: ưu tiên sửa Java source/JDK/dependency.
-- `mvn test` fail: đọc test reports và lỗi MockMvc/configuration.
-- `war:war` fail: xem webResources path, permissions, filtering, web.xml/overlays.
-- `spring-boot:repackage` fail: xem Boot plugin/main class/layout và artifact input.
-- `java -jar` fail: kiểm tra WarLauncher, Start-Class, provided libs, port, configuration.
-- External container deploy fail: kiểm tra Jakarta Servlet compatibility, JDK, context, JNDI/config, classloader và server logs.
-- Deploy thành công nhưng asset sai: kiểm tra request path, war layout, content filtering/cache và browser network errors.
+- `mvn compile` fails: prioritize fixing Java source/JDK/dependencies.
+- `mvn test` fails: inspect test reports and MockMvc/configuration errors.
+- `war:war` fails: inspect `webResources` paths, permissions, filtering, `web.xml`/overlays.
+- `spring-boot:repackage` fails: inspect Boot plugin/main class/layout and input artifact.
+- `java -jar` fails: check `WarLauncher`, `Start-Class`, `provided` libs, port, configuration.
+- External container deploy fails: check Jakarta Servlet compatibility, JDK, context, JNDI/config, classloader, and server logs.
+- Deploy succeeds but asset is wrong: check request path, war layout, content filtering/cache, and browser network errors.
 
-Đây là những ranh giới hữu ích để tránh sửa **Maven WAR Plugin** khi lỗi thật nằm ở code, container hoặc reverse proxy.
+These boundaries help avoid tweaking the **Maven WAR Plugin** when the real bug lies in code, the container, or a reverse proxy.
 
-## 20. Những bẫy riêng khi làm Spring Boot WAR
+## 20. Specific Pitfalls When Working with Spring Boot WARs
 
-### 20.1. Đưa static CSS vào đâu?
+### 20.1. Where Should Static CSS Go?
 
-Với Boot MVC, cách phổ biến và dễ kiểm chứng là:
+With Boot MVC, the common and easily verifiable approach is:
 
 ```text
 src/main/resources/static/assets/site.css
     -> WEB-INF/classes/static/assets/site.css
-    -> HTTP /assets/site.css (khi mapping mặc định)
+    -> HTTP /assets/site.css (with default mapping)
 ```
 
-Nếu đặt CSS trong `src/main/webapp/assets`, WAR Plugin có thể đóng nó ở web root, nhưng cách Servlet container/DispatcherServlet phục vụ nó phải được kiểm tra riêng. Đừng tự giả định hai kiểu resource root có cùng semantics.
+If you put CSS in `src/main/webapp/assets`, the WAR Plugin packages it in the web root, but how the Servlet container/DispatcherServlet serves it must be tested separately. Do not assume both resource roots share identical semantics.
 
-### 20.2. JSP không giống static HTML
+### 20.2. JSP Is Not Like Static HTML
 
-File JSP thường nằm dưới `src/main/webapp` và cần JSP engine/container hỗ trợ; các trường hợp embedded vs external, executable JAR vs WAR có ràng buộc riêng. Không chỉ đặt `.jsp` vào `src/main/resources/static` rồi kỳ vọng Boot MVC render JSP. Với ứng dụng chủ yếu dùng REST/static HTML, không cần đưa JSP vào ví dụ chỉ để làm WAR trông “đủ chuẩn”.
+JSP files usually reside under `src/main/webapp` and require a JSP engine/container; embedded vs. external and executable JAR vs. WAR setups have specific constraints. Do not simply put `.jsp` into `src/main/resources/static` and expect Boot MVC to render JSP. For apps mainly using REST/static HTML, there is no need to include JSP in an example just to make a WAR look "standard".
 
-### 20.3. WEB-INF/lib-provided không phải WAR lib thông thường
+### 20.3. `WEB-INF/lib-provided` Is Not a Regular WAR Lib
 
-Đối với executable WAR Boot, `WEB-INF/lib-provided` hỗ trợ launcher standalone. Không tự coi đây là các JAR được external container dùng khi deploy. External container có engine riêng; việc copy provided Tomcat JAR vào `WEB-INF/lib` có thể tạo xung đột.
+For a Boot executable WAR, `WEB-INF/lib-provided` supports the standalone launcher. Do not assume these JARs are used by an external container upon deploy. An external container has its own engine; copying `provided` Tomcat JARs into `WEB-INF/lib` can cause conflicts.
 
-### 20.4. Main-Class của executable WAR là Boot launcher
+### 20.4. `Main-Class` of an Executable WAR Is the Boot Launcher
 
-Khi Boot repackage WAR, manifest thường có:
+When Boot repackages a WAR, the manifest typically has:
 
 ```text
 Main-Class: org.springframework.boot.loader.launch.WarLauncher
 Start-Class: demo.war.WarLabApplication
 ```
 
-Không cấu hình WAR Plugin như một JAR thường với `Main-Class=demo.war.WarLabApplication` rồi đòi nó tự xử lý nested JARs. Với Boot executable WAR, plugin repackage quản lý loader/manifest.
+Do not configure the WAR Plugin like a regular JAR with `Main-Class=demo.war.WarLabApplication` and expect it to handle nested JARs automatically. With a Boot executable WAR, the repackage plugin manages the loader/manifest.
 
-### 20.5. Không hardcode môi trường vào WAR
+### 20.5. Do Not Hardcode Environments into the WAR
 
-File `application.properties` trong WAR nên chứa default công khai. Những giá trị thay đổi theo environment hoặc mang secret nên được cấp từ outside artifact, theo nguyên tắc cấu hình an toàn của tổ chức. Một WAR có `build.version=1.0.0` là metadata ổn; một WAR chứa database password production là rủi ro.
+`application.properties` inside the WAR should hold public defaults. Environment-specific values or secrets should be injected from outside the artifact following organizational security standards. A WAR with `build.version=1.0.0` is stable metadata; a WAR containing a production database password is a risk.
 
-### 20.6. Thứ tự chạy test rồi package không đủ cho deployment QA
+### 20.6. Running Tests Then Packaging Is Not Sufficient for Deployment QA
 
-MockMvc kiểm tra Spring MVC handler, nhưng **không** thay thế external servlet container test. Vì thế sau khi Maven build và InspectWar pass, môi trường staging cần deploy thật để kiểm tra context path, listener, filter, classpath conflicts, static resource behavior, startup timeout và external configuration.
+MockMvc verifies Spring MVC handlers, yet **does not** replace an external servlet container test. Therefore, after Maven build and `InspectWar` pass, staging environments must run a real deployment to verify context path, listeners, filters, classpath conflicts, static resource behavior, startup timeout, and external configuration.
 
-## 21. Checklist bàn giao WAR
+## 21. WAR Delivery Checklist
 
-Trước khi đánh dấu một WAR sẵn sàng:
+Before marking a WAR ready:
 
-- [ ] `<packaging>war</packaging>` đúng mục tiêu, plugin versions được pin?
-- [ ] Maven WAR Plugin được cấu hình đúng web root, `webResources` và packaging filters?
-- [ ] Không cần `web.xml` thì cơ chế ServletInitializer/annotations đã được kiểm chứng?
-- [ ] Java classes nằm dưới `WEB-INF/classes`, runtime libraries đúng `WEB-INF/lib`?
-- [ ] Với Boot executable WAR, `WarLauncher`/`Start-Class` và `WEB-INF/lib-provided` đúng?
-- [ ] External container/JDK/Servlet namespace tương thích với Boot version?
-- [ ] Static assets và web-root HTML ở đúng path bên trong WAR?
-- [ ] Filtered release metadata đã được thay placeholder, file binary vẫn nguyên byte?
-- [ ] Fixture/test class/report không lọt vào WAR chính?
-- [ ] Không có credential, token hoặc config môi trường nhạy cảm trong archive?
-- [ ] `mvn -B clean verify` chạy test thật, Surefire XML xác nhận số test?
-- [ ] `jar tf` và `InspectWar` đối chiếu WAR cuối, không chỉ staging directory?
-- [ ] Standalone smoke test trên `java -jar` pass khi có yêu cầu executable WAR?
-- [ ] External container smoke test kiểm tra context path, endpoints và static assets?
-- [ ] Artifact cuối được xác định chính xác theo GAV, không upload nhầm bản original/attached?
-- [ ] Có checksum/provenance, phương án rollback và quy trình lưu trữ artifact?
-- [ ] Công cụ CI thu test logs cả khi build fail, không trộn report từ các lần chạy?
+- [ ] `<packaging>war</packaging>` matches goal; plugin versions are pinned?
+- [ ] Maven WAR Plugin configured properly for web root, `webResources`, and packaging filters?
+- [ ] If `web.xml` is omitted, `ServletInitializer`/annotations verified?
+- [ ] Java classes under `WEB-INF/classes` and runtime libraries properly in `WEB-INF/lib`?
+- [ ] For Boot executable WAR, `WarLauncher`/`Start-Class` and `WEB-INF/lib-provided` verified?
+- [ ] External container/JDK/Servlet namespace compatible with Boot version?
+- [ ] Static assets and web-root HTML at exact paths inside WAR?
+- [ ] Filtered release metadata has placeholder substituted; binary files remain byte-intact?
+- [ ] Fixtures/test classes/reports excluded from main WAR?
+- [ ] No credentials, tokens, or sensitive environment config inside the archive?
+- [ ] `mvn -B clean verify` actually ran tests; Surefire XML confirms test counts?
+- [ ] `jar tf` and `InspectWar` verified the final WAR, not just staging directory?
+- [ ] Standalone smoke test via `java -jar` passed when executable WAR is required?
+- [ ] External container smoke test checked context path, endpoints, and static assets?
+- [ ] Final artifact identified accurately by GAV, without uploading original/attached by mistake?
+- [ ] Checksum/provenance, rollback plan, and artifact retention process in place?
+- [ ] CI collects test logs even when build fails, without mixing reports across runs?
 
-**Kết luận:** Maven WAR Plugin đóng gói Java web application theo layout gồm **web root, WEB-INF/classes và WEB-INF/lib**. Spring Boot Maven Plugin có thể tiếp tục repackage thành **executable WAR** với `WarLauncher` và `WEB-INF/lib-provided`. Chất lượng bàn giao phụ thuộc vào **tài nguyên đúng vị trí, cấu hình lọc an toàn, dependency/container tương thích, test thực sự chạy và kiểm chứng file WAR cuối cùng**. Một WAR có thể mở được bằng `jar tf` nhưng vẫn không chạy đúng trên Tomcat; một build MockMvc pass cũng chưa chứng minh deployment. Vì vậy cần phối hợp **archive inspection + test reports + runtime smoke tests**.
+**Conclusion:** The Maven WAR Plugin packages Java web applications with a layout consisting of **web root, `WEB-INF/classes`, and `WEB-INF/lib`**. The Spring Boot Maven Plugin can further repackage it into an **executable WAR** with `WarLauncher` and `WEB-INF/lib-provided`. Deliverable quality depends on **properly placed resources, safe filtering configuration, dependency/container compatibility, actually executed tests, and inspecting the final WAR file**. A WAR may open cleanly with `jar tf` yet fail on Tomcat; a passing MockMvc build does not prove deployment either. Therefore, combine **archive inspection + test reports + runtime smoke tests**.
 
-### Tài liệu tham khảo chính thức
+### Official Reference Documentation
 
 - [Apache Maven WAR Plugin 3.4.0 — war:war](https://maven.apache.org/plugins-archives/maven-war-plugin-3.4.0/war-mojo.html)
 - [Apache Maven WAR Plugin — Adding and Filtering External Web Resources](https://maven.apache.org/plugins/maven-war-plugin/examples/adding-filtering-webresources.html)

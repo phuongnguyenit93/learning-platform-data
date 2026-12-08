@@ -1,84 +1,84 @@
-# Vòng đời task, phương thức init và execute
+# Task Lifecycle, `init`, and `execute` Methods
 
-Khi viết custom task cho Apache Ant, hai phương thức quan trọng nhất là `init()` và `execute()`. Chúng được gọi ở hai thời điểm khác nhau trong vòng đời của một task: `init()` chuẩn bị task khi Ant bắt đầu thực thi nó, còn `execute()` chạy công việc chính sau khi Ant đã cấu hình các thuộc tính và phần tử XML lồng bên trong.
+When writing a custom task for Apache Ant, the two most important methods are `init()` and `execute()`. They are called at two different points in a task's lifecycle: `init()` prepares the task when Ant begins executing it, while `execute()` runs the main work after Ant has configured the task's attributes and nested XML elements.
 
-Hiểu đúng thứ tự này giúp tránh các lỗi như đọc thuộc tính XML quá sớm, gọi `getProject()` trong constructor, hoặc giữ trạng thái trong một task instance với giả định nó tồn tại suốt toàn bộ build.
+Understanding this ordering helps avoid mistakes such as reading XML attributes too early, calling `getProject()` in a constructor, or storing state in a task instance under the assumption that it persists across the entire build.
 
-## 1. Task không được tạo ngay khi Ant đọc build file
+## 1. Tasks Are Not Created Immediately When Ant Reads the Build File
 
-Khi Ant đọc `build.xml`, nó phân tích cấu trúc XML và ghi nhận phần tử task trong target. Ở giai đoạn này, Ant thường biểu diễn phần tử task bằng một đối tượng trung gian `UnknownElement`. Task Java thực tế chưa nhất thiết được khởi tạo.
+When Ant reads `build.xml`, it parses the XML structure and records the task elements inside targets. At this stage, Ant typically represents each task element with an intermediate `UnknownElement` object. The actual Java task is not necessarily instantiated yet.
 
-Khi target được thực thi, Ant mới tạo instance của task, gắn thông tin project và target, cấu hình dữ liệu XML rồi gọi phần thực thi.
+When the target is executed, Ant creates the task instance, attaches project and target metadata, configures XML data, and then invokes execution.
 
 ```text
-Đọc và phân tích build.xml
+Read and parse build.xml
           |
           v
-Tạo cấu trúc UnknownElement
+Create UnknownElement tree
           |
           v
-Target bắt đầu chạy
+Target starts running
           |
           v
-Khởi tạo task instance
+Instantiate task instance
           |
           v
-Gắn Project, Location, Target
+Attach Project, Location, Target
           |
           v
-Gọi init()
+Call init()
           |
           v
-Cấu hình attributes và nested elements
+Configure attributes and nested elements
           |
           v
-Gọi execute() qua Task.perform()
+Call execute() via Task.perform()
           |
           v
-Task hoàn tất hoặc ném BuildException
+Task completes or throws BuildException
 ```
 
-Vì task được tạo ở thời điểm chạy target, constructor của custom task không phải nơi thích hợp để truy cập project hoặc đọc giá trị cấu hình từ XML.
+Because the task is created when the target runs, a custom task's constructor is not an appropriate place to access the project or read configuration values from XML.
 
-## 2. Thứ tự vòng đời task trong Ant
+## 2. Task Lifecycle Sequence in Ant
 
-Theo vòng đời task của Ant, các bước chính diễn ra như sau:
+According to Ant's task lifecycle, the main steps occur in this order:
 
-1. Ant phân tích XML và tạo `UnknownElement` tương ứng với task trong build file.
-2. Khi target chạy, Ant thực hiện `UnknownElement`; task instance được khởi tạo lúc runtime.
-3. Ant gắn `Project` và vị trí phần tử trong build file (`Location`) vào task.
-4. Nếu phần tử task có thuộc tính `id`, Ant đăng ký reference tương ứng trong project.
-5. Ant gắn target sở hữu task vào task instance.
-6. Ant gọi `init()`.
-7. Các nested element được tạo qua `createXXX()` hoặc được khởi tạo rồi chuyển cho `addXXX()`; với `addConfiguredXXX()`, object con được tạo nhưng callback addConfigured chưa được gọi ở bước này.
-8. Các thuộc tính của task cha được gán qua các phương thức `setXXX()`.
-9. Nội dung text trực tiếp bên trong phần tử task được chuyển qua `addText(String)` nếu task có phương thức này.
-10. Các thuộc tính và nested element bên trong từng object con được cấu hình.
-11. Các callback `addConfiguredXXX()` được gọi sau khi object con đã được cấu hình.
-12. Ant gọi phần thực thi của task: `Task.perform()` gọi `execute()` và xử lý các build event tương ứng.
+1. Ant parses the XML and creates an `UnknownElement` corresponding to the task in the build file.
+2. When the target runs, Ant executes `UnknownElement`; the task instance is instantiated at runtime.
+3. Ant attaches the `Project` and the element's position in the build file (`Location`) to the task.
+4. If the task element has an `id` attribute, Ant registers the corresponding reference in the project.
+5. Ant attaches the owning target to the task instance.
+6. Ant calls `init()`.
+7. Nested elements are created via `createXXX()` or instantiated and passed to `addXXX()`; for `addConfiguredXXX()`, the child object is created, though the `addConfigured` callback is not invoked at this step yet.
+8. Attributes of the parent task are assigned via `setXXX()` methods.
+9. Direct text content inside the task element is passed via `addText(String)` if the task defines that method.
+10. Attributes and nested elements inside each child object are configured.
+11. `addConfiguredXXX()` callbacks are invoked after each child object has been configured.
+12. Ant triggers task execution: `Task.perform()` invokes `execute()` and handles corresponding build events.
 
-Có hai điều cần nhớ về thứ tự trên:
+Two points to remember about this order:
 
-- `init()` chạy trước khi các thuộc tính XML của task được gán. Không đọc `message`, `file`, `mode` hoặc thuộc tính do người dùng khai báo trong `init()`.
-- Không dựa vào thứ tự gọi giữa các setter như `setFile()` và `setMode()`. Hãy kiểm tra các giá trị liên quan cùng nhau trong `execute()` sau khi cấu hình hoàn tất.
+- `init()` runs before the task's XML attributes are assigned. Do not read `message`, `file`, `mode`, or other user-declared attributes inside `init()`.
+- Do not rely on the call order between setters such as `setFile()` and `setMode()`. Validate related values together inside `execute()` once configuration is complete.
 
-## 3. Constructor: chỉ khởi tạo trạng thái Java cơ bản
+## 3. Constructor: Only Initialize Basic Java State
 
-Ant tạo task bằng constructor không tham số theo cách thông thường. Tại thời điểm constructor chạy, task chưa được gắn với project.
+Ant normally instantiates tasks using a no-argument constructor. At the moment the constructor runs, the task is not yet attached to a project.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```java
 public class GreetingTask extends Task {
 
     public GreetingTask() {
-        // Không nên: getProject() chưa được Ant gắn vào task.
+        // Avoid: getProject() has not been attached to the task yet.
         log(getProject().getName());
     }
 }
 ```
 
-`getProject()` có thể trả về `null` trong constructor. Constructor chỉ nên thiết lập giá trị mặc định cho field Java hoặc tạo collection nội bộ:
+`getProject()` may return `null` inside the constructor. The constructor should only set default values for Java fields or initialize internal collections:
 
 ```java
 public class GreetingTask extends Task {
@@ -88,13 +88,13 @@ public class GreetingTask extends Task {
 }
 ```
 
-Ant sẽ gắn project và cấu hình các thuộc tính XML sau khi instance được tạo. Nếu cần dùng project, location, logger hoặc property của build, hãy truy cập sau khi task đã được gắn vào project, thường trong setter hoặc `execute()`.
+Ant attaches the project and configures XML attributes after the instance is created. If you need the project, location, logger, or build properties, access them after the task has been attached to the project, typically in a setter or in `execute()`.
 
-## 4. init(): hook khởi tạo task trước khi cấu hình XML
+## 4. `init()`: Task Initialization Hook Before XML Configuration
 
-`init()` là phương thức vòng đời được Ant gọi sau khi task instance được gắn project/location/target nhưng trước khi các thuộc tính XML và nested element được cấu hình.
+`init()` is a lifecycle method called by Ant after the task instance has its project, location, and target attached, but before XML attributes and nested elements are configured.
 
-Có thể override để chuẩn bị trạng thái không phụ thuộc vào các thuộc tính XML:
+You can override it to prepare state that does not depend on XML attributes:
 
 ```java
 package com.example.ant;
@@ -128,34 +128,34 @@ public class GreetingTask extends Task {
 }
 ```
 
-Trong ví dụ, `init()` chỉ ghi log ở mức verbose. Nó không đọc `message`, vì `setMessage()` chỉ được Ant gọi sau đó. `execute()` chạy khi giá trị `message` đã được gán.
+In this example, `init()` only logs at the verbose level. It does not read `message` because `setMessage()` is called later by Ant. `execute()` runs once `message` has been assigned.
 
-Nên gọi `super.init()` khi override để giữ hành vi khởi tạo của lớp cha. Không dùng `init()` để thực hiện công việc nghiệp vụ chính hoặc đọc thuộc tính của task.
+Always call `super.init()` when overriding to preserve parent class initialization behavior. Do not use `init()` to perform primary business logic or read task attributes.
 
-## 5. execute(): nơi thực hiện công việc chính
+## 5. `execute()`: Where Primary Work Runs
 
-`execute()` là phương thức mà custom task phải triển khai. Ant gọi nó sau khi đã cấu hình task và nested elements.
+`execute()` is the method a custom task must implement. Ant invokes it after configuring the task and its nested elements.
 
-Một chữ ký thông dụng:
+A typical signature:
 
 ```java
 @Override
 public void execute() throws BuildException {
-    // Validate cấu hình và thực hiện công việc của task.
+    // Validate configuration and execute task work.
 }
 ```
 
-Trong `execute()`, task có thể:
+Inside `execute()`, a task can:
 
-- Đọc các field đã được setter gán.
-- Đọc nested element đã được tạo và cấu hình.
-- Truy cập project qua `getProject()`.
-- Ghi log qua `log()`.
-- Kiểm tra file, property hoặc reference.
-- Thực hiện công việc chính.
-- Ném `BuildException` nếu cấu hình hoặc thao tác không hợp lệ.
+- Read fields assigned by setters.
+- Read nested elements that have been created and configured.
+- Access the project via `getProject()`.
+- Write logs via `log()`.
+- Inspect files, properties, or references.
+- Perform its main work.
+- Throw `BuildException` if configuration or execution is invalid.
 
-Ví dụ kiểm tra đầu vào và báo lỗi có vị trí trong build file:
+Example validating inputs and reporting errors with a build file location:
 
 ```java
 @Override
@@ -172,11 +172,11 @@ public void execute() throws BuildException {
 }
 ```
 
-`getLocation()` giúp Ant gắn lỗi với vị trí phần tử task trong XML. Điều này hữu ích khi cùng một custom task được gọi nhiều lần trong nhiều target.
+`getLocation()` lets Ant attach the error to the XML task element's position. This is helpful when the same custom task is invoked multiple times across different targets.
 
-## 6. Ví dụ hoàn chỉnh: custom task có init và execute
+## 6. Complete Example: Custom Task with `init` and `execute`
 
-Giả sử custom task được đóng gói trong `build/ant-tasks.jar`. Lớp Java:
+Assume the custom task is packaged in `build/ant-tasks.jar`. Java class:
 
 ```java
 package com.example.ant;
@@ -218,7 +218,7 @@ public class GreetingTask extends Task {
 }
 ```
 
-Khai báo task và sử dụng trong `build.xml`:
+Declaring and using the task in `build.xml`:
 
 ```xml
 <project name="custom-task-demo" default="run" basedir=".">
@@ -239,33 +239,33 @@ Khai báo task và sử dụng trong `build.xml`:
 </project>
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ant -verbose run
 ```
 
-Ant thực hiện target `register-task`, đăng ký tên task `greet`, rồi chạy target `run`. Khi đến phần tử `<greet>`, Ant tạo instance `GreetingTask`, gọi `init()`, gán `prefix` và `message`, rồi gọi `execute()`.
+Ant executes the `register-task` target, registers the task name `greet`, and then runs the `run` target. Upon reaching `<greet>`, Ant instantiates `GreetingTask`, invokes `init()`, assigns `prefix` and `message`, and then calls `execute()`.
 
-Ở mức log verbose, có thể quan sát thông báo `init() called`. Message chính được in ở mức info:
+At verbose log level, you can observe the `init() called` message. The main message is printed at info level:
 
 ```text
 [greet] [DEMO] Hello from a custom Ant task
 ```
 
-Nếu bỏ thuộc tính `message`, task vẫn được tạo và khởi tạo; đến `execute()` nó phát hiện cấu hình thiếu và ném `BuildException` có vị trí trong build file.
+If you omit the `message` attribute, the task is still instantiated and initialized; when `execute()` runs, it detects the missing configuration and throws a `BuildException` with the build file location.
 
-## 7. Vì sao init không nên đọc thuộc tính task?
+## 7. Why Should `init` Not Read Task Attributes?
 
-Xem build file:
+Consider the build file:
 
 ```xml
 <greet prefix="DEMO" message="Hello"/>
 ```
 
-Một người mới có thể nghĩ Ant đọc `message` trước rồi mới gọi `init()`. Thực tế, vòng đời task gọi `init()` trước khi các setter của task cha được thực hiện.
+A newcomer might assume Ant reads `message` first and then calls `init()`. In reality, the task lifecycle invokes `init()` before the parent task's setters run.
 
-Nếu viết:
+If you write:
 
 ```java
 @Override
@@ -275,9 +275,9 @@ public void init() throws BuildException {
 }
 ```
 
-thì `message` vẫn là `null` tại thời điểm đó. Giá trị XML chỉ được gán sau này qua `setMessage()`.
+then `message` is still `null` at that time. XML values are only assigned afterward via `setMessage()`.
 
-Hãy chuyển logic phụ thuộc vào cấu hình sang `execute()`:
+Move configuration-dependent logic into `execute()`:
 
 ```java
 @Override
@@ -286,21 +286,21 @@ public void execute() throws BuildException {
 }
 ```
 
-Nếu cần chuẩn hóa một giá trị ngay khi Ant gán thuộc tính, setter có thể xử lý giá trị đó. Tuy nhiên, nếu logic cần kết hợp nhiều thuộc tính, kiểm tra quan hệ giữa chúng hoặc phụ thuộc nested elements, nên thực hiện sau khi cấu hình hoàn tất trong `execute()`.
+If you need to normalize a single value as soon as Ant assigns the attribute, a setter can process that value. However, if logic combines multiple attributes, validates relationships between them, or depends on nested elements, perform it after configuration finishes in `execute()`.
 
-## 8. Thứ tự setter không phải hợp đồng để dựa vào
+## 8. Setter Order Is Not a Contract to Rely On
 
-Ant dùng introspection để tìm setter phù hợp với các thuộc tính XML. Không nên giả định thứ tự các thuộc tính trong XML quyết định thứ tự setter hoặc Ant luôn gọi setter theo một trình tự cụ thể.
+Ant uses introspection to find setters matching XML attributes. Do not assume that attribute order in XML determines setter call order or that Ant always invokes setters in a specific sequence.
 
-Ví dụ:
+Example:
 
 ```xml
 <archive source="build/classes" destination="dist/app.jar"/>
 ```
 
-Ant có thể gọi `setSource()` và `setDestination()` theo thứ tự cấu hình nội bộ. Task không nên yêu cầu `setSource()` phải chạy trước `setDestination()`.
+Ant may invoke `setSource()` and `setDestination()` in its own internal configuration order. A task must not require `setSource()` to run before `setDestination()`.
 
-Thiết kế an toàn:
+Safe design:
 
 ```java
 private File source;
@@ -323,23 +323,23 @@ public void execute() throws BuildException {
         throw new BuildException("Attribute 'destination' is required.", getLocation());
     }
 
-    // Chỉ sử dụng source và destination sau khi cả hai đã được gán.
+    // Only use source and destination after both have been assigned.
 }
 ```
 
-Setter chỉ lưu cấu hình. `execute()` kiểm tra tính đầy đủ và nhất quán của toàn bộ cấu hình trước khi thực hiện công việc.
+Setters merely store configuration. `execute()` verifies completeness and consistency of the full configuration before executing the work.
 
-## 9. Nested elements và create/add/addConfigured
+## 9. Nested Elements and `create` / `add` / `addConfigured`
 
-Custom task có thể nhận phần tử XML lồng nhau. Ant hỗ trợ ba kiểu callback phổ biến:
+Custom tasks can accept nested XML elements. Ant supports three common callback styles:
 
-| Cách khai báo | Khi nào Ant gọi | Đặc điểm |
+| Declaration Style | When Ant Calls It | Characteristics |
 |---|---|---|
-| `createX()` | Khi cần tạo nested element | Task tự tạo object và trả object cho Ant cấu hình |
-| `addX(X child)` | Khi object con được tạo | Task nhận object ngay sau khi constructor chạy, trước khi các thuộc tính con được cấu hình |
-| `addConfiguredX(X child)` | Sau khi object con và thuộc tính/nested elements của nó đã được cấu hình | Task nhận object đã hoàn chỉnh để validate hoặc lưu lại |
+| `createX()` | When a nested element needs to be created | The task creates the object itself and returns it for Ant to configure |
+| `addX(X child)` | When the child object is created | The task receives the object immediately after its constructor runs, before child attributes are configured |
+| `addConfiguredX(X child)` | After the child object and its attributes/nested elements have been configured | The task receives a fully configured object for validation or storage |
 
-Ví dụ task nhận nhiều phần tử `<rule>`:
+Example task accepting multiple `<rule>` elements:
 
 ```java
 package com.example.ant;
@@ -400,13 +400,13 @@ Build file:
 </rules>
 ```
 
-Ant tạo từng `Rule`, gán `name` và `value`, rồi gọi `addConfiguredRule()` sau khi object con đã được cấu hình. Vì vậy, callback có thể kiểm tra `name` và `value` một cách an toàn.
+Ant creates each `Rule`, assigns `name` and `value`, and then calls `addConfiguredRule()` after the child object is configured. Thus, the callback can safely validate `name` and `value`.
 
-Nếu dùng `addRule()` thay vì `addConfiguredRule()`, callback nhận object trước khi các thuộc tính của nested element được gán. Khi cần validate object con ngay lúc nhận, `addConfigured` thường phù hợp hơn.
+If you use `addRule()` instead of `addConfiguredRule()`, the callback receives the object before the nested element's attributes are assigned. When you need to validate the child object upon receipt, `addConfigured` is generally more appropriate.
 
-## 10. addText và nội dung text trực tiếp
+## 10. `addText` and Direct Text Content
 
-Nếu task cho phép nội dung text trực tiếp bên trong phần tử XML, có thể triển khai `addText(String)`:
+If a task allows direct text content inside its XML element, it can implement `addText(String)`:
 
 ```java
 public class NoticeTask extends Task {
@@ -427,7 +427,7 @@ public class NoticeTask extends Task {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```xml
 <notice>
@@ -435,13 +435,13 @@ Sử dụng:
 </notice>
 ```
 
-Ant chuyển phần text vào `addText()` trong giai đoạn cấu hình. Lưu ý: Ant không tự mở rộng property trong text mà nó chuyển cho `addText()`. Nếu cần thay thế property trong nội dung, task phải xử lý chủ động, ví dụ dùng `getProject().replaceProperties(text)` khi phù hợp.
+Ant passes the text content to `addText()` during the configuration phase. Note: Ant does not automatically expand properties in text passed to `addText()`. If property substitution is needed in the text content, the task must handle it explicitly, for instance using `getProject().replaceProperties(text)` when appropriate.
 
-## 11. Task instance có vòng đời theo từng lần thực thi
+## 11. Task Instances Have a Per-Execution Lifecycle
 
-Không nên xem custom task như một singleton tồn tại suốt build. Ant khởi tạo task khi phần tử tương ứng được thực thi. Nếu cùng một target chạy nhiều lần trong một invocation, task instance của lần chạy sau không phải trạng thái tiếp nối đáng tin cậy của lần trước.
+Do not treat a custom task as a singleton that lives across the entire build. Ant instantiates the task when the corresponding element executes. If the same target runs multiple times within a single invocation, the task instance of a subsequent run does not reliably carry over state from a previous run.
 
-Ví dụ hai target cùng phụ thuộc vào target `prepare`:
+For example, two targets both depending on a `prepare` target:
 
 ```xml
 <target name="prepare">
@@ -457,70 +457,70 @@ Ví dụ hai target cùng phụ thuộc vào target `prepare`:
 </target>
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ant build-app build-docs
 ```
 
-Ant có thể thực hiện target `prepare` hai lần vì mỗi target được yêu cầu đều có dependency đó. Các task bên trong `prepare` được tạo và thực thi theo từng lần target chạy.
+Ant may execute the `prepare` target twice because each requested target has that dependency. Tasks inside `prepare` are created and executed per target run.
 
-Vì vậy:
+Therefore:
 
-- Không dựa vào field instance để giữ trạng thái qua nhiều lần gọi target.
-- Không lưu dữ liệu build dùng chung trong static mutable field.
-- Nếu cần chia sẻ trạng thái, dùng property hoặc reference của `Project` với quy ước rõ ràng.
-- Nếu cần tránh chạy dependency lặp, tổ chức lại target graph thay vì dựa vào việc task tự nhớ đã chạy.
+- Do not rely on instance fields to retain state across multiple target invocations.
+- Do not store shared build data in mutable static fields.
+- If state sharing is needed, use `Project` properties or references with clear conventions.
+- If you want to avoid repeated dependency execution, restructure the target graph instead of relying on the task remembering it already ran.
 
-## 12. perform() và execute() khác nhau thế nào?
+## 12. How Do `perform()` and `execute()` Differ?
 
-Trong custom task, phương thức cần override là `execute()`. Ant thực tế gọi `Task.perform()` để thực hiện task; `perform()` là lớp bao quanh quá trình cấu hình/thực thi và phát các build event như task started/task finished.
+In a custom task, the method to override is `execute()`. Ant actually calls `Task.perform()` to run the task; `perform()` wraps configuration/execution and fires build events such as task started and task finished.
 
-Không override `perform()` cho logic nghiệp vụ thông thường. Nếu tự gọi một task khác được tạo hoặc chứa bên trong task của mình, cần gọi `perform()` trên task đó để Ant xử lý build event đúng cách, thay vì gọi trực tiếp `execute()`.
+Do not override `perform()` for normal business logic. If your task creates or wraps another task and invokes it manually, call `perform()` on that task so Ant processes build events properly, rather than calling `execute()` directly.
 
-Điểm cần nhớ:
+Key point:
 
 ```text
-Ant gọi Task.perform()
+Ant calls Task.perform()
         |
-        +--> bảo đảm task được cấu hình
+        +--> ensures task is configured
         |
-        +--> phát build event
+        +--> fires build events
         |
-        +--> gọi execute()
+        +--> calls execute()
         |
-        +--> phát event kết thúc, kể cả khi có lỗi
+        +--> fires completion event, even on error
 ```
 
-Vì vậy, `execute()` là nơi viết hành vi task; `perform()` thuộc cơ chế điều phối vòng đời của Ant.
+Thus, `execute()` is where task behavior belongs; `perform()` belongs to Ant's lifecycle orchestration mechanism.
 
-## 13. Ghi log và báo lỗi đúng cách
+## 13. Proper Logging and Error Reporting
 
-Custom task nên dùng `log()` thay vì ghi trực tiếp vào `System.out` hoặc `System.err`. Log của Ant có các mức khác nhau:
+Custom tasks should use `log()` instead of writing directly to `System.out` or `System.err`. Ant's log has different levels:
 
-| Mức | Hằng số | Mục đích |
+| Level | Constant | Purpose |
 |---|---|---|
-| Error | `Project.MSG_ERR` | Lỗi cần chú ý |
-| Warning | `Project.MSG_WARN` | Cảnh báo |
-| Info | `Project.MSG_INFO` | Thông tin thông thường |
-| Verbose | `Project.MSG_VERBOSE` | Chi tiết khi bật `-verbose` |
-| Debug | `Project.MSG_DEBUG` | Chẩn đoán sâu khi bật `-debug` |
+| Error | `Project.MSG_ERR` | Errors requiring attention |
+| Warning | `Project.MSG_WARN` | Warnings |
+| Info | `Project.MSG_INFO` | Normal informational output |
+| Verbose | `Project.MSG_VERBOSE` | Details when `-verbose` is enabled |
+| Debug | `Project.MSG_DEBUG` | Deep diagnostics when `-debug` is enabled |
 
-Ví dụ:
+Example:
 
 ```java
 log("Starting archive generation", Project.MSG_INFO);
 log("Using source directory: " + source, Project.MSG_VERBOSE);
 ```
 
-Khi đầu vào không hợp lệ hoặc thao tác không thể hoàn thành, ném `BuildException`:
+When inputs are invalid or the operation cannot complete, throw `BuildException`:
 
 ```java
 throw new BuildException("Source directory does not exist: " + source,
                          getLocation());
 ```
 
-Nếu bắt một exception từ Java API, có thể bọc nguyên nhân và vị trí build file:
+If catching an exception from a Java API, wrap the cause and build file location:
 
 ```java
 try {
@@ -530,41 +530,41 @@ try {
 }
 ```
 
-Không bắt exception rồi chỉ in stack trace mà vẫn để task kết thúc như thành công. Ant cần nhận `BuildException` để đánh dấu build thất bại và dừng các bước phụ thuộc.
+Never catch an exception, print its stack trace, and let the task return as if it succeeded. Ant must receive a `BuildException` to mark the build as failed and stop dependent steps.
 
-## 14. Những lỗi thường gặp trong vòng đời task
+## 14. Common Mistakes in the Task Lifecycle
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| `getProject()` trả về `null` | Gọi trong constructor | Truy cập sau khi Ant gắn project, thường trong `execute()` |
-| Thuộc tính XML vẫn `null` trong init | `init()` chạy trước setter | Chỉ dùng `init()` cho khởi tạo không phụ thuộc XML |
-| Setter này phụ thuộc setter khác | Giả định thứ tự setter cố định | Chỉ lưu giá trị trong setter, kiểm tra kết hợp trong `execute()` |
-| Nested element thiếu thuộc tính khi được nhận | Dùng `addX()` nhưng mong object đã cấu hình | Dùng `addConfiguredX()` nếu cần object đã hoàn tất |
-| Task chạy lại nhưng field giữ trạng thái không như dự kiến | Giả định task instance sống lâu hoặc được tái sử dụng | Thiết kế state theo từng lần thực thi; dùng project property/reference nếu thật sự cần chia sẻ |
-| Build listener không nhận event task như mong đợi | Tự gọi `execute()` hoặc override `perform()` sai cách | Để Ant gọi `perform()` và override `execute()` |
-| Lỗi Java bị nuốt, build vẫn chạy | Chỉ log exception, không ném lỗi Ant | Bọc lỗi bằng `BuildException` |
-| Log xuất hiện dù không muốn ở chế độ quiet | Ghi trực tiếp `System.out` | Dùng `log()` với mức phù hợp |
+| `getProject()` returns `null` | Called in constructor | Access after Ant attaches the project, typically in `execute()` |
+| XML attribute is still `null` in `init` | `init()` runs before setters | Only use `init()` for initialization independent of XML |
+| One setter depends on another setter | Assumed fixed setter order | Only store values in setters; validate combinations in `execute()` |
+| Nested element lacks attributes when received | Used `addX()` expecting a configured object | Use `addConfiguredX()` if a finished object is needed |
+| Task runs again and fields hold unexpected state | Assumed task instance is long-lived or reused | Design per-execution state; use project properties/references if sharing is truly needed |
+| Build listeners do not receive expected task events | Called `execute()` directly or overrode `perform()` improperly | Let Ant call `perform()` and override `execute()` |
+| Java error is swallowed and build continues | Only logged exception without throwing an Ant error | Wrap errors in `BuildException` |
+| Logs appear even in quiet mode | Wrote directly to `System.out` | Use `log()` with an appropriate level |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-1. Tạo class `GreetingTask extends Task` có thuộc tính `message`.
-2. Override `init()` để ghi một thông báo ở mức verbose; không đọc `message` trong phương thức này.
-3. Viết `setMessage()` và `execute()` để kiểm tra message rồi ghi log.
-4. Đóng gói class vào JAR và đăng ký bằng `<taskdef>`.
-5. Chạy task bằng XML có và không có thuộc tính `message`; quan sát thời điểm `BuildException` được ném.
-6. Thêm thuộc tính `prefix`, đặt giá trị mặc định trong field và xác nhận setter có thể thay đổi giá trị trước `execute()`.
-7. Tạo nested element `rule` và triển khai `addConfiguredRule()`; kiểm tra object con đã có đủ thuộc tính khi callback chạy.
-8. Thêm `addText()` cho một custom task khác và quan sát nội dung XML được chuyển vào.
-9. Chạy hai target cùng phụ thuộc vào một target có custom task; quan sát target và task có thể được thực hiện nhiều lần.
-10. Thử ném `BuildException` có `getLocation()` và kiểm tra log Ant chỉ ra build file cùng vị trí lỗi.
+1. Create a `GreetingTask extends Task` class with a `message` attribute.
+2. Override `init()` to log a message at verbose level; do not read `message` in this method.
+3. Write `setMessage()` and `execute()` to validate the message and log it.
+4. Package the class into a JAR and register it with `<taskdef>`.
+5. Run the task from XML with and without the `message` attribute; observe when `BuildException` is thrown.
+6. Add a `prefix` attribute, set a default value on the field, and confirm the setter can change it before `execute()`.
+7. Create a nested `rule` element and implement `addConfiguredRule()`; verify the child object already has all attributes when the callback runs.
+8. Add `addText()` to another custom task and observe the XML text content passed in.
+9. Run two targets that depend on a shared target containing a custom task; observe that the target and task may execute multiple times.
+10. Throw a `BuildException` with `getLocation()` and inspect Ant's log indicating the build file and error location.
 
-## 16. Nguyên tắc thiết kế custom task
+## 16. Custom Task Design Principles
 
-Hãy giữ constructor đơn giản và không truy cập project trong đó. Dùng `init()` cho phần khởi tạo cần thiết trước cấu hình XML, không đọc các thuộc tính task ở giai đoạn này. Setter chỉ nên nhận và lưu cấu hình; nested element nên được nhận bằng callback phù hợp với thời điểm cần xử lý object con. Đặt kiểm tra đầy đủ và logic nghiệp vụ trong `execute()`.
+Keep the constructor simple and do not access the project in it. Use `init()` for initialization needed before XML configuration, without reading task attributes at that stage. Setters should only receive and store configuration; nested elements should be received with callbacks matching when the child object needs to be processed. Place full validation and business logic in `execute()`.
 
-Khi task thất bại, ném `BuildException` có thông báo rõ và vị trí build file. Dùng `log()` để tích hợp với mức log của Ant. Đừng giả định task instance là singleton hoặc dependency target chỉ chạy một lần. Khi tuân theo thứ tự vòng đời này, custom task sẽ dễ hiểu, dễ debug và tương thích tốt hơn với cơ chế thực thi của Ant.
+When a task fails, throw a `BuildException` with a clear message and build file location. Use `log()` to integrate with Ant's log levels. Do not assume task instances are singletons or that dependency targets run only once. Following this lifecycle order makes custom tasks easier to understand, debug, and align with Ant's execution engine.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
 - [Apache Ant Manual: Writing Your Own Task](https://ant.apache.org/manual/develop.html)
 - [Apache Ant Manual: Tutorial – Writing Tasks](https://ant.apache.org/manual/tutorial-writing-tasks.html)

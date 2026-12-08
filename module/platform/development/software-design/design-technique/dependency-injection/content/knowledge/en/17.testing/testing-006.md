@@ -1,40 +1,40 @@
-# Kiểm tra lỗi, timeout và trường hợp phụ thuộc không sẵn sàng
+# Testing Errors, Timeouts, and Unavailable Dependencies
 
-Một đối tượng được cấp dependency đúng cách qua constructor vẫn có thể gặp lỗi khi sử dụng dependency đó. Ví dụ, `ShippingQuoteService` nhận `RateGateway` hợp lệ, nhưng dịch vụ báo giá từ xa có thể **timeout**, từ chối kết nối, trả dữ liệu không hợp lệ hoặc ngừng hoạt động giữa lúc xử lý.
+An object properly supplied with dependencies via its constructor can still encounter failures when using those dependencies. For example, `ShippingQuoteService` receives a valid `RateGateway`, yet the remote quoting service may **time out**, refuse connections, return invalid data, or go down mid-operation.
 
-Đây là lý do **kiểm thử Dependency Injection (DI)** không nên chỉ dừng ở việc chứng minh “constructor nhận đúng interface”. Thiết kế DI tốt còn cho phép chúng ta **thay một cộng tác viên thật bằng fake có hành vi lỗi được kiểm soát**; từ đó kiểm tra rằng service có phản ứng đúng trong từng tình huống bất thường.
+This is why **testing Dependency Injection (DI)** should not stop at proving “the constructor accepts the right interface.” Good DI design also lets us **replace a real collaborator with a fake exhibiting controlled failure behavior**, allowing us to verify that the service reacts properly in each abnormal scenario.
 
-Trong chương **Kiểm thử** của module Dependency Injection, bài học này tập trung vào ba nhóm tình huống:
+In the **Testing** chapter of the Dependency Injection module, this lesson focuses on three scenario groups:
 
-1. **Lỗi:** đầu vào sai, phụ thuộc ném lỗi đã dự kiến hoặc lỗi lập trình không nên bị che giấu.
-2. **Timeout:** cộng tác viên không hoàn thành trong khoảng thời gian/giới hạn mà ứng dụng cho phép.
-3. **Phụ thuộc không sẵn sàng:** tài nguyên từ xa bị ngắt kết nối, từ chối kết nối, service unavailable hoặc hạ tầng chưa sẵn sàng.
+1. **Errors:** invalid inputs, expected dependency errors, or programming bugs that must not be hidden.
+2. **Timeouts:** a collaborator fails to finish within the time limit permitted by the application.
+3. **Unavailable dependencies:** remote resources disconnect, refuse connections, report service unavailable, or infrastructure is not ready yet.
 
-Ta sẽ dùng **Java 17 thuần** để kiểm thử bằng fake, không cần DI container hay mock framework. Các ví dụ cũng tách rõ **quyết định nghiệp vụ khi lỗi** khỏi **cơ chế thực thi deadline và quản lý tài nguyên**.
+We will use **plain Java 17** to test with fakes without needing a DI container or mocking framework. The examples also separate **business failure decisions** from **deadline enforcement and resource management mechanisms**.
 
-## 1. Phải phân loại lỗi trước khi quyết định xử lý
+## 1. Classify Errors Before Deciding How to Handle Them
 
-Không phải mọi exception đều có cùng ý nghĩa. Trong ứng dụng xử lý nghiệp vụ, tối thiểu cần phân biệt:
+Not every exception carries the same meaning. In business applications, you should at minimum distinguish:
 
-| Nhóm | Ví dụ | Ý nghĩa | Phản ứng thường phù hợp |
+| Category | Example | Meaning | Typically Appropriate Response |
 |---|---|---|---|
-| **Đầu vào không hợp lệ** | `quantity <= 0`, thiếu mã đơn | Caller gửi dữ liệu sai hợp đồng | Từ chối sớm; không gọi dependency từ xa |
-| **Không tìm thấy dữ liệu nghiệp vụ** | Không có sản phẩm, đơn không tồn tại | Kết quả nghiệp vụ có thể được dự kiến | Trả kết quả/từ chối theo hợp đồng use case |
-| **Timeout** | Quá thời hạn chờ phản hồi | Không có kết quả kịp thời; chưa chắc phía xa không xử lý | Áp dụng chính sách timeout, cancellation/retry nếu an toàn |
-| **Phụ thuộc không sẵn sàng** | Connection refused, service unavailable | Không thể dùng collaborator tại thời điểm đó | Fail fast, trả lỗi tạm thời hoặc degrade có chủ đích |
-| **Dữ liệu phản hồi sai hợp đồng** | Phí âm, thiếu trường bắt buộc | Kết quả từ collaborator không hợp lệ | Báo lỗi tích hợp/contract; không tự coi là timeout |
-| **Lỗi lập trình / invariant** | `NullPointerException`, trạng thái nội bộ sai | Có thể là bug hoặc tiền điều kiện chưa được bảo vệ | Giữ nguyên tín hiệu lỗi; không bắt rồi biến thành thành công |
+| **Invalid input** | `quantity <= 0`, missing order ID | Caller violated the input contract | Reject early; do not call remote dependencies |
+| **Business data not found** | Missing product, nonexistent order | An expected business outcome | Return result or rejection per use-case contract |
+| **Timeout** | Exceeded response wait limit | No timely answer; remote side may or may not have acted | Apply timeout policy; cancel/retry only if safe |
+| **Unavailable dependency** | Connection refused, service unavailable | Collaborator cannot be used right now | Fail fast, return temporary error, or degrade deliberately |
+| **Contract-violating response** | Negative fee, missing required field | Output from collaborator is invalid | Report integration/contract failure; do not treat as timeout |
+| **Programming bug / invariant** | `NullPointerException`, corrupted internal state | Likely a bug or unprotected precondition | Preserve error signal; never catch and turn into success |
 
-**Timeout không đồng nghĩa chắc chắn thao tác ở phía xa đã thất bại.** Nếu yêu cầu chuyển tiền timeout sau khi gửi, máy chủ có thể đã hoàn tất giao dịch dù client không nhận phản hồi. Vì vậy không được tự động retry mọi thao tác, nhất là thao tác gây side effect, nếu chưa có idempotency key và chính sách đối soát phù hợp.
+**A timeout does not prove the remote operation failed.** If a money transfer times out after sending, the server may have completed the transaction even though the client received no response. Therefore, never automatically retry every operation—especially those with side effects—without an idempotency key and reconciliation policy.
 
-Ngược lại, không phải lỗi nào cũng cần dừng toàn bộ ứng dụng. Một dịch vụ chỉ cung cấp *ước tính phí giao hàng* có thể cho phép trả **ước tính tạm thời**, nhưng hệ thống trừ tiền hoặc xác minh quyền truy cập có thể cần **fail closed**, không được tự giả định thành công.
+Conversely, not every error needs to bring down the whole application. A service merely showing an *estimated shipping quote* may return a **temporary estimate**, whereas a payment-charging or authorization system may need to **fail closed** and never assume success.
 
-## 2. DI làm các tình huống lỗi kiểm thử được như thế nào?
+## 2. How Does DI Make Failure Scenarios Testable?
 
-Không có DI, service có thể tự tạo client hoặc tra cứu một registry toàn cục:
+Without DI, a service might instantiate its own client or query a global registry:
 
 ```java
-// Phác họa phản ví dụ: dependency bị tạo bên trong use case.
+// Anti-pattern sketch: dependency created inside the use case.
 final class ShippingQuoteService {
     Quote quote(QuoteRequest request) {
         RateGateway gateway = new HttpRateGateway(/* config */);
@@ -43,9 +43,9 @@ final class ShippingQuoteService {
 }
 ```
 
-Khi muốn mô phỏng timeout, test sẽ phải điều khiển network, thay đổi cấu hình toàn cục hoặc phụ thuộc vào server thật. Test dễ chậm và khó ổn định.
+When simulating a timeout, tests would have to manipulate the network, mutate global config, or rely on a live server. Tests quickly become slow and unstable.
 
-Với constructor injection, service chỉ biết hợp đồng:
+With constructor injection, the service knows only the contract:
 
 ```java
 final class ShippingQuoteService {
@@ -57,7 +57,7 @@ final class ShippingQuoteService {
 }
 ```
 
-Test có thể truyền từng fake:
+Tests can inject different fakes:
 
 ```java
 RateGateway healthy = request -> new RemoteRate(25_000L);
@@ -71,37 +71,37 @@ RateGateway unavailable = request -> {
 };
 ```
 
-Cả ba cùng thực hiện interface `RateGateway`. Sự thay đổi nằm ở **cách collaborator phản hồi**, không nằm ở cách tạo service. Composition root production có thể truyền implementation HTTP thật, còn test truyền lambda/fake.
+All three implement `RateGateway`. The variation lies in **how the collaborator responds**, not in how the service is constructed. The production composition root passes the real HTTP implementation, while tests pass lambdas or fakes.
 
-Điểm cần nhớ: **DI chỉ tạo điều kiện thay thế dependency; chính sách phản ứng khi lỗi vẫn phải được định nghĩa trong use case hoặc collaborator chuyên trách.** Một fake ném exception chưa đủ; test phải khẳng định kết quả, ngoại lệ, số lần gọi và tài nguyên được giải phóng phù hợp với hợp đồng.
+Remember: **DI only enables swapping dependencies; the failure-handling policy still belongs in the use case or a dedicated collaborator.** A fake throwing an exception is not enough; tests must assert the result, exception, call count, and resource cleanup matching the contract.
 
-## 3. Thiết kế chính sách fallback không che giấu sự cố
+## 3. Designing a Fallback Policy Without Masking Failures
 
-Trong ví dụ, tính năng báo giá vận chuyển có hai kiểu kết quả:
+In the example, shipping quotes have two result kinds:
 
-- **Giá xác nhận (confirmed):** nhận được giá từ `RateGateway`.
-- **Giá ước tính (estimated):** tạm tính bằng chính sách địa phương khi gateway timeout hoặc không sẵn sàng.
+- **Confirmed rate (`CONFIRMED`):** price received from `RateGateway`.
+- **Estimated rate (`ESTIMATED_*`):** fallback price computed locally when the gateway times out or is unavailable.
 
-Đây là **quyết định nghiệp vụ có điều kiện**: kết quả ước tính phải được gắn nhãn, không được trình bày như một mức giá đã xác nhận. Ở bước thanh toán cuối cùng, hệ thống có thể yêu cầu lấy lại giá xác nhận thay vì dùng ước tính.
+This is a **conditional business decision**: an estimated result must be labeled as such and never presented as a confirmed rate. At final checkout, the system might require fetching a confirmed rate instead of relying on an estimate.
 
-Bảng hành vi mong đợi:
+Expected behavior table:
 
-| Tình huống | Có gọi fallback? | Kết quả cần thấy |
+| Scenario | Call Fallback? | Expected Outcome |
 |---|---:|---|
-| Gateway trả giá hợp lệ | Không | `CONFIRMED`, đúng giá từ gateway |
-| Gateway ném lỗi timeout đã phân loại | Có | `ESTIMATED_TIMEOUT`, có nhãn là ước tính |
-| Gateway báo không sẵn sàng | Có | `ESTIMATED_UNAVAILABLE`, có nhãn là ước tính |
-| Request sai | Không | Ném `IllegalArgumentException` trước khi gọi gateway |
-| Gateway trả dữ liệu vi phạm hợp đồng | Không mặc định | Báo lỗi thay vì âm thầm chuyển sang giá khác |
-| Có bug bất ngờ trong service | Không | Lỗi phải được nhìn thấy để sửa |
+| Gateway returns valid rate | No | `CONFIRMED`, exact rate from gateway |
+| Gateway throws classified timeout | Yes | `ESTIMATED_TIMEOUT`, labeled as estimate |
+| Gateway reports unavailable | Yes | `ESTIMATED_UNAVAILABLE`, labeled as estimate |
+| Invalid request | No | Throws `IllegalArgumentException` before calling gateway |
+| Gateway returns contract-violating data | Not by default | Report error instead of silently substituting another price |
+| Unexpected bug inside service | No | Error must remain visible so it can be fixed |
 
-Nếu fallback bản thân thất bại, ta không nên chuyển một lỗi thành công giả. Ví dụ estimator trả số âm thì đó là lỗi của chính sách dự phòng, không phải giá hợp lệ.
+If the fallback itself fails, never turn a failure into a fake success. For example, if the estimator returns a negative number, that is a bug in the fallback policy, not a valid quote.
 
-**Không nên dùng `catch (Exception ignored)` hoặc `catch (RuntimeException e)` để luôn trả một con số.** Cách đó che cả lỗi lập trình, lỗi cấu hình, gián đoạn luồng và những thay đổi contract chưa được xử lý.
+**Never write `catch (Exception ignored)` or `catch (RuntimeException e)` to return a hardcoded number unconditionally.** That hides programming bugs, misconfigurations, thread interruptions, and unhandled contract changes.
 
-## 4. Ví dụ Java 17 hoàn chỉnh: xử lý lỗi được phân loại
+## 4. Complete Java 17 Example: Classified Error Handling
 
-Lưu **toàn bộ** chương trình sau vào `FailureHandlingDemo.java`. Chương trình chứa interface, các exception có ý nghĩa, service với chính sách fallback rõ ràng, và một adapter có khả năng giới hạn thời gian chờ. Không cần Spring, JUnit hay thư viện ngoài.
+Save the **entire** program below in `FailureHandlingDemo.java`. It includes the interfaces, meaningful exceptions, a service with an explicit fallback policy, and an adapter enforcing a wait deadline. No Spring, JUnit, or external libraries are needed.
 
 ```java
 import java.util.Objects;
@@ -115,7 +115,7 @@ import java.util.concurrent.TimeoutException;
 
 public final class FailureHandlingDemo {
 
-    // Dữ liệu của một lần yêu cầu báo giá.
+    // Input data for a single quote request.
     record QuoteRequest(String zone, int weightKg) {
         QuoteRequest {
             if (!"LOCAL".equals(zone) && !"REMOTE".equals(zone)) {
@@ -128,7 +128,7 @@ public final class FailureHandlingDemo {
         }
     }
 
-    // Contract phản hồi của gateway.
+    // Gateway response contract.
     record RemoteRate(long amountVnd) {
         RemoteRate {
             if (amountVnd < 0) {
@@ -154,7 +154,7 @@ public final class FailureHandlingDemo {
         }
     }
 
-    // Lỗi hạ tầng đã được adapter phân loại.
+    // Infrastructure errors classified by the adapter.
     static final class RateTimedOutException extends RuntimeException {
         RateTimedOutException(String message) {
             super(message);
@@ -225,7 +225,7 @@ public final class FailureHandlingDemo {
         }
     }
 
-    // Adapter minh họa cơ chế chờ có thời hạn ở biên hạ tầng.
+    // Adapter illustrating bounded waiting at the infrastructure boundary.
     static final class TimeoutRateGateway implements RateGateway {
         private final RateGateway delegate;
         private final ExecutorService executor;
@@ -271,7 +271,7 @@ public final class FailureHandlingDemo {
             } catch (InterruptedException interrupted) {
                 future.cancel(true);
                 Thread.currentThread().interrupt();
-                // Không biến cancellation của caller thành giá dự phòng.
+                // Do not turn caller cancellation into a fallback quote.
                 throw new IllegalStateException(
                     "Caller interrupted while waiting for rate",
                     interrupted);
@@ -291,7 +291,7 @@ public final class FailureHandlingDemo {
     }
 
     public static void main(String[] args) {
-        // Composition root: tạo executor và cấp dependency.
+        // Composition root: creates executor and supplies dependencies.
         ExecutorService ioExecutor = Executors.newFixedThreadPool(2);
 
         try {
@@ -319,55 +319,55 @@ public final class FailureHandlingDemo {
                 service.quote(new QuoteRequest("LOCAL", 3)));
 
         } finally {
-            // Demo: không để thread pool tồn tại sau chương trình.
+            // Demo: do not leave the thread pool alive after program exit.
             ioExecutor.shutdownNow();
         }
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac FailureHandlingDemo.java
 java FailureHandlingDemo
 ```
 
-Kết quả dự kiến khi gateway trả lời kịp thời:
+Expected output when the gateway responds in time:
 
 ```text
 Quote[amountVnd=21000, kind=CONFIRMED]
 ```
 
-Kết quả cho thấy composition root chọn một `RateGateway` cụ thể, bọc nó bằng adapter timeout, rồi cấp adapter và `EstimatePolicy` cho `ShippingQuoteService`. Service không cần biết HTTP, executor hoặc cách mở kết nối.
+This shows the composition root choosing a concrete `RateGateway`, wrapping it with the timeout adapter, and passing both the adapter and `EstimatePolicy` to `ShippingQuoteService`. The service needs no knowledge of HTTP, executors, or connection setup.
 
-### Đọc các ranh giới trách nhiệm trong ví dụ
+### Reading the Responsibility Boundaries in the Example
 
-`QuoteRequest` là dữ liệu của **từng lần gọi**. Việc kiểm tra zone và khối lượng không liên quan đến kết nối mạng, nên được thực hiện ngay khi tạo request.
+`QuoteRequest` is **per-call input data**. Validating zone and weight has nothing to do with network calls, so it runs immediately when the request is constructed.
 
-`RateGateway` là **hợp đồng hành vi**. Trong production, implementation có thể dùng HTTP client thực với connect/read timeout được cấu hình. Trong test, lambda hoặc fake có thể trả giá hoặc ném một exception đã phân loại.
+`RateGateway` is the **behavioral contract**. In production, an implementation can use a real HTTP client configured with connect/read timeouts. In tests, a lambda or fake can return a rate or throw a classified exception.
 
-`TimeoutRateGateway` là **adapter hạ tầng** có nhiệm vụ giới hạn thời gian chờ. Nó không quyết định có được trả ước tính hay không; trách nhiệm đó thuộc chính sách của `ShippingQuoteService`.
+`TimeoutRateGateway` is an **infrastructure adapter** responsible for bounding wait time. It does not decide whether an estimate may be returned; that policy belongs to `ShippingQuoteService`.
 
-`EstimatePolicy` được inject riêng. Test có thể thay nó bằng fake để xác minh **khi nào fallback được gọi**, thay vì phải đoán xem con số trả về đến từ nguồn nào.
+`EstimatePolicy` is injected separately. Tests can swap it for a fake to verify **when the fallback is called**, rather than guessing where a returned number originated.
 
-`QuoteKind` giúp caller biết giá là **xác nhận** hay **ước tính vì sự cố**. Không có chuyện service lặng lẽ thay giá nhưng vẫn tuyên bố đã nhận phản hồi thật.
+`QuoteKind` tells callers whether a rate is **confirmed** or an **estimate due to a failure**. The service never quietly substitutes a price while claiming it received a live response.
 
-### Giới hạn có chủ đích của adapter thời gian chờ
+### Intentional Limitations of the Timeout Adapter
 
-`Future.get(timeout, ...)` giới hạn **thời gian thread gọi chờ kết quả**, nhưng `future.cancel(true)` chỉ gửi tín hiệu interrupt cho tác vụ. Nó **không bảo đảm socket hay tác vụ bên dưới ngừng ngay**, nếu code I/O không hỗ trợ hủy hoặc không kiểm tra interruption. Vì vậy:
+`Future.get(timeout, ...)` bounds **how long the calling thread waits for a result**, yet `future.cancel(true)` only sends an interrupt signal to the task. It **does not guarantee the underlying socket or I/O stops immediately** if the I/O code ignores cancellation or does not check interrupts. Therefore:
 
-- Với HTTP client, database driver hoặc message client thật, cần cấu hình **timeout ở chính client/transport** theo API được hỗ trợ.
-- Với tổng request deadline, có thể cần kết hợp connect timeout, read/request timeout và ngân sách thời gian còn lại; chỉ một con số chờ tại wrapper không bảo đảm giới hạn toàn bộ quy trình.
-- Executor phải có chính sách về kích thước pool, hàng đợi, khi quá tải và shutdown. `newFixedThreadPool(2)` trong ví dụ có hàng đợi không giới hạn; đây là **lựa chọn tối giản để minh họa**, không phải cấu hình chịu tải mặc định cho production.
-- `ExecutorService` được tạo tại composition root; `TimeoutRateGateway` chỉ **mượn** nó, nên adapter không tự đóng executor dùng chung.
-- Trong thực tế, `shutdownNow()` là yêu cầu hủy best-effort, không bảo đảm mọi task đã kết thúc. Shutdown có thể phải chờ có deadline và báo lỗi nếu tài nguyên chưa dừng.
+- For real HTTP clients, database drivers, or message clients, configure **timeouts on the client/transport itself** using its supported APIs.
+- For an overall request deadline, you may need to coordinate connect timeout, read/request timeout, and remaining time budget; a single wrapper wait does not cap the entire pipeline on its own.
+- Executors need policies for pool size, queue capacity, overload behavior, and shutdown. `newFixedThreadPool(2)` here has an unbounded queue; that is a **minimal illustrative choice**, not a production load-bearing default.
+- `ExecutorService` is created in the composition root; `TimeoutRateGateway` merely **borrows** it, so the adapter does not close the shared executor.
+- In practice, `shutdownNow()` is a best-effort cancellation request, not a guarantee that all tasks have terminated. Shutdown may need to wait with a deadline and report errors if resources fail to stop.
 
-Điểm quan trọng nhất: **kiểm thử lỗi không được giả định mọi timeout đều có thể chủ động ngắt sạch tác vụ xa**, và không được dùng kết quả timeout để kết luận phía xa chưa thực hiện side effect.
+Crucially: **failure testing must not assume every timeout cleanly aborts the remote task**, and must not treat a timeout as proof that the remote side produced no side effect.
 
-## 5. Kiểm thử bằng fake: mỗi nhánh có một kết quả xác định
+## 5. Testing with Fakes: Each Branch Has a Deterministic Outcome
 
-Lưu `FailureHandlingCheck.java` cạnh file ví dụ. Chương trình này dùng `main` và `AssertionError`, không cần JUnit. Test chủ động cho fake ném exception để kiểm tra **chính sách phản ứng**, không phụ thuộc độ trễ thật của mạng hoặc scheduler.
+Save `FailureHandlingCheck.java` next to the demo file. This program uses `main` and `AssertionError`, without JUnit. Tests deliberately configure fakes to throw exceptions so we can verify the **response policy** without relying on real network latency or schedulers.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -388,7 +388,7 @@ public final class FailureHandlingCheck {
             return 15_000L;
         };
 
-        // 1. Thành công: không được gọi fallback.
+        // 1. Healthy path: fallback must not be called.
         AtomicInteger gatewayCalls = new AtomicInteger();
         FailureHandlingDemo.RateGateway healthy = input -> {
             gatewayCalls.incrementAndGet();
@@ -408,7 +408,7 @@ public final class FailureHandlingCheck {
                 "Healthy path used fallback or wrong amount");
         }
 
-        // 2. Timeout: cho phép ước tính nhưng phải gắn nhãn.
+        // 2. Timeout: estimate permitted, must be labeled.
         FailureHandlingDemo.RateGateway timedOut = input -> {
             throw new FailureHandlingDemo.RateTimedOutException(
                 "simulated deadline");
@@ -426,7 +426,7 @@ public final class FailureHandlingCheck {
                 "Timeout policy was not applied");
         }
 
-        // 3. Phụ thuộc không sẵn sàng: lý do phải phân biệt timeout.
+        // 3. Unavailable dependency: reason must be distinct from timeout.
         FailureHandlingDemo.RateGateway unavailable = input -> {
             throw new FailureHandlingDemo.RateUnavailableException(
                 "simulated outage");
@@ -445,7 +445,7 @@ public final class FailureHandlingCheck {
                 "Unavailable policy was not applied");
         }
 
-        // 4. Bug không nằm trong nhóm đã cho phép fallback.
+        // 4. Bug outside allowed fallback categories.
         FailureHandlingDemo.RateGateway buggy = input -> {
             throw new IllegalStateException("programming bug");
         };
@@ -464,8 +464,8 @@ public final class FailureHandlingCheck {
                 "Unexpected exception was hidden");
         }
 
-        // 5. Request sai phải bị từ chối khi tạo,
-        // không biến thành sự cố từ gateway.
+        // 5. Invalid request must be rejected on creation,
+        // never turned into a gateway failure.
         boolean invalidRejected = false;
         try {
             new FailureHandlingDemo.QuoteRequest(
@@ -477,7 +477,7 @@ public final class FailureHandlingCheck {
             throw new AssertionError("Invalid request was accepted");
         }
 
-        // 6. Fallback lỗi không được biến thành một báo giá giả.
+        // 6. Broken fallback must not turn into a bogus quote.
         FailureHandlingDemo.EstimatePolicy brokenEstimate =
             input -> -1L;
 
@@ -499,43 +499,43 @@ public final class FailureHandlingCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac FailureHandlingDemo.java FailureHandlingCheck.java
 java FailureHandlingCheck
 ```
 
-Kết quả dự kiến: `PASS`.
+Expected output: `PASS`.
 
-Test này chứng minh đồng thời:
+This test proves all at once:
 
-1. Đường thành công **không dùng fallback**.
-2. Timeout và unavailable đều được xử lý theo **những nhãn kết quả khác nhau**.
-3. Lỗi lập trình không bị bắt nhầm thành một báo giá hợp lệ.
-4. Đầu vào sai bị từ chối bằng hợp đồng dữ liệu, trước khi có lời gọi hạ tầng.
-5. Fallback phải tuân thủ bất biến của chính nó.
+1. The healthy path **never calls fallback**.
+2. Timeout and unavailable produce **distinct labeled result kinds**.
+3. Programming bugs are not accidentally caught and turned into valid quotes.
+4. Invalid inputs are rejected by the data contract before any infrastructure call.
+5. The fallback must satisfy its own invariants.
 
-Trong môi trường test chuyên nghiệp, các điều kiện tương tự có thể được viết bằng JUnit, AssertJ hoặc mock framework, nhưng **constructor injection** vẫn là nền tảng cho khả năng thay cộng tác viên.
+In a professional test suite, these same conditions can be expressed with JUnit, AssertJ, or a mocking framework, while **constructor injection** remains the foundation enabling collaborator substitution.
 
-## 6. Kiểm tra timeout mà không viết test chậm và dễ lỗi
+## 6. Testing Timeouts Without Writing Slow, Flaky Tests
 
-Một cách kiểm thử thiếu ổn định là làm fake `Thread.sleep(1000)` rồi đoán rằng thao tác phải timeout sau vài chục mili giây. Kết quả phụ thuộc tải CPU, scheduler, tốc độ máy CI và việc thread có bị gián đoạn hay không.
+An unstable way to test timeouts is making a fake run `Thread.sleep(1000)` and guessing the call should time out after a few tens of milliseconds. Results then depend on CPU load, OS scheduler behavior, CI runner speed, and thread interruptions.
 
-Hãy **tách hai loại test**:
+**Separate two kinds of tests:**
 
-| Loại test | Muốn chứng minh | Cách phù hợp |
+| Test Kind | What to Prove | Appropriate Technique |
 |---|---|---|
-| **Unit test chính sách khi timeout** | Service bắt đúng `RateTimedOutException` và thực hiện fallback đã quy định | Fake ném exception ngay lập tức, không chờ thời gian thực |
-| **Test adapter deadline** | Adapter có thật sự giới hạn thời gian chờ và gửi yêu cầu hủy không? | Fake có thể bị chặn bằng `CountDownLatch`, đồng bộ hóa rõ, timeout đủ biên |
-| **Integration test với transport** | Connect/read timeout và cancellation của HTTP/database client có hoạt động? | Test server hoặc hạ tầng kiểm soát được, có giới hạn thời gian tổng |
-| **End-to-end dưới tải** | Hệ thống xử lý outage và cạn tài nguyên thế nào? | Test kịch bản quá tải, queue, thread pool và quan sát tài nguyên |
+| **Timeout policy unit test** | Service catches `RateTimedOutException` and applies the defined fallback | Fake throws the exception immediately, no wall-clock waiting |
+| **Adapter deadline test** | Does the adapter actually enforce the wait limit and trigger cancellation? | Fake can block on a `CountDownLatch` with explicit synchronization and safe timeout margins |
+| **Transport integration test** | Do real HTTP/database client connect/read timeouts and cancellation work? | Controlled test server or test infrastructure with overall timeout bounds |
+| **End-to-end under load** | How does the system behave under outages and resource exhaustion? | Overload, queue, thread-pool, and resource-monitoring tests |
 
-Nếu dùng `Clock` hoặc nguồn thời gian trừu tượng, một số logic liên quan tới **deadline nghiệp vụ** có thể được kiểm tra bằng clock cố định hoặc clock điều khiển được. Tuy nhiên, **đo thời gian chờ của I/O thực** không đơn giản chỉ cần thay `Clock`: cơ chế timeout của `Future.get` hoặc client transport sử dụng đồng hồ và lịch thực thi riêng. Đừng gắn unit test chính sách với đồng hồ thật khi không cần.
+With `Clock` or an abstract time source, logic involving **business deadlines** can be tested via fixed or controllable clocks. However, **real I/O wait timeouts** cannot be replaced simply by swapping `Clock`: `Future.get` and transport clients rely on their own timers and execution schedules. Avoid tying policy unit tests to real wall-clock waiting when unnecessary.
 
-### Lưu ý về cancellation và interruption
+### Notes on Cancellation and Interruption
 
-Trong adapter ví dụ, `InterruptedException` được xử lý bằng cách:
+In the example adapter, `InterruptedException` is handled as follows:
 
 ```java
 future.cancel(true);
@@ -544,127 +544,127 @@ throw new IllegalStateException(
     "Caller interrupted while waiting for rate", interrupted);
 ```
 
-Ta **khôi phục interrupt flag** để lớp phía trên có thể nhận biết lời gọi đã bị ngắt. Service chỉ catch `RateTimedOutException` và `RateUnavailableException`, nên nó không coi một lần caller bị cancel là lý do tự động trả giá ước tính.
+We **restore the interrupt flag** so upper layers can observe that the call was interrupted. The service only catches `RateTimedOutException` and `RateUnavailableException`, so it does not treat caller cancellation as a reason to return an estimated rate.
 
-Ở hệ thống bất đồng bộ, cancellation có thể được thể hiện bằng `CancellationException`, cancellation token, future bị hủy hoặc cơ chế riêng của framework. Ngữ nghĩa cụ thể cần được nêu trong contract và test; tránh bắt mọi lỗi rồi tiếp tục thực hiện nghiệp vụ đã bị hủy.
+In asynchronous systems, cancellation may be surfaced via `CancellationException`, a cancellation token, a canceled future, or framework-specific signals. Specific semantics must be documented in the contract and tested; avoid catching all errors and continuing business work that has already been canceled.
 
-## 7. Kiểm tra dependency không sẵn sàng ở những thời điểm khác nhau
+## 7. Testing Dependency Unavailability at Different Stages
 
-Một dependency có thể không sẵn sàng **trước khi lắp graph**, **trong quá trình khởi động** hoặc **sau khi ứng dụng đã phục vụ request**.
+A dependency can be unavailable **before wiring the graph**, **during startup**, or **after the application is already serving requests**.
 
-### Trường hợp A — Thiếu dependency ngay khi lắp ghép
+### Case A — Missing Dependency at Wiring Time
 
-`ShippingQuoteService` cần hai collaborator bắt buộc:
+`ShippingQuoteService` requires two mandatory collaborators:
 
 ```java
 new ShippingQuoteService(null, estimator);
 ```
 
-Constructor từ chối `null` bằng `Objects.requireNonNull`. Đây là **lỗi lắp ghép/cấu hình**, không phải “remote unavailable”. Không nên cho phép tạo service không hợp lệ rồi fallback trong lần gọi đầu tiên.
+The constructor rejects `null` via `Objects.requireNonNull`. That is a **wiring/configuration error**, not “remote unavailable.” Never allow an invalid service to be constructed and fall back on the first call.
 
-Một DI container cũng có thể báo thiếu registration khi khởi động hoặc khi resolve, tùy cách cấu hình và eager/lazy initialization. Việc bắt lỗi sớm tới đâu cần kiểm tra theo container cụ thể.
+A DI container may report missing registrations at startup or upon resolution, depending on configuration and eager vs. lazy initialization. How early errors are caught must be verified against the specific container.
 
-### Trường hợp B — Hạ tầng không sẵn sàng lúc startup
+### Case B — Infrastructure Unavailable at Startup
 
-Composition root có thể thực hiện readiness check trước khi mở listener hoặc worker:
+The composition root can run readiness checks before opening listeners or workers:
 
 ```text
-Đọc cấu hình
+Read configuration
      │
      ▼
-Tạo RateGateway, EstimatePolicy, ShippingQuoteService
+Create RateGateway, EstimatePolicy, ShippingQuoteService
      │
      ▼
-Kiểm tra những dependency bắt buộc cho việc nhận công việc
+Check dependencies required before accepting work
      │
-     ├── lỗi bắt buộc → không mở nhận việc; cleanup tài nguyên đã tạo
+     ├── mandatory check fails → refuse to open for traffic; clean up created resources
      │
-     └── đạt yêu cầu → mở nhận request/queue
+     └── passes → open for requests/queue consumption
 ```
 
-Có những hệ thống chấp nhận hoạt động suy giảm ngay từ startup; có hệ thống phải từ chối nhận việc khi database chính không kết nối được. **Mức độ bắt buộc của dependency là quyết định nghiệp vụ**, không phụ thuộc interface có được inject hay không.
+Some systems allow degraded operation right from startup; others must refuse traffic if the primary database cannot be reached. **How mandatory a dependency is is a business decision**, independent of whether an interface is injected.
 
-Readiness check thành công chỉ cho biết tình trạng **ở thời điểm kiểm tra**. Nó không đảm bảo dependency còn sẵn sàng sau 10 giây. Lúc vận hành, service vẫn phải xử lý lỗi tại điểm sử dụng.
+A passing readiness check only reflects status **at check time**. It does not guarantee the dependency stays available 10 seconds later. At runtime, the service must still handle failures at the point of use.
 
-### Trường hợp C — Mất kết nối giữa lúc xử lý
+### Case C — Losing Connectivity Mid-Request
 
-Ngay cả sau khi graph đã lắp hợp lệ, `RateGateway.fetch(...)` có thể timeout hoặc từ chối kết nối. Đó là lý do cần unit test các nhánh lỗi ở `ShippingQuoteService` và integration test cho adapter/network client.
+Even after a valid graph is assembled, `RateGateway.fetch(...)` can time out or refuse connections. That is why we need unit tests for failure branches in `ShippingQuoteService` and integration tests for adapters and network clients.
 
-Nếu phụ thuộc là kho giao dịch bắt buộc, ứng dụng có thể trả trạng thái lỗi tạm thời và đánh dấu không ready, **không được bịa kết quả thành công**. Nếu phụ thuộc là nguồn thông tin bổ sung, hệ thống có thể bỏ qua với nhãn degraded theo chính sách. Quyết định phải được tài liệu hóa và kiểm thử riêng.
+If the dependency is a mandatory transaction store, the application can return a temporary failure and mark itself not ready—**never fabricate a successful outcome**. If the dependency is supplementary information, the system may skip it with a degraded label per policy. Such decisions must be documented and tested explicitly.
 
-## 8. Retry: thử lại không phải phản ứng mặc định với mọi lỗi
+## 8. Retries: Retrying Is Not the Default Reaction to Every Failure
 
-Retry có thể hữu ích trước lỗi **tạm thời**, nhưng có rủi ro:
+Retries can help with **transient** errors, yet carry serious risks:
 
-- Tăng tải lên hệ thống đang sự cố.
-- Kéo dài thời gian chờ và vượt deadline của request.
-- Lặp lại thao tác có side effect.
-- Làm mất khả năng phân biệt lỗi cấu hình vĩnh viễn với lỗi tạm thời.
+- Amplifying load on an already struggling system.
+- Extending latency and blowing through the caller's request deadline.
+- Repeating operations that have side effects.
+- Obscuring permanent configuration errors as transient glitches.
 
-Một chính sách retry cần tối thiểu:
+A retry policy needs at least:
 
-1. **Điều kiện được phép retry:** timeout/unavailable có thể retry nếu nghiệp vụ và transport cho phép; lỗi input không nên retry.
-2. **Số lần và ngân sách thời gian:** giới hạn số lần thử, kiểm soát timeout tổng và backoff.
-3. **Idempotency:** nếu request có tác dụng phụ, phải biết retry có an toàn không.
-4. **Quan sát:** log/metrics để biết số lần thử và kết quả cuối cùng.
-5. **Cancellation:** khi caller hủy hoặc deadline tổng hết, không tiếp tục retry vô hạn.
+1. **Retryable conditions:** timeouts/unavailability may be retried when business semantics and transport allow; input errors must not be retried.
+2. **Attempt count and time budget:** cap retries, enforce an overall deadline, and apply backoff.
+3. **Idempotency:** if requests cause side effects, confirm whether retrying is safe.
+4. **Observability:** logs/metrics recording attempt counts and final outcomes.
+5. **Cancellation:** when the caller cancels or the overall budget expires, stop retrying immediately.
 
-Sơ đồ:
+Diagram:
 
 ```text
-Caller yêu cầu
+Caller request
       │
       ▼
-Kiểm tra input
+Validate input
       │
       ▼
-Gọi dependency
+Call dependency
       │
-      ├── thành công ───────────────► trả kết quả thật
+      ├── succeeds ──────────────────► return real result
       │
-      ├── lỗi không retry được ────► báo lỗi / chính sách riêng
+      ├── non-retryable error ───────► report error / apply dedicated policy
       │
-      └── lỗi tạm thời
+      └── transient error
               │
-              ├── còn ngân sách + retry an toàn
+              ├── budget left + safe to retry
               │          │
-              │          └── backoff → gọi lại
+              │          └── backoff → call again
               │
-              └── hết ngân sách ───► fallback hoặc báo lỗi rõ
+              └── budget exhausted ──► fallback or explicit error
 ```
 
-Nếu thêm retry vào ví dụ báo giá, nên cân nhắc một `RetryingRateGateway` bọc `RateGateway` ở **tầng hạ tầng**. `ShippingQuoteService` vẫn tập trung vào quyết định nghiệp vụ cuối cùng: trả giá thật hay giá ước tính được gắn nhãn. Việc lựa chọn adapter và policy retry diễn ra tại **composition root**.
+If adding retries to the quote example, consider a `RetryingRateGateway` wrapping `RateGateway` in the **infrastructure layer**. `ShippingQuoteService` remains focused on the final business decision: returning a confirmed rate or a labeled estimate. Choosing the adapter and retry policy happens at the **composition root**.
 
-Đừng áp dụng retry trực tiếp lên toàn bộ `ShippingQuoteService.quote(...)` nếu điều đó có thể khiến cả phần nghiệp vụ hoặc thao tác ghi nhận bị thực hiện nhiều lần ngoài ý muốn.
+Do not wrap the entire `ShippingQuoteService.quote(...)` in blind retries if doing so could repeat business logic or persistence calls unintentionally.
 
-## 9. Fallback, circuit breaker và trạng thái suy giảm
+## 9. Fallbacks, Circuit Breakers, and Degraded Modes
 
-Timeout và unavailable thường đi cùng các cơ chế chịu lỗi khác, nhưng các khái niệm này không đồng nghĩa:
+Timeouts and unavailability often appear alongside other resilience patterns, though these concepts are not interchangeable:
 
-| Cơ chế | Vai trò | Điều cần kiểm thử |
+| Mechanism | Role | What to Test |
 |---|---|---|
-| **Timeout/deadline** | Giới hạn thời gian chờ | Trả lỗi đúng loại khi quá hạn; không giữ vô hạn thread/tài nguyên |
-| **Retry** | Thử lại những lỗi tạm thời có thể retry | Số lần tối đa, backoff, không retry lỗi input/cancellation |
-| **Circuit breaker** | Tạm chặn lời gọi tới dependency đang lỗi nhiều | Ngưỡng mở, thời gian thử lại, trạng thái half-open và metrics |
-| **Fallback** | Cung cấp hành vi thay thế được nghiệp vụ cho phép | Chỉ kích hoạt với lỗi đúng loại; gắn nhãn kết quả; không che bug |
-| **Bulkhead** | Giới hạn ảnh hưởng của dependency tới tài nguyên chung | Độ lớn pool/queue, lỗi quá tải, giải phóng slot |
-| **Readiness** | Xác định khả năng tiếp tục nhận công việc | Chế độ degraded, stop/resume admission khi điều kiện thay đổi |
+| **Timeout/deadline** | Bounds waiting time | Returns proper error on expiry; does not leak threads/resources indefinitely |
+| **Retry** | Re-attempts eligible transient errors | Max attempts, backoff, no retries on input errors or cancellation |
+| **Circuit breaker** | Temporarily short-circuits calls to a heavily failing dependency | Open threshold, recovery wait, half-open probing, and metrics |
+| **Fallback** | Supplies business-approved alternative behavior | Triggers only on permitted error kinds; labels output; never hides bugs |
+| **Bulkhead** | Caps a dependency's impact on shared resources | Pool/queue bounds, overload rejection, slot release |
+| **Readiness** | Determines ability to keep accepting work | Degraded mode, stopping/resuming admission as conditions change |
 
-Không nên thêm đủ mọi cơ chế chỉ để làm ứng dụng “ổn định hơn”. Mỗi cơ chế có trạng thái, deadline và lỗi riêng. Một circuit breaker mở có thể báo lỗi *đã từ chối gọi* mà không hề chạm tới network; application cần quyết định trường hợp đó có được xử lý như unavailable hay không.
+Never pile on every mechanism just to make an app feel “more resilient.” Each brings its own state, deadlines, and failure modes. An open circuit breaker may reject calls *without ever touching the network*; the application must decide whether that rejection maps to unavailable.
 
-Với chức năng báo giá, fallback là **ước tính**, không phải phí cuối cùng. Với xác minh tài khoản, phân quyền hay thanh toán, fallback có thể bị cấm. **Chính sách chịu lỗi phải phù hợp với hậu quả nghiệp vụ của một kết quả sai.**
+For shipping quotes, fallback produces an **estimate**, not a final charge. For authorization, permissions, or payments, fallbacks may be forbidden. **Fault-tolerance policies must match the business consequences of an inaccurate result.**
 
-## 10. Kiểm thử tương tác và tài nguyên khi dependency lỗi
+## 10. Testing Interactions and Resources When Dependencies Fail
 
-Không chỉ kiểm tra giá trị trả về, ta còn cần xét **hành vi phụ**:
+Beyond return values, verify **secondary behaviors**:
 
-- Service có gọi gateway **một lần** hay vô tình gọi nhiều lần?
-- Khi gateway thành công, estimator có bị gọi không cần thiết không?
-- Khi gateway ném lỗi, service có giữ resource, lock hoặc thread chưa được đóng không?
-- Khi một lời gọi bị cancel, các thao tác tiếp theo có còn được phép chạy không?
-- Khi shutdown, ai dừng request/worker trước và ai đóng client/executor sau?
+- Does the service call the gateway **once**, or accidentally multiple times?
+- When the gateway succeeds, is the estimator skipped?
+- When the gateway throws, does the service leave resources, locks, or threads unclosed?
+- When a call is canceled, are subsequent steps prevented from running?
+- On shutdown, who stops requests/workers first and who closes shared clients/executors afterward?
 
-Nếu một collaborator có session ngắn hạn, có thể bọc nó bằng `AutoCloseable`:
+If a collaborator holds short-lived sessions, wrap it with `AutoCloseable`:
 
 ```java
 interface RateSession extends AutoCloseable {
@@ -693,83 +693,83 @@ final class SessionBasedRateGateway {
 }
 ```
 
-*Đoạn này minh họa cấu trúc khi đã có `import java.util.Objects;`, không thuộc file demo chính.*
+*This snippet illustrates structure assuming `import java.util.Objects;`; it is not part of the main demo file.*
 
-Một fake session có thể tăng các bộ đếm `open`, `fetch` và `close`. Để mô phỏng lỗi, cho `fetchAmount(...)` ném exception. Test cần xác nhận `close()` vẫn chạy đúng một lần. `try-with-resources` hỗ trợ việc đó; nếu `close()` cũng ném exception, lỗi đóng có thể được đưa vào `suppressed exceptions`.
+A fake session can increment `open`, `fetch`, and `close` counters. To simulate a failure, have `fetchAmount(...)` throw an exception. Tests must verify `close()` still runs once. `try-with-resources` enforces that; if `close()` also throws, the close error is attached as a `suppressed` exception.
 
-Nếu `sessions.open()` thất bại **trước khi trả về session**, factory có trách nhiệm dọn những tài nguyên đã cấp phát một phần. Nếu client hoặc executor là **dùng chung toàn ứng dụng**, một request không được tự đóng nó khi gặp timeout; việc đóng thuộc composition root/container khi shutdown, sau khi các công việc liên quan đã dừng.
+If `sessions.open()` fails **before returning a session**, the factory is responsible for cleaning up partially allocated resources. If a client or executor is **application-wide shared**, a single request must not close it upon timeout; closing belongs to the composition root/container at shutdown after dependent work stops.
 
-## 11. Bảng ca kiểm thử có thể áp dụng cho mọi dependency
+## 11. Test Case Matrix Applicable to Any Dependency
 
-Một ma trận nhỏ giúp tránh chỉ test “happy path”:
+A small matrix prevents testing only the “happy path”:
 
-| ID | Điều kiện đưa vào fake | Kỳ vọng chính | Kỳ vọng phụ |
+| ID | Condition Programmed into Fake | Primary Expectation | Secondary Expectation |
 |---|---|---|---|
-| T1 | Trả kết quả hợp lệ | Trả kết quả xác nhận | Không gọi fallback |
-| T2 | Ném timeout đã phân loại | Kết quả lỗi hoặc fallback được cho phép | Gắn nhãn timeout, không che giấu |
-| T3 | Ném unavailable | Kết quả lỗi hoặc chế độ suy giảm đúng policy | Gắn nhãn unavailable |
-| T4 | Ném lỗi không dự kiến | Không tuyên bố thành công | Lỗi được giữ, có khả năng quan sát |
-| T5 | Trả dữ liệu sai contract | Từ chối dữ liệu | Không biến dữ liệu sai thành kết quả hợp lệ |
-| T6 | Input sai | Từ chối trước khi gọi remote | Gateway không được gọi |
-| T7 | Fallback thất bại | Báo lỗi fallback | Không che bằng giá trị mặc định vô căn cứ |
-| T8 | Retry đang chạy bị cancel | Dừng theo chính sách cancellation | Không tiếp tục gọi remote vô hạn |
-| T9 | Task timeout nhưng transport chưa hủy được | Trả lỗi thời hạn, quản lý tài nguyên có giới hạn | Không cạn thread/queue sau nhiều lỗi |
-| T10 | Startup readiness thất bại | Không mở nhận việc | Cleanup các tài nguyên đã tạo |
-| T11 | Request hỏng giữa session | Đóng request/session đúng owner | Không đóng tài nguyên dùng chung của app |
+| T1 | Returns valid result | Returns confirmed result | Fallback not called |
+| T2 | Throws classified timeout | Error or permitted fallback | Labeled as timeout, not masked |
+| T3 | Throws unavailable | Error or policy-compliant degraded mode | Labeled as unavailable |
+| T4 | Throws unexpected error | Does not claim success | Error preserved and observable |
+| T5 | Returns contract-violating data | Rejects data | Does not turn bad data into valid result |
+| T6 | Invalid input | Rejected before remote call | Gateway not called |
+| T7 | Fallback fails | Reports fallback error | Does not mask with arbitrary default |
+| T8 | In-flight retry canceled | Stops per cancellation policy | Does not keep retrying indefinitely |
+| T9 | Task times out while transport fails to abort | Returns deadline error; bounded resources | Does not exhaust threads/queue after repeated errors |
+| T10 | Startup readiness fails | Does not open for traffic | Cleans up already-created resources |
+| T11 | Request fails mid-session | Request/session closed by proper owner | Does not close app-wide shared resources |
 
-Không phải mọi hàng đều cần viết trong **một** unit test. Nên đặt test chính sách trong lớp nghiệp vụ, test deadline trong adapter, và test resource/lifecycle tại ranh giới composition. Cách chia này vừa kiểm thử đầy đủ vừa giảm test phụ thuộc vào network hoặc thời gian thực.
+Not every row belongs in a **single** unit test. Put policy tests in the business layer, deadline tests in adapters, and resource/lifecycle tests at the composition boundary. This split gives thorough coverage while minimizing tests tied to real networks or wall-clock time.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-| Hiểu nhầm hoặc cách làm sai | Hệ quả | Cách cải thiện |
+| Misconception or Bad Practice | Consequence | Improvement |
 |---|---|---|
-| “Đã inject đúng dependency thì không cần test lỗi” | Bỏ qua outage và timeout ở runtime | Test các nhánh lỗi qua fake và adapter |
-| Dùng `Thread.sleep` dài trong mọi unit test timeout | Test chậm, flaky trong CI | Fake ném timeout ngay để test policy; test timer riêng |
-| Bắt mọi `RuntimeException` rồi trả fallback | Che lỗi lập trình và hợp đồng sai | Chỉ catch các lỗi có chính sách xử lý rõ |
-| Timeout thì chắc chắn phía xa không xử lý | Có thể retry trùng thao tác | Dùng idempotency/đối soát cho tác vụ có side effect |
-| Gọi `Future.cancel(true)` là chắc chắn dừng I/O | Task có thể vẫn giữ socket/thread | Dùng timeout transport, cancellation thực tế và pool giới hạn |
-| Mỗi request tự tạo executor mới | Tốn thread, khó shutdown | Inject/executor do root sở hữu hoặc client chuyên dụng |
-| Retry mọi lỗi không giới hạn | Thêm tải và tăng độ trễ | Giới hạn lần thử, deadline, backoff và lỗi được phép retry |
-| Luôn fallback khi xác minh quyền hoặc thanh toán | Kết quả sai gây hậu quả nghiêm trọng | Fail closed khi nghiệp vụ yêu cầu |
-| Test chỉ kiểm tra không ném exception | Không thấy kết quả bị gắn nhãn sai | Assert value, kind, interaction count và side effect |
-| Coi readiness startup là đảm bảo không bao giờ lỗi | Lỗi hạ tầng có thể xảy ra sau startup | Xử lý lỗi tại điểm sử dụng và theo dõi health |
-| Service tự gọi container để lấy fake | Ẩn phụ thuộc và làm test khó thiết lập | Constructor injection tường minh |
-| Quên đóng session sau khi timeout/lỗi | Rò tài nguyên | Thiết kế ownership và kiểm tra close ở đường lỗi |
+| “If dependencies are injected, no failure testing is needed” | Misses runtime outages and timeouts | Test failure branches with fakes and adapters |
+| Long `Thread.sleep` in every timeout unit test | Slow, flaky CI suites | Fake throws timeout immediately for policy checks; test timers separately |
+| Catching all `RuntimeException` to return fallback | Masks bugs and contract mismatches | Catch only errors with explicit handling policies |
+| Timeout guarantees remote side did not act | Retrying duplicates side effects | Use idempotency/reconciliation for side-effecting calls |
+| `Future.cancel(true)` always stops I/O | Tasks keep holding sockets/threads | Configure transport timeouts, real cancellation, and bounded pools |
+| Each request creates a new executor | Wastes threads, hard to shut down | Inject root-owned executor or dedicated client |
+| Unlimited retries on every error | Amplifies load and latency | Bound attempts, deadline, backoff, and retryable error types |
+| Always falling back on auth or payments | Wrong outcomes with severe impact | Fail closed when business demands it |
+| Tests only check “no exception thrown” | Misses mislabeled fallback results | Assert value, kind, call counts, and side effects |
+| Treating startup readiness as permanent availability | Infrastructure can still fail later | Handle errors at call sites and monitor health |
+| Service queries container to grab fakes | Hides dependencies, complicates test setup | Explicit constructor injection |
+| Forgetting to close sessions after timeouts/errors | Resource leaks | Design ownership and test `close()` on error paths |
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-**Bài tập 1 — Không gọi fallback khi thành công.** Dựa trên `FailureHandlingCheck`, tạo fake gateway trả giá 0 VND và fake estimator tăng counter. Kiểm tra kết quả `CONFIRMED` và counter của estimator bằng 0. Giải thích vì sao giá bằng 0 là hợp lệ theo contract của ví dụ, dù hệ thống thực tế có thể yêu cầu giá dương.
+**Exercise 1 — Do not call fallback on success.** Starting from `FailureHandlingCheck`, create a fake gateway returning 0 VND and a fake estimator incrementing a counter. Verify the result is `CONFIRMED` and the estimator counter stays 0. Explain why 0 is valid under the example contract, even if a production system might require positive prices.
 
-**Bài tập 2 — Phản hồi sai hợp đồng.** Tạo `RateGateway` trả `null`. Kiểm tra `ShippingQuoteService.quote(...)` không trả ước tính mà báo lỗi. Phân tích vì sao dữ liệu không hợp lệ khác với timeout và không được dùng fallback một cách mặc định.
+**Exercise 2 — Contract-violating response.** Make a `RateGateway` return `null`. Verify `ShippingQuoteService.quote(...)` reports an error instead of returning an estimate. Explain why invalid data differs from a timeout and must not trigger fallback by default.
 
-**Bài tập 3 — Phân biệt timeout với unavailable.** Viết một fake ném `RateTimedOutException` và một fake ném `RateUnavailableException`. Khẳng định hai loại `QuoteKind` khác nhau. Nếu muốn hiển thị thông báo cho người dùng, viết một lớp trình bày nhận `QuoteKind` thay vì để use case phải in trực tiếp.
+**Exercise 3 — Distinguishing timeout from unavailable.** Write one fake throwing `RateTimedOutException` and another throwing `RateUnavailableException`. Assert the two distinct `QuoteKind` values. To display user-facing messages, write a presentation helper accepting `QuoteKind` instead of having the use case print directly.
 
-**Bài tập 4 — Trường hợp bị ngắt.** Viết test cho adapter có công việc bị chặn và caller bị interrupt. Kiểm tra interrupt flag được khôi phục và service không biến cancellation thành kết quả `ESTIMATED_TIMEOUT`. Dùng cơ chế đồng bộ như `CountDownLatch` để biết task đã bắt đầu, tránh dựa vào `Thread.sleep`.
+**Exercise 4 — Interruption handling.** Write a test for the adapter where work blocks and the caller thread is interrupted. Verify the interrupt flag is restored and the service does not turn cancellation into `ESTIMATED_TIMEOUT`. Use synchronization such as `CountDownLatch` to know the task started, avoiding `Thread.sleep`.
 
-**Bài tập 5 — Thử retry có giới hạn.** Viết một `RetryingRateGateway` nhận `RateGateway`, giới hạn tối đa hai lần thử và chỉ retry lỗi unavailable có thể thử lại. Dùng fake đếm số lần gọi để kiểm tra khi thành công ở lần thứ hai, khi thất bại cả hai lần và khi request bị cancel. Chưa cần backoff thực trong unit test; có thể inject một `Sleeper` fake hoặc scheduler trừu tượng.
+**Exercise 5 — Bounded retries.** Write a `RetryingRateGateway` wrapping a `RateGateway`, allowing at most two attempts and retrying only retryable unavailable errors. Use a counting fake to test succeeding on the second attempt, failing both attempts, and request cancellation. Real backoff is unnecessary in unit tests; inject a fake `Sleeper` or abstract scheduler.
 
-**Bài tập 6 — Resource cleanup.** Thêm session factory và fake session có bộ đếm `close`. Cho `fetch` ném timeout. Kiểm tra session được đóng, đồng thời executor dùng chung vẫn còn do application root quản lý.
+**Exercise 6 — Resource cleanup.** Add a session factory and a fake session with a `close` counter. Have `fetch` throw a timeout. Verify the session closes while the shared executor remains owned by the application root.
 
-**Bài tập 7 — Thảo luận nghiệp vụ.** So sánh hai chức năng: hiển thị **ước tính phí vận chuyển** và thực hiện **chuyển khoản ngân hàng**. Chức năng nào có thể có fallback? Chức năng nào cần idempotency khi retry? Nêu điều kiện để người dùng không hiểu nhầm kết quả tạm thời là kết quả cuối cùng.
+**Exercise 7 — Business discussion.** Compare two features: displaying an **estimated shipping fee** vs. executing a **bank transfer**. Which may use a fallback? Which needs idempotency on retries? Specify how to keep users from mistaking a temporary estimate for a final amount.
 
-### Tự kiểm tra
+### Self-Check
 
-1. DI giúp kiểm thử dependency không sẵn sàng bằng cách nào?
-2. Vì sao unit test policy timeout không cần chờ một mạng thật bị trễ?
-3. Timeout khác unavailable ở điểm nào, và có thể xử lý giống nhau trong mọi nghiệp vụ không?
-4. Vì sao cần phân biệt kết quả `CONFIRMED` với `ESTIMATED_TIMEOUT`?
-5. Nếu caller bị ngắt trong lúc chờ `Future.get`, có nên âm thầm trả ước tính không?
-6. Vì sao retry thao tác có side effect sau timeout tiềm ẩn nguy cơ thực hiện trùng?
-7. Ai chịu trách nhiệm đóng một executor dùng chung và ai đóng session theo request?
-8. Một DI container tự động giải quyết constructor có thay thế kiểm thử timeout và cleanup không?
+1. How does DI make testing unavailable dependencies possible?
+2. Why don't timeout policy unit tests need to wait on a slow network?
+3. How does a timeout differ from unavailability, and can every business feature treat them identically?
+4. Why distinguish `CONFIRMED` from `ESTIMATED_TIMEOUT`?
+5. If a caller is interrupted while waiting on `Future.get`, should an estimate be returned silently?
+6. Why does retrying a side-effecting call after a timeout risk duplicate execution?
+7. Who is responsible for closing a shared executor vs. a per-request session?
+8. Does a DI container that wires constructors automatically replace timeout and cleanup testing?
 
-**Gợi ý:** (1) inject fake có hành vi lỗi; (2) fake ném exception ngay để thử logic, còn timer được test riêng; (3) timeout là không có kết quả kịp hạn, unavailable là không thể sử dụng dependency, chính sách tùy nghiệp vụ; (4) caller phải biết độ tin cậy của giá; (5) không mặc định, cần tôn trọng cancellation; (6) phía xa có thể đã xử lý; (7) owner ứng dụng và owner request tương ứng; (8) không.
+**Hints:** (1) inject fakes programmed with failure behavior; (2) fakes throw immediately to test policy while timers are tested separately; (3) timeout means no timely answer while unavailable means the dependency cannot be used, with policies depending on domain impact; (4) callers must know rate reliability; (5) not by default—cancellation must be respected; (6) the remote side may have processed it; (7) application owner and request owner respectively; (8) no.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Constructor injection giúp kiểm thử lỗi có thể lặp lại:** thay collaborator bằng fake trả thành công, ném timeout, báo unavailable hoặc phát sinh lỗi không dự kiến.
-- **Phân loại lỗi trước khi quyết định xử lý.** Đầu vào sai, timeout, unavailable và bug không phải một nhóm; chỉ fallback khi chính sách nghiệp vụ cho phép.
-- **Timeout không chứng minh thao tác từ xa thất bại.** Cancellation, retry và idempotency phải được thiết kế theo tác dụng phụ thực tế.
-- **Tách unit test policy khỏi test deadline/transport.** Fake ném lỗi để test hành vi; test việc chờ/hủy và quản lý pool ở tầng adapter hoặc integration.
-- **Scope và ownership vẫn quan trọng khi có sự cố:** request đóng tài nguyên của request, còn composition root/container quản lý các client và executor dùng chung.
-- **Java thuần đủ để thực hành DI có kiểm thử:** dùng constructor injection, fake, bộ đếm tương tác, kết quả có nhãn và test các nhánh lỗi trước khi mở rộng sang DI container.
+- **Constructor injection makes error testing repeatable:** swap collaborators with fakes that succeed, time out, report unavailable, or raise unexpected errors.
+- **Classify errors before deciding how to handle them.** Invalid inputs, timeouts, unavailability, and bugs belong in different buckets; fall back only when business policy permits.
+- **A timeout does not prove remote failure.** Cancellation, retries, and idempotency must match real side effects.
+- **Separate policy unit tests from deadline/transport tests.** Fakes throw errors to verify business reaction; waiting, cancellation, and pool limits belong in adapter or integration tests.
+- **Scope and ownership still matter under failures:** requests close per-request resources, while the composition root/container manages shared clients and executors.
+- **Plain Java suffices to practice testable DI:** use constructor injection, fakes, interaction counters, labeled outputs, and failure-branch tests before moving to a DI container.

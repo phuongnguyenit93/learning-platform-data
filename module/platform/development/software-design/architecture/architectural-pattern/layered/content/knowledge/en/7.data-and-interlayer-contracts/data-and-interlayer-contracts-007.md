@@ -1,14 +1,14 @@
-# Kiểm soát quyền thay đổi đối tượng và tránh rò rỉ trạng thái có thể sửa
+# Controlling object mutability and avoiding mutable state leaks
 
-Trong ứng dụng phân tầng, một đối tượng thường đi qua nhiều thành phần: controller nhận dữ liệu, application service điều phối ca sử dụng, domain thực thi quy tắc và repository lưu trạng thái. Nếu một tầng đưa trực tiếp đối tượng có thể sửa cho tầng khác, bên nhận có thể vô tình thay đổi dữ liệu mà không đi qua quy tắc của chủ sở hữu. Lỗi này thường khó phát hiện vì mã thay đổi trạng thái có thể nằm cách xa nơi đối tượng được tạo.
+In a layered application, an object often passes through several components: the controller receives data, the application service orchestrates the use case, the domain enforces rules, and the repository persists state. If one layer hands a mutable object directly to another layer, the receiver can accidentally alter the data without going through the owner's rules. This bug is often hard to track down because the state-mutating code can sit far away from where the object was created.
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, tập trung vào cách tổ chức phần mềm theo kiến trúc phân tầng. Trong chương **Dữ liệu và hợp đồng giữa các tầng**, ta tìm hiểu cách kiểm soát quyền thay đổi đối tượng, đóng gói trạng thái và thiết kế hợp đồng dữ liệu để mỗi thành phần chỉ có quyền sửa những gì nó thực sự sở hữu.
+This lesson belongs to the module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, focusing on how to organize software using layered architecture. In the chapter **Data and contracts between layers**, we explore how to control object mutability, encapsulate state, and design data contracts so each component only has authority to modify what it genuinely owns.
 
-## Rò rỉ trạng thái có thể sửa là gì?
+## What is a mutable state leak?
 
-Một đối tượng có trạng thái có thể sửa (mutable state) khi nội dung của nó có thể thay đổi sau khi được tạo. Ví dụ thường gặp là `ArrayList`, `HashMap`, mảng, `Date` hoặc một entity có setter công khai. Rò rỉ xảy ra khi một thành phần đưa tham chiếu tới trạng thái nội bộ đó ra ngoài. Bên nhận giữ tham chiếu và có thể thay đổi dữ liệu gốc mà không gọi phương thức kiểm soát của đối tượng sở hữu.
+An object has mutable state when its contents can be changed after creation. Common examples include `ArrayList`, `HashMap`, arrays, `Date`, or an entity with public setters. A leak occurs when a component exposes a reference to that internal state externally. The receiver holds the reference and can mutate the underlying data without invoking the owning object's controlling methods.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 class ShoppingCart {
@@ -20,38 +20,38 @@ class ShoppingCart {
 }
 ```
 
-Đoạn mã có vẻ chỉ đọc danh sách, nhưng `getLines()` trả về chính đối tượng `ArrayList` bên trong. Mọi nơi nhận được danh sách đều có thể gọi `clear()`, `remove()` hoặc `add()`:
+The code looks like it only reads the list, yet `getLines()` returns the internal `ArrayList` instance itself. Anywhere receiving the list can call `clear()`, `remove()`, or `add()`:
 
 ```java
 ShoppingCart cart = new ShoppingCart();
-cart.getLines().clear(); // Thay đổi trực tiếp trạng thái bên trong giỏ hàng
+cart.getLines().clear(); // Directly mutates internal state of the shopping cart
 ```
 
-Nếu `ShoppingCart` cần bảo đảm giỏ hàng không rỗng hoặc mỗi dòng hàng phải có số lượng dương, việc sửa trực tiếp như trên có thể phá vỡ các quy tắc đó. Đối tượng không còn kiểm soát được trạng thái của chính nó.
+If `ShoppingCart` must ensure the cart is non-empty or that every line has a positive quantity, direct mutation like this can break those rules. The object loses control over its own state.
 
-Rủi ro không chỉ nằm ở collection. Một tầng có thể giữ tham chiếu tới một mảng, một đối tượng ngày giờ có thể sửa, một map lồng nhau hoặc một entity ORM. Bất cứ khi nào hai thành phần cùng giữ tham chiếu tới một đối tượng mutable, chúng có thể vô tình chia sẻ quyền thay đổi.
+The risk is not limited to collections. A layer can hold a reference to an array, a mutable date/time object, a nested map, or an ORM entity. Whenever two components hold references to the same mutable object, they can inadvertently share mutation rights.
 
-## Quyền thay đổi phải thuộc về nơi bảo vệ quy tắc
+## Mutation authority must belong where rules are protected
 
-Một nguyên tắc hữu ích là chỉ thành phần sở hữu một trạng thái mới được thay đổi trạng thái đó, thông qua những thao tác có ý nghĩa nghiệp vụ. Các tầng khác yêu cầu một hành động hoặc đọc một bản dữ liệu; chúng không được tùy ý sửa các trường bên trong.
+A useful principle is that only the component owning a piece of state may modify that state, through operations with business meaning. Other layers request an action or read a snapshot of data; they must not arbitrarily mutate internal fields.
 
 ```mermaid
 flowchart TD
-    A[Controller / API] -->|Command bất biến| B[Application service]
-    B -->|Gọi hành vi được phép| C[Domain aggregate]
-    C -->|Bảo vệ invariant và cập nhật state| C
-    B -->|Lưu aggregate| D[Repository]
+    A[Controller / API] -->|Immutable command| B[Application service]
+    B -->|Invokes permitted behavior| C[Domain aggregate]
+    C -->|Protects invariants and updates state| C
+    B -->|Saves aggregate| D[Repository]
     D --> E[(Database)]
     B -->|DTO / read model| A
 ```
 
-Controller không nên giữ một tham chiếu mutable tới entity để sửa trực tiếp. Application service điều phối lệnh. Aggregate domain bảo vệ các bất biến và chỉ thay đổi trạng thái qua phương thức của nó. Repository đảm nhiệm lưu trữ. Khi trả dữ liệu ra ngoài, ứng dụng dùng DTO hoặc read model phù hợp thay vì để người gọi thao tác trực tiếp trên aggregate.
+The controller should not hold a mutable reference to an entity to edit directly. The application service orchestrates commands. The domain aggregate protects invariants and changes state only via its methods. The repository handles persistence. When returning data outward, the application uses appropriate DTOs or read models instead of letting callers operate directly on aggregates.
 
-Điều này không có nghĩa mọi đối tượng trong chương trình đều phải bất biến. Aggregate có thể cần thay đổi trạng thái trong vòng đời của nó. Điều cần kiểm soát là ai có quyền thay đổi và thay đổi được thực hiện qua đường nào.
+This does not mean every object in the program must be immutable. An aggregate may need to change state over its lifecycle. What must be controlled is who has the authority to mutate and through which paths mutations occur.
 
-## Đóng gói trạng thái trong domain object
+## Encapsulating state inside domain objects
 
-Ví dụ dưới đây giữ danh sách dòng hàng ở chế độ private. Bên ngoài chỉ có thể thêm dòng hàng qua phương thức `addLine`, nơi đối tượng kiểm tra trạng thái và dữ liệu đầu vào:
+The example below keeps the order lines list private. External callers can only add lines through `addLine`, where the object validates state and input data:
 
 ```java
 public record OrderLine(UUID productId, int quantity, Money unitPrice) {
@@ -59,7 +59,7 @@ public record OrderLine(UUID productId, int quantity, Money unitPrice) {
         Objects.requireNonNull(productId, "productId");
         Objects.requireNonNull(unitPrice, "unitPrice");
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải lớn hơn 0");
+            throw new IllegalArgumentException("quantity must be greater than 0");
         }
     }
 }
@@ -89,30 +89,30 @@ public final class Order {
 
     public void addLine(OrderLine line) {
         if (status != OrderStatus.DRAFT) {
-            throw new IllegalStateException("Chỉ được sửa đơn nháp");
+            throw new IllegalStateException("Only draft orders can be modified");
         }
         lines.add(Objects.requireNonNull(line, "line"));
     }
 
     public void confirm() {
         if (lines.isEmpty()) {
-            throw new IllegalStateException("Không thể xác nhận đơn rỗng");
+            throw new IllegalStateException("Cannot confirm an empty order");
         }
         if (status != OrderStatus.DRAFT) {
-            throw new IllegalStateException("Đơn hàng không ở trạng thái nháp");
+            throw new IllegalStateException("Order is not in draft state");
         }
         status = OrderStatus.CONFIRMED;
     }
 }
 ```
 
-`lines` là danh sách mutable bên trong `Order`, nhưng không có getter trả về tham chiếu gốc. `lines()` trả về một bản sao cấu trúc không thể sửa đổi. Các phần tử `OrderLine` là record chứa các giá trị bất biến trong ví dụ, vì vậy người gọi cũng không thể sửa một dòng hàng thông qua phần tử được trả về.
+`lines` is a mutable list inside `Order`, yet no getter returns the original reference. `lines()` returns an unmodifiable structural copy. `OrderLine` elements are records holding immutable values in this example, so callers cannot mutate an order line through the returned elements either.
 
-Các thay đổi có ý nghĩa như thêm dòng hàng hoặc xác nhận đơn được thực hiện qua phương thức của `Order`. Nhờ đó, aggregate có thể kiểm tra trạng thái hiện tại và giữ các bất biến. Trong hệ thống thực tế, có thể có thêm phương thức xóa dòng, đổi số lượng hoặc tính tổng; mỗi phương thức cần bảo đảm các quy tắc tương ứng.
+Meaningful changes like adding a line or confirming an order happen through `Order` methods. This enables the aggregate to check current state and maintain invariants. In a real system, there may also be methods to remove lines, adjust quantities, or compute totals; each method must enforce its corresponding rules.
 
-## Bản sao phòng vệ và collection không thể sửa đổi
+## Defensive copies and unmodifiable collections
 
-Có hai cách thường dùng để ngăn bên nhận sửa collection gốc, nhưng chúng có hành vi khác nhau:
+There are two common ways to prevent receivers from modifying the underlying collection, though their behaviors differ:
 
 ```java
 public List<OrderLine> unmodifiableView() {
@@ -124,30 +124,30 @@ public List<OrderLine> snapshot() {
 }
 ```
 
-`Collections.unmodifiableList(lines)` tạo một view không cho phép người nhận gọi thao tác sửa qua view đó. Tuy nhiên, view vẫn phản ánh thay đổi được thực hiện trên danh sách gốc. Nếu `Order` thêm một dòng mới, bên giữ view sẽ nhìn thấy dòng mới.
+`Collections.unmodifiableList(lines)` creates a view that disallows the receiver from calling mutating operations through that view. However, the view still reflects mutations made to the underlying list. If `Order` adds a new line, a party holding the view will see the new line.
 
-`List.copyOf(lines)` tạo một danh sách không thể sửa đổi và tách khỏi cấu trúc danh sách gốc tại thời điểm gọi. Nếu `Order` thay đổi danh sách sau đó, snapshot cũ không tự thay đổi. Cách này phù hợp khi hợp đồng yêu cầu người gọi nhận một ảnh chụp dữ liệu tại một thời điểm.
+`List.copyOf(lines)` creates an unmodifiable list detached from the original list structure at call time. If `Order` modifies its list afterward, the earlier snapshot does not change automatically. This suits contracts requiring callers to receive a point-in-time snapshot of data.
 
-Cả hai cách trên đều chỉ bảo vệ cấu trúc collection ở mức nông. Nếu phần tử bên trong vẫn mutable, người nhận có thể sửa phần tử đó. Ví dụ:
+Both approaches above only protect collection structure shallowly. If elements inside remain mutable, receivers can still modify those elements. For example:
 
 ```java
 List<MutableLine> snapshot = List.copyOf(lines);
-snapshot.get(0).setQuantity(0); // Vẫn sửa được phần tử nếu MutableLine có setter
+snapshot.get(0).setQuantity(0); // Still mutates the element if MutableLine has setters
 ```
 
-Để tránh rò rỉ sâu, hãy dùng phần tử bất biến hoặc ánh xạ sang DTO bất biến. Khi cần trả về một cấu trúc lồng nhau, phải xem xét cả collection bên ngoài lẫn các object con, map, list hoặc mảng nằm bên trong.
+To prevent deep leaks, use immutable elements or map to immutable DTOs. When returning nested structures, inspect both outer collections and inner child objects, maps, lists, or arrays.
 
-## Bất biến nông và bất biến sâu trong Java
+## Shallow immutability vs. deep immutability in Java
 
-`final` chỉ ngăn gán lại biến tham chiếu; nó không làm object được tham chiếu trở thành bất biến:
+`final` only prevents reassigning the reference variable; it does not make the referenced object immutable:
 
 ```java
 private final List<String> tags = new ArrayList<>();
 ```
 
-Biến `tags` không thể trỏ sang một danh sách khác, nhưng danh sách vẫn có thể nhận thêm hoặc xóa phần tử. Tương tự, `record` tự động tạo accessor nhưng không tự động sao chép hoặc làm bất biến các object mutable được truyền vào.
+The `tags` variable cannot point to another list, yet items can still be added to or removed from the list. Similarly, `record` automatically generates accessors, but does not automatically copy or make mutable objects passed into it immutable.
 
-Ví dụ record nhận một list nên tạo bản sao trong constructor:
+For example, a record accepting a list should create a copy in its constructor:
 
 ```java
 public record OrderSummary(UUID orderId, List<String> productNames) {
@@ -158,9 +158,9 @@ public record OrderSummary(UUID orderId, List<String> productNames) {
 }
 ```
 
-Sau khi tạo, bên gọi không thể sửa list nội bộ thông qua list ban đầu hoặc accessor. Ví dụ này an toàn vì `String` là bất biến. Nếu `productNames` chứa các object mutable, cần sao chép hoặc chuyển đổi từng phần tử nữa.
+Once created, callers cannot modify the internal list via the original list or the accessor. This example is safe because `String` is immutable. If `productNames` contained mutable objects, each element would also need to be copied or converted.
 
-Với mảng hoặc kiểu mutable như `Date`, cần sao chép cả lúc nhận vào lẫn lúc trả ra:
+For arrays or mutable types like `Date`, copy both on input and on output:
 
 ```java
 public final class DocumentPayload {
@@ -176,11 +176,11 @@ public final class DocumentPayload {
 }
 ```
 
-Nếu chỉ clone trong constructor mà trả thẳng mảng nội bộ ở accessor, người gọi vẫn có thể sửa nội dung sau khi lấy ra. Sao chép ở cả hai hướng mới bảo vệ được trạng thái. Với ngày giờ, nên ưu tiên các kiểu bất biến như `Instant`, `LocalDate` hoặc `OffsetDateTime` thay cho `Date` khi hợp đồng cho phép.
+If you only clone in the constructor and return the internal array directly from the accessor, callers can still mutate the contents after retrieving it. Copying in both directions protects the state. For dates and times, prefer immutable types like `Instant`, `LocalDate`, or `OffsetDateTime` instead of `Date` when the contract permits.
 
-## Thiết kế hợp đồng giữa các tầng bằng DTO và command
+## Designing interlayer contracts with DTOs and commands
 
-DTO giúp tầng giao tiếp nhận và trả dữ liệu theo hợp đồng rõ ràng mà không đưa entity nội bộ ra ngoài. Request mô tả dữ liệu người gọi được phép cung cấp; command mô tả yêu cầu mà tầng ứng dụng cần thực hiện; response hoặc read model chứa dữ liệu cần trình bày.
+DTOs allow communication layers to receive and return data under clear contracts without exposing internal entities. Requests describe data the caller is allowed to provide; commands describe requests the application layer must execute; responses or read models hold data to present.
 
 ```java
 public record AddOrderLineRequest(UUID productId, int quantity) {}
@@ -189,7 +189,7 @@ public record AddOrderLineCommand(UUID productId, int quantity) {
     public AddOrderLineCommand {
         Objects.requireNonNull(productId, "productId");
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải lớn hơn 0");
+            throw new IllegalArgumentException("quantity must be greater than 0");
         }
     }
 }
@@ -203,7 +203,7 @@ public record OrderResponse(UUID orderId, String status, List<OrderLineResponse>
 }
 ```
 
-Controller có thể ánh xạ request thành command và response từ kết quả truy vấn:
+The controller can map the request into a command and build the response from query results:
 
 ```java
 @PostMapping("/orders/{orderId}/lines")
@@ -219,17 +219,17 @@ ResponseEntity<Void> addLine(
 }
 ```
 
-Client gửi dữ liệu cần thiết để yêu cầu một hành động. Application service tải aggregate, gọi `order.addLine(...)` và lưu thay đổi. Client không gửi cả entity với mọi trường nội bộ rồi yêu cầu hệ thống ghi đè. Cách nhận một entity trực tiếp từ JSON có thể tạo ra lỗi mass assignment: người gọi tự gửi thêm các trường như `status`, `approvedBy` hoặc `creditLimit` mà họ không được quyền thay đổi.
+The client sends the necessary data to request an action. The application service loads the aggregate, calls `order.addLine(...)`, and persists the changes. The client does not send the entire entity with every internal field and ask the system to overwrite it. Accepting an entity directly from JSON can introduce mass assignment vulnerabilities: callers submit extra fields like `status`, `approvedBy`, or `creditLimit` that they are not authorized to change.
 
-Response cũng nên là một bản biểu diễn có chủ đích. Tránh trả trực tiếp entity JPA ra HTTP: serializer có thể làm lộ trường nội bộ, kích hoạt lazy loading hoặc tạo vòng tham chiếu. Việc ánh xạ sang DTO cho phép kiểm soát trường nào được công khai và kiểu dữ liệu nào thuộc hợp đồng API.
+Responses should also be deliberate representations. Avoid returning JPA entities directly over HTTP: serializers can expose internal fields, trigger lazy loading, or cause circular references. Mapping to DTOs lets you control which fields are exposed and which data types belong to the API contract.
 
-## Repository cũng cần kiểm soát tham chiếu
+## Repositories also need to control references
 
-Repository thường trả về aggregate hoặc đối tượng dữ liệu. Nếu repository trả một tham chiếu tới entity được quản lý bởi persistence context, bên gọi có thể sửa các trường và làm thay đổi dữ liệu sẽ được flush khi transaction kết thúc. Điều đó có thể hợp lệ nếu bên gọi đang thực hiện một ca sử dụng được phép thay đổi aggregate, nhưng sẽ nguy hiểm nếu tham chiếu được đưa tới thành phần chỉ có quyền đọc.
+Repositories typically return aggregates or data objects. If a repository returns a reference to an entity managed by the persistence context, the caller can mutate fields and cause data changes to be flushed when the transaction completes. That may be valid when the caller is executing a use case permitted to modify the aggregate, but it becomes dangerous if the reference is passed to a read-only component.
 
-Với luồng cập nhật, application service nên tải aggregate, gọi phương thức nghiệp vụ và để repository lưu trạng thái sau khi quy tắc được áp dụng. Với luồng chỉ đọc, có thể dùng projection hoặc read model chỉ chứa dữ liệu cần hiển thị. Một DTO chỉ đọc không nên giữ tham chiếu tới entity mutable bên trong.
+For update flows, the application service should load the aggregate, call business methods, and let the repository save state after rules are applied. For read-only flows, projections or read models containing only display data can be used. A read-only DTO should never hold references to internal mutable entities.
 
-Ví dụ ánh xạ một aggregate thành read model:
+Example mapping an aggregate to a read model:
 
 ```java
 public OrderResponse toResponse(Order order) {
@@ -249,22 +249,22 @@ public OrderResponse toResponse(Order order) {
 }
 ```
 
-`OrderResponse` chỉ chứa giá trị phục vụ giao diện. Việc sửa list mà caller ban đầu dùng để tạo response không làm thay đổi danh sách nội bộ vì constructor đã dùng `List.copyOf`. Các kiểu phần tử cũng là record chứa giá trị bất biến trong ví dụ.
+`OrderResponse` contains only presentation values. Modifying the list the caller originally used to create the response does not change the internal list because the constructor used `List.copyOf`. Element types are also records holding immutable values in this example.
 
-## Những lỗi thiết kế thường gặp
+## Common design mistakes
 
-| Cách làm | Rủi ro | Cách xử lý phù hợp |
+| Practice | Risk | Appropriate remedy |
 |---|---|---|
-| Getter trả trực tiếp `ArrayList` nội bộ | Bên gọi có thể thêm, xóa hoặc thay đổi cấu trúc dữ liệu | Trả snapshot hoặc view không thể sửa; ưu tiên phần tử bất biến |
-| Chỉ dùng `final` cho field collection | Tham chiếu cố định nhưng nội dung vẫn mutable | Kết hợp đóng gói, copy và API hành vi |
-| Cho record chứa list mutable mà không copy | Caller có thể sửa list sau khi tạo record | Copy trong compact constructor và xem xét phần tử lồng nhau |
-| Trả entity JPA trực tiếp qua API | Rò rỉ trường, lazy loading và cập nhật ngoài ý muốn | Ánh xạ sang response DTO hoặc projection |
-| Request chứa toàn bộ entity và setter công khai | Có thể cập nhật trường mà client không được phép sửa | Dùng command chỉ chứa các trường được phép thay đổi |
-| Dùng `Collections.unmodifiableList` nhưng tưởng đã có snapshot | View vẫn phản ánh thay đổi của danh sách gốc | Dùng `List.copyOf` khi cần snapshot |
+| Getter returns internal `ArrayList` directly | Callers can add, remove, or alter structure | Return a snapshot or unmodifiable view; prefer immutable elements |
+| Using only `final` on collection fields | Reference is fixed but contents remain mutable | Combine encapsulation, copying, and behavioral APIs |
+| Putting a mutable list inside a record without copying | Callers can mutate the list after creating the record | Copy in compact constructor and inspect nested elements |
+| Returning JPA entities directly via API | Field leaks, lazy loading, and unintended updates | Map to a response DTO or projection |
+| Request carries full entity with public setters | Clients can update fields they are not allowed to modify | Use commands containing only permitted mutable fields |
+| Using `Collections.unmodifiableList` assuming it is a snapshot | View still reflects changes to the underlying list | Use `List.copyOf` when a snapshot is required |
 
-## Kiểm thử việc không rò rỉ trạng thái
+## Testing against state leaks
 
-Các kiểm thử nên xác nhận caller không thể sửa trạng thái nội bộ qua hợp đồng đọc:
+Tests should verify that callers cannot mutate internal state through read contracts:
 
 ```java
 @Test
@@ -279,7 +279,7 @@ void returnedLinesCannotModifyOrderState() {
 }
 ```
 
-Với snapshot, cũng nên kiểm tra danh sách đã nhận không đổi khi aggregate tiếp tục thay đổi:
+For snapshots, also verify that a received list does not change as the aggregate continues mutating:
 
 ```java
 @Test
@@ -295,12 +295,12 @@ void returnedLinesAreSnapshot() {
 }
 ```
 
-Ngoài unit test cho domain object, cần kiểm tra hợp đồng request/response: trường nội bộ không được cập nhật qua request ngoài ý muốn, response không chứa entity hoặc collection mutable, và application service chỉ gọi phương thức thay đổi hợp lệ. Test tích hợp persistence có thể xác nhận trạng thái chỉ được lưu sau khi ca sử dụng hoàn tất đúng quy tắc.
+Beyond domain object unit tests, test request/response contracts: internal fields cannot be overwritten unexpectedly via requests, responses do not hold entities or mutable collections, and application services invoke only valid mutating methods. Persistence integration tests can confirm state is saved only after the use case completes in accordance with rules.
 
-## Chọn mức bảo vệ phù hợp
+## Choosing the right level of protection
 
-Đóng gói và sao chép giúp kiểm soát quyền thay đổi nhưng cũng có chi phí. Copy collection lớn nhiều lần có thể tốn bộ nhớ và CPU; tạo quá nhiều DTO trùng lặp làm tăng mã ánh xạ. Không cần sao chép mọi đối tượng một cách máy móc. Hãy xác định ranh giới nơi dữ liệu được chia sẻ, ai sở hữu trạng thái, và bên nhận cần snapshot hay chỉ cần quyền đọc.
+Encapsulation and copying help control mutability, but they come with costs. Copying large collections repeatedly consumes memory and CPU; creating too many duplicate DTOs increases mapping code. Do not copy every object mechanically. Identify boundaries where data is shared, who owns the state, and whether receivers need a snapshot or merely read access.
 
-Với dữ liệu nhỏ, `List.copyOf` hoặc record bất biến thường đơn giản và hiệu quả. Với dữ liệu lớn, có thể dùng projection, cursor hoặc API đọc chuyên biệt để tránh sao chép toàn bộ. Với aggregate cần thay đổi, giữ trạng thái mutable bên trong và cung cấp các hành vi có kiểm soát. Với hợp đồng giữa tầng hoặc qua mạng, ưu tiên command và DTO chứa giá trị rõ ràng, tránh đưa tham chiếu nội bộ ra ngoài.
+For small datasets, `List.copyOf` or immutable records are usually simple and efficient. For large datasets, projections, cursors, or dedicated read APIs can avoid copying everything. For aggregates that need to mutate, keep mutable state internal and expose controlled behavioral methods. For contracts across layers or over the network, favor commands and DTOs with clear values while avoiding leaking internal references outward.
 
-Trong kiến trúc phân tầng, kiểm soát khả năng thay đổi là một phần của thiết kế hợp đồng: tầng sở hữu dữ liệu bảo vệ các bất biến; tầng gọi chỉ nhận quyền đọc hoặc yêu cầu hành động qua API được công bố; repository và adapter chuyển dữ liệu qua ranh giới có chủ đích. Nhờ vậy, một thay đổi trạng thái không thể âm thầm xảy ra ở nơi không có trách nhiệm kiểm soát nó.
+In layered architecture, controlling mutability is part of contract design: the layer owning data protects invariants; calling layers receive read access or request actions via published APIs; repositories and adapters transfer data deliberately across boundaries. This ensures a state change cannot silently occur somewhere without responsibility for validating it.

@@ -1,100 +1,100 @@
-# Di chuyển việc lựa chọn triển khai tới điểm lắp ghép
+# Moving Implementation Selection to the Composition Root
 
-Trong một ứng dụng Java đã tồn tại, nhiều lớp nghiệp vụ không chỉ **sử dụng** dependency mà còn **tự quyết định sẽ dùng triển khai nào**. Một service có thể đọc biến môi trường, kiểm tra cờ chế độ, gọi `new JdbcRepository(...)` hoặc lấy `EmailSender` từ registry toàn cục. Khi muốn kiểm thử nghiệp vụ, thay database hay chuyển dịch vụ thông báo, ta phải sửa ngay trong lớp đang xử lý use case.
+In an existing Java application, many business classes do not merely **use** dependencies—they also **decide which implementation to use**. A service might read environment variables, check mode flags, call `new JdbcRepository(...)`, or fetch an `EmailSender` from a global registry. Whenever you want to unit-test business logic, swap databases, or change notification providers, you have to edit the very class executing the use case.
 
-Một bước refactor quan trọng để áp dụng **Dependency Injection (DI)** là **chuyển quyết định chọn implementation từ consumer về composition root (điểm lắp ghép)**. Consumer tuyên bố những khả năng nó cần qua constructor; nơi khởi động ứng dụng đọc cấu hình, chọn adapter, tạo object graph và cung cấp dependency phù hợp.
+A key refactoring step toward **Dependency Injection (DI)** is **moving implementation selection from the consumer to the composition root**. Consumers declare the capabilities they need through constructors; application startup reads configuration, picks adapters, builds the object graph, and supplies the right dependencies.
 
-Bài học thuộc chương **Refactor sang DI** của module **DEPENDENCY_INJECTION**. Trọng tâm không chỉ là “thêm interface và constructor”, mà là **chuyển quyền quyết định từng bước, bảo toàn hành vi nghiệp vụ, xác định điều kiện lựa chọn và kiểm thử wiring**. Ta thực hành bằng Java thuần, có xét scope, vòng đời và đường chuyển tiếp trước khi sử dụng DI container.
+This lesson belongs to the **Refactoring to DI** chapter of the **DEPENDENCY_INJECTION** module. The focus goes beyond "adding interfaces and constructors"—it is about **shifting selection authority incrementally, preserving business behavior, defining selection criteria, and testing wiring**. We practice in plain Java, examining scope, lifecycle, and transition paths before introducing a DI container.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện những vị trí một lớp đang tự chọn implementation: `new` adapter, `if` theo cấu hình, `System.getenv()`, factory toàn cục, service locator hoặc static singleton.
-- Phân biệt **lựa chọn triển khai** với **quyết định nghiệp vụ**; biết điều kiện nào nên rời khỏi service và điều kiện nào phải ở lại.
-- Refactor một ca sử dụng từ **tự tạo/tự chọn dependency** sang **constructor injection**, không thay đổi kết quả nghiệp vụ mong muốn.
-- Tạo composition root đọc cấu hình có kiểu, từ chối cấu hình không hợp lệ và lắp object graph theo lựa chọn rõ ràng.
-- Dùng characterization test, unit test với test double và wiring test để kiểm tra từng bước chuyển đổi.
-- Đánh giá tác động lên scope, quyền sở hữu tài nguyên, thời điểm kích hoạt side effect và khả năng triển khai dần trong codebase cũ.
+- Spot places where a class chooses implementations itself: adapter `new` calls, config-based `if` branches, `System.getenv()`, global factories, service locators, or static singletons.
+- Distinguish **implementation selection** from **business decisions**; know which conditions should leave the service and which must stay.
+- Refactor a use case from **self-creating/self-selecting dependencies** to **constructor injection** without altering intended business outcomes.
+- Build a composition root that reads typed configuration, rejects invalid settings, and wires the object graph from explicit choices.
+- Use characterization tests, unit tests with test doubles, and wiring tests to verify each migration step.
+- Evaluate impacts on scope, resource ownership, side-effect activation timing, and gradual rollout in legacy codebases.
 
-## 2. Hiểu chính xác điều gì đang được di chuyển
+## 2. Understanding exactly what is being moved
 
-Hãy phân biệt hai câu hỏi:
+Distinguish two questions:
 
-1. **Lớp nghiệp vụ cần làm gì?** Ví dụ lưu đơn hàng hợp lệ, yêu cầu gửi biên nhận và trả kết quả cho caller.
-2. **Ứng dụng sẽ dùng đối tượng cụ thể nào để làm việc đó?** Ví dụ repository JDBC hay in-memory; sender in console hay qua API bên ngoài; client nào được tạo, chia sẻ và đóng.
+1. **What must the business class do?** For instance, save a valid order, request a receipt, and return a result to the caller.
+2. **Which concrete objects will the application use to do it?** For instance, a JDBC vs. in-memory repository, console vs. external-API sender, and which client is created, shared, and closed.
 
-Câu thứ nhất thuộc **chính sách nghiệp vụ và luồng use case**. Câu thứ hai thường thuộc **cấu hình/lắp ghép**. DI hữu ích khi hai trách nhiệm này được phân định rõ.
+The first belongs to **business policy and use-case flow**. The second usually belongs to **configuration/wiring**. DI works best when those two responsibilities are clearly separated.
 
-| Loại quyết định | Ví dụ | Nơi thường phù hợp |
+| Decision type | Example | Usually appropriate place |
 | --- | --- | --- |
-| Kiểm tra đơn hàng có hợp lệ không | Số tiền không âm, mã đơn không rỗng | Domain/application service |
-| Khi nào lưu đơn và khi nào yêu cầu gửi biên nhận | Lưu trước, thông báo sau | Use case / application service |
-| Dùng `JdbcOrderStore` hay `InMemoryOrderStore` | Theo môi trường triển khai đã được xác thực | Composition root |
-| Dùng `ConsoleReceiptSender` hay adapter giao tiếp hệ thống ngoài | Theo cấu hình khởi động hợp lệ | Composition root |
-| Khách hàng có được hưởng ưu đãi theo từng đơn không | Theo dữ liệu và chính sách của đơn hàng | Chính sách nghiệp vụ/strategy selector |
-| Tạo một client cho toàn ứng dụng hay một session theo request | Theo hợp đồng lifetime và thread-safety | Root, request factory, lifecycle manager |
-| Retry khi dịch vụ bên ngoài thất bại | Theo hợp đồng adapter/use case và tính idempotent | Adapter/chính sách lỗi phù hợp, **không tự động** tại root |
+| Is the order valid? | Non-negative amount, non-blank order ID | Domain/application service |
+| When to save the order and when to request the receipt? | Save first, notify second | Use case / application service |
+| Use `JdbcOrderStore` or `InMemoryOrderStore`? | Based on validated deployment environment | Composition root |
+| Use `ConsoleReceiptSender` or external system adapter? | Based on valid startup configuration | Composition root |
+| Does the customer qualify for a per-order discount? | Based on order data and policy | Business policy/strategy selector |
+| One client per app or one session per request? | Based on lifetime contract and thread safety | Root, request factory, lifecycle manager |
+| Retry when an external service fails? | Based on adapter/use-case contract and idempotency | Appropriate adapter/error policy, **not automatically** at the root |
 
-**Đừng đưa mọi `if` sang composition root.** Nếu mỗi đơn hàng có luật chọn đơn vị vận chuyển hoặc mức thuế riêng, việc lựa chọn đó có thể là **quy tắc nghiệp vụ lúc chạy**. Root có thể tiêm một `ShippingPolicySelector`, nhưng không nên tự phân xử từng đơn hàng bằng dữ liệu request.
+**Do not move every `if` to the composition root.** If each order follows rules choosing a carrier or tax tier, that choice may be a **runtime business rule**. The root can inject a `ShippingPolicySelector`, rather than inspecting individual orders itself using request data.
 
-### 2.1. Hướng phụ thuộc trước và sau
+### 2.1. Dependency direction before and after
 
-Trước refactor, consumer tự chọn:
+Before refactoring, the consumer self-selects:
 
 ```mermaid
 flowchart TD
-    Old["OrderService (nghiệp vụ)"]
-    Env["System.getenv / cấu hình thô"]
+    Old["OrderService (business logic)"]
+    Env["System.getenv / raw config"]
     A["ConsoleReceiptSender"]
     B["RemoteReceiptSender"]
-    Old -->|"đọc"| Env
-    Old -->|"tự new, tùy điều kiện"| A
-    Old -->|"tự new, tùy điều kiện"| B
+    Old -->|"reads"| Env
+    Old -->|"new conditionally"| A
+    Old -->|"new conditionally"| B
 ```
 
-Sau refactor, selection ở root:
+After refactoring, selection lives at the root:
 
 ```mermaid
 flowchart TD
     Config["Typed Settings"]
     Root["Composition root"]
-    Sender["ReceiptSender (hợp đồng)"]
-    Consumer["OrderService (nghiệp vụ)"]
+    Sender["ReceiptSender (contract)"]
+    Consumer["OrderService (business logic)"]
     Console["ConsoleReceiptSender"]
     Capture["CollectingReceiptSender"]
     Config --> Root
-    Root -->|"chọn và tạo"| Console
-    Root -->|"chọn và tạo"| Capture
+    Root -->|"selects and creates"| Console
+    Root -->|"selects and creates"| Capture
     Console -.->|"implements"| Sender
     Capture -.->|"implements"| Sender
     Root -->|"constructor injection"| Consumer
-    Consumer -->|"chỉ phụ thuộc hợp đồng"| Sender
+    Consumer -->|"depends only on contract"| Sender
 ```
 
-Sơ đồ biểu diễn ý định thiết kế, không có nghĩa root phải tạo **đồng thời** cả hai sender. Trong mã ở mục 7, root chỉ tạo **một** implementation theo cấu hình.
+The diagram illustrates design intent; it does not mean the root must instantiate **both** senders at once. In the code in section 7, the root creates only **one** implementation based on configuration.
 
-## 3. Nhận diện điểm lựa chọn ẩn trong code cũ
+## 3. Identifying hidden selection points in legacy code
 
-Không phải mọi lời gọi `new` là mùi thiết kế. Một use case có thể hoàn toàn hợp lý khi tạo entity/value object. Điều cần kiểm tra là các câu lệnh quyết định **collaborator hạ tầng hoặc chính sách triển khai**.
+Not every `new` call is a design smell. A use case is completely justified in instantiating entities or value objects. What needs inspection are statements deciding **infrastructure collaborators or deployment policies**.
 
-| Dấu hiệu trong code | Câu hỏi cần đặt | Rủi ro thường gặp |
+| Code signal | Question to ask | Common risk |
 | --- | --- | --- |
-| `new JdbcOrderStore(url)` trong `OrderService` | Vì sao service cần biết JDBC và URL? | Coupling công nghệ, test phải chạy database |
-| `System.getenv("NOTIFY_MODE")` trong phương thức nghiệp vụ | Cấu hình có bị đọc lại mỗi lần gọi không? | Kết quả không dự đoán, khó kiểm thử |
-| `if ("remote".equals(mode)) new ApiSender(...)` | Điều kiện chọn là cấu hình startup hay rule theo request? | Trộn cấu hình với nghiệp vụ |
-| `GlobalContainer.get(ReceiptSender.class)` | Constructor có còn thể hiện đủ dependency không? | Service locator, dependency ẩn |
-| `SenderFactory.getDefault()` gọi từ consumer | Factory có thực sự được tiêm hay là registry toàn cục? | Chỉ đổi tên sự phụ thuộc, chưa đảo quyền lắp |
-| `static final Sender INSTANCE = ...` | Ai quyết định mode, scope và đóng resource? | Trạng thái toàn cục, test ảnh hưởng nhau |
-| `catch (...) { sender = new NoOpSender(); }` | Fallback này có được nghiệp vụ cho phép không? | Im lặng bỏ qua thông báo quan trọng |
+| `new JdbcOrderStore(url)` in `OrderService` | Why does the service know about JDBC and URLs? | Technology coupling; tests must run a database |
+| `System.getenv("NOTIFY_MODE")` inside a business method | Is configuration re-read on every call? | Unpredictable behavior, hard to test |
+| `if ("remote".equals(mode)) new ApiSender(...)` | Is the condition startup config or a per-request rule? | Mixes configuration with business logic |
+| `GlobalContainer.get(ReceiptSender.class)` | Does the constructor still show all dependencies? | Service locator, hidden dependencies |
+| `SenderFactory.getDefault()` called from consumer | Is the factory injected or a global registry? | Only renamed the dependency without inverting wiring |
+| `static final Sender INSTANCE = ...` | Who decides mode, scope, and resource closing? | Global state, tests interfere with one another |
+| `catch (...) { sender = new NoOpSender(); }` | Is this fallback permitted by the business? | Silently drops critical notifications |
 
-**Tiêu chí chính:** nếu thay một adapter bằng implementation khác **bắt buộc sửa lớp nghiệp vụ**, rất có thể việc lựa chọn đang nằm sai chỗ.
+**Primary criterion:** if swapping an adapter for another implementation **forces edits to the business class**, selection almost certainly sits in the wrong place.
 
-Tuy nhiên, cũng có trường hợp một service cố ý triển khai **chiến lược chọn theo dữ liệu nghiệp vụ**. Khi đó nó nên phụ thuộc một tập strategy/hợp đồng được inject, không trực tiếp tạo adapter và đọc biến môi trường.
+However, a service can intentionally implement **selection driven by business data**. In that case, it should depend on an injected set of strategies/contracts rather than instantiating adapters and reading environment variables directly.
 
-## 4. Phản ví dụ: lựa chọn và khởi tạo nằm trong use case
+## 4. Counterexample: selection and instantiation inside the use case
 
-Xét cách viết cũ sau đây. Đây là **mã phác họa để phân tích**, không phải file Java độc lập; `OrderStore`, `Order` và các lớp adapter là những API giả định:
+Consider the legacy style below. This is an **illustrative sketch for analysis**, not a standalone Java file; `OrderStore`, `Order`, and the adapter classes are hypothetical APIs:
 
 ```java
 final class LegacyOrderService {
@@ -119,65 +119,65 @@ final class LegacyOrderService {
 }
 ```
 
-Có **hai điểm lựa chọn** đang nằm trong service:
+There are **two selection points** sitting inside the service:
 
-- Chọn `JdbcOrderStore`, đọc URL và tạo repository khi tạo service.
-- Chọn sender theo biến môi trường, đọc endpoint và tạo sender **ở mỗi lần đặt đơn**.
+- Choosing `JdbcOrderStore`, reading the URL, and creating the repository when constructing the service.
+- Choosing the sender from an environment variable, reading the endpoint, and creating a sender **on every order placement**.
 
-Hệ quả:
+Consequences:
 
-1. **Không thể unit test logic đặt đơn một cách độc lập** mà không chạm cơ sở dữ liệu hoặc thay đổi môi trường.
-2. **Sai cấu hình bị che khuất:** `RECEIPT_MODE=remtoe` (gõ nhầm) bị xem như console; người vận hành tưởng dùng remote nhưng ứng dụng chạy cách khác.
-3. **Vòng đời không rõ:** `RemoteReceiptSender` có thể sở hữu HTTP client/thread nhưng được tạo mỗi request và không có ai đóng.
-4. **Một lần sửa lựa chọn triển khai lan vào nghiệp vụ:** thêm provider mới phải sửa `LegacyOrderService`, mặc dù quy tắc đặt đơn không đổi.
-5. **Mã có thể tạo tác dụng phụ quá sớm:** nếu constructor của `JdbcOrderStore` kết nối thật, việc tạo service đã mở resource trước khi toàn graph sẵn sàng.
+1. **Cannot unit-test order placement in isolation** without touching a database or altering environment variables.
+2. **Misconfigurations are masked:** `RECEIPT_MODE=remtoe` (a typo) falls back to console; operators think remote mode is active while the app behaves differently.
+3. **Unclear lifecycle:** `RemoteReceiptSender` may own an HTTP client/threads yet gets created on every request with nobody closing it.
+4. **Deployment changes leak into business code:** adding a new provider requires editing `LegacyOrderService`, even though order rules never changed.
+5. **Code can trigger side effects too early:** if `JdbcOrderStore`'s constructor opens a real connection, constructing the service allocates resources before the rest of the graph is ready.
 
-Lời giải **không phải** chỉ đặt `new RemoteReceiptSender(...)` vào một static helper rồi để service gọi helper ấy. Nếu consumer vẫn gọi cơ chế chọn toàn cục, nó vẫn biết **phải đi tìm hoặc tạo dependency** thay vì được cung cấp từ ngoài.
+The solution is **not** simply moving `new RemoteReceiptSender(...)` into a static helper that the service calls. If the consumer still invokes a global selection mechanism, it still knows **it must go find or create dependencies** instead of receiving them from outside.
 
-## 5. Mục tiêu của refactor: thay đổi cấu trúc, giữ hợp đồng hành vi
+## 5. Goal of refactoring: change structure, preserve behavioral contract
 
-Trước khi sửa, hãy mô tả **hành vi quan sát được**:
+Before editing, describe the **observable behavior**:
 
-- Đầu vào không hợp lệ phải bị từ chối theo quy tắc nào?
-- Khi hợp lệ, đơn được lưu **một lần** như thế nào?
-- Biên nhận được yêu cầu gửi vào thời điểm nào?
-- Nếu lưu thất bại, có được gửi biên nhận không?
-- Nếu gửi biên nhận thất bại sau khi lưu, kết quả và trạng thái là gì?
-- Các mode đang có hiện được chọn theo điều kiện nào, kể cả default không tường minh?
+- By what rules must invalid inputs be rejected?
+- When valid, how is an order saved **once**?
+- At what point is the receipt requested?
+- If saving fails, is a receipt requested?
+- If requesting the receipt fails after saving, what are the result and state?
+- Which conditions currently select each mode, including implicit defaults?
 
-Sau đó xác định **điều gì được phép đổi trong refactor**:
+Next, identify **what is allowed to change during refactoring**:
 
-| Phần | Mục tiêu khi refactor |
+| Aspect | Refactoring goal |
 | --- | --- |
-| Kết quả nghiệp vụ | Giữ nguyên theo hợp đồng đã được xác nhận |
-| Trình tự hiệu ứng phụ có ý nghĩa | Giữ nguyên hoặc thay đổi có chủ đích và được kiểm thử |
-| Cơ chế lựa chọn triển khai | Chuyển sang root/configuration |
-| Chỗ đọc cấu hình | Tập trung ở bootstrap, parse/validate trước khi tạo graph |
-| Chữ ký constructor của consumer | Bộc lộ dependency bắt buộc |
-| Điểm tạo/đóng client, repository, sender | Thu về nơi sở hữu lifecycle rõ |
-| Cách chạy unit test | Có thể tạo service bằng fake/spy mà không mở hạ tầng thật |
+| Business outcomes | Preserved per the confirmed contract |
+| Meaningful side-effect order | Preserved or changed intentionally with tests |
+| Implementation selection mechanism | Moved to root/configuration |
+| Where configuration is read | Centralized at bootstrap, parsed/validated before building graph |
+| Consumer constructor signature | Exposes required dependencies |
+| Where clients, repositories, senders are created/closed | Consolidated under clear lifecycle ownership |
+| How unit tests run | Can instantiate the service with fakes/spies without booting real infrastructure |
 
-**Characterization test** là những bài test mô tả hành vi hệ thống cũ **thực sự đang có**. Chúng đặc biệt hữu ích khi code legacy thiếu tài liệu. Nhưng cần phân biệt **hành vi đang có** với **hành vi cần giữ**: một fallback sai, lỗ hổng bảo mật hay lỗi dùng chung dữ liệu request không phải điều cần bảo tồn vĩnh viễn. Nếu refactor đồng thời sửa lỗi, hãy tách rõ thay đổi hành vi để review và rollback được.
+**Characterization tests** describe the behavior the legacy system **actually exhibits**. They are especially valuable when legacy code lacks documentation. Yet distinguish **current behavior** from **behavior worth keeping**: a buggy fallback, security flaw, or cross-request data leak is not something to preserve forever. If refactoring also fixes a bug, separate the behavioral change clearly for review and rollback.
 
-### 5.1. Khi legacy không có test và không dễ khởi động
+### 5.1. When legacy code lacks tests and is hard to boot
 
-Có thể bắt đầu từ những ca hẹp, không gây side effect thật:
+Start with narrow cases that trigger no real side effects:
 
-1. Ghi lại input/output của một đường xử lý tiêu biểu.
-2. Thêm một seam (điểm có thể thay thế dependency) bằng constructor hoặc factory **được truyền từ ngoài**, trong phạm vi nhỏ.
-3. Đưa fake repository và recording sender vào unit test.
-4. Xác minh đường thành công và các đường lỗi quan trọng.
-5. Sau khi có “lưới an toàn”, chuyển selection ra root.
+1. Record inputs/outputs of a representative execution path.
+2. Add a seam (a point where a dependency can be swapped) via an **externally passed** constructor or factory in a small scope.
+3. Pass a fake repository and recording sender in unit tests.
+4. Verify the happy path and key failure paths.
+5. Once the "safety net" is in place, move selection to the root.
 
-Đừng đợi đến khi có thể kiểm thử cả hệ thống mới refactor một ca sử dụng. Nhưng nếu thao tác có tiền, dữ liệu cá nhân hoặc side effect lớn, cần ưu tiên phạm vi an toàn, dữ liệu thử và review kỹ điều kiện lỗi.
+Do not wait until the entire system is testable before refactoring a single use case. Still, if an operation handles money, personal data, or major side effects, prioritize safe scope, test fixtures, and careful review of failure conditions.
 
-## 6. Refactor theo từng thay đổi nhỏ
+## 6. Refactoring in small changes
 
-Giả sử cần rút lựa chọn sender ra khỏi `LegacyOrderService`. Một lộ trình ít rủi ro:
+Suppose we need to extract sender selection from `LegacyOrderService`. A low-risk path:
 
-### Bước 1 — Xác định hợp đồng mà service thực sự cần
+### Step 1 — Define the contract the service actually needs
 
-Thay vì để service biết API của HTTP client hay SMTP, định nghĩa một cổng đơn giản:
+Instead of letting the service know HTTP client or SMTP APIs, define a simple port:
 
 ```java
 interface ReceiptSender {
@@ -185,23 +185,23 @@ interface ReceiptSender {
 }
 ```
 
-Điều này thể hiện đúng nhu cầu: **yêu cầu gửi biên nhận cho đơn đã được tạo**. Không buộc service biết kết nối TCP, endpoint, header hay nội dung cấu hình.
+This captures the exact need: **requesting a receipt for a created order**. It does not force the service to know TCP connections, endpoints, headers, or configuration fields.
 
-**Không nên sao chép nguyên API của adapter vào interface**. Nếu `ReceiptSender` trả về kiểu riêng của một SDK, service vẫn bị phụ thuộc hạ tầng dù đã có interface.
+**Do not copy the adapter's full API into the interface**. If `ReceiptSender` returns an SDK-specific type, the service remains coupled to infrastructure despite having an interface.
 
-### Bước 2 — Di chuyển việc tạo implementation ra khỏi consumer
+### Step 2 — Move implementation creation out of the consumer
 
-Thay vì:
+Instead of:
 
 ```java
-// Cách cũ: chọn từ config ngay bên trong phương thức nghiệp vụ.
+// Old way: selecting from config inside the business method.
 ReceiptSender sender = "remote".equals(System.getenv("RECEIPT_MODE"))
         ? new RemoteReceiptSender(endpoint)
         : new ConsoleReceiptSender();
 sender.request(order);
 ```
 
-Đưa sender vào constructor:
+Pass the sender through the constructor:
 
 ```java
 final class OrderService {
@@ -222,14 +222,14 @@ final class OrderService {
 }
 ```
 
-Đây là **phác họa phần service**, chưa có đủ khai báo để chạy riêng. Điểm mấu chốt: `OrderService` **không còn biết** `RECEIPT_MODE`, `RemoteReceiptSender` hay `ConsoleReceiptSender`. Nó chỉ biết hợp đồng.
+This is a **service-only sketch**, lacking full declarations to run standalone. The crux: `OrderService` **no longer knows** `RECEIPT_MODE`, `RemoteReceiptSender`, or `ConsoleReceiptSender`. It knows only the contract.
 
-### Bước 3 — Chuyển cấu hình và điều kiện sang root
+### Step 3 — Move configuration and branching to the root
 
-Ở nơi khởi động ứng dụng:
+At application startup:
 
 ```java
-// Phác họa wiring: Settings đã được parse/validate trước đó.
+// Wiring sketch: Settings were already parsed/validated earlier.
 ReceiptSender receipts;
 switch (settings.receiptMode()) {
     case CONSOLE:
@@ -244,37 +244,37 @@ switch (settings.receiptMode()) {
 OrderService orders = new OrderService(store, receipts);
 ```
 
-**Composition root được phép biết các lớp cụ thể và dùng `new`.** Nó là nơi ứng dụng chủ động chọn phương án chạy. Trong mục 7 sẽ có một chương trình đầy đủ không cần các lớp giả định ở trên.
+**The composition root is allowed to know concrete classes and call `new`.** It is where the application deliberately picks runtime implementations. Section 7 provides a complete program without the hypothetical classes above.
 
-### Bước 4 — Đưa cả dependency còn lại vào ranh giới lắp ghép
+### Step 4 — Bring remaining dependencies to the wiring boundary
 
-Nếu service vẫn tự tạo `JdbcOrderStore`, refactor mới hoàn thành **một phần**. Hãy tiếp tục chuyển repository sang constructor và để root hoặc factory thích hợp tạo repository.
+If the service still instantiates `JdbcOrderStore` itself, the refactoring is only **partially** complete. Continue moving the repository to the constructor and let the root or an appropriate factory create it.
 
-Không nhất thiết chuyển **mọi** đối tượng được tạo bằng `new` ra root. Entity và value object nghiệp vụ vẫn có thể tạo bên trong use case; những resource có lifetime theo request có thể được tạo **đúng lúc** bởi factory được tiêm.
+You do not have to move **every** object created with `new` to the root. Business entities and value objects can still be instantiated inside use cases; per-request resources can be created **on demand** by an injected factory.
 
-### Bước 5 — Bảo vệ việc lựa chọn bằng config có kiểu và test
+### Step 5 — Guard selection with typed config and tests
 
-Root chỉ nên nhận một cấu hình đã được hiểu và kiểm tra, chẳng hạn `ReceiptMode.CONSOLE` hoặc `ReceiptMode.COLLECT`, thay vì chuỗi thô không xác định. **Không có mode mặc định an toàn** thì phải bắt buộc cấu hình; nếu có default, chỉ dùng khi không chỉ định và default được phép.
+The root should only accept understood and validated configuration, such as `ReceiptMode.CONSOLE` or `ReceiptMode.COLLECT`, rather than raw unvalidated strings. **When no safe default mode exists**, configuration must be required; if a default exists, apply it only when omitted and permitted.
 
-Tiếp đó tách bài test thành hai phần:
+Then split tests into two parts:
 
-- **Unit test consumer:** truyền fake/store và spy/sender để kiểm tra quy tắc.
-- **Wiring test root:** từng cấu hình hợp lệ chọn đúng implementation; giá trị sai bị từ chối trước khi sử dụng service.
+- **Consumer unit tests:** pass fake stores and spy senders to verify rules.
+- **Root wiring tests:** each valid configuration selects the right implementation; invalid values are rejected before using the service.
 
-### Bước 6 — Xác nhận ownership và bỏ cơ chế cũ
+### Step 6 — Confirm ownership and remove legacy mechanisms
 
-Sau khi tất cả caller dùng một root/factory được xác định, loại bỏ các đường gọi `System.getenv()`, default constructor hoặc service locator còn sót **bên trong nghiệp vụ**. Nếu cần giữ API tương thích trong giai đoạn chuyển đổi, đặt adapter chuyển tiếp ở **bootstrap boundary**; tránh giữ hai nguồn quyết định cùng tồn tại lâu dài.
+Once all callers go through an identified root/factory, delete leftover `System.getenv()`, default constructors, or service locators **inside business logic**. If API compatibility must be preserved during transition, place a forwarding adapter at the **bootstrap boundary**; avoid keeping two competing selection sources alive long-term.
 
-## 7. Ví dụ Java thuần hoàn chỉnh
+## 7. Complete plain Java example
 
-Để tập trung đúng vào **di chuyển nơi lựa chọn**, ví dụ dùng hai sender thay thế:
+To focus squarely on **moving selection**, the example uses two alternative senders:
 
-- `ConsoleReceiptSender`: in yêu cầu biên nhận ra console.
-- `CollectingReceiptSender`: lưu yêu cầu biên nhận vào danh sách trong bộ nhớ để quan sát.
+- `ConsoleReceiptSender`: prints the receipt request to the console.
+- `CollectingReceiptSender`: records receipt requests into an in-memory list for inspection.
 
-Cả hai đều là **adapter minh họa**, không gửi email hoặc thanh toán thật. Chương trình tạo một `InMemoryOrderStore` dùng chung trong mỗi graph, xác thực cấu hình một lần rồi tiêm dependency qua constructor.
+Both are **illustrative adapters**, neither sending real emails nor charging payments. The program creates one shared `InMemoryOrderStore` per graph, validates configuration once, and injects dependencies via constructors.
 
-Lưu toàn bộ mã vào **`Main.java`** và sử dụng **JDK 11 trở lên**.
+Save the complete code in **`Main.java`** and use **JDK 11 or later**.
 
 ```java
 import java.util.ArrayList;
@@ -289,7 +289,7 @@ public class Main {
         CONSOLE, COLLECT
     }
 
-    // Cấu hình đã kiểm tra: chỉ có hai mode hợp lệ.
+    // Validated configuration: only two legal modes exist.
     static final class Settings {
         final ReceiptMode receiptMode;
 
@@ -301,7 +301,7 @@ public class Main {
         static Settings parse(String[] args) {
             Objects.requireNonNull(args, "args");
             if (args.length == 0) {
-                // Default chỉ phục vụ bài tập console.
+                // Default serves this console exercise only.
                 return new Settings(ReceiptMode.CONSOLE);
             }
             if (args.length != 1 || args[0] == null
@@ -317,14 +317,14 @@ public class Main {
                 case "collect":
                     return new Settings(ReceiptMode.COLLECT);
                 default:
-                    // Có tham số nhưng sai: KHÔNG tự quay về default.
+                    // Argument supplied but invalid: DO NOT fall back to default.
                     throw new IllegalArgumentException(
                             "Unknown receipt mode: " + value);
             }
         }
     }
 
-    // Value object của nghiệp vụ.
+    // Business value object.
     static final class Order {
         final String id;
         final long amountCents;
@@ -340,7 +340,7 @@ public class Main {
         }
     }
 
-    // Các hợp đồng mà service cần.
+    // Contracts required by the service.
     interface OrderStore {
         void saveNew(Order order);
     }
@@ -349,7 +349,7 @@ public class Main {
         void request(Order order);
     }
 
-    // Consumer: KHÔNG có lựa chọn implementation hoặc đọc môi trường.
+    // Consumer: NO implementation selection or environment reads.
     static final class OrderService {
         private final OrderStore store;
         private final ReceiptSender receipts;
@@ -367,7 +367,7 @@ public class Main {
         }
     }
 
-    // Adapter lưu trong bộ nhớ: không mô phỏng database thật.
+    // In-memory store adapter: does not simulate a real database.
     static final class InMemoryOrderStore implements OrderStore {
         private final Map<String, Order> orders = new LinkedHashMap<>();
 
@@ -395,7 +395,7 @@ public class Main {
         }
     }
 
-    // Adapter thay thế có chủ đích cho demo.
+    // Deliberate alternative adapter for the demo.
     static final class CollectingReceiptSender implements ReceiptSender {
         final List<String> requestedIds = new ArrayList<>();
 
@@ -406,7 +406,7 @@ public class Main {
         }
     }
 
-    // Test double ghi nhận mà không in console.
+    // Test double that records without printing to console.
     static final class RecordingReceiptSender implements ReceiptSender {
         final List<String> requestedIds = new ArrayList<>();
 
@@ -416,7 +416,7 @@ public class Main {
         }
     }
 
-    // Các điểm vào và handle root cần khi chạy.
+    // Entry points and handles the root needs at runtime.
     static final class Application {
         final OrderService orders;
         final InMemoryOrderStore store;
@@ -432,7 +432,7 @@ public class Main {
         }
     }
 
-    // COMPOSITION ROOT: nơi DUY NHẤT chọn sender cụ thể.
+    // COMPOSITION ROOT: the ONLY place selecting the concrete sender.
     static Application compose(Settings settings) {
         Objects.requireNonNull(settings, "settings");
         InMemoryOrderStore store = new InMemoryOrderStore();
@@ -467,7 +467,7 @@ public class Main {
     }
 
     static void verifyServiceWithoutBootstrap() {
-        // Unit test: SUT không cần Settings hay compose().
+        // Unit test: SUT does not need Settings or compose().
         InMemoryOrderStore fake = new InMemoryOrderStore();
         RecordingReceiptSender spy = new RecordingReceiptSender();
         OrderService sut = new OrderService(fake, spy);
@@ -479,7 +479,7 @@ public class Main {
             throw new AssertionError("business behavior changed");
         }
 
-        // Lỗi validation: không tạo hiệu ứng phụ mới.
+        // Validation error: must not trigger new side effects.
         boolean invalidRejected = false;
         try {
             sut.place("TEST-BAD", -1, "test@example.test");
@@ -491,7 +491,7 @@ public class Main {
             throw new AssertionError("invalid order reached adapters");
         }
 
-        // Lỗi lưu: không gửi biên nhận.
+        // Storage error: do not request receipt.
         OrderStore failingStore = order -> {
             throw new IllegalStateException("storage unavailable");
         };
@@ -511,7 +511,7 @@ public class Main {
     }
 
     static void verifySelection() {
-        // Wiring test: đúng implementation cho từng mode.
+        // Wiring test: right implementation per mode.
         Application standard =
                 compose(Settings.parse(new String[] {"--receipt=console"}));
         Application collected =
@@ -548,107 +548,107 @@ public class Main {
 }
 ```
 
-### 7.1. Chạy chương trình
+### 7.1. Running the program
 
-Biên dịch và chạy với mặc định đã công bố:
+Compile and run with the documented default:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Receipt requested for ORD-1
 Plain Java verification: PASS
 ```
 
-Thay implementation từ dòng lệnh, **không sửa `OrderService`**:
+Switch implementations from the command line, **without editing `OrderService`**:
 
 ```bash
 java Main --receipt=collect
 ```
 
-Kết quả:
+Output:
 
 ```text
 Receipt collected for ORD-1
 Plain Java verification: PASS
 ```
 
-Với cấu hình không được hỗ trợ:
+With an unsupported configuration:
 
 ```bash
 java Main --receipt=unknown
 ```
 
-`Settings.parse(...)` ném `IllegalArgumentException` cùng thông báo `Unknown receipt mode: unknown`. Ứng dụng **không âm thầm chọn console** khi người dùng đã cố ý yêu cầu một mode khác nhưng gõ sai.
+`Settings.parse(...)` throws `IllegalArgumentException` with `Unknown receipt mode: unknown`. The application **does not silently pick console** when the user explicitly requested a different mode with a typo.
 
-### 7.2. Điều gì đã thay đổi so với mã cũ?
+### 7.2. What changed compared to the legacy code?
 
-| Khía cạnh | Trước refactor | Sau refactor |
+| Aspect | Before refactoring | After refactoring |
 | --- | --- | --- |
-| Nơi đọc chế độ | Trong use case | `Settings.parse(...)` ở bootstrap |
-| Nơi biết class cụ thể | `LegacyOrderService` | `compose(Settings)` |
-| Cách cung cấp sender | `new` từ trong service | Constructor injection qua `ReceiptSender` |
-| Cách cung cấp store | Service tự tạo JDBC adapter | Root tạo `OrderStore` và tiêm |
-| Kiểm tra config sai | Có thể bị coi là default | Fail fast ở bước parse |
-| Cách unit test nghiệp vụ | Phải điều khiển hạ tầng/cấu hình | Tạo `OrderService(fake, spy)` trực tiếp |
-| Cách test lựa chọn | Dễ bị trộn với test use case | `verifySelection()` độc lập |
-| Nơi quyết định scope | Ngầm ở các lời gọi `new` | Root hoặc factory có chủ đích |
+| Where mode is read | Inside the use case | `Settings.parse(...)` at bootstrap |
+| Where concrete classes are known | `LegacyOrderService` | `compose(Settings)` |
+| How sender is supplied | `new` inside the service | Constructor injection via `ReceiptSender` |
+| How store is supplied | Service creates JDBC adapter | Root creates `OrderStore` and injects it |
+| Bad config handling | Could silently fall back to default | Fails fast during parsing |
+| How business unit tests run | Must control infrastructure/config | Instantiate `OrderService(fake, spy)` directly |
+| How selection is tested | Easily tangled with use-case tests | Independent `verifySelection()` |
+| Where scope is decided | Implicitly at `new` call sites | Intentionally at root or factory |
 
-Trong ví dụ, store và sender được tạo **một lần cho mỗi Application graph**. Điều này **không đồng nghĩa** mọi repository hay sender đều phải singleton trong production. Nếu implementation thật có trạng thái request hoặc không thread-safe, phải tổ chức lifetime khác hoặc dùng factory phù hợp.
+In the example, the store and sender are created **once per Application graph**. That **does not mean** every repository or sender should be a singleton in production. If a real implementation holds request state or is not thread-safe, organize lifetimes differently or use an appropriate factory.
 
-### 7.3. Câu hỏi khó: cả hai adapter có thực sự tương đương?
+### 7.3. Hard question: are the two adapters truly equivalent?
 
-`ConsoleReceiptSender` in ra console và `CollectingReceiptSender` lưu ID trong bộ nhớ. Cả hai đều chỉ **nhận yêu cầu biên nhận** theo hợp đồng đơn giản của bài tập; chúng **không phải** hai hệ thống gửi email production tương đương về độ tin cậy.
+`ConsoleReceiptSender` prints to the console and `CollectingReceiptSender` stores IDs in memory. Both merely **accept receipt requests** under the exercise's simple contract; they are **not** two production email systems with equivalent reliability guarantees.
 
-Với hệ thống thật, hợp đồng phải làm rõ sender có bảo đảm gì: đã gửi email, đã nhận yêu cầu, đã ghi vào queue bền vững hay chỉ ghi log? Không thể chọn một adapter giả lập làm fallback cho adapter bắt buộc mà vẫn tuyên bố “biên nhận đã được gửi”. Root cần bảo đảm **chọn implementation được phép trong từng môi trường**.
+In real systems, the contract must specify what the sender guarantees: sent an email, accepted a request, persisted to a durable queue, or merely logged? You cannot pick a dummy adapter as a fallback for a required adapter and still claim "the receipt was sent." The root must ensure **only permitted implementations are selected per environment**.
 
-## 8. Kiểm thử theo lớp để bảo vệ refactor
+## 8. Layered testing to protect the refactoring
 
-Để chuyển trách nhiệm mà không bỏ sót hành vi, tách ít nhất ba loại kiểm thử:
+To shift responsibility without dropping behaviors, separate at least three kinds of tests:
 
-| Loại kiểm thử | Trả lời câu hỏi gì? | Ví dụ |
+| Test type | What question does it answer? | Example |
 | --- | --- | --- |
-| **Characterization / regression** | Hệ thống trước khi sửa đã có hành vi quan sát được nào cần giữ? | Đầu vào hợp lệ lưu đơn trước khi yêu cầu gửi biên nhận |
-| **Unit test consumer** | Khi được cấp collaborator, service giữ đúng quy tắc nghiệp vụ chứ? | `OrderService(fakeStore, recordingSender)` |
-| **Composition / wiring test** | Root có cung cấp đúng implementation với từng config hợp lệ không? | `console → ConsoleReceiptSender`; `collect → CollectingReceiptSender` |
-| **Contract test adapter** | Những implementation có giữ cùng hợp đồng hành vi không? | Lưu ID trùng phải xử lý như đã quy định |
-| **Integration test** | Adapter và cấu hình thật có hoạt động không? | JDBC schema, SMTP/API authentication, timeout |
-| **Lifecycle test** | Resource có được start, dùng và close đúng thời điểm không? | Không leak connection khi lắp ghép hoặc startup lỗi |
+| **Characterization / regression** | Which observable legacy behaviors must be preserved? | Valid input saves the order before requesting receipt |
+| **Consumer unit tests** | Given collaborators, does the service uphold business rules? | `OrderService(fakeStore, recordingSender)` |
+| **Composition / wiring tests** | Does the root supply the right implementation for each valid config? | `console → ConsoleReceiptSender`; `collect → CollectingReceiptSender` |
+| **Adapter contract tests** | Do implementations uphold the same behavioral contract? | Duplicate ID saves behave as specified |
+| **Integration tests** | Do real adapters and real configuration work? | JDBC schema, SMTP/API auth, timeouts |
+| **Lifecycle tests** | Are resources started, used, and closed at the right times? | No leaked connections during wiring or startup failure |
 
-**Unit test không thay wiring test.** Nếu tất cả unit test tạo `OrderService(fake, spy)` đều xanh nhưng root dùng sai adapter cho production, hệ thống vẫn lỗi. Ngược lại, root chọn đúng adapter cũng không chứng minh quy tắc đặt đơn và xử lý lỗi đã đúng.
+**Unit tests do not replace wiring tests.** If all unit tests constructing `OrderService(fake, spy)` pass yet the root picks the wrong adapter for production, the system still fails. Conversely, the root picking the right adapter does not prove order rules and error handling are right.
 
-### 8.1. Ma trận test tối thiểu cho ví dụ
+### 8.1. Minimal test matrix for the example
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Không có option | `CONSOLE`, root tạo `ConsoleReceiptSender` |
-| `--receipt=console` | Chọn console rõ ràng |
-| `--receipt=collect` | Chọn adapter collecting |
-| `--receipt=unknown` | Báo lỗi cấu hình, không fallback |
-| Hai option cùng lúc | Báo lỗi cú pháp, không chọn ngẫu nhiên |
-| Đơn hợp lệ | Fake store có dữ liệu, sender được gọi đúng đơn |
-| Giá trị âm | Không lưu, không yêu cầu biên nhận |
-| Store ném lỗi | Không gửi biên nhận |
-| Sender ném lỗi sau khi lưu | Xem chính sách lỗi/trạng thái; không giả định rollback |
-| Adapter mới thay adapter cũ | Giữ hợp đồng về dữ liệu, lỗi và side effect |
+| No option | `CONSOLE`, root creates `ConsoleReceiptSender` |
+| `--receipt=console` | Selects console explicitly |
+| `--receipt=collect` | Selects collecting adapter |
+| `--receipt=unknown` | Reports config error, no fallback |
+| Two options at once | Reports syntax error, no arbitrary choice |
+| Valid order | Fake store holds record, sender called with exact order |
+| Negative amount | Not saved, no receipt requested |
+| Store throws error | No receipt requested |
+| Sender throws after save | Follow error/state policy; do not assume rollback |
+| New adapter replaces old adapter | Preserves data, error, and side-effect contracts |
 
-Trong `Main.java`, `verifyServiceWithoutBootstrap()` kiểm tra ba tình huống quan trọng đầu ra nghiệp vụ, input sai và lỗi lưu. `verifySelection()` kiểm tra điều kiện lựa chọn. Một dự án thật nên bổ sung các trường hợp còn thiếu và kiểm thử adapter thật theo mức rủi ro.
+In `Main.java`, `verifyServiceWithoutBootstrap()` checks the three key scenarios: business output, invalid input, and storage errors. `verifySelection()` checks selection conditions. A real project should add the missing cases and test real adapters proportionally to risk.
 
-### 8.2. Đừng làm test giòn vì kiểm tra chi tiết triển khai
+### 8.2. Avoid brittle tests coupled to implementation details
 
-Unit test cần tập trung vào **hành vi có ý nghĩa**: đơn được lưu, biên nhận được yêu cầu, đầu vào không hợp lệ không có side effect. Không cần assert mỗi helper nội bộ được gọi bao nhiêu lần hoặc cấu trúc `switch` ở root ra sao.
+Unit tests should focus on **meaningful behavior**: order saved, receipt requested, invalid input triggers no side effects. Do not assert how many times every internal helper ran or the exact `switch` structure at the root.
 
-Wiring test có thể kiểm tra **kiểu instance cụ thể** vì đối tượng kiểm thử chính là **quy tắc chọn implementation**. Điều đó khác với unit test của business service, nơi việc chỉ biết hợp đồng là ưu điểm.
+Wiring tests may check **concrete instance types** because the subject under test is **the implementation selection rule**. That differs from business service unit tests, where knowing only the contract is an advantage.
 
-## 9. Phân biệt lựa chọn lúc khởi động và lựa chọn cho từng request
+## 9. Distinguishing startup selection from per-request selection
 
-Một lỗi refactor khác là mang mọi nhánh lựa chọn ra composition root, kể cả những nhánh chỉ có ý nghĩa khi có dữ liệu request.
+Another refactoring mistake is moving every selection branch to the composition root, including branches meaningful only when request data arrives.
 
-**Ví dụ lựa chọn lúc khởi động:**
+**Startup selection example:**
 
 ```text
 if deployment_mode == "production":
@@ -659,12 +659,12 @@ else:
     fail startup
 ```
 
-Ở đây nguồn quyết định là **cấu hình của bản chạy ứng dụng**. Root là nơi phù hợp.
+Here the decision source is **the deployment configuration of the running instance**. The root is the right place.
 
-**Ví dụ lựa chọn theo nghiệp vụ của từng đơn:**
+**Per-order business selection example:**
 
 ```java
-// Phác họa mô hình, không phải chương trình độc lập.
+// Model sketch, not a standalone program.
 final class ReceiptRoutingPolicy {
     private final ReceiptSender regular;
     private final ReceiptSender premium;
@@ -683,99 +683,99 @@ final class ReceiptRoutingPolicy {
 }
 ```
 
-Ở đây root tạo và tiêm **cả hai collaborator**, còn việc chọn theo trạng thái `isPremium()` là một **chính sách nghiệp vụ**. Mục đích refactor là chuyển **chi tiết tạo/lắp ghép** ra root, không chuyển toàn bộ chính sách quyết định từ domain ra bootstrap.
+Here the root creates and injects **both collaborators**, while choosing based on `isPremium()` is a **business policy**. The refactoring goal is moving **creation/wiring details** to the root, not moving every domain policy out to bootstrap.
 
-Nếu một feature flag được thay đổi **động**, một lựa chọn cố định trong root lúc startup có thể không đáp ứng yêu cầu. Cần xác định liệu flag quyết định lúc khởi động, được đọc theo từng request hay phải chuyển object graph lúc chạy. Không nên để business service tự gọi service locator để “cập nhật dependency” cho tiện.
+If a feature flag changes **dynamically**, a fixed startup choice at the root may not suffice. Determine whether the flag is decided at startup, read per request, or requires switching object graphs at runtime. Do not let business services call a service locator to "refresh dependencies" for convenience.
 
-## 10. Di chuyển dần trong codebase lớn
+## 10. Gradual migration in a large codebase
 
-Không cần thay toàn bộ ứng dụng bằng một pull request. Một chiến lược thực tế là refactor **từng ca sử dụng và từng dependency**:
+You do not need to rewrite the whole application in one pull request. A practical strategy is refactoring **one use case and one dependency at a time**:
 
-1. **Vẽ một object graph tối thiểu** của luồng đang sửa. Xác định service nào tạo adapter nào, đọc cấu hình ở đâu.
-2. **Giữ nguyên entry point hiện tại** (HTTP route, CLI, job) để hạn chế thay đổi giao diện bên ngoài.
-3. **Tạo abstraction tại consumer** cho dependency cần tách. Chỉ đưa vào contract những hành vi use case thực sự cần.
-4. **Cho constructor nhận collaborator**, rồi chuyển logic tạo adapter sang bootstrap hiện có.
-5. **Thêm test seam** để có thể tiêm fake/spy trực tiếp vào service, kiểm tra kết quả.
-6. **Chuyển những caller còn lại** sang một điểm lắp ghép chung hoặc các root tương ứng entry point.
-7. **Xóa đường lựa chọn cũ** trong nghiệp vụ sau khi được bảo vệ bằng kiểm thử và cấu hình chạy thật.
-8. **Tiếp tục với dependency kế tiếp**, đồng thời theo dõi scope và resource ownership.
+1. **Sketch a minimal object graph** of the target flow. Identify which services instantiate which adapters and where config is read.
+2. **Keep existing entry points** (HTTP routes, CLI, jobs) intact to limit external interface churn.
+3. **Create consumer-side abstractions** for the dependency being extracted. Put only what the use case truly needs into the contract.
+4. **Accept collaborators via constructor**, then move adapter instantiation to existing bootstrap code.
+5. **Add test seams** so fakes/spies can be injected directly into the service to verify outcomes.
+6. **Migrate remaining callers** to a shared wiring point or entry-point-specific roots.
+7. **Remove old selection paths** inside business logic once protected by tests and real configuration.
+8. **Continue to the next dependency**, monitoring scope and resource ownership along the way.
 
-Trong giai đoạn chuyển tiếp, có thể tồn tại hai cách khởi tạo. Nhưng cần tránh để **hai nơi cùng quyết định implementation** dựa vào hai nguồn cấu hình khác nhau. Có thể đặt một lớp tương thích trong **bootstrap** chuyển API khởi tạo cũ sang hàm compose mới, rồi loại bỏ nó khi các caller đã chuyển.
+During transition, two creation paths may coexist. Avoid letting **two places select implementations** from two different config sources. You can put a compatibility layer in **bootstrap** adapting legacy initialization to the new compose function, then remove it once callers migrate.
 
-### 10.1. Khi dùng nhiều entry point
+### 10.1. With multiple entry points
 
-Ứng dụng có thể khởi động bằng web server, batch job và CLI. Mỗi entry point có thể có **composition root riêng** hoặc gọi chung một hàm lắp graph. Điều cần thống nhất là **quy tắc chọn adapter và nguồn cấu hình**, không nhất thiết bắt mọi thứ vào một file `Main.java`.
+An application may start as a web server, a batch job, and a CLI. Each entry point can have **its own composition root** or share a graph-builder function. What needs to stay consistent are **adapter selection rules and configuration sources**, without forcing everything into a single `Main.java`.
 
-Ví dụ, batch job và web server có thể dùng chung `OrderService` và `OrderStore` nhưng khác adapter vào. Sự khác biệt thuộc ranh giới host; business service không nên phải biết nó đang chạy từ CLI hay HTTP.
+For example, a batch job and web server may share `OrderService` and `OrderStore` while using different input adapters. Differences belong at host boundaries; business services should not know whether they run from CLI or HTTP.
 
-### 10.2. Một bước refactor có thể có mục tiêu nhỏ
+### 10.2. A refactoring step can have a small target
 
-Không phải lúc nào cũng cần tạo interface cho mọi collaborator. Nếu dependency là một class immutable không trạng thái, không có chi tiết hạ tầng và không cần thay thế, tiêm class cụ thể có thể hợp lý. Đích chính là tách **chọn/lắp ghép hạ tầng và chính sách triển khai** ra khỏi logic nghiệp vụ, không tăng số lượng class.
+You do not always need an interface for every collaborator. If a dependency is a stateless immutable class with no infrastructure details and no need for substitution, injecting the concrete class can be sensible. The primary goal is separating **infrastructure/policy selection and wiring** from business logic, not multiplying class count.
 
-Tương tự, nếu service có constructor dài sau khi tách, đó có thể là **tín hiệu cần xem lại trách nhiệm** chứ không phải lý do gom toàn bộ collaborator vào một `DependenciesBag` để che giấu vấn đề.
+Likewise, if a service ends up with a long constructor after extraction, that is a **signal to re-evaluate responsibilities**, not an excuse to bundle collaborators into a `DependenciesBag` to hide the issue.
 
-## 11. Cấu hình an toàn: mặc định, thay thế và fail fast
+## 11. Safe configuration: defaults, fallbacks, and failing fast
 
-Khi di chuyển selection về root, các tình huống cấu hình vốn ẩn sẽ xuất hiện rõ. Cần quyết định trước:
+Moving selection to the root exposes previously hidden configuration cases. Decide them upfront:
 
-| Trường hợp | Chính sách phù hợp |
+| Case | Appropriate policy |
 | --- | --- |
-| Người dùng không chỉ định option và có default được phép | Dùng default đã công bố |
-| Option được chỉ định nhưng không hợp lệ | Báo lỗi, không âm thầm dùng default |
-| Production thiếu endpoint/database URL bắt buộc | Không tạo adapter giả hoặc chạy bằng in-memory nếu chưa được phép |
-| Hai implementation đều đủ điều kiện | Có thứ tự ưu tiên/qualifier rõ, hoặc báo cấu hình mơ hồ |
-| Adapter được chọn không khởi động được | Xử lý startup failure và cleanup; không mặc nhiên fallback |
-| Replacement thay đổi hợp đồng hành vi | Từ chối thay thế hoặc sửa adapter để đáp ứng contract |
-| Cấu hình chứa credential | Không log giá trị; chỉ cấp cho adapter cần dùng |
+| User omits option and a default is permitted | Use the documented default |
+| Option is provided but invalid | Fail with error; do not silently fall back to default |
+| Production lacks required endpoint/database URL | Do not create a dummy adapter or run in-memory unless explicitly allowed |
+| Two implementations both qualify | Establish explicit precedence/qualifiers or report ambiguous config |
+| Selected adapter fails to start | Handle startup failure and cleanup; do not silently fall back |
+| Replacement alters behavioral contract | Reject the replacement or fix the adapter to meet the contract |
+| Configuration contains secrets | Never log values; pass only to the adapter that needs them |
 
-Ví dụ trong bài cho phép mode `console` mặc định **chỉ vì đây là bài thực hành**. Trong production, một thông báo bắt buộc không được xem là “đã gửi” chỉ vì adapter ghi console. Việc chọn fallback phải là **quyết định sản phẩm và độ tin cậy**, không phải tác dụng phụ của một nhánh `else`.
+The lesson example allows default `console` mode **only because it is a practice exercise**. In production, a required notification cannot be treated as "sent" merely because an adapter wrote to the console. Choosing fallbacks must be a **product and reliability decision**, not a side effect of an `else` branch.
 
-Đối tượng cấu hình có kiểu như `Settings` giúp loại bỏ chuỗi thô khỏi business service. Với kết nối thực, nên có typed config cho `URI`, `Duration`, retry policy và secret reference, kiểm tra đầy đủ trước khi lắp graph.
+Typed configuration objects like `Settings` keep raw strings out of business services. For real connections, define typed configuration for `URI`, `Duration`, retry policy, and secret references, validated thoroughly before wiring the graph.
 
-## 12. Scope và ownership sau khi chuyển selection
+## 12. Scope and ownership after moving selection
 
-Refactor khiến root kiểm soát được **thời điểm tạo instance**. Điều đó mở ra cơ hội sửa những vấn đề lifetime đang ẩn:
+Refactoring gives the root control over **when instances are created**. That opens opportunities to fix hidden lifetime bugs:
 
-| Resource / dependency | Ví dụ phạm vi | Chủ sở hữu cần xem |
+| Resource / dependency | Example scope | Owner to verify |
 | --- | --- | --- |
-| Client HTTP được thiết kế thread-safe | Có thể dùng chung toàn ứng dụng | Root/host tạo và đóng khi shutdown |
-| Connection pool | Thường sống lâu | Root/container quản lý pool, không phải mỗi request |
-| Connection/transaction mượn từ pool | Một request hoặc unit of work | Request handler/factory, trả lease khi xong |
-| Request context | Một request | Không giữ trong singleton hoặc callback chạy quá request |
-| Sender có timer/background worker | Phụ thuộc lifecycle adapter | Start/stop rõ, cleanup khi startup dở dang |
-| Value object `Order` | Một thao tác nghiệp vụ | Không cần lifecycle giả tạo nếu không sở hữu tài nguyên |
+| Thread-safe HTTP client | Shareable application-wide | Root/host creates and closes at shutdown |
+| Connection pool | Typically long-lived | Root/container manages pool, not each request |
+| Connection/transaction borrowed from pool | Single request or unit of work | Request handler/factory returns lease when done |
+| Request context | Single request | Do not retain in singletons or callbacks outliving the request |
+| Sender with timer/background worker | Depends on adapter lifecycle | Explicit start/stop, cleanup on partial startup failure |
+| `Order` value object | Single business operation | Needs no artificial lifecycle if it owns no resources |
 
-**Không áp dụng quy tắc “đưa mọi `new` về root”.** Root thường tạo phần graph dùng lâu; phần graph theo request có thể do factory/provider được inject tạo **đúng thời điểm**.
+**Do not apply a rule to "move every `new` to the root."** The root typically constructs long-lived graph parts; per-request parts can be instantiated **at the right time** by injected factories/providers.
 
-### 12.1. Refactor không tự giải quyết captive dependency
+### 12.1. Refactoring does not automatically fix captive dependencies
 
-Nếu root tạo `OrderService` dạng singleton nhưng tiêm một `RequestSession` thực của request đầu tiên vào constructor, service sẽ giữ session quá lifetime. Constructor injection làm quan hệ rõ hơn, nhưng không tự biến nó thành đúng.
+If the root creates `OrderService` as a singleton yet injects a concrete `RequestSession` from the first request into its constructor, the service holds the session past its lifetime. Constructor injection makes the relationship visible, not automatically right.
 
-Giải pháp thường là **truyền dữ liệu theo lời gọi**, dùng factory cho resource ngắn hạn, hoặc tạo service cùng scope request. Khi dùng DI container, cần hiểu cách provider/scoped proxy resolve target và ai đóng nó.
+Solutions usually involve **passing data per call**, using a factory for short-lived resources, or giving the service request scope. When using a DI container, understand how providers/scoped proxies resolve targets and who closes them.
 
-### 12.2. Tạo đối tượng khác với kích hoạt side effect
+### 12.2. Creating objects differs from activating side effects
 
-Một adapter có thể mở socket, đăng ký listener hoặc khởi chạy thread ngay trong constructor. Chỉ chuyển lời gọi `new` từ service sang root **chưa đủ** nếu việc lắp graph vô tình kích hoạt hệ thống quá sớm.
+An adapter might open sockets, register listeners, or spawn threads inside its constructor. Moving `new` from the service to the root **is not enough** if wiring the graph triggers system activity prematurely.
 
-Khi thích hợp, phân biệt:
+Where appropriate, separate:
 
 ```text
-1. Đọc/kiểm tra cấu hình
-2. Tạo adapter và lắp graph
-3. Bắt đầu kết nối/subscribe/start theo thứ tự đã kiểm tra
-4. Đánh dấu sẵn sàng nhận việc
-5. Ngừng nhận việc, hoàn tất/hủy tác vụ
-6. Đóng tài nguyên theo quyền sở hữu
+1. Read/validate configuration
+2. Create adapters and wire the graph
+3. Connect/subscribe/start in a verified order
+4. Mark ready to accept work
+5. Stop intake, drain/cancel in-flight tasks
+6. Close resources according to ownership
 ```
 
-Nếu bước 3 thất bại giữa chừng, host/root phải giải phóng những phần đã tạo/kích hoạt; component chịu trách nhiệm cleanup phần khởi động dở dang của chính nó. DI container có lifecycle hooks nhưng vẫn cần chính sách rõ.
+If step 3 fails halfway, the host/root must release what was already created/activated; each component is responsible for cleaning up its own partial initialization. DI containers offer lifecycle hooks, yet clear policy is still required.
 
-## 13. Những giải pháp tưởng như đã chuyển selection nhưng chưa đúng
+## 13. Solutions that look like moved selection but aren't
 
-### 13.1. Đổi tên `new` thành static factory toàn cục
+### 13.1. Renaming `new` to a global static factory
 
 ```java
-// Anti-pattern: service vẫn tự đi tìm implementation.
+// Anti-pattern: service still locates its own implementation.
 final class OrderService {
     void place(Order order) {
         ReceiptSender sender = SenderFactory.getConfiguredSender();
@@ -784,23 +784,23 @@ final class OrderService {
 }
 ```
 
-Nếu `SenderFactory` đọc môi trường, registry hoặc global state, **quyền lựa chọn vẫn do consumer kích hoạt** trong luồng nghiệp vụ. Việc đó làm ẩn dependency thay vì làm rõ nó. Factory phù hợp hơn khi **được inject** và có nhiệm vụ tạo instance ngắn hạn theo một hợp đồng cụ thể.
+If `SenderFactory` reads the environment, a registry, or global state, **selection is still triggered by the consumer** inside business flow. That hides dependencies rather than clarifying them. A factory fits better when **injected** and tasked with creating short-lived instances under a specific contract.
 
-### 13.2. Constructor mặc định bên trong service vẫn tự chọn
+### 13.2. Default constructor inside the service still selecting
 
 ```java
-// Hành vi lắp ghép cũ vẫn lọt vào business class.
+// Old wiring behavior still leaks into the business class.
 OrderService() {
     this(new JdbcOrderStore(...), new RemoteReceiptSender(...));
 }
 ```
 
-Một constructor “tiện lợi” như vậy có thể duy trì coupling và khiến code production tiếp tục dùng đường tạo cũ. Nếu cần tương thích tạm thời, tốt hơn là có **một factory ở ranh giới bootstrap** tạo service với dependency phù hợp và chuyển caller dần sang constructor nhận dependency tường minh.
+A "convenience" constructor like this preserves coupling and keeps production code using the old creation path. If temporary compatibility is needed, it is better to put a **factory at the bootstrap boundary** constructing the service with proper dependencies and gradually move callers to the explicit dependency-accepting constructor.
 
-### 13.3. Tiêm cả cấu hình và mọi adapter để service tự chọn
+### 13.3. Injecting config plus every adapter so the service picks
 
 ```java
-// Mã phác họa: selection vẫn nằm trong service.
+// Sketch: selection still resides in the service.
 OrderService(
         AppSettings settings,
         ConsoleReceiptSender console,
@@ -809,9 +809,9 @@ OrderService(
 }
 ```
 
-Nếu đây là **cấu hình ổn định khi khởi động**, root nên chọn một implementation rồi tiêm qua `ReceiptSender`. Nhưng nếu có **quy tắc chọn theo từng đơn hàng**, hãy đặt vào một selector nghiệp vụ có tên và contract rõ, rồi tiêm selector vào use case.
+If this is **static startup configuration**, the root should select one implementation and inject it as `ReceiptSender`. If there is a **per-order selection rule**, place it in a named business selector with a clear contract and inject that selector into the use case.
 
-### 13.4. Gom dependency vào một “bag”
+### 13.4. Bundling dependencies into a "bag"
 
 ```java
 OrderService(AppDependencies dependencies) {
@@ -820,11 +820,11 @@ OrderService(AppDependencies dependencies) {
 }
 ```
 
-Cách này có thể thuận tiện trong một builder/configuration module, nhưng nếu business service nhận cả một bag chứa hàng chục dependency không liên quan, chữ ký constructor không còn nói rõ lớp thực sự cần gì. Hãy tiêm **những collaborator cần thiết**; constructor quá dài là dấu hiệu cần đánh giá cohesion, không phải chỉ vấn đề số lượng tham số.
+This may be convenient in a builder/configuration module, but if business services accept a bag containing dozens of unrelated dependencies, constructor signatures stop showing what a class actually needs. Inject **the collaborators needed**; overly long constructors signal a need to evaluate cohesion, not merely parameter count.
 
-## 14. Kiểm tra tương thích hành vi của các implementation
+## 14. Checking behavioral compatibility across implementations
 
-Một contract tốt không chỉ là cùng kiểu Java:
+A good contract is more than matching Java types:
 
 ```java
 interface ReceiptSender {
@@ -832,87 +832,87 @@ interface ReceiptSender {
 }
 ```
 
-Khi thay implementation, cần trả lời:
+When swapping implementations, answer:
 
-- `request` có nghĩa là **đã gửi thật**, **đã đưa vào queue** hay **đã ghi nhận yêu cầu**?
-- Khi không gửi được, nó **ném lỗi**, trả trạng thái hay thử lại?
-- Có thể xảy ra gửi trùng khi retry không? Có idempotency key không?
-- Có yêu cầu cùng thứ tự với việc lưu đơn không?
-- Nếu chạy nhiều thread, implementation có an toàn để chia sẻ không?
-- Ai đóng client và tài nguyên nền nếu adapter mới có lifecycle?
+- Does `request` mean **actually sent**, **enqueued**, or **request recorded**?
+- When sending fails, does it **throw an error**, return a status, or retry?
+- Can retries cause duplicate sends? Is there an idempotency key?
+- Must it preserve ordering relative to saving the order?
+- Across multiple threads, is the implementation safe to share?
+- Who closes the client and background resources if the new adapter has a lifecycle?
 
-Nếu một adapter cũ ném lỗi khi gửi thất bại nhưng adapter mới im lặng bỏ qua, việc thay qua cùng interface có thể **làm đổi hợp đồng nghiệp vụ**. Unit test với spy/fake không tự chứng minh adapter production tuân cùng contract; cần contract test và integration test.
+If the old adapter threw an exception on failure while the new adapter silently ignores errors, swapping under the same interface **changes business behavior**. Unit tests with spies/fakes do not prove production adapters obey the same contract; contract and integration tests are required.
 
-### 14.1. Tình huống lưu thành công nhưng gửi biên nhận thất bại
+### 14.1. Save succeeded but receipt sending failed
 
-Trong chương trình ở mục 7, `store.saveNew(order)` chạy trước `receipts.request(order)`. Nếu sender ném exception, đơn đã lưu **không tự biến mất**. Đây là vấn đề nhất quán của nhiều side effect.
+In section 7's program, `store.saveNew(order)` runs before `receipts.request(order)`. If the sender throws an exception, the saved order **does not automatically vanish**. That is a consistency problem across multiple side effects.
 
-Refactor DI **không tạo transaction phân tán**. Hệ thống thật có thể cần transactional outbox, retry với idempotency, trạng thái “chờ gửi”, hoặc quy trình bù trừ theo yêu cầu. Tránh thay đổi ngầm cách xử lý lỗi của use case chỉ vì đưa việc chọn adapter ra root.
+DI refactoring **does not create distributed transactions**. Real systems may need a transactional outbox, idempotent retries, a "pending notification" state, or compensating workflows as required. Avoid silently changing how the use case handles errors just because adapter selection moved to the root.
 
-## 15. Bài thực hành: tự mở rộng ví dụ
+## 15. Practice exercises: extending the example
 
-**Bài A — thêm triển khai thử nghiệm:** tạo `SilentReceiptSender`, chỉ cho phép nó trong chế độ demo tường minh, không làm fallback production. Cần sửa những nơi nào?
+**Exercise A — Adding a test implementation:** create `SilentReceiptSender`, allowing it only in an explicit demo mode, never as a production fallback. Which places need updating?
 
-**Gợi ý:** Thêm implementation của `ReceiptSender`, mở rộng `ReceiptMode` và `compose(Settings)`, rồi thêm wiring test. Không sửa `OrderService`. Phải ghi rõ ý nghĩa “silent”: không gửi biên nhận thật.
+**Hint:** Add the `ReceiptSender` implementation, extend `ReceiptMode` and `compose(Settings)`, and add a wiring test. Do not edit `OrderService`. Document what "silent" means: no real receipts sent.
 
-**Bài B — thay in-memory store bằng JDBC:** thiết kế `JdbcOrderStore implements OrderStore` và chuyển lựa chọn repository sang root. Use case phải import những kiểu JDBC nào?
+**Exercise B — Replacing in-memory store with JDBC:** design `JdbcOrderStore implements OrderStore` and move repository selection to the root. Which JDBC types must the use case import?
 
-**Gợi ý:** Không cần import lớp JDBC; adapter chịu trách nhiệm mapping, connection/transaction. Root tạo và cung cấp repository qua hợp đồng. Kiểm thử adapter thật với database phù hợp.
+**Hint:** None—no JDBC imports needed; the adapter handles mapping, connections, and transactions. The root instantiates and provides the repository via contract. Test the real adapter against a real database.
 
-**Bài C — thêm cấu hình sai:** nhập `--receipt=collec`. Có nên dùng console để ứng dụng vẫn chạy không?
+**Exercise C — Invalid config:** pass `--receipt=collec`. Should the app fall back to console so it stays running?
 
-**Gợi ý:** Không. Đây là **cấu hình đã được chỉ định nhưng sai**, khác với “không chỉ định”. Phát hiện sớm và báo lỗi giúp tránh chạy sai mode.
+**Hint:** No. This is **explicitly provided yet invalid configuration**, unlike "omitted." Failing fast prevents silently running in the wrong mode.
 
-**Bài D — thêm lựa chọn theo dữ liệu đơn:** khách hàng trong chương trình ưu đãi cần một sender khác. Điều kiện này nên nằm ở `compose(Settings)` hay trong một policy có thông tin về đơn hàng?
+**Exercise D — Order-data-driven selection:** loyalty-program customers require a different sender. Should this check live in `compose(Settings)` or in a policy given order information?
 
-**Gợi ý:** Nếu quyết định thay đổi theo từng đơn hàng, nên có một selector/policy nghiệp vụ được inject. Root chỉ lắp các implementation và policy; không chọn cho từng request ở bootstrap.
+**Hint:** If the choice varies per order, use an injected business selector/policy. The root only wires implementations and the policy; it does not choose per request at bootstrap.
 
-**Bài E — sender có HTTP client cần đóng:** root tạo client dùng chung và sender dựa trên client. Ai quản lý `close()`, và khi nào?
+**Exercise E — Sender owning a closeable HTTP client:** the root creates a shared client and a sender wrapping it. Who manages `close()`, and when?
 
-**Gợi ý:** Root/host sở hữu client dùng chung và đóng khi đã ngừng nhận việc, các tác vụ liên quan kết thúc hoặc được xử lý theo chính sách shutdown. Không đóng client sau mỗi lời gọi của service.
+**Hint:** The root/host owns the shared client and closes it after intake stops and related tasks finish or per shutdown policy. Never close the client after every service call.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-**Tình huống 1.** `InvoiceService` đọc `System.getenv("STORAGE")` trong mỗi lần xuất hóa đơn để chọn `JdbcInvoiceRepository` hoặc `FileInvoiceRepository`. Refactor nhỏ nhất giúp tách lựa chọn là gì?
+**Scenario 1.** `InvoiceService` reads `System.getenv("STORAGE")` on every invoice to pick `JdbcInvoiceRepository` or `FileInvoiceRepository`. What is the smallest refactoring that separates selection?
 
-**Gợi ý:** Định nghĩa `InvoiceRepository` theo nhu cầu service, tiêm qua constructor; chuyển việc đọc và kiểm tra `STORAGE`, tạo implementation cụ thể về composition root. Kiểm thử độc lập service và wiring.
+**Hint:** Define `InvoiceRepository` around service needs, inject it via constructor; move reading/validating `STORAGE` and instantiating concrete implementations to the composition root. Test the service and wiring independently.
 
-**Tình huống 2.** Sau khi chuyển selection ra root, service vẫn gọi `GlobalContainer.get(NotificationSender.class)` để gửi thông báo. Đã hoàn thành refactor chưa?
+**Scenario 2.** After moving selection to the root, the service still calls `GlobalContainer.get(NotificationSender.class)` to send notices. Is the refactoring finished?
 
-**Gợi ý:** Chưa. Dependency gửi thông báo vẫn bị tra cứu ẩn trong nghiệp vụ. Hãy tiêm `NotificationSender` tường minh hoặc một factory có hợp đồng nếu thực sự cần instance theo thao tác.
+**Hint:** No. The notification dependency is still hidden behind a lookup in business logic. Explicitly inject `NotificationSender` or a contracted factory if per-operation instances are truly needed.
 
-**Tình huống 3.** Root nhận một `mode` không hợp lệ và dùng default để “ứng dụng không bị crash”. Khi nào điều này gây rủi ro?
+**Scenario 3.** The root receives an invalid `mode` and falls back to default "so the app doesn't crash." When is this risky?
 
-**Gợi ý:** Khi mode sai làm ứng dụng chọn một behavior không được yêu cầu, đặc biệt với gửi email, thanh toán hoặc lưu dữ liệu. Default chỉ nên dùng khi không chỉ định và được phép; giá trị sai nên fail fast.
+**Hint:** When an invalid mode causes the app to choose an unrequested behavior—especially around sending emails, payments, or persisting data. Defaults should apply only when omitted and permitted; invalid values should fail fast.
 
-**Tình huống 4.** `OrderService` vẫn kiểm tra số tiền âm, nhưng không còn biết loại repository/sender. Điều kiện số tiền âm có cần chuyển sang root không?
+**Scenario 4.** `OrderService` still rejects negative amounts, while no longer knowing repository/sender classes. Should the negative-amount check move to the root?
 
-**Gợi ý:** Không. Đây là invariant nghiệp vụ, phải được xác minh khi xử lý đơn hàng. Root chỉ nên chọn và cung cấp dependency.
+**Hint:** No. That is a business invariant that must be enforced when processing orders. The root should only select and supply dependencies.
 
-**Tình huống 5.** Một nhà phát triển muốn tiêm provider vào singleton rồi gọi `provider.get()` đúng một lần trong constructor, lưu session của request đầu tiên vào field. Vấn đề còn không?
+**Scenario 5.** A developer injects a provider into a singleton and calls `provider.get()` once in the constructor, saving the first request's session in a field. Does a problem remain?
 
-**Gợi ý:** Có thể vẫn là **captive dependency**. Provider chỉ hữu ích khi resolve được thực hiện đúng ngữ cảnh và target không bị giữ quá lifetime; cần xem lại scope và ownership.
+**Hint:** It can still be a **captive dependency**. A provider only helps when resolution occurs in the right context and targets are not retained past their lifetime; review scope and ownership.
 
-**Tình huống 6.** Một unit test với fake repository xanh nhưng root chọn nhầm repository production. Cần bổ sung loại kiểm thử nào?
+**Scenario 6.** Unit tests with a fake repository pass, yet the root selects the wrong repository in production. What test type is missing?
 
-**Gợi ý:** **Composition/wiring test** cho từng cấu hình khởi động. Nếu adapter thật có database/HTTP, thêm integration test tương ứng.
+**Hint:** **Composition/wiring tests** for each startup configuration. If the real adapter uses a DB/HTTP, add corresponding integration tests.
 
-**Tình huống 7.** Trước refactor, sender được tạo một lần mỗi request. Sau refactor, root tạo một sender cho cả ứng dụng. Đây chỉ là thay đổi cú pháp?
+**Scenario 7.** Before refactoring, a sender was created once per request. Afterward, the root creates one sender for the whole app. Is this purely a syntactic change?
 
-**Gợi ý:** Không. Đây là thay đổi **vòng đời/scope** có thể tác động đến trạng thái, đồng thời, connection và cleanup. Cần xác minh hợp đồng của adapter trước khi chia sẻ instance hoặc chuyển sang factory theo request.
+**Hint:** No. It is a **lifecycle/scope** change that can affect state, concurrency, connections, and cleanup. Verify the adapter's contract before sharing instances or switching to a per-request factory.
 
-**Tình huống 8.** Hai implementation có cùng interface nhưng một cái ghi thông báo thật vào queue bền vững, cái còn lại chỉ in console. Có thể thay tự do trong production không?
+**Scenario 8.** Two implementations share an interface, yet one writes real notifications to a durable queue while the other prints to the console. Can they be swapped freely in production?
 
-**Gợi ý:** Không nếu use case yêu cầu giao nhận bền vững. Hai implementation không có cùng bảo đảm hành vi; phải giới hạn môi trường sử dụng hoặc định nghĩa abstraction/hợp đồng chính xác hơn.
+**Hint:** Not if the use case requires durable delivery. The two implementations lack equivalent behavioral guarantees; restrict environments or define more accurate abstractions/contracts.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-- **Mục tiêu refactor:** consumer **sử dụng hợp đồng**, composition root **lựa chọn và tạo implementation**, thay vì service vừa dùng vừa tự quyết định chi tiết hạ tầng.
-- **Chuyển selection chứ không chuyển mọi quy tắc:** những nhánh theo cấu hình khởi động thuộc root; điều kiện theo dữ liệu nghiệp vụ thuộc policy/use case phù hợp.
-- **Constructor injection** làm dependency bắt buộc hiện rõ; một service locator hoặc static factory toàn cục không đem lại cùng tính tường minh.
-- **Refactor an toàn cần bảo vệ hành vi:** characterization test trước, unit test nghiệp vụ và wiring test sau, integration test cho adapter thật.
-- **Cấu hình sai phải được xử lý có chủ đích.** Không tự rơi về default khi người vận hành đã yêu cầu mode khác nhưng nhập sai.
-- **Scope và ownership có thể thay đổi khi dời nơi tạo đối tượng.** Cần kiểm tra sharing, thread-safety, tài nguyên cần đóng và thời điểm activation.
-- **DI container giúp tự động hóa wiring, không tự sửa coupling hoặc bảo đảm nghiệp vụ đúng.** Nắm chắc việc chuyển selection trong Java thuần giúp dùng container có kiểm soát.
+- **Refactoring goal:** consumers **use contracts**, while the composition root **selects and creates implementations**, instead of a service both using and deciding infrastructure details.
+- **Move selection, not every rule:** branches driven by startup config belong at the root; conditions driven by business data belong in appropriate policies/use cases.
+- **Constructor injection** makes required dependencies visible; global service locators or static factories do not provide the same explicitness.
+- **Safe refactoring requires protecting behavior:** characterization tests first, business unit tests and wiring tests after, and integration tests for real adapters.
+- **Invalid configuration must be handled intentionally.** Never silently drop back to a default when an operator explicitly asked for another mode with a typo.
+- **Scope and ownership can shift when moving instantiation.** Audit sharing, thread safety, closeable resources, and activation timing.
+- **DI containers automate wiring; they do not fix coupling or guarantee valid business logic.** Mastering selection migration in plain Java enables disciplined container use.
 
-Khi chuẩn bị thay một adapter trong code legacy, hãy hỏi: **“Lớp này cần khả năng gì, vì sao chính nó đang chọn implementation, và có thể chuyển quyết định đó về root mà không làm đổi hợp đồng nghiệp vụ không?”** Trả lời rõ ba câu hỏi này là bước đầu của một cuộc refactor sang DI có thể kiểm chứng được.
+Whenever you prepare to swap an adapter in legacy code, ask: **"What capability does this class need, why is it choosing the implementation itself, and can that decision move to the root without breaking the business contract?"** Answering those three questions clearly is the first step of a verifiable refactoring to DI.

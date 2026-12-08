@@ -1,42 +1,42 @@
-# Behavior và Signal: cách mô hình hóa giá trị theo thời gian
+# Behavior and Signal: How to Model Time-Varying Values
 
-Trong chương **Phản ứng hàm** của module `REACTIVE_PROGRAMMING`, ta tìm hiểu cách mô hình hóa sự thay đổi theo thời gian bằng các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Khi thực hành `Mono`, `Flux`, toán tử, scheduler và xử lý lỗi, cần phân biệt hai khái niệm: **Signal** biểu diễn một sự kiện hoặc một lần thay đổi xảy ra tại một thời điểm; **Behavior** biểu diễn giá trị hiện tại được duy trì và cập nhật theo thời gian.
+In the **Functional Reactive** chapter of the `REACTIVE_PROGRAMMING` module, we explore how to model changes over time using asynchronous event streams, the Publisher–Subscriber contract, and the backpressure mechanism of Reactive Streams. When practicing `Mono`, `Flux`, operators, schedulers, and error handling, it is necessary to distinguish two concepts: **Signal** represents an event or a single change occurring at a point in time; **Behavior** represents the current value maintained and updated over time.
 
-Hai khái niệm này giúp trả lời hai câu hỏi khác nhau. Signal trả lời “điều gì vừa xảy ra?”, còn Behavior trả lời “trạng thái hiện tại là gì?”. Ví dụ, `TemperatureChanged(28)` là một signal cho biết cảm biến vừa báo 28 độ; Behavior `currentTemperature` là giá trị nhiệt độ hiện tại sau khi đã áp dụng các lần cập nhật. Giữ rõ ranh giới này giúp pipeline vừa lưu được lịch sử sự kiện khi cần, vừa cung cấp trạng thái mới nhất cho giao diện hoặc nghiệp vụ.
+These two concepts answer different questions. Signal answers "what just happened?", while Behavior answers "what is the current state?". For example, `TemperatureChanged(28)` is a signal indicating that the sensor just reported 28 degrees; the Behavior `currentTemperature` is the current temperature value after updates have been applied. Keeping this boundary clear allows a pipeline to both retain event history when needed and supply the latest state to the UI or business logic.
 
-## 1. Signal và Behavior biểu diễn hai góc nhìn
+## 1. Signal and Behavior Represent Two Perspectives
 
-Trong mô hình FRP cổ điển, Behavior thường được mô tả như một giá trị thay đổi liên tục theo thời gian, có thể được lấy mẫu tại một thời điểm. Event hoặc Signal thường mô tả những lần xảy ra rời rạc, chẳng hạn một lần nhấn nút, một bản tin đến hoặc một thay đổi từ cảm biến. Các thư viện hiện đại có thể dùng từ *Signal* theo nghĩa rộng hơn, ví dụ một biến reactive có thể đọc giá trị hiện tại và phát thông báo khi thay đổi.
+In the classical FRP model, a Behavior is often described as a value that changes continuously over time and can be sampled at a point in time. An Event or Signal typically describes discrete occurrences, such as a button click, an incoming message, or a change from a sensor. Modern libraries may use the term *Signal* in a broader sense, such as a reactive variable whose current value can be read and which emits notifications when changed.
 
-Trong bài này, ta dùng quy ước thực hành sau:
+In this lesson, we use the following practical convention:
 
-- **Signal** là một sự kiện miền nghiệp vụ có thời điểm xảy ra và dữ liệu mô tả sự kiện.
-- **Behavior** là trạng thái hiện tại được khởi tạo từ một giá trị ban đầu và được cập nhật khi các signal liên quan đến.
+- **Signal** is a business domain event with an occurrence time and data describing the event.
+- **Behavior** is the current state initialized from a starting value and updated as relevant signals arrive.
 
-| Góc nhìn | Signal | Behavior |
+| Perspective | Signal | Behavior |
 |---|---|---|
-| Câu hỏi | Điều gì đã xảy ra? | Giá trị hiện tại là gì? |
-| Hình dạng | Các lần xảy ra rời rạc | Một giá trị có thể thay đổi theo thời gian |
-| Ví dụ | `OrderPaid`, `TemperatureChanged`, `ButtonClicked` | Trạng thái đơn hàng hiện tại, nhiệt độ hiện tại, nút đang được bật hay tắt |
-| Dữ liệu trùng | Hai sự kiện giống payload vẫn có thể là hai lần xảy ra khác nhau | Hai cập nhật cùng giá trị có thể không làm trạng thái thay đổi |
-| Người tiêu thụ | Audit log, xử lý sự kiện, thông báo | UI, quyết định nghiệp vụ, tính toán dựa trên trạng thái mới nhất |
+| Question | What happened? | What is the current value? |
+| Shape | Discrete occurrences | A value that can change over time |
+| Examples | `OrderPaid`, `TemperatureChanged`, `ButtonClicked` | Current order status, current temperature, whether a button is on or off |
+| Duplicate data | Two events with identical payloads can still be two distinct occurrences | Two updates with the same value may leave the state unchanged |
+| Consumers | Audit logs, event handlers, notifications | UI, business decisions, computations based on the latest state |
 
-Signal và Behavior có quan hệ với nhau: một chuỗi signal có thể tạo ra chuỗi phiên bản của Behavior. Nhưng Behavior không nhất thiết giữ toàn bộ lịch sử signal; nó thường chỉ giữ giá trị hiện tại hoặc một ảnh chụp trạng thái.
+Signal and Behavior are related: a sequence of signals can produce a sequence of Behavior versions. However, a Behavior does not necessarily retain the full signal history; it usually holds only the current value or a state snapshot.
 
-## 2. Mô hình thời gian và giá trị hiện tại
+## 2. Time Model and Current Value
 
-Giả sử bộ đếm bắt đầu từ 0. Mỗi signal `CounterIncremented(2)` làm giá trị tăng thêm 2. Chuỗi signal có thể là:
+Suppose a counter starts at 0. Each `CounterIncremented(2)` signal increases the value by 2. The signal sequence might be:
 
 ```text
-thời điểm       signal                  Behavior sau cập nhật
+timestamp       signal                  Behavior after update
 10:00:00        CounterIncremented(2)   value = 2
 10:00:01        CounterIncremented(3)   value = 5
 10:00:04        CounterIncremented(1)   value = 6
 ```
 
-Signal là những lần cập nhật rời rạc. Behavior là kết quả tích lũy sau mỗi lần cập nhật. Tại thời điểm 10:00:02, giá trị hiện tại vẫn là 5 dù không có signal nào xảy ra đúng thời điểm đó.
+Signals are discrete updates. Behavior is the accumulated result after each update. At 10:00:02, the current value is still 5 even though no signal occurred at that exact time.
 
-Có thể mô tả Behavior về mặt khái niệm bằng hàm \(B(t)\), trả về giá trị tại thời điểm \(t\). Với các signal rời rạc, trạng thái được giữ ổn định giữa hai lần cập nhật và thay đổi khi có signal mới. Đây là mô hình trạng thái theo thời gian, không có nghĩa Reactor liên tục phát lại cùng một giá trị ở mọi khoảnh khắc.
+Conceptually, a Behavior can be described by a function \(B(t)\), returning the value at time \(t\). With discrete signals, state stays stable between two updates and changes when a new signal arrives. This is a model of state over time; it does not mean Reactor continuously re-emits the same value at every instant.
 
 ```mermaid
 flowchart LR
@@ -47,11 +47,11 @@ flowchart LR
     R --> S[Behavior: 2, 5, 6]
 ```
 
-Một Behavior cần có giá trị ban đầu hoặc quy tắc thể hiện trạng thái chưa biết. Nếu hệ thống chưa đọc được nhiệt độ hiện tại, không nên tự gán 0 độ chỉ để có giá trị khởi tạo. Có thể biểu diễn trạng thái chưa có dữ liệu bằng `Optional`, một kiểu `Loading/Ready/Unavailable`, hoặc một trạng thái miền nghiệp vụ tương ứng.
+A Behavior needs an initial value or a rule representing an unknown state. If the system has not yet read the current temperature, it should not arbitrarily assign 0 degrees just to have an initial value. Missing data can be represented with `Optional`, a `Loading/Ready/Unavailable` type, or an appropriate domain state.
 
-## 3. Biểu diễn signal và behavior bằng kiểu dữ liệu Java
+## 3. Representing Signal and Behavior with Java Types
 
-Hãy tạo kiểu riêng để phân biệt sự kiện với trạng thái. Ví dụ bộ đếm:
+Create distinct types to separate events from state. Counter example:
 
 ```java
 import java.time.Instant;
@@ -74,15 +74,15 @@ record CounterBehavior(
 }
 ```
 
-`CounterIncremented` là signal: nó mô tả một lần tăng và thời điểm sự kiện xảy ra. `CounterBehavior` là trạng thái: nó chứa giá trị bộ đếm hiện tại và thời điểm trạng thái được cập nhật. Phương thức `apply` tạo trạng thái mới từ trạng thái hiện tại và signal đầu vào.
+`CounterIncremented` is a signal: it describes an increment and when the event occurred. `CounterBehavior` is state: it holds the current counter value and when the state was updated. The `apply` method creates a new state from the current state and the input signal.
 
-Hàm cập nhật nên có tính thuần (*pure*) khi có thể: cùng trạng thái và cùng signal sẽ tạo cùng trạng thái mới, không tự ghi database, gửi email hoặc thay đổi biến toàn cục. Điều này giúp dễ kiểm thử, phát lại event log và suy luận về kết quả. Side effect có thể đặt ở bước riêng sau khi đã xác định trạng thái cần thiết.
+The update function should be pure whenever possible: the same state and the same signal produce the same new state, without writing to a database, sending emails, or mutating global variables. This makes it easy to test, replay event logs, and reason about outcomes. Side effects can be placed in a separate step after the required state has been determined.
 
-Trong hệ thống có thể nhận lại sự kiện nhiều lần, signal nên mang một định danh như `eventId`. Reducer hoặc tầng trước nó cần có chính sách loại trùng phù hợp. Nếu áp dụng cùng một signal tăng bộ đếm hai lần, Behavior sẽ tăng hai lần; `scan` không tự biết hai message có cùng ý nghĩa hay là bản sao do broker gửi lại.
+In a system that may receive the same event multiple times, signals should carry an identifier such as `eventId`. The reducer or a preceding layer needs an appropriate deduplication policy. If the same increment signal is applied twice, the Behavior will increment twice; `scan` does not automatically know whether two messages have the same meaning or are duplicates redelivered by a broker.
 
-## 4. Tạo Behavior từ luồng Signal bằng `scan`
+## 4. Creating a Behavior from a Signal Stream with `scan`
 
-Reactor không có một kiểu `Behavior<T>` chuẩn trong Reactive Streams. Ta có thể mô hình hóa các phiên bản trạng thái bằng `Flux<T>` và toán tử `scan`. `scan(initialState, accumulator)` phát trạng thái ban đầu rồi phát trạng thái mới sau mỗi phần tử đầu vào.
+Reactor does not have a standard `Behavior<T>` type in Reactive Streams. We can model state versions using `Flux<T>` and the `scan` operator. `scan(initialState, accumulator)` emits the initial state and then emits the new state after each input element.
 
 ```java
 CounterBehavior initial = new CounterBehavior(
@@ -94,15 +94,15 @@ Flux<CounterBehavior> counterBehavior = counterSignals
     .scan(initial, CounterBehavior::apply);
 ```
 
-Nếu `counterSignals` phát lần lượt các signal tăng 2, tăng 3 và tăng 1, `counterBehavior` phát các trạng thái 0, 2, 5 và 6. Mỗi phần tử của Flux là một phiên bản Behavior tại một bước trong lịch sử xử lý.
+If `counterSignals` emits signals incrementing by 2, 3, and 1 respectively, `counterBehavior` emits states 0, 2, 5, and 6. Each element of the Flux is a Behavior version at a step in the processing history.
 
-`scan` khác `reduce` ở chỗ `scan` phát từng trạng thái trung gian, còn `reduce` chỉ phát kết quả tích lũy cuối cùng khi nguồn hoàn tất. Với luồng vô hạn, `reduce` thường không phát kết quả vì nguồn không hoàn tất; `scan` phù hợp để quan sát trạng thái trong khi luồng vẫn hoạt động.
+`scan` differs from `reduce` in that `scan` emits every intermediate state, whereas `reduce` emits only the final accumulated result when the source completes. For infinite streams, `reduce` typically does not emit a result because the source does not complete; `scan` is suited for observing state while the stream remains active.
 
-Nếu chỉ cần trạng thái cuối cùng của một nguồn hữu hạn, có thể dùng `reduce` hoặc `last`. Nếu cần trạng thái hiện tại liên tục cho UI hoặc dịch vụ khác, giữ chuỗi cập nhật dưới dạng Publisher và chọn chính sách chia sẻ thích hợp.
+If only the final state of a finite source is needed, `reduce` or `last` can be used. If continuous current state is needed for a UI or another service, keep the update stream as a Publisher and choose an appropriate sharing policy.
 
-## 5. Chia sẻ Behavior và phát lại trạng thái mới nhất
+## 5. Sharing Behavior and Replaying the Latest State
 
-Nếu nhiều subscriber cùng đăng ký vào một nguồn lạnh, mỗi subscription có thể chạy lại nguồn và reducer riêng. Điều này có thể gây lặp I/O hoặc tạo ra những chuỗi trạng thái độc lập. Khi muốn nhiều người tiêu thụ cùng quan sát một Behavior được tính một lần, có thể chia sẻ chuỗi trạng thái và lưu lại phần tử mới nhất bằng `replay(1)`:
+If multiple subscribers register to a cold source, each subscription may re-run the source and reducer independently. This can cause duplicate I/O or create independent state sequences. When multiple consumers should observe a single computed Behavior, the state stream can be shared and its latest element cached using `replay(1)`:
 
 ```java
 ConnectableFlux<CounterBehavior> sharedBehavior = counterSignals
@@ -113,21 +113,21 @@ Disposable connection = sharedBehavior.connect();
 Flux<CounterBehavior> behavior = sharedBehavior;
 ```
 
-`connect()` tạo một subscription upstream dùng chung. `replay(1)` lưu trạng thái mới nhất để subscriber đến sau nhận được ảnh chụp hiện tại trước khi nhận các cập nhật tiếp theo. Subscriber đầu tiên không cần phải là nơi khởi động nguồn vì connection được mở tường minh.
+`connect()` creates a shared upstream subscription. `replay(1)` retains the latest state so that late subscribers receive the current snapshot before receiving subsequent updates. The first subscriber does not have to trigger the source because the connection is opened explicitly.
 
-Connection có vòng đời riêng. Khi thành phần sở hữu Behavior kết thúc, cần dispose connection:
+A connection has its own lifecycle. When the component owning the Behavior finishes, the connection must be disposed:
 
 ```java
 connection.dispose();
 ```
 
-Nếu muốn tự động kết nối khi subscriber đầu tiên xuất hiện và ngắt khi subscriber cuối cùng hủy, có thể cân nhắc `replay(1).refCount(1)`. Khi upstream là nguồn lạnh, việc kết nối lại sau khi tất cả subscriber đã rời đi có thể chạy lại nguồn và khởi tạo lại trạng thái. Hãy chọn chính sách vòng đời theo yêu cầu: Behavior tồn tại suốt vòng đời ứng dụng, theo phiên người dùng hay chỉ trong thời gian có subscriber.
+If you want to connect automatically when the first subscriber arrives and disconnect when the last subscriber cancels, consider `replay(1).refCount(1)`. When the upstream is a cold source, reconnecting after all subscribers leave may re-run the source and reinitialize state. Choose the lifecycle policy based on requirements: whether the Behavior lives for the application lifetime, a user session, or only while subscribers are present.
 
-Với nguồn nóng, cần bảo đảm subscription được thiết lập trước khi sự kiện đầu tiên cần giữ được phát ra. `replay(1)` chỉ lưu các phần tử sau khi connection đã kết nối; nó không thể phục hồi những signal đã bị bỏ lỡ trước đó.
+With a hot source, ensure the subscription is established before the first event that must be retained is emitted. `replay(1)` only caches elements after the connection is active; it cannot recover signals missed beforehand.
 
-## 6. Mô hình Behavior như một trạng thái hiện tại có thể cập nhật
+## 6. Modeling Behavior as an Updatable Current State
 
-Khi ứng dụng cần một nơi giữ trạng thái hiện tại và phát nó cho nhiều subscriber, Reactor cung cấp `Sinks`. Một sink kiểu `replay().latest()` giữ lại phần tử mới nhất để subscriber đến sau nhận được:
+When an application needs a place to hold the current state and broadcast it to multiple subscribers, Reactor provides `Sinks`. A `replay().latest()` sink retains the most recent element so late subscribers receive it:
 
 ```java
 Sinks.Many<CounterBehavior> stateSink =
@@ -142,7 +142,7 @@ stateSink.tryEmitNext(initialState);
 Flux<CounterBehavior> currentBehavior = stateSink.asFlux();
 ```
 
-Khi trạng thái thay đổi, thành phần sở hữu state phát phiên bản mới:
+When state changes, the state owner emits the new version:
 
 ```java
 CounterBehavior nextState = new CounterBehavior(
@@ -152,17 +152,17 @@ CounterBehavior nextState = new CounterBehavior(
 
 Sinks.EmitResult result = stateSink.tryEmitNext(nextState);
 if (result.isFailure()) {
-    // Ghi nhận và xử lý lỗi phát theo chính sách của ứng dụng.
+    // Log and handle emission failure according to application policy.
 }
 ```
 
-Subscriber có thể đăng ký vào `currentBehavior` để nhận trạng thái mới nhất và các cập nhật tiếp theo. `tryEmitNext` trả về `EmitResult`, vì vậy không nên bỏ qua trường hợp phát thất bại. Nếu nhiều thread cùng phát vào một sink, cần tuần tự hóa producer hoặc dùng API phát có cơ chế xử lý cạnh tranh phù hợp; không giả định mọi sink tự động tuần tự hóa mọi producer.
+Subscribers can subscribe to `currentBehavior` to receive the latest state and subsequent updates. `tryEmitNext` returns an `EmitResult`, so emission failures should not be ignored. If multiple threads emit into the same sink, producers must be serialized or an emission API with appropriate contention handling must be used; do not assume every sink automatically serializes all producers.
 
-Sink này là một nơi công bố trạng thái. Nó không tự thực hiện reducer hoặc xác thực quy tắc nghiệp vụ. Có thể kết hợp nó với một reducer thuần, một actor hoặc một service chịu trách nhiệm duy nhất cập nhật trạng thái.
+This sink acts as a state publication point. It does not execute a reducer or validate business rules itself. It can be paired with a pure reducer, an actor, or a single service responsible for updating state.
 
-## 7. Kết hợp nhiều Behavior để tạo trạng thái dẫn xuất
+## 7. Combining Multiple Behaviors to Create Derived State
 
-Một trạng thái giao diện hoặc nghiệp vụ thường được tính từ nhiều Behavior. Ví dụ, trạng thái tiện nghi của căn phòng phụ thuộc vào nhiệt độ và độ ẩm hiện tại. Có thể dùng `Flux.combineLatest` để kết hợp giá trị mới nhất của từng nguồn:
+A UI or business state is often computed from multiple Behaviors. For example, a room's comfort state depends on the current temperature and humidity. `Flux.combineLatest` can be used to combine the latest value from each source:
 
 ```java
 record RoomComfort(
@@ -182,30 +182,30 @@ Flux<RoomComfort> comfort = Flux.combineLatest(
 );
 ```
 
-`combineLatest` chờ mỗi nguồn phát ít nhất một giá trị. Sau đó, mỗi lần một Behavior cập nhật, nó kết hợp giá trị mới nhất của nguồn đó với giá trị mới nhất của nguồn còn lại để tạo `RoomComfort`. Vì vậy, trạng thái dẫn xuất luôn phản ánh cặp giá trị gần nhất mà pipeline đã quan sát.
+`combineLatest` waits for each source to emit at least one value. Then, whenever a Behavior updates, it combines that source's latest value with the latest value from the other source to create `RoomComfort`. Thus, the derived state always reflects the most recent pair of values observed by the pipeline.
 
-Nếu một nguồn chưa có giá trị ban đầu, `combineLatest` chưa thể phát trạng thái kết hợp. Có thể giải quyết bằng cách nạp snapshot ban đầu trước khi nhận signal mới, hoặc biểu diễn trạng thái chưa sẵn sàng bằng một kiểu dữ liệu rõ ràng. Không nên dùng giá trị mặc định tùy tiện nếu nó có thể khiến quyết định nghiệp vụ sai.
+If one source does not yet have an initial value, `combineLatest` cannot emit a combined state yet. This can be solved by loading an initial snapshot before receiving new signals, or by representing the unready state with an explicit data type. Do not use an arbitrary default value if it could lead to wrong business decisions.
 
-Behavior dẫn xuất cũng là một luồng cập nhật. Nếu downstream chỉ cần trạng thái mới nhất, có thể chia sẻ nó bằng `replay(1)` tương tự phần trước. Nếu cần giảm tần suất cập nhật giao diện, có thể dùng `sample(Duration)`; toán tử này có thể bỏ qua trạng thái trung gian, nên chỉ dùng khi giá trị mới nhất quan trọng hơn mọi lần chuyển tiếp.
+A derived Behavior is also an update stream. If downstream only needs the latest state, it can be shared with `replay(1)` as shown earlier. If UI update frequency needs to be reduced, `sample(Duration)` can be used; this operator may skip intermediate states, so use it only when the latest value matters more than every transition.
 
-## 8. Signal, event time và processing time
+## 8. Signal, Event Time, and Processing Time
 
-Một signal thường có ít nhất hai mốc thời gian cần phân biệt:
+A signal typically has at least two timestamps to distinguish:
 
-- **Event time**: thời điểm sự kiện thực sự xảy ra ở nguồn, thường được gắn vào payload.
-- **Processing time**: thời điểm ứng dụng nhận hoặc xử lý sự kiện.
+- **Event time**: when the event actually occurred at the source, usually included in the payload.
+- **Processing time**: when the application receives or processes the event.
 
-Hai thời điểm này có thể khác nhau do mạng trễ, hàng đợi, retry hoặc đồng hồ giữa các máy không đồng bộ. Nếu reducer cập nhật `updatedAt` bằng processing time, Behavior phản ánh lúc ứng dụng xử lý. Nếu dùng event time, Behavior phản ánh thời điểm nguồn cho biết sự kiện xảy ra. Hãy chọn đúng ý nghĩa cho nghiệp vụ.
+These two timestamps can differ due to network latency, queues, retries, or unsynchronized clocks across machines. If the reducer updates `updatedAt` using processing time, the Behavior reflects when the application processed it. If event time is used, the Behavior reflects when the source reported the event occurred. Choose the meaning that fits the business domain.
 
-Với sự kiện đến sai thứ tự, một reducer đơn giản như `scan` sẽ áp dụng theo thứ tự nhận. Nếu trạng thái phải dựa trên event time, cần sắp xếp trong một cửa sổ có giới hạn, dùng sequence number hoặc từ chối sự kiện cũ theo chính sách. Không thể sắp xếp chính xác một luồng vô hạn mà không có quy tắc về độ trễ tối đa hoặc watermark.
+With out-of-order events, a simple reducer like `scan` applies them in arrival order. If state must be based on event time, sorting within a bounded window, sequence numbers, or a policy to reject stale events is required. An unbounded stream cannot be sorted accurately without rules for maximum lateness or watermarks.
 
-Signal trùng cũng cần được xử lý rõ ràng. Với một event log có thể giao ít nhất một lần, dùng `eventId` và cơ chế deduplication trước reducer nếu sự kiện lặp không được phép áp dụng hai lần. Nếu hai signal có payload giống nhau nhưng đại diện cho hai lần xảy ra hợp lệ, không được loại chúng chỉ vì giá trị bằng nhau.
+Duplicate signals must also be handled explicitly. With an event log that may deliver at least once, use `eventId` and a deduplication mechanism before the reducer if duplicate events must not be applied twice. If two signals have identical payloads but represent two valid occurrences, they must not be dropped solely because their values are equal.
 
-## 9. Phân biệt Signal của FRP với `Signal<T>` trong Reactor
+## 9. Distinguishing FRP Signal from Reactor's `Signal<T>`
 
-Trong Reactor, `reactor.core.publisher.Signal<T>` là kiểu biểu diễn tín hiệu của giao thức Reactive Streams, chẳng hạn `onNext`, `onError` hoặc `onComplete`. Nó không đồng nghĩa với một domain event như `OrderPaid` hay `TemperatureChanged`.
+In Reactor, `reactor.core.publisher.Signal<T>` is the type representing Reactive Streams protocol signals, such as `onNext`, `onError`, or `onComplete`. It is not synonymous with a domain event like `OrderPaid` or `TemperatureChanged`.
 
-Có thể dùng `materialize()` để chuyển các tín hiệu giao thức thành phần tử dữ liệu và `dematerialize()` để khôi phục chúng:
+`materialize()` can be used to turn protocol signals into data elements, and `dematerialize()` to restore them:
 
 ```java
 Flux<Signal<Integer>> protocolSignals = Flux.just(1, 2)
@@ -214,16 +214,16 @@ Flux<Signal<Integer>> protocolSignals = Flux.just(1, 2)
 Flux<Integer> values = protocolSignals.dematerialize();
 ```
 
-`materialize` hữu ích khi cần quan sát hoặc xử lý chính các tín hiệu kết thúc như dữ liệu. Trong mô hình Behavior/Signal của bài này, domain signal là kiểu sự kiện do ứng dụng định nghĩa. Hãy đặt tên rõ ràng như `OrderPaid`, `CounterIncremented` hoặc `TemperatureChanged` để tránh nhầm với `Signal<T>` của Reactor.
+`materialize` is useful when terminal signals themselves need to be observed or handled as data. In the Behavior/Signal model of this lesson, a domain signal is an event type defined by the application. Use clear names such as `OrderPaid`, `CounterIncremented`, or `TemperatureChanged` to avoid confusion with Reactor's `Signal<T>`.
 
-## 10. Lỗi và backpressure trong mô hình trạng thái
+## 10. Errors and Backpressure in the State Model
 
-Một lỗi trong pipeline tạo Behavior có thể có hai bản chất khác nhau:
+An error in a pipeline building a Behavior can have two different natures:
 
-- Signal không hợp lệ theo quy tắc miền nghiệp vụ: có thể biểu diễn kết quả validation như dữ liệu, ghi nhận lý do và tiếp tục với signal khác.
-- Lỗi vận hành hoặc lỗi không thể phục hồi trong reducer/nguồn: thường trở thành `onError` và kết thúc subscription tạo Behavior.
+- A signal invalid under business rules: the validation result can be represented as data, the reason recorded, and processing continued with subsequent signals.
+- Operational or unrecoverable error in the reducer/source: typically becomes `onError` and terminates the subscription producing the Behavior.
 
-Nếu một signal sai làm reducer ném ngoại lệ, `scan` sẽ phát lỗi và subscription kết thúc. Với luồng dài hạn, có thể kiểm tra signal trước khi đưa vào reducer:
+If an invalid signal causes the reducer to throw an exception, `scan` emits an error and the subscription terminates. For long-lived streams, signals can be checked before entering the reducer:
 
 ```java
 Flux<CounterIncremented> validSignals = counterSignals
@@ -233,15 +233,15 @@ Flux<CounterBehavior> behavior = validSignals
     .scan(initial, CounterBehavior::apply);
 ```
 
-Ví dụ này bỏ signal có lượng tăng không hợp lệ. Nếu cần giải thích vì sao bị loại, hãy tạo `ValidationResult<CounterIncremented>` rồi tách nhánh hợp lệ và không hợp lệ thay vì chỉ `filter`.
+This example drops signals with non-positive increments. If you need to explain why an item was rejected, create a `ValidationResult<CounterIncremented>` and split valid and invalid branches instead of just using `filter`.
 
-Backpressure cũng cần được xem xét. Một subscriber chậm có thể không theo kịp mọi lần cập nhật Behavior. Nếu mỗi signal là giao dịch hoặc sự kiện kiểm toán, cần bảo toàn mọi signal bằng nguồn và hàng đợi phù hợp. Nếu Behavior chỉ phục vụ hiển thị trạng thái mới nhất, có thể chấp nhận gộp hoặc bỏ các trạng thái trung gian, miễn là trạng thái cuối vẫn đúng. `replay(1)` lưu một giá trị mới nhất cho subscriber đến sau; nó không tự quyết định chính sách overflow của toàn bộ nguồn hoặc bảo đảm mọi subscriber đang hoạt động tiêu thụ kịp.
+Backpressure must also be considered. A slow subscriber may not keep up with every Behavior update. If each signal is a transaction or audit event, every signal must be preserved using an appropriate source and queue. If the Behavior only serves to display the latest state, coalescing or dropping intermediate states may be acceptable as long as the final state remains accurate. `replay(1)` caches one latest value for late subscribers; it does not determine the overflow policy of the entire source or guarantee that every active subscriber keeps up.
 
-Không nên dùng một luồng trạng thái đã gộp thay cho event log khi cần kiểm toán hoặc tái dựng lịch sử. Hãy lưu signal/event ở nơi phù hợp và tạo Behavior như một projection có thể tính lại từ snapshot cùng các event tiếp theo.
+Do not use a coalesced state stream in place of an event log when auditing or history reconstruction is required. Persist signals/events in an appropriate store and build the Behavior as a projection that can be recomputed from a snapshot plus subsequent events.
 
-## 11. Kiểm thử Signal và Behavior bằng `StepVerifier`
+## 11. Testing Signal and Behavior with `StepVerifier`
 
-Vì Behavior được tạo từ signal bằng một reducer thuần, có thể kiểm tra toàn bộ chuỗi trạng thái một cách xác định:
+Because Behavior is produced from signals via a pure reducer, the entire state sequence can be verified deterministically:
 
 ```java
 CounterBehavior initial = new CounterBehavior(
@@ -272,26 +272,26 @@ StepVerifier.create(behavior)
     .verifyComplete();
 ```
 
-Nên bổ sung các trường hợp kiểm thử:
+The following test cases should be added:
 
-1. Không có signal: Behavior chỉ phát trạng thái ban đầu rồi hoàn tất nếu nguồn hữu hạn.
-2. Signal hợp lệ liên tiếp: mỗi signal tạo trạng thái đúng.
-3. Signal không hợp lệ: kiểm tra chính sách loại bỏ hoặc kết quả validation.
-4. Signal trùng: xác nhận deduplication đúng theo `eventId` nếu nghiệp vụ yêu cầu.
-5. Subscriber đến muộn: xác nhận `replay(1)` phát trạng thái mới nhất trước cập nhật tiếp theo.
-6. Upstream lỗi: xác nhận Behavior kết thúc bằng `onError` hoặc được phục hồi theo chính sách đã chọn.
+1. No signals: Behavior emits only the initial state and completes if the source is finite.
+2. Consecutive valid signals: each signal produces the expected state.
+3. Invalid signal: verify the drop policy or validation outcome.
+4. Duplicate signals: verify deduplication by `eventId` if required by business rules.
+5. Late subscriber: verify `replay(1)` emits the latest state before subsequent updates.
+6. Upstream error: verify the Behavior terminates with `onError` or recovers according to the chosen policy.
 
-Với logic thời gian, dùng virtual time hoặc timestamp cố định trong test thay vì phụ thuộc `Instant.now()` và `Thread.sleep`. Điều này làm kết quả dễ lặp lại và tránh test dao động theo tải máy.
+For time-dependent logic, use virtual time or fixed timestamps in tests rather than relying on `Instant.now()` and `Thread.sleep`. This makes results reproducible and prevents flaky tests due to machine load.
 
-## 12. Chọn mô hình phù hợp
+## 12. Choosing the Right Model
 
-| Nhu cầu | Mô hình phù hợp | Cân nhắc |
+| Need | Suitable Model | Considerations |
 |---|---|---|
-| Ghi nhận mọi lần xảy ra | `Flux<DomainSignal>` | Giữ event ID, event time và chính sách deduplication |
-| Tính trạng thái hiện tại từ sự kiện | `scan(initial, reducer)` | Reducer thuần, thứ tự sự kiện và trạng thái ban đầu |
-| Nhiều subscriber cùng quan sát một trạng thái | `replay(1)` hoặc sink replay latest | Vòng đời connection và chính sách subscriber chậm |
-| Tạo trạng thái từ nhiều nguồn hiện tại | `combineLatest` | Mỗi nguồn cần có giá trị ban đầu |
-| Chỉ cần giá trị mới nhất theo chu kỳ | `sample(Duration)` | Chấp nhận bỏ qua trạng thái trung gian |
-| Lưu lịch sử và tái dựng trạng thái | Event log + snapshot/projection | Behavior không thay thế lịch sử sự kiện |
+| Record every occurrence | `Flux<DomainSignal>` | Preserve event ID, event time, and deduplication policy |
+| Compute current state from events | `scan(initial, reducer)` | Pure reducer, event ordering, and initial state |
+| Multiple subscribers observing one state | `replay(1)` or replay-latest sink | Connection lifecycle and slow-subscriber policy |
+| Derive state from multiple current sources | `combineLatest` | Each source needs an initial value |
+| Only need the latest value periodically | `sample(Duration)` | Accepts skipping intermediate states |
+| Store history and reconstruct state | Event log + snapshot/projection | Behavior does not replace event history |
 
-Khi thiết kế một pipeline FRP, hãy xác định rõ dữ liệu nào là signal, dữ liệu nào là Behavior và ai sở hữu vòng đời của trạng thái. Signal mô tả những lần thay đổi; Behavior mô tả kết quả hiện tại sau khi áp dụng các thay đổi đó. Với Reactor, ta có thể biểu diễn signal bằng `Flux<DomainEvent>`, tạo các phiên bản Behavior bằng `scan`, chia sẻ trạng thái mới nhất bằng `replay(1)` hoặc `Sinks`, rồi kết hợp các Behavior bằng `combineLatest`. Cách tổ chức này giúp pipeline vừa giữ được ý nghĩa của sự kiện, vừa cung cấp trạng thái hiện tại nhất quán cho các thành phần tiêu thụ.
+When designing an FRP pipeline, clearly identify which data is a signal, which data is a Behavior, and who owns the state lifecycle. A Signal describes occurrences of change; a Behavior describes the current result after applying those changes. With Reactor, we can represent signals using `Flux<DomainEvent>`, produce Behavior versions with `scan`, share the latest state via `replay(1)` or `Sinks`, and combine Behaviors using `combineLatest`. This organization lets a pipeline preserve the meaning of events while providing a consistent current state to consumers.

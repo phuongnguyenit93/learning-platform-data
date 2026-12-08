@@ -1,42 +1,42 @@
-# Biểu diễn cây theo tầng LOUDS ở mức nguyên lý
+# LOUDS Level-Order Tree Representation at the Conceptual Level
 
-Trong chương **Biểu diễn gọn** của module COMPUTER_SCIENCE_DATA_STRUCTURES, ta xem cách lưu cấu trúc cây sao cho phần mô tả quan hệ cha–con chiếm ít bộ nhớ. Module này xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời rèn cách phân tích bất biến, thao tác và độ phức tạp thời gian, bộ nhớ để chọn cấu trúc phù hợp. LOUDS là viết tắt của *Level-Order Unary Degree Sequence* — chuỗi bậc nút theo mã đơn phân, được sắp theo thứ tự mức (level order).
+In the **Compact Representations** chapter of the COMPUTER_SCIENCE_DATA_STRUCTURES module, we examine how to store tree structures so that parent–child relationship metadata occupies minimal memory. This module builds a foundation in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training how to analyze invariants, operations, and time/space complexity to choose suitable structures. LOUDS stands for *Level-Order Unary Degree Sequence* — a sequence of node degrees in unary code, ordered by level order.
 
-## 1. Bài toán mà LOUDS giải quyết
+## 1. The Problem LOUDS Solves
 
-Một cây có thể được lưu bằng các đối tượng nút liên kết với nhau. Mỗi nút giữ giá trị và một hoặc nhiều con trỏ đến các nút con; đôi khi còn có con trỏ đến nút cha. Cách này trực quan và thuận tiện khi thêm, xóa hoặc di chuyển nhánh. Tuy nhiên, mỗi con trỏ cũng tiêu tốn bộ nhớ, các nút có thể nằm rải rác trong bộ nhớ, và việc cấp phát nhiều đối tượng nhỏ tạo thêm chi phí quản lý.
+A tree can be stored using linked node objects. Each node holds a value and one or more pointers to child nodes; sometimes there is also a pointer to the parent node. This is intuitive and convenient when adding, deleting, or moving branches. However, each pointer consumes memory, nodes may be scattered across memory, and allocating many small objects adds management overhead.
 
-Nếu cây đã được xây dựng và chủ yếu cần đọc, ta có thể muốn lưu cấu trúc của nó bằng một dãy liên tục, gọn hơn. **LOUDS** là viết tắt của *Level-Order Unary Degree Sequence* — chuỗi bậc nút theo mã đơn phân, được sắp theo thứ tự duyệt theo tầng.
+If the tree has already been built and is primarily read, we may want to store its structure in a more compact, contiguous sequence. **LOUDS** stands for *Level-Order Unary Degree Sequence* — a sequence of node degrees in unary encoding, arranged in level-order traversal.
 
-Ý tưởng cốt lõi:
+Core idea:
 
-1. Đánh số các nút theo thứ tự duyệt rộng (BFS), bắt đầu từ gốc.
-2. Với từng nút theo thứ tự đó, ghi số lượng nút con bằng một dãy bit đơn phân.
-3. Nối các dãy bit lại thành một bitvector.
+1. Number the nodes in breadth-first search (BFS) order, starting from the root.
+2. For each node in that order, write its child count as a unary bit sequence.
+3. Concatenate the bit sequences into a single bit vector.
 
-LOUDS mô tả cây có gốc và có thứ tự các con. Nó giữ được việc nút nào là cha của nút nào và thứ tự giữa các con, nhưng không tự lưu giá trị hoặc nhãn của nút. Các giá trị thường được đặt trong một mảng riêng theo cùng thứ tự BFS.
+LOUDS describes a rooted tree with ordered children. It preserves which node is the parent of which and the order among children, but it does not by itself store node values or labels. Values are typically placed in a separate array in the same BFS order.
 
-## 2. Quy ước mã hóa dùng trong bài
+## 2. Encoding Convention Used in This Lesson
 
-Có nhiều biến thể LOUDS khác nhau ở quy ước bit mở đầu hoặc nút giả. Để các ví dụ và công thức nhất quán, bài này dùng quy ước đơn giản sau:
+Several LOUDS variants differ in leading-bit conventions or dummy nodes. To keep examples and formulas consistent, this lesson uses the following simple convention:
 
-- Cây có đúng một nút gốc; không thêm nút giả.
-- Đánh số nút từ **1**, gốc là nút 1.
-- Thứ tự nút là BFS: xử lý gốc trước, sau đó từng tầng từ trái sang phải.
-- Với một nút có bậc d, tức có d con, ghi d bit 1, rồi một bit 0: d lần 1 theo sau bởi 0.
-- Nối các khối theo thứ tự BFS của các nút.
+- The tree has exactly one root node; no dummy node is added.
+- Nodes are numbered starting from **1**, with the root as node 1.
+- Node order is BFS: process the root first, then each level from left to right.
+- For a node of degree d, i.e., having d children, write d `1` bits followed by one `0` bit: d ones followed by 0.
+- Concatenate blocks in BFS order of the nodes.
 
-Bit 1 đại diện cho một cạnh đi đến một nút con; bit 0 kết thúc phần mô tả của một nút. Vì cây có n nút thì có đúng n−1 cạnh, bitvector có:
+A `1` bit represents an edge leading to a child node; a `0` bit terminates a node's description. Because a tree with n nodes has exactly n−1 edges, the bit vector has:
 
-- n−1 bit 1, mỗi bit ứng với một cạnh;
-- n bit 0, mỗi bit kết thúc một nút;
-- tổng cộng 2n−1 bit.
+- n−1 `1` bits, each corresponding to an edge;
+- n `0` bits, each terminating a node;
+- 2n−1 bits in total.
 
-Đây là kích thước của phần mã hóa cấu trúc cây, chưa tính mảng giá trị, nhãn cạnh và cấu trúc phụ trợ để truy vấn nhanh.
+This is the size of the structural tree encoding, excluding the value array, edge labels, and auxiliary structures for fast queries.
 
-## 3. Ví dụ mã hóa từng bước
+## 3. Step-by-Step Encoding Example
 
-Xét cây có thứ tự các con như sau:
+Consider an ordered tree as follows:
 
 ~~~text
              R
@@ -46,15 +46,15 @@ Xét cây có thứ tự các con như sau:
         C   D     E
 ~~~
 
-Duyệt theo tầng cho ta thứ tự nút:
+Level-order traversal yields the node numbering:
 
 ~~~text
 1:R, 2:A, 3:B, 4:C, 5:D, 6:E
 ~~~
 
-Bậc của từng nút theo thứ tự này:
+Degree of each node in this order:
 
-| Số nút | Nút | Số con | Khối LOUDS |
+| Node # | Node | Children | LOUDS Block |
 |---:|:---:|---:|:---:|
 | 1 | R | 2 | 110 |
 | 2 | A | 2 | 110 |
@@ -63,73 +63,73 @@ Bậc của từng nút theo thứ tự này:
 | 5 | D | 0 | 0 |
 | 6 | E | 0 | 0 |
 
-Nối các khối theo thứ tự trên:
+Concatenating blocks in the order above:
 
 ~~~text
 LOUDS = 110 | 110 | 10 | 0 | 0 | 0
       = 11011010000
 ~~~
 
-Ta có 5 bit 1 vì cây có 5 cạnh, và 6 bit 0 vì cây có 6 nút. Tổng cộng 11 bit, đúng bằng 2×6−1.
+We have 5 `1` bits because the tree has 5 edges, and 6 `0` bits because the tree has 6 nodes. Total: 11 bits, which equals 2×6−1.
 
-### Đọc lại chuỗi bit
+### Reading Back the Bit String
 
-Mỗi bit 0 kết thúc khối của một nút. Vì vậy, ta có thể quét chuỗi từ trái sang phải và chia nó thành các khối:
+Each `0` bit ends a node's block. Therefore, we can scan the sequence from left to right and partition it into blocks:
 
 ~~~text
 11 0 | 11 0 | 1 0 | 0 | 0 | 0
   R  |  A  |  B  | C | D | E
 ~~~
 
-Khối đầu tiên cho biết gốc R có hai con. Hai bit 1 đầu tiên tương ứng với hai cạnh đến A và B. Khối thứ hai cho biết A có hai con C và D. Khối thứ ba cho biết B có một con E. Ba khối cuối chỉ có bit 0, nên C, D và E là các nút lá.
+The first block indicates root R has two children. The first two `1` bits correspond to the two edges to A and B. The second block indicates A has two children C and D. The third block indicates B has one child E. The last three blocks contain only a `0` bit, so C, D, and E are leaf nodes.
 
-Điểm quan trọng là các bit 1 được đọc theo thứ tự toàn cục. Bit 1 thứ nhất chỉ nút 2, bit 1 thứ hai chỉ nút 3, bit 1 thứ ba chỉ nút 4, và cứ tiếp tục như vậy. Nói cách khác, bit 1 thứ k đại diện cho nút con có số thứ tự k+1.
+The key observation is that `1` bits are read in global order. The 1st `1` bit points to node 2, the 2nd `1` bit points to node 3, the 3rd `1` bit points to node 4, and so on. In other words, the k-th `1` bit represents the child node numbered k+1.
 
-## 4. Từ bitvector đến các thao tác trên cây
+## 4. From Bit Vector to Tree Operations
 
-Để hiểu các thao tác, cần phân biệt hai thao tác trên bitvector:
+To understand the operations, distinguish two operations on a bit vector:
 
-- rank_b(B, p): số bit bằng b trong đoạn từ đầu B đến vị trí p, tính cả vị trí p.
-- select_b(B, k): vị trí của lần xuất hiện thứ k của bit b, đếm từ 1.
+- rank_b(B, p): the number of `b` bits in B from the beginning up to and including position p.
+- select_b(B, k): the position of the k-th occurrence of bit `b`, counting from 1.
 
-Giả sử B là bitvector LOUDS theo quy ước ở mục 2. Gọi:
+Let B be a LOUDS bit vector under the convention in Section 2. Define:
 
-zᵢ = select₀(B, i), với z₀ = 0.
+zᵢ = select₀(B, i), with z₀ = 0.
 
-Như vậy, zᵢ là vị trí bit 0 kết thúc khối của nút thứ i.
+Thus, zᵢ is the position of the `0` bit terminating the block of the i-th node.
 
-### Tìm số con của một nút
+### Finding the Number of Children of a Node
 
-Số bit 1 trong khối của nút i chính là số con của nút đó:
+The number of `1` bits in node i's block is the child count of that node:
 
 degree(i) = rank₁(B, zᵢ) − rank₁(B, zᵢ₋₁)
 
-Trong ví dụ, khối của nút A (nút 2) nằm giữa bit 0 thứ nhất và bit 0 thứ hai. Trước khi kết thúc khối thứ nhất đã có 2 bit 1; đến hết khối thứ hai có 4 bit 1. Do đó A có 4−2=2 con.
+In the example, node A's block (node 2) lies between the 1st `0` bit and the 2nd `0` bit. By the end of the first block there are 2 `1` bits; by the end of the second block there are 4 `1` bits. Hence A has 4−2=2 children.
 
-### Tìm khoảng số thứ tự các con
+### Finding the Range of Child Numbers
 
-Vì các bit 1 tương ứng lần lượt với các nút 2, 3, 4, ..., các con của một nút luôn tạo thành một khoảng liên tiếp trong thứ tự BFS.
+Because `1` bits correspond sequentially to nodes 2, 3, 4, ..., the children of a node always form a contiguous range in BFS order.
 
-Nếu nút i có ít nhất một con, số thứ tự con đầu tiên và con cuối cùng là:
+If node i has at least one child, the first and last child numbers are:
 
 - firstChild(i) = rank₁(B, zᵢ₋₁) + 2
 - lastChild(i) = rank₁(B, zᵢ) + 1
 
-Với nút A, hai giá trị lần lượt là 2+2=4 và 4+1=5. Vì vậy các con của A là nút 4 và nút 5, tức C và D. Nếu bậc bằng 0 thì nút không có khoảng con; không áp dụng công thức tìm con đầu tiên hoặc con cuối cùng.
+For node A, the two values are 2+2=4 and 4+1=5. Thus A's children are nodes 4 and 5, i.e., C and D. If the degree is 0, the node has no child range; do not apply the first-child or last-child formulas.
 
-### Tìm cha của một nút
+### Finding the Parent of a Node
 
-Mọi nút trừ gốc đều tương ứng với một bit 1. Nút j tương ứng với bit 1 thứ j−1. Bit 1 đó nằm trong khối của nút cha. Số bit 0 đứng trước nó cho biết đã kết thúc bao nhiêu khối; khối kế tiếp chính là khối của cha:
+Every node except the root corresponds to a `1` bit. Node j corresponds to the (j−1)-th `1` bit. That `1` bit lies inside the parent node's block. The number of `0` bits preceding it tells how many blocks have already ended; the next block is the parent's block:
 
-parent(j) = rank₀(B, select₁(B, j−1)) + 1, với j > 1.
+parent(j) = rank₀(B, select₁(B, j−1)) + 1, for j > 1.
 
-Chẳng hạn, nút E có số thứ tự 6 nên tương ứng với bit 1 thứ 5. Bit này nằm trong khối thứ ba; có hai bit 0 đứng trước nó, nên cha của nút 6 là nút 2+1=3, tức B.
+For instance, node E has number 6 and therefore corresponds to the 5th `1` bit. This bit lies in the third block; there are two `0` bits before it, so the parent of node 6 is node 2+1=3, i.e., B.
 
-Các công thức trên dùng chỉ số bit và quy ước rank/select đã định nghĩa ở đây. Nếu một thư viện LOUDS dùng chỉ số bắt đầu từ 0 hoặc thêm bit mở đầu, cần điều chỉnh độ lệch chỉ số tương ứng.
+These formulas use the bit indexing and rank/select conventions defined here. If a LOUDS library uses 0-based indexing or adds a leading bit, adjust the index offsets accordingly.
 
-## 5. Dựng LOUDS bằng duyệt BFS
+## 5. Building LOUDS via BFS
 
-Có thể tạo LOUDS trực tiếp bằng một hàng đợi. Khi lấy một nút khỏi hàng đợi, ghi một bit 1 cho mỗi con và đưa các con vào cuối hàng đợi theo đúng thứ tự của chúng; sau đó ghi bit 0 để kết thúc khối của nút hiện tại.
+LOUDS can be built directly using a queue. When popping a node from the queue, emit a `1` bit for each child and push the children to the back of the queue in order; then emit a `0` bit to terminate the current node's block.
 
 Pseudocode:
 
@@ -149,71 +149,70 @@ while queue is not empty:
     B.append(0)
 ~~~
 
-Vòng lặp xử lý nút theo BFS vì hàng đợi là FIFO. Các con được thêm theo thứ tự nên thứ tự giữa anh chị em được bảo toàn. Mảng node_values lưu payload theo đúng số thứ tự nút trong LOUDS: phần tử đầu là gốc, phần tử tiếp theo là nút 2, v.v.
+The loop processes nodes in BFS order because the queue is FIFO. Children are added in order, so sibling order is preserved. The `node_values` array stores payloads in exact LOUDS node order: the first element is the root, the next is node 2, and so on.
 
-Với n nút, mỗi nút được lấy khỏi hàng đợi một lần và mỗi cạnh được xử lý một lần. Vì thế, thời gian dựng là O(n), còn bitvector cấu trúc có 2n−1 bit. Nếu cây đã có sẵn trong một mảng BFS, ta cũng có thể tạo các khối bằng cách lần lượt đọc bậc của từng nút.
+For n nodes, each node is dequeued once and each edge is processed once. Thus, construction time is O(n), and the structural bit vector has 2n−1 bits. If the tree is already stored in a BFS array, we can also build the blocks by reading the degree of each node sequentially.
 
-## 6. Bộ nhớ và độ phức tạp truy vấn
+## 6. Memory and Query Complexity
 
-Bản thân bitvector cần 2n−1 bit. Nếu bit được đóng gói sát trong bộ nhớ, phần cấu trúc này xấp xỉ n/4 byte khi n đủ lớn. Con số đó chưa bao gồm:
+The bit vector itself requires 2n−1 bits. If bits are tightly packed in memory, this structural portion is roughly n/4 bytes when n is large enough. That figure excludes:
 
-- mảng giá trị hoặc nhãn của n nút;
-- nhãn của n−1 cạnh nếu bài toán cần chúng;
-- chỉ mục phụ trợ cho rank/select;
-- phần đệm, căn chỉnh bộ nhớ và chi phí của cấu trúc lưu trữ cụ thể.
+- the array of values or labels for the n nodes;
+- labels for the n−1 edges if the problem requires them;
+- auxiliary indices for rank/select;
+- padding, memory alignment, and overhead of the specific storage structure.
 
-Để truy vấn nhanh, triển khai thực tế thường xây dựng chỉ mục rank/select trên bitvector. Với cấu trúc phụ trợ phù hợp, rank và select có thể được hỗ trợ trong thời gian hằng số trong khi chỉ tốn thêm một lượng bộ nhớ nhỏ so với bitvector. Nếu chỉ quét chuỗi bit thô mà không có chỉ mục, một truy vấn có thể phải đi qua nhiều bit và không còn bảo đảm thời gian hằng số.
+For fast queries, practical implementations usually build rank/select indices over the bit vector. With suitable auxiliary structures, rank and select can be supported in constant time while adding only a small memory overhead compared to the bit vector. Scanning the raw bit string without indices may traverse many bits per query and no longer guarantees constant time.
 
-| Công việc | Chi phí điển hình khi có rank/select |
+| Operation | Typical Cost with rank/select |
 |---|---:|
-| Dựng mã hóa từ cây | O(n) |
-| Tìm bậc của một nút | O(1) |
-| Tìm cha của một nút khác gốc | O(1) |
-| Tìm khoảng các con của một nút | O(1) |
-| Liệt kê tất cả k con | O(k) |
-| Duyệt toàn bộ cây | O(n) |
+| Build encoding from tree | O(n) |
+| Find degree of a node | O(1) |
+| Find parent of a non-root node | O(1) |
+| Find child range of a node | O(1) |
+| List all k children | O(k) |
+| Traverse entire tree | O(n) |
 
-Bảng này giả định bitvector đã có chỉ mục rank/select và thao tác truy cập mảng giá trị là O(1). Nó mô tả chi phí truy vấn cấu trúc; việc xử lý payload có thể tốn thêm thời gian tùy kiểu dữ liệu.
+This table assumes the bit vector has rank/select indices and accessing the value array is O(1). It describes structural query costs; processing payloads may incur additional time depending on data type.
 
-## 7. LOUDS phù hợp khi nào?
+## 7. When Is LOUDS Appropriate?
 
-LOUDS hữu ích khi cây tương đối ổn định và ứng dụng cần lưu hoặc đọc cấu trúc cây với mức sử dụng bộ nhớ thấp. Một số tình huống thường gặp:
+LOUDS is useful when the tree is relatively stable and the application needs to store or read the tree structure with low memory usage. Common scenarios include:
 
-- **Trie từ điển hoặc chỉ mục chuỗi:** lưu cấu trúc các nhánh theo tầng; nhãn cạnh và cờ kết thúc từ được lưu trong các mảng phụ trợ.
-- **Chỉ mục tĩnh:** cây được tạo trước rồi phục vụ nhiều truy vấn đọc.
-- **Dữ liệu phân cấp lớn:** cần tuần tự hóa cấu trúc và nạp lại theo một thứ tự nhất quán.
-- **Hệ thống chú trọng bộ nhớ đệm:** các bit và payload đặt trong mảng liên tục có thể tận dụng tính cục bộ bộ nhớ tốt hơn nhiều đối tượng nút cấp phát rời rạc.
+- **Dictionary tries or string indices:** store branch structure level by level; edge labels and end-of-word flags are stored in auxiliary arrays.
+- **Static indices:** the tree is built upfront and serves many read queries.
+- **Large hierarchical datasets:** need to serialize structure and reload it in a consistent order.
+- **Cache-conscious systems:** bits and payloads placed in contiguous arrays can exploit memory locality better than many separately allocated node objects.
 
-LOUDS kém thuận tiện hơn khi cấu trúc thay đổi thường xuyên. Chèn hoặc xóa một nút có thể làm dịch chuyển một phần bitvector và khiến các chỉ mục phụ trợ phải cập nhật. Có những cấu trúc bitvector động hỗ trợ cập nhật, nhưng chúng phức tạp hơn và có thể làm tăng chi phí bộ nhớ hoặc thời gian.
+LOUDS is less convenient when the structure changes frequently. Inserting or deleting a node can shift part of the bit vector and force auxiliary indices to be updated. Dynamic bit vector structures supporting updates exist, but they are more complex and can increase memory or time costs.
 
-LOUDS cũng không phải cách biểu diễn thay thế trực tiếp cho mọi cấu trúc dữ liệu:
+LOUDS is also not a drop-in replacement for every data structure:
 
-- Nó mô tả **cây có gốc**, không biểu diễn trực tiếp đồ thị tổng quát có chu trình hoặc một nút có nhiều cha.
-- Nó giữ thứ tự các con, nhưng nếu biểu diễn cây nhị phân mà một nút chỉ có một con, thứ tự một phần tử không cho biết đó là con trái hay con phải. Cần thêm thông tin vị trí hoặc dùng một quy ước mã hóa chuyên biệt.
-- Nó không tự lưu giá trị nút, nhãn cạnh hay nội dung chuỗi. Những dữ liệu đó phải được lưu riêng và căn chỉnh với thứ tự BFS.
-- Các thao tác dựa trên duyệt sâu hoặc lấy một cây con không nhất thiết đơn giản như với biểu diễn con trỏ; cần xem xét thêm cấu trúc phụ trợ và mẫu truy vấn thực tế.
+- It describes a **rooted tree**, and does not directly represent general graphs with cycles or nodes with multiple parents.
+- It preserves child order, but if representing a binary tree where a node has only one child, a single-element order does not tell whether it is a left child or right child. Position metadata or a dedicated encoding convention is needed.
+- It does not store node values, edge labels, or string contents itself. Those must be stored separately and aligned with BFS order.
+- Operations based on depth-first traversal or extracting a subtree are not necessarily as straightforward as with pointer-based representations; auxiliary structures and actual query patterns must be considered.
 
-## 8. Cách chọn giữa LOUDS và biểu diễn cây khác
+## 8. Choosing Between LOUDS and Other Tree Representations
 
-| Nhu cầu chính | Biểu diễn thường phù hợp |
+| Primary Need | Usually Suitable Representation |
 |---|---|
-| Thêm, xóa, nối nhánh thường xuyên | Nút liên kết với danh sách con hoặc mảng con động |
-| Truy cập nút theo chỉ số và duyệt theo tầng | Mảng hoặc danh sách nút theo BFS |
-| Lưu cây tĩnh với cấu trúc gọn | LOUDS kèm chỉ mục rank/select |
-| Cây nhị phân cần phân biệt rõ con trái và con phải | Biểu diễn nhị phân có vị trí con rõ ràng |
-| Quan hệ nhiều-nhiều, có chu trình | Danh sách kề hoặc cấu trúc đồ thị phù hợp |
+| Frequent add, delete, splice operations | Linked nodes with child lists or dynamic child arrays |
+| Indexing nodes and level-order traversal | BFS node array or list |
+| Static tree storage with compact structure | LOUDS with rank/select index |
+| Binary tree requiring clear left/right distinction | Binary representation with explicit child slots |
+| Many-to-many relationships, cycles | Adjacency list or appropriate graph structure |
 
-Khi lựa chọn, hãy bắt đầu từ các thao tác mà chương trình thực hiện nhiều nhất. Nếu cần cập nhật liên tục, tính đơn giản của biểu diễn con trỏ hoặc danh sách con thường có giá trị hơn phần tiết kiệm bit. Nếu cây gần như bất biến, số nút lớn và truy vấn đọc là chủ yếu, LOUDS có thể giảm đáng kể bộ nhớ dành cho quan hệ cha–con.
+When choosing, start from the operations your program performs most often. If continuous updates are needed, the simplicity of pointer or child-list representations is usually worth more than saving bits. If the tree is nearly immutable, node count is large, and read queries dominate, LOUDS can substantially reduce memory spent on parent–child links.
 
-## 9. Tự kiểm tra cách hiểu
+## 9. Self-Check Questions
 
-Với cây ở ví dụ trên, hãy thử trả lời:
+Using the example tree above, try answering:
 
-1. Vì sao chuỗi LOUDS có 6 bit 0 và 5 bit 1?
-2. Khối thứ ba là 10 cho biết điều gì về nút B?
-3. Bit 1 thứ năm đại diện cho nút nào, và khối chứa bit đó cho biết cha của nút ấy là ai?
-4. Nếu chỉ lưu bitvector mà bỏ mảng payload, ta có khôi phục được các giá trị R, A, B, C, D, E không?
-5. Nếu cây cần chèn và xóa nhánh liên tục, yếu tố nào khiến LOUDS kém thuận tiện hơn biểu diễn bằng nút liên kết?
+1. Why does the LOUDS string have 6 `0` bits and 5 `1` bits?
+2. What does the third block `10` tell us about node B?
+3. Which node does the fifth `1` bit represent, and which node does the block containing that bit identify as its parent?
+4. If we store only the bit vector and discard the payload array, can we recover the values R, A, B, C, D, E?
+5. If the tree requires continuous branch insertions and deletions, what makes LOUDS less convenient than a linked-node representation?
 
-Một câu trả lời tốt cần phân biệt rõ **cấu trúc cây** và **dữ liệu gắn trên nút**, đồng thời nêu được điều kiện để các truy vấn rank/select đạt thời gian hằng số. Đó là cơ sở để đánh giá LOUDS như một lựa chọn biểu diễn gọn trong thiết kế cấu trúc dữ liệu.
-
+A good answer clearly distinguishes **tree structure** from **node-attached data**, and states the condition under which rank/select queries achieve constant time. That is the basis for evaluating LOUDS as a compact representation choice in data structure design.

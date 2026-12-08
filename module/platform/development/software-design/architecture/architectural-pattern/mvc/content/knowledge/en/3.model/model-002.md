@@ -1,94 +1,94 @@
-# Vì sao Model không đồng nghĩa với bảng hoặc thực thể cơ sở dữ liệu
+# Why the Model Is Not Synonymous with a Database Table or Entity
 
-Trong một ứng dụng quản lý công việc, người dùng nhìn thấy một **Công việc** có tiêu đề, người phụ trách, hạn hoàn thành và trạng thái. Khi người dùng bấm nút hoàn thành, ứng dụng phải quyết định thao tác đó có hợp lệ hay không, cập nhật trạng thái và phản ánh kết quả lên giao diện.
+In a task management application, a user sees a **Task** with a title, assignee, due date, and status. When the user clicks the complete button, the application must decide whether that operation is valid, update the status, and reflect the result in the UI.
 
-Ta có thể lưu công việc trong một bảng `tasks`, và dùng một đối tượng Java được ánh xạ bởi ORM để đọc ghi từng dòng. Tuy nhiên, khái niệm **Model** trong mô hình Model–View–Controller (MVC) rộng hơn cả bảng dữ liệu lẫn đối tượng ánh xạ đó. Model biểu diễn thông tin và trạng thái mà ứng dụng quan tâm, cùng các quy tắc và hành vi gắn với miền nghiệp vụ. Bảng và thực thể ORM là những cách có thể dùng để lưu trữ hoặc hiện thực một phần của Model.
+We can store tasks in a `tasks` table and use a Java object mapped by an ORM to read and write individual rows. However, the concept of **Model** in the Model–View–Controller (MVC) pattern is broader than both the database table and that mapped object. The Model represents the information and state the application cares about, along with the rules and behaviors tied to the business domain. Tables and ORM entities are ways that can be used to store or implement part of the Model.
 
-Phân biệt được ba khái niệm này giúp ứng dụng không bị chi phối quá mức bởi cấu trúc cơ sở dữ liệu, đồng thời giữ quy tắc nghiệp vụ nhất quán dù dữ liệu được truy cập từ trang web, API hay tác vụ nền.
+Distinguishing these three concepts prevents the application from being overly dictated by database structure, while keeping business rules consistent whether data is accessed from a web page, an API, or a background job.
 
-## 1. Model có ý nghĩa gì trong MVC?
+## 1. What Does Model Mean in MVC?
 
-Trong MVC, ba thành phần đảm nhiệm ba nhóm trách nhiệm:
+In MVC, the three components take on three groups of responsibilities:
 
-| Thành phần | Trọng tâm | Ví dụ trong chức năng quản lý công việc |
+| Component | Focus | Example in Task Management |
 |---|---|---|
-| **Model** | Trạng thái, dữ liệu có ý nghĩa trong miền ứng dụng và quy tắc xử lý chúng | Công việc có trạng thái, người phụ trách; công việc đã hủy không thể được hoàn thành |
-| **View** | Trình bày thông tin và cung cấp điều khiển tương tác | Trang chi tiết hiển thị tiêu đề, trạng thái và nút Hoàn thành |
-| **Controller** | Tiếp nhận yêu cầu, điều phối xử lý và chọn phản hồi | Nhận `POST /tasks/42/complete`, gọi ca sử dụng và trả redirect hoặc JSON |
+| **Model** | State, meaningful data in the application domain, and rules governing them | A task has a status and assignee; a cancelled task cannot be completed |
+| **View** | Presenting information and providing interactive controls | Detail page displaying title, status, and Complete button |
+| **Controller** | Receiving requests, coordinating processing, and choosing the response | Receives `POST /tasks/42/complete`, invokes the use case, and returns a redirect or JSON |
 
-Model trả lời những câu hỏi như:
+The Model answers questions such as:
 
-- Ứng dụng đang quản lý những khái niệm nào và trạng thái của chúng ra sao?
-- Một đối tượng có thể thực hiện những hành động nào?
-- Điều kiện nào phải luôn đúng để dữ liệu có ý nghĩa và hợp lệ?
-- Khi một hành động xảy ra, trạng thái nghiệp vụ thay đổi như thế nào?
+- What concepts is the application managing, and what are their states?
+- What actions can an object perform?
+- What conditions must always hold true for data to be meaningful and valid?
+- When an action occurs, how does business state change?
 
-Vì vậy, Model không chỉ là một túi thuộc tính. Tùy cách thiết kế, nó có thể bao gồm đối tượng miền (domain object), giá trị miền (value object), tập hợp đối tượng có ranh giới nhất quán (aggregate), quy tắc nghiệp vụ và các dịch vụ miền cần phối hợp nhiều đối tượng. Trong ứng dụng nhỏ, những phần này có thể đơn giản và ít lớp; trong ứng dụng lớn, chúng thường được tổ chức rõ ràng hơn.
+Therefore, the Model is not just a bag of properties. Depending on the design, it may include domain objects, value objects, groups of objects with a consistency boundary (aggregates), business rules, and domain services that coordinate multiple objects. In a small application, these parts may be simple with few classes; in a large application, they are typically organized more explicitly.
 
-Thuật ngữ này có sắc thái khác nhau giữa các framework. Trong bài học này, **Model** chỉ phần trạng thái và ý nghĩa nghiệp vụ của ứng dụng. Một đối tượng có tên `Model` mà framework cung cấp để chuyển thuộc tính sang template là vùng dữ liệu trình bày (view model), không nhất thiết là Domain Model.
+This term carries nuances across frameworks. In this lesson, **Model** refers to the state and business meaning of the application. An object named `Model` provided by a framework to pass attributes to a template is a presentation data container (view model), not necessarily the Domain Model.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> V[View]
-    V -->|Yêu cầu| C[Controller]
-    C --> A[Ca sử dụng / Application Service]
-    A --> M[Model nghiệp vụ]
-    M <--> P[Tầng lưu trữ]
+    U[User] --> V[View]
+    V -->|Request| C[Controller]
+    C --> A[Use Case / Application Service]
+    A --> M[Business Model]
+    M <--> P[Persistence Layer]
     A --> C
     C --> V
     V --> U
 ```
 
-Sơ đồ cho thấy một cách tổ chức phổ biến trong ứng dụng web nhiều lớp. Application Service và tầng lưu trữ là các lớp triển khai thường gặp; chúng không phải là hai thành phần bổ sung bắt buộc của định nghĩa MVC. Trong ứng dụng đơn giản, Controller có thể gọi trực tiếp Model hoặc Repository. Dù tổ chức thế nào, Model vẫn là phần thể hiện trạng thái và quy tắc của ứng dụng.
+The diagram shows a common way of organizing a layered web application. Application Service and the persistence layer are common implementation layers; they are not two mandatory additions to the definition of MVC. In a simple application, the Controller may call the Model or Repository directly. Regardless of how it is organized, the Model remains the part that expresses the application's state and rules.
 
-## 2. Bảng cơ sở dữ liệu là cấu trúc lưu trữ
+## 2. A Database Table Is a Storage Structure
 
-Bảng cơ sở dữ liệu được thiết kế để lưu trữ và truy vấn dữ liệu theo một hệ quản trị cụ thể. Nó có tên bảng, cột, kiểu dữ liệu, khóa chính, khóa ngoại, chỉ mục và các ràng buộc ở mức lưu trữ.
+A database table is designed to store and query data according to a specific database management system. It has a table name, columns, data types, primary keys, foreign keys, indexes, and storage-level constraints.
 
-Ví dụ, bảng `tasks` có thể có cấu trúc:
+For example, the `tasks` table might have this structure:
 
-| Cột | Kiểu dữ liệu minh họa | Ý nghĩa lưu trữ |
+| Column | Illustrative Data Type | Storage Meaning |
 |---|---|---|
-| `id` | `BIGINT` | Khóa định danh bản ghi |
-| `title` | `VARCHAR(200)` | Tiêu đề được lưu |
-| `status` | `VARCHAR(30)` | Mã trạng thái |
-| `assignee_id` | `BIGINT` | Khóa tham chiếu đến người phụ trách |
-| `due_at` | `TIMESTAMP` | Thời hạn |
-| `completed_at` | `TIMESTAMP NULL` | Thời điểm hoàn thành, nếu có |
+| `id` | `BIGINT` | Record identifier key |
+| `title` | `VARCHAR(200)` | Stored title |
+| `status` | `VARCHAR(30)` | Status code |
+| `assignee_id` | `BIGINT` | Foreign reference to assignee |
+| `due_at` | `TIMESTAMP` | Due date |
+| `completed_at` | `TIMESTAMP NULL` | Completion timestamp, if any |
 
-Bảng cho biết dữ liệu được tổ chức và lưu ra sao. Bản thân bảng không mô tả đầy đủ ý nghĩa của hành động `complete`, chẳng hạn trạng thái nào được phép chuyển sang hoàn thành, ai có quyền thực hiện hay cần ghi nhận thời điểm nào. Những quy tắc đó thuộc về nghiệp vụ của ứng dụng.
+The table tells us how data is organized and stored. The table itself does not fully describe the meaning of a `complete` action, such as which statuses are allowed to transition to completed, who has permission to perform it, or which timestamp needs to be recorded. Those rules belong to the application's business logic.
 
-Một khái niệm nghiệp vụ có thể được lưu qua nhiều bảng. Ví dụ, lịch sử thay đổi trạng thái có thể được lưu trong `task_status_history`; thông tin người phụ trách nằm trong bảng `users`; nhãn của công việc có thể nằm trong `task_labels` và bảng liên kết `task_label_assignments`. Khi tải một Công việc, ứng dụng có thể kết hợp dữ liệu từ các bảng này thành một Model có ý nghĩa với nghiệp vụ.
+A single business concept can be stored across multiple tables. For example, status change history can be stored in `task_status_history`; assignee details reside in the `users` table; task labels can reside in `task_labels` and the join table `task_label_assignments`. When loading a Task, the application can combine data from these tables into a Model that is meaningful to the business.
 
-Chiều ngược lại cũng đúng: một bảng có thể chứa các cột phục vụ lưu trữ, kiểm toán hoặc tối ưu truy vấn mà người dùng nghiệp vụ không xem là một thuộc tính độc lập của khái niệm Công việc. Ví dụ `created_at`, `updated_at`, `version` hoặc cờ xóa mềm có thể cần cho hạ tầng lưu trữ nhưng không nhất thiết là hành vi miền.
+The reverse is also true: a table may contain columns serving storage, auditing, or query optimization purposes that business users do not regard as standalone attributes of the Task concept. For instance, `created_at`, `updated_at`, `version`, or a soft-delete flag may be necessary for storage infrastructure without being domain behavior.
 
 ```mermaid
 flowchart TB
-    subgraph Domain[Khái niệm nghiệp vụ]
-        T[Model Công việc]
-        T --> A[Thông tin và trạng thái]
-        T --> B[Quy tắc chuyển trạng thái]
-        T --> C[Người phụ trách và nhãn]
+    subgraph Domain[Business Concept]
+        T[Task Model]
+        T --> A[Information and state]
+        T --> B[State transition rules]
+        T --> C[Assignee and labels]
     end
-    subgraph Storage[Cấu trúc lưu trữ]
+    subgraph Storage[Storage Structure]
         X[(tasks)]
         Y[(users)]
         Z[(task_status_history)]
         W[(task_label_assignments)]
     end
-    T -. ánh xạ dữ liệu .-> X
-    C -. tham chiếu .-> Y
-    T -. lịch sử .-> Z
-    C -. liên kết .-> W
+    T -. data mapping .-> X
+    C -. reference .-> Y
+    T -. history .-> Z
+    C -. association .-> W
 ```
 
-Đường ánh xạ giữa Model và cơ sở dữ liệu có thể thay đổi theo thời gian. Ứng dụng có thể tách một bảng lớn thành nhiều bảng, đổi tên cột, thêm chỉ mục hoặc chuyển sang một hệ lưu trữ khác mà khái niệm nghiệp vụ Công việc vẫn giữ nguyên.
+The mapping path between the Model and the database can change over time. An application may split a large table into several tables, rename columns, add indexes, or migrate to another storage engine while the business concept of Task remains unchanged.
 
-## 3. Thực thể ORM là đối tượng ánh xạ dữ liệu
+## 3. An ORM Entity Is a Data-Mapping Object
 
-ORM (Object–Relational Mapping) giúp chương trình làm việc với dữ liệu quan hệ thông qua đối tượng. Một ORM entity thường ánh xạ một bản ghi hoặc một phần cấu trúc quan hệ, có định danh, thuộc tính và các quan hệ được ORM quản lý.
+ORM (Object–Relational Mapping) helps a program work with relational data through objects. An ORM entity typically maps a record or part of a relational structure, holding an identifier, attributes, and relationships managed by the ORM.
 
-Ví dụ với JPA, một lớp có thể được ánh xạ vào bảng `tasks`:
+For example, with JPA, a class can be mapped to the `tasks` table:
 
 ```java
 @Entity
@@ -99,7 +99,7 @@ public class TaskEntity {
 
     private String title;
 
-    // Mã trạng thái được lưu; adapter chịu trách nhiệm chuyển đổi sang kiểu miền.
+    // Stored status code; an adapter is responsible for converting to the domain type.
     private String status;
 
     @Column(name = "assignee_id")
@@ -111,27 +111,27 @@ public class TaskEntity {
     @Version
     private long version;
 
-    // Getter, setter và constructor được lược bỏ.
+    // Getters, setters, and constructor omitted.
 }
 ```
 
-Lớp `TaskEntity` phản ánh cách lưu dữ liệu và có thể chứa chi tiết phục vụ ORM như `@Table`, `@Column`, `@Version`, quan hệ tải dữ liệu hoặc constructor theo yêu cầu của framework. Nó giúp chuyển đổi giữa hàng dữ liệu và đối tượng trong bộ nhớ.
+The `TaskEntity` class reflects how data is stored and may contain ORM-specific details such as `@Table`, `@Column`, `@Version`, fetch associations, or constructors required by the framework. It helps convert between database rows and in-memory objects.
 
-Tuy nhiên, một ORM entity không tự động bảo đảm mọi quy tắc nghiệp vụ của Công việc. Nếu lớp chỉ có getter và setter, bất kỳ nơi nào có quyền truy cập cũng có thể thay đổi `status` tùy ý. Khi đó, quy tắc chuyển trạng thái có thể bị lặp lại ở nhiều Controller hoặc Service.
+However, an ORM entity does not automatically guarantee all business rules of a Task. If the class only has getters and setters, any code with access can change `status` arbitrarily. In that case, state transition rules risk being duplicated across multiple Controllers or Services.
 
-Điểm cần phân biệt là:
+The distinction to keep in mind is:
 
-- **Bảng** mô tả cấu trúc lưu trữ ở cơ sở dữ liệu.
-- **ORM entity** mô tả đối tượng được ánh xạ để ORM đọc và ghi dữ liệu.
-- **Model nghiệp vụ** mô tả khái niệm, trạng thái và quy tắc mà ứng dụng cần bảo vệ.
+- **Table** describes the storage structure in the database.
+- **ORM entity** describes the mapped object used by the ORM to read and write data.
+- **Business Model** describes the concepts, state, and rules the application must protect.
 
-Ba khái niệm có thể được hiện thực trong cùng một lớp ở ứng dụng đơn giản, nhưng chúng vẫn trả lời những câu hỏi thiết kế khác nhau.
+These three concepts may be implemented in the same class in a simple application, yet they still answer different design questions.
 
-## 4. Ví dụ: Model Công việc bảo vệ quy tắc nghiệp vụ
+## 4. Example: Task Model Protecting Business Rules
 
-Giả sử quy trình của ứng dụng cho phép công việc chuyển từ `IN_PROGRESS` sang `COMPLETED`, nhưng không cho phép hoàn thành một công việc đã bị hủy. Quy tắc này cần được áp dụng dù yêu cầu đến từ trang HTML, API hay một tác vụ tự động.
+Suppose the application's workflow allows a task to transition from `IN_PROGRESS` to `COMPLETED`, but forbids completing a task that has already been cancelled. This rule must apply whether the request comes from an HTML page, an API, or an automated job.
 
-Một Model miền có thể biểu diễn quy tắc ngay tại hành vi thay đổi trạng thái:
+A domain Model can express the rule directly in the state-changing behavior:
 
 ```java
 public enum TaskStatus {
@@ -156,12 +156,12 @@ public final class Task {
     public void complete(Instant now) {
         if (status == TaskStatus.CANCELLED) {
             throw new InvalidTaskTransitionException(
-                    "Không thể hoàn thành công việc đã bị hủy.");
+                    "Cannot complete a cancelled task.");
         }
 
         if (status != TaskStatus.IN_PROGRESS) {
             throw new InvalidTaskTransitionException(
-                    "Công việc phải ở trạng thái đang thực hiện.");
+                    "Task must be in progress.");
         }
 
         status = TaskStatus.COMPLETED;
@@ -175,11 +175,11 @@ public final class Task {
 }
 ```
 
-Đoạn mã tập trung vào ý nghĩa nghiệp vụ: một Công việc chỉ hoàn thành khi đang được thực hiện. `Task` không cần biết request đến từ HTTP, trang nào đang hiển thị hay dữ liệu được lưu bằng bảng nào. Lớp `TaskId` có thể là một value object để tránh nhầm lẫn định danh công việc với các loại ID khác.
+This snippet focuses on business meaning: a Task can only be completed when it is in progress. `Task` does not need to know whether the request came from HTTP, which page is being displayed, or which table stores the data. The `TaskId` class can be a value object to avoid confusing task identifiers with other kinds of IDs.
 
-Đây là ví dụ rút gọn; trong ứng dụng thực tế cần bổ sung cách khởi tạo hoặc tái tạo đối tượng từ dữ liệu đã lưu, quy tắc sửa tiêu đề, phân công, hủy công việc và các bất biến liên quan. Thời gian `now` được truyền vào giúp kiểm thử hành vi mà không phụ thuộc trực tiếp vào đồng hồ hệ thống.
+This is a condensed example; a real application would need to add how objects are initialized or reconstituted from persisted data, rules for editing titles, assigning, cancelling tasks, and related invariants. Passing `now` makes it possible to test behavior without directly depending on the system clock.
 
-Application Service có thể điều phối việc tải, kiểm tra quyền và lưu Model:
+An Application Service can coordinate loading, authorization checks, and saving the Model:
 
 ```java
 @Transactional
@@ -193,49 +193,49 @@ public void completeTask(TaskId taskId, UserId actorId) {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Repository cung cấp Model từ tầng lưu trữ và nhận Model để lưu lại.
-- Permission policy xác định người dùng có quyền thực hiện ca sử dụng hay không.
-- Model `Task` bảo vệ quy tắc chuyển trạng thái.
-- Application Service điều phối các bước trong một transaction.
+- The Repository provides the Model from the persistence layer and accepts the Model to save it back.
+- The permission policy determines whether the user has permission to execute the use case.
+- The `Task` Model protects the state transition rules.
+- The Application Service coordinates the steps within a transaction.
 
-Kiểm tra quyền và quy tắc miền có liên quan nhưng không đồng nhất. Người dùng có quyền cập nhật một công việc vẫn không thể thực hiện một chuyển trạng thái bị nghiệp vụ cấm. Ngược lại, chuyển trạng thái hợp lệ về mặt miền cũng không có nghĩa mọi người dùng đều được phép thực hiện.
+Permission checks and domain rules are related but not identical. A user with permission to update a task still cannot perform a state transition forbidden by business rules. Conversely, a domain-valid state transition does not mean every user is allowed to perform it.
 
-## 5. Khi nào tách Model nghiệp vụ khỏi ORM entity?
+## 5. When to Separate the Business Model from the ORM Entity?
 
-Không có quy tắc rằng mọi dự án đều phải tạo hai lớp riêng cho mỗi khái niệm. Quyết định phụ thuộc độ phức tạp của nghiệp vụ, số loại giao diện, cách lưu trữ và mức độ thay đổi dự kiến.
+There is no rule requiring every project to create two separate classes for every concept. The decision depends on business complexity, the number of interfaces, storage approach, and expected rate of change.
 
-### Dùng chung một lớp có thể phù hợp
+### Sharing a Single Class Can Be Appropriate
 
-Với chức năng CRUD đơn giản, dữ liệu gần như chỉ được tạo, đọc, sửa và xóa, một JPA entity có thể đồng thời đóng vai trò Model. Cách này giảm số lớp và mã ánh xạ. Nó phù hợp khi:
+For simple CRUD features where data is mostly created, read, updated, and deleted, a JPA entity can simultaneously play the role of the Model. This reduces the number of classes and mapping code. It works well when:
 
-- Quy tắc nghiệp vụ ít và dễ biểu diễn ngay trong entity.
-- Cấu trúc lưu trữ gần với cấu trúc khái niệm của ứng dụng.
-- Không có nhiều cách biểu diễn dữ liệu khác nhau cho các giao diện.
-- Ranh giới giữa trường được phép sửa và trường nội bộ được kiểm soát rõ ràng.
+- Business rules are few and easy to express directly in the entity.
+- The storage structure closely matches the application's conceptual structure.
+- There are not many different data representations across interfaces.
+- The boundary between editable fields and internal fields is clearly controlled.
 
-Ngay cả khi dùng chung lớp, không nên để Controller tùy ý thay đổi mọi thuộc tính. Hãy cung cấp hành vi có ý nghĩa và kiểm tra dữ liệu đầu vào tại ranh giới ứng dụng.
+Even when sharing a class, Controllers should not arbitrarily modify every attribute. Provide meaningful behaviors and validate input data at the application boundary.
 
-### Tách riêng có lợi khi nghiệp vụ phức tạp
+### Separating Helps When Business Logic Is Complex
 
-Khi một khái niệm nghiệp vụ trải qua nhiều bảng, có nhiều bất biến, hoặc cần phục vụ nhiều giao diện, tách Model miền khỏi lớp persistence thường giúp giảm phụ thuộc. Ví dụ:
+When a business concept spans multiple tables, has many invariants, or needs to serve multiple interfaces, separating the domain Model from the persistence class often reduces coupling. For example:
 
 ```java
-// Đối tượng nghiệp vụ, không mang annotation của JPA.
+// Business object, carrying no JPA annotations.
 public final class Task {
-    // Trạng thái, hành vi và quy tắc của Công việc.
+    // State, behavior, and rules of the Task.
 }
 
-// Đối tượng dành cho ORM và cấu trúc lưu trữ.
+// Object dedicated to ORM and storage structure.
 @Entity
 @Table(name = "tasks")
 public class TaskJpaEntity {
-    // ID, các cột, version và mapping của JPA.
+    // ID, columns, version, and JPA mappings.
 }
 ```
 
-Một mapper chuyển đổi giữa hai dạng:
+A mapper converts between the two forms:
 
 ```java
 public final class TaskMapper {
@@ -258,30 +258,30 @@ public final class TaskMapper {
 }
 ```
 
-Các phương thức `reconstitute`, getter và setter trong ví dụ là API minh họa cần được định nghĩa theo thiết kế thực tế. Mapper làm rõ rằng đối tượng nghiệp vụ và đối tượng lưu trữ có thể có cấu trúc khác nhau.
+The `reconstitute`, getter, and setter methods in the example are illustrative APIs to be defined according to the actual design. The mapper makes clear that the business object and the storage object can have different structures.
 
-Việc tách riêng hữu ích khi:
+Separation is useful when:
 
-- Một Model được tạo từ nhiều bảng hoặc nhiều nguồn dữ liệu.
-- Quy tắc nghiệp vụ cần được kiểm thử độc lập với ORM và cơ sở dữ liệu.
-- Cấu trúc bảng thường xuyên thay đổi vì yêu cầu lưu trữ hoặc hiệu năng.
-- Cùng một nghiệp vụ được gọi từ web, API, message consumer hoặc tác vụ nền.
-- ORM entity có nhiều chi tiết kỹ thuật không nên lan sang phần nghiệp vụ.
+- One Model is built from multiple tables or multiple data sources.
+- Business rules need to be tested independently of the ORM and database.
+- Table schemas change frequently due to storage or performance requirements.
+- The same business logic is invoked from web, API, message consumers, or background jobs.
+- ORM entities carry many technical details that should not leak into business logic.
 
-Tách lớp cũng có chi phí: cần mapper, thêm mã và phải duy trì chuyển đổi hai chiều. Chỉ nên tách khi lợi ích về ranh giới và khả năng thay đổi lớn hơn chi phí đó.
+Separating classes also has a cost: mappers are needed, more code is written, and two-way conversion must be maintained. Separate only when the benefits of clearer boundaries and adaptability outweigh that cost.
 
-## 6. Phân biệt các loại dữ liệu trong một request
+## 6. Distinguishing Data Types Within a Request
 
-Một lỗi phổ biến là dùng một đối tượng cho tất cả các bước: nhận request, xử lý nghiệp vụ, lưu cơ sở dữ liệu và trả kết quả cho View. Mỗi bước có mục đích và quyền sở hữu dữ liệu khác nhau.
+A common mistake is using one object for every step: receiving the request, processing business logic, saving to the database, and returning results to the View. Each step has a different purpose and data ownership.
 
-| Loại dữ liệu | Vai trò | Ví dụ |
+| Data Type | Role | Example |
 |---|---|---|
-| Request DTO / Form object | Mô tả dữ liệu client được phép gửi | `CompleteTaskRequest` hoặc form có trường ghi chú |
-| Domain Model | Biểu diễn khái niệm và quy tắc nghiệp vụ | `Task`, `TaskId`, `TaskStatus` |
-| Persistence entity | Biểu diễn dữ liệu theo cách ORM lưu trữ | `TaskJpaEntity` ánh xạ bảng `tasks` |
-| ViewModel / Response DTO | Cung cấp dữ liệu phù hợp cho giao diện hoặc API | `TaskDetailView` gồm tiêu đề, nhãn trạng thái và tên người phụ trách |
+| Request DTO / Form object | Describes the data the client is allowed to submit | `CompleteTaskRequest` or a form with a notes field |
+| Domain Model | Represents business concepts and rules | `Task`, `TaskId`, `TaskStatus` |
+| Persistence entity | Represents data the way the ORM stores it | `TaskJpaEntity` mapped to `tasks` table |
+| ViewModel / Response DTO | Provides data suitable for the UI or API | `TaskDetailView` with title, status label, and assignee name |
 
-Luồng dữ liệu minh họa:
+Illustrative data flow:
 
 ```mermaid
 flowchart LR
@@ -296,13 +296,13 @@ flowchart LR
     I --> J[View / API response]
 ```
 
-Không phải ứng dụng nào cũng cần đủ các lớp trên. Sơ đồ nhấn mạnh các hợp đồng khác nhau, không phải yêu cầu phải tạo một class riêng cho mọi mũi tên. Trong ứng dụng nhỏ, một số kiểu có thể được dùng chung nếu trách nhiệm và quyền thay đổi vẫn rõ ràng.
+Not every application needs all of these classes. The diagram emphasizes different contracts rather than mandating a separate class for every arrow. In small applications, some types can be shared if responsibilities and modification rights remain clear.
 
-### Ví dụ về nguy cơ khi bind request trực tiếp vào entity
+### Example of the Risk When Binding Requests Directly to an Entity
 
-Giả sử entity có các trường `title`, `status`, `ownerId` và `isAdmin`. Nếu Controller nhận trực tiếp entity từ request, client có thể gửi thêm các trường mà biểu mẫu không hiển thị. Đây là nguy cơ mass assignment: dữ liệu không được phép thay đổi vẫn có thể bị bind vào đối tượng.
+Suppose an entity has `title`, `status`, `ownerId`, and `isAdmin` fields. If the Controller accepts the entity directly from the request, a client can submit extra fields that the form does not display. This is a mass assignment risk: data that should not be changed can still be bound onto the object.
 
-Thay vào đó, hãy nhận DTO chỉ chứa trường được phép:
+Instead, accept a DTO containing only permitted fields:
 
 ```java
 public record UpdateTaskRequest(
@@ -310,32 +310,32 @@ public record UpdateTaskRequest(
 }
 ```
 
-Controller kiểm tra DTO rồi gọi ca sử dụng. Service xác định người dùng hiện tại và quyền thao tác; Model bảo vệ quy tắc miền. Máy chủ không dựa vào việc giao diện có ẩn một trường hay không để quyết định quyền cập nhật.
+The Controller validates the DTO and calls the use case. The Service identifies the current user and action permissions; the Model enforces domain rules. The server does not rely on whether the UI hid a field to decide update permissions.
 
-## 7. Model trong các kiểu ứng dụng khác nhau
+## 7. The Model Across Different Types of Applications
 
-Model không bị giới hạn ở một loại giao diện hoặc một công nghệ lưu trữ.
+The Model is not limited to a single UI style or storage technology.
 
-**Ứng dụng kết xuất HTML phía máy chủ:** Controller lấy dữ liệu Model, chuẩn bị ViewModel và yêu cầu template kết xuất HTML. Model không cần biết template đang dùng là Thymeleaf, JSP hay một công cụ khác.
+**Server-side HTML rendering applications:** The Controller fetches Model data, prepares a ViewModel, and asks a template to render HTML. The Model does not need to know whether the template engine is Thymeleaf, JSP, or another tool.
 
-**Backend cung cấp REST API:** Controller nhận JSON, gọi ca sử dụng và trả Response DTO. Cùng một Model nghiệp vụ có thể được sử dụng dù response JSON có cấu trúc khác trang HTML.
+**REST API backends:** The Controller receives JSON, invokes the use case, and returns a Response DTO. The same business Model can be used even though the JSON response has a different structure from an HTML page.
 
-**Tác vụ nền:** Một message consumer hoặc scheduled job có thể gọi Application Service để xử lý công việc. Quy tắc trong Model vẫn được áp dụng mà không cần tạo HTTP request hay View.
+**Background jobs:** A message consumer or scheduled job can invoke the Application Service to process tasks. Rules in the Model still apply without creating an HTTP request or View.
 
-Điều này cho thấy Model thể hiện phần ý nghĩa và quy tắc của ứng dụng. Nó không phải là tên gọi khác của trang giao diện, request HTTP hoặc cấu trúc bảng.
+This demonstrates that the Model expresses the meaning and rules of the application. It is not another name for a UI page, an HTTP request, or a table schema.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-| Nhầm lẫn | Hệ quả | Cách suy nghĩ phù hợp |
+| Misconception | Consequence | Appropriate Mindset |
 |---|---|---|
-| Mỗi bảng phải có đúng một Model | Cấu trúc nghiệp vụ bị ép theo cấu trúc lưu trữ | Một Model có thể trải trên nhiều bảng; một bảng có thể chỉ là chi tiết lưu trữ |
-| ORM entity luôn là toàn bộ Model | Quy tắc nghiệp vụ bị phụ thuộc vào cách ORM ánh xạ | Entity có thể tham gia Model, nhưng cần xem nó có thực sự bảo vệ hành vi và bất biến không |
-| Model chỉ là getter và setter | Quy tắc bị phân tán sang Controller hoặc Service | Đặt hành vi và bất biến gần đối tượng miền sở hữu trạng thái |
-| Model phải chứa mọi thứ của ứng dụng | Model phình to, trộn HTTP, giao diện, lưu trữ và nghiệp vụ | Phân định Model, Controller, View và các lớp điều phối/hạ tầng |
-| Luôn phải tách domain model và persistence entity | Tăng mã ánh xạ và độ phức tạp không cần thiết | Chọn mức tách phù hợp với độ phức tạp và tốc độ thay đổi |
-| Spring `Model` chính là Domain Model | Nhầm đối tượng truyền dữ liệu cho template với mô hình miền | `org.springframework.ui.Model` là vùng chứa thuộc tính Controller đưa sang View |
+| Every table must have exactly one Model | Business structure is forced to mirror storage structure | One Model can span multiple tables; one table may just be a storage detail |
+| An ORM entity is always the entire Model | Business rules depend on how the ORM maps data | An entity can participate in the Model, but verify whether it truly protects behavior and invariants |
+| The Model is just getters and setters | Rules scatter into Controllers or Services | Place behavior and invariants near the domain object owning the state |
+| The Model must contain everything in the application | The Model bloats, mixing HTTP, UI, storage, and business logic | Separate Model, Controller, View, and coordination/infrastructure layers |
+| Domain model and persistence entity must always be separated | Increases mapping code and unnecessary complexity | Choose the level of separation matching complexity and rate of change |
+| Spring `Model` is the Domain Model | Confuses the template data carrier with the domain model | `org.springframework.ui.Model` is an attribute container passed from Controller to View |
 
-Đặc biệt, trong Spring MVC, tham số `org.springframework.ui.Model` của handler chỉ là một vùng chứa các thuộc tính để View sử dụng. Ví dụ:
+In particular, in Spring MVC, a handler's `org.springframework.ui.Model` parameter is merely an attribute container for the View to use. For example:
 
 ```java
 @GetMapping("/{id}")
@@ -347,20 +347,20 @@ public String detail(@PathVariable long id,
 }
 ```
 
-Ở đây, biến `viewModel` là dữ liệu chuyển sang template. Đối tượng `Task` được lấy từ nghiệp vụ mới là Domain Model. Tên gọi giống nhau không có nghĩa chúng có cùng trách nhiệm.
+Here, the `viewModel` variable is data passed to the template. The `Task` object retrieved from business logic is the actual Domain Model. Having the same name does not mean they share the same responsibility.
 
-## 9. Kiểm thử Model mà không phụ thuộc cơ sở dữ liệu
+## 9. Testing the Model Without Database Dependencies
 
-Khi quy tắc nghiệp vụ nằm trong Model, có thể kiểm thử trực tiếp bằng unit test. Không cần khởi động web server, tạo HTTP request hoặc kết nối cơ sở dữ liệu chỉ để xác nhận một chuyển trạng thái.
+When business rules live in the Model, they can be tested directly with unit tests. There is no need to start a web server, construct HTTP requests, or connect to a database just to verify a state transition.
 
-Ví dụ với JUnit:
+Example with JUnit:
 
 ```java
 class TaskTest {
     @Test
     void completesTaskThatIsInProgress() {
         Task task = new Task(
-                new TaskId(42L), "Viết tài liệu", TaskStatus.IN_PROGRESS);
+                new TaskId(42L), "Write documentation", TaskStatus.IN_PROGRESS);
         Instant now = Instant.parse("2026-01-10T09:00:00Z");
 
         task.complete(now);
@@ -372,7 +372,7 @@ class TaskTest {
     @Test
     void rejectsCompletionOfCancelledTask() {
         Task task = new Task(
-                new TaskId(42L), "Viết tài liệu", TaskStatus.CANCELLED);
+                new TaskId(42L), "Write documentation", TaskStatus.CANCELLED);
 
         assertThrows(InvalidTaskTransitionException.class,
                 () -> task.complete(Instant.now()));
@@ -380,19 +380,19 @@ class TaskTest {
 }
 ```
 
-Ngoài unit test cho Model, nên có kiểm thử tích hợp cho mapper và Repository để xác nhận dữ liệu được đọc, ánh xạ và lưu đúng. Kiểm thử Controller xác nhận request được chuyển thành lời gọi ca sử dụng và phản hồi phù hợp. Mỗi loại kiểm thử tập trung vào một ranh giới cụ thể.
+Besides unit tests for the Model, there should be integration tests for mappers and Repositories to verify that data is read, mapped, and saved correctly. Controller tests verify that requests are translated into use case calls and appropriate responses. Each kind of test focuses on a specific boundary.
 
-## 10. Câu hỏi để xác định một lớp có đang làm đúng vai trò Model không
+## 10. Questions to Check Whether a Class Is Properly Playing the Model Role
 
-Khi đọc hoặc thiết kế một lớp, hãy tự hỏi:
+When reading or designing a class, ask yourself:
 
-1. Lớp này đang mô tả khái niệm hoặc trạng thái nghiệp vụ nào?
-2. Nó có bảo vệ quy tắc nào phải luôn đúng không?
-3. Nó có phụ thuộc trực tiếp vào HTTP, template, session hoặc chi tiết framework giao diện không?
-4. Nó có phụ thuộc vào tên bảng, câu SQL hoặc annotation ORM chỉ vì lý do lưu trữ không?
-5. Nếu thay đổi cấu trúc bảng hoặc thêm một giao diện API, quy tắc nghiệp vụ trong lớp có phải thay đổi theo không?
-6. Có thể kiểm thử hành vi chính của lớp mà không cần dựng toàn bộ ứng dụng không?
+1. Which business concept or state is this class describing?
+2. Does it enforce any rules that must always hold true?
+3. Does it depend directly on HTTP, templates, sessions, or UI framework details?
+4. Does it depend on table names, SQL statements, or ORM annotations solely for storage reasons?
+5. If a table schema changes or an API interface is added, must the business rules in this class change too?
+6. Can the class's core behavior be tested without booting the entire application?
 
-Nếu một lớp vừa nhận request, kiểm tra quyền, chạy SQL, thay đổi trạng thái, định dạng HTML và trả response, nó đang gánh quá nhiều trách nhiệm. Hãy tìm các ranh giới phù hợp để chuyển phần giao tiếp về Controller, phần trình bày về View và phần lưu trữ về Repository hoặc adapter.
+If a single class receives requests, checks permissions, runs SQL, mutates state, formats HTML, and returns responses, it is carrying too many responsibilities. Look for appropriate boundaries to move communication to the Controller, presentation to the View, and storage to a Repository or adapter.
 
-Model trong MVC là cách ứng dụng biểu diễn trạng thái và ý nghĩa nghiệp vụ. Bảng cơ sở dữ liệu là cấu trúc lưu trữ; ORM entity là đối tượng ánh xạ dữ liệu. Chúng có thể được kết hợp trong một lớp khi nghiệp vụ đơn giản, hoặc tách riêng khi cần ranh giới rõ hơn. Điều quan trọng là các quy tắc của ứng dụng phải có một nơi đáng tin cậy để được bảo vệ, độc lập với cách người dùng gửi yêu cầu và cách hệ thống lưu dữ liệu.
+The Model in MVC is how an application represents business state and meaning. A database table is a storage structure; an ORM entity is a data-mapping object. They can be combined in a single class when business logic is simple, or separated when clearer boundaries are needed. What matters is that the application's rules have a reliable place where they are enforced, independent of how users submit requests and how the system stores data.

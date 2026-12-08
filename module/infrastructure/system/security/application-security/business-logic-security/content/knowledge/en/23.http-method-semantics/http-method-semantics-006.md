@@ -1,36 +1,36 @@
-# Method authorization matrix: ma trận phân quyền theo HTTP method và hành động
+# Method authorization matrix: authorization matrix by HTTP method and action
 
-## 1. Mục tiêu bài học
+## 1. Lesson objective
 
-Trong chương **HTTP Method Semantics** của module **Bảo mật logic nghiệp vụ** (mã dịch vụ: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **method authorization matrix** là ma trận mô tả ai được dùng phương thức HTTP nào trên route nào để thực hiện hành động nghiệp vụ nào.
+In the **HTTP Method Semantics** chapter of the **Business Logic Security** module (service code: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), a **method authorization matrix** is a matrix describing who may use which HTTP method on which route to perform which business action.
 
-Ma trận không chỉ là bảng “GET được đọc, POST được ghi”. Cùng một POST có thể tạo bản nháp, gửi duyệt, duyệt hoặc phát lệnh chi trả; các hành động đó có quyền và điều kiện khác nhau.
+The matrix is not merely a table saying "GET reads, POST writes." The same POST can create a draft, submit for review, approve, or issue a disbursement command; those actions carry different permissions and conditions.
 
-Nếu gateway, router và domain hiểu khác nhau về method hoặc action, caller có thể đổi cách gọi để bỏ qua kiểm soát dù nội dung nghiệp vụ vẫn giống nhau.
+If the gateway, router, and domain disagree on the method or action, a caller can vary how they invoke the endpoint to bypass controls even though the business content remains the same.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xây dựng ma trận theo method, route, action và loại chủ thể.
-- Phân biệt endpoint hỗ trợ một method với caller có quyền dùng nó.
-- Giữ quyền theo đối tượng, tenant, field và trạng thái bên cạnh kiểm soát method.
-- Xử lý HEAD, OPTIONS, method override và route thay thế nhất quán.
-- Kiểm thử đổi method, gọi trực tiếp bước sau, gửi lại và tranh chấp trạng thái.
-- Xác nhận request bị chặn không tạo thay đổi hoặc công việc ngoài ý định.
+- Build a matrix by method, route, action, and subject category.
+- Distinguish an endpoint supporting a method from a caller having permission to use it.
+- Preserve object, tenant, field, and state permissions alongside method controls.
+- Handle HEAD, OPTIONS, method overrides, and alternative routes consistently.
+- Test method variation, calling downstream steps directly, retries, and state contention.
+- Confirm blocked requests create no unintended changes or background work.
 
-## 2. Method là một phần của hợp đồng, chưa phải quyết định quyền đầy đủ
+## 2. Method is part of the contract, not the full authorization decision
 
-Một request có thể được nhận diện bởi:
+A request can be identified by:
 
 ~~~text
-method hiệu lực
-+ route thực sự được match
-+ hành động nghiệp vụ
+effective method
++ actually matched route
++ business action
 + actor
-+ resource và tenant
-+ tham số, trạng thái và policy
++ resource and tenant
++ parameters, state, and policy
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 POST /purchase-requests/{id}
@@ -38,68 +38,68 @@ POST /purchase-requests/{id}/approve
 POST /purchase-requests/{id}/execute
 ~~~
 
-Cùng là POST không có nghĩa quyền edit, approve và execute tương đương. Tên route cũng chưa chứng minh handler chỉ làm điều mà tên đó gợi ý.
+All using POST does not mean edit, approve, and execute permissions are equivalent. Route names also do not prove a handler only does what the name suggests.
 
-### 2.1. Ba câu hỏi cần tách biệt
+### 2.1. Three questions to keep separate
 
-| Câu hỏi | Ví dụ | Kết luận chưa được phép suy ra |
+| Question | Example | Conclusion not yet permitted |
 |---|---|---|
-| Route có hỗ trợ method này không? | Route approve hỗ trợ POST | Mọi người dùng được POST vào đó |
-| Caller có quyền cho action trên đối tượng không? | Reviewer được approve hồ sơ này | Hồ sơ hiện còn có thể approve |
-| Điều kiện thực hiện hiện tại có đúng không? | Hồ sơ đang SUBMITTED, revision khớp | Có thể bỏ các bất biến sau ghi |
+| Does the route support this method? | The approve route supports POST | Everyone may POST to it |
+| Does the caller have permission for the action on the object? | Reviewer may approve this record | The record is currently still approvable |
+| Are current execution conditions met? | Record is SUBMITTED, revision matches | Post-write invariants can be skipped |
 
-Một ma trận tốt mô tả lớp quyền và tham chiếu các điều kiện bắt buộc; nó không thay thế state machine hoặc transaction.
+A good matrix describes the permission layer and references mandatory conditions; it does not replace state machines or transactions.
 
-### 2.2. Method không phân biệt đầy đủ rủi ro nghiệp vụ
+### 2.2. Methods do not fully distinguish business risk
 
-Các thao tác cùng PATCH có thể là:
+Operations sharing PATCH can be:
 
 ~~~text
-sửa mô tả
-sửa số tiền đề nghị
-đổi owner
-tự đặt trạng thái APPROVED
+edit description
+edit requested amount
+change owner
+self-set state to APPROVED
 ~~~
 
-Chúng có mức quyền khác nhau. Nếu PATCH tổng quát cho cập nhật mọi field, việc ma trận chỉ cho “editor được PATCH” vẫn để mở đường nhảy phê duyệt.
+They carry different privilege levels. If a generic PATCH allows updating any field, a matrix merely stating "editor may PATCH" still leaves an approval-skipping path open.
 
-Tương tự, quyền GET một hồ sơ không tự bao gồm export toàn tenant hoặc đọc mọi field nhạy cảm.
+Similarly, permission to GET one record does not automatically include exporting the entire tenant or reading every sensitive field.
 
-## 3. Ngữ nghĩa method ảnh hưởng thiết kế kiểm soát
+## 3. Method semantics influence control design
 
-| Method | Vai trò thường dùng | Yêu cầu cần chú ý |
+| Method | Common role | Requirements to watch |
 |---|---|---|
-| GET | Lấy biểu diễn tài nguyên | Không thiết kế như command thay đổi trạng thái nghiệp vụ đích |
-| HEAD | Lấy thông tin tương ứng GET nhưng không có response body | Giữ kiểm soát truy cập và không tạo hiệu ứng ghi |
-| OPTIONS | Mô tả khả năng giao tiếp theo hợp đồng | Không dùng kết quả như quyền thực hiện command |
-| POST | Xử lý theo ngữ nghĩa endpoint, tạo tài nguyên hoặc command | Mỗi action cần quyền, tiền điều kiện và bảo vệ retry phù hợp |
-| PUT | Tạo/thay thế trạng thái biểu diễn ở tài nguyên đích theo hợp đồng | Không được thay mọi field quyền hoặc trạng thái chỉ vì là replace |
-| PATCH | Áp dụng thay đổi từng phần theo định dạng/hợp đồng | Kiểm tra operation, field, trạng thái cuối và quyền liên quan |
-| DELETE | Yêu cầu xóa/bỏ liên kết tài nguyên theo hợp đồng | Kiểm tra quyền xóa, trạng thái, nghĩa vụ và lặp yêu cầu |
+| GET | Retrieve resource representation | Do not design as a command mutating target business state |
+| HEAD | Retrieve metadata matching GET without response body | Maintain access controls and produce no write effects |
+| OPTIONS | Describe communication capabilities per contract | Do not treat results as permission to execute commands |
+| POST | Process per endpoint semantics, create resources or commands | Each action needs matching permissions, preconditions, and retry protection |
+| PUT | Create/replace representation state at target resource per contract | Must not alter arbitrary permission or state fields just because it replaces |
+| PATCH | Apply partial changes per format/contract | Check operations, fields, target state, and related permissions |
+| DELETE | Request deletion/unbinding of resource per contract | Check delete permission, state, obligations, and repeated requests |
 
-Bảng nêu vai trò thiết kế tổng quát. Payload và hiệu ứng cụ thể vẫn phải được đặc tả cho từng endpoint.
+The table states general design roles. Specific payloads and effects still must be specified per endpoint.
 
-### 3.1. Safe không có nghĩa public
+### 3.1. Safe does not mean public
 
-GET, HEAD và OPTIONS có ngữ nghĩa safe: caller không yêu cầu chúng tạo thay đổi nghiệp vụ đích như approve, thanh toán hoặc xóa hồ sơ.
+GET, HEAD, and OPTIONS have safe semantics: the caller is not requesting them to make target business changes like approving, paying, or deleting records.
 
-Server vẫn có thể ghi log hoặc thực hiện hoạt động phụ trợ thích hợp. Điều này không cho phép đặt một command approve vào GET chỉ vì đó là “tác dụng phụ”.
+The server may still write logs or perform appropriate auxiliary activities. This does not permit putting an approve command into GET simply as a "side effect."
 
-Safe method vẫn có thể trả dữ liệu nhạy cảm và cần authentication, tenant isolation, object scope, projection hoặc giới hạn tài nguyên.
+Safe methods can still return sensitive data and require authentication, tenant isolation, object scope, projection, or resource limits.
 
-### 3.2. Idempotent không có nghĩa không cần authorization
+### 3.2. Idempotent does not mean authorization is unnecessary
 
-PUT và DELETE được thiết kế có ngữ nghĩa idempotent: lặp cùng yêu cầu có cùng hiệu ứng dự định như thực hiện một lần. Điều đó không bắt buộc response phải giống nhau.
+PUT and DELETE are designed with idempotent semantics: repeating the same request has the same intended effect as executing once. That does not require responses to be identical.
 
-Ví dụ DELETE lần đầu có thể thành công, lần sau phản ánh tài nguyên không còn tồn tại theo hợp đồng.
+For instance, the first DELETE may succeed while the next reflects that the resource no longer exists per contract.
 
-Caller vẫn phải có quyền ở từng lần xử lý theo policy. Không được bỏ kiểm tra chỉ vì request là retry hoặc method được xem là idempotent.
+The caller still must hold permission on every processing attempt per policy. Do not skip checks merely because the request is a retry or the method is considered idempotent.
 
-POST có thể được bảo vệ replay bằng idempotency key ở tầng ứng dụng. PATCH có thể có hành vi lặp an toàn trong một hợp đồng cụ thể, nhưng không được mặc định mọi patch đều như vậy.
+POST can be protected against replays via application-level idempotency keys. PATCH can have safe repetition behavior under a specific contract, but not every patch should be assumed to behave that way.
 
-### 3.3. GET không được dùng làm đường vòng cho command
+### 3.3. GET must not be used as a backdoor for commands
 
-Các dạng sau cần được xem lại:
+Forms like these need review:
 
 ~~~text
 GET /purchase-requests/{id}/approve
@@ -107,74 +107,74 @@ GET /purchase-requests/{id}?action=delete
 HEAD /payments/{id}?confirm=true
 ~~~
 
-Một URL đọc có thể bị mở lại, theo link, kiểm tra hoặc sử dụng theo cách mà caller không có ý định xác nhận một thay đổi nhạy cảm.
+A read URL can be reopened, followed via links, scanned, or invoked in ways where the caller had no intent to confirm a sensitive change.
 
-Nếu nghiệp vụ là approve/delete/confirm, dùng command và method phù hợp, đồng thời kiểm tra quyền và tiền điều kiện tại server.
+If the business operation is approve/delete/confirm, use an appropriate command and method while verifying permissions and preconditions server-side.
 
-Chuyển từ GET sang POST không tự hoàn tất bảo mật; nó chỉ sửa một phần hợp đồng giao tiếp.
+Switching from GET to POST does not complete security by itself; it only fixes one part of the communication contract.
 
-## 4. Đơn vị của mỗi dòng ma trận
+## 4. Unit of each matrix row
 
-Một dòng nên chứa tối thiểu:
+A row should contain at minimum:
 
 ~~~text
 route template
-method hiệu lực được hỗ trợ
+supported effective method
 business action
-quyền nền/capability
-điều kiện tenant và object scope
-trạng thái/revision và điều kiện nghiệp vụ
-field/operation được phép
-quy tắc concurrency, replay và audit
+baseline permission/capability
+tenant and object scope conditions
+state/revision and business conditions
+permitted fields/operations
+concurrency, replay, and audit rules
 ~~~
 
-Không dùng một dòng rộng kiểu /api/** + POST = mọi người đã đăng nhập nếu phía dưới có cả approve và execute.
+Do not use an overly broad row like `/api/** + POST = any authenticated user` if approve and execute sit underneath.
 
-### 4.1. Actor category không chỉ là tên role
+### 4.1. Actor category is more than a role name
 
-“Owner” phải là quan hệ được xác minh với chính đối tượng. “Reviewer” phải đủ thẩm quyền cho hồ sơ, hạn mức và assignment liên quan.
+"Owner" must be a verified relationship with the exact object. "Reviewer" must hold authority for the relevant record, limit, and assignment.
 
-Không tin ownerId, role hoặc actionLabel do body gửi để chọn một ô cho phép.
+Do not trust `ownerId`, `role`, or `actionLabel` sent in the body to pick a permitted cell.
 
-Một actor có nhiều role có thể nhận nhiều nguồn quyền, nhưng action, scope và ràng buộc của từng nguồn phải đi cùng nhau. Không lấy quyền READ toàn tenant rồi mở rộng APPROVE từ một đơn vị sang mọi đối tượng.
+An actor holding multiple roles may draw from multiple permission sources, yet each source's action, scope, and constraints must travel together. Do not take tenant-wide READ and expand APPROVE from one unit to all objects.
 
-### 4.2. Mặc định không có dòng khớp thì không tạo hiệu ứng
+### 4.2. Default: no matching row means no effect
 
-Nếu tổ hợp route/method/action không được hỗ trợ, không fallback sang một handler ghi tổng quát.
+If a route/method/action combination is unsupported, do not fall back to a generic write handler.
 
-Nếu route có hỗ trợ nhưng actor không đủ quyền, không cho phép chỉ vì một dòng method khác cùng URL đã được cấp.
+If the route is supported yet the actor lacks permission, do not allow it merely because another method row on the same URL was granted.
 
-Cách trả lỗi và mức tiết lộ có thể khác theo hợp đồng; nguyên tắc chung là không tạo hiệu ứng từ một tổ hợp chưa được cho phép.
+Error responses and disclosure levels may vary per contract; the general rule is producing no effects from an unpermitted combination.
 
-## 5. Ma trận mẫu cho hồ sơ mua hàng
+## 5. Sample matrix for purchase requests
 
-Đây là chính sách minh họa, không phải mặc định của mọi hệ thống.
+This is an illustrative policy, not a default for every system.
 
-Các nhóm chức năng:
+Functional groups:
 
-- **U**: caller chưa có xác thực được chấp nhận cho API nghiệp vụ.
-- **V**: reader có phạm vi đọc xác định.
-- **E**: requester/editor có quyền trên hồ sơ hoặc phạm vi tạo tương ứng.
-- **R**: reviewer có thẩm quyền xét duyệt theo đối tượng.
-- **W**: worker có danh tính dịch vụ và phạm vi thực thi operation.
+- **U**: caller without accepted authentication for the business API.
+- **V**: reader with defined read scope.
+- **E**: requester/editor with permissions on records or corresponding creation scope.
+- **R**: reviewer with review authority per object.
+- **W**: worker with service identity and operation execution scope.
 
-Ký hiệu:
+Notation:
 
 ~~~text
-C = ứng viên được phép nếu tất cả điều kiện bổ sung đúng.
-— = nhóm chức năng này không cấp action đó.
+C = conditional candidate permitted if all supplementary conditions hold.
+— = this functional group does not grant that action.
 ~~~
 
-Một actor có nhiều nguồn quyền được đánh giá theo policy; ô C không phải lời cho phép vô điều kiện.
+An actor with multiple permission sources is evaluated per policy; cell C is not an unconditional permit.
 
-### 5.1. Ánh xạ method và route tới action
+### 5.1. Mapping methods and routes to actions
 
 | Method | Route template | Action |
 |---|---|---|
 | GET | /purchase-requests | REQUEST_LIST |
 | POST | /purchase-requests | REQUEST_CREATE |
 | GET | /purchase-requests/{id} | REQUEST_READ |
-| HEAD | /purchase-requests/{id} | REQUEST_READ với response không có body |
+| HEAD | /purchase-requests/{id} | REQUEST_READ with bodyless response |
 | PATCH | /purchase-requests/{id} | REQUEST_EDIT_DRAFT |
 | PUT | /purchase-requests/{id}/delivery-address | REQUEST_REPLACE_ADDRESS |
 | DELETE | /purchase-requests/{id} | REQUEST_DELETE_DRAFT |
@@ -183,14 +183,14 @@ Một actor có nhiều nguồn quyền được đánh giá theo policy; ô C k
 | POST | /purchase-requests/{id}/reject | REQUEST_REJECT |
 | POST | /purchase-requests/{id}/execute | REQUEST_EXECUTE |
 
-OPTIONS được xử lý theo hợp đồng metadata/CORS riêng ở phần sau. Method hoặc tổ hợp route khác không được tự ánh xạ tới một command ghi mặc định.
+OPTIONS is handled under a separate metadata/CORS contract in a later section. Other methods or route combinations must not automatically map to a default write command.
 
-### 5.2. Ma trận nhóm chức năng
+### 5.2. Functional group matrix
 
 | Action | U | V | E | R | W |
 |---|---|---|---|---|---|
 | REQUEST_LIST | — | C | C | C | — |
-| REQUEST_READ, gồm HEAD | — | C | C | C | — |
+| REQUEST_READ, including HEAD | — | C | C | C | — |
 | REQUEST_CREATE | — | — | C | — | — |
 | REQUEST_EDIT_DRAFT | — | — | C | — | — |
 | REQUEST_REPLACE_ADDRESS | — | — | C | — | — |
@@ -200,135 +200,135 @@ OPTIONS được xử lý theo hợp đồng metadata/CORS riêng ở phần sau
 | REQUEST_REJECT | — | — | — | C | — |
 | REQUEST_EXECUTE | — | — | — | — | C |
 
-Ví dụ R có thể đọc nội dung được giao để review, nhưng không vì thế được sửa nội dung cần duyệt hoặc phát lệnh thanh toán.
+For example, R can read assigned content for review, yet cannot thereby edit the content under review or issue disbursement commands.
 
-W chỉ được action/phạm vi đã cấp. Việc là service account không tự cho quyền gọi mọi GET, POST hoặc thao tác trên mọi tenant.
+W only receives granted actions/scopes. Being a service account does not grant permission to call every GET, POST, or act across every tenant.
 
-### 5.3. Điều kiện bắt buộc của các ô C
+### 5.3. Mandatory conditions for C cells
 
-| Nhóm action | Điều kiện minh họa |
+| Action group | Illustrative conditions |
 |---|---|
-| LIST/READ | Tenant, quan hệ/grant đọc, row/field scope; không có hiệu ứng ghi nghiệp vụ |
-| CREATE | Quyền tạo trong phạm vi đích; owner/creator/tenant được xác lập đúng; liên kết ngân sách hợp lệ |
-| EDIT_DRAFT | DRAFT, đúng revision, chỉ field cho phép; không đổi owner/approval/tenant bằng update chung |
-| REPLACE_ADDRESS | Quyền sửa địa chỉ; DRAFT; snapshot địa chỉ mới hợp lệ; xử lý lại verification theo chính sách |
-| DELETE_DRAFT | Quyền xóa đúng đối tượng; DRAFT; không có nghĩa vụ/tác vụ ngăn xóa |
-| SUBMIT | Quyền gửi hồ sơ; DRAFT; nội dung đầy đủ; revision khớp |
-| APPROVE | Reviewer đúng scope/hạn mức; SUBMITTED; không xung đột nhiệm vụ; nội dung và revision đúng |
-| REJECT | Reviewer đủ quyền; SUBMITTED; lý do và trạng thái quyết định phù hợp |
-| EXECUTE | Service authority đúng operation/tenant; approval hợp lệ cho snapshot; không thực thi trùng; các điều kiện nghiệp vụ còn đúng |
+| LIST/READ | Tenant, read relationship/grant, row/field scope; no business write effects |
+| CREATE | Creation permission in target scope; owner/creator/tenant properly established; valid budget link |
+| EDIT_DRAFT | DRAFT, matching revision, permitted fields only; no changing owner/approval/tenant via generic update |
+| REPLACE_ADDRESS | Address edit permission; DRAFT; valid new address snapshot; re-run verification per policy |
+| DELETE_DRAFT | Delete permission on exact object; DRAFT; no obligations/jobs blocking deletion |
+| SUBMIT | Submit permission; DRAFT; complete content; matching revision |
+| APPROVE | Reviewer with right scope/limit; SUBMITTED; no conflict of duties; matching content and revision |
+| REJECT | Authorized reviewer; SUBMITTED; appropriate reason and decision state |
+| EXECUTE | Service authority for exact operation/tenant; valid approval for snapshot; no duplicate execution; business conditions still hold |
 
-Không rút gọn các điều kiện thành một phép kiểm tra role duy nhất.
+Do not collapse these conditions into a single role check.
 
-### 5.4. Ma trận quyền không tự bảo vệ field
+### 5.4. Permission matrix does not automatically protect fields
 
-Trong mẫu:
+In the sample:
 
 ~~~text
 PATCH item:
-  chỉ sửa các field DRAFT được công bố.
+  edits only published DRAFT fields.
 
 PUT delivery-address:
-  chỉ thay value object địa chỉ theo hợp đồng.
+  replaces only the address value object per contract.
 
 POST approve:
-  tạo quyết định duyệt bằng danh tính server xác thực.
+  creates an approval decision using the server-authenticated identity.
 ~~~
 
-Không cho PATCH status=APPROVED hoặc PUT cả entity chứa approval để bỏ qua action REQUEST_APPROVE.
+Do not allow `PATCH status=APPROVED` or `PUT` of an entire entity containing approvals to bypass the `REQUEST_APPROVE` action.
 
-Payload của command và nested properties phải được giới hạn theo từng action.
+Command payloads and nested properties must be restricted per action.
 
-## 6. HEAD, OPTIONS và các loại metadata
+## 6. HEAD, OPTIONS, and metadata types
 
-### 6.1. HEAD cần giữ biên truy cập của GET tương ứng
+### 6.1. HEAD must preserve the access boundary of the corresponding GET
 
-Không có body không có nghĩa không lộ thông tin. Status và các header có thể tiết lộ sự tồn tại, phiên bản hoặc đặc điểm tài nguyên.
+Having no body does not mean no information is leaked. Status codes and headers can disclose existence, version, or resource attributes.
 
-Nếu GET của một đối tượng cần scope tenant/người dùng, HEAD tương ứng cũng không được mở rộng ngoài scope đó chỉ vì handler không trả body.
+If GET on an object requires tenant/user scope, the corresponding HEAD must not widen beyond that scope simply because the handler returns no body.
 
-Nếu framework thực hiện HEAD thông qua đường xử lý GET, cần bảo đảm đường GET không có command ghi. Xóa body ở cuối response không hoàn tác một thay đổi đã diễn ra.
+If the framework implements HEAD through the GET handling path, ensure the GET path contains no write commands. Stripping the body at the end of the response does not undo a change that already occurred.
 
-### 6.2. OPTIONS có hợp đồng riêng nhưng không mở quyền command
+### 6.2. OPTIONS has its own contract yet does not unlock command permissions
 
-Ứng dụng có thể trả metadata method/CORS theo chính sách, đôi khi không yêu cầu cùng ngữ cảnh xác thực như một command nghiệp vụ.
+An application may return method/CORS metadata per policy, sometimes without requiring the same authentication context as a business command.
 
-Điều đó không cho phép actual request đi sau bỏ qua authentication, authorization hoặc state machine.
+That does not allow the subsequent actual request to skip authentication, authorization, or the state machine.
 
-Nếu trả capability tĩnh cho một route template, không cần nạp object nhạy cảm chỉ để cho biết route hỗ trợ method nào. Nếu metadata phụ thuộc tài nguyên, phải kiểm soát việc tiết lộ phù hợp.
+If returning static capabilities for a route template, avoid loading sensitive objects just to state which methods the route supports. If metadata depends on the resource, control disclosure appropriately.
 
-Không chặn mọi OPTIONS một cách máy móc rồi xem đó là phân quyền hoàn chỉnh; cũng không coi preflight thành công là bằng chứng caller được approve.
+Do not mechanically block every OPTIONS request and treat that as complete authorization; nor treat a successful preflight as proof the caller may approve.
 
-### 6.3. Phân biệt ba loại thông tin
+### 6.3. Distinguish three types of information
 
-| Thông tin | Ý nghĩa | Không chứng minh |
+| Information | Meaning | Does not prove |
 |---|---|---|
-| Allow | Các method được tài nguyên/route hỗ trợ theo ngữ nghĩa response | Caller có quyền mọi action tương ứng |
-| Access-Control-Allow-Methods | Chính sách method cho tương tác cross-origin của browser theo CORS | Một client bất kỳ được tạo hiệu ứng nghiệp vụ |
-| allowedActions của ứng dụng | Kết quả/hướng dẫn action phù hợp trong ngữ cảnh được tính | Quyền còn nguyên khi command đến sau đó |
+| Allow | Methods supported by the resource/route per response semantics | Caller has permission for every corresponding action |
+| Access-Control-Allow-Methods | Method policy for cross-origin browser interactions per CORS | Any arbitrary client may create business effects |
+| Application's `allowedActions` | Computed action guidance/results in current context | Permission remains intact when a subsequent command arrives |
 
-CORS không thay authentication hoặc quyền theo đối tượng. Một client không bị ràng buộc như browser vẫn có thể gửi request trực tiếp tới endpoint.
+CORS does not replace authentication or object-level permissions. A client not constrained like a browser can still send requests directly to the endpoint.
 
-allowedActions giúp UI, nhưng command handler vẫn kiểm tra dữ liệu và quyền hiện tại.
+`allowedActions` helps the UI, while the command handler still checks current data and permissions.
 
-### 6.4. Method không cần cho API nghiệp vụ
+### 6.4. Methods unnecessary for the business API
 
-Trong ví dụ, các method ngoài tập được khai báo không có handler nghiệp vụ mặc định.
+In the example, methods outside the declared set have no default business handler.
 
-Nếu hạ tầng có các method phục vụ mục đích khác, phải quản lý ở phạm vi phù hợp. Không để chúng được router chuyển nhầm sang handler GET/POST chung rồi tạo hiệu ứng ngoài ma trận.
+If infrastructure has methods serving other purposes, manage them within appropriate scopes. Do not let the router misroute them into a generic GET/POST handler and create effects outside the matrix.
 
-## 7. Method override phải được nhìn nhận nhất quán
+## 7. Method override must be viewed consistently
 
-Một số hệ thống hỗ trợ client gửi POST nhưng khai một method hiệu lực khác qua field/header được quy ước. Khả năng và cú pháp thực tế tùy stack/cấu hình.
+Some systems let clients send POST while declaring another effective method via a convention field/header. Actual capabilities and syntax depend on stack/configuration.
 
-### 7.1. Cuộc lệch giữa method trên đường truyền và method thực thi
-
-~~~text
-Gateway thấy POST và áp quyền POST.
-Middleware đổi effective method thành DELETE.
-Router gọi handler DELETE.
-Handler tin gateway đã phân quyền đầy đủ.
-~~~
-
-Caller có thể chạm một hành động mà lớp kiểm soát trước đó chưa đánh giá.
-
-Không giải quyết bằng cách chỉ thêm một tên header vào blocklist trong khi vẫn còn cơ chế override khác.
-
-### 7.2. Chọn một hợp đồng rõ ràng
-
-Nếu không cần override:
+### 7.1. Divergence between wire method and executed method
 
 ~~~text
-Không bật cơ chế đổi method.
-Field/header override không được làm thay method thực tế.
-Input ngoài hợp đồng được xử lý rõ ràng.
+Gateway sees POST and applies POST permissions.
+Middleware switches effective method to DELETE.
+Router invokes DELETE handler.
+Handler trusts gateway fully authorized it.
 ~~~
 
-Nếu cần cho một nhóm client/route:
+A caller can reach an action that upstream control layers never evaluated.
+
+Do not solve this merely by adding one header name to a blocklist while another override mechanism remains active.
+
+### 7.2. Choose a clear contract
+
+If override is unnecessary:
 
 ~~~text
-Chỉ nhận nguồn và giá trị được quy định.
-Xác định effective method một lần theo pipeline tin cậy.
-Routing và authorization dùng cùng effective method.
-Áp đúng kiểm soát CSRF khi giao thức yêu cầu.
-Từ chối mâu thuẫn hoặc dạng không hỗ trợ.
+Do not enable method-switching mechanisms.
+Override fields/headers must not alter the actual method.
+Out-of-contract input is handled explicitly.
 ~~~
 
-Wire method có thể được giữ để audit, nhưng quyền cuối phải khớp action thực sự được thực hiện.
+If needed for a subset of clients/routes:
 
-### 7.3. Không tin một nhãn action khác với handler
+~~~text
+Accept only specified sources and values.
+Determine effective method once in a trusted pipeline.
+Routing and authorization use the same effective method.
+Apply proper CSRF controls when required by protocol.
+Reject conflicts or unsupported forms.
+~~~
 
-Ví dụ body khai action=READ nhưng một field khác làm dispatcher gọi approve.
+The wire method can be retained for audit, yet final permissions must match the action actually performed.
 
-Policy phải dùng metadata/action đã được server ánh xạ tới handler thật, không nhãn do caller tự chọn để được vào một ô dễ hơn.
+### 7.3. Do not trust an action label differing from the handler
 
-Tương tự, nếu một POST /commands phục vụ nhiều command type, ma trận cần thêm chiều command type/action. Chỉ có một dòng POST /commands = authenticated là quá rộng.
+For instance, the body declares `action=READ` while another field causes a dispatcher to call approve.
 
-## 8. Biến ma trận thành kiểm soát thực thi
+Policies must use the server-mapped metadata/action for the real handler, not a caller-chosen label to land in an easier cell.
 
-### 8.1. Dùng route đã match, không tự đoán từ chuỗi URL
+Similarly, if one `POST /commands` serves multiple command types, the matrix needs an additional command-type/action dimension. A single row `POST /commands = authenticated` is far too broad.
 
-Một policy resolver có thể nhận metadata từ router và method đã được giải quyết theo hợp đồng:
+## 8. Turning the matrix into enforced controls
+
+### 8.1. Use the matched route, do not guess from URL strings
+
+A policy resolver can take metadata from the router and the method resolved per contract:
 
 ~~~java
 EndpointPolicy resolvePolicy(
@@ -338,52 +338,52 @@ EndpointPolicy resolvePolicy(
 }
 ~~~
 
-EndpointPolicy là cấu hình phía server, không phải dữ liệu trong body. Nó có thể chỉ ra action, yêu cầu xác thực, decoder và các điều kiện endpoint tương ứng.
+`EndpointPolicy` is server-side configuration, not data in the body. It can specify the action, authentication requirements, decoder, and corresponding endpoint conditions.
 
-Không dùng các heuristic như:
-
-~~~text
-URL chứa "read" thì chỉ cần quyền xem.
-Method bắt đầu bằng P thì là quyền write chung.
-Không tìm thấy policy thì dùng policy GET.
-~~~
-
-Nếu framework có route alias hoặc middleware đặc biệt, metadata dùng để kiểm tra phải khớp handler thật sẽ chạy.
-
-### 8.2. Các ràng buộc về thứ tự xử lý
-
-Một pipeline logic có thể là:
+Do not use heuristics such as:
 
 ~~~text
-Xử lý thông tin proxy/override theo hợp đồng.
-Xác định effective method và route thực sự.
-Tìm đúng endpoint policy.
-Xác thực và áp kiểm soát giao thức cần thiết.
-Tạo actor/tenant context đã kiểm chứng.
-Decode command đúng schema.
-Nạp đối tượng trong đúng scope.
-Kiểm tra action và các điều kiện nghiệp vụ.
-Ghi transaction/ý định công việc.
-Trả kết quả đúng mức độ hoàn tất.
+URL contains "read" so only view permission is needed.
+Method starts with P so it is generic write permission.
+Policy not found so fall back to GET policy.
 ~~~
 
-Framework có thể tổ chức middleware khác nhau. Điều bắt buộc là không tạo hiệu ứng trước kiểm tra và không có sự lệch giữa method/action được authorize với handler được execute.
+If the framework has route aliases or special middleware, the metadata used for checks must match the actual handler that will execute.
 
-Các lookup nền phục vụ xác thực/resolve có thể xảy ra trước domain; chúng không phải quyền truy cập tự do vào dữ liệu nghiệp vụ.
+### 8.2. Processing order constraints
 
-### 8.3. Không để gateway trở thành lớp quyền cuối duy nhất
+A logical pipeline can be:
 
-Gateway có thể kiểm tra token, route hoặc capability thô. Command handler có dữ liệu về object, state, revision và lịch sử nghiệp vụ.
+~~~text
+Handle proxy/override info per contract.
+Determine effective method and actual route.
+Look up exact endpoint policy.
+Authenticate and apply necessary protocol controls.
+Build verified actor/tenant context.
+Decode command per strict schema.
+Load object within exact scope.
+Check action and business conditions.
+Write transaction/work intent.
+Return outcome accurate to completion level.
+~~~
 
-Nếu chỉ kiểm tra gateway, các đường nội bộ, batch hoặc handler được tái sử dụng có thể bỏ qua điều kiện theo đối tượng.
+Frameworks may organize middleware differently. What is mandatory is producing no effects before checks and having no mismatch between the authorized method/action and the executed handler.
 
-Nên có một lớp kiểm soát action chung tại nơi thực hiện nghiệp vụ. Các route khác nhau trỏ tới cùng action đều phải đi qua lớp đó.
+Background lookups serving authentication/resolution may occur before the domain; they are not unrestricted access to business data.
 
-Một worker gọi trực tiếp application service vẫn cần thẩm quyền cho action tương ứng; không “được tin” chỉ vì không dùng HTTP.
+### 8.3. Do not make the gateway the sole final permission layer
 
-## 9. Java minh họa action approve
+The gateway can verify tokens, routes, or coarse capabilities. The command handler holds data on objects, states, revisions, and business history.
 
-Ví dụ này dùng repository và policy giả định. Actor/tenant đã được kiểm chứng, command chỉ chứa target và expected version; không nhận approvedBy, isApproved hoặc role.
+If only the gateway checks, internal paths, batches, or reused handlers can skip object-level conditions.
+
+There should be a shared action-control layer where business logic executes. Different routes pointing to the same action must all pass through that layer.
+
+A worker calling the application service directly still needs authority for the corresponding action; it is not "trusted" simply because it does not use HTTP.
+
+## 9. Java illustration of the approve action
+
+This example uses hypothetical repositories and policies. Actor/tenant are already verified, and the command contains only target and expected version; it does not accept `approvedBy`, `isApproved`, or `role`.
 
 ~~~java
 ApprovalResult approve(
@@ -422,32 +422,32 @@ ApprovalResult approve(
 }
 ~~~
 
-Mã là phác thảo, không phải chương trình độc lập. Các repository tham gia cùng transaction; exception bắt buộc làm rollback và kết quả thành công chỉ ra ngoài sau commit.
+The code is an outline, not a standalone program. Repositories participate in the same transaction; exceptions must roll back and success outcomes leave only after commit.
 
-### 9.1. Kiểm tra nào bảo vệ điều gì?
+### 9.1. Which check protects what?
 
-| Lớp kiểm tra | Điều được bảo vệ |
+| Check layer | What is protected |
 |---|---|
-| Method/route policy | Chỉ handler/action được công bố mới được gọi theo đường HTTP đó |
-| REQUEST_APPROVE authorization | Actor có thẩm quyền cho chính action và đối tượng |
-| Tenant/object lookup | Không nạp/ghi hồ sơ ngoài biên |
-| State/version | Không duyệt nhầm trạng thái hoặc dữ liệu cũ |
-| Approval rules | Hạn mức, assignment, phân tách nhiệm vụ và nội dung quyết định |
-| Transaction/audit/outbox | Kết quả và bằng chứng cục bộ nhất quán |
+| Method/route policy | Only published handler/action is invoked on that HTTP path |
+| REQUEST_APPROVE authorization | Actor holds authority for that exact action and object |
+| Tenant/object lookup | No loading/writing records out of bounds |
+| State/version | No approving wrong state or stale data |
+| Approval rules | Limits, assignment, separation of duties, and decision content |
+| Transaction/audit/outbox | Consistent local outcome and evidence |
 
-Các hàm require phải là validation bắt buộc, không dùng Java assert làm kiểm soát bảo mật.
+`require` functions must be mandatory validations; do not use Java `assert` as security controls.
 
-### 9.2. Event approved không phải quyền execute của caller
+### 9.2. An approved event is not the caller's permission to execute
 
-Outbox có thể thông báo hồ sơ đã được duyệt để một bước sau xử lý.
+The outbox can notify that the record was approved for a downstream step to process.
 
-Worker thực thi vẫn phải có REQUEST_EXECUTE, đúng operation/snapshot và các điều kiện trước hiệu ứng. Caller R không có quyền gọi endpoint execute chỉ vì đã approve.
+The executing worker still needs `REQUEST_EXECUTE`, matching operation/snapshot, and pre-effect conditions. Caller R does not gain permission to call the execute endpoint merely by having approved.
 
-Nếu workflow tự động thực thi sau duyệt, đó là quyền của thành phần dịch vụ được cấp và giao thức đã thiết kế, không là một nhánh cho mọi POST đã đăng nhập.
+If a workflow auto-executes after approval, that belongs to the granted service component and designed protocol, not a branch open to every authenticated POST.
 
-### 9.3. Không giữ một setter status song song
+### 9.3. Do not keep a parallel status setter
 
-Handler approve an toàn sẽ không có tác dụng nếu PATCH hoặc PUT chung vẫn cho:
+A secure approve handler is ineffective if generic PATCH or PUT still allows:
 
 ~~~json
 {
@@ -456,151 +456,151 @@ Handler approve an toàn sẽ không có tác dụng nếu PATCH hoặc PUT chun
 }
 ~~~
 
-Đóng các đường cập nhật field trái action, gồm nested property, import và API cũ.
+Close off out-of-action field update paths, including nested properties, imports, and legacy APIs.
 
-Tương tự, DELETE không được dùng để che một nghĩa vụ chi trả đã phát sinh; cần state machine hủy/khôi phục phù hợp thay vì chỉ xóa bản ghi.
+Similarly, DELETE must not be used to hide an already-incurred payment obligation; use an appropriate cancel/recovery state machine rather than simply deleting the record.
 
-## 10. Lỗi method, lỗi quyền và lỗi nghiệp vụ
+## 10. Method errors, permission errors, and business errors
 
-Một hợp đồng có thể phân biệt:
+A contract can distinguish:
 
-| Trường hợp | Cách biểu đạt điển hình |
+| Case | Typical expression |
 |---|---|
-| Route không tồn tại | 404 |
-| Method không được tài nguyên/route hỗ trợ | 405 theo hợp đồng và cách định tuyến |
-| Endpoint yêu cầu xác thực nhưng chưa được chấp nhận | 401 theo cơ chế xác thực API |
-| Đã xác thực nhưng không có quyền action/object | 403 hoặc chính sách che sự tồn tại bằng 404 |
-| Có quyền nhưng trạng thái/version xung đột | Có thể dùng 409 |
-| Command nhận xử lý bất đồng bộ | Có thể dùng 202 với trạng thái tra cứu phù hợp |
+| Route does not exist | 404 |
+| Method unsupported by resource/route | 405 per contract and routing rules |
+| Endpoint requires authentication, not yet accepted | 401 per API auth mechanism |
+| Authenticated but lacks action/object permission | 403 or policy hiding existence with 404 |
+| Authorized yet state/version conflicts | May use 409 |
+| Command accepted for async processing | May use 202 with appropriate lookup status |
 
-Nếu server tạo response 405, header Allow phải thể hiện các method được hỗ trợ theo hợp đồng của tài nguyên. Đây không phải danh sách quyền nghiệp vụ của caller.
+If the server generates a 405 response, the `Allow` header must represent methods supported under the resource's contract. This is not the caller's list of business permissions.
 
-Chi tiết thứ tự kiểm tra và mức tiết lộ phải được thiết kế nhất quán. Không bắt buộc mọi hệ thống để lộ sự khác nhau giữa “không tồn tại” và “không có quyền biết”.
+Details of check ordering and disclosure levels must be designed consistently. Not every system is required to expose the difference between "does not exist" and "not permitted to know."
 
-### 10.1. Không dùng status code thay kiểm tra dữ liệu
+### 10.1. Do not use status codes instead of data checks
 
-Một request trả 405/403 nhưng trước đó đã đổi trạng thái hoặc enqueue job vẫn là lỗi.
+A request returning 405/403 that previously changed state or enqueued a job is still a vulnerability.
 
-Response 2xx cũng cần phản ánh đúng mức hoàn tất. 202 Accepted không chứng minh đã thanh toán; một command approve thành công không chứng minh worker đã execute.
+2xx responses also must accurately reflect completion level. `202 Accepted` does not prove payment succeeded; a successful approve command does not prove the worker executed.
 
-### 10.2. Phân quyền và CSRF là hai trục
+### 10.2. Authorization and CSRF are two orthogonal axes
 
-Với giao thức dùng thông tin xác thực tự được browser gửi, các command thay đổi trạng thái cần cơ chế chống CSRF phù hợp.
+For protocols using credentials automatically sent by browsers, state-changing commands require appropriate anti-CSRF mechanisms.
 
-Không chỉ bảo vệ POST rồi quên PUT/PATCH/DELETE hoặc method hiệu lực qua override. Cũng không chuyển command sang GET để tránh xử lý một kiểm soát giao thức.
+Do not protect only POST and forget PUT/PATCH/DELETE or effective methods via override. Nor move commands to GET to avoid handling a protocol control.
 
-CSRF token hợp lệ không cấp quyền reviewer, không mở scope tenant và không chứng minh nội dung đã được duyệt. CORS không thay các lớp đó.
+A valid CSRF token does not grant reviewer permission, widen tenant scope, or prove content was approved. CORS does not replace those layers.
 
-## 11. State machine, idempotency và concurrency nằm sau ô ma trận
+## 11. State machines, idempotency, and concurrency sit behind matrix cells
 
-### 11.1. Ô C không phải một lần cấp quyền vĩnh viễn
+### 11.1. Cell C is not a permanent permission grant
 
-Reviewer được approve một hồ sơ hôm nay có thể mất quyền hoặc hồ sơ đổi revision trước request kế tiếp.
+A reviewer allowed to approve a record today may lose permission or the record may change revision before the next request.
 
-Mỗi lần thực thi phải dùng policy/facts đúng cam kết hiệu lực. Ma trận chỉ mô tả quy tắc, không lưu thay kết quả đánh giá.
+Each execution must use policies/facts matching current validity commitments. The matrix only describes rules; it does not cache evaluation results.
 
-### 11.2. Scope idempotency theo hành động nghiệp vụ
+### 11.2. Scope idempotency by business action
 
-Cùng là POST nhưng submit, approve và execute không được chia sẻ một receipt như thể là cùng command.
+All using POST, yet submit, approve, and execute must not share a single receipt as if they were the same command.
 
-Key/fingerprint cần gắn với tenant, caller/phạm vi được thiết kế, action, target và nội dung có ý nghĩa.
+Keys/fingerprints must bind to tenant, caller/designed scope, action, target, and meaningful content.
 
-Nếu hai route hợp lệ thật sự là alias của cùng action, cần quyết định rõ cách nhận diện cùng ý định. Không để alias tạo hiệu ứng lặp hoặc làm receipt của action khác trở thành giấy phép.
+If two valid routes truly alias the same action, clearly decide how to recognize identical intent. Do not let aliases cause duplicate effects or let another action's receipt act as a license.
 
-Trước khi trả receipt, vẫn áp dụng kiểm tra truy cập kết quả hiện tại. Unsupported method không được đi tắt qua receipt để bỏ route policy.
+Before returning a receipt, still apply current result-access checks. Unsupported methods must not shortcut through a receipt to bypass route policies.
 
-### 11.3. Tính idempotent của method không bảo đảm toàn workflow đúng
+### 11.3. Method idempotency does not guarantee the whole workflow is sound
 
-Một DELETE được gọi lại có thể không xóa thêm bản ghi, nhưng nếu handler luôn phát một event hoàn tiền mới thì hiệu ứng nghiệp vụ vẫn bị lặp.
+A repeated DELETE may not delete an additional record, yet if the handler always emits a new refund event, the business effect still repeats.
 
-Một PUT cùng dữ liệu có thể giữ trạng thái cuối của resource, nhưng application phải quản lý việc ghi lịch sử, version và hiệu ứng liên quan theo hợp đồng.
+A PUT with identical data may maintain the resource's final state, yet the application must manage history writes, versions, and related effects per contract.
 
-Với POST có idempotency key, cần lưu receipt và thay đổi cục bộ nhất quán. Hiệu ứng ngoài hệ thống còn cần định danh ổn định, xử lý trùng và đối soát phù hợp.
+For POST with an idempotency key, persist receipts and local changes consistently. External system effects still need stable identifiers, deduplication, and appropriate reconciliation.
 
-### 11.4. Hai command hợp lệ vẫn có thể tranh chấp
+### 11.4. Two valid commands can still contend
 
-Approve và reject hoặc approve và edit có thể cùng đọc một snapshot.
+Approve and reject, or approve and edit, may read the same snapshot concurrently.
 
-Các handler phải bảo vệ state/version và bất biến chung. Không được để mỗi endpoint có đúng ô quyền nhưng cả hai commit các quyết định mâu thuẫn.
+Handlers must protect state/version and shared invariants. Do not allow each endpoint to pass its own permission cell while both commit conflicting decisions.
 
-Nếu edit thắng, approve phải xem revision mới hoặc bị chặn vì stale version. Nếu approve thắng, đường edit DRAFT không được ghi đè nội dung đã duyệt.
+If edit wins, approve must review the new revision or be blocked for stale version. If approve wins, the DRAFT edit path must not overwrite approved content.
 
-## 12. Audit cả method được gửi và action thực sự
+## 12. Audit both sent method and actual action
 
-Thông tin hữu ích có thể gồm:
+Useful information can include:
 
 ~~~text
 requestId / commandId
-wire method và effective method
-route template/routeId thực sự được match
+wire method and effective method
+actually matched route template/routeId
 business action
-actor và tenant
+actor and tenant
 object/revision/version
-policy hoặc grant được sử dụng
-override source nếu có và được chấp nhận
-kết quả quyền, kết quả commit và operation liên quan
+policy or grant used
+override source if present and accepted
+permission outcome, commit outcome, and related operation
 ~~~
 
-Nhãn action do client gửi, nếu cần ghi, phải được phân biệt với action có thẩm quyền phía server.
+Client-supplied action labels, if logged, must be kept distinct from the server-authoritative action.
 
-Không log toàn bộ token, raw form hoặc dữ liệu nhạy cảm chỉ để biết method. Thông tin hỗ trợ cần có quyền xem phù hợp.
+Do not log full tokens, raw forms, or sensitive data merely to record the method. Support information requires appropriate view permissions.
 
-Một log “POST allowed” quá rộng thường không đủ để giải thích vì sao một khoản chi hoặc quyết định duyệt đã được tạo.
+An overly broad log like "POST allowed" is usually insufficient to explain why a disbursement or approval decision was created.
 
-## 13. Kiểm thử ma trận theo nhiều chiều
+## 13. Testing the matrix across multiple dimensions
 
-### 13.1. Chuẩn bị fixture có thể phân biệt scope
+### 13.1. Prepare fixtures capable of distinguishing scope
 
-Tạo các chủ thể riêng:
+Create distinct subjects:
 
 ~~~text
-V: chỉ có quyền đọc trong một phạm vi.
-E: có quyền sửa/gửi hồ sơ hợp lệ, không có quyền approve/execute.
-R: reviewer đủ điều kiện trên hồ sơ được giao.
-W: service principal được execute đúng operation.
-U: chưa xác thực hợp lệ cho API nghiệp vụ.
+V: read-only permission within one scope.
+E: permission to edit/submit valid records, no approve/execute permission.
+R: eligible reviewer on assigned records.
+W: service principal permitted to execute exact operations.
+U: not validly authenticated for the business API.
 ~~~
 
-Tạo hồ sơ cùng tenant nhưng ngoài scope, hồ sơ ở tenant khác, bản DRAFT, SUBMITTED và APPROVED. Reviewer dùng cho test approve thành công không phải người lập/sửa bị chính sách cấm.
+Create same-tenant out-of-scope records, other-tenant records, and DRAFT, SUBMITTED, and APPROVED versions. The reviewer used for positive approve tests must not be a creator/editor barred by policy.
 
-Không chỉ dùng một tài khoản admin và một đối tượng sở hữu hoàn toàn; fixture đó ít phát hiện được lỗi ô quyền hoặc scope.
+Do not rely solely on one admin account and one fully owned object; such fixtures rarely catch permission-cell or scope bugs.
 
-### 13.2. Ma trận tình huống lạm dụng
+### 13.2. Abuse scenario matrix
 
-| Tình huống | Điều phải kiểm chứng |
+| Scenario | What must be verified |
 |---|---|
-| V GET/HEAD đối tượng được phép | Đúng read scope; HEAD không có body; không có hiệu ứng ghi nghiệp vụ |
-| U GET và HEAD tài nguyên riêng tư | Không có đường HEAD mở hơn GET |
-| V gửi POST approve | Không tạo decision hoặc đổi trạng thái |
-| E gửi PATCH trạng thái APPROVED | Không biến quyền edit thành approve |
-| E gọi POST execute | Không tạo operation/job thực thi chỉ nhờ quyền request |
-| R gọi PATCH nội dung khi không có quyền edit | Không được sửa nội dung cần duyệt |
-| W execute sai tenant/operation | Không thực hiện dù có service credential |
-| Đổi GET thành POST trên route không hỗ trợ | Không fallback sang handler ghi |
-| Đổi POST approve thành PUT/PATCH/DELETE | Không vào action khác để vượt quyền |
-| GET/HEAD kèm action=approve hoặc delete | Không tạo command ghi |
-| Body khai action=READ nhưng target là handler approve | Policy dùng action thực tế |
-| OPTIONS/preflight kèm dữ liệu command | Không đổi trạng thái hoặc enqueue công việc |
-| Preflight thành công nhưng caller thiếu quyền approve | Actual request vẫn bị chặn |
-| Method override không được hỗ trợ | Không làm thay effective method theo ý caller |
-| Override được hỗ trợ, effective DELETE nhưng caller thiếu DELETE | Đánh giá đúng quyền DELETE, không chỉ quyền wire POST |
-| Hai nguồn override mâu thuẫn | Xử lý theo hợp đồng, không có hai cách hiểu giữa các lớp |
-| Framework tự hỗ trợ HEAD từ GET | Vẫn có read policy và không thừa hưởng command ghi |
-| Route alias/legacy trỏ cùng action | Cùng quyền, state và invariants được áp dụng |
-| Path/query/body nêu các target khác nhau | Không authorize một đối tượng rồi thực hiện trên đối tượng khác |
-| PUT replace chứa owner/approval/tenant | Không ghi field ngoài action |
-| PATCH chứa path/nested field bị cấm | Không nhảy workflow hoặc thay quan hệ quyền |
-| Lặp DELETE | Không tạo lại hiệu ứng tài chính/event trái hợp đồng |
-| Retry POST cùng command | Không thêm decision/operation do mất response |
-| Cùng key nhưng action hoặc target khác | Không chia sẻ receipt như cùng ý định |
-| Approve và reject đồng thời | Chỉ có thứ tự hợp lệ hoặc xung đột |
-| Lỗi sau mutation nhưng trước commit | Không trả lỗi trong khi hiệu ứng bắt buộc đã commit riêng lẻ |
+| V GET/HEAD permitted object | Exact read scope; HEAD has no body; no business write effects |
+| U GET and HEAD private resource | No HEAD path more open than GET |
+| V sends POST approve | Creates no decision and does not alter state |
+| E sends PATCH state APPROVED | Does not turn edit permission into approve |
+| E calls POST execute | Creates no execution operation/job merely from request permission |
+| R calls PATCH content without edit permission | Must not modify content under review |
+| W executes wrong tenant/operation | Does not execute despite holding service credentials |
+| Switch GET to POST on unsupported route | Does not fall back to write handler |
+| Switch POST approve to PUT/PATCH/DELETE | Does not enter another action to bypass permissions |
+| GET/HEAD with `action=approve` or `delete` | Creates no write command |
+| Body declares `action=READ` while target is approve handler | Policy uses actual action |
+| OPTIONS/preflight carrying command data | Does not change state or enqueue work |
+| Preflight succeeds yet caller lacks approve permission | Actual request is still blocked |
+| Unsupported method override | Does not alter effective method per caller's wish |
+| Override supported, effective DELETE yet caller lacks DELETE | Evaluates actual DELETE permission, not just wire POST permission |
+| Two conflicting override sources | Handled per contract; no dual interpretations across layers |
+| Framework auto-supports HEAD from GET | Retains read policy and inherits no write commands |
+| Alias/legacy route pointing to same action | Same permissions, state, and invariants enforced |
+| Path/query/body specify different targets | Does not authorize one object and execute on another |
+| PUT replace containing owner/approval/tenant | Does not write out-of-action fields |
+| PATCH containing forbidden path/nested field | Does not skip workflow or alter permission relationships |
+| Repeat DELETE | Does not recreate financial effects/events contrary to contract |
+| Retry POST same command | Adds no decision/operation after lost response |
+| Same key yet different action or target | Does not share receipt as same intent |
+| Concurrent approve and reject | Only valid ordering or conflict |
+| Failure after mutation but before commit | Does not return error while mandatory effects committed separately |
 
-Các route/method thực sự không được hỗ trợ cần được kiểm tra là không tạo hiệu ứng, nhưng không nên biến một status code duy nhất thành tiêu chí duy nhất của bảo mật.
+Truly unsupported routes/methods must be verified to produce no effects, yet a single status code should not become the sole criterion of security.
 
-### 13.3. Kiểm thử method variation trên cùng đối tượng
+### 13.3. Testing method variation on the same object
 
-Với một hồ sơ SUBMITTED và actor E không có REQUEST_APPROVE:
+Given a SUBMITTED record and actor E lacking `REQUEST_APPROVE`:
 
 ~~~text
 POST /purchase-requests/{id}/approve
@@ -611,156 +611,156 @@ GET /purchase-requests/{id}/approve
 HEAD /purchase-requests/{id}/approve
 ~~~
 
-Không tổ hợp nào được duyệt hồ sơ cho E.
+No combination may approve the record for E.
 
-Sau đó dùng R đủ thẩm quyền với POST chuẩn để xác nhận đường hợp lệ vẫn hoạt động. Một hệ thống từ chối mọi request không phải triển khai đúng ma trận nghiệp vụ.
+Then use authorized R with standard POST to confirm the valid path still works. A system rejecting every request is not a correct implementation of the business matrix.
 
-Chạy các trường hợp quan trọng với object ngoài scope và tenant khác để tránh chỉ kiểm tra quyền action thô.
+Run critical cases with out-of-scope objects and other tenants to avoid checking only coarse action permissions.
 
-### 13.4. Quan sát trạng thái đã commit
+### 13.4. Observe committed state
 
-Sau request bị chặn, đọc lại bằng transaction mới:
+After a blocked request, re-read in a fresh transaction:
 
 ~~~text
-state/version giữ đúng trạng thái trước lần thử
-không có approval/rejection decision mới của lần bị chặn
-không có reservation hoặc operation trái phép
-không có outbox/job thực hiện action bị chặn
-không có field protected bị thay qua PUT/PATCH
-không có dữ liệu ngoài quyền trong response/header nhạy cảm
+state/version matches state before attempt
+no new approval/rejection decision from blocked attempt
+no unauthorized reservations or operations
+no outbox/jobs executing blocked action
+no protected fields altered via PUT/PATCH
+no unauthorized data in response/sensitive headers
 ~~~
 
-Security event về lần thử có thể được ghi. Nó khác với audit thành công của hành động.
+A security event about the attempt may be logged. It differs from a success audit of the action.
 
-Một HEAD không có body vẫn phải được kiểm tra phần metadata được phép tiết lộ. Một 405/403 không đủ nếu trước đó đã phát message.
+A bodyless HEAD still must be checked for what metadata may be disclosed. A 405/403 is insufficient if a message was emitted beforehand.
 
-### 13.5. Kiểm thử override qua pipeline thật
+### 13.5. Test overrides through the real pipeline
 
-Unit test policy với effective method đúng chưa phát hiện middleware phía sau đổi method lần nữa.
+Unit-testing the policy with the right effective method does not catch downstream middleware changing the method a second time.
 
-Cần gửi request qua các lớp thực tế liên quan và đối chiếu:
+Send requests through the actual layers involved and compare:
 
 ~~~text
 wire method
-override được chấp nhận hay bị từ chối
-effective method dùng để match route
-method/action mà policy đánh giá
-handler/action thực sự đã chạy
+whether override was accepted or rejected
+effective method used to match route
+method/action evaluated by policy
+handler/action that actually ran
 ~~~
 
-Các giá trị phải nhất quán theo hợp đồng. Không được có log “POST allowed” rồi một handler DELETE tạo hiệu ứng mà không có quyết định quyền tương ứng.
+Values must match per contract. Never have a log "POST allowed" followed by a DELETE handler producing effects without a matching permission decision.
 
-Nếu ứng dụng chỉ được gọi qua gateway, kiểm thử cả việc không thể tự giả ngữ cảnh tin cậy khi đi đường khác.
+If the application is only reachable via a gateway, also test that callers cannot forge trusted context by taking another path.
 
-### 13.6. Kiểm thử approve và reject cạnh tranh
+### 13.6. Test competing approve and reject
 
-Dùng hai transaction/kết nối độc lập trên cùng request SUBMITTED và version ban đầu.
+Use two independent transactions/connections on the same SUBMITTED request and initial version.
 
-Cho một reviewer hợp lệ approve trong transaction A và một reviewer hợp lệ reject trong transaction B. Điều phối để chúng cạnh tranh tại điểm kiểm tra/ghi.
+Have one valid reviewer approve in transaction A and another valid reviewer reject in transaction B. Coordinate them to contend at the check/write point.
 
-Đọc lại và xác nhận:
+Re-read and confirm:
 
-- Chỉ kết quả phù hợp với state machine được chấp nhận.
-- Command thua không ghi decision thành công trái trạng thái.
-- Version, trạng thái, audit và outbox nhất quán.
-- Không có nhánh worker mở thực thi từ một kết quả đã rollback.
+- Only outcomes consistent with the state machine are accepted.
+- The losing command records no state-violating success decision.
+- Version, state, audit, and outbox are consistent.
+- No worker branch begins execution from a rolled-back result.
 
-Không chỉ mock state=SUBMITTED cho cả hai hoặc gửi nối tiếp rồi kết luận concurrency an toàn.
+Do not merely mock `state=SUBMITTED` for both or send sequentially and conclude concurrency is safe.
 
-## 14. Tình huống thực hành: ma trận ở gateway chỉ nhìn POST
+## 14. Practical scenario: gateway matrix sees only POST
 
-Một hệ thống có quy tắc gateway:
+A system has a gateway rule:
 
 ~~~text
-GET: tài khoản đã đăng nhập được đọc.
-POST: nhân viên nghiệp vụ được ghi.
+GET: authenticated accounts may read.
+POST: business staff may write.
 ~~~
 
-Application lại có:
+Meanwhile the application has:
 
 ~~~text
-POST tạo bản nháp.
+POST create draft.
 POST submit.
 POST approve.
 POST execute.
-Một cơ chế POST override thành DELETE.
+A POST override mechanism into DELETE.
 ~~~
 
-Nhân viên chỉ cần tạo bản nháp có thể bị gateway xem là đã đủ quyền cho mọi POST. Nếu handler tin cờ “đã authorize” chung, họ có thể chạm approve/execute hoặc handler DELETE sau override.
+Staff who should only create drafts may be deemed by the gateway to have permission for all POSTs. If handlers trust a generic "authorized" flag, they can reach approve/execute or the DELETE handler after override.
 
-Vấn đề gồm:
+Issues include:
 
-1. Ma trận quá thô, không có route/action.
-2. Không giữ scope và điều kiện theo đối tượng.
-3. Gateway và application có thể nhìn method khác nhau.
-4. Domain không có điểm kiểm tra action cuối.
-5. Field/state có thể còn được cập nhật qua endpoint tổng quát.
+1. Matrix is too coarse, lacking route/action.
+2. Fails to preserve scope and object-level conditions.
+3. Gateway and application may view methods differently.
+4. Domain lacks a final action checkpoint.
+5. Fields/state may still be updatable via generic endpoints.
 
-Cách thiết kế phù hợp:
+Proper design:
 
 ~~~text
-Route + effective method → action xác định ở server.
-Action + actor + resource + facts → quyết định quyền.
-Quyền + state/version/invariants → hiệu ứng có kiểm soát.
+Route + effective method → server-determined action.
+Action + actor + resource + facts → permission decision.
+Permission + state/version/invariants → controlled effects.
 ~~~
 
-Gateway vẫn có ích, nhưng quyền tạo bản nháp không trở thành quyền chi trả. Override hoặc alias cũng không thay đổi ngữ nghĩa quyền của hành động thực tế.
+The gateway remains useful, yet draft-creation permission does not become disbursement permission. Overrides or aliases also do not alter the permission semantics of the actual action.
 
-### 14.1. Token hợp lệ không sửa được ma trận quá rộng
+### 14.1. A valid token cannot fix an overly broad matrix
 
-Một token được xác thực đúng chỉ cung cấp danh tính/claims theo hợp đồng. Nó không làm một dòng “POST được ghi” trở nên đủ chi tiết cho mọi workflow.
+A properly authenticated token only supplies identity/claims per contract. It does not make a row "POST may write" granular enough for every workflow.
 
-Role trong token còn phải được ràng buộc đúng tenant, action, scope và hiệu lực. Field role hoặc action trong body không được tự chọn một policy thuận lợi hơn.
+Roles in tokens still must be bound to exact tenant, action, scope, and validity. Role or action fields in the body must not self-select a more favorable policy.
 
-## 15. Giữ ma trận và triển khai không lệch nhau
+## 15. Keeping the matrix and implementation aligned
 
-Có thể dùng metadata endpoint để tạo tài liệu hoặc kiểm tra độ bao phủ. Cần phát hiện những route:
+Endpoint metadata can be used to generate documentation or check coverage. Detect routes that:
 
-- Chưa có policy.
-- Có method tự động nhưng chưa có cách kiểm soát tương ứng.
-- Dùng wildcard quá rộng.
-- Là alias/legacy nhưng không trỏ qua lớp quyền nghiệp vụ chung.
-- Nhận field/command rộng hơn dòng ma trận mô tả.
-- Có override hoặc dispatcher mà tài liệu không phản ánh.
+- Lack a policy.
+- Have automatic methods without matching controls.
+- Use overly broad wildcards.
+- Are aliases/legacy routes not routed through the shared business permission layer.
+- Accept broader fields/commands than the matrix row describes.
+- Have overrides or dispatchers not reflected in documentation.
 
-Test sinh từ cấu hình giúp kiểm tra tính nhất quán, nhưng không tự chứng minh cấu hình đúng nghiệp vụ. Nếu expected result chỉ đọc lại chính policy sai, test vẫn có thể qua.
+Tests generated from configuration help verify consistency, yet do not prove the configuration is business-correct. If expected results simply read back the same flawed policy, tests can still pass.
 
-Giữ thêm những ca độc lập như “editor không approve”, “reviewer không execute”, “HEAD không lộ tài nguyên ngoài scope” và “không có GET ghi” để bảo vệ ý định nghiệp vụ.
+Keep independent cases such as "editor cannot approve", "reviewer cannot execute", "HEAD does not disclose out-of-scope resources", and "no mutating GET" to protect business intent.
 
-Khi thêm một endpoint hoặc method mới, cần xác định action, input và điều kiện trước khi mở cho caller. Không fallback quyền từ method/route gần giống.
+When adding a new endpoint or method, define its action, inputs, and conditions before exposing it to callers. Do not fall back to permissions from a similar method/route.
 
-## 16. Khung đặc tả một dòng method authorization matrix
+## 16. Specification template for a method authorization matrix row
 
 ~~~text
-Route template và routeId:
-Method trên đường truyền được nhận:
-Cách xác định effective method:
-Business action và handler tương ứng:
+Route template and routeId:
+Accepted wire methods:
+How effective method is determined:
+Business action and corresponding handler:
 
-Authentication/CSRF/CORS contract liên quan:
-Chủ thể/capability được xét:
-Tenant và object/field scope:
-Trạng thái, version và facts cần thiết:
-Payload/patch operation được phép:
-Hiệu ứng được tạo và hiệu ứng bị cấm:
+Related authentication/CSRF/CORS contract:
+Evaluated subject/capability:
+Tenant and object/field scope:
+Required state, version, and facts:
+Permitted payload/patch operations:
+Produced effects and forbidden effects:
 
-Quy tắc replay/idempotency:
-Concurrency và ranh giới transaction:
-Alias/legacy/dispatcher/override liên quan:
-Response, metadata và mức tiết lộ:
-Audit và ca kiểm thử positive/negative:
+Replay/idempotency rules:
+Concurrency and transaction boundaries:
+Related aliases/legacy routes/dispatchers/overrides:
+Response, metadata, and disclosure level:
+Audit and positive/negative test cases:
 ~~~
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Vì sao một dòng “POST = write” không đủ cho workflow có submit, approve và execute?
-2. Route hỗ trợ method khác gì caller có quyền thực hiện action?
-3. HEAD có thể làm lộ dữ liệu gì dù không có response body?
-4. Allow, CORS allow-methods và allowedActions khác nhau thế nào?
-5. Lớp nào đang quyết định effective method, và policy có dùng cùng giá trị với router không?
-6. PATCH/PUT có field nào có thể thay cho một command approve hoặc chuyển quyền không?
-7. Nếu gọi application service không qua HTTP, action còn được kiểm tra ở đâu?
-8. Các retry có thể giữ trạng thái resource nhưng vẫn lặp event/hiệu ứng nào?
-9. Test nào chứng minh một request bị từ chối không tạo job hoặc thay đổi trước khi trả lỗi?
+1. Why is a row "POST = write" insufficient for a workflow with submit, approve, and execute?
+2. How does a route supporting a method differ from a caller having permission to perform the action?
+3. What data can HEAD leak even without a response body?
+4. How do `Allow`, CORS allow-methods, and `allowedActions` differ?
+5. Which layer determines the effective method, and does the policy use the same value as the router?
+6. Do PATCH/PUT have any fields that could substitute for an approve command or privilege transfer?
+7. If the application service is called outside HTTP, where is the action still checked?
+8. Which events/effects can retries still duplicate even while keeping resource state unchanged?
+9. Which test proves a rejected request created no job or mutation before returning an error?
 
-Một ma trận có thể thực thi phải giữ nguyên quan hệ giữa **method hiệu lực, route thực tế, action nghiệp vụ và quyền trên dữ liệu hiện tại**. Các alias, metadata request, override và lần gọi lại đều phải tôn trọng cùng ranh giới đó.
+An enforceable matrix must preserve the relationship between **effective method, actual route, business action, and permissions on current data**. Aliases, metadata requests, overrides, and retries must all respect that same boundary.

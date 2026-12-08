@@ -1,186 +1,186 @@
-# Phân biệt public, partner và internal API
+# Distinguishing Public, Partner, and Internal APIs
 
-## 1. Vì sao cần phân loại API?
+## 1. Why classify APIs?
 
-Một hệ thống có thể cung cấp API cho ứng dụng di động, khách hàng bên ngoài, đối tác tích hợp, dịch vụ nội bộ và tác vụ vận hành. Các nhóm caller này có mức độ tin cậy, cách xác thực, phạm vi dữ liệu và kỳ vọng vận hành khác nhau. Nếu tất cả endpoint được gom chung vào một nhóm “API đã đăng nhập” hoặc “API nội bộ”, đội phát triển khó xác định đúng ranh giới bảo mật và dễ cấp quyền rộng hơn nhu cầu.
+A system may expose APIs to mobile applications, external customers, integration partners, internal services, and operational tasks. These caller groups have different trust levels, authentication methods, data scopes, and operational expectations. If all endpoints are lumped into a single group like "authenticated API" or "internal API", development teams struggle to define accurate security boundaries and easily grant broader permissions than needed.
 
-Phân biệt **public API**, **partner API** và **internal API** giúp trả lời ba câu hỏi:
+Distinguishing between **public APIs**, **partner APIs**, and **internal APIs** helps answer three questions:
 
-- Ai là đối tượng được thiết kế để sử dụng API?
-- Quan hệ tin cậy giữa tổ chức vận hành API và caller được thiết lập, quản lý như thế nào?
-- Những kiểm soát nào cần có cho truy cập, dữ liệu, mạng, thay đổi contract và vận hành?
+- Who is the intended audience designed to use the API?
+- How is the trust relationship between the API-operating organization and the caller established and managed?
+- What controls are needed for access, data, networking, contract changes, and operations?
 
-Đây là phân loại theo **audience và trust boundary**. Nó không tự mô tả API có cho phép truy cập ẩn danh hay không, cũng không chỉ ra API có đang mở ra Internet hay chỉ nằm trong private network. Hai yếu tố đó cần được ghi nhận riêng.
+This classification is based on **audience and trust boundary**. It does not by itself state whether an API allows anonymous access, nor does it indicate whether the API is open to the Internet or restricted to a private network. Those two factors must be recorded separately.
 
-## 2. Định nghĩa ba nhóm API
+## 2. Defining the three API groups
 
-| Nhóm | Audience dự kiến | Quan hệ tin cậy | Ví dụ |
+| Group | Intended audience | Trust relationship | Examples |
 |---|---|---|---|
-| Public API | Nhiều developer, khách hàng hoặc ứng dụng bên ngoài không thuộc một nhóm đối tác được phê duyệt riêng. | Mở cho một audience rộng; caller có thể thay đổi và không được tin cậy mặc định. | API sản phẩm cho developer, API tra cứu công khai, API dành cho mobile/web client. |
-| Partner API | Một hoặc nhiều tổ chức đối tác đã được xác định và có quan hệ tích hợp/quản trị. | Trust được thiết lập theo từng partner, hợp đồng, credential, scope và quy trình onboarding/offboarding. | API trao đổi đơn hàng với nhà vận chuyển, API thanh toán, API đồng bộ dữ liệu với đại lý. |
-| Internal API | Service, workload, ứng dụng hoặc nhóm vận hành trong cùng tổ chức và trust domain được quản lý. | Chỉ dành cho workload/principal nội bộ được nhận diện; không mặc định mọi thành phần trong mạng nội bộ đều đáng tin. | API giữa order-service và inventory-service, API quản trị service mesh, API nội bộ cho batch worker. |
+| Public API | Broad developers, customers, or external apps not belonging to a specifically approved partner group. | Open to a broad audience; callers may vary and are not trusted by default. | Developer product APIs, public lookup APIs, APIs for mobile/web clients. |
+| Partner API | One or more identified partner organizations with an integration/governance relationship. | Trust is established per partner, contract, credential, scope, and onboarding/offboarding process. | Order exchange APIs with carriers, payment APIs, data sync APIs with dealers. |
+| Internal API | Services, workloads, apps, or operational teams within the same organization and managed trust domain. | Intended only for identified internal workloads/principals; not every component on the internal network is trusted by default. | APIs between order-service and inventory-service, service mesh admin APIs, internal APIs for batch workers. |
 
-Một API có thể có nhiều consumer nhưng vẫn thuộc một nhóm audience chính. Ví dụ, API của một nhà vận chuyển chỉ phục vụ các merchant đã ký hợp đồng là partner API, dù endpoint có thể truy cập qua Internet. API được công bố tài liệu công khai để developer đăng ký cũng có thể là public API nhưng yêu cầu API key hoặc OAuth trước khi sử dụng.
+An API may have many consumers yet still belong to one primary audience group. For instance, a carrier API serving only contracted merchants is a partner API, even if the endpoint is reachable over the Internet. A publicly documented API open for developer registration can also be a public API while still requiring an API key or OAuth before use.
 
-## 3. Không nhầm audience với khả năng truy cập mạng
+## 3. Do not confuse audience with network reachability
 
-Một nhầm lẫn phổ biến là cho rằng “public API” đồng nghĩa với endpoint không cần đăng nhập, còn “internal API” đồng nghĩa với endpoint an toàn vì chỉ nằm trong mạng nội bộ. Hai kết luận này đều sai.
+A common misconception is that "public API" means an unauthenticated endpoint, while "internal API" means a safe endpoint simply because it resides on an internal network. Both conclusions are wrong.
 
-Hãy phân loại theo hai trục độc lập:
+Classify along two independent axes:
 
-1. **Audience/trust:** public, partner hay internal.
-2. **Network exposure:** Internet-facing, private network, private link/VPN, service mesh hoặc chỉ loopback/local.
+1. **Audience/trust:** public, partner, or internal.
+2. **Network exposure:** Internet-facing, private network, private link/VPN, service mesh, or loopback/local-only.
 
-Ví dụ:
+Examples:
 
-| Audience | Network exposure | Diễn giải |
+| Audience | Network exposure | Interpretation |
 |---|---|---|
-| Public | Internet-facing | Developer bên ngoài có thể kết nối theo hợp đồng công khai; vẫn có thể yêu cầu xác thực và phân quyền. |
-| Public | Private/VPN | API public theo mô hình sản phẩm nhưng chỉ phân phối qua kết nối riêng cho một số môi trường/khách hàng; cần ghi rõ điều kiện tiếp cận. |
-| Partner | Internet-facing | Đối tác gọi qua Internet bằng mTLS, OAuth client credentials, API key hoặc cơ chế được thỏa thuận. |
-| Partner | Private link/VPN | Chỉ đối tác được kết nối qua đường riêng; vẫn cần xác thực và authorization cho từng partner. |
-| Internal | Private network/service mesh | Service nội bộ gọi nhau qua danh tính workload và policy; network location chỉ là một lớp bảo vệ. |
-| Internal | Internet-facing do cấu hình sai | Đây là exposure ngoài dự kiến cần xử lý như sự cố cấu hình và đánh giá lại rủi ro. |
+| Public | Internet-facing | External developers can connect under a public contract; authentication and authorization may still be required. |
+| Public | Private/VPN | Product-model public API delivered over private connections for specific environments/customers; access conditions must be documented. |
+| Partner | Internet-facing | Partners call over the Internet using mTLS, OAuth client credentials, API keys, or agreed mechanisms. |
+| Partner | Private link/VPN | Only partners connected via private links; per-partner authentication and authorization are still required. |
+| Internal | Private network/service mesh | Internal services call each other via workload identity and policy; network location is just one defense layer. |
+| Internal | Internet-facing due to misconfiguration | Unexpected exposure that must be handled as a configuration incident and re-assessed for risk. |
 
-Không dùng tên DNS, subnet hoặc việc endpoint nằm sau VPN làm bằng chứng duy nhất về quyền truy cập. Network control giúp giảm bề mặt tiếp cận; API vẫn phải xác minh principal và quyền của hành động.
+Do not use DNS names, subnets, or being behind a VPN as the sole proof of access rights. Network controls reduce the attack surface; the API must still verify the principal and action permissions.
 
-## 4. Tiêu chí quyết định API thuộc nhóm nào
+## 4. Criteria for deciding an API's classification
 
-Khi inventory một API, hãy xem xét các tiêu chí sau:
+When inventorying an API, evaluate the following criteria:
 
-| Tiêu chí | Public API | Partner API | Internal API |
+| Criterion | Public API | Partner API | Internal API |
 |---|---|---|---|
-| Caller | Audience rộng, có thể chưa biết trước từng tổ chức. | Tổ chức/ứng dụng đối tác đã đăng ký. | Workload hoặc ứng dụng thuộc trust domain nội bộ. |
-| Onboarding | Developer registration, self-service hoặc quy trình công khai. | Due diligence, hợp đồng, phê duyệt và cấu hình từng partner. | Quy trình cấp workload identity, service ownership và deployment. |
-| Identity | User/client identity, OAuth, API key hoặc truy cập ẩn danh có giới hạn. | Partner/client identity riêng, có thể gắn tenant và môi trường. | Workload identity, mTLS, service token hoặc danh tính nền tảng. |
-| Authorization | Scope/role, quyền user và quyền trên object. | Scope theo partner, tenant, chức năng, object và hợp đồng. | Service-to-service permission theo workload và operation. |
-| Data | Dữ liệu đã xác định có thể cung cấp cho audience rộng. | Dữ liệu trao đổi theo mục đích/hợp đồng của partner. | Dữ liệu nội bộ theo nhiệm vụ và quyền của service. |
-| Contract | Tài liệu, versioning và hỗ trợ cho developer bên ngoài. | Contract tích hợp, SLA, schema và lịch thay đổi với partner. | Contract giữa team/service, compatibility và release coordination. |
-| Lifecycle | Developer support, quota, version deprecation công khai. | Onboarding, rotate/revoke credential, suspension và offboarding partner. | Service ownership, deployment lifecycle và thu hồi workload identity. |
-| Monitoring | Abuse, scraping, enumeration, quota và traffic bất thường. | Traffic theo partner, credential, tenant và SLA. | East-west traffic, service identity, policy violation và lateral movement. |
+| Caller | Broad audience, possibly not known in advance by organization. | Registered partner organizations/applications. | Workloads or apps within the internal trust domain. |
+| Onboarding | Developer registration, self-service, or public process. | Due diligence, contracts, approvals, and per-partner configuration. | Workload identity issuance, service ownership, and deployment processes. |
+| Identity | User/client identity, OAuth, API key, or bounded anonymous access. | Dedicated partner/client identity, optionally bound to tenant and environment. | Workload identity, mTLS, service tokens, or platform identity. |
+| Authorization | Scopes/roles, user permissions, and object permissions. | Scopes by partner, tenant, function, object, and contract. | Service-to-service permissions by workload and operation. |
+| Data | Defined data suitable for a broad audience. | Data exchanged per partner integration purpose/contract. | Internal data scoped to service responsibilities and permissions. |
+| Contract | Documentation, versioning, and support for external developers. | Integration contract, SLA, schema, and change schedule with partners. | Inter-team/service contracts, compatibility, and release coordination. |
+| Lifecycle | Developer support, quotas, public version deprecation. | Onboarding, credential rotation/revocation, suspension, and partner offboarding. | Service ownership, deployment lifecycle, and workload identity revocation. |
+| Monitoring | Abuse, scraping, enumeration, quotas, and anomalous traffic. | Traffic by partner, credential, tenant, and SLA. | East-west traffic, service identity, policy violations, and lateral movement. |
 
-Đừng phân loại chỉ dựa vào tên endpoint như `/public`, `/partner` hoặc `/internal`. Tên path là quy ước hữu ích nhưng không thay thế metadata, policy và kiểm soát thực thi.
+Do not classify solely by endpoint names like `/public`, `/partner`, or `/internal`. Path names are useful conventions but do not replace metadata, policies, and runtime enforcement.
 
-## 5. Public API: thiết kế cho caller rộng và không mặc định tin cậy
+## 5. Public APIs: designing for broad, untrusted callers
 
-Public API được thiết kế để một audience bên ngoài rộng có thể tìm hiểu và tích hợp. Caller có thể là ứng dụng do tổ chức khác phát triển, browser, mobile app, script tự động hoặc người dùng chưa đăng nhập. Vì không thể dựa vào một nhóm caller cố định, API cần contract rõ và kiểm soát lạm dụng từ đầu.
+Public APIs are designed for a broad external audience to discover and integrate. Callers can be third-party apps, browsers, mobile apps, automated scripts, or unauthenticated users. Because you cannot rely on a fixed set of callers, the API needs clear contracts and abuse controls from the start.
 
-### Xác thực và phân quyền
+### Authentication and authorization
 
-- Quyết định rõ endpoint nào thực sự cho phép anonymous access. Nếu endpoint cần identity, yêu cầu xác thực ở server trên mọi request.
-- Với user-facing API, xác minh access token/session và kiểm tra audience, scope, thời hạn cùng principal.
-- Với public client như SPA/mobile, không nhúng client secret dùng chung vào binary hoặc source phân phối cho người dùng. Dùng flow phù hợp như Authorization Code với PKCE khi áp dụng.
-- Với thao tác nhạy cảm, kiểm tra permission ở mức chức năng, object, thuộc tính và tenant. Không coi API key hoặc việc biết URL là quyền truy cập mọi dữ liệu.
-- Trả dữ liệu tối thiểu, tránh lộ thông tin nội bộ qua error message, stack trace hoặc metadata.
+- Explicitly decide which endpoints genuinely allow anonymous access. If an endpoint requires identity, enforce server-side authentication on every request.
+- For user-facing APIs, validate access tokens/sessions and verify audience, scopes, expiration, and principal.
+- For public clients such as SPAs/mobile apps, never embed shared client secrets in distributed binaries or source code. Use appropriate flows such as Authorization Code with PKCE where applicable.
+- For sensitive operations, enforce permissions at function, object, property, and tenant levels. Do not treat an API key or knowledge of a URL as authorization to access all data.
+- Return minimal data, avoiding internal information leaks via error messages, stack traces, or metadata.
 
-### Chống lạm dụng
+### Abuse prevention
 
-Public API cần quota và rate limit phù hợp theo principal, API key/client, IP hoặc tenant; không dựa duy nhất vào IP vì caller có thể dùng NAT, proxy hoặc nhiều địa chỉ. Giới hạn page size, filter complexity, upload, request body, concurrent request và các thao tác tốn tài nguyên. Có cơ chế phát hiện scraping, enumeration, credential stuffing và traffic bất thường.
+Public APIs require quotas and rate limits keyed by principal, API key/client, IP, or tenant; do not rely solely on IP because callers may share NATs, proxies, or rotate addresses. Limit page sizes, filter complexity, uploads, request bodies, concurrent requests, and resource-intensive operations. Implement detection for scraping, enumeration, credential stuffing, and anomalous traffic.
 
-### Contract và hỗ trợ developer
+### Contracts and developer support
 
-Công bố OpenAPI/SDK/changelog khi phù hợp, định nghĩa error semantics, pagination, idempotency, rate limit và quy tắc deprecation. Không đưa endpoint admin, debug hoặc dữ liệu nội bộ vào spec public chỉ vì chúng cùng nằm trên một host.
+Publish OpenAPI specs, SDKs, and changelogs as appropriate, defining error semantics, pagination, idempotency, rate limits, and deprecation rules. Never include admin, debug, or internal data endpoints in public specs simply because they share the same host.
 
-Public không có nghĩa là mọi dữ liệu đều công khai. Một API có thể public về audience nhưng chỉ trả dữ liệu của user đã đăng nhập theo quyền của họ.
+Public does not mean all data is public. An API can be public in audience while returning only the authenticated user's own data according to their permissions.
 
-## 6. Partner API: trust theo từng đối tác
+## 6. Partner APIs: per-partner trust
 
-Partner API phục vụ tổ chức đã được xác định, thường trao đổi dữ liệu hoặc thực hiện nghiệp vụ theo hợp đồng. Việc đối tác đã được onboarding không có nghĩa mọi request từ đối tác đều được phép.
+Partner APIs serve identified organizations, typically exchanging data or executing business processes under contract. That a partner has been onboarded does not mean every request from that partner is permitted.
 
-### Định danh partner
+### Partner identification
 
-- Cấp credential riêng cho từng partner, từng môi trường và khi cần từng integration/workload.
-- Dùng OAuth client credentials, mTLS, private key JWT hoặc API key theo khả năng và mức bảo đảm cần thiết.
-- Ràng buộc credential với client/partner ID, audience, scope, tenant và trạng thái hoạt động.
-- Có thời hạn, rotation, revoke và quy trình xử lý key/certificate bị lộ.
-- Không dùng một API key chung cho tất cả đối tác; nếu một partner bị xâm nhập, có thể thu hồi riêng mà không làm gián đoạn toàn bộ hệ sinh thái.
+- Issue dedicated credentials per partner, per environment, and when needed per integration/workload.
+- Use OAuth client credentials, mTLS, private key JWTs, or API keys according to capabilities and required assurance levels.
+- Bind credentials to client/partner ID, audience, scopes, tenant, and active status.
+- Maintain expiration, rotation, revocation, and compromised key/certificate handling processes.
+- Never share a single API key across all partners; if one partner is compromised, you must be able to revoke them individually without disrupting the entire ecosystem.
 
-### Authorization và dữ liệu
+### Authorization and data
 
-Partner A chỉ được truy cập tài nguyên và thao tác đã thỏa thuận. Server cần kiểm tra partner identity, tenant mapping, function permission, object ownership/relationship và giới hạn nghiệp vụ. Không lấy `partnerId` hoặc `tenantId` trong request làm căn cứ duy nhất; phải ràng buộc với identity đã xác minh.
+Partner A may only access agreed-upon resources and operations. The server must check partner identity, tenant mapping, function permissions, object ownership/relationships, and business limits. Never rely solely on `partnerId` or `tenantId` sent in the request; bind them to the verified identity.
 
-Chỉ chia sẻ field cần thiết cho mục đích tích hợp. Dùng schema/DTO riêng, phân loại dữ liệu, mã hóa phù hợp và audit các thao tác có tác động lớn. Cần xác định partner được đọc dữ liệu trong bao lâu, có được lưu bản sao hay chuyển tiếp cho bên thứ ba không.
+Share only fields required for the integration purpose. Use dedicated schemas/DTOs, data classification, appropriate encryption, and auditing for high-impact actions. Define how long partners may read data and whether copies may be retained or forwarded to third parties.
 
-### Onboarding và offboarding
+### Onboarding and offboarding
 
-Quy trình partner nên xác định owner nội bộ, pháp nhân/đối tác, use case, môi trường, endpoints, dữ liệu, scope, credential, IP/network requirements nếu có, SLA và contact xử lý sự cố. Khi chấm dứt tích hợp, thu hồi key/certificate/token, xóa hoặc vô hiệu hóa webhook, dừng job, gỡ allowlist và xử lý dữ liệu theo hợp đồng.
+Partner processes should document the internal owner, legal entity/partner, use case, environments, endpoints, data, scopes, credentials, IP/network requirements if any, SLA, and incident contacts. When terminating an integration, revoke keys/certificates/tokens, delete or disable webhooks, stop jobs, remove allowlists, and handle data per contract.
 
-Partner API có thể Internet-facing hoặc đi qua private link. Kết nối riêng không loại bỏ nhu cầu xác thực và authorization theo partner.
+Partner APIs may be Internet-facing or run over private links. Private connectivity does not eliminate the need for per-partner authentication and authorization.
 
-## 7. Internal API: bảo vệ east-west traffic
+## 7. Internal APIs: protecting east-west traffic
 
-Internal API được thiết kế cho service hoặc workload trong cùng tổ chức. Tuy nhiên, mạng nội bộ có thể bị xâm nhập qua một service yếu, credential bị lộ, cấu hình sai hoặc workload bị chiếm. Một khi attacker có chỗ đứng, các API nội bộ thiếu kiểm soát có thể cho phép lateral movement.
+Internal APIs are designed for services or workloads within the same organization. However, internal networks can be breached via a weak service, leaked credential, misconfiguration, or compromised workload. Once an attacker gains a foothold, unprotected internal APIs enable lateral movement.
 
 ### Workload identity
 
-- Xác định caller bằng workload identity, mTLS certificate hoặc token do hệ thống danh tính nội bộ cấp.
-- Mỗi service có danh tính riêng; tránh một credential dùng chung cho toàn bộ cluster.
-- Xác minh issuer, audience, scope và trạng thái credential ở service nhận.
-- Giới hạn service nào được gọi operation nào; không mặc định mọi pod trong cùng subnet đều tin cậy.
-- Khi service thay mặt user gọi downstream, truyền delegation context đã xác thực thay vì chỉ chuyển tiếp header tùy ý.
+- Identify callers using workload identity, mTLS certificates, or tokens issued by an internal identity system.
+- Give each service its own identity; avoid a single shared credential across an entire cluster.
+- Verify issuer, audience, scopes, and credential status on the receiving service.
+- Restrict which services may call which operations; never assume all pods in the same subnet are trustworthy.
+- When a service calls downstream on behalf of a user, pass a verified delegation context instead of forwarding arbitrary headers.
 
-### Network và service boundary
+### Network and service boundaries
 
-Network policy, service mesh, firewall và private DNS có thể giới hạn đường kết nối. Nhưng authorization vẫn cần ở application/service boundary vì cùng một service có thể được gọi từ nhiều nguồn và có nhiều chức năng với mức nhạy cảm khác nhau.
+Network policies, service meshes, firewalls, and private DNS can restrict connection paths. Yet authorization is still required at the application/service boundary because one service may be called from multiple sources and expose functions of varying sensitivity.
 
-Không để API nội bộ có quyền truy cập dữ liệu toàn cục chỉ vì nó không được expose ra Internet. Áp least privilege cho database, queue, object storage và secret manager; tách quyền đọc, ghi, admin và batch operation.
+Do not grant an internal API global data access simply because it is not Internet-exposed. Apply least privilege to databases, queues, object storage, and secret managers; separate read, write, admin, and batch permissions.
 
-### Vận hành
+### Operations
 
-Ghi nhận service owner, upstream/downstream dependency, contract version, SLO, timeout, retry, circuit breaker, quota và runbook. Khi deploy hoặc scale service, identity và policy phải được cập nhật tự động, có thể thu hồi khi workload biến mất.
+Document service owners, upstream/downstream dependencies, contract versions, SLOs, timeouts, retries, circuit breakers, quotas, and runbooks. When deploying or scaling services, identities and policies should update automatically and revoke cleanly when workloads terminate.
 
-## 8. So sánh các kiểm soát trọng yếu
+## 8. Comparing key controls
 
-| Kiểm soát | Public | Partner | Internal |
+| Control | Public | Partner | Internal |
 |---|---|---|---|
-| Authentication | Theo endpoint; anonymous chỉ khi được chủ đích cho phép. | Luôn xác minh partner/client identity theo hợp đồng. | Xác minh workload/service identity. |
-| Authorization | User, client, function, object, property và tenant. | Partner, tenant, function, object và data sharing scope. | Service, operation, resource và delegation context. |
-| Credential | OAuth/session/API key; không đặt secret trong public client. | Credential riêng từng partner/integration, rotation và revoke. | Credential ngắn hạn/workload identity; hạn chế shared secret. |
-| Network | Internet edge, WAF/gateway và egress policy. | Internet hoặc private link; allowlist chỉ là lớp bổ sung. | Private network/service mesh và east-west policy. |
-| Rate/resource limits | Quota và chống abuse theo caller/tenant. | Quota theo partner và SLA. | Concurrency, budget và quota theo service/operation. |
-| Data protection | Tối thiểu hóa response, privacy và public disclosure policy. | Purpose limitation, tenant isolation và hợp đồng dữ liệu. | Phân loại dữ liệu, least privilege và service boundary. |
-| Change management | Versioning, changelog và deprecation công khai. | Thông báo, migration window và kiểm thử với partner. | Contract tests và phối hợp release giữa team. |
-| Monitoring | Abuse, scraping, enumeration và availability. | Partner-specific traffic, SLA và credential misuse. | East-west anomalies, lateral movement và policy violations. |
+| Authentication | Per endpoint; anonymous only when intentionally allowed. | Always verify partner/client identity per contract. | Verify workload/service identity. |
+| Authorization | User, client, function, object, property, and tenant. | Partner, tenant, function, object, and data sharing scope. | Service, operation, resource, and delegation context. |
+| Credentials | OAuth/session/API key; never store secrets in public clients. | Separate credentials per partner/integration, rotation, and revocation. | Short-lived credentials/workload identity; minimize shared secrets. |
+| Network | Internet edge, WAF/gateway, and egress policies. | Internet or private link; allowlists are supplementary only. | Private network/service mesh and east-west policies. |
+| Rate/resource limits | Quotas and anti-abuse per caller/tenant. | Quotas per partner and SLA. | Concurrency, budgets, and quotas per service/operation. |
+| Data protection | Response minimization, privacy, and public disclosure policies. | Purpose limitation, tenant isolation, and data agreements. | Data classification, least privilege, and service boundaries. |
+| Change management | Versioning, changelogs, and public deprecation. | Notifications, migration windows, and partner testing. | Contract tests and inter-team release coordination. |
+| Monitoring | Abuse, scraping, enumeration, and availability. | Partner-specific traffic, SLA, and credential misuse. | East-west anomalies, lateral movement, and policy violations. |
 
-Đây là baseline để bắt đầu thiết kế. Endpoint có dữ liệu nhạy cảm hoặc tác động tài chính cần kiểm soát bổ sung bất kể thuộc nhóm nào.
+This serves as a starting baseline for design. Endpoints holding sensitive data or carrying financial impact require additional controls regardless of classification.
 
-## 9. Một API có thể có nhiều nhóm caller không?
+## 9. Can one API serve multiple caller groups?
 
-Có thể, nhưng cần tránh để một endpoint có policy mơ hồ. Nếu cùng một API phục vụ public developer, partner và service nội bộ, hãy phân biệt caller bằng identity đã xác minh và áp policy theo từng principal. Cân nhắc tách audience, hostname, route hoặc API product khi các nhóm có contract, dữ liệu, SLA hay yêu cầu bảo mật khác nhau.
+Yes, but avoid ambiguous policies on a single endpoint. If the same API serves public developers, partners, and internal services, distinguish callers by verified identity and enforce policies per principal. Consider splitting audiences, hostnames, routes, or API products when groups have different contracts, data, SLAs, or security requirements.
 
-Ví dụ, `POST /v1/orders` có thể được gọi bởi:
+For example, `POST /v1/orders` might be called by:
 
-- Mobile app của customer để tạo đơn của chính user.
-- Partner logistics để cập nhật trạng thái giao hàng của đơn đã được phân công.
-- `checkout-service` nội bộ để khởi tạo đơn sau khi hoàn tất quy trình checkout.
+- A customer mobile app to create the user's own order.
+- A logistics partner to update delivery status for an assigned order.
+- An internal `checkout-service` to create an order after completing checkout.
 
-Ba caller này không nên được cấp chung một role `API_USER`. Customer có quyền tạo đơn trong phạm vi user; logistics chỉ cập nhật một số trường/trạng thái trong đơn được giao; checkout service có quyền tạo đơn theo contract nội bộ. Server cần xác minh identity, function permission, object relationship, field allowlist và tenant cho từng loại caller.
+These three callers must not share a single `API_USER` role. The customer can create orders within user scope; logistics can update only specific fields/statuses on assigned orders; the checkout service can create orders per the internal contract. The server must check identity, function permissions, object relationships, field allowlists, and tenant for each caller type.
 
-Nếu policy quá phức tạp để phân biệt an toàn trong cùng endpoint, tách endpoint/API product hoặc service boundary. Tách route giúp rõ contract nhưng vẫn cần authorization ở server.
+If policies become too complex to distinguish safely within one endpoint, split the endpoints, API products, or service boundaries. Splitting routes clarifies contracts, though server-side authorization remains mandatory.
 
-## 10. Mẫu inventory cho một API
+## 10. Sample inventory template for an API
 
-Một bản ghi inventory có thể dùng các trường sau:
+An inventory record can use the following fields:
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| API ID/name | Tên duy nhất và mô tả nghiệp vụ. |
-| Classification | Public, partner hoặc internal; có thể ghi nhiều audience nếu có lý do. |
-| Network exposure | Internet, private, VPN/private link, service mesh hoặc local. |
-| Owner | Team chịu trách nhiệm và contact vận hành. |
-| Consumers | Ứng dụng, partner, service hoặc nhóm developer sử dụng. |
-| Entry points | Hostname, path, method, protocol và version. |
+| API ID/name | Unique name and business description. |
+| Classification | Public, partner, or internal; multiple audiences may be listed if justified. |
+| Network exposure | Internet, private, VPN/private link, service mesh, or local. |
+| Owner | Accountable team and operational contacts. |
+| Consumers | Consuming applications, partners, services, or developer groups. |
+| Entry points | Hostname, path, method, protocol, and version. |
 | Identity model | Anonymous, user session, OAuth client, mTLS workload, API key. |
-| Authorization model | Role/scope, object, tenant, property và policy owner. |
-| Data classification | Loại dữ liệu vào/ra, mức nhạy cảm và retention. |
-| Dependencies | Database, queue, storage, downstream API và provider. |
-| Limits | Rate limit, quota, body/page size, timeout và concurrency. |
-| Contract | OpenAPI/schema version, changelog và compatibility policy. |
-| Lifecycle | Active, deprecated, planned retirement và ngày review. |
-| Security controls | TLS, WAF/gateway, mTLS, egress, audit, encryption và secret handling. |
-| Monitoring | Metrics, alert, SLO, abuse detection và incident runbook. |
+| Authorization model | Roles/scopes, object, tenant, property, and policy owner. |
+| Data classification | Inbound/outbound data types, sensitivity level, and retention. |
+| Dependencies | Databases, queues, storage, downstream APIs, and providers. |
+| Limits | Rate limits, quotas, body/page sizes, timeouts, and concurrency. |
+| Contract | OpenAPI/schema version, changelog, and compatibility policy. |
+| Lifecycle | Active, deprecated, planned retirement, and review date. |
+| Security controls | TLS, WAF/gateway, mTLS, egress, auditing, encryption, and secret handling. |
+| Monitoring | Metrics, alerts, SLOs, abuse detection, and incident runbook. |
 
-Ví dụ một record rút gọn:
+Abbreviated example record:
 
 ```yaml
 api_id: logistics-shipment-status-v1
@@ -206,83 +206,83 @@ lifecycle:
   contract_version: v1
 ```
 
-Đây là ví dụ minh họa, không phải schema chuẩn. Không đưa secret thật vào inventory; chỉ ghi secret reference hoặc key identifier không nhạy cảm. Các giới hạn cần dựa trên năng lực dịch vụ và thỏa thuận với caller.
+This is an illustrative example, not a standard schema. Never put real secrets into the inventory; record only secret references or non-sensitive key identifiers. Limits should reflect service capacity and caller agreements.
 
-## 11. Quy trình phân loại API mới
+## 11. Workflow for classifying a new API
 
-Khi tạo hoặc phát hiện một API mới, thực hiện các bước:
+When creating or discovering a new API, follow these steps:
 
-1. **Xác định use case:** API giải quyết nghiệp vụ gì và dữ liệu nào đi qua?
-2. **Xác định audience:** developer/customer rộng, đối tác được phê duyệt hay workload nội bộ?
-3. **Xác định trust relationship:** ai cấp identity, ai quản lý caller, credential được cấp/thu hồi ra sao?
-4. **Xác định network exposure:** endpoint được route qua Internet, private network, VPN, private link hay service mesh?
-5. **Chọn authorization model:** permission chức năng, object/tenant relationship, property và điều kiện nghiệp vụ.
-6. **Đánh giá dữ liệu và tác động:** dữ liệu cá nhân, tài chính, nội bộ; thao tác đọc/ghi, export, admin và side effect.
-7. **Chọn kiểm soát vận hành:** quota, timeout, retry, versioning, SLA, monitoring và incident response.
-8. **Ghi inventory và owner:** cập nhật contract, consumer, dependency, trạng thái và ngày review.
-9. **Kiểm thử:** xác minh đúng caller được phép, caller sai bị từ chối, network path và resource limits hoạt động.
-10. **Rà soát định kỳ:** kiểm tra audience, consumer còn tồn tại, credential, scope, exposure và deprecation.
+1. **Define the use case:** what business capability does the API solve and what data passes through it?
+2. **Identify the audience:** broad developers/customers, approved partners, or internal workloads?
+3. **Define the trust relationship:** who issues identities, who manages callers, and how are credentials provisioned/revoked?
+4. **Determine network exposure:** is the endpoint routed via the Internet, private network, VPN, private link, or service mesh?
+5. **Select the authorization model:** function permissions, object/tenant relationships, properties, and business rules.
+6. **Assess data and impact:** personal, financial, or internal data; read/write, export, admin actions, and side effects.
+7. **Select operational controls:** quotas, timeouts, retries, versioning, SLA, monitoring, and incident response.
+8. **Record in inventory and assign owner:** update contracts, consumers, dependencies, status, and review date.
+9. **Test:** verify authorized callers succeed, unauthorized callers are denied, and network paths and resource limits operate properly.
+10. **Review periodically:** check audiences, active consumers, credentials, scopes, exposure, and deprecation status.
 
-## 12. Các anti-pattern cần tránh
+## 12. Anti-patterns to avoid
 
-| Anti-pattern | Rủi ro | Cách xử lý |
+| Anti-pattern | Risk | Mitigation |
 |---|---|---|
-| Gọi API là internal vì hostname không công khai | Workload bị xâm nhập có thể gọi ngang và lạm quyền. | Dùng workload identity và authorization từng operation. |
-| Gọi API là public nghĩa là anonymous | Có thể bỏ xác thực cho dữ liệu riêng tư hoặc thao tác nhạy cảm. | Xác định anonymous access riêng theo endpoint. |
-| Dùng chung một API key cho tất cả partner | Không thể cô lập hoặc thu hồi từng đối tác. | Credential riêng, scope và quota riêng. |
-| Partner ID lấy từ body quyết định quyền | Caller có thể giả mạo partner/tenant. | Ràng buộc partner từ identity đã xác minh và policy. |
-| VPN/IP allowlist là kiểm soát duy nhất | Caller bên trong đường mạng vẫn có thể sai quyền hoặc bị chiếm. | Kết hợp authentication, authorization và network controls. |
-| Mọi service dùng một service account | Một service bị chiếm có thể giả mạo nhiều workload. | Danh tính riêng và least privilege. |
-| Dùng chung endpoint cho mọi audience mà không phân policy | Quyền và dữ liệu bị trộn lẫn. | Policy theo principal hoặc tách API product/route/service. |
-| Inventory chỉ ghi URL | Không biết owner, dữ liệu, caller, quyền và lifecycle. | Dùng inventory đầy đủ và có người chịu trách nhiệm. |
-| Không thu hồi credential khi partner/service ngừng dùng | Credential cũ tiếp tục là đường truy cập. | Offboarding, revoke và review định kỳ. |
+| Calling an API internal because the hostname is private | A compromised workload can call laterally and abuse privileges. | Use workload identity and per-operation authorization. |
+| Assuming public API means anonymous | May omit authentication on private data or sensitive operations. | Define anonymous access explicitly per endpoint. |
+| Sharing one API key across all partners | Cannot isolate or revoke an individual partner. | Separate credentials, scopes, and quotas. |
+| Letting a partner ID from the request body dictate permissions | Caller can spoof partner/tenant. | Bind partner from verified identity and policies. |
+| Treating VPN/IP allowlists as the sole control | Callers inside the network path can still lack permissions or be compromised. | Combine authentication, authorization, and network controls. |
+| Sharing one service account across all services | One compromised service can impersonate many workloads. | Dedicated identities and least privilege. |
+| Sharing an endpoint across audiences without separate policies | Permissions and data become intermingled. | Per-principal policies or split API products/routes/services. |
+| Inventorying only URLs | Lacks owners, data, callers, permissions, and lifecycles. | Maintain a complete inventory with accountable owners. |
+| Failing to revoke credentials when partners/services stop | Stale credentials remain open access paths. | Offboarding, revocation, and periodic reviews. |
 
-## 13. Kiểm thử phân loại và kiểm soát truy cập
+## 13. Testing classification and access controls
 
-Kiểm thử nên chứng minh rằng phân loại trong inventory khớp với hành vi thật của endpoint. Với mỗi API, tạo ma trận caller gồm anonymous, customer/user, partner A, partner B, service nội bộ đúng quyền và service nội bộ sai quyền.
+Testing must prove that inventory classifications match actual endpoint behavior. For each API, build a caller matrix covering anonymous, customer/user, partner A, partner B, authorized internal service, and unauthorized internal service.
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test case | Action | Expected result |
 |---|---|---|
-| Public endpoint cần đăng nhập | Gọi không token, sau đó gọi bằng user hợp lệ. | Request đầu bị từ chối; request sau chỉ được thao tác trong quyền user. |
-| Anonymous endpoint | Gọi chức năng được công bố công khai. | Chỉ trả dữ liệu/operation đã được duyệt; có quota và abuse controls. |
-| Partner isolation | Partner A thay ID/tenant để truy cập dữ liệu của B. | Bị từ chối; không rò dữ liệu chéo partner. |
-| Partner credential revoke | Thu hồi credential của A rồi gọi lại. | Credential cũ không còn được chấp nhận trong SLA thu hồi. |
-| Internal workload identity | Service không có identity hoặc dùng token sai audience gọi API. | Bị từ chối. |
-| Internal least privilege | Service hợp lệ gọi operation ngoài scope. | Bị từ chối ở function/resource policy. |
-| Network exposure | Thử truy cập internal API từ network không được phép. | Network control chặn; nếu đến được ứng dụng thì identity/policy vẫn từ chối. |
-| Multi-audience endpoint | Gọi cùng route bằng từng loại principal. | Mỗi principal chỉ có quyền và field theo policy tương ứng. |
-| Rate/resource limits | Tạo traffic vượt quota theo user/partner/service. | Bị giới hạn và phát metric/alert phù hợp. |
-| Inventory drift | Thêm route hoặc consumer mới mà chưa có owner/classification. | CI/review hoặc discovery workflow phát hiện và yêu cầu cập nhật inventory. |
+| Public endpoint requiring login | Call without a token, then call with a valid user. | First request denied; second succeeds only within user permissions. |
+| Anonymous endpoint | Call publicly published functionality. | Returns only approved data/operations; enforces quotas and abuse controls. |
+| Partner isolation | Partner A alters ID/tenant to access Partner B's data. | Denied; zero cross-partner data leakage. |
+| Partner credential revocation | Revoke A's credentials and retry. | Old credentials rejected within revocation SLA. |
+| Internal workload identity | Service without identity or wrong-audience token calls API. | Denied. |
+| Internal least privilege | Valid service calls an out-of-scope operation. | Denied by function/resource policy. |
+| Network exposure | Attempt to reach internal API from an unauthorized network. | Blocked by network controls; if reachable, application identity/policy still denies. |
+| Multi-audience endpoint | Call the same route with each principal type. | Each principal receives only permissions and fields matching its policy. |
+| Rate/resource limits | Generate traffic exceeding quota by user/partner/service. | Throttled with appropriate metrics/alerts emitted. |
+| Inventory drift | Add a new route or consumer without owner/classification. | CI/review or discovery workflow flags it and requires an inventory update. |
 
-Ngoài status code, kiểm tra response body, dữ liệu trả về, database changes, event, file, outbound request và audit event. Một request bị trả `403` nhưng đã tạo side effect trước đó vẫn là lỗi bảo mật.
+Beyond status codes, inspect response bodies, returned data, database mutations, events, files, outbound requests, and audit logs. A request returning `403` after already causing side effects is still a security flaw.
 
-## 14. Giám sát và quản trị vòng đời
+## 14. Monitoring and lifecycle governance
 
-Inventory chỉ hữu ích khi được cập nhật cùng thay đổi thực tế. Nên kết hợp dữ liệu khai báo (spec, gateway config, service registry, IaC) với discovery từ traffic, DNS, load balancer, service mesh và log triển khai. Discovery tự động giúp tìm endpoint bị bỏ quên, nhưng cần owner xác nhận trước khi thay đổi policy.
+An inventory is only useful when updated alongside real changes. Combine declarative data (specs, gateway configs, service registries, IaC) with discovery from traffic, DNS, load balancers, service meshes, and deployment logs. Automated discovery helps uncover forgotten endpoints, though owners should confirm before changing policies.
 
-Theo dõi các tín hiệu:
+Monitor these signals:
 
-- Public API: traffic bất thường, enumeration, scraping, credential stuffing, quota exhaustion và endpoint không còn trong contract.
-- Partner API: credential dùng từ nguồn lạ, partner gọi sai scope, tăng lỗi, vượt SLA hoặc gọi tenant khác.
-- Internal API: workload lạ, service-to-service call mới, privilege escalation, lateral movement và truy cập từ namespace không mong đợi.
-- Tất cả nhóm: endpoint mới không có owner, API version cũ, TLS/certificate sắp hết hạn, secret chưa rotate và route không còn consumer.
+- Public APIs: anomalous traffic, enumeration, scraping, credential stuffing, quota exhaustion, and endpoints absent from contracts.
+- Partner APIs: credentials used from unfamiliar sources, partners calling wrong scopes, rising errors, SLA breaches, or cross-tenant calls.
+- Internal APIs: unfamiliar workloads, new service-to-service calls, privilege escalation, lateral movement, and access from unexpected namespaces.
+- All groups: new unowned endpoints, legacy API versions, expiring TLS/certificates, unrotated secrets, and routes with no remaining consumers.
 
-Mỗi API cần owner, review date và quy trình decommission. Khi ngừng API, thông báo consumer, dừng traffic, thu hồi credential, gỡ route/network policy, xóa secret/config không còn dùng và lưu audit evidence theo chính sách.
+Every API requires an owner, a review date, and a decommissioning process. When retiring an API, notify consumers, stop traffic, revoke credentials, remove routes/network policies, delete unused secrets/configs, and retain audit evidence per policy.
 
-## 15. Checklist phân biệt public, partner và internal API
+## 15. Checklist for distinguishing public, partner, and internal APIs
 
-- [ ] Audience chính và use case của API được ghi rõ?
-- [ ] Classification dựa trên caller/trust relationship, không chỉ hostname hoặc vị trí mạng?
-- [ ] Network exposure được ghi riêng: Internet, private, VPN/private link hay service mesh?
-- [ ] Endpoint nào anonymous và endpoint nào yêu cầu authentication được xác định rõ?
-- [ ] Identity của user, partner hoặc workload được xác minh bằng nguồn tin cậy?
-- [ ] Authorization kiểm tra function, object, property và tenant theo từng request?
-- [ ] Credential riêng theo user/client/partner/workload, có scope, rotation và revoke?
-- [ ] Network policy bổ sung cho application authorization thay vì thay thế nó?
-- [ ] Data classification, response fields, retention và sharing purpose được xác định?
-- [ ] Quota, timeout, retry, concurrency và abuse detection phù hợp audience?
-- [ ] Contract, versioning, deprecation và owner được ghi trong inventory?
-- [ ] Có test cho caller đúng/sai, cross-tenant, credential revoked và network path?
-- [ ] Có monitoring, audit, review date và quy trình decommission?
+- [ ] Are the primary audience and API use case clearly documented?
+- [ ] Is classification based on caller/trust relationship rather than merely hostname or network location?
+- [ ] Is network exposure recorded separately: Internet, private, VPN/private link, or service mesh?
+- [ ] Is it explicitly defined which endpoints are anonymous and which require authentication?
+- [ ] Are user, partner, and workload identities verified against trusted sources?
+- [ ] Does authorization check function, object, property, and tenant per request?
+- [ ] Are credentials issued individually per user/client/partner/workload with scopes, rotation, and revocation?
+- [ ] Do network policies supplement application authorization rather than replace it?
+- [ ] Are data classification, response fields, retention, and sharing purposes defined?
+- [ ] Are quotas, timeouts, retries, concurrency, and abuse detection tailored to the audience?
+- [ ] Are contracts, versioning, deprecation, and owners recorded in the inventory?
+- [ ] Are tests run for valid/invalid callers, cross-tenant access, revoked credentials, and network paths?
+- [ ] Are monitoring, auditing, review dates, and decommissioning procedures in place?
 
-Public, partner và internal API khác nhau chủ yếu ở audience và quan hệ tin cậy. Network exposure là một trục riêng; authentication và authorization vẫn cần được thực thi ở từng endpoint. Khi inventory ghi rõ caller, identity, quyền, dữ liệu, network path, contract và owner, tổ chức có thể chọn kiểm soát phù hợp, giới hạn tác động khi credential bị lộ và phát hiện sớm API đang bị sử dụng ngoài mục đích thiết kế.
+Public, partner, and internal APIs differ primarily by audience and trust relationship. Network exposure is a separate axis; authentication and authorization must still be enforced at every endpoint. When an inventory clearly documents callers, identities, permissions, data, network paths, contracts, and owners, an organization can select appropriate controls, limit the blast radius of leaked credentials, and catch APIs being used outside their intended design early.

@@ -1,85 +1,85 @@
-# Đối soát dữ liệu khi nguồn sự kiện và bản chiếu sai lệch
+# Reconciling Data When Event Sources and Projections Diverge
 
-## 1. Bối cảnh: sự kiện đúng nhưng dữ liệu đọc vẫn có thể sai
+## 1. Context: Even with Correct Events, Read Data Can Still Drift
 
-Trong một hệ thống microservices, dịch vụ sở hữu nghiệp vụ thường ghi dữ liệu ở một nơi, sau đó phát sự kiện để xây các bản dữ liệu phục vụ đọc (*projection*, *read model*, *materialized view*, *search index* hoặc bảng tổng hợp). Cách tổ chức này giúp tách lưu lượng ghi khỏi truy vấn, hỗ trợ CQRS, tìm kiếm và báo cáo. Nhưng việc nhận và xử lý sự kiện thường **bất đồng bộ**, nên bản chiếu có thể bị trễ hoặc sai lệch.
+In a microservices system, the service owning business logic typically writes data in one place and emits events to build read-optimized data stores (*projections*, *read models*, *materialized views*, *search indexes*, or summary tables). This separates write traffic from query traffic, supporting CQRS, search, and reporting. However, consuming and processing events is usually **asynchronous**, so projections can lag or drift.
 
-Ví dụ Order Service đã xác nhận một đơn và phát OrderConfirmed. Reporting Consumer nhận sự kiện để cập nhật bảng doanh thu. Nếu consumer crash sau khi cập nhật tổng nhưng trước khi ACK, broker có thể giao lại, và doanh thu có thể bị cộng hai lần nếu handler không idempotent. Ngược lại, nếu hệ thống đánh dấu offset đã xử lý trước khi commit database rồi crash, sự kiện có thể bị bỏ sót. Khi event đã bị xóa do hết retention, replay có thể không còn đủ dữ liệu để tự khôi phục.
+For example, Order Service confirms an order and emits `OrderConfirmed`. Reporting Consumer receives the event to update a revenue table. If the consumer crashes after incrementing the total yet before ACK, the broker may redeliver, adding revenue twice unless the handler is idempotent. Conversely, marking an offset processed before committing the database and crashing can drop the event altogether. Once retention purges the event, replay alone may no longer have enough history to self-heal.
 
-Vấn đề cần giải quyết không chỉ là “đưa lại message vào queue”. Một kế hoạch **đối soát (reconciliation)** phải trả lời:
+The problem goes beyond "putting the message back on the queue." A **reconciliation** plan must answer:
 
-1. Đâu là **nguồn dữ liệu có thẩm quyền** để xác định trạng thái đúng?
-2. Bản chiếu đang **chậm hợp lệ** hay đã **sai lệch thực sự**?
-3. Sai lệch thuộc loại **thiếu, trùng, sai thứ tự, sai nội dung, thiếu xóa** hay do schema/logic?
-4. Làm sao **phát hiện chính xác** chứ không chỉ nhìn tỷ lệ message thành công?
-5. Có thể **tái xử lý an toàn** không, hay cần dựng lại projection?
-6. Làm sao sửa mà **không ghi đè những cập nhật mới** đang tới?
-7. Ai sở hữu quy trình, dashboard, cảnh báo, audit và tiêu chí kết thúc?
+1. Where is the **authoritative source of truth** determining correct state?
+2. Is the projection **legitimately lagging**, or has it **genuinely drifted**?
+3. Is the discrepancy **missing, duplicate, out-of-order, wrong content, missing delete**, or a schema/logic bug?
+4. How do we **detect accurately**, rather than staring only at message success rates?
+5. Can we **reprocess safely**, or must we rebuild the projection?
+6. How do we repair **without overwriting newer updates** currently arriving?
+7. Who owns the procedures, dashboards, alerts, audits, and exit criteria?
 
-**Nguyên tắc trung tâm:** coi projection là một mô hình được duy trì theo hợp đồng, có thể kiểm chứng và phục hồi; đừng coi việc broker đã phát event là bằng chứng projection luôn đúng.
+**Central principle:** treat projections as contractually maintained models that can be verified and recovered; never treat broker event emission as proof projections are always right.
 
-## 2. Những khái niệm phải phân biệt
+## 2. Concepts to Distinguish
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| Source of truth | Nơi có thẩm quyền về trạng thái nghiệp vụ | Order DB hoặc event store nếu dùng event sourcing |
-| Source event | Thông điệp mô tả thay đổi/sự kiện được công bố | OrderConfirmed(orderId, version) |
-| Event log | Dòng sự kiện được lưu theo offset/sequence và retention | Kafka topic hoặc event store |
-| Projection / read model | Dữ liệu dẫn xuất để phục vụ một truy vấn cụ thể | Bảng đơn theo khách, search index |
-| Projector | Consumer cập nhật projection | OrderReadModelUpdater |
-| Checkpoint | Dấu tiến độ đã được commit an toàn | Offset theo partition hoặc event cursor |
-| Watermark | Ranh giới tiến độ mà dữ liệu được cho là đã áp dụng | Lần đọc đến offset 9180 |
-| Lag | Độ trễ xử lý so với nguồn | Event phát 5 giây trước, chưa hiển thị |
-| Drift | Khác biệt không hợp lệ giữa trạng thái kỳ vọng và projection | Đơn đã CONFIRMED nhưng search vẫn PENDING lâu quá ngưỡng |
-| Replay | Đọc lại events để xử lý lại | Consumer group mới đọc từ offset trước |
-| Backfill | Nạp dữ liệu lịch sử bị thiếu | Scan Orders rồi ghi projection |
-| Rebuild | Tạo lại projection từ nguồn có thẩm quyền | Dựng search index mới |
-| Repair | Chỉnh có kiểm soát các records sai lệch | Recompute một order theo source |
+| Source of truth | Authoritative holder of business state | Order DB or event store under event sourcing |
+| Source event | Published message describing a change/event | `OrderConfirmed(orderId, version)` |
+| Event log | Stream of events persisted by offset/sequence and retention | Kafka topic or event store |
+| Projection / read model | Derived data serving specific queries | Customer orders table, search index |
+| Projector | Consumer updating a projection | `OrderReadModelUpdater` |
+| Checkpoint | Safely committed progress marker | Per-partition offset or event cursor |
+| Watermark | Progress boundary through which data is assumed applied | Read up through offset 9180 |
+| Lag | Processing delay behind the source | Event emitted 5s ago, not yet visible |
+| Drift | Invalid discrepancy between expected state and projection | Order `CONFIRMED`, yet search shows `PENDING` past threshold |
+| Replay | Re-reading events to reprocess | New consumer group reading from an earlier offset |
+| Backfill | Loading missing historical data | Scanning Orders and writing projection |
+| Rebuild | Recreating a projection from authoritative sources | Constructing a fresh search index |
+| Repair | Controlled correction of mismatched records | Recomputing a specific order from source |
 
-**Lưu ý về thẩm quyền:** Nếu ứng dụng dùng **event sourcing**, event store có thể là nguồn sự thật, còn bảng Order là projection. Nếu ứng dụng dùng **transactional database + outbox/CDC**, Order DB thường là nguồn sự thật, còn Kafka topic là kênh truyền thay đổi. Không được mặc định “Kafka luôn đúng hơn DB” hoặc ngược lại mà chưa xác định mô hình của hệ thống.
+**Note on authority:** If an application uses **event sourcing**, the event store may be the source of truth while the Orders table is a projection. If it uses **transactional database + outbox/CDC**, the Order DB is usually the source of truth while the Kafka topic is the change transport. Never assume "Kafka is always righter than the DB" or vice versa without knowing the system's model.
 
-### 2.1. Projection không nhất thiết là database độc lập
+### 2.1. Projections Need Not Live in a Separate Database
 
-Projection có thể là bảng SQL, tài liệu trong search index, cache, Redis key, graph edge, time-series aggregate hoặc materialized view. Nó có thể nằm cùng engine với source hoặc trên hạ tầng khác. Điều quan trọng là **dữ liệu đã được biến đổi để phục vụ nhu cầu đọc** và phải có quy tắc đồng bộ.
+A projection can be a SQL table, search index document, cache, Redis key, graph edge, time-series aggregate, or materialized view. It can reside on the same engine as the source or separate infrastructure. What matters is that it is **data transformed for reading** and requires synchronization rules.
 
-### 2.2. Đối soát không phải luôn sửa dữ liệu ngay
+### 2.2. Reconciliation Does Not Always Fix Data Immediately
 
-Đối soát có thể gồm ba giai đoạn riêng:
+Reconciliation can split into three distinct phases:
 
-- **Detect:** phát hiện record, aggregate, partition hoặc thời kỳ có nghi vấn.
-- **Diagnose:** xác minh nguyên nhân, mức độ trễ và nguồn có thẩm quyền.
-- **Repair:** cập nhật/rebuild có guard, kiểm tra lại và ghi audit.
+- **Detect:** identify suspicious records, aggregates, partitions, or time windows.
+- **Diagnose:** verify root cause, lag levels, and the authoritative source.
+- **Repair:** update/rebuild with guards, re-verify, and record an audit trail.
 
-Với dữ liệu tài chính, đôi khi bước đúng là **quarantine/manual review**, không phải tự động ghi đè theo một phép so sánh thiếu ngữ cảnh.
+For financial data, the right step is sometimes **quarantine/manual review**, not automatic overwrites based on context-free diffs.
 
-## 3. Phân loại các dạng sai lệch
+## 3. Classifying Types of Divergence
 
-### 3.1. Thiếu sự kiện hoặc thiếu bản ghi
+### 3.1. Missing Events or Missing Records
 
-Source có order O-8421 ở trạng thái CONFIRMED nhưng projection không có order này. Nguyên nhân có thể là:
+Source has order `O-8421` in `CONFIRMED` state, yet the projection lacks this order. Causes can include:
 
-- Publisher chưa phát event sau khi DB commit.
-- Broker retention xóa event trước khi consumer đọc.
-- Consumer ACK trước khi ghi DB rồi crash.
-- Event bị đưa vào DLQ nhưng workflow không theo dõi.
-- Bộ lọc, tenant mapping hoặc schema transform bỏ qua event.
-- Backfill không bao phủ một time range hoặc partition.
+- Publisher failed to emit the event after DB commit.
+- Broker retention purged the event before consumer read it.
+- Consumer ACKed before DB write and crashed.
+- Event landed in a DLQ with no workflow monitoring.
+- Filters, tenant mappings, or schema transforms dropped the event.
+- Backfill missed a time range or partition.
 
-Không nên chỉ nhìn một row thiếu mà kết luận broker đánh mất message; cần lần theo outbox, event log, offset, inbox và logs.
+Never glance at one missing row and blame the broker for losing messages; trace across outbox, event log, offsets, inbox, and logs.
 
-### 3.2. Event được xử lý trùng
+### 3.2. Duplicate Event Processing
 
-Một event OrderConfirmed được giao hai lần. Với projection dạng “set status=CONFIRMED”, xử lý lặp có thể vô hại nếu có guard. Với projection “revenue += amount”, xử lý lặp có thể nhân đôi doanh thu.
+An `OrderConfirmed` event delivers twice. For a projection doing `set status=CONFIRMED`, repeat handling can be harmless if guarded. For a projection doing `revenue += amount`, repeat handling doubles revenue.
 
 ~~~text
-Initial revenue = 1.000.000
-Event E100 amount=250.000 applied once -> 1.250.000
-Redelivery E100 applied again -> 1.500.000  (sai)
+Initial revenue = 1,000,000
+Event E100 amount=250,000 applied once -> 1,250,000
+Redelivery E100 applied again -> 1,500,000  (wrong)
 ~~~
 
-Duplicate delivery là điều bình thường trong nhiều hệ message at-least-once. Phải chọn thuật toán cập nhật phù hợp với khả năng replay.
+Duplicate delivery is normal in many at-least-once messaging systems. Pick update algorithms resilient to replay.
 
-### 3.3. Sự kiện đến sai thứ tự
+### 3.3. Out-of-Order Events
 
 ~~~text
 OrderCreated(version=1)
@@ -87,23 +87,23 @@ OrderConfirmed(version=2)
 OrderCancelled(version=3)
 ~~~
 
-Nếu version 3 tới trước và version 2 tới sau, một handler “last message wins” có thể ghi CONFIRMED sai. Cần aggregate version/sequence, conditional update và quy tắc xử lý event tới không đúng thứ tự.
+If version 3 arrives first and version 2 arrives later, a "last message wins" handler wrongly writes `CONFIRMED`. Aggregate versions/sequences, conditional updates, and out-of-order rules are required.
 
-### 3.4. Nội dung sai do chuyển đổi/schema
+### 3.4. Wrong Content from Transforms / Schema Changes
 
-Sự kiện có đủ nhưng một deploy mới thay đổi cách tính total hoặc mapping currency. Projection sau deploy khác dữ liệu nguồn. Replay cùng event qua code mới có thể cho kết quả khác trước nếu logic không deterministic hoặc schema migration bị thiếu.
+All events arrived, yet a new deployment changed total calculation or currency mapping. Post-deploy projections diverge from source data. Replaying the same events through new code can yield different outputs if logic is non-deterministic or schema migrations were skipped.
 
-### 3.5. Thiếu thao tác xóa
+### 3.5. Missing Deletes
 
-Source đã xóa hoặc vô hiệu hóa product nhưng search index vẫn có tài liệu cũ. Nếu chỉ phát các event tạo/cập nhật mà bỏ Delete/Tombstone, index có thể hiển thị dữ liệu không còn hợp lệ hoặc thông tin đáng lẽ bị xóa.
+Source deleted or disabled a product, yet the search index still serves the old document. Emitting only create/update events while skipping Delete/Tombstone leaves stale or disallowed records visible.
 
-### 3.6. Dữ liệu đọc đang trễ hợp lệ
+### 3.6. Read Data Legitimately Lagging
 
-Sau khi Order commit, search index chưa nhận event trong 2 giây. Nếu public contract chấp nhận lag 10 giây, đây chưa phải drift cần sửa. Reconciliation phải có **ngưỡng thời gian**, tránh spam alert và xung đột với luồng update bình thường.
+After an Order commits, the search index takes 2 seconds to reflect it. If the public contract allows 10 seconds of lag, this is not drift needing repair. Reconciliation needs **time thresholds** to avoid false alerts and colliding with normal updates.
 
-## 4. Kiến trúc chuẩn: owner, event delivery và read model
+## 4. Standard Architecture: Owner, Event Delivery, and Read Models
 
-Một đường dữ liệu điển hình:
+Typical data flow:
 
 ~~~mermaid
 flowchart LR
@@ -118,57 +118,57 @@ flowchart LR
     V --> Q[("Repair Queue / Audit")]
 ~~~
 
-**Order Service** sở hữu trạng thái đơn. **Projector** có quyền biến các thay đổi của Order thành read model. **Reconciliation Worker** kiểm tra sự nhất quán, tìm nguyên nhân và sửa phần dữ liệu do projection owner quản lý.
+**Order Service** owns order state. **Projector** transforms Order changes into read models. **Reconciliation Worker** checks consistency, diagnoses mismatches, and repairs data owned by the projection owner.
 
-Một hệ event-sourced có sơ đồ khác: event store có thẩm quyền, state của Order và các read models đều được dựng từ event stream. Trong trường hợp đó, so sánh cần chọn đúng **event store + snapshot/version** chứ không tự coi bảng Order hiện tại là nguồn duy nhất.
+Event-sourced systems look different: the event store is authoritative, and both Order state and read models derive from the event stream. Comparisons there must select **event store + snapshot/version** rather than blindly treating a current Orders table as sole truth.
 
-### 4.1. Không được để read model thành nguồn ghi của domain
+### 4.1. Never Let Read Models Become Domain Write Sources
 
-Nếu Search Service thấy dữ liệu không giống Order DB, nó không nên cập nhật trực tiếp Order DB để “đồng bộ”. Cần xác định bên có thẩm quyền. Sửa projection thường là **tính lại từ source**, còn sửa source cần quy trình nghiệp vụ hoặc data correction riêng.
+If Search Service sees data differing from Order DB, it must not directly update Order DB to "sync." Respect ownership. Fixing a projection usually means **recomputing from source**, whereas fixing source requires business workflows or dedicated data correction.
 
-### 4.2. Nhiều projection độc lập
+### 4.2. Multiple Independent Projections
 
-Một OrderConfirmed có thể xây:
+One `OrderConfirmed` can feed:
 
-- OrderByCustomer projection.
-- RevenueDaily projection.
-- SearchIndex projection.
+- `OrderByCustomer` projection.
+- `RevenueDaily` projection.
+- `SearchIndex` projection.
 - Notification history.
 - Analytics warehouse feed.
 
-Mỗi projection có owner, checkpoint, dedup, schema và thời gian cập nhật riêng. Không vì RevenueDaily đúng mà suy ra SearchIndex đã cập nhật. Reconciliation cần **theo projection type** và data contract riêng.
+Each projection has its own owner, checkpoints, deduplication, schema, and update timing. Never conclude `SearchIndex` is up to date simply because `RevenueDaily` looks right. Reconcile **per projection type** and its data contract.
 
-## 5. Xác định source of truth trước khi so sánh
+## 5. Identify the Source of Truth Before Comparing
 
-Một bảng quyết định:
+Decision table:
 
-| Hệ thống | Nguồn sự thật thường gặp | Projection cần đối soát |
+| System | Typical source of truth | Projections to reconcile |
 | --- | --- | --- |
-| Order DB + Outbox | Order DB tại snapshot/version hợp lệ | Search, read-only views, analytics |
-| Event sourcing | Event store, event sequence và aggregate rules | Current-state views, indexes, reports |
-| CDC từ MySQL/PostgreSQL | Database source, CDC log theo commit order | Downstream data store |
-| Data warehouse nhiều nguồn | Từng domain owner cho facts; semantic contract cho metrics | Data marts/reporting |
-| Payments qua provider | Payment Service state kết hợp đối soát provider theo contract | Order/payment summary read model |
+| Order DB + Outbox | Order DB at valid snapshot/version | Search, read-only views, analytics |
+| Event sourcing | Event store, event sequences, aggregate rules | Current-state views, indexes, reports |
+| CDC from MySQL/PostgreSQL | Source database, CDC log in commit order | Downstream data stores |
+| Multi-source data warehouse | Respective domain owners for facts; semantic contracts for metrics | Data marts/reporting |
+| Payments via provider | Payment Service state reconciled with provider per contract | Order/payment summary read models |
 
-Nếu nguồn sự thật cũng có thể sai do bug nghiệp vụ, reconciliation **không tự chứng minh sự thật ngoài đời**. Ví dụ Payment DB ghi PENDING nhưng provider đã thu tiền, cần đối soát Payment Service với provider trước khi sử dụng Payment DB để sửa báo cáo.
+If the source of truth itself can be corrupted by business bugs, reconciliation **cannot automatically prove external real-world truth**. For instance, if Payment DB says `PENDING` while the provider already collected funds, reconcile Payment Service with the provider before using Payment DB to fix reports.
 
-### 5.1. Không so sánh các thời điểm khác nhau như cùng snapshot
+### 5.1. Do Not Compare Different Points in Time as One Snapshot
 
-Khi source liên tục thay đổi, một scan mất 10 phút có thể so snapshot lúc 10:00 với projection lúc 10:10. Khác biệt quan sát được chưa chắc là drift.
+While the source continuously mutates, a 10-minute scan might compare source state at 10:00 against projection state at 10:10. Observed differences may not be real drift.
 
-Cần định nghĩa ranh giới so sánh:
+Define clear comparison boundaries:
 
-- Snapshot nhất quán tại một thời điểm hoặc commit sequence.
-- Source watermark với giới hạn event đã được công bố.
-- Projection applied checkpoint đã được commit.
-- Khoảng “grace period” cho dữ liệu trễ.
-- Chiến lược giữ nguyên snapshot hoặc so lại sau khi cả hai bên bắt kịp cùng mốc.
+- A consistent snapshot at a specific timestamp or commit sequence.
+- Source watermark bounding already-published events.
+- Committed projection applied checkpoint.
+- A "grace period" for late-arriving data.
+- Strategies to hold snapshots or re-check once both sides catch up to the same point.
 
-**Không so sánh current source với arbitrary projection rồi sửa ngay** trong hệ thống đang ghi liên tục.
+**Never compare live mutating source against an arbitrary projection and repair immediately** in active write-heavy systems.
 
-## 6. Hợp đồng sự kiện hỗ trợ đối soát
+## 6. Event Contracts That Support Reconciliation
 
-Một event có cấu trúc đủ tốt:
+Well-structured event:
 
 ~~~json
 {
@@ -188,45 +188,45 @@ Một event có cấu trúc đủ tốt:
 }
 ~~~
 
-Các thành phần có vai trò khác nhau:
+Roles of each field:
 
-- **eventId:** dedup một sự kiện cụ thể.
-- **aggregateId:** xác định entity cần cập nhật.
-- **aggregateVersion:** giúp phát hiện event cũ, event gap và concurrency.
-- **eventType:** xác định phép biến đổi có ý nghĩa.
-- **schemaVersion:** giúp giải mã event cũ.
-- **occurredAt:** để quan sát thời gian phát sinh; không tự bảo đảm ordering.
-- **payload:** đủ thông tin theo public/internal event contract, tránh lộ PII không cần thiết.
-- **tenantId** nếu dữ liệu đa tenant, được bảo vệ và validate theo boundary.
+- **`eventId`:** deduplicates a specific event.
+- **`aggregateId`:** identifies the entity to update.
+- **`aggregateVersion`:** catches stale events, event gaps, and concurrency races.
+- **`eventType`:** defines the meaningful transformation.
+- **`schemaVersion`:** enables decoding older events.
+- **`occurredAt`:** records occurrence time for observability; does not guarantee ordering alone.
+- **`payload`:** sufficient data per public/internal contract without leaking unnecessary PII.
+- **`tenantId`:** for multi-tenant data, protected and validated at boundaries.
 
-Nếu một event chỉ có status không có key/version, reconciliation sau sự cố sẽ khó phân biệt nhiều lần thay đổi cùng một aggregate.
+If an event carries only `status` with no key/version, post-incident reconciliation cannot easily distinguish multiple transitions on the same aggregate.
 
-### 6.1. EventId không thay business operation ID
+### 6.1. `eventId` Does Not Replace Business Operation ID
 
-Hai event khác nhau có thể nói về cùng trạng thái của Order. Cùng eventId được redeliver, hoặc hai eventId phản ánh hai business transitions khác nhau. Dedup theo eventId cần kết hợp với **version và invariant** của projection.
+Two different events can report on the same Order state. Either the same `eventId` redelivers, or two `eventId`s represent distinct business transitions. Deduplicating by `eventId` must pair with projection **versions and invariants**.
 
-### 6.2. Clock timestamp không thay sequence
+### 6.2. Clock Timestamps Do Not Replace Sequences
 
-Máy chủ có thể lệch đồng hồ; event từ nhiều partitions có thể đến không theo timestamp. Nếu quyết định state update dựa hoàn toàn vào occurredAt, một event cũ phát trễ có thể ghi đè event mới. Nên dùng **sequence/aggregateVersion có thẩm quyền** khi yêu cầu ordering theo aggregate.
+Servers experience clock skew; events across partitions arrive out of timestamp order. Updating state purely on `occurredAt` lets a delayed older event overwrite a newer one. Use **authoritative sequences/`aggregateVersion`s** whenever per-aggregate ordering matters.
 
-### 6.3. Event payload và quyền riêng tư
+### 6.3. Event Payloads and Privacy
 
-Đối soát cần định danh, không nhất thiết cần toàn bộ thông tin khách hàng. Tránh đưa dữ liệu thẻ, token hoặc PII vào event chỉ vì tiện rebuild. Có thể dùng reference đến nguồn có thẩm quyền, nhưng khi replay từ sự kiện cần xem xét source endpoint có còn dữ liệu lịch sử cần thiết không.
+Reconciliation needs identifiers, not necessarily full customer profiles. Avoid stuffing card numbers, tokens, or PII into events merely for convenient rebuilds. You can reference authoritative sources, provided source endpoints still retain required historical data during replays.
 
-## 7. Bảo đảm phát sự kiện từ nguồn bằng Outbox/CDC
+## 7. Guaranteeing Event Emission from Source with Outbox/CDC
 
-Một nguyên nhân drift bắt đầu từ dual-write:
+One source of drift starts with dual writes:
 
 ~~~text
 1. UPDATE orders SET status='CONFIRMED'
 2. COMMIT database
 3. Publish OrderConfirmed
-4. Process crash trước bước 3
+4. Process crashes before step 3
 ~~~
 
-Nếu không có cơ chế phục hồi, source đã thay đổi nhưng event không bao giờ ra broker.
+Without recovery, the source changed yet the event never reaches the broker.
 
-**Transactional Outbox:** business state và outbox record được commit trong cùng transaction cục bộ.
+**Transactional Outbox:** business state and outbox record commit in the same local transaction.
 
 ~~~sql
 BEGIN;
@@ -249,34 +249,34 @@ VALUES (
 COMMIT;
 ~~~
 
-Ví dụ SQL minh họa; production cần version guard, eventId được tạo an toàn và bảo đảm payload phù hợp state đã commit. Publisher/CDC đọc outbox rồi gửi tới broker.
+Illustrative SQL; production needs version guards, safely generated `eventId`s, and payloads matching committed state. Publisher/CDC reads the outbox and sends to the broker.
 
-Outbox làm giảm rủi ro **commit business state nhưng mất ý định publish**. Publisher vẫn có thể phát event trùng khi crash sau publish trước khi đánh dấu đã gửi; consumer phải idempotent.
+Outbox reduces the risk of **committing business state while losing publish intent**. Publishers can still emit duplicates when crashing after publish before marking sent; consumers must be idempotent.
 
-### 7.1. CDC có thể phát lại
+### 7.1. CDC Can Replay
 
-Change Data Capture đọc transaction log hoặc dữ liệu thay đổi; connector có thể restart, snapshot, gặp schema changes hoặc retry. Không nên giả định CDC luôn phát chính xác một lần đến mọi downstream. Tùy công nghệ, phải quản lý offsets, snapshot barriers, retention và duplicate.
+Change Data Capture reads transaction logs or change streams; connectors can restart, snapshot, hit schema changes, or retry. Never assume CDC delivers strictly once to every downstream. Depending on technology, manage offsets, snapshot barriers, retention, and duplicates.
 
-### 7.2. Lưu outbox đủ lâu cho recovery
+### 7.2. Retain Outbox Long Enough for Recovery
 
-Nếu publisher bị lỗi ba ngày nhưng outbox chỉ giữ một ngày và tự xóa record chưa gửi, source và projection có thể lệch vĩnh viễn. Retention phải dựa trên lag xấu nhất, failure policy và khả năng rebuild; không xóa pending outbox chỉ vì quá tuổi.
+If a publisher breaks for three days yet the outbox keeps only one day and deletes unsent rows, source and projection diverge permanently. Base retention on worst-case lag, failure policies, and rebuild needs; never purge pending outbox rows simply for aging out.
 
-### 7.3. Thiết kế khả năng audit
+### 7.3. Design for Auditability
 
-Với mỗi cập nhật quan trọng, nên có dấu vết:
+For important updates, preserve a trail across:
 
-- Transaction hoặc aggregate version đã commit.
-- Outbox event liên quan.
-- Thời điểm publish/ACK.
-- Broker topic/partition/offset nếu có.
-- Consumer/checkpoint đã commit.
-- Projection version sau xử lý.
+- Committed transaction or aggregate version.
+- Corresponding outbox event.
+- Publish/ACK timestamps.
+- Broker topic/partition/offset if applicable.
+- Consumer/committed checkpoint.
+- Post-processing projection version.
 
-Không phải mọi hệ phải lưu toàn bộ ở cùng một bảng; nhưng hệ thống điều tra cần liên kết được những dấu này bằng ID ổn định.
+Not every system needs all fields in one table, yet investigators must be able to correlate this trail via stable IDs.
 
-## 8. Idempotent projector: chống cộng trùng và xử lý lại an toàn
+## 8. Idempotent Projectors: Preventing Double Counting and Enabling Safe Reprocessing
 
-Projector thường chạy theo at-least-once delivery. Một thiết kế cơ bản ghi marker xử lý event cùng transaction cập nhật read model.
+Projectors typically run under at-least-once delivery. A standard pattern records an event-processing marker in the same transaction updating the read model.
 
 ~~~sql
 CREATE TABLE projection_inbox (
@@ -297,7 +297,7 @@ CREATE TABLE order_read_model (
 );
 ~~~
 
-Đường xử lý:
+Processing path:
 
 ~~~text
 Receive event E
@@ -311,15 +311,15 @@ COMMIT
 ACK broker / commit offset
 ~~~
 
-Nếu crash trước commit, inbox và projection update cùng rollback. Nếu crash sau commit trước ACK, redelivery thấy marker và không áp dụng hai lần.
+If a crash hits before commit, inbox and projection update roll back together. If a crash hits after commit before ACK, redelivery sees the marker and avoids applying twice.
 
-### 8.1. Tại sao chỉ có inbox chưa đủ?
+### 8.1. Why Is an Inbox Alone Not Enough?
 
-Hai event khác eventId nhưng sai thứ tự vẫn có thể làm read model lỗi. Một event có version thấp hơn last_source_version không được ghi đè entity version mới. Nếu event version cao hơn nhiều cấp, có thể đang **thiếu gap**; cần policy chờ/replay hoặc reconcile source.
+Two events with different `eventId`s arriving out of order still corrupt read models. An event with a version below `last_source_version` must not overwrite a newer entity version. An event jumping multiple versions indicates a **missing gap**, requiring wait/replay policies or source reconciliation.
 
-### 8.2. Dùng set/update có điều kiện thay vì increment mù
+### 8.2. Use Conditional Sets/Updates Instead of Blind Increments
 
-Nếu projection lưu order status, cập nhật theo version có thể kiểm tra đơn điệu:
+When storing order status, versioned updates enforce monotonicity:
 
 ~~~sql
 UPDATE order_read_model
@@ -329,36 +329,36 @@ WHERE order_id = 'O-8421'
   AND last_source_version < 7;
 ~~~
 
-Nhưng phép này chỉ đúng khi event version 7 chứa trạng thái đầy đủ cần cho projection hoặc có cách xử lý gap. Nếu event là delta như ItemAdded, bỏ qua version 6 rồi áp version 7 có thể làm mất tác dụng của version 6. Cần phân biệt **state replacement event** và **delta event**.
+However, this is valid only if event version 7 carries full state required by the projection or gaps are handled separately. For delta events like `ItemAdded`, skipping version 6 and applying version 7 loses version 6's effect. Distinguish **state replacement events** from **delta events**.
 
-### 8.3. Đối với aggregate/counter
+### 8.3. For Aggregates / Counters
 
-Một event RevenueAdded không nên được cộng thêm nhiều lần. Có thể lưu một fact theo eventId với UNIQUE rồi tính tổng hoặc cập nhật tổng **trong cùng transaction với marker**. Khi cần sửa, cách an toàn thường là **recompute từ facts có thẩm quyền**, không chỉ cộng thêm “phần thiếu” dựa trên số chênh lệch chưa rõ nguyên nhân.
+A `RevenueAdded` event must never be added multiple times. Persist individual facts keyed uniquely by `eventId` and aggregate them, or update totals **inside the same transaction as the marker**. When repairing, the safest method is usually **recomputing from authoritative facts**, not blindly adding an unexplained delta difference.
 
-## 9. Ordering và event gap
+## 9. Ordering and Event Gaps
 
-Giả sử Order O-8421 có version 10 ở source. Projection đã áp dụng version 8, nhưng nhận event version 10 trước version 9.
+Suppose Order `O-8421` is at version 10 at source. Projection applied version 8, yet receives version 10 before version 9.
 
-Các chiến lược:
+Strategies:
 
-1. **Buffer:** chờ version 9 trong một thời gian giới hạn, rồi áp lần lượt.
-2. **Replay:** truy xuất lại event version 9 từ log/event store.
-3. **Refresh aggregate:** nếu source có API lấy trạng thái đầy đủ phù hợp, tính lại projection tới version 10, rồi bỏ qua các delta cũ.
-4. **Mark for reconciliation:** nếu thiếu dữ liệu, chuyển record vào hàng đối soát có owner.
+1. **Buffer:** wait for version 9 for a bounded time, then apply in order.
+2. **Replay:** fetch missing event version 9 from logs/event store.
+3. **Refresh aggregate:** if source exposes a full-state API, recompute projection up to version 10 and skip older deltas.
+4. **Mark for reconciliation:** if data is missing, enqueue the record for owned reconciliation.
 
-Không nên im lặng áp delta version 10 khi cần version 9 để tính đúng.
+Never silently apply delta version 10 when version 9 is needed for accurate computation.
 
-### 9.1. Broker ordering có giới hạn
+### 9.1. Broker Ordering Is Bounded
 
-Kafka bảo đảm thứ tự trong một partition theo offset, không phải thứ tự toàn cục giữa partitions. Partition key theo aggregateId có thể giữ các event cùng aggregate đi vào một partition nếu producer/config giữ quy tắc đó. Tuy nhiên migration, multiple sources, retries hoặc thay đổi partitioning vẫn cần state/version guard.
+Kafka guarantees order within a single partition by offset, not globally across partitions. Partition keying by `aggregateId` keeps events for one aggregate in the same partition when producer/config respect that rule. Even then, migrations, multiple sources, retries, or repartitioning still require state/version guards.
 
-### 9.2. Event đến muộn sau sửa dữ liệu
+### 9.2. Late Events Arriving After Repair
 
-Reconciliation sửa projection lên version 10. Sau đó projector nhận lại event version 9. Nếu không có conditional version guard, bản chiếu có thể bị lùi. **Mọi đường ghi projection, gồm live projector và repair worker, phải cùng tuân thủ monotonic version policy**.
+Reconciliation repairs the projection up to version 10. Later, the projector receives a delayed version 9. Without conditional version guards, the projection regresses. **Every projection write path—live projectors and repair workers alike—must obey the monotonic version policy.**
 
-## 10. Checkpoint: dấu tiến độ không phải bằng chứng dữ liệu đúng
+## 10. Checkpoints: Progress Markers Do Not Prove Data Correctness
 
-Một consumer có thể ghi:
+A consumer may record:
 
 ~~~text
 topic=orders
@@ -366,77 +366,77 @@ partition=2
 committedOffset=9180
 ~~~
 
-Điều đó chỉ cho biết vị trí tiêu thụ đã được ghi nhận theo cơ chế broker; nó **không tự chứng minh** mọi event trước offset đều được áp dụng vào projection nếu mã xử lý ACK sớm, nuốt exception hoặc có write lỗi.
+This only shows consumption position recorded per broker mechanics; it **does not prove** every event before that offset applied cleanly to the projection if code ACKed early, swallowed exceptions, or suffered write errors.
 
-Với at-least-once, thứ tự thường an toàn hơn là:
+Under at-least-once, the safer order is:
 
-1. Đọc event.
+1. Read event.
 2. Commit projection DB transaction (inbox + read model).
 3. Commit offset/ACK.
 
-Nếu crash sau bước 2 trước bước 3, event có thể được giao lại, nhưng xử lý idempotent chặn duplicate effect. Nếu commit offset trước bước 2, có nguy cơ bỏ sót.
+Crashing after step 2 before step 3 causes redelivery, where idempotent handling blocks duplicate effects. Committing offsets before step 2 risks dropping updates.
 
-### 10.1. Checkpoint theo partition
+### 10.1. Per-Partition Checkpoints
 
-Một hệ có nhiều partitions không thể chỉ lưu “offset lớn nhất toàn topic”. Cần theo dõi tiến độ từng partition hoặc chính xác theo nguồn có hỗ trợ. Khi parallel processing trong một partition, commit offset phải phản ánh **các records liên tiếp đã hoàn tất**, không được nhảy qua một event chưa xử lý mà không có policy.
+Multi-partition topics cannot track only a single "highest topic offset." Track progress per partition or per supported source granularity. When processing a partition in parallel, commit offsets only for **contiguous completed records**, never jumping past an unfinished event without explicit policy.
 
-### 10.2. Checkpoint cho backfill và repair
+### 10.2. Checkpoints for Backfills and Repairs
 
-Một reconciliation job quét theo key range có thể lưu:
+A reconciliation job scanning key ranges can persist:
 
-- Job ID, projection name và source watermark.
-- Bắt đầu/kết thúc scan theo partition/range.
-- Cursor/lastKey đã hoàn tất.
-- Số record đã so sánh, số mismatch và số đã sửa.
-- Các lỗi phải retry và thời gian tiếp theo.
-- Trạng thái STOPPED/RUNNING/COMPLETED/NEEDS_REVIEW.
+- Job ID, projection name, and source watermark.
+- Scan start/end by partition/range.
+- Last completed cursor/`lastKey`.
+- Scanned count, mismatch count, and repaired count.
+- Retryable errors and next retry timestamp.
+- Status: `STOPPED`/`RUNNING`/`COMPLETED`/`NEEDS_REVIEW`.
 
-Cursor chỉ được đánh dấu tiến khi phần dữ liệu tương ứng **đã được kiểm tra và ghi nhận kết quả bền vững**, tránh mất phạm vi sau restart.
+Advance the cursor only after that batch's findings are **durably persisted**, avoiding skipped ranges on restart.
 
-## 11. Phân biệt projection lag với dữ liệu sai lệch
+## 11. Distinguishing Projection Lag from Data Drift
 
-Một bản chiếu có thể có trạng thái đúng nhưng chậm do backlog.
+A projection can hold valid state that is merely delayed by backlog.
 
-Ví dụ:
+Example:
 
 ~~~text
 10:00:00 Order O-8421 version 7 COMMIT
-10:00:01 Outbox record được publish
-10:00:02 Broker ghi event
-10:00:03 Projector đang xử lý backlog
-10:00:06 Read model cập nhật version 7
+10:00:01 Outbox record published
+10:00:02 Broker stores event
+10:00:03 Projector processing backlog
+10:00:06 Read model updated to version 7
 ~~~
 
-Nếu contract cho phép staleness 10 giây thì điều này là bình thường. Nếu sau 30 phút read model vẫn version 6, cần điều tra.
+If the contract permits 10 seconds of staleness, this is normal. If after 30 minutes the read model remains at version 6, investigate.
 
-### 11.1. Định nghĩa freshness SLO
+### 11.1. Defining Freshness SLOs
 
-Một nhóm có thể đặt:
+A team might set:
 
-- 99% changes được phản ánh trong projection trong 10 giây ở tải mục tiêu.
-- 99,9% changes được phản ánh trong 60 giây, ngoại trừ maintenance có công bố.
-- Mọi mismatch đã vượt grace period có owner và quy trình đối soát.
+- 99% of changes reflected in projection within 10 seconds at target load.
+- 99.9% of changes reflected within 60 seconds, excluding announced maintenance.
+- Every mismatch exceeding the grace period has an owner and reconciliation workflow.
 
-Con số chỉ minh họa. Cần xác định phép đo từ thời điểm nào: business commit, outbox creation, broker publish hay event consumption. Nếu đo từ broker publish, các event bị kẹt trong outbox sẽ không xuất hiện trong metric này; nên đo cả **end-to-end freshness**.
+Numbers are illustrative. Specify the starting clock: business commit, outbox creation, broker publish, or event consumption. Measuring only from broker publish misses events stuck in the outbox; measure **end-to-end freshness** as well.
 
-### 11.2. Hiểu lag theo nhiều tầng
+### 11.2. Understanding Lag Across Layers
 
-| Tầng | Chỉ báo |
+| Layer | Indicator |
 | --- | --- |
-| Source -> Outbox | Records chưa publish, tuổi outbox lớn nhất |
+| Source -> Outbox | Unpublished records, max outbox age |
 | Outbox -> Broker | Publish latency/errors |
-| Broker -> Consumer | Consumer lag theo partition |
+| Broker -> Consumer | Per-partition consumer lag |
 | Consumer -> Projection | Commit latency, DB write errors |
 | Projection -> API | Cache TTL, read replica lag, index refresh delay |
 | Reconciliation | Queue age, mismatch age, repair completion |
 
-Không quy mọi bất thường thành “Kafka lag”. Có thể broker trống nhưng projection stale vì cache cũ hoặc indexing refresh.
+Never blame every anomaly on "Kafka lag." The broker may be empty while projections appear stale due to old caches or index refresh intervals.
 
-## 12. Xác định điều kiện đúng của projection
+## 12. Defining Projection Correctness Conditions
 
-Trước khi đối soát, phải mô tả **invariant / expected function**.
+Before reconciling, formalize the **invariant / expected function**.
 
-Ví dụ với OrderByCustomer:
+Example for `OrderByCustomer`:
 
 ~~~text
 Projection(OrderId) =
@@ -447,103 +447,103 @@ Projection(OrderId) =
     currency,
     aggregateVersion
   }
-theo trạng thái Order ở sourceVersion đã thống nhất.
+matching Order state at an agreed sourceVersion.
 ~~~
 
-Với RevenueDaily:
+For `RevenueDaily`:
 
 ~~~text
 Revenue(day, currency) =
   SUM(eligible confirmed payment facts)
   - SUM(eligible refund facts)
-theo chính sách kế toán đã định.
+per defined accounting policy.
 ~~~
 
-Công thức doanh thu là ví dụ; production phải chốt thời điểm ghi nhận, timezone, currency conversion, settlement/refund logic và hạch toán. Một báo cáo “sai” có thể thực ra do hai nhóm dùng định nghĩa metric khác nhau, không phải mất event.
+This revenue formula is illustrative; production must nail down recognition timing, timezones, currency conversions, settlement/refund logic, and ledger rules. A "wrong" report often stems from two teams using different metric definitions rather than lost events.
 
-### 12.1. Định nghĩa phép chiếu có version
+### 12.1. Versioned Projection Definitions
 
-Nếu logic projection thay đổi từ chỉ tính OrderConfirmed sang tính cả Refund, cần gắn projectionDefinitionVersion và schemaVersion. So sánh dữ liệu nguồn theo định nghĩa cũ với projection mới sẽ báo mismatch giả.
+If projection logic changes from counting only `OrderConfirmed` to subtracting `Refund`, track `projectionDefinitionVersion` alongside `schemaVersion`. Comparing source data under an old definition against a new projection creates false mismatches.
 
-### 12.2. Tránh non-determinism
+### 12.2. Avoiding Non-Determinism
 
-Một projection dễ rebuild khi cùng source và cùng definition version tạo cùng kết quả. Nếu code dùng thời điểm hiện tại, random, tỷ giá “hiện hành” hoặc dịch vụ lookup thay đổi mà không lưu dữ liệu lịch sử, replay có thể tạo kết quả khác.
+A projection rebuilds cleanly when identical sources and definition versions always yield identical outputs. If code reads current wall-clock time, randomness, "live" exchange rates, or mutable lookup services without recording historical values, replays yield divergent results.
 
-Nên phân biệt dữ liệu được **ghi tại thời điểm event**, dữ liệu cần lookup theo một version và dữ liệu có thể chấp nhận giá trị hiện hành. Với nhu cầu audit, phải lưu đủ facts/versions để rebuild nhất quán.
+Distinguish data **captured at event time**, data looked up by **specific version**, and data where live values are acceptable. For auditability, store sufficient facts/versions for deterministic rebuilds.
 
-## 13. Kỹ thuật đối soát theo khóa bản ghi
+## 13. Key-Based Reconciliation Technique
 
-Kỹ thuật phổ biến là so sánh projection với source theo một tập khóa và thời điểm thích hợp:
+A common technique compares projections against sources across keys at an aligned point:
 
-1. Lấy danh sách aggregate IDs trong một partition/range.
-2. Đọc authoritative state tại snapshot/watermark.
-3. Tính expected projection theo definition version.
-4. Đọc actual projection cùng key.
-5. Chuẩn hóa dữ liệu và so sánh các trường có ý nghĩa.
-6. Ghi mismatch classification: missing, extra, outdated, content mismatch.
-7. Repair nếu đủ điều kiện an toàn; nếu không thì queue review.
-8. Kiểm tra lại sau khi projection đuổi kịp watermark.
+1. Enumerate `aggregateId`s within a partition/range.
+2. Read authoritative state at snapshot/watermark.
+3. Compute expected projection under definition version.
+4. Read actual projection for the same key.
+5. Canonicalize data and compare meaningful fields.
+6. Classify mismatches: `missing`, `extra`, `outdated`, `content mismatch`.
+7. Repair if safe conditions hold; otherwise queue for review.
+8. Re-verify once the projection catches up to the watermark.
 
-### 13.1. Đừng so chuỗi JSON nguyên văn khi không cần
+### 13.1. Do Not Compare Raw JSON Strings Unnecessarily
 
-JSON có thể khác thứ tự key, khoảng trắng, kiểu số, serialization timestamp mà vẫn cùng nghĩa. So sánh cần canonicalization:
+JSON differs in key order, whitespace, numeric types, and timestamp formatting while carrying identical meaning. Canonicalize before comparing:
 
-- Chọn field nghiệp vụ thực sự thuộc projection.
-- Chuẩn hóa timezone và precision của thời gian.
-- Chuẩn hóa số tiền về minor units + currency, tránh float mơ hồ.
-- Quy định null khác missing field hay không.
-- Sắp xếp phần tử nếu domain coi array là tập, giữ thứ tự nếu domain yêu cầu.
-- Chuẩn hóa Unicode khi hợp đồng cần.
-- Tách metadata như updatedAt/traceId không liên quan đến kết quả.
+- Select only business fields belonging to the projection.
+- Normalize timezones and timestamp precision.
+- Normalize monetary amounts to minor units + currency, avoiding ambiguous floats.
+- Define whether `null` differs from a missing field.
+- Sort arrays if the domain treats them as sets; preserve order if order matters.
+- Normalize Unicode where required by contract.
+- Strip non-semantic metadata like `updatedAt`/`traceId`.
 
-### 13.2. Hash/checksum có giúp không?
+### 13.2. Do Hashes/Checksums Help?
 
-Có thể tính hash của canonical business fields để phát hiện mismatch nhanh:
+Hashing canonical business fields detects mismatches quickly:
 
 ~~~text
 expectedHash = hash(canonical(expectedProjection))
 actualHash   = hash(canonical(actualProjection))
 ~~~
 
-Hash khác nhau chứng minh canonical data khác; hash giống nhau là bằng chứng mạnh nhưng không phải chứng minh logic định nghĩa đúng, và có rủi ro collision lý thuyết. Dùng thuật toán hash phù hợp và lưu **canonicalization version** nếu cần so qua nhiều deploy.
+Differing hashes prove canonical data differs; matching hashes provide strong evidence yet do not prove the definition logic is bug-free, and carry theoretical collision risk. Choose a proper hash algorithm and store **`canonicalization version`** if comparing across deploys.
 
-Không hash nguyên object có các trường non-deterministic như generatedAt, replicaLatency, hoặc thứ tự JSON không ổn định.
+Never hash raw objects containing non-deterministic fields like `generatedAt`, `replicaLatency`, or unstable JSON key ordering.
 
-## 14. Đối soát theo partition, time bucket và aggregate version
+## 14. Reconciling by Partition, Time Bucket, and Aggregate Version
 
-Với hàng tỷ records, so từng key mỗi giờ có thể quá đắt. Có thể tổ chức nhiều tầng:
+With billions of records, comparing every key hourly is too costly. Structure reconciliation in tiers:
 
-**Tầng 1 — Thống kê tổng quan:** số records, max version, min/max timestamp, tổng amount theo currency/time bucket.
+**Tier 1 — High-level aggregates:** row counts, max versions, min/max timestamps, currency/time-bucket totals.
 
-**Tầng 2 — Checksum phân vùng:** hash tổng hợp có deterministic order theo partition/tenant/time bucket; dùng để tìm nhóm nghi vấn.
+**Tier 2 — Partitioned checksums:** deterministically ordered aggregate hashes per partition/tenant/time bucket to narrow down suspect slices.
 
-**Tầng 3 — Key-level diff:** so chi tiết các aggregate IDs trong nhóm sai.
+**Tier 3 — Key-level diff:** inspect individual `aggregateId`s inside divergent slices.
 
-**Tầng 4 — Repair:** tính lại từng aggregate hoặc rebuild shard/index.
+**Tier 4 — Repair:** recompute single aggregates or rebuild shards/indexes.
 
-Cần chú ý:
+Caveats:
 
-- Count bằng nhau không chứng minh dữ liệu giống.
-- Tổng amount bằng nhau có thể che hai lỗi bù trừ nhau.
-- Hash phụ thuộc cách canonicalize và cách chọn phạm vi.
-- Time bucket theo event time khác processing time.
-- Kết quả giữa các thời điểm khác nhau gây false positives.
+- Matching counts do not prove matching data.
+- Matching sums can mask offsetting errors.
+- Hashes depend on canonicalization and scope alignment.
+- Event-time bucketing differs from processing-time bucketing.
+- Comparing across misaligned timestamps triggers false positives.
 
-### 14.1. Sampling và full reconciliation
+### 14.1. Sampling vs. Full Reconciliation
 
-Sampling tiết kiệm chi phí và phát hiện xu hướng, nhưng có thể bỏ sót record hiếm mà tác dụng lớn. Với dữ liệu tài chính hoặc dữ liệu nhạy cảm, có thể cần full scan theo lịch, partition rotation hoặc kiểm tra trên tất cả changed keys.
+Sampling saves cost and spots trends, yet can miss rare high-impact errors. Financial or sensitive datasets may require scheduled full scans, partition rotations, or checking every changed key.
 
-Kế hoạch thường kết hợp:
-- Near-real-time drift signals theo version/lag.
-- Incremental reconciliation cho keys vừa thay đổi.
-- Periodic deep reconciliation theo partition.
-- Full rebuild/test restore khi schema thay đổi hoặc incident lớn.
+A balanced plan often combines:
+- Near-real-time drift signals via versions/lag.
+- Incremental reconciliation for recently modified keys.
+- Periodic deep reconciliation by partition.
+- Full rebuilds/restore tests on schema changes or major incidents.
 
-## 15. Snapshot và watermark: không sửa bằng ảnh chụp đã cũ
+## 15. Snapshots and Watermarks: Never Repair Using Stale Snapshots
 
-Giả sử reconciliation đọc source ở version 12, mất 5 giây để tính lại. Trong thời gian đó live projector đã áp dụng version 13. Nếu repair worker upsert version 12 vô điều kiện, nó làm dữ liệu lùi.
+Suppose reconciliation reads source at version 12 and takes 5 seconds to recompute. Meanwhile, the live projector already applied version 13. Unconditionally upserting version 12 regresses data.
 
-Một chiến lược an toàn:
+A safe strategy:
 
 ~~~text
 Source snapshot for O-8421: version=12
@@ -554,47 +554,47 @@ Repair write with guard:
 Result: no-op because actual version 13 is newer.
 ~~~
 
-Nếu cần sửa **nội dung sai ở cùng version** (version=12 nhưng hash không khớp), phải có cách nhận diện projectionDefinitionVersion/generation và điều kiện concurrency rõ. Không thể chỉ so version rồi kết luận nội dung đúng.
+To fix **corrupted content at the exact same version** (`version=12` yet hash mismatches), track `projectionDefinitionVersion`/generation and explicit concurrency rules. Checking version alone does not verify content correctness.
 
-### 15.1. Checkpoint không thay source snapshot
+### 15.1. Checkpoints Do Not Replace Source Snapshots
 
-Checkpoint broker offset 9180 không cung cấp tự động một snapshot nhất quán của PostgreSQL tại thời điểm đó. Cần phối hợp commit sequence/CDC LSN hoặc cơ chế snapshot và capture stream tương ứng với công nghệ được dùng.
+A broker offset checkpoint like 9180 does not automatically yield a consistent PostgreSQL snapshot as of that exact moment. Coordinate commit sequences/CDC LSNs or engine-supported snapshot + change-capture boundaries.
 
-### 15.2. CDC snapshot + streaming
+### 15.2. CDC Snapshot + Streaming
 
-Khi nạp lại nhiều dữ liệu, một mô hình khả thi:
+When reloading large datasets, a viable flow is:
 
-1. Đặt ranh giới CDC hoặc snapshot watermark.
-2. Đọc snapshot nguồn nhất quán theo hỗ trợ của database.
-3. Build projection từ snapshot.
-4. Consume changes phát sinh từ watermark trở đi.
-5. Catch up đến một ranh giới mới rồi cutover.
-6. Tiếp tục stream bình thường.
+1. Establish a CDC boundary or snapshot watermark.
+2. Read a consistent source snapshot per database capabilities.
+3. Build the projection from the snapshot.
+4. Consume changes emitted from the watermark onward.
+5. Catch up to a fresh boundary and cut over.
+6. Continue normal streaming.
 
-Phải kiểm tra chính xác CDC connector xử lý snapshot, transaction boundaries, offsets, DDL và event ordering thế nào; không tự đoán rằng snapshot timestamp là đủ để tránh gap.
+Verify exactly how your CDC connector handles snapshots, transaction boundaries, offsets, DDL, and event ordering; never guess that a snapshot timestamp alone prevents gaps.
 
-## 16. Khi nào nên repair từng bản ghi, khi nào rebuild?
+## 16. When to Repair Record-by-Record vs. Rebuild?
 
-| Tình huống | Phương án thường phù hợp | Vì sao |
+| Scenario | Usually suitable option | Why |
 | --- | --- | --- |
-| Vài order thiếu trong read model | Recompute/upsert theo key | Phạm vi nhỏ, dễ kiểm chứng |
-| Một partition mất một khoảng events | Replay từ checkpoint nếu còn retention | Giữ semantics stream và giảm scan source |
-| Logic transform bị lỗi trên hàng triệu records | Rebuild projection với code đã sửa | Sửa từng key dễ bỏ sót |
-| Search index đổi mapping/analyzer | Build index mới rồi alias swap | Tránh reindex in-place gây downtime |
-| Event store authoritative, cần projection mới | Deterministic replay | Có lịch sử đủ để dựng |
-| Event đã hết retention, source DB còn dữ liệu | Backfill từ source + CDC catch-up | Replay log không đủ |
-| Sai lệch liên quan tiền thực | Source verification + controlled repair/manual review | Không tự cập nhật theo phép đếm đơn giản |
-| Projection chưa chắc sai, chỉ lag vài giây | Chờ within SLO/monitor | Tránh sửa đè event đang tới |
+| A few orders missing from read model | Recompute/upsert by key | Narrow scope, easy to verify |
+| One partition missed a range of events | Replay from checkpoint if within retention | Preserves stream semantics, avoids scanning source |
+| Transform bug affected millions of records | Rebuild projection with fixed code | Key-by-key repair easily misses records |
+| Search index changed mappings/analyzers | Build new index and swap alias | Avoids in-place reindex downtime |
+| Authoritative event store, new projection needed | Deterministic replay | Complete history available |
+| Events expired past retention, source DB intact | Backfill from source + CDC catch-up | Event log alone lacks history |
+| Discrepancy involving real money | Source verification + controlled repair/manual review | Never auto-fix using simple counts |
+| Projection merely lagging a few seconds | Wait within SLO / monitor | Avoids overwriting incoming live events |
 
-Không dùng rebuild như phản xạ cho mọi sự cố. Một rebuild toàn hệ thống có thể tốn nhiều giờ, làm tăng tải source và gây egress rất lớn.
+Do not treat full rebuilds as a knee-jerk fix for every glitch. A full-system rebuild can take hours, overload sources, and incur massive egress.
 
-### 16.1. Repair có thể làm mất lịch sử nếu chỉ dùng current state
+### 16.1. Repairing from Current State Can Lose History
 
-Nếu projection cần historical facts, current Order state không đủ tái dựng những biến động đã qua. Ví dụ tổng doanh thu theo ngày dựa trên payment settlement events: xem đơn hiện tại không nhất thiết cho biết ngày hoàn tiền hay trạng thái settlement trước đây. Khi đó cần event store/ledger/historical source đã được giữ theo policy.
+If a projection needs historical facts, current Order state cannot reconstruct past transitions. For example, daily revenue relies on payment settlement events: inspecting the current Order may not reveal refund dates or prior settlement states. Retain authoritative event stores/ledgers/historical sources per policy.
 
-## 17. Incremental repair theo bản ghi: giải pháp có guard
+## 17. Key-Level Incremental Repair: Guarded Solution
 
-Một repair command có thể chứa:
+A repair command might look like:
 
 ~~~json
 {
@@ -609,28 +609,28 @@ Một repair command có thể chứa:
 ~~~
 
 Worker:
-1. Xác thực quyền chạy và ranh giới tenant.
-2. Đọc authoritative source/state theo contract.
-3. Tính lại expected projection ở version phù hợp.
-4. Đọc actual projection.
-5. Chỉ update khi điều kiện version/generation an toàn.
-6. Ghi audit before/after hash/version, không lưu PII dư thừa.
-7. Đánh dấu repair thành công sau commit.
-8. Xác minh lại qua readback/metrics.
+1. Verify authorization and tenant boundaries.
+2. Read authoritative source/state per contract.
+3. Recompute expected projection at the proper version.
+4. Read actual projection.
+5. Update only when version/generation guards hold.
+6. Log before/after hashes/versions for audit without storing extra PII.
+7. Mark repair complete after commit.
+8. Verify via readback/metrics.
 
-### 17.1. Repair job phải idempotent
+### 17.1. Repair Jobs Must Be Idempotent
 
-Nếu repair được giao lại sau crash, nó không được nhân đôi counter hoặc xóa projection mới hơn. Nên dùng stable repairId, action “set/recompute to expected state” có version guard, thay vì cộng phần chênh lệch mù.
+If a repair task redelivers after a crash, it must never double counters or overwrite newer projections. Use stable `repairId`s and version-guarded "set/recompute to expected state" actions rather than blindly adding deltas.
 
-### 17.2. Không xóa record “thừa” trước khi xác minh
+### 17.2. Do Not Delete "Extra" Records Before Verifying
 
-Projection có product P100 nhưng source scan không thấy. Có thể source snapshot thiếu tenant partition, filter sai hoặc record đã được chuyển archive. Trước khi xóa, phải xác minh thẩm quyền, xóa mềm/hard delete contract và phạm vi snapshot. Với dữ liệu pháp lý hoặc audit, một lệnh xóa thiếu kiểm soát có thể gây mất bằng chứng.
+A projection holds product `P100`, yet the source scan missed it. Maybe the source scan skipped a tenant partition, used a bad filter, or archived the record. Before deleting, verify authority, soft/hard delete contracts, and snapshot completeness. For legal or audit data, uncontrolled deletes destroy evidence.
 
-## 18. Rebuild projection có thể chuyển đổi không downtime
+## 18. Zero-Downtime Cutover Rebuilds
 
-Khi drift lan rộng hoặc transform logic thay đổi, dựng mới có thể an toàn hơn sửa tại chỗ.
+When drift is widespread or transform logic changed, building fresh is often safer than patching in place.
 
-Một workflow rebuild:
+Rebuild workflow:
 
 ~~~mermaid
 flowchart TD
@@ -645,43 +645,43 @@ flowchart TD
     I --> J["Retire old generation after rollback window"]
 ~~~
 
-### 18.1. Dùng generation riêng
+### 18.1. Use Separate Generations
 
-Tạo projection v2 hoặc index_v2 thay vì xóa index cũ rồi build lại trong lúc client đang dùng. Khi dữ liệu mới đã đủ và được xác minh, chuyển alias hoặc routing pointer atomically nếu hạ tầng hỗ trợ.
+Create `projection_v2` or `index_v2` instead of deleting the active index while clients query it. Once new data is complete and verified, swap aliases or routing pointers atomically where infrastructure supports it.
 
-Với SQL read model, có thể dùng tables/generation column và một lớp routing hoặc view switch có kế hoạch. Điều kiện atomicity phụ thuộc engine và cách deploy.
+For SQL read models, use separate tables or a generation column plus a planned routing layer or view switch. Exact atomicity depends on the engine and deployment setup.
 
-### 18.2. Catch up với live stream
+### 18.2. Catching Up with the Live Stream
 
-Nếu build mất 4 giờ, events phát trong 4 giờ vẫn phải được áp dụng. Có thể:
+If rebuilding takes 4 hours, events emitted during those 4 hours must still apply. Options:
 
 - Snapshot + CDC from watermark.
-- Dual-consume live events vào generation mới.
-- Replay từ offset đã bảo vệ.
-- So checkpoint/versions rồi cutover.
+- Dual-consuming live events into the new generation.
+- Replaying from protected offsets.
+- Comparing checkpoints/versions prior to cutover.
 
-Phải tránh **gap** (mất updates ở ranh giới snapshot/stream) và **overlap tạo trùng** (cùng update từ snapshot và CDC được áp hai lần). Thiết kế idempotent + version guards giải quyết overlap khi phù hợp; CDC snapshot semantics phải được thử.
+Prevent **gaps** (missed updates across the snapshot/stream boundary) and **duplicate-causing overlaps** (applying the same update from both snapshot and CDC twice). Idempotent designs + version guards handle overlap safely; test CDC snapshot semantics carefully.
 
-### 18.3. Kiểm chứng trước cutover
+### 18.3. Pre-Cutover Verification
 
-Không chỉ so count:
+Do not compare only row counts:
 
-- Số records theo tenant/partition.
-- Status distribution và business aggregates.
-- Version và checksum/key-level diff.
-- Query correctness trên mẫu đủ đa dạng.
-- API latency và search relevance nếu áp dụng.
-- Access control/tenant isolation.
-- Freshness/lag khi chuyển sang stream.
-- Khả năng rollback và chi phí duy trì song song.
+- Record counts per tenant/partition.
+- Status distributions and business aggregates.
+- Version checks and checksum/key-level diffs.
+- Query correctness across diverse test cases.
+- API latency and search relevance if applicable.
+- Access control / tenant isolation.
+- Freshness/lag once connected to the live stream.
+- Rollback readiness and cost of dual-running.
 
 ### 18.4. Rollback
 
-Giữ projection cũ một khoảng đủ theo chính sách để có thể chuyển lại nếu generation mới có lỗi. Không xóa ngay sau cutover. Nếu dữ liệu đã tiến hóa tiếp, rollback cũng cần kế hoạch catch up, không đơn giản trỏ về index cũ đã ngừng nhận events lâu.
+Retain the older generation across a policy-defined rollback window so you can switch back if the new generation has bugs. Never delete immediately upon cutover. If data kept mutating, rollbacks also need a catch-up plan rather than pointing blindly back to a stale index.
 
-## 19. Event sourcing: nguồn sự kiện chính là dữ liệu có thẩm quyền
+## 19. Event Sourcing: The Event Stream Is Authoritative
 
-Trong **event sourcing**, aggregate state được dựng bằng cách fold chuỗi sự kiện:
+In **event sourcing**, aggregate state is constructed by folding a sequence of events:
 
 ~~~text
 OrderCreated
@@ -692,7 +692,7 @@ PaymentCaptured
 OrderCancelled
 ~~~
 
-Projection của trạng thái hiện tại có thể được tính:
+Current-state projections compute as:
 
 ~~~text
 state_0 = initialState
@@ -701,25 +701,25 @@ state_1 = apply(state_0, event_1)
 state_n = apply(state_(n-1), event_n)
 ~~~
 
-Điều kiện:
+Requirements:
 
-- Event schema đủ thông tin.
-- Thứ tự theo aggregate được xác định.
-- Transformation có versioning và deterministic behavior.
-- Event log còn đủ lịch sử hoặc có snapshot đáng tin.
-- Side effects như email/charge không được phát lại khi rebuild read model.
+- Event schemas contain sufficient information.
+- Per-aggregate order is established.
+- Transformations are versioned and deterministic.
+- Event logs retain full history or pair with trustworthy snapshots.
+- Side effects like emails/charges are suppressed while rebuilding read models.
 
-### 19.1. Snapshot không thay event history theo mọi use case
+### 19.1. Snapshots Do Not Replace Event History for All Use Cases
 
-Snapshot giúp giảm thời gian rebuild, nhưng cần biết snapshot tại aggregateVersion nào và những events tiếp theo. Nếu snapshot cũ hoặc bị corrupt, có thể cần replay thêm từ event store. Không xóa events quan trọng chỉ vì đã có snapshot mà không có retention/compaction policy rõ.
+Snapshots speed up rebuilds, yet require knowing which `aggregateVersion` the snapshot reflects and which events follow. If a snapshot ages out or corrupts, replaying from the event store may be necessary. Never delete important events simply because a snapshot exists without clear retention/compaction policies.
 
-### 19.2. Một lỗi ở projection không có nghĩa event store sai
+### 19.2. A Projection Bug Does Not Mean the Event Store Is Wrong
 
-Nếu event store giữ chuỗi sự kiện hợp lệ, projection có thể được rebuild. Nhưng event store cũng có thể chứa command sai/bug nghiệp vụ đã commit; khi đó phải dùng correction/compensating event theo domain, không âm thầm sửa hoặc xóa lịch sử ngoài contract.
+If the event store holds valid sequences, projections can rebuild cleanly. However, the event store can also hold a buggy committed business command; fix that via domain correction/compensating events rather than silently editing or deleting history outside contracts.
 
-## 20. Transactional DB + Outbox: nguồn không nhất thiết là event log
+## 20. Transactional DB + Outbox: Sources Are Not Necessarily Event Logs
 
-Trong kiến trúc không dùng event sourcing, event có thể chỉ chứa **thông báo thay đổi**, không đủ lịch sử tái tạo đầy đủ state. Ví dụ:
+In non-event-sourced architectures, events may carry only **change notifications**, lacking enough history to reconstruct full state. Example:
 
 ~~~json
 {
@@ -729,106 +729,106 @@ Trong kiến trúc không dùng event sourcing, event có thể chỉ chứa **t
 }
 ~~~
 
-Nếu consumer bị chậm hoặc event mất, có thể query Catalog Service/DB để lấy state mới nhất. Nhưng nếu cần báo cáo lịch sử giá từng giờ, current Product state không đủ; phải có history/ledger hoặc events có nội dung đầy đủ theo contract.
+If a consumer lags or loses events, querying Catalog Service/DB yields the latest state. Yet if you need hourly price history reports, current Product state does not suffice; you need dedicated history/ledgers or contracted full-content events.
 
-**Quy tắc:** quyết định rebuild từ **event log**, **snapshot database** hay **business ledger** phải dựa trên điều gì là authoritative và lịch sử nào cần bảo toàn.
+**Rule:** choosing to rebuild from **event logs**, **snapshot databases**, or **business ledgers** must rest on what is authoritative and which history must be preserved.
 
-## 21. Đối soát aggregate/counter cần cẩn trọng hơn bản ghi trạng thái
+## 21. Reconciling Aggregates/Counters Requires Extra Care Over State Records
 
-Với projection order-by-id, có thể recompute toàn bộ record từ Order source. Với revenue/counter, nguy cơ double count và ordering cao hơn.
+For an order-by-ID projection, you can recompute the entire row from the Order source. For revenue/counters, double-counting and ordering risks are higher.
 
-Ví dụ RevenueDaily:
+`RevenueDaily` example:
 
 ~~~text
 PaymentCaptured(paymentId=P1, amount=200000, currency=VND)
 PaymentCaptured(paymentId=P2, amount=300000, currency=VND)
 RefundSucceeded(refundId=R1, paymentId=P1, amount=50000)
-Expected net (minh họa) = 450000 VND
+Expected net (illustrative) = 450000 VND
 ~~~
 
-Nếu P1 được phát lại, một handler cộng thêm 200000 có thể tạo doanh thu 650000. Nếu RefundSucceeded bị bỏ sót, báo cáo lại cao 50000.
+If `P1` replays, a handler adding 200,000 again inflates revenue to 650,000. If `RefundSucceeded` is dropped, reports read 50,000 too high.
 
-Cách bảo vệ:
+Safeguards:
 
-- Lưu facts với business IDs unique.
-- Định nghĩa rõ payment/refund nào được tính và ngày ghi nhận.
-- Tổng hợp từ facts thay vì chỉ counter không có lịch sử.
-- Upsert facts idempotent.
-- Recompute partition ngày/currency từ authoritative facts khi reconciliation.
-- Kiểm soát late transactions, timezone, partial refund và adjustment.
+- Store individual facts with unique business IDs.
+- Define clearly which payments/refunds count and on which accounting date.
+- Aggregate from facts rather than unbacked counters.
+- Upsert facts idempotently.
+- Recompute day/currency partitions from authoritative facts during reconciliation.
+- Handle late transactions, timezones, partial refunds, and adjustments.
 
-**Không dùng SUM của một projection bị nghi sai để chứng minh chính projection đó đúng.** Cần nguồn tham chiếu độc lập có thẩm quyền.
+**Never use `SUM` from a suspect projection to prove that same projection is accurate.** Compare against an independent authoritative source.
 
-### 21.1. Sửa counter bằng delta có an toàn không?
+### 21.1. Is Patching Counters with Deltas Safe?
 
-Chỉ khi biết chắc chênh lệch và nguyên nhân, có concurrency guard và tránh áp delta lần hai. Nếu không, recompute/set expected total theo snapshot/version thường dễ kiểm chứng hơn. Với reporting, rebuild theo partition/time bucket có thể phù hợp.
+Only when you know the exact difference and cause, enforce concurrency guards, and prevent re-applying the delta. Otherwise, recomputing/setting the expected total from snapshots/versions is easier to verify. For reporting, partition/time-bucket rebuilds often fit best.
 
-### 21.2. Định nghĩa metric có thể khác dữ liệu nguồn
+### 21.2. Metric Definitions Can Differ from Source Data
 
-OrderCancelled không đồng nghĩa mọi khoản thanh toán đã hoàn tiền; RefundPending khác RefundSucceeded. Nếu báo cáo doanh thu quy định loại trừ chưa settled thì đối soát phải dùng **đúng quy tắc kế toán**, không chỉ so số đơn CONFIRMED.
+`OrderCancelled` does not mean every payment was refunded; `RefundPending` differs from `RefundSucceeded`. If revenue reports exclude unsettled amounts, reconciliation must follow **exact accounting rules** rather than simply counting `CONFIRMED` orders.
 
-## 22. Xử lý deletes, tombstones và TTL
+## 22. Handling Deletes, Tombstones, and TTLs
 
-Một projection có thể bị sai theo hai hướng:
+Projections can diverge in two directions:
 
-- Record bị thiếu dù source còn hiệu lực.
-- Record còn tồn tại dù source đã xóa hoặc phải ẩn.
+- Records missing despite still being valid at source.
+- Records remaining despite being deleted or hidden at source.
 
-Một **tombstone/delete event** mang identity/version và semantics xóa có thể giúp downstream xóa hoặc vô hiệu hóa record. Nhưng cần cẩn trọng:
+A **tombstone/delete event** carrying identity/version and deletion semantics instructs downstream to remove or deactivate records. Watch out for:
 
-- “Xóa mềm” khác xóa cứng.
-- Hết TTL ở cache không đồng nghĩa source đã xóa nghiệp vụ.
-- Search index phải xóa tài liệu cũ theo tenant.
-- Retention của event log có thể làm mất dấu xóa nếu rebuild từ snapshot không đầy đủ.
-- Khôi phục từ backup cũ có thể vô tình làm sống lại record đã bị xóa.
-- Quy định quyền riêng tư yêu cầu xóa/ẩn ở read models, logs, archives tùy chính sách pháp lý.
+- "Soft delete" differs from hard delete.
+- Cache TTL expiration does not mean source business deletion.
+- Search indexes must drop old documents scoped by tenant.
+- Event log retention can erase delete history if rebuilding from incomplete snapshots.
+- Restoring old backups can accidentally resurrect deleted records.
+- Privacy regulations require erasing/hiding data across read models, logs, and archives per legal policy.
 
-### 22.1. Guard theo version cho delete
+### 22.1. Version Guards for Deletes
 
-Nếu event Delete(version=12) đến sau Create(version=13), không được xóa record mới chỉ vì delete vừa tới. Có thể lưu tombstone với version ngay cả khi tài liệu đã bị xóa, để chặn các event update cũ “hồi sinh” record.
+If `Delete(version=12)` arrives after `Create(version=13)`, never delete the newer record simply because a delete arrived. Store tombstones with versions even after document deletion so stale updates cannot "resurrect" records.
 
-### 22.2. Data retention và sự kiện lịch sử
+### 22.2. Data Retention and Historical Events
 
-Một hệ cần khả năng rebuild trong 12 tháng nhưng broker chỉ giữ 7 ngày phải có archive/event store hoặc snapshot/backfill đáng tin. Retention của projection, event log, source history và backup phải được thiết kế cùng nhau.
+A system needing 12-month rebuild capability while the broker retains 7 days requires archives/event stores or reliable snapshots/backfills. Design projection, event log, source history, and backup retention together.
 
-## 23. Schema evolution: vì sao replay code mới có thể khác dữ liệu cũ?
+## 23. Schema Evolution: Why Replaying with New Code Can Differ from Old Data
 
-Sự kiện tồn tại lâu hơn nhiều vòng deploy. Ví dụ version 1 dùng total là số tiền VND dạng decimal; version 2 dùng totalMinor kiểu integer; version 3 thêm currency.
+Events outlive many deployment cycles. Suppose v1 stored `total` as decimal VND, v2 stored `totalMinor` as integer, and v3 added `currency`.
 
-Nếu projector xử lý event v1 như v3, có thể nhân/chi sai số hoặc lỗi serialization. Hệ cần:
+If a projector treats v1 events as v3, it can mis-scale numbers or crash serialization. Systems need:
 
-1. Gắn schemaVersion trong event.
-2. Có serializer/upcaster hoặc compatibility layer.
-3. Kiểm tra default/missing fields.
-4. Có test với fixtures event cũ.
-5. Gắn projectionDefinitionVersion.
-6. Định nghĩa khi nào phải rebuild toàn bộ.
-7. Không xóa code xử lý event cũ khi còn replay/backfill cần nó.
+1. `schemaVersion` stamped in events.
+2. Serializers/upcasters or compatibility layers.
+3. Defaults/missing-field checks.
+4. Tests using historical event fixtures.
+5. `projectionDefinitionVersion` tracking.
+6. Explicit criteria for full rebuilds.
+7. Retaining old-event decoding code as long as replays/backfills need it.
 
-### 23.1. Biến đổi dữ liệu phụ thuộc external lookup
+### 23.1. Transforms Depending on External Lookups
 
-Nếu event ProductPriceChanged chỉ có sku và projectors lookup giá hiện tại, replay quá khứ có thể tạo một mức giá khác thời điểm phát event. Khi cần lịch sử chính xác, event hoặc authoritative history phải lưu dữ liệu đủ và versioned reference.
+If `ProductPriceChanged` carries only `sku` and projectors look up live prices, historical replays compute different prices than when the event fired. When exact history matters, events or authoritative history must store sufficient versioned data.
 
-### 23.2. Schema migrations có thể tạo false drift
+### 23.2. Schema Migrations Can Trigger False Drift
 
-Một projection v2 có thêm field mới không có trong v1. Nếu đối soát so hash của v1 với hash v2 theo byte, mọi record đều mismatch. Phải dùng canonical business fields và cùng projection definition version.
+A v2 projection adds a new field absent in v1. Byte-comparing a v1 hash against a v2 hash flags every record as mismatched. Hash canonical business fields under matching projection definition versions.
 
-## 24. Một service có nhiều tenant và bảo vệ phạm vi đối soát
+## 24. Multi-Tenant Services and Scoping Reconciliation
 
-Một SaaS có nhiều khách hàng có thể dùng chung broker/topic/index, nhưng dữ liệu vẫn phải có tenant boundary. Trong reconciliation:
+A multi-tenant SaaS may share brokers/topics/indexes while keeping data isolated by tenant. During reconciliation:
 
-- Mọi source lookup và projection query phải có tenant authorization.
-- Composite key cần gồm tenantId nếu business ID chỉ unique theo tenant.
-- Rebuild không được merge dữ liệu tenant A vào tenant B.
-- Search aliases/filters phải bảo vệ visibility.
-- Repair logs không nên chứa payload PII hoặc dữ liệu của tenant khác.
-- Job batch phải có rate limits/fairness để một tenant lớn không làm nghẽn các tenant khác.
+- Every source lookup and projection query must enforce tenant authorization.
+- Composite keys must include `tenantId` if business IDs are only unique per tenant.
+- Rebuilds must never leak Tenant A data into Tenant B.
+- Search aliases/filters must enforce visibility.
+- Repair logs must exclude PII payloads or cross-tenant data.
+- Batch jobs need rate limits/fairness so one huge tenant cannot starve others.
 
-Một lỗi data drift do thiếu tenant filter có thể nghiêm trọng hơn thiếu record: nó có thể làm **rò rỉ dữ liệu**. Cần coi đây là sự cố bảo mật và xử lý theo quy trình phù hợp.
+A data drift bug missing a tenant filter can be far worse than a missing record: it causes a **data breach**. Treat it as a security incident.
 
-## 25. Mô hình lưu trạng thái đối soát bền vững
+## 25. Durable Reconciliation State Model
 
-Một reconciliation job có thể kéo dài nhiều giờ, nên cần state bền vững:
+Reconciliation jobs can run for hours and therefore need durable state:
 
 ~~~sql
 CREATE TABLE reconciliation_jobs (
@@ -862,33 +862,33 @@ CREATE TABLE reconciliation_findings (
 );
 ~~~
 
-Đây là ví dụ logic, không phải schema cố định; lựa chọn primary key cần theo đặc tính nullable/tenant của database thực tế. Có thể dùng một non-null tenant scope key để tránh semantics UNIQUE với NULL gây nhận trùng ngoài ý muốn.
+This is a logical example, not a fixed schema; primary key choices depend on how your database handles nullable columns/`tenant_id`. You may use a non-null tenant scope key to prevent `NULL` uniqueness quirks.
 
-### 25.1. Vì sao cần job cursor?
+### 25.1. Why Track a Job Cursor?
 
-Nếu job quét một triệu records rồi process crash ở record thứ 900.000, lưu cursor giúp resume mà không cần quét lại toàn bộ. Nhưng cursor phải được cập nhật **sau khi findings của batch được ghi bền vững**. Nếu cursor nhảy trước commit, một đoạn dữ liệu có thể bị bỏ qua.
+If a job scans one million records and crashes at record 900,000, a persisted cursor lets it resume without restarting from scratch. Update the cursor **only after the batch's findings are durably saved**. Advancing the cursor before commit risks skipping records.
 
-### 25.2. Lưu repair audit
+### 25.2. Persisting Repair Audits
 
-Mỗi repair nên có:
+Every repair needs:
 
 - Repair/job ID.
-- Projection name, generation và source watermark.
-- Key/tenant theo quyền cho phép.
-- Expected vs actual version/hash.
-- Loại sai lệch.
-- Điều kiện guarded update và kết quả.
-- Tác nhân tự động/người phê duyệt.
-- Thời điểm, lý do và liên kết incident.
-- Trạng thái post-repair verification.
+- Projection name, generation, and source watermark.
+- Authorized key/tenant.
+- Expected vs. actual versions/hashes.
+- Divergence type.
+- Guarded update condition and outcome.
+- Automated actor / approving human.
+- Timestamp, reason, and incident link.
+- Post-repair verification status.
 
-Không cần lưu toàn bộ bản ghi chứa thông tin nhạy cảm nếu hash/reference đủ cho điều tra.
+Avoid storing full sensitive records if hashes/references suffice for investigation.
 
-## 26. Thuật toán reconciliation hai pha
+## 26. Two-Phase Reconciliation Algorithm
 
-Một luồng thực dụng:
+A practical flow:
 
-### Pha A — Discover
+### Phase A — Discover
 
 ~~~text
 start reconciliation job with source watermark W
@@ -902,7 +902,7 @@ for each assigned partition or key range:
     commit batch cursor
 ~~~
 
-### Pha B — Repair
+### Phase B — Repair
 
 ~~~text
 for each unresolved finding:
@@ -920,11 +920,11 @@ for each unresolved finding:
         mark NEEDS_REVIEW with reason and owner
 ~~~
 
-Tách discover và repair giúp kiểm soát rủi ro và có thể duyệt thay đổi trước khi ghi. Một hệ nhỏ có thể thực hiện từng batch trong cùng worker, nhưng **không bỏ qua snapshot/guard** khi live traffic vẫn tiếp tục.
+Separating discovery and repair controls risk and allows human approval before writes. Smaller systems can process batch-by-batch in one worker, yet **must never skip snapshots/guards** while live traffic runs.
 
-### 26.1. Không sử dụng một update vô điều kiện
+### 26.1. Never Use Unconditional Updates
 
-Ví dụ:
+Example:
 
 ~~~sql
 UPDATE order_read_model
@@ -934,15 +934,15 @@ WHERE order_id = 'O-8421'
   AND last_source_version < 12;
 ~~~
 
-Câu lệnh chỉ minh họa một guard. Nếu projection đã ở version 12 nhưng nội dung sai, cần cơ chế repair khác và generation/version của definition. Nếu projection version 13, lệnh trên no-op, tránh downgrade.
+This statement merely illustrates a guard. If the projection is already at version 12 with corrupted content, a separate repair mechanism and `projectionDefinitionVersion`/generation are required. If the projection is at version 13, this becomes a safe no-op preventing downgrade.
 
-### 26.2. Đối soát một record vẫn có thể cần nhiều bảng
+### 26.2. Reconciling One Record May Span Multiple Tables
 
-OrderByCustomer có thể gồm một bảng root và bảng items. Sửa một bảng mà không sửa bảng kia có thể tạo read model không nhất quán. Nếu cùng database, nên commit các thay đổi liên quan trong local transaction. Nếu projection gồm nhiều stores, cần mô hình publish/swap generation hoặc workflow repair có thể phục hồi.
+`OrderByCustomer` may span a root table and an items table. Patching one table without the other leaves an inconsistent read model. Within one database, commit related changes in a local transaction. Across multiple stores, use generation publishing/swapping or recoverable repair workflows.
 
-## 27. Java/Spring Boot: phác thảo projector có version guard
+## 27. Java/Spring Boot: Version-Guarded Projector Sketch
 
-Ví dụ mã minh họa cơ chế, không phải project chạy sẵn:
+Illustrative mechanism code, not a runnable project:
 
 ~~~java
 @Service
@@ -984,21 +984,21 @@ public class OrderProjectionHandler {
 }
 ~~~
 
-Các điều kiện production:
+Production requirements:
 
-- Inbox marker và projection update dùng **cùng transaction** thực.
-- tryInsert phải atomic nhờ UNIQUE/upsert, không phải check rồi insert không khóa.
-- Nếu handler gặp gap version, không nên commit marker rồi đánh mất khả năng áp delta: có thể lưu event vào pending-gap queue và quản lý trạng thái riêng, hoặc rollback để retry theo policy.
-- readModel cần business key/tenant scope, concurrency guard và schema validation.
-- Broker ACK/offset được commit sau DB transaction theo framework semantics.
-- Trường hợp invalid schema/permanent error phải có DLQ/quarantine và owner.
-- Không dùng listener này để gửi email/charge trong replay mode.
+- Inbox marker and projection update share **the same real transaction**.
+- `tryInsert` must be atomic via `UNIQUE`/upsert, not unlocked check-then-insert.
+- If a version gap occurs, never commit the marker and lose the ability to apply the delta: persist into a pending-gap queue with separate state, or roll back for retry per policy.
+- `readModel` needs business keys/tenant scopes, concurrency guards, and schema validation.
+- Broker ACK/offset commits after the DB transaction per framework semantics.
+- Invalid schemas/permanent errors need DLQ/quarantine and owners.
+- Never let this listener send emails/charges in replay mode.
 
-**Cảnh báo:** ví dụ code coi sự kiện full-state có thể bỏ qua các version trung gian trong phạm vi projection trạng thái hiện tại; nếu projection còn có side effects/counters phụ thuộc mọi delta, phải xử lý đầy đủ các biến đổi.
+**Warning:** this snippet assumes full-state events can skip intermediate versions for current-state projections; if projections also maintain delta-dependent side effects/counters, process every intermediate transition.
 
-## 28. Java/Spring Boot: phác thảo repair theo source version
+## 28. Java/Spring Boot: Source-Version Repair Sketch
 
-Một repair service có thể nêu ranh giới:
+A repair service showing boundaries:
 
 ~~~java
 @Service
@@ -1033,478 +1033,478 @@ public class OrderProjectionRepair {
 }
 ~~~
 
-Mã chỉ phác thảo; còn thiếu transaction boundaries, retries, same-version corruption handling, snapshot coherence, permission checks và bảo vệ race. Production nên:
-- Đảm bảo guarded upsert và audit cùng transaction nếu cần.
-- Dùng nguồn được phân quyền, không trực tiếp truy cập DB của service khác trái ownership.
-- Có retry budget và deadline cho source lookup.
-- Nếu source không xác định được trạng thái, không xóa projection mù.
-- Repair task idempotent bằng repairId/operation identity.
-- Không cho một repair cũ ghi đè live update có version mới hơn.
+Sketch only; omits transaction boundaries, retries, same-version corruption handling, snapshot coherence, permission checks, and race protection. Production should:
+- Wrap guarded upsert and audit in one transaction if needed.
+- Query authorized endpoints instead of accessing another service's DB directly.
+- Enforce retry budgets and deadlines on source lookups.
+- Never delete projections blindly if source state is uncertain.
+- Keep repair tasks idempotent via `repairId`/operation identity.
+- Prevent stale repairs from overwriting newer live updates.
 
-## 29. Case study 1: OrderByCustomer thiếu đơn sau outage
+## 29. Case Study 1: `OrderByCustomer` Missing Orders After Outage
 
-**Giả định:** Order DB chứa O-8421, version 8, status CONFIRMED. Bảng OrderByCustomer có version 6, status PENDING. Broker từng outage 40 phút; một số events còn trong outbox.
+**Assumptions:** Order DB holds `O-8421`, version 8, status `CONFIRMED`. `OrderByCustomer` has version 6, status `PENDING`. The broker suffered a 40-minute outage; some events remain in the outbox.
 
-### 29.1. Chẩn đoán
+### 29.1. Diagnosis
 
-1. Kiểm tra Order authoritative state/version.
-2. Xác định outbox event version 7/8 đã commit và đã publish chưa.
-3. Kiểm tra broker retention/partition/offset.
-4. Kiểm tra projector lag, retry và DLQ.
-5. Kiểm tra inbox event IDs/version.
-6. Xác định read-model DB write có lỗi hoặc một consumer đã ACK sớm.
-7. Phân biệt “chưa đến” và “đã qua checkpoint nhưng state vẫn cũ”.
+1. Check Order authoritative state/version.
+2. Check whether outbox events version 7/8 committed and published.
+3. Inspect broker retention/partitions/offsets.
+4. Check projector lag, retries, and DLQs.
+5. Inspect inbox event IDs/versions.
+6. Verify whether read-model DB writes failed or a consumer ACKed early.
+7. Distinguish "not yet arrived" from "checkpoint passed yet state stayed stale."
 
-### 29.2. Phục hồi
+### 29.2. Recovery
 
-Nếu event còn và projector có logic đúng, có thể replay từ một checkpoint an toàn với idempotency. Nếu event đã không còn hoặc cần trạng thái hiện tại, recompute O-8421 từ Order source và guarded upsert version 8.
+If events remain intact and projector logic is sound, replay idempotently from a safe checkpoint. If events expired or only current state is needed, recompute `O-8421` from Order source and guarded-upsert version 8.
 
-Sau sửa, kiểm tra:
-- status và version đúng.
-- customerId/tenant đúng.
-- những live events mới hơn không bị ghi đè.
-- outbox/broker/consumer không còn backlog bất thường.
-- drift monitor không báo lại cùng mismatch sau grace period.
+After fixing, verify:
+- status and version match.
+- `customerId`/tenant match.
+- newer live events were not overwritten.
+- outbox/broker/consumers have no abnormal backlogs.
+- drift monitors stop reporting the mismatch after the grace period.
 
-Không chỉ sửa một row rồi bỏ qua nguyên nhân vì những order khác có thể cũng bị mất.
+Never patch one row and ignore the root cause—other orders may be missing too.
 
-## 30. Case study 2: Search index giữ sản phẩm đã xóa
+## 30. Case Study 2: Search Index Retains Deleted Products
 
-**Giả định:** Catalog đã ngừng hiển thị product P100, nhưng Search API vẫn trả P100.
+**Assumptions:** Catalog unpublished product `P100`, yet Search API still returns `P100`.
 
-Khả năng:
+Possible causes:
 
-- Không phát ProductDeleted/ProductUnpublished.
-- Tombstone bị bỏ qua.
-- Consumer search index lỗi nhưng ACK message.
-- Search refresh/cache trễ.
-- Index alias đang trỏ generation cũ.
-- Tenant filter hoặc status filter sai.
-- Một event ProductUpdated cũ đã “hồi sinh” document sau delete.
+- `ProductDeleted`/`ProductUnpublished` never emitted.
+- Tombstones ignored.
+- Search index consumer failed yet ACKed the message.
+- Search refresh/cache delayed.
+- Index alias still points to an older generation.
+- Wrong tenant filter or status filter.
+- An older `ProductUpdated` event "resurrected" the document after delete.
 
-### 30.1. Phương án xử lý
+### 30.1. Resolution Plan
 
-1. Xác minh Catalog authoritative state và version.
-2. Kiểm tra delete/unpublish event, outbox và indexing logs.
-3. Kiểm tra index document version/alias/cache.
-4. Nếu document phải bị xóa, gửi **versioned delete** theo policy.
-5. Chặn stale update event tạo lại document cũ.
-6. Bổ sung tombstone/version retention thích hợp.
-7. Test replay, index rebuild và data deletion/privacy obligations.
+1. Verify Catalog authoritative state and version.
+2. Check delete/unpublish events, outboxes, and indexing logs.
+3. Inspect index document version/alias/cache.
+4. If the document must be removed, issue a **versioned delete** per policy.
+5. Block stale update events from recreating old documents.
+6. Add appropriate tombstone/version retention.
+7. Test replays, index rebuilds, and data deletion/privacy compliance.
 
-Với sản phẩm chỉ bị unpublish tạm thời, có thể cần cập nhật status/filter chứ không xóa metadata hoàn toàn. Quyết định phụ thuộc domain.
+For temporarily unpublished products, updating status/filter flags rather than deleting metadata entirely may be needed depending on domain rules.
 
-## 31. Case study 3: báo cáo doanh thu bị nhân đôi
+## 31. Case Study 3: Revenue Report Double-Counted
 
-**Giả định:** payment event E100 được redeliver sau consumer crash. RevenueDaily projection tăng doanh thu lần hai.
+**Assumptions:** Payment event `E100` redelivered after a consumer crash. `RevenueDaily` projection added revenue twice.
 
-### 31.1. Phát hiện
+### 31.1. Detection
 
-- Source payment facts có mỗi paymentId duy nhất.
-- RevenueDaily tổng lớn hơn số liệu tính lại từ facts có thẩm quyền.
-- Inbox thiếu marker E100 hoặc marker không commit cùng counter.
-- Broker có redelivery sau outage.
+- Source payment facts contain unique `paymentId`s.
+- `RevenueDaily` sum exceeds the total recomputed from authoritative facts.
+- Inbox missed `E100` marker, or marker did not commit with the counter update.
+- Broker performed redeliveries after an outage.
 
-### 31.2. Phục hồi
+### 31.2. Recovery
 
-Không nên đơn giản trừ một khoản bằng tay nếu có khả năng nhiều duplicates khác. Nên:
+Do not merely subtract one amount manually if other duplicates may exist. Instead:
 
-1. Xác định business definition của doanh thu theo currency/day.
-2. Chọn snapshot/watermark và authoritative payment/refund facts.
-3. Recompute từng affected bucket/partition.
-4. Ghi kết quả với generation/version guard hoặc swap bảng tổng hợp.
-5. Sửa consumer để dedup atomically.
-6. Replay/fault-test crash sau commit trước ACK.
-7. Audit điều chỉnh báo cáo và nguyên nhân sự cố.
+1. Confirm business revenue definition by currency/day.
+2. Pick snapshot/watermark and authoritative payment/refund facts.
+3. Recompute each affected bucket/partition.
+4. Persist outputs with generation/version guards or swap summary tables.
+5. Fix consumer to deduplicate atomically.
+6. Fault-test crashes after commit before ACK.
+7. Audit report adjustments and incident root cause.
 
-Nếu dữ liệu ảnh hưởng báo cáo tài chính chính thức, cần quy trình phê duyệt/đối chiếu theo governance; không tự coi read model là sổ cái kế toán.
+If data feeds official financial reporting, follow governance approval/reconciliation procedures; never treat read models as accounting ledgers.
 
-## 32. Case study 4: event sourcing có projection version lỗi
+## 32. Case Study 4: Event Sourcing with a Buggy Projector Version
 
-**Giả định:** event store chứa 10 triệu Order events. Một phiên bản projector dùng sai logic tính discount trong 2 ngày, ảnh hưởng nhiều bản ghi.
+**Assumptions:** The event store holds 10 million Order events. One projector version applied buggy discount math for 2 days, corrupting many records.
 
-Phương án phù hợp có thể là:
+Appropriate plan:
 
-1. Sửa logic/definition và gắn version mới.
-2. Dùng event store authoritative và snapshot/replay tương thích schema cũ.
-3. Build projection generation mới song song với live.
-4. Catch up tới watermark và so kết quả.
-5. Chạy domain acceptance tests trên nhiều kiểu đơn.
-6. Alias/routing cutover khi đã đủ bằng chứng.
-7. Giữ generation cũ trong rollback window.
-8. Có kế hoạch nếu found mismatch sau cutover.
+1. Fix logic/definition and assign a new version.
+2. Use the authoritative event store and schema-compatible snapshots/replays.
+3. Build the new projection generation alongside live traffic.
+4. Catch up to watermark and compare outcomes.
+5. Run domain acceptance tests across varied order types.
+6. Cut over aliases/routing once evidence passes.
+7. Retain old generation during rollback window.
+8. Plan handling if post-cutover mismatches emerge.
 
-Không dùng một script UPDATE giảm total đồng loạt nếu discount rules thay đổi qua thời gian và cần replay chính xác.
+Never run a blanket `UPDATE` reducing totals across rows if discount rules vary over time and require accurate replay.
 
-## 33. Observability cho projection integrity
+## 33. Observability for Projection Integrity
 
-Một bộ chỉ số hữu ích:
+Useful metrics:
 
-| SLI / metric | Ý nghĩa |
+| SLI / metric | Meaning |
 | --- | --- |
-| End-to-end propagation latency p50/p95/p99 | Source commit tới projection được áp dụng |
-| Outbox oldest pending age | Intent chưa được publish |
-| Broker consumer lag per partition | Consumer theo sau bao xa |
-| Projection write failure rate | DB/index update thất bại |
-| Inbox duplicate hit rate | Redelivery được phát hiện |
-| Version gap count | Thiếu sequence theo aggregate |
-| Out-of-order event count | Nhận version thấp hơn hiện tại |
-| Drift findings by type | MISSING/EXTRA/STALE/CONTENT_MISMATCH |
-| Drift rate per million aggregates | Tỷ lệ sai lệch theo quy mô |
-| Oldest unresolved drift age | Sai lệch tồn đọng lâu nhất |
-| Reconciliation scan coverage | Bao nhiêu keys/partitions đã kiểm |
-| Reconciliation duration/cost | Chi phí chạy đối soát |
-| Repair success/failure/conflict | Hiệu quả sửa và race với live |
-| Projection generation freshness | Bản rebuild có bắt kịp live |
-| DLQ backlog and age | Message không thể xử lý |
-| Business anomaly rate | Doanh thu sai, sản phẩm bị lộ, đơn thiếu |
+| End-to-end propagation latency p50/p95/p99 | Source commit to projection applied |
+| Outbox oldest pending age | Unpublished intents |
+| Broker consumer lag per partition | How far behind consumers trail |
+| Projection write failure rate | DB/index update failures |
+| Inbox duplicate hit rate | Detected redeliveries |
+| Version gap count | Missing per-aggregate sequences |
+| Out-of-order event count | Older versions arriving after newer ones |
+| Drift findings by type | `MISSING`/`EXTRA`/`STALE`/`CONTENT_MISMATCH` |
+| Drift rate per million aggregates | Discrepancy rate scaled by size |
+| Oldest unresolved drift age | Longest-standing mismatch |
+| Reconciliation scan coverage | Keys/partitions checked |
+| Reconciliation duration/cost | Cost of running reconciliation |
+| Repair success/failure/conflict | Fix efficacy and races with live updates |
+| Projection generation freshness | Whether rebuild caught up to live |
+| DLQ backlog and age | Unprocessable messages |
+| Business anomaly rate | Wrong revenue, leaked products, missing orders |
 
-Các metric cần label vừa đủ. Đừng gắn mỗi orderId làm metrics label gây cardinality quá lớn; orderId phù hợp cho structured logs/traces/audit thay vì time-series metrics.
+Keep metric labels bounded. Never attach every `orderId` as a metric label causing high cardinality; put `orderId` in structured logs/traces/audits instead of time-series metrics.
 
-### 33.1. Alert phải phân biệt lag và drift
+### 33.1. Alerts Must Separate Lag from Drift
 
-Một alert “consumer lag > 1 phút” và alert “bản chiếu có 500 records lệch quá 1 giờ” có ý nghĩa khác nhau. Lag có thể giảm khi tăng consumer capacity, còn drift do ACK sớm có thể không tự hết sau khi lag về 0.
+A "consumer lag > 1 minute" alert and a "projection has 500 records drifted over 1 hour" alert mean different things. Lag can shrink by adding consumer capacity, whereas drift from early ACKs may persist even after lag returns to 0.
 
-### 33.2. Recovery SLO
+### 33.2. Recovery SLOs
 
-Ví dụ minh họa:
-- 99% source changes visible trong 30 giây.
-- Drift trên dữ liệu đặt hàng được phát hiện trong 15 phút.
-- Mismatch đã xác minh có owner trong 30 phút và hướng xử lý trong 2 giờ.
-- Các projection quan trọng có kế hoạch rebuild và thời gian khôi phục được diễn tập.
+Illustrative example:
+- 99% of source changes visible within 30 seconds.
+- Ordering data drift detected within 15 minutes.
+- Verified mismatches assigned an owner within 30 minutes and remediation within 2 hours.
+- Critical projections have documented rebuild plans and rehearsed recovery times.
 
-Con số phải được thống nhất với nghiệp vụ, tải và chi phí; không áp một bộ SLO minh họa cho mọi hệ thống.
+Align numbers with business needs, load, and cost rather than copying sample SLOs blindly.
 
-## 34. Chi phí của reconciliation
+## 34. The Cost of Reconciliation
 
-Đối soát không miễn phí. Nó tiêu tốn:
+Reconciliation is not free. It consumes:
 
-- Read I/O trên authoritative DB.
-- Data transfer giữa regions/cloud accounts.
-- CPU cho canonicalization/hash/aggregation.
-- Storage cho snapshots, staging/index generations.
-- Broker replay và consumer resources.
-- Write amplification khi repair/reindex.
-- Nhân sự vận hành, audit và xử lý ngoại lệ.
+- Read I/O on authoritative DBs.
+- Cross-region/account data transfer.
+- CPU for canonicalization/hashing/aggregation.
+- Storage for snapshots and staging/index generations.
+- Broker replay and consumer compute.
+- Write amplification during repairs/reindexing.
+- Engineering operations, audits, and exception handling.
 
-### 34.1. Tránh đè tải production
+### 34.1. Avoid Overloading Production
 
-Không scan toàn bảng Order ở giờ checkout cao điểm nếu ảnh hưởng latency giao dịch. Có thể:
-- Dùng read replica/snapshot phù hợp consistency.
-- Batch nhỏ với rate limit.
-- Partition theo tenant/date/key.
-- Ưu tiên changed keys và critical projections.
-- Tạm dừng khi source quá tải.
-- Có concurrency cap, retry backoff và circuit breaker.
-- Cân bằng deadline với mức độ quan trọng của dữ liệu.
+Never scan the entire Orders table during peak checkout hours if it hurts transaction latency. Options:
+- Use consistency-appropriate read replicas/snapshots.
+- Small rate-limited batches.
+- Partition scans by tenant/date/key.
+- Prioritize recently changed keys and critical projections.
+- Pause automatically when source load spikes.
+- Enforce concurrency caps, retry backoff, and circuit breakers.
+- Balance deadlines against data criticality.
 
-Một job reconciliation gây outage cho source sẽ làm vấn đề tồi hơn sai lệch ban đầu.
+A reconciliation job triggering a source outage causes worse harm than the original drift.
 
-### 34.2. Chọn tần suất theo rủi ro
+### 34.2. Choose Frequency by Risk
 
-Một search index sản phẩm có thể chấp nhận eventual consistency vài giây và scan theo ngày. Một ledger/revenue projection cho quyết định tài chính có thể cần đối soát chặt hơn, theo từng batch hoặc song song với luồng transaction. Phải dựa trên **chi phí của sai lệch**, không chỉ chi phí chạy job.
+A product search index tolerating seconds of eventual consistency can scan daily. A financial revenue/ledger projection may need tighter batch or streaming cross-checks. Base frequency on **cost of divergence**, not merely job runtime cost.
 
-## 35. Quản trị quyền truy cập và audit
+## 35. Access Control and Audit Governance
 
-Reconciliation worker có thể được cấp quyền đọc nhiều dữ liệu và sửa projection hàng loạt, nên là thành phần nhạy cảm:
+Reconciliation workers hold broad read privileges and bulk projection-write privileges, making them sensitive components:
 
-- Dùng service identity riêng, least privilege.
-- Không cho repair worker sửa authoritative source trừ quy trình được cho phép riêng.
-- Hạn chế phạm vi tenant, entity và field có thể sửa.
-- Dùng approval cho high-impact repair.
-- Bảo vệ secrets, audit logs và dữ liệu nhạy cảm.
-- Có dry-run mode để xem số record dự kiến đổi.
-- Ghi jobId, actor, timestamp, scope, evidence và kết quả.
-- Quản lý retention của findings và backup theo quy định.
+- Dedicated service identity with least privilege.
+- Never allow repair workers to modify authoritative sources unless under a dedicated authorized workflow.
+- Restrict allowed tenants, entities, and mutable fields.
+- Require approval for high-impact repairs.
+- Protect secrets, audit logs, and sensitive data.
+- Provide dry-run mode previewing planned changes.
+- Log `jobId`, actor, timestamp, scope, evidence, and outcome.
+- Govern retention of findings and backups per regulations.
 
-Nếu repair script không có guard hoặc chạy nhầm tenant, nó có thể gây sự cố lớn hơn drift. Cần cơ chế dừng, giới hạn batch, canary và rollback.
+An unguarded repair script running across the wrong tenant can do worse damage than drift. Enforce kill switches, batch caps, canaries, and rollbacks.
 
-## 36. Khôi phục sau mất event do retention hoặc DLQ
+## 36. Recovery After Events Are Lost to Retention or DLQ
 
-### 36.1. Event còn trong broker
+### 36.1. Events Still in the Broker
 
-Nếu log còn nguyên và logic projector đã sửa, có thể tạo consumer group/replay từ offset phù hợp hoặc reset offset theo quy trình kiểm soát. Nhưng phải tránh:
-- Giao lại commands gây external side effects.
-- Ghi trùng counters.
-- Áp event cũ lên projection mới hơn.
-- Bỏ qua schema evolution.
-- Commit offset không tương ứng projection transaction.
+If logs remain intact and projector logic is fixed, spin up a replay consumer group from a safe offset or reset offsets under controlled procedures. Avoid:
+- Re-dispatching commands triggering external side effects.
+- Double-incrementing counters.
+- Applying older events over newer projections.
+- Ignoring schema evolution.
+- Committing offsets out of sync with projection transactions.
 
-### 36.2. Event không còn
+### 36.2. Events No Longer Present
 
-Nếu retention xóa mất events cần replay:
-- Xác định authoritative source còn dữ liệu hiện tại/historical facts gì.
-- Backfill từ snapshot/historical database/object archive.
-- Catch up live changes qua CDC/watermark.
-- Nếu không thể tái tạo lịch sử cần thiết, báo rõ **giới hạn khôi phục** và escalate nghiệp vụ; không bịa số liệu từ current state.
+When retention purged required replay events:
+- Identify what current state / historical facts remain at the authoritative source.
+- Backfill from snapshots/historical databases/object archives.
+- Catch up live changes via CDC/watermarks.
+- If necessary history cannot be reconstructed, report **recovery limits** clearly and escalate to business owners—never fabricate numbers from current state.
 
-### 36.3. Event trong DLQ
+### 36.3. Events in the DLQ
 
-DLQ giữ record lỗi, nhưng không tự sửa projection. Cần phân loại schema lỗi, temporary failure, permission error và poison message. Sau khi sửa nguyên nhân, replay có kiểm soát; xác nhận inbox/version/offset rồi kiểm tra lại projection.
+DLQs store broken records without healing projections automatically. Classify schema errors, transient failures, permission errors, and poison messages. Once root cause is fixed, replay under controls; verify inboxes/versions/offsets and re-validate the projection.
 
-### 36.4. Sau disaster recovery
+### 36.4. After Disaster Recovery
 
-Nếu restore projection từ backup cũ, phải replay changes sau snapshot hoặc rebuild từ source. Nếu restore source về thời điểm cũ nhưng projection chứa dữ liệu mới hơn, không thể chỉ cho live projector chạy tiếp mà không đánh giá consistency và những external side effects đã xảy ra. Cần disaster recovery runbook phối hợp các stores.
+If restoring a projection from an old backup, replay post-snapshot changes or rebuild from source. If restoring source to an earlier point while projections hold newer updates, never simply resume the live projector without assessing consistency and already-executed external side effects. Maintain cross-store DR runbooks.
 
-## 37. Runbook xử lý incident sai lệch dữ liệu
+## 37. Data Divergence Incident Runbook
 
-**Bước 1 — Phát hiện.** Alert drift, version gap, DLQ hoặc người dùng báo một record sai.
+**Step 1 — Detect.** Drift alert, version gap, DLQ growth, or user-reported wrong record.
 
-**Bước 2 — Bảo vệ nghiệp vụ.** Nếu data sai dẫn đến quyết định nguy hiểm (giá checkout, tồn kho, dữ liệu tenant), cân nhắc dùng source trực tiếp hoặc tắt read path phụ thuộc projection theo kế hoạch.
+**Step 2 — Protect the Business.** If corrupted data drives risky decisions (checkout pricing, stock, tenant data), consider falling back to direct source reads or disabling the broken read path per plan.
 
-**Bước 3 — Xác định authoritative source.** Order DB, event store hoặc provider? Đừng sửa trước khi xác minh thẩm quyền.
+**Step 3 — Identify Authoritative Source.** Order DB, event store, or provider? Verify authority before modifying anything.
 
-**Bước 4 — Phân loại.** Lag chưa vượt SLO, missing, duplicate, out-of-order, content mismatch hay tombstone?
+**Step 4 — Classify.** Lag within SLO, missing, duplicate, out-of-order, content mismatch, or tombstone?
 
-**Bước 5 — Chặn nguyên nhân lặp.** Ví dụ pause projector đang dùng logic sai, sửa consumer ACK order, khôi phục outbox publisher hoặc fix schema decoder.
+**Step 5 — Stop Ongoing Divergence.** Pause buggy projectors, fix consumer ACK ordering, restore outbox publishers, or fix schema decoders.
 
-**Bước 6 — Chọn watermark/snapshot.** Ghi rõ ranh giới dữ liệu để so sánh công bằng.
+**Step 6 — Choose Watermark/Snapshot.** Establish clear boundaries for fair comparison.
 
-**Bước 7 — Ước lượng phạm vi.** Theo tenant, partition, time range, aggregate type và projection generation.
+**Step 7 — Estimate Scope.** By tenant, partition, time range, aggregate type, and projection generation.
 
-**Bước 8 — Dry run.** Thống kê expected changes, chi phí và rủi ro; duyệt nếu cần.
+**Step 8 — Dry Run.** Summarize expected mutations, cost, and risk; seek approval if needed.
 
-**Bước 9 — Repair hoặc rebuild.** Dùng stable job IDs, batches và version guards, có giới hạn tải.
+**Step 9 — Repair or Rebuild.** Use stable job IDs, batches, version guards, and load throttling.
 
-**Bước 10 — Catch up live.** Đảm bảo events mới trong khi sửa không bị mất hoặc ghi đè.
+**Step 10 — Catch Up Live.** Ensure new events arriving during repair are neither dropped nor overwritten.
 
-**Bước 11 — Verify.** So count/hash/version/business invariants ở cùng watermark; kiểm tra sample API behavior và authorization.
+**Step 11 — Verify.** Compare counts/hashes/versions/business invariants at aligned watermarks; test sample APIs and authorization.
 
-**Bước 12 — Resume và monitor.** Theo dõi lag, mismatch recurrence, DLQ, read errors và performance.
+**Step 12 — Resume and Monitor.** Watch lag, mismatch recurrence, DLQs, read errors, and performance.
 
-**Bước 13 — Postmortem.** Ghi lý do, dữ liệu ảnh hưởng, thời gian sai lệch, chi phí/thiệt hại và các test/cảnh báo cần bổ sung.
+**Step 13 — Postmortem.** Record root cause, affected records, divergence duration, impact, and preventive tests/alerts.
 
-Một script chạy thành công nhưng không xác minh sau repair **không** đủ để kết luận incident đã được giải quyết.
+A script exiting cleanly without post-repair verification **does not** close an incident.
 
-## 38. Những anti-pattern cần tránh
+## 38. Anti-Patterns to Avoid
 
-**1. Coi broker ACK là bằng chứng projection đúng.**  
-ACK chỉ là một phần của giao thức, không chứng minh data transformation và DB commit đúng.
+**1. Treating broker ACK as proof projections are right.**  
+ACK is only a transport protocol step, proving neither transformation nor DB commit correctness.
 
-**2. So current source với projection ở một thời điểm khác.**  
-Dễ báo sai lệch giả và sửa đè dữ liệu mới.
+**2. Comparing live source against projection at mismatched timestamps.**  
+Creates false positives and overwrites newer updates.
 
-**3. Reset offset rồi replay mọi thứ ngay trên production.**  
-Có thể duplicate side effect, quá tải và sai ordering.
+**3. Resetting offsets and replaying everything directly in production.**  
+Can duplicate side effects, overload systems, and scramble ordering.
 
-**4. Cộng thêm giá trị chênh lệch mù vào counter.**  
-Dễ nhân đôi khi job retry, hoặc che sai logic tổng hợp.
+**4. Blindly adding difference deltas to counters.**  
+Doubles on job retries or hides faulty aggregation logic.
 
-**5. Chỉ so record count.**  
-Count bằng nhau không chứng minh content đúng.
+**5. Checking only record counts.**  
+Equal counts do not guarantee equal contents.
 
-**6. Hash raw JSON không canonicalize.**  
-Thứ tự field và format timestamp có thể làm false mismatch.
+**6. Hashing raw JSON without canonicalization.**  
+Field ordering and timestamp formatting cause false mismatches.
 
-**7. Chọn timestamp làm ordering duy nhất.**  
-Clock skew và event delay có thể gây ghi đè sai.
+**7. Using timestamps as the sole ordering mechanism.**  
+Clock skew and event delays cause stale overwrites.
 
-**8. Sửa projection bằng event version cũ mà không guard.**  
-Reconciliation có thể làm read model lùi.
+**8. Patching projections with older event versions unguarded.**  
+Reconciliation can regress read models.
 
-**9. Sửa source theo projection vì projection “trông mới hơn”.**  
-Phá quyền sở hữu và có thể ghi đè dữ liệu authoritative.
+**9. Updating source from projection because the projection "looks newer."**  
+Violates ownership and can overwrite authoritative truth.
 
-**10. Rebuild nhưng bỏ qua events đến trong lúc backfill.**  
-Projection mới thiếu một khoảng thay đổi.
+**10. Rebuilding while dropping events arriving during backfill.**  
+New projections miss an active change window.
 
-**11. Rebuild từ current state khi cần lịch sử.**  
-Không tái tạo được payment/refund facts đã xảy ra.
+**11. Rebuilding from current state when history is needed.**  
+Fails to reconstruct past payment/refund facts.
 
-**12. Bỏ qua delete/tombstone.**  
-Dữ liệu đã xóa có thể tái xuất hiện và vi phạm quyền riêng tư.
+**12. Ignoring deletes/tombstones.**  
+Deleted records reappear, violating privacy and correctness.
 
-**13. Không quản lý schema/projection definition version.**  
-Replay code mới có thể tạo kết quả khác mà không biết tại sao.
+**13. Neglecting schema/projection definition versions.**  
+Replaying through new code changes results silently.
 
-**14. Dùng repair script không có idempotency.**  
-Crash/retry làm nhân hiệu lực hoặc dữ liệu bị sửa nhiều lần.
+**14. Running non-idempotent repair scripts.**  
+Crashes/retries multiply effects or corrupt records.
 
-**15. Không có owner cho DLQ và finding tồn đọng.**  
-Workflow kẹt vĩnh viễn dù alert đã tắt.
+**15. Leaving DLQs and open findings ownerless.**  
+Workflows stay broken forever once alerts quiet down.
 
-**16. Quét source quá mạnh trong giờ cao điểm.**  
-Đối soát tự gây outage.
+**16. Scanning sources aggressively at peak traffic.**  
+Reconciliation causes its own outage.
 
-**17. Dùng shared admin credentials để sửa mọi DB.**  
-Vi phạm least privilege và tăng blast radius.
+**17. Using shared admin credentials across all DBs.**  
+Violates least privilege and expands blast radius.
 
-**18. Không phân biệt lag và drift.**  
-Sửa dữ liệu chưa đến trong cửa sổ consistency hợp lệ.
+**18. Confusing lag with drift.**  
+Repairs data still legitimately in flight within consistency windows.
 
-**19. Không có rollback/cutover plan khi rebuild.**  
-Search index mới sai nhưng đã xóa index cũ.
+**19. Rebuilding without cutover/rollback plans.**  
+New search index is broken, yet the old index was already deleted.
 
-**20. Coi “exactly once” là miễn cần reconciliation.**  
-Bảo đảm của broker có phạm vi; business projections và external effects vẫn cần xác minh.
+**20. Assuming "exactly once" removes the need for reconciliation.**  
+Broker guarantees have limited scope; business projections and external effects still require verification.
 
-## 39. Ma trận kiểm thử failure-injection
+## 39. Failure-Injection Test Matrix
 
-| Kịch bản | Kết quả phải kiểm chứng |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Source DB commit, publisher crash trước publish | Outbox/CDC phát sau restart |
-| Publisher publish thành công nhưng mất ACK | Redelivery không làm projection nhân hiệu lực |
-| Consumer crash trước projection DB commit | Transaction rollback, event được retry |
-| Consumer crash sau DB commit trước broker ACK | Inbox dedup, không cộng trùng |
-| Event version 9 đến sau version 10 | Version guard ngăn ghi lùi |
-| Consumer thấy gap version 8 -> 10 | Đưa vào replay/reconciliation, không áp delta sai |
-| Schema v1 event replay với code v3 | Upcaster/compatibility đúng, không mất fields |
-| Source đổi trong lúc repair scan | Snapshot/version guard tránh false repair |
-| Repair worker crash sau một batch | Resume từ durable cursor, không bỏ phạm vi |
-| Repair và live projector cùng ghi một key | Không overwrite version mới hơn |
-| Rebuild index trong lúc live events đến | Catch-up không có gap/duplicate effect |
-| Delete event đến muộn | Tombstone/version policy không xóa record mới |
-| Consumer DLQ event vĩnh viễn | Finding có owner, replay sau fix |
-| Broker retention mất events | Backfill hoặc báo giới hạn lịch sử minh bạch |
-| Projection restore từ backup cũ | Replay/catch-up đến source watermark |
-| Reconciliation chạy quá tải | Batch throttle, không làm p99 source vượt ngưỡng |
-| Tenant A và B có cùng orderId | Không so/sửa chéo tenant |
-| Duplicate payment/refund facts | Revenue aggregate không bị cộng hai lần |
+| Source DB commits, publisher crashes before publish | Outbox/CDC emits after restart |
+| Publisher publishes yet loses ACK | Redelivery does not multiply projection effects |
+| Consumer crashes before projection DB commit | Transaction rolls back, event retries |
+| Consumer crashes after DB commit before broker ACK | Inbox deduplicates, no double counting |
+| Event version 9 arrives after version 10 | Version guard blocks regression |
+| Consumer sees version gap 8 -> 10 | Routed to replay/reconciliation, no faulty delta applied |
+| Schema v1 event replayed with v3 code | Upcaster/compatibility works, zero lost fields |
+| Source mutates during repair scan | Snapshot/version guard prevents false repairs |
+| Repair worker crashes after one batch | Resumes from durable cursor without skipping |
+| Repair and live projector update same key | Newer version is never overwritten |
+| Index rebuild while live events arrive | Catch-up has no gaps or duplicate effects |
+| Delete event arrives late | Tombstone/version policy does not delete newer record |
+| Consumer DLQs permanent failure | Finding has an owner; replays cleanly after fix |
+| Broker retention drops events | Backfill runs or historical gap surfaced transparently |
+| Projection restored from old backup | Replays/catches up to source watermark |
+| Reconciliation runs under load | Batch throttling keeps source p99 within bounds |
+| Tenants A and B share `orderId` | No cross-tenant comparisons or repairs |
+| Duplicate payment/refund facts | Revenue aggregates never double-count |
 
-Nên test bằng database/broker gần môi trường thật cho các ranh giới commit, UNIQUE và ordering. Unit mocks dễ bỏ qua race và transaction behavior.
+Test against real databases and brokers near production semantics for commit boundaries, `UNIQUE` constraints, and ordering. Unit mocks easily miss races and transaction nuances.
 
-## 40. Mẫu Architecture Decision Record
+## 40. Architecture Decision Record Template
 
 ~~~markdown
-# ADR: Đối soát OrderByCustomer projection
+# ADR: Reconciling the OrderByCustomer Projection
 
-Trạng thái: Accepted (ví dụ)
+Status: Accepted (example)
 Owner: Order Read Model Team
 
-## Bối cảnh
-- Order DB là authoritative source.
-- Order Service publish changes qua transactional outbox.
-- Kafka có thể redeliver và events có thể tới trễ.
-- Read model phục vụ GET orders theo customer.
-- Sai lệch kéo dài có thể ảnh hưởng hiển thị cho người dùng.
+## Context
+- Order DB is the authoritative source.
+- Order Service publishes changes via transactional outbox.
+- Kafka may redeliver and events can arrive late.
+- Read model serves GET orders by customer.
+- Prolonged divergence degrades user-facing accuracy.
 
-## Quyết định
-- Events mang eventId, aggregateId, aggregateVersion, schemaVersion.
-- Consumer ghi inbox marker và read model trong một local transaction.
-- Mỗi record lưu lastSourceVersion và projectionDefinitionVersion.
-- Có realtime lag monitoring, version gap alerts và periodic reconciliation.
-- Reconciliation dùng source snapshot/watermark, key-level diff và guarded repair.
-- Khi drift lớn, dựng projection generation mới và catch up CDC trước cutover.
-- Mọi repair job có owner, audit, retry budget và rate limit.
+## Decision
+- Events carry eventId, aggregateId, aggregateVersion, schemaVersion.
+- Consumers persist inbox marker and read model in one local transaction.
+- Each record stores lastSourceVersion and projectionDefinitionVersion.
+- Real-time lag monitoring, version gap alerts, and periodic reconciliation run.
+- Reconciliation uses source snapshots/watermarks, key-level diffs, and guarded repairs.
+- On large drift, build a new projection generation and catch up CDC before cutover.
+- Every repair job has an owner, audit trail, retry budget, and rate limit.
 
-## Giới hạn
-- Read model là eventual consistent trong freshness SLO.
-- Kafka offset không chứng minh business data correctness.
-- Current Order state không tự tái dựng mọi historical metrics.
-- External payment outcomes cần xác minh tại Payment owner/provider.
-- Rebuild có thể mất thời gian và tiêu tốn thêm storage/compute.
+## Limitations
+- Read model is eventually consistent within the freshness SLO.
+- Kafka offsets do not prove business data correctness.
+- Current Order state cannot automatically reconstruct all historical metrics.
+- External payment outcomes require verification at Payment owner/provider.
+- Rebuilds take time and consume extra storage/compute.
 
-## Kiểm chứng
-- Crash trước/sau projection DB commit.
-- Duplicate/out-of-order event.
+## Validation
+- Crash before/after projection DB commit.
+- Duplicate/out-of-order events.
 - Snapshot/backfill + live catch-up.
-- Repair concurrency với live updates.
-- Tenant isolation và delete tombstone.
-- Restore/drill và drift SLO.
+- Repair concurrency against live updates.
+- Tenant isolation and delete tombstones.
+- Restore drills and drift SLOs.
 
-## Triggers xem lại
-- Drift rate hoặc age vượt ngưỡng.
-- Rebuild mất quá lâu.
-- Cost scanning tăng ngoài dự kiến.
-- Source/broker retention không đủ.
+## Review Triggers
+- Drift rate or age exceeds thresholds.
+- Rebuilds take too long.
+- Scanning costs exceed budget.
+- Source/broker retention proves insufficient.
 ~~~
 
-ADR cần nêu **nguồn có thẩm quyền, phạm vi đúng, mức trễ được chấp nhận và giới hạn của cách sửa**.
+ADRs must state **authoritative sources, correctness scope, acceptable lag, and repair limitations**.
 
-## 41. Checklist triển khai đối soát đáng tin cậy
+## 41. Reliable Reconciliation Implementation Checklist
 
-- [ ] Đã định nghĩa authoritative source theo từng aggregate/fact.
-- [ ] Đã phân biệt event-sourced và DB + outbox/CDC architectures.
-- [ ] Projection có owner, source mapping và definition version.
-- [ ] Events có stable ID, aggregate ID, version và schema version.
-- [ ] Source commit và publish có cơ chế đáng tin hoặc recovery.
-- [ ] Consumer xử lý idempotent và ACK sau durable effect.
-- [ ] Có gap/out-of-order detection theo aggregate.
-- [ ] Có business invariants để biết projection thế nào là đúng.
-- [ ] Có freshness SLO và grace period trước khi kết luận drift.
-- [ ] Có watermark/snapshot strategy cho so sánh nhất quán.
-- [ ] Có canonicalization rõ khi compare/hash.
-- [ ] Có incremental scan hoặc partition-level reconciliation phù hợp quy mô.
-- [ ] Repair theo stable job ID và có version/generation guards.
-- [ ] Live projector và repair cùng tuân concurrency rules.
-- [ ] Có kịch bản replay/backfill khi event log không còn đủ.
-- [ ] Có rebuild generation, CDC catch-up, cutover và rollback plan.
-- [ ] Xử lý delete/tombstone/retention và dữ liệu nhạy cảm.
-- [ ] Có DR restore test và recovery runbook.
-- [ ] Có metrics lag, drift, repair age, DLQ, outbox backlog và SLO.
-- [ ] Có owner/escalation/manual review khi không thể xác minh.
-- [ ] Có rate limits và cách dừng job để không gây sự cố mới.
-- [ ] Đã fault-test crash, duplicate, late events, live repair race và tenant boundaries.
+- [ ] Defined the authoritative source per aggregate/fact.
+- [ ] Distinguished event-sourced vs. DB + outbox/CDC architectures.
+- [ ] Projections have owners, source mappings, and definition versions.
+- [ ] Events carry stable IDs, aggregate IDs, versions, and schema versions.
+- [ ] Source commits and emissions have reliable delivery or recovery.
+- [ ] Consumers process idempotently and ACK after durable effects.
+- [ ] Per-aggregate gap/out-of-order detection exists.
+- [ ] Business invariants define when a projection is valid.
+- [ ] Freshness SLOs and grace periods precede declaring drift.
+- [ ] Watermark/snapshot strategies support consistent comparisons.
+- [ ] Explicit canonicalization governs comparisons/hashing.
+- [ ] Incremental scans or partition-level reconciliation fit scale.
+- [ ] Repairs use stable job IDs and version/generation guards.
+- [ ] Live projectors and repairs obey matching concurrency rules.
+- [ ] Replay/backfill plans exist when event logs expire.
+- [ ] Rebuild generations, CDC catch-up, cutover, and rollback plans exist.
+- [ ] Deletes/tombstones/retention and sensitive data are handled.
+- [ ] DR restore tests and recovery runbooks exist.
+- [ ] Metrics track lag, drift, repair age, DLQs, outbox backlog, and SLOs.
+- [ ] Owners/escalation/manual review exist for unverifiable cases.
+- [ ] Rate limits and stop switches prevent reconciliation outages.
+- [ ] Fault-tested crashes, duplicates, late events, live-repair races, and tenant boundaries.
 
-## 42. Bài tập thực hành
+## 42. Applied Exercises
 
-### Bài tập A — OrderProjection chậm hay sai?
+### Exercise A — `OrderProjection` Lagging or Wrong?
 
-Order DB chứa 10.000 đơn được cập nhật trong một giờ. Search/read model có 9.980 records đã nhìn thấy, consumer lag 4 phút và freshness SLO là 10 phút.
+Order DB has 10,000 orders updated over an hour. Search/read model shows 9,980 records, consumer lag is 4 minutes, and freshness SLO is 10 minutes.
 
-Hãy xác định:
-1. Vì sao chưa thể kết luận 20 records là mất vĩnh viễn.
-2. Những chỉ số nào cần xem ở outbox, broker, DLQ và projector.
-3. Khi nào mismatch trở thành drift cần repair.
-4. Cách chọn watermark để so sánh.
-5. Cách xác minh sau khi consumer catch up.
+Determine:
+1. Why you cannot yet conclude 20 records are permanently lost.
+2. Which metrics to check across outbox, broker, DLQ, and projector.
+3. When a mismatch becomes drift needing repair.
+4. How to pick a comparison watermark.
+5. How to verify once the consumer catches up.
 
-### Bài tập B — Duplicate revenue
+### Exercise B — Duplicate Revenue
 
-Consumer nhận PaymentCaptured event hai lần vì crash sau commit trước ACK. Projection lưu một counter duy nhất và bị tăng trùng. Hãy thiết kế inbox/business-key uniqueness, authoritative facts, partition recompute và post-repair verification.
+A consumer receives `PaymentCaptured` twice due to crashing after commit before ACK. The projection kept a single counter and double-counted. Design inbox/business-key uniqueness, authoritative facts, partition recomputation, and post-repair verification.
 
-### Bài tập C — Rebuild search index không downtime
+### Exercise C — Zero-Downtime Search Index Rebuild
 
-Catalog có một triệu products, index v1 dùng analyzer cũ. Cần dựng v2 trong khi products vẫn được cập nhật. Hãy mô tả snapshot barrier, backfill, live catch-up, kiểm tra version/hash, alias swap và rollback.
+Catalog holds one million products; index v1 uses an old analyzer. You must build v2 while products continue updating. Describe snapshot barriers, backfills, live catch-up, version/hash validation, alias swapping, and rollback.
 
-### Bài tập D — Out-of-order + delete
+### Exercise D — Out-of-Order + Delete
 
-Product P100 nhận ProductDeleted(version=12) rồi ProductUpdated(version=11). Làm sao đảm bảo product không “sống lại”? Nếu sau đó ProductRecreated(version=13) hợp lệ, làm sao cho phép trạng thái mới?
+Product `P100` receives `ProductDeleted(version=12)` followed by `ProductUpdated(version=11)`. How do you ensure the product does not "resurrect"? If a valid `ProductRecreated(version=13)` arrives later, how do you permit the new state?
 
-### Bài tập E — Event log không đủ retention
+### Exercise E — Event Log Lacks Retention
 
-Một consumer bị dừng 20 ngày, broker chỉ lưu 7 ngày, projection cần lịch sử 12 tháng. Hãy xác định dữ liệu nào còn có thể khôi phục từ DB hiện tại, dữ liệu nào cần event archive/ledger và cách báo giới hạn nếu thiếu lịch sử.
+A consumer stopped for 20 days, the broker retains 7 days, and the projection needs 12 months of history. Identify what can recover from the current DB, what needs event archives/ledgers, and how to report limitations if history is missing.
 
-### Bài tập F — Multi-tenant repair
+### Exercise F — Multi-Tenant Repair
 
-Hai tenant đều có orderId O-100. Một job quét toàn hệ thống rồi upsert theo orderId mà không có tenantId. Hãy chỉ ra lỗi, thiết kế composite keys, quyền truy cập và audit để ngăn rò dữ liệu.
+Two tenants both have `orderId O-100`. A job scans globally and upserts by `orderId` omitting `tenantId`. Identify the flaw and design composite keys, access controls, and audits to prevent data leaks.
 
-### Bài tập G — Repair race
+### Exercise G — Repair Race
 
-Repair đọc source version=12, live consumer ghi version=13, repair sau đó ghi status của version=12. Hãy thiết kế optimistic/CAS guard, xử lý same-version hash mismatch và retry policy.
+Repair reads source `version=12`, live consumer writes `version=13`, and repair subsequently writes status for `version=12`. Design optimistic/CAS guards, same-version hash mismatch handling, and retry policies.
 
-## 43. Tự kiểm tra kiến thức
+## 43. Self-Check Questions
 
-1. Source event, event log, source of truth và projection khác nhau ở đâu?
-2. Vì sao Kafka offset đã commit chưa chứng minh projection đúng?
-3. Khi nào lag là hợp lệ và khi nào là drift?
-4. Có những loại mismatch nào ngoài missing record?
-5. Tại sao duplicate event nguy hiểm hơn với phép cộng counter?
-6. Vì sao cần eventId và aggregateVersion cùng lúc?
-7. Khi nào event version 10 có thể áp mà không cần version 9?
-8. CDC/outbox giúp tránh lỗi gì giữa DB và broker?
-9. Tại sao publisher/consumer vẫn cần idempotency?
-10. Watermark và snapshot giúp tránh false positive nào?
-11. Vì sao raw JSON hash có thể báo mismatch giả?
-12. Count bằng nhau có đủ chứng minh hai projection giống nhau?
-13. Repair từng key nên dùng version guard gì?
-14. Tại sao rebuild phải catch up live changes?
-15. Projection generation và alias swap giúp giảm downtime thế nào?
-16. Khi nào event log không đủ để tái tạo historical report?
-17. Delete tombstone cần version để làm gì?
-18. Projection definition version khác event schema version thế nào?
-19. Đối soát payment facts cần thẩm quyền từ đâu?
-20. Khi nào phải manual review thay vì auto repair?
-21. Những metric nào giúp phân biệt lỗi publisher, broker và projector?
-22. Làm sao tránh reconciliation scan gây quá tải source?
-23. Một job bị crash giữa batch nên resume thế nào?
-24. Vì sao không dùng traceId làm dedup business key?
-25. Làm sao kiểm chứng kết quả repair thay vì chỉ tin script chạy xong?
+1. How do source event, event log, source of truth, and projection differ?
+2. Why does a committed Kafka offset not prove a projection is right?
+3. When is lag valid, and when is it drift?
+4. What kinds of mismatches exist besides missing records?
+5. Why are duplicate events more dangerous for counter additions?
+6. Why are both `eventId` and `aggregateVersion` needed together?
+7. When can event version 10 apply without version 9?
+8. What failure between DB and broker do CDC/outbox avoid?
+9. Why do publishers/consumers still require idempotency?
+10. Which false positives do watermarks and snapshots prevent?
+11. Why can raw JSON hashes report false mismatches?
+12. Do equal record counts suffice to prove two projections match?
+13. Which version guard should key-level repairs use?
+14. Why must rebuilds catch up live changes?
+15. How do projection generations and alias swaps reduce downtime?
+16. When are event logs insufficient to reconstruct historical reports?
+17. Why do delete tombstones need versions?
+18. How does projection definition version differ from event schema version?
+19. From where does authority come when reconciling payment facts?
+20. When is manual review required instead of auto-repair?
+21. Which metrics distinguish publisher, broker, and projector errors?
+22. How do you prevent reconciliation scans from overloading the source?
+23. How should a job resume after crashing mid-batch?
+24. Why not use `traceId` as a business deduplication key?
+25. How do you verify repair outcomes instead of trusting a script exited cleanly?
 
-## 44. Kết luận
+## 44. Conclusion
 
-**Truyền sự kiện tin cậy không kết thúc ở việc message được gửi và ACK.** Giá trị của một event pipeline nằm ở việc những dữ liệu phục vụ đọc luôn có thể được giải thích, kiểm chứng và phục hồi theo nguồn sự thật có thẩm quyền.
+**Reliable event delivery does not end when a message is sent and ACKed.** An event pipeline's value lies in keeping read data explainable, verifiable, and recoverable against authoritative sources of truth.
 
-Để đối soát khi nguồn sự kiện và bản chiếu sai lệch, cần xác định **authority**, **consistency window**, **event identity/version**, **checkpoint/watermark**, **invariants** và **khả năng rebuild**. Outbox/CDC giúp không bỏ quên thay đổi sau commit; inbox/idempotency giúp redelivery không nhân đôi effect; version guards và snapshot-consistent comparisons giúp repair không làm dữ liệu lùi trong lúc live events tiếp tục.
+To reconcile diverging event sources and projections, establish **authority**, **consistency windows**, **event identities/versions**, **checkpoints/watermarks**, **invariants**, and **rebuild capability**. Outbox/CDC keep committed changes from being dropped; inbox/idempotency keep redeliveries from doubling effects; version guards and snapshot-consistent diffs ensure repairs never regress data while live events flow.
 
-Reconciliation hiệu quả không chỉ tìm mismatch rồi ghi đè. Nó phải phân loại độ trễ và sai lệch thật, chọn replay/repair/rebuild phù hợp, bảo vệ quyền truy cập và business invariants, đo chi phí cũng như có audit, owner và post-repair verification. Khi những cơ chế này được thiết kế từ đầu, projection có thể bị gián đoạn tạm thời nhưng hệ thống vẫn có **đường khôi phục rõ ràng, an toàn và có thể kiểm chứng**.
+Effective reconciliation does more than find mismatches and overwrite them. It distinguishes lag from true drift, picks suitable replay/repair/rebuild paths, protects access controls and business invariants, accounts for operational costs, and provides audits, owners, and post-repair verification. Designed upfront, projections can tolerate temporary interruptions while keeping **clear, safe, verifiable recovery paths**.

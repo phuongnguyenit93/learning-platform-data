@@ -1,30 +1,30 @@
-# SharedArrayBuffer: chia sẻ bộ nhớ giữa các JavaScript contexts
+# SharedArrayBuffer: Sharing Memory Between JavaScript Contexts
 
-## 1. SharedArrayBuffer dùng để làm gì?
+## 1. What Is SharedArrayBuffer Used For?
 
-Thông thường, khi một trang gửi dữ liệu cho Web Worker bằng `postMessage()`, browser sao chép dữ liệu theo structured clone algorithm hoặc chuyển quyền sở hữu một số transferable objects. Cách này phù hợp với nhiều ứng dụng, nhưng khi phải trao đổi khối dữ liệu lớn hoặc đồng bộ trạng thái liên tục, chi phí sao chép và độ trễ có thể đáng kể.
+Normally, when a page sends data to a Web Worker using `postMessage()`, the browser copies the data via the structured clone algorithm or transfers ownership of certain transferable objects. This works well for many applications, but when exchanging large data blocks or synchronizing state continuously, copy overhead and latency can become significant.
 
-**SharedArrayBuffer (SAB)** cho phép nhiều JavaScript execution contexts cùng truy cập một vùng bộ nhớ. Ví dụ, trang chính và một Web Worker có thể cùng tạo các typed arrays trên một buffer và đọc/ghi vào cùng các byte. Không cần gửi một bản sao mới của toàn bộ dữ liệu mỗi lần trạng thái thay đổi.
+**SharedArrayBuffer (SAB)** allows multiple JavaScript execution contexts to access the same memory region simultaneously. For example, the main page and a Web Worker can both create typed arrays backed by a single buffer and read/write the same bytes. There is no need to send a fresh copy of the entire dataset every time state changes.
 
-Chia sẻ bộ nhớ cũng tạo ra rủi ro: hai context có thể đọc và ghi cùng lúc, dẫn đến race condition nếu không đồng bộ đúng cách. JavaScript cung cấp `Atomics` để thực hiện các thao tác nguyên tử và đồng bộ trên shared memory.
+Sharing memory also introduces risks: two contexts can read and write simultaneously, leading to race conditions without proper synchronization. JavaScript provides `Atomics` to perform atomic operations and synchronization on shared memory.
 
-Vì shared memory có thể hỗ trợ các kỹ thuật timing tinh vi, browser hiện đại chỉ cho phép các ứng dụng đáp ứng điều kiện **cross-origin isolation** sử dụng SharedArrayBuffer trong những ngữ cảnh web thông thường. Điều này gắn SAB với các cơ chế COOP, COEP, CORP, CORS và ranh giới giữa các origin.
+Because shared memory can assist sophisticated timing techniques, modern browsers only allow applications meeting **cross-origin isolation** conditions to use SharedArrayBuffer in standard web contexts. This ties SAB to COOP, COEP, CORP, CORS, and cross-origin boundaries.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích SharedArrayBuffer khác ArrayBuffer và transferable objects như thế nào.
-- Kiểm tra điều kiện `crossOriginIsolated` trước khi dùng SAB.
-- Cấu hình COOP và COEP để bật cross-origin isolation.
-- Hiểu vai trò của CORP và CORS khi tải tài nguyên cross-origin.
-- Chia sẻ SAB giữa trang và worker, đồng bộ bằng Atomics.
-- Chẩn đoán lỗi khi một tài nguyên bên thứ ba làm hỏng COEP.
-- Đánh giá tác động của cross-origin isolation tới popup, OAuth và tích hợp bên ngoài.
+- Explain how SharedArrayBuffer differs from ArrayBuffer and transferable objects.
+- Check the `crossOriginIsolated` condition before using SAB.
+- Configure COOP and COEP to enable cross-origin isolation.
+- Understand the roles of CORP and CORS when loading cross-origin resources.
+- Share SAB between a page and a worker, and synchronize using Atomics.
+- Diagnose errors when a third-party resource breaks COEP.
+- Evaluate the impact of cross-origin isolation on popups, OAuth, and external integrations.
 
-## 2. ArrayBuffer và SharedArrayBuffer khác nhau
+## 2. ArrayBuffer and SharedArrayBuffer Differ
 
-`ArrayBuffer` là vùng nhớ có kích thước cố định chứa dữ liệu nhị phân. Một typed array như `Uint8Array`, `Int32Array` hoặc `Float64Array` tạo view để đọc/ghi các phần tử trong vùng nhớ đó.
+`ArrayBuffer` is a fixed-size memory region containing binary data. A typed array such as `Uint8Array`, `Int32Array`, or `Float64Array` creates a view to read/write elements in that memory region.
 
-Ví dụ:
+Example:
 
 ```javascript
 const buffer = new ArrayBuffer(16);
@@ -34,30 +34,30 @@ bytes[0] = 42;
 console.log(bytes[0]); // 42
 ```
 
-Nếu gửi một `ArrayBuffer` bình thường bằng `postMessage()` mà không chuyển quyền sở hữu, browser structured-clone dữ liệu và worker nhận bản sao. Nếu đưa buffer vào transfer list, ownership được chuyển sang context nhận; phía gửi không thể tiếp tục sử dụng buffer đã detach.
+If a regular `ArrayBuffer` is sent via `postMessage()` without transferring ownership, the browser structured-clones the data and the worker receives a copy. If the buffer is placed in the transfer list, ownership moves to the receiving context; the sender can no longer use the detached buffer.
 
-Với `SharedArrayBuffer`, các context nhận cùng truy cập một vùng nhớ:
+With `SharedArrayBuffer`, receiving contexts access the same memory region:
 
 ```javascript
 const shared = new SharedArrayBuffer(16);
 const bytes = new Uint8Array(shared);
 bytes[0] = 42;
 
-// Một context khác có view trên cùng shared buffer
-// sẽ đọc được giá trị 42.
+// Another context with a view on the same shared buffer
+// will read the value 42.
 ```
 
-| Đặc điểm | ArrayBuffer | SharedArrayBuffer |
+| Characteristic | ArrayBuffer | SharedArrayBuffer |
 | --- | --- | --- |
-| Vùng nhớ | Một buffer thông thường. | Vùng nhớ có thể được chia sẻ giữa contexts. |
-| Gửi bằng postMessage | Clone hoặc transfer. | Structured clone tạo tham chiếu chia sẻ tới cùng vùng nhớ. |
-| Transfer list | Có thể transfer ownership. | Không transfer SAB như ArrayBuffer; SAB được chia sẻ. |
-| Đồng bộ truy cập | Không cần phối hợp nếu mỗi context có bản sao riêng. | Cần thiết kế đồng bộ khi nhiều context đọc/ghi. |
-| Điều kiện browser | Được hỗ trợ trong secure context tùy API. | Trong web thông thường cần cross-origin isolation. |
+| Memory region | A regular buffer. | Memory region shareable across contexts. |
+| Sending via postMessage | Cloned or transferred. | Structured clone creates a shared reference to the same memory region. |
+| Transfer list | Can transfer ownership. | Do not transfer SAB like ArrayBuffer; SAB is shared. |
+| Access synchronization | No coordination needed if each context has its own copy. | Synchronization design needed when multiple contexts read/write. |
+| Browser requirements | Supported in secure contexts depending on API. | In standard web contexts, requires cross-origin isolation. |
 
-### 2.1 Typed arrays chỉ là view
+### 2.1 Typed Arrays Are Just Views
 
-SAB không trực tiếp cung cấp API đọc/ghi số nguyên hoặc số thực. Ứng dụng tạo view phù hợp:
+SAB does not directly provide APIs to read/write integers or floats. The application creates an appropriate view:
 
 ```javascript
 const shared = new SharedArrayBuffer(4 * Int32Array.BYTES_PER_ELEMENT);
@@ -67,96 +67,96 @@ values[0] = 10;
 values[1] = 20;
 ```
 
-Nhiều view có thể trỏ vào cùng buffer. Nếu một worker cập nhật `values[0]`, context khác có thể quan sát thay đổi đó. Cách quan sát và thứ tự các thao tác cần được thiết kế đúng, đặc biệt khi có nhiều thao tác đồng thời.
+Multiple views can point to the same buffer. If a worker updates `values[0]`, another context can observe that change. Visibility and ordering of operations must be designed properly, especially when concurrent operations occur.
 
-## 3. Điều kiện cross-origin isolation
+## 3. Cross-Origin Isolation Requirement
 
-SharedArrayBuffer trong browser web thông thường yêu cầu document nằm trong môi trường **cross-origin isolated**. Cách kiểm tra trực tiếp:
+SharedArrayBuffer in standard web browsers requires the document to run in a **cross-origin isolated** environment. Direct check:
 
 ```javascript
 if (window.crossOriginIsolated) {
-  // Có thể khởi tạo SharedArrayBuffer nếu browser hỗ trợ API.
+  // Can instantiate SharedArrayBuffer if browser supports the API.
 } else {
-  // Dùng ArrayBuffer/transfer hoặc phương án không shared memory.
+  // Use ArrayBuffer/transfer or a non-shared-memory approach.
 }
 ```
 
-`crossOriginIsolated` là thuộc tính boolean do browser cung cấp. Nó cho biết document đang ở trong môi trường đáp ứng các yêu cầu isolation của nền tảng. Không tự suy luận giá trị này chỉ từ việc trang chạy HTTPS hoặc có một header CSP.
+`crossOriginIsolated` is a boolean property provided by the browser. It indicates that the document is in an environment meeting the platform's isolation requirements. Do not infer this value solely because the page runs over HTTPS or has a CSP header.
 
-Đối với các ứng dụng thông thường, điều kiện triển khai chính gồm:
+For standard applications, key deployment requirements include:
 
-- Trang được phục vụ trong secure context, thường là HTTPS (localhost có thể được xem là trustworthy trong môi trường phát triển).
-- COOP thiết lập browsing context group isolation phù hợp.
-- COEP yêu cầu tài nguyên nhúng tuân thủ chính sách cross-origin.
-- Các tài nguyên cross-origin cần có CORS hoặc CORP phù hợp với chế độ tải.
+- The page is served in a secure context, typically HTTPS (`localhost` may be treated as potentially trustworthy in development environments).
+- COOP establishes appropriate browsing context group isolation.
+- COEP requires embedded resources to comply with cross-origin policies.
+- Cross-origin resources must have CORS or CORP matching their loading mode.
 
-Ví dụ hai response headers thường dùng:
+Example of two commonly used response headers:
 
 ```http
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-Một số triển khai có thể dùng `COEP: credentialless` thay cho `require-corp`, với ngữ nghĩa và giới hạn khác nhau được trình bày ở phần sau.
+Some deployments may use `COEP: credentialless` instead of `require-corp`, with different semantics and limitations explained later.
 
-### 3.1 HTTPS là điều kiện quan trọng nhưng chưa đủ
+### 3.1 HTTPS Is Important But Insufficient
 
-Secure context giúp browser bảo đảm một số khả năng mạnh chỉ chạy trong môi trường an toàn. Tuy nhiên, chỉ bật HTTPS không làm `window.crossOriginIsolated` tự động thành `true`.
+Secure contexts help browsers ensure powerful capabilities only run in secure environments. However, enabling HTTPS alone does not automatically make `window.crossOriginIsolated` become `true`.
 
-Tương tự, chỉ phát COOP hoặc chỉ phát COEP cũng không đủ. Hãy kiểm tra cả hai response headers trên document chính và xác nhận bằng `window.crossOriginIsolated`.
+Similarly, sending only COOP or only COEP is insufficient. Inspect both response headers on the main document and verify with `window.crossOriginIsolated`.
 
-### 3.2 Secure context và môi trường local
+### 3.2 Secure Contexts and Local Environments
 
-Trong phát triển, `http://localhost` thường được browser xem là potentially trustworthy và có thể dùng để kiểm tra các API secure-context. Tuy nhiên, host local tùy biến hoặc IP trong môi trường mạng có thể không được xử lý giống localhost. Khi triển khai staging/production, dùng HTTPS và kiểm tra header trên response thực tế.
+During development, `http://localhost` is usually treated by browsers as potentially trustworthy and can be used to test secure-context APIs. However, custom local hosts or IP addresses on a network might not be handled identically to localhost. When deploying to staging/production, use HTTPS and inspect headers on actual responses.
 
-## 4. COOP: tách browsing context group
+## 4. COOP: Separating Browsing Context Groups
 
-**Cross-Origin-Opener-Policy (COOP)** kiểm soát mối quan hệ giữa document hiện tại với các browsing context khác, đặc biệt là cửa sổ được mở bằng `window.open()` và quan hệ opener.
+**Cross-Origin-Opener-Policy (COOP)** controls the relationship between the current document and other browsing contexts, especially windows opened via `window.open()` and opener relationships.
 
-Giá trị phổ biến để bật cross-origin isolation:
+Common value to enable cross-origin isolation:
 
 ```http
 Cross-Origin-Opener-Policy: same-origin
 ```
 
-Với `same-origin`, document chỉ giữ quan hệ opener trong phạm vi phù hợp cùng origin. Khi điều hướng hoặc mở trang khác origin, browser có thể đặt document vào browsing context group khác và cắt quan hệ tham chiếu opener giữa các nhóm.
+With `same-origin`, a document retains opener relationships only within compatible same-origin boundaries. When navigating or opening a cross-origin page, the browser may place the document in a different browsing context group and sever opener references between groups.
 
-Điều này làm giảm khả năng một trang cross-origin tương tác với cửa sổ đang mở nó và giúp cô lập các browsing contexts. Đây là một phần quan trọng để browser có thể cung cấp shared memory an toàn hơn.
+This reduces the ability of a cross-origin page to interact with the window that opened it and helps isolate browsing contexts. It is a key part of allowing browsers to provide shared memory more safely.
 
-### 4.1 Tác động tới window.opener và popup
+### 4.1 Impact on window.opener and Popups
 
-Một số luồng đăng nhập, OAuth, thanh toán hoặc tích hợp đối tác dựa vào:
+Some login, OAuth, payment, or partner integration flows rely on:
 
-- Trang chính mở popup bằng `window.open()`.
-- Popup hoàn thành công việc rồi gọi `window.opener.postMessage(...)`.
-- Trang chính nhận message và đóng popup.
+- Main page opening a popup via `window.open()`.
+- Popup finishing work and calling `window.opener.postMessage(...)`.
+- Main page receiving the message and closing the popup.
 
-Khi áp dụng COOP `same-origin`, quan hệ opener với popup cross-origin có thể bị cắt. Code dựa vào `window.opener` có thể thấy `null` hoặc không còn dùng được như trước. Do đó, cần thử các luồng popup trước khi bật isolation ở production.
+When COOP `same-origin` is applied, the opener relationship with cross-origin popups may be severed. Code relying on `window.opener` may see `null` or fail to work as before. Therefore, test popup flows before enabling isolation in production.
 
-Các hướng xử lý gồm:
+Mitigation approaches include:
 
-- Dùng redirect-based flow nếu nhà cung cấp hỗ trợ.
-- Thiết kế callback cùng origin hoặc endpoint trung gian có xác minh state/nonce.
-- Dùng cơ chế giao tiếp được nhà cung cấp hỗ trợ và không phụ thuộc opener cross-origin.
-- Đánh giá COOP policy khác khi phù hợp, nhưng không giả định chúng vẫn bật cross-origin isolation.
+- Using a redirect-based flow if supported by the provider.
+- Designing a same-origin callback or intermediary endpoint with state/nonce verification.
+- Using a provider-supported communication mechanism that does not depend on cross-origin openers.
+- Evaluating a different COOP policy where appropriate, without assuming it still enables cross-origin isolation.
 
-`same-origin-allow-popups` có thể giữ một số quan hệ popup trong những trường hợp cụ thể, nhưng không tương đương `same-origin` cho mục tiêu cross-origin isolation. Nếu đổi COOP để giữ popup, phải kiểm tra lại `crossOriginIsolated`.
+`same-origin-allow-popups` can retain certain popup relationships in specific cases, but is not equivalent to `same-origin` for cross-origin isolation purposes. If changing COOP to keep popups working, re-verify `crossOriginIsolated`.
 
-### 4.2 COOP không phải CORS
+### 4.2 COOP Is Not CORS
 
-COOP kiểm soát quan hệ giữa browsing contexts và opener. CORS kiểm soát việc JavaScript đọc response cross-origin. Một header không thay thế header kia.
+COOP controls relationships between browsing contexts and openers. CORS controls JavaScript reading cross-origin responses. One header does not replace the other.
 
-## 5. COEP: yêu cầu tài nguyên được nhúng tuân thủ chính sách
+## 5. COEP: Requiring Embedded Resources to Comply with Policy
 
-**Cross-Origin-Embedder-Policy (COEP)** quy định cách document xử lý tài nguyên cross-origin được nhúng hoặc tải vào context của nó. Khi bật COEP, trang phải đảm bảo các tài nguyên cross-origin được chia sẻ có chủ đích thông qua CORS hoặc CORP, tùy chế độ request.
+**Cross-Origin-Embedder-Policy (COEP)** specifies how a document handles cross-origin resources embedded or loaded into its context. When COEP is enabled, the page must ensure cross-origin resources are intentionally shared via CORS or CORP, depending on request mode.
 
-Hai giá trị quan trọng:
+Two key values:
 
 ```http
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-và:
+and:
 
 ```http
 Cross-Origin-Embedder-Policy: credentialless
@@ -164,61 +164,61 @@ Cross-Origin-Embedder-Policy: credentialless
 
 ### 5.1 require-corp
 
-Với `require-corp`, các request cross-origin ở chế độ `no-cors` cần response cho phép nhúng bằng Cross-Origin-Resource-Policy (CORP). Nếu tài nguyên không cấp quyền phù hợp, browser chặn việc sử dụng tài nguyên đó trong document có COEP.
+With `require-corp`, cross-origin requests in `no-cors` mode require a response permitting embedding via Cross-Origin-Resource-Policy (CORP). If a resource lacks appropriate permission, the browser blocks using that resource inside the COEP document.
 
-Ví dụ một ảnh public từ CDN có thể trả:
+For example, a public image from a CDN can return:
 
 ```http
 Cross-Origin-Resource-Policy: cross-origin
 ```
 
-Hoặc tài nguyên chỉ cho phép cùng site:
+Or a resource allowing only the same site:
 
 ```http
 Cross-Origin-Resource-Policy: same-site
 ```
 
-Với request ở chế độ CORS, server cần trả CORS headers phù hợp, chẳng hạn `Access-Control-Allow-Origin` cho origin ứng dụng.
+For requests in CORS mode, the server must return appropriate CORS headers, such as `Access-Control-Allow-Origin` for the application's origin.
 
 ### 5.2 credentialless
 
-`credentialless` cho phép một số cross-origin `no-cors` requests được tải mà không gửi credentials, và không yêu cầu response phải cấp CORP như `require-corp` trong trường hợp đó. Browser xử lý request ở chế độ không credentials; cookie và HTTP authentication không được gửi theo cách thông thường cho request đó.
+`credentialless` allows certain cross-origin `no-cors` requests to load without sending credentials, and does not require the response to grant CORP like `require-corp` in that scenario. The browser processes the request in a credential-less mode; cookies and HTTP authentication are not sent in the usual way for that request.
 
-Điều này có thể giúp giảm công việc cấu hình CORP cho tài nguyên public của bên thứ ba, nhưng tài nguyên không được dựa vào cookie đăng nhập để trả nội dung. Các request CORS vẫn cần đáp ứng CORS; `credentialless` không bỏ qua CORS cho fetch/XHR cần đọc response.
+This can reduce CORP configuration effort for third-party public resources, provided the resources do not rely on login cookies to return content. CORS requests must still satisfy CORS; `credentialless` does not bypass CORS for fetch/XHR needing response access.
 
-Không chọn `credentialless` chỉ để làm mất lỗi tải tài nguyên. Hãy kiểm tra tài nguyên có cần credentials không, và đánh giá hành vi trên browser mục tiêu.
+Do not choose `credentialless` just to silence resource loading errors. Verify whether resources need credentials and evaluate behavior on target browsers.
 
-### 5.3 COEP ảnh hưởng nhiều loại tài nguyên
+### 5.3 COEP Affects Many Resource Types
 
-Các tích hợp có thể bị ảnh hưởng gồm:
+Integrations that can be affected include:
 
-- Ảnh, font, stylesheet và script từ CDN bên ngoài.
-- iframe và nội dung nhúng.
-- Worker scripts và tài nguyên mà worker tiếp tục tải.
-- SDK analytics, quảng cáo, video hoặc widget của bên thứ ba.
-- Tài nguyên tải ở chế độ `no-cors` nhưng không có CORP.
+- Images, fonts, stylesheets, and scripts from external CDNs.
+- Iframes and embedded content.
+- Worker scripts and resources subsequently loaded by workers.
+- Third-party analytics, ads, video, or widget SDKs.
+- Resources loaded in `no-cors` mode without CORP.
 
-Không phải mọi request cross-origin đều bị xử lý giống nhau. Cần xác định request mode (`cors`, `no-cors`, `same-origin`), credentials mode và response headers của từng tài nguyên.
+Not all cross-origin requests are handled identically. Determine the request mode (`cors`, `no-cors`, `same-origin`), credentials mode, and response headers of each resource.
 
-## 6. CORP và CORS hỗ trợ COEP như thế nào?
+## 6. How Do CORP and CORS Support COEP?
 
-Hai cơ chế này thường được nhắc cùng COEP nhưng giải quyết các tình huống khác nhau.
+These two mechanisms are frequently mentioned alongside COEP but address different scenarios.
 
-| Cơ chế | Được cấu hình ở đâu? | Vai trò |
+| Mechanism | Where configured? | Role |
 | --- | --- | --- |
-| COEP | Response của document/worker | Yêu cầu tài nguyên được nhúng tuân thủ chính sách cross-origin. |
-| CORP | Response của tài nguyên | Cho phép hoặc giới hạn việc tài nguyên được nhúng bởi context khác origin/site trong request `no-cors`. |
-| CORS | Response của tài nguyên và request mode của caller | Cho phép JavaScript đọc response cross-origin theo allowlist. |
+| COEP | Document/worker response | Requires embedded resources to comply with cross-origin policy. |
+| CORP | Resource response | Allows or restricts resource embedding by cross-origin/cross-site contexts in `no-cors` requests. |
+| CORS | Resource response and caller request mode | Allows JavaScript to read cross-origin responses per allowlist. |
 
-CORP có các giá trị thường gặp:
+Common CORP values:
 
-| Header | Ý nghĩa |
+| Header | Meaning |
 | --- | --- |
-| `Cross-Origin-Resource-Policy: same-origin` | Chỉ cho phép tài nguyên được sử dụng theo chính sách same-origin. |
-| `Cross-Origin-Resource-Policy: same-site` | Cho phép cùng site theo định nghĩa schemeful site. |
-| `Cross-Origin-Resource-Policy: cross-origin` | Cho phép tài nguyên được nhúng cross-origin trong các ngữ cảnh CORP kiểm soát. |
+| `Cross-Origin-Resource-Policy: same-origin` | Allows the resource to be used only under same-origin policy. |
+| `Cross-Origin-Resource-Policy: same-site` | Allows same-site per schemeful site definition. |
+| `Cross-Origin-Resource-Policy: cross-origin` | Allows cross-origin embedding in CORP-controlled contexts. |
 
-Ví dụ API trả JSON để frontend đọc:
+Example API returning JSON for the frontend to read:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -226,18 +226,18 @@ Vary: Origin
 Content-Type: application/json
 ```
 
-Ví dụ tài nguyên public chỉ được nhúng cross-origin ở chế độ no-cors:
+Example public resource embedded cross-origin only in no-cors mode:
 
 ```http
 Cross-Origin-Resource-Policy: cross-origin
 Content-Type: image/png
 ```
 
-Không thêm `Access-Control-Allow-Origin: *` hoặc `Cross-Origin-Resource-Policy: cross-origin` một cách đại trà cho mọi response. Chỉ mở quyền chia sẻ ở tài nguyên thực sự cần và cân nhắc dữ liệu/credentials được phục vụ.
+Do not add `Access-Control-Allow-Origin: *` or `Cross-Origin-Resource-Policy: cross-origin` indiscriminately to all responses. Open sharing only on resources that truly require it, considering the data and credentials served.
 
-## 7. Cấu hình tối thiểu để bật SharedArrayBuffer
+## 7. Minimal Configuration to Enable SharedArrayBuffer
 
-Một response document ví dụ:
+Example document response:
 
 ```http
 HTTP/1.1 200 OK
@@ -246,7 +246,7 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-Sau khi tải trang:
+After loading the page:
 
 ```javascript
 console.log(window.isSecureContext);
@@ -254,25 +254,25 @@ console.log(window.crossOriginIsolated);
 console.log(typeof SharedArrayBuffer);
 ```
 
-Kết quả mong đợi trong browser hỗ trợ và cấu hình đúng:
+Expected results in supporting browsers with proper configuration:
 
-- `window.isSecureContext` là `true`.
-- `window.crossOriginIsolated` là `true`.
-- `SharedArrayBuffer` khả dụng.
+- `window.isSecureContext` is `true`.
+- `window.crossOriginIsolated` is `true`.
+- `SharedArrayBuffer` is available.
 
-Nếu `crossOriginIsolated` là `false`, kiểm tra COOP, COEP, secure context và tài nguyên bị chặn. Đừng chỉ kiểm tra `typeof SharedArrayBuffer`, vì hành vi khả dụng có thể thay đổi theo browser và context.
+If `crossOriginIsolated` is `false`, check COOP, COEP, secure context, and blocked resources. Do not check `typeof SharedArrayBuffer` alone, as availability behavior can vary by browser and context.
 
-### 7.1 Worker cũng cần cấu hình phù hợp
+### 7.1 Workers Also Need Proper Configuration
 
-Nếu ứng dụng tạo Dedicated Worker để thao tác shared memory, worker cần được tải từ môi trường phù hợp và chịu các chính sách embedder liên quan. Worker script cùng origin thường đơn giản hơn; nếu script worker hoặc `importScripts` lấy từ origin khác, cần kiểm tra CORS/CORP và chính sách COEP trên chuỗi tài nguyên.
+If the application spawns a Dedicated Worker to operate on shared memory, the worker must be loaded from an appropriate environment and is subject to relevant embedder policies. Same-origin worker scripts are usually simpler; if a worker script or `importScripts` fetches from another origin, check CORS/CORP and COEP across the resource chain.
 
-Ví dụ:
+Example:
 
 ```javascript
 const worker = new Worker("/workers/compute.js");
 ```
 
-Worker có thể kiểm tra:
+The worker can check:
 
 ```javascript
 self.postMessage({
@@ -282,9 +282,9 @@ self.postMessage({
 });
 ```
 
-## 8. Chia sẻ SharedArrayBuffer với Web Worker
+## 8. Sharing SharedArrayBuffer with a Web Worker
 
-Ví dụ tối giản: trang tạo shared buffer rồi gửi cho worker:
+Minimal example: page creates a shared buffer and sends it to a worker:
 
 ```javascript
 if (!crossOriginIsolated || typeof SharedArrayBuffer === "undefined") {
@@ -312,7 +312,7 @@ self.addEventListener("message", event => {
 });
 ```
 
-Trang chính:
+Main page:
 
 ```javascript
 worker.addEventListener("message", event => {
@@ -322,15 +322,15 @@ worker.addEventListener("message", event => {
 });
 ```
 
-Worker và trang chính đang dùng cùng một vùng nhớ. Message `UPDATED` chỉ báo hiệu worker đã thực hiện thao tác; dữ liệu thực tế nằm trong shared buffer.
+The worker and main page are using the same memory region. The `UPDATED` message merely signals that the worker completed its operation; the actual data resides in the shared buffer.
 
-Lưu ý: `SharedArrayBuffer` được structured clone khi gửi bằng `postMessage()`, nhưng vùng nhớ underlying được chia sẻ. Không đặt SAB vào transfer list như ArrayBuffer.
+Note: `SharedArrayBuffer` is structured-cloned when sent via `postMessage()`, yet the underlying memory region is shared. Do not place SAB in the transfer list like an ArrayBuffer.
 
-## 9. Đồng bộ shared memory bằng Atomics
+## 9. Synchronizing Shared Memory with Atomics
 
-Khi nhiều contexts truy cập cùng vùng nhớ, cần tránh race condition. `Atomics` cung cấp các phép đọc/ghi nguyên tử trên integer typed arrays được hỗ trợ, cùng các thao tác chờ và đánh thức.
+When multiple contexts access the same memory region, race conditions must be avoided. `Atomics` provides atomic read/write operations on supported integer typed arrays, along with wait and notify operations.
 
-### 9.1 Load và store
+### 9.1 Load and Store
 
 ```javascript
 const shared = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT);
@@ -342,11 +342,11 @@ const current = Atomics.load(state, 0);
 console.log(current); // 7
 ```
 
-`Atomics.load()` và `Atomics.store()` thực hiện truy cập nguyên tử đối với vị trí phần tử. Điều này giúp các thao tác quan sát/ghi giá trị nhất quán theo mô hình bộ nhớ JavaScript.
+`Atomics.load()` and `Atomics.store()` perform atomic accesses to element positions. This ensures value observation/writing remains consistent under the JavaScript memory model.
 
-### 9.2 Compare-and-exchange
+### 9.2 Compare-and-Exchange
 
-`Atomics.compareExchange()` cập nhật phần tử chỉ khi giá trị hiện tại khớp giá trị kỳ vọng:
+`Atomics.compareExchange()` updates an element only when the current value matches the expected value:
 
 ```javascript
 const state = new Int32Array(
@@ -360,107 +360,107 @@ console.log(previous); // 0
 console.log(Atomics.load(state, 0)); // 1
 ```
 
-Đây là nền tảng để tạo lock hoặc trạng thái chuyển đổi mà không cần thao tác đọc/ghi rời rạc có race.
+This forms the foundation for building locks or state transitions without racy separate read/write steps.
 
-### 9.3 Wait và notify
+### 9.3 Wait and Notify
 
-Worker có thể chờ một giá trị thay đổi:
+A worker can wait for a value to change:
 
 ```javascript
 // Worker
 const state = new Int32Array(shared);
 
 const result = Atomics.wait(state, 0, 0);
-// Worker tiếp tục khi được notify hoặc khi wait kết thúc.
+// Worker resumes when notified or when wait finishes.
 ```
 
-Context khác đánh thức:
+Another context wakes it up:
 
 ```javascript
 Atomics.store(state, 0, 1);
 Atomics.notify(state, 0, 1);
 ```
 
-`Atomics.wait()` không được phép gọi trên main thread của browser vì có thể block giao diện; nó thường dùng trong worker. Main thread có thể dùng `Atomics.waitAsync()` ở môi trường hỗ trợ hoặc thiết kế message/event để tránh block UI. Cần kiểm tra hỗ trợ API trên browser mục tiêu.
+`Atomics.wait()` is disallowed on a browser's main thread because it can block the UI; it is normally used in workers. The main thread can use `Atomics.waitAsync()` in supporting environments or design message/event protocols to avoid blocking the UI. Verify API support on target browsers.
 
-## 10. Rủi ro race condition và thiết kế giao thức
+## 10. Race Condition Risks and Protocol Design
 
-Chia sẻ buffer không tự làm dữ liệu an toàn. Ví dụ hai worker cùng tăng một counter:
+Sharing a buffer does not automatically make data safe. For example, two workers incrementing a counter:
 
 ```javascript
-// Không an toàn nếu nhiều context cùng thực hiện:
+// Unsafe if multiple contexts execute concurrently:
 view[0] = view[0] + 1;
 ```
 
-Đây là chuỗi đọc, cộng và ghi riêng biệt. Hai worker có thể cùng đọc giá trị 10, cùng tính 11 rồi cùng ghi 11; một lần tăng bị mất.
+This is a separate sequence of read, add, and write. Both workers could read 10, both compute 11, and both write 11; one increment is lost.
 
-Dùng thao tác nguyên tử:
+Use atomic operations:
 
 ```javascript
 Atomics.add(view, 0, 1);
 ```
 
-### 10.1 Chọn cấu trúc dữ liệu có quyền sở hữu rõ ràng
+### 10.1 Choose Data Structures with Clear Ownership
 
-Với shared memory phức tạp, xác định:
+For complex shared memory, define:
 
-- Context nào được ghi vào từng vùng.
-- Field nào chỉ đọc sau khi publish.
-- Cách biểu diễn trạng thái: empty, writing, ready, consumed.
-- Cách đồng bộ producer/consumer.
-- Cách xử lý worker crash hoặc timeout.
-- Giới hạn kích thước buffer và dữ liệu đầu vào.
+- Which context writes to each region.
+- Which fields are read-only after publishing.
+- How states are represented: empty, writing, ready, consumed.
+- How producer/consumer synchronization works.
+- How worker crashes or timeouts are handled.
+- Limits on buffer size and input data.
 
-Nếu có thể, chia buffer thành các vùng do từng worker sở hữu để giảm tranh chấp. Dùng Atomics cho các cờ đồng bộ và counter; không giả định một thao tác đọc/ghi thông thường sẽ tự tạo thứ tự đồng bộ mong muốn.
+Where possible, partition buffers into regions owned by individual workers to reduce contention. Use Atomics for synchronization flags and counters; do not assume regular reads/writes automatically enforce desired synchronization ordering.
 
-### 10.2 Không dùng shared memory làm kênh tin cậy giữa các bên không tin
+### 10.2 Do Not Use Shared Memory as a Trust Channel Between Untrusted Parties
 
-Một context có tham chiếu tới SAB có thể sửa dữ liệu trong vùng nhớ chung. Chỉ chia sẻ buffer với worker/context thuộc ứng dụng và được kiểm soát. Kiểm tra schema, range và trạng thái trước khi sử dụng dữ liệu, đặc biệt khi dữ liệu có thể đến từ message hoặc nội dung bên ngoài.
+Any context holding a reference to a SAB can modify data in the shared region. Share buffers only with workers/contexts owned and controlled by the application. Validate schemas, ranges, and state before using data, especially when data may originate from messages or external content.
 
-## 11. Tài nguyên bên thứ ba có thể làm COEP thất bại
+## 11. Third-Party Resources Can Cause COEP to Fail
 
-Một trong các phần khó nhất khi bật cross-origin isolation là kiểm kê tất cả tài nguyên cross-origin. Ví dụ, ứng dụng có thể tải:
+One of the hardest parts of enabling cross-origin isolation is inventorying all cross-origin resources. For example, an application may load:
 
-- Font từ CDN không trả CORP hoặc CORS.
-- Ảnh public từ một host không cấp CORP.
-- SDK analytics dùng script hoặc request từ nhiều domain.
-- Video, iframe hoặc widget của đối tác.
-- Worker script hoặc module import từ host khác.
+- Fonts from a CDN not returning CORP or CORS.
+- Public images from a host not providing CORP.
+- Analytics SDKs using scripts or requests across multiple domains.
+- Partner videos, iframes, or widgets.
+- Worker scripts or module imports from another host.
 
-Với COEP `require-corp`, browser có thể chặn tài nguyên cross-origin `no-cors` không có CORP phù hợp. Nếu tài nguyên được tải theo CORS mode, server phải trả CORS headers thích hợp.
+With COEP `require-corp`, the browser can block cross-origin `no-cors` resources lacking proper CORP. If a resource is loaded in CORS mode, the server must return proper CORS headers.
 
-### 11.1 Cách xử lý
+### 11.1 How to Handle
 
-1. Kiểm tra Console để tìm thông báo COEP/CORP/CORS.
-2. Mở Network và xác định tài nguyên bị chặn, request mode và response headers.
-3. Nếu kiểm soát server tài nguyên, cấu hình CORP hoặc CORS theo nhu cầu thật.
-4. Nếu là CDN/đối tác, kiểm tra khả năng hỗ trợ CORS/CORP và điều khoản tích hợp.
-5. Nếu không thể thay đổi server, cân nhắc proxy tài nguyên qua backend của mình khi hợp pháp và phù hợp, hoặc loại bỏ tích hợp khỏi trang cần isolation.
-6. Chỉ cân nhắc `credentialless` nếu tài nguyên cross-origin `no-cors` không cần credentials và browser mục tiêu hỗ trợ.
+1. Inspect Console for COEP/CORP/CORS messages.
+2. Open Network and identify blocked resources, request modes, and response headers.
+3. If you control the resource server, configure CORP or CORS per actual needs.
+4. If it is a CDN/partner, check CORS/CORP support and integration terms.
+5. If the server cannot be modified, consider proxying the resource through your own backend when legal and appropriate, or removing the integration from pages needing isolation.
+6. Consider `credentialless` only if cross-origin `no-cors` resources do not need credentials and target browsers support it.
 
-Không dùng wildcard allowlist cho toàn bộ tài nguyên chỉ để bật SAB nhanh chóng.
+Do not use global wildcard allowlists for all resources just to turn on SAB quickly.
 
-## 12. Ảnh hưởng tới ứng dụng và kiến trúc
+## 12. Impact on Applications and Architecture
 
-Cross-origin isolation là một thay đổi kiến trúc, không chỉ là bật hai HTTP headers. Cần đánh giá:
+Cross-origin isolation is an architectural change, not just flipping two HTTP headers. Evaluate:
 
-| Thành phần | Ảnh hưởng có thể gặp |
+| Component | Potential impact |
 | --- | --- |
-| OAuth/popup | COOP có thể cắt quan hệ opener với popup cross-origin. |
-| Payment widget | Iframe hoặc popup của đối tác có thể không hoạt động như trước. |
-| Analytics/ads | Tài nguyên hoặc SDK cross-origin có thể bị COEP chặn. |
-| CDN ảnh/font | Cần CORP/CORS phù hợp. |
-| Worker | Script và import của worker cần tương thích với isolation. |
-| Micro-frontend | Các iframe cross-origin và luồng giao tiếp cần kiểm tra lại. |
-| Browser cũ | Có thể không hỗ trợ đầy đủ SAB, Atomics hoặc các policy mới. |
+| OAuth/popups | COOP can sever opener relationships with cross-origin popups. |
+| Payment widgets | Partner iframes or popups may stop working as before. |
+| Analytics/ads | Cross-origin resources or SDKs may be blocked by COEP. |
+| CDN images/fonts | Requires appropriate CORP/CORS. |
+| Workers | Worker scripts and imports must be compatible with isolation. |
+| Micro-frontends | Cross-origin iframes and communication flows must be re-tested. |
+| Older browsers | May lack full support for SAB, Atomics, or newer policies. |
 
-Nếu chỉ một chức năng cần SAB, cân nhắc đặt chức năng đó trong một ứng dụng/subdomain riêng có cross-origin isolation thay vì áp dụng cho toàn bộ hệ thống. Tuy nhiên, việc tách origin phải đi kèm thiết kế authentication, cookie, API và giao tiếp giữa các ứng dụng.
+If only one feature requires SAB, consider placing that feature in a separate application/subdomain with cross-origin isolation rather than applying it across the entire system. However, splitting origins must be accompanied by proper design of authentication, cookies, APIs, and cross-app communication.
 
-## 13. Chẩn đoán crossOriginIsolated và SharedArrayBuffer
+## 13. Diagnosing crossOriginIsolated and SharedArrayBuffer
 
-### 13.1 Kiểm tra trong Console
+### 13.1 Console Checks
 
-Chạy:
+Run:
 
 ```javascript
 ({
@@ -470,71 +470,71 @@ Chạy:
 });
 ```
 
-Nếu `crossOriginIsolated` là `false`, kiểm tra:
+If `crossOriginIsolated` is `false`, check:
 
-- Response document có `Cross-Origin-Opener-Policy: same-origin` không?
-- Response document có `Cross-Origin-Embedder-Policy: require-corp` hoặc `credentialless` không?
-- Trang có secure context không?
-- Có tài nguyên cross-origin bị COEP chặn không?
-- Worker có tải đúng và được hưởng chính sách phù hợp không?
-- Có nhiều redirect hoặc response khác nhau làm header bị mất không?
+- Does the document response have `Cross-Origin-Opener-Policy: same-origin`?
+- Does the document response have `Cross-Origin-Embedder-Policy: require-corp` or `credentialless`?
+- Is the page in a secure context?
+- Are cross-origin resources being blocked by COEP?
+- Are workers loading properly and receiving the appropriate policy?
+- Are multiple redirects or differing responses stripping the headers?
 
-### 13.2 Kiểm tra response headers
+### 13.2 Inspecting Response Headers
 
-Trong DevTools → Network:
+In DevTools → Network:
 
-1. Chọn document request chính.
-2. Xem Response Headers của document cuối cùng sau redirect.
-3. Xác nhận COOP và COEP xuất hiện trên response thực tế.
-4. Lọc request bị blocked và kiểm tra CORP/CORS headers của tài nguyên.
-5. Kiểm tra popup/iframe/worker nếu luồng ứng dụng có dùng chúng.
+1. Select the main document request.
+2. Check Response Headers of the final document after redirects.
+3. Confirm COOP and COEP appear on the actual response.
+4. Filter blocked requests and inspect resource CORP/CORS headers.
+5. Check popups/iframes/workers if application flows use them.
 
-Header đặt ở HTML meta element không thay thế COOP/COEP response headers.
+Headers placed in an HTML meta element do not replace COOP/COEP response headers.
 
-### 13.3 curl chỉ kiểm tra header, không mô phỏng browser isolation
+### 13.3 curl Only Checks Headers, Not Browser Isolation
 
-Có thể xem header:
+You can view headers:
 
 ```bash
 curl -I https://app.example.com/
 ```
 
-Nhưng curl không thực thi browsing context group, COEP enforcement hoặc `window.crossOriginIsolated`. Cần mở trang bằng browser thật để xác nhận trạng thái isolation và hành vi worker.
+However, curl does not execute browsing context groups, COEP enforcement, or `window.crossOriginIsolated`. Open the page in a real browser to confirm isolation status and worker behavior.
 
-## 14. Ví dụ cấu hình server
+## 14. Server Configuration Examples
 
 ### 14.1 Nginx
 
-Ví dụ cho ứng dụng cần cross-origin isolation:
+Example for an application requiring cross-origin isolation:
 
 ```nginx
 add_header Cross-Origin-Opener-Policy "same-origin" always;
 add_header Cross-Origin-Embedder-Policy "require-corp" always;
 ```
 
-Nếu dùng `credentialless`, chỉ thay COEP sau khi xác nhận yêu cầu credentials của các tài nguyên:
+If using `credentialless`, switch COEP only after confirming resource credential requirements:
 
 ```nginx
 add_header Cross-Origin-Opener-Policy "same-origin" always;
 add_header Cross-Origin-Embedder-Policy "credentialless" always;
 ```
 
-Kiểm tra scope `http`, `server`, `location` và quy tắc kế thừa `add_header`. Nếu location riêng có `add_header` khác, có thể làm header ở cấp trên không còn được áp dụng như mong đợi.
+Check `http`, `server`, `location` scopes and `add_header` inheritance rules. If a specific location defines another `add_header`, parent-level headers may stop applying as expected.
 
 ### 14.2 Apache
 
-Ví dụ:
+Example:
 
 ```apache
 Header always set Cross-Origin-Opener-Policy "same-origin"
 Header always set Cross-Origin-Embedder-Policy "require-corp"
 ```
 
-Đảm bảo module headers được bật và cấu hình nằm đúng virtual host/directory. Kiểm tra response sau proxy/CDN vì tầng phía trước có thể loại bỏ hoặc ghi đè header.
+Ensure `mod_headers` is enabled and the configuration sits in the right virtual host/directory. Inspect responses behind proxies/CDNs because upstream layers can remove or overwrite headers.
 
 ### 14.3 Node/Express
 
-Ví dụ middleware:
+Middleware example:
 
 ```javascript
 app.use((req, res, next) => {
@@ -544,20 +544,21 @@ app.use((req, res, next) => {
 });
 ```
 
-Chỉ áp dụng middleware cho các route/ứng dụng đã được đánh giá tương thích. Nếu cùng server phục vụ cả trang cần popup cross-origin và trang cần SAB, cân nhắc tách policy theo route hoặc subdomain.
-## 15. Fallback khi không có cross-origin isolation
+Apply the middleware only to routes/applications evaluated as compatible. If the same server serves both pages requiring cross-origin popups and pages requiring SAB, consider separating policies by route or subdomain.
 
-Không phải ứng dụng nào cũng cần shared memory. Nếu browser không hỗ trợ SAB hoặc document chưa được cross-origin isolated, hãy chọn phương án giao tiếp phù hợp:
+## 15. Fallbacks Without Cross-Origin Isolation
 
-| Nhu cầu | Phương án |
+Not every application needs shared memory. If the browser does not support SAB or the document is not cross-origin isolated, choose an appropriate communication approach:
+
+| Need | Approach |
 | --- | --- |
-| Gửi dữ liệu một lần tới worker | postMessage() với structured clone. |
-| Chuyển một buffer lớn và không cần dùng lại ở sender | Transfer ArrayBuffer trong transfer list. |
-| Gửi cập nhật nhỏ, thường xuyên | Message protocol có batching hoặc coalescing. |
-| Tính toán nền | Web Worker với dữ liệu đầu vào/đầu ra theo batch. |
-| Chia sẻ trạng thái đồng thời thật sự | SharedArrayBuffer khi cross-origin isolation và browser hỗ trợ. |
+| Send data once to a worker | `postMessage()` with structured clone. |
+| Move a large buffer without needing it on the sender | Transfer `ArrayBuffer` in the transfer list. |
+| Send small, frequent updates | Message protocol with batching or coalescing. |
+| Background computation | Web Worker with batched input/output data. |
+| True concurrent shared state | `SharedArrayBuffer` when cross-origin isolation and browser support exist. |
 
-Ví dụ chuyển quyền sở hữu ArrayBuffer:
+Example of transferring `ArrayBuffer` ownership:
 
 ```javascript
 const buffer = new ArrayBuffer(1024 * 1024);
@@ -565,78 +566,78 @@ const worker = new Worker("/worker.js");
 
 worker.postMessage({ buffer }, [buffer]);
 
-// Sau transfer, buffer phía sender đã detached.
+// After transfer, the sender's buffer is detached.
 console.log(buffer.byteLength); // 0
 ```
 
-Worker nhận buffer và có thể xử lý mà không cần tạo thêm bản sao ban đầu. Nếu sender cần dữ liệu sau đó, phải thiết kế vòng đời ownership hoặc tạo buffer mới.
+The worker receives the buffer and can process it without making an initial copy. If the sender needs the data later, design an ownership lifecycle or allocate a new buffer.
 
-### 15.1 Fallback không được thay bằng kiểm tra bảo mật yếu hơn
+### 15.1 Fallbacks Must Not Trade Away Security Checks
 
-Không hạ COOP/COEP trên toàn bộ ứng dụng chỉ để một browser cũ dùng được SAB. Hãy dùng capability detection và fallback theo chức năng. Các endpoint và dữ liệu vẫn phải được bảo vệ bằng authentication, authorization, CORS/CORP và các chính sách phù hợp.
+Do not weaken COOP/COEP across the entire application just so older browsers can use SAB. Use capability detection and functional fallbacks. Endpoints and data must still be protected by authentication, authorization, CORS/CORP, and appropriate policies.
 
-## 16. Lỗi triển khai thường gặp
+## 16. Common Implementation Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| crossOriginIsolated là false dù trang dùng HTTPS | Thiếu COOP hoặc COEP, hoặc response cuối không có header. | Kiểm tra response document sau redirect. |
-| SAB không khả dụng | Browser/context không hỗ trợ hoặc chưa isolated. | Kiểm tra secure context, crossOriginIsolated và feature support. |
-| Ảnh/font CDN bị chặn | COEP require-corp nhưng tài nguyên no-cors thiếu CORP phù hợp. | Cấu hình CORP ở server tài nguyên hoặc dùng CORS mode phù hợp. |
-| Fetch API cross-origin lỗi CORS | API không cấp CORS cho origin frontend. | Cấu hình CORS đúng origin và credentials policy. |
-| Widget hoặc quảng cáo không tải | Iframe/SDK không tương thích COEP hoặc không cung cấp headers cần thiết. | Kiểm tra vendor, thay tích hợp hoặc cô lập chức năng. |
-| OAuth popup không gọi được opener | COOP đã tách browsing context group. | Chuyển sang redirect/callback flow hoặc thiết kế tích hợp khác. |
-| SAB hoạt động nhưng counter sai | Race condition do thao tác đọc/cộng/ghi không nguyên tử. | Dùng Atomics.add() hoặc giao thức đồng bộ phù hợp. |
-| Giao diện bị treo | Main thread gọi thao tác chờ đồng bộ. | Không gọi Atomics.wait() trên main thread. |
-| Header có trong cấu hình nhưng thiếu ở browser | Proxy/CDN/location làm mất hoặc ghi đè header. | Kiểm tra response cuối và quy tắc kế thừa header. |
-| credentialless làm nội dung bên thứ ba thay đổi | Request không gửi cookie/HTTP credentials. | Chỉ dùng với tài nguyên không cần credentials hoặc chuyển sang CORS/CORP phù hợp. |
+| crossOriginIsolated is false despite HTTPS | Missing COOP or COEP, or final response lacks headers. | Inspect document response after redirects. |
+| SAB unavailable | Browser/context unsupported or not isolated. | Check secure context, crossOriginIsolated, and feature support. |
+| CDN images/fonts blocked | COEP require-corp but no-cors resources lack proper CORP. | Configure CORP on resource server or use appropriate CORS mode. |
+| Cross-origin Fetch API CORS error | API does not grant CORS to frontend origin. | Configure CORS with exact origin and credentials policy. |
+| Widget or ads fail to load | Iframe/SDK incompatible with COEP or missing required headers. | Check vendor, replace integration, or isolate the feature. |
+| OAuth popup cannot call opener | COOP separated browsing context groups. | Switch to redirect/callback flow or redesign integration. |
+| SAB works but counter is wrong | Race condition from non-atomic read/add/write. | Use `Atomics.add()` or an appropriate synchronization protocol. |
+| UI freezes | Main thread calls synchronous wait operation. | Do not call `Atomics.wait()` on the main thread. |
+| Headers present in config but missing in browser | Proxy/CDN/location drops or overwrites headers. | Check final response and header inheritance rules. |
+| credentialless changes third-party content | Requests omit cookies/HTTP credentials. | Use only for credential-free resources or switch to proper CORS/CORP. |
 
-## 17. Quy trình rollout cross-origin isolation
+## 17. Cross-Origin Isolation Rollout Process
 
-1. **Xác định lý do cần SAB:** đo chi phí copy, latency và lợi ích của shared memory. Nếu message/transfer đủ đáp ứng, tránh thêm độ phức tạp isolation.
-2. **Lập bản đồ tài nguyên:** liệt kê ảnh, font, script, iframe, worker, analytics, video, API và popup cross-origin.
-3. **Phân loại request:** xác định request mode, credentials mode, response headers và chủ sở hữu từng host.
-4. **Kiểm tra tích hợp:** thử OAuth, payment, popup, widget, micro-frontend và các route ít được sử dụng.
-5. **Chọn COEP:** dùng require-corp khi có thể cấu hình CORP/CORS đầy đủ; cân nhắc credentialless khi các request no-cors không cần credentials.
-6. **Triển khai trên staging:** phát COOP/COEP ở document và worker cần thiết; kiểm tra crossOriginIsolated.
-7. **Xử lý vi phạm:** dùng DevTools Network/Console để sửa từng tài nguyên bị chặn, không mở wildcard toàn cục.
-8. **Kiểm thử shared memory:** chạy worker, Atomics, timeout, worker restart và fallback.
-9. **Rollout có giám sát:** theo dõi lỗi popup, tài nguyên, worker và browser compatibility sau triển khai.
-10. **Duy trì:** cập nhật allowlist và đánh giá lại khi thêm SDK, CDN hoặc đối tác mới.
+1. **Identify why SAB is needed:** measure copy overhead, latency, and benefits of shared memory. If messages/transfers suffice, avoid adding isolation complexity.
+2. **Map resources:** list cross-origin images, fonts, scripts, iframes, workers, analytics, videos, APIs, and popups.
+3. **Classify requests:** determine request mode, credentials mode, response headers, and owner of each host.
+4. **Test integrations:** verify OAuth, payments, popups, widgets, micro-frontends, and rarely used routes.
+5. **Choose COEP:** use `require-corp` when CORP/CORS can be fully configured; consider `credentialless` when no-cors requests do not need credentials.
+6. **Deploy to staging:** emit COOP/COEP on required documents and workers; check `crossOriginIsolated`.
+7. **Resolve violations:** use DevTools Network/Console to fix each blocked resource, avoiding global wildcards.
+8. **Test shared memory:** exercise workers, Atomics, timeouts, worker restarts, and fallbacks.
+9. **Monitored rollout:** track popup, resource, worker errors, and browser compatibility post-release.
+10. **Maintain:** update allowlists and re-evaluate when adding new SDKs, CDNs, or partners.
 
-## 18. Checklist triển khai SharedArrayBuffer
+## 18. SharedArrayBuffer Deployment Checklist
 
-- [ ] Trang chạy trong secure context.
-- [ ] window.crossOriginIsolated trả về true trên browser mục tiêu.
-- [ ] COOP được cấu hình theo nhu cầu, thường là same-origin.
-- [ ] COEP được chọn rõ ràng: require-corp hoặc credentialless.
-- [ ] Tài nguyên cross-origin đã được kiểm kê theo request mode.
-- [ ] CORS/CORP được cấu hình tối thiểu ở các server tài nguyên cần thiết.
-- [ ] Popup, OAuth, payment, iframe và analytics đã được kiểm thử.
-- [ ] Worker script và các import tương thích với isolation.
-- [ ] SharedArrayBuffer chỉ chia sẻ với contexts được kiểm soát.
-- [ ] Atomics được dùng cho trạng thái đồng bộ có tranh chấp.
-- [ ] Không block main thread bằng Atomics.wait().
-- [ ] Có fallback dùng ArrayBuffer/transfer hoặc message khi không có SAB.
-- [ ] Có giới hạn buffer, timeout và xử lý worker lỗi.
-- [ ] Đã kiểm tra response headers sau reverse proxy/CDN.
+- [ ] Page runs in a secure context.
+- [ ] `window.crossOriginIsolated` returns `true` on target browsers.
+- [ ] COOP is configured as needed, typically `same-origin`.
+- [ ] COEP is explicitly selected: `require-corp` or `credentialless`.
+- [ ] Cross-origin resources are inventoried by request mode.
+- [ ] CORS/CORP are configured with least privilege on required resource servers.
+- [ ] Popups, OAuth, payments, iframes, and analytics have been tested.
+- [ ] Worker scripts and imports are compatible with isolation.
+- [ ] `SharedArrayBuffer` is shared only with controlled contexts.
+- [ ] `Atomics` is used for contested synchronized state.
+- [ ] Main thread is never blocked with `Atomics.wait()`.
+- [ ] A fallback using `ArrayBuffer`/transfer or messages exists when SAB is unavailable.
+- [ ] Buffer limits, timeouts, and worker error handling are implemented.
+- [ ] Response headers have been verified behind reverse proxies/CDNs.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. SharedArrayBuffer khác ArrayBuffer ở cách chia sẻ vùng nhớ như thế nào?
-2. Vì sao SAB trong web thông thường yêu cầu cross-origin isolation?
-3. window.crossOriginIsolated cho biết điều gì?
-4. COOP same-origin ảnh hưởng quan hệ opener với popup ra sao?
-5. COEP require-corp yêu cầu gì đối với tài nguyên cross-origin no-cors?
-6. credentialless khác require-corp ở cách gửi credentials như thế nào?
-7. CORP và CORS khác nhau ra sao?
-8. Vì sao thêm Access-Control-Allow-Origin không luôn giải quyết được lỗi COEP?
-9. Vì sao view[0] = view[0] + 1 có thể mất cập nhật khi nhiều worker cùng chạy?
-10. Atomics.add() và Atomics.wait()/notify() hỗ trợ đồng bộ như thế nào?
-11. Vì sao Atomics.wait() không nên chạy trên main thread?
-12. Cần kiểm thử những luồng sản phẩm nào trước khi bật COOP/COEP?
+1. How does `SharedArrayBuffer` differ from `ArrayBuffer` in how memory is shared?
+2. Why does SAB in standard web contexts require cross-origin isolation?
+3. What does `window.crossOriginIsolated` indicate?
+4. How does COOP `same-origin` affect opener relationships with popups?
+5. What does COEP `require-corp` require from cross-origin `no-cors` resources?
+6. How does `credentialless` differ from `require-corp` in sending credentials?
+7. How do CORP and CORS differ?
+8. Why does adding `Access-Control-Allow-Origin` not always resolve a COEP error?
+9. Why can `view[0] = view[0] + 1` lose updates when multiple workers run concurrently?
+10. How do `Atomics.add()` and `Atomics.wait()`/`notify()` support synchronization?
+11. Why should `Atomics.wait()` not run on the main thread?
+12. Which product flows must be tested before enabling COOP/COEP?
 
-## 20. Tổng kết
+## 20. Summary
 
-SharedArrayBuffer cho phép nhiều JavaScript contexts truy cập cùng một vùng nhớ, hữu ích cho xử lý dữ liệu lớn và giao tiếp worker có độ trễ thấp. Đổi lại, ứng dụng phải quản lý race condition và đồng bộ bằng các thao tác Atomics phù hợp. Trong web thông thường, SAB cần môi trường cross-origin isolated; kiểm tra trạng thái bằng window.crossOriginIsolated.
+`SharedArrayBuffer` allows multiple JavaScript contexts to access the same memory region, useful for large data processing and low-latency worker communication. In return, the application must manage race conditions and synchronize using appropriate `Atomics` operations. In standard web contexts, SAB requires a cross-origin isolated environment; verify status using `window.crossOriginIsolated`.
 
-Để bật isolation, thường cấu hình COOP same-origin và COEP require-corp hoặc credentialless trên response document, đồng thời bảo đảm tài nguyên cross-origin tuân thủ CORS/CORP theo request mode. COOP có thể ảnh hưởng popup và OAuth; COEP có thể chặn CDN, font, iframe hoặc SDK bên thứ ba. Hãy kiểm kê tích hợp, thử nghiệm trên browser mục tiêu và chuẩn bị fallback bằng ArrayBuffer/transfer trước khi triển khai rộng. Shared memory chỉ nên được chia sẻ với contexts được kiểm soát và mọi thao tác nhạy cảm vẫn cần kiểm tra ở ứng dụng/backend.
+To enable isolation, typically configure COOP `same-origin` and COEP `require-corp` or `credentialless` on the document response, while ensuring cross-origin resources comply with CORS/CORP according to request mode. COOP can affect popups and OAuth; COEP can block CDNs, fonts, iframes, or third-party SDKs. Inventory integrations, test on target browsers, and prepare an `ArrayBuffer`/transfer fallback before broad rollout. Shared memory should only be shared with controlled contexts, and sensitive operations still require application/backend checks.

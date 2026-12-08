@@ -1,34 +1,34 @@
-# WebRTC DataChannel security: bảo vệ dữ liệu ngang hàng
+# WebRTC DataChannel security: protecting peer-to-peer data
 
-**Chương:** WebRTC  
-**Mô-đun:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy (SOP), CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+**Chapter:** WebRTC  
+**Module:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — analyzes security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy (SOP), CORS, and isolation mechanisms; practices defending against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying actual behavior.
 
-**WebRTC DataChannel** là kênh truyền dữ liệu hai chiều giữa các endpoint trong một `RTCPeerConnection`. Nó thường được dùng cho chat, trạng thái cộng tác, tín hiệu điều khiển, đồng bộ game và truyền file. DataChannel chạy SCTP trên DTLS, được vận chuyển qua đường kết nối ICE. DTLS mã hóa và bảo vệ tính toàn vẹn của dữ liệu trên transport, nhưng không tự xác thực tài khoản, phân quyền thao tác, kiểm tra nội dung hay bảo đảm ứng dụng chỉ nhận dữ liệu từ đúng người mà UI hiển thị.
+**WebRTC DataChannel** is a bidirectional data transport channel between endpoints within an `RTCPeerConnection`. It is commonly used for chat, collaborative state, control signals, game synchronization, and file transfer. DataChannel runs SCTP over DTLS, transported across the ICE-selected path. DTLS encrypts and integrity-protects data in transit, but it does not authenticate accounts, authorize actions, validate content, or guarantee the application receives data only from the person displayed in the UI.
 
-Rủi ro lớn thường nằm ở tầng ứng dụng: peer không được phép gửi message, message sai schema hoặc quá lớn, file độc hại, queue bị làm đầy, message cũ bị phát lại, dữ liệu được render như HTML, hoặc ứng dụng tin rằng DataChannel đã được mã hóa nên mọi nội dung đều đáng tin. Nếu dùng SFU hoặc gateway kết thúc SCTP/DTLS, cần xác minh server có thể đọc payload hay không; DataChannel không tự mang ý nghĩa end-to-end encryption xuyên mọi kiến trúc.
+Major risks usually live at the application layer: unauthorized peers sending messages, malformed or oversized messages, malicious files, flooded send queues, replayed stale messages, payload rendered as HTML, or applications trusting DataChannel payloads simply because the channel is encrypted. When an SFU or gateway terminates SCTP/DTLS, verify whether the server can read payloads; DataChannel does not inherently imply end-to-end encryption across every architecture.
 
-Bài học này tập trung vào ranh giới bảo mật của DataChannel: xác thực peer qua signaling, thiết kế protocol message, validation, reliability/ordering, giới hạn kích thước và tốc độ, backpressure, truyền file, xử lý lifecycle và kiểm thử lạm dụng.
+This lesson focuses on the security boundaries of DataChannel: authenticating peers via signaling, designing message protocols, validation, reliability/ordering, size and rate limits, backpressure, file transfer, lifecycle management, and abuse testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vị trí DataChannel trong kiến trúc WebRTC: ICE, DTLS, SCTP và DCEP.
-2. Phân biệt mã hóa transport với xác thực peer và authorization nghiệp vụ.
-3. Thiết kế message envelope có version, type, ID và correlation để chống nhầm ngữ cảnh.
-4. Validate message theo schema, kích thước, tần suất và trạng thái phiên.
-5. Chọn ordered/unordered, reliable/partially reliable theo yêu cầu dữ liệu.
-6. Dùng `bufferedAmount` và `bufferedAmountLowThreshold` để kiểm soát backpressure.
-7. Thiết kế chunked file transfer với quota, checksum và xử lý hủy.
-8. Ngăn XSS, injection, replay, resource exhaustion và data leakage qua DataChannel.
-9. Xử lý DataChannel đóng, reconnect, peer rời phòng và quyền bị thu hồi.
-10. Kiểm thử DataChannel bằng lab loopback, DevTools và test matrix.
+1. Describe DataChannel's place in WebRTC architecture: ICE, DTLS, SCTP, and DCEP.
+2. Distinguish transport encryption from peer authentication and business authorization.
+3. Design a message envelope with version, type, ID, and correlation to prevent context confusion.
+4. Validate messages by schema, size, frequency, and session state.
+5. Choose ordered/unordered and reliable/partially reliable modes matching data requirements.
+6. Use `bufferedAmount` and `bufferedAmountLowThreshold` to control backpressure.
+7. Design chunked file transfers with quotas, checksums, and cancellation handling.
+8. Prevent XSS, injection, replay, resource exhaustion, and data leakage over DataChannel.
+9. Handle DataChannel closure, reconnects, peer departure, and permission revocation.
+10. Test DataChannel using a loopback lab, DevTools, and a test matrix.
 
-## 2. DataChannel nằm ở đâu trong WebRTC?
+## 2. Where does DataChannel fit in WebRTC?
 
 ### 2.1. Transport stack
 
-DataChannel dùng SCTP association chạy trên DTLS. DTLS cung cấp bảo mật transport; SCTP cung cấp stream, message boundary, reliability, ordering và congestion control. ICE tìm đường kết nối giữa các endpoint hoặc qua TURN relay. Dữ liệu không được gửi dưới dạng plain SCTP trên mạng công cộng trong WebRTC tiêu chuẩn.
+DataChannel uses an SCTP association running over DTLS. DTLS provides transport security; SCTP provides streams, message boundaries, reliability, ordering, and congestion control. ICE discovers the path between endpoints or through a TURN relay. Data is never sent as plain SCTP over public networks in standard WebRTC.
 
 ```mermaid
 flowchart TD
@@ -41,70 +41,70 @@ flowchart TD
   H --> C
 ```
 
-Một DataChannel thuộc về một `RTCPeerConnection` cụ thể. Peer connection có thể chứa nhiều DataChannel với label, protocol và reliability options khác nhau. Các thuộc tính label/protocol giúp ứng dụng chọn cách xử lý, nhưng không phải credential hay bằng chứng danh tính peer.
+A DataChannel belongs to a specific `RTCPeerConnection`. A peer connection can host multiple DataChannels with distinct labels, protocols, and reliability options. Label/protocol attributes help the application dispatch handling, but they are not credentials or proof of peer identity.
 
-### 2.2. SCTP, DTLS và DCEP
+### 2.2. SCTP, DTLS, and DCEP
 
-- **ICE** tìm đường truyền; candidate pair có thể là direct path hoặc relay qua TURN.
-- **DTLS** thiết lập khóa và bảo vệ dữ liệu SCTP trên đường truyền.
-- **SCTP** vận chuyển message trên các stream, hỗ trợ ordering và các chế độ retransmission.
-- **DCEP** là Data Channel Establishment Protocol dùng để thương lượng kênh in-band khi ứng dụng gọi `createDataChannel()` mà không đặt `negotiated: true`.
-- **SDP** mang thông tin cần thiết để thương lượng application media section, SCTP port và các tham số liên quan.
+- **ICE** finds the network path; candidate pairs can be direct paths or relayed through TURN.
+- **DTLS** establishes keys and protects SCTP data in transit.
+- **SCTP** transports messages across streams, supporting ordering and configurable retransmission modes.
+- **DCEP** is the Data Channel Establishment Protocol used to negotiate channels in-band when the app calls `createDataChannel()` without `negotiated: true`.
+- **SDP** carries parameters needed to negotiate the application media section, SCTP port, and related settings.
 
-DataChannel chỉ mở sau khi quá trình thương lượng và kết nối transport thành công. Sự kiện `open` có nghĩa channel sẵn sàng gửi dữ liệu; nó không có nghĩa peer đã được xác minh theo danh tính sản phẩm hoặc được cấp mọi quyền nghiệp vụ.
+A DataChannel opens only after negotiation and transport setup succeed. The `open` event means the channel is ready to transmit; it does not mean the peer has been verified against product identity or granted all business privileges.
 
-### 2.3. Các thuộc tính quan trọng
+### 2.3. Key properties
 
-| Thuộc tính/API | Ý nghĩa | Góc nhìn bảo mật |
+| Property/API | Meaning | Security perspective |
 | --- | --- | --- |
-| `label` | Tên channel do ứng dụng đặt | Không dùng làm danh tính hoặc quyền |
-| `protocol` | Chuỗi subprotocol do ứng dụng chọn | Cần kiểm tra version/protocol; không phải authentication |
-| `ordered` | Có yêu cầu thứ tự message hay không | Chọn theo semantics; không giả định mọi channel có ordering |
-| `maxRetransmits` | Giới hạn số lần retransmission | Có thể mất message; cần xử lý thiếu dữ liệu |
-| `maxPacketLifeTime` | Giới hạn thời gian retransmission (milliseconds) | Phù hợp dữ liệu thời gian thực có thể bỏ qua |
-| `bufferedAmount` | Số byte đang chờ gửi trong user agent | Dùng để tạo backpressure và giới hạn memory |
-| `readyState` | connecting/open/closing/closed | Chỉ gửi khi open; xử lý đóng/reconnect |
-| `binaryType` | Dạng dữ liệu binary khi nhận | Validate Blob/ArrayBuffer và giới hạn byte |
-| `RTCSctpTransport.maxMessageSize` | Giới hạn message được thương lượng | Không gửi payload vượt giới hạn |
+| `label` | Application-assigned channel name | Never use as identity or authorization |
+| `protocol` | Application-chosen subprotocol string | Validate version/protocol; not authentication |
+| `ordered` | Whether message ordering is enforced | Choose per semantics; never assume all channels are ordered |
+| `maxRetransmits` | Caps retransmission attempts | Messages can drop; handle missing data |
+| `maxPacketLifeTime` | Caps retransmission time window (milliseconds) | Suitable for real-time data that can expire |
+| `bufferedAmount` | Bytes queued in the user agent awaiting send | Used for backpressure and capping memory |
+| `readyState` | connecting/open/closing/closed | Send only when open; handle closure/reconnect |
+| `binaryType` | Binary type when receiving data | Validate Blob/ArrayBuffer and enforce byte limits |
+| `RTCSctpTransport.maxMessageSize` | Negotiated max message size | Never send payloads exceeding the limit |
 
-### 2.4. DataChannel không phải signaling
+### 2.4. DataChannel is not signaling
 
-Signaling thường dùng HTTPS/WSS để trao đổi SDP, ICE candidate, room membership và sự kiện cuộc gọi. DataChannel chỉ hoạt động sau khi peer connection được thiết lập. Không gửi access token, TURN secret hoặc thông tin xác thực chỉ vì DataChannel đã được mã hóa.
+Signaling normally uses HTTPS/WSS to exchange SDP, ICE candidates, room membership, and call events. DataChannel works only after the peer connection is established. Do not send access tokens, TURN secrets, or authentication material simply because DataChannel is encrypted.
 
-Nếu DataChannel dùng để điều khiển cuộc gọi, ví dụ mute peer, kick participant, bật recording hoặc đổi quyền, server vẫn phải kiểm tra authorization. Không cấp quyền quản trị chỉ dựa vào việc một message đến từ DataChannel đang mở.
+If DataChannel triggers call control actions—such as muting peers, kicking participants, starting recording, or altering roles—the server must still enforce authorization. Never grant admin privileges simply because a message arrived over an open DataChannel.
 
-## 3. Mã hóa transport và xác thực peer
+## 3. Transport encryption and peer authentication
 
-### 3.1. DTLS bảo vệ đường truyền
+### 3.1. DTLS protects the transport path
 
-Khi DataChannel mở, SCTP message được vận chuyển qua DTLS. Điều này giúp bảo vệ confidentiality và integrity trên transport giữa các DTLS endpoint. Một người nghe lén mạng không thể đọc payload DataChannel theo cách đọc TCP/UDP plaintext thông thường.
+When a DataChannel opens, SCTP messages travel over DTLS. This protects confidentiality and integrity on the transport between the DTLS endpoints. A network eavesdropper cannot read DataChannel payloads the way they would read plaintext TCP/UDP.
 
-Tuy nhiên, mã hóa chỉ bảo vệ dữ liệu tới endpoint đã thương lượng. Nếu signaling cho phép attacker thay SDP/fingerprint hoặc gắn peer connection với tài khoản sai, hai phía có thể thiết lập transport được mã hóa tới endpoint không mong muốn. DTLS không tự biết tên tài khoản, vai trò trong phòng hay quan hệ người dùng mà sản phẩm hiển thị.
+However, encryption protects data only up to the negotiated endpoint. If signaling lets an attacker replace SDP/fingerprints or bind a peer connection to the wrong account, both sides may establish an encrypted transport to an unintended endpoint. DTLS has no inherent awareness of account usernames, room roles, or user relationships displayed in the product.
 
-### 3.2. Gắn DataChannel với danh tính đã xác thực
+### 3.2. Binding DataChannel to an authenticated identity
 
-Trước khi tạo hoặc chấp nhận peer connection, signaling server cần:
+Before creating or accepting a peer connection, the signaling server must:
 
-1. Xác thực session hoặc access token của client.
-2. Kiểm tra user có quyền tham gia room/call.
-3. Tạo call ID hoặc connection generation duy nhất.
-4. Gắn peer ID với identity lấy từ session server-side.
-5. Chỉ relay offer/answer/candidate giữa peer có quan hệ hợp lệ.
-6. Thu hồi membership và từ chối message khi user rời phòng hoặc bị revoke.
+1. Authenticate the client's session or access token.
+2. Verify the user is authorized to join the room/call.
+3. Create a unique call ID or connection generation.
+4. Bind the peer ID to the identity derived from the server-side session.
+5. Relay offers/answers/candidates only between authorized peers.
+6. Revoke membership and reject messages when users leave or access is revoked.
 
-Không tin `senderId`, `targetId`, `roomId` hoặc role do client gửi mà chưa đối chiếu state phía server. DataChannel event không chứa danh tính nghiệp vụ đã được chứng thực.
+Never trust client-supplied `senderId`, `targetId`, `roomId`, or roles without cross-checking server state. DataChannel events contain no authenticated business identity.
 
-### 3.3. SFU và giới hạn E2EE
+### 3.3. SFUs and E2EE limitations
 
-Trong kết nối peer-to-peer trực tiếp, DTLS/SCTP kết thúc ở hai browser. Trong kiến trúc có SFU/gateway, transport có thể kết thúc ở server; implementation có thể terminate DataChannel rồi relay message qua kết nối khác. Khi đó server có thể đọc payload ở tầng ứng dụng.
+In direct peer-to-peer connections, DTLS/SCTP terminates at the two browsers. In architectures with an SFU/gateway, transport may terminate at the server; implementations can terminate the DataChannel and relay messages over another connection. In that case, the server can read application-layer payloads.
 
-Nếu yêu cầu server trung gian không đọc được nội dung, cần thêm E2EE ở application payload với key management, xác thực peer, rotation/rekey khi thành viên thay đổi và chống replay. E2EE payload không mã hóa metadata như room ID, thời điểm, kích thước message hoặc địa chỉ IP; cũng không bảo vệ endpoint bị XSS.
+If intermediary servers must not read contents, add application-payload E2EE with key management, peer authentication, rotation/rekeying on membership changes, and replay protection. Payload E2EE does not encrypt metadata such as room ID, timestamps, message size, or IP addresses; nor does it protect endpoints compromised by XSS.
 
-## 4. Thiết kế protocol message an toàn
+## 4. Designing a secure message protocol
 
-### 4.1. Envelope rõ ràng và có version
+### 4.1. Explicit, versioned envelope
 
-Đừng gửi chuỗi tự do rồi đoán ý nghĩa bằng prefix hoặc split ký tự. Định nghĩa envelope thống nhất:
+Do not send ad-hoc strings and guess meaning using prefixes or character splitting. Define a consistent envelope:
 
 ```json
 {
@@ -115,28 +115,28 @@ Nếu yêu cầu server trung gian không đọc được nội dung, cần thê
   "sequence": 18,
   "sentAt": 1790000000000,
   "payload": {
-    "text": "Xin chào"
+    "text": "Hello"
   }
 }
 ```
 
-Các trường có mục đích riêng:
+Each field serves a clear purpose:
 
-- `version`: version protocol để client từ chối hoặc negotiate phiên bản không hỗ trợ.
-- `type`: allowlist loại message được phép.
-- `messageId`: ID duy nhất để deduplicate hoặc đối chiếu acknowledgement.
-- `callId`: ràng buộc message với cuộc gọi hiện tại.
-- `sequence`: số thứ tự ở tầng ứng dụng nếu workflow cần phát hiện gap/replay.
-- `sentAt`: metadata hỗ trợ quan sát; không dùng timestamp client làm nguồn tin cậy duy nhất.
-- `payload`: schema riêng theo từng type.
+- `version`: protocol version so clients reject or negotiate unsupported versions.
+- `type`: allowlist of permitted message types.
+- `messageId`: unique ID for deduplication or matching acknowledgements.
+- `callId`: binds the message to the active call.
+- `sequence`: application-layer sequence number if workflows need gap/replay detection.
+- `sentAt`: observability metadata; never trust client timestamps as an authoritative source.
+- `payload`: per-type schema.
 
-Không để payload tự khai báo sender identity có thẩm quyền. Nếu cần hiển thị sender, server gắn identity với signaling session hoặc ký/ủy quyền metadata theo thiết kế.
+Never let the payload self-declare authoritative sender identity. If sender display is needed, bind identity at the server via the signaling session or sign/authorize metadata by design.
 
-### 4.2. Parse và validate trước khi xử lý
+### 4.2. Parse and validate before processing
 
-Dữ liệu nhận từ peer là input không tin cậy, dù DTLS đã mã hóa. Parse JSON trong try/catch, kiểm tra object shape, field allowlist, type, độ dài chuỗi, range số, nested depth và tổng byte. Từ chối field thừa nếu protocol không cho phép; tránh chuyển object tùy ý vào business logic.
+Data received from a peer is untrusted input, even when DTLS-encrypted. Parse JSON inside a try/catch and validate object shape, allowlisted fields, types, string lengths, numeric ranges, nesting depth, and total bytes. Reject unexpected fields if disallowed by the protocol; never pass arbitrary objects directly into business logic.
 
-Ví dụ validator tối thiểu cho chat:
+Example minimal validator for chat:
 
 ```javascript
 function parseChatMessage(data) {
@@ -182,11 +182,11 @@ function parseChatMessage(data) {
 }
 ```
 
-Validator này là ví dụ cơ bản. Production cần schema validation thống nhất giữa client/server, kiểm tra quyền của từng message type, rate limit và giới hạn tổng memory. Không dùng `JSON.parse` thành công làm bằng chứng payload hợp lệ.
+This validator is a basic example. Production needs consistent client/server schema validation, per-message-type authorization checks, rate limiting, and total memory caps. Never treat successful `JSON.parse` as proof a payload is valid.
 
-### 4.3. Render dữ liệu như text
+### 4.3. Render data as text
 
-Chat text, tên file, tên peer và error message phải được coi là dữ liệu. Dùng `textContent` hoặc framework rendering an toàn. Không nối payload vào `innerHTML`, template HTML tùy ý hoặc URL scheme không kiểm soát.
+Chat text, filenames, peer names, and error messages must be treated as data. Use `textContent` or safe framework rendering. Never concatenate payloads into `innerHTML`, arbitrary HTML templates, or unvalidated URL schemes.
 
 ```javascript
 function renderChatMessage(container, message) {
@@ -196,14 +196,14 @@ function renderChatMessage(container, message) {
 }
 ```
 
-Nếu ứng dụng cần rich text, dùng parser/renderer có allowlist và sanitizer được duy trì. Không cho DataChannel message tạo script, iframe, event handler hoặc link nguy hiểm.
+If the application requires rich text, use a maintained allowlist parser and sanitizer. Never let DataChannel messages inject scripts, iframes, event handlers, or dangerous links.
 
 
-## 5. Reliability, ordering và semantics của message
+## 5. Reliability, ordering, and message semantics
 
-### 5.1. Reliable và partially reliable
+### 5.1. Reliable vs. partially reliable
 
-Mặc định DataChannel có ordered delivery và reliable retransmission. Có thể cấu hình channel để bỏ qua một số lần retransmission hoặc giới hạn thời gian retransmission:
+By default, DataChannel provides ordered delivery and reliable retransmission. Channels can be configured to limit retransmissions or cap retransmission lifetime:
 
 ```javascript
 const chatChannel = pc.createDataChannel("chat", {
@@ -221,17 +221,17 @@ const telemetryChannel = pc.createDataChannel("telemetry", {
 });
 ```
 
-`maxPacketLifeTime` và `maxRetransmits` là hai lựa chọn loại trừ nhau. Khi đặt một trong hai, channel trở thành partially reliable; message có thể không tới đích. Dữ liệu chat, lệnh nghiệp vụ hoặc file chunk thường cần reliable delivery. Dữ liệu trạng thái thời gian thực như vị trí con trỏ hoặc telemetry mới có thể chấp nhận bỏ message cũ.
+`maxPacketLifeTime` and `maxRetransmits` are mutually exclusive options. Setting either makes the channel partially reliable; messages may be dropped. Chat, business commands, or file chunks normally require reliable delivery. Ephemeral real-time state like cursor positions or telemetry can afford dropping stale updates.
 
-Đừng dùng unreliable mode cho thao tác có side effect nếu protocol không có acknowledgement, retry và idempotency. Không giả định SCTP reliable delivery thay thế xác nhận nghiệp vụ: channel có thể đóng sau khi message đã được queue nhưng trước khi ứng dụng phía nhận xử lý xong.
+Do not use unreliable mode for operations with side effects unless the protocol adds acknowledgements, retries, and idempotency. Do not assume SCTP reliable delivery replaces business confirmation: a channel can close after a message is queued locally but before the receiving application finishes processing it.
 
-### 5.2. Ordering ở transport và sequence ở ứng dụng
+### 5.2. Transport ordering vs. application sequence
 
-`ordered: true` đảm bảo thứ tự message trên cùng DataChannel stream theo semantics của SCTP. Nó không sắp xếp message giữa nhiều DataChannel, nhiều peer connection hoặc nhiều session reconnect. Nếu workflow cần thứ tự xuyên reconnect, dùng sequence/generation ở tầng ứng dụng.
+`ordered: true` guarantees message order within a single DataChannel stream per SCTP semantics. It does not order messages across multiple DataChannels, multiple peer connections, or session reconnects. If workflows require ordering across reconnects, use application-level sequence/generation numbers.
 
-Khi `ordered: false`, message có thể tới theo thứ tự khác hoặc bị mất nếu cấu hình partially reliable. Protocol phải xác định message nào có thể bỏ qua, message nào cần snapshot mới thay thế và cách phát hiện gap. Không áp dụng một cấu hình reliability cho mọi loại dữ liệu.
+When `ordered: false`, messages can arrive out of order or be dropped if partially reliable. The protocol must define which messages may be skipped, which require fresh snapshots, and how to detect gaps. Never apply one reliability profile to every data type.
 
-### 5.3. Tạo channel với options có chủ đích
+### 5.3. Creating channels with intentional options
 
 ```javascript
 const controlChannel = pc.createDataChannel("control-v1", {
@@ -246,19 +246,19 @@ const cursorChannel = pc.createDataChannel("cursor-v1", {
 });
 ```
 
-`protocol` chỉ là subprotocol string để hai phía nhận diện cách diễn giải dữ liệu. Peer độc hại có thể gửi message không tuân thủ protocol đã khai báo; receiver vẫn phải kiểm tra schema và quyền.
+`protocol` is simply a subprotocol string helping both sides interpret data. A malicious peer can send messages violating the declared protocol; receivers must still enforce schemas and permissions.
 
-### 5.4. Negotiated channel và channel ID
+### 5.4. Negotiated channels and channel IDs
 
-Nếu dùng `negotiated: true`, hai peer phải tạo channel tương ứng với cùng ID theo quy trình ứng dụng. ID trùng không chứng minh peer đáng tin. Kiểm tra channel label, protocol, reliability settings và trạng thái sau khi mở; từ chối channel ngoài allowlist.
+If using `negotiated: true`, both peers must create matching channels with the same ID according to application flow. Matching IDs do not prove peer trustworthiness. Verify channel label, protocol, reliability settings, and state after opening; reject channels outside an allowlist.
 
-Không tạo channel mới vô hạn khi nhận message hoặc event từ peer. Giới hạn số channel, số stream và loại channel được phép cho mỗi peer connection.
+Never create unlimited new channels on peer events or messages. Cap allowed channels, streams, and channel types per peer connection.
 
-## 6. Giới hạn message, backpressure và chống cạn tài nguyên
+## 6. Message limits, backpressure, and preventing resource exhaustion
 
-### 6.1. Kích thước message tối đa
+### 6.1. Maximum message size
 
-Giới hạn message phụ thuộc browser, SCTP association và tham số `max-message-size` được thương lượng trong SDP. Có thể xem `pc.sctp.maxMessageSize` khi SCTP transport sẵn sàng. Không giả định mọi browser cho phép gửi payload nhiều megabyte trong một lần `send()`.
+Message limits depend on browser, SCTP association, and the `max-message-size` parameter negotiated in SDP. You can inspect `pc.sctp.maxMessageSize` once the SCTP transport is ready. Never assume every browser permits sending multi-megabyte payloads in a single `send()` call.
 
 ```javascript
 function getSafeChunkSize(pc) {
@@ -268,20 +268,20 @@ function getSafeChunkSize(pc) {
       ? negotiated
       : 64 * 1024;
 
-  // Giới hạn ứng dụng nhỏ hơn transport limit để giảm memory spike.
+  // Application cap smaller than transport limit to curb memory spikes.
   return Math.min(16 * 1024, transportLimit);
 }
 ```
 
-Ví dụ chọn chunk 16 KiB để dễ quản lý memory và retry; đây không phải giới hạn chuẩn cho mọi ứng dụng. Đặt giới hạn ứng dụng riêng cho text, binary, file và loại message. Từ chối message quá lớn trước khi parse hoặc allocate buffer bổ sung.
+Choosing a 16 KiB chunk in the example simplifies memory management and retries; it is not a universal limit for all applications. Set separate application caps for text, binary, files, and message types. Reject oversized messages before parsing or allocating extra buffers.
 
-### 6.2. bufferedAmount là queue, không phải acknowledgement
+### 6.2. bufferedAmount is a queue, not an acknowledgement
 
-`bufferedAmount` cho biết số byte dữ liệu đã được ứng dụng queue qua `send()` nhưng chưa được browser gửi xuống transport. Nó không chứng minh peer đã nhận, xác thực hay xử lý message. Để biết peer đã xử lý, protocol cần application-level acknowledgement gắn với `messageId`.
+`bufferedAmount` reports the number of bytes queued by the application via `send()` that the browser has not yet pushed down to transport. It does not prove the peer received, validated, or processed the message. To confirm peer processing, the protocol needs application-level acknowledgements tied to `messageId`.
 
-Nếu producer gửi nhanh hơn network, queue tăng và memory tiêu thụ tăng. Dừng producer khi queue vượt high-water mark; tiếp tục khi `bufferedamountlow` báo queue giảm xuống dưới threshold.
+If a producer sends faster than the network drains, the queue grows and memory consumption rises. Pause producers when the queue exceeds a high-water mark; resume when `bufferedamountlow` signals the queue dropped below threshold.
 
-### 6.3. Hàm gửi có backpressure
+### 6.3. Sending with backpressure
 
 ```javascript
 function waitForBufferedAmountLow(channel) {
@@ -332,25 +332,25 @@ async function sendWithBackpressure(channel, data) {
 }
 ```
 
-Đây là baseline cho một producer. Nếu nhiều task cùng gọi `sendWithBackpressure`, hãy serialize chúng qua một queue duy nhất; nếu không, nhiều producer có thể cùng vượt high-water mark. Luôn bắt lỗi từ `send()`: `InvalidStateError` khi channel không mở, `TypeError` khi message vượt giới hạn và `OperationError` khi buffer không thể nhận thêm dữ liệu.
+This is a baseline for a single producer. If multiple tasks call `sendWithBackpressure` concurrently, serialize them through a single queue; otherwise concurrent producers can push past the high-water mark simultaneously. Always catch `send()` errors: `InvalidStateError` when closed, `TypeError` when exceeding size limits, and `OperationError` when buffers cannot accept more data.
 
-### 6.4. Chống memory exhaustion
+### 6.4. Preventing memory exhaustion
 
-Ngoài giới hạn mỗi message, cần giới hạn tổng byte đang chờ, tổng byte nhận theo phiên, số message mỗi giây, số file đồng thời, số chunk chờ và thời gian hoàn tất. Không tích lũy vô hạn message trong array hoặc UI DOM. Có thể áp dụng quota theo user, room, device và account tier.
+Beyond per-message limits, cap total queued bytes, total received bytes per session, messages per second, concurrent files, pending chunks, and completion timeouts. Never accumulate unbounded messages in arrays or UI DOM nodes. Quotas can be enforced per user, room, device, and account tier.
 
-Khi nhận message bất thường, từ chối sớm, đóng channel hoặc peer connection theo chính sách, ghi event đã redacted và rate limit sender. Không log toàn bộ payload hoặc file bytes.
+Upon anomalous messages, reject early, close the channel or peer connection per policy, log a redacted event, and rate-limit the sender. Never log raw payloads or file bytes.
 
-### 6.5. Application acknowledgement, retry và idempotency
+### 6.5. Application acknowledgements, retries, and idempotency
 
-Nếu message kích hoạt hành động nghiệp vụ, gửi ACK chỉ sau khi receiver đã validate và xử lý thành công. ACK chứa `messageId` hoặc operation ID; sender retry theo timeout với giới hạn số lần. Receiver lưu deduplication key trong phạm vi call/session để không áp dụng side effect hai lần.
+If a message triggers a business action, send an ACK only after the receiver validates and finishes processing. ACKs include `messageId` or an operation ID; senders retry on timeout with capped attempts. Receivers store deduplication keys scoped to call/session so side effects never apply twice.
 
-Ví dụ: lệnh `document.update` có thể được gửi lại sau reconnect. Nếu receiver không deduplicate, cùng một thay đổi có thể được áp dụng nhiều lần. Với thao tác quan trọng, server vẫn là nguồn xác thực và trạng thái cuối cùng; DataChannel không thay thế transaction hay audit log phía server.
+For example, a `document.update` command may be retransmitted after a reconnect. Without deduplication on the receiver, the same mutation could apply multiple times. For critical operations, the server remains the source of truth and authorization; DataChannel never replaces server-side transactions or audit logs.
 
-## 7. Truyền file và binary data an toàn
+## 7. Safe file and binary data transfer
 
-### 7.1. Không gửi toàn bộ file trong một message
+### 7.1. Never send an entire file in one message
 
-File lớn cần được chia thành chunk. Metadata ban đầu có thể gồm:
+Large files must be chunked. Initial metadata may look like:
 
 ```json
 {
@@ -366,23 +366,23 @@ File lớn cần được chia thành chunk. Metadata ban đầu có thể gồm
 }
 ```
 
-Metadata từ peer là không tin cậy. Receiver phải kiểm tra:
+Peer metadata is untrusted. The receiver must verify:
 
-- User có quyền gửi file vào room và recipient có quyền nhận hay không.
-- Recipient đã chấp thuận nhận file nếu sản phẩm yêu cầu consent.
-- `size` nằm dưới quota, ví dụ giới hạn 10 MiB cho lab.
-- `chunkSize` và `chunkCount` khớp nhau, không âm và không vượt giới hạn.
-- `name` chỉ là nhãn hiển thị; loại bỏ path separator, control character và tên gây nhầm lẫn.
-- `mediaType` chỉ là gợi ý; không tin MIME type do sender khai báo.
-- `transferId` duy nhất, có timeout và không trùng phiên đang hoạt động.
+- The user is authorized to send files in the room and the recipient is permitted to receive.
+- The recipient has consented to accept the file if required by the product.
+- `size` is within quota, e.g., a 10 MiB limit in a lab.
+- `chunkSize` and `chunkCount` align, are positive, and stay within bounds.
+- `name` is display-only; strip path separators, control characters, and deceptive names.
+- `mediaType` is only a hint; never trust sender-declared MIME types.
+- `transferId` is unique, has a timeout, and does not collide with an active transfer.
 
 ### 7.2. Chunk framing
 
-Có thể gửi metadata bằng JSON text, sau đó gửi binary chunk theo một protocol đã định nghĩa. Nếu chỉ cho phép một transfer hoạt động trên mỗi channel, mỗi binary message có thể chứa header sequence 4 byte và payload. Receiver kiểm tra sequence, số byte và trạng thái transfer trước khi giữ chunk.
+Metadata can be sent as JSON text, followed by binary chunks under a defined protocol. If only one transfer runs at a time per channel, each binary message can carry a 4-byte sequence header and payload. Receivers verify sequence, byte count, and transfer state before keeping a chunk.
 
-Không ghép binary chunk tùy tiện với message text mà không có framing. Nếu cho phép nhiều transfer đồng thời, header phải mang transfer ID; nếu không, dữ liệu của hai file có thể bị trộn.
+Never interleave raw binary chunks with text messages without framing. If concurrent transfers are supported, frames must carry a transfer ID; otherwise bytes from two files can intermix.
 
-Ví dụ sender đọc từng slice và chờ backpressure:
+Example sender reading slices and respecting backpressure:
 
 ```javascript
 async function sendFileChunks(channel, file, chunkSize) {
@@ -406,54 +406,54 @@ async function sendFileChunks(channel, file, chunkSize) {
 }
 ```
 
-Trong ví dụ này chỉ một transfer được gửi tại một thời điểm; receiver gắn chuỗi chunk với transfer metadata đang active. Protocol thực tế nên mang transfer ID trong từng frame nếu cần multiplex.
+This example sends one transfer at a time; the receiver binds incoming chunks to the active transfer metadata. Real protocols should include a transfer ID inside each frame if multiplexing is needed.
 
-### 7.3. Kiểm tra file ở phía nhận
+### 7.3. Validating files on the receiving side
 
-Receiver phải từ chối chunk sai sequence, chunk vượt kích thước, tổng byte vượt `size`, transfer hết hạn hoặc file không được chấp nhận. Chỉ tạo Blob sau khi đã nhận đủ chunk và xác minh digest theo thuật toán đã thống nhất.
+The receiver must reject out-of-sequence chunks, oversized chunks, total bytes exceeding `size`, expired transfers, or unaccepted files. Construct a Blob only after all chunks arrive and the digest matches per the agreed algorithm.
 
-`Blob.type`, filename và MIME type do sender cung cấp không chứng minh file an toàn. Không render HTML/SVG hoặc mở file trực tiếp trong origin ứng dụng nếu không có isolation phù hợp. Tải xuống dưới dạng attachment, dùng object URL có kiểm soát và revoke URL khi không còn cần.
+`Blob.type`, filename, and sender-supplied MIME type do not prove a file is safe. Never render HTML/SVG or open files directly inside the application origin without proper isolation. Download as an attachment, manage object URLs carefully, and revoke URLs when no longer needed.
 
-### 7.4. Integrity và malware scanning
+### 7.4. Integrity and malware scanning
 
-Hash như SHA-256 giúp phát hiện dữ liệu truyền bị thiếu hoặc sai so với metadata đã thống nhất; nó không chứng minh sender đáng tin nếu attacker có thể tự tạo cả file lẫn hash. Nếu file cần được lưu vào hệ thống, upload tới server có authorization, kiểm tra loại file thực tế, quét malware, giới hạn dung lượng và lưu ở nơi tách biệt.
+Hashes like SHA-256 detect truncated or altered data relative to agreed metadata; they do not prove the sender is trustworthy if an attacker can forge both the file and the hash. If files are stored in the system, upload to an authorized server, verify actual file signatures, scan for malware, cap storage size, and isolate storage.
 
-Nếu yêu cầu authenticity cao, ký metadata hoặc digest bằng khóa gắn với danh tính đã xác minh. Chữ ký cần xác định rõ ai ký, key rotation và cách thu hồi. DTLS integrity chỉ bảo vệ packet trên transport tới endpoint, không thay thế chữ ký ứng dụng hoặc malware scanning.
+Where strong authenticity is required, sign metadata or digests with keys bound to verified identities. Signatures require clear signer attribution, key rotation, and revocation. DTLS integrity protects packets only on the transport to the endpoint; it does not replace application signatures or malware scanning.
 
-### 7.5. Hủy và resume transfer
+### 7.5. Canceling and resuming transfers
 
-Cho phép message `file.cancel`, timeout transfer không hoạt động và giải phóng chunk đã buffer. Khi reconnect, không tiếp tục transfer chỉ dựa trên transfer ID cũ; kiểm tra call generation, quyền user và trạng thái file. Resume cần protocol xác định chunk đã nhận, checksum theo chunk hoặc digest cuối, quota và idempotency.
+Support a `file.cancel` message, expire idle transfers, and free buffered chunks. Upon reconnect, never resume transfers based solely on an old transfer ID; re-verify call generation, user permissions, and file state. Resuming requires a protocol tracking received chunks, per-chunk checksums or final digests, quotas, and idempotency.
 
-## 8. Signaling, SOP/CORS và các lớp bảo vệ xung quanh DataChannel
+## 8. Signaling, SOP/CORS, and protective layers around DataChannel
 
-### 8.1. DataChannel không đi qua CORS
+### 8.1. DataChannel does not pass through CORS
 
-CORS kiểm soát việc JavaScript đọc HTTP response cross-origin; nó không quyết định message nào được phép gửi qua DataChannel. DataChannel hoạt động trên peer connection đã thiết lập bằng ICE/DTLS/SCTP. Quyền tham gia cuộc gọi và quyền gửi loại message nào do signaling và protocol ứng dụng quyết định.
+CORS controls whether JavaScript can read cross-origin HTTP responses; it does not govern which messages may be sent over a DataChannel. DataChannel runs over a peer connection established via ICE/DTLS/SCTP. Room participation and message authorization are governed by signaling and the application protocol.
 
-SOP cũng không xác thực peer từ xa. Một peer có thể ở origin khác nhưng vẫn gửi message sau khi signaling cho phép kết nối. Ngược lại, script XSS cùng origin có thể thao tác DataChannel mà trang đang giữ. Đừng nhầm same-origin policy với peer authorization.
+SOP does not authenticate remote peers either. A peer on another origin can still send messages once signaling allows the connection. Conversely, same-origin XSS scripts can manipulate any DataChannel held by the page. Never confuse Same-Origin Policy with peer authorization.
 
-### 8.2. Signaling server phải kiểm tra Origin và quyền
+### 8.2. Signaling server must check Origin and permissions
 
-Nếu signaling dùng WebSocket, kiểm tra `Origin` trong handshake, xác thực cookie/token, chống CSRF khi dùng cookie và kiểm tra room membership. CORS không thay thế WebSocket origin validation. Server phải tự gắn sender identity từ session và chỉ relay SDP/candidate tới peer được phép.
+If signaling uses WebSockets, validate `Origin` during the handshake, authenticate cookies/tokens, prevent CSRF when using cookies, and check room membership. CORS does not replace WebSocket origin validation. The server must attach sender identity from the session and relay SDP/candidates only to authorized peers.
 
-Khi peer connection đã mở, server có thể không nhìn thấy từng DataChannel message nếu kết nối là peer-to-peer trực tiếp. Vì vậy, authorization ở thời điểm join chưa đủ cho mọi nghiệp vụ: message type nhạy cảm có thể cần server-mediated authorization, token capability ngắn hạn hoặc E2EE protocol có chữ ký tùy yêu cầu.
+Once a peer connection opens, the server may not see individual DataChannel messages if the connection is direct peer-to-peer. Hence, join-time authorization alone is insufficient for every workflow: sensitive message types may require server-mediated authorization, short-lived capability tokens, or signed E2EE protocols as needed.
 
-### 8.3. XSS trên endpoint có thể đọc dữ liệu trước/sau mã hóa
+### 8.3. XSS on endpoints can read data before/after encryption
 
-XSS cùng origin có thể đọc message trước khi gọi `send()`, đăng ký `onmessage`, giả UI, gửi message thay mặt người dùng và truy cập file được chọn trong trang. DTLS không ngăn mã độc đang chạy trong endpoint hợp lệ.
+Same-origin XSS can read messages prior to `send()`, register `onmessage` listeners, spoof UI, send messages on the user's behalf, and access files selected in the page. DTLS cannot stop malicious code executing inside a legitimate endpoint.
 
-Phòng vệ:
+Defenses:
 
-- Dùng safe DOM APIs và output encoding; không render DataChannel payload bằng HTML.
-- Dùng CSP nonce/hash, Trusted Types và giảm third-party script.
-- Không lưu token/secret trong DataChannel message hoặc DOM lâu hơn cần thiết.
-- Xác nhận người dùng trước hành động nhạy cảm như nhận file, bật recording hoặc điều khiển thiết bị.
-- Ràng buộc channel với call ID, user session và generation đã xác thực.
-- Từ chối message khi room membership bị revoke hoặc peer connection cũ đã đóng.
+- Use safe DOM APIs and output encoding; never render DataChannel payloads as HTML.
+- Use CSP nonces/hashes, Trusted Types, and minimize third-party scripts.
+- Do not store tokens/secrets inside DataChannel messages or the DOM longer than needed.
+- Require user confirmation before sensitive actions like accepting files, enabling recording, or controlling devices.
+- Bind channels to authenticated call IDs, user sessions, and generations.
+- Reject messages when room membership is revoked or old peer connections close.
 
-### 8.4. CSP và signaling endpoint
+### 8.4. CSP and signaling endpoints
 
-CSP có thể giới hạn script và các endpoint fetch/WebSocket qua `connect-src`:
+CSP can restrict scripts and fetch/WebSocket endpoints via `connect-src`:
 
 ```http
 Content-Security-Policy:
@@ -465,64 +465,64 @@ Content-Security-Policy:
   frame-ancestors 'self'
 ```
 
-Nonce phải được sinh ngẫu nhiên theo từng response và gắn đúng vào script được phép. `connect-src` giới hạn các kết nối web như fetch/XHR/WebSocket tới signaling service; nó không thay thế peer authentication, message validation hoặc authorization của DataChannel.
+Nonces must be randomly generated per response and attached strictly to authorized scripts. `connect-src` limits web connections like fetch/XHR/WebSockets to the signaling service; it does not replace peer authentication, message validation, or DataChannel authorization.
 
-### 8.5. CSRF và hành động nhạy cảm
+### 8.5. CSRF and sensitive actions
 
-Nếu ứng dụng dùng cookie session, các endpoint HTTP thay đổi trạng thái — tạo room, cấp TURN credential, lưu file, bật recording, mời peer hoặc revoke participant — cần CSRF defense phù hợp. Dùng CSRF token, SameSite cookie, kiểm tra Origin/Referer theo thiết kế và authorization server-side.
+If the app uses cookie-based sessions, state-changing HTTP endpoints—creating rooms, minting TURN credentials, saving files, enabling recording, inviting peers, or revoking participants—need CSRF defenses. Use CSRF tokens, SameSite cookies, Origin/Referer validation as designed, and server-side authorization.
 
-Không thực hiện hành động nhạy cảm chỉ vì nhận được message DataChannel. Peer có thể gửi lệnh giả hoặc phát lại lệnh cũ; receiver phải kiểm tra capability, call generation, role, nonce/sequence và xác nhận với server khi cần.
+Never execute sensitive actions solely because a DataChannel message arrived. Peers can send forged commands or replay old ones; receivers must verify capabilities, call generation, roles, nonces/sequences, and confirm with the server when needed.
 
-### 8.6. E2EE payload và key management
+### 8.6. E2EE payloads and key management
 
-Nếu DataChannel đi qua gateway/SFU có thể đọc payload và sản phẩm yêu cầu trung gian không được đọc nội dung, có thể mã hóa payload ở tầng ứng dụng. Thiết kế cần có:
+If DataChannels traverse a gateway/SFU that could read payloads and the product requires hiding content from intermediaries, payloads can be encrypted at the application layer. Design requirements include:
 
-- Khóa phiên được tạo và phân phối tới đúng peer.
-- Binding khóa với identity đã xác minh qua signaling.
-- Authenticated encryption (AEAD) và nonce duy nhất cho mỗi khóa.
-- Sequence/counter và chống replay.
-- Re-key khi participant join/leave, quyền bị revoke hoặc thiết bị đổi.
-- Xử lý reconnect, multi-device, key rotation và recovery.
-- Xác định rõ metadata vẫn lộ cho signaling/relay.
+- Session keys generated and distributed to authorized peers.
+- Binding keys to identities verified through signaling.
+- Authenticated encryption (AEAD) with unique nonces per key.
+- Sequence/counters and replay protection.
+- Re-keying when participants join/leave, access is revoked, or devices change.
+- Handling reconnects, multi-device setups, key rotation, and recovery.
+- Explicitly documenting metadata still visible to signaling/relays.
 
-Không tự thiết kế thuật toán mật mã hoặc tái sử dụng nonce. Dùng thư viện/protocol đã được đánh giá và thực hiện threat modeling. E2EE payload không ngăn XSS đọc plaintext ở endpoint hoặc người nhận độc hại lưu lại dữ liệu.
+Never roll your own cryptographic primitives or reuse nonces. Use vetted libraries/protocols and conduct threat modeling. Payload E2EE does not prevent XSS from reading plaintext at endpoints or malicious recipients from saving received data.
 
-## 9. Lifecycle, reconnect và cleanup
+## 9. Lifecycle, reconnect, and cleanup
 
-### 9.1. DataChannel state
+### 9.1. DataChannel states
 
-Các trạng thái chính:
+Key states:
 
-| readyState | Ý nghĩa | Hành động |
+| readyState | Meaning | Action |
 | --- | --- | --- |
-| `connecting` | Chưa sẵn sàng | Không gọi `send()` |
-| `open` | Có thể gửi message | Validate và áp dụng backpressure |
-| `closing` | Đang đóng | Ngừng enqueue dữ liệu mới |
-| `closed` | Đã đóng | Giải phóng queue/task và từ chối message mới |
+| `connecting` | Not ready yet | Do not call `send()` |
+| `open` | Ready to send messages | Validate and apply backpressure |
+| `closing` | Closing down | Stop enqueueing new data |
+| `closed` | Closed | Free queues/tasks and reject new messages |
 
-Theo dõi các event `open`, `message`, `bufferedamountlow`, `error` và `close`. `error` không phải lúc nào cũng cung cấp chi tiết đủ để chẩn đoán; dùng state, signaling logs đã redacted và `getStats()` để bổ sung quan sát.
+Monitor `open`, `message`, `bufferedamountlow`, `error`, and `close` events. `error` does not always provide granular diagnostic details; combine states, redacted signaling logs, and `getStats()` for observability.
 
-### 9.2. Rời phòng hoặc thu hồi quyền
+### 9.2. Leaving a room or permission revocation
 
-Khi user rời room, bị kick hoặc session hết hạn:
+When a user leaves a room, is kicked, or a session expires:
 
-1. Server revoke membership và từ chối message mới.
-2. Dừng hoặc hủy transfer đang hoạt động.
-3. Gửi thông báo kết thúc nếu channel còn mở.
-4. Đóng DataChannel và peer connection.
-5. Giải phóng file chunk, Blob/object URL và listener.
-6. Thu hồi token/capability và TURN credential theo expiry/revocation policy.
-7. Ghi audit event không chứa payload nhạy cảm.
+1. Server revokes membership and rejects new messages.
+2. Stop or cancel active transfers.
+3. Send a termination notice if the channel is still open.
+4. Close DataChannels and peer connections.
+5. Free file chunks, Blobs/object URLs, and listeners.
+6. Revoke tokens/capabilities and TURN credentials per expiry/revocation policies.
+7. Log an audit event free of sensitive payloads.
 
-Không chỉ ẩn chat UI. Nếu channel còn mở, peer vẫn có thể gửi message và tiêu thụ tài nguyên.
+Do not merely hide the chat UI. If the channel remains open, peers can still transmit messages and consume resources.
 
-### 9.3. Reconnect không tiếp tục tin phiên cũ
+### 9.3. Reconnects must not trust stale sessions
 
-Sau reconnect, tạo call generation mới hoặc xác minh generation cũ vẫn còn hiệu lực. Từ chối message có call ID/generation không khớp. Không tự động tái sử dụng message ID hoặc transfer ID nếu deduplication store đã hết hạn. File transfer resume phải xác minh lại user, quyền nhận, digest và các chunk đã nhận.
+After a reconnect, create a new call generation or confirm the prior generation remains valid. Reject messages with mismatched call IDs/generations. Never automatically reuse message IDs or transfer IDs if the deduplication store expired. Resuming file transfers must re-verify the user, receiver permissions, digest, and received chunks.
 
-### 9.4. Dọn event listener và object URL
+### 9.4. Cleaning up event listeners and object URLs
 
-Khi channel đóng, hủy timer, promise chờ buffer, queue và transfer state. Khi tạo link tải file bằng `URL.createObjectURL`, revoke URL sau khi người dùng không còn cần. Không giữ Blob lớn trong memory sau khi transfer kết thúc.
+When a channel closes, clear timers, buffer wait promises, queues, and transfer state. When creating file download links with `URL.createObjectURL`, revoke URLs once no longer needed. Do not keep large Blobs in memory after transfers finish.
 
 ```javascript
 function cleanupDataChannel(channel, handlers = []) {
@@ -536,19 +536,19 @@ function cleanupDataChannel(channel, handlers = []) {
 }
 ```
 
-Trong ứng dụng có nhiều producer, dùng một queue/dispatcher trung tâm để cleanup có thể hủy mọi công việc đang chờ thay vì để Promise và callback tiếp tục enqueue sau khi channel đóng.
+In applications with multiple producers, use a centralized queue/dispatcher so cleanup can cancel all pending work instead of letting Promises and callbacks keep enqueueing after the channel closes.
 
-## 10. Lab local: DataChannel loopback và file chunk
+## 10. Local lab: DataChannel loopback and file chunks
 
-Lab chạy trên `http://localhost:8080` và tạo hai peer connection trong cùng một trang. Nó không dùng signaling server, STUN/TURN hoặc peer ngoài máy. Mục tiêu là quan sát DataChannel, validate message, backpressure và file transfer nhỏ theo chunk.
+The lab runs on `http://localhost:8080` and creates two peer connections inside the same page. It uses no signaling server, STUN/TURN, or external peers. The goal is to observe DataChannel, message validation, backpressure, and small chunked file transfers.
 
-### 10.1. Tạo file HTML
+### 10.1. Create the HTML file
 
-Tạo file `datachannel-security-lab.html`:
+Create `datachannel-security-lab.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -572,7 +572,7 @@ Tạo file `datachannel-security-lab.html`:
 
   <section>
     <h2>Message validation</h2>
-    <input id="chat-text" maxlength="4000" value="Xin chào từ DataChannel">
+    <input id="chat-text" maxlength="4000" value="Hello from DataChannel">
     <button id="send-chat" disabled>Send chat message</button>
     <button id="send-invalid" disabled>Send invalid message</button>
   </section>
@@ -1014,9 +1014,9 @@ Tạo file `datachannel-security-lab.html`:
 </html>
 ```
 
-### 10.2. Phục vụ file trên localhost
+### 10.2. Serve the file on localhost
 
-Tạo `server.mjs`:
+Create `server.mjs`:
 
 ```javascript
 import { createServer } from "node:http";
@@ -1052,86 +1052,86 @@ server.listen(8080, "localhost", () => {
 });
 ```
 
-Chạy server:
+Run server:
 
 ```bash
 node server.mjs
 ```
 
-### 10.3. Thực hiện lab
+### 10.3. Execute the lab
 
-1. Mở `http://localhost:8080`.
-2. Nhấn **Connect local peers** và chờ DataChannel mở.
-3. Gửi chat message; nội dung xuất hiện ở vùng nhận dưới dạng text.
-4. Nhấn **Send invalid message**. Receiver phải từ chối message type `admin.grant` vì không nằm trong allowlist.
-5. Chọn file nhỏ hơn 1 MiB và nhấn **Send file**.
-6. Receiver kiểm tra thứ tự chunk, tổng byte và SHA-256, sau đó hiển thị link tải file.
-7. Thử chọn file lớn hơn 1 MiB; lab phải từ chối trước khi gửi.
-8. Nhấn **Close** và xác nhận channel/peer connection đã đóng.
+1. Open `http://localhost:8080`.
+2. Click **Connect local peers** and wait for DataChannel to open.
+3. Send a chat message; the content appears in the received area as plain text.
+4. Click **Send invalid message**. The receiver must reject message type `admin.grant` because it is outside the allowlist.
+5. Choose a file smaller than 1 MiB and click **Send file**.
+6. The receiver verifies chunk ordering, total bytes, and SHA-256, then displays a download link.
+7. Try selecting a file larger than 1 MiB; the lab must reject it before sending.
+8. Click **Close** and confirm the channels/peer connections closed.
 
-Lab chỉ kiểm tra DataChannel loopback trong cùng browser. Nó không kiểm thử signaling authorization, TURN relay, SFU, peer identity thực tế hoặc E2EE application-level. Hash trong lab kiểm tra tính toàn vẹn so với metadata đã gửi cùng phiên; nó không xác thực người gửi.
+This lab only tests DataChannel loopback within the same browser. It does not test signaling authorization, TURN relays, SFUs, real peer identities, or application-level E2EE. The hash in the lab verifies integrity against metadata sent in the same session; it does not authenticate the sender.
 
-### 10.4. Dọn lab
+### 10.4. Clean up the lab
 
-Dừng Node server bằng Ctrl+C, đóng peer connections và tab. Xóa file lab khỏi thư mục test khi không còn cần. Không gửi file thật, dữ liệu nhạy cảm hoặc file không tin cậy qua môi trường demo.
+Stop the Node server with Ctrl+C, close peer connections and tabs. Delete lab files from the test directory when no longer needed. Never send real files, sensitive data, or untrusted files through demo environments.
 
-## 11. Kiểm thử DataChannel security
+## 11. Testing DataChannel security
 
-### 11.1. Ma trận kiểm thử
+### 11.1. Test matrix
 
-Chạy test trên browser/version thuộc support matrix và mạng khác nhau. Ghi nhận channel state, message type/size, queue depth và kết quả xử lý; không log toàn bộ payload, file bytes hoặc dữ liệu riêng tư.
+Run tests across browsers/versions in the support matrix and varied networks. Record channel states, message types/sizes, queue depths, and handling outcomes; never log raw payloads, file bytes, or private data.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected result |
 | --- | --- | --- |
-| DC-01 | Gửi text khi channel chưa open | Ứng dụng từ chối; không gọi send |
-| DC-02 | Gửi message schema hợp lệ | Receiver validate và xử lý đúng type |
-| DC-03 | Gửi JSON lỗi cú pháp | Receiver bắt lỗi parse, không crash |
-| DC-04 | Gửi type ngoài allowlist như admin.grant | Receiver từ chối; không thực hiện side effect |
-| DC-05 | Gửi version protocol không hỗ trợ | Receiver từ chối hoặc negotiate version theo thiết kế |
-| DC-06 | Gửi message vượt byte limit | Receiver từ chối trước khi xử lý sâu |
-| DC-07 | Gửi chuỗi có HTML/script | Hiển thị dưới dạng text; không thực thi |
-| DC-08 | Gửi message ID trùng | Deduplication ngăn xử lý side effect hai lần |
-| DC-09 | Gửi call ID/generation cũ | Receiver từ chối message stale |
-| DC-10 | Channel ordered reliable | Message trên cùng stream được xử lý đúng thứ tự |
-| DC-11 | Channel unordered/partially reliable | Ứng dụng chịu được gap, reorder hoặc mất message |
-| DC-12 | Gửi nhanh hơn tốc độ mạng | Backpressure giữ queue dưới giới hạn |
-| DC-13 | Channel đóng khi đang chờ bufferedamountlow | Promise kết thúc bằng lỗi; producer dừng |
-| DC-14 | Gửi payload vượt maxMessageSize | Client xử lý send exception; không crash |
-| DC-15 | Peer mở quá nhiều DataChannel | Giới hạn channel/stream và rate limit được áp dụng |
-| DC-16 | File metadata khai báo size quá lớn | Receiver từ chối trước khi allocate buffer |
-| DC-17 | Chunk sai sequence hoặc length | Transfer bị hủy và buffer được giải phóng |
-| DC-18 | File có SHA-256 không khớp | Receiver không cung cấp file như transfer hợp lệ |
-| DC-19 | Filename chứa path separator/control character | Tên hiển thị/tải xuống được làm sạch |
-| DC-20 | File HTML/SVG hoặc MIME giả | File không được render trong origin tin cậy; áp dụng attachment/isolation |
-| DC-21 | User bị revoke giữa transfer | Server từ chối quyền mới; client hủy transfer và đóng channel theo policy |
-| DC-22 | XSS cùng origin gửi/đọc DataChannel | Threat model xác nhận XSS có thể thao tác endpoint; CSP/XSS defense giảm khả năng injection |
-| DC-23 | DataChannel đi qua SFU/gateway | Xác minh điểm kết thúc DTLS/SCTP và khả năng server đọc payload |
-| DC-24 | Reconnect sau khi call kết thúc | Generation cũ và transfer ID stale bị từ chối |
-| DC-25 | Nhiều producer gửi đồng thời | Một dispatcher/queue kiểm soát bufferedAmount và memory |
-| DC-26 | Browser tab bị freeze/discard | Server lease/heartbeat dọn peer stale; không dựa vào unload duy nhất |
+| DC-01 | Send text while channel is not open | Application rejects; does not call send |
+| DC-02 | Send schema-valid message | Receiver validates and handles matching type |
+| DC-03 | Send malformed JSON | Receiver catches parse error without crashing |
+| DC-04 | Send non-allowlisted type like admin.grant | Receiver rejects; no side effects occur |
+| DC-05 | Send unsupported protocol version | Receiver rejects or negotiates version per design |
+| DC-06 | Send message exceeding byte limit | Receiver rejects before deep processing |
+| DC-07 | Send string containing HTML/script | Rendered as text; never executes |
+| DC-08 | Send duplicate message ID | Deduplication prevents executing side effect twice |
+| DC-09 | Send stale call ID/generation | Receiver rejects stale message |
+| DC-10 | Ordered reliable channel | Messages on the same stream are processed in order |
+| DC-11 | Unordered/partially reliable channel | Application tolerates gaps, reordering, or dropped messages |
+| DC-12 | Send faster than network rate | Backpressure keeps queue within bounds |
+| DC-13 | Channel closes while awaiting bufferedamountlow | Promise rejects cleanly; producer stops |
+| DC-14 | Send payload exceeding maxMessageSize | Client handles send exception without crashing |
+| DC-15 | Peer opens excessive DataChannels | Channel/stream caps and rate limits are enforced |
+| DC-16 | File metadata declares oversized size | Receiver rejects before allocating buffers |
+| DC-17 | Chunk out of sequence or wrong length | Transfer cancels and buffers are freed |
+| DC-18 | File with mismatched SHA-256 | Receiver refuses to present file as valid transfer |
+| DC-19 | Filename contains path separators/control characters | Display/download filename is sanitized |
+| DC-20 | HTML/SVG file or spoofed MIME | File is not rendered inside trusted origin; attachment/isolation applied |
+| DC-21 | User revoked mid-transfer | Server rejects new rights; client cancels transfer and closes channel per policy |
+| DC-22 | Same-origin XSS reads/sends DataChannel | Threat model confirms XSS can manipulate endpoint; CSP/XSS defense curbs injection |
+| DC-23 | DataChannel traverses SFU/gateway | Verify DTLS/SCTP termination points and server payload visibility |
+| DC-24 | Reconnect after call ends | Stale generation and stale transfer IDs are rejected |
+| DC-25 | Multiple concurrent producers sending | Single dispatcher/queue bounds bufferedAmount and memory |
+| DC-26 | Browser tab frozen/discarded | Server lease/heartbeat cleans stale peer; does not rely solely on unload |
 
-### 11.2. Kiểm tra bằng DevTools
+### 11.2. Inspecting with DevTools
 
-Trong Chromium:
+In Chromium:
 
-1. Mở `chrome://webrtc-internals` trước khi bắt đầu kết nối.
-2. Tạo peer connection và DataChannel.
-3. Quan sát PeerConnection state, SCTP transport, ICE candidate pair và thống kê.
-4. Dùng DevTools Console để kiểm tra `readyState`, `bufferedAmount`, `ordered`, `maxRetransmits`, `maxPacketLifeTime` và `pc.sctp.maxMessageSize` khi có.
-5. Kiểm tra signaling WebSocket ở Network → WS nếu ứng dụng có signaling.
-6. Kiểm tra log/telemetry có vô tình chứa payload, file name, candidate hoặc user identifier nhạy cảm không.
+1. Open `chrome://webrtc-internals` before starting the connection.
+2. Create the peer connection and DataChannel.
+3. Observe PeerConnection state, SCTP transport, ICE candidate pair, and statistics.
+4. Use DevTools Console to inspect `readyState`, `bufferedAmount`, `ordered`, `maxRetransmits`, `maxPacketLifeTime`, and `pc.sctp.maxMessageSize` where available.
+5. Inspect signaling WebSockets under Network → WS if the app uses signaling.
+6. Check whether logs/telemetry accidentally contain payloads, filenames, candidates, or sensitive user identifiers.
 
-Firefox cung cấp `about:webrtc` để xem PeerConnection, DataChannel và thống kê tùy phiên bản. Không chia sẻ dump nội bộ nếu chưa redacted IP, candidate, SDP, room ID và metadata người dùng.
+Firefox provides `about:webrtc` to inspect PeerConnections, DataChannels, and statistics depending on version. Never share internal dumps without redacting IPs, candidates, SDP, room IDs, and user metadata.
 
-### 11.3. Kiểm tra queue và message size
+### 11.3. Checking queues and message sizes
 
-Ghi lại `bufferedAmount` trước/sau burst test. Xác nhận producer tạm dừng khi vượt high-water mark và tiếp tục khi nhận `bufferedamountlow`. Thử message text và binary có byte length gần giới hạn ứng dụng; không chỉ đo số ký tự vì UTF-8 có thể dùng nhiều byte hơn một ký tự.
+Record `bufferedAmount` before/after burst tests. Confirm producers pause past the high-water mark and resume on `bufferedamountlow`. Test text and binary messages near application byte limits; do not measure character length alone because UTF-8 can take multiple bytes per character.
 
-Kiểm tra `pc.sctp.maxMessageSize` trên browser hỗ trợ; nếu không có giá trị, dùng giới hạn ứng dụng bảo thủ. Đừng dựa vào một con số hard-code như giới hạn phổ quát cho mọi browser và peer.
+Check `pc.sctp.maxMessageSize` on supporting browsers; if unavailable, enforce a conservative application limit. Never rely on a single hardcoded number as a universal limit across all browsers and peers.
 
 ### 11.4. Browser automation
 
-Với Playwright, có thể kiểm tra nội dung nhận được và trạng thái channel:
+With Playwright, you can verify received content and channel states:
 
 ```javascript
 await page.goto("http://localhost:8080");
@@ -1140,7 +1140,7 @@ await page.getByRole("button", { name: "Connect local peers" }).click();
 await expect(page.locator("#status")).toContainText("open");
 
 await page.getByRole("button", { name: "Send chat message" }).click();
-await expect(page.locator("#received")).toContainText("Xin chào");
+await expect(page.locator("#received")).toContainText("Hello");
 
 await page.getByRole("button", { name: "Send invalid message" }).click();
 await expect(page.locator("#log")).toContainText("Unsupported message type");
@@ -1149,119 +1149,119 @@ await page.getByRole("button", { name: "Close" }).click();
 await expect(page.locator("#status")).toContainText("Disconnected");
 ```
 
-Đây là khung test cho lab. Khi chạy trên browser automation, xác nhận quyền mở localhost, WebRTC support và ICE loopback được cho phép. Reset page/context giữa test để tránh channel hoặc transfer state từ lần chạy trước.
+This is a test skeleton for the lab. When running browser automation, confirm localhost access, WebRTC support, and ICE loopback are permitted. Reset pages/contexts between tests to avoid leaking channel or transfer state from prior runs.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common misconceptions
 
-**“DataChannel đã mã hóa nên message đáng tin.”** Sai. DTLS bảo vệ transport; peer vẫn có thể gửi payload độc hại, sai schema hoặc vượt quyền.
+**"DataChannel is encrypted, so messages are trustworthy."** False. DTLS protects transport; peers can still send malicious, malformed, or unauthorized payloads.
 
-**“Label hoặc protocol của channel chứng minh peer là ai.”** Sai. Đây là metadata do ứng dụng đặt, không phải authentication.
+**"Channel label or protocol proves who the peer is."** False. These are application-supplied metadata, not authentication.
 
-**“CORS kiểm soát ai được gửi DataChannel message.”** Sai. CORS áp dụng cho HTTP response; peer authorization do signaling và application protocol quyết định.
+**"CORS controls who can send DataChannel messages."** False. CORS applies to HTTP responses; peer authorization is governed by signaling and application protocols.
 
-**“Reliable DataChannel bảo đảm nghiệp vụ chỉ chạy một lần.”** Sai. Transport reliability không thay thế ACK, idempotency, deduplication và transaction nghiệp vụ.
+**"A reliable DataChannel guarantees business logic executes once."** False. Transport reliability does not replace ACKs, idempotency, deduplication, and business transactions.
 
-**“Ordered channel sắp xếp mọi message trong mọi channel.”** Sai. Ordering áp dụng trong phạm vi stream/channel; nhiều channel và reconnect cần sequence ở tầng ứng dụng.
+**"An ordered channel orders every message across all channels."** False. Ordering applies per stream/channel; cross-channel and reconnect flows need application-level sequences.
 
-**“bufferedAmount là số byte peer đã nhận.”** Sai. Nó là lượng byte đang chờ trong queue gửi của browser; cần ACK ở tầng ứng dụng để biết peer đã xử lý.
+**"bufferedAmount is the number of bytes received by the peer."** False. It is the byte count queued in the browser's send buffer; application ACKs are needed to confirm peer processing.
 
-**“send() có thể nhận file lớn không giới hạn.”** Sai. Có giới hạn message được thương lượng và giới hạn memory; cần chunk, backpressure và quota.
+**"send() accepts arbitrarily large files."** False. Negotiated message limits and memory limits apply; chunking, backpressure, and quotas are required.
 
-**“SHA-256 chứng minh file do người đáng tin gửi.”** Sai. Hash kiểm tra nội dung khớp digest; attacker có thể tạo file và digest của chính họ. Authenticity cần identity/signature.
+**"SHA-256 proves a file was sent by a trusted person."** False. Hashes verify content matches a digest; attackers can craft both a file and its matching digest. Authenticity requires identity/signatures.
 
-**“MIME type do sender gửi là đủ để mở file.”** Sai. Filename và MIME type có thể giả; cần kiểm tra nội dung, attachment và isolation.
+**"Sender-provided MIME type is safe enough to open files."** False. Filenames and MIME types can be spoofed; content verification, attachment download, and isolation are required.
 
-**“Peer-to-peer nghĩa là không có server nào đọc dữ liệu.”** Sai. Signaling luôn có thể thấy metadata; SFU/gateway có thể terminate DTLS/SCTP và đọc payload tùy kiến trúc.
+**"Peer-to-peer means no server ever reads the data."** False. Signaling always sees metadata; SFUs/gateways can terminate DTLS/SCTP and read payloads depending on architecture.
 
-**“DataChannel không bị XSS ảnh hưởng vì đã mã hóa.”** Sai. XSS chạy trong endpoint có thể đọc plaintext, gửi message và thao tác channel.
+**"DataChannel is immune to XSS because it's encrypted."** False. XSS executing in the endpoint can read plaintext, send messages, and manipulate channels.
 
-**“Đóng tab chắc chắn dọn hết session ngay lập tức.”** Sai. Browser có thể freeze/discard; server cần lease/heartbeat và timeout để dọn peer stale.
+**"Closing the tab always cleans up the session immediately."** False. Browsers may freeze/discard tabs; servers need leases/heartbeats and timeouts to clean stale peers.
 
-## 13. Checklist triển khai DataChannel security
+## 13. DataChannel security implementation checklist
 
-Trước khi phát hành, xác nhận:
+Before release, verify:
 
-1. **Peer identity:** gắn peer connection với identity đã xác thực qua signaling; không tin label/protocol.
-2. **Authorization:** kiểm tra room membership, role và quyền message type.
-3. **Protocol version:** có version, allowlist type, message ID và call generation.
-4. **Schema validation:** validate type, length, range, nested data và tổng byte.
-5. **Safe rendering:** hiển thị text bằng safe DOM API; không đưa payload vào HTML sink.
-6. **Transport:** hiểu DTLS/SCTP endpoint và nơi SFU/gateway có thể đọc payload.
-7. **E2EE:** nếu cần, dùng AEAD và key management đã được đánh giá; nonce duy nhất và replay protection.
-8. **Reliability:** chọn ordered/reliable hoặc partially reliable theo semantics.
-9. **Acknowledgement:** dùng ACK, retry có giới hạn, idempotency và deduplication cho side effect.
-10. **Message size:** kiểm tra maxMessageSize và giới hạn ứng dụng.
-11. **Backpressure:** theo dõi bufferedAmount, high/low water mark và serialize nhiều producer.
-12. **Rate limit:** giới hạn message/second, channel count, queue và thời gian xử lý.
-13. **File transfer:** xác minh consent, quota, sequence, size, digest và transfer timeout.
-14. **File handling:** làm sạch filename, không tin MIME type, không render HTML/SVG từ peer.
-15. **Reconnect:** tạo generation mới và từ chối message/transfer stale.
-16. **Cleanup:** đóng channel, peer connection, queue, listener, timer và revoke object URL.
-17. **Signaling:** HTTPS/WSS, Origin validation, authentication, authorization và CSRF defense.
-18. **XSS defense:** CSP, Trusted Types, safe DOM và kiểm soát dependency.
-19. **Observability:** log state/error/metrics đã redacted; không log payload, file bytes hoặc SDP thô.
-20. **Abuse controls:** quota theo user/room, giới hạn băng thông và giám sát bất thường.
-21. **Browser coverage:** kiểm thử browser/version, mạng NAT/firewall và SFU/gateway thực tế.
-22. **Incident response:** có thể revoke peer, đóng room, dừng transfer và thu hồi credential/capability.
+1. **Peer identity:** bind peer connections to authenticated signaling identities; never trust labels/protocols.
+2. **Authorization:** enforce room membership, roles, and per-message-type permissions.
+3. **Protocol version:** include version, type allowlist, message ID, and call generation.
+4. **Schema validation:** validate types, lengths, ranges, nested data, and total bytes.
+5. **Safe rendering:** render text via safe DOM APIs; never pass payloads to HTML sinks.
+6. **Transport:** understand DTLS/SCTP endpoints and where an SFU/gateway can read payloads.
+7. **E2EE:** where needed, use vetted AEAD and key management; unique nonces and replay protection.
+8. **Reliability:** choose ordered/reliable or partially reliable according to semantics.
+9. **Acknowledgements:** use ACKs, bounded retries, idempotency, and deduplication for side effects.
+10. **Message size:** respect maxMessageSize and application caps.
+11. **Backpressure:** monitor bufferedAmount, high/low water marks, and serialize concurrent producers.
+12. **Rate limit:** cap messages/second, channel count, queue depth, and processing time.
+13. **File transfer:** verify consent, quotas, sequence, size, digest, and transfer timeouts.
+14. **File handling:** sanitize filenames, distrust MIME types, never render peer HTML/SVG.
+15. **Reconnect:** mint fresh generations and reject stale messages/transfers.
+16. **Cleanup:** close channels, peer connections, queues, listeners, timers, and revoke object URLs.
+17. **Signaling:** HTTPS/WSS, Origin validation, authentication, authorization, and CSRF defenses.
+18. **XSS defense:** CSP, Trusted Types, safe DOM, and dependency controls.
+19. **Observability:** log redacted state/errors/metrics; never log raw payloads, file bytes, or raw SDP.
+20. **Abuse controls:** per-user/room quotas, bandwidth caps, and anomaly monitoring.
+21. **Browser coverage:** test target browsers/versions, NAT/firewall networks, and real SFUs/gateways.
+22. **Incident response:** ability to revoke peers, close rooms, halt transfers, and revoke credentials/capabilities.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** DataChannel chạy trên những lớp transport nào?  
-**Đáp án:** SCTP chạy trên DTLS; DTLS được vận chuyển qua đường ICE đã chọn.
+**Question 1.** Which transport layers does DataChannel run on?  
+**Answer:** SCTP running over DTLS; DTLS is transported over the selected ICE path.
 
-**Câu 2.** DTLS có xác thực tài khoản người dùng không?  
-**Đáp án:** Không. Ứng dụng phải gắn peer connection với identity đã xác thực qua signaling.
+**Question 2.** Does DTLS authenticate user accounts?  
+**Answer:** No. Applications must bind peer connections to identities authenticated via signaling.
 
-**Câu 3.** Label và protocol của DataChannel có phải credential không?  
-**Đáp án:** Không. Chúng chỉ mô tả channel/subprotocol do ứng dụng đặt.
+**Question 3.** Are DataChannel labels and protocols credentials?  
+**Answer:** No. They are merely application-chosen channel/subprotocol descriptors.
 
-**Câu 4.** CORS có quyết định peer nào được gửi message không?  
-**Đáp án:** Không. Quyền đó do signaling authorization và application protocol.
+**Question 4.** Does CORS decide which peer can send messages?  
+**Answer:** No. That is enforced by signaling authorization and the application protocol.
 
-**Câu 5.** Mặc định DataChannel có ordered và reliable không?  
-**Đáp án:** Có, nếu không cấu hình partially reliable options.
+**Question 5.** Are DataChannels ordered and reliable by default?  
+**Answer:** Yes, unless partially reliable options are configured.
 
-**Câu 6.** maxPacketLifeTime và maxRetransmits có thể đặt cùng lúc không?  
-**Đáp án:** Không. Hai tùy chọn loại trừ nhau.
+**Question 6.** Can maxPacketLifeTime and maxRetransmits be set at the same time?  
+**Answer:** No. Both options are mutually exclusive.
 
-**Câu 7.** bufferedAmount cho biết điều gì?  
-**Đáp án:** Byte đang chờ trong queue gửi của browser; không chứng minh peer đã nhận hoặc xử lý.
+**Question 7.** What does bufferedAmount indicate?  
+**Answer:** Bytes queued in the browser's send buffer; it does not prove the peer received or processed them.
 
-**Câu 8.** Vì sao cần backpressure?  
-**Đáp án:** Để producer không queue dữ liệu nhanh hơn network và làm tăng memory/queue không giới hạn.
+**Question 8.** Why is backpressure necessary?  
+**Answer:** So producers do not queue data faster than the network drains and grow memory/queues unboundedly.
 
-**Câu 9.** maxMessageSize lấy từ đâu?  
-**Đáp án:** Từ tham số max-message-size được thương lượng trong SCTP/SDP và được expose qua RTCSctpTransport khi có.
+**Question 9.** Where does maxMessageSize come from?  
+**Answer:** From the max-message-size parameter negotiated in SCTP/SDP and exposed via RTCSctpTransport when available.
 
-**Câu 10.** Vì sao file transfer nên chia chunk?  
-**Đáp án:** Để giữ message dưới giới hạn, kiểm soát memory, theo dõi tiến độ, retry và hủy transfer.
+**Question 10.** Why should file transfers be chunked?  
+**Answer:** To keep messages under size limits, control memory, track progress, retry, and support cancellation.
 
-**Câu 11.** SHA-256 có chứng minh danh tính sender không?  
-**Đáp án:** Không. Nó kiểm tra nội dung khớp digest; xác thực sender cần identity/signature hoặc cơ chế tin cậy khác.
+**Question 11.** Does SHA-256 prove the sender's identity?  
+**Answer:** No. It verifies content matches a digest; authenticating the sender requires identity/signatures or another trust mechanism.
 
-**Câu 12.** Vì sao cần messageId và idempotency?  
-**Đáp án:** Để deduplicate message retry và tránh thực hiện side effect nhiều lần.
+**Question 12.** Why are messageId and idempotency needed?  
+**Answer:** To deduplicate retried messages and avoid executing side effects multiple times.
 
-**Câu 13.** SFU có luôn không đọc được DataChannel payload không?  
-**Đáp án:** Không. Tùy kiến trúc, SFU/gateway có thể terminate transport và đọc payload.
+**Question 13.** Is an SFU always unable to read DataChannel payloads?  
+**Answer:** No. Depending on architecture, an SFU/gateway can terminate transport and read payloads.
 
-**Câu 14.** XSS cùng origin có thể làm gì với DataChannel?  
-**Đáp án:** Đọc message plaintext, gửi message thay người dùng, thao tác channel và truy cập file trong endpoint.
+**Question 14.** What can same-origin XSS do with a DataChannel?  
+**Answer:** Read plaintext messages, send messages as the user, manipulate channels, and access endpoint files.
 
-**Câu 15.** Khi peer bị revoke giữa file transfer, ứng dụng cần làm gì?  
-**Đáp án:** Server từ chối quyền mới; client hủy transfer, giải phóng buffer và đóng channel/peer theo policy.
+**Question 15.** What should the application do when a peer is revoked mid-file-transfer?  
+**Answer:** Server denies new rights; client cancels the transfer, frees buffers, and closes channels/peers per policy.
 
-## 15. Ghi nhớ cốt lõi
+## 15. Key takeaways
 
-DataChannel là API gửi message trên SCTP/DTLS qua đường ICE. DTLS bảo vệ dữ liệu trên transport; SCTP cung cấp stream, ordering, reliability và congestion control. Những cơ chế này không xác thực tài khoản hoặc phân quyền message.
+DataChannel is a messaging API over SCTP/DTLS via an ICE path. DTLS secures data in transit; SCTP provides streams, ordering, reliability, and congestion control. These mechanisms do not authenticate accounts or authorize messages.
 
-Hãy gắn peer với identity qua signaling, validate mọi message, dùng allowlist type/version, giới hạn byte và rate, xử lý replay/idempotency, áp dụng backpressure bằng bufferedAmount và chọn reliability theo semantics. Với file transfer, dùng chunk framing, quota, sequence, digest, consent và xử lý file như nội dung không tin cậy.
+Bind peers to identities via signaling, validate every message, enforce type/version allowlists, cap bytes and rates, handle replay/idempotency, apply backpressure via bufferedAmount, and pick reliability matching semantics. For file transfers, enforce chunk framing, quotas, sequences, digests, consent, and treat files as untrusted content.
 
-CSP/XSS defense bảo vệ endpoint; signaling authorization kiểm soát room/peer; E2EE payload chỉ cần khi threat model yêu cầu bảo vệ khỏi SFU/gateway có thể đọc dữ liệu. Khi rời cuộc gọi, dừng transfer, đóng channel/peer và giải phóng mọi buffer/timer/listener.
+CSP/XSS defenses protect endpoints; signaling authorization controls rooms/peers; payload E2EE is needed only when the threat model requires protecting data from readable SFUs/gateways. When leaving a call, halt transfers, close channels/peers, and release all buffers/timers/listeners.
 
-**DataChannel mã hóa đường truyền, còn ứng dụng phải bảo vệ ý nghĩa, quyền và vòng đời của từng message.**
+**DataChannel encrypts the pipe, while the application must protect the meaning, permissions, and lifecycle of every message.**
 
-### Tài liệu tham khảo
+### References
 
 - [MDN — RTCDataChannel](https://developer.mozilla.org/en-US/docs/Web/API/RTCDataChannel).
 - [MDN — Using data channels](https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Using_data_channels).

@@ -1,62 +1,62 @@
-# Bài toán và mục tiêu
+# Problem Statement and Goals
 
-## 1. Vì sao cần xác định bài toán trước khi xây dựng DSL?
+## 1. Why Define the Problem Before Building a DSL?
 
-Trong khoa học máy tính, nhiều công việc lặp lại có một tập khái niệm, quy tắc và thao tác tương đối ổn định. Ví dụ, truy vấn dữ liệu quan hệ thường xoay quanh bảng, cột, phép lọc và phép kết hợp; biểu thức chính quy mô tả mẫu ký tự; công cụ build mô tả các tác vụ, phụ thuộc và đầu ra; hệ thống điều phối mô tả tài nguyên, dịch vụ và trạng thái triển khai.
+In computer science, many recurring tasks share a relatively stable set of concepts, rules, and operations. For example, relational data querying centers around tables, columns, filters, and joins; regular expressions describe character patterns; build tools describe tasks, dependencies, and outputs; orchestration systems describe resources, services, and deployment states.
 
-Ta có thể thực hiện những công việc đó bằng một ngôn ngữ lập trình đa dụng như Java, Python hoặc C. Tuy nhiên, cách biểu đạt bằng ngôn ngữ đa dụng đôi khi buộc người viết phải trình bày nhiều chi tiết kỹ thuật không trực tiếp phản ánh ý định của bài toán. Quy tắc của miền có thể bị phân tán giữa mã nguồn, cấu hình, lời gọi API và tài liệu. Người đọc phải hiểu cả cơ chế triển khai lẫn khái niệm nghiệp vụ kỹ thuật mới có thể kiểm tra một khai báo có đúng hay không.
+Those tasks can be performed using a general-purpose programming language such as Java, Python, or C. However, expressing them in a general-purpose language sometimes forces the author to write many technical details that do not directly reflect the problem's intent. Domain rules can end up scattered across source code, configuration, API calls, and documentation. Readers must understand both implementation mechanics and technical domain concepts just to verify whether a declaration is correct.
 
-**Ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL)** được thiết kế để diễn đạt một nhóm bài toán trong một miền xác định bằng những khái niệm và cấu trúc phù hợp với miền đó. DSL hướng người viết tập trung vào điều cần mô tả, đồng thời cung cấp các quy tắc để hệ thống có thể kiểm tra và xử lý mô tả ấy.
+A **Domain-Specific Language (DSL)** is designed to express a class of problems within a defined domain using concepts and constructs suited to that domain. A DSL guides authors to focus on what needs to be described while providing rules so the system can validate and process that description.
 
-Trước khi thiết kế cú pháp hoặc viết bộ phân tích, cần trả lời rõ ba câu hỏi:
+Before designing syntax or writing a parser, three questions must be answered clearly:
 
-- Vấn đề cụ thể nào đang khó diễn đạt, khó kiểm tra hoặc khó tự động hóa?
-- Ai sẽ viết, đọc, bảo trì và thực thi mô tả?
-- DSL cần đạt kết quả gì, và giới hạn của nó nằm ở đâu?
+- What specific problem is currently hard to express, hard to validate, or hard to automate?
+- Who will write, read, maintain, and execute the descriptions?
+- What outcomes must the DSL achieve, and where do its limits lie?
 
-Nếu chưa xác định được những điều này, DSL dễ trở thành một lớp cú pháp mới nhưng không giải quyết được khó khăn thực tế. Một ngôn ngữ có nhiều từ khóa hoặc cú pháp đẹp chưa chắc hữu ích nếu người dùng vẫn phải viết cùng lượng mã, vẫn mắc cùng loại lỗi hoặc phải học thêm một mô hình phức tạp.
+Without establishing these points, a DSL easily becomes a new syntactic layer that fails to solve real difficulties. A language with many keywords or appealing syntax is not necessarily useful if users still have to write the same amount of code, still make the same kinds of mistakes, or have to learn yet another complex model.
 
-## 2. Bài toán mà DSL thường giải quyết
+## 2. Problems That DSLs Commonly Solve
 
-Một bài toán phù hợp với DSL thường có một số đặc điểm sau:
+A problem well suited for a DSL typically exhibits several of the following traits:
 
-1. **Miền vấn đề có ranh giới nhận biết được.** Có thể xác định các đối tượng, thuộc tính, thao tác và quy tắc thường xuyên xuất hiện. Chẳng hạn, miền truy vấn dữ liệu có bảng, trường, điều kiện và phép kết hợp.
-2. **Công việc lặp lại hoặc có cấu trúc ổn định.** Nhiều người phải mô tả các trường hợp khác nhau nhưng vẫn dùng chung một bộ khái niệm và quy tắc.
-3. **Cách biểu đạt hiện tại có chi phí đáng kể.** Mã đa dụng hoặc cấu hình tổng quát có thể chứa nhiều phần lặp, khó đọc, khó rà soát hoặc dễ tạo ra tổ hợp không hợp lệ.
-4. **Có thể mô hình hóa ý định bằng một tập biểu thức giới hạn.** Các yêu cầu quan trọng có thể được biểu diễn bằng cú pháp và ngữ nghĩa rõ ràng, thay vì phải hỗ trợ mọi khả năng của một ngôn ngữ đa dụng.
-5. **Có lợi ích khi kiểm tra hoặc tự động xử lý mô tả.** Hệ thống có thể phân tích cú pháp, kiểm tra kiểu và ràng buộc, lập kế hoạch thực thi, sinh mã hoặc chuyển mô tả thành hành động.
+1. **The problem domain has recognizable boundaries.** Frequently occurring objects, attributes, operations, and rules can be identified. For instance, the data querying domain has tables, fields, conditions, and joins.
+2. **The work is repetitive or structurally stable.** Many people must describe different cases while still sharing a common set of concepts and rules.
+3. **Current ways of expressing it carry significant cost.** General-purpose code or generic configuration may contain substantial duplication, be hard to read, be hard to review, or easily allow invalid combinations.
+4. **Intent can be modeled with a bounded set of expressions.** Important requirements can be represented with clear syntax and semantics instead of needing to support every capability of a general-purpose language.
+5. **There is value in validating or automatically processing descriptions.** The system can parse syntax, check types and constraints, build an execution plan, generate code, or translate descriptions into actions.
 
-Các đặc điểm này là dấu hiệu để đánh giá, không phải điều kiện bắt buộc phải có đủ trong mọi trường hợp. Một tác vụ chỉ xuất hiện một lần, không có quy tắc ổn định hoặc thay đổi liên tục có thể chưa đáng để tạo DSL riêng.
+These characteristics are evaluation indicators, not mandatory prerequisites in every case. A one-off task with no stable rules or constant churn may not warrant creating a dedicated DSL.
 
-### 2.1. Những khó khăn thường gặp khi không có DSL phù hợp
+### 2.1. Common Difficulties Without a Suitable DSL
 
-**Khoảng cách giữa ý định và mã thực thi.** Người dùng muốn mô tả “lấy các đơn hàng đã thanh toán, nhóm theo khách hàng và tính tổng tiền”, nhưng phải viết nhiều câu lệnh xử lý dữ liệu, cấu hình luồng và chi tiết thư viện. Người đọc cần suy luận ngược từ mã để hiểu ý định ban đầu.
+**Gap between intent and execution code.** Users want to describe "fetch paid orders, group by customer, and calculate total amount," yet must write numerous statements for data handling, stream configuration, and library details. Readers have to reverse-engineer the code to grasp the original intent.
 
-**Quy tắc miền bị phân tán.** Một số quy tắc nằm trong mã ứng dụng, một số nằm trong cấu hình, một số khác chỉ được ghi trong tài liệu. Hai nhóm phát triển có thể diễn giải cùng một khái niệm theo những cách khác nhau.
+**Scattered domain rules.** Some rules live in application code, some in configuration, and others only in documentation. Two development teams may interpret the same concept in different ways.
 
-**Lỗi chỉ xuất hiện khi chạy.** Cấu hình có thể chứa tên thuộc tính sai, thiếu tham số hoặc kết hợp các thao tác không tương thích. Nếu không có mô hình và bước kiểm tra riêng, lỗi có thể chỉ được phát hiện khi tác vụ bắt đầu thực thi.
+**Errors appear only at runtime.** Configurations may contain misspelled property names, missing parameters, or incompatible combinations of operations. Without a dedicated model and validation step, errors may only be caught when the job starts executing.
 
-**Khó giới hạn những gì người dùng được phép làm.** Một API hoặc ngôn ngữ đa dụng thường cho phép nhiều thao tác hơn mức cần thiết. Trong một miền có yêu cầu an toàn, khả năng kiểm soát hoặc tính dự đoán, tập biểu thức giới hạn có thể là lợi thế.
+**Difficulty restricting what users are allowed to do.** An API or general-purpose language often permits far more operations than necessary. In a domain with safety, control, or predictability requirements, a bounded set of expressions can be an advantage.
 
-**Khó trao đổi giữa người tạo và người vận hành.** Một mô tả quá thiên về chi tiết triển khai khiến người chịu trách nhiệm về miền khó rà soát, phê duyệt hoặc tìm nguyên nhân khi có sự cố.
+**Difficulty communicating between authors and operators.** A description overly focused on implementation details makes it hard for domain owners to review, approve, or diagnose incidents.
 
-DSL có thể giảm các khó khăn trên bằng cách đưa khái niệm miền vào một mô hình thống nhất. Tuy nhiên, DSL chỉ có tác dụng khi mô hình, quy tắc và công cụ hỗ trợ phản ánh đúng công việc thực tế.
+A DSL can reduce these difficulties by bringing domain concepts into a unified model. However, a DSL is effective only when its model, rules, and supporting tools accurately reflect real work.
 
-## 3. Ví dụ về bài toán trong các miền khoa học máy tính
+## 3. Examples of Problems Across Computer Science Domains
 
-| Miền | Nội dung cần mô tả | DSL hoặc ngôn ngữ chuyên biệt quen thuộc | Giá trị chính |
+| Domain | Content to describe | Familiar DSL or specialized language | Core value |
 |---|---|---|---|
-| Truy vấn cơ sở dữ liệu quan hệ | Chọn dữ liệu, lọc, kết hợp, nhóm và tổng hợp | SQL | Diễn đạt thao tác dữ liệu bằng các cấu trúc gần với mô hình quan hệ |
-| Tìm kiếm mẫu văn bản | Mẫu ký tự, nhóm, lựa chọn và số lần lặp | Regular expressions | Mô tả mẫu ngắn gọn để tìm kiếm hoặc kiểm tra chuỗi |
-| Tự động hóa build | Tác vụ, phụ thuộc, đầu vào và đầu ra | DSL của Gradle hoặc các công cụ build | Khai báo quy trình build có cấu trúc và có thể tự động thực thi |
-| Mô tả giao diện | Thành phần, thuộc tính và quan hệ bố cục | HTML và CSS | Khai báo cấu trúc và cách trình bày giao diện |
-| Điều phối hệ thống | Tài nguyên, dịch vụ, cấu hình và trạng thái mong muốn | Kubernetes manifests | Khai báo trạng thái hệ thống để bộ điều khiển đối chiếu và duy trì |
+| Relational database querying | Data selection, filtering, joining, grouping, and aggregation | SQL | Expresses data operations using constructs close to the relational model |
+| Text pattern matching | Character patterns, groups, alternation, and repetition counts | Regular expressions | Concisely describes patterns for searching or validating strings |
+| Build automation | Tasks, dependencies, inputs, and outputs | Gradle DSL or build tool DSLs | Declares structured build workflows that can be automated |
+| UI description | Components, properties, and layout relationships | HTML and CSS | Declares interface structure and presentation |
+| System orchestration | Resources, services, configurations, and desired state | Kubernetes manifests | Declares system state for controllers to reconcile and maintain |
 
-Các ví dụ trên có hình thức và cách thực thi khác nhau. Có DSL được nhúng trong một ngôn ngữ chủ, có DSL dùng cú pháp độc lập, có ngôn ngữ được khai báo trong tệp cấu hình và có ngôn ngữ được xử lý bởi một công cụ chuyên dụng. Điểm chung là chúng tập trung vào một miền với bộ khái niệm và quy tắc có chủ đích.
+The examples above differ in form and execution mechanism. Some DSLs are embedded in a host language, some use standalone syntax, some are declared in configuration files, and some are processed by dedicated engines. What they share is a deliberate focus on one domain with a purposeful set of concepts and rules.
 
-### 3.1. Ví dụ minh họa: mô tả một luồng xử lý dữ liệu
+### 3.1. Illustrative Example: Describing a Data Processing Pipeline
 
-Giả sử một nhóm thường xuyên tạo báo cáo doanh thu. Yêu cầu điển hình là đọc dữ liệu đơn hàng, chỉ giữ đơn đã thanh toán, nhóm theo khách hàng, tính tổng tiền và ghi kết quả ra tệp. Nếu dùng một DSL giả định, mô tả có thể trông như sau:
+Suppose a team regularly generates revenue reports. A typical requirement is to read order data, keep only paid orders, group by customer, sum the amounts, and write the output to a file. Using a hypothetical DSL, the description might look like this:
 
 ```text
 pipeline "customer-revenue" {
@@ -68,138 +68,138 @@ pipeline "customer-revenue" {
 }
 ```
 
-Đoạn trên không phải cú pháp của một công cụ có sẵn; đây là ví dụ để làm rõ cách tư duy về DSL. Người viết mô tả các bước theo thuật ngữ của miền xử lý dữ liệu. Một công cụ có thể phân tích mô tả thành cấu trúc trung gian, kiểm tra rằng `status`, `customer_id` và `amount` tồn tại trong nguồn dữ liệu, xác nhận phép `sum` áp dụng được cho kiểu dữ liệu tương ứng, rồi tạo và thực thi kế hoạch xử lý.
+The snippet above is not the syntax of an existing tool; it is an example to clarify DSL thinking. The author describes the steps in data processing domain terms. A tool can parse the description into an intermediate structure, verify that `status`, `customer_id`, and `amount` exist in the data source, confirm that `sum` applies to the corresponding data type, and then generate and execute the processing plan.
 
-Nếu viết bằng một ngôn ngữ đa dụng, người lập trình có thể phải tự khởi tạo bộ đọc tệp, lọc bản ghi, tạo cấu trúc nhóm, cập nhật tổng và ghi tệp. Cách viết đó linh hoạt hơn, nhưng có thể làm lu mờ ý định của quy trình khi đây là một thao tác phổ biến và có quy tắc ổn định.
+If written in a general-purpose language, a programmer might have to manually initialize file readers, filter records, create grouping structures, update sums, and write the file. That approach is more flexible, yet can obscure workflow intent when this is a common operation with stable rules.
 
-Ví dụ cũng cho thấy DSL phải định nghĩa ngữ nghĩa chính xác. `filter` xử lý giá trị rỗng ra sao? `sum` có chấp nhận số thập phân không? Dữ liệu đầu ra được sắp xếp theo thứ tự nào? Nếu không quy định những điều này, cùng một đoạn DSL có thể tạo ra kết quả khác nhau giữa các phiên bản hoặc môi trường.
+The example also shows that a DSL must define exact semantics. How does `filter` handle null values? Does `sum` accept decimals? In what order is output data sorted? Without specifying these details, the same DSL snippet could yield different results across versions or environments.
 
-## 4. Mục tiêu của một DSL
+## 4. Goals of a DSL
 
-Mục tiêu tổng quát là giúp người dùng mô tả đúng ý định trong một miền bằng cách diễn đạt dễ hiểu, có quy tắc và có thể xử lý tự động. Tùy bài toán, mục tiêu cụ thể có thể gồm:
+The overarching goal is to help users accurately describe intent within a domain using expressions that are easy to understand, rule-governed, and automatically processable. Depending on the problem, specific goals may include:
 
-### 4.1. Diễn đạt khái niệm miền một cách trực tiếp
+### 4.1. Expressing Domain Concepts Directly
 
-DSL nên cung cấp tên gọi và cấu trúc phản ánh những đối tượng, thuộc tính, quan hệ và thao tác mà người làm việc trong miền thường sử dụng. Khi đọc một biểu thức, người đọc có thể nhận ra nó đang mô tả điều gì mà không cần lần theo quá nhiều lớp gọi hàm hoặc chi tiết hạ tầng.
+A DSL should provide names and structures that reflect the objects, attributes, relationships, and operations commonly used by practitioners in the domain. When reading an expression, a reader should recognize what it describes without tracing through layers of function calls or infrastructure details.
 
-Mục tiêu này không đồng nghĩa với việc biến mọi thuật ngữ miền thành từ khóa. Một thiết kế tốt chọn những khái niệm có ý nghĩa ổn định, phân biệt rõ các khái niệm dễ nhầm lẫn và tránh đưa chi tiết nội bộ của một thư viện vào ngôn ngữ nếu người dùng không cần biết.
+This goal does not mean turning every domain term into a keyword. A good design selects concepts with stable meaning, clearly distinguishes easily confused concepts, and avoids exposing internal library details in the language when users do not need to know them.
 
-### 4.2. Giảm độ phức tạp khi thực hiện công việc lặp lại
+### 4.2. Reducing Complexity in Repetitive Work
 
-DSL có thể gom các mẫu xử lý thường gặp thành cấu trúc tái sử dụng, giảm mã lặp và giảm số quyết định kỹ thuật mà người dùng phải tự đưa ra. Người viết tập trung vào dữ liệu, quy tắc hoặc kết quả mong muốn; công cụ phụ trách các bước triển khai đã được chuẩn hóa.
+A DSL can package common processing patterns into reusable constructs, reducing boilerplate code and the number of technical decisions users must make themselves. Authors focus on data, rules, or desired outcomes; the tool handles standardized implementation steps.
 
-Hiệu quả cần được đánh giá bằng công việc thực tế: số bước cần viết, thời gian hoàn thành, khả năng đọc lại và chi phí bảo trì. Một cú pháp ngắn hơn nhưng khó hiểu hoặc đòi hỏi nhiều kiến thức ẩn không phải là cải thiện.
+Effectiveness should be judged by actual work: steps required to write, completion time, readability, and maintenance cost. Shorter syntax that is harder to understand or requires hidden knowledge is not an improvement.
 
-### 4.3. Làm rõ và kiểm tra các quy tắc của miền
+### 4.3. Clarifying and Validating Domain Rules
 
-DSL cần thể hiện những điều kiện khiến một mô tả hợp lệ. Tùy miền, đó có thể là kiểu dữ liệu, phạm vi giá trị, quan hệ giữa các thành phần, thứ tự thao tác hoặc điều kiện phụ thuộc.
+A DSL needs to express the conditions that make a description valid. Depending on the domain, this can include data types, value ranges, relationships between components, operation ordering, or dependency conditions.
 
-Ví dụ, một bước tổng hợp chỉ được tham chiếu đến trường có trong dữ liệu đầu vào; một tác vụ build phải khai báo phụ thuộc hợp lệ; một cấu hình tài nguyên phải tuân theo kiểu và giới hạn đã quy định. Nếu công cụ phát hiện lỗi trước khi thực thi, người dùng có thể sửa vấn đề sớm và nhận thông báo gắn với khái niệm miền.
+For example, an aggregation step may only reference fields present in the input data; a build task must declare valid dependencies; a resource configuration must follow specified types and limits. If the tool catches errors prior to execution, users can fix problems early and receive diagnostics tied to domain concepts.
 
-### 4.4. Tạo điều kiện tự động hóa và thực thi nhất quán
+### 4.4. Enabling Automation and Consistent Execution
 
-Khi mô tả tuân theo cấu trúc và ngữ nghĩa đã định nghĩa, công cụ có thể xử lý nó theo một quy trình ổn định: phân tích cú pháp, xây dựng mô hình, kiểm tra, lập kế hoạch và thực thi hoặc sinh mã. Điều này giúp giảm khác biệt do mỗi người tự cài đặt cùng một quy tắc theo cách riêng.
+When descriptions follow defined structure and semantics, tooling can process them through a consistent pipeline: parsing, model building, validation, planning, and execution or code generation. This reduces discrepancies caused by different people implementing the same rule in their own ways.
 
-Tùy mục tiêu, kết quả xử lý có thể là truy vấn, mã nguồn, cấu hình, đồ thị tác vụ, kế hoạch thực thi hoặc hành động trên một hệ thống. DSL không bắt buộc phải có trình biên dịch riêng; một bộ thông dịch, thư viện nhúng hoặc công cụ chuyển đổi cũng có thể xử lý DSL.
+Depending on the goal, the processing output can be a query, source code, configuration, task graph, execution plan, or action on a system. A DSL does not require a standalone compiler; an interpreter, embedded library, or translator can also process a DSL.
 
-### 4.5. Giới hạn khả năng biểu đạt để tăng khả năng kiểm soát
+### 4.5. Limiting Expressive Power to Increase Control
 
-Một DSL thường chỉ hỗ trợ những thao tác cần thiết cho miền. Phạm vi giới hạn có thể giúp kiểm soát quyền, ngăn các biểu thức không phù hợp, dự đoán hành vi và đơn giản hóa việc kiểm tra. Đây là mục tiêu quan trọng trong các công cụ cấu hình hạ tầng, truy vấn, kiểm thử hoặc tự động hóa.
+A DSL typically supports only the operations needed for its domain. A bounded scope helps enforce permissions, prevent inappropriate expressions, predict behavior, and simplify verification. This is an important goal in infrastructure configuration, querying, testing, or automation tools.
 
-Giới hạn phải được chọn theo nhu cầu thật. Nếu DSL quá chặt, người dùng sẽ liên tục phải thoát ra ngôn ngữ chủ hoặc viết phần mở rộng phức tạp. Nếu DSL quá rộng, nó có thể mất đi lợi ích về tính rõ ràng và khả năng kiểm soát.
+Limits must be chosen based on real needs. If a DSL is too restrictive, users will constantly have to escape into a host language or write complex extensions. If a DSL is too broad, it may lose its clarity and controllability benefits.
 
-### 4.6. Hỗ trợ bảo trì và phát triển lâu dài
+### 4.6. Supporting Long-Term Maintenance and Evolution
 
-Một DSL được thiết kế tốt cần có quy tắc nhất quán, thông báo lỗi hữu ích, khả năng kiểm tra tự động và cách quản lý thay đổi phiên bản. Người khác có thể đọc lại mô tả, hiểu tác dụng của nó và dự đoán ảnh hưởng khi cấu trúc hoặc quy tắc miền thay đổi.
+A well-designed DSL needs consistent rules, helpful error messages, automated validation capabilities, and a way to manage version changes. Others should be able to read a description later, understand its effect, and predict impacts when domain structures or rules evolve.
 
-Mục tiêu bảo trì cũng bao gồm khả năng tích hợp với hệ thống hiện có, khả năng quan sát khi thực thi và cách xử lý các mô tả cũ khi DSL tiến hóa. Cú pháp dễ viết chỉ là một phần của trải nghiệm sử dụng.
+Maintenance goals also cover integration with existing systems, observability during execution, and handling legacy descriptions as the DSL evolves. Ease of writing syntax is only one part of the user experience.
 
-## 5. Xác định phạm vi: DSL sẽ giải quyết đến đâu?
+## 5. Defining Scope: How Far Will the DSL Go?
 
-Phạm vi miền là ranh giới của những khái niệm và công việc mà DSL cam kết hỗ trợ. Cần mô tả phạm vi này đủ rõ để tránh hai thái cực: ngôn ngữ quá nhỏ không giải quyết được công việc chính, hoặc ngôn ngữ quá rộng trở thành một ngôn ngữ đa dụng khó kiểm soát.
+Domain scope is the boundary of concepts and tasks the DSL commits to supporting. This scope must be described clearly enough to avoid two extremes: a language too small to solve the primary task, or a language too broad that turns into an unruly general-purpose language.
 
-Khi xác định phạm vi, hãy làm rõ:
+When defining scope, clarify:
 
-- **Đối tượng sử dụng:** lập trình viên, kỹ sư vận hành, chuyên gia dữ liệu, người kiểm thử hay người dùng có kiến thức kỹ thuật khác.
-- **Công việc được hỗ trợ:** những tác vụ nào là trọng tâm và tần suất xuất hiện của chúng.
-- **Khái niệm cốt lõi:** thực thể, thuộc tính, quan hệ, thao tác và trạng thái của miền.
-- **Đầu vào và đầu ra:** dữ liệu hoặc tài nguyên mà mô tả tham chiếu, cùng kết quả mà công cụ phải tạo ra.
-- **Ràng buộc:** điều kiện hợp lệ, giới hạn bảo mật, hiệu năng, môi trường và quyền thực thi.
-- **Phần nằm ngoài phạm vi:** các trường hợp hiếm gặp hoặc quá tổng quát nên được xử lý bằng ngôn ngữ chủ, API hoặc công cụ khác.
+- **Target users:** programmers, operations engineers, data specialists, testers, or other technically knowledgeable users.
+- **Supported tasks:** which tasks are central and how frequently they occur.
+- **Core concepts:** entities, attributes, relationships, operations, and states of the domain.
+- **Inputs and outputs:** data or resources referenced by descriptions, and the outputs the tool must produce.
+- **Constraints:** validity conditions, security limits, performance, environment, and execution permissions.
+- **Out-of-scope parts:** rare or overly generic cases that should be handled by a host language, API, or other tools.
 
-Ví dụ, DSL báo cáo có thể hỗ trợ đọc nguồn dữ liệu, lọc, nhóm, tổng hợp và xuất kết quả. Nó có thể không hỗ trợ viết thuật toán tùy ý, quản lý giao dịch hoặc điều khiển giao diện người dùng. Nêu rõ giới hạn giúp người dùng biết khi nào nên sử dụng DSL và khi nào nên chuyển sang công cụ khác.
+For example, a reporting DSL might support reading data sources, filtering, grouping, aggregating, and exporting results. It might not support writing arbitrary algorithms, managing transactions, or controlling UI rendering. Stating limits clearly helps users know when to use the DSL and when to switch to another tool.
 
-## 6. Phân biệt mục tiêu với giải pháp triển khai
+## 6. Distinguishing Goals from Implementation Solutions
 
-Khi mới bắt đầu, rất dễ đồng nhất bài toán với một lựa chọn kỹ thuật, chẳng hạn “cần viết parser”, “cần dùng ANTLR”, “cần tạo cú pháp giống JSON” hoặc “cần nhúng DSL vào Java”. Đây là các quyết định triển khai. Chúng chỉ nên được đưa ra sau khi đã hiểu vấn đề và mục tiêu.
+At the beginning, it is easy to equate the problem with a technical choice, such as "need to write a parser," "need to use ANTLR," "need a JSON-like syntax," or "need to embed the DSL in Java." These are implementation decisions. They should be made only after understanding the problem and goals.
 
-| Câu hỏi về bài toán và mục tiêu | Câu hỏi về giải pháp triển khai |
+| Questions about problem and goals | Questions about implementation solutions |
 |---|---|
-| Người dùng đang cần mô tả công việc nào? | Cú pháp sẽ dùng dấu ngoặc, từ khóa hay lời gọi hàm? |
-| Khái niệm nào thuộc miền và cần được biểu đạt? | Dùng parser tự viết hay công cụ sinh parser? |
-| Những mô tả nào hợp lệ hoặc không hợp lệ? | Kiểm tra bằng type checker, validator hay bước biên dịch? |
-| Kết quả cần tạo ra là gì? | Diễn giải trực tiếp, sinh mã hay chuyển thành mô hình trung gian? |
-| Thành công được đo bằng tiêu chí nào? | Chọn thư viện, runtime và cấu trúc dự án nào? |
+| What tasks do users need to describe? | Will syntax use braces, keywords, or function calls? |
+| Which concepts belong to the domain and need expression? | Use a hand-written parser or a parser generator? |
+| Which descriptions are valid or invalid? | Check via type checker, validator, or compile step? |
+| What output needs to be produced? | Interpret directly, generate code, or translate to an intermediate model? |
+| By what criteria is success measured? | Which libraries, runtime, and project structure to choose? |
 
-Nhiều lựa chọn triển khai có thể cùng đáp ứng một mục tiêu. Chẳng hạn, DSL có thể là **DSL bên ngoài (external DSL)** với cú pháp và bộ phân tích riêng, hoặc **DSL nhúng (internal/embedded DSL)** sử dụng cú pháp của một ngôn ngữ chủ. Lựa chọn phụ thuộc vào người dùng, độ phức tạp cú pháp, công cụ cần tích hợp, khả năng kiểm tra và chi phí bảo trì.
+Multiple implementation options can satisfy the same goal. For instance, a DSL can be an **external DSL** with its own syntax and parser, or an **internal/embedded DSL** using a host language's syntax. The choice depends on users, syntactic complexity, tooling integration, validation capabilities, and maintenance cost.
 
-## 7. Tiêu chí đánh giá mức độ đạt mục tiêu
+## 7. Criteria for Evaluating Goal Achievement
 
-Mục tiêu cần được chuyển thành tiêu chí có thể quan sát hoặc đo lường. Không phải dự án nào cũng cần tất cả tiêu chí dưới đây; hãy chọn những tiêu chí gắn trực tiếp với bài toán.
+Goals need to be translated into observable or measurable criteria. Not every project requires all criteria below; pick those tied directly to the problem.
 
-| Nhóm tiêu chí | Câu hỏi đánh giá | Dấu hiệu đạt yêu cầu |
+| Criterion group | Evaluation question | Indicator of meeting requirements |
 |---|---|---|
-| Tính phù hợp miền | DSL có dùng đúng khái niệm và quy tắc của miền không? | Người có kiến thức miền hiểu được mô tả và nhận ra các thao tác quen thuộc |
-| Khả năng diễn đạt | Các trường hợp sử dụng trọng tâm có thể mô tả đầy đủ không? | Người dùng không phải thường xuyên viết mã vòng quanh hoặc né tránh DSL |
-| Tính dễ đọc | Người khác có hiểu ý định khi xem mô tả không? | Tên gọi, cấu trúc và thứ tự biểu thức nhất quán |
-| Tính đúng đắn | Mô tả không hợp lệ có được phát hiện không? | Lỗi cú pháp và lỗi quy tắc miền được báo rõ trước khi thực thi khi có thể |
-| Hiệu quả | DSL có giảm công sức so với cách hiện tại không? | Thời gian, lượng mã lặp hoặc chi phí bảo trì giảm trong các tình huống đại diện |
-| Khả năng kiểm soát | Có thể giới hạn hành vi và quyền thực thi không? | Chỉ những thao tác được cho phép mới được chấp nhận và thực thi |
-| Khả năng bảo trì | Ngôn ngữ có thể tiến hóa mà không gây thay đổi bất ngờ không? | Có quy tắc phiên bản, kiểm thử và hướng dẫn chuyển đổi phù hợp |
-| Tích hợp | DSL có làm việc được với hệ thống hiện có không? | Đầu vào, đầu ra và lỗi có thể kết nối với quy trình hiện tại |
+| Domain fit | Does the DSL use the right concepts and rules of the domain? | People with domain knowledge understand descriptions and recognize familiar operations |
+| Expressiveness | Can core use cases be described completely? | Users do not frequently have to write workarounds or bypass the DSL |
+| Readability | Can others understand intent when reading a description? | Naming, structure, and expression ordering are consistent |
+| Correctness | Are invalid descriptions caught? | Syntax errors and domain rule errors are reported clearly before execution whenever possible |
+| Efficiency | Does the DSL reduce effort compared to the current approach? | Time, boilerplate code, or maintenance cost decreases in representative scenarios |
+| Controllability | Can behavior and execution permissions be restricted? | Only permitted operations are accepted and executed |
+| Maintainability | Can the language evolve without unexpected breakage? | Appropriate versioning rules, tests, and migration guides exist |
+| Integration | Does the DSL work with existing systems? | Inputs, outputs, and errors connect cleanly with current workflows |
 
-Nên đánh giá bằng một tập tình huống đại diện, bao gồm trường hợp thông thường, trường hợp biên và trường hợp không hợp lệ. So sánh với cách làm hiện tại giúp xác định DSL có tạo ra lợi ích thực tế hay chỉ chuyển độ phức tạp từ nơi này sang nơi khác.
+Evaluation should use a representative set of scenarios, including normal cases, boundary cases, and invalid cases. Comparing against current practice helps determine whether the DSL delivers real value or simply shifts complexity from one place to another.
 
-## 8. Quy trình phát biểu bài toán và mục tiêu
+## 8. Process for Stating the Problem and Goals
 
-Có thể dùng quy trình sau để chuyển một nhu cầu ban đầu thành mô tả bài toán đủ rõ cho giai đoạn thiết kế DSL:
+The following process can turn an initial need into a problem description clear enough for the DSL design phase:
 
-1. **Thu thập tình huống thực tế.** Ghi lại các ví dụ người dùng đang xử lý, cách họ thực hiện và những điểm thường gây nhầm lẫn hoặc tốn công.
-2. **Tìm mẫu lặp và khái niệm chung.** Nhóm các tình huống theo đối tượng, thao tác, quan hệ và quy tắc xuất hiện thường xuyên.
-3. **Mô tả vấn đề hiện tại.** Nêu ai gặp khó khăn, khó khăn xảy ra ở bước nào, nguyên nhân và hậu quả của nó.
-4. **Xác định người dùng và phạm vi.** Chỉ rõ ai viết hoặc đọc DSL, các trường hợp được hỗ trợ và những trường hợp nằm ngoài phạm vi.
-5. **Phát biểu mục tiêu.** Mô tả kết quả cần đạt bằng các động từ cụ thể như diễn đạt, kiểm tra, chuẩn hóa, tự động hóa hoặc giới hạn.
-6. **Đặt tiêu chí thành công.** Chọn cách quan sát hoặc đo lường để so sánh kết quả với quy trình hiện tại.
-7. **Kiểm tra bằng ví dụ.** Viết thử một số mô tả đại diện và hỏi người dùng miền xem chúng có thể hiện đúng ý định không. Ở bước này, ví dụ là công cụ xác minh mô hình vấn đề; chưa cần chốt cú pháp cuối cùng.
+1. **Collect real-world scenarios.** Record examples users are handling, how they do them, and points that commonly cause confusion or extra effort.
+2. **Identify recurring patterns and shared concepts.** Group scenarios by frequently appearing objects, operations, relationships, and rules.
+3. **Describe the current problem.** State who faces difficulties, at which step difficulties occur, their causes, and their consequences.
+4. **Define users and scope.** Specify who writes or reads the DSL, supported cases, and out-of-scope cases.
+5. **State goals.** Describe desired outcomes using concrete verbs such as express, validate, standardize, automate, or restrict.
+6. **Set success criteria.** Choose observable or measurable ways to compare results with the current workflow.
+7. **Verify with examples.** Draft several representative descriptions and ask domain users whether they convey intent accurately. At this stage, examples serve to verify the problem model; final syntax need not be locked down yet.
 
-Một phát biểu bài toán có thể theo mẫu:
+A problem statement can follow this template:
 
-> Nhóm **[người dùng]** cần mô tả **[công việc trong miền]**. Cách làm hiện tại gặp **[khó khăn cụ thể]**, dẫn đến **[hậu quả]**. DSL dự kiến cung cấp các khái niệm **[khái niệm cốt lõi]** để người dùng có thể **[kết quả mong muốn]**. DSL sẽ hỗ trợ **[phạm vi]**, tuân theo **[ràng buộc chính]** và được đánh giá bằng **[tiêu chí thành công]**.
+> The **[users]** group needs to describe **[domain task]**. The current approach suffers from **[specific difficulty]**, leading to **[consequence]**. The proposed DSL provides the concepts **[core concepts]** so that users can **[desired outcome]**. The DSL will support **[scope]**, adhere to **[key constraints]**, and be evaluated by **[success criteria]**.
 
-Ví dụ điền mẫu cho bài toán báo cáo dữ liệu:
+Example filled in for a data reporting problem:
 
-> Nhân viên phân tích dữ liệu cần mô tả các bước tạo báo cáo doanh thu định kỳ. Cách làm hiện tại yêu cầu lặp lại nhiều đoạn mã đọc, lọc, nhóm và xuất dữ liệu; quy tắc giữa các báo cáo dễ bị triển khai không nhất quán. DSL dự kiến cung cấp các khái niệm nguồn dữ liệu, điều kiện lọc, khóa nhóm, phép tổng hợp và đích xuất để người dùng mô tả quy trình theo một cấu trúc thống nhất. DSL hỗ trợ các phép biến đổi dữ liệu dạng bảng đã xác định, kiểm tra tên trường và kiểu dữ liệu trước khi chạy, đồng thời được đánh giá qua độ chính xác, thời gian tạo báo cáo và khả năng đọc lại cấu hình.
+> Data analysts need to describe steps for creating periodic revenue reports. The current approach requires repeating substantial code to read, filter, group, and export data; rules across reports are easily implemented inconsistently. The proposed DSL provides the concepts of data source, filter condition, grouping key, aggregation operation, and output destination so users can describe workflows in a unified structure. The DSL supports defined tabular data transformations, validates field names and data types before running, and is evaluated by accuracy, report creation time, and configuration readability.
 
-## 9. Những sai lầm cần tránh khi xác định mục tiêu
+## 9. Mistakes to Avoid When Defining Goals
 
-- **Bắt đầu từ cú pháp yêu thích.** Chọn dấu ngoặc, từ khóa hoặc định dạng tệp trước khi hiểu người dùng cần làm gì có thể khiến thiết kế bị chi phối bởi hình thức.
-- **Đặt phạm vi quá rộng.** Cố gắng hỗ trợ mọi trường hợp làm tăng số khái niệm, quy tắc và ngoại lệ, khiến DSL khó học và khó kiểm soát.
-- **Chỉ tối ưu độ ngắn.** Ít ký tự không đảm bảo dễ hiểu; cú pháp quá cô đọng có thể làm ý nghĩa trở nên mơ hồ.
-- **Bỏ qua ngữ nghĩa.** Cú pháp hợp lệ chưa đủ. Cần xác định biểu thức có ý nghĩa gì, điều kiện nào áp dụng và kết quả được tạo ra như thế nào.
-- **Không xác định người dùng.** Ngôn ngữ dành cho chuyên gia miền có thể khác ngôn ngữ dành cho lập trình viên hoặc người vận hành; không có đối tượng rõ ràng sẽ khó chọn mức trừu tượng phù hợp.
-- **Không đặt tiêu chí thành công.** Nếu chỉ dựa vào cảm nhận rằng DSL “đẹp” hoặc “hiện đại”, nhóm phát triển khó biết nó có thực sự cải thiện quy trình hay không.
-- **Bỏ qua chi phí vòng đời.** Tài liệu, công cụ hỗ trợ, thông báo lỗi, kiểm thử, tương thích phiên bản và đào tạo đều là một phần của chi phí sở hữu DSL.
+- **Starting from a favorite syntax.** Choosing braces, keywords, or file formats before understanding what users need to do can let aesthetics dominate design.
+- **Setting scope too broad.** Trying to support every case increases the number of concepts, rules, and exceptions, making the DSL hard to learn and control.
+- **Optimizing only for brevity.** Fewer characters do not guarantee understandability; overly terse syntax can make meaning ambiguous.
+- **Ignoring semantics.** Valid syntax is not enough. It is necessary to define what expressions mean, which conditions apply, and how outputs are produced.
+- **Failing to identify users.** A language for domain experts may differ from one for programmers or operators; without a clear audience, it is hard to pick the right abstraction level.
+- **Omission of success criteria.** Relying solely on a feeling that the DSL is "clean" or "modern" makes it hard for the team to know whether it actually improves the workflow.
+- **Ignoring lifecycle costs.** Documentation, tooling support, error messages, testing, version compatibility, and training are all part of the cost of owning a DSL.
 
-## 10. Kết luận định hướng
+## 10. Guiding Conclusion
 
-Bài toán của DSL bắt đầu từ nhu cầu diễn đạt và xử lý một nhóm công việc có đặc điểm chung trong một miền xác định. Mục tiêu của DSL là đưa khái niệm miền vào cách biểu đạt, giảm phần phức tạp không cần thiết, làm rõ quy tắc, hỗ trợ kiểm tra và giúp công cụ xử lý mô tả nhất quán.
+A DSL problem begins with the need to express and process a group of tasks sharing common traits within a defined domain. The goal of a DSL is to bring domain concepts into expression, reduce unnecessary complexity, clarify rules, support validation, and enable tools to process descriptions consistently.
 
-Một đề xuất DSL có cơ sở khi xác định được người dùng, tình huống thực tế, khó khăn của cách làm hiện tại, phạm vi hỗ trợ và tiêu chí đánh giá. Khi những yếu tố đó đã rõ, nhóm phát triển mới có căn cứ để lựa chọn mô hình, cú pháp, ngữ nghĩa và cách triển khai phù hợp.
+A DSL proposal is well grounded when its users, real-world scenarios, current difficulties, supported scope, and evaluation criteria are established. Only once those factors are clear does the development team have a sound basis for choosing the appropriate model, syntax, semantics, and implementation approach.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao việc xác định bài toán cần được thực hiện trước khi lựa chọn cú pháp hoặc công cụ phân tích DSL?
-2. Nêu ba khó khăn có thể xuất hiện khi dùng ngôn ngữ lập trình đa dụng để mô tả một công việc thuộc miền chuyên biệt.
-3. Trong ví dụ luồng xử lý dữ liệu, hãy chỉ ra các khái niệm miền và nêu hai quy tắc ngữ nghĩa mà DSL cần định nghĩa.
-4. Phân biệt mục tiêu của DSL với quyết định triển khai như dùng parser riêng hoặc nhúng DSL vào Java.
-5. Hãy phát biểu một bài toán DSL trong một miền khoa học máy tính mà bạn biết, bao gồm người dùng, khó khăn hiện tại, phạm vi và tiêu chí thành công.
+1. Why should defining the problem be performed before selecting DSL syntax or parsing tools?
+2. State three difficulties that can arise when using a general-purpose programming language to describe a specialized domain task.
+3. In the data processing pipeline example, point out the domain concepts and state two semantic rules that the DSL needs to define.
+4. Distinguish a DSL's goals from implementation decisions such as using a custom parser or embedding the DSL in Java.
+5. State a DSL problem in a computer science domain you know, including users, current difficulties, scope, and success criteria.

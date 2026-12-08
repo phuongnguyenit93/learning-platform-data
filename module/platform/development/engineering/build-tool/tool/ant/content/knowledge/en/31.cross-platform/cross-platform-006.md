@@ -1,48 +1,48 @@
-# Xử lý giới hạn độ dài lệnh và classpath trong Apache Ant trên nhiều nền tảng
+# Handling Command-Line and Classpath Length Limits in Apache Ant Across Platforms
 
-Một dự án Java có thể biên dịch và chạy bình thường khi chỉ phụ thuộc vài JAR, nhưng thất bại khi thư viện tăng lên hoặc khi chuyển từ Linux sang Windows. Các lỗi như `CreateProcess error=206`, `The input line is too long` hoặc `Argument list too long` đôi khi xuất hiện trước khi chương trình Java kịp khởi động. Nguyên nhân có thể là **chuỗi lệnh khởi chạy quá dài**, đặc biệt khi Ant phải truyền hàng trăm đường dẫn JAR vào tham số `-classpath`.
+A Java project may compile and run cleanly when it depends on only a handful of JARs, yet fail once library counts grow or when moving from Linux to Windows. Errors such as `CreateProcess error=206`, `The input line is too long`, or `Argument list too long` often appear before the Java program even starts. The culprit can be an **excessively long launch command**, especially when Ant passes hundreds of JAR paths into `-classpath`.
 
-Bài này giải thích cách nhận diện loại giới hạn đang gặp, khai báo classpath theo cơ chế của Ant, giảm độ dài lệnh, chọn cách thay thế phù hợp với `<javac>`, `<java>` và `<exec>`, đồng thời kiểm tra hành vi trên Windows, Linux và macOS.
+This guide explains how to identify which layer imposes the limit, declare classpaths using Ant's mechanisms, shorten command lines, choose appropriate alternatives for `<javac>`, `<java>`, and `<exec>`, and verify behavior across Windows, Linux, and macOS.
 
-## 1. Phân biệt bốn lớp giới hạn
+## 1. Distinguishing Four Limit Layers
 
-Để chọn đúng giải pháp, trước tiên cần biết giới hạn nằm ở đâu.
+Before choosing a solution, locate where the limit is actually enforced.
 
-| Lớp | Chức năng | Biểu hiện có thể gặp | Hướng giải quyết |
+| Layer | Responsibility | Possible Symptoms | Resolution Strategy |
 |---|---|---|---|
-| **Shell** | `cmd.exe`, PowerShell, Bash hoặc script gọi Ant hay chương trình khác | `The input line is too long`, lỗi phân tích dấu nháy hoặc ký tự đặc biệt | Tránh tạo một chuỗi lệnh khổng lồ trong shell; truyền tham số bằng API hoặc tệp tham số. |
-| **Hệ điều hành / API tạo tiến trình** | Tạo tiến trình từ chuỗi lệnh, danh sách đối số và môi trường | Windows: `CreateProcess error=206`; Unix-like: `Argument list too long` / `E2BIG` | Giảm tổng đối số, dùng argument file nếu công cụ hỗ trợ, hoặc chia lệnh thành nhiều lượt. |
-| **Java launcher / compiler** | `java` và `javac` tiếp nhận classpath, module path, danh sách source | JVM không khởi động; lỗi đọc `@argfile`; truyền sai cặp `-cp <value>` | Dùng cú pháp classpath chính xác, wildcard thích hợp, JAR manifest hoặc argument file. |
-| **Classpath thực tế** | Danh sách thư mục và JAR mà JVM hoặc compiler tìm lớp | `ClassNotFoundException`, `NoClassDefFoundError`, lấy nhầm phiên bản class | Chỉnh **nội dung**, thứ tự và phạm vi classpath; kiểm tra JAR và dependency. |
+| **Shell** | `cmd.exe`, PowerShell, Bash, or wrapper scripts invoking Ant or other programs | `The input line is too long`, quote-parsing or special-character errors | Avoid assembling huge command strings in a shell; pass arguments via APIs or argument files. |
+| **OS / process-creation API** | Spawns a process from command line, argument array, and environment | Windows: `CreateProcess error=206`; Unix-like: `Argument list too long` / `E2BIG` | Reduce total arguments, use argument files if supported by the tool, or batch invocations. |
+| **Java launcher / compiler** | `java` and `javac` accept classpath, module path, and source lists | JVM fails to start; errors reading `@argfile`; malformed `-cp <value>` pairs | Use valid classpath syntax, appropriate wildcards, JAR manifests, or argument files. |
+| **Effective classpath** | Directories and JARs searched by the JVM or compiler for classes | `ClassNotFoundException`, `NoClassDefFoundError`, wrong class version loaded | Fix classpath **contents**, order, and scope; inspect JARs and dependencies. |
 
-Cần phân biệt hai câu hỏi:
+Distinguish two separate questions:
 
-- **Lệnh có khởi chạy được không?** Đây là vấn đề độ dài hoặc cách truyền đối số.
-- **Sau khi khởi chạy, Java có tìm đúng lớp không?** Đây là vấn đề phân giải classpath, dependency hoặc class loader.
+- **Can the command launch at all?** This is a command-length or argument-passing issue.
+- **Once launched, does Java find the right classes?** This is a classpath resolution, dependency, or classloader issue.
 
-Ví dụ, dùng wildcard để làm ngắn lệnh có thể giải quyết giới hạn tạo tiến trình nhưng vẫn gây `NoClassDefFoundError` nếu JAR thiếu dependency. Ngược lại, thêm một JAR có thể giải quyết lỗi thiếu lớp nhưng làm chuỗi lệnh dài thêm.
+For example, using a wildcard to shorten the command may solve process-creation limits yet still produce `NoClassDefFoundError` if a JAR lacks a dependency. Conversely, adding a JAR can fix a missing-class error while pushing the command string past the length limit.
 
-### 1.1. Vì sao các hệ điều hành khác nhau?
+### 1.1. Why Do Operating Systems Differ?
 
-Trên Windows, tài liệu hệ thống thường nhắc đến giới hạn khoảng **8.191 ký tự cho một dòng lệnh do `cmd.exe` xử lý** và giới hạn **32.767 ký tự UTF-16 của chuỗi lệnh truyền qua `CreateProcess`**. Hai con số này liên quan đến **những tầng khác nhau**; không thể áp một con số chung cho mọi cách Ant gọi tiến trình. Ngoài ra còn có giới hạn với môi trường và cách chương trình đích diễn giải đối số.
+On Windows, system documentation commonly cites a limit of roughly **8,191 characters for a command line processed by `cmd.exe`** and **32,767 UTF-16 characters for the command string passed via `CreateProcess`**. These two numbers belong to **different layers**; no single limit applies uniformly to every way Ant spawns a process. Environment-block limits and how the target program parses arguments also matter.
 
-Trên Linux, việc tạo tiến trình bằng `execve` chịu giới hạn đối với dữ liệu đối số và môi trường, thường được mô tả bằng `ARG_MAX`. Giá trị hữu dụng phụ thuộc hệ thống và môi trường của tiến trình; Linux còn có giới hạn kích thước cho một chuỗi đối số riêng lẻ. macOS cũng có giới hạn đối số của hệ điều hành nhưng không nên lấy một trị số Linux để áp nguyên cho macOS.
+On Linux, `execve` process creation imposes a limit on argument data plus environment data, typically described via `ARG_MAX`. The usable budget depends on the system and the process environment; Linux also caps the maximum size of a single argument string. macOS likewise has OS argument limits, and you should not apply a Linux threshold directly to macOS.
 
-Do đó, **không lấy số ký tự hiển thị trong terminal làm thước đo duy nhất**. Cùng nội dung build có thể đi qua Ant, Java ProcessBuilder, shell hoặc script wrapper với cơ chế truyền đối số khác nhau.
+Consequently, **never use the visible character count in a terminal as your sole metric**. The same build data can flow through Ant, Java's `ProcessBuilder`, a shell, or wrapper scripts with different argument-passing mechanics.
 
-### 1.2. Độ dài lệnh khác độ dài đường dẫn tệp
+### 1.2. Command Length Differs from File Path Length
 
-Ba giới hạn thường bị nhầm:
+Three distinct limits are often confused:
 
-1. **Độ dài toàn bộ lệnh:** tổng nội dung truyền để khởi chạy một tiến trình.
-2. **Độ dài một đường dẫn:** giới hạn đường dẫn của hệ thống tệp, API hoặc ứng dụng.
-3. **Độ dài classpath:** số ký tự của chuỗi gồm nhiều thư mục/JAR nối bằng dấu phân cách hệ điều hành.
+1. **Total command length:** total payload passed to spawn a process.
+2. **Single path length:** path limit enforced by the filesystem, OS API, or application.
+3. **Classpath length:** character length of the string joining many directories/JARs with the OS path separator.
 
-Một classpath có 300 JAR với đường dẫn tuyệt đối dài có thể vượt giới hạn lệnh dù **từng đường dẫn riêng vẫn hợp lệ**. Bật hỗ trợ long path của Windows không tự động giải quyết giới hạn độ dài chuỗi lệnh.
+A classpath of 300 JARs with long absolute paths can exceed the command-line limit even when **every individual path is valid**. Enabling Windows long-path support does not automatically remove command-line length limits.
 
-## 2. Vì sao Ant dễ tạo classpath dài?
+## 2. Why Does Ant Easily Produce Long Classpaths?
 
-Classpath Java thường được biểu diễn thành một chuỗi:
+Java classpaths are commonly represented as a single string:
 
 ```text
 Windows:
@@ -52,19 +52,19 @@ Linux/macOS:
 /work/app/build/classes:/work/app/lib/a.jar:/work/app/lib/b.jar
 ```
 
-Dấu phân cách mục classpath là `;` trên Windows và `:` trên các hệ Unix-like. Đừng nhầm dấu này với dấu `/` hoặc `\` bên trong **một đường dẫn**.
+The classpath entry separator is `;` on Windows and `:` on Unix-like systems. Do not confuse it with `/` or `\` inside **a single path**.
 
-Khi dùng các task như `<java fork="true">`, Ant có thể phải tạo tiến trình Java bên ngoài với chuỗi `-classpath` được ghép từ các mục trong một `Path`. Nếu đường dẫn này chứa hàng trăm JAR hoặc thư mục làm việc có nhiều cấp dài, lệnh có thể vượt ngưỡng của hệ điều hành.
+When using tasks such as `<java fork="true">`, Ant may need to spawn an external Java process with a `-classpath` string built from all entries in a `Path`. If that path contains hundreds of JARs or sits beneath deeply nested working directories, the resulting command can exceed OS thresholds.
 
-Với `<javac>`, cách khởi chạy compiler phụ thuộc việc dùng compiler trong JVM của Ant hay fork compiler ngoài. Nếu compiler được fork, giới hạn tham số của tiến trình ngoài cần được xem xét; nếu dùng compiler trong cùng JVM, biểu hiện có thể khác.
+With `<javac>`, compiler invocation depends on whether it runs inside Ant's JVM or forks an external compiler process. When forked, external process argument limits apply; when running in-process, behavior differs.
 
-Với `<exec>`, Ant truyền tham số cho một chương trình tùy ý. Việc khai báo từng `<arg>` giúp xử lý dấu cách chính xác, nhưng **không xóa giới hạn của hệ điều hành đối với tổng đối số**.
+With `<exec>`, Ant passes arguments to an arbitrary program. Declaring individual `<arg>` elements handles spaces properly, yet **does not bypass the OS limit on total argument size**.
 
-## 3. Dựng cấu hình Ant có thể mang sang nhiều nền tảng
+## 3. Building a Cross-Platform Ant Configuration
 
-Hãy bắt đầu bằng cách mô tả classpath bằng **kiểu `path` của Ant**, thay vì tự nối chuỗi `C:\...;D:\...` hoặc `/a:/b`.
+Start by modeling classpaths with **Ant's `path` type**, rather than concatenating `C:\...;D:\...` or `/a:/b` manually.
 
-Giả sử dự án có cấu trúc:
+Suppose a project has the layout:
 
 ```text
 ant-cp-demo/
@@ -73,12 +73,12 @@ ant-cp-demo/
 │   └── example/
 │       └── Main.java
 ├── lib/
-│   ├── library-a.jar      # chỉ nếu dự án thực sự cần
+│   ├── library-a.jar      # only if the project actually needs them
 │   └── library-b.jar
-└── build/                 # Ant tạo khi chạy
+└── build/                 # created by Ant during run
 ```
 
-Tệp `src/example/Main.java` tối thiểu:
+Minimal `src/example/Main.java`:
 
 ```java
 package example;
@@ -90,9 +90,9 @@ public class Main {
 }
 ```
 
-Nếu chỉ chạy ví dụ `Main` trên, thư mục `lib/` có thể rỗng vì chương trình không dùng thư viện ngoài. Hãy tạo thư mục đó trước để `<fileset dir="...">` không báo lỗi thiếu thư mục.
+If running only this `Main` example, `lib/` can be empty because the program uses no external libraries. Create that directory beforehand so `<fileset dir="...">` does not fail for a missing directory.
 
-Tệp `build.xml`:
+`build.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -102,12 +102,12 @@ Tệp `build.xml`:
     <property name="build.dir" location="build"/>
     <property name="classes.dir" location="build/classes"/>
 
-    <!-- Thư viện ngoài của ứng dụng -->
+    <!-- Application external libraries -->
     <path id="thirdparty.classpath">
         <fileset dir="${lib.dir}" includes="**/*.jar"/>
     </path>
 
-    <!-- Lúc chạy cần cả class của dự án lẫn thư viện -->
+    <!-- Runtime needs both project classes and libraries -->
     <path id="runtime.classpath">
         <pathelement location="${classes.dir}"/>
         <path refid="thirdparty.classpath"/>
@@ -133,29 +133,29 @@ Tệp `build.xml`:
 </project>
 ```
 
-Chạy trong thư mục dự án:
+Run from the project directory:
 
 ```bash
 ant -f build.xml run
 ```
 
-Điểm quan trọng của cấu hình:
+Key design points:
 
-- `<property location="...">` và `<pathelement location="...">` để Ant xử lý đường dẫn theo môi trường.
-- `<fileset>` gom JAR theo mẫu thay vì viết sẵn dấu phân cách classpath.
-- `<path>` cho phép tái sử dụng cùng định nghĩa, giảm lỗi sai khác giữa target compile và run.
-- `includeantruntime="false"` tránh thêm runtime classpath của Ant vào classpath biên dịch một cách không cần thiết.
-- `fork="true"` yêu cầu chạy ứng dụng trong tiến trình JVM riêng; đây cũng là chỗ có thể gặp giới hạn độ dài lệnh khi classpath phình to.
+- `<property location="...">` and `<pathelement location="...">` let Ant resolve paths for the current OS.
+- `<fileset>` collects JARs by pattern without hardcoding classpath separators.
+- `<path>` enables reuse of the same definition, reducing drift between compile and run targets.
+- `includeantruntime="false"` avoids leaking Ant's own runtime classpath into compilation unnecessarily.
+- `fork="true"` runs the application in a separate JVM process—also where command-length limits appear as the classpath grows.
 
-**Phạm vi giải pháp:** `path` và `classpathref` giúp cấu hình chính xác, di động và dễ bảo trì. Chúng **không bảo đảm** Ant sẽ rút ngắn chuỗi `-classpath` khi gọi JVM ngoài. Muốn khắc phục giới hạn độ dài thực tế, cần cân nhắc một trong những kỹ thuật tiếp theo.
+**Scope of this solution:** `path` and `classpathref` make configuration accurate, portable, and maintainable. They **do not guarantee** that Ant shortens the `-classpath` string when launching an external JVM. To overcome real length limits, consider one of the techniques below.
 
-## 4. Giảm classpath trước khi thay cơ chế khởi chạy
+## 4. Shrinking the Classpath Before Changing the Launch Mechanism
 
-Cách đơn giản nhất là tránh truyền các mục không cần thiết.
+The simplest step is avoiding unnecessary entries.
 
-### 4.1. Chỉ đưa dependency cần cho target
+### 4.1. Include Only Dependencies Needed by Each Target
 
-Không nên gom mọi JAR của hệ thống, thư viện test và thư viện của Ant vào cùng classpath ứng dụng. Ví dụ, tách compile và test:
+Do not dump every system JAR, test library, and Ant library onto the application classpath. For example, separate compile and test paths:
 
 ```xml
 <path id="compile.classpath">
@@ -168,59 +168,59 @@ Không nên gom mọi JAR của hệ thống, thư viện test và thư viện c
 </path>
 ```
 
-Target biên dịch production chỉ dùng `compile.classpath`. Target test mới dùng thêm `test.classpath`. Cần bảo đảm thư mục `lib/runtime` và `lib/test` tồn tại nếu khai báo `fileset` như ví dụ.
+Production compilation uses only `compile.classpath`. Only the test target adds `test.classpath`. Ensure `lib/runtime` and `lib/test` exist if declared in `<fileset>` as shown.
 
-Đừng xóa JAR chỉ dựa trên tên. Một dependency có thể chỉ được nạp gián tiếp lúc chạy. Hãy đối chiếu từ lỗi, metadata hoặc cách ứng dụng thực sự sử dụng thư viện.
+Never delete JARs purely by guessing from their filenames. A dependency may only be loaded indirectly at runtime. Verify against error traces, metadata, or actual library usage.
 
-### 4.2. Bớt đường dẫn lặp và gốc thư mục dài
+### 4.2. Eliminate Duplicate Paths and Deep Root Directories
 
-Khi mô tả classpath thủ công, loại các đường dẫn trùng lặp hoặc JAR nhiều phiên bản vô tình cùng tồn tại. Nếu CI đặt workspace quá sâu, chọn thư mục làm việc ngắn hơn có thể giảm độ dài từng mục classpath.
+When maintaining classpaths manually, remove duplicate entries or accidental multiple versions of the same JAR. If CI places workspaces deeply nested on disk, using a shorter working directory reduces the length of every classpath entry.
 
-Ví dụ:
+Example:
 
 ```text
-Dài:
+Long:
 C:\agent\work\jobs\company\project\feature\branch\service\module\lib\a.jar
 
-Ngắn hơn:
+Shorter:
 C:\w\service\lib\a.jar
 ```
 
-Rút ngắn đường dẫn chỉ là **biện pháp giảm nhẹ**. Khi số dependency tiếp tục tăng, giới hạn lệnh có thể xuất hiện trở lại. Không nên dựa vào thư mục ngắn như một cam kết dài hạn.
+Shortening workspace paths is only a **mitigation**. As dependencies continue to grow, command limits can return. Do not rely on short directory names as a permanent guarantee.
 
-### 4.3. Không dùng môi trường `CLASSPATH` làm cách sửa mặc định
+### 4.3. Do Not Use the `CLASSPATH` Environment Variable as a Default Fix
 
-Chuyển classpath vào biến môi trường có thể làm chuỗi lệnh trông ngắn hơn, nhưng giá trị môi trường cũng chịu giới hạn hệ thống và có thể tác động đến các tiến trình khác. Hơn nữa, nếu lệnh Java có tùy chọn `-cp`/`-classpath`, giá trị `CLASSPATH` thường không được dùng theo cách bạn kỳ vọng.
+Moving the classpath into an environment variable may make the command string appear shorter, yet environment variables also face OS size limits and can affect other processes. Furthermore, whenever a Java command specifies `-cp`/`-classpath`, the `CLASSPATH` environment variable is typically ignored in ways people do not expect.
 
-Ưu tiên classpath cục bộ của target Ant. Nếu cần giải quyết giới hạn tạo tiến trình, dùng cơ chế mà chính Java launcher/compiler hỗ trợ.
+Prefer target-local classpaths in Ant. When hitting process-creation limits, use mechanisms explicitly supported by the Java launcher or compiler.
 
-## 5. Dùng wildcard `lib/*` của Java launcher
+## 5. Using the Java Launcher's `lib/*` Wildcard
 
-Khi chạy ứng dụng Java, Java launcher hỗ trợ mục classpath kiểu `lib/*` để tìm các JAR trong một thư mục. Khi giữ wildcard ở dạng literal, chuỗi lệnh ngắn hơn nhiều so với liệt kê từng JAR.
+When running a Java application, the Java launcher supports a `lib/*` classpath entry to load all JARs inside a directory. Keeping the wildcard literal yields a much shorter command than listing each JAR individually.
 
-Ví dụ trên Linux/macOS:
+Example on Linux/macOS:
 
 ```bash
 java -cp "build/classes:lib/*" example.Main
 ```
 
-Trên Windows:
+On Windows:
 
 ```bat
 java -cp "build/classes;lib/*" example.Main
 ```
 
-Dấu nháy giúp giữ `*` cho Java launcher và bảo vệ dấu cách nếu chuỗi có thư mục chứa khoảng trắng. Phần dấu phân cách vẫn phải phù hợp với hệ điều hành.
+Quotes preserve `*` for the Java launcher and protect spaces if directories contain whitespace. The entry separator must still match the operating system.
 
-Một số giới hạn của wildcard:
+Wildcard limitations to note:
 
-- `lib/*` chỉ đại diện các JAR trong thư mục `lib` tương ứng; **không tìm đệ quy** trong `lib/subdir`.
-- Các tệp `.class` rời trong `lib` không được thay thế bằng wildcard này; cần thêm thư mục chứa class vào classpath.
-- Thứ tự mở rộng các JAR không phải hợp đồng bảo đảm phù hợp cho việc ưu tiên những phiên bản lớp trùng tên.
-- Mục chứa wildcard được Java launcher xử lý; đừng nhầm nó với `<fileset includes="**/*.jar">` của Ant, vốn thường mở rộng thành danh sách nhiều tệp trước khi khởi chạy.
-- Cơ chế wildcard dành cho classpath của Java launcher. Với module path, native library path hoặc một chương trình ngoài khác, cần dùng quy tắc riêng của công cụ đó.
+- `lib/*` only matches JARs directly inside `lib`; it **does not recurse** into `lib/subdir`.
+- Loose `.class` files inside `lib` are not matched by this wildcard; add the class directory separately to the classpath.
+- JAR expansion order is not a guaranteed contract for resolving duplicate class versions.
+- Wildcard entries are expanded by the Java launcher; do not confuse them with Ant's `<fileset includes="**/*.jar">`, which generally expands to a full list of files before launch.
+- Wildcard expansion applies to the Java launcher's classpath. For module paths, native library paths, or external tools, follow each tool's own rules.
 
-Nếu muốn giữ wildcard khi gọi từ Ant, truyền một chuỗi classpath có `*` theo đúng định dạng mà JVM nhận, thay vì mở rộng nó thành danh sách JAR qua `fileset`:
+To preserve the wildcard when invoking from Ant, pass a classpath string containing `*` in the format the JVM expects rather than expanding it via `fileset`:
 
 ```xml
 <target name="run-wildcard">
@@ -233,13 +233,13 @@ Nếu muốn giữ wildcard khi gọi từ Ant, truyền một chuỗi classpath
 </target>
 ```
 
-Mục tiêu là để chuỗi `lib/*` còn nguyên trong classpath đưa cho Java launcher. Khi áp dụng, cần quan sát lệnh được Ant tạo và thử trong môi trường Ant/JDK thực tế vì cách xử lý wildcard còn phụ thuộc task và đường đi khởi chạy. Nếu Ant đã mở rộng wildcard trước khi tới JVM, cách này không giải quyết độ dài lệnh; hãy chuyển sang argument file hoặc JAR manifest.
+The goal is for `lib/*` to remain intact in the classpath passed to the Java launcher. When adopting this, inspect the actual command generated by Ant and test in your target Ant/JDK environment, as wildcard handling can vary by task and launch path. If Ant expands the wildcard before invoking the JVM, this will not shorten the command; switch to an argument file or a manifest JAR.
 
-## 6. Dùng JAR trung gian với `Class-Path` trong manifest
+## 6. Using a Pathing JAR with `Class-Path` in the Manifest
 
-Một kỹ thuật phổ biến để rút ngắn tham số khởi chạy là tạo **JAR chứa manifest tham chiếu dependency** (thường gọi là *classpath JAR* hoặc *pathing JAR*).
+A classic technique to shorten launch arguments is creating a **JAR whose manifest references dependencies** (commonly called a *classpath JAR* or *pathing JAR*).
 
-Ví dụ các tệp:
+Example file layout:
 
 ```text
 ant-cp-demo/
@@ -251,16 +251,16 @@ ant-cp-demo/
     └── classpath.jar
 ```
 
-Manifest trong `build/classpath.jar` có thể chứa:
+The manifest inside `build/classpath.jar` can contain:
 
 ```text
 Manifest-Version: 1.0
 Class-Path: ../lib/library-a.jar ../lib/library-b.jar
 ```
 
-Đường dẫn trong `Class-Path` là các URL tương đối được phân giải **từ vị trí JAR chứa manifest**, tức là từ `build/` trong ví dụ. Vì vậy phải dùng `../lib/...`, không đơn giản dùng `lib/...` nếu JAR đặt tại `build/`.
+Paths in `Class-Path` are relative URLs resolved **against the location of the JAR containing the manifest**—here `build/`. Therefore you must use `../lib/...`, not `lib/...`, when the JAR sits in `build/`.
 
-Có thể tạo JAR bằng task Ant:
+Create this JAR with Ant:
 
 ```xml
 <target name="create-classpath-jar">
@@ -274,15 +274,15 @@ Có thể tạo JAR bằng task Ant:
 </target>
 ```
 
-Đây là ví dụ cơ bản với **hai JAR có tên cố định**. Với dự án thật, cần sinh danh sách từ dependency thực tế rồi chuyển chúng thành URL tương đối hợp lệ theo chuẩn manifest, bao gồm việc xử lý dấu cách, ký tự đặc biệt và vị trí thư mục.
+This basic example uses **two hardcoded JARs**. In real projects, generate the list from actual dependencies and format them as valid manifest-compliant relative URLs, properly handling spaces, special characters, and directory structure.
 
-Sau khi đã tạo `classpath.jar`, lệnh chạy có thể ngắn:
+Once `classpath.jar` is built, the launch command becomes short:
 
 ```bash
 java -cp "build/classes:build/classpath.jar" example.Main
 ```
 
-Trên Windows đổi `:` giữa hai mục classpath thành `;`. Khi dùng Ant, có thể khai báo:
+On Windows, change `:` between the two classpath entries to `;`. In Ant, declare:
 
 ```xml
 <path id="short.runtime.classpath">
@@ -298,36 +298,36 @@ Trên Windows đổi `:` giữa hai mục classpath thành `;`. Khi dùng Ant, c
 </target>
 ```
 
-Classpath của lệnh chỉ còn thư mục lớp ứng dụng và một JAR nhỏ; manifest của JAR khai báo các dependency tiếp theo.
+The command's classpath now contains only the application classes directory and one small JAR; the JAR's manifest supplies the remaining dependencies.
 
-**Các điều kiện cần nhớ:**
+**Conditions to keep in mind:**
 
-- `Class-Path` trong manifest là danh sách mục URL cách nhau bằng khoảng trắng, **không phải** chuỗi classpath phân cách `;` hoặc `:`.
-- Các URL tương đối phải được tính theo vị trí JAR chứa manifest. Ký tự như khoảng trắng cần biểu diễn đúng theo quy tắc URL.
-- Không đặt wildcard `*` vào manifest rồi giả định Java launcher sẽ mở rộng nó như đối số `-cp "lib/*"`.
-- JAR pathing phải được đưa vào classpath theo cách Java có thể đọc manifest của nó. Nếu dùng `java -jar some-app.jar`, quy tắc `-jar` và classpath của main JAR cần được xem xét riêng.
-- Cần cập nhật manifest khi danh sách JAR thay đổi; tránh để manifest tham chiếu phiên bản cũ.
-- Với dự án sử dụng Java module system, `--module-path` có ý nghĩa riêng, không được thay thế tùy tiện bằng `Class-Path` của manifest.
+- `Class-Path` in a manifest is a space-separated list of URLs, **not** a `;`- or `:`-delimited classpath string.
+- Relative URLs must be computed from the manifest JAR's location. Characters such as spaces must be URL-encoded per manifest rules.
+- Do not put `*` wildcards into a manifest expecting the Java launcher to expand them like `-cp "lib/*"`.
+- The pathing JAR must be loaded in a way Java reads its manifest. When running `java -jar some-app.jar`, `-jar` semantics and the main JAR's own manifest apply separately.
+- Regenerate the manifest whenever JAR lists change; avoid stale references to outdated versions.
+- For projects using the Java module system, `--module-path` has distinct semantics and cannot simply be replaced by manifest `Class-Path`.
 
-Manifest JAR hữu ích khi cả lệnh Java và một số công cụ downstream chỉ chấp nhận classpath thông thường. Nó cũng cần thêm logic đóng gói và cập nhật dependency; hãy cân nhắc chi phí đó so với argument file.
+A manifest JAR is helpful when Java invocations or downstream tools only accept standard classpaths. It adds packaging and manifest-update overhead; weigh that cost against using argument files.
 
-## 7. Dùng argument file `@file` để rút ngắn lệnh
+## 7. Using `@file` Argument Files to Shorten Commands
 
-Một **argument file** chứa các tùy chọn vốn sẽ được đặt trên dòng lệnh. Công cụ đọc tệp rồi mở rộng nội dung thành đối số của chính nó. Nhờ vậy, hệ điều hành chỉ phải khởi chạy một lệnh ngắn có `@file`.
+An **argument file** stores options that would otherwise appear on the command line. The tool reads the file and expands its contents into its own arguments, leaving the OS to spawn only a short command containing `@file`.
 
-Cần phân biệt khả năng hỗ trợ:
+Distinguish tool support:
 
-| Công cụ | Hỗ trợ | Ghi chú |
+| Tool | Support | Notes |
 |---|---|---|
-| `javac` | Hỗ trợ tệp `@argfile` từ các phiên bản JDK lâu trước Java 9 | Dùng cho tùy chọn compiler và danh sách source file. |
-| `java` launcher | Hỗ trợ `@argfile` từ **JDK 9** | Có thể chứa classpath, main class và các tùy chọn launcher phù hợp. |
-| Công cụ gọi qua `<exec>` | Tùy chương trình | Ant không thể làm mọi công cụ hiểu `@file`; cần đọc tài liệu chính công cụ đó. |
+| `javac` | Supports `@argfile` since long before Java 9 | Used for compiler options and source file lists. |
+| `java` launcher | Supports `@argfile` since **JDK 9** | Can include classpath, main class, and supported launcher flags. |
+| Tools run via `<exec>` | Depends on the program | Ant cannot make arbitrary tools understand `@file`; check each tool's documentation. |
 
-Argument file không phải cơ chế tự động của mọi task Ant. Thêm `<arg value="@...">` chỉ có tác dụng khi chương trình đích hỗ trợ cú pháp đó.
+Argument files are not an automatic feature of every Ant task. Passing `<arg value="@...">` only works if the target program itself supports that syntax.
 
-### 7.1. Tệp đối số cho Java launcher
+### 7.1. Argument Files for the Java Launcher
 
-Ví dụ `config/java.args` trên Linux/macOS:
+Example `config/java.args` on Linux/macOS:
 
 ```text
 -cp
@@ -335,7 +335,7 @@ Ví dụ `config/java.args` trên Linux/macOS:
 example.Main
 ```
 
-Trên Windows, classpath bên trong tệp phải sử dụng dấu `;`:
+On Windows, the classpath inside the file must use `;`:
 
 ```text
 -cp
@@ -343,17 +343,17 @@ Trên Windows, classpath bên trong tệp phải sử dụng dấu `;`:
 example.Main
 ```
 
-Chạy:
+Run:
 
 ```bash
 java @config/java.args
 ```
 
-Dùng dấu nháy trong tệp để giữ classpath có dấu cách thành **một đối số**. Nội dung tệp được Java launcher phân tích theo cú pháp argument file, không theo quy tắc trích dẫn của Bash hay PowerShell. Đường dẫn và encoding cần được xử lý phù hợp; không sao chép tùy tiện một command line có escape của shell vào tệp.
+Quotes inside the file keep a classpath with spaces as **one argument**. The file contents are parsed according to the Java launcher's argument-file syntax, not Bash or PowerShell quoting rules. Paths and encoding must be formatted accordingly; do not blindly copy a shell-escaped command line into the file.
 
-### 7.2. Để Ant tạo tệp `@args` theo hệ điều hành
+### 7.2. Having Ant Generate an OS-Appropriate `@args` File
 
-Với classpath đã khai báo `runtime.classpath` ở mục 3, có thể dùng `<pathconvert>` để nhận chuỗi phân cách theo hệ điều hành rồi ghi vào tệp. Ví dụ target sau dựa trên các property/path đã khai báo trong `build.xml` ở mục 3:
+Using `runtime.classpath` from Section 3, you can apply `<pathconvert>` to produce an OS-delimited string and write it to a file. This target builds on properties and paths declared in Section 3's `build.xml`:
 
 ```xml
 <target name="run-argfile" depends="compile">
@@ -375,21 +375,21 @@ example.Main
 </target>
 ```
 
-Với cách này:
+How this works:
 
-1. `<pathconvert>` tạo chuỗi classpath từ `runtime.classpath`; `path.separator` là dấu phân cách do Java/Ant cung cấp theo nền tảng.
-2. `dirsep="/"` tạo đường dẫn dùng `/` trong tệp, giúp giảm khó khăn với dấu `\` trong cú pháp argument file trên Windows.
-3. `<echo>` ghi ba thành phần: `-cp`, giá trị classpath và tên main class.
-4. `<exec>` truyền **một đối số ngắn** là `@.../java.args` cho Java launcher.
-5. Java 9+ tự đọc nội dung tệp và mở rộng thành các đối số cần thiết.
+1. `<pathconvert>` builds the classpath string from `runtime.classpath`; `path.separator` is the platform separator provided by Java/Ant.
+2. `dirsep="/"` outputs paths using `/`, reducing backslash-escaping headaches in argument-file syntax on Windows.
+3. `<echo>` writes three tokens: `-cp`, the classpath value, and the main class name.
+4. `<exec>` passes **one short argument** `@.../java.args` to the Java launcher.
+5. Java 9+ reads the file and expands the arguments internally.
 
-Đặt `dir="${basedir}"` giúp đường dẫn tương đối trong tệp được hiểu nhất quán. `executable="java"` dùng Java từ `PATH` của tiến trình Ant; nếu dự án yêu cầu một JDK xác định, hãy cấu hình executable đến `java` của JDK đó và ghi rõ phiên bản trong môi trường build.
+Setting `dir="${basedir}"` keeps relative paths inside the file consistent. `executable="java"` uses `java` from Ant's `PATH`; if the project requires a specific JDK, point `executable` to that JDK's `java` binary and document the expected version.
 
-**Giới hạn của ví dụ:** Khi đường dẫn có dấu nháy kép, ký tự xuống dòng hoặc cấu trúc escape đặc biệt, không thể đơn giản bọc cả classpath trong một cặp dấu `"..."`. Cần mã hóa chính xác nội dung argument file theo cú pháp Java launcher. Cũng phải bảo đảm thư mục `build.dir` tồn tại trước khi ghi tệp; target `compile` ở mục 3 đã tạo thư mục con `build/classes`.
+**Limitations of this example:** If paths contain double quotes, newlines, or special escape sequences, simply wrapping the classpath in `"..."` is insufficient. Encode argument-file contents strictly according to Java launcher syntax. Also ensure `build.dir` exists before writing the file; Section 3's `compile` target creates `build/classes`.
 
-### 7.3. Tệp đối số cho `javac`
+### 7.3. Argument Files for `javac`
 
-Khi danh sách source file hoặc classpath biên dịch quá dài, `javac` hỗ trợ một tệp đối số tương tự. Ví dụ trên Linux/macOS:
+When the source file list or compile classpath grows too large, `javac` supports a similar argument file. Example on Linux/macOS:
 
 ```text
 -d
@@ -399,19 +399,19 @@ build/classes
 src/example/Main.java
 ```
 
-Nếu dùng trên Windows, đổi dấu phân cách classpath sang `;`. Thư mục output phải tồn tại, hoặc cần tạo trước khi chạy compiler.
+On Windows, change the classpath separator to `;`. Ensure the output directory exists or create it before invoking the compiler.
 
 ```bash
 javac @config/javac.args
 ```
 
-Trong Ant, trước tiên nên dùng task `<javac>` với `<classpath refid="..."/>` vì task này quản lý compiler, nguồn và tập tin cần biên dịch. Nếu phải gọi `javac` trực tiếp qua `<exec>` để áp dụng `@file`, cần tự quản lý danh sách source, incremental compilation, tùy chọn encoding, output và lỗi biên dịch. Đừng giả định Ant phiên bản bất kỳ sẽ tự phát sinh `@file` giống nhau cho mọi compiler adapter; cơ chế thực tế phụ thuộc task, compiler và cấu hình `fork`.
+In Ant, prefer the `<javac>` task with `<classpath refid="..."/>` first, as it manages the compiler, sources, and target files. If you must invoke `javac` directly via `<exec>` to use `@file`, you become responsible for source lists, incremental compilation, encoding flags, output paths, and error handling. Never assume every Ant version generates `@file` identically across compiler adapters; actual behavior depends on the task, compiler, and `fork` settings.
 
-## 8. Truyền đối số cho `<exec>` đúng cách
+## 8. Passing Arguments Properly to `<exec>`
 
-Với task `<exec>`, cách mô tả tham số ảnh hưởng trực tiếp đến việc các đường dẫn có dấu cách được chương trình nhận ra như thế nào.
+With `<exec>`, how parameters are specified directly determines whether paths with spaces reach the program intact.
 
-Ví dụ đúng khi gọi công cụ ngoài với hai đối số độc lập:
+Correct example passing two independent arguments to an external tool:
 
 ```xml
 <exec executable="mytool" failonerror="true">
@@ -421,9 +421,9 @@ Ví dụ đúng khi gọi công cụ ngoài với hai đối số độc lập:
 </exec>
 ```
 
-`<arg value="...">` truyền một giá trị đối số; `<arg file="...">` biểu diễn đường dẫn của một tệp theo nền tảng. Ant xử lý việc truyền đối số mà không yêu cầu bạn tự nhét dấu nháy shell vào giá trị.
+`<arg value="...">` passes a literal argument string; `<arg file="...">` formats a file path for the current OS. Ant handles argument passing without requiring manual shell quotes around values.
 
-Ví dụ dễ gây lỗi:
+Error-prone example:
 
 ```xml
 <exec executable="mytool">
@@ -431,13 +431,13 @@ Ví dụ dễ gây lỗi:
 </exec>
 ```
 
-`<arg line="...">` sẽ tách một chuỗi thành các đối số. Nếu không quote theo đúng cú pháp mà Ant phân tích, `data/input file.txt` có thể bị chia thành hai đối số, gây lỗi không tìm thấy file. Chỉ dùng `line` khi hiểu rõ cấu trúc tham số; với đường dẫn động hãy ưu tiên `value`, `file` hoặc `path` theo mục đích.
+`<arg line="...">` splits a single string into multiple arguments. Unless quoted per Ant's line-parsing rules, `data/input file.txt` splits into two arguments, causing file-not-found errors. Use `line` only when you understand its parsing semantics; for dynamic paths, prefer `value`, `file`, or `path` as appropriate.
 
-Một quy tắc quan trọng: **mỗi đối số được truyền chính xác không có nghĩa lệnh đã đủ ngắn**. Cấu hình `<arg value="...">` xử lý trích dẫn và tách tham số, nhưng hệ điều hành vẫn có giới hạn tổng độ dài đối số.
+Important rule: **passing each argument cleanly does not make the overall command short**. `<arg value="...">` solves quoting and splitting, yet the OS still enforces limits on total argument length.
 
-### 8.1. Khi nào tránh `cmd /c` hoặc `sh -c`?
+### 8.1. When to Avoid `cmd /c` or `sh -c`
 
-Ant có khả năng gọi chương trình trực tiếp. Nếu không cần toán tử shell như pipe, redirect hay mở rộng biến của shell, hãy tránh:
+Ant can spawn programs directly. Unless you genuinely need shell operators like pipes, redirection, or shell variable expansion, avoid:
 
 ```xml
 <exec executable="cmd">
@@ -446,91 +446,91 @@ Ant có khả năng gọi chương trình trực tiếp. Nếu không cần toá
 </exec>
 ```
 
-Cách này đưa thêm một tầng `cmd.exe`, vốn có giới hạn và quy tắc quoting riêng. Tương tự, `sh -c` đưa vào cơ chế phân tích và mở rộng của shell. Gọi công cụ trực tiếp hoặc truyền `@file` khi được hỗ trợ giúp giảm số tầng cần chẩn đoán.
+This adds a `cmd.exe` layer with its own stricter command-line limits and quoting rules. Likewise, `sh -c` introduces shell parsing and expansion. Calling the tool directly or passing `@file` when supported removes unnecessary layers to diagnose.
 
-### 8.2. Chia thành nhiều lượt chạy nếu công cụ không có `@file`
+### 8.2. Splitting into Batches When Tools Lack `@file` Support
 
-Một số công cụ ngoài không hỗ trợ argument file. Nếu công việc cho phép xử lý độc lập từng nhóm tệp, có thể chia tập đầu vào thành các lượt nhỏ hơn.
+Some external tools do not support argument files. If the work allows processing subsets of inputs independently, split the input set into smaller batches.
 
-Task `<apply>` của Ant hỗ trợ gọi công cụ cho nhiều file và có các cấu hình như `parallel` và `maxparallel` để giới hạn số file nguồn được truyền trong một lần gọi khi task cho phép. Tuy nhiên, chỉ nên chia khi hành vi công cụ phù hợp: trình biên dịch cần thấy toàn bộ dependency liên quan, còn công cụ đóng gói có thể cần một lần tổng hợp cuối. Việc chia tùy tiện dễ tạo kết quả không đầy đủ hoặc phụ thuộc thứ tự.
+Ant's `<apply>` task invokes a tool across files and provides options like `parallel` and `maxparallel` to cap how many source files are passed per invocation when supported. However, batching only works when tool semantics allow it: compilers need visibility across related dependencies, and packagers may require a single final pass. Arbitrary batching can yield incomplete or order-dependent results.
 
-## 9. Những tình huống đặc biệt với Java classpath
+## 9. Special Cases with Java Classpaths
 
-### 9.1. `java -jar` không giống `java -cp`
+### 9.1. `java -jar` Differs from `java -cp`
 
-Khi chạy:
+When running:
 
 ```bash
 java -jar build/application.jar
 ```
 
-Java tìm main class từ manifest của JAR theo quy tắc `-jar`. Tùy chọn `-cp` trên cùng lệnh không phải cách thêm dependency thông thường cho ứng dụng chạy bằng `-jar`; classpath user bên ngoài có thể bị bỏ qua theo quy tắc launcher.
+Java locates the main class from the JAR's manifest per `-jar` rules. Passing `-cp` on the same command is not the normal way to add dependencies to a `-jar` launch; external user classpaths are generally ignored under launcher rules.
 
-Với executable JAR, hãy xem cơ chế đóng gói dependency và manifest của chính ứng dụng. Nếu cần kiểm soát classpath trực tiếp, dùng `java -cp ... com.example.Main` với class main rõ ràng.
+For executable JARs, inspect how dependencies and the application's own manifest are packaged. If you need direct control over the classpath, invoke `java -cp ... com.example.Main` with an explicit main class.
 
-### 9.2. Classpath và module path khác nhau
+### 9.2. Classpath and Module Path Are Different
 
-Từ Java 9, ứng dụng modular có thể dùng `--module-path` hoặc `-p`, trong khi ứng dụng classpath truyền thống dùng `-cp`. Hai cơ chế có quy tắc phân giải khác nhau. Một JAR cần trên module path không được sửa đúng bằng cách đưa nó ngẫu nhiên vào classpath.
+Since Java 9, modular applications can use `--module-path` or `-p`, whereas traditional classpath applications use `-cp`. Both mechanisms follow distinct resolution rules. A JAR required on the module path cannot be fixed simply by tossing it onto the classpath.
 
-Nếu lỗi chỉ xảy ra khi nâng JDK hoặc bật JPMS, hãy ghi lại tùy chọn `--module-path`, `--add-modules` và cách ứng dụng được khởi chạy, sau đó chẩn đoán theo đúng hệ module.
+If failures appear only after upgrading the JDK or enabling JPMS, record `--module-path`, `--add-modules`, and the launch configuration, then diagnose within the module system rules.
 
-### 9.3. `ant -lib` không thay thế classpath ứng dụng
+### 9.3. `ant -lib` Does Not Replace the Application Classpath
 
-Tùy chọn `-lib` thêm thành phần vào classloader phục vụ Ant, phù hợp để nạp task Ant tự viết hoặc thư viện mà task cần. Nó không đồng nghĩa JAR đó tự động có mặt trên classpath lúc biên dịch `<javac>` hay chạy ứng dụng trong `<java>`.
+The `-lib` option adds entries to Ant's own classloader—suitable for loading custom Ant tasks or libraries used by tasks. It does **not** automatically place those JARs onto `<javac>`'s compile classpath or `<java>`'s application runtime classpath.
 
-Nên phân biệt:
+Keep them distinct:
 
 ```text
 ant -lib tools/ant-task.jar
-    -> classpath cho bản thân Ant / task Ant
+    -> classpath for Ant itself / custom Ant tasks
 
 <javac><classpath .../></javac>
-    -> classpath dùng biên dịch Java
+    -> classpath used to compile Java code
 
 <java classpathref="..." fork="true"/>
-    -> classpath ứng dụng Java khi chạy
+    -> runtime classpath for the Java application
 ```
 
-Thêm JAR vào sai phạm vi có thể làm lỗi thiếu lớp tiếp diễn và đồng thời làm môi trường Ant khó tái hiện.
+Adding JARs to the wrong scope leaves missing-class errors unresolved while making Ant's environment harder to reproduce.
 
-### 9.4. Thứ tự dependency ảnh hưởng kết quả
+### 9.4. Dependency Order Affects Results
 
-Nếu hai JAR chứa cùng một lớp, thứ tự classpath có thể quyết định lớp nào được nạp trước trong class loader thông thường. Wildcard `lib/*` có thứ tự mở rộng không nên được dựa vào để chọn phiên bản ưu tiên. Việc chuyển sang pathing JAR hoặc argument file phải bảo toàn danh sách và thứ tự dependency quan trọng, đồng thời loại các phiên bản trùng lặp không mong muốn.
+If two JARs contain the same class, classpath order determines which class a standard classloader loads first. Wildcard `lib/*` expansion order should not be relied upon to pick a preferred version. Switching to a pathing JAR or an argument file must preserve critical dependency ordering while removing unwanted duplicates.
 
-Vì thế, **“lệnh ngắn lại và chạy thành công” chưa đủ**: cần kiểm tra chức năng ứng dụng và các dependency thực sự được sử dụng.
+Therefore, **"shorter command ran cleanly" is not enough**: verify actual application behavior and which dependencies were loaded.
 
-## 10. Chẩn đoán lỗi độ dài lệnh theo từng bước
+## 10. Step-by-Step Diagnosis of Command-Length Errors
 
-Có thể theo quy trình sau:
+Follow this workflow:
 
 ```text
-Ant báo build thất bại
+Ant reports build failure
         |
         v
-Tiến trình Java/công cụ ngoài có bắt đầu chưa?
+Did Java / the external process even start?
         |
    +----+----+
    |         |
-  Chưa       Có
+  No        Yes
    |         |
    v         v
-Kiểm tra     Tìm stack trace / lỗi classloading
-CreateProcess / E2BIG   / lỗi chương trình
+Check     Look for stack trace / classloading error
+CreateProcess / E2BIG   / program failure
    |         |
    v         v
-Xem lệnh     Kiểm tra nội dung, thứ tự
-và độ dài     classpath + dependency
+Inspect   Inspect classpath contents, order,
+cmd & len   and dependencies
    |
    v
-Giảm đầu vào / thử @argfile / manifest JAR
+Reduce inputs / try @argfile / manifest JAR
    |
    v
-Chạy lại cùng bộ tệp và kiểm tra đầu ra thực tế
+Rerun with same file set and verify actual output
 ```
 
-### 10.1. Ghi đúng thông tin liên quan
+### 10.1. Capture Relevant Diagnostics
 
-Các lệnh cơ bản:
+Basic diagnostic commands:
 
 ```bash
 ant -version
@@ -539,25 +539,25 @@ ant -diagnostics
 ant -f build.xml -verbose run
 ```
 
-Ant `-verbose` cung cấp thêm thông tin về task và tham số; `-debug` cung cấp nhiều chi tiết hơn, nhưng có thể rất lớn. Không phải logger nào cũng in ra toàn bộ command line trước khi lỗi xảy ra; nếu cần, dùng thông tin từ target, property và cấu hình task để xác định đối số được tạo.
+Ant `-verbose` shows additional task and parameter details; `-debug` prints far more detail, though logs can become huge. Not every logger prints the full command line before failing; when needed, inspect target, property, and task settings to determine the generated arguments.
 
-Nên ghi lại:
+Record the following:
 
-| Dữ liệu | Vì sao cần |
+| Data Point | Why It Matters |
 |---|---|
-| Hệ điều hành, shell, cách gọi Ant (IDE, script, CI) | Phân biệt tầng giới hạn và khác biệt quoting. |
-| Ant và Java dùng để chạy Ant | Đối chiếu phiên bản task/runtime. |
-| JDK dùng bởi `java`/`javac` được fork | Có thể khác Java đang chạy Ant hoặc `java -version` của shell. |
-| Target và task thất bại | Biết lệnh dài phát sinh ở `<java>`, `<javac>` hay `<exec>`. |
-| `fork`, `executable`, `dir` và `basedir` | Biết tiến trình và đường dẫn được phân giải thế nào. |
-| Số lượng JAR và độ dài các path | Xác định classpath phình to từ đâu. |
-| Dòng lỗi đầu tiên và mã thoát | Phân biệt lỗi tạo tiến trình với lỗi khi ứng dụng đã chạy. |
+| OS, shell, and how Ant was invoked (IDE, script, CI) | Distinguishes limit layers and quoting behavior. |
+| Ant and Java versions running Ant | Confirms task and runtime compatibility. |
+| JDK used by forked `java`/`javac` | May differ from the JVM running Ant or the shell's `java -version`. |
+| Failing target and task | Identifies whether the long command stems from `<java>`, `<javac>`, or `<exec>`. |
+| `fork`, `executable`, `dir`, and `basedir` | Reveals how processes and paths are resolved. |
+| JAR count and path lengths | Pinpoints where classpath bloat originates. |
+| First error line and exit code | Separates process-launch failure from in-application errors. |
 
-Nhật ký `-debug` và `ant -diagnostics` có thể chứa đường dẫn nội bộ, property hoặc dữ liệu cấu hình nhạy cảm; cần rà soát trước khi chia sẻ ra ngoài.
+`-debug` logs and `ant -diagnostics` may contain internal paths, properties, or sensitive configuration; review them before sharing externally.
 
-### 10.2. Xuất classpath để kiểm tra mà không chạy ứng dụng
+### 10.2. Print the Classpath Without Running the Application
 
-Với `runtime.classpath` đã khai báo, có thể thêm target chỉ để in chuỗi classpath:
+Using `runtime.classpath`, you can add a diagnostic target to inspect the assembled classpath string:
 
 ```xml
 <target name="show-classpath">
@@ -568,63 +568,62 @@ Với `runtime.classpath` đã khai báo, có thể thêm target chỉ để in 
 </target>
 ```
 
-`<pathconvert>` biến đường dẫn Ant thành chuỗi để quan sát. Với classpath lớn, việc in nguyên chuỗi ra log có thể gây nhiễu; có thể tạm dùng một thư mục mẫu ít JAR hoặc ghi kết quả vào tệp khi cần đối chiếu.
+`<pathconvert>` turns an Ant path into an observable string. For huge classpaths, printing the whole string to console logs can be noisy; temporarily test with a smaller sample folder or write the result to a file when comparing.
 
-Đây là thông tin **classpath do Ant khai báo**, không tự chứng minh launcher cuối cùng nhận đúng giá trị hay Java chọn đúng lớp. Cần kết hợp với kết quả chạy.
+This shows **the classpath declared by Ant**; it does not prove the final launcher received that exact value or that Java loaded the intended classes. Combine it with runtime checks.
 
-### 10.3. Phân biệt mã lỗi thường gặp
+### 10.3. Distinguishing Common Error Messages
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Cách thử tiếp |
+| Symptom | Cause to Check | Next Step |
 |---|---|---|
-| Windows báo `CreateProcess error=206` | Command line hoặc đường dẫn liên quan quá dài | Rút ngắn path, dùng Java `@argfile` hoặc pathing JAR; tách khỏi tầng `cmd` nếu có. |
-| `The input line is too long` từ script Windows | Script tạo dòng lệnh vượt giới hạn `cmd.exe` | Không tạo lớp gọi `cmd /c` dài; xem cách gọi trực tiếp Ant/Java. |
-| Unix báo `Argument list too long` / `E2BIG` | Giới hạn `argv` + môi trường hoặc một argument quá dài | Dùng `@file`, giảm đối số, chia batch nếu công cụ cho phép. |
-| `ClassNotFoundException` | JVM chạy được nhưng không tìm thấy class | In classpath, kiểm tra JAR thực tế, tên main class, khác biệt `-jar`/`-cp`. |
-| `NoClassDefFoundError` | Class hoặc dependency thiếu lúc runtime | Kiểm tra dependency gián tiếp và phiên bản JAR. |
-| Chỉ lỗi khi đường dẫn có dấu cách | Đối số bị tách do quoting | Dùng `<arg value>`/`<arg file>` và xem cú pháp `@file`. |
-| Build chạy được sau khi đổi wildcard nhưng sai chức năng | JAR thiếu hoặc classpath order thay đổi | So sánh dependency trước/sau và loại JAR trùng lớp. |
-| Chỉ lỗi trên CI | Workspace quá sâu, JDK/Ant khác, thư viện khác | Cố định công cụ và đường dẫn; lưu lệnh cùng môi trường tái hiện. |
+| Windows reports `CreateProcess error=206` | Command line or related paths are too long | Shorten paths, use Java `@argfile` or pathing JAR; remove any `cmd` wrapper layer. |
+| `The input line is too long` from a Windows script | Script builds a line exceeding `cmd.exe` limit | Avoid long `cmd /c` invocations; invoke Ant/Java directly. |
+| Unix reports `Argument list too long` / `E2BIG` | Exceeded `argv` + environment budget or single-arg limit | Use `@file`, trim arguments, or batch if the tool allows. |
+| `ClassNotFoundException` | JVM started but cannot locate class | Print classpath, verify actual JARs, main class name, and `-jar` vs. `-cp`. |
+| `NoClassDefFoundError` | Missing class or transitive dependency at runtime | Check transitive dependencies and JAR versions. |
+| Fails only when paths contain spaces | Argument split due to quoting | Use `<arg value>`/`<arg file>` and inspect `@file` syntax. |
+| Build passes after switching to wildcard, yet behavior breaks | Missing JAR or altered classpath order | Compare dependencies before/after and remove duplicate classes. |
+| Fails only in CI | Deep workspace path, different JDK/Ant, or different libs | Pin tools and paths; capture exact command and environment to reproduce. |
 
-Một lỗi `ClassNotFoundException` sau khi đổi classpath không chứng minh giới hạn lệnh vẫn tồn tại. Đó là một bước mới trong quy trình chạy: tiến trình đã được tạo nhưng cấu hình lớp chưa đúng.
+Seeing `ClassNotFoundException` after modifying the classpath does not mean the command-length limit remains. It indicates progress to the next execution stage: the process successfully spawned, and now class configuration needs fixing.
 
-## 11. Cách chọn giải pháp theo tình huống
+## 11. Choosing the Right Solution by Scenario
 
-| Tình huống | Ưu tiên | Giới hạn cần nhớ |
+| Scenario | Preferred Approach | Limitations to Remember |
 |---|---|---|
-| Classpath còn vừa phải nhưng XML đang nối `;` và `:` thủ công | `<path>`, `<pathelement>`, `<fileset>`, `classpathref` | Tăng tính di động; không tự rút ngắn lệnh được tạo. |
-| Nhiều JAR cùng nằm một thư mục, thứ tự không quan trọng | Wildcard `lib/*` của Java launcher | Không đệ quy; không có thứ tự mở rộng cố định. |
-| Nhiều JAR cố định, cần lệnh khởi chạy Java ngắn | Pathing JAR với manifest `Class-Path` | Cần tạo manifest đúng URL và cập nhật khi dependency thay đổi. |
-| Java 9+ và nhiều đối số hoặc classpath rất dài | Launcher argument file `@file` | Phải tạo nội dung theo cú pháp và encoding launcher. |
-| `javac` có rất nhiều source và tùy chọn | Task `<javac>` phù hợp, hoặc `javac @file` nếu cần fork trực tiếp | Không bỏ qua logic incremental compilation khi thay task. |
-| Công cụ ngoài xử lý nhiều input độc lập, không hỗ trợ `@file` | Chia batch hoặc dùng `<apply>` có giới hạn số input | Chỉ phù hợp nếu có thể xử lý theo từng phần. |
-| Đường dẫn workspace quá dài nhưng phụ thuộc ít | Rút ngắn workspace / path | Chỉ giảm triệu chứng; cần xác định tầng giới hạn trước. |
+| Moderate classpath, but XML manually joins `;` and `:` | `<path>`, `<pathelement>`, `<fileset>`, `classpathref` | Improves portability; does not shorten the generated command. |
+| Many JARs in one directory, order unimportant | Java launcher `lib/*` wildcard | Non-recursive; no guaranteed expansion order. |
+| Many fixed JARs, need a short Java launch command | Pathing JAR with `Class-Path` manifest | Must generate valid manifest URLs and rebuild when dependencies change. |
+| Java 9+ with many arguments or very long classpath | Launcher argument file `@file` | Must format contents per launcher syntax and encoding. |
+| `javac` with huge source lists and options | `<javac>` task, or `javac @file` when directly forking | Do not bypass incremental compilation unnecessarily. |
+| External tool handles independent inputs without `@file` | Batch processing or `<apply>` with capped batch size | Suitable only when partial processing is valid. |
+| Deep workspace path with few dependencies | Shorter workspace / path | Mitigates symptoms only; identify the real limit layer first. |
 
-Không có một cơ chế duy nhất phù hợp mọi công cụ. Đối với Ant, cách làm bền vững thường là **tổ chức dependency bằng `path` để bảo đảm đúng và di động**, rồi chọn wildcard, pathing JAR hoặc argument file khi đo được vấn đề độ dài trong tiến trình bên ngoài.
+No single mechanism fits every tool. For Ant, the sustainable pattern is to **model dependencies using `path` for correctness and portability**, then adopt wildcards, pathing JARs, or argument files once command-length limits are measured on external processes.
 
-## 12. Bài thực hành đối chiếu đa nền tảng
+## 12. Cross-Platform Comparison Practice
 
-Hãy dùng dự án mẫu ở mục 3 và thực hiện lần lượt:
+Using the sample project from Section 3, step through the following:
 
-1. Tạo `src/example/Main.java` và thư mục `lib/` rỗng. Chạy `ant -f build.xml run` để có bản dựng cơ bản.
-2. Nếu dự án thật có JAR, đưa đúng các thư viện cần thiết vào `lib/`, chạy lại và quan sát khác biệt giữa compile/runtime classpath.
-3. Thêm `show-classpath` như mục 10.2, chạy `ant -f build.xml show-classpath`. So sánh dấu phân cách đường dẫn trên Windows và Linux/macOS.
-4. Chạy cùng ứng dụng bằng Java launcher với chuỗi `lib/*` ở mục 5; xác nhận main class và dependency cần thiết vẫn tìm thấy.
-5. Thử target `run-argfile` ở mục 7.2 với **JDK 9 trở lên**; xác nhận tệp `build/java.args` được tạo và ứng dụng chạy được.
-6. Nếu cần pathing JAR, tạo `build/classpath.jar` và dùng classpath ngắn như mục 6. Kiểm tra đường dẫn manifest tương đối.
-7. Ghi lệnh chạy, JDK, Ant, hệ điều hành, log và kết quả trước/sau. Không cần cố ý tạo hàng nghìn JAR hoặc tiêu tốn tài nguyên chỉ để vượt giới hạn trên máy hiện tại.
+1. Create `src/example/Main.java` and an empty `lib/` directory. Run `ant -f build.xml run` to verify the baseline build.
+2. If you have real project JARs, place the needed libraries in `lib/`, rerun, and observe the difference between compile and runtime classpaths.
+3. Add `show-classpath` from Section 10.2 and run `ant -f build.xml show-classpath`. Compare path separators on Windows vs. Linux/macOS.
+4. Run the same application with the Java launcher using `lib/*` as in Section 5; verify the main class and required dependencies are still found.
+5. Test the `run-argfile` target from Section 7.2 on **JDK 9 or newer**; confirm `build/java.args` is generated and the app runs.
+6. If testing a pathing JAR, generate `build/classpath.jar` and run with the short classpath from Section 6. Verify the relative manifest paths.
+7. Record the command, JDK, Ant version, OS, logs, and before/after outcomes. There is no need to artificially create thousands of JARs or waste resources just to hit your local OS limit.
 
-Khi chuyển từ Linux sang Windows, phần XML sử dụng `path` nên được giữ nguyên. Những đoạn chứa chuỗi classpath thủ công, nội dung `@file`, công cụ được gọi qua `<exec>` và script shell là nơi cần kiểm tra kỹ nhất.
+When porting from Linux to Windows, the XML using `path` should remain untouched. Sections containing hardcoded classpath strings, `@file` contents, `<exec>` tools, and shell scripts are what require close inspection.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Apache Ant Manual — Path-like Structures](https://ant.apache.org/manual/using.html#path): cách sử dụng `path`, `pathelement` và cấu trúc classpath.
-- [Apache Ant Manual — Java Task](https://ant.apache.org/manual/Tasks/java.html): cấu hình `fork`, `classpath`, `classpathref` và JVM.
-- [Apache Ant Manual — Javac Task](https://ant.apache.org/manual/Tasks/javac.html): compiler, classpath và cơ chế fork.
-- [Apache Ant Manual — Exec Task](https://ant.apache.org/manual/Tasks/exec.html): chạy công cụ ngoài và truyền argument.
-- [Apache Ant Manual — PathConvert Task](https://ant.apache.org/manual/Tasks/pathconvert.html): chuyển đổi đường dẫn theo nền tảng.
-- [Apache Ant Manual — Jar Task](https://ant.apache.org/manual/Tasks/jar.html): sinh JAR và manifest.
-- [Java launcher (Oracle documentation)](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): tùy chọn `-cp`, wildcard và `@argument files`.
-- [Java compiler (Oracle documentation)](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html): classpath, source files và `@argument files`.
+- [Apache Ant Manual — Path-like Structures](https://ant.apache.org/manual/using.html#path): using `path`, `pathelement`, and classpath structures.
+- [Apache Ant Manual — Java Task](https://ant.apache.org/manual/Tasks/java.html): `fork`, `classpath`, `classpathref`, and JVM settings.
+- [Apache Ant Manual — Javac Task](https://ant.apache.org/manual/Tasks/javac.html): compiler selection, classpath, and forking.
+- [Apache Ant Manual — Exec Task](https://ant.apache.org/manual/Tasks/exec.html): running external tools and passing arguments.
+- [Apache Ant Manual — PathConvert Task](https://ant.apache.org/manual/Tasks/pathconvert.html): platform-aware path conversion.
+- [Apache Ant Manual — Jar Task](https://ant.apache.org/manual/Tasks/jar.html): building JARs and manifests.
+- [Java launcher (Oracle documentation)](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): `-cp`, wildcards, and `@argument files`.
+- [Java compiler (Oracle documentation)](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html): classpath, source files, and `@argument files`.
 
-Một bản dựng Ant có tính di động cần xử lý **hai mục tiêu riêng**: mô tả đúng danh sách dependency trên từng hệ điều hành và đảm bảo tiến trình ngoài được khởi chạy trong giới hạn của nền tảng. Khi tách được hai mục tiêu, lỗi do classpath sai và lỗi do lệnh quá dài sẽ có cách xử lý rõ ràng, dễ tái hiện và dễ bảo trì.
-
+A portable Ant build must address **two distinct goals**: accurately describing dependencies on each operating system and ensuring external processes launch within platform limits. Keeping those two goals separate makes both classpath bugs and command-length failures clear, reproducible, and maintainable.

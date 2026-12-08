@@ -1,75 +1,75 @@
-# Thuật toán Dijkstra và giả thiết trọng số không âm
+# Dijkstra's Algorithm and the Nonnegative Weight Assumption
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Dijkstra** giải bài toán **đường đi ngắn nhất từ một nguồn** (*single-source shortest paths*) trên đồ thị có trọng số cạnh **không âm**. Thuật toán dùng kỹ thuật **nới lỏng cạnh (relaxation)** và lựa chọn **tham lam (greedy)**: liên tục lấy một đỉnh chưa chốt có khoảng cách tạm thời nhỏ nhất, xác nhận khoảng cách ấy là tối ưu, rồi thử cải thiện các đỉnh kế tiếp.
+**Dijkstra's algorithm** solves the **single-source shortest paths** problem on graphs with **nonnegative** edge weights. The algorithm uses **edge relaxation** and a **greedy** choice: repeatedly take an unsettled vertex with the smallest tentative distance, confirm that distance as optimal, and try improving subsequent vertices.
 
-Giả thiết **`w(u,v)≥0`** là điều kiện then chốt cho **chứng minh tính đúng**, không phải chi tiết triển khai. Trọng số **0 được phép**, nhưng với trọng số **âm**, Dijkstra chốt đỉnh vĩnh viễn có thể cho kết quả sai ngay cả khi không có chu trình âm.
+The assumption **`w(u,v)≥0`** is the key requirement for the **correctness proof**, not an implementation detail. A weight of **0 is allowed**, but with **negative** weights, Dijkstra permanently settling vertices can produce wrong answers even when there are no negative cycles.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will:
 
-1. Phát biểu chính xác `dist[v]`, khoảng cách ngắn nhất, đường đi hợp lệ, đỉnh không thể tới và vai trò của `parent[v]`.
-2. Giải thích quy tắc **relax `dist[v] > dist[u]+w(u,v)`** và ý nghĩa của khoảng cách tạm thời.
-3. Chứng minh bất biến: **mỗi đỉnh đã chốt đều có khoảng cách đúng** khi mọi cạnh không âm.
-4. Phân biệt **đỉnh đã đưa vào heap** và **đỉnh đã chốt**; xử lý các mục cũ trong `PriorityQueue`.
-5. Cài đặt Java 17+ với `long`, sentinel INF, kiểm tra trọng số, khôi phục đường đi và in đầu ra chính xác.
-6. Phân tích thời gian, bộ nhớ khi dùng mảng, danh sách kề, heap có hoặc không có `decrease-key`.
-7. Hiểu phản ví dụ với cạnh âm, trường hợp trọng số 0, các đường cùng chi phí, đồ thị có hướng, cạnh song song, self-loop và đồ thị không liên thông.
-8. Chọn đúng giữa **BFS**, **0–1 BFS**, **Dijkstra**, **Bellman–Ford** và thuật toán đường ngắn nhất trên **DAG**.
-9. Xây kiểm thử bằng một oracle độc lập và tránh các lỗi phổ biến về heap, đánh dấu, hướng cạnh, overflow, và truy vết.
+1. State precisely `dist[v]`, shortest distance, valid paths, unreachable vertices, and the role of `parent[v]`.
+2. Explain the **relax rule `dist[v] > dist[u]+w(u,v)`** and the meaning of tentative distances.
+3. Prove the invariant: **every settled vertex has the exact distance** when all edges are nonnegative.
+4. Distinguish **vertices inserted into the heap** from **settled vertices**; handle stale entries in `PriorityQueue`.
+5. Implement in Java 17+ with `long`, an `INF` sentinel, weight validation, path reconstruction, and exact output.
+6. Analyze time and memory using arrays, adjacency lists, and heaps with or without `decrease-key`.
+7. Understand negative-edge counterexamples, zero-weight edges, equal-cost paths, directed graphs, parallel edges, self-loops, and disconnected graphs.
+8. Choose properly among **BFS**, **0–1 BFS**, **Dijkstra**, **Bellman–Ford**, and shortest paths on a **DAG**.
+9. Build tests using an independent oracle and avoid common bugs involving heaps, marking, edge direction, overflow, and backtracking.
 
 ---
 
-## 1. Bài toán đường đi ngắn nhất
+## 1. The Shortest-Path Problem
 
-Cho đồ thị `G=(V,E)`; mỗi cạnh `(u,v)∈E` có trọng số `w(u,v)`. Một đường đi từ nguồn `s` đến đích `t` là dãy đỉnh:
+Given a graph `G=(V,E)`; each edge `(u,v)∈E` has weight `w(u,v)`. A path from source `s` to target `t` is a sequence of vertices:
 
 \[
 s=v_0\to v_1\to\cdots\to v_k=t
 \]
 
-với mọi cạnh liên tiếp đều tồn tại. Chi phí đường đi `P` là tổng trọng số cạnh:
+where every consecutive edge exists. The cost of path `P` is the sum of edge weights:
 
 \[
 \operatorname{cost}(P)=\sum_{i=0}^{k-1}w(v_i,v_{i+1}).
 \]
 
-**Khoảng cách ngắn nhất**:
+**Shortest distance**:
 
 \[
 \delta(s,v)=\min_{P:s\leadsto v}\operatorname{cost}(P).
 \]
 
-Nếu không có đường từ s đến v, quy ước `\delta(s,v)=+\infty`. Đường từ s tới chính s không dùng cạnh nào có chi phí 0; trong miền trọng số không âm, `\delta(s,s)=0`.
+If there is no path from `s` to `v`, by convention `\delta(s,v)=+\infty`. The path from `s` to `s` itself uses zero edges and costs 0; in the nonnegative weight domain, `\delta(s,s)=0`.
 
-Dijkstra nhận một nguồn s, tính `\delta(s,v)` cho **mọi đỉnh reachable từ s**; các đỉnh không reachable vẫn có khoảng cách INF. Nếu lưu `parent[]`, ta có thể truy ngược **một đường ngắn nhất thực sự**, không chỉ một con số.
+Dijkstra takes a source `s` and computes `\delta(s,v)` for **every vertex reachable from s**; unreachable vertices retain distance `INF`. If `parent[]` is stored, we can trace back **an actual shortest path**, not just a number.
 
-### 1.1. Đồ thị có hướng và vô hướng
+### 1.1. Directed and Undirected Graphs
 
-Trong **đồ thị có hướng**, cạnh `u→v` không tự kéo theo `v→u`. Nếu đề có đường một chiều, phải giữ nguyên hướng; việc tự thêm chiều ngược sẽ tạo ra những đường không hợp lệ.
+In a **directed graph**, an edge `u→v` does not automatically imply `v→u`. If the problem has one-way roads, direction must be preserved; adding reverse edges yourself creates invalid paths.
 
-Trong **đồ thị vô hướng**, một cạnh `{u,v}` có trọng số c thường được thêm vào danh sách kề như hai mục:
+In an **undirected graph**, an edge `{u,v}` with weight `c` is typically added to adjacency lists as two entries:
 
 ```text
 u -> v (c)
 v -> u (c)
 ```
 
-Dijkstra áp dụng cho cả hai loại nếu **mọi trọng số cạnh được xét không âm**.
+Dijkstra applies to both types provided **all edge weights under consideration are nonnegative**.
 
-### 1.2. Không âm chứ không phải dương
+### 1.2. Nonnegative, Not Strictly Positive
 
-Điều kiện là:
+The condition is:
 
 \[
 \boxed{w(u,v)\ge0}
 \]
 
-chứ không phải `w(u,v)>0`. Một cạnh trọng số **0 là hợp lệ**; nó có thể biểu diễn một lần chuyển miễn phí. Không được dùng `0` làm dấu “không có cạnh” nếu bài cho phép cạnh phí 0. Với danh sách kề, chỉ lưu **những cạnh thực sự tồn tại**, nên không cần một giá trị đặc biệt cho cạnh thiếu.
+rather than `w(u,v)>0`. An edge of weight **0 is valid**; it can represent a free transition. Never use `0` to mean “no edge” if the problem allows cost-0 edges. With adjacency lists, only **edges that actually exist** are stored, so no special value is needed for missing edges.
 
-### 1.3. Dijkstra không phải BFS
+### 1.3. Dijkstra Is Not BFS
 
-**BFS** tối ưu số **cạnh** của đường đi trên đồ thị không trọng số, trong khi Dijkstra tối ưu **tổng trọng số**. Ví dụ:
+**BFS** optimizes the number of **edges** on a path in an unweighted graph, whereas Dijkstra optimizes **total weight**. Example:
 
 ```text
 0 -> 1 (cost 100)
@@ -77,15 +77,15 @@ chứ không phải `w(u,v)>0`. Một cạnh trọng số **0 là hợp lệ**; 
 2 -> 1 (cost 1)
 ```
 
-BFS có thể tìm đường trực tiếp `0→1` một cạnh; Dijkstra tìm `0→2→1` có tổng chi phí **2**, nhỏ hơn 100. Khi mọi cạnh có cùng chi phí dương, tối ưu số cạnh và tổng chi phí là tương đương; trường hợp tổng quát thì không.
+BFS may find the direct one-edge path `0→1`; Dijkstra finds `0→2→1` with total cost **2**, smaller than 100. When all edges share the same positive cost, minimizing edge count and total cost are equivalent; in general, they are not.
 
 ---
 
-## 2. Ví dụ xuyên suốt: bảy đỉnh
+## 2. Running Example: Seven Vertices
 
-Đồ thị có hướng gồm các cạnh:
+Directed graph with edges:
 
-| Cạnh | Trọng số |
+| Edge | Weight |
 | --- | ---: |
 | `0→1` | 4 |
 | `0→2` | 1 |
@@ -96,25 +96,25 @@ BFS có thể tìm đường trực tiếp `0→1` một cạnh; Dijkstra tìm `
 | `3→4` | 3 |
 | `4→5` | **0** |
 
-Đỉnh 6 không thể tới được từ 0.
+Vertex 6 is unreachable from 0.
 
-Một đường đi trực tiếp từ 0 tới 1 có chi phí 4, nhưng đường:
+A direct path from 0 to 1 costs 4, yet path:
 
 ```text
 0 -> 2 -> 1
 1 + 2 = 3
 ```
 
-rẻ hơn. Muốn đến 5, một đường ngắn nhất là:
+is cheaper. To reach 5, a shortest path is:
 
 ```text
 0 -> 2 -> 1 -> 3 -> 4 -> 5
 1 + 2 + 1 + 3 + 0 = 7
 ```
 
-Kết quả đúng từ nguồn 0:
+Exact results from source 0:
 
-| Đỉnh v | Khoảng cách ngắn nhất | Một đường ngắn nhất |
+| Vertex `v` | Shortest Distance | A Shortest Path |
 | ---: | ---: | --- |
 | 0 | 0 | `[0]` |
 | 1 | 3 | `[0,2,1]` |
@@ -122,81 +122,81 @@ Kết quả đúng từ nguồn 0:
 | 3 | 4 | `[0,2,1,3]` |
 | 4 | 7 | `[0,2,1,3,4]` |
 | 5 | 7 | `[0,2,1,3,4,5]` |
-| 6 | INF | Không có đường |
+| 6 | INF | No path |
 
-Ta sẽ đối chiếu các giá trị này với một chương trình Java 17 hoàn chỉnh ở mục 9.
+We will compare these values against a complete Java 17 program in Section 9.
 
 ---
 
-## 3. Ý tưởng greedy: khoảng cách tạm thời và đỉnh đã chốt
+## 3. Greedy Idea: Tentative Distances and Settled Vertices
 
-Dijkstra dùng hai loại thông tin:
+Dijkstra maintains two kinds of information:
 
-- **`dist[v]`:** chi phí tốt nhất của một đường **đã được tìm thấy** từ s đến v, ban đầu thường là INF.
-- **`settled[v]`:** đỉnh v đã được chốt với khoảng cách tối ưu hay chưa.
+- **`dist[v]`:** best cost of a path **found so far** from `s` to `v`, initially `INF`.
+- **`settled[v]`:** whether vertex `v` has been finalized with its optimal distance.
 
-Khởi tạo:
+Initialization:
 
 \[
 dist[s]=0,\qquad dist[v]=INF\quad(v\ne s).
 \]
 
-Sau đó:
+Then:
 
-1. Chọn đỉnh `u` chưa chốt với `dist[u]` nhỏ nhất.
-2. **Chốt u**, tức `dist[u]=\delta(s,u)` từ thời điểm này.
-3. Xét từng cạnh `u→v`; nếu đi qua u tạo đường tốt hơn, cập nhật `dist[v]`.
-4. Lặp tới khi không còn đỉnh chưa chốt nào có nhãn hữu hạn.
+1. Select an unsettled vertex `u` with minimum `dist[u]`.
+2. **Settle `u`**, meaning `dist[u]=\delta(s,u)` from this point onward.
+3. Inspect each edge `u→v`; if going through `u` yields a better path, update `dist[v]`.
+4. Repeat until no unsettled vertex has a finite label.
 
-### 3.1. Relaxation — nới lỏng cạnh
+### 3.1. Relaxation — Edge Relaxation
 
-Với cạnh `u→v` có trọng số w, thử:
+For edge `u→v` of weight `w`, try:
 
 \[
 candidate=dist[u]+w(u,v).
 \]
 
-Nếu:
+If:
 
 \[
 candidate<dist[v],
 \]
 
-thì:
+then:
 
 \[
 dist[v]\leftarrow candidate,\qquad parent[v]\leftarrow u.
 \]
 
-Ví dụ ban đầu phát hiện `0→1` có `dist[1]=4`. Khi xử lý đỉnh 2 với `dist[2]=1`, cạnh `2→1` trọng số 2 tạo:
+For example, `0→1` is initially discovered with `dist[1]=4`. When processing vertex 2 with `dist[2]=1`, edge `2→1` of weight 2 gives:
 
 \[
 candidate=1+2=3<4.
 \]
 
-Do đó `dist[1]=3` và `parent[1]=2`.
+Hence `dist[1]=3` and `parent[1]=2`.
 
-Nếu `candidate==dist[v]`, ta có thể **giữ nguyên parent cũ** nếu chỉ cần một đường ngắn nhất. Để chọn đường ít cạnh nhất trong các đường đồng chi phí hoặc đường nhỏ nhất theo từ điển, phải thiết kế thêm tiêu chí phụ và chứng minh quy tắc cập nhật.
+If `candidate==dist[v]`, we can **keep the old `parent`** when only one shortest path is needed. To pick the path with fewest edges among equal-cost paths or the lexicographically smallest path, additional secondary criteria must be designed and the update rule proven.
 
-### 3.2. Dist hữu hạn là một cận trên của khoảng cách thật
+### 3.2. Finite `dist` Is an Upper Bound on True Distance
 
-Mỗi lần cập nhật, `dist[v]` bằng chi phí của **một đường đã được phát hiện**. Vì vậy:
+At each update, `dist[v]` equals the cost of **an already discovered path**. Therefore:
 
 \[
 dist[v]\ge\delta(s,v).
 \]
 
-Đây là một **cận trên** của khoảng cách ngắn nhất thật (khi hữu hạn), không phải một ước lượng tùy ý hay cận dưới. Trong quá trình chạy, dist chỉ có thể **giảm** khi phát hiện đường mới tốt hơn, còn nhãn của đỉnh đã chốt không thay đổi nữa.
+This is an **upper bound** on the true shortest distance (when finite), not an arbitrary guess or lower bound. During execution, `dist` can only **decrease** as better new paths are discovered, while labels of settled vertices never change again.
 
-### 3.3. Tại sao đỉnh nhỏ nhất có thể chốt?
+### 3.3. Why Can the Minimum Vertex Be Settled?
 
-Nếu mọi cạnh có trọng số không âm, việc nối thêm các cạnh vào một đường đi không thể làm tổng chi phí **giảm**. Vì vậy, khi u đang có nhãn nhỏ nhất trong những đỉnh chưa chốt, không thể tìm một đường tới u rẻ hơn bằng cách đi qua một đỉnh chưa chốt khác với nhãn lớn hơn rồi tiếp tục qua các cạnh không âm.
+If all edges have nonnegative weights, appending edges to a path cannot make its total cost **decrease**. Therefore, when `u` currently has the smallest label among unsettled vertices, it is impossible to find a cheaper path to `u` by going through another unsettled vertex with a larger label and continuing along nonnegative edges.
 
-Lập luận này sẽ được chứng minh bằng quy nạp trong mục 7. Nó **không còn đúng** nếu một cạnh về sau có trọng số âm.
+This argument will be proven by induction in Section 7. It **ceases to hold** if a later edge has negative weight.
 
-### 3.4. Không được chốt lúc đẩy vào queue
+### 3.4. Do Not Settle When Pushing into the Queue
 
-Giả sử:
+Suppose:
 
 ```text
 0 -> 1 (4)
@@ -204,54 +204,54 @@ Giả sử:
 2 -> 1 (2)
 ```
 
-Nếu code vừa thấy cạnh `0→1` đã đặt `visited[1]=true` và không cho cập nhật nữa, nó trả 4 thay vì 3. Đỉnh chỉ nên được **chốt khi lấy ra hợp lệ với nhãn nhỏ nhất**, không phải lúc lần đầu đưa vào queue.
+If code sees edge `0→1` and immediately sets `visited[1]=true`, disallowing further updates, it returns 4 instead of 3. A vertex should only be **settled when popped validly with the smallest label**, not when first inserted into the queue.
 
-Phân biệt:
+Distinguish:
 
-- **Discovered / queued:** đã biết một đường đến đỉnh, nhãn có thể giảm tiếp.
-- **Settled / finalized:** đã chứng minh nhãn bằng khoảng cách ngắn nhất, không thay đổi nữa.
+- **Discovered / queued:** a path to the vertex is known; its label can still decrease.
+- **Settled / finalized:** its label is proven equal to the shortest distance and will never change again.
 
 ---
 
-## 4. Dijkstra với hàng đợi ưu tiên (PriorityQueue)
+## 4. Dijkstra with a Priority Queue (`PriorityQueue`)
 
-Thay vì quét V đỉnh để tìm nhãn nhỏ nhất ở mỗi bước, có thể sử dụng **min-heap**. Trong Java:
+Instead of scanning `V` vertices for the minimum label at each step, we can use a **min-heap**. In Java:
 
 ```java
 PriorityQueue<State> pq = new PriorityQueue<>(
         Comparator.comparingLong(State::distance));
 ```
 
-Mỗi `State` chứa **đỉnh** và **giá trị khoảng cách tại thời điểm push**.
+Each `State` holds a **vertex** and **the distance value at push time**.
 
-### 4.1. Vì sao cần lưu snapshot của khoảng cách?
+### 4.1. Why Store a Snapshot of Distance?
 
-Một cách dễ sai:
+An error-prone approach:
 
 ```java
 PriorityQueue<Integer> pq = new PriorityQueue<>(
         (a, b) -> Long.compare(dist[a], dist[b]));
 ```
 
-Nếu các đỉnh đã nằm trong queue mà `dist[]` bên ngoài thay đổi, cấu trúc heap Java **không tự sửa lại vị trí** các phần tử tương ứng. Comparator đọc một khóa mutable làm thứ tự heap có thể trở nên không phù hợp.
+If vertices are already in the queue and external `dist[]` changes, Java's heap structure **does not automatically reposition** the corresponding elements. A comparator reading a mutable key causes the heap ordering to become inconsistent.
 
-Giải pháp phổ biến, dễ kiểm chứng:
+A common, easily verified solution:
 
-- Đưa vào `new State(v,newDistance)` khi `dist[v]` được cải thiện.
-- Giữ các State cũ trong heap nhưng **bỏ qua khi lấy ra**.
+- Push `new State(v,newDistance)` whenever `dist[v]` improves.
+- Leave old `State` entries in the heap and **skip them when popped**.
 
-### 4.2. Stale entry — mục đã cũ
+### 4.2. Stale Entries
 
-Ví dụ queue có:
+Suppose the queue contains:
 
 ```text
-(vertex=1, distance=4)    // phát hiện qua 0 -> 1
-(vertex=1, distance=3)    // sau khi tìm thấy 0 -> 2 -> 1
+(vertex=1, distance=4)    // discovered via 0 -> 1
+(vertex=1, distance=3)    // after finding 0 -> 2 -> 1
 ```
 
-Trong khi `dist[1]=3`, mục `(1,4)` là **stale**.
+While `dist[1]=3`, entry `(1,4)` is **stale**.
 
-Quy tắc:
+Rule:
 
 ```java
 State state = pq.poll();
@@ -264,25 +264,25 @@ if (d != dist[u] || settled[u]) {
 settled[u] = true;
 ```
 
-Đặt `settled[u]=true` **sau** điều kiện kiểm tra. Như vậy một mục lỗi thời không thể chốt đỉnh với nhãn cũ.
+Set `settled[u]=true` **after** the check condition. Thus an outdated entry can never settle a vertex with a stale label.
 
-### 4.3. Cần decrease-key không?
+### 4.3. Is `decrease-key` Required?
 
-Trong một số heap có hỗ trợ giảm khóa, có thể giữ đúng một khóa cho mỗi đỉnh và gọi `decreaseKey(v,newValue)`. `PriorityQueue` chuẩn của Java không có thao tác indexed decrease-key tiện lợi và hiệu quả như vậy.
+In some heaps that support decreasing keys, you can keep exactly one key per vertex and call `decreaseKey(v,newValue)`. Java's standard `PriorityQueue` lacks such a convenient, efficient indexed `decrease-key` operation.
 
-Bản **lazy duplicates** chỉ cần `offer` một mục mới khi cải thiện và `continue` khi thấy mục cũ. Nó đơn giản và thường đủ nhanh cho bài đường đi ngắn nhất.
+The **lazy duplicates** version simply `offer`s a new entry upon improvement and `continue`s upon seeing a stale entry. It is simple and usually fast enough for shortest-path problems.
 
-### 4.4. Trọng số bằng 0 và các khóa hòa
+### 4.4. Zero Weights and Tied Keys
 
-Một cạnh trọng số 0 có thể tạo `candidate=dist[u]` cho hàng xóm. Hàng đợi ưu tiên có thể có nhiều đỉnh cùng nhãn; không cần yêu cầu các nhãn **tăng nghiêm ngặt**, chỉ cần thứ tự **không giảm** của các mục hợp lệ được chốt.
+A weight-0 edge can produce `candidate=dist[u]` for a neighbor. The priority queue can hold multiple vertices with equal labels; labels need not be **strictly increasing**, only **nondecreasing** across validly settled entries.
 
-Nếu hai State có cùng `distance`, Java PriorityQueue không hứa phải pop theo chỉ số đỉnh tăng hay theo thứ tự chèn. Điều này **không làm sai khoảng cách** trong miền không âm; nó có thể ảnh hưởng lựa chọn parent giữa nhiều đường tối ưu.
+If two `State`s have equal `distance`, Java `PriorityQueue` makes no promise to pop by increasing vertex index or insertion order. This **never corrupts distances** in the nonnegative domain; it can affect `parent` selection among multiple optimal paths.
 
 ---
 
-## 5. Vết chạy trên dữ liệu bảy đỉnh
+## 5. Execution Trace on the Seven-Vertex Dataset
 
-Trước khi bắt đầu:
+Before starting:
 
 ```text
 dist   = [0, INF, INF, INF, INF, INF, INF]
@@ -290,93 +290,93 @@ parent = [-1,-1,-1,-1,-1,-1,-1]
 pq     = [(0,0)]
 ```
 
-Trong bảng, các mục queue được viết dạng `(đỉnh,khoảng cách)`.
+In the trace, queue entries are written as `(vertex,distance)`.
 
-### Bước 1: chốt đỉnh 0
+### Step 1: Settle Vertex 0
 
-Các cạnh `0→1` trọng số 4 và `0→2` trọng số 1:
+Edges `0→1` of weight 4 and `0→2` of weight 1:
 
 ```text
 dist   = [0, 4, 1, INF, INF, INF, INF]
 parent = [-1,0,0,-1,-1,-1,-1]
-pq chứa (1,4) và (2,1)
+pq contains (1,4) and (2,1)
 ```
 
-### Bước 2: chốt đỉnh 2
+### Step 2: Settle Vertex 2
 
-Mục nhỏ nhất `(2,1)` được poll. Hai cạnh ra:
+Smallest entry `(2,1)` is polled. Two outgoing edges:
 
-- `2→1` trọng số 2: `1+2=3<4` → `dist[1]=3`, parent[1]=2.
-- `2→3` trọng số 7: `1+7=8` → `dist[3]=8`, parent[3]=2.
+- `2→1` weight 2: `1+2=3<4` → `dist[1]=3`, `parent[1]=2`.
+- `2→3` weight 7: `1+7=8` → `dist[3]=8`, `parent[3]=2`.
 
 ```text
 dist = [0, 3, 1, 8, INF, INF, INF]
 
-pq chứa:
-(1,3) đang hợp lệ
-(1,4) đã cũ
-(3,8) đang hợp lệ
+pq contains:
+(1,3) currently valid
+(1,4) stale
+(3,8) currently valid
 ```
 
-### Bước 3: chốt đỉnh 1
+### Step 3: Settle Vertex 1
 
-Poll mục hợp lệ `(1,3)`:
+Poll valid entry `(1,3)`:
 
-- `1→3`: `3+1=4<8` → `dist[3]=4` và parent[3]=1.
-- `1→4`: `3+7=10` → `dist[4]=10` và parent[4]=1.
+- `1→3`: `3+1=4<8` → `dist[3]=4` and `parent[3]=1`.
+- `1→4`: `3+7=10` → `dist[4]=10` and `parent[4]=1`.
 
 ```text
 dist = [0, 3, 1, 4, 10, INF, INF]
 ```
 
-Bây giờ queue có các mục cũ và mới, trong đó `(1,4)` là stale và `(3,4)` hợp lệ. Hai mục có khóa bằng 4 có thể được poll theo thứ tự tùy heap; điều kiện stale sẽ bỏ mục 1:4 mà không ảnh hưởng kết quả.
+Now the queue holds old and new entries, where `(1,4)` is stale and `(3,4)` is valid. Two entries with key 4 may be polled in heap-dependent order; the stale check skips `1:4` without affecting the result.
 
-### Bước 4: chốt đỉnh 3
+### Step 4: Settle Vertex 3
 
-Với `dist[3]=4`, cạnh `3→4` trọng số 3 tạo `candidate=7<10`. Cập nhật `dist[4]=7`, parent[4]=3. Mục cũ `(4,10)` còn trong heap nhưng về sau bị bỏ qua.
+With `dist[3]=4`, edge `3→4` weight 3 gives `candidate=7<10`. Update `dist[4]=7`, `parent[4]=3`. Stale entry `(4,10)` remains in the heap and is skipped later.
 
-### Bước 5: chốt đỉnh 4 và 5
+### Step 5: Settle Vertices 4 and 5
 
-Đỉnh 4 có `dist[4]=7`. Cạnh `4→5` trọng số **0** tạo:
+Vertex 4 has `dist[4]=7`. Edge `4→5` of weight **0** gives:
 
 \[
 candidate=7+0=7.
 \]
 
-Nên `dist[5]=7`, parent[5]=4. Đỉnh 5 sau đó được chốt với nhãn 7, không có cạnh ra cần relax.
+So `dist[5]=7`, `parent[5]=4`. Vertex 5 is then settled with label 7, having no outgoing edges to relax.
 
-Đỉnh 6 chưa được đưa vào heap vì không có đường tới từ 0.
+Vertex 6 is never pushed into the heap because no path reaches it from 0.
 
-### Kết quả
+### Result
 
 ```text
 dist   = [0, 3, 1, 4, 7, 7, INF]
 parent = [-1,2,0,1,3,4,-1]
 ```
 
-Đường tới 5 được khôi phục ngược:
+The path to 5 is reconstructed backward:
 
 ```text
 5 <- 4 <- 3 <- 1 <- 2 <- 0
 ```
 
-Đảo thứ tự được:
+Reversing gives:
 
 ```text
 0 -> 2 -> 1 -> 3 -> 4 -> 5
 cost = 1 + 2 + 1 + 3 + 0 = 7
 ```
 
-**Không cộng INF với trọng số** để tạo ứng viên. Một đỉnh INF chưa có đường đi từ nguồn nên không có đoạn đường hợp lệ để nối tiếp; code chỉ relax từ một đỉnh đã được lấy ra khỏi heap với nhãn hữu hạn.
+**Do not add `INF` to a weight** to generate candidates. An `INF` vertex has no path from the source yet, so there is no valid path segment to extend; the code only relaxes from a vertex popped from the heap with a finite label.
 
 ---
 
-## 6. Giả mã chuẩn
+## 6. Standard Pseudocode
 
 ```text
 DIJKSTRA(graph, s):
-    yêu cầu: 0 <= s < V
-             mọi cạnh u->v có w >= 0
+    require: 0 <= s < V
+             every edge u->v has w >= 0
 
     dist[0..V-1] = INF
     parent[0..V-1] = -1
@@ -385,7 +385,7 @@ DIJKSTRA(graph, s):
     dist[s] = 0
     pq.push((distance=0, vertex=s))
 
-    while pq không rỗng:
+    while pq is not empty:
         (du, u) = pq.popMin()
 
         if du != dist[u] or settled[u]:
@@ -393,12 +393,12 @@ DIJKSTRA(graph, s):
 
         settled[u] = true
 
-        for mỗi cạnh (u,v,w):
+        for each edge (u,v,w):
             if settled[v]:
                 continue
 
             candidate = dist[u] + w
-            // Phép cộng phải an toàn trong miền số học.
+            // Addition must be safe in the arithmetic domain.
 
             if candidate < dist[v]:
                 dist[v] = candidate
@@ -408,58 +408,58 @@ DIJKSTRA(graph, s):
     return (dist,parent)
 ```
 
-Với trọng số không âm và phép cộng an toàn, mỗi đỉnh được chốt tối đa một lần. Các mục stale có thể bị pop thêm nhưng không làm mở rộng lại đỉnh đã hoàn tất.
+With nonnegative weights and safe addition, each vertex is settled at most once. Stale entries may still be popped, but they do not re-expand an already finalized vertex.
 
-### 6.1. Vì sao không đánh dấu visited khi relax?
+### 6.1. Why Not Mark `visited` on Relaxation?
 
-Lần relax đầu tiên chỉ tìm thấy **một đường** đến v. Vẫn có thể xuất hiện đường khác rẻ hơn sau này. Do đó `settled[v]` chưa thể bật. Nếu bật quá sớm, thuật toán có thể trả giá trị lớn hơn tối ưu ngay trên đồ thị không âm.
+The first relaxation only discovers **one path** to `v`. A cheaper path may still appear later. Hence `settled[v]` cannot be turned on yet. Turning it on too early can cause the algorithm to return a value larger than optimal even on a nonnegative graph.
 
-### 6.2. Khi nào có thể dừng sớm?
+### 6.2. When Can We Stop Early?
 
-Nếu chỉ cần khoảng cách đến một đỉnh t, có thể dừng **sau khi t được lấy khỏi queue bằng một mục hợp lệ và được chốt**. Không dừng khi t được push lần đầu: một đường tốt hơn có thể được phát hiện trước khi đến lượt chốt t.
+If only the distance to a single target `t` is needed, we can stop **after `t` is popped from the queue via a valid entry and settled**. Do not stop when `t` is first pushed: a better path may be found before `t`'s turn to be settled.
 
-Khi queue rỗng mà t không được chốt, t không tới được từ nguồn.
+If the queue becomes empty without `t` being settled, `t` is unreachable from the source.
 
 ---
 
-## 7. Chứng minh Dijkstra đúng khi mọi trọng số không âm
+## 7. Proof That Dijkstra Is Correct When All Weights Are Nonnegative
 
-### 7.1. Bất biến A: mỗi nhãn hữu hạn là đường đi thật
+### 7.1. Invariant A: Every Finite Label Corresponds to an Actual Path
 
-Ban đầu `dist[s]=0` là đường đi rỗng từ s tới s. Các đỉnh khác INF chưa có đường đã biết.
+Initially `dist[s]=0` is the empty path from `s` to `s`. Other `INF` vertices have no known path yet.
 
-Nếu `dist[u]` là chi phí của một đường thật tới u, cập nhật `dist[v]=dist[u]+w(u,v)` dùng cạnh thật `u→v` tạo một đường thật tới v. Do đó mọi nhãn hữu hạn đều ≥ khoảng cách thật:
+If `dist[u]` is the cost of an actual path to `u`, updating `dist[v]=dist[u]+w(u,v)` uses the real edge `u→v` to form an actual path to `v`. Therefore every finite label is `≥` the true distance:
 
 \[
 dist[v]\ge\delta(s,v).
 \]
 
-Điều này bảo đảm thuật toán không tự tạo ra giá trị “rẻ hơn mọi đường có thật” khi phép cộng và dữ liệu hợp lệ.
+This guarantees the algorithm cannot fabricate a value “cheaper than all real paths” when addition and inputs are valid.
 
-### 7.2. Bất biến B: mỗi đỉnh đã chốt là tối ưu
+### 7.2. Invariant B: Every Settled Vertex Is Optimal
 
-Đặt S là tập các đỉnh đã chốt. Mệnh đề:
+Let `S` be the set of settled vertices. Claim:
 
 \[
 \forall u\in S,\quad dist[u]=\delta(s,u).
 \]
 
-**Cơ sở:** nguồn s có `dist[s]=0`, cũng là khoảng cách thật do mọi chu trình có tổng trọng số không âm. Nó được chốt trước.
+**Base case:** source `s` has `dist[s]=0`, which is also the true distance because every cycle has nonnegative total weight. It is settled first.
 
-**Bước quy nạp:** giả sử mọi đỉnh trong S đã đúng. Gọi u là đỉnh chưa chốt có nhãn hữu hạn nhỏ nhất, được chọn để chốt. Giả sử có một đường P từ s tới u rẻ hơn `dist[u]`:
+**Inductive step:** assume every vertex in `S` is already exact. Let `u` be the unsettled vertex with the smallest finite label, chosen to be settled. Suppose there were a path `P` from `s` to `u` cheaper than `dist[u]`:
 
 \[
 \operatorname{cost}(P)=\delta(s,u)<dist[u].
 \]
 
-Trên đường P, lấy đỉnh x **đầu tiên chưa chốt**. Gọi y là đỉnh ngay trước x, nên y đã chốt. Khi y được xử lý, thuật toán đã xét cạnh `y→x`. Vì `dist[y]` đúng và không lớn hơn chi phí tiền tố của P tới y:
+Along path `P`, take the **first unsettled** vertex `x`. Let `y` be the vertex immediately before `x`, so `y` is settled. When `y` was processed, the algorithm examined edge `y→x`. Since `dist[y]` is exact and no greater than the cost of `P`'s prefix to `y`:
 
 \[
 dist[x]\le dist[y]+w(y,x)
 \le\operatorname{cost}(P_{s\to x}).
 \]
 
-Đoạn từ x tới u có tổng trọng số **không âm**, nên:
+The segment from `x` to `u` has **nonnegative** total weight, so:
 
 \[
 \operatorname{cost}(P_{s\to x})
@@ -467,42 +467,42 @@ dist[x]\le dist[y]+w(y,x)
 =\delta(s,u).
 \]
 
-Kết hợp:
+Combining these:
 
 \[
 dist[x]\le\delta(s,u)<dist[u].
 \]
 
-Nhưng x vẫn chưa chốt, mâu thuẫn với việc u là đỉnh **chưa chốt có nhãn nhỏ nhất**. Vậy không thể có P rẻ hơn; suy ra:
+Yet `x` is still unsettled, contradicting that `u` is the **unsettled vertex with the smallest label**. Hence no cheaper `P` can exist; therefore:
 
 \[
 \boxed{dist[u]=\delta(s,u).}
 \]
 
-Đó là lý do lựa chọn tham lam luôn an toàn với trọng số không âm.
+That is why the greedy choice is always safe with nonnegative weights.
 
-### 7.3. Chỗ nào dùng giả thiết không âm?
+### 7.3. Where Is the Nonnegativity Assumption Used?
 
-Bước quyết định chính là:
+The crucial step is:
 
 \[
 \operatorname{cost}(P_{s\to x})
 \le\operatorname{cost}(P_{s\to u}).
 \]
 
-Nếu phần từ x tới u có **trọng số âm**, chi phí toàn đường tới u có thể **thấp hơn** chi phí tiền tố tới x. Khi ấy chuỗi bất đẳng thức không còn đúng; không thể kết luận chốt u là an toàn.
+If the portion from `x` to `u` has **negative weight**, the total path cost to `u` can be **lower** than the prefix cost to `x`. Then the chain of inequalities breaks; settling `u` can no longer be concluded safe.
 
-### 7.4. Tính dừng và unreachable
+### 7.4. Termination and Unreachability
 
-Mỗi đỉnh được chốt nhiều nhất một lần, mỗi cạnh được relax khi đỉnh đầu được chốt. Số lần cập nhật nhãn hữu hạn là hữu hạn nên có hữu hạn State được đưa vào queue.
+Each vertex is settled at most once, and each edge is relaxed when its tail is settled. The number of finite label updates is finite, so finitely many `State` entries are pushed into the queue.
 
-Nếu một đỉnh reachable nhưng vẫn INF khi queue rỗng, trên một đường từ s tới nó phải có cạnh từ một đỉnh đã đạt tới sang đỉnh chưa được gán nhãn. Khi xử lý đỉnh trước, Dijkstra đã xét cạnh đó, mâu thuẫn. Vì vậy các đỉnh giữ INF đúng là không thể tới được.
+If a vertex is reachable yet still `INF` when the queue empties, on a path from `s` to it there must be an edge from a reached vertex to an unlabeled vertex. When processing the earlier vertex, Dijkstra examined that edge—a contradiction. Thus vertices remaining `INF` are genuinely unreachable.
 
 ---
 
-## 8. Phản ví dụ với trọng số âm
+## 8. Counterexample with Negative Weights
 
-Xét đồ thị có hướng:
+Consider the directed graph:
 
 ```text
 0 -> 1 (  2)
@@ -511,57 +511,57 @@ Xét đồ thị có hướng:
 1 -> 3 (  1)
 ```
 
-Đường rẻ nhất đến 1 là:
+The cheapest path to 1 is:
 
 \[
 0\to2\to1,\qquad 5-10=-5.
 \]
 
-Đường rẻ nhất đến 3 là:
+The cheapest path to 3 is:
 
 \[
 0\to2\to1\to3,\qquad 5-10+1=-4.
 \]
 
-Nhưng Dijkstra với quy tắc **chốt vĩnh viễn**:
+Yet Dijkstra with the **permanent settling** rule:
 
-1. Từ 0, có `dist[1]=2`, `dist[2]=5`.
-2. Chốt 1 trước vì 2 nhỏ hơn 5; cập nhật `dist[3]=3`.
-3. Có thể chốt 3 với giá trị 3, trước khi xử lý 2.
-4. Khi xử lý 2, cạnh `2→1` cho ứng viên `5-10=-5`, nhưng **1 đã chốt**.
-5. Nếu bỏ cập nhật tới settled, kết quả tới 1 và 3 vẫn là 2 và 3, **sai** so với −5 và −4.
+1. From 0, gets `dist[1]=2`, `dist[2]=5`.
+2. Settles 1 first because 2 is smaller than 5; updates `dist[3]=3`.
+3. May settle 3 with value 3 before processing 2.
+4. When processing 2, edge `2→1` gives candidate `5-10=-5`, yet **1 is already settled**.
+5. Skipping updates to settled vertices leaves the results to 1 and 3 as 2 and 3, **wrong** compared to −5 and −4.
 
-Đây là đồ thị **không có chu trình âm**. Một cạnh âm đơn lẻ đã đủ phá tính đúng của Dijkstra chuẩn.
+This graph **has no negative cycle**. A single negative edge suffices to break standard Dijkstra's correctness.
 
-### 8.1. Vì sao một số code “Dijkstra” vẫn sửa được cạnh âm?
+### 8.1. Why Does Some “Dijkstra” Code Still Fix Negative Edges?
 
-Nếu bỏ `settled[]` và cho phép một đỉnh bị đưa trở lại queue sau khi cải thiện, một số đồ thị cạnh âm không có chu trình âm có thể vẫn ra đáp án đúng. Nhưng đó không còn là thuật toán **chốt nhãn tham lam** được chứng minh ở mục 7; hiệu năng và tính dừng cần được phân tích theo một thuật toán label-correcting phù hợp.
+If you remove `settled[]` and allow a vertex to be re-inserted into the queue upon improvement, some graphs with negative edges and no negative cycles may still yield the right answer. However, that is no longer the **greedy label-setting** algorithm proven in Section 7; performance and termination must be analyzed under an appropriate label-correcting algorithm.
 
-Nếu có **chu trình âm reachable**, đường đi có thể giảm chi phí vô hạn bằng cách đi vòng; một thuật toán cứ cập nhật nhãn giảm mãi có thể không dừng. Không dựa vào may mắn “code vẫn ra đúng vài test” để dùng Dijkstra khi input cho phép cạnh âm.
+If there is a **reachable negative cycle**, path costs can decrease infinitely by looping; an algorithm that keeps pushing decreasing labels may not terminate. Never rely on luck (“the code passed a few tests”) to use Dijkstra when the input allows negative edges.
 
-### 8.2. Trọng số 0 không phá chứng minh
+### 8.2. Weight 0 Does Not Break the Proof
 
-Với cạnh trọng số 0, đoạn nối thêm **không giảm** chi phí đã có; nó có thể giữ nguyên. Mệnh đề chỉ cần “không âm”, không cần “dương nghiêm ngặt”. Vì thế Dijkstra xử lý cạnh 0 và chu trình tổng phí 0 đúng, miễn code tránh cập nhật vô ích khi nhãn bằng nhau.
+With a weight-0 edge, the appended segment **does not decrease** the existing cost; it can leave it equal. The claim only needs “nonnegative”, not “strictly positive”. Thus Dijkstra handles 0-edges and 0-cost cycles correctly, provided code avoids futile updates on equal labels.
 
-### 8.3. Nên dùng gì thay?
+### 8.3. What Should Be Used Instead?
 
-Nếu đồ thị có **cạnh âm**, cân nhắc **Bellman–Ford** để tính đường ngắn nhất từ một nguồn và phát hiện chu trình âm reachable, hoặc thuật toán **theo thứ tự topo trên DAG** nếu đồ thị không có chu trình. Không phải mọi bài có trọng số âm đều cần một thuật toán tốn `O(VE)`: cấu trúc DAG cho phép xử lý nhanh hơn.
+If the graph has **negative edges**, consider **Bellman–Ford** for single-source shortest paths and reachable negative-cycle detection, or the **topological-order algorithm on a DAG** if the graph is acyclic. Not every problem with negative weights needs an `O(VE)` algorithm: DAG structure allows faster processing.
 
 ---
 
-## 9. Java 17+ hoàn chỉnh: PriorityQueue và truy vết
+## 9. Complete Java 17+: `PriorityQueue` and Backtracking
 
-Ví dụ dùng:
+The example uses:
 
-- `List<List<Edge>>`: danh sách kề có hướng.
-- `Edge(to,weight)`: cạnh có trọng số `long` không âm.
-- `State(vertex,distance)`: mục heap **bất biến**, giúp bỏ stale.
-- `Result(dist,parent)`: khoảng cách và đỉnh cha trong một đường ngắn nhất.
-- `settled[]`: chỉ chốt khi poll mục hợp lệ.
-- `INF=Long.MAX_VALUE/4`, cùng kiểm tra một miền trọng số an toàn để tránh overflow/sentinel.
-- Đỉnh 6 unreachable và cạnh `4→5` có trọng số **0**.
+- `List<List<Edge>>`: directed adjacency lists.
+- `Edge(to,weight)`: edge with nonnegative `long` weight.
+- `State(vertex,distance)`: **immutable** heap entry, enabling stale skipping.
+- `Result(dist,parent)`: distances and parent vertices on a shortest path.
+- `settled[]`: settled only when polling a valid entry.
+- `INF=Long.MAX_VALUE/4`, plus checking a safe weight range to avoid overflow/sentinel collisions.
+- Vertex 6 unreachable and edge `4→5` having weight **0**.
 
-Lưu tệp là **`DijkstraNonnegativeDemo.java`**.
+Save the file as **`DijkstraNonnegativeDemo.java`**.
 
 ```java
 import java.util.ArrayList;
@@ -771,14 +771,14 @@ public class DijkstraNonnegativeDemo {
 }
 ```
 
-Biên dịch và chạy trên **JDK 17+**:
+Compile and run on **JDK 17+**:
 
 ```bash
 javac DijkstraNonnegativeDemo.java
 java DijkstraNonnegativeDemo
 ```
 
-**Đầu ra chuẩn chính xác:**
+**Exact standard output:**
 
 ```text
 to 0: 0, path [0]
@@ -793,381 +793,381 @@ Single vertex: 0, path [0]
 Empty source rejected: true
 ```
 
-### 9.1. Vì sao code đúng với thuật toán?
+### 9.1. Why Does the Code Match the Algorithm?
 
-- `PriorityQueue` so sánh **`State.distance` bất biến**, không so sánh `dist[]` mutable ở bên ngoài.
-- Khi tìm đường rẻ hơn, code đưa **một bản State mới** vào queue; mục cũ tự bị bỏ qua nếu `du != dist[u]`.
-- `settled[u]` được bật **sau** khi poll mục hợp lệ, không phải khi mới phát hiện u.
-- Chỉ relax tới v chưa settled; điều này đúng do chứng minh Dijkstra với trọng số không âm.
-- `parent[v]` chỉ sửa khi ứng viên **nhỏ hơn nghiêm ngặt**, giữ một chuỗi cha hợp lệ kể cả khi có chu trình trọng số 0.
-- Cạnh âm bị từ chối theo hợp đồng, thay vì chạy và có thể tạo ra khoảng cách sai.
+- `PriorityQueue` compares **immutable `State.distance`**, not mutable external `dist[]`.
+- When a cheaper path is found, the code inserts **a new `State` entry** into the queue; old entries are automatically skipped via `du != dist[u]`.
+- `settled[u]` is turned on **after** polling a valid entry, not upon first discovering `u`.
+- Only relaxes toward unsettled `v`; this is sound by Dijkstra's proof with nonnegative weights.
+- `parent[v]` is modified only when `candidate` is **strictly smaller**, preserving a valid parent chain even with zero-weight cycles.
+- Negative edges are rejected by contract rather than running and potentially returning wrong distances.
 
-### 9.2. Tại sao dùng long và giới hạn trọng số?
+### 9.2. Why Use `long` and the Weight Bound?
 
-Mã dùng:
+The code uses:
 
 ```java
 private static final long INF = Long.MAX_VALUE / 4;
 long maxEdgeExclusive = INF / (n + 1L);
 ```
 
-Mọi cạnh hợp lệ phải thỏa:
+Every valid edge must satisfy:
 
 \[
 0\le w<INF/(n+1).
 \]
 
-Một đường đi **đơn** có tối đa n−1 cạnh. Trong quá trình nới lỏng, việc nối thêm **một** cạnh vào một đường đi tối ưu đã chốt tạo một ứng viên không vượt giới hạn n cạnh đơn vị trọng số; vậy mọi ứng viên cần tính nằm **dưới INF**, không tràn `long` và không thể bị nhầm với sentinel.
+A **simple** path has at most `n−1` edges. During relaxation, extending a settled optimal path by **one** edge produces a candidate within the bound of `n` edge weights; thus every computed candidate lies **strictly below `INF`**, does not overflow `long`, and cannot be confused with the sentinel.
 
-Đây là **hạn chế số học của chương trình minh họa**, không phải đòi hỏi của lý thuyết Dijkstra. Với trọng số lớn hơn, thư viện thực tế cần kiểm tra tràn số `Math.addExact`, dùng reachability riêng thay cho một sentinel có thể trùng chi phí thật, hoặc dùng `BigInteger` khi tổng có thể vượt 64 bit.
+This is an **arithmetic limitation of the demonstration program**, not a requirement of Dijkstra's theory. For larger weights, a practical library should check overflow with `Math.addExact`, use separate reachability instead of a sentinel that could collide with real costs, or use `BigInteger` when sums can exceed 64 bits.
 
-### 9.3. Vì sao không tạo vòng vô hạn với cạnh 0?
+### 9.3. Why No Infinite Loop with Weight-0 Edges?
 
-Vì cập nhật chỉ xảy ra khi `candidate<dist[v]`, một vòng chi phí 0 chỉ tạo ứng viên **bằng** nhãn đang có, không tạo cải thiện giả. Mỗi đỉnh chỉ được settled một lần và mục stale bị bỏ.
+Because updates only occur when `candidate<dist[v]`, a cost-0 loop only generates candidates **equal** to the existing label, producing no spurious improvements. Each vertex is settled once and stale entries are skipped.
 
-### 9.4. Tính chất của Result
+### 9.4. Properties of `Result`
 
-Hàm `pathTo(result,source,target)` trả:
+`pathTo(result,source,target)` returns:
 
-- `[source]` nếu target chính là source.
-- Một đường đi ngắn nhất nếu target reachable.
-- `[]` nếu target unreachable.
+- `[source]` if `target` is `source`.
+- A shortest path if `target` is reachable.
+- `[]` if `target` is unreachable.
 
-Hàm kỳ vọng `source` là đúng nguồn đã dùng khi tính `result`. Record Java 17 **không sao chép sâu** các mảng; người gọi không nên sửa `result.dist()` hay `result.parent()` sau khi chạy nếu muốn truy vết đúng. Một API yêu cầu bất biến hoàn toàn nên sao chép phòng vệ.
+The function expects `source` to be the exact source used when computing `result`. Java 17 records **do not deep-copy** arrays; callers should not mutate `result.dist()` or `result.parent()` after execution if accurate backtracking is desired. An API requiring full immutability should make defensive copies.
 
-### 9.5. Biên n=0, n=1
+### 9.5. Boundary Cases `n=0`, `n=1`
 
-Với một đỉnh không cạnh, khoảng cách từ 0 đến 0 bằng 0 và đường là `[0]`. Với đồ thị có 0 đỉnh, không có nguồn hợp lệ; code **từ chối** lời gọi `dijkstra(empty,0)` thay vì cố truy cập mảng độ dài 0.
+With one vertex and no edges, the distance from 0 to 0 is 0 and the path is `[0]`. With a 0-vertex graph, there is no valid source; the code **rejects** calling `dijkstra(empty,0)` instead of accessing a zero-length array.
 
 ---
 
-## 10. Phân tích thời gian và bộ nhớ
+## 10. Time and Memory Analysis
 
-Đặt `V` là số đỉnh, `E` là số mục cạnh trong danh sách kề. Với đồ thị vô hướng lưu hai chiều, tổng số mục cạnh là `2E` theo quy ước đếm cạnh vô hướng, không làm thay đổi bậc `O(V+E)`.
+Let `V` be the number of vertices and `E` the number of edge entries in the adjacency list. For undirected graphs stored bidirectionally, the total edge entries is `2E` under undirected edge-counting conventions, which does not change the `O(V+E)` order.
 
-### 10.1. Bản chọn min bằng quét mảng
+### 10.1. Array-Scan Min-Selection Version
 
-Nếu mỗi lượt quét toàn bộ V đỉnh chưa chốt để tìm nhãn nhỏ nhất:
+If each step scans all `V` unsettled vertices for the smallest label:
 
-- Tối đa V lượt chọn min, mỗi lượt quét V đỉnh → `O(V²)`.
-- Nới lỏng tổng cộng E cạnh → `O(E)`.
+- At most `V` min selections, each scanning `V` vertices → `O(V²)`.
+- Relaxing `E` edges in total → `O(E)`.
 
-Vì thế:
+Hence:
 
 \[
 T=O(V^2+E).
 \]
 
-Với **ma trận kề**, phải kiểm tra mọi vị trí trong một hàng để tìm cạnh nên tổng thường là `O(V²)`. Cách này đơn giản và có thể cạnh tranh với heap khi V nhỏ hoặc đồ thị rất dày.
+With an **adjacency matrix**, every slot in a row must be inspected to find edges, so the total is typically `O(V²)`. This approach is simple and can rival heaps when `V` is small or the graph is very dense.
 
-### 10.2. Binary heap có decrease-key
+### 10.2. Binary Heap with `decrease-key`
 
-Nếu dùng một hàng đợi ưu tiên hỗ trợ cập nhật khóa của đỉnh hiệu quả, bậc thời gian quen thuộc là:
+If using a priority queue supporting efficient vertex key updates, the familiar time bound is:
 
 \[
 O((V+E)\log V)
 \]
 
-với V≥2 và các phép toán heap phù hợp. Bộ nhớ heap `O(V)` ngoài danh sách kề.
+for `V≥2` with appropriate heap operations. Heap memory is `O(V)` excluding adjacency lists.
 
-### 10.3. Java PriorityQueue theo cách lazy
+### 10.3. Java `PriorityQueue` with the Lazy Approach
 
-Mỗi cạnh được xét khi đỉnh đầu được settled, tối đa một lần trong thuật toán này; mỗi lần relax thành công push một State. Do đó tổng số State tạo ra `O(E+1)` và heap có thể chứa `O(E)` mục.
+Each edge is examined when its tail vertex is settled, at most once in this algorithm; each successful relaxation pushes one `State`. Hence total `State` entries created is `O(E+1)` and the heap can hold `O(E)` entries.
 
-Mỗi `offer/poll` trên heap có kích thước tới `O(E+1)` mất `O(\log(E+1))`. Tổng thời gian, gồm cả validate đầu vào và duyệt danh sách:
+Each `offer/poll` on a heap of size up to `O(E+1)` takes `O(\log(E+1))`. Total time, including input validation and list traversal:
 
 \[
 O(V+E+(E+1)\log(E+1)),
 \]
 
-thường trình bày gọn là:
+commonly written concisely as:
 
 \[
 \boxed{O((V+E)\log(V+E)).}
 \]
 
-Với đồ thị đơn có `E≤O(V²)`, biểu thức này thường rút về `O((V+E)\log V)`. Với đa cạnh rất nhiều, `\log(E+1)` thể hiện đúng hơn chi phí heap có nhiều mục.
+For simple graphs with `E≤O(V²)`, this expression simplifies to `O((V+E)\log V)`. With heavy multigraphs, `\log(E+1)` reflects the heap size more accurately.
 
-Bộ nhớ phụ:
+Auxiliary memory:
 
 - `dist[]`, `parent[]`, `settled[]`: `O(V)`.
-- PriorityQueue chứa các State, có thể tới `O(E)`.
-- Do đó `O(V+E)` bộ nhớ phụ, ngoài danh sách kề đầu vào.
+- `PriorityQueue` holding `State`s, up to `O(E)`.
+- Thus `O(V+E)` auxiliary memory, excluding input adjacency lists.
 
-### 10.4. Trọng số lớn
+### 10.4. Large Weights
 
-Giới hạn tiệm cận thường giả sử một phép cộng/so sánh số có chi phí hằng số. Trong Java, kiểu `long` là số nguyên 64 bit; nếu tổng trọng số có thể vượt miền biểu diễn, cần xử lý overflow. Chương trình ở trên có hợp đồng về miền cạnh để giữ các phép cộng an toàn.
+Asymptotic bounds typically assume constant-cost numeric addition/comparison. In Java, `long` is a 64-bit integer; if total weight can exceed its representable range, overflow must be handled. The program above enforces an edge range contract to keep additions safe.
 
 ---
 
-## 11. Các trường hợp biên và tính chất cần hiểu
+## 11. Edge Cases and Essential Properties
 
-### 11.1. Cạnh trọng số 0
+### 11.1. Zero-Weight Edges
 
-Dijkstra **đúng** với cạnh 0. Ví dụ `dist[u]=5`, cạnh `u→v` có trọng số 0 và `dist[v]=INF`: relax đưa `dist[v]=5`. Không được bỏ cạnh vì `weight==0`.
+Dijkstra is **correct** with 0-edges. For instance, `dist[u]=5`, edge `u→v` has weight 0, and `dist[v]=INF`: relaxation sets `dist[v]=5`. Do not skip an edge because `weight==0`.
 
-### 11.2. Cạnh song song
+### 11.2. Parallel Edges
 
-Có thể có hai cạnh cùng chiều `0→1` trọng số 10 và 3. Dijkstra xem cả hai và giữ khoảng cách 3. Không bắt buộc phải gộp cạnh, nhưng nếu gộp trong bài chỉ quan tâm chi phí thì nên giữ cạnh rẻ nhất, không cộng các trọng số.
+Two edges in the same direction `0→1` may have weights 10 and 3. Dijkstra checks both and keeps distance 3. Deduplicating edges is not mandatory, though if deduplicating in a cost-only problem, keep the cheapest edge rather than adding weights.
 
-### 11.3. Self-loop và chu trình trọng số 0
+### 11.3. Self-Loops and Zero-Weight Cycles
 
-Self-loop `u→u` trọng số 0 không cải thiện nhãn. Chu trình có tổng trọng số 0 có thể tạo nhiều walk đồng chi phí, nhưng vì code chỉ cập nhật khi **nhỏ hơn**, không bị vòng relax vô hạn. Self-loop âm bị cấm và là một chu trình âm.
+A self-loop `u→u` of weight 0 does not improve any label. A cycle of total weight 0 can create multiple equal-cost walks, yet since the code only updates when **strictly smaller**, there is no infinite relaxation loop. Negative self-loops are forbidden and constitute a negative cycle.
 
-### 11.4. Nhiều đường ngắn nhất đồng hạng
+### 11.4. Multiple Tied Shortest Paths
 
-Hai đường cùng tổng 7 đều tối ưu. Dijkstra chỉ bảo đảm **khoảng cách** và một đường khôi phục hợp lệ. Muốn đường ít cạnh nhất trong nhóm đồng chi phí, cần lưu thêm số cạnh hoặc thiết kế tiêu chí lexicographic. Muốn đếm mọi đường đi tối ưu, phải định nghĩa rõ đếm **walk** hay **đường đơn**: chu trình 0 có thể tạo vô số walk đồng chi phí.
+Two paths both totaling 7 are equally optimal. Dijkstra only guarantees the **distance** and one valid reconstructed path. For the fewest-edges path among tied costs, store edge counts or design a lexicographic criterion. To count all optimal paths, clarify whether counting **walks** or **simple paths**: zero-cycles can yield infinitely many equal-cost walks.
 
-### 11.5. Đồ thị không liên thông
+### 11.5. Disconnected Graphs
 
-Đỉnh không reachable từ s giữ `INF`. Đây là kết quả đúng cho bài **single-source shortest paths**; không cần khởi chạy DFS/Dijkstra mới từ mỗi đỉnh còn lại chỉ để ép mọi đỉnh có giá trị hữu hạn.
+Vertices unreachable from `s` stay `INF`. This is the exact answer for **single-source shortest paths**; do not launch fresh DFS/Dijkstra runs from remaining vertices just to force every vertex to have a finite value.
 
-### 11.6. Cạnh âm ở vùng không tới được từ s
+### 11.6. Negative Edges in Components Unreachable from `s`
 
-Về mặt toán học, một cạnh âm không thể đạt tới từ s không ảnh hưởng các đường đi từ s. Tuy nhiên chương trình mẫu **kiểm tra mọi cạnh của graph** và từ chối toàn bộ input nếu gặp cạnh âm ở bất kỳ vùng nào, nhằm làm hợp đồng ứng dụng Dijkstra rõ ràng và dễ kiểm chứng.
+Mathematically, a negative edge unreachable from `s` does not affect paths from `s`. However, the sample program **validates all graph edges** and rejects the entire input if it encounters a negative edge anywhere, keeping Dijkstra's application contract clear and easy to verify.
 
-### 11.7. Nhiều nguồn cùng lúc
+### 11.7. Multiple Sources Simultaneously
 
-Nếu cần khoảng cách từ **nguồn gần nhất** trong tập S:
+If you need distances from the **nearest source** in a set `S`:
 
 \[
 dist[v]=\min_{s\in S}\delta(s,v),
 \]
 
-có thể đặt `dist[s]=0` cho mọi `s∈S` và đẩy tất cả các nguồn vào queue. Điều này tương đương thêm một siêu nguồn với cạnh trọng số 0 tới mỗi nguồn trong S. Nếu bài yêu cầu đường từ **một nguồn nhất định**, đừng thay bằng multi-source vì ngữ nghĩa khác.
+you can set `dist[s]=0` for every `s∈S` and push all sources into the queue. This is equivalent to adding a super-source with weight-0 edges to each source in `S`. If the problem asks for paths from **one specific source**, do not substitute multi-source as the semantics differ.
 
-### 11.8. Chỉ cần một đích
+### 11.8. Only One Target Needed
 
-Với một đích t, có thể dừng khi t được **poll hợp lệ và finalized**. Không dừng khi t được push lần đầu, bởi về sau có thể tìm được đường rẻ hơn trước khi t được chốt.
+For a single target `t`, you may stop when `t` is **validly polled and finalized**. Do not stop when `t` is first pushed, because a cheaper path may be found before `t` is settled.
 
-### 11.9. Đồ thị lưới
+### 11.9. Grid Graphs
 
-Có thể coi mỗi ô hợp lệ là một đỉnh, các bước đi hợp lệ là cạnh. Dijkstra áp dụng nếu **chi phí mỗi bước không âm**. Tuy nhiên phải xác định rõ chi phí trả **khi rời ô** hay **khi tới ô**, có tính ô xuất phát hay không, và có cho phép đi chéo không; mỗi cách tạo một đồ thị và kết quả khác nhau.
+Each valid cell can be treated as a vertex, and valid moves as edges. Dijkstra applies if **each step's cost is nonnegative**. However, clarify whether cost is paid **upon leaving a cell** or **upon entering a cell**, whether the starting cell is counted, and whether diagonal moves are allowed; each choice defines a different graph and outcome.
 
 ---
 
-## 12. Chọn thuật toán thay thế khi dữ liệu khác
+## 12. Choosing Alternatives When Data Differs
 
-| Dạng bài toán | Lựa chọn phù hợp | Ghi chú |
+| Problem Type | Appropriate Choice | Notes |
 | --- | --- | --- |
-| Cạnh không trọng số hoặc cùng chi phí 1 | **BFS** | Tìm đường ít cạnh nhất; `O(V+E)` |
-| Trọng số chỉ có **0 hoặc 1** | **0–1 BFS** | Deque; `O(V+E)` |
-| Trọng số **không âm tổng quát** | **Dijkstra** | Heap hoặc chọn min theo mảng |
-| Có **cạnh âm**, không có chu trình âm reachable | **Bellman–Ford** | Có thể dùng để kiểm tra chu trình âm; `O(VE)` |
-| Đồ thị có hướng **không chu trình (DAG)**, có thể có cạnh âm | **Topo shortest path** | `O(V+E)` |
-| Nhiều cặp trên đồ thị V nhỏ | **Floyd–Warshall** | `O(V³)` hoặc lặp SSSP tùy dữ liệu |
-| Nhiều nguồn, cạnh âm nhưng không có chu trình âm | **Johnson** (nâng cao) | Tái trọng số rồi chạy nhiều lần Dijkstra |
+| Unweighted or uniform cost 1 edges | **BFS** | Finds fewest-edge path; `O(V+E)` |
+| Weights only **0 or 1** | **0–1 BFS** | Deque; `O(V+E)` |
+| **General nonnegative** weights | **Dijkstra** | Heap or array min-selection |
+| **Negative edges**, no reachable negative cycle | **Bellman–Ford** | Also detects negative cycles; `O(VE)` |
+| Directed **acyclic graph (DAG)**, negative edges allowed | **Topo shortest path** | `O(V+E)` |
+| Many pairs on small-`V` graph | **Floyd–Warshall** | `O(V³)` or repeated SSSP depending on data |
+| Many sources, negative edges, no negative cycles | **Johnson** (advanced) | Reweights then runs Dijkstra multiple times |
 
 ### 12.1. Bellman–Ford
 
-Bellman–Ford thử relax tất cả các cạnh tối đa V−1 lượt. Khi không có chu trình âm ảnh hưởng tới đích, đường tối ưu có thể chọn không lặp đỉnh, nên tối đa V−1 cạnh. Một lượt kiểm tra thêm có thể phát hiện nhãn vẫn giảm do **chu trình âm reachable**.
+Bellman–Ford attempts to relax all edges for up to `V−1` passes. When no negative cycle affects a target, an optimal path can be chosen without repeating vertices, hence at most `V−1` edges. An extra check pass detects labels still decreasing due to a **reachable negative cycle**.
 
-Nếu có chu trình âm reachable từ nguồn và từ đó còn đi tới một đỉnh v, khoảng cách tới v có thể giảm vô hạn khi cho phép walk lặp vòng. Không nên trả một số hữu hạn “đường ngắn nhất” mà không nêu trạng thái ấy.
+If a negative cycle is reachable from the source and leads to a vertex `v`, the distance to `v` can decrease without bound when cyclic walks are allowed. One should not return a finite “shortest path” number without reporting that condition.
 
-### 12.2. DAG cho phép trọng số âm
+### 12.2. DAGs Allow Negative Weights
 
-Trong DAG, thứ tự topo bảo đảm mọi tiền nhiệm được xử lý trước khi một đỉnh cần dùng kết quả của chúng. Nới lỏng mỗi cạnh một lần theo thứ tự topo cho `O(V+E)`, **kể cả có trọng số âm**, vì không có chu trình.
+In a DAG, topological order ensures all predecessors are processed before a vertex needs their results. Relaxing each edge once in topological order gives `O(V+E)`, **even with negative weights**, because there are no cycles.
 
-### 12.3. Vì sao 0–1 BFS nhanh hơn heap trong trường hợp riêng?
+### 12.3. Why Is 0–1 BFS Faster Than a Heap in Its Special Case?
 
-Khi mỗi cạnh có trọng số 0 hoặc 1, có thể dùng **deque**: relax qua cạnh 0 thì đưa đỉnh lên đầu deque; qua cạnh 1 thì đưa vào cuối. Với triển khai đúng, thời gian `O(V+E)`. Dijkstra vẫn đúng, nhưng chưa khai thác hết cấu trúc trọng số đặc biệt.
+When every edge has weight 0 or 1, a **deque** can be used: relaxing a 0-edge pushes the vertex to the front of the deque; a 1-edge pushes to the back. With proper implementation, time is `O(V+E)`. Dijkstra is still correct, yet fails to exploit the special weight structure.
 
-### 12.4. Nhiều đích với cùng nguồn
+### 12.4. Multiple Targets with the Same Source
 
-Một lần chạy Dijkstra từ s trả dist tới mọi v, nên nếu có nhiều câu hỏi `(s,t_1),(s,t_2),...` cùng nguồn, hãy **chạy một lần** rồi tra kết quả. Không cần chạy lại cho mỗi đích nếu graph không thay đổi.
+One run of Dijkstra from `s` returns `dist` to every `v`, so if there are multiple queries `(s,t_1),(s,t_2),...` sharing the source, **run once** and look up results. Do not re-run per target if the graph does not change.
 
 ---
 
-## 13. Kiểm thử Dijkstra bằng thuộc tính và oracle
+## 13. Testing Dijkstra with Properties and Oracles
 
-### 13.1. Bộ test tối thiểu
+### 13.1. Minimal Test Suite
 
-| Input | Mong đợi |
+| Input | Expectation |
 | --- | --- |
-| Đồ thị bảy đỉnh ở mục 2 | `[0,3,1,4,7,7,INF]` |
-| n=1, source=0, không cạnh | `dist[0]=0`, path `[0]` |
-| n=0, source=0 | Báo nguồn không hợp lệ |
-| n=3, không cạnh, source=0 | `[0,INF,INF]` |
-| Một cạnh `0→1` trọng số 0 | `dist[1]=0` |
-| Hai cạnh song song `0→1` trọng số 8 và 2 | `dist[1]=2` |
-| Self-loop `0→0` trọng số 0 | `dist[0]=0`, không lặp |
-| Hai đường đến v cùng chi phí | Dist đúng, parent có thể khác |
-| Chỉ có cạnh `1→0`, source=0 | 1 không reachable |
-| Cạnh âm `2→1` trọng số −10 | Code mẫu báo lỗi input |
-| Neighbor ngoài `[0,V)` | Code mẫu báo lỗi |
-| Danh sách kề null | Code mẫu báo lỗi |
-| Trọng số ≥ miền an toàn của demo | Code mẫu báo lỗi |
-| Nguồn âm hoặc nguồn ≥ V | Code mẫu báo lỗi |
+| Seven-vertex graph from Section 2 | `[0,3,1,4,7,7,INF]` |
+| `n=1`, `source=0`, no edges | `dist[0]=0`, path `[0]` |
+| `n=0`, `source=0` | Reports invalid source |
+| `n=3`, no edges, `source=0` | `[0,INF,INF]` |
+| Single edge `0→1` weight 0 | `dist[1]=0` |
+| Parallel edges `0→1` weights 8 and 2 | `dist[1]=2` |
+| Self-loop `0→0` weight 0 | `dist[0]=0`, no loop |
+| Two paths to `v` with equal cost | Exact `dist`, `parent` may differ |
+| Only edge `1→0`, `source=0` | `1` unreachable |
+| Negative edge `2→1` weight −10 | Sample code reports input error |
+| Neighbor outside `[0,V)` | Sample code reports error |
+| Null adjacency list | Sample code reports error |
+| Weight `≥` demo's safe bound | Sample code reports error |
+| Negative source or source `≥ V` | Sample code reports error |
 
-### 13.2. Thuộc tính của dist và path
+### 13.2. Properties of `dist` and `path`
 
-Với mọi đỉnh reachable v:
+For every reachable vertex `v`:
 
-1. `dist[v]` hữu hạn và không âm.
+1. `dist[v]` is finite and nonnegative.
 2. `dist[source]=0`.
-3. `pathTo` phải bắt đầu bằng source và kết thúc bằng v.
-4. Các cặp đỉnh liên tiếp trên path phải có cạnh hợp lệ theo đúng hướng.
-5. Tổng trọng số **những cạnh đã sử dụng** phải bằng `dist[v]`. Với cạnh song song, muốn đối chiếu chính xác phải biết cạnh nào được chọn hoặc tìm cạnh phù hợp với chênh lệch nhãn.
-6. Với mọi cạnh `u→v` và u reachable, khoảng cách phải thỏa:
+3. `pathTo` must start with `source` and end with `v`.
+4. Consecutive vertex pairs on the path must have valid edges in the proper direction.
+5. Total weight of **edges used** must equal `dist[v]`. With parallel edges, exact verification requires knowing which edge was chosen or checking an edge matching the label difference.
+6. For every edge `u→v` with `u` reachable, distances must satisfy:
 
 \[
 dist[v]\le dist[u]+w(u,v).
 \]
 
-7. Đỉnh unreachable có dist=INF, parent=−1, và path rỗng.
+7. Unreachable vertices have `dist=INF`, `parent=−1`, and empty path.
 
-Bất đẳng thức theo cạnh là **điều kiện cần** của khoảng cách ngắn nhất; để chứng minh toàn bộ kết quả tối ưu vẫn cần bất biến Dijkstra hoặc so với một oracle đáng tin.
+The edge inequality is a **necessary condition** of shortest distances; proving global optimality still requires Dijkstra's invariant or comparison against a trusted oracle.
 
-### 13.3. Kiểm thử chéo bằng Bellman–Ford
+### 13.3. Cross-Checking with Bellman–Ford
 
-Với n nhỏ, tạo nhiều đồ thị có hướng trọng số trong `[0,20]`, gồm cả cạnh 0, đa cạnh, chu trình và đỉnh cô lập:
+For small `n`, generate many directed graphs with weights in `[0,20]`, including 0-edges, multiedges, cycles, and isolated vertices:
 
-1. Chạy Dijkstra từ cùng nguồn s.
-2. Chạy Bellman–Ford độc lập với `n−1` lượt relax.
-3. So mọi `dist[v]`; các giá trị unreachable phải thống nhất.
-4. Đối với đỉnh reachable, kiểm tra parent path hợp lệ và tổng chi phí đúng.
-5. Khi có nhiều đường đồng giá, không ép hai thuật toán trả cùng parent; chỉ ép khoảng cách và tính hợp lệ.
+1. Run Dijkstra from the same source `s`.
+2. Run independent Bellman–Ford for `n−1` relaxation passes.
+3. Compare all `dist[v]`; unreachable statuses must agree.
+4. For reachable vertices, verify `parent` path validity and exact cost sum.
+5. When multiple equal-cost paths exist, do not force both algorithms to return identical `parent`s; enforce equal distances and path validity.
 
-Kiểm thử ngẫu nhiên nhỏ giúp phát hiện những lỗi khó thấy: sai điều kiện stale, đánh dấu sớm, chỉ thêm một chiều cạnh vô hướng, comparator không an toàn hoặc nhầm INF với cạnh trọng số 0.
-
----
-
-## 14. Những lỗi thường gặp
-
-1. **Dùng Dijkstra trên đồ thị có cạnh âm** rồi vẫn khẳng định tối ưu.
-2. **Nhầm “không âm” với “dương”** và loại mất những cạnh trọng số 0.
-3. **Đánh dấu settled khi push**, khiến một đỉnh không được cập nhật bởi đường tốt hơn về sau.
-4. **Không kiểm tra stale entry** khi dùng PriorityQueue với nhiều State của cùng đỉnh.
-5. **Comparator đọc dist[] mutable** trong khi phần tử đã nằm trong heap, không tự cập nhật lại thứ tự.
-6. **So sánh State bằng phép trừ ép kiểu int**, có thể tràn và đảo thứ tự.
-7. **Cộng INF với trọng số** hoặc chọn INF nhỏ hơn một tổng hợp lệ.
-8. **Dùng int cho tổng trọng số có thể hàng tỷ**, gây overflow.
-9. **Dùng 0 biểu thị cạnh không tồn tại** trong khi có cạnh hợp lệ chi phí 0.
-10. **Quên parent khi relax thành công**, làm giá trị đúng nhưng không truy vết được.
-11. **Thay parent khi nhãn bằng nhau** trên đồ thị có chu trình 0 mà chưa phân tích khả năng tạo vòng parent.
-12. **Dừng khi target được đưa vào heap lần đầu** thay vì khi target được chốt hợp lệ.
-13. **Quên hướng cạnh** khi dữ liệu có đường một chiều.
-14. **Quên chiều ngược** khi tự dựng danh sách kề cho đồ thị vô hướng.
-15. **Coi mọi đỉnh của graph đều reachable** từ nguồn được chọn.
-16. **Gọi một biến thể cho phép tái xử lý đỉnh ở cạnh âm là Dijkstra chuẩn**, không có chứng minh hoặc xử lý negative cycle.
-17. **Coi parent là duy nhất** hoặc luôn là đường có ít cạnh nhất.
-18. **Dùng PriorityQueue lazy nhưng báo heap chỉ O(V)** dù có thể giữ O(E) mục.
-19. **Nói O((V+E)log V) cho mọi đa đồ thị** mà không xét số mục heap có thể phụ thuộc E.
-20. **Không kiểm tra source, neighbor, null adjacency, trọng số và miền số học**.
-21. **Bỏ qua self-loop/đa cạnh** trong test nên không phát hiện lỗi logic.
-22. **Dùng BFS khi cạnh có trọng số không đồng nhất** và vẫn gọi kết quả là tổng chi phí ngắn nhất.
-23. **Suy rằng chỉ cạnh âm thuộc chu trình mới nguy hiểm**, mặc dù một cạnh âm đơn lẻ có thể phá thứ tự chốt.
-24. **Đếm mọi đường đi ngắn nhất như các walk** mà không xét khả năng có vô số walk do chu trình phí 0.
+Small random testing helps expose subtle bugs: wrong stale checks, premature marking, adding only one direction of an undirected edge, unsafe comparators, or confusing `INF` with weight-0 edges.
 
 ---
 
-## 15. Bài tập tự kiểm tra
+## 14. Common Mistakes
 
-### Bài 1 — Relaxation
+1. **Using Dijkstra on graphs with negative edges** and still claiming optimality.
+2. **Confusing “nonnegative” with “positive”** and discarding weight-0 edges.
+3. **Marking `settled` upon pushing**, preventing a vertex from being updated by a better path later.
+4. **Skipping stale entry checks** when using `PriorityQueue` with multiple `State`s per vertex.
+5. **Comparator reading mutable `dist[]`** while elements already sit in the heap without re-ordering.
+6. **Comparing `State`s by subtracting and casting to `int`**, which can overflow and invert ordering.
+7. **Adding `INF` to a weight** or choosing `INF` smaller than a valid path sum.
+8. **Using `int` for total weights that can reach billions**, causing overflow.
+9. **Using `0` to denote a missing edge** when valid cost-0 edges exist.
+10. **Forgetting `parent` on successful relaxation**, yielding right distances yet failing backtracking.
+11. **Replacing `parent` on equal labels** in graphs with 0-cycles without analyzing `parent`-cycle risk.
+12. **Stopping when `target` is first pushed into the heap** instead of when `target` is validly settled.
+13. **Ignoring edge orientation** when data contains one-way edges.
+14. **Forgetting reverse edges** when building adjacency lists for undirected graphs.
+15. **Assuming all vertices in the graph are reachable** from the chosen source.
+16. **Calling a label-correcting variant allowing vertex reprocessing on negative edges “standard Dijkstra”**, lacking proofs or negative-cycle handling.
+17. **Assuming `parent` is unique** or always represents the fewest-edge path.
+18. **Using lazy `PriorityQueue` yet claiming `O(V)` heap memory** when it can hold `O(E)` entries.
+19. **Stating `O((V+E)\log V)` for all multigraphs** without accounting for heap size depending on `E`.
+20. **Not validating `source`, neighbors, null adjacency lists, weights, and arithmetic bounds**.
+21. **Omitting self-loops/multiedges** in tests, leaving logic bugs undetected.
+22. **Using BFS when edge weights are nonuniform** and still calling the output minimum total cost.
+23. **Assuming only negative edges inside cycles are dangerous**, even though a single negative edge can break settling order.
+24. **Counting all shortest paths as walks** without considering potentially infinitely many walks from cost-0 cycles.
 
-Có `dist[u]=7`, `dist[v]=15` và cạnh `u→v` trọng số 5. Sau relax, dist[v] và parent[v] thay đổi ra sao?
+---
 
-### Bài 2 — Đường rẻ hơn cạnh trực tiếp
+## 15. Self-Test Exercises
 
-Trên đồ thị `0→1:4`, `0→2:1`, `2→1:2`, tìm khoảng cách ngắn nhất tới 1. Vì sao không được chốt 1 khi mới push từ 0?
+### Exercise 1 — Relaxation
 
-### Bài 3 — Vết bảy đỉnh
+Given `dist[u]=7`, `dist[v]=15`, and edge `u→v` of weight 5. After relaxation, how do `dist[v]` and `parent[v]` change?
 
-Với đồ thị ở mục 2, viết dist và parent cuối cùng; khôi phục đường tới 5.
+### Exercise 2 — Path Cheaper Than Direct Edge
 
-### Bài 4 — Stale entry
+On graph `0→1:4`, `0→2:1`, `2→1:2`, find the shortest distance to 1. Why must 1 not be settled right after pushing from 0?
 
-Queue chứa `(vertex=1,distance=4)` và `(vertex=1,distance=3)`; `dist[1]=3`. Khi poll từng mục cần làm gì?
+### Exercise 3 — Seven-Vertex Trace
 
-### Bài 5 — Cạnh 0
+For the graph in Section 2, write the final `dist` and `parent`; reconstruct the path to 5.
 
-Nếu `dist[u]=5`, cạnh `u→v` có trọng số 0 và `dist[v]=INF`, kết quả relax là gì? Cạnh ấy có làm sai Dijkstra không?
+### Exercise 4 — Stale Entry
 
-### Bài 6 — Phản ví dụ âm
+The queue contains `(vertex=1,distance=4)` and `(vertex=1,distance=3)`; `dist[1]=3`. What should be done when polling each?
 
-Với `0→1:2`, `0→2:5`, `2→1:−10`, `1→3:1`, khoảng cách thật tới 1 và 3 là bao nhiêu? Dijkstra chốt vĩnh viễn có thể sai tại bước nào?
+### Exercise 5 — Zero-Weight Edge
 
-### Bài 7 — Chứng minh tham lam
+If `dist[u]=5`, edge `u→v` has weight 0, and `dist[v]=INF`, what is the relaxation result? Does that edge break Dijkstra?
 
-Chỉ ra bất đẳng thức trong chứng minh chọn đỉnh chưa chốt nhỏ nhất cần giả thiết mọi trọng số không âm.
+### Exercise 6 — Negative Counterexample
 
-### Bài 8 — Đường hòa
+With `0→1:2`, `0→2:5`, `2→1:−10`, `1→3:1`, what are the true distances to 1 and 3? At which step does permanently-settling Dijkstra go wrong?
 
-Nếu hai đường đến v đều có tổng 7, việc giữ nguyên parent khi candidate==dist[v] có phải lỗi không? Khi nào cần cơ chế phá hòa?
+### Exercise 7 — Greedy Proof
 
-### Bài 9 — Độ phức tạp
+Point out which inequality in the minimum unsettled vertex proof requires all weights to be nonnegative.
 
-Với danh sách kề và `PriorityQueue` lazy, tại sao có thể sinh `O(E)` State? Phân tích thời gian và bộ nhớ.
+### Exercise 8 — Tied Paths
 
-### Bài 10 — Chọn thuật toán
+If two paths to `v` both sum to 7, is keeping the existing `parent` when `candidate==dist[v]` a bug? When is a tie-breaking mechanism needed?
 
-Chọn một thuật toán phù hợp cho: (a) cạnh không trọng số; (b) chỉ trọng số 0 hoặc 1; (c) trọng số không âm bất kỳ; (d) có cạnh âm; (e) DAG có cạnh âm.
+### Exercise 9 — Complexity
 
-### Bài 11 — Đỉnh không reachable
+With adjacency lists and lazy `PriorityQueue`, why can `O(E)` `State`s be created? Analyze time and memory.
 
-Một graph có nguồn 0 và chỉ các cạnh `0→1`, `1→2`. Đỉnh 3 không có đường từ 0. Dist, parent, path của 3 phải là gì?
+### Exercise 10 — Algorithm Selection
 
-### Bài 12 — Đồ thị một chiều
+Pick an appropriate algorithm for: (a) unweighted edges; (b) weights only 0 or 1; (c) arbitrary nonnegative weights; (d) negative edges; (e) DAG with negative edges.
 
-Chỉ có cạnh `1→0`, không có `0→1`. Từ nguồn 0 có tới được 1 không? Nếu chuyển thành đồ thị vô hướng, bạn đã đổi bài toán thế nào?
+### Exercise 11 — Unreachable Vertex
 
-### Bài 13 — Dừng sớm
+A graph has source 0 and only edges `0→1`, `1→2`. Vertex 3 has no path from 0. What should `dist`, `parent`, and `path` of 3 be?
 
-Khi một đường tới t có chi phí 10 được push, ta có thể dừng trả 10 chưa? Khi nào mới được dừng?
+### Exercise 12 — One-Way Graph
 
-### Bài 14 — Overflow
+Only edge `1→0` exists, not `0→1`. Can 1 be reached from source 0? If converted into an undirected graph, how have you changed the problem?
 
-Vì sao nên dùng long và kiểm tra tràn khi đường có nhiều cạnh lớn? Tại sao phép cộng INF+w không hợp lệ?
+### Exercise 13 — Early Stopping
 
-### Bài 15 — Multi-source
+When a path to `t` of cost 10 is pushed, can we stop and return 10? When is it safe to stop?
 
-Tính khoảng cách từ nguồn gần nhất trong `{s_1,s_2,s_3}` đến mọi đỉnh với trọng số không âm. Khởi tạo queue như thế nào?
+### Exercise 14 — Overflow
 
-### Bài 16 — Kiểm thử
+Why use `long` and check overflow when paths have many large edges? Why is adding `INF+w` invalid?
 
-Thiết kế oracle bằng Bellman–Ford cho các đồ thị ngẫu nhiên nhỏ, có trọng số không âm và nhiều cạnh song song. Cần so những điều gì ngoài dist?
+### Exercise 15 — Multi-Source
 
-### Bài 17 — Self-loop và cạnh song song
+Compute the distance from the nearest source in `{s_1,s_2,s_3}` to every vertex with nonnegative weights. How do you initialize the queue?
 
-Có self-loop `1→1` phí 0 và hai cạnh `0→1` phí 10 và 3. Dijkstra từ 0 cho dist[1] là bao nhiêu? Có vòng cập nhật không?
+### Exercise 16 — Testing
 
-### Bài 18 — Đường ít cạnh nhất và ít phí nhất
+Design a Bellman–Ford oracle for small random graphs with nonnegative weights and parallel edges. What should be compared besides `dist`?
 
-Có đường `0→1` giá 100 và `0→2→1` giá 2. BFS và Dijkstra tối ưu hai mục tiêu khác nhau như thế nào?
+### Exercise 17 — Self-Loops and Parallel Edges
 
-### Bài 19 — Vì sao DAG xử lý được cạnh âm?
+There is a self-loop `1→1` of cost 0 and two edges `0→1` of costs 10 and 3. What does Dijkstra from 0 give for `dist[1]`? Is there an update loop?
 
-Giải thích vai trò của thứ tự topo và tại sao thuật toán DAG không cần giả thiết trọng số không âm.
+### Exercise 18 — Fewest Edges vs Lowest Cost
 
-### Bài 20 — Biên n=0
+There is a path `0→1` costing 100 and `0→2→1` costing 2. How do BFS and Dijkstra optimize these two different objectives?
 
-Với graph có 0 đỉnh, gọi `dijkstra(graph,0)` phải cho kết quả rỗng hay báo lỗi theo code minh họa? Vì sao?
+### Exercise 19 — Why Can a DAG Handle Negative Edges?
 
-### Đáp án gợi ý
+Explain the role of topological order and why the DAG algorithm does not need the nonnegative weight assumption.
 
-1. `candidate=7+5=12<15`, nên đặt `dist[v]=12` và `parent[v]=u`.
-2. `dist[1]=3` qua 0→2→1. Chốt lúc push sẽ khóa sai nhãn 4 trước khi thấy đường rẻ hơn.
-3. `dist=[0,3,1,4,7,7,INF]`, `parent=[-1,2,0,1,3,4,-1]`. Đường tới 5: 0→2→1→3→4→5, tổng 7.
-4. `(1,3)` là mục hiện hành; `(1,4)` stale vì 4 khác dist[1], phải bỏ qua.
-5. `dist[v]=5`; trọng số 0 là không âm nên Dijkstra vẫn đúng.
-6. `\delta(0,1)=-5`, `\delta(0,3)=-4`. Đỉnh 1 bị chốt với 2 trước khi xét cạnh âm 2→1.
-7. Chi phí tiền tố tới đỉnh chưa chốt đầu tiên phải ≤ chi phí toàn đường; điều này cần phần trọng số còn lại không âm.
-8. Không lỗi khi chỉ cần một đường ngắn nhất; nếu đề yêu cầu tiêu chí phụ, cần quy tắc hòa và chứng minh riêng.
-9. Mỗi relax thành công push State mới, tối đa theo số cạnh. Heap có thể O(E) mục; thời gian `O((V+E)\log(V+E))`, bộ nhớ phụ `O(V+E)`.
-10. (a) BFS, (b) 0–1 BFS, (c) Dijkstra, (d) Bellman–Ford (nếu muốn phát hiện chu trình âm), (e) DAG shortest paths theo thứ tự topo.
+### Exercise 20 — Boundary `n=0`
+
+For a graph with 0 vertices, should calling `dijkstra(graph,0)` return an empty result or throw an error per the sample code? Why?
+
+### Suggested Answers
+
+1. `candidate=7+5=12<15`, so set `dist[v]=12` and `parent[v]=u`.
+2. `dist[1]=3` via `0→2→1`. Settling on push would wrongly lock label 4 before seeing the cheaper path.
+3. `dist=[0,3,1,4,7,7,INF]`, `parent=[-1,2,0,1,3,4,-1]`. Path to 5: `0→2→1→3→4→5`, total 7.
+4. `(1,3)` is the current entry; `(1,4)` is stale because 4 differs from `dist[1]`, and must be skipped.
+5. `dist[v]=5`; weight 0 is nonnegative, so Dijkstra remains correct.
+6. `\delta(0,1)=-5`, `\delta(0,3)=-4`. Vertex 1 gets settled at 2 before negative edge `2→1` is examined.
+7. The prefix cost to the first unsettled vertex must be `≤` the full path cost; this requires the remaining segment weights to be nonnegative.
+8. Not a bug when only one shortest path is needed; if the problem asks for secondary criteria, a dedicated tie-breaking rule and proof are needed.
+9. Each successful relaxation pushes a new `State`, bounded by edge count. The heap can hold `O(E)` entries; time `O((V+E)\log(V+E))`, auxiliary memory `O(V+E)`.
+10. (a) BFS, (b) 0–1 BFS, (c) Dijkstra, (d) Bellman–Ford (if negative-cycle detection is wanted), (e) DAG shortest paths in topological order.
 11. `dist[3]=INF`, `parent[3]=-1`, path `[]`.
-12. Không. Nếu tự thêm cạnh 0→1, đã tạo thêm đường không tồn tại và đổi graph thành vô hướng.
-13. Chưa; phải chờ t được poll với nhãn hiện hành và chốt, vì có thể tìm đường rẻ hơn.
-14. Tổng có thể vượt int; dùng long và kiểm soát phạm vi. INF là sentinel “không có đường đã biết”, không phải một số chi phí để cộng.
-15. Đặt `dist[s_i]=0`, push tất cả `(s_i,0)`; tương đương một siêu nguồn có cạnh 0 tới các s_i.
-16. So mọi dist, tính reachable, tính hợp lệ của đường parent và tổng chi phí; không nhất thiết so parent khi có hòa.
-17. `dist[1]=3`, self-loop phí 0 chỉ tạo ứng viên bằng nhãn nên không cập nhật vô hạn.
-18. BFS tối ưu số cạnh và có thể chọn cạnh giá 100; Dijkstra tối ưu tổng phí và chọn đường qua 2 giá 2.
-19. DAG không có chu trình, thứ tự topo cho phép xử lý mọi tiền nhiệm trước đỉnh cần kết quả, nên mỗi cạnh relax một lần dù trọng số âm.
-20. Báo `IllegalArgumentException`: không tồn tại nguồn 0 trong một tập đỉnh rỗng.
+12. No. Adding edge `0→1` invents a nonexistent path and turns the graph undirected.
+13. Not yet; wait until `t` is polled with its current label and settled, as a cheaper path may be discovered.
+14. Sums can exceed `int`; use `long` and range controls. `INF` is a sentinel for “no known path”, not a cost number to add.
+15. Set `dist[s_i]=0`, push all `(s_i,0)`; equivalent to a super-source with weight-0 edges to each `s_i`.
+16. Compare all `dist`, reachability, validity of `parent` paths, and total cost; do not force matching `parent`s on ties.
+17. `dist[1]=3`; the cost-0 self-loop only generates a candidate equal to the label, so no infinite updates occur.
+18. BFS optimizes edge count and may pick the cost-100 edge; Dijkstra optimizes total cost and chooses the cost-2 path via 2.
+19. A DAG has no cycles, and topological order allows processing all predecessors before a vertex needs results, so each edge relaxes once despite negative weights.
+20. Throws `IllegalArgumentException`: source 0 does not exist in an empty vertex set.
 
 ---
 
-## Ghi nhớ
+## Takeaway
 
-**Dijkstra dùng tham lam để chốt đỉnh chưa chốt có khoảng cách tạm thời nhỏ nhất**. Điều đó **chỉ có bảo đảm đúng khi mọi cạnh có trọng số không âm**. Trọng số **0 vẫn hợp lệ**; cạnh **âm có thể gây sai** ngay cả khi không có chu trình âm. Nhãn hữu hạn `dist[v]` biểu diễn một đường đi thật, và sau khi chốt u thì `dist[u]=\delta(s,u)`. Với Java, dùng `PriorityQueue` chứa các `State(vertex,distance)` bất biến, **thêm State mới khi giảm nhãn** và **bỏ stale entries** khi poll. Lưu `parent[]` nếu cần khôi phục đường đi; dùng `INF` cho đỉnh không reachable và kiểm soát số học để tránh overflow. Bản heap lazy trên danh sách kề có thời gian thường `O((V+E)\log(V+E))` và bộ nhớ phụ `O(V+E)`. Khi dữ liệu có cạnh âm, hãy dùng thuật toán khác có chứng minh phù hợp như **Bellman–Ford** hoặc thuật toán đường ngắn nhất theo thứ tự topo nếu đồ thị là **DAG**.
+**Dijkstra greedily settles the unsettled vertex with the smallest tentative distance**. That **is guaranteed correct only when all edges have nonnegative weights**. Weight **0 is still valid**; **negative** edges can cause wrong answers even without negative cycles. A finite label `dist[v]` represents an actual path, and after settling `u`, `dist[u]=\delta(s,u)`. In Java, use a `PriorityQueue` containing immutable `State(vertex,distance)` records, **push a new `State` when decreasing a label**, and **skip stale entries** upon polling. Store `parent[]` if path reconstruction is needed; use `INF` for unreachable vertices and control arithmetic to prevent overflow. The lazy heap version on adjacency lists typically takes `O((V+E)\log(V+E))` time and `O(V+E)` auxiliary memory. When data contains negative edges, use another algorithm with an appropriate proof such as **Bellman–Ford**, or topological shortest path if the graph is a **DAG**.

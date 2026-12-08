@@ -1,12 +1,12 @@
-# Trình trực quan hóa
+# Visualizer
 
-## 1. Trình trực quan hóa trong công cụ DSL
+## 1. Visualizers in DSL Tooling
 
-Một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) thường biểu diễn những khái niệm như quy trình, luồng dữ liệu, tài nguyên, chính sách, quan hệ phụ thuộc hoặc cấu hình hệ thống. Khi chương trình DSL lớn dần, chỉ đọc văn bản nguồn có thể không đủ để hiểu cấu trúc, luồng điều khiển và cách các thành phần liên kết với nhau.
+A Domain-Specific Language (DSL) often represents concepts such as workflows, data flows, resources, policies, dependency relationships, or system configurations. As a DSL program grows, reading source text alone may not be enough to understand its structure, control flow, and how components connect.
 
-**Trình trực quan hóa (visualizer)** là công cụ chuyển thông tin của DSL hoặc các biểu diễn nội bộ của nó thành hình ảnh có cấu trúc để người dùng quan sát, khám phá và phân tích. Tùy mục tiêu, visualizer có thể hiển thị cây cú pháp, đồ thị phụ thuộc, sơ đồ luồng dữ liệu, kế hoạch thực thi, schema, trạng thái runtime hoặc lịch sử biến đổi.
+A **visualizer** is a tool that transforms DSL information or its internal representations into structured visual forms for users to observe, explore, and analyze. Depending on the goal, a visualizer may display syntax trees, dependency graphs, data-flow diagrams, execution plans, schemas, runtime state, or transformation histories.
 
-Ví dụ, một workflow DSL:
+For example, consider a workflow DSL:
 
 ~~~text
 workflow "daily-report" {
@@ -27,7 +27,7 @@ workflow "daily-report" {
 }
 ~~~
 
-Văn bản cho biết build_report phụ thuộc vào hai tác vụ đọc dữ liệu. Visualizer có thể trình bày quan hệ đó thành đồ thị:
+The text states that `build_report` depends on two data-loading tasks. A visualizer can present that relationship as a graph:
 
 ~~~text
 Load Orders --------\
@@ -35,48 +35,48 @@ Load Orders --------\
 Load Customers -----/
 ~~~
 
-Người dùng có thể nhanh chóng nhận ra hai tác vụ đầu độc lập và tác vụ cuối chỉ chạy khi cả hai hoàn tất. Nếu sơ đồ cho phép chọn node để mở vị trí nguồn, người dùng còn có thể đi từ hình ảnh về đúng câu lệnh DSL.
+Users can immediately see that the first two tasks are independent and the final task runs only after both finish. If the diagram allows clicking a node to jump to its source location, users can also navigate from the visual directly to the exact DSL statement.
 
-Visualizer không chỉ nhằm làm giao diện đẹp hơn. Nó là một cách biểu diễn khác của cùng mô hình ngôn ngữ, giúp người dùng hiểu cấu trúc phức tạp, tìm lỗi, giải thích quyết định của compiler và quan sát hành vi thực thi.
+A visualizer is not merely about making the UI prettier. It is an alternative view of the same language model, helping users comprehend complex structures, spot errors, explain compiler decisions, and observe runtime behavior.
 
-## 2. Mục tiêu và người dùng
+## 2. Goals and Users
 
-Visualizer có thể phục vụ nhiều nhóm người dùng:
+Visualizers can serve multiple user groups:
 
-- Người viết DSL muốn hiểu chương trình và phát hiện cấu trúc sai.
-- Kỹ sư compiler muốn xem AST, IR, CFG và kết quả tối ưu hóa.
-- Người vận hành muốn quan sát task, trạng thái và tài nguyên khi chạy.
-- Người thiết kế workflow muốn xem dependency và critical path.
-- Người quản trị muốn xem policy, quyền truy cập và quan hệ tài nguyên.
-- Người hỗ trợ muốn giải thích một cấu hình hoặc lỗi cho người khác.
+- DSL authors wanting to understand programs and spot structural errors.
+- Compiler engineers inspecting ASTs, IRs, CFGs, and optimization results.
+- Operators observing tasks, statuses, and resources during execution.
+- Workflow designers inspecting dependencies and critical paths.
+- Administrators reviewing policies, access permissions, and resource relationships.
+- Support engineers explaining a configuration or error to others.
 
-Các mục tiêu thường gặp:
+Common goals include:
 
-1. **Hiểu cấu trúc:** trình bày cây, block, module hoặc thành phần lồng nhau.
-2. **Hiểu quan hệ:** thể hiện dependency, reference, data flow hoặc control flow.
-3. **Tìm vấn đề:** làm nổi bật node lỗi, đường đi không hợp lệ hoặc tài nguyên chưa được resolve.
-4. **Giải thích quyết định:** cho biết compiler hoặc optimizer đã chọn kế hoạch nào và vì sao.
-5. **Theo dõi thực thi:** biểu diễn tiến trình, thời gian, trạng thái và sự kiện runtime.
-6. **Điều hướng:** kết nối hình ảnh với đoạn DSL, diagnostics và tài liệu liên quan.
-7. **So sánh:** cho thấy khác biệt giữa hai phiên bản nguồn, IR hoặc execution plan.
+1. **Understanding structure:** presenting trees, blocks, modules, or nested components.
+2. **Understanding relationships:** showing dependencies, references, data flow, or control flow.
+3. **Finding issues:** highlighting error nodes, invalid paths, or unresolved resources.
+4. **Explaining decisions:** showing which plan the compiler or optimizer selected and why.
+5. **Tracking execution:** representing progress, timing, status, and runtime events.
+6. **Navigation:** linking visuals to DSL snippets, diagnostics, and related documentation.
+7. **Comparison:** showing differences between two source versions, IRs, or execution plans.
 
-Một visualizer nên bắt đầu từ câu hỏi mà người dùng cần trả lời. Cây AST phù hợp để hiểu cấu trúc cú pháp; đồ thị dependency phù hợp để xem thứ tự công việc; timeline phù hợp để tìm tác vụ chậm. Dùng cùng một loại sơ đồ cho mọi vấn đề thường khiến thông tin khó đọc.
+A visualizer should start from the question the user needs to answer. An AST view suits syntactic structure; a dependency graph suits task ordering; a timeline suits spotting slow tasks. Using the same diagram type for every question often makes information hard to read.
 
-## 3. Các loại biểu diễn có thể trực quan hóa
+## 3. Types of Representations to Visualize
 
-Một hệ thống DSL có thể cung cấp nhiều góc nhìn, mỗi góc nhìn tập trung vào một loại thông tin.
+A DSL system can offer multiple perspectives, each focusing on a specific kind of information.
 
-### 3.1. Concrete syntax tree và abstract syntax tree
+### 3.1. Concrete Syntax Tree and Abstract Syntax Tree
 
-Concrete Syntax Tree (CST) giữ nhiều chi tiết cú pháp hơn, chẳng hạn dấu ngoặc, dấu phân cách và token. Abstract Syntax Tree (AST) tập trung vào cấu trúc có ý nghĩa của chương trình.
+A Concrete Syntax Tree (CST) preserves finer syntactic details such as parentheses, separators, and tokens. An Abstract Syntax Tree (AST) focuses on the meaningful structure of the program.
 
-Ví dụ:
+For example:
 
 ~~~text
 let total = price * quantity
 ~~~
 
-AST giản lược:
+Simplified AST:
 
 ~~~text
 VariableDeclaration: total
@@ -85,11 +85,11 @@ VariableDeclaration: total
     └── Name: quantity
 ~~~
 
-Visualizer cây AST hữu ích để kiểm tra parser đã hiểu biểu thức như thế nào, nhất là khi grammar có precedence, associativity hoặc cú pháp lồng nhau.
+An AST visualizer is useful for checking how the parser interpreted an expression, especially when the grammar involves precedence, associativity, or nested syntax.
 
-### 3.2. Symbol và reference graph
+### 3.2. Symbol and Reference Graph
 
-Một DSL có thể khai báo symbol rồi tham chiếu đến chúng ở nhiều nơi. Reference graph thể hiện quan hệ giữa khai báo và nơi sử dụng.
+A DSL may declare symbols and reference them across many places. A reference graph shows relationships between declarations and usages.
 
 ~~~text
 Declaration: customer_id
@@ -101,24 +101,24 @@ Declaration: customer_id
        +----> Output mapping
 ~~~
 
-Góc nhìn này giúp tìm symbol không được dùng, tham chiếu chưa resolve, tên trùng hoặc thay đổi có ảnh hưởng rộng.
+This view helps find unused symbols, unresolved references, duplicate names, or changes with wide blast radius.
 
-### 3.3. Schema và cấu trúc dữ liệu
+### 3.3. Schemas and Data Structures
 
-Visualizer schema có thể hiển thị:
+A schema visualizer can display:
 
-- Object và field.
-- Kiểu dữ liệu.
-- Thuộc tính required hoặc optional.
-- Default value.
-- Ràng buộc và quan hệ.
-- Nguồn gốc hoặc phiên bản schema.
+- Objects and fields.
+- Data types.
+- Required vs. optional attributes.
+- Default values.
+- Constraints and relationships.
+- Schema provenance or version.
 
-Ví dụ một node field có thể cho biết amount có kiểu Decimal, không nullable và có constraint lớn hơn hoặc bằng 0.
+For example, a field node can show that `amount` has type `Decimal`, is non-nullable, and carries a constraint greater than or equal to 0.
 
-### 3.4. Control-flow graph
+### 3.4. Control-Flow Graph
 
-Control-flow graph (CFG) biểu diễn các basic block và cạnh chuyển tiếp. Nó phù hợp để hiểu nhánh, vòng lặp, điểm hợp nhất và đường thoát.
+A Control-Flow Graph (CFG) represents basic blocks and transition edges. It helps explain branches, loops, merge points, and exit paths.
 
 ~~~text
              [Entry]
@@ -134,9 +134,9 @@ Control-flow graph (CFG) biểu diễn các basic block và cạnh chuyển ti�
               [Exit]
 ~~~
 
-### 3.5. Data-flow graph
+### 3.5. Data-Flow Graph
 
-Data-flow graph cho biết giá trị được tạo từ đâu và được sử dụng ở đâu.
+A data-flow graph shows where values originate and where they are consumed.
 
 ~~~text
 price ----\
@@ -144,67 +144,67 @@ price ----\
 quantity -/
 ~~~
 
-Nó hữu ích khi giải thích biểu thức, dependency dữ liệu, phép biến đổi hoặc nguồn gốc của một kết quả.
+It is helpful for explaining expressions, data dependencies, transformations, or the provenance of a result.
 
-### 3.6. Dependency graph
+### 3.6. Dependency Graph
 
-Dependency graph thể hiện quan hệ phụ thuộc giữa module, task, resource hoặc stage. Nó thường dùng cho workflow, build system, pipeline và cấu hình triển khai.
+A dependency graph depicts dependencies among modules, tasks, resources, or stages. It is commonly used for workflows, build systems, pipelines, and deployment configurations.
 
 ### 3.7. Intermediate Representation
 
-Visualizer IR có thể hiển thị module, function, block, instruction, operand, type và metadata. Kỹ sư compiler dùng góc nhìn này để quan sát lowering và optimization.
+An IR visualizer can display modules, functions, blocks, instructions, operands, types, and metadata. Compiler engineers use this view to inspect lowering and optimization.
 
-### 3.8. Execution plan
+### 3.8. Execution Plan
 
-Execution plan mô tả cách runtime hoặc backend dự định thực hiện chương trình: đọc nguồn, lọc, join, aggregate, ghi kết quả hoặc gọi dịch vụ.
+An execution plan describes how the runtime or backend intends to execute the DSL program: reading sources, filtering, joining, aggregating, writing outputs, or calling services.
 
-### 3.9. Runtime timeline
+### 3.9. Runtime Timeline
 
-Timeline thể hiện thời điểm task bắt đầu, chờ, tiếp tục, hoàn tất hoặc thất bại. Nó phù hợp để phân tích độ trễ, contention và hoạt động đồng thời.
+A timeline shows when tasks start, wait, resume, complete, or fail. It helps analyze latency, contention, and concurrency.
 
-### 3.10. Diagnostics và transformation history
+### 3.10. Diagnostics and Transformation History
 
-Visualizer có thể làm nổi bật vị trí lỗi trên AST hoặc đồ thị, và cho phép xem node đã thay đổi qua những compiler pass nào. Các góc nhìn này kết nối cấu trúc với lịch sử xử lý.
+A visualizer can highlight error locations on the AST or graph and show which compiler passes modified a node. These views connect structure with processing history.
 
-## 4. Chọn hình thức trực quan phù hợp
+## 4. Choosing the Right Visual Form
 
-Không phải dữ liệu nào cũng nên biểu diễn bằng graph. Hình thức cần phản ánh bản chất thông tin.
+Not all data should be drawn as a graph. The visual form must match the nature of the information.
 
-| Loại dữ liệu | Hình thức thường phù hợp | Câu hỏi hỗ trợ |
+| Data Type | Typically Suitable Form | Supported Question |
 |---|---|---|
-| Cấu trúc lồng nhau | Tree view | Thành phần nào nằm trong thành phần nào? |
-| Quan hệ nhiều-nhiều | Node-link graph | Thành phần nào liên kết với thành phần nào? |
-| Luồng điều khiển | CFG | Chương trình có thể đi theo nhánh nào? |
-| Phụ thuộc tác vụ | DAG | Việc nào cần hoàn thành trước? |
-| Trình tự theo thời gian | Timeline hoặc sequence diagram | Điều gì xảy ra trước và sau? |
-| Giá trị và phép tính | Data-flow graph | Kết quả được tạo từ dữ liệu nào? |
-| Cấu hình có trường | Table hoặc property panel | Thuộc tính và giá trị hiện tại là gì? |
-| Khác biệt phiên bản | Diff view | Nội dung nào đã thay đổi? |
-| Phân bố số liệu | Chart | Số lượng hoặc thời lượng thay đổi ra sao? |
+| Nested structure | Tree view | Which component lives inside which component? |
+| Many-to-many relationships | Node-link graph | Which component links to which? |
+| Control flow | CFG | Which branches can the program follow? |
+| Task dependencies | DAG | Which tasks must finish first? |
+| Chronological sequence | Timeline or sequence diagram | What happens before and after? |
+| Values and computations | Data-flow graph | Which inputs produce a result? |
+| Tabular/fielded configuration | Table or property panel | What are the attributes and current values? |
+| Version differences | Diff view | What content changed? |
+| Numeric distributions | Chart | How do counts or durations vary? |
 
-### 4.1. Tree view
+### 4.1. Tree View
 
-Tree view phù hợp khi mỗi phần tử có quan hệ cha-con rõ ràng. Nó có thể hỗ trợ expand/collapse, tìm kiếm, chọn node và hiển thị metadata.
+A tree view fits when elements have clear parent-child relationships. It can support expand/collapse, search, node selection, and metadata display.
 
-### 4.2. Graph view
+### 4.2. Graph View
 
-Graph view phù hợp với quan hệ nhiều-nhiều hoặc cấu trúc có chu trình. Cần có layout dễ đọc, mũi tên có hướng khi quan hệ có chiều và nhãn cạnh rõ ràng.
+A graph view fits many-to-many relationships or structures with cycles. It requires a legible layout, directed arrows when relationships have direction, and clear edge labels.
 
 ### 4.3. Timeline
 
-Timeline đặt sự kiện trên trục thời gian. Có thể có swimlane theo task, thread, service hoặc worker. Nó giúp nhìn ra khoảng chờ và phần việc chạy chồng lấp.
+A timeline places events along a time axis. It can include swimlanes per task, thread, service, or worker, making wait intervals and overlapping work easy to spot.
 
-### 4.4. Sequence diagram
+### 4.4. Sequence Diagram
 
-Sequence diagram thể hiện message hoặc lời gọi giữa các participant theo thời gian. Nó phù hợp để xem giao tiếp giữa language server, compiler, plugin và runtime service.
+A sequence diagram depicts messages or calls between participants over time. It fits inspecting interactions among language servers, compilers, plugins, and runtime services.
 
-### 4.5. Table và property inspector
+### 4.5. Tables and Property Inspectors
 
-Table phù hợp với danh sách lớn có thuộc tính đồng nhất. Property inspector phù hợp để xem chi tiết node đang chọn mà không làm sơ đồ chính quá tải.
+Tables fit large lists with uniform attributes. Property inspectors show details of a selected node without cluttering the main diagram.
 
-## 5. Kiến trúc của một visualizer
+## 5. Architecture of a Visualizer
 
-Visualizer nên tách dữ liệu ngôn ngữ khỏi cách trình bày. Compiler hoặc language server tạo model có cấu trúc; lớp visualization chuyển model thành view model; renderer hiển thị node, cạnh, nhãn và tương tác.
+A visualizer should decouple language data from presentation. The compiler or language server builds a structured model; the visualization layer transforms it into a view model; the renderer draws nodes, edges, labels, and interactions.
 
 ~~~text
 DSL Source / Runtime Events
@@ -231,46 +231,46 @@ Renderer and Interaction
 Editor / Webview / Desktop UI
 ~~~
 
-### 5.1. Data provider
+### 5.1. Data Provider
 
-Data provider lấy dữ liệu từ parser, compiler, language server, runtime hoặc artifact đã lưu. Nó nên cung cấp API có kiểu thay vì để giao diện tự phân tích lại DSL.
+The data provider obtains data from the parser, compiler, language server, runtime, or saved artifacts. It should expose typed APIs rather than letting the UI re-parse the DSL.
 
-### 5.2. Visualization adapter
+### 5.2. Visualization Adapter
 
-Adapter chuyển mô hình nội bộ thành mô hình trực quan. Ví dụ, AST node có thể thành tree item; CFG block thành graph node; dependency reference thành edge.
+The adapter converts internal models into visual models. For example, AST nodes become tree items; CFG blocks become graph nodes; dependency references become edges.
 
-### 5.3. View model
+### 5.3. View Model
 
-View model chứa những gì renderer cần:
+The view model holds what the renderer needs:
 
-- ID node.
-- Loại node.
-- Nhãn hiển thị.
-- Các thuộc tính tóm tắt.
-- Danh sách cạnh.
+- Node ID.
+- Node kind.
+- Display label.
+- Summary properties.
+- Edge list.
 - Source location.
-- Trạng thái hoặc severity.
-- Metadata để mở inspector.
+- Status or severity.
+- Metadata to populate an inspector.
 
-View model nên giữ ID ổn định trong phạm vi phiên bản dữ liệu để hỗ trợ chọn node và cập nhật gia tăng.
+The view model should preserve stable IDs across data revisions to support selection and incremental updates.
 
-### 5.4. Layout engine
+### 5.4. Layout Engine
 
-Layout engine quyết định vị trí node và đường đi của cạnh. Nó có thể dùng tree layout, layered layout, force-directed layout hoặc timeline layout tùy loại sơ đồ.
+The layout engine computes node coordinates and edge routing. It may use tree layout, layered layout, force-directed layout, or timeline layout depending on the diagram type.
 
 ### 5.5. Renderer
 
-Renderer chuyển view model và layout thành SVG, Canvas, HTML hoặc giao diện native. Lựa chọn phụ thuộc số lượng phần tử, khả năng tương tác, accessibility và nền tảng.
+The renderer turns the view model and layout into SVG, Canvas, HTML, or native UI. The choice depends on element counts, interactivity, accessibility, and platform.
 
-### 5.6. Interaction controller
+### 5.6. Interaction Controller
 
-Controller xử lý chọn node, zoom, pan, expand/collapse, lọc, điều hướng về nguồn và yêu cầu chi tiết. Tách controller khỏi renderer giúp kiểm thử và thay đổi giao diện dễ hơn.
+The controller handles node selection, zooming, panning, expanding/collapsing, filtering, source navigation, and detail requests. Separating the controller from the renderer simplifies testing and UI changes.
 
-## 6. Mô hình dữ liệu cho visualization
+## 6. Data Model for Visualization
 
-Một graph view thường cần node và edge có định danh.
+A graph view typically requires identifiable nodes and edges.
 
-Ví dụ model khái niệm:
+Conceptual model example:
 
 ~~~json
 {
@@ -304,161 +304,161 @@ Ví dụ model khái niệm:
 }
 ~~~
 
-Đây là schema minh họa. Một triển khai cần xác định kiểu và quy tắc cho từng trường.
+This is an illustrative schema. Implementations must specify types and validation rules for each field.
 
-### 6.1. Node identity
+### 6.1. Node Identity
 
-ID cần ổn định đủ để giữ selection và mapping khi dữ liệu được cập nhật. Không nên dùng vị trí node trên màn hình làm identity vì layout có thể thay đổi.
+IDs must be stable enough to preserve selection and mapping across updates. Never use screen coordinates as identity because layouts can change.
 
-### 6.2. Edge identity
+### 6.2. Edge Identity
 
-Một cặp node có thể có nhiều quan hệ khác nhau. Ví dụ A vừa cung cấp dữ liệu cho B, vừa là dependency về thứ tự. Edge cần ID và kind riêng để renderer không gộp nhầm.
+A pair of nodes may share multiple distinct relationships—for example, A supplies data to B and also imposes an ordering dependency. Edges need separate IDs and kinds so the renderer does not merge them accidentally.
 
-### 6.3. Source location
+### 6.3. Source Location
 
-Node có thể liên kết đến URI, range và document version. Nếu nguồn thay đổi, vị trí cũ có thể không còn đúng; cần cập nhật mapping hoặc đánh dấu source reference stale.
+Nodes can link to a URI, range, and document version. If the source changes, old positions may become inaccurate; update mappings or mark source references stale.
 
 ### 6.4. Metadata
 
-Metadata có thể chứa type, cost estimate, runtime state, diagnostic code hoặc provenance. Không nên nhồi mọi metadata vào nhãn node; dùng inspector hoặc tooltip để trình bày chi tiết theo nhu cầu.
+Metadata can carry types, cost estimates, runtime states, diagnostic codes, or provenance. Do not cram all metadata into node labels; use inspectors or tooltips to show details on demand.
 
-### 6.5. Schema version
+### 6.5. Schema Version
 
-View model nên có version để client biết cách diễn giải. Nếu adapter thay đổi cấu trúc dữ liệu, version giúp xử lý tương thích giữa server và UI.
+The view model should carry a version so the client knows how to interpret it. If the adapter changes data structures, versioning manages compatibility between server and UI.
 
-## 7. Layout cho cây và đồ thị
+## 7. Layouts for Trees and Graphs
 
-Layout ảnh hưởng trực tiếp đến khả năng đọc. Một graph đúng dữ liệu nhưng cạnh chồng chéo và node đặt lộn xộn vẫn khó sử dụng.
+Layout directly affects readability. A graph with accurate data but overlapping edges and cluttered nodes remains hard to use.
 
-### 7.1. Tree layout
+### 7.1. Tree Layout
 
-Tree layout đặt node cha ở trên hoặc bên trái, node con ở tầng tiếp theo. Nó phù hợp AST và cấu trúc lồng nhau.
+Tree layout places parent nodes above or to the left and child nodes on subsequent levels. It suits ASTs and nested structures.
 
-### 7.2. Layered layout
+### 7.2. Layered Layout
 
-Layered layout đặt node theo các tầng, thường theo hướng luồng từ trái sang phải hoặc từ trên xuống. Nó phù hợp DAG và workflow.
+Layered layout arranges nodes in tiers, usually flowing left-to-right or top-to-bottom. It suits DAGs and workflows.
 
-### 7.3. Force-directed layout
+### 7.3. Force-Directed Layout
 
-Force-directed layout mô phỏng lực hút giữa node liên kết và lực đẩy giữa các node. Nó có thể hữu ích với graph tổng quát, nhưng vị trí có thể thay đổi giữa các lần chạy nếu không cố định seed và tham số.
+Force-directed layout simulates attraction between connected nodes and repulsion among all nodes. It helps with general graphs, though positions may vary across runs unless seeds and parameters are fixed.
 
-### 7.4. Orthogonal routing
+### 7.4. Orthogonal Routing
 
-Orthogonal routing dùng các đoạn cạnh ngang và dọc, phù hợp sơ đồ kỹ thuật hoặc workflow có nhiều node. Cần tránh đường đi quá vòng vèo và cạnh cắt qua node.
+Orthogonal routing uses horizontal and vertical edge segments, fitting technical diagrams or large workflows. Avoid overly winding routes and edges passing straight through nodes.
 
-### 7.5. Swimlane
+### 7.5. Swimlanes
 
-Swimlane chia không gian theo task, service, thread hoặc nhóm. Nó phù hợp timeline và sequence-like view, giúp nhận biết chủ thể chịu trách nhiệm.
+Swimlanes partition space by task, service, thread, or group. They suit timelines and sequence-like views, clarifying ownership.
 
-### 7.6. Giữ layout ổn định
+### 7.6. Keeping Layout Stable
 
-Khi chỉ một node thay đổi, việc sắp xếp lại toàn bộ graph có thể khiến người dùng mất định hướng. Có thể giữ vị trí node không đổi nếu có thể, chỉ layout lại vùng bị ảnh hưởng hoặc dùng anchor cho node đang được chọn.
+When only one node changes, re-laying out the entire graph can disorient users. Keep unaffected node positions fixed where possible, re-layout only the affected region, or anchor the selected node.
 
-### 7.7. Layout deterministic
+### 7.7. Deterministic Layout
 
-Layout xác định giúp screenshot, diff và kiểm thử ổn định. Có thể sắp xếp node theo ID hoặc thứ tự nguồn, cố định seed và dùng quy tắc tie-break nhất quán.
+Deterministic layouts stabilize screenshots, diffs, and tests. Sort nodes by ID or source order, fix random seeds, and use consistent tie-breaking rules.
 
-## 8. Trực quan hóa AST và CST
+## 8. Visualizing ASTs and CSTs
 
-Visualizer cây cú pháp hỗ trợ hiểu cách parser diễn giải nguồn.
+Syntax tree visualizers help explain how the parser interprets source code.
 
-### 8.1. Hiển thị node và token
+### 8.1. Displaying Nodes and Tokens
 
-CST có thể hiển thị token, dấu ngoặc và dấu phân cách. AST có thể ẩn chi tiết không quan trọng để tập trung vào cấu trúc ý nghĩa.
+A CST can show tokens, parentheses, and separators. An AST can hide syntactic noise to focus on meaningful structure.
 
-### 8.2. Expand và collapse
+### 8.2. Expand and Collapse
 
-Một chương trình lớn có thể có hàng nghìn node. Ban đầu chỉ nên hiển thị các node cấp cao; người dùng mở rộng nhánh cần xem.
+A large program can contain thousands of nodes. Initially show only high-level nodes and let users expand branches of interest.
 
-### 8.3. Node lỗi
+### 8.3. Error Nodes
 
-Parser recovery có thể tạo error node hoặc missing token. Visualizer nên đánh dấu rõ để người dùng phân biệt cấu trúc hợp lệ với phần parser suy đoán nhằm tiếp tục phân tích.
+Parser recovery may generate error nodes or missing tokens. The visualizer should mark them clearly so users distinguish valid constructs from guesses made to continue parsing.
 
-### 8.4. Liên kết hai chiều với nguồn
+### 8.4. Bidirectional Source Linking
 
-Chọn node trong cây có thể highlight đoạn nguồn. Ngược lại, chọn một đoạn DSL có thể làm nổi node tương ứng. Nếu nhiều node cùng ánh xạ đến một source span, UI có thể hiển thị danh sách kết quả thay vì chọn tùy tiện.
+Selecting a node in the tree can highlight its source span. Conversely, selecting a DSL snippet can highlight the corresponding node. If multiple nodes map to one span, the UI can display a list rather than picking arbitrarily.
 
-### 8.5. Hiển thị kiểu và symbol
+### 8.5. Displaying Types and Symbols
 
-AST viewer có thể bật lớp metadata để xem inferred type, resolved symbol, scope hoặc constant value. Đây là thông tin hữu ích cho người phát triển DSL nhưng có thể làm rối giao diện cơ bản, nên cần tùy chọn bật/tắt.
+An AST viewer can toggle metadata layers to display inferred types, resolved symbols, scopes, or constant values. This is valuable for DSL developers but can clutter basic views, so provide a toggle.
 
-## 9. Trực quan hóa dependency graph và workflow
+## 9. Visualizing Dependency Graphs and Workflows
 
-Dependency graph cho thấy thứ tự và quan hệ giữa các task.
+Dependency graphs illustrate ordering and relationships among tasks.
 
-### 9.1. Node và cạnh
+### 9.1. Nodes and Edges
 
-Node có thể đại diện task, module, resource hoặc stage. Cạnh có thể biểu diễn:
+Nodes can represent tasks, modules, resources, or stages. Edges can represent:
 
-- Data dependency.
-- Execution dependency.
-- Import/reference.
+- Data dependencies.
+- Execution dependencies.
+- Imports/references.
 - Resource ownership.
-- Trigger hoặc event subscription.
+- Triggers or event subscriptions.
 
-Nên phân biệt loại cạnh bằng nhãn hoặc kiểu nét, không chỉ dựa vào màu.
+Distinguish edge kinds with labels or line styles, not solely color.
 
-### 9.2. Topological order
+### 9.2. Topological Order
 
-Với DAG, visualizer có thể sắp xếp các node theo topological layers. Những node cùng tầng có thể chạy đồng thời nếu không có giới hạn tài nguyên khác.
+For DAGs, the visualizer can arrange nodes into topological layers. Nodes in the same layer can run concurrently barring other resource constraints.
 
-### 9.3. Critical path
+### 9.3. Critical Path
 
-Nếu có duration estimate hoặc runtime measurements, có thể làm nổi bật critical path. Cần ghi rõ dữ liệu là estimated hay actual.
+If duration estimates or runtime measurements exist, highlight the critical path. Clearly label whether numbers are estimated or actual.
 
-### 9.4. Phát hiện chu trình
+### 9.4. Cycle Detection
 
-Nếu graph có chu trình dependency không được DSL cho phép, visualizer có thể tô cạnh tạo chu trình và hiển thị diagnostic tương ứng.
+If a graph contains dependency cycles disallowed by the DSL, the visualizer can highlight the cycle-forming edges and surface the matching diagnostic.
 
-### 9.5. Group và subgraph
+### 9.5. Groups and Subgraphs
 
-Workflow lớn có thể nhóm theo module, stage, environment hoặc loại task. Người dùng mở group để xem chi tiết.
+Large workflows can group nodes by module, stage, environment, or task kind. Users expand groups to inspect details.
 
-### 9.6. Trạng thái task
+### 9.6. Task Status
 
-Trong runtime view, node có thể có trạng thái queued, ready, running, waiting, succeeded, failed, cancelled hoặc skipped. Trạng thái nên được mã hóa bằng nhãn hoặc icon kèm màu, để người dùng không phải dựa vào màu sắc duy nhất.
+In runtime views, nodes may have states such as queued, ready, running, waiting, succeeded, failed, cancelled, or skipped. Encode state with text labels or icons alongside colors so users never rely on color alone.
 
-## 10. Trực quan hóa control flow và data flow
+## 10. Visualizing Control Flow and Data Flow
 
-Control flow và data flow trả lời hai câu hỏi khác nhau: chương trình có thể thực thi theo đường nào và giá trị được truyền qua những phép tính nào.
+Control flow and data flow answer two distinct questions: which paths execution can take, and how values move through computations.
 
-### 10.1. CFG viewer
+### 10.1. CFG Viewer
 
-CFG viewer hiển thị:
+A CFG viewer displays:
 
-- Basic block.
-- Instruction trong từng block.
-- Branch condition.
-- Predecessor và successor.
-- Loop back-edge.
-- Entry và exit.
-- Exception edge nếu IR hỗ trợ.
+- Basic blocks.
+- Instructions within each block.
+- Branch conditions.
+- Predecessors and successors.
+- Loop back-edges.
+- Entry and exit blocks.
+- Exception edges if supported by the IR.
 
-Có thể chọn block để xem instruction, dominator hoặc reachability metadata.
+Users can select a block to view instructions, dominators, or reachability metadata.
 
-### 10.2. Data-flow viewer
+### 10.2. Data-Flow Viewer
 
-Data-flow viewer hiển thị value, operation và use. Với SSA, mỗi value có một definition; phi node hoặc block argument thể hiện nơi hợp nhất giá trị từ nhiều đường đi.
+A data-flow viewer shows values, operations, and uses. In SSA form, each value has a single definition; phi nodes or block arguments show where values merge across paths.
 
-### 10.3. Def-use navigation
+### 10.3. Def-Use Navigation
 
-Chọn một value có thể làm nổi definition và mọi use. Điều này hữu ích khi tìm nơi một giá trị bị ghi đè, không được sử dụng hoặc lan truyền sai.
+Selecting a value can highlight its definition and all its uses. This helps track down where a value is overwritten, unused, or propagated incorrectly.
 
-### 10.4. Memory effects
+### 10.4. Memory Effects
 
-Load, store và call có side effect nên được đánh dấu khác với phép tính thuần. Visualizer có thể hiển thị vùng nhớ hoặc resource mà instruction đọc/ghi nếu compiler có alias/effect metadata.
+Loads, stores, and side-effecting calls should be marked differently from pure computations. The visualizer can show which memory regions or resources an instruction reads or writes if the compiler supplies alias/effect metadata.
 
-### 10.5. Giới hạn của đồ thị
+### 10.5. Limiting Graph Density
 
-Một graph data flow có thể rất dày. Không nên hiển thị tất cả cạnh cùng lúc. Có thể lọc theo value đang chọn, loại operation hoặc phạm vi block.
+A data-flow graph can become extremely dense. Avoid rendering every edge simultaneously. Filter by selected value, operation type, or block scope.
 
-## 11. Trực quan hóa IR và các compiler pass
+## 11. Visualizing IR and Compiler Passes
 
-Visualizer IR hỗ trợ kỹ sư compiler theo dõi lowering và optimization.
+An IR visualizer helps compiler engineers inspect lowering and optimization.
 
-### 11.1. Hiển thị nhiều tầng IR
+### 11.1. Viewing Multiple IR Levels
 
-Có thể cung cấp các tab hoặc panel:
+Tabs or panels can display:
 
 - AST.
 - High-level IR.
@@ -466,35 +466,35 @@ Có thể cung cấp các tab hoặc panel:
 - Low-level IR.
 - Bytecode.
 
-Mỗi tầng có mục đích riêng. Không nên giả định node ở hai tầng có quan hệ một-một.
+Each tier serves a distinct purpose. Do not assume a one-to-one mapping between nodes across tiers.
 
-### 11.2. So sánh trước và sau pass
+### 11.2. Comparing Before and After a Pass
 
-Một diff view có thể làm nổi:
+A diff view can highlight:
 
-- Node được thêm.
-- Node bị loại.
-- Node được thay thế.
-- Cạnh hoặc block được thay đổi.
-- Kiểu hoặc metadata được cập nhật.
+- Added nodes.
+- Removed nodes.
+- Replaced nodes.
+- Modified edges or blocks.
+- Updated types or metadata.
 
-### 11.3. Transformation lineage
+### 11.3. Transformation Lineage
 
-Node hiện tại có thể được liên kết với node nguồn đã tạo ra nó. Nếu một node được gộp từ nhiều node hoặc một node được tách thành nhiều instruction, UI cần thể hiện quan hệ nhiều-nhiều.
+Current nodes can link back to the source nodes that produced them. When multiple nodes fuse or one node lowers into several instructions, the UI must represent many-to-many lineage.
 
-### 11.4. Pass timeline
+### 11.4. Pass Timeline
 
-Có thể hiển thị danh sách pass cùng thời lượng, số node trước/sau và trạng thái. Chọn pass sẽ mở IR snapshot hoặc diff liên quan.
+Display a pass list with durations, before/after node counts, and statuses. Selecting a pass opens its IR snapshot or diff.
 
-### 11.5. Explain optimization
+### 11.5. Explaining Optimizations
 
-Visualizer có thể hiển thị rule đã áp dụng và điều kiện dẫn đến quyết định. Nếu optimizer từ chối một phép biến đổi, lý do từ chối có thể được trình bày trong explain panel.
+The visualizer can show applied rules and the conditions that triggered a decision. If an optimizer rejects a transformation, the rejection reason can appear in an explanation panel.
 
-## 12. Trực quan hóa execution plan
+## 12. Visualizing Execution Plans
 
-Execution plan thể hiện cách backend dự định thực hiện chương trình DSL.
+An execution plan shows how the backend intends to run a DSL program.
 
-Ví dụ plan truy vấn:
+Query plan example:
 
 ~~~text
 Read Orders
@@ -512,34 +512,34 @@ Group by customer_id
 Write Summary
 ~~~
 
-Visualizer có thể hiển thị:
+The visualizer can display:
 
 - Operation type.
-- Input và output.
-- Estimated rows hoặc cost.
-- Actual rows hoặc duration nếu có runtime data.
-- Partition hoặc parallelism.
-- Index, join strategy hoặc source capability.
+- Inputs and outputs.
+- Estimated row counts or cost.
+- Actual row counts or duration when runtime data exists.
+- Partitioning or parallelism.
+- Indexes, join strategies, or source capabilities.
 
-### 12.1. Estimated và actual
+### 12.1. Estimated vs. Actual
 
-Ước lượng trước khi chạy khác với số đo sau khi chạy. UI cần phân biệt rõ để người dùng không nhầm estimated cost với actual duration.
+Pre-run estimates differ from post-run measurements. The UI must clearly separate them so users do not confuse estimated cost with actual duration.
 
-### 12.2. Plan comparison
+### 12.2. Plan Comparison
 
-So sánh hai plan có thể cho thấy optimizer đổi join order, đẩy filter xuống nguồn hoặc thay cách scan. Cần gắn plan với cùng input snapshot hoặc ghi rõ điều kiện khác nhau.
+Comparing two plans reveals whether the optimizer reordered joins, pushed filters to sources, or changed scan methods. Tie compared plans to the same input snapshot or clearly mark differing conditions.
 
-### 12.3. Plan và semantics
+### 12.3. Plans and Semantics
 
-Một plan đẹp hoặc có cost thấp không chứng minh kết quả đúng. Visualizer giúp giải thích cấu trúc; tính đúng vẫn cần kiểm tra semantics và kết quả thực thi.
+A clean or low-cost plan does not prove correctness. Visualizers explain structure; correctness still requires semantic checks and execution tests.
 
-## 13. Trực quan hóa runtime và concurrency
+## 13. Visualizing Runtime and Concurrency
 
-Runtime visualizer cho thấy điều gì thực sự xảy ra khi chương trình chạy.
+A runtime visualizer reveals what actually happened during execution.
 
 ### 13.1. Timeline
 
-Timeline có thể có một lane cho mỗi task hoặc worker:
+A timeline can assign one lane per task or worker:
 
 ~~~text
 Time  ---------------------------------------------------->
@@ -548,284 +548,284 @@ Worker 2 |--- Load Customers ---|------ Wait -----|
 Worker 3 |------ Idle ----------|--- Build Report |
 ~~~
 
-Nó giúp phân biệt thời gian chạy với thời gian chờ và nhận ra worker idle hoặc task bị chặn.
+It helps separate active execution time from wait time and exposes idle workers or blocked tasks.
 
-### 13.2. Event stream
+### 13.2. Event Stream
 
-Các sự kiện như task.created, task.started, task.waiting, task.completed và task.failed có thể được biểu diễn trên timeline hoặc event list.
+Events such as `task.created`, `task.started`, `task.waiting`, `task.completed`, and `task.failed` can appear on a timeline or event list.
 
-### 13.3. Causal links
+### 13.3. Causal Links
 
-Một task có thể được khởi chạy do task khác hoàn tất hoặc gửi message. Cạnh nhân quả giúp giải thích vì sao sự kiện xuất hiện.
+One task may launch because another finished or sent a message. Causal edges explain why an event occurred.
 
-### 13.4. Lock và resource contention
+### 13.4. Lock and Resource Contention
 
-Nếu runtime phát telemetry phù hợp, visualizer có thể hiển thị thời gian chờ lock, semaphore, connection pool hoặc queue. Cần phân biệt thời gian chờ tài nguyên với thời gian CPU.
+If the runtime emits relevant telemetry, the visualizer can show time spent waiting on locks, semaphores, connection pools, or queues. Distinguish resource wait time from CPU time.
 
-### 13.5. Distributed trace
+### 13.5. Distributed Traces
 
-Task có thể chạy trên nhiều process hoặc service. Trace context và span ID cho phép kết nối sự kiện xuyên hệ thống. Visualizer cần xử lý clock skew nếu so sánh timestamp từ nhiều máy.
+Tasks can run across multiple processes or services. Trace contexts and span IDs connect events across the system. Visualizers must account for clock skew when comparing timestamps from different machines.
 
-### 13.6. Dữ liệu runtime nhạy cảm
+### 13.6. Sensitive Runtime Data
 
-Timeline không nên hiển thị payload hoặc secret chỉ để giải thích luồng. Thường chỉ cần ID, loại sự kiện, thời gian và metadata đã được phép.
+Timelines should not display raw payloads or secrets merely to illustrate flow. Usually IDs, event types, timestamps, and authorized metadata suffice.
 
-## 14. Tương tác với visualizer
+## 14. Interacting with a Visualizer
 
-Visualizer có giá trị khi người dùng có thể khám phá dữ liệu thay vì chỉ nhìn ảnh tĩnh.
+A visualizer becomes far more useful when users can explore data rather than staring at static images.
 
 ### 14.1. Select
 
-Chọn node hoặc cạnh để xem thuộc tính, source location và các quan hệ liên quan.
+Click a node or edge to inspect properties, source locations, and connected relationships.
 
 ### 14.2. Hover
 
-Hover có thể hiển thị tooltip ngắn như loại node, kiểu dữ liệu, trạng thái hoặc thời lượng. Tooltip không nên chứa toàn bộ nội dung lớn.
+Hovering can display concise tooltips showing node kind, data type, status, or duration. Tooltips should not hold massive text blocks.
 
-### 14.3. Zoom và pan
+### 14.3. Zoom and Pan
 
-Zoom thay đổi mức phóng đại; pan di chuyển vùng nhìn. Cần có nút fit-to-view và reset zoom để người dùng không bị lạc khỏi sơ đồ.
+Zoom changes magnification; pan shifts the viewport. Always provide fit-to-view and reset-zoom controls so users never get lost off-canvas.
 
-### 14.4. Expand và collapse
+### 14.4. Expand and Collapse
 
-Cho phép mở rộng module, subtree hoặc group. Khi collapse, có thể hiển thị số node con và trạng thái tổng hợp.
+Allow expanding modules, subtrees, or groups. When collapsed, show child counts and aggregated status.
 
-### 14.5. Search và filter
+### 14.5. Search and Filter
 
-Người dùng có thể tìm theo tên task, symbol, operation, diagnostic code hoặc trạng thái. Filter giúp ẩn các node không liên quan.
+Let users search by task name, symbol, operation, diagnostic code, or status. Filtering hides irrelevant nodes.
 
-### 14.6. Focus mode
+### 14.6. Focus Mode
 
-Focus mode giữ node đang chọn và các node lân cận, làm mờ hoặc ẩn phần còn lại. Đây là cách giảm độ phức tạp của graph lớn.
+Focus mode keeps the selected node and its immediate neighbors visible while dimming or hiding the rest. This tames large graphs.
 
-### 14.7. Navigate to source
+### 14.7. Navigate to Source
 
-Chọn node có source mapping có thể yêu cầu editor mở tài liệu và đặt con trỏ tại range tương ứng. Nếu document version đã thay đổi, server cần resolve vị trí lại hoặc cảnh báo mapping cũ.
+Selecting a source-mapped node can instruct the editor to open the file and jump to the corresponding range. If the document version has changed, the server must re-resolve positions or warn about stale mappings.
 
-### 14.8. Navigate to related node
+### 14.8. Navigate to Related Nodes
 
-Các lệnh như show dependencies, show uses, show callers hoặc show provenance giúp người dùng khám phá quan hệ theo từng hướng.
+Commands like show dependencies, show uses, show callers, or show provenance help users traverse relationships directionally.
 
-## 15. Liên kết visualizer với Language Server
+## 15. Linking a Visualizer with a Language Server
 
-Language Server Protocol chuẩn hóa nhiều tính năng ngôn ngữ như diagnostics, hover, definition, references và code actions. LSP không định nghĩa một chuẩn tổng quát cho mọi loại sơ đồ DSL. Vì vậy, visualizer thường kết hợp tính năng LSP tiêu chuẩn với extension hoặc giao diện riêng của client.
+The Language Server Protocol standardizes features like diagnostics, hover, definition, references, and code actions. LSP does not define a universal protocol for every DSL diagram type. Therefore, visualizers often combine standard LSP capabilities with client extensions or custom UIs.
 
-### 15.1. Source mapping
+### 15.1. Source Mapping
 
-Dù sơ đồ được dựng trong webview hay giao diện native, mỗi node có thể giữ URI và range. Khi người dùng chọn node, extension gọi editor API để điều hướng về nguồn.
+Whether rendered in a webview or native UI, each node can hold a URI and range. When a user clicks a node, the extension calls the editor API to jump to source.
 
-### 15.2. Definition và references
+### 15.2. Definition and References
 
-Visualizer có thể dùng thông tin resolve symbol để nối node đến declaration và các references. Các thao tác điều hướng có thể tận dụng request LSP tương ứng.
+Visualizers can leverage symbol resolution to link nodes to declarations and references, reusing corresponding LSP requests for navigation.
 
-### 15.3. Code lens và commands
+### 15.3. Code Lenses and Commands
 
-Code lens hoặc command có thể mở một góc nhìn, ví dụ View Dependency Graph hoặc Show Execution Plan. Đây là cách đưa visualizer vào workflow editor mà không nhúng sơ đồ vào văn bản nguồn.
+Code lenses or commands can open a view, such as View Dependency Graph or Show Execution Plan. This brings visualization into the editor workflow without embedding diagrams inside source text.
 
-### 15.4. Custom request
+### 15.4. Custom Requests
 
-Nếu cần dữ liệu đặc thù như AST graph hoặc runtime plan, client và server có thể định nghĩa custom request/notification. Cần version hóa schema và kiểm tra capability để tránh lỗi với client không hỗ trợ.
+If specialized data like AST graphs or runtime plans is required, client and server can define custom requests/notifications. Version the schema and check capabilities to avoid breaking unsupported clients.
 
-### 15.5. Webview hoặc panel
+### 15.5. Webviews or Panels
 
-Một extension có thể mở webview/panel riêng để render sơ đồ. Cần kiểm soát message giữa webview và extension, xác thực dữ liệu nhận được và giới hạn quyền của nội dung web.
+An extension can open a dedicated webview/panel to render diagrams. Validate messages between webview and extension, sanitize incoming data, and restrict web content privileges.
 
-### 15.6. Không làm chậm request ngôn ngữ
+### 15.6. Avoid Blocking Language Requests
 
-Tạo graph lớn hoặc tính layout có thể tốn thời gian. Nên chạy trên worker phù hợp, cache layout khi có thể và không chặn các request cơ bản như hover hoặc completion.
+Building large graphs or computing layouts can be expensive. Run them on background workers, cache layouts when possible, and never block core requests like hover or completion.
 
-## 16. Cập nhật trực quan theo thay đổi nguồn
+## 16. Updating Visuals on Source Changes
 
-Visualizer có thể phản ánh nội dung mới ngay khi tài liệu thay đổi.
+Visualizers can reflect edits live as documents change.
 
-### 16.1. Rebuild toàn bộ
+### 16.1. Full Rebuild
 
-Với tài liệu nhỏ, tạo lại toàn bộ view model và layout sau mỗi lần phân tích có thể đủ đơn giản và đáng tin cậy.
+For small documents, rebuilding the entire view model and layout after each analysis pass can be simple and reliable.
 
-### 16.2. Incremental update
+### 16.2. Incremental Updates
 
-Với graph lớn, có thể chỉ cập nhật node và edge bị ảnh hưởng. Điều này yêu cầu ID ổn định và dependency mapping chính xác.
+For large graphs, update only affected nodes and edges. This requires stable IDs and accurate dependency tracking.
 
-### 16.3. Preserve selection
+### 16.3. Preserving Selection
 
-Nếu node được chọn vẫn tồn tại sau update, giữ selection. Nếu node bị thay thế, có thể chuyển selection sang node mới có lineage tương ứng.
+If a selected node still exists after an update, keep it selected. If replaced, transfer selection to its successor via transformation lineage if applicable.
 
-### 16.4. Stale view
+### 16.4. Stale Views
 
-Nếu visualization được tạo từ document version cũ, cần hiển thị version hoặc trạng thái stale. Không nên để người dùng tưởng sơ đồ phản ánh nội dung mới nhất.
+If a visualization comes from an older document version, show the version or a stale indicator. Never mislead users into thinking an outdated diagram reflects the latest code.
 
-### 16.5. Debounce và cancellation
+### 16.5. Debouncing and Cancellation
 
-Các yêu cầu dựng graph có thể dùng debounce và cancellation tương tự diagnostics. Khi dữ liệu mới đến, hủy layout cũ nếu kết quả đó không còn cần.
+Graph requests can use debouncing and cancellation like diagnostics. Cancel obsolete layout jobs when newer data arrives.
 
-### 16.6. Đồng bộ nhiều panel
+### 16.6. Synchronizing Multiple Panels
 
-Nếu editor có source view, AST view và runtime view, một selection có thể đồng bộ giữa các panel. Cần tránh vòng lặp sự kiện khi panel A chọn node làm panel B cập nhật rồi B lại phát selection ngược.
+If an editor shows source, AST, and runtime views together, selection can sync across panels. Prevent event loops where Panel A updates Panel B, which fires selection back to Panel A.
 
-## 17. Trực quan hóa khác biệt phiên bản
+## 17. Visualizing Version Differences
 
-Diff view giúp so sánh hai trạng thái của DSL hoặc biểu diễn nội bộ.
+Diff views help compare two states of a DSL or internal representation.
 
-### 17.1. Source diff
+### 17.1. Source Diff
 
-So sánh văn bản nguồn theo dòng hoặc token. Phù hợp với thay đổi cú pháp trực tiếp.
+Compares source text by line or token. Suits direct syntactic edits.
 
-### 17.2. Structural diff
+### 17.2. Structural Diff
 
-So sánh AST hoặc schema theo cấu trúc thay vì chỉ theo văn bản. Ví dụ đổi thứ tự thuộc tính không có ý nghĩa có thể không tạo khác biệt cấu trúc, nếu DSL quy định thứ tự đó không quan trọng.
+Compares ASTs or schemas structurally rather than textually. For example, reordering properties that have no ordering semantics might produce no structural diff.
 
-### 17.3. Graph diff
+### 17.3. Graph Diff
 
-So sánh node và edge:
+Compares nodes and edges:
 
-- Node mới.
-- Node bị xóa.
-- Node thay đổi thuộc tính.
-- Edge được thêm hoặc loại.
-- Thay đổi dependency.
+- Added nodes.
+- Removed nodes.
+- Nodes with altered properties.
+- Added or removed edges.
+- Changed dependencies.
 
-### 17.4. Semantic diff
+### 17.4. Semantic Diff
 
-Semantic diff cố gắng cho biết ý nghĩa thay đổi, chẳng hạn timeout tăng từ 10 giây lên 30 giây hoặc task B giờ phụ thuộc task A. Nó cần schema và ngữ nghĩa DSL, không thể chỉ dựa vào text diff.
+Semantic diff tries to express what a change means—such as timeout rising from 10s to 30s, or Task B now depending on Task A. It requires schemas and DSL semantics, not just text comparison.
 
-### 17.5. Mapping node giữa phiên bản
+### 17.5. Matching Nodes Across Versions
 
-Node ID có thể thay đổi sau parse hoặc lowering. Để so sánh, có thể ghép theo stable symbol ID, source lineage, node kind và cấu trúc lân cận. Ghép heuristic cần được xem là có thể không chắc chắn.
+Node IDs may shift after parsing or lowering. Match nodes using stable symbol IDs, source lineage, node kinds, and neighborhood structure. Treat heuristic matching as potentially uncertain.
 
-## 18. Khả năng đọc và thiết kế trực quan
+## 18. Readability and Visual Design
 
-Một visualizer tốt cần ưu tiên khả năng đọc hơn trang trí.
+A good visualizer prioritizes clarity over decoration.
 
 ### 18.1. Hierarchy
 
-Dùng kích thước, vị trí và nhóm để thể hiện cấp bậc. Không nên làm mọi node nổi bật như nhau.
+Use size, placement, and grouping to show hierarchy. Avoid making every node stand out equally.
 
-### 18.2. Color semantics
+### 18.2. Color Semantics
 
-Màu nên có ý nghĩa ổn định, ví dụ error, warning, success hoặc loại operation. Cần kèm nhãn, icon hoặc kiểu nét để người dùng không phụ thuộc riêng vào màu.
+Colors should carry consistent meaning, such as error, warning, success, or operation kind. Pair them with labels, icons, or line styles so users do not rely solely on color.
 
 ### 18.3. Labels
 
-Nhãn node nên ngắn, dùng tên hoặc loại operation dễ nhận diện. Nội dung dài đưa vào tooltip hoặc inspector.
+Keep node labels concise using recognizable names or operations. Place verbose details in tooltips or inspectors.
 
-### 18.4. Edge labels
+### 18.4. Edge Labels
 
-Nếu hai node có nhiều quan hệ, edge label giúp phân biệt data dependency với execution dependency. Tránh để nhãn cạnh chồng lên nhau.
+When two nodes share multiple relationships, edge labels distinguish data dependencies from execution dependencies. Prevent edge labels from overlapping.
 
-### 18.5. Legend
+### 18.5. Legends
 
-Sơ đồ có nhiều loại node hoặc edge cần legend giải thích biểu tượng, màu và kiểu đường.
+Diagrams with multiple node or edge kinds need a legend explaining symbols, colors, and line styles.
 
-### 18.6. Layout density
+### 18.6. Layout Density
 
-Node quá dày hoặc cạnh chồng chéo làm sơ đồ khó đọc. Có thể nhóm node, collapse subtree hoặc chỉ hiển thị vùng liên quan.
+Overcrowded nodes or crossing edges hurt legibility. Group nodes, collapse subtrees, or show only relevant neighborhoods.
 
-### 18.7. Không dùng hình dạng làm ngữ nghĩa duy nhất
+### 18.7. Do Not Use Shape as the Sole Semantic Cue
 
-Nếu hình thoi có nghĩa decision, hình chữ nhật có nghĩa task, hãy kèm text hoặc legend. Khi export sang định dạng khác, hình dạng có thể bị mất.
+If diamonds mean decisions and rectangles mean tasks, include text labels or a legend. Shapes can be lost when exporting to certain formats.
 
 ## 19. Accessibility
 
-Visualizer cần sử dụng được bằng bàn phím và công nghệ hỗ trợ.
+Visualizers must be usable via keyboard and assistive technologies.
 
-Một số nguyên tắc:
+Key principles:
 
-- Mọi thao tác quan trọng có thể thực hiện bằng bàn phím.
-- Node và cạnh có tên truy cập được.
-- Focus indicator rõ ràng.
-- Màu sắc có độ tương phản phù hợp.
-- Không chỉ dùng màu để biểu thị trạng thái.
-- Có tree/table hoặc textual representation thay thế cho graph phức tạp.
-- Tooltip không phải nơi duy nhất chứa thông tin thiết yếu.
-- Hỗ trợ phóng to và giảm chuyển động nếu phù hợp.
+- Every important action is keyboard-accessible.
+- Nodes and edges have accessible names.
+- Focus indicators are clearly visible.
+- Color contrast meets readability standards.
+- Status is never conveyed by color alone.
+- Offer tree/table or textual alternatives for complex graphs.
+- Tooltips are never the sole location for essential info.
+- Support zoom and reduced motion where appropriate.
 
-Với graph, keyboard navigation có thể cho phép di chuyển giữa node theo cạnh, mở inspector và điều hướng về source.
+For graphs, keyboard navigation can move across edges between nodes, open inspectors, and jump to source.
 
-## 20. Hiệu năng với dữ liệu lớn
+## 20. Performance with Large Datasets
 
-AST hoặc dependency graph có thể chứa hàng chục nghìn node. Render toàn bộ cùng lúc có thể làm UI chậm hoặc hết bộ nhớ.
+ASTs or dependency graphs can hold tens of thousands of nodes. Rendering everything at once can freeze the UI or exhaust memory.
 
 ### 20.1. Virtualization
 
-Chỉ render các node đang nằm trong vùng nhìn hoặc các hàng đang hiển thị trong tree/table. Điều này giảm số phần tử giao diện.
+Render only nodes within the viewport or visible rows in trees/tables. This sharply reduces UI elements.
 
-### 20.2. Level of detail
+### 20.2. Level of Detail
 
-Ở mức zoom xa, hiển thị nhóm hoặc node tổng hợp. Khi zoom gần, hiển thị chi tiết instruction và label.
+When zoomed out, show groups or summary nodes. When zoomed in, reveal individual instructions and labels.
 
 ### 20.3. Clustering
 
-Nhóm node theo module, function, task group hoặc schema namespace. Người dùng mở rộng nhóm khi cần.
+Group nodes by module, function, task group, or schema namespace. Let users expand clusters on demand.
 
-### 20.4. Lazy loading
+### 20.4. Lazy Loading
 
-Chỉ tải subtree hoặc metadata khi người dùng mở rộng node. Server có thể cung cấp children theo request.
+Load subtrees or metadata only when expanded. The server can supply children per request.
 
-### 20.5. Layout worker
+### 20.5. Layout Workers
 
-Tính layout có thể chạy ngoài UI thread. UI nhận kết quả khi hoàn tất và kiểm tra graph version trước khi áp dụng.
+Run layout calculations off the UI thread. Check graph versions before applying completed layouts.
 
-### 20.6. Incremental layout
+### 20.6. Incremental Layout
 
-Nếu chỉ một vùng graph thay đổi, có thể tính lại vùng đó và giữ phần còn lại. Tuy nhiên, cạnh mới có thể ảnh hưởng layout lân cận; cần cân bằng giữa độ ổn định và chất lượng bố cục.
+If only one subgraph changed, re-layout that region while keeping the rest steady. Balance stability against overall layout quality when new edges affect neighbors.
 
-### 20.7. Giới hạn dữ liệu
+### 20.7. Data Limits
 
-Server có thể giới hạn số node hoặc cạnh trong một response, cung cấp pagination hoặc yêu cầu người dùng chọn scope nhỏ hơn. Nếu dữ liệu bị cắt, UI cần nói rõ để tránh hiểu graph là đầy đủ.
+Servers can cap node/edge counts per response, paginate, or ask users to narrow the scope. If truncated, clearly inform the UI so users do not mistake a partial graph for complete.
 
-## 21. Bảo mật khi trực quan hóa
+## 21. Security in Visualization
 
-Visualizer có thể hiển thị nội dung nguồn, đường dẫn, tên tài nguyên, endpoint, secret reference hoặc runtime metadata.
+Visualizers may display source contents, file paths, resource names, endpoints, secret references, or runtime metadata.
 
-Các nguyên tắc:
+Principles:
 
-1. Chỉ tải dữ liệu mà người dùng được phép truy cập.
-2. Không hiển thị secret value trong node label hoặc tooltip.
-3. Redact đường dẫn và endpoint nhạy cảm khi cần.
-4. Xác thực URI và source range trước khi điều hướng.
-5. Kiểm tra message từ webview hoặc plugin như dữ liệu không tin cậy.
-6. Không thực thi nội dung DSL chỉ vì người dùng mở visualizer.
-7. Giới hạn kích thước graph và payload.
-8. Tránh đưa dữ liệu nhạy cảm vào telemetry hoặc ảnh export.
-9. Áp dụng CSP và giới hạn quyền cho webview nếu nền tảng hỗ trợ.
-10. Kiểm tra quyền khi mở lại artifact đã lưu hoặc chia sẻ.
+1. Load only data the user is authorized to access.
+2. Never display secret values in node labels or tooltips.
+3. Redact sensitive paths and endpoints when necessary.
+4. Validate URIs and source ranges before navigating.
+5. Treat messages from webviews or plugins as untrusted input.
+6. Never execute DSL code merely because a user opens a visualizer.
+7. Cap graph and payload sizes.
+8. Keep sensitive data out of telemetry and exported images.
+9. Enforce CSP and minimal privileges for webviews when supported.
+10. Re-check permissions when reopening saved or shared artifacts.
 
-Visualizer là lớp trình bày. Việc hiển thị một resource không có nghĩa người dùng có quyền thực thi hoặc sửa resource đó.
+Visualization is a presentation layer. Seeing a resource does not imply permission to execute or modify it.
 
-## 22. Export và chia sẻ sơ đồ
+## 22. Exporting and Sharing Diagrams
 
-Người dùng có thể cần đưa sơ đồ vào tài liệu, issue hoặc buổi review.
+Users often want to embed diagrams in docs, issues, or reviews.
 
-Các định dạng thường gặp:
+Common formats:
 
-- SVG: vector, phù hợp tài liệu và zoom.
-- PNG: ảnh raster, tương thích rộng.
-- PDF: tài liệu có thể in hoặc lưu trữ.
-- JSON: dữ liệu có cấu trúc để công cụ khác xử lý.
-- DOT/Graphviz: mô tả graph có thể render bằng công cụ tương ứng.
-- Mermaid: sơ đồ văn bản phù hợp tài liệu hỗ trợ Mermaid.
+- SVG: vector format, ideal for docs and zooming.
+- PNG: raster image, broadly compatible.
+- PDF: printable or archival documents.
+- JSON: structured data for downstream tooling.
+- DOT/Graphviz: graph descriptions renderable by Graphviz tools.
+- Mermaid: text-based diagrams suited for Mermaid-enabled documentation.
 
-### 22.1. Export giữ ngữ nghĩa
+### 22.1. Preserving Semantics in Exports
 
-Nên giữ title, legend, nhãn node, hướng cạnh và trạng thái. Nếu export không hỗ trợ tương tác, có thể thêm source reference dưới dạng text hoặc link.
+Keep titles, legends, node labels, edge directions, and statuses. If the export format is non-interactive, include source references as text or links.
 
-### 22.2. Export có chọn lọc
+### 22.2. Selective Exports
 
-Người dùng có thể export toàn bộ graph hoặc chỉ vùng đang chọn. Cần hiển thị rõ nếu export là subset.
+Allow exporting either the full graph or only the selected region. Clearly mark when an export is a subset.
 
-### 22.3. Snapshot và provenance
+### 22.3. Snapshots and Provenance
 
-Ảnh export có thể ghi tên artifact, phiên bản DSL, thời điểm và compiler version nếu phù hợp. Không nên nhúng thông tin nhạy cảm mặc định.
+Exports can record artifact name, DSL version, timestamp, and compiler version when appropriate. Omit sensitive details by default.
 
-### 22.4. Khả năng tái dựng
+### 22.4. Reconstructability
 
-Nếu muốn mở lại visualization sau này, lưu view model hoặc tham chiếu đến artifact và phiên bản tương ứng. Chỉ lưu ảnh sẽ không giữ được tương tác hoặc source navigation.
+To reopen a visualization later, save the view model or reference the exact artifact and version. Saving only an image forfeits interactivity and source navigation.
 
-## 23. Triển khai view model trong Java
+## 23. Implementing a View Model in Java
 
-Một backend Java có thể tạo model trung gian để UI render.
+A Java backend can produce an intermediate model for the UI to render.
 
-### 23.1. Node và edge
+### 23.1. Nodes and Edges
 
 ~~~java
 import java.util.List;
@@ -859,9 +859,9 @@ record VisualEdge(
 }
 ~~~
 
-Record có sẵn từ Java 16. Nếu dùng phiên bản cũ hơn, có thể dùng class bất biến thông thường.
+Records are available since Java 16. On earlier versions, use standard immutable classes.
 
-### 23.2. Graph model
+### 23.2. Graph Model
 
 ~~~java
 import java.util.List;
@@ -875,9 +875,9 @@ record VisualGraph(
 }
 ~~~
 
-Graph model nên được tạo từ AST, IR hoặc execution plan đã có, không nên phân tích lại source trong UI.
+Build the graph model from an existing AST, IR, or execution plan—never re-parse source inside the UI.
 
-### 23.3. Adapter từ dependency graph
+### 23.3. Adapter from a Dependency Graph
 
 ~~~java
 VisualGraph toVisualGraph(Workflow workflow) {
@@ -911,175 +911,175 @@ VisualGraph toVisualGraph(Workflow workflow) {
 }
 ~~~
 
-Đây là pseudocode dựa trên các kiểu Workflow giả định. Adapter giữ logic ánh xạ ở phía server; renderer có thể thay đổi mà không cần sửa mô hình miền.
+This is pseudocode based on illustrative `Workflow` types. The adapter keeps mapping logic server-side; the renderer can change without touching the domain model.
 
-### 23.4. Kiểm tra graph trước khi gửi
+### 23.4. Validating the Graph Before Sending
 
-Trước khi gửi view model, server nên xác nhận:
+Before emitting the view model, the server should verify:
 
-- ID node là duy nhất trong graph.
-- Mọi endpoint của edge đều tham chiếu node tồn tại.
-- Source range nằm trong giới hạn tài liệu hoặc được đánh dấu không có nguồn.
-- Kind và state thuộc tập giá trị được hỗ trợ.
-- Payload nằm trong giới hạn cho phép.
+- Node IDs are unique within the graph.
+- All edge endpoints reference existing nodes.
+- Source ranges fall within document bounds or are marked as sourceless.
+- Kinds and states belong to supported sets.
+- Payloads stay within allowed limits.
 
-Đây là kiểm tra cấu trúc dữ liệu của visualization, không thay thế kiểm tra ngữ nghĩa DSL.
+This validates visualization data structures; it does not replace DSL semantic validation.
 
-## 24. Tích hợp visualization với compiler và runtime
+## 24. Integrating Visualization with the Compiler and Runtime
 
-Visualizer cần lấy dữ liệu từ các nguồn có thẩm quyền.
+Visualizers must pull data from authoritative sources.
 
-### 24.1. AST provider
+### 24.1. AST Provider
 
-Parser có thể cung cấp AST snapshot sau mỗi document version. Visualizer dùng snapshot đó để tạo tree view.
+The parser supplies an AST snapshot per document version. The visualizer builds tree views from it.
 
-### 24.2. IR provider
+### 24.2. IR Provider
 
-Compiler có thể cung cấp IR snapshot trước và sau một pass. Kèm theo node ID, source provenance và pass metadata để hỗ trợ diff.
+The compiler supplies IR snapshots before and after each pass, complete with node IDs, source provenance, and pass metadata to support diffs.
 
-### 24.3. Plan provider
+### 24.3. Plan Provider
 
-Backend cung cấp execution plan cùng estimates và capability metadata. Runtime có thể bổ sung actual metrics sau khi chạy.
+The backend provides execution plans with estimates and capability metadata. The runtime can enrich them with actual metrics post-execution.
 
-### 24.4. Runtime event provider
+### 24.4. Runtime Event Provider
 
-Runtime phát event có task ID, timestamp, state và trace context. Visualizer gom chúng thành timeline hoặc trạng thái graph.
+The runtime emits events carrying task IDs, timestamps, states, and trace contexts. The visualizer aggregates them into timelines or graph states.
 
-### 24.5. Version consistency
+### 24.5. Version Consistency
 
-Mọi response nên gắn version hoặc snapshot ID. Không ghép AST của version mới với diagnostics hoặc source mapping của version cũ mà không có quy tắc rõ.
+Attach a version or snapshot ID to every response. Never mix an AST from a newer version with diagnostics or source maps from an older version without explicit rules.
 
-### 24.6. Không phụ thuộc trực tiếp vào cấu trúc nội bộ không ổn định
+### 24.6. Avoid Coupling to Unstable Internals
 
-Nếu UI truy cập trực tiếp class nội bộ của compiler, thay đổi implementation có thể làm vỡ visualizer. Adapter và schema view model tạo ranh giới ổn định hơn.
+If the UI directly accesses internal compiler classes, implementation changes will break the visualizer. Adapters and versioned view-model schemas establish a stable boundary.
 
-## 25. Kiểm thử visualizer
+## 25. Testing a Visualizer
 
-Visualizer cần kiểm thử cả dữ liệu, tương tác và cách trình bày.
+Testing a visualizer covers data, interactions, and presentation.
 
-### 25.1. Kiểm thử adapter
+### 25.1. Adapter Tests
 
-Cho AST, IR hoặc workflow mẫu và xác nhận node/edge được tạo đúng, ID ổn định trong phạm vi yêu cầu và source mapping được giữ.
+Supply sample ASTs, IRs, or workflows and verify nodes/edges are generated properly, IDs remain stable as required, and source mappings are preserved.
 
-### 25.2. Kiểm thử graph invariants
+### 25.2. Graph Invariant Tests
 
-Kiểm tra ID trùng, edge tham chiếu node không tồn tại, source range sai và trạng thái không được hỗ trợ.
+Check for duplicate IDs, dangling edges pointing to missing nodes, invalid source ranges, and unsupported states.
 
-### 25.3. Kiểm thử layout
+### 25.3. Layout Tests
 
-Với graph mẫu, kiểm tra node không chồng lấn nghiêm trọng, cạnh có hướng đúng và layout deterministic khi cấu hình yêu cầu.
+On sample graphs, check that nodes do not overlap severely, edges point in the right direction, and layouts are deterministic when configured.
 
-### 25.4. Kiểm thử tương tác
+### 25.4. Interaction Tests
 
-Bao phủ select, hover, expand/collapse, search, filter, zoom, pan và navigate to source.
+Cover select, hover, expand/collapse, search, filter, zoom, pan, and navigate-to-source.
 
-### 25.5. Kiểm thử version
+### 25.5. Version Tests
 
-Tạo graph cho version cũ, cập nhật nguồn rồi trả kết quả theo thứ tự ngược. UI không được thay graph mới bằng graph cũ.
+Generate a graph for an older version, update the source, and deliver responses out of order. Verify the UI never overwrites a newer graph with an older one.
 
-### 25.6. Kiểm thử graph lớn
+### 25.6. Large-Graph Tests
 
-Đo thời gian tạo view model, layout và render với graph lớn. Kiểm tra virtualization, lazy loading và giới hạn payload.
+Benchmark view-model construction, layout, and rendering on large graphs. Verify virtualization, lazy loading, and payload limits.
 
-### 25.7. Kiểm thử accessibility
+### 25.7. Accessibility Tests
 
-Kiểm tra keyboard navigation, focus order, screen reader labels, contrast và biểu diễn thay thế.
+Check keyboard navigation, focus order, screen-reader labels, contrast, and alternative representations.
 
-### 25.8. Kiểm thử export
+### 25.8. Export Tests
 
-Xác nhận SVG/PNG/PDF hoặc JSON giữ đúng nhãn, cạnh, legend và source metadata cần thiết. Kiểm tra nội dung nhạy cảm đã được lọc theo chính sách.
+Verify SVG/PNG/PDF or JSON exports preserve labels, edges, legends, and required source metadata. Verify sensitive content is redacted per policy.
 
-### 25.9. Kiểm thử bảo mật
+### 25.9. Security Tests
 
-Thử payload không hợp lệ từ webview, URI ngoài workspace, graph quá lớn và metadata có nội dung không tin cậy. UI không nên diễn giải dữ liệu như HTML hoặc script có thể thực thi.
+Test invalid webview payloads, out-of-workspace URIs, oversized graphs, and untrusted metadata. Ensure the UI never interprets data as executable HTML or script.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Pitfalls
 
-### 26.1. Dùng một loại sơ đồ cho mọi dữ liệu
+### 26.1. Using One Diagram Type for All Data
 
-Cây AST, dependency DAG và runtime timeline trả lời các câu hỏi khác nhau. Chọn hình thức theo quan hệ cần giải thích.
+ASTs, dependency DAGs, and runtime timelines answer different questions. Match the visual form to the relationship being explained.
 
-### 26.2. Đưa quá nhiều thông tin vào node
+### 26.2. Cramming Too Much Info into Nodes
 
-Node với nhãn dài, type, source, cost và mọi metadata sẽ khó đọc. Chỉ hiển thị thông tin cốt lõi; phần còn lại đặt trong inspector hoặc tooltip.
+Nodes packed with long labels, types, sources, costs, and metadata become unreadable. Display core identifiers on nodes; move details into inspectors or tooltips.
 
-### 26.3. Không có source mapping
+### 26.3. Missing Source Mappings
 
-Người dùng thấy node sai nhưng không biết sửa dòng nào. Giữ URI, range và version để điều hướng về DSL.
+Users spot an erroneous node but cannot tell which line to edit. Retain URIs, ranges, and versions to jump back to DSL source.
 
-### 26.4. ID phụ thuộc vị trí layout
+### 26.4. Layout-Dependent IDs
 
-Khi layout thay đổi, node bị xem như node mới và selection mất. Dùng ID dựa trên identity của dữ liệu, không dựa vào tọa độ.
+When layout shifts, nodes appear new and selections break. Base IDs on data identity, never coordinates.
 
-### 26.5. Sắp xếp lại toàn bộ graph sau mỗi thay đổi
+### 26.5. Re-Laying Out the Whole Graph on Every Edit
 
-Người dùng mất định hướng và khó theo dõi thay đổi. Ưu tiên layout ổn định hoặc cập nhật gia tăng khi khả thi.
+Users lose orientation and struggle to track edits. Prefer stable layouts or incremental updates where feasible.
 
-### 26.6. Không phân biệt estimated với actual
+### 26.6. Mixing Estimated and Actual Metrics
 
-Cost estimate không phải thời gian thực tế. Gắn nhãn rõ và hiển thị nguồn số liệu.
+Cost estimates are not actual runtimes. Label clearly and cite metric sources.
 
-### 26.7. Không đánh dấu dữ liệu stale
+### 26.7. Failing to Flag Stale Data
 
-Sơ đồ cũ có thể dẫn đến quyết định sai. Gắn document version hoặc snapshot ID và cập nhật khi nguồn thay đổi.
+Outdated diagrams mislead decisions. Attach document versions or snapshot IDs and refresh when sources change.
 
-### 26.8. Chỉ dùng màu để biểu thị trạng thái
+### 26.8. Encoding State by Color Alone
 
-Người dùng mù màu hoặc màn hình không hiển thị màu tốt có thể không phân biệt được. Kèm icon, nhãn hoặc kiểu nét.
+Color-blind users or low-contrast displays may miss distinctions. Pair color with icons, labels, or line styles.
 
-### 26.9. Render toàn bộ graph lớn
+### 26.9. Rendering Entire Large Graphs
 
-Render hàng chục nghìn node cùng lúc có thể làm UI treo. Dùng virtualization, grouping, lazy loading và focus mode.
+Drawing tens of thousands of nodes at once stalls the UI. Use virtualization, grouping, lazy loading, and focus mode.
 
-### 26.10. Để UI tự phân tích DSL
+### 26.10. Letting the UI Parse the DSL
 
-Parser trong UI có thể khác parser compiler, dẫn đến hai cách hiểu. Tạo view model từ mô hình ngôn ngữ có thẩm quyền ở server hoặc compiler.
+A UI parser may diverge from the compiler parser, causing inconsistent interpretations. Build view models from authoritative server or compiler models.
 
-### 26.11. Tin dữ liệu từ webview
+### 26.11. Trusting Webview Messages
 
-Message từ UI có thể bị giả mạo hoặc sai định dạng. Xác thực command, ID, URI và quyền trước khi thực hiện.
+UI messages can be forged or malformed. Validate commands, IDs, URIs, and permissions before acting.
 
-### 26.12. Xem visualization như bằng chứng tính đúng
+### 26.12. Treating Visualization as Proof of Correctness
 
-Sơ đồ giúp hiểu chương trình nhưng không chứng minh chương trình đúng. Cần compiler validation, tests và runtime guarantees tương ứng.
+Diagrams aid comprehension, not formal correctness. Rely on compiler validation, tests, and runtime guarantees.
 
-## 27. Quy trình xây dựng visualizer cho DSL
+## 27. Process for Building a DSL Visualizer
 
-Một quy trình triển khai có thể gồm:
+An implementation sequence might include:
 
-1. **Xác định người dùng và câu hỏi.** Làm rõ visualizer phục vụ người viết DSL, compiler engineer hay operator.
-2. **Chọn mô hình cần hiển thị.** AST, symbol graph, dependency graph, CFG, data flow, IR, plan hoặc timeline.
-3. **Xác định nguồn dữ liệu.** Parser, compiler, language server, runtime hoặc artifact đã lưu.
-4. **Thiết kế view model.** Định nghĩa node, edge, ID, source mapping, metadata và version.
-5. **Chọn hình thức sơ đồ.** Tree, graph, layered DAG, timeline, table hoặc sequence diagram.
-6. **Chọn layout và renderer.** Cân nhắc quy mô, nền tảng, tương tác và accessibility.
-7. **Tích hợp điều hướng.** Liên kết node với source, definition, references, diagnostics và runtime events.
-8. **Thiết kế cập nhật.** Snapshot, incremental update, debounce, cancellation và stale state.
-9. **Thêm tương tác.** Search, filter, select, inspector, expand/collapse, zoom và export.
-10. **Kiểm soát dữ liệu lớn.** Virtualization, grouping, lazy loading và payload limits.
-11. **Bảo vệ thông tin.** Authorization, redaction, URI validation và webview security.
-12. **Kiểm thử.** Adapter, graph invariants, layout, interaction, version, performance và accessibility.
-13. **Đo lường sử dụng.** Quan sát độ trễ, kích thước graph và thao tác người dùng cần thiết để cải thiện công cụ.
+1. **Identify users and questions.** Clarify whether it serves DSL authors, compiler engineers, or operators.
+2. **Choose models to display.** AST, symbol graph, dependency graph, CFG, data flow, IR, plan, or timeline.
+3. **Identify data sources.** Parser, compiler, language server, runtime, or saved artifacts.
+4. **Design the view model.** Define nodes, edges, IDs, source mappings, metadata, and versioning.
+5. **Select diagram forms.** Tree, graph, layered DAG, timeline, table, or sequence diagram.
+6. **Choose layout and renderer.** Consider scale, platform, interactivity, and accessibility.
+7. **Integrate navigation.** Link nodes to source, definitions, references, diagnostics, and runtime events.
+8. **Design updates.** Snapshots, incremental updates, debouncing, cancellation, and stale states.
+9. **Add interactions.** Search, filter, select, inspector, expand/collapse, zoom, and export.
+10. **Handle scale.** Virtualization, clustering, lazy loading, and payload limits.
+11. **Protect sensitive data.** Authorization, redaction, URI validation, and webview security.
+12. **Test.** Adapters, graph invariants, layout, interactions, versions, performance, and accessibility.
+13. **Measure usage.** Monitor latency, graph sizes, and user workflows to refine the tool.
 
-Một visualizer có thể bắt đầu từ một góc nhìn nhỏ, chẳng hạn dependency graph có source navigation. Khi nhu cầu rõ hơn, có thể bổ sung AST, plan, runtime timeline hoặc transformation diff mà vẫn dùng chung view model và cơ chế điều hướng.
+A visualizer can start small—such as a dependency graph with source navigation—and later expand to ASTs, plans, runtime timelines, or transformation diffs while reusing the same view model and navigation infrastructure.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. Trình trực quan hóa là gì và nó hỗ trợ người dùng DSL như thế nào?
-2. Phân biệt CST và AST; trường hợp nào nên hiển thị từng loại?
-3. Khi nào nên dùng tree view, graph view, timeline, sequence diagram và table?
-4. Dependency graph, control-flow graph và data-flow graph thể hiện những quan hệ nào?
-5. Một kiến trúc visualizer thường gồm những thành phần nào?
-6. Vì sao view model nên tách khỏi cấu trúc nội bộ của compiler?
-7. Node ID và edge ID cần đáp ứng yêu cầu gì để hỗ trợ cập nhật?
-8. Tree layout, layered layout và force-directed layout phù hợp với dữ liệu nào?
-9. Visualizer AST có thể hỗ trợ parser debugging và source navigation ra sao?
-10. Visualizer IR giúp theo dõi compiler pass và transformation lineage như thế nào?
-11. Estimated cost và actual runtime metrics cần được trình bày ra sao?
-12. Timeline có thể giúp phát hiện task waiting hoặc resource contention như thế nào?
-13. LSP cung cấp những khả năng nào có thể kết hợp với visualizer, và vì sao sơ đồ thường cần custom UI hoặc extension?
-14. Vì sao cần gắn graph với document version hoặc snapshot ID?
-15. Virtualization, clustering và lazy loading giải quyết vấn đề gì?
-16. Nêu các nguyên tắc accessibility cho graph tương tác.
-17. Những rủi ro bảo mật nào xuất hiện khi visualizer hiển thị source và runtime metadata?
-18. Hãy đề xuất một visualizer cho workflow DSL gồm task, dependency, trạng thái runtime và source mapping; mô tả view model, layout và các thao tác người dùng.
+1. What is a visualizer, and how does it support DSL users?
+2. Distinguish between a CST and an AST; when should each be shown?
+3. When should you use a tree view, graph view, timeline, sequence diagram, or table?
+4. What relationships do dependency graphs, control-flow graphs, and data-flow graphs show?
+5. What components typically make up a visualizer architecture?
+6. Why should the view model be decoupled from internal compiler structures?
+7. What requirements must node IDs and edge IDs meet to support updates?
+8. Which data types suit tree layout, layered layout, and force-directed layout?
+9. How does an AST visualizer aid parser debugging and source navigation?
+10. How does an IR visualizer help track compiler passes and transformation lineage?
+11. How should estimated costs and actual runtime metrics be presented?
+12. How can timelines expose waiting tasks or resource contention?
+13. Which LSP capabilities pair well with a visualizer, and why do diagrams still often require custom UI or extensions?
+14. Why must graphs be tagged with document versions or snapshot IDs?
+15. What problems do virtualization, clustering, and lazy loading solve?
+16. State the accessibility principles for interactive graphs.
+17. What security risks arise when visualizers display source code and runtime metadata?
+18. Propose a visualizer for a workflow DSL covering tasks, dependencies, runtime statuses, and source mappings; describe its view model, layout, and user interactions.

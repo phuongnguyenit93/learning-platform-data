@@ -1,93 +1,93 @@
-# Phân biệt settings tĩnh và settings có thể cập nhật của Elasticsearch index
+# Distinguishing Static and Updatable Settings of an Elasticsearch Index
 
-Mỗi **index** trong Elasticsearch có tập **settings** quyết định cách chia primary shard, số replica, chu kỳ refresh, cách phân bổ shard, giới hạn truy vấn và một số hành vi lập chỉ mục. Một số settings chỉ được xác định khi index ra đời; một số khác thay đổi được ngay khi index đang phục vụ request. Nhầm lẫn giữa hai nhóm thường dẫn đến lỗi API, ngừng dịch vụ không cần thiết hoặc lựa chọn giải pháp tối ưu sai.
+Every **index** in Elasticsearch has a set of **settings** that determine how primary shards are split, replica counts, refresh intervals, shard allocation rules, query limits, and certain indexing behaviors. Some settings can only be decided when the index is created; others can be changed while the index is actively serving requests. Confusing these two groups often leads to API errors, unnecessary downtime, or poor optimization choices.
 
-Bài học thuộc chương **Index và alias**, trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục document, tìm kiếm toàn văn bằng mapping/analyzer và Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java/Spring Data Elasticsearch. Ở bài này, trọng tâm là cách **phân loại, đọc, thay đổi và kiểm chứng index settings**, đồng thời sử dụng **alias** khi cần thay index để đổi cấu trúc không chỉnh trực tiếp được.
+This lesson belongs to the **Indexes and Aliases** chapter in the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers document indexing, full-text search with mappings/analyzers and Query DSL, relevance scoring, aggregations, vector search, shard administration, query tuning, security, backup, and Java/Spring Data Elasticsearch integration. Here, the focus is on **classifying, reading, modifying, and verifying index settings**, while using **aliases** when a new index is needed to change structural settings that cannot be edited in place.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt **static** và **dynamic index settings**; biết vì sao “static” không phải lúc nào cũng đồng nghĩa “vĩnh viễn không đổi”.
-2. Giải thích các ví dụ `index.number_of_shards`, `index.number_of_replicas`, `index.refresh_interval`, `index.max_result_window` và `index.analysis.*`.
-3. Sử dụng `GET /{index}/_settings` và `PUT /{index}/_settings`, đọc phản hồi và đưa một setting về giá trị mặc định.
-4. Xác định khi nào phải **close/open** index, khi nào phải **tạo index mới + reindex + chuyển alias**.
-5. Dự đoán ảnh hưởng của thay đổi cấu hình lên availability, shard allocation, độ mới dữ liệu, hiệu năng tìm kiếm và ứng dụng Java/Spring Data.
+1. Distinguish **static** and **dynamic index settings**; understand why "static" does not always mean "permanently unchangeable."
+2. Explain examples such as `index.number_of_shards`, `index.number_of_replicas`, `index.refresh_interval`, `index.max_result_window`, and `index.analysis.*`.
+3. Use `GET /{index}/_settings` and `PUT /{index}/_settings`, interpret responses, and reset a setting to its default value.
+4. Determine when you must **close/open** an index, and when you must **create a new index + reindex + switch aliases**.
+5. Predict the impact of configuration changes on availability, shard allocation, data freshness, search performance, and Java/Spring Data applications.
 
-> **Phạm vi:** Ví dụ sử dụng Elasticsearch 8.19/9.x với Kibana Dev Tools Console trên **self-managed** hoặc môi trường có API tương ứng. Một số khả năng và giá trị mặc định khác ở **Elastic Cloud Serverless**. Luôn đối chiếu phân loại setting trong tài liệu **đúng phiên bản**, vì các cài đặt có thể được bổ sung, ngừng hỗ trợ hoặc thay đổi giới hạn qua các phiên bản.
+> **Scope:** Examples use Elasticsearch 8.19/9.x with Kibana Dev Tools Console on **self-managed** deployments or environments with equivalent APIs. Some capabilities and defaults differ on **Elastic Cloud Serverless**. Always cross-check setting classifications in the documentation for your **exact version**, because settings can be added, deprecated, or have limits changed across releases.
 
-## 1. Index settings là gì, và không phải là gì?
+## 1. What Index Settings Are, and What They Are Not
 
-Một index là tập tài liệu logic, được chia thành các primary shards. Index settings kiểm soát cách các shard được hình thành và hoạt động. Chúng nằm trong cấu hình index, khác với nội dung document hay truy vấn.
+An index is a logical collection of documents split across primary shards. Index settings control how shards are formed and operate. They reside in the index configuration, distinct from document contents or queries.
 
-| Khái niệm | Chức năng | API thường dùng | Ví dụ |
+| Concept | Purpose | Commonly Used APIs | Examples |
 |---|---|---|---|
-| **Index settings** | Cấu hình vận hành/cấu trúc của index | `PUT /articles/_settings`, `GET /articles/_settings` | Số primary/replica, refresh interval, index sorting |
-| **Mappings** | Định nghĩa trường và cách Elasticsearch lập chỉ mục giá trị | `PUT /articles/_mapping`, `GET /articles/_mapping` | `title: text`, `category: keyword`, `embedding: dense_vector` |
-| **Analysis settings** | Định nghĩa analyzer, tokenizer và token filter ở cấp index | `settings.analysis` | Analyzer do người dùng tạo |
-| **Index templates** | Cung cấp mặc định settings/mappings/aliases khi **tạo index mới** | `PUT /_index_template/{name}` | Pattern `articles-*` |
-| **Index aliases** | Tên truy cập logic trỏ đến một hoặc nhiều index | `POST /_aliases`, `GET /_alias/{name}` | Alias `articles` trỏ tới `articles-v2` |
-| **Cluster settings** | Cấu hình áp dụng ở phạm vi cluster thay vì một index | `PUT /_cluster/settings` | Shard allocation, các giới hạn/vận hành toàn cluster |
+| **Index settings** | Operational/structural configuration of an index | `PUT /articles/_settings`, `GET /articles/_settings` | Primary/replica counts, refresh interval, index sorting |
+| **Mappings** | Field definitions and how Elasticsearch indexes values | `PUT /articles/_mapping`, `GET /articles/_mapping` | `title: text`, `category: keyword`, `embedding: dense_vector` |
+| **Analysis settings** | Index-level definitions of analyzers, tokenizers, and token filters | `settings.analysis` | User-defined analyzers |
+| **Index templates** | Provide default settings/mappings/aliases when **creating new indices** | `PUT /_index_template/{name}` | Pattern `articles-*` |
+| **Index aliases** | Logical access name pointing to one or more indices | `POST /_aliases`, `GET /_alias/{name}` | Alias `articles` pointing to `articles-v2` |
+| **Cluster settings** | Configuration scoped to the cluster rather than a single index | `PUT /_cluster/settings` | Shard allocation, cluster-wide limits/operations |
 
-Ví dụ muốn tìm kiếm chính xác theo `category`: lựa chọn kiểu `keyword` là vấn đề **mapping**, không phải thay đổi `index.refresh_interval`. Muốn làm kết quả vừa index có thể xuất hiện sớm hơn là vấn đề **refresh**, không phải đổi analyzer. Muốn đổi từ 1 sang 3 primary shards là thay đổi **cấu trúc index**, cần thiết kế dữ liệu mới hoặc API chuyên biệt.
+For example, wanting exact search on `category` with `keyword` is a **mapping** concern, not changing `index.refresh_interval`. Making newly indexed results appear sooner is a **refresh** concern, not changing the analyzer. Changing from 1 to 3 primary shards is an **index structure** change requiring a new data design or dedicated APIs.
 
-Đừng nhầm **dynamic mapping** (tự suy đoán kiểu trường khi nhận document) với **dynamic index setting** (cho phép thay đổi giá trị cấu hình khi index đang mở). Chúng dùng chung từ “dynamic” nhưng giải quyết hai vấn đề khác nhau.
+Do not confuse **dynamic mapping** (auto-inferring field types upon receiving documents) with **dynamic index settings** (allowing configuration values to change while the index is open). They share the word "dynamic" but solve two completely different problems.
 
-## 2. Static và dynamic: phân biệt bằng trạng thái của index
+## 2. Static vs. Dynamic: Distinguishing by Index State
 
-Elasticsearch chia index settings thành hai nhóm chính:
+Elasticsearch divides index settings into two main groups:
 
-- **Dynamic setting:** có thể thay đổi qua **Update Index Settings API** khi index đang **open**, không cần dừng hoạt động của toàn index. Thay đổi có thể kéo theo hoạt động nền như phân bổ replica hoặc refresh; API nhận cấu hình **không đồng nghĩa** hiệu quả vận hành xảy ra ngay tức khắc.
-- **Static setting:** không sửa trực tiếp trên index đang open. **Một số** static settings có thể cập nhật khi index **closed**, sau đó mở lại; các bản API mới còn hỗ trợ tham số `reopen=true` để tự đóng/mở trong phạm vi được phép. **Một số static settings khác chỉ được xác định lúc tạo index**, không thể sửa dù đã close.
+- **Dynamic setting:** can be changed via the **Update Index Settings API** while the index is **open**, without halting all activity on the index. Changes may trigger background work such as replica allocation or refreshes; the API accepting a setting **does not mean** the operational effect happens instantaneously.
+- **Static setting:** cannot be modified directly on an open index. **Some** static settings can be updated while the index is **closed** and then reopened; newer API versions also support `reopen=true` to automatically close/open within allowed bounds. **Other static settings are set only at index creation** and cannot be modified even when closed.
 
-Sơ đồ quyết định:
+Decision flow:
 
 ```text
-                 Muốn đổi một index setting
-                              |
-                              v
-           Kiểm tra tài liệu đúng version/deployment
-                              |
-             +----------------+----------------+
-             |                                 |
-          DYNAMIC                           STATIC
-             |                                 |
-             v                                 v
-    PUT /{index}/_settings         Có hỗ trợ đổi khi closed?
-    khi index đang open                    |
-             |                  +----------+---------+
-             v                  |                    |
-    GET để xác nhận             Có                  Không
-    + kiểm tra tác động          |                    |
-                                v                    v
-                       Cân nhắc downtime       Tạo index mới
-                       close → update → open   với cấu hình đúng
-                                                 |
-                                                 v
-                                          reindex/di chuyển
-                                          dữ liệu + chuyển alias
+                 Want to change an index setting
+                               |
+                               v
+            Check docs for exact version/deployment
+                               |
+              +----------------+----------------+
+              |                                 |
+           DYNAMIC                           STATIC
+              |                                 |
+              v                                 v
+     PUT /{index}/_settings         Supported when closed?
+     while index is open                       |
+              |                     +----------+---------+
+              v                     |                    |
+     GET to confirm                Yes                   No
+     + check impact                 |                    |
+                                    v                    v
+                           Consider downtime      Create new index
+                           close → update → open  with right config
+                                                         |
+                                                         v
+                                                  reindex/migrate
+                                                  data + switch alias
 ```
 
-**Định nghĩa quan trọng:** “không cần restart node” không tự động có nghĩa “dynamic”. Khi close/open một index, node Elasticsearch không nhất thiết bị khởi động lại nhưng index tạm ngừng đọc/ghi. Tương tự, thay đổi một dynamic setting thường không cần downtime nhưng vẫn cần quan sát tác động đến khả năng tìm kiếm và tải.
+**Important definition:** "no node restart needed" does not automatically mean "dynamic." When closing/opening an index, the Elasticsearch node does not necessarily restart, yet the index temporarily stops serving reads and writes. Likewise, changing a dynamic setting usually requires no downtime, but still requires observing impacts on search capability and load.
 
-### 2.1. Ma trận ví dụ
+### 2.1. Example Matrix
 
-| Setting | Nhóm/khả năng cập nhật | Ý nghĩa | Lưu ý |
+| Setting | Group / Updatability | Meaning | Notes |
 |---|---|---|---|
-| `index.number_of_shards` | **Static: chỉ lúc tạo index** | Số primary shards ban đầu | **Không đổi được kể cả khi index đã closed**; cần split/shrink hoặc tạo index mới và reindex |
-| `index.sort.field`, `index.sort.order` | **Static: chỉ định index sorting lúc tạo** | Cách sắp xếp vật lý các Lucene segments | Không thêm/đổi index sorting trên index đã tồn tại |
-| `index.analysis.analyzer.*` | **Static: có thể thêm analyzer vào index closed** theo API hỗ trợ | Khai báo custom analyzer/tokenizer/filter | Không tự phân tích lại document đã index; đổi analyzer của field cũ thường cần index mới + reindex |
-| `index.number_of_replicas` | **Dynamic** | Số bản sao replica cho mỗi primary | Tăng replica cần node đủ điều kiện, disk và thời gian recovery; đặt 0 làm giảm chịu lỗi |
-| `index.refresh_interval` | **Dynamic** | Chu kỳ refresh nền khiến document mới có thể được search | Tăng interval có thể giúp ingest; đánh đổi độ mới dữ liệu |
-| `index.max_result_window` | **Dynamic** | Giới hạn `from + size` của `_search` | Tăng giới hạn không giải quyết gốc rễ deep pagination, có thể tốn heap |
-| `index.routing.allocation.require.*` | **Dynamic** | Điều kiện placement shard theo thuộc tính node | Đổi có thể làm shard relocate hoặc unassigned nếu thiếu node hợp lệ |
-| `index.blocks.write` | **Dynamic** | Chặn thao tác ghi index | Dùng để bảo vệ/chuyển dữ liệu có kiểm soát; không đồng nghĩa khóa mọi thao tác đọc |
+| `index.number_of_shards` | **Static: creation-only** | Initial primary shard count | **Cannot be changed even when the index is closed**; needs split/shrink or a new index and reindex |
+| `index.sort.field`, `index.sort.order` | **Static: index sorting set at creation** | Physical ordering of Lucene segments | Cannot add/change index sorting on an existing index |
+| `index.analysis.analyzer.*` | **Static: new analyzers can be added on a closed index** per supported API | Custom analyzer/tokenizer/filter declarations | Does not re-analyze already-indexed documents; changing an existing field's analyzer usually needs a new index + reindex |
+| `index.number_of_replicas` | **Dynamic** | Replica copies per primary | Raising replicas needs eligible nodes, disk, and recovery time; setting 0 lowers fault tolerance |
+| `index.refresh_interval` | **Dynamic** | Background refresh interval making new documents searchable | Increasing interval can help ingest; trades off data freshness |
+| `index.max_result_window` | **Dynamic** | Limit on `from + size` in `_search` | Raising the limit does not solve root deep-pagination issues and can consume heap |
+| `index.routing.allocation.require.*` | **Dynamic** | Shard placement constraint by node attributes | Changing may relocate shards or leave them unassigned if valid nodes are missing |
+| `index.blocks.write` | **Dynamic** | Blocks index write operations | Used to protect or migrate data safely; does not mean blocking all read operations |
 
-Bảng này nêu **ví dụ chọn lọc**, không phải danh sách đầy đủ. Các settings khác liên quan merge, translog, slowlog, index lifecycle hoặc vector search có quy tắc riêng. Không nên tự suy luận một setting dynamic từ việc tên nó bắt đầu bằng `index.`.
+This table lists **selected examples**, not an exhaustive catalog. Other settings related to merging, translog, slowlog, index lifecycle, or vector search have their own rules. Do not assume a setting is dynamic simply because its name starts with `index.`.
 
-## 3. Thực hành 1 — Tạo index và đọc settings
+## 3. Practice 1 — Create an Index and Read Settings
 
-Chạy các lệnh trong **Kibana Dev Tools → Console** của cluster thử nghiệm. Chỉ sử dụng tên index dưới đây, tránh tác động dữ liệu có sẵn. Cần tài khoản có quyền `create_index` và `manage` phù hợp để tạo/cập nhật index, cùng quyền xem metadata. Nếu trên Elastic Cloud Serverless, kiểm tra tập settings được hỗ trợ trước khi chạy.
+Run these commands in **Kibana Dev Tools → Console** on a test cluster. Use only the index names below to avoid affecting existing data. You need an account with appropriate `create_index` and `manage` privileges to create/update indices, along with metadata read permissions. If using Elastic Cloud Serverless, check the supported settings list before running.
 
-### 3.1. Tạo index có static và dynamic settings
+### 3.1. Create an Index with Static and Dynamic Settings
 
 ```http
 PUT /settings_lesson_000001
@@ -110,14 +110,14 @@ PUT /settings_lesson_000001
 }
 ```
 
-Tại thời điểm tạo, cả **static lẫn dynamic** đều có thể nằm trong phần `settings`. API tạo index chấp nhận chúng **không chứng minh** chúng đều có thể thay đổi về sau.
+At creation time, both **static and dynamic** settings can be included in `settings`. The Create Index API accepting them **does not prove** they can all be changed later.
 
-- `number_of_shards: 1` phù hợp cho lab nhỏ. Đây là số primary, **không phải** tổng số shard copies.
-- `number_of_replicas: 0` giúp lab một data node không có replica unassigned; **không phải** cấu hình khuyến nghị cho cluster production cần chịu lỗi node.
-- `refresh_interval: "1s"` minh họa khoảng cách refresh chủ động, phù hợp cho lab nhỏ. Trong Elastic Stack, mặc định thường là `1s` kèm cơ chế tối ưu khi shard không có traffic tìm kiếm; trong Serverless mặc định và mức tối thiểu được tài liệu ghi là `5s`. Việc ghi **tường minh** `1s` có thể làm hành vi khác so với **không đặt** giá trị.
-- `max_result_window: 10000` giới hạn số hit khi dùng `from + size`; không biểu thị “index chỉ lưu được 10.000 document”.
+- `number_of_shards: 1` fits a small lab. This is the primary count, **not** total shard copies.
+- `number_of_replicas: 0` avoids unassigned replicas in a single-data-node lab; it is **not** recommended for production clusters requiring node fault tolerance.
+- `refresh_interval: "1s"` illustrates an explicit refresh interval suitable for a small lab. In Elastic Stack, the default is typically `1s` with optimization when a shard has no search traffic; in Serverless, the documented default and minimum is `5s`. Explicitly writing `1s` can behave differently from **omitting** the value.
+- `max_result_window: 10000` limits hit retrieval with `from + size`; it does not mean "the index can only store 10,000 documents."
 
-### 3.2. Đọc cấu hình thực tế
+### 3.2. Read the Effective Configuration
 
 ```http
 GET /settings_lesson_000001/_settings
@@ -127,7 +127,7 @@ GET /settings_lesson_000001/_settings/index.number_of_shards,index.number_of_rep
 GET /settings_lesson_000001/_settings?include_defaults=true&flat_settings=true
 ```
 
-**Cách đọc phản hồi** (ví dụ rút gọn):
+**How to read the response** (condensed example):
 
 ```json
 {
@@ -144,18 +144,18 @@ GET /settings_lesson_000001/_settings?include_defaults=true&flat_settings=true
 }
 ```
 
-Elasticsearch có thể bổ sung `index.creation_date`, `index.uuid`, `index.version.created` hoặc thuộc tính khác; phản hồi trên đã lược đi để tập trung vào bốn settings.
+Elasticsearch may add `index.creation_date`, `index.uuid`, `index.version.created`, or other attributes; the response above omits them to focus on the four settings.
 
-| Tùy chọn đọc | Tác dụng |
+| Read Option | Purpose |
 |---|---|
-| `GET /{index}/_settings` | Xem các settings index đã lưu |
-| `GET /{index}/_settings/{name}` | Chỉ chọn setting hoặc nhóm setting theo tên |
-| `flat_settings=true` | Trả key phẳng dạng `index.refresh_interval`, tiện đối chiếu cấu hình |
-| `include_defaults=true` | Bao gồm phần giá trị mặc định bên cạnh settings đã cấu hình; hữu ích khi không thấy một giá trị xuất hiện trong `settings` |
+| `GET /{index}/_settings` | View stored index settings |
+| `GET /{index}/_settings/{name}` | Select only specific setting(s) or setting groups by name |
+| `flat_settings=true` | Return flat keys like `index.refresh_interval` for easy comparison |
+| `include_defaults=true` | Include default values alongside configured settings; useful when a setting is absent from `settings` |
 
-Không nên dùng riêng giá trị `_settings` để kết luận cluster có đủ replica: cấu hình `number_of_replicas: 1` chỉ cho biết **mục tiêu**, còn trạng thái cấp phát phải xem `/_cluster/health/{index}` hoặc `/_cat/shards/{index}`.
+Do not rely solely on `_settings` to conclude the cluster has enough replicas: `number_of_replicas: 1` only reflects the **target**, whereas allocation state must be checked via `/_cluster/health/{index}` or `/_cat/shards/{index}`.
 
-### 3.3. Index và document mẫu
+### 3.3. Index a Sample Document
 
 ```http
 PUT /settings_lesson_000001/_doc/1?refresh=wait_for
@@ -173,13 +173,13 @@ GET /settings_lesson_000001/_search
 }
 ```
 
-`refresh=wait_for` đợi một lần refresh phù hợp để document có thể được tìm thấy sau khi ghi. Nó hữu ích để kiểm tra lab nhưng cần cân nhắc thông lượng khi ứng dụng ghi rất nhiều document.
+`refresh=wait_for` waits for an appropriate refresh so the document can be found right after writing. It is useful for lab checks, though throughput must be considered when an application writes many documents.
 
-## 4. Thực hành 2 — Thay đổi dynamic settings trên index đang open
+## 4. Practice 2 — Changing Dynamic Settings on an Open Index
 
-### 4.1. Cập nhật refresh interval
+### 4.1. Updating the Refresh Interval
 
-Ví dụ muốn giảm số lần refresh nền trong một đợt nạp dữ liệu lớn:
+Suppose you want fewer background refreshes during a large data load:
 
 ```http
 PUT /settings_lesson_000001/_settings
@@ -192,9 +192,9 @@ PUT /settings_lesson_000001/_settings
 GET /settings_lesson_000001/_settings/index.refresh_interval
 ```
 
-Index vẫn **open**, không phải close/open để cập nhật. Tuy nhiên việc tài liệu mới xuất hiện trong search có thể chậm hơn; ứng dụng có yêu cầu near-real-time phải đo lại **freshness SLO**.
+The index remains **open** and does not need to be closed/opened to update. However, new documents may appear more slowly in search; applications with near-real-time requirements must re-measure their **freshness SLO**.
 
-Để tạm ngừng **periodic refresh** khi nạp dữ liệu:
+To pause **periodic refresh** while loading data:
 
 ```http
 PUT /settings_lesson_000001/_settings
@@ -205,9 +205,9 @@ PUT /settings_lesson_000001/_settings
 }
 ```
 
-Giá trị `-1` tắt **refresh định kỳ**, **không** có nghĩa Elasticsearch sẽ không bao giờ refresh bằng bất kỳ cơ chế nào; nó cũng **không** tắt cơ chế ghi/translog hay biến index thành read-only. Nếu cần tìm kiếm thấy dữ liệu mới trong lab, có thể gọi `POST /settings_lesson_000001/_refresh` hoặc sử dụng cơ chế chờ refresh phù hợp. Không nên gọi refresh thủ công trên từng document trong hệ thống ghi nhiều vì tốn tài nguyên.
+The value `-1` disables **periodic refresh**; it does **not** mean Elasticsearch will never refresh by any mechanism, nor does it disable writes/translog or make the index read-only. If you need search to see new data in a lab, you can call `POST /settings_lesson_000001/_refresh` or use an appropriate refresh-wait mechanism. Do not call manual refresh after every document in high-write systems because it consumes resources.
 
-Khôi phục chế độ tự quyết định theo mặc định (xóa giá trị cấu hình tường minh):
+Restore default automatic behavior (remove the explicit override):
 
 ```http
 PUT /settings_lesson_000001/_settings
@@ -220,11 +220,11 @@ PUT /settings_lesson_000001/_settings
 GET /settings_lesson_000001/_settings?include_defaults=true&flat_settings=true
 ```
 
-**Đặc điểm của `null`:** Update Index Settings API dùng `null` để **reset một setting về default**, không phải đặt chuỗi văn bản `"null"`. Cần phân biệt reset default với “quay về giá trị đã dùng trước lần chỉnh gần nhất”. Default còn tùy phiên bản/triển khai và cách shard ở trạng thái search-idle.
+**Special behavior of `null`:** The Update Index Settings API uses `null` to **reset a setting to its default**, not to set the literal string `"null"`. Distinguish resetting to default from "reverting to the value used prior to the most recent edit." Defaults also depend on version/deployment and whether shards are search-idle.
 
-### 4.2. Cập nhật số replicas
+### 4.2. Updating the Replica Count
 
-Trên cluster có ít nhất hai data nodes và đủ không gian phân bổ, thử tăng số replica:
+On a cluster with at least two data nodes and sufficient allocation headroom, try increasing replicas:
 
 ```http
 PUT /settings_lesson_000001/_settings
@@ -239,9 +239,9 @@ GET /_cluster/health/settings_lesson_000001
 GET /_cat/shards/settings_lesson_000001?v=true
 ```
 
-Nếu chỉ có **một data node**, primary và replica của cùng shard không thể cùng tồn tại trên node đó; index thường trở thành **yellow** với replica `UNASSIGNED`. Đây là ví dụ rõ nhất cho thấy **cập nhật setting thành công** không đồng nghĩa **trạng thái vận hành đạt mong muốn**.
+If there is only **one data node**, a primary and replica of the same shard cannot coexist on that node; the index usually turns **yellow** with `UNASSIGNED` replicas. This is the clearest illustration that **a successful settings update** does not guarantee **the desired operational state**.
 
-Tăng replica có thể tăng độ dự phòng và năng lực xử lý nhiều truy vấn đọc đồng thời khi có thêm node phù hợp; nó cũng tốn disk, network, I/O và tài nguyên refresh/indexing. Giảm về 0 trong lab:
+Increasing replicas can improve redundancy and concurrent read query capacity when eligible nodes exist; it also costs disk, network, I/O, and refresh/indexing resources. Reduce back to 0 in the lab:
 
 ```http
 PUT /settings_lesson_000001/_settings
@@ -252,9 +252,9 @@ PUT /settings_lesson_000001/_settings
 }
 ```
 
-Chỉ dùng kết quả của lab để quan sát. Trên production, việc loại bỏ replica có thể khiến index mất khả năng chịu lỗi node và tăng nguy cơ mất dữ liệu khi hỏng ổ đĩa/dữ liệu.
+Use the lab result for observation only. In production, removing replicas strips node fault tolerance and raises the risk of data loss on disk/data failure.
 
-### 4.3. Cập nhật giới hạn phân trang
+### 4.3. Updating Pagination Limits
 
 ```http
 PUT /settings_lesson_000001/_settings
@@ -267,9 +267,9 @@ PUT /settings_lesson_000001/_settings
 GET /settings_lesson_000001/_settings/index.max_result_window
 ```
 
-`index.max_result_window` là dynamic. Nhưng **cập nhật được** không có nghĩa **nên tăng vô hạn**: query dùng `from + size` lớn yêu cầu tài nguyên để giữ và sắp xếp nhiều kết quả trung gian. Với phân trang sâu ở Java/Spring Boot, ưu tiên tìm hiểu `search_after` kết hợp point-in-time (PIT) khi có nhu cầu giữ ảnh chụp kết quả nhất quán; dashboard báo cáo lớn có thể cần chiến lược khác tùy nghiệp vụ.
+`index.max_result_window` is dynamic. Yet **being updatable** does not mean **it should be raised indefinitely**: queries with large `from + size` require resources to hold and sort many intermediate results. For deep pagination in Java/Spring Boot, prefer `search_after` combined with point-in-time (PIT) when a consistent snapshot of results is needed; large reporting dashboards may need other strategies depending on business requirements.
 
-Khôi phục default:
+Restore the default:
 
 ```http
 PUT /settings_lesson_000001/_settings
@@ -280,9 +280,9 @@ PUT /settings_lesson_000001/_settings
 }
 ```
 
-### 4.4. Vì sao thay đổi dynamic vẫn cần kế hoạch?
+### 4.4. Why Dynamic Changes Still Require Planning
 
-Thao tác đổi settings có thể trả:
+A settings update can return:
 
 ```json
 {
@@ -290,14 +290,14 @@ Thao tác đổi settings có thể trả:
 }
 ```
 
-Điều này chỉ xác nhận cập nhật được chấp nhận theo hợp đồng API. Với `number_of_replicas`, phải đợi cấp phát shard; với `refresh_interval`, phải quan sát độ mới dữ liệu và ingest throughput; với `max_result_window`, phải đo heap/latency dưới tải. Đừng kết luận cấu hình an toàn chỉ vì HTTP 200 và `acknowledged: true`.
+This only confirms the update was accepted under the API contract. For `number_of_replicas`, wait for shard allocation; for `refresh_interval`, monitor data freshness and ingest throughput; for `max_result_window`, measure heap/latency under load. Never assume a configuration is safe just because it returned HTTP 200 and `acknowledged: true`.
 
-## 5. Thực hành 3 — Static setting không chỉnh được: primary shard count
+## 5. Practice 3 — Uneditable Static Setting: Primary Shard Count
 
-Giả sử muốn tăng `index.number_of_shards` của index đang dùng từ 1 lên 2 để phân bổ dữ liệu. Nếu gọi:
+Suppose you want to increase `index.number_of_shards` of an active index from 1 to 2 to distribute data. If you call:
 
 ```http
-# Ví dụ minh họa thao tác SẼ BỊ TỪ CHỐI; không áp dụng để thay đổi index.
+# Example illustrating an operation that WILL BE REJECTED; do not apply to modify an index.
 PUT /settings_lesson_000001/_settings
 {
   "index": {
@@ -306,26 +306,26 @@ PUT /settings_lesson_000001/_settings
 }
 ```
 
-Kết quả sẽ là lỗi cho biết không thể cập nhật setting tĩnh theo cách đó. **Đóng index rồi gọi lại vẫn không cho phép đổi `index.number_of_shards`**: đây là ngoại lệ **chỉ thiết lập lúc tạo**.
+The result is an error indicating that a static setting cannot be updated that way. **Closing the index and calling it again still does not allow changing `index.number_of_shards`**: this is an exception that is **creation-only**.
 
-Các hướng giải quyết thường gặp:
+Common solutions:
 
-| Hướng | Khi cân nhắc | Điều kiện và giới hạn |
+| Approach | When to Consider | Conditions and Limitations |
 |---|---|---|
-| **Tạo index mới + `_reindex`** | Muốn thay primary count, mapping, analyzer hoặc cấu trúc dữ liệu đồng thời | Tạo mapping/settings trước; lập kế hoạch chuyển các ghi đang phát sinh và swap alias |
-| **Split index** | Muốn tăng số primary theo hệ số hợp lệ | Có giới hạn về routing/shard count, yêu cầu source index phù hợp và chuẩn bị không gian lưu trữ; xem phiên bản đang dùng |
-| **Shrink index** | Muốn giảm số primary theo hệ số hợp lệ | Cần thoả điều kiện placement/read-only/size; thường dùng cho index cũ trong lifecycle |
-| **Rollover sang index mới** | Dữ liệu tăng liên tục, cần thay cấu hình index cho những lần ghi mới | Áp settings/template mới cho index mới; backing indices/index cũ không tự thay đổi |
+| **New index + `_reindex`** | Want to change primary count, mappings, analyzers, or data layout together | Create mappings/settings first; plan how to handle in-flight writes and swap aliases |
+| **Split index** | Want to multiply primaries by a valid factor | Restricted by routing/shard counts, requires suitable source index and storage preparation; check your version |
+| **Shrink index** | Want to reduce primaries by a valid factor | Requires placement/read-only/size conditions; often used on older lifecycle indices |
+| **Rollover to a new index** | Data grows continuously and new writes need different index settings | Apply new settings/template to the new index; existing backing indices do not auto-change |
 
-Đặc biệt, `index.number_of_routing_shards` có các điều kiện theo **phiên bản tạo index**; tài liệu 9.x mới ghi nhận thay đổi hành vi định tuyến từ Elasticsearch 9.4. Không lấy một công thức split của index 8.x rồi coi luôn đúng cho mọi index 9.x. Đọc hướng dẫn chính thức của **Split Index API** và thử trên staging trước khi vận hành.
+In particular, `index.number_of_routing_shards` has conditions tied to **index creation version**; newer 9.x documentation notes routing behavior changes starting in Elasticsearch 9.4. Do not take a split formula from an 8.x index and assume it always applies to every 9.x index. Read the official **Split Index API** guide and test on staging before operating.
 
-## 6. Static setting có thể thêm/sửa khi index closed: analysis
+## 6. Static Settings Editable When Closed: Analysis
 
-Không phải mọi static setting đều “chỉ lúc tạo”. Ví dụ tài liệu Update Index Settings cho phép **định nghĩa thêm analyzer mới** sau khi **đóng index**, thay đổi analysis settings, rồi **mở lại**. Lưu ý đây là thao tác **làm index tạm thời không đọc/ghi được**.
+Not every static setting is "creation-only." For example, Update Index Settings documentation allows **adding new analyzer definitions** after **closing the index**, updating analysis settings, and **reopening** it. Note that this operation **temporarily makes the index unreadable and unwritable**.
 
-### 6.1. Thực hành tùy chọn: thêm một analyzer mới
+### 6.1. Optional Practice: Adding a New Analyzer
 
-Chỉ thực hiện trên `settings_lesson_000001` của **lab** nếu bạn đã sẵn sàng tạm ngừng index. Khi close, Elasticsearch chặn các thao tác search/index trên index đó.
+Perform this on the **lab** index `settings_lesson_000001` only if you are ready to pause the index temporarily. When closed, Elasticsearch blocks search/index operations on that index.
 
 ```http
 POST /settings_lesson_000001/_close
@@ -346,7 +346,7 @@ PUT /settings_lesson_000001/_settings
 POST /settings_lesson_000001/_open
 ```
 
-Khi đã mở lại, có thể dùng analyzer mới cho **field mới**, ví dụ:
+Once reopened, the new analyzer can be used for a **new field**, for example:
 
 ```http
 PUT /settings_lesson_000001/_mapping
@@ -366,40 +366,40 @@ POST /settings_lesson_000001/_analyze
 }
 ```
 
-Kết quả `_analyze` thể hiện token `elastic` và `search` theo analyzer đã tạo. **Không** mặc định các document đã index sẽ có giá trị `title_lab_analyzed` hoặc field `title` cũ được phân tích lại. Muốn đổi analyzer cho **field đã tồn tại cùng dữ liệu đã lập chỉ mục**, cách phổ biến là tạo **index mới với mapping đúng** rồi reindex, sau đó chuyển alias.
+The `_analyze` output shows tokens `elastic` and `search` from the created analyzer. Do **not** assume existing indexed documents gain `title_lab_analyzed` values or that the old `title` field is re-analyzed. To change the analyzer of an **existing field along with already-indexed data**, the standard approach is creating a **new index with the right mapping**, reindexing, and switching aliases.
 
-Một số phiên bản API hỗ trợ `PUT /{index}/_settings?reopen=true` để tự đóng/mở index khi áp thay đổi không dynamic. Cơ chế đó **không biến** `number_of_shards` hay index sorting thành settings có thể chỉnh trên index cũ. Đóng/mở tự động vẫn có khoảng gián đoạn; không dùng thay cho kế hoạch nâng cấp trên production.
+Some API versions support `PUT /{index}/_settings?reopen=true` to automatically close/open the index when applying non-dynamic changes. That mechanism **does not make** `number_of_shards` or index sorting editable on an existing index. Automatic close/open still introduces a service interruption; do not use it as a substitute for a production upgrade plan.
 
-### 6.2. Cần biết khi nào **không thể** close index
+### 6.2. Know When You **Cannot** Close an Index
 
-- **Write index của data stream** không thể close. Muốn thay analyzer cho dữ liệu ghi mới, điều chỉnh **index template** rồi **rollover** data stream để nhận backing index mới.
-- Thay index template không cập nhật các backing indices đã tồn tại. Muốn reanalyze dữ liệu cũ, phải tính phương án **data stream/index mới + reindex** tương ứng.
-- Close/open có thể cần thời gian shard recovery; với index lớn và lưu lượng cao, tạo index mới và alias cutover thường ít gián đoạn hơn nếu được chuẩn bị đúng.
+- A **data stream's write index** cannot be closed. To change analyzers for new incoming data, update the **index template** and **rollover** the data stream to get a new backing index.
+- Updating an index template does not update existing backing indices. To re-analyze historical data, plan a corresponding **new data stream/index + reindex**.
+- Close/open may require shard recovery time; for large, high-traffic indices, creating a new index and performing an alias cutover is often less disruptive when properly prepared.
 
-## 7. Alias hỗ trợ thay static settings bằng cách chuyển index
+## 7. Aliases Enable Changing Static Settings by Switching Indices
 
-**Alias** là tên logic mà ứng dụng có thể dùng thay cho tên index vật lý. Alias không thay settings của index; nó giúp backend Java/Spring Data luôn truy vấn một tên ổn định khi thay index phía sau.
+An **alias** is a logical name an application can use instead of a physical index name. An alias does not alter index settings; it allows a Java/Spring Data backend to keep querying one stable name while swapping the index behind it.
 
 ```text
-Trước:
-Ứng dụng → alias learning_articles → learning_articles_v1 (1 primary)
+Before:
+Application → alias learning_articles → learning_articles_v1 (1 primary)
 
-Tạo index mới và chuyển dữ liệu:
+Create new index and migrate data:
                          learning_articles_v1 (1 primary)
                                         |
                                     _reindex
                                         v
                          learning_articles_v2 (2 primaries)
 
-Sau khi xác minh và chuyển alias:
-Ứng dụng → alias learning_articles → learning_articles_v2 (2 primaries)
+After verification and alias switch:
+Application → alias learning_articles → learning_articles_v2 (2 primaries)
 ```
 
-### 7.1. Tạo index đích với static settings mới
+### 7.1. Create the Target Index with New Static Settings
 
-Giả định một hệ thống đã có `learning_articles_v1` với mapping phù hợp và alias `learning_articles`. Trước khi chuyển, cần kiểm tra tình trạng index, mapping, số lượng document và hoạt động ghi thực tế.
+Assume a system already has `learning_articles_v1` with suitable mappings and alias `learning_articles`. Before switching, verify index health, mappings, document counts, and actual write activity.
 
-Ví dụ lab độc lập dưới đây tạo đầy đủ cả hai thế hệ:
+The standalone lab example below creates both generations:
 
 ```http
 PUT /learning_articles_v1
@@ -450,9 +450,9 @@ PUT /learning_articles_v2
 }
 ```
 
-`is_write_index: true` chỉ định index nhận các thao tác ghi khi alias được dùng cho ghi. Alias có thể trỏ đến nhiều index, nên cần quản lý write target tường minh để tránh lỗi ghi hoặc ghi sai nơi.
+`is_write_index: true` designates the index that receives write operations when the alias is used for writing. Because an alias can point to multiple indices, manage the write target explicitly to avoid write errors or writing to the wrong index.
 
-### 7.2. Reindex không tự mang mọi cấu hình sang index mới
+### 7.2. Reindex Does Not Carry Over All Configurations Automatically
 
 ```http
 POST /_reindex?wait_for_completion=true
@@ -470,13 +470,13 @@ GET /learning_articles_v2/_count
 GET /learning_articles_v2/_settings/index.number_of_shards
 ```
 
-`_reindex` sao chép document từ source sang destination; bạn phải **tạo trước** destination với settings, mappings và thiết kế phù hợp. Reindex không tự sao chép đầy đủ mapping/settings/alias từ source sang dest. Số lượng document bằng nhau chỉ là kiểm tra ban đầu; trong chuyển đổi thực tế còn cần kiểm tra nội dung, truy vấn, aggregation, analyzer, mapping, ID, routing, versioning và tiến trình ghi đồng thời.
+`_reindex` copies documents from source to destination; you must **pre-create** the destination with appropriate settings, mappings, and design. Reindex does not automatically copy all mappings/settings/aliases from source to dest. Matching document counts are only an initial check; in real migrations you must also verify content, queries, aggregations, analyzers, mappings, IDs, routing, versioning, and concurrent writes.
 
-**Điểm quan trọng khi có ghi liên tục:** Nếu v1 vẫn nhận ghi trong lúc reindex, dữ liệu mới/đã sửa có thể không xuất hiện đầy đủ trong v2. Muốn chuyển an toàn, cần chiến lược được kiểm thử như tạm dừng ghi trong cửa sổ ngắn + đồng bộ thay đổi cuối, dual-write/CDC có kiểm soát, hoặc snapshot/reconciliation tùy hệ thống. Một lần `_reindex` rồi swap alias ngay **không đảm bảo** không mất cập nhật.
+**Crucial point under continuous writes:** If v1 still receives writes during reindex, new/updated data may be incomplete in v2. To switch safely, use a tested strategy such as a brief write pause + final delta sync, controlled dual-write/CDC, or snapshot/reconciliation depending on the system. Running `_reindex` once and immediately swapping aliases **does not guarantee** zero lost updates.
 
-### 7.3. Chuyển alias trong một request
+### 7.3. Switch the Alias in One Request
 
-Sau khi xác minh v2 và đồng bộ các ghi phát sinh:
+After verifying v2 and syncing in-flight writes:
 
 ```http
 POST /_aliases
@@ -509,17 +509,17 @@ GET /learning_articles/_search
 }
 ```
 
-Các thao tác `remove` và `add` được gửi cùng **Aliases API** để chuyển đích trong một cập nhật cluster state, tránh giai đoạn alias bị xóa rồi mới được tạo bằng hai request độc lập. Dù alias chuyển nguyên tử, **đồng bộ ghi và tính nhất quán dữ liệu** giữa v1/v2 vẫn cần kế hoạch riêng. Cũng cần giữ v1 cho đến khi kiểm chứng và xác lập phương án quay lui/khôi phục; không vội xóa index cũ.
+The `remove` and `add` actions are sent together in the **Aliases API** to switch the target within a single cluster state update, avoiding a gap where the alias is deleted before being recreated by two separate requests. Even though the alias switch is atomic, **write synchronization and data consistency** between v1/v2 still require a separate plan. Also keep v1 until verification is complete and a rollback/recovery plan is established; do not rush to delete the old index.
 
-Trong ứng dụng, URL search/ghi hoặc cấu hình repository nên trỏ tới alias `learning_articles`, tránh hard-code `learning_articles_v1`. Cách này hữu ích khi đổi number of primary shards, thay analyzer/mapping hoặc triển khai phiên bản chỉ mục mới.
+In applications, search/write URLs or repository configs should point to the `learning_articles` alias rather than hard-coding `learning_articles_v1`. This is useful when changing the number of primary shards, altering analyzers/mappings, or deploying new index versions.
 
-## 8. Index templates, data streams và quyền ưu tiên cấu hình
+## 8. Index Templates, Data Streams, and Configuration Precedence
 
-### 8.1. Template chỉ áp cho index tạo trong tương lai
+### 8.1. Templates Apply Only to Future Indices
 
-`PUT /_index_template/{name}` định nghĩa cấu hình được áp khi tạo index/data stream backing index mới. Các thay đổi trong template **không làm index đang tồn tại tự đổi**. Điều này đặc biệt quan trọng với static settings.
+`PUT /_index_template/{name}` defines configurations applied when creating new indices or data stream backing indices. Changes to a template **do not cause existing indices to change automatically**. This is especially important for static settings.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /_index_template/learning_articles_template
@@ -542,118 +542,118 @@ PUT /_index_template/learning_articles_template
 }
 ```
 
-Các index mới khớp pattern và được template đó áp dụng sẽ nhận cấu hình tương ứng, trừ khi có cấu hình ưu tiên cao hơn. Khi **Create Index API** truyền settings/mappings trực tiếp, chúng có thể ghi đè phần trùng với template. Nếu nhiều template khớp tên, Elasticsearch chọn template theo **priority**; component templates được hợp nhất theo quy tắc ưu tiên riêng.
+New indices matching the pattern and matched by this template receive the corresponding configuration unless overridden by higher-precedence settings. When the **Create Index API** passes settings/mappings directly, they can override matching parts of the template. If multiple templates match a name, Elasticsearch picks the template by **priority**; component templates merge according to their own precedence rules.
 
-**Ví dụ không nên nhầm:** cập nhật template từ `number_of_shards:1` sang `2` sẽ không “nâng” một index cũ từ 1 primary thành 2 primary. Bạn cần tạo thế hệ index mới rồi chuyển dữ liệu/alias hoặc rollover đúng ngữ cảnh.
+**Common misconception to avoid:** updating a template from `number_of_shards:1` to `2` will not "upgrade" an existing index from 1 primary to 2 primaries. You must create a new index generation and migrate data/aliases or rollover as appropriate.
 
-### 8.2. Data stream có những khác biệt gì?
+### 8.2. How Are Data Streams Different?
 
-Data stream gồm các **backing indices** và một **write index** tại mỗi thời điểm. Khi gọi Update Index Settings API lên tên data stream, thay đổi setting thường được áp dụng đến các backing indices được target theo hợp đồng API; muốn chỉ thay một backing index cụ thể cần gọi chính xác tên/đối tượng hỗ trợ. Riêng việc đổi analysis cho write index không thể thực hiện bằng cách đóng nó; hãy cập nhật template rồi rollover. Các backing indices cũ không tự reanalyze.
+A data stream consists of **backing indices** and a single **write index** at any given time. When calling the Update Index Settings API on a data stream name, setting changes generally apply to targeted backing indices according to the API contract; to update only one specific backing index, target its exact supported name/target. In particular, changing analysis for the write index cannot be done by closing it; update the template and rollover instead. Existing backing indices are not automatically re-analyzed.
 
-Với Elastic Cloud **Serverless**, chỉ một tập con index settings được hỗ trợ; mặc định refresh và khả năng thao tác shard khác self-managed. Không đem tất cả lệnh quản trị node/index lifecycle của self-managed sang Serverless mà chưa đọc danh mục supported settings.
+On Elastic Cloud **Serverless**, only a subset of index settings is supported; default refresh and shard management capabilities differ from self-managed clusters. Never transfer all self-managed node/index lifecycle commands to Serverless without consulting the supported settings catalog.
 
-### 8.3. Đừng nhầm với cluster settings
+### 8.3. Do Not Confuse with Cluster Settings
 
-`index.refresh_interval` là per-index. Trong khi đó, chẳng hạn `cluster.routing.allocation.*` là settings ở cấp cluster, được cập nhật qua `PUT /_cluster/settings` và có ảnh hưởng rộng hơn. Việc một cluster setting được ghi là **dynamic** trong tài liệu không có nghĩa nó có thể gửi qua `PUT /{index}/_settings`.
+`index.refresh_interval` is per-index. By contrast, settings such as `cluster.routing.allocation.*` are cluster-level settings updated via `PUT /_cluster/settings` with broader impact. Just because a cluster setting is documented as **dynamic** does not mean it can be sent to `PUT /{index}/_settings`.
 
-## 9. Tác động lên tìm kiếm, dữ liệu và Java/Spring Data Elasticsearch
+## 9. Impact on Search, Data, and Java/Spring Data Elasticsearch
 
-| Thay đổi | Tác động tích cực có thể có | Rủi ro hoặc điểm cần đo |
+| Change | Potential Positive Impact | Risks or Metrics to Measure |
 |---|---|---|
-| Tăng `number_of_replicas` | Dự phòng và throughput đọc khi đủ node | Disk/CPU/network, recovery, replica unassigned nếu thiếu node |
-| Tăng `refresh_interval` | Giảm tần suất refresh, có thể cải thiện bulk ingest | Kết quả search nhìn thấy ghi mới muộn hơn |
-| Đặt `refresh_interval: -1` | Tránh refresh định kỳ trong giai đoạn bulk | Cần cơ chế phục hồi refresh và đo tính hiển thị dữ liệu |
-| Tăng `max_result_window` | Cho phép dùng `from + size` lớn hơn trong ngắn hạn | Tăng bộ nhớ và thời gian xử lý; dễ đẩy p95/p99 lên |
-| Đổi index sorting ở index mới | Có thể tối ưu truy vấn/sắp xếp phù hợp | Chi phí ghi/merge cao hơn, cần benchmark trước khi quyết định |
-| Đổi analyzer bằng index mới | Sửa hành vi full-text search/relevance, xử lý ngôn ngữ phù hợp | Kết quả search thay đổi; cần reindex và so sánh chất lượng |
-| Thay primary shard count bằng index mới | Phân bố dữ liệu/tài nguyên phù hợp hơn | Reindex, routing, latency, dung lượng và cutover phức tạp |
+| Increase `number_of_replicas` | Redundancy and read throughput when nodes suffice | Disk/CPU/network, recovery, unassigned replicas if nodes are lacking |
+| Increase `refresh_interval` | Fewer refreshes, can improve bulk ingest | Search results reflect new writes later |
+| Set `refresh_interval: -1` | Avoids periodic refresh during bulk phases | Needs a mechanism to restore refresh and measure visibility |
+| Increase `max_result_window` | Allows larger `from + size` short-term | Increases memory and processing time; easily pushes p95/p99 up |
+| Change index sorting on a new index | Can optimize matching queries/sorts | Higher write/merge cost; benchmark before deciding |
+| Change analyzer via a new index | Fixes full-text search/relevance behavior and language handling | Search results change; requires reindexing and quality comparison |
+| Change primary shard count via a new index | Better distribution of data/resources | Reindex, routing, latency, storage, and complex cutover |
 
-Trong Java API Client, các thao tác tương ứng được nhóm theo **Indices API** (ví dụ `indices.getSettings`, `indices.putSettings`, `indices.create`); còn truy vấn qua **Search API**. Với Spring Data Elasticsearch, API thao tác index thường đi qua `IndexOperations` hoặc layer quản trị riêng tùy phiên bản Spring Data. Chỉ tài khoản quản trị/pipeline nên có quyền sửa index settings; service tìm kiếm của người dùng cuối nên giữ quyền **read** trên index/alias cần thiết.
+In the Java API Client, corresponding operations are grouped under **Indices API** (e.g., `indices.getSettings`, `indices.putSettings`, `indices.create`), while queries go through **Search API**. In Spring Data Elasticsearch, index operations typically go through `IndexOperations` or a dedicated admin layer depending on the Spring Data version. Only administrative accounts/pipelines should have permission to alter index settings; end-user search services should keep **read** privileges on the necessary indices/aliases.
 
-Gợi ý thiết kế cho ứng dụng Spring Boot:
+Design tips for Spring Boot applications:
 
-1. Dùng tên alias cố định như `learning_articles` trong repository hoặc nơi phát sinh search request.
-2. Giữ **settings/mappings/template** dưới sự kiểm soát phiên bản của dự án, có review tương tự thay đổi schema database.
-3. Dùng migration/admin job chuyên trách để tạo index mới, reindex và swap alias; không tự thay đổi settings nhạy cảm trong từng request người dùng.
-4. Đo p50/p95/p99 search latency, search freshness, indexing throughput, số replica unassigned và disk sau mỗi lần đổi cấu hình.
-5. Nếu đổi analyzer, so sánh **relevance scoring**, kết quả tìm kiếm tiếng Việt và aggregation trên tập truy vấn chuẩn, không chỉ so số document.
+1. Use a fixed alias name such as `learning_articles` in repositories or search request callers.
+2. Keep **settings/mappings/templates** under project version control, reviewed similarly to database schema changes.
+3. Use a dedicated migration/admin job to create new indices, reindex, and swap aliases; do not alter sensitive settings inside user request paths.
+4. Measure p50/p95/p99 search latency, search freshness, indexing throughput, unassigned replica count, and disk usage after every config change.
+5. When changing analyzers, compare **relevance scoring**, Vietnamese search results, and aggregations on a baseline query set rather than comparing document counts alone.
 
-## 10. Kiểm tra trước và sau khi cập nhật
+## 10. Checks Before and After Updating
 
-Một quy trình thực hành an toàn có thể gồm các bước:
+A safe operational checklist may include:
 
-1. **Xác nhận đối tượng:** index nào, alias nào, có thuộc data stream không, self-managed hay Serverless, version nào?
-2. **Phân loại:** kiểm tra setting trên tài liệu chính thức đúng phiên bản; nó dynamic, static-closed hay static-create-only?
-3. **Ghi nhận trạng thái ban đầu:** `GET /{index}/_settings`, mapping, health, shard placement, traffic và metrics liên quan.
-4. **Ước lượng tác động:** có đổi độ mới dữ liệu, tạo replica, tăng dung lượng, ngừng index khi close, hoặc yêu cầu reindex không?
-5. **Áp trên staging/lab:** thay đúng setting cần thiết; tránh `PUT /_settings` toàn cluster khi chỉ muốn target một index.
-6. **Readback:** đọc lại giá trị setting, kiểm tra `acknowledged` và tình trạng shard/cluster.
-7. **Đo chất lượng vận hành:** trước/sau ở cùng workload, theo dõi error/timeout, p95/p99, throughput, refresh, recovery và query correctness.
-8. **Khôi phục hoặc chuyển tiếp:** reset dynamic setting bằng `null` nếu cần; với static settings, dùng kế hoạch index versioning và alias cutover/khôi phục đã thử nghiệm.
+1. **Confirm target:** which index, which alias, is it part of a data stream, self-managed or Serverless, which version?
+2. **Classify:** check the setting in the official docs for that exact version; is it dynamic, static-closed, or static-create-only?
+3. **Capture baseline:** `GET /{index}/_settings`, mappings, health, shard placement, traffic, and relevant metrics.
+4. **Estimate impact:** will it change data freshness, create replicas, increase storage, close the index, or require reindexing?
+5. **Apply on staging/lab:** change only the necessary setting; avoid cluster-wide `PUT /_settings` when targeting a single index.
+6. **Readback:** read back the setting value, check `acknowledged`, and inspect shard/cluster status.
+7. **Measure operational quality:** compare before/after under the same workload, tracking errors/timeouts, p95/p99, throughput, refresh, recovery, and query correctness.
+8. **Revert or proceed:** reset dynamic settings with `null` if needed; for static settings, follow the tested index versioning and alias cutover/rollback plan.
 
-### Phân biệt ba kiểu "khôi phục"
+### Distinguishing Three Types of "Revert"
 
-- **Reset dynamic về default:** `PUT /{index}/_settings` với giá trị `null` để bỏ override tường minh.
-- **Quay lại cấu hình cũ:** đặt lại **giá trị cụ thể đã ghi nhận**, vì default không nhất thiết giống giá trị cũ.
-- **Rollback sau reindex/alias cutover:** muốn đưa alias về v1 thì phải xét các ghi đã phát sinh trên v2, mapping tương thích và đồng bộ hai chiều; đổi alias ngược một mình không giúp dữ liệu mới quay lại v1.
+- **Reset dynamic to default:** `PUT /{index}/_settings` with `null` to remove an explicit override.
+- **Revert to previous configuration:** explicitly set the **recorded previous value**, since the default is not necessarily the same as the prior value.
+- **Rollback after reindex/alias cutover:** pointing the alias back to v1 requires accounting for writes that occurred on v2, mapping compatibility, and bidirectional syncing; flipping the alias back alone does not move new data back to v1.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `illegal_argument_exception` khi cập nhật `number_of_shards` | Setting chỉ cho phép lúc tạo index | Tạo index mới/reindex hoặc xem Split/Shrink API theo điều kiện |
-| API báo setting không dynamic trên open index | Setting thuộc loại static | Xem tài liệu: có cho phép cập nhật khi closed không; cân nhắc downtime |
-| Close index rồi vẫn không cập nhật index sorting | `index.sort.*` chỉ thiết lập lúc tạo | Tạo index mới với index sorting, reindex |
-| PUT settings thành công nhưng index yellow | Replica không thể được cấp phát đủ | `GET /_cluster/health/{index}`, `GET /_cat/shards/{index}`, allocation explain |
-| Document mới chưa có trong search | Chưa refresh theo chu kỳ/điều kiện | Xem `refresh_interval`, cơ chế `refresh=wait_for` và freshness SLO |
-| Deep pagination chậm sau khi tăng `max_result_window` | Heap và fan-out tăng theo `from + size` | Sử dụng `search_after`/PIT hoặc đổi chiến lược phân trang |
-| Template đã sửa nhưng index cũ không đổi | Template chỉ áp khi index/backing index được tạo | Rollover hoặc migration index mới |
-| `_reindex` hoàn tất nhưng thiếu cập nhật mới | Vẫn có luồng ghi vào source trong lúc reindex | Reconciliation/catch-up, tạm dừng ghi hoặc dual-write có kiểm soát |
-| `403 security_exception` | Tài khoản thiếu `manage` hoặc quyền phù hợp | Dùng tài khoản quản trị có quyền tối thiểu cần thiết |
-| Một setting hợp lệ trên self-managed bị từ chối ở Serverless | Không thuộc tập settings được hỗ trợ ở Serverless | Tra danh mục supported settings và mô hình quản lý của Serverless |
+| `illegal_argument_exception` when updating `number_of_shards` | Setting is creation-only | Create a new index/reindex or evaluate Split/Shrink API if eligible |
+| API reports setting is not dynamic on an open index | Setting is static | Check docs: is it updatable when closed? Consider downtime |
+| Closed index still cannot update index sorting | `index.sort.*` is creation-only | Create a new index with index sorting and reindex |
+| PUT settings succeeds, but index is yellow | Replicas cannot all be allocated | `GET /_cluster/health/{index}`, `GET /_cat/shards/{index}`, allocation explain |
+| New documents not appearing in search | Periodic/conditional refresh hasn't run yet | Check `refresh_interval`, `refresh=wait_for`, and freshness SLO |
+| Slow deep pagination after increasing `max_result_window` | Heap and fan-out grow with `from + size` | Use `search_after`/PIT or revise pagination strategy |
+| Template updated, but existing indices unchanged | Template applies only at index/backing index creation | Rollover or migrate to a new index |
+| `_reindex` completed, but recent updates missing | Writes continued hitting the source during reindex | Reconciliation/catch-up, write pause, or controlled dual-write |
+| `403 security_exception` | Account lacks `manage` or required privileges | Use an admin account with least-privilege permissions |
+| Setting valid on self-managed rejected on Serverless | Not in the Serverless supported settings set | Check the supported settings catalog and Serverless management model |
 
-Đừng bỏ qua nội dung `error.type`, `error.reason` và tên index/setting trong phản hồi HTTP lỗi. Một lỗi cấu hình của **index cụ thể** cũng không nên được xử lý bằng cách thay các cài đặt **toàn cluster** khi không cần.
+Do not ignore `error.type`, `error.reason`, and the index/setting name in HTTP error responses. Likewise, a configuration issue on a **specific index** should not be solved by changing **cluster-wide** settings unnecessarily.
 
-## 12. Câu hỏi và bài tập tự kiểm tra
+## 12. Self-Check Questions and Exercises
 
-**Câu 1.** Tạo index `books` với `number_of_shards: 1`. Sau khi lưu 10 triệu document, dùng `PUT /books/_settings` đổi lên 4 primary shards được không?  
-*Gợi ý:* Không. Đây là static setting **chỉ lúc tạo**; cân nhắc split/shrink theo điều kiện hoặc index mới + reindex.
+**Q1.** Create index `books` with `number_of_shards: 1`. After storing 10 million documents, can you use `PUT /books/_settings` to change it to 4 primary shards?  
+*Hint:* No. That is a **creation-only** static setting; consider split/shrink under preconditions or a new index + reindex.
 
-**Câu 2.** Có hai data nodes, index đang `number_of_replicas: 0`. Tăng lên 1 có cần close index không, và phải kiểm tra thêm gì?  
-*Gợi ý:* Đây là **dynamic**; không cần close. Kiểm tra shard allocation, disk, recovery và cluster health.
+**Q2.** You have two data nodes and an index with `number_of_replicas: 0`. Does increasing it to 1 require closing the index, and what else must you check?  
+*Hint:* It is **dynamic**; no need to close. Check shard allocation, disk, recovery, and cluster health.
 
-**Câu 3.** `index.refresh_interval: "10s"` và `index.refresh_interval: -1` khác gì nhau?  
-*Gợi ý:* 10 giây là chu kỳ refresh định kỳ; `-1` tắt periodic refresh. Không đồng nghĩa dữ liệu sẽ không bao giờ được refresh bằng cơ chế khác.
+**Q3.** How do `index.refresh_interval: "10s"` and `index.refresh_interval: -1` differ?  
+*Hint:* 10 seconds is the periodic refresh interval; `-1` disables periodic refresh. It does not mean data will never be refreshed by other mechanisms.
 
-**Câu 4.** `index.max_result_window` thay được khi index đang mở. Có nên đặt từ 10.000 lên một triệu để pagination thuận tiện?  
-*Gợi ý:* Không nên chỉ vì API chấp nhận; cần đo memory/latency và xem `search_after`/PIT.
+**Q4.** `index.max_result_window` can be changed while the index is open. Should you raise it from 10,000 to 1,000,000 for convenient pagination?  
+*Hint:* Do not do so just because the API accepts it; measure memory/latency and consider `search_after`/PIT.
 
-**Câu 5.** Vì sao thêm custom analyzer trong một index đã đóng **không** tự thay đổi cách phân tích các document cũ?  
-*Gợi ý:* Các token đã được lập chỉ mục theo analyzer cũ; cần index lại dữ liệu với mapping phù hợp.
+**Q5.** Why does adding a custom analyzer on a closed index **not** automatically change how older documents are analyzed?  
+*Hint:* Tokens were already indexed using the old analyzer; you must reindex data with the appropriate mapping.
 
-**Câu 6.** Cập nhật index template từ 1 primary sang 3 primary có làm tăng shard của các index đã tồn tại không?  
-*Gợi ý:* Không. Template áp lên index/backing index được tạo sau đó.
+**Q6.** Does updating an index template from 1 primary to 3 primaries increase shards on already-existing indices?  
+*Hint:* No. Templates apply to indices/backing indices created afterward.
 
-**Câu 7.** Reindex xong và đổi alias nguyên tử thì đã chắc chắn không mất bản cập nhật mới nhất chưa?  
-*Gợi ý:* Chưa; cần thiết kế đồng bộ thay đổi đã ghi trong lúc reindex và xác minh trước cutover.
+**Q7.** Once reindexing finishes and the alias is switched atomically, are you guaranteed not to lose the latest updates?  
+*Hint:* Not yet; you need a plan to sync changes written during reindexing and verify before cutover.
 
-**Câu 8.** Tại sao `number_of_replicas: 1` có thể hiển thị trong settings nhưng index vẫn yellow?  
-*Gợi ý:* Giá trị cấu hình là mục tiêu, replica còn phải được **cấp phát** thành công trên node hợp lệ.
+**Q8.** Why can `number_of_replicas: 1` show up in settings while the index stays yellow?  
+*Hint:* The setting value is the target; replicas still have to be successfully **allocated** on eligible nodes.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-1. [Index settings — static vs dynamic, mô-đun cài đặt](https://www.elastic.co/docs/reference/elasticsearch/index-settings).
+1. [Index settings — static vs dynamic, setting modules](https://www.elastic.co/docs/reference/elasticsearch/index-settings).
 2. [General index settings — number_of_shards, replicas, refresh_interval, max_result_window](https://www.elastic.co/docs/reference/elasticsearch/index-settings/index-modules).
 3. [Get index settings API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-get-settings).
-4. [Update index settings API — update, reset mặc định, reopen và analyzer](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-put-settings).
+4. [Update index settings API — update, reset to default, reopen, and analyzers](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-put-settings).
 5. [Create index API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-create).
-6. [Close index API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-close) và [Open index API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-open).
+6. [Close index API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-close) and [Open index API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-open).
 7. [Index sorting settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/sorting).
-8. [Index templates](https://www.elastic.co/docs/manage-data/data-store/templates) và [Create/update index template API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-put-index-template).
-9. [Index aliases — điều phối việc chuyển index](https://www.elastic.co/docs/manage-data/data-store/aliases).
+8. [Index templates](https://www.elastic.co/docs/manage-data/data-store/templates) and [Create/update index template API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-put-index-template).
+9. [Index aliases — coordinating index transitions](https://www.elastic.co/docs/manage-data/data-store/aliases).
 10. [Reindex API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-reindex).
-11. [Split index API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-split) và [Shrink index API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-shrink).
+11. [Split index API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-split) and [Shrink index API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-shrink).
 12. [Search after / pagination](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results).
-13. [Serverless index settings được hỗ trợ](https://www.elastic.co/docs/reference/elasticsearch/index-settings/serverless-index-settings).
+13. [Supported Serverless index settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/serverless-index-settings).
 
-Tính **static/dynamic**, khả năng close/open và giới hạn của từng setting được định nghĩa theo **từng phiên bản Elasticsearch và cách triển khai**. Khi quyết định thay đổi production, hãy dựa trên tài liệu API hiện hành, số liệu của cluster và kế hoạch phục hồi đã kiểm thử.
+**Static/dynamic** classification, close/open support, and limits of each setting are defined per **Elasticsearch version and deployment type**. When making production changes, rely on current API documentation, cluster metrics, and a tested recovery plan.

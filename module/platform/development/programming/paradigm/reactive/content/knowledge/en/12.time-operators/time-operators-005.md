@@ -1,53 +1,53 @@
-# throttle và sample: lựa chọn giá trị theo nhịp thời gian
+# throttle and sample: Selecting Values by Time Cadence
 
-Trong một luồng sự kiện, nguồn có thể phát nhiều giá trị hơn mức mà ứng dụng cần hiển thị hoặc xử lý. Ví dụ, giao diện theo dõi giá cổ phiếu có thể nhận hàng trăm cập nhật mỗi giây nhưng chỉ cần làm mới màn hình vài lần mỗi giây. Một dịch vụ nhận thay đổi từ ô tìm kiếm có thể chỉ cần gửi truy vấn sau khi người dùng ngừng gõ. Trong những trường hợp này, ta cần chọn giá trị theo thời gian và quyết định những giá trị trung gian nào có thể bỏ qua.
+In an event stream, a source may emit more values than an application needs to display or process. For example, a stock-price monitoring UI may receive hundreds of updates per second while only needing to refresh the screen a few times per second. A service receiving changes from a search box may only need to issue a query after the user stops typing. In these situations, we need to select values over time and decide which intermediate values can be skipped.
 
-Project Reactor cung cấp các toán tử sample, sampleFirst và sampleTimeout để xử lý những nhu cầu khác nhau. Trong nhiều thư viện reactive khác, các hành vi tương ứng thường được gọi là throttleLast, throttleFirst và debounce. Tên gọi giữa các thư viện không hoàn toàn thống nhất, vì vậy hãy hiểu quy tắc phát giá trị thay vì chỉ dựa vào tên.
+Project Reactor provides the operators `sample`, `sampleFirst`, and `sampleTimeout` to address different needs. In many other reactive libraries, the corresponding behaviors are commonly called `throttleLast`, `throttleFirst`, and `debounce`. Naming across libraries is not completely uniform, so understand the value-selection rules rather than relying solely on operator names.
 
-Bài học thuộc chương **Thời gian** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; các toán tử theo thời gian trong bài được vận dụng cùng Mono, Flux, scheduler, xử lý lỗi và kiểm thử pipeline Java.
+This lesson belongs to the **Time** chapter of the **REACTIVE_PROGRAMMING** module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; the time-based operators in this lesson are applied alongside `Mono`, `Flux`, schedulers, error handling, and Java pipeline testing.
 
-Các ví dụ sử dụng Project Reactor. Những tên như marketFeed, queryChanges, log hoặc Event đại diện cho thành phần của ứng dụng; hãy thay bằng kiểu và bean thực tế của dự án.
+The examples use Project Reactor. Names such as `marketFeed`, `queryChanges`, `log`, or `Event` represent application components; replace them with your project's actual types and beans.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cách sample chọn giá trị mới nhất theo các nhịp lấy mẫu định kỳ.
-- Phân biệt sample với sampleFirst và hiểu hành vi thường được gọi là throttleLast, throttleFirst.
-- Dùng sampleTimeout để chỉ phát giá trị sau một khoảng thời gian không có sự kiện mới.
-- Chọn scheduler và khoảng thời gian phù hợp với mục đích xử lý.
-- Giải thích vì sao các toán tử lấy mẫu làm mất một số giá trị và không thay thế backpressure.
-- Kiểm thử các nhịp lấy mẫu và hành vi loại bỏ giá trị bằng StepVerifier.
+- Explain how `sample` selects the latest value at periodic sampling intervals.
+- Distinguish `sample` from `sampleFirst` and understand behaviors commonly known as `throttleLast` and `throttleFirst`.
+- Use `sampleTimeout` to emit a value only after a period with no new events.
+- Choose a scheduler and time interval appropriate for the processing purpose.
+- Explain why sampling operators drop some values and do not replace backpressure.
+- Test sampling cadences and value-dropping behavior using `StepVerifier`.
 
-## 1. Vì sao cần lấy mẫu theo thời gian?
+## 1. Why Sample by Time?
 
-Giả sử một nguồn phát nhiệt độ liên tục:
+Suppose a source emits temperature readings continuously:
 
 ~~~java
 Flux<Temperature> readings = sensor.readings();
 ~~~
 
-Nếu cảm biến phát 100 mẫu mỗi giây nhưng giao diện chỉ cần cập nhật 2 lần mỗi giây, gửi tất cả mẫu đến giao diện có thể gây lãng phí băng thông và công việc render. Ta có thể chọn một giá trị đại diện trong mỗi khoảng thời gian:
+If the sensor emits 100 samples per second while the UI only needs to update twice per second, sending every sample to the UI can waste bandwidth and rendering work. We can select one representative value within each time interval:
 
 ~~~java
 Flux<Temperature> displayReadings =
     readings.sample(Duration.ofMillis(500));
 ~~~
 
-sample lấy giá trị mới nhất đã nhận được tại mỗi nhịp lấy mẫu. Nếu có nhiều mẫu đến trong 500 ms, các mẫu cũ hơn trong cùng khoảng bị bỏ qua và chỉ giá trị mới nhất được phát tại nhịp lấy mẫu. Nếu không có giá trị mới trong một khoảng, toán tử không tạo ra một phần tử giả.
+`sample` picks the latest value received at each sampling tick. If multiple samples arrive within 500 ms, older samples in the same interval are skipped and only the latest value is emitted at the sampling tick. If no new value arrives during an interval, the operator does not fabricate a dummy element.
 
-Lấy mẫu hữu ích khi trạng thái mới nhất có giá trị hơn toàn bộ lịch sử cập nhật. Ví dụ:
+Sampling is useful when the latest state is more valuable than the full update history. For example:
 
-- Giao diện giám sát chỉ cần trạng thái mới nhất theo chu kỳ.
-- Dashboard cần giảm số lần cập nhật biểu đồ.
-- Luồng telemetry có thể bỏ các mẫu trung gian khi mục tiêu là quan sát xu hướng.
-- Bộ tổng hợp cần lấy một giá trị gần nhất tại các thời điểm định kỳ.
+- A monitoring UI only needs the latest status periodically.
+- A dashboard needs to reduce the frequency of chart updates.
+- A telemetry stream can drop intermediate samples when the goal is observing trends.
+- An aggregator needs one most-recent value at periodic points in time.
 
-Không nên lấy mẫu nếu mọi sự kiện đều phải được xử lý, chẳng hạn giao dịch thanh toán, thay đổi số dư, sự kiện kiểm toán hoặc lệnh điều khiển thiết bị. Khi đó, bỏ một sự kiện có thể làm sai kết quả nghiệp vụ.
+Do not sample if every event must be processed—such as payment transactions, balance changes, audit events, or device control commands. In those cases, dropping an event can produce incorrect business results.
 
-## 2. sample: phát giá trị mới nhất theo nhịp định kỳ
+## 2. sample: Emitting the Latest Value on a Periodic Cadence
 
-sample(Duration) lấy mẫu theo một khoảng thời gian cố định. Mỗi nhịp, toán tử phát giá trị mới nhất mà nó đã nhận được kể từ nhịp lấy mẫu trước:
+`sample(Duration)` samples on a fixed time interval. On each tick, the operator emits the latest value it has received since the previous sampling tick:
 
 ~~~java
 Flux<PriceUpdate> sampledPrices =
@@ -55,22 +55,22 @@ Flux<PriceUpdate> sampledPrices =
         .sample(Duration.ofMillis(250));
 ~~~
 
-Với khoảng lấy mẫu 250 ms, một giây có khoảng bốn nhịp lấy mẫu. Nếu trong một khoảng có các giá trị lần lượt là 101, 102, 103, giá trị mới nhất tại nhịp là 103 sẽ được chọn. Hai giá trị trước đó không được chuyển tiếp xuống downstream.
+With a 250 ms sampling interval, there are roughly four sampling ticks per second. If values 101, 102, and 103 arrive within one interval, the latest value at the tick—103—is selected. The two earlier values are not forwarded downstream.
 
-Có thể hình dung luồng hoạt động như sau:
+You can picture the flow as follows:
 
 ~~~text
-Sự kiện từ nguồn:  A  B C     D E F G       H
-                    |  | |     | | | |       |
-Nhịp lấy mẫu:       ^          ^             ^
-Giá trị được phát:  C          G             H
+Source events:   A  B C     D E F G       H
+                 |  | |     | | | |       |
+Sampling ticks:  ^          ^             ^
+Emitted values:  C          G             H
 ~~~
 
-Sơ đồ minh họa: tại mỗi nhịp, sample lấy giá trị mới nhất đã nhận được trước nhịp đó. Vị trí thực tế của nhịp phụ thuộc scheduler và thời điểm subscription bắt đầu.
+The diagram illustrates: at each tick, `sample` takes the latest value received before that tick. The actual timing of ticks depends on the scheduler and when subscription began.
 
-### Dùng sampler Publisher
+### Using a Sampler Publisher
 
-Ngoài Duration, Reactor có thể lấy mẫu theo một Publisher phát tín hiệu nhịp:
+Besides `Duration`, Reactor can sample based on a `Publisher` emitting tick signals:
 
 ~~~java
 Flux<MetricSnapshot> snapshots =
@@ -78,13 +78,13 @@ Flux<MetricSnapshot> snapshots =
         .sample(Flux.interval(Duration.ofSeconds(1)));
 ~~~
 
-Flux.interval phát một tín hiệu mỗi giây. Mỗi tín hiệu sampler yêu cầu sample phát giá trị mới nhất đang chờ từ metricEvents, nếu có. Cách này hữu ích khi nhịp lấy mẫu đến từ một nguồn khác, chẳng hạn lịch điều phối hoặc tín hiệu đồng bộ hóa.
+`Flux.interval` emits a signal every second. Each sampler signal asks `sample` to emit the latest pending value from `metricEvents`, if any exists. This is useful when the sampling cadence comes from another source, such as a scheduling trigger or synchronization signal.
 
-Sampler chỉ xác định thời điểm lấy mẫu. Nó không tạo giá trị dữ liệu thay cho nguồn chính và không làm chậm nguồn chính. Nếu nguồn phát nhanh hơn nhịp lấy mẫu, các giá trị trung gian sẽ bị bỏ theo chủ đích.
+The sampler only determines when sampling happens. It does not produce data values on behalf of the primary source and does not slow down the primary source. If the source emits faster than the sampling cadence, intermediate values are intentionally dropped.
 
-### Chọn scheduler cho nhịp lấy mẫu
+### Choosing a Scheduler for the Sampling Cadence
 
-Với overload nhận Duration, Reactor sử dụng scheduler mặc định dành cho các thao tác thời gian. Khi cần kiểm soát nơi phát nhịp, có thể dùng overload nhận Scheduler:
+With the `Duration` overload, Reactor uses the default scheduler for time operations. When you need control over where ticks are emitted, use the overload accepting a `Scheduler`:
 
 ~~~java
 Flux<MetricSnapshot> snapshots =
@@ -95,11 +95,11 @@ Flux<MetricSnapshot> snapshots =
         );
 ~~~
 
-Chọn scheduler phù hợp với đặc điểm ứng dụng và cách quản lý thời gian. Trong kiểm thử, scheduler ảo của Reactor giúp điều khiển thời gian mà không phải chờ thật. Không nên dùng một scheduler bị chặn bởi công việc đồng bộ kéo dài để phát nhịp lấy mẫu, vì nhịp có thể bị trễ so với dự kiến.
+Choose a scheduler matching the application's characteristics and time-management model. In tests, Reactor's virtual scheduler lets you control time without real waiting. Do not use a scheduler blocked by long synchronous work to emit sampling ticks, because ticks may fall behind schedule.
 
-## 3. sampleFirst: giữ phần tử đầu tiên trong mỗi cửa sổ
+## 3. sampleFirst: Keeping the First Element in Each Window
 
-sample chọn phần tử mới nhất ở mỗi nhịp định kỳ. sampleFirst làm việc theo quy tắc khác: khi cửa sổ đang mở, phần tử đầu tiên đến được phát ngay; sau đó các phần tử tiếp theo bị bỏ cho đến khi cửa sổ thời gian kết thúc.
+`sample` picks the latest element at each periodic tick. `sampleFirst` works by a different rule: when a window is open, the first element to arrive is emitted immediately; subsequent elements are then dropped until the time window ends.
 
 ~~~java
 Flux<ClickEvent> acceptedClicks =
@@ -107,31 +107,31 @@ Flux<ClickEvent> acceptedClicks =
         .sampleFirst(Duration.ofSeconds(1));
 ~~~
 
-Đây là hành vi thường được gọi là throttleFirst. Nếu người dùng nhấp liên tục, ứng dụng nhận lần nhấp đầu tiên trong cửa sổ một giây và bỏ các lần tiếp theo trong phần thời gian còn lại của cửa sổ.
+This is the behavior commonly called `throttleFirst`. If a user clicks repeatedly, the application accepts the first click within a one-second window and drops subsequent clicks for the remainder of the window.
 
-Ví dụ:
+Example:
 
 ~~~text
-Sự kiện đến:       A B C       D E       F G H
+Incoming events:   A B C       D E       F G H
                    | | |       | |       | | |
-Cửa sổ:            [----1s----][----1s----][--->
-Giá trị được phát: A           D         F
+Windows:           [----1s----][----1s----][--->
+Emitted values:    A           D         F
 ~~~
 
-Trong ví dụ, A mở cửa sổ đầu tiên và được phát ngay. B, C bị bỏ. Khi cửa sổ kế tiếp mở, D là phần tử đầu tiên nên được phát; E bị bỏ. F mở cửa sổ tiếp theo.
+In this example, A opens the first window and is emitted immediately. B and C are dropped. When the next window opens, D is the first element so it is emitted; E is dropped. F opens the following window.
 
-sampleFirst phù hợp khi cần giới hạn tần suất nhận một hành động nhưng muốn phản hồi ngay ở lần đầu tiên:
+`sampleFirst` is suitable when you need to limit the frequency of accepting an action while still responding immediately on the first occurrence:
 
-- Chặn các lần nhấn nút liên tục trong một khoảng ngắn.
-- Giảm số lần xử lý sự kiện chuột hoặc thao tác UI.
-- Chỉ nhận mẫu đầu tiên của một đợt sự kiện dày.
-- Giới hạn tần suất gửi yêu cầu khi sự kiện đầu tiên cần được phản hồi ngay.
+- Blocking repeated button clicks within a short interval.
+- Reducing the handling frequency of mouse events or UI interactions.
+- Taking only the first sample of a dense burst of events.
+- Rate-limiting outbound requests when the first event requires immediate response.
 
-Không dùng sampleFirst nếu yêu cầu là luôn giữ trạng thái mới nhất. Khi đó sample thường phù hợp hơn.
+Do not use `sampleFirst` if the requirement is to always retain the latest state. In that case `sample` is usually more appropriate.
 
-## 4. sampleTimeout: chỉ phát sau khi luồng tạm yên
+## 4. sampleTimeout: Emitting Only After the Stream Temporarily Quiets
 
-sampleTimeout áp dụng một khoảng chờ cho từng phần tử. Khi một phần tử đến, toán tử tạo một Publisher thời gian chờ tương ứng. Nếu phần tử mới đến trước khi Publisher đó phát tín hiệu, phần tử cũ bị loại. Chỉ phần tử không bị thay thế trong suốt khoảng chờ mới được phát.
+`sampleTimeout` applies a wait duration to each element. When an element arrives, the operator creates a corresponding timeout `Publisher`. If a new element arrives before that `Publisher` signals, the old element is discarded. Only an element that is not superseded throughout the wait period is emitted.
 
 ~~~java
 Flux<String> stableQueries =
@@ -141,20 +141,20 @@ Flux<String> stableQueries =
         );
 ~~~
 
-Hành vi này thường được gọi là debounce hoặc throttleWithTimeout. Với ô tìm kiếm, người dùng có thể gõ liên tục: mỗi ký tự mới làm bộ đếm chờ của ký tự trước bị hủy. Khi người dùng ngừng gõ đủ 300 ms, nội dung cuối cùng mới được phát xuống bước gọi dịch vụ tìm kiếm.
+This behavior is commonly called `debounce` or `throttleWithTimeout`. With a search box, a user may type continuously: each new character causes the previous character's wait timer to be cancelled. Only when the user stops typing for a full 300 ms is the final content emitted to the search-service call step.
 
 ~~~text
-Thời điểm:     0ms   100ms  180ms            480ms
-Giá trị:       "r"   "re"   "rea"             |
-Bộ đếm chờ:    bắt đầu hủy   bắt đầu -------- hết hạn
-Giá trị phát:                              "rea"
+Time:            0ms   100ms  180ms            480ms
+Value:           "r"   "re"   "rea"             |
+Wait timer:      start cancel start -------- expires
+Emitted value:                               "rea"
 ~~~
 
-Trong sơ đồ, giá trị r và re bị thay thế trước khi hết thời gian chờ. rea được phát sau khi không có giá trị mới trong 300 ms.
+In the diagram, `r` and `re` are superseded before their wait period expires. `rea` is emitted after no new value arrives for 300 ms.
 
-sampleTimeout khác sample(Duration) ở chỗ khoảng chờ được tính lại theo từng phần tử. sample dùng nhịp định kỳ độc lập với thời điểm từng sự kiện đến; sampleTimeout đợi một khoảng yên lặng sau sự kiện gần nhất.
+`sampleTimeout` differs from `sample(Duration)` in that the wait period is recalculated per element. `sample` uses a periodic cadence independent of when individual events arrive; `sampleTimeout` waits for a quiet period after the most recent event.
 
-Có thể dùng một khoảng chờ thay đổi theo phần tử:
+You can use a wait duration that varies per element:
 
 ~~~java
 Flux<SearchResult> stableResults =
@@ -169,43 +169,43 @@ Flux<SearchResult> stableResults =
         .flatMap(searchService::search);
 ~~~
 
-Ví dụ minh họa cách chọn thời gian chờ dựa trên thuộc tính của từng yêu cầu. Hãy bảo đảm hàm tạo Publisher thời gian chờ không thực hiện I/O chặn và có thể được gọi cho từng phần tử.
+This example illustrates choosing the wait duration based on properties of each request. Ensure the function creating the timeout `Publisher` does not perform blocking I/O and is safe to invoke for every element.
 
-## 5. So sánh sample, sampleFirst và sampleTimeout
+## 5. Comparing sample, sampleFirst, and sampleTimeout
 
-Ba toán tử đều có thể làm giảm số lượng phần tử phát ra, nhưng thời điểm chọn giá trị khác nhau:
+All three operators can reduce the number of emitted elements, but when and how they select values differ:
 
-| Toán tử | Quy tắc chọn | Thời điểm phát | Hành vi thường gặp trong thư viện khác |
+| Operator | Selection Rule | Emission Time | Common Name in Other Libraries |
 |---|---|---|---|
-| sample(Duration) | Giá trị mới nhất trong khoảng lấy mẫu | Theo nhịp định kỳ | throttleLast hoặc sample |
-| sampleFirst(Duration) | Giá trị đầu tiên trong cửa sổ | Ngay khi phần tử đầu tiên đến | throttleFirst |
-| sampleTimeout(Function) | Giá trị không bị thay thế trong khoảng chờ | Sau khi luồng yên lặng đủ lâu | debounce hoặc throttleWithTimeout |
+| `sample(Duration)` | Latest value within the sampling interval | On a periodic cadence | `throttleLast` or `sample` |
+| `sampleFirst(Duration)` | First value in the window | Immediately when the first element arrives | `throttleFirst` |
+| `sampleTimeout(Function)` | Value not superseded within its wait period | After the stream has been quiet long enough | `debounce` or `throttleWithTimeout` |
 
-Ví dụ với cùng một đợt sự kiện A, B, C đến gần nhau:
+For example, given the same burst of events A, B, and C arriving close together:
 
-- sample có thể phát C ở nhịp lấy mẫu kế tiếp.
-- sampleFirst phát A ngay khi cửa sổ mở và bỏ B, C trong cửa sổ đó.
-- sampleTimeout phát C sau khi không còn sự kiện mới trong khoảng chờ.
+- `sample` may emit C at the next sampling tick.
+- `sampleFirst` emits A immediately when the window opens and drops B and C within that window.
+- `sampleTimeout` emits C after no new events arrive for the wait duration.
 
-Tên throttle có thể được dùng khác nhau giữa RxJava, Reactor và các thư viện UI. Khi chuyển mã giữa thư viện, hãy so sánh chính sách chọn phần tử và thời điểm phát thay vì đổi tên toán tử một cách máy móc.
+The term `throttle` can be used differently across RxJava, Reactor, and UI libraries. When porting code between libraries, compare the element-selection policy and emission timing rather than mechanically renaming operators.
 
-## 6. Khoảng thời gian, ranh giới và scheduler
+## 6. Time Intervals, Boundaries, and Schedulers
 
-Toán tử thời gian phụ thuộc vào scheduler và thời điểm subscription bắt đầu. Khoảng thời gian 500 ms là thời lượng theo đồng hồ mà scheduler sử dụng, không phải vị trí thời gian được lấy từ timestamp trong payload.
+Time operators depend on a scheduler and when subscription begins. A 500 ms interval is a duration measured by the clock the scheduler uses, not a time position extracted from payload timestamps.
 
-Điều này tạo ra một số hệ quả:
+This produces several consequences:
 
-- Hai subscriber đăng ký vào cùng một Flux lạnh ở hai thời điểm khác nhau có thể có nhịp lấy mẫu bắt đầu khác nhau.
-- Nếu nguồn phát một sự kiện đúng lúc nhịp lấy mẫu xảy ra, thứ tự xử lý phụ thuộc vào thứ tự tín hiệu được scheduler thực thi.
-- Scheduler bận hoặc bị chặn có thể làm tín hiệu thời gian được xử lý trễ.
-- Các toán tử thời gian dựa trên processing time; chúng không tự sắp xếp sự kiện theo event timestamp.
-- Nếu cần cửa sổ theo thời gian sự kiện, cần xử lý timestamp và watermark ở tầng phù hợp thay vì giả định sample(Duration) tự hiểu thời gian nghiệp vụ.
+- Two subscribers subscribing to the same cold `Flux` at different times may have sampling cadences starting at different times.
+- If the source emits an event at the exact moment a sampling tick occurs, processing order depends on the order signals are executed by the scheduler.
+- A busy or blocked scheduler can cause time signals to be processed late.
+- Time operators are based on processing time; they do not automatically sort events by event timestamp.
+- If event-time windows are needed, handle timestamps and watermarks at an appropriate layer instead of assuming `sample(Duration)` understands business time.
 
-Với nguồn dữ liệu có timestamp đến trễ hoặc không theo thứ tự, sample(Duration) vẫn chọn theo lúc toán tử nhận phần tử. Ví dụ một sự kiện có timestamp cũ nhưng đến muộn vẫn có thể trở thành giá trị mới nhất được sample tại nhịp kế tiếp.
+With data sources whose timestamps arrive late or out of order, `sample(Duration)` still selects based on when the operator receives elements. For instance, an event carrying an older timestamp that arrives late can still become the latest value sampled at the next tick.
 
-### Kết hợp với publishOn
+### Combining with publishOn
 
-Có thể tách bước xử lý phía sau sang scheduler khác:
+Downstream processing can be moved to another scheduler:
 
 ~~~java
 Flux<PriceView> views =
@@ -215,43 +215,43 @@ Flux<PriceView> views =
         .map(this::toPriceView);
 ~~~
 
-sample giảm số phần tử được chuyển tiếp theo nhịp lấy mẫu; publishOn chuyển phần xử lý phía sau sang scheduler parallel. Hai toán tử giải quyết hai việc khác nhau: một toán tử chọn dữ liệu theo thời gian, toán tử kia điều phối thực thi. Thêm publishOn có thể tạo hàng đợi và prefetch; hãy cân nhắc bộ nhớ và độ trễ khi ghép nhiều ranh giới bất đồng bộ.
+`sample` reduces the number of elements forwarded on the sampling cadence; `publishOn` shifts downstream processing onto the `parallel` scheduler. The two operators solve different tasks: one selects data over time, the other coordinates execution. Adding `publishOn` can introduce queues and prefetching; consider memory and latency when stacking multiple asynchronous boundaries.
 
-## 7. Lấy mẫu và backpressure
+## 7. Sampling and Backpressure
 
-Lấy mẫu không đồng nghĩa với backpressure. Backpressure là cơ chế Subscriber gửi demand bằng request(n) để Publisher tuân theo khả năng tiêu thụ. sample, sampleFirst và sampleTimeout chọn lọc những giá trị được chuyển tiếp theo thời gian.
+Sampling is not synonymous with backpressure. Backpressure is the mechanism where a `Subscriber` signals demand via `request(n)` so the `Publisher` respects consumption capacity. `sample`, `sampleFirst`, and `sampleTimeout` selectively filter which values are forwarded over time.
 
-Nếu nguồn có thể tuân theo demand, các toán tử Reactor phối hợp request theo hợp đồng Reactive Streams và chính sách nội bộ của toán tử. Nhưng việc bỏ bớt giá trị đầu ra không có nghĩa nguồn nóng bên ngoài đã được giảm tốc độ. Một callback hoặc thiết bị vẫn có thể tiếp tục phát dữ liệu theo nhịp riêng.
+If the source can honor demand, Reactor operators coordinate requests according to the Reactive Streams contract and the operator's internal policy. However, dropping output values does not mean an external hot source has been slowed down. A callback or hardware device can still continue emitting data at its own pace.
 
-Cần phân biệt ba nhu cầu:
+Distinguish four needs:
 
-- **Chỉ cần trạng thái mới nhất:** sample có thể giảm số cập nhật được chuyển tiếp.
-- **Chỉ chấp nhận sự kiện đầu tiên trong cửa sổ:** sampleFirst có thể bỏ các sự kiện tiếp theo trong khoảng đó.
-- **Chỉ xử lý sau khi sự kiện ngừng đến:** sampleTimeout phù hợp với debounce.
-- **Không được mất dữ liệu:** không dùng lấy mẫu để xử lý luồng nghiệp vụ cần đầy đủ; hãy dùng backpressure, queue có giới hạn, hoặc cơ chế lưu trữ và xác nhận ở nguồn.
+- **Need only the latest state:** `sample` can reduce the number of updates forwarded.
+- **Accept only the first event in a window:** `sampleFirst` can drop subsequent events during that interval.
+- **Process only after events stop arriving:** `sampleTimeout` fits debouncing.
+- **Must not lose data:** do not use sampling for business streams requiring completeness; use backpressure, bounded queues, or storage and acknowledgment at the source.
 
-Các toán tử lấy mẫu không phải là bộ đệm bảo đảm mọi sự kiện sẽ được xử lý sau. Những giá trị bị loại bỏ sẽ không xuất hiện trở lại ở downstream. Nếu mỗi sự kiện có giá trị nghiệp vụ, cần thiết kế cơ chế lưu trữ hoặc xử lý đầy đủ ở trước bước hiển thị/tổng hợp.
+Sampling operators are not buffers that guarantee every event will be processed later. Discarded values will not reappear downstream. If every event carries business value, design storage or complete processing ahead of the display or aggregation stage.
 
-## 8. Xử lý hoàn tất, lỗi và hủy
+## 8. Handling Completion, Errors, and Cancellation
 
-Các toán tử thời gian vẫn tuân theo vòng đời Publisher–Subscriber:
+Time operators still obey the Publisher–Subscriber lifecycle:
 
-- Nếu nguồn phát lỗi, lỗi được truyền xuống downstream theo pipeline.
-- Nếu nguồn hoàn tất, toán tử kết thúc theo quy tắc của nó; không nên mặc định mọi giá trị đang chờ đều được phát nếu chưa kiểm tra chính sách emit cuối của overload đang dùng.
-- Khi downstream hủy subscription, toán tử hủy công việc thời gian và subscription upstream mà nó quản lý.
-- Nếu sampler Publisher kết thúc hoặc phát lỗi, hành vi kết thúc được truyền theo hợp đồng của toán tử sample đang dùng.
+- If the source emits an error, the error propagates downstream through the pipeline.
+- If the source completes, the operator terminates according to its rules; do not assume every pending value is emitted without checking the last-value emission policy of the overload in use.
+- When downstream cancels the subscription, the operator cancels the timing work and upstream subscription it manages.
+- If a sampler `Publisher` completes or emits an error, termination behavior is propagated according to the contract of the `sample` operator in use.
 
-Với sample(Duration), một số overload cho phép chỉ định cách xử lý giá trị cuối khi nguồn hoàn tất. Nếu yêu cầu nghiệp vụ cần phát giá trị cuối cùng ngay cả khi nó chưa rơi vào một nhịp lấy mẫu, hãy kiểm tra overload emitLast trong phiên bản Reactor của dự án và kiểm thử trường hợp hoàn tất. Không nên dựa vào một giả định chung về giá trị cuối khi đổi overload hoặc phiên bản thư viện.
+With `sample(Duration)`, some overloads let you specify how the final value is handled when the source completes. If business requirements demand emitting the last value even if it has not fallen on a sampling tick, check the `emitLast` overload in your project's Reactor version and test the completion case. Do not rely on a generic assumption about the final value when switching overloads or library versions.
 
-Với sampleTimeout, mỗi sự kiện có thể tạo một Publisher thời gian chờ. Khi sự kiện mới đến, bộ đếm chờ trước đó bị thay thế. Hãy kiểm tra trường hợp nguồn hoàn tất trong lúc còn một bộ đếm chờ nếu nghiệp vụ phụ thuộc vào việc phát giá trị cuối.
+With `sampleTimeout`, each event can create a timeout `Publisher`. When a new event arrives, the prior wait timer is replaced. Test the case where the source completes while a wait timer is still pending if business logic depends on emitting the final value.
 
-## 9. Kiểm thử toán tử theo thời gian
+## 9. Testing Time Operators
 
-Không nên dùng Thread.sleep trong unit test để đợi khoảng thời gian thật. StepVerifier hỗ trợ virtual time để tiến đồng hồ kiểm thử nhanh và có thể lặp lại.
+Do not use `Thread.sleep` in unit tests to wait for real time intervals. `StepVerifier` supports virtual time to advance the test clock quickly and reproducibly.
 
-### Kiểm thử sample với sampler điều khiển được
+### Testing sample with a Controllable Sampler
 
-Có thể dùng TestPublisher làm nguồn dữ liệu và sampler để chủ động phát nhịp:
+You can use `TestPublisher` as both the data source and the sampler to drive ticks explicitly:
 
 ~~~java
 TestPublisher<Integer> source = TestPublisher.create();
@@ -275,9 +275,9 @@ StepVerifier.create(sampled)
     .verifyComplete();
 ~~~
 
-Hai giá trị 10 và 20 đến trước nhịp đầu tiên, nên sample phát 20. Ở nhịp thứ hai, giá trị mới nhất là 30 nên giá trị này được phát. TestPublisher giúp kiểm thử quy tắc chọn phần tử mà không phụ thuộc đồng hồ thực.
+Values 10 and 20 arrive before the first tick, so `sample` emits 20. At the second tick, the latest value is 30, so it is emitted. `TestPublisher` helps verify element-selection rules without depending on a real clock.
 
-### Kiểm thử sampleFirst
+### Testing sampleFirst
 
 ~~~java
 StepVerifier.create(
@@ -288,9 +288,9 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Flux.range phát đồng bộ năm phần tử. Phần tử đầu tiên mở cửa sổ một giây và được phát; các phần tử còn lại đến trong cùng cửa sổ nên bị bỏ. Kiểm thử này xác nhận hành vi chọn phần tử đầu tiên của cửa sổ.
+`Flux.range` emits five elements synchronously. The first element opens the one-second window and is emitted; the remaining elements arrive within the same window and are dropped. This test verifies the window's first-element selection behavior.
 
-### Kiểm thử sampleTimeout với virtual time
+### Testing sampleTimeout with Virtual Time
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -307,34 +307,34 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ~~~
 
-Các giá trị được phát liên tiếp đồng bộ nên bộ đếm chờ của r và re bị thay thế. concatWith(Flux.never()) giữ nguồn mở sau đợt dữ liệu; rea là giá trị cuối cùng còn chờ và được phát sau khi virtual time tiến đủ một giây. StepVerifier sau đó hủy subscription. Kiểm thử không cần đợi một giây ngoài đời thực.
+The values are emitted synchronously in rapid succession, so the wait timers for `r` and `re` are superseded. `concatWith(Flux.never())` keeps the source open after the burst; `rea` is the last pending value and is emitted after virtual time advances by one second. `StepVerifier` then cancels the subscription. The test does not wait a real-world second.
 
-Khi viết kiểm thử thời gian, hãy tạo pipeline bên trong supplier của withVirtualTime để scheduler ảo được cài đặt trước khi toán tử thời gian được khởi tạo. Tránh giữ một Flux đã tạo trước đó nếu nó đã nắm scheduler thật.
+When writing time tests, construct the pipeline inside the `withVirtualTime` supplier so the virtual scheduler is installed before time operators are initialized. Avoid holding a pre-constructed `Flux` if it has already captured a real scheduler.
 
-## 10. Chọn toán tử theo tình huống
+## 10. Choosing an Operator by Scenario
 
-| Tình huống | Lựa chọn | Lý do |
+| Scenario | Choice | Reason |
 |---|---|---|
-| Dashboard cần giá trị mới nhất mỗi 250 ms | sample(250 ms) | Lấy giá trị gần nhất theo nhịp định kỳ |
-| Bỏ thao tác lặp, nhưng phản hồi ngay lần đầu | sampleFirst(1 s) | Phát đầu tiên rồi khóa cửa sổ trong một giây |
-| Tìm kiếm khi người dùng ngừng gõ 300 ms | sampleTimeout(300 ms) | Chỉ phát giá trị sau khoảng yên lặng |
-| Cần xử lý đầy đủ mọi giao dịch | Không dùng lấy mẫu | Mỗi phần tử đều có ý nghĩa nghiệp vụ |
-| Cần điều tiết producer theo khả năng consumer | Backpressure/request | Lấy mẫu không yêu cầu nguồn giảm tốc độ |
+| Dashboard needs latest value every 250 ms | `sample(250 ms)` | Takes the latest value on a periodic cadence |
+| Ignore repeated actions, but respond immediately the first time | `sampleFirst(1 s)` | Emits first then locks the window for one second |
+| Search when user stops typing for 300 ms | `sampleTimeout(300 ms)` | Emits only after a quiet period |
+| Must process every transaction completely | Do not use sampling | Every element carries business significance |
+| Need to throttle producer to consumer capacity | Backpressure / `request` | Sampling does not tell the source to slow down |
 
-Trước khi chọn, hãy trả lời:
+Before choosing, answer:
 
-1. Ứng dụng cần giá trị đầu tiên, giá trị mới nhất hay giá trị cuối cùng sau một khoảng yên lặng?
-2. Cửa sổ thời gian bắt đầu theo nhịp cố định hay bắt đầu khi một phần tử đến?
-3. Có chấp nhận bỏ các phần tử trung gian không?
-4. Thời gian được tính theo lúc nhận sự kiện hay theo timestamp nghiệp vụ?
-5. Nếu nguồn hoàn tất trước nhịp kế tiếp, có cần phát giá trị cuối không?
-6. Khi downstream hủy, có cần hủy cả nguồn và công việc thời gian không?
+1. Does the application need the first value, the latest value, or the last value after a quiet period?
+2. Does the time window start on a fixed cadence or when an element arrives?
+3. Is dropping intermediate elements acceptable?
+4. Is time measured by event arrival time or by business timestamp?
+5. If the source completes before the next tick, must the final value be emitted?
+6. When downstream cancels, must both the source and timing work be cancelled?
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercise
 
-Một giao diện giám sát nhận cập nhật giá của một mã cổ phiếu liên tục. Nguồn có thể phát 200 cập nhật mỗi giây. Giao diện chỉ cần hiển thị giá mới nhất bốn lần mỗi giây. Một màn hình khác cần phát hiện cú nhảy giá đầu tiên trong mỗi khoảng hai giây. Một chức năng cảnh báo chỉ gửi thông báo nếu giá không thay đổi thêm trong 500 ms.
+A monitoring UI receives continuous price updates for a stock ticker. The source may emit 200 updates per second. The UI only needs to display the latest price four times per second. Another screen needs to detect the first price jump in every two-second interval. An alert feature only sends a notification if the price stops changing for 500 ms.
 
-Hãy thiết kế ba pipeline:
+Design the three pipelines:
 
 ~~~java
 Flux<PriceUpdate> dashboard =
@@ -349,17 +349,17 @@ Flux<PriceUpdate> stableAlerts =
     );
 ~~~
 
-Sau đó trả lời:
+Then answer:
 
-1. Dashboard nhận giá nào nếu có 50 cập nhật trong một khoảng 250 ms?
-2. firstJumpPerWindow phản hồi thế nào khi có nhiều cú nhảy liên tiếp trong hai giây?
-3. stableAlerts phát giá nào nếu giá tiếp tục thay đổi mỗi 100 ms?
-4. Vì sao ba pipeline trên có thể bỏ các giá trị trung gian mà không làm giảm tốc độ phát của nguồn nóng?
-5. Nếu mọi cập nhật giá phải được lưu để kiểm toán, nên tách luồng lưu trữ và luồng hiển thị như thế nào?
-6. Viết StepVerifier kiểm thử ít nhất một nhịp sample và một trường hợp hủy subscription.
+1. Which price does `dashboard` receive if 50 updates arrive within one 250 ms interval?
+2. How does `firstJumpPerWindow` respond when multiple consecutive jumps occur within two seconds?
+3. Which price does `stableAlerts` emit if the price keeps changing every 100 ms?
+4. Why can the three pipelines above drop intermediate values without slowing down a hot source's emission rate?
+5. If every price update must be saved for auditing, how should the storage stream and display stream be separated?
+6. Write a `StepVerifier` test covering at least one `sample` tick and one subscription cancellation case.
 
-Một thiết kế phù hợp có thể dùng cùng nguồn sự kiện cho nhiều nhánh, nhưng mỗi nhánh phải có chính sách tiêu thụ rõ ràng. Nhánh lưu trữ cần giữ đầy đủ dữ liệu; nhánh hiển thị có thể lấy mẫu để giảm số lần cập nhật; nhánh cảnh báo có thể debounce để tránh phát thông báo liên tục khi giá còn biến động.
+An appropriate design can share the same event source across multiple branches, but each branch must have an explicit consumption policy. The storage branch must retain complete data; the display branch can sample to reduce update frequency; the alerting branch can debounce to avoid firing notifications continuously while prices are still fluctuating.
 
-## Kết luận
+## Conclusion
 
-sample phát giá trị mới nhất theo nhịp định kỳ, sampleFirst phát giá trị đầu tiên trong cửa sổ rồi bỏ các giá trị tiếp theo, còn sampleTimeout đợi một khoảng yên lặng trước khi phát giá trị chưa bị thay thế. Các toán tử này hữu ích khi ứng dụng cần giảm số cập nhật và có thể chấp nhận bỏ dữ liệu trung gian. Chúng chọn lọc dữ liệu theo thời gian, còn backpressure điều tiết demand giữa Publisher và Subscriber. Hiểu rõ sự khác nhau đó giúp chọn đúng chính sách cho dashboard, sự kiện UI, telemetry và pipeline xử lý thời gian trong Reactor.
+`sample` emits the latest value on a periodic cadence, `sampleFirst` emits the first value in a window and drops subsequent ones, and `sampleTimeout` waits for a quiet period before emitting an unsuperseded value. These operators are useful when an application needs to reduce updates and can accept dropping intermediate data. They filter data by time, whereas backpressure regulates demand between `Publisher` and `Subscriber`. Understanding that distinction helps you choose the right policy for dashboards, UI events, telemetry, and time-processing pipelines in Reactor.

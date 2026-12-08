@@ -1,82 +1,82 @@
-# Tìm miền tìm kiếm bằng tăng gấp đôi (Exponential Search)
+# Finding the Search Range by Doubling (Exponential Search)
 
-Khi muốn tìm một giá trị hoặc ngưỡng bằng **tìm kiếm nhị phân (binary search)**, ta thường cần biết trước **khoảng chỉ số hoặc khoảng giá trị có thể chứa đáp án**. Nếu cận trên chưa rõ, một cách xác định khoảng hiệu quả là **tăng gấp đôi cận thử**: kiểm tra các mốc `1, 2, 4, 8, 16, ...` cho đến khi vượt qua hoặc chạm đáp án, rồi mới tìm kiếm nhị phân trong khoảng vừa thu hẹp được.
+When you want to find a value or threshold using **binary search**, you normally need to know **the index interval or value interval that may contain the answer** upfront. If the upper bound is not yet known, an efficient way to determine an interval is **doubling the trial bound**: check milestones `1, 2, 4, 8, 16, ...` until passing or reaching the answer, and only then run binary search within the bracketed interval.
 
-Kỹ thuật này thường được gọi là **exponential search**, **doubling search** hoặc **tìm cận bằng tăng gấp đôi**. Đây là kỹ thuật *xác định miền tìm kiếm*, không phải phương pháp thử lần lượt mọi phần tử. Hai giai đoạn có vai trò khác nhau:
+This technique is commonly called **exponential search**, **doubling search**, or **bound search by doubling**. It is a technique for *locating a search domain*, not checking elements sequentially. Its two phases play distinct roles:
 
-1. **Mở rộng (galloping/doubling):** tăng cận theo cấp số nhân để nhanh chóng bao được vị trí hoặc ngưỡng cần tìm.
-2. **Thu hẹp (binary search):** dùng điều kiện thứ tự hoặc tính đơn điệu để xác định chính xác kết quả trong miền đã bao.
+1. **Expansion (galloping/doubling):** multiply the bound exponentially to quickly enclose the target position or threshold.
+2. **Contraction (binary search):** use ordering or monotonicity to pinpoint the exact answer inside the enclosed domain.
 
-Ví dụ, cần tìm `46` trong dãy đã sắp:
+For example, finding `46` in a sorted sequence:
 
 ```text
-Chỉ số:  0   1   2   3   4   5   6   7   8    9    10
-Giá trị: 2   5   9  14  21  31  46  64  85  110   143
+Index:   0   1   2   3   4   5   6   7   8    9    10
+Value:   2   5   9  14  21  31  46  64  85  110   143
 
-Thử tăng gấp đôi chỉ số:
+Probe by doubling index:
             1: a[1] = 5  < 46
             2: a[2] = 9  < 46
             4: a[4] = 21 < 46
             8: a[8] = 85 >= 46
 
-Miền ứng viên sau pha mở rộng: [5, 8]
-Tìm nhị phân trong [5, 8] → tìm được 46 tại chỉ số 6.
+Candidate range after expansion: [5, 8]
+Binary search in [5, 8] → finds 46 at index 6.
 ```
 
-Ta không dò từng chỉ số `0,1,2,3,...`. Mỗi bước mở rộng nhân đôi tầm với, nên sau `k` lần mở rộng đã kiểm tra tới mốc khoảng `2^k`.
+We do not probe indices `0,1,2,3,...` one by one. Each expansion step doubles the reach, so after `k` expansions we have checked up to roughly `2^k`.
 
-## 1. Vì sao cần tìm miền trước khi tìm chính xác?
+## 1. Why find a range before pinpointing the answer?
 
-Tìm kiếm nhị phân thông thường bắt đầu với một khoảng có sẵn, ví dụ `[0, n-1]` trên mảng dài `n`. Mỗi bước chia đôi khoảng nhờ biết dữ liệu đã có thứ tự. Nhưng có những tình huống ta **không biết cận trên gần đáp án**:
+Standard binary search starts with a known interval, such as `[0, n-1]` on an array of length `n`. Each step halves the interval because the data is ordered. However, there are situations where we **do not know a tight upper bound near the answer**:
 
-- Mảng đã sắp nhưng đáp án dự kiến ở gần đầu và ta muốn xác định một khoảng nhỏ trước khi tìm nhị phân.
-- Kho chỉ mục hỗ trợ truy cập ngẫu nhiên mà độ dài hữu ích chưa biết ngay; cần kiểm tra giới hạn truy cập trước khi dùng chỉ số tăng gấp đôi.
-- Bài toán tìm **ngưỡng nhỏ nhất** thỏa một điều kiện đơn điệu, như số đơn vị tài nguyên tối thiểu để đáp ứng yêu cầu, nhưng không có sẵn cận trên chặt.
-- Một hàm kiểm tra `P(x)` chuyển từ **sai sang đúng** khi `x` tăng; ta có thể tăng `x` gấp đôi cho tới lúc lần đầu gặp một mốc đúng.
+- The array is sorted, the answer is expected near the front, and we want a small bracket before binary searching.
+- A random-access index store whose effective length is not immediately known; we must check access limits before using doubling indices.
+- Finding the **smallest threshold** satisfying a monotonic condition, such as the minimum resource units to meet a requirement, without a tight precomputed upper bound.
+- A check function `P(x)` transitions from **false to true** as `x` increases; we can double `x` until encountering the first true milestone.
 
-**Điều kiện quyết định là tính có thứ tự/đơn điệu.** Nếu không có cơ sở nào cho biết một kết quả kiểm tra cho phép loại toàn bộ phần nhỏ hơn hoặc lớn hơn, việc tăng gấp đôi rồi tìm nhị phân có thể trả sai.
+**The decisive prerequisite is orderedness/monotonicity.** Without a basis guaranteeing that a check result eliminates everything smaller or larger, doubling followed by binary search can return wrong answers.
 
-Đặc biệt, **mảng đã sắp** và **hàm điều kiện đơn điệu** là hai biến thể liên quan nhưng có hợp đồng khác nhau: trong mảng ta đang tìm **một giá trị cụ thể**, còn trong bài toán ngưỡng ta thường tìm **vị trí đầu tiên làm điều kiện đúng**.
+In particular, **sorted arrays** and **monotonic predicate functions** are related variants with different contracts: in an array we look for **a specific value**, whereas in a threshold problem we typically look for **the first position making the condition true**.
 
-## 2. Exponential Search trên mảng đã sắp
+## 2. Exponential Search on a sorted array
 
-**Bài toán.** Cho một mảng `a` được sắp **không giảm** (các giá trị bằng nhau được phép xuất hiện) và một giá trị `target`. Trả **một chỉ số bất kỳ** có `a[i] == target`; nếu không có thì trả `-1`. Các chỉ số bắt đầu từ `0`.
+**Problem.** Given an array `a` sorted **nondecreasingly** (equal values are allowed) and a value `target`. Return **any index** with `a[i] == target`; if absent, return `-1`. Indexing starts at `0`.
 
-Giả sử `n=a.length`. Ta xử lý:
+Let `n=a.length`. We proceed as follows:
 
-1. Nếu `n=0`, trả `-1`.
-2. Nếu `a[0]==target`, trả `0` ngay. Nếu `a[0]>target`, trả `-1` vì dãy đã sắp và mọi phần tử còn lại không nhỏ hơn `a[0]`.
-3. Bắt đầu với `probe=1` và `left=1`. Trong khi `probe<n` và `a[probe]<target`, ta biết chắc **mọi phần tử tới `probe` đều nhỏ hơn mục tiêu**. Vì vậy cập nhật `left=probe+1` rồi tăng `probe` gấp đôi.
-4. Khi dừng, đặt `right=min(probe,n-1)`. Nếu `left>right` thì không còn ứng viên. Ngược lại, tìm nhị phân trong **khoảng chỉ số đóng** `[left,right]` và trả chỉ số tìm thấy hoặc `-1`.
+1. If `n=0`, return `-1`.
+2. If `a[0]==target`, return `0` immediately. If `a[0]>target`, return `-1` because the sequence is sorted and all remaining elements are at least `a[0]`.
+3. Start with `probe=1` and `left=1`. While `probe<n` and `a[probe]<target`, we know for certain that **every element up through `probe` is less than the target**. Thus update `left=probe+1` and double `probe`.
+4. Upon stopping, set `right=min(probe,n-1)`. If `left>right`, no candidates remain. Otherwise, binary search within the **closed index interval** `[left,right]` and return the found index or `-1`.
 
-### Vì sao mảng phải được sắp?
+### Why must the array be sorted?
 
-Nếu tại `probe=4` thấy `a[4]<target`, chỉ khi mảng không giảm mới suy được mọi giá trị ở chỉ số `0..4` cũng nhỏ hơn `target`. Chính suy luận này cho phép bỏ toàn bộ tiền tố thay vì kiểm tra từng phần tử.
+If at `probe=4` we see `a[4]<target`, only nondecreasing order lets us deduce that all values at indices `0..4` are also smaller than `target`. That deduction justifies discarding the entire prefix without checking each element.
 
-Trong mảng chưa sắp, một giá trị ở chỉ số `4` nhỏ hơn `target` **không nói gì** về giá trị ở các vị trí trước đó. Khi ấy việc bỏ cả tiền tố là không hợp lệ. Nếu đầu vào chưa sắp, có thể sắp trước (và tính cả chi phí) hoặc chọn kỹ thuật phù hợp khác.
+In an unsorted array, a value at index `4` smaller than `target` **tells you nothing** about values at earlier indices. Discarding the prefix there is invalid. If the input is unsorted, either sort beforehand (counting that cost) or pick another suitable method.
 
-### Bất biến của giai đoạn mở rộng
+### Invariant of the expansion phase
 
-Sau mỗi lần kiểm tra `a[probe]<target` và tăng `left=probe+1`, ta duy trì:
+After each check `a[probe]<target` and update `left=probe+1`, we maintain:
 
-> Mọi chỉ số **nhỏ hơn `left`** đều không thể chứa `target`.
+> Every index **smaller than `left`** cannot hold `target`.
 
-Ban đầu, sau khi đã xử lý phần tử `a[0]` và biết nó nhỏ hơn mục tiêu, `left=1` nên bất biến đúng. Khi gặp `a[probe]<target`, tính không giảm bảo đảm mọi vị trí tới `probe` nhỏ hơn mục tiêu; do đó cập nhật `left` không bỏ sót nghiệm.
+Initially, after checking `a[0]` and seeing it is smaller than target, `left=1`, so the invariant holds. When `a[probe]<target`, nondecreasing order guarantees every index up through `probe` is smaller than target; hence advancing `left` skips no solution.
 
-Khi quá trình mở rộng dừng, có hai khả năng:
+When expansion stops, there are two possibilities:
 
-- **`probe<n` và `a[probe]>=target`:** nếu giá trị cần tìm tồn tại thì nó nằm trong `[left,probe]`. Bên trái `left` đã bị loại; bên phải `probe` không thể chứa một giá trị nhỏ hơn `a[probe]`. Nếu `a[probe]==target` thì chính mốc này đã là một nghiệm.
-- **`probe>=n`:** đã vượt độ dài mảng; bên phải chỉ số `n-1` không tồn tại. Mọi nghiệm còn lại, nếu có, phải nằm trong `[left,n-1]`.
+- **`probe<n` and `a[probe]>=target`:** if the sought value exists, it lies in `[left,probe]`. Everything left of `left` is already eliminated; everything right of `probe` cannot hold a value smaller than `a[probe]`. If `a[probe]==target`, this milestone itself is already a valid solution.
+- **`probe>=n`:** we have passed the array length; nothing exists beyond `n-1`. Any remaining solution, if present, must lie in `[left,n-1]`.
 
-Sau đó, tìm nhị phân thông thường giữ bất biến rằng **nếu còn nghiệm, một nghiệm nằm trong đoạn đang xét**, và giảm độ dài đoạn đến khi tìm thấy hoặc rỗng.
+Afterward, standard binary search preserves the invariant that **if a solution exists, one lies inside the active interval**, shrinking the interval until found or empty.
 
-### Trường hợp giá trị trùng nhau
+### Duplicate values
 
-Với `[1,3,3,3,5,8]` và `target=3`, thuật toán có thể trả chỉ số `1`, `2` hoặc `3` tùy cách nhị phân được cài đặt. Hợp đồng ở đây chỉ yêu cầu **một vị trí đúng**. Nếu đề yêu cầu **vị trí đầu tiên**, cần dùng biến thể **lower bound** trong miền chứa vị trí đầu tiên; không được mặc định hàm tìm một vị trí bất kỳ đáp ứng yêu cầu đó.
+With `[1,3,3,3,5,8]` and `target=3`, the algorithm may return index `1`, `2`, or `3` depending on how binary search steps land. The contract here requires only **any valid position**. If a problem requires the **first position**, switch the binary search phase to a **lower bound** variant within the bracket containing the first position; never assume an arbitrary-position search meets that stricter contract.
 
-## 3. Tại sao phải kiểm tra giới hạn chỉ số và tràn số?
+## 3. Why check index bounds and numeric overflow?
 
-Các mốc `1,2,4,8,...` tăng rất nhanh. Nếu mảng có kích thước hữu hạn, không được truy cập `a[probe]` khi `probe>=n`. Trong Java, điều kiện:
+Milestones `1,2,4,8,...` grow very fast. For a finite-size array, never access `a[probe]` when `probe>=n`. In Java, the condition:
 
 ```java
 while (probe < a.length && a[(int) probe] < target) {
@@ -84,29 +84,29 @@ while (probe < a.length && a[(int) probe] < target) {
 }
 ```
 
-có ý nghĩa vì toán tử `&&` đánh giá từ trái sang phải và **dừng sớm**: nếu `probe<a.length` sai, biểu thức truy cập mảng không được thực hiện.
+works safely because `&&` evaluates left to right with **short-circuiting**: if `probe<a.length` is false, the array access expression is never executed.
 
-Ta sử dụng `long probe` để phép nhân đôi không tràn `int` trước khi đối chiếu với chiều dài mảng. Trong lúc `probe<a.length` đúng, `probe` có giá trị nằm trong miền chỉ số `int` nên ép kiểu `(int)probe` là hợp lệ. Sau khi vượt độ dài, chỉ dùng `Math.min(probe, (long)n-1)` để kẹp về chỉ số cuối; không ép `probe` lớn hơn miền mảng thành chỉ số truy cập.
+We use `long probe` so doubling cannot overflow `int` before comparing against the array length. Whenever `probe<a.length` holds, `probe` fits within `int` index range, so casting `(int)probe` is safe. Once past the length, only use `Math.min(probe, (long)n-1)` to clamp to the last index; never cast an out-of-range `probe` into an array index.
 
-**Không dùng một chỉ số tăng mãi không giới hạn.** Nếu bài toán trên một miền số mà điều kiện có thể *không bao giờ đúng*, vòng nhân đôi vô hạn có thể không dừng; cần biết một cận tối đa hoặc có chứng minh rằng ngưỡng đúng chắc chắn tồn tại. Khi dùng kiểu số hữu hạn, cũng phải bảo vệ phép nhân đôi khỏi tràn số.
+**Never let an index grow unboundedly.** In a numeric-domain problem where the condition might *never become true*, an unbounded doubling loop would never terminate; you need a real maximum bound or a mathematical proof that a true threshold exists. With finite numeric types, also guard doubling against overflow.
 
-## 4. Ví dụ Java 17+: tìm giá trị và tìm ngưỡng
+## 4. Java 17+ example: value search and threshold search
 
-Chương trình dưới đây cho thấy hai ứng dụng độc lập của ý tưởng tăng gấp đôi:
+The program below illustrates two independent applications of doubling:
 
-- `exponentialSearch` tìm **một chỉ số** có giá trị bằng `target` trong mảng đã sắp không giảm.
-- `firstTrueUpTo` tìm **số nguyên không âm nhỏ nhất `x`** thỏa `condition.test(x)` trên miền `[0,maxX]`, với điều kiện `condition` có dạng **sai...sai, đúng...đúng**.
+- `exponentialSearch` finds **an index** equal to `target` in a nondecreasing sorted array.
+- `firstTrueUpTo` finds **the smallest nonnegative integer `x`** satisfying `condition.test(x)` on `[0,maxX]`, where `condition` has shape **false...false, true...true**.
 
-`firstTrueUpTo` trả `-1` khi điều kiện không đúng ở bất kỳ số nào trong miền; tham số `maxX` là cận tối đa có thật, không phải lời hứa về một không gian vô hạn. Hai hàm đều không yêu cầu cấp thêm mảng.
+`firstTrueUpTo` returns `-1` when the condition is false for every number in the domain; `maxX` is an actual upper limit, not an assumption of an infinite space. Neither function allocates extra arrays.
 
-Lưu chương trình đúng tên **`DoublingSearchDemo.java`**:
+Save the program as **`DoublingSearchDemo.java`**:
 
 ```java
 import java.util.function.LongPredicate;
 
 public final class DoublingSearchDemo {
-    // Tiền điều kiện: a != null và đã sắp xếp không giảm.
-    // Trả một chỉ số i có a[i] == target, hoặc -1.
+    // Precondition: a != null and sorted nondecreasingly.
+    // Returns an index i with a[i] == target, or -1.
     static int exponentialSearch(int[] a, int target) {
         if (a.length == 0) {
             return -1;
@@ -121,7 +121,7 @@ public final class DoublingSearchDemo {
         int left = 1;
         long probe = 1;
 
-        // probe dùng long; chỉ ép về int sau khi biết probe < n.
+        // probe uses long; cast to int only after knowing probe < n.
         while (probe < a.length && a[(int) probe] < target) {
             left = (int) probe + 1;
             probe *= 2;
@@ -129,7 +129,7 @@ public final class DoublingSearchDemo {
 
         int right = (int) Math.min(probe, (long) a.length - 1);
 
-        // Tìm nhị phân trong đoạn chỉ số đóng [left, right].
+        // Binary search in closed index interval [left, right].
         while (left <= right) {
             int mid = left + (right - left) / 2;
 
@@ -145,9 +145,9 @@ public final class DoublingSearchDemo {
         return -1;
     }
 
-    // Tiền điều kiện: maxX >= 0; condition thuần (không tác dụng phụ)
-    // và đơn điệu từ false sang true trên miền [0, maxX].
-    // Trả ngưỡng đầu tiên thỏa điều kiện; -1 nếu không tồn tại.
+    // Precondition: maxX >= 0; condition is pure (no side effects)
+    // and monotonic from false to true on [0, maxX].
+    // Returns first qualifying threshold; -1 if none exists.
     static long firstTrueUpTo(long maxX, LongPredicate condition) {
         if (maxX < 0) {
             throw new IllegalArgumentException("maxX must be >= 0");
@@ -162,20 +162,20 @@ public final class DoublingSearchDemo {
         long lastFalse = 0;
         long high = 1;
 
-        // Tăng cận nhanh nhưng không vượt maxX hoặc tràn long.
+        // Expand bound rapidly without exceeding maxX or overflowing long.
         while (high < maxX && !condition.test(high)) {
             lastFalse = high;
             high = high > maxX / 2 ? maxX : high * 2;
         }
 
-        // Nếu điều kiện vẫn sai tại cận tối đa đã đạt,
-        // thì không tồn tại ngưỡng đúng trong [0, maxX].
+        // If condition is still false at the maximum bound reached,
+        // no true threshold exists in [0, maxX].
         if (!condition.test(high)) {
             return -1;
         }
 
         long low = lastFalse + 1;
-        // Nhị phân để tìm vị trí đầu tiên đúng.
+        // Binary search for the first true position.
         while (low < high) {
             long mid = low + (high - low) / 2;
             if (condition.test(mid)) {
@@ -190,205 +190,205 @@ public final class DoublingSearchDemo {
     public static void main(String[] args) {
         int[] values = {2, 5, 9, 14, 21, 31, 46, 64, 85, 110, 143};
 
-        System.out.println("Tim 2: "
+        System.out.println("Find 2: "
             + exponentialSearch(values, 2));
-        System.out.println("Tim 46: "
+        System.out.println("Find 46: "
             + exponentialSearch(values, 46));
-        System.out.println("Tim 143: "
+        System.out.println("Find 143: "
             + exponentialSearch(values, 143));
-        System.out.println("Tim 32: "
+        System.out.println("Find 32: "
             + exponentialSearch(values, 32));
-        System.out.println("Tim 1: "
+        System.out.println("Find 1: "
             + exponentialSearch(values, 1));
-        System.out.println("Mang rong: "
+        System.out.println("Empty array: "
             + exponentialSearch(new int[0], 10));
 
-        System.out.println("Nguong dau tien >= 37: "
+        System.out.println("First threshold >= 37: "
             + firstTrueUpTo(100, x -> x >= 37));
-        System.out.println("Khong co trong [0,20]: "
+        System.out.println("Absent in [0,20]: "
             + firstTrueUpTo(20, x -> x >= 37));
-        System.out.println("Dung ngay tai 0: "
+        System.out.println("True right at 0: "
             + firstTrueUpTo(100, x -> x >= 0));
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac DoublingSearchDemo.java
 java DoublingSearchDemo
 ```
 
-Kết quả chuẩn:
+Exact output:
 
 ```text
-Tim 2: 0
-Tim 46: 6
-Tim 143: 10
-Tim 32: -1
-Tim 1: -1
-Mang rong: -1
-Nguong dau tien >= 37: 37
-Khong co trong [0,20]: -1
-Dung ngay tai 0: 0
+Find 2: 0
+Find 46: 6
+Find 143: 10
+Find 32: -1
+Find 1: -1
+Empty array: -1
+First threshold >= 37: 37
+Absent in [0,20]: -1
+True right at 0: 0
 ```
 
-### Giải thích đầu ra
+### Output explanation
 
-- `2` là phần tử đầu tiên nên được trả về ngay ở chỉ số `0`.
-- `46` nằm tại chỉ số `6` và được tìm trong miền `[5,8]` sau pha nhân đôi.
-- `143` là phần tử cuối ở chỉ số `10`. Sau khi thử tới chỉ số `8` có giá trị `85` nhỏ hơn mục tiêu, `probe` tăng lên `16`, vượt `n=11`; miền còn lại là `[9,10]`.
-- `32` nằm giữa `31` và `46` nhưng không tồn tại trong mảng; tìm nhị phân trong miền được bao trả `-1`. `1` nhỏ hơn phần tử đầu tiên nên cũng không tìm thấy.
-- Với điều kiện `x>=37` trong `[0,100]`, các cận thử `1,2,4,8,16,32` đều sai, còn `64` đúng. Miền chắc chắn chứa ngưỡng đầu tiên là `[33,64]`; tìm nhị phân trả `37`.
-- Nếu chỉ cho phép `x` tới `20` thì không tồn tại ngưỡng `37` trong miền, nên trả `-1`. Nếu điều kiện đúng ngay tại `0` thì trả `0`, không phải `1`.
+- `2` is the first element so index `0` is returned immediately.
+- `46` sits at index `6` and is found in `[5,8]` after the doubling phase.
+- `143` is the last element at index `10`. After probing index `8` with value `85` smaller than target, `probe` doubles to `16`, exceeding `n=11`; the remaining range is `[9,10]`.
+- `32` lies between `31` and `46` but is absent from the array; binary search on the bracket returns `-1`. `1` is smaller than the first element so it is also not found.
+- For `x>=37` on `[0,100]`, probes `1,2,4,8,16,32` are all false, while `64` is true. The interval guaranteed to hold the first threshold is `[33,64]`; binary search returns `37`.
+- Restricting `x` up to `20` leaves no threshold `37` in range, returning `-1`. When true right at `0`, it returns `0`, not `1`.
 
-**Lưu ý về hợp đồng:** mã giả định mảng khác `null` và được sắp không giảm; `firstTrueUpTo` giả định `condition` khác `null`, không có tác dụng phụ và đơn điệu. Nếu các điều kiện này không được bảo đảm thì phải kiểm tra/chuẩn hóa đầu vào hoặc thay thuật toán. Hai hàm dùng cận và phép so sánh chứ không tự xác minh mảng đã sắp hay điều kiện thật sự đơn điệu.
+**Contract note:** the code assumes the array is non-null and sorted nondecreasingly; `firstTrueUpTo` assumes `condition` is non-null, side-effect-free, and monotonic. When those conditions are not guaranteed, validate/normalize input or pick another algorithm. Neither method scans to verify sortedness or true monotonicity itself.
 
-## 5. Tìm ngưỡng đầu tiên bằng tăng gấp đôi trên miền số
+## 5. Finding the first threshold by doubling on a numeric domain
 
-Đây là biến thể tổng quát rất hữu ích cho **tìm kiếm nhị phân trên đáp án (binary search on answer)**. Giả sử có hàm kiểm tra `P(x)` trên các số nguyên không âm, và khi tăng `x`, kết quả chuyển nhiều nhất một lần từ **false** sang **true**:
+This general variant is very useful for **binary search on the answer**. Suppose a check function `P(x)` on nonnegative integers transitions at most once from **false** to **true** as `x` grows:
 
 ```text
 x:     0  1  2  3 ... 35 36 | 37 38 39 ... maxX
 P(x):  F  F  F  F ...  F  F |  T  T  T ...  T
                               ^
-                          ngưỡng cần tìm
+                          sought threshold
 ```
 
-Ta cần giá trị **nhỏ nhất** `x` sao cho `P(x)` đúng, không chỉ là một giá trị đúng bất kỳ. Tăng `x` gấp đôi cho tới khi gặp một mốc có `P(x)=true`:
+We want the **smallest** `x` making `P(x)` true, not just any true value. Double `x` until hitting a true milestone:
 
 ```text
-Kiểm tra 0: false
-Kiểm tra 1: false
-Kiểm tra 2: false
-Kiểm tra 4: false
-Kiểm tra 8: false
-Kiểm tra 16: false
-Kiểm tra 32: false
-Kiểm tra 64: true
+Check 0: false
+Check 1: false
+Check 2: false
+Check 4: false
+Check 8: false
+Check 16: false
+Check 32: false
+Check 64: true
 
-Biết chắc: mọi x <= 32 đều sai; 64 đã đúng.
-Tìm nhị phân "first true" trong [33, 64] → 37.
+Known for certain: all x <= 32 are false; 64 is true.
+Binary search "first true" in [33, 64] -> 37.
 ```
 
-### Bất biến và chứng minh cho biến thể tìm ngưỡng
+### Invariant and proof for the threshold-search variant
 
-Khi đã xác nhận `P(0)=false`, đặt `lastFalse=0`. Mỗi lần kiểm tra `P(high)=false`, tính đơn điệu bảo đảm **mọi `x<=high` đều sai**, nên có thể gán `lastFalse=high` rồi tăng cận.
+Once `P(0)=false` is confirmed, set `lastFalse=0`. Each time `P(high)=false`, monotonicity guarantees **all `x<=high` are false**, so we can update `lastFalse=high` before expanding `high`.
 
-Khi gặp `P(high)=true`, ta biết:
+When `P(high)=true` is reached, we know:
 
-- Mọi giá trị `x<=lastFalse` đều sai.
-- `high` là một vị trí đã đúng.
-- Vậy **ngưỡng đúng đầu tiên (nếu có) nằm trong `[lastFalse+1,high]`**.
+- All values `x<=lastFalse` are false.
+- `high` is already a true position.
+- Hence **the first true threshold (if any) lies in `[lastFalse+1,high]`**.
 
-Trong vòng nhị phân, đặt `low=lastFalse+1`, giữ `high` là một cận đúng. Với `mid`:
+In the binary search loop, set `low=lastFalse+1` and keep `high` as a true bound. For `mid`:
 
-- Nếu `P(mid)=true`, ngưỡng không thể lớn hơn `mid`; đặt `high=mid`.
-- Nếu `P(mid)=false`, ngưỡng phải lớn hơn `mid`; đặt `low=mid+1`.
+- If `P(mid)=true`, the threshold cannot exceed `mid`; set `high=mid`.
+- If `P(mid)=false`, the threshold must exceed `mid`; set `low=mid+1`.
 
-Khi `low==high`, đó là **giá trị đúng đầu tiên**. Đây chính là mẫu **lower bound trên điều kiện đơn điệu**, không phải tìm một giá trị bằng nhau trong mảng.
+When `low==high`, that is the **first true value**. This is the **lower bound on a monotonic condition** pattern, not searching for an equal value in an array.
 
-### Khi ngưỡng không tồn tại
+### When no threshold exists
 
-Nếu `P(maxX)=false` và `P` đơn điệu false→true, mọi giá trị nhỏ hơn cũng sai; không có đáp án trong miền. Hàm trả `-1`. Nếu không có cận trên `maxX` và điều kiện có thể sai mãi mãi, việc cứ nhân đôi `high` sẽ không kết thúc. Vì vậy, với không gian vô hạn, phải có **giả thiết toán học bảo đảm sớm muộn tồn tại giá trị đúng**, hoặc phải đặt giới hạn tìm kiếm thực tế.
+If `P(maxX)=false` and `P` is monotonic false→true, all smaller values are also false; there is no answer in the domain, so the function returns `-1`. Without an upper bound `maxX` when the condition could remain false forever, doubling `high` endlessly will never terminate. Thus for infinite spaces, you must have a **mathematical guarantee that a true position eventually exists**, or impose a practical search cap.
 
-Trong ví dụ Java, `high = high > maxX/2 ? maxX : high*2` tránh tràn `long` và bảo đảm không vượt miền. Sau đó, phép tìm trung điểm `low+(high-low)/2` cũng tránh cộng trực tiếp `low+high` khi hai cận rất lớn.
+In the Java example, `high = high > maxX/2 ? maxX : high*2` avoids `long` overflow and ensures `maxX` is never exceeded. Thereafter, `low+(high-low)/2` avoids adding `low+high` directly when both bounds are very large.
 
-### Điều kiện đơn điệu phải được chứng minh, không được đoán
+### Monotonicity must be proven, not guessed
 
-Ví dụ, nếu `P(x)` là “với `x` nhân viên, có thể hoàn thành tất cả công việc trước thời hạn” và tăng số nhân viên không làm mất năng lực làm việc, `P` có thể đơn điệu từ sai sang đúng. Nhưng nếu `P(x)` là “số chi phí chính xác bằng ngân sách”, điều kiện có thể đúng ở vài giá trị rời rạc rồi lại sai; tìm `firstTrue` kiểu trên không hợp lệ.
+For example, if `P(x)` is "with `x` staff, all tasks finish before deadline" and adding staff never reduces capacity, `P` can be monotonic false to true. But if `P(x)` is "total cost equals exact budget", it might hold at a few isolated values and fail elsewhere; `firstTrue` above is invalid there.
 
-Hơn nữa, mỗi lần `P(x)` có thể là một phép tính tốn kém. Nếu một lần kiểm tra `P` cần `T(n)` thời gian, tổng thời gian phải tính thêm chi phí đó, không thể gọi cả thuật toán là `O(log x)` bất kể hàm kiểm tra làm gì.
+Furthermore, each `P(x)` call may be expensive. If one check of `P` costs `T(n)` time, total time must include that cost—never call the whole algorithm `O(log x)` regardless of what the check function does.
 
-## 6. Độ phức tạp: tìm được miền nhanh đến đâu?
+## 6. Complexity: how fast is finding the range?
 
-Giả sử vị trí đầu tiên có thể đạt mục tiêu (hoặc vị trí chèn của `target` trong mảng đã sắp) là `p`, đánh số từ `0`. Pha tăng gấp đôi thử các cận `1,2,4,...` và chỉ cần khoảng `O(log(p+1))` phép kiểm tra để tiến tới hoặc vượt `p`.
+Suppose the first qualifying position (or insertion position of `target` in a sorted array) is `p`, 0-based. The doubling phase probes `1,2,4,...` and takes roughly `O(log(p+1))` checks to reach or pass `p`.
 
-Khi dừng, miền còn lại có kích thước cùng bậc với `p+1`, nên tìm nhị phân thêm `O(log(p+1))` bước. Hai giai đoạn cộng lại vẫn là **`O(log(p+1))` phép kiểm tra**, ngoại trừ các trường hợp đầu vào quá nhỏ được xử lý hằng số.
+Upon stopping, the remaining bracket has size on the order of `p+1`, so binary search takes another `O(log(p+1))` steps. Both phases together remain **`O(log(p+1))` checks**, aside from tiny inputs handled in constant time.
 
-Với mảng hữu hạn dài `n`, trường hợp xấu nhất là **`O(log n)`** nếu `n>=2`, giống bậc của tìm nhị phân thông thường. Nếu `target` có mặt rất gần đầu, số phép kiểm tra có thể gắn với `p` hơn là `n`, dù **không bảo đảm luôn nhanh hơn** tìm nhị phân trên toàn mảng do hệ số hằng và số lần đọc thực tế.
+For a finite array of length `n`, the worst case is **`O(log n)`** when `n>=2`, matching standard binary search asymptotically. When `target` appears very close to the front, the check count ties closer to `p` than `n`, though **it is not guaranteed to always beat** full-array binary search due to constant factors and actual memory reads.
 
-| Công việc | Số bước xét ở mức tiệm cận | Bộ nhớ phụ |
+| Task | Asymptotic step count | Auxiliary space |
 |---|---|---|
-| Mở rộng cận bằng nhân đôi | `O(log(p+1))` nếu vị trí/ranh giới cần vượt là `p` | `O(1)` |
-| Tìm nhị phân trong miền vừa xác định | `O(log(p+1))` | `O(1)` với bản lặp |
-| Toàn bộ tìm kiếm trên mảng đã sắp dài `n` | `O(log n)` ở trường hợp xấu nhất | `O(1)` |
-| Tìm ngưỡng đầu tiên với `P(x)` có giá thành `T` mỗi lần | `O(log(q+1))` lần kiểm tra nếu ngưỡng ở `q` | `O(1)` ngoài bộ nhớ mà `P` sử dụng |
+| Expand bound by doubling | `O(log(p+1))` if the position/boundary to pass is `p` | `O(1)` |
+| Binary search within bracketed range | `O(log(p+1))` | `O(1)` iterative |
+| Entire search on sorted array of length `n` | `O(log n)` worst case | `O(1)` |
+| Find first threshold with `P(x)` costing `T` per call | `O(log(q+1))` checks if threshold is at `q` | `O(1)` besides space used by `P` |
 
-Nếu không có đáp án, số lần kiểm tra tối đa phụ thuộc **cận hữu hạn thực tế**: với mảng dài `n` là `O(log n)`; với miền `[0,maxX]` là `O(log(maxX+1))`. Cần lưu ý rằng số lượt gọi điều kiện và **thời gian chạy thực** khác nhau khi kiểm tra `P` tốn kém.
+If no answer exists, maximum checks depend on the **actual finite upper bound**: `O(log n)` for an array of length `n`, and `O(log(maxX+1))` for `[0,maxX]`. Keep in mind that predicate call count and **actual runtime** differ when evaluating `P` is expensive.
 
-### Vì sao không phải `O(p)` hay `O(n)`?
+### Why not `O(p)` or `O(n)`?
 
-Cách quét tuần tự đến `p` phải thử gần `p` vị trí. Tăng gấp đôi đi qua `1,2,4,...,2^k`, nên số mốc là khoảng `k` với `2^k≈p`, tức `k≈log₂p`. Sau đó, tìm nhị phân chia đôi miền mỗi bước. Tổng hai số logarit vẫn cùng bậc logarit.
+Scanning linearly to `p` inspects nearly `p` positions. Doubling visits `1,2,4,...,2^k`, so the number of probes is roughly `k` where `2^k≈p`, meaning `k≈log₂p`. Binary search then halves the interval each step. Adding two logarithmic counts remains logarithmic.
 
-Tuy nhiên, điều này dựa trên **khả năng truy cập ngẫu nhiên tới mốc `2^k` với chi phí phù hợp**. Nếu dữ liệu là luồng chỉ được duyệt tuần tự từ đầu, muốn chạm mốc lớn hơn có thể phải đọc mọi phần tử trung gian; tổng chi phí có thể khác phân tích trên. Đừng giả định “dãy vô hạn” đồng nghĩa có thể truy cập `a[2^k]` trong `O(1)`.
+However, this assumes **random access to milestone `2^k` at suitable cost**. If data is a sequential stream readable only from the front, reaching larger milestones requires reading every intermediate element; total cost then differs from the analysis above. Never assume "unbounded sequence" means `a[2^k]` is `O(1)` accessible.
 
-## 7. Khi nào dùng và khi nào không?
+## 7. When to use and when not to use?
 
-**Phù hợp:**
+**Suitable when:**
 
-- Có thứ tự hoặc một hàm kiểm tra đơn điệu và cần tìm **ngưỡng/cận** trước khi thu hẹp bằng nhị phân.
-- Có thể kiểm tra các mốc `1,2,4,...` mà không duyệt tuần tự toàn bộ khoảng đã nhảy qua.
-- Chưa biết cận trên chặt, hoặc muốn tìm một khoảng gần nơi đáp án xuất hiện.
-- Bài toán có nhiều lần kiểm tra và vị trí ngưỡng thường gần đầu, trong khi miền tối đa có thể rất lớn.
+- There is ordering or a monotonic check function and you need to **bracket a threshold/bound** before narrowing by binary search.
+- Probes `1,2,4,...` can be evaluated without linearly scanning the skipped gap.
+- No tight upper bound is known, or you want an interval close to where the answer appears.
+- Many queries hit near the beginning while the maximum domain size can be huge.
 
-**Không nên áp dụng máy móc:**
+**Do not apply mechanically when:**
 
-- Mảng chưa sắp nhưng vẫn dùng lập luận “mốc này nhỏ, mọi vị trí trước cũng nhỏ”.
-- Điều kiện `P(x)` không đơn điệu, ví dụ đúng–sai–đúng xen kẽ.
-- Phép thử `P(x)` có tác dụng phụ làm lần kiểm tra sau phụ thuộc lần trước; chứng minh tìm kiếm có thể mất hiệu lực.
-- Không có cận tối đa, cũng không có bảo đảm về sự tồn tại của một vị trí đúng; vòng mở rộng có thể không dừng.
-- Dữ liệu chỉ có thể đọc tuần tự, nên các bước “nhảy cóc” thật ra vẫn phải duyệt mọi phần tử.
-- Bài toán cần **toàn bộ các chỉ số** hay **vị trí đầu tiên trong số nhiều giá trị trùng**; hàm tìm một chỉ số bất kỳ chỉ đáp ứng hợp đồng hẹp hơn.
+- The array is unsorted yet you claim "this probe is small, so all earlier indices are small".
+- Condition `P(x)` is non-monotonic, e.g., alternating true–false–true.
+- Check `P(x)` has side effects making later checks depend on earlier ones; search proofs break down.
+- There is neither a maximum bound nor a guarantee that a true position exists; expansion may never halt.
+- Data is strictly sequential-access, so "jumping" still reads every element in between.
+- The problem demands **all indices** or the **first index among duplicates**; an arbitrary-index search fulfills only a weaker contract.
 
-Nếu đã biết `n` và chỉ cần tìm một phần tử bất kỳ trong mảng đã sắp, tìm nhị phân trực tiếp thường là cách ngắn gọn và dễ duy trì. Tăng gấp đôi hữu ích khi việc **tự xác định cận** là một phần thực chất của bài toán.
+When `n` is known and you just need any occurrence in a sorted array, direct binary search is usually shorter and easier to maintain. Doubling pays off when **discovering the bound itself** is a substantive part of the problem.
 
-## 8. Các lỗi phổ biến và cách tránh
+## 8. Common errors and how to avoid them
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Error | Why it fails | Fix |
 |---|---|---|
-| Bắt đầu với cận `0` rồi liên tục nhân đôi | `0*2=0`, không mở rộng được | Kiểm tra vị trí `0` riêng, bắt đầu `probe=1` |
-| Đọc `a[probe]` trước khi kiểm tra `probe<n` | Có thể ném `ArrayIndexOutOfBoundsException` | Kiểm tra giới hạn trước khi truy cập, dùng đánh giá ngắn mạch của `&&` |
-| Dùng `int probe` và cứ `probe*=2` không kiểm soát | Có thể tràn số nguyên và tạo chỉ số âm | Dùng `long` hoặc kẹp cận trước nhân đôi |
-| Nhầm khoảng đóng và nửa mở | Lệch cận, bỏ sót phần tử đầu/cuối | Viết rõ `[left,right]` và điều kiện `left<=right` |
-| Không nhớ mốc cuối đã xác nhận “quá nhỏ” | Mở rộng xong nhưng thu hẹp sai miền | Lưu `left` hoặc `lastFalse` sau mỗi lần loại tiền tố |
-| Gọi tìm nhị phân trên mảng chưa sắp | Loại ứng viên sai | Xác nhận thứ tự trước, hoặc dùng phương pháp khác |
-| Tìm một phần tử bất kỳ nhưng công bố “vị trí đầu tiên” | Có thể sai khi tồn tại bản sao | Đổi pha nhị phân sang lower bound rồi kiểm tra bằng nhau |
-| Điều kiện ngưỡng không đơn điệu | Không có bất biến bảo toàn cận đầu tiên | Chứng minh tính đơn điệu từ hợp đồng bài toán |
-| Không có cận hay tiêu chí dừng | Có thể lặp mãi nếu điều kiện không bao giờ đúng | Đặt `maxX` hoặc chứng minh tồn tại ngưỡng |
-| Thực hiện phép toán bên trong `P(x)` có thể tràn số | Kiểm tra trả sai dù logic tìm kiếm đúng | Phân tích miền số trung gian, dùng kiểu đủ lớn hoặc biến đổi so sánh an toàn |
+| Starting at bound `0` and repeatedly doubling | `0*2=0`, never expands | Check index `0` separately, start `probe=1` |
+| Reading `a[probe]` before checking `probe<n` | Can throw `ArrayIndexOutOfBoundsException` | Check bounds before access via short-circuit `&&` |
+| Using `int probe` and doing `probe*=2` unchecked | Can overflow `int` and produce negative index | Use `long` or clamp bound before doubling |
+| Mixing closed and half-open intervals | Off-by-one bounds, skipping first/last element | Write `[left,right]` and `left<=right` clearly |
+| Forgetting last milestone confirmed "too small" | Expands properly then narrows wrong range | Save `left` or `lastFalse` after discarding prefix |
+| Calling binary search on an unsorted array | Discards valid candidates | Verify order upfront or pick another algorithm |
+| Finding an arbitrary match but claiming "first index" | Wrong when duplicates exist | Switch binary phase to lower bound and verify equality |
+| Threshold condition is non-monotonic | No invariant preserves the first boundary | Prove monotonicity from the problem contract |
+| Missing upper bound or stopping criterion | Can loop forever if condition is always false | Supply `maxX` or prove a threshold exists |
+| Arithmetic inside `P(x)` overflows | Check returns wrong truth value despite sound search | Analyze intermediate ranges, widen types, or rewrite comparisons safely |
 
-### Kiểm thử trường hợp biên
+### Boundary testing
 
-Với biến thể mảng đã sắp, nên kiểm tra: mảng rỗng, một phần tử, tìm phần tử đầu/cuối, số nhỏ hơn phần tử đầu, số lớn hơn phần tử cuối, số nằm giữa nhưng không tồn tại, dãy có số âm, dãy toàn giá trị trùng và phần tử ở gần mốc `2^k`.
+For the sorted-array variant, test: empty array, single element, finding first/last element, value smaller than first, value larger than last, absent value in the middle, negative numbers, all-duplicate arrays, and elements near powers of `2^k`.
 
-Với biến thể ngưỡng, nên kiểm tra: `maxX=0`, điều kiện đúng ngay ở `0`, đúng đầu tiên tại `1` hoặc tại `maxX`, đúng đầu tiên tại một mốc `2^k`, và **không có bất cứ giá trị nào đúng**. Có thể đối chiếu trên miền nhỏ bằng một vòng lặp tuần tự để tìm ngưỡng nhỏ nhất, sau đó so với kết quả nhân đôi + nhị phân.
+For the threshold variant, test: `maxX=0`, true right at `0`, first true at `1` or at `maxX`, first true right on `2^k`, and **no value ever true**. On small domains you can cross-check against a sequential loop finding the smallest threshold and compare against doubling + binary search.
 
-Kiểm thử ngẫu nhiên là công cụ phát hiện lỗi trong cài đặt; **chứng minh bất biến và tính đơn điệu** mới là cơ sở đảm bảo đúng cho mọi đầu vào hợp lệ.
+Randomized tests are great for catching implementation bugs; **invariant and monotonicity proofs** remain the foundation guaranteeing correctness for all valid inputs.
 
-## 9. Bài tập tự luyện
+## 9. Practice exercises
 
-**Bài 1 — Xác định miền.** Cho mảng đã sắp `[1,4,7,10,13,16,20,25,31]` và `target=20`. Hãy liệt kê các chỉ số thử theo lũy thừa của `2`, miền nhị phân cuối cùng và kết quả.
+**Exercise 1 — Locating the range.** Given sorted array `[1,4,7,10,13,16,20,25,31]` and `target=20`. List the indices probed by powers of `2`, the final binary search interval, and the result.
 
-*Đáp án đối chiếu:* thử `1` (giá trị 4), `2` (7), `4` (13), `8` (31); cả ba mốc đầu nhỏ hơn 20, nên miền còn lại `[5,8]`. Tìm nhị phân trả chỉ số `6`.
+*Reference answer:* probes `1` (value 4), `2` (7), `4` (13), `8` (31); the first three probes are `< 20`, leaving range `[5,8]`. Binary search returns index `6`.
 
-**Bài 2 — Ngưỡng đầu tiên.** Điều kiện `P(x)=(x>=37)` trên `[0,100]`. Sau khi thử các cận `1,2,4,8,16,32,64`, miền chứa ngưỡng đầu tiên là gì? Vì sao không cần xét `0..32`?
+**Exercise 2 — First threshold.** Condition `P(x)=(x>=37)` on `[0,100]`. After probing bounds `1,2,4,8,16,32,64`, what interval holds the first threshold? Why can `0..32` be skipped?
 
-*Đáp án:* `[33,64]`; vì `P(32)=false` và điều kiện đơn điệu, mọi số nhỏ hơn `32` cũng sai.
+*Answer:* `[33,64]`; because `P(32)=false` and the condition is monotonic, all numbers below `32` are also false.
 
-**Bài 3 — Không có đáp án.** Mảng đã sắp `[2,5,8,11,14]`, tìm `99`. Mốc nhân đôi đầu tiên vượt chiều dài là bao nhiêu; miền nào còn phải kiểm tra?
+**Exercise 3 — No solution.** Sorted array `[2,5,8,11,14]`, search for `99`. What is the first doubling probe exceeding the length; what interval remains to check?
 
-*Đáp án:* thử `1`, `2`, `4` rồi nhân đôi thành `8>=5`; sau lần thử chỉ số `4` với giá trị `14<99`, ta có `left=5`, `right=4` nên miền rỗng và trả `-1`.
+*Answer:* probes `1`, `2`, `4`, then doubles to `8>=5`; after probing index `4` with value `14<99`, `left=5`, `right=4`, so the interval is empty and `-1` is returned.
 
-**Bài 4 — Phản ví dụ.** Tại sao mảng `[1,100,2,3,50]` không thể dùng quy tắc “mốc có giá trị nhỏ hơn mục tiêu thì loại mọi vị trí trước đó” khi tìm `100`?
+**Exercise 4 — Counterexample.** Why can `[1,100,2,3,50]` not use the rule "if a probe is less than target, discard everything before it" when searching for `100`?
 
-*Gợi ý:* mảng không được sắp; một giá trị nhỏ ở mốc muộn không bảo đảm các giá trị trước cũng nhỏ. Lập luận loại tiền tố bị phá vỡ.
+*Hint:* the array is unsorted; a small value at a later probe does not ensure earlier values are small. Prefix-elimination reasoning breaks.
 
-**Bài 5 — Thiết kế điều kiện.** Một quy trình cho phép cấp tối đa `maxX` đơn vị tài nguyên. Hãy định nghĩa `P(x)` là “với `x` đơn vị, công việc hoàn thành trước hạn”. Điều kiện nào về bài toán thực tế cần đúng để tìm lượng tài nguyên tối thiểu bằng phương pháp nhân đôi + nhị phân?
+**Exercise 5 — Designing the condition.** A workflow allows allocating at most `maxX` resource units. Define `P(x)` as "with `x` units, the job finishes on time". What real-world properties must hold to find the minimum resources via doubling + binary search?
 
-*Gợi ý:* thêm tài nguyên không được khiến một phương án trước đó khả thi trở thành bất khả thi; kiểm tra `P(x)` phải đáng tin, không phụ thuộc lịch sử kiểm tra, và phải có cận trên hữu hạn hoặc bảo đảm tồn tại nghiệm.
+*Hint:* adding resources must never turn a previously feasible plan infeasible; `P(x)` must be deterministic without depending on test history, and there must be a finite upper bound or guaranteed existence of a solution.
 
-## Ghi nhớ
+## Key takeaways
 
-**Tìm miền bằng tăng gấp đôi = tìm một cận đủ xa bằng `1,2,4,8,...` rồi dùng tìm kiếm nhị phân để xác định đáp án.** Trên mảng đã sắp, cần chắc chắn mọi vị trí đã loại không thể chứa `target`. Trên miền số, cần chứng minh điều kiện chuyển đơn điệu từ **sai sang đúng** và giữ một cận sai cùng một cận đúng. Đừng quên giới hạn mảng, tràn số, trường hợp không có nghiệm và chi phí thực của mỗi lần kiểm tra. Khi các điều kiện được đáp ứng, kỹ thuật có thể tìm đáp án sau số phép kiểm tra bậc **logarit**.
+**Range discovery by doubling = find a far-enough bound via `1,2,4,8,...`, then pinpoint the answer with binary search.** On a sorted array, be sure discarded prefixes cannot hold `target`. On numeric domains, prove the condition transitions monotonically from **false to true** and keep one false bound and one true bound. Never overlook array bounds, integer overflow, infeasible cases, and the actual cost of each check. When all preconditions are met, the technique finds the answer in **logarithmic** checks.

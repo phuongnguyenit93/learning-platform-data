@@ -1,24 +1,24 @@
-# Kiểm thử Controller với các phụ thuộc thay thế
+# Testing Controllers with Test Doubles
 
-## 1. Vì sao cần thay thế phụ thuộc khi kiểm thử Controller?
+## 1. Why replace dependencies when testing a Controller?
 
-Trong kiến trúc Model–View–Controller, Controller tiếp nhận HTTP request, chuyển dữ liệu đầu vào, gọi use case và chọn response hoặc View. Controller thường phụ thuộc vào Service, Mapper, Facade hoặc một thành phần điều phối khác. Nếu kiểm thử Controller bằng toàn bộ hệ thống thật, test có thể phải khởi động database, kết nối dịch vụ bên ngoài hoặc chuẩn bị nhiều dữ liệu không liên quan đến hành vi HTTP đang kiểm tra.
+In the Model–View–Controller architecture, the Controller receives HTTP requests, transforms input data, invokes use cases, and chooses the response or View. A Controller typically depends on a Service, Mapper, Facade, or another orchestration component. Testing the Controller against the entire live system may require starting a database, connecting to external services, or preparing extensive data unrelated to the HTTP behavior under test.
 
-Thay thế phụ thuộc (test doubles) giúp kiểm thử Controller trong phạm vi hẹp và có kiểm soát. Test có thể cung cấp một Service giả để trả về kết quả xác định, sau đó kiểm tra Controller:
+Replacing dependencies (test doubles) allows testing the Controller within a narrow, controlled scope. Tests can supply a simulated Service that returns deterministic results, then verify that the Controller:
 
-- Nhận đúng HTTP method, URL, path variable, query parameter và request body.
-- Chuyển dữ liệu đầu vào sang đối tượng mà use case cần.
-- Gọi đúng use case trong nhánh hợp lệ.
-- Không gọi nghiệp vụ khi binding hoặc validation thất bại.
-- Đưa dữ liệu đúng vào Model hoặc response body.
-- Chọn đúng View, redirect, status code và header.
-- Ánh xạ lỗi theo hợp đồng mà client cần nhận.
+- Accepts the right HTTP method, URL, path variables, query parameters, and request body.
+- Converts input data into the objects required by the use case.
+- Invokes the right use case on the valid branch.
+- Does not invoke business logic when binding or validation fails.
+- Places the right data into the Model or response body.
+- Selects the right View, redirect, status code, and headers.
+- Maps errors according to the contract expected by clients.
 
-Mục tiêu là kiểm tra hợp đồng HTTP và trách nhiệm điều phối của Controller. Quy tắc nghiệp vụ, câu SQL và hành vi của dịch vụ bên ngoài cần có các bài kiểm thử riêng ở tầng tương ứng.
+The goal is to verify the Controller's HTTP contract and orchestration responsibility. Business rules, SQL queries, and external service behaviors belong in separate tests at their corresponding layers.
 
-## 2. Ranh giới cần kiểm thử
+## 2. The boundary under test
 
-Với một request xem chi tiết sách, luồng có thể được chia như sau:
+For a book detail request, the flow can be divided as follows:
 
 ~~~mermaid
 sequenceDiagram
@@ -28,18 +28,18 @@ sequenceDiagram
     participant S as BookService (mock)
     participant V as View Mapper (mock)
     T->>M: GET /books/{id}
-    M->>C: Binding path variable và gọi handler
+    M->>C: Bind path variable and invoke handler
     C->>S: getById(id)
-    S-->>C: Book giả lập
+    S-->>C: Simulated Book
     C->>V: toDetail(book)
     V-->>C: BookDetailView
-    C-->>M: Tên View và Model
+    C-->>M: View name and Model
     M-->>T: HTTP status, view, model
 ~~~
 
-Trong test, `BookService` và `BookViewMapper` được thay bằng mock hoặc fake. MockMvc tạo request mô phỏng và chạy qua hạ tầng Spring MVC được cấu hình trong test. Không cần database thật để xác minh Controller có đưa đúng dữ liệu vào View hay không.
+In the test, `BookService` and `BookViewMapper` are replaced with mocks or fakes. MockMvc constructs a simulated request and runs it through the Spring MVC infrastructure configured in the test. No real database is needed to verify whether the Controller places the expected data into the View.
 
-Controller không nên tự tạo các dependency bằng `new` bên trong handler. Constructor injection giúp khai báo rõ dependency bắt buộc và cho phép test cung cấp implementation thay thế:
+Controllers should not instantiate dependencies with `new` inside handlers. Constructor injection declares required dependencies explicitly and enables tests to supply substitute implementations:
 
 ~~~java
 @Controller
@@ -57,35 +57,35 @@ public class BookController {
 }
 ~~~
 
-Với constructor này, ứng dụng có thể tiêm Service thật trong runtime và test có thể tiêm mock hoặc fake. Nếu Controller dùng `new BookService(...)` bên trong, test khó thay thế Service và dễ bị kéo vào chi tiết hạ tầng.
+With this constructor, the application injects real Services at runtime while tests can inject mocks or fakes. If the Controller calls `new BookService(...)` internally, replacing the Service becomes difficult and tests are easily dragged into infrastructure details.
 
-## 3. Các loại test double
+## 3. Types of test doubles
 
-Test double là đối tượng thay thế một dependency thật trong kiểm thử. Những loại thường gặp có mục đích khác nhau:
+A test double is an object that substitutes for a real dependency during testing. Common types serve distinct purposes:
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 |---|---|---|
-| Dummy | Được truyền vào để lấp tham số nhưng test không sử dụng | Một collaborator rỗng cho nhánh không gọi đến nó |
-| Stub | Trả về dữ liệu cố định để điều khiển tình huống kiểm thử | `getById(id)` luôn trả về một `Book` đã chuẩn bị |
-| Mock | Cho phép cấu hình hành vi và xác minh tương tác | Kiểm tra Service không được gọi khi form lỗi |
-| Fake | Implementation đơn giản nhưng có hành vi thực tế ở mức giới hạn | Repository lưu dữ liệu trong `Map` |
-| Spy | Bọc một đối tượng thật để quan sát một số lời gọi | Theo dõi một mapper thật trong trường hợp đặc biệt |
+| Dummy | Passed in to fill parameters but unused by the test | An empty collaborator for a branch that never calls it |
+| Stub | Returns fixed data to drive test scenarios | `getById(id)` always returns a prepared `Book` |
+| Mock | Allows configuring behavior and verifying interactions | Verifying the Service is not called when the form has errors |
+| Fake | Simple implementation with limited real behavior | Repository storing data in a `Map` |
+| Spy | Wraps a real object to observe certain calls | Tracking a real mapper in a special case |
 
-Mockito có thể tạo mock và spy; một mock được cấu hình trả dữ liệu cũng đóng vai trò stub trong test. Fake thường là class do nhóm phát triển tự viết.
+Mockito can create mocks and spies; a mock configured to return data also acts as a stub in tests. Fakes are usually custom classes written by the development team.
 
-Không cần dùng mock cho mọi dependency. Nếu một mapper thuần Java đơn giản và ổn định, có thể dùng implementation thật. Nếu cần kiểm tra hợp đồng Controller–Service, mock Service thường đủ. Fake phù hợp khi cần hành vi lưu trữ có thể dùng lại mà không phụ thuộc database.
+You do not need to mock every dependency. If a plain Java mapper is simple and stable, you can use its real implementation. When verifying the Controller–Service contract, mocking the Service is usually sufficient. Fakes are helpful when reusable stateful storage behavior is needed without relying on a database.
 
-### Khi nào dùng mock và khi nào dùng fake?
+### When to use a mock vs. a fake?
 
-Dùng mock khi test cần kiểm soát kết quả của một lời gọi hoặc xác minh một tương tác quan trọng. Ví dụ, khi form không hợp lệ, `BookService.create` tuyệt đối không được gọi.
+Use a mock when the test needs to control a call's return value or verify a critical interaction—for example, ensuring `BookService.create` is never invoked when a form is invalid.
 
-Dùng fake khi test cần một implementation có trạng thái và hành vi đơn giản. Ví dụ, một `InMemoryBookRepository` cho phép Service đọc/ghi dữ liệu trong bộ nhớ. Fake có thể giúp test nhiều use case mà không cần cấu hình nhiều câu `when`.
+Use a fake when the test benefits from a lightweight stateful implementation—for example, an `InMemoryBookRepository` enabling a Service to read and write in memory. Fakes allow testing multiple use cases without configuring numerous `when` statements.
 
-Tránh mock quá sâu toàn bộ object graph. Test có thể trở nên giòn vì phụ thuộc vào thứ tự lời gọi hoặc cấu trúc nội bộ, trong khi hợp đồng HTTP vẫn không được kiểm tra.
+Avoid deeply mocking an entire object graph. Tests become brittle because they couple to call ordering or internal structure while still failing to test the HTTP contract.
 
-## 4. Chuẩn bị Controller và DTO cho ví dụ
+## 4. Preparing the Controller and DTOs for examples
 
-Ví dụ dưới đây dùng một Controller render HTML. Controller có hai hành vi: hiển thị chi tiết sách và tiếp nhận biểu mẫu tạo sách.
+The examples below use an HTML-rendering Controller with two behaviors: displaying book details and handling a book creation form.
 
 Form DTO:
 
@@ -94,11 +94,11 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 public class CreateBookForm {
-    @NotBlank(message = "Tiêu đề không được để trống")
-    @Size(max = 200, message = "Tiêu đề tối đa 200 ký tự")
+    @NotBlank(message = "Title cannot be blank")
+    @Size(max = 200, message = "Title must be at most 200 characters")
     private String title;
 
-    @NotBlank(message = "ISBN không được để trống")
+    @NotBlank(message = "ISBN cannot be blank")
     private String isbn;
 
     public String getTitle() { return title; }
@@ -108,7 +108,7 @@ public class CreateBookForm {
 }
 ~~~
 
-View Model và command:
+View Model and command:
 
 ~~~java
 import java.util.UUID;
@@ -122,7 +122,7 @@ public record BookDetailView(
 public record CreateBookCommand(String title, String isbn) {}
 ~~~
 
-Service và mapper là các hợp đồng mà Controller sử dụng:
+The service and mapper represent the contracts consumed by the Controller:
 
 ~~~java
 import java.util.UUID;
@@ -137,7 +137,7 @@ public interface BookViewMapper {
 }
 ~~~
 
-`Book` đại diện cho kiểu miền đã được định nghĩa trong ứng dụng. Test Controller không cần biết cách Entity được lưu trữ; test chỉ cần một đối tượng `Book` mẫu để cấu hình mock.
+`Book` represents the domain type defined in the application. Controller tests do not need to know how the Entity is persisted; they only need a sample `Book` instance to configure mocks.
 
 Controller:
 
@@ -193,11 +193,11 @@ public class BookController {
 }
 ~~~
 
-Controller chỉ chuyển request thành command, gọi Service và chuẩn bị View. Nó không chứa truy vấn SQL hoặc tự quyết định các quy tắc như ISBN có duy nhất hay không.
+The Controller solely translates requests into commands, invokes the Service, and prepares the View. It does not contain SQL queries or decide business rules such as whether an ISBN is unique.
 
-## 5. Kiểm thử handler trực tiếp
+## 5. Testing handler methods directly
 
-Cách đơn giản nhất là khởi tạo Controller bằng constructor và gọi phương thức Java trực tiếp. Cách này phù hợp để kiểm tra logic điều phối thuần túy, chẳng hạn mapper được gọi và model có thuộc tính mong đợi.
+The simplest approach is instantiating the Controller via its constructor and calling its Java methods directly. This suits testing pure coordination logic, such as verifying the mapper is invoked and the model contains expected attributes.
 
 ~~~java
 @Test
@@ -207,7 +207,7 @@ void detailAddsMappedViewModel() {
     Book book = testBook();
     BookDetailView detail = new BookDetailView(
             UUID.fromString("11111111-1111-1111-1111-111111111111"),
-            "Java cơ bản",
+            "Core Java",
             "9780132350884");
     UUID id = detail.id();
 
@@ -226,13 +226,13 @@ void detailAddsMappedViewModel() {
 }
 ~~~
 
-Ví dụ cần các import JUnit, Mockito và Spring `ExtendedModelMap`. `testBook()` là factory trong test tạo một `Book` hợp lệ. Handler được gọi trực tiếp nên test không kiểm tra routing, chuyển đổi path variable, binding, validation, filter, HTTP status hoặc serialization. Đây là unit test cho phương thức Controller, không phải kiểm thử đầy đủ endpoint.
+The example requires JUnit, Mockito, and Spring's `ExtendedModelMap` imports. `testBook()` is a test factory creating a valid `Book`. Because the handler is called directly, the test does not verify routing, path variable conversion, binding, validation, filters, HTTP status, or serialization. This is a unit test for a Controller method, not a full endpoint test.
 
-## 6. Dùng MockMvc với standaloneSetup
+## 6. Using MockMvc with standaloneSetup
 
-`MockMvc` gửi request mô phỏng qua Spring MVC mà không cần khởi động toàn bộ ApplicationContext. `standaloneSetup` đăng ký trực tiếp Controller và cho phép thêm validator, controller advice, converter hoặc interceptor cần thiết.
+`MockMvc` dispatches simulated requests through Spring MVC without booting the full ApplicationContext. `standaloneSetup` registers the Controller directly and lets you attach required validators, controller advice, converters, or interceptors.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -292,7 +292,7 @@ class BookControllerStandaloneTest {
                 "11111111-1111-1111-1111-111111111111");
         Book book = testBook();
         BookDetailView detail = new BookDetailView(
-                id, "Java cơ bản", "9780132350884");
+                id, "Core Java", "9780132350884");
 
         given(bookService.getById(id)).willReturn(book);
         given(viewMapper.toDetail(book)).willReturn(detail);
@@ -305,11 +305,11 @@ class BookControllerStandaloneTest {
 }
 ~~~
 
-Ví dụ dùng Mockito extension, Spring Test và `LocalValidatorFactoryBean`; cần các import tĩnh `get`, `status`, `view`, `model`, cùng các import JUnit/Mockito/Spring tương ứng. Nếu test không cần validation thì có thể bỏ validator. Với `standaloneSetup`, các thành phần MVC không tự động được lấy từ cấu hình ứng dụng; phải đăng ký rõ những phần test cần, chẳng hạn `@ControllerAdvice`, formatter, converter, validator hoặc interceptor.
+The example uses the Mockito extension, Spring Test, and `LocalValidatorFactoryBean`; it requires static imports for `get`, `status`, `view`, and `model`, along with the corresponding JUnit/Mockito/Spring imports. If a test does not require validation, the validator can be omitted. With `standaloneSetup`, MVC components are not pulled automatically from the application configuration; you must explicitly register what the test needs, such as `@ControllerAdvice`, formatters, converters, validators, or interceptors.
 
-### Kiểm tra path variable và lỗi chuyển đổi
+### Testing path variables and conversion errors
 
-Vì MockMvc gửi request qua Spring MVC, test có thể xác minh việc chuyển UUID từ URL. Ví dụ:
+Because MockMvc dispatches requests through Spring MVC, tests can verify UUID conversion from the URL. For example:
 
 ~~~java
 mvc.perform(get("/books/{id}", id))
@@ -320,13 +320,13 @@ mvc.perform(get("/books/not-a-uuid"))
         .andExpect(status().isBadRequest());
 ~~~
 
-Response cho UUID sai định dạng phụ thuộc exception resolver và cấu hình ứng dụng; nếu dự án tùy biến lỗi, hãy kiểm tra status/body hoặc trang lỗi theo hợp đồng thực tế. Đừng giả định `standaloneSetup` có cùng toàn bộ cấu hình với ứng dụng đang chạy.
+The response for a malformed UUID depends on the exception resolver and application configuration; if the project customizes error handling, assert the status/body or error page according to the actual contract. Do not assume `standaloneSetup` shares the full configuration of the running application.
 
-## 7. Dùng @WebMvcTest để kiểm tra MVC slice
+## 7. Using @WebMvcTest for MVC slice testing
 
-Trong Spring Boot, `@WebMvcTest(BookController.class)` tạo một ApplicationContext giới hạn cho thành phần MVC được chọn. Controller, MVC infrastructure và các thành phần liên quan được cấu hình; Service và Mapper thường được thay bằng mock.
+In Spring Boot, `@WebMvcTest(BookController.class)` creates an ApplicationContext scoped to the selected MVC components. The Controller, MVC infrastructure, and related web components are configured, while Services and Mappers are typically replaced with mocks.
 
-Với Spring Framework 6.2+ và Spring Boot 3.4+, có thể dùng `@MockitoBean` để đăng ký mock bean trong context:
+With Spring Framework 6.2+ and Spring Boot 3.4+, `@MockitoBean` can register mock beans in the context:
 
 ~~~java
 import static org.mockito.BDDMockito.given;
@@ -366,7 +366,7 @@ class BookControllerWebTest {
                 "11111111-1111-1111-1111-111111111111");
         Book book = testBook();
         BookDetailView detail = new BookDetailView(
-                id, "Java cơ bản", "9780132350884");
+                id, "Core Java", "9780132350884");
 
         given(bookService.getById(id)).willReturn(book);
         given(viewMapper.toDetail(book)).willReturn(detail);
@@ -384,35 +384,35 @@ class BookControllerWebTest {
 }
 ~~~
 
-Ví dụ giả định ứng dụng có Spring Security và endpoint yêu cầu authority `BOOK_VIEW`; cần import `SimpleGrantedAuthority` và static `user`. Nếu dự án không bật security filter trong test slice, có thể bỏ request post-processor. Nếu security được bật, test cần cung cấp principal và authority phù hợp; không nên tắt toàn bộ filter rồi kết luận endpoint đã được bảo vệ.
+The example assumes the application uses Spring Security and the endpoint requires the `BOOK_VIEW` authority; `SimpleGrantedAuthority` and static `user` must be imported. If the project does not enable security filters in the test slice, the request post-processor can be omitted. When security is enabled, tests must supply an appropriate principal and authorities; never disable all filters and conclude the endpoint is protected.
 
-Ở các phiên bản Spring Boot cũ hơn chưa có `@MockitoBean`, có thể dùng `@MockBean` theo phiên bản tương ứng. `@MockBean` đã bị đánh dấu deprecated trong Spring Boot 3.4 để chuyển sang cơ chế bean override của Spring Framework.
+In older Spring Boot versions before `@MockitoBean`, use `@MockBean` according to the corresponding version. `@MockBean` was deprecated in Spring Boot 3.4 in favor of Spring Framework's bean override mechanism.
 
-### Khi nào chọn standaloneSetup và khi nào chọn @WebMvcTest?
+### When to choose standaloneSetup vs. @WebMvcTest?
 
-| Tiêu chí | `standaloneSetup` | `@WebMvcTest` |
+| Criterion | `standaloneSetup` | `@WebMvcTest` |
 |---|---|---|
-| Khởi tạo | Tự đăng ký Controller | Spring tạo MVC slice trong context |
-| Dependency | Tự truyền mock/fake vào constructor | Đăng ký mock bean trong context |
-| Cấu hình MVC | Phải thêm validator, advice, converter cần thiết | Dùng cấu hình slice và cấu hình được import |
-| Security/filter | Không tự động giống filter chain production; phải cấu hình rõ | Có thể tải cấu hình security trong slice |
-| Tốc độ | Thường nhẹ và nhanh | Nặng hơn nhưng gần cấu hình Spring MVC thực tế hơn |
-| Phù hợp | Test tập trung một Controller với cấu hình tối thiểu | Kiểm tra mapping, binding, validation, advice và MVC configuration |
+| Initialization | Manually registers the Controller | Spring boots an MVC slice in context |
+| Dependencies | Manually passed as mocks/fakes into constructor | Registered as mock beans in context |
+| MVC configuration | Must explicitly attach validators, advice, converters | Uses slice configuration and imported configs |
+| Security/filters | Does not automatically mirror production filter chain; must configure explicitly | Can load security configuration into the slice |
+| Speed | Usually lightweight and fast | Heavier, but closer to real Spring MVC configuration |
+| Best suited for | Focused testing of one Controller with minimal setup | Verifying mapping, binding, validation, advice, and MVC configuration |
 
-Chọn cách phù hợp với điều muốn chứng minh. Không có lý do phải dùng `@SpringBootTest` cho mọi Controller test.
+Choose the approach matching what you want to prove. There is no reason to use `@SpringBootTest` for every Controller test.
 
-## 8. Kiểm thử GET: dữ liệu được đưa vào Model
+## 8. Testing GET: data placed into the Model
 
-Với trang chi tiết, test cần xác minh:
+For a detail page, tests should verify:
 
-- HTTP method và URL được ánh xạ đến handler đúng.
-- Path variable được chuyển thành kiểu dữ liệu mong đợi.
-- Service được gọi với ID tương ứng.
-- Mapper tạo View Model phù hợp.
-- Controller đưa View Model vào Model bằng đúng tên thuộc tính.
-- Controller trả đúng tên View.
+- The HTTP method and URL map to the right handler.
+- Path variables are converted to expected types.
+- The Service is called with the corresponding ID.
+- The Mapper builds the appropriate View Model.
+- The Controller adds the View Model under the exact attribute name.
+- The Controller returns the expected View name.
 
-Ví dụ:
+Example:
 
 ~~~java
 mvc.perform(get("/books/{id}", id)
@@ -424,11 +424,11 @@ mvc.perform(get("/books/{id}", id)
         .andExpect(model().attribute("book", detail));
 ~~~
 
-Không cần kiểm tra từng lời gọi nội bộ nếu kết quả HTTP và Model đã chứng minh hợp đồng. Tuy nhiên, xác minh Service được gọi đúng ID có ích khi Controller có trách nhiệm chuyển đổi path variable hoặc query parameter.
+There is no need to verify every internal call if the HTTP outcome and Model already prove the contract. However, verifying the Service was called with the right ID is useful when the Controller is responsible for converting path variables or query parameters.
 
-## 9. Kiểm thử POST: validation và không gọi Service
+## 9. Testing POST: validation and not calling the Service
 
-Controller phải dừng trước khi gọi nghiệp vụ nếu dữ liệu đầu vào không hợp lệ. Đây là nơi mock rất hữu ích: test xác minh Service không bị gọi.
+The Controller must stop before invoking business logic if input data is invalid. This is where mocks shine: the test verifies the Service is never called.
 
 ~~~java
 @Test
@@ -448,13 +448,13 @@ void invalidFormReturnsFormAndDoesNotCallService() throws Exception {
 }
 ~~~
 
-Ví dụ cần static import `post`, `status`, `view`, `model`, `csrf`, `user` và Mockito `verifyNoInteractions`. `@WebMvcTest` cần có Bean Validation provider trên classpath, thường được đưa vào qua dependency validation của ứng dụng. `BindingResult` trong Controller giữ lỗi gắn với `form`; template có thể dùng Thymeleaf `th:errors` để hiển thị.
+The example requires static imports for `post`, `status`, `view`, `model`, `csrf`, `user`, and Mockito's `verifyNoInteractions`. `@WebMvcTest` requires a Bean Validation provider on the classpath, usually pulled in by the application's validation dependency. `BindingResult` in the Controller holds errors bound to `form`; templates can render them with Thymeleaf's `th:errors`.
 
-Test này không kiểm tra Service có từ chối dữ liệu sai hay không. Nó xác minh Controller không gọi Service khi validation đầu vào đã thất bại. Service/Model cần unit test riêng cho invariant và quy tắc nghiệp vụ.
+This test does not verify whether the Service rejects bad data. It verifies that the Controller does not call the Service when input validation has already failed. Services and Models need separate unit tests for invariants and business rules.
 
-### Kiểm thử binding sai kiểu
+### Testing type conversion errors during binding
 
-Nếu form có trường ngày `LocalDate`, gửi chuỗi không hợp lệ để xác minh lỗi conversion được xử lý theo hợp đồng:
+If a form has a `LocalDate` field, send an invalid string to verify conversion errors are handled per contract:
 
 ~~~java
 mvc.perform(post("/books")
@@ -468,11 +468,11 @@ mvc.perform(post("/books")
 verifyNoInteractions(bookService);
 ~~~
 
-Ví dụ này giả định Form DTO có thuộc tính `publishedDate` kiểu `LocalDate` và handler trả lại form khi có binding errors. Khi thiết kế test, gửi đủ trường khác nếu template hoặc mapper yêu cầu; tập trung xác minh trường đang kiểm tra.
+This example assumes the Form DTO has a `publishedDate` property of type `LocalDate` and the handler returns the form on binding errors. When designing tests, supply other required fields if the template or mapper expects them; keep assertions focused on the field under test.
 
-## 10. Kiểm thử POST hợp lệ và redirect
+## 10. Testing valid POST and redirect
 
-Khi dữ liệu hợp lệ, Controller chuyển Form DTO thành command, gọi Service và trả redirect theo Post/Redirect/Get:
+When data is valid, the Controller converts the Form DTO into a command, invokes the Service, and returns a redirect following Post/Redirect/Get:
 
 ~~~java
 @Test
@@ -481,7 +481,7 @@ void validFormCallsServiceAndRedirects() throws Exception {
                     .with(user("librarian").authorities(
                             new SimpleGrantedAuthority("BOOK_CREATE")))
                     .with(csrf())
-                    .param("title", "Java cơ bản")
+                    .param("title", "Core Java")
                     .param("isbn", "9780132350884"))
             .andExpect(status().is3xxRedirection())
             .andExpect(redirectedUrl("/books"));
@@ -489,29 +489,29 @@ void validFormCallsServiceAndRedirects() throws Exception {
     ArgumentCaptor<CreateBookCommand> commandCaptor =
             ArgumentCaptor.forClass(CreateBookCommand.class);
     verify(bookService).create(commandCaptor.capture());
-    assertEquals("Java cơ bản", commandCaptor.getValue().title());
+    assertEquals("Core Java", commandCaptor.getValue().title());
     assertEquals("9780132350884", commandCaptor.getValue().isbn());
 }
 ~~~
 
-Ví dụ cần import `ArgumentCaptor` và `assertEquals`. Mockito xác minh command được tạo đúng từ các trường form. Không cần xác minh thứ tự mọi lời gọi nếu thứ tự đó không phải một phần hợp đồng; ưu tiên kiểm tra dữ liệu và kết quả response.
+The example requires importing `ArgumentCaptor` and `assertEquals`. Mockito verifies the command was constructed accurately from form fields. Avoid verifying the exact order of every call unless ordering is part of the contract; prioritize verifying data and response outcomes.
 
-Với handler dùng `RedirectAttributes`, có thể kiểm tra redirect URL và flash attributes trong MockMvc bằng `flash().attribute(...)` khi test trực tiếp request POST. Nếu redirect dẫn đến một request GET tiếp theo, test có thể thực hiện GET riêng và kiểm tra nội dung được hiển thị.
+For handlers using `RedirectAttributes`, verify the redirect URL and flash attributes in MockMvc with `flash().attribute(...)` when testing the POST request directly. If the redirect leads to a subsequent GET request, tests can perform a separate GET and verify the rendered content.
 
-## 11. Kiểm thử lỗi và exception handler
+## 11. Testing errors and exception handlers
 
-Controller thường dựa vào `@ControllerAdvice` để chuyển lỗi nghiệp vụ thành trang lỗi hoặc API response. Trong test slice, cần chắc chắn advice liên quan được nạp. Nếu không được component scan tự động, có thể import advice hoặc đăng ký vào `standaloneSetup`.
+Controllers often rely on `@ControllerAdvice` to convert business errors into error pages or API responses. In slice tests, make sure the relevant advice is loaded. If it is not picked up automatically by component scanning, import the advice or register it in `standaloneSetup`.
 
-Với một API, có thể kiểm tra:
+For an API, verify:
 
-- Exception nghiệp vụ được ánh xạ sang status đúng, chẳng hạn `409 Conflict`.
-- Response body có mã lỗi ổn định và thông điệp an toàn.
-- Không trả stack trace, câu SQL hoặc tên class nội bộ.
-- Header và content type đúng hợp đồng.
+- Business exceptions map to the expected status code, such as `409 Conflict`.
+- The response body contains a stable error code and safe message.
+- No stack trace, SQL query, or internal class name is returned.
+- Headers and content type match the contract.
 
-Với HTML, kiểm tra tên View lỗi, status HTTP và Model attribute thông báo. Đừng chỉ kiểm tra Controller có ném exception; cần xác minh response mà client thực sự nhận.
+For HTML, assert the error View name, HTTP status, and message Model attributes. Never just check that the Controller throws an exception; verify the actual response received by clients.
 
-Ví dụ cấu hình `standaloneSetup` với advice:
+Example configuring `standaloneSetup` with advice:
 
 ~~~java
 mvc = MockMvcBuilders.standaloneSetup(controller)
@@ -520,51 +520,51 @@ mvc = MockMvcBuilders.standaloneSetup(controller)
         .build();
 ~~~
 
-Advice cần được khởi tạo với các dependency của nó nếu có. Khi dùng `@WebMvcTest`, có thể dùng `@Import(PageExceptionHandler.class)` để đưa advice vào slice.
+The advice must be instantiated with its dependencies, if any. With `@WebMvcTest`, use `@Import(PageExceptionHandler.class)` to include the advice in the slice.
 
-## 12. Kiểm thử phân quyền và CSRF
+## 12. Testing authorization and CSRF
 
-Trong ứng dụng có Spring Security, Controller test nên xác minh các request được phép và bị từ chối theo cấu hình bảo mật.
+In applications using Spring Security, Controller tests should verify both permitted and rejected requests according to the security configuration.
 
-- Request không có danh tính có thể bị chuyển đến trang đăng nhập hoặc trả `401`, tùy loại ứng dụng.
-- Người dùng đã xác thực nhưng thiếu authority cần bị từ chối, thường là `403`.
-- Request POST thiếu CSRF token cần bị từ chối nếu CSRF protection được bật.
-- Người có quyền cần đi qua Controller và nhận response phù hợp.
+- Unauthenticated requests may redirect to the login page or return `401`, depending on the application type.
+- Authenticated users lacking required authorities must be rejected, typically with `403`.
+- State-changing POST requests missing a CSRF token must be rejected when CSRF protection is enabled.
+- Authorized users must pass through the Controller and receive the appropriate response.
 
-Spring Security Test cung cấp request post-processors như `user(...)`, `jwt()` hoặc `authentication(...)` tùy cơ chế xác thực, cùng `csrf()` cho request thay đổi trạng thái. Test cần phản ánh cấu hình thật; không dùng `addFilters = false` rồi xem đó là bằng chứng security hoạt động.
+Spring Security Test provides request post-processors such as `user(...)`, `jwt()`, or `authentication(...)` depending on the authentication mechanism, along with `csrf()` for state-changing requests. Tests must reflect the real configuration; never set `addFilters = false` and treat it as proof that security works.
 
-Phân quyền theo đối tượng, chẳng hạn người dùng chỉ được sửa sách thuộc tenant của mình, thường cần test ở Service/policy và thêm integration test qua endpoint. Controller test với mock Service chỉ có thể xác minh request được chuyển tiếp; nó không chứng minh policy trên đối tượng đã được thực thi nếu Service đã bị thay thế.
+Object-level authorization—such as allowing users to edit only books within their own tenant—generally needs Service/policy tests plus an integration test through the endpoint. A Controller test with a mocked Service can only verify that the request is forwarded; it cannot prove the object-level policy is enforced when the Service has been replaced.
 
-## 13. @WebMvcTest, @SpringBootTest và các lớp kiểm thử
+## 13. @WebMvcTest, @SpringBootTest, and test layers
 
-Các annotation Spring Boot có phạm vi khác nhau:
+Spring Boot annotations cover different scopes:
 
-| Cách kiểm thử | Phạm vi | Dùng để chứng minh |
+| Testing approach | Scope | Used to prove |
 |---|---|---|
-| Gọi handler trực tiếp | Một phương thức Java | Logic điều phối đơn giản, dữ liệu Model |
-| `MockMvcBuilders.standaloneSetup` | Controller và MVC components được đăng ký thủ công | Mapping/binding cơ bản và response với cấu hình test đã chọn |
-| `@WebMvcTest` | MVC slice trong Spring context | Request mapping, conversion, validation, advice, security trong slice |
-| `@SpringBootTest` + `@AutoConfigureMockMvc` | ApplicationContext rộng hơn, có thể dùng bean thật | Tích hợp Controller với Service, persistence và cấu hình ứng dụng |
+| Direct handler invocation | A single Java method | Simple orchestration logic, Model attributes |
+| `MockMvcBuilders.standaloneSetup` | Controller and manually registered MVC components | Basic mapping/binding and responses under selected test setup |
+| `@WebMvcTest` | MVC slice inside a Spring context | Request mapping, conversion, validation, advice, and security within the slice |
+| `@SpringBootTest` + `@AutoConfigureMockMvc` | Broader ApplicationContext, using real beans | Integration of Controller with Service, persistence, and application configuration |
 
-Test càng rộng thì càng kiểm tra được nhiều cấu hình thật, nhưng thường chạy chậm hơn và cần nhiều hạ tầng hơn. Nên có nhiều test nhỏ cho logic và MVC slice, cùng một số integration test cho luồng quan trọng.
+Broader tests verify more real configuration, but run slower and require more infrastructure. Maintain many small tests for logic and MVC slices, alongside targeted integration tests for critical flows.
 
-Không dùng `@SpringBootTest` chỉ để kiểm tra tên View hoặc một status code nếu `@WebMvcTest` đã đủ. Cũng không kết luận cấu hình production đúng chỉ dựa trên standalone test, vì standalone không tự nạp mọi filter, converter, advice và interceptor của ứng dụng.
+Do not use `@SpringBootTest` merely to check a View name or status code when `@WebMvcTest` suffices. Likewise, do not conclude that production configuration works based solely on standalone tests, because standalone setups do not automatically load all application filters, converters, advice, and interceptors.
 
-## 14. Những điều không nên mock trong Controller test
+## 14. What not to mock in Controller tests
 
-Không nên thay thế chính Controller bằng mock rồi gửi request qua MockMvc. Khi đó test không chạy logic Controller và không chứng minh endpoint hoạt động.
+Do not replace the Controller itself with a mock and send requests through MockMvc. Doing so skips Controller logic and proves nothing about the endpoint.
 
-Không nên mock `Model`, `BindingResult` hoặc các đối tượng framework trong MockMvc test. Để Spring tạo chúng giúp test kiểm tra cách framework binding và lưu lỗi.
+Do not mock `Model`, `BindingResult`, or framework objects in MockMvc tests. Letting Spring instantiate them ensures tests verify how the framework binds data and records errors.
 
-Không cần mock các kiểu dữ liệu thuần như UUID, record DTO hoặc enum. Tạo giá trị thật giúp test dễ đọc và gần với request thực.
+Do not mock plain data types such as UUIDs, record DTOs, or enums. Creating real values keeps tests readable and realistic.
 
-Không nên mock database trong integration test nếu mục tiêu là xác minh query, mapping hoặc transaction. Khi cần kiểm tra hạ tầng persistence, dùng database test phù hợp hoặc môi trường tích hợp được kiểm soát.
+Do not mock the database in integration tests when the goal is to verify queries, mappings, or transactions. When testing persistence infrastructure, use an appropriate test database or controlled integration environment.
 
-Không nên xác minh quá nhiều chi tiết triển khai như một phương thức helper riêng được gọi đúng một lần nếu hành vi bên ngoài không phụ thuộc điều đó. Test nên tập trung vào HTTP contract và những tương tác có ý nghĩa tại ranh giới.
+Do not verify excessive implementation details such as a private helper method being called once if external behavior does not depend on it. Focus on the HTTP contract and meaningful boundary interactions.
 
-## 15. Tổ chức test và dữ liệu mẫu
+## 15. Organizing tests and sample data
 
-Để test dễ bảo trì, hãy tạo helper cho các giá trị dùng lặp lại:
+To keep tests maintainable, create helpers for repeated test values:
 
 ~~~java
 final class BookTestData {
@@ -575,56 +575,56 @@ final class BookTestData {
                 BookId.from(UUID.fromString(
                         "11111111-1111-1111-1111-111111111111")),
                 new Isbn("9780132350884"),
-                "Java cơ bản");
+                "Core Java");
     }
 
     static CreateBookForm validForm() {
         CreateBookForm form = new CreateBookForm();
-        form.setTitle("Java cơ bản");
+        form.setTitle("Core Java");
         form.setIsbn("9780132350884");
         return form;
     }
 }
 ~~~
 
-Đây là factory minh họa; điều chỉnh theo constructor/factory thật của Domain Model. Dữ liệu mẫu nên hợp lệ theo invariant hiện tại. Tránh dùng một fixture quá lớn cho mọi test vì thay đổi một trường không liên quan có thể làm nhiều test hỏng.
+This is an illustrative factory; adapt it to the actual constructors or factories of your Domain Model. Sample data should be valid with respect to current invariants. Avoid sharing one oversized fixture across all tests, as changing an unrelated field can break many tests.
 
-Tên test nên mô tả điều kiện và kết quả, ví dụ `invalidFormReturnsFormWithoutCallingService` hoặc `detailUsesIdFromPathVariable`. Mỗi test nên kiểm tra một hành vi chính và có assertion đủ để phát hiện lỗi thật.
+Test names should state conditions and outcomes, such as `invalidFormReturnsFormWithoutCallingService` or `detailUsesIdFromPathVariable`. Each test should verify one primary behavior with assertions strong enough to catch real defects.
 
-## 16. Ma trận kiểm thử Controller
+## 16. Controller test matrix
 
-Một bộ test Controller cho chức năng quản lý sách có thể bao gồm:
+A Controller test suite for a book management feature might include:
 
-| Request | Kết quả cần xác minh | Phụ thuộc thay thế |
+| Request | Expected outcome | Test double |
 |---|---|---|
-| `GET /books/{id}` hợp lệ | `200`, View `books/detail`, Model có `book` đúng | Stub Service và Mapper |
-| `GET /books/not-a-uuid` | Lỗi binding/status theo hợp đồng | Không cần gọi Service |
-| `GET /books/{id}` không tìm thấy | View hoặc response 404 | Stub Service ném lỗi |
-| `GET /books/new` | View form và Form DTO rỗng | Không cần Service hoặc chỉ mock nếu có dữ liệu phụ |
-| `POST /books` form không hợp lệ | Trả form, lỗi đúng trường, không gọi Service | Mock Service và verify không tương tác |
-| `POST /books` form hợp lệ | Gọi Service với command đúng và redirect | Mock Service |
-| `POST /books` thiếu CSRF | Bị security filter từ chối khi CSRF bật | Security test setup |
-| `POST /books` thiếu authority | Bị từ chối trước hoặc tại method security | Security test setup |
-| API request lỗi nghiệp vụ | Status và error body đúng | Stub Service ném exception |
+| Valid `GET /books/{id}` | `200`, View `books/detail`, Model has accurate `book` | Stubbed Service and Mapper |
+| `GET /books/not-a-uuid` | Binding error / status per contract | Service not called |
+| `GET /books/{id}` not found | 404 View or response | Stubbed Service throws error |
+| `GET /books/new` | Form View and empty Form DTO | No Service needed, or mocked only for auxiliary data |
+| `POST /books` invalid form | Returns form, field errors, Service not called | Mock Service and verify no interactions |
+| `POST /books` valid form | Calls Service with accurate command and redirects | Mock Service |
+| `POST /books` missing CSRF | Rejected by security filter when CSRF is enabled | Security test setup |
+| `POST /books` missing authority | Rejected prior to or at method security | Security test setup |
+| API request business error | Expected status and error body | Stubbed Service throws exception |
 
-Ma trận là điểm xuất phát. Bổ sung trường hợp query parameter, content type, pagination, multipart hoặc conditional request khi endpoint thực sự hỗ trợ các chức năng đó.
+This matrix is a starting point. Add cases for query parameters, content types, pagination, multipart uploads, or conditional requests when the endpoint actually supports them.
 
-## 17. Những sai lầm thường gặp
+## 17. Common pitfalls
 
-- **Kiểm thử Controller bằng database thật cho mọi trường hợp:** làm test chậm và trộn trách nhiệm của nhiều tầng.
-- **Tự tạo Service bằng `new` trong Controller:** khiến dependency khó thay thế.
-- **Chỉ gọi handler trực tiếp rồi kết luận endpoint đúng:** bỏ qua routing, binding, validation và HTTP response.
-- **Dùng mock Controller:** test không còn chạy hành vi cần kiểm tra.
-- **Mock mọi thứ:** test gắn chặt vào cấu trúc nội bộ và khó phản ánh hành vi thật.
-- **Không kiểm tra Service không được gọi khi form lỗi:** có thể vô tình tạo dữ liệu với request không hợp lệ.
-- **Chỉ kiểm tra status:** có thể bỏ sót sai View, sai Model attribute hoặc redirect.
-- **Tắt security filter trong mọi test:** làm mất khả năng phát hiện lỗi xác thực, phân quyền và CSRF.
-- **Dùng standaloneSetup nhưng quên advice/validator/converter:** test khác hành vi runtime.
-- **Dùng @SpringBootTest cho test đơn giản:** tăng thời gian chạy và làm test khó cô lập.
-- **Xác minh quá nhiều lời gọi nội bộ:** test dễ hỏng khi refactor dù hợp đồng HTTP không đổi.
+- **Testing Controllers with a real database for every case:** slows tests down and mixes responsibilities across layers.
+- **Instantiating Services with `new` inside Controllers:** makes dependencies hard to replace.
+- **Calling handlers directly and assuming the endpoint works:** skips routing, binding, validation, and HTTP responses.
+- **Mocking the Controller:** the test no longer executes the behavior under test.
+- **Mocking everything:** couples tests tightly to internal structure and obscures real behavior.
+- **Failing to verify the Service is not called on invalid forms:** invalid requests could accidentally mutate data.
+- **Asserting only HTTP status:** misses wrong Views, wrong Model attributes, or wrong redirects.
+- **Disabling security filters across all tests:** loses the ability to catch authentication, authorization, and CSRF bugs.
+- **Using `standaloneSetup` while forgetting advice/validators/converters:** test behavior diverges from runtime behavior.
+- **Using `@SpringBootTest` for simple checks:** increases execution time and makes tests harder to isolate.
+- **Verifying too many internal calls:** tests break on refactors even when the HTTP contract is unchanged.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Kiểm thử Controller với phụ thuộc thay thế giúp xác minh ranh giới HTTP và trách nhiệm điều phối mà không cần khởi động toàn bộ hệ thống. Constructor injection cho phép truyền mock, stub hoặc fake; MockMvc kiểm tra routing, binding, validation, Model, View, redirect và response; `standaloneSetup` phù hợp với cấu hình tối thiểu, còn `@WebMvcTest` phù hợp với MVC slice trong Spring context.
+Testing Controllers with test doubles verifies the HTTP boundary and orchestration responsibilities without booting the entire system. Constructor injection enables passing mocks, stubs, or fakes; MockMvc verifies routing, binding, validation, Models, Views, redirects, and responses; `standaloneSetup` suits minimal configurations, whereas `@WebMvcTest` tests the MVC slice within a Spring context.
 
-Khi thiết kế test, hãy xác định hành vi HTTP cần chứng minh, thay thế đúng những dependency nằm ngoài ranh giới, kiểm tra cả kết quả response lẫn việc gọi use case, và giữ riêng unit test nghiệp vụ cùng integration test hạ tầng. Bộ test rõ ràng giúp thay đổi Controller an toàn mà không làm test phụ thuộc vào database hoặc chi tiết triển khai không liên quan.
+When designing tests, identify the HTTP behavior to prove, substitute only dependencies outside the boundary, assert both the response and use case invocations, and keep business unit tests and infrastructure integration tests separate. A clean test suite allows changing Controllers safely without tying tests to databases or unrelated implementation details.

@@ -1,128 +1,128 @@
-# Tách mô hình toán học khỏi cách lưu trữ trên máy
+# Separating Mathematical Models from Machine Storage
 
-Trong thiết kế thuật toán, ta cần phân biệt **đối tượng toán học mà bài toán nói đến** với **cách máy tính biểu diễn đối tượng ấy**. Đồ thị, tập hợp, dãy, quan hệ, số nguyên, khoảng hay hàm là những khái niệm trừu tượng; mảng, danh sách liên kết, bảng băm, ma trận, bitset, đối tượng Java và tệp là phương tiện lưu trữ cụ thể.
+In algorithm design, we must distinguish **the mathematical object a problem talks about** from **how a computer represents that object**. Graphs, sets, sequences, relations, integers, intervals, and functions are abstract concepts; arrays, linked lists, hash tables, matrices, bitsets, Java objects, and files are concrete storage mechanisms.
 
-Một mô hình đúng giúp xác định **cái gì là nghiệm hợp lệ** và **kết quả cần có**. Một biểu diễn phù hợp giúp hiện thực thuật toán **đúng, nhanh và tiết kiệm tài nguyên**. Có thể thay đổi biểu diễn để cải thiện hiệu năng, miễn là vẫn giữ nguyên ý nghĩa của bài toán.
+A right model defines **what counts as a valid solution** and **the required output**. A fitting representation enables implementing the algorithm **correctly, fast, and resource-efficiently**. You can swap representations to improve performance, provided the problem's meaning remains unchanged.
 
-## 1. Ba lớp cần tách bạch
+## 1. Three Layers to Keep Separate
 
-| Lớp | Câu hỏi phải trả lời | Ví dụ về bài toán đường đi |
+| Layer | Questions to Answer | Path-Finding Example |
 | --- | --- | --- |
-| **Đặc tả bài toán** | Đầu vào là gì? Đầu ra là gì? Khi nào đáp án đúng? | Cho đồ thị có hướng không trọng số G, hai đỉnh s và t; trả độ dài đường đi ngắn nhất tính bằng số cạnh, hoặc “không tới được”. |
-| **Mô hình toán học** | Đối tượng, ràng buộc và quan hệ nào mô tả thế giới cần giải? | G = (V, E), trong đó V là tập đỉnh và E là tập cặp có thứ tự (u, v); đường đi là dãy đỉnh liên tiếp thỏa quan hệ cạnh. |
-| **Biểu diễn trên máy** | Dữ liệu được mã hóa và tổ chức ra sao? | Đánh số đỉnh 0..n−1; lưu E bằng danh sách kề, ma trận kề hoặc danh sách cạnh. |
+| **Problem specification** | What is the input? What is the output? When is an answer right? | Given an unweighted directed graph G and two vertices s and t; return the shortest path length in edges, or "unreachable." |
+| **Mathematical model** | Which objects, constraints, and relations model the world to solve? | G = (V, E), where V is the vertex set and E is the set of ordered pairs (u, v); a path is a sequence of consecutive vertices satisfying the edge relation. |
+| **Machine representation** | How is the data encoded and organized? | Number vertices 0..n−1; store E as an adjacency list, adjacency matrix, or edge list. |
 
-**Thuật toán** nằm giữa đặc tả và biểu diễn: nó phải thực hiện phép tính được đặc tả trên mô hình, nhưng thời gian và bộ nhớ thực tế phụ thuộc cách truy cập dữ liệu trong biểu diễn cụ thể.
+The **algorithm** sits between the specification and the representation: it must compute what is specified on the model, yet actual time and memory depend on how data is accessed in the chosen representation.
 
-Ví dụ, phép toán trừu tượng “lấy mọi đỉnh kề đi ra từ u” có cùng ý nghĩa trong cả danh sách kề và ma trận kề. Tuy nhiên, với ma trận kề, muốn tìm các đỉnh kề thường phải quét một hàng n ô; còn với danh sách kề, chỉ cần duyệt những cạnh xuất phát từ u.
+For example, the abstract operation "get all outgoing neighbors of u" has the same meaning in both an adjacency list and an adjacency matrix. However, with an adjacency matrix, finding neighbors typically requires scanning a row of n cells; with an adjacency list, you only traverse the edges leaving u.
 
-### Không đồng nhất đối tượng với cấu trúc chứa nó
+### Do Not Equate an Object with Its Container
 
-- Tập hợp **S = {2, 5, 9}** không có thứ tự và không chứa phần tử lặp. Máy tính có thể lưu bằng HashSet, TreeSet, mảng đã sắp xếp hoặc bitset, với các điều kiện miền giá trị thích hợp.
-- Dãy **(2, 5, 9)** có thứ tự. Dãy (9, 5, 2) là dãy khác, dù hai dãy có cùng tập phần tử.
-- Quan hệ cạnh **E = {(0, 1), (0, 2)}** là thông tin logic. Danh sách kề có thể lưu các hàng theo thứ tự khác nhau mà vẫn biểu diễn cùng E, nếu thứ tự cạnh không phải một phần của đề bài.
-- Ma trận chứa các số 0 và 1 không tự động là một đồ thị: cần quy ước rõ trục hàng/cột tương ứng với đỉnh nào và giá trị 1 có nghĩa gì.
+- Set **S = {2, 5, 9}** has no order and contains no duplicates. A computer can store it using HashSet, TreeSet, a sorted array, or a bitset, under appropriate value-domain conditions.
+- Sequence **(2, 5, 9)** has order. Sequence (9, 5, 2) is a different sequence, even though both share the same element set.
+- Edge relation **E = {(0, 1), (0, 2)}** is logical information. An adjacency list can store rows in different orders while still representing the same E, if edge ordering is not part of the problem.
+- A matrix of 0s and 1s is not automatically a graph: one must agree on which row/column indices map to which vertices and what 1 means.
 
-Cần viết rõ **ngữ nghĩa** trước rồi mới quyết định định dạng dữ liệu.
+Define **semantics** clearly first before deciding data formats.
 
-## 2. Đặc tả độc lập với biểu diễn
+## 2. Representation-Independent Specifications
 
-Một mô tả bài toán nên đủ rõ để người đọc giải được mà không cần biết dùng Java, Python, SQL hay cấu trúc dữ liệu nào.
+A problem description should be clear enough for readers to solve without knowing whether Java, Python, SQL, or a particular data structure is used.
 
-Chẳng hạn, đặc tả bài toán trên đồ thị có hướng, không trọng số:
+For example, specifying the problem on an unweighted directed graph:
 
-- **Đầu vào toán học:** G = (V, E), s ∈ V, t ∈ V.
-- **Đầu ra:** d(s, t), là số cạnh ít nhất trên một đường đi có hướng từ s tới t. Nếu không tồn tại đường đi, trả một trạng thái “không tới được”.
-- **Điều kiện đúng:** Nếu s = t thì d(s, s) = 0. Với mỗi đường đi từ s đến t dài k cạnh, d(s, t) ≤ k; nếu có đường đi thì tồn tại ít nhất một đường đi đạt độ dài d(s, t).
-- **Giả thiết:** Mỗi cạnh có độ dài một đơn vị; không áp dụng trực tiếp kết luận này cho đồ thị có trọng số tùy ý.
+- **Mathematical input:** G = (V, E), s ∈ V, t ∈ V.
+- **Output:** d(s, t), the fewest edges on any directed path from s to t. If no path exists, return an "unreachable" state.
+- **Correctness conditions:** If s = t then d(s, s) = 0. For every path from s to t of length k edges, d(s, t) ≤ k; if a path exists, at least one path achieves length d(s, t).
+- **Assumptions:** Every edge has unit length; this conclusion does not directly apply to graphs with arbitrary weights.
 
-Chưa cần nói gì đến số lượng mảng, chỉ số bắt đầu từ 0 hay giá trị nào đánh dấu “không tới được”. Đó là các quyết định ở tầng biểu diễn hoặc giao diện triển khai.
+There is no need yet to mention how many arrays are allocated, 0-based indexing, or what sentinel value marks "unreachable." Those are decisions at the representation or implementation-interface layer.
 
-Một cách viết đặc tả tốt cho bài toán khác cũng theo trình tự này: **đối tượng → ràng buộc → kết quả → tiêu chí đúng → giả thiết**. Khi thay đổi cách lưu trữ, các điều kiện này giữ nguyên.
+Good specifications for other problems follow the same flow: **objects → constraints → outputs → correctness criteria → assumptions**. When changing storage layout, these conditions remain intact.
 
-## 3. Mối quan hệ hình thức giữa mô hình và dữ liệu
+## 3. Formal Relationship Between Model and Data
 
-Giả sử **M** là tập các đối tượng hợp lệ của mô hình toán học, **R** là tập trạng thái dữ liệu mà chương trình có thể nắm giữ.
+Suppose **M** is the set of valid objects in the mathematical model, and **R** is the set of data states a program can hold.
 
-Một **hàm trừu tượng hóa** α ánh xạ trạng thái biểu diễn hợp lệ r ∈ R về đối tượng toán học mà nó đại diện: **α(r) = m ∈ M**.
+An **abstraction function** α maps a valid representation state r ∈ R to the mathematical object it stands for: **α(r) = m ∈ M**.
 
-Ta còn cần **bất biến biểu diễn (representation invariant)**, viết là **RI(r)**, để nhận biết trạng thái r nào thực sự được phép dùng. Ví dụ:
+We also need a **representation invariant**, written **RI(r)**, to identify which states r are actually permissible. For example:
 
-- Với mảng lưu tập hợp theo thứ tự tăng dần, RI yêu cầu các phần tử **đã sắp xếp và không trùng**.
-- Với ma trận kề đồ thị vô hướng đơn, RI có thể yêu cầu **A[u][v] = A[v][u]** và, nếu cấm khuyên, **A[u][u] = false**.
-- Với mã hóa đỉnh bằng chỉ số mảng, RI yêu cầu mọi đỉnh xuất hiện trong cạnh đều thuộc khoảng **0..n−1**.
+- For an array storing a set in ascending order, RI requires elements to be **sorted and duplicate-free**.
+- For an adjacency matrix of a simple undirected graph, RI may require **A[u][v] = A[v][u]** and, if self-loops are forbidden, **A[u][u] = false**.
+- For encoding vertices as array indices, RI requires every vertex appearing in edges to lie in **0..n−1**.
 
-Hai biểu diễn r₁ và r₂ được xem là **tương đương về ngữ nghĩa** đối với mô hình khi **α(r₁) = α(r₂)**. Nếu đỉnh được đổi nhãn nhất quán, có thể cần so sánh **tương đương theo phép đổi nhãn** thay vì đòi mọi mã số bên trong bằng nhau.
+Two representations r₁ and r₂ are **semantically equivalent** for the model when **α(r₁) = α(r₂)**. If vertices are consistently relabeled, one may need to compare **equivalence up to relabeling** rather than demanding identical internal IDs.
 
-Nếu truy vấn toán học là **F(m, q)**, hiện thực trên biểu diễn r phải trả kết quả có cùng ý nghĩa với **F(α(r), q)**. Đối với truy vấn có đáp án duy nhất, như độ dài đường đi ngắn nhất, hai biểu diễn tương đương phải cho cùng giá trị. Đối với truy vấn “tìm một nghiệm”, hai thuật toán có thể trả **hai nghiệm khác nhau nhưng đều hợp lệ**; khi đó chỉ so sánh bằng nhau từng ký tự là không đủ để kiểm tra tính đúng.
+If the mathematical query is **F(m, q)**, an implementation on representation r must return a result with the same meaning as **F(α(r), q)**. For queries with a unique answer, such as shortest path length, two equivalent representations must yield the same value. For "find any solution" queries, two algorithms may return **two different yet equally valid solutions**; in that case, character-by-character equality checks are insufficient to test correctness.
 
-**Ý nghĩa thực hành:** Chỉ đổi cấu trúc dữ liệu, thuật toán duyệt hay phương thức truy cập không được âm thầm làm đổi tập phương án hợp lệ, quy tắc so sánh hoặc định nghĩa kết quả.
+**Practical takeaway:** Changing only a data structure, traversal algorithm, or access method must never silently alter the feasible set, comparison rules, or result definition.
 
-## 4. Một đối tượng, nhiều cách biểu diễn
+## 4. One Object, Multiple Representations
 
-### 4.1. Tập hợp, dãy và đa tập
+### 4.1. Set, Sequence, and Multiset
 
-Mô hình **tập hợp** không lưu số lần xuất hiện của phần tử; mô hình **đa tập (multiset)** có lưu số lần; mô hình **dãy (sequence)** còn có thứ tự.
+A **set** model does not store element multiplicities; a **multiset** model stores counts; a **sequence** model also carries order.
 
-Ví dụ đầu vào [2, 2, 5]:
+Example input [2, 2, 5]:
 
-| Mô hình muốn diễn tả | Thông tin cần giữ | Kết quả/ý nghĩa |
+| Model to Express | Information to Retain | Result/Meaning |
 | --- | --- | --- |
-| Tập hợp {2, 5} | Mỗi giá trị phân biệt | Số phần tử là 2 |
-| Đa tập {2×2, 5×1} | Giá trị và bội số | Tổng số phần tử kể cả lặp là 3 |
-| Dãy (2, 2, 5) | Vị trí và giá trị | Vị trí đầu và vị trí thứ hai là hai phần tử khác nhau |
+| Set {2, 5} | Each distinct value | Cardinality is 2 |
+| Multiset {2×2, 5×1} | Values and multiplicities | Total elements including repeats is 3 |
+| Sequence (2, 2, 5) | Position and value | First and second positions are two distinct elements |
 
-Đưa dãy [2, 2, 5] vào HashSet và nhận {2, 5} là phép biến đổi **mất thông tin** nếu bài toán cần vị trí hoặc số lần xuất hiện. Ngược lại, nếu đặc tả chỉ quan tâm các giá trị phân biệt thì đó có thể là cách biểu diễn phù hợp.
+Putting sequence [2, 2, 5] into a HashSet and getting {2, 5} is a **lossy** transformation if the problem needs positions or frequencies. Conversely, if the specification cares only about distinct values, it may be an appropriate representation.
 
-Đừng tự mặc định rằng việc duyệt một HashSet phải trả theo thứ tự tăng dần hay theo thứ tự chèn. Nếu đề yêu cầu đầu ra ổn định theo thứ tự, phải đưa yêu cầu sắp xếp vào đặc tả hoặc chọn cấu trúc duy trì đúng thứ tự ấy.
+Never assume iterating a HashSet returns elements in ascending or insertion order. If the problem requires stable ordered output, include sorting in the specification or choose a structure maintaining that order.
 
-### 4.2. Đồ thị và ba định dạng phổ biến
+### 4.2. Graphs and Three Common Formats
 
-Với đồ thị có hướng **G = (V, E)**, đặt **n = |V|** đỉnh và **m = |E|** cạnh:
+For a directed graph **G = (V, E)**, let **n = |V|** vertices and **m = |E|** edges:
 
-- **Danh sách cạnh:** Lưu từng cặp (u, v). Phù hợp đọc dữ liệu đầu vào, duyệt toàn bộ cạnh, một số thuật toán xử lý cạnh theo lô.
-- **Danh sách kề:** Với mỗi u, lưu các đỉnh v sao cho (u, v) ∈ E. Thường phù hợp đồ thị thưa và thuật toán thường xuyên hỏi các đỉnh kề.
-- **Ma trận kề:** Dùng n×n ô, A[u][v] là true khi có cạnh u → v. Hữu ích khi cần kiểm tra sự tồn tại của một cạnh thường xuyên và n đủ nhỏ.
+- **Edge list:** Stores each pair (u, v). Good for reading input, scanning all edges, and some batch edge-processing algorithms.
+- **Adjacency list:** For each u, stores vertices v such that (u, v) ∈ E. Usually suits sparse graphs and algorithms frequently querying neighbors.
+- **Adjacency matrix:** Uses n×n cells, where A[u][v] is true when edge u → v exists. Useful when checking existence of an edge frequently and n is small enough.
 
-| Biểu diễn đơn giản | Dung lượng lưu trữ | Duyệt mọi cạnh đi ra từ u | Kiểm tra u → v trực tiếp |
+| Simple Representation | Storage Space | Traverse All Outgoing Edges of u | Direct Check u → v |
 | --- | --- | --- | --- |
-| Danh sách cạnh dạng mảng | O(m) | O(m) nếu quét toàn bộ | O(m) nếu quét |
-| Danh sách kề dạng mảng danh sách | O(n + m) | O(deg⁺(u)) | O(deg⁺(u)) nếu tìm tuyến tính |
-| Ma trận kề boolean | O(n²) | O(n) để quét một hàng | O(1) |
+| Array-based edge list | O(m) | O(m) if scanning all | O(m) if scanning |
+| Array-of-lists adjacency list | O(n + m) | O(deg⁺(u)) | O(deg⁺(u)) if linear search |
+| Boolean adjacency matrix | O(n²) | O(n) to scan one row | O(1) |
 
-Các độ phức tạp trên giả sử đã ánh xạ nhãn đỉnh sang chỉ số thích hợp và dùng các cấu trúc mảng tiêu chuẩn; cách triển khai khác như tập băm cho từng hàng kề sẽ có chi phí khác.
+The complexities above assume vertex labels are mapped to appropriate indices and standard array structures are used; alternative designs such as hash sets per adjacency row have different costs.
 
-**Không phải mọi mô hình đồ thị đều được ma trận boolean giữ nguyên nghĩa.** Nếu bài toán là **đa đồ thị** (có nhiều cạnh song song) hoặc đồ thị có trọng số, boolean A[u][v] chỉ cho biết có ít nhất một cạnh và làm mất các thông tin còn lại. Khi đó cần mô hình biểu diễn khác, chẳng hạn danh sách đối tượng cạnh, ma trận chứa trọng số kèm trạng thái có/không có cạnh, hoặc cấu trúc đếm số cạnh. Khi dùng ma trận trọng số, **không được mặc định trọng số 0 nghĩa là không có cạnh**, bởi cạnh trọng số 0 có thể hợp lệ.
+**Not every graph model has its meaning preserved by a boolean matrix.** If the problem is a **multigraph** (with parallel edges) or a weighted graph, boolean A[u][v] only indicates at least one edge exists and loses the remaining information. In such cases another representation is needed, such as a list of edge objects, a weight matrix paired with edge presence flags, or an edge-count structure. When using a weight matrix, **never assume weight 0 means no edge**, because a 0-weight edge can be valid.
 
-### 4.3. Chỉ số mảng và tên đối tượng
+### 4.3. Array Indices and Object Names
 
-Một bài toán có thể đặt tập đỉnh **V = {Hà Nội, Huế, Đà Nẵng}** hoặc V = {A, B, C}. Muốn lưu bằng mảng, có thể định nghĩa ánh xạ **id: V → {0, 1, ..., n−1}** là một song ánh.
+A problem may define vertices **V = {Ha Noi, Hue, Da Nang}** or V = {A, B, C}. To store in arrays, one can define a bijection **id: V → {0, 1, ..., n−1}**.
 
-- Trong mã Java, phần tử ở vị trí 0 là **mã máy tính** cho một đỉnh; không phải bản chất toán học của đỉnh đó.
-- Nếu thay đổi id nhưng đồng thời đổi mọi đầu mút cạnh, nguồn, đích và dữ liệu liên quan nhất quán, các kết quả về cấu trúc đồ thị không đổi.
-- Nếu chỉ đổi nhãn trong một phần của dữ liệu, chương trình sẽ tính trên đồ thị khác.
+- In Java code, the element at index 0 is a **computer code** for a vertex, not the mathematical essence of that vertex.
+- If you change id while consistently updating all edge endpoints, source, target, and related data, structural graph results remain unchanged.
+- If you relabel only part of the data, the program computes on a different graph.
 
-Điều tương tự xảy ra với công thức toán học dùng chỉ số 1..n, còn mảng Java dùng 0..n−1. Chuyển chỉ số phải có quy ước và kiểm tra biên rõ ràng.
+The same applies when mathematical formulas use 1..n indexing while Java arrays use 0..n−1. Index translation requires clear conventions and bounds checks.
 
-### 4.4. Số, khoảng và chuỗi
+### 4.4. Numbers, Intervals, and Strings
 
-**Số nguyên:** Mô hình số nguyên toán học không bị giới hạn về độ lớn. Kiểu int trong Java có miền hữu hạn; long cũng vậy. Nếu kết quả đếm có thể đạt 2^n, phải phân tích giới hạn và cân nhắc BigInteger. Tràn số không chỉ là “vấn đề kỹ thuật”: nó có thể làm đảo dấu, sai phép so sánh và thay đổi kết quả bài toán.
+**Integers:** The mathematical integer model has unbounded magnitude. Java's int has a finite range; so does long. If counts can reach 2^n, analyze bounds and consider BigInteger. Overflow is not just a "technical detail": it can flip signs, break comparisons, and change problem answers.
 
-**Số thực:** Phần lớn số thập phân không được biểu diễn chính xác bằng kiểu double nhị phân. Nếu đặc tả cần giá trị tiền tệ chính xác theo đơn vị thập phân, cân nhắc số nguyên theo đơn vị nhỏ nhất hoặc BigDecimal với quy tắc làm tròn rõ ràng. Thuật toán trên số thực còn cần nói rõ sai số cho phép; không thể tự suy ra từ biểu diễn floating-point rằng hai giá trị xấp xỉ phải được coi là bằng nhau.
+**Real numbers:** Most decimal numbers cannot be represented exactly in binary double. If a specification requires exact monetary amounts in decimal units, consider integers in the smallest unit or BigDecimal with explicit rounding rules. Floating-point algorithms must also specify allowed error tolerances; one cannot infer from floating-point representation alone that two approximate values should count as equal.
 
-**Khoảng:** Khoảng đóng **[a, b]** chứa cả hai đầu mút; khoảng nửa mở **[a, b)** không chứa b. Với dữ liệu nguyên rời rạc, [2, 5] và [2, 6) chứa cùng các số nguyên 2, 3, 4, 5, nhưng **không phải hai tập bằng nhau trên số thực**. Khi chuyển một khoảng nguyên đóng sang khoảng nửa mở bằng cách cộng 1 vào đầu phải, cần tránh tràn số và giữ đúng miền giá trị.
+**Intervals:** Closed interval **[a, b]** includes both endpoints; half-open interval **[a, b)** excludes b. For discrete integers, [2, 5] and [2, 6) contain the same integers 2, 3, 4, 5, yet they are **not equal sets over real numbers**. When converting a closed integer interval to half-open by adding 1 to the right endpoint, avoid overflow and stay within domain bounds.
 
-**Chuỗi:** “Ký tự” có thể là đơn vị UTF-16, Unicode code point hoặc cụm ký tự người dùng nhìn thấy (grapheme cluster). Trong Java, String.length() đếm **đơn vị mã UTF-16**, không phải luôn là số code point hay số chữ hiển thị. Nếu bài toán yêu cầu so sánh, đếm hay cắt “ký tự”, phải xác định đang xét đơn vị nào trước khi chọn cách lưu và duyệt chuỗi.
+**Strings:** A "character" may be a UTF-16 code unit, a Unicode code point, or a user-perceived grapheme cluster. In Java, String.length() counts **UTF-16 code units**, not always code points or visible glyphs. If a problem asks to compare, count, or slice "characters," clarify which unit is meant before choosing storage and traversal.
 
-## 5. Ví dụ Java 17: Một thuật toán, hai cách lưu đồ thị
+## 5. Java 17 Example: One Algorithm, Two Graph Representations
 
-Xét đồ thị có hướng, đơn, không trọng số, gồm năm đỉnh đánh số 0..4, với các cạnh:
+Consider a simple, unweighted directed graph with five vertices numbered 0..4 and edges:
 
 **E = {(0, 1), (0, 2), (1, 3), (2, 3), (3, 4)}**.
 
-Ta cần tính **số cạnh ít nhất** từ s đến t. Thuật toán BFS làm việc qua một **giao diện trừu tượng** có hai phép toán: biết số đỉnh và liệt kê các đỉnh kề đi ra từ một đỉnh. Hai lớp lưu trữ cài đặt giao diện đó theo cách riêng.
+We want the **minimum number of edges** from s to t. BFS operates through an **abstract interface** with two operations: getting the vertex count and listing outgoing neighbors of a vertex. Two storage classes implement that interface in their own way.
 
-Chương trình độc lập dưới đây dùng cùng BFS cho danh sách kề và ma trận kề. Trong ví dụ này mọi đầu mút cạnh đã hợp lệ và không có cạnh song song.
+The standalone program below uses the exact same BFS for an adjacency list and an adjacency matrix. In this example all edge endpoints are valid and there are no parallel edges.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -187,7 +187,7 @@ public class GraphModelDemo {
         }
     }
 
-    // Tra so canh it nhat; -1 la quy uoc bao khong toi duoc.
+    // Returns fewest edges; -1 denotes unreachable by convention.
     static int shortestDistance(DirectedGraph graph, int source, int target) {
         int[] distance = new int[graph.vertexCount()];
         Arrays.fill(distance, -1);
@@ -233,14 +233,14 @@ public class GraphModelDemo {
 }
 ~~~
 
-Lưu thành **GraphModelDemo.java**, rồi chạy với JDK 17 trở lên:
+Save as **GraphModelDemo.java**, then run with JDK 17 or later:
 
 ~~~bash
 javac GraphModelDemo.java
 java GraphModelDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 List 0->4: 3
@@ -249,81 +249,81 @@ List 4->0: -1
 Matrix 4->0: -1
 ~~~
 
-**Tại sao kết quả giống nhau?** Cả hai đối tượng đều biểu diễn cùng E. BFS mở rộng theo từng lớp khoảng cách: từ 0 đi đến 1 hoặc 2 mất một cạnh, đến 3 mất hai cạnh và đến 4 mất ba cạnh. Không có cạnh đi ra từ 4 trong ví dụ, nên không tới được 0. Các lớp biểu diễn có thứ tự duyệt và chi phí thao tác khác nhau, nhưng không làm thay đổi tập cạnh.
+**Why are the results identical?** Both objects represent the same E. BFS expands layer by layer in distance: from 0 to 1 or 2 takes one edge, to 3 takes two edges, and to 4 takes three edges. No outgoing edges leave 4 in the example, so 0 is unreachable. The representation classes differ in traversal order and operation costs, yet leave the edge set unchanged.
 
-**Tại sao hiệu năng có thể khác?** Với danh sách kề, BFS thông thường chạy **O(n + m)** thời gian; mỗi đỉnh được đưa vào hàng đợi tối đa một lần và mỗi cạnh được duyệt trong danh sách tương ứng. Với lớp ma trận trong ví dụ, mỗi đỉnh đã thăm phải quét n cột để tạo danh sách kề, nên giới hạn thời gian là **O(n²)**. Bộ nhớ chứa đồ thị lần lượt là O(n + m) và O(n²); BFS tự dùng thêm O(n) cho khoảng cách và hàng đợi. Việc dựng danh sách tạm trong phương thức successors của ma trận cũng làm phát sinh bộ nhớ tạm.
+**Why can performance differ?** With an adjacency list, standard BFS runs in **O(n + m)** time; each vertex is enqueued at most once and each edge is scanned in its corresponding list. With the matrix class in the example, each visited vertex must scan n columns to build the neighbor list, giving a time bound of **O(n²)**. Graph storage takes O(n + m) and O(n²) respectively; BFS itself uses an extra O(n) for distances and the queue. Building a temporary list inside the matrix's successors method also allocates temporary memory.
 
-Bài toán toán học không tự quy định phải dùng cách lưu nào. Thay biểu diễn có thể giảm bộ nhớ hoặc tăng tốc thao tác mà vẫn giữ kết quả. Trong chương trình sản xuất nên bổ sung kiểm tra chỉ số đầu vào, quy tắc bất biến và, tùy yêu cầu, giới hạn quyền sửa cấu trúc dữ liệu.
+The mathematical problem does not dictate which storage to use. Changing representations can reduce memory or speed up operations while preserving results. In production code, add input index checks, invariant enforcement, and, depending on requirements, restrict mutation of internal data structures.
 
-## 6. Đổi biểu diễn mà không đổi bài toán
+## 6. Changing Representation Without Changing the Problem
 
-Một quá trình chuyển đổi an toàn gồm các bước sau:
+A safe transition process consists of the following steps:
 
-1. **Chốt mô hình:** Viết rõ đối tượng và quan hệ. Ví dụ, đồ thị có hướng hay vô hướng, có cạnh lặp không, có trọng số âm không, đỉnh có nhãn riêng không.
-2. **Chốt đặc tả đầu ra:** Trả một nghiệm, mọi nghiệm, số lượng, giá trị tối ưu hay kết quả đúng/sai? Đầu ra có yêu cầu thứ tự hay không?
-3. **Chọn cấu trúc lưu:** Dựa trên số đỉnh/cạnh, giới hạn bộ nhớ, kiểu truy vấn và thao tác cập nhật. Nếu cần hỏi nhanh “có cạnh u → v không?”, ma trận hoặc tập kề phù hợp hơn mảng cạnh quét tuyến tính.
-4. **Định nghĩa ánh xạ và bất biến:** Nêu cách một giá trị lưu trữ đại diện cho đối tượng toán học; xác định các trạng thái không hợp lệ và cách xử lý.
-5. **Tách thuật toán khỏi dữ liệu khi hữu ích:** Xây API theo thao tác logic, ví dụ successors(u), contains(x), neighbors(u), weight(u, v), thay vì để thuật toán đọc trực tiếp cấu trúc nội bộ ở nhiều nơi.
-6. **Kiểm tra tương đương:** Chạy cùng bộ truy vấn trên hai biểu diễn của cùng một đối tượng, so sánh kết quả theo đặc tả; kết hợp kiểm tra các bất biến sau khởi tạo và sau cập nhật.
+1. **Lock down the model:** Write down objects and relations. For example, directed or undirected graph, parallel edges allowed, negative weights allowed, distinct vertex labels?
+2. **Lock down output specification:** Return one solution, all solutions, a count, an optimal value, or true/false? Is output order required?
+3. **Choose storage structure:** Base it on vertex/edge counts, memory limits, query types, and update operations. If fast "is edge u → v present?" checks are needed, a matrix or adjacency hash set fits better than scanning an edge array.
+4. **Define abstraction mapping and invariants:** State how a stored value represents the mathematical object; define invalid states and how they are handled.
+5. **Decouple algorithm from data when useful:** Build an API around logical operations—such as successors(u), contains(x), neighbors(u), weight(u, v)—instead of having the algorithm read internal storage structures directly everywhere.
+6. **Verify equivalence:** Run the same query suite on both representations of the same object and compare results per specification; also check invariants after initialization and updates.
 
-**Ví dụ đổi cách lưu:** Một ứng dụng lưu tập ID duy nhất bằng danh sách tăng dần có thể chuyển sang HashSet để tăng tốc tra cứu trung bình. Nhưng nếu người dùng đang trông đợi hiển thị theo thứ tự tăng dần, cần giữ bước sắp xếp khi xuất. Yêu cầu hiển thị là một phần của giao diện/đặc tả; không thể giao ngầm cho thứ tự duyệt của HashSet.
+**Example of swapping storage:** An application storing unique IDs in an ascending list might switch to a HashSet to speed up average lookups. However, if users expect ascending display order, a sorting step on output must be kept. The display requirement belongs to the interface/specification; it cannot be silently entrusted to HashSet iteration order.
 
-## 7. Những lỗi thường gặp khi trộn hai tầng
+## 7. Common Mistakes When Mixing the Two Layers
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Dùng **0** biểu thị “không có cạnh” trong đồ thị có trọng số 0 hợp lệ | Gộp hai trạng thái logic thành một mã | Dùng kiểu có trạng thái hiện diện riêng hoặc sentinel ngoài miền trọng số |
-| Coi HashSet là dãy được sắp xếp | Gán ý nghĩa thứ tự cho cấu trúc tập hợp | Đưa thứ tự vào đặc tả và sắp xếp khi cần |
-| Dùng mảng/matrix boolean lưu đa đồ thị | Làm mất bội số cạnh | Dùng danh sách đối tượng cạnh hoặc số lượng cạnh |
-| Coi mọi đỉnh liên tiếp 0..n−1 là tên gốc | Nhầm ID lưu trữ với nhãn/đối tượng | Tạo ánh xạ hai chiều và dùng nhất quán |
-| Dùng int cho số lượng tổ hợp rất lớn | Tràn số làm sai đáp án | Xác định chặn trên; dùng long, BigInteger hoặc modulo nếu đề cho phép |
-| Dùng double để so sánh chính xác tiền tệ | Sai số biểu diễn nhị phân | Chọn số nguyên đơn vị nhỏ hoặc BigDecimal và quy tắc làm tròn |
-| Nhầm [l, r] với [l, r) | Thêm/bớt phần tử ở biên | Chỉ rõ quy ước, đổi đầu mút đúng miền |
-| Sắp xếp dữ liệu rồi coi kết quả sắp xếp là “cùng dãy” | Đổi đối tượng nếu thứ tự là thành phần của mô hình | Chỉ sắp xếp nếu bài toán cho phép hoặc lưu ánh xạ vị trí |
-| Dùng BFS để giải đường đi ngắn nhất với trọng số tùy ý | Thuật toán giải mô hình khác | Dùng thuật toán thích hợp với đặc tính trọng số, chẳng hạn Dijkstra khi trọng số không âm |
-| Viết thuật toán phụ thuộc trực tiếp vào định dạng file | Thay đổi định dạng kéo theo thay đổi logic, dễ phát sinh lỗi | Tách bước parse/validate, mô hình và giải thuật |
+| Using **0** to represent "no edge" in a graph allowing 0-weight edges | Collapses two distinct logical states into one code | Use a type with explicit presence state or an out-of-domain sentinel |
+| Treating HashSet as a sorted sequence | Assigns ordering semantics to a set structure | Put ordering in the specification and sort when needed |
+| Using a boolean array/matrix for a multigraph | Drops edge multiplicity | Use a list of edge objects or edge counts |
+| Treating consecutive 0..n−1 vertices as original names | Confuses storage IDs with labels/objects | Maintain a bidirectional mapping and use it consistently |
+| Using int for huge combinatorial counts | Overflow corrupts answers | Determine upper bounds; use long, BigInteger, or modulo if allowed |
+| Using double for exact monetary comparisons | Binary representation rounding error | Use integer minor units or BigDecimal and rounding rules |
+| Confusing [l, r] with [l, r) | Adds/drops boundary elements | State conventions explicitly, convert endpoints accurately for the domain |
+| Sorting data and treating the sorted result as "the same sequence" | Changes the object if order is part of the model | Sort only if permitted by the problem or store a position mapping |
+| Using BFS for shortest paths with arbitrary weights | Algorithm solves a different model | Use an algorithm matching weight properties, e.g., Dijkstra for nonnegative weights |
+| Coupling algorithm code directly to file formats | Format changes force logic edits, easily introducing bugs | Separate parse/validate, model, and algorithm layers |
 
-Một khác biệt quan trọng là **thứ tự duyệt**. Nếu đề chỉ yêu cầu một đường đi ngắn nhất, hai biểu diễn có thể chọn hai đường khác nhau nhưng cùng độ dài tối thiểu. Nếu đề yêu cầu “đường đi có thứ tự từ điển nhỏ nhất trong những đường ngắn nhất”, thứ tự lựa chọn lại là **một điều kiện của đặc tả** mà thuật toán phải thực hiện.
+Another important distinction is **traversal order**. If the problem only asks for a shortest path, two representations may select two different paths of the same minimum length. If the problem asks for "the lexicographically smallest among shortest paths," selection order becomes **a specification condition** that the algorithm must enforce.
 
-## 8. Kiểm tra tính đúng khi thay cách lưu
+## 8. Verifying Correctness When Changing Storage
 
-Không nên chỉ so sánh hai lần chạy trên một ví dụ thuận lợi. Bộ kiểm tra nên bao phủ:
+Do not compare two runs on just a single favorable example. Your test suite should cover:
 
-- **Trường hợp cơ sở:** Tập rỗng, đồ thị không cạnh, một đỉnh, s = t, đường đi không tồn tại.
-- **Trường hợp biên:** ID nhỏ nhất/lớn nhất, số đỉnh/cạnh lớn, giá trị 0, số âm (nếu mô hình cho phép), số lớn dễ tràn.
-- **Ngữ nghĩa đặc biệt:** Đồ thị có hướng hay vô hướng; cạnh lặp, cạnh khuyên, trọng số 0; thứ tự phần tử và phần tử trùng.
-- **Thuộc tính cần giữ:** Sau khi mã hóa rồi giải mã, đối tượng có cùng ý nghĩa; kết quả truy vấn độc lập với cách lưu, trừ các khác biệt được đặc tả cho phép.
-- **Biến đổi bảo toàn mô hình:** Hoán đổi thứ tự các cạnh đầu vào không đổi bài toán đồ thị đơn; đổi nhãn đỉnh nhất quán không đổi khoảng cách giữa hai đỉnh tương ứng.
+- **Base cases:** Empty sets, edgeless graphs, single vertex, s = t, nonexistent paths.
+- **Boundary cases:** Min/max IDs, large vertex/edge counts, zero values, negative numbers (if permitted), overflow-prone numbers.
+- **Special semantics:** Directed vs. undirected; parallel edges, self-loops, 0 weights; element order and duplicates.
+- **Properties to preserve:** After encoding and decoding, the object retains the same meaning; query results are independent of storage except where permitted by specification.
+- **Model-preserving transformations:** Permuting input edge order does not change a simple graph problem; consistently relabeling vertices does not change distances between corresponding vertices.
 
-Với bài toán có **đáp án duy nhất**, so sánh trực tiếp giá trị là phù hợp. Với bài toán có **nhiều nghiệm hợp lệ**, nên kiểm tra mỗi nghiệm trả về đều thỏa ràng buộc và đạt tiêu chí cần thiết; không áp đặt rằng hai thuật toán phải chọn cùng một nghiệm. Với bài toán liệt kê, còn phải kiểm tra **không thiếu, không trùng** theo quy ước đếm nghiệm.
+For problems with a **unique answer**, direct value comparison is appropriate. For problems with **multiple valid solutions**, verify each returned solution satisfies constraints and achieves the required criterion, without forcing both algorithms to pick the exact same solution. For enumeration problems, also verify **completeness and no duplicates** under the solution-counting convention.
 
-Nếu kiểm tra tự động bằng dữ liệu nhỏ, có thể xây một biểu diễn đơn giản làm mô hình tham chiếu, rồi so kết quả với biểu diễn tối ưu cho dữ liệu lớn. Đây là cách rất hiệu quả để phát hiện lỗi ở bước chuyển đổi lưu trữ.
+When testing automatically on small data, you can build a simple representation as a reference model and compare results against the optimized representation before scaling up. This is a highly effective way to catch storage-conversion bugs.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-**Câu 1.** Tập S = {3, 7, 9} được lưu thành mảng [9, 3, 7] và mảng [3, 7, 9]. Hai mảng có biểu diễn cùng S không?  
-**Đáp án:** Có, **nếu** đặc tả xem mảng là biểu diễn tập hợp và mỗi giá trị xuất hiện đúng một lần. Nếu mô hình là dãy, hai mảng là hai dãy khác nhau.
+**Question 1.** Set S = {3, 7, 9} is stored as array [9, 3, 7] and array [3, 7, 9]. Do both arrays represent the same S?  
+**Answer:** Yes, **if** the specification treats the array as a set representation and each value appears once. If the model is a sequence, the two arrays are different sequences.
 
-**Câu 2.** Đồ thị có n = 10.000 đỉnh nhưng chỉ m = 20.000 cạnh. Danh sách kề hay ma trận kề boolean thường phù hợp hơn khi chạy BFS?  
-**Đáp án:** Danh sách kề thường tiết kiệm bộ nhớ và cho phép BFS O(n + m), trong khi ma trận kề lưu O(n²) ô và thường khiến BFS mất O(n²) thời gian.
+**Question 2.** A graph has n = 10,000 vertices but only m = 20,000 edges. Is an adjacency list or a boolean adjacency matrix typically better suited for running BFS?  
+**Answer:** An adjacency list usually saves memory and enables O(n + m) BFS, whereas an adjacency matrix stores O(n²) cells and usually causes BFS to take O(n²) time.
 
-**Câu 3.** Chương trình đổi nhãn đỉnh 1 thành 0, 2 thành 1, ... nhưng không đổi các đầu mút trong danh sách cạnh. Đây chỉ là đổi cách lưu không?  
-**Đáp án:** Không. Các phần của dữ liệu không còn thống nhất; chương trình có thể đang biểu diễn một đồ thị khác hoặc trạng thái không hợp lệ.
+**Question 3.** A program relabels vertex 1 to 0, 2 to 1, ... without updating the endpoints in the edge list. Is this merely a storage change?  
+**Answer:** No. Parts of the data are no longer consistent; the program may now represent a different graph or an invalid state.
 
-**Câu 4.** Hai lần chạy BFS tìm được hai đường đi ngắn nhất khác nhau cùng độ dài 5. Có mâu thuẫn với tính đúng không?  
-**Đáp án:** Không, nếu đề chỉ cần một đường đi ngắn nhất; có thể có nhiều nghiệm tối ưu. Nếu đề quy định cách chọn riêng, như thứ tự từ điển nhỏ nhất, phải thỏa quy định ấy.
+**Question 4.** Two BFS runs find two different shortest paths both of length 5. Is there a contradiction with correctness?  
+**Answer:** No, if the problem only requires one shortest path; multiple optimal solutions may exist. If the problem specifies a tie-breaker, such as lexicographically smallest, that rule must be satisfied.
 
-**Câu 5.** Một ma trận trọng số dùng số 0 cho “không có cạnh”, nhưng bài toán cho phép cạnh trọng số 0. Vấn đề ở đâu?  
-**Đáp án:** Biểu diễn không phân biệt được **không có cạnh** với **cạnh tồn tại và có trọng số 0**. Phải sửa mã hóa hoặc bổ sung cờ hiện diện.
+**Question 5.** A weight matrix uses 0 for "no edge," yet the problem permits 0-weight edges. Where is the flaw?  
+**Answer:** The representation cannot distinguish **no edge** from **an edge existing with weight 0**. Change the encoding or add a presence flag.
 
-## 10. Ghi nhớ để áp dụng
+## 10. Takeaways to Apply
 
-Trước khi viết cấu trúc dữ liệu, hãy tự trả lời năm câu hỏi:
+Before writing data structures, answer five questions:
 
-1. **Đối tượng toán học là gì?** Tập, dãy, đa tập, đồ thị, quan hệ, khoảng, số hay trạng thái khác?
-2. **Điều gì là đúng/sai ở tầng đặc tả?** Các giả thiết và điều kiện nghiệm nào không được đổi?
-3. **Biểu diễn lưu giữ thông tin nào và có làm mất thông tin không?** Trùng lặp, thứ tự, hướng, trọng số, độ chính xác và nhãn có còn nguyên?
-4. **Bất biến nào bảo đảm dữ liệu hợp lệ?** Có thể diễn tả và kiểm tra chúng sau các thao tác cập nhật không?
-5. **Cần thao tác gì để thuật toán hiệu quả?** Truy cập theo chỉ số, tra cứu thành viên, duyệt lân cận, cập nhật hay truy vấn theo thứ tự?
+1. **What is the mathematical object?** Set, sequence, multiset, graph, relation, interval, number, or another state?
+2. **What is right/wrong at the specification layer?** Which assumptions and solution conditions cannot change?
+3. **What information does the representation retain, and does it lose anything?** Are duplicates, order, direction, weights, precision, and labels intact?
+4. **Which invariants ensure valid data?** Can they be expressed and checked after updates?
+5. **Which operations are needed for efficiency?** Indexed access, membership lookup, neighbor traversal, updates, or ordered queries?
 
-**Nguyên tắc cốt lõi:** Đặc tả quyết định **bài toán phải trả lời điều gì**; mô hình toán học quyết định **đối tượng và quan hệ có ý nghĩa gì**; biểu diễn trên máy quyết định **ta lưu trữ và truy cập chúng như thế nào**. Chuyển biểu diễn là đúng khi duy trì các bất biến và bảo toàn ngữ nghĩa quan trọng của mô hình, đồng thời có thể thay đổi chi phí thời gian, bộ nhớ và cách lập trình.
+**Core principle:** The specification decides **what the problem must answer**; the mathematical model decides **what objects and relations mean**; the machine representation decides **how we store and access them**. Changing representation is valid when it maintains invariants and preserves key model semantics while trading off time, memory, and implementation details.

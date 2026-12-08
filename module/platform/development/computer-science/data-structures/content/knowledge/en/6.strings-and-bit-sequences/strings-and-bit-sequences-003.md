@@ -1,97 +1,97 @@
-# Độ dài và truy cập ký tự phụ thuộc vào cách mã hóa
+# String Length and Character Access Depend on Encoding
 
-Một chuỗi hiển thị là **“Việt 🇻🇳”** có bao nhiêu ký tự? Câu trả lời phụ thuộc vào việc “ký tự” đang có nghĩa là **byte**, **đơn vị mã hóa**, **điểm mã Unicode** hay **cụm ký tự hiển thị**. Nếu đếm nhầm, ta có thể cắt hỏng chữ, đặt con trỏ nhập liệu sai vị trí, giới hạn độ dài không đúng hoặc đánh giá sai độ phức tạp của thuật toán.
+How many characters are in the displayed string **“Việt 🇻🇳”**? The answer depends on whether “character” means a **byte**, a **code unit**, a **Unicode code point**, or a **grapheme cluster**. Miscounting can corrupt text on slicing, place an editing cursor at the wrong position, enforce inaccurate length limits, or distort algorithm complexity analysis.
 
-Bài học thuộc chương **Chuỗi và dãy bit** trong học phần cấu trúc dữ liệu. Khi xây dựng mảng, bảng băm, cây từ điển (*trie*), bộ đệm văn bản và các cấu trúc lưu khóa chuỗi, ta phải biết **dữ liệu được biểu diễn thế nào trong bộ nhớ** trước khi khẳng định truy cập phần tử thứ `i` mất O(1) hay O(n).
+This lesson belongs to the **Strings and Bit Sequences** chapter of the Data Structures module. When building arrays, hash tables, tries, text buffers, and string-keyed structures, we must know **how data is represented in memory** before claiming that accessing the `i`-th element takes O(1) or O(n).
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **byte**, **code unit**, **Unicode code point** và **grapheme cluster**.
-- Giải thích cách UTF-8, UTF-16 và UTF-32 ảnh hưởng độ dài lưu trữ, đếm và truy cập ký tự.
-- Phân tích chi phí của `len`, chỉ số, lát cắt, mã hóa/giải mã và chuyển đổi sang mảng chỉ mục.
-- Tránh cắt chuỗi ở giữa một ký tự được mã hóa nhiều byte/đơn vị.
-- Nhận biết rủi ro khi so sánh, tìm kiếm, băm, phân trang hoặc giới hạn độ dài văn bản Unicode.
-- Phân biệt dãy **bit logic** với biểu diễn văn bản gồm các ký tự `0`, `1`.
+- Distinguish **bytes**, **code units**, **Unicode code points**, and **grapheme clusters**.
+- Explain how UTF-8, UTF-16, and UTF-32 affect storage length, counting, and character access.
+- Analyze the cost of `len`, indexing, slicing, encoding/decoding, and converting to an index array.
+- Avoid slicing a string in the middle of a multi-byte/multi-unit encoded character.
+- Recognize risks in comparing, searching, hashing, paginating, or capping lengths of Unicode text.
+- Distinguish a **logical bit sequence** from a text representation consisting of `'0'` and `'1'` characters.
 
-## 1. Bốn mức “độ dài” của cùng một chuỗi
+## 1. Four Levels of “Length” for the Same String
 
-Để hiểu chuỗi, trước tiên cần xác định đơn vị được đếm.
+To understand strings, first identify the unit being counted.
 
-| Mức | Đơn vị là gì? | Câu hỏi được trả lời |
+| Level | What is the unit? | Question answered |
 |---|---|---|
-| **Byte** | Một nhóm 8 bit | Dữ liệu chiếm bao nhiêu byte sau khi mã hóa? |
-| **Code unit (đơn vị mã hóa)** | Một đơn vị của định dạng mã hóa: 8 bit ở UTF-8, 16 bit ở UTF-16, 32 bit ở UTF-32 | Bộ đệm mã hóa chứa bao nhiêu đơn vị? |
-| **Code point (điểm mã)** | Một giá trị Unicode như U+0061, U+00E9, U+1F600 | Chuỗi có bao nhiêu điểm mã Unicode? |
-| **Extended grapheme cluster (cụm ký tự)** | Một nhóm điểm mã thường được người dùng cảm nhận như một ký tự | Vị trí chỉnh sửa/hiển thị có bao nhiêu đơn vị ký tự theo quy tắc phân đoạn? |
+| **Byte** | An 8-bit group | How many bytes does the data occupy after encoding? |
+| **Code unit** | One unit of the encoding format: 8 bits in UTF-8, 16 bits in UTF-16, 32 bits in UTF-32 | How many units are in the encoded buffer? |
+| **Code point** | A Unicode value such as U+0061, U+00E9, U+1F600 | How many Unicode code points are in the string? |
+| **Extended grapheme cluster** | A group of code points typically perceived by a user as one character | How many character units are there for editing/display under segmentation rules? |
 
-Không phải lúc nào **một code point** cũng tương ứng với **một chữ người dùng thấy**. Chẳng hạn, chữ **é** có thể được biểu diễn dưới dạng một điểm mã U+00E9 hoặc dưới dạng hai điểm mã: U+0065 (e) cộng U+0301 (dấu sắc kết hợp). Hai cách có thể cho hình hiển thị rất giống nhau nhưng khác số code point và số byte.
+**One code point** does not always correspond to **one letter seen by the user**. For example, the letter **é** can be represented as a single code point U+00E9 or as two code points: U+0065 (e) plus U+0301 (combining acute accent). Both forms can look nearly identical visually yet differ in code point count and byte count.
 
-Tương tự, biểu tượng **😀** là một điểm mã U+1F600, nhưng cần **4 byte UTF-8** hoặc **2 code unit UTF-16**. Biểu tượng cờ **🇻🇳** tạo từ **2 điểm mã regional indicator** và thường được hiển thị thành **1 cụm ký tự** theo quy tắc phân đoạn grapheme.
+Similarly, the **😀** emoji is one code point U+1F600, yet requires **4 UTF-8 bytes** or **2 UTF-16 code units**. The flag **🇻🇳** is composed of **2 regional indicator code points** and typically renders as **1 grapheme cluster** under grapheme segmentation rules.
 
-### Bảng đếm cụ thể
+### Concrete Counting Table
 
-Đây là kết quả khi xem chuỗi dưới dạng Unicode hợp lệ, UTF-8, UTF-16 và phân đoạn grapheme thông dụng:
+Here are the results when interpreting strings as valid Unicode, UTF-8, UTF-16, and standard grapheme segmentation:
 
-| Chuỗi hiển thị | Biểu diễn điểm mã | Byte UTF-8 | Code unit UTF-16 | Code point | Grapheme cluster |
+| Displayed string | Code point representation | UTF-8 bytes | UTF-16 code units | Code points | Grapheme clusters |
 |---|---|---:|---:|---:|---:|
 | `A` | U+0041 | 1 | 1 | 1 | 1 |
-| `é` (dựng sẵn, *precomposed*) | U+00E9 | 2 | 1 | 1 | 1 |
-| `e\u0301` (e + dấu kết hợp) | U+0065 U+0301 | 3 | 2 | 2 | 1 |
+| `é` (*precomposed*) | U+00E9 | 2 | 1 | 1 | 1 |
+| `e\u0301` (e + combining accent) | U+0065 U+0301 | 3 | 2 | 2 | 1 |
 | `😀` | U+1F600 | 4 | 2 | 1 | 1 |
 | `🇻🇳` | U+1F1FB U+1F1F3 | 8 | 4 | 2 | 1 |
-| `ắ` (dựng sẵn) | U+1EAF | 3 | 1 | 1 | 1 |
-| `a\u0306\u0301` (a + dấu breve + dấu sắc) | U+0061 U+0306 U+0301 | 5 | 3 | 3 | 1 |
+| `ắ` (precomposed) | U+1EAF | 3 | 1 | 1 | 1 |
+| `a\u0306\u0301` (a + breve + acute) | U+0061 U+0306 U+0301 | 5 | 3 | 3 | 1 |
 
-Trong bảng, biểu thức `e\u0301` và `a\u0306\u0301` sử dụng cú pháp *escape* để làm rõ các điểm mã. Khi giải thích thành chuỗi, các dấu kết hợp thường được vẽ lên ký tự trước đó. Số grapheme cluster được hiểu theo quy tắc Unicode chuẩn thường dùng; **kết quả hiển thị thực tế** còn có thể chịu ảnh hưởng của font, trình dựng chữ và môi trường.
+In the table, `e\u0301` and `a\u0306\u0301` use *escape* syntax to make the code points explicit. When rendered as strings, combining marks are typically drawn onto the preceding character. Grapheme cluster counts follow common standard Unicode rules; **actual visual output** can also be influenced by fonts, text shapers, and environments.
 
-**Điểm cần nhớ:** không tồn tại một con số “độ dài chuỗi” duy nhất đúng cho mọi nhu cầu. Độ dài dùng để lưu mạng, để tìm điểm mã, để đặt caret và để giới hạn số ô hiển thị có thể khác nhau.
+**Key takeaway:** there is no single "string length" number valid for every need. The length used for network transmission, code point lookup, caret placement, and display cell limits may all differ.
 
-## 2. Unicode là tập điểm mã; UTF là cách mã hóa
+## 2. Unicode Is a Code Point Set; UTF Is an Encoding
 
-**Unicode** gán giá trị điểm mã cho ký tự và nhiều loại phần tử văn bản khác. **UTF-8, UTF-16, UTF-32** là các cách **biểu diễn điểm mã thành code unit** để lưu trong bộ nhớ hoặc truyền qua đường truyền. Một điểm mã Unicode không mặc nhiên bằng một byte.
+**Unicode** assigns code point values to characters and many other text elements. **UTF-8, UTF-16, and UTF-32** are ways to **represent code points as code units** for storage in memory or transmission over a wire. A Unicode code point is not by default equal to one byte.
 
-| Cách mã hóa | Kích thước một code unit | Số code unit cho một điểm mã Unicode hợp lệ | Hệ quả về truy cập |
+| Encoding | Size of one code unit | Code units per valid Unicode code point | Access consequence |
 |---|---:|---:|---|
-| **UTF-8** | 8 bit = 1 byte | 1–4 | Vị trí byte thứ `i` không nhất thiết là đầu điểm mã thứ `i`. |
-| **UTF-16** | 16 bit = 2 byte | 1 hoặc 2 | Vị trí code unit thứ `i` có thể là một nửa của surrogate pair. |
-| **UTF-32** | 32 bit = 4 byte | 1 | Có thể truy cập điểm mã thứ `i` trực tiếp trong mảng code unit cố định. |
+| **UTF-8** | 8 bits = 1 byte | 1–4 | Byte position `i` is not necessarily the start of the `i`-th code point. |
+| **UTF-16** | 16 bits = 2 bytes | 1 or 2 | Code unit position `i` may be half of a surrogate pair. |
+| **UTF-32** | 32 bits = 4 bytes | 1 | The `i`-th code point can be accessed directly in a fixed-width code unit array. |
 
-**UTF-8** có tính tương thích ASCII: các ký tự ASCII U+0000 đến U+007F dùng đúng một byte có giá trị tương ứng. Các ký tự ngoài ASCII dùng nhiều byte hơn. Ví dụ:
+**UTF-8** preserves ASCII compatibility: ASCII characters U+0000 through U+007F use exactly one byte with the same numeric value. Characters outside ASCII use multiple bytes. Example:
 
 ```text
-Chuỗi: "A😀"
-Điểm mã:       U+0041           U+1F600
+String: "A😀"
+Code points:   U+0041           U+1F600
 UTF-8 (hex):   41               F0 9F 98 80
                |                |-----------|
-             1 byte               4 byte
+             1 byte               4 bytes
 
-Tổng: 2 code point, 5 byte UTF-8.
+Total: 2 code points, 5 UTF-8 bytes.
 ```
 
-Trong UTF-8 hợp lệ, byte bắt đầu của một điểm mã được phân biệt với byte **tiếp diễn** (*continuation byte*). Nhờ đó, bộ giải mã có thể lần lượt xác định biên điểm mã. Nhưng nếu chỉ có chỉ số code point `i`, ta thường phải duyệt từ đầu hoặc dùng một **bảng chỉ mục phụ** để tìm vị trí byte tương ứng.
+In valid UTF-8, a leading byte of a code point is distinguishable from a **continuation byte**. Thus, a decoder can sequentially locate code point boundaries. However, given only a code point index `i`, we usually must scan from the beginning or use an **auxiliary index table** to locate the corresponding byte offset.
 
-**UTF-16** dùng một code unit cho nhiều điểm mã thuộc BMP (*Basic Multilingual Plane*, không tính các giá trị surrogate). Những điểm mã ngoài BMP, ví dụ emoji 😀, dùng **surrogate pair** gồm hai code unit. Vì vậy, đếm code unit UTF-16 có thể lớn hơn đếm code point.
+**UTF-16** uses one code unit for many code points in the BMP (*Basic Multilingual Plane*, excluding surrogate values). Code points outside the BMP, such as emoji 😀, use a **surrogate pair** of two code units. Consequently, UTF-16 code unit count can exceed code point count.
 
-**UTF-32** dùng một code unit cho mỗi điểm mã, thuận tiện cho truy cập theo điểm mã nhưng thường tốn nhiều byte hơn cho văn bản chủ yếu gồm ASCII. Ngay cả UTF-32 cũng **không** biến truy cập grapheme thứ `i` thành O(1) nếu chưa có thông tin về ranh giới cụm ký tự.
+**UTF-32** uses one code unit per code point, convenient for code-point access yet often consuming more bytes for mostly ASCII text. Even UTF-32 does **not** make accessing the `i`-th grapheme O(1) without prior information on cluster boundaries.
 
-### Sơ đồ các lớp biểu diễn
+### Representation Layers Diagram
 
 ```mermaid
 flowchart TD
-    A["Văn bản được người dùng nhìn thấy"] --> B["Các grapheme cluster"]
-    B --> C["Chuỗi điểm mã Unicode"]
-    C --> D["UTF-8: 1–4 byte / điểm mã"]
-    C --> E["UTF-16: 1–2 đơn vị 16 bit / điểm mã"]
-    C --> F["UTF-32: 1 đơn vị 32 bit / điểm mã"]
+    A["User-perceived text"] --> B["Grapheme clusters"]
+    B --> C["Unicode code point sequence"]
+    C --> D["UTF-8: 1–4 bytes / code point"]
+    C --> E["UTF-16: 1–2 16-bit units / code point"]
+    C --> F["UTF-32: 1 32-bit unit / code point"]
 ```
 
-Sơ đồ thể hiện các lớp khái niệm. Thực tế, phân đoạn grapheme được xác định từ **dãy điểm mã** đã giải mã, theo quy tắc Unicode; một grapheme có thể chứa nhiều điểm mã, kể cả dấu kết hợp và chuỗi emoji nối bằng ký tự ZWJ.
+The diagram depicts conceptual layers. In practice, grapheme segmentation is determined from the **decoded code point sequence** according to Unicode rules; a single grapheme can contain multiple code points, including combining marks and emoji sequences joined by ZWJ.
 
-## 3. Độ dài trong Python và JavaScript không đo cùng một đơn vị
+## 3. Length in Python and JavaScript Measures Different Units
 
-Hai ngôn ngữ có thể trả về các số khác nhau cho cùng văn bản vì API chuỗi dùng những đơn vị đếm khác nhau.
+Two languages can return different numbers for the exact same text because their string APIs count different units.
 
-### Python: `len(str)` đếm code point
+### Python: `len(str)` Counts Code Points
 
 ```python
 samples = ["A", "é", "e\u0301", "😀", "🇻🇳", "ắ", "a\u0306\u0301"]
@@ -107,50 +107,50 @@ assert len("😀".encode("utf-8")) == 4
 assert len("🇻🇳".encode("utf-8")) == 8
 ```
 
-Trong Python 3, `str` là chuỗi Unicode; `len(s)` cho số **code point**, không phải số byte và không phải số grapheme. Với các triển khai phổ biến như CPython, đối tượng `str` lưu độ dài và hỗ trợ truy cập theo code point bằng chỉ số trong O(1). Đây là đặc điểm của **biểu diễn chuỗi đã được runtime quản lý**, không có nghĩa có thể truy cập trực tiếp code point thứ `i` từ một **buffer UTF-8 thô** trong O(1).
+In Python 3, `str` is a Unicode string; `len(s)` gives the number of **code points**, not bytes and not graphemes. In common implementations like CPython, `str` objects cache length and support indexed code-point access in O(1). This is a property of a **runtime-managed string representation**, not an indication that one can index the `i`-th code point from a **raw UTF-8 buffer** in O(1).
 
-`bytes` lại đếm byte:
+`bytes`, on the other hand, counts bytes:
 
 ```python
 raw = "A😀".encode("utf-8")
 assert raw == b"A\xf0\x9f\x98\x80"
 assert len(raw) == 5
-assert raw[1] == 0xF0          # Byte đầu của emoji, chưa phải "ký tự emoji".
+assert raw[1] == 0xF0          # First byte of the emoji, not the "emoji character".
 ```
 
-### JavaScript: `String.length` đếm code unit UTF-16
+### JavaScript: `String.length` Counts UTF-16 Code Units
 
 ```javascript
 const s = "A😀";
 
-console.log(s.length);            // 3 code unit UTF-16: A là 1, 😀 là 2.
+console.log(s.length);            // 3 UTF-16 code units: A is 1, 😀 is 2.
 console.log(s[0]);                 // "A"
-console.log(s[1]);                 // Nửa đầu surrogate pair.
+console.log(s[1]);                 // First half of the surrogate pair.
 console.log(s.codePointAt(1));     // 0x1F600
 
-console.log([...s].length);       // 2 code point (không phải 2 grapheme).
-console.log("🇻🇳".length);          // 4 code unit UTF-16.
-console.log([..."🇻🇳"].length);     // 2 code point.
+console.log([...s].length);       // 2 code points (not 2 graphemes).
+console.log("🇻🇳".length);          // 4 UTF-16 code units.
+console.log([..."🇻🇳"].length);     // 2 code points.
 ```
 
-Trong JavaScript, `s[i]` truy cập theo **code unit** chứ không phải code point; `codePointAt(i)` nhận **vị trí code unit** và có thể kết hợp surrogate pair bắt đầu ở đó. Duyệt `for...of` hoặc `[...s]` đi theo code point, nhưng vẫn có thể tách các **cụm grapheme** gồm nhiều code point.
+In JavaScript, `s[i]` indexes by **code unit** rather than code point; `codePointAt(i)` accepts a **code unit position** and can combine a surrogate pair starting there. Iterating with `for...of` or `[...s]` steps by code point, yet still splits **grapheme clusters** made of multiple code points.
 
-**Hệ quả cho ứng dụng:** Nếu một backend Python giới hạn `len(name) <= 20` trong khi giao diện web kiểm tra `name.length <= 20`, hai bên có thể cho kết quả khác nhau khi có emoji hoặc ký tự ngoài BMP. Cần định nghĩa đơn vị giới hạn trong hợp đồng API và dùng phép đo tương ứng ở cả hai phía.
+**Application consequence:** if a Python backend enforces `len(name) <= 20` while a web UI checks `name.length <= 20`, the two sides may disagree when emojis or non-BMP characters appear. Define the limit unit in the API contract and use the matching measurement on both sides.
 
-## 4. Muốn đếm “ký tự người dùng nhìn thấy” phải phân đoạn grapheme
+## 4. Counting "User-Perceived Characters" Requires Grapheme Segmentation
 
-Một **extended grapheme cluster** xấp xỉ một đơn vị chỉnh sửa văn bản thường thấy: một chữ kèm dấu kết hợp, một emoji kèm biến thể, hoặc một số chuỗi emoji tạo từ nhiều điểm mã. Quy tắc phân đoạn Unicode được mô tả trong **Unicode Standard Annex #29 (UAX #29)**.
+An **extended grapheme cluster** approximates a typical text-editing unit: a letter with combining marks, an emoji with a variation selector, or certain multi-code-point emoji sequences. Unicode segmentation rules are specified in **Unicode Standard Annex #29 (UAX #29)**.
 
-Ví dụ:
+Examples:
 
-- `"é"` dựng sẵn: 1 điểm mã, 1 grapheme.
-- `"e\u0301"`: 2 điểm mã, thường 1 grapheme.
-- `"🇻🇳"`: 2 điểm mã, thường 1 grapheme.
-- `"👩‍💻"`: 3 điểm mã (người phụ nữ, ZWJ, máy tính), thường 1 grapheme.
+- Precomposed `"é"`: 1 code point, 1 grapheme.
+- `"e\u0301"`: 2 code points, typically 1 grapheme.
+- `"🇻🇳"`: 2 code points, typically 1 grapheme.
+- `"👩‍💻"`: 3 code points (woman, ZWJ, laptop), typically 1 grapheme.
 
-Không thể đếm grapheme bằng cách **chỉ đếm ký tự không phải dấu kết hợp**: quy tắc còn phải xử lý ZWJ, regional indicator, dấu biến thể và nhiều tình huống khác.
+You cannot count graphemes by **merely skipping combining marks**: the rules must also handle ZWJ, regional indicators, variation selectors, and many other cases.
 
-Trong môi trường JavaScript hỗ trợ `Intl.Segmenter`:
+In JavaScript environments supporting `Intl.Segmenter`:
 
 ```javascript
 const text = "e\u0301🇻🇳👩‍💻";
@@ -160,37 +160,37 @@ const segmenter = new Intl.Segmenter("vi", {
 
 const parts = [...segmenter.segment(text)].map(item => item.segment);
 
-console.log(parts);          // ["é", "🇻🇳", "👩‍💻"] (hiển thị có thể khác font).
-console.log(parts.length);   // 3 grapheme cluster.
-console.log([...text].length); // 7 code point (2 + 2 + 3).
+console.log(parts);          // ["é", "🇻🇳", "👩‍💻"] (rendering may vary by font).
+console.log(parts.length);   // 3 grapheme clusters.
+console.log([...text].length); // 7 code points (2 + 2 + 3).
 ```
 
-`Intl.Segmenter` cung cấp phân đoạn dựa trên dữ liệu Unicode của môi trường chạy. Số cụm có thể chịu ảnh hưởng của **phiên bản quy tắc Unicode**; đừng tự suy luận một grapheme luôn có đúng một ô rộng trên màn hình. Kích thước hiển thị phụ thuộc font, cách tạo chữ, ký tự độ rộng gấp đôi, xuống dòng và môi trường terminal.
+`Intl.Segmenter` provides segmentation based on the runtime's Unicode data. Cluster counts can be affected by the **Unicode rule version**; do not assume one grapheme always has an exact width of one cell on screen. Visual dimensions depend on fonts, text shaping, double-width characters, line wrapping, and terminal environments.
 
-Trong **thư viện chuẩn Python**, không có hàm `len_graphemes()` tích hợp tương đương `len()`. Ứng dụng cần grapheme thực sự nên dùng thư viện phân đoạn Unicode phù hợp, thay vì tự triển khai bằng vòng lặp đơn giản.
+In the **Python standard library**, there is no built-in `len_graphemes()` equivalent to `len()`. Applications needing true graphemes should use a compliant Unicode segmentation library instead of rolling a naive loop.
 
-## 5. Truy cập ngẫu nhiên: O(1) hay O(n) tùy thứ được đánh chỉ số
+## 5. Random Access: O(1) or O(n) Depends on What Is Indexed
 
-Giả sử muốn lấy “ký tự thứ `i`”. Trước tiên phải hỏi `i` là **chỉ số byte**, **code unit**, **code point** hay **grapheme**.
+Suppose we want the "`i`-th character." First ask whether `i` is a **byte index**, **code unit index**, **code point index**, or **grapheme index**.
 
-| Dữ liệu / thao tác | Chi phí điển hình | Điều kiện |
+| Data / operation | Typical cost | Condition |
 |---|---|---|
-| Đọc byte thứ `i` trong buffer byte liên tiếp | **O(1)** | `i` là chỉ số byte hợp lệ. |
-| Đọc code unit thứ `i` trong buffer UTF-16 | **O(1)** | `i` là chỉ số của đơn vị 16 bit, không nhất thiết là ký tự hoàn chỉnh. |
-| Đọc code point thứ `i` trong UTF-32 dạng mảng liên tiếp | **O(1)** | Mỗi code point nằm trong một ô kích thước cố định. |
-| Tìm code point thứ `i` trong UTF-8 thô, không có chỉ mục | **O(B)** trường hợp xấu nhất | Phải quét biên mã từ đầu; `B` là số byte. |
-| Tìm code point thứ `i` trong UTF-16 thô, không có chỉ mục | **O(U)** trường hợp xấu nhất | Phải tính cả surrogate pair; `U` là số code unit. |
-| `s[i]` trên `str` của CPython | **O(1)** | Runtime đã quản lý chuỗi theo biểu diễn cho truy cập code point trực tiếp. |
-| Lấy grapheme thứ `i` nếu chưa có ranh giới phân đoạn | Thường cần **O(P)** để quét từ đầu trong trường hợp xấu nhất | `P` là số code point; phải dùng quy tắc phân đoạn. |
-| Lấy phần tử `i` từ mảng các grapheme đã tạo | **O(1)** để đọc ô | Bước phân đoạn và tạo mảng đã trả chi phí từ trước. |
+| Read `i`-th byte in a contiguous byte buffer | **O(1)** | `i` is a valid byte index. |
+| Read `i`-th code unit in a UTF-16 buffer | **O(1)** | `i` is an index of a 16-bit unit, not necessarily a complete character. |
+| Read `i`-th code point in a contiguous UTF-32 array | **O(1)** | Each code point resides in a fixed-size slot. |
+| Find `i`-th code point in raw UTF-8 without an index | **O(B)** worst case | Must scan encoding boundaries from the start; `B` is byte count. |
+| Find `i`-th code point in raw UTF-16 without an index | **O(U)** worst case | Must account for surrogate pairs; `U` is code unit count. |
+| `s[i]` on CPython `str` | **O(1)** | Runtime manages strings in a representation allowing direct code-point access. |
+| Get `i`-th grapheme without precomputed boundaries | Typically **O(P)** to scan from start in worst case | `P` is code point count; requires segmentation rules. |
+| Get `i`-th element from a prebuilt grapheme array | **O(1)** to read slot | Segmentation and array creation costs were already paid upfront. |
 
-Khi đã có **byte offset hợp lệ của đầu một điểm mã UTF-8**, giải mã **điểm mã tiếp theo** chỉ cần tối đa 4 byte, tức O(1) theo mô hình chuẩn. Điều tốn O(B) là tìm offset của **điểm mã thứ `i` từ đầu** khi không lưu thông tin vị trí trung gian.
+Once you have a **valid byte offset for the start of a UTF-8 code point**, decoding **the next code point** reads at most 4 bytes, which is O(1) in the standard model. What costs O(B) is finding the offset of the **`i`-th code point from the start** without stored intermediate positions.
 
-Bảng trên nói về mô hình biểu diễn và thao tác cụ thể. Một lớp String có thể duy trì **độ dài được lưu sẵn** hoặc **bảng offset**; khi đó API đếm hoặc truy cập có thể nhanh hơn việc quét mã hóa từ đầu, đổi lại tốn bộ nhớ để duy trì metadata.
+The table describes specific representation and operation models. A `String` class may maintain a **cached length** or an **offset table**; counting or access APIs can then outperform scanning from scratch at the cost of memory to maintain metadata.
 
-### Lựa chọn cấu trúc cho truy cập theo ký tự
+### Structure Choice for Character-Based Access
 
-Nếu hệ thống liên tục truy cập code point bất kỳ từ dữ liệu UTF-8, một chiến lược là lập bảng offset:
+If a system repeatedly accesses arbitrary code points from UTF-8 data, one strategy is to build an offset table:
 
 ```python
 def utf8_codepoint_offsets(text: str) -> tuple[bytes, list[int]]:
@@ -198,7 +198,7 @@ def utf8_codepoint_offsets(text: str) -> tuple[bytes, list[int]]:
     offsets = []
     current = 0
 
-    for ch in text:                       # Lặp theo code point.
+    for ch in text:                       # Iterate by code point.
         offsets.append(current)
         current += len(ch.encode("utf-8"))
 
@@ -212,15 +212,15 @@ assert starts == [0, 1, 5]
 assert raw[starts[1]:starts[2]].decode("utf-8") == "😀"
 ```
 
-**Đánh đổi:** xây bảng có thời gian O(B) theo tổng số byte đầu vào trong mô hình xử lý mã hóa và cần **O(P) bộ nhớ** cho `P` offset. Sau khi có bảng, lấy **byte offset** của code point thứ `i` là O(1), còn giải mã một code point UTF-8 hợp lệ từ offset đó là O(1) vì tối đa 4 byte.
+**Trade-off:** building the table takes O(B) time in total input bytes under the encoding model and requires **O(P) memory** for `P` offsets. Once built, reading the **byte offset** of the `i`-th code point is O(1), and decoding one valid UTF-8 code point from that offset is O(1) because it spans at most 4 bytes.
 
-Mã ví dụ tái mã hóa từng `ch` để xác định độ dài, dùng cho minh họa và dữ liệu Unicode bình thường. Với pipeline hiệu năng cao, có thể tạo bảng khi duyệt buffer UTF-8 đã xác thực một lần, tránh mã hóa lại từ đối tượng chuỗi.
+The example code re-encodes each `ch` to determine its length for clarity on normal Unicode data. In a high-performance pipeline, the table can be constructed during a single validation scan over a UTF-8 buffer, avoiding re-encoding from string objects.
 
-Nếu cần truy cập grapheme, bảng offset code point **chưa đủ**. Phải có bảng **ranh giới grapheme** được tạo bằng thuật toán phân đoạn chuẩn.
+If grapheme access is needed, a code-point offset table is **not sufficient**. You need a **grapheme boundary** table produced by a standard segmentation algorithm.
 
-## 6. Cắt chuỗi đúng biên: một byte bị cắt sai có thể làm hỏng dữ liệu
+## 6. Slicing on Valid Boundaries: One Misplaced Cut Can Corrupt Data
 
-Xét emoji 😀, mã UTF-8 là `F0 9F 98 80`. Cắt phần đầu ở byte 1 tạo chuỗi byte **chưa đủ điểm mã**, không thể giải mã UTF-8 hợp lệ.
+Consider emoji 😀, whose UTF-8 bytes are `F0 9F 98 80`. Slicing at byte 1 yields an **incomplete code point** byte sequence that cannot decode as valid UTF-8.
 
 ```python
 emoji = "😀"
@@ -232,36 +232,36 @@ assert data == b"\xf0\x9f\x98\x80"
 try:
     data[:1].decode("utf-8")
 except UnicodeDecodeError:
-    print("Đã cắt giữa một điểm mã UTF-8")
+    print("Sliced in the middle of a UTF-8 code point")
 ```
 
-Khi làm việc với dữ liệu mã hóa theo luồng (*stream*), một lần nhận từ mạng có thể kết thúc ở giữa chuỗi byte của điểm mã. Bộ giải mã **gia tăng** (*incremental decoder*) phải giữ các byte chưa hoàn chỉnh đến khi nhận thêm dữ liệu. Không nên tùy tiện giải mã mỗi gói mạng độc lập rồi nối chuỗi.
+When working with streamed encoded data, a single network read can end mid-code-point. An **incremental decoder** must buffer incomplete trailing bytes until more data arrives. Do not naively decode each network packet independently and concatenate the strings.
 
-Ngay cả khi cắt **đúng ranh giới code point**, ta vẫn có thể làm hỏng một **grapheme**. Ví dụ:
+Even when slicing **on valid code point boundaries**, you can still break a **grapheme**. Example:
 
 ```python
 s = "e\u0301"          # e + combining acute accent
-left = s[:1]         # Chỉ giữ e.
-right = s[1:]        # Chỉ giữ dấu kết hợp.
+left = s[:1]         # Keeps only e.
+right = s[1:]        # Keeps only the combining mark.
 
 assert left == "e"
 assert len(right) == 1
 assert left + right == s
 ```
 
-Hai lát cắt đều hợp lệ theo code point, nhưng khi hiển thị riêng, `right` có thể trở thành dấu đứng lẻ hoặc hiển thị khác. Nếu thao tác người dùng là **xóa một ký tự đang nhìn thấy**, thuật toán chỉ dùng `s[:-1]` trên chuỗi này sẽ bỏ dấu mà giữ chữ `e`; kết quả có thể khác mong đợi. Cần xóa theo grapheme cluster để thao tác khớp với cách người dùng chỉnh sửa.
+Both slices are valid at the code point level, yet when displayed separately, `right` becomes a standalone mark or renders abnormally. If the user's action is **delete one visible character**, an algorithm merely doing `s[:-1]` on this string strips the accent and leaves `e`, which may violate user expectations. Backspace should operate on grapheme clusters to match how users edit text.
 
-### Độ phức tạp của cắt và ghép
+### Slicing and Concatenation Complexity
 
-- Một lát cắt **sao chép** `k` code point thường cần **O(k) thời gian và O(k) bộ nhớ kết quả** theo biểu diễn thích hợp; Python `str` tạo chuỗi bất biến mới cho các lát cắt thông thường.
-- Một **view** trỏ vào vùng mã hóa nền có thể chỉ tạo metadata nhỏ, nhưng phải bảo đảm **ranh giới hợp lệ**, vòng đời buffer và quyền sửa.
-- Nối chuỗi bất biến liên tục trong một vòng lặp có thể tạo nhiều bản trung gian; trong mô hình **mỗi lần nối sao chép toàn bộ tiền tố**, ghép `n` mảnh nhỏ lần lượt gây tổng O(n²) ký tự bị chép. Trong Python, `"".join(parts)` là cách thông dụng để ghép một lần theo tổng độ dài đầu ra; chi tiết tối ưu cấp phát có thể khác giữa các runtime.
+- A slice **copying** `k` code points typically requires **O(k) time and O(k) result memory** under an appropriate representation; Python `str` creates a new immutable string for normal slices.
+- A **view** pointing into an underlying encoded region may allocate only small metadata, yet must guarantee **valid boundaries**, buffer lifetime, and mutability safety.
+- Repeatedly concatenating immutable strings in a loop can produce many intermediate copies; in a model where **each concatenation copies the entire prefix**, appending `n` small pieces sequentially copies O(n²) total characters. In Python, `"".join(parts)` is idiomatic for assembling once according to total output length; allocation optimizations may vary across runtimes.
 
-Một biểu diễn *rope* hoặc *piece table* có thể giảm chi phí chèn/xóa vào văn bản lớn bằng cách giữ các mảnh, nhưng phải xử lý thêm vấn đề **biên mã hóa**, chỉ mục và chuyển từ vị trí giao diện người dùng sang vị trí trong cấu trúc.
+A *rope* or *piece table* representation can reduce insertion/deletion costs on large text by retaining chunks, while adding complexity around **encoding boundaries**, indexing, and translating UI positions to structural offsets.
 
-## 7. Chuẩn hóa Unicode: nhìn giống nhau chưa chắc chuỗi bằng nhau
+## 7. Unicode Normalization: Identical Appearance Does Not Guarantee String Equality
 
-Một số chuỗi có **biểu diễn canonically equivalent** dù khác dãy điểm mã. Chữ `ắ` có thể là U+1EAF hoặc chuỗi `a` + U+0306 + U+0301. Nếu dùng so sánh từng code point/byte mà không chuẩn hóa, các chuỗi có thể khác nhau dù hiển thị tương tự.
+Some strings have **canonically equivalent representations** despite different code point sequences. The letter `ắ` can be U+1EAF or `a` + U+0306 + U+0301. Comparing code point by code point or byte by byte without normalization treats them as unequal despite identical appearance.
 
 ```python
 import unicodedata
@@ -277,71 +277,71 @@ assert unicodedata.normalize("NFC", decomposed) == precomposed
 assert unicodedata.normalize("NFD", precomposed) == decomposed
 ```
 
-Hai dạng thường gặp:
+Two common forms:
 
-- **NFC:** chuẩn hóa theo dạng dựng sẵn khi có thể.
-- **NFD:** tách theo phân rã chuẩn (*canonical decomposition*).
+- **NFC:** normalizes to precomposed forms wherever available.
+- **NFD:** splits by *canonical decomposition*.
 
-Chuẩn hóa có thể **đổi số code point, số byte hoặc vị trí offset**, dù nội dung văn bản theo quan hệ tương đương chuẩn không đổi. Vì thế, nếu có các offset đã lưu trong database hoặc editor, không được chuẩn hóa lại dữ liệu rồi dùng nguyên offset cũ mà không ánh xạ lại.
+Normalization can **change code point counts, byte counts, or offsets**, even though the text under canonical equivalence is unchanged. Therefore, if offsets are persisted in a database or editor, do not re-normalize the text and reuse old offsets without remapping them.
 
-**Không đồng nhất chuẩn hóa với so sánh không phân biệt hoa thường.** Nếu cần tra cứu không phân biệt chữ hoa/chữ thường, phải định nghĩa thêm phép *case folding* hoặc quy tắc ngôn ngữ. Và ngay cả NFC/casefold cũng **không tự thay thế** bộ so sánh theo quy tắc sắp xếp ngôn ngữ (*collation*).
+**Do not equate normalization with case-insensitive comparison.** If case-insensitive lookup is required, also define *case folding* or locale-specific rules. And neither NFC nor casefold **replaces** language-specific sorting rules (*collation*).
 
-### Ảnh hưởng đến hash map, set và trie
+### Impact on Hash Maps, Sets, and Tries
 
-- Với **Map/Set** dùng chuỗi làm khóa, `"ắ"` và `"a\u0306\u0301"` là hai khóa khác nhau trong so sánh code point thông thường nếu không chuẩn hóa. Hãy chuẩn hóa **nhất quán** trước lúc thêm và tra cứu nếu nghiệp vụ coi chúng tương đương.
-- Tính hash của một chuỗi từ nội dung thường cần đọc các đơn vị dữ liệu; không nên mặc định hash của chuỗi dài là O(1) ngay lần đầu. Một số runtime có cache hash hoặc lưu metadata, nên chi phí của các lần sau phụ thuộc triển khai.
-- Với **trie**, độ sâu đường đi phụ thuộc **đơn vị của cạnh**: byte, code unit hay code point. Nếu thiết kế trie theo byte UTF-8, chuỗi 5 code point có thể dùng nhiều hơn 5 cạnh. Nếu muốn thao tác theo grapheme, cần phân đoạn trước hoặc hỗ trợ đơn vị phức hợp khác.
-- Khi giới hạn khóa tối đa theo **số byte lưu trữ**, kiểm tra sau khi mã hóa; khi giới hạn theo **số ký tự hiển thị**, cần phép đo grapheme phù hợp. Hai ràng buộc giải quyết hai nhu cầu khác nhau.
+- For a **Map/Set** using strings as keys, `"ắ"` and `"a\u0306\u0301"` are two distinct keys under plain code point comparison without normalization. Normalize **consistently** prior to both insertion and lookup if domain rules consider them equivalent.
+- Computing a string's hash from its contents generally inspects its data units; do not assume hashing a long string is O(1) on first computation. Some runtimes cache hashes or store metadata, making subsequent lookup costs implementation-dependent.
+- In a **trie**, path depth depends on the **edge unit**: byte, code unit, or code point. A UTF-8 byte trie may take more than 5 edges for a 5-code-point string. To operate by grapheme, segment upfront or support composite edge units.
+- When enforcing a maximum key limit in **storage bytes**, check after encoding; when enforcing a limit in **visible characters**, use an appropriate grapheme measurement. Those two constraints serve two distinct needs.
 
-## 8. Độ phức tạp: đếm theo đúng đại lượng đầu vào
+## 8. Complexity: Measure Against the Right Input Quantities
 
-Đặt:
+Let:
 
-- `B` là số **byte** của biểu diễn UTF-8.
-- `U` là số **code unit UTF-16**.
-- `P` là số **code point Unicode**.
-- `G` là số **grapheme cluster**.
+- `B` be the number of **bytes** in the UTF-8 representation.
+- `U` be the number of **UTF-16 code units**.
+- `P` be the number of **Unicode code points**.
+- `G` be the number of **grapheme clusters**.
 
-Với văn bản Unicode hợp lệ trong UTF-8, ta có \(P \le B \le 4P\). Với UTF-16, \(P \le U \le 2P\). Các bất đẳng thức chỉ nói về số đơn vị; không tự xác định giao diện API có lưu trước độ dài hay không.
+For valid Unicode text in UTF-8, \(P \le B \le 4P\). In UTF-16, \(P \le U \le 2P\). These inequalities relate unit counts only; they do not dictate whether an API pre-stores length.
 
-| Việc cần làm | Phân tích phù hợp | Ghi chú |
+| Task | Appropriate analysis | Notes |
 |---|---|---|
-| Đọc độ dài buffer byte đã lưu `size` | O(1) | `size` là metadata, không phải tự đếm code point. |
-| Quét UTF-8 hợp lệ để đếm code point | O(B) | Mỗi byte cần được xét theo quy tắc giải mã, trừ khi đã có thông tin khác. |
-| Giải mã toàn bộ UTF-8 | O(B) | Tạo kết quả theo số code point; bộ nhớ kết quả tùy biểu diễn. |
-| Mã hóa chuỗi điểm mã sang UTF-8 | O(P + B) | Phải duyệt đầu vào và xuất B byte; các hệ số cố định có thể rút gọn. |
-| Tìm code point thứ `i` trong buffer UTF-8 từ đầu | O(B) xấu nhất | Chỉ số code point không tự là byte offset. |
-| Truy cập code unit `i` từ mảng UTF-16 | O(1) | Chưa chắc là cả một code point hoặc grapheme. |
-| Đếm/duyệt grapheme bằng thuật toán phân đoạn | Thường tuyến tính theo số điểm mã được duyệt | Phụ thuộc quy tắc Unicode và API; không được coi là O(1) nếu chưa lưu ranh giới. |
-| Tạo mảng `P` offset code point | O(B) thời gian, O(P) bộ nhớ phụ | Sau đó tra offset thứ `i` là O(1). |
-| So sánh hai chuỗi theo thứ tự code point | O(min(P₁,P₂)) trường hợp xấu nhất trước khi xét chi phí từng phép so | Có thể dừng sớm nếu khác từ đầu. |
-| Tạo bản sao buffer chứa B byte | Θ(B) thời gian và Θ(B) byte kết quả | Không phải chỉ sao chép một tham chiếu. |
+| Read cached byte buffer length `size` | O(1) | `size` is metadata, not an automatic code point count. |
+| Scan valid UTF-8 to count code points | O(B) | Every byte must be examined per decoding rules unless precomputed. |
+| Decode entire UTF-8 string | O(B) | Produces output sized by code point count; output memory depends on representation. |
+| Encode code point sequence to UTF-8 | O(P + B) | Scans input and emits B bytes; constant factors may simplify. |
+| Find `i`-th code point in UTF-8 buffer from start | O(B) worst case | A code point index is not automatically a byte offset. |
+| Access `i`-th code unit from a UTF-16 array | O(1) | May not be a complete code point or grapheme. |
+| Count/iterate graphemes with segmentation algorithm | Typically linear in code points scanned | Depends on Unicode rules and API; not O(1) unless boundaries are cached. |
+| Build an array of `P` code point offsets | O(B) time, O(P) extra space | Subsequent lookup of the `i`-th offset is O(1). |
+| Compare two strings in code point order | O(min(P₁,P₂)) worst case before per-unit cost | May terminate early on first mismatch. |
+| Copy a buffer containing B bytes | Θ(B) time and Θ(B) output bytes | Not merely copying a reference. |
 
-**Cẩn trọng với ký hiệu O(1) của `len`:** Với `str` trong CPython, `len(s)` là O(1) vì độ dài code point được quản lý sẵn; với buffer UTF-8 tự xây chưa có metadata, muốn đếm code point có thể phải O(B). Vì vậy, câu “đếm độ dài chuỗi luôn O(1)” thiếu điều kiện biểu diễn.
+**Beware of claiming `len` is O(1):** For CPython `str`, `len(s)` is O(1) because code point length is pre-stored; for a custom UTF-8 buffer lacking metadata, counting code points can take O(B). Thus, saying "string length is always O(1)" omits the representation condition.
 
-### Bộ nhớ: UTF-8, UTF-16 và UTF-32 có đánh đổi
+### Memory: UTF-8, UTF-16, and UTF-32 Trade-offs
 
-Với cùng `P` điểm mã:
+For the same `P` code points:
 
-- UTF-8 cần từ `P` đến `4P` byte để mã hóa các điểm mã hợp lệ. Văn bản ASCII tiết kiệm nhất.
-- UTF-16 cần từ `2P` đến `4P` byte, chưa kể metadata và quy ước byte order nếu lưu thành byte stream.
-- UTF-32 cần `4P` byte, chưa kể metadata.
+- UTF-8 needs `P` to `4P` bytes to encode valid code points. ASCII text is most compact.
+- UTF-16 needs `2P` to `4P` bytes, excluding metadata and byte-order conventions if serialized as a byte stream.
+- UTF-32 needs `4P` bytes, excluding metadata.
 
-Các con số này là **chi phí dữ liệu mã hóa lý thuyết**. Object `str`, `String`, `bytes` hoặc danh sách các ký tự còn có metadata, buffer dự trữ, reference và tối ưu hóa nội bộ. Không được suy ra mọi `str` Python luôn lưu đúng một bộ đệm UTF-8 hoặc mọi JavaScript engine luôn lưu hai byte cho mọi code unit.
+These figures measure **theoretical encoded payload cost**. `str`, `String`, `bytes`, or character-list objects also carry metadata, spare capacity, references, and internal optimizations. Do not conclude that every Python `str` stores a UTF-8 buffer or that every JavaScript engine stores two bytes for every code unit.
 
-## 9. Dãy bit không phải chuỗi ký tự `0` và `1`
+## 9. A Bit Sequence Is Not a String of `'0'` and `'1'` Characters
 
-Trong chương này, cần tránh nhầm **bit sequence** với **text string biểu diễn bit**.
+In this chapter, avoid confusing a **bit sequence** with a **text string representing bits**.
 
-Ví dụ, dãy bit logic `101101` có 6 bit. Nếu ghi thành chuỗi văn bản ASCII/UTF-8 `"101101"` thì cần **6 byte = 48 bit** cho phần dữ liệu ký tự (chưa tính metadata). Nếu **đóng gói bit** (*bit packing*), 6 bit có thể nằm trong **1 byte**, với 2 bit không dùng.
+For example, the logical bit sequence `101101` has 6 bits. Written as an ASCII/UTF-8 text string `"101101"`, it requires **6 bytes = 48 bits** for character data alone (excluding metadata). Using **bit packing**, 6 bits fit inside **1 byte**, with 2 unused bits.
 
-| Biểu diễn | Dữ liệu gồm | Chi phí lưu 6 bit logic |
+| Representation | Stored data | Cost to store 6 logical bits |
 |---|---|---|
-| Chuỗi `"101101"` mã hóa ASCII/UTF-8 | 6 ký tự, mỗi ký tự một byte | 6 byte dữ liệu |
-| Byte đóng gói | 6 bit trong một byte | 1 byte dữ liệu, cộng quy ước về độ dài |
-| Mảng các Boolean trong runtime | 6 giá trị logic | Phụ thuộc kiểu mảng/runtime; không mặc định chỉ 6 bit |
+| ASCII/UTF-8 string `"101101"` | 6 characters, one byte each | 6 data bytes |
+| Packed byte | 6 bits within one byte | 1 data byte, plus length convention |
+| Runtime array of booleans | 6 logical values | Depends on array/runtime type; do not assume 6 bits |
 
-Với buffer byte và quy ước **bit thứ 0 là bit thấp nhất của byte đầu**, có thể truy cập bit thứ `i` bằng phép chia và lấy dư:
+With a byte buffer and the convention that **bit 0 is the least significant bit of the first byte**, we can access the `i`-th bit using division and modulo:
 
 ```python
 def get_bit(data: bytearray, index: int) -> int:
@@ -368,83 +368,83 @@ assert get_bit(packed, 9) == 1
 assert packed == bytearray([0b00000001, 0b00000010])
 ```
 
-Nếu `data` là `bytearray`, việc lấy byte theo chỉ số, dịch bit và mask cho số lượng bit cố định là **O(1)** thời gian và O(1) bộ nhớ phụ trợ trong mô hình chi phí đơn vị. Cần lưu thêm **độ dài bit logic** nếu số bit hợp lệ không chia hết cho 8, vì bản thân buffer không phân biệt được bit đệm với dữ liệu.
+When `data` is a `bytearray`, indexing a byte, shifting, and masking for a fixed bit width takes **O(1)** time and O(1) auxiliary space under the unit-cost model. You must also store **logical bit length** when the valid bit count is not a multiple of 8, because the buffer itself cannot distinguish padding bits from data.
 
-Bit packing hữu ích cho **bitset**, bộ lọc đánh dấu, trạng thái đã thăm hoặc ma trận kề đồ thị đóng gói bit. Với ma trận kề `V × V`, dùng bitset có thể giảm số byte so với mảng Boolean byte-per-entry, nhưng về bậc tăng bộ nhớ vẫn **Θ(V²) bit**, và thao tác còn phụ thuộc vào cách thiết kế chỉ số/bitset. Đây là một ví dụ của đánh đổi **biểu diễn bộ nhớ** trong cấu trúc dữ liệu.
+Bit packing is useful for **bitsets**, marker filters, visited state tracking, or bit-packed graph adjacency matrices. For a `V × V` adjacency matrix, using a bitset cuts bytes relative to a byte-per-entry boolean array, though asymptotically memory remains **Θ(V²) bits**, and operation costs depend on bitset/index design. This illustrates a **memory representation** trade-off in data structures.
 
-## 10. Chọn phép đo theo nghiệp vụ
+## 10. Choosing the Right Measurement for Requirements
 
-| Nhu cầu | Nên đo / lưu thứ gì? | Sai lầm thường gặp |
+| Need | What to measure / store? | Common mistake |
 |---|---|---|
-| Giới hạn kích thước gói mạng hoặc cột lưu byte | **Số byte sau mã hóa** theo giao thức, thường UTF-8 | Dùng số code point để ước lượng dung lượng byte. |
-| Đánh chỉ số vào mảng byte nén | **Byte offset** | Coi byte thứ `i` là ký tự thứ `i`. |
-| Phân tích thuật toán trên code point | **Số code point `P`** hoặc đơn vị quét thực tế | Dùng `String.length` của JavaScript và tưởng là số code point. |
-| Chức năng backspace/caret ở văn bản Unicode | **Grapheme cluster** và vị trí do bộ soạn thảo quản lý | Xóa một code unit và để lại nửa surrogate pair. |
-| So sánh tên hoặc khóa Unicode tương đương chuẩn | **Quy tắc chuẩn hóa được định nghĩa rõ** | Chỉ so byte mà quên NFC/NFD. |
-| Trie cho đường đi theo đơn vị ký tự | Quy định cạnh chứa **byte, code unit hay code point** | Công bố độ sâu là số “ký tự” mà không nói đơn vị. |
-| Bitset cho hàng triệu cờ Boolean | **Số bit logic** và cách đóng gói trong byte | Lưu văn bản `"0"/"1"` và tưởng dùng đúng một bit mỗi cờ. |
-| Tìm, lọc và ghép nhiều chuỗi | Tổng **số code unit/byte được xử lý** và chi phí tạo bản sao | Coi mỗi lần ghép là O(1) dù sao chép cả tiền tố. |
+| Network packet size or byte column limits | **Encoded byte count** per protocol, typically UTF-8 | Using code point count to estimate byte size. |
+| Indexing into a compressed/packed byte array | **Byte offset** | Treating the `i`-th byte as the `i`-th character. |
+| Analyzing algorithms over code points | **Code point count `P`** or actual scanned unit | Using JavaScript `String.length` thinking it counts code points. |
+| Backspace/caret behavior in Unicode text | **Grapheme clusters** and editor-managed positions | Deleting one code unit and leaving half a surrogate pair. |
+| Comparing canonically equivalent Unicode names/keys | **Well-defined normalization rule** | Comparing raw bytes while forgetting NFC/NFD. |
+| Trie branching by character unit | Specify whether edges hold **bytes, code units, or code points** | Stating depth as number of "characters" without naming the unit. |
+| Bitset for millions of boolean flags | **Logical bit count** and byte packing convention | Storing `"0"/"1"` text while assuming one bit per flag. |
+| Searching, filtering, and joining many strings | Total **code units/bytes processed** and copy costs | Assuming every concatenation is O(1) despite copying the prefix. |
 
-### Quy trình thiết kế API xử lý chuỗi
+### API Design Checklist for String Processing
 
-1. **Chọn đơn vị:** byte, code unit, code point hay grapheme? Ghi rõ trong tên trường/chú thích API; ví dụ `byte_offset`, `codepoint_index`, `grapheme_count`.
-2. **Chọn mã hóa:** UTF-8 cho dữ liệu truyền/lưu, hay kiểu chuỗi nội bộ do ngôn ngữ cung cấp? Không áp đặt mọi runtime cùng một biểu diễn bộ nhớ.
-3. **Nêu điều kiện hợp lệ:** Có chấp nhận dữ liệu mã hóa lỗi không? Nếu có, chính sách báo lỗi, bỏ qua hoặc thay bằng ký tự thay thế là gì?
-4. **Định nghĩa chuẩn hóa:** Nếu so sánh hoặc băm khóa, quy định NFC/NFD/casefold khi cần; không thay đổi âm thầm nếu offset có ý nghĩa.
-5. **Tính tổng chi phí:** Có giải mã, quét, dựng mảng offset, phân đoạn grapheme, tạo bản sao hay ghép lặp không?
-6. **Kiểm tra trường hợp khó:** ký tự có dấu kết hợp, emoji ngoài BMP, cờ, chuỗi ZWJ, dữ liệu cắt tại ranh giới byte và chuỗi rất dài.
+1. **Choose the unit:** byte, code unit, code point, or grapheme? State it clearly in field names and API docs, e.g., `byte_offset`, `codepoint_index`, `grapheme_count`.
+2. **Choose the encoding:** UTF-8 for wire/disk, or the language's internal string type? Do not assume all runtimes share the same memory representation.
+3. **Specify validity conditions:** Is malformed encoding accepted? If so, is the policy error, skip, or replacement character?
+4. **Define normalization:** When comparing or hashing keys, specify NFC/NFD/casefold if needed; never normalize silently if offsets carry meaning.
+5. **Account for total cost:** Does the path decode, scan, build offset arrays, segment graphemes, copy, or repeatedly concatenate?
+6. **Test hard cases:** combining marks, non-BMP emojis, flags, ZWJ sequences, byte-boundary splits, and very long strings.
 
-Nếu ứng dụng cần vừa **lưu gọn UTF-8** vừa **tìm vị trí ký tự nhanh**, có thể chấp nhận O(B) để dựng một chỉ mục phụ, rồi đánh đổi O(P) bộ nhớ cho truy cập theo offset. Nếu ứng dụng chỉ quét tuần tự một lần, tạo chỉ mục thường không cần thiết.
+If an application needs both **compact UTF-8 storage** and **fast character position lookup**, it can pay O(B) to build an auxiliary index, trading O(P) space for offset-based access. If the application only scans sequentially once, building an index is usually unnecessary.
 
-## 11. Những hiểu nhầm cần tránh
+## 11. Common Pitfalls to Avoid
 
-- **“Unicode là UTF-8.”** Unicode định nghĩa các điểm mã và quy tắc; UTF-8 là một cách mã hóa các điểm mã đó.
-- **“Một ký tự luôn bằng một byte.”** Chỉ đúng trong các phạm vi có biểu diễn một byte phù hợp, ví dụ ASCII trên UTF-8.
-- **“Một điểm mã luôn bằng một ký tự người dùng nhìn thấy.”** Dấu kết hợp, cờ và chuỗi emoji có thể làm nhiều điểm mã thành một grapheme.
-- **“UTF-16 luôn có đúng hai byte cho mỗi ký tự.”** UTF-16 có một hoặc hai đơn vị 16 bit cho mỗi code point hợp lệ.
-- **“UTF-32 giải quyết mọi vấn đề truy cập ký tự O(1).”** UTF-32 cho truy cập **code point** trực tiếp, nhưng grapheme vẫn có thể gồm nhiều code point.
-- **“`len()` luôn bằng số byte trên mạng.”** `len(str)` Python đếm code point; để đo byte UTF-8 cần mã hóa rồi tính độ dài.
-- **“`String.length` JavaScript đếm Unicode code point.”** Nó đếm code unit UTF-16.
-- **“Cắt đúng code point là chắc chắn cắt đúng một chữ.”** Có thể cắt giữa grapheme cluster.
-- **“Hai chuỗi hiển thị giống nhau chắc chắn bằng nhau khi so code point.”** Dạng Unicode dựng sẵn và dạng tách dấu có thể khác nhau.
-- **“Số bit bằng số ký tự 0/1 trong RAM.”** Chuỗi văn bản và dãy bit đóng gói có cách biểu diễn, kích thước khác nhau.
-- **“Độ dài O(1) nghĩa là lấy ký tự thứ i của mọi kiểu chuỗi đều O(1).”** API có thể lưu sẵn length nhưng vẫn phải quét khi chuyển từ chỉ số code point/grapheme sang byte offset.
+- **"Unicode is UTF-8."** Unicode defines code points and rules; UTF-8 is one encoding of those code points.
+- **"One character always equals one byte."** Only holds in single-byte subsets such as ASCII within UTF-8.
+- **"One code point always equals one user-perceived character."** Combining marks, flags, and emoji sequences merge multiple code points into one grapheme.
+- **"UTF-16 always uses exactly two bytes per character."** UTF-16 uses one or two 16-bit units per valid code point.
+- **"UTF-32 makes all character access O(1)."** UTF-32 provides direct **code point** access, yet graphemes can still contain multiple code points.
+- **"`len()` always equals wire byte count."** Python `len(str)` counts code points; to measure UTF-8 bytes, encode first and measure length.
+- **"JavaScript `String.length` counts Unicode code points."** It counts UTF-16 code units.
+- **"Slicing on code point boundaries always cuts a whole letter."** You can still split a grapheme cluster.
+- **"Two visually identical strings are guaranteed equal when comparing code points."** Precomposed and decomposed Unicode forms can differ.
+- **"Bit count equals the number of `'0'`/`'1'` characters in RAM."** Text strings and packed bit sequences have different representations and sizes.
+- **"O(1) length means fetching the i-th character of any string is O(1)."** An API may cache `length` yet still need to scan when mapping code point/grapheme indices to byte offsets.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1.** Hai chuỗi `"é"` và `"e\u0301"` khác nhau thế nào về số byte UTF-8, code point và grapheme? Vì sao so sánh từng code point có thể trả về khác nhau?
+**Question 1.** How do `"é"` and `"e\u0301"` differ in UTF-8 bytes, code points, and graphemes? Why might code-point comparison treat them as unequal?
 
-**Câu 2.** Một ứng dụng JavaScript đo `"A😀".length`. Kết quả là bao nhiêu? `[..."A😀"].length` là bao nhiêu? Vì sao?
+**Question 2.** A JavaScript app measures `"A😀".length`. What is the result? What is `[..."A😀"].length`? Why?
 
-**Câu 3.** Nếu một mảng byte chứa văn bản UTF-8 dài `B` byte, không có bảng chỉ mục và cần lấy code point thứ `i`, vì sao không thể đơn giản đọc `bytes[i]`? Chi phí xấu nhất để tìm vị trí bắt đầu của code point là gì?
+**Question 3.** Given a byte array holding `B`-byte UTF-8 text with no offset index, why can't you simply read `bytes[i]` to fetch the `i`-th code point? What is the worst-case cost to locate the code point's start position?
 
-**Câu 4.** Một trình soạn thảo muốn xóa một “ký tự” bằng Backspace khi con trỏ sau `"a\u0306\u0301"`. Vì sao xóa một code point cuối có thể không phù hợp? Cần thao tác trên đơn vị nào?
+**Question 4.** An editor wants to delete one "character" on Backspace when the cursor is right after `"a\u0306\u0301"`. Why might deleting just the last code point be inappropriate? Which unit should the operation target?
 
-**Câu 5.** Phân tích thời gian và bộ nhớ bổ sung khi tạo mảng các byte offset cho tất cả `P` code point của một chuỗi UTF-8 dài `B` byte. Việc tra offset thứ `i` sau đó tốn bao nhiêu?
+**Question 5.** Analyze the time and extra memory required to build a byte-offset array for all `P` code points of a `B`-byte UTF-8 string. How much does looking up the `i`-th offset cost afterward?
 
-**Câu 6.** Biểu diễn 13 cờ Boolean bằng chuỗi ASCII `"0101010101010"` và bằng dãy bit đóng gói cần bao nhiêu byte dữ liệu tối thiểu cho mỗi cách (bỏ qua metadata)?
+**Question 6.** What is the minimum data-byte count required to represent 13 boolean flags as an ASCII string `"0101010101010"` versus as a packed bit sequence (ignoring metadata)?
 
-**Câu 7.** Một bảng băm dùng tên làm khóa. Vì sao chuẩn hóa NFC nhất quán có thể quan trọng? Nếu sau chuẩn hóa chiều dài code point thay đổi thì offset cũ còn dùng nguyên được không?
+**Question 7.** A hash table uses names as keys. Why can consistent NFC normalization be important? If code point length changes after normalization, can old offsets still be reused unchanged?
 
-**Câu 8.** Tại sao một trie dựa trên byte UTF-8 có thể có đường đi dài hơn số code point của khóa? Điều này thay đổi ý nghĩa của ký hiệu `L` trong phân tích O(L) thế nào?
+**Question 8.** Why can a UTF-8-byte trie have a path longer than the key's code point count? How does that alter the meaning of `L` in O(L) analysis?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. `"é"` dựng sẵn: **2 byte UTF-8, 1 code point, 1 grapheme**. `"e\u0301"`: **3 byte UTF-8, 2 code point, 1 grapheme**. Dãy code point khác nhau nên so sánh trực tiếp có thể không bằng; NFC có thể đưa về dạng tương đương chuẩn.
-2. `"A😀".length` là **3** code unit UTF-16; `[..."A😀"].length` là **2** code point. Emoji dùng hai code unit nhưng là một code point.
-3. Byte thứ `i` có thể nằm giữa chuỗi UTF-8 của một điểm mã. Không có index bổ sung, phải quét điểm mã từ đầu; thời gian xấu nhất **O(B)**.
-4. Chuỗi gồm **3 code point** nhưng thường chỉ **1 grapheme**. Xóa mỗi lần một code point có thể để lại chữ/dấu không như mong đợi. Nên xác định ranh giới grapheme để xử lý Backspace.
-5. Dựng bảng cần **O(B) thời gian** và **O(P) bộ nhớ** cho offset. Sau đó truy cập `offsets[i]` mất **O(1)**; giải mã một code point từ byte offset hợp lệ cũng O(1) vì UTF-8 có tối đa 4 byte/điểm mã.
-6. Chuỗi ASCII dài 13 ký tự cần **13 byte**. Dãy 13 bit đóng gói cần **ceil(13/8) = 2 byte**, với 3 bit đệm không dùng.
-7. Các biểu diễn Unicode khác nhau có thể tạo khóa băm khác nhau dù nghiệp vụ xem là cùng tên. Chuẩn hóa trước khi thêm và truy vấn giúp duy trì quy tắc khóa nhất quán. Offset dựa trên biểu diễn cũ có thể **không còn hợp lệ** sau chuẩn hóa.
-8. Điểm mã ngoài ASCII có thể cần 2–4 byte UTF-8; trie lưu một cạnh cho mỗi byte có độ sâu theo **số byte B**, không phải số code point P. Khi nói O(L), phải xác định `L` là số byte hay số điểm mã.
+1. Precomposed `"é"`: **2 UTF-8 bytes, 1 code point, 1 grapheme**. `"e\u0301"`: **3 UTF-8 bytes, 2 code points, 1 grapheme**. Their code point sequences differ so direct comparison evaluates unequal; NFC produces the canonically equivalent form.
+2. `"A😀".length` is **3** UTF-16 code units; `[..."A😀"].length` is **2** code points. The emoji uses two code units yet is a single code point.
+3. Byte `i` might land inside a multi-byte UTF-8 code point. Without an auxiliary index, one must scan code points from the beginning; worst-case time is **O(B)**.
+4. The string has **3 code points** yet typically **1 grapheme**. Deleting one code point at a time leaves unexpected base letters/marks. Backspace should locate grapheme boundaries.
+5. Building the table takes **O(B) time** and **O(P) space** for offsets. Afterward, accessing `offsets[i]` takes **O(1)**; decoding one code point from a valid byte offset is also O(1) because UTF-8 uses at most 4 bytes per code point.
+6. The 13-character ASCII string needs **13 bytes**. A packed 13-bit sequence needs **ceil(13/8) = 2 bytes**, with 3 unused padding bits.
+7. Different Unicode representations can hash differently even if business logic treats them as the same name. Normalizing before insertion and lookup maintains consistent key rules. Offsets based on the unnormalized representation may **become invalid** after normalization.
+8. Non-ASCII code points can take 2–4 UTF-8 bytes; a byte-edge trie has depth proportional to **byte count B**, not code point count P. When writing O(L), clarify whether `L` is measured in bytes or code points.
 
-## Ghi nhớ
+## Takeaways
 
-Độ dài và chi phí truy cập chuỗi chỉ có nghĩa khi **xác định rõ đơn vị được đánh chỉ số**:
+String length and access costs are only meaningful once **the indexed unit is clearly specified**:
 
-- **Byte / code unit** là đơn vị lưu trữ theo mã hóa.
-- **Code point** là phần tử của dãy Unicode sau giải mã.
-- **Grapheme cluster** là đơn vị gần với hành vi người dùng thao tác trên văn bản.
+- **Byte / code unit** is the encoding-level storage unit.
+- **Code point** is an element of the decoded Unicode sequence.
+- **Grapheme cluster** is the unit closest to user text-editing behavior.
 
-UTF-8 tiết kiệm với ASCII nhưng **byte offset không tự bằng code point index**; UTF-16 có **surrogate pair**; UTF-32 có code point kích thước cố định nhưng **không làm grapheme có độ dài cố định**. Khi chọn cấu trúc lưu trữ và thuật toán, hãy cân nhắc **chi phí quét, metadata chỉ mục, chuẩn hóa, bộ nhớ và yêu cầu chỉnh sửa**, thay vì gộp mọi thứ dưới tên gọi mơ hồ “ký tự”.
+UTF-8 is compact for ASCII yet **byte offsets do not automatically equal code point indices**; UTF-16 has **surrogate pairs**; UTF-32 gives fixed-size code points yet **does not make graphemes fixed-length**. When choosing storage structures and algorithms, weigh **scanning cost, index metadata, normalization, memory, and editing requirements**, rather than grouping everything under the ambiguous label "character."

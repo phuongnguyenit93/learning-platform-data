@@ -1,26 +1,26 @@
-# Tách phần tính toán khỏi phần điều phối và tác dụng phụ
+# Separating Computation from Orchestration and Side Effects
 
-Một phương thức vừa tính giá đơn hàng, vừa truy vấn dữ liệu, thu tiền, ghi cơ sở dữ liệu và gửi email thường khó hiểu hơn nhiều so với một phương thức chỉ thực hiện phép tính. Mỗi thao tác riêng lẻ có thể đơn giản, nhưng khi nằm trong cùng một khối mã, chúng tạo ra nhiều nhánh lỗi, phụ thuộc và thứ tự thực thi cần ghi nhớ.
+A method that simultaneously computes order prices, queries data, charges payment, writes to a database, and sends email is far harder to understand than one that only performs the calculation. Each individual step may look simple, yet inside the same block of code they create multiple error paths, dependencies, and execution orders to keep in mind.
 
-Trong chương **Độ phức tạp** của module **CODE_QUALITY_FUNDAMENTALS**, tách phần tính toán khỏi phần điều phối và tác dụng phụ là một cách kiểm soát độ phức tạp để mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Mục tiêu không phải loại bỏ mọi tác dụng phụ: ứng dụng thực tế vẫn phải đọc và ghi dữ liệu, gửi yêu cầu và tương tác với thế giới bên ngoài. Mục tiêu là **đặt quy tắc tính toán và các tương tác bên ngoài ở những nơi có trách nhiệm rõ ràng**.
+In the **Complexity** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, separating computation from orchestration and side effects is a way to control complexity so code stays **reliable, understandable, and modifiable**. The goal is not to eliminate all side effects: real applications must still read and write data, send requests, and interact with the outside world. The goal is to **place computation rules and external interactions in clearly separated responsibilities**.
 
-## 1. Ba thành phần trong một luồng nghiệp vụ
+## 1. Three Parts of a Business Flow
 
-### 1.1. Tính toán: quyết định từ dữ liệu đầu vào
+### 1.1. Computation: Making Decisions from Input Data
 
-**Phần tính toán** (*computation*) nhận dữ liệu đã biết, áp dụng quy tắc và tạo ra kết quả. Ví dụ:
+**Computation** takes known inputs, applies rules, and produces a result. Examples:
 
-- Tính tổng tiền, chiết khấu hoặc phí vận chuyển.
-- Phân loại một giao dịch theo mức rủi ro từ các dữ kiện đầu vào.
-- Xác định một hạn thanh toán đã quá hạn hay chưa từ hạn và thời điểm được cung cấp.
-- Tạo danh sách các dòng đơn hàng đủ điều kiện dựa trên trạng thái đầu vào.
+- Calculating totals, discounts, or shipping fees.
+- Classifying a transaction's risk level from supplied facts.
+- Determining whether a payment deadline has passed given a due timestamp and a provided current timestamp.
+- Producing a list of eligible order lines based on input state.
 
-Một **hàm thuần** (*pure function*) có hai đặc điểm chính:
+A **pure function** has two main properties:
 
-1. Với cùng đầu vào và cùng quy tắc, hàm tạo cùng kết quả hoặc cùng lỗi được xác định bởi đầu vào.
-2. Hàm không làm thay đổi trạng thái bên ngoài có thể quan sát được và không sửa dữ liệu thuộc sở hữu của bên gọi.
+1. Given the same inputs and rules, it produces the same result or the same input-determined error.
+2. It makes no observable changes to external state and does not mutate caller-owned data.
 
-Ví dụ:
+Example:
 
 ~~~java
 public static long totalVnd(long unitPriceVnd, int quantity) {
@@ -31,112 +31,112 @@ public static long totalVnd(long unitPriceVnd, int quantity) {
 }
 ~~~
 
-Hàm trên chỉ phụ thuộc hai tham số, không đọc đồng hồ, cơ sở dữ liệu hoặc trạng thái toàn cục, và không ghi dữ liệu. Với đầu vào quá lớn, **Math.multiplyExact** ném ngoại lệ tràn số một cách xác định; việc kiểm tra lỗi không biến phép tính thành thao tác I/O.
+This function depends solely on two parameters, reads no clock, database, or global state, and performs no writes. For oversized inputs, **Math.multiplyExact** deterministically throws an overflow exception; error checking does not turn a calculation into I/O.
 
-Không phải mọi phần tính toán đều bắt buộc dùng hàm thuần. Tuy vậy, càng nhiều quy tắc nghiệp vụ có thể biểu diễn bằng dữ liệu đầu vào và kết quả rõ ràng, càng dễ kiểm thử và phân tích độc lập.
+Not every calculation strictly requires a pure function. Still, the more business rules you can express with explicit inputs and outputs, the easier they are to test and analyze independently.
 
-### 1.2. Điều phối: xác định trình tự các bước
+### 1.2. Orchestration: Defining Step Sequencing
 
-**Phần điều phối** (*orchestration*) quyết định những bước nào cần chạy, chạy theo thứ tự nào, kết quả của bước trước được chuyển cho bước sau ra sao, và xử lý tình huống thất bại như thế nào.
+**Orchestration** decides which steps run, in what order, how outputs from one step feed the next, and how failures are handled.
 
-Ví dụ một quy trình thanh toán:
-
-~~~text
-Nhận yêu cầu
-     |
-     v
-Lấy giá sản phẩm và trạng thái khách hàng
-     |
-     v
-Tính báo giá từ dữ kiện đã lấy
-     |
-     v
-Gửi yêu cầu thu tiền
-     |
-     v
-Lưu kết quả và phát thông báo
-     |
-     v
-Trả phản hồi
-~~~
-
-Điều phối biết **lúc nào** cần gọi các thành phần. Nó không nhất thiết phải tự chứa **cách tính** mọi quy tắc giá, thuế, hạn mức hoặc trạng thái.
-
-### 1.3. Tác dụng phụ: tương tác và thay đổi thế giới bên ngoài
-
-**Tác dụng phụ** (*side effect*) là tương tác hoặc thay đổi trạng thái có thể quan sát ngoài kết quả trả về thuần túy của hàm. Một số ví dụ:
-
-| Hoạt động | Vì sao là tác dụng phụ hoặc phụ thuộc ngoại cảnh? |
-| --- | --- |
-| Ghi cơ sở dữ liệu, tệp hoặc cache dùng chung | Thay đổi trạng thái mà lời gọi khác có thể quan sát |
-| Gửi email hoặc gọi API thanh toán | Tạo tác động bên ngoài tiến trình |
-| Ghi log, phát metric | Gửi thông tin tới hệ thống quan sát |
-| Đọc cơ sở dữ liệu hoặc tệp | Kết quả phụ thuộc trạng thái bên ngoài, nên không phải phép tính thuần |
-| Đọc thời gian hiện tại | Cùng tham số vẫn có thể cho kết quả khác theo thời điểm |
-| Sinh số ngẫu nhiên, UUID | Kết quả phụ thuộc nguồn ngẫu nhiên hoặc trạng thái nội bộ |
-| Sửa đối tượng truyền vào hoặc biến toàn cục | Thay đổi trạng thái mà bên khác có thể thấy |
-
-Cần phân biệt: **đọc dữ liệu bên ngoài** có thể không làm thay đổi nguồn dữ liệu, nhưng vẫn khiến kết quả phụ thuộc môi trường. Vì vậy nó cũng cần được đưa ra khỏi phần tính toán thuần khi muốn có hành vi xác định.
-
-## 2. Vì sao trộn cả ba làm tăng độ phức tạp?
-
-Xét một phương thức vừa lấy giá từ kho dữ liệu, tính khuyến mại, gọi cổng thanh toán, lưu đơn hàng và gửi email xác nhận. Để hiểu một phép tính sai, người đọc phải lần theo cả các phụ thuộc mạng và cơ sở dữ liệu; để kiểm thử quy tắc giảm giá, có thể phải dựng nhiều đối tượng giả cho những việc không liên quan.
-
-| Kiểu kết hợp | Độ phức tạp phát sinh |
-| --- | --- |
-| Tính toán phụ thuộc truy vấn | Khó tạo đầu vào cố định và tái hiện lỗi |
-| Quy tắc nghiệp vụ nằm giữa các lời gọi I/O | Khó nhận diện điều kiện và kiểm thử giá trị biên |
-| Ghi trạng thái nằm trong phép tính | Gọi lại để kiểm tra có thể gây tác động ngoài ý muốn |
-| Đọc thời gian hoặc ngẫu nhiên ở sâu trong hàm | Kiểm thử lúc đúng ngưỡng thời gian trở nên không ổn định |
-| Xử lý lỗi mạng trộn với công thức | Một phương thức phải quản lý nhiều loại thất bại khác nhau |
-| Nhiều hiệu ứng bên ngoài không có trình tự rõ | Khó lý giải tình trạng cập nhật một phần hoặc retry |
-
-Số dòng không đo hết sự phức tạp. Một phương thức ngắn với nhiều lời gọi ẩn tác dụng phụ có thể khó hiểu hơn một luồng tuần tự dài hơn nhưng phân tách trách nhiệm tốt.
-
-Mô hình thường được gọi là **functional core, imperative shell** có thể minh họa như sau:
+Example checkout workflow:
 
 ~~~text
-          Thế giới bên ngoài
-       (DB, mạng, đồng hồ, tệp)
-                  |
-                  v
-      +------------------------+
-      | Lớp điều phối / I/O    |
-      | lấy dữ kiện, gọi dịch vụ|
-      +------------------------+
-                  |
-         đầu vào rõ nghĩa
-                  |
-                  v
-      +------------------------+
-      | Lõi tính toán          |
-      | quy tắc xác định       |
-      +------------------------+
-                  |
-        kết quả / quyết định
-                  |
-                  v
-      +------------------------+
-      | Lớp điều phối / I/O    |
-      | lưu, gửi, phản hồi     |
-      +------------------------+
+Receive request
+     |
+     v
+Fetch product price and customer status
+     |
+     v
+Calculate quote from fetched facts
+     |
+     v
+Send payment charge request
+     |
+     v
+Persist result and send notification
+     |
+     v
+Return response
 ~~~
 
-Đây là một **nguyên tắc tổ chức trách nhiệm**, không bắt buộc phải tạo nhiều tầng kiến trúc, nhiều service hay áp dụng một framework cụ thể.
+Orchestration knows **when** to invoke components. It does not need to contain **how** every pricing, tax, limit, or state rule is calculated.
 
-## 3. Ví dụ Java: tính giá và điều phối thanh toán
+### 1.3. Side Effects: Interacting with and Changing the Outside World
 
-Giả sử một ứng dụng bán hàng có hợp đồng:
+A **side effect** is an interaction or state change observable outside a function's pure return value. Examples:
 
-1. Số lượng mua phải dương và đơn giá không âm.
-2. Thành viên được giảm **10% tổng tiền hàng**, làm tròn xuống đến đơn vị VND.
-3. Phí vận chuyển là **30.000 VND** nếu tổng sau giảm giá **nhỏ hơn 500.000 VND**; ngược lại miễn phí.
-4. Tổng thanh toán bằng tiền hàng sau giảm giá cộng phí vận chuyển.
-5. Sau khi có báo giá, quy trình mới gọi cổng thanh toán và ghi nhận đơn.
+| Activity | Why is it a side effect or environmental dependency? |
+| --- | --- |
+| Writing to DB, files, or shared cache | Changes state observable by other calls |
+| Sending email or calling payment APIs | Creates effects outside the process |
+| Writing logs or emitting metrics | Sends data to observability systems |
+| Reading DB or files | Result depends on external state, so not a pure calculation |
+| Reading current time | Identical parameters can return different outcomes over time |
+| Generating random numbers or UUIDs | Output depends on randomness or internal state |
+| Mutating passed objects or globals | Changes state visible elsewhere |
 
-Ở ví dụ này dùng số nguyên **long** biểu diễn VND, thay vì **double**, để tránh sai lệch do biểu diễn số thực nhị phân. Phần xử lý tràn số dùng **Math.multiplyExact**, **Math.subtractExact** và **Math.addExact**.
+Note a distinction: **reading external data** may not mutate the data source, yet still makes output depend on the environment. Therefore it also belongs outside pure computation when deterministic behavior is desired.
 
-### 3.1. Cách viết trộn quy tắc và I/O
+## 2. Why Mixing All Three Increases Complexity
+
+Consider a method that fetches prices from a repository, calculates promotions, calls a payment gateway, saves the order, and sends a confirmation email. To debug a wrong calculation, readers must trace network and database dependencies; to test a discount threshold, they may have to mock unrelated services.
+
+| Mixing pattern | Complexity created |
+| --- | --- |
+| Computation coupled to queries | Hard to construct fixed inputs and reproduce bugs |
+| Business rules interleaved with I/O calls | Hard to spot conditions and test boundary values |
+| State writes inside calculations | Calling again to verify causes unintended effects |
+| Time or randomness read deep in a function | Tests right around time thresholds become flaky |
+| Network error handling mixed with formulas | One method must manage unrelated failure modes |
+| Multiple external effects without clear order | Hard to reason about partial updates or retries |
+
+Line count does not capture all complexity. A short method hiding multiple side-effecting calls can be harder to understand than a slightly longer sequential flow with clean responsibility boundaries.
+
+The pattern commonly called **functional core, imperative shell** can be pictured as:
+
+~~~text
+           Outside world
+     (DB, network, clock, files)
+                 |
+                 v
+      +----------------------+
+      | Orchestration / I/O  |
+      | fetch facts, call    |
+      +----------------------+
+                 |
+         explicit inputs
+                 |
+                 v
+      +----------------------+
+      | Computation core     |
+      | deterministic rules  |
+      +----------------------+
+                 |
+        results / decisions
+                 |
+                 v
+      +----------------------+
+      | Orchestration / I/O  |
+      | persist, send, reply |
+      +----------------------+
+~~~
+
+This is an **organizational principle for responsibilities**, not a requirement to create many architectural layers, extra services, or adopt a specific framework.
+
+## 3. Java Example: Pricing Calculation and Payment Orchestration
+
+Suppose an e-commerce app has the contract:
+
+1. Purchased quantity must be positive and unit price non-negative.
+2. Members receive **10% off merchandise subtotal**, rounded down to whole VND.
+3. Shipping fee is **30,000 VND** if the post-discount subtotal is **less than 500,000 VND**; otherwise free.
+4. Total payable equals post-discount merchandise subtotal plus shipping fee.
+5. Only after computing the quote does the workflow call the payment gateway and save the order.
+
+This example uses integer **long** for VND instead of **double** to avoid binary floating-point rounding drift. Overflow checks use **Math.multiplyExact**, **Math.subtractExact**, and **Math.addExact**.
+
+### 3.1. Mixing Rules and I/O
 
 ~~~java
 public final class MixedCheckoutService {
@@ -183,14 +183,14 @@ public final class MixedCheckoutService {
 }
 ~~~
 
-Các giao diện **Catalog**, **Customers**, **PaymentGateway**, **OrderStore**, **Notifier** và kiểu **CheckoutReceipt** là các thành phần ứng dụng giả định, được nêu ở đây để làm rõ vai trò. Phương thức trên không sai chỉ vì dài; vấn đề là **hai lý do thay đổi khác nhau** cùng nằm một chỗ:
+Interfaces **Catalog**, **Customers**, **PaymentGateway**, **OrderStore**, **Notifier**, and type **CheckoutReceipt** are hypothetical application components shown to clarify roles. This method is not wrong simply for being long; the issue is that **two distinct reasons to change** sit in the same place:
 
-- Thay đổi chính sách giảm giá hoặc vận chuyển.
-- Thay đổi quy trình thanh toán, lưu đơn hoặc gửi thông báo.
+- Changing discount or shipping policies.
+- Changing payment, order persistence, or notification workflows.
 
-Muốn kiểm thử điều kiện đúng 500.000 VND, người viết kiểm thử phải quan tâm cả việc lấy giá, xác định thành viên, thanh toán và lưu đơn. Khi xử lý một lỗi thanh toán, người đọc lại phải đi qua những phép tính không liên quan.
+To test the exact 500,000 VND condition, test authors must deal with price lookups, membership lookups, payment charging, and order saving. When debugging a payment error, readers must wade past unrelated arithmetic.
 
-### 3.2. Tách chính sách tính giá thành hàm thuần
+### 3.2. Extracting Pricing Policy into a Pure Function
 
 ~~~java
 public record PriceQuote(
@@ -227,19 +227,19 @@ public final class PricingPolicy {
 }
 ~~~
 
-Đây là ví dụ Java hiện đại sử dụng **record**, có từ Java 16. Trong dự án Java thực tế, **PriceQuote** và **PricingPolicy** được đặt trong các tệp nguồn thích hợp; hai khai báo **public** ở trên được trình bày chung để tiện đọc bài.
+This modern Java example uses **record**, available since Java 16. In a real Java project, **PriceQuote** and **PricingPolicy** reside in their respective source files; both **public** declarations are shown together for reading convenience.
 
-Những đặc điểm đáng chú ý:
+Notable characteristics:
 
-- Tất cả dữ kiện tính toán đều được truyền vào dưới dạng tham số. Không có truy vấn DB, gửi email, đọc đồng hồ hoặc biến toàn cục thay đổi.
-- Hàm không sửa tham số và trả về một **kết quả có tên trường rõ nghĩa**.
-- Cùng đơn giá, số lượng và trạng thái thành viên sẽ cho cùng báo giá hoặc cùng lỗi.
-- Trường hợp tràn số được phát hiện trước khi có thao tác thu tiền.
-- Có thể kiểm tra quy tắc ở giá trị biên mà không cần dựng cổng thanh toán hoặc kết nối cơ sở dữ liệu.
+- All calculation inputs are passed as parameters. There are no DB queries, emails, clock reads, or mutable global variables.
+- The method does not mutate arguments and returns a **result with clearly named fields**.
+- Identical unit price, quantity, and membership yield the exact same quote or error.
+- Arithmetic overflow is caught before any payment charge runs.
+- Boundary rules can be verified without spinning up a payment gateway or database connection.
 
-Phần giảm giá dùng phép chia số nguyên theo chính sách **làm tròn xuống VND**. Đổi thứ tự áp giảm giá và phí vận chuyển, hoặc đổi cách làm tròn, sẽ là **thay đổi hành vi**, cần có yêu cầu nghiệp vụ và kiểm thử tương ứng.
+The discount uses integer division matching the **round down to VND** policy. Changing the order of discount and shipping fee, or changing rounding rules, is a **behavioral change** requiring business approval and matching tests.
 
-### 3.3. Để phần điều phối tập trung vào trình tự và kết quả
+### 3.3. Letting Orchestration Focus on Sequencing and Outcomes
 
 ~~~java
 public final class CheckoutService {
@@ -278,13 +278,13 @@ public final class CheckoutService {
 }
 ~~~
 
-Phương thức điều phối giờ thể hiện bốn bước chính: **lấy dữ kiện → tính báo giá → thực hiện thanh toán → ghi nhận và thông báo**. Người đọc có thể tìm quy tắc giá ở **PricingPolicy**, còn trình tự I/O ở **CheckoutService**.
+The orchestrator now reads as four clear steps: **fetch facts → compute quote → charge payment → persist and notify**. Readers know pricing rules live in **PricingPolicy**, while I/O ordering lives in **CheckoutService**.
 
-Hai đoạn mã **MixedCheckoutService** và **CheckoutService** mang tính so sánh kiến trúc; chúng giả định cùng các giao diện tương tác với hệ thống bên ngoài. Việc tách này không tự làm hệ thống nhanh hơn hay bảo đảm giao dịch phân tán. Nó chủ yếu làm rõ trách nhiệm, cho phép xác minh tính toán độc lập và dễ thấy các điểm có tác dụng phụ.
+**MixedCheckoutService** and **CheckoutService** serve as architectural comparisons assuming the same external interfaces. This separation does not by itself make the system faster or guarantee distributed transactions. Its main value is clarifying responsibilities, enabling isolated calculation tests, and exposing where side effects occur.
 
-## 4. Kiểm thử phần tính toán không cần hạ tầng bên ngoài
+## 4. Testing Computation Without External Infrastructure
 
-Với **PricingPolicy**, kiểm thử chỉ truyền dữ liệu và so sánh kết quả:
+For **PricingPolicy**, tests simply pass data and assert results:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -334,21 +334,21 @@ class PricingPolicyTest {
 }
 ~~~
 
-Các kiểm thử này nhanh, có tính lặp lại cao và bộc lộ quy tắc làm tròn, ngưỡng miễn phí và đầu vào không hợp lệ. Chúng chỉ kiểm tra **lõi tính toán**.
+These tests are fast, deterministic, and reveal rounding rules, free-shipping thresholds, and invalid inputs. They test only the **computation core**.
 
-Để kiểm tra **điều phối**, vẫn cần những kiểm thử riêng với đối tượng giả hoặc môi trường tích hợp, chẳng hạn:
+To verify **orchestration**, separate tests with test doubles or integration environments are still required, such as:
 
-1. Khi việc lấy giá thất bại, cổng thanh toán không được gọi.
-2. Khi tính báo giá ném lỗi, không có lần thu tiền nào được tạo.
-3. Khi thanh toán thành công, đúng **tổng từ PriceQuote** được chuyển cho nơi lưu đơn.
-4. Khi gửi thông báo thất bại, kết quả thanh toán và trạng thái đơn được xử lý theo hợp đồng nghiệp vụ.
-5. Khi yêu cầu chạy lại hoặc chạy đồng thời, không phát sinh khoản thu tiền trùng nếu nghiệp vụ yêu cầu tính lặp an toàn.
+1. When fetching price fails, the payment gateway is not called.
+2. When quote computation throws, no payment charge occurs.
+3. When payment succeeds, the exact **total from PriceQuote** is passed to order persistence.
+4. When notification fails, payment result and order state follow the business contract.
+5. When retried or run concurrently, duplicate charges do not occur if idempotency is required.
 
-Đối tượng giả có thể xác nhận thứ tự và tham số của lời gọi, nhưng không thay thế kiểm thử tích hợp với DB, giao dịch, timeout mạng hoặc cơ chế thử lại.
+Test doubles can verify call ordering and arguments, yet cannot substitute for integration tests covering DB, transactions, network timeouts, or retry mechanisms.
 
-## 5. Tách phần tính toán khỏi đồng hồ và nguồn ngẫu nhiên
+## 5. Separating Computation from Clocks and Randomness
 
-Một phép so sánh thời gian có vẻ thuần khiết, nhưng việc gọi **Instant.now()** ngay bên trong làm kết quả phụ thuộc môi trường:
+A time comparison may look pure, yet calling **Instant.now()** inside ties the result to the runtime environment:
 
 ~~~java
 boolean isExpired(Instant expiresAt) {
@@ -356,9 +356,9 @@ boolean isExpired(Instant expiresAt) {
 }
 ~~~
 
-Cùng tham số **expiresAt**, kết quả có thể đổi từ **false** sang **true** giữa hai lần gọi. Điều đó làm kiểm thử thời điểm sát hạn khó tái lập.
+With the exact same **expiresAt**, the result can flip from **false** to **true** between two calls. That makes tests right around the deadline flaky.
 
-Đưa thời gian hiện tại vào dữ liệu:
+Pass the current time in as data:
 
 ~~~java
 import java.time.Instant;
@@ -372,7 +372,7 @@ public final class ExpirationPolicy {
 }
 ~~~
 
-Ở ranh giới điều phối, ta quyết định nguồn thời gian:
+At the orchestration boundary, choose the time source:
 
 ~~~java
 import java.time.Clock;
@@ -384,13 +384,13 @@ public boolean checkExpiration(Instant expiresAt, Clock clock) {
 }
 ~~~
 
-Có thể dùng **Clock.fixed(...)** trong kiểm thử điều phối để kiểm soát thời gian. Còn kiểm thử chính sách chỉ cần truyền hai **Instant** cụ thể.
+Orchestration tests can pass **Clock.fixed(...)** to control time, while policy tests simply pass two concrete **Instant** values.
 
-Đối với ngẫu nhiên cũng tương tự: lớp điều phối có thể yêu cầu sinh một mã hoặc chọn giá trị ngẫu nhiên, rồi truyền giá trị được tạo vào phần tính toán. Nếu chính sách thực sự yêu cầu tính ngẫu nhiên, cần mô tả rõ nguồn ngẫu nhiên và khả năng tái lập trong kiểm thử, thay vì giả vờ đây là phép tính xác định.
+The same holds for randomness: the orchestration layer can generate an ID or sample a random value and pass that generated value into computation. If a policy genuinely requires randomness, clearly document the random source and test reproducibility instead of pretending it is deterministic.
 
-## 6. Tách phần quyết định khỏi phần thực hiện
+## 6. Separating Decisions from Execution
 
-Không phải mọi quyết định đều là phép tính số học. Ví dụ, một hệ thống có thể quyết định **nên gửi lời nhắc thanh toán hay không** dựa trên ngày đến hạn, số dư và trạng thái của hóa đơn.
+Not every decision is arithmetic. For example, a system may decide **whether to send a payment reminder** based on due date, outstanding balance, and invoice status.
 
 ~~~java
 import java.time.LocalDate;
@@ -421,9 +421,9 @@ public final class ReminderPolicy {
 }
 ~~~
 
-Những kiểu **InvoiceSnapshot**, **ReminderDecision** và **ReminderPolicy** được trình bày chung để minh họa; khi dùng trong Java, mỗi khai báo public có tệp nguồn tương ứng.
+**InvoiceSnapshot**, **ReminderDecision**, and **ReminderPolicy** are shown together for illustration; in Java projects, each public declaration belongs in its own source file.
 
-**ReminderPolicy** không gửi email và không đánh dấu hóa đơn đã được nhắc. Nó chỉ trả lời câu hỏi “theo dữ kiện này, có nên gửi lời nhắc không?”. Phần điều phối mới là nơi tải dữ liệu, xác định ngày hiện tại và quyết định thực hiện tác dụng phụ:
+**ReminderPolicy** sends no email and marks no invoice as reminded. It only answers “given these facts, should a reminder be sent?” Orchestration loads data, supplies today's date, and executes side effects:
 
 ~~~java
 InvoiceSnapshot invoice = invoiceRepository.findSnapshot(invoiceId);
@@ -436,17 +436,17 @@ if (decision == ReminderDecision.SEND_REMINDER) {
 }
 ~~~
 
-Các thành phần **invoiceRepository**, **clock**, **reminderSender** và **reminderHistory** là phụ thuộc giả định của lớp điều phối.
+**invoiceRepository**, **clock**, **reminderSender**, and **reminderHistory** are hypothetical dependencies of the orchestration layer.
 
-**Lưu ý về độ tin cậy:** ví dụ thứ tự gửi và ghi lịch sử vẫn có một khoảng lỗi. Nếu gửi thành công nhưng ghi lịch sử thất bại, lần chạy sau có thể gửi trùng. Phân tách quyết định khỏi tác dụng phụ làm nguy cơ **dễ nhận diện hơn**, nhưng không tự giải quyết vấn đề. Hệ thống thực có thể cần idempotency key, hàng đợi với consumer lặp an toàn, transactional outbox hoặc cơ chế đối soát phù hợp.
+**Reliability note:** this sequence of sending and then recording history still has a failure window. If sending succeeds yet recording history fails, the next run may send a duplicate. Separating the decision from side effects makes that risk **easier to spot**, though it does not fix it by itself. A production system may need an idempotency key, a queue with an idempotent consumer, a transactional outbox, or an appropriate reconciliation job.
 
-## 7. Kiểm soát dữ liệu đầu vào và ranh giới trạng thái
+## 7. Controlling Input Data and State Boundaries
 
-Tính thuần có thể bị phá vỡ ngay cả khi không có I/O:
+Purity can break even without I/O:
 
 ~~~java
 public static long sumAndSort(List<Long> amounts) {
-    amounts.sort(Long::compareTo); // Sửa danh sách của bên gọi.
+    amounts.sort(Long::compareTo); // Mutates the caller's list.
 
     long sum = 0L;
     for (long amount : amounts) {
@@ -456,7 +456,7 @@ public static long sumAndSort(List<Long> amounts) {
 }
 ~~~
 
-Vì phương thức sắp xếp trực tiếp danh sách truyền vào, bên gọi quan sát được thứ tự phần tử đã thay đổi. Nếu việc sắp xếp không liên quan đến yêu cầu, cách đơn giản hơn là **không sắp xếp**:
+Because the method sorts the passed-in list in place, callers observe mutated element order. If sorting is unrelated to the requirement, the simpler choice is **do not sort**:
 
 ~~~java
 public static long sum(List<Long> amounts) {
@@ -468,101 +468,101 @@ public static long sum(List<Long> amounts) {
 }
 ~~~
 
-Trong ví dụ thứ hai, giả định danh sách và các phần tử không null, không bị thread khác sửa đồng thời trong lúc tính. Hàm không chủ động thay đổi dữ liệu đầu vào, nhưng để có tính xác định đáng tin cậy, **đầu vào phải ổn định trong suốt thời gian tính**.
+The second example assumes the list and its elements are non-null and not concurrently modified by another thread during calculation. The function does not actively mutate its input, yet for reliable determinism, **inputs must remain stable throughout computation**.
 
-Với đối tượng có thể thay đổi (*mutable*), có thể dùng:
+For mutable objects, consider:
 
-- Bản chụp dữ liệu (*snapshot*) hoặc các giá trị bất biến làm đầu vào phần tính toán.
-- Record và các lớp giá trị với trường được thiết kế bất biến.
-- Sao chép phòng vệ (*defensive copy*) khi cần tách quyền sở hữu.
-- Hợp đồng rõ về việc phần nào được phép thay đổi dữ liệu đầu vào.
+- Snapshots or immutable values as computation inputs.
+- Records and value classes with immutably designed fields.
+- Defensive copies when ownership must be isolated.
+- Clear contracts specifying which component is permitted to mutate input data.
 
-Lưu ý: **record không tự tạo bất biến sâu**. Nếu một record chứa **List** có thể sửa được, nội dung danh sách vẫn có thể đổi trừ khi có cơ chế sao chép hoặc bảo vệ thích hợp.
+Note: **records do not guarantee deep immutability**. If a record holds a mutable **List**, the list's contents can still change unless copied or wrapped defensively.
 
-## 8. Tính đúng đắn và xử lý lỗi vẫn là trách nhiệm của hệ thống
+## 8. Correctness and Error Handling Remain System Responsibilities
 
-Phân tách phần tính toán làm giảm độ phức tạp trong kiểm thử quy tắc, nhưng một luồng nghiệp vụ còn phải duy trì tính đúng đắn qua nhiều tác dụng phụ.
+Separating computation eases rule testing, yet a business flow still has to preserve correctness across multiple side effects.
 
-Trong ví dụ thanh toán, hãy xét các điểm thất bại:
+In the checkout example, examine the failure points:
 
-| Điểm lỗi | Kết quả phần tính toán | Vấn đề điều phối cần giải quyết |
+| Failure point | Computation outcome | Orchestration issue to solve |
 | --- | --- | --- |
-| Không lấy được giá sản phẩm | Chưa có dữ kiện để tính | Trả lỗi phù hợp, không thu tiền |
-| Số lượng không hợp lệ | Hàm tính ném IllegalArgumentException | Không thực hiện các tác dụng phụ tiếp theo |
-| Thanh toán bị từ chối | Báo giá đã có | Không xác nhận đơn là đã thanh toán |
-| Thanh toán thành công, ghi đơn thất bại | Báo giá vẫn đúng | Cần đối soát hoặc phục hồi trạng thái thu tiền |
-| Ghi đơn thành công, gửi email thất bại | Báo giá vẫn đúng | Cần cơ chế phát thông báo lại hoặc theo dõi lỗi |
-| Bên gọi timeout và thử lại | Báo giá có thể tính lại | Cần xác định có được thu tiền lại hay không |
+| Failed to fetch product price | Not enough facts to calculate | Return appropriate error, do not charge |
+| Invalid quantity | Computation throws IllegalArgumentException | Do not execute subsequent side effects |
+| Payment declined | Quote already exists | Do not confirm order as paid |
+| Payment succeeded, order save failed | Quote is still correct | Reconcile or recover payment charge state |
+| Order saved, confirmation email failed | Quote is still correct | Retry notification or track failure |
+| Caller timed out and retried | Quote can be recomputed | Determine whether charging again is allowed |
 
-Những tình huống này cho thấy **tính đúng của phép tính** và **tính đúng của toàn bộ quy trình** là hai phạm vi kiểm chứng khác nhau.
+These scenarios show that **correctness of calculation** and **correctness of the whole workflow** are two distinct verification scopes.
 
-Một số giải pháp phụ thuộc vào hệ thống:
+System-level solutions vary:
 
-- Sử dụng **giao dịch DB** khi nhiều thay đổi có thể nằm trong một ranh giới commit.
-- Dùng **idempotency key** đối với tác dụng phụ có nguy cơ bị lặp khi retry.
-- Dùng **transactional outbox** khi muốn lưu ý định phát sự kiện cùng giao dịch dữ liệu.
-- Thiết kế **trạng thái trung gian** và thao tác bù trừ cho quy trình có nhiều hệ thống độc lập.
-- Giữ log/trace/metric ở lớp điều phối hoặc cổng tương tác để chẩn đoán luồng ngoài đời thực.
+- Use **DB transactions** when multiple writes can share one commit boundary.
+- Use **idempotency keys** for side effects at risk of duplication on retry.
+- Use a **transactional outbox** when event intent must be saved atomically with data changes.
+- Design **intermediate states** and compensating actions for workflows spanning independent systems.
+- Keep logs/traces/metrics at the orchestration layer or integration ports to diagnose live production flows.
 
-Những cơ chế này bổ sung cho cách tổ chức mã, không phải lý do để đưa lại mọi quy tắc nghiệp vụ và thao tác I/O vào một phương thức lớn.
+These mechanisms complement code organization; they are not a reason to dump all business rules and I/O calls back into one giant method.
 
-## 9. Tách tới mức nào là vừa đủ?
+## 9. How Much Separation Is Enough?
 
-**Không cần biến mọi phép cộng, biểu thức Boolean hoặc phương thức một dòng thành một service riêng.** Sự phân tách chỉ có ích khi ranh giới đó giúp người đọc hiểu, kiểm thử hoặc thay đổi một trách nhiệm độc lập.
+**There is no need to turn every addition, Boolean expression, or one-line method into a separate service.** Separation helps only when the boundary lets readers understand, test, or modify an independent responsibility.
 
-| Tình huống | Phân tách thường có ích | Khi nào có thể quá mức |
+| Situation | Separation usually helps | When it may be excessive |
 | --- | --- | --- |
-| Công thức giá thay đổi theo nghiệp vụ | Đặt chính sách tính giá độc lập với cổng thanh toán | Tạo lớp riêng cho từng phép cộng và phép so sánh nhỏ |
-| Kiểm tra hạn từ thời điểm hiện tại | Truyền thời điểm vào quy tắc, đọc đồng hồ ở ranh giới | Dựng nhiều tầng chỉ để bọc một lời gọi Instant.now |
-| Xử lý API với nhiều phụ thuộc | Gom quy tắc vào phần tính toán, cho điều phối thấy trình tự I/O | Bắt người đọc đi qua hàng loạt interface không có mục đích rõ |
-| Tạo quyết định từ dữ liệu | Trả một kiểu kết quả có ý nghĩa nghiệp vụ | Trả đối tượng chứa quá nhiều cờ không có hợp đồng rõ |
-| Tác dụng phụ có retry và trạng thái | Làm rõ cổng I/O, các bước commit và cách phục hồi | Che thứ tự tác dụng phụ sau một tên chung như executeEverything |
+| Pricing formula changes with business rules | Separate pricing policy from payment gateway | Creating separate classes for every small addition and comparison |
+| Checking deadlines against current time | Pass timestamp into rule, read clock at boundary | Building multiple layers just to wrap one Instant.now call |
+| API handling with many dependencies | Group rules into computation, keep I/O sequence clear in orchestrator | Forcing readers through chains of purposeless interfaces |
+| Making decisions from data | Return a domain-meaningful result type | Returning an object stuffed with flags and no clear contract |
+| Side effects with retries and state | Clarify I/O ports, commit steps, and recovery paths | Hiding side-effect order behind a generic name like executeEverything |
 
-Có những thay đổi làm hàm ngắn đi nhưng **chỉ chuyển độ phức tạp sang nơi khác**. Nếu phải mở năm tệp mới hiểu một quy tắc đơn giản, việc phân tách chưa chắc cải thiện khả năng đọc. Cũng không nhất thiết chọn một thư viện lập trình hàm để xây dựng lõi tính toán thuần: phương thức static hoặc một lớp Java bình thường hoàn toàn có thể đáp ứng.
+Some changes shorten a method while **merely relocating complexity**. If you have to open five files just to understand a simple rule, splitting may not improve readability. Nor do you need a functional programming library to build a pure computation core: static methods or ordinary Java classes work fine.
 
-### Chi phí của việc phân tách
+### Costs of Separation
 
-- Phải thiết kế kiểu đầu vào và đầu ra rõ nghĩa; đôi khi cần record hoặc đối tượng quyết định.
-- Có thể phải chuyển nhiều tham số từ lớp điều phối vào lõi tính toán.
-- Tăng số lớp, giao diện hoặc tệp nếu áp dụng máy móc.
-- Trạng thái thay đổi liên tục hoặc quy tắc phụ thuộc nhiều dữ liệu bên ngoài có thể đòi hỏi bước chụp dữ liệu và kiểm soát nhất quán.
+- Designing explicit input and output types; sometimes records or decision objects are needed.
+- Potentially passing more parameters from orchestration into computation.
+- Increasing class, interface, or file counts if applied mechanically.
+- Rapidly changing state or rules tied to heavy external data may require snapshotting and consistency controls.
 
-Đây là những đánh đổi thực tế. Cần cân nhắc **mức độ biến động của quy tắc**, **độ khó kiểm thử**, **số phụ thuộc bên ngoài**, **rủi ro cập nhật một phần** và **khả năng điều hướng của người đọc**.
+These are real trade-offs. Weigh **rule volatility**, **testing difficulty**, **external dependency count**, **partial-update risk**, and **reader navigability**.
 
-## 10. Quy trình thực hành để giảm độ phức tạp
+## 10. Practical Workflow to Reduce Complexity
 
-Khi gặp phương thức trộn tính toán và tác dụng phụ, có thể làm theo thứ tự:
+When facing a method that mixes computation and side effects, proceed in order:
 
-1. **Viết hợp đồng hiện tại:** Đầu vào hợp lệ, kết quả, ngoại lệ, tác dụng phụ, thứ tự cần giữ và dữ liệu phải được cập nhật.
-2. **Đánh dấu đường biên:** Phân biệt bước đọc dữ liệu, phép tính/ra quyết định và bước thay đổi thế giới bên ngoài.
-3. **Tập hợp dữ kiện cần cho quy tắc:** Chọn những giá trị có thể truyền qua tham số hoặc snapshot, kể cả ngày giờ và trạng thái đã được lấy từ bên ngoài.
-4. **Rút ra một quy tắc có ý nghĩa:** Đặt tên theo nghiệp vụ, chọn kiểu trả về thể hiện đầy đủ kết quả, tránh sửa đầu vào.
-5. **Đặt kiểm tra đầu vào ở nơi phù hợp:** Quy tắc kiểm tra bất biến có thể ở lõi; xác thực quyền truy cập, thông tin phiên hoặc trạng thái DB mới nhất vẫn cần diễn ra ở ranh giới hệ thống phù hợp.
-6. **Giữ phần điều phối dễ lần theo:** Thể hiện rõ thứ tự lấy dữ liệu, tính, thực hiện tác dụng phụ, xử lý lỗi và trả phản hồi.
-7. **Kiểm thử hai cấp độ:** Kiểm thử thuần cho các bảng quyết định và giá trị biên; kiểm thử điều phối/tích hợp cho lời gọi, giao dịch, thời gian chờ và retry.
-8. **So sánh trước và sau:** Xác nhận hợp đồng hành vi không đổi, đánh giá liệu người đọc có dễ xác định nơi chứa quy tắc và nơi xảy ra I/O hơn không.
+1. **Write down the current contract:** valid inputs, outputs, exceptions, side effects, required ordering, and data that must be persisted.
+2. **Mark boundaries:** separate data reads, calculation/decision making, and steps changing external state.
+3. **Gather facts needed by the rules:** pick values passable via parameters or snapshots, including timestamps and externally fetched state.
+4. **Extract a meaningful rule:** name it after the business concept, pick a return type expressing the full result, and avoid mutating inputs.
+5. **Place input checks appropriately:** invariant checks belong in the core; authorization, session info, or fresh DB state checks still occur at the proper system boundary.
+6. **Keep orchestration easy to trace:** clearly show read order, computation, side effects, error handling, and response.
+7. **Test at two levels:** pure tests for decision tables and boundary values; orchestration/integration tests for calls, transactions, timeouts, and retries.
+8. **Compare before and after:** confirm the behavioral contract holds and verify readers can locate rules and I/O more easily.
 
-Kết quả mong muốn là **giảm số điều phải suy luận cùng lúc**. Khi đọc lõi tính toán, ta tập trung vào quy tắc. Khi đọc điều phối, ta tập trung vào trình tự và các điểm thất bại bên ngoài.
+The desired outcome is **reducing how many things must be reasoned about at once**. Reading the computation core focuses on rules; reading orchestration focuses on sequencing and external failure points.
 
-## 11. Các hiểu nhầm thường gặp
+## 11. Common Misconceptions
 
-**“Hàm thuần là hàm không gọi cơ sở dữ liệu, còn lại làm gì cũng được.”** Sửa một danh sách truyền vào, đọc biến toàn cục có thể thay đổi hoặc gọi đồng hồ hệ thống cũng làm mất tính thuần theo hợp đồng đang xét.
+**“A pure function just avoids calling the database; anything else goes.”** Mutating a passed-in list, reading mutable globals, or calling the system clock also breaks purity under the contract.
 
-**“Tách phép tính khỏi I/O sẽ tự sửa mọi lỗi giao dịch.”** Nó làm ranh giới tác dụng phụ rõ hơn, nhưng không tự mang lại tính nguyên tử, tính cô lập hoặc bảo đảm đúng một lần.
+**“Separating calculation from I/O automatically fixes all transaction bugs.”** It clarifies side-effect boundaries, yet does not by itself provide atomicity, isolation, or exactly-once guarantees.
 
-**“Tất cả kiểm tra đầu vào phải nằm trong lớp điều phối.”** Những quy tắc thuộc miền tính toán, như số lượng dương hoặc giá không âm, có thể đặt ngay trong chính sách tính toán. Các kiểm tra phụ thuộc người dùng hiện tại, quyền hoặc trạng thái cơ sở dữ liệu cần dữ kiện từ ranh giới phù hợp.
+**“All input validation belongs in the orchestrator.”** Domain-level rules like positive quantities or non-negative prices fit cleanly inside the pricing policy. Checks relying on current user, permissions, or live DB state need facts supplied at the appropriate boundary.
 
-**“Phải áp dụng kiến trúc nhiều lớp mới có tính thuần.”** Một phương thức Java nhỏ, rõ ràng, không đụng I/O đã là một phần tính toán tách biệt; không cần xây nhiều cấu trúc hình thức chỉ vì một bài toán đơn giản.
+**“You need a multi-layered architecture to have pure computation.”** A small, clear Java method with no I/O is already an isolated computation unit; do not build heavy structural ceremony for a simple problem.
 
-**“Mã không có tác dụng phụ nên không thể sai.”** Công thức vẫn có thể dùng nhầm ngưỡng, làm tròn sai hoặc tràn số. Tính thuần giúp lỗi dễ tái hiện và kiểm thử, không chứng minh tính đúng.
+**“Code without side effects cannot be buggy.”** Formulas can still use wrong thresholds, round incorrectly, or overflow. Purity makes bugs easier to reproduce and test—it does not prove correctness.
 
-**“Một phương thức điều phối càng ngắn càng tốt.”** Một luồng rõ ràng với các bước có tên đúng thường dễ bảo trì hơn chuỗi gọi gián tiếp khiến thứ tự và lỗi bị che giấu.
+**“The shorter the orchestrator method, the better.”** A clear flow with well-named steps is often far more maintainable than an indirection chain hiding step order and error handling.
 
-**“Đọc DB là phép tính thuần vì không thay đổi dữ liệu.”** Kết quả truy vấn phụ thuộc trạng thái ngoài tham số; cùng câu lệnh có thể trả dữ liệu khác nhau ở hai thời điểm. Đưa dữ liệu đã đọc thành đầu vào mới giúp phần quyết định thuần hơn.
+**“Reading the DB is pure because it does not mutate data.”** Query results depend on state outside parameters; the same query can return different data at two points in time. Passing fetched data in as inputs is what keeps decision logic pure.
 
-## 12. Tình huống luyện tập
+## 12. Practice Scenario
 
-Một dịch vụ gửi cảnh báo đơn hàng chậm có quy trình sau:
+A delayed-order alert service follows this flow:
 
 ~~~java
 void notifyIfLate(long orderId) {
@@ -576,15 +576,15 @@ void notifyIfLate(long orderId) {
 }
 ~~~
 
-Giả sử **Order**, **repository** và **sender** là những thành phần ứng dụng hợp lệ. Hãy xác định:
+Assume **Order**, **repository**, and **sender** are valid application components. Identify:
 
-1. Bước nào lấy dữ liệu bên ngoài? Bước nào tính/ra quyết định? Bước nào tạo tác dụng phụ?
-2. Vì sao kiểm thử lúc sát ngày giao hàng dự kiến có thể không ổn định?
-3. Có thể thiết kế một hàm quyết định với đầu vào cụ thể như thế nào?
-4. Nếu email gửi thành công nhưng **markNotified** thất bại, điều gì xảy ra trong lần chạy kế tiếp?
-5. Việc tách hàm quyết định có tự ngăn được email gửi trùng không?
+1. Which step reads external data? Which step computes/decides? Which step creates side effects?
+2. Why might tests near the expected delivery date be flaky?
+3. How could you design a decision function with explicit inputs?
+4. If the email sends successfully yet **markNotified** fails, what happens on the next run?
+5. Does extracting the decision function automatically prevent duplicate emails?
 
-Một cách tách trách nhiệm:
+One way to separate responsibilities:
 
 ~~~java
 public static boolean shouldNotify(
@@ -598,14 +598,14 @@ public static boolean shouldNotify(
 }
 ~~~
 
-Lớp điều phối có thể tải snapshot đơn hàng, lấy **today** từ một **Clock** đã xác định, gọi **shouldNotify**, sau đó thực hiện gửi email và ghi trạng thái khi cần. Ví dụ giữ nguyên điều kiện ban đầu với giả định các phép đọc đều ổn định và không có tác dụng phụ. Trong thiết kế thực tế còn cần quy tắc về trạng thái “đã thông báo”, xử lý email trùng, dữ liệu thay đổi đồng thời và phục hồi sau lỗi.
+The orchestrator can load an order snapshot, read **today** from a configured **Clock**, call **shouldNotify**, then send the email and record status as needed. This preserves the original conditions assuming reads are stable and side-effect-free. A real design also needs rules for “already notified” status, duplicate email prevention, concurrent updates, and error recovery.
 
-**Gợi ý đối chiếu:** Truy vấn repository và lấy thời gian là phụ thuộc bên ngoài; biểu thức so sánh là quyết định; gửi email và cập nhật trạng thái là tác dụng phụ. Tách quyết định giúp kiểm thử các ngày và mốc 24 giờ bằng dữ liệu cố định. Nếu gửi email xong rồi ghi trạng thái thất bại, một lần chạy sau có thể gửi trùng. Cần xử lý idempotency hoặc cơ chế ghi nhận ý định phát thông báo đáng tin cậy phù hợp, bên cạnh việc phân tách phần tính toán.
+**Reference hint:** Repository lookup and reading time are external dependencies; the comparison expression is the decision; sending email and updating state are side effects. Extracting the decision lets you test dates and the 24-hour boundary with fixed inputs. If email succeeds and status update fails, a later run may send duplicates. Idempotency or a reliable outbox/notification-intent tracking mechanism is needed alongside separating computation.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Tính toán** nhận dữ kiện và tạo kết quả; **điều phối** xác định thứ tự bước; **tác dụng phụ** tương tác với hoặc thay đổi trạng thái bên ngoài.
-- Tách quy tắc ra khỏi I/O giúp giảm số phụ thuộc phải nhớ khi đọc mã, tạo kiểm thử ổn định và dễ thay đổi chính sách.
-- Hàm thuần cần đầu vào rõ ràng và không làm thay đổi trạng thái bên ngoài; cả đồng hồ, ngẫu nhiên, dữ liệu toàn cục và đối tượng có thể sửa đều có thể gây phụ thuộc ngầm.
-- Phần điều phối vẫn chịu trách nhiệm **thứ tự thao tác, lỗi I/O, giao dịch, retry và phục hồi trạng thái**; tính thuần không thay thế các cơ chế này.
-- Chọn **ranh giới đủ có ý nghĩa**, tránh tách nhỏ máy móc. Đánh giá cải thiện bằng khả năng hiểu quy tắc, kiểm thử và thay đổi an toàn, thay vì chỉ số dòng hoặc số lớp.
+- **Computation** takes facts and produces outcomes; **orchestration** defines step order; **side effects** interact with or change external state.
+- Separating rules from I/O reduces dependencies readers must hold in mind, stabilizes tests, and eases policy changes.
+- Pure functions need explicit inputs and must not alter external state; clocks, randomness, globals, and mutable objects can all introduce hidden dependencies.
+- Orchestration remains responsible for **operation order, I/O errors, transactions, retries, and state recovery**; purity does not replace those mechanisms.
+- Pick **meaningful boundaries**, avoiding mechanical micro-splitting. Measure improvement by how easy rules are to understand, test, and safely change rather than line or class counts.

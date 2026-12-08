@@ -1,25 +1,25 @@
-# Mô hình luồng
+# Stream Model
 
-## Tính khai báo, tính lười và thời điểm phát sinh tác dụng phụ
+## Declarative Nature, Laziness, and When Side Effects Occur
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học cách xây dựng ứng dụng quanh các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams. Với Reactor, `Mono` và `Flux` cho phép mô tả một chuỗi xử lý bằng các toán tử kết hợp. Để sử dụng mô hình này đúng cách, cần hiểu ba đặc điểm liên quan chặt chẽ: **tính khai báo**, **tính lười** và **thời điểm tác dụng phụ thực sự xảy ra**.
+In the **REACTIVE_PROGRAMMING** module, we learn to build applications around asynchronous event streams, the Publisher–Subscriber contract, and backpressure of Reactive Streams. With Reactor, `Mono` and `Flux` allow describing a processing chain using composable operators. To use this model properly, it is necessary to understand three closely related characteristics: **declarativity**, **laziness**, and **when side effects actually occur**.
 
-Một pipeline reactive thường được tạo ra trước khi nó chạy. Các lời gọi như `map`, `filter`, `flatMap` mô tả cách dữ liệu sẽ được biến đổi khi có subscription và demand phù hợp. Vì vậy, việc nhìn thấy một biểu thức `Mono` hoặc `Flux` được khởi tạo chưa có nghĩa là công việc bên trong đã được thực thi. Tuy nhiên, Java vẫn đánh giá các biểu thức thông thường ngay tại thời điểm gọi phương thức; không phải mọi thứ viết cạnh một Publisher đều tự động trở nên lazy.
+A reactive pipeline is usually created before it runs. Calls such as `map`, `filter`, and `flatMap` describe how data will be transformed when there is an appropriate subscription and demand. Therefore, seeing a `Mono` or `Flux` expression initialized does not mean the work inside has already executed. However, Java still evaluates ordinary expressions immediately at method-call time; not everything written next to a Publisher automatically becomes lazy.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích tính khai báo trong pipeline reactive và phân biệt giai đoạn lắp ráp với giai đoạn thực thi.
-- Phân biệt việc đánh giá biểu thức Java tức thời với việc thực thi được trì hoãn bên trong Publisher.
-- Xác định tác dụng phụ xảy ra khi lắp ráp, subscribe, nhận demand, nhận tín hiệu hay hủy subscription.
-- Chọn giữa `Mono.just`, `Mono.fromSupplier`, `Mono.defer` và các toán tử phù hợp.
-- Đặt tác dụng phụ quan sát ở đúng vị trí và biểu diễn tác vụ nghiệp vụ bất đồng bộ trong chuỗi Publisher.
-- Nhận biết ảnh hưởng của nhiều subscription, retry, cache, chia sẻ luồng và cancellation.
+- Explain declarativity in reactive pipelines and distinguish the assembly stage from the execution stage.
+- Distinguish immediate Java expression evaluation from deferred execution inside a Publisher.
+- Identify side effects occurring during assembly, subscription, demand, signal delivery, or subscription cancellation.
+- Choose between `Mono.just`, `Mono.fromSupplier`, `Mono.defer`, and appropriate operators.
+- Place observation side effects in the right locations and express asynchronous business tasks within a Publisher chain.
+- Recognize the impact of multiple subscriptions, retry, cache, stream sharing, and cancellation.
 
-## 1. Tính khai báo: mô tả việc cần làm
+## 1. Declarativity: describing what to do
 
-Trong cách lập trình mệnh lệnh, ta thường viết các câu lệnh theo thứ tự thực hiện:
+In imperative programming, we usually write statements in execution order:
 
 ~~~java
 Order order = repository.findById(orderId);
@@ -29,9 +29,9 @@ if (order != null && order.isValid()) {
 }
 ~~~
 
-Đoạn mã thể hiện trực tiếp các bước cần chạy. Các lời gọi phương thức được thực thi khi luồng điều khiển đi qua chúng.
+The code directly shows the steps to run. Method calls execute as control flow passes through them.
 
-Trong cách lập trình reactive, ta thường mô tả cách một giá trị hoặc tín hiệu sẽ đi qua các bước xử lý:
+In reactive programming, we typically describe how a value or signal will flow through processing steps:
 
 ~~~java
 Mono<Order> workflow = repository.findById(orderId)
@@ -43,165 +43,165 @@ Mono<Order> workflow = repository.findById(orderId)
     );
 ~~~
 
-Biểu thức này mô tả một workflow: lấy đơn hàng, chỉ giữ đơn hợp lệ, đặt chỗ tồn kho, sau đó yêu cầu thanh toán và phát lại đơn hàng khi chuỗi hoàn tất. Các toán tử định nghĩa mối quan hệ giữa các bước. Việc thực thi được điều khiển bởi subscription và nhu cầu của Subscriber.
+This expression describes a workflow: fetch the order, keep only valid orders, reserve inventory, then authorize payment and re-emit the order when the chain completes. Operators define the relationships between steps. Execution is driven by subscription and Subscriber demand.
 
-Tính khai báo giúp đọc luồng xử lý theo cấu trúc dữ liệu và tín hiệu, ghép các thao tác bất đồng bộ mà không phải tự quản lý callback lồng nhau. Nó cũng cho Reactor cơ hội điều phối subscription, demand, cancellation và tín hiệu theo hợp đồng Reactive Streams.
+Declarativity makes it possible to read processing flows by data structure and signals, composing asynchronous operations without manually managing nested callbacks. It also gives Reactor the opportunity to coordinate subscription, demand, cancellation, and signals under the Reactive Streams contract.
 
-Tính khai báo không có nghĩa là chương trình không có tác dụng phụ. Đọc cơ sở dữ liệu, gửi thanh toán, ghi log hay cập nhật chỉ số đều có thể là tác dụng phụ. Điểm quan trọng là biểu diễn những công việc đó trong pipeline để thời điểm bắt đầu, kết quả, lỗi và việc hủy có thể được quản lý cùng nhau.
+Declarativity does not mean a program has no side effects. Reading databases, submitting payments, logging, or updating metrics can all be side effects. The key is representing that work inside the pipeline so start time, results, errors, and cancellation can be managed together.
 
-## 2. Ba giai đoạn cần phân biệt
+## 2. Three milestones to distinguish
 
-Khi làm việc với Reactor, hãy tách ít nhất ba mốc sau:
+When working with Reactor, separate at least these three milestones:
 
-1. **Assembly (lắp ráp):** ứng dụng gọi các phương thức tạo Publisher và toán tử để xây dựng pipeline.
-2. **Subscription (đăng ký):** Subscriber đăng ký với Publisher; chuỗi xử lý bắt đầu thiết lập việc phát tín hiệu.
-3. **Signal và demand (tín hiệu và nhu cầu):** Subscriber yêu cầu phần tử bằng `request(n)`; các tín hiệu như `onNext`, `onComplete`, `onError` được truyền qua pipeline theo hợp đồng.
+1. **Assembly:** the application calls Publisher factory methods and operators to build the pipeline.
+2. **Subscription:** a Subscriber subscribes to a Publisher; the processing chain begins setting up signal emission.
+3. **Signals and demand:** the Subscriber requests elements via `request(n)`; signals such as `onNext`, `onComplete`, and `onError` propagate through the pipeline per the contract.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Ứng dụng
+    participant A as Application
     participant P as Publisher / pipeline
     participant S as Subscriber
-    A->>P: Tạo Mono / Flux và toán tử
-    Note over A,P: Assembly: mô tả pipeline
+    A->>P: Create Mono / Flux and operators
+    Note over A,P: Assembly: describe pipeline
     A->>S: Subscribe
     S->>P: onSubscribe
-    Note over P,S: Subscription được thiết lập
+    Note over P,S: Subscription established
     S->>P: request(n)
     P-->>S: onNext(...)
-    P-->>S: onComplete hoặc onError
+    P-->>S: onComplete or onError
 ~~~
 
-| Mốc | Điều gì diễn ra? | Ví dụ tác dụng phụ |
+| Milestone | What happens? | Side-effect example |
 |---|---|---|
-| Assembly | Tạo Publisher và nối toán tử | Gọi hàm Java để tính đối số cho `Mono.just` |
-| Subscription | Subscriber đăng ký; nguồn deferred có thể được tạo | Khởi tạo phiên truy vấn trong `defer`, ghi nhận bắt đầu |
-| Demand | Subscriber yêu cầu số phần tử | Nguồn tạo phần tử theo nhu cầu |
-| Signal | Giá trị, lỗi hoặc hoàn tất đi qua pipeline | Ghi nhận kết quả ở `doOnNext`, xử lý lỗi ở `doOnError` |
-| Cancellation | Subscriber hủy việc nhận thêm tín hiệu | Giải phóng tài nguyên, dừng công việc còn có thể dừng |
+| Assembly | Creates Publisher and chains operators | Calling a Java function to compute the argument for `Mono.just` |
+| Subscription | Subscriber subscribes; deferred sources may be created | Initializing a query session inside `defer`, recording start |
+| Demand | Subscriber requests a number of elements | Source produces elements on demand |
+| Signal | Value, error, or completion travels through the pipeline | Recording results in `doOnNext`, handling errors in `doOnError` |
+| Cancellation | Subscriber cancels receiving further signals | Releasing resources, stopping work that can still be stopped |
 
-Đây là mô hình khái niệm để xác định thời điểm. Chi tiết chính xác phụ thuộc loại Publisher và toán tử nguồn. Chẳng hạn, một nguồn có thể phát đồng bộ ngay trong quá trình subscribe sau khi demand được gửi; nguồn khác có thể phát tín hiệu bất đồng bộ về sau. Không nên suy ra thread hoặc thời điểm chạy chỉ từ việc pipeline đã được lắp ráp.
+This is a conceptual model for identifying timing. Exact details depend on the type of Publisher and source operator. For instance, one source may emit synchronously during subscribe after demand is sent; another source may emit signals asynchronously later. Do not infer threads or execution timing solely from the fact that a pipeline has been assembled.
 
-## 3. Tính lười và đánh giá biểu thức Java
+## 3. Laziness and Java expression evaluation
 
-Tính lười của Publisher có nghĩa là công việc được mô tả bởi nguồn có thể được trì hoãn cho đến khi có subscription hoặc demand theo cách triển khai của nguồn. Điều đó không làm Java thay đổi quy tắc đánh giá biểu thức.
+Publisher laziness means work described by a source can be deferred until subscription or demand depending on the source's implementation. That does not change Java's expression evaluation rules.
 
-### `just`: giá trị đã được tính trước
+### `just`: an already-computed value
 
 ~~~java
 Profile profile = loadProfile(userId);
 Mono<Profile> source = Mono.just(profile);
 ~~~
 
-`loadProfile(userId)` được gọi ngay khi dòng đầu tiên chạy. `Mono.just` nhận một giá trị đã tồn tại và phát giá trị đó cho Subscriber. Nếu viết gọn:
+`loadProfile(userId)` is called immediately when the first line executes. `Mono.just` takes an existing value and emits that value to the Subscriber. If written compactly:
 
 ~~~java
 Mono<Profile> source = Mono.just(loadProfile(userId));
 ~~~
 
-thì `loadProfile(userId)` vẫn được thực thi trong giai đoạn assembly, trước khi có subscription.
+then `loadProfile(userId)` still executes during assembly, before any subscription exists.
 
-Điều tương tự xảy ra với `Flux.just`:
+The same happens with `Flux.just`:
 
 ~~~java
 Flux<String> names = Flux.just(loadName(1), loadName(2));
 ~~~
 
-Cả hai lời gọi `loadName` được đánh giá để tạo đối số cho phương thức `Flux.just`. Publisher không trì hoãn các lời gọi Java đó.
+Both `loadName` calls are evaluated to build the arguments for `Flux.just`. The Publisher does not defer those Java calls.
 
-### `fromSupplier` và `fromCallable`: trì hoãn việc gọi hàm
+### `fromSupplier` and `fromCallable`: deferring function invocation
 
-Khi muốn trì hoãn việc lấy giá trị, có thể truyền một hàm:
+When wanting to defer fetching a value, a function can be passed:
 
 ~~~java
 Mono<Profile> source =
     Mono.fromSupplier(() -> loadProfile(userId));
 ~~~
 
-Hàm supplier được Reactor gọi khi nguồn được thực thi theo subscription và demand. Nhờ đó, `loadProfile` không chạy trong lúc lắp ráp pipeline. `Mono.fromCallable` cũng biểu diễn một phép tính có thể trả về giá trị hoặc ném exception:
+The supplier function is invoked by Reactor when the source executes according to subscription and demand. Thus, `loadProfile` does not run while assembling the pipeline. `Mono.fromCallable` likewise represents a computation that can return a value or throw an exception:
 
 ~~~java
 Mono<Profile> source =
     Mono.fromCallable(() -> loadProfileFromLegacySystem(userId));
 ~~~
 
-Exception phát sinh từ callable được chuyển thành tín hiệu `onError` của Publisher. Nếu callable thực hiện I/O blocking, việc trì hoãn không tự biến nó thành non-blocking; cần cô lập tác vụ blocking trên scheduler phù hợp, ví dụ `subscribeOn(Schedulers.boundedElastic())`, và đặt timeout theo yêu cầu.
+Exceptions thrown from the callable are turned into an `onError` signal of the Publisher. If the callable performs blocking I/O, deferring it does not automatically make it non-blocking; isolate the blocking task on an appropriate scheduler, such as `subscribeOn(Schedulers.boundedElastic())`, and set timeouts as needed.
 
-### `defer`: tạo Publisher cho từng subscription
+### `defer`: creating a Publisher per subscription
 
-Dùng `defer` khi chính việc tạo Publisher cũng cần được trì hoãn hoặc cần tạo một nguồn mới cho mỗi Subscriber:
+Use `defer` when creating the Publisher itself also needs to be deferred or a new source needs to be created for each Subscriber:
 
 ~~~java
 Mono<Profile> source =
     Mono.defer(() -> profileRepository.findById(userId));
 ~~~
 
-Hàm supplier của `defer` được gọi khi có subscription. Publisher được trả về từ supplier sau đó tham gia vào chuỗi xử lý. Nếu có hai Subscriber đăng ký riêng, supplier được gọi cho mỗi subscription, vì vậy mỗi lần có thể tạo một truy vấn hoặc nguồn mới.
+The `defer` supplier function is called when a subscription arrives. The Publisher returned from the supplier then participates in the processing chain. If two Subscribers subscribe separately, the supplier is called for each subscription, so each time can create a fresh query or source.
 
-So sánh nhanh:
+Quick comparison:
 
-| Cách tạo nguồn | Giá trị / Publisher được tạo khi nào? | Khi nào phù hợp? |
+| Source creation | When is value / Publisher created? | When appropriate? |
 |---|---|---|
-| `Mono.just(value)` | Đối số `value` đã được đánh giá trước lời gọi | Giá trị đã có sẵn và có thể dùng lại |
-| `Mono.fromSupplier(fn)` | Gọi hàm để lấy giá trị khi nguồn được thực thi | Một phép tính đồng bộ cần trì hoãn |
-| `Mono.fromCallable(fn)` | Gọi callable khi nguồn được thực thi; lỗi thành `onError` | Phép tính có thể ném exception |
-| `Mono.defer(fn)` | Gọi hàm để tạo Publisher cho mỗi subscription | Cần tạo nguồn mới hoặc chọn nguồn theo thời điểm subscribe |
-| `Flux.defer(fn)` | Tạo Flux cho từng subscription | Nguồn nhiều phần tử thay đổi theo mỗi lần đăng ký |
+| `Mono.just(value)` | Argument `value` is evaluated before the call | Value is already available and can be reused |
+| `Mono.fromSupplier(fn)` | Calls function to get value when source executes | A synchronous computation that needs deferral |
+| `Mono.fromCallable(fn)` | Calls callable when source executes; errors become `onError` | Computation that may throw an exception |
+| `Mono.defer(fn)` | Calls function to create a Publisher per subscription | Need to create a fresh source or pick a source at subscribe time |
+| `Flux.defer(fn)` | Creates a Flux per subscription | Multi-element source that varies per subscription |
 
-Ví dụ, nếu danh sách được đọc từ bộ nhớ tại thời điểm tạo pipeline thì:
+For example, if a list is read from memory when creating the pipeline:
 
 ~~~java
 List<String> initial = loadNames();
 Flux<String> fixed = Flux.fromIterable(initial);
 ~~~
 
-danh sách được nạp ngay trong assembly và được dùng lại bởi các Subscriber. Nếu cần đọc danh sách mới mỗi lần đăng ký:
+the list is loaded immediately during assembly and reused across Subscribers. If a fresh list needs to be read on every subscription:
 
 ~~~java
 Flux<String> refreshed =
     Flux.defer(() -> Flux.fromIterable(loadNames()));
 ~~~
 
-Hàm `loadNames()` chỉ được gọi khi có subscription và được gọi lại cho subscription tiếp theo.
+The `loadNames()` function is only called when subscribed and is called again for subsequent subscriptions.
 
-## 4. Tác dụng phụ xảy ra ở đâu?
+## 4. Where do side effects occur?
 
-Tác dụng phụ là hành động quan sát hoặc làm thay đổi trạng thái bên ngoài phép biến đổi dữ liệu thuần túy. Ví dụ gồm ghi log, tăng bộ đếm, ghi cơ sở dữ liệu, gửi thông báo, gọi dịch vụ thanh toán hoặc thay đổi trạng thái trong bộ nhớ.
+A side effect is an action that observes or modifies state outside pure data transformation. Examples include logging, incrementing counters, writing to a database, sending notifications, calling a payment service, or mutating in-memory state.
 
-Khi đọc một pipeline, hãy hỏi: tác dụng phụ nằm ở biểu thức Java được đánh giá ngay, trong supplier của nguồn, trong callback nhận tín hiệu, hay trong Publisher con được ghép bằng toán tử?
+When reading a pipeline, ask: does the side effect lie in an eagerly evaluated Java expression, inside a source supplier, inside a signal-receiving callback, or inside an inner Publisher composed by an operator?
 
-### Tác dụng phụ trong assembly
+### Side effects during assembly
 
 ~~~java
 Mono<Receipt> receipt = Mono.just(paymentClient.chargeNow(request));
 ~~~
 
-Giả sử `chargeNow` là lời gọi đồng bộ trả về `Receipt`. Lời gọi này xảy ra ngay khi xây dựng biểu thức. Nếu đây là thao tác thu tiền, việc chỉ tạo biến `receipt` đã có thể làm giao dịch bắt đầu. Nếu pipeline chưa được subscribe hoặc bị bỏ đi, hành động đã xảy ra nhưng kết quả reactive chưa được tiêu thụ.
+Suppose `chargeNow` is a synchronous call returning `Receipt`. This call executes right when building the expression. If this is a payment-charging operation, merely creating the `receipt` variable can already initiate the transaction. If the pipeline is never subscribed to or is discarded, the action has already occurred while the reactive result has not been consumed.
 
-Cách trì hoãn và đưa thao tác vào pipeline:
+How to defer and bring the operation into the pipeline:
 
 ~~~java
 Mono<Receipt> receipt =
     Mono.defer(() -> paymentClient.charge(request));
 ~~~
 
-Giả sử `charge` trả về `Mono<Receipt>`; `defer` gọi phương thức khi có subscription và ghép Publisher được trả về vào luồng.
+Suppose `charge` returns `Mono<Receipt>`; `defer` calls the method upon subscription and chains the returned Publisher into the stream.
 
-### Tác dụng phụ quan sát bằng các toán tử `doOn...`
+### Observation side effects using `doOn...` operators
 
-Reactor cung cấp các toán tử callback để quan sát vòng đời và tín hiệu:
+Reactor provides callback operators for observing lifecycle and signals:
 
-| Toán tử | Thời điểm callback | Công dụng điển hình |
+| Operator | Callback timing | Typical use |
 |---|---|---|
-| `doOnSubscribe` | Khi có subscription | Ghi nhận bắt đầu, gắn theo dõi |
-| `doOnRequest` | Khi có yêu cầu demand | Quan sát nhu cầu được gửi |
-| `doOnNext` | Khi một phần tử được phát | Log hoặc ghi metric cho phần tử |
-| `doOnSuccess` | Khi Mono hoàn tất thành công, kể cả trường hợp rỗng | Quan sát kết quả Mono |
-| `doOnError` | Khi lỗi đi qua vị trí toán tử | Ghi nhận lỗi |
-| `doOnComplete` | Khi Flux hoàn tất thành công | Ghi nhận hoàn tất Flux |
-| `doFinally` | Khi kết thúc bằng complete, error hoặc cancel | Kết thúc đo thời gian, giải phóng tài nguyên quan sát |
+| `doOnSubscribe` | When subscribed | Recording start, attaching tracing |
+| `doOnRequest` | When demand is requested | Observing demand sent |
+| `doOnNext` | When an element is emitted | Logging or recording metrics for an element |
+| `doOnSuccess` | When Mono completes successfully, including empty | Observing Mono outcome |
+| `doOnError` | When an error passes the operator's position | Recording errors |
+| `doOnComplete` | When Flux completes successfully | Recording Flux completion |
+| `doFinally` | When terminating with complete, error, or cancel | Ending timing measurements, releasing observation resources |
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<Profile> profile = profileRepository.findById(userId)
@@ -211,19 +211,19 @@ Mono<Profile> profile = profileRepository.findById(userId)
     .doFinally(signal -> metrics.recordFinished(signal));
 ~~~
 
-Các callback này không thay thế giá trị hay Publisher trong pipeline; chúng quan sát quá trình xử lý. Chú ý `doOnSuccess` của `Mono` có thể nhận `null` khi Mono hoàn tất mà không phát giá trị. Nếu chỉ muốn quan sát phần tử thực sự được phát, `doOnNext` thường diễn đạt rõ ý hơn.
+These callbacks do not replace the value or Publisher in the pipeline; they observe processing. Note that `Mono`'s `doOnSuccess` can receive `null` when the Mono completes without emitting a value. If you only want to observe an actually emitted element, `doOnNext` usually expresses the intent more clearly.
 
-### Tác vụ nghiệp vụ bất đồng bộ nên được ghép vào luồng
+### Asynchronous business tasks should be composed into the stream
 
-Giả sử sau khi nhận đơn hàng, ứng dụng cần đặt chỗ tồn kho và thực hiện thanh toán. Không nên khởi chạy một Publisher con bên trong callback quan sát rồi bỏ qua nó:
+Suppose after receiving an order, the application needs to reserve inventory and execute payment. Do not launch an inner Publisher inside an observation callback and ignore it:
 
 ~~~java
-// Không nên: Publisher trả về từ reserve không được ghép vào workflow.
+// Avoid: the Publisher returned from reserve is not composed into the workflow.
 orders.findById(orderId)
     .doOnNext(order -> inventory.reserve(order));
 ~~~
 
-Nếu `reserve` trả về `Mono<Void>`, đoạn trên chỉ tạo Publisher rồi bỏ qua; tác vụ có thể không chạy vì chưa có subscription cho Publisher con. Cách biểu diễn đúng là ghép tác vụ bất đồng bộ bằng `flatMap`, `then` hoặc toán tử tương ứng:
+If `reserve` returns `Mono<Void>`, the snippet above creates the Publisher and discards it; the task may never run because there is no subscription to the inner Publisher. The right way to express this is composing asynchronous tasks using `flatMap`, `then`, or an appropriate operator:
 
 ~~~java
 Mono<Order> workflow = orders.findById(orderId)
@@ -237,13 +237,13 @@ Mono<Order> workflow = orders.findById(orderId)
     .doOnError(error -> log.warn("Order workflow failed", error));
 ~~~
 
-Trong pipeline này, `flatMap` kết hợp Publisher con do thao tác nghiệp vụ trả về. `then` chờ Publisher trước hoàn tất rồi mới tiếp tục Publisher sau. Lỗi của bước đặt tồn kho hoặc thanh toán đi theo kênh `onError`, nhờ đó bên gọi có thể xử lý lỗi, timeout hoặc retry theo chính sách.
+In this pipeline, `flatMap` combines the inner Publisher returned by the business operation. `then` waits for the preceding Publisher to complete before continuing to the next Publisher. Errors from inventory reservation or payment flow through the `onError` channel, enabling the caller to handle errors, timeouts, or retries according to policy.
 
-`doOnNext` phù hợp cho quan sát như log và metric. Với tác dụng phụ nghiệp vụ có kết quả bất đồng bộ, hãy trả về Publisher và ghép nó vào pipeline để thứ tự, lỗi và cancellation được quản lý đúng.
+`doOnNext` fits observations like logging and metrics. For business side effects with asynchronous results, return a Publisher and compose it into the pipeline so ordering, errors, and cancellation are managed properly.
 
-## 5. Nhiều subscription có thể làm tác dụng phụ lặp lại
+## 5. Multiple subscriptions can repeat side effects
 
-Một pipeline reactive có thể được subscribe nhiều lần. Với nguồn cold như `defer`, `fromSupplier` và phần lớn lời gọi repository, mỗi subscription thường khởi động một lần thực thi độc lập. Vì thế, tác dụng phụ trong pipeline có thể xảy ra nhiều lần.
+A reactive pipeline can be subscribed to multiple times. With cold sources like `defer`, `fromSupplier`, and most repository calls, each subscription typically starts an independent execution. Therefore, side effects in the pipeline can occur multiple times.
 
 ~~~java
 AtomicInteger counter = new AtomicInteger();
@@ -255,26 +255,26 @@ sequence.subscribe(value -> log.info("First: {}", value));
 sequence.subscribe(value -> log.info("Second: {}", value));
 ~~~
 
-Subscription thứ nhất nhận giá trị 1, subscription thứ hai nhận giá trị 2. Supplier của `defer` được gọi riêng cho mỗi subscription.
+The first subscription receives value 1, and the second subscription receives value 2. The `defer` supplier is called separately for each subscription.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 Mono<Integer> fixed =
     Mono.just(counter.incrementAndGet());
 ~~~
 
-`incrementAndGet` chỉ chạy một lần trong assembly. Các subscription sau nhận cùng giá trị đã được tạo sẵn.
+`incrementAndGet` runs only once during assembly. Subsequent subscriptions receive that same pre-created value.
 
-### Retry cũng có thể chạy lại tác dụng phụ
+### Retry can also re-run side effects
 
-`retry` thực hiện subscription lại khi gặp lỗi phù hợp. Nếu một lời gọi dịch vụ đã tạo tác dụng phụ ở phía xa nhưng phản hồi bị mất, lần subscribe lại có thể gửi thao tác đó thêm lần nữa. Với các thao tác như tạo đơn, thu tiền hoặc gửi thông báo, điều này có thể tạo bản ghi hoặc giao dịch trùng.
+`retry` resubscribes when encountering a matching error. If a service call already produced a side effect remotely but the response was lost, retrying may send that operation again. For operations such as creating orders, charging payments, or sending notifications, this can create duplicate records or transactions.
 
-Hãy thiết kế thao tác có khả năng retry với khóa idempotency hoặc cơ chế chống trùng phù hợp. Chỉ retry lỗi có thể khắc phục, giới hạn số lần, áp dụng backoff và cân nhắc tổng ngân sách thời gian. Việc đặt `retry` ở đâu cũng quan trọng vì nó quyết định đoạn pipeline nào được subscribe lại.
+Design retryable operations with idempotency keys or appropriate deduplication mechanisms. Only retry recoverable errors, cap retry counts, apply backoff, and account for total time budgets. Where `retry` is placed also matters because it decides which segment of the pipeline gets resubscribed.
 
-### Chia sẻ hoặc lưu kết quả thay đổi hành vi thực thi
+### Sharing or caching results changes execution behavior
 
-Nếu nhiều Subscriber cần dùng chung một kết quả hoặc cùng quan sát một nguồn, Reactor có các cơ chế như `cache()` hoặc `share()`. Chúng thay đổi cách nguồn được subscribe và cách tín hiệu được phân phối. Ví dụ, `cache()` có thể lưu tín hiệu đã phát để Subscriber đến sau nhận lại kết quả mà không thực hiện lại nguồn như một cold Publisher thông thường.
+If multiple Subscribers need to share a single result or observe the same source together, Reactor provides mechanisms such as `cache()` or `share()`. They change how the source is subscribed to and how signals are distributed. For example, `cache()` can store emitted signals so later Subscribers receive the cached result without re-executing the source like an ordinary cold Publisher.
 
 ~~~java
 Mono<Configuration> configuration =
@@ -282,15 +282,15 @@ Mono<Configuration> configuration =
         .cache();
 ~~~
 
-Ở đây, `defer` tạo nguồn theo subscription, còn `cache` lưu kết quả theo chính sách cache của toán tử. Vì vậy không thể kết luận rằng cứ có thêm một Subscriber là dịch vụ cấu hình sẽ được gọi lại. Khi chọn cache hoặc share, cần hiểu vòng đời dữ liệu, thời hạn hiệu lực, lỗi được lưu và hành vi khi không còn Subscriber.
+Here, `defer` creates the source per subscription, while `cache` stores the result according to the operator's caching policy. Therefore, one cannot conclude that adding another Subscriber will invoke the configuration service again. When choosing `cache` or `share`, understand data lifetime, validity window, cached errors, and behavior when no Subscribers remain.
 
-Một **hot source** có thể phát sự kiện độc lập với subscription của từng người nhận. Subscriber đến muộn có thể bỏ lỡ những sự kiện đã phát trước đó, trừ khi nguồn có chính sách lưu hoặc replay. Vì thế, cold/hot, cache và share là các quyết định về vòng đời và phân phối dữ liệu, không chỉ là lựa chọn cú pháp.
+A **hot source** can emit events independently of any individual receiver's subscription. Late Subscribers may miss events emitted earlier unless the source has a storage or replay policy. Thus, cold/hot, cache, and share are decisions about lifecycle and data distribution, not just syntax choices.
 
-## 6. Cancellation và scheduler không làm mất quy tắc về tác dụng phụ
+## 6. Cancellation and schedulers do not bypass side-effect rules
 
-Subscriber có thể hủy subscription. Khi cancellation truyền tới nguồn và các toán tử, pipeline có thể ngừng phát thêm tín hiệu và giải phóng tài nguyên. Tuy nhiên, cancellation không bảo đảm hoàn tác một tác dụng phụ đã xảy ra. Một yêu cầu HTTP đã được gửi hoặc một giao dịch đã được hệ thống từ xa xác nhận có thể không thể thu hồi chỉ bằng cách hủy subscription phía client.
+A Subscriber can cancel a subscription. When cancellation propagates to the source and operators, the pipeline can stop emitting further signals and release resources. However, cancellation does not guarantee undoing a side effect that has already occurred. An HTTP request already sent or a transaction already confirmed by a remote system may not be reversible merely by cancelling the client-side subscription.
 
-Dùng `doFinally` để quan sát cả complete, error và cancel:
+Use `doFinally` to observe complete, error, and cancel alike:
 
 ~~~java
 Mono<Result> result = remoteClient.fetch()
@@ -301,9 +301,9 @@ Mono<Result> result = remoteClient.fetch()
     });
 ~~~
 
-Nếu cần quản lý tài nguyên có bước mở và đóng bất đồng bộ, hãy dùng các toán tử quản lý vòng đời như `usingWhen` thay vì dựa vào một callback tùy ý. Với các thao tác ghi dữ liệu, hãy xác định rõ điểm commit và cách xử lý khi client hủy sau khi yêu cầu đã đến server.
+If resources with asynchronous open and close steps must be managed, use lifecycle-managing operators such as `usingWhen` instead of relying on an arbitrary callback. For write operations, clearly define the commit point and how to handle client cancellation after the request has reached the server.
 
-Scheduler quyết định nơi một phần công việc được thực thi. `subscribeOn` ảnh hưởng tới quá trình subscribe và nguồn upstream; `publishOn` chuyển việc xử lý các tín hiệu downstream sang scheduler được chọn. Chúng không thay đổi việc biểu thức Java đã được đánh giá trong assembly hay chưa:
+A scheduler determines where a piece of work is executed. `subscribeOn` affects subscription and upstream sources; `publishOn` switches processing of downstream signals to the chosen scheduler. They do not change whether a Java expression was already evaluated during assembly:
 
 ~~~java
 Mono<Profile> profile =
@@ -311,11 +311,11 @@ Mono<Profile> profile =
         .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Callable được trì hoãn bởi nguồn và được thực thi trên scheduler phù hợp cho blocking. Nếu thay bằng `Mono.just(legacyClient.load(userId))`, lời gọi `load` vẫn xảy ra trước khi pipeline được tạo; thêm `subscribeOn` sau đó không thể đưa lời gọi đã xảy ra trong assembly quay ngược về scheduler.
+The callable is deferred by the source and executed on a scheduler suitable for blocking work. If replaced with `Mono.just(legacyClient.load(userId))`, the `load` call still happens before the pipeline is created; adding `subscribeOn` afterward cannot move a call that already occurred during assembly back onto the scheduler.
 
-## 7. Kiểm thử thời điểm thực thi
+## 7. Testing execution timing
 
-Có thể dùng `StepVerifier` trong Reactor Test để xác minh pipeline chỉ thực thi khi được subscribe và tác dụng phụ được gọi đúng số lần.
+`StepVerifier` in Reactor Test can be used to verify that a pipeline only executes when subscribed and that side effects are invoked the expected number of times.
 
 ~~~java
 AtomicInteger calls = new AtomicInteger();
@@ -323,7 +323,7 @@ AtomicInteger calls = new AtomicInteger();
 Mono<Integer> source =
     Mono.defer(() -> Mono.just(calls.incrementAndGet()));
 
-// Assembly chưa gọi supplier.
+// Assembly has not called the supplier.
 assertThat(calls.get()).isZero();
 
 StepVerifier.create(source)
@@ -332,7 +332,7 @@ StepVerifier.create(source)
 
 assertThat(calls.get()).isEqualTo(1);
 
-// Subscription thứ hai tạo một lần thực thi mới.
+// A second subscription creates a new execution.
 StepVerifier.create(source)
     .expectNext(2)
     .verifyComplete();
@@ -340,9 +340,9 @@ StepVerifier.create(source)
 assertThat(calls.get()).isEqualTo(2);
 ~~~
 
-Ví dụ dùng AssertJ cho các phép kiểm tra. `StepVerifier.create(...)` subscribe vào Publisher để xác minh các tín hiệu; do đó bộ đếm tăng trong lúc verifier thực hiện subscription.
+The example uses AssertJ for assertions. `StepVerifier.create(...)` subscribes to the Publisher to verify signals; hence the counter increments when the verifier performs the subscription.
 
-Có thể viết một kiểm thử đối chứng để thấy `Mono.just` đánh giá đối số ngay:
+A control test can be written to show that `Mono.just` evaluates its argument immediately:
 
 ~~~java
 AtomicInteger eagerCalls = new AtomicInteger();
@@ -359,28 +359,28 @@ StepVerifier.create(eager)
 assertThat(eagerCalls.get()).isEqualTo(1);
 ~~~
 
-Các trường hợp nên kiểm thử thêm:
+Additional cases worth testing:
 
-- Hai subscription độc lập có tạo hai lần gọi nguồn hay không.
-- `retry` có thực hiện lại đúng đoạn pipeline dự kiến hay không.
-- `cache` hoặc `share` có tạo số lần gọi nguồn đúng với vòng đời mong muốn hay không.
-- Cancellation có kích hoạt cleanup và metric tương ứng hay không.
-- Publisher hoàn tất rỗng có được phân biệt với Publisher phát một giá trị hay không.
-- Lỗi từ tác dụng phụ nghiệp vụ có truyền tới nơi xử lý lỗi như mong đợi hay không.
+- Whether two independent subscriptions produce two source invocations.
+- Whether `retry` re-runs the intended pipeline segment.
+- Whether `cache` or `share` produces the source invocation count matching the desired lifecycle.
+- Whether cancellation triggers corresponding cleanup and metrics.
+- Whether a Publisher completing empty is distinguished from a Publisher emitting a value.
+- Whether errors from business side effects propagate to error handling as expected.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common misconceptions
 
-- **Tạo `Mono` nghĩa là công việc đã chạy:** assembly thường chỉ xây dựng mô tả pipeline; nguồn eager hoặc biểu thức Java làm đối số vẫn có thể chạy ngay.
-- **`Mono.just(methodCall())` là lazy:** phương thức được gọi trước khi `Mono.just` nhận giá trị. Dùng `fromSupplier`, `fromCallable` hoặc `defer` tùy trường hợp.
-- **Mọi callback trong pipeline đều là tác vụ reactive:** `doOnNext` là callback quan sát. Publisher bất đồng bộ trả về từ callback không tự động được ghép vào chuỗi.
-- **Một pipeline chỉ thực thi một lần:** cold Publisher thường chạy lại theo từng subscription; retry cũng tạo subscription mới.
-- **Hủy subscription sẽ hoàn tác tác dụng phụ:** cancellation có thể dừng công việc còn lại nhưng không tự đảo ngược thao tác đã được hệ thống bên ngoài thực hiện.
-- **Đổi scheduler sẽ làm một lời gọi eager trở thành lazy:** scheduler không thay đổi thời điểm Java đánh giá đối số.
-- **Retry an toàn với mọi thao tác:** thao tác ghi hoặc thanh toán có thể bị lặp nếu lần thực hiện trước thành công nhưng phản hồi không đến được client.
+- **Creating a `Mono` means the work has run:** assembly usually only builds a pipeline description; eager sources or Java expressions as arguments can still run immediately.
+- **`Mono.just(methodCall())` is lazy:** the method is called before `Mono.just` receives the value. Use `fromSupplier`, `fromCallable`, or `defer` depending on the case.
+- **Every callback in a pipeline is a reactive task:** `doOnNext` is an observation callback. An asynchronous Publisher returned from the callback is not automatically composed into the chain.
+- **A pipeline executes only once:** cold Publishers typically re-run per subscription; retry also creates new subscriptions.
+- **Cancelling a subscription undoes side effects:** cancellation can stop remaining work, but does not automatically reverse operations already performed by external systems.
+- **Changing schedulers makes an eager call lazy:** schedulers do not change when Java evaluates arguments.
+- **Retry is safe for every operation:** write or payment operations can be duplicated if a previous attempt succeeded but the response failed to reach the client.
 
-## 9. Bài tập vận dụng
+## 9. Practice exercise
 
-Một service tạo pipeline xử lý đơn hàng như sau:
+A service creates an order-processing pipeline as follows:
 
 ~~~java
 Mono<Receipt> receipt =
@@ -388,19 +388,19 @@ Mono<Receipt> receipt =
         .doOnNext(value -> log.info("Payment result: {}", value.id()));
 ~~~
 
-Đây là đoạn mã cần phân tích và sửa. Nếu `charge` trả về `Mono<Receipt>`, biểu thức còn tạo ra `Mono<Mono<Receipt>>`, không khớp kiểu `Mono<Receipt>` đã khai báo. Nếu `charge` trả về `Receipt`, lời gọi vẫn diễn ra ngay trong assembly. Cả kiểu dữ liệu lẫn thời điểm thực thi đều cần được xem xét.
+This is code to analyze and fix. If `charge` returns `Mono<Receipt>`, the expression also produces `Mono<Mono<Receipt>>`, mismatching the declared `Mono<Receipt>` type. If `charge` returns `Receipt`, the call still occurs immediately during assembly. Both data types and execution timing need to be examined.
 
-Hãy phân tích và đề xuất cách sửa:
+Analyze and propose fixes:
 
-1. `paymentClient.charge(request)` xảy ra ở giai đoạn nào? Điều gì xảy ra nếu biến `receipt` được tạo nhưng không bao giờ subscribe?
-2. Nếu `charge` trả về `Mono<Receipt>`, tại sao `Mono.just` ở đây không phù hợp?
-3. Viết lại pipeline để lời gọi thanh toán chỉ được tạo khi có subscription.
-4. Nếu cần ghi metric bắt đầu, thành công, lỗi và cancellation, bạn sẽ đặt các toán tử nào?
-5. Nếu client retry khi timeout, làm thế nào tránh thu tiền hai lần?
-6. Nếu hai thành phần cùng subscribe vào pipeline, bạn mong đợi thanh toán chạy một lần hay hai lần? Cần cơ chế nào nếu nghiệp vụ yêu cầu dùng chung kết quả?
+1. At which stage does `paymentClient.charge(request)` occur? What happens if the `receipt` variable is created but never subscribed to?
+2. If `charge` returns `Mono<Receipt>`, why is `Mono.just` inappropriate here?
+3. Rewrite the pipeline so the payment call is only created when there is a subscription.
+4. If metrics for start, success, failure, and cancellation need to be recorded, which operators would you place?
+5. If the client retries on timeout, how do you avoid charging twice?
+6. If two components both subscribe to the pipeline, do you expect payment to run once or twice? What mechanism is needed if business rules require sharing the result?
 
-**Gợi ý:** nếu `charge` trả về `Mono<Receipt>`, hãy cân nhắc `Mono.defer(() -> paymentClient.charge(request))`. Dùng `doOnSubscribe`, `doOnNext`, `doOnError` và `doFinally` cho metric quan sát; giữ thao tác thanh toán trong Publisher để lỗi và cancellation đi theo chuỗi. Thiết kế idempotency cho thao tác thanh toán trước khi bật retry hoặc chia sẻ kết quả.
+**Hint:** if `charge` returns `Mono<Receipt>`, consider `Mono.defer(() -> paymentClient.charge(request))`. Use `doOnSubscribe`, `doOnNext`, `doOnError`, and `doFinally` for observation metrics; keep the payment operation inside the Publisher so errors and cancellation follow the chain. Design idempotency for the payment operation before enabling retry or result sharing.
 
-## Kết luận
+## Conclusion
 
-Tính khai báo giúp mô tả cách dữ liệu và tín hiệu đi qua pipeline; tính lười cho phép trì hoãn việc tạo hoặc thực thi nguồn đến subscription và demand phù hợp. Tuy nhiên, biểu thức Java vẫn được đánh giá theo quy tắc thông thường, nên `Mono.just(methodCall())` có thể thực hiện tác dụng phụ ngay trong assembly. Hãy dùng `fromSupplier`, `fromCallable` hoặc `defer` đúng mục đích, đặt callback quan sát ở các toán tử `doOn...`, và ghép tác vụ nghiệp vụ bất đồng bộ bằng `flatMap` hoặc `then`. Khi đã hiểu vòng đời subscription, nhiều subscription, retry và cancellation, ta có thể xây dựng pipeline `Mono`/`Flux` dễ dự đoán, kiểm thử được và an toàn hơn trước các tác dụng phụ.
+Declarativity helps describe how data and signals travel through a pipeline; laziness allows deferring source creation or execution until appropriate subscription and demand. However, Java expressions are still evaluated under standard rules, so `Mono.just(methodCall())` can trigger side effects right during assembly. Use `fromSupplier`, `fromCallable`, or `defer` for their intended purposes, place observation callbacks in `doOn...` operators, and compose asynchronous business tasks with `flatMap` or `then`. Once you understand subscription lifecycles, multiple subscriptions, retry, and cancellation, you can build `Mono`/`Flux` pipelines that are predictable, testable, and safer against unintended side effects.

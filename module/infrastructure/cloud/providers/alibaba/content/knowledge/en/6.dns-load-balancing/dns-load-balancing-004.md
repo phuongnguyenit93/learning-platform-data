@@ -1,33 +1,33 @@
-# Lựa chọn CLB, ALB và NLB trên Alibaba Cloud
+# Choosing CLB, ALB, and NLB on Alibaba Cloud
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong chương **DNS và cân bằng tải** của module **CLOUD_PROVIDERS_ALIBABA**, người học cần chọn đúng điểm tiếp nhận lưu lượng cho các ứng dụng trên Alibaba Cloud. Những ứng dụng đó có thể chạy trên ECS, container (ACK), serverless hoặc những backend dùng giao thức TCP/UDP. Chỉ tăng số lượng máy chủ chưa đủ để đạt tính sẵn sàng: còn cần phân phối lưu lượng, phát hiện backend lỗi, bảo vệ kết nối và cung cấp một endpoint ổn định cho người dùng.
+In the **DNS and Load Balancing** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, learners need to choose the right traffic entry point for applications on Alibaba Cloud. Those applications may run on ECS, containers (ACK), serverless, or backends using TCP/UDP protocols. Simply adding more servers is not enough to achieve availability: you also need traffic distribution, failed backend detection, connection protection, and a stable endpoint for users.
 
-Họ dịch vụ **Server Load Balancer (SLB)** gồm ba sản phẩm:
+The **Server Load Balancer (SLB)** service family consists of three products:
 
-- **Application Load Balancer (ALB):** cân bằng tải **lớp 7 (L7)** cho HTTP, HTTPS và các giao thức ứng dụng được hỗ trợ; mạnh về định tuyến theo nội dung request.
-- **Network Load Balancer (NLB):** cân bằng tải **lớp 4 (L4)** cho TCP, UDP và khả năng TLS offloading với TCPSSL; phù hợp với số lượng kết nối lớn hoặc giao thức không phải HTTP.
-- **Classic Load Balancer (CLB):** sản phẩm cân bằng tải truyền thống hỗ trợ TCP, UDP, HTTP, HTTPS, với L4 và các chức năng L7 cơ bản; thường cần duy trì trong ứng dụng cũ hoặc khi đánh giá chuyển đổi.
+- **Application Load Balancer (ALB):** **Layer 7 (L7)** load balancer for HTTP, HTTPS, and supported application protocols; strong at routing based on request content.
+- **Network Load Balancer (NLB):** **Layer 4 (L4)** load balancer for TCP, UDP, and TLS offloading via TCPSSL; suited for high connection volumes or non-HTTP protocols.
+- **Classic Load Balancer (CLB):** traditional load balancing product supporting TCP, UDP, HTTP, and HTTPS, with L4 and basic L7 capabilities; typically maintained for legacy applications or when evaluating migration.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích điểm khác nhau giữa cân bằng tải L4 và L7, các thành phần listener, server group và health check.
-2. Chọn CLB, ALB hoặc NLB theo giao thức, định tuyến, TLS, loại backend, độ sẵn sàng và hiệu năng.
-3. Thiết kế DNS/CNAME, health check, bảo mật và triển khai nhiều Availability Zone (AZ).
-4. Phân tích tác động của TLS termination, kết nối backend, địa chỉ IP client và Proxy Protocol.
-5. Xây dựng một ma trận yêu cầu cho web/API, TCP/IoT, UDP, Kubernetes và hệ thống CLB hiện có.
-6. Lập kế hoạch thử nghiệm và chuyển đổi an toàn, có giám sát và kiểm soát chi phí.
+1. Explain the differences between L4 and L7 load balancing, and the components: listeners, server groups, and health checks.
+2. Choose CLB, ALB, or NLB based on protocol, routing, TLS, backend type, availability, and performance.
+3. Design DNS/CNAME, health checks, security, and multi-Availability Zone (AZ) deployments.
+4. Analyze the impact of TLS termination, backend connectivity, client IP addresses, and Proxy Protocol.
+5. Build a requirements matrix for web/API, TCP/IoT, UDP, Kubernetes, and existing CLB systems.
+6. Plan safe testing and migration with monitoring and cost control.
 
-Các ví dụ là **mẫu giảng dạy**, không phải cấu hình production sẵn dùng. Tính năng cụ thể còn phụ thuộc **region, edition, loại listener/server group và thời điểm cung cấp**; cần tra tài liệu chính thức khi triển khai.
+Examples are **instructional samples**, not ready-to-use production configurations. Specific features also depend on **region, edition, listener/server group types, and availability at the time**; consult official documentation when deploying.
 
-## 2. Lớp 4 và lớp 7 giải quyết hai bài toán khác nhau
+## 2. Layer 4 and Layer 7 Solve Two Different Problems
 
-**Layer 4** chủ yếu làm việc với giao thức vận chuyển, địa chỉ IP, port và trạng thái kết nối TCP/UDP. Nó có thể phân phối các kết nối đến nhiều máy chủ mà không cần đọc HTTP path hay cookie. Đây là trọng tâm của **NLB**.
+**Layer 4** primarily operates on transport protocols, IP addresses, ports, and TCP/UDP connection states. It can distribute connections across multiple servers without inspecting HTTP paths or cookies. This is the core focus of **NLB**.
 
-**Layer 7** hiểu cấu trúc HTTP: hostname, URL path, header và một số thuộc tính request. Nó có thể gửi /api/* tới một nhóm backend, /static/* tới nhóm khác, thực hiện chuyển hướng hoặc thay đổi header khi tính năng hỗ trợ. Đây là trọng tâm của **ALB**.
+**Layer 7** understands HTTP structure: hostname, URL path, headers, and certain request attributes. It can send `/api/*` to one backend group and `/static/*` to another, perform redirects, or rewrite headers where supported. This is the core focus of **ALB**.
 
-Ví dụ một website nhận hai request:
+Suppose a website receives two requests:
 
 ~~~http
 GET /api/orders HTTP/1.1
@@ -37,249 +37,249 @@ GET /static/logo.png HTTP/1.1
 Host: shop.example.com
 ~~~
 
-ALB có thể định tuyến theo path hoặc host. NLB có thể chuyển tiếp TCP/443 tới reverse proxy/backend, nhưng **không tự chọn server group dựa trên /api/orders hay /static/logo.png**.
+ALB can route by path or host. NLB can forward TCP/443 to a reverse proxy/backend, but **cannot select a server group based on `/api/orders` or `/static/logo.png`**.
 
-**Lưu ý:** Một dịch vụ dùng TCP/443 chưa chắc là HTTP. Nó có thể là giao thức nhị phân trên TLS. Ngược lại, việc NLB có thể phục vụ một website qua TCP không đồng nghĩa nó có khả năng xử lý HTTP như ALB.
+**Note:** A service using TCP/443 is not necessarily HTTP. It might be a binary protocol over TLS. Conversely, NLB's ability to serve a website over TCP does not mean it has ALB's HTTP processing capabilities.
 
-| Câu hỏi | Nếu cần L7 | Nếu cần L4 |
+| Question | If L7 is needed | If L4 is needed |
 | --- | --- | --- |
-| Quyết định dựa vào gì? | HTTP Host, path, header, query hoặc rule ứng dụng được hỗ trợ | Protocol, port, IP, kết nối và thuật toán chia tải |
-| Client chủ yếu là gì? | Trình duyệt, mobile API, microservice HTTP | Thiết bị IoT, TCP client, game/UDP, TCP tùy chỉnh |
-| Có cần rewrite/redirect? | Đánh giá ALB và edition | NLB không xử lý HTTP routing/rewrite |
-| Cần truyền một protocol TCP/UDP tùy chỉnh? | ALB không phải lựa chọn mặc định | Đánh giá NLB |
+| What are decisions based on? | HTTP Host, path, headers, query, or supported app rules | Protocol, port, IP, connections, and scheduling algorithms |
+| What are the primary clients? | Browsers, mobile APIs, HTTP microservices | IoT devices, TCP clients, games/UDP, custom TCP |
+| Need rewrite/redirect? | Evaluate ALB and edition | NLB does not handle HTTP routing/rewrite |
+| Need to carry a custom TCP/UDP protocol? | ALB is not the default choice | Evaluate NLB |
 
-## 3. Các thành phần của một load balancer
+## 3. Components of a Load Balancer
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Function | Example |
 | --- | --- | --- |
-| **Instance** | Tài nguyên LB trong Alibaba Cloud | ALB website production |
-| **Network type** | Internet-facing hoặc internal-facing | Public website hoặc API riêng trong VPC |
-| **Listener** | Tiếp nhận protocol/port | HTTPS/443, TCP/1883, UDP/5000 |
-| **Forwarding rule** | Chọn nhóm đích dựa trên điều kiện được hỗ trợ | Host shop.example.com, path /api/* |
-| **Server group** | Tập backend và health check liên quan | Nhóm ECS chạy API |
-| **Backend** | ECS, IP hoặc loại target mà sản phẩm hỗ trợ | ECS private IP:8080 |
-| **Health check** | Phát hiện backend có thể nhận traffic | GET /health/ready hoặc TCP connect |
-| **DNS record** | Trỏ hostname của tổ chức tới endpoint LB | CNAME cho api.example.com |
-| **Security controls** | Giới hạn nguồn, port, TLS và quyền truy cập | Security Group, ACL, WAF, authentication |
+| **Instance** | LB resource in Alibaba Cloud | Production website ALB |
+| **Network type** | Internet-facing or internal-facing | Public website or private API inside VPC |
+| **Listener** | Accepts protocol/port | HTTPS/443, TCP/1883, UDP/5000 |
+| **Forwarding rule** | Selects target group based on supported conditions | Host `shop.example.com`, path `/api/*` |
+| **Server group** | Set of backends and associated health check | Group of ECS instances running API |
+| **Backend** | ECS, IP, or product-supported target type | ECS private IP:8080 |
+| **Health check** | Detects whether a backend can receive traffic | `GET /health/ready` or TCP connect |
+| **DNS record** | Points organization hostname to LB endpoint | CNAME for `api.example.com` |
+| **Security controls** | Restricts sources, ports, TLS, and access permissions | Security Group, ACL, WAF, authentication |
 
-Sơ đồ dùng ALB cho web và API:
+Diagram using ALB for web and API:
 
 ~~~mermaid
 flowchart TD
-    U["Trình duyệt"] --> DNS["DNS shop.example.com"]
+    U["Browser"] --> DNS["DNS shop.example.com"]
     DNS --> ALB["ALB HTTPS listener :443"]
     ALB --> Rule{"Host / path"}
-    Rule -->|"/api/*"| API["Server group API"]
-    Rule -->|"/static/*"| WEB["Server group Web"]
-    API --> A["ECS A tại AZ-1"]
-    API --> B["ECS B tại AZ-2"]
-    WEB --> C["Backend Web"]
+    Rule -->|"/api/*"| API["API server group"]
+    Rule -->|"/static/*"| WEB["Web server group"]
+    API --> A["ECS A in AZ-1"]
+    API --> B["ECS B in AZ-2"]
+    WEB --> C["Web Backend"]
 ~~~
 
-Sơ đồ dùng NLB cho thiết bị:
+Diagram using NLB for devices:
 
 ~~~mermaid
 flowchart LR
-    Client["Thiết bị TCP/UDP"] --> NLB["NLB Layer 4"]
+    Client["TCP/UDP Devices"] --> NLB["NLB Layer 4"]
     NLB --> SG["Server group"]
     SG --> GW1["Gateway A"]
     SG --> GW2["Gateway B"]
 ~~~
 
-**DNS chọn endpoint, load balancer chọn backend.** DNS thông thường không dùng path HTTP để chọn ECS cụ thể; route trong LB không thay chức năng phân giải tên.
+**DNS picks the endpoint; the load balancer picks the backend.** Standard DNS does not inspect HTTP paths to choose specific ECS instances; routing inside an LB does not replace domain name resolution.
 
-## 4. ALB: ưu tiên cho website, API và Ingress HTTP
+## 4. ALB: Preferred for Websites, APIs, and HTTP Ingress
 
-**Application Load Balancer** xử lý traffic **HTTP, HTTPS và QUIC** trong các listener được hỗ trợ. Nó cung cấp cơ chế định tuyến L7, TLS offloading và tích hợp với hệ sinh thái cloud-native. Alibaba Cloud mô tả ALB là thành phần Ingress chính thức phù hợp các ứng dụng trên Kubernetes/ACK.
+**Application Load Balancer** handles **HTTP, HTTPS, and QUIC** traffic on supported listeners. It provides L7 routing, TLS offloading, and integration with the cloud-native ecosystem. Alibaba Cloud positions ALB as the official Ingress component suited for Kubernetes/ACK applications.
 
-### 4.1. Khi nào ALB hợp lý?
+### 4.1. When Does ALB Make Sense?
 
-- Website cần định tuyến theo hostname hoặc đường dẫn: /api/*, /admin/*, /web/*.
-- API nhiều nhóm backend dùng chung hostname, có yêu cầu chuyển hướng HTTP→HTTPS, rewrite hoặc điều kiện HTTP nâng cao.
-- Ứng dụng cần chứng chỉ frontend tập trung, chính sách HTTPS/TLS và tích hợp WAF theo edition.
-- Hệ thống gRPC/HTTP2, WebSocket, SSE hoặc QUIC với listener/edition được hỗ trợ.
-- Kubernetes Ingress cần quản lý routing HTTP mà không tự vận hành một reverse proxy bên ngoài.
-- Cần quan sát mã HTTP, độ trễ, backend health và lưu lượng request ở tầng ứng dụng.
+- Websites requiring routing by hostname or path: `/api/*`, `/admin/*`, `/web/*`.
+- APIs with multiple backend groups sharing a hostname, needing HTTP→HTTPS redirects, rewrites, or advanced HTTP conditions.
+- Applications needing centralized frontend certificates, HTTPS/TLS policies, and WAF integration per edition.
+- gRPC/HTTP2, WebSocket, SSE, or QUIC systems with supported listeners/editions.
+- Kubernetes Ingress needing HTTP routing management without self-operating an external reverse proxy.
+- Requiring observability into HTTP codes, latency, backend health, and request volume at the application layer.
 
-Ví dụ ma trận rule:
+Example rule matrix:
 
-| Điều kiện ALB | Server group | Ý nghĩa |
+| ALB condition | Server group | Meaning |
 | --- | --- | --- |
-| Host shop.example.com và path /api/* | api-backends | API độc lập với frontend |
-| Host shop.example.com và path /catalog/* | catalog-backends | Module catalog |
-| Host admin.example.com và path /* | admin-backends | Backoffice riêng |
-| Không khớp rule | default-backends | Xử lý mặc định đã xác minh |
+| Host `shop.example.com` and path `/api/*` | `api-backends` | API independent of frontend |
+| Host `shop.example.com` and path `/catalog/*` | `catalog-backends` | Catalog module |
+| Host `admin.example.com` and path `/*` | `admin-backends` | Dedicated backoffice |
+| No rule match | `default-backends` | Verified default handling |
 
-Không mặc định mọi điều kiện nâng cao có mặt ở mọi edition ALB. Các rule theo cookie, query string, method hoặc source IP cần kiểm tra phiên bản sản phẩm và bảng tính năng edition tương ứng.
+Do not assume every advanced condition exists in every ALB edition. Rules by cookie, query string, method, or source IP must be checked against the product version and corresponding edition feature table.
 
-### 4.2. ALB có những edition nào?
+### 4.2. What Editions Does ALB Have?
 
-Theo tài liệu Alibaba Cloud năm 2026, các edition ALB được mô tả gồm **Basic**, **Standard**, **WAF-enabled** và **Extensible**; danh mục có thể khác theo thời điểm hoặc region.
+Per 2026 Alibaba Cloud documentation, ALB editions described include **Basic**, **Standard**, **WAF-enabled**, and **Extensible**; offerings may vary by time or region.
 
-| Nhu cầu | Điều cần xác minh |
+| Requirement | What to verify |
 | --- | --- |
-| Routing Host/Path cơ bản | Edition hiện tại có hỗ trợ đúng rule không? |
-| Query/cookie/method và điều kiện phức tạp | Cần edition nào, giới hạn của rule là gì? |
-| WAF tích hợp | Có edition/WAF 3.0 phù hợp và billing ra sao? |
-| gRPC, QUIC, HTTP/3, WebSocket | Listener/backend protocol có hỗ trợ trong edition này không? |
-| Auth hoặc extension nâng cao | Khả năng và phụ thuộc của edition Extensible hoặc tính năng tương ứng |
+| Basic Host/Path routing | Does the current edition support those exact rules? |
+| Query/cookie/method and complex conditions | Which edition is needed, and what are rule limits? |
+| Integrated WAF | Is a suitable edition/WAF 3.0 available and how is it billed? |
+| gRPC, QUIC, HTTP/3, WebSocket | Are listener/backend protocols supported in this edition? |
+| Advanced auth or extensions | Capabilities and dependencies of Extensible edition or corresponding features |
 
-Không chọn edition cao nhất theo thói quen. Hãy ghi rõ chức năng cần dùng rồi mới chọn edition, vì tính năng khác nhau sẽ ảnh hưởng cả bảo mật và chi phí.
+Do not pick the highest edition out of habit. Document the exact features needed first and then select the edition, as feature differences impact both security and cost.
 
-### 4.3. Frontend TLS và backend protocol là hai quyết định
+### 4.3. Frontend TLS and Backend Protocol Are Two Separate Decisions
 
-Một cấu hình phổ biến:
+A common setup:
 
 ~~~text
 Browser -- HTTPS/TLS :443 --> ALB -- HTTP :8080 --> ECS API
 ~~~
 
-TLS được kết thúc ở ALB (**TLS termination/offloading**). Điều đó không có nghĩa đoạn ALB→ECS tự được mã hóa. Nếu cần mã hóa tới backend, chọn backend HTTPS được edition/server group hỗ trợ, quản lý certificate và xác minh handshake hai phía.
+TLS terminates at ALB (**TLS termination/offloading**). That does not automatically encrypt the ALB→ECS segment. If encryption to the backend is required, choose HTTPS backend protocol if supported by the edition/server group, manage certificates, and verify mutual handshakes.
 
-Với gRPC, cần kiểm tra HTTPS listener có bật HTTP/2 và backend protocol gRPC có được edition/server group hỗ trợ. Ví dụ tài liệu hiện hành nêu rằng **ALB Extensible Edition không hỗ trợ một số backend protocol/QUIC mà edition khác hỗ trợ**; không thể suy từ tên edition rằng mọi tính năng đều tồn tại.
+For gRPC, verify whether the HTTPS listener has HTTP/2 enabled and whether the gRPC backend protocol is supported by the edition/server group. For instance, current docs note that **ALB Extensible Edition does not support certain backend protocols/QUIC supported by other editions**; never infer from an edition's name that all features are included.
 
-### 4.4. ALB với ACK và serverless
+### 4.4. ALB with ACK and Serverless
 
-Trong ACK, Ingress/controller có thể tạo hoặc quản lý cấu hình ALB theo khả năng tích hợp. Cần phân biệt **Ingress rule** (ý định của Kubernetes), **ALB listener/forwarding rule** (cấu hình thực tế) và **backend service/pod** (ứng dụng nhận request).
+In ACK, Ingress/controllers can create or manage ALB configurations based on integration capabilities. Distinguish **Ingress rules** (Kubernetes intent), **ALB listeners/forwarding rules** (actual configuration), and **backend services/pods** (applications receiving requests).
 
-Với Function Compute hoặc dịch vụ serverless, loại server group và listener tương thích phải được xác minh. Không giả định rằng mọi function đều có thể dùng làm backend cho mọi listener.
+For Function Compute or serverless services, compatible server group and listener types must be verified. Do not assume every function can serve as a backend for every listener.
 
-## 5. NLB: ưu tiên cho TCP/UDP và lượng kết nối lớn
+## 5. NLB: Preferred for TCP/UDP and High Connection Volumes
 
-**Network Load Balancer** cung cấp khả năng chuyển tiếp Layer 4 cho các listener **TCP**, **UDP** và **TCPSSL**. Nó được tối ưu cho xử lý nhiều kết nối đồng thời, traffic TCP/UDP và tính đàn hồi theo tải, không dùng HTTP path để chọn backend.
+**Network Load Balancer** provides Layer 4 forwarding for **TCP**, **UDP**, and **TCPSSL** listeners. It is optimized for high concurrent connections, TCP/UDP traffic, and elastic scaling with load, without using HTTP paths to select backends.
 
-### 5.1. Các tình huống nổi bật
+### 5.1. Prominent Scenarios
 
-- Gateway IoT/MQTT với nhiều TCP session dài.
-- Dịch vụ UDP như game, voice hoặc giao thức datagram được thiết kế phù hợp.
-- Hệ thống truyền dữ liệu hoặc giao thức TCP nhị phân tùy chỉnh.
-- Cần tính năng TLS offloading cho TCP bằng listener TCPSSL.
-- Các backend IP có đường mạng phù hợp, bao gồm một số trường hợp hybrid hoặc cross-region được hỗ trợ.
-- Cần quản lý lượng kết nối mới, all-port listening hoặc khả năng L4 chuyên biệt nếu loại listener/region hỗ trợ.
+- IoT/MQTT gateways with many long-lived TCP sessions.
+- UDP services such as gaming, voice, or appropriately designed datagram protocols.
+- Data transfer systems or custom binary TCP protocols.
+- Needing TLS offloading for TCP via a TCPSSL listener.
+- Backend IPs with valid network paths, including supported hybrid or cross-region cases.
+- Needing high new-connection rates, all-port listening, or specialized L4 features where supported by listener type/region.
 
-NLB có thể xử lý quy mô rất lớn theo tài liệu sản phẩm, nhưng số liệu quảng bá về concurrency hay bandwidth **không phải SLA hiệu năng cho mọi instance/workload**. Phải xem quota và đo tải trên mô hình thật.
+NLB can handle very large scale per product docs, but advertised concurrency or bandwidth numbers **are not performance SLAs for every instance/workload**. Check quotas and load-test on a realistic model.
 
-### 5.2. Listener TCP, UDP và TCPSSL
+### 5.2. TCP, UDP, and TCPSSL Listeners
 
-| Listener | Chức năng | Ví dụ |
+| Listener | Function | Example |
 | --- | --- | --- |
-| TCP | Cân bằng tải TCP ở lớp 4 | MQTT/TCP hoặc socket tùy chỉnh |
-| UDP | Chuyển tiếp gói UDP theo tính năng được hỗ trợ | Game gateway hoặc telemetry UDP |
-| TCPSSL | Offload TLS cho TCP phía frontend | Kết nối TCP có mã hóa client→NLB |
+| TCP | Layer 4 TCP load balancing | MQTT/TCP or custom sockets |
+| UDP | Forwards UDP packets per supported features | Game gateway or UDP telemetry |
+| TCPSSL | Offloads frontend TLS for TCP | Encrypted TCP connections client→NLB |
 
-NLB TCPSSL **khác ALB HTTPS**: cả hai có thể xử lý TLS, nhưng NLB không tự đọc nội dung HTTP để định tuyến theo URI/cookie. Khi dùng TCPSSL offloading, đoạn **NLB→backend có thể là plaintext** theo cấu hình; yêu cầu mã hóa end-to-end phải được thiết kế riêng theo tính năng hỗ trợ.
+NLB TCPSSL **differs from ALB HTTPS**: both handle TLS, yet NLB does not inspect HTTP content to route by URI/cookie. When using TCPSSL offloading, the **NLB→backend** leg can be plaintext per configuration; end-to-end encryption must be designed separately using supported features.
 
-### 5.3. Client IP Preservation và Proxy Protocol v2
+### 5.3. Client IP Preservation and Proxy Protocol v2
 
-Có ứng dụng cần IP client thật để ghi log hoặc áp dụng kiểm soát truy cập. IP mà backend thấy phụ thuộc vào listener, server group và đường mạng.
+Some applications need the real client IP for logging or access control. The IP seen by the backend depends on the listener, server group, and network path.
 
-Theo tài liệu NLB:
+Per NLB documentation:
 
-- **Client IP Preservation** có thể giữ nguồn IP khi loại server group/đường đi được hỗ trợ.
-- **Proxy Protocol v2** truyền thông tin về client khi trường hợp cấu hình yêu cầu, ví dụ với TCPSSL, IP-type target hoặc kết nối IPv6 client tới backend IPv4.
-- Backend hoặc tầng proxy đứng trước backend phải **parse được Proxy Protocol v2**. Nếu không, header PROXY sẽ khiến ứng dụng hiểu sai dữ liệu và có thể hỏng kết nối.
+- **Client IP Preservation** can retain the source IP when the server group type/path is supported.
+- **Proxy Protocol v2** passes client metadata when configuration requires it, such as with TCPSSL, IP-type targets, or IPv6 clients connecting to IPv4 backends.
+- The backend or a proxy in front of the backend must **be able to parse Proxy Protocol v2**. Otherwise, the PROXY header will corrupt application data and break connections.
 
-Ví dụ:
+Example:
 
 ~~~text
 Client 198.51.100.42:43000
     -> NLB TCP listener
-    -> Gateway TCP 10.20.30.11:1883
+    -> TCP Gateway 10.20.30.11:1883
 
-Backend muốn thấy IP thực:
-- Sử dụng Client IP Preservation khi được hỗ trợ.
-- Hoặc bật Proxy Protocol v2 nếu backend tương thích.
+Backend needs the real IP:
+- Use Client IP Preservation when supported.
+- Or enable Proxy Protocol v2 if the backend is compatible.
 ~~~
 
-IP minh họa không phải địa chỉ hệ thống thật. Đừng bật Proxy Protocol chỉ để “tăng bảo mật” khi broker, database hoặc ứng dụng không hiểu loại header này.
+Illustrative IPs are not real system addresses. Never enable Proxy Protocol just to "increase security" when the broker, database, or application cannot understand this header format.
 
-### 5.4. IP-type backend không tự tạo mạng liên vùng
+### 5.4. IP-Type Backends Do Not Create Cross-Network Connectivity Automatically
 
-Nếu server group NLB sử dụng IP target ở mạng remote, vẫn phải có đường đi qua VPC, CEN/Transit Router, VPN hoặc Express Connect tương ứng. Xác minh route, return path, Security Group/firewall, khả năng health check, độ trễ và chi phí truyền data.
+If an NLB server group uses IP targets in a remote network, a path via VPC, CEN/Transit Router, VPN, or Express Connect is still required. Verify routes, return paths, Security Groups/firewalls, health check reachability, latency, and data transfer costs.
 
-Một IP có thể được nhập vào trường target không chứng minh NLB có thể đến IP đó. Đối với workload nhiều region, cần xem loại backend remote IP và khả năng routing được dịch vụ chấp nhận.
+Being able to enter an IP into the target field does not prove NLB can reach that IP. For multi-region workloads, check supported remote backend IP types and routing capabilities.
 
-## 6. CLB: hiểu đúng vai trò và lộ trình
+## 6. CLB: Understanding Its Role and Roadmap
 
-**Classic Load Balancer** hỗ trợ listener **TCP, UDP, HTTP, HTTPS** và các tính năng cân bằng tải L4/L7 cơ bản. Nó có thể vẫn là thành phần hợp lệ trong hệ thống cũ đang vận hành ổn định, nhất là khi các ứng dụng trên ECS không cần routing HTTP nâng cao.
+**Classic Load Balancer** supports **TCP, UDP, HTTP, and HTTPS** listeners and basic L4/L7 load balancing features. It can remain a valid component in stable legacy systems, especially when ECS apps do not need advanced HTTP routing.
 
-CLB đáng được đánh giá khi:
+CLB is worth evaluating when:
 
-- Đang duy trì một hệ thống đã có CLB với monitoring, runbook và SLA phù hợp.
-- Ứng dụng đơn giản, không có yêu cầu mới về L7, TCPSSL, cloud-native Ingress hoặc quy mô kết nối.
-- Cần giữ nguyên tương thích trong thời gian lập kế hoạch di chuyển, benchmark và chấp thuận thay đổi.
+- Maintaining an existing CLB-based system with suitable monitoring, runbooks, and SLAs.
+- Simple applications have no new requirements for L7 routing, TCPSSL, cloud-native Ingress, or massive connection scale.
+- Preserving compatibility while planning migration, benchmarking, and change approvals.
 
-Tuy nhiên, tài liệu Alibaba Cloud hiện hành khuyến nghị cân nhắc **ALB hoặc NLB** cho các tình huống đa AZ và yêu cầu tính năng/đàn hồi cao hơn. Một số chính sách mua CLB theo specification và billing cũng đã thay đổi. Không mặc định một CLB hiện có thể được mua mới với cùng điều khoản hoặc cấu hình.
+However, current Alibaba Cloud documentation recommends considering **ALB or NLB** for multi-AZ scenarios and higher feature/elasticity needs. Some CLB purchasing policies by specification and billing have also changed. Do not assume an existing CLB configuration can be newly purchased under identical terms or specs.
 
-### 6.1. CLB HTTP không tương đương ALB HTTP
+### 6.1. CLB HTTP Is Not Equivalent to ALB HTTP
 
-CLB có L7 cơ bản, nhưng ALB cung cấp tính năng routing theo nội dung phong phú và tích hợp cloud-native chuyên biệt. Nếu cần rule HTTP header/cookie/query, WAF tích hợp hay Kubernetes Ingress hiện đại, xem tài liệu ALB edition thay vì giả định CLB đáp ứng.
+CLB offers basic L7, whereas ALB provides rich content-based routing and dedicated cloud-native integrations. If you need HTTP header/cookie/query rules, integrated WAF, or modern Kubernetes Ingress, review ALB edition docs rather than assuming CLB suffices.
 
-### 6.2. Chọn phương án nâng cấp CLB theo nhu cầu
+### 6.2. Choosing a CLB Upgrade Path by Need
 
-| Hệ thống hiện tại | Nhu cầu mới | Sản phẩm nên đánh giá |
+| Existing system | New requirement | Product to evaluate |
 | --- | --- | --- |
-| CLB HTTPS cơ bản | Phân luồng theo hostname, path, rule HTTP phức tạp | ALB |
-| CLB TCP | Nhiều kết nối đồng thời, TCPSSL hoặc backend IP | NLB |
-| CLB UDP | Tăng đàn hồi, cần tính năng L4 mới | NLB |
-| CLB ổn định, không phát sinh nhu cầu | Duy trì hoạt động và tiết kiệm thay đổi | Giữ CLB có kiểm soát, định kỳ rà soát |
+| Basic CLB HTTPS | Hostname/path routing, complex HTTP rules | ALB |
+| CLB TCP | High concurrent connections, TCPSSL, or IP backends | NLB |
+| CLB UDP | Higher elasticity, new L4 features | NLB |
+| Stable CLB, no new requirements | Keep running and minimize churn | Maintain CLB under control, review periodically |
 
-Di chuyển CLB→ALB/NLB không chỉ là đổi tên. Listener, server group, DNS/IP, TLS, session, health check, log, quota và billing có thể khác đáng kể.
+Migrating CLB→ALB/NLB is not just renaming. Listeners, server groups, DNS/IPs, TLS, sessions, health checks, logs, quotas, and billing can differ substantially.
 
-## 7. Bảng so sánh thực dụng
+## 7. Practical Comparison Table
 
-| Tiêu chí | CLB | ALB | NLB |
+| Criterion | CLB | ALB | NLB |
 | --- | --- | --- | --- |
-| Vai trò | Truyền thống L4 + L7 cơ bản | L7 HTTP nâng cao | L4 TCP/UDP đàn hồi |
-| Listener chính | TCP/UDP/HTTP/HTTPS | HTTP/HTTPS/QUIC | TCP/UDP/TCPSSL |
-| Routing theo Host/Path | Một số khả năng cơ bản | **Nổi bật** | Không dựa vào nội dung HTTP |
-| Routing theo Header/Cookie/Query | Hạn chế hơn ALB | Theo edition | Không |
-| Raw TCP tùy chỉnh | Có | Không phải mục tiêu | **Phù hợp** |
-| UDP | Có | Không phải UDP listener tổng quát | **Phù hợp** |
-| TLS offloading | HTTPS | HTTPS/QUIC theo tính năng | TCPSSL theo tính năng |
-| Cloud-native HTTP Ingress | Hạn chế hơn | **Ưu tiên** | Phù hợp service L4, không thay L7 |
-| IP backend liên mạng | Theo hỗ trợ CLB | Theo server group/remote IP | IP-type target theo hỗ trợ |
-| Source IP ở backend | Theo listener và header | Theo proxy header HTTP | Preservation / Proxy Protocol v2 |
-| Health check | Có | Có, nhiều lựa chọn L7 | TCP/HTTP/UDP theo group |
-| HA/scale | Theo giới hạn CLB | Đàn hồi, đa AZ | Đàn hồi, đa AZ |
-| Kiểm soát HTTP/WAF | Cơ bản | Có tích hợp/edition phù hợp | Cần lớp L7 khác khi muốn xử lý HTTP |
-| Cân nhắc | Hệ thống hiện có | Web/API/HTTP routing | TCP/UDP/IoT/kết nối dài |
+| Role | Legacy L4 + basic L7 | Advanced L7 HTTP | Elastic L4 TCP/UDP |
+| Primary listeners | TCP/UDP/HTTP/HTTPS | HTTP/HTTPS/QUIC | TCP/UDP/TCPSSL |
+| Host/Path routing | Some basic capabilities | **Standout** | Not based on HTTP content |
+| Header/Cookie/Query routing | More limited than ALB | Per edition | No |
+| Custom raw TCP | Yes | Not the target use case | **Well-suited** |
+| UDP | Yes | Not a general UDP listener | **Well-suited** |
+| TLS offloading | HTTPS | HTTPS/QUIC per features | TCPSSL per features |
+| Cloud-native HTTP Ingress | More limited | **Preferred** | Suited for L4 services, does not replace L7 |
+| Cross-network IP backends | Per CLB support | Per server group/remote IP | IP-type target per support |
+| Source IP at backend | Per listener and headers | Per HTTP proxy headers | Preservation / Proxy Protocol v2 |
+| Health checks | Yes | Yes, rich L7 options | TCP/HTTP/UDP per group |
+| HA/scale | Within CLB limits | Elastic, multi-AZ | Elastic, multi-AZ |
+| HTTP/WAF controls | Basic | Integrated/edition-appropriate | Requires another L7 layer if HTTP processing is needed |
+| Positioning | Existing legacy systems | Web/API/HTTP routing | TCP/UDP/IoT/long-lived connections |
 
-**Bảng dùng để định hướng**, không chứng nhận tính năng tại mọi region/edition. Khi quyết định thật, phải đối chiếu phiên bản dịch vụ và khả năng server group/attachment hiện hành.
+**This table is for guidance**, not a certification of features in every region/edition. When making real decisions, verify current service versions and server group/attachment capabilities.
 
-## 8. Quy trình chọn sản phẩm
+## 8. Product Selection Workflow
 
 ~~~mermaid
 flowchart TD
-    Start["Xác định protocol thực tế"] --> A{"Cần routing theo HTTP Host/Path/Header,\nWAF hoặc Ingress L7?"}
-    A -->|Có| ALB["Đánh giá ALB và edition"]
-    A -->|Không| B{"Cần TCP/UDP tùy chỉnh,\nkết nối lớn hoặc L4 đặc thù?"}
-    B -->|Có| NLB["Đánh giá NLB listener/server group"]
-    B -->|Không| C{"Đang duy trì CLB ổn định?"}
-    C -->|Có| CLB["Giữ CLB có kế hoạch rà soát"]
-    C -->|Không| Review["Làm rõ giao thức và các ràng buộc"]
-    ALB --> Checks["Xác minh region, HA, TLS, DNS, quota, cost"]
+    Start["Identify actual protocol"] --> A{"Need HTTP Host/Path/Header routing,\nWAF, or L7 Ingress?"}
+    A -->|Yes| ALB["Evaluate ALB and edition"]
+    A -->|No| B{"Need custom TCP/UDP,\nhigh connections, or specialized L4?"}
+    B -->|Yes| NLB["Evaluate NLB listeners/server groups"]
+    B -->|No| C{"Maintaining a stable CLB?"}
+    C -->|Yes| CLB["Keep CLB with a review plan"]
+    C -->|No| Review["Clarify protocols and constraints"]
+    ALB --> Checks["Verify region, HA, TLS, DNS, quotas, cost"]
     NLB --> Checks
     CLB --> Checks
     Review --> Checks
 ~~~
 
-Câu hỏi cần trả lời trước khi tạo instance:
+Questions to answer before creating an instance:
 
-1. **Protocol:** HTTP(S), gRPC, QUIC, TCP hay UDP?
-2. **Quy tắc routing:** Có cần host/path/header/cookie không?
-3. **TLS:** Client→LB và LB→backend mã hóa thế nào?
-4. **Backend:** ECS, ACK, Function Compute, IP on-premises hoặc loại target khác?
-5. **Lưu lượng:** QPS, CPS, concurrent connections, throughput, số phiên dài?
-6. **IP client:** Có cần X-Forwarded-For, Client IP Preservation hay Proxy Protocol?
-7. **Endpoint:** Internet-facing, internal-facing, private DNS và nhiều AZ?
-8. **Vận hành:** Monitoring, health check, chi phí, cách triển khai và rollback?
+1. **Protocol:** HTTP(S), gRPC, QUIC, TCP, or UDP?
+2. **Routing rules:** Are host/path/header/cookie rules needed?
+3. **TLS:** How are Client→LB and LB→backend encrypted?
+4. **Backend:** ECS, ACK, Function Compute, on-premises IP, or another target type?
+5. **Traffic:** QPS, CPS, concurrent connections, throughput, long-lived sessions?
+6. **Client IP:** Do you need `X-Forwarded-For`, Client IP Preservation, or Proxy Protocol?
+7. **Endpoint:** Internet-facing, internal-facing, private DNS, and multi-AZ?
+8. **Operations:** Monitoring, health checks, cost, deployment, and rollback?
 
-Không nên chọn NLB chỉ vì thấy con số concurrency quảng bá cao, hoặc chọn ALB vì tên “Application” có vẻ bao quát mọi ứng dụng.
+Do not pick NLB simply because of high advertised concurrency numbers, or pick ALB simply because the word "Application" sounds like it covers every app.
 
-## 9. DNS: hostname, CNAME và đường truy cập
+## 9. DNS: Hostname, CNAME, and Access Path
 
-Với ứng dụng thực tế, người dùng nên truy cập **tên miền thuộc quyền quản lý tổ chức**. DNS trả lời tên miền về endpoint LB, còn LB chọn backend theo listener/rule.
+In production applications, users should access **a domain owned and managed by your organization**. DNS resolves the domain to the LB endpoint, and the LB selects backends via listeners/rules.
 
 ~~~mermaid
 sequenceDiagram
@@ -288,63 +288,63 @@ sequenceDiagram
     participant L as ALB / NLB
     participant B as Backend
     C->>D: Resolve api.example.com
-    D-->>C: DNS response theo cấu hình
-    C->>L: Kết nối tới endpoint
-    L->>B: Forward theo listener và routing
+    D-->>C: DNS response per config
+    C->>L: Connect to endpoint
+    L->>B: Forward per listener and routing
     B-->>L: Response
     L-->>C: Response
 ~~~
 
-### 9.1. ALB/NLB mới và CNAME
+### 9.1. New ALB/NLB and CNAME
 
-Theo tài liệu Alibaba Cloud được cập nhật trong năm 2026, **ALB/NLB mới có DNS name phục vụ làm CNAME target**, nhưng người dùng **không nên truy cập trực tiếp DNS name do dịch vụ cấp**. Truy cập trực tiếp có thể bị từ chối hoặc chuyển hướng tùy cơ chế bảo vệ.
+Per Alibaba Cloud documentation updated in 2026, **new ALB/NLB instances have DNS names intended as CNAME targets**, and users **should not access the service-assigned DNS name directly**. Direct access may be rejected or redirected depending on protection mechanisms.
 
-Ví dụ bản ghi **minh họa**, cần thay target bằng giá trị Console:
+**Illustrative** record example; replace targets with Console values:
 
 ~~~dns
 api.example.com.   300   IN   CNAME   alb-xxxx.alb.aliyuncsslb.com.
 tcp.example.com.   300   IN   CNAME   nlb-xxxx.nlb.aliyuncsslb.com.
 ~~~
 
-Tên alb-xxxx và nlb-xxxx chỉ là placeholder. Một số DNS provider không hỗ trợ CNAME ở **zone apex** theo cách thông thường; cần kiểm tra alias/flattening khi muốn dùng domain gốc.
+The names `alb-xxxx` and `nlb-xxxx` are placeholders. Some DNS providers do not support standard CNAMEs at the **zone apex**; check alias/flattening features when using the root domain.
 
-### 9.2. DNS công khai và DNS riêng
+### 9.2. Public DNS and Private DNS
 
-Website public có thể dùng Internet-facing ALB/NLB và public DNS. API dùng trong VPC nên cân nhắc internal-facing LB và private DNS/PrivateZone theo cấu hình mạng được hỗ trợ.
+Public websites can use Internet-facing ALB/NLB and public DNS. APIs used inside a VPC should consider internal-facing LBs and private DNS/PrivateZone per supported network configs.
 
-Một tên miền phân giải được ra IP private **không tự tạo route** giữa VPC, region hoặc on-premises. Cần có kết nối mạng, route, SG/ACL và backend đáp ứng.
+A domain resolving to a private IP **does not automatically create routes** across VPCs, regions, or on-premises. Network connectivity, routes, SG/ACL, and responsive backends are still required.
 
-### 9.3. TTL, cache và failover
+### 9.3. TTL, Caching, and Failover
 
-**TTL** là thông tin cache DNS, không phải cam kết mọi client chuyển endpoint đúng tại thời điểm TTL kết thúc. Resolver, hệ điều hành và connection pool có thể lưu dữ liệu hoặc giữ phiên TCP lâu hơn.
+**TTL** is DNS cache info, not a guarantee that every client switches endpoints right when TTL ends. Resolvers, OSes, and connection pools can cache data or hold TCP sessions longer.
 
-Khi chuyển traffic CLB→ALB/NLB, cấu hình hostname mới trước, cân nhắc giảm TTL sớm, quan sát client còn đi đường cũ và giữ rollback. Không giả định thay CNAME sẽ chấm dứt ngay các phiên TCP cũ.
+When migrating traffic CLB→ALB/NLB, configure the new hostname first, consider lowering TTL early, monitor clients still hitting the old path, and keep rollback ready. Never assume swapping a CNAME instantly terminates existing TCP sessions.
 
-### 9.4. Host, SNI và chứng chỉ
+### 9.4. Host, SNI, and Certificates
 
-Client HTTPS cần chứng chỉ hợp lệ cho **hostname mà nó truy cập**. Kiểm thử trực tiếp qua IP hoặc DNS name do LB cấp có thể không gửi đúng HTTP Host và TLS SNI; lỗi chứng chỉ/route lúc này chưa chứng minh backend hỏng. Hãy kiểm thử bằng custom domain đã cấu hình.
+HTTPS clients require a valid certificate for **the hostname they access**. Testing directly via IP or LB-assigned DNS name may fail to send the right HTTP Host and TLS SNI; certificate/routing errors in that case do not prove backends are broken. Always test using the configured custom domain.
 
-## 10. Health check, backend readiness và điều phối lỗi
+## 10. Health Checks, Backend Readiness, and Failure Handling
 
-Health check giúp xác định backend đang đủ điều kiện nhận traffic. Đây là kiểm tra trong phạm vi cấu hình, **không** bảo đảm ứng dụng đã vượt qua mọi phụ thuộc bên ngoài.
+Health checks determine which backends are eligible to receive traffic. This is a check within configured bounds, **not** a guarantee the app passes every external dependency.
 
-| Phương pháp | Kiểm tra | Điểm cần chú ý |
+| Method | What it checks | Key consideration |
 | --- | --- | --- |
-| TCP | Port có phản hồi thiết lập kết nối | Ứng dụng có thể mở port nhưng logic nghiệp vụ đang lỗi |
-| HTTP | Endpoint trả mã trạng thái hợp lệ | Host, path, method GET/HEAD, expected codes phải khớp |
-| HTTPS | Endpoint với TLS theo hỗ trợ | Kiểm tra TLS và tương thích listener/server group |
-| UDP | Probe theo cách sản phẩm hỗ trợ | UDP không có handshake như TCP, cần hiểu cách xác định healthy |
+| TCP | Whether port accepts connection setup | App may open the port while business logic is failing |
+| HTTP | Endpoint returns a valid status code | Host, path, GET/HEAD method, and expected codes must match |
+| HTTPS | Endpoint over TLS as supported | Check TLS and listener/server group compatibility |
+| UDP | Probe per product-supported mechanism | UDP has no handshake like TCP; understand how healthy is determined |
 
-NLB có health check TCP, HTTP, UDP tùy cấu hình. ALB cung cấp cơ chế phù hợp với backend HTTP/HTTPS/gRPC hoặc TCP theo tính năng server group; CLB cũng có health check theo listener. Không tự suy ra cùng một phương pháp áp dụng được mọi loại backend.
+NLB supports TCP, HTTP, and UDP health checks depending on configuration. ALB provides mechanisms suited for HTTP/HTTPS/gRPC or TCP backends per server group features; CLB also has per-listener health checks. Do not assume the exact same method applies across every backend type.
 
-### 10.1. Ví dụ readiness HTTP
+### 10.1. HTTP Readiness Example
 
 ~~~http
 GET /health/ready HTTP/1.1
 Host: api.example.com
 ~~~
 
-Nếu service sẵn sàng, nó có thể trả:
+If the service is ready, it can return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -353,36 +353,35 @@ Content-Type: application/json
 {"status":"ready"}
 ~~~
 
-Nếu health check dùng HEAD nhưng backend chỉ hỗ trợ GET, hoặc server yêu cầu Host đúng mà probe không gửi, backend có thể bị đánh dấu Unhealthy. Cấu hình health check phải phản ánh cách server thực tế trả lời.
+If the health check uses `HEAD` while the backend only supports `GET`, or the server requires a specific `Host` that the probe omits, the backend may be marked Unhealthy. Health check settings must reflect how the server actually responds.
 
-### 10.2. Liveness và readiness không giống nhau
+### 10.2. Liveness and Readiness Are Not the Same
 
-- **Liveness:** tiến trình còn chạy.
-- **Readiness:** instance đã sẵn sàng nhận request mới.
-- **Dependency health:** database/cache/queue có đủ điều kiện phục vụ các thao tác cần thiết.
+- **Liveness:** the process is still running.
+- **Readiness:** the instance is ready to accept new requests.
+- **Dependency health:** whether databases/caches/queues are healthy enough for required operations.
 
-Kiểm tra quá nông có thể cho phép backend lỗi xử lý request. Kiểm tra quá sâu có thể khiến toàn bộ backend đồng loạt Unhealthy khi phụ thuộc chung gặp sự cố. Chọn probe theo nhu cầu sẵn sàng phục vụ và cân nhắc độ ổn định.
+Checks that are too shallow can allow broken backends to receive traffic. Checks that are too deep can mark all backends Unhealthy simultaneously when a shared dependency fails. Tune probes to balance serving readiness and stability.
 
-### 10.3. Connection draining và các phiên dài
+### 10.3. Connection Draining and Long-Lived Sessions
 
-Khi bảo trì hoặc scale-in, cần đánh giá **connection draining/graceful removal** theo khả năng sản phẩm. WebSocket, SSE, tệp lớn, TCP stream và phiên MQTT dài có thể cần timeout và quy trình đóng kết nối phù hợp.
+During maintenance or scale-in, evaluate **connection draining / graceful removal** per product capabilities. WebSocket, SSE, large transfers, TCP streams, and long-lived MQTT sessions may need tailored timeouts and closing workflows.
 
-Draining không bảo đảm mọi client giữ kết nối mãi mãi. Ứng dụng cần retry/backoff, idempotency hoặc reconnect khi được phép, tránh tạo retry storm làm quá tải backend còn lại.
+Draining does not guarantee clients hold connections forever. Applications need retry/backoff, idempotency, or reconnect logic when allowed, avoiding retry storms that overload remaining backends.
 
-### 10.4. Multi-AZ không đồng nghĩa multi-region
+### 10.4. Multi-AZ Is Not Multi-Region
 
-ALB và NLB được thiết kế hỗ trợ triển khai đa AZ theo region và điều kiện sản phẩm. Có backend ở hai AZ giúp chịu được lỗi của một vùng khả dụng khi health check/đường mạng chuyển traffic đúng. Nhưng **một instance đa AZ trong một region không tự là DR giữa nhiều region**.
+ALB and NLB are designed to support multi-AZ deployments per region and product conditions. Having backends across two AZs helps survive an availability zone failure when health checks and network paths shift traffic properly. However, **a single multi-AZ instance in one region is not cross-region DR**.
 
-Đối với NLB, không dùng một VIP của một AZ làm địa chỉ production rồi giả định đã nhận cơ chế zone failover từ DNS. Cần kiểm tra hostname/CNAME, cơ chế rút endpoint của AZ lỗi và hành vi DNS theo hướng dẫn sản phẩm.
+For NLB, do not use a single AZ's VIP as a production address and assume DNS-based zone failover works. Verify hostname/CNAME, failed-AZ endpoint removal, and DNS behavior per product docs.
 
+## 11. Security on Both Frontend and Backend
 
-## 11. Bảo mật trên cả frontend và backend
+Load balancers centralize traffic, so a single misconfigured rule can expose multiple backends at once. Security design must span from client through LB to backends, plus downstream services.
 
-Load balancer là điểm tập trung lưu lượng, nên một rule sai có thể làm nhiều backend bị lộ cùng lúc. Thiết kế bảo mật phải trải từ client qua LB đến backend, cùng các dịch vụ được gọi phía sau.
+### 11.1. Public LB and Private Backends
 
-### 11.1. Public LB và private backend
-
-Một mô hình web thường gặp:
+A common web pattern:
 
 ~~~mermaid
 flowchart LR
@@ -393,105 +392,105 @@ flowchart LR
     APP2 --> DB
 ~~~
 
-Backend ECS không cần EIP chỉ để nhận request từ LB. Security Group, network ACL, firewall hệ điều hành và route table phải cho phép **chỉ các luồng cần thiết**. Đừng mở port 8080 từ 0.0.0.0/0 vào backend vì thấy public ALB đang phục vụ Internet.
+Backend ECS instances do not need EIPs just to receive traffic from the LB. Security Groups, network ACLs, OS firewalls, and route tables must permit **only necessary flows**. Never open port 8080 from `0.0.0.0/0` on backends just because a public ALB serves the Internet.
 
-Nguồn của health check hoặc traffic forwarded có thể là IP LB/vSwitch hoặc dải nguồn cụ thể theo loại sản phẩm. Phải đọc tài liệu hiện hành và kiểm tra IP backend nhìn thấy, không tự đoán mọi health check dùng IP của trình duyệt.
+Source IPs for health checks or forwarded traffic may be LB/vSwitch local IPs or specific ranges depending on the product. Read current docs and inspect the IP seen by the backend rather than guessing health checks use browser IPs.
 
-### 11.2. ALB/WAF và NLB không cùng khả năng lọc HTTP
+### 11.2. ALB/WAF and NLB Do Not Share HTTP Filtering Capabilities
 
-Với website/API, ALB cung cấp tích hợp hoặc edition WAF theo khả năng dịch vụ, cùng một số quy tắc truy cập L7. WAF là lớp bảo vệ bổ sung, **không** thay thế authentication, authorization, kiểm tra dữ liệu đầu vào và cập nhật bản vá ứng dụng.
+For websites/APIs, ALB offers WAF integration or WAF-enabled editions per service capabilities, plus L7 access rules. WAF is an extra protective layer; it **does not** replace authentication, authorization, input validation, and application patching.
 
-NLB chủ yếu xử lý L4. Nếu cần lọc yêu cầu theo URL/cookie, kiểm tra payload HTTP, áp dụng chính sách HTTP-level hoặc routing theo tenant, cần có lớp L7 tương ứng hoặc chọn ALB.
+NLB primarily handles L4. If you need URL/cookie filtering, HTTP payload inspection, HTTP-level policies, or per-tenant routing, place an L7 layer behind it or choose ALB.
 
-### 11.3. Địa chỉ IP nguồn không luôn đến backend như dự đoán
+### 11.3. Source IP Addresses Do Not Always Reach Backends as Expected
 
-Với ALB hoặc CLB listener HTTP, địa chỉ client có thể được chuyển qua **X-Forwarded-For** hoặc header liên quan theo cấu hình. Backend cần có **trusted proxy configuration**, vì client có thể tự gửi một header X-Forwarded-For giả.
+With ALB or CLB HTTP listeners, client addresses can be passed via **X-Forwarded-For** or related headers per config. Backends need **trusted proxy configuration**, because clients can forge `X-Forwarded-For` headers directly.
 
-Với NLB, vấn đề thường là Client IP Preservation hoặc Proxy Protocol. Phân biệt **IP nguồn ở tầng mạng** với **IP được truyền trong header/gói protocol**. Chỉ dựa vào một giá trị client tự kiểm soát để cấp đặc quyền là rủi ro bảo mật.
+With NLB, the mechanism is typically Client IP Preservation or Proxy Protocol. Distinguish **network-layer source IP** from **IP passed in headers/protocol packets**. Relying blindly on a client-controlled value to grant privileges is a security risk.
 
-### 11.4. TLS end-to-end phải được vẽ theo từng chặng
+### 11.4. End-to-End TLS Must Be Mapped Hop by Hop
 
 ~~~text
-Client -- TLS --> ALB/NLB -- TLS hoặc plaintext tùy cấu hình --> Backend
+Client -- TLS --> ALB/NLB -- TLS or plaintext per config --> Backend
 ~~~
 
-Frontend HTTPS/TCPSSL không tự động đồng nghĩa TLS đến backend. Cần xác minh listener protocol, chứng chỉ, security policy, TLS version, backend protocol, trust chain, SNI và yêu cầu compliance. Nếu tổ chức cần mTLS, xác minh hỗ trợ thực tế và có thể triển khai thêm lớp xác thực phù hợp.
+Frontend HTTPS/TCPSSL does not automatically mean TLS to the backend. Verify listener protocol, certificates, security policies, TLS versions, backend protocol, trust chains, SNI, and compliance rules. If mTLS is required, verify actual support and deploy appropriate authentication layers.
 
-### 11.5. Quyền RAM và quy trình thay đổi
+### 11.5. RAM Permissions and Change Processes
 
-Người quản trị phải có quyền RAM phù hợp để xem/tạo/sửa LB, server group, listener, certificate, DNS và các rule liên quan. Không dùng AccessKey của chủ tài khoản Alibaba Cloud trong CI/CD. Các thay đổi ở LB có thể tác động toàn bộ request; nên đi qua review, audit, IaC phù hợp và kế hoạch rollback.
+Operators must hold proper RAM permissions to view/create/edit LBs, server groups, listeners, certificates, DNS, and related rules. Never use the Alibaba Cloud root account's AccessKey in CI/CD. LB changes can impact all traffic; enforce peer review, auditing, IaC where appropriate, and rollback plans.
 
-## 12. Đánh giá hiệu năng với chỉ số đúng
+## 12. Evaluating Performance with the Right Metrics
 
-Không dùng một con số QPS quảng bá để kết luận tất cả workload sẽ chạy tốt. Hãy xác định tải thực tế theo giao thức.
+Do not take a single advertised QPS figure to conclude every workload will perform well. Measure actual load by protocol.
 
-| Chỉ số | Ý nghĩa | Vì sao quan trọng |
+| Metric | Meaning | Why it matters |
 | --- | --- | --- |
-| **QPS/RPS** | Request HTTP mỗi giây | Website/API, ALB hoặc CLB HTTP |
-| **CPS** | Kết nối TCP mới mỗi giây | NLB, hệ thống client mở/ngắt liên tục |
-| **Concurrent connections** | Kết nối đang mở đồng thời | IoT, MQTT, WebSocket, TCP stream |
-| **Throughput/Bandwidth** | Lượng dữ liệu truyền mỗi giây | Video/audio, upload/download, payload lớn |
-| **Latency p50/p95/p99** | Thời gian hoàn tất request ở các phân vị | Chất lượng API, độ trễ nhạy cảm |
-| **TLS handshakes** | Khối lượng thiết lập phiên TLS | HTTPS, TCPSSL, nhiều kết nối ngắn |
-| **Rule evaluations** | Công việc xử lý các quy tắc forwarding | ALB routing phức tạp; có thể ảnh hưởng LCU |
+| **QPS/RPS** | HTTP requests per second | Websites/APIs, ALB or CLB HTTP |
+| **CPS** | New TCP connections per second | NLB, systems where clients frequently open/close connections |
+| **Concurrent connections** | Simultaneously open connections | IoT, MQTT, WebSocket, TCP streams |
+| **Throughput/Bandwidth** | Data volume transferred per second | Video/audio, upload/download, large payloads |
+| **Latency p50/p95/p99** | Request completion time at percentiles | API quality, latency-sensitive apps |
+| **TLS handshakes** | TLS session establishment load | HTTPS, TCPSSL, many short-lived connections |
+| **Rule evaluations** | Processing load for forwarding rules | Complex ALB routing; can affect LCU |
 
-Ví dụ:
+Examples:
 
-- Một web API xử lý **10.000 request/giây** qua HTTP keep-alive nhưng chỉ tạo 1.000 kết nối mới/giây: QPS cao hơn CPS nhiều.
-- Một hệ thống có **500.000 thiết bị giữ TCP lâu** nhưng mỗi phút gửi ít bản tin: số kết nối đồng thời là yếu tố quan trọng, không thể chỉ xem RPS.
-- Một dịch vụ truyền tệp có ít client nhưng tệp lớn: throughput có thể quyết định cấu hình hơn số request.
+- A web API handling **10,000 requests/second** over HTTP keep-alive but only opening 1,000 new connections/second: QPS is much higher than CPS.
+- A system with **500,000 devices holding long-lived TCP connections** sending few messages per minute: concurrent connections matter far more than RPS.
+- A file transfer service with few clients but huge files: throughput drives sizing more than request count.
 
-Những con số trên dùng để so sánh kiểu tải, **không phải benchmark hay SLA** của bất kỳ loại LB nào. Cần đo từ dữ liệu thật và xem quotas/giới hạn region.
+These figures illustrate workload profiles, **not benchmarks or SLAs** of any LB type. Measure from real data and inspect regional quotas/limits.
 
-### 12.1. LB không thay được capacity backend
+### 12.1. LB Does Not Replace Backend Capacity
 
-Có thể mở rộng LB để nhận nhiều request hơn nhưng các ECS hoặc database vẫn là điểm nghẽn. Phải xem CPU, RAM, thread pool, database connection pool, autoscaling, giới hạn cổng và tình trạng backend.
+You can scale an LB to accept more requests while ECS or databases remain the bottleneck. Monitor CPU, RAM, thread pools, database connection pools, autoscaling, port limits, and backend health.
 
-Một thuật toán round-robin có thể chia đều số request nhưng không chia đều tài nguyên tiêu thụ nếu request nặng nhẹ khác nhau. Hãy chọn thuật toán theo workload và khả năng hỗ trợ server group, có thể cân nhắc weighted least connections hoặc hashing khi phù hợp.
+Round-robin may split request counts evenly without splitting resource consumption evenly if requests vary in cost. Pick scheduling algorithms matching the workload and server group support, considering weighted least connections or hashing when appropriate.
 
-### 12.2. Sticky session có thực sự cần?
+### 12.2. Is Sticky Session Truly Necessary?
 
-Nếu ứng dụng lưu session trong bộ nhớ từng ECS và kỳ vọng user luôn vào một ECS, cân bằng tải có thể cần session persistence. Nhưng sticky session khiến việc scale hoặc failover khó hơn. Nếu có thể, nên quản lý trạng thái phiên qua cơ chế chung hoặc thiết kế stateless. Khi không thể, kiểm tra session persistence hỗ trợ theo listener/edition và test khi một backend lỗi.
+If an app stores sessions in each ECS's local memory and expects a user to always return to the same ECS, load balancing may need session persistence. Yet sticky sessions complicate scaling and failover. Whenever possible, manage session state in a shared store or design stateless services. When unavoidable, verify session persistence support per listener/edition and test backend failure behavior.
 
-## 13. Chi phí: instance, LCU, Internet và dịch vụ đi kèm
+## 13. Costs: Instance, LCU, Internet, and Supporting Services
 
-Tổng chi phí không chỉ là số LB. Với ALB/NLB theo cơ chế thanh toán hiện hành, cần xem:
+Total cost is more than just the LB count. For ALB/NLB under current billing models, check:
 
-1. **Instance fee** theo thời gian hoặc hình thức gói áp dụng.
-2. **LCU fee** theo mức sử dụng tài nguyên cân bằng tải.
-3. **Internet data transfer** khi load balancer có public access qua EIP hoặc phương thức Internet được hỗ trợ.
-4. **Chi phí đi kèm** như WAF, log, chứng chỉ trả phí nếu có, DNS, backend ECS, NAT, CEN và truyền dữ liệu giữa các mạng.
+1. **Instance fee** by duration or applicable plan.
+2. **LCU fee** by load balancer resource consumption.
+3. **Internet data transfer** when the load balancer has public access via EIP or supported Internet methods.
+4. **Associated costs** such as WAF, logs, paid certificates if any, DNS, backend ECS, NAT, CEN, and cross-network data transfer.
 
-**Load Balancer Capacity Unit (LCU)** là đơn vị định lượng mức tải. Các metric để quy đổi LCU **khác nhau giữa ALB, NLB và CLB**, và có thể khác theo loại protocol. Vì vậy không lấy công thức LCU cho NLB TCP áp cho ALB HTTPS. Nhiều dịch vụ tính LCU theo mức sử dụng cao nhất giữa các nhóm chỉ số tương ứng trong một kỳ, nhưng phải dùng công thức chính thức của đúng loại LB và cơ chế tính phí.
+**Load Balancer Capacity Unit (LCU)** quantifies load consumption. The metrics converted to LCUs **differ across ALB, NLB, and CLB**, and can vary by protocol. Never apply an NLB TCP LCU formula to ALB HTTPS. Many services bill LCUs based on the highest usage across metric dimensions during a billing period, so consult the official formula for the exact LB type and billing mode.
 
-### 13.1. Bảng dự toán mẫu
+### 13.1. Sample Budget Table
 
-| Hạng mục | Dữ liệu cần thu thập | Nơi kiểm tra |
+| Item | Data to collect | Where to check |
 | --- | --- | --- |
-| Số instance và thời gian chạy | Instance-hours | Billing/Console |
-| LCU | CPS, concurrent connections, throughput hoặc rule evaluations theo sản phẩm | Monitoring/LCU calculator |
-| EIP/Internet transfer | GB inbound/outbound theo mô hình tính phí áp dụng | EIP và Billing |
-| WAF/TLS | Edition, tính năng, khối lượng SSL offloading | Product/billing docs |
-| Logs | Dung lượng, retention, truy vấn | Logging service |
-| Backend | ECS/ACK/Function Compute/RDS và storage | Billing theo tài nguyên |
+| Instance count and runtime | Instance-hours | Billing/Console |
+| LCU | CPS, concurrent connections, throughput, or rule evaluations per product | Monitoring/LCU calculator |
+| EIP/Internet transfer | Inbound/outbound GB under applicable billing model | EIP and Billing |
+| WAF/TLS | Edition, features, SSL offloading volume | Product/billing docs |
+| Logs | Volume, retention, queries | Logging service |
+| Backends | ECS/ACK/Function Compute/RDS and storage | Per-resource billing |
 
-Không kết luận **NLB rẻ hơn ALB** hoặc ngược lại khi chưa so trên cùng workload và tính năng. Một lớp reverse proxy tự vận hành có thể giảm phí một dịch vụ nhưng tăng chi phí ECS và vận hành. Đưa chi phí đó vào quyết định.
+Do not conclude **NLB is cheaper than ALB** or vice versa without comparing identical workloads and features. Self-operating a reverse proxy layer might reduce one service's fee while raising ECS and operational costs. Factor those costs into your decision.
 
-### 13.2. Các tác động gián tiếp
+### 13.2. Indirect Cost Drivers
 
-- Ghi log quá chi tiết gây tăng chi phí lưu trữ.
-- TLS handshakes hoặc kết nối mới tăng đột biến có thể nâng LCU.
-- Public egress và đường đi qua NAT/CEN có thể tạo hóa đơn ngoài LB.
-- Multi-AZ còn phụ thuộc traffic giữa các AZ và cấu trúc backend.
-- Tạo nhiều instance tạm trong sandbox mà quên xóa có thể gây phí kéo dài.
+- Overly verbose logging increases storage costs.
+- Spikes in TLS handshakes or new connections can raise LCU consumption.
+- Public egress and paths through NAT/CEN create charges outside the LB.
+- Multi-AZ also involves cross-AZ traffic and backend sizing.
+- Spinning up temporary sandbox instances and forgetting to delete them leads to ongoing bills.
 
-Giá, quota, billing option và resource plan thay đổi theo thời điểm/region. Kiểm tra **buy page/Billing** trước khi cam kết ngân sách, không dùng một đơn giá tĩnh trong bài học.
+Pricing, quotas, billing options, and resource plans change by time/region. Check the **buy page/Billing** before committing budgets rather than relying on static numbers in a lesson.
 
-## 14. Case study 1: website thương mại điện tử
+## 14. Case Study 1: E-Commerce Website
 
-**Yêu cầu:** Website shop.example.com dùng HTTPS; đường /api/* phải đến nhóm API, /web/* đến frontend, quản lý certificate tập trung, redirect HTTP→HTTPS, health check readiness, triển khai hai AZ.
+**Requirements:** Website `shop.example.com` uses HTTPS; `/api/*` must route to the API group, `/web/*` to frontend, centralized certificate management, HTTP→HTTPS redirect, readiness health checks, deployed across two AZs.
 
-**Đề xuất: ALB.** Nhu cầu L7 dựa trên Host/Path là tiêu chí quyết định.
+**Recommendation: ALB.** L7 routing based on Host/Path is the deciding criterion.
 
 ~~~mermaid
 flowchart TD
@@ -507,7 +506,7 @@ flowchart TD
     A2 --> DB
 ~~~
 
-Ví dụ **mô tả yêu cầu**, không phải YAML đầu vào trực tiếp của Alibaba Cloud:
+**Requirement specification** example, not a direct Alibaba Cloud input YAML:
 
 ~~~yaml
 load_balancer:
@@ -530,19 +529,19 @@ load_balancer:
     expected_status: 200
 ~~~
 
-Nếu chọn NLB TCP/443, website vẫn có thể chạy khi backend là một proxy HTTP tự quản lý. Nhưng bản thân NLB không có rule /api và /web; kiến trúc sẽ phải vận hành thêm một lớp L7. Vì vậy ALB thường phù hợp hơn cho yêu cầu này.
+If NLB TCP/443 were chosen, the website could still run if backends were self-managed HTTP proxies. However, NLB itself lacks `/api` and `/web` rules; the architecture would have to operate an extra L7 layer. Therefore ALB is usually a better fit for this requirement.
 
-**Cần kiểm tra:** ALB edition, khả năng xử lý Host/Path, backend HTTPS nếu yêu cầu, nguồn health check, vSwitch IP, custom CNAME, TLS certificate và chi phí LCU.
+**Checks needed:** ALB edition, Host/Path handling, backend HTTPS if required, health check source, vSwitch IPs, custom CNAME, TLS certificate, and LCU cost.
 
-## 15. Case study 2: MQTT/IoT và UDP telemetry
+## 15. Case Study 2: MQTT/IoT and UDP Telemetry
 
-**Yêu cầu:** Nhiều thiết bị giữ kết nối TCP dài tới gateway MQTT, có thể đồng thời có luồng UDP telemetry. Hệ thống cần nhiều backend, kiểm tra healthy, bảo vệ TLS và ghi nhận IP nguồn.
+**Requirements:** Many devices hold long-lived TCP connections to an MQTT gateway, potentially alongside UDP telemetry streams. The system needs multiple backends, health checks, TLS protection, and source IP logging.
 
-**Đề xuất: NLB** với listener TCP/TCPSSL hoặc UDP phù hợp protocol thực tế.
+**Recommendation: NLB** with TCP/TCPSSL or UDP listeners matching the actual protocols.
 
 ~~~mermaid
 flowchart LR
-    IoT["Thiết bị IoT"] --> DNS["iot.example.com"]
+    IoT["IoT Devices"] --> DNS["iot.example.com"]
     DNS --> NLB["NLB L4 TCP/TCPSSL/UDP"]
     NLB --> SG["Gateway server group"]
     SG --> A["Gateway AZ-1"]
@@ -551,48 +550,48 @@ flowchart LR
     B --> P
 ~~~
 
-Khi thiết kế, phải xem:
+When designing, evaluate:
 
-- **Protocol:** MQTT thông thường sử dụng TCP; MQTTS là MQTT được bảo vệ bằng TLS. UDP telemetry là protocol riêng, không phải MQTT/TCP.
-- **Connection duration:** phiên dài, timeout, reconnect/backoff, yêu cầu sticky session.
-- **Health check:** TCP port mở có đủ phản ánh gateway còn phục vụ được không, hay cần endpoint HTTP readiness?
-- **Client IP:** preservation hoặc Proxy Protocol v2, backend có parse được header không?
-- **TLS:** vị trí kết thúc mã hóa và yêu cầu end-to-end.
-- **Security:** xác thực thiết bị, cho phép đúng nguồn/cổng, chống lạm dụng.
-- **Chi phí:** CPS, concurrent connections, throughput và traffic public.
+- **Protocol:** Standard MQTT uses TCP; MQTTS is MQTT protected by TLS. UDP telemetry is a distinct protocol, not MQTT/TCP.
+- **Connection duration:** long-lived sessions, timeouts, reconnect/backoff, sticky session needs.
+- **Health checks:** is an open TCP port enough to prove the gateway can serve, or is an HTTP readiness endpoint needed?
+- **Client IP:** preservation or Proxy Protocol v2, and whether the backend can parse the header.
+- **TLS:** where encryption terminates and end-to-end requirements.
+- **Security:** device authentication, allowing exact sources/ports, abuse prevention.
+- **Cost:** CPS, concurrent connections, throughput, and public traffic.
 
-ALB không thích hợp cho UDP tùy ý hoặc TCP binary protocol không phải HTTP. Nếu thiết bị thực tế dùng API HTTPS thay vì MQTT/TCP, có thể đánh giá ALB dựa trên giao thức mới.
+ALB is unsuitable for arbitrary UDP or non-HTTP TCP binary protocols. If devices actually switched to HTTPS APIs instead of MQTT/TCP, you could re-evaluate ALB based on the new protocol.
 
-## 16. Case study 3: giữ CLB hay nâng cấp?
+## 16. Case Study 3: Keep CLB or Upgrade?
 
-Một hệ thống ERP chạy trên ba ECS đã dùng **CLB HTTPS** nhiều năm. Website không có routing phức tạp; hệ thống hiện ổn định nhưng cần tăng số người truy cập trong tương lai.
+An ERP system running on three ECS instances has used **CLB HTTPS** for years. The site has no complex routing; the system is stable but needs to support higher future traffic.
 
-| Câu hỏi | Hành động đề xuất |
+| Question | Recommended action |
 | --- | --- |
-| Đang có nút thắt CPS/QPS/HA hay feature không? | Đo baseline trước, không kết luận từ cảm nhận |
-| Cần routing HTTP nâng cao, Ingress/WAF? | Đánh giá ALB, edition và phụ thuộc |
-| Chủ yếu là TCP/UDP và cần scale mạnh? | Đánh giá NLB |
-| CLB vẫn đáp ứng đầy đủ? | Có thể giữ CLB có kiểm soát trong thời gian chuẩn bị |
-| Có kế hoạch thay đổi với rollback? | Chỉ cutover khi kiểm thử giao thức và ứng dụng đạt yêu cầu |
+| Are there CPS/QPS/HA or feature bottlenecks? | Measure a baseline first; do not decide on intuition |
+| Need advanced HTTP routing, Ingress/WAF? | Evaluate ALB, edition, and dependencies |
+| Primarily TCP/UDP needing high scale? | Evaluate NLB |
+| Does CLB still meet all needs? | Keep CLB under control while preparing |
+| Is there a change plan with rollback? | Cut over only after protocol and app tests pass |
 
-Giữ CLB hợp lệ không có nghĩa bỏ qua đánh giá vòng đời sản phẩm. Tổ chức cần theo dõi khả năng mua mới, chính sách billing, sự khác biệt HA và tính năng của CLB hiện hành.
+Keeping a valid CLB does not mean ignoring product lifecycle reviews. Organizations must track new-purchase availability, billing policies, HA differences, and current CLB features.
 
-## 17. Thực hành cấu hình ALB/NLB trong sandbox
+## 17. Hands-On ALB/NLB Setup in a Sandbox
 
-**Điều kiện:** Có môi trường Alibaba Cloud được phép dùng, VPC/vSwitch phù hợp, backend thử nghiệm và ngân sách cho LB/EIP. Có thể thay thực hành thật bằng sơ đồ và mô phỏng nếu không có quyền tạo tài nguyên.
+**Prerequisites:** An authorized Alibaba Cloud environment, suitable VPC/vSwitches, test backends, and budget for LB/EIP. You may substitute diagrams and simulations for live steps if you lack permissions to provision resources.
 
-### Phần A — ALB HTTPS theo path
+### Part A — Path-Based ALB HTTPS
 
-1. Chuẩn bị hai server group **api-backends** và **web-backends**, mỗi nhóm có backend hợp lệ.
-2. Tạo ALB Internet-facing hoặc internal-facing theo bài toán; chọn ít nhất hai AZ nếu region hỗ trợ/yêu cầu và chuẩn bị vSwitch phù hợp.
-3. Tạo listener HTTPS/443, gắn chứng chỉ cho domain thử nghiệm.
-4. Tạo rule cho **/api/** và **/web/**; thiết lập default rule theo ý định thiết kế.
-5. Cấu hình health check đúng method, path, Host và mã phản hồi.
-6. Cấu hình **custom domain CNAME tới DNS name ALB**.
-7. Kiểm tra đường tới mỗi server group, backend healthy, status HTTP/TLS, latency và negative test.
-8. Ghi chi phí tạm tính, xóa tài nguyên test khi không còn dùng.
+1. Prepare two server groups `api-backends` and `web-backends`, each with valid backends.
+2. Create an Internet-facing or internal-facing ALB per scenario; pick at least two AZs if supported/required by region and ensure suitable vSwitches.
+3. Create an HTTPS/443 listener and attach a certificate for the test domain.
+4. Create rules for `/api/*` and `/web/*`; configure a default rule matching design intent.
+5. Configure health checks with the right method, path, Host, and expected status codes.
+6. Configure a **custom domain CNAME to the ALB DNS name**.
+7. Test routing to each server group, backend health, HTTP/TLS status, latency, and negative tests.
+8. Record estimated costs and delete test resources when done.
 
-Ví dụ kiểm thử tại môi trường đã cấu hình DNS thật:
+Example verification in an environment with real DNS configured:
 
 ~~~bash
 dig api.example.com
@@ -600,160 +599,160 @@ curl --connect-timeout 5 -i https://api.example.com/api/health
 curl --connect-timeout 5 -i https://api.example.com/web/index.html
 ~~~
 
-Không dùng tùy chọn bỏ xác minh TLS để gọi kết quả “thành công bảo mật”. Nếu hostname và chứng chỉ chưa phù hợp, cần cấu hình lại đúng.
+Never use flags that skip TLS verification to claim "security success." If hostname and certificate do not match, fix the configuration properly.
 
-### Phần B — NLB TCP cho gateway
+### Part B — NLB TCP for a Gateway
 
-1. Chuẩn bị hai TCP backend có khả năng nhận kết nối và trả lời bằng protocol thử nghiệm.
-2. Tạo NLB với listener TCP ở port phù hợp, liên kết server group.
-3. Chọn health check TCP hoặc HTTP theo khả năng backend, xác nhận backend đều Healthy.
-4. Tạo custom domain CNAME theo hướng dẫn NLB.
-5. Kiểm tra đường TCP từ client được phép và quan sát load distribution.
-6. Nếu cần IP client, xem cấu hình preservation/Proxy Protocol và thử nghiệm backend compatibility trước khi bật.
-7. Trong sandbox, mô phỏng một backend lỗi bằng cách thay trạng thái readiness hoặc dừng server theo phê duyệt; theo dõi health và phiên mới.
-8. Xem concurrent connections, CPS, throughput và chi phí dự kiến.
+1. Prepare two TCP backends able to accept connections and reply in a test protocol.
+2. Create an NLB with a TCP listener on the target port, linked to a server group.
+3. Choose TCP or HTTP health checks per backend capabilities and confirm all backends are Healthy.
+4. Create a custom domain CNAME per NLB documentation.
+5. Test TCP connectivity from an allowed client and observe load distribution.
+6. If client IP is required, check preservation/Proxy Protocol config and verify backend compatibility before enabling.
+7. In the sandbox, simulate a backend failure by toggling readiness or stopping an approved server; observe health status and new sessions.
+8. Inspect concurrent connections, CPS, throughput, and projected costs.
 
-Ví dụ:
+Example:
 
 ~~~bash
 nslookup tcp.example.com
 nc -vz -w 3 tcp.example.com 1883
 ~~~
 
-TCP connect thành công mới chỉ chứng minh khả năng thiết lập kết nối. Nó không chứng minh MQTT authentication, xử lý payload hay TLS đã đúng.
+A successful TCP connect proves only port reachability. It does not prove MQTT authentication, payload handling, or TLS works properly.
 
-### Phần C — Ma trận kiểm thử
+### Part C — Test Matrix
 
 | Test | ALB | NLB |
 | --- | --- | --- |
-| Client đi đúng hostname | CNAME/TLS hợp lệ | CNAME và cổng TCP hợp lệ |
-| Backend khỏe | Readiness trả mã đúng | TCP/HTTP check phù hợp |
-| Routing | /api và /web vào đúng nhóm | Kết nối phân phối tới gateway |
-| Negative test | Path/Host không hợp lệ không vào nhầm nhóm | Cổng không mở không nhận kết nối |
-| Backend lỗi | Request mới chuyển tới backend khỏe | Session mới không vào backend lỗi sau phát hiện |
-| Giới hạn security | Backend không lộ port public không cần thiết | IP client/Proxy Protocol đúng theo thiết kế |
-| Quan sát | HTTP status/latency/healthy count | CPS/connections/throughput/healthy count |
-| Chi phí | Instance/LCU/EIP | Instance/LCU/EIP |
+| Client hits right hostname | Valid CNAME/TLS | Valid CNAME and TCP port |
+| Healthy backends | Readiness returns right code | Appropriate TCP/HTTP check |
+| Routing | `/api` and `/web` hit right groups | Connections distributed to gateways |
+| Negative test | Invalid Path/Host does not reach wrong group | Closed ports refuse connections |
+| Backend failure | New requests shift to healthy backend | New sessions avoid failed backend after detection |
+| Security boundaries | Backends do not expose unneeded public ports | Client IP/Proxy Protocol works as designed |
+| Observability | HTTP status/latency/healthy count | CPS/connections/throughput/healthy count |
+| Cost | Instance/LCU/EIP | Instance/LCU/EIP |
 
-## 18. Di chuyển CLB sang ALB hoặc NLB
+## 18. Migrating CLB to ALB or NLB
 
-Chuyển đổi sản phẩm làm thay đổi **endpoint và cách vận hành** ngay cả khi backend không đổi. Vì vậy cần thiết kế cutover DNS/traffic và rollback.
+Switching products alters the **endpoint and operational behavior** even when backends stay the same. Therefore you need a DNS/traffic cutover and rollback plan.
 
-1. **Kiểm kê CLB:** listener, port, protocol, source IP, backend, health check, certificate, cookie/session persistence, SG/ACL, DNS/IP, metrics và giá.
-2. **Chọn đích:** CLB HTTP/HTTPS cần L7 phong phú → ALB; CLB TCP/UDP cần scale/feature mới → NLB.
-3. **So sánh hành vi:** header, TLS, backend encryption, source IP, Proxy Protocol, health check, listener timeout, sticky session, connection draining.
-4. **Tạo LB mới song song:** dựng listener và server group, kiểm tra quota/edition/region.
-5. **Test ứng dụng:** HTTP status và Host/Path, login, cookie, gRPC/WebSocket nếu dùng; TCP protocol, UDP, reconnect và TLS nếu dùng.
-6. **Đo trước/sau:** QPS/CPS, concurrent connections, bandwidth, latency, 4xx/5xx, healthy hosts và LCU.
-7. **Cutover DNS:** dùng hostname tổ chức; giảm TTL theo quy trình trước khi đổi, quan sát client cache và giữ phương án route về CLB.
-8. **Theo dõi đủ thời gian:** bao gồm phiên dài, giờ cao điểm và ít nhất một vòng deploy/health transition cần thiết.
-9. **Ngừng CLB cũ khi được phê duyệt:** cập nhật IaC, runbook và Billing sau khi xác nhận ổn định.
+1. **Inventory CLB:** listeners, ports, protocols, source IP handling, backends, health checks, certificates, cookie/session persistence, SG/ACL, DNS/IP, metrics, and cost.
+2. **Choose target:** CLB HTTP/HTTPS needing rich L7 → ALB; CLB TCP/UDP needing scale/modern features → NLB.
+3. **Compare behaviors:** headers, TLS, backend encryption, source IP, Proxy Protocol, health checks, listener timeouts, sticky sessions, connection draining.
+4. **Build new LB in parallel:** set up listeners and server groups, verify quotas/editions/region.
+5. **Test application:** HTTP status and Host/Path, login, cookies, gRPC/WebSocket if used; TCP protocol, UDP, reconnect, and TLS if used.
+6. **Measure before/after:** QPS/CPS, concurrent connections, bandwidth, latency, 4xx/5xx, healthy hosts, and LCU.
+7. **DNS cutover:** use organization hostname; lower TTL per procedure before switching, monitor client caching, and keep a path back to CLB.
+8. **Monitor sufficiently long:** covering long-lived sessions, peak hours, and at least one deployment/health transition cycle.
+9. **Decommission old CLB once approved:** update IaC, runbooks, and Billing after confirming stability.
 
-Các lỗi dễ gặp:
+Common pitfalls:
 
-- Backend nhận **X-Forwarded-For** hoặc **Host/X-Forwarded-Proto** khác kỳ vọng.
-- Health check nguồn hoặc method khác khiến tất cả backend Unhealthy.
-- Frontend TLS đúng nhưng backend protocol HTTP/HTTPS không tương thích.
-- NLB TCPSSL bật Proxy Protocol nhưng server không hiểu header.
-- NLB DNS name được dùng trực tiếp thay vì hostname CNAME riêng.
-- Sticky session hoặc timeout đổi làm mất phiên.
-- CNAME thay rồi nhưng một số client vẫn giữ TCP connection cũ.
-- Chi phí instance/LCU/EIP cao hơn dự báo.
+- Backends receive unexpected **X-Forwarded-For** or **Host/X-Forwarded-Proto**.
+- Different health check source or method marks all backends Unhealthy.
+- Frontend TLS succeeds but backend HTTP/HTTPS protocol mismatches.
+- NLB TCPSSL enables Proxy Protocol while the server cannot parse the header.
+- NLB DNS name is used directly instead of a custom CNAME hostname.
+- Changed sticky session or timeout behavior drops sessions.
+- CNAME updated yet some clients hold onto old TCP connections.
+- Instance/LCU/EIP costs exceed forecasts.
 
-**Cutover DNS thành công chưa chứng minh migration hoàn tất.** Cần kiểm tra hành vi khi mất một AZ, khi backend unhealthy và khi traffic tăng đột biến.
+**A successful DNS cutover does not prove migration is finished.** Verify behavior during an AZ loss, backend unavailability, and sudden traffic spikes.
 
-## 19. Troubleshooting: nhận diện lỗi theo triệu chứng
+## 19. Troubleshooting: Identifying Faults by Symptom
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | Remediation |
 | --- | --- | --- |
-| DNS không phân giải | Thiếu/sai CNAME, sai zone, cache chưa cập nhật | Dig/nslookup, authoritative DNS, TTL |
-| Truy cập DNS name ALB/NLB cấp sẵn gặp 403/redirect | Endpoint cấp sẵn không dành cho truy cập trực tiếp với instance mới | Dùng custom domain CNAME |
-| HTTPS certificate mismatch | Host/SNI/chứng chỉ khác nhau | Kiểm tra DNS, certificate và listener |
-| ALB trả 404 | Không khớp path/host hoặc default rule | Đối chiếu URI, Host, priority và rule |
-| ALB trả 502 | Backend protocol mismatch, backend lỗi, TLS hoặc timeout | Test trực tiếp backend, log và protocol |
-| ALB trả 503 hoặc backend Unhealthy | Không có backend đủ điều kiện hoặc health check sai | Xem health check method/path/port/status |
-| NLB TCP connect nhưng protocol lỗi | TCPSSL/backend mode sai, Proxy Protocol không tương thích | Đối chiếu listener/backend và header PROXY |
-| UDP mất gói | Route/ACL/port, backend không lắng nghe hoặc quy tắc probe sai | Kiểm thử đúng UDP payload và log |
-| Chỉ một AZ không hoạt động | VSwitch/IP capacity, SG, route, backend health | So sánh cấu hình từng AZ |
-| Backend log IP của LB thay vì client | Preservation/XFF/Proxy Protocol chưa cấu hình phù hợp | Kiểm tra loại listener/server group |
-| Chuyển DNS nhưng client còn vào CLB cũ | DNS cache hoặc giữ kết nối cũ | Theo dõi TTL, resolver và connection pool |
-| Chi phí tăng | LCU, lượng data, EIP, WAF/log hoặc traffic vòng | Đối chiếu Billing theo giờ và metrics |
+| DNS does not resolve | Missing/wrong CNAME, wrong zone, un-expired cache | `dig`/`nslookup`, authoritative DNS, TTL |
+| Direct access to ALB/NLB default DNS name gives 403/redirect | Default endpoint not meant for direct access on newer instances | Use a custom domain CNAME |
+| HTTPS certificate mismatch | Host/SNI/certificate differ | Check DNS, certificate, and listener |
+| ALB returns 404 | Path/host mismatch or default rule | Check URI, Host, priority, and rules |
+| ALB returns 502 | Backend protocol mismatch, backend error, TLS, or timeout | Test backend directly, check logs and protocol |
+| ALB returns 503 or backends Unhealthy | No eligible backends or wrong health check | Inspect health check method/path/port/status |
+| NLB TCP connects but protocol fails | Wrong TCPSSL/backend mode, incompatible Proxy Protocol | Align listener/backend and PROXY header |
+| UDP packet loss | Route/ACL/port, backend not listening, or wrong probe rule | Test with proper UDP payloads and logs |
+| Only one AZ fails | vSwitch/IP capacity, SG, route, backend health | Compare configurations per AZ |
+| Backend logs LB IP instead of client | Preservation/XFF/Proxy Protocol not configured properly | Check listener/server group type |
+| Switched DNS yet clients still reach old CLB | DNS caching or persistent old connections | Monitor TTL, resolvers, and connection pools |
+| Cost increases | LCU, data volume, EIP, WAF/logs, or hairpin traffic | Audit hourly Billing and metrics |
 
-**Phân biệt lớp lỗi:** DNS error xảy ra trước khi thiết lập kết nối; TCP timeout khác TLS handshake; HTTP 401/403 của ứng dụng có thể xảy ra khi LB hoạt động tốt. Không quy mọi 403 cho ALB hoặc mọi 502 cho sự cố mạng.
+**Separate fault layers:** DNS errors occur before connections start; TCP timeouts differ from TLS handshakes; application HTTP 401/403 can happen while the LB works properly. Never blame ALB for every 403 or blame network failures for every 502.
 
-## 20. Bài tập chọn sản phẩm
+## 20. Product Selection Exercises
 
-### Bài 1 — Multi-service HTTPS
+### Exercise 1 — Multi-service HTTPS
 
-Một ứng dụng cần /v1/* chuyển tới phiên bản cũ, /v2/* tới nhóm API mới; dùng HTTPS chung domain và nhiều AZ.
+An app needs `/v1/*` routed to the old version and `/v2/*` to the new API group, sharing an HTTPS domain across multiple AZs.
 
-**Gợi ý:** ALB. Cần chọn edition hỗ trợ path routing, cấu hình đúng listener, rule, default action, certificate, CNAME và health check.
+**Hint:** ALB. Pick an edition supporting path routing, configure listeners, rules, default action, certificate, CNAME, and health checks properly.
 
-### Bài 2 — UDP telemetry
+### Exercise 2 — UDP Telemetry
 
-Hàng nghìn gateway gửi datagram UDP qua Internet, cần server group đa AZ, không sử dụng HTTP.
+Thousands of gateways send UDP datagrams over the Internet, needing a multi-AZ server group with no HTTP involved.
 
-**Gợi ý:** NLB UDP. Kiểm tra loại backend, health check UDP, Security Group/ACL, reliability của giao thức và giám sát throughput.
+**Hint:** NLB UDP. Verify backend types, UDP health checks, Security Groups/ACLs, protocol reliability, and throughput monitoring.
 
-### Bài 3 — CLB cũ vẫn ổn định
+### Exercise 3 — Legacy CLB Still Stable
 
-Hệ thống ERP đang dùng CLB HTTPS, không có yêu cầu routing nâng cao và chưa đo được tải.
+An ERP system uses CLB HTTPS, has no advanced routing needs, and has no load measurements yet.
 
-**Gợi ý:** Tiếp tục vận hành có kiểm soát, thu thập baseline và lập kế hoạch so sánh ALB. Không di chuyển ngay khi chưa có dữ liệu và rollback.
+**Hint:** Continue controlled operations, collect a baseline, and build an ALB comparison plan. Do not migrate prematurely without data and rollback.
 
-### Bài 4 — Healthy nhưng API trả lỗi
+### Exercise 4 — Healthy Yet API Fails
 
-NLB TCP health check thành công nhưng ứng dụng trả lỗi nghiệp vụ do database không kết nối được.
+NLB TCP health checks pass while the application returns business errors because it cannot connect to the database.
 
-**Gợi ý:** TCP health chỉ kiểm tra port/khả năng thiết lập kết nối. Đánh giá HTTP readiness nếu gateway hỗ trợ, nhưng tránh để phụ thuộc chung khiến tất cả backend đồng loạt bị loại không kiểm soát.
+**Hint:** TCP health checks only verify port/connection setup. Evaluate HTTP readiness if the gateway supports it, while avoiding shared dependencies that unnecessarily knock out all backends at once.
 
-### Bài 5 — Mất client IP sau chuyển TCPSSL
+### Exercise 5 — Lost Client IP After Enabling TCPSSL
 
-Backend chỉ thấy địa chỉ của load balancer và cần log nguồn thật.
+The backend only sees the load balancer's IP and needs to log real source IPs.
 
-**Gợi ý:** Xem tài liệu NLB về Proxy Protocol v2/Client IP Preservation theo listener và server group. Không bật Proxy Protocol nếu backend không parse được.
+**Hint:** Consult NLB documentation on Proxy Protocol v2 / Client IP Preservation by listener and server group. Do not enable Proxy Protocol if the backend cannot parse it.
 
-### Bài 6 — Hai giao thức khác nhau
+### Exercise 6 — Two Different Protocols
 
-Doanh nghiệp có website HTTPS cần WAF và broker MQTT/TCP phục vụ rất nhiều thiết bị.
+A company has an HTTPS website needing WAF and an MQTT/TCP broker serving a vast fleet of devices.
 
-**Gợi ý:** Cân nhắc **ALB cho website** và **NLB cho MQTT**, mỗi loại một mục tiêu. Đánh giá chi phí riêng của hai instance cùng các kênh log và vận hành.
+**Hint:** Consider **ALB for the website** and **NLB for MQTT**, each dedicated to its workload. Evaluate separate instance costs alongside logging and operational pipelines.
 
-## 21. Checklist trước khi triển khai production
+## 21. Pre-Production Checklist
 
-- [ ] Đã xác định protocol thực tế và yêu cầu routing L4/L7.
-- [ ] Đã chọn sản phẩm dựa trên chức năng và kiểm tra edition/region.
-- [ ] Đã đối chiếu listener với backend protocol và target type.
-- [ ] Đã xác định vị trí TLS termination, chứng chỉ, SNI và backend encryption.
-- [ ] Đã cấu hình hostname của tổ chức và CNAME đúng theo quy định sản phẩm.
-- [ ] Đã kiểm tra network type public/private và đường kết nối qua VPC.
-- [ ] Đã có multi-AZ phù hợp và đủ backend khỏe ở các AZ.
-- [ ] Health check có ý nghĩa, đúng method, path, Host và expected status.
-- [ ] Backend được giới hạn SG/ACL/firewall, không phơi cổng public không cần thiết.
-- [ ] Đã xử lý client IP và trusted headers/Proxy Protocol theo loại listener.
-- [ ] Đã định nghĩa timeout, draining, session persistence và reconnect.
-- [ ] Đã thử cả positive/negative cases và backend/zone failure.
-- [ ] Đã có dashboard latency, errors, backend health, QPS/CPS/throughput.
-- [ ] Đã tính instance + LCU + Internet transfer + log/WAF và có cảnh báo chi phí.
-- [ ] Đã lưu IaC/runbook, người chịu trách nhiệm, kế hoạch cutover và rollback.
+- [ ] Identified actual protocols and L4/L7 routing requirements.
+- [ ] Selected product by capability and verified edition/region.
+- [ ] Aligned listener with backend protocol and target type.
+- [ ] Defined TLS termination point, certificates, SNI, and backend encryption.
+- [ ] Configured organization hostname and CNAME per product rules.
+- [ ] Verified public/private network type and VPC connectivity paths.
+- [ ] Designed appropriate multi-AZ layout with enough healthy backends per AZ.
+- [ ] Configured meaningful health checks with right method, path, Host, and expected status.
+- [ ] Restricted backends via SG/ACL/firewall without exposing unnecessary public ports.
+- [ ] Handled client IP and trusted headers/Proxy Protocol per listener type.
+- [ ] Defined timeouts, draining, session persistence, and reconnect behavior.
+- [ ] Tested positive/negative cases and backend/zone failures.
+- [ ] Built dashboards for latency, errors, backend health, and QPS/CPS/throughput.
+- [ ] Estimated instance + LCU + Internet transfer + logs/WAF and set budget alerts.
+- [ ] Saved IaC/runbooks, owners, cutover plan, and rollback plan.
 
-Để chọn đúng, hãy bắt đầu từ **giao thức và yêu cầu định tuyến của ứng dụng**, rồi xác minh backend, bảo mật, khả năng mở rộng, DNS và chi phí. **ALB** thường là lựa chọn chính cho HTTP/HTTPS với routing theo nội dung; **NLB** nổi bật cho TCP/UDP và kết nối quy mô lớn; **CLB** cần được cân nhắc theo khả năng tương thích và lộ trình hệ thống hiện có.
+To choose correctly, start from **the application's actual protocol and routing requirements**, then verify backends, security, scalability, DNS, and cost. **ALB** is typically the primary choice for HTTP/HTTPS with content routing; **NLB** excels at TCP/UDP and high-scale connections; **CLB** should be evaluated in light of compatibility and existing-system roadmaps.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official Reference Documentation
 
-Các tài liệu Alibaba Cloud dưới đây dùng để kiểm tra tính năng, phiên bản, giới hạn và giá tại thời điểm triển khai:
+The Alibaba Cloud documents below are used to verify features, editions, limits, and pricing at deployment time:
 
-1. [Server Load Balancer product family overview](https://www.alibabacloud.com/help/en/slb/product-overview/slb-overview) — định vị CLB, ALB và NLB.
-2. [What is Application Load Balancer?](https://www.alibabacloud.com/help/en/slb/application-load-balancer/what-is-alb) — use case HTTP/HTTPS/QUIC và cloud-native.
-3. [ALB Edition Feature Comparison](https://www.alibabacloud.com/help/en/slb/application-load-balancer/functional-characteristics) — các tính năng theo edition.
-4. [Create and manage ALB listeners](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-listeners) — listener và protocol.
-5. [ALB server groups](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group) — backend protocol và health checks.
-6. [What is Network Load Balancer?](https://www.alibabacloud.com/help/en/slb/network-load-balancer/product-overview/what-is-nlb/) — listener và backend.
-7. [NLB versus CLB features](https://www.alibabacloud.com/help/en/slb/network-load-balancer/product-overview/functions-and-features/) — so sánh L4.
+1. [Server Load Balancer product family overview](https://www.alibabacloud.com/help/en/slb/product-overview/slb-overview) — positioning CLB, ALB, and NLB.
+2. [What is Application Load Balancer?](https://www.alibabacloud.com/help/en/slb/application-load-balancer/what-is-alb) — HTTP/HTTPS/QUIC and cloud-native use cases.
+3. [ALB Edition Feature Comparison](https://www.alibabacloud.com/help/en/slb/application-load-balancer/functional-characteristics) — features by edition.
+4. [Create and manage ALB listeners](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-listeners) — listeners and protocols.
+5. [ALB server groups](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group) — backend protocols and health checks.
+6. [What is Network Load Balancer?](https://www.alibabacloud.com/help/en/slb/network-load-balancer/product-overview/what-is-nlb/) — listeners and backends.
+7. [NLB versus CLB features](https://www.alibabacloud.com/help/en/slb/network-load-balancer/product-overview/functions-and-features/) — L4 comparison.
 8. [CLB listeners](https://www.alibabacloud.com/help/en/slb/classic-load-balancer/user-guide/listener-overview/) — TCP, UDP, HTTP, HTTPS.
-9. [Configure CNAME for ALB](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-cname-resolution-for-alb) và [NLB instance DNS](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/nlb-instance/) — thiết kế tên miền.
+9. [Configure CNAME for ALB](https://www.alibabacloud.com/help/en/slb/application-load-balancer/configure-cname-resolution-for-alb) and [NLB instance DNS](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/nlb-instance/) — domain design.
 10. [NLB health checks](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/nlb-health-check-overview/) — TCP/HTTP/UDP checks.
-11. [Client IP through NLB](https://www.alibabacloud.com/help/en/slb/network-load-balancer/use-cases/obtain-client-ip-addresses) — IP preservation và Proxy Protocol.
-12. [ALB billing](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-billing-rules) và [NLB billing](https://www.alibabacloud.com/help/en/slb/network-load-balancer/product-overview/nlb-billable-items) — đơn vị tính phí.
+11. [Client IP through NLB](https://www.alibabacloud.com/help/en/slb/network-load-balancer/use-cases/obtain-client-ip-addresses) — IP preservation and Proxy Protocol.
+12. [ALB billing](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-billing-rules) and [NLB billing](https://www.alibabacloud.com/help/en/slb/network-load-balancer/product-overview/nlb-billable-items) — billing units.
 
-Các liên kết mô tả sản phẩm ở thời điểm công bố. Khi đưa hệ thống thực lên Alibaba Cloud, phải xác nhận lại tính năng được hỗ trợ trong **region, edition và tài khoản** đang sử dụng, cùng bảng giá và quota mới nhất.
+Links describe products as of publication. Before deploying a real system onto Alibaba Cloud, confirm supported features in your **region, edition, and account**, along with the latest pricing and quotas.

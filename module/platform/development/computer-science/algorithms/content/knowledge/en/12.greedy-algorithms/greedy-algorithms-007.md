@@ -1,153 +1,153 @@
-# Lập lịch để giảm độ trễ lớn nhất
+# Scheduling to Minimize Maximum Lateness
 
-Trong một hệ thống có nhiều công việc cần thực hiện trên **một máy duy nhất**, mỗi công việc có thời lượng xử lý và hạn hoàn thành. Nếu thực hiện một công việc quá muộn, công việc đó có thể vượt quá hạn chót. Câu hỏi là: **nên xếp các công việc theo thứ tự nào để độ trễ lớn nhất của cả lịch là nhỏ nhất?**
+In a system with multiple jobs to execute on a **single machine**, each job has a processing duration and a due date. If a job executes too late, it may miss its deadline. The question is: **in what order should the jobs be scheduled so that the maximum lateness across the entire schedule is minimized?**
 
-Đây là một bài toán tiêu biểu của **thuật toán tham lam (greedy algorithms)**. Trong mô hình cơ bản, quy tắc tối ưu rất ngắn: **xếp công việc theo hạn hoàn thành tăng dần — Earliest Due Date (EDD)**. Điều đáng học không chỉ là nhớ quy tắc EDD, mà là hiểu chính xác mô hình áp dụng, phân biệt độ trễ có dấu với độ quá hạn, và chứng minh vì sao đổi chỗ hai công việc sai thứ tự không làm mục tiêu xấu đi.
+This is a classic **greedy algorithm** problem. In the basic model, the optimal rule is very short: **order jobs by due date ascending — Earliest Due Date (EDD)**. What matters most is not merely memorizing EDD, but understanding the exact model where it applies, distinguishing signed lateness from tardiness, and proving why swapping two misordered jobs never worsens the objective.
 
-Bài học nằm trong nhóm **Tham lam** của Computer Science Algorithms; bao gồm đặc tả, ví dụ, giả mã, lập luận đổi chỗ kề nhau, hiện thực Java 17+, kiểm thử bằng vét cạn, những mô hình mà EDD không còn tự động đúng và bài tập vận dụng.
+This lesson belongs to the **Greedy Algorithms** topic of Computer Science Algorithms; it covers the specification, examples, pseudocode, adjacent-swap proof, Java 17+ implementation, brute-force testing, models where EDD no longer automatically holds, and practice exercises.
 
-## 1. Đặc tả một máy, tất cả công việc sẵn sàng tại thời điểm 0
+## 1. Single-Machine Specification, All Jobs Ready at Time 0
 
-Cho n công việc J1, J2, ..., Jn. Mỗi công việc i có:
+Given n jobs J1, J2, ..., Jn. Each job i has:
 
-- **p_i:** thời gian xử lý (processing time), p_i ≥ 0.
-- **d_i:** hạn mong muốn hoàn thành (due date/deadline), có thể là số nguyên âm, 0 hoặc dương theo cùng mốc thời gian.
-- **id_i:** mã nhận dạng công việc để trả lại thứ tự theo dữ liệu gốc.
+- **p_i:** processing time, p_i ≥ 0.
+- **d_i:** desired due date / deadline, which can be a negative, zero, or positive integer on the same timeline.
+- **id_i:** job identifier to preserve and report identity from the original data.
 
-Giả thiết cơ bản:
+Basic assumptions:
 
-1. Có **một máy** và mỗi thời điểm chỉ thực hiện nhiều nhất một công việc.
-2. Tất cả công việc **đã sẵn sàng tại thời điểm 0**; không có release time r_i khác nhau.
-3. Một công việc khi bắt đầu sẽ chạy liên tục tới hết; **không ngắt để làm việc khác** (non-preemptive).
-4. Không có thời gian chuyển đổi/cài đặt phụ thuộc thứ tự, không có ràng buộc công việc trước–sau.
-5. Mọi công việc đều phải được xử lý; không được bỏ công việc có hạn khó đạt.
-6. Mục tiêu là **giảm giá trị lớn nhất của độ trễ hoàn thành có dấu** trong toàn bộ lịch.
+1. There is **one machine**, and at most one job executes at any time.
+2. All jobs are **ready at time 0**; there are no differing release times r_i.
+3. Once started, a job runs continuously until finished; **no preemption** is allowed.
+4. No sequence-dependent setup/switching times, and no precedence constraints between jobs.
+5. Every job must be processed; jobs with tight deadlines cannot be dropped.
+6. The goal is to **minimize the maximum signed completion lateness** over the entire schedule.
 
-Với các giả thiết này, một lịch không có khoảng rỗi giữa các công việc là đủ để đạt tối ưu: nếu tất cả việc đều sẵn sàng thì xóa một khoảng rỗi chỉ giúp công việc phía sau kết thúc sớm hơn hoặc không đổi, không làm tăng độ trễ của công việc nào.
+Under these assumptions, an idle-free schedule suffices for optimality: since all jobs are ready, removing an idle gap can only make subsequent jobs finish earlier or at the same time, never increasing any job's lateness.
 
-Đây chính là lớp bài toán lập lịch một máy tối thiểu hóa **maximum lateness**, thường ký hiệu **1||L_max** trong ký pháp scheduling. Nếu thay đổi giả thiết, cần chứng minh lại quy tắc chứ không mặc nhiên dùng EDD.
+This is the single-machine scheduling class minimizing **maximum lateness**, commonly denoted **1||L_max** in scheduling notation. If assumptions change, the rule must be re-proved rather than applying EDD blindly.
 
-## 2. Độ trễ L_i khác độ quá hạn T_i
+## 2. Lateness L_i Differs from Tardiness T_i
 
-Với lịch cố định, công việc i bắt đầu tại S_i, hoàn tất ở C_i = S_i + p_i. Đặt:
+For a fixed schedule, job i starts at S_i and finishes at C_i = S_i + p_i. Define:
 
 ~~~text
-L_i = C_i - d_i                 (lateness: độ trễ có dấu)
-T_i = max(0, C_i - d_i)         (tardiness: phần quá hạn, luôn không âm)
+L_i = C_i - d_i                 (lateness: signed lateness)
+T_i = max(0, C_i - d_i)         (tardiness: overdue portion, always nonnegative)
 L_max = max_i L_i
-T_max = max_i T_i = max(0, L_max), với n > 0.
+T_max = max_i T_i = max(0, L_max), for n > 0.
 ~~~
 
-**Lateness có thể âm.** L_i = −7 nghĩa là công việc hoàn thành sớm hơn hạn 7 đơn vị thời gian; L_i = 0 nghĩa là vừa đúng hạn; L_i = 4 nghĩa là muộn 4 đơn vị. Tardiness không mang phần âm: hoàn thành trước hạn thì T_i = 0.
+**Lateness can be negative.** L_i = −7 means the job finishes 7 time units early; L_i = 0 means right on time; L_i = 4 means 4 units late. Tardiness has no negative part: finishing early gives T_i = 0.
 
-Chúng là hai chỉ số khác nhau, nhưng khi tối ưu **giá trị lớn nhất** trên cùng tập lịch, EDD cũng tối ưu T_max, bởi hàm x → max(0,x) là không giảm. Điều đó **không có nghĩa** EDD luôn tối ưu tổng số đơn vị quá hạn, tổng thời gian hoàn thành, số việc quá hạn hoặc mục tiêu có trọng số.
+They are two distinct metrics, yet when optimizing the **maximum** over the same schedule set, EDD also optimizes T_max because x → max(0,x) is non-decreasing. That does **not** mean EDD always optimizes total tardiness, total completion time, number of late jobs, or weighted objectives.
 
-**Trường hợp không có công việc:** về toán học, max của tập độ trễ rỗng không có giá trị số thông thường. Chương trình trong bài quy ước **trả 0** cho L_max của lịch rỗng để API dễ sử dụng; đây là quy ước tường minh, không phải một định lý rằng max của tập rỗng bằng 0.
+**Empty job set:** mathematically, the maximum of an empty set of lateness values has no standard numeric value. The program in this lesson adopts the convention of **returning 0** for L_max of an empty schedule for API convenience; this is an explicit convention, not a theorem that max(∅) = 0.
 
-## 3. Tính độ trễ của một thứ tự cụ thể
+## 3. Computing Lateness of a Specific Ordering
 
-Giả sử máy bắt đầu hoạt động tại thời điểm 0, không có thời gian rỗi. Với thứ tự công việc π = [π1, π2, ..., πn]:
+Assume the machine starts at time 0 with no idle time. For a job ordering π = [π1, π2, ..., πn]:
 
 ~~~text
 C(π1) = p(π1)
 C(π2) = p(π1) + p(π2)
 ...
-C(πk) = tổng p(πj) với j từ 1 tới k
+C(πk) = sum of p(πj) for j from 1 to k
 
 L(πk) = C(πk) - d(πk)
-L_max(π) = max các L(πk).
+L_max(π) = max of all L(πk).
 ~~~
 
-Mục tiêu là tìm hoán vị π sao cho **L_max(π) là nhỏ nhất**. Chú ý giá trị tối ưu có thể âm: nếu mọi công việc đều hoàn tất sớm, độ trễ lớn nhất vẫn là một số âm.
+The goal is to find a permutation π such that **L_max(π) is minimized**. Note that the optimal value can be negative: if all jobs finish early, the maximum lateness is still a negative number.
 
-Một cách thử trực tiếp là liệt kê tất cả n! hoán vị, tính L_max từng lịch và lấy giá trị nhỏ nhất. Cách đó giúp xây dựng *oracle* kiểm thử với n nhỏ, nhưng n! tăng quá nhanh để dùng cho đầu vào lớn.
+A direct approach enumerates all n! permutations, computes L_max for each schedule, and takes the minimum. That builds a test *oracle* for small n, but n! grows far too fast for large inputs.
 
-Khi phân tích phải phân biệt **giá trị kết quả** (một số) với **lịch tối ưu** (thứ tự ID). Bài toán yêu cầu lập lịch nên một hiện thực hữu ích nên cung cấp cả thứ tự lẫn L_max, không chỉ công bố giá trị nhỏ nhất.
+In analysis, distinguish the **result value** (a number) from the **optimal schedule** (the ordering of IDs). Since the problem asks for scheduling, a useful implementation should supply both the order and L_max, not merely print the minimum value.
 
-## 4. Quy tắc tham lam EDD (Earliest Due Date)
+## 4. The EDD (Earliest Due Date) Greedy Rule
 
-**Chiến lược:** sắp xếp tất cả công việc theo d_i tăng dần, sau đó xử lý tuần tự theo thứ tự này từ thời điểm 0, không cố ý chờ.
+**Strategy:** sort all jobs by d_i ascending, then process sequentially from time 0 without intentional waiting.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 EDD(jobs):
-    kiểm tra đầu vào và các tiền điều kiện
-    sắp jobs theo (deadline tăng dần, ID tăng dần khi cùng deadline)
+    validate input and preconditions
+    sort jobs by (deadline ascending, ID ascending on equal deadline)
     completion = 0
-    maximumLateness = -vô_cùng
+    maximumLateness = -infinity
 
-    với từng job trong thứ tự đã sắp:
+    for each job in sorted order:
         completion = completion + job.processing
         lateness = completion - job.deadline
         maximumLateness = max(maximumLateness, lateness)
 
-    trả về (thứ tự công việc, maximumLateness)
+    return (job ordering, maximumLateness)
 ~~~
 
-Sắp theo ID khi d_i bằng nhau **chỉ để kết quả xác định**, không phải điều kiện để đạt tối ưu. Với các công việc cùng hạn d, tổng thời gian của nhóm không đổi, nên max lateness của nhóm vẫn phụ thuộc vào thời điểm hoàn tất **công việc cuối cùng trong nhóm**, bất kể thứ tự nội bộ (nếu p ≥ 0).
+Sorting by ID when d_i ties **only makes output deterministic**, not a requirement for optimality. For jobs sharing the same deadline d, the group's total processing time is constant, so the group's max lateness depends on the completion time of the **last job in the group**, regardless of internal order (assuming p ≥ 0).
 
-**Điểm quan trọng:** EDD dựa trên hạn d_i, **không dựa trên p_i**. Không phải lúc nào việc ngắn hơn cũng phải được làm trước. Ưu tiên thời lượng ngắn nhất (SPT) là một quy tắc khác, thường gắn với mục tiêu tổng thời gian hoàn thành chứ không bảo đảm tối ưu L_max.
+**Key point:** EDD is based on due date d_i, **not on p_i**. Shorter jobs do not always come first. Prioritizing shortest processing time (SPT) is a different rule, typically linked to minimizing total completion time rather than guaranteeing minimum L_max.
 
-## 5. Ví dụ: EDD so với ưu tiên việc ngắn nhất
+## 5. Example: EDD vs. Shortest Job First
 
-Xét bốn công việc:
+Consider four jobs:
 
-| ID | Thời lượng p | Hạn d |
+| ID | Duration p | Deadline d |
 | --- | ---: | ---: |
 | 1 | 4 | 4 |
 | 2 | 1 | 100 |
 | 3 | 3 | 6 |
 | 4 | 2 | 7 |
 
-EDD sắp theo hạn **[1, 3, 4, 2]**. Không chèn thời gian rỗi:
+EDD orders by due date **[1, 3, 4, 2]**. Without idle time:
 
-| Thứ tự EDD | p | d | Thời điểm C hoàn tất | L = C−d |
+| EDD order | p | d | Completion C | L = C−d |
 | --- | ---: | ---: | ---: | ---: |
 | 1 | 4 | 4 | 4 | 0 |
 | 3 | 3 | 6 | 7 | 1 |
 | 4 | 2 | 7 | 9 | 2 |
 | 2 | 1 | 100 | 10 | −90 |
 
-Vậy **L_max(EDD) = 2**. Công việc 4 trễ nhiều nhất 2 đơn vị; công việc 2 hoàn thành trước hạn tới 90 đơn vị.
+Thus **L_max(EDD) = 2**. Job 4 is latest by 2 units; job 2 finishes 90 units ahead of its deadline.
 
-Nếu dùng SPT, thứ tự là **[2, 4, 3, 1]**:
+If using SPT, the order is **[2, 4, 3, 1]**:
 
-| Thứ tự SPT | p | d | C | L = C−d |
+| SPT order | p | d | C | L = C−d |
 | --- | ---: | ---: | ---: | ---: |
 | 2 | 1 | 100 | 1 | −99 |
 | 4 | 2 | 7 | 3 | −4 |
 | 3 | 3 | 6 | 6 | 0 |
 | 1 | 4 | 4 | 10 | 6 |
 
-**L_max(SPT) = 6**, lớn hơn 2. Đây là phản ví dụ trực tiếp cho lời khẳng định “việc ngắn nhất trước luôn giảm độ trễ lớn nhất”.
+**L_max(SPT) = 6**, larger than 2. This is a direct counterexample to the claim "shortest job first always minimizes maximum lateness."
 
-Nếu tất cả công việc đều hoàn thành trước hạn, chẳng hạn công việc p=2 và p=1 cùng hạn 10, EDD kết thúc tại 2 và 3, có L bằng −8 và −7, nên **L_max = −7**, nhưng **T_max = 0**. Đó không phải mâu thuẫn: hai chỉ số có định nghĩa khác nhau.
+If all jobs finish early, e.g., jobs p=2 and p=1 both with deadline 10, EDD finishes at 2 and 3, giving L equal to −8 and −7, so **L_max = −7**, whereas **T_max = 0**. There is no contradiction: the two metrics have different definitions.
 
-## 6. Bất biến của lịch EDD sau khi sắp xếp
+## 6. Invariant of the EDD Schedule After Sorting
 
-Sau khi sắp công việc, ta có:
+After sorting the jobs, we have:
 
 ~~~text
 d(π1) <= d(π2) <= ... <= d(πn).
 ~~~
 
-Trong vòng lặp xây dựng lịch:
+In the schedule-building loop:
 
-- completion là tổng thời gian xử lý của tất cả công việc đã đi qua.
-- maximumLateness là giá trị lớn nhất của C_i − d_i trong **các công việc đã được xử lý**.
-- Danh sách công việc đã xử lý là một tiền tố của thứ tự deadline không giảm.
-- Nếu chưa xử lý công việc nào, completion = 0; maximumLateness khởi tạo bằng Long.MIN_VALUE và chỉ được dùng với lịch không rỗng.
+- `completion` is the sum of processing times of all jobs processed so far.
+- `maximumLateness` is the maximum of C_i − d_i across **all processed jobs**.
+- The processed jobs form a prefix of the non-decreasing deadline order.
+- Before any job is processed, `completion = 0`; `maximumLateness` is initialized to `Long.MIN_VALUE` and used only for non-empty schedules.
 
-Mỗi lượt cộng p_i vào completion, tính đúng thời điểm hoàn tất của công việc hiện tại rồi cập nhật maximumLateness. Sau n lượt, biến lưu max của toàn bộ n giá trị L_i. Đây là **bất biến tính toán của chương trình**, giúp chứng minh giá trị của lịch đã tạo được tính chính xác.
+Each iteration adds p_i to `completion`, computes the exact completion time of the current job, and updates `maximumLateness`. After n iterations, the variable holds the max of all n values L_i. This is the **computational invariant of the program**, proving that the reported value of the constructed schedule is calculated accurately.
 
-Tuy nhiên, biết chương trình tính đúng L_max của lịch EDD **chưa đủ** để nói lịch EDD tối ưu so với mọi hoán vị. Cần thêm lập luận tham lam dựa trên đổi chỗ.
+However, knowing the program accurately computes L_max of the EDD schedule is **not enough** to claim EDD is optimal over all permutations. We still need the greedy proof via swapping.
 
-## 7. Chứng minh tối ưu bằng phép đổi chỗ hai công việc kề nhau
+## 7. Proving Optimality by Swapping Two Adjacent Jobs
 
-Xét một lịch không có thời gian rỗi với hai công việc **i rồi j** đứng kề nhau, nhưng bị **ngược thứ tự hạn**: d_i > d_j. Gọi t là thời điểm bắt đầu công việc i, với thời lượng p_i, p_j ≥ 0.
+Consider an idle-free schedule with two adjacent jobs **i then j** that are **out of deadline order**: d_i > d_j. Let t be the start time of job i, with durations p_i, p_j ≥ 0.
 
-**Trước khi đổi** thứ tự i, j:
+**Before swapping** i and j:
 
 ~~~text
 C_i = t + p_i
@@ -157,9 +157,9 @@ C_j = t + p_i + p_j
 L_j = t + p_i + p_j - d_j
 ~~~
 
-Vì p_j ≥ 0 và d_i > d_j, ta có **L_j ≥ L_i**. Như vậy độ trễ lớn nhất của **cặp cũ** bằng L_j.
+Because p_j ≥ 0 and d_i > d_j, we have **L_j ≥ L_i**. Thus the maximum lateness of the **old pair** equals L_j.
 
-**Sau khi đổi** thứ tự thành j, i:
+**After swapping** to j, i:
 
 ~~~text
 C'_j = t + p_j
@@ -171,87 +171,87 @@ L'_i = t + p_i + p_j - d_i
      <= t + p_i + p_j - d_j = L_j
 ~~~
 
-Cả hai độ trễ sau đổi đều **không vượt độ trễ L_j của cặp trước đổi**. Các công việc **đứng trước** cặp không đổi, và các công việc **đứng sau** cặp bắt đầu đúng cùng thời điểm như trước vì tổng p_i + p_j không đổi. Do đó **L_max của toàn lịch không tăng** khi đổi một cặp kề nhau bị ngược deadline.
+Both lateness values after the swap **do not exceed the lateness L_j of the pre-swap pair**. Jobs **before** the pair are unchanged, and jobs **after** the pair start at the exact same time as before because total p_i + p_j is unchanged. Therefore, **L_max of the entire schedule does not increase** when swapping an adjacent pair with inverted deadlines.
 
-Bất kỳ thứ tự công việc nào cũng có thể được chuyển thành thứ tự deadline không giảm bằng một chuỗi hữu hạn các phép đổi cặp kề nhau bị ngược (tương tự quá trình bubble sort). Mỗi phép đổi không làm L_max tăng. Vì thế, **từ một lịch tối ưu bất kỳ, có thể tạo lịch EDD có L_max không lớn hơn tối ưu; do đó EDD cũng tối ưu.**
+Any job ordering can be transformed into non-decreasing deadline order by a finite sequence of adjacent swaps of inverted pairs (just like bubble sort). Each swap does not increase L_max. Hence, **starting from any optimal schedule, we can construct an EDD schedule with L_max no greater than optimal; thus EDD is also optimal.**
 
-Đây là **exchange argument** tiêu biểu của thuật toán tham lam: chứng minh một lựa chọn theo quy tắc tham lam có thể đưa vào một nghiệm tối ưu mà không làm nghiệm kém đi, rồi lặp lại.
+This is a classic **exchange argument** in greedy algorithms: proving a choice following the greedy rule can be moved into an optimal solution without worsening it, and repeating.
 
-## 8. Vì sao được bỏ mọi thời gian chờ cố ý?
+## 8. Why Can All Intentional Idle Time Be Eliminated?
 
-Lập luận đổi chỗ ở trên xét lịch xử lý liên tục, không có khoảng rỗi. Điều đó là hợp lệ nhờ giả thiết **mọi việc sẵn sàng từ thời điểm 0**.
+The swap argument above examines continuous processing with no idle gaps. This is valid thanks to the assumption that **all jobs are ready at time 0**.
 
-Giả sử một lịch có khoảng máy rỗi trước một hoặc nhiều công việc. Dịch chuyển những công việc phía sau về sớm hơn mà vẫn giữ nguyên thứ tự, xóa khoảng rỗi đó. Vì không có release time hay ràng buộc trước–sau, tất cả công việc được dịch vẫn thực hiện hợp lệ. Thời điểm hoàn thành C_i của chúng **không tăng**, nên từng L_i = C_i−d_i cũng không tăng; max của chúng không tăng.
+Suppose a schedule has an idle gap before one or more jobs. Shift those subsequent jobs earlier while keeping their order intact, removing the idle gap. Since there are no release times or precedence constraints, all shifted jobs remain valid. Their completion times C_i **do not increase**, so each L_i = C_i−d_i does not increase either; their maximum does not increase.
 
-Lặp lại với mọi khoảng rỗi sẽ cho một lịch không chờ có L_max không lớn hơn lịch ban đầu. Vậy tồn tại **ít nhất một lịch tối ưu không có thời gian rỗi cố ý**, đủ để áp dụng chứng minh đổi chỗ.
+Repeating for every idle gap yields an idle-free schedule with L_max no greater than the original schedule. Thus **at least one optimal schedule exists with no intentional idle time**, justifying the swap proof.
 
-**Khi có release time:** dịch một công việc về trước thời điểm nó sẵn sàng có thể làm lịch vô hiệu. Khi đó lập luận này hỏng, và EDD không còn là đáp án tối ưu tổng quát của bài toán mở rộng.
+**When release times exist:** shifting a job earlier than its release time can make the schedule invalid. That breaks this step, and EDD is no longer universally optimal for the extended problem.
 
-## 9. Ràng buộc áp dụng, trường hợp hòa và dữ liệu bất thường
+## 9. Applicability Constraints, Ties, and Unusual Inputs
 
-Bài toán thực tế cần xác nhận từng giả thiết trước khi dùng EDD:
+Real-world problems require verifying every assumption before applying EDD:
 
-| Yếu tố | Bài toán EDD chuẩn trong bài | Nếu thay đổi |
+| Factor | Standard EDD problem here | If changed |
 | --- | --- | --- |
-| Số máy | Một | Nhiều máy cần mô hình riêng |
-| Thời điểm sẵn sàng | Tất cả từ t = 0 | Release time có thể làm phải chờ, có thể phá tối ưu EDD |
-| Ngắt việc | Không ngắt | Preemption làm không gian lịch khác đi |
-| Độ dài xử lý | p ≥ 0 | p âm vô nghĩa trong mô hình thời lượng |
-| Hạn công việc | Deadline d, có thể trùng hoặc âm | Dữ liệu cần dùng cùng hệ quy chiếu thời gian |
-| Ràng buộc trước–sau | Không có | Có precedence thì không thể tự ý đổi thứ tự |
-| Chi phí setup | Không có | Setup phụ thuộc thứ tự làm tổng thời gian thay đổi khi đổi chỗ |
-| Mục tiêu | Min L_max, hoặc tương đương min T_max | Min tổng tardiness, số việc trễ, chi phí có trọng số là bài khác |
+| Number of machines | One | Multiple machines require separate models |
+| Ready times | All from t = 0 | Release times may force waiting, breaking EDD optimality |
+| Preemption | Non-preemptive | Preemption changes the schedule space |
+| Processing length | p ≥ 0 | Negative p is meaningless in duration models |
+| Job deadlines | Deadline d, may tie or be negative | Data must share a single time reference |
+| Precedence constraints | None | Precedence forbids arbitrary reordering |
+| Setup costs | None | Sequence-dependent setup changes total time upon swapping |
+| Objective | Min L_max, or equivalently min T_max | Min total tardiness, late count, weighted cost are different problems |
 
-**Deadline trùng:** nếu hai công việc có cùng d, chọn thứ tự bất kỳ giữa chúng không đổi max độ trễ của cặp khi mọi p ≥ 0 và hai việc liên tiếp. Chương trình xếp theo ID tăng dần để dễ kiểm thử và tái hiện.
+**Tied deadlines:** if two jobs share the same d, any order between them leaves the pair's max lateness unchanged when p ≥ 0 and the two jobs are consecutive. The program sorts by ascending ID for testability and reproducibility.
 
-**Deadline âm:** công việc có hạn trước thời điểm 0 có thể luôn trễ; công thức và chứng minh EDD vẫn đúng nếu số học biểu diễn được. Không được suy diễn rằng deadline âm là đầu vào không hợp lệ trừ khi đề bài quy định như vậy.
+**Negative deadlines:** a job whose due date precedes time 0 may always be late; the EDD formula and proof still hold if arithmetic represents it. Never assume negative deadlines are invalid input unless the problem statement specifies so.
 
-**p = 0:** công việc độ dài 0 không làm thời điểm hoàn thành tăng, vẫn có thể có độ trễ; phép chứng minh đổi chỗ dùng p ≥ 0 nên chấp nhận trường hợp 0. Nếu ứng dụng thực tế không muốn các công việc không thời lượng, có thể siết đầu vào p > 0.
+**p = 0:** a zero-duration job does not advance completion time yet still has a lateness; the swap proof uses p ≥ 0 and therefore accepts 0. If a real application dislikes zero-duration jobs, input validation can tighten to p > 0.
 
-## 10. Phản ví dụ khi có thời điểm phát hành công việc
+## 10. Counterexample When Release Times Exist
 
-Xét hai công việc và một máy:
+Consider two jobs on one machine:
 
-- A: sẵn sàng lúc **r_A=0**, p_A=5, d_A=100.
-- B: sẵn sàng lúc **r_B=1**, p_B=1, d_B=2.
+- A: ready at **r_A=0**, p_A=5, d_A=100.
+- B: ready at **r_B=1**, p_B=1, d_B=2.
 
-Nếu tại t=0 bắt đầu ngay công việc A (vì B chưa sẵn sàng), thì A kết thúc lúc 5, B chạy từ 5 tới 6 và trễ **6−2=4**. L_max của lịch này là 4.
+If at t=0 we immediately start job A (since B is not ready yet), A finishes at 5, B runs from 5 to 6 and is late by **6−2=4**. L_max of this schedule is 4.
 
-Nếu máy **cố ý chờ tới t=1**, làm B trong [1,2) rồi A trong [2,7), ta có L_B=0 và L_A=7−100=−93, nên **L_max=0**, tốt hơn.
+If the machine **intentionally waits until t=1**, running B in [1,2) and then A in [2,7), we get L_B=0 and L_A=7−100=−93, so **L_max=0**, which is better.
 
-Ở đây ta không thể làm B ngay tại thời điểm 0 theo thứ tự EDD của danh sách gốc vì B chưa sẵn sàng. Đồng thời, việc loại bỏ thời gian rỗi từ lịch thứ hai làm B vi phạm release time. Vì vậy chứng minh EDD của mô hình chuẩn **không được chuyển nguyên xi** sang bài toán có release dates.
+Here we cannot run B immediately at time 0 according to the raw list's EDD order because B is not ready. Meanwhile, removing idle time from the second schedule causes B to violate its release time. Thus the standard model's EDD proof **cannot be transferred as-is** to the release-date problem.
 
-Phản ví dụ này không nói mọi biến thể EDD đều vô ích với release times; nó nói **một quy tắc EDD tĩnh, không ngắt và không xét quyết định chờ không có bảo đảm tối ưu L_max trong mô hình mở rộng**.
+This counterexample does not say every EDD variant is useless with release times; it says **a static, non-preemptive, idle-free EDD rule has no guarantee of minimizing L_max in the extended model**.
 
-## 11. Độ phức tạp của thuật toán và chi phí khôi phục lịch
+## 11. Algorithm Complexity and Schedule Reconstruction Cost
 
-Đối với n công việc:
+For n jobs:
 
-1. Sao chép mảng Job[] để giữ nguyên thứ tự đầu vào: O(n) thời gian và O(n) bộ nhớ cho mảng tham chiếu.
-2. Kiểm tra null, p ≥ 0 và ID phân biệt: O(n) thời gian trung bình với HashSet và O(n) bộ nhớ thêm.
-3. Sắp xếp theo deadline rồi ID: O(n log n) thời gian ở trường hợp tổng quát; bộ nhớ phụ tùy hiện thực sorting của thư viện.
-4. Duyệt tính completion, lateness và L_max: O(n) thời gian, O(1) biến phụ.
-5. Trả lại danh sách theo thứ tự tối ưu và giá trị L_max: không cần tìm kiếm ngược vì ta đã giữ nguyên từng đối tượng Job cùng ID.
+1. Cloning `Job[]` to preserve input order: O(n) time and O(n) space for the reference array.
+2. Checking nulls, p ≥ 0, and distinct IDs: O(n) average time with HashSet and O(n) extra memory.
+3. Sorting by deadline then ID: O(n log n) time in general; auxiliary space depends on the library sorting implementation.
+4. Scanning to compute `completion`, `lateness`, and `L_max`: O(n) time, O(1) auxiliary variables.
+5. Returning the optimal order list and `L_max`: no reverse lookup is needed since each `Job` object retains its ID.
 
-Do đó thời gian tổng thể là **O(n log n)** và bộ nhớ phụ của chương trình là **O(n)** cho bản sao mảng, HashSet và bộ nhớ sắp xếp (không tính đối tượng Job đầu vào đã tồn tại).
+Therefore overall time is **O(n log n)** and auxiliary space of the program is **O(n)** for the array copy, HashSet, and sort space (excluding the pre-existing input `Job` objects).
 
-Nếu chỉ cần giá trị L_max mà không cần bảo toàn thứ tự đầu vào, có thể sắp xếp trực tiếp mảng thay vì clone, nhưng đó là **một hợp đồng tác động phụ khác**. Trong lập lịch thực tế, trả lại ID của các công việc thường quan trọng hơn việc chỉ in độ trễ.
+If only `L_max` is needed without preserving input order, the array can be sorted directly instead of cloning, though that is **a different side-effect contract**. In real scheduling, returning the ordered job IDs is usually more important than merely printing the lateness.
 
-Bộ kiểm thử vét cạn ở phần Java là công cụ xác minh **riêng**, có thời gian giai thừa theo n; không được tính nó vào O(n log n) của thuật toán EDD khi triển khai thật.
+The brute-force test harness in the Java section is a **separate** verification tool running in factorial time in n; it must not be counted into EDD's O(n log n) production complexity.
 
-## 12. Java 17+ hoàn chỉnh: lịch EDD và kiểm thử vét cạn
+## 12. Complete Java 17+: EDD Schedule and Brute-Force Verification
 
-Chương trình dùng hai record của Java: Job(id, processing, deadline) và Result(order, maximumLateness). Hàm schedule:
+The program uses two Java records: `Job(id, processing, deadline)` and `Result(order, maximumLateness)`. Method `schedule`:
 
-- Từ chối input null, job null, thời lượng âm và ID trùng.
-- **Clone** mảng đầu vào, không đổi thứ tự mà người gọi đang giữ.
-- Sắp xếp theo deadline tăng dần, hòa thì theo ID tăng dần.
-- Tính thời điểm hoàn tất và độ trễ với long, dùng Math.addExact và Math.subtractExact để **phát hiện tràn số** thay vì âm thầm cho kết quả wrap.
-- Trả mảng Job[] theo thứ tự EDD và giá trị L_max; với mảng rỗng trả 0 theo quy ước API đã nêu.
+- Rejects null input, null jobs, negative durations, and duplicate IDs.
+- **Clones** the input array without modifying the caller's ordering.
+- Sorts by ascending deadline, breaking ties by ascending ID.
+- Computes completion times and lateness using `long`, calling `Math.addExact` and `Math.subtractExact` to **catch arithmetic overflow** rather than silently wrapping.
+- Returns the `Job[]` array in EDD order and `L_max`; for an empty array returns 0 per the stated API convention.
 
-**Giới hạn số học:** các phép cộng thời lượng và trừ deadline phải nằm trong miền long, nếu không Math.addExact/Math.subtractExact sẽ ném ArithmeticException. Số liệu thật có thời gian cực lớn cần xử lý theo chính sách riêng, hoặc dùng BigInteger. Hàm Result lưu mảng Job[] có thể bị thay đổi qua accessor; ví dụ này giả định người gọi **không chỉnh sửa mảng kết quả**. API sản xuất có thể trả bản sao phòng vệ hoặc danh sách bất biến.
+**Arithmetic limits:** duration sums and deadline differences must fit within `long`, otherwise `Math.addExact`/`Math.subtractExact` throws `ArithmeticException`. Real data with massive timestamps requires a custom overflow policy or `BigInteger`. `Result` stores a `Job[]` array mutable via its accessor; this example assumes the caller **does not mutate the returned array**. A production API can return a defensive copy or an immutable list.
 
-Lưu tệp **MaximumLatenessEDD.java**:
+Save file **MaximumLatenessEDD.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -420,14 +420,14 @@ public final class MaximumLatenessEDD {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac MaximumLatenessEDD.java
 java MaximumLatenessEDD
 ~~~
 
-Đầu ra đã kiểm chứng:
+Verified output:
 
 ~~~text
 EDD IDs: [1, 3, 4, 2]
@@ -440,99 +440,99 @@ Verified 1555 small instances: PASS
 Additional edge cases: PASS
 ~~~
 
-Ở ví dụ đầu, EDD trả ID [1,3,4,2] với L_max=2; thứ tự theo xử lý ngắn nhất trong cùng dữ liệu có L_max=6. Hai công việc cùng hạn 10 cho L_max=−7 nhưng T_max=0. Lịch rỗng trả giá trị API 0. Các dòng PASS là kết quả bộ kiểm thử được mô tả ở mục tiếp theo.
+In the first example, EDD returns IDs [1,3,4,2] with L_max=2; shortest-processing-time order on the same data has L_max=6. Two jobs both with deadline 10 give L_max=−7 yet T_max=0. An empty schedule returns the API value 0. The PASS lines come from the test suite described in the next section.
 
-## 13. Tự kiểm thử: so sánh tham lam với lời giải hoàn toàn vét cạn
+## 13. Self-Testing: Comparing Greedy Against Exhaustive Brute Force
 
-Với n nhỏ, có thể sinh **mọi hoán vị** của các công việc, tính L_max của từng lịch, rồi lấy giá trị nhỏ nhất làm **oracle**. Cách này độc lập với quy tắc EDD: nó không giả định sắp theo deadline sẽ tối ưu, mà thử toàn bộ thứ tự.
+For small n, we can generate **every permutation** of the jobs, compute L_max for each schedule, and take the minimum as an **oracle**. This is independent of the EDD rule: it does not assume deadline order is optimal, instead testing every ordering.
 
-Bộ verify trong mã chọn mỗi công việc từ 6 cấu hình:
+The `verify` suite in code chooses each job from 6 configurations:
 
-- Thời lượng p thuộc {1,2}.
-- Deadline d thuộc {−1,1,3}.
-- ID theo thứ tự chỉ số để bảo đảm mỗi công việc có mã khác nhau.
-- Số việc n chạy từ 0 tới 4.
+- Duration p in {1,2}.
+- Deadline d in {−1,1,3}.
+- ID by index order to ensure unique job IDs.
+- Job count n from 0 to 4.
 
-Tổng số bộ đầu vào được xét:
+Total number of test instances checked:
 
 ~~~text
-Số cấu hình cho một công việc = 2 × 3 = 6.
-Số bộ dữ liệu n=0..4 = 6^0 + 6^1 + 6^2 + 6^3 + 6^4
-                      = 1 + 6 + 36 + 216 + 1296
-                      = 1555.
+Configurations per job = 2 × 3 = 6.
+Instances for n=0..4 = 6^0 + 6^1 + 6^2 + 6^3 + 6^4
+                     = 1 + 6 + 36 + 216 + 1296
+                     = 1555.
 ~~~
 
-Với mỗi trường hợp, chương trình lấy L_max của lịch EDD rồi đối chiếu với L_max **nhỏ nhất trong mọi hoán vị**, báo lỗi nếu khác nhau. Bộ tự kiểm tra còn thêm công việc p=0, hạn âm, các hạn bằng nhau và kiểm tra quy tắc xếp ID để kết quả lặp lại ổn định.
+For each case, the program takes L_max of the EDD schedule and compares it with the **minimum L_max across all permutations**, throwing an error on any mismatch. The self-check also tests a p=0 job, negative deadline, tied deadlines, and ID tie-breaking for deterministic results.
 
-**Vì sao không duyệt vét cạn khi n lớn?** Số thứ tự có thể là n!; riêng n=10 đã có 3.628.800 hoán vị, và số này tăng rất nhanh. Oracle chỉ phục vụ kiểm thử nhỏ; chứng minh đổi chỗ mới là cơ sở khẳng định EDD tối ưu trên tất cả đầu vào hợp lệ.
+**Why not run brute force for large n?** The number of orderings is n!; n=10 alone has 3,628,800 permutations, growing extremely fast. The oracle serves only small-scale verification; the swap proof is what establishes EDD optimality across all valid inputs.
 
-Một bài kiểm thử tốt phải đối chiếu **giá trị mục tiêu tối ưu** chứ không luôn đòi EDD trùng chính xác thứ tự của một nghiệm vét cạn. Khi hạn bằng nhau có thể tồn tại nhiều lịch tối ưu với thứ tự ID khác nhau.
+Good tests compare the **optimal objective value** rather than always demanding EDD match the exact ID order of a brute-force solution. When deadlines tie, multiple optimal schedules with different ID orders can exist.
 
-## 14. Các lỗi thường gặp khi giải bài toán độ trễ lớn nhất
+## 14. Common Mistakes When Solving Maximum Lateness
 
-1. **Nhầm L_max với T_max.** Nếu mọi việc xong sớm, L_max có thể âm; không tự thay giá trị âm bằng 0 trừ khi bài toán yêu cầu tardiness.
-2. **Tưởng EDD tối ưu mọi mục tiêu lịch.** EDD tối ưu maximum lateness của mô hình chuẩn, không suy ra tối ưu tổng completion, tổng tardiness hoặc số công việc trễ.
-3. **Nhầm deadline và thời lượng.** EDD xếp theo d tăng; SPT xếp theo p tăng và có thể cho L_max lớn hơn.
-4. **Không nêu thời điểm sẵn sàng.** Với release times, một công việc đến muộn có thể khiến việc chờ hoặc ngắt công việc trở thành quyết định quan trọng.
-5. **Không xét thời gian rỗi.** Trong mô hình chuẩn, idle không có lợi; trong mô hình release dates, idle đôi khi bắt buộc và có thể là tối ưu.
-6. **Đổi chỗ nhưng quên công việc phía sau.** Phải giải thích tổng p của cặp giữ nguyên, nên completion của mọi công việc sau cặp không thay đổi.
-7. **Chỉ chứng minh việc trễ nhất của cặp sau đổi tốt hơn một công việc trước đổi.** Cần chặn **cả hai độ trễ mới** bởi max của cặp trước đổi.
-8. **Không bảo toàn danh tính.** Sắp xếp deadline tách riêng rồi chỉ trả ID từ vị trí cũ sẽ làm lệch lịch.
-9. **Comparator sai:** trừ hai deadline dạng long rồi ép kết quả về int có thể tràn và gây thứ tự sai; hãy dùng Long.compare hoặc Comparator.comparingLong.
-10. **Tính tổng thời lượng bằng int.** Completion có thể vượt int ngay khi mỗi p hợp lệ trong int; dùng long và xét overflow.
-11. **Coi mọi lịch được phép ngắt việc.** Nếu đề cho phép preemption hoặc nhiều máy, không thể sử dụng trực tiếp chứng minh đổi chỗ của một máy chạy tuần tự không ngắt.
-12. **Sai xử lý mảng rỗng hoặc tie.** Hãy định nghĩa rõ đầu ra cho n=0 và quy tắc hòa để có kết quả xác định.
-13. **Đếm chi phí vét cạn vào greedy.** Duyệt hoán vị chỉ xuất hiện ở phần kiểm thử, không phải phần thuật toán chạy sản xuất.
-14. **Quên setup/precedence.** Khi đổi hai công việc làm thay đổi thời lượng setup hoặc vi phạm phụ thuộc, lập luận tổng thời lượng không đổi không còn đủ.
+1. **Confusing L_max with T_max.** If every job finishes early, L_max can be negative; do not replace negative values with 0 unless the problem asks for tardiness.
+2. **Thinking EDD optimizes all schedule objectives.** EDD optimizes maximum lateness in the standard model, not total completion time, total tardiness, or number of late jobs.
+3. **Confusing deadline and processing time.** EDD sorts by ascending d; SPT sorts by ascending p and can yield a larger L_max.
+4. **Omitting release times.** With release times, a late-arriving job can make waiting or preemption crucial.
+5. **Overlooking idle time.** In the standard model, idle time helps nothing; with release dates, idle time can be forced and even optimal.
+6. **Swapping but forgetting later jobs.** You must explain that total p of the pair stays unchanged, so completion times of all later jobs remain unchanged.
+7. **Proving only the worst post-swap job beats one pre-swap job.** Both **new lateness values** must be bounded by the max of the pre-swap pair.
+8. **Losing job identity.** Sorting deadlines separately and returning IDs from original positions misaligns the schedule.
+9. **Faulty comparator:** subtracting two `long` deadlines and casting to `int` can overflow and invert ordering; use `Long.compare` or `Comparator.comparingLong`.
+10. **Summing durations in `int`.** Completion time can exceed `int` even when each p fits in `int`; use `long` and check overflow.
+11. **Assuming any schedule allows preemption.** If preemption or multiple machines are permitted, the single-machine non-preemptive swap proof cannot be used directly.
+12. **Mishandling empty arrays or ties.** Explicitly define n=0 output and tie-breaking for deterministic results.
+13. **Counting brute-force cost into greedy.** Permutation enumeration belongs only to testing, not the production algorithm.
+14. **Forgetting setup/precedence.** When swapping two jobs changes setup times or violates precedence, the constant-total-duration argument no longer suffices.
 
-## 15. Bảng kiểm thử biên cho một hiện thực EDD
+## 15. Edge-Case Test Table for an EDD Implementation
 
-| Tình huống | Dữ liệu ví dụ | Điều cần đúng |
+| Scenario | Sample input | Required behavior |
 | --- | --- | --- |
-| Không có công việc | [] | L_max=0 theo quy ước API |
-| Một công việc | p=3, d=5 | C=3, L_max=−2 |
-| Hai việc hạn ngược thứ tự | (p=4,d=4), (p=1,d=100) | EDD làm việc hạn 4 trước, L_max=0 |
-| Hạn bằng nhau | ID 8 và 3, cùng d=10 | Chương trình xếp ID 3 trước ID 8 |
-| Công việc p=0 | (p=0,d=−2) | Completion không đổi nhưng L=2 |
-| Deadline âm | (p=2,d=−1) | L=3, vẫn đúng phép tính |
-| Thời lượng âm | (p=−1,d=5) | IllegalArgumentException |
-| ID trùng | Hai job cùng ID | IllegalArgumentException |
-| Phần tử null | Job[] chứa null | IllegalArgumentException |
-| Toàn mảng null | input=null | IllegalArgumentException |
-| Lượng thời gian rất lớn | Long có tổng vượt MAX_VALUE | ArithmeticException nhờ addExact |
-| Toàn bộ lịch xong sớm | p=2, p=1, d đều 10 | L_max=−7, T_max=0 |
+| No jobs | [] | L_max=0 per API convention |
+| Single job | p=3, d=5 | C=3, L_max=−2 |
+| Two jobs inverted in deadline | (p=4,d=4), (p=1,d=100) | EDD runs deadline-4 job first, L_max=0 |
+| Tied deadlines | ID 8 and 3, both d=10 | Program places ID 3 before ID 8 |
+| Job with p=0 | (p=0,d=−2) | Completion unchanged yet L=2 |
+| Negative deadline | (p=2,d=−1) | L=3, arithmetic remains valid |
+| Negative duration | (p=−1,d=5) | IllegalArgumentException |
+| Duplicate IDs | Two jobs sharing ID | IllegalArgumentException |
+| Null element | Job[] containing null | IllegalArgumentException |
+| Null array | input=null | IllegalArgumentException |
+| Huge durations | Long sum exceeding MAX_VALUE | ArithmeticException via addExact |
+| Entire schedule early | p=2, p=1, d both 10 | L_max=−7, T_max=0 |
 
-Lưu ý: khi mọi công việc trong bộ test có deadline lớn, so sánh chỉ T_max có thể trả 0 cho nhiều lịch không tối ưu theo L_max; kiểm thử riêng **L_max có dấu** giúp phân biệt tốt hơn.
+Note: when all jobs in a test suite have large deadlines, checking only T_max may return 0 for many schedules that are suboptimal under L_max; testing **signed L_max** separately distinguishes them much better.
 
-Đối với các tình huống có ID trùng hoặc job null, mục tiêu kiểm thử không phải tìm ra một thứ tự tối ưu, mà là xác minh chương trình **từ chối đúng dữ liệu ngoài hợp đồng**.
+For duplicate IDs or null jobs, the goal of testing is not finding an optimal order, but verifying the program **cleanly rejects out-of-contract data**.
 
-## 16. Phân biệt với các mục tiêu lập lịch khác
+## 16. Distinguishing Other Scheduling Objectives
 
-| Mục tiêu | Ý nghĩa | Quy tắc thường gắn với mô hình đơn giản |
+| Objective | Meaning | Typical rule in simple model |
 | --- | --- | --- |
-| **Min L_max** | Giảm độ trễ có dấu lớn nhất | EDD, với một máy và mọi việc sẵn sàng từ 0 |
-| **Min T_max** | Giảm phần quá hạn lớn nhất | EDD cũng tối ưu trong cùng mô hình vì T_max = max(0,L_max) |
-| **Min tổng completion** | Giảm tổng thời điểm hoàn thành | SPT trong mô hình một máy, tất cả việc sẵn sàng từ 0 |
-| **Min tổng tardiness** | Giảm tổng max(0,C_i−d_i) | Không được mặc định EDD; bài toán khó hơn |
-| **Min số việc trễ** | Giảm số công việc có C_i > d_i | Không được mặc định EDD; cần phương pháp khác |
-| **Min makespan C_max** | Giảm thời điểm toàn bộ lịch kết thúc | Với một máy, mọi việc bắt đầu từ 0 và không idle, mọi thứ tự đều có tổng p như nhau |
+| **Min L_max** | Minimize max signed lateness | EDD, single machine, all jobs ready at 0 |
+| **Min T_max** | Minimize max overdue amount | EDD also optimal in same model since T_max = max(0,L_max) |
+| **Min total completion** | Minimize sum of completion times | SPT in single machine, all jobs ready at 0 |
+| **Min total tardiness** | Minimize sum of max(0,C_i−d_i) | Do not assume EDD; harder problem |
+| **Min late job count** | Minimize count of jobs with C_i > d_i | Do not assume EDD; requires different method |
+| **Min makespan C_max** | Minimize finish time of whole schedule | Single machine, ready at 0, idle-free: every ordering has same total p |
 
-Ví dụ về makespan: bốn công việc có tổng p bằng 10 thì lịch không idle nào cũng kết thúc tại t=10, dù L_max có thể khác nhau rất nhiều. Điều này cho thấy một chiến lược “tối ưu” **chỉ có ý nghĩa so với hàm mục tiêu được xác định**.
+Makespan example: four jobs with total p equal to 10 finish at t=10 in every idle-free schedule, even though L_max may vary wildly. This illustrates that an "optimal" strategy **only has meaning relative to the specified objective function**.
 
-Trong thực hành, EDD rất hữu ích để quản lý ưu tiên deadline, nhưng thiết kế sản xuất có thể còn yêu cầu công bằng, phân bổ tài nguyên, độ tin cậy, setup, ưu tiên khách hàng và chính sách ngắt việc. Các yếu tố đó đòi hỏi mô hình và chứng minh/đánh giá lại, không thể bảo đảm bằng tên thuật toán.
+In practice, EDD is valuable for managing deadline priority, yet production scheduling may also demand fairness, resource allocation, reliability, setup times, customer tiers, and preemption policies. Those factors require re-modeling and re-proving/re-evaluating rather than relying on an algorithm's name.
 
-## 17. Bài tập thực hành và hướng phát triển
+## 17. Practice Exercises and Further Directions
 
-**Bài 1 — Chứng minh đổi chỗ:** cho hai công việc kề nhau i rồi j với d_i > d_j. Tự viết lại bốn độ trễ trước và sau khi đổi, chứng minh L'_i ≤ L_j và L'_j ≤ L_j, rồi giải thích tại sao các việc phía sau có cùng completion.
+**Exercise 1 — Swap proof:** given two adjacent jobs i then j with d_i > d_j. Rewrite the four lateness values before and after swapping, prove L'_i ≤ L_j and L'_j ≤ L_j, and explain why subsequent jobs retain the same completion times.
 
-**Bài 2 — Phân biệt độ trễ với quá hạn:** với ba công việc có p lần lượt [2,3,1] và d lần lượt [10,20,30], hãy tính L_max, T_max dưới lịch EDD. Đổi hạn để một việc bị trễ và quan sát sự khác nhau giữa hai chỉ số.
+**Exercise 2 — Lateness vs. tardiness:** for three jobs with p=[2,3,1] and d=[10,20,30], compute L_max and T_max under EDD. Change deadlines so one job becomes late and observe the difference between the two metrics.
 
-**Bài 3 — Tạo oracle:** viết hàm đệ quy hoán vị một mảng tối đa sáu công việc, tính L_max từng hoán vị và đối chiếu EDD trên 100 ca ngẫu nhiên với seed cố định. Không dùng EDD làm oracle cho chính EDD.
+**Exercise 3 — Build an oracle:** write a recursive permutation routine for up to six jobs, compute L_max for each permutation, and cross-check EDD across 100 random cases with a fixed seed. Do not use EDD as the oracle for EDD itself.
 
-**Bài 4 — Release time:** dựng lại lịch của ví dụ A(r=0,p=5,d=100), B(r=1,p=1,d=2), giải thích vì sao chờ một đơn vị thời gian có thể cho L_max thấp hơn việc chạy ngay A. Nêu bước nào trong chứng minh chuẩn không còn áp dụng.
+**Exercise 4 — Release times:** build schedules for A(r=0,p=5,d=100), B(r=1,p=1,d=2), explaining why waiting one time unit achieves a lower L_max than running A immediately. Identify which step in the standard proof fails.
 
-**Bài 5 — Khôi phục thông tin:** mở rộng record Job để mang thêm tên và nhóm thực hiện; giữ đúng ID khi sắp xếp, trả lịch gồm thời điểm bắt đầu và hoàn tất của từng công việc. So sánh kết quả trước/sau khi thêm công việc deadline sớm.
+**Exercise 5 — Restoring details:** extend record `Job` to carry name and owner team; preserve IDs when sorting, and return a schedule containing start and completion times of each job. Compare results before and after adding an early-deadline job.
 
-**Checklist trước khi áp dụng EDD:** có đúng một máy không? Mọi việc sẵn sàng lúc 0 không? Có yêu cầu ngắt, setup hoặc precedence không? Hàm mục tiêu có đúng là L_max hay T_max không? Deadline và processing dùng cùng đơn vị thời gian không? Kết quả cần thứ tự ID hay chỉ giá trị L_max? Các phép cộng/trừ có nguy cơ overflow không?
+**Checklist before applying EDD:** Is there exactly one machine? Are all jobs ready at 0? Are there preemption, setup, or precedence requirements? Is the objective truly L_max or T_max? Do deadlines and processing times use the same unit? Does output need the ID ordering or only L_max? Can additions/subtractions overflow?
 
-**Kết luận:** quy tắc EDD dễ cài đặt, nhưng sức mạnh của nó nằm ở **chứng minh đổi chỗ**. Khi một cặp công việc đứng sai thứ tự deadline, đổi hai công việc kề nhau không làm độ trễ lớn nhất tăng; lặp lại sẽ tạo một lịch sắp theo deadline không giảm. Đó là khuôn suy nghĩ cốt lõi của tham lam: **một lựa chọn cục bộ được chứng minh không loại bỏ nghiệm tối ưu**, rồi ghép thành lời giải toàn cục.
+**Conclusion:** the EDD rule is simple to implement, yet its strength lies in the **exchange proof**. Whenever a pair of jobs appears out of deadline order, swapping two adjacent jobs never increases maximum lateness; repeating this yields a schedule sorted by non-decreasing deadline. That is the core mindset of greedy: **a local choice proved not to discard an optimal solution**, assembled into a global solution.

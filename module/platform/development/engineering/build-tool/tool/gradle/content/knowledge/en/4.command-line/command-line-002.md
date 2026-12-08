@@ -1,46 +1,46 @@
-# Tra cứu `help`, `tasks`, `projects`, `properties` và tên task đầy đủ trong Gradle
+# Inspecting `help`, `tasks`, `projects`, `properties`, and Full Task Paths in Gradle
 
-## 1. Mục tiêu và bức tranh chung
+## 1. Objective and Big Picture
 
-Khi tiếp nhận một Gradle build, trước khi chạy `build`, `test` hoặc thay đổi build script, cần trả lời được năm câu hỏi:
+When taking over a Gradle build, before running `build`, `test`, or editing build scripts, you should be able to answer five questions:
 
-1. **Có thể dùng những tùy chọn Gradle nào?** → `--help`; muốn biết một task làm gì và nhận tham số nào → `help --task ...`.
-2. **Build có những task nào?** → `tasks`, `tasks --all` và `tasks --group=...`.
-3. **Build gồm các project/subproject nào?** → `projects`.
-4. **Project đang mang những thuộc tính nào?** → `properties` và `properties --property=...`.
-5. **Muốn gọi chính xác task thuộc đúng project nào?** → dùng **đường dẫn task đầy đủ** như `:app:test` hoặc `:lib:build`.
+1. **What Gradle options can I use?** → `--help`; to know what a task does and what arguments it accepts → `help --task ...`.
+2. **What tasks exist in the build?** → `tasks`, `tasks --all`, and `tasks --group=...`.
+3. **What projects/subprojects does the build contain?** → `projects`.
+4. **What properties does a project have?** → `properties` and `properties --property=...`.
+5. **How do I invoke the exact task of a specific project?** → use a **full task path** such as `:app:test` or `:lib:build`.
 
-Bốn tên `help`, `tasks`, `projects` và `properties` là **task báo cáo có sẵn** của Gradle. Chúng khác với tùy chọn CLI `--help` và `--version`. Phần lớn thao tác dưới đây chủ yếu phục vụ tra cứu, nhưng Gradle vẫn có thể **khởi tạo/configure build và tải plugin** để có dữ liệu báo cáo; vì vậy, lỗi môi trường hoặc plugin vẫn có thể xuất hiện trước khi in kết quả.
+The four names `help`, `tasks`, `projects`, and `properties` are **built-in reporting tasks** in Gradle. They differ from CLI options such as `--help` and `--version`. Most of the operations below are primarily for inspection, yet Gradle may still **initialize/configure the build and download plugins** to produce the report data; therefore, environment or plugin errors can still appear before output is printed.
 
-**Quy ước lệnh trong bài:** ví dụ chính dùng `./gradlew` từ thư mục gốc của repository trên Linux/macOS. Trên Windows PowerShell thay bằng `.\gradlew.bat`; trong Command Prompt thay bằng `gradlew.bat`. Dùng Gradle Wrapper đã được repository commit để tránh mỗi máy dùng một phiên bản Gradle khác nhau.
+**Command convention in this lesson:** main examples use `./gradlew` from the repository root on Linux/macOS. On Windows PowerShell, replace it with `.\gradlew.bat`; in Command Prompt, replace it with `gradlew.bat`. Use the Gradle Wrapper committed to the repository so different machines do not run different Gradle versions.
 
-## 2. Tra cứu nhanh từ terminal
+## 2. Quick Lookup from the Terminal
 
-| Cần biết | Linux/macOS | Ý nghĩa |
+| Need to know | Linux/macOS | Meaning |
 | --- | --- | --- |
-| Tùy chọn CLI chung | `./gradlew --help` | Danh sách cờ/option của Gradle, chẳng hạn `--offline` và `--console` |
-| Thông tin trợ giúp cơ bản | `./gradlew help` | Chạy task `help` trong build |
-| Thông tin một task | `./gradlew help --task greet` | Task path, kiểu task, mô tả và tùy chọn task khi có |
-| Các project | `./gradlew projects` | Cấu trúc root project/subproject |
-| Các task thường dùng | `./gradlew tasks` | Chủ yếu task được gán group |
-| Danh sách mở rộng | `./gradlew tasks --all` | Hiện thêm task không thuộc group và các task liên quan |
-| Task thuộc một group | `./gradlew tasks --group=learning` | Lọc group tên `learning` |
-| Các project properties | `./gradlew properties` | Báo cáo thuộc tính của project được chọn |
-| Chỉ một property | `./gradlew properties --property=version` | Truy vấn key cụ thể |
-| Task của subproject | `./gradlew :app:tasks --all` | Xem task trong ngữ cảnh project `:app` |
-| Chạy đúng một task | `./gradlew :app:greet` | Chạy task `greet` thuộc `:app` |
+| General CLI options | `./gradlew --help` | List of Gradle flags/options, such as `--offline` and `--console` |
+| Basic help info | `./gradlew help` | Runs the `help` task in the build |
+| Info for one task | `./gradlew help --task greet` | Task path, task type, description, and task options if any |
+| Projects | `./gradlew projects` | Root project / subproject structure |
+| Common tasks | `./gradlew tasks` | Primarily tasks assigned to a group |
+| Extended list | `./gradlew tasks --all` | Shows additional ungrouped tasks and related tasks |
+| Tasks in a group | `./gradlew tasks --group=learning` | Filters the group named `learning` |
+| Project properties | `./gradlew properties` | Reports properties of the selected project |
+| Single property | `./gradlew properties --property=version` | Queries a specific key |
+| Subproject tasks | `./gradlew :app:tasks --all` | Views tasks in the context of project `:app` |
+| Run one exact task | `./gradlew :app:greet` | Runs the `greet` task belonging to `:app` |
 
-Một câu lệnh Gradle thường có dạng:
+A Gradle command typically has the form:
 
 ```text
-./gradlew [đường-dẫn-task-hoặc-tên-task ...] [--tùy-chọn ...]
+./gradlew [task-path-or-task-name ...] [--option ...]
 ```
 
-Dấu `:` phân tách các đoạn của **Gradle project path/task path**, không phải dấu phân tách thư mục Windows hoặc Unix. Dùng `--console=plain` nếu cần log thuần văn bản dễ đọc trong terminal hoặc CI; `-q`/`--quiet` giảm phần lớn log cấp lifecycle khi chỉ muốn xem báo cáo/`println`.
+The `:` character separates segments of a **Gradle project path / task path**, not Windows or Unix directory separators. Use `--console=plain` when you need plain-text logs that are easy to read in a terminal or CI; `-q`/`--quiet` suppresses most lifecycle-level logs when you only want to view reports or `println` output.
 
-## 3. Dự án minh họa thực hành được
+## 3. Runnable Demo Project
 
-Để hiểu vì sao phải dùng tên task đầy đủ, hãy xét **một build nhiều project**, với root `:` và hai subproject `:app`, `:lib`. Đây là các file Groovy DSL độc lập, có thể tạo trong thư mục demo có Gradle Wrapper hoạt động.
+To see why full task names matter, consider **a multi-project build** with root `:` and two subprojects `:app` and `:lib`. These are standalone Groovy DSL files you can create in a demo directory with a working Gradle Wrapper.
 
 ```text
 cli-lookup-lab/
@@ -65,12 +65,12 @@ rootProject.name = 'cli-lookup-lab'
 include 'app', 'lib'
 ```
 
-`build.gradle` ở root:
+`build.gradle` at root:
 
 ```groovy
 tasks.register('rootReport') {
     group = 'learning'
-    description = 'In nhãn task tại root project'
+    description = 'Print task label at root project'
     doLast {
         println 'Hello from :rootReport'
     }
@@ -84,7 +84,7 @@ ext.moduleRole = 'application'
 
 tasks.register('greet') {
     group = 'learning'
-    description = 'In lời chào từ app'
+    description = 'Print greeting from app'
     doLast {
         println 'Hello from :app:greet'
     }
@@ -98,56 +98,56 @@ ext.moduleRole = 'library'
 
 tasks.register('greet') {
     group = 'learning'
-    description = 'In lời chào từ lib'
+    description = 'Print greeting from lib'
     doLast {
         println 'Hello from :lib:greet'
     }
 }
 ```
 
-**Giải thích:** `include 'app', 'lib'` khai báo hai subproject. Root có task `rootReport`; `app` và `lib` đều có task cùng tên `greet`, nhưng vì chúng thuộc hai project khác nhau nên **đường dẫn task không trùng nhau**. `group` và `description` là metadata làm báo cáo `tasks`/`help` dễ đọc; `ext.moduleRole` là thuộc tính tự khai báo để kiểm tra bằng `properties`. Ví dụ này không cần source Java hay plugin Java vì chỉ đăng ký task có hành động `println`.
+**Explanation:** `include 'app', 'lib'` declares two subprojects. Root has task `rootReport`; `app` and `lib` both have a task named `greet`, but because they belong to two different projects, their **task paths do not collide**. `group` and `description` are metadata that make `tasks`/`help` reports readable; `ext.moduleRole` is a custom property to inspect with `properties`. This example needs no Java sources or Java plugin because it only registers tasks with `println` actions.
 
-Nếu thư mục demo chưa có Wrapper, trước hết tạo Wrapper bằng Gradle đã cài tạm, ví dụ `gradle wrapper`; sau đó dùng script Wrapper trong mọi lệnh phía dưới. Với repository thực tế đã có Wrapper, bỏ qua bước tạo này. Không chép đè `settings.gradle` và `build.gradle` của một dự án đang làm việc chỉ để chạy demo.
+If the demo directory does not yet have a Wrapper, first generate one using a temporarily installed Gradle, e.g., `gradle wrapper`; then use the Wrapper script for all commands below. For a real repository that already has a Wrapper, skip this creation step. Do not overwrite `settings.gradle` and `build.gradle` of an active working project just to run the demo.
 
-## 4. `--help` và task `help`: cùng chữ nhưng khác mục đích
+## 4. `--help` and the `help` Task: Same Word, Different Purposes
 
-### 4.1. `--help`: tra cứu tùy chọn của lệnh Gradle
+### 4.1. `--help`: Look Up Gradle Command Options
 
 ```bash
 ./gradlew --help
 ./gradlew --version
 ```
 
-- `--help` (hoặc `-h`) hiển thị cách gọi và các tùy chọn chung của Gradle rồi thoát.
-- `--version` (hoặc `-v`) hiển thị phiên bản Gradle và thông tin môi trường JVM/HĐH; không chạy task.
-- Đây là các **CLI options**, không phải các task cần định nghĩa trong `build.gradle`.
+- `--help` (or `-h`) displays usage and general Gradle options, then exits.
+- `--version` (or `-v`) displays the Gradle version and JVM/OS environment info; it does not run tasks.
+- These are **CLI options**, not tasks defined in `build.gradle`.
 
-Ví dụ: muốn hiểu `--offline`, `--stacktrace`, `--info`, `--console=plain`, tra `--help` trước.
+For example, to understand `--offline`, `--stacktrace`, `--info`, `--console=plain`, check `--help` first.
 
-### 4.2. `help`: task hỗ trợ trong một Gradle build
+### 4.2. `help`: Support Task Inside a Gradle Build
 
 ```bash
 ./gradlew help
 ./gradlew -q help
 ```
 
-Lệnh đầu chạy task `help`; lệnh sau dùng `-q` để giảm các dòng log Gradle. Đây là điểm bắt đầu khi bạn chỉ biết đường dẫn repository và muốn xác nhận Gradle nạp được cấu hình build. Nó không phải báo cáo danh sách task của dự án; để tìm task dùng `tasks`.
+The first command runs the `help` task; the second uses `-q` to reduce Gradle log lines. This is a good starting point when you only know the repository path and want to verify that Gradle can load the build configuration. It does not report the project's task list; to find tasks, use `tasks`.
 
-### 4.3. `help --task <tên>`: tra cứu thông tin của task cụ thể
+### 4.3. `help --task <name>`: Look Up Information About a Specific Task
 
 ```bash
 ./gradlew -q help --task greet
 ./gradlew -q help --task rootReport
 ```
 
-Với build minh họa, `help --task greet` giúp tìm thông tin cho cả `:app:greet` và `:lib:greet`. Báo cáo task thường có các phần:
+In the demo build, `help --task greet` finds information for both `:app:greet` and `:lib:greet`. A task report typically includes:
 
-- **Paths**: các đường dẫn task đầy đủ phù hợp với tên đang tra cứu.
-- **Type**: lớp/kiểu task.
-- **Options**: tùy chọn mà task hỗ trợ; một số task do plugin cung cấp có tùy chọn riêng.
-- **Description** và **Group**: mô tả/ngóm dùng để tổ chức task.
+- **Paths**: full task paths matching the queried name.
+- **Type**: the task class/type.
+- **Options**: options supported by the task; some plugin-provided tasks have their own options.
+- **Description** and **Group**: description/group used to organize tasks.
 
-Ví dụ **cấu trúc trích đoạn minh họa**, các dòng chi tiết còn phụ thuộc phiên bản Gradle và plugin:
+Example **illustrative excerpt structure** (exact detail lines depend on Gradle and plugin versions):
 
 ```text
 Detailed task information for greet
@@ -162,18 +162,18 @@ Group
     learning
 ```
 
-Vì tên `greet` không chỉ thuộc một project, **không nên suy ra project đích chỉ từ tên ngắn**. Dựa vào phần `Paths` và gọi `:app:greet` hoặc `:lib:greet` khi muốn xác định chính xác.
+Because the name `greet` does not belong to only one project, **do not infer the target project from the short name alone**. Check the `Paths` section and invoke `:app:greet` or `:lib:greet` when you want to target precisely.
 
-**Lưu ý về thứ tự tham số:** `--task` ở đây là tùy chọn của task báo cáo `help`, nên viết sát phía sau task: `help --task greet`. Tùy chọn riêng của những task khác cũng nên đặt ngay sau task mà chúng áp dụng. Chẳng hạn task Java `test` có `--tests`, nhưng `--tests` không phải tùy chọn chung của mọi task.
+**Note on argument order:** `--task` here is an option of the `help` reporting task, so write it right after the task: `help --task greet`. Options specific to other tasks should also be placed immediately after the task to which they apply. For instance, the Java `test` task has `--tests`, but `--tests` is not a general option for every task.
 
-## 5. `projects`: xem cấu trúc nhiều project
+## 5. `projects`: View Multi-Project Structure
 
 ```bash
 ./gradlew projects
 ./gradlew -q projects
 ```
 
-Với build minh họa, bạn sẽ tìm thấy root project `cli-lookup-lab` cùng hai project có path `:app` và `:lib`. Sơ đồ tương ứng:
+With the demo build, you will see the root project `cli-lookup-lab` along with two projects at paths `:app` and `:lib`. Corresponding structure diagram:
 
 ```text
 :                    root project "cli-lookup-lab"
@@ -181,22 +181,22 @@ Với build minh họa, bạn sẽ tìm thấy root project `cli-lookup-lab` cù
 └── :lib             subproject lib
 ```
 
-Đây là **sơ đồ cấu trúc**, không phải bản chép nguyên văn toàn bộ stdout; cách trình bày báo cáo thay đổi giữa các phiên bản Gradle. Quan trọng nhất là phân biệt:
+This is a **structural diagram**, not a verbatim copy of full stdout; report formatting varies across Gradle versions. Most importantly, distinguish:
 
-| Ký hiệu | Là gì? |
+| Notation | What is it? |
 | --- | --- |
-| `:` | Gradle project path của root |
-| `:app` | Gradle project path của subproject app |
-| `:lib` | Gradle project path của subproject lib |
-| `:app:greet` | Gradle **task path** của task `greet` trong project `:app` |
+| `:` | Gradle project path of root |
+| `:app` | Gradle project path of subproject app |
+| `:lib` | Gradle project path of subproject lib |
+| `:app:greet` | Gradle **task path** of task `greet` in project `:app` |
 
-`projects` giúp trả lời “Có những subproject nào?” nhưng không liệt kê mọi task chi tiết. Nếu thiếu `:app`, kiểm tra khai báo `include` trong `settings.gradle`/`settings.gradle.kts` và tên project thực tế. Với build lồng nhau, có thể gặp `:services:payment`; khi đó task tương ứng có dạng `:services:payment:build`.
+`projects` answers "Which subprojects exist?" but does not list every detailed task. If `:app` is missing, check the `include` declarations in `settings.gradle`/`settings.gradle.kts` and the actual project names. In nested builds, you may see `:services:payment`; its corresponding task takes the form `:services:payment:build`.
 
-**Project path không bắt buộc trùng tên thư mục vật lý:** Gradle có thể ánh xạ `projectDir` khác hoặc đổi tên project. Khi phân giải câu lệnh, tin vào các **path mà Gradle báo cáo**, không tự suy đoán từ tên folder.
+**Project paths do not have to match physical directory names:** Gradle can map a different `projectDir` or rename projects. When constructing commands, trust the **paths reported by Gradle**, rather than guessing from folder names.
 
-## 6. `tasks`: tìm task hiện có và phạm vi của báo cáo
+## 6. `tasks`: Finding Available Tasks and Report Scope
 
-### 6.1. Danh sách thông thường
+### 6.1. Standard Listing
 
 ```bash
 ./gradlew tasks
@@ -204,49 +204,49 @@ Với build minh họa, bạn sẽ tìm thấy root project `cli-lookup-lab` cù
 ./gradlew :lib:tasks
 ```
 
-Báo cáo `tasks` nhóm các task theo `group`, kèm `description` nếu có. Với demo, các task tùy biến ở group `learning`. Các plugin thường bổ sung group như `build`, `verification`, `help`; **task `test` không luôn có sẵn**, vì nó phụ thuộc plugin mà build đã áp dụng.
+The `tasks` report groups tasks by `group`, along with their `description` if set. In the demo, custom tasks appear in the `learning` group. Plugins commonly add groups such as `build`, `verification`, `help`; **the `test` task is not always present**, since it depends on which plugins the build applies.
 
-`./gradlew tasks` tập trung vào ngữ cảnh root và việc liệt kê trong build; `./gradlew :app:tasks` yêu cầu báo cáo trong ngữ cảnh subproject `:app`. Cách liệt kê task của subproject liên quan trong báo cáo có thể khác tùy loại task/Gradle version, nên khi muốn hiểu một project cụ thể, luôn chỉ rõ project path.
+`./gradlew tasks` focuses on the root context and listing tasks in the build; `./gradlew :app:tasks` requests the report in the context of subproject `:app`. How related subproject tasks are listed in the report can vary depending on task types and Gradle versions, so when you want to inspect a specific project, always specify its project path.
 
-### 6.2. `tasks --all`: mở rộng báo cáo
+### 6.2. `tasks --all`: Expanding the Report
 
 ```bash
 ./gradlew tasks --all
 ./gradlew :app:tasks --all
 ```
 
-Theo mặc định, `tasks` chủ yếu hiển thị task được gán group. `--all` hiển thị thêm các task không được phân nhóm và thông tin task mở rộng, giúp tìm các task kỹ thuật/ẩn khỏi danh sách mặc định. Dù vậy, danh sách có thể rất dài trong build lớn. Hãy chọn project trước bằng `:app:tasks --all` để giảm phạm vi.
+By default, `tasks` primarily displays tasks that have been assigned a group. `--all` additionally shows ungrouped tasks and extended task info, helping locate technical tasks hidden from the default list. Even so, the list can be very long in large builds. Select the project first via `:app:tasks --all` to narrow the scope.
 
-`tasks --all` **không có nghĩa mọi task trên toàn bộ build đều có thể gọi bằng tên ngắn mà chỉ chạy một bản**. Tên task có thể xuất hiện ở nhiều project và hành vi task selector cần được phân biệt với task path đầy đủ.
+`tasks --all` **does not mean every task across the build can be invoked by short name and run only one copy**. A task name may appear in multiple projects, and task selector behavior must be distinguished from full task paths.
 
-### 6.3. `tasks --group=<group>`: lọc đúng nhóm
+### 6.3. `tasks --group=<group>`: Filtering by Group
 
 ```bash
 ./gradlew tasks --group=learning
 ./gradlew :app:tasks --group=learning
 ```
 
-Tùy chọn này lọc theo **giá trị `group` của task**, không phải tên package Java hay project. Ví dụ `group = 'learning'` ở các build script trong phần 3 giúp nhóm `learning` hiện trong báo cáo. Nếu group có dấu cách, cần quote giá trị:
+This option filters by the **task's `group` value**, not Java package names or project names. For example, `group = 'learning'` in the build scripts in Section 3 makes the `learning` group appear in the report. If a group name contains spaces, quote the value:
 
 ```bash
 ./gradlew tasks --group="build setup"
 ```
 
-Nhãn group được định nghĩa bởi task/plugin nên **không có một danh mục cố định dùng được cho mọi build**. Đừng coi `--group=verification` là bộ lọc “mọi test” nếu plugin chưa gán task vào group đó.
+Group labels are defined by tasks/plugins, so **there is no fixed taxonomy universal to all builds**. Do not treat `--group=verification` as a filter for "all tests" if a plugin has not assigned a task to that group.
 
-### 6.4. Tại sao thiếu task đang tìm?
+### 6.4. Why Is the Task You Expect Missing?
 
-Trước khi kết luận task không tồn tại, kiểm tra theo thứ tự:
+Before concluding a task does not exist, check in order:
 
-1. Đã chọn đúng project chưa? `:app:tasks` và `:lib:tasks` có thể khác.
-2. Có cần `--all` vì task chưa được gán group không?
-3. Plugin tạo task đã được áp dụng chưa? Task `test` thường do Java plugin tạo.
-4. Task chỉ được đăng ký theo điều kiện, profile, môi trường hoặc plugin riêng?
-5. Task name/case có đúng không? Tên phân biệt chữ hoa/thường; đừng dựa vào tên gần giống khi cần câu lệnh ổn định.
+1. Have you selected the right project? `:app:tasks` and `:lib:tasks` can differ.
+2. Do you need `--all` because the task has no group assigned?
+3. Has the plugin that creates the task been applied? The `test` task is usually created by the Java plugin.
+4. Is the task only registered conditionally based on a profile, environment, or custom plugin?
+5. Are the task name and casing exact? Names are case-sensitive; do not rely on approximate names when you need reliable commands.
 
-Nếu cần biết task nhận **option** nào, `help --task tênTask` thường phù hợp hơn so với đọc nguyên danh sách `tasks`.
+If you need to know what **options** a task accepts, `help --task taskName` is usually better suited than reading the whole `tasks` listing.
 
-## 7. `properties`: xem thuộc tính của project
+## 7. `properties`: Inspecting Project Properties
 
 ```bash
 ./gradlew properties
@@ -254,16 +254,16 @@ Nếu cần biết task nhận **option** nào, `help --task tênTask` thường
 ./gradlew :lib:properties
 ```
 
-Task `properties` in ra danh sách thuộc tính của **project được chọn**, gồm nhiều thuộc tính hệ thống của Gradle và những thuộc tính do build script/plugin khai báo. Báo cáo có thể dài và chứa giá trị đối tượng ở dạng biểu diễn nội bộ; nó **không phải** lệnh liệt kê file trong thư mục.
+The `properties` task prints the properties of the **selected project**, including many Gradle system properties and properties declared by build scripts or plugins. The report can be long and show object values in internal representations; it is **not** a command for listing files in a directory.
 
-Với demo `app/build.gradle` đã khai báo `ext.moduleRole = 'application'`. Truy vấn riêng một property:
+In the demo, `app/build.gradle` declared `ext.moduleRole = 'application'`. Query a single property specifically:
 
 ```bash
 ./gradlew -q :app:properties --property=moduleRole
 ./gradlew -q :lib:properties --property=moduleRole
 ```
 
-Phần thông tin mong đợi trong hai báo cáo lần lượt là:
+The expected lines in the two reports are respectively:
 
 ```text
 moduleRole: application
@@ -273,46 +273,46 @@ moduleRole: application
 moduleRole: library
 ```
 
-Đây là **dòng giá trị liên quan**, không phải toàn bộ stdout: Gradle thường in thêm tiêu đề project và đường phân cách. Có thể tra các property có sẵn như `name`, `path`, `group` và `version`:
+These are the **relevant value lines**, not the entire stdout: Gradle also typically prints a project header and separator lines. You can look up built-in properties such as `name`, `path`, `group`, and `version`:
 
 ```bash
 ./gradlew -q :app:properties --property=path
 ./gradlew -q :app:properties --property=version
 ```
 
-Đừng nhầm các khái niệm:
+Do not confuse these concepts:
 
-- `properties` là **task báo cáo project properties**.
-- `gradle.properties` là **file cấu hình Gradle/build**, có thể góp phần tạo giá trị property.
-- `-Pkey=value` hoặc `--project-prop=key=value` là **CLI option để cung cấp project property khi chạy lệnh**, ví dụ `./gradlew properties --property=environment -Penvironment=local`.
-- `-Dkey=value` truyền **Java system property** và có ngữ nghĩa khác; đừng thay `-P` bằng `-D` tùy tiện.
+- `properties` is the **task that reports project properties**.
+- `gradle.properties` is the **Gradle/build configuration file**, which can contribute property values.
+- `-Pkey=value` or `--project-prop=key=value` is the **CLI option to supply a project property for an invocation**, e.g. `./gradlew properties --property=environment -Penvironment=local`.
+- `-Dkey=value` passes a **Java system property** and has different semantics; do not substitute `-D` for `-P` arbitrarily.
 
-**Bảo mật:** `properties` có thể phơi bày thông tin nhạy cảm nếu dự án lưu token/password dưới dạng project property. Không công khai toàn bộ stdout hoặc đưa vào issue/CI artifact khi chưa rà soát. Ưu tiên `--property=...` cho key cần kiểm tra; một property đơn lẻ vẫn có thể là bí mật.
+**Security:** `properties` can expose sensitive information if a project stores tokens or passwords as project properties. Do not paste full stdout publicly or into issues/CI artifacts without reviewing it first. Prefer `--property=...` for the specific key you need to check; even a single property can still be a secret.
 
-## 8. Tên task, task path đầy đủ và task selector
+## 8. Task Names, Full Task Paths, and Task Selectors
 
-### 8.1. Cách hình thành đường dẫn đầy đủ
+### 8.1. How Full Paths Are Formed
 
-Công thức:
+Formula:
 
 ```text
 :<project-1>:<project-2>:...:<taskName>
 ```
 
-Với demo:
+For the demo:
 
-| Lệnh hoặc path | Đích/ý nghĩa |
+| Command or path | Target / Meaning |
 | --- | --- |
-| `:rootReport` | Task `rootReport` được định nghĩa tại root `:` |
-| `:app:greet` | Task `greet` trong project `:app` |
-| `:lib:greet` | Task `greet` trong project `:lib` |
-| `greet` | **Task selector**: có thể chọn các task `greet` phù hợp trong phạm vi build |
-| `app:greet` từ root | Dạng bỏ dấu `:` đầu; thường trỏ đến `:app:greet`, nhưng phụ thuộc project hiện tại |
-| `:services:payment:test` | Task `test` của project lồng `:services:payment`, nếu project/task đó tồn tại |
+| `:rootReport` | Task `rootReport` defined on root `:` |
+| `:app:greet` | Task `greet` in project `:app` |
+| `:lib:greet` | Task `greet` in project `:lib` |
+| `greet` | **Task selector**: can select matching `greet` tasks within the build scope |
+| `app:greet` from root | Form without leading `:`; usually points to `:app:greet`, though depends on current project |
+| `:services:payment:test` | Task `test` of nested project `:services:payment`, if that project/task exists |
 
-Dấu `:` ở đầu chỉ đường dẫn tuyệt đối từ root Gradle build. Dùng đường dẫn đầy đủ trong CI/script cần tính xác định, nhất là khi nhiều module có cùng task `build` hoặc `test`.
+The leading `:` indicates an absolute path from the root of the Gradle build. Use full paths in CI/scripts that require determinism, especially when multiple modules share tasks named `build` or `test`.
 
-### 8.2. Chạy đúng một task: kết quả kiểm chứng rõ ràng
+### 8.2. Running One Exact Task: Clear Verifiable Output
 
 ```bash
 ./gradlew -q :rootReport
@@ -320,7 +320,7 @@ Dấu `:` ở đầu chỉ đường dẫn tuyệt đối từ root Gradle build
 ./gradlew -q :lib:greet
 ```
 
-Với đúng các script mẫu phần 3, **phần stdout do từng task tự in** lần lượt là:
+With the exact sample scripts from Section 3, **the stdout printed by each task** is respectively:
 
 ```text
 Hello from :rootReport
@@ -334,18 +334,18 @@ Hello from :app:greet
 Hello from :lib:greet
 ```
 
-Mỗi khối kết quả là của **một lần gọi riêng**. `-q` giúp giảm log không thiết yếu của Gradle; thông báo lỗi/cảnh báo hoặc việc tải plugin phụ thuộc môi trường vẫn có thể xuất hiện.
+Each output block is from **a separate invocation**. `-q` suppresses non-essential Gradle logs; environment-dependent errors/warnings or plugin download messages may still appear.
 
-### 8.3. Gõ `greet` khác gì gõ `:app:greet`?
+### 8.3. How Does Typing `greet` Differ from `:app:greet`?
 
 ```bash
 ./gradlew greet
 ./gradlew :app:greet
 ```
 
-Trong ví dụ này, khi gọi từ **root**, `greet` là **task selector**: Gradle có thể thực thi cả `:app:greet` lẫn `:lib:greet` vì cả hai project đều đăng ký task cùng tên. Ngược lại `:app:greet` chỉ chọn task thuộc `:app` (và các dependency của task đó, nếu có).
+In this example, when invoked from **root**, `greet` is a **task selector**: Gradle can execute both `:app:greet` and `:lib:greet` because both projects register a task with the same name. By contrast, `:app:greet` selects only the task belonging to `:app` (and its dependencies, if any).
 
-Ví dụ thường gặp ở project Java nhiều module:
+Common example in multi-module Java projects:
 
 ```bash
 ./gradlew test
@@ -353,28 +353,28 @@ Ví dụ thường gặp ở project Java nhiều module:
 ./gradlew :lib:test
 ```
 
-- `test` từ root có thể lựa chọn các task `test` ở nhiều subproject.
-- `:app:test` chọn đúng task thuộc project `:app`.
-- Nếu root **không có** task `test`, `:test` là sai trong khi `test` hoặc `:app:test` có thể vẫn hợp lệ.
+- `test` from root can select `test` tasks across multiple subprojects.
+- `:app:test` selects the exact task belonging to project `:app`.
+- If root **does not have** a `test` task, `:test` is invalid whereas `test` or `:app:test` may still be valid.
 
-**Không có quy tắc “tên ngắn luôn chạy task ở root”.** Cần biết ngữ cảnh project và cách Gradle task selector hoạt động. Một task được chỉ định cũng có thể chạy các prerequisite thông qua `dependsOn`; “chọn một task” không đồng nghĩa chỉ thấy một task trong log.
+**There is no rule that "a short name always runs the root task."** You need to know the project context and how Gradle task selectors work. A specified task can also run prerequisites via `dependsOn`; "selecting one task" does not imply you will see only one task in the log.
 
-### 8.4. Tên viết tắt được hỗ trợ, nhưng nên thận trọng
+### 8.4. Abbreviations Are Supported, but Use with Caution
 
-Gradle hỗ trợ rút gọn tên project/task khi phần viết tắt đủ phân biệt; ví dụ các tên dài dạng camelCase có thể dùng chữ viết hoa đầu từ để match. Khi nhiều tên trùng hoặc gần giống, viết tắt có thể trở nên mơ hồ hoặc đổi nghĩa khi thêm task/plugin.
+Gradle supports abbreviating project/task names when the abbreviation is unambiguous; for instance, long camelCase names can be matched by uppercase initial letters. When multiple names match or resemble each other, abbreviations can become ambiguous or change meaning when tasks/plugins are added.
 
 ```bash
 ./gradlew :app:greet
 ./gradlew :app:greet --info
 ```
 
-`--info` cung cấp thêm thông tin khi phân giải tên và cấu hình build. Với CI hoặc tài liệu hướng dẫn, **ưu tiên tên đầy đủ** để người đọc và công cụ tự động cùng hiểu một đích.
+`--info` provides extra details during name resolution and build configuration. For CI or documentation, **prefer full names** so both readers and automated tools unambiguously target the same thing.
 
-## 9. Quy trình khám phá một repository chưa quen
+## 9. Workflow for Exploring an Unfamiliar Repository
 
-Giả sử vừa clone repository có Gradle Wrapper. Không biết project nào chứa task cần chạy.
+Suppose you have just cloned a repository with a Gradle Wrapper and do not know which project contains the task to run.
 
-**Bước 1 — xác nhận công cụ và các tùy chọn:** 
+**Step 1 — Verify the tool and options:**
 
 ```bash
 ./gradlew --version
@@ -382,110 +382,110 @@ Giả sử vừa clone repository có Gradle Wrapper. Không biết project nào
 ./gradlew help
 ```
 
-**Bước 2 — xem sơ đồ project:**
+**Step 2 — Inspect the project tree:**
 
 ```bash
 ./gradlew projects
 ```
 
-Ghi lại project path chính xác được báo cáo, chẳng hạn `:app`, `:lib`.
+Note the exact reported project paths, such as `:app`, `:lib`.
 
-**Bước 3 — tra task tại project cần làm:**
+**Step 3 — Look up tasks in the target project:**
 
 ```bash
 ./gradlew :app:tasks
 ./gradlew :app:tasks --all
 ```
 
-Nếu biết group do build tự định nghĩa, lọc `:app:tasks --group=learning`. Với ứng dụng Java, tìm trong nhóm build/verification nếu plugin đã tạo task tương ứng.
+If you know a custom group defined by the build, filter with `:app:tasks --group=learning`. For Java applications, look in the `build` / `verification` groups if plugins created those tasks.
 
-**Bước 4 — tra thông tin, option của task:**
+**Step 4 — Check task details and options:**
 
 ```bash
 ./gradlew help --task greet
 ```
 
-Đối chiếu phần `Paths`, `Description`, `Options`. Khi có nhiều task trùng tên, chọn đường dẫn đầy đủ mong muốn.
+Review the `Paths`, `Description`, and `Options` sections. When multiple tasks share a name, choose the desired full path.
 
-**Bước 5 — xem thuộc tính cần biết:**
+**Step 5 — Inspect needed properties:**
 
 ```bash
 ./gradlew :app:properties --property=moduleRole
 ```
 
-Đây chỉ là ví dụ khi project có property `moduleRole`; với repository khác, chọn key tồn tại. Không cần in mọi property nếu chỉ muốn kiểm tra một key.
+This is just an example when the project has a `moduleRole` property; for other repositories, choose an existing key. Do not print all properties when you only need to inspect one key.
 
-**Bước 6 — chạy task có địa chỉ chính xác:**
+**Step 6 — Run the task by exact address:**
 
 ```bash
 ./gradlew :app:greet
 ```
 
-Nếu chỉ muốn kiểm tra Gradle **sẽ chọn task nào** trước khi thực thi hành động, dùng:
+If you only want to check **which tasks Gradle would select** before executing actions, use:
 
 ```bash
 ./gradlew :app:greet --dry-run
 ```
 
-`--dry-run` bỏ qua task actions và hiển thị các task dự định chạy; nó vẫn có thể thực hiện công việc cấu hình build, vì vậy không thay thế được một lần chạy thực tế. Nếu phải đưa vào CI, gọi task path đầy đủ và kiểm tra exit code của tiến trình.
+`--dry-run` skips task actions and prints the planned tasks; it may still perform build configuration work, so it does not replace a real run. When adding to CI, invoke the full task path and check the process exit code.
 
-## 10. Sử dụng từ Windows, Linux, macOS
+## 10. Using from Windows, Linux, and macOS
 
-Các task và path sau dấu tên script là **cùng nhau**, khác nhau chủ yếu ở cách gọi script:
+Tasks and paths after the script name are **identical**; the main difference is how you invoke the script:
 
-| Chức năng | Bash/zsh Linux, macOS | PowerShell | Command Prompt |
+| Action | Bash/zsh Linux, macOS | PowerShell | Command Prompt |
 | --- | --- | --- | --- |
-| Danh sách project | `./gradlew projects` | `.\gradlew.bat projects` | `gradlew.bat projects` |
-| Task tại app | `./gradlew :app:tasks --all` | `.\gradlew.bat :app:tasks --all` | `gradlew.bat :app:tasks --all` |
+| List projects | `./gradlew projects` | `.\gradlew.bat projects` | `gradlew.bat projects` |
+| Tasks in app | `./gradlew :app:tasks --all` | `.\gradlew.bat :app:tasks --all` | `gradlew.bat :app:tasks --all` |
 | Task help | `./gradlew help --task greet` | `.\gradlew.bat help --task greet` | `gradlew.bat help --task greet` |
-| Property tại app | `./gradlew :app:properties --property=moduleRole` | `.\gradlew.bat :app:properties --property=moduleRole` | `gradlew.bat :app:properties --property=moduleRole` |
-| Chạy task cụ thể | `./gradlew :app:greet` | `.\gradlew.bat :app:greet` | `gradlew.bat :app:greet` |
+| Property in app | `./gradlew :app:properties --property=moduleRole` | `.\gradlew.bat :app:properties --property=moduleRole` | `gradlew.bat :app:properties --property=moduleRole` |
+| Run specific task | `./gradlew :app:greet` | `.\gradlew.bat :app:greet` | `gradlew.bat :app:greet` |
 
-Mở terminal tại **root Gradle build** để dùng các lệnh này nguyên dạng. Nếu mở terminal trong `app/`, cần chỉ định đường dẫn tương đối đến Wrapper, chẳng hạn `../gradlew` trên Linux/macOS. Tên project/task path vẫn dùng dấu `:` như nhau ở cả ba OS; đừng thay `:app:greet` thành `app\greet` hoặc `app/greet`.
+Open your terminal at the **Gradle build root** to use these commands as written. If you open a terminal inside `app/`, you need a relative path to the Wrapper, such as `../gradlew` on Linux/macOS. Project/task paths still use `:` uniformly across all three OSes; do not change `:app:greet` to `app\greet` or `app/greet`.
 
-## 11. Lỗi dễ gặp và cách xác minh
+## 11. Common Errors and How to Verify
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `Task 'greet' not found` | Chọn sai project, gõ sai tên hoặc task chưa được tạo | `projects` → `:app:tasks --all` → `help --task greet`; kiểm tra plugin/cấu hình |
-| `Project 'app' not found` | `:app` chưa được include hoặc path thực tế khác | `./gradlew projects` rồi dùng project path mà báo cáo hiển thị |
-| `:test` thất bại nhưng `test` có thể chạy | Root thiếu `test`, còn subproject có task `test` | Dùng `:app:test` cho một module; nếu muốn chọn nhiều module thì hiểu rõ task selector `test` |
-| `tasks` không thấy task mong đợi | Task không được gán group, hoặc đang tra root thay vì subproject | `:app:tasks --all`; kiểm tra build script/plugin |
-| `help --task greet` liệt kê nhiều path | Cùng tên task trong nhiều project | Gọi `:app:greet` hoặc `:lib:greet` một cách rõ ràng |
-| `properties --property=...` không trả giá trị cần tìm | Property không tồn tại trong project đang chọn, hoặc tên/case sai | Kiểm tra đúng project, key và nguồn cấu hình; đừng giả định property từ project khác |
-| Chạy `gradle tasks` ra kết quả khác đồng đội | Gradle cài toàn cục khác phiên bản Wrapper | Dùng `./gradlew` hoặc `.\gradlew.bat` của repository |
-| `./gradlew: Permission denied` | Unix script thiếu execute bit | `chmod +x gradlew`; bảo đảm Git commit executable bit |
-| PowerShell báo không nhận `gradlew` | Gọi thiếu tiền tố `.\` hoặc không có script Windows | Tại root chạy `.\gradlew.bat tasks` |
-| Báo cáo `properties` bị dán vào issue và lộ thông tin nhạy cảm | In toàn bộ project properties có chứa dữ liệu bí mật | Giới hạn truy vấn bằng `--property`, ẩn/redact giá trị trước khi chia sẻ |
+| `Task 'greet' not found` | Wrong project selected, typo in name, or task not created | `projects` → `:app:tasks --all` → `help --task greet`; check plugins/configuration |
+| `Project 'app' not found` | `:app` is not included or its actual path differs | `./gradlew projects` and use the project path shown in the report |
+| `:test` fails while `test` runs | Root lacks `test`, while subprojects have a `test` task | Use `:app:test` for a single module; if targeting multiple modules, understand the `test` selector |
+| `tasks` does not show the expected task | Task has no group assigned, or checking root instead of subproject | `:app:tasks --all`; inspect build script/plugins |
+| `help --task greet` lists multiple paths | Same task name across multiple projects | Invoke `:app:greet` or `:lib:greet` explicitly |
+| `properties --property=...` does not return the expected value | Property does not exist in selected project, or wrong name/casing | Verify the project, key, and configuration source; do not assume a property from another project |
+| Running `gradle tasks` gives different output from teammates | Globally installed Gradle differs from Wrapper version | Use the repository's `./gradlew` or `.\gradlew.bat` |
+| `./gradlew: Permission denied` | Unix script lacks execute bit | `chmod +x gradlew`; ensure Git commits the executable bit |
+| PowerShell says `gradlew` is not recognized | Missing `.\` prefix or Windows script absent | At root, run `.\gradlew.bat tasks` |
+| `properties` report pasted into issue leaks sensitive info | Printing all project properties containing secrets | Limit queries with `--property`, mask/redact values before sharing |
 
-**Lưu ý:** tùy Gradle/plugin, một task có thể chỉ được đăng ký sau bước cấu hình hoặc yêu cầu điều kiện nhất định. Báo cáo là ảnh chụp **build đang được cấu hình** trên máy của bạn, không bảo đảm task đó tồn tại ở mọi branch hoặc môi trường.
+**Note:** depending on Gradle/plugins, a task may only be registered after a configuration step or under certain conditions. A report is a snapshot of the **build as configured** on your machine, and does not guarantee the task exists across every branch or environment.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-Trên build `cli-lookup-lab` phần 3, thực hiện:
+Using the `cli-lookup-lab` build in Section 3, perform the following:
 
-1. Dùng một lệnh xem root có những subproject nào. Đáp án: `./gradlew projects`, tìm `:app` và `:lib`.
-2. Liệt kê các task thuộc group `learning` trong project app. Đáp án: `./gradlew :app:tasks --group=learning`.
-3. Tìm các đường dẫn có task `greet` và mô tả liên quan. Đáp án: `./gradlew -q help --task greet`; so sánh `:app:greet` với `:lib:greet`.
-4. Chỉ lấy property `moduleRole` của lib. Đáp án: `./gradlew -q :lib:properties --property=moduleRole`; giá trị `library`.
-5. In lời chào đúng một project app mà không chạy task cùng tên ở lib. Đáp án: `./gradlew -q :app:greet`; stdout do task in ra là `Hello from :app:greet`.
-6. So sánh `./gradlew greet` với `./gradlew :app:greet`. Lệnh thứ nhất là task selector từ root có thể chọn cả app và lib; lệnh thứ hai chỉ rõ project app.
-7. Muốn xem những task chưa được đặt group? Đáp án: `./gradlew :app:tasks --all`.
-8. Muốn tra các CLI flags (khác với metadata của task)? Đáp án: `./gradlew --help`.
+1. Use one command to see which subprojects root has. Answer: `./gradlew projects`, looking for `:app` and `:lib`.
+2. List tasks belonging to the `learning` group in the `app` project. Answer: `./gradlew :app:tasks --group=learning`.
+3. Find the paths that have a `greet` task and its description. Answer: `./gradlew -q help --task greet`; compare `:app:greet` with `:lib:greet`.
+4. Fetch only the `moduleRole` property of `lib`. Answer: `./gradlew -q :lib:properties --property=moduleRole`; value `library`.
+5. Print the greeting for only the `app` project without running the same-named task in `lib`. Answer: `./gradlew -q :app:greet`; task stdout is `Hello from :app:greet`.
+6. Compare `./gradlew greet` with `./gradlew :app:greet`. The first is a task selector from root that can select both `app` and `lib`; the second explicitly targets project `app`.
+7. Want to see tasks that have not been assigned to any group? Answer: `./gradlew :app:tasks --all`.
+8. Want to look up CLI flags (as opposed to task metadata)? Answer: `./gradlew --help`.
 
-Tự kiểm bằng cách **đọc phần Paths trong `help --task` và project path trong `projects`**, không chỉ nhìn tên hiển thị trong IDE.
+Verify yourself by **reading the `Paths` section in `help --task` and project paths in `projects`**, rather than looking solely at display names in an IDE.
 
-## 13. Ghi nhớ dùng trong dự án thật
+## 13. Key Takeaways for Real Projects
 
-- **`--help`**: xem option chung của Gradle. **`help --task X`**: xem metadata và option của task X.
-- **`projects`**: tìm project path. **`tasks`/`tasks --all`**: tìm task. **`properties`/`--property`**: đọc project properties cần kiểm tra.
-- **Task path tuyệt đối** có dạng `:project:subproject:task`; `:task` là task của root. Tên task không có `:` có thể hoạt động như task selector và chọn nhiều task phù hợp.
-- Trong build nhiều module, thao tác lặp lại trong CI hoặc hướng dẫn chính thức nên gọi **đường dẫn task đầy đủ** để tránh vô tình chạy module khác.
-- Dùng Wrapper có sẵn để các môi trường gọi cùng phiên bản Gradle; cẩn thận khi chia sẻ stdout của `properties` vì có thể chứa thông tin nhạy cảm.
+- **`--help`**: view general Gradle options. **`help --task X`**: view metadata and options for task X.
+- **`projects`**: find project paths. **`tasks`/`tasks --all`**: find tasks. **`properties`/`--property`**: inspect specific project properties.
+- **Absolute task paths** have the form `:project:subproject:task`; `:task` is a root task. Task names without `:` can act as task selectors and match multiple tasks.
+- In multi-module builds, repeated operations in CI or official guides should invoke **full task paths** to avoid accidentally running other modules.
+- Use the committed Wrapper so environments invoke the same Gradle version; be careful when sharing `properties` stdout because it may contain sensitive data.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): task selector, multi-project task path, project reporting, `help --task`, `tasks`, `projects`, `properties`.
-- [Gradle — Command-Line Interface Basics](https://docs.gradle.org/current/userguide/command_line_interface_basics.html): cú pháp lệnh và tùy chọn.
-- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): khai báo subproject, Gradle project path.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): sử dụng Wrapper nhất quán giữa các máy.
+- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): task selectors, multi-project task paths, project reporting, `help --task`, `tasks`, `projects`, `properties`.
+- [Gradle — Command-Line Interface Basics](https://docs.gradle.org/current/userguide/command_line_interface_basics.html): command syntax and options.
+- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): declaring subprojects, Gradle project paths.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): using the Wrapper consistently across machines.

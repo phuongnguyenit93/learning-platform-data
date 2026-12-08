@@ -1,18 +1,18 @@
-# Sinh lựa chọn, kiểm tra hợp lệ và hoàn tác trạng thái
+# Generating Choices, Validating Constraints, and Undoing State
 
-**Quay lui (backtracking)** là kỹ thuật tìm kiếm xây dựng lời giải từng bước, **sinh các lựa chọn**, **kiểm tra tính hợp lệ** của mỗi lựa chọn rồi thử đi sâu; khi một nhánh kết thúc hoặc bị loại, thuật toán **hoàn tác mọi thay đổi trạng thái** trước khi xét nhánh tiếp theo. Nhờ kiểm tra trên những lời giải dở dang, quay lui có thể bỏ toàn bộ cây con chắc chắn không chứa lời giải hợp lệ, thay vì đợi đến khi tạo đủ cấu hình mới kiểm tra.
+**Backtracking** is a search technique that builds a solution step by step, **generates choices**, **validates the legality** of each choice, and tries going deeper; when a branch finishes or is rejected, the algorithm **undoes all state changes** before examining the next branch. By checking partial solutions, backtracking can discard entire subtrees guaranteed to contain no valid solution, instead of waiting until a complete configuration is built before checking.
 
-Ý tưởng trung tâm là **Choose → Check → Explore → Undo**, hoặc thường hiệu quả hơn là **Check → Choose → Explore → Undo** nếu kiểm tra được trước khi sửa dữ liệu.
+The central idea is **Choose → Check → Explore → Undo**, or often more efficiently **Check → Choose → Explore → Undo** when validity can be checked before mutating data.
 
-Các bài toán điển hình: sinh tổ hợp/hoán vị, N-Queens, Sudoku, chọn tập thỏa điều kiện, đường đi đơn, gán tài nguyên và tối ưu tổ hợp. Dù tình huống khác nhau, mọi cài đặt đúng đều trả lời được: **đang ở tiền tố nào; các lựa chọn tiếp theo gồm gì; điều kiện nào cho phép loại nhánh; những biến nào bị thay đổi; và cách khôi phục chính xác trạng thái cha**.
+Typical problems: generating combinations/permutations, N-Queens, Sudoku, subset selection under constraints, simple paths, resource allocation, and combinatorial optimization. Although scenarios differ, every correct implementation answers: **what prefix are we at; what are the next choices; what condition permits pruning a branch; which variables are mutated; and how to restore the exact parent state**.
 
-Bài học sử dụng hai ví dụ Java 17+ hoàn chỉnh: **N-Queens** (ràng buộc cột và đường chéo) và **hoán vị có giá trị lặp** (sinh lựa chọn với `used[]`, loại kết quả trùng, hoàn tác danh sách). Phần chứng minh tính đúng và phân tích độ phức tạp áp dụng cho các bài quay lui tổng quát.
+This lesson uses two complete Java 17+ examples: **N-Queens** (column and diagonal constraints) and **permutations with duplicate values** (generating choices with `used[]`, eliminating duplicate results, undoing lists). The correctness proofs and complexity analysis apply to backtracking problems in general.
 
-## 1. Cây tìm kiếm và tiền tố quyết định
+## 1. Search Trees and Decision Prefixes
 
-Một lời giải gồm d lựa chọn liên tiếp \((x_0,x_1,\ldots,x_{d-1})\). Mỗi **nút** của cây tìm kiếm biểu diễn một tiền tố đã quyết định, còn mỗi **cạnh** biểu diễn việc chọn thêm một phương án. Nút lá có thể là lời giải đầy đủ, trạng thái vô nghiệm hoặc trạng thái bị cắt tỉa.
+A solution consists of d consecutive choices \((x_0,x_1,\ldots,x_{d-1})\). Each **node** of the search tree represents a decided prefix, and each **edge** represents picking one more option. Leaf nodes may be complete solutions, dead-end states, or pruned states.
 
-Ví dụ sinh chuỗi nhị phân dài 3:
+Example of generating binary strings of length 3:
 
 ~~~text
                  []
@@ -24,37 +24,37 @@ Ví dụ sinh chuỗi nhị phân dài 3:
         000 001 010 011 100 101 110 111
 ~~~
 
-Không có ràng buộc, có \(2^3=8\) chuỗi. Nếu yêu cầu **không chứa hai số 1 liên tiếp**, nhánh `11` đã vi phạm và có thể bỏ ngay cả `110`, `111`. Đây là **cắt tỉa theo tiền tố** (*pruning*).
+Without constraints, there are \(2^3=8\) strings. If requiring **no two consecutive 1s**, the `11` branch already violates the rule and both `110` and `111` can be discarded immediately. This is **prefix pruning** (*pruning*).
 
-Quay lui vẫn có thể phải duyệt rất nhiều nút: có những bài toán ít ràng buộc và số lời giải tăng theo \(2^n\), \(n!\) hoặc các hàm tổ hợp khác. **Đệ quy không tự tạo tối ưu**; lợi ích đến từ việc duyệt có hệ thống, dừng nhánh không hợp lệ sớm và dùng lại dữ liệu phụ trợ khi thay đổi/hoàn tác.
+Backtracking may still visit a huge number of nodes: some problems have few constraints and the number of solutions grows as \(2^n\), \(n!\), or other combinatorial functions. **Recursion does not create optimality by itself**; the benefit comes from systematic traversal, stopping invalid branches early, and reusing auxiliary data when mutating and undoing.
 
-## 2. Thành phần trạng thái và hợp đồng bất biến
+## 2. State Components and Invariant Contract
 
-Trạng thái cần lưu đủ thông tin để tiếp tục và kiểm tra:
+State must store enough information to continue and validate:
 
-| Phần trạng thái | Vai trò | Ví dụ |
+| State part | Role | Example |
 |---|---|---|
-| Tiền tố đã chọn | Biết lời giải dở dang | `current=[B,A]` |
-| Độ sâu / vị trí | Biết quyết định kế tiếp | Hàng `row` của N-Queens |
-| Thông tin hợp lệ | Kiểm tra nhanh ứng viên | `used[]`, cột/đường chéo |
-| Dữ liệu tổng hợp | Tối ưu hoặc giới hạn | Tổng điểm, ngân sách còn lại |
-| Kết quả | Lưu/đếm những lời giải đủ điều kiện | Danh sách bản sao kết quả |
+| Chosen prefix | Know the partial solution | `current=[B,A]` |
+| Depth / position | Know the next decision | Row `row` in N-Queens |
+| Validity info | Fast candidate check | `used[]`, columns/diagonals |
+| Aggregate data | Optimization or bounds | Total score, remaining budget |
+| Results | Store/count qualifying solutions | List of result copies |
 
-Một **bất biến** hữu ích là:
+A useful **invariant** is:
 
-> Trước khi gọi `backtrack(depth)`, trạng thái mutable phản ánh **chính xác depth quyết định hiện có**. Khi lời gọi trả về bình thường, trạng thái người gọi nhận lại phải **giống hệt trước lời gọi**, không mang quyết định của bất kỳ nhánh con nào.
+> Before calling `backtrack(depth)`, mutable state reflects **exactly the depth current decisions**. When the call returns normally, the state received back by the caller must be **identical to before the call**, carrying no decisions from any child branch.
 
-Ví dụ sinh hoán vị `[A,B,C]`, khi `current=[B,A]`, `used` phải đánh dấu đúng vị trí của B và A; nếu một cờ thừa vẫn true sau khi hoàn tác, nhánh kế tiếp sẽ bị loại sai.
+For example, when generating permutations of `[A,B,C]`, when `current=[B,A]`, `used` must mark exactly the positions of B and A; if an extra flag remains true after undo, subsequent branches will be wrongly rejected.
 
-**Độ sâu là số quyết định**, không nhất thiết bằng số biến true trong một ứng dụng tổng quát. Mối liên hệ cụ thể phải được phát biểu theo mô hình: với hoán vị, `current.size()==depth` và số cờ `used` đúng bằng depth; với N-Queens, số hậu trên bàn cờ bằng hàng tiếp theo.
+**Depth is the number of decisions**, not necessarily equal to the number of true variables in a general application. The exact relationship must be stated per model: for permutations, `current.size()==depth` and the number of `used` flags equals depth; for N-Queens, the number of queens on the board equals the next row index.
 
-## 3. Khuôn giải tổng quát
+## 3. General Solution Template
 
 ~~~text
 backtrack(state):
-    if state hoàn chỉnh:
-        if điều kiện cuối cùng được thỏa:
-            ghi nhận kết quả
+    if state is complete:
+        if final condition is satisfied:
+            record result
         return
 
     for choice in generateChoices(state):
@@ -66,28 +66,28 @@ backtrack(state):
         undo(state, choice)
 ~~~
 
-**GenerateChoices:** phải bao quát các khả năng có thể xuất hiện trong lời giải hợp lệ. Ví dụ ở hàng r của N-Queens, thử mọi cột từ 0 tới n-1. Với hoán vị, thử tất cả chỉ số nguồn chưa dùng.
+**GenerateChoices:** must cover all possibilities that can appear in a valid solution. For example, at row r of N-Queens, try every column from 0 to n-1. For permutations, try all unused source indices.
 
-**isValid:** chỉ loại lựa chọn khi có lý do chứng minh nhánh ấy không thể chứa lời giải được yêu cầu. Đặt thêm một quân hậu cùng cột chắc chắn không hợp lệ; ngược lại, một tổng điểm tạm thời chưa đủ lớn **không nhất thiết** là lý do loại nhánh khi còn cơ hội lấy điểm ở bước sau.
+**isValid:** reject a choice only when there is a reason proving that branch cannot contain a required solution. Placing another queen in the same column is definitely invalid; conversely, a temporary score that is not yet large enough **is not necessarily** a reason to reject a branch while opportunities to score remain in later steps.
 
-**apply:** sửa mọi cấu trúc liên quan đến lựa chọn – ví dụ thêm phần tử vào `current`, bật cờ visited, cập nhật tổng. Nếu sửa nhiều biến, cần ghi nhớ đủ giá trị trước đó để hoàn tác.
+**apply:** modify all structures associated with the choice — e.g., append to `current`, set visited flags, update sums. If modifying multiple variables, retain enough prior values to undo.
 
-**undo:** là phép nghịch của apply **trên trạng thái cha**, thường thực hiện theo thứ tự ngược thao tác thêm. Nó phải phục hồi chính xác các cờ, biến đếm, mảng, stack và cấu trúc phụ trợ; không được chỉ hoàn tác một phần.
+**undo:** is the inverse of apply **on the parent state**, typically executed in reverse order of addition. It must accurately restore flags, counters, arrays, stacks, and auxiliary structures; partial undo is unacceptable.
 
-### Kiểm tra trước hoặc sau khi áp dụng
+### Checking Before vs. After Applying
 
-Nếu hợp lệ được xác định từ trạng thái cũ và lựa chọn mới, nên **kiểm tra trước khi apply**. Nhánh bị `continue` không cần hoàn tác.
+If validity is determined from the old state and the new choice, one should **check before applying**. Branches skipped via `continue` do not need undo.
 
-Nếu chỉ kiểm tra được sau khi sửa:
+If validity can only be checked after modifying state:
 
 ~~~text
 apply(choice)
 if partialStateValid():
     backtrack()
-undo(choice)              // luôn chạy, kể cả khi valid = false
+undo(choice)              // always runs, even when valid = false
 ~~~
 
-Tuyệt đối tránh `continue` sau phép kiểm tra thất bại mà bỏ qua `undo`. Nếu hàm con/callback có thể ném ngoại lệ và hợp đồng yêu cầu trả lại trạng thái, có thể bảo vệ thao tác bằng:
+Strictly avoid `continue` after a failed check while bypassing `undo`. If child functions/callbacks can throw exceptions and the contract requires restoring state, protect the operation with:
 
 ~~~java
 applyChoice();
@@ -98,23 +98,23 @@ try {
 }
 ~~~
 
-`finally` không sửa được một định nghĩa undo sai, nhưng giúp lời gọi vẫn phục hồi trạng thái khi exception thoát khỏi `explore`.
+`finally` cannot fix a broken undo definition, but ensures the call still restores state when an exception exits `explore`.
 
-## 4. Ví dụ N-Queens: sinh lựa chọn và kiểm tra nhanh
+## 4. N-Queens Example: Generating Choices and Fast Checking
 
-Bài toán **N-Queens**: đặt n hậu trên bàn cờ n×n, không có hai hậu nào cùng hàng, cột hoặc đường chéo.
+**N-Queens** problem: place n queens on an n×n board such that no two queens share the same row, column, or diagonal.
 
-Chọn **mỗi hàng đúng một hậu**, theo thứ tự hàng `row=0,1,...,n-1`. Lúc xử lý hàng r, thử từng cột c. Vì mỗi bước chỉ chọn một hàng chưa xét, điều kiện **không trùng hàng** đã được bảo đảm bởi mô hình, không cần quét lại.
+Choose **exactly one queen per row**, in row order `row=0,1,...,n-1`. When processing row r, try each column c. Because each step chooses an unprocessed row, the **no-duplicate-row** condition is guaranteed by the model, requiring no rescan.
 
-Hai ô \((r_1,c_1)\) và \((r_2,c_2)\) cùng đường chéo khi:
+Two cells \((r_1,c_1)\) and \((r_2,c_2)\) share a diagonal when:
 
 \[
 r_1-c_1=r_2-c_2
-\quad\text{hoặc}\quad
+\quad\text{or}\quad
 r_1+c_1=r_2+c_2.
 \]
 
-Dùng ba mảng boolean:
+Use three boolean arrays:
 
 ~~~text
 columnUsed[c]
@@ -122,11 +122,11 @@ downUsed[row-col+n-1]
 upUsed[row+col]
 ~~~
 
-Với n≥1, chỉ số đường chéo nằm từ 0 tới 2n-2; hai mảng đường chéo dài `2*n-1`.
+For n≥1, diagonal indices range from 0 to 2n-2; both diagonal arrays have length `2*n-1`.
 
-Một lựa chọn `(row,col)` **hợp lệ** khi cả ba cờ tương ứng đều false. Việc kiểm tra tốn **O(1)**.
+A choice `(row,col)` is **valid** when all three corresponding flags are false. Checking takes **O(1)**.
 
-### Chuỗi chọn–kiểm tra–hoàn tác
+### Choose–Check–Undo Sequence
 
 ~~~text
 for col = 0 .. n-1:
@@ -149,21 +149,21 @@ for col = 0 .. n-1:
     queenAtRow[row] = -1
 ~~~
 
-**Mấu chốt:** thao tác xóa ba cờ ở cuối không phải “xóa toàn bộ cờ”. Nó khôi phục **chính những cờ vừa bật** cho quân hậu của hàng hiện tại. Khi chọn hợp lệ, mỗi cờ ấy trước đó false, nên việc đặt lại false là đúng. Các quân ở hàng trước vẫn giữ nguyên thông tin cờ của chúng.
+**Key point:** clearing the three flags at the end is not "clearing all flags". It restores **the exact flags just turned on** for the queen on the current row. When the choice was valid, each of those flags was previously false, so setting them back to false is correct. Queens on earlier rows retain their flag entries.
 
-### Mô phỏng với n=4
+### Tracing n=4
 
-Khi thử cột đầu tiên 1, ta có thể đi theo nhánh:
+When trying column 1 first, we can follow the branch:
 
 ~~~text
-Hàng 0: chọn cột 1
-Hàng 1: chọn cột 3
-Hàng 2: chọn cột 0
-Hàng 3: chọn cột 2
-=> Lời giải [1,3,0,2]
+Row 0: choose column 1
+Row 1: choose column 3
+Row 2: choose column 0
+Row 3: choose column 2
+=> Solution [1,3,0,2]
 ~~~
 
-Bàn cờ tương ứng:
+Corresponding board:
 
 ~~~text
 . Q . .
@@ -172,41 +172,41 @@ Q . . .
 . . Q .
 ~~~
 
-Sau khi lưu lời giải, thuật toán **hoàn tác hậu ở hàng 3**, thử các cột khác; khi hết lựa chọn, hoàn tác hàng 2, quay lại hàng 1 rồi hàng 0. Không có nhánh nào làm thay đổi trạng thái khởi đầu của nhánh anh em.
+After saving the solution, the algorithm **undoes the queen on row 3**, tries other columns; once choices are exhausted, it undoes row 2, returns to row 1 and then row 0. No branch alters the starting state of its sibling branches.
 
-Với n=4, có đúng **hai lời giải** (không gộp các ảnh đối xứng):
+For n=4, there are exactly **two solutions** (without merging symmetric reflections):
 
 ~~~text
 [1, 3, 0, 2]
 [2, 0, 3, 1]
 ~~~
 
-Ở dạng `queenAtRow[r]=c`, phần tử thứ r là **cột của hậu trong hàng r**, đều đánh số từ 0. N=2 và N=3 không có lời giải; N=1 có đúng một lời giải. N=8 có **92** lời giải khi phân biệt từng cách xếp trên bàn cờ.
+In the form `queenAtRow[r]=c`, the r-th element is the **column of the queen in row r**, both 0-indexed. N=2 and N=3 have no solutions; N=1 has exactly one solution. N=8 has **92** solutions when distinguishing every board placement.
 
-## 5. Bất biến và chứng minh đúng của N-Queens
+## 5. Invariant and Correctness Proof for N-Queens
 
-Trước lời gọi xử lý hàng r:
+Before the call processing row r:
 
-1. Có **đúng r hậu** ở các hàng \([0,r)\).
-2. Các hậu đã đặt **không xung đột**.
-3. Mảng `columnUsed` và hai mảng chéo biểu diễn **chính xác** các cột/đường chéo của r hậu.
-4. Những ô `queenAtRow[r..n-1]` còn chưa được gán (dùng -1 để dễ kiểm chứng).
+1. There are **exactly r queens** in rows \([0,r)\).
+2. The placed queens **do not conflict**.
+3. `columnUsed` and the two diagonal arrays represent **exactly** the columns/diagonals of the r queens.
+4. Entries `queenAtRow[r..n-1]` remain unassigned (using -1 for easy verification).
 
-**Cơ sở:** r=0, chưa có hậu, các cờ false, mảng vị trí đều -1; bất biến đúng.
+**Base case:** r=0, no queens yet, all flags false, position array all -1; invariant holds.
 
-**Bước quy nạp:** nếu `(r,c)` có cột hoặc đường chéo đã bị chiếm, đặt hậu đó sẽ vi phạm yêu cầu nên loại nhánh là an toàn. Nếu không, apply đặt thêm một hậu không xung đột và cập nhật cờ, tạo trạng thái đúng ở r+1.
+**Inductive step:** if `(r,c)` has an already occupied column or diagonal, placing that queen violates the requirement so pruning the branch is safe. Otherwise, apply adds one non-conflicting queen and updates flags, producing a valid state at r+1.
 
-Khi lời gọi con trở về, undo phục hồi ba cờ và vị trí của hậu vừa đặt, nên trạng thái lại đúng với r quân hậu ban đầu.
+When the child call returns, undo restores the three flags and the position of the just-placed queen, so the state is once again valid for the original r queens.
 
-**Tính đúng của kết quả:** chỉ khi r=n mới ghi lời giải, và từng bước đều giữ không xung đột ⇒ mỗi kết quả hợp lệ.
+**Soundness of results:** solutions are recorded only when r=n, and every step preserves non-conflict ⇒ every output result is valid.
 
-**Tính đầy đủ:** một lời giải bất kỳ có chính xác một cột ở mỗi hàng. Thuật toán thử mọi cột; những cột của lời giải hợp lệ không bao giờ bị loại vì xung đột với tiền tố của chính nó. Vậy mọi lời giải đều có một đường đi trong cây tìm kiếm.
+**Completeness:** any solution has exactly one column per row. The algorithm tries every column; the columns of a valid solution can never be rejected for conflicting with its own prefix. Thus every solution has a path in the search tree.
 
-**Không tạo trùng:** mỗi dãy cột theo hàng xác định duy nhất một đường đi, và được ghi một lần tại lá. Thuật toán không coi các ảnh đối xứng là cùng lời giải trừ khi bài toán yêu cầu thêm bước chuẩn hóa.
+**No duplicates:** each sequence of columns by row uniquely determines one path, and is recorded once at the leaf. The algorithm does not treat symmetric images as the same solution unless the problem adds a normalization step.
 
-## 6. Ví dụ hoán vị: ứng viên theo vị trí và khử trùng
+## 6. Permutation Example: Position-Based Candidates and Deduplication
 
-Với danh sách giá trị `[A,A,B]`, nếu coi mỗi **vị trí** là một phần tử khác nhau, có 3! = 6 hoán vị của các vị trí. Nhưng nếu chỉ cần những dãy **giá trị** phân biệt, đáp án gồm:
+Given a list of values `[A,A,B]`, if each **position** is treated as a distinct element, there are 3! = 6 permutations of positions. However, if only distinct **value** sequences are needed, the answer consists of:
 
 ~~~text
 [A, A, B]
@@ -214,41 +214,41 @@ Với danh sách giá trị `[A,A,B]`, nếu coi mỗi **vị trí** là một p
 [B, A, A]
 ~~~
 
-Quy trình:
+Procedure:
 
-1. Sắp giá trị để những bản sao bằng nhau đứng cạnh nhau.
-2. Dùng `used[i]` để đánh dấu **vị trí nguồn i** đã được chọn vào tiền tố.
-3. Sinh ứng viên i chưa dùng.
-4. Bỏ ứng viên có cùng giá trị với bản sao trước đó **nếu bản sao trước chưa được dùng trong tiền tố**:
+1. Sort values so equal copies sit adjacent to each other.
+2. Use `used[i]` to mark whether **source position i** has been chosen into the prefix.
+3. Generate unused candidate i.
+4. Skip a candidate having the same value as the previous copy **if the previous copy has not been used in the prefix**:
 
 ~~~text
 if i > 0 and values[i] == values[i-1] and not used[i-1]:
     skip
 ~~~
 
-5. Đánh dấu `used[i]=true`, thêm `values[i]` vào `current`, đệ quy, sau đó `current.remove(last)` và `used[i]=false`.
+5. Mark `used[i]=true`, append `values[i]` to `current`, recurse, then `current.remove(last)` and `used[i]=false`.
 
-**Vì sao cần điều kiện `!used[i-1]`?** Nếu cả hai bản sao bằng nhau đều chưa được dùng, chọn bản sao sau ở độ sâu này tạo nhánh tương đương với chọn bản sao trước; có thể bỏ một nhánh để tránh kết quả trùng. Nhưng nếu bản sao trước đã nằm trong tiền tố, bản sao sau **phải được phép chọn**, nếu không chẳng bao giờ sinh được `[A,A,B]`.
+**Why is `!used[i-1]` required?** If two equal copies are both unused, choosing the later copy at this depth creates a branch equivalent to choosing the earlier copy; one branch can be skipped to avoid duplicate results. However, if the earlier copy is already in the prefix, the later copy **must be allowed**, otherwise `[A,A,B]` could never be generated.
 
-Không được đơn giản bỏ mọi phần tử bằng phần tử kề trước, vì như vậy sẽ **mất lời giải cần nhiều bản sao**. Quy tắc khử trùng phụ thuộc vào việc đã **sắp giá trị** và `used` gắn với **chỉ số**, không chỉ gắn với giá trị.
+One cannot simply skip every element equal to the preceding adjacent element, as that would **lose solutions requiring multiple copies**. The deduplication rule depends on having **sorted values** and tying `used` to **index**, not just value.
 
-### Snapshot kết quả
+### Result Snapshots
 
-Khi `current=[A,B,A]` đạt độ dài 3, phải lưu **bản sao**:
+When `current=[A,B,A]` reaches length 3, a **copy** must be saved:
 
 ~~~java
 solutions.add(List.copyOf(current));
 ~~~
 
-Nếu dùng `solutions.add(current)` với `current` là `ArrayList` mutable dùng lại cho mọi nhánh, những phần tử trong `solutions` có thể cùng trỏ tới một đối tượng. Sau nhiều lần undo, kết quả cũ bị thay đổi hoặc thành danh sách rỗng. Bản sao là một phần của tính đúng khi thuật toán **liệt kê** lời giải.
+If using `solutions.add(current)` where `current` is a mutable `ArrayList` reused across all branches, entries in `solutions` would point to the same object. After many undos, earlier results get mutated or become empty lists. Copying is part of correctness when an algorithm **enumerates** solutions.
 
-## 7. Java 17+: một chương trình chạy được
+## 7. Java 17+: A Runnable Program
 
-Ví dụ dưới đây cài đặt cả **N-Queens** và **hoán vị giá trị không trùng**. Các ứng viên được duyệt theo thứ tự tăng và đầu vào hoán vị được sắp, nên stdout có thứ tự xác định.
+The example below implements both **N-Queens** and **unique-value permutations**. Candidates are traversed in increasing order and permutation input is sorted, so stdout is deterministic.
 
-Trong ví dụ, hàm `nQueens` giới hạn `1<=n<=12` để tránh chủ động liệt kê số kết quả cực lớn; đây là **giới hạn thực hành của demo**, không phải một định lý về N-Queens.
+In the example, `nQueens` restricts `1<=n<=12` to avoid intentionally enumerating an enormous number of results; this is a **practical demo limit**, not a theorem about N-Queens.
 
-Lưu tệp **BacktrackingChoicesDemo.java**:
+Save file **BacktrackingChoicesDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -373,14 +373,14 @@ public class BacktrackingChoicesDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac BacktrackingChoicesDemo.java
 java BacktrackingChoicesDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 NQueens(4): 2
@@ -392,73 +392,73 @@ Unique permutations: [[A, A, B], [A, B, A], [B, A, A]]
 Empty permutation count: 1
 ~~~
 
-**Giải thích mã:**
+**Code explanation:**
 
-- `queenAtRow[row]=col` lưu vị trí hậu theo từng hàng; các mảng `columns/down/up` dùng để **kiểm tra O(1)** trước khi đặt hậu.
-- Cờ được bật trước đệ quy, rồi tắt ngay sau đệ quy. Ở trạng thái hợp lệ, không có hậu trước đó chiếm cùng cờ, nên gán lại false khi undo không phá trạng thái của hậu khác.
-- `queenAtRow.clone()` bảo đảm lời giải đã lưu độc lập với các lần sửa mảng sau này.
-- Mỗi lời gọi cấp cao tạo mảng cờ và kết quả mới, nên gọi lần lượt n=4, n=2, n=8 **không bị rò trạng thái**.
-- Trong `uniquePermutations`, `Collections.sort` kết hợp điều kiện `!used[i-1]` bỏ các nhánh đối xứng do bản sao giá trị trùng, nhưng vẫn cho phép dùng tất cả bản sao để tạo hoán vị đầy đủ.
-- Với đầu vào danh sách rỗng, `current.size()==values.size()==0` đúng ngay tại gốc. Theo quy ước toán học có **một hoán vị rỗng**, nên danh sách kết quả có kích thước 1. N-Queens n=0 lại bị từ chối theo chính sách của ví dụ.
-- Hàm hoán vị từ chối `null` ở danh sách và phần tử để thao tác so sánh/snapshot có hợp đồng rõ; `nQueens` từ chối n ngoài giới hạn minh họa.
-- Các mảng và danh sách tạm thời là biến cục bộ của mỗi lời gọi cấp cao, không dùng trạng thái toàn cục mutable; điều này giúp thử nhiều bài riêng biệt dễ kiểm chứng.
+- `queenAtRow[row]=col` stores the queen position per row; arrays `columns/down/up` provide **O(1) checks** before placing a queen.
+- Flags are turned on before recursion and turned off immediately after recursion. In a valid state, no previous queen occupies the same flag, so resetting to false on undo does not corrupt other queens' state.
+- `queenAtRow.clone()` ensures saved solutions are independent of future array mutations.
+- Each top-level call creates fresh flag and result arrays, so sequential calls for n=4, n=2, n=8 **have no state leakage**.
+- In `uniquePermutations`, `Collections.sort` combined with `!used[i-1]` skips symmetric branches caused by duplicate value copies, while still allowing all copies to be used to form a complete permutation.
+- For an empty list input, `current.size()==values.size()==0` holds immediately at the root. By mathematical convention there is **one empty permutation**, so the result list has size 1. N-Queens n=0 is rejected under the example's policy.
+- The permutation function rejects `null` for the list and elements so comparison/snapshot operations have a clear contract; `nQueens` rejects n outside the illustrative bounds.
+- Temporary arrays and lists are local to each top-level call, using no global mutable state; this makes testing multiple separate cases easy to verify.
 
-## 8. Cắt tỉa (*pruning*) không được làm mất lời giải
+## 8. Pruning Must Never Lose Solutions
 
-**Cắt tỉa hợp lệ** phải loại một tiền tố mà **không tồn tại cách mở rộng** nào đáp ứng bài toán. Có các nhóm phổ biến:
+**Valid pruning** must discard a prefix for which **no extension exists** that satisfies the problem. Common categories include:
 
-### 8.1. Vi phạm ràng buộc không thể sửa về sau
+### 8.1. Irrecoverable Constraint Violations
 
-N-Queens: hai hậu cùng cột hoặc đường chéo sẽ tiếp tục xung đột, vì bước tiếp theo không di chuyển hậu cũ. Hoán vị: một vị trí nguồn bị chọn hai lần là sai, không thể “chọn thêm” để sửa.
+N-Queens: two queens in the same column or diagonal will remain in conflict, since later steps do not move earlier queens. Permutations: choosing a source position twice is invalid and cannot be "fixed by choosing more".
 
-Đây là những ràng buộc **không thể hồi phục chỉ bằng mở rộng tiền tố** (*monotone invalidity*), rất phù hợp với quay lui.
+These are constraints that **cannot be recovered merely by extending the prefix** (*monotone invalidity*), well-suited to backtracking.
 
-### 8.2. Không đủ tài nguyên để hoàn tất
+### 8.2. Insufficient Resources to Complete
 
-Ví dụ phải chọn đúng k phần tử nhưng số ứng viên chưa xét nhỏ hơn số lượng còn thiếu: chắc chắn không thể hoàn thành. Có thể loại nhánh mà không làm mất lời giải.
+For example, needing to pick exactly k elements while fewer than the needed number of candidates remain unexamined: completion is impossible. The branch can be discarded without losing solutions.
 
-Với bài toán đường đi có giới hạn số bước, nếu đã dùng hết bước mà chưa đạt đích, cũng có thể kết thúc nhánh; nhưng cần cẩn thận phân biệt **đúng K bước** và **không quá K bước**.
+For step-bounded path problems, if all steps are exhausted without reaching the goal, the branch can also end; however, carefully distinguish **exactly K steps** from **at most K steps**.
 
-### 8.3. Cận cho mục tiêu tối ưu
+### 8.3. Bounds for Optimization Objectives
 
-Nếu đang **tối đa hóa** và đã có điểm tốt nhất `best`, hãy tính **cận trên hợp lệ** `upperBound(state)` cho mọi lời giải có thể kéo dài từ trạng thái hiện tại. Khi:
+If **maximizing** and already having a best score `best`, compute a **valid upper bound** `upperBound(state)` for all solutions extendable from the current state. When:
 
 \[
 upperBound(state)\le best,
 \]
 
-nhánh không thể cải thiện giá trị tốt nhất nên có thể bỏ **nếu chỉ cần một phương án tối ưu hoặc một giá trị tối ưu**. Nếu đề yêu cầu **liệt kê tất cả phương án cùng giá trị tối ưu**, cắt khi bằng nhau có thể bỏ mất lời giải cần liệt kê.
+the branch cannot improve the best value and can be discarded **if only one optimal solution or one optimal value is needed**. If the problem requires **enumerating all solutions tied for the optimal value**, pruning on equality may lose solutions that must be listed.
 
-Trong **tối thiểu hóa**, có thể dùng cận dưới `lowerBound(state)` và loại nhánh khi nó không thể tốt hơn phương án hiện tại.
+In **minimization**, use a lower bound `lowerBound(state)` and discard the branch when it cannot beat the current solution.
 
-### Phản ví dụ: tổng có số âm
+### Counterexample: Sums with Negative Numbers
 
-Giả sử tìm tổng chính xác `target=5`, đã chọn số 8 nhưng còn số -3. Nếu cắt nhánh khi `sum>target`, ta bỏ mất phương án `8+(-3)=5`.
+Suppose finding an exact sum `target=5`, having chosen 8 with -3 remaining. If pruning when `sum>target`, we lose the solution `8+(-3)=5`.
 
-Vì vậy, điều kiện “tổng vượt target thì loại” chỉ an toàn nếu mọi phần tử còn được thêm **không âm** và không có phép giảm/hủy khác. **Không được biến một heuristic thành phép cắt tỉa đúng** khi chưa chứng minh.
+Therefore, the condition "sum exceeds target then prune" is safe only if all elements that may still be added are **non-negative** and no other decrease/cancellation is possible. **Never turn a heuristic into a sound pruning rule** without a proof.
 
-## 9. Hoàn tác tại chỗ, sao chép trạng thái và lưu nhật ký thay đổi
+## 9. In-Place Undo, State Copying, and Change Logs
 
-Có ba cách tổ chức trạng thái phổ biến.
+There are three common ways to organize state.
 
-**Sửa tại chỗ rồi undo:** dùng một `current`, một `used[]` và sửa trực tiếp. Chi phí bộ nhớ làm việc nhỏ, nhưng cần cặp update/undo đầy đủ. Đây là cách trong chương trình Java.
+**In-place mutation then undo:** use a single `current` and a single `used[]` and modify directly. Working memory overhead is small, but requires complete update/undo pairs. This is the approach in the Java program.
 
-**Sao chép cho mỗi nhánh:** tạo `childState=copy(parentState)`, áp dụng lựa chọn lên bản sao rồi đệ quy. Trạng thái cha không thay đổi nên không cần undo, nhưng việc sao chép có thể đắt khi cây tìm kiếm lớn.
+**Copy per branch:** create `childState=copy(parentState)`, apply the choice to the copy, and recurse. Parent state is unmodified so no undo is needed, but copying can be expensive when the search tree is large.
 
-**Nhật ký thay đổi:** nếu một lựa chọn sửa nhiều biến không thể hoàn tác bằng cách gán một giá trị mặc định, lưu `(địa chỉ,giá trị cũ)` cho từng thay đổi và phục hồi theo **thứ tự ngược**. Đây là cách an toàn cho các cấu trúc có thao tác lan truyền ràng buộc phức tạp.
+**Change log (trail):** if a choice modifies many variables that cannot be undone simply by assigning a default value, record `(location, oldValue)` for each change and restore in **reverse order**. This is safe for structures with complex constraint propagation.
 
-Nếu một đại lượng là **tham số giá trị** như `depth`, `remaining` hay `sum`, có thể truyền `recurse(depth+1,remaining-cost,sum+gain)` và không cần hoàn tác riêng các tham số nguyên đó. Nhưng **mảng hoặc đối tượng mutable** được truyền bằng tham chiếu trong Java vẫn được chia sẻ giữa các lời gọi; Java không tự sao chép mảng khi truyền vào hàm.
+If a quantity is a **value parameter** such as `depth`, `remaining`, or `sum`, one can pass `recurse(depth+1,remaining-cost,sum+gain)` and need no separate undo for those primitive parameters. However, **mutable arrays or objects** passed by reference in Java are still shared across calls; Java does not automatically copy arrays when passing them to functions.
 
-### Undo và reset khác nhau
+### Undo and Reset Are Different
 
-- **Undo:** khôi phục đúng một lựa chọn khi trở về **cha trong cây tìm kiếm**.
-- **Reset:** khởi tạo toàn bộ trạng thái của một **lượt giải mới**.
+- **Undo:** restores exactly one choice when returning to the **parent in the search tree**.
+- **Reset:** initializes the entire state for a **new solver run**.
 
-Một thuật toán tốt dùng undo ở mỗi mức, còn lượt gọi cấp cao tạo trạng thái ban đầu riêng. Dùng `Arrays.fill(used,false)` khi quay về một mức sâu thường là **sai**, vì thao tác đó xóa luôn lựa chọn hợp lệ của các mức cha.
+A good algorithm uses undo at each level, while the top-level call creates a fresh initial state. Calling `Arrays.fill(used,false)` when returning from a deep level is usually **wrong**, because it erases valid choices made at ancestor levels.
 
-## 10. Điều kiện dừng và lưu lời giải
+## 10. Stopping Conditions and Saving Solutions
 
-Khi đã xây đủ quyết định:
+Once enough decisions have been built:
 
 ~~~text
 if complete(state):
@@ -467,23 +467,23 @@ if complete(state):
     return
 ~~~
 
-Tùy yêu cầu:
+Depending on the requirement:
 
-- **Kiểm tra tồn tại:** dừng ở lời giải đầu tiên; phải hoàn tác trước khi trả nếu hợp đồng bảo toàn trạng thái.
-- **Đếm:** tăng bộ đếm tại mỗi lá hợp lệ; chú ý khả năng số lời giải vượt kiểu `long`.
-- **Liệt kê:** lưu bản sao mảng/danh sách; nhớ chi phí đầu ra có thể rất lớn.
-- **Tối ưu:** cập nhật `best` và chỉ lưu phương án tốt nhất hoặc nhiều phương án hòa nếu đề yêu cầu.
+- **Existence check:** stop at the first solution; must undo before returning if the contract preserves state.
+- **Counting:** increment a counter at each valid leaf; watch for solution counts exceeding `long`.
+- **Enumeration:** save a copy of the array/list; remember output cost can be huge.
+- **Optimization:** update `best` and keep only the best solution or multiple tied solutions as required.
 
-**Lỗi dừng sớm:**
+**Early-stop bug:**
 
 ~~~text
 apply(choice)
-if backtrack() tìm thấy:
-    return true        // undo bị bỏ qua
+if backtrack() finds solution:
+    return true        // undo is skipped
 undo(choice)
 ~~~
 
-Nếu sau đó người gọi còn sử dụng `state`, hàm trả về true nhưng cờ `used` có thể chưa được phục hồi. Thay bằng:
+If the caller subsequently uses `state`, the function returns true while `used` flags may remain un-restored. Replace with:
 
 ~~~text
 apply(choice)
@@ -493,144 +493,144 @@ if found:
     return true
 ~~~
 
-hoặc dùng `finally` khi cần bảo đảm phục hồi cả trong trường hợp ngoại lệ.
+or use `finally` when restoration must also be guaranteed under exceptions.
 
-## 11. Chứng minh đúng cho khuôn quay lui tổng quát
+## 11. Correctness Proof for the General Backtracking Template
 
-**Tính hợp lệ (soundness).** Trạng thái cơ sở hợp lệ. Mỗi bước chỉ áp dụng `choice` khi `isValid` đúng, và bất biến vẫn được giữ. Khi ghi nhận lá, chương trình đã chọn đủ quyết định và kiểm tra tất cả điều kiện cuối ⇒ mọi kết quả xuất ra là lời giải hợp lệ.
+**Soundness.** The base state is valid. Each step applies `choice` only when `isValid` holds, preserving the invariant. When recording at a leaf, the program has made all decisions and checked all final conditions ⇒ every emitted result is a valid solution.
 
-**Tính đầy đủ (completeness).** Lấy một lời giải hợp lệ bất kỳ. Ở mỗi độ sâu, quyết định tương ứng của lời giải ấy phải nằm trong `generateChoices`. Vì lời giải hợp lệ, các tiền tố của nó không thể bị loại bởi phép cắt tỉa **đúng**. Do đó thuật toán có một đường đi tạo ra lời giải ấy.
+**Completeness.** Take any valid solution. At each depth, that solution's corresponding decision must appear in `generateChoices`. Because the solution is valid, its prefixes cannot be eliminated by **sound** pruning. Hence the algorithm has a path producing that solution.
 
-**Không trùng lặp (khi cần).** Nếu mỗi lời giải có duy nhất một chuỗi lựa chọn, kết quả không trùng. Khi có nhiều vị trí mang cùng giá trị như `[A,A,B]`, cần quy tắc đại diện (sắp + bỏ bản sao kề khi bản sao trước chưa dùng) để mọi dãy **giá trị** chỉ có một đường sinh.
+**No duplicates (when required).** If each solution has a unique choice sequence, results do not duplicate. When multiple positions carry the same value as in `[A,A,B]`, a canonical representative rule (sort + skip adjacent duplicate when the earlier copy is unused) is needed so every **value** sequence has only one generation path.
 
-**Tính độc lập của nhánh.** Sau đệ quy và undo, trạng thái quay về đúng cha; các lựa chọn anh em không ảnh hưởng nhau. Nếu thiếu điều này, các lập luận hợp lệ/đầy đủ có thể thất bại vì điều kiện kiểm tra dựa trên trạng thái bị ô nhiễm.
+**Branch independence.** After recursion and undo, state returns exactly to the parent; sibling choices do not interfere with each other. Without this, soundness/completeness arguments can fail because check conditions operate on contaminated state.
 
-Đây là bốn tiêu chuẩn khác nhau. Một chương trình có thể **chỉ sinh lời giải hợp lệ nhưng sinh thiếu**, hoặc **sinh đủ nhưng ghi trùng**, hoặc **ban đầu đúng nhưng gọi lần thứ hai sai** do trạng thái còn sót.
+These are four distinct criteria. A program can **emit only valid solutions yet miss some**, or **emit all yet record duplicates**, or **succeed initially yet fail on a second call** due to leftover state.
 
-## 12. Phân tích độ phức tạp
+## 12. Complexity Analysis
 
-Quay lui không có một độ phức tạp chung cố định. Xét:
+Backtracking has no single fixed complexity. Consider:
 
 \[
-\text{Tổng thời gian}
+\text{Total time}
 \approx
-\sum_{\text{nút được thăm}}
-(\text{số lựa chọn phải thử}\times\text{chi phí kiểm tra})
+\sum_{\text{visited nodes}}
+(\text{choices tried}\times\text{check cost})
 +
-\text{chi phí lưu đầu ra}.
+\text{output recording cost}.
 \]
 
-**N-Queens:** ở hàng 0 có tối đa n cột, những hàng sau không thể chọn cột đã dùng. Nếu bỏ qua ràng buộc đường chéo, số tiền tố ở độ sâu d nhiều nhất \(P(n,d)=n!/(n-d)!\). Tổng nút có cận \(O(n!)\); vòng lặp ở mỗi nút thử tới n cột và kiểm tra O(1). Cận trên đơn giản là **O(n·n!)** thời gian (kể cả chi phí lưu mỗi lời giải dài n với số lời giải không vượt n!). Bộ nhớ làm việc của mảng cờ, cột và stack là **O(n)**; nếu lưu S lời giải cần thêm **O(nS)**.
+**N-Queens:** row 0 has at most n columns, and subsequent rows cannot reuse used columns. Ignoring diagonal constraints, the number of prefixes at depth d is at most \(P(n,d)=n!/(n-d)!\). Total nodes are bounded by \(O(n!)\); the loop at each node tries up to n columns with O(1) checks. A simple upper bound is **O(n·n!)** time (including copying each length-n solution since solution count does not exceed n!). Working memory for flag arrays, columns, and stack is **O(n)**; storing S solutions requires an additional **O(nS)**.
 
-**Hoán vị n phần tử phân biệt:** có n! kết quả, mỗi bản sao dài n nên chỉ riêng việc xuất tất cả đã cần \(\Omega(n\cdot n!)\). Thuật toán quét n chỉ số ở mỗi mức cho cận **O(n·n!)**, bỏ qua chi phí so sánh chuỗi khi chúng không phải O(1). Bộ nhớ làm việc **O(n)** cho `used`, `current`, stack, ngoài bản sao/sắp input và kết quả.
+**Permutations of n distinct elements:** there are n! results, each copy of length n, so merely outputting all of them requires \(\Omega(n\cdot n!)\). The algorithm scans n indices at each level giving an **O(n·n!)** bound, ignoring string comparison cost when comparisons are not O(1). Working memory is **O(n)** for `used`, `current`, and stack, excluding input copy/sort and output.
 
-**Hoán vị có giá trị trùng:** nếu các giá trị phân biệt có số lần xuất hiện \(c_1,c_2,\ldots,c_m\) thì số hoán vị giá trị là \(n!/(c_1!c_2!\cdots c_m!)\). Cắt nhánh đối xứng giảm số kết quả, nhưng chi phí vòng lặp ở mỗi nút vẫn cần được tính; đừng dùng một con số thời gian độc lập khỏi cấu trúc cây và phân bố trùng.
+**Permutations with duplicate values:** if distinct values have counts \(c_1,c_2,\ldots,c_m\), the number of value permutations is \(n!/(c_1!c_2!\cdots c_m!)\). Symmetric pruning reduces output count, yet loop cost at each node must still be accounted for; do not cite a single time bound independent of tree structure and duplicate distribution.
 
-**Xuất kết quả:** nếu không cần mọi lời giải, có thể chỉ đếm, tìm một lời giải, stream qua callback hoặc giữ phương án tốt nhất. Đây là cách giảm bộ nhớ lưu kết quả, nhưng không nhất thiết giảm độ khó của việc tìm kiếm.
+**Output handling:** if all solutions are not needed, one can just count, find one solution, stream via callback, or keep the best option. This reduces result-storage memory, though not necessarily search difficulty.
 
-## 13. Phương pháp kiểm thử thực hành
+## 13. Practical Testing Methodology
 
-Đầu vào nhỏ nên được kiểm bằng **oracle** đơn giản:
+Small inputs should be checked against a simple **oracle**:
 
-| Ca kiểm thử | Kết quả cần có |
+| Test case | Expected result |
 |---|---|
-| N-Queens n=1 | 1 lời giải `[0]` |
-| N-Queens n=2,3 | 0 lời giải |
-| N-Queens n=4 | Đúng hai mảng `[1,3,0,2]`, `[2,0,3,1]` |
-| N-Queens n=8 | 92 lời giải |
-| Mỗi lời giải N-Queens | Không trùng cột, không trùng hiệu/tổng hàng–cột |
-| Hoán vị `[A,B,C]` | 6 dãy phân biệt, mỗi dãy dài 3 |
-| Hoán vị `[A,A,B]` | Chính xác 3 dãy phân biệt |
-| Hoán vị `[A,A,A]` | 1 dãy `[A,A,A]` |
-| Hoán vị rỗng | 1 hoán vị rỗng theo quy ước |
-| Gọi hàm nhiều lần | Kết quả không phụ thuộc lời gọi trước |
-| Đường đệ quy bị loại sớm | Trạng thái cha không đổi |
-| Đầu ra đã lưu | Không bị biến đổi bởi undo của các nhánh sau |
+| N-Queens n=1 | 1 solution `[0]` |
+| N-Queens n=2,3 | 0 solutions |
+| N-Queens n=4 | Exactly two arrays `[1,3,0,2]`, `[2,0,3,1]` |
+| N-Queens n=8 | 92 solutions |
+| Each N-Queens solution | No duplicate columns, no duplicate row–col difference/sum |
+| Permutations `[A,B,C]` | 6 distinct sequences, each of length 3 |
+| Permutations `[A,A,B]` | Exactly 3 distinct sequences |
+| Permutations `[A,A,A]` | 1 sequence `[A,A,A]` |
+| Empty permutation | 1 empty permutation by convention |
+| Repeated calls | Results independent of previous calls |
+| Pruned recursive path | Parent state unchanged |
+| Saved output | Not mutated by undo in later branches |
 
-Có thể thêm các **assertion kiểm tra trạng thái trước và sau một lựa chọn** trong phiên bản debug: kích thước `current` được phục hồi, số cờ true phù hợp độ sâu, tổng cộng trở về đúng giá trị cũ. Thử nhiều thứ tự sinh lựa chọn khác nhau: tập lời giải phải giữ nguyên (nếu việc sắp xếp/khử trùng vẫn hợp lệ), chỉ thay đổi **thứ tự xuất ra**.
+Debug versions can add **assertions verifying state before and after each choice**: `current` size restored, true flag count matching depth, running sums restored to exact prior values. Try different candidate generation orders: the solution set must remain unchanged (if sorting/deduplication remains valid), changing only **output order**.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-1. Sinh thiếu lựa chọn làm bỏ sót lời giải hợp lệ.
-2. Kiểm tra quá mạnh, cắt nhánh dù còn cách hoàn tất thỏa điều kiện.
-3. Kiểm tra sau apply nhưng `continue` trước undo.
-4. Bật nhiều cờ nhưng quên tắt một cờ khi hoàn tác.
-5. Reset cả mảng cờ thay vì chỉ undo lựa chọn mới, làm xóa quyết định của cha.
-6. Lưu tham chiếu `current` thay vì snapshot vào danh sách kết quả.
-7. Nhầm độ sâu và số phần tử đã chọn, dẫn đến điều kiện dừng sai.
-8. Ghi lời giải ngay tại mọi tiền tố, dù yêu cầu phương án đủ n phần tử.
-9. Cấm mọi phần tử trùng, kể cả bản sao phải được dùng trong một hoán vị.
-10. Không chống trùng khi đề cần liệt kê dãy giá trị phân biệt.
-11. Áp quy tắc chống trùng theo phần tử kề mà quên sắp dữ liệu.
-12. Dùng `used` theo giá trị thay vì theo vị trí khi các giá trị trùng nhau.
-13. Dừng sớm mà bỏ qua undo, làm rò trạng thái cho người gọi.
-14. Không khởi tạo lại biến dùng chung giữa các lượt giải.
-15. Đưa một kiểm tra chỉ quyết định được khi hoàn tất vào điều kiện loại tiền tố sai.
-16. Phân tích chỉ chi phí kiểm tra O(1) mà bỏ qua số nút theo hàm mũ/giai thừa.
-17. Quên chi phí snapshot và bộ nhớ chứa mọi kết quả.
-18. Truyền mảng Java vào hàm rồi tưởng mảng được sao chép tự động.
-19. Dùng trạng thái mutable chung qua nhiều luồng mà không có cơ chế cách ly.
-20. Tối ưu bằng heuristic nhưng không chứng minh điều kiện cắt tỉa an toàn.
+1. Generating too few choices, missing valid solutions.
+2. Overly aggressive checks pruning branches that still have valid completions.
+3. Checking after apply then executing `continue` before undo.
+4. Turning on multiple flags and forgetting to turn one off during undo.
+5. Resetting an entire flag array instead of undoing only the new choice, wiping parent decisions.
+6. Storing a reference to `current` rather than a snapshot in the result list.
+7. Confusing depth with chosen element count, leading to wrong stopping conditions.
+8. Recording solutions at every prefix even though full n-element configurations are required.
+9. Forbidding all duplicate elements, even copies that must appear in a permutation.
+10. Not deduplicating when the problem requires distinct value sequences.
+11. Applying adjacent-duplicate skipping without sorting the data.
+12. Keying `used` by value rather than by position when values repeat.
+13. Stopping early while skipping undo, leaking state to the caller.
+14. Failing to reinitialize shared variables between solver runs.
+15. Moving a check decidable only at completion into an invalid prefix rejection condition.
+16. Analyzing only the O(1) check cost while ignoring exponential/factorial node counts.
+17. Forgetting snapshot cost and memory needed to store all results.
+18. Passing a Java array into a function assuming arrays are copied automatically.
+19. Sharing mutable state across multiple threads without isolation.
+20. Optimizing with heuristics without proving the pruning condition safe.
 
-## 15. Quy trình thiết kế lời giải quay lui mới
+## 15. Design Process for a New Backtracking Solution
 
-1. Xác định **một lời giải đầy đủ** gồm những quyết định nào.
-2. Chọn **độ sâu** và phát biểu ý nghĩa của tiền tố tại độ sâu đó.
-3. Liệt kê **toàn bộ lựa chọn ứng viên** cho một nút.
-4. Phân biệt **ràng buộc phát hiện được ngay** với ràng buộc chỉ xác minh lúc hoàn chỉnh.
-5. Xác định những dữ liệu phụ trợ cần để **kiểm tra nhanh**.
-6. Viết **apply** và **undo** cạnh nhau, bảo đảm khôi phục mọi thay đổi.
-7. Viết điều kiện **dừng**, xác định có cần snapshot hay chỉ trả boolean/đếm.
-8. Chứng minh **bất biến trạng thái** ở đầu/cuối lời gọi.
-9. Chứng minh **nhánh bị loại thật sự không thể chứa lời giải**, hoặc được loại vì đối xứng theo đại diện duy nhất.
-10. Kiểm tra **tính đầy đủ**: một lời giải bất kỳ có đường đi sinh ra nó không?
-11. Ước lượng số nút, chi phí kiểm tra, stack, bộ nhớ và lượng đầu ra.
-12. Thử đầu vào nhỏ, giá trị trùng, trạng thái vô nghiệm, gọi lặp và dừng sớm.
+1. Define what decisions comprise **a complete solution**.
+2. Choose **depth** and state the meaning of the prefix at that depth.
+3. List **all candidate choices** for a node.
+4. Distinguish **immediately detectable constraints** from constraints verifiable only upon completion.
+5. Identify auxiliary data needed for **fast checks**.
+6. Write **apply** and **undo** side by side, ensuring every mutation is restored.
+7. Write the **stopping** condition, deciding whether snapshots are needed or just boolean/count.
+8. Prove the **state invariant** at call entry and exit.
+9. Prove **pruned branches truly cannot contain solutions**, or are skipped by symmetry under a unique representative.
+10. Verify **completeness**: does every valid solution have a generation path?
+11. Estimate node counts, check costs, stack, memory, and output size.
+12. Test small inputs, duplicate values, unsolvable states, repeated calls, and early stops.
 
-Một khuôn bất biến nên ghi ngay trong tài liệu thiết kế:
+An invariant template should be written directly in design docs:
 
-> “Tại `backtrack(d)`, `current` đại diện chính xác d quyết định hợp lệ và các cờ/biến tổng phản ánh đúng tiền tố đó. Khi lời gọi trả về, dữ liệu mutable thuộc người gọi được bảo toàn.”
+> "At `backtrack(d)`, `current` represents exactly d valid decisions and flags/sums accurately reflect that prefix. When the call returns, caller-owned mutable data is preserved."
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Bài 1.** Sinh hoán vị từ `[1,2,3]`, hiện `current=[2,1]`. Lựa chọn tiếp theo là gì, và undo phải làm gì?
+**Exercise 1.** Generating permutations from `[1,2,3]`, currently `current=[2,1]`. What is the next choice, and what must undo do?
 
-*Đáp án:* Chọn **3**, rồi xóa 3 khỏi cuối danh sách và đặt `used` của vị trí 3 về false khi quay lui.
+*Answer:* Choose **3**, then remove 3 from the end of the list and set `used` for position 3 back to false when backtracking.
 
-**Bài 2.** Trong N-Queens n=4, ô (r=2,c=1) có hai chỉ số đường chéo nào?
+**Exercise 2.** In N-Queens n=4, what are the two diagonal indices for cell (r=2,c=1)?
 
-*Đáp án:* `down=2-1+4-1=4` và `up=2+1=3`. Ngoài cờ cột 1, phải kiểm tra cả hai cờ đường chéo.
+*Answer:* `down=2-1+4-1=4` and `up=2+1=3`. Besides the column-1 flag, both diagonal flags must be checked.
 
-**Bài 3.** Nếu chỉ xóa quân hậu khỏi `queenAtRow` nhưng không xóa `downUsed`, lỗi gì có thể xảy ra?
+**Exercise 3.** If only removing the queen from `queenAtRow` without clearing `downUsed`, what bug can occur?
 
-*Đáp án:* Các nhánh sau tưởng đường chéo cũ vẫn bận, **loại sai một số lựa chọn hợp lệ** và có thể thiếu lời giải.
+*Answer:* Later branches think the old diagonal is still occupied, **wrongly rejecting valid choices** and potentially missing solutions.
 
-**Bài 4.** Vì sao điều kiện chống trùng hoán vị `[A,A,B]` phải có `!used[i-1]`?
+**Exercise 4.** Why must the permutation deduplication condition for `[A,A,B]` include `!used[i-1]`?
 
-*Đáp án:* Khi bản sao trước đã dùng trong tiền tố, bản sao sau **phải được chọn được** để sinh lời giải chứa cả hai A; chỉ bỏ bản sao sau khi bản sao trước chưa dùng ở cùng mức quyết định.
+*Answer:* When the earlier copy is already used in the prefix, the later copy **must be selectable** to produce solutions containing both A's; skip the later copy only when the earlier copy is unused at the same decision level.
 
-**Bài 5.** Có an toàn khi dùng `solutions.add(current)` với một danh sách mutable tái sử dụng không?
+**Exercise 5.** Is it safe to use `solutions.add(current)` with a reused mutable list?
 
-*Đáp án:* **Không.** Phải dùng bản sao như `List.copyOf(current)` hoặc `new ArrayList<>(current)` để tránh undo làm đổi kết quả đã lưu.
+*Answer:* **No.** Must use a copy such as `List.copyOf(current)` or `new ArrayList<>(current)` to avoid undo mutating saved results.
 
-**Bài 6.** Với bài tìm tổng chính xác 5, đã chọn 8 và còn số -3, có thể cắt nhánh chỉ vì tổng hiện tại lớn hơn 5 không?
+**Exercise 6.** For finding an exact sum of 5, having chosen 8 with -3 remaining, can we prune solely because current sum exceeds 5?
 
-*Đáp án:* **Không**, vì `8+(-3)=5`. Cần chứng minh cận an toàn trước khi cắt.
+*Answer:* **No**, because `8+(-3)=5`. A safe bound must be proven before pruning.
 
-**Bài 7.** N-Queens n=4 có bao nhiêu lời giải khi không gộp đối xứng?
+**Exercise 7.** How many solutions does N-Queens n=4 have without merging symmetries?
 
-*Đáp án:* **2**: `[1,3,0,2]` và `[2,0,3,1]`.
+*Answer:* **2**: `[1,3,0,2]` and `[2,0,3,1]`.
 
-**Bài 8.** Nếu chỉ cần một lời giải và muốn dừng sớm, điều gì có thể sai với `apply; if recurse() return true; undo`?
+**Exercise 8.** If only one solution is needed and we want early termination, what can go wrong with `apply; if recurse() return true; undo`?
 
-*Đáp án:* Nhánh trả true **bỏ qua undo**, để lại trạng thái đã sửa. Hãy lấy kết quả đệ quy, undo rồi mới return hoặc dùng `finally` tùy hợp đồng.
+*Answer:* A branch returning true **skips undo**, leaving modified state behind. Capture the recursive result, undo, and then return, or use `finally` depending on the contract.
 
-**Bài 9.** Vì sao N-Queens có kiểm tra cột O(1) nhưng toàn thuật toán vẫn có thể rất tốn thời gian?
+**Exercise 9.** Why does N-Queens have O(1) column checks yet the overall algorithm can still be very expensive?
 
-*Đáp án:* O(1) chỉ là **một phép kiểm tra**; số tiền tố ứng viên có thể tăng theo hàm giai thừa. Cắt tỉa giúp giảm việc thực tế nhưng không bảo đảm thời gian đa thức.
+*Answer:* O(1) is only **a single check**; the number of candidate prefixes can grow factorially. Pruning reduces practical work but does not guarantee polynomial time.
 
-**Bài 10.** Với đầu vào hoán vị rỗng, chương trình trả bao nhiêu hoán vị và vì sao?
+**Exercise 10.** For an empty permutation input, how many permutations does the program return and why?
 
-*Đáp án:* **Một hoán vị rỗng**, theo quy ước tổ hợp; do điều kiện hoàn chỉnh đúng ngay ở gốc.
+*Answer:* **One empty permutation**, by combinatorial convention; because the completion condition holds immediately at the root.
 
-**Tổng kết:** Quay lui giải bài toán bằng **cây lựa chọn**: sinh ứng viên đầy đủ, kiểm tra ràng buộc đúng, áp dụng lựa chọn, đi sâu và **hoàn tác chính xác để phục hồi trạng thái cha**. Ba yêu cầu nền tảng là **không bỏ lời giải hợp lệ**, **không ghi lời giải không hợp lệ** và **không để một nhánh làm bẩn nhánh anh em**. Khi lưu lời giải phải snapshot; khi tối ưu bằng cắt tỉa cần chứng minh tính an toàn.
+**Summary:** Backtracking solves problems using a **choice tree**: generate candidates completely, check constraints soundly, apply a choice, recurse, and **undo accurately to restore parent state**. Three foundational requirements are **never drop valid solutions**, **never record invalid solutions**, and **never let one branch dirty its sibling branches**. Snapshot when saving solutions; prove safety when optimizing with pruning.

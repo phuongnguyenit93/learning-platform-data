@@ -1,41 +1,41 @@
-# Truyền cấu hình và dependency dùng chung mà không biến factory thành Service Locator
+# Passing Configuration and Shared Dependencies Without Turning the Factory into a Service Locator
 
-**Abstract Factory** là mẫu thiết kế khởi tạo dùng một hợp đồng để tạo **các sản phẩm thuộc cùng một họ**. Ví dụ, một ứng dụng hỗ trợ hai họ giao diện Light và Dark; mỗi họ có Button và Checkbox phù hợp với nhau. Trong hệ thống thật, việc tạo các sản phẩm này thường còn cần **cấu hình** (màu nhấn, chủ đề, ngôn ngữ) và **dependency dùng chung** (đồng hồ, dịch vụ ghi sự kiện, bộ nhớ đệm hoặc kết nối hạ tầng).
+**Abstract Factory** is a creational design pattern that uses a single contract to create **products belonging to the same family**. For example, an application supports two UI families, Light and Dark; each family has a matching Button and Checkbox. In real systems, creating these products often also requires **configuration** (accent color, theme, locale) and **shared dependencies** (a clock, event-recording service, cache, or infrastructure connection).
 
-Trong chương **Tích hợp kiến trúc**, vấn đề không nằm ở việc có thể truyền một đối tượng vào constructor hay không. Vấn đề là **đường đi của các phụ thuộc có rõ ràng và kiểm soát được không**. Nếu mỗi factory được phép tìm bất kỳ dịch vụ nào qua một container toàn cục, Abstract Factory có thể dần trở thành **Service Locator**: mã che giấu những gì nó cần và khó kiểm thử độc lập.
+In the **Architecture Integration** chapter, the issue is not whether an object can be passed into a constructor. The issue is **whether the path of dependencies is explicit and controllable**. If every factory is allowed to look up arbitrary services from a global container, Abstract Factory can gradually turn into a **Service Locator**: code hides what it needs and becomes hard to test in isolation.
 
-Bài này hướng dẫn đặt cấu hình và dependency tại **composition root**, truyền tường minh qua constructor của concrete factory, chia sẻ hợp lý cho những sản phẩm cùng họ, đồng thời phân biệt trách nhiệm tạo sản phẩm với trách nhiệm tra cứu dịch vụ.
+This lesson shows how to place configuration and dependencies in the **composition root**, pass them explicitly via concrete factory constructors, share them appropriately among same-family products, and distinguish product-creation responsibility from service-lookup responsibility.
 
-## 1. Bài toán tích hợp: một họ sản phẩm, nhiều đầu vào
+## 1. The Integration Problem: One Product Family, Multiple Inputs
 
-Giả sử SettingsScreen gồm hai **loại sản phẩm**:
+Suppose `SettingsScreen` consists of two **product types**:
 
-- **Button**: hiển thị nút và xử lý hành động nhấn.
-- **Checkbox**: hiển thị ô chọn và xử lý thao tác đổi trạng thái.
+- **Button**: displays a button and handles press actions.
+- **Checkbox**: displays a checkbox and handles toggle actions.
 
-Ứng dụng hỗ trợ hai **họ sản phẩm**:
+The application supports two **product families**:
 
-| Họ | Button | Checkbox | Quy tắc thể hiện |
+| Family | Button | Checkbox | Display rule |
 | --- | --- | --- | --- |
-| Light | LightButton | LightCheckbox | Nền sáng, chữ tối |
-| Dark | DarkButton | DarkCheckbox | Nền tối, chữ sáng |
+| Light | LightButton | LightCheckbox | Light background, dark text |
+| Dark | DarkButton | DarkCheckbox | Dark background, light text |
 
-Ngoài kiểu giao diện, cả Button và Checkbox cần dùng chung ba giá trị:
+Besides UI style, both Button and Checkbox need to share three values:
 
-| Đầu vào | Vai trò | Nơi nên quyết định |
+| Input | Role | Where it should be decided |
 | --- | --- | --- |
-| **UiConfig** | Chủ đề được chọn và màu nhấn | Đọc/kiểm tra cấu hình tại composition root |
-| **Clock** | Cung cấp thời điểm ghi nhận hành động | Tạo hoặc nhận từ hạ tầng ở composition root |
-| **EventSink** | Ghi sự kiện tương tác vào nơi được cấu hình | Lắp ghép implementation tại composition root |
+| **UiConfig** | Selected theme and accent color | Read/validated in the composition root |
+| **Clock** | Provides the timestamp when recording actions | Created or obtained from infrastructure in the composition root |
+| **EventSink** | Records interaction events to the configured destination | Implementation wired in the composition root |
 
-**UiConfig là dữ liệu cấu hình**; **Clock và EventSink là dependency dịch vụ**. Việc phân biệt này quan trọng: cấu hình thường được **đọc và xác thực một lần**, trong khi dependency có thể có vòng đời riêng, cần được chia sẻ hoặc đóng đúng nơi.
+**UiConfig is configuration data**; **Clock and EventSink are service dependencies**. This distinction matters: configuration is typically **read and validated once**, whereas service dependencies may have their own lifecycles and need to be shared or closed in the right place.
 
-### Cách tổ chức dễ gặp vấn đề
+### A Common Problematic Organization
 
-Một concrete factory tự mở tệp cấu hình, tự tạo clock, tự tìm logger và làm điều đó lặp lại mỗi lần có người yêu cầu Button:
+A concrete factory opens config files, creates a clock, looks up a logger itself, and repeats that every time someone requests a Button:
 
 ~~~java
-// Mã giả minh họa thiết kế không nên làm.
+// Pseudocode illustrating a design to avoid.
 Button createButton() {
     String theme = GlobalSettings.get("ui.theme");
     EventSink sink = ServiceLocator.get(EventSink.class);
@@ -44,49 +44,49 @@ Button createButton() {
 }
 ~~~
 
-Điều gì đang bị che giấu? Chữ ký của factory không cho biết cần Clock, EventSink hoặc cấu hình nào. Một unit test không thể cung cấp dependency giả qua API rõ ràng; thay đổi trạng thái toàn cục có thể tác động đến các màn hình khác. Thêm nữa, factory đang nhận trách nhiệm **chọn dịch vụ hạ tầng** ngoài nhiệm vụ **tạo họ sản phẩm**.
+What is being hidden? The factory's signature does not reveal that it needs a Clock, EventSink, or which configuration it requires. A unit test cannot supply fake dependencies through a clear API; mutating global state can affect other screens. Furthermore, the factory is taking on the responsibility of **choosing infrastructure services** on top of **creating a product family**.
 
-Trong phần tiếp theo, mọi đầu vào sẽ được lắp ghép trước, rồi truyền tường minh tới factory.
+In the following sections, all inputs are assembled first and then passed explicitly into the factory.
 
-## 2. Ranh giới trách nhiệm giữa composition root, factory và client
+## 2. Responsibility Boundaries Between Composition Root, Factory, and Client
 
-**Composition root** là nơi cấp cao nhất lắp ghép các đối tượng của một phạm vi hoạt động, ví dụ phương thức `main()`, phần cấu hình dependency injection của ứng dụng hoặc điểm khởi tạo một request. Tại đây, ứng dụng có thể biết những lớp cụ thể cần chọn.
+**The composition root** is the top-level place that wires objects for an execution scope, such as the `main()` method, the application's dependency injection configuration, or a request entry point. Here, the application is allowed to know the concrete classes to select.
 
 ~~~mermaid
 flowchart TB
-    Source["Tham số / file cấu hình"] --> Root["Composition root"]
-    Root --> Config["UiConfig đã xác thực"]
+    Source["Arguments / config file"] --> Root["Composition root"]
+    Root --> Config["Validated UiConfig"]
     Root --> Clock["Clock"]
     Root --> Sink["EventSink"]
-    Root --> Select["Chọn LightGuiFactory hoặc DarkGuiFactory"]
+    Root --> Select["Select LightGuiFactory or DarkGuiFactory"]
     Config --> Select
     Clock --> Select
     Sink --> Select
     Select --> Contract["GuiFactory"]
     Contract --> Screen["SettingsScreen"]
-    Select --> Button["Button cùng họ"]
-    Select --> Checkbox["Checkbox cùng họ"]
+    Select --> Button["Same-family Button"]
+    Select --> Checkbox["Same-family Checkbox"]
     Button --> Screen
     Checkbox --> Screen
 ~~~
 
-Sơ đồ thể hiện **luồng cấp phát và truyền phụ thuộc**, không hàm ý mọi đối tượng có thể tự lấy các dependency bất kỳ từ composition root.
+The diagram shows **the allocation and dependency-passing flow**; it does not imply every object can fetch arbitrary dependencies from the composition root itself.
 
-Mỗi thành phần có trách nhiệm cụ thể:
+Each component has a specific responsibility:
 
-1. **Composition root:** đọc, xác thực cấu hình; chọn họ; tạo/nhận các dependency hạ tầng; quyết định phạm vi chia sẻ và chủ sở hữu vòng đời.
-2. **Abstract factory (`GuiFactory`):** công bố những thao tác tạo sản phẩm theo **loại**, ví dụ `createButton()` và `createCheckbox()`.
-3. **Concrete factory:** nhận những thứ nó thực sự cần qua constructor; dùng chúng để tạo các biến thể thuộc **một họ**.
-4. **Concrete product:** nhận cấu hình đã chuyển thành dữ liệu cần thiết và các dịch vụ nó sử dụng; không tự đi tìm các dịch vụ trong container.
-5. **Client (`SettingsScreen`):** chỉ phụ thuộc vào GuiFactory, Button và Checkbox; không cần biết chủ đề cụ thể hay nơi tạo EventSink.
+1. **Composition root:** reads and validates configuration; selects the family; creates/obtains infrastructure dependencies; decides sharing scope and lifecycle ownership.
+2. **Abstract factory (`GuiFactory`):** declares product-creation operations by **type**, such as `createButton()` and `createCheckbox()`.
+3. **Concrete factory:** receives what it genuinely needs via constructor; uses them to create variants belonging to **one family**.
+4. **Concrete product:** receives configuration already translated into needed data and the services it uses; does not look up services in a container itself.
+5. **Client (`SettingsScreen`):** depends only on GuiFactory, Button, and Checkbox; does not need to know the concrete theme or where EventSink is created.
 
-Với cách này, thay `LightGuiFactory` bằng `DarkGuiFactory` chỉ ảnh hưởng đến bước lắp ghép. Những phụ thuộc phục vụ nhiều sản phẩm vẫn được cấp phát có chủ đích, và mã client không chứa logic tìm dịch vụ.
+This way, replacing `LightGuiFactory` with `DarkGuiFactory` affects only the wiring step. Dependencies serving multiple products are still allocated deliberately, and client code contains no service-lookup logic.
 
-## 3. Truyền cấu hình dưới dạng giá trị rõ nghĩa
+## 3. Passing Configuration as Meaningful Typed Values
 
-Một factory cần hiểu các **giá trị liên quan đến việc tạo sản phẩm**, không nhất thiết cần đọc trực tiếp `System.getProperty`, YAML, JSON hay biến môi trường.
+A factory needs to understand **values relevant to product creation**; it does not necessarily need to read `System.getProperty`, YAML, JSON, or environment variables directly.
 
-Ví dụ cấu hình UI gồm **theme** và **accentColor**:
+For example, UI configuration containing **theme** and **accentColor**:
 
 ~~~java
 enum Theme {
@@ -102,35 +102,35 @@ final class UiConfig {
         String accent = java.util.Objects.requireNonNull(
                 accentColor, "accentColor").trim();
         if (accent.isEmpty()) {
-            throw new IllegalArgumentException("accentColor rỗng");
+            throw new IllegalArgumentException("accentColor is empty");
         }
         this.accentColor = accent;
     }
 }
 ~~~
 
-Đây là **đối tượng giá trị bất biến**: không có setter; dữ liệu đầu vào được kiểm tra ngay khi khởi tạo. Với dự án thật, có thể dùng record nếu phiên bản Java cho phép, hoặc thư viện binding cấu hình. Quy tắc cốt lõi vẫn là **chuyển dữ liệu ngoài hệ thống thành một hợp đồng cấu hình có kiểu và đã được xác thực**.
+This is an **immutable value object**: no setters; input data is validated upon construction. In a real project, you can use a record if the Java version allows it, or a configuration-binding library. The core rule remains **translating external data into a typed, validated configuration contract**.
 
-Một factory Light có thể chuyển `UiConfig` thành `Palette` với màu nền và màu chữ phù hợp, rồi chia sẻ **cùng một Palette bất biến** cho Button và Checkbox. Chỉ những thông số mà sản phẩm thực sự cần mới đi tới sản phẩm.
+A Light factory can convert `UiConfig` into a `Palette` with matching background and foreground colors, then share **the same immutable Palette** with both Button and Checkbox. Only the parameters that products actually need reach the products.
 
-### Vì sao không truyền nguyên một object chứa mọi cấu hình?
+### Why Not Pass One Giant Object Holding All Configurations?
 
-Nếu truyền `Map<String, Object>` khổng lồ hoặc nguyên đối tượng cấu hình toàn ứng dụng cho từng sản phẩm, chúng có thể vô tình phụ thuộc vào các khóa không liên quan. Khi đó một thay đổi ở module khác cũng có thể ảnh hưởng giao diện UI.
+If you pass a huge `Map<String, Object>` or the entire application-wide configuration object into every product, they may accidentally depend on unrelated keys. A change in another module could then affect the UI.
 
-Hãy ưu tiên:
+Prefer:
 
-- **Cấu hình theo miền chức năng** như `UiConfig` hoặc `Palette`, có các field cụ thể.
-- **Giá trị bất biến** để các sản phẩm trong một họ không quan sát những thay đổi cấu hình bất ngờ trong quá trình chạy.
-- **Xác thực sớm** những giá trị bắt buộc và tổ hợp không được hỗ trợ.
+- **Domain-specific configuration** like `UiConfig` or `Palette`, with concrete fields.
+- **Immutable values** so products within a family do not observe unexpected configuration changes at runtime.
+- **Early validation** of required values and unsupported combinations.
 
-Nếu cần đổi chủ đề khi ứng dụng đang chạy, hãy xác định rõ quy trình **tạo lại factory/sản phẩm** hoặc cập nhật trạng thái. Thay một biến cấu hình không tự biến các Button đã được tạo từ Light thành Dark.
+If the theme must change while the application is running, define an explicit process to **recreate the factory/products** or update state. Mutating a configuration variable does not automatically turn already-created Light Buttons into Dark ones.
 
-## 4. Truyền dependency dùng chung bằng constructor injection
+## 4. Passing Shared Dependencies via Constructor Injection
 
-Đối với dịch vụ như `Clock` hoặc `EventSink`, concrete factory nên khai báo sự phụ thuộc **một lần** trong constructor:
+For services like `Clock` or `EventSink`, the concrete factory should declare its dependencies **once** in its constructor:
 
 ~~~java
-// Mã khái niệm: các kiểu Palette, Clock, EventSink được khai báo ở nơi khác.
+// Conceptual code: Palette, Clock, and EventSink types are declared elsewhere.
 final class LightGuiFactory implements GuiFactory {
     private final Palette palette;
     private final Clock clock;
@@ -138,7 +138,7 @@ final class LightGuiFactory implements GuiFactory {
 
     LightGuiFactory(UiConfig config, Clock clock, EventSink events) {
         if (config.theme != Theme.LIGHT) {
-            throw new IllegalArgumentException("Factory không đúng theme");
+            throw new IllegalArgumentException("Factory theme mismatch");
         }
         this.palette = Palette.forLight(config.accentColor);
         this.clock = java.util.Objects.requireNonNull(clock);
@@ -155,22 +155,22 @@ final class LightGuiFactory implements GuiFactory {
 }
 ~~~
 
-Đoạn trên mô tả cấu trúc; một phiên bản Java có thể biên dịch và chạy độc lập nằm ở mục 5.
+The snippet above outlines the structure; a compilable, standalone runnable Java version is in Section 5.
 
-**Điểm đáng chú ý:** factory **không tự tạo một EventSink mới mỗi lần gọi createButton()**. Nó dùng lại đối tượng đã được cấp phát và được chia sẻ theo phạm vi mà composition root quyết định.
+**Key point:** the factory **does not create a new EventSink on every `createButton()` call**. It reuses the already-allocated object shared according to the scope decided by the composition root.
 
-Điều này giúp:
+This brings benefits:
 
-- **Nhất quán:** các sản phẩm cùng một factory dùng cùng bộ cấu hình và cùng nguồn sự kiện.
-- **Kiểm thử:** thay `EventSink` hoặc `Clock` bằng phiên bản giả dễ dàng tại constructor.
-- **Quản lý vòng đời:** nơi tạo dịch vụ có thể kiểm soát khi nào mở và đóng tài nguyên.
-- **Đọc code:** một người nhìn constructor biết ngay factory phụ thuộc vào những gì.
+- **Consistency:** products from the same factory use the same configuration set and the same event sink.
+- **Testability:** substituting `EventSink` or `Clock` with fake versions is straightforward via the constructor.
+- **Lifecycle management:** the creator of the service controls when resources are opened and closed.
+- **Readability:** anyone looking at the constructor immediately sees what the factory depends on.
 
-**Không bắt buộc mọi dependency phải là singleton.** Một Clock dùng chung thường phù hợp với nhiều sản phẩm, nhưng một kết nối giao dịch hoặc đối tượng chứa trạng thái theo request có thể cần phạm vi ngắn hơn. Quy tắc là **chia sẻ đúng theo vòng đời và khả năng an toàn khi dùng đồng thời**, không mặc định chia sẻ toàn tiến trình.
+**Not every dependency has to be a singleton.** A shared Clock usually suits many products, whereas a transactional connection or an object holding per-request state may need a shorter scope. The rule is **sharing appropriately based on lifecycle and concurrency safety**, not defaulting to process-wide sharing.
 
-## 5. Ví dụ Java hoàn chỉnh: config + Clock + EventSink
+## 5. Complete Java Example: Config + Clock + EventSink
 
-Ví dụ bên dưới chạy trong **một tệp Main.java**, không dùng thư viện ngoài và tương thích Java 8 trở lên. Để dễ đối chiếu đầu ra, `Clock.fixed` sử dụng một thời điểm cố định; trong hệ thống thật, composition root có thể cung cấp `Clock.systemUTC()`.
+The example below runs in **a single `Main.java` file**, uses no external libraries, and is compatible with Java 8 and above. To make output easy to compare, `Clock.fixed` uses a fixed instant; in a real system, the composition root can supply `Clock.systemUTC()`.
 
 ~~~java
 import java.time.Clock;
@@ -184,7 +184,7 @@ public class Main {
         LIGHT, DARK
     }
 
-    // Cấu hình theo miền UI, bất biến sau khi tạo.
+    // UI-domain configuration, immutable after creation.
     static final class UiConfig {
         final Theme theme;
         final String accentColor;
@@ -194,7 +194,7 @@ public class Main {
             String accent = Objects.requireNonNull(
                     accentColor, "accentColor").trim();
             if (accent.isEmpty()) {
-                throw new IllegalArgumentException("Màu nhấn không được rỗng");
+                throw new IllegalArgumentException("Accent color must not be empty");
             }
             this.accentColor = accent;
         }
@@ -212,7 +212,7 @@ public class Main {
         }
     }
 
-    // Dịch vụ hạ tầng có thể thay thế trong kiểm thử.
+    // Infrastructure service replaceable in tests.
     interface EventSink {
         void record(String action, Instant at);
     }
@@ -224,7 +224,7 @@ public class Main {
         }
     }
 
-    // Abstract Products: client không cần biết Light hay Dark.
+    // Abstract Products: client does not need to know Light or Dark.
     interface Button {
         String render();
         void press();
@@ -235,13 +235,13 @@ public class Main {
         void toggle();
     }
 
-    // Abstract Factory chỉ công bố các loại sản phẩm cần tạo.
+    // Abstract Factory only declares the product types to create.
     interface GuiFactory {
         Button createButton();
         Checkbox createCheckbox();
     }
 
-    // Họ Light: mỗi sản phẩm nhận dependencies tường minh.
+    // Light family: each product receives dependencies explicitly.
     static final class LightButton implements Button {
         private final Palette palette;
         private final Clock clock;
@@ -290,7 +290,7 @@ public class Main {
         }
     }
 
-    // Họ Dark: khác biến thể nhưng cùng interface sản phẩm.
+    // Dark family: different variant, same product interfaces.
     static final class DarkButton implements Button {
         private final Palette palette;
         private final Clock clock;
@@ -339,7 +339,7 @@ public class Main {
         }
     }
 
-    // Concrete factories: giữ một tập input đã được lắp ghép.
+    // Concrete factories: hold a wired set of inputs.
     static final class LightGuiFactory implements GuiFactory {
         private final Palette palette;
         private final Clock clock;
@@ -348,7 +348,7 @@ public class Main {
         LightGuiFactory(UiConfig config, Clock clock, EventSink events) {
             Objects.requireNonNull(config, "config");
             if (config.theme != Theme.LIGHT) {
-                throw new IllegalArgumentException("Cần cấu hình LIGHT");
+                throw new IllegalArgumentException("LIGHT configuration required");
             }
             this.palette = new Palette("white", "black", config.accentColor);
             this.clock = Objects.requireNonNull(clock, "clock");
@@ -374,7 +374,7 @@ public class Main {
         DarkGuiFactory(UiConfig config, Clock clock, EventSink events) {
             Objects.requireNonNull(config, "config");
             if (config.theme != Theme.DARK) {
-                throw new IllegalArgumentException("Cần cấu hình DARK");
+                throw new IllegalArgumentException("DARK configuration required");
             }
             this.palette = new Palette("black", "white", config.accentColor);
             this.clock = Objects.requireNonNull(clock, "clock");
@@ -392,7 +392,7 @@ public class Main {
         }
     }
 
-    // Client chỉ yêu cầu bộ sản phẩm qua abstract factory.
+    // Client requests the product suite only through the abstract factory.
     static final class SettingsScreen {
         private final Button button;
         private final Checkbox checkbox;
@@ -425,14 +425,14 @@ public class Main {
         if ("dark".equals(value)) {
             return Theme.DARK;
         }
-        throw new IllegalArgumentException("Chủ đề không hỗ trợ: " + text);
+        throw new IllegalArgumentException("Unsupported theme: " + text);
     }
 
-    // Composition root: chỉ ở đây chọn implementation và vòng đời.
+    // Composition root: implementations and lifecycles are chosen only here.
     public static void main(String[] args) {
         if (args.length > 2) {
             throw new IllegalArgumentException(
-                    "Cách dùng: java Main [light|dark] [accentColor]");
+                    "Usage: java Main [light|dark] [accentColor]");
         }
 
         Theme theme = args.length == 0
@@ -440,7 +440,7 @@ public class Main {
         String accent = args.length < 2 ? "blue" : args[1];
         UiConfig config = new UiConfig(theme, accent);
 
-        // Cố định thời gian để ví dụ có output xác định.
+        // Fix the time so the example has deterministic output.
         Clock clock = Clock.fixed(
                 Instant.parse("2026-01-01T00:00:00Z"),
                 ZoneOffset.UTC);
@@ -457,16 +457,16 @@ public class Main {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compiling and Running
 
-Lưu đoạn mã ở trên vào `Main.java`, dùng JDK 8 trở lên:
+Save the code above to `Main.java` and use JDK 8 or higher:
 
 ~~~text
 javac -encoding UTF-8 Main.java
 java Main
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [Light] Button bg=white fg=black accent=blue
@@ -475,13 +475,13 @@ AUDIT 2026-01-01T00:00:00Z light.button.press
 AUDIT 2026-01-01T00:00:00Z light.checkbox.toggle
 ~~~
 
-Chuyển chủ đề và màu nhấn chỉ bằng tham số:
+Switch theme and accent color via arguments alone:
 
 ~~~text
 java Main dark cyan
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 [Dark] Button bg=black fg=white accent=cyan
@@ -490,29 +490,29 @@ AUDIT 2026-01-01T00:00:00Z dark.button.press
 AUDIT 2026-01-01T00:00:00Z dark.checkbox.toggle
 ~~~
 
-**Điều cần quan sát:** `SettingsScreen` không đọc tham số khởi chạy, không biết `ConsoleEventSink` và không có nhánh `if` kiểm tra Light/Dark. Hai sản phẩm nhận **cùng instance Palette, Clock và EventSink** do factory chuyển vào; các implementation của họ khác nhau chỉ thay đổi **cách tạo sản phẩm và quy tắc giao diện**.
+**What to observe:** `SettingsScreen` does not read startup arguments, does not know `ConsoleEventSink`, and has no `if` branch checking Light/Dark. Both products receive **the same Palette, Clock, and EventSink instances** forwarded by the factory; implementations of different families only change **how products are created and the UI rules**.
 
-`Clock.fixed` chỉ nhằm tạo đầu ra xác định trong tài liệu. Trong môi trường thật, composition root có thể dùng `Clock.systemUTC()`, một Clock theo request hoặc dịch vụ thời gian được cung cấp từ bên ngoài, tùy yêu cầu kiểm thử và vận hành.
+`Clock.fixed` is only for deterministic output in documentation. In a real environment, the composition root can use `Clock.systemUTC()`, a per-request Clock, or an externally supplied time service, depending on testing and operational needs.
 
-## 6. Factory khác Service Locator ở đâu?
+## 6. How Does a Factory Differ from a Service Locator?
 
-Hai cơ chế này có thể cùng tạo hoặc trả về đối tượng, nhưng **hợp đồng phụ thuộc** khác nhau:
+Both mechanisms can create or return objects, yet their **dependency contracts** differ:
 
-| Tiêu chí | Abstract Factory được lắp ghép tường minh | Service Locator |
+| Criterion | Explicitly wired Abstract Factory | Service Locator |
 | --- | --- | --- |
-| **Mục đích** | Tạo một **bộ sản phẩm liên quan** thuộc họ được chọn | Tra cứu dịch vụ bất kỳ theo khóa/kiểu |
-| **API** | `createButton()`, `createCheckbox()` theo loại sản phẩm | `get(Class<T>)`, `resolve("name")`, ... |
-| **Phụ thuộc của factory** | Thể hiện rõ ở constructor hoặc API cấu hình có kiểu | Có thể bị che sau lời gọi tới container |
-| **Những gì client biết** | Hợp đồng sản phẩm và factory được tiêm vào | Client có thể phải biết locator và khóa dịch vụ |
-| **Khả năng kiểm thử** | Truyền trực tiếp fake Clock/EventSink/factory | Thường phải cấu hình hoặc thay đổi locator toàn cục |
-| **Phạm vi trách nhiệm** | Tạo nhóm đối tượng theo một quy tắc nhất quán | Quản lý/tìm nhiều dịch vụ, dễ mở rộng không giới hạn |
+| **Purpose** | Creates a **related product suite** of the selected family | Looks up arbitrary services by key/type |
+| **API** | `createButton()`, `createCheckbox()` by product type | `get(Class<T>)`, `resolve("name")`, ... |
+| **Factory dependencies** | Visible in the constructor or typed configuration API | Can be hidden behind container calls |
+| **What the client knows** | Product contracts and the injected factory | Client may need to know the locator and service keys |
+| **Testability** | Pass fake Clock/EventSink/factory directly | Often requires configuring or mutating a global locator |
+| **Scope of responsibility** | Creates a group of objects by a consistent rule | Manages/finds many services, prone to unbounded growth |
 
-Đây là mô tả **dạng Service Locator phổ biến** khi dùng như phụ thuộc ẩn hoặc toàn cục. Một **registry ở composition root** để chọn factory không tự động là sai thiết kế. Vấn đề xuất hiện khi mã nghiệp vụ hoặc concrete factory **được quyền lấy tùy ý các dependency** từ registry/container ở mọi nơi.
+This describes the **common Service Locator form** when used as a hidden or global dependency. A **registry in the composition root** used to pick a factory is not automatically an anti-pattern. The problem arises when business code or concrete factories **are allowed to pull arbitrary dependencies** from a registry/container everywhere.
 
-### Ví dụ phản mẫu: factory đóng vai Service Locator
+### Anti-Pattern Example: Factory Acting as a Service Locator
 
 ~~~java
-// Mã giả: không phải chương trình Java độc lập.
+// Pseudocode: not a standalone Java program.
 final class ProblematicGuiFactory implements GuiFactory {
     public Button createButton() {
         Clock clock = GlobalServices.get(Clock.class);
@@ -528,66 +528,66 @@ final class ProblematicGuiFactory implements GuiFactory {
 }
 ~~~
 
-Ở đây, `ProblematicGuiFactory` vừa che giấu Clock/EventSink/UiConfig, vừa yêu cầu container trả về một Checkbox bất kỳ, **không chứng minh nó thuộc họ Light**. Việc test factory phụ thuộc vào trạng thái đăng ký dịch vụ của toàn ứng dụng; khi thiếu service, lỗi chỉ xuất hiện lúc gọi `createButton()`.
+Here, `ProblematicGuiFactory` both hides Clock/EventSink/UiConfig and asks the container for an arbitrary Checkbox, **without proving it belongs to the Light family**. Testing the factory depends on application-wide service registration state; when a service is missing, the error only surfaces when calling `createButton()`.
 
-Đối với bản thiết kế tốt hơn, các đầu vào cần thiết xuất hiện ngay trong constructor:
+In the better design, required inputs appear right in the constructor:
 
 ~~~java
-// Đoạn minh họa chữ ký; cách cài đặt nằm trong ví dụ hoàn chỉnh.
+// Signature illustration; the implementation is in the full example.
 LightGuiFactory(UiConfig config, Clock clock, EventSink events);
 ~~~
 
-Đây là **chữ ký constructor** để so sánh, không phải câu lệnh Java đứng riêng. Nó giúp code review và các công cụ DI xác định phụ thuộc trước khi factory bắt đầu tạo sản phẩm.
+This is a **constructor signature** for comparison, not a standalone Java statement. It helps code reviewers and DI tools identify dependencies before the factory starts creating products.
 
-### Có thể dùng DI container cùng Abstract Factory không?
+### Can a DI Container Be Used Together with Abstract Factory?
 
-**Có.** Một DI container có thể tạo Clock, EventSink, UiConfig rồi dựng một concrete factory và tiêm nó vào SettingsScreen. Nếu phải chọn họ dựa trên cấu hình, composition root có thể khai báo một phương thức/cấu hình **provider có kiểu** để xây dựng factory phù hợp.
+**Yes.** A DI container can instantiate Clock, EventSink, and UiConfig, then construct a concrete factory and inject it into SettingsScreen. If the family must be selected from configuration, the composition root can declare a **typed provider** method/configuration to build the appropriate factory.
 
-Sử dụng container tại **composition root** để lắp ghép là một lựa chọn tổ chức bình thường. Trong các lớp nghiệp vụ và concrete products, tiếp tục nhận **những phụ thuộc cụ thể mà lớp thực sự cần**, thay vì mang cả `ApplicationContext`, `Injector` hoặc một `ServiceProvider` tổng quát vào rồi tùy ý truy vấn.
+Using a container in the **composition root** for wiring is a normal organizational choice. Inside business classes and concrete products, continue receiving **the exact dependencies each class needs**, rather than passing in the entire `ApplicationContext`, `Injector`, or a generic `ServiceProvider` and querying arbitrarily.
 
-Nếu một dependency cần được tạo **theo yêu cầu** (lazy) hoặc nhiều lần, có thể tiêm một factory nhỏ hoặc `Supplier<T>` đúng kiểu đó. Việc tiêm `Supplier<Connection>` chỉ dành cho kết nối cần tạo **khác với** tiêm một locator tổng quát có khả năng trả bất kỳ dịch vụ nào.
+If a dependency must be created **on demand** (lazily) or multiple times, you can inject a small factory or a `Supplier<T>` of that specific type. Injecting a `Supplier<Connection>` strictly for creating connections **differs from** injecting a general locator capable of returning any service.
 
-## 7. Chọn phạm vi và vòng đời cho dependency dùng chung
+## 7. Choosing Scope and Lifecycle for Shared Dependencies
 
-Đối tượng được “dùng chung” không có nghĩa là **được chia sẻ toàn bộ tiến trình mãi mãi**. Cần gắn quyết định chia sẻ với vòng đời thật của tài nguyên và sản phẩm:
+An object being "shared" does not mean **shared process-wide forever**. Tie sharing decisions to the true lifecycle of resources and products:
 
-| Dependency hoặc giá trị | Phạm vi thường hợp lý | Điều cần kiểm soát |
+| Dependency or value | Typically sensible scope | What to control |
 | --- | --- | --- |
-| **UiConfig/Palette bất biến** | Một factory hoặc một phiên cấu hình | Khi đổi cấu hình, tạo lại hoặc có quy trình cập nhật chủ động |
-| **Clock không có trạng thái thay đổi** | Dùng chung cho nhiều factory/sản phẩm | Không nhầm Clock giả trong test với nguồn thời gian sản xuất |
-| **EventSink/Logger** | Theo ứng dụng hoặc theo miền chức năng | An toàn khi nhiều lời gọi đồng thời; vòng đời và flush |
-| **Connection/Transaction** | Theo request hoặc theo đơn vị công việc | Không chia sẻ connection có trạng thái tùy tiện giữa thread và request |
-| **HTTP client hoặc pool** | Theo ứng dụng nếu implementation hỗ trợ | Cấu hình, resource ownership và việc đóng đúng thời điểm |
-| **UserSession** | Theo phiên người dùng hoặc request | Không lưu trong singleton factory rồi làm rò trạng thái người dùng |
+| **Immutable UiConfig/Palette** | One factory or one configuration session | When configuration changes, recreate or follow an explicit update flow |
+| **Stateless Clock** | Shared across multiple factories/products | Do not confuse a test fake Clock with production time sources |
+| **EventSink/Logger** | Application-wide or domain-wide | Safety under concurrent calls; lifecycle and flushing |
+| **Connection/Transaction** | Per request or per unit of work | Do not arbitrarily share stateful connections across threads and requests |
+| **HTTP client or pool** | Application-wide if the implementation supports it | Configuration, resource ownership, and timely closing |
+| **UserSession** | Per user session or request | Do not store in a singleton factory and leak user state |
 
-Nếu factory giữ một dependency được tạo bởi composition root, thông thường **factory không tự ý đóng dependency đó**; nơi sở hữu vòng đời quyết định thời điểm đóng. Ngược lại, nếu factory thực sự tạo một resource mà nó sở hữu, hợp đồng phải quy định việc giải phóng (ví dụ `AutoCloseable`) và client cần xử lý đúng.
+If a factory holds a dependency created by the composition root, usually **the factory does not close that dependency on its own**; the lifecycle owner decides when to close it. Conversely, if the factory actually creates a resource it owns, the contract must specify release semantics (such as `AutoCloseable`) and the client must handle it properly.
 
-### Lỗi scope mismatch
+### Scope Mismatch Bug
 
-Một singleton factory vô tình nhận `RequestContext` (chứa user hiện tại) ở constructor, rồi dùng lâu dài cho mọi request. Khi ấy factory có thể giữ dữ liệu của request cũ hoặc gây lẫn thông tin giữa người dùng.
+A singleton factory accidentally receives `RequestContext` (holding the current user) in its constructor, then lives long-term across all requests. The factory can retain stale request data or mix up information between users.
 
-Cách xử lý là **đặt factory ở scope phù hợp** hoặc **truyền request context vào một thao tác có kiểu** nếu nghiệp vụ yêu cầu:
+The fix is to **place the factory in the matching scope** or **pass the request context into a typed operation** if business logic requires it:
 
 ~~~java
-// Minh họa một API tạo sản phẩm phụ thuộc request.
+// Illustrates an API creating request-dependent products.
 interface RequestButtonFactory {
     Button createButton(RequestContext context);
 }
 ~~~
 
-Đoạn này chỉ nêu **chữ ký ví dụ**, chưa phải một chương trình hoàn chỉnh. `RequestContext` là kiểu miền cần định nghĩa trong ứng dụng. Đừng truyền nguyên một container hoặc một map chứa mọi dữ liệu request vào factory chỉ để né việc mô tả phụ thuộc.
+This snippet only shows an **example signature**, not a complete program. `RequestContext` is a domain type to be defined in the application. Do not pass an entire container or a map holding all request data into the factory just to avoid describing dependencies.
 
-## 8. Kiểm thử và kiểm chứng ranh giới tích hợp
+## 8. Testing and Verifying Integration Boundaries
 
-Thiết kế tốt cho phép kiểm tra hai vấn đề độc lập:
+A good design lets you test two concerns independently:
 
-1. **Factory tạo đúng họ:** LightGuiFactory tạo cả LightButton và LightCheckbox với cùng các quy tắc màu; DarkGuiFactory tạo các biến thể Dark.
-2. **Dependency được truyền đúng:** cả Button lẫn Checkbox ghi sự kiện qua EventSink được tiêm vào và dùng Clock được cung cấp.
+1. **The factory creates the right family:** LightGuiFactory creates both LightButton and LightCheckbox with the same color rules; DarkGuiFactory creates Dark variants.
+2. **Dependencies are forwarded properly:** both Button and Checkbox record events through the injected EventSink and use the supplied Clock.
 
-Trong kiểm thử, có thể dùng một `Clock.fixed` và một fake EventSink ghi các sự kiện vào danh sách thay vì console:
+In tests, you can use a `Clock.fixed` and a fake EventSink that appends events to a list instead of printing to the console:
 
 ~~~java
-// Đặt bên trong lớp Main của ví dụ, hoặc chuyển các interface ra API chung.
+// Place inside the Main class of the example, or move interfaces to a shared API.
 static final class RecordingEventSink implements EventSink {
     final java.util.List<String> events = new java.util.ArrayList<>();
 
@@ -598,82 +598,82 @@ static final class RecordingEventSink implements EventSink {
 }
 ~~~
 
-Khi tạo `LightGuiFactory(config, fixedClock, recordingSink)`, thực hiện `press()` và `toggle()`, danh sách phải chứa đúng hai sự kiện Light với cùng mốc thời gian dự kiến. Không cần sửa trạng thái toàn cục hay khởi động một DI container đầy đủ để kiểm tra hành vi này.
+When creating `LightGuiFactory(config, fixedClock, recordingSink)` and invoking `press()` and `toggle()`, the list must contain exactly two Light events with the expected timestamp. There is no need to modify global state or boot a full DI container to verify this behavior.
 
-Với ứng dụng đa luồng, fake ở trên **chỉ dùng cho kiểm thử tuần tự**; `ArrayList` không an toàn nếu nhiều thread ghi đồng thời. Cần chọn fake và EventSink thật phù hợp với mô hình song song.
+In multi-threaded applications, the fake above is **only for sequential tests**; `ArrayList` is not safe if multiple threads write concurrently. Choose fakes and real EventSinks suited to your concurrency model.
 
-### Những câu hỏi hữu ích khi review
+### Helpful Questions During Code Review
 
-| Câu hỏi | Dấu hiệu tốt | Dấu hiệu cần sửa |
+| Question | Good sign | Sign needing a fix |
 | --- | --- | --- |
-| Factory lấy Clock/Logger từ đâu? | Constructor nêu rõ phụ thuộc | Gọi `GlobalServices.get(...)` trong phương thức tạo |
-| Ai đọc file cấu hình? | Composition root hoặc module cấu hình | Từng Button/Checkbox tự đọc |
-| Ai chọn Light hay Dark? | Một vị trí lắp ghép có quy tắc rõ | Mỗi client tự quyết định và trộn họ |
-| Nhiều sản phẩm có dùng cùng cấu hình không? | Factory truyền cùng Palette đã xác thực | Mỗi sản phẩm tự tính/đọc màu và có thể lệch nhau |
-| Factory có nắm vòng đời quá rộng không? | Phạm vi phù hợp với dependencies được giữ | Singleton giữ user/request context |
-| Có thể thử bằng dependency giả không? | Inject Clock/EventSink/factory trực tiếp | Test phải sửa registry hoặc biến toàn cục |
-| Client có biết container không? | Client nhận GuiFactory hoặc products cần dùng | Client gọi `container.resolve(...)` nhiều nơi |
+| Where does the factory get Clock/Logger from? | Constructor states dependencies clearly | Calls `GlobalServices.get(...)` inside creation methods |
+| Who reads the config file? | Composition root or configuration module | Individual Buttons/Checkboxes read it themselves |
+| Who chooses Light or Dark? | One wiring location with clear rules | Each client decides itself and mixes families |
+| Do multiple products share the same configuration? | Factory passes the same validated Palette | Each product computes/reads colors itself and can diverge |
+| Does the factory hold an overly broad lifecycle? | Scope matches the retained dependencies | Singleton holds user/request context |
+| Can it be tested with fake dependencies? | Inject Clock/EventSink/factory directly | Tests must mutate a registry or global variables |
+| Does the client know the container? | Client receives GuiFactory or needed products | Client calls `container.resolve(...)` in many places |
 
-## 9. Một số biến thể thiết kế nên cân nhắc
+## 9. Design Variants Worth Considering
 
-### 9.1. Dùng một nhóm phụ thuộc có kiểu khi constructor quá dài
+### 9.1. Using a Typed Dependency Group When Constructors Grow Too Long
 
-Khi nhiều dependency **thật sự luôn đi cùng nhau** trong cùng phạm vi, có thể nhóm thành một đối tượng có các field rõ nghĩa, ví dụ `UiRuntimeDependencies` với `Clock` và `EventSink`. Đây không tự động là Service Locator nếu nhóm được **khai báo tường minh, có kiểu cố định**, không có API `get(Class<T>)`, và chỉ chứa những thành phần liên quan.
+When multiple dependencies **truly always travel together** in the same scope, they can be grouped into an object with clear fields, such as `UiRuntimeDependencies` containing `Clock` and `EventSink`. This does not automatically become a Service Locator if the group is **explicitly declared, strongly typed**, has no `get(Class<T>)` API, and holds only related components.
 
-Tuy vậy, nếu đối tượng nhóm dần chứa hàng chục dịch vụ không liên quan và mọi lớp nhận toàn bộ gói, nó trở thành một **dependency bag** che khuất trách nhiệm. Hãy ưu tiên constructor riêng cho số ít phụ thuộc thật sự cần thiết.
+However, if the grouping object gradually accumulates dozens of unrelated services and every class receives the entire bundle, it turns into a **dependency bag** obscuring responsibilities. Prefer focused constructors for the small set of dependencies actually needed.
 
-### 9.2. Factory tạo nhiều sản phẩm có cùng thông tin
+### 9.2. Factory Creating Multiple Products with Shared Information
 
-Trong ví dụ, Palette chỉ được tạo **một lần trong concrete factory**, sau đó truyền cho cả Button và Checkbox. Với thông tin cấu hình bất biến, cách này giúp các thành viên trong họ chia sẻ **cùng một snapshot**.
+In the example, Palette is created **once inside the concrete factory**, then passed to both Button and Checkbox. With immutable configuration data, this lets members of the family share **the same snapshot**.
 
-Nếu một sản phẩm đòi hỏi thiết lập riêng, factory có thể xây dựng một đối tượng giá trị phù hợp cho loại sản phẩm đó. Điều quan trọng là **quy tắc phối hợp được giữ tại một chỗ**, không phải mọi sản phẩm phải nhận đúng cùng một tập tham số.
+If one product requires specific settings, the factory can build an appropriate value object for that product type. What matters is that **coordination rules stay in one place**, not that every product receives the exact same parameter list.
 
-### 9.3. Nhiều cấu hình cùng tồn tại
+### 9.3. Multiple Configurations Coexisting
 
-Một ứng dụng có thể mở hai cửa sổ, một Light và một Dark. Khi đó composition root có thể tạo **hai concrete factory khác nhau** với UiConfig riêng, nhưng vẫn dùng chung Clock hoặc EventSink nếu việc chia sẻ hợp lệ.
+An application may open two windows, one Light and one Dark. In that case, the composition root can create **two distinct concrete factories** with separate `UiConfig` values, while still sharing Clock or EventSink if sharing is valid.
 
-Điều này dễ thực hiện khi không có singleton toàn cục buộc mỗi tiến trình chỉ được có một theme. **Một factory đại diện cho một họ trong một phạm vi sử dụng**, không nhất thiết một factory duy nhất cho mọi màn hình.
+This is easy when there is no global singleton forcing each process to have only one theme. **One factory represents one family within a usage scope**, not necessarily a single factory across every screen.
 
-### 9.4. Chọn factory từ registry mà vẫn tránh Service Locator
+### 9.4. Selecting a Factory from a Registry While Still Avoiding Service Locator
 
-Khi thêm nhiều họ, composition root có thể dùng registry ánh xạ **theme ID → nhà cung cấp GuiFactory**. Registry chỉ phục vụ **chọn và xây dựng factory**; SettingsScreen vẫn nhận một GuiFactory cụ thể.
+When adding more families, the composition root can use a registry mapping **theme ID → GuiFactory provider**. The registry exists solely to **select and construct the factory**; SettingsScreen still receives a concrete GuiFactory.
 
-Không nên để SettingsScreen nhận registry tổng quát rồi tự gọi `registry.get(EventSink.class)`, `registry.get(Clock.class)`... Việc đó thay đổi hợp đồng client từ “tôi cần một factory tạo họ UI” thành “tôi có thể tự tìm mọi dịch vụ”, khiến kiến trúc khó kiểm soát.
+Do not let SettingsScreen receive a general registry and call `registry.get(EventSink.class)`, `registry.get(Clock.class)`, and so on. That changes the client's contract from "I need a factory to build a UI family" to "I can look up any service myself," making the architecture hard to control.
 
-## 10. Sai lầm thường gặp
+## 10. Common Mistakes
 
-**Sai lầm 1 — Factory tự đọc cấu hình mỗi lần tạo sản phẩm.** Khi giá trị thay đổi giữa hai lần gọi, Button và Checkbox có thể mang hai snapshot khác nhau. Đọc/xác thực cấu hình ở composition root và cung cấp một snapshot bất biến phù hợp.
+**Mistake 1 — Factory reads configuration on every product creation.** When values change between two calls, Button and Checkbox can carry two different snapshots. Read/validate configuration in the composition root and supply an appropriate immutable snapshot.
 
-**Sai lầm 2 — Factory nhận cả container DI rồi resolve tùy ý.** Constructor nhìn đơn giản nhưng ẩn nhiều phụ thuộc; khó kiểm thử và dễ phát sinh hành vi khác nhau giữa môi trường. Nên inject trực tiếp Clock, EventSink hoặc một factory/supplier có kiểu hẹp.
+**Mistake 2 — Factory takes the whole DI container and resolves arbitrarily.** The constructor looks simple yet hides many dependencies; hard to test and prone to differing behavior across environments. Inject Clock, EventSink, or a narrowly typed factory/supplier directly.
 
-**Sai lầm 3 — Tạo resource đắt đỏ ở mọi createButton().** Nếu mọi nút bấm mở một kết nối mạng hoặc một thread pool riêng, chi phí và quản lý tài nguyên tăng không cần thiết. Dùng resource manager/pool được cấp và quản lý theo scope phù hợp.
+**Mistake 3 — Creating expensive resources on every `createButton()`.** If every button opens a network connection or its own thread pool, cost and resource management escalate needlessly. Use a resource manager/pool supplied and managed under an appropriate scope.
 
-**Sai lầm 4 — Biến mọi dependency thành singleton.** Đối tượng chứa trạng thái người dùng/giao dịch không nên chia sẻ toàn ứng dụng. Chọn scope dựa trên vòng đời, khả năng đồng thời và chủ sở hữu của tài nguyên.
+**Mistake 4 — Making every dependency a singleton.** Objects holding user or transactional state should not be shared application-wide. Pick scopes based on lifecycle, concurrency safety, and resource ownership.
 
-**Sai lầm 5 — Trả về sản phẩm từ bất kỳ provider nào.** Nếu factory Light lấy một Checkbox bất kỳ từ locator, nó có thể nhận biến thể Dark. Concrete factory phải chịu trách nhiệm tạo **bộ sản phẩm nhất quán**, đồng thời kiểm tra thêm những ràng buộc cần thiết.
+**Mistake 5 — Returning products from any arbitrary provider.** If the Light factory pulls any Checkbox from a locator, it might receive a Dark variant. Concrete factories must take responsibility for creating **a consistent product suite**, while enforcing any additional constraints needed.
 
-**Sai lầm 6 — Đưa lựa chọn theme vào client.** Mỗi SettingsScreen tự kiểm tra theme rồi tự tạo LightButton/DarkCheckbox làm mất lợi ích thay thế họ. Cho client nhận GuiFactory được chọn và truyền từ bên ngoài.
+**Mistake 6 — Putting theme selection inside the client.** Each SettingsScreen checking the theme and creating LightButton/DarkCheckbox loses the benefit of swapping families. Have the client receive a chosen GuiFactory passed from outside.
 
-**Sai lầm 7 — Nghĩ rằng có DI container thì tự động đúng Abstract Factory.** DI giải quyết việc **cung cấp dependency**, còn Abstract Factory diễn đạt quy tắc **tạo các sản phẩm liên quan**. Dùng DI để lắp ghép factory, nhưng vẫn cần định nghĩa interface sản phẩm và bất biến của từng họ.
+**Mistake 7 — Assuming having a DI container automatically means Abstract Factory is done right.** DI solves **dependency provisioning**, whereas Abstract Factory expresses rules for **creating related products**. Use DI to wire the factory, but still define product interfaces and per-family invariants.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài A — Thay dependency thật bằng fake:** từ `Main.java` ở mục 5, viết `RecordingEventSink` và dùng `Clock.fixed` với một mốc thời gian khác. Kiểm tra hai sản phẩm Light đều ghi sự kiện vào cùng sink và có thời điểm đúng mà không thay mã của Button/Checkbox.
+**Exercise A — Replace real dependencies with fakes:** starting from `Main.java` in Section 5, write `RecordingEventSink` and use `Clock.fixed` with a different timestamp. Verify both Light products record events into the same sink with the exact timestamp without editing Button/Checkbox code.
 
-**Bài B — Tách cách chọn theme:** chuyển logic lựa chọn Light/Dark thành một hàm ở composition root nhận UiConfig, Clock và EventSink. Đảm bảo SettingsScreen vẫn không nhận hoặc truy vấn một registry dịch vụ tổng quát.
+**Exercise B — Extract theme selection:** move the Light/Dark selection logic into a function in the composition root taking UiConfig, Clock, and EventSink. Ensure SettingsScreen still neither receives nor queries a general service registry.
 
-**Bài C — Thêm họ HighContrast:** viết HighContrastButton, HighContrastCheckbox và HighContrastGuiFactory, truyền cùng các dependency rõ nghĩa qua constructor. Tạo sản phẩm có màu tương phản cao và giữ nguyên hai interface sản phẩm cùng SettingsScreen.
+**Exercise C — Add the HighContrast family:** write HighContrastButton, HighContrastCheckbox, and HighContrastGuiFactory, passing the same explicit dependencies via constructor. Produce products with high-contrast colors while keeping both product interfaces and SettingsScreen unchanged.
 
-**Bài D — Review một Service Locator:** tìm trong một ví dụ tự tạo các lời gọi dạng `GlobalServices.get(...)`. Với mỗi lời gọi, xác định dependency thực sự cần thiết và sửa constructor hoặc chữ ký factory để biểu diễn nó. Giải thích cách thay thế bằng fake trong unit test.
+**Exercise D — Review a Service Locator:** find calls like `GlobalServices.get(...)` in a self-made example. For each call, identify the dependency actually needed and update the constructor or factory signature to represent it. Explain how to substitute a fake in a unit test.
 
-**Bài E — Xử lý scope mismatch:** giả sử EventSink giữ user ID của request hiện tại. Phân tích vì sao singleton LightGuiFactory không nên giữ một EventSink có trạng thái của request đầu tiên; thiết kế factory theo request hoặc truyền context có kiểu để tránh chia sẻ nhầm.
+**Exercise E — Fix a scope mismatch:** suppose EventSink holds the current request's user ID. Analyze why a singleton LightGuiFactory should not hold an EventSink carrying the first request's state; design a per-request factory or pass a typed context to avoid accidental sharing.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **Composition root** đọc cấu hình, chọn họ và quyết định vòng đời dependency. Concrete factory tập trung vào **tạo các sản phẩm liên quan**.
-- **Cấu hình có kiểu, bất biến** giúp các sản phẩm dùng cùng một snapshot đã xác thực. **Constructor injection** giúp phụ thuộc của factory hiển thị rõ ràng.
-- **Dependency dùng chung** phải được chia sẻ đúng scope. Không tự động biến tất cả resource thành singleton hoặc để mỗi sản phẩm tự tạo tài nguyên đắt đỏ.
-- **Service Locator** thường có API tra cứu dịch vụ tổng quát và tạo ra phụ thuộc ẩn; một **registry dùng ở composition root** hoặc DI container lắp ghép đối tượng không tự động là sai.
-- **Abstract Factory và DI bổ trợ nhau**: DI cung cấp những phụ thuộc cần thiết, còn Abstract Factory bảo đảm các thành viên được tạo theo quy tắc của một họ sản phẩm.
+- **The composition root** reads configuration, selects the family, and decides dependency lifecycles. Concrete factories focus on **creating related products**.
+- **Typed, immutable configuration** ensures products use the same validated snapshot. **Constructor injection** keeps factory dependencies visible.
+- **Shared dependencies** must be shared under the right scope. Do not automatically turn all resources into singletons or let each product allocate expensive resources.
+- **Service Locator** typically exposes a generic service-lookup API and creates hidden dependencies; a **registry used in the composition root** or a DI container wiring objects is not automatically wrong.
+- **Abstract Factory and DI complement each other**: DI supplies the needed dependencies, while Abstract Factory ensures members are created according to a product family's rules.
 
-Khi tích hợp Abstract Factory vào hệ thống lớn, hãy nhìn vào **đường đi của từng dependency**. Nếu có thể chỉ ra nó được tạo ở đâu, đi vào factory qua API nào, được chia sẻ trong phạm vi nào và được đóng bởi ai, kiến trúc sẽ dễ kiểm thử và ít có nguy cơ biến factory thành một Service Locator khó kiểm soát.
+When integrating Abstract Factory into a large system, trace **the path of each dependency**. If you can point to where it is created, which API carries it into the factory, what scope shares it, and who closes it, the architecture will stay testable and avoid turning the factory into an unruly Service Locator.

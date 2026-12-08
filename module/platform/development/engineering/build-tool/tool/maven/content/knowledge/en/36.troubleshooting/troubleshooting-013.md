@@ -1,40 +1,40 @@
-# Tái hiện lỗi với POM tối thiểu và lưu bằng chứng trước khi sửa trong Maven
+# Reproducing Errors with a Minimal POM and Preserving Evidence Before Fixing in Maven
 
-## 1. Tại sao phải tái hiện trước khi sửa?
+## 1. Why Reproduce Before Fixing?
 
-Một dự án Java báo lỗi khi chạy `mvn clean verify` trên CI. Developer lập tức xóa cache `~/.m2/repository`, nâng nhiều plugin và dependency, đổi JDK, rồi chạy lại thấy `BUILD SUCCESS`. Kết quả trông tốt, nhưng vẫn còn ba câu hỏi: **lỗi ban đầu thực sự là gì, thay đổi nào đã sửa nó, và người khác có thể kiểm chứng kết luận đó không?**
+A Java project fails when running `mvn clean verify` on CI. A developer immediately wipes `~/.m2/repository`, upgrades multiple plugins and dependencies, switches the JDK, reruns, and sees `BUILD SUCCESS`. The result looks fine, yet three questions remain: **what was the original bug, which change actually fixed it, and can anyone else verify that conclusion?**
 
-Một quy trình chẩn đoán tốt không bắt đầu bằng chỉnh đại trà. Nó bắt đầu bằng bảo toàn trạng thái lỗi, viết ra **failure signature**, sau đó tạo **minimal reproducible example (MRE)**: tập hợp POM, source, test, data và điều kiện môi trường nhỏ nhất mà vẫn tạo **cùng lỗi gốc**. Khi đã có MRE ổn định, sửa một nguyên nhân và chạy đối chứng mới cho phép khẳng định bản sửa có tác dụng.
+A sound diagnostic workflow does not start with shotgun edits. It starts by preserving the failing state, recording the **failure signature**, and then constructing a **minimal reproducible example (MRE)**: the smallest combination of POM, source, tests, data, and environment conditions that still produces **the exact original failure**. Only once you have a stable MRE does fixing one variable and running a controlled check provide strong evidence that the fix works.
 
-Bài Knowledge thuộc nhóm **Chẩn đoán lỗi** với đề mục **Tái hiện lỗi với POM tối thiểu và lưu bằng chứng trước khi sửa**. Nội dung bao gồm:
+This Knowledge article belongs to **Troubleshooting** on **Reproducing errors with a minimal POM and preserving evidence before fixing**. Topics covered include:
 
-1. Thu thập Maven command, commit SHA, working-tree state, JDK/Maven versions, plugin goal và report trước khi chỉnh sửa.
-2. Phân biệt triệu chứng, lỗi gốc, failure signature, giả thuyết và kết luận có bằng chứng.
-3. Rút dự án Maven nhiều module/parent/profile về POM tối thiểu **mà vẫn giữ hành vi lỗi**.
-4. Bảo vệ `target/surefire-reports`, `target/failsafe-reports` và log trước khi `clean` xóa chúng.
-5. Dùng Maven `-e`, `-X`, Help Plugin, Dependency Plugin và local repository riêng khi cần.
-6. Thực hành Java 17 + JUnit 5 với lỗi có chủ đích: test mong đợi 4 nhưng code trả 3.
-7. Lưu bằng chứng trước/sau, sửa đúng một dòng và chứng minh chuyển `BUILD FAILURE` thành `BUILD SUCCESS`.
-8. Hiểu đặc thù của lỗi network, dependency conflict, parent/BOM, Windows/CI, SNAPSHOT, flaky/parallel tests.
-9. Thiết kế CI để upload reports khi build fail mà không che Maven exit status.
-10. Chia sẻ một bug report tái hiện được, không lộ passwords, tokens hoặc source nội bộ.
+1. Capturing the Maven command, commit SHA, working-tree state, JDK/Maven versions, plugin goal, and reports before editing anything.
+2. Distinguishing symptom, root bug, failure signature, hypothesis, and evidence-backed conclusion.
+3. Minimizing a multi-module/parent/profile Maven project down to a minimal POM **while preserving the failing behavior**.
+4. Protecting `target/surefire-reports`, `target/failsafe-reports`, and logs before `clean` wipes them.
+5. Using Maven `-e`, `-X`, Help Plugin, Dependency Plugin, and an isolated local repository when needed.
+6. Practicing on Java 17 + JUnit 5 with an intentional bug: test expects 4 while code returns 3.
+7. Preserving before/after evidence, fixing a single line, and proving the transition from `BUILD FAILURE` to `BUILD SUCCESS`.
+8. Understanding specifics of network errors, dependency conflicts, parent/BOMs, Windows/CI, SNAPSHOTs, and flaky/parallel tests.
+9. Designing CI to upload reports on build failure without masking Maven's exit status.
+10. Sharing a reproducible bug report without exposing passwords, tokens, or internal source code.
 
-**Môi trường ví dụ:** Maven 3.8+, JDK 17+, Maven Compiler Plugin 3.13.0, Surefire Plugin 3.5.4, Maven JAR Plugin 3.4.2, JUnit Jupiter 5.11.4. Những phiên bản này được ghim cho bài tập; không có tuyên bố chúng luôn là bản mới nhất.
+**Example environment:** Maven 3.8+, JDK 17+, Maven Compiler Plugin 3.13.0, Surefire Plugin 3.5.4, Maven JAR Plugin 3.4.2, JUnit Jupiter 5.11.4. These versions are pinned for the exercise; no claim is made that they are always the latest.
 
-## 2. Triệu chứng khác nguyên nhân gốc
+## 2. Symptom vs. Root Cause
 
-### Triệu chứng
+### Symptom
 
-Một lần build có thể in:
+A build can print:
 
 ~~~text
 [ERROR] Failed to execute goal ...
 [INFO] BUILD FAILURE
 ~~~
 
-Đó là **kết luận Maven không hoàn tất**. Nó chưa nói nguyên nhân là source code, Maven settings, compiler, tests hay remote repository.
+That is only **Maven's summary that execution did not finish**. It does not reveal whether the cause is source code, Maven settings, compiler, tests, or a remote repository.
 
-Một trường hợp xác định hơn:
+A more specific case:
 
 ~~~text
 Test: demo.repro.AdderTest.addsTwoNumbers
@@ -43,11 +43,11 @@ Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
 BUILD FAILURE
 ~~~
 
-Dòng trên là **trích đoạn kết quả dự kiến** của bài thực hành dưới đây, không phải log lấy từ một máy cụ thể.
+These lines are an **excerpt of expected output** for the hands-on exercise below, not a log captured from a specific machine.
 
 ### Failure signature
 
-Để xác nhận hai lần build bị **cùng một lỗi**, ghi:
+To confirm two builds hit **the exact same failure**, record:
 
 ~~~text
 Maven phase/goal: test / maven-surefire-plugin:test
@@ -56,83 +56,83 @@ Exception type: org.opentest4j.AssertionFailedError
 Test: demo.repro.AdderTest.addsTwoNumbers
 Expected/actual: 4 / 3
 Maven exit status: nonzero
-Reports: Surefire XML có 1 failure
+Reports: Surefire XML has 1 failure
 ~~~
 
-Timestamp, duration, thứ tự stack frames và số phiên bản trong log có thể khác; những điều đó chưa chắc làm thay đổi bản chất lỗi. Nhưng **một lần fail vì không resolve được JUnit** và **một lần fail vì assertion 4/3** không được coi là cùng lỗi chỉ vì cùng in `BUILD FAILURE`.
+Timestamps, durations, stack frame ordering, and version numbers in logs may vary without changing the failure's nature. However, **one build failing to resolve JUnit** and **one build failing assertion 4/3** must never be called the same failure simply because both print `BUILD FAILURE`.
 
-### Giả thuyết và root cause
+### Hypothesis and root cause
 
-Nếu code có:
+If the code has:
 
 ~~~java
 return left + right - 1;
 ~~~
 
-trong hàm cộng, một giả thuyết hợp lý là `- 1` tạo ra mismatch. Chỉ sau khi đổi thành `left + right`, chạy **cùng test, cùng lệnh, điều kiện tương đương**, kiểm outcome và số test, bạn mới có bằng chứng mạnh rằng đó là nguyên nhân trong demo.
+inside the addition method, a reasonable hypothesis is that `- 1` causes the mismatch. Only after changing it to `left + right`, running **the exact same test, command, and equivalent conditions**, and checking outcome and test count do you hold strong evidence that it was the cause in the demo.
 
-Không kết luận nguyên nhân từ một dòng lỗi đơn lẻ: một `ClassNotFoundException` có thể do dependency thiếu, scope, classloader hoặc test runtime; một 401 có thể do nhiều cấu hình credentials khác nhau.
+Do not conclude a root cause from a single error line: a `ClassNotFoundException` can stem from a missing dependency, scope, classloader, or test runtime; a 401 can stem from several credential configs.
 
-## 3. Chuỗi công việc đúng thứ tự
+## 3. Correct Sequence of Steps
 
 ~~~text
-Xảy ra lỗi
+Failure occurs
    │
    ▼
-Ghi nhận source/commit + môi trường + lệnh + exit
+Record source/commit + environment + command + exit code
    │
    ▼
-Lưu log và reports TRƯỚC khi xóa target hoặc chạy lại
+Save logs and reports BEFORE deleting target or rerunning
    │
    ▼
-Xác định failing module, goal, phase và signature
+Identify failing module, goal, phase, and signature
    │
    ▼
-Tạo bản reproduction cách ly, không phá bản gốc
+Create an isolated reproduction without mutating the original
    │
    ▼
-Giảm POM/source/test/fixtures từng phần
+Reduce POM/source/test/fixtures incrementally
    │
    ▼
-MRE vẫn thất bại với CÙNG signature
+MRE still fails with the EXACT SAME signature
    │
    ▼
-Sửa một nguyên nhân và chạy lại
+Fix a single cause and rerun
    │
-   ├── Vẫn fail / lỗi khác → tiếp tục điều tra
+   ├── Still fails / different error → continue investigating
    │
-   └── PASS cùng test count → kiểm đối chứng
+   └── PASSES with same test count → run control check
                       │
                       ▼
              Full project/CI regression
                       │
                       ▼
-           Báo cáo kèm evidence trước/sau
+           Report with before/after evidence
 ~~~
 
-**Điều quan trọng:** `mvn clean verify` có thể xóa `target` trước khi chạy các phases mới. Vì vậy các file report cũ đang trong `target` cần được copy ra thư mục độc lập **trước** khi bạn thêm `clean`, sửa code hoặc rerun.
+**Crucial rule:** `mvn clean verify` wipes `target` before running subsequent phases. Therefore, existing report files in `target` must be copied to an independent directory **before** adding `clean`, editing code, or rerunning.
 
-Đừng coi việc có một lần xanh là chứng minh tuyệt đối đối với lỗi flaky; phải ghi số lần thử và tần suất.
+Never treat a single green run as absolute proof for flaky bugs; record trial counts and failure frequencies.
 
-## 4. Snapshot bằng chứng ban đầu
+## 4. Initial Evidence Snapshot
 
-Một bộ thông tin tối thiểu:
+Minimum information set:
 
-| Thành phần | Lý do lưu |
+| Component | Why save it |
 | --- | --- |
-| Commit SHA và Git status | Chỉ đúng tree đang lỗi, kể cả thay đổi chưa commit. |
-| OS/architecture/shell | Phân biệt Windows/Linux, path và native tool. |
-| `java -version` | JDK version/vendor đang chạy. |
-| `mvn --version` | Maven version và Java runtime Maven thực sự dùng. |
-| Maven command nguyên văn | `-P`, `-D`, `-pl`, `-am`, `-T` thay hành vi. |
-| Maven log/exit code | Thấy goal fail và xác nhận status. |
-| Surefire/Failsafe XML | Số tests/failures/errors/skipped và stack trace. |
-| Effective POM/profiles (khi cần) | Hiểu inherited plugin config và profile. |
-| Dependency tree (khi cần) | Hiểu resolved version/scopes/exclusions. |
-| Cache/repository state (khi liên quan) | Phân biệt SNAPSHOT/stale cache/mirror. |
-| Thời điểm và run ID | Lỗi phụ thuộc network/service có thể đổi theo thời gian. |
+| Commit SHA and Git status | Pinpoints exact failing tree, including uncommitted changes. |
+| OS/architecture/shell | Distinguishes Windows/Linux, paths, and native tools. |
+| `java -version` | Running JDK version/vendor. |
+| `mvn --version` | Maven version and Java runtime Maven actually uses. |
+| Verbatim Maven command | `-P`, `-D`, `-pl`, `-am`, `-T` change behavior. |
+| Maven log/exit code | Shows failing goal and confirms status. |
+| Surefire/Failsafe XML | Counts of tests/failures/errors/skipped and stack traces. |
+| Effective POM/profiles (when needed) | Clarifies inherited plugin config and profiles. |
+| Dependency tree (when needed) | Clarifies resolved versions/scopes/exclusions. |
+| Cache/repository state (when relevant) | Separates SNAPSHOTs/stale caches/mirrors. |
+| Timestamp and run ID | Network/service-dependent failures can shift over time. |
 
-Các lệnh **chỉ để nhận diện môi trường** khi repository đã được review và cho phép chạy:
+Commands **strictly for identifying the environment** once the repository has been reviewed and approved to run:
 
 ~~~bash
 git rev-parse HEAD
@@ -141,89 +141,89 @@ java -version
 mvn --version
 ~~~
 
-`git rev-parse HEAD` chỉ phản ánh commit; source chưa commit cần được ghi riêng. Nếu đang trên CI PR, cũng cần biết checkout là PR head hay merge ref. Không đưa toàn bộ diff chứa source nội bộ lên public issue chỉ để “đủ bằng chứng”.
+`git rev-parse HEAD` reflects only the commit; uncommitted changes must be recorded separately. On CI PRs, also note whether the checkout is PR head or merge ref. Never paste full diffs containing internal source onto public issues just to provide “complete evidence”.
 
-### Cảnh báo an toàn
+### Safety warning
 
-Maven plugins, core extensions trong `.mvn/extensions.xml`, Maven Wrapper và tests có thể chạy mã. Với repository lạ hoặc PR chưa tin, **static-review trước khi chạy** rồi dùng runner cô lập, không có publishing/cloud/signing secrets. Kể cả `mvn help:effective-pom` vẫn khởi chạy Maven/Help Plugin và có thể nạp extensions. Chẩn đoán không phải lý do để chạy code chưa tin cậy với quyền cao.
+Maven plugins, core extensions in `.mvn/extensions.xml`, Maven Wrapper, and tests can execute code. For unfamiliar repositories or untrusted PRs, **static-review before executing**, then run in an isolated runner without publishing/cloud/signing secrets. Even `mvn help:effective-pom` launches Maven/Help Plugin and can load extensions. Troubleshooting is never a reason to run untrusted code with high privileges.
 
-## 5. Phân loại lỗi để chọn đúng cách rút POM
+## 5. Classify the Failure to Pick the Right POM Reduction Strategy
 
-| Nhóm | Dấu hiệu thường gặp | Phần cần giữ trong MRE |
+| Category | Common symptoms | What to keep in the MRE |
 | --- | --- | --- |
-| Model/XML | `Non-parseable POM`, malformed plugin. | POM bytes/config liên quan. |
-| Parent/BOM | `Non-resolvable parent POM`, imported BOM lỗi. | Parent coordinates, relativePath, repository. |
-| Dependency resolution | `Could not resolve dependencies`. | GAV, versions, repo/mirror/settings đã ẩn secrets. |
-| Plugin resolution | `No plugin found`, goal prefix không resolve. | Plugin GAV, `pluginRepositories`, metadata. |
+| Model/XML | `Non-parseable POM`, malformed plugin. | Relevant POM bytes/config. |
+| Parent/BOM | `Non-resolvable parent POM`, broken imported BOM. | Parent coordinates, relativePath, repository. |
+| Dependency resolution | `Could not resolve dependencies`. | GAV, versions, sanitized repo/mirror/settings. |
+| Plugin resolution | `No plugin found`, unresolved goal prefix. | Plugin GAV, `pluginRepositories`, metadata. |
 | Compiler | `release version not supported`, compilation error. | JDK/compiler plugin/source/target. |
 | Annotation processing | Generated symbols missing. | Processor plugin/dependency/version. |
-| Unit test | Assertion hoặc test exception. | Test source, fixture, Surefire/JUnit. |
+| Unit test | Assertion or test exception. | Test source, fixture, Surefire/JUnit. |
 | Integration test | Service timeout/DB error. | Failsafe, service/port/schema/fixture. |
-| Packaging | Missing class/resources, wrong manifest. | Packaging plugins và paths. |
-| Multi-module | Sử dụng stale module artifact. | Parent/modules và dependency edges. |
+| Packaging | Missing classes/resources, wrong manifest. | Packaging plugins and paths. |
+| Multi-module | Consuming stale module artifact. | Parent/modules and dependency edges. |
 | CI-only | Local PASS, CI FAIL. | Runner/JDK/Maven/profiles/cache/OS. |
-| Parallel/flaky | Fail phụ thuộc timing. | `-T`, forks, ports, test data/shared state. |
+| Parallel/flaky | Timing-dependent failure. | `-T`, forks, ports, test data/shared state. |
 | Network/auth | HTTP 401/403/404/429, timeout. | Endpoint/policy, proxy, auth mapping. |
 
-MRE **không nhất thiết chỉ gồm một `pom.xml`**. Nếu lỗi do parent inheritance, repository token, TLS truststore, database hoặc wrapper, loại bỏ hoàn toàn điều kiện đó sẽ làm mất lỗi cần tái hiện.
+An MRE **does not have to consist of a single `pom.xml`**. If the bug arises from parent inheritance, repository tokens, TLS truststores, databases, or the wrapper, stripping that condition out altogether eliminates the failure you want to reproduce.
 
 ### Minimal, complete, reproducible
 
-Một trường hợp tái hiện tốt cần đồng thời:
+A strong reproduction is simultaneously:
 
-- **Minimal:** loại bỏ những phần không cần.
-- **Complete:** có đủ POM/source/data/instructions để chạy.
-- **Reproducible:** người khác thấy cùng failure signature theo điều kiện mô tả.
-- **Faithful:** không biến lỗi test thành lỗi thiếu dependency khác.
-- **Safe:** không kèm credentials, private keys, PII hoặc dữ liệu nội bộ không được phép công bố.
+- **Minimal:** strips away irrelevant parts.
+- **Complete:** provides all POM/source/data/instructions needed to run.
+- **Reproducible:** others observe the same failure signature under the documented conditions.
+- **Faithful:** does not turn a test failure into a missing-dependency error.
+- **Safe:** omits credentials, private keys, PII, or restricted internal data.
 
-## 6. Cách giảm dự án lớn thành MRE
+## 6. How to Reduce a Large Project into an MRE
 
-### Giữ nguyên trường hợp lỗi đầu tiên
+### Preserve the initial failing case
 
-Trong tổ chức, tốt nhất tạo bản sao checkout/branch/worktree được kiểm soát hoặc snapshot ở thư mục riêng. Đừng `git reset --hard`, xóa source hay xóa target evidence trên working tree đang điều tra. Nếu có changes chưa commit, lưu chúng theo quy trình cho phép trước khi thu nhỏ.
+In organizations, best practice is creating a controlled checkout copy, branch, worktree, or separate directory snapshot. Never run `git reset --hard`, delete sources, or wipe target evidence on the working tree under investigation. If uncommitted changes exist, save them via an approved mechanism before shrinking.
 
-### Giảm từng thành phần
+### Reduce incrementally
 
-1. Chạy lệnh gốc và ghi signature.
-2. Loại một dependency **không được sử dụng**; chạy lại.
-3. Nếu signature vẫn giống, giữ việc giảm. Nếu lỗi biến mất, hoàn nguyên.
-4. Tiếp tục với plugin configuration, profile, source/test fixture không liên quan.
-5. Chỉ bỏ parent POM nếu bạn đã tái tạo được effective settings/config liên quan trong bản độc lập.
-6. Với multi-module, thử tối thiểu modules + upstream cần thiết.
-7. Nếu failure chuyển thành lỗi “cannot resolve parent/dependency”, đừng gọi đó là thành công; khôi phục phần đã loại.
-8. Khi không thể giảm thêm mà vẫn thấy cùng lỗi, đóng băng MRE và viết instructions.
+1. Run the original command and record its signature.
+2. Remove one **unused** dependency; rerun.
+3. If the signature stays identical, keep the reduction. If the failure disappears, revert.
+4. Continue with unrelated plugin configurations, profiles, sources, and test fixtures.
+5. Remove the parent POM only if you reproduce relevant effective settings/configs in the standalone copy.
+6. For multi-module builds, retain the minimal modules + needed upstreams.
+7. If the failure mutates into “cannot resolve parent/dependency”, do not call that success; restore what was removed.
+8. Once nothing further can be stripped without losing the identical error, freeze the MRE and document instructions.
 
-Một **bản thu gọn PASS** thường chỉ chứng minh bạn **đã bỏ yếu tố gây lỗi**, chứ chưa phải MRE thành công. MRE của một bug cần **FAIL một cách xác định** trước khi sửa.
+A **PASSING stripped-down copy** usually proves only that you **deleted the failing factor**, not that you built a successful MRE. An MRE for a bug must **FAIL deterministically** before fixing.
 
-### Chỉ giảm một biến mỗi lần
+### Change one variable at a time
 
-Ví dụ nếu đồng thời thay Compiler Plugin, JDK, Surefire, parent POM và dependency versions rồi build PASS, bạn mất khả năng quy kết. Nên dùng **delta debugging**: mỗi thử nghiệm đổi một biến/nhóm nhỏ, ghi lại sự khác biệt và outcome.
+For example, if you change Compiler Plugin, JDK, Surefire, parent POM, and dependency versions simultaneously and the build PASSES, you lose attribution. Use **delta debugging**: change one variable/small group per trial, recording the diff and outcome.
 
-### Khi phải giữ nhiều modules
+### When multiple modules must stay
 
-Giả sử:
+Suppose:
 
 ~~~text
 root/
 ├── pom.xml                # aggregator, parent
 ├── api/pom.xml
-├── core/pom.xml           # phụ thuộc api
-├── service/pom.xml        # phụ thuộc core
-└── integration/pom.xml    # test toàn hệ thống
+├── core/pom.xml           # depends on api
+├── service/pom.xml        # depends on core
+└── integration/pom.xml    # system-wide tests
 ~~~
 
-Với lỗi compile/test trong service, có thể thử:
+For a compile/test failure inside `service`, you can try:
 
 ~~~bash
 mvn -B -ntp -pl :service -am clean verify
 ~~~
 
-`-pl` chọn module; `-am` thêm các upstream dependencies trong Reactor. Nhưng lệnh này **không chứng minh các modules khác đã được verify**, và không tái hiện lỗi thuộc integration module/aggregator nếu chúng chưa được chọn.
+`-pl` selects the module; `-am` includes upstream dependencies in the Reactor. However, this command **does not verify other modules** and will not reproduce failures belonging to the integration module or aggregator if unselected.
 
-## 7. MRE runnable: Java 17, một lỗi JUnit có thể tái hiện ổn định
+## 7. Runnable MRE: Java 17, Deterministic Reproducible JUnit Failure
 
-Ta tạo dự án nhỏ **không phụ thuộc database, network services hoặc Docker**:
+Create a small project **with no database, network services, or Docker dependencies**:
 
 ~~~text
 maven-minimal-repro/
@@ -231,12 +231,12 @@ maven-minimal-repro/
 ├── src/
 │   ├── main/java/demo/repro/Adder.java
 │   └── test/java/demo/repro/AdderTest.java
-└── evidence/                  # Thư mục do bạn tạo sau, ngoài target
+└── evidence/                  # Directory you create later, outside target
 ~~~
 
-Source có một lỗi có chủ đích: tính `left + right - 1` thay vì `left + right`. Test kỳ vọng 4 cho input 2,2. Điều này cho phép so **failure → fix → pass** mà không cần kỹ thuật phức tạp.
+Source contains an intentional bug: computing `left + right - 1` instead of `left + right`. The test expects 4 for inputs 2,2. This lets you compare **failure → fix → pass** cleanly without complex machinery.
 
-### 7.1. `pom.xml` đầy đủ
+### 7.1. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -294,20 +294,20 @@ Source có một lỗi có chủ đích: tính `left + right - 1` thay vì `left
 </project>
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `groupId/artifactId/version` định danh MRE riêng, không trỏ một thư viện production.
-- `packaging=jar` cung cấp default Java lifecycle bindings.
-- `maven.compiler.release=17` đặt bytecode/API target; không tự chọn JVM chạy Maven.
-- JUnit Jupiter chỉ dùng trong `test` scope.
-- Surefire 3.5.4 hỗ trợ JUnit 5 và tạo XML reports.
-- `failIfNoTests=true` chống tình huống build “xanh” do không discover tests.
-- `rerunFailingTestsCount=0` tránh test FAIL rồi PASS trong một lần rerun gây nhiễu kết luận.
-- Các plugin versions ghim làm reproduction đáng tin hơn giữa các máy.
+- `groupId/artifactId/version` identify an isolated MRE, pointing to no production library.
+- `packaging=jar` provides default Java lifecycle bindings.
+- `maven.compiler.release=17` sets the bytecode/API target; it does not choose the JVM running Maven.
+- JUnit Jupiter is used only in `test` scope.
+- Surefire 3.5.4 supports JUnit 5 and writes XML reports.
+- `failIfNoTests=true` guards against a “green” build caused by zero test discovery.
+- `rerunFailingTestsCount=0` prevents a test that FAILS and then PASSES on rerun from muddying conclusions.
+- Pinning plugin versions makes reproduction more consistent across machines.
 
-Đây là POM hoàn chỉnh. Với lỗi Maven thật, mục tiêu là giữ **ít plugin nhất mà vẫn tạo ra triệu chứng**, không ép dự án nào cũng phải có y hệt bộ plugin trên.
+This is a complete POM. For real Maven bugs, aim to retain the **fewest plugins needed to trigger the symptom**, rather than forcing every project to copy this exact plugin list.
 
-### 7.2. `src/main/java/demo/repro/Adder.java` — mã có lỗi cố ý
+### 7.2. `src/main/java/demo/repro/Adder.java` — intentionally buggy code
 
 ~~~java
 package demo.repro;
@@ -326,7 +326,7 @@ public final class Adder {
 }
 ~~~
 
-Logic hiện tại trả `3` cho hai số `2`, `2`. Đây là lỗi nghiệp vụ giả lập, không phải lỗi Maven bản thân; Maven/Surefire giúp **tái hiện và ghi bằng chứng**.
+Current logic returns `3` for `2`, `2`. This is a simulated business-logic bug, not a Maven bug itself; Maven/Surefire help **reproduce and capture evidence**.
 
 ### 7.3. `src/test/java/demo/repro/AdderTest.java`
 
@@ -345,11 +345,11 @@ class AdderTest {
 }
 ~~~
 
-Tên `AdderTest` khớp naming pattern của Surefire. Test kỳ vọng `4`, implementation trả `3` nên phải FAIL ổn định khi Java/Maven/JUnit được cấu hình đúng.
+`AdderTest` matches Surefire's naming pattern. The test expects `4` while the implementation returns `3`, so it FAILS deterministically once Java/Maven/JUnit are properly configured.
 
-### 7.4. Chạy lần lỗi đầu
+### 7.4. Run the initial failing build
 
-Từ thư mục `maven-minimal-repro`:
+From `maven-minimal-repro`:
 
 ~~~bash
 java -version
@@ -357,9 +357,9 @@ mvn --version
 mvn -B -ntp clean verify
 ~~~
 
-Maven đi qua compile/test-compile rồi Surefire chạy `AdderTest.addsTwoNumbers` tại phase `test`. Vì assertion FAIL, `verify` không hoàn thành và Maven không đạt `package` thành công.
+Maven passes through compile/test-compile and Surefire runs `AdderTest.addsTwoNumbers` in the `test` phase. Because the assertion FAILS, `verify` does not finish and Maven never reaches a successful `package`.
 
-**Trích đoạn log dự kiến (không phải nguyên văn toàn bộ terminal):**
+**Expected log excerpt (not verbatim full terminal output):**
 
 ~~~text
 org.opentest4j.AssertionFailedError:
@@ -368,31 +368,31 @@ Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
 BUILD FAILURE
 ~~~
 
-Kết quả cần kiểm chứng: **1 test thực sự chạy; 1 failure; Maven exit code khác 0**. Nếu build thay vào đó báo không tải được JUnit, đó là **lỗi dependency resolution**, không phải successful reproduction của bài.
+Check: **1 test actually executed; 1 failure; nonzero Maven exit code**. If the build fails instead unable to download JUnit, that is a **dependency resolution error**, not a successful reproduction of this exercise.
 
-### 7.5. Chạy Java trực tiếp để thấy actual value
+### 7.5. Run Java directly to observe actual value
 
-Nếu compilation đã hoàn tất:
+Once compilation succeeds:
 
 ~~~bash
 java -cp target/classes demo.repro.Adder
 ~~~
 
-**Stdout chính xác của bản lỗi:**
+**Exact stdout of the broken version:**
 
 ~~~text
 3
 ~~~
 
-Lưu ý: `target/classes` chỉ có sau khi compiler chạy thành công. Nếu Maven fail từ bước đọc POM hoặc tải dependency trước compiler, lệnh Java có thể không chạy; đó là một điều kiện thí nghiệm khác.
+Note: `target/classes` exists only after compilation completes. If Maven fails while reading the POM or resolving dependencies before compiler runs, the Java command cannot run; that is a separate experimental state.
 
-## 8. Lưu bằng chứng **trước** khi sửa một dòng
+## 8. Preserve Evidence **Before** Changing One Line
 
-Nên đặt `evidence/` ở root project **ngoài `target/`**. Lần chạy `clean` tiếp theo có thể xóa `target/surefire-reports` cũ.
+Place `evidence/` at the project root **outside `target/`**. The next `clean` run wipes old `target/surefire-reports`.
 
-### 8.1. Bash trên Linux/macOS
+### 8.1. Bash on Linux/macOS
 
-Trong terminal tương tác tại root MRE:
+In an interactive terminal at the MRE root:
 
 ~~~bash
 mkdir -p evidence
@@ -402,16 +402,16 @@ mvn -B -ntp clean verify > evidence/verify-before.log 2>&1
 printf '%s\n' "$?" > evidence/verify-before-exit.txt
 ~~~
 
-**Quan trọng:** `printf` phải chạy **ngay sau Maven**, vì `$?` luôn chứa exit status của command gần nhất. Trong script đang bật `set -e`, Maven FAIL có thể khiến shell dừng trước khi lưu exit; hãy chủ động dùng `if ...; then ...; else ...; fi` hoặc kiểm soát `errexit` để lưu đủ bằng chứng.
+**Important:** `printf` must run **immediately after Maven**, because `$?` holds the exit status of the most recent command. In scripts with `set -e`, a failing Maven command aborts the shell before saving exit status; explicitly use `if ...; then ...; else ...; fi` or manage `errexit` to capture complete evidence.
 
-Sau khi Maven đã chạy tới Surefire, copy reports:
+After Maven has run Surefire, copy the reports:
 
 ~~~bash
 cp target/surefire-reports/TEST-demo.repro.AdderTest.xml evidence/TEST-demo.repro.AdderTest.before.xml
 cp target/surefire-reports/demo.repro.AdderTest.txt evidence/AdderTest.before.txt
 ~~~
 
-Chỉ copy nếu files thực sự tồn tại, không tự tạo một XML giả nếu không có report. Plugin config có thể thay `reportsDirectory` hoặc suffix.
+Copy only if the files actually exist; never fabricate dummy XML if no report was generated. Plugin configs can alter `reportsDirectory` or suffixes.
 
 ### 8.2. Windows PowerShell 5.1/7
 
@@ -425,11 +425,11 @@ Set-Content evidence\verify-before-exit.txt $verifyExit
 Copy-Item target\surefire-reports\TEST-demo.repro.AdderTest.xml evidence\TEST-demo.repro.AdderTest.before.xml
 ~~~
 
-PowerShell redirection `*>` ghi nhiều streams vào file, với encoding/format phụ thuộc PowerShell version; kiểm file log khi cần chia sẻ với parser. `$LASTEXITCODE` phải được chụp ngay sau native command `mvn`. Trong CI, job phải trả về trạng thái thực của Maven; không được chỉ lưu log rồi mặc định success.
+PowerShell's `*>` redirection writes multiple streams to a file, with encoding/format depending on PowerShell version; inspect log files when feeding them to parsers. `$LASTEXITCODE` must be captured immediately after the native `mvn` command. In CI, jobs must return Maven's actual status; never save logs and default to success.
 
-### 8.3. Dấu vết cần bảo toàn
+### 8.3. Trace record to preserve
 
-Một case record nên gồm:
+A case record should look like:
 
 ~~~text
 case: adder-repro
@@ -446,22 +446,22 @@ reports: TEST-demo.repro.AdderTest.before.xml
 status: reproduced before fix, not yet repaired
 ~~~
 
-Đây là mẫu mô tả kết quả mong đợi, không phải một log đã được chạy trong môi trường người đọc. Nếu dự án bắt nguồn từ Git, thêm SHA của commit và thông tin thay đổi chưa commit — dữ liệu nhạy cảm phải được kiểm trước khi công bố.
+This is an expected-result record template, not a log executed in the reader's environment. If the project comes from Git, add the commit SHA and uncommitted diffs — sensitive data must be checked before sharing.
 
-### 8.4. Ghi hash evidence khi cần
+### 8.4. Record evidence hashes when needed
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 sha256sum evidence/verify-before.log
 sha256sum evidence/TEST-demo.repro.AdderTest.before.xml
 ~~~
 
-Windows PowerShell dùng `Get-FileHash`. Giá trị digest phụ thuộc bytes thật, không có một hash cố định cho ví dụ. Việc hash giúp phát hiện file evidence bị thay sau khi lưu; nếu nguồn hash và file đều do attacker kiểm soát, checksum **không tự xác thực tác giả**.
+Windows PowerShell uses `Get-FileHash`. Digest values depend on actual bytes; there is no fixed hash to copy from docs. Hashing detects post-save modification of evidence files; if an attacker controls both the file and the hash source, a checksum **does not authenticate authorship by itself**.
 
-## 9. Đọc XML: không chỉ tìm “BUILD FAILURE”
+## 9. Read XML: Look Beyond “BUILD FAILURE”
 
-Surefire mặc định lưu test results dưới:
+Surefire writes test results by default under:
 
 ~~~text
 target/surefire-reports/
@@ -469,7 +469,7 @@ target/surefire-reports/
     demo.repro.AdderTest.txt
 ~~~
 
-XML có các thông tin `tests`, `failures`, `errors`, `skipped` và chi tiết `testcase`. Ví dụ **fragment minh họa**:
+XML records `tests`, `failures`, `errors`, `skipped`, and `<testcase>` details. **Illustrative fragment**:
 
 ~~~xml
 <testsuite
@@ -486,65 +486,65 @@ XML có các thông tin `tests`, `failures`, `errors`, `skipped` và chi tiết 
 </testsuite>
 ~~~
 
-Đây **không phải file XML Surefire hoàn chỉnh**; file thật thường có duration, properties, provider metadata và stack trace khác nhau.
+This **is not a complete Surefire XML file**; real files include duration, properties, provider metadata, and full stack traces.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Failure:** assertion không đạt (ví dụ demo).
-- **Error:** exception khác trong test/setup/teardown.
-- **Skipped:** test bị bỏ qua, chưa được xem là PASS.
-- **No reports:** build có thể fail trước `test`, hoặc report path đã được override.
-- **Zero tests:** test chưa được discover; với MRE yêu cầu test thì kết quả này không đạt.
-- **One matching failure:** test lỗi đúng ý đồ và có dữ liệu để so đối chứng.
+- **Failure:** unmet assertion (as in our demo).
+- **Error:** unexpected exception during test/setup/teardown.
+- **Skipped:** test skipped, not counted as PASS.
+- **No reports:** build failed before `test`, or `reportsDirectory` was overridden.
+- **Zero tests:** no tests discovered; invalid for an MRE requiring a test.
+- **One matching failure:** intended test failed with data ready for before/after comparison.
 
-**Cùng số tests và cùng test identifier** rất quan trọng. Một “fix” làm số tests từ 1 về 0 có thể khiến build xanh giả nếu plugin không enforce điều kiện no-tests.
+**Identical test count and test identifier** are critical. A “fix” that drops test count from 1 to 0 can turn a build falsely green if the plugin does not enforce no-tests checks.
 
-## 10. Sửa đúng một biến và chạy lại
+## 10. Fix One Variable and Rerun
 
-Đã snapshot evidence, giờ mới sửa `src/main/java/demo/repro/Adder.java`.
+With evidence snapshotted, now edit `src/main/java/demo/repro/Adder.java`.
 
-**Trước:**
+**Before:**
 
 ~~~java
 return left + right - 1;
 ~~~
 
-**Sau:**
+**After:**
 
 ~~~java
 return left + right;
 ~~~
 
-Không thay đổi test assertion, plugin version, POM, JDK hay command cùng lúc. Nếu làm vậy, kết quả trước/sau ít có giá trị quy kết.
+Do not change test assertions, plugin versions, POM, JDK, or the command at the same time. Doing so destroys attribution between before and after.
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-**Log summary dự kiến:**
+**Expected log summary:**
 
 ~~~text
 Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ~~~
 
-Sau khi build PASS, chạy:
+Once the build PASSES, run:
 
 ~~~bash
 java -cp target/classes demo.repro.Adder
 ~~~
 
-**Stdout chính xác sau sửa:**
+**Exact stdout after fix:**
 
 ~~~text
 4
 ~~~
 
-Hai bằng chứng độc lập: Surefire test PASS cùng assertion, và chương trình in đúng kết quả.
+Two independent pieces of evidence: Surefire passes the same assertion, and the program prints the expected output.
 
-### Lưu báo cáo sau sửa
+### Save post-fix reports
 
 Linux/macOS:
 
@@ -563,156 +563,156 @@ Set-Content evidence\verify-after-exit.txt $verifyExit
 Copy-Item target\surefire-reports\TEST-demo.repro.AdderTest.xml evidence\TEST-demo.repro.AdderTest.after.xml
 ~~~
 
-Không xóa `*.before.*` khi chạy lại. Nếu muốn chứng minh nguyên nhân ở mức mạnh hơn, thực hiện phép đối chứng trong **bản sao sạch**: phục hồi duy nhất dòng sai rồi thấy test FAIL trở lại, sau đó áp lại dòng đúng và thấy PASS. Đừng thử đảo code trên nhánh release đang được dùng.
+Do not overwrite `*.before.*` when rerunning. To prove causality even more strongly in a **clean copy**, revert only that single broken line, confirm the test FAILS again, then reapply the fix and confirm PASS. Never perform reversal experiments on an active release branch.
 
-### Bảng đối chứng
+### Control comparison table
 
-| Tiêu chí | Trước sửa | Sau sửa |
+| Criterion | Before fix | After fix |
 | --- | --- | --- |
-| JDK/Maven/POM | Giữ nguyên | Giữ nguyên |
+| JDK/Maven/POM | Unchanged | Unchanged |
 | Source expression | `left + right - 1` | `left + right` |
-| Command | `mvn -B -ntp clean verify` | Cùng command |
-| Unit tests | 1 chạy / 1 fail | 1 chạy / 0 fail |
+| Command | `mvn -B -ntp clean verify` | Same command |
+| Unit tests | 1 run / 1 failed | 1 run / 0 failed |
 | Expected/actual | 4 / 3 | 4 / 4 |
 | Java stdout | `3` | `4` |
 | Maven | `BUILD FAILURE` | `BUILD SUCCESS` |
 | Evidence | `verify-before.log`, XML before | `verify-after.log`, XML after |
 
-**MRE PASS chưa chứng minh production codebase PASS.** Sau khi biết nguyên nhân, phải áp fix trong dự án thật, chạy full Maven Reactor, active CI profiles, integration tests và quality gates liên quan.
+**A passing MRE does not prove the production codebase passes.** Once the root cause is clear, apply the fix to the real project and run the full Maven Reactor, active CI profiles, integration tests, and quality gates.
 
-## 11. Khi nào thêm Maven `-e` và `-X`?
+## 11. When to Add Maven `-e` and `-X`?
 
-Maven có hai mức chẩn đoán:
+Maven offers two diagnostic verbosity levels:
 
 ~~~bash
 mvn -B -ntp -e clean verify
 mvn -B -ntp -X clean verify
 ~~~
 
-- `-e`/`--errors` bổ sung stack traces để thấy exception chains.
-- `-X`/`--debug` bật log chi tiết, hữu ích cho plugin resolution, parameters, classpath, repository và Maven internals.
+- `-e`/`--errors` adds stack traces to expose exception chains.
+- `-X`/`--debug` turns on verbose debug logs useful for plugin resolution, parameters, classpath, repositories, and Maven internals.
 
-**Trình tự khuyến nghị:**
+**Recommended order:**
 
-1. Lệnh gốc và exit code.
-2. First failing module/goal và các test XML.
-3. Nếu cần stack trace đầy đủ, `-e`.
-4. Nếu vẫn không đủ, `-X` trên môi trường cô lập.
-5. Rà soát/redact logs trước khi gửi cho người ngoài.
+1. Original command and exit code.
+2. First failing module/goal and test XMLs.
+3. If full stack traces are needed, `-e`.
+4. If still insufficient, `-X` in an isolated environment.
+5. Review/redact logs before sharing externally.
 
-Không tự động upload raw `-X` logs: chúng có thể chứa internal repository URLs, system properties, usernames, paths, các tham số plugin và thậm chí dữ liệu bí mật do scripts/plugins in ra. Maven có thể che một số fields, nhưng không bảo đảm toàn bộ plugin logging đều an toàn.
+Never upload raw `-X` logs blindly: they can reveal internal repository URLs, system properties, usernames, paths, plugin parameters, and even secret data printed by scripts/plugins. Maven masks certain fields, yet cannot guarantee every plugin logs safely.
 
-**Nếu lỗi đã rõ là expected 4 actual 3, chưa cần -X.** Log dài hơn không làm root cause rõ hơn trong demo.
+**When the error is already clear (`expected 4, actual 3`), `-X` is unnecessary.** Longer logs do not clarify the root cause in this demo.
 
-## 12. Maven Help Plugin: xem cấu hình thực được áp dụng
+## 12. Maven Help Plugin: Inspecting Effective Applied Config
 
-Một project lớn có thể inherit plugin execution/version từ parent hoặc active profiles. Sau khi code/project đủ tin cậy để chạy Maven, dùng Help Plugin ghim version:
+Large projects inherit plugin executions/versions from parents or active profiles. Once code/project are trusted enough to invoke Maven, use a pinned Help Plugin version:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose -Doutput=evidence/effective-pom.xml
 ~~~
 
-`-Dverbose` yêu cầu ghi chú nguồn gốc cấu hình, có thể giúp xác định một plugin version đến từ parent/super POM hay cấu hình hiện tại.
+`-Dverbose` adds XML comments noting configuration provenance, helping trace whether a plugin version came from parent/super POM or current project config.
 
-Xem active profiles:
+Inspect active profiles:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 ~~~
 
-**Giới hạn:**
+**Limitations:**
 
-- Effective POM phản ánh active profiles và properties của invocation hiện tại.
-- Nếu lỗi chỉ xuất hiện với `-Pci` hoặc một property, phải giữ chúng khi chạy diagnostics.
-- Output có thể chứa private/internal URLs hoặc properties; kiểm trước khi share.
-- Help Plugin cũng là một executable Maven goal, không phải static parser hoàn toàn an toàn trên POM chưa review.
-- Effective POM không thay thế source POM và không tự cung cấp lịch sử của binary Maven plugin.
+- Effective POM reflects active profiles and properties of the current invocation.
+- If the bug appears only under `-Pci` or a specific property, keep them when running diagnostics.
+- Output may expose private/internal URLs or properties; inspect before sharing.
+- Help Plugin is itself an executable Maven goal, not a purely safe static parser for unreviewed POMs.
+- Effective POM does not replace source POMs and does not expose the history of a plugin binary.
 
-### Vì sao snapshot effective POM có ích?
+### Why does snapshotting effective POM help?
 
-Khi user báo “POM con không hề khai báo plugin X”, thực tế plugin X có thể đến từ parent `build/plugins`. Với MRE, cần chép cấu hình liên quan của plugin đó hoặc giữ parent; bỏ parent khiến lỗi biến mất có thể chỉ là vì plugin không còn chạy.
+When someone says “the child POM doesn't even declare plugin X,” plugin X might be inherited from the parent's `build/plugins`. In the MRE, copy that plugin's effective config or retain the parent; dropping the parent can make the bug vanish simply because the plugin stops running.
 
-## 13. Maven Dependency Plugin: khi lỗi liên quan GAV/scopes
+## 13. Maven Dependency Plugin: When Errors Involve GAVs/Scopes
 
-Với lỗi `NoSuchMethodError`, `ClassNotFoundException`, wrong SLF4J/Guava/JUnit provider, một resolved dependency tree là bằng chứng hữu ích:
+For `NoSuchMethodError`, `ClassNotFoundException`, or wrong SLF4J/Guava/JUnit providers, a resolved dependency tree provides vital evidence:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -DoutputType=text -DoutputFile=evidence/dependency-tree.txt
 ~~~
 
-Maven Dependency Plugin goal `tree` mô tả dependency graph có scope/versions. Đây không phải BOM build-plan hoàn chỉnh; nó cũng **không nhất thiết liệt kê plugin runtime dependencies và core extensions**.
+Maven Dependency Plugin's `tree` goal prints the scoped/versioned dependency graph. It is not a full build-plan BOM and **does not necessarily list plugin runtime dependencies or core extensions**.
 
-Nếu Maven không resolve được parent/dependency ngay từ đầu, `dependency:tree` có thể cũng fail. Khi đó cần giữ resolver log, POM/GAV, repository settings đã sanitized, **không tạo dependency tree tưởng tượng**.
+If Maven cannot resolve parent/dependencies initially, `dependency:tree` also fails. Preserve resolver logs, POM/GAVs, and sanitized repository settings—**never invent an imaginary dependency tree**.
 
-### Snapshot version và dependency mediation
+### Version snapshots and dependency mediation
 
-Một library được khai báo cùng tên nhưng ở version khác có thể được Maven dependency mediation chọn dựa trên nearest-definition/management. MRE chỉ giữ direct dependency có thể mất conflict. Hãy giữ **đường dẫn transitive dẫn đến version bị chọn** và kiểm resolved tree.
+A library pulled in under multiple versions is resolved by Maven dependency mediation using nearest-definition/management rules. An MRE keeping only a direct dependency can drop the conflict. Retain the **transitive path leading to the selected version** and inspect the resolved tree.
 
 ### Repository/settings
 
-Một dependency nội bộ chỉ resolve qua corporate mirror hoặc private server thì MRE public không thể trỏ URL với token thật. Có thể thiết lập fixture repository thử nghiệm, mô tả sơ bộ repository policy và cung cấp log đã ẩn thông tin. Nếu không thể tái hiện ngoài môi trường riêng, báo giới hạn đó thẳng thắn.
+When an internal dependency resolves only via a corporate mirror or private server, a public MRE cannot point to internal URLs with real tokens. You can set up a synthetic fixture repository, summarize repository policy, and supply sanitized logs. If impossible to reproduce outside a private environment, state that limitation candidly.
 
-## 14. Cache, offline, update và tác động đến reproduction
+## 14. Cache, Offline, Updates, and Impact on Reproduction
 
-### Không xóa local Maven cache một cách mù quáng
+### Never wipe the local Maven cache blindly
 
-`~/.m2/repository` chứa dependencies, plugin artifacts và metadata. Nó có thể liên quan lỗi stale SNAPSHOT/corrupt artifact nhưng cũng là bằng chứng về binary đã dùng.
+`~/.m2/repository` holds dependencies, plugin artifacts, and metadata. It can be involved in stale SNAPSHOT/corrupt artifact issues, yet also holds evidence of which binaries were used.
 
-Thử cache độc lập:
+Test an isolated cache:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local=./.repro-m2 clean verify
 ~~~
 
-Đây là một **thí nghiệm có chủ đích**: Maven có thể tải lại artifacts vào `.repro-m2`, kết quả khác lần đầu vì cache/repository state thay đổi. Ghi rõ điều kiện và không coi nó tương đương exact original run.
+This is an **intentional experiment**: Maven may re-download artifacts into `.repro-m2`, causing outcomes to differ because cache/repository state changed. Document the setup and do not treat it as identical to the original run.
 
-### `-o` và `-U`
+### `-o` and `-U`
 
 ~~~bash
 mvn -o clean verify
 mvn -U clean verify
 ~~~
 
-- `-o` yêu cầu Maven resolver chạy offline; nếu cache thiếu artifact/plugin thì có thể FAIL theo nguyên nhân mới. Không phải sandbox ngăn plugin/script có sẵn chạy.
-- `-U` yêu cầu kiểm lại updates theo Maven snapshot/update behavior, không sửa sai GAV/quyền repo.
+- `-o` forces Maven's resolver offline; if cache lacks an artifact/plugin, it FAILS with a new error. It is not a sandbox blocking plugins/scripts already cached from running.
+- `-U` forces update checks per Maven snapshot/update behavior; it does not fix wrong GAVs or repo permissions.
 
-Nếu một lệnh tạo outcome khác, đó là **một dữ kiện mới để điều tra**. Không âm thầm thêm flags rồi kết luận lỗi gốc đã được tái hiện.
+If a flag yields a different outcome, treat it as **a new clue to investigate**. Never silently add flags and claim the original error was reproduced.
 
 ### Maven Wrapper
 
-Dự án dùng Maven Wrapper `./mvnw` có thể chạy phiên bản Maven khác system `mvn`. Nếu lỗi chỉ trên Wrapper, MRE cần giữ scripts/properties/URL/digest phù hợp. Wrapper cũng là executable input; static-review trước khi chạy repo lạ.
+Projects using Maven Wrapper `./mvnw` may run a different Maven version than system `mvn`. If the failure occurs only via Wrapper, retain wrapper scripts/properties/URL/digest in the MRE. Wrapper is also an executable input; static-review before running unfamiliar repos.
 
-## 15. Các nhóm lỗi không thể tái hiện trung thực chỉ bằng POM
+## 15. Failure Categories That Cannot Be Faithfully Reproduced by POM Alone
 
-### Lỗi JDK/toolchain
+### JDK/toolchain errors
 
-Nếu POM yêu cầu Java release 21 nhưng runner đang dùng JDK 17, lỗi compiler có thể là `release version 21 not supported`. Đừng tự đổi `maven.compiler.release` về 17 ngay mà chưa xác định project thật yêu cầu Java mấy và toolchain mục tiêu. MRE cần ghi **JDK runtime của Maven**, compiler plugin và release target.
+If a POM demands Java release 21 while the runner runs JDK 17, the compiler error may be `release version 21 not supported`. Do not immediately downgrade `maven.compiler.release` to 17 without checking the project's true Java requirement and target toolchain. The MRE must document **Maven's runtime JDK**, compiler plugin, and release target.
 
-### Lỗi network/permissions
+### Network/permission errors
 
-HTTP 401/403/404/429 hay TLS timeout có thể phụ thuộc remote server, corporate proxy, cert truststore và token scope. Một POM chạy xanh trên network khác chưa chứng minh fix.
+HTTP 401/403/404/429 or TLS timeouts depend on remote servers, corporate proxies, certificate truststores, and token scopes. A POM passing on another network does not prove a fix.
 
-- 401: có vấn đề authentication/credentials hoặc server policy.
-- 403: access bị từ chối theo quyền/policy.
-- 404: artifact/endpoint không thấy, đôi lúc do policy ẩn.
+- 401: authentication/credentials or server policy issue.
+- 403: access denied by permissions/policy.
+- 404: artifact/endpoint missing, sometimes masked by policy.
 - 429: rate limit.
-- Timeout/5xx: network/server hoặc infrastructure issues.
+- Timeout/5xx: network/server or infrastructure issues.
 
-Không chia sẻ credentials hay truy vấn endpoint production chỉ để làm MRE public. Nếu service chỉ có trong intranet, mô tả điều kiện hoặc tạo stub hợp pháp.
+Never share credentials or hit production endpoints just to make a public MRE. If a service exists only on an intranet, document the conditions or supply a lawful stub.
 
-### Lỗi Failsafe/database/containers
+### Failsafe/database/container errors
 
-Integration tests có thể dùng DB schema, port cố định, Docker/Testcontainers, files, service lifecycle. Một MRE đúng có thể cần một test container hoặc fixture nhỏ **có nguồn gốc/giấy phép và dữ liệu giả**. Không copy production DB snapshot chứa dữ liệu nhạy cảm.
+Integration tests may rely on DB schemas, fixed ports, Docker/Testcontainers, files, or service lifecycles. A faithful MRE may need a test container or small fixture **with clean provenance/licensing and synthetic data**. Never copy production DB snapshots containing sensitive data.
 
-### Lỗi Windows/Linux
+### Windows/Linux errors
 
-File paths, case sensitivity, separators, locale/line endings và native executables có thể đổi behavior. Khi lỗi chỉ trên Windows, MRE phải được chạy đúng Windows shell/toolchain; không tuyên bố “không tái hiện” vì Linux chạy xanh.
+File paths, case sensitivity, separators, locales/line endings, and native executables alter behavior. When a bug appears only on Windows, the MRE must run on the matching Windows shell/toolchain; never declare “cannot reproduce” simply because Linux stays green.
 
-## 16. Lỗi flaky: bảo lưu tần suất chứ không chỉ ảnh chụp
+## 16. Flaky Errors: Preserve Frequency, Not Just One Snapshot
 
-Một lỗi đôi khi fail có thể phụ thuộc timing, `-T`, Surefire forks, test order, port, DB schema hoặc network load.
+An intermittent failure may stem from timing, `-T`, Surefire forks, test order, ports, DB schemas, or network load.
 
-Với **project đã review, test không có side effects ngoài dự kiến**, loop trên Bash:
+For **reviewed projects whose tests have no unintended side effects**, a Bash loop:
 
 ~~~bash
 for i in 1 2 3 4 5; do
@@ -737,23 +737,23 @@ PowerShell:
 }
 ~~~
 
-Nếu 5/5 PASS, vẫn không có bằng chứng tuyệt đối là race đã biến mất; thống kê failure frequency và đối chứng với serial/parallel trong điều kiện tương đương. Khi cần, tăng số lần thử theo chi phí và mức nghiêm trọng, tránh dùng loop cho `deploy` hoặc hoạt động ghi production.
+Passing 5/5 still does not prove a race condition is gone; measure failure frequency and compare serial vs. parallel runs under matching conditions. Increase trial counts proportional to cost and severity, avoiding loops on `deploy` or production-mutating tasks.
 
-Đặc biệt:
+Specifically:
 
-- `-T 1` so với `-T 2`/`-T 4` kiểm reactor concurrency.
-- `forkCount` kiểm JVM forks.
-- JUnit parallel execution kiểm concurrency của test methods/classes.
-- `rerunFailingTestsCount` có thể giúp nhận diện flaky tests nhưng **có thể che outcome cuối** nếu chỉ nhìn build status.
-- Một test PASS khi rerun chưa chứng minh nguyên nhân đã được sửa.
+- `-T 1` vs. `-T 2`/`-T 4` tests reactor concurrency.
+- `forkCount` tests JVM forks.
+- JUnit parallel execution tests test method/class concurrency.
+- `rerunFailingTestsCount` helps spot flaky tests, yet **can mask final outcomes** if you inspect only build status.
+- Passing on a rerun never proves the root cause was fixed.
 
-Ghi tần suất ví dụ “3/20 lần báo BindException ở -T 2; 0/20 khi -T 1” thay vì “đôi lúc fail”. Đồng thời kiểm hidden shared resources và bằng chứng XML/log mỗi lần fail.
+Report frequencies such as “3/20 runs threw BindException under -T 2; 0/20 under -T 1” rather than “fails sometimes”. Also inspect hidden shared resources and preserve XML/logs from every failing trial.
 
-## 17. CI lưu kết quả khi `verify` FAIL
+## 17. CI Preserving Results When `verify` FAILS
 
-Trong GitHub Actions, nếu test assertion fail ở phase `test`, Surefire có thể đã tạo XML, dù Maven không đến `verify`. Step upload có điều kiện `always()` giúp lưu bằng chứng trong run để developer tải về.
+In GitHub Actions, if a test assertion fails in `test`, Surefire has already generated XML even though Maven never reaches `verify`. Adding an upload step with `always()` preserves run evidence for developers to download.
 
-Ví dụ workflow cho demo:
+Example demo workflow:
 
 ~~~yaml
 name: Maven Minimal Repro
@@ -806,20 +806,20 @@ jobs:
           retention-days: 7
 ~~~
 
-Giải thích:
+Explanation:
 
-- Checkout ref/SHA của event; muốn test PR head hay merge ref phải hiểu GitHub Actions event semantics.
-- `permissions: contents: read` giảm quyền token ở verify job; không cấp release secrets cho PR.
-- `setup-java` đặt Temurin Java 17; exact patch/runtime nên được ghi trong logs.
-- Cache tăng tốc dependency resolution, **không bảo đảm artifact trust**.
-- Step Maven giữ exit status thật, không dùng `continue-on-error: true` hay `|| true`.
-- `always()` thử upload ngay cả khi build fail; nếu fail trước khi tạo report, `if-no-files-found: warn` thông báo thiếu files.
-- Action majors được ghi ở thời điểm soạn; self-hosted/GitHub Enterprise cũ phải kiểm supported runner/runtime, và tổ chức cần pin immutable action SHA nếu security policy yêu cầu.
-- Upload artifact chỉ lưu files; không tự parse Surefire XML thành GitHub test annotations.
+- Check out the event's ref/SHA; understanding whether you test PR head or merge ref requires knowing GitHub Actions event semantics.
+- `permissions: contents: read` restricts token scope in the verify job; never grant release secrets to PRs.
+- `setup-java` installs Temurin Java 17; log exact patch/runtime versions.
+- Caching speeds up dependency resolution, **not guaranteeing artifact trust**.
+- The Maven step keeps its real exit status; never add `continue-on-error: true` or `|| true`.
+- `always()` attempts upload even after failure; if the build fails before generating reports, `if-no-files-found: warn` flags missing files.
+- Action major versions reflect authoring time; verify runner/runtime support on self-hosted/GitHub Enterprise, and pin immutable action SHAs if security policy requires.
+- `upload-artifact` archives files only; it does not parse Surefire XML into GitHub test annotations automatically.
 
-### Nếu muốn lưu chính Maven exit code thành evidence file
+### Saving Maven's exact exit code as an evidence file
 
-Thay step build bằng shell block (Bash trên GitHub-hosted Ubuntu):
+Replace the build step with a shell block (Bash on GitHub-hosted Ubuntu):
 
 ~~~bash
 mkdir -p evidence
@@ -830,11 +830,11 @@ printf '%s\n' "$build_exit" > evidence/verify-before-exit.txt
 exit "$build_exit"
 ~~~
 
-Điều quan trọng là dòng `exit "$build_exit"`, vì chỉ ghi exit code ra file mà không trả fail status có thể khiến job “xanh giả”. Khối này **là lệnh thay thế cho một step**, không phải nên đặt sau một step Maven đã tự fail.
+The `exit "$build_exit"` line is critical, because writing the exit code to a file without exiting non-zero turns the job “falsely green”. This block **replaces the build step**, rather than running after a step that already failed.
 
-## 18. Evidence package và mẫu bug report
+## 18. Evidence Package and Bug Report Template
 
-Một bộ hồ sơ hợp lý:
+Reasonable directory bundle:
 
 ~~~text
 case/
@@ -854,21 +854,21 @@ case/
 └── README.md
 ~~~
 
-Phần README của case nên có:
+The case `README` should include:
 
-- **Title:** lỗi cụ thể, không chỉ “Maven broken”.
+- **Title:** specific failure, not just “Maven broken”.
 - **Environment:** OS/JDK/Maven/plugin versions.
-- **Revision:** commit SHA và working-tree differences nếu có.
-- **Reproduction command:** đúng working directory, flags, profiles.
-- **Expected/observed:** giá trị và failure signature.
-- **Minimality:** thành phần đã bỏ và lý do vẫn giữ lỗi.
-- **Artifacts:** đường dẫn reports/logs/exit status.
-- **Hypothesis/root cause:** cơ chế có thể kiểm chứng.
-- **Fix:** diff nhỏ; hiệu quả trước/sau.
-- **Security:** evidence đã được rà soát trước khi chia sẻ.
-- **Limitations:** những điều kiện CI/service không thể dựng lại độc lập.
+- **Revision:** commit SHA and working-tree differences if any.
+- **Reproduction command:** exact working directory, flags, profiles.
+- **Expected/observed:** values and failure signature.
+- **Minimality:** what was removed and why the failure persists.
+- **Artifacts:** paths to reports/logs/exit statuses.
+- **Hypothesis/root cause:** verifiable mechanism.
+- **Fix:** minimal diff; before/after outcomes.
+- **Security:** confirmation evidence was reviewed before sharing.
+- **Limitations:** CI/service conditions that cannot be reproduced standalone.
 
-Ví dụ case summary:
+Example case summary:
 
 ~~~text
 Title: Adder.add(2,2) yields 3; expected 4
@@ -885,65 +885,65 @@ Evidence: verify-before/after.log, Surefire XML, versions
 Scope: minimal Maven/Java exercise, no external services
 ~~~
 
-Đây là **mẫu dữ liệu sau khi demo được chạy đúng**, không được dùng thay log và kết quả thực tế.
+This is a **sample record after running the demo properly**, never a substitute for real logs and results.
 
-### Hash chứng cứ
+### Hashing evidence
 
-Nếu cần chứng minh evidence files không đổi trong quá trình chia sẻ nội bộ, có thể ghi SHA-256. Nhưng khi public source hoặc log chứa thông tin nhạy cảm, không được chỉ “hash rồi upload raw file” mà bỏ qua redaction.
+If you need to verify evidence files weren't altered during internal sharing, record SHA-256 digests. However, when publicizing sources or logs with sensitive contents, never “just hash and upload raw files” without redacting first.
 
-## 19. Bảo mật: không để debug logs trở thành sự cố mới
+## 19. Security: Do Not Turn Debug Logs into a New Incident
 
-Các nguồn có thể chứa dữ liệu nhạy cảm:
+Potential sources of sensitive data:
 
 - `settings.xml`, effective settings, server tokens.
-- Maven `-X` logs và plugin parameter logs.
+- Maven `-X` logs and plugin parameter logs.
 - Private repository/proxy URLs.
-- Environment variables và CI secret injection.
-- Test stdout/stderr và exception messages.
-- Credentials trong URL hoặc command line.
-- Source paths có usernames/project/customer IDs.
-- Database fixtures có dữ liệu thực.
+- Environment variables and CI secret injections.
+- Test stdout/stderr and exception messages.
+- Credentials embedded in URLs or command lines.
+- Source paths exposing usernames/project/customer IDs.
+- Database fixtures containing real data.
 
-Quy trình chia sẻ:
+Sharing workflow:
 
-1. Giữ **bản gốc** ở nơi có kiểm soát/retention phù hợp.
-2. Tạo **bản đã redacted** để gửi người khác.
-3. Bỏ/tokenize passwords, URLs riêng tư và PII, không bịa stack trace.
-4. Dùng test fixture tổng hợp khi có thể.
-5. Nếu redaction làm mất nguyên nhân, chuyển kênh bảo mật được cho phép thay vì public issue.
-6. Nếu nghi lộ token, xử lý theo incident/rotation policy.
+1. Keep the **original copy** under appropriate access controls and retention.
+2. Produce a **redacted copy** for sharing.
+3. Strip/tokenize passwords, private URLs, and PII without fabricating stack traces.
+4. Use synthetic test fixtures whenever possible.
+5. If redaction removes the diagnostic signal, move to an authorized secure channel instead of a public issue.
+6. If token exposure is suspected, follow incident/rotation policy immediately.
 
-Không tự gửi toàn `~/.m2/repository` hoặc `~/.m2/settings.xml` cho maintainer. Chúng chứa các thông tin không liên quan, có thể có artifacts/cache/metadata nội bộ.
+Never hand over your entire `~/.m2/repository` or `~/.m2/settings.xml` to maintainers. They contain unrelated items, internal artifacts/caches/metadata, and secrets.
 
-## 20. Các lỗi thường gặp trong quá trình tái hiện
+## 20. Common Pitfalls During Reproduction
 
-| Hiện tượng | Vì sao | Cách xử lý |
+| Symptom | Why | Fix |
 | --- | --- | --- |
-| MRE không còn fail. | Bỏ mất parent/profile/fixture gây lỗi. | Phục hồi phần vừa bỏ. |
-| Fail vì không tìm JUnit thay vì assertion. | MRE không resolve test dependency. | Sửa repo/dependency trước rồi tái hiện 4/3. |
-| Report cũ bị mất. | `clean` xóa `target`. | Copy ra `evidence/` trước khi chạy lại. |
-| Không có Surefire XML. | Fail trước test hoặc reportsDirectory khác. | Đọc phase/goal và cấu hình report. |
-| Build PASS nhưng 0 tests. | Tests bị skip/naming sai. | `failIfNoTests`, so XML counts. |
-| Bản sau “sửa” có ít tests hơn. | Xóa/disable test. | Khôi phục và test lại. |
-| Cả hai runs đều BUILD FAILURE. | Hai nguyên nhân khác nhau. | So failure signature. |
-| `-X` log phơi bày token. | Không review/redact. | Bảo quản bản gốc nội bộ, chỉ gửi bản sanitized. |
-| Local PASS CI FAIL. | JVM/Maven/profiles/OS/caches khác. | So exact toolchain và CI SHA. |
-| Sai plugin version. | Không pin hoặc parent khác. | Xem effective POM/actual log. |
-| `dependency:tree` không chạy. | Resolution fail sớm. | Giữ resolution logs. |
-| Cache mới làm lỗi biến mất. | Stale/corrupt artifact trong cache cũ. | Ghi nhận như biến môi trường, không xóa mù. |
-| `mvn -o` tạo lỗi mới. | Cache thiếu artifact/plugin. | Không nhầm offline failure với lỗi gốc. |
-| `-U` làm SNAPSHOT đổi. | Update policy/repository state. | Ghi resolved build timestamp/version. |
-| MRE chạy khác trên Windows. | Path/case/encoding/native tool. | Ghi và thử đúng OS. |
-| Only parallel build fails. | Race ở test/plugin/port/schema. | Test serial/parallel có đối chứng. |
-| Rerun PASS nhưng lỗi trở lại. | Flaky chưa xử lý. | Ghi fail rate, dùng nhiều trials. |
-| Thay nhiều phụ thuộc cùng lúc. | Không xác định nguyên nhân. | Sửa một biến, quay lại baseline. |
-| Fail ở wrapper nhưng system Maven PASS. | Distribution/launcher khác. | Giữ wrapper config trong MRE. |
-| Public bug report thiếu inputs. | Chỉ có ảnh screenshot. | Gửi POM/source/test/log đã sanitized. |
-| MRE PASS sau fix nhưng full project FAIL. | Bug thứ hai hoặc interaction bị giản lược. | Chạy full Reactor/CI regression. |
+| MRE stops failing. | Removed parent/profile/fixture causing the bug. | Restore what was dropped. |
+| Fails missing JUnit instead of assertion. | MRE failed to resolve test dependency. | Fix repo/dependency first, then reproduce 4/3. |
+| Old report lost. | `clean` wiped `target`. | Copy into `evidence/` before rerunning. |
+| Missing Surefire XML. | Failed before test or custom `reportsDirectory`. | Check phase/goal and report config. |
+| Build PASSES yet 0 tests. | Tests skipped/wrong naming. | `failIfNoTests`, compare XML counts. |
+| Post-“fix” run has fewer tests. | Deleted/disabled test. | Restore and retest. |
+| Both runs print `BUILD FAILURE`. | Two distinct failures. | Compare failure signatures. |
+| `-X` log exposes tokens. | Unreviewed/unredacted. | Keep original internal, share only sanitized copy. |
+| Local PASS, CI FAIL. | Different JVM/Maven/profiles/OS/caches. | Compare exact toolchain and CI SHA. |
+| Wrong plugin version. | Unpinned or different parent. | Inspect effective POM/actual log. |
+| `dependency:tree` won't run. | Resolution fails early. | Preserve resolution logs. |
+| Fresh cache makes bug disappear. | Stale/corrupt artifact in old cache. | Record as env variable; do not wipe blindly. |
+| `mvn -o` creates a new error. | Cache lacks artifact/plugin. | Do not confuse offline failure with original bug. |
+| `-U` changes SNAPSHOT. | Update policy/repository state. | Record resolved build timestamp/version. |
+| MRE behaves differently on Windows. | Path/casing/encoding/native tool. | Document and test on the right OS. |
+| Only parallel builds fail. | Race in tests/plugins/ports/schema. | Controlled serial/parallel comparison. |
+| Rerun PASSES yet bug returns. | Unfixed flaky bug. | Measure failure rate across multiple trials. |
+| Changed multiple dependencies at once. | Lost cause attribution. | Fix one variable; return to baseline. |
+| Fails on wrapper, passes on system Maven. | Different distribution/launcher. | Keep wrapper config in MRE. |
+| Public bug report lacks inputs. | Screenshot only. | Supply sanitized POM/source/test/log. |
+| MRE PASSES after fix yet full project FAILS. | Second bug or simplified-away interaction. | Run full Reactor/CI regression. |
 
-## 21. Bài tập áp dụng
+## 21. Practice Exercises
 
-### Bài A — Đó có phải cùng một lỗi?
+### Exercise A — Is this the exact same failure?
 
 Run 1:
 
@@ -960,119 +960,119 @@ Could not resolve org.junit.jupiter:junit-jupiter
 BUILD FAILURE
 ~~~
 
-**Đáp án:** Không. Run 2 chưa chạy tới assertion, đó là lỗi resolution. Cần restore dependency/build environment và kiểm lại đúng failure signature.
+**Answer:** No. Run 2 never reached the assertion; it is a resolution failure. Restore dependency/build environment and recheck the exact failure signature.
 
-### Bài B — Làm trọn bài thực hành
+### Exercise B — Complete the full hands-on exercise
 
-1. Tạo `pom.xml`, `Adder.java` và `AdderTest.java` ở mục 7.
-2. Chạy `mvn --version`/`java -version`.
-3. Chạy `mvn -B -ntp clean verify` và xác nhận 1 test FAIL.
-4. Chụp exit code, Maven log, Surefire XML sang `evidence/`.
-5. Chạy `java -cp target/classes demo.repro.Adder` và kiểm stdout 3.
-6. Thay chỉ một dòng `return left + right - 1;` thành `return left + right;`.
-7. Chạy lại cùng Maven command.
-8. Kiểm 1 test PASS, Maven success, Java stdout 4.
-9. Lưu before/after evidence, so tests counts.
-10. Viết bug report tóm tắt root cause và diff.
+1. Create `pom.xml`, `Adder.java`, and `AdderTest.java` from section 7.
+2. Run `mvn --version`/`java -version`.
+3. Run `mvn -B -ntp clean verify` and confirm 1 test FAILS.
+4. Capture exit code, Maven log, and Surefire XML into `evidence/`.
+5. Run `java -cp target/classes demo.repro.Adder` and verify stdout `3`.
+6. Change only the single line `return left + right - 1;` to `return left + right;`.
+7. Rerun the exact same Maven command.
+8. Verify 1 test PASSES, Maven succeeds, and Java stdout is `4`.
+9. Save before/after evidence and compare test counts.
+10. Write a bug report summarizing root cause and diff.
 
-### Bài C — Parent POM và profiles
+### Exercise C — Parent POM and profiles
 
-Một service chỉ fail khi bật `-Pci` từ parent POM. Sau khi copy module sang POM rỗng thì build PASS.
+A service fails only when `-Pci` from the parent POM is active. Copying the module into an empty standalone POM makes the build PASS.
 
-**Đáp án định hướng:** đó chưa phải MRE của lỗi; phải giữ phần parent/profile làm phát sinh lỗi, hoặc chép đúng effective configuration vào POM độc lập rồi xác minh same failure. Dùng `help:effective-pom` chỉ sau static review/trong môi trường được phép.
+**Guiding answer:** that is not an MRE of the bug; retain the parent/profile triggering the error or copy the exact effective configuration into the standalone POM and verify the same failure. Run `help:effective-pom` only after static review in an authorized environment.
 
-### Bài D — Tránh “sửa xanh giả”
+### Exercise D — Avoid “false green fixes”
 
-Một người đề xuất:
+Someone proposes:
 
-- Xóa `AdderTest`.
-- Thêm `-DskipTests`.
-- Đổi assertion từ expected 4 thành 3.
-- Chạy `mvn -fn verify`.
-- Sửa implementation bằng `return left + right;`.
+- Delete `AdderTest`.
+- Pass `-DskipTests`.
+- Change the test assertion from expected 4 to 3.
+- Run `mvn -fn verify`.
+- Fix the implementation with `return left + right;`.
 
-**Đáp án:** chỉ đề xuất cuối sửa đúng requirement của demo mà vẫn giữ test. Các cách trước che/mất bằng chứng hoặc thay kỳ vọng sai.
+**Answer:** only the last proposal fixes the demo's actual requirement while keeping the test. The earlier proposals hide/destroy evidence or falsify expectations.
 
-### Bài E — Lỗi CI chập chờn
+### Exercise E — Intermittent CI failure
 
-CI Maven `-T 2` fail 3/20 lần; `-T 1` fail 0/20.
+CI Maven `-T 2` fails 3/20 times; `-T 1` fails 0/20.
 
-Hãy xác định test/goal/module, Surefire forks, database/port/shared filesystem, ghi log từng lần fail và báo failure rate. Không khẳng định Maven scheduler bug nếu chưa cô lập nguồn race. Sau fix, chạy trials cùng conditions và so tần suất.
+Identify the failing test/goal/module, Surefire forks, database/port/shared filesystem contention, log each failure, and report the failure rate. Never claim a Maven scheduler bug before isolating the race source. After fixing, run trials under matching conditions and compare frequencies.
 
-### Bài F — Báo lỗi upstream
+### Exercise F — Reporting an upstream bug
 
-Chuẩn bị một case an toàn: Maven/JDK/OS, plugin GAV, failure signature, POM/test nhỏ, reproduction command, report XML, sanitized logs và những bước đã thử. Nếu không thể công khai private repository, mô tả limitation và kênh trao đổi phù hợp, **không đính kèm token**.
+Prepare a safe case: Maven/JDK/OS, plugin GAV, failure signature, small POM/test, reproduction command, XML report, sanitized logs, and steps already attempted. If private repositories cannot be exposed, document the limitation and use an appropriate private channel—**never attach tokens**.
 
-## 22. Checklist trước khi kết thúc điều tra
+## 22. Checklist Before Concluding an Investigation
 
-**Trước sửa:**
+**Before fixing:**
 
-- [ ] Đã ghi source SHA/working tree và toolchain.
-- [ ] Đã giữ command nguyên văn cùng profiles/properties.
-- [ ] Đã snapshot original logs, exit code, test reports **trước clean**.
-- [ ] Đã xác định failing phase/goal/module/test.
-- [ ] Đã review dữ liệu nhạy cảm trước khi chia sẻ.
+- [ ] Recorded source SHA/working tree and toolchain.
+- [ ] Preserved verbatim command with profiles/properties.
+- [ ] Snapshotted original logs, exit code, and test reports **before clean**.
+- [ ] Identified failing phase/goal/module/test.
+- [ ] Reviewed for sensitive data before sharing.
 
 **MRE:**
 
-- [ ] POM hợp lệ, đủ plugin/dependency versions.
-- [ ] Giữ đúng parent/BOM/profile/fixture nếu chúng gây lỗi.
-- [ ] Source/test names và packages khớp paths.
-- [ ] Người khác có thể chạy steps rõ ràng.
-- [ ] MRE fail với **cùng signature**.
-- [ ] Không phụ thuộc secrets/production service nếu không bắt buộc.
-- [ ] Không coi “lỗi khác” là một reproduction.
+- [ ] Valid POM with explicit plugin/dependency versions.
+- [ ] Preserved parent/BOM/profile/fixture if involved in the failure.
+- [ ] Source/test names and packages match paths.
+- [ ] Others can follow clear reproduction steps.
+- [ ] MRE fails with the **same signature**.
+- [ ] Avoids requiring secrets/production services unless unavoidable.
+- [ ] Did not mistake a “different error” for a reproduction.
 
 **Fix:**
 
-- [ ] Có một giả thuyết root cause kiểm chứng được.
-- [ ] Diff tối thiểu, không thay nhiều biến cùng lúc.
-- [ ] Chạy lại cùng Maven command/toolchain.
-- [ ] Số tests không giảm/không bị skip.
-- [ ] Có log/XML/exit code sau sửa.
-- [ ] Có regression test để ngăn tái phát.
-- [ ] Full project/CI kiểm chứng ngoài MRE cũng đạt, hoặc có ghi rõ phần chưa kiểm.
+- [ ] Have a testable root-cause hypothesis.
+- [ ] Minimal diff; did not alter multiple variables simultaneously.
+- [ ] Reran with identical Maven command/toolchain.
+- [ ] Test count did not drop or become skipped.
+- [ ] Saved post-fix logs/XML/exit code.
+- [ ] Added a regression test to prevent recurrence.
+- [ ] Full project/CI checks outside MRE also pass, or unchecked scopes are explicitly noted.
 
 **Handover:**
 
-- [ ] README ghi expected/actual, môi trường và bước reproduce.
-- [ ] Evidence paths tồn tại và có retention phù hợp.
-- [ ] Không public raw settings/debug logs có secrets.
-- [ ] Kết luận tách biệt reproduction, fix, regression.
-- [ ] Những bất định/flaky conditions vẫn được nêu rõ.
+- [ ] README states expected/actual, environment, and reproduction steps.
+- [ ] Evidence paths exist with appropriate retention.
+- [ ] No public raw settings/debug logs containing secrets.
+- [ ] Conclusion separates reproduction, fix, and regression.
+- [ ] Uncertainties/flaky conditions remain explicitly documented.
 
-## 23. Kết luận
+## 23. Conclusion
 
-**POM tối thiểu là công cụ giảm số biến gây nhiễu để chứng minh vì sao một build bị lỗi, không phải cách làm build xanh bằng mọi giá.** Một MRE tốt đủ nhỏ để người khác hiểu, đủ đầy để chạy và đủ trung thực để tái hiện **cùng failure signature**.
+**A minimal POM is a tool to strip away confounding variables and prove why a build failed, not a trick to turn a build green at any cost.** A good MRE is small enough for others to grasp, complete enough to run, and faithful enough to reproduce **the exact same failure signature**.
 
 ~~~text
-Bản lỗi gốc
+Original failing build
      │
      ▼
-Lưu bằng chứng trước khi sửa
+Preserve evidence before editing
      │
      ▼
-Giảm POM/code/fixtures từng phần
+Reduce POM/code/fixtures incrementally
      │
      ▼
-Tái hiện cùng lỗi trên MRE
+Reproduce the same failure in MRE
      │
      ▼
-Sửa đúng một nguyên nhân
+Fix exactly one root cause
      │
      ▼
-So XML + exit + stdout trước/sau
+Compare XML + exit + stdout before/after
      │
      ▼
-Chạy lại full project và CI
+Rerun full project and CI
      │
      ▼
-Báo cáo nguyên nhân, fix và giới hạn
+Report root cause, fix, and limitations
 ~~~
 
-Ghi nhớ: `BUILD FAILURE` **không phải** failure signature; `BUILD SUCCESS` **không phải** bằng chứng đã chạy đủ tests. Hãy lưu nguồn, lệnh, toolchain, exit status và reports trước khi chạy lại `clean`. Chỉ sửa khi lỗi đã tái hiện được và có cách đối chứng. Với lỗi môi trường/CI/flaky, nêu rõ các điều kiện chưa kiểm soát thay vì tuyên bố đã chữa hẳn.
+Remember: `BUILD FAILURE` is **not** a failure signature; `BUILD SUCCESS` is **not** proof that sufficient tests ran. Save source, command, toolchain, exit status, and reports before rerunning `clean`. Only fix once the bug is reproducible with a control check. For environment/CI/flaky errors, state uncontrolled conditions candidly rather than claiming a complete cure.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - Apache Maven — Frequently Asked Technical Questions (`-e`/`-X`): https://maven.apache.org/general
 - Apache Maven — Introduction to the Build Lifecycle: https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html
@@ -1081,7 +1081,7 @@ Ghi nhớ: `BUILD FAILURE` **không phải** failure signature; `BUILD SUCCESS` 
 - Maven Help Plugin — `effective-pom`, `-Dverbose`: https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html
 - Maven Help Plugin — active profiles: https://maven.apache.org/plugins/maven-help-plugin/plugin-info.html
 - Maven Dependency Plugin — `dependency:tree`: https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html
-- Maven Surefire Plugin 3.5.4 — `surefire:test` and reportsDirectory: https://maven.apache.org/surefire-archives/surefire-3.5.4/maven-surefire-plugin/test-mojo.html
+- Maven Surefire Plugin 3.5.4 — `surefire:test` and `reportsDirectory`: https://maven.apache.org/surefire-archives/surefire-3.5.4/maven-surefire-plugin/test-mojo.html
 - Maven Surefire Plugin — overview and reports: https://maven.apache.org/surefire/maven-surefire-plugin/
 - Maven — Multiple Modules: https://maven.apache.org/guides/mini/guide-multiple-modules.html
 - Maven — Repositories and Offline Mode: https://maven.apache.org/guides/introduction/introduction-to-repositories.html

@@ -1,57 +1,57 @@
-# Chẩn đoán lỗi handshake, trust và tên miền
+# Troubleshooting Handshake, Trust, and Domain Name Errors
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một yêu cầu HTTPS tới Apache Tomcat có thể thất bại ngay cả khi WAR, Servlet và ứng dụng đều chạy bình thường. Lỗi có thể xảy ra trước khi một HTTP request được tạo: DNS trỏ sai máy, TCP bị chặn, TLS handshake không thương lượng được, client không tin certificate chain, tên miền không nằm trong SAN hoặc một proxy trình bày nhầm certificate.
+An HTTPS request to Apache Tomcat can fail even when the WAR, Servlets, and application are completely healthy. Failures can happen before an HTTP request is ever formed: DNS points to the wrong host, TCP is blocked, the TLS handshake cannot negotiate, the client distrusts the certificate chain, the domain is missing from the SAN, or a proxy presents the wrong certificate.
 
-Bài học đưa ra cách chẩn đoán theo từng tầng, từ kết nối mạng, giao thức TLS và chứng chỉ X.509 đến cấu hình Connector, SSLHostConfig, SNI và các kết nối phía reverse proxy. Các ví dụ sử dụng Apache Tomcat 10.1 trên Java 17/21, tên miền giả định app.example.internal, và những lệnh chỉ dùng để kiểm tra trên hệ thống được phép.
+This lesson presents a layered troubleshooting methodology spanning networking, TLS protocols, and X.509 certificates through Connector config, `SSLHostConfig`, SNI, and reverse proxy hops. Examples use Apache Tomcat 10.1 on Java 17/21, the illustrative domain `app.example.internal`, and diagnostic commands meant solely for authorized systems.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi DNS/TCP, handshake, certificate trust, hostname verification và HTTP 4xx/5xx.
-- Hiểu các bên tham gia trong TLS handshake và những lỗi xuất hiện trước Servlet.
-- Phân biệt keystore chứa server identity với truststore của bên xác minh.
-- Kiểm tra certificate leaf, intermediate, root CA, SAN, EKU, thời hạn và private key.
-- Hiểu quan hệ giữa SNI, SSLHostConfig và HTTP Host/virtual Host.
-- Dùng curl, OpenSSL s_client, OpenSSL x509, keytool và JSSE debug để tìm nguyên nhân.
-- Xử lý lỗi protocol/cipher, certificate alias, TLS termination và mutual TLS.
-- Thực hiện kiểm tra chứng chỉ sau gia hạn, triển khai và rollback theo quy trình an toàn.
+- Distinguish DNS/TCP, handshake, certificate trust, hostname verification, and HTTP 4xx/5xx failures.
+- Identify the parties involved in a TLS handshake and errors occurring before Servlets execute.
+- Distinguish a keystore holding server identity from a verifier's truststore.
+- Inspect leaf certificates, intermediates, root CAs, SAN, EKU, validity dates, and private keys.
+- Understand the relationship among SNI, `SSLHostConfig`, and HTTP `Host`/virtual hosts.
+- Use `curl`, OpenSSL `s_client`, OpenSSL `x509`, `keytool`, and JSSE debugging to find root causes.
+- Resolve protocol/cipher, certificate alias, TLS termination, and mutual TLS failures.
+- Verify certificates safely after renewal, deployment, and rollback.
 
-## 2. Phân chia đường đi của một request HTTPS
+## 2. Breaking Down the Path of an HTTPS Request
 
 ~~~mermaid
 flowchart TD
-    A[DNS giải hostname] --> B[TCP đến IP và port]
+    A[DNS resolves hostname] --> B[TCP to IP and port]
     B --> C[ClientHello: SNI, TLS versions, ciphers, ALPN]
     C --> D[ServerHello + certificate + key exchange]
-    D --> E[Client xác minh chain, trust, hostname, validity]
-    E --> F[Hoàn tất TLS handshake]
-    F --> G[HTTP request với Host, path, method]
+    D --> E[Client verifies chain, trust, hostname, validity]
+    E --> F[TLS handshake completes]
+    F --> G[HTTP request with Host, path, method]
     G --> H[Tomcat Host / Context / Servlet]
     H --> I[HTTP response]
 ~~~
 
-| Dấu hiệu | Lớp cần xem trước | Khả năng thường gặp |
+| Symptom | Layer to Inspect First | Common Causes |
 |---|---|---|
-| DNS lookup failed | DNS | Bản ghi sai, DNS nội bộ không đến được |
-| Connection refused | TCP | Cổng chưa listen, bind sai, service dừng |
+| DNS lookup failed | DNS | Wrong record, internal DNS unreachable |
+| Connection refused | TCP | Port not listening, wrong bind address, service stopped |
 | Connection timeout | Network | Firewall, load balancer, routing |
-| Wrong version number hoặc plaintext HTTP | Protocol | Gửi HTTPS tới HTTP listener, upstream scheme sai |
-| TLS alert handshake_failure | TLS negotiation hoặc certificate | Không chung thuật toán, mTLS/certificate, thiếu key |
-| PKIX path building failed | Trust chain | CA chưa được tin, thiếu intermediate, sai truststore |
-| No subject alternative DNS name matching | Hostname validation | Certificate không có DNS SAN cho URL |
-| TLS thành công nhưng HTTP 404/403 | HTTP/Servlet | Context path, routing hoặc authorization |
-| HTTP 502 từ proxy | Reverse proxy/upstream | Proxy không kết nối được backend hoặc upstream TLS thất bại |
+| Wrong version number or plaintext HTTP | Protocol | Sending HTTPS to HTTP listener, wrong upstream scheme |
+| TLS alert `handshake_failure` | TLS negotiation or cert | No shared algorithms, mTLS/cert issue, missing key |
+| `PKIX path building failed` | Trust chain | Untrusted CA, missing intermediate, wrong truststore |
+| `No subject alternative DNS name matching` | Hostname validation | Certificate lacks DNS SAN for URL |
+| TLS succeeds yet HTTP 404/403 | HTTP/Servlet | Context path, routing, or authorization |
+| HTTP 502 from proxy | Reverse proxy/upstream | Proxy cannot reach backend or upstream TLS failed |
 
-Thông báo SSLHandshakeException trong log của một ứng dụng Tomcat cũng có thể xuất phát từ **Tomcat đóng vai client** để gọi một API HTTPS hoặc LDAPS bên ngoài, không nhất thiết từ inbound HTTPS Connector. Xác định bên nào báo lỗi trước khi chỉnh server.xml.
+An `SSLHandshakeException` in a Tomcat application log can also come from **Tomcat acting as a client** calling an external HTTPS or LDAPS API, rather than from the inbound HTTPS Connector. Identify which side threw the error before editing `server.xml`.
 
-### 2.1. Vì sao có thể không thấy request trong access log?
+### 2.1. Why Might Nothing Appear in Access Logs?
 
-Với lỗi DNS, TCP hoặc TLS handshake trước khi hoàn tất mã hóa, không có HTTP request hợp lệ để Catalina đưa vào Context. Access log của ứng dụng vì thế có thể không ghi nhận request. Khi điều tra, hãy xem thêm Connector log, proxy log và lỗi ở client.
+For DNS, TCP, or TLS handshake failures before encryption finishes, there is no valid HTTP request for Catalina to pass to a Context. Consequently, the application's access log records nothing. Inspect Connector logs, proxy logs, and client-side errors during investigation.
 
-### 2.2. TLS handshake không đồng nghĩa với HTTP
+### 2.2. A TLS Handshake Is Not HTTP
 
-Handshake thương lượng TLS version, cipher suite, khóa phiên và danh tính. Client có thể dừng kết nối khi certificate không được chấp nhận. Chỉ sau khi handshake đủ điều kiện mới có HTTP request để Servlet xử lý.
+The handshake negotiates TLS version, cipher suite, session keys, and identity. A client can abort when a certificate is rejected. Only after a satisfactory handshake does an HTTP request reach a Servlet.
 
 ~~~mermaid
 sequenceDiagram
@@ -59,69 +59,69 @@ sequenceDiagram
     participant S as Tomcat / TLS terminator
     C->>S: ClientHello (SNI, versions, ciphers, ALPN)
     S-->>C: ServerHello + certificate/handshake messages
-    C->>C: Kiểm tra CA chain, thời gian, SAN và EKU
-    alt Certificate hợp lệ
+    C->>C: Verify CA chain, validity, SAN, and EKU
+    alt Certificate valid
         C->>S: Key exchange / Finished
         S-->>C: Finished
         C->>S: HTTPS request
-    else Bị từ chối
-        C-->>S: TLS alert hoặc đóng kết nối
+    else Rejected
+        C-->>S: TLS alert or close connection
     end
 ~~~
 
-Sơ đồ khái quát TLS 1.2/1.3; vị trí và trạng thái mã hóa của handshake message thay đổi theo giao thức. Không dùng sơ đồ này làm mô tả packet-by-packet cho TLS 1.3.
+Conceptual TLS 1.2/1.3 diagram; exact message placement and encryption state vary by protocol. Do not treat this as a packet-by-packet specification of TLS 1.3.
 
-## 3. Keystore và truststore: phân biệt đúng chiều
+## 3. Keystore and Truststore: Keep the Direction Straight
 
-Keystore thường giữ **danh tính của một bên** (certificate kèm private key). Truststore giữ **các CA hoặc certificate đáng tin để xác minh bên kia**. Cả hai có thể được biểu diễn bằng file PKCS12/JKS, nhưng chức năng không giống nhau.
+A keystore normally holds **one party's identity** (certificate plus private key). A truststore holds **trusted CAs or certificates to verify the peer**. Both can use PKCS12/JKS files, yet their roles are distinct.
 
-| Thành phần | Nội dung thông thường | Bên dùng |
+| Component | Typical Contents | Used By |
 |---|---|---|
-| Server keystore | Server private key, leaf certificate, intermediate chain | Tomcat khi chấp nhận HTTPS |
-| Client truststore | Root/trust anchor mà client chấp nhận | Java client, browser, proxy, curl |
-| Server truststore khi mTLS | CA được Tomcat tin để xác minh client | Tomcat TLS Connector |
-| Client keystore khi mTLS | Certificate và private key của client | Java/curl client |
-| JVM outbound truststore | CA của dịch vụ mà app Java gọi | Ứng dụng Tomcat khi làm TLS client |
+| Server keystore | Server private key, leaf certificate, intermediate chain | Tomcat when accepting HTTPS |
+| Client truststore | Roots/trust anchors accepted by the client | Java client, browser, proxy, `curl` |
+| Server truststore for mTLS | CAs Tomcat trusts to verify clients | Tomcat TLS Connector |
+| Client keystore for mTLS | Client's certificate and private key | Java/`curl` client |
+| JVM outbound truststore | CAs of services the Java app calls | Tomcat app when acting as TLS client |
 
-Nếu Java client báo PKIX path building failed thì bên cần xem đầu tiên thường là **truststore của Java client** và chain server trình bày. Không thêm bừa public certificate vào server keystore Tomcat với hy vọng sửa trust của client.
+When a Java client reports `PKIX path building failed`, check **the Java client's truststore** and the server-sent chain first. Never blindly stuff public certificates into Tomcat's server keystore hoping to fix client trust.
 
-### 3.1. Certificate chain
+### 3.1. Certificate Chain
 
 ~~~text
 Leaf: app.example.internal
-  <- ký bởi Intermediate CA
-       <- ký bởi Enterprise Root CA
-            <- được client tin trong truststore
+  <- signed by Intermediate CA
+       <- signed by Enterprise Root CA
+            <- trusted in client truststore
 ~~~
 
-Server thường cần gửi leaf và các intermediate. Root CA được tin cậy thường đã nằm phía client. Nếu server gửi thiếu intermediate, một số browser vẫn chạy do cache/AIA fetching nhưng Java client khác có thể báo unable to find valid certification path.
+The server usually must send the leaf and intermediates. The trusted root CA normally already resides on the client. When the server omits an intermediate, some browsers still work via cache or AIA fetching while Java clients fail with `unable to find valid certification path`.
 
-### 3.2. Các thuộc tính X.509 quan trọng
+### 3.2. Key X.509 Attributes
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to Answer |
 |---|---|
-| Subject và Issuer | Chứng chỉ cấp cho ai, do CA nào ký? |
-| Subject Alternative Name (SAN) | DNS/IP của URL có xuất hiện đúng loại SAN không? |
-| Not Before / Not After | Chứng chỉ đã có hiệu lực và chưa hết hạn? Clock hai bên đúng? |
-| Key Usage / Extended Key Usage | Có được dùng cho TLS serverAuth/clientAuth theo vai trò không? |
-| Basic Constraints | CA certificate có được quyền ký certificate khác? |
-| Signature algorithm / key strength | Có bị JDK, OpenSSL hoặc chính sách security cấm không? |
-| SHA-256 fingerprint | Chứng chỉ được phục vụ có đúng bản dự định phát hành? |
+| Subject and Issuer | Who was it issued to, and which CA signed it? |
+| Subject Alternative Name (SAN) | Does the URL's DNS/IP appear in the right SAN type? |
+| Not Before / Not After | Is the certificate currently valid? Are clocks synced? |
+| Key Usage / Extended Key Usage | Permitted for TLS `serverAuth`/`clientAuth` per role? |
+| Basic Constraints | Is a CA certificate authorized to sign other certificates? |
+| Signature algorithm / key strength | Disallowed by JDK, OpenSSL, or security policy? |
+| SHA-256 fingerprint | Does the served cert match the intended release? |
 
-Public certificate không chứa private key. Máy chủ cần sử dụng private key khớp với public key trên certificate; không thể tạo kết nối TLS server chỉ bằng một trustedCertEntry trong truststore.
+A public certificate contains no private key. A server needs the private key paired with its certificate's public key; you cannot run a TLS server using only a `trustedCertEntry` inside a truststore.
 
-### 3.3. Chuỗi được tin chưa chắc hostname đúng
+### 3.3. A Trusted Chain Does Not Guarantee a Valid Hostname
 
-Đây là hai kiểm tra độc lập:
+These are two independent checks:
 
-1. Path validation: chain dẫn về trust anchor hợp lệ, chữ ký, thời hạn và policy được chấp nhận.
-2. Endpoint identity: SAN của leaf phải phù hợp hostname hoặc IP đang được client yêu cầu.
+1. Path validation: chain leads to a valid trust anchor with acceptable signatures, dates, and policies.
+2. Endpoint identity: leaf SAN matches the hostname or IP requested by the client.
 
-Một server có chứng chỉ do CA công khai ký vẫn có thể bị từ chối vì SAN không chứa tên host. Ngược lại, certificate có SAN chính xác vẫn thất bại nếu root CA chưa được client tin cậy.
+A server with a public-CA-signed certificate will still be rejected if its SAN lacks the hostname. Conversely, a certificate with the right SAN still fails if its root CA is untrusted by the client.
 
-## 4. Chẩn đoán lỗi trust: PKIX path building failed
+## 4. Diagnosing Trust Errors: `PKIX path building failed`
 
-Ví dụ từ Java client:
+Example from a Java client:
 
 ~~~text
 javax.net.ssl.SSLHandshakeException:
@@ -130,89 +130,89 @@ javax.net.ssl.SSLHandshakeException:
   unable to find valid certification path to requested target
 ~~~
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Certificate do CA nội bộ ký nhưng truststore của JVM chưa chứa CA đó.
-- TLS endpoint không cung cấp intermediate chain đầy đủ.
-- Reverse proxy TLS inspection thay certificate bằng certificate do CA khác ký.
-- JVM đang dùng custom truststore khác với JDK mà người vận hành vừa sửa.
-- System property javax.net.ssl.trustStore trỏ tới file không tồn tại hoặc không có quyền đọc.
-- Certificate chain bị từ chối do thời hạn, thuật toán, key usage hoặc chính sách PKIX.
+- Certificate signed by an internal CA missing from the JVM's truststore.
+- TLS endpoint omits part of the intermediate chain.
+- TLS-inspecting reverse proxy swaps the certificate for one signed by a different CA.
+- The JVM uses a custom truststore different from the JDK store the operator edited.
+- System property `javax.net.ssl.trustStore` points to a nonexistent or unreadable file.
+- Chain rejected due to expiry, weak algorithms, key usage, or PKIX policy.
 
-### 4.1. Java chọn truststore nào?
+### 4.1. Which Truststore Does Java Choose?
 
-Với SunJSSE mặc định, nếu hệ thống khai báo javax.net.ssl.trustStore, đó thường là đường dẫn trust material được sử dụng. Nếu không, JSSE có thể tìm jssecacerts rồi cacerts trong java.home/lib/security. Ứng dụng có thể tự tạo SSLContext/TrustManager, trong trường hợp đó các mặc định này không còn là câu trả lời đầy đủ.
+With default SunJSSE, if `javax.net.ssl.trustStore` is defined, that path is normally used for trust material. Otherwise JSSE checks `jssecacerts`, then `cacerts` in `java.home/lib/security`. Applications may also build custom `SSLContext`/`TrustManager` instances, bypassing those defaults.
 
-Đáng chú ý: chỉ định javax.net.ssl.trustStore tới file không tồn tại có thể dẫn đến trust manager với tập trust rỗng thay vì tự fallback về cacerts. Vì vậy cần kiểm tra system properties trong **JVM đang chạy**, không chỉ môi trường dòng lệnh của người vận hành.
+Notably, pointing `javax.net.ssl.trustStore` to a missing file can yield a trust manager with an empty trust set rather than falling back to `cacerts`. Always inspect system properties on the **running JVM**, not merely an operator's interactive shell.
 
 ~~~text
 -Djavax.net.ssl.trustStore=/opt/app/security/outbound-trust.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-Nếu truststore yêu cầu mật khẩu, dùng cơ chế cấp secret được quản lý. Không đưa mật khẩu thật vào Git, history shell hoặc ticket hỗ trợ.
+If the truststore requires a password, inject it via a managed secret mechanism. Keep real passwords out of Git, shell history, and support tickets.
 
-### 4.2. Cách xử lý mà không hạ bảo mật
+### 4.2. Resolving Without Lowering Security
 
-1. Thu thập chain thật từ hostname/SNI đang lỗi.
-2. Xác định CA gốc và intermediate đã ký leaf certificate.
-3. Bổ sung intermediate chain ở phía server nếu đang thiếu.
-4. Nếu dùng CA nội bộ, phân phối CA certificate đã được xác minh vào truststore của đúng client/JVM.
-5. Kiểm chứng lại với việc xác minh chain **và hostname được bật**.
+1. Capture the live chain from the failing hostname/SNI.
+2. Identify the root and intermediate CAs signing the leaf certificate.
+3. Add missing intermediate chains on the server side.
+4. For valid internal CAs, distribute verified CA certs into the right client/JVM truststore.
+5. Re-test with both chain validation **and hostname verification enabled**.
 
-Không tạo TrustManager luôn trả true, không đặt verifier chấp nhận mọi hostname và không coi curl --insecure là bản sửa production. Những cách đó loại bỏ xác thực danh tính máy chủ, tạo nguy cơ man-in-the-middle.
+Never write a `TrustManager` that always trusts, a `HostnameVerifier` accepting everything, or treat `curl --insecure` as a production fix. Those remove server authentication and invite man-in-the-middle attacks.
 
-## 5. Chẩn đoán hostname mismatch và SNI
+## 5. Diagnosing Hostname Mismatch and SNI
 
-Giả sử người dùng gọi:
+Suppose a user requests:
 
 ~~~text
 https://portal.example.internal/
 ~~~
 
-Nhưng server trả certificate chỉ có:
+Yet the server returns a certificate listing only:
 
 ~~~text
 DNS:api.example.internal
 DNS:admin.example.internal
 ~~~
 
-Client phải từ chối certificate nếu URL yêu cầu portal.example.internal mà tên đó không được bao phủ.
+The client must reject the certificate because `portal.example.internal` is uncovered.
 
-### 5.1. SAN, CN, wildcard và IP
+### 5.1. SAN, CN, Wildcards, and IPs
 
-- Với HTTPS hiện đại, tên DNS cần xuất hiện trong SAN thuộc loại DNSName; không dựa vào Common Name để bù SAN bị thiếu.
-- DNS:*.example.internal thường khớp một nhãn con như api.example.internal; không khớp example.internal hoặc a.b.example.internal.
-- Kết nối bằng địa chỉ IP cần SAN thuộc loại iPAddress cho IP đó; không mặc định dùng một DNS SAN nhìn giống IP.
-- Tên miền quốc tế hóa (IDN) cần xử lý theo các quy tắc IDNA tương ứng.
+- Modern HTTPS requires DNS names in a SAN of type `DNSName`; never rely on Common Name to compensate for missing SANs.
+- `DNS:*.example.internal` normally matches one subdomain label like `api.example.internal`, not `example.internal` or `a.b.example.internal`.
+- Connecting by IP address requires an `iPAddress` SAN for that IP; do not assume a DNS SAN resembling an IP string works.
+- Internationalized domain names (IDN) follow applicable IDNA rules.
 
-Không khắc phục mismatch bằng cách bắt người dùng bỏ qua cảnh báo chứng chỉ. Cần cấp certificate có SAN đúng, dùng URL đúng hoặc thay đổi cấu hình chọn certificate cho SNI tương ứng.
+Never work around mismatches by telling users to click past certificate warnings. Issue a certificate with the right SAN, use the right URL, or fix SNI certificate selection.
 
-### 5.2. SNI khác HTTP Host
+### 5.2. SNI Differs from HTTP Host
 
-SNI nằm trong TLS ClientHello và giúp TLS server chọn SSLHostConfig/certificate **trước khi HTTP được giải mã**. Header Host hoặc HTTP/2 :authority được dùng khi Tomcat chọn HTTP virtual Host/Context **sau handshake**.
+SNI sits inside TLS `ClientHello` and lets the TLS server pick `SSLHostConfig`/certificate **before HTTP decryption**. The `Host` header or HTTP/2 `:authority` selects the Tomcat HTTP virtual `Host`/`Context` **after the handshake**.
 
 ~~~text
 ClientHello: SNI=portal.example.internal
-  -> Chọn certificate theo SSLHostConfig
+  -> Selects certificate via SSLHostConfig
 
 HTTP request: Host: portal.example.internal
-  -> Chọn Catalina Host, Context và Servlet
+  -> Selects Catalina Host, Context, and Servlet
 ~~~
 
-Đổi header Host của một HTTP request không làm thay đổi certificate đã được chọn trong TLS handshake. Trường hợp client không gửi SNI, gửi SNI sai hoặc cấu hình SSLHostConfig thiếu host tương ứng, server có thể trả certificate mặc định không khớp URL.
+Changing the HTTP `Host` header does not alter the certificate picked during the TLS handshake. If a client omits SNI, sends the wrong SNI, or `SSLHostConfig` lacks that host, the server returns a default certificate that mismatches the URL.
 
-Tomcat 10.1 có hỗ trợ SNI và nhiều SSLHostConfig trên một Connector. Thuộc tính strictSni có thể kiểm tra sự phù hợp giữa SSLHostConfig được chọn theo SNI và HTTP virtual host; không nên coi một request có HTTP Host đúng nhưng SNI sai là cấu hình vận hành hợp lệ.
+Tomcat 10.1 supports SNI and multiple `SSLHostConfig` blocks per Connector. `strictSni` can enforce alignment between the SNI-selected `SSLHostConfig` and the HTTP virtual host; never treat a request with matching HTTP `Host` and wrong SNI as healthy production setup.
 
-### 5.3. Kiểm tra backend IP nhưng giữ hostname
+### 5.3. Testing a Backend IP While Keeping the Hostname
 
-Nếu dùng:
+Running:
 
 ~~~sh
 curl -v https://10.10.20.30:8443/
 ~~~
 
-certificate chỉ hợp lệ cho app.example.internal có thể bị báo hostname mismatch; client cũng có thể không gửi SNI của tên đó. Để kiểm tra một IP cụ thể mà vẫn dùng hostname thật trong URL/SNI/verification:
+will fail hostname verification against a certificate issued for `app.example.internal`, and the client may not send SNI for that name. To test a specific IP while preserving the real hostname across URL, SNI, and verification:
 
 ~~~sh
 curl -v \
@@ -220,11 +220,11 @@ curl -v \
   https://app.example.internal:8443/
 ~~~
 
-Cách này phân biệt sự cố DNS/routing với certificate identity mà không vô hiệu hóa TLS verification.
+This cleanly separates DNS/routing issues from certificate identity issues without turning off TLS verification.
 
-## 6. Cấu hình HTTPS Connector trên Tomcat
+## 6. Configuring an HTTPS Connector on Tomcat
 
-Một ví dụ dùng JSSE-style configuration, server certificate/private key ở PKCS12:
+Example using JSSE-style config with server certificate/private key in PKCS12:
 
 ~~~xml
 <Connector
@@ -244,24 +244,24 @@ Một ví dụ dùng JSSE-style configuration, server certificate/private key �
 </Connector>
 ~~~
 
-Ví dụ trên chưa thể sử dụng nguyên văn: cần cung cấp keystore chứa certificate/private key phù hợp và password thực từ cơ chế quản lý secret. Không commit private key, keystore password hoặc secret cấp phát vào source repository. Tomcat 10.1 có thuộc tính certificateKeystorePasswordFile trong các nhánh hỗ trợ, có thể giúp tách password khỏi XML; quyền đọc file vẫn phải bị hạn chế.
+This snippet cannot be used verbatim: supply a real keystore with valid cert/private key and a real password via secret management. Never commit private keys, keystore passwords, or provisioning secrets to source repositories. Supporting Tomcat 10.1 releases provide `certificateKeystorePasswordFile` to keep passwords out of XML; file read permissions must still be locked down.
 
-| Thuộc tính | Nhiệm vụ |
+| Attribute | Responsibility |
 |---|---|
-| SSLEnabled=true | Bật TLS trên Connector |
-| scheme=https / secure=true | Thể hiện scheme và trạng thái secure qua Servlet API |
-| SSLHostConfig.hostName | Tên TLS host được chọn qua SNI |
-| SSLHostConfig.protocols | Các phiên bản TLS server cho phép |
-| Certificate.certificateKeystoreFile | File server identity gồm private key/certificate |
-| Certificate.certificateKeystoreType | Loại keystore, ví dụ PKCS12 |
-| Certificate.certificateKeyAlias | Alias của certificate/private key sử dụng |
-| Certificate.certificateKeystorePassword | Password truy cập keystore, cần bảo vệ |
+| `SSLEnabled=true` | Enables TLS on the Connector |
+| `scheme=https` / `secure=true` | Reports HTTPS scheme and security state via Servlet API |
+| `SSLHostConfig.hostName` | TLS host name matched via SNI |
+| `SSLHostConfig.protocols` | Permitted server TLS versions |
+| `Certificate.certificateKeystoreFile` | Server identity file holding private key/certificate |
+| `Certificate.certificateKeystoreType` | Keystore type, e.g., `PKCS12` |
+| `Certificate.certificateKeyAlias` | Alias of the certificate/private key entry to use |
+| `Certificate.certificateKeystorePassword` | Keystore password, kept protected |
 
-Một TLS Connector cần có SSLHostConfig mặc định khớp defaultSSLHostConfigName (mặc định _default_). Mỗi SSLHostConfig phải có certificate hoặc dạng credential thích hợp mà TLS implementation hỗ trợ. Nếu không có cấu hình mặc định hợp lệ, Connector có thể không khởi động.
+A TLS Connector needs a default `SSLHostConfig` matching `defaultSSLHostConfigName` (default `_default_`). Each `SSLHostConfig` needs a certificate or credential supported by the TLS implementation. Without a valid default config, the Connector may fail to start.
 
-### 6.1. SNI với nhiều hostname
+### 6.1. SNI with Multiple Hostnames
 
-Ví dụ một Connector phục vụ cả app.example.internal và api.example.internal. Bên cạnh SSLHostConfig mặc định, thêm SSLHostConfig cho API trong **cùng Connector**:
+Suppose one Connector serves both `app.example.internal` and `api.example.internal`. Alongside the default `SSLHostConfig`, add an `SSLHostConfig` for the API inside the **same Connector**:
 
 ~~~xml
 <SSLHostConfig hostName="api.example.internal"
@@ -274,13 +274,13 @@ Ví dụ một Connector phục vụ cả app.example.internal và api.example.i
 </SSLHostConfig>
 ~~~
 
-Đoạn XML là thành phần con của Connector, không phải file cấu hình server.xml hoàn chỉnh. Client gửi SNI api.example.internal sẽ được ánh xạ đến SSLHostConfig phù hợp nếu tồn tại; client thiếu SNI hoặc gửi host không cấu hình thường đi tới SSLHostConfig mặc định.
+This XML fragment goes inside the Connector, not as a standalone `server.xml`. Clients sending SNI `api.example.internal` hit the matching `SSLHostConfig`; clients lacking SNI or sending unconfigured hosts fall back to the default `SSLHostConfig`.
 
-Không phải cứ thêm một Catalina Host là tự có certificate SNI tương ứng. Cần thiết lập riêng SSLHostConfig và HTTP Host phù hợp, kiểm thử cả trường hợp không có SNI.
+Adding a Catalina `Host` never automatically creates a matching SNI certificate. Configure `SSLHostConfig` and HTTP `Host` separately and test both with and without SNI.
 
-### 6.2. Dùng PEM thay vì PKCS12
+### 6.2. Using PEM Instead of PKCS12
 
-Tomcat có thể sử dụng cách khai báo PEM theo kiểu cấu hình OpenSSL:
+Tomcat supports OpenSSL-style PEM configuration:
 
 ~~~xml
 <SSLHostConfig>
@@ -291,27 +291,27 @@ Tomcat có thể sử dụng cách khai báo PEM theo kiểu cấu hình OpenSSL
 </SSLHostConfig>
 ~~~
 
-Trong trường hợp này:
+Here:
 
-- certificateFile chứa server leaf certificate.
-- certificateKeyFile chứa private key tương ứng.
-- certificateChainFile chứa intermediate chain, không nên lặp server leaf ở đầu theo quy ước của Tomcat.
+- `certificateFile` holds the server leaf certificate.
+- `certificateKeyFile` holds the matching private key.
+- `certificateChainFile` holds the intermediate chain, without repeating the server leaf first per Tomcat convention.
 
-Không trộn tùy tiện thuộc tính JSSE keystore và OpenSSL PEM trong cùng nhóm cấu hình certificate. Nếu dùng certificate/key PEM, phải kiểm tra certificate chain và khả năng đọc private key của service account Tomcat.
+Never mix JSSE keystore attributes and OpenSSL PEM attributes within the same certificate config group. With PEM files, verify the chain and confirm the Tomcat service account can read the private key.
 
-### 6.3. JSSE hay OpenSSL implementation?
+### 6.3. JSSE vs. OpenSSL Implementation?
 
-NIO/NIO2 Connector của Tomcat có thể sử dụng JSSE implementation của JVM hoặc OpenSSL implementation nếu có native library. Cấu hình style và implementation TLS có liên quan nhưng không đồng nhất hoàn toàn.
+Tomcat's NIO/NIO2 Connectors can use the JVM's JSSE implementation or an OpenSSL implementation if native libraries are present. Configuration style and TLS implementation are related, yet not identical:
 
-- JSSE của Java: có thể dùng javax.net.debug và Java TrustManager/KeyManager trace.
-- OpenSSL implementation: log TLS handshake có thể xuất hiện trong Tomcat/native/OpenSSL, và javax.net.debug không nhất thiết thấy đầy đủ inbound TLS.
-- Một số cấu hình OpenSSLConf có thể ghi đè các lựa chọn khác; cần xem log khởi động và tài liệu phiên bản.
+- Java JSSE: supports `javax.net.debug` and Java TrustManager/KeyManager tracing.
+- OpenSSL implementation: TLS handshake logs may go to Tomcat/native/OpenSSL logs, and `javax.net.debug` may not capture inbound TLS completely.
+- `OpenSSLConf` settings can override other options; inspect startup logs and version docs.
 
-Đừng bật Java TLS debug rồi kết luận “không có handshake” nếu Connector thực tế đang dùng OpenSSL implementation. Trước tiên xác định sslImplementationName và các thông tin startup.
+Never turn on Java TLS debug and conclude "no handshake occurred" if the Connector actually uses the OpenSSL implementation. Check `sslImplementationName` and startup logs first.
 
-## 7. Lỗi keystore, alias và certificate sau gia hạn
+## 7. Keystore, Alias, and Certificate Errors After Renewal
 
-Những thông báo có thể xuất hiện khi Tomcat khởi động:
+Startup error messages can include:
 
 ~~~text
 java.security.UnrecoverableKeyException: Cannot recover key
@@ -320,17 +320,17 @@ java.lang.IllegalArgumentException: Alias name ... does not identify a key entry
 javax.net.ssl.SSLException: No available certificate or key
 ~~~
 
-Một số nguyên nhân:
+Common causes:
 
-- Đường dẫn keystore sai hoặc service account không có quyền đọc.
-- Password của keystore hoặc private key không khớp.
-- Config khai báo sai certificateKeystoreType (JKS so với PKCS12).
-- Alias không tồn tại, trỏ vào trustedCertEntry thay vì PrivateKeyEntry.
-- Keystore có nhiều key và Tomcat chọn nhầm certificate khi không đặt alias.
-- Certificate bị gia hạn nhưng private key/alias không được thay tương ứng.
-- Chứng chỉ không phù hợp với thuật toán/signature policy hoặc không có serverAuth nếu EKU được khai báo.
+- Wrong keystore path or the service account lacks read permission.
+- Mismatched keystore or private key password.
+- Config declares wrong `certificateKeystoreType` (JKS vs. PKCS12).
+- Alias does not exist, or points to a `trustedCertEntry` instead of a `PrivateKeyEntry`.
+- Keystore holds multiple keys and Tomcat picks the wrong cert when alias is omitted.
+- Certificate was renewed without updating the matching private key or alias.
+- Certificate violates algorithm/signature policies or lacks `serverAuth` when EKU is present.
 
-### 7.1. Xem PKCS12/JKS bằng keytool
+### 7.1. Inspecting PKCS12/JKS with `keytool`
 
 ~~~sh
 keytool -list -v \
@@ -338,21 +338,21 @@ keytool -list -v \
   -storetype PKCS12
 ~~~
 
-Lệnh yêu cầu mật khẩu nếu cần; nên nhập tương tác. Đọc các mục:
+Prompts for password if needed; enter interactively. Inspect:
 
-| Trường | Kết quả cần tìm |
+| Field | Expected Finding |
 |---|---|
-| Alias name | Khớp certificateKeyAlias trong XML |
-| Entry type | PrivateKeyEntry cho TLS server identity |
-| Certificate chain length | Chain chứa leaf và intermediate cần thiết |
-| Owner / Issuer | Leaf và CA đúng |
-| Valid from/until | Chưa hết hạn, đồng hồ hệ thống đúng |
-| SubjectAlternativeName | Tên miền/IP đúng |
-| SHA-256 fingerprint | Bản certificate đang định triển khai |
+| `Alias name` | Matches `certificateKeyAlias` in XML |
+| `Entry type` | `PrivateKeyEntry` for TLS server identity |
+| `Certificate chain length` | Chain contains leaf and required intermediates |
+| `Owner` / `Issuer` | Correct leaf and CA |
+| `Valid from/until` | Unexpired, system clock accurate |
+| `SubjectAlternativeName` | Exact domain/IPs |
+| `SHA-256 fingerprint` | Matches the certificate release being deployed |
 
-Một trustedCertEntry chỉ chứa certificate tin cậy, không chứa server private key. Không thể triển khai HTTPS server từ public certificate đơn thuần.
+A `trustedCertEntry` contains only a trusted public certificate, no server private key. You cannot serve HTTPS with just a public certificate entry.
 
-### 7.2. Xem certificate PEM bằng OpenSSL
+### 7.2. Inspecting PEM Certificates with OpenSSL
 
 ~~~sh
 openssl x509 -in server.crt -noout \
@@ -360,30 +360,30 @@ openssl x509 -in server.crt -noout \
   -ext subjectAltName
 ~~~
 
-Để đọc Key Usage, Extended Key Usage, Basic Constraints và signature algorithm:
+To view Key Usage, Extended Key Usage, Basic Constraints, and signature algorithm:
 
 ~~~sh
 openssl x509 -in server.crt -noout -text
 ~~~
 
-Không đưa nội dung private key lên ticket, chat hay log hỗ trợ. Nếu cần xác minh key pair khớp nhau, so sánh public key đã trích xuất ở một máy quản trị được phép; không gửi private key qua đường truyền không được kiểm soát.
+Never paste private key material into tickets, chats, or support logs. To check keypair matching, compare extracted public keys on an authorized admin workstation; never transmit private keys over uncontrolled channels.
 
-### 7.3. Sau khi renew: certificate cũ vẫn được phục vụ
+### 7.3. After Renewal: Old Certificate Still Served
 
-Certificate mới đã được copy vào server nhưng client vẫn thấy certificate cũ có thể do:
+New certificate files copied to the server while clients still see the old certificate can stem from:
 
-1. Tomcat chưa reload/restart TLS configuration và vẫn giữ certificate cũ trong bộ nhớ.
-2. Keystore file đã thay nhưng alias certificateKeyAlias trỏ entry cũ.
-3. Reverse proxy/CDN đang kết thúc TLS và phục vụ certificate riêng.
-4. Traffic đang đi tới node khác trong một cụm nhiều node.
-5. SNI host được kiểm thử không khớp, dẫn tới certificate mặc định.
-6. Backend vẫn đang dùng một đường dẫn file keystore khác.
+1. Tomcat has not reloaded/restarted its TLS configuration and still holds the old cert in memory.
+2. Keystore file was updated yet `certificateKeyAlias` still points to an older entry.
+3. A reverse proxy/CDN terminates TLS and serves its own certificate.
+4. Traffic hits another node in a multi-node cluster.
+5. Tested SNI host did not match, falling back to the default certificate.
+6. The backend still reads from a different keystore path.
 
-Phải lấy fingerprint từ endpoint thật, đối chiếu với fingerprint của file và kiểm tra từng lớp. Không kết luận renewal thành công chỉ dựa vào ngày sửa file trên đĩa.
+Always fetch the fingerprint from the live endpoint, compare against the candidate file's fingerprint, and check every hop. Never assume renewal succeeded just from file modification timestamps on disk.
 
-## 8. Protocol version, cipher suite và algorithm constraints
+## 8. Protocol Versions, Cipher Suites, and Algorithm Constraints
 
-Client và server phải có phiên bản TLS và cipher suite tương thích. Một số thông báo:
+Client and server must overlap on TLS version and cipher suite. Typical alerts:
 
 ~~~text
 javax.net.ssl.SSLHandshakeException: Received fatal alert: protocol_version
@@ -392,9 +392,9 @@ javax.net.ssl.SSLHandshakeException: No appropriate protocol
 javax.net.ssl.SSLHandshakeException: No appropriate cipher suite
 ~~~
 
-Thông báo handshake_failure khá chung: không được mặc định quy hết về cipher. Cũng cần xem certificate algorithm, chữ ký, client authentication và các handshake extension.
+`handshake_failure` is generic: never assume it is always a cipher mismatch. Also check certificate algorithms, signatures, client authentication, and handshake extensions.
 
-### 8.1. Kiểm tra bằng OpenSSL
+### 8.1. Checking with OpenSSL
 
 ~~~sh
 openssl s_client \
@@ -403,7 +403,7 @@ openssl s_client \
   -tls1_2
 ~~~
 
-Với TLS 1.3:
+For TLS 1.3:
 
 ~~~sh
 openssl s_client \
@@ -412,48 +412,48 @@ openssl s_client \
   -tls1_3
 ~~~
 
-Đây là công cụ thử handshake, không tự có nghĩa certificate/hostname đã được xác minh toàn diện trong mọi phiên bản OpenSSL. Khi đánh giá tin cậy, cần cung cấp CA file (nếu là CA nội bộ), bật hostname verification và xem verification result.
+This tests handshake negotiation; it does not automatically perform full certificate/hostname verification on every OpenSSL version. To evaluate trust, provide the CA file (if internal), enable hostname verification, and read the verification status.
 
-Nếu chỉ TLS 1.3 thất bại, hãy kiểm tra phiên bản OpenSSL client, JDK, TLS implementation và các cipher/signature constraints. Nếu cả TLS 1.2 lẫn TLS 1.3 đều thất bại, kiểm tra trước đúng endpoint/port và SSLHostConfig.
+If only TLS 1.3 fails, inspect the OpenSSL client version, JDK, TLS implementation, and cipher/signature constraints. If both TLS 1.2 and TLS 1.3 fail, first verify you are hitting the right endpoint/port and `SSLHostConfig`.
 
-### 8.2. Không bật giao thức yếu chỉ để hết lỗi
+### 8.2. Never Enable Weak Protocols Just to Clear Errors
 
-TLS 1.0/1.1 và các cipher yếu đã bị vô hiệu hóa hoặc hạn chế trong các nền tảng hiện đại. Khi một client legacy không kết nối được:
+TLS 1.0/1.1 and weak ciphers are disabled or restricted across modern platforms. When a legacy client fails to connect:
 
-1. Xác nhận client hỗ trợ phiên bản TLS nào.
-2. Kiểm tra chính sách bảo mật của tổ chức.
-3. Ưu tiên nâng cấp JDK/client/proxy.
-4. Nếu cần tương thích tạm thời, tách thành endpoint có kiểm soát và thời hạn loại bỏ rõ ràng.
+1. Check which TLS versions the client actually supports.
+2. Review organizational security policy.
+3. Prefer upgrading the JDK, client, or proxy.
+4. If temporary compatibility is unavoidable, isolate it on a controlled endpoint with a firm retirement date.
 
-Không vô hiệu hóa jdk.tls.disabledAlgorithms hoặc hạ yêu cầu xác thực certificate trên production chỉ để ứng dụng cũ kết nối được.
+Never strip `jdk.tls.disabledAlgorithms` or relax certificate validation in production just to keep an old app running.
 
-### 8.3. ALPN và HTTP/2 không phải lỗi TLS giống nhau
+### 8.3. ALPN and HTTP/2 Are Not the Same TLS Failure
 
-ALPN là phần thương lượng giao thức ứng dụng bên trên TLS (ví dụ h2 hoặc http/1.1). Một handshake TLS có thể thành công nhưng hai bên chọn http/1.1 thay vì h2 do không có protocol hỗ trợ chung hoặc Tomcat chưa bật HTTP/2 UpgradeProtocol.
+ALPN negotiates the application protocol inside TLS (e.g., `h2` vs. `http/1.1`). A TLS handshake can succeed while both sides pick `http/1.1` instead of `h2` because they lack a common protocol or Tomcat lacks `UpgradeProtocol`.
 
-Không gán mọi lỗi HTTP/2 cho certificate chain. Kiểm tra kết quả TLS trước, rồi ALPN được chọn, cấu hình UpgradeProtocol và khả năng tương thích HTTP/2 của reverse proxy.
+Do not blame certificate chains for every HTTP/2 failure. Verify TLS first, then selected ALPN, `UpgradeProtocol`, and reverse proxy HTTP/2 compatibility.
 
-## 9. Lỗi client certificate khi bật mutual TLS
+## 9. Client Certificate Errors Under Mutual TLS
 
-Trong HTTPS thông thường, client kiểm tra certificate của server. Với mutual TLS (mTLS), **server cũng kiểm tra certificate của client**.
+In standard HTTPS, the client checks the server certificate. With mutual TLS (mTLS), **the server also checks the client certificate**.
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Client có certificate
+    participant C as Client with certificate
     participant T as Tomcat mTLS Connector
     C->>T: ClientHello
-    T-->>C: Server certificate + yêu cầu client certificate
-    C->>C: Xác minh server chain và SAN
-    C->>T: Client certificate + bằng chứng sở hữu private key
-    T->>T: Xác minh client chain qua server truststore
-    alt Hai chiều hợp lệ
-        T-->>C: TLS handshake hoàn tất
-    else Client certificate thiếu hoặc không tin
-        T-->>C: TLS alert / handshake dừng
+    T-->>C: Server certificate + client cert request
+    C->>C: Verify server chain and SAN
+    C->>T: Client certificate + proof of private key possession
+    T->>T: Verify client chain against server truststore
+    alt Both sides valid
+        T-->>C: TLS handshake completes
+    else Client cert missing or untrusted
+        T-->>C: TLS alert / handshake aborted
     end
 ~~~
 
-Ví dụ trong Tomcat:
+Example in Tomcat:
 
 ~~~xml
 <SSLHostConfig certificateVerification="required"
@@ -466,21 +466,21 @@ Ví dụ trong Tomcat:
 </SSLHostConfig>
 ~~~
 
-Ví dụ minh họa thành phần SSLHostConfig bên trong HTTPS Connector. Server keystore chứa danh tính Tomcat; truststoreFile dùng để xác minh certificate mà client trình bày. Việc này khác với truststore của Java khi chính Tomcat/ứng dụng chủ động kết nối đến server HTTPS khác.
+This illustrates an `SSLHostConfig` inside an HTTPS Connector. The server keystore holds Tomcat's identity; `truststoreFile` verifies certificates presented by clients. This is distinct from Java's outbound truststore when Tomcat/apps initiate connections to other HTTPS servers.
 
-Các mức certificateVerification thường gặp:
+Common `certificateVerification` values:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| none | Không yêu cầu client certificate theo cấu hình TLS mặc định |
-| optional | Yêu cầu nhưng cho phép client không trình bày certificate |
-| required | Client phải trình bày certificate chain hợp lệ |
+| `none` | Client certificates not required under default TLS config |
+| `optional` | Requests cert, yet allows clients that omit one |
+| `required` | Client must present a valid certificate chain |
 
-Một số lựa chọn mở rộng như optionalNoCA có hành vi tùy SSL implementation, không được dùng để bỏ qua xác minh trong một hệ thống định danh nhạy cảm. Khi client không gửi certificate nhưng server yêu cầu required, handshake có thể dừng trước khi Servlet xử lý.
+Extended options like `optionalNoCA` depend on the SSL implementation and must never bypass verification in sensitive identity systems. With `required`, clients omitting certificates fail before reaching any Servlet.
 
-### 9.1. Test mTLS bằng curl
+### 9.1. Testing mTLS with `curl`
 
-Nếu client có PEM certificate/key và đã được cấp phép:
+When a client has an authorized PEM certificate and key:
 
 ~~~sh
 curl -v \
@@ -490,73 +490,73 @@ curl -v \
   https://mtls.example.internal/
 ~~~
 
-Mỗi file có nhiệm vụ khác nhau:
+Each file plays a distinct role:
 
-- client.crt và client.key chứng minh danh tính client.
-- trusted-server-ca.pem dùng xác minh server certificate.
-- Server truststore quyết định có tin client certificate đã cung cấp hay không.
+- `client.crt` and `client.key` prove client identity.
+- `trusted-server-ca.pem` verifies the server's certificate.
+- The server truststore determines whether the presented client certificate is trusted.
 
-Nếu test thiếu client.crt/client.key, lỗi phát sinh có thể khác hẳn khi chain server không được tin. Quan sát thông báo và TLS alert ở **cả hai phía**.
+Testing without `client.crt`/`client.key` produces different errors than an untrusted server chain. Inspect messages and TLS alerts on **both sides**.
 
-### 9.2. Phân biệt mTLS và Servlet CLIENT-CERT auth
+### 9.2. Distinguishing mTLS from Servlet `CLIENT-CERT` Auth
 
-TLS client authentication ở Connector là một lớp. Servlet login-config có auth-method CLIENT-CERT là cách ứng dụng khai thác danh tính từ client certificate theo quy tắc container. Bật yêu cầu mTLS không tự biến mọi certificate thành một người dùng có role APP_ADMIN.
+TLS client authentication at the Connector is one layer. Servlet `login-config` with `auth-method` `CLIENT-CERT` is how the application consumes that identity under container rules. Turning on mTLS does not automatically grant every certificate an `APP_ADMIN` role.
 
-Nếu ứng dụng cần authorization theo certificate subject/SAN, còn phải thiết kế Realm, Principal mapping và security constraints. Không gán quyền cao cho mọi client certificate chỉ vì CA cấp certificate được tin.
+When apps authorize by certificate Subject/SAN, configure `Realm`, Principal mapping, and security constraints. Never grant broad permissions to every client cert simply because its issuing CA is trusted.
 
-## 10. Reverse proxy và những đoạn kết nối riêng biệt
+## 10. Reverse Proxies and Separate Connection Segments
 
-Trong production, browser thường không giao tiếp TLS trực tiếp với Tomcat:
+In production, browsers rarely speak TLS directly to Tomcat:
 
 ~~~mermaid
 flowchart LR
-    C[Browser] -->|A: HTTPS public| P[Ingress / Nginx / LB]
-    P -->|B: HTTP private hoặc HTTPS| T[Tomcat]
-    T -->|C: HTTPS outbound| D[External API]
+    C[Browser] -->|A: public HTTPS| P[Ingress / Nginx / LB]
+    P -->|B: private HTTP or HTTPS| T[Tomcat]
+    T -->|C: outbound HTTPS| D[External API]
 ~~~
 
-Với sơ đồ này:
+In this diagram:
 
-- Đoạn A dùng certificate do proxy/CDN trình bày cho browser.
-- Đoạn B có thể là HTTP nội bộ hoặc TLS riêng giữa proxy và Tomcat.
-- Đoạn C dùng Java truststore/SSLContext của ứng dụng khi gọi dịch vụ downstream.
+- Segment A uses the certificate presented by the proxy/CDN to browsers.
+- Segment B can be internal HTTP or dedicated TLS between proxy and Tomcat.
+- Segment C uses the application's Java truststore/`SSLContext` when calling downstream services.
 
-Ba đoạn có thể sử dụng các certificate, CA và hostname khác nhau. Không thay certificate trong Tomcat khi browser chỉ nhìn thấy certificate của ingress và ingress mới là TLS endpoint của client.
+All three segments can use different certificates, CAs, and hostnames. Never swap certificates on Tomcat when browsers see the ingress cert and ingress terminates client TLS.
 
-### 10.1. Chẩn đoán theo đường đi
+### 10.1. Tracing Along the Path
 
-Giả sử browser báo ERR_CERT_AUTHORITY_INVALID khi vào https://shop.example.com:
+Suppose a browser throws `ERR_CERT_AUTHORITY_INVALID` on `https://shop.example.com`:
 
-1. Kiểm tra certificate từ bên ngoài qua shop.example.com:443, xem hostname/SAN/issuer.
-2. Xác định DNS trỏ tới proxy nào và proxy/CDN đang phục vụ certificate gì.
-3. Nếu proxy chấm dứt TLS, xử lý certificate của proxy trước.
-4. Chỉ kiểm tra certificate Tomcat khi proxy sử dụng HTTPS upstream và có lỗi proxy–Tomcat.
+1. Inspect the external certificate via `shop.example.com:443` for hostname/SAN/issuer.
+2. Check which proxy/CDN DNS resolves to and which cert it serves.
+3. If the proxy terminates TLS, fix the proxy's certificate first.
+4. Inspect Tomcat's certificate only if the proxy uses HTTPS upstream and hits a proxy–Tomcat error.
 
-Nếu browser vào được website nhưng proxy trả 502:
+If the browser loads fine yet the proxy returns 502:
 
-1. Browser-to-proxy TLS có thể đã ổn.
-2. Kiểm tra proxy upstream host, port và scheme HTTP hay HTTPS.
-3. Với HTTPS upstream, kiểm tra proxy CA trust và SNI mà proxy gửi đến Tomcat.
-4. Kiểm tra log Connector để biết Tomcat có nhận và từ chối TLS handshake hay không.
+1. Browser-to-proxy TLS likely succeeded.
+2. Check the proxy's upstream host, port, and scheme (HTTP vs. HTTPS).
+3. For HTTPS upstream, inspect proxy CA trust and the SNI the proxy sends to Tomcat.
+4. Check Connector logs to see whether Tomcat received and rejected a TLS handshake.
 
-### 10.2. Sai scheme giữa proxy và Tomcat
+### 10.2. Scheme Mismatch Between Proxy and Tomcat
 
-Một lỗi thường gặp:
+A classic error:
 
 ~~~text
 Proxy upstream: https://127.0.0.1:8080
-Tomcat port 8080: HTTP plaintext
+Tomcat port 8080: plaintext HTTP
 ~~~
 
-Khi proxy gửi TLS ClientHello vào HTTP listener, client/proxy có thể báo wrong version number hoặc handshake error. Ngược lại, proxy gửi HTTP plaintext tới Tomcat HTTPS port 8443 cũng thất bại.
+Sending a TLS `ClientHello` into an HTTP listener triggers `wrong version number` or handshake errors on the proxy/client. Conversely, sending plaintext HTTP to Tomcat HTTPS port 8443 also fails.
 
-Kiểm tra protocol thật của listener; số port 8080 và 8443 chỉ là quy ước, không đảm bảo cổng đang bật HTTP hay HTTPS.
+Verify the listener's actual protocol; ports 8080 and 8443 are conventions, not guarantees of HTTP vs. HTTPS.
 
-### 10.3. SNI khi proxy gọi upstream
+### 10.3. SNI When Proxies Call Upstream
 
-Khi proxy kết nối tới Tomcat bằng IP nhưng phải xác minh certificate của một hostname nội bộ, cần cấu hình proxy gửi đúng SNI và kiểm tra tên đó.
+When a proxy connects to Tomcat by IP yet must verify an internal hostname certificate, configure the proxy to send matching SNI and verify that name.
 
-Ví dụ định hướng với Nginx:
+Directional Nginx example:
 
 ~~~nginx
 location / {
@@ -568,27 +568,27 @@ location / {
 }
 ~~~
 
-Ví dụ sử dụng CA file đã được xác minh và chưa phải cấu hình Nginx đầy đủ. Nếu upstream certificate không đúng tên, sửa certificate/upstream naming thay vì tắt proxy_ssl_verify.
+This uses a verified CA file and is not a full Nginx config. If the upstream cert has the wrong name, fix the cert or upstream naming rather than disabling `proxy_ssl_verify`.
 
-### 10.4. Forwarded headers không sửa TLS handshake
+### 10.4. Forwarded Headers Do Not Fix TLS Handshakes
 
-X-Forwarded-Proto và Forwarded chỉ xuất hiện ở HTTP layer, sau TLS của đoạn đường truyền tương ứng. Chúng giúp ứng dụng biết scheme gốc cho redirect/cookie/URL; chúng không sửa được certificate chain, SNI hoặc handshake đã thất bại.
+`X-Forwarded-Proto` and `Forwarded` operate at the HTTP layer after that segment's TLS completes. They tell apps the original scheme for redirects/cookies/URLs; they cannot repair broken chains, SNI, or failed handshakes.
 
-Nếu sử dụng RemoteIpValve, chỉ tin các proxy đáng tin cậy; reverse proxy phải xóa/ghi đè forwarded headers do Internet client tự đặt. Không cho Connector public tin mọi X-Forwarded-Proto.
+When using `RemoteIpValve`, trust only trusted proxies; proxies must strip/overwrite client-sent forwarded headers. Never let a public Connector blindly trust any `X-Forwarded-Proto`.
 
-## 11. Bộ công cụ kiểm tra TLS
+## 11. TLS Diagnostic Toolkit
 
-Các lệnh dưới đây dành cho endpoint thuộc quyền vận hành hoặc môi trường kiểm thử được phép. Không đưa private key, mật khẩu keystore hoặc session ID vào công cụ công khai hay log không được bảo vệ.
+Commands below are for endpoints you operate or authorized test environments. Never leak private keys, keystore passwords, or session IDs into public tools or unprotected logs.
 
-### 11.1. Quan sát một HTTPS request bằng curl
+### 11.1. Observing an HTTPS Request with `curl`
 
 ~~~sh
 curl --verbose --head https://app.example.internal/
 ~~~
 
-Đọc kỹ IP đang kết nối, TLS version, cipher, trạng thái certificate verification, response status và headers. curl có thể được build với OpenSSL, Schannel hoặc TLS backend khác; chúng có thể dùng CA store và cách hiển thị lỗi khác nhau.
+Inspect the connected IP, TLS version, cipher, certificate verification status, response status, and headers. `curl` builds can use OpenSSL, Schannel, or other TLS backends with differing CA stores and error formatting.
 
-Với CA nội bộ đã được tin cậy theo quy trình tổ chức:
+With an internal CA trusted via organizational process:
 
 ~~~sh
 curl -v \
@@ -596,9 +596,9 @@ curl -v \
   https://app.example.internal/
 ~~~
 
-Không dùng --insecure làm bản sửa production: nó bỏ kiểm tra certificate chain/hostname và có thể che giấu man-in-the-middle.
+Never treat `--insecure` as a production fix: it disables chain/hostname checks and masks man-in-the-middle risks.
 
-### 11.2. Xem handshake và chain bằng OpenSSL
+### 11.2. Inspecting Handshakes and Chains with OpenSSL
 
 ~~~sh
 openssl s_client \
@@ -607,9 +607,9 @@ openssl s_client \
   -showcerts
 ~~~
 
-Kiểm tra subject/issuer của leaf, các certificate mà peer gửi, TLS version/cipher và Verify return code. -showcerts chỉ hiển thị chain được gửi, không tự chứng minh chain đáng tin trong mọi môi trường OpenSSL.
+Check the leaf subject/issuer, server-sent certificates, TLS version/cipher, and `Verify return code`. `-showcerts` prints the transmitted chain; it does not automatically confirm universal trust across OpenSSL setups.
 
-Muốn bật xác minh hostname và dừng khi verify thất bại:
+To enforce hostname matching and fail on verification errors:
 
 ~~~sh
 openssl s_client \
@@ -620,11 +620,11 @@ openssl s_client \
   -CAfile trusted-internal-ca.pem
 ~~~
 
-CA file cần chứa CA đã được xác minh. Với public CA, một số bản OpenSSL có thể dùng CA store mặc định; cần biết công cụ thực tế sử dụng store nào.
+The CA file must hold verified CAs. For public CAs, OpenSSL builds use a default CA store; know which store your tool uses.
 
-Lưu ý: -servername gửi SNI. -verify_hostname kiểm tra tên trong certificate. Không thay thế hai tham số cho nhau: một giúp server chọn certificate, tham số kia giúp client xác minh endpoint identity.
+Note: `-servername` sends SNI; `-verify_hostname` checks names inside the certificate. Never confuse the two: one helps the server pick a cert, the other lets the client verify endpoint identity.
 
-### 11.3. Kiểm tra certificate PEM
+### 11.3. Inspecting PEM Certificates
 
 ~~~sh
 openssl x509 -in leaf.crt -noout \
@@ -632,13 +632,13 @@ openssl x509 -in leaf.crt -noout \
   -ext subjectAltName
 ~~~
 
-Để xem EKU, Key Usage và certificate policy chi tiết:
+For detailed EKU, Key Usage, and certificate policies:
 
 ~~~sh
 openssl x509 -in leaf.crt -noout -text
 ~~~
 
-### 11.4. Kiểm tra keystore hoặc certificate từ Java
+### 11.4. Inspecting Keystores or Endpoint Certificates from Java
 
 ~~~sh
 keytool -list -v \
@@ -646,15 +646,15 @@ keytool -list -v \
   -storetype PKCS12
 ~~~
 
-Đọc certificate từ endpoint:
+Fetch a certificate from an endpoint:
 
 ~~~sh
 keytool -printcert -sslserver app.example.internal:443
 ~~~
 
-Lệnh printcert có ích để xem certificate, nhưng việc in certificate không tự chứng minh mọi Java HTTPS client đều xác minh chain và hostname thành công. Vẫn phải kiểm tra trên runtime/SSLContext thực tế của ứng dụng.
+`printcert` is useful for viewing certificates, yet printing it does not guarantee Java HTTPS clients will pass chain and hostname verification. Still test using the application's actual runtime and `SSLContext`.
 
-### 11.5. So sánh backend với public endpoint
+### 11.5. Comparing Backends Against the Public Endpoint
 
 ~~~sh
 curl -v \
@@ -663,280 +663,280 @@ curl -v \
   https://app.example.internal:8443/
 ~~~
 
-Lệnh này giữ hostname trong URL và xác thực TLS nhưng kết nối tới IP chỉ định; có ích khi muốn kiểm tra từng node sau khi gia hạn certificate. Nếu có nhiều node, so sánh fingerprint và thời hạn của từng node.
+This keeps the URL hostname and TLS verification intact while targeting a specific IP—ideal for checking nodes individually after renewal. Compare fingerprints and expiry dates across all nodes.
 
-### 11.6. Giới hạn tác động
+### 11.6. Minimizing Impact
 
-- Ưu tiên kiểm tra handshake ngắn, có timeout, không phát sinh hàng nghìn kết nối đồng thời.
-- Không truyền HTTP credentials/cookies nếu chỉ cần thông tin certificate.
-- Bảo vệ các file .p12, .key và output debug.
-- Dùng tài khoản kiểm thử, tránh ghi password vào history shell.
-- Không xem việc có thể kết nối với option bỏ verification là một bài test bảo mật đạt.
+- Prefer brief handshake checks with timeouts; avoid spawning thousands of concurrent connections.
+- Omit HTTP credentials/cookies when checking certificate details alone.
+- Protect `.p12`, `.key`, and debug output files.
+- Use test accounts and avoid leaving passwords in shell history.
+- Never treat connecting with verification disabled as a passing security check.
 
-## 12. Bật JSSE debug khi log thường không đủ
+## 12. Enabling JSSE Debugging When Standard Logs Aren't Enough
 
-Với Java TLS implementation, có thể bật system property:
+For Java TLS implementations, pass the system property:
 
 ~~~text
 -Djavax.net.debug=ssl,handshake,trustmanager,keymanager
 ~~~
 
-| Tùy chọn | Nội dung hỗ trợ điều tra |
+| Option | Diagnostic Detail |
 |---|---|
-| ssl | Các sự kiện TLS chung |
-| handshake | Thông điệp thương lượng TLS |
-| trustmanager | CA/trust material và quyết định kiểm tra peer |
-| keymanager | Certificate/private key entry được lựa chọn |
-| record | TLS records, thường nhiều log |
-| all | Bật lượng lớn thông tin; không nên dùng kéo dài |
+| `ssl` | General TLS events |
+| `handshake` | TLS negotiation messages |
+| `trustmanager` | CA/trust material and peer verification decisions |
+| `keymanager` | Selected certificate/private key entry |
+| `record` | TLS records, usually verbose |
+| `all` | Massive output; avoid leaving on long-term |
 
-Với Tomcat chạy bằng script, đưa tùy chọn JVM qua CATALINA_OPTS hoặc cơ chế cấu hình JVM tương đương. Với Windows service, systemd hoặc container, đặt ở cấu hình thực sự được service manager đọc. Không phải mọi Tomcat startup đều dùng cùng script.
+When running Tomcat via scripts, add JVM flags to `CATALINA_OPTS` or your JVM options config. For Windows services, systemd, or containers, place them where the service manager reads them; not every Tomcat launch uses the same script.
 
-### 12.1. Đọc log từ lúc bắt đầu đến lỗi đầu tiên
+### 12.1. Reading Logs from Start to First Failure
 
-1. Tìm timestamp/thread của TLS connection đang lỗi.
-2. Xác định đây là inbound Tomcat Connector hay outbound connection của ứng dụng.
-3. Xem ClientHello, TLS versions/ciphers và sự lựa chọn của peer.
-4. Xem certificate chain và KeyManager/TrustManager.
-5. Tìm exception có nguyên nhân rõ nhất trước dòng Received fatal alert.
-6. Đối chiếu log của cả hai đầu; bên nhận alert có thể chỉ biết peer đã từ chối.
+1. Locate the timestamp/thread for the failing TLS connection.
+2. Confirm whether it is an inbound Tomcat Connector or an outbound app connection.
+3. Read `ClientHello`, TLS versions/ciphers, and peer selections.
+4. Check the certificate chain and `KeyManager`/`TrustManager` output.
+5. Find the clearest root exception prior to `Received fatal alert`.
+6. Correlate logs on both ends; the side receiving an alert may only know the peer rejected it.
 
-Nếu Connector dùng OpenSSL implementation, javax.net.debug không nhất thiết cung cấp thông tin đầy đủ cho inbound TLS. Cần xem Tomcat/native/OpenSSL logs và SSL implementation thực tế.
+If the Connector runs the OpenSSL implementation, `javax.net.debug` will not capture complete inbound TLS details. Inspect Tomcat/native/OpenSSL logs and your active SSL implementation.
 
-### 12.2. Bảo mật log debug
+### 12.2. Securing Debug Logs
 
-Không bật javax.net.debug=all dài hạn trên production. Log có thể lớn, lộ topology/certificate và làm tăng overhead. Các tùy chọn packet, plaintext và data tạo thông tin chi tiết hơn, cần được phê duyệt riêng khi sử dụng. Giới hạn quyền đọc log, xóa dữ liệu nhạy cảm và tắt debug sau điều tra.
+Never leave `javax.net.debug=all` enabled long-term in production. Logs grow enormous, expose topology/certificates, and add overhead. Options like `packet`, `plaintext`, and `data` capture even richer payloads and require explicit approval. Lock down log permissions, scrub sensitive data, and disable debugging right after investigation.
 
-## 13. Ma trận lỗi handshake, trust và tên miền
+## 13. Handshake, Trust, and Domain Error Matrix
 
-Một lỗi TLS alert có thể do bên còn lại phát ra, vì vậy chữ Received chỉ biểu thị bên ghi log nhận được alert. Cần xem log của bên đã quyết định từ chối, không quy toàn bộ lỗi về máy đang ghi thông báo.
+A TLS alert may be emitted by the remote peer, so `Received` merely means the logging side received the alert. Check logs on the rejecting side rather than blaming only the machine logging the message.
 
-| Triệu chứng / thông báo | Nguyên nhân có thể | Bằng chứng cần thu |
+| Symptom / Message | Possible Cause | Evidence to Collect |
 |---|---|---|
-| PKIX path building failed | Java không tìm được chain tới CA tin cậy | Peer chain và đúng JVM truststore |
-| unable to get local issuer certificate | Thiếu intermediate hoặc client thiếu CA | OpenSSL showcerts và kiểm tra issuer |
-| certificate has expired | Leaf/intermediate hết hạn hoặc clock sai | Not After của cả chain, đồng hồ |
-| certificate not yet valid | Not Before chưa tới hoặc clock lệch | Not Before và NTP |
-| No subject alternative DNS name matching | SAN thiếu hostname | SAN và hostname thực trong URL |
-| No subject alternative names matching IP address | Kết nối bằng IP không có IP SAN | URL, IP SAN và SNI |
-| Received fatal alert: handshake_failure | Lỗi chung, có thể do protocol/cipher/certificate/mTLS | Log handshake hai phía |
-| Received fatal alert: protocol_version | Hai bên không hỗ trợ chung TLS version | Thử TLS 1.2/1.3, so policy |
-| no cipher suites in common | Không có cipher/key algorithm phù hợp | Cipher/protocol JDK & server |
-| certificate_required hoặc bad_certificate | Server yêu cầu client cert hoặc từ chối cert | mTLS policy, client keystore và CA |
-| unknown_ca | Peer không tin CA của certificate đã nhận | Truststore của bên phát alert |
-| UnrecoverableKeyException | Key/password/keystore không đọc được | keytool -list, alias, store/key password |
-| No available certificate or key | Không có key entry phù hợp thuật toán | PrivateKeyEntry, EKU, alias và logs |
-| wrong version number | HTTPS gửi vào HTTP port hoặc ngược lại | Scheme/port phía proxy, listener |
-| HTTPS bằng IP lỗi nhưng URL tên miền chạy | IP SAN/SNI khác hostname | curl --resolve với hostname |
-| Browser chạy, Java client PKIX | Browser/JVM dùng CA store hoặc chain handling khác | JVM truststore và endpoint chain |
-| Sau gia hạn chỉ một node lỗi | Keystore/alias chưa cập nhật ở tất cả node | Fingerprint và node backend |
-| TLS thành công, proxy trả 502 | Proxy upstream không hoạt động hoặc sai TLS policy | Proxy logs, upstream TLS test |
-| TLS thành công, HTTP 404 | Context/route không tồn tại | HTTP Host, Context path, access logs |
+| `PKIX path building failed` | Java cannot build chain to trusted CA | Peer chain and exact JVM truststore |
+| `unable to get local issuer certificate` | Missing intermediate or client missing CA | OpenSSL `showcerts` and issuer check |
+| `certificate has expired` | Expired leaf/intermediate or clock skew | `Not After` across full chain, system clocks |
+| `certificate not yet valid` | `Not Before` in the future or clock skew | `Not Before` and NTP status |
+| `No subject alternative DNS name matching` | SAN lacks hostname | SAN vs. real URL hostname |
+| `No subject alternative names matching IP address` | Connected by IP without IP SAN | URL, IP SAN, and SNI |
+| `Received fatal alert: handshake_failure` | Generic failure: protocol/cipher/cert/mTLS | Handshake logs on both sides |
+| `Received fatal alert: protocol_version` | No overlapping TLS version | Test TLS 1.2/1.3, compare policies |
+| `no cipher suites in common` | No matching cipher/key algorithm | Client/server ciphers, protocols, JDK |
+| `certificate_required` or `bad_certificate` | Server demands client cert or rejects it | mTLS policy, client keystore, and CA |
+| `unknown_ca` | Peer distrusts CA of received certificate | Truststore of the alert-sending side |
+| `UnrecoverableKeyException` | Unreadable key/password/keystore | `keytool -list`, alias, store/key passwords |
+| `No available certificate or key` | No key entry matches algorithm | `PrivateKeyEntry`, EKU, alias, and logs |
+| `wrong version number` | HTTPS sent to HTTP port or vice versa | Proxy scheme/port, listener config |
+| IP fails HTTPS while domain URL succeeds | IP SAN/SNI differs from hostname | `curl --resolve` with hostname |
+| Browser works, Java client gets PKIX | Browser/JVM use different CA stores or chain handling | JVM truststore and endpoint chain |
+| One node fails after renewal | Keystore/alias not updated across all nodes | Fingerprint per backend node |
+| TLS succeeds, proxy returns 502 | Proxy upstream down or wrong TLS policy | Proxy logs, upstream TLS test |
+| TLS succeeds, HTTP 404 | Missing Context/route | HTTP `Host`, Context path, access logs |
 
-Đừng kết luận rằng một alert tên handshake_failure chắc chắn là do mật mã. Nó có thể xuất hiện khi certificate/key không phù hợp, không hoàn tất mTLS hoặc peer áp dụng một chính sách không được hỗ trợ. Cần tìm lỗi nguyên nhân trong handshake trace và cấu hình SSLHostConfig.
+Never assume an alert named `handshake_failure` is always cryptographic. It also happens with mismatched cert/key pairs, incomplete mTLS, or unsupported peer policies. Locate the root error in handshake traces and `SSLHostConfig`.
 
-## 14. Các tình huống chẩn đoán theo từng bước
+## 14. Step-by-Step Diagnostic Scenarios
 
-### 14.1. Tình huống A: Java client thất bại nhưng browser hoạt động
+### 14.1. Scenario A: Java Client Fails While Browsers Work
 
-Biểu hiện:
+Symptom:
 
 ~~~text
-Browser: https://api.example.internal -> tải được
+Browser: https://api.example.internal -> loads fine
 Java service: SSLHandshakeException: PKIX path building failed
 ~~~
 
-Quy trình:
+Procedure:
 
-1. Xác định Java service đang chạy JDK nào và javax.net.ssl.trustStore nào.
-2. Thu chain từ api.example.internal bằng OpenSSL với đúng SNI.
-3. So Root/Intermediate CA trong chain với truststore của Java service.
-4. Kiểm tra Java service có đi qua một proxy TLS inspection khác đường của browser không.
-5. Nếu intermediate thiếu, sửa cấu hình server gửi đầy đủ chain.
-6. Nếu dùng CA nội bộ hợp lệ, phân phối CA vào đúng truststore rồi restart/reload client theo quy trình.
-7. Kiểm tra lại Java HTTPS request với hostname verification bật.
+1. Identify which JDK and `javax.net.ssl.trustStore` the Java service uses.
+2. Fetch the chain from `api.example.internal` via OpenSSL with the exact SNI.
+3. Compare Root/Intermediate CAs in the chain against the Java service's truststore.
+4. Check whether the Java service goes through a TLS-inspecting proxy that browsers bypass.
+5. If an intermediate is missing, fix the server config to serve the complete chain.
+6. For valid internal CAs, distribute the CA to the right truststore and restart/reload the client cleanly.
+7. Re-test the Java HTTPS request with hostname verification enabled.
 
-Không nhập một leaf certificate bất kỳ vào truststore chỉ vì browser đã chấp nhận nó. Hãy xác minh identity/CA và giải quyết đúng đường trust.
+Never import an arbitrary leaf certificate into a truststore merely because a browser accepted it. Verify identity/CA and fix the trust path properly.
 
-### 14.2. Tình huống B: lỗi hostname sau khi đổi DNS
+### 14.2. Scenario B: Hostname Error After DNS Change
 
-Biểu hiện:
+Symptom:
 
 ~~~text
-URL mới: https://portal.example.internal
+New URL: https://portal.example.internal
 Certificate SAN: DNS:old.example.internal
 ~~~
 
-Quy trình:
+Procedure:
 
-1. Xác nhận DNS và IP đích thực của portal.example.internal.
-2. Thu certificate đang được phục vụ với SNI portal.example.internal.
-3. Đọc SAN, fingerprint và hạn certificate.
-4. Kiểm tra proxy/CDN hay Tomcat mới là endpoint TLS công khai.
-5. Cấp/triển khai certificate bao phủ portal.example.internal, cập nhật SNI mapping tương ứng.
-6. Test với curl --resolve đến từng node và kiểm tra không xuất hiện mismatch.
+1. Confirm actual DNS resolution and target IP for `portal.example.internal`.
+2. Fetch the live certificate served with SNI `portal.example.internal`.
+3. Inspect SAN, fingerprint, and expiry.
+4. Confirm whether a proxy/CDN or Tomcat itself is the public TLS endpoint.
+5. Issue/deploy a certificate covering `portal.example.internal` and update SNI mappings.
+6. Test with `curl --resolve` against every node to ensure no mismatches remain.
 
-Không khắc phục bằng cách ép client dùng một hostname cũ nếu API chính thức phải chạy theo tên mới, trừ khi đó là bước chuyển tiếp có kế hoạch và cả hai hostname được chứng chỉ bao phủ.
+Do not force clients onto an old hostname if the official API must use the new name—unless as a planned transition where the certificate covers both hostnames.
 
-### 14.3. Tình huống C: Tomcat không khởi động sau khi renew PKCS12
+### 14.3. Scenario C: Tomcat Fails to Start After PKCS12 Renewal
 
-Biểu hiện: Connector báo password/alias/private key error và port 8443 không listen.
+Symptom: Connector logs password/alias/private key errors and port 8443 does not listen.
 
-Quy trình:
+Procedure:
 
-1. Xem lỗi đầu tiên trong Catalina startup log.
-2. Kiểm tra đúng path certificateKeystoreFile, file còn tồn tại và service account đọc được.
-3. Chạy keytool -list -v trên keystore theo storetype khai báo.
-4. Xác nhận alias chứa PrivateKeyEntry và leaf/chain đúng bản mới.
-5. Xác định mật khẩu truy cập keystore và key, kiểm tra certificateKeyAlias.
-6. Kiểm tra cặp key/certificate và EKU serverAuth.
-7. Khởi động trên staging hoặc rollback về keystore/version cũ đã được xác minh.
-8. Sau khi thay, kiểm tra fingerprint qua endpoint chứ không chỉ đọc file trên đĩa.
+1. Read the first error in Catalina startup logs.
+2. Check the exact `certificateKeystoreFile` path, file existence, and service-account readability.
+3. Run `keytool -list -v` on the keystore with the declared `storetype`.
+4. Confirm the alias holds a `PrivateKeyEntry` with the new leaf/chain.
+5. Verify keystore and key passwords and check `certificateKeyAlias`.
+6. Confirm key/cert match and `serverAuth` EKU.
+7. Test in staging or roll back to the verified prior keystore/version.
+8. After fixing, verify the fingerprint via the live endpoint, not just files on disk.
 
-Nếu private key mới được tạo ở hệ thống khác và không được nhập vào PKCS12 mới, việc copy public certificate mới sẽ không làm keystore sẵn sàng cho TLS server.
+If a new private key was generated on another system and omitted from the new PKCS12, copying only the new public certificate will not make the keystore ready for a TLS server.
 
-### 14.4. Tình huống D: public HTTPS chạy nhưng proxy trả 502 khi upstream TLS
+### 14.4. Scenario D: Public HTTPS Works Yet Proxy Returns 502 on Upstream TLS
 
-Ví dụ:
+Example:
 
 ~~~text
 Browser ---HTTPS---> Nginx
 Nginx   ---HTTPS---> Tomcat :8443
 ~~~
 
-Quy trình:
+Procedure:
 
-1. Kiểm tra browser-to-Nginx TLS và HTTP response của proxy.
-2. Từ chính máy proxy, kiểm tra Tomcat HTTPS port với đúng SNI và CA.
-3. Kiểm tra upstream scheme https đúng với Tomcat listener.
-4. Kiểm tra tên host mà proxy xác minh có nằm trong Tomcat certificate SAN không.
-5. Kiểm tra proxy_ssl_server_name, proxy_ssl_name và CA trust tương ứng.
-6. Chỉ sau đó kiểm tra HTTP Host, Context và application response.
+1. Verify browser-to-Nginx TLS and proxy HTTP responses.
+2. From the proxy host itself, test Tomcat's HTTPS port with the right SNI and CA.
+3. Confirm the upstream scheme `https` matches Tomcat's listener.
+4. Confirm the hostname the proxy verifies appears in Tomcat's certificate SAN.
+5. Check `proxy_ssl_server_name`, `proxy_ssl_name`, and CA trust settings.
+6. Only afterward inspect HTTP `Host`, `Context`, and app responses.
 
-Không coi việc browser chứng thực Nginx thành công là bằng chứng proxy đã chứng thực Tomcat thành công. Chúng là hai phiên TLS tách biệt.
+Never treat a browser validating Nginx as proof Nginx validated Tomcat. They are two separate TLS sessions.
 
-### 14.5. Tình huống E: mTLS chỉ lỗi ở một nhóm client
+### 14.5. Scenario E: mTLS Fails for Only One Group of Clients
 
-Triệu chứng: một số client đi qua cùng URL thành công, số khác nhận certificate_required hoặc bad_certificate.
+Symptom: some clients succeed on the same URL while others receive `certificate_required` or `bad_certificate`.
 
-Quy trình:
+Procedure:
 
-1. Kiểm tra CertificateRequest của server và certificateVerification đang bật.
-2. Xem client có thực sự trình bày certificate và private key phù hợp không.
-3. Đọc EKU clientAuth và hạn sử dụng của client certificate.
-4. Kiểm tra issuer có nằm trong truststore Tomcat dùng để xác minh client không.
-5. Kiểm tra revocation/CRL/OCSP policy nếu môi trường có dùng.
-6. Xác minh role/Principal mapping của CLIENT-CERT riêng với handshake.
+1. Check the server's `CertificateRequest` and active `certificateVerification`.
+2. Confirm failing clients actually send a certificate and matching private key.
+3. Inspect `clientAuth` EKU and validity dates on those client certificates.
+4. Check whether their issuer sits in Tomcat's client-verifying truststore.
+5. Inspect CRL/OCSP revocation policy if enabled.
+6. Verify `CLIENT-CERT` role/Principal mapping separately from the handshake.
 
-Nếu handshake qua được nhưng bị HTTP 403, nguyên nhân có thể ở role/authorization, không còn là trust của TLS client certificate.
+If the handshake succeeds yet returns HTTP 403, the fault lies in role/authorization, not TLS client certificate trust.
 
-### 14.6. Tình huống F: SNI hợp lệ nhưng HTTP virtual host sai
+### 14.6. Scenario F: Valid SNI Yet Wrong HTTP Virtual Host
 
-Triệu chứng: certificate đúng và curl báo TLS verify success, nhưng website trả nội dung của virtual host khác hoặc bị từ chối do SNI/Host không thống nhất.
+Symptom: certificate is right and `curl` passes TLS verification, yet the site serves another virtual host's content or rejects due to SNI/Host mismatch.
 
-Kiểm tra:
+Check:
 
-- SNI của ClientHello (do URL hoặc proxy cấu hình).
-- Host hoặc :authority trong HTTP request.
-- SSLHostConfig.hostName và defaultSSLHostConfigName.
-- Catalina Host name/aliases và các Context được triển khai.
-- strictSni nếu có bật và log liên quan.
+- `ClientHello` SNI (from URL or proxy config).
+- HTTP `Host` or `:authority` in the request.
+- `SSLHostConfig.hostName` and `defaultSSLHostConfigName`.
+- Catalina `Host` name/aliases and deployed `Context` apps.
+- `strictSni` if enabled, and related logs.
 
-Đừng cố sửa certificate chỉ vì trang trả sai ứng dụng, trong khi TLS certificate đã được xác minh. Sau handshake, phần routing HTTP vẫn cần đúng.
+Do not touch certificates when TLS verification passes while pages hit the wrong app. After the handshake, fix HTTP routing.
 
-## 15. Runbook chẩn đoán nhanh trong production
+## 15. Fast Production Troubleshooting Runbook
 
-**Bước 1 – Xác định bên phát hiện lỗi.** Là browser, Java app làm HTTPS client, ingress proxy, Tomcat Connector hay outbound HTTP client trong một Servlet?
+**Step 1 – Identify who reported the error.** Browser, Java app acting as HTTPS client, ingress proxy, Tomcat Connector, or outbound HTTP client inside a Servlet?
 
-**Bước 2 – Ghi nhận endpoint chính xác.** URL, hostname, port, scheme, SNI, IP thực, proxy và node đích. Không đưa session ID hoặc credential vào log.
+**Step 2 – Record exact endpoint details.** URL, hostname, port, scheme, SNI, real IP, proxy, and target node. Keep session IDs and credentials out of logs.
 
-**Bước 3 – Kiểm tra DNS/TCP.** Xác nhận phân giải hostname, trạng thái service/listener, firewall và loại protocol trên cổng.
+**Step 3 – Check DNS/TCP.** Confirm hostname resolution, listener state, firewall, and protocol on that port.
 
-**Bước 4 – Tách TLS khỏi HTTP.** Xem client có nhận được certificate và hoàn tất handshake không. Nếu chưa, chưa cần điều tra Servlet mapping.
+**Step 4 – Separate TLS from HTTP.** Did the client receive the certificate and finish the handshake? If not, skip Servlet mappings for now.
 
-**Bước 5 – Thu chain và SAN.** Dùng OpenSSL s_client với -servername và -verify_hostname; xem Not Before/After, issuer, SAN và verification result.
+**Step 5 – Capture chain and SAN.** Run OpenSSL `s_client` with `-servername` and `-verify_hostname`; check `Not Before`/`After`, issuer, SAN, and verification outcome.
 
-**Bước 6 – Chỉ rõ truststore của bên xác minh.** Browser, JVM, reverse proxy và Tomcat mTLS có thể dùng bốn trust store khác nhau.
+**Step 6 – Pinpoint the verifier's truststore.** Browsers, JVMs, reverse proxies, and Tomcat mTLS can use four separate trust stores.
 
-**Bước 7 – Kiểm tra keystore/private key.** Chỉ thực hiện ở bên đóng vai TLS server hoặc client mTLS có private key; xem alias, chain, password, EKU và quyền đọc.
+**Step 7 – Check keystore/private key.** Only on the party acting as TLS server or key-holding mTLS client; check alias, chain, passwords, EKU, and read permissions.
 
-**Bước 8 – Kiểm tra protocol/cipher.** Chẩn đoán TLS 1.2/TLS 1.3 tương thích với chính sách bảo mật; không mở giao thức yếu.
+**Step 8 – Check protocols/ciphers.** Verify TLS 1.2/TLS 1.3 compatibility under security policy; never open weak protocols.
 
-**Bước 9 – Kiểm tra SNI và HTTP Host.** Đừng coi chúng là một giá trị tự đồng bộ nếu có proxy.
+**Step 9 – Check SNI and HTTP `Host`.** Never assume proxies keep them aligned automatically.
 
-**Bước 10 – Kiểm tra log implementation phù hợp.** JSSE dùng javax.net.debug, OpenSSL dùng log native/Tomcat/proxy.
+**Step 10 – Check implementation-specific logs.** JSSE uses `javax.net.debug`; OpenSSL uses native/Tomcat/proxy logs.
 
-**Bước 11 – Thay đúng một biến một lần.** Ví dụ sửa intermediate chain rồi test; tránh đồng thời sửa TLS versions, alias, truststore và reverse proxy.
+**Step 11 – Change one variable at a time.** For example, fix the intermediate chain and test; avoid editing TLS versions, aliases, truststores, and proxies simultaneously.
 
-**Bước 12 – Xác minh end-to-end.** Test ngoài Internet/nội bộ đúng endpoint, mỗi node, browser hoặc Java client thực, và ghi nhận kết quả cùng fingerprint trước/sau.
+**Step 12 – Verify end-to-end.** Test from external/internal paths against the target endpoint, every node, and real browser/Java clients, recording before/after fingerprints.
 
-Không dùng HTTP status 200 đơn lẻ làm bằng chứng: proxy có thể trả 200 từ cache hoặc endpoint khác. Cần xác minh đúng hostname, đúng certificate, đúng backend và đúng ứng dụng.
+Never treat a lone HTTP 200 as proof: a proxy might serve 200 from cache or another backend. Verify exact hostname, certificate, backend, and application.
 
-## 16. Quy trình thay và gia hạn certificate
+## 16. Certificate Replacement and Renewal Process
 
-1. Kiểm kê nơi TLS được kết thúc: CDN, load balancer, reverse proxy, Tomcat hay dịch vụ outbound.
-2. Chuẩn bị certificate mới có SAN đủ tên cần phục vụ, EKU phù hợp và chain đầy đủ.
-3. Xác thực certificate/private key match, keystore type, alias, quyền đọc file và chính sách secret.
-4. Đảm bảo leaf và chain đáp ứng các client đang dùng; kiểm tra JDK/TLS algorithms.
-5. Thử trên staging với hostname/SNI, chain validation và CA store giống production.
-6. Sao lưu an toàn artifact/cấu hình cũ và lập rollback plan.
-7. Triển khai lần lượt qua các node, dùng drain/health checks nếu có load balancer.
-8. Reload/restart Connector/Tomcat theo cơ chế được hỗ trợ của bản triển khai; không giả định copy file là đủ.
-9. Lấy fingerprint trực tiếp qua từng endpoint/node, kiểm tra Not After và SAN.
-10. Test một browser và một Java client đại diện, cùng mTLS client nếu có.
-11. Theo dõi handshake failure rate, 4xx/5xx, backend failures và certificate expiry.
-12. Thu hồi và xóa file/secret cũ đúng quy trình khi đã xác minh rollout.
+1. Inventory where TLS terminates: CDN, load balancer, reverse proxy, Tomcat, or outbound targets.
+2. Prepare the new certificate with complete SANs, matching EKU, and full chain.
+3. Verify cert/private key match, keystore type, alias, file permissions, and secret policies.
+4. Confirm leaf and chain satisfy active clients and JDK/TLS algorithms.
+5. Test on staging with production-like hostname/SNI, chain validation, and CA stores.
+6. Back up old artifacts/configs safely and establish a rollback plan.
+7. Roll out node by node using draining/health checks behind load balancers.
+8. Reload/restart Connectors/Tomcat via your deployment's supported method; never assume file copies suffice.
+9. Grab live fingerprints from every endpoint/node and check `Not After` and SAN.
+10. Test a representative browser and Java client, plus mTLS clients if applicable.
+11. Monitor handshake failure rates, 4xx/5xx, backend errors, and certificate expiry.
+12. Revoke and delete old files/secrets cleanly once rollout is verified.
 
-Đặt cảnh báo certificate expiry có thời gian đệm đủ để cấp lại, thử nghiệm và rollback. Theo dõi cả intermediate chain và certificate ở proxy, không chỉ leaf trên Tomcat.
+Set certificate expiry alerts with ample buffer to reissue, test, and roll back. Monitor intermediate chains and proxy certificates too, not just the leaf on Tomcat.
 
-## 17. Quy tắc an toàn khi xử lý lỗi TLS
+## 17. Safety Rules When Resolving TLS Errors
 
-- **Không tắt certificate verification** bằng trust-all manager, curl --insecure hoặc proxy_ssl_verify off như cấu hình production.
-- **Không bỏ hostname verification** vì chứng chỉ thiếu SAN; cấp chứng chỉ cho đúng hostname.
-- **Không nhập CA lạ vào truststore** chỉ vì lỗi PKIX; kiểm tra issuer và fingerprint theo quy trình đáng tin cậy.
-- **Không phát tán private key** trong ticket, log hoặc kho chứa tài liệu; hạn chế quyền file hệ thống.
-- **Không bật lại TLS 1.0/1.1 hoặc cipher yếu** chỉ để chạy client cũ nếu chưa có quyết định an toàn và kế hoạch loại bỏ.
-- **Không in secret** vào stack trace, debug TLS hay lệnh line chứa password.
-- **Không đoán server certificate qua tên file.** Kiểm tra certificate thật được phát qua SNI và từng node.
-- **Không tin forwarded headers không qua proxy tin cậy**, vì chúng có thể làm ứng dụng nhận diện sai HTTPS.
-- **Không trộn nhiều thay đổi đồng thời** trong quá trình chữa sự cố handshake, sẽ khó xác định root cause.
-- **Không xem truststore là nơi chứa identity private key**; phân biệt vai trò của từng phía.
+- **Never disable certificate verification** using trust-all managers, `curl --insecure`, or `proxy_ssl_verify off` in production.
+- **Never skip hostname verification** because a cert lacks a SAN; issue a cert for the right hostname.
+- **Never import unknown CAs into truststores** just to silence PKIX errors; verify issuer and fingerprint through trusted channels.
+- **Never leak private keys** into tickets, logs, or docs; restrict filesystem permissions.
+- **Never re-enable TLS 1.0/1.1 or weak ciphers** just for legacy clients without formal security approval and a retirement plan.
+- **Never print secrets** in stack traces, TLS debug output, or password-bearing command lines.
+- **Never guess server certificates from filenames.** Check the live cert served via SNI on every node.
+- **Never trust forwarded headers** bypassing trusted proxies, as they can spoof HTTPS awareness.
+- **Never mix multiple simultaneous edits** during handshake troubleshooting, obscuring root cause.
+- **Never treat a truststore as an identity private-key store**; keep each side's role distinct.
 
-## 18. Bài thực hành tự kiểm tra
+## 18. Self-Check Exercises
 
-### 18.1. Phân biệt chain trust và SAN
+### 18.1. Separating Chain Trust and SAN
 
-Tình huống: CA nội bộ đã được JVM tin; leaf có SAN api.example.internal; người dùng kết nối https://shop.example.internal.
+Scenario: an internal CA is already trusted by the JVM; the leaf has SAN `api.example.internal`; a user visits `https://shop.example.internal`.
 
-Kết luận mong đợi: chain có thể hợp lệ nhưng hostname verification vẫn thất bại. Cách sửa là dùng URL đúng hoặc cấp certificate bao phủ shop.example.internal, không cần hạ TLS.
+Expected conclusion: the chain may be valid, yet hostname verification still fails. The fix is using the right URL or issuing a certificate covering `shop.example.internal`, without downgrading TLS.
 
-### 18.2. Phân biệt SNI và Host
+### 18.2. Separating SNI and Host
 
-Tình huống: client kết nối đến IP của một Connector có hai SSLHostConfig nhưng không gửi SNI; HTTP Host header sau handshake là app.example.internal.
+Scenario: a client connects to the IP of a Connector holding two `SSLHostConfig` blocks without sending SNI; the HTTP `Host` header after the handshake is `app.example.internal`.
 
-Kết luận: certificate có thể được chọn từ SSLHostConfig mặc định trước khi nhận HTTP Host. Muốn kiểm tra backend, dùng hostname trong URL và curl --resolve hoặc gửi SNI phù hợp trong OpenSSL s_client.
+Conclusion: the certificate is chosen from the default `SSLHostConfig` before HTTP `Host` arrives. To test the backend properly, use the hostname in the URL with `curl --resolve` or pass `-servername` in OpenSSL `s_client`.
 
-### 18.3. Phân biệt proxy và Tomcat
+### 18.3. Separating Proxy and Tomcat
 
-Tình huống: browser thấy certificate của Nginx hợp lệ và nhận HTTP 502; Tomcat dùng HTTPS upstream có certificate CA nội bộ.
+Scenario: the browser sees a valid Nginx certificate and receives HTTP 502; Tomcat uses HTTPS upstream with an internal-CA certificate.
 
-Kết luận: kiểm tra TLS giữa Nginx và Tomcat, proxy CA trust và SNI upstream. Không thể suy ra Tomcat certificate hợp lệ chỉ vì certificate của Nginx được browser tin.
+Conclusion: check TLS between Nginx and Tomcat, proxy CA trust, and upstream SNI. You cannot conclude Tomcat's certificate is valid merely because browsers trust Nginx's certificate.
 
-### 18.4. Phân biệt mTLS trust với server trust
+### 18.4. Separating mTLS Trust from Server Trust
 
-Tình huống: client tin server, nhưng Tomcat bật certificateVerification=required và không tin CA cấp client certificate.
+Scenario: the client trusts the server, yet Tomcat sets `certificateVerification=required` and distrusts the CA signing the client certificate.
 
-Kết luận: client có thể xác thực server thành công nhưng server vẫn từ chối client certificate. Cần sửa truststore phía Tomcat dùng cho mTLS hoặc cấp lại client certificate đúng chính sách, không tắt server hostname verification.
+Conclusion: the client authenticates the server fine while the server rejects the client certificate. Fix Tomcat's mTLS truststore or reissue the client certificate per policy, without disabling server hostname verification.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Chẩn đoán TLS hiệu quả bắt đầu bằng việc xác định chính xác **bên đang xác minh ai, trên đoạn kết nối nào và lỗi xảy ra trước hay sau HTTP**. TCP timeout, TLS alert, PKIX path building failure, hostname mismatch và HTTP 502 thuộc các nhóm nguyên nhân khác nhau, dù tất cả đều có thể làm người dùng thấy “không vào được website”.
+Effective TLS troubleshooting starts by pinpointing **who is verifying whom, on which connection hop, and whether failure occurs before or after HTTP**. TCP timeouts, TLS alerts, PKIX path building failures, hostname mismatches, and HTTP 502 errors stem from distinct root causes, even though all can look like "the website is unreachable" to users.
 
-Đối với Tomcat, phải đọc SSLHostConfig, certificate/keystore alias và TLS implementation cùng với SNI. Đối với Java client, phải đọc đúng truststore và SSLContext mà tiến trình thực sự dùng. Đối với proxy, phải phân biệt TLS public và TLS upstream. Với mTLS, cả hai chiều đều có identity, keystore và trust policy riêng.
+On Tomcat, inspect `SSLHostConfig`, certificate/keystore aliases, and the TLS implementation alongside SNI. On Java clients, inspect the exact truststore and `SSLContext` used by the running process. With proxies, separate public TLS from upstream TLS. With mTLS, both directions have independent identities, keystores, and trust policies.
 
-Điểm quan trọng nhất trong khắc phục sự cố là **giữ nguyên xác thực TLS**, thu bằng chứng bằng OpenSSL/curl/keytool/JSSE debug, thay đúng thành phần lỗi, rồi xác minh lại bằng hostname, CA và client thật.
+Above all, **keep TLS validation intact**: gather evidence with OpenSSL/`curl`/`keytool`/JSSE debugging, fix the actual broken component, and re-verify using real hostnames, CAs, and clients.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
 - Apache Tomcat 10.1 - SSL/TLS Configuration How-To: https://tomcat.apache.org/tomcat-10.1-doc/ssl-howto.html
 - Apache Tomcat 10.1 - HTTP Connector Configuration, SSL Support: https://tomcat.apache.org/tomcat-10.1-doc/config/http.html

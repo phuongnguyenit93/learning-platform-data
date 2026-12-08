@@ -1,17 +1,17 @@
-# Cấu hình JavaExec, Exec và công cụ bên ngoài trong Gradle
+# Configuring JavaExec, Exec, and External Tools in Gradle
 
-Một build Java không chỉ biên dịch `.java` thành `.class`. Dự án có thể cần chạy một chương trình Java để kiểm tra dữ liệu, gọi bộ sinh mã, thực thi công cụ phân tích, chuyển đổi tài nguyên, tạo tài liệu hoặc chạy một chương trình dòng lệnh không viết bằng Java. Gradle cung cấp hai task type quan trọng cho nhóm việc này:
+A Java build does more than compile `.java` into `.class`. A project may need to run a Java program to validate data, invoke a code generator, run an analysis tool, convert assets, generate documentation, or run a non-Java command-line program. Gradle provides two primary task types for this work:
 
-- **`JavaExec`**: khởi chạy **một JVM mới** để chạy main class/module Java, với Java runtime classpath, JVM arguments, system properties và Java toolchain.
-- **`Exec`**: khởi chạy **một executable bất kỳ** của hệ điều hành, ví dụ `git`, `node`, `protoc`, `javac`, `java` hoặc chương trình nội bộ. Gradle không tự biết main class, classpath hoặc Java toolchain của chương trình đó.
+- **`JavaExec`**: launches **a new JVM** to run a Java main class/module with a Java runtime classpath, JVM arguments, system properties, and Java toolchain.
+- **`Exec`**: launches **any OS executable**, such as `git`, `node`, `protoc`, `javac`, `java`, or an internal tool. Gradle does not automatically know its main class, classpath, or Java toolchain.
 
-Hai task đều **thực thi chương trình bên ngoài Gradle daemon**, nhưng cấu hình và trách nhiệm khác nhau. Đặt sai classpath, đọc biến môi trường khác, dùng JDK từ `PATH` thay vì toolchain hoặc chạy process ngay trong configuration phase có thể khiến build chỉ chạy được trên một máy.
+Both tasks **execute programs outside the Gradle daemon**, yet their configurations and responsibilities differ. Setting the wrong classpath, reading different environment variables, using a JDK from `PATH` instead of a toolchain, or spawning processes during the configuration phase can produce builds that only work on one machine.
 
-Bài Knowledge này nằm trong nhóm **Biên dịch và tài nguyên** của **Build Tool Gradle**, tập trung vào “**Cấu hình JavaExec, Exec và công cụ bên ngoài**”. Bạn sẽ học cách cấu hình command line, Java runtime, working directory, environment, streams, exit status và task wiring; hiểu các tác động với JavaCompile, source sets, resources, incremental build, configuration cache và bảo mật; rồi thực hành một chương trình **Java 17** được chạy bằng **cả JavaExec lẫn Exec** để đối chiếu đầu ra.
+This Knowledge article belongs to **Compilation and Resources** of **Build Tool Gradle**, focusing on "**Configuring JavaExec, Exec, and External Tools**". You will learn how to configure command lines, Java runtimes, working directories, environments, streams, exit statuses, and task wiring; understand interactions with `JavaCompile`, source sets, resources, incremental builds, configuration cache, and security; and practice running a **Java 17** program via **both `JavaExec` and `Exec`** to compare outputs.
 
-## 1. Trước tiên phân biệt compile, package và execute
+## 1. First Distinguish Compile, Package, and Execute
 
-Trong một dự án Java điển hình:
+In a typical Java project:
 
 ```mermaid
 flowchart LR
@@ -20,42 +20,42 @@ flowchart LR
     C --> CL["classes"]
     PR --> CL
     CL --> JAR["jar"]
-    CL --> JE["JavaExec: chạy main class"]
-    CL --> EX["Exec: gọi chương trình ngoài"]
+    CL --> JE["JavaExec: run main class"]
+    CL --> EX["Exec: invoke external program"]
 ```
 
-- **`compileJava`** dùng Java compiler để biên dịch mã nguồn. Nó **không** có nhiệm vụ chạy `main(String[])`.
-- **`processResources`** copy/xử lý tài nguyên của main source set tới thư mục output tương ứng.
-- **`classes`** là lifecycle task tổng hợp việc chuẩn bị main classes và resources.
-- **`jar`** đóng gói output thành JAR. Một JAR chuẩn không nhất thiết chạy được qua `java -jar` nếu thiếu `Main-Class` hoặc runtime dependencies.
-- **`JavaExec`** chạy một Java main class bằng JVM mới; không tự biên dịch Java chỉ vì bạn khai báo `mainClass`.
-- **`Exec`** chạy executable được chỉ rõ; nếu executable là `java`, bạn phải tự cung cấp `-cp`, main class và JVM flags qua `args`.
-- **`application` plugin** tạo sẵn task `run` kiểu `JavaExec`, dùng cấu hình từ extension `application`. Không cần tạo task mới nếu mục tiêu chỉ là chạy main class của ứng dụng với đúng mặc định của Application plugin.
+- **`compileJava`** invokes the Java compiler to compile source code. It is **not** responsible for running `main(String[])`.
+- **`processResources`** copies/processes main source set resources to their output directory.
+- **`classes`** is a lifecycle task aggregating preparation of main classes and resources.
+- **`jar`** packages outputs into a JAR. A plain JAR is not necessarily runnable via `java -jar` if it lacks `Main-Class` or runtime dependencies.
+- **`JavaExec`** runs a Java main class in a new JVM; it does not compile Java merely because `mainClass` is set.
+- **`Exec`** runs the specified executable; if that executable is `java`, you must supply `-cp`, main class, and JVM flags via `args` yourself.
+- **The `application` plugin** pre-creates a `run` task of type `JavaExec`, configured via the `application` extension. There is no need to create a new task if your goal is simply running the application's main class with Application plugin defaults.
 
-**Bài học quan trọng:** JavaExec và Exec không thay thế `compileJava` hoặc `processResources`; chúng là **consumer** của classes/resources được tạo sẵn, hoặc producer của một artifact mới nếu bạn thực sự thiết kế chúng cho mục đích sinh dữ liệu.
+**Key takeaway:** `JavaExec` and `Exec` do not replace `compileJava` or `processResources`; they are **consumers** of prepared classes/resources, or producers of a new artifact if intentionally designed to generate data.
 
-## 2. So sánh JavaExec, Exec và những API liên quan
+## 2. Comparing `JavaExec`, `Exec`, and Related APIs
 
-| Mục tiêu | Công cụ phù hợp | Điều cần cung cấp |
+| Goal | Suitable tool | What to supply |
 | --- | --- | --- |
-| Chạy `demo.Tool.main` với classpath của main source set | `tasks.register('...', JavaExec)` | `mainClass`, `classpath`, có thể `javaLauncher`, `args`, `jvmArgs`. |
-| Chạy một CLI độc lập như `git --version` | `tasks.register('...', Exec)` | `executable`/ `commandLine`, arguments, working directory, environment. |
-| Chạy Java application bình thường | Application plugin và `run` | `application.mainClass`, runtime classpath và cấu hình Java toolchain. |
-| Gọi process từ bên trong `@TaskAction` của custom task | Dịch vụ **`ExecOperations`** được inject | `exec { ... }` hoặc `javaexec { ... }`, khai báo inputs/outputs task riêng. |
-| Chạy `javac` để compile source set Java tiêu chuẩn | `JavaCompile` do Java plugin tạo | `java.toolchain`, compiler options, source/classpath. |
-| Chỉ copy/lọc resource | `Copy`/`ProcessResources` hoặc Provider/file API | File collections, input/output directories; không nhất thiết spawn process. |
+| Run `demo.Tool.main` with the main source set classpath | `tasks.register('...', JavaExec)` | `mainClass`, `classpath`, optionally `javaLauncher`, `args`, `jvmArgs`. |
+| Run a standalone CLI like `git --version` | `tasks.register('...', Exec)` | `executable`/`commandLine`, arguments, working directory, environment. |
+| Run a standard Java application | Application plugin and `run` | `application.mainClass`, runtime classpath, and Java toolchain config. |
+| Spawn a process from inside a custom task's `@TaskAction` | Injected **`ExecOperations`** service | `exec { ... }` or `javaexec { ... }`, declaring the task's own inputs/outputs. |
+| Run `javac` to compile a standard Java source set | `JavaCompile` created by the Java plugin | `java.toolchain`, compiler options, sources/classpath. |
+| Only copy/filter resources | `Copy`/`ProcessResources` or Provider/file APIs | File collections, input/output directories; no need to spawn a process. |
 
-**Đừng nhầm ba tên gần giống:**
+**Do not confuse three similar names:**
 
-1. **Task `JavaExec`**: một Gradle task type trong `org.gradle.api.tasks.JavaExec`.
-2. **Task `Exec`**: một Gradle task type trong `org.gradle.api.tasks.Exec`.
-3. **`ExecOperations`**: service để custom task hoặc plugin thực thi process **trong action**, không phải một task được đăng ký tự động.
+1. **`JavaExec` task**: a Gradle task type in `org.gradle.api.tasks.JavaExec`.
+2. **`Exec` task**: a Gradle task type in `org.gradle.api.tasks.Exec`.
+3. **`ExecOperations`**: a service enabling custom tasks or plugins to execute processes **inside an action**, not an automatically registered task.
 
-`project.exec { ... }` và `project.javaexec { ... }` thường thấy trong tutorial cũ, nhưng các API này đã bị deprecate trong Gradle hiện đại; với custom task nên dùng **injected `ExecOperations`**, còn với build script thông thường nên dùng **task `Exec`/`JavaExec` đã đăng ký**. Không gọi external process ngay tại top-level của `build.gradle` chỉ để “thử tool”, vì khi đó cả `./gradlew help` cũng có thể spawn process trong configuration phase.
+`project.exec { ... }` and `project.javaexec { ... }` appear in older tutorials, yet those APIs are deprecated in modern Gradle; in custom tasks use **injected `ExecOperations`**, and in ordinary build scripts use **registered `Exec`/`JavaExec` tasks**. Never invoke an external process at the top level of `build.gradle` just to "test a tool", as even `./gradlew help` would spawn processes during the configuration phase.
 
-## 3. Các thành phần chung của một lệnh ngoài
+## 3. Common Parts of an External Command
 
-Một tiến trình được mô tả bởi:
+A process is defined by:
 
 ```text
 executable / JVM launcher
@@ -68,11 +68,11 @@ executable / JVM launcher
         + exit code
 ```
 
-Những yếu tố này có thể quyết định kết quả ngay cả khi source code không đổi.
+These factors can determine the outcome even when source code has not changed.
 
-### `executable` và `args`
+### `executable` and `args`
 
-Với Exec:
+With `Exec`:
 
 ```groovy
 tasks.register('showGitVersion', Exec) {
@@ -80,9 +80,9 @@ tasks.register('showGitVersion', Exec) {
 }
 ```
 
-Lệnh yêu cầu tìm `git` theo cơ chế OS/`PATH` và truyền đúng **một argument** `--version`. Đây là ví dụ **chỉ chạy được khi Git đã được cài và nằm trên PATH**. Stdout chứa version Git phụ thuộc máy; không thể cam kết một dòng version cố định.
+This looks up `git` via OS/`PATH` resolution and passes **one argument** `--version`. This example **only runs when Git is installed and on `PATH`**. Stdout contains the machine's installed Git version, so no fixed version line can be promised.
 
-Tương đương:
+Equivalent:
 
 ```groovy
 tasks.register('showGitVersion', Exec) {
@@ -91,16 +91,16 @@ tasks.register('showGitVersion', Exec) {
 }
 ```
 
-Cần nhớ:
+Remember:
 
-- `executable` là **tên hoặc đường dẫn đến chương trình**, không phải toàn bộ dòng lệnh đã nối thành một chuỗi.
-- `args` được chuyển thành **danh sách arguments**. Một phần tử như `'hello world'` vẫn là **một argument**, không tự chia thành hai.
-- Dùng `commandLine 'git', '--version'` là đúng; dùng `commandLine 'git --version'` có thể làm Gradle tìm một executable tên **`git --version`**, dẫn đến lỗi.
-- JavaExec đã có cơ chế chọn executable Java qua `javaLauncher`; trong nhiều trường hợp bạn không cần cấu hình trực tiếp đường dẫn `java.exe`.
+- `executable` is **the program name or path**, not the entire command line concatenated into one string.
+- `args` is passed as an **argument list**. An element like `'hello world'` remains **one argument**, not split into two.
+- `commandLine 'git', '--version'` is right; `commandLine 'git --version'` makes Gradle search for an executable literally named **`git --version`**, causing an error.
+- `JavaExec` already selects the Java executable via `javaLauncher`; in most cases you do not configure `java.exe` paths manually.
 
-### Working directory
+### Working Directory
 
-Đường dẫn tương đối trong chương trình con thường được giải theo **working directory** của process, không nhất thiết theo thư mục bạn đang đứng trong terminal.
+Relative paths inside a child process are typically resolved against the process's **working directory**, not necessarily the directory your terminal happens to be in.
 
 ```groovy
 tasks.register('showGitStatus', Exec) {
@@ -110,9 +110,9 @@ tasks.register('showGitStatus', Exec) {
 }
 ```
 
-Ví dụ chỉ hợp lệ nếu thư mục project nằm trong một Git working tree và Git có sẵn. **Không coi stdout trống là lỗi**: `git status --short` có thể không in gì khi working tree sạch.
+This example is only valid if the project directory sits inside a Git working tree and Git is available. **Do not treat empty stdout as an error**: `git status --short` prints nothing when the working tree is clean.
 
-`workingDir` không tự tạo thư mục; nếu chỉ tới thư mục không tồn tại, process có thể không khởi chạy được. Trong multi-project, `project.projectDir`, `rootProject.projectDir` và current shell directory có thể là ba vị trí khác nhau.
+`workingDir` does not create directories automatically; pointing it at a nonexistent directory prevents the process from launching. In multi-project builds, `project.projectDir`, `rootProject.projectDir`, and the current shell directory can be three distinct locations.
 
 ### Environment
 
@@ -124,26 +124,26 @@ tasks.register('showEnvironment', Exec) {
 }
 ```
 
-`environment` gắn biến môi trường cho **child process**. Nó không biến `TOOL_MODE` thành một Gradle project property và không buộc Gradle daemon cũng có biến đó.
+`environment` sets an environment variable for the **child process**. It does not turn `TOOL_MODE` into a Gradle project property and does not force that variable onto the Gradle daemon.
 
-Không sửa trực tiếp toàn bộ OS environment map theo cách tùy tiện chỉ để đặt một biến. Với CI, cần làm rõ biến nào được phép truyền xuống process, biến nào chứa secret và biến nào cần được đọc qua Provider để Gradle nhận biết input của task.
+Do not indiscriminately modify the entire OS environment map just to set one variable. In CI, clarify which variables may pass to processes, which hold secrets, and which must be read via `Provider` so Gradle tracks task inputs.
 
-### Standard streams và exit code
+### Standard Streams and Exit Codes
 
-Một process có:
+A process has:
 
-- **stdin** (`standardInput`): dữ liệu gửi vào chương trình.
-- **stdout** (`standardOutput`): kết quả chuẩn.
-- **stderr** (`errorOutput`): kênh chẩn đoán/lỗi.
-- **exit code**: `0` thường là thành công; nonzero theo hợp đồng của từng tool.
+- **stdin** (`standardInput`): data fed into the program.
+- **stdout** (`standardOutput`): standard output.
+- **stderr** (`errorOutput`): diagnostic/error stream.
+- **exit code**: `0` usually means success; nonzero per each tool's contract.
 
-Việc tool in ra stderr **không tự bảo đảm** exit code khác 0. Một compiler có thể in warning qua stderr mà vẫn thành công. Ngược lại, một CLI có thể trả exit code nonzero dù không in nhiều nội dung.
+Printing to stderr **does not automatically imply** a nonzero exit code. A compiler may print warnings to stderr while still succeeding. Conversely, a CLI may return a nonzero exit code while printing very little.
 
-Mặc định `Exec` và `JavaExec` thường làm task **thất bại khi process trả nonzero exit code** (`ignoreExitValue=false`). Chỉ dùng `ignoreExitValue=true` khi bạn **chủ động kiểm tra và xử lý** exit status theo hợp đồng; không dùng nó để “biến build đỏ thành xanh”.
+By default, `Exec` and `JavaExec` **fail the task when the process returns a nonzero exit code** (`ignoreExitValue=false`). Set `ignoreExitValue=true` only when you **explicitly inspect and handle** the exit status per the tool's contract; never use it to "turn red builds green".
 
-## 4. JavaExec: task chạy Java main class
+## 4. `JavaExec`: Task for Running a Java Main Class
 
-Cấu hình JavaExec thường gồm:
+Typical `JavaExec` configuration:
 
 ```groovy
 plugins {
@@ -170,26 +170,26 @@ tasks.register('runTool', JavaExec) {
 }
 ```
 
-Đây là **mảnh build script minh họa**; nó chỉ chạy được khi project có `src/main/java/demo/Tool.java` và class `demo.Tool` có `public static void main(String[])`. Ví dụ đầy đủ có cả source, resource và outputs sẽ được trình bày ở mục 8.
+This is an **illustrative build script snippet**; it runs only when the project has `src/main/java/demo/Tool.java` and `demo.Tool` defines `public static void main(String[])`. A complete example with source, resource, and outputs is presented in Section 8.
 
-Phân tích từng dòng:
+Line-by-line breakdown:
 
-1. `plugins { id 'java' }`: thêm Java source sets, configurations và compile tasks.
-2. `java.toolchain`: yêu cầu bộ công cụ Java 17 cho Java tasks liên quan.
-3. `tasks.register('runTool', JavaExec)`: **đăng ký task lazily**, không khởi chạy JVM ngay.
-4. `dependsOn tasks.named('classes')`: đảm bảo main classes/resources đã được chuẩn bị trước lúc chạy.
-5. `mainClass = 'demo.Tool'`: tên class đầy đủ, bao gồm package.
-6. `classpath = sourceSets.main.runtimeClasspath`: classpath có output của main source set và runtime dependencies.
-7. `args`: application arguments trong `String[] args` của `main`.
-8. `systemProperty`: một JVM system property của **JVM ứng dụng**, đọc bằng `System.getProperty`.
-9. `jvmArgs`: JVM flags (ví dụ heap).
-10. `workingDir`: thư mục làm việc của JVM chạy child process.
+1. `plugins { id 'java' }`: adds Java source sets, configurations, and compilation tasks.
+2. `java.toolchain`: requests the Java 17 toolkit for relevant Java tasks.
+3. `tasks.register('runTool', JavaExec)`: **registers the task lazily**, without launching any JVM yet.
+4. `dependsOn tasks.named('classes')`: ensures main classes/resources are prepared before running.
+5. `mainClass = 'demo.Tool'`: fully qualified class name including package.
+6. `classpath = sourceSets.main.runtimeClasspath`: classpath containing main source set output and runtime dependencies.
+7. `args`: application arguments passed to `String[] args` of `main`.
+8. `systemProperty`: a JVM system property for the **application JVM**, read via `System.getProperty`.
+9. `jvmArgs`: JVM flags (e.g., heap sizing).
+10. `workingDir`: working directory for the child JVM process.
 
-**Chỉ ghi `classpath = sourceSets.main.output`** có thể thiếu runtime libraries mà chương trình sử dụng. Trong project có `implementation 'group:artifact:version'`, `sourceSets.main.runtimeClasspath` thường là cấu hình phù hợp hơn cho công cụ Java cần đủ dependencies lúc chạy.
+**Writing only `classpath = sourceSets.main.output`** can omit runtime libraries used by the program. In projects declaring `implementation 'group:artifact:version'`, `sourceSets.main.runtimeClasspath` is usually the right configuration for Java tools needing all runtime dependencies.
 
-### JavaExec và Java toolchain
+### `JavaExec` and Java Toolchains
 
-JavaExec có property **`javaLauncher`** để chọn Java executable cụ thể theo toolchain, tránh phụ thuộc ngẫu nhiên vào `java` trên `PATH`:
+`JavaExec` has a **`javaLauncher`** property to pick a specific Java executable from a toolchain, avoiding accidental dependence on `java` on `PATH`:
 
 ```groovy
 def java17 = javaToolchains.launcherFor {
@@ -204,17 +204,17 @@ tasks.register('runTool', JavaExec) {
 }
 ```
 
-`javaToolchains` được Java plugin cung cấp. Khi gắn `javaLauncher.set(java17)`, JavaExec dùng executable từ **Provider của JavaLauncher**, đồng nhất với hợp đồng Java 17. JavaExec có thể có convention launcher phù hợp từ Java plugin/toolchain; việc đặt tường minh trong bài giúp bạn thấy chính xác Java được chọn từ đâu.
+`javaToolchains` is provided by the Java plugin. Setting `javaLauncher.set(java17)` makes `JavaExec` use the executable from the **`Provider<JavaLauncher>`**, aligning with the Java 17 contract. `JavaExec` may receive a matching launcher convention from the Java plugin/toolchain; setting it explicitly in this lesson makes clear where the chosen Java comes from.
 
-**Không nhầm JavaLauncher với JavaCompiler.** JavaCompile dùng compiler/toolchain; JavaExec chạy JVM. Cùng Java 17 toolchain thường giúp source/bytecode và runtime phù hợp, nhưng nếu một chương trình yêu cầu runtime khác, hãy ghi rõ điều đó.
+**Do not confuse `JavaLauncher` with `JavaCompiler`.** `JavaCompile` uses the compiler/toolchain; `JavaExec` launches a JVM. Sharing the Java 17 toolchain aligns source/bytecode with runtime, yet if a tool requires a different runtime, specify it explicitly.
 
-### JavaExec không phải chạy Java trong Gradle daemon
+### `JavaExec` Does Not Run Java Inside the Gradle Daemon
 
-Khi JavaExec được thực thi, Gradle khởi chạy **process Java riêng**. `System.exit(7)` trong main class làm JVM child thoát với mã 7; nó không nên được dùng để “thoát Gradle daemon”. Gradle nhận exit status và quyết định task thành công/thất bại theo cấu hình.
+When `JavaExec` runs, Gradle launches a **separate Java process**. Calling `System.exit(7)` in `main` exits the child JVM with code 7; it must not be relied on to "exit the Gradle daemon". Gradle receives the exit status and marks the task succeeded or failed accordingly.
 
-Đây là khác biệt lớn so với một task `doLast { SomeJavaClass.main(...) }` chạy trực tiếp trong Gradle daemon: cách gọi trực tiếp ấy chia sẻ classloader/process state, có thể gây tác dụng phụ và không cung cấp cách ly tương tự.
+This is a major difference from a task with `doLast { SomeJavaClass.main(...) }` running inside the Gradle daemon directly: direct invocation shares classloader/process state, risks side effects, and provides no process isolation.
 
-## 5. Exec: task chạy công cụ bất kỳ của hệ điều hành
+## 5. `Exec`: Task for Running Any OS Executable
 
 ```groovy
 tasks.register('checkGit', Exec) {
@@ -227,14 +227,14 @@ tasks.register('checkGit', Exec) {
 }
 ```
 
-Task trên:
+This task:
 
-- Không cần Java source set.
-- Phụ thuộc vào việc Git có thể được tìm thấy ở máy chạy Gradle.
-- Không có output deterministic về số phiên bản Git, vì version được cài ở mỗi máy khác nhau.
-- Trả về exit status của child process cho Gradle.
+- Needs no Java source set.
+- Depends on Git being discoverable on the machine running Gradle.
+- Has no deterministic Git version output, since installed versions vary by machine.
+- Returns the child process's exit status to Gradle.
 
-Một trường hợp khác: chạy một Java main class bằng Exec.
+Another case: running a Java main class using `Exec`.
 
 ```groovy
 tasks.register('runJavaManually', Exec) {
@@ -251,27 +251,27 @@ tasks.register('runJavaManually', Exec) {
 }
 ```
 
-Đây là **mảnh minh họa không độc lập**. Nó giả định `java` trên `PATH` đúng phiên bản, class `demo.Tool` tồn tại và `classes` được cấu hình. So với JavaExec, bạn đang tự xây dựng lệnh `java -cp ...` bằng tay.
+This is a **non-standalone illustrative snippet**. It assumes `java` on `PATH` has the right version, `demo.Tool` exists, and `classes` is configured. Compared to `JavaExec`, you are building `java -cp ...` manually.
 
-**Rủi ro:** khi Gradle JavaCompile dùng toolchain Java 17 nhưng `PATH` trỏ `java` của JDK 11, Exec có thể fail với `UnsupportedClassVersionError`. Đây không phải lỗi của Java 17 source hay Gradle compiler; nó là lỗi **runtime Java khác compiler**.
+**Risk:** when Gradle `JavaCompile` uses a Java 17 toolchain while `PATH` points `java` to JDK 11, `Exec` can fail with `UnsupportedClassVersionError`. That is not a bug in Java 17 source or the Gradle compiler; it is a **Java runtime mismatching the compiler**.
 
-### `Exec` không có `mainClass`, `classpath` và `javaLauncher` như JavaExec
+### `Exec` Does Not Have `JavaExec`'s `mainClass`, `classpath`, or `javaLauncher`
 
-Không viết:
+Do not write:
 
 ```groovy
-// Anti-pattern: Exec không cung cấp DSL JavaExec.
+// Anti-pattern: Exec does not provide JavaExec DSL properties.
 tasks.register('badExample', Exec) {
     mainClass = 'demo.Tool'
     classpath = sourceSets.main.runtimeClasspath
 }
 ```
 
-`Exec` chỉ biết executable + arguments. Muốn chạy Java, chọn JavaExec hoặc tự truyền `-cp` và main class như arguments của executable `java`. Với task Exec dùng Java, vẫn có thể **lấy đường dẫn Java từ Java toolchain** bằng `javaToolchains.launcherFor(...).get().executablePath`; đây là cách được dùng trong lab đầy đủ.
+`Exec` understands only `executable` + `args`. To run Java, choose `JavaExec` or pass `-cp` and the main class as arguments to the `java` executable. Even in an `Exec` task running Java, you can still **obtain the Java executable path from the Java toolchain** via `javaToolchains.launcherFor(...).get().executablePath`; the full lab demonstrates this.
 
-## 6. Khi nào nên dùng `application` plugin thay vì tạo JavaExec mới?
+## 6. When to Use the `application` Plugin Instead of Creating a Custom `JavaExec`
 
-Nếu dự án chỉ cần chạy ứng dụng có main class tiêu chuẩn, Application plugin là lựa chọn tự nhiên:
+If a project simply needs to run an application with a standard main class, the Application plugin is the natural choice:
 
 ```groovy
 plugins {
@@ -284,7 +284,7 @@ application {
 }
 ```
 
-Sau đó:
+Then:
 
 ```bash
 ./gradlew run
@@ -292,14 +292,14 @@ Sau đó:
 ./gradlew distZip
 ```
 
-- `run` là task **JavaExec** do Application plugin tạo.
-- `installDist` tạo layout cài đặt với start scripts/runtime libraries.
-- `distZip` đóng gói distribution.
-- `applicationDefaultJvmArgs` ảnh hưởng cấu hình mặc định của application/start scripts theo plugin.
+- `run` is a **`JavaExec`** task created by the Application plugin.
+- `installDist` generates an install layout with start scripts and runtime libraries.
+- `distZip` packages a distribution archive.
+- `applicationDefaultJvmArgs` configures default JVM args for the application/start scripts per the plugin.
 
-Nên tạo **custom JavaExec task** khi bạn muốn chạy một **main class khác** (ví dụ tool kiểm tra schema), chạy thêm một mode riêng, hoặc tổ chức task pipeline rõ ràng mà không biến công cụ nội bộ thành main application.
+Create a **custom `JavaExec` task** when running a **different main class** (such as a schema validation tool), running an alternate mode, or organizing an explicit task pipeline without turning an internal utility into the main application.
 
-Ví dụ:
+Example:
 
 ```groovy
 tasks.register('checkSchema', JavaExec) {
@@ -309,22 +309,22 @@ tasks.register('checkSchema', JavaExec) {
 }
 ```
 
-Mảnh này chỉ chạy được nếu `demo.SchemaChecker` tồn tại và file `config/schema.json` được cung cấp. Đừng kết luận rằng `run` và `checkSchema` có cùng role: một task phục vụ người dùng cuối, task kia phục vụ build/verification.
+This snippet runs only if `demo.SchemaChecker` exists and `config/schema.json` is provided. Do not assume `run` and `checkSchema` share the same role: one serves end users, the other serves build/verification.
 
-## 7. Java 17, JVM của Gradle và executable của Exec là ba thứ có thể khác nhau
+## 7. Java 17, Gradle's JVM, and `Exec`'s Executable Can All Differ
 
-Một build có thể có:
+A build can simultaneously involve:
 
 ```text
 Gradle daemon JVM:       JDK 21
-JavaCompile compiler:    JDK 17 qua toolchain
-JavaExec child JVM:      JDK 17 qua javaLauncher
-Exec gọi "java":         JDK 11 từ PATH nếu không cấu hình
+JavaCompile compiler:    JDK 17 via toolchain
+JavaExec child JVM:      JDK 17 via javaLauncher
+Exec calling "java":     JDK 11 from PATH if unconfigured
 ```
 
-Wrapper cố định **Gradle distribution**; nó **không cố định tự động Java executable** mà mọi task Exec gọi. Java toolchain cố định cách Gradle chọn compiler/launcher cho Java tasks; nó không tự sửa `PATH` của mọi lệnh CLI.
+The Wrapper pins the **Gradle distribution**; it **does not automatically pin the Java executable** invoked by `Exec` tasks. Java toolchains pin how Gradle chooses compilers/launchers for Java tasks; they do not modify `PATH` for arbitrary CLI commands.
 
-Cách kiểm tra:
+How to check:
 
 ```bash
 ./gradlew --version
@@ -332,26 +332,26 @@ Cách kiểm tra:
 java -version
 ```
 
-- `./gradlew --version` cho biết Gradle version và môi trường JVM chạy invocation/daemon theo thông tin Gradle phiên bản tương ứng.
-- `javaToolchains` liệt kê Java installations Gradle phát hiện, giúp tìm JDK 17.
-- `java -version` chạy lệnh `java` trên shell `PATH` đang có, không nhất thiết trùng với toolchain.
-- Trong CI, có thể dùng một JDK tương thích để chạy Gradle daemon và JDK 17 dành cho JavaCompile/JavaExec.
+- `./gradlew --version` shows the Gradle version and the JVM environment running the invocation/daemon per that Gradle version.
+- `javaToolchains` lists Java installations discovered by Gradle, helping locate JDK 17.
+- `java -version` invokes `java` on your current shell `PATH`, which may differ from the toolchain.
+- In CI, you can run the Gradle daemon on one compatible JDK while targeting JDK 17 for `JavaCompile`/`JavaExec`.
 
-**Đừng giả định Gradle tự tải JDK 17.** Toolchain auto-download chỉ hoạt động khi có **toolchain resolver/provisioning hợp lệ** cho phiên bản Gradle đang dùng. Trong lab này, bạn có thể cài JDK 17 sẵn để tránh phụ thuộc vào cơ chế tải toolchain.
+**Do not assume Gradle automatically downloads JDK 17.** Toolchain auto-download works only when a **valid toolchain resolver/provisioning plugin** is configured for your Gradle version. In this lab, having JDK 17 installed locally avoids relying on toolchain download mechanisms.
 
-## 8. Lab chạy được: cùng một Java 17 tool qua JavaExec và Exec
+## 8. Runnable Lab: Running the Same Java 17 Tool via `JavaExec` and `Exec`
 
-Mục tiêu: chạy một chương trình có **Java record** (xác nhận Java 17), đọc resource từ classpath, đọc application arguments, JVM system property và environment variable. Sau đó cấu hình **hai Gradle tasks** để đầu ra giống hệt nhau.
+Goal: run a program using a **Java `record`** (confirming Java 17), reading a resource from the classpath, and reading application arguments, a JVM system property, and an environment variable. Then configure **two Gradle tasks** to produce identical output.
 
-Điều kiện:
+Prerequisites:
 
-- JDK 17 đã được Gradle phát hiện.
-- Gradle Wrapper tương thích Java 17; ví dụ **Gradle 8.10.2**.
-- Không cần Maven Central vì ví dụ chỉ dùng Java/Gradle core APIs.
-- Dùng `./gradlew` trên Linux/macOS, `gradlew.bat` trên Windows.
-- Thư mục root chứa đủ các file bên dưới.
+- JDK 17 discovered by Gradle.
+- Gradle Wrapper compatible with Java 17; e.g., **Gradle 8.10.2**.
+- No Maven Central access needed since the example uses only Java/Gradle core APIs.
+- Use `./gradlew` on Linux/macOS and `gradlew.bat` on Windows.
+- Root directory contains all files listed below.
 
-### 8.1. Cây thư mục
+### 8.1. Directory Tree
 
 ```text
 external-tool-lab/
@@ -373,13 +373,13 @@ external-tool-lab/
                 └── banner.txt
 ```
 
-Các file Wrapper phải là file thật do Gradle tạo, không tự giả lập file `gradle-wrapper.jar`. Nếu là project mới chưa có Wrapper và máy đã cài Gradle tương thích:
+The Wrapper files must be real files generated by Gradle, not placeholder `gradle-wrapper.jar` stubs. For a new project without a Wrapper and with a compatible Gradle installed:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2 --distribution-type bin
 ```
 
-Chạy lệnh này **một lần** và commit Wrapper vào version control; với dự án nhóm đã có Wrapper, không tự nâng/hạ Gradle version khi chưa xác minh tương thích.
+Run this **once** and commit the Wrapper to version control; in a team project that already has a Wrapper, never upgrade/downgrade the Gradle version without verifying compatibility.
 
 ### 8.2. `settings.gradle`
 
@@ -387,7 +387,7 @@ Chạy lệnh này **một lần** và commit Wrapper vào version control; vớ
 rootProject.name = 'external-tool-lab'
 ```
 
-### 8.3. `build.gradle` — toàn bộ Groovy DSL
+### 8.3. `build.gradle` — Complete Groovy DSL
 
 ```groovy
 plugins {
@@ -405,7 +405,7 @@ tasks.withType(JavaCompile).configureEach {
     options.release = 17
 }
 
-// Provider cho cùng một Java 17 launcher.
+// Provider for the same Java 17 launcher.
 def java17 = javaToolchains.launcherFor {
     languageVersion = JavaLanguageVersion.of(17)
 }
@@ -431,11 +431,11 @@ tasks.register('runViaExec', Exec) {
 
     dependsOn tasks.named('classes')
 
-    // Exec tự nó không biết Java toolchain.
-    // Lấy executable từ cùng JavaLauncher dùng bởi JavaExec.
+    // Exec by itself does not know Java toolchains.
+    // Obtain the executable from the same JavaLauncher used by JavaExec.
     executable = java17.get().executablePath.asFile.absolutePath
 
-    // Tự xây dựng java -D... -cp ... MainClass appArgs
+    // Manually construct java -D... -cp ... MainClass appArgs
     args(
         '-Ddemo.label=lab',
         '-cp',
@@ -449,18 +449,18 @@ tasks.register('runViaExec', Exec) {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `java` plugin cung cấp `sourceSets`, `compileJava`, `processResources` và `classes`.
-- `java.toolchain` và `options.release` hướng quá trình biên dịch tới Java 17.
-- `java17` là **Provider<JavaLauncher>**; hai task đều dùng launcher của JDK 17.
-- `runViaJavaExec` dùng `mainClass`, `classpath`, `systemProperty` và `args` có semantics Java.
-- `runViaExec` phải tự xây `java -Ddemo.label=lab -cp <classpath> demo.Tool one two` dưới dạng danh sách arguments.
-- `sourceSets.main.runtimeClasspath.asPath` tạo chuỗi classpath với dấu phân cách phù hợp OS (ví dụ `:` trên Unix và `;` trên Windows).
-- `dependsOn classes` bảo đảm `Tool.class` và resource đã được chuẩn bị trước khi process chạy.
-- `java17.get()` nằm **trong configuration action của Exec task** để lấy đường dẫn executable khi task được cấu hình. Với workflow rất lớn hoặc yêu cầu lazy tối đa, có thể thiết kế typed custom task có JavaLauncher `@Internal`/Provider và thực thi qua `ExecOperations` ở task action; không được chuyển lệnh gọi executable sang top-level lúc mọi Gradle invocation.
+- The `java` plugin provides `sourceSets`, `compileJava`, `processResources`, and `classes`.
+- `java.toolchain` and `options.release` target compilation to Java 17.
+- `java17` is a **`Provider<JavaLauncher>`**; both tasks use the JDK 17 launcher.
+- `runViaJavaExec` uses `mainClass`, `classpath`, `systemProperty`, and `args` with Java-aware semantics.
+- `runViaExec` must manually assemble `java -Ddemo.label=lab -cp <classpath> demo.Tool one two` as an argument list.
+- `sourceSets.main.runtimeClasspath.asPath` formats the classpath string with the OS-appropriate separator (`:` on Unix, `;` on Windows).
+- `dependsOn classes` ensures `Tool.class` and resources are prepared before launching the process.
+- `java17.get()` sits **inside the `Exec` task's configuration action**, fetching the executable path when the task is configured. For huge workflows or maximum laziness, you can design a typed custom task holding a `@Internal`/`Provider<JavaLauncher>` and execute via `ExecOperations` in the task action; never move executable lookups to the top level of every Gradle invocation.
 
-**Lưu ý kỹ thuật:** file `Tool.java` có resource dependency, vì vậy classpath không được chỉ là file `Tool.class`; Gradle `runtimeClasspath` cùng `classes` sẽ làm resource có sẵn trên runtime classpath.
+**Technical note:** `Tool.java` has a resource dependency, so the classpath cannot be just `Tool.class`; Gradle's `runtimeClasspath` combined with `classes` ensures resources are available on the runtime classpath.
 
 ### 8.4. `src/main/java/demo/Tool.java`
 
@@ -512,34 +512,34 @@ public final class Tool {
 }
 ```
 
-Đây là mã Java 17 hợp lệ:
+This is valid Java 17 code:
 
-- **`record Context`** dùng syntax chính thức của Java 17.
-- Resource `/demo/banner.txt` được đọc **từ classpath**, không phụ thuộc working directory.
-- `demo.label` là **JVM system property**, truyền bằng `systemProperty` trong JavaExec hoặc `-Ddemo.label=lab` trong Exec.
-- `GRADLE_LESSON_CHANNEL` là **environment variable** của process.
-- `args` là application arguments.
-- `Runtime.version().feature()` cho biết **phiên bản major của JVM đang thực thi Java main**, khác với Gradle daemon JVM.
-- `--fail` là nhánh thử nghiệm có chủ đích; trong lần chạy bình thường task không có argument này.
+- **`record Context`** uses official Java 17 syntax.
+- Resource `/demo/banner.txt` is loaded **from the classpath**, independent of working directory.
+- `demo.label` is a **JVM system property**, passed via `systemProperty` in `JavaExec` or `-Ddemo.label=lab` in `Exec`.
+- `GRADLE_LESSON_CHANNEL` is a process **environment variable**.
+- `args` are application arguments.
+- `Runtime.version().feature()` reports the **major version of the JVM running Java `main`**, distinct from the Gradle daemon JVM.
+- `--fail` is an intentional test branch; normal task runs do not pass this argument.
 
 ### 8.5. `src/main/resources/demo/banner.txt`
 
-Nội dung file chính xác:
+Exact file contents:
 
 ```text
 gradle-resource
 ```
 
-File có thể có newline ở cuối; Java code dùng `.trim()` nên stdout vẫn ổn định. Hãy lưu file bằng UTF-8.
+The file may have a trailing newline; Java code calls `.trim()`, keeping stdout stable. Save the file in UTF-8.
 
-### 8.6. Chạy hai task qua Wrapper
+### 8.6. Running Both Tasks via the Wrapper
 
 ```bash
 ./gradlew -q runViaJavaExec
 ./gradlew -q runViaExec
 ```
 
-**Stdout do Java main in ra** trong **cả hai lệnh** là:
+**Stdout printed by Java `main`** in **both commands** is:
 
 ```text
 banner=gradle-resource
@@ -548,26 +548,26 @@ args=one,two
 javaFeature=17
 ```
 
-Nếu bạn chạy **cả hai task trong cùng một invocation**:
+If you run **both tasks in a single invocation**:
 
 ```bash
 ./gradlew -q runViaJavaExec runViaExec
 ```
 
-thì hai đoạn output có thể xuất hiện liên tiếp, mỗi task in **bốn dòng** như trên. Không cần coi task JavaExec và Exec đang chạy song song; Gradle quyết định execution order theo task graph và các quy tắc scheduling. Nếu muốn thứ tự tường minh cho task tích hợp, hãy dùng dependency/ordering relationship có lý do thay vì dựa vào thứ tự liệt kê mọi tình huống.
+the two outputs appear consecutively, each printing the **four lines** above. Do not assume `JavaExec` and `Exec` run in parallel or fixed order without rules; Gradle decides execution order from the task graph and scheduling rules. If you need strict ordering for integration tasks, declare explicit dependencies/ordering relationships with clear rationale instead of relying on command-line task order in every situation.
 
-Với Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat -q runViaJavaExec
 .\gradlew.bat -q runViaExec
 ```
 
-**Không dùng `java -cp src/main/java demo.Tool`** để giả vờ chạy class đã biên dịch. Java source cần được biên dịch; Gradle đặt `.class` trong `build/classes/java/main` và resources trong output của `processResources`.
+**Never run `java -cp src/main/java demo.Tool`** pretending to run a compiled class. Java source must be compiled; Gradle places `.class` files in `build/classes/java/main` and resources in `processResources` output.
 
-### 8.7. Mã Java chạy độc lập bằng `javac`/`java`
+### 8.7. Running the Java Code Independently via `javac`/`java`
 
-Để phân biệt Gradle orchestration với Java compiler/runtime, trên Linux/macOS:
+To separate Gradle orchestration from the Java compiler/runtime, on Linux/macOS:
 
 ```bash
 mkdir -p manual-classes/demo
@@ -576,7 +576,7 @@ cp src/main/resources/demo/banner.txt manual-classes/demo/banner.txt
 java -Ddemo.label=manual -cp manual-classes demo.Tool one two
 ```
 
-**Nếu** máy đang dùng Java 17 và biến môi trường `GRADLE_LESSON_CHANNEL` không được thiết lập trong shell, Java in:
+**If** the machine uses Java 17 and `GRADLE_LESSON_CHANNEL` is unset in the shell, Java prints:
 
 ```text
 banner=gradle-resource
@@ -585,9 +585,9 @@ args=one,two
 javaFeature=17
 ```
 
-Lần chạy trực tiếp **không tự kế thừa** `environment 'GRADLE_LESSON_CHANNEL', 'training'` của Gradle task. Giá trị `manual` cũng do chính bạn truyền qua `-Ddemo.label=manual`, không lấy từ `build.gradle`.
+A direct run **does not automatically inherit** `environment 'GRADLE_LESSON_CHANNEL', 'training'` from the Gradle task. Likewise, `manual` came from your `-Ddemo.label=manual` flag, not `build.gradle`.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force manual-classes/demo | Out-Null
@@ -596,15 +596,15 @@ Copy-Item src/main/resources/demo/banner.txt manual-classes/demo/banner.txt
 java -Ddemo.label=manual -cp manual-classes demo.Tool one two
 ```
 
-Với lệnh thủ công, phải đảm bảo `javac`/`java` trên `PATH` đều là JDK 17 tương ứng. Tác vụ Gradle ở mục 8.3 đã chọn JavaLauncher riêng nên không phụ thuộc lựa chọn đó của terminal.
+With manual commands, ensure `javac`/`java` on `PATH` are both JDK 17. The Gradle tasks in Section 8.3 selected their own `JavaLauncher`, making them independent of the terminal's `PATH`.
 
-### 8.8. Kiểm chứng bước processResources
+### 8.8. Verifying the `processResources` Step
 
 ```bash
 ./gradlew clean classes
 ```
 
-Các output chính cần tìm:
+Main outputs to verify:
 
 ```text
 build/classes/java/main/demo/Tool.class
@@ -612,19 +612,19 @@ build/classes/java/main/demo/Tool$Context.class
 build/resources/main/demo/banner.txt
 ```
 
-Đây là **đường dẫn đầu ra kỳ vọng** của Java plugin khi chưa tùy chỉnh build layout. `Tool$Context.class` là nested record class. `classes` đảm bảo cả Java compilation lẫn resource processing phù hợp của main source set.
+These are the **expected output paths** of the Java plugin under the default build layout. `Tool$Context.class` is the nested record class. `classes` ensures both Java compilation and resource processing for the `main` source set.
 
-Nếu bạn xóa `banner.txt` khỏi `src/main/resources/demo`, Java vẫn có thể biên dịch thành công vì class không cần tài nguyên ở compile time. Nhưng khi chạy JavaExec/Exec, ứng dụng sẽ ném `IllegalStateException("Missing demo/banner.txt")` và Gradle task thất bại. Đây là minh họa rõ **compile thành công không đảm bảo runtime resources đã đầy đủ**.
+If you delete `banner.txt` from `src/main/resources/demo`, Java still compiles successfully because the class does not need the resource at compile time. Yet when running `JavaExec`/`Exec`, the app throws `IllegalStateException("Missing demo/banner.txt")` and the Gradle task fails. This clearly illustrates that **successful compilation does not guarantee runtime resources are present**.
 
-## 9. Bản Kotlin DSL của lab
+## 9. Kotlin DSL Version of the Lab
 
-Thay **`settings.gradle`** bằng **`settings.gradle.kts`**:
+Replace **`settings.gradle`** with **`settings.gradle.kts`**:
 
 ```kotlin
 rootProject.name = "external-tool-lab"
 ```
 
-Thay **`build.gradle`** bằng **`build.gradle.kts`**:
+Replace **`build.gradle`** with **`build.gradle.kts`**:
 
 ```kotlin
 plugins {
@@ -680,29 +680,29 @@ tasks.register<Exec>("runViaExec") {
 }
 ```
 
-Kotlin có khác biệt cú pháp:
+Kotlin has syntactic differences:
 
-- `tasks.register<JavaExec>(...)` và `tasks.register<Exec>(...)` dùng generic type.
-- `sourceSets.main.get().runtimeClasspath` lấy FileCollection từ main SourceSet.
-- `mainClass.set("demo.Tool")` và `javaLauncher.set(java17)` dùng Property/Provider API.
-- `options.release.set(17)` dùng Gradle Property trong Kotlin DSL.
-- `args(...)`, `environment(...)`, `systemProperty(...)` truyền nhiều tham số bằng call cú pháp Kotlin.
+- `tasks.register<JavaExec>(...)` and `tasks.register<Exec>(...)` use generic type arguments.
+- `sourceSets.main.get().runtimeClasspath` retrieves the `FileCollection` from the main `SourceSet`.
+- `mainClass.set("demo.Tool")` and `javaLauncher.set(java17)` use the Property/Provider API.
+- `options.release.set(17)` uses a Gradle Property in Kotlin DSL.
+- `args(...)`, `environment(...)`, `systemProperty(...)` pass arguments using Kotlin function-call syntax.
 
-Java source và file resource **không đổi**. Với JDK/toolchain 17, stdout kỳ vọng của hai task vẫn là đúng bốn dòng trong mục 8.6.
+Java source and resource files **stay unchanged**. With JDK/toolchain 17, expected stdout for both tasks remains the exact four lines in Section 8.6.
 
-Không giữ hai bản Groovy/Kotlin build script với kỳ vọng Gradle sẽ trộn cấu hình. Hãy chọn một DSL cho lab hoặc tạo hai bản copy riêng nếu cần so sánh.
+Do not keep both Groovy and Kotlin build scripts expecting Gradle to merge them. Pick one DSL for the lab or create two separate copies when comparing.
 
-## 10. `args`, `jvmArgs`, system properties: ba loại tham số khác nhau
+## 10. `args`, `jvmArgs`, System Properties: Three Distinct Parameter Types
 
-Giả sử ứng dụng Java đọc:
+Suppose a Java application reads:
 
 ```java
 System.getProperty("demo.label")
 System.getenv("GRADLE_LESSON_CHANNEL")
-// Và nhận String[] args trong main(String[] args)
+// And receives String[] args in main(String[] args)
 ```
 
-Với **JavaExec**:
+With **`JavaExec`**:
 
 ```groovy
 tasks.register('demo', JavaExec) {
@@ -716,7 +716,7 @@ tasks.register('demo', JavaExec) {
 }
 ```
 
-Với **Exec** gọi Java:
+With **`Exec`** invoking Java:
 
 ```groovy
 tasks.register('demoExec', Exec) {
@@ -730,33 +730,33 @@ tasks.register('demoExec', Exec) {
 }
 ```
 
-Hai snippet này **không độc lập**: cần `java` plugin, class `demo.Tool` và `classes` được tạo. Với Exec, không dùng `jvmArgs` như thể nó là JavaExec; tham số `-Xmx` và `-D` phải là **arguments đứng trước tên main class** trong lệnh `java`.
+These two snippets are **not standalone**: they require the `java` plugin, `demo.Tool`, and `classes` prepared. With `Exec`, do not try to use `jvmArgs` as if it were `JavaExec`; `-Xmx` and `-D` flags must be passed as **arguments placed before the main class name** in the `java` command.
 
-### Vị trí của JVM flags quan trọng
+### Position of JVM Flags Matters
 
-Lệnh đúng:
+Correct command:
 
 ```bash
 java -Xmx256m -Ddemo.label=lab -cp build/classes/java/main demo.Tool one two
 ```
 
-Lệnh này để JVM xử lý `-Xmx`, `-D`, `-cp`, rồi truyền `one`, `two` cho `main`.
+This tells the JVM to parse `-Xmx`, `-D`, and `-cp`, then pass `one`, `two` to `main`.
 
-Nếu đặt `-Ddemo.label=lab` **sau** `demo.Tool`:
+If `-Ddemo.label=lab` is placed **after** `demo.Tool`:
 
 ```bash
 java -cp build/classes/java/main demo.Tool -Ddemo.label=lab
 ```
 
-thì `-Ddemo.label=lab` thường trở thành **argument của ứng dụng**, không đặt system property cho JVM. Trong code lab, `System.getProperty("demo.label","unset")` sẽ nhận `unset` nếu không có thiết lập khác.
+then `-Ddemo.label=lab` becomes an **application argument**, not a JVM system property. In the lab code, `System.getProperty("demo.label","unset")` will return `unset` unless set elsewhere.
 
-### Gradle command-line `-D` không tự cấp property cho JVM ứng dụng
+### Gradle Command-Line `-D` Does Not Automatically Pass Properties to the App JVM
 
 ```bash
 ./gradlew runViaJavaExec -Ddemo.label=from-gradle
 ```
 
-Tùy cách Gradle xử lý command-line system properties, flag trên hướng tới **Gradle invocation/JVM**, không tự override `systemProperty 'demo.label','lab'` đã đặt trên JavaExec. Muốn truyền giá trị vào child JVM, hãy map có chủ đích:
+Per Gradle's handling of command-line system properties, that flag targets the **Gradle invocation/JVM** and does not automatically override `systemProperty 'demo.label','lab'` configured on `JavaExec`. To pass a value into the child JVM, map it explicitly:
 
 ```groovy
 tasks.register('runWithInput', JavaExec) {
@@ -769,11 +769,11 @@ tasks.register('runWithInput', JavaExec) {
 }
 ```
 
-Snippet này cho thấy nguồn `-PtoolLabel=...`; nó không là project lab đầy đủ và `.get()` trong configuration action đọc giá trị sớm hơn nhu cầu lý tưởng. Trong custom task hiện đại, **ưu tiên Provider wiring** và thực hiện mapping khi task cần giá trị, nhưng bất kể cách nào phải định nghĩa rõ input là `toolLabel`, không dựa vào việc `-D` từ Gradle truyền đi ngầm.
+This snippet illustrates sourcing from `-PtoolLabel=...`; it is not a full lab project, and calling `.get()` inside the configuration action resolves the property earlier than ideal. In modern custom tasks, **prefer `Provider` wiring** and perform mapping only when the task needs the value—either way, explicitly define the `toolLabel` input rather than relying on implicit `-D` forwarding from Gradle.
 
-## 11. JavaExec với Java modules, main class và classpath
+## 11. `JavaExec` with Java Modules, Main Class, and Classpath
 
-Với Java 9+ module system, ngoài `mainClass`, JavaExec có thể cần `mainModule`, module-path và các options liên quan khi project sử dụng **JPMS**. Ví dụ khái niệm:
+With the Java 9+ module system, beyond `mainClass`, `JavaExec` may need `mainModule`, module-path, and related options when a project uses **JPMS**. Conceptual example:
 
 ```groovy
 tasks.register('runModularTool', JavaExec) {
@@ -783,17 +783,17 @@ tasks.register('runModularTool', JavaExec) {
 }
 ```
 
-Đây là **mảnh minh họa**; muốn chạy cần có `module-info.java` khai báo module tương ứng và cấu hình module path/runtime phù hợp. Đừng tự thêm `mainModule` vào project classpath thông thường chỉ để chữa lỗi `ClassNotFoundException`.
+This is an **illustrative snippet**; running it requires a `module-info.java` declaring the module and proper module path/runtime configuration. Never add `mainModule` to a regular classpath project merely to work around `ClassNotFoundException`.
 
-### Main class và package phải khớp
+### Main Class and Package Must Match
 
-Nếu file:
+If the file:
 
 ```text
 src/main/java/demo/Tool.java
 ```
 
-có:
+contains:
 
 ```java
 package demo;
@@ -802,21 +802,21 @@ public class Tool {
 }
 ```
 
-thì tên dùng trong `mainClass` là **`demo.Tool`**, không phải `Tool`, `demo/Tool` hay đường dẫn tới `.java`. `JavaExec` không tự suy diễn package nếu bạn chỉ cung cấp file source.
+then the name used in `mainClass` is **`demo.Tool`**, not `Tool`, `demo/Tool`, or a path to `.java`. `JavaExec` does not infer the package if you supply a source file path.
 
-### Classpath và resource classpath
+### Classpath and Resource Classpath
 
-`classpath = sourceSets.main.runtimeClasspath` thường cung cấp:
+`classpath = sourceSets.main.runtimeClasspath` normally supplies:
 
-- `build/classes/java/main` đã biên dịch.
-- `build/resources/main` sau processResources.
-- Các runtime library dependencies của main source set.
+- Compiled `build/classes/java/main`.
+- `build/resources/main` from `processResources`.
+- Runtime library dependencies of the `main` source set.
 
-Nếu tự chuyển nó thành một danh sách đường dẫn hoặc một file JAR duy nhất, bạn có nguy cơ bỏ sót resources/transitive dependencies. Với `Exec`, việc chuyển FileCollection thành `.asPath` là một thao tác vì `java` executable nhận **chuỗi classpath** sau `-cp`.
+Converting this manually into a list of paths or a single JAR file risks omitting resources or transitive dependencies. With `Exec`, converting the `FileCollection` via `.asPath` is required because the `java` executable expects a **classpath string** after `-cp`.
 
-## 12. Thực thi công cụ ngoài không phải Java
+## 12. Executing Non-Java External Tools
 
-Ví dụ chương trình phổ biến: Git, Node, Python, protoc, OpenAPI generator. Gradle `Exec` có thể chạy chúng, nhưng **không bảo đảm chúng đã được cài**:
+Common examples: Git, Node, Python, `protoc`, OpenAPI generator. Gradle `Exec` can run them, yet **does not guarantee they are installed**:
 
 ```groovy
 tasks.register('gitVersion', Exec) {
@@ -832,35 +832,35 @@ tasks.register('nodeVersion', Exec) {
 }
 ```
 
-Các ví dụ này là **task hợp lệ về cú pháp** khi tool tồn tại trên PATH. Output version thay đổi theo máy nên không ghi một stdout cố định. Nếu công cụ là compiler/protoc được package bằng một plugin Gradle chuyên dụng, hãy cân nhắc **plugin của hệ sinh thái** thay vì tự ghép command line thủ công: plugin có thể quản lý downloads, task dependencies, inputs/outputs và tương thích nhiều hệ điều hành tốt hơn.
+These examples are **syntactically valid tasks** when the tools exist on `PATH`. Version output varies by machine, so no fixed stdout should be documented. When a tool such as a compiler/`protoc` is wrapped by a dedicated Gradle plugin, consider the **ecosystem plugin** instead of building command lines by hand: plugins manage downloads, task dependencies, inputs/outputs, and cross-OS compatibility far better.
 
-### “Tool ở PATH” không phải hợp đồng tái lập
+### "Tool on `PATH`" Is Not a Reproducible Contract
 
-Khi hai lập trình viên có:
+When two developers and CI have:
 
 ```text
 Machine A: protoc 25.x
 Machine B: protoc 27.x
-CI:        protoc chưa cài
+CI:        protoc not installed
 ```
 
-cùng `tasks.register('generateProto', Exec) { executable = 'protoc' }` có thể tạo output khác hoặc không chạy được.
+the exact same `tasks.register('generateProto', Exec) { executable = 'protoc' }` can produce different outputs or fail to run.
 
-Các lựa chọn:
+Options:
 
-1. Cài và pin tool version trong môi trường được quản lý.
-2. Dùng container image có toolchain cố định.
-3. Dùng plugin Gradle có cơ chế provisioning tool theo version.
-4. Tải tool từ dependency configuration có metadata/checksum đáng tin, rồi trỏ executable tới file đã resolve.
-5. Ghi rõ yêu cầu OS/architecture và kiểm tra `--version` trước khi build release.
+1. Install and pin tool versions in a managed environment.
+2. Use container images with fixed toolchains.
+3. Use a Gradle plugin that provisions tools by pinned version.
+4. Resolve the tool from a dependency configuration with verified metadata/checksums and point `executable` to the resolved file.
+5. Document OS/architecture requirements and verify `--version` before release builds.
 
-**Đừng tự động tải và thực thi một file nhị phân lạ từ URL bất kỳ trong `doLast`.** Việc chạy chương trình ngoài là bề mặt supply-chain: cần nguồn tin cậy, xác thực nội dung và phân quyền phù hợp.
+**Never download and execute an unverified binary from an arbitrary URL inside `doLast`.** Running external programs is a supply-chain attack surface: enforce trusted sources, content verification, and minimal permissions.
 
-## 13. Hệ điều hành, quoting và shell khác nhau
+## 13. Operating Systems, Quoting, and Shell Differences
 
-Gradle Exec **không tự mở shell** để xử lý pipe, wildcard, redirection hoặc các toán tử shell nếu bạn chỉ truyền executable và arguments.
+Gradle `Exec` **does not launch a shell** to interpret pipes, wildcards, redirections, or shell operators when you supply only an executable and arguments.
 
-Ví dụ sai:
+Wrong example:
 
 ```groovy
 tasks.register('badGit', Exec) {
@@ -868,7 +868,7 @@ tasks.register('badGit', Exec) {
 }
 ```
 
-Gradle có thể cố tìm executable với tên chứa cả dấu cách. Ví dụ đúng:
+Gradle will try to find an executable whose filename contains spaces. Correct example:
 
 ```groovy
 tasks.register('goodGit', Exec) {
@@ -877,46 +877,46 @@ tasks.register('goodGit', Exec) {
 }
 ```
 
-Ví dụ khác:
+Another example:
 
 ```groovy
 args 'a file with spaces.txt'
 ```
 
-Đây là **một argument**, Gradle không tách phần tử thành từng từ. Bạn không cần tự thêm dấu ngoặc kép bên trong argument `'"a file with spaces.txt"'`; dấu quote lúc ấy có thể trở thành **ký tự của giá trị** được truyền tới tool.
+This is **a single argument**; Gradle does not split it on spaces. You do not add extra quotes inside the argument `'"a file with spaces.txt"'`; embedded quotes would become **literal characters in the value** passed to the tool.
 
-### Chỉ dùng shell khi thật sự cần shell syntax
+### Use a Shell Only When Shell Syntax Is Truly Needed
 
-Một script như:
+A script like:
 
 ```bash
 echo hello | tr a-z A-Z
 ```
 
-dùng **pipe** của shell, không phải một executable riêng. Nếu phải dùng Bash trên hệ Unix, bạn có thể gọi `bash` với `-c`, còn Windows sẽ cần cơ chế shell khác. Nhưng đây là **đoạn phụ thuộc môi trường**, không có bảo đảm chạy chéo nền tảng.
+uses a shell **pipe**, not a single executable. If Bash is required on Unix systems, you can invoke `bash` with `-c`, whereas Windows needs a different shell mechanism. However, that is **environment-dependent** with no cross-platform guarantee.
 
-**Ưu tiên** tách thành task/process có input và output rõ, hoặc dùng Java/file APIs thay cho shell pipe khi công việc đơn giản. Tránh ghép command `bash -c` từ dữ liệu người dùng: nếu input không được quote/validate đúng, có thể gây **command injection**.
+**Prefer** breaking work into tasks/processes with explicit inputs and outputs, or using Java/Gradle file APIs instead of shell pipes for simple tasks. Avoid interpolating user input into `bash -c`: unvalidated/unquoted input causes **command injection**.
 
-### Windows và Unix khác gì?
+### How Do Windows and Unix Differ?
 
-| Vấn đề | Linux/macOS | Windows |
+| Aspect | Linux/macOS | Windows |
 | --- | --- | --- |
-| Wrapper script | `./gradlew` | `gradlew.bat`, trong PowerShell thường `.\gradlew.bat` |
-| Phân cách classpath | `:` | `;` |
+| Wrapper script | `./gradlew` | `gradlew.bat`, in PowerShell usually `.\gradlew.bat` |
+| Classpath separator | `:` | `;` |
 | Shell syntax | `sh`/`bash` | `cmd.exe`/`PowerShell` |
-| Executable extension | Thường không có `.exe` | Thường có `.exe`/`.bat` |
-| Path case-sensitivity | Thường phân biệt hoa/thường | Thường không, tùy filesystem |
-| Permissions | File executable cần bit quyền phù hợp | Thường cơ chế quyền khác |
+| Executable extension | Usually no `.exe` | Usually `.exe`/`.bat` |
+| Path case-sensitivity | Usually case-sensitive | Usually case-insensitive, filesystem-dependent |
+| Permissions | Executable requires execute bit | Typically governed by different permission mechanisms |
 
-Trong lab Java 17, `java17.get().executablePath.asFile.absolutePath` trả executable Java của **toolchain trên OS hiện tại**, còn `sourceSets.main.runtimeClasspath.asPath` dùng dấu phân cách classpath tương ứng. Vì vậy dùng Provider/FileCollection phù hợp thường ít lỗi hơn tự dựng `bin/java` hoặc dấu `:` cứng.
+In the Java 17 lab, `java17.get().executablePath.asFile.absolutePath` yields the Java executable for the **current OS's toolchain**, and `sourceSets.main.runtimeClasspath.asPath` uses the OS-matching classpath separator. Using `Provider`/`FileCollection` APIs is far less error-prone than hardcoding `bin/java` or `:`.
 
-## 14. Input/output streams: khi tool cần stdin hoặc phải capture stdout
+## 14. Input/Output Streams: When a Tool Needs Stdin or Must Capture Stdout
 
-Một số tools đọc input từ stdin. Gradle `Exec`/`JavaExec` có thể cấu hình `standardInput`, `standardOutput` và `errorOutput`. Với tác vụ không tương tác, cần biết chính xác tool đọc dữ liệu từ đâu và trả dữ liệu về đâu.
+Some tools read input from stdin. Gradle `Exec`/`JavaExec` can configure `standardInput`, `standardOutput`, and `errorOutput`. For non-interactive tasks, be explicit about where the tool reads data from and writes data to.
 
-**Không phụ thuộc stdin tương tác của terminal** trong CI. Nếu tool chờ người dùng gõ password hoặc Enter, pipeline có thể bị treo hoặc thất bại.
+**Never rely on interactive terminal stdin** in CI. If a tool prompts for a password or Enter, the pipeline hangs or fails.
 
-Một ví dụ ở **bên trong custom task action** dùng `ExecOperations` để capture output:
+An example **inside a custom task action** using `ExecOperations` to capture output:
 
 ```groovy
 import org.gradle.api.DefaultTask
@@ -955,28 +955,28 @@ abstract class ProbeGitTask extends DefaultTask {
 tasks.register('probeGit', ProbeGitTask)
 ```
 
-Đây là **snippet** có thể thêm vào một `build.gradle` của project có Gradle phù hợp và Git trong PATH; nó không cần Java source từ lab. Stdout chứa version Git thật trên máy, vì vậy **không có expected version cố định**.
+This is a **snippet** you can add to a `build.gradle` in a project with a compatible Gradle version and Git on `PATH`; it does not depend on the lab's Java source. Stdout shows the machine's actual Git version, so **there is no fixed expected version**.
 
-Điểm đáng học:
+Key points to learn:
 
-- `ExecOperations` được Gradle **inject** vào custom task.
-- Process được chạy trong `@TaskAction`, không ở configuration phase.
-- `standardOutput` và `errorOutput` được capture riêng bằng streams trong action.
-- `ignoreExitValue=true` **chỉ để inspect** `result.exitValue`; task vẫn fail nếu code khác 0 vì custom task ném `GradleException`.
-- Với tool in quá nhiều dữ liệu, capture toàn bộ vào `ByteArrayOutputStream` có thể tốn RAM. Nên stream tới file output/stream được quản lý khi phù hợp.
-- Không log stdout/stderr vô điều kiện nếu tool có khả năng in secret/token.
+- `ExecOperations` is **injected** by Gradle into the custom task.
+- The process runs inside `@TaskAction`, not during the configuration phase.
+- `standardOutput` and `errorOutput` are captured separately using action-local streams.
+- `ignoreExitValue=true` is used **solely to inspect** `result.exitValue`; the task still fails on nonzero exit codes by throwing `GradleException`.
+- For tools emitting huge output, buffering everything in `ByteArrayOutputStream` consumes RAM; stream to a managed output file/stream when appropriate.
+- Never log stdout/stderr unconditionally if the tool can emit secrets/tokens.
 
-Trong task kiểm chứng định kỳ, việc chỉ in version Git không tạo một file output cacheable. Task vẫn có thể chạy mỗi lần được yêu cầu; không nên tuyên bố task `probeGit` là cacheable chỉ vì có `ExecOperations`.
+In a periodic verification task, merely printing Git's version creates no cacheable output file. The task can run whenever requested; do not mark `probeGit` cacheable merely because it uses `ExecOperations`.
 
-### Cấu hình stdin
+### Configuring Stdin
 
-Nếu tool hỗ trợ đọc qua stdin, bạn có thể cung cấp một `InputStream`. Với Gradle task mạnh về incremental build, hãy quản lý dữ liệu đó như **input của task** và khởi tạo stream ở execution time, đảm bảo stream được đóng đúng cách. Tránh mở `FileInputStream` cho dữ liệu lớn ở top-level script rồi giữ nó qua configuration cache hoặc nhiều invocation.
+If a tool reads from stdin, you can supply an `InputStream`. For Gradle tasks supporting incremental builds, model that data as a **task input** and open the stream at execution time, ensuring proper stream closure. Never open a `FileInputStream` for large data at the top level of a script and retain it across configuration cache or multiple invocations.
 
-Cách an toàn thường dễ hơn là **truyền đường dẫn file qua `args`**, để Gradle/Custom Task theo dõi file input bằng `@InputFile` và tool tự mở file.
+An easier, safer approach is **passing file paths via `args`**, letting Gradle/Custom Task track input files with `@InputFile` while the tool opens the file itself.
 
-## 15. Exit code: không che lỗi process
+## 15. Exit Codes: Do Not Mask Process Failures
 
-Lab có nhánh `--fail` được thiết kế trả mã 7:
+The lab includes a `--fail` branch designed to exit with code 7:
 
 ```java
 if (Arrays.asList(args).contains("--fail")) {
@@ -985,7 +985,7 @@ if (Arrays.asList(args).contains("--fail")) {
 }
 ```
 
-Bạn có thể thêm vào **`build.gradle` của lab** một task kiểm thử thất bại:
+You can add a failure-testing task to the **lab's `build.gradle`**:
 
 ```groovy
 tasks.register('runExpectedFailure', Exec) {
@@ -1000,54 +1000,54 @@ tasks.register('runExpectedFailure', Exec) {
 }
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew runExpectedFailure
 ```
 
-Child Java in trên stderr:
+The Java child prints to stderr:
 
 ```text
 tool-error=simulated
 ```
 
-Sau đó Gradle **đánh dấu task thất bại** vì process exit code 7. **Không coi `BUILD FAILED` là stdout cố định của Java**, vì đó là thông báo của Gradle, còn Java chỉ in dòng `tool-error=simulated`.
+Then Gradle **marks the task failed** because the process exited with code 7. **Do not treat `BUILD FAILED` as fixed Java stdout**, since that message comes from Gradle while Java printed only `tool-error=simulated`.
 
-### `ignoreExitValue` dùng khi nào?
+### When Should `ignoreExitValue` Be Used?
 
-Giả sử một tool được thiết kế trả:
+Suppose a tool is documented to return:
 
-- `0`: kiểm tra đạt.
-- `1`: tìm thấy chênh lệch hợp lệ để báo cáo.
-- `2`: lỗi nhập liệu không hợp lệ.
+- `0`: check passed.
+- `1`: valid differences found to report.
+- `2`: invalid input error.
 
-Trong trường hợp ấy, bạn có thể bật `ignoreExitValue=true`, lấy `ExecResult.exitValue`, rồi phân loại chính xác trong custom task. Nhưng đó phải là hợp đồng **có tài liệu** của tool; không thể áp dụng cho mọi CLI.
+In that case, you can set `ignoreExitValue=true`, read `ExecResult.exitValue`, and handle each code accurately inside a custom task. Yet that must be a **documented contract** of the tool, not applied blindly to every CLI.
 
-Nếu lệnh build thực sự bị lỗi như Java compile fail hoặc security scanner không chạy được, **đừng sửa bằng `ignoreExitValue=true` rồi để build xanh**. Điều đó tạo CI false positive.
+When a build step genuinely fails—such as a Java compile failure or a security scanner unable to run—**never "fix" it with `ignoreExitValue=true` to keep builds green**. That creates CI false positives.
 
-### Process không khởi chạy được khác process trả nonzero
+### Failing to Launch a Process vs. Returning Nonzero
 
-- **Không tìm thấy executable / permission denied / working dir sai:** process chưa chạy thành công; đây là lỗi **khởi chạy**.
-- **Executable chạy rồi trả exit code 7:** process đã chạy và tự báo thất bại.
-- **Tool treo:** process chưa thoát; cần xem interactive stdin, network hoặc timeout policy.
-- **Tool exit 0 nhưng kết quả sai:** cần kiểm tra artifact/output/semantic validation, không chỉ return code.
+- **Executable not found / permission denied / bad working dir:** process never launched successfully; this is a **startup failure**.
+- **Executable ran and exited with code 7:** process ran and reported failure.
+- **Tool hangs:** process never exited; inspect interactive stdin, network, or timeout policies.
+- **Tool exits 0 with wrong results:** inspect artifacts/outputs/semantic validation, not just return codes.
 
-Khi lỗi, nên ghi lại command **đã loại secrets**, tool version, working directory, exit status, stdout/stderr và task dependencies để chẩn đoán.
+When errors occur, log the command **with secrets scrubbed**, tool version, working directory, exit status, stdout/stderr, and task dependencies to diagnose.
 
-## 16. Task dependencies: chỉ chạy tool sau khi đủ đầu vào
+## 16. Task Dependencies: Run Tools Only After Inputs Are Ready
 
-Lệnh JavaExec cần classpath có classes/resources, vì vậy lab dùng:
+`JavaExec` needs a classpath containing classes and resources, so the lab uses:
 
 ```groovy
 dependsOn tasks.named('classes')
 ```
 
-Một cách khác là dùng FileCollection/Provider có **task dependencies được suy luận**, nhưng bạn phải biết rõ loại provider nào mang thông tin producer. Nếu bạn chuyển output task thành chuỗi đường dẫn quá sớm, Gradle có thể không suy ra dependency đó như mong đợi.
+Another option is using a `FileCollection`/`Provider` with **inferred task dependencies**, provided you know which provider types carry producer metadata. Converting task outputs to plain path strings too early can strip inferred dependencies.
 
-**Không suy từ việc “tôi đã chạy `./gradlew compileJava` hôm qua”** rằng task tool luôn có đầy đủ input. CI sạch hoặc developer khác có thể chưa có `build/classes` hay `build/resources`.
+**Never assume "I ran `./gradlew compileJava` yesterday"** so the tool task always has ready inputs. Clean CI or another developer's workspace may lack `build/classes` or `build/resources`.
 
-### `dependsOn` và `mustRunAfter` khác nhau
+### `dependsOn` and `mustRunAfter` Differ
 
 ```groovy
 tasks.named('runViaJavaExec') {
@@ -1055,7 +1055,7 @@ tasks.named('runViaJavaExec') {
 }
 ```
 
-`dependsOn` **thêm task dependency**: khi chạy `runViaJavaExec`, Gradle sẽ đưa `classes` vào graph.
+`dependsOn` **adds a task dependency**: running `runViaJavaExec` pulls `classes` into the graph.
 
 ```groovy
 tasks.named('runViaJavaExec') {
@@ -1063,78 +1063,78 @@ tasks.named('runViaJavaExec') {
 }
 ```
 
-`mustRunAfter` chỉ quy định **thứ tự khi cả hai tasks đã có trong graph**; nó **không tự thêm `classes`**. Vì thế thay `dependsOn` bằng `mustRunAfter` có thể khiến build sạch không chuẩn bị resources cần thiết.
+`mustRunAfter` governs **ordering only when both tasks are already in the graph**; it **does not add `classes`**. Replacing `dependsOn` with `mustRunAfter` can cause clean builds to run without prepared resources.
 
-`finalizedBy` dùng cho cleanup khi một task cần hành động kết thúc; nó cũng không phải thay thế cho producer–consumer dependency của classes.
+`finalizedBy` attaches cleanup when a task needs teardown actions; it likewise does not replace producer–consumer dependencies on `classes`.
 
-### Task tools sinh output nên khai báo đúng artifact
+### Tool Tasks Producing Outputs Must Declare Artifacts Properly
 
-Một CLI được gọi bằng Exec có thể ghi file:
+A CLI invoked via `Exec` might write a file:
 
 ```text
 build/generated/config.json
 ```
 
-Muốn Gradle incremental/caching hoạt động có căn cứ, cần mô hình:
+For Gradle incremental/caching features to work soundly, model:
 
-- **Input files**: khai báo bằng `@InputFile`, `@InputFiles` hoặc `inputs.file(...)` phù hợp.
-- **Input parameters**: khai báo bằng `@Input` hoặc `inputs.property(...)`.
-- **Output file/dir**: khai báo bằng `@OutputFile`, `@OutputDirectory` hoặc `outputs.file(...)`/`outputs.dir(...)`.
-- **Task dependencies**: downstream task tiêu thụ **Provider của output producer**, không chỉ hard-code đường dẫn.
-- **Working directory/env/tools**: nếu ảnh hưởng output, đưa vào hợp đồng input hoặc cơ chế quản lý tool/version phù hợp.
+- **Input files**: declared via `@InputFile`, `@InputFiles`, or `inputs.file(...)` appropriately.
+- **Input parameters**: declared via `@Input` or `inputs.property(...)`.
+- **Output file/dir**: declared via `@OutputFile`, `@OutputDirectory`, or `outputs.file(...)`/`outputs.dir(...)`.
+- **Task dependencies**: downstream tasks consume a **`Provider` of the producer output**, rather than hardcoding paths.
+- **Working directory/env/tools**: if they affect output, include them in input contracts or managed tool/versioning.
 
-**Lưu ý:** một task Exec chỉ in console thường **không có output file** để Gradle kết luận là UP-TO-DATE; không cần ép caching cho tác vụ luôn muốn chạy, chẳng hạn sanity check.
+**Note:** an `Exec` task that only prints to console usually has **no output file** for Gradle to consider `UP-TO-DATE`; do not force caching onto tasks meant to run every time, such as sanity checks.
 
-## 17. Tránh vòng lặp khi dùng JavaExec để sinh source/resources của cùng source set
+## 17. Avoiding Cycles When Using `JavaExec` to Generate Sources/Resources for the Same Source Set
 
-Một lỗi thiết kế tinh vi:
+A subtle design flaw:
 
-1. Bạn đặt Java generator ở `src/main/java`.
-2. Task `generateResources` kiểu JavaExec **phụ thuộc `classes`** để chạy generator.
-3. Bạn cấu hình `processResources` phụ thuộc `generateResources` vì muốn copy file do generator tạo.
-4. Nhưng `classes` vốn phụ thuộc `processResources`.
+1. You place a Java generator inside `src/main/java`.
+2. Task `generateResources` of type `JavaExec` **depends on `classes`** to run the generator.
+3. You configure `processResources` to depend on `generateResources` so it copies the generated file.
+4. Yet `classes` already depends on `processResources`.
 
-Bạn vừa tạo vòng:
+You just created a cycle:
 
 ```text
 classes -> processResources -> generateResources -> classes
 ```
 
-Gradle có thể báo **circular dependency**. Không sửa bằng cách vô hiệu hóa task checks; mô hình task graph đang sai.
+Gradle will report a **circular dependency**. Never work around this by disabling task checks; the task graph model itself is wrong.
 
-Các hướng thiết kế đúng:
+Sound redesigns:
 
-- **Tách generator thành source set riêng** (`codegen`) và chỉ compile generator source độc lập, rồi generate output cho main resources.
-- **Tách generator thành included build/plugin/tool artifact độc lập** đã được build trước đó.
-- **Dùng Copy/Sync/ProcessResources** khi mục tiêu chỉ là biến đổi/copy tệp, không cần chạy Java.
-- **Gắn generated output directory theo Provider** vào source sets/downstream tasks, để Gradle biết ai tạo file và khi nào.
-- **Không cho generator phụ thuộc vào chính resources mà nó đang sản xuất**.
+- **Separate the generator into its own source set** (`codegen`), compile generator sources independently, and then generate outputs for main resources.
+- **Separate the generator into an included build / plugin / standalone tool artifact** built ahead of time.
+- **Use `Copy`/`Sync`/`ProcessResources`** when the task merely transforms/copies files without needing Java execution.
+- **Attach generated output directories via `Provider`** to source sets/downstream tasks so Gradle knows who creates each file and when.
+- **Never make a generator depend on the very resources it produces.**
 
-Trong lab ở mục 8, JavaExec/Exec chỉ **đọc** classpath đã có, không được nối làm producer của `processResources`, nên không xuất hiện vòng dependency ấy.
+In the Section 8 lab, `JavaExec`/`Exec` only **reads** the existing classpath and is not wired as a producer for `processResources`, so no such cycle arises.
 
-### Nhúng tools vào compile pipeline có kiểm soát
+### Integrating Tools into the Compilation Pipeline Cleanly
 
-Một generator tốt thường có chuỗi:
+A well-structured generator follows this chain:
 
 ```text
 generator sources / tool artifact
         ↓
-compile generator (nếu là Java)
+compile generator (if written in Java)
         ↓
 generateResource (JavaExec/Exec, @InputFiles, @OutputDirectory)
         ↓
-processResources hoặc sourceSet consumer
+processResources or consumer sourceSet
         ↓
 classes / jar
 ```
 
-Nếu generator cần chính main classes để chạy, hãy xem lại kiến trúc: có thể cần hai giai đoạn xây dựng khác nhau, hoặc generator không nên tạo ra thứ mà main classes cần trong cùng một chu kỳ.
+If a generator requires the main classes themselves to run, revisit the architecture: you may need two distinct build stages, or the generator should not be producing artifacts required by those same main classes in one cycle.
 
-## 18. `ExecOperations` trong custom tasks và plugin hiện đại
+## 18. `ExecOperations` in Custom Tasks and Modern Plugins
 
-Khi phát triển plugin, bạn thường không muốn người dùng cấu hình một `Exec` task trực tiếp mà muốn tạo **typed task** có inputs/outputs rõ và gọi tool bên trong `@TaskAction`.
+When building a plugin, rather than asking users to configure a raw `Exec` task directly, you usually want a **typed task** with explicit inputs/outputs invoking the tool inside `@TaskAction`.
 
-Mô hình tiêu biểu:
+Typical pattern:
 
 ```groovy
 import org.gradle.api.DefaultTask
@@ -1162,42 +1162,42 @@ abstract class ExternalToolTask extends DefaultTask {
 }
 ```
 
-Đây là **mảnh minh họa API**, không phải plugin hoàn chỉnh: property `toolArgument` chưa được chuyển thành argument thực tế và chưa được set/convention; không được copy rồi cho rằng Gradle đã theo dõi đúng input của lệnh. Ví dụ hoàn chỉnh hơn về việc gọi Git và xử lý result nằm ở mục 14.
+This is an **API illustration snippet**, not a complete plugin: `toolArgument` is not yet wired into actual arguments or given a convention/value; do not copy it assuming Gradle tracks real command inputs. A fuller example calling Git and handling `ExecResult` is in Section 14.
 
-**Với custom task production**, cần bảo đảm:
+**For production custom tasks**, ensure:
 
-1. Các properties ảnh hưởng invocation đều được khai báo và sử dụng thực sự.
-2. Task action đọc **task properties**, không truy cập `project.extensions` hoặc cấu hình Project lúc execution.
-3. Tool version/executable path có quản lý rõ.
-4. File inputs/outputs có annotations tương ứng, không có file output bị bỏ ngoài snapshot.
-5. Không capture Project/Configuration/Gradle model tùy tiện trong action.
-6. Kiểm thử configuration cache và task up-to-date/build cache phù hợp.
-7. Nếu tool tạo outputs phụ thuộc OS/locale, phản ánh giới hạn cache portability.
+1. Every property affecting the invocation is declared and actually used.
+2. Task actions read **task properties**, never accessing `project.extensions` or Project configuration at execution time.
+3. Tool version/executable paths are managed explicitly.
+4. File inputs/outputs carry proper annotations, with no output files omitted from snapshots.
+5. No arbitrary capturing of `Project`/`Configuration`/Gradle models inside actions.
+6. Configuration cache and up-to-date/build cache behavior are tested appropriately.
+7. If tool outputs depend on OS/locale, cache portability boundaries reflect that.
 
-### ExecOperations.javaexec
+### `ExecOperations.javaexec`
 
-Service này còn có phương thức **`javaexec`** với `JavaExecSpec`, giúp gọi Java process **từ task action** khi bạn đang thiết kế custom task, thay vì dùng task `JavaExec` riêng. Nó không tự biến action thành JavaExec task; bạn vẫn phải khai báo inputs/outputs và dependencies của custom task.
+This service also offers **`javaexec`** taking a `JavaExecSpec`, enabling custom tasks to invoke a Java process **from inside a task action** instead of using a separate `JavaExec` task. It does not turn the action into a `JavaExec` task automatically; you still declare the custom task's inputs, outputs, and dependencies.
 
-**Không tạo process ngay trong constructor của task** hay trong plugin `apply(Project)` chỉ vì service có sẵn. Thao tác tốn tài nguyên phải nằm trong execution phase, trừ khi công việc cấu hình thật sự có căn cứ và không vi phạm các yêu cầu hiệu năng/cache.
+**Never spawn processes inside a task constructor** or inside plugin `apply(Project)` merely because the service is accessible. Expensive work belongs in the execution phase unless configuration-time work is genuinely justified and obeys performance/cache rules.
 
-## 19. Configuration cache: ưu tiên task actions, Provider và API chuẩn
+## 19. Configuration Cache: Prefer Task Actions, `Provider`, and Standard APIs
 
-Một anti-pattern:
+An antipattern:
 
 ```groovy
-// Không nên: process bị chạy ngay trong configuration phase.
+// Avoid: process executes immediately during configuration phase.
 def externalVersion = "git --version".execute().text
 println externalVersion
 ```
 
-Lúc Gradle evaluate `build.gradle`, lệnh ngoài đã chạy — kể cả bạn chỉ gọi `./gradlew help`. Điều này làm build chậm, khó tái lập và khó tương thích với configuration cache vì filesystem/environment/process state bị đọc ngoài mô hình task inputs.
+Whenever Gradle evaluates `build.gradle`, the external command runs — even for `./gradlew help`. This slows builds, hurts reproducibility, and breaks configuration cache compatibility because filesystem/environment/process state is read outside task input models.
 
-Một anti-pattern khác:
+Another antipattern:
 
 ```groovy
 tasks.register('badProbe') {
     doLast {
-        // Dễ vi phạm configuration-cache restrictions nếu truy cập Project.
+        // Risks configuration-cache violations by accessing Project.
         project.exec {
             commandLine 'git', '--version'
         }
@@ -1205,130 +1205,130 @@ tasks.register('badProbe') {
 }
 ```
 
-Ngoài việc `project.exec` bị deprecate trong Gradle hiện đại, `project` model truy cập trong action có thể gây vấn đề configuration cache. **Dùng typed task + injected `ExecOperations`**, hoặc đăng ký `Exec` task ngay từ đầu.
+Besides `project.exec` being deprecated in modern Gradle, accessing the `project` model inside actions breaks configuration cache isolation. **Use a typed task + injected `ExecOperations`**, or register an `Exec` task directly.
 
-### Các nguyên tắc hữu ích
+### Helpful Guidelines
 
-- **Không chạy process khi apply plugin hoặc evaluate build script** nếu không bắt buộc.
-- **Không đọc ngay Provider bằng `.get()` ở top-level** chỉ để hiển thị một version của external tool. Trong lab, Exec lấy JavaLauncher ở configuration action khi task được realized; không cố gắng biến nó thành full lazy task implementation.
-- **Dùng `tasks.register`** thay vì eager `tasks.create` khi có thể.
-- **Dùng `javaLauncher`** cho JavaExec, `ExecOperations` cho custom tasks.
-- **Khai báo task inputs/outputs** để Gradle quản lý incremental behavior.
-- **Không lưu mật khẩu vào arguments/logs** hoặc snapshot inputs mà không có chính sách bảo mật.
-- **Kiểm thử bằng `./gradlew <task> --configuration-cache`** và đọc lỗi thực tế thay vì mặc định mọi API đều an toàn.
+- **Do not run processes during plugin application or build script evaluation** unless strictly necessary.
+- **Avoid calling `.get()` eagerly on `Provider` at top level** just to display an external tool version. In the lab, `Exec` resolves `JavaLauncher` inside the configuration action when the task is realized; do not mistake it for a fully lazy task implementation.
+- **Use `tasks.register`** instead of eager `tasks.create` wherever possible.
+- **Use `javaLauncher`** for `JavaExec`, and `ExecOperations` for custom tasks.
+- **Declare task inputs/outputs** so Gradle manages incremental behavior.
+- **Never store passwords in arguments/logs** or snapshot inputs without a security policy.
+- **Test with `./gradlew <task> --configuration-cache`** and read actual errors instead of assuming every API is cache-safe.
 
-`Exec` và `JavaExec` **không tự làm mọi invocation cacheable**. Gradle có thể thực thi chúng mỗi lần vì thiếu output, hoặc up-to-date checks khi bạn thiết kế đầy đủ inputs/outputs; build cache còn yêu cầu task action/output có thể tái lập và cacheability phù hợp.
+`Exec` and `JavaExec` **do not make every invocation cacheable automatically**. Without declared outputs, Gradle executes them every time; with full input/output modeling, up-to-date checks apply, while build caching also requires deterministic actions/outputs and explicit cacheability.
 
-## 20. Performance và testability của external tools
+## 20. Performance and Testability of External Tools
 
-External process có chi phí:
+Spawning external processes has overhead:
 
-1. Spawn process và khởi tạo runtime (Java JVM startup có thể đắt).
-2. Đọc files/classpath; có thể tải artifacts từ repository nếu tool nằm trong dependency graph.
-3. Tiêu thụ CPU/RAM ngoài Gradle daemon.
-4. Có thể chờ network hoặc file locks.
-5. Có thể tạo output không deterministic.
+1. Process creation and runtime initialization (JVM startup can be costly).
+2. Reading files/classpaths; potentially downloading artifacts if tools reside in the dependency graph.
+3. CPU/RAM consumption outside the Gradle daemon.
+4. Potential blocking on network or file locks.
+5. Potential nondeterministic outputs.
 
-Không phải mọi thao tác đơn giản đều nên tạo một process:
+Not every simple operation should spawn a process:
 
-- Copy file: dùng `Copy` hoặc `Sync`.
-- Xóa/copy/move file cơ bản: dùng API file của Gradle với task type phù hợp, tránh shell.
-- Compile Java: dùng Java plugin/`JavaCompile`.
-- Chạy Java CLI thực thụ: dùng `JavaExec`.
-- Gọi executable thật sự ngoài JVM: dùng `Exec` hoặc `ExecOperations`.
+- Copying files: use `Copy` or `Sync`.
+- Basic file deletion/copying/moving: use Gradle file APIs with appropriate task types rather than shell scripts.
+- Compiling Java: use the Java plugin / `JavaCompile`.
+- Running a real Java CLI: use `JavaExec`.
+- Invoking a real non-JVM executable: use `Exec` or `ExecOperations`.
 
-### Khi nào dùng worker API thay cho Exec?
+### When Should You Use the Worker API Instead of `Exec`?
 
-Gradle Worker API được thiết kế để chạy công việc cô lập và song song hóa theo mô hình của Gradle (classloader/process isolation tùy lựa chọn). Nó không thay thế mọi CLI: nếu bạn đã có executable cụ thể, `Exec` là lựa chọn trực tiếp.
+The Gradle Worker API executes work in isolation and in parallel within Gradle's model (with selectable classloader/process isolation). It does not replace every CLI: if you already have a standalone native executable, `Exec` is the direct tool.
 
-Nếu bạn phát triển custom Gradle plugin với hàng nghìn file cần xử lý bằng code Java/Kotlin của mình, hãy cân nhắc Worker API để tận dụng scheduling/isolation phù hợp. Đừng gọi Worker API chỉ để kiểm tra một `git --version`.
+If you write a custom Gradle plugin processing thousands of files with your own Java/Kotlin code, consider the Worker API for proper scheduling and isolation. Do not pull in the Worker API just to run `git --version`.
 
-### Giảm sự khác nhau giữa local và CI
+### Reducing Drift Between Local and CI
 
-- Pin Gradle Wrapper.
-- Pin Java toolchain cho JavaExec.
-- Pin tool versions và nguồn cài đặt cho Exec.
-- Sử dụng classpath/workingDir/args/environment rõ ràng.
-- Định nghĩa inputs/outputs, task dependencies và các task dành cho verification.
-- Dùng stdout/exit code làm **bằng chứng**, không chỉ lệnh “có chạy”.
-- Dùng `--info` khi cần log diagnostic nhưng kiểm tra secrets trước khi chia sẻ.
+- Pin the Gradle Wrapper.
+- Pin the Java toolchain for `JavaExec`.
+- Pin tool versions and installation sources for `Exec`.
+- Use explicit classpath/`workingDir`/`args`/`environment`.
+- Define inputs/outputs, task dependencies, and verification tasks.
+- Use stdout and exit codes as **evidence**, not merely "the command ran".
+- Use `--info` for diagnostic logs, scrubbing any secrets before sharing.
 
-## 21. Bảo mật khi gọi executable ngoài
+## 21. Security When Invoking External Executables
 
-Process có thể truy cập filesystem/network bằng quyền của người chạy Gradle. Vì vậy Gradle Exec là **quyền thực thi code thực**, không chỉ là thao tác cấu hình vô hại.
+Child processes inherit filesystem/network access under the privileges of the user running Gradle. Thus Gradle `Exec` represents **real code execution capability**, not harmless configuration.
 
-### Tránh command injection
+### Avoiding Command Injection
 
-Đừng ghép dữ liệu chưa kiểm soát vào shell command:
+Never interpolate untrusted data into shell commands:
 
 ```groovy
-// Anti-pattern: commandLine là chuỗi shell ghép input tùy ý.
+// Anti-pattern: commandLine is a shell string interpolating arbitrary input.
 def untrusted = providers.gradleProperty('filename').orNull
-// Không đưa untrusted trực tiếp vào "sh -c" dưới dạng nội suy.
+// Never pass untrusted directly into "sh -c" via string interpolation.
 ```
 
-Đoạn trên chỉ nhắc tình huống; nguyên tắc là:
+That snippet warns of the scenario; the core principles are:
 
-- Ưu tiên `executable` + **danh sách `args`**; không cần shell để chuyển arguments tới executable.
-- Validate file paths, option names và giá trị người dùng cung cấp.
-- Chỉ dùng shell khi cú pháp pipe/redirect/glob là yêu cầu thật, và có quoting/escaping phù hợp OS.
-- Không cho người dùng tùy tiện quyết định executable có thể chạy trong build CI nếu không có policy.
+- Prefer `executable` + **an `args` list**; no shell is needed to pass arguments to an executable.
+- Validate file paths, option names, and user-supplied values.
+- Use a shell only when pipes/redirections/globs are genuinely required, with OS-appropriate quoting/escaping.
+- Never allow untrusted users to pick arbitrary executables on CI builds without strict policy.
 
-Dùng list arguments **giảm rủi ro shell injection**, nhưng không tự ngăn mọi hành vi nguy hiểm nếu executable nhận các flags nhạy cảm hoặc input file paths không đáng tin.
+Using an argument list **reduces shell injection risk**, yet does not stop every dangerous behavior if an executable accepts sensitive flags or untrusted input paths.
 
-### Secrets và logging
+### Secrets and Logging
 
-- Tránh truyền password trực tiếp trong CLI arguments nếu tool hỗ trợ secret file/credential store hoặc stdin an toàn hơn; arguments có thể xuất hiện trong process listing/log.
-- Cẩn trọng với `--info`, `--debug` và exception của process launch; đường dẫn và arguments có thể bị ghi vào log.
-- Không in toàn bộ environment variables khi troubleshooting.
-- Dùng CI secrets/Gradle properties với policy rõ và không đưa token vào version control.
-- Kiểm tra quyền của executable/script bên ngoài; không chạy file tải từ nguồn không xác thực.
+- Avoid passing passwords directly in CLI arguments if the tool supports a secret file, credential store, or safer stdin; CLI arguments appear in process listings and logs.
+- Be careful with `--info`, `--debug`, and process-launch exceptions; paths and arguments can appear in logs.
+- Never print all environment variables while troubleshooting.
+- Manage CI secrets/Gradle properties under clear policies and never commit tokens to version control.
+- Check permissions of external executables/scripts; never run binaries downloaded from unverified sources.
 
-### Output file và đường dẫn
+### Output Files and Paths
 
-Không nhận đường dẫn output bất kỳ từ input không tin cậy rồi cho phép tool ghi đè file trong source repo hoặc credentials. Dùng `layout.buildDirectory` cho output generated, validate path và khai báo `@OutputFile`/`@OutputDirectory`. Khi dọn dẹp, chỉ xóa đúng output của task, không dùng shell delete đệ quy trên đường dẫn được ghép từ input chưa kiểm tra.
+Never accept arbitrary output paths from untrusted inputs allowing a tool to overwrite files inside the source repo or credentials. Use `layout.buildDirectory` for generated outputs, validate paths, and declare `@OutputFile`/`@OutputDirectory`. When cleaning up, delete only the task's own output—never run recursive shell deletes on paths built from unvalidated inputs.
 
-## 22. Lỗi thường gặp: từ triệu chứng đến nguyên nhân
+## 22. Common Errors: From Symptom to Root Cause
 
-| Triệu chứng | Nguyên nhân điển hình | Hướng xử lý |
+| Symptom | Typical cause | Resolution |
 | --- | --- | --- |
-| `Could not find or load main class demo.Tool` | Sai `mainClass`/package hoặc classpath thiếu `build/classes` | Kiểm tra package, task `classes`, `sourceSets.main.runtimeClasspath`. |
-| `NoClassDefFoundError` | Có main class nhưng runtime classpath thiếu thư viện | Dùng runtimeClasspath, không chỉ classes directory. |
-| `UnsupportedClassVersionError` | Exec chạy JDK thấp hơn bytecode được compile | Dùng JavaExec `javaLauncher` hoặc Exec executable từ JDK đúng. |
-| `No matching toolchains found` | Thiếu JDK/toolchain resolver phù hợp | Cài hoặc provision JDK đúng cách, kiểm tra `javaToolchains`. |
-| `A problem occurred starting process` | Executable không tồn tại/không executable, PATH hoặc workingDir sai | Kiểm tra absolute path, file permissions, OS và workingDir. |
-| `finished with non-zero exit value` | Tool đã chạy và báo lỗi | Đọc stdout/stderr/exit status, không bật ignoreExitValue vô điều kiện. |
-| `Could not find method mainClass()` trên Exec | Dùng JavaExec DSL trong task Exec | Đổi sang JavaExec hoặc truyền `java -cp ... Main` qua args. |
-| JavaExec chạy nhưng resource missing | Chỉ phụ thuộc compileJava hoặc classpath thiếu `processResources` | Dùng `classes` và main runtimeClasspath. |
-| Task `generate` bị circular dependency | Generator cần main classes nhưng tạo input cho processResources | Tách generator source set/build độc lập, mô hình Producer/Consumer đúng. |
-| `git` chạy trên laptop nhưng fail ở CI | CLI chưa cài/PATH khác/tool version khác | Pin tool, cài trong runner hoặc dùng plugin provisioning. |
-| Tool nhận `-Ddemo.label=lab` như app arg | Đặt `-D` sau main class trong Exec args | Đưa JVM flags trước main class hoặc dùng `systemProperty` trong JavaExec. |
-| Tool đọc sai file | Working directory khác root mong đợi | Đặt `workingDir` và dùng Gradle file APIs/absolute paths phù hợp. |
-| File có dấu cách làm lệnh fail | Tự thêm quote/tách args sai | Dùng danh sách arguments, một item cho mỗi argument. |
-| Windows không tìm được `sh` | Lệnh phụ thuộc shell Unix | Dùng executable đa nền tảng hoặc command theo OS có kiểm soát. |
-| `--fail` trả exit 7 nhưng task lại xanh | `ignoreExitValue=true` mà không kiểm tra result | Đặt fail policy đúng, xử lý ExecResult tường minh. |
-| Gradle CLI khác IDE run | IDE dùng Java PATH/working dir/classpath khác | Chạy cùng Gradle task qua Wrapper, kiểm tra JavaLauncher và env. |
-| Task chạy mỗi lần dù files không đổi | Task không có output/input tracking có ý nghĩa | Khai báo input/output thực hoặc chấp nhận task intentionally always-run. |
-| Configuration cache báo lỗi ở task action | Truy cập `project` model/`project.exec` khi execution | Dùng injected ExecOperations, typed task properties. |
-| Tool chạy khi `./gradlew help` | Lệnh ngoài được gọi ở configuration time | Chuyển vào `Exec` task hoặc `@TaskAction`. |
-| CI treo chờ input | CLI tương tác nhưng stdin không được cấp | Chạy chế độ non-interactive hoặc cung cấp input được quản lý. |
+| `Could not find or load main class demo.Tool` | Wrong `mainClass`/package or classpath lacks `build/classes` | Check package, `classes` task, `sourceSets.main.runtimeClasspath`. |
+| `NoClassDefFoundError` | Main class present yet runtime classpath misses libraries | Use `runtimeClasspath`, not just classes directory. |
+| `UnsupportedClassVersionError` | `Exec` runs an older JDK than compiled bytecode | Use `JavaExec` `javaLauncher` or `Exec` executable from the right JDK. |
+| `No matching toolchains found` | Missing JDK or toolchain resolver | Install or provision matching JDK, inspect `javaToolchains`. |
+| `A problem occurred starting process` | Executable missing/not executable, wrong `PATH` or `workingDir` | Check absolute path, file permissions, OS, and `workingDir`. |
+| `finished with non-zero exit value` | Tool ran and reported failure | Inspect stdout/stderr/exit code; do not blindly set `ignoreExitValue`. |
+| `Could not find method mainClass()` on `Exec` | Used `JavaExec` DSL inside an `Exec` task | Switch to `JavaExec` or pass `java -cp ... Main` via `args`. |
+| `JavaExec` runs yet resource is missing | Depended only on `compileJava` or classpath missed `processResources` | Use `classes` and main `runtimeClasspath`. |
+| `generate` task hits circular dependency | Generator needs main classes while producing inputs for `processResources` | Extract independent generator source set/build; proper Producer/Consumer model. |
+| `git` works on laptop yet fails in CI | CLI not installed / different `PATH` / different tool version | Pin tool, install in runner image, or use provisioning plugin. |
+| Tool receives `-Ddemo.label=lab` as app arg | Placed `-D` after main class in `Exec` `args` | Put JVM flags before main class or use `systemProperty` in `JavaExec`. |
+| Tool reads wrong file | Working directory differs from expected root | Set `workingDir` and use Gradle file APIs / absolute paths appropriately. |
+| Filenames with spaces break command | Misquoted or split arguments incorrectly | Use an argument list, one element per argument. |
+| Windows cannot find `sh` | Command relies on a Unix shell | Use a cross-platform executable or controlled OS-specific command. |
+| `--fail` exits 7 yet task passes | `ignoreExitValue=true` without checking result | Set proper failure policy; handle `ExecResult` explicitly. |
+| Gradle CLI differs from IDE run | IDE uses different Java `PATH`/working dir/classpath | Run the same Gradle task via Wrapper; check `JavaLauncher` and env. |
+| Task runs every time even though files didn't change | Task lacks meaningful input/output tracking | Declare actual inputs/outputs or accept task is intentionally always-run. |
+| Configuration cache error in task action | Touches `project` model / `project.exec` at execution time | Use injected `ExecOperations` and typed task properties. |
+| Tool runs during `./gradlew help` | External command invoked at configuration time | Move into an `Exec` task or `@TaskAction`. |
+| CI hangs waiting for input | Interactive CLI missing stdin | Run in non-interactive mode or provide managed input. |
 
-### Một checklist chẩn đoán ngắn
+### A Short Diagnostic Checklist
 
-1. **Tool có khởi chạy được không?** Kiểm tra executable, permissions và workingDir.
-2. **Đúng phiên bản tool/JDK không?** Kiểm tra Wrapper/Gradle JVM/JavaLauncher/PATH.
-3. **Arguments có đúng ranh giới không?** Đối chiếu danh sách args, không chỉ một chuỗi ghép.
-4. **Đúng classpath/resources không?** Xem Java source sets, `classes`, runtimeClasspath.
-5. **Task dependencies đúng không?** Có run tool trước producer files?
-6. **Environment và JVM properties có ở đúng process không?** `-P`, `-D`, `systemProperty` và `environment` khác scope.
-7. **Child exit code là gì?** Đừng chỉ nhìn stderr.
-8. **Task có inputs/outputs đúng không?** Kiểm tra stale generated output.
-9. **Có process ở configuration phase không?** Nếu có, chuyển sang task execution.
-10. **Có khác biệt OS hoặc CI không?** Dùng Provider/file path và tool provisioning có kiểm soát.
+1. **Can the tool even launch?** Check executable, permissions, and `workingDir`.
+2. **Is it the right tool/JDK version?** Check Wrapper, Gradle JVM, `JavaLauncher`, and `PATH`.
+3. **Are argument boundaries right?** Inspect the `args` list, not a single joined string.
+4. **Are classpath and resources right?** Check Java source sets, `classes`, and `runtimeClasspath`.
+5. **Are task dependencies right?** Did producer tasks run before the tool?
+6. **Are environment and JVM properties scoped to the right process?** `-P`, `-D`, `systemProperty`, and `environment` target different layers.
+7. **What was the child exit code?** Do not inspect only stderr.
+8. **Are task inputs/outputs accurate?** Check for stale generated outputs.
+9. **Are any processes running during configuration phase?** If so, move them to task execution.
+10. **Are there OS or CI differences?** Use `Provider`/file paths and controlled tool provisioning.
 
-## 23. Quy trình kiểm tra từng tầng bằng Gradle Wrapper
+## 23. Layered Verification Using the Gradle Wrapper
 
-Trong lab mục 8:
+In the Section 8 lab:
 
 ```bash
 ./gradlew --version
@@ -1340,38 +1340,38 @@ Trong lab mục 8:
 ./gradlew -q runViaExec
 ```
 
-Những gì cần quan sát:
+What to observe:
 
-- `--version`: Gradle distribution và JVM.
-- `javaToolchains`: JDK 17 đã được phát hiện chưa.
-- `tasks --group learning`: hai tasks được Gradle đăng ký.
-- `classes --dry-run`: task graph dự kiến, nhưng **không thực thi actions**.
-- `clean classes`: tạo classes/resources từ source sạch.
-- `runViaJavaExec`: chương trình chạy bằng JavaExec.
-- `runViaExec`: chương trình chạy bằng Exec và launcher cùng toolchain.
+- `--version`: Gradle distribution and JVM.
+- `javaToolchains`: whether JDK 17 is detected.
+- `tasks --group learning`: both tasks registered by Gradle.
+- `classes --dry-run`: expected task graph, **without executing actions**.
+- `clean classes`: builds classes/resources from clean sources.
+- `runViaJavaExec`: program executes via `JavaExec`.
+- `runViaExec`: program executes via `Exec` using the same toolchain launcher.
 
-Để xem thêm logging:
+For deeper logging:
 
 ```bash
 ./gradlew runViaExec --info --console=plain
 ./gradlew runViaJavaExec --stacktrace --console=plain
 ```
 
-`--info` có thể giúp xem command/executable, nhưng phải **xóa secrets khi chia sẻ log**. `--stacktrace` hữu ích khi task failing do Gradle configuration hoặc process return status. Đừng hard-code số lượng tasks, thời gian build và các dòng trạng thái vì chúng thay đổi theo cache và Gradle version.
+`--info` helps inspect commands/executables, though you must **scrub secrets before sharing logs**. `--stacktrace` is helpful when tasks fail due to Gradle configuration or process exit status. Do not hardcode task counts, build durations, or status lines, as they vary with cache state and Gradle versions.
 
-### Khi nào dùng `--rerun-tasks`?
+### When to Use `--rerun-tasks`?
 
 ```bash
 ./gradlew runViaJavaExec --rerun-tasks
 ```
 
-Lệnh yêu cầu chạy lại task actions thay vì dùng các quyết định up-to-date bình thường; nó không giúp tìm tool thiếu trên PATH hoặc tự sửa classpath. Khi muốn xác định liệu cache có che dữ liệu cũ, có thể dùng trong chẩn đoán, nhưng không chạy mọi lần theo phản xạ.
+This forces task actions to re-run instead of using normal up-to-date decisions; it will not locate a missing tool on `PATH` or fix a broken classpath. Useful during diagnostics to check if caching hides stale data, but avoid running it reflexively every time.
 
-`--refresh-dependencies` chỉ liên quan đến **dependency metadata/artifact resolution** khi tool hoặc project dependencies thay đổi; nó không đảm bảo download lại executable `git` hoặc sửa file permission.
+`--refresh-dependencies` applies only to **dependency metadata/artifact resolution** when tool or project dependencies change; it does not redownload a `git` binary or fix file permissions.
 
-## 24. Mẫu thiết kế một workflow external tool có thể bảo trì
+## 24. Designing a Maintainable External-Tool Workflow
 
-Một tác vụ production không nên chỉ là:
+A production task should never be just:
 
 ```groovy
 tasks.register('generate', Exec) {
@@ -1379,72 +1379,72 @@ tasks.register('generate', Exec) {
 }
 ```
 
-Đây là **anti-pattern minh họa** với tool giả; không copy để chạy. Nó thiếu version policy, declared inputs/outputs, thư mục output được quản lý và cách đảm bảo tool hiện diện trên CI.
+This is an **illustrative antipattern** with a fictional tool; do not copy to run. It lacks version policy, declared inputs/outputs, managed output directories, and any guarantee the tool exists in CI.
 
-Một workflow được thiết kế tốt cần:
+A well-designed workflow requires:
 
-1. **Tool được pin version** hoặc đóng gói/phân phối theo cơ chế tin cậy.
-2. **Input nằm ở đường dẫn có nghĩa** và được Gradle theo dõi.
-3. **Output nằm dưới `layout.buildDirectory`**, được task khai báo.
-4. **Executable/arguments được cấu hình theo Gradle Provider/Property** và không ghép shell tùy tiện.
-5. **Task consumer dùng Provider của producer output** thay vì đọc một file chưa biết đã được tạo chưa.
-6. **Nếu tool là Java**, chọn JavaExec và JavaLauncher; nếu không, chọn Exec/ExecOperations.
-7. **Tool exit policy rõ ràng**, không che lỗi.
-8. **CI chạy cùng Wrapper/task** và có môi trường chứa tool phù hợp.
-9. **Logs không lộ secrets**, không chạy untrusted binaries.
-10. **Có test task nhỏ** dùng fixture cố định, so output file hoặc stdout mà không phụ thuộc thời gian, OS hay network tùy tiện.
+1. **Tool version pinned** or packaged/distributed through a trusted mechanism.
+2. **Inputs in meaningful paths** tracked by Gradle.
+3. **Outputs under `layout.buildDirectory`**, declared by the task.
+4. **Executables/arguments configured with Gradle `Provider`/`Property`**, never arbitrary shell strings.
+5. **Consumer tasks taking a `Provider` of producer outputs** rather than reading files that might not exist yet.
+6. **If the tool is Java**, use `JavaExec` and `JavaLauncher`; otherwise use `Exec`/`ExecOperations`.
+7. **Explicit tool exit-code policy**, never masking failures.
+8. **CI running the same Wrapper/tasks** in an environment with the proper tool.
+9. **Logs free of secrets**, never executing untrusted binaries.
+10. **A small test task** using fixed fixtures, verifying output files or stdout without relying on wall-clock time, OS quirks, or arbitrary network calls.
 
-Trong ứng dụng Java lớn, nhu cầu này thường thuộc về một plugin/convention plugin: một nơi định nghĩa tool inputs/outputs/versions, nhiều modules chỉ khai báo file cần xử lý. Điều đó dễ bảo trì hơn việc mỗi module copy một `commandLine` và tự thêm `dependsOn` khác nhau.
+In larger Java applications, this belongs in a plugin / convention plugin: one place defines tool inputs/outputs/versions while modules simply declare files to process. That is far more maintainable than copying `commandLine` and disparate `dependsOn` blocks into every module.
 
-## 25. Bài tập tự kiểm tra có đáp án
+## 25. Self-Check Exercises with Answers
 
-**Câu 1.** `JavaExec` khác `Exec` ở điểm cốt lõi nào?
+**Question 1.** What is the core difference between `JavaExec` and `Exec`?
 
-**Đáp án:** JavaExec chuyên chạy JVM main class, có `mainClass`, `classpath`, `javaLauncher`, `jvmArgs`. Exec chạy một executable bất kỳ và nhận arguments; khi gọi `java` bằng Exec phải tự truyền classpath/main class.
+**Answer:** `JavaExec` specializes in running a JVM main class with `mainClass`, `classpath`, `javaLauncher`, and `jvmArgs`. `Exec` runs an arbitrary executable with raw arguments; running `java` via `Exec` requires passing classpath and main class manually.
 
-**Câu 2.** `./gradlew compileJava` thành công có nghĩa `./gradlew runViaJavaExec` chắc chắn chạy được không?
+**Question 2.** Does `./gradlew compileJava` succeeding guarantee `./gradlew runViaJavaExec` will work?
 
-**Đáp án:** Không. Runtime có thể thiếu resource, runtime library, main class hoặc JavaLauncher phù hợp. Cần đầy đủ classpath và task dependencies.
+**Answer:** No. Runtime could lack resources, runtime libraries, the main class, or a matching `JavaLauncher`. Full classpath and task dependencies are required.
 
-**Câu 3.** Vì sao lab dùng `dependsOn tasks.named('classes')` thay vì chỉ biết compileJava?
+**Question 3.** Why did the lab use `dependsOn tasks.named('classes')` instead of just `compileJava`?
 
-**Đáp án:** `classes` bao gồm chuẩn bị main classes và resources, giúp Tool đọc được `demo/banner.txt` từ classpath.
+**Answer:** `classes` covers preparing both main classes and resources, ensuring `Tool` can read `demo/banner.txt` from the classpath.
 
-**Câu 4.** Có thể cấu hình `JavaExec` với `sourceSets.main.runtimeClasspath` để sử dụng JAR transitive dependencies không?
+**Question 4.** Can `JavaExec` configured with `sourceSets.main.runtimeClasspath` access transitive JAR dependencies?
 
-**Đáp án:** Có. RuntimeClasspath bao gồm output main source set và các runtime dependencies được resolve phù hợp.
+**Answer:** Yes. `runtimeClasspath` includes main source set outputs plus resolved runtime dependencies.
 
-**Câu 5.** Khi Exec chạy Java, `javaLauncher` có phải property sẵn của Exec giống JavaExec không?
+**Question 5.** When `Exec` invokes `java`, is `javaLauncher` a built-in property on `Exec` like on `JavaExec`?
 
-**Đáp án:** Không. Exec có executable/args; muốn dùng đúng JDK thì lấy đường dẫn từ toolchain JavaLauncher hoặc chọn cách triển khai custom phù hợp.
+**Answer:** No. `Exec` has `executable`/`args`; to use the right JDK, extract the path from a toolchain `JavaLauncher` or design an appropriate custom task.
 
-**Câu 6.** Lệnh nào ổn định hơn khi gọi Java 17 từ Exec: `executable='java'` hay đường dẫn từ `javaToolchains.launcherFor(...)`?
+**Question 6.** Which is more reliable when invoking Java 17 from `Exec`: `executable='java'` or a path from `javaToolchains.launcherFor(...)`?
 
-**Đáp án:** Đường dẫn JavaLauncher từ toolchain, vì `java` trên PATH có thể trỏ JDK khác.
+**Answer:** The `JavaLauncher` path from the toolchain, because `java` on `PATH` may point to a different JDK.
 
-**Câu 7.** Vì sao `commandLine 'git --version'` có thể sai?
+**Question 7.** Why can `commandLine 'git --version'` fail?
 
-**Đáp án:** Nó có thể bị hiểu là tên một executable có khoảng trắng; đúng là `commandLine 'git', '--version'` hoặc `executable='git'; args '--version'`.
+**Answer:** It may be interpreted as an executable name containing a space; the right syntax is `commandLine 'git', '--version'` or `executable='git'; args '--version'`.
 
-**Câu 8.** `args 'hello world'` là một argument hay hai arguments?
+**Question 8.** Is `args 'hello world'` one argument or two arguments?
 
-**Đáp án:** Một argument chứa khoảng trắng; Gradle truyền danh sách arguments chứ không tự tách chuỗi theo whitespace như một shell parser.
+**Answer:** One argument containing a space; Gradle passes an argument list rather than splitting strings on whitespace like a shell parser.
 
-**Câu 9.** `jvmArgs '-Xmx256m'` dùng cho JavaExec hay Exec?
+**Question 9.** Is `jvmArgs '-Xmx256m'` for `JavaExec` or `Exec`?
 
-**Đáp án:** JavaExec. Với Exec gọi `java`, truyền `-Xmx256m` là một argument của executable, đặt trước main class.
+**Answer:** `JavaExec`. When invoking `java` via `Exec`, pass `'-Xmx256m'` as an argument to the executable placed before the main class.
 
-**Câu 10.** Nếu Exec đặt `-Ddemo.label=lab` sau `demo.Tool`, Java main nhận điều gì?
+**Question 10.** If `Exec` places `-Ddemo.label=lab` after `demo.Tool`, what does Java `main` receive?
 
-**Đáp án:** Nó thường trở thành application argument thay vì JVM system property; để thiết lập property phải đặt `-D` trước main class.
+**Answer:** It becomes an application argument instead of a JVM system property; to set a system property, place `-D` before the main class.
 
-**Câu 11.** Gradle daemon đang dùng JDK 21 có bắt buộc JavaExec cũng chạy JDK 21 không?
+**Question 11.** If the Gradle daemon runs on JDK 21, must `JavaExec` also run on JDK 21?
 
-**Đáp án:** Không. JavaExec có thể dùng JavaLauncher JDK 17; Gradle daemon JVM và child JVM là các process riêng.
+**Answer:** No. `JavaExec` can use a JDK 17 `JavaLauncher`; the Gradle daemon JVM and child JVM are separate processes.
 
-**Câu 12.** Output chuẩn của lab `runViaJavaExec` và `runViaExec` giống nhau gồm những gì?
+**Question 12.** What is the identical standard output of `runViaJavaExec` and `runViaExec` in the lab?
 
-**Đáp án:**
+**Answer:**
 
 ```text
 banner=gradle-resource
@@ -1453,71 +1453,71 @@ args=one,two
 javaFeature=17
 ```
 
-**Câu 13.** Vì sao `runViaExec` không tự động biết `demo.Tool`?
+**Question 13.** Why doesn't `runViaExec` automatically know about `demo.Tool`?
 
-**Đáp án:** Exec không hiểu Java classpath/main class; build script phải tự truyền `-cp`, runtimeClasspath và tên main class qua arguments.
+**Answer:** `Exec` does not understand Java classpaths or main classes; the build script must manually supply `-cp`, `runtimeClasspath`, and the main class name via `args`.
 
-**Câu 14.** `workingDir` của Exec có tác dụng gì?
+**Question 14.** What does `workingDir` on `Exec` control?
 
-**Đáp án:** Đặt working directory của child process; những file paths tương đối mà tool dùng có thể được giải từ đây.
+**Answer:** Sets the child process's working directory; relative file paths used by the tool are resolved from here.
 
-**Câu 15.** `environment 'GRADLE_LESSON_CHANNEL','training'` có biến `GRADLE_LESSON_CHANNEL` thành Gradle project property không?
+**Question 15.** Does `environment 'GRADLE_LESSON_CHANNEL','training'` turn `GRADLE_LESSON_CHANNEL` into a Gradle project property?
 
-**Đáp án:** Không. Nó chỉ cấu hình environment của child process; project properties được đọc bằng cơ chế khác như `providers.gradleProperty`.
+**Answer:** No. It sets only the child process's environment; project properties are read via mechanisms like `providers.gradleProperty`.
 
-**Câu 16.** Process trả exit code 7, vì sao Gradle task thường fail?
+**Question 16.** A process exits with code 7; why does the Gradle task normally fail?
 
-**Đáp án:** Mặc định `ignoreExitValue=false` làm Gradle báo nonzero exit status là lỗi. Đây là hành vi mong muốn khi tool thất bại.
+**Answer:** Default `ignoreExitValue=false` causes Gradle to treat nonzero exit codes as failures. That is the desired behavior when a tool fails.
 
-**Câu 17.** Có nên bật `ignoreExitValue=true` để CI luôn xanh không?
+**Question 17.** Should you set `ignoreExitValue=true` so CI stays green?
 
-**Đáp án:** Không. Chỉ bật nếu bạn đọc/kiểm tra `ExecResult.exitValue` và phân loại status đúng theo hợp đồng tool.
+**Answer:** No. Enable it only when you read/inspect `ExecResult.exitValue` and classify statuses according to the tool's contract.
 
-**Câu 18.** Một CLI chỉ in `git --version`, có thể cam kết stdout luôn là `git version 2.50.0` không?
+**Question 18.** A CLI prints `git --version`; can you promise stdout will always be `git version 2.50.0`?
 
-**Đáp án:** Không. Output phụ thuộc Git version/OS đang cài; phải ghi rõ đó là stdout động.
+**Answer:** No. Output depends on the installed Git version and OS; document that stdout is dynamic.
 
-**Câu 19.** Tại sao chạy `"git --version".execute()` ngay ở top-level build.gradle là anti-pattern?
+**Question 19.** Why is running `"git --version".execute()` at the top level of `build.gradle` an antipattern?
 
-**Đáp án:** Process chạy trong configuration phase, kể cả khi chỉ gọi `help`; làm build chậm, khó theo dõi task inputs và dễ không tương thích configuration cache.
+**Answer:** The process runs during the configuration phase, even for `help`; it slows builds, hides task inputs, and breaks configuration cache compatibility.
 
-**Câu 20.** Custom task cần gọi process tại `@TaskAction`, API nào thường thích hợp?
+**Question 20.** A custom task needs to launch a process in `@TaskAction`; which API is usually appropriate?
 
-**Đáp án:** Inject `ExecOperations` rồi gọi `exec { ... }` hoặc `javaexec { ... }`, cùng task inputs/outputs phù hợp.
+**Answer:** Inject `ExecOperations` and call `exec { ... }` or `javaexec { ... }`, along with proper task inputs/outputs.
 
-**Câu 21.** `mustRunAfter(classes)` có thay được `dependsOn(classes)` để chắc chắn đã biên dịch không?
+**Question 21.** Can `mustRunAfter(classes)` replace `dependsOn(classes)` to guarantee classes are compiled?
 
-**Đáp án:** Không. `mustRunAfter` không tự đưa `classes` vào task graph, còn `dependsOn` thì có.
+**Answer:** No. `mustRunAfter` does not pull `classes` into the task graph, whereas `dependsOn` does.
 
-**Câu 22.** Vì sao generator JavaExec phụ thuộc `classes` mà lại là prerequisite của `processResources` có thể lỗi?
+**Question 22.** Why can a `JavaExec` generator depending on `classes` while acting as a prerequisite of `processResources` fail?
 
-**Đáp án:** Nó tạo vòng `classes → processResources → generateResources → classes`; cần tách generator source set/build hoặc thay thiết kế pipeline.
+**Answer:** It creates the cycle `classes → processResources → generateResources → classes`; isolate the generator source set/build or redesign the pipeline.
 
-**Câu 23.** Nếu external tool dùng source file để tạo report, khai báo `outputs.file` thôi đã đủ cho incremental build đúng không?
+**Question 23.** If an external tool reads a source file to produce a report, is declaring `outputs.file` alone enough for accurate incremental builds?
 
-**Đáp án:** Chưa. Cần khai báo inputs, parameters, tool version/semantics và task dependencies đúng; output phải thực sự do tool tạo.
+**Answer:** No. You must also declare inputs, parameters, tool version/semantics, and task dependencies; outputs must genuinely be produced by the tool.
 
-**Câu 24.** `--refresh-dependencies` có tự tải lại chương trình `git` trên PATH không?
+**Question 24.** Does `--refresh-dependencies` re-download the `git` binary on `PATH`?
 
-**Đáp án:** Không. Nó kiểm tra dependency metadata/artifacts mà Gradle resolve, không sửa executable bên ngoài.
+**Answer:** No. It refreshes dependency metadata/artifacts resolved by Gradle, not external OS executables.
 
-**Câu 25.** Để debug `UnsupportedClassVersionError` ở Exec gọi Java, cần so gì?
+**Question 25.** To debug `UnsupportedClassVersionError` in an `Exec` call to Java, what should you compare?
 
-**Đáp án:** Java bytecode target/JDK compile, executable Java của Exec và JavaLauncher/toolchain. Không mặc định lỗi thuộc source code.
+**Answer:** Java bytecode compile target/JDK, the `Exec` Java executable, and the `JavaLauncher`/toolchain. Do not assume the bug lies in source code.
 
-## 26. Nguồn tài liệu Gradle chính thức
+## 26. Official Gradle Documentation Sources
 
-- [Gradle — JavaExec DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.JavaExec.html): `mainClass`, `classpath`, `args`, `jvmArgs`, `javaLauncher`, system properties và streams.
+- [Gradle — JavaExec DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.JavaExec.html): `mainClass`, `classpath`, `args`, `jvmArgs`, `javaLauncher`, system properties, and streams.
 - [Gradle — Exec DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.Exec.html): `executable`, `commandLine`, `args`, `workingDir`, `environment`, `standardInput`, `standardOutput`, `errorOutput`, `ignoreExitValue`.
-- [Gradle API — ExecOperations](https://docs.gradle.org/current/javadoc/org/gradle/process/ExecOperations.html): cách gọi `exec` và `javaexec` qua injected service.
+- [Gradle API — ExecOperations](https://docs.gradle.org/current/javadoc/org/gradle/process/ExecOperations.html): calling `exec` and `javaexec` via injected service.
 - [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): source sets, `compileJava`, `processResources`, `classes`, `runtimeClasspath`.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): `JavaToolchainService`, JavaLauncher và phân biệt Gradle JVM với Java toolchain.
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): task `run` kiểu JavaExec và application distributions.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): `JavaToolchainService`, `JavaLauncher`, and distinguishing Gradle's JVM from Java toolchains.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run` task of type `JavaExec` and application distributions.
 - [Gradle — Writing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): `@TaskAction`, task properties, Gradle services.
-- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs, up-to-date checks và task wiring.
-- [Gradle — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): Provider API, file properties và lazy configuration.
-- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): tách task execution khỏi Project model và các API không phù hợp trong task action.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): chạy cùng Gradle distribution ở local/CI.
-- [Gradle — Sharing Outputs Between Projects](https://docs.gradle.org/current/userguide/how_to_share_outputs_between_projects.html): mô hình producer task và consumer Provider thay vì hard-code output paths.
+- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs, up-to-date checks, and task wiring.
+- [Gradle — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): Provider API, file properties, and lazy configuration.
+- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): isolating task execution from the `Project` model and unsafe task-action APIs.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): running the exact same Gradle distribution locally and in CI.
+- [Gradle — Sharing Outputs Between Projects](https://docs.gradle.org/current/userguide/how_to_share_outputs_between_projects.html): producer task and consumer `Provider` pattern instead of hardcoded output paths.
 
-**Ghi nhớ cuối bài:** **JavaExec** là task chạy JVM main class với classpath/toolchain; **Exec** là task chạy executable bất kỳ với danh sách arguments, environment và working directory; **ExecOperations** là dịch vụ giúp custom task chạy process trong execution phase. Để các công cụ này hoạt động đáng tin trong một dự án Java, cần **chọn đúng Java launcher/tool version**, **nối `classes` và resources đúng thứ tự**, **khai báo input/output của công việc sinh file**, **xử lý exit code có chủ đích** và **tránh side effects ở configuration phase**. Dùng Wrapper và Java 17 toolchain để giảm khác biệt giữa IDE, terminal và CI; không thay sự an toàn/tái lập bằng một command string dài không được kiểm chứng.
+**Final Takeaway:** **`JavaExec`** runs a JVM main class with classpath/toolchain support; **`Exec`** runs any executable with explicit arguments, environment, and working directory; **`ExecOperations`** lets custom tasks spawn processes during the execution phase. To make external tools reliable in a Java project, **pick the right Java launcher/tool version**, **wire `classes` and resources in proper order**, **declare inputs/outputs for file-generating work**, **handle exit codes intentionally**, and **avoid configuration-phase side effects**. Use the Wrapper and a Java 17 toolchain to minimize differences across IDEs, terminals, and CI; never trade safety and reproducibility for an unchecked shell command string.

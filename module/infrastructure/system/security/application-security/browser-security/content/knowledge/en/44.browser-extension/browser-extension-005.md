@@ -1,49 +1,49 @@
-# Host permission
+# Host Permissions
 
-## 1. Host permission là gì?
+## 1. What Is a Host Permission?
 
-**Host permission** là quyền mà browser cấp cho một extension để tương tác với các URL thuộc một host hoặc nhóm host được khai báo. Tùy API và loại extension, quyền này có thể cho phép extension đọc hoặc thay đổi nội dung trang, thực hiện request cross-origin từ extension context, truy cập cookie của host khi có thêm permission tương ứng, hoặc quan sát sự kiện liên quan đến URL.
+A **host permission** is a privilege granted by the browser to an extension to interact with URLs belonging to a declared host or group of hosts. Depending on the API and extension type, this permission can allow the extension to read or modify page content, perform cross-origin requests from extension contexts, access host cookies when paired with the corresponding permission, or observe URL-related events.
 
-Trong browser extension, quyền truy cập website là một ranh giới bảo mật quan trọng. Một extension có thể hữu ích khi đọc nội dung trang hiện tại để dịch, hỗ trợ điền form hoặc kiểm tra accessibility. Nhưng nếu extension được cấp quyền quá rộng, lỗi trong extension hoặc extension bị chiếm quyền có thể làm lộ dữ liệu từ nhiều website người dùng truy cập.
+In browser extensions, website access permissions are a critical security boundary. An extension can be helpful when reading the current page's content to translate, assist with form filling, or check accessibility. However, if an extension is granted overly broad permissions, bugs in the extension or a compromised extension can expose data from many websites the user visits.
 
-Với Chrome Manifest V3, manifest phân biệt quyền API trong trường `permissions`, host access được khai báo trong `host_permissions`, và host access có thể xin sau trong `optional_host_permissions`. Quyền được khai báo trong manifest chưa đồng nghĩa mọi website đều đang được người dùng cho phép truy cập: người dùng có thể giới hạn site access, và extension cần xử lý trạng thái bị từ chối hoặc bị thu hồi.
+With Chrome Manifest V3, the manifest separates API permissions in the `permissions` field, host access declared in `host_permissions`, and host access that can be requested later in `optional_host_permissions`. Declaring permissions in the manifest does not automatically mean every website is currently permitted by the user: users can restrict site access, and the extension must handle denied or revoked states.
 
-Host permission không phải một cơ chế xác thực cho website, không chứng minh người dùng có quyền trên tài khoản web, và không biến extension thành thành phần đáng tin tuyệt đối. Nó chỉ cho phép extension thực hiện một số thao tác browser trên phạm vi host đã được cấp; server vẫn phải xác thực và authorize mọi request như bình thường.
+Host permission is not an authentication mechanism for websites, does not prove a user has privileges on a web account, and does not make the extension unconditionally trusted. It only allows the extension to perform certain browser operations within the granted host scope; the server must still authenticate and authorize every request as usual.
 
-Bài học này tập trung vào cách khai báo và thu hẹp host permission, match patterns, quyền tĩnh và quyền tùy chọn, runtime permission request, content scripts, cross-origin fetch, permission warnings và kiểm thử theo nguyên tắc least privilege.
+This lesson focuses on declaring and narrowing host permissions, match patterns, static and optional permissions, runtime permission requests, content scripts, cross-origin fetch, permission warnings, and testing under the principle of least privilege.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt API permission, host permission và content script match pattern.
-2. Khai báo `host_permissions` và `optional_host_permissions` trong Manifest V3.
-3. Đọc và giới hạn match pattern theo scheme, host và path.
-4. Hiểu vì sao path trong host permission pattern không giới hạn quyền ở một endpoint.
-5. Xin quyền theo thao tác người dùng bằng `chrome.permissions.request()`.
-6. Kiểm tra và thu hồi quyền bằng Permissions API.
-7. Phân biệt `activeTab` với host permission dài hạn.
-8. Hiểu giới hạn của content script isolated world và cross-origin fetch.
-9. Thiết kế message passing an toàn giữa content script và service worker.
-10. Kiểm thử site access, file access, incognito và permission removal.
+1. Distinguish API permissions, host permissions, and content script match patterns.
+2. Declare `host_permissions` and `optional_host_permissions` in Manifest V3.
+3. Read and restrict match patterns by scheme, host, and path.
+4. Understand why paths in host permission patterns do not restrict permissions to a single endpoint.
+5. Request permissions upon user action using `chrome.permissions.request()`.
+6. Check and revoke permissions using the Permissions API.
+7. Distinguish `activeTab` from long-term host permissions.
+8. Understand the limits of the content script isolated world and cross-origin fetch.
+9. Design secure message passing between content scripts and the service worker.
+10. Test site access, file access, incognito, and permission removal.
 
-## 2. Các loại quyền trong extension
+## 2. Permission Types in Extensions
 
-### 2.1. API permissions
+### 2.1. API Permissions
 
-API permission cho phép extension gọi một nhóm API của browser. Ví dụ:
+API permissions allow an extension to call a group of browser APIs. For example:
 
-- `storage`: dùng extension storage.
-- `scripting`: chèn hoặc thực thi script thông qua scripting API.
-- `tabs`: truy cập một số thông tin nhạy cảm của tab như URL/title khi được cấp quyền phù hợp.
-- `cookies`: dùng Cookies API; để thao tác cookie của host còn cần host permission tương ứng.
-- `webRequest`: quan sát một số network request theo API và permission model hiện hành.
+- `storage`: use extension storage.
+- `scripting`: inject or execute scripts via the scripting API.
+- `tabs`: access certain sensitive tab properties such as URL/title when appropriately permitted.
+- `cookies`: use the Cookies API; manipulating a host's cookies also requires the corresponding host permission.
+- `webRequest`: observe certain network requests under the current API and permission model.
 
-API permission và host permission giải quyết hai câu hỏi khác nhau: extension được gọi API nào, và API đó được phép tác động lên host nào.
+API permissions and host permissions answer two different questions: which APIs can the extension call, and which hosts are those APIs allowed to act upon?
 
-### 2.2. Host permissions
+### 2.2. Host Permissions
 
-Host permission chỉ định host hoặc URL pattern mà extension được phép truy cập qua những API cần host access. Ví dụ:
+Host permissions specify the hosts or URL patterns the extension is allowed to access via APIs that require host access. Example:
 
 ```json
 {
@@ -61,11 +61,11 @@ Host permission chỉ định host hoặc URL pattern mà extension được ph�
 }
 ```
 
-Ví dụ này khai báo quyền cho host HTTPS `portal.example.com`. Extension không được suy rộng quyền đó sang `admin.example.com`, `api.example.com` hoặc HTTP chỉ vì chúng có cùng registrable domain.
+This example declares permission for the HTTPS host `portal.example.com`. The extension must not extrapolate that permission to `admin.example.com`, `api.example.com`, or HTTP merely because they share the same registrable domain.
 
-### 2.3. Optional host permissions
+### 2.3. Optional Host Permissions
 
-Nếu extension chỉ cần truy cập một website sau khi người dùng bật tính năng tương ứng, dùng `optional_host_permissions`:
+If the extension only needs to access a website after the user enables the corresponding feature, use `optional_host_permissions`:
 
 ```json
 {
@@ -80,11 +80,11 @@ Nếu extension chỉ cần truy cập một website sau khi người dùng bậ
 }
 ```
 
-Extension có thể xin quyền lúc chạy sau một thao tác rõ ràng của người dùng. Người dùng có thể từ chối; extension phải tiếp tục hoạt động ở chế độ không có quyền đó.
+The extension can request permission at runtime after an explicit user action. The user may decline; the extension must continue operating in a mode without that permission.
 
-### 2.4. Content script match patterns
+### 2.4. Content Script Match Patterns
 
-`content_scripts.matches` xác định URL nào được browser xem xét để tự động chèn content script:
+`content_scripts.matches` determines which URLs the browser considers for automatic content script injection:
 
 ```json
 {
@@ -100,37 +100,37 @@ Extension có thể xin quyền lúc chạy sau một thao tác rõ ràng của 
 }
 ```
 
-Match pattern trong `content_scripts` xác định nơi browser inject static content script và là phần khai báo site access cho hoạt động inject đó. `host_permissions` khai báo host access mà extension context và các API cần, chẳng hạn service worker thực hiện cross-origin fetch. Hai trường có vai trò khác nhau: chỉ khai báo `host_permissions` không tự chèn content script; chỉ khai báo `content_scripts.matches` cũng không thay thế host permission cần cho request từ extension service worker. Manifest ở trên có cả hai vì ví dụ vừa inject vào portal vừa cần host access cho extension context.
+Match patterns in `content_scripts` specify where the browser injects static content scripts and form part of the site access declaration for that injection. `host_permissions` declares host access needed by extension contexts and APIs, such as the service worker performing cross-origin fetches. The two fields serve different roles: declaring only `host_permissions` does not automatically inject content scripts; declaring only `content_scripts.matches` also does not substitute for host permissions needed for requests from the extension service worker. The manifest above includes both because the example both injects into the portal and needs host access for the extension context.
 
-## 3. Match pattern: scheme, host và path
+## 3. Match Patterns: Scheme, Host, and Path
 
-Match pattern của extension thường có dạng:
+Extension match patterns generally take the form:
 
 ```text
 <scheme>://<host>/<path>
 ```
 
-Các phần xác định phạm vi:
+Parts defining the scope:
 
-- Scheme: ví dụ `http`, `https` hoặc `*` trong phạm vi scheme được hỗ trợ.
-- Host: tên miền cụ thể, wildcard `*`, hoặc wildcard subdomain như `*.example.com`.
-- Path: đường dẫn URL được mô tả trong pattern; ý nghĩa của path khác nhau giữa host permission và content script matching.
+- Scheme: e.g., `http`, `https`, or `*` within supported schemes.
+- Host: exact domain name, wildcard `*`, or subdomain wildcard such as `*.example.com`.
+- Path: URL path described in the pattern; the meaning of path differs between host permissions and content script matching.
 
-### 3.1. Ví dụ pattern
+### 3.1. Pattern Examples
 
-| Pattern | Phạm vi khái quát |
+| Pattern | General Scope |
 | --- | --- |
-| `https://portal.example.com/*` | Host HTTPS cụ thể |
-| `https://*.example.com/*` | HTTPS trên example.com và các subdomain phù hợp |
-| `*://portal.example.com/*` | HTTP và HTTPS cho host đó |
-| `http://portal.example.com/*` | Chỉ HTTP, không mã hóa |
-| `<all_urls>` | Phạm vi URL rất rộng theo match-pattern support của browser |
+| `https://portal.example.com/*` | Specific HTTPS host |
+| `https://*.example.com/*` | HTTPS on `example.com` and matching subdomains |
+| `*://portal.example.com/*` | HTTP and HTTPS for that host |
+| `http://portal.example.com/*` | HTTP only, unencrypted |
+| `<all_urls>` | Very broad URL scope per browser match-pattern support |
 
-Pattern `https://*.example.com/*` thường bao gồm cả `example.com` và các subdomain như `app.example.com`, `docs.example.com`. Đây là quyền rộng hơn một host cụ thể. Nếu chỉ cần `portal.example.com`, hãy khai báo đúng host đó.
+The pattern `https://*.example.com/*` typically includes both `example.com` and subdomains like `app.example.com` and `docs.example.com`. This is broader than a specific host. If only `portal.example.com` is needed, declare that exact host.
 
-### 3.2. Host permission path không phải giới hạn endpoint
+### 3.2. Host Permission Paths Are Not Endpoint Restrictions
 
-Đây là điểm dễ gây lỗi bảo mật: với host permissions, phần path của match pattern không thu hẹp quyền xuống một route HTTP cụ thể. Ví dụ:
+This is a common source of security bugs: with host permissions, the path part of a match pattern does not narrow permission down to a specific HTTP route. Example:
 
 ```json
 {
@@ -140,57 +140,57 @@ Pattern `https://*.example.com/*` thường bao gồm cả `example.com` và cá
 }
 ```
 
-Không nên hiểu rằng extension chỉ có quyền với `/reports/`. Host permission áp dụng theo host; path được yêu cầu trong pattern nhưng không tạo một ranh giới authorization cho từng endpoint. Nếu cần giới hạn thao tác theo URL/path, phải tự kiểm tra URL trong code và thiết kế permission scope tương ứng.
+Do not assume the extension only has access to `/reports/`. Host permissions apply at the host level; a path is syntactically required in the pattern, but it does not create an authorization boundary per endpoint. If you need to restrict operations by URL/path, you must check the URL in code and design corresponding permission scopes.
 
-Ngược lại, path trong `content_scripts.matches` có ý nghĩa đối với URL match để quyết định nơi chèn content script. Dù vậy, không xem path matching là kiểm soát quyền truy cập dữ liệu ở server.
+Conversely, paths in `content_scripts.matches` are meaningful for URL matching to decide where to inject content scripts. Even so, do not treat path matching as access control for server data.
 
-### 3.3. Scheme wildcard
+### 3.3. Scheme Wildcard
 
-`*` trong scheme thường đại diện cho các scheme web được hỗ trợ như HTTP và HTTPS; không hiểu nó là mọi scheme tùy ý. Nếu extension xử lý dữ liệu đăng nhập hoặc trang nhạy cảm, ưu tiên HTTPS pattern cụ thể. Cho phép HTTP có thể làm extension hoạt động trên kết nối không mã hóa và tăng nguy cơ nội dung bị can thiệp.
+`*` in the scheme usually represents supported web schemes such as HTTP and HTTPS; do not assume it means any arbitrary scheme. If the extension handles login data or sensitive pages, prefer specific HTTPS patterns. Allowing HTTP can make the extension operate over unencrypted connections and increase the risk of content tampering.
 
-### 3.4. Wildcard host và subdomain
+### 3.4. Wildcard Host and Subdomains
 
-Quyền `https://*.example.com/*` có thể bao gồm nhiều subdomain với mức tin cậy khác nhau. Một subdomain cũ, tenant do người dùng kiểm soát hoặc ứng dụng thử nghiệm có thể trở thành điểm yếu để tấn công extension. Không xin quyền trên cả domain cha nếu tính năng chỉ cần một host ổn định.
+Permission for `https://*.example.com/*` can cover many subdomains with differing trust levels. An old subdomain, a user-controlled tenant, or a staging app can become a weak point to attack the extension. Do not request access to the entire parent domain if the feature only needs one stable host.
 
-### 3.5. Port và URL scope
+### 3.5. Ports and URL Scope
 
-Match pattern không dùng port như một phần riêng trong host field giống tuple origin. Không thiết kế permission dựa trên giả định `https://example.com:8443/*` sẽ giới hạn host access vào đúng port đó. Nếu cần hỗ trợ local development hoặc nhiều môi trường, cấu hình pattern rõ ràng và kiểm tra trên browser mục tiêu.
+Match patterns do not treat ports as a separate component in the host field like an origin tuple. Do not design permissions assuming `https://example.com:8443/*` will restrict host access strictly to that port. If local development or multiple environments must be supported, configure patterns explicitly and test on the target browser.
 
-### 3.6. File URL và browser-internal pages
+### 3.6. File URLs and Browser-Internal Pages
 
-Quyền với `file://` cần được xử lý riêng. Ngay cả khi extension khai báo file match pattern, người dùng thường phải bật tùy chọn cho phép extension truy cập file URL trong trang quản lý extension. Browser cũng chặn một số trang nội bộ như `chrome://`, trang cửa hàng extension và các trang đặc biệt khác; host permission không vượt qua những giới hạn này.
+Access to `file://` must be handled separately. Even if the extension declares file match patterns, users typically must enable an option allowing the extension access to file URLs on the extension management page. Browsers also block certain internal pages like `chrome://`, extension web stores, and other special pages; host permissions do not bypass these restrictions.
 
-## 4. Host permission và quyền người dùng nhìn thấy
+## 4. Host Permissions and User-Visible Privileges
 
-### 4.1. Permission warning
+### 4.1. Permission Warnings
 
-Khi cài hoặc cập nhật extension, browser có thể hiển thị cảnh báo quyền dựa trên API permission và host access. Host scope rộng có thể khiến người dùng thấy cảnh báo như đọc/thay đổi dữ liệu trên nhiều website.
+When installing or updating an extension, the browser may display permission warnings based on API permissions and host access. Broad host scopes can cause users to see warnings such as reading/changing data on many websites.
 
-Cảnh báo là thông tin để người dùng đánh giá quyền mà extension yêu cầu. Không nên tìm cách che giấu quyền hoặc thêm permission rộng chỉ để phòng trường hợp tương lai cần dùng.
+Warnings inform users so they can evaluate the privileges an extension requests. Never attempt to hide permissions or add broad permissions just in case they are needed in the future.
 
-### 4.2. Requested, granted và withheld
+### 4.2. Requested, Granted, and Withheld
 
-Cần phân biệt ba trạng thái:
+Distinguish three states:
 
-- Requested: extension khai báo quyền trong manifest.
-- Granted: browser/người dùng đã cấp quyền theo permission model.
-- Withheld: quyền host được khai báo nhưng hiện chưa được bật cho một số site hoặc bị giới hạn bởi site access control.
+- Requested: the extension declares the permission in the manifest.
+- Granted: the browser/user has granted the permission under the permission model.
+- Withheld: the host permission is declared but currently not enabled for certain sites or restricted by site access controls.
 
-Trong Chrome, người dùng có thể chọn cho extension truy cập khi nhấn icon, trên một số website cụ thể hoặc trên tất cả website. UI có thể thay đổi theo phiên bản. Extension không nên giả định manifest khai báo `host_permissions` đồng nghĩa luôn có quyền đọc trang hiện tại.
+In Chrome, users can choose to grant extension access when clicking the icon, on specific websites, or on all websites. The UI can change across versions. Extensions must not assume that declaring `host_permissions` in the manifest guarantees ongoing permission to read the current page.
 
-### 4.3. Quyền có thể bị thu hồi
+### 4.3. Permissions Can Be Revoked
 
-Người dùng có thể thay đổi site access trong extension settings. Extension cũng có thể tự bỏ quyền tùy chọn. Do đó, thao tác cần host access phải kiểm tra khả năng thực hiện và xử lý lỗi/permission denial. Không giữ một cờ JavaScript kiểu `hasPermission=true` vô thời hạn rồi giả định quyền không thay đổi.
+Users can change site access in extension settings. Extensions can also remove their own optional permissions. Therefore, operations requiring host access must check availability and handle errors/permission denials. Never hold an indefinite JavaScript flag like `hasPermission=true` assuming permissions never change.
 
-## 5. Static host permission và runtime request
+## 5. Static Host Permissions and Runtime Requests
 
-### 5.1. Static permission
+### 5.1. Static Permissions
 
-Dùng `host_permissions` khi extension cần host access ngay từ đầu để cung cấp chức năng cốt lõi. Giữ danh sách ngắn và giải thích rõ trong giao diện onboarding.
+Use `host_permissions` when the extension needs host access upfront to provide core functionality. Keep the list short and explain it clearly in the onboarding UI.
 
-### 5.2. Xin optional permission bằng thao tác người dùng
+### 5.2. Requesting Optional Permissions on User Action
 
-Ví dụ người dùng bật tính năng hỗ trợ một trang tài liệu:
+Example where a user enables support for a documentation site:
 
 ```js
 async function enableDocsIntegration() {
@@ -208,9 +208,9 @@ async function enableDocsIntegration() {
 }
 ```
 
-`chrome.permissions.request()` phải được gọi trong user gesture phù hợp, chẳng hạn handler của nút bấm. Pattern xin quyền phải nằm trong `optional_host_permissions` đã khai báo. Không tự bật quyền trên mọi host khi extension khởi động.
+`chrome.permissions.request()` must be called within an appropriate user gesture, such as a button click handler. The requested pattern must be listed in the declared `optional_host_permissions`. Do not try to enable permissions on all hosts when the extension starts.
 
-### 5.3. Kiểm tra quyền trước thao tác
+### 5.3. Checking Permissions Before Operations
 
 ```js
 async function canAccessDocsHost() {
@@ -228,9 +228,9 @@ async function openDocsFeature() {
 }
 ```
 
-Đây là kiểm tra tại thời điểm thao tác. API cụ thể có thể có điều kiện host access riêng; cần xử lý lỗi khi gọi API, vì quyền có thể bị thay đổi giữa lúc kiểm tra và lúc sử dụng.
+This is a check at the time of operation. Specific APIs may have their own host access conditions; handle errors when calling the API, because permissions can change between the check and usage.
 
-### 5.4. Thu hồi quyền tùy chọn
+### 5.4. Removing Optional Permissions
 
 ```js
 async function disableDocsIntegration() {
@@ -242,9 +242,9 @@ async function disableDocsIntegration() {
 }
 ```
 
-Khi người dùng tắt tính năng, thu hồi optional host permission nếu không còn cần. Đồng thời dọn dữ liệu extension đã lưu cho tích hợp đó theo retention policy. Thu hồi host permission không tự xóa dữ liệu đã đọc hoặc lưu trong `chrome.storage`.
+When the user disables a feature, remove the optional host permission if no longer needed. At the same time, clean up extension data stored for that integration per the retention policy. Removing a host permission does not automatically delete data already read or saved in `chrome.storage`.
 
-### 5.5. Liệt kê quyền hiện có
+### 5.5. Listing Current Permissions
 
 ```js
 async function getCurrentPermissions() {
@@ -252,13 +252,13 @@ async function getCurrentPermissions() {
 }
 ```
 
-Không log toàn bộ danh sách quyền hoặc dữ liệu người dùng không cần thiết. Dùng kết quả để cập nhật UI, chẩn đoán lỗi quyền và kiểm tra cấu hình; vẫn phải xử lý API call thất bại.
+Do not log the entire permission list or unnecessary user data. Use the result to update UI, diagnose permission errors, and verify configuration; still handle failed API calls.
 
-## 6. activeTab: quyền tạm thời theo hành động người dùng
+## 6. activeTab: Temporary Permission Based on User Action
 
-`activeTab` cho phép extension nhận quyền truy cập tạm thời vào tab hiện tại sau một hành động rõ ràng của người dùng, ví dụ nhấn action button hoặc gọi context menu extension. Quyền này thường tồn tại cho tới khi tab điều hướng sang origin khác hoặc đóng; chi tiết phụ thuộc API/browser.
+`activeTab` lets an extension receive temporary access to the current tab after an explicit user action, such as clicking the action button or invoking an extension context menu item. This permission usually persists until the tab navigates to a different origin or closes; details depend on the API/browser.
 
-Ví dụ manifest:
+Manifest example:
 
 ```json
 {
@@ -270,7 +270,7 @@ Ví dụ manifest:
 }
 ```
 
-Ví dụ chèn script sau khi người dùng nhấn extension:
+Example injecting a script after the user clicks the extension:
 
 ```js
 chrome.action.onClicked.addListener(async tab => {
@@ -283,17 +283,17 @@ chrome.action.onClicked.addListener(async tab => {
 });
 ```
 
-`activeTab` phù hợp cho chức năng chỉ thao tác trên trang mà người dùng chủ động chọn. Nó không phải quyền đọc mọi tab nền, không cấp quyền dài hạn cho mọi lần truy cập host và không thay thế `host_permissions` khi extension cần truy cập host thường xuyên hoặc dùng API cần quyền host cố định.
+`activeTab` suits features that operate only on pages the user actively selects. It is not permission to read all tabs in the background, does not grant long-term permission across all visits to a host, and does not replace `host_permissions` when the extension needs recurring host access or APIs requiring permanent host permissions.
 
-## 7. Host permission và content script
+## 7. Host Permissions and Content Scripts
 
-### 7.1. Content script chạy trong isolated world
+### 7.1. Content Scripts Run in an Isolated World
 
-Content script có JavaScript environment tách biệt với biến global của page script. Tuy nhiên content script vẫn tương tác với DOM của trang. Nó có thể đọc text, thuộc tính, form field và thay đổi node theo quyền được browser cho phép.
+Content scripts have a JavaScript environment isolated from the page script's global variables. However, content scripts still interact with the page's DOM. They can read text, attributes, and form fields, and modify nodes within browser-permitted boundaries.
 
-Isolated world không làm DOM trở thành dữ liệu đáng tin. Trang có thể thay đổi DOM bất kỳ lúc nào, tạo element giả, sửa attribute hoặc gửi message gây hiểu nhầm. Không dùng nội dung DOM làm bằng chứng xác thực danh tính hay quyền truy cập.
+The isolated world does not make the DOM trustworthy data. Pages can modify the DOM at any time, create fake elements, alter attributes, or send misleading messages. Never use DOM content as proof of identity or access rights.
 
-### 7.2. Static content script
+### 7.2. Static Content Scripts
 
 ```json
 {
@@ -307,11 +307,11 @@ Isolated world không làm DOM trở thành dữ liệu đáng tin. Trang có th
 }
 ```
 
-Browser chỉ xem xét chèn script trên URL phù hợp với `matches` và theo site access/permission model hiện hành. Có thể dùng `exclude_matches`, `include_globs` hoặc `exclude_globs` để tinh chỉnh phạm vi inject; các bộ lọc này không thay authorization ở server.
+The browser considers injecting the script only on URLs matching `matches` and under the active site access/permission model. `exclude_matches`, `include_globs`, or `exclude_globs` can refine the injection scope; these filters do not replace server-side authorization.
 
-### 7.3. Dynamic injection
+### 7.3. Dynamic Injection
 
-Nếu cần chèn script sau một hành động hoặc theo tính năng bật/tắt, dùng `chrome.scripting`:
+If scripts need to be injected after an action or when toggling a feature, use `chrome.scripting`:
 
 ```js
 async function injectReader(tabId) {
@@ -322,17 +322,17 @@ async function injectReader(tabId) {
 }
 ```
 
-Dynamic injection cần `scripting` permission và host access hợp lệ hoặc `activeTab` grant tương ứng. Luôn xử lý lỗi khi tab không tồn tại, trang không thể inject hoặc người dùng chưa cấp site access.
+Dynamic injection requires the `scripting` permission and valid host access or a corresponding `activeTab` grant. Always handle errors when the tab does not exist, the page cannot be injected, or the user has not granted site access.
 
-### 7.4. Host permission không làm content script đáng tin hơn
+### 7.4. Host Permissions Do Not Make Content Scripts More Trustworthy
 
-Content script có thể đọc dữ liệu nhạy cảm trên trang mà nó được inject vào. Vì vậy, chỉ inject code đã review, giới hạn host và giảm dữ liệu thu thập. Không tải code thực thi từ server bên ngoài rồi eval trong content script. Không gửi toàn bộ DOM về backend nếu tính năng chỉ cần một trường cụ thể.
+Content scripts can read sensitive data on the pages they are injected into. Therefore, inject only reviewed code, restrict hosts, and minimize collected data. Never fetch executable code from external servers and `eval` it inside a content script. Do not send the entire DOM to a backend if the feature only needs one specific field.
 
-## 8. Cross-origin fetch từ extension
+## 8. Cross-Origin Fetch from Extensions
 
-### 8.1. Extension service worker và extension page
+### 8.1. Extension Service Workers and Extension Pages
 
-Trong Chrome extension, extension service worker hoặc extension page có thể thực hiện một số cross-origin request tới host được cấp permission. Manifest cần có host permission tương ứng; request vẫn phải tuân theo HTTPS, server auth và các giới hạn network khác.
+In Chrome extensions, the extension service worker or extension pages can perform certain cross-origin requests to hosts granted permission. The manifest needs the corresponding host permission; requests must still abide by HTTPS, server auth, and other network restrictions.
 
 ```js
 async function fetchPortalSummary() {
@@ -342,20 +342,20 @@ async function fetchPortalSummary() {
   );
 
   if (!response.ok) {
-    throw new Error("Không lấy được dữ liệu portal.");
+    throw new Error("Could not fetch portal data.");
   }
 
   return response.json();
 }
 ```
 
-Ví dụ này giả định extension có host permission cho portal và người dùng có session/cookie phù hợp. Không đưa cookie, access token hoặc response nhạy cảm vào log.
+This example assumes the extension has host permission for the portal and the user has a valid session/cookie. Do not log cookies, access tokens, or sensitive responses.
 
-### 8.2. Content script fetch chịu ngữ cảnh của trang
+### 8.2. Content Script Fetches Follow Page Context
 
-`fetch()` từ content script chạy trong ngữ cảnh web của trang đối với origin/CORS. Không giả định host permission của extension tự động bỏ qua CORS cho fetch thực hiện trực tiếp từ content script.
+`fetch()` from a content script executes in the page's web context with respect to origin/CORS. Do not assume the extension's host permissions automatically bypass CORS for fetches executed directly from a content script.
 
-Nếu cần extension-origin request, content script có thể gửi message tới service worker. Service worker phải xác minh sender và chỉ thực hiện thao tác được phép:
+If an extension-origin request is needed, the content script can send a message to the service worker. The service worker must verify the sender and perform only permitted actions:
 
 ```js
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -384,36 +384,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 ```
 
-Ví dụ minh họa cần điều chỉnh theo luồng message thực tế. `credentials: "include"` chỉ cần khi API dựa vào cookie của portal; browser vẫn áp dụng cookie policy như SameSite và third-party cookie restrictions. Không coi mọi message từ content script là đáng tin chỉ vì `sender.id` là extension ID; trang web có thể tác động DOM mà content script đọc, và message payload có thể chứa dữ liệu giả mạo.
+This illustrative example must be adapted to actual message flows. `credentials: "include"` is needed only when the API relies on portal cookies; the browser still applies cookie policies such as SameSite and third-party cookie restrictions. Do not treat every message from a content script as trustworthy just because `sender.id` is the extension ID; the web page can affect the DOM read by the content script, and message payloads can contain forged data.
 
-## 9. Thiết kế message passing an toàn
+## 9. Designing Secure Message Passing
 
-### 9.1. Kiểm tra sender
+### 9.1. Verifying the Sender
 
-Khi service worker nhận message, kiểm tra tối thiểu:
+When the service worker receives a message, verify at minimum:
 
-- `sender.id` có đúng extension ID nếu API/message channel có thể nhận nguồn ngoài.
-- `sender.url` thuộc origin được phép.
-- `sender.tab` và `frameId` có phù hợp với tính năng không.
-- Message type nằm trong allowlist.
-- Payload đúng schema, kích thước và kiểu dữ liệu.
-- Thao tác yêu cầu user gesture có transaction/state phù hợp.
+- Whether `sender.id` matches the extension ID if the API/message channel could receive external sources.
+- Whether `sender.url` belongs to an allowed origin.
+- Whether `sender.tab` and `frameId` fit the feature.
+- Whether the message type is in the allowlist.
+- Whether the payload matches the schema, size, and data types.
+- Whether operations requiring a user gesture have matching state/transactions.
 
-Không chỉ dựa vào `message.url` hoặc `message.origin` do content script gửi trong payload; những trường này do sender kiểm soát. Dùng metadata `sender` do browser cung cấp.
+Do not rely solely on `message.url` or `message.origin` self-reported by the content script in the payload; those fields are sender-controlled. Use the browser-provided `sender` metadata.
 
-### 9.2. Không biến service worker thành confused deputy
+### 9.2. Do Not Turn the Service Worker into a Confused Deputy
 
-Nếu service worker có host permission rộng và nhận message kiểu `{url: "https://any-host/..." }`, nó có thể trở thành proxy giúp content script hoặc trang web gửi request tới host tùy ý. Tránh API message tổng quát nhận URL tự do.
+If the service worker holds broad host permissions and accepts messages like `{url: "https://any-host/..."}`, it can become a proxy helping content scripts or web pages send requests to arbitrary hosts. Avoid generic message APIs accepting free-form URLs.
 
-Thiết kế message theo capability cụ thể, ví dụ `getCurrentPortalSummary`, rồi service worker tự dựng URL cố định và xác minh sender. Nếu cần truyền ID hoặc path, validate theo grammar/allowlist và không cho phép điều khiển scheme/host.
+Design messages around specific capabilities, such as `getCurrentPortalSummary`, where the service worker constructs the fixed URL and verifies the sender. If an ID or path must be passed, validate against a grammar/allowlist and never allow control over scheme/host.
 
-### 9.3. Kiểm soát dữ liệu trả về
+### 9.3. Controlling Returned Data
 
-Chỉ trả các trường cần cho UI. Không gửi access token, cookie, internal headers hoặc toàn bộ response object nếu content script chỉ cần một giá trị. Không ghi response private vào console hoặc extension storage trừ khi tính năng yêu cầu và có retention/cleanup rõ.
+Return only fields needed by the UI. Do not send access tokens, cookies, internal headers, or entire response objects if the content script only needs one value. Do not write private responses to the console or extension storage unless required by the feature with explicit retention/cleanup.
 
-## 10. Cookie API và host permission
+## 10. Cookies API and Host Permissions
 
-Cookies API cần `cookies` permission cùng host permission tương ứng với URL cookie. Host permission không tự cấp quyền đọc cookie nếu thiếu API permission; ngược lại `cookies` permission không tự cho phép đọc cookie của mọi host.
+The Cookies API requires the `cookies` permission together with the host permission corresponding to the cookie URL. Host permission does not automatically grant cookie access without the API permission; conversely, the `cookies` permission does not automatically allow reading cookies for every host.
 
 ```json
 {
@@ -432,59 +432,59 @@ async function readPortalCookies() {
 }
 ```
 
-Cookie có thể chứa session identifier hoặc credential. Chỉ đọc cookie nếu tính năng thực sự cần; tránh đọc `HttpOnly` cookie chỉ vì có API kỹ thuật cho phép. Không gửi cookie về server extension hoặc ghi vào storage. Nếu mục tiêu chỉ là xác định trạng thái đăng nhập, ưu tiên API chính thức hoặc endpoint trạng thái do website cung cấp.
+Cookies may contain session identifiers or credentials. Read cookies only if the feature truly needs them; avoid reading `HttpOnly` cookies merely because the API technically allows it. Do not send cookies to an extension server or save them in storage. If the goal is merely determining login state, prefer official APIs or status endpoints provided by the website.
 
-## 11. Quyền rộng và những vùng bị giới hạn
+## 11. Broad Permissions and Restricted Areas
 
 ### 11.1. all_urls
 
-`<all_urls>` là quyền rất rộng. Nó có thể khiến extension có khả năng tương tác với nhiều website không liên quan tới tính năng chính. Chỉ dùng khi chức năng thực sự cần trên mọi site, ví dụ công cụ accessibility toàn cục do người dùng chủ động bật; giải thích rõ lý do và cung cấp cơ chế tắt.
+`<all_urls>` is a very broad permission. It can give the extension the ability to interact with many websites unrelated to its core feature. Use it only when functionality genuinely needs to work on every site, such as a global accessibility tool actively enabled by the user; explain the reason clearly and provide a toggle to disable it.
 
-### 11.2. Subdomain wildcard
+### 11.2. Subdomain Wildcards
 
-`https://*.example.com/*` có thể bao gồm subdomain do nhóm khác vận hành, môi trường thử nghiệm hoặc tenant do khách hàng kiểm soát. Hãy đánh giá ai có thể publish nội dung ở các subdomain đó và liệu extension có thể đọc dữ liệu nhạy cảm ở đó hay không.
+`https://*.example.com/*` can include subdomains operated by other teams, staging environments, or customer-controlled tenants. Assess who can publish content on those subdomains and whether the extension could read sensitive data there.
 
-### 11.3. Trang browser nội bộ
+### 11.3. Browser-Internal Pages
 
-Host permission không cấp quyền truy cập mọi URL. Các trang browser nội bộ, trang cài đặt, Chrome Web Store và trang extension khác thường bị hạn chế. Không hướng dẫn người dùng tắt browser security để vượt các giới hạn này.
+Host permissions do not grant access to every URL. Internal browser pages, settings pages, the Chrome Web Store, and other extension pages are typically restricted. Never instruct users to disable browser security to bypass these restrictions.
 
-### 11.4. File URL
+### 11.4. File URLs
 
-Nếu extension cần truy cập file local, cần pattern và sự cho phép riêng của người dùng qua setting “Allow access to file URLs” hoặc tương đương. Đây là quyền nhạy cảm vì file local có thể chứa tài liệu cá nhân. Chỉ yêu cầu khi use case không thể thực hiện bằng file picker hoặc luồng khác ít quyền hơn.
+If an extension needs to access local files, it needs a matching pattern and explicit user permission via the "Allow access to file URLs" setting or equivalent. This is a sensitive permission because local files can contain personal documents. Request it only when the use case cannot be served by a file picker or a less-privileged flow.
 
 ### 11.5. Incognito
 
-Người dùng có thể phải bật extension cho incognito riêng. Không giả định host permission ở profile thường tự động có hiệu lực trong incognito. Nếu extension hỗ trợ incognito, chọn chế độ xử lý dữ liệu phù hợp, tránh lưu dữ liệu riêng tư vào storage dùng chung ngoài dự kiến và giải thích rõ cho người dùng.
+Users may need to enable the extension for incognito separately. Do not assume host permissions in a regular profile automatically apply in incognito. If the extension supports incognito, choose an appropriate data handling mode, avoid unexpectedly saving private data into shared storage, and explain clearly to users.
 
-## 12. Least privilege và permission UX
+## 12. Least Privilege and Permission UX
 
-Một thiết kế tốt chỉ yêu cầu quyền khi tính năng cần nó.
+Good design requests permissions only when a feature needs them.
 
-### 12.1. Ưu tiên host cụ thể
+### 12.1. Prefer Specific Hosts
 
-Nếu tính năng chỉ hoạt động trên `portal.example.com`, hãy xin đúng host đó. Tránh khai báo `*://*/*` hoặc `<all_urls>` rồi lọc URL trong JavaScript; permission prompt vẫn phản ánh phạm vi rộng mà extension yêu cầu.
+If a feature only operates on `portal.example.com`, request that exact host. Avoid declaring `*://*/*` or `<all_urls>` and filtering URLs in JavaScript; the permission prompt still reflects the broad scope requested by the extension.
 
-### 12.2. Xin quyền theo tính năng
+### 12.2. Request Permissions per Feature
 
-Nếu extension có nhiều tích hợp độc lập, dùng optional host permission cho từng tích hợp. UI nên mô tả:
+If an extension has multiple independent integrations, use optional host permissions for each integration. The UI should describe:
 
-- Website nào sẽ được extension truy cập.
-- Dữ liệu nào được đọc hoặc thay đổi.
-- Vì sao tính năng cần quyền.
-- Khi nào quyền được dùng.
-- Cách tắt tính năng và thu hồi quyền.
+- Which website the extension will access.
+- Which data will be read or modified.
+- Why the feature needs the permission.
+- When the permission is used.
+- How to disable the feature and revoke the permission.
 
-Không xin quyền khi khởi động chỉ để tránh hỏi sau này. Hãy xin ngay trước hành động người dùng yêu cầu.
+Do not request permissions at startup just to avoid asking later. Request them right before the user-initiated action requires them.
 
-### 12.3. Xử lý từ chối một cách bình thường
+### 12.3. Handle Denials Gracefully
 
-Nếu người dùng từ chối, giữ nguyên phần extension không cần quyền đó. Hiển thị hướng dẫn ngắn và nút thử lại khi người dùng chủ động muốn bật tính năng. Không lặp prompt, gây áp lực hoặc vô hiệu hóa toàn bộ extension nếu một integration tùy chọn bị từ chối.
+If the user declines, keep the parts of the extension that do not need that permission working. Show brief guidance and a retry button when the user actively wants to enable the feature. Do not nag with repeated prompts, pressure users, or disable the entire extension if an optional integration is declined.
 
-### 12.4. Thu hồi quyền và xóa dữ liệu
+### 12.4. Revoke Permissions and Delete Data
 
-Khi người dùng tắt integration, thu hồi host permission và dọn dữ liệu extension không còn cần. Host permission removal không tự xóa dữ liệu đã lưu trong `chrome.storage`, IndexedDB của extension hoặc backend. Cần có chính sách retention và cleanup riêng.
+When the user disables an integration, revoke the host permission and clean up unneeded extension data. Removing a host permission does not automatically delete data saved in `chrome.storage`, the extension's IndexedDB, or the backend. Separate retention and cleanup policies are required.
 
-## 13. Ví dụ manifest hoàn chỉnh theo nguyên tắc least privilege
+## 13. Complete Manifest Example Following Least Privilege
 
 ```json
 {
@@ -521,15 +521,15 @@ Khi người dùng tắt integration, thu hồi host permission và dọn dữ l
 }
 ```
 
-Manifest này giới hạn quyền thường trực vào một host và khai báo một host tùy chọn cho tích hợp tài liệu. Nếu tính năng chỉ chạy sau khi người dùng bấm action trên tab hiện tại, có thể xem xét `activeTab` thay cho host permission thường trực, tùy API và vòng đời cần hỗ trợ.
+This manifest restricts standing permissions to one host and declares one optional host for a documentation integration. If the feature only runs after the user clicks the action on the current tab, `activeTab` can be considered instead of standing host permissions, depending on the APIs and lifecycle needed.
 
-## 14. Thực hành: xin quyền host theo thao tác người dùng
+## 14. Practice: Requesting Host Permission on User Action
 
-Lab dùng extension thử nghiệm Manifest V3. Không dùng tài khoản production hoặc cấp `<all_urls>` chỉ để hoàn thành bài.
+The lab uses a Manifest V3 test extension. Do not use production accounts or grant `<all_urls>` just to complete the exercise.
 
-### 14.1. Khai báo optional permission
+### 14.1. Declare Optional Permission
 
-Trong manifest, khai báo:
+In the manifest, declare:
 
 ```json
 {
@@ -544,10 +544,10 @@ Trong manifest, khai báo:
 }
 ```
 
-### 14.2. Tạo nút bật tích hợp
+### 14.2. Create an Enable Integration Button
 
 ```html
-<button id="enable-docs">Bật tích hợp Docs</button>
+<button id="enable-docs">Enable Docs integration</button>
 <output id="status"></output>
 <script src="popup.js"></script>
 ```
@@ -563,17 +563,17 @@ enableButton.addEventListener("click", async () => {
     });
 
     status.textContent = granted
-      ? "Đã cấp quyền cho Docs."
-      : "Bạn chưa cấp quyền cho Docs.";
+      ? "Permission granted for Docs."
+      : "You have not granted permission for Docs.";
   } catch {
-    status.textContent = "Không thể yêu cầu quyền lúc này.";
+    status.textContent = "Unable to request permission right now.";
   }
 });
 ```
 
-Request được gọi trực tiếp trong click handler. UI không được giả định quyền đã cấp cho tới khi API trả về `true`.
+The request is called directly inside the click handler. The UI must not assume permission is granted until the API returns `true`.
 
-### 14.3. Kiểm tra và thu hồi
+### 14.3. Check and Remove
 
 ```js
 async function checkDocsPermission() {
@@ -589,95 +589,95 @@ async function removeDocsPermission() {
 }
 ```
 
-Kiểm tra lại quyền ngay trước khi thực hiện thao tác. Sau khi remove, xác minh tính năng Docs chuyển sang trạng thái disabled và dữ liệu cache riêng của integration được dọn theo policy.
+Re-check permission right before executing an operation. After removal, verify the Docs feature transitions to disabled and integration-specific cached data is cleaned up per policy.
 
-### 14.4. Quan sát permission UI
+### 14.4. Observe the Permission UI
 
-- Load extension unpacked trong browser profile thử nghiệm.
-- Mở extension details và kiểm tra site access.
-- Chọn chế độ truy cập khi nhấn extension hoặc trên site cụ thể nếu browser cung cấp.
-- Thử bật tích hợp Docs và quan sát permission prompt.
-- Từ chối quyền; xác minh phần chức năng khác vẫn hoạt động.
-- Cấp quyền rồi thu hồi từ extension details; xác minh extension phát hiện trạng thái mới.
+- Load the unpacked extension in a test browser profile.
+- Open extension details and check site access.
+- Choose access modes such as on click or on specific sites if offered by the browser.
+- Try enabling the Docs integration and observe the permission prompt.
+- Decline the permission; verify other features still work.
+- Grant the permission and then revoke it from extension details; verify the extension detects the new state.
 
-## 15. Ma trận kiểm thử Host permission
+## 15. Host Permission Test Matrix
 
-| Mã | Tình huống | Kết quả mong muốn |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| HOST-01 | Host permission cho một HTTPS host | Chỉ host được khai báo được cấp access |
-| HOST-02 | Request tới sibling subdomain | Không được suy rộng từ host cụ thể |
-| HOST-03 | Pattern `https://*.example.com/*` | Phạm vi subdomain được hiểu và kiểm tra đúng |
-| HOST-04 | Pattern có path `/reports/*` trong host_permissions | Không coi path là giới hạn endpoint |
-| HOST-05 | Content script match path cụ thể | Chỉ inject trên URL match theo content script pattern |
-| HOST-06 | Scheme `*` | Chỉ các scheme được match-pattern support |
-| HOST-07 | HTTP thay vì HTTPS | Không được cấp nếu chỉ khai báo HTTPS |
-| HOST-08 | `<all_urls>` | Permission review cảnh báo phạm vi rộng |
-| HOST-09 | Optional host permission chưa cấp | Tính năng báo permission-required |
-| HOST-10 | Người dùng cấp optional permission | Tính năng hoạt động trong phạm vi được cấp |
-| HOST-11 | Người dùng từ chối request | Extension tiếp tục hoạt động không cần quyền |
-| HOST-12 | Người dùng thu hồi quyền trong settings | Extension phát hiện và xử lý access bị mất |
-| HOST-13 | `permissions.contains()` trước thao tác | Kết quả được kiểm tra nhưng API call vẫn xử lý lỗi |
-| HOST-14 | `permissions.remove()` | Optional permission bị thu hồi |
-| HOST-15 | Request permission ngoài user gesture | Browser từ chối hoặc không cho prompt theo API contract |
-| HOST-16 | `activeTab` sau click action | Chỉ có quyền tạm thời trên tab được kích hoạt |
-| HOST-17 | Tab điều hướng sang origin khác | Không giả định activeTab vẫn cho phép host mới |
-| HOST-18 | Content script đọc DOM | Dữ liệu DOM vẫn được coi là không tin cậy |
-| HOST-19 | Content script fetch cross-origin | Tuân theo page-origin/CORS context |
-| HOST-20 | Service worker fetch host được cấp | Request dùng đúng extension host permission |
-| HOST-21 | Message chứa URL tùy ý | Service worker từ chối host/scheme ngoài allowlist |
-| HOST-22 | Message từ frame không mong đợi | Sender tab/frame/url được kiểm tra |
-| HOST-23 | Cookies API thiếu host permission | Truy cập cookie host bị từ chối |
-| HOST-24 | Cookies API có host permission nhưng thiếu cookies | API permission vẫn bị thiếu |
-| HOST-25 | File URL access chưa bật | Extension không truy cập file URL |
-| HOST-26 | Người dùng bật file URL access | Chỉ chức năng cần thiết được kiểm tra |
-| HOST-27 | Browser internal page | Host permission không vượt giới hạn browser |
-| HOST-28 | Incognito chưa bật extension | Extension không giả định được quyền ở incognito |
-| HOST-29 | Host wildcard chứa tenant không tin cậy | Review phát hiện phạm vi trust quá rộng |
-| HOST-30 | Tắt integration và thu hồi quyền | Dữ liệu extension theo integration được dọn theo retention policy |
+| HOST-01 | Host permission for a single HTTPS host | Only the declared host is granted access |
+| HOST-02 | Request to sibling subdomain | Not extrapolated from a specific host |
+| HOST-03 | Pattern `https://*.example.com/*` | Subdomain scope is properly understood and tested |
+| HOST-04 | Pattern with path `/reports/*` in `host_permissions` | Path is not treated as an endpoint restriction |
+| HOST-05 | Content script matching specific path | Injects only on URLs matching content script pattern |
+| HOST-06 | Scheme `*` | Only schemes supported by match patterns |
+| HOST-07 | HTTP instead of HTTPS | Denied if only HTTPS is declared |
+| HOST-08 | `<all_urls>` | Permission review flags broad scope |
+| HOST-09 | Optional host permission not yet granted | Feature reports `permission-required` |
+| HOST-10 | User grants optional permission | Feature operates within granted scope |
+| HOST-11 | User declines request | Extension continues working without that permission |
+| HOST-12 | User revokes permission in settings | Extension detects and handles lost access |
+| HOST-13 | `permissions.contains()` before action | Result checked, yet API calls still handle errors |
+| HOST-14 | `permissions.remove()` | Optional permission is revoked |
+| HOST-15 | Request permission outside user gesture | Browser denies or disallows prompt per API contract |
+| HOST-16 | `activeTab` after clicking action | Only temporary access on the activated tab |
+| HOST-17 | Tab navigates to another origin | Does not assume `activeTab` still permits the new host |
+| HOST-18 | Content script reads DOM | DOM data is still treated as untrusted |
+| HOST-19 | Content script cross-origin fetch | Subject to page-origin/CORS context |
+| HOST-20 | Service worker fetches granted host | Request properly uses extension host permission |
+| HOST-21 | Message containing arbitrary URL | Service worker rejects hosts/schemes outside allowlist |
+| HOST-22 | Message from unexpected frame | Sender tab/frame/url is verified |
+| HOST-23 | Cookies API missing host permission | Host cookie access is denied |
+| HOST-24 | Cookies API has host permission without `cookies` | API permission is still missing |
+| HOST-25 | File URL access not enabled | Extension cannot access file URLs |
+| HOST-26 | User enables file URL access | Only needed functionality is tested |
+| HOST-27 | Browser internal page | Host permissions do not bypass browser limits |
+| HOST-28 | Extension not enabled in incognito | Extension does not assume access in incognito |
+| HOST-29 | Wildcard host includes untrusted tenant | Review catches overly broad trust scope |
+| HOST-30 | Disable integration and revoke permission | Extension data for integration cleaned up per retention policy |
 
-## 16. Những sai lầm thường gặp
+## 16. Common Pitfalls
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| Khai báo host permission nghĩa là người dùng đã cấp quyền | Site access có thể bị withheld hoặc giới hạn |
-| Content script matches và host_permissions là cùng một trường | Chúng phục vụ vai trò manifest khác nhau |
-| Path trong host permission giới hạn endpoint | Host permission áp dụng ở cấp host; path không phải authorization boundary |
-| `*.example.com` chỉ cho www | Wildcard có thể bao gồm nhiều subdomain và host gốc |
-| `<all_urls>` tiện nên luôn nên dùng | Đây là quyền rộng, tăng tác động nếu extension bị compromise |
-| `activeTab` là quyền dài hạn | Nó là grant tạm thời theo hành động người dùng/tab |
-| Content script fetch luôn dùng host permission của extension | Fetch trong content script chịu page-origin/CORS context |
-| Isolated world khiến DOM đáng tin | Page vẫn kiểm soát DOM và có thể tạo dữ liệu giả |
-| Service worker có host permission thì nhận URL nào cũng được | Message handler phải giới hạn capability và validate sender |
-| Có `cookies` permission là đọc cookie mọi host | Cần host permission tương ứng |
-| Có host permission là đọc cookie | Còn cần API permission `cookies` |
-| Thu hồi permission xóa dữ liệu đã lưu | Phải cleanup storage/cache riêng |
-| CORS cho phép extension đọc filesystem | CORS không cấp quyền filesystem |
-| Extension có quyền file URL tự động | Người dùng thường phải bật file access riêng |
-| Permission warning chỉ là UX | Nó phản ánh phạm vi quyền người dùng cần đánh giá |
+| Declaring host permission means the user has granted it | Site access can be withheld or restricted |
+| Content script `matches` and `host_permissions` are the same field | They serve different manifest roles |
+| Path in host permission restricts endpoints | Host permission applies at the host level; path is not an authorization boundary |
+| `*.example.com` covers only `www` | Wildcard can include multiple subdomains and the apex host |
+| `<all_urls>` is convenient so it should always be used | It is a broad permission, increasing blast radius if compromised |
+| `activeTab` is a long-term permission | It is a temporary grant tied to a user action/tab |
+| Content script fetches always use the extension's host permissions | Fetches in content scripts follow the page-origin/CORS context |
+| Isolated world makes the DOM trustworthy | The page still controls the DOM and can craft fake data |
+| If the service worker has host permissions it can accept any URL | Message handlers must limit capabilities and validate senders |
+| Having `cookies` permission reads cookies on every host | Corresponding host permissions are required |
+| Having host permission reads cookies | The `cookies` API permission is also required |
+| Revoking permissions deletes saved data | Storage/cache must be cleaned up separately |
+| CORS allows extensions to read the filesystem | CORS does not grant filesystem privileges |
+| Extensions get file URL access automatically | Users usually must enable file access separately |
+| Permission warnings are merely UX | They reflect the privilege scope users must evaluate |
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Khai báo đúng API permissions và host permissions theo chức năng.
-- [ ] Ưu tiên host cụ thể, HTTPS và phạm vi tối thiểu.
-- [ ] Chỉ dùng `<all_urls>` khi có lý do sản phẩm rõ ràng.
-- [ ] Hiểu wildcard subdomain bao gồm những host nào.
-- [ ] Không coi path của host permission là giới hạn endpoint.
-- [ ] Phân biệt `content_scripts.matches` với `host_permissions`.
-- [ ] Dùng `optional_host_permissions` cho tích hợp có thể bật sau.
-- [ ] Gọi `permissions.request()` từ thao tác người dùng.
-- [ ] Kiểm tra quyền ngay trước API call và xử lý permission denial.
-- [ ] Cung cấp cách thu hồi quyền và tắt integration.
-- [ ] Xem xét `activeTab` cho thao tác chỉ trên tab người dùng chủ động chọn.
-- [ ] Không giả định content script fetch có extension-origin CORS privileges.
-- [ ] Relay request qua service worker bằng capability cố định và sender validation.
-- [ ] Không tin dữ liệu DOM hoặc message payload do trang kiểm soát.
-- [ ] Chỉ dùng Cookies API khi có nhu cầu rõ, cả `cookies` và host permission.
-- [ ] Xử lý file URL access và incognito như các quyền riêng.
-- [ ] Không cố vượt giới hạn browser-internal pages.
-- [ ] Dọn dữ liệu đã lưu khi integration bị tắt/thu hồi quyền.
-- [ ] Kiểm thử cả trạng thái granted, withheld, denied và removed.
-- [ ] Kiểm tra permission prompt và site access trên browser mục tiêu.
+- [ ] Declare exact API permissions and host permissions needed by features.
+- [ ] Prefer specific hosts, HTTPS, and minimal scopes.
+- [ ] Use `<all_urls>` only with clear product justification.
+- [ ] Understand which hosts a subdomain wildcard includes.
+- [ ] Do not treat host permission paths as endpoint restrictions.
+- [ ] Distinguish `content_scripts.matches` from `host_permissions`.
+- [ ] Use `optional_host_permissions` for integrations enabled later.
+- [ ] Call `permissions.request()` from user actions.
+- [ ] Check permissions right before API calls and handle permission denials.
+- [ ] Provide a way to revoke permissions and disable integrations.
+- [ ] Consider `activeTab` for actions strictly on user-selected tabs.
+- [ ] Do not assume content script fetches have extension-origin CORS privileges.
+- [ ] Relay requests via the service worker using fixed capabilities and sender validation.
+- [ ] Do not trust DOM data or message payloads controlled by the page.
+- [ ] Use the Cookies API only when clearly needed, with both `cookies` and host permissions.
+- [ ] Treat file URL access and incognito as separate permissions.
+- [ ] Do not attempt to bypass browser-internal page limits.
+- [ ] Clean up stored data when an integration is disabled or permissions revoked.
+- [ ] Test granted, withheld, denied, and removed states.
+- [ ] Test permission prompts and site access on target browsers.
 
-### Ghi nhớ
+### Key Takeaway
 
-**Host permission xác định website mà extension có thể tương tác; quyền đó cần hẹp, rõ và có thể thu hồi.** `host_permissions` phục vụ host access cho extension API, `optional_host_permissions` cho phép xin sau, còn `content_scripts.matches` xác định nơi inject content script. Path trong host permission không giới hạn endpoint. `activeTab` cung cấp quyền tạm thời sau hành động người dùng. Content script vẫn phải coi DOM là không tin cậy và fetch của nó chịu ngữ cảnh page-origin/CORS. Hãy xin quyền đúng lúc, kiểm tra trạng thái thực tế, validate sender trong message passing và dọn dữ liệu khi quyền bị thu hồi.
+**Host permissions define which websites an extension can interact with; those privileges must be narrow, explicit, and revocable.** `host_permissions` serves host access for extension APIs, `optional_host_permissions` allows requesting later, and `content_scripts.matches` defines where to inject content scripts. Paths in host permissions do not restrict endpoints. `activeTab` provides temporary access after a user action. Content scripts must still treat the DOM as untrusted, and their fetches are subject to page-origin/CORS context. Request permissions at the right time, check actual runtime state, validate senders in message passing, and clean up data when permissions are revoked.

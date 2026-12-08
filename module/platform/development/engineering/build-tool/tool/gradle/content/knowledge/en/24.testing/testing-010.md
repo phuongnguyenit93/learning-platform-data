@@ -1,69 +1,69 @@
-# Test thất thường, chạy lại bằng plugin phù hợp và chẩn đoán nguyên nhân trong Gradle
+# Flaky Tests, Retrying with the Right Plugin, and Root-Cause Diagnosis in Gradle
 
-## 1. Test thất thường (flaky test) là gì?
+## 1. What Is a Flaky Test?
 
-Một **flaky test** là kiểm thử có thể **PASS hoặc FAIL khi chạy cùng mã nguồn và cùng điều kiện đầu vào được cho là tương đương**, không có thay đổi chức năng phần mềm giải thích kết quả khác nhau. Ví dụ:
+A **flaky test** is a test that can **PASS or FAIL when executed against the same source code and supposedly equivalent inputs**, with no software functional change explaining the different outcomes. Examples:
 
-- Lượt đầu `./gradlew test` thất bại, lượt chạy lại thành công.
-- Test luôn PASS khi chạy riêng nhưng đôi lúc FAIL trong cả suite.
-- Laptop PASS, CI runner thỉnh thoảng FAIL.
-- Chỉ FAIL khi bật parallel execution hoặc khi máy đang quá tải.
-- Test fail khi chạy lúc nửa đêm/timezone khác, hoặc khi repository/service trả dữ liệu thay đổi.
+- The first `./gradlew test` run fails; re-running it passes.
+- The test always PASSES when run alone, yet occasionally FAILS in the full suite.
+- Passes on a developer laptop, fails sporadically on a CI runner.
+- Fails only when parallel execution is enabled or the machine is under heavy load.
+- Fails around midnight, in a different timezone, or when a repository/service returns changing data.
 
-**Không phải mọi lỗi “chạy lại thì hết” đều flaky do test.** Build cũng có thể lỗi vì repository tạm mất mạng, compiler khác JDK, container khởi động chưa sẵn sàng hoặc artifact cache bị hỏng. Cần xác định **Gradle task nào** lỗi, **test case nào** lỗi và **nguyên nhân thực tế** trước khi thêm retry.
+**Not every “re-run and it goes away” failure is a flaky test.** A build can also fail because a repository temporarily loses network connectivity, a compiler uses a different JDK, a container has not finished starting, or an artifact cache is corrupted. Always identify **which Gradle task** failed, **which test case** failed, and the **actual cause** before adding retries.
 
-Một test được tin cậy nên cho kết quả tương ứng với hành vi sản phẩm, không phụ thuộc thứ tự chạy, thời gian máy, tình trạng mạng, trạng thái của test khác hoặc tài nguyên còn sót. Rủi ro của flaky tests:
+A reliable test should reflect product behavior rather than depending on execution order, machine clock, network weather, another test's state, or leftover resources. Risks of flaky tests:
 
-1. CI báo đỏ ngẫu nhiên, lãng phí thời gian debug và làm chậm review.
-2. Developer quen với việc “rerun đến khi xanh”, làm mất niềm tin vào kiểm thử.
-3. Lỗi race condition hoặc vi phạm isolation thực sự bị giấu dưới retry.
-4. Test không cho biết liệu một thay đổi phần mềm có phá chức năng hay không.
-5. Release pipeline có thể phát hành code chứa lỗi nếu “PASS ở lần cuối” được xem là đủ.
+1. Red CI noise wastes debugging time and slows code reviews.
+2. Developers get used to “rerunning until green”, eroding trust in testing.
+3. Genuine race conditions or isolation bugs get hidden behind retries.
+4. Tests stop signaling whether a software change actually broke functionality.
+5. Release pipelines can ship defective code if “PASS on the final attempt” is treated as sufficient.
 
-**Chiến lược đúng:** thu thập bằng chứng → cô lập test → kiểm soát số lần retry bằng plugin thích hợp → ghi nhận mọi lần FAIL → tìm và sửa nguyên nhân → loại bỏ retry đặc thù khi đã ổn định.
+**Proper strategy:** collect evidence → isolate the test → cap retries with an appropriate plugin → record every FAIL → find and fix the root cause → remove special-case retries once stable.
 
-## 2. Phân biệt ba cách “chạy lại”
+## 2. Distinguishing Three Ways of “Re-Running”
 
-| Cách | Đơn vị chạy lại | Công cụ | Mục đích |
+| Approach | Re-Run Unit | Tool | Purpose |
 | --- | --- | --- | --- |
-| **Rerun task** | Toàn bộ task `test` và các task dependencies được điều phối bởi Gradle | `./gradlew test --rerun-tasks` | Tái thực thi test task, không bị UP-TO-DATE che đi |
-| **Retry failed tests** | Những test cases FAIL trong test task, theo giới hạn | Plugin `org.gradle.test-retry` | Quan sát và giảm tác động ngẫu nhiên có giới hạn |
-| **Repeated execution** | Chạy nhiều lần theo vòng lặp hoặc `@RepeatedTest` của framework | Script/CI/JUnit | Kích hoạt flaky behavior để đo tần suất và điều tra |
+| **Rerun task** | The entire `test` task and its dependencies coordinated by Gradle | `./gradlew test --rerun-tasks` | Re-execute the test task without `UP-TO-DATE` shortcuts |
+| **Retry failed tests** | Failing test cases inside the test task, bounded | `org.gradle.test-retry` plugin | Observe and bound transient failure impact |
+| **Repeated execution** | Run multiple times in a loop or via framework `@RepeatedTest` | Script / CI / JUnit | Trigger flaky behavior to measure frequency and investigate |
 
-Ba cơ chế **không tương đương**:
+These three mechanisms are **not equivalent**:
 
-- `--rerun-tasks` **không tự retry một testcase FAIL ngay trong lần test task đang chạy**; nó làm Gradle chạy lại tasks bất chấp up-to-date checks.
-- Test Retry Plugin **không tự gọi cả lệnh `./gradlew test` lần nữa**; nó hỗ trợ retry những failed tests trong cùng Test task theo chính sách.
-- JUnit `@RepeatedTest(100)` là cách framework tạo nhiều repetitions của một test, **không phải** một plugin tự retry chỉ những tests FAIL.
-- Cờ `--continue` chỉ cho Gradle tiếp tục các task độc lập đủ điều kiện sau lỗi, **không** retry test.
-- `ignoreFailures = true` làm build ít bị chặn hơn nhưng **không sửa được lỗi** và có thể che tín hiệu đỏ.
+- `--rerun-tasks` **does not retry a failing testcase inside the currently running test task**; it makes Gradle re-run tasks bypassing up-to-date checks.
+- The Test Retry Plugin **does not re-invoke the entire `./gradlew test` command**; it retries failing tests inside the same `Test` task according to policy.
+- JUnit `@RepeatedTest(100)` is a framework feature running a test many times unconditionally, **not** a plugin that retries only failing tests.
+- The `--continue` flag only lets Gradle continue eligible independent tasks after a failure; it **does not** retry tests.
+- `ignoreFailures = true` reduces build blocking, yet **fixes nothing** and masks red signals.
 
-Nên dùng “rerun toàn task” khi **đang điều tra**; dùng Test Retry Plugin khi cần chính sách **retry bounded, báo cáo từng attempt và theo dõi flaky** trên CI. Không dùng retry để biến test deterministic FAIL thành PASS giả.
+Use “rerun entire task” when **investigating**; use the Test Retry Plugin when you need **bounded retries, per-attempt reporting, and flake tracking** in CI. Never use retries to turn a deterministic FAIL into a fake PASS.
 
-## 3. Dấu hiệu và nhóm nguyên nhân thường gặp
+## 3. Symptoms and Common Root-Cause Categories
 
-| Nhóm nguyên nhân | Dấu hiệu | Ví dụ cụ thể |
+| Cause Category | Symptom | Concrete Example |
 | --- | --- | --- |
-| Timing / race condition | PASS khi debug từng bước, FAIL dưới tải | Một thread chưa khởi tạo xong, test `Thread.sleep(50)` rồi assert |
-| Shared mutable state | Chạy riêng PASS, cả suite FAIL | Static Map, singleton, fake clock, cache, DB rows không reset |
-| Ordering dependency | Chạy đổi thứ tự cho kết quả khác | Test B giả định Test A đã tạo tài khoản |
-| Parallel interference | Chỉ fail khi nhiều workers | Cùng port 8080, cùng temp file, DB schema dùng chung |
-| External service | Fail khi mạng/API/service chậm hoặc thay đổi | DB chưa ready, HTTP 503, token hết hạn |
-| Data/environment | Fail trên một runner/timezone | Locale, `TZ`, encoding, file separator, DST |
-| Clock/randomness | Fail gần ranh giới hoặc theo seed | `LocalDate.now()`, random UUID, random order |
-| Resource leak | Test sau FAIL, retry đôi khi PASS | Socket/file handle/thread/executor không đóng |
-| Test framework misuse | Setup/teardown không đúng | `@BeforeAll` state dùng chung, mock không reset |
-| Process boundaries | Chỉ fail khi fork JVM khác | State `static` không tồn tại sau fork, in-memory cache |
-| Build configuration | Chỉ fail khi cache/scope khác | Test/runtime dependencies lệch, JDK/toolchain khác |
-| Test code thật sự sai | Fail lặp lại nhất quán | Assertion không đúng business rule |
+| Timing / race condition | Passes when stepping in debugger, fails under load | A worker thread hasn't finished; test sleeps `Thread.sleep(50)` then asserts |
+| Shared mutable state | Passes alone, fails in suite | Unreset static `Map`, singleton, fake clock, cache, or DB rows |
+| Ordering dependency | Different outcome when order changes | Test B assumes Test A already created an account |
+| Parallel interference | Fails only with multiple workers | Same port 8080, same temp file, shared DB schema |
+| External service | Fails when network/API/service is slow or changes | DB not ready, HTTP 503, expired token |
+| Data / environment | Fails on a specific runner or timezone | Locale, `TZ`, encoding, file separator, DST |
+| Clock / randomness | Fails near boundaries or by seed | `LocalDate.now()`, random UUID, random iteration order |
+| Resource leak | Subsequent test fails, retry sometimes passes | Unclosed socket, file handle, thread, or executor |
+| Test framework misuse | Improper setup/teardown | Shared `@BeforeAll` state, unreset mocks |
+| Process boundaries | Fails only across forked JVMs | `static` state absent after a fork, in-memory cache |
+| Build configuration | Fails only with different cache/scope | Mismatched test/runtime dependencies, different JDK/toolchain |
+| Broken test code itself | Fails consistently | Assertion disagrees with business rules |
 
-Một test từng FAIL rồi PASS có thể bị tác động bởi **mã production** hoặc **test harness**. Đừng đổ lỗi cho “CI yếu” nếu chưa có dữ liệu.
+A test that FAILS then PASSES can be caused by **production code** or the **test harness**. Do not blame “weak CI” without data.
 
-## 4. Quy trình chẩn đoán trước khi thêm plugin
+## 4. Diagnostic Process Before Adding a Plugin
 
-### Bước 1 — Xác định test task và failure gốc
+### Step 1 — Identify the Test Task and Original Failure
 
-Ví dụ task trong project đơn:
+Single-project task example:
 
 ~~~bash
 ./gradlew test --stacktrace --console=plain
@@ -75,54 +75,54 @@ Multi-project:
 ./gradlew :service:test --stacktrace --console=plain
 ~~~
 
-Quan sát:
+Observe:
 
-- Gradle task `test` có chạy thật hay `UP-TO-DATE`/`FROM-CACHE`?
-- Là failure của test assertion, JVM crash, compilation, dependency resolution hay timeout của CI?
-- Tên fully qualified class/method, exception, expected/actual, stack trace đầu tiên?
-- Có hiện tượng “Test worker process finished with non-zero exit value” hoặc OOM?
-- Có failure từ `@BeforeEach`/`@AfterEach`/`@BeforeAll` hoặc resource cleanup?
+- Did the Gradle `test` task actually run, or was it `UP-TO-DATE`/`FROM-CACHE`?
+- Is it a test assertion failure, JVM crash, compilation error, dependency resolution error, or CI timeout?
+- What is the fully qualified class/method name, exception, expected/actual, and first stack trace?
+- Did “Test worker process finished with non-zero exit value” or OOM occur?
+- Was there a failure in `@BeforeEach`/`@AfterEach`/`@BeforeAll` or resource cleanup?
 
-`--stacktrace` giúp Gradle in exception của build; test stack trace và method names thường chi tiết hơn trong **HTML/XML test reports**. Không paste nguyên CI logs có secrets/URLs chứa token lên issue công khai.
+`--stacktrace` makes Gradle print build-level exceptions; test stack traces and method names are usually clearer in **HTML/XML test reports**. Never paste raw CI logs containing secrets or tokenized URLs onto public issues.
 
-### Bước 2 — Đọc test report trước khi đổi cấu hình
+### Step 2 — Read the Test Report Before Changing Configuration
 
-Với Gradle Java plugin, đường dẫn thông thường:
+With the Gradle Java plugin, standard paths are:
 
 ~~~text
 build/reports/tests/test/index.html
 build/test-results/test/TEST-<test-class>.xml
 ~~~
 
-Đây là đường dẫn theo convention; nếu đổi `reports`/`layout.buildDirectory` thì có thể khác. XML/HTML giúp tìm test name, retry attempts, failure messages, stack traces, durations và stdout/stderr khi được bật. Không dựa chỉ vào dòng BUILD FAILED.
+These follow conventions; if `reports` or `layout.buildDirectory` is customized, paths differ. XML/HTML shows test names, retry attempts, failure messages, stack traces, durations, and stdout/stderr when enabled. Never rely solely on the `BUILD FAILED` line.
 
-### Bước 3 — Chạy riêng test bị nghi
+### Step 3 — Run the Suspected Test in Isolation
 
 ~~~bash
 ./gradlew test --tests "demo.CalculatorTest" --rerun-tasks --no-build-cache
 ~~~
 
-Chọn method cụ thể nếu cần:
+Target a specific method if needed:
 
 ~~~bash
 ./gradlew test --tests "demo.CalculatorTest.addsPositiveNumbers" --rerun-tasks --no-build-cache
 ~~~
 
-`--tests` là **task option** do Gradle Test task hỗ trợ, dùng pattern class/method tương ứng với framework. Nếu chạy từ root multi-project, dùng task path rõ ràng:
+`--tests` is a **task option** supported by Gradle's `Test` task using framework-compatible class/method patterns. From a multi-project root, specify the exact task path:
 
 ~~~bash
 ./gradlew :service:test --tests "com.example.OrderTest"
 ~~~
 
-**Kết luận hữu ích:**
+**Useful conclusions:**
 
-- Fail khi chạy riêng → nguyên nhân có thể ở chính test, production code, external service hoặc environment.
-- Chỉ fail khi chạy cùng suite → ưu tiên kiểm tra shared state, task order, parallel/resource contention.
-- Chỉ fail ở CI → kiểm tra runner/JDK/OS, timezone/locale, available resources, container/network/credentials.
+- Fails when run alone → cause likely lies in the test itself, production code, external service, or environment.
+- Fails only when run with the suite → prioritize checking shared state, task ordering, and parallel/resource contention.
+- Fails only in CI → check runner/JDK/OS, timezone/locale, available resources, containers, network, and credentials.
 
-### Bước 4 — Chạy lặp có kiểm soát
+### Step 4 — Repeat Under Controlled Conditions
 
-Một lần PASS không chứng minh đã ổn định. Hãy tái hiện cùng test nhiều lượt trong môi trường an toàn, ghi số lần PASS/FAIL và điều kiện mỗi lượt. Trong bash:
+A single PASS does not prove stability. Reproduce the same test across multiple runs in a safe environment, recording PASS/FAIL counts and conditions per run. In Bash:
 
 ~~~bash
 for i in 1 2 3 4 5; do
@@ -136,7 +136,7 @@ for i in 1 2 3 4 5; do
 done
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 1..5 | ForEach-Object {
@@ -151,93 +151,93 @@ Trong PowerShell:
 }
 ~~~
 
-**Các đoạn script chỉ mang tính chẩn đoán**, không thay thế test report và không tạo một CI gate đúng nếu chỉ trả về exit code của lượt cuối. Nếu cần CI step thất bại khi bất kỳ attempt nào fail, thu thập số thất bại và exit nonzero ở cuối. Đừng dùng vòng lặp vô hạn, nhất là tests tác động database, thanh toán hoặc external services.
+**These script snippets are purely diagnostic**; they do not replace test reports and do not form a valid CI gate if they only return the final attempt's exit code. If a CI step must fail whenever any attempt fails, accumulate failure counts and exit non-zero at the end. Avoid infinite loops, especially for tests touching databases, payments, or external services.
 
-### Bước 5 — Thay một biến mỗi lần
+### Step 5 — Change One Variable at a Time
 
-Những phép thử có ích:
+Useful experiments:
 
-- `maxParallelForks = 1` so với cấu hình parallel hiện tại.
+- `maxParallelForks = 1` vs. current parallel configuration.
 - JUnit Jupiter parallel execution on/off.
-- Chạy test riêng so với cả suite.
-- Chạy cùng JDK/toolchain vendor/version như CI.
-- Dùng database container mới so với shared development DB.
-- Sử dụng fake clock và fixed random seed.
-- Chạy trong một clean workspace không có file từ lượt trước.
+- Running the test alone vs. the entire suite.
+- Running with the same JDK/toolchain vendor and version as CI.
+- Using a fresh database container vs. a shared development DB.
+- Using a fake clock and a fixed random seed.
+- Running in a clean workspace with no leftover files from earlier runs.
 
-Nếu test chỉ ổn khi chạy tuần tự, hãy tìm **tài nguyên đang bị chia sẻ**. Không để `maxParallelForks=1` mãi mà bỏ qua data race.
+If a test stabilizes only when run sequentially, search for the **shared resource**. Do not leave `maxParallelForks=1` forever while ignoring the data race.
 
-## 5. Plugin phù hợp: Gradle Test Retry Plugin
+## 5. The Right Plugin: Gradle Test Retry Plugin
 
-Plugin chính thức dành cho trường hợp này có ID:
+The official plugin for this use case has ID:
 
 ~~~text
 org.gradle.test-retry
 ~~~
 
-Trên Gradle Plugin Portal, phiên bản `1.6.6` được phát hành ngày 07/09/2026. Ví dụ trong bài pin phiên bản này để có cấu hình cụ thể; khi dùng ở dự án thật, đối chiếu phiên bản Gradle Wrapper, JDK, plugin portal/mirror và chính sách cập nhật dependencies.
+On the Gradle Plugin Portal, version `1.6.6` was released on 2026-09-07. Examples in this lesson pin this version for a concrete configuration; in real projects, verify against your Gradle Wrapper, JDK, plugin portal/mirror, and dependency update policies.
 
-**Plugin không tự bật retry chỉ vì được áp dụng.** Bạn phải cấu hình `retry.maxRetries` cho từng Test task. Plugin bổ sung extension `retry` trên tasks kiểu `Test`, hỗ trợ JUnit 4, JUnit Jupiter/JUnit Platform, TestNG, Spock trong những kết hợp/framework versions được tài liệu plugin hỗ trợ. Với framework hoặc custom Test task đặc biệt, kiểm tra compatibility thực tế.
+**Applying the plugin does not enable retries automatically.** You must configure `retry.maxRetries` on each `Test` task. The plugin adds a `retry` extension onto `Test`-type tasks and supports JUnit 4, JUnit Jupiter/JUnit Platform, TestNG, and Spock in versions compatible with the plugin's documentation. For unusual frameworks or custom `Test` tasks, verify real compatibility.
 
-Hành vi tổng quát:
+General behavior:
 
-1. Chạy tập tests theo Test task như bình thường.
-2. Sau khi các tests thực thi, plugin tìm các failed tests đủ điều kiện.
-3. Retry những tests đó, không mặc định chạy lại toàn bộ suite.
-4. Dừng khi không còn failed tests, đã dùng hết `maxRetries`, hoặc đạt chính sách `maxFailures`.
-5. Đưa thông tin từng attempt vào console và reports theo cơ chế Gradle/plugin.
-6. Task PASS/FAIL cuối cùng phụ thuộc các failures còn tồn tại và chính sách đối với tests “passed after retry”.
+1. Runs the `Test` task's tests as normal.
+2. After execution, the plugin identifies eligible failed tests.
+3. Retries only those tests, rather than re-running the entire suite by default.
+4. Stops when no failed tests remain, `maxRetries` is exhausted, or `maxFailures` is reached.
+5. Emits per-attempt details to console and reports via Gradle/plugin mechanisms.
+6. The final task PASS/FAIL depends on remaining failures and the policy for tests that “passed after retry”.
 
-**Quan trọng:** retry có thể giảm mức độ nhiễu trong CI, nhưng **không sửa nguyên nhân flaky**. Plugin docs cũng yêu cầu kết hợp tracking và khắc phục flaky tests, không chỉ đặt retry rồi quên.
+**Important:** retries reduce CI noise, yet **never fix the flaky root cause**. Plugin documentation itself advises pairing retries with tracking and fixing flaky tests rather than setting retries and forgetting them.
 
-## 6. Các tham số retry cần hiểu chính xác
+## 6. Retry Parameters to Understand Precisely
 
-| Property | Nghĩa | Gợi ý sử dụng |
+| Property | Meaning | Usage Guidance |
 | --- | --- | --- |
-| `maxRetries` | Số lần retry **tối đa sau lần chạy đầu** của một failed test | Nhỏ, ví dụ 1–2 để tránh che lỗi |
-| `maxFailures` | Ngưỡng số failed tests trong **mỗi vòng**; đạt ngưỡng thì dừng retry | Bảo vệ khi cả suite/infra hỏng |
-| `failOnPassedAfterRetry` | Nếu test đầu FAIL nhưng retry PASS, task vẫn FAIL khi true | Thích hợp cho CI nghiêm ngặt/phát hiện flaky |
-| `failOnSkippedAfterRetry` | Nếu FAIL trước rồi SKIP ở retry, task FAIL khi true | Tránh đánh đồng SKIP với PASS |
-| `filter { ... }` | Giới hạn classes/annotations có thể retry | Áp dụng có chủ đích cho nhóm test |
-| `classRetry { ... }` | Chạy lại cả test class đối với lớp thuộc diện lựa chọn | Khi test có state phụ thuộc giữa methods |
+| `maxRetries` | Maximum retries **after the initial run** of a failed test | Small, e.g., 1–2 to avoid masking defects |
+| `maxFailures` | Threshold of failed tests in **each round**; halts retries when reached | Protects against retrying when the whole suite/infra is down |
+| `failOnPassedAfterRetry` | If a test FAILS first then PASSES on retry, the task still FAILS when true | Fits strict CI / flake detection |
+| `failOnSkippedAfterRetry` | If FAIL then SKIP on retry, the task FAILS when true | Prevents equating SKIP with PASS |
+| `filter { ... }` | Limits which classes/annotations are eligible for retry | Scopes retries intentionally to specific groups |
+| `classRetry { ... }` | Re-runs the entire test class for matching classes | When tests share state across methods |
 
-**Làm rõ số lượt:** `maxRetries.set(2)` cho phép **tối đa ba attempts** đối với một test: 1 lần đầu + 2 retries, nếu chưa được dừng bởi policy khác. Nó **không có nghĩa** tổng cộng hai lần.
+**Clarifying attempt counts:** `maxRetries.set(2)` permits **up to three attempts** for a test: 1 initial run + 2 retries, unless stopped earlier by another policy. It does **not** mean two attempts total.
 
-**Mặc định theo tài liệu plugin:** `maxRetries=0` là không retry; `maxFailures=0` là không đặt giới hạn failures; `failOnPassedAfterRetry=false`, `failOnSkippedAfterRetry=true`. Không nên dựa vào defaults ngầm trong CI quan trọng: hãy cấu hình tường minh theo chính sách.
+**Defaults per plugin docs:** `maxRetries=0` (no retries); `maxFailures=0` (no failure limit); `failOnPassedAfterRetry=false`, `failOnSkippedAfterRetry=true`. Never rely on implicit defaults in critical CI: configure policies explicitly.
 
-### 6.1. failOnPassedAfterRetry là lựa chọn chính sách
+### 6.1. `failOnPassedAfterRetry` Is a Policy Choice
 
-Giả sử một test có kết quả:
+Suppose a test produces:
 
 ~~~text
 Attempt 1: FAIL
 Attempt 2: PASS
 ~~~
 
-- Với `failOnPassedAfterRetry.set(false)`, nếu tất cả failed tests cuối cùng PASS, Test task có thể thành công. Tuy vậy test **đã bộc lộ flakiness**.
-- Với `failOnPassedAfterRetry.set(true)`, Test task được đánh dấu FAILED dù lần cuối PASS, giúp CI không âm thầm hợp thức hóa lỗi.
-- Nếu tất cả attempts vẫn FAIL, task FAIL bất kể cờ này.
-- Nếu `ignoreFailures=true`, chính sách task-level failure có thể bị vô hiệu hóa; không bật tùy tiện để “xanh pipeline”.
+- With `failOnPassedAfterRetry.set(false)`, if all failed tests eventually PASS, the `Test` task can succeed. Nevertheless, the test **revealed flakiness**.
+- With `failOnPassedAfterRetry.set(true)`, the `Test` task is marked FAILED even though the last attempt passed, keeping CI from silently legitimizing failures.
+- If all attempts still FAIL, the task FAILS regardless of this flag.
+- If `ignoreFailures=true`, task-level failure policies can be defeated; never enable it casually to “green the pipeline”.
 
-Khuyến nghị lúc **điều tra root cause:** bật `failOnPassedAfterRetry=true` để giữ tín hiệu. Nếu doanh nghiệp tạm thời nới CI vì ảnh hưởng release, phải có dashboard/issue tracking, giới hạn retries, expiration date và owner sửa lỗi.
+Recommendation while **investigating root causes:** set `failOnPassedAfterRetry=true` to preserve the signal. If an organization temporarily relaxes CI to unblock releases, require dashboard/issue tracking, strict retry caps, an expiration date, and an assigned owner.
 
-### 6.2. maxFailures không phải số lần retry
+### 6.2. `maxFailures` Is Not the Retry Count
 
-Theo plugin docs, `maxFailures` được đánh giá theo **số failures của từng vòng thực thi**. Ví dụ `maxFailures=5`: nếu vòng đầu có ≥5 failed tests thì plugin **không bắt đầu retry**; nó không chờ đủ năm lần retry. Điều này tránh tiêu tài nguyên khi DB/CI infrastructure đang hỏng hàng loạt.
+Per plugin docs, `maxFailures` is evaluated against the **number of failures in each execution round**. For example, with `maxFailures=5`: if the initial round produces ≥5 failed tests, the plugin **does not start retrying**; it does not wait through five retry rounds. This avoids wasting resources during widespread DB or CI infrastructure outages.
 
-## 7. Demo chạy được: Java 17, JUnit Jupiter và Test Retry Plugin
+## 7. Runnable Demo: Java 17, JUnit Jupiter, and Test Retry Plugin
 
-Demo này tạo test **ổn định** trước để xác minh cấu hình JUnit/plugin. Ta cố tình **không đưa randomness vào mặc định**, vì một bài học không nên khiến learner tưởng rằng test ngẫu nhiên là thực hành tốt.
+This demo starts with **stable** tests to verify the JUnit and plugin configuration. We intentionally **avoid adding randomness by default**, because a lesson should not suggest random tests are good practice.
 
-### 7.1. Điều kiện
+### 7.1. Prerequisites
 
-- JDK 17 có sẵn hoặc toolchain đã được cấu hình để provision theo policy.
-- Gradle Wrapper tương thích JDK/Gradle của dự án.
-- Có đường truy cập Gradle Plugin Portal và Maven Central (hoặc mirrors được phê duyệt) khi dependency chưa cache.
-- Mã chạy với `Java 17+`. Phiên bản JUnit `5.11.4` là version được pin cho demo, không tuyên bố là latest năm 2026.
-- Không cần Docker, database, port cố định hay cloud credentials.
+- JDK 17 available or toolchain configured for provisioning per policy.
+- Gradle Wrapper compatible with the project's JDK/Gradle.
+- Access to Gradle Plugin Portal and Maven Central (or approved mirrors) when dependencies are uncached.
+- Code runs on `Java 17+`. JUnit `5.11.4` is pinned for the demo, not claimed to be the latest in 2026.
+- No Docker, database, fixed ports, or cloud credentials needed.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 flaky-tests-demo/
@@ -254,15 +254,15 @@ flaky-tests-demo/
         └── CalculatorTest.java
 ~~~
 
-Các scripts Wrapper và JAR phải là Gradle Wrapper hợp lệ, không phải tên file trống tự tạo.
+Wrapper scripts and the JAR must be valid Gradle Wrapper artifacts, not empty placeholder files.
 
-### 7.2. settings.gradle.kts
+### 7.2. `settings.gradle.kts`
 
 ~~~kotlin
 rootProject.name = "flaky-tests-demo"
 ~~~
 
-### 7.3. build.gradle.kts hoàn chỉnh
+### 7.3. Complete `build.gradle.kts`
 
 ~~~kotlin
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
@@ -291,10 +291,10 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
 
-    // Cho phép cô lập nguyên nhân song song trong demo.
+    // Isolate parallel causes in the demo.
     maxParallelForks = 1
 
-    // Retry chỉ các failed tests, tối đa 2 lần thêm.
+    // Retry only failed tests, up to 2 extra attempts.
     retry {
         maxRetries.set(2)
         maxFailures.set(10)
@@ -309,26 +309,26 @@ tasks.test {
 
     reports.junitXml.apply {
         isOutputPerTestCase = true
-        // Giữ từng attempt riêng trong giai đoạn chẩn đoán.
+        // Keep each attempt separate during diagnosis.
         mergeReruns = false
     }
 }
 ~~~
 
-**Lưu ý cú pháp:**
+**Syntax notes:**
 
-- `plugins { java }` cung cấp Test task và source sets.
-- `id("org.gradle.test-retry") version "1.6.6"` áp dụng plugin bên ngoài, được tải từ plugin repository cấu hình.
-- `tasks.test { useJUnitPlatform() }` chọn JUnit Platform cho Jupiter.
-- `junit-jupiter` bao gồm API/engine cần dùng theo dependency graph; `junit-platform-launcher` được đặt ở runtime như tài liệu Gradle Java testing hướng dẫn.
-- `retry` là DSL được plugin cung cấp, không phải `JavaExec` hoặc Test task core tích hợp của Gradle.
-- `maxParallelForks=1` giảm độ nhiễu cho demo, **không chữa race conditions trong ứng dụng**.
-- `failOnPassedAfterRetry=true` giữ tín hiệu đỏ khi phát hiện flakiness; bỏ/đổi chính sách này chỉ khi có quyết định CI rõ ràng.
-- `mergeReruns=false` để XML chứa từng attempt riêng trong quá trình tìm nguyên nhân.
+- `plugins { java }` provides the `Test` task and source sets.
+- `id("org.gradle.test-retry") version "1.6.6"` applies the external plugin, fetched from configured plugin repositories.
+- `tasks.test { useJUnitPlatform() }` selects JUnit Platform for Jupiter.
+- `junit-jupiter` provides the required API/engine in the dependency graph; `junit-platform-launcher` is placed at runtime as advised by Gradle Java testing docs.
+- `retry` is a DSL added by the plugin, not `JavaExec` or Gradle's core `Test` task.
+- `maxParallelForks=1` reduces noise for the demo; it **does not fix race conditions in the application**.
+- `failOnPassedAfterRetry=true` keeps the failure signal when flakiness is detected; change this policy only via an explicit CI decision.
+- `mergeReruns=false` preserves each attempt separately in XML during root-cause analysis.
 
-Trường hợp plugin không resolve: kiểm tra `pluginManagement.repositories` trong settings và proxy/TLS; `repositories { mavenCentral() }` cho app/test dependencies không thay thế plugin repository.
+If the plugin fails to resolve, check `pluginManagement.repositories` in settings as well as proxy/TLS; `repositories { mavenCentral() }` for app/test dependencies does not replace plugin repositories.
 
-### 7.4. Java source: Calculator.java
+### 7.4. Java Source: `Calculator.java`
 
 ~~~java
 package demo;
@@ -343,7 +343,7 @@ public final class Calculator {
 }
 ~~~
 
-### 7.5. Java source: Main.java
+### 7.5. Java Source: `Main.java`
 
 ~~~java
 package demo;
@@ -358,7 +358,7 @@ public final class Main {
 }
 ~~~
 
-### 7.6. JUnit Jupiter test: CalculatorTest.java
+### 7.6. JUnit Jupiter Test: `CalculatorTest.java`
 
 ~~~java
 package demo;
@@ -379,9 +379,9 @@ class CalculatorTest {
 }
 ~~~
 
-Các assertions này deterministic: input cố định, không dùng clock/network/threads, không có shared mutable state. Chúng là **baseline tốt** để kiểm tra task `test` thực sự hoạt động.
+These assertions are deterministic: fixed inputs, no clock/network/threads, and no shared mutable state. They serve as a **solid baseline** verifying that the `test` task genuinely works.
 
-### 7.7. Chạy tests bằng Gradle
+### 7.7. Running Tests with Gradle
 
 Linux/macOS:
 
@@ -397,17 +397,17 @@ Windows PowerShell:
 .\gradlew.bat test --tests "demo.CalculatorTest" --rerun-tasks --console=plain
 ~~~
 
-Với mã đúng và dependencies có thể resolve, hai test methods PASS; Test task thành công. **Không có output stdout cố định từ test methods** vì chúng chỉ assert, không `println`. Gradle console sẽ in task outcomes/BUILD SUCCESSFUL theo version/môi trường.
+With valid code and resolvable dependencies, both test methods PASS and the `Test` task succeeds. **There is no fixed stdout from the test methods** because they only assert without `println`. The Gradle console prints task outcomes and `BUILD SUCCESSFUL` per version and environment.
 
-Nếu muốn xác minh một class/method cụ thể:
+To verify a specific class or method:
 
 ~~~bash
 ./gradlew test --tests "demo.CalculatorTest.addsPositiveNumbers" --rerun-tasks
 ~~~
 
-### 7.8. Chạy Java source bằng javac/java, không cần JUnit
+### 7.8. Running Java Sources with `javac`/`java`, Without JUnit
 
-Để tách vấn đề ứng dụng khỏi Gradle plugin/repository, chạy chỉ hai production files với Java 17:
+To separate application issues from Gradle plugins or repositories, compile and run just the two production files with Java 17:
 
 Linux/macOS:
 
@@ -427,17 +427,17 @@ javac --release 17 -encoding UTF-8 -d out src\main\java\demo\Calculator.java src
 java -cp out demo.Main
 ~~~
 
-**Stdout chính xác từ Java Main:**
+**Exact stdout from Java `Main`:**
 
 ~~~text
 2 + 3 = 5
 ~~~
 
-Lệnh này **không chạy JUnit tests** và cũng **không kiểm tra Test Retry Plugin**. Nó chỉ cho thấy production code compile/run được, hữu ích nếu Gradle đang fail do plugin resolution hoặc test infrastructure.
+This command **does not run JUnit tests** and **does not exercise the Test Retry Plugin**. It merely proves production code compiles and runs, helpful when Gradle is failing on plugin resolution or test infrastructure.
 
-### 7.9. Thí nghiệm lỗi deterministic: dùng để kiểm chứng retry, không commit
+### 7.9. Deterministic Failure Experiment: Verifying Retries Without Committing
 
-Trong một **copy tạm** của `CalculatorTest.java`, đổi một assertion thành:
+In a **temporary copy** of `CalculatorTest.java`, change one assertion to:
 
 ~~~java
 @Test
@@ -446,16 +446,16 @@ void intentionallyFails() {
 }
 ~~~
 
-Đây là **snippet thay đổi thử nghiệm**, không có trong demo mặc định. `Calculator.add(2,3)` luôn bằng 5 nên assertion này luôn FAIL; plugin có thể retry nó tối đa theo `maxRetries`, nhưng **không thể biến lỗi deterministic thành PASS**.
+This is an **experimental change snippet**, absent from the default demo. `Calculator.add(2,3)` is always 5, so this assertion always FAILS; the plugin retries it up to `maxRetries` times, yet **cannot turn a deterministic error into a PASS**.
 
-Sau quan sát, **xóa đoạn test sai này**; không đưa vào source production/CI. Bài học: retry không phải cơ chế thay đổi kết quả đúng/sai của hàm.
+After observing, **delete this broken test**; never commit it to production/CI sources. Lesson: retries never alter the correctness of a function.
 
-## 8. Mô phỏng flaky để nhận diện, không sao chép anti-pattern vào production
+## 8. Simulating Flakiness to Recognize It—Never Copy the Anti-Pattern to Production
 
-Một test dùng timing không có đồng bộ đáng tin:
+A test relying on timing without reliable synchronization:
 
 ~~~java
-// ANTI-PATTERN: minh họa code dễ flaky, không dùng trong production.
+// ANTI-PATTERN: illustrates flaky-prone code; never use in production.
 @Test
 void reliesOnSleep() throws InterruptedException {
     java.util.concurrent.atomic.AtomicBoolean finished =
@@ -471,9 +471,9 @@ void reliesOnSleep() throws InterruptedException {
 }
 ~~~
 
-**Vì sao sai:** sau 1 ms không có gì bảo đảm thread worker đã được OS scheduled. Có thể PASS trên máy nhanh, FAIL khi CPU bị tải. `AtomicBoolean` chỉ làm visibility an toàn; **không bảo đảm tiến độ thread**. Nếu assertion ném exception thì `worker.join()` không được gọi, tạo nguy cơ thread leak trong ví dụ minh họa. Đừng dùng đoạn này làm bài test mặc định.
+**Why is this wrong:** after 1 ms, there is zero guarantee the OS has scheduled the worker thread. It may PASS on an idle machine and FAIL under CPU load. `AtomicBoolean` only ensures memory visibility; it **does not guarantee thread progress**. Furthermore, if the assertion throws, `worker.join()` is skipped, risking a thread leak in this illustration. Never use this pattern in real tests.
 
-**Cách đúng hơn:** đồng bộ bằng API điều phối thay vì `sleep`:
+**Better approach:** synchronize with coordination APIs instead of `sleep`:
 
 ~~~java
 @Test
@@ -492,13 +492,13 @@ void waitsForWorkerResult() throws Exception {
 }
 ~~~
 
-Đây là **snippet JUnit Jupiter**; cần `@Test` import (như file demo) và môi trường có thread scheduling bình thường. Timeout 5 giây là giới hạn hợp lý cho ví dụ nhưng không chứng minh mọi máy sẽ luôn đáp ứng; nếu infrastructure bị treo, test phải FAIL có chẩn đoán. Dùng `Future`/`CountDownLatch`/`CompletableFuture` hoặc async testing utilities theo API thật của ứng dụng.
+This is a **JUnit Jupiter snippet**; it needs the `@Test` import (as in the demo file) and normal thread scheduling. A 5-second timeout is reasonable for an example without guaranteeing every machine meets it; if infrastructure hangs, the test must FAIL diagnostically. Use `Future`, `CountDownLatch`, `CompletableFuture`, or async testing utilities fitting the application's real API.
 
-Một retry giúp phân loại “sometimes works”, nhưng lỗi chờ/scheduling **phải được sửa bằng synchronization, timeout đúng và quản lý executor**.
+Retries help classify “sometimes works”, whereas waiting/scheduling bugs **must be fixed with proper synchronization, bounded timeouts, and executor cleanup**.
 
-## 9. Thí nghiệm 1: lỗi do shared mutable state
+## 9. Experiment 1: Failures Caused by Shared Mutable State
 
-Một nguyên nhân rất phổ biến là tests dùng chung mutable static state hoặc singleton.
+A very common cause is tests sharing mutable static state or singletons.
 
 Anti-pattern:
 
@@ -525,9 +525,9 @@ class SharedStateTest {
 }
 ~~~
 
-Code này **không phù hợp để đưa vào demo test mặc định**. Kết quả phụ thuộc thứ tự mà framework chạy methods, sự chia sẻ state và việc test khác đã chạm vào list hay chưa. Chạy method riêng có thể PASS, chạy cả class có thể FAIL.
+This code is **unsuitable for the default demo tests**. Results depend on the order in which the framework runs methods, state sharing, and whether another test touched the list. Running the method alone may PASS while running the whole class FAILS.
 
-Cách thiết kế tốt hơn:
+Better design:
 
 ~~~java
 package demo;
@@ -559,25 +559,25 @@ class IsolatedStateTest {
 }
 ~~~
 
-Mỗi test method nhận một list mới. Trong thực tế, cleanup cần bao phủ DB transaction, cache, message queue, temp files, mock servers và static singleton. Không phải mọi shared resource đều khắc phục chỉ bằng `@BeforeEach`; một hệ thống dùng shared database phải thiết kế isolation ở tầng DB.
+Each test method receives a fresh list. In real systems, cleanup must cover DB transactions, caches, message queues, temp files, mock servers, and static singletons. Not every shared resource can be fixed solely with `@BeforeEach`; systems sharing a database need isolation at the DB layer.
 
-### 9.1. Đừng sửa bằng `@TestMethodOrder` khi thực chất tests không độc lập
+### 9.1. Do Not “Fix” With `@TestMethodOrder` When Tests Are Actually Coupled
 
-Ép order có thể giúp tái hiện một workflow test, nhưng nếu hai unit tests độc lập lại phụ thuộc lẫn nhau thì đó là thiết kế sai. `@TestMethodOrder` chỉ phù hợp khi thứ tự là yêu cầu nghiệp vụ của một suite được thiết kế có chủ ý; vẫn cần cleanup/rollbacks và fail diagnostics.
+Enforcing order can help reproduce a workflow test, yet if two supposedly independent unit tests depend on each other, that is a design flaw. `@TestMethodOrder` fits only when ordering is an explicit requirement of an intentionally designed suite—and even then requires proper cleanup, rollbacks, and failure diagnostics.
 
-## 10. Thí nghiệm 2: test dùng filesystem/ports chung
+## 10. Experiment 2: Tests Sharing Filesystem Paths or Ports
 
-Hai test đồng thời ghi cùng đường dẫn:
+Two tests concurrently writing the same path:
 
 ~~~java
-// ANTI-PATTERN: nhiễu giữa các tests/processes.
+// ANTI-PATTERN: cross-test/process interference.
 var path = java.nio.file.Path.of("build/tmp/test/result.txt");
 java.nio.file.Files.writeString(path, "test A");
 ~~~
 
-Nếu test B cũng ghi `result.txt`, kết quả có thể phụ thuộc scheduling. Test còn có thể chịu ảnh hưởng từ file cũ của lượt build trước, đặc biệt nếu task không clean directory này.
+If Test B also writes `result.txt`, results depend on scheduling. Tests can also be polluted by stale files from a previous build, especially if the task does not clean that directory.
 
-JUnit Jupiter `@TempDir` là một lựa chọn tốt cho test cần directory riêng:
+JUnit Jupiter's `@TempDir` is a solid option for tests needing dedicated directories:
 
 ~~~java
 package demo;
@@ -601,25 +601,25 @@ class IsolatedFilesTest {
 }
 ~~~
 
-Dù có `@TempDir`, file cleanup/external side effects ngoài tempDir vẫn cần quản lý. Với network ports, tránh hardcode `8080` trong mọi test. Nếu framework/server hỗ trợ **port 0 (ephemeral)**, để hệ điều hành cấp port và lấy port thực đang được bind; không “tìm port trống bằng cách mở rồi đóng” trước khi server khởi động vì có race between check and use.
+Even with `@TempDir`, external side effects outside `tempDir` still need management. For network ports, avoid hardcoding `8080` across tests. When a framework/server supports **port 0 (ephemeral)**, let the OS assign a port and read the bound port from the server; never “find a free port by opening and closing a socket” beforehand, as that creates a race between check and use.
 
-### 10.1. Gradle maxParallelForks không phải JUnit parallel config
+### 10.1. Gradle `maxParallelForks` Is Not JUnit's Parallel Config
 
-`maxParallelForks` điều khiển số forked test JVM processes mà Gradle có thể chạy. JUnit Jupiter còn có các settings parallel execution **bên trong một JVM**. Giảm `maxParallelForks` xuống 1 chỉ giảm một chiều song song, chưa chắc loại bỏ mọi concurrency. Khi điều tra, tắt các tầng parallel độc lập, rồi mở lại có kiểm soát.
+`maxParallelForks` controls the number of forked test JVM processes Gradle can spawn. JUnit Jupiter has its own parallel execution settings **inside a single JVM**. Lowering `maxParallelForks` to 1 disables only one concurrency dimension and does not eliminate intra-JVM concurrency. When diagnosing, turn off independent parallel layers systematically, then re-enable them under control.
 
-## 11. Thí nghiệm 3: clock, timezone, locale và randomness
+## 11. Experiment 3: Clock, Timezone, Locale, and Randomness
 
-Anti-pattern phụ thuộc thời gian:
+Time-dependent anti-pattern:
 
 ~~~java
-// ANTI-PATTERN: ngày hiện tại khác nhau theo thời gian và múi giờ.
+// ANTI-PATTERN: current date varies by wall clock and timezone.
 assertEquals(
     java.time.LocalDate.of(2026, 11, 9),
     java.time.LocalDate.now()
 );
 ~~~
 
-Cách đúng hơn với business logic phụ thuộc clock: **inject `Clock`**:
+Proper design for clock-dependent business logic: **inject `Clock`**:
 
 ~~~java
 import java.time.Clock;
@@ -648,13 +648,13 @@ class DateServiceTest {
 }
 ~~~
 
-Test này không phụ thuộc đồng hồ thực; nếu business yêu cầu timezone khác, pin zone thích hợp và test ranh giới DST đúng mục đích. Dự án có code random nên truyền `Random` có seed rõ hoặc fake generator vào logic, không gọi `Math.random()` trong mỗi assertion rồi mong retry sửa được tính ngẫu nhiên.
+This test does not depend on the system clock; if business rules require a specific timezone, pin the appropriate zone and test DST boundaries deliberately. Code using randomness should accept an explicitly seeded `Random` or fake generator rather than calling `Math.random()` in tests and hoping retries hide randomness.
 
-**Tránh chữa tạm:** tăng `Thread.sleep`, thêm thời gian chờ không có điều kiện, ép `-Duser.timezone=UTC` để giấu logic dùng timezone mặc định ở nơi không nên. Hãy định nghĩa rõ thuộc tính thời gian của API.
+**Avoid band-aid fixes:** inflating `Thread.sleep`, adding arbitrary delays, or forcing `-Duser.timezone=UTC` to hide code improperly relying on the default timezone. Define time semantics explicitly in the API.
 
-## 12. Cấu hình Gradle Test task giúp chẩn đoán
+## 12. Configuring the Gradle `Test` Task to Aid Diagnosis
 
-Một Test task có nhiều lựa chọn hữu ích để cô lập nguyên nhân:
+A `Test` task has useful knobs to isolate causes:
 
 ~~~kotlin
 import org.gradle.api.tasks.testing.Test
@@ -678,15 +678,15 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-**Đây là snippet điều tra thay thế/bổ sung**, không phải config mới chạy song song với demo mà không hòa giải. Giải thích:
+**This is an alternative/supplementary diagnostic snippet**, not a second config to run alongside the demo without reconciliation. Explanation:
 
-- `maxParallelForks` mặc định thường là 1; tăng nó cho phép nhiều forked JVMs và có thể lộ race.
-- `forkEvery=0`: không đặt giới hạn số test classes trên một forked JVM. Đặt giá trị nhỏ có thể giúp cô lập static state leak nhưng tăng thời gian test.
-- `testLogging` tăng chất lượng thông tin failure; `showStandardStreams` có thể gây lộ dữ liệu nhạy cảm nên mặc định nên tắt, chỉ bật tạm khi đã kiểm tra nội dung.
-- `useJUnitPlatform()` cần đúng với test framework và engine mà project sử dụng.
-- `failFast` khác retry: khi true có thể dừng sớm sau failed test, giảm tín hiệu tổng thể; không bật khi đang muốn thu thập toàn bộ failures.
+- `maxParallelForks` defaults to `1`; raising it spawns multiple forked JVMs and can expose races.
+- `forkEvery=0`: sets no cap on test classes per forked JVM. Lowering it helps isolate static state leaks at the cost of longer test runtime.
+- `testLogging` improves failure diagnostics; `showStandardStreams` can expose sensitive data and should stay off by default, enabled temporarily only after auditing output.
+- `useJUnitPlatform()` must match the test framework and engine used by the project.
+- `failFast` differs from retries: setting it to `true` stops early after the first failure, reducing overall failure visibility; keep `false` when collecting all failures.
 
-### 12.1. Nếu muốn thử forkEvery=1
+### 12.1. Trying `forkEvery=1`
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -694,15 +694,15 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Điều này yêu cầu Gradle tạo test process mới sau số test classes theo cài đặt; có thể làm các lỗi static leak biến mất hoặc giúp khoanh vùng. Nhưng process startup cost rất cao và không giải quyết DB/shared external resources. Dùng nó như **thí nghiệm chẩn đoán**, không mặc định là giải pháp toàn suite.
+This tells Gradle to launch a fresh test process after the configured number of test classes; it can make static-leak errors vanish or help narrow down their scope. However, process startup cost is high and it does not isolate DBs or shared external resources. Use it as a **diagnostic experiment**, not a blanket suite-wide default.
 
-### 12.2. Khi nào cần nâng timeout?
+### 12.2. When Should Timeouts Be Increased?
 
-Một operation bất đồng bộ cần timeout hữu hạn, nhưng tăng timeout từ 1 giây lên 60 giây mà không biết điều kiện hoàn tất chỉ làm pipeline chậm hơn. Thiết kế tốt đợi **một điều kiện có thể kiểm tra**, ví dụ await server health, queue offset, future completion; timeout dùng để fail có thông tin khi điều kiện không được đáp ứng.
+An asynchronous operation needs a bounded timeout, yet bumping a timeout from 1 second to 60 seconds without knowing the completion condition only slows the pipeline. Good design awaits **a verifiable condition**—such as server health, queue offset, or future completion—using the timeout to fail informatively when the condition is not met.
 
-## 13. Cấu hình retry có giới hạn cho CI
+## 13. Bounded Retry Configuration for CI
 
-Plugin retry phù hợp nhất khi có **điểm bắt đầu/điểm kết thúc rõ ràng** và thu thập lỗi. Nếu chỉ muốn retry trên CI, có thể dựa vào biến môi trường `CI` mà CI cung cấp:
+The retry plugin works best with **explicit bounds** and failure collection. To retry only in CI, you can check the `CI` environment variable provided by CI systems:
 
 ~~~kotlin
 val ciRetries = providers.environmentVariable("CI")
@@ -718,21 +718,21 @@ tasks.test {
 }
 ~~~
 
-Đây là **snippet thay thế cho giá trị `maxRetries.set(2)` trong demo**, không được paste trùng hai lần rồi giả định cả hai có tác dụng. Nó coi **sự hiện diện** của biến `CI` là dấu hiệu CI; một số runners đặt biến `CI` thành chuỗi rỗng/false hoặc không đặt, vì vậy hãy kiểm tra policy cụ thể. Có thể dùng một Gradle property quản lý bởi pipeline khi muốn tường minh hơn.
+This **replaces the `maxRetries.set(2)` value in the demo**; do not paste it twice assuming both apply. It treats the **presence** of the `CI` env var as a CI indicator; some runners set `CI` to an empty string, `"false"`, or leave it unset, so verify your runner's behavior. A pipeline-managed Gradle property can be used when greater explicitness is desired.
 
-Một công thức xử lý chính sách:
+A practical policy framework:
 
-- Local development: retry = 0 hoặc 1 để dev thấy lỗi gốc nhanh.
-- CI integration: retry tối đa 1–2, giữ log first failure.
-- CI release gate: cân nhắc `failOnPassedAfterRetry=true`, hoặc policy quarantine/owner rõ ràng.
-- Hạ tầng lỗi diện rộng: `maxFailures` hạn chế retry vô ích.
-- Test gây side effects thật (thanh toán, gửi email, mutate shared DB): không bật retry nếu chưa bảo đảm idempotency/cleanup.
+- Local development: `retry = 0` or `1` so developers see root failures immediately.
+- CI integration: at most 1–2 retries, preserving the first failure log.
+- CI release gate: consider `failOnPassedAfterRetry=true`, or an explicit quarantine/owner policy.
+- Widespread infrastructure outage: `maxFailures` halts pointless retries.
+- Tests with real side effects (payments, sending emails, mutating shared DBs): never enable retries unless idempotency and cleanup are guaranteed.
 
-Đừng cho phép `maxRetries=100` như cách né thất bại; xác suất cuối cùng PASS có thể tăng mà chất lượng test không tốt hơn.
+Never allow `maxRetries=100` to dodge failures; final pass probability rises while test quality does not improve.
 
-## 14. filter và classRetry: retry đúng lớp test
+## 14. `filter` and `classRetry`: Retrying the Right Test Classes
 
-Mặc định plugin có thể retry các failed tests đủ điều kiện. Nếu chỉ muốn retry nhóm integration tests:
+By default, the plugin can retry all eligible failed tests. To retry only integration tests:
 
 ~~~kotlin
 tasks.test {
@@ -746,9 +746,9 @@ tasks.test {
 }
 ~~~
 
-`includeClasses`/`excludeClasses` kiểm tra **test class name patterns**, không phải method-level test filter của Gradle `--tests`. Tên phải khớp class identity framework báo về. Với test dùng dynamic/parameterized names, cần xem plugin docs vì cách xác định testcase identity có thể khác.
+`includeClasses`/`excludeClasses` match **test class name patterns**, unlike Gradle's method-level `--tests` filter. Names must match the class identity reported by the framework. For dynamic or parameterized test names, consult plugin documentation because testcase identity resolution may differ.
 
-Nếu một class có tests phụ thuộc shared `@BeforeAll` state hoặc step-wise workflow không thể chạy lại từng method độc lập, plugin có `classRetry`:
+If tests inside one class depend on shared `@BeforeAll` state or a step-wise workflow where individual methods cannot be re-run independently, the plugin provides `classRetry`:
 
 ~~~kotlin
 tasks.test {
@@ -761,29 +761,29 @@ tasks.test {
 }
 ~~~
 
-Điều này retry **cả class** theo tiêu chí, không phải tự động biến các tests trong class thành độc lập. Ưu tiên **sửa fixture isolation** nếu có thể. Plugin có hỗ trợ filters bằng class-level annotation names cho trường hợp phù hợp, nhưng đừng tưởng JUnit `@Tag` luôn đồng nhất với class annotation filter của retry plugin.
+This retries **the entire class** when matched; it does not magically make methods independent. Prefer **fixing fixture isolation** whenever possible. The plugin supports filtering by class-level annotation names for suitable cases, though do not assume JUnit `@Tag` always works identically to the retry plugin's class annotation filter.
 
-### 14.1. Những trường hợp không được retry mù quáng
+### 14.1. Cases That Must Never Be Retried Blindly
 
-- Test tạo payment/order có side effects mà rollback chưa an toàn.
-- Test verify migration/schema đang thay DB thật.
-- Test phụ thuộc một external rate-limited service; retry có thể làm lỗi nghiêm trọng hơn.
-- Test crash do OOM, disk full hoặc JVM abort; retry từng case không giải quyết infrastructure.
-- Test có timeout kéo dài khi hệ thống mất kết nối diện rộng.
-- Test đã bị chuyển sang `@Disabled` hoặc skipped liên tục, không nên tính là PASS.
+- Tests creating payments/orders with side effects lacking safe rollback.
+- Tests verifying migrations/schemas mutating a real DB.
+- Tests calling rate-limited external services; retries can worsen errors.
+- Tests crashing from OOM, disk full, or JVM abort; retrying single cases does not fix infrastructure.
+- Tests timing out over long durations during widespread network outages.
+- Tests marked `@Disabled` or repeatedly skipped, which must not be counted as PASS.
 
-Có thể tách các bài integration tests ra task suite riêng và áp chính sách retry lên task đó, tránh bật giống nhau cho unit tests và end-to-end tests.
+Separate integration tests into their own task suite and apply retry rules specifically to that task, avoiding identical settings across unit and end-to-end tests.
 
-## 15. Báo cáo retries và hiểu mergeReruns
+## 15. Retry Reporting and Understanding `mergeReruns`
 
-Gradle xuất test reports thường ở:
+Gradle normally outputs test reports to:
 
 ~~~text
 build/reports/tests/test/index.html
 build/test-results/test/TEST-*.xml
 ~~~
 
-Với Test Retry Plugin, các attempts có thể được thể hiện riêng trong Gradle console/HTML/XML. Gradle có tùy chọn:
+With the Test Retry Plugin, individual attempts can appear separately in Gradle's console, HTML, and XML. Gradle provides the option:
 
 ~~~kotlin
 tasks.test {
@@ -794,30 +794,30 @@ tasks.test {
 }
 ~~~
 
-**Điểm dễ sai nhất:** `mergeReruns` là **cách trình bày báo cáo JUnit XML**, **không tự tạo retry**. Khi enabled, một testcase FAIL rồi PASS có thể được biểu diễn với `<flakyFailure>` trong một `<testcase>`, thay vì nhiều testcase/`<failure>` riêng. CI parser khác nhau có thể xem một testcase như PASS hoặc hiển thị flakiness khác nhau.
+**Most common pitfall:** `mergeReruns` controls **JUnit XML report presentation** and **does not trigger retries by itself**. When enabled, a testcase that FAILS then PASSES can be recorded with a `<flakyFailure>` inside one `<testcase>` rather than multiple separate `<testcase>`/`<failure>` entries. Different CI parsers may treat that testcase as PASS or display flakiness differently.
 
-- `mergeReruns=false` (mặc định) giữ mỗi execution như testcase riêng trong XML; thích hợp khi muốn đọc first failure rõ, nhưng một số CI JUnit parsers có thể tính build failed nếu nhìn thấy failure attempt.
-- `mergeReruns=true` có thể làm CI JUnit parser hiển thị pass-on-retry không còn là một failure thông thường; phải bảo đảm công cụ vẫn theo dõi `<flakyFailure>`.
-- Nếu `failOnPassedAfterRetry=true`, **Gradle Test task có thể FAIL** dù parser XML đọc combined testcase là PASS; thống nhất CI gate theo exit code + retry reporting policy.
-- Nếu test parameterized có display names thay đổi theo random/clock, merge có thể nhóm sai hoặc tách sai testcase. Giữ stable test identity.
+- `mergeReruns=false` (default) records each execution as its own testcase in XML; good for seeing the first failure clearly, though some CI JUnit parsers fail the build whenever any failure attempt appears.
+- `mergeReruns=true` can cause CI JUnit parsers to stop counting a pass-on-retry as a regular failure; ensure your tooling still tracks `<flakyFailure>`.
+- If `failOnPassedAfterRetry=true`, the **Gradle `Test` task can still FAIL** even if an XML parser reads the merged testcase as PASS; align your CI gate across exit codes and retry reporting policy.
+- If parameterized tests have display names varying by random values or clocks, merging may misgroup or split testcases. Keep test identities stable.
 
-Không bật `mergeReruns=true` chỉ vì muốn “CI xanh hơn”. Nếu dashboard không nhận diện flaky failures, cần plugin/parser phù hợp hoặc báo cáo riêng có đầy đủ first-attempt failures.
+Never enable `mergeReruns=true` solely to make CI look greener. If your dashboard misses flaky failures, adopt a suitable plugin/parser or a separate report preserving first-attempt failures.
 
-## 16. Đo tỷ lệ flaky thay vì chỉ đếm build đỏ
+## 16. Measuring Flake Rates Instead of Merely Counting Red Builds
 
-Sau khi thu thập reports, có thể tính các chỉ số:
+Once reports are collected, compute metrics such as:
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 | --- | --- |
-| **First-attempt failure count** | Số lần test thất bại ngay lần đầu trên các cơ hội chạy |
-| **Passed-after-retry count** | Số lần ban đầu FAIL nhưng thành công sau retry |
-| **Always-failing count** | Số lần test FAIL đến hết retry budget |
-| **Flaky rate** | First-attempt failures / số lần test thực sự được chạy ban đầu |
-| **Mean retries used** | Số retries trung bình trên mỗi test invocation |
-| **CI rerun cost** | Tổng runtime/compute thêm do retries |
-| **Quarantine age** | Số ngày test bị cô lập/chặn khỏi CI gate |
+| **First-attempt failure count** | Times a test failed on its very first run across total run opportunities |
+| **Passed-after-retry count** | Times a test initially FAILED yet succeeded on retry |
+| **Always-failing count** | Times a test FAILED through the entire retry budget |
+| **Flaky rate** | First-attempt failures / initial test executions actually started |
+| **Mean retries used** | Average retries consumed per test invocation |
+| **CI rerun cost** | Extra runtime/compute spent on retries |
+| **Quarantine age** | Days a test has been isolated/excluded from the CI gate |
 
-Ví dụ một test chạy ban đầu 200 lần, FAIL 10 lần rồi cả 10 lần retry thành công:
+Example: a test starts 200 times, FAILS 10 times, and passes on retry all 10 times:
 
 ~~~text
 First-attempt failure rate = 10 / 200 = 5%
@@ -825,78 +825,78 @@ Passed-after-retry cases = 10
 Persistent failures = 0
 ~~~
 
-Không kết luận “test ổn 100%” từ 0 persistent failures. Test này có **5% first-attempt failure rate**, đủ để tác động đáng kể tới CI lớn. Cũng không suy “nguyên nhân do timing” chỉ từ tỷ lệ này; cần stack traces, system metrics, test-order và environment evidence.
+Never conclude “the test is 100% stable” from 0 persistent failures. This test has a **5% first-attempt failure rate**, large enough to severely disrupt a big CI pipeline. Also do not jump to “caused by timing” from the rate alone; examine stack traces, system metrics, test order, and environment evidence.
 
-### 16.1. Đừng lấy tổng retry attempts làm mẫu số sai
+### 16.1. Do Not Use Total Retry Attempts as a Broken Denominator
 
-Nếu một test thất bại rồi được retry hai lần, nó có **một initial test invocation và hai extra attempts**, không phải ba lượt CI độc lập. Để so flakiness giữa các tests, cần thống nhất denominator và nhóm theo **class/method/parameters/runner context**.
+If a test fails once and is retried twice, that is **one initial test invocation and two extra attempts**, not three independent CI runs. To compare flakiness fairly across tests, standardize the denominator and group by **class/method/parameters/runner context**.
 
-### 16.2. Ưu tiên lịch sử, không chỉ một run
+### 16.2. Prefer History Over a Single Run
 
-Một testcase PASS 10 lần liên tiếp vẫn có thể FAIL lần 11. Ghi trend trong CI/build scans/Develocity hoặc hệ thống quản lý test report đã phê duyệt, liên kết với commit, runner/JDK, fork config, seed/clock, test name và first stack trace. Tránh log secrets trong test outputs.
+A testcase passing 10 times in a row can still fail on the 11th run. Record trends in CI, Build Scans/Develocity, or an approved test-report management system—linking commit, runner/JDK, fork config, seed/clock, test name, and first stack trace. Avoid logging secrets in test outputs.
 
-## 17. Root cause: timing/race
+## 17. Root Cause: Timing and Race Conditions
 
-Nếu lỗi liên quan thread/async:
+When failures involve threads or async code:
 
-1. Tìm `Thread.sleep`, busy waiting, asynchronous callbacks không được await.
-2. Kiểm tra data race và missing happens-before giữa threads.
-3. Tách condition thực tế cần chờ ra khỏi “đợi đại N milliseconds”.
-4. Dùng `CountDownLatch`, `Future.get(timeout)`, `CompletableFuture`, structured concurrency/framework utility phù hợp với JDK/library.
-5. Log timestamp **theo monotonic clock** cho latency measurement; không dựa vào wall-clock timestamp để đo duration.
-6. Chạy lặp trên CPU load phù hợp để xác minh.
-7. Nếu lỗi chỉ xuất hiện khi parallel, kiểm tra mutex, thread safety và shared storage.
+1. Search for `Thread.sleep`, busy waiting, and unawaited asynchronous callbacks.
+2. Check for data races and missing happens-before relationships between threads.
+3. Extract the real condition being awaited instead of “wait arbitrarily N milliseconds”.
+4. Use `CountDownLatch`, `Future.get(timeout)`, `CompletableFuture`, or structured concurrency/async utilities matching the JDK and libraries.
+5. Record latency timestamps using a **monotonic clock**; do not rely on wall-clock timestamps to measure durations.
+6. Stress-test under realistic CPU load to verify stability.
+7. If failures occur only in parallel, audit mutexes, thread safety, and shared storage.
 
-**Cảnh báo:** đặt một timeout dài hơn có thể giảm flakiness nhưng chưa sửa race. Sửa điều kiện đồng bộ và lifecycle mới là mục tiêu.
+**Warning:** raising a timeout reduces flakiness frequency without fixing a race. Fixing synchronization conditions and lifecycles is the goal.
 
-## 18. Root cause: database, filesystem và external services
+## 18. Root Cause: Database, Filesystem, and External Services
 
 ### 18.1. Database
 
-- Mỗi test nên dùng fixture riêng có unique identifiers.
-- Ưu tiên transaction rollback khi framework hỗ trợ; nhưng kiểm tra side effects bất đồng bộ/ngoài transaction.
-- Xóa dữ liệu tạo bởi test trong `@AfterEach`/fixture teardown; không phụ thuộc thứ tự tests.
-- Với parallel tests, tách schema/database/container hoặc dùng khóa có scope thích hợp.
-- Không chạy destructive tests trên shared production DB.
+- Give each test isolated fixtures with unique identifiers.
+- Prefer transaction rollbacks where supported by the framework, while checking for async/out-of-transaction side effects.
+- Clean up test-created data in `@AfterEach`/fixture teardown; never depend on test order.
+- For parallel tests, isolate schemas, databases, or containers, or use appropriately scoped locks.
+- Never run destructive tests against a shared production DB.
 
 ### 18.2. Filesystem
 
-- Dùng JUnit `@TempDir` hoặc unique directories theo test/process.
-- Không để test A và B cùng ghi `build/tmp/result.json`.
-- Dùng atomic file operations khi cần, không assume filesystem iteration order.
-- Đóng streams/handles đúng.
-- Trên Windows, file lock behavior có thể khác Linux, nên test cross-platform thực tế.
+- Use JUnit `@TempDir` or unique directories per test/process.
+- Never let Test A and B both write `build/tmp/result.json`.
+- Use atomic file operations when necessary; never assume filesystem iteration order.
+- Close streams and handles properly.
+- On Windows, file-locking semantics differ from Linux; test cross-platform when applicable.
 
-### 18.3. HTTP / service readiness
+### 18.3. HTTP / Service Readiness
 
-- Không giả định container/service “đã sẵn sàng” chỉ vì process khởi động.
-- Chờ health/readiness condition có giới hạn và log rõ.
-- Dùng mock/stub HTTP khi test business logic không cần network thật.
-- Với integration thật, provision service version/ports/data theo policy, tránh gọi public API có rate limit.
-- Phân biệt HTTP 503, 401/403, connection refused, DNS, TLS error; retry test case có thể làm thêm load nhưng không sửa credentials/TLS.
+- Never assume a container/service is “ready” merely because the process started.
+- Poll a health/readiness condition with a bounded timeout and clear logs.
+- Use mock/stub HTTP when testing business logic that does not require real networking.
+- For real integration tests, provision service versions, ports, and data per policy; avoid calling rate-limited public APIs.
+- Distinguish HTTP 503, 401/403, connection refused, DNS, and TLS errors; retrying a test case adds load without fixing bad credentials or TLS.
 
-### 18.4. Timezone và randomness
+### 18.4. Timezone and Randomness
 
-- Inject `Clock`, chọn time zone rõ.
-- Dùng `Locale.ROOT` khi format case/parse không phụ thuộc ngôn ngữ.
-- Pin random seed và log seed khi test thật sự mang tính property-based.
-- Tránh assertions “chỉ có một timestamp chính xác” khi code làm việc với scheduler/network có jitter.
+- Inject `Clock` and specify explicit time zones.
+- Use `Locale.ROOT` for language-independent case conversion and parsing.
+- Pin random seeds and log the seed when tests are genuinely property-based.
+- Avoid assertions expecting “one exact timestamp” when code interacts with schedulers or network jitter.
 
-## 19. Root cause: JDK, test JVM và CI resources
+## 19. Root Cause: JDK, Test JVM, and CI Resources
 
-Gradle Test task chạy tests trong **forked JVM riêng**, không phải JVM Daemon Gradle. Vì vậy so sánh local/CI cần:
+Gradle's `Test` task executes tests in a **separate forked JVM**, not the Gradle Daemon JVM. Comparing local vs. CI therefore requires checking:
 
 - Gradle Wrapper version.
-- JDK vendor, version và Java toolchain runtime của test worker.
+- JDK vendor, version, and Java toolchain runtime of the test worker.
 - JVM options (heap, GC, timezone, `--add-opens`).
-- `maxParallelForks` và JUnit parallel execution configuration.
-- Container CPU quota, RAM, filesystem, network timeouts.
-- System locale, `TZ`, environment variables.
-- External services/DB versions và connection pools.
-- Dependency versions/lockfiles; test runtime classpath.
-- Các test task/plugins khác chạy song song trong multi-project CI.
+- `maxParallelForks` and JUnit parallel execution configuration.
+- Container CPU quota, RAM, filesystem, and network timeouts.
+- System locale, `TZ`, and environment variables.
+- External service/DB versions and connection pools.
+- Dependency versions/lockfiles and test runtime classpath.
+- Other test tasks or plugins running concurrently in multi-project CI.
 
-Có thể bổ sung tạm để xem môi trường **trong test process**:
+You can temporarily add diagnostics inside the **test process**:
 
 ~~~java
 System.out.println("Java: " + System.getProperty("java.version"));
@@ -904,11 +904,11 @@ System.out.println("Zone: " + java.time.ZoneId.systemDefault());
 System.out.println("Worker: " + System.getProperty("org.gradle.test.worker"));
 ~~~
 
-Đây là snippet chẩn đoán, **không có output cố định**; Gradle property `org.gradle.test.worker` giúp phân biệt forked test workers. Kiểm tra trước khi log OS paths/credentials. Đừng bừa thay `org.gradle.jvmargs` rồi tưởng đã thay `Test.jvmArgs` của forked JVM; hai lớp runtime khác nhau.
+This is a diagnostic snippet with **no fixed output**; Gradle's `org.gradle.test.worker` property identifies forked test workers. Verify outputs before logging OS paths or credentials. Never blindly edit `org.gradle.jvmargs` expecting to alter `Test.jvmArgs` of the forked JVM; they are two separate runtime layers.
 
-## 20. Groovy DSL tương đương
+## 20. Groovy DSL Equivalent
 
-Đối với dự án dùng `build.gradle`, phần cấu hình plugin/test task tương đương:
+For projects using `build.gradle`, the equivalent plugin and `test` task configuration is:
 
 ~~~groovy
 plugins {
@@ -945,59 +945,59 @@ test {
 }
 ~~~
 
-**Chọn một DSL:** `build.gradle.kts` dùng Kotlin và `.set(...)` trên retry properties; `build.gradle` dùng Groovy assignment. Không copy lẫn cú pháp. Plugin version trong bài được pin cho ví dụ, không chứng minh nó phù hợp mọi Gradle Wrapper cũ. Với convention plugins/build logic tập trung, áp dụng retry plugin ở nơi các `Test` tasks thực sự được tạo, không giả định plugin tự có ở mọi subprojects.
+**Pick one DSL:** `build.gradle.kts` uses Kotlin and `.set(...)` on retry properties; `build.gradle` uses Groovy assignment. Never mix syntaxes. The plugin version here is pinned for the example and not guaranteed compatible with every legacy Gradle Wrapper. With centralized convention plugins/build logic, apply the retry plugin where `Test` tasks are actually created rather than assuming it exists across all subprojects.
 
-## 21. Những sai lầm phổ biến
+## 21. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why Wrong | Fix |
 | --- | --- | --- |
-| Chạy lại đến khi xanh, xóa log FAIL | Mất tín hiệu flaky và root cause | Giữ first failure, giới hạn retries, theo dõi issue |
-| `--rerun-tasks` được gọi là retry plugin | Rerun toàn task, không chỉ failed tests | Dùng `org.gradle.test-retry` khi cần selective retry |
-| `maxRetries=2` được hiểu là hai attempts tổng | Là 1 initial + tối đa 2 retries | Ghi rõ semantics trong CI |
-| `maxFailures` được hiểu là số lần retry | Là ngưỡng failed tests mỗi round | Kiểm tra plugin docs |
-| Cài plugin nhưng quên maxRetries | Default 0, không retry | Set `retry.maxRetries` cụ thể |
-| `failOnPassedAfterRetry=false` và không đo gì | Flaky bị che sau eventual PASS | Dashboard/issue, cân nhắc true trong release gate |
-| `ignoreFailures=true` | Bỏ qua test failures trong Gradle | Giữ default false |
-| `mergeReruns=true` được nghĩ là tự chạy lại | Chỉ đổi format JUnit XML | Cấu hình plugin/framework retry riêng |
-| `--continue` được coi là retry | Chỉ tiếp tục các tasks khác | Dùng đúng công cụ |
-| Chỉ PASS khi chạy riêng, kết luận test hết lỗi | Chưa thử shared state/order | Chạy cả suite và cô lập resource |
-| Tăng `Thread.sleep` vô hạn | Che race và làm CI chậm | Condition-based synchronization |
-| Tắt parallel mãi | Có thể giấu resource sharing bugs | Tách fixtures/ports/files, bật lại sau sửa |
-| Dùng `@TestMethodOrder` để che order dependence | Tests vẫn phụ thuộc nhau | Isolation/setup/teardown độc lập |
-| Retry test có side effects không idempotent | Có thể tạo dữ liệu/giao dịch trùng | Cleanup/idempotency hoặc không retry |
-| Tự ghi binary/JUnit reports vào source | Làm workspace dirty, dễ leak | Gradle report output directories |
-| Chỉ nhìn Gradle `--stacktrace` | Có thể thiếu assertion first failure | Đọc Test HTML/XML và test stack traces |
-| XML parser báo xanh dù Gradle FAIL | `mergeReruns` và policy không thống nhất | Gate theo exit code + reporting semantics |
-| Thấy fail khi chạy trên CI, tự tăng heap | Không phải mọi lỗi là OOM | Thu thập CPU/memory/GC và exception thực |
-| CI retries làm kéo dài hàng giờ | Retry budget quá cao | `maxRetries` thấp, `maxFailures`, phân suite |
-| Check flakiness một lần rồi đóng ticket | Lỗi có xác suất thấp có thể tái phát | Theo dõi trend và regression test |
+| Re-running until green and discarding FAIL logs | Loses flaky signals and root causes | Keep first failures, cap retries, track issues |
+| Calling `--rerun-tasks` a retry plugin | Reruns the whole task, not just failed tests | Use `org.gradle.test-retry` for selective retries |
+| Reading `maxRetries=2` as two attempts total | It means 1 initial + up to 2 retries | Document exact semantics in CI |
+| Reading `maxFailures` as retry count | It is the failed-tests threshold per round | Check plugin docs |
+| Applying plugin yet forgetting `maxRetries` | Defaults to 0 (no retries) | Set `retry.maxRetries` explicitly |
+| `failOnPassedAfterRetry=false` with no metrics | Flakiness is masked by eventual PASS | Track dashboards/issues; consider `true` in release gates |
+| `ignoreFailures=true` | Ignores test failures in Gradle | Keep the default `false` |
+| Assuming `mergeReruns=true` retries tests automatically | Only changes JUnit XML format | Configure plugin/framework retries separately |
+| Treating `--continue` as a retry | Only continues other tasks | Use the right tool |
+| Passing alone, concluding the bug is gone | Hasn't tested shared state or ordering | Run the full suite and isolate resources |
+| Increasing `Thread.sleep` indefinitely | Hides races and slows CI | Use condition-based synchronization |
+| Leaving parallelism disabled forever | Can hide resource-sharing bugs | Separate fixtures/ports/files, then re-enable |
+| Using `@TestMethodOrder` to hide order dependence | Tests remain coupled | Enforce independent isolation/setup/teardown |
+| Retrying tests with non-idempotent side effects | Can duplicate data or transactions | Ensure cleanup/idempotency or skip retries |
+| Writing binary/JUnit reports into source dirs | Dirties the workspace and risks leaks | Use Gradle's report output directories |
+| Reading only Gradle `--stacktrace` | May miss the first assertion failure | Read Test HTML/XML and test stack traces |
+| XML parser reports green while Gradle FAILS | Mismatch between `mergeReruns` and policy | Gate on task exit code + reporting semantics |
+| Raising heap automatically on CI failures | Not every failure is OOM | Gather CPU/memory/GC metrics and real exceptions |
+| CI retries run for hours | Retry budget is too high | Keep `maxRetries` low, set `maxFailures`, split suites |
+| Checking flakiness once then closing ticket | Low-probability bugs recur | Monitor trends and add regression tests |
 
-## 22. Khi nào quarantine một flaky test?
+## 22. When Should a Flaky Test Be Quarantined?
 
-Đôi khi một test chặn mọi commit, còn sửa root cause cần thời gian. Một biện pháp **tạm thời và có kiểm soát** có thể là quarantine (cô lập) test khỏi release gate nhưng vẫn chạy/ghi report trong job riêng.
+Sometimes a flaky test blocks every commit while fixing the root cause takes time. A **temporary, controlled** measure is quarantining the test out of the release gate while continuing to run and report it in a separate job.
 
-Điều kiện tối thiểu:
+Minimum conditions:
 
-1. Có issue link và owner rõ ràng.
-2. Có lý do đã xác minh hoặc giả thuyết mạnh + dữ liệu.
-3. Có ngày hết hạn/quy trình rà soát, không quarantine vô thời hạn.
-4. Không quarantine tests che lỗi bảo mật, dữ liệu, thanh toán hoặc chức năng trọng yếu nếu không có phương án kiểm soát rủi ro.
-5. Test vẫn được chạy và đo flakiness nếu hạ tầng cho phép.
-6. Sau khi sửa, test quay về gate chuẩn, xóa exception/retry riêng.
+1. Clear issue link and assigned owner.
+2. Verified reason or strong hypothesis backed by data.
+3. Expiration date and review workflow—never quarantine indefinitely.
+4. Never quarantine tests guarding security, data integrity, payments, or critical paths without explicit risk controls.
+5. Continue running the test and measuring flakiness if infrastructure permits.
+6. Once fixed, return the test to the standard gate and delete special exceptions/retries.
 
-`@Disabled` có thể làm test biến mất khỏi coverage và che tín hiệu; ưu tiên tách suite/tag/job riêng theo governance được tổ chức duyệt. `ignoreFailures=true` cho cả suite càng dễ che các lỗi khác.
+`@Disabled` can drop a test out of coverage and hide signals; prefer separate suites, tags, or jobs governed by organizational policy. Setting `ignoreFailures=true` on the whole suite is even riskier because it masks unrelated failures.
 
-## 23. Quy trình CI mẫu theo ba vòng
+## 23. Three-Loop Sample CI Workflow
 
-### Vòng A — Test run chính
+### Loop A — Main Test Run
 
 ~~~bash
 ./gradlew test --console=plain
 ~~~
 
-CI cần lưu Test report artifacts theo retention/access policy; nếu plugin retry đã bật, giữ first failures và thông tin attempts.
+CI should archive Test report artifacts per retention/access policy; if the retry plugin is enabled, retain first failures and attempt metadata.
 
-### Vòng B — Khi phát hiện flaky, tái hiện targeted
+### Loop B — Targeted Reproduction When Flakiness Is Detected
 
 ~~~bash
 ./gradlew test \
@@ -1006,128 +1006,128 @@ CI cần lưu Test report artifacts theo retention/access policy; nếu plugin r
     --info --console=plain
 ~~~
 
-Tên class là minh họa. Đừng thêm `--info` cho tất cả tasks công khai nếu logs có secrets, HTTP headers hoặc test data nhạy cảm. Chỉ thu thập đủ bằng chứng.
+The class name is illustrative. Avoid exposing `--info` publicly if logs contain secrets, HTTP headers, or sensitive test data. Collect only the evidence needed.
 
-### Vòng C — So sánh môi trường và sửa
+### Loop C — Compare Environments and Fix
 
-- Dùng cùng Git commit, Gradle Wrapper, JDK/toolchain và dependency lock.
-- Chạy với parallel=1 để kiểm tra shared state, sau đó bật lại.
-- Kiểm tra class fixture, DB isolation, clock/seed, external readiness.
-- Khi sửa code, chạy lại cả targeted test và suite đầy đủ nhiều lượt theo chính sách.
-- Theo dõi first-attempt failure rate sau sửa, không chỉ “build xanh”.
+- Use the exact same Git commit, Gradle Wrapper, JDK/toolchain, and dependency locks.
+- Run with `parallel=1` to check shared state, then re-enable.
+- Audit class fixtures, DB isolation, clock/seed, and external readiness.
+- After fixing code, run both targeted tests and the full suite multiple times per policy.
+- Monitor first-attempt failure rate after the fix, not just “green builds”.
 
-**Một test pass-after-retry là một quan sát flaky**, không phải bằng chứng root cause đã biến mất.
+**A pass-after-retry test is an observation of flakiness**, not proof the root cause is gone.
 
-## 24. Bài tập tự kiểm tra và đáp án
+## 24. Self-Check Exercises and Answers
 
-**Bài 1.** `./gradlew test --rerun-tasks` có chỉ chạy lại các failed tests không?  
-**Đáp án:** không. Nó yêu cầu rerun tasks (và dependencies theo Gradle model), không chọn từng failed test method.
+**Exercise 1.** Does `./gradlew test --rerun-tasks` re-run only failed tests?  
+**Answer:** no. It tells Gradle to rerun tasks (and dependencies per Gradle's model), not selectively rerun failed test methods.
 
-**Bài 2.** Muốn retry tự động failed tests trong cùng Test task, plugin nào phù hợp?  
-**Đáp án:** `org.gradle.test-retry`, cấu hình `retry.maxRetries` cho Test task.
+**Exercise 2.** Which plugin suits automatically retrying failed tests within the same `Test` task?  
+**Answer:** `org.gradle.test-retry`, configuring `retry.maxRetries` on the `Test` task.
 
-**Bài 3.** `maxRetries.set(2)` nghĩa là tổng cộng tối đa mấy attempts của một testcase?  
-**Đáp án:** tối đa 3 (1 đầu + 2 retries), trừ khi policy khác dừng sớm.
+**Exercise 3.** What is the maximum total attempts per testcase with `maxRetries.set(2)`?  
+**Answer:** up to 3 (1 initial + 2 retries), unless another policy stops earlier.
 
-**Bài 4.** `maxFailures.set(5)` sẽ làm gì khi vòng đầu có 5 failures?  
-**Đáp án:** plugin dừng không bắt đầu retry cho vòng đó theo ngưỡng failures.
+**Exercise 4.** What does `maxFailures.set(5)` do if the first round has 5 failures?  
+**Answer:** the plugin stops and does not start retries for that round per the failure threshold.
 
-**Bài 5.** Test FAIL lần đầu, PASS ở retry, `failOnPassedAfterRetry=true` thì task ra sao?  
-**Đáp án:** task được coi FAIL để giữ tín hiệu flaky, nếu không bị các flags bỏ qua failure vô hiệu hóa.
+**Exercise 5.** A test FAILS initially, PASSES on retry, and `failOnPassedAfterRetry=true`. What happens to the task?  
+**Answer:** the task is marked FAIL to preserve the flakiness signal, unless overridden by failure-ignoring flags.
 
-**Bài 6.** `mergeReruns=true` có khiến test tự retry không?  
-**Đáp án:** không, nó thay cách ghi lại attempts trong XML.
+**Exercise 6.** Does `mergeReruns=true` make tests retry automatically?  
+**Answer:** no; it only changes how attempts are recorded in XML.
 
-**Bài 7.** Test chạy riêng PASS nhưng suite FAIL; nhóm nguyên nhân nào đáng xem?  
-**Đáp án:** shared mutable state, test order, files/ports/DB, parallel interference, fixture teardown.
+**Exercise 7.** A test PASSES alone yet FAILS in the suite; which cause categories should be checked?  
+**Answer:** shared mutable state, test order, files/ports/DB, parallel interference, and fixture teardown.
 
-**Bài 8.** Vì sao `Thread.sleep(100)` là cách chờ nguy hiểm?  
-**Đáp án:** thời gian trôi qua không bảo đảm asynchronous operation đã hoàn thành; dùng synchronization/condition wait.
+**Exercise 8.** Why is `Thread.sleep(100)` a dangerous wait strategy?  
+**Answer:** elapsed wall time does not guarantee an asynchronous operation finished; use synchronization or condition-based waiting.
 
-**Bài 9.** `maxParallelForks=1` có luôn tắt JUnit Jupiter parallel tests trong một JVM không?  
-**Đáp án:** không. Hai lớp parallel execution độc lập cần kiểm soát phù hợp.
+**Exercise 9.** Does `maxParallelForks=1` always disable JUnit Jupiter parallel tests within one JVM?  
+**Answer:** no. The two parallel execution layers are independent and both must be controlled appropriately.
 
-**Bài 10.** Test phụ thuộc `LocalDate.now()` bị lỗi vào ngày đầu tháng. Hướng sửa?  
-**Đáp án:** inject fixed `Clock` trong test, xác định timezone, test ranh giới thời gian cụ thể.
+**Exercise 10.** A test relying on `LocalDate.now()` fails on the first day of the month. How to fix?  
+**Answer:** inject a fixed `Clock` in tests, specify the timezone explicitly, and test exact date boundaries.
 
-**Bài 11.** Hai tests cùng ghi `result.txt` khi chạy song song có thể xảy ra gì?  
-**Đáp án:** race/overwrite/flaky; dùng `@TempDir` và paths riêng.
+**Exercise 11.** What can happen when two parallel tests both write `result.txt`?  
+**Answer:** races, overwrites, and flakiness; use `@TempDir` and isolated paths.
 
-**Bài 12.** Một test liên tục FAIL do database offline, có nên tăng `maxRetries` từ 2 lên 50?  
-**Đáp án:** không; sửa readiness/infra, hạn chế retries và dùng maxFailures.
+**Exercise 12.** A test fails continuously because the database is offline; should `maxRetries` be raised from 2 to 50?  
+**Answer:** no; fix readiness/infrastructure, keep retries low, and use `maxFailures`.
 
-**Bài 13.** Demo Java 17 khi chạy `java -cp out demo.Main` in gì?  
-**Đáp án:** chính xác `2 + 3 = 5`.
+**Exercise 13.** In the Java 17 demo, what does `java -cp out demo.Main` print?  
+**Answer:** exactly `2 + 3 = 5`.
 
-**Bài 14.** Demo JUnit Jupiter mặc định có test failures không?  
-**Đáp án:** không nếu code và dependencies đúng; hai assertions đều PASS.
+**Exercise 14.** Does the default JUnit Jupiter demo have any test failures?  
+**Answer:** no, when code and dependencies are right; both assertions PASS.
 
-**Bài 15.** Lệnh Gradle nào chạy riêng `demo.CalculatorTest`?  
-**Đáp án:** `./gradlew test --tests "demo.CalculatorTest"`.
+**Exercise 15.** Which Gradle command runs only `demo.CalculatorTest`?  
+**Answer:** `./gradlew test --tests "demo.CalculatorTest"`.
 
-**Bài 16.** Một test dùng `@RepeatedTest(10)` tương đương Retry Plugin không?  
-**Đáp án:** không. RepeatedTest chạy nhiều lượt theo framework ngay cả khi không fail; Retry Plugin nhắm tới failed tests sau lượt chạy.
+**Exercise 16.** Is `@RepeatedTest(10)` equivalent to the Retry Plugin?  
+**Answer:** no. `RepeatedTest` runs multiple iterations unconditionally in the framework; the Retry Plugin targets failed tests after a run.
 
-**Bài 17.** Khi thấy “passed after retry”, bạn nên ghi nhận gì?  
-**Đáp án:** first failure stack trace, lần retry, commit, runner/JDK, seed/time, nhóm nguyên nhân và issue owner.
+**Exercise 17.** When seeing “passed after retry”, what should you record?  
+**Answer:** first failure stack trace, retry count, commit, runner/JDK, seed/time, cause category, and issue owner.
 
-**Bài 18.** Tại sao không retry bài test gửi email thực hoặc charge payment nếu chưa có idempotency?  
-**Đáp án:** có thể tạo side effects trùng lặp hoặc ngoài kiểm soát.
+**Exercise 18.** Why shouldn't you retry tests that send real emails or charge payments without idempotency?  
+**Answer:** retries can trigger duplicate or uncontrolled side effects.
 
-**Bài 19.** Test worker JVM và Gradle daemon JVM có luôn là một không?  
-**Đáp án:** không. Gradle Test chạy trong forked JVM; kiểm tra đúng Java version/JVM opts ở worker.
+**Exercise 19.** Are the test worker JVM and the Gradle daemon JVM always the same process?  
+**Answer:** no. Gradle `Test` runs in a forked JVM; verify Java version and JVM options on the worker itself.
 
-**Bài 20.** Tình trạng test cải thiện khi `forkEvery=1` nói lên điều gì?  
-**Đáp án:** có thể có static/resource leak theo process; vẫn cần xác định nguyên nhân và đánh đổi performance.
+**Exercise 20.** What does it suggest when a test improves under `forkEvery=1`?  
+**Answer:** possible per-process static or resource leaks; you still need to find the root cause and weigh performance trade-offs.
 
-**Bài 21.** Vì sao cần giữ initial failure dù cuối cùng PASS?  
-**Đáp án:** đó là bằng chứng flaky, giúp phân biệt regression và giảm tình trạng “rerun đến khi xanh”.
+**Exercise 21.** Why keep the initial failure even when a retry eventually PASSES?  
+**Answer:** it is flaky evidence that helps separate regressions and prevents “rerunning until green”.
 
-**Bài 22.** CI parser chỉ đọc JUnit XML và cho test PASS dù Gradle Test task FAIL. Cần xem gì?  
-**Đáp án:** `mergeReruns`, `failOnPassedAfterRetry`, plugin retry semantics và cách CI gate dựa vào task exit code.
+**Exercise 22.** A CI parser reads only JUnit XML and reports PASS even though the Gradle `Test` task FAILED. What should you inspect?  
+**Answer:** `mergeReruns`, `failOnPassedAfterRetry`, retry plugin semantics, and whether the CI gate enforces task exit codes.
 
-**Bài 23.** Lý do `java.lang.AssertionError` khi test luôn FAIL có phải flaky không?  
-**Đáp án:** chưa có bằng chứng. Nếu deterministic fail, sửa assertion/production code, retry không giúp.
+**Exercise 23.** Is a consistent `java.lang.AssertionError` always a flaky test?  
+**Answer:** no evidence of flakiness. If it fails deterministically, fix the assertion or production code; retries will not help.
 
-**Bài 24.** Test timeout khi service mới tạo chưa ready, cần cải thiện gì?  
-**Đáp án:** readiness/health condition với timeout hữu hạn, fixture lifecycle và diagnostics trước khi tăng retries.
+**Exercise 24.** Tests time out because a newly started service is not ready yet; what should be improved?  
+**Answer:** readiness/health conditions with bounded timeouts, fixture lifecycles, and diagnostics before raising retries.
 
-## 25. Checklist áp dụng thực tế
+## 25. Practical Adoption Checklist
 
-- [ ] Đã xác định đúng test method, Test task, first failure và stack trace?
-- [ ] Có phân biệt Gradle build failure với JUnit assertion failure?
-- [ ] Đã đọc HTML/XML reports và lưu chứng cứ an toàn?
-- [ ] Biết `--rerun-tasks` khác selective retry plugin?
-- [ ] `org.gradle.test-retry` được pin version phù hợp Wrapper/CI?
-- [ ] `retry.maxRetries` thấp và `maxFailures` có giới hạn khi cần?
-- [ ] `failOnPassedAfterRetry` được chọn rõ theo CI gate policy?
-- [ ] `failOnSkippedAfterRetry` không vô tình xem skipped như passed?
-- [ ] `mergeReruns`/CI XML parser giữ được flaky signal?
-- [ ] Không dùng `ignoreFailures=true` để che lỗi toàn suite?
-- [ ] Test có idempotency nếu thực sự bị retry?
-- [ ] Có xem test order, shared static state, mutable singletons?
-- [ ] Có phân biệt Gradle forks và JUnit internal parallel?
-- [ ] Có dùng temporary directories/unique ports/database fixtures?
-- [ ] Có loại `Thread.sleep` tùy tiện, thay bằng condition wait?
-- [ ] Clock/locale/timezone/random seed được kiểm soát khi có liên quan?
-- [ ] Có so đúng Gradle Wrapper, JDK/toolchain và CI runner?
-- [ ] Có xử lý resource leaks/cleanup trong `finally`/teardown?
-- [ ] Có theo dõi first-attempt failure rate, không chỉ final PASS?
-- [ ] Quarantine nếu có phải có owner, issue và expiration date?
-- [ ] Tests quan trọng không bị ngưng gate mà thiếu risk acceptance?
-- [ ] Sau sửa đã chạy lại targeted test và full suite nhiều lượt?
+- [ ] Exact test method, `Test` task, first failure, and stack trace identified?
+- [ ] Gradle build failure distinguished from JUnit assertion failure?
+- [ ] HTML/XML reports read and evidence archived safely?
+- [ ] Difference between `--rerun-tasks` and the selective retry plugin understood?
+- [ ] `org.gradle.test-retry` pinned to a version compatible with Wrapper and CI?
+- [ ] `retry.maxRetries` kept low and `maxFailures` bounded where needed?
+- [ ] `failOnPassedAfterRetry` set explicitly per CI gate policy?
+- [ ] `failOnSkippedAfterRetry` prevents treating skipped tests as passed?
+- [ ] `mergeReruns` and CI XML parser preserve flaky signals?
+- [ ] `ignoreFailures=true` is not masking suite-wide failures?
+- [ ] Retried tests are idempotent when retries occur?
+- [ ] Test order, shared static state, and mutable singletons audited?
+- [ ] Gradle forks distinguished from JUnit internal parallelism?
+- [ ] Temporary directories, unique ports, and isolated database fixtures used?
+- [ ] Arbitrary `Thread.sleep` replaced with condition-based waits?
+- [ ] Clock, locale, timezone, and random seeds controlled where relevant?
+- [ ] Exact Gradle Wrapper, JDK/toolchain, and CI runner compared?
+- [ ] Resource leaks and cleanup handled in `finally`/teardown?
+- [ ] First-attempt failure rate tracked rather than only final PASS?
+- [ ] Any quarantine has an owner, issue link, and expiration date?
+- [ ] Critical tests are not removed from gates without risk acceptance?
+- [ ] Both targeted tests and the full suite re-verified over multiple runs after fixes?
 
-## 26. Tài liệu chính thức và tham khảo
+## 26. Official Documentation and References
 
-- [Gradle Plugin Portal — Test Retry Plugin](https://plugins.gradle.org/plugin/org.gradle.test-retry): ID, phiên bản và cấu hình plugin trong `plugins` DSL.
-- [Gradle Test Retry Plugin — README](https://github.com/gradle/test-retry-gradle-plugin): retry mechanics, `maxRetries`, `maxFailures`, policy, filters, class retry và reporting.
-- [Gradle — Testing in Java & JVM projects](https://docs.gradle.org/current/userguide/java_testing.html): Test task, JUnit Platform, test filtering, forked JVMs, XML reports.
+- [Gradle Plugin Portal — Test Retry Plugin](https://plugins.gradle.org/plugin/org.gradle.test-retry): plugin ID, versions, and `plugins` DSL configuration.
+- [Gradle Test Retry Plugin — README](https://github.com/gradle/test-retry-gradle-plugin): retry mechanics, `maxRetries`, `maxFailures`, policies, filters, class retry, and reporting.
+- [Gradle — Testing in Java & JVM projects](https://docs.gradle.org/current/userguide/java_testing.html): `Test` task, JUnit Platform, test filtering, forked JVMs, XML reports.
 - [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): `--rerun-tasks`, `--continue`, `--tests`, task paths.
 - [Gradle — Test DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html): `maxParallelForks`, `forkEvery`, `ignoreFailures`, `testLogging`.
-- [Gradle — Best Practices for Testing](https://docs.gradle.org/current/userguide/best_practices_testing.html): test isolation, hiệu năng, môi trường và tổ chức suite.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): `@Test`, `@RepeatedTest`, `@TempDir`, lifecycle và parallel execution.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): chọn JDK cho test/compile workers.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): tương tác giữa cấu hình build và test infrastructure.
-- [Gradle — Test Report Aggregation](https://docs.gradle.org/current/userguide/test_report_aggregation_plugin.html): tổng hợp test results khi có nhiều modules.
+- [Gradle — Best Practices for Testing](https://docs.gradle.org/current/userguide/best_practices_testing.html): test isolation, performance, environments, and suite organization.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/): `@Test`, `@RepeatedTest`, `@TempDir`, lifecycle, and parallel execution.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): selecting JDKs for test/compile workers.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): interaction between build config and test infrastructure.
+- [Gradle — Test Report Aggregation](https://docs.gradle.org/current/userguide/test_report_aggregation_plugin.html): aggregating test results across multiple modules.
 
-**Kết luận:** Test flaky là **tín hiệu về vấn đề chưa được hiểu**, không phải lời mời chạy lại vô hạn. Dùng `--tests` để khoanh phạm vi, `--rerun-tasks` để thực thi lại task, và `org.gradle.test-retry` để **retry có giới hạn những failed tests** trong cùng Test task. Giữ first failure, cấu hình `failOnPassedAfterRetry` và JUnit XML reporting theo policy CI, rồi điều tra timing, shared state, parallelism, external services, clock, dữ liệu và môi trường. Mục tiêu cuối là **test ổn định ngay từ lần đầu**, không phải tỷ lệ “xanh sau retry” ngày càng cao.
+**Conclusion:** A flaky test is **a signal of an ununderstood defect**, not an invitation to rerun indefinitely. Use `--tests` to narrow scope, `--rerun-tasks` to re-execute tasks, and `org.gradle.test-retry` for **bounded retries of failed tests** within the same `Test` task. Preserve first failures, configure `failOnPassedAfterRetry` and JUnit XML reporting per CI policy, and investigate timing, shared state, parallelism, external services, clocks, data, and environments. The ultimate goal is **tests that pass reliably on the very first attempt**, not an ever-higher “green after retry” rate.

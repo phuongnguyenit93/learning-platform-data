@@ -1,12 +1,12 @@
-# Cảnh báo di trú
+# Migration Warnings
 
-## Cảnh báo di trú trong DSL là gì?
+## What Is a Migration Warning in a DSL?
 
-Một ngôn ngữ chuyên miền (domain-specific language, DSL) thường được sử dụng trong thời gian dài và được nâng cấp qua nhiều phiên bản. Khi grammar, type system, host API, module format hoặc runtime semantics thay đổi, source DSL đã viết trước đó có thể cần điều chỉnh để tiếp tục được hỗ trợ. Hệ thống cần thông báo sớm những điểm có thể bị ảnh hưởng để người dùng có thời gian chuẩn bị.
+A Domain-Specific Language (DSL) is often used long-term and upgraded across multiple versions. When the grammar, type system, host API, module format, or runtime semantics change, previously authored DSL source may require adjustments to stay supported. Systems need to notify users early about affected areas so they have time to prepare.
 
-**Cảnh báo di trú (migration warning)** là diagnostic thông báo rằng một construct, API, cú pháp, kiểu dữ liệu, cấu hình hoặc hành vi đang dùng có thể cần thay đổi khi nâng cấp DSL hoặc thành phần liên quan. Cảnh báo thường xuất hiện trước khi một tính năng bị loại bỏ hoặc trước khi một behavior cũ thay đổi. Nó giúp tác giả nhận biết rủi ro, hiểu lý do và thực hiện thay đổi phù hợp.
+A **migration warning** is a diagnostic announcing that a construct, API, syntax, data type, configuration, or behavior currently in use may need to change when upgrading the DSL or related components. Warnings typically appear before a feature is removed or before legacy behavior changes. They help authors recognize risks, understand the rationale, and make appropriate updates.
 
-Ví dụ, DSL version 1 hỗ trợ:
+For example, DSL version 1 supports:
 
 ~~~text
 RULE oldDiscount {
@@ -15,7 +15,7 @@ RULE oldDiscount {
 }
 ~~~
 
-Từ version 2, cú pháp rule được chuẩn hóa thành:
+Starting in version 2, rule syntax is standardized to:
 
 ~~~text
 POLICY goldDiscount {
@@ -24,7 +24,7 @@ POLICY goldDiscount {
 }
 ~~~
 
-Compiler mới có thể tiếp tục chấp nhận RULE và THEN trong language version cũ, nhưng phát cảnh báo:
+The new compiler can keep accepting `RULE` and `THEN` under the old language version while emitting a warning:
 
 ~~~text
 MIGR001: RULE declaration is deprecated in language version 2.
@@ -32,61 +32,61 @@ Use POLICY and APPLY instead.
 This syntax is scheduled for removal in language version 3.
 ~~~
 
-Cảnh báo này giúp người dùng biết source vẫn đang được chấp nhận ở thời điểm hiện tại, nhưng cần lập kế hoạch chuyển đổi trước khi nâng lên version có thể loại bỏ cú pháp cũ.
+This warning informs users that the source is still accepted today, but they should plan a transition before upgrading to the version where legacy syntax may be removed.
 
-Cảnh báo di trú hữu ích khi:
+Migration warnings are helpful when:
 
-- Một keyword, operator hoặc grammar construct đã bị deprecated.
-- Một host function hoặc plugin API sắp bị thay thế.
-- Một type hoặc field trong schema được đổi tên.
-- Một default value hoặc configuration option thay đổi.
-- Một behavior cũ được giữ tạm qua compatibility mode.
-- Một artifact format cần được rebuild hoặc migrate.
-- Một workflow definition cần được chuyển sang version mới.
-- Một permission hoặc security policy cũ không còn được khuyến nghị.
-- Một backend hoặc runtime dependency sắp ngừng hỗ trợ.
+- A keyword, operator, or grammar construct has been deprecated.
+- A host function or plugin API is about to be replaced.
+- A type or field in a schema is renamed.
+- A default value or configuration option changes.
+- Legacy behavior is retained temporarily via a compatibility mode.
+- An artifact format must be rebuilt or migrated.
+- A workflow definition must be moved to a new version.
+- An older permission or security policy is no longer recommended.
+- A backend or runtime dependency is nearing end of support.
 
-Cảnh báo di trú cần cho biết điều gì đang bị ảnh hưởng, mức độ quan trọng, thời điểm thay đổi có hiệu lực và cách xử lý. Một thông báo chung như "API cũ không còn được khuyến nghị" không đủ để người dùng xác định vị trí cần sửa hoặc đánh giá tác động.
+Migration warnings should state what is affected, its severity, when the change takes effect, and how to address it. A vague message like "legacy API is no longer recommended" is insufficient for users to locate what needs fixing or assess impact.
 
-## Phân biệt migration warning, deprecation warning và error
+## Distinguishing Migration Warnings, Deprecation Warnings, and Errors
 
-Các loại diagnostic này liên quan nhưng không đồng nhất.
+These diagnostic categories are related but not identical.
 
-| Loại | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 |---|---|---|
-| Info | Thông tin hữu ích, không yêu cầu hành động ngay | Một option đang dùng giá trị mặc định mới |
-| Warning | Có rủi ro hoặc cách dùng không được khuyến nghị | Một API vẫn chạy nhưng có behavior dễ gây lỗi |
-| Deprecation warning | Construct vẫn được hỗ trợ nhưng đã có lộ trình loại bỏ | Keyword cũ sẽ bị xóa ở language version 3 |
-| Migration warning | Người dùng cần chuẩn bị thay đổi khi chuyển version hoặc schema | Field cũ cần đổi sang field mới |
-| Error | Source hoặc cấu hình không hợp lệ theo version đang chạy | Runtime mới không hỗ trợ syntax này |
-| Migration error | Quá trình chuyển đổi không thể hoàn tất an toàn | Không thể ánh xạ type cũ sang type mới |
+| Info | Helpful notice requiring no immediate action | An option is using a new default value |
+| Warning | Risky or discouraged usage | An API still runs but has error-prone behavior |
+| Deprecation warning | Construct remains supported with a removal roadmap | Old keyword will be deleted in language version 3 |
+| Migration warning | Users must prepare changes when upgrading version or schema | Old field must switch to new field |
+| Error | Source or configuration is invalid for the running version | New runtime does not support this syntax |
+| Migration error | Conversion cannot complete safely | Cannot map old type to new type |
 
-Deprecation là một trường hợp thường gặp của migration warning, nhưng migration warning có phạm vi rộng hơn. Ví dụ, một warning có thể yêu cầu chuyển đổi persisted workflow state dù không có cú pháp nào bị deprecated.
+Deprecation is a common subset of migration warnings, though migration warnings span broader scope. For instance, a warning might require migrating persisted workflow state even when no syntax has been deprecated.
 
-### Warning không phải lỗi
+### A Warning Is Not an Error
 
-Một construct deprecated có thể vẫn chạy theo compatibility mode. Compiler nên cho phép tiếp tục nếu version và policy hỗ trợ, đồng thời phát diagnostic để người dùng có thời gian sửa.
+A deprecated construct can still run under compatibility mode. The compiler should allow execution if version and policy permit, while emitting diagnostics so users have time to update.
 
-Nếu warning được nâng thành error trong một version mới, thay đổi đó cần được công bố và kiểm thử. Không nên âm thầm đổi severity trong một patch release nếu điều đó làm pipeline đang thành công chuyển thành thất bại mà không có policy.
+If a warning is promoted to an error in a new version, that change must be announced and tested. Never silently escalate severity in a patch release if it turns previously passing pipelines into failures without a policy setting.
 
-### Warning không đồng nghĩa với migration đã xảy ra
+### A Warning Does Not Mean Migration Occurred
 
-Diagnostic chỉ thông báo. Nó không tự sửa source, cập nhật database hoặc chuyển workflow instance. Việc thực hiện migration là một bước riêng, có thể do người dùng, migration tool hoặc release process điều khiển.
+Diagnostics only inform. They do not rewrite source, update databases, or migrate workflow instances. Performing the migration is a separate step controlled by the user, migration tooling, or release processes.
 
-### Warning và compatibility mode
+### Warnings and Compatibility Mode
 
-Runtime có thể hỗ trợ một số behavior cũ thông qua compatibility mode. Warning cần nêu rõ behavior đang được giữ nhờ mode nào và mode đó được hỗ trợ đến phiên bản nào.
+The runtime may preserve legacy behavior through a compatibility mode. Warnings should clearly specify which mode preserves the behavior and up to which version that mode remains supported.
 
-Ví dụ:
+Example:
 
 ~~~text
 MIGR014: Legacy null comparison semantics are active.
 Set languageVersion = "2" and migrate the expression before upgrading to runtime 4.
 ~~~
 
-## Vòng đời của một migration warning
+## Lifecycle of a Migration Warning
 
-Một tính năng thường trải qua nhiều giai đoạn trước khi bị loại bỏ.
+A feature typically passes through several stages before removal.
 
 ~~~text
 Supported
@@ -107,95 +107,95 @@ Removal announced
 Unsupported in a later version
 ~~~
 
-Không phải mọi thay đổi đều cần toàn bộ các giai đoạn này. Một lỗ hổng bảo mật nghiêm trọng có thể yêu cầu loại bỏ nhanh hơn. Một syntax ít dùng có thể có thời gian deprecation dài.
+Not every change needs every stage. A severe security flaw may require faster removal. Rarely used syntax may enjoy a longer deprecation window.
 
 ### Supported
 
-Construct được hỗ trợ và không có kế hoạch loại bỏ đã công bố. Nó vẫn cần test trong conformance suite.
+The construct is supported with no announced removal plan. It remains covered in the conformance suite.
 
 ### Deprecated
 
-Construct vẫn hoạt động nhưng người dùng được khuyến nghị chuyển sang phương án mới. Compiler hoặc language server phát warning và cung cấp replacement.
+The construct still works, though users are encouraged to adopt the replacement. The compiler or language server emits warnings and offers replacements.
 
-### Migration window
+### Migration Window
 
-Trong khoảng thời gian này, cả cách cũ và mới có thể cùng được hỗ trợ. Người dùng có thể nâng cấp source theo lịch của mình.
+During this window, both old and new approaches may work side by side. Users can upgrade source on their own schedule.
 
-### Removal announced
+### Removal Announced
 
-Release notes hoặc migration guide xác định version dự kiến loại bỏ. Warning nên chứa version target cụ thể nếu đã được quyết định.
+Release notes or migration guides specify the planned removal version. Warnings should include the concrete target version once decided.
 
 ### Removed
 
-Construct không còn hợp lệ trong language version mới. Compiler có thể phát error với migration hint. Không nên tiếp tục phát deprecation warning như thể source vẫn chạy được.
+The construct is no longer valid in the new language version. The compiler can emit an error with a migration hint. Avoid continuing to emit deprecation warnings as though the source still worked.
 
-### Exception và security removal
+### Exceptions and Security Removals
 
-Nếu construct cũ tạo rủi ro bảo mật hoặc dữ liệu, dự án có thể rút ngắn thời gian deprecation. Diagnostic cần giải thích lý do và cung cấp hành động thay thế an toàn.
+If an old construct introduces security or data integrity risk, the project may shorten the deprecation period. Diagnostics should explain the rationale and provide a safe alternative action.
 
-## Phân loại nguyên nhân cần cảnh báo di trú
+## Classifying Causes of Migration Warnings
 
-Một hệ thống DSL có thể tạo warning từ nhiều loại thay đổi.
+A DSL system may generate warnings from multiple kinds of changes.
 
-### Syntax và grammar
+### Syntax and Grammar
 
-- Keyword cũ được thay thế.
-- Operator cũ có precedence gây nhầm lẫn.
-- Cú pháp shorthand bị loại bỏ.
-- Một identifier sắp trở thành reserved keyword.
-- Cách khai báo module hoặc import thay đổi.
-- Một grammar extension không còn được hỗ trợ.
+- Legacy keywords replaced.
+- Legacy operators with confusing precedence.
+- Shorthand syntax retired.
+- Identifiers becoming reserved keywords.
+- Module or import declaration changes.
+- Grammar extensions losing support.
 
-### Type system và expression semantics
+### Type System and Expression Semantics
 
-- Implicit conversion bị thu hẹp.
-- Type alias bị deprecated.
-- Nullability được thay đổi.
-- Decimal rounding policy thay đổi.
-- Overload resolution được chuẩn hóa.
-- Function cũ trả về Optional thay vì nullable value.
-- Collection equality hoặc ordering thay đổi.
+- Implicit conversions narrowed.
+- Type aliases deprecated.
+- Nullability changed.
+- Decimal rounding policies altered.
+- Overload resolution standardized.
+- Old functions returning `Optional` instead of nullable values.
+- Collection equality or ordering changed.
 
-### Host API và plugin
+### Host APIs and Plugins
 
-- Function hoặc action đổi signature.
-- Host binding cũ được thay thế.
-- Plugin lifecycle hook bị deprecated.
-- Capability manifest thay đổi.
-- Một extension API chuyển từ synchronous sang asynchronous.
-- Permission cũ được thay bằng scope cụ thể hơn.
+- Functions or actions changing signatures.
+- Old host bindings replaced.
+- Plugin lifecycle hooks deprecated.
+- Capability manifests changed.
+- Extension APIs moving from synchronous to asynchronous.
+- Broad legacy permissions replaced with narrower scopes.
 
-### Schema và dữ liệu
+### Schemas and Data
 
-- Field được đổi tên hoặc chuyển namespace.
-- Enum value bị loại bỏ.
-- Một field optional trở thành required.
-- Default value thay đổi.
-- Serialized state cần migration.
-- Database column hoặc message field đổi format.
+- Fields renamed or moved across namespaces.
+- Enum values removed.
+- Optional fields becoming required.
+- Default values changed.
+- Serialized state requiring migration.
+- Database columns or message fields changing format.
 
-### Runtime và execution behavior
+### Runtime and Execution Behavior
 
-- Transaction propagation thay đổi.
-- Retry mặc định thay đổi.
-- Timeout mặc định được rút ngắn.
-- Error mapping được chuẩn hóa.
-- Event ordering hoặc duplicate handling thay đổi.
-- Một backend capability bị loại bỏ.
+- Transaction propagation changed.
+- Default retries changed.
+- Default timeouts shortened.
+- Error mappings standardized.
+- Event ordering or duplicate handling changed.
+- Backend capabilities retired.
 
-### Security và policy
+### Security and Policy
 
-- Permission quá rộng bị deprecated.
-- Secret interpolation trực tiếp không còn được hỗ trợ.
-- Một sandbox mode cũ không còn an toàn.
-- TLS hoặc signature policy mới trở thành bắt buộc.
-- Một action cần approval hoặc capability rõ hơn.
+- Overly broad permissions deprecated.
+- Direct secret interpolation no longer supported.
+- Legacy sandbox modes deemed unsafe.
+- New TLS or signature policies made mandatory.
+- Actions requiring explicit approvals or capabilities.
 
-## Mô hình diagnostic cho migration warning
+## Diagnostic Model for Migration Warnings
 
-Migration warning nên được biểu diễn bằng cấu trúc ổn định thay vì chỉ là một chuỗi văn bản.
+Migration warnings should be represented with a stable structure rather than bare text strings.
 
-Ví dụ:
+Example:
 
 ~~~text
 MigrationDiagnostic
@@ -215,31 +215,31 @@ MigrationDiagnostic
   metadata
 ~~~
 
-### Diagnostic code
+### Diagnostic Codes
 
-Mỗi warning cần một code ổn định, chẳng hạn MIGR001 hoặc DSL-MIG-014. Code được dùng trong:
+Each warning needs a stable code, such as `MIGR001` or `DSL-MIG-014`. Codes are used in:
 - IDE filtering.
-- CI allowlist hoặc suppression.
-- Documentation lookup.
+- CI allowlists or suppressions.
+- Documentation lookups.
 - Telemetry.
-- Test assertion.
-- Migration report.
+- Test assertions.
+- Migration reports.
 
-Không nên thay code chỉ vì câu message được chỉnh sửa. Nếu semantics của rule thay đổi đáng kể, cần cân nhắc code mới hoặc metadata version.
+Do not change a code merely because message wording is edited. If rule semantics change significantly, consider a new code or rule metadata versioning.
 
 ### Severity
 
-Severity có thể là:
-- Info: thông báo về thay đổi tương lai.
-- Warning: cần xem xét và lên kế hoạch.
-- Error: không thể tiếp tục theo version hiện tại.
-- Fatal: không thể phân tích hoặc migrate an toàn.
+Severities may include:
+- Info: notice of upcoming change.
+- Warning: requires review and planning.
+- Error: cannot proceed under the current version.
+- Fatal: cannot analyze or migrate safely.
 
-Một số tool cho phép user cấu hình severity, nhưng policy của CI hoặc tổ chức có thể đặt mức tối thiểu không được hạ thấp.
+Some tools let users configure severity, though CI or organizational policies may set minimum floors that cannot be lowered.
 
 ### Category
 
-Category giúp nhóm warning:
+Categories group warnings:
 - Syntax.
 - Type.
 - API.
@@ -251,85 +251,85 @@ Category giúp nhóm warning:
 - Workflow state.
 - Dependency.
 
-Category có thể dùng để lọc report hoặc phân công nhóm chịu trách nhiệm.
+Categories help filter reports or route issues to responsible teams.
 
-### Version metadata
+### Version Metadata
 
-Diagnostic nên xác định version hiện tại, version target và version dự kiến loại bỏ. Tránh các câu mơ hồ như "sẽ sớm bị xóa".
+Diagnostics should specify current version, target version, and planned removal version. Avoid vague phrases like "will be removed soon".
 
-Nếu chưa có removal version, ghi rõ "chưa công bố" thay vì tự suy đoán.
+If no removal version is set yet, state "not yet announced" rather than guessing.
 
-### Source location
+### Source Locations
 
-Cần giữ file, line, column và source span chính xác. Với generated DSL hoặc macro expansion, diagnostic có thể có cả vị trí source gốc và vị trí expanded construct.
+Preserve accurate files, lines, columns, and source spans. For generated DSL or macro expansions, diagnostics can attach both the original source location and the expanded construct location.
 
-### Replacement và migration guidance
+### Replacement and Migration Guidance
 
-Warning nên đưa ra replacement cụ thể hoặc liên kết đến tài liệu migration. Nếu không thể tự động sửa, hãy nêu bước thủ công và điều kiện cần kiểm tra.
+Warnings should name concrete replacements or link to migration docs. When auto-fixing is impossible, outline manual steps and checks.
 
-## Version-aware diagnostics
+## Version-Aware Diagnostics
 
-Cảnh báo di trú thường phụ thuộc language version, runtime version, host API version hoặc schema version. Compiler cần biết version context trước khi đánh giá rule.
+Migration warnings often depend on language version, runtime version, host API version, or schema version. The compiler must know the version context before evaluating rules.
 
-### Language version
+### Language Version
 
-Source có thể khai báo version:
+Source may declare a version:
 
 ~~~text
 LANGUAGE_VERSION "2.0"
 ~~~
 
-Compiler phải áp dụng grammar và deprecation policy tương ứng. Một construct deprecated trong version 2 có thể vẫn hoàn toàn hợp lệ trong version 1 theo compatibility contract.
+The compiler must apply the matching grammar and deprecation policy. A construct deprecated in version 2 may remain completely valid in version 1 under the compatibility contract.
 
-### Runtime version
+### Runtime Version
 
-Runtime mới có thể chạy source language cũ. Warning có thể xuất hiện vì runtime đang hỗ trợ một behavior legacy, dù source version chưa thay đổi.
+A newer runtime may execute legacy language source. Warnings can fire because the runtime is sustaining legacy behavior even though the source version did not change.
 
-### Target version
+### Target Version
 
-Migration checker cần biết người dùng định nâng lên version nào. Một warning có thể không quan trọng nếu target là 2.1 nhưng trở thành blocking khi target là 3.0.
+The migration checker must know which version the user plans to target. A warning may be minor when targeting 2.1 yet become a blocker when targeting 3.0.
 
-### Multi-version project
+### Multi-Version Projects
 
-Một repository có thể chứa nhiều module ở language version khác nhau. Diagnostics cần gắn version theo module hoặc file, không dùng một version toàn cục nếu DSL hỗ trợ version pinning.
+One repository may house modules on different language versions. Diagnostics must bind versions per module or file rather than using one global version if the DSL supports version pinning.
 
-### Compatibility matrix
+### Compatibility Matrix
 
-Một migration analyzer có thể sử dụng ma trận:
+A migration analyzer can consult a matrix:
 
-| Current language | Target runtime | Construct | Kết quả |
+| Current language | Target runtime | Construct | Result |
 |---|---|---|---|
-| 1.x | Runtime 2.x | Legacy RULE | Warning |
-| 2.x | Runtime 2.x | Legacy RULE | Warning |
-| 2.x | Runtime 3.x | Legacy RULE | Error |
-| 2.x | Runtime 3.x | New POLICY | Supported |
+| 1.x | Runtime 2.x | Legacy `RULE` | Warning |
+| 2.x | Runtime 2.x | Legacy `RULE` | Warning |
+| 2.x | Runtime 3.x | Legacy `RULE` | Error |
+| 2.x | Runtime 3.x | New `POLICY` | Supported |
 
-Ma trận là policy của dự án và cần được version hóa cùng compiler hoặc migration catalog.
+The matrix is project policy and must be versioned alongside the compiler or migration catalog.
 
-### Tránh false warning theo version
+### Avoiding Version-Based False Warnings
 
-Nếu source khai báo language version 1 và construct được hỗ trợ đầy đủ trong version đó, không nên phát warning chỉ vì runtime hiện tại mới hơn, trừ khi warning thực sự nói về kế hoạch nâng version. Diagnostic cần phân biệt "deprecated trong source version" với "khuyến nghị trước khi chuyển sang target version".
+If source declares language version 1 and a construct is fully supported in that version, avoid warning solely because the active runtime is newer—unless the warning explicitly addresses an upgrade plan. Diagnostics should distinguish "deprecated in the source version" from "recommended before moving to the target version".
 
-## Phân tích source và phát hiện construct cần di trú
+## Analyzing Source and Detecting Constructs Needing Migration
 
-Migration analyzer có thể hoạt động trên AST, semantic model hoặc metadata của module.
+Migration analyzers can operate on ASTs, semantic models, or module metadata.
 
-### Syntax-level analysis
+### Syntax-Level Analysis
 
-Có thể phát hiện:
-- Keyword cũ.
-- Operator deprecated.
-- Cú pháp import cũ.
-- Directive cũ.
-- Configuration property đã đổi tên.
+Can detect:
+- Legacy keywords.
+- Deprecated operators.
+- Legacy import syntax.
+- Legacy directives.
+- Renamed configuration properties.
 
-Phân tích syntax phù hợp với rule không phụ thuộc kiểu hoặc symbol resolution.
+Syntax analysis works for rules independent of types or symbol resolution.
 
-### Semantic analysis
+### Semantic Analysis
 
-Một function name có thể được overload hoặc shadow bởi symbol khác. Chỉ tìm chuỗi văn bản không đủ để xác định API đang dùng.
+A function name may be overloaded or shadowed by another symbol. Plain text matching is insufficient to identify the actual API called.
 
-Semantic analyzer cần resolve:
+The semantic analyzer should resolve:
 - Symbol ID.
 - Declaring module.
 - Signature.
@@ -338,33 +338,33 @@ Semantic analyzer cần resolve:
 - Extension provider.
 - Call site.
 
-Nhờ đó, warning chỉ xuất hiện khi source thực sự gọi API cũ, không nhầm với identifier có cùng tên trong namespace khác.
+Warnings then fire only when source genuinely calls the legacy API, never on homonymous identifiers in unrelated namespaces.
 
-### Data/schema analysis
+### Data/Schema Analysis
 
-Migration warning có thể phát hiện field đã deprecated trong schema hoặc persisted data. Analyzer cần biết schema version và mapping giữa field cũ với field mới.
+Migration warnings can detect deprecated fields in schemas or persisted data. The analyzer must know schema versions and mappings between old and new fields.
 
-### Runtime behavior analysis
+### Runtime Behavior Analysis
 
-Một số thay đổi không thể phát hiện chỉ từ source. Ví dụ behavior phụ thuộc default runtime configuration hoặc backend capability. Khi đó, analyzer cần configuration snapshot, deployment manifest hoặc runtime metadata.
+Some changes cannot be inferred from source alone—for example, behavior driven by runtime default configs or backend capabilities. In those cases, the analyzer needs configuration snapshots, deployment manifests, or runtime metadata.
 
-### Static analysis limits
+### Limits of Static Analysis
 
-Không phải mọi construct đều có thể phân tích tĩnh:
+Not all constructs can be analyzed statically:
 - Dynamic function resolution.
-- Script gọi API qua reflection.
-- Runtime-generated DSL.
-- Plugin được nạp sau startup.
-- Data shape chỉ biết khi chạy.
-- External schema thay đổi ngoài repository.
+- Scripts invoking APIs via reflection.
+- Runtime-generated DSLs.
+- Plugins loaded post-startup.
+- Data shapes known only at runtime.
+- External schemas modified outside the repository.
 
-Diagnostic nên ghi rõ khi kết luận chỉ là khả năng hoặc cần runtime verification.
+Diagnostics should state clearly when findings are probabilistic or require runtime verification.
 
-## Migration catalog và quy tắc cảnh báo
+## Migration Catalogs and Warning Rules
 
-Một migration catalog tập trung định nghĩa các thay đổi qua phiên bản. Nó có thể được đóng gói trong compiler, plugin hoặc file policy.
+A central migration catalog defines changes across versions. It can ship inside the compiler, plugins, or policy files.
 
-Ví dụ:
+Example:
 
 ~~~text
 MIGRATION_RULE legacy-rule-syntax {
@@ -378,46 +378,46 @@ MIGRATION_RULE legacy-rule-syntax {
 }
 ~~~
 
-### Thành phần của một rule
+### Components of a Rule
 
-Một rule thường có:
-- ID ổn định.
-- Code diagnostic.
-- Version bắt đầu.
-- Version kết thúc hỗ trợ.
-- Pattern hoặc symbol cần phát hiện.
+A rule typically contains:
+- Stable ID.
+- Diagnostic code.
+- Starting version.
+- End-of-support version.
+- Pattern or symbol to match.
 - Severity.
 - Message template.
 - Replacement.
-- Auto-fix hoặc manual steps.
+- Auto-fix or manual steps.
 - Test fixtures.
-- Owner hoặc nhóm chịu trách nhiệm.
+- Owner or responsible team.
 
-### Rule ordering và duplicate
+### Rule Ordering and Deduplication
 
-Một construct có thể khớp nhiều migration rule. Analyzer cần tránh phát nhiều warning trùng lặp hoặc đưa ra replacement mâu thuẫn.
+One construct might match multiple migration rules. The analyzer must avoid firing duplicate warnings or offering conflicting replacements.
 
-Có thể dùng priority, category specificity hoặc rule composition. Nếu một warning tổng quát bao phủ warning chi tiết, report nên ưu tiên thông tin hữu ích hơn.
+Use priorities, category specificity, or rule composition. When a broad warning subsumes a detailed one, reports should surface the most helpful guidance.
 
-### Rule versioning
+### Rule Versioning
 
-Migration rule cũng cần version. Khi thay đổi pattern hoặc severity, test và release note phải phản ánh sự thay đổi. Diagnostic code ổn định giúp user suppression, nhưng rule metadata có thể có revision riêng.
+Migration rules themselves need versioning. When patterns or severities change, tests and release notes must reflect the change. Keeping diagnostic codes stable aids user suppressions, while rule metadata can carry its own revision.
 
-### External migration catalog
+### External Migration Catalogs
 
-Một tổ chức có thể bổ sung rule riêng cho internal DSL hoặc host API. Catalog ngoài cần được xác thực, pin version và không được chạy arbitrary code chỉ để phân tích source.
+Organizations may add custom rules for internal DSLs or host APIs. External catalogs must be validated, version-pinned, and prohibited from executing arbitrary code merely to analyze source.
 
-## Nội dung của một cảnh báo tốt
+## Anatomy of a Good Warning
 
-Một migration warning hữu ích cần giúp người dùng trả lời năm câu hỏi:
+A helpful migration warning answers five questions for the user:
 
-1. Construct nào đang bị ảnh hưởng?
-2. Vì sao nó cần thay đổi?
-3. Khi nào thay đổi có hiệu lực?
-4. Nên thay bằng gì?
-5. Làm sao xác nhận migration đúng?
+1. Which construct is affected?
+2. Why does it need to change?
+3. When does the change take effect?
+4. What should replace it?
+5. How can the migration be verified?
 
-Ví dụ:
+Example:
 
 ~~~text
 MIGR014 WARNING
@@ -437,35 +437,35 @@ Suggested replacement:
 Guide: migration/retry-policy
 ~~~
 
-### Message ngắn và chi tiết bổ sung
+### Concise Primary Message and Expandable Details
 
-Diagnostic chính nên ngắn, nêu hành động cần thiết. IDE hoặc report có thể mở rộng:
-- Vì sao rule được phát.
-- Version liên quan.
+The primary diagnostic should be concise and state the required action. IDEs or reports can expand:
+- Why the rule fired.
+- Relevant versions.
 - Replacement.
-- Ví dụ trước/sau.
-- Link migration guide.
+- Before/after examples.
+- Migration guide link.
 - Related diagnostics.
 
-Không nên nhồi toàn bộ tài liệu migration vào một dòng message.
+Never cram an entire migration guide onto a single diagnostic line.
 
-### Tránh ngôn ngữ mơ hồ
+### Avoid Vague Language
 
-Các cụm như "có thể sắp thay đổi" hoặc "nên cân nhắc dùng API mới" không đủ cụ thể. Nếu chưa có lịch removal, hãy nói rõ điều đó. Nếu replacement chưa có, cần ghi rằng người dùng phải theo dõi release note hoặc dùng workaround được công bố.
+Phrases like "may change soon" or "consider using the new API" lack specificity. If no removal schedule exists, state that explicitly. If no replacement exists yet, note that users must track release notes or follow a published workaround.
 
-### Tránh đổ lỗi cho người dùng
+### Avoid Blaming the User
 
-Message nên mô tả construct và hành động, không phán xét người viết. Mục tiêu là hỗ trợ migration, không làm warning trở thành thông báo gây khó chịu.
+Messages should describe the construct and action objectively without judging the author. The goal is facilitating migration, not turning warnings into frustrating alerts.
 
-## Auto-fix và migration suggestion
+## Auto-Fixes and Migration Suggestions
 
-Một số warning có thể được sửa tự động bằng code action hoặc migration tool. Auto-fix giúp giảm công việc lặp lại nhưng chỉ an toàn khi transformation bảo toàn semantics.
+Some warnings can be fixed automatically via code actions or migration tools. Auto-fixes eliminate repetitive work but are safe only when the transformation preserves semantics.
 
-### Text replacement
+### Text Replacement
 
-Nếu một keyword được đổi tên và không có ảnh hưởng cấu trúc, có thể thay token trong source span.
+If a keyword is renamed with no structural impact, tokens can be replaced within the source span.
 
-Ví dụ:
+Example:
 
 ~~~text
 BEFORE:
@@ -475,30 +475,30 @@ AFTER:
 POLICY discount { ... }
 ~~~
 
-Text replacement cần dùng source span đã resolve, tránh replace cùng tên trong comment hoặc string literal.
+Text replacement must use resolved source spans to avoid altering matching words inside comments or string literals.
 
-### AST transformation
+### AST Transformation
 
-Với thay đổi cấu trúc, nên transform AST rồi serialize source. Ví dụ chuyển positional arguments sang named arguments hoặc thay một node bằng cấu trúc mới.
+For structural changes, transform the AST and serialize back to source—for example, converting positional arguments to named arguments or replacing a node with a new structure.
 
-AST transformation giúp tránh sửa nhầm text, nhưng cần giữ comment, formatting và source mapping nếu tool cam kết bảo toàn chúng.
+AST transformations prevent accidental text edits, though they must preserve comments, formatting, and source mappings where promised.
 
-### Semantic-preserving fix
+### Semantics-Preserving Fixes
 
-Một fix chỉ nên tự động áp dụng khi:
-- Target API tồn tại.
-- Type mapping rõ.
-- Không thay đổi evaluation order.
-- Không làm mất null behavior.
-- Không tạo side effect mới.
-- Không thay đổi transaction hoặc permission semantics.
-- Không cần quyết định nghiệp vụ mà tool không biết.
+A fix should auto-apply only when:
+- The target API exists.
+- Type mappings are clear.
+- Evaluation order does not change.
+- Null behavior is preserved.
+- No new side effects are introduced.
+- Transaction or permission semantics do not change.
+- No business decision unknown to the tool is required.
 
-Nếu không chứng minh được, đưa ra suggestion và yêu cầu người dùng xác nhận.
+If safety cannot be proven, offer a suggestion and require user confirmation.
 
-### Quick fix
+### Quick Fixes
 
-IDE có thể hiển thị action:
+IDEs can surface actions:
 - Replace deprecated keyword.
 - Add explicit type.
 - Update function name.
@@ -507,273 +507,273 @@ IDE có thể hiển thị action:
 - Open migration guide.
 - Convert to new schema field.
 
-Quick fix nên hiển thị diff trước khi áp dụng nếu thay đổi nhiều dòng hoặc nhiều file.
+Quick fixes should preview diffs before applying multi-line or multi-file changes.
 
-### Batch migration
+### Batch Migration
 
-Migration tool có thể áp dụng nhiều fix trên repository. Nên hỗ trợ:
-- Preview diff.
-- Dry run.
-- Chỉ chọn một category hoặc version range.
-- Báo các warning không tự sửa được.
-- Giữ encoding và line ending.
-- Ghi report về file đã thay đổi.
-- Chạy formatter hoặc parser validation sau transform.
+Migration tools can apply multiple fixes across a repository. Support:
+- Diff previews.
+- Dry runs.
+- Filtering by category or version range.
+- Reporting warnings that could not be auto-fixed.
+- Preserving file encodings and line endings.
+- Writing reports of modified files.
+- Running formatters or parser validation afterward.
 
-### Idempotency của migration tool
+### Idempotency of Migration Tools
 
-Chạy migration lần thứ hai không nên tiếp tục thay đổi source đã được chuyển đổi. Tool có thể ghi version marker hoặc chỉ match construct cũ. Test cần xác nhận transform idempotent.
+Running the migration a second time must not keep altering already migrated source. Tools can write version markers or match only legacy constructs. Tests must verify transform idempotency.
 
-### Không tự sửa source khi chỉ chạy compiler
+### Never Mutate Source During Normal Compilation
 
-Compiler thông thường nên phát warning. Việc ghi file là hành động riêng cần quyền và thao tác rõ ràng. CI không nên tự sửa repository trong một build kiểm tra.
+Regular compiler runs should only emit warnings. Writing files is a separate operation requiring explicit user intent and permissions. CI must never mutate repositories during check builds.
 
-## Warning cho schema và persisted data migration
+## Warnings for Schema and Persisted Data Migration
 
-Không phải migration nào cũng liên quan source code. DSL có thể tham chiếu schema hoặc lưu trạng thái dài hạn.
+Not every migration involves source code. DSLs may reference schemas or persist long-lived state.
 
-### Field rename
+### Field Renames
 
-Ví dụ schema cũ:
+Example old schema:
 
 ~~~text
 customer.fullName
 ~~~
 
-Schema mới:
+New schema:
 
 ~~~text
 customer.displayName
 ~~~
 
-Analyzer có thể phát warning tại property access cũ và gợi ý replacement. Nếu field mới có semantics khác, không nên tự động thay chỉ dựa trên tên.
+The analyzer can warn at old property accesses and suggest replacements. If the new field has different semantics, never auto-replace based on name alone.
 
-### Type change
+### Type Changes
 
-Nếu field cũ là Integer và field mới là Decimal, migration cần xác định conversion, precision và overflow. Warning nên nói rõ trường hợp không thể chuyển tự động.
+If an old field is `Integer` and the new field is `Decimal`, migration must specify conversions, precision, and overflow rules. Warnings should highlight cases that cannot convert automatically.
 
-### Default change
+### Default Changes
 
-Một field trước đây mặc định true nhưng version mới mặc định false có thể làm behavior thay đổi dù source không khai báo field. Cần phát warning tại nơi dùng implicit default hoặc trong migration report của configuration.
+A field previously defaulting to `true` that switches to `false` in the new version can alter behavior even when omitted in source. Emit warnings wherever implicit defaults apply or in configuration migration reports.
 
-### Enum evolution
+### Enum Evolution
 
-Enum value bị deprecated hoặc đổi tên cần warning và mapping. Nếu giá trị cũ đã được lưu trong database hoặc event history, source migration không đủ; cần data migration.
+Deprecated or renamed enum values require warnings and mappings. If legacy values exist in databases or event histories, source migration alone is insufficient; data migration is needed.
 
-### Persisted workflow state
+### Persisted Workflow State
 
-Workflow instance đang chạy có thể tham chiếu state hoặc variable đã đổi tên. Migration warning có thể chỉ ra definition cần migration, nhưng việc chuyển instance cần plan riêng, kiểm tra invariant và backup.
+Running workflow instances may reference renamed states or variables. Migration warnings can flag definitions needing migration, while transitioning active instances requires a dedicated plan, invariant checks, and backups.
 
-### Migration ordering
+### Migration Ordering
 
-Schema migration, source migration và runtime upgrade có thể cần thứ tự:
-1. Mở rộng schema tương thích.
-2. Deploy runtime đọc được cả format cũ và mới.
-3. Chuyển source hoặc persisted state.
-4. Xác nhận dữ liệu mới.
-5. Loại bỏ compatibility path sau support window.
+Schema migration, source migration, and runtime upgrades may require sequencing:
+1. Expand schemas compatibly.
+2. Deploy runtimes capable of reading both old and new formats.
+3. Migrate source or persisted state.
+4. Validate new data.
+5. Drop compatibility paths after the support window.
 
-Warning cần chỉ rõ prerequisite nếu một bước phụ thuộc migration khác.
+Warnings must highlight prerequisites whenever one step depends on another migration.
 
-## Warning về host API và plugin
+## Warnings About Host APIs and Plugins
 
-DSL thường dùng function registry hoặc plugin extension. Migration warning cần gắn với symbol đã resolve.
+DSLs frequently rely on function registries or plugin extensions. Migration warnings must attach to resolved symbols.
 
-### API rename
+### API Renames
 
-Nếu function cũ được thay bằng function mới, warning có thể chỉ ra:
-- Tên cũ.
-- Tên mới.
-- Signature mới.
-- Thay đổi parameter.
-- Version target.
+When an old function is replaced by a new one, warnings can detail:
+- Old name.
+- New name.
+- New signature.
+- Parameter changes.
+- Target version.
 
-### Signature change
+### Signature Changes
 
-Ví dụ API cũ:
+Example old API:
 
 ~~~text
 sendNotification(userId, message)
 ~~~
 
-API mới yêu cầu channel:
+New API requiring a channel:
 
 ~~~text
 sendNotification(userId, channel, message)
 ~~~
 
-Không thể tự thêm channel nếu không biết nghiệp vụ. Quick fix có thể tạo placeholder hoặc mở documentation thay vì tự chọn giá trị.
+`channel` cannot be inferred without business context. Quick fixes can insert a placeholder or open documentation rather than picking a default value arbitrarily.
 
-### Behavior change
+### Behavior Changes
 
-API có thể giữ signature nhưng đổi:
+An API may keep its signature while changing:
 - Return type semantics.
 - Retry behavior.
 - Transaction participation.
-- Timeout.
+- Timeouts.
 - Null handling.
-- Permission requirement.
-- Idempotency contract.
+- Permission requirements.
+- Idempotency contracts.
 
-Warning cần nói rõ behavior cũ đang được giữ bằng compatibility layer nào và replacement yêu cầu thay đổi gì.
+Warnings should identify which compatibility layer preserves legacy behavior and what changes the replacement demands.
 
-### Plugin version
+### Plugin Versions
 
-Nếu plugin hiện tại không hỗ trợ runtime target, warning có thể xuất hiện trong dependency analysis. Nếu không có version tương thích, đây có thể là error chặn migration.
+If a current plugin does not support the target runtime, warnings can appear during dependency analysis. If no compatible version exists, this can be a blocking migration error.
 
-### Runtime-loaded extension
+### Runtime-Loaded Extensions
 
-Nếu plugin chỉ được resolve khi runtime khởi động, static migration analyzer có thể không biết signature. Có thể tạo warning indeterminate hoặc yêu cầu kiểm tra plugin manifest trước khi chạy.
+If plugins resolve only at runtime startup, static migration analyzers may lack signatures. Emit an indeterminate warning or require checking plugin manifests prior to execution.
 
-## Warning về behavior và configuration migration
+## Warnings About Behavior and Configuration Migration
 
-Một số thay đổi không biểu hiện trực tiếp trong source syntax.
+Some changes do not manifest directly in source syntax.
 
-### Implicit behavior
+### Implicit Behavior
 
-Ví dụ, runtime cũ tự động retry ba lần; runtime mới không retry nếu không khai báo. Source không thay đổi nhưng reliability thay đổi.
+For example, the old runtime automatically retried three times; the new runtime does not retry unless declared. Source is unchanged, yet reliability changes.
 
-Migration analyzer có thể phát warning khi thấy cấu hình phụ thuộc implicit default. Gợi ý là khai báo explicit policy để behavior ổn định.
+The migration analyzer can warn whenever configs rely on implicit defaults, recommending explicit policy declarations for stable behavior.
 
-### Configuration rename
+### Configuration Renames
 
-Nếu option cũ:
+If an old option:
 
 ~~~text
 runtime.retryCount = 3
 ~~~
 
-được thay bằng:
+is replaced by:
 
 ~~~text
 runtime.retry.maxAttempts = 3
 ~~~
 
-Warning nên gắn vào key cũ và đưa mapping rõ. Nếu nhiều option cũ được gom vào một object mới, migration có thể cần nhiều bước.
+attach the warning to the old key with a clear mapping. When several old options consolidate into one new object, migration may span multiple steps.
 
-### Security tightening
+### Security Tightening
 
-Nếu runtime mới không cho phép inline secret hoặc shell execution mặc định, warning có thể yêu cầu chuyển sang secret reference hoặc command allowlist.
+If a new runtime disables inline secrets or shell execution by default, warnings can prompt moving to secret references or command allowlists.
 
-Với thay đổi bảo mật, severity có thể cao hơn và removal window ngắn hơn. Cần phân biệt compatibility warning với security finding để CI áp dụng policy phù hợp.
+For security changes, severity may be higher and removal windows shorter. Separate compatibility warnings from security findings so CI enforces appropriate policies.
 
-### Backend behavior
+### Backend Behavior
 
-Nếu DSL compile sang nhiều backend, một construct có thể được hỗ trợ trên backend A nhưng không còn tương đương trên backend B. Warning cần gắn với target backend và feature capability.
+If a DSL compiles to multiple backends, a construct may work on backend A yet no longer behave equivalently on backend B. Warnings should bind to target backends and feature capabilities.
 
-## Warning trong IDE và Language Server
+## Warnings in IDEs and Language Servers
 
-IDE là nơi thuận tiện để hiển thị migration warning vì người dùng có thể điều hướng trực tiếp đến source và áp dụng fix.
+IDEs provide an ideal surface for migration warnings because users can jump straight to source and apply fixes.
 
 ### Diagnostics
 
-Language server có thể phát diagnostic với:
+Language servers can emit diagnostics containing:
 - Code.
 - Severity.
 - Source range.
 - Message.
 - Related information.
-- Tags như deprecated.
+- Tags such as `deprecated`.
 - Code actions.
-- Documentation link.
+- Documentation links.
 
-Diagnostic cần được gắn với document version. Khi file thay đổi, warning cũ phải được tính lại hoặc invalidation đúng.
+Diagnostics must track document versions. When files change, stale warnings must be recomputed or invalidated cleanly.
 
 ### Hover
 
-Hover có thể giải thích:
-- Construct hiện tại.
-- Version bắt đầu deprecated.
-- Version dự kiến removal.
+Hover popups can explain:
+- Current construct.
+- Version deprecated since.
+- Planned removal version.
 - Replacement.
-- Link migration guide.
+- Migration guide link.
 
 ### Completion
 
-Khi người dùng gõ API mới, completion nên ưu tiên symbol được khuyến nghị. API deprecated có thể bị hạ thứ tự hoặc gắn nhãn deprecated, nhưng không nên biến mất nếu source version vẫn hỗ trợ.
+When typing new code, completions should prioritize recommended symbols. Deprecated APIs may be ranked lower or marked deprecated, though they should remain present if still supported in the file's source version.
 
-### Code actions
+### Code Actions
 
-Code action có thể:
+Code actions can offer:
 - Apply quick fix.
 - Migrate current file.
 - Migrate module.
 - Open migration report.
-- Suppress warning có scope.
-- Change language version sau khi xác nhận.
+- Suppress warning with scope.
+- Bump language version upon confirmation.
 
-### Workspace diagnostics
+### Workspace Diagnostics
 
-Khi mở project lớn, language server có thể chạy migration analysis nền. Cần cancellation, incremental update và progress reporting để không làm editor bị treo.
+On large projects, language servers can run migration analysis in the background. Implement cancellation, incremental updates, and progress reporting so editors stay responsive.
 
 ### Suppression UI
 
-Người dùng có thể suppress một warning trong phạm vi được policy cho phép. IDE nên cho thấy suppression scope và lý do, tránh tạo suppression toàn file hoặc toàn workspace ngoài ý muốn.
+Users can suppress a warning within policy-permitted bounds. The IDE should display suppression scope and reason, preventing unintended file-wide or workspace-wide suppressions.
 
-## Warning trong CLI và CI/CD
+## Warnings in CLI and CI/CD
 
-Migration warning cần có cách xuất ra cho build system và release pipeline.
+Migration warnings need clean integration into build systems and release pipelines.
 
-Ví dụ:
+Example:
 
 ~~~text
 dsl migrate-check --from 2.0 --to 3.0 ./src
 ~~~
 
-CLI có thể hỗ trợ:
+CLIs can support:
 - Target version.
-- Output format text, JSON hoặc SARIF.
-- Severity threshold.
-- Baseline file.
-- Suppression configuration.
+- Text, JSON, or SARIF output formats.
+- Severity thresholds.
+- Baseline files.
+- Suppression configurations.
 - Fail-on-new-warning.
-- Migration suggestion.
-- Report theo module.
+- Migration suggestions.
+- Per-module reports.
 
-### Exit code
+### Exit Codes
 
-Có thể quy định:
-- 0: không có warning vượt threshold.
-- 1: có migration warning mới theo policy.
-- 2: có error hoặc migration blocker.
-- 3: analyzer hoặc dependency gặp lỗi.
+Conventions may define:
+- `0`: no warnings exceeding threshold.
+- `1`: new migration warnings under policy.
+- `2`: errors or migration blockers present.
+- `3`: analyzer or dependency failure.
 
-Exit code phải được tài liệu hóa để CI không diễn giải nhầm warning thành success hoặc ngược lại.
+Document exit codes explicitly so CI never misinterprets warnings as successes or vice versa.
 
-### Fail on new warning
+### Fail on New Warnings
 
-Một project lớn có thể đang có warning lịch sử. Nếu bật fail cho mọi warning, nhóm có thể khó áp dụng dần. Một policy thực tế là:
-- Không cho warning mới xuất hiện.
-- Không tăng số warning theo category.
-- Cho phép baseline đã review.
-- Đặt deadline xử lý warning nghiêm trọng.
-- Nâng threshold theo release.
+Large projects often carry historical warnings. Failing builds on every legacy warning blocks incremental adoption. A practical policy:
+- Block any newly introduced warnings.
+- Prevent warning counts from rising per category.
+- Permit reviewed baselines.
+- Set deadlines for high-severity warnings.
+- Tighten thresholds release by release.
 
-### Baseline
+### Baselines
 
-Baseline ghi nhận warning hiện có để CI tập trung vào warning mới. Baseline cần:
-- Có version.
-- Có owner.
-- Có thời hạn hoặc review date.
-- Dùng identity ổn định của diagnostic.
-- Phát hiện warning đã biến mất hoặc thay đổi.
-- Không được dùng để che warning security hoặc migration blocker.
+Baselines record existing warnings so CI focuses on new warnings. Baselines require:
+- A version.
+- An owner.
+- An expiration or review date.
+- Stable diagnostic identities.
+- Detection when warnings disappear or change.
+- Prohibition against masking security warnings or migration blockers.
 
-Không nên định danh warning chỉ bằng line number vì thêm dòng có thể làm baseline mất ổn định. Có thể dùng code, resource ID, symbol ID, source fingerprint và normalized location.
+Never identify warnings solely by line number, as inserting lines breaks baseline matching. Combine diagnostic code, resource ID, symbol ID, source fingerprint, and normalized locations.
 
-### Output format
+### Output Formats
 
-JSON hoặc SARIF giúp tích hợp với code scanning và dashboard. Report nên có code, severity, file, span, message, target version và fix metadata. Không đưa source text nhạy cảm nếu không cần.
+JSON or SARIF integrates smoothly with code scanning and dashboards. Reports should include code, severity, file, span, message, target version, and fix metadata—omitting sensitive source text unless needed.
 
-## Suppression và quản lý ngoại lệ
+## Suppression and Exception Management
 
-Không phải warning nào cũng có thể xử lý ngay. Một số construct có thể phải giữ vì compatibility với hệ thống cũ hoặc dependency chưa có replacement.
+Not every warning can be fixed immediately. Some constructs must temporarily stay for legacy integration or missing upstream replacements.
 
-Suppression cần được kiểm soát để không trở thành cách che giấu nợ migration vô thời hạn.
+Suppressions must be governed so they do not become permanent cover for migration debt.
 
-### Inline suppression
+### Inline Suppressions
 
-Ví dụ:
+Example:
 
 ~~~text
 // suppress MIGR001: external consumer still requires legacy syntax
@@ -782,336 +782,336 @@ RULE legacyIntegration {
 }
 ~~~
 
-Inline suppression nên gắn với một diagnostic code và có reason. Không nên hỗ trợ một lệnh suppress-all không giới hạn nếu policy yêu cầu migration tracking.
+Inline suppressions should target a specific diagnostic code and state a reason. Avoid unbounded `suppress-all` directives when policy mandates migration tracking.
 
-### File hoặc module suppression
+### File or Module Suppressions
 
-Có thể cấu hình suppression ở module manifest cho trường hợp nhiều warning cùng loại. Scope lớn hơn cần review kỹ hơn.
+Module manifests can configure suppressions when many warnings of the same type occur. Broader scopes demand stricter review.
 
 ### Expiration
 
-Suppression có thể có ngày hết hạn hoặc target release. Khi hết hạn, warning xuất hiện lại hoặc CI báo suppression expired.
+Suppressions can include expiration dates or target releases. Upon expiry, the warning resurfaces or CI flags an expired suppression.
 
-### Owner và reason
+### Owner and Reason
 
-Một suppression record có thể gồm:
+A suppression record can capture:
 - Diagnostic code.
-- Resource hoặc source scope.
+- Resource or source scope.
 - Reason.
 - Owner.
 - Created by.
 - Created at.
 - Expires at.
-- Ticket hoặc migration plan.
+- Ticket or migration plan.
 
-### Suppression không thay thế policy
+### Suppressions Do Not Override Policy
 
-Một warning về security hoặc unsupported artifact có thể không được phép suppress. Compiler hoặc CI policy cần phân biệt suppressible và non-suppressible diagnostic.
+Security warnings or unsupported artifacts may be non-suppressible. Compilers and CI policies must separate suppressible from non-suppressible diagnostics.
 
-### Theo dõi suppression drift
+### Tracking Suppression Drift
 
-Khi source được migrate, suppression cũ có thể không còn cần. Tool nên phát hiện suppression không còn match warning để dọn dẹp.
+As source migrates, old suppressions become obsolete. Tools should flag unmatched suppressions for cleanup.
 
-## Quản lý false positive và chất lượng cảnh báo
+## Managing False Positives and Warning Quality
 
-Quá nhiều warning không chính xác làm người dùng bỏ qua warning thật. Migration analyzer cần độ chính xác cao và giải thích được vì sao phát cảnh báo.
+Excessive inaccurate warnings train users to ignore real warnings. Migration analyzers need high precision and clear explanations for why warnings fire.
 
-### Semantic resolution
+### Semantic Resolution
 
-Không tìm chuỗi đơn thuần nếu có thể resolve symbol. Identifier có tên giống API deprecated nhưng thuộc namespace khác không nên bị cảnh báo.
+Avoid raw string searches whenever symbol resolution is available. An identifier matching a deprecated API name in a different namespace must not be flagged.
 
-### Version context chính xác
+### Accurate Version Context
 
-Cần biết language version, runtime target, schema version và plugin version. Thiếu context thì analyzer nên báo trạng thái chưa xác định hoặc yêu cầu cấu hình, không đoán.
+Know the language version, runtime target, schema version, and plugin versions. When context is missing, report indeterminate status or prompt for configuration rather than guessing.
 
-### Suppress by design
+### Suppress by Design
 
-Một construct có thể được giữ có chủ đích trong adapter hoặc compatibility module. Policy có thể cho phép exception có phạm vi rõ ràng.
+A construct may be retained intentionally inside an adapter or compatibility module. Policy can grant narrow exceptions for those scopes.
 
-### Confidence level
+### Confidence Levels
 
-Analyzer có thể phân loại:
-- Certain: symbol hoặc syntax match chính xác.
-- Probable: pattern phù hợp nhưng còn dependency động.
-- Informational: chỉ là gợi ý dựa trên usage hoặc config.
-- Unknown: không đủ dữ liệu.
+Analyzers can classify confidence:
+- Certain: exact symbol or syntax match.
+- Probable: pattern matches, though dynamic dependencies exist.
+- Informational: advisory hint based on usage or config.
+- Unknown: insufficient data.
 
-Confidence không thay thế severity. Một warning security có confidence thấp vẫn cần được điều tra, nhưng message phải thể hiện mức chắc chắn.
+Confidence does not replace severity. A low-confidence security warning still merits investigation, though the message must reflect its certainty level.
 
-### Feedback loop
+### Feedback Loops
 
-Có thể thu thập false positive report từ IDE hoặc CI. Rule owner dùng dữ liệu này để sửa pattern và test fixture. Không nên tự động gửi source code hoặc dữ liệu khách hàng ra telemetry nếu chưa có policy và consent phù hợp.
+Collect false-positive reports from IDEs or CI. Rule owners use them to refine patterns and fixtures. Never exfiltrate source code or customer data to telemetry without explicit policy and consent.
 
-## Migration warning và bảo mật
+## Migration Warnings and Security
 
-Migration warning có thể tiết lộ cấu trúc source, tên API nội bộ, đường dẫn file hoặc schema. Diagnostic service cần tuân thủ quyền truy cập giống source.
+Migration warnings can reveal source structure, internal API names, file paths, or schemas. Diagnostic services must enforce the same access controls as source.
 
-### Không lộ secret
+### Never Leak Secrets
 
-Nếu warning được tạo quanh một literal secret, message và related information không nên in giá trị. Chỉ hiển thị vị trí và loại construct.
+If a warning triggers around a secret literal, omit the literal value from messages and related info—show only location and construct type.
 
-### Authorization cho report
+### Report Authorization
 
-Một người có quyền đọc module có thể xem diagnostics của module đó. Không nên cho user khác tenant truy vấn migration report chỉ bằng module ID đoán được.
+Users permitted to read a module may view its diagnostics. Never allow cross-tenant report queries via guessable module IDs.
 
-### Migration tool và quyền ghi file
+### Migration Tool Write Permissions
 
-Auto-fix cần quyền ghi đúng workspace. Tool không nên theo symlink hoặc path traversal ra ngoài root được phép.
+Auto-fixes need write permissions scoped to the workspace. Tools must not follow symlinks or traverse paths outside authorized roots.
 
-### Supply chain của migration catalog
+### Migration Catalog Supply Chain
 
-Catalog ngoài hoặc plugin analyzer có thể chứa logic thực thi. Nên ưu tiên rule declarative, xác thực publisher và pin version. Không chạy arbitrary migration script chỉ vì source import catalog.
+External catalogs or analyzer plugins may embed executable logic. Prefer declarative rules, verify publishers, and pin versions. Never run arbitrary migration scripts simply because source imports a catalog.
 
-### Audit
+### Auditing
 
-Các thay đổi source tự động có thể cần audit:
-- Ai khởi chạy migration.
-- Tool và catalog version.
-- Files đã thay đổi.
-- Diagnostic được xử lý.
-- Fix nào được áp dụng.
-- Kết quả validation.
+Automated source edits may require audit records:
+- Who initiated migration.
+- Tool and catalog versions.
+- Modified files.
+- Diagnostics addressed.
+- Fixes applied.
+- Validation outcomes.
 
-## Migration warning cho workflow và process đang chạy
+## Migration Warnings for Active Workflows and Processes
 
-Workflow DSL thường có process instance tồn tại lâu hơn một lần deploy. Definition mới có thể thay đổi state, variable hoặc transition.
+Workflow DSLs often have instances outliving individual deployments. New definitions can alter states, variables, or transitions.
 
-### Definition migration
+### Definition Migration
 
-Warning có thể chỉ ra:
-- State cũ bị deprecated.
-- Event name thay đổi.
-- Variable schema đổi.
-- Transition guard được thay thế.
-- Timer hoặc retry policy thay đổi.
-- Compensation action được thêm hoặc bỏ.
+Warnings can highlight:
+- Deprecated states.
+- Renamed event names.
+- Changed variable schemas.
+- Replaced transition guards.
+- Changed timer or retry policies.
+- Added or removed compensation actions.
 
-### Active instance
+### Active Instances
 
-Không phải mọi active instance đều có thể chuyển ngay sang definition mới. Có thể:
-- Giữ instance chạy theo definition version cũ.
-- Chỉ migrate instance ở checkpoint an toàn.
-- Chuyển state và data bằng migration script.
-- Đưa instance vào manual review.
+Not every active instance can jump immediately to the new definition. Options include:
+- Keeping instances running on the old definition version.
+- Migrating only instances at safe checkpoints.
+- Transforming state and data via migration scripts.
+- Routing instances to manual review.
 
-Migration warning nên chỉ ra ảnh hưởng đến active instance và version cần hỗ trợ.
+Migration warnings should note impact on active instances and required version support.
 
-### State mapping
+### State Mapping
 
-Nếu state Approved đổi thành Accepted, migration cần mapping state cũ sang state mới. Nhưng chỉ đổi tên có thể không đủ nếu invariant hoặc action semantics đã thay đổi.
+Renaming state `Approved` to `Accepted` requires mapping old state to new state. Renaming alone is insufficient if invariants or action semantics also changed.
 
-### Timer và pending task
+### Timers and Pending Tasks
 
-Migration cần xử lý timer, message subscription và task đang chờ. Warning có thể yêu cầu kiểm tra các instance đang ở state bị ảnh hưởng trước khi deploy.
+Migrations must account for scheduled timers, message subscriptions, and pending tasks. Warnings can instruct operators to inspect instances in affected states prior to deployment.
 
-### Replay và audit history
+### Replay and Audit History
 
-Event history cũ cần được giữ để audit. Runtime mới có thể đọc event cũ qua adapter hoặc migration layer, nhưng không nên rewrite lịch sử để giả vờ event mới đã xảy ra.
+Historical event logs must stay intact for auditing. Newer runtimes can read old events through adapters or migration layers without rewriting history as if new events had occurred.
 
-## Migration warning cho serialized artifact và cache
+## Migration Warnings for Serialized Artifacts and Caches
 
-AST, bytecode, compiled plan hoặc cache có thể được tạo bởi toolchain cũ.
+ASTs, bytecode, compiled plans, or caches may have been produced by older toolchains.
 
-### Artifact format
+### Artifact Formats
 
-Nếu format cũ sắp ngừng hỗ trợ, warning nên chỉ ra:
-- Artifact version hiện tại.
-- Version tối thiểu runtime target chấp nhận.
-- Source có sẵn để rebuild hay không.
-- Command hoặc pipeline cần chạy.
-- Cache nào sẽ bị invalidation.
+If an older format is nearing retirement, warnings should report:
+- Current artifact version.
+- Minimum version accepted by the target runtime.
+- Whether source is available to rebuild.
+- Commands or pipelines to run.
+- Which caches will be invalidated.
 
-### Rebuild warning
+### Rebuild Warnings
 
-Một artifact có thể vẫn load được nhưng không còn tối ưu hoặc không còn được hỗ trợ trong runtime mới. Warning cần phân biệt:
-- Có thể load nhưng deprecated.
-- Cần rebuild trước khi deploy.
-- Không thể load và phải migrate.
-- Không có source để rebuild.
+An artifact may still load yet be suboptimal or unsupported on newer runtimes. Warnings should distinguish:
+- Loadable but deprecated.
+- Requires rebuild before deploy.
+- Unloadable; must migrate.
+- Source unavailable for rebuild.
 
-### Cache không phải source of truth
+### Caches Are Not Sources of Truth
 
-AST hoặc compiled cache nên có thể tái tạo từ source và toolchain. Migration warning không nên khuyến nghị sửa trực tiếp cache binary như một cách migration chính.
+ASTs or compiled caches should be regenerable from source and toolchain. Migration warnings should not suggest patching binary caches directly as a primary migration path.
 
 ### Integrity
 
-Nếu migration tool đọc artifact serialized, cần xác minh checksum, signature và format version trước khi parse. Artifact không tin cậy không nên được deserialize tùy ý.
+When migration tools read serialized artifacts, verify checksums, signatures, and format versions before parsing. Never deserialize untrusted artifacts blindly.
 
-## Deprecation telemetry và migration readiness
+## Deprecation Telemetry and Migration Readiness
 
-Một tổ chức có thể cần biết còn bao nhiêu source đang dùng construct sắp bị loại bỏ. Telemetry giúp lập kế hoạch release và ưu tiên migration tool.
+Organizations often need visibility into how much source still uses constructs nearing removal. Telemetry informs release planning and migration tool prioritization.
 
-### Usage metrics
+### Usage Metrics
 
-Có thể thu thập:
-- Số module có warning theo code.
-- Số source location duy nhất.
-- Language version.
-- Target runtime.
-- Plugin/API version.
-- Warning trend theo release.
+Metrics can track:
+- Modules with warnings by code.
+- Unique source locations.
+- Language versions.
+- Target runtimes.
+- Plugin/API versions.
+- Warning trends across releases.
 - Auto-fix availability.
-- Migration completion rate.
+- Migration completion rates.
 
-Không nên dùng raw source text, customer ID hoặc secret làm metric label.
+Never place raw source text, customer IDs, or secrets into metric labels.
 
-### Readiness report
+### Readiness Reports
 
-Một report có thể nhóm theo:
+Reports can group by:
 - Project/module.
 - Warning code.
 - Severity.
 - Target removal version.
 - Owner.
-- Có auto-fix hay không.
+- Auto-fix availability.
 - Suppression status.
-- Estimated migration effort nếu có dữ liệu.
+- Estimated migration effort where known.
 
-### Độ tin cậy của usage data
+### Reliability of Usage Data
 
-Nếu telemetry chỉ thu thập từ một số runtime, nó không đại diện toàn bộ source đã lưu nhưng chưa chạy. Static scan trên repository hoặc module registry có thể bổ sung bức tranh.
+Telemetry collected only from selected runtimes omits stored source that has not recently executed. Static repository or module registry scans round out the picture.
 
-### Privacy và retention
+### Privacy and Retention
 
-Migration telemetry cần có mục đích, retention và access policy. Có thể chỉ lưu aggregate count và version metadata, không cần gửi source. Với môi trường khách hàng self-hosted, cần tôn trọng cấu hình telemetry của họ.
+Migration telemetry needs clear purpose, retention limits, and access policies. Store aggregate counts and version metadata rather than transmitting source. In self-hosted deployments, respect customer telemetry settings.
 
-## Kiểm thử hệ thống migration warning
+## Testing Migration Warning Systems
 
-Migration warning là public behavior của compiler/tooling, nên cần test như một contract.
+Migration warnings are public compiler/tooling behavior and must be tested as a contract.
 
-### Rule-level tests
+### Rule-Level Tests
 
-Mỗi migration rule nên có:
-- Source khớp rule.
-- Source không khớp.
-- Source version cũ.
-- Source version mới.
-- Target version khác nhau.
-- Namespace hoặc overload khác.
-- Positive và negative fixtures.
-- Expected code, severity, message fields và source span.
+Each migration rule should have:
+- Matching source.
+- Non-matching source.
+- Old source versions.
+- New source versions.
+- Varying target versions.
+- Distinct namespaces or overloads.
+- Positive and negative fixtures.
+- Expected code, severity, message fields, and source span.
 
-### Diagnostic stability tests
+### Diagnostic Stability Tests
 
-Kiểm tra code ổn định qua release. Message text có thể được cải thiện, nhưng code và metadata quan trọng cần giữ contract nếu tooling bên ngoài phụ thuộc.
+Verify codes stay stable across releases. Message prose may improve, while codes and key metadata preserve contracts relied upon by external tooling.
 
-### Version matrix tests
+### Version Matrix Tests
 
-Chạy cùng source với:
-- Language version cũ.
-- Language version hiện tại.
-- Target version sắp nâng.
-- Runtime có và không có compatibility mode.
-- Plugin/schema version tương ứng.
+Run identical source across:
+- Older language versions.
+- Current language versions.
+- Upcoming target versions.
+- Runtimes with and without compatibility modes.
+- Matching plugin/schema versions.
 
-### Auto-fix tests
+### Auto-Fix Tests
 
-Với mỗi fix:
-1. Chạy analyzer để nhận diagnostic.
-2. Áp dụng fix.
-3. Parse lại source.
-4. So sánh semantics hoặc test output.
-5. Chạy fix lần hai để xác nhận idempotency.
-6. Kiểm tra comment, formatting và encoding theo contract.
+For each fix:
+1. Run the analyzer to collect diagnostics.
+2. Apply the fix.
+3. Reparse the source.
+4. Compare semantics or test outputs.
+5. Re-run the fix to verify idempotency.
+6. Check comments, formatting, and encoding against contracts.
 
-### Suppression tests
+### Suppression Tests
 
-Kiểm tra:
-- Suppression chỉ áp dụng code đã chỉ định.
-- Scope đúng.
-- Expiration hoạt động.
-- Reason bắt buộc nếu policy yêu cầu.
-- Non-suppressible warning vẫn xuất hiện.
-- Unused suppression được báo.
+Verify:
+- Suppressions match only the specified code.
+- Scopes apply accurately.
+- Expirations trigger properly.
+- Reasons are enforced where required by policy.
+- Non-suppressible warnings still fire.
+- Unused suppressions are reported.
 
-### CLI/CI tests
+### CLI/CI Tests
 
-Kiểm tra exit code, JSON/SARIF schema, severity threshold, baseline, fail-on-new-warning và output ổn định.
+Test exit codes, JSON/SARIF schemas, severity thresholds, baselines, fail-on-new-warning, and output determinism.
 
-### Integration tests
+### Integration Tests
 
-Chạy migration analyzer qua host application hoặc language server để xác nhận configuration, source resolution, plugin registry và document version được truyền đúng.
+Run the migration analyzer through host applications or language servers to verify configuration, source resolution, plugin registries, and document version propagation.
 
-### Migration readiness tests
+### Migration Readiness Tests
 
-Với project fixture lớn, kiểm tra report tổng hợp warning theo module, owner và target version. Xác nhận warning không bị đếm trùng do cùng source được import nhiều lần.
+On large project fixtures, test warning aggregation by module, owner, and target version. Verify warnings are not double-counted when shared source is imported multiple times.
 
-## Các lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-### Warning không nói rõ version
+### Warnings Without Version Specifics
 
-Thông báo "sẽ bị xóa" không giúp người dùng lập kế hoạch. Ghi version bắt đầu deprecate và version removal nếu đã công bố.
+Messages saying "will be removed" prevent users from planning. State the deprecation start version and announced removal version.
 
-### Dùng message text làm diagnostic identity
+### Using Message Text as Diagnostic Identity
 
-Tooling dựa trên message text dễ vỡ khi sửa câu chữ hoặc dịch ngôn ngữ. Dùng diagnostic code ổn định và metadata có cấu trúc.
+Tooling keyed on prose breaks when wording is refined or localized. Use stable diagnostic codes and structured metadata.
 
-### Phát warning bằng tìm chuỗi
+### Triggering Warnings via String Search
 
-Tìm tên function trong source có thể bắt nhầm comment, string hoặc symbol khác namespace. Resolve AST và semantic symbol khi có thể.
+Searching function names in raw text falsely hits comments, strings, or unrelated namespaces. Resolve ASTs and semantic symbols wherever possible.
 
-### Không phân biệt source version với runtime version
+### Conflating Source Version with Runtime Version
 
-Một construct hợp lệ trong language version cũ có thể bị cảnh báo sai nếu analyzer chỉ nhìn runtime hiện tại. Cần version-aware analysis.
+A construct valid in an older language version gets falsely flagged if the analyzer only checks the current runtime. Implement version-aware analysis.
 
-### Warning không có hành động tiếp theo
+### Warnings Without Next Steps
 
-Người dùng biết có vấn đề nhưng không biết sửa gì. Cung cấp replacement, migration guide hoặc giải thích rằng cần xử lý thủ công.
+Users learn something is wrong without knowing how to fix it. Provide replacements, migration guides, or state that manual intervention is required.
 
-### Auto-fix không bảo toàn semantics
+### Auto-Fixes That Break Semantics
 
-Đổi tên API có thể làm mất argument hoặc thay đổi evaluation order. Chỉ tự động sửa khi có thể chứng minh transformation an toàn.
+Renaming an API might drop arguments or alter evaluation order. Auto-fix only when safety is proven.
 
-### Suppression vô thời hạn
+### Unbounded Suppressions
 
-Warning bị che vĩnh viễn và migration không bao giờ hoàn tất. Dùng reason, owner, expiry và report suppression.
+Warnings get buried permanently and migrations never finish. Enforce reasons, owners, expirations, and suppression reporting.
 
-### CI fail vì warning lịch sử
+### Failing CI on Historical Warnings
 
-Bật fail trên toàn bộ warning có thể tạo quá nhiều noise. Dùng baseline được review và fail-on-new-warning, đồng thời giữ deadline cho warning nghiêm trọng.
+Failing immediately on all legacy warnings creates overwhelming noise. Use reviewed baselines and fail-on-new-warning alongside deadlines for critical warnings.
 
-### Không kiểm tra active workflow
+### Ignoring Active Workflows
 
-Source migration có thể thành công nhưng process instance đang chạy vẫn dùng state hoặc event format cũ. Cần report và migration strategy cho persisted state.
+Source migration may succeed while running process instances still depend on legacy states or event formats. Report and plan persisted state migrations.
 
-### Không version migration catalog
+### Unversioned Migration Catalogs
 
-Rule thay đổi mà không có version làm report khác nhau giữa máy developer và CI. Pin catalog version và ghi trong diagnostics.
+Unversioned rule changes cause diverging reports between developer machines and CI. Pin catalog versions and record them in diagnostics.
 
-### Không đo false positive
+### Not Measuring False Positives
 
-Warning không chính xác làm người dùng bỏ qua tất cả cảnh báo. Theo dõi feedback và có positive/negative fixture.
+Inaccurate warnings erode trust in all diagnostics. Track user feedback and maintain positive/negative fixtures.
 
-### Tự sửa file khi chạy check
+### Mutating Files During Check Commands
 
-Một lệnh kiểm tra có thể vô tình sửa repository. Tách analyze, preview và apply thành các thao tác riêng.
+A check command inadvertently edits the repository. Separate analyze, preview, and apply into distinct operations.
 
-## Quy trình thiết kế và triển khai cảnh báo di trú
+## Process for Designing and Implementing Migration Warnings
 
-Một quy trình thực tế có thể đi theo các bước:
+A practical workflow follows these steps:
 
-1. **Xác định thay đổi:** mô tả construct, API, schema hoặc behavior đang được thay thế.
-2. **Định nghĩa version policy:** version bắt đầu warning, target migration và version removal.
-3. **Phân loại tác động:** syntax, type, API, data, artifact, runtime, security hoặc workflow state.
-4. **Xây migration rule:** code ổn định, pattern, severity, message, replacement và owner.
-5. **Xây analyzer:** dùng AST/semantic model và version context thay vì tìm chuỗi tùy tiện.
-6. **Xác định confidence:** certain, probable hoặc informational khi có dependency động.
-7. **Viết migration guide:** ví dụ trước/sau, prerequisite, manual steps và rollback.
-8. **Triển khai quick fix:** chỉ với transformation bảo toàn semantics; hỗ trợ preview và dry run.
-9. **Thiết kế suppression:** scope, reason, owner, expiry và policy non-suppressible.
-10. **Tích hợp IDE/CLI:** diagnostics, code action, JSON/SARIF và target version.
-11. **Thiết lập CI policy:** baseline, fail-on-new-warning, severity threshold và release gate.
-12. **Kiểm tra dữ liệu dài hạn:** artifact, persisted schema và active workflow instance.
-13. **Đo readiness:** usage metrics, warning trend, suppression và migration completion.
-14. **Kiểm thử:** positive/negative fixtures, version matrix, auto-fix, suppression, CLI và host integration.
-15. **Theo dõi removal:** chỉ loại bỏ construct theo support policy đã công bố và có migration path phù hợp.
+1. **Identify the change:** describe the construct, API, schema, or behavior being replaced.
+2. **Define version policy:** starting warning version, migration target, and removal version.
+3. **Classify impact:** syntax, type, API, data, artifact, runtime, security, or workflow state.
+4. **Author migration rules:** stable code, pattern, severity, message, replacement, and owner.
+5. **Build the analyzer:** use AST/semantic models and version context rather than ad-hoc string searches.
+6. **Assign confidence:** certain, probable, or informational when dynamic dependencies exist.
+7. **Write migration guides:** before/after examples, prerequisites, manual steps, and rollback.
+8. **Implement quick fixes:** strictly for semantics-preserving transformations; support preview and dry run.
+9. **Design suppressions:** scope, reason, owner, expiry, and non-suppressible rules.
+10. **Integrate IDE/CLI:** diagnostics, code actions, JSON/SARIF, and target versions.
+11. **Establish CI policies:** baselines, fail-on-new-warning, severity thresholds, and release gates.
+12. **Verify long-lived data:** artifacts, persisted schemas, and active workflow instances.
+13. **Measure readiness:** usage metrics, warning trends, suppressions, and migration completion.
+14. **Test thoroughly:** positive/negative fixtures, version matrices, auto-fixes, suppressions, CLI, and host integrations.
+15. **Track removal:** retire constructs strictly per published support policies and confirmed migration paths.
 
-Mỗi warning nên có một contract rõ ràng gồm code, category, severity, source span, version context, replacement, removal policy và suppression policy. Điều đó giúp compiler, IDE, CLI, CI và migration tool đưa ra cùng một thông điệp.
+Every warning needs an explicit contract covering code, category, severity, source span, version context, replacement, removal policy, and suppression policy. That alignment ensures compilers, IDEs, CLIs, CI, and migration tools communicate a unified message.
 
-## Kết luận
+## Conclusion
 
-Cảnh báo di trú giúp người dùng nhận biết source, API, schema, artifact hoặc behavior cần thay đổi khi DSL và các thành phần liên quan chuyển sang phiên bản mới. Một warning tốt xác định chính xác construct bị ảnh hưởng, lý do, version liên quan, replacement và cách kiểm tra migration.
+Migration warnings alert users to source, APIs, schemas, artifacts, or behaviors that must adapt when a DSL and its ecosystem advance to newer versions. Effective warnings pinpoint the affected construct, rationale, version boundaries, replacements, and verification steps.
 
-Hệ thống nên dùng diagnostic code ổn định, version-aware analysis, AST/semantic resolution và migration catalog được version hóa. Auto-fix cần bảo toàn semantics và có preview; suppression cần reason, owner và thời hạn; CI cần baseline được review và chính sách fail-on-new-warning. Những thay đổi liên quan persisted data, compiled artifact hoặc workflow instance cần được xử lý riêng thay vì chỉ sửa source.
+Systems should rely on stable diagnostic codes, version-aware analysis, AST/semantic resolution, and versioned migration catalogs. Auto-fixes must preserve semantics and provide previews; suppressions require reasons, owners, and expiration dates; and CI should pair reviewed baselines with fail-on-new-warning enforcement. Changes touching persisted data, compiled artifacts, or active workflow instances require dedicated handling beyond source edits alone.
 
-Khi migration warning được tích hợp vào compiler, language server, CLI và release pipeline, người dùng có thể xử lý thay đổi theo từng bước trước khi construct bị loại bỏ. Telemetry có kiểm soát, compatibility tests và migration report giúp nhóm phát triển đánh giá mức sẵn sàng, giảm false positive và phát hành phiên bản mới mà không làm người dùng bất ngờ.
+When migration warnings are integrated across compilers, language servers, CLIs, and release pipelines, users can address changes incrementally well ahead of feature removal. Controlled telemetry, compatibility testing, and migration reports give maintainers clear readiness signals, suppress false positives, and ship new releases without blindsiding users.

@@ -1,66 +1,66 @@
-# Khởi tạo Servlet, load-on-startup và phương thức init
+# Servlet Initialization, load-on-startup, and the init Method
 
-Tomcat tạo và khởi tạo Servlet theo vòng đời của từng web application. Khi một Servlet được tạo, container gọi `init()` để Servlet nhận cấu hình, chuẩn bị dependency và sẵn sàng phục vụ request. Thời điểm khởi tạo có thể diễn ra trong lúc ứng dụng khởi động hoặc được trì hoãn đến request đầu tiên, tùy cấu hình `load-on-startup`.
+Tomcat creates and initializes Servlets according to each web application's lifecycle. When a Servlet is created, the container invokes `init()` so the Servlet can receive configuration, prepare dependencies, and become ready to serve requests. Initialization timing can occur during application startup or be deferred until the first request, depending on the `load-on-startup` configuration.
 
-Chọn đúng thời điểm khởi tạo ảnh hưởng trực tiếp đến thời gian startup, độ trễ request đầu tiên, khả năng phát hiện lỗi sớm và cách ứng dụng quản lý tài nguyên. Bài học này giải thích quá trình tạo Servlet, vai trò của `ServletConfig`, cách cấu hình `load-on-startup` bằng annotation và `web.xml`, quy tắc thứ tự khởi tạo, cách xử lý lỗi trong `init()` và các nguyên tắc để Servlet an toàn khi nhiều request chạy đồng thời.
+Choosing the right initialization timing directly affects startup time, first-request latency, early error detection, and how the application manages resources. This lesson explains the Servlet creation process, the role of `ServletConfig`, how to configure `load-on-startup` via annotations and `web.xml`, initialization ordering rules, error handling in `init()`, and principles for keeping Servlets safe when multiple requests run concurrently.
 
-## 1. Servlet trong vòng đời web application
+## 1. Servlets in the web application lifecycle
 
-Một Servlet không được tạo lại cho mỗi request. Với một khai báo Servlet thông thường trong một web application, Tomcat tạo instance theo nhu cầu hoặc theo cấu hình startup, gọi `init()` một lần cho instance đó, rồi sử dụng instance để xử lý nhiều request. Khi Context bị undeploy, reload hoặc dừng, container gọi `destroy()` để Servlet giải phóng tài nguyên.
+A Servlet is not recreated for every request. For a standard Servlet declaration within a web application, Tomcat creates an instance on demand or per startup configuration, calls `init()` once for that instance, and reuses the instance to handle multiple requests. When the Context is undeployed, reloaded, or stopped, the container calls `destroy()` so the Servlet can release resources.
 
 ~~~mermaid
 flowchart TD
-    A["Tomcat triển khai Web Application"] --> B["Đọc deployment metadata"]
-    B --> C["Tạo ServletContext và cấu hình ứng dụng"]
+    A["Tomcat deploys Web Application"] --> B["Read deployment metadata"]
+    B --> C["Create ServletContext and application config"]
     C --> D{"load-on-startup?"}
-    D -->|Giá trị >= 0| E["Tạo instance trong startup"]
-    D -->|Âm hoặc không khai báo| F["Chờ request đầu tiên"]
-    E --> G["Gọi init(ServletConfig)"]
-    F --> H["Request đầu tiên đến mapping"]
+    D -->|Value >= 0| E["Create instance during startup"]
+    D -->|Negative or undeclared| F["Wait for first request"]
+    E --> G["Call init(ServletConfig)"]
+    F --> H["First request hits mapping"]
     H --> E
-    G --> I["Servlet sẵn sàng"]
-    I --> J["service() xử lý nhiều request"]
+    G --> I["Servlet ready"]
+    I --> J["service() handles multiple requests"]
     J --> K["Context reload / undeploy / shutdown"]
-    K --> L["Gọi destroy()"]
+    K --> L["Call destroy()"]
 ~~~
 
-Sơ đồ tập trung vào vòng đời của Servlet. Quá trình triển khai còn bao gồm tạo classloader, đọc descriptor, khởi tạo listener và filter; thứ tự chi tiết của các thành phần này được quy định bởi Servlet specification và cấu hình ứng dụng.
+The diagram focuses on the Servlet lifecycle. The deployment process also includes creating classloaders, reading descriptors, and initializing listeners and filters; the exact ordering of these components is governed by the Servlet specification and application configuration.
 
-### 1.1. Các giai đoạn chính
+### 1.1. Main stages
 
-| Giai đoạn | Ai thực hiện | Mục đích |
+| Stage | Performed by | Purpose |
 |---|---|---|
-| Load class | Tomcat classloader | Nạp class Servlet và dependency |
-| Instantiate | Servlet container | Tạo object Servlet |
-| `init(ServletConfig)` | Container gọi, Servlet thực thi | Nhận cấu hình và chuẩn bị instance |
-| `service()` | Container gọi cho từng request | Xử lý request và tạo response |
-| `destroy()` | Servlet container | Giải phóng tài nguyên khi unload |
+| Load class | Tomcat classloader | Load Servlet class and dependencies |
+| Instantiate | Servlet container | Create Servlet object |
+| `init(ServletConfig)` | Called by container, executed by Servlet | Receive configuration and prepare instance |
+| `service()` | Called by container per request | Process request and produce response |
+| `destroy()` | Servlet container | Release resources on unload |
 
-`init()` không phải phương thức xử lý request. Nó không nhận `HttpServletRequest` hay `HttpServletResponse`, và không được gọi lại cho mỗi request.
+`init()` is not a request-handling method. It does not receive `HttpServletRequest` or `HttpServletResponse`, and it is not called again for each request.
 
-### 1.2. Một instance có thể nhận nhiều request
+### 1.2. One instance can serve multiple requests
 
-Trong mô hình Servlet thông thường, container dùng lại một Servlet instance cho nhiều request. Sau khi `init()` hoàn tất, nhiều thread có thể gọi `service()` trên cùng instance gần như đồng thời.
+In the standard Servlet model, the container reuses a single Servlet instance across multiple requests. Once `init()` completes, multiple threads can invoke `service()` on the same instance nearly simultaneously.
 
-Vì vậy:
+Therefore:
 
-- Không đặt dữ liệu riêng của request hoặc người dùng vào field mutable của Servlet.
-- Object được tạo trong `init()` và dùng chung về sau phải immutable hoặc có cơ chế thread-safe.
-- Không coi “một lần init” là “một request tại một thời điểm”.
+- Do not store request-specific or user-specific data in mutable Servlet fields.
+- Objects created in `init()` and shared afterward must be immutable or thread-safe.
+- Do not equate "initialized once" with "one request at a time."
 
-Servlet cần được thiết kế cho xử lý đồng thời ngay từ đầu.
+Servlets must be designed for concurrent execution from the start.
 
-## 2. Container tạo và gọi init như thế nào?
+## 2. How does the container create and call init?
 
-Servlet API định nghĩa phương thức `init(ServletConfig config)` trong interface `Servlet`. Với Servlet kế thừa `GenericServlet` hoặc `HttpServlet`, lớp cha cung cấp cách triển khai chuẩn:
+The Servlet API defines `init(ServletConfig config)` in the `Servlet` interface. For Servlets extending `GenericServlet` or `HttpServlet`, the superclass provides a standard implementation:
 
-1. Container tạo instance Servlet.
-2. Container tạo `ServletConfig` chứa tên Servlet, init parameter và tham chiếu đến `ServletContext`.
-3. Container gọi `init(ServletConfig)`.
-4. `GenericServlet` lưu `ServletConfig`, sau đó gọi phương thức `init()` không tham số.
-5. Code ứng dụng đọc cấu hình qua `getServletConfig()`, `getServletContext()` và các helper method.
+1. The container creates the Servlet instance.
+2. The container creates a `ServletConfig` holding the Servlet name, init parameters, and a reference to `ServletContext`.
+3. The container calls `init(ServletConfig)`.
+4. `GenericServlet` stores `ServletConfig`, then calls the no-argument `init()` method.
+5. Application code reads configuration via `getServletConfig()`, `getServletContext()`, and helper methods.
 
-Với Servlet kế thừa `HttpServlet`, cách phổ biến là override `init()` không tham số:
+For Servlets extending `HttpServlet`, the common practice is to override the no-argument `init()`:
 
 ~~~java
 import jakarta.servlet.ServletException;
@@ -69,14 +69,14 @@ import jakarta.servlet.http.HttpServlet;
 public class CatalogServlet extends HttpServlet {
     @Override
     public void init() throws ServletException {
-        // Đọc cấu hình và chuẩn bị dependency.
+        // Read configuration and prepare dependencies.
     }
 }
 ~~~
 
-### 2.1. Nếu override init(ServletConfig), phải gọi super
+### 2.1. If overriding init(ServletConfig), you must call super
 
-Có thể override trực tiếp `init(ServletConfig)`, nhưng nếu kế thừa `GenericServlet` và bỏ qua `super.init(config)`, cấu hình có thể không được lưu trong Servlet. Khi đó các lời gọi như `getServletConfig()`, `getServletContext()` hoặc `getInitParameter()` có thể không hoạt động như mong đợi.
+You can override `init(ServletConfig)` directly, but if you extend `GenericServlet` and omit `super.init(config)`, the configuration may not be saved in the Servlet. Calls like `getServletConfig()`, `getServletContext()`, or `getInitParameter()` may then fail to work as expected.
 
 ~~~java
 @Override
@@ -86,39 +86,39 @@ public void init(ServletConfig config) throws ServletException {
 }
 ~~~
 
-Nếu không có lý do đặc biệt, override `init()` không tham số thường đơn giản và ít lỗi hơn.
+Unless there is a specific reason, overriding the no-argument `init()` is usually simpler and less error-prone.
 
-### 2.2. Constructor không thay thế init()
+### 2.2. Constructors do not replace init()
 
-Constructor chạy khi Java tạo object. Ở thời điểm đó, `ServletConfig` và `ServletContext` chưa được container truyền vào qua lifecycle callback.
+A constructor runs when Java instantiates the object. At that moment, `ServletConfig` and `ServletContext` have not yet been passed in by the container via lifecycle callbacks.
 
-Không nên đọc init parameter, truy cập ServletContext hoặc khởi tạo resource phụ thuộc cấu hình container trong constructor. Hãy dùng `init()` vì đây là điểm container đã cung cấp cấu hình cho Servlet.
+Do not read init parameters, access `ServletContext`, or initialize resources dependent on container configuration inside the constructor. Use `init()`, as this is the point where the container has supplied configuration to the Servlet.
 
-Constructor nên nhẹ, không thực hiện I/O hoặc công việc có thể thất bại do dependency bên ngoài. Nếu constructor ném lỗi, container không thể hoàn tất việc tạo instance; lỗi này cũng khó được xử lý theo cơ chế Servlet initialization chuẩn.
+Constructors should be lightweight and avoid I/O or work that might fail due to external dependencies. If a constructor throws an error, the container cannot finish instantiating the object, and the error is harder to handle through standard Servlet initialization mechanisms.
 
-## 3. ServletConfig và ServletContext
+## 3. ServletConfig and ServletContext
 
-Hai đối tượng này có phạm vi khác nhau.
+These two objects have different scopes.
 
-| Đối tượng | Phạm vi | Dùng cho |
+| Object | Scope | Used for |
 |---|---|---|
-| `ServletConfig` | Một khai báo Servlet | Tên Servlet, init parameter riêng và ServletContext |
-| `ServletContext` | Một web application trong một JVM | Thông tin chung của ứng dụng, resource, attribute và logging |
+| `ServletConfig` | One Servlet declaration | Servlet name, Servlet-specific init parameters, and `ServletContext` |
+| `ServletContext` | One web application in a JVM | Application-wide info, resources, attributes, and logging |
 
-### 3.1. Đọc cấu hình từ ServletConfig
+### 3.1. Reading configuration from ServletConfig
 
-`ServletConfig` cung cấp:
+`ServletConfig` provides:
 
-- `getServletName()`: tên Servlet.
-- `getInitParameter(name)`: đọc một init parameter.
-- `getInitParameterNames()`: liệt kê tên các parameter.
-- `getServletContext()`: lấy ServletContext của web application.
+- `getServletName()`: Servlet name.
+- `getInitParameter(name)`: reads an init parameter.
+- `getInitParameterNames()`: enumerates parameter names.
+- `getServletContext()`: retrieves the web application's `ServletContext`.
 
-`GenericServlet` cung cấp helper như `getServletName()`, `getInitParameter()` và `getServletContext()`, vì vậy Servlet kế thừa `HttpServlet` thường không cần gọi `getServletConfig()` cho các thao tác cơ bản.
+`GenericServlet` provides helpers such as `getServletName()`, `getInitParameter()`, and `getServletContext()`, so Servlets extending `HttpServlet` rarely need to call `getServletConfig()` directly for basic operations.
 
-### 3.2. Đọc dữ liệu dùng chung từ ServletContext
+### 3.2. Reading shared data from ServletContext
 
-`ServletContext` đại diện cho web application hiện tại. Một Servlet có thể đọc các attribute do listener hoặc thành phần bootstrap của ứng dụng đặt vào context.
+`ServletContext` represents the current web application. A Servlet can read attributes placed in the context by listeners or application bootstrap components.
 
 ~~~java
 @Override
@@ -135,17 +135,17 @@ public void init() throws ServletException {
 }
 ~~~
 
-Trong ví dụ, Servlet nhận service do thành phần bootstrap của ứng dụng tạo. Servlet không nên tự đóng service dùng chung trong `destroy()` nếu service đó thuộc quyền sở hữu của listener hoặc application context khác.
+In this example, the Servlet retrieves a service created by an application bootstrap component. The Servlet should not close a shared service inside `destroy()` if that service is owned by a listener or another application context.
 
-`ServletContext` không phải nơi thích hợp để lưu trạng thái riêng của từng request. Attribute ở cấp context có thể được nhiều Servlet và nhiều thread truy cập; nếu object mutable, cần thiết kế đồng bộ phù hợp.
+`ServletContext` is not the right place to store per-request state. Context-level attributes can be accessed by multiple Servlets and threads; if an object is mutable, proper synchronization must be designed.
 
-## 4. Cấu hình init parameter
+## 4. Configuring init parameters
 
-Init parameter là cấu hình gắn với một Servlet. Có thể khai báo trong `web.xml` hoặc annotation.
+Init parameters are configurations bound to a specific Servlet. They can be declared in `web.xml` or via annotations.
 
-### 4.1. Khai báo bằng web.xml
+### 4.1. Declaring via web.xml
 
-Ví dụ dưới đây dùng Jakarta Servlet 6.0, phù hợp với Tomcat 10.1:
+The example below uses Jakarta Servlet 6.0, suitable for Tomcat 10.1:
 
 ~~~xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
@@ -172,7 +172,7 @@ Ví dụ dưới đây dùng Jakarta Servlet 6.0, phù hợp với Tomcat 10.1:
 </web-app>
 ~~~
 
-Trong `init()`, đọc và xác thực giá trị:
+In `init()`, read and validate the values:
 
 ~~~java
 @Override
@@ -198,11 +198,11 @@ public void init() throws ServletException {
 }
 ~~~
 
-Không nên âm thầm dùng giá trị mặc định khi cấu hình sai nếu giá trị đó ảnh hưởng đến bảo mật hoặc nghiệp vụ. Hãy phân biệt parameter bắt buộc, parameter tùy chọn và giá trị mặc định hợp lệ.
+Do not silently fall back to default values on invalid configuration if those values affect security or business logic. Distinguish between required parameters, optional parameters, and valid defaults.
 
-### 4.2. Khai báo bằng annotation
+### 4.2. Declaring via annotations
 
-Có thể khai báo Servlet và init parameter ngay trong class:
+You can declare the Servlet and init parameters directly on the class:
 
 ~~~java
 import jakarta.servlet.annotation.WebInitParam;
@@ -223,67 +223,67 @@ public class CatalogServlet extends HttpServlet {
 }
 ~~~
 
-Thuộc tính `loadOnStartup` trong annotation nhận giá trị số nguyên. Giá trị mặc định là `-1`, nghĩa là Servlet không được yêu cầu khởi tạo eager theo cấu hình này.
+The `loadOnStartup` attribute in the annotation accepts an integer. The default value is `-1`, meaning the Servlet is not required to initialize eagerly under this configuration.
 
-### 4.3. Chọn web.xml hay annotation
+### 4.3. Choosing between web.xml and annotations
 
-`web.xml` phù hợp khi muốn quản lý deployment metadata tập trung hoặc cần thay đổi cấu hình mà không sửa source class. Annotation phù hợp khi muốn đặt mapping và cấu hình gần Servlet.
+`web.xml` is suitable when you want centralized deployment metadata or need to change configurations without editing source classes. Annotations are suitable when you want mappings and configurations placed close to the Servlet.
 
-Không nên khai báo trùng lặp một cách tùy tiện. Khi annotation và deployment descriptor cùng tham gia cấu hình, metadata của ứng dụng có thể kết hợp hoặc bị điều khiển bởi thuộc tính như `metadata-complete`. Hãy xác định nguồn cấu hình có thẩm quyền và kiểm tra cấu hình hiệu lực của ứng dụng sau deploy.
+Do not duplicate declarations arbitrarily. When annotations and deployment descriptors participate in configuration together, application metadata may merge or be controlled by attributes such as `metadata-complete`. Identify the authoritative configuration source and verify the effective configuration after deployment.
 
-Với Tomcat 9 và các phiên bản Servlet dùng namespace cũ, package API là `javax.servlet`. Tomcat 10 trở lên dùng namespace `jakarta.servlet`; không trộn class `javax` và `jakarta` trong cùng ứng dụng.
+For Tomcat 9 and older Servlet versions using the legacy namespace, the API package is `javax.servlet`. Tomcat 10 and later use the `jakarta.servlet` namespace; do not mix `javax` and `jakarta` classes within the same application.
 
-## 5. load-on-startup: eager loading và lazy loading
+## 5. load-on-startup: eager loading and lazy loading
 
-`load-on-startup` quyết định container có phải tạo và gọi `init()` cho Servlet trong quá trình khởi động web application hay có thể chờ đến khi Servlet được sử dụng.
+`load-on-startup` determines whether the container must instantiate and invoke `init()` for a Servlet during web application startup or may wait until the Servlet is first used.
 
-### 5.1. Giá trị không âm: khởi tạo trong startup
+### 5.1. Non-negative values: initialize at startup
 
-Khi `load-on-startup` có giá trị là số nguyên không âm (`0` hoặc lớn hơn), container phải load và initialize Servlet trong lúc web application khởi động.
+When `load-on-startup` has a non-negative integer value (`0` or greater), the container must load and initialize the Servlet while the web application is starting.
 
 ~~~xml
 <load-on-startup>1</load-on-startup>
 ~~~
 
-Kết quả:
+Result:
 
-- Class được load và instance được tạo trong startup.
-- `init()` được gọi trong quá trình khởi động ứng dụng.
-- Lỗi khởi tạo được phát hiện sớm hơn request đầu tiên.
-- Request đầu tiên không phải chịu toàn bộ chi phí khởi tạo Servlet.
+- The class is loaded and the instance is created during startup.
+- `init()` is called during application startup.
+- Initialization errors are detected before the first request arrives.
+- The first request does not incur the full Servlet initialization cost.
 
-### 5.2. Giá trị âm hoặc không khai báo: lazy loading
+### 5.2. Negative or undeclared values: lazy loading
 
-Nếu giá trị âm hoặc không có phần tử `load-on-startup`, container được phép khởi tạo Servlet khi cần, thường là khi request đầu tiên được ánh xạ đến Servlet.
+If the value is negative or the `load-on-startup` element is absent, the container is permitted to initialize the Servlet on demand, typically when the first request maps to that Servlet.
 
 ~~~xml
 <load-on-startup>-1</load-on-startup>
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Giảm thời gian khởi động nếu Servlet ít được sử dụng.
-- Tránh tạo ngay những dependency hoặc cache không cần thiết.
-- Có thể giảm tài nguyên ban đầu của ứng dụng lớn.
+- Reduces startup time if the Servlet is rarely used.
+- Avoids immediately creating unnecessary dependencies or caches.
+- Can reduce initial resource footprint in large applications.
 
-Đổi lại, request đầu tiên có thể chậm do phải load class, tạo instance, kết nối dependency và chạy `init()`. Lỗi cấu hình hoặc dependency cũng chỉ xuất hiện khi Servlet được gọi lần đầu.
+In return, the first request may be slow because it must load classes, instantiate the object, connect dependencies, and execute `init()`. Configuration or dependency errors also only surface when the Servlet is first called.
 
-### 5.3. So sánh hai cách
+### 5.3. Comparing the two approaches
 
-| Tiêu chí | Eager (`>= 0`) | Lazy (âm hoặc bỏ trống) |
+| Criterion | Eager (`>= 0`) | Lazy (negative or omitted) |
 |---|---|---|
-| Thời điểm init | Khi web application startup | Khi container cần Servlet |
-| Thời gian startup | Có thể tăng | Thường thấp hơn |
-| Độ trễ request đầu tiên | Thường thấp hơn | Có thể cao do init |
-| Phát hiện lỗi | Sớm hơn trong startup | Có thể muộn, tại request đầu |
-| Tài nguyên ban đầu | Tạo cả Servlet eager dù chưa dùng | Chỉ tạo khi cần |
-| Phù hợp | Servlet quan trọng, cần warm-up hoặc fail-fast | Servlet hiếm dùng hoặc tốn tài nguyên |
+| Init timing | During web application startup | When the container needs the Servlet |
+| Startup time | May increase | Usually lower |
+| First-request latency | Usually lower | May be high due to init |
+| Error detection | Earlier during startup | Potentially late, on the first request |
+| Initial resources | Initializes eager Servlets even if unused | Created only when needed |
+| Best for | Critical Servlets needing warm-up or fail-fast behavior | Rarely used or resource-heavy Servlets |
 
-Không có lựa chọn đúng cho mọi ứng dụng. Hãy chọn dựa trên mức độ quan trọng của Servlet, thời gian init, tải startup và yêu cầu readiness.
+There is no single right choice for every application. Decide based on the Servlet's criticality, init duration, startup load, and readiness requirements.
 
-## 6. Thứ tự khởi tạo khi có nhiều Servlet
+## 6. Initialization order with multiple Servlets
 
-Nếu nhiều Servlet được cấu hình `load-on-startup` với giá trị không âm, container phải khởi tạo Servlet có giá trị thấp hơn trước Servlet có giá trị cao hơn.
+If multiple Servlets are configured with non-negative `load-on-startup` values, the container must initialize Servlets with lower values before Servlets with higher values.
 
 ~~~xml
 <servlet>
@@ -303,46 +303,46 @@ Nếu nhiều Servlet được cấu hình `load-on-startup` với giá trị kh
 </servlet>
 ~~~
 
-Thứ tự là `HealthServlet`, `CatalogServlet`, rồi `AdminServlet`.
+The order is `HealthServlet`, `CatalogServlet`, then `AdminServlet`.
 
-Nếu hai Servlet có cùng giá trị, container được quyền chọn thứ tự khởi tạo giữa chúng. Không dựa vào thứ tự khai báo trong file để tạo dependency ngầm giữa các Servlet có cùng giá trị.
+If two Servlets share the same value, the container is free to choose the initialization order between them. Do not rely on file declaration order to create implicit dependencies between Servlets with identical values.
 
-### 6.1. Không dùng load-on-startup để thay thế application bootstrap
+### 6.1. Do not use load-on-startup to replace application bootstrap
 
-Giả sử `CatalogServlet.init()` cần một cache do `AdminServlet.init()` tạo. Nếu hai Servlet có giá trị load-on-startup giống nhau, thứ tự không được bảo đảm. Nếu đặt số khác nhau, dependency vẫn gắn chặt giữa hai Servlet và khó kiểm thử.
+Suppose `CatalogServlet.init()` requires a cache created by `AdminServlet.init()`. If both Servlets have the same `load-on-startup` value, the order is not guaranteed. Even if different numbers are assigned, the dependency remains tightly coupled between two Servlets and hard to test.
 
-Thiết kế tốt hơn:
+Better design:
 
-- Tạo service dùng chung ở một thành phần bootstrap rõ ràng.
-- Dùng `ServletContextListener` hoặc cơ chế dependency injection của framework để quản lý application-level resource.
-- Đưa service vào `ServletContext` hoặc container quản lý dependency.
-- Servlet chỉ lấy dependency đã được chuẩn bị khi `init()`.
+- Create shared services in an explicit bootstrap component.
+- Use a `ServletContextListener` or a framework's dependency injection mechanism to manage application-level resources.
+- Place the service in `ServletContext` or container-managed dependency injection.
+- Servlets simply retrieve the prepared dependency during `init()`.
 
-`ServletContextListener.contextInitialized()` được gọi trước khi các filter và Servlet của web application được khởi tạo. Đây là điểm phù hợp để chuẩn bị tài nguyên dùng chung; listener cần cleanup tương ứng trong `contextDestroyed()`.
+`ServletContextListener.contextInitialized()` is called before the web application's filters and Servlets are initialized. This is the right place to prepare shared resources; the listener should perform corresponding cleanup in `contextDestroyed()`.
 
-## 7. init() nên làm gì?
+## 7. What should init() do?
 
-`init()` là nơi chuẩn bị một Servlet instance trước khi nó phục vụ request. Công việc nên có thời hạn, có thể xác thực và có quyền sở hữu tài nguyên rõ ràng.
+`init()` is where a Servlet instance prepares before serving requests. Work performed here should be bounded, verifiable, and have clear resource ownership.
 
-Những việc phù hợp:
+Appropriate tasks:
 
-- Đọc và xác thực init parameter.
-- Lấy dependency đã được application bootstrap tạo.
-- Tạo object helper hoặc cache riêng của Servlet.
-- Chuẩn bị serializer, validator hoặc parser dùng chung.
-- Mở resource mà chính Servlet sở hữu và có thể đóng trong `destroy()`.
-- Thực hiện warm-up nhỏ, có giới hạn và đo được.
+- Reading and validating init parameters.
+- Retrieving dependencies already created by application bootstrap.
+- Creating helper objects or caches specific to the Servlet.
+- Preparing shared serializers, validators, or parsers.
+- Opening resources owned solely by the Servlet that can be closed in `destroy()`.
+- Performing small, bounded, measurable warm-ups.
 
-Những việc nên tránh:
+Tasks to avoid:
 
-- Chạy migration database hoặc batch lớn trong init.
-- Chờ dịch vụ ngoài vô hạn.
-- Tạo thread hoặc executor không có cơ chế shutdown.
-- Giữ request, response, session hoặc dữ liệu người dùng trong field.
-- Gọi API ngoài theo chuỗi dài làm startup không có giới hạn.
-- Tự khởi tạo lại một service đã được application context quản lý.
+- Running database migrations or large batch jobs inside init.
+- Waiting indefinitely on external services.
+- Creating threads or executors without a shutdown mechanism.
+- Storing requests, responses, sessions, or user data in fields.
+- Making long chains of external API calls that leave startup unbounded.
+- Re-initializing a service already managed by the application context.
 
-### 7.1. Ví dụ Servlet có init an toàn
+### 7.1. Example of a safe Servlet init
 
 ~~~java
 package com.example.web;
@@ -412,15 +412,15 @@ public class CatalogServlet extends HttpServlet {
 }
 ~~~
 
-Trong ví dụ, `catalogService` là field dùng chung giữa các request. Service phải thread-safe hoặc tự quản lý đồng thời. `pageSize` được gán trong init và không thay đổi sau đó nên có thể xem là cấu hình bất biến của instance.
+In this example, `catalogService` is a field shared across requests. The service must be thread-safe or manage concurrency itself. `pageSize` is assigned in init and never mutated afterward, so it can be treated as immutable instance configuration.
 
-Servlet không đóng `catalogService` trong `destroy()` vì service được lấy từ `ServletContext` và được giả định thuộc quyền sở hữu của application bootstrap. Nếu Servlet tự tạo resource, nó phải đóng resource đó trong `destroy()`.
+The Servlet does not close `catalogService` in `destroy()` because the service was retrieved from `ServletContext` and is assumed to be owned by application bootstrap. If a Servlet creates a resource itself, it must close that resource in `destroy()`.
 
-## 8. Lỗi trong init() và trạng thái ứng dụng
+## 8. Errors in init() and application state
 
-Nếu `init()` ném `ServletException` hoặc lỗi khởi tạo không thể phục hồi, Servlet không đạt trạng thái sẵn sàng để xử lý request. Tomcat ghi nhận lỗi trong log và không thể phục vụ request bằng instance khởi tạo thất bại.
+If `init()` throws a `ServletException` or an unrecoverable initialization error, the Servlet does not reach a ready state to process requests. Tomcat logs the error and cannot serve requests using the failed instance.
 
-Không nên bắt exception rồi bỏ qua:
+Do not catch exceptions and swallow them:
 
 ~~~java
 @Override
@@ -428,12 +428,12 @@ public void init() {
     try {
         connectToRequiredService();
     } catch (Exception ex) {
-        // Sai: bỏ qua lỗi, Servlet vẫn có thể được xem là đã init.
+        // Wrong: ignoring the error means the Servlet may still be considered initialized.
     }
 }
 ~~~
 
-Nếu dependency bắt buộc không sẵn sàng, hãy ném `ServletException` để báo initialization thất bại:
+If a required dependency is unavailable, throw `ServletException` to report initialization failure:
 
 ~~~java
 @Override
@@ -451,25 +451,25 @@ public void init() throws ServletException {
 
 ### 8.1. UnavailableException
 
-Servlet API có `UnavailableException` để biểu thị Servlet tạm thời hoặc vĩnh viễn không thể phục vụ. Container có thể dùng thông tin này để xử lý request đến Servlet trong thời gian unavailable.
+The Servlet API provides `UnavailableException` to indicate that a Servlet is temporarily or permanently unable to serve requests. The container can use this information to handle incoming requests for the Servlet during the unavailable period.
 
-Có thể dùng khi Servlet có một điều kiện không sẵn sàng được xác định rõ. Không nên dùng nó để che giấu lỗi cấu hình hoặc dependency bắt buộc bị hỏng ngay từ startup.
+Use it when a Servlet has a clearly defined unavailability condition. Do not use it to mask configuration errors or broken required dependencies at startup.
 
-### 8.2. Init thất bại có làm toàn bộ Tomcat dừng không?
+### 8.2. Does a failed init stop all of Tomcat?
 
-Không nên mặc định một Servlet init thất bại sẽ luôn làm toàn bộ JVM Tomcat dừng. Phạm vi lỗi phụ thuộc lifecycle của Context, cách triển khai và cơ chế quản lý ứng dụng. Hãy xác minh:
+Do not assume a single Servlet init failure will always stop the entire Tomcat JVM. The scope of failure depends on the Context lifecycle, deployment method, and application management mechanism. Verify:
 
-- Log startup có ghi lỗi khởi tạo Servlet hay không.
-- Context có đạt trạng thái sẵn sàng hay không.
-- Servlet nào đang unavailable.
-- Health endpoint có phát hiện chức năng thiết yếu không hoạt động hay không.
-- Readiness của node có cho phép load balancer gửi traffic hay không.
+- Whether startup logs recorded Servlet initialization errors.
+- Whether the Context reached the ready state.
+- Which Servlets are unavailable.
+- Whether the health endpoint detects that essential functionality is down.
+- Whether node readiness prevents the load balancer from sending traffic.
 
-Với ứng dụng production, cần có health/readiness check ở cấp ứng dụng. Chỉ việc Tomcat process đang chạy không chứng minh mọi Servlet quan trọng đã khởi tạo thành công.
+For production applications, application-level health/readiness checks are necessary. Merely seeing the Tomcat process running does not prove every critical Servlet initialized successfully.
 
-## 9. init(), destroy() và quyền sở hữu resource
+## 9. init(), destroy(), and resource ownership
 
-Nếu Servlet tự tạo resource trong `init()`, nó cần đóng resource trong `destroy()`. Quyền sở hữu phải rõ ràng để tránh đóng hai lần hoặc bỏ quên resource.
+If a Servlet creates a resource in `init()`, it needs to close that resource in `destroy()`. Ownership must be clear to prevent double-closing or leaking resources.
 
 ~~~java
 public class InventoryServlet extends HttpServlet {
@@ -499,67 +499,67 @@ public class InventoryServlet extends HttpServlet {
 }
 ~~~
 
-Ví dụ này giả định client thuộc quyền sở hữu riêng của Servlet. Nếu client được chia sẻ trong toàn ứng dụng, việc đóng nên do thành phần đã tạo client thực hiện.
+This example assumes the client is exclusively owned by the Servlet. If the client is shared across the whole application, closing it should be handled by the component that created it.
 
-`destroy()` được container gọi khi Servlet bị unload trong lifecycle bình thường. Nếu JVM bị kill cưỡng bức hoặc máy chủ mất điện, không thể dựa vào callback này để bảo đảm cleanup.
+`destroy()` is called by the container when the Servlet is unloaded during a normal lifecycle. If the JVM is forcefully killed or the server loses power, you cannot rely on this callback to guarantee cleanup.
 
-### 9.1. Không tạo executor mà quên shutdown
+### 9.1. Do not create executors without shutting them down
 
-Nếu `init()` tạo `ExecutorService`, `Timer`, scheduler hoặc thread riêng, `destroy()` hoặc listener sở hữu tài nguyên đó phải yêu cầu dừng và chờ có giới hạn. Task cần phản ứng với interrupt và có timeout cho I/O.
+If `init()` creates an `ExecutorService`, `Timer`, scheduler, or custom thread, `destroy()` or the owning listener must request shutdown and wait with a bounded timeout. Tasks should respond to interrupts and enforce I/O timeouts.
 
-Đối với executor dùng chung toàn ứng dụng, quản lý bằng `ServletContextListener` thường rõ ràng hơn việc để từng Servlet tự tạo pool riêng.
+For application-wide shared executors, managing them via a `ServletContextListener` is usually cleaner than having individual Servlets create their own pools.
 
-## 10. Tác động của eager loading đến startup và vận hành
+## 10. Impact of eager loading on startup and operations
 
-Khi có nhiều Servlet eager, tổng thời gian startup có thể tăng đáng kể. Nếu mỗi `init()` gọi database, HTTP service, đọc file lớn hoặc warm-up cache, các tác vụ này có thể cộng dồn hoặc tạo burst lên hệ thống phụ thuộc.
+When many Servlets are eager-loaded, total startup time can grow significantly. If each `init()` calls a database, an HTTP service, reads large files, or warms up caches, these tasks can add up or create a burst of load on dependent systems.
 
-Ví dụ:
+Example:
 
-| Servlet | Công việc trong init | Thời gian đo |
+| Servlet | Work in init | Measured time |
 |---|---|---:|
-| HealthServlet | Kiểm tra cấu hình và tạo helper | 20 ms |
-| CatalogServlet | Chuẩn bị cache nhỏ | 300 ms |
-| SearchServlet | Kết nối search backend | 1.200 ms |
-| ReportServlet | Nạp metadata báo cáo | 800 ms |
+| HealthServlet | Validate config and create helpers | 20 ms |
+| CatalogServlet | Prepare small cache | 300 ms |
+| SearchServlet | Connect to search backend | 1,200 ms |
+| ReportServlet | Load report metadata | 800 ms |
 
-Tổng thời gian thực tế phụ thuộc thứ tự và mức độ tuần tự/đồng thời của container cùng các dependency. Không nên cộng số liệu một cách máy móc để dự đoán startup; hãy đo trên môi trường tương tự production.
+Actual total time depends on ordering and the degree of sequential/concurrent execution in the container and dependencies. Do not mechanically sum numbers to predict startup; measure in a production-like environment.
 
-### 10.1. Những nguyên tắc giảm startup time
+### 10.1. Principles for reducing startup time
 
-- Chỉ eager-load Servlet cần sẵn sàng ngay khi ứng dụng được nhận traffic.
-- Đặt timeout cho kết nối và warm-up.
-- Không tải toàn bộ dữ liệu lớn nếu có thể nạp theo nhu cầu.
-- Dùng cache warm-up có giới hạn và có thể quan sát.
-- Tránh nhiều Servlet đồng thời tạo connection hoặc gọi API ngoài theo burst.
-- Đưa công việc dài sang job hoặc quy trình riêng.
-- Ghi log thời gian init của từng Servlet và dependency.
+- Only eager-load Servlets that must be ready immediately when the application begins receiving traffic.
+- Set timeouts for connections and warm-ups.
+- Avoid loading large datasets upfront if they can be loaded on demand.
+- Use bounded, observable cache warm-ups.
+- Avoid multiple Servlets simultaneously opening connections or calling external APIs in bursts.
+- Move long-running work into separate jobs or processes.
+- Log the init duration of each Servlet and dependency.
 
-### 10.2. Readiness phải theo trạng thái thực tế
+### 10.2. Readiness must reflect actual state
 
-Nếu một Servlet quan trọng được lazy-load, health check có thể trả OK trước khi Servlet đó từng được khởi tạo. Khi request thật đầu tiên đến, init mới chạy và có thể thất bại.
+If a critical Servlet is lazy-loaded, health checks may return OK before that Servlet has ever been initialized. When the first real request arrives, init runs and might fail.
 
-Nếu chức năng đó là điều kiện bắt buộc để nhận traffic, hãy cân nhắc eager-load hoặc chủ động warm-up và kiểm tra readiness. Nếu là chức năng phụ, lazy-load có thể phù hợp hơn.
+If that functionality is mandatory before accepting traffic, consider eager-loading or proactive warm-up and readiness checks. If it is secondary functionality, lazy loading may be more appropriate.
 
-Readiness nên thể hiện ứng dụng có thể xử lý nhóm request quan trọng, không chỉ thể hiện Tomcat đã mở cổng HTTP.
+Readiness should indicate that the application can handle critical request groups, not merely that Tomcat has opened its HTTP port.
 
-## 11. Các lỗi thường gặp và cách chẩn đoán
+## 11. Common errors and diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Request đầu tiên rất chậm | Servlet lazy-load và init tốn thời gian | Kiểm tra log init và latency request đầu |
-| Tomcat startup chậm | Quá nhiều Servlet eager hoặc init gọi dependency chậm | Đo thời gian từng init và startup log |
-| Servlet không nhận init parameter | Sai tên parameter hoặc khai báo nhầm phạm vi | Kiểm tra `servlet-name`, `init-param` và `ServletConfig` |
-| getServletContext() trả null hoặc lỗi | Override `init(ServletConfig)` mà không gọi `super.init(config)` | Kiểm tra override và gọi super |
-| Servlet init thất bại | Cấu hình sai, dependency không sẵn sàng hoặc exception bị ném | Đọc root cause trong Catalina/application log |
-| Hai Servlet khởi tạo sai thứ tự mong đợi | Cùng giá trị load-on-startup hoặc phụ thuộc ngầm | Dùng giá trị riêng nếu cần thứ tự, tốt hơn là chuyển dependency sang bootstrap |
-| Request đồng thời gây lỗi dữ liệu | Field mutable trong Servlet không thread-safe | Kiểm tra shared state và thread dump |
-| Resource bị tạo nhiều lần sau reload | Resource không được đóng hoặc bootstrap tạo trùng | Kiểm tra init/destroy và owner |
-| Tomcat chạy nhưng API quan trọng lỗi | Init thất bại hoặc lazy Servlet chưa được khởi tạo | Kiểm tra Context state, log và readiness |
-| Startup tạo burst lên database | Nhiều Servlet cùng eager-load và mở pool/client | Giới hạn warm-up, connection và tốc độ gọi dependency |
+| Very slow first request | Servlet is lazy-loaded and init is expensive | Check init logs and first-request latency |
+| Slow Tomcat startup | Too many eager Servlets or init calls slow dependencies | Measure individual init times and review startup logs |
+| Servlet does not receive init parameters | Wrong parameter name or declared in wrong scope | Check `servlet-name`, `init-param`, and `ServletConfig` |
+| `getServletContext()` returns null or fails | Overrode `init(ServletConfig)` without calling `super.init(config)` | Inspect override and super call |
+| Servlet init fails | Misconfiguration, unavailable dependency, or thrown exception | Read root cause in Catalina/application logs |
+| Two Servlets initialize in unexpected order | Same `load-on-startup` value or implicit dependency | Use distinct values if order is needed, or better yet, move dependency to bootstrap |
+| Concurrent requests corrupt data | Mutable Servlet field is not thread-safe | Inspect shared state and thread dumps |
+| Resources created multiple times after reload | Resource not closed or bootstrap creates duplicates | Check init/destroy and ownership |
+| Tomcat runs but critical API fails | Init failed or lazy Servlet not yet initialized | Check Context state, logs, and readiness |
+| Startup creates a burst on database | Multiple Servlets eager-load and open pools/clients together | Limit warm-up, connections, and dependency call rate |
 
-### 11.1. Log thời gian init
+### 11.1. Logging init duration
 
-Có thể ghi thời gian trong `init()` để xác định Servlet nào làm startup chậm:
+You can log elapsed time in `init()` to identify which Servlet is slowing down startup:
 
 ~~~java
 @Override
@@ -579,28 +579,28 @@ public void init() throws ServletException {
 }
 ~~~
 
-Nếu init thất bại, log thời gian vẫn hữu ích để xác định phần chuẩn bị đã mất bao lâu. Không ghi secret, token hoặc dữ liệu nhạy cảm vào log.
+Even if init fails, timing logs remain useful to see how long preparation took. Do not write secrets, tokens, or sensitive data to logs.
 
-### 11.2. Kiểm tra cấu hình hiệu lực
+### 11.2. Verifying effective configuration
 
-Khi dùng annotation và `web.xml`, hãy kiểm tra:
+When using both annotations and `web.xml`, verify:
 
-- Servlet có được scan annotation không.
-- `metadata-complete` có vô hiệu hóa annotation scanning hay không.
-- `servlet-name` trong mapping có khớp khai báo không.
-- Init parameter nằm đúng trong phần tử Servlet tương ứng không.
-- `load-on-startup` là giá trị số nguyên không âm nếu muốn eager-load.
-- Ứng dụng dùng đúng namespace `jakarta.servlet` hoặc `javax.servlet` theo phiên bản Tomcat.
+- Whether the Servlet is scanned for annotations.
+- Whether `metadata-complete` disables annotation scanning.
+- Whether `servlet-name` in the mapping matches the declaration.
+- Whether init parameters reside inside the corresponding Servlet element.
+- Whether `load-on-startup` is a non-negative integer if eager loading is intended.
+- Whether the application uses the right `jakarta.servlet` or `javax.servlet` namespace for the Tomcat version.
 
-Có thể dùng Tomcat Manager hoặc JMX để quan sát trạng thái Context và các component nếu môi trường đã cấu hình công cụ quản trị an toàn. Không bật hoặc công khai giao diện quản trị chỉ để kiểm tra một lỗi đơn giản.
+You can use Tomcat Manager or JMX to observe Context and component states if the environment has secure management tooling configured. Do not enable or expose management interfaces just to check a simple bug.
 
-## 12. Bài lab: so sánh eager loading và lazy loading
+## 12. Lab: comparing eager loading and lazy loading
 
-Mục tiêu là quan sát thời điểm `init()` chạy, độ trễ request đầu tiên và ảnh hưởng đến startup.
+The goal is to observe when `init()` executes, first-request latency, and startup impact.
 
-### Bước 1: Tạo hai Servlet
+### Step 1: Create two Servlets
 
-Tạo `EagerServlet` với `loadOnStartup = 1` và `LazyServlet` với `loadOnStartup = -1`. Mỗi Servlet ghi timestamp khi bắt đầu và kết thúc `init()`.
+Create `EagerServlet` with `loadOnStartup = 1` and `LazyServlet` with `loadOnStartup = -1`. Each Servlet logs timestamps when `init()` starts and finishes.
 
 ~~~java
 @WebServlet(urlPatterns = "/eager", loadOnStartup = 1)
@@ -624,81 +624,80 @@ public class LazyServlet extends HttpServlet {
 }
 ~~~
 
-Trong lab, `simulateWarmup()` chỉ nên chờ một khoảng thời gian ngắn có kiểm soát. Không dùng sleep hoặc tải dữ liệu lớn trong ứng dụng production.
+In the lab, `simulateWarmup()` should only wait for a short, controlled duration. Never use sleep or load massive data in production applications.
 
-### Bước 2: Khởi động Tomcat
+### Step 2: Start Tomcat
 
-Deploy ứng dụng và quan sát log:
+Deploy the application and observe the logs:
 
-- `EagerServlet init` xuất hiện trong quá trình startup.
-- `LazyServlet init` chưa xuất hiện nếu chưa có request ánh xạ đến Servlet.
+- `EagerServlet init` appears during startup.
+- `LazyServlet init` does not appear yet if no request has mapped to the Servlet.
 
-Ghi lại thời gian Tomcat và Context hoàn tất startup.
+Record the time it takes Tomcat and the Context to finish startup.
 
-### Bước 3: Gọi request đầu tiên
+### Step 3: Send the first requests
 
-Gọi `/eager` và `/lazy`:
+Call `/eager` and `/lazy`:
 
-- Request `/eager` không phải khởi tạo Servlet nếu init đã hoàn tất.
-- Request `/lazy` kích hoạt init trước khi Servlet xử lý request đầu tiên.
-- So sánh latency của hai request.
+- The `/eager` request does not have to initialize the Servlet if init already finished.
+- The `/lazy` request triggers init before the Servlet processes the first request.
+- Compare the latency of both requests.
 
-### Bước 4: Thử lỗi cấu hình
+### Step 4: Test a configuration error
 
-Đổi một init parameter thành giá trị không hợp lệ và cho `init()` kiểm tra giá trị đó.
+Change an init parameter to an invalid value and have `init()` validate that value.
 
-- Với eager Servlet, quan sát lỗi xuất hiện khi deploy/startup.
-- Với lazy Servlet, quan sát lỗi chỉ xuất hiện khi request đầu tiên kích hoạt Servlet.
-- Kiểm tra log, trạng thái ứng dụng và response thực tế.
+- For the eager Servlet, observe the error occurring during deploy/startup.
+- For the lazy Servlet, observe the error occurring only when the first request triggers the Servlet.
+- Inspect logs, application state, and actual responses.
 
-### Bước 5: Thử nhiều Servlet có thứ tự
+### Step 5: Test multiple ordered Servlets
 
-Tạo ba Servlet eager với `load-on-startup` lần lượt là 0, 1 và 2. Ghi log timestamp và xác minh thứ tự. Sau đó đặt hai Servlet cùng giá trị và không giả định thứ tự giữa chúng.
+Create three eager Servlets with `load-on-startup` values of 0, 1, and 2. Log timestamps and verify the order. Then assign two Servlets the same value and make no assumptions about the order between them.
 
-### Bước 6: Ghi kết quả
+### Step 6: Record results
 
-| Chỉ số | Eager Servlet | Lazy Servlet |
+| Metric | Eager Servlet | Lazy Servlet |
 |---|---|---|
-| Thời điểm init | Startup | Request đầu tiên |
-| Ảnh hưởng startup | Có | Thường không |
-| Latency request đầu | Thường thấp hơn | Có thể cao hơn |
-| Thời điểm phát hiện lỗi init | Sớm | Khi được gọi |
+| Init timing | Startup | First request |
+| Startup impact | Yes | Usually none |
+| First-request latency | Usually lower | May be higher |
+| Init error detection | Early | When invoked |
 
-## 13. Checklist trước khi đưa Servlet vào production
+## 13. Pre-production checklist for Servlets
 
-- Servlet có constructor nhẹ và không phụ thuộc ServletConfig chưa được cấp?
-- `init()` có xác thực tất cả init parameter bắt buộc?
-- Giá trị cấu hình có giới hạn hợp lệ và thông báo lỗi rõ ràng?
-- Đã chọn eager hay lazy theo yêu cầu startup và first-request latency?
-- Các giá trị `load-on-startup` có thứ tự rõ ràng khi cần?
-- Dependency dùng chung được bootstrap trước khi Servlet cần đến?
-- Resource do Servlet sở hữu có được đóng trong `destroy()`?
-- Executor và thread nền có lifecycle shutdown riêng?
-- Field được dùng chung giữa các request có thread-safe?
-- Init có timeout cho I/O và không tạo startup burst?
-- Readiness check có phản ánh khả năng phục vụ chức năng quan trọng?
-- Đã kiểm tra log startup, init duration và lỗi khi deploy/reload?
+- Does the Servlet have a lightweight constructor that does not rely on an unprovided `ServletConfig`?
+- Does `init()` validate all required init parameters?
+- Do configuration values have valid bounds and clear error messages?
+- Was eager or lazy chosen based on startup and first-request latency requirements?
+- Are `load-on-startup` values clearly ordered where needed?
+- Are shared dependencies bootstrapped before Servlets need them?
+- Are Servlet-owned resources closed in `destroy()`?
+- Do executors and background threads have their own shutdown lifecycle?
+- Are fields shared across requests thread-safe?
+- Does init enforce I/O timeouts and avoid startup bursts?
+- Does the readiness check reflect the ability to serve critical functionality?
+- Have startup logs, init duration, and deploy/reload errors been verified?
 
-## 14. Kết quả cần đạt sau bài học
+## 14. Learning outcomes
 
-Sau khi hoàn thành bài này, người học cần có thể:
+After completing this lesson, learners should be able to:
 
-- Mô tả cách Tomcat tạo Servlet instance và gọi `init(ServletConfig)`.
-- Phân biệt constructor, `init()`, `service()` và `destroy()`.
-- Giải thích vai trò của `ServletConfig` và `ServletContext`.
-- Khai báo init parameter bằng `web.xml` và annotation.
-- Phân biệt eager loading và lazy loading.
-- Áp dụng quy tắc thứ tự `load-on-startup` và không dựa vào thứ tự khi các giá trị bằng nhau.
-- Xử lý lỗi init, `UnavailableException` và readiness của ứng dụng.
-- Quản lý resource theo quyền sở hữu và thiết kế Servlet an toàn khi nhiều request đồng thời.
-- Đo thời gian khởi tạo và tối ưu startup của Tomcat.
+- Describe how Tomcat instantiates a Servlet and invokes `init(ServletConfig)`.
+- Distinguish between constructor, `init()`, `service()`, and `destroy()`.
+- Explain the roles of `ServletConfig` and `ServletContext`.
+- Declare init parameters using `web.xml` and annotations.
+- Distinguish between eager loading and lazy loading.
+- Apply `load-on-startup` ordering rules without relying on order when values are equal.
+- Handle init errors, `UnavailableException`, and application readiness.
+- Manage resources by ownership and design Servlets safely for concurrent requests.
+- Measure initialization time and optimize Tomcat startup.
 
-## Tài liệu tham khảo
+## References
 
-- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/): quy định lifecycle, deployment descriptor, annotation và startup behavior.
-- [Jakarta Servlet API – Servlet](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/servlet): `init`, `service` và `destroy`.
-- [Jakarta Servlet API – ServletConfig](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/servletconfig): tên Servlet, init parameter và ServletContext.
-- [Jakarta Servlet API – GenericServlet](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/genericservlet): triển khai mặc định của `init(ServletConfig)` và helper method.
-- [Apache Tomcat 10.1 – Application Developer's Guide](https://tomcat.apache.org/tomcat-10.1-doc/appdev/): hướng dẫn phát triển và triển khai web application trên Tomcat.
-- [Apache Tomcat 10.1 – Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): cấu hình Context và triển khai ứng dụng.
-
+- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/): defines lifecycle, deployment descriptors, annotations, and startup behavior.
+- [Jakarta Servlet API – Servlet](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/servlet): `init`, `service`, and `destroy`.
+- [Jakarta Servlet API – ServletConfig](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/servletconfig): Servlet name, init parameters, and `ServletContext`.
+- [Jakarta Servlet API – GenericServlet](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/genericservlet): default implementation of `init(ServletConfig)` and helper methods.
+- [Apache Tomcat 10.1 – Application Developer's Guide](https://tomcat.apache.org/tomcat-10.1-doc/appdev/): guide to developing and deploying web applications on Tomcat.
+- [Apache Tomcat 10.1 – Context Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): Context configuration and application deployment.

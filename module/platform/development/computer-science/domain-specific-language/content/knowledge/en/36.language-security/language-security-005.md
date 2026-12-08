@@ -1,12 +1,12 @@
-# Bảo vệ bí mật
+# Protecting Secrets
 
-## 1. Bí mật trong hệ sinh thái DSL là gì?
+## 1. What Are Secrets in a DSL Ecosystem?
 
-Bí mật (secret) là thông tin nhạy cảm được dùng để xác thực, cấp quyền hoặc bảo vệ một hệ thống và dữ liệu. Ví dụ thường gặp gồm password, API key, access token, refresh token, private key, certificate, database credential, signing key và encryption key.
+A secret is sensitive information used to authenticate, authorize, or protect a system and its data. Common examples include passwords, API keys, access tokens, refresh tokens, private keys, certificates, database credentials, signing keys, and encryption keys.
 
-Trong một hệ sinh thái DSL (Domain-Specific Language), secret có thể được dùng bởi compiler service, build worker, plugin, query engine, workflow runtime, connector hoặc deployment agent. Một workflow có thể cần credential để gọi payment service; query engine cần database identity để đọc dữ liệu; build pipeline cần token để tải dependency private hoặc ký artifact.
+In a Domain-Specific Language (DSL) ecosystem, secrets may be used by compiler services, build workers, plugins, query engines, workflow runtimes, connectors, or deployment agents. A workflow may need credentials to call a payment service; a query engine needs a database identity to read data; a build pipeline needs a token to download private dependencies or sign artifacts.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~text
 connector paymentGateway {
@@ -15,81 +15,81 @@ connector paymentGateway {
 }
 ~~~
 
-Source chỉ khai báo định danh của secret. Giá trị thực tế được lấy từ secret manager hoặc một cơ chế cấp credential đáng tin cậy khi cần. Cách này giúp tránh đưa password hoặc token trực tiếp vào DSL source, repository và artifact.
+Source declares only the secret's identifier. The actual value is fetched from a secret manager or trusted credential provider when needed. This avoids placing passwords or tokens directly in DSL source, repositories, and artifacts.
 
-Bảo vệ bí mật không chỉ là mã hóa một file cấu hình. Nó bao gồm toàn bộ vòng đời: tạo, lưu, phân quyền, phân phối, sử dụng, ghi log, rotation, thu hồi, backup và xử lý khi secret bị lộ.
+Secret protection is more than encrypting a config file. It spans the entire lifecycle: creation, storage, authorization, distribution, usage, logging, rotation, revocation, backup, and compromised-secret response.
 
-## 2. Vì sao DSL cần bảo vệ bí mật?
+## 2. Why Does a DSL Need Secret Protection?
 
-DSL thường mô tả hành vi có thể chạy trên dữ liệu hoặc gọi service. Nếu secret xuất hiện trong source hoặc được cấp cho runtime quá rộng, người có quyền đọc hoặc sửa DSL có thể chiếm quyền truy cập vào hệ thống phía sau.
+A DSL often describes behavior that runs over data or invokes services. If secrets appear in source or are granted too broadly to the runtime, anyone able to read or edit the DSL can gain access to downstream systems.
 
-Các rủi ro thường gặp:
+Common risks:
 
-- Developer commit API key vào repository.
-- Secret bị in trong compiler diagnostic hoặc runtime log.
-- Workflow state lưu token lâu hơn thời hạn cần thiết.
-- Plugin IDE đọc toàn bộ environment variable của developer.
-- Build script lấy credential phát hành trong một pull request không tin cậy.
-- Query connector dùng database account có quyền admin.
-- Một tenant có thể resolve secret thuộc tenant khác.
-- Secret cũ tiếp tục có hiệu lực sau khi nhân sự hoặc service thay đổi.
-- Artifact chứa giá trị bí mật đã được resolve trong lúc build.
-- Backup hoặc crash dump vô tình lưu credential.
+- Developers committing API keys into repositories.
+- Secrets printed in compiler diagnostics or runtime logs.
+- Workflow state retaining tokens longer than necessary.
+- IDE plugins reading all of a developer's environment variables.
+- Build scripts obtaining release credentials during untrusted pull requests.
+- Query connectors using database accounts with admin privileges.
+- One tenant resolving secrets belonging to another tenant.
+- Old secrets remaining valid after personnel or service changes.
+- Artifacts embedding secret values resolved during build time.
+- Backups or crash dumps accidentally storing credentials.
 
-Bảo vệ secret giúp giảm tác động của việc lộ source, log, artifact hoặc workspace. Nó cũng giới hạn thiệt hại nếu một component bị xâm nhập.
+Secret protection reduces the impact of leaked source, logs, artifacts, or workspaces. It also limits damage if a component is compromised.
 
-## 3. Phân loại secret
+## 3. Classifying Secrets
 
-Không phải mọi secret đều có cùng mục đích hoặc mức độ rủi ro. Nên phân loại để xác định cách lưu, thời hạn, quyền sử dụng và quy trình rotation.
+Not all secrets serve the same purpose or carry the same risk. Classify them to determine storage, lifetime, usage permissions, and rotation procedures.
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 |---|---|---|
-| Password | Xác thực tài khoản | Database password |
-| API key | Gọi API | Payment API key |
-| Access token | Truy cập ngắn hạn | OAuth access token |
-| Refresh token | Cấp access token mới | OAuth refresh token |
-| Private key | Ký hoặc giải mã | Artifact signing key |
-| Certificate | Xác thực danh tính | Client certificate |
-| Encryption key | Mã hóa dữ liệu | Data encryption key |
-| Signing secret | Ký request hoặc webhook | HMAC secret |
-| Connection credential | Kết nối backend | Database username/password |
-| Recovery code | Khôi phục quyền truy cập | Backup authentication code |
+| Password | Account authentication | Database password |
+| API key | Calling APIs | Payment API key |
+| Access token | Short-lived access | OAuth access token |
+| Refresh token | Issuing new access tokens | OAuth refresh token |
+| Private key | Signing or decryption | Artifact signing key |
+| Certificate | Identity authentication | Client certificate |
+| Encryption key | Encrypting data | Data encryption key |
+| Signing secret | Signing requests or webhooks | HMAC secret |
+| Connection credential | Connecting to backends | Database username/password |
+| Recovery code | Restoring access | Backup authentication code |
 
-Có thể phân loại thêm theo phạm vi:
+Secrets can also be classified by scope:
 
-- Developer secret: dùng trên máy cá nhân.
-- Build secret: dùng trong CI để tải dependency hoặc tạo artifact.
-- Runtime secret: dùng bởi service hoặc workflow khi chạy.
-- Deployment secret: dùng để triển khai hoặc quản trị hạ tầng.
-- Tenant secret: thuộc một khách hàng hoặc tổ chức.
-- Platform secret: dùng cho hoạt động quản trị của toàn nền tảng.
+- Developer secrets: used on individual workstations.
+- Build secrets: used in CI to download dependencies or produce artifacts.
+- Runtime secrets: used by services or workflows during execution.
+- Deployment secrets: used to deploy or administer infrastructure.
+- Tenant secrets: belonging to a customer or organization.
+- Platform secrets: used for platform-wide administration.
 
-Không nên dùng chung một credential cho nhiều mục đích nếu có thể cấp credential riêng. Khi một credential bị lộ, phạm vi thu hồi và thay thế sẽ nhỏ hơn.
+Avoid sharing a single credential across multiple purposes when separate credentials can be issued. When a credential is compromised, the scope of revocation and replacement will be smaller.
 
-## 4. Nguyên tắc thiết kế
+## 4. Design Principles
 
-Một hệ thống bảo vệ secret nên tuân theo các nguyên tắc:
+A secret protection system should follow these principles:
 
-1. Không ghi giá trị secret trực tiếp vào DSL source hoặc repository.
-2. Lưu secret trong secret manager hoặc hệ thống quản lý credential chuyên dụng.
-3. Chỉ cấp secret cho workload cần sử dụng nó.
-4. Dùng identity của workload thay cho credential dùng chung khi nền tảng hỗ trợ.
-5. Giới hạn thời hạn và phạm vi quyền của credential.
-6. Resolve secret gần thời điểm sử dụng và trong đúng execution context.
-7. Không ghi secret vào log, trace, diagnostic hoặc error message.
-8. Không đóng gói secret vào artifact, container image hoặc cache.
-9. Hỗ trợ rotation và revocation mà không phải sửa source.
-10. Audit việc tạo, đọc, thay đổi và thu hồi secret.
-11. Tách secret theo môi trường và tenant.
-12. Có quy trình xử lý khi secret bị lộ.
+1. Never write literal secret values directly into DSL source or repositories.
+2. Store secrets in a secret manager or dedicated credential management system.
+3. Grant secrets only to workloads that need them.
+4. Use workload identities instead of shared credentials when supported by the platform.
+5. Limit credential lifetimes and permission scopes.
+6. Resolve secrets close to usage time and within the proper execution context.
+7. Never write secrets into logs, traces, diagnostics, or error messages.
+8. Never package secrets into artifacts, container images, or caches.
+9. Support rotation and revocation without modifying source.
+10. Audit creation, reading, modification, and revocation of secrets.
+11. Separate secrets by environment and tenant.
+12. Maintain an incident response process for exposed secrets.
 
-Mục tiêu là giảm số nơi có thể nhìn thấy giá trị bí mật và giảm thời gian secret tồn tại trong bộ nhớ hoặc hệ thống.
+The goal is to minimize the number of places where secret values are visible and minimize how long secrets persist in memory or systems.
 
-## 5. Secret reference trong DSL
+## 5. Secret References in a DSL
 
-DSL nên tham chiếu secret bằng một định danh có cấu trúc thay vì chứa giá trị thật.
+A DSL should reference secrets using a structured identifier rather than holding raw values.
 
-Ví dụ:
+Example:
 
 ~~~text
 connector inventory {
@@ -98,76 +98,76 @@ connector inventory {
 }
 ~~~
 
-Secret reference có thể là:
+A secret reference can be:
 
-- Tên logic trong secret manager.
-- URI có namespace và version.
-- Alias do platform cấp.
-- Resource ID của cloud secret service.
-- Binding name được khai báo trong deployment manifest.
+- A logical name in a secret manager.
+- A URI with namespace and version.
+- A platform-issued alias.
+- A cloud secret service resource ID.
+- A binding name declared in a deployment manifest.
 
-Một reference có thể biểu diễn:
+A reference can be represented as:
 
 ~~~text
 secret://production/payments/api-key
 ~~~
 
-Định dạng cụ thể phụ thuộc hệ thống. Quan trọng là reference không chứa credential và được resolve bằng một identity có quyền.
+The exact format depends on the system. What matters is that the reference contains no credential and is resolved using an authorized identity.
 
-### 5.1. Reference không phải quyền truy cập
+### 5.1. A Reference Is Not Access Permission
 
-Biết tên secret không có nghĩa caller được phép đọc nó. Secret manager phải xác thực principal và kiểm tra quyền trên secret resource.
+Knowing a secret's name does not mean the caller is permitted to read it. The secret manager must authenticate the principal and check permissions on the secret resource.
 
-Nếu người dùng sửa DSL để tham chiếu một secret khác, runtime phải kiểm tra quyền lại. Không được xem việc source đã compile thành công là bằng chứng caller có quyền sử dụng secret.
+If a user modifies the DSL to reference a different secret, the runtime must re-check permissions. Never treat successful source compilation as proof that the caller is authorized to use a secret.
 
-### 5.2. Alias và version
+### 5.2. Aliases and Versions
 
-Reference có thể trỏ tới alias như current hoặc một version cụ thể. Alias thuận tiện cho rotation vì có thể đổi target mà không sửa source. Pin version hữu ích khi cần tái lập hoặc kiểm soát rollout.
+A reference can point to an alias such as `current` or a specific version. Aliases make rotation convenient because targets can switch without changing source. Version pinning is useful when reproducibility or tightly controlled rollouts are required.
 
-Một chính sách có thể:
+A policy might:
 
-- Dùng alias cho runtime credential được rotation thường xuyên.
-- Dùng version cố định cho artifact signing hoặc quy trình cần kiểm soát chặt.
-- Ghi lại version thực tế được resolve trong audit metadata, không ghi giá trị secret.
+- Use aliases for frequently rotated runtime credentials.
+- Use fixed versions for artifact signing or strictly controlled processes.
+- Record the actual resolved version in audit metadata without logging the secret value.
 
-## 6. Secret manager và kho lưu trữ an toàn
+## 6. Secret Managers and Secure Stores
 
-Secret manager là dịch vụ hoặc thành phần chuyên quản lý secret. Nó cung cấp các thao tác như tạo, lưu, đọc, version, rotate, revoke và audit.
+A secret manager is a service or component dedicated to managing secrets. It provides operations such as create, store, read, version, rotate, revoke, and audit.
 
-Một secret manager thường có:
+A secret manager typically provides:
 
 - Encrypted storage.
-- Authentication và authorization.
+- Authentication and authorization.
 - Secret versioning.
-- Rotation workflow.
-- Audit log.
-- Access policy.
-- API hoặc SDK để workload lấy secret.
-- Backup và recovery.
+- Rotation workflows.
+- Audit logs.
+- Access policies.
+- APIs or SDKs for workloads to retrieve secrets.
+- Backup and recovery.
 
-Có thể dùng dịch vụ quản lý secret của cloud, hệ thống vault nội bộ hoặc secret store của nền tảng triển khai. Việc lựa chọn phụ thuộc hạ tầng, yêu cầu vận hành, compliance và khả năng tích hợp identity.
+You can use cloud secret management services, internal vault systems, or the deployment platform's secret store. The choice depends on infrastructure, operational requirements, compliance, and identity integration.
 
-### 6.1. Encryption at rest
+### 6.1. Encryption at Rest
 
-Secret cần được mã hóa khi lưu trữ. Key mã hóa nên được quản lý riêng và có chính sách truy cập, rotation và backup phù hợp.
+Secrets must be encrypted in storage. Encryption keys should be managed separately with proper access, rotation, and backup policies.
 
-Mã hóa at rest không ngăn được một workload đã được cấp quyền đọc secret. Vì vậy, authorization và audit vẫn cần thiết.
+Encryption at rest does not stop a workload already granted read permission from accessing a secret. Therefore, authorization and auditing remain necessary.
 
-### 6.2. Encryption in transit
+### 6.2. Encryption in Transit
 
-Secret cần được truyền qua kênh được bảo vệ, chẳng hạn TLS. Client cần xác minh danh tính server và không bỏ qua certificate validation trong production.
+Secrets must travel over protected channels such as TLS. Clients must verify server identity and never disable certificate validation in production.
 
-### 6.3. Access policy
+### 6.3. Access Policies
 
-Secret manager cần policy theo secret hoặc namespace. Ví dụ, payment worker chỉ được đọc payment credential của môi trường production mà nó phục vụ.
+The secret manager needs per-secret or per-namespace policies. For example, a payment worker may read only the payment credentials for the production environment it serves.
 
-Không nên cấp quyền đọc toàn bộ secret store cho mọi worker chỉ vì việc cấu hình ban đầu thuận tiện hơn.
+Never grant all workers read access to the entire secret store simply for initial configuration convenience.
 
-## 7. Workload identity và cấp credential
+## 7. Workload Identity and Credential Issuance
 
-Workload identity cho phép một service hoặc worker chứng minh danh tính của chính nó để nhận quyền. Ví dụ, một pod, virtual machine hoặc build runner có thể nhận identity từ nền tảng mà không cần lưu một password dài hạn trong file cấu hình.
+Workload identity lets a service or worker prove its own identity to receive permissions. For example, a pod, virtual machine, or build runner can obtain an identity from the platform without storing a long-lived password in config files.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ~~~mermaid
 flowchart TD
@@ -178,56 +178,56 @@ flowchart TD
     E --> F["External service"]
 ~~~
 
-Runtime xác thực với identity provider, secret manager kiểm tra policy, sau đó cấp secret hoặc token phù hợp.
+The runtime authenticates with the identity provider, the secret manager checks policy, and then issues the appropriate secret or token.
 
-### 7.1. Least privilege
+### 7.1. Least Privilege
 
-Credential chỉ nên có quyền cần thiết:
+Credentials should hold only necessary permissions:
 
-- Read-only nếu chỉ cần đọc.
-- Chỉ một database/schema nếu có thể.
-- Chỉ một API scope.
-- Chỉ một tenant hoặc resource group.
-- Chỉ một môi trường.
-- Chỉ một loại operation.
+- Read-only if only reads are required.
+- Restricted to a single database/schema if possible.
+- Restricted to a single API scope.
+- Restricted to a single tenant or resource group.
+- Restricted to a single environment.
+- Restricted to a single operation type.
 
-Ví dụ, query engine đọc báo cáo không nên dùng database administrator credential. Workflow gửi email không cần quyền quản lý tài khoản người dùng.
+For example, a query engine reading reports should not use database administrator credentials. A workflow sending emails does not need permission to manage user accounts.
 
-### 7.2. Short-lived credentials
+### 7.2. Short-Lived Credentials
 
-Credential có thời hạn ngắn giúp giảm rủi ro khi bị lộ. Runtime có thể lấy token mới khi token cũ gần hết hạn.
+Short-lived credentials reduce exposure window if leaked. The runtime can fetch a fresh token as the old one nears expiration.
 
-Cần xác định cách refresh khi một workflow dài đang chạy. Không nên lưu access token lâu dài trong workflow state nếu có thể lấy lại bằng workload identity.
+Determine how refreshing works when a long-running workflow executes. Avoid storing long-lived access tokens inside workflow state if they can be re-acquired via workload identity.
 
-### 7.3. Service identity riêng
+### 7.3. Distinct Service Identities
 
-Mỗi service hoặc nhóm workload nên có identity riêng. Nếu tất cả worker dùng chung một credential, khó xác định component nào đã truy cập secret và việc thu hồi có thể ảnh hưởng quá rộng.
+Each service or workload group should have its own identity. If all workers share one credential, it is hard to tell which component accessed a secret, and revocation can have overly broad blast radius.
 
-## 8. Resolve secret trong quá trình thực thi
+## 8. Resolving Secrets at Execution Time
 
-Secret nên được resolve tại runtime khi workload thực sự cần sử dụng. Compiler có thể kiểm tra reference về mặt cú pháp hoặc schema nhưng không nên lấy giá trị secret để nhúng vào output.
+Secrets should be resolved at runtime when the workload actually needs to use them. The compiler can validate references syntactically or against a schema, yet should not fetch secret values to embed in outputs.
 
-Một luồng điển hình:
+A typical flow:
 
-1. Parser đọc secret reference.
-2. Semantic validation xác nhận reference có định dạng hợp lệ.
-3. Deployment binding xác định secret resource cho môi trường.
-4. Runtime xác thực workload identity.
-5. Secret manager kiểm tra policy.
-6. Runtime nhận credential hoặc token.
-7. Connector sử dụng credential để gọi service.
-8. Runtime xóa hoặc giải phóng bản sao tạm khi không còn cần.
-9. Audit ghi principal, secret ID, version và thời điểm truy cập.
+1. Parser reads the secret reference.
+2. Semantic validation confirms the reference format is valid.
+3. Deployment binding identifies the secret resource for the environment.
+4. Runtime authenticates workload identity.
+5. Secret manager checks policy.
+6. Runtime receives the credential or token.
+7. Connector uses the credential to call the service.
+8. Runtime clears or releases temporary copies once no longer needed.
+9. Audit records principal, secret ID, version, and access timestamp.
 
-### 8.1. Compile-time và runtime
+### 8.1. Compile Time vs. Runtime
 
-Không nên resolve runtime secret trong lúc compile. Nếu compiler lấy secret rồi ghi vào generated source hoặc bytecode, artifact sẽ chứa dữ liệu nhạy cảm và có thể được phân phối rộng hơn phạm vi quyền ban đầu.
+Never resolve runtime secrets during compilation. If the compiler fetches a secret and writes it into generated source or bytecode, the artifact will contain sensitive data and may be distributed more widely than the original permission scope.
 
-Build có thể cần secret để tải dependency private hoặc ký artifact. Đây là build secret riêng, cần được cấp trong bước CI tương ứng và không được đưa vào artifact output.
+Builds may need secrets to download private dependencies or sign artifacts. These are separate build secrets, supplied only during the corresponding CI step and never placed into artifact outputs.
 
-### 8.2. Binding theo môi trường
+### 8.2. Per-Environment Bindings
 
-Cùng một DSL source có thể chạy ở development, staging và production:
+The same DSL source may run in development, staging, and production:
 
 ~~~yaml
 bindings:
@@ -237,13 +237,13 @@ bindings:
     production: secret://prod/payment/key
 ~~~
 
-Binding cần được quản lý bởi deployment configuration có quyền phù hợp. Source không nên tự chọn production secret khi chạy trong môi trường development.
+Bindings must be managed by deployment configurations with appropriate permissions. Source should not unilaterally pick production secrets when running in development.
 
-## 9. Scope và tenant isolation
+## 9. Scope and Tenant Isolation
 
-Trong hệ thống multi-tenant, secret của tenant này không được resolve bởi workload của tenant khác.
+In multi-tenant systems, one tenant's secrets must never be resolved by another tenant's workload.
 
-Một policy có thể ràng buộc:
+A policy might constrain:
 
 ~~~text
 allow secret.read
@@ -252,11 +252,11 @@ when
     and principal.workload == secret.allowedWorkload
 ~~~
 
-Tenant context phải đến từ identity đã xác thực, không lấy trực tiếp từ query parameter hoặc field do client tự gửi.
+Tenant context must come from authenticated identity, not directly from query parameters or client-submitted fields.
 
-### 9.1. Namespace
+### 9.1. Namespaces
 
-Secret nên được tổ chức theo application, environment và tenant:
+Secrets should be organized by application, environment, and tenant:
 
 ~~~text
 tenant-a/production/payment-api
@@ -264,17 +264,17 @@ tenant-b/production/payment-api
 platform/production/artifact-signing
 ~~~
 
-Tên namespace giúp tổ chức và quản trị nhưng không thay thế authorization. Secret manager vẫn phải kiểm tra quyền trên resource.
+Namespace naming aids organization and governance, yet does not replace authorization. The secret manager must still check resource permissions.
 
-### 9.2. Shared worker
+### 9.2. Shared Workers
 
-Nếu worker xử lý job của nhiều tenant, nó cần nhận context giới hạn cho từng job. Không nên tải toàn bộ tenant secrets vào bộ nhớ worker rồi chọn thủ công theo input.
+If a worker handles jobs for multiple tenants, it must receive a context restricted to each job. Never load all tenant secrets into worker memory and manually select based on input.
 
-Có thể dùng token ngắn hạn hoặc delegated capability chỉ cho phép đọc secret cần thiết của tenant đang xử lý.
+Short-lived tokens or delegated capabilities can be used to allow reading only the required secrets for the tenant currently being processed.
 
-## 10. Secret trong source code và repository
+## 10. Secrets in Source Code and Repositories
 
-Không nên ghi secret literal trong DSL:
+Never write literal secrets in a DSL:
 
 ~~~text
 connector database {
@@ -283,7 +283,7 @@ connector database {
 }
 ~~~
 
-Thay vào đó:
+Instead:
 
 ~~~text
 connector database {
@@ -291,74 +291,74 @@ connector database {
 }
 ~~~
 
-Các thực hành:
+Practices:
 
-- Không commit password, token hoặc private key.
-- Dùng secret reference trong source và config.
-- Thêm file local secret vào ignore rules phù hợp.
-- Cung cấp file example chỉ chứa placeholder.
-- Dùng pre-commit hoặc repository scanning để phát hiện secret.
-- Không xem file bị xóa khỏi working tree là đã biến mất khỏi Git history.
+- Never commit passwords, tokens, or private keys.
+- Use secret references in source and configs.
+- Add local secret files to appropriate ignore rules.
+- Provide example files containing placeholders only.
+- Use pre-commit or repository scanning to detect secrets.
+- Never assume a file deleted from the working tree has vanished from Git history.
 
-### 10.1. Nếu secret đã bị commit
+### 10.1. If a Secret Has Been Committed
 
-Xóa secret khỏi file mới không đủ vì giá trị có thể còn trong commit history, fork, clone, build log hoặc artifact.
+Deleting the secret from the latest file is insufficient because the value may remain in commit history, forks, clones, build logs, or artifacts.
 
-Cần:
+You must:
 
-1. Thu hồi hoặc rotate credential ngay.
-2. Xác định nơi secret đã được sử dụng và phạm vi quyền.
-3. Kiểm tra audit log để tìm truy cập bất thường.
-4. Làm sạch repository history nếu policy yêu cầu.
-5. Xóa hoặc thay artifact chứa secret.
-6. Cập nhật secret binding và xác minh service hoạt động.
-7. Ghi nhận incident và nguyên nhân.
+1. Revoke or rotate the credential immediately.
+2. Identify where the secret was used and its permission scope.
+3. Inspect audit logs for anomalous access.
+4. Scrub repository history if required by policy.
+5. Delete or replace artifacts containing the secret.
+6. Update secret bindings and verify the service operates properly.
+7. Document the incident and root cause.
 
-Ưu tiên thu hồi credential vì không thể bảo đảm mọi bản sao lịch sử đã được xóa.
+Prioritize credential revocation because you cannot guarantee all historical copies have been erased.
 
-## 11. Secret trong generated code và artifact
+## 11. Secrets in Generated Code and Artifacts
 
-Compiler, code generator và packager không được vô tình nhúng secret đã resolve vào output.
+Compilers, code generators, and packagers must not accidentally embed resolved secrets into outputs.
 
-Các vị trí cần xem xét:
+Places to inspect:
 
 - Generated source.
-- Bytecode constant pool.
+- Bytecode constant pools.
 - Build metadata.
-- Container image layer.
-- Archive manifest.
+- Container image layers.
+- Archive manifests.
 - Debug symbols.
-- Documentation sample.
-- Error report.
+- Documentation samples.
+- Error reports.
 
-Artifact nên chứa reference hoặc binding key, không chứa giá trị credential. Nếu một công cụ cần secret trong build, phải bảo đảm secret không xuất hiện trong output, cache hoặc build log.
+Artifacts should contain references or binding keys, never credential values. If a tool needs a secret during build, ensure the secret never appears in outputs, caches, or build logs.
 
-### 11.1. Build cache
+### 11.1. Build Caches
 
-Không đưa secret literal vào cache key nếu cache key có thể bị chia sẻ hoặc quan sát. Cũng không cache output chứa secret.
+Do not include literal secrets in cache keys if cache keys can be shared or observed. Nor should outputs containing secrets be cached.
 
-Nếu build output phụ thuộc vào credential, cần thiết kế lại để credential chỉ cấp quyền truy cập dependency và không ảnh hưởng nội dung artifact. Khi không thể tránh, cache cần được cô lập theo security context và có policy rõ.
+If build output depends on a credential, redesign so the credential only authorizes dependency access and does not alter artifact contents. When unavoidable, isolate caches by security context with explicit policies.
 
-### 11.2. Container image
+### 11.2. Container Images
 
-Không truyền secret qua Dockerfile build argument hoặc lưu trong image layer nếu cơ chế build khiến giá trị có thể được truy xuất. Dùng secret mount hoặc cơ chế cấp credential tạm thời của build platform.
+Never pass secrets through Dockerfile build arguments or store them in image layers where the build mechanism makes values retrievable. Use secret mounts or ephemeral credential mechanisms provided by the build platform.
 
-Image cuối cùng chỉ nên chứa application artifact và cấu hình không nhạy cảm.
+The final image should contain only application artifacts and non-sensitive configuration.
 
-## 12. Secret trong workflow state và event history
+## 12. Secrets in Workflow State and Event History
 
-Workflow engine có thể lưu input, output, retry state và event history để phục hồi sau restart. Nếu activity output chứa token hoặc password, secret có thể bị lưu lâu hơn thời gian cần thiết.
+Workflow engines may persist inputs, outputs, retry states, and event histories to recover after restarts. If an activity output contains a token or password, the secret may persist longer than needed.
 
-Các nguyên tắc:
+Principles:
 
-- Không đưa secret vào workflow variable nếu chỉ cần dùng trong một activity.
-- Không lưu access token trong event history nếu có thể refresh.
-- Lưu secret reference hoặc credential handle thay vì giá trị.
-- Mask field nhạy cảm trong workflow inspection UI.
-- Giới hạn quyền đọc history và execution payload.
-- Xác định retention và deletion policy.
+- Do not place secrets into workflow variables if needed only within one activity.
+- Do not persist access tokens in event history if they can be refreshed.
+- Store secret references or credential handles instead of raw values.
+- Mask sensitive fields in workflow inspection UIs.
+- Restrict read permissions on history and execution payloads.
+- Define retention and deletion policies.
 
-Ví dụ:
+Example:
 
 ~~~text
 step callPartner {
@@ -367,39 +367,39 @@ step callPartner {
 }
 ~~~
 
-Runtime có thể resolve credential trong phạm vi activity và không đưa giá trị vào persisted workflow state.
+The runtime can resolve the credential scoped to the activity without placing the value into persisted workflow state.
 
 ### 12.1. Replay
 
-Replay workflow không nên cần khôi phục secret cũ từ event history. Nếu cần gọi lại service, runtime nên resolve credential hiện hành theo policy và version workflow.
+Workflow replay should not need to recover old secrets from event history. If a service call must be re-executed, the runtime should resolve current credentials according to policy and workflow version.
 
-Tuy nhiên, credential mới có thể có quyền hoặc semantics khác credential cũ. Cần xác định replay có dùng current binding hay binding đã snapshot, và kiểm tra authorization trước khi tạo side effect.
+However, a new credential may have different permissions or semantics than the old one. Determine whether replay uses current bindings or snapshotted bindings, and check authorization before causing side effects.
 
-## 13. Secret trong log, trace và diagnostic
+## 13. Secrets in Logs, Traces, and Diagnostics
 
-Secret có thể bị lộ qua:
+Secrets can leak through:
 
-- Compiler error message.
-- Runtime exception.
+- Compiler error messages.
+- Runtime exceptions.
 - HTTP request/response logging.
 - Debugger variable inspection.
-- Workflow history viewer.
-- Trace attribute.
-- Crash dump.
+- Workflow history viewers.
+- Trace attributes.
+- Crash dumps.
 - Shell command output.
-- Support bundle.
+- Support bundles.
 
-Các nguyên tắc:
+Principles:
 
-1. Không log secret value.
-2. Mask header và field nhạy cảm ở HTTP client.
-3. Không đưa token vào exception message.
-4. Redact query parameter hoặc workflow input trước khi log.
-5. Hạn chế quyền đọc trace và crash dump.
-6. Có retention policy và audit cho log store.
-7. Kiểm tra redaction cả ở thư viện và connector.
+1. Never log secret values.
+2. Mask sensitive headers and fields in HTTP clients.
+3. Never place tokens in exception messages.
+4. Redact query parameters or workflow inputs before logging.
+5. Restrict read access to traces and crash dumps.
+6. Enforce retention policies and auditing on log stores.
+7. Test redaction across libraries and connectors too.
 
-Ví dụ log an toàn:
+Example safe log:
 
 ~~~text
 secret_access:
@@ -410,192 +410,192 @@ secret_access:
   request_id: req-812
 ~~~
 
-Log này ghi metadata truy cập mà không ghi giá trị bí mật.
+This log records access metadata without logging the secret value.
 
-### 13.1. Masking và redaction
+### 13.1. Masking and Redaction
 
-Masking thay một phần giá trị để hiển thị, còn redaction loại bỏ hoàn toàn trường nhạy cảm. Với token và private key, thường nên redact toàn bộ.
+Masking replaces part of a value for display, whereas redaction completely removes sensitive fields. For tokens and private keys, full redaction is usually preferred.
 
-Không nên chỉ dựa trên tên field như password hoặc token. Secret có thể nằm trong URL, query string, nested JSON, stack trace hoặc custom header. Redaction cần được áp dụng ở boundary và được kiểm thử bằng dữ liệu giả có marker dễ nhận biết.
+Do not rely solely on field names like `password` or `token`. Secrets can appear in URLs, query strings, nested JSON, stack traces, or custom headers. Redaction must be enforced at boundaries and tested using synthetic data with recognizable markers.
 
-## 14. Secret trong IDE và developer workstation
+## 14. Secrets in IDEs and Developer Workstations
 
-IDE plugin và language server có thể chạy với quyền của người dùng developer. Chúng có thể đọc workspace, environment, process và file cấu hình.
+IDE plugins and language servers may run with developer user privileges. They can read workspaces, environments, processes, and configuration files.
 
-Rủi ro:
+Risks:
 
-- Extension đọc file chứa credential.
-- Debugger hiển thị secret trong variable view.
-- Language server gửi source hoặc config tới service không được phê duyệt.
-- Terminal task in token ra output.
-- Local cache lưu credential không mã hóa.
-- Plugin telemetry thu thập nội dung nhạy cảm.
+- Extensions reading files containing credentials.
+- Debuggers displaying secrets in variable views.
+- Language servers sending source or configs to unapproved services.
+- Terminal tasks printing tokens to output.
+- Local caches storing unencrypted credentials.
+- Plugin telemetry collecting sensitive contents.
 
-Biện pháp:
+Controls:
 
-- Giới hạn extension được cài.
-- Tách secret khỏi workspace source.
-- Dùng OS credential store hoặc secret manager.
-- Không đưa secret vào editor setting đồng bộ cloud.
-- Mask debugger variable theo schema.
-- Kiểm soát telemetry và support bundle.
-- Giới hạn language server chỉ đọc file cần thiết.
-- Xóa credential local khi logout hoặc thu hồi thiết bị.
+- Restrict which extensions can be installed.
+- Separate secrets from workspace source.
+- Use OS credential stores or secret managers.
+- Keep secrets out of cloud-synced editor settings.
+- Mask debugger variables per schema.
+- Control telemetry and support bundles.
+- Restrict language servers to reading only needed files.
+- Clear local credentials on logout or device revocation.
 
-Developer workstation là môi trường có nhiều công cụ và quyền truy cập. Không nên giả định mọi extension đều đáng tin chỉ vì được cài trong IDE.
+Developer workstations host many tools with broad access. Never assume every extension is trustworthy just because it is installed in the IDE.
 
-## 15. Secret trong CI/CD
+## 15. Secrets in CI/CD
 
-CI pipeline có thể cần secret để tải dependency private, truy cập registry, ký artifact hoặc triển khai. Những secret này thường có giá trị cao và cần được giới hạn chặt.
+CI pipelines may need secrets to download private dependencies, access registries, sign artifacts, or deploy. These secrets are typically high-value and must be tightly restricted.
 
-### 15.1. Cấp secret theo job
+### 15.1. Per-Job Secret Scoping
 
-Chỉ job cần secret mới được nhận secret đó. Job chạy lint hoặc parse source không cần deployment credential.
+Only jobs needing a secret should receive it. Jobs linting or parsing source do not need deployment credentials.
 
-### 15.2. Untrusted pull request
+### 15.2. Untrusted Pull Requests
 
-Build từ fork hoặc pull request chưa được review không nên nhận secret phát hành. Một script độc hại có thể in environment hoặc gửi token ra ngoài.
+Builds from forks or unreviewed pull requests must not receive release secrets. A malicious script could print the environment or exfiltrate tokens.
 
-### 15.3. Masking output
+### 15.3. Output Masking
 
-CI nên mask secret trong log, nhưng masking không thay thế việc tránh in secret. Encoding hoặc biến đổi giá trị có thể làm masking thất bại.
+CI should mask secrets in logs, yet masking does not replace avoiding printing secrets. Encoding or transforming values can defeat masking.
 
-### 15.4. Short-lived token
+### 15.4. Short-Lived Tokens
 
-Ưu tiên token có thời hạn ngắn và audience giới hạn thay cho access key dài hạn. Nếu nền tảng hỗ trợ workload identity federation, dùng nó để tránh lưu credential tĩnh trong CI.
+Prefer short-lived tokens with restricted audiences over long-lived access keys. If the platform supports workload identity federation, use it to avoid storing static credentials in CI.
 
-### 15.5. Signing key
+### 15.5. Signing Keys
 
-Private signing key không nên được tải xuống và lưu trên runner nếu có thể dùng signing service hoặc hardware-backed key. Pipeline chỉ gửi artifact digest tới signing service có authorization.
+Private signing keys should not be downloaded and stored on runners when a signing service or hardware-backed key can be used. The pipeline sends only the artifact digest to an authorized signing service.
 
 ## 16. Rotation
 
-Rotation là quá trình thay secret bằng giá trị mới theo lịch hoặc khi cần. Rotation giúp giảm thời gian một credential bị lộ có thể được sử dụng.
+Rotation is the process of replacing a secret with a new value on a schedule or on demand. Rotation limits the window during which an exposed credential can be used.
 
-Một quy trình rotation:
+A rotation workflow:
 
-1. Tạo credential mới ở hệ thống đích.
-2. Lưu credential mới trong secret manager.
-3. Cập nhật alias hoặc binding.
-4. Cho workload chuyển sang credential mới.
-5. Xác minh hoạt động và audit.
-6. Thu hồi credential cũ.
-7. Theo dõi lỗi từ client còn dùng giá trị cũ.
+1. Create a new credential in the target system.
+2. Store the new credential in the secret manager.
+3. Update the alias or binding.
+4. Transition workloads to the new credential.
+5. Verify operation and audit.
+6. Revoke the old credential.
+7. Monitor for errors from clients still using the old value.
 
-Ví dụ alias:
+Alias example:
 
 ~~~text
 secretRef("payment-api-key/current")
 ~~~
 
-Khi alias chuyển từ version 11 sang 12, source không cần thay đổi. Runtime có thể lấy version mới ở lần resolve tiếp theo.
+When the alias switches from version 11 to 12, source needs no changes. The runtime can pick up the new version on the next resolution.
 
-### 16.1. Overlap period
+### 16.1. Overlap Period
 
-Một số service cho phép hai credential cùng hợp lệ trong thời gian ngắn. Có thể dùng overlap để rollout an toàn:
+Some services allow two credentials to be valid simultaneously for a short window. Overlap enables safe rollout:
 
-- Tạo credential mới.
-- Triển khai workload dùng credential mới.
-- Xác nhận không còn request từ credential cũ.
-- Thu hồi credential cũ.
+- Create the new credential.
+- Deploy workloads using the new credential.
+- Confirm no requests arrive from the old credential.
+- Revoke the old credential.
 
-Không nên để overlap kéo dài vô hạn. Ghi rõ thời điểm kết thúc và kiểm tra client còn dùng credential cũ.
+Never let overlap periods last indefinitely. Record an explicit end time and check for clients still using the old credential.
 
-### 16.2. Rotation tự động
+### 16.2. Automated Rotation
 
-Rotation tự động giảm công việc thủ công nhưng cần xử lý:
+Automated rotation reduces manual effort but must address:
 
-- Secret manager và target service có đồng bộ không?
-- Workload refresh credential thế nào?
-- Connection pool có cần tái tạo không?
-- Request đang chạy có bị ảnh hưởng không?
-- Nếu rotation thất bại thì rollback ra sao?
-- Có alert khi credential sắp hết hạn không?
+- Are the secret manager and target service synchronized?
+- How do workloads refresh credentials?
+- Do connection pools need to be recreated?
+- Are in-flight requests affected?
+- If rotation fails, how does rollback work?
+- Are there alerts when credentials near expiration?
 
-## 17. Revocation và xử lý credential bị lộ
+## 17. Revocation and Handling Compromised Credentials
 
-Revocation là thu hồi quyền sử dụng secret. Nó cần được thực hiện khi credential bị lộ, người dùng rời tổ chức, service ngừng hoạt động hoặc quyền không còn cần thiết.
+Revocation withdraws permission to use a secret. It must be performed when a credential is exposed, a user leaves the organization, a service is decommissioned, or permissions are no longer required.
 
-Một incident response có thể gồm:
+An incident response may include:
 
-1. Xác định secret ID, version và phạm vi quyền.
-2. Thu hồi hoặc disable credential tại hệ thống đích.
-3. Rotate secret liên quan.
-4. Thu hồi token/session còn hiệu lực nếu cần.
-5. Tìm các workload và artifact đã dùng secret.
-6. Kiểm tra audit log và hoạt động bất thường.
-7. Xóa hoặc thay artifact, cache và config bị ảnh hưởng.
-8. Cập nhật binding và xác minh service.
-9. Ghi incident, nguyên nhân và biện pháp phòng ngừa.
+1. Identify secret ID, version, and permission scope.
+2. Revoke or disable the credential in the target system.
+3. Rotate related secrets.
+4. Revoke active tokens/sessions if needed.
+5. Locate workloads and artifacts that used the secret.
+6. Inspect audit logs and anomalous activity.
+7. Delete or replace affected artifacts, caches, and configs.
+8. Update bindings and verify services.
+9. Document the incident, root cause, and preventive measures.
 
-Nếu secret bị lộ trong repository, log hoặc artifact, cần giả định mọi người có quyền đọc các bản sao đó đều có thể đã nhìn thấy giá trị. Xóa bản hiển thị không thay thế revocation.
+If a secret is leaked in a repository, log, or artifact, assume anyone with read access to those copies may have seen the value. Deleting the visible copy does not substitute for revocation.
 
-## 18. Secret caching và thời gian tồn tại trong bộ nhớ
+## 18. Secret Caching and Memory Lifetime
 
-Đọc secret từ manager cho mỗi request có thể tăng latency và tải. Cache có thể cải thiện hiệu năng nhưng tạo ra thời gian secret cũ tiếp tục được sử dụng sau rotation hoặc revocation.
+Reading secrets from a manager on every request can increase latency and load. Caching improves performance yet creates a window where an old secret continues to be used after rotation or revocation.
 
-Cần xác định:
+Determine:
 
-- Cache ở process, worker hay connector?
-- TTL bao lâu?
-- Có refresh trước expiry không?
-- Làm sao invalidation khi revoke?
-- Có cache riêng theo tenant và identity không?
-- Secret có bị ghi vào disk hoặc snapshot không?
+- Is the cache at the process, worker, or connector level?
+- How long is the TTL?
+- Is there proactive refresh before expiry?
+- How does invalidation work upon revocation?
+- Are caches isolated by tenant and identity?
+- Can secrets be written to disk or snapshots?
 
-Với credential nhạy cảm, cache nên có TTL ngắn và được bảo vệ trong bộ nhớ. Nếu secret manager hỗ trợ notification hoặc version check, runtime có thể cập nhật sớm khi rotation.
+For sensitive credentials, caches should have short TTLs and be protected in memory. If the secret manager supports notifications or version checks, the runtime can update early on rotation.
 
-### 18.1. In-memory handling
+### 18.1. In-Memory Handling
 
-Ngôn ngữ và runtime có thể tạo nhiều bản sao chuỗi trong heap. Không phải lúc nào cũng có thể xóa chắc chắn từng bản sao ngay lập tức, đặc biệt với immutable string.
+Languages and runtimes may allocate multiple string copies on the heap. It is not always possible to reliably wipe every copy immediately, especially with immutable strings.
 
-Có thể giảm exposure bằng cách:
+Exposure can be reduced by:
 
-- Giữ secret trong scope ngắn.
-- Tránh copy không cần thiết.
-- Không giữ secret trong object dùng chung lâu dài.
-- Hạn chế heap dump và core dump.
-- Dùng API credential provider thay vì trả secret cho nhiều lớp.
-- Giải phóng buffer có thể xóa khi nền tảng hỗ trợ.
+- Keeping secrets in short scopes.
+- Avoiding unnecessary copies.
+- Not retaining secrets in long-lived shared objects.
+- Restricting heap dumps and core dumps.
+- Using credential provider APIs instead of passing raw secrets across layers.
+- Zeroing mutable buffers when supported by the platform.
 
-Không nên tuyên bố memory zeroization tuyệt đối nếu runtime không bảo đảm điều đó.
+Do not claim absolute memory zeroization if the runtime does not guarantee it.
 
-## 19. Secret và cache/build artifacts
+## 19. Secrets and Cache/Build Artifacts
 
-Secret không được xuất hiện trong:
+Secrets must not appear in:
 
-- Build cache.
-- Compiler intermediate output.
-- Container layer.
-- Package archive.
+- Build caches.
+- Compiler intermediate outputs.
+- Container layers.
+- Package archives.
 - Generated documentation.
-- Test report.
-- Crash dump.
-- CI artifact.
+- Test reports.
+- Crash dumps.
+- CI artifacts.
 
-Nếu một bước build cần secret để truy cập registry, secret chỉ nên có mặt trong environment của bước đó và không được truyền vào process con không cần quyền.
+If a build step needs a secret to access a registry, the secret should exist only in that step's environment and not be inherited by unprivileged child processes.
 
-Cache key cũng không nên chứa secret literal. Nếu cần phân vùng cache theo credential scope, dùng identity hoặc scope ID không nhạy cảm thay vì giá trị token.
+Cache keys must also omit literal secrets. If caches must be partitioned by credential scope, use non-sensitive identity or scope IDs instead of token values.
 
-## 20. Phân quyền theo môi trường
+## 20. Per-Environment Authorization
 
-Development, staging và production nên có secret riêng:
+Development, staging, and production should have separate secrets:
 
-| Môi trường | Ví dụ credential | Quyền |
+| Environment | Example credential | Permissions |
 |---|---|---|
-| Development | Sandbox API key | Dữ liệu giả lập |
-| Staging | Test service credential | Môi trường kiểm thử |
-| Production | Live API credential | Chỉ workload production được phê duyệt |
+| Development | Sandbox API key | Synthetic data |
+| Staging | Test service credential | Testing environment |
+| Production | Live API credential | Approved production workloads only |
 
-Không nên copy production secret sang máy developer để tiện debug. Nếu cần tái hiện lỗi, ưu tiên dữ liệu và credential test có phạm vi hạn chế.
+Do not copy production secrets to developer machines for debugging convenience. To reproduce bugs, prefer synthetic data and narrowly scoped test credentials.
 
-Deployment manifest nên tham chiếu secret theo environment binding. Runtime cần xác minh environment identity trước khi resolve.
+Deployment manifests should reference secrets via environment bindings. The runtime must verify environment identity before resolving.
 
-## 21. Secret và policy-as-code
+## 21. Secrets and Policy-as-Code
 
-Một DSL có thể khai báo secret binding hoặc policy, nhưng việc cấp quyền đọc secret cần được quản lý riêng.
+A DSL can declare secret bindings or policies, yet authority to read secrets must be governed separately.
 
-Ví dụ policy:
+Example policy:
 
 ~~~text
 policy paymentWorkerSecretAccess {
@@ -605,32 +605,32 @@ policy paymentWorkerSecretAccess {
 }
 ~~~
 
-Policy nên:
+Policies should:
 
-- Có owner và version.
-- Được review trước khi áp dụng.
-- Có test cho permit và deny.
-- Áp dụng least privilege.
-- Được audit khi thay đổi.
-- Không cho workload tự cấp quyền cho chính nó.
+- Have an owner and version.
+- Be reviewed before enforcement.
+- Have tests for both permit and deny.
+- Enforce least privilege.
+- Be audited on change.
+- Never allow a workload to grant permissions to itself.
 
-Nếu policy compiler tạo policy artifact, artifact đó cần được xác minh integrity và triển khai theo quy trình có thẩm quyền.
+If a policy compiler emits policy artifacts, those artifacts must be integrity-verified and deployed through an authorized process.
 
-## 22. Secret trong connector và external service
+## 22. Secrets in Connectors and External Services
 
-Connector là nơi secret thường được sử dụng để gọi database, API hoặc message broker.
+Connectors are where secrets are commonly used to call databases, APIs, or message brokers.
 
-Connector contract nên khai báo:
+A connector contract should declare:
 
-- Loại credential được hỗ trợ.
-- Secret reference hoặc identity provider.
-- Scope cần thiết.
-- Thời hạn credential.
-- Cách refresh.
-- Cách xử lý authentication failure.
-- Các header hoặc field cần redact.
+- Supported credential types.
+- Secret reference or identity provider.
+- Required scopes.
+- Credential lifetime.
+- Refresh mechanism.
+- Authentication failure handling.
+- Headers or fields to redact.
 
-Ví dụ:
+Example:
 
 ~~~text
 connector analyticsDatabase {
@@ -641,159 +641,159 @@ connector analyticsDatabase {
 }
 ~~~
 
-Nếu backend hỗ trợ workload identity, có thể không cần password tĩnh. Nếu buộc phải dùng credential, lấy nó qua secret provider và không đưa vào query text.
+If the backend supports workload identity, static passwords may not be needed at all. If a credential is required, fetch it through a secret provider and keep it out of query text.
 
-## 23. Secret và backup/disaster recovery
+## 23. Secrets and Backup/Disaster Recovery
 
-Backup secret manager cần bảo vệ tương đương hệ thống chính. Nếu backup không mã hóa hoặc quyền đọc quá rộng, nó trở thành một đường rò rỉ lớn.
+Secret manager backups require protection equivalent to the primary system. If backups are unencrypted or have overly broad read access, they become a major leak vector.
 
-Cần xác định:
+Determine:
 
-- Backup được mã hóa bằng key nào?
-- Ai có quyền restore?
-- Key encryption được backup và recovery thế nào?
-- Secret version history được giữ bao lâu?
-- Khi restore, secret đã revoke có được phục hồi nhầm không?
-- Có audit thao tác restore không?
+- Which key encrypts the backups?
+- Who is authorized to restore?
+- How are encryption keys backed up and recovered?
+- How long is secret version history retained?
+- Upon restore, could revoked secrets be accidentally resurrected?
+- Are restore operations audited?
 
-Disaster recovery cần cân bằng khả năng khôi phục với việc không hồi sinh credential đã bị thu hồi. Một quy trình restore có thể cần reconciliation với trạng thái credential hiện tại tại hệ thống đích.
+Disaster recovery must balance recoverability against not reviving revoked credentials. A restore procedure may need reconciliation with current credential states at target systems.
 
-## 24. Secret scanning và prevention
+## 24. Secret Scanning and Prevention
 
-Secret scanning tìm giá trị có dạng credential trong source, commit, artifact hoặc log.
+Secret scanning searches for credential-like values in source, commits, artifacts, or logs.
 
-Có thể tích hợp:
+Integrations can include:
 
-- Pre-commit scanner.
+- Pre-commit scanners.
 - Repository push protection.
-- CI secret scan.
-- Container/image scan.
-- Artifact scan.
+- CI secret scans.
+- Container/image scans.
+- Artifact scans.
 - Log scanning.
-- Periodic scan lịch sử repository.
+- Periodic scans of repository history.
 
-Scanner có thể phát hiện false positive và không nhận diện mọi định dạng secret. Vì vậy, cần quy trình triage và không xem scan sạch là bằng chứng tuyệt đối không có secret.
+Scanners can produce false positives and do not recognize every secret format. Therefore, maintain a triage process and never treat a clean scan as absolute proof of no secrets.
 
-### 24.1. Test marker
+### 24.1. Test Markers
 
-Trong test, dùng giá trị giả có marker riêng để xác nhận redaction:
+In tests, use a fake value with a distinct marker to verify redaction:
 
 ~~~text
 TEST_SECRET_MARKER_9f4a2
 ~~~
 
-Chạy qua compiler error, runtime exception, trace và CI log; xác nhận marker không xuất hiện trong output được lưu.
+Run it through compiler errors, runtime exceptions, traces, and CI logs; verify the marker never appears in stored output.
 
-Không dùng credential thật để kiểm tra masking.
+Never use real credentials to test masking.
 
-## 25. Kiểm thử bảo vệ bí mật
+## 25. Testing Secret Protection
 
-Các lớp kiểm thử có thể gồm:
+Testing layers may include:
 
-### 25.1. Source scanning test
+### 25.1. Source Scanning Tests
 
-Kiểm tra source và generated file không chứa secret literal hoặc pattern credential bị cấm.
+Verify source and generated files contain no literal secrets or forbidden credential patterns.
 
-### 25.2. Authorization test
+### 25.2. Authorization Tests
 
-Principal không có quyền phải bị từ chối khi resolve secret. Kiểm tra cả trường hợp sửa reference trong DSL.
+Unauthorized principals must be denied when resolving secrets. Test modifying references inside the DSL as well.
 
-### 25.3. Tenant isolation test
+### 25.3. Tenant Isolation Tests
 
-Workload tenant A không thể resolve secret của tenant B qua alias, path, cache hoặc connector.
+Tenant A workloads must not resolve tenant B secrets via aliases, paths, caches, or connectors.
 
-### 25.4. Log redaction test
+### 25.4. Log Redaction Tests
 
-Đưa test marker qua các đường error, debug, HTTP logging, trace và workflow history. Xác nhận marker không bị lưu.
+Pass test markers through error, debug, HTTP logging, trace, and workflow history paths. Confirm markers are never persisted.
 
-### 25.5. Rotation test
+### 25.5. Rotation Tests
 
-Đổi alias sang version mới và xác nhận workload chuyển sang credential mới; credential cũ được thu hồi theo kế hoạch.
+Switch an alias to a new version and verify workloads transition to the new credential; verify the old credential is revoked on schedule.
 
-### 25.6. Revocation test
+### 25.6. Revocation Tests
 
-Thu hồi credential và xác nhận request mới không còn dùng được nó, kể cả qua cache sau thời gian invalidation được công bố.
+Revoke a credential and verify new requests can no longer use it, including through caches after the published invalidation window.
 
-### 25.7. Artifact inspection
+### 25.7. Artifact Inspection
 
-Quét generated source, bytecode, package, image layer và build cache bằng secret marker giả.
+Scan generated source, bytecode, packages, image layers, and build caches using fake secret markers.
 
-### 25.8. CI isolation test
+### 25.8. CI Isolation Tests
 
-Xác nhận pull request không tin cậy không nhận secret phát hành và log không in environment credential.
+Verify untrusted pull requests receive no release secrets and logs do not print environment credentials.
 
-### 25.9. Recovery test
+### 25.9. Recovery Tests
 
-Khôi phục backup trong môi trường thử nghiệm và xác nhận credential đã revoke không được tái kích hoạt ngoài ý muốn.
+Restore backups in a test environment and confirm revoked credentials are not unintentionally reactivated.
 
-## 26. Những lỗi thiết kế thường gặp
+## 26. Common Design Mistakes
 
-### Ghi secret trực tiếp trong DSL
+### Writing Secrets Directly in the DSL
 
-Source control và code review trở thành nơi lưu credential. Dùng secret reference và secret manager.
+Source control and code reviews become credential stores. Use secret references and a secret manager.
 
-### Xem reference là authorization
+### Treating References as Authorization
 
-Caller đổi tên secret để thử đọc resource khác. Kiểm tra quyền trên secret manager mỗi lần resolve.
+Callers change the secret name to attempt reading another resource. Check permissions in the secret manager on every resolution.
 
-### Dùng chung credential cho nhiều workload
+### Sharing Credentials Across Workloads
 
-Khó truy vết và thu hồi. Cấp identity và credential riêng theo service, environment và tenant.
+Hard to trace and revoke. Issue separate identities and credentials per service, environment, and tenant.
 
-### Resolve secret trong compile-time
+### Resolving Secrets at Compile Time
 
-Giá trị có thể bị nhúng vào artifact hoặc cache. Resolve runtime secret khi workload thực sự cần.
+Values can be embedded in artifacts or caches. Resolve runtime secrets when the workload actually needs them.
 
-### Ghi token vào workflow history
+### Writing Tokens into Workflow History
 
-Secret tồn tại lâu hơn cần thiết và có thể lộ qua UI hoặc backup. Lưu reference hoặc handle.
+Secrets persist longer than needed and can leak via UIs or backups. Store references or handles.
 
-### Chỉ dựa vào log masking mặc định
+### Relying Only on Default Log Masking
 
-Custom connector hoặc exception có thể in secret theo cách khác. Kiểm thử redaction ở mọi đường output.
+Custom connectors or exceptions can print secrets differently. Test redaction across all output paths.
 
-### Rotation nhưng không thu hồi credential cũ
+### Rotating Without Revoking Old Credentials
 
-Hai credential cùng có hiệu lực vô thời hạn. Có overlap period và deadline thu hồi rõ ràng.
+Two credentials remain valid indefinitely. Enforce explicit overlap periods and revocation deadlines.
 
-### Cache secret quá lâu
+### Caching Secrets Too Long
 
-Credential cũ tiếp tục được sử dụng sau revoke. TTL ngắn, refresh và invalidation có kiểm soát.
+Old credentials continue to work after revocation. Use short TTLs, refresh, and controlled invalidation.
 
-### Đưa secret vào container build argument
+### Passing Secrets via Container Build Arguments
 
-Giá trị có thể còn trong layer hoặc build metadata. Dùng secret mount hoặc workload identity.
+Values can remain in layers or build metadata. Use secret mounts or workload identity.
 
-### Cấp production secret cho mọi CI job
+### Granting Production Secrets to All CI Jobs
 
-Script không tin cậy có thể lấy credential. Cấp secret theo job và chỉ cho pipeline được phê duyệt.
+Untrusted scripts can extract credentials. Scope secrets per job and only for approved pipelines.
 
-### Cho rằng xóa file là đã xử lý secret lộ
+### Assuming File Deletion Resolves Leaked Secrets
 
-Git history, fork, log và artifact có thể vẫn chứa giá trị. Revoke/rotate trước, sau đó xử lý bản sao.
+Git history, forks, logs, and artifacts may still retain the value. Revoke/rotate first, then scrub copies.
 
-## 27. Quy trình quản lý secret cho DSL
+## 27. Secret Management Process for a DSL
 
-Một quy trình vận hành có thể gồm:
+An operational process may include:
 
-1. **Kiểm kê secret.** Liệt kê credential theo application, environment, tenant và owner.
-2. **Phân loại.** Xác định mục đích, độ nhạy cảm, quyền và thời hạn.
-3. **Chọn secret manager.** Dùng kho lưu trữ có encryption, policy, version và audit.
-4. **Thiết kế reference.** Source chỉ chứa alias hoặc resource ID.
-5. **Cấp workload identity.** Mỗi service nhận identity riêng và quyền tối thiểu.
-6. **Resolve ở runtime.** Lấy credential gần thời điểm sử dụng.
-7. **Bảo vệ dữ liệu trung gian.** Không ghi secret vào artifact, state, cache hoặc log.
-8. **Thiết lập rotation.** Có lịch, overlap period và thu hồi credential cũ.
-9. **Thiết lập revocation.** Có quy trình khẩn cấp khi secret bị lộ.
-10. **Audit.** Ghi ai đọc hoặc thay đổi secret mà không ghi giá trị.
-11. **Scan và test.** Quét repository, artifact, image và log.
-12. **Review định kỳ.** Xác nhận owner, quyền và credential còn cần thiết.
+1. **Inventory secrets.** List credentials by application, environment, tenant, and owner.
+2. **Classify.** Determine purpose, sensitivity, permissions, and lifetime.
+3. **Select a secret manager.** Use a store with encryption, policies, versioning, and auditing.
+4. **Design references.** Source holds only aliases or resource IDs.
+5. **Assign workload identities.** Each service gets a distinct identity and minimal permissions.
+6. **Resolve at runtime.** Fetch credentials close to usage time.
+7. **Protect intermediate data.** Keep secrets out of artifacts, state, caches, and logs.
+8. **Establish rotation.** Define schedules, overlap periods, and old-credential revocation.
+9. **Establish revocation.** Maintain an emergency procedure for exposed secrets.
+10. **Audit.** Record who read or modified secrets without recording values.
+11. **Scan and test.** Scan repositories, artifacts, images, and logs.
+12. **Review periodically.** Confirm owners, permissions, and whether credentials are still needed.
 
-Mỗi secret nên có owner, purpose, scope, expiry/rotation policy và contact xử lý incident. Secret không có owner hoặc không rõ mục đích cần được điều tra và loại bỏ an toàn.
+Every secret should have an owner, purpose, scope, expiry/rotation policy, and incident contact. Ownerless secrets or those without clear purpose should be investigated and safely removed.
 
-## 28. Ví dụ end-to-end: workflow gọi payment service
+## 28. End-to-End Example: Workflow Calling a Payment Service
 
-Giả sử một workflow DSL cần gọi payment API trong môi trường production.
+Suppose a DSL workflow needs to call a payment API in production.
 
 Workflow:
 
@@ -827,59 +827,59 @@ when principal.workload == "payment-worker"
   and principal.environment == "production"
 ~~~
 
-Luồng thực thi:
+Execution flow:
 
-1. Workflow artifact được xác minh trước khi load.
-2. Worker nhận job và workload identity từ platform.
-3. Runtime kiểm tra identity và tenant context.
-4. Connector yêu cầu secret manager resolve secret reference.
-5. Secret manager kiểm tra policy và cấp credential hiện hành.
-6. Connector gọi payment API qua TLS.
-7. Runtime không ghi credential vào workflow state hoặc log.
-8. Audit ghi secret ID, version, principal và request ID.
-9. Khi rotation, alias chuyển sang version mới và worker refresh credential.
-10. Credential cũ được thu hồi sau overlap period.
+1. The workflow artifact is verified before loading.
+2. The worker receives the job and workload identity from the platform.
+3. The runtime verifies identity and tenant context.
+4. The connector asks the secret manager to resolve the secret reference.
+5. The secret manager checks policy and issues the current credential.
+6. The connector calls the payment API over TLS.
+7. The runtime does not write the credential into workflow state or logs.
+8. Audit logs record secret ID, version, principal, and request ID.
+9. On rotation, the alias moves to the new version and the worker refreshes the credential.
+10. The old credential is revoked after the overlap period.
 
-Nếu token bị lộ, operator thu hồi credential, kiểm tra audit, tạo version mới và xác minh worker đã chuyển sang credential mới. Source workflow không cần chứa hoặc thay đổi giá trị secret.
+If the token is exposed, operators revoke the credential, inspect audit logs, create a new version, and verify workers have switched to the new credential. The workflow source does not need to contain or change the secret value.
 
-## 29. Checklist câu hỏi khi thiết kế
+## 29. Design Checklist Questions
 
-**Inventory và ownership**
+**Inventory and Ownership**
 
-- Secret nào được sử dụng bởi compiler, build, runtime và connector?
-- Ai là owner và secret phục vụ mục đích nào?
-- Có credential dùng chung giữa môi trường hoặc tenant không?
+- Which secrets are used by the compiler, build, runtime, and connectors?
+- Who is the owner and what purpose does each secret serve?
+- Are any credentials shared across environments or tenants?
 
-**Storage và access**
+**Storage and Access**
 
-- Secret được lưu ở đâu và mã hóa thế nào?
-- Workload identity được xác minh ra sao?
-- Có least privilege và short-lived credential không?
-- Reference có thể bị caller sửa để truy cập secret khác không?
+- Where are secrets stored and how are they encrypted?
+- How is workload identity verified?
+- Are least privilege and short-lived credentials enforced?
+- Can a caller alter a reference to access a different secret?
 
 **Lifecycle**
 
-- Rotation diễn ra theo lịch hay theo sự kiện?
-- Credential cũ được thu hồi khi nào?
-- Có quy trình khẩn cấp khi secret bị lộ không?
-- Backup restore có thể hồi sinh secret đã revoke không?
+- Does rotation happen on a schedule or per event?
+- When are old credentials revoked?
+- Is there an emergency procedure if a secret leaks?
+- Can backup restores resurrect revoked secrets?
 
 **Exposure**
 
-- Secret có thể xuất hiện trong source, artifact, cache hoặc workflow history không?
-- Compiler, connector và CI log có redaction không?
-- Debugger, trace và crash dump có chứa credential không?
+- Can secrets appear in source, artifacts, caches, or workflow history?
+- Do compilers, connectors, and CI logs apply redaction?
+- Do debuggers, traces, and crash dumps contain credentials?
 
 **Verification**
 
-- Có secret scanning và marker-based redaction test không?
-- Có kiểm tra tenant isolation và authorization không?
-- Có rotation, revocation và recovery test không?
+- Are secret scanning and marker-based redaction tests in place?
+- Are tenant isolation and authorization tested?
+- Are rotation, revocation, and recovery tested?
 
-## 30. Kết luận
+## 30. Conclusion
 
-Bảo vệ bí mật trong hệ sinh thái DSL là quản lý toàn bộ vòng đời credential từ lúc tạo tới khi thu hồi. DSL source nên tham chiếu secret bằng định danh; secret manager chịu trách nhiệm lưu trữ, version, authorization và audit; runtime dùng workload identity để resolve credential đúng phạm vi và gần thời điểm sử dụng.
+Protecting secrets in a DSL ecosystem means managing the full credential lifecycle from creation through revocation. DSL source should reference secrets by identifier; the secret manager handles storage, versioning, authorization, and auditing; the runtime uses workload identity to resolve appropriately scoped credentials close to usage time.
 
-Secret cần được tách theo môi trường, tenant và workload; cấp quyền tối thiểu; ưu tiên credential ngắn hạn; và không để giá trị xuất hiện trong generated artifact, workflow history, cache, log hoặc CI output. Rotation và revocation phải có quy trình rõ ràng, bao gồm xử lý các bản sao đã tồn tại khi secret bị lộ.
+Secrets must be separated by environment, tenant, and workload; granted minimal permissions; favor short-lived credentials; and never appear in generated artifacts, workflow history, caches, logs, or CI outputs. Rotation and revocation must have explicit processes, including handling existing copies when a secret leaks.
 
-Một thiết kế an toàn kết hợp secret reference, workload identity, secret manager, least privilege, redaction, scanning, audit và kiểm thử. Khi những kiểm soát này được thực thi ở đúng trust boundary, DSL có thể gọi service và xử lý dữ liệu cần thiết mà không biến source code hoặc artifact thành nơi lưu trữ credential.
+A secure design combines secret references, workload identity, a secret manager, least privilege, redaction, scanning, auditing, and testing. When these controls are enforced at the proper trust boundaries, a DSL can call services and process required data without turning source code or artifacts into credential stores.

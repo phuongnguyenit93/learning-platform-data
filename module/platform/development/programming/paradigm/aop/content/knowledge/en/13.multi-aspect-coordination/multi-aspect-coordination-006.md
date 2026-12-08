@@ -1,55 +1,55 @@
-# Thiết kế thứ tự tường minh thay vì dựa vào chi tiết triển khai
+# Designing Explicit Ordering Instead of Relying on Implementation Details
 
-## 1. Vấn đề: khi nhiều aspect cùng can thiệp vào một điểm
+## 1. Problem: when multiple aspects intervene at the same point
 
-Trong **Aspect-Oriented Programming (AOP)**, một **join point** được pointcut chọn có thể đồng thời phù hợp với nhiều aspect. Chẳng hạn một lời gọi xử lý đơn hàng có thể cần tracing, đo latency, retry lỗi tạm thời, caching, audit, kiểm tra quyền và quản lý tài nguyên. Không phải chỉ cần từng advice **đúng khi chạy riêng** là cả hệ thống sẽ đúng khi ghép chúng lại: **thứ tự phối hợp** có thể thay đổi những điều mà mỗi advice quan sát, thời điểm nó chạy, số lần target được thực thi và kết quả cuối cùng.
+In **Aspect-Oriented Programming (AOP)**, a **join point** selected by a pointcut can simultaneously match multiple aspects. For instance, an order-processing call may need tracing, latency measurement, transient-failure retries, caching, auditing, authorization checks, and resource management. Each advice merely being **correct in isolation** does not ensure the system is right when combined: **coordination order** can change what each advice observes, when it runs, how many times the target executes, and the final result.
 
-Giả sử hai advice đều hoạt động khi dùng riêng:
+Suppose two advices each work properly on their own:
 
-- `Retry` có thể tiếp tục vào target nhiều lần khi gặp một loại lỗi tạm thời.
-- `Metrics` đếm các lần gọi và đo khoảng thời gian.
+- `Retry` can re-enter the target multiple times upon encountering a transient error type.
+- `Metrics` counts calls and measures elapsed duration.
 
-Nếu Metrics nằm **bên ngoài** Retry, nó có thể đo một **logical operation** gồm tất cả attempts và backoff. Nếu Metrics nằm **bên trong** Retry, nó có thể chạy **mỗi attempt**. Cả hai thiết kế đều có thể hợp lý, nhưng mang **nghĩa khác nhau**.
+If Metrics sits **outside** Retry, it can measure one **logical operation** spanning all attempts and backoff. If Metrics sits **inside** Retry, it can run **per attempt**. Both designs can be valid, yet they carry **different meanings**.
 
-Bởi vậy, trọng tâm bài học là:
+Hence, the core principle of this lesson is:
 
-> **Định nghĩa quan hệ thứ tự bằng yêu cầu ngữ nghĩa có thể kiểm chứng, khai báo quan hệ ấy rõ ràng, và thất bại sớm nếu nhiều advice không thể được sắp thành một chuỗi nhất quán. Không dựa vào tên class, thứ tự khai báo, thứ tự quét package, cấu trúc collection hay tình cờ của classloader.**
+> **Define ordering relationships via verifiable semantic requirements, declare those relationships explicitly, and fail early if multiple advices cannot be arranged into a consistent chain. Never rely on class names, declaration order, package scan order, collection layout, or classloader accidents.**
 
-### Mục tiêu
+### Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **thứ tự advice**, **thứ tự aspect instance được tạo**, **thứ tự đăng ký**, **thứ tự weaving** và **thứ tự sự kiện runtime**.
-2. Hiểu cách nhiều around advice **lồng nhau** và vì sao hành vi trước, sau, lỗi và `finally` có thứ tự khác nhau.
-3. Xây **quan hệ ràng buộc tường minh** như `Trace bao ngoài Retry`, `Retry bao ngoài MetricAttempt` theo mục tiêu đo.
-4. Thiết kế precedence bằng **priority**, **partial order/đồ thị phụ thuộc**, **nhóm concern** và chính sách xử lý tie/cycle.
-5. Phân tích tình huống phức tạp: retry, cache, authorization, transaction, audit, short-circuit, error handling, async completion và nested calls.
-6. Tránh các lỗi như dựa vào thứ tự reflection, load class, tên file hay trật tự các phần tử trong `HashMap`.
-7. Chạy chương trình **Java 17** hoàn chỉnh, tự sắp chuỗi interceptors với priority rõ ràng và cho thấy metric “mỗi attempt” khác metric “mỗi logical call”.
-8. Kiểm thử cấu hình thứ tự theo cả **success, failure, skip, retry, concurrency và bất đồng bộ**.
+1. Distinguish **advice order**, **aspect instantiation order**, **registration order**, **weaving order**, and **runtime event order**.
+2. Understand how multiple around advices **nest** and why before, after, error, and `finally` behaviors have different orderings.
+3. Build **explicit constraint relationships** such as `Trace wraps Retry` and `Retry wraps MetricAttempt` according to measurement goals.
+4. Design precedence using **priorities**, **partial orders / dependency graphs**, **concern groups**, and tie/cycle handling policies.
+5. Analyze complex scenarios: retry, cache, authorization, transactions, audit, short-circuiting, error handling, async completion, and nested calls.
+6. Avoid pitfalls like relying on reflection order, class loading order, file names, or `HashMap` iteration order.
+7. Run a complete **Java 17** program that orders an interceptor chain via explicit priorities and shows how “per attempt” metrics differ from “per logical call” metrics.
+8. Test ordering configurations across **success, failure, skip, retry, concurrency, and async**.
 
-Phạm vi là **AOP cơ bản và nâng cao nói chung**. Cú pháp đặt precedence, quy tắc mặc định và ý nghĩa priority cụ thể **không giống nhau giữa mọi AOP engine**. Các ví dụ thứ tự trong bài sử dụng **chính sách được định nghĩa tường minh**, không áp nó như một chuẩn của mọi công cụ.
+Scope is **foundational and advanced AOP in general**. Specific precedence syntax, defaults, and numeric priority meanings **differ across AOP engines**. Ordering examples in this lesson use **explicitly defined policies** rather than imposing them as a standard for all tools.
 
-## 2. Những loại thứ tự không được đánh đồng
+## 2. Kinds of order that must not be equated
 
-Một rule đặt **aspect A ở ngoài B** không đồng nghĩa mọi dòng log của A phải xuất hiện trước B. Để thiết kế một thứ tự **tường minh**, trước tiên tách các cấp sau:
+A rule placing **aspect A outside B** does not mean every log line of A must appear before B. To design an **explicit** order, first separate these levels:
 
-| Thứ tự | Dữ liệu đang nói tới | Có thể dùng làm hợp đồng precedence? |
+| Order | Subject being discussed | Usable as a precedence contract? |
 | --- | --- | --- |
-| **Source/khởi tạo** | Thứ tự file, class declaration, tạo instance | Không tự bảo đảm thứ tự advice |
-| **Đăng ký** | Interceptor được thêm vào registry theo thứ tự nào | Chỉ khi API công bố quy tắc sắp xếp |
-| **Build/weaving** | Trình biên dịch/bộ dệt xử lý các input theo thứ tự nào | Có thể ảnh hưởng artifact, không mặc định quyết định runtime nesting |
-| **Aspect precedence / advice order** | Quan hệ bắt buộc giữa những lớp advice được chọn | Là đối tượng cần đặc tả theo engine, kể cả advice khác loại |
-| **Runtime events** | Trình tự enter, return, throw, finally, short-circuit và retry | Hệ quả của thứ tự kết hợp **cùng** luồng điều khiển |
-| **Business effects** | Quyền, giao dịch, ghi dữ liệu, commit, phát sự kiện | Không được suy từ vị trí một log đơn lẻ |
+| **Source / instantiation** | File order, class declaration, instance creation | Does not guarantee advice order on its own |
+| **Registration** | Order interceptors are added to a registry | Only if the API publishes a sorting rule |
+| **Build / weaving** | Order compiler/weaver processes inputs | May affect artifacts, does not by default determine runtime nesting |
+| **Aspect precedence / advice order** | Mandatory relation among selected advice layers | The subject to specify per engine, including across advice kinds |
+| **Runtime events** | Sequence of enter, return, throw, finally, short-circuit, and retry | Consequence of composition order **plus** control flow |
+| **Business effects** | Permissions, transactions, data writes, commits, event emission | Cannot be inferred from a single log's position |
 
-**Coverage khác order.** Dù precedence được mô tả chính xác, advice vẫn không chạy nếu pointcut không khớp, join point ngoài weaving scope, caller bỏ qua proxy, điều kiện runtime sai hoặc một advice ở ngoài không gọi continuation. Sửa thứ tự không chữa được việc chọn sai tập điểm hay sai đường gọi.
+**Coverage differs from order.** Even when precedence is specified accurately, an advice still will not run if its pointcut does not match, the join point lies outside weaving scope, the caller bypasses the proxy, a runtime condition is false, or an outer advice skips the continuation. Fixing order never fixes selecting the wrong set of points or the wrong call path.
 
-Tương tự, với before, after-returning, after-throwing, finally và around, ý nghĩa của “trước” hoặc “sau” gắn với **ranh giới cụ thể**. Cần kiểm thử trên cả normal return, exception và short-circuit; không xem thứ tự từng xuất hiện trong một lần chạy là cam kết của công cụ AOP.
+Likewise, for before, after-returning, after-throwing, finally, and around, the meaning of “before” or “after” is tied to a **specific boundary**. Test across normal return, exception, and short-circuiting; never treat an order seen in one run as a guarantee of the AOP tool.
 
-## 3. Mô hình nền tảng: thứ tự bao ngoài và bao trong
+## 3. Foundational model: outer and inner order
 
-Giả sử có hai around advice A và B. Ta tuyên bố **A bao ngoài B**:
+Suppose we have two around advices A and B. We declare **A wraps outside B**:
 
 ~~~text
 caller
@@ -74,7 +74,7 @@ A.after
 caller
 ~~~
 
-Nếu target trả bình thường, cả A và B gọi `proceed` đúng một lần, thứ tự quan sát:
+If target returns normally and both A and B call `proceed` once, the observed order is:
 
 ~~~text
 A before
@@ -84,11 +84,11 @@ B after
 A after
 ~~~
 
-**Nhận xét cốt lõi:** *Before ở tầng ngoài chạy trước before tầng trong, nhưng after ở tầng ngoài chạy sau after tầng trong.* Vì vậy một rule “aspect A ưu tiên trước B” cần làm rõ nó nói về **nesting/precedence** chứ không phải mọi dòng log của A đều đứng trước mọi dòng log của B.
+**Core observation:** *Outer `before` runs before inner `before`, whereas outer `after` runs after inner `after`.* Thus a rule “aspect A takes precedence before B” must clarify that it refers to **nesting/precedence**, not that every log line of A precedes every log line of B.
 
-### 3.1. Trên đường lỗi
+### 3.1. On the error path
 
-Nếu target ném `E` và cả hai advice chỉ ghi nhận rồi ném lại:
+If target throws `E` and both advices simply log and rethrow:
 
 ~~~text
 A before
@@ -101,9 +101,9 @@ A finally
 CALLER receives E
 ~~~
 
-Nếu B **bắt E rồi trả fallback**, A có thể chỉ thấy **normal return**. Nếu B biến đổi E thành lỗi E2, A thấy E2. **Lỗi quan sát ở advice ngoài có thể đã được advice trong chuyển đổi.** Do đó thứ tự là một phần của hợp đồng error semantics.
+If B **catches E and returns a fallback**, A may only see a **normal return**. If B transforms E into error E2, A sees E2. **Errors observed in outer advice may already have been transformed by inner advice.** Therefore order is part of the error semantics contract.
 
-### 3.2. Nếu advice ngoài không gọi `proceed`
+### 3.2. When outer advice does not call `proceed`
 
 ~~~text
 A around:
@@ -112,11 +112,11 @@ A around:
     return proceed()
 ~~~
 
-Khi `cacheHit=true`, B và target có thể **không chạy**. Không có nghĩa B sai priority; B đơn giản chưa nhận occurrence ở nhánh này.
+When `cacheHit=true`, B and target may **not run**. This does not mean B has the wrong priority; B simply never received an occurrence on this branch.
 
-Nếu B là kiểm tra quyền **bắt buộc** và nằm trong một cache có thể return sớm, đó có thể là lỗi kiến trúc nghiêm trọng. Cần thiết kế sao cho policy bắt buộc không thể bị bỏ qua hoặc được bảo vệ ở trusted boundary độc lập.
+If B is a **mandatory** authorization check sitting inside a cache that can return early, that can be a critical architectural flaw. Design so mandatory policies cannot be skipped or are enforced at an independent trusted boundary.
 
-### 3.3. Nếu advice gọi tiếp nhiều lần
+### 3.3. When advice calls next multiple times
 
 ~~~text
 A around retry:
@@ -127,23 +127,23 @@ A around retry:
             maybeRetry()
 ~~~
 
-Nếu B nằm trong A, **B có thể chạy theo mỗi attempt**. Nếu B nằm ngoài A, B có thể chỉ chạy **một lần cho logical operation**. Ngữ nghĩa này cũng phụ thuộc engine có cho phép gọi continuation nhiều lần hay không và việc inner advice được tái chạy như thế nào. Không tự áp dụng pseudocode retry cho mọi engine.
+If B sits inside A, **B can run per attempt**. If B sits outside A, B may run **once for the logical operation**. This semantics also depends on whether the engine permits invoking the continuation multiple times and how inner advices are re-executed. Never apply retry pseudocode blindly to every engine.
 
-## 4. Viết mục tiêu ngữ nghĩa trước khi đặt priority
+## 4. Write semantic goals before setting priorities
 
-Một thiết kế tốt không bắt đầu bằng “cho aspect X priority 1, Y priority 2” khi chưa biết **vì sao**.
+A good design does not start with “give aspect X priority 1, Y priority 2” before knowing **why**.
 
-Thay vào đó, viết requirement có thể test:
+Instead, write testable requirements:
 
-- “Trace tổng đo từ lúc caller đi vào boundary tới khi retry kết thúc.”
-- “Metric `attempts` tăng một lần cho mỗi lần target được thử.”
-- “Authorization phải được kiểm tra trước khi bất kỳ đường nào tạo side effect nhạy cảm.”
-- “Audit thành công chỉ được ghi sau khi điều kiện xác nhận thành công được thỏa, không chỉ khi target return tạm thời.”
-- “Cache hit có được tính là một request logic hay một target invocation?”
-- “Cleanup span xảy ra cả success và failure; với async phải theo task completion nếu span được định nghĩa end-to-end.”
-- “Lỗi của telemetry không được che lỗi nghiệp vụ nếu telemetry được công bố là best effort.”
+- “Total trace measures from caller entering the boundary until retry ends.”
+- “Metric `attempts` increments once per target attempt.”
+- “Authorization must be checked before any path can cause sensitive side effects.”
+- “Audit success is recorded only after confirmation conditions hold, not merely upon temporary target return.”
+- “Does a cache hit count as a logical request or a target invocation?”
+- “Span cleanup runs on both success and failure; for async, follows task completion if the span is defined end-to-end.”
+- “Telemetry errors must not mask business errors if telemetry is declared best-effort.”
 
-Sau đó mới dịch thành quan hệ:
+Only then translate into relations:
 
 ~~~text
 TraceTotal OUTER_THAN Retry
@@ -151,62 +151,62 @@ Retry OUTER_THAN MetricPerAttempt
 Authorization OUTER_THAN CacheWithEarlyReturn
 ~~~
 
-Đây là **cú pháp biểu diễn quan hệ**, không phải cú pháp cấu hình của bất kỳ công cụ nào. Trong một hệ thống thật, vài ràng buộc có thể được giải quyết bằng ordering, còn vài ràng buộc liên quan bảo mật/commit phải được thực hiện tại boundary tường minh hơn.
+This is **a relation representation notation**, not configuration syntax of any tool. In a real system, some constraints are solved by ordering, while security/commit constraints may need enforcement at more explicit boundaries.
 
-### 4.1. Tách “bắt buộc chạy” khỏi “chạy theo thứ tự”
+### 4.1. Separate “must run” from “runs in order”
 
-Nếu requirement là “authorization không bao giờ bị bỏ qua”, chỉ đặt Authorization ngoài Cache **chưa chứng minh** toàn bộ ứng dụng được bảo vệ: direct target call, self-invocation qua một proxy hoặc một entry point khác có thể bypass cả hai. Cần bảo vệ ở biên tin cậy và có negative tests.
+If the requirement is “authorization is never bypassed”, simply placing Authorization outside Cache **does not prove** the entire application is protected: direct target calls, self-invocation past a proxy, or another entry point can bypass both. Enforce at a trusted boundary and add negative tests.
 
-Nếu requirement là “audit ghi sau commit”, chỉ đặt Audit vào sau body của method chưa đủ nếu commit có thể xảy ra muộn hơn hoặc future mới báo hoàn tất về sau. Thứ tự advice phải kết hợp với **định nghĩa đúng của sự kiện hoàn thành**.
+If the requirement is “audit logs after commit”, placing Audit after the method body is insufficient if commit occurs later or a future reports completion later. Advice order must pair with the **correct definition of the completion event**.
 
-### 4.2. Cần đặt tên metric theo phạm vi
+### 4.2. Name metrics by scope
 
-Hai cái tên rõ nghĩa:
-- `logical_operation_duration`: bao retry, backoff và sự kiện hoàn thành đã xác định.
-- `attempt_duration`: đo mỗi lượt target attempt.
+Two clear names:
+- `logical_operation_duration`: includes retries, backoff, and defined completion events.
+- `attempt_duration`: measures each target attempt.
 
-Nếu đều đặt `duration`, khi đổi thứ tự retry và metric mà dashboard không đổi tên, những số liệu trước/sau không còn so sánh đúng về semantics.
+If both are named `duration`, changing retry and metric order without renaming dashboards renders before/after numbers semantically incomparable.
 
-## 5. Các cách khai báo precedence tường minh
+## 5. Ways to declare explicit precedence
 
-### 5.1. Thứ tự tổng bằng một danh sách đã sắp
+### 5.1. Total order via an ordered list
 
-Nếu chỉ có vài interceptors tại một boundary, có thể khai báo:
+When only a few interceptors apply at one boundary, you can declare:
 
 ~~~text
 outermost -> [TraceTotal, Authorization, Retry, MetricPerAttempt] -> target
 ~~~
 
-Ưu điểm: dễ review và tạo test. Đánh đổi: khi có nhiều aspect độc lập và module mở rộng, danh sách toàn cục dài, dễ có phụ thuộc không mong muốn.
+Pros: easy to review and test. Trade-off: with many independent aspects and growing modules, a global list grows long and encourages unwanted coupling.
 
-**Chú ý:** thứ tự danh sách chỉ có ý nghĩa nếu **composition API thật sự quy định** “phần tử đầu là ngoài cùng” hoặc “phần tử đầu chạy trước”. Tài liệu hóa quy tắc và test, không phó mặc cho helper constructor.
+**Note:** list order only means something if **the composition API actually specifies** “first element is outermost” or “first element runs first”. Document the rule and test it rather than leaving it to helper constructors.
 
-### 5.2. Priority bằng số hoặc thứ hạng
+### 5.2. Numeric priority or rank
 
-Một chính sách nội bộ có thể quy định:
+An internal policy might define:
 
 ~~~text
-priority thấp hơn = lớp ngoài hơn
+lower priority number = outer layer
 TraceTotal:        10
 Authorization:     20
 Retry:             30
 MetricPerAttempt:  40
 ~~~
 
-Đây là **chính sách tùy định nghĩa trong bài học**. Một engine khác có thể hiểu số lớn hơn là ưu tiên cao hơn hoặc sắp thứ tự before và after khác nhau.
+This is **an arbitrary policy defined for this lesson**. Another engine may treat larger numbers as higher priority or sort `before` and `after` differently.
 
-Cần xác định:
-1. Độ ưu tiên nhỏ/lớn tương ứng **outer/inner** hay chỉ “được xem xét trước”?
-2. Cấu hình priority trùng nhau có bị từ chối không?
-3. Nếu chỉ một aspect khớp join point, priority có tạo side effect nào không?
-4. Nếu một advice ngoài short-circuit, những advice trong có chạy không?
-5. Khi lỗi/return, thứ tự unwind được engine quy định thế nào?
+Specify:
+1. Does smaller/larger priority correspond to **outer/inner** or merely “evaluated earlier”?
+2. Are duplicate priority configurations rejected?
+3. If only one aspect matches a join point, does priority have any side effect?
+4. If an outer advice short-circuits, do inner advices run?
+5. On error/return, how is unwinding order defined by the engine?
 
-**Khuyến nghị thiết kế:** Với những cặp advice có quan hệ ngữ nghĩa bắt buộc, nên **fail fast** khi priority trùng/không xác định hơn là silently dựa vào tên class hay đăng ký trước.
+**Design recommendation:** For advice pairs with mandatory semantic dependencies, **fail fast** on duplicate/undefined priorities rather than silently falling back on class name or registration order.
 
-### 5.3. Quan hệ thứ tự bộ phận (partial order)
+### 5.3. Partial order
 
-Trong hệ thống lớn, không phải mọi cặp aspect đều cần quan hệ. Có thể ghi:
+In large systems, not every pair of aspects needs a relative constraint. You can write:
 
 ~~~text
 TraceTotal      -> Retry
@@ -214,18 +214,18 @@ Retry           -> MetricPerAttempt
 Authorization   -> Cache
 ~~~
 
-Dấu `A -> B` nghĩa là **A phải nằm ngoài B** trong ví dụ. Đây là đồ thị có hướng các ràng buộc, không nhất thiết tạo một thứ tự duy nhất cho các node không có quan hệ.
+`A -> B` means **A must sit outside B** in the example. This forms a directed constraint graph, not necessarily forcing a unique order among unrelated nodes.
 
-Nếu cần chuyển sang chuỗi tuyến tính, có thể dùng **topological sort**. Nhưng cần phân biệt:
-- Một **partial order hợp lệ** chỉ nêu những cặp bắt buộc.
-- Một **total order triển khai** phải chọn cách sắp tất cả phần tử được áp dụng.
-- Các phần tử **không có ràng buộc** có thể đổi chỗ theo một tie-break được định nghĩa, hoặc hệ thống yêu cầu bổ sung precedence.
+If a linear chain is needed, **topological sort** can be used. Distinguish:
+- A **valid partial order** states only mandatory pairs.
+- An **implemented total order** must choose an arrangement for all applied elements.
+- **Unconstrained** elements may swap per a defined tie-break, or the system may require additional precedence rules.
 
-Không tự suy rằng topological sort luôn chỉ có **một** kết quả. Với nhiều node không liên hệ, thường có nhiều thứ tự hợp lệ.
+Do not assume topological sort always yields **one** unique result. With unrelated nodes, multiple valid orders usually exist.
 
-### 5.4. Phát hiện cycle thay vì đoán
+### 5.4. Detect cycles instead of guessing
 
-Ví dụ:
+Example:
 
 ~~~text
 A OUTER_THAN B
@@ -233,19 +233,19 @@ B OUTER_THAN C
 C OUTER_THAN A
 ~~~
 
-Đây là một chu trình mâu thuẫn, không có một nesting tuyến tính thỏa cả ba. Hệ thống cần báo **configuration error**, không chỉ chọn “last one wins” tình cờ.
+This is a contradictory cycle; no linear nesting satisfies all three. The system should report a **configuration error**, rather than accidentally picking “last one wins”.
 
-Trong CI, nên có một phép kiểm tra graph:
-- Các tên aspect/advice có tồn tại?
-- Có phụ thuộc bị bỏ lửng?
-- Có chu trình?
-- Có hai rule mâu thuẫn?
-- Có node không được xác định khi policy yêu cầu total order?
-- Có thay đổi ordering khi feature flag/tập aspect áp dụng đổi không?
+In CI, include a graph check:
+- Do all aspect/advice names exist?
+- Are there dangling dependencies?
+- Are there cycles?
+- Are there contradictory rules?
+- Are any nodes unspecified when policy requires a total order?
+- Does ordering shift when feature flags or applied aspect sets change?
 
-### 5.5. Khi nào dùng nhóm concern?
+### 5.5. When to use concern groups?
 
-Có thể quy định các **phase/boundary** thay vì một bảng priority dài:
+You can define **phases/boundaries** instead of a long priority table:
 
 ~~~text
 RequestBoundary
@@ -255,50 +255,50 @@ RequestBoundary
               └─ Target
 ~~~
 
-Cách này hữu ích khi số aspect lớn. Nhưng “nhóm” phải có nghĩa **được hiện thực và kiểm tra**; không chỉ là thư mục source hoặc tên package đẹp.
+This helps when the aspect count is large. However, “groups” must be **enforced and verified** at runtime, not merely nice source directories or package names.
 
-## 6. Những thứ không nên là căn cứ precedence
+## 6. Things that should not be the basis of precedence
 
-### 6.1. Tên file và tên class
+### 6.1. File names and class names
 
-Đặt `01Tracing`, `02Retry` hoặc prefix alphabet không bảo đảm mọi engine sắp theo tên. Refactor tên class có thể vô tình làm đổi behavior nếu bạn đã dùng một quy tắc tự chế thiếu tài liệu.
+Naming `01Tracing`, `02Retry`, or alphabetical prefixes does not guarantee every engine sorts by name. Refactoring a class name can silently alter behavior if you relied on an undocumented convention.
 
-Nếu một application **cố ý** sắp theo tên, đó phải được định nghĩa là hợp đồng thứ tự, có test; vẫn nên cân nhắc dùng priority/constraint có ý nghĩa ngữ nghĩa hơn.
+If an application **deliberately** sorts by name, that must be defined as an ordering contract with tests; semantically meaningful priorities/constraints are still preferable.
 
-### 6.2. Thứ tự reflection
+### 6.2. Reflection order
 
-Java reflection trả về tập method/field qua API có các quy tắc riêng và không cung cấp một **hợp đồng tổng quát về thứ tự khai báo source** để dùng làm precedence. Đừng dựa vào “ở JDK máy tôi method A xuất hiện trước B” để sắp advice.
+Java reflection returns method/field arrays under API rules that provide no **general contract on source declaration order** usable as precedence. Never rely on “on my machine's JDK, method A appears before B” to order advices.
 
-### 6.3. Thứ tự HashMap/HashSet
+### 6.3. HashMap/HashSet iteration order
 
-Một `HashMap` hoặc `HashSet` không có hợp đồng iteration order cần thiết cho precedence. Ngay cả khi output trông ổn định trong vài lần chạy, nó không nên được dùng như cấu hình thứ tự ngầm định.
+A `HashMap` or `HashSet` lacks the iteration order contract needed for precedence. Even if output looks stable across a few runs, it must never serve as implicit ordering configuration.
 
-### 6.4. Thứ tự classloader hoặc module scan
+### 6.4. Classloader or module scan order
 
-Cấu hình scanning có thể phụ thuộc classpath, loader, artifact, build tool và incremental changes. Việc class được discover hoặc load trước **không tự mang nghĩa nghiệp vụ** rằng advice phải bao ngoài hoặc bao trong advice khác.
+Scanning configurations can depend on classpath, loaders, artifacts, build tools, and incremental builds. Which class is discovered or loaded first **carries no business meaning** that its advice should wrap outside or inside another.
 
-### 6.5. Thứ tự weaving
+### 6.5. Weaving order
 
-Một công cụ có thể biến đổi bytecode qua nhiều pass và lắp hook ở những chỗ khác nhau. Dù thứ tự các pass ảnh hưởng output trong một engine, **thứ tự biến đổi** không phải lúc nào cũng bằng **thứ tự runtime nested advice**. Nếu behavior dựa trên ordering của pass, cần tài liệu engine và test bytecode/runtime tương ứng.
+A tool may transform bytecode in multiple passes and insert hooks at different locations. Even though pass order affects output within an engine, **transformation order** does not always equal **runtime nested advice order**. If behavior depends on pass ordering, consult engine docs and write corresponding bytecode/runtime tests.
 
-### 6.6. “Vừa chạy thử thấy đúng”
+### 6.6. “Ran it once and it looked right”
 
-Một test chỉ chứng minh behavior với artifact/config/runtime ấy. Nếu ordering không được khai báo và hỗ trợ như hợp đồng, phiên bản mới, module mới, classpath khác hay một refactor có thể làm đổi kết quả. Test là **bằng chứng xác minh hợp đồng**, không thay thế việc định nghĩa hợp đồng.
+One test only demonstrates behavior for that specific artifact/config/runtime. If ordering is not declared and supported as a contract, new versions, new modules, different classpaths, or a refactor can change results. Tests are **evidence verifying a contract**, not a substitute for defining the contract.
 
-## 7. Ví dụ Java 17: hai thứ tự hợp lệ, hai phạm vi metric khác nhau
+## 7. Java 17 example: two valid orders, two different metric scopes
 
-Ví dụ sau không dùng một engine weaving hoặc DSL pointcut cụ thể. Nó tạo một **interceptor chain tường minh** bằng Java 17, rồi sắp theo priority với chính sách:
+The following example uses no specific weaving engine or pointcut DSL. It creates an **explicit interceptor chain** in Java 17 and sorts by priority under the policy:
 
-> **Số priority nhỏ hơn = advice ở ngoài hơn. Priority trùng nhau = configuration error.**
+> **Smaller priority number = outer advice. Duplicate priority = configuration error.**
 
-Mỗi lần chạy một `WorkTarget` mới. Target thất bại với `TransientFailure` trong attempt đầu và thành công ở attempt thứ hai. `Retry` cho phép tối đa hai attempts. `Metric` in `begin/end` trong `finally` để quan sát mỗi lần đoạn bên trong nó chạy; đây là marker **phạm vi**, không phải công cụ đo số nano giây.
+Each run uses a fresh `WorkTarget`. Target fails with `TransientFailure` on the first attempt and succeeds on the second attempt. `Retry` permits at most two attempts. `Metric` prints `begin/end` in `finally` to observe each run of its enclosed segment; this is a **scope marker**, not a nanosecond stopwatch.
 
-Chương trình chạy hai trường hợp:
+The program runs two cases:
 
-- **Case 1:** Trace( Retry( Metric( Target ))) → Metric xuất hiện **mỗi attempt**.
-- **Case 2:** Trace( Metric( Retry( Target ))) → Metric xuất hiện **một lần cho logical call**.
+- **Case 1:** Trace( Retry( Metric( Target ))) → Metric appears **per attempt**.
+- **Case 2:** Trace( Metric( Retry( Target ))) → Metric appears **once per logical call**.
 
-Tạo file **`ExplicitAdviceOrderDemo.java`**:
+Create the file **`ExplicitAdviceOrderDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -433,14 +433,14 @@ public class ExplicitAdviceOrderDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac ExplicitAdviceOrderDemo.java
 java ExplicitAdviceOrderDemo
 ~~~
 
-**Stdout kỳ vọng, đúng thứ tự:**
+**Expected stdout, in exact order:**
 
 ~~~text
 CASE 1: per attempt
@@ -471,66 +471,66 @@ TRACE finally
 CALLER OK
 ~~~
 
-### 7.1. Vì sao danh sách khai báo không quyết định kết quả?
+### 7.1. Why does the declared list order not decide the outcome?
 
-Trong Case 1, `List.of` được viết theo thứ tự `Metric, Trace, Retry`. Nhưng `compose` sắp theo số priority `10, 20, 30`, tạo chuỗi **Trace → Retry → Metric → Target**. Vì vậy output bắt đầu bằng `TRACE enter`, không phải `METRIC begin`.
+In Case 1, `List.of` is written in the order `Metric, Trace, Retry`. Yet `compose` sorts by priority numbers `10, 20, 30`, producing the chain **Trace → Retry → Metric → Target**. Thus output begins with `TRACE enter`, not `METRIC begin`.
 
-Đây là cách tránh một phụ thuộc ngầm vào thứ tự khai báo. **Định nghĩa hợp đồng số nhỏ hơn ở ngoài** là phần thiết kế; việc sử dụng `Comparator.comparingInt` hiện thực trực tiếp hợp đồng đó.
+This avoids an implicit dependency on declaration order. **Defining the contract that smaller number sits outside** is part of the design; using `Comparator.comparingInt` directly implements that contract.
 
-### 7.2. Vì sao phải dựng chain từ trong ra ngoài?
+### 7.2. Why must the chain be built from inside out?
 
-Sau khi đã sắp `Trace(10), Retry(20), Metric(30)`, vòng lặp đi **từ cuối danh sách về đầu**:
-- Khởi đầu là `Target`.
-- Bọc `Metric(Target)`.
-- Bọc `Retry(Metric(Target))`.
-- Bọc `Trace(Retry(Metric(Target)))`.
+Once sorted as `Trace(10), Retry(20), Metric(30)`, the loop walks **from the end of the list back to the start**:
+- Start with `Target`.
+- Wrap `Metric(Target)`.
+- Wrap `Retry(Metric(Target))`.
+- Wrap `Trace(Retry(Metric(Target)))`.
 
-Kết quả là lời gọi `work.execute()` đi vào **Trace trước**. Nếu code lắp wrapper từ đầu tới cuối, phần cuối có thể thành lớp ngoài cùng và **đảo ngược ý nghĩa** của priority; phải test builder, không chỉ test comparator.
+Consequently, calling `work.execute()` enters **Trace first**. If code wrapped from front to back, the last element could end up outermost and **invert the meaning** of priority; test the builder, not just the comparator.
 
-### 7.3. Vì sao Case 1 ghi Metric hai lần?
+### 7.3. Why does Case 1 record Metric twice?
 
-`Retry` ở ngoài `Metric`, nên mỗi lần `Retry` gọi `next.run()` đều đi vào `Metric`. Attempt 1 ném `TransientFailure`, `finally` của Metric vẫn in `METRIC end`; Retry bắt exception loại cho phép và thử lại. Attempt 2 thành công, Metric chạy thêm một lần.
+`Retry` sits outside `Metric`, so each time `Retry` calls `next.run()`, execution enters `Metric`. Attempt 1 throws `TransientFailure`, Metric's `finally` still prints `METRIC end`; Retry catches the allowed exception type and retries. Attempt 2 succeeds, and Metric runs once more.
 
-Như vậy một logical operation thành công có thể tạo:
-- **Hai lần đo attempt**.
-- **Một lần return bình thường** ở Trace.
-- **Một lần failure nội bộ** đã được Retry xử lý.
+Thus a single successful logical operation can produce:
+- **Two attempt measurements**.
+- **One normal return** at Trace.
+- **One internal failure** handled by Retry.
 
-Nếu metric “số lỗi nghiệp vụ cuối” được tăng ở Metric theo attempt đầu, dashboard có thể báo một failure attempt dù caller nhận kết quả OK. Điều đó không sai nếu metric đặt tên theo **attempt**, nhưng sai nếu được quảng cáo là failure của logical call.
+If a “final business error count” metric were incremented inside Metric on the first attempt, a dashboard could report a failed attempt even though the caller received OK. That is fine if the metric is named by **attempt**, yet wrong if advertised as a logical-call failure.
 
-### 7.4. Vì sao Case 2 chỉ ghi Metric một lần?
+### 7.4. Why does Case 2 record Metric only once?
 
-Metric ở ngoài Retry. Nó gọi `next.run()` một lần, nhưng continuation đó là **Retry**; Retry tự gọi target hai lần. Vì thế Metric mở một scope trước Retry và đóng scope sau khi Retry đã kết thúc thành công.
+Metric sits outside Retry. It calls `next.run()` once, yet that continuation is **Retry**; Retry itself calls target twice. Therefore Metric opens one scope before Retry and closes it after Retry finishes successfully.
 
-Đó là phạm vi một logical call. Nếu đo thời gian thật, nó có thể bao gồm cả backoff, queueing và những đoạn bên trong Retry. Một metric per-attempt được đặt trong Retry có phạm vi khác; cần định nghĩa tên và histogram rõ ràng.
+That is the logical-call scope. When measuring real time, it includes backoff, queueing, and everything inside Retry. A per-attempt metric placed inside Retry has a different scope; define names and histograms clearly.
 
-### 7.5. Vì sao `TRACE return OK` chỉ xuất hiện một lần mỗi case?
+### 7.5. Why does `TRACE return OK` appear only once per case?
 
-Trace nằm ngoài cả Metric và Retry. Nó chỉ quan sát kết quả cuối của `next.run()`. Retry đã xử lý lỗi tạm thời của attempt 1 rồi cuối cùng trả OK; Trace không tự biết đã có một failure nội bộ trừ khi có thông tin attempt khác.
+Trace sits outside both Metric and Retry. It observes only the final result of `next.run()`. Retry handled attempt 1's transient error and ultimately returned OK; Trace does not automatically know an internal failure occurred unless separate attempt details are reported.
 
-Tương tự, nếu Retry hết attempts và ném lại, Trace có thể in `TRACE throw TransientFailure` theo branch trong code. Một advice bên ngoài quan sát **kết cục sau khi advice bên trong đã áp dụng chính sách**.
+Similarly, if Retry exhausts attempts and rethrows, Trace prints `TRACE throw TransientFailure` along its error branch. An outer advice observes **the outcome after inner advices have applied their policies**.
 
-### 7.6. Vì sao duplicate priority bị từ chối?
+### 7.6. Why are duplicate priorities rejected?
 
-`compose` tạo `HashSet<Integer>` để kiểm tra trùng sau khi sort. Nếu hai Stage cùng priority, chương trình ném `IllegalArgumentException` thay vì sử dụng thứ tự phần tử hoặc tính ổn định của sort như một tie-break ngầm.
+`compose` creates a `HashSet<Integer>` to check duplicates after sorting. If two Stages share a priority, the program throws `IllegalArgumentException` instead of relying on element order or sort stability as an implicit tie-break.
 
-Không phải mọi hệ thống **bắt buộc** cấm tie. Một thiết kế khác có thể có secondary key tường minh như phase, tên định danh bất biến hoặc quan hệ `before/after`. Nhưng nếu cặp advice có quan hệ nghiệp vụ quan trọng, **từ chối cấu hình thiếu thứ tự** thường an toàn hơn việc vô tình đổi semantics sau một refactor.
+Not every system **must** forbid ties. Another design can use an explicit secondary key like phase, immutable identifier name, or `before/after` relation. Still, when an advice pair has an important business relationship, **rejecting under-specified configuration** is usually safer than accidentally changing semantics after a refactor.
 
-### 7.7. Giới hạn có chủ đích của chương trình
+### 7.7. Intentional limitations of the program
 
-- Đây là interceptor chain viết bằng Java thuần, **không dệt bytecode** và không có pointcut DSL.
-- Target chỉ có một method; các lớp `Stage` đều áp dụng cho method ấy, không có filtering phức tạp.
-- Retry chỉ bắt một exception type cụ thể và chạy hai attempts, không có backoff, timeout hay idempotency key.
-- `WorkTarget` được tạo mới cho từng case nên attempt count mỗi case bắt đầu lại từ 1.
-- `METRIC begin/end` minh họa phạm vi, không đo duration thực.
-- Không có concurrency hoặc async trong ví dụ; phần kiểm thử nâng cao cần bổ sung các trường hợp đó.
-- Không suy từ thứ tự trong ví dụ rằng một engine khác có cùng cách hiểu số priority.
+- This is a plain-Java interceptor chain, **not bytecode weaving** and without a pointcut DSL.
+- Target has a single method; all `Stage` layers apply to that method without complex filtering.
+- Retry catches only one specific exception type and runs two attempts, without backoff, timeout, or idempotency keys.
+- `WorkTarget` is instantiated fresh for each case so attempt counts reset to 1 per case.
+- `METRIC begin/end` illustrates scope rather than measuring real duration.
+- There is no concurrency or async in the example; advanced testing must cover those cases.
+- Do not infer from the example's ordering that another engine interprets numeric priorities identically.
 
-## 8. Thiết kế order cho retry, tracing và metrics
+## 8. Designing order for retry, tracing, and metrics
 
-### 8.1. Hai cấp quan sát nên được tách tên
+### 8.1. Two observation levels should have distinct names
 
-Nhiều hệ thống cần **cả hai** loại số liệu:
+Many systems need **both** kinds of metrics:
 
 ~~~text
 TraceTotal(
@@ -544,30 +544,30 @@ TraceTotal(
 )
 ~~~
 
-Ví dụ:
-- `LogicalMetrics`: một lần đo cho một logical request, bao cả retry.
-- `AttemptMetrics`: một lần đo cho mỗi attempt mà Retry thực hiện.
-- `TraceTotal`: trace span của toàn boundary đang định nghĩa.
+For example:
+- `LogicalMetrics`: one measurement per logical request, including retries.
+- `AttemptMetrics`: one measurement per attempt performed by Retry.
+- `TraceTotal`: trace span of the entire defined boundary.
 
-Một công cụ AOP có thể biểu diễn hai metrics bằng hai advice instances hoặc một hệ thống tracing/metric chuyên dụng. Điều quan trọng không phải số object aspect mà là **phạm vi mỗi sự kiện**.
+An AOP tool may express the two metrics via two advice instances or a dedicated tracing/metrics system. What matters is not the number of aspect objects, but **the scope of each event**.
 
-### 8.2. Trong retry có thể có nhiều tầng advice khác
+### 8.2. Inside retry there may be multiple other advice layers
 
-Nếu Retry bao ngoài `AuditAttempt` hoặc một metric per-attempt, audit/metric có thể chạy nhiều lần. Nếu nó bao ngoài transaction scope, mỗi attempt có thể nhận một transaction riêng, **nếu** cơ chế transaction và retry được thiết kế như vậy.
+If Retry wraps `AuditAttempt` or a per-attempt metric, audit/metrics can run multiple times. If it wraps a transaction scope, each attempt can receive its own transaction, **if** the transaction and retry mechanisms are designed that way.
 
-Đừng mặc định thứ tự nesting tạo ra semantics commit/rollback mong muốn: transaction resource, propagation, isolation và external side effects có hợp đồng độc lập. Test phải chứng minh actual commit và effect count, không chỉ thứ tự advice.
+Do not assume nesting order alone yields desired commit/rollback semantics: transaction resources, propagation, isolation, and external side effects have independent contracts. Tests must prove actual commits and effect counts, not just advice order.
 
-### 8.3. Một retry lỗi tạm thời không nhất thiết an toàn
+### 8.3. Retrying a transient error is not necessarily safe
 
-Ví dụ yêu cầu gửi tiền tới hệ thống ngoài. Attempt 1 có thể đã commit nhưng response bị mất; Retry thực hiện attempt 2 sẽ nhân side effect. Dù advice order hoàn toàn đúng, hệ thống vẫn sai nếu thiếu idempotency key, retry policy và khả năng kiểm tra trạng thái.
+Consider a money-transfer request to an external system. Attempt 1 may have committed yet lost the response; Retry running attempt 2 duplicates the side effect. Even if advice order is completely right, the system is still wrong without idempotency keys, retry policies, and status verification.
 
-**Ordering đúng là cần thiết nhưng không đủ cho correctness.**
+**Correct ordering is necessary but not sufficient for correctness.**
 
-## 9. Cache và authorization: thứ tự có thể trở thành ranh giới bảo mật
+## 9. Cache and authorization: order can become a security boundary
 
-Giả sử Cache có thể return sớm mà không gọi `proceed()`.
+Suppose Cache can return early without calling `proceed()`.
 
-**Thiết kế 1:**
+**Design 1:**
 
 ~~~text
 Authorization(
@@ -577,9 +577,9 @@ Authorization(
 )
 ~~~
 
-Nếu mọi invocation cần kiểm tra quyền được bảo đảm đi qua wrapper Authorization, quyền được kiểm tra trước cả cache hit. Nhưng điều này vẫn không bảo đảm tất cả đường truy cập ứng dụng đều đi qua wrapper; phải bảo vệ trusted boundary.
+If every invocation requiring a permission check is guaranteed to pass through the Authorization wrapper, permissions are checked even before a cache hit. Yet this still does not guarantee every application access path goes through the wrapper; the trusted boundary must be protected.
 
-**Thiết kế 2:**
+**Design 2:**
 
 ~~~text
 Cache(
@@ -589,21 +589,21 @@ Cache(
 )
 ~~~
 
-Ở nhánh cache hit, Cache có thể return ngay và **bỏ qua Authorization bên trong**. Nếu quyền được xác định theo user/tenant và giá trị cache được chia không đúng, có nguy cơ trả dữ liệu không được phép.
+On a cache hit, Cache can return immediately and **skip inner Authorization**. If permissions are determined per user/tenant and cached values are improperly shared, unauthorized data leakage risks arise.
 
-### 9.1. Trường hợp caching có thể đặt ngoài authorization?
+### 9.1. When can caching sit outside authorization?
 
-Trong một hệ thống được thiết kế chặt chẽ, dữ liệu công khai hoặc cache gắn với một boundary đã được xác thực và khóa cache chứa đúng phân vùng quyền có thể tạo một thiết kế khác. Không khẳng định mọi Cache phải luôn ở trong mọi Auth advice. Câu hỏi đúng là:
+In a tightly engineered system, public data or a cache attached to an already-authenticated boundary whose cache key includes proper permission partitioning can form a different design. Never assert every Cache must always sit inside every Auth advice. The right questions are:
 
-- Auth được bảo đảm tại boundary nào?
-- Cache có chứa dữ liệu người dùng hoặc tenant không?
-- Cache hit có được phép bỏ qua target và inner advice không?
-- Có kiểm tra quyền trên mọi đường vào, kể cả direct target/proxy bypass?
-- Có thay đổi quyền sau khi cache entry được tạo không?
+- At which boundary is Auth enforced?
+- Does the cache hold user- or tenant-specific data?
+- Is a cache hit permitted to skip target and inner advices?
+- Are permissions checked on every entry path, including direct target/proxy bypass?
+- Can permissions change after a cache entry is created?
 
-Thứ tự explicit giúp review, nhưng **policy security bắt buộc phải được chứng minh ở trust boundary**, không chỉ bằng sơ đồ nesting.
+Explicit ordering aids review, yet **mandatory security policies must be proven at the trust boundary**, not merely by a nesting diagram.
 
-### 9.2. Metric cache hit khác metric target execution
+### 9.2. Cache-hit metrics differ from target-execution metrics
 
 ~~~text
 RequestMetrics(
@@ -615,16 +615,16 @@ RequestMetrics(
 )
 ~~~
 
-Trong mô hình này:
-- `RequestMetrics` đếm cả cache hit và cache miss.
-- `TargetMetrics` chỉ chạy khi Cache tiếp tục vào Target.
-- Một lần cache hit có thể có 1 request nhưng 0 target executions.
+In this model:
+- `RequestMetrics` counts both cache hits and cache misses.
+- `TargetMetrics` runs only when Cache forwards to Target.
+- A cache hit yields 1 request yet 0 target executions.
 
-Nếu đảo vị trí hai metric, các dashboard sẽ có ý nghĩa khác. Không đặt cùng một nhãn “requests” cho những phạm vi không tương đương.
+Swapping the two metrics changes what dashboards mean. Never apply the same label “requests” to non-equivalent scopes.
 
-## 10. Transaction, audit và thời điểm “thành công”
+## 10. Transactions, auditing, and the moment of “success”
 
-Transaction và audit là ví dụ cho thấy thứ tự wrapper có thể cần nhưng chưa đủ.
+Transaction and audit illustrate where wrapper order can be necessary yet insufficient.
 
 ~~~text
 Audit(
@@ -634,9 +634,9 @@ Audit(
 )
 ~~~
 
-Nếu `Transaction` chỉ return sau khi commit thành công, Audit ở ngoài có thể quan sát outcome sau commit. Nhưng có mô hình transaction mà commit xảy ra ở nơi khác; có async API trả future trước commit; có chuyện audit sink không lưu bền cùng transaction. **Không thể lấy dòng log “after Transaction” làm bằng chứng commit đã hoàn tất** khi chưa xác nhận hợp đồng.
+If `Transaction` only returns after a successful commit, outer Audit can observe post-commit outcome. Yet there are transaction models where commit occurs elsewhere; async APIs returning a future before commit; and audit sinks that do not persist atomically with the transaction. **You cannot treat an “after Transaction” log line as proof commit completed** without confirming the contract.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 Transaction(
@@ -646,29 +646,29 @@ Transaction(
 )
 ~~~
 
-Audit ở trong transaction boundary có thể ghi “success” khi Target return, trước khi transaction commit thất bại. Nếu audit được ghi ra hệ thống ngoài giao dịch, kết quả audit và dữ liệu bền vững có thể bất nhất.
+Audit inside the transaction boundary may record “success” when Target returns, before transaction commit fails. If audit is written to an external non-transactional system, audit logs and durable data can diverge.
 
-### 10.1. Phải đặt tên sự kiện muốn audit
+### 10.1. Name the exact event to audit
 
-Có nhiều mốc khác nhau:
-1. Request được nhận.
-2. Authorization được kiểm tra.
-3. Target body đã chạy.
-4. Transaction chuẩn bị commit.
-5. Commit đã hoàn tất theo hệ lưu trữ.
-6. Event đã được phát/lưu bền.
-7. Caller nhận kết quả.
-8. Task bất đồng bộ cuối cùng completed.
+There are many distinct milestones:
+1. Request received.
+2. Authorization checked.
+3. Target body executed.
+4. Transaction preparing to commit.
+5. Commit completed according to storage.
+6. Event published/durably stored.
+7. Caller received result.
+8. Asynchronous task finally completed.
 
-Với hệ thống phức tạp, các mốc có thể tách nhau đáng kể. Xác định **audit event** cần nói về mốc nào rồi đặt logic ở điểm có thể chứng minh mốc đó. Đôi khi cần transactional outbox, domain events hoặc transaction callbacks thay vì chỉ đảo priority advice.
+In complex systems, these milestones can be far apart. Identify which milestone an **audit event** represents and place logic where that milestone can be proven. Sometimes a transactional outbox, domain events, or transaction callbacks are needed instead of merely flipping advice priority.
 
-### 10.2. Không tạo side effect tại một advice “before” chỉ vì nó đứng đầu
+### 10.2. Never create side effects in a “before” advice just because it runs first
 
-Một advice before có thể chạy trước khi Target bị từ chối bởi một advice trong. Ghi “thanh toán thành công” ở before là sai tên event. Advice before có thể ghi “bắt đầu attempt” hoặc “request được nhận”, nhưng không được tự suy thành kết quả cuối.
+A before advice can run before Target is rejected by an inner advice. Recording “payment succeeded” in `before` misnames the event. A before advice may log “attempt started” or “request received”, never presuming the final outcome.
 
-### 10.3. Retry và transaction
+### 10.3. Retry and transaction
 
-Một policy cần mỗi attempt có một transaction riêng phải có **retry bao ngoài transaction boundary** theo cấu trúc phù hợp:
+A policy requiring a separate transaction per attempt must have **retry wrapping outside the transaction boundary** in an appropriate structure:
 
 ~~~text
 Retry(
@@ -678,9 +678,9 @@ Retry(
 )
 ~~~
 
-Nhưng điều đó chỉ diễn đạt phạm vi wrapper; transaction thật có mở/đóng mỗi attempt hay không phụ thuộc implementation, propagation và database behavior.
+Yet that only expresses wrapper scope; whether a real transaction opens/closes per attempt depends on implementation, propagation, and database behavior.
 
-Nếu:
+If:
 
 ~~~text
 Transaction(
@@ -690,44 +690,44 @@ Transaction(
 )
 ~~~
 
-thì nhiều attempts có thể diễn ra trong cùng transaction context; điều này có thể ảnh hưởng rollback/lock/isolation. Đừng cho rằng hai cấu trúc tương đương chỉ vì caller cuối cùng cùng nhận OK.
+then multiple attempts may execute inside the same transaction context; this can affect rollback, locks, and isolation. Never assume the two structures are equivalent merely because the caller eventually gets OK.
 
-## 11. Xử lý ngoại lệ: advice nào thấy lỗi nào?
+## 11. Exception handling: which advice sees which error?
 
-Giả sử `A(B(Target))`.
+Suppose `A(B(Target))`.
 
-- Target ném `E`.
-- B bắt E, rồi **ném lại E** → A có thể thấy E.
-- B bắt E, rồi **ném E2** → A thấy E2.
-- B bắt E, rồi **trả fallback** → A có thể thấy normal return.
-- B `finally` tự ném F → F có thể thay thế E mà A nhìn thấy.
-- B không gọi continuation → Target không chạy, kết quả phụ thuộc B.
+- Target throws `E`.
+- B catches E, then **rethrows E** → A can see E.
+- B catches E, then **throws E2** → A sees E2.
+- B catches E, then **returns fallback** → A may see normal return.
+- B's `finally` itself throws F → F may replace E as seen by A.
+- B does not call continuation → Target does not run; outcome depends on B.
 
-Như vậy một thứ tự đã được khai báo không chỉ quyết định logging: nó có thể quyết định **exception type/cause** tới caller.
+Thus a declared order does not just dictate logging: it can determine the **exception type/cause** reaching the caller.
 
 ### 11.1. Best-effort telemetry
 
-Nếu logging/metrics chỉ nhằm quan sát, thường cần bảo đảm lỗi telemetry không vô tình làm mất kết quả/exception của nghiệp vụ. Một `finally` ghi metric mà tự ném exception có thể **che lỗi gốc**. Cần có chính sách lỗi rõ cho instrumentation.
+If logging/metrics are observation-only, usually ensure telemetry errors do not accidentally lose business results/exceptions. A `finally` recording a metric that throws an exception can **mask the original error**. Have a clear error policy for instrumentation.
 
-Không tự dùng `catch(Throwable)` rồi nuốt mọi lỗi: Java `Throwable` gồm các `Error` nghiêm trọng và có thể phá tính đúng đắn. Việc quan sát rồi ném lại nguyên lỗi khác với thay mọi lỗi bằng fallback.
+Never write `catch(Throwable)` and swallow everything: Java `Throwable` includes serious `Error`s and can break correctness. Observing and rethrowing the original error differs from replacing all errors with a fallback.
 
-### 11.2. After-throwing ở tầng ngoài không phải nhật ký mọi lỗi bên trong
+### 11.2. Outer after-throwing is not a log of every inner error
 
-Nếu Retry bắt `TransientFailure` ở attempt đầu và thành công attempt hai, Trace ở ngoài Retry thấy normal return. Nếu cần thống kê transient failures, phải ghi ở attempt boundary hoặc trong Retry, không mong after-throwing ở outer ghi những lỗi đã được xử lý.
+If Retry catches `TransientFailure` on attempt 1 and succeeds on attempt 2, Trace outside Retry sees a normal return. To track transient failures, record them at the attempt boundary or inside Retry; do not expect outer after-throwing to log already-handled errors.
 
-### 11.3. Đừng đếm cùng lỗi nhiều lần
+### 11.3. Do not count the same error multiple times
 
-Một Throwable có thể đi qua ba advice nested; cả ba có thể log “failure”. Dashboard cần phân biệt:
-- Failure **ở từng boundary**.
-- Failure **của attempt**.
-- Failure **của logical operation**.
-- Failure **của transaction commit**.
+One `Throwable` can traverse three nested advices; all three may log “failure”. Dashboards must distinguish:
+- Failure **at each boundary**.
+- Failure **of an attempt**.
+- Failure **of a logical operation**.
+- Failure **of transaction commit**.
 
-Không thể cộng thẳng tất cả thành tổng số request thất bại.
+You cannot simply sum them all into total failed requests.
 
-## 12. Async: thứ tự advice không tự mở rộng thời gian sống
+## 12. Async: advice order does not automatically extend lifetime
 
-Method Java có thể trả `CompletionStage<T>` trước khi task hoàn tất. Xét:
+A Java method can return `CompletionStage<T>` before the task finishes. Consider:
 
 ~~~text
 Trace(
@@ -737,37 +737,37 @@ Trace(
 )
 ~~~
 
-Nếu advice Trace đo tới lúc `proceed()` **trả future**, nó chỉ đo invocation/dispatch latency; không tự bao trọn việc future completed. Tương tự, một catch quanh `proceed()` không tự bắt lỗi future hoàn tất exceptionally **sau khi method return bình thường**.
+If Trace measures until `proceed()` **returns the future**, it measures only invocation/dispatch latency; it does not automatically span future completion. Similarly, a `catch` around `proceed()` does not automatically catch a future completing exceptionally **after the method returned normally**.
 
-### 12.1. Hai trục độc lập
+### 12.1. Two independent axes
 
-- **Nesting precedence:** Trace nằm ngoài hay trong Retry?
-- **Completion semantics:** thời điểm nào được xem là logical operation completed?
+- **Nesting precedence:** Is Trace outside or inside Retry?
+- **Completion semantics:** When is the logical operation considered completed?
 
-Thay priority không sửa nghĩa “method return stage” so với “task hoàn tất”. Cần hook theo completion/error/cancellation của abstraction phù hợp.
+Changing priority does not change “method returned stage” into “task completed”. Hook completion/error/cancellation on the appropriate abstraction.
 
-### 12.2. Original stage và dependent stage
+### 12.2. Original stage and dependent stage
 
-Với `CompletionStage`, `whenComplete` tạo một dependent stage. Nếu around advice đính callback rồi trả **stage gốc**, caller vẫn giữ stage gốc; lỗi callback có thể xuất hiện ở dependent stage bị bỏ qua. Nếu advice trả **dependent stage**, lỗi instrumentation trong callback có thể tác động tới outcome caller.
+With `CompletionStage`, `whenComplete` creates a dependent stage. If an around advice attaches a callback yet returns the **original stage**, the caller still holds the original stage; callback errors may surface only on the ignored dependent stage. If the advice returns the **dependent stage**, instrumentation errors inside the callback can impact the caller's outcome.
 
-Vì thế thứ tự giữa Trace, Retry và CompletionObserver cần xét cả:
-- Stage nào được trả về?
-- Completion callback có chạy trước hay sau callback khác?
-- Có callback nào thay result/exception không?
-- Context/ThreadLocal có được truyền đúng thread không?
-- Cancellation/timeout có propagation xuống task thật không?
+Thus ordering among Trace, Retry, and CompletionObserver must also examine:
+- Which stage is returned?
+- Does a completion callback run before or after another callback?
+- Does any callback alter the result/exception?
+- Is context/`ThreadLocal` propagated to the right thread?
+- Do cancellation/timeout propagate to the real task?
 
-Không suy rằng source ordering của callback luôn xác định thứ tự callback runtime trên nhiều threads. Dùng scheduler/serialization hoặc explicit coordination nếu một quan hệ happens-before là bắt buộc.
+Do not assume source registration order of callbacks dictates runtime callback order across threads. Use a scheduler/serialization or explicit coordination when a happens-before relation is mandatory.
 
-### 12.3. Callback và context lifecycle
+### 12.3. Callbacks and context lifecycle
 
-Một aspect tracing ngoài retry có thể muốn giữ trace span đến khi logical task completed. Nếu dùng `ThreadLocal` ở caller rồi đóng span trong `finally` khi method trả future, span có thể đóng quá sớm. Nhưng giữ ThreadLocal caller mở mãi tới completion cũng có thể rò context vào request kế tiếp của thread pool.
+A tracing aspect outside retry may want to keep a trace span open until the logical task completes. Using a caller `ThreadLocal` and closing the span in `finally` when the method returns a future can close the span prematurely. Yet leaving the caller's `ThreadLocal` open until completion can leak context into the thread pool's next request.
 
-Cần chuyển **snapshot tối thiểu** theo task và mở/restore scope phù hợp khi callback chạy, không dựa vào ordering của advice để tự động truyền context xuyên async boundary.
+Pass a **minimal snapshot** with the task and open/restore scopes appropriately when callbacks run, rather than relying on advice ordering to propagate context across async boundaries.
 
-## 13. Nhiều join points và lồng lời gọi: thứ tự ở đâu?
+## 13. Multiple join points and nested calls: where does order apply?
 
-Một operation ngoài có thể gọi nhiều methods có aspect riêng:
+An outer operation can invoke multiple methods that have their own aspects:
 
 ~~~text
 caller -> A.outer()
@@ -777,97 +777,97 @@ caller -> A.outer()
             +-> C.helper()
 ~~~
 
-Ngoài **thứ tự advice trên cùng một join point**, còn có **thứ tự các method executions khác nhau**. Nếu A.outer gọi B.inner trước C.helper, log interleave là do control flow business, không chỉ precedence.
+Alongside **advice order at a single join point**, there is also **the order of distinct method executions**. If `A.outer` calls `B.inner` before `C.helper`, log interleaving comes from business control flow, not only precedence.
 
-Một advice được chọn ở execution của `outer` có thể bao một call stack chứa nhiều join points. Khi B.inner xảy ra, advice của nó được lồng vào giữa advice outer đang hoạt động. Không nên so log toàn hệ thống rồi tưởng mọi aspect có một total order toàn cục.
+An advice selected at execution of `outer` can span a call stack containing multiple join points. When `B.inner` runs, its advices nest inside the still-active outer advice. Do not inspect global system logs and imagine every aspect has a single global total order.
 
-### 13.1. Self-invocation và bypass proxy
+### 13.1. Self-invocation and proxy bypass
 
-Trong mô hình delegating proxy, target.outer gọi `this.inner()` có thể không qua proxy handler dành riêng cho inner. Cho dù đã khai precedence rõ `AspectX OUTER_THAN AspectY`, nếu inner handler không được gọi, thứ tự đó không có hiệu lực cho internal invocation.
+In a delegating proxy model, `target.outer` calling `this.inner()` may not pass through the proxy handler dedicated to `inner`. Even with explicit precedence `AspectX OUTER_THAN AspectY`, if the inner handler is never invoked, that order has no effect on the internal call.
 
-Cần test call paths: proxy invocation, direct target, self-call, async callback và interface/class dispatch theo công cụ.
+Test all call paths: proxy invocation, direct target, self-call, async callback, and interface/class dispatch per tool.
 
 ### 13.2. Pointcut runtime conditions
 
-Nếu advice B chỉ áp khi argument hợp lệ, có những invocation A chạy mà B không chạy. Bản đồ thứ tự chỉ áp cho **tập advice thực sự được kích hoạt trên occurrence cụ thể**. Nếu aspect ngoài short-circuit, tập bên trong không được kích hoạt.
+If advice B applies only when an argument meets a condition, some invocations run A without B. The ordering map applies only to the **set of advices actually activated on a given occurrence**. If an outer aspect short-circuits, inner ones are not activated.
 
-### 13.3. Nhiều targets và threads
+### 13.3. Multiple targets and threads
 
-Hai targets có thể chạy ở hai threads. Dù trong mỗi invocation thứ tự `Trace → Retry → Metric` là xác định, các dòng log giữa hai invocations **có thể xen kẽ**. Đừng đòi thứ tự tổng giữa hai request đồng thời trừ khi nghiệp vụ thật sự yêu cầu synchronization.
+Two targets may run on two threads. Even when `Trace → Retry → Metric` is deterministic within each invocation, log lines from the two invocations **can interleave**. Never demand a total order across concurrent requests unless business logic truly requires synchronization.
 
-## 14. Kiểm thử ordering như một hợp đồng
+## 14. Testing ordering as a contract
 
-### 14.1. Test sơ đồ thứ tự, không chỉ test “cả hai advice đã chạy”
+### 14.1. Test the ordering diagram, not merely “both advices ran”
 
-Một test chỉ assert có log `TRACE` và `METRIC` không phát hiện Metric đã từ per-attempt chuyển thành per-logical. Cần kiểm tra **đúng thứ tự tương đối** và **số lần chạy**.
+A test asserting only that both `TRACE` and `METRIC` logs exist misses when Metric shifts from per-attempt to per-logical. Check **exact relative order** and **execution counts**.
 
-Ví dụ với target fail một lần rồi success:
+Example with target failing once then succeeding:
 
-| Cấu hình | Trace enter | Retry attempts | Metric begin/end | Kết quả caller |
+| Configuration | Trace enter | Retry attempts | Metric begin/end | Caller result |
 | --- | --- | --- | --- | --- |
-| `Trace(Retry(Metric(Target)))` | 1 lần. | 2 attempts. | 2 cặp. | OK. |
-| `Trace(Metric(Retry(Target)))` | 1 lần. | 2 attempts. | 1 cặp. | OK. |
+| `Trace(Retry(Metric(Target)))` | 1 time. | 2 attempts. | 2 pairs. | OK. |
+| `Trace(Metric(Retry(Target)))` | 1 time. | 2 attempts. | 1 pair. | OK. |
 
-Một output giống nhau ở caller không chứng minh instrumentation đúng phạm vi.
+Identical output at the caller does not prove instrumentation has the right scope.
 
-### 14.2. Ma trận QA tối thiểu
+### 14.2. Minimum QA matrix
 
-| Ca | Điều kiểm tra |
+| Case | What to check |
 | --- | --- |
-| **Single aspect** | Khi chỉ còn một advice, không phụ thuộc thứ tự lớp không liên quan. |
-| **Two aspects** | Before đi từ ngoài vào trong, after/finally unwind từ trong ra ngoài. |
-| **Three around aspects** | Nesting đúng total/partial order được chọn. |
-| **Duplicate priority** | Fail fast hoặc dùng tie-break được công bố, không im lặng. |
-| **Cycle precedence** | Báo config error, không tạo ordering bất khả thi. |
-| **Target success** | Result/call count chính xác. |
-| **Target exception** | Các catch/finally theo chiều unwind, exception contract được giữ. |
-| **Inner advice fallback** | Outer thấy normal return, không báo target failure thành final failure. |
-| **Outer short-circuit** | Inner/target không chạy theo hợp đồng skip. |
-| **Retry two attempts** | Metric per-attempt chạy 2, metric per-logical chạy 1. |
-| **Cache hit** | Authorization/policy bắt buộc không bị bỏ qua; request/target metrics tách đúng. |
-| **Transaction commit failure** | Audit không ghi success ở thời điểm chưa cam kết. |
-| **Async failure** | Method return-handle khác terminal completion; observer nhìn đúng stage. |
-| **Nested method calls** | Phân biệt nested join points với precedence trên cùng join point. |
-| **Proxy bypass** | Không suy log từ handler khi caller gọi target trực tiếp. |
-| **Concurrency** | Ordering trong từng invocation đúng, không giả định global log order. |
-| **Upgrade** | Config/tập advisor thay đổi vẫn thỏa quan hệ đã khai. |
+| **Single aspect** | When only one advice remains, no dependency on unrelated layers |
+| **Two aspects** | Before goes outer-to-inner, after/finally unwinds inner-to-outer |
+| **Three around aspects** | Nesting matches chosen total/partial order |
+| **Duplicate priority** | Fail fast or use published tie-break, never silent |
+| **Cycle precedence** | Reports config error, never builds impossible ordering |
+| **Target success** | Accurate result/call counts |
+| **Target exception** | Catch/finally follow unwind direction, exception contract preserved |
+| **Inner advice fallback** | Outer sees normal return, does not report target failure as final failure |
+| **Outer short-circuit** | Inner/target do not run per skip contract |
+| **Retry two attempts** | Per-attempt metric runs 2 times, per-logical metric runs 1 time |
+| **Cache hit** | Mandatory authorization/policy not bypassed; request/target metrics separated properly |
+| **Transaction commit failure** | Audit does not log success at an uncommitted moment |
+| **Async failure** | Method return-handle differs from terminal completion; observer watches right stage |
+| **Nested method calls** | Distinguish nested join points from precedence on one join point |
+| **Proxy bypass** | Do not expect handler logs when caller invokes target directly |
+| **Concurrency** | Ordering within each invocation holds, no assumed global log order |
+| **Upgrade** | Changing config/advisor set still satisfies declared relations |
 
-### 14.3. Unit test cho sorting algorithm
+### 14.3. Unit tests for the sorting algorithm
 
-Nếu có composition builder, test ít nhất:
+If you have a composition builder, test at least:
 
-1. Input stages được viết **không theo thứ tự**; output vẫn theo priority.
-2. Một stage ngoài có `try/finally`; lệnh `finally` chạy cuối phạm vi của nó.
-3. Priority trùng sinh lỗi đúng nhãn.
-4. Danh sách rỗng trả target nguyên semantics.
-5. Một stage mới được chèn không làm đảo quan hệ bắt buộc giữa các stage cũ.
-6. Vòng lặp wrap từ cuối về đầu đúng ý nghĩa “priority nhỏ = ngoài”.
+1. Input stages written **out of order**; output still follows priority.
+2. An outer stage has `try/finally`; `finally` runs at the end of its scope.
+3. Duplicate priority raises an error with the right label.
+4. Empty list returns target with unchanged semantics.
+5. Inserting a new stage does not invert mandatory relations among existing stages.
+6. Wrapping loop from back to front matches “smaller priority = outer”.
 
-Với đồ thị quan hệ:
+For relation graphs:
 - Test topological sort.
 - Test cycle detection.
-- Test node không tồn tại.
-- Test partial order nhiều thứ tự hợp lệ.
-- Nếu yêu cầu deterministic total order, test tie-break rõ ràng.
+- Test missing target node.
+- Test partial order allowing multiple valid orders.
+- If deterministic total order is required, test explicit tie-break.
 
-### 14.4. Integration test với engine thật
+### 14.4. Integration tests with the real engine
 
-Một comparator tùy viết đúng chưa chứng minh engine AOP đã áp dụng thứ tự ấy. Cần chạy test với **đúng engine, runtime version, weaving/proxy config và artifact**; ghi sự kiện tại advice boundaries.
+A correct custom comparator does not prove the real AOP engine applies that order. Run tests with the **exact engine, runtime version, weaving/proxy config, and artifacts**; record events at advice boundaries.
 
-Nếu engine tự có precedence language hoặc annotation, kiểm tra:
-- Priority được đọc ở nơi nào?
-- Giá trị mặc định là gì?
-- Thứ tự across-aspects và within-one-aspect có khác nhau không?
-- Matching, classloader và creation có ảnh hưởng không?
-- Có advisory warnings khi order mơ hồ không?
+If the engine has its own precedence language or annotations, verify:
+- Where priority is read from?
+- What the default value is?
+- Whether across-aspects and within-one-aspect orders differ?
+- Whether matching, classloader, and instantiation affect order?
+- Whether advisory warnings appear on ambiguous order?
 
-Không dùng tài liệu/logic của một engine để khẳng định engine khác giống nó.
+Never use documentation or logic from one engine to claim another engine behaves the same.
 
-## 15. Phát hiện thay đổi thứ tự ngoài ý muốn
+## 15. Detecting unintended ordering changes
 
-### 15.1. Snapshot thứ tự hiệu lực
+### 15.1. Snapshot of effective order
 
-Trong môi trường có nhiều plugins/config modules, nên có một báo cáo ở startup hoặc build:
+In environments with multiple plugins/config modules, generate a startup or build report:
 
 ~~~text
 Join-point group: service-operation
@@ -879,168 +879,168 @@ Effective outer-to-inner chain:
   Target
 ~~~
 
-Báo cáo cần bắt nguồn từ **kết quả config thực tế**, không chỉ liệt kê tên aspect tìm thấy trong source. Nếu pointcut là động, mô tả những nhóm join point đại diện và xác minh runtime.
+The report must derive from **actual resolved configuration**, not merely list aspect names found in source. If pointcuts are dynamic, describe representative join point groups and verify at runtime.
 
-### 15.2. Diff khi thêm một aspect mới
+### 15.2. Diff when adding a new aspect
 
-Một aspect mới có thể:
-- Nằm ngoài Retry nên chỉ chạy một lần.
-- Nằm trong Retry nên chạy mỗi attempt.
-- Short-circuit trước Authorization.
-- Bắt và chuyển lỗi trước Audit.
-- Đóng span trước completion.
-- Lấy lock trước một wrapper khác và tạo deadlock.
+A new aspect might:
+- Sit outside Retry and run only once.
+- Sit inside Retry and run per attempt.
+- Short-circuit before Authorization.
+- Catch and translate errors before Audit.
+- Close spans before completion.
+- Acquire a lock before another wrapper and create a deadlock.
 
-Do vậy review một aspect mới phải xem **điều kiện matching + precedence + dữ liệu/side effects** chứ không chỉ nội dung advice.
+Therefore reviewing a new aspect requires checking **matching conditions + precedence + data/side effects**, not just the advice body.
 
-### 15.3. Đảm bảo ổn định qua build/refactor
+### 15.3. Maintaining stability across builds/refactors
 
-Các dấu hiệu cần cảnh giác:
-- Thêm module khiến classpath scan khác.
-- Đổi tên/package aspect.
-- Nâng phiên bản compiler/bytecode weaver.
-- Thay cách dựng proxy/interceptor chain.
-- Chuyển từ một collection có order sang collection không có order.
-- Thêm annotation thứ tự mà không xử lý tie.
-- Dời method từ component A sang B làm call path đổi.
+Warning signs to watch for:
+- Adding a module alters classpath scanning.
+- Renaming an aspect or package.
+- Upgrading compiler/bytecode weaver versions.
+- Changing how proxy/interceptor chains are assembled.
+- Switching from an ordered collection to an unordered collection.
+- Adding an ordering annotation without handling ties.
+- Moving a method from component A to B, changing call paths.
 
-Một suite test ordering như mục 14 giúp phát hiện thay đổi semantics trước production.
+An ordering test suite like Section 14 catches semantic shifts before production.
 
-## 16. Sai lầm phổ biến và cách sửa
+## 16. Common pitfalls and fixes
 
-**“Aspect A được khai báo trước nên advice A luôn chạy trước.”** Không có hợp đồng chung. Dùng precedence tường minh và kiểm chứng.
+**“Aspect A is declared first, so advice A always runs first.”** No universal contract. Use explicit precedence and verify.
 
-**“Số priority càng nhỏ thì advice luôn chạy trước ở mọi công cụ.”** Chỉ đúng nếu engine/chính sách bạn chọn có định nghĩa như vậy. Cần đọc contract.
+**“Smaller priority number always runs first in every tool.”** True only if your chosen engine/policy defines it that way. Read the contract.
 
-**“A ưu tiên trước B nghĩa là mọi log A đều xuất hiện trước mọi log B.”** Sai với wrapper lồng: `A.before` trước `B.before`, nhưng `A.after` sau `B.after`.
+**“A takes precedence before B means all A logs appear before all B logs.”** False for nested wrappers: `A.before` precedes `B.before`, yet `A.after` follows `B.after`.
 
-**“Nếu cả hai advice chạy thì thứ tự không quan trọng.”** Sai: cache, retry, auth, metrics và audit có thể khác semantics theo thứ tự.
+**“If both advices run, order does not matter.”** False: cache, retry, auth, metrics, and audit can differ semantically by order.
 
-**“Đảo order giữa Retry và Metrics chỉ đổi số dòng log.”** Không chỉ vậy. Nó đổi đơn vị đo và số lần observer được gọi.
+**“Swapping Retry and Metrics only changes log counts.”** Not just that. It changes the unit of measurement and how many times the observer runs.
 
-**“Có trace outer nghĩa là mọi exception bên trong đều được trace outer đánh dấu failure.”** Không: retry/fallback có thể xử lý lỗi rồi trả bình thường.
+**“Having an outer trace means every inner exception is marked failed by outer trace.”** No: retry/fallback can handle errors and return normally.
 
-**“Thứ tự wrapper bảo đảm transaction đã commit khi method return.”** Không mặc định; phải xác minh transaction boundary và async/commit lifecycle.
+**“Wrapper order guarantees the transaction committed when the method returns.”** Not by default; verify transaction boundaries and async/commit lifecycles.
 
-**“Topological sort chỉ tạo một chuỗi duy nhất.”** Không nếu partial order để lại những cặp độc lập.
+**“Topological sort produces only one unique chain.”** Not if a partial order leaves independent pairs unconstrained.
 
-**“Cycle trong precedence có thể được xử lý bằng chọn aspect khởi tạo trước.”** Không; cycle mâu thuẫn, cần báo lỗi cấu hình.
+**“Precedence cycles can be solved by picking whichever aspect initializes first.”** No; cycles are contradictory and must report config errors.
 
-**“HashMap iteration đang ổn định nên dùng để tạo advice order.”** Không nên vì không có hợp đồng thứ tự phù hợp.
+**“HashMap iteration looks stable so use it for advice order.”** Never do this because it lacks an appropriate ordering contract.
 
-**“Dùng tên class làm tie-break luôn vô hại.”** Không nếu tên class thay đổi qua refactor; cần xác định tie-break có ý nghĩa và được test.
+**“Using class name as tie-break is always harmless.”** Not if class names change during refactoring; use meaningful, tested tie-breaks.
 
-**“Chỉ cần sửa priority để bắt được self-invocation.”** Không nếu internal call bypass proxy/handler.
+**“Just change priority to intercept self-invocation.”** Doesn't work if internal calls bypass the proxy/handler.
 
-**“Priority giải quyết quyền truy cập bắt buộc.”** Không thể bảo đảm nếu có đường bypass hoặc short-circuit khác; cần security invariant ở trusted boundary.
+**“Priority solves mandatory access control.”** Cannot guarantee it if bypass paths or other short-circuits exist; enforce security invariants at a trusted boundary.
 
-**“AOP engine lúc nào cũng hỗ trợ gọi `proceed` nhiều lần để retry.”** Không. Cần xác minh capability và semantics.
+**“AOP engines always allow calling `proceed` multiple times for retries.”** No. Verify capability and semantics.
 
-**“Một lời gọi async return stage thành công nghĩa là logical task thành công.”** Sai: future có thể fail về sau.
+**“An async call returning a stage successfully means the logical task succeeded.”** False: the future can fail later.
 
-**“Unit test sorting đủ, không cần test engine/runtime thật.”** Chưa đủ; phải test cấu hình thực sự được áp dụng ở join point.
+**“Sorting unit tests suffice; no need to test the real engine/runtime.”** Insufficient; test the configuration actually applied at join points.
 
-## 17. Bài tập vận dụng
+## 17. Practice exercises
 
-### Bài 1 — Hai quanh advice
+### Exercise 1 — Two around advices
 
-`A(B(Target))`, cả hai có before/after, Target trả bình thường. Viết thứ tự bốn lời ghi.
+`A(B(Target))`, both have before/after, Target returns normally. Write the order of the four log statements.
 
-**Đáp án:** `A.before`, `B.before`, `B.after`, `A.after`.
+**Answer:** `A.before`, `B.before`, `B.after`, `A.after`.
 
-### Bài 2 — Retry và Metrics
+### Exercise 2 — Retry and Metrics
 
-Một target thất bại lần 1 và thành công lần 2. `Retry(Metric(Target))` có bao nhiêu lượt Metric nếu Retry gọi tiếp lại đúng hai lần?
+A target fails attempt 1 and succeeds attempt 2. How many Metric runs occur in `Retry(Metric(Target))` if Retry forwards twice?
 
-**Đáp án:** Hai lượt Metric (mỗi attempt). `Metric(Retry(Target))` thường chỉ có một lượt Metric bao ngoài logical operation.
+**Answer:** Two Metric runs (one per attempt). `Metric(Retry(Target))` typically has only one Metric run wrapping the logical operation.
 
-### Bài 3 — Nhánh cache hit
+### Exercise 3 — Cache hit branch
 
-`Cache(Authorization(Target))`, Cache return ngay khi hit. Authorization bên trong có chạy không?
+`Cache(Authorization(Target))`, Cache returns immediately on hit. Does inner Authorization run?
 
-**Đáp án:** Không ở nhánh cache return sớm không gọi continuation. Nếu việc kiểm tra quyền bắt buộc, cần đổi kiến trúc/boundary để không có đường bỏ qua, không chỉ tin vào thứ tự.
+**Answer:** No on an early cache return that skips continuation. If authorization is mandatory, change the architecture/boundary so no bypass exists rather than trusting order alone.
 
-### Bài 4 — Nhiều lỗi trong một request
+### Exercise 4 — Multiple errors in one request
 
-Retry xử lý hai transient failures rồi success. Trace ngoài chỉ ghi success. Có nghĩa request chưa từng có attempt failure?
+Retry handles two transient failures and then succeeds. Outer Trace logs only success. Does that mean the request had zero attempt failures?
 
-**Đáp án:** Không. Trace ngoài ghi final outcome; cần metric/log ở attempt boundary để thấy failures bên trong.
+**Answer:** No. Outer Trace logs the final outcome; attempt-boundary metrics/logs are needed to see inner failures.
 
-### Bài 5 — Cycle
+### Exercise 5 — Cycle
 
-Có yêu cầu A ngoài B, B ngoài C, C ngoài A. Có thể sắp một chuỗi tuyến tính thỏa cả ba không?
+Requirements state A outside B, B outside C, C outside A. Can a linear chain satisfy all three?
 
-**Đáp án:** Không. Cần sửa ràng buộc và fail fast.
+**Answer:** No. Fix the constraints and fail fast.
 
-### Bài 6 — Source order
+### Exercise 6 — Source order
 
-Aspect X đứng đầu trong file; Y đứng sau. Trong runtime thấy Y.before chạy trước X.before. Đây chắc chắn là bug engine?
+Aspect X is at the top of the file; Y is below it. At runtime `Y.before` runs before `X.before`. Is this definitely an engine bug?
 
-**Đáp án:** Không thể kết luận. Source declaration order không nhất thiết là precedence contract. Xem cấu hình và tài liệu engine.
+**Answer:** Cannot conclude that. Source declaration order is not necessarily a precedence contract. Check config and engine docs.
 
-### Bài 7 — Transaction và audit
+### Exercise 7 — Transactions and auditing
 
-Một advice Audit ở ngoài Transaction, nhưng target trả future chưa hoàn tất còn commit diễn ra sau. Audit thấy method return bình thường có được kết luận đã commit không?
+An Audit advice sits outside Transaction, yet target returns an incomplete future while commit happens later. When Audit sees normal method return, can it conclude commit succeeded?
 
-**Đáp án:** Không. Phải xác định commit/completion event thật; ordering của method invocation không tự bao lifecycle async.
+**Answer:** No. Identify the real commit/completion event; method-invocation ordering does not automatically span async lifecycles.
 
-### Bài 8 — Concurrent invocations
+### Exercise 8 — Concurrent invocations
 
-Hai threads chạy cùng chuỗi `Trace(Retry(Target))`, log xen kẽ. Việc dòng TRACE của request B xuất hiện giữa hai attempts của A có chứng minh precedence sai?
+Two threads run the same `Trace(Retry(Target))` chain, logs interleave. Does request B's TRACE line appearing between two attempts of A prove precedence is broken?
 
-**Đáp án:** Không. Ordering được bảo đảm **trong phạm vi từng invocation**, không mặc nhiên sắp mọi request theo một thứ tự toàn cục.
+**Answer:** No. Ordering is guaranteed **within each invocation**, not globally ordering every request across the system.
 
-### Bài 9 — Trùng priority
+### Exercise 9 — Duplicate priority
 
-Hai interceptors cùng số priority 20 và có thứ tự business bắt buộc. Nên làm gì?
+Two interceptors share priority 20 and have a mandatory business order. What should be done?
 
-**Đáp án:** Định nghĩa secondary precedence tường minh hoặc báo lỗi cấu hình; không dựa vào thứ tự quét/discovery tình cờ.
+**Answer:** Define an explicit secondary precedence or report a configuration error; never rely on accidental scan/discovery order.
 
-### Bài 10 — Refactor gọi trực tiếp target
+### Exercise 10 — Refactoring to direct target calls
 
-Một test ordering pass khi gọi qua proxy, nhưng một code path mới gọi target thẳng. Sửa priority có khắc phục được không?
+An ordering test passed when calling via proxy, yet a new code path calls target directly. Can fixing priority resolve it?
 
-**Đáp án:** Không. Phải sửa coverage/wiring hoặc dùng mechanism có hook phù hợp rồi test call path mới.
+**Answer:** No. Fix coverage/wiring or use a mechanism with suitable hooks, then test the new call path.
 
-### Bài 11 — Which metric is which?
+### Exercise 11 — Which metric is which?
 
-`RequestMetric(Cache(TargetMetric(Target)))`. Một cache hit tạo bao nhiêu RequestMetric, TargetMetric nếu mỗi wrapper gọi một lần?
+`RequestMetric(Cache(TargetMetric(Target)))`. On a cache hit, how many RequestMetric and TargetMetric runs occur if each wrapper forwards once?
 
-**Đáp án:** RequestMetric một lần, TargetMetric không chạy nếu Cache return mà không gọi continuation.
+**Answer:** RequestMetric once; TargetMetric zero times if Cache returns without calling continuation.
 
-### Bài 12 — Lỗi callback đo lường
+### Exercise 12 — Measurement callback error
 
-Một advice trả `stage.whenComplete(callback)`, callback đôi lúc ném lỗi. Chỉ đảo priority callback với Trace có giải quyết tính trong suốt không?
+An advice returns `stage.whenComplete(callback)`, and the callback sometimes throws. Does merely swapping priority between the callback and Trace solve transparency?
 
-**Đáp án:** Không. Phải xét stage nào được trả ra, lỗi callback được xử lý thế nào và contract completion; ordering không thay thế error handling.
+**Answer:** No. Examine which stage is returned, how callback errors are handled, and the completion contract; ordering does not replace error handling.
 
-## 18. Checklist thiết kế thứ tự advice dùng trong review
+## 18. Advice ordering design checklist for reviews
 
-1. **Boundary:** Advice áp vào join point nào, qua proxy hay weaving, có bypass không?
-2. **Concern:** Advice chỉ quan sát hay có thể skip, retry, mutate result hoặc exception?
-3. **Scope đo:** Logical operation, target invocation hay attempt?
-4. **Outer/inner:** Đã biểu diễn chính xác lớp ngoài và lớp trong chưa?
-5. **Before/after:** Đã hiểu unwind order trên return, throw, finally chưa?
-6. **Short-circuit:** Advice nào có thể không gọi `proceed`; chính sách quan trọng nào bị bỏ qua?
-7. **Retry:** Ai được gọi nhiều lần; target idempotent và timeout tổng có rõ không?
-8. **Cache:** Hit/miss tác động tới Authorization, metrics và target execution thế nào?
-9. **Transaction:** Commit/rollback xảy ra ở đâu, có thuộc async lifecycle không?
-10. **Audit:** “Success” mang nghĩa method return, commit hay task completion?
-11. **Exceptions:** Advice trong có thể catch/transform/swallow lỗi không?
-12. **Priorities:** Hướng so sánh số priority có rõ, có collision/cycle không?
-13. **Partial order:** Những cặp nào thực sự cần precedence, cặp nào độc lập?
-14. **Tie handling:** Có fail-fast hoặc deterministic explicit tie-break không?
-15. **Construction:** Builder có đảo wrapper order ngoài ý muốn không?
-16. **Runtime:** Engine thật có áp ordering đã khai, kể cả after advice và call paths không?
-17. **Async:** Observer nào nhìn terminal completion và stage gốc/phụ thuộc?
-18. **Concurrency:** Có yêu cầu ordering trong một call hay across requests? State có thread-safe?
-19. **Versioning:** Thêm module/refactor/upgrade có đổi effective chain không?
-20. **Evidence:** Có positive/negative tests cùng artifact và báo cáo effective order không?
-21. **Security:** Critical invariants có nằm ở trusted boundary đáng tin, không chỉ proxy priority?
-22. **Operations:** Có metrics/trace names phản ánh đúng attempt vs logical success/failure?
+1. **Boundary:** Which join points does the advice apply to, via proxy or weaving, and are bypasses possible?
+2. **Concern:** Does the advice only observe, or can it skip, retry, or mutate results/exceptions?
+3. **Measurement scope:** Logical operation, target invocation, or attempt?
+4. **Outer/inner:** Are outer and inner layers represented accurately?
+5. **Before/after:** Is unwinding order understood across return, throw, and finally?
+6. **Short-circuit:** Which advices can skip `proceed`; which critical policies might be bypassed?
+7. **Retry:** Who runs multiple times; are target idempotency and total timeout clear?
+8. **Cache:** How do hits/misses affect Authorization, metrics, and target execution?
+9. **Transaction:** Where do commit/rollback occur, and do they belong to an async lifecycle?
+10. **Audit:** Does “Success” mean method return, commit, or task completion?
+11. **Exceptions:** Can inner advices catch/transform/swallow errors?
+12. **Priorities:** Is numeric comparison direction clear, and are there collisions/cycles?
+13. **Partial order:** Which pairs genuinely need precedence, and which are independent?
+14. **Tie handling:** Is there fail-fast or a deterministic explicit tie-break?
+15. **Construction:** Does the builder accidentally invert wrapper order?
+16. **Runtime:** Does the real engine enforce declared ordering, including after advices and call paths?
+17. **Async:** Which observer sees terminal completion and original/dependent stages?
+18. **Concurrency:** Is ordering required within one call or across requests? Is state thread-safe?
+19. **Versioning:** Could adding modules/refactoring/upgrading alter the effective chain?
+20. **Evidence:** Are there positive/negative tests with artifacts and an effective-order report?
+21. **Security:** Do critical invariants live at a trusted boundary rather than solely proxy priority?
+22. **Operations:** Do metric/trace names accurately reflect attempt vs logical success/failure?
 
-## Kết luận
+## Conclusion
 
-Khi nhiều aspect cùng chọn một join point, **thứ tự là một phần của ngữ nghĩa hệ thống**, không phải chi tiết trang trí. Một advice ngoài sẽ thực hiện phần “before” trước advice trong và phần “after/finally” sau advice trong; short-circuit có thể bỏ qua phần bên trong; retry có thể làm advice bên trong chạy nhiều lần; xử lý lỗi của tầng trong có thể thay đổi outcome mà tầng ngoài nhìn thấy.
+When multiple aspects select the same join point, **ordering is part of system semantics**, not a decorative detail. An outer advice executes its “before” part prior to inner advice and its “after/finally” part after inner advice; short-circuiting can skip inner layers; retry can execute inner layers multiple times; error handling in an inner layer can alter the outcome seen by outer layers.
 
-Thiết kế đáng tin cậy bắt đầu bằng **quy tắc nghiệp vụ và quan sát có thể kiểm chứng**: ai phải nằm ngoài ai, ai được chạy theo attempt, ai phải chạy cho logical operation, policy nào không được skip, và thế nào là completion thật. Chỉ sau đó mới khai precedence bằng **danh sách, priority hoặc đồ thị ràng buộc tường minh**, với chính sách xử lý tie/cycle rõ. Xác nhận bằng test ở cả lớp composition và AOP engine/runtime thực tế; không dựa vào tên class, source order, reflection, classloader hoặc kết quả tình cờ của một lần chạy. Đặc biệt, một ordering đúng không thay thế việc chứng minh **độ phủ interception, idempotency, transaction consistency và async completion semantics**.
+Reliable design starts with **verifiable business and observation rules**: who must wrap whom, who runs per attempt, who runs per logical operation, which policies may never be skipped, and what constitutes true completion. Only then declare precedence using **explicit lists, priorities, or constraint graphs**, with clear tie/cycle policies. Verify with tests at both the composition layer and the real AOP engine/runtime; never rely on class names, source order, reflection, classloaders, or a single accidental test run. Above all, correct ordering does not replace proving **interception coverage, idempotency, transaction consistency, and async completion semantics**.

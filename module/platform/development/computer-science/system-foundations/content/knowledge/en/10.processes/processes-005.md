@@ -1,95 +1,95 @@
-# Tiến trình cha, tiến trình con, mã thoát và thu hồi trạng thái
+# Parent Processes, Child Processes, Exit Codes, and Status Reaping
 
-Trong module **Computer Science System Foundations**, tiến trình là một đơn vị thực thi được hệ điều hành quản lý. Khi một tiến trình tạo tiến trình khác, hệ điều hành hình thành quan hệ **cha – con** (*parent – child*). Quan hệ này giúp chương trình tổ chức công việc, khởi chạy lệnh bên ngoài và thu nhận kết quả từ các tiến trình con.
+In the **Computer Science System Foundations** module, a process is an execution unit managed by the operating system. When one process creates another process, the operating system establishes a **parent–child** relationship. This relationship allows programs to organize work, launch external commands, and collect results from child processes.
 
-Khi tiến trình con kết thúc, kernel giữ lại một phần thông tin kết thúc để tiến trình cha có thể thu nhận mã thoát và trạng thái. Nếu cha chưa thu nhận trạng thái này, tiến trình con đã kết thúc có thể tồn tại dưới dạng **zombie**. Nếu cha kết thúc trước con, tiến trình con đang chạy trở thành **orphan** và được gán cho một tiến trình nhận nuôi. Hiểu vòng đời này giúp tránh rò rỉ tiến trình, xử lý lỗi đúng cách và thiết kế chương trình tạo tiến trình đáng tin cậy.
+When a child process terminates, the kernel retains a portion of its termination information so the parent process can collect the exit code and status. If the parent has not yet collected this status, the terminated child process can exist as a **zombie**. If the parent terminates before the child, the still-running child process becomes an **orphan** and is assigned to an adopting process. Understanding this lifecycle helps prevent process leaks, handle errors properly, and design reliable process-spawning programs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích quan hệ cha – con và cách hệ điều hành biểu diễn cây tiến trình.
-- Mô tả hành vi của `fork()` và giá trị trả về ở cha, con.
-- Phân biệt `fork()` với `exec()` và giải thích cách chúng thường được kết hợp.
-- Giải thích cách tiến trình kết thúc qua `exit()`, `_exit()` hoặc tín hiệu.
-- Phân biệt mã thoát của chương trình với trạng thái chờ mà `wait()` trả về.
-- Dùng `wait()`, `waitpid()` và các macro `WIF*` để thu nhận kết quả tiến trình con.
-- Phân biệt zombie với orphan và mô tả cách kernel thu hồi trạng thái.
-- Giải thích vai trò của PID 1 và tiến trình subreaper trong việc nhận nuôi tiến trình mồ côi.
-- Nhận diện race condition và lỗi thường gặp khi quản lý nhiều tiến trình con.
+- Explain the parent–child relationship and how the operating system represents the process tree.
+- Describe the behavior of `fork()` and its return values in the parent and child.
+- Distinguish `fork()` from `exec()` and explain how they are commonly combined.
+- Explain how a process terminates via `exit()`, `_exit()`, or a signal.
+- Distinguish a program's exit code from the wait status returned by `wait()`.
+- Use `wait()`, `waitpid()`, and the `WIF*` macros to collect child process results.
+- Distinguish zombies from orphans and describe how the kernel reclaims status.
+- Explain the role of PID 1 and subreaper processes in adopting orphaned processes.
+- Identify race conditions and common bugs when managing multiple child processes.
 
-## 1. Quan hệ cha – con trong hệ điều hành
+## 1. Parent–Child Relationships in Operating Systems
 
-Một tiến trình có thể tạo tiến trình mới để chia công việc, chạy chương trình khác hoặc thực hiện tác vụ độc lập. Tiến trình tạo ra tiến trình mới được gọi là **tiến trình cha** (*parent process*); tiến trình mới là **tiến trình con** (*child process*).
+A process can create a new process to split work, run another program, or perform an independent task. The process that creates a new process is called the **parent process**; the newly created process is the **child process**.
 
-Trên hệ thống Unix-like, mỗi tiến trình thường có:
+On Unix-like systems, each process typically has:
 
-- **PID (Process ID):** định danh tiến trình trong phạm vi hệ thống hoặc PID namespace.
-- **PPID (Parent Process ID):** PID của tiến trình cha hiện tại.
-- Trạng thái thực thi, không gian địa chỉ, thông tin lập lịch và các tài nguyên được cấp.
-- Quan hệ với tiến trình cha và các tiến trình con.
+- **PID (Process ID):** process identifier within the system or PID namespace scope.
+- **PPID (Parent Process ID):** PID of the current parent process.
+- Execution state, address space, scheduling information, and allocated resources.
+- Relationships with its parent process and child processes.
 
-Các tiến trình có thể tạo thành một cây:
+Processes can form a tree:
 
 ```mermaid
 flowchart TD
-    INIT[PID 1 / init] --> A[Tiến trình A]
-    INIT --> B[Tiến trình B]
-    A --> A1[Tiến trình A1]
-    A --> A2[Tiến trình A2]
-    A1 --> A11[Tiến trình A1.1]
+    INIT[PID 1 / init] --> A[Process A]
+    INIT --> B[Process B]
+    A --> A1[Process A1]
+    A --> A2[Process A2]
+    A1 --> A11[Process A1.1]
 ```
 
-Sơ đồ minh họa quan hệ tạo tiến trình. Cây có thể thay đổi khi tiến trình tạo thêm con, kết thúc hoặc được nhận nuôi bởi tiến trình khác.
+The diagram illustrates process creation relationships. The tree can change as processes spawn more children, terminate, or get adopted by another process.
 
-### Cha và con có vòng đời độc lập
+### Parent and Child Have Independent Lifecycles
 
-Sau khi tạo con, cha và con là hai tiến trình riêng biệt được scheduler lập lịch độc lập. Chúng có thể chạy xen kẽ hoặc trên các lõi CPU khác nhau. Hệ điều hành không bảo đảm cha luôn chạy trước con hoặc ngược lại.
+After creating a child, the parent and child are two separate processes scheduled independently by the scheduler. They can run interleaved or on different CPU cores. The operating system does not guarantee that the parent always runs before the child or vice versa.
 
-Cha có thể:
+The parent can:
 
-- Tiếp tục công việc của mình trong khi con chạy.
-- Chờ con kết thúc bằng `wait()` hoặc `waitpid()`.
-- Theo dõi sự kiện kết thúc qua tín hiệu `SIGCHLD` rồi thu nhận trạng thái.
-- Kết thúc trước con; khi đó con có thể được nhận nuôi.
+- Continue its own work while the child runs.
+- Wait for the child to finish using `wait()` or `waitpid()`.
+- Monitor termination events via the `SIGCHLD` signal and then collect status.
+- Terminate before the child; in that case, the child can be adopted.
 
-Con có thể kết thúc trước hoặc sau cha. Trình tự thời gian này quyết định khi nào cần chờ và khi nào xuất hiện zombie hoặc orphan.
+The child can terminate before or after the parent. This timing determines when waiting is necessary and when zombies or orphans appear.
 
-## 2. Tạo tiến trình con bằng `fork()`
+## 2. Creating a Child Process with `fork()`
 
-Trên Unix-like, `fork()` tạo một tiến trình mới bằng cách nhân bản ngữ cảnh tiến trình gọi. Sau khi `fork()` thành công, cả cha và con tiếp tục thực thi từ vị trí ngay sau lời gọi `fork()`, nhưng nhận giá trị trả về khác nhau.
+On Unix-like systems, `fork()` creates a new process by duplicating the calling process's context. After `fork()` succeeds, both parent and child continue executing from the point immediately after the `fork()` call, but receive different return values.
 
 ```c
 pid_t pid = fork();
 
 if (pid < 0) {
-    // fork thất bại
+    // fork failed
 } else if (pid == 0) {
-    // đang chạy trong tiến trình con
+    // running in child process
 } else {
-    // đang chạy trong tiến trình cha; pid là PID của con
+    // running in parent process; pid is child's PID
 }
 ```
 
-Giá trị trả về:
+Return values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `-1` | Tạo tiến trình thất bại; không có tiến trình con mới được tạo bởi lời gọi đó |
-| `0` | Nhánh đang chạy trong tiến trình con |
-| Số dương | Nhánh đang chạy trong tiến trình cha; giá trị là PID của tiến trình con |
+| `-1` | Process creation failed; no new child process was created by that call |
+| `0` | Branch running in the child process |
+| Positive integer | Branch running in the parent process; value is the child process's PID |
 
-### Cha và con nhận bản sao trạng thái nào?
+### Which Copy of State Do Parent and Child Receive?
 
-Ngay sau `fork()`, tiến trình con có không gian địa chỉ ban đầu giống tiến trình cha tại thời điểm tạo. Tuy nhiên, hai tiến trình có không gian địa chỉ logic riêng: thay đổi biến riêng trong con không tự động thay đổi biến tương ứng trong cha.
+Immediately after `fork()`, the child process has an initial address space matching the parent process at the time of creation. However, the two processes have separate logical address spaces: modifying a private variable in the child does not automatically change the corresponding variable in the parent.
 
-Hệ điều hành thường dùng **copy-on-write (COW)** để tránh sao chép ngay toàn bộ các trang bộ nhớ. Cha và con ban đầu có thể cùng tham chiếu các trang vật lý được đánh dấu chỉ đọc; khi một bên ghi vào trang, kernel tạo bản sao riêng cho bên đó. COW làm `fork()` hiệu quả hơn với tiến trình có không gian địa chỉ lớn, nhưng việc tạo tiến trình vẫn cần tài nguyên kernel và có thể thất bại nếu hệ thống thiếu tài nguyên hoặc chạm giới hạn.
+Operating systems commonly use **copy-on-write (COW)** to avoid immediately copying all memory pages. Parent and child can initially reference the same physical pages marked read-only; when either side writes to a page, the kernel creates a private copy for that side. COW makes `fork()` more efficient for processes with large address spaces, though process creation still requires kernel resources and can fail if the system runs low on resources or hits limits.
 
-Các file descriptor đang mở thường được kế thừa sang con. Ở mức POSIX, các descriptor tương ứng thường tham chiếu cùng **open file description**, vì vậy có thể chia sẻ offset tệp và một số trạng thái cờ của đối tượng mở. Đóng descriptor ở một tiến trình không tự động đóng descriptor tương ứng ở tiến trình kia.
+Open file descriptors are typically inherited by the child. At the POSIX level, corresponding descriptors usually reference the same **open file description**, and thus can share the file offset and certain open-object status flags. Closing a descriptor in one process does not automatically close the corresponding descriptor in the other process.
 
-### Thứ tự thực thi không được bảo đảm
+### Execution Order Is Not Guaranteed
 
-Sau `fork()`, scheduler quyết định tiến trình nào được chạy trước. Ví dụ:
+After `fork()`, the scheduler decides which process runs first. For example:
 
 ```c
 #include <stdio.h>
@@ -106,45 +106,45 @@ int main(void) {
 }
 ```
 
-Không thể dựa vào thứ tự `parent` rồi `child` hay ngược lại. Nếu chương trình cần thứ tự, nó phải dùng cơ chế đồng bộ như `waitpid()`, pipe, socket, semaphore hoặc một giao thức IPC khác.
+You cannot rely on the order `parent` then `child` or vice versa. If a program requires an order, it must use a synchronization mechanism such as `waitpid()`, a pipe, a socket, a semaphore, or another IPC protocol.
 
-Khi dùng stdio có buffer, cần chú ý rằng buffer tồn tại trong bộ nhớ tiến trình và được nhân bản cùng trạng thái user space khi `fork()`. Nếu trước `fork()` đã có dữ liệu trong buffer chưa flush, cả cha và con có thể flush bản sao đó, dẫn đến output bị lặp. Một chương trình dùng stdio có thể gọi `fflush(NULL)` trước `fork()` khi cần tránh tình huống này.
+When using buffered stdio, note that buffers reside in process memory and are duplicated along with user-space state during `fork()`. If unflushed data exists in a buffer before `fork()`, both parent and child may flush their copy of that data, leading to duplicated output. A program using stdio can call `fflush(NULL)` before `fork()` when needed to prevent this situation.
 
-## 3. `exec()` thay chương trình đang chạy
+## 3. `exec()` Replaces the Running Program
 
-`fork()` tạo tiến trình mới; họ hàm `exec()` nạp một chương trình khác vào tiến trình hiện tại. Các hàm như `execl()`, `execv()`, `execlp()` và `execvp()` là các biến thể của giao diện exec.
+`fork()` creates a new process; the `exec()` family of functions loads a different program into the current process. Functions such as `execl()`, `execv()`, `execlp()`, and `execvp()` are variants of the exec interface.
 
-Khi `exec()` thành công:
+When `exec()` succeeds:
 
-- Mã chương trình, dữ liệu, heap và stack của tiến trình hiện tại được thay bằng ảnh chương trình mới.
-- Tiến trình giữ nguyên PID; `exec()` không tạo một tiến trình mới.
-- Quan hệ cha – con của tiến trình không đổi.
-- Các file descriptor thường vẫn mở, trừ những descriptor được đánh dấu close-on-exec (`FD_CLOEXEC`).
-- Hàm `exec()` không quay về điểm gọi nếu thành công; nó chỉ trả về khi có lỗi.
+- The current process's program code, data, heap, and stack are replaced with the new program image.
+- The process retains its PID; `exec()` does not create a new process.
+- The process's parent–child relationship does not change.
+- File descriptors generally remain open, except those marked close-on-exec (`FD_CLOEXEC`).
+- `exec()` does not return to the call site on success; it only returns when an error occurs.
 
-Mẫu thường gặp là cha gọi `fork()`, con gọi `exec()` để chạy chương trình mới, còn cha gọi `waitpid()` để thu nhận kết quả:
+The common pattern is for the parent to call `fork()`, the child to call `exec()` to run the new program, and the parent to call `waitpid()` to collect the result:
 
 ```mermaid
 sequenceDiagram
-    participant P as Tiến trình cha
+    participant P as Parent process
     participant K as Kernel
-    participant C as Tiến trình con
+    participant C as Child process
     P->>K: fork()
-    K-->>P: trả PID con
-    K-->>C: tạo con, trả 0
+    K-->>P: returns child PID
+    K-->>C: creates child, returns 0
     C->>K: exec(program)
-    K-->>C: thay ảnh chương trình, giữ PID
+    K-->>C: replaces program image, keeps PID
     C->>K: exit(status)
-    K-->>P: SIGCHLD / trạng thái chờ
+    K-->>P: SIGCHLD / pending status
     P->>K: waitpid(child_pid, ...)
-    K-->>P: PID con và trạng thái kết thúc
+    K-->>P: child PID and termination status
 ```
 
-`fork()` và `exec()` giải quyết hai việc khác nhau: tạo tiến trình mới và thay ảnh chương trình. Kết hợp chúng cho phép shell tạo tiến trình con để chạy lệnh mà vẫn giữ tiến trình shell.
+`fork()` and `exec()` solve two different problems: creating a new process and replacing a program image. Combining them lets a shell create child processes to run commands while keeping the shell process alive.
 
-## 4. Ví dụ: tạo con để chạy một chương trình khác
+## 4. Example: Creating a Child to Run Another Program
 
-Ví dụ sau tạo tiến trình con để chạy `ls -l`; tiến trình cha chờ và phân tích kết quả:
+The following example creates a child process to run `ls -l`; the parent process waits and inspects the result:
 
 ```c
 #include <errno.h>
@@ -165,7 +165,7 @@ int main(void) {
     if (pid == 0) {
         char *const args[] = {"ls", "-l", NULL};
         execvp(args[0], args);
-        _exit(127); // chỉ chạy nếu execvp thất bại
+        _exit(127); // only runs if execvp fails
     }
 
     int status;
@@ -189,84 +189,84 @@ int main(void) {
 }
 ```
 
-Nếu `execvp()` thành công, tiến trình con trở thành chương trình `ls` và không chạy đến `_exit(127)`. Nếu `execvp()` thất bại, `_exit(127)` kết thúc tiến trình con với mã quy ước thường dùng để báo lỗi khởi chạy chương trình. Tiến trình cha thu nhận trạng thái bằng `waitpid()`.
+If `execvp()` succeeds, the child process becomes the `ls` program and never reaches `_exit(127)`. If `execvp()` fails, `_exit(127)` terminates the child process with a conventional code often used to report program launch failure. The parent process collects the status via `waitpid()`.
 
-Trong chương trình đa luồng, sau `fork()` chỉ luồng gọi tồn tại trong tiến trình con. Trước khi `exec()` thành công, con nên chỉ gọi các hàm async-signal-safe theo quy tắc POSIX; các khóa thư viện có thể đang ở trạng thái không nhất quán do luồng khác biến mất. Ví dụ trên minh họa mô hình đơn giản và dùng `_exit()` để kết thúc nhanh nếu exec lỗi.
+In a multithreaded program, after `fork()` only the calling thread exists in the child process. Before `exec()` succeeds, the child should call only async-signal-safe functions per POSIX rules; library locks may be in an inconsistent state because other threads vanished. The example above illustrates the simple model and uses `_exit()` to terminate quickly if `exec` fails.
 
-## 5. Tiến trình kết thúc và mã thoát
+## 5. Process Termination and Exit Codes
 
-Một tiến trình có thể kết thúc theo nhiều cách:
+A process can terminate in several ways:
 
-- Hàm `main()` trả về.
-- Chương trình gọi `exit(status)`.
-- Chương trình gọi `_exit(status)` hoặc `_Exit(status)`.
-- Tiến trình bị kết thúc bởi tín hiệu như `SIGTERM` hoặc `SIGKILL`.
-- Kernel kết thúc tiến trình do một điều kiện hệ thống như OOM killer.
+- `main()` returns.
+- The program calls `exit(status)`.
+- The program calls `_exit(status)` or `_Exit(status)`.
+- The process is terminated by a signal such as `SIGTERM` or `SIGKILL`.
+- The kernel terminates the process due to a system condition such as the OOM killer.
 
-Khi tiến trình kết thúc, kernel giải phóng phần lớn tài nguyên thuộc tiến trình như không gian địa chỉ, nhiều cấu trúc runtime và file descriptor của nó. Tuy nhiên, kernel giữ lại một bản ghi kết thúc tối thiểu gồm PID, mã/trạng thái kết thúc và thông tin accounting cần thiết để cha có thể thu nhận.
+When a process terminates, the kernel frees most resources belonging to the process, such as its address space, many runtime structures, and its file descriptors. However, the kernel retains a minimal termination record containing the PID, exit code/status, and necessary accounting information so the parent can collect it.
 
-### `exit()` và `_exit()` khác nhau
+### `exit()` and `_exit()` Differ
 
-| Hàm | Hành vi chính |
+| Function | Primary behavior |
 |---|---|
-| `exit(status)` | Chạy các hàm đã đăng ký bằng `atexit()`, flush và đóng các luồng stdio theo quy tắc thư viện, sau đó yêu cầu hệ thống kết thúc tiến trình |
-| `_exit(status)` | Kết thúc tiến trình ngay ở mức hệ thống; không chạy handler `atexit()` và không flush buffer stdio của tiến trình |
+| `exit(status)` | Runs functions registered with `atexit()`, flushes and closes stdio streams per library rules, then requests the system to terminate the process |
+| `_exit(status)` | Terminates the process immediately at the system level; does not run `atexit()` handlers and does not flush the process's stdio buffers |
 
-Sau `fork()`, tiến trình con thường dùng `_exit()` nếu không thể `exec()`. Dùng `exit()` trong nhánh con có thể flush lại buffer stdio được kế thừa từ cha hoặc chạy handler thư viện không mong muốn.
+After `fork()`, a child process normally uses `_exit()` if it cannot `exec()`. Calling `exit()` in the child branch may re-flush stdio buffers inherited from the parent or run unwanted library handlers.
 
-### Mã thoát
+### Exit Codes
 
-Mã thoát (*exit status/code*) là kết quả số mà tiến trình cung cấp khi kết thúc bình thường. Quy ước phổ biến:
+An **exit status/code** is the numeric result provided by a process upon normal termination. Common conventions:
 
-- `0`: thành công.
-- Khác `0`: có lỗi hoặc một kết quả đặc biệt do chương trình định nghĩa.
+- `0`: success.
+- Non-zero: an error or a special result defined by the program.
 
-Trên Unix/POSIX, phần mã thoát bình thường mà `wait()`/`waitpid()` cung cấp qua `WEXITSTATUS` là 8 bit thấp. Vì vậy, không nên dựa vào khả năng truyền nguyên vẹn một số nguyên tùy ý qua mã thoát. Mã thoát cũng không phải toàn bộ trạng thái chờ: tiến trình có thể kết thúc do tín hiệu thay vì gọi `exit()`.
+On Unix/POSIX, the normal exit code portion provided by `wait()`/`waitpid()` through `WEXITSTATUS` is the low 8 bits. Therefore, you should not rely on passing an arbitrary integer intact through the exit code. Nor is the exit code the entire wait status: a process may terminate due to a signal rather than calling `exit()`.
 
-Trong shell, biến `$?` thường chứa mã thoát của lệnh gần nhất. Nhiều shell dùng quy ước `128 + signal_number` để biểu diễn lệnh bị kết thúc bởi tín hiệu, nhưng đây là quy ước shell chứ không phải mã thoát bình thường do chương trình trả về.
+In a shell, the variable `$?` typically holds the exit code of the most recent command. Many shells use the convention `128 + signal_number` to represent a command terminated by a signal, though this is a shell convention rather than a normal exit code returned by the program.
 
-## 6. `wait()` và `waitpid()`: thu nhận trạng thái con
+## 6. `wait()` and `waitpid()`: Collecting Child Status
 
-Sau khi tiến trình con kết thúc, tiến trình cha cần **reap** (thu hồi trạng thái) để kernel có thể xóa bản ghi kết thúc và giải phóng PID cho việc sử dụng về sau. Các API phổ biến là `wait()` và `waitpid()`.
+After a child process terminates, the parent process must **reap** (collect its status) so the kernel can delete the termination record and free the PID for future reuse. Common APIs are `wait()` and `waitpid()`.
 
 ### `wait()`
 
-`wait(&status)` chờ một tiến trình con bất kỳ kết thúc rồi trả về PID của tiến trình con được thu nhận. Nếu cha có nhiều con, `wait()` thu nhận một trong các con đã có trạng thái kết thúc sẵn sàng; cha không chọn PID cụ thể. Muốn nhận cả trạng thái dừng hoặc tiếp tục, dùng `waitpid()` với các tùy chọn tương ứng.
+`wait(&status)` waits for any child process to terminate and returns the PID of the reaped child process. If the parent has multiple children, `wait()` reaps one of the children whose termination status is ready; the parent does not choose a specific PID. To also receive stopped or continued status notifications, use `waitpid()` with the corresponding options.
 
 ### `waitpid()`
 
-`waitpid(pid, &status, options)` cho phép chọn tiến trình con cần chờ và cách chờ:
+`waitpid(pid, &status, options)` lets you select which child process to wait for and how to wait:
 
-- `pid > 0`: chờ tiến trình con có PID cụ thể.
-- `pid == -1`: chờ bất kỳ tiến trình con nào.
-- `pid == 0`: chờ tiến trình con thuộc process group của tiến trình gọi.
-- `pid < -1`: chờ tiến trình con thuộc process group có ID bằng giá trị tuyệt đối của `pid`.
-- `options = 0`: thường chờ blocking cho đến khi có trạng thái phù hợp.
-- `WNOHANG`: trả về ngay nếu chưa có tiến trình con nào cần thu nhận; giá trị trả về `0` cho biết chưa có trạng thái mới.
-- `WUNTRACED`: cho phép nhận thông báo khi tiến trình con bị dừng bởi tín hiệu và trạng thái dừng chưa được báo.
-- `WCONTINUED`: cho phép nhận thông báo khi tiến trình con tiếp tục chạy sau trạng thái dừng, nếu hệ thống hỗ trợ.
+- `pid > 0`: wait for the child process with a specific PID.
+- `pid == -1`: wait for any child process.
+- `pid == 0`: wait for any child process in the calling process's process group.
+- `pid < -1`: wait for any child process in the process group whose ID equals the absolute value of `pid`.
+- `options = 0`: normally blocks until a matching status is available.
+- `WNOHANG`: return immediately if no matching child has terminated yet; a return value of `0` indicates no new status is available.
+- `WUNTRACED`: allow reporting when a child process is stopped by a signal and the stopped status has not yet been reported.
+- `WCONTINUED`: allow reporting when a stopped child process resumes running, if supported by the system.
 
-`waitpid()` có thể bị gián đoạn bởi tín hiệu và trả về `-1` với `errno == EINTR`; chương trình có thể cần thử lại. Nếu không còn tiến trình con phù hợp, nó có thể trả `-1` với `errno == ECHILD`.
+`waitpid()` can be interrupted by a signal and return `-1` with `errno == EINTR`; the program may need to retry. If no matching child process remains, it can return `-1` with `errno == ECHILD`.
 
-### Giải mã trạng thái trả về
+### Decoding the Returned Status
 
-Tham số `status` là một trạng thái được mã hóa, không phải trực tiếp mã thoát. Dùng các macro trong `<sys/wait.h>` để kiểm tra:
+The `status` parameter is an encoded status value, not the exit code directly. Use the macros in `<sys/wait.h>` to inspect it:
 
-| Macro | Ý nghĩa |
+| Macro | Meaning |
 |---|---|
-| `WIFEXITED(status)` | Con kết thúc bình thường qua `exit()` hoặc trả về từ `main()` |
-| `WEXITSTATUS(status)` | Mã thoát; chỉ dùng khi `WIFEXITED(status)` đúng |
-| `WIFSIGNALED(status)` | Con bị kết thúc bởi tín hiệu |
-| `WTERMSIG(status)` | Số tín hiệu kết thúc; chỉ dùng khi `WIFSIGNALED(status)` đúng |
-| `WIFSTOPPED(status)` | Con đang bị dừng bởi tín hiệu và trạng thái dừng được báo |
-| `WSTOPSIG(status)` | Tín hiệu làm con dừng; chỉ dùng khi `WIFSTOPPED(status)` đúng |
-| `WIFCONTINUED(status)` | Con đã tiếp tục chạy sau khi bị dừng, nếu tùy chọn chờ hỗ trợ trạng thái này |
+| `WIFEXITED(status)` | Child terminated normally via `exit()` or returning from `main()` |
+| `WEXITSTATUS(status)` | Exit code; use only when `WIFEXITED(status)` is true |
+| `WIFSIGNALED(status)` | Child was terminated by a signal |
+| `WTERMSIG(status)` | Terminating signal number; use only when `WIFSIGNALED(status)` is true |
+| `WIFSTOPPED(status)` | Child is currently stopped by a signal and the stopped status is reported |
+| `WSTOPSIG(status)` | Signal that stopped the child; use only when `WIFSTOPPED(status)` is true |
+| `WIFCONTINUED(status)` | Child has resumed running after being stopped, if wait options support this status |
 
-Không nên gọi `WEXITSTATUS()` trước khi kiểm tra `WIFEXITED()`. Nếu con bị `SIGKILL`, không có mã thoát bình thường để diễn giải; cần kiểm tra `WIFSIGNALED()` và `WTERMSIG()`.
+Do not call `WEXITSTATUS()` before checking `WIFEXITED()`. If the child was killed by `SIGKILL`, there is no normal exit code to interpret; you must check `WIFSIGNALED()` and `WTERMSIG()`.
 
-## 7. Ví dụ: lấy mã thoát từ tiến trình con
+## 7. Example: Retrieving the Exit Code from a Child Process
 
-Chương trình sau tạo con, con kết thúc với mã `42`, còn cha dùng `waitpid()` để đọc mã đó:
+The following program creates a child, the child exits with code `42`, and the parent uses `waitpid()` to read that code:
 
 ```c
 #include <stdio.h>
@@ -302,89 +302,89 @@ int main(void) {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 child exited with 42
 ```
 
-Mã `42` không được cha tự đọc từ bộ nhớ của con. Kernel giữ trạng thái kết thúc và cung cấp qua API chờ.
+The code `42` is not directly read by the parent from the child's memory. The kernel retains the termination status and delivers it through the wait API.
 
-## 8. Zombie: con đã kết thúc nhưng chưa được thu hồi
+## 8. Zombie: Child Terminated but Not Yet Reaped
 
-Một **zombie process** là tiến trình đã kết thúc nhưng trạng thái kết thúc chưa được tiến trình cha thu nhận bằng `wait()`/`waitpid()` hoặc cơ chế tương đương.
+A **zombie process** is a process that has terminated, yet its termination status has not been collected by its parent process via `wait()`/`waitpid()` or an equivalent mechanism.
 
-Khi tiến trình con kết thúc:
+When a child process terminates:
 
-1. Kernel giải phóng phần lớn tài nguyên thực thi của con.
-2. Kernel giữ lại PID, trạng thái kết thúc và một số thông tin accounting.
-3. Tiến trình được đánh dấu zombie và có thể xuất hiện với trạng thái `Z` trong công cụ như `ps`.
-4. Khi cha gọi `wait()`/`waitpid()` và thu nhận trạng thái, kernel xóa bản ghi zombie.
+1. The kernel frees most of the child's execution resources.
+2. The kernel retains the PID, termination status, and certain accounting information.
+3. The process is marked as a zombie and may appear with state `Z` in tools like `ps`.
+4. When the parent calls `wait()`/`waitpid()` and collects the status, the kernel deletes the zombie record.
 
-Zombie không còn chạy, không tiêu thụ CPU như tiến trình hoạt động và không giữ toàn bộ không gian địa chỉ như trước. Tuy nhiên, mỗi zombie vẫn giữ một mục trong bảng tiến trình và PID chưa thể được tái sử dụng. Nếu chương trình tạo rất nhiều con rồi không thu nhận chúng, các zombie có thể tích lũy và làm cạn tài nguyên quản lý tiến trình.
+A zombie no longer runs, consumes no CPU like an active process, and does not retain its full address space as before. However, each zombie still occupies an entry in the process table and its PID cannot yet be reused. If a program creates very many children and fails to reap them, zombies can accumulate and exhaust process management resources.
 
-### Vì sao kernel không tự xóa ngay zombie?
+### Why Does the Kernel Not Automatically Delete Zombies Immediately?
 
-Cha cần biết con kết thúc thành công hay thất bại, và có thể cần mã thoát để quyết định bước tiếp theo. Nếu kernel xóa toàn bộ thông tin ngay khi con kết thúc, cha sẽ mất cơ hội thu nhận kết quả. Vì vậy, trạng thái tối thiểu được giữ cho đến khi cha thực hiện wait.
+The parent needs to know whether the child succeeded or failed, and may need the exit code to decide the next step. If the kernel deleted all information as soon as the child terminated, the parent would lose the chance to collect the result. Thus, minimal status is kept until the parent performs a wait.
 
-### Cách quan sát zombie
+### How to Observe Zombies
 
 ```bash
 ps -eo pid,ppid,stat,cmd | awk '$3 ~ /^Z/ {print}'
 ```
 
-Trường `STAT` bắt đầu bằng `Z` thường cho biết tiến trình ở trạng thái zombie. Có thể xem PID cha (`PPID`) để tìm tiến trình cần sửa. Gửi tín hiệu đến zombie không làm nó sống lại hoặc tự biến mất; zombie đã kết thúc rồi. Cần làm cho tiến trình cha thu nhận trạng thái hoặc để quan hệ cha được xử lý lại.
+A `STAT` field starting with `Z` usually indicates a process in the zombie state. You can inspect the parent PID (`PPID`) to locate the process that needs fixing. Sending a signal to a zombie does not revive it or make it disappear on its own; the zombie has already terminated. You must have the parent collect its status or have the parent relationship resolved.
 
-## 9. Orphan: con còn chạy nhưng cha đã kết thúc
+## 9. Orphan: Child Still Running After Parent Terminates
 
-Một **orphan process** là tiến trình vẫn đang chạy nhưng tiến trình cha của nó đã kết thúc. Khác zombie, orphan vẫn thực thi và có thể tiếp tục xử lý công việc.
+An **orphan process** is a process that is still running after its parent process has terminated. Unlike a zombie, an orphan is still executing and can continue processing work.
 
-Trên Unix-like, khi cha kết thúc, kernel chuyển các tiến trình con còn sống sang một tiến trình nhận nuôi. Thường đó là tiến trình init của hệ thống hoặc tiến trình phù hợp trong PID namespace. Tiến trình nhận nuôi chịu trách nhiệm thu nhận trạng thái của các con được nhận nuôi khi chúng kết thúc.
+On Unix-like systems, when a parent terminates, the kernel transfers surviving child processes to an adopting process. Typically this is the system `init` process or an appropriate process within the PID namespace. The adopting process becomes responsible for collecting the status of its adopted children when they terminate.
 
 ```mermaid
 flowchart TD
-    P[Parent A] --> C[Child B đang chạy]
-    P --> D[Child C đã kết thúc]
-    P -.->|Parent A kết thúc| X[Quan hệ cha cũ bị loại bỏ]
-    X --> R[PID 1 hoặc subreaper nhận nuôi B]
-    X --> R2[Tiến trình nhận nuôi thu nhận trạng thái C nếu còn zombie]
+    P[Parent A] --> C[Child B running]
+    P --> D[Child C terminated]
+    P -.->|Parent A terminates| X[Old parent relationship removed]
+    X --> R[PID 1 or subreaper adopts B]
+    X --> R2[Adopting process reaps C's status if still zombie]
 ```
 
-Tiến trình con đang chạy không bị kết thúc chỉ vì cha kết thúc. Nó được gán cha mới để hệ thống vẫn có nơi quản lý việc thu hồi trạng thái khi con kết thúc.
+A running child process is not terminated simply because its parent terminates. It is assigned a new parent so the system still has an entity to manage status reaping when the child terminates.
 
-### Zombie và orphan khác nhau
+### Zombies and Orphans Differ
 
-| Đặc điểm | Zombie | Orphan |
+| Characteristic | Zombie | Orphan |
 |---|---|---|
-| Tiến trình còn thực thi? | Không | Có |
-| Cha ban đầu còn tồn tại? | Thường còn, nhưng chưa wait; có thể đã kết thúc và zombie được nhận nuôi | Đã kết thúc |
-| Tài nguyên thực thi | Phần lớn đã được giải phóng | Vẫn giữ tài nguyên cần cho thực thi |
-| Cần xử lý gì? | Cha hoặc tiến trình nhận nuôi phải thu nhận trạng thái | Tiếp tục chạy; tiến trình nhận nuôi sẽ thu nhận khi nó kết thúc |
+| Is the process still executing? | No | Yes |
+| Does the original parent still exist? | Usually yes, but hasn't waited; parent may have exited and the zombie was adopted | Terminated |
+| Execution resources | Mostly freed | Still holds resources needed for execution |
+| What needs to happen? | Parent or adopting process must collect status | Continues running; adopting process will reap it when it terminates |
 
-Một tiến trình có thể trở thành orphan khi cha kết thúc, rồi sau đó trở thành zombie dưới tiến trình nhận nuôi nếu nó kết thúc mà chưa được thu nhận. Hai thuật ngữ mô tả hai khía cạnh khác nhau của vòng đời.
+A process can become an orphan when its parent exits, and later become a zombie under its adopting process if it terminates without being reaped. The two terms describe two different aspects of the lifecycle.
 
-## 10. Vai trò của PID 1 và subreaper
+## 10. Role of PID 1 and Subreapers
 
-Trên hệ thống Unix truyền thống, tiến trình `init` là tiến trình người dùng đầu tiên và có PID 1. Nó là gốc của cây tiến trình và có vai trò nhận nuôi tiến trình mồ côi cũng như thu nhận trạng thái của các tiến trình con mà nó quản lý.
+On traditional Unix systems, the `init` process is the first user-space process and has PID 1. It is the root of the process tree and has the role of adopting orphaned processes as well as reaping the status of child processes it manages.
 
-Trên Linux, các PID namespace có PID 1 riêng. Trong một container, tiến trình nhìn thấy PID 1 bên trong namespace có thể không phải PID 1 của host. Tiến trình PID 1 trong namespace cần xử lý tín hiệu và thu nhận tiến trình con mồ côi trong phạm vi namespace đó.
+On Linux, each PID namespace has its own PID 1. Inside a container, the process visible as PID 1 inside the namespace may not be PID 1 on the host. The PID 1 process in the namespace must handle signals and reap orphaned child processes within that namespace.
 
-Một số chương trình giám sát hoặc runtime container dùng cơ chế **child subreaper** trên Linux. Tiến trình được đánh dấu subreaper có thể nhận nuôi hậu duệ mồ côi thay vì để chúng đi thẳng đến PID 1 của namespace. Cơ chế này hữu ích khi một tiến trình quản lý muốn thu nhận toàn bộ cây tiến trình con.
+Some process supervisors or container runtimes use the **child subreaper** mechanism on Linux. A process marked as a subreaper can adopt orphaned descendants instead of letting them go straight to the namespace's PID 1. This mechanism is useful when a supervising process wants to reap an entire tree of descendant processes.
 
-Ví dụ thực tế: một container chạy ứng dụng khởi tạo shell, shell tạo worker, rồi shell thoát trước worker. Nếu container không có init/subreaper phù hợp, worker có thể được nhận nuôi bởi PID 1 trong namespace. PID 1 cần thu nhận worker sau khi nó kết thúc; nếu không, zombie có thể tích lũy trong container.
+Practical example: a container runs an application launcher shell, the shell spawns a worker, and then the shell exits before the worker. If the container lacks a proper init/subreaper, the worker may be adopted by PID 1 in the namespace. PID 1 must reap the worker after it terminates; otherwise, zombies can accumulate inside the container.
 
-## 11. Tránh zombie bằng cách thu nhận tiến trình con đúng cách
+## 11. Avoiding Zombies by Reaping Child Processes Properly
 
-Cách đơn giản nhất là cha gọi `wait()` hoặc `waitpid()` cho mỗi con. Nếu cha có một con duy nhất và muốn chờ con hoàn tất, có thể dùng:
+The simplest way is for the parent to call `wait()` or `waitpid()` for each child. If the parent has a single child and wants to wait for it to complete, it can use:
 
 ```c
 int status;
 if (waitpid(child_pid, &status, 0) < 0) {
-    // xử lý lỗi
+    // handle error
 }
 ```
 
-Nếu cha quản lý nhiều con, nó có thể lặp với `waitpid(-1, &status, WNOHANG)` để thu nhận tất cả con đã kết thúc mà không chặn:
+If the parent manages multiple children, it can loop with `waitpid(-1, &status, WNOHANG)` to reap all terminated children without blocking:
 
 ```c
 #include <errno.h>
@@ -398,105 +398,105 @@ void reap_finished_children(void) {
     for (;;) {
         pid = waitpid(-1, &status, WNOHANG);
         if (pid > 0) {
-            // Đã thu nhận một tiến trình con; xử lý status tại đây.
+            // Reaped one child process; handle status here.
             continue;
         }
         if (pid == 0) {
-            // Có con nhưng chưa có con nào kết thúc.
+            // Children exist, but none have terminated yet.
             break;
         }
         if (pid < 0 && errno == EINTR) {
             continue;
         }
         if (pid < 0 && errno == ECHILD) {
-            // Không còn tiến trình con có thể thu nhận.
+            // No more reapable child processes.
             break;
         }
-        // Lỗi khác cần được ghi nhận và xử lý.
+        // Other error that must be logged and handled.
         break;
     }
 }
 ```
 
-Vòng lặp tiếp tục khi `waitpid()` trả về PID dương vì có thể nhiều con đã kết thúc. Không nên giả định mỗi lần nhận `SIGCHLD` tương ứng chính xác một con: tín hiệu có thể được gộp/coalesce, vì vậy handler hoặc event loop nên thu nhận trong vòng lặp cho đến khi không còn trạng thái nào sẵn sàng.
+The loop continues when `waitpid()` returns a positive PID because multiple children may have terminated. Do not assume each delivery of `SIGCHLD` corresponds to exactly one child: signals can coalesce, so the handler or event loop should reap in a loop until no more statuses are ready.
 
-Một số chương trình có thể cấu hình `SIGCHLD` với `SIG_IGN` tường minh hoặc `SA_NOCLDWAIT` để hệ thống tự động thu hồi trạng thái kết thúc theo quy tắc nền tảng. Cách này có thể khiến cha không còn đọc được mã thoát bằng `wait()` như bình thường. Chỉ sử dụng khi chương trình không cần kết quả của con và đã hiểu hành vi của hệ điều hành.
+Some programs can explicitly configure `SIGCHLD` with `SIG_IGN` or `SA_NOCLDWAIT` so the system automatically reclaims termination status per platform rules. This approach can prevent the parent from reading exit codes via `wait()` normally. Use it only when the program does not need child results and understands the OS behavior.
 
-## 12. Xử lý tín hiệu `SIGCHLD`
+## 12. Handling the `SIGCHLD` Signal
 
-Khi một tiến trình con kết thúc hoặc thay đổi trạng thái, kernel có thể gửi `SIGCHLD` cho cha. Tín hiệu này thông báo có sự kiện liên quan đến con; nó không chứa đầy đủ mã thoát để thay thế `wait()`.
+When a child process terminates or changes state, the kernel can send `SIGCHLD` to the parent. This signal notifies the parent that a child-related event occurred; it does not carry the full exit code to replace `wait()`.
 
-Một cách thiết kế phổ biến:
+A common design pattern:
 
-1. Đăng ký handler hoặc tích hợp sự kiện `SIGCHLD` vào event loop.
-2. Khi nhận tín hiệu, đánh dấu rằng có trạng thái con cần kiểm tra.
-3. Gọi `waitpid(-1, &status, WNOHANG)` lặp lại để thu nhận tất cả con đã kết thúc.
-4. Phân tích trạng thái và cập nhật dữ liệu ứng dụng.
+1. Register a handler or integrate `SIGCHLD` events into an event loop.
+2. When the signal arrives, mark that child status needs checking.
+3. Repeatedly call `waitpid(-1, &status, WNOHANG)` to reap all terminated children.
+4. Inspect the status and update application state.
 
-Handler tín hiệu phải tuân thủ quy tắc async-signal-safe. Không nên gọi hàm thư viện tùy ý, cấp phát bộ nhớ hoặc ghi log phức tạp trong handler. Một cách an toàn hơn là handler chỉ đặt cờ `sig_atomic_t` hoặc ghi một byte vào self-pipe/event mechanism thích hợp; vòng lặp chính thực hiện `waitpid()` và xử lý kết quả.
+Signal handlers must obey async-signal-safe rules. Do not call arbitrary library functions, allocate memory, or perform complex logging inside a handler. A safer pattern is for the handler to only set a `sig_atomic_t` flag or write one byte to a self-pipe/appropriate event mechanism; the main loop performs `waitpid()` and processes the results.
 
-## 13. Race condition khi cha và con kết thúc
+## 13. Race Conditions When Parent and Child Terminate
 
-Vì cha và con chạy bất đồng bộ, một số tình huống cần được xử lý rõ ràng:
+Because parent and child run asynchronously, several scenarios must be handled explicitly:
 
-### Con kết thúc trước khi cha gọi `waitpid()`
+### Child Terminates Before Parent Calls `waitpid()`
 
-Con kết thúc và trở thành zombie. Khi cha gọi `waitpid()`, kernel trả về trạng thái đã lưu và thu hồi zombie. Không có vấn đề nếu cha vẫn tồn tại và cuối cùng thực hiện wait.
+The child terminates and becomes a zombie. When the parent calls `waitpid()`, the kernel returns the saved status and reaps the zombie. This causes no issue as long as the parent remains alive and eventually waits.
 
-### Cha gọi `waitpid()` khi con còn chạy
+### Parent Calls `waitpid()` While Child Is Still Running
 
-Với options bằng `0`, cha bị block cho đến khi con có trạng thái phù hợp. Khi con kết thúc, kernel đánh thức cha và trả trạng thái.
+With `options` equal to `0`, the parent blocks until the child has a matching status. When the child terminates, the kernel wakes the parent and returns the status.
 
-### Cha kết thúc trước con
+### Parent Terminates Before Child
 
-Con còn chạy trở thành orphan và được nhận nuôi. Cha cũ không còn có thể gọi wait cho con sau khi đã kết thúc; tiến trình nhận nuôi chịu trách nhiệm thu hồi trạng thái khi con kết thúc.
+The still-running child becomes an orphan and is adopted. The old parent can no longer wait for the child after terminating; the adopting process becomes responsible for reaping the child's status when it terminates.
 
-### Cha nhận `SIGCHLD` trong lúc đang chờ
+### Parent Receives `SIGCHLD` While Waiting
 
-System call chờ có thể bị gián đoạn và trả `EINTR`, tùy cờ tín hiệu và API. Chương trình cần kiểm tra lỗi và thử lại khi phù hợp, thay vì coi mọi `-1` là lỗi không thể phục hồi.
+A blocking wait system call can be interrupted and return `EINTR`, depending on signal flags and the API. The program must check the error and retry when appropriate rather than treating every `-1` as an unrecoverable error.
 
-### Nhiều tiến trình con kết thúc gần nhau
+### Multiple Child Processes Terminate Close Together
 
-Một tín hiệu `SIGCHLD` có thể đại diện cho nhiều sự kiện đã xảy ra. Cha cần lặp `waitpid(-1, ..., WNOHANG)` cho đến khi không còn con nào sẵn sàng thu nhận.
+A single `SIGCHLD` signal can represent multiple events that occurred. The parent must loop `waitpid(-1, ..., WNOHANG)` until no more children are ready to be reaped.
 
-## 14. Các lỗi thường gặp khi quản lý tiến trình
+## 14. Common Mistakes in Process Management
 
-**Không kiểm tra giá trị trả về của `fork()`.** Nếu `fork()` thất bại, PID trả về là `-1` và không có con mới. Tiếp tục giả định có con có thể khiến logic sai.
+**Not checking the return value of `fork()`.** If `fork()` fails, the returned PID is `-1` and no child exists. Continuing under the assumption that a child exists breaks logic.
 
-**Cho rằng cha luôn chạy trước con.** Scheduler quyết định thứ tự. Nếu cần thứ tự, phải dùng wait hoặc IPC.
+**Assuming the parent always runs before the child.** The scheduler determines execution order. If ordering is required, use `wait` or IPC.
 
-**Dùng `exit()` trong nhánh con sau `fork()` khi chưa `exec()`.** Buffer stdio và handler thư viện có thể được thực hiện lặp. Trong nhánh lỗi sau fork, `_exit()` thường phù hợp hơn.
+**Calling `exit()` in the child branch after `fork()` without `exec()`.** Stdio buffers and library handlers can execute twice. In error branches after `fork`, `_exit()` is normally more appropriate.
 
-**Gọi `WEXITSTATUS()` mà không kiểm tra `WIFEXITED()`.** Con có thể bị tín hiệu kết thúc; khi đó cần dùng `WIFSIGNALED()` và `WTERMSIG()`.
+**Calling `WEXITSTATUS()` without checking `WIFEXITED()`.** The child may have been terminated by a signal; in that case, `WIFSIGNALED()` and `WTERMSIG()` must be used.
 
-**Chờ nhầm tiến trình con.** `wait()` thu nhận bất kỳ con nào; nếu cần kết quả của một con cụ thể, dùng `waitpid(child_pid, ...)`.
+**Waiting on the wrong child process.** `wait()` reaps any child; if you need the result of a specific child, use `waitpid(child_pid, ...)`.
 
-**Không xử lý `EINTR`.** Một lần chờ có thể bị gián đoạn bởi tín hiệu. Cần thử lại hoặc xử lý theo chính sách ứng dụng.
+**Not handling `EINTR`.** A wait call can be interrupted by a signal. Retry or handle according to application policy.
 
-**Chỉ gọi wait một lần khi có nhiều con.** Một lần wait chỉ thu nhận một trạng thái. Cần lặp để xử lý các con đã kết thúc khác.
+**Calling `wait` only once when there are multiple children.** A single wait call collects only one status. Loop to handle other terminated children.
 
-**Nhầm zombie với orphan.** Zombie đã kết thúc và chờ được thu hồi; orphan vẫn chạy nhưng không còn cha ban đầu.
+**Confusing zombies with orphans.** A zombie has terminated and is waiting to be reaped; an orphan is still running without its original parent.
 
-**Cho rằng gửi tín hiệu đến zombie sẽ xóa nó.** Zombie không còn thực thi; cần tiến trình cha hoặc tiến trình nhận nuôi gọi wait.
+**Thinking sending a signal to a zombie deletes it.** A zombie is no longer executing; the parent or adopting process must call `wait`.
 
-**Để PID 1 trong container không thu nhận con.** Tiến trình init đơn giản trong container vẫn cần xử lý tín hiệu và reap tiến trình con mồ côi.
+**Leaving PID 1 in a container without child reaping.** A simple init process inside a container still needs to handle signals and reap orphaned child processes.
 
-## 15. Quy trình thiết kế chương trình tạo tiến trình con
+## 15. Design Process for Programs That Create Child Processes
 
-Khi một chương trình cần tạo tiến trình con để chạy tác vụ, hãy xác định rõ:
+When a program needs to create child processes to run tasks, clearly define:
 
-1. **Ai sở hữu vòng đời con?** Tiến trình nào chịu trách nhiệm chờ và thu nhận kết quả?
-2. **Con thực hiện gì sau fork?** Tiếp tục mã hiện tại hay gọi `exec()` để thay chương trình?
-3. **Tài nguyên nào được kế thừa?** File descriptor nào cần giữ, đóng hoặc đặt close-on-exec?
-4. **Mã thoát có ý nghĩa gì?** Quy ước mã thành công/lỗi và cách cha diễn giải đã rõ chưa?
-5. **Chờ theo cách nào?** Blocking `waitpid()` hay non-blocking/event-driven với `WNOHANG`?
-6. **Có nhiều con không?** Nếu có, cần quản lý PID và thu nhận tất cả trạng thái.
-7. **Cha có thể kết thúc trước con không?** Nếu có, cần tiến trình nhận nuôi/subreaper phù hợp.
-8. **Có tín hiệu hoặc timeout không?** Xác định cách xử lý `SIGCHLD`, `EINTR`, timeout và hủy con.
-9. **Đã xử lý mọi nhánh lỗi chưa?** Kiểm tra `fork()`, `exec()` và `waitpid()`.
+1. **Who owns the child's lifecycle?** Which process is responsible for waiting and collecting results?
+2. **What does the child do after `fork`?** Continue running current code or call `exec()` to replace the program?
+3. **Which resources are inherited?** Which file descriptors should be kept, closed, or marked close-on-exec?
+4. **What do exit codes mean?** Are success/failure code conventions and parent interpretation clearly defined?
+5. **How will waiting work?** Blocking `waitpid()` or non-blocking/event-driven with `WNOHANG`?
+6. **Are there multiple children?** If so, track PIDs and collect all statuses.
+7. **Can the parent exit before the child?** If so, ensure an appropriate adopting process or subreaper exists.
+8. **Are there signals or timeouts?** Specify how `SIGCHLD`, `EINTR`, timeouts, and child cancellation are handled.
+9. **Are all error branches handled?** Check `fork()`, `exec()`, and `waitpid()`.
 
-Một chương trình tạo tiến trình tốt cần bảo đảm mọi con đều có chính sách vòng đời rõ ràng: được chờ, được quản lý bất đồng bộ hoặc được nhận nuôi bởi một tiến trình có trách nhiệm thu hồi.
+A well-designed process-spawning program ensures every child has a clear lifecycle policy: awaited, managed asynchronously, or adopted by a process responsible for reaping.
 
-## Ghi nhớ
+## Key Takeaways
 
-Tiến trình cha tạo tiến trình con, thường bằng `fork()` trên Unix-like. Cha và con chạy độc lập; thứ tự thực thi không được bảo đảm. `exec()` thay ảnh chương trình của tiến trình hiện tại nhưng giữ PID, nên `fork()` kết hợp `exec()` là mẫu phổ biến để chạy lệnh con. Khi con kết thúc, kernel giữ lại PID và trạng thái tối thiểu cho đến khi cha thu nhận bằng `wait()` hoặc `waitpid()`. Mã thoát bình thường được đọc qua `WEXITSTATUS()` sau khi kiểm tra `WIFEXITED()`; nếu con bị tín hiệu kết thúc, dùng `WIFSIGNALED()` và `WTERMSIG()`. Con đã kết thúc nhưng chưa được thu nhận là zombie; con còn chạy sau khi cha kết thúc là orphan và được tiến trình nhận nuôi quản lý. Xử lý đúng `SIGCHLD`, `EINTR`, nhiều con và PID 1 trong container giúp tránh zombie và rò rỉ tài nguyên quản lý tiến trình.
+A parent process creates a child process, commonly with `fork()` on Unix-like systems. Parent and child run independently; execution order is not guaranteed. `exec()` replaces the current process's program image while keeping the PID, making `fork()` combined with `exec()` the standard pattern for running subcommands. When a child terminates, the kernel retains its PID and minimal status until collected by the parent via `wait()` or `waitpid()`. Normal exit codes are read via `WEXITSTATUS()` after verifying `WIFEXITED()`; if the child was killed by a signal, use `WIFSIGNALED()` and `WTERMSIG()`. A child that has terminated but not been reaped is a zombie; a child still running after its parent exits is an orphan and is managed by an adopting process. Properly handling `SIGCHLD`, `EINTR`, multiple children, and PID 1 in containers prevents zombies and leaks of process-management resources.

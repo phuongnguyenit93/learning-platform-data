@@ -1,141 +1,141 @@
-# Checksum, phát hiện hỏng âm thầm và kiểm tra toàn vẹn định kỳ
+# Checksums, Silent Corruption Detection, and Periodic Integrity Verification
 
-Một file có thể vẫn tồn tại, dung lượng không đổi và thao tác đọc vẫn trả về đủ byte nhưng nội dung bên trong đã khác với lúc được ghi. Một bit bị đảo, một block bị ghi nhầm vị trí, dữ liệu cũ xuất hiện thay dữ liệu mới hoặc một bản sao lưu bị hỏng sau nhiều tháng có thể không tạo ra lỗi I/O rõ ràng. Ứng dụng chỉ phát hiện vấn đề khi giải mã thất bại, dữ liệu nghiệp vụ sai hoặc người dùng báo kết quả bất thường. Đây là nhóm sự cố thường được gọi là **hỏng dữ liệu âm thầm (silent data corruption)**.
+A file may still exist, retain its exact size, and return all expected bytes on read while its contents differ from what was originally written. A flipped bit, a block written to the wrong location, stale data appearing in place of new data, or a backup archive silently corrupted months later may produce no explicit I/O error. An application discovers the issue only when decryption fails, business data is wrong, or users report anomalous results. This class of failure is commonly known as **silent data corruption**.
 
-Checksum và hash giúp phát hiện thay đổi bằng cách tính một giá trị kiểm tra từ dữ liệu rồi đối chiếu khi đọc hoặc sao chép. Filesystem có thể lưu checksum theo block, xác minh khi đọc và chạy scrub để quét dữ liệu định kỳ. Nếu có bản sao hoặc parity còn tốt, một số hệ thống có thể tự sửa block hỏng. Nếu không có nguồn dữ liệu đáng tin cậy khác, checksum chỉ cho biết dữ liệu không khớp; nó không thể tự tái tạo nội dung ban đầu.
+Checksums and hashes detect alterations by computing a verification value from data and comparing it upon reading or copying. Filesystems can store per-block checksums, verify them on read, and run scrubs to scan data periodically. When valid replicas or parity remain, some systems can automatically repair damaged blocks. Without another trustworthy data source, a checksum only tells you data does not match; it cannot reconstruct the original contents on its own.
 
-Một chiến lược toàn vẹn tốt kết hợp nhiều lớp: kiểm tra ở ứng dụng, checksum trong filesystem hoặc storage engine, khả năng phát hiện/sửa lỗi của thiết bị, bản sao độc lập và kiểm tra backup bằng cách khôi phục thử. **Phát hiện lỗi, sửa lỗi và chứng minh khả năng khôi phục là ba việc khác nhau.** Bài học này giải thích cách phối hợp chúng để dữ liệu không chỉ được lưu mà còn có thể được tin cậy khi đọc lại.
+A sound integrity strategy combines multiple layers: application-level checks, filesystem or storage-engine checksums, device-level error detection/correction, independent copies, and backup verification via test restores. **Detecting corruption, repairing data, and proving recoverability are three distinct tasks.** This lesson explains how to coordinate them so stored data can be trusted when read back.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích silent data corruption, bit rot, torn write, misdirected write và các nguồn gây hỏng dữ liệu.
-2. Phân biệt checksum, CRC, non-cryptographic hash và cryptographic hash.
-3. Giải thích xác suất va chạm và giới hạn của một giá trị checksum hữu hạn.
-4. Mô tả cách filesystem gắn checksum với block dữ liệu và metadata.
-5. Giải thích checksum tree, Merkle tree và lý do metadata checksum cũng cần được bảo vệ.
-6. Phân biệt phát hiện hỏng dữ liệu với sửa chữa dữ liệu.
-7. So sánh checksum với ECC RAM, ECC của thiết bị lưu trữ và RAID parity.
-8. Mô tả cách ZFS và Btrfs dùng checksum để phát hiện lỗi và sửa từ bản sao hợp lệ khi có thể.
-9. Giải thích scrub, kiểm tra SMART, filesystem check và backup verification khác nhau ra sao.
-10. Thiết kế kiểm tra checksum ở cấp file, chunk và bản sao lưu.
-11. Bảo vệ manifest checksum khỏi bị thay đổi cùng dữ liệu.
-12. Thiết kế lịch scrub và quy trình xử lý checksum mismatch.
-13. Theo dõi metric để phát hiện xu hướng lỗi trước khi mất khả năng sửa.
-14. Xây dựng quy trình migration, backup và restore có kiểm tra toàn vẹn.
+1. Explain silent data corruption, bit rot, torn writes, misdirected writes, and sources of data corruption.
+2. Distinguish checksums, CRCs, non-cryptographic hashes, and cryptographic hashes.
+3. Explain collision probability and the limitations of a finite-length checksum.
+4. Describe how filesystems bind checksums to data blocks and metadata.
+5. Explain checksum trees, Merkle trees, and why metadata checksums also need protection.
+6. Distinguish corruption detection from data repair.
+7. Compare checksums with ECC RAM, storage device ECC, and RAID parity.
+8. Describe how ZFS and Btrfs use checksums to detect errors and repair from valid copies when possible.
+9. Explain how scrubbing, SMART checks, filesystem checks, and backup verification differ.
+10. Design integrity checks at the file, chunk, and backup levels.
+11. Protect checksum manifests from being altered alongside the data.
+12. Design scrub schedules and workflows for handling checksum mismatches.
+13. Track metrics to spot error trends before losing repairability.
+14. Build migration, backup, and restore workflows with integrity verification.
 
-## 1. Hỏng dữ liệu âm thầm là gì?
+## 1. What Is Silent Data Corruption?
 
-### 1.1. Lỗi đọc rõ ràng và lỗi âm thầm
+### 1.1. Explicit Read Errors vs. Silent Errors
 
-Lỗi đọc rõ ràng thường được hệ thống báo trực tiếp: thiết bị trả lỗi I/O, filesystem báo block không đọc được hoặc syscall trả lỗi. Ứng dụng có thể biết thao tác thất bại.
+Explicit read errors are reported directly by the system: the device returns an I/O error, the filesystem reports an unreadable block, or a syscall fails. Applications can immediately see the operation failed.
 
-Hỏng dữ liệu âm thầm khác ở chỗ thao tác đọc vẫn thành công về mặt giao diện. Kernel hoặc thiết bị trả đủ byte, nhưng một phần nội dung đã sai. Nếu không có checksum, hash, cấu trúc dữ liệu có kiểm tra hoặc invariant nghiệp vụ, ứng dụng có thể sử dụng dữ liệu sai như dữ liệu hợp lệ.
+Silent data corruption differs in that the read operation succeeds at the interface level. The kernel or device returns the full byte count, yet part of the payload is wrong. Without checksums, hashes, self-validating data structures, or business invariants, an application may consume corrupted data as if it were valid.
 
-Ví dụ:
+Examples:
 
-- Một ảnh được đọc đủ kích thước nhưng vài pixel đã thay đổi.
-- Một block database có bit bị đảo nhưng vẫn có cấu trúc gần giống hợp lệ.
-- Một file backup được copy đủ byte nhưng nội dung ở một vùng đã hỏng từ trước.
-- Một block dữ liệu được ghi nhầm vào địa chỉ logic khác.
-- Một replica trả về phiên bản cũ nhưng không có lỗi đọc.
+- An image reads back at full size, yet several pixels have changed.
+- A database block has a flipped bit while retaining a superficially valid structure.
+- A backup file copies the full byte count, yet one region inside was corrupted earlier.
+- A data block was miswritten to the wrong logical address.
+- A replica returns a stale version without any read error.
 
-### 1.2. Các dạng hỏng thường gặp
+### 1.2. Common Forms of Corruption
 
-| Dạng lỗi | Mô tả | Biểu hiện có thể thấy |
+| Failure Mode | Description | Observable Symptom |
 | --- | --- | --- |
-| Bit flip | Một hoặc nhiều bit thay đổi ngoài ý muốn | Nội dung khác nhưng vẫn đọc đủ byte |
-| Bit rot | Cách gọi chung cho suy giảm hoặc biến đổi dữ liệu theo thời gian | Checksum không còn khớp |
-| Torn write | Chỉ một phần đơn vị ghi được cập nhật khi mất điện hoặc lỗi | Block chứa hỗn hợp dữ liệu cũ và mới |
-| Misdirected write | Dữ liệu được ghi vào vị trí không đúng | Block khác bị thay đổi, block đích giữ dữ liệu cũ |
-| Stale data | Đọc lại phiên bản cũ hoặc dữ liệu chưa được cập nhật | Nội dung hợp lệ về cấu trúc nhưng sai phiên bản |
-| Silent firmware/controller corruption | Lỗi trong firmware, controller, DMA hoặc đường truyền nội bộ | Thiết bị báo đọc thành công nhưng payload sai |
-| Memory corruption | Dữ liệu bị thay đổi trong RAM trước khi ghi hoặc sau khi đọc | File lưu xuống đã chứa nội dung sai |
+| Bit flip | One or more bits change unintentionally | Contents differ while full byte count still reads |
+| Bit rot | General term for gradual data degradation or alteration over time | Checksum no longer matches |
+| Torn write | Only part of a write unit was updated during power loss or failure | Block contains a mix of old and new data |
+| Misdirected write | Data was written to the wrong location | Another block is overwritten; target block retains old data |
+| Stale data | Reading back an outdated or un-updated version | Structurally valid content of the wrong version |
+| Silent firmware/controller corruption | Bugs in firmware, controller, DMA, or internal buses | Device reports read success with bad payload |
+| Memory corruption | Data altered in RAM before writing or after reading | Saved file already contains wrong contents |
 
-### 1.3. Nguồn gây hỏng
+### 1.3. Sources of Corruption
 
-Hỏng dữ liệu có thể phát sinh ở nhiều tầng:
+Corruption can arise at multiple layers:
 
-- Media lưu trữ suy giảm, lỗi cell NAND hoặc sector.
-- Firmware thiết bị, controller hoặc cache ghi có lỗi.
-- Cáp, backplane, bus hoặc đường truyền dữ liệu bị nhiễu.
-- RAM hoặc DMA làm thay đổi dữ liệu trước khi storage ghi.
-- Mất điện, reset hoặc lỗi phần mềm giữa một chuỗi cập nhật.
-- Lỗi driver, filesystem hoặc storage stack.
-- Bug ứng dụng ghi sai offset, ghi nhầm file hoặc tái sử dụng buffer.
-- Sao chép, migration hoặc restore bị gián đoạn.
-- Replica hoặc backup đã chứa dữ liệu hỏng từ trước.
+- Degrading storage media, faulty NAND cells, or bad sectors.
+- Bugs in device firmware, controllers, or write caches.
+- Noisy cables, backplanes, buses, or data paths.
+- RAM or DMA altering data prior to storage writes.
+- Power loss, resets, or software crashes mid-update sequence.
+- Driver, filesystem, or storage-stack bugs.
+- Application bugs writing to wrong offsets, wrong files, or reusing buffers prematurely.
+- Interrupted copy, migration, or restore operations.
+- Replicas or backups that already ingested corrupted data earlier.
 
-Không phải mọi lỗi đều là bit rot. Kiểm tra checksum có thể phát hiện dữ liệu khác kỳ vọng, nhưng để tìm nguyên nhân cần đối chiếu log, thiết bị, phần mềm và lịch sử thao tác.
+Not every mismatch is bit rot. Checksums detect that data differs from expectations, but finding the root cause requires cross-referencing logs, hardware, software, and operation history.
 
-### 1.4. Hỏng dữ liệu khác mất dữ liệu
+### 1.4. Data Corruption vs. Data Loss
 
-- **Mất dữ liệu:** nội dung không còn đọc được hoặc không còn bản sao.
-- **Hỏng dữ liệu:** nội dung vẫn đọc được nhưng sai.
-- **Mất tính nhất quán:** nhiều phần dữ liệu không còn thỏa invariant chung.
-- **Mất khả dụng:** dữ liệu có thể còn nguyên nhưng hệ thống không phục vụ được.
+- **Data loss:** contents are unreadable or no copies remain.
+- **Data corruption:** contents remain readable yet are wrong.
+- **Loss of consistency:** related parts no longer satisfy shared invariants.
+- **Loss of availability:** data may be intact yet the system cannot serve it.
 
-Một hệ thống có thể có nhiều replica và vẫn không an toàn nếu mọi replica đã nhận cùng một nội dung sai. Số lượng bản sao không tự chứng minh tính đúng đắn.
+A system can have multiple replicas and still be unsafe if every replica received the same bad content. Copy count alone does not prove correctness.
 
-## 2. Checksum và hash
+## 2. Checksums and Hashes
 
-### 2.1. Checksum là gì?
+### 2.1. What Is a Checksum?
 
-**Checksum** là giá trị được tính từ một dãy byte để kiểm tra dữ liệu có thay đổi so với một thời điểm tham chiếu hay không. Khi ghi, hệ thống tính checksum và lưu cùng metadata. Khi đọc, hệ thống tính lại checksum từ byte nhận được rồi so sánh.
+A **checksum** is a value computed from a byte sequence to check whether data has changed since a reference point. On write, the system computes the checksum and stores it with metadata. On read, the system recomputes the checksum from received bytes and compares it.
 
-Nếu hai giá trị khác nhau, dữ liệu đã thay đổi hoặc có lỗi trong quá trình tính/lưu/đọc checksum. Nếu hai giá trị giống nhau, dữ liệu vượt qua phép kiểm tra đó; điều này không phải chứng minh tuyệt đối rằng mọi byte đều đúng.
+If the two values differ, data changed or an error occurred while computing, storing, or reading the checksum. If they match, the data passed that check; this is not an absolute mathematical proof that every byte is uncorrupted.
 
-Checksum có thể có độ dài ngắn và tính toán nhanh. Ví dụ CRC thường được dùng để phát hiện lỗi truyền hoặc lỗi ngẫu nhiên.
+Checksums can be short and fast to compute. For instance, CRC is commonly used to detect transmission or random errors.
 
-### 2.2. Hash
+### 2.2. Hashes
 
-**Hash function** ánh xạ dữ liệu có độ dài bất kỳ thành một giá trị có độ dài cố định. Một hash có thể dùng để kiểm tra toàn vẹn, định danh nội dung, xây dựng Merkle tree hoặc làm thành phần của giao thức bảo mật.
+A **hash function** maps arbitrary-length data to a fixed-length value. A hash can be used for integrity checking, content addressing, building Merkle trees, or cryptographic protocols.
 
-Không phải hash nào cũng phù hợp cho cùng một mục đích. Một số hash tối ưu tốc độ và phát hiện thay đổi ngẫu nhiên; hash mật mã được thiết kế để chống các kiểu tấn công tìm va chạm hoặc tạo dữ liệu có hash mục tiêu.
+Not every hash suits every purpose. Some hashes optimize for speed and random-error detection; cryptographic hashes are designed to resist adversarial collision or target-preimage attacks.
 
 ### 2.3. CRC
 
-Cyclic Redundancy Check (CRC) dùng phép toán trên đa thức nhị phân để tạo giá trị kiểm tra. CRC rất hữu ích để phát hiện nhiều dạng lỗi ngẫu nhiên, đặc biệt lỗi theo cụm (burst error), với chi phí tính toán thấp.
+Cyclic Redundancy Check (CRC) uses binary polynomial arithmetic to generate check values. CRC is very effective at catching many random error patterns, especially burst errors, at low computational cost.
 
-CRC không phải cơ chế xác thực chống kẻ tấn công. Một người có thể sửa payload rồi tính lại CRC. Vì vậy, CRC phù hợp cho phát hiện lỗi truyền/lưu trữ ngẫu nhiên nhưng không thay thế MAC hoặc chữ ký số khi cần chống giả mạo.
+CRC is not an authentication mechanism against an adversary. Someone can alter the payload and recompute a matching CRC. Thus, CRC suits random transmission/storage error detection, not tamper resistance in place of MACs or digital signatures.
 
-### 2.4. Hash không mật mã
+### 2.4. Non-Cryptographic Hashes
 
-Một số hash không mật mã được tối ưu cho tốc độ, ví dụ xxHash hoặc các hash tương tự. Chúng có thể phù hợp để kiểm tra thay đổi ngẫu nhiên, phân vùng dữ liệu hoặc so sánh nội dung trong môi trường tin cậy.
+Some non-cryptographic hashes optimize for high throughput, such as xxHash or similar algorithms. They work well for detecting accidental changes, partitioning data, or comparing content in trusted environments.
 
-Chúng không được thiết kế để chống đối thủ chủ động. Nếu dữ liệu đến từ nguồn không tin cậy và cần xác thực, dùng cơ chế mật mã phù hợp.
+They are not designed to withstand active adversaries. If data comes from untrusted sources and requires authentication, use an appropriate cryptographic mechanism.
 
-### 2.5. Cryptographic hash
+### 2.5. Cryptographic Hashes
 
-Các hàm như SHA-256 hoặc SHA-512 được thiết kế để khó tìm hai đầu vào khác nhau có cùng hash và khó tìm dữ liệu khớp một hash cho trước. Chúng phù hợp cho manifest backup, artifact, file tải xuống và kiểm tra toàn vẹn khi manifest được bảo vệ đáng tin cậy.
+Functions like SHA-256 or SHA-512 are designed so that finding two distinct inputs with the same hash or finding data matching a given hash is computationally infeasible. They suit backup manifests, build artifacts, downloads, and integrity checks when manifests are stored trustworthily.
 
-Cryptographic hash vẫn không tự xác thực nguồn gốc. Nếu kẻ tấn công có thể thay cả file lẫn manifest, họ có thể tính hash mới. Muốn xác thực, cần HMAC với khóa bí mật hoặc chữ ký số với khóa riêng được bảo vệ.
+A cryptographic hash still does not authenticate origin by itself. If an attacker can alter both a file and its manifest, they can compute a fresh matching hash. Authentication requires an HMAC with a secret key or a digital signature with a protected private key.
 
-### 2.6. So sánh các lựa chọn
+### 2.6. Comparing Options
 
-| Cơ chế | Mục tiêu chính | Ưu điểm | Giới hạn |
+| Mechanism | Primary Goal | Strengths | Limitations |
 | --- | --- | --- | --- |
-| Parity bit | Phát hiện một số lỗi bit đơn giản | Rất rẻ | Không phát hiện mọi mẫu lỗi |
-| CRC | Phát hiện lỗi ngẫu nhiên/burst | Nhanh, hiệu quả cho frame/block | Không chống sửa đổi có chủ đích |
-| Hash không mật mã | So sánh/định danh nhanh | Hiệu năng cao | Không chống va chạm có chủ đích |
-| SHA-256 | Hash mật mã | Phù hợp manifest và xác minh nội dung | Tốn CPU hơn CRC, không tự xác thực manifest |
-| HMAC | Xác thực bằng khóa bí mật | Phát hiện sửa đổi khi khóa an toàn | Hai bên cần quản lý khóa |
-| Chữ ký số | Xác thực nguồn phát hành | Có thể kiểm tra bằng public key | Cần quản lý khóa và quy trình ký |
+| Parity bit | Detect simple single-bit errors | Very cheap | Misses many multi-bit error patterns |
+| CRC | Detect random/burst errors | Fast, effective for frames/blocks | Does not resist intentional tampering |
+| Non-cryptographic hash | Fast comparison/identification | High throughput | Does not resist crafted collisions |
+| SHA-256 | Cryptographic hash | Suited for manifests and content verification | More CPU than CRC; does not self-authenticate manifests |
+| HMAC | Secret-key authentication | Detects tampering while key is secure | Both sides must manage shared keys |
+| Digital signature | Origin authentication | Verifiable via public key | Requires key management and signing workflow |
 
-### 2.7. Va chạm checksum
+### 2.7. Checksum Collisions
 
-Vì checksum có số bit hữu hạn, nhiều dữ liệu khác nhau cuối cùng có thể cho cùng một giá trị. Đó là **collision**.
+Because a checksum has a finite number of bits, distinct inputs can eventually yield the same output. This is a **collision**.
 
-Với một checksum n bit có phân phối gần đều, xác suất một lỗi ngẫu nhiên cụ thể tình cờ tạo cùng giá trị xấp xỉ \(2^{-n}\). Khi so sánh nhiều cặp dữ liệu, hiệu ứng birthday khiến xác suất xuất hiện ít nhất một va chạm tăng nhanh hơn theo số mẫu.
+For an \(n\)-bit checksum with roughly uniform distribution, the probability that a specific random error happens to produce the same value is about \(2^{-n}\). When comparing many pairs of inputs, the birthday effect causes the probability of at least one collision to grow much faster with sample count.
 
-Không cần ghi nhớ một con số xác suất duy nhất cho mọi hệ thống. Cần chọn thuật toán theo kích thước dữ liệu, loại lỗi, threat model và chi phí kiểm tra.
+Do not memorize a single universal probability threshold for every system. Choose algorithms based on data scale, error models, threat models, and verification overhead.
 
-## 3. Checksum được gắn với block dữ liệu như thế nào?
+## 3. How Are Checksums Attached to Data Blocks?
 
-### 3.1. Checksum theo block
+### 3.1. Per-Block Checksums
 
-Filesystem hoặc storage engine có thể chia dữ liệu thành block, tính checksum cho từng block và lưu checksum trong metadata riêng.
+A filesystem or storage engine can split data into blocks, compute a checksum per block, and store checksums in separate metadata.
 
 ~~~text
 Logical file
@@ -145,32 +145,32 @@ Logical file
     ├── Block 2 ──> checksum 2
     └── Block 3 ──> checksum 3
 
-Khi đọc Block 2:
-    đọc payload ──> tính checksum mới
+When reading Block 2:
+    read payload ──> compute fresh checksum
                        │
                        ▼
-              so sánh checksum 2
+              compare with checksum 2
                  /           \
-             khớp             lệch
+             match            mismatch
               │                │
-           trả dữ liệu      báo lỗi / tìm bản sao tốt
+         return data      report error / fetch good copy
 ~~~
 
-Nếu checksum theo block, hệ thống có thể xác định vùng dữ liệu bị hỏng với độ hạt nhỏ hơn checksum cho toàn file. Kích thước block là một đánh đổi: block nhỏ tăng metadata và số phép kiểm tra; block lớn giảm overhead nhưng một lỗi có thể làm mất khả năng xác định chính xác phần byte bị ảnh hưởng.
+Per-block checksums localize corruption at finer granularity than whole-file checksums. Block size is a trade-off: smaller blocks raise metadata size and verification frequency; larger blocks cut overhead yet a single error prevents pinpointing which small byte range changed.
 
-### 3.2. Checksum metadata
+### 3.2. Metadata Checksums
 
-Filesystem cũng cần bảo vệ metadata như cây thư mục, extent map, inode hoặc cấu trúc phân bổ block. Nếu payload có checksum nhưng metadata chỉ sai mapping, hệ thống có thể đọc nhầm block hoặc không tìm được payload.
+Filesystems must also protect metadata such as directory trees, extent maps, inodes, or block allocation structures. If payloads carry checksums yet corrupted metadata points to the wrong mapping, the system may read the wrong block or fail to locate payloads.
 
-Checksum metadata giúp phát hiện một số lỗi trong chính cấu trúc mô tả dữ liệu. Một số filesystem bảo vệ cả metadata và data; mức độ, mặc định và tùy chọn khác nhau.
+Metadata checksums catch errors in the structural descriptions themselves. Some filesystems protect both metadata and data; exact coverage, defaults, and mount options vary.
 
-### 3.3. Bảo vệ checksum của checksum
+### 3.3. Protecting Checksums of Checksums
 
-Nếu checksum được lưu trong cùng một cấu trúc có thể hỏng, bản thân giá trị kiểm tra cũng cần được bảo vệ. Một hệ thống có thể dùng checksum cho metadata, checksum tree hoặc Merkle tree để tạo chuỗi kiểm tra tới một root hash đáng tin cậy.
+If checksums sit in structures that can themselves corrupt, the check values also require protection. A system may use checksummed metadata, a checksum tree, or a Merkle tree to anchor verification back to a trusted root hash.
 
-### 3.4. Merkle tree
+### 3.4. Merkle Trees
 
-Merkle tree là cấu trúc cây mà mỗi nút cha chứa hash được tính từ hash của các nút con. Lá thường đại diện cho block hoặc chunk dữ liệu.
+A Merkle tree is a tree structure where each parent node stores a hash computed from the hashes of its child nodes. Leaves typically represent data blocks or chunks.
 
 ~~~text
                  Root hash
@@ -182,244 +182,244 @@ Merkle tree là cấu trúc cây mà mỗi nút cha chứa hash được tính t
       Block0  Block1   Block2  Block3
 ~~~
 
-Nếu Block2 thay đổi, H2 và các hash cha trên đường lên root sẽ thay đổi. Khi root hash được lưu ở vị trí đáng tin cậy, hệ thống có thể xác minh một phần cây mà không cần đọc lại mọi block để xác minh từng lần.
+If Block2 changes, H2 and every ancestor hash on the path to the root change. When the root hash is stored trustworthily, the system can verify individual subtrees without re-reading every block every time.
 
-Merkle tree được dùng trong storage engine, hệ thống phân tán, content-addressed storage và một số giao thức đồng bộ dữ liệu.
+Merkle trees appear in storage engines, distributed systems, content-addressed storage, and data synchronization protocols.
 
-### 3.5. Gắn checksum với vị trí và phiên bản
+### 3.5. Binding Checksums to Location and Version
 
-Chỉ hash payload có thể không phát hiện mọi lỗi logic như block cũ được trả về đúng nội dung nhưng sai vị trí. Một thiết kế mạnh hơn có thể đưa thêm logical block address, object ID, generation hoặc version vào dữ liệu được hash:
+Hashing payload bytes alone can miss logic bugs such as returning an outdated block with valid content at the wrong location. A stronger design incorporates logical block address, object ID, generation, or version into the hashed input:
 
 \[
 Checksum = H(object\_id \parallel block\_index \parallel generation \parallel payload)
 \]
 
-Khi đó, cùng payload nhưng sai block index hoặc generation sẽ không còn khớp. Cách làm này giúp phát hiện misdirected write hoặc stale block trong một số thiết kế, miễn là metadata nhận dạng cũng được bảo vệ.
+With this binding, an identical payload at the wrong block index or stale generation fails verification. This catches misdirected writes and stale blocks in certain designs, provided identifying metadata is itself protected.
 
-## 4. End-to-end data integrity
+## 4. End-to-End Data Integrity
 
-### 4.1. Vì sao chỉ kiểm tra ở thiết bị chưa đủ?
+### 4.1. Why Device-Only Checking Is Insufficient
 
-Một thiết bị có thể dùng ECC nội bộ để phát hiện hoặc sửa một số lỗi trong NAND/sector. Nhưng dữ liệu còn đi qua controller, DMA, RAM, kernel, filesystem, thư viện và ứng dụng. Lỗi có thể phát sinh ở bất kỳ tầng nào sau hoặc trước điểm kiểm tra của thiết bị.
+A drive can use internal ECC to detect or fix certain errors inside NAND or disk sectors. However, data also traverses controllers, DMA, RAM, the kernel, filesystems, libraries, and applications. Errors can occur at any layer before or after the device's checkpoint.
 
-Nguyên tắc end-to-end là kiểm tra dữ liệu tại nơi có đủ thông tin để biết nội dung nào được mong đợi. Ví dụ ứng dụng có thể giữ hash của object đã commit và xác minh payload sau khi đọc.
+The end-to-end principle calls for verifying data where sufficient context exists to know what content is expected. For example, an application can store hashes of committed objects and verify payloads upon reading them back.
 
-### 4.2. Các lớp bảo vệ
+### 4.2. Layers of Protection
 
-| Tầng | Cơ chế | Có thể phát hiện/giảm loại lỗi nào? |
+| Layer | Mechanism | What Errors Can It Detect/Mitigate? |
 | --- | --- | --- |
-| RAM | ECC memory | Một số lỗi bit trong bộ nhớ; có thể sửa hoặc báo lỗi theo khả năng phần cứng |
-| Bus/DMA | Parity/ECC hoặc bảo vệ nền tảng | Một số lỗi truyền nội bộ |
-| Thiết bị lưu trữ | ECC sector/page, firmware checks | Một số lỗi media và truyền nội bộ thiết bị |
-| RAID/storage pool | Mirror/parity và checksum nếu có | Hỏng thành viên và một số silent corruption |
-| Filesystem | Data/metadata checksum | Thay đổi payload hoặc cấu trúc được bảo vệ |
-| Storage engine | Page checksum, WAL checksum, object hash | Hỏng trang, log hoặc object theo thiết kế |
-| Ứng dụng | End-to-end hash/MAC và invariant | Nội dung sai so với giá trị ứng dụng mong đợi |
-| Backup system | Manifest, catalog verification, restore test | Hỏng trong copy, lưu giữ hoặc quy trình phục hồi |
+| RAM | ECC memory | Certain bit errors in memory; can correct or report per hardware capability |
+| Bus/DMA | Parity/ECC or platform protection | Certain internal transfer errors |
+| Storage device | Sector/page ECC, firmware checks | Certain media and device-internal transfer errors |
+| RAID/storage pool | Mirror/parity and checksums if present | Member failures and certain silent corruption |
+| Filesystem | Data/metadata checksums | Alterations to protected payloads or structures |
+| Storage engine | Page checksums, WAL checksums, object hashes | Page, log, or object corruption per design |
+| Application | End-to-end hashes/MACs and invariants | Content differing from application expectations |
+| Backup system | Manifests, catalog verification, restore tests | Corruption during copying, retention, or recovery procedures |
 
-Không phải hệ thống nào cũng có mọi lớp. Các lớp bổ sung cho nhau, không phải cơ chế nào cũng thay thế được cơ chế khác.
+Not every system includes every layer. Layers complement one another; no single mechanism replaces the rest.
 
-### 4.3. ECC khác checksum
+### 4.3. ECC vs. Checksums
 
-ECC (Error-Correcting Code) thêm thông tin dư thừa để có thể phát hiện và trong một số giới hạn sửa lỗi. Checksum thường chỉ cho biết dữ liệu không khớp; nó không tự sửa được.
+ECC (Error-Correcting Code) adds redundant information enabling both detection and, within limits, error correction. Checksums generally only report mismatches; they cannot repair data on their own.
 
-Ví dụ, ECC RAM có thể sửa một số lỗi bit đơn và báo lỗi không sửa được theo khả năng module/controller. CRC của block có thể phát hiện block sai nhưng cần bản sao hoặc parity để tái tạo nội dung.
+For example, ECC RAM can fix single-bit errors and flag uncorrectable errors per module/controller limits. A block CRC detects a bad block, yet requires a replica or parity to reconstruct valid contents.
 
-### 4.4. Kiểm tra ở nhiều ranh giới
+### 4.4. Checking Across Multiple Boundaries
 
-Một ứng dụng có thể tính hash trước khi gửi dữ liệu sang storage service, storage service tính lại sau khi nhận, filesystem xác minh khi đọc block và backup job kiểm tra hash sau khi copy. Nếu các hash khớp tại từng ranh giới, ta có bằng chứng mạnh hơn rằng payload không thay đổi trong pipeline.
+An application can hash data before sending it to a storage service, the service re-hashes upon receipt, the filesystem verifies block checksums on read, and a backup job verifies hashes after copying. Matching hashes across boundaries give stronger evidence that payloads survived the pipeline intact.
 
-Tuy nhiên, nếu hash đầu vào được tính từ dữ liệu đã hỏng ngay từ đầu, mọi tầng sau vẫn có thể nhất quán với nội dung sai. Cần xác định nguồn nào là authoritative và kiểm tra invariant nghiệp vụ.
+However, if the initial input hash was computed from already corrupted data, every downstream layer remains consistent with that wrong content. Identify the authoritative source and enforce business invariants.
 
-## 5. RAID parity không thay thế checksum
+## 5. RAID Parity Does Not Replace Checksums
 
-### 5.1. RAID bảo vệ khả năng phục hồi thành viên
+### 5.1. RAID Protects Member Availability
 
-RAID 1 lưu bản sao trên nhiều thành viên; RAID 5/6 lưu parity để tái tạo dữ liệu khi một hoặc nhiều thành viên hỏng trong giới hạn của cấp RAID. Những cơ chế này giúp tiếp tục truy cập khi có lỗi thiết bị.
+RAID 1 keeps copies across multiple members; RAID 5/6 stores parity to reconstruct data when one or more members fail within RAID level limits. These mechanisms preserve access during drive failures.
 
-Nhưng redundancy không tự xác định bản sao nào đúng nếu hai bản có nội dung khác nhau mà không có checksum hoặc nguồn tham chiếu.
+Yet redundancy alone cannot tell which copy is valid when two copies disagree without checksums or a reference source.
 
-### 5.2. Parity consistency không chứng minh dữ liệu đúng
+### 5.2. Parity Consistency Does Not Prove Valid Data
 
-Parity có thể thỏa phương trình RAID dù nội dung dữ liệu đã sai. Ví dụ, nếu một block dữ liệu bị ghi nhầm và parity được cập nhật tương ứng, parity vẫn nhất quán với dữ liệu sai đó.
+Parity can satisfy RAID equations even when data contents are wrong. For example, if corrupted data is written to a block and parity is updated accordingly, parity stays mathematically consistent with that bad data.
 
-Vì vậy, parity check có thể phát hiện một số inconsistency giữa data và parity, nhưng không chứng minh payload là nội dung ứng dụng đã ghi ban đầu.
+Thus, a parity check catches certain mismatches between data and parity, but does not prove the payload matches what the application originally wrote.
 
-### 5.3. RAID mirror cũng có thể sao chép lỗi
+### 5.3. RAID Mirrors Can Replicate Errors Too
 
-Nếu dữ liệu sai được gửi tới cả hai thành viên mirror, hai bản sao có thể giống nhau nhưng đều sai. Nếu không có checksum hoặc bản tham chiếu độc lập, hệ thống không biết bản nào đáng tin.
+If bad data is sent to both mirror members, both copies match yet both are wrong. Without checksums or an independent reference, the system cannot tell which copy to trust.
 
-Một hệ thống có checksum theo block có thể xác định replica nào khớp checksum đã lưu. Nếu một bản hợp lệ, nó có thể sửa bản kia.
+A system with per-block checksums can determine which replica matches the stored checksum. If one copy passes, it can repair the other.
 
-### 5.4. Write hole và torn write
+### 5.4. Write Holes and Torn Writes
 
-Trong RAID có parity, mất điện giữa cập nhật data và parity có thể để lại trạng thái không nhất quán, thường được gọi là write hole. Các hệ thống dùng journal, write-intent bitmap, battery-backed cache hoặc cơ chế khác để giảm rủi ro.
+In parity RAID, power loss between updating data and parity can leave an inconsistent state, often called the write hole. Systems use journals, write-intent bitmaps, battery-backed caches, or other mechanisms to reduce this risk.
 
-Checksum không tự làm một write trở thành atomic. Cần phân biệt:
-- Checksum phát hiện payload không khớp.
-- Journal hoặc atomic-write mechanism quản lý cập nhật dở dang.
-- RAID parity/redundancy hỗ trợ tái tạo khi thành viên hỏng.
+Checksums do not make writes atomic. Distinguish:
+- Checksums detect payload mismatches.
+- Journals or atomic-write mechanisms manage interrupted updates.
+- RAID parity/redundancy supports member reconstruction on failure.
 
-## 6. Filesystem checksum: ZFS và Btrfs
+## 6. Filesystem Checksums: ZFS and Btrfs
 
 ### 6.1. ZFS
 
-ZFS thiết kế checksum như một phần của đường dữ liệu. Khi ghi block, ZFS tính checksum và lưu giá trị trong metadata của cây dữ liệu. Khi đọc, checksum được tính lại và so sánh. Metadata cũng được bảo vệ bằng checksum theo cấu trúc của pool.
+ZFS embeds checksums directly into the data path. When writing a block, ZFS computes a checksum and stores it in parent tree metadata. When reading, the checksum is recomputed and compared. Metadata is likewise protected by checksums across the pool structure.
 
-Khi có mirror hoặc RAID-Z đủ redundancy, ZFS có thể đọc bản sao khác, xác định bản khớp checksum và sửa bản hỏng. Đây thường được gọi là self-healing. Nếu không còn bản hợp lệ, checksum mismatch giúp phát hiện lỗi nhưng dữ liệu có thể không phục hồi được.
+When mirror or RAID-Z redundancy is available, ZFS can read another copy, identify the one matching the checksum, and repair the corrupted copy. This is commonly termed self-healing. If no valid copy remains, a checksum mismatch flags the error, though data may be unrecoverable.
 
-### 6.2. Scrub trong ZFS
+### 6.2. Scrubbing in ZFS
 
-Scrub đọc các block đã cấp phát trong pool, xác minh checksum và dùng redundancy để sửa lỗi nếu có thể. Scrub không chỉ đọc metadata hoặc một vài file gần đây; nó quét dữ liệu đang được quản lý bởi pool theo cơ chế của ZFS.
+Scrubbing reads allocated blocks in a pool, verifies checksums, and uses redundancy to repair errors when possible. Scrubbing does not merely inspect metadata or a few recent files; it scans pool-managed data according to ZFS rules.
 
 ~~~sh
 zpool scrub tank
 zpool status -v tank
 ~~~
 
-Lệnh đầu khởi động scrub pool tên tank; lệnh sau xem tiến độ, lỗi và trạng thái. Tên pool chỉ là ví dụ. Scrub có thể tạo tải I/O đáng kể, nên cần lên lịch theo năng lực thiết bị và cửa sổ vận hành.
+The first command initiates a scrub on the pool named `tank`; the second shows progress, errors, and status. The pool name is an example. Scrubbing can generate significant I/O load, so schedule it within hardware capacity and operational windows.
 
 ### 6.3. Btrfs
 
-Btrfs lưu checksum cho metadata và mặc định kiểm tra checksum dữ liệu file trong các profile hỗ trợ, trừ các trường hợp được cấu hình như nodatasum hoặc các đường dữ liệu đặc biệt. Khi đọc hoặc scrub, Btrfs so sánh checksum để phát hiện mismatch.
+Btrfs stores checksums for metadata and by default verifies file data checksums in supported profiles, excluding cases configured with `nodatasum` or special data paths. On read or scrub, Btrfs compares checksums to catch mismatches.
 
-Nếu filesystem có bản sao hợp lệ theo RAID profile và kernel/filesystem có thể xác định bản đúng, scrub có thể sửa dữ liệu hỏng. Khả năng repair phụ thuộc profile, phiên bản và trạng thái các bản sao; một volume đơn không có redundancy không thể tái tạo block chỉ từ checksum.
+If the filesystem holds a valid redundant copy under a RAID profile and the kernel/filesystem can identify the good copy, scrub can repair corrupted data. Repair capability depends on profile, kernel version, and copy health; a single-device volume without redundancy cannot reconstruct blocks from checksums alone.
 
 ~~~sh
 btrfs scrub start -B /mnt/data
 btrfs scrub status /mnt/data
 ~~~
 
-Lệnh ví dụ chạy scrub đồng bộ trên filesystem được mount tại /mnt/data rồi xem trạng thái. Cần chọn mount point thực tế và có quyền phù hợp.
+These example commands run a synchronous scrub on the filesystem mounted at `/mnt/data` and inspect status. Use actual mount points and appropriate privileges.
 
-### 6.4. Filesystem journaling không đồng nghĩa data checksum
+### 6.4. Filesystem Journaling Does Not Mean Data Checksums
 
-Journaling chủ yếu giúp filesystem phục hồi cấu trúc hoặc thứ tự cập nhật sau crash theo chế độ được cấu hình. Điều đó không có nghĩa mọi payload file đều được checksum và xác minh khi đọc.
+Journaling primarily helps filesystems recover structure or update ordering after a crash per configured mode. It does not mean all file payloads are checksummed and verified on read.
 
-Một filesystem có thể có metadata checksum nhưng không checksum toàn bộ file data theo mặc định. Cần đọc tài liệu filesystem và tùy chọn mount/feature đang bật thay vì suy ra từ việc filesystem có journal.
+A filesystem may enable metadata checksums without checksumming all file data by default. Always read the filesystem's documentation and active mount/feature options rather than assuming coverage from the presence of a journal.
 
-### 6.5. Chọn filesystem theo yêu cầu
+### 6.5. Choosing a Filesystem by Requirements
 
-Khi đánh giá hệ thống lưu trữ, hãy hỏi:
+When evaluating a storage system, ask:
 
-- Data block có checksum không?
-- Metadata có checksum không?
-- Checksum algorithm nào được dùng?
-- Scrub có kiểm tra mọi block đã cấp phát không?
-- Có thể tự sửa từ mirror/parity không?
-- Khi không thể sửa, lỗi được báo ở đâu?
-- Snapshot, send/receive hoặc replication có bảo toàn checksum không?
-- Có trường hợp nào bỏ qua checksum không?
+- Are data blocks checksummed?
+- Is metadata checksummed?
+- Which checksum algorithm is used?
+- Does scrub verify every allocated block?
+- Can it self-heal from mirrors/parity?
+- When repair is impossible, where are errors reported?
+- Do snapshots, send/receive, or replication preserve checksums?
+- Are there paths or options that bypass checksums?
 
-## 7. Scrub và các loại kiểm tra khác
+## 7. Scrubbing and Other Verification Types
 
-### 7.1. Scrub là gì?
+### 7.1. What Is Scrubbing?
 
-**Scrub** là quá trình đọc có hệ thống các vùng dữ liệu đã lưu và xác minh checksum hoặc consistency metadata. Mục tiêu là phát hiện lỗi tiềm ẩn trước khi block đó được ứng dụng yêu cầu sau nhiều tháng.
+**Scrubbing** is the systematic reading of stored data regions to verify checksums or metadata consistency. Its goal is to catch latent errors before an application tries to read an affected block months later.
 
-Scrub đặc biệt hữu ích cho dữ liệu ít được đọc. Nếu một block hiếm khi truy cập bị hỏng, lỗi có thể nằm im lâu; khi replica khác hỏng sau đó, hệ thống mất cơ hội sửa. Scrub làm các block được kiểm tra chủ động.
+Scrubbing is especially valuable for cold, rarely read data. If a rarely accessed block corrupts, the defect can sit unnoticed; if a second replica later fails, the system loses its chance to repair. Scrubbing proactively checks all blocks.
 
-### 7.2. Scrub khác filesystem check
+### 7.2. Scrubbing vs. Filesystem Checks
 
-Filesystem check (ví dụ fsck) chủ yếu kiểm tra và/hoặc sửa cấu trúc filesystem theo công cụ cụ thể: inode, allocation bitmap, directory entry, journal consistency. Scrub xác minh dữ liệu/metadata theo checksum và có thể repair từ redundancy nếu filesystem hỗ trợ.
+Filesystem checks (such as `fsck`) primarily inspect and/or repair structural consistency per tool semantics: inodes, allocation bitmaps, directory entries, and journal state. Scrubbing verifies data/metadata against checksums and can repair from redundancy when supported.
 
-Một số filesystem hoặc công cụ có chức năng giao nhau, nhưng hai khái niệm không đồng nghĩa.
+Some filesystems or tools overlap slightly, yet the two concepts are not synonymous.
 
-### 7.3. Scrub khác SMART self-test
+### 7.3. Scrubbing vs. SMART Self-Tests
 
-SMART là tập cơ chế báo cáo trạng thái và một số phép tự kiểm tra do thiết bị lưu trữ cung cấp. SMART long self-test có thể đọc/kiểm tra media theo cách thiết bị hỗ trợ, nhưng không biết checksum ứng dụng mong đợi cho từng object.
+SMART provides device health reporting and self-tests implemented by storage hardware. A SMART long self-test reads/checks media as supported by the drive, but knows nothing about application-expected checksums for objects.
 
-Scrub kiểm tra dữ liệu theo checksum filesystem/storage pool. Hai phép kiểm tra bổ sung cho nhau.
+Scrubbing verifies data against filesystem/storage-pool checksums. Both checks complement one another.
 
-### 7.4. Scrub khác backup verification
+### 7.4. Scrubbing vs. Backup Verification
 
-Scrub kiểm tra dữ liệu đang nằm trên một filesystem/pool. Backup verification kiểm tra bản sao lưu, catalog hoặc khả năng khôi phục. Một pool khỏe mạnh không chứng minh backup ở nơi khác đọc được; backup có checksum đúng cũng không chứng minh quy trình restore hoạt động.
+Scrubbing checks data currently residing on a filesystem/pool. Backup verification checks backup archives, catalogs, or recoverability. A healthy pool does not prove offsite backups are readable; a checksum-verified backup does not prove the restore procedure works.
 
-### 7.5. Lập lịch scrub
+### 7.5. Scheduling Scrubs
 
-Tần suất phụ thuộc:
+Frequency depends on:
 
-- Mức quan trọng và thời gian lưu giữ dữ liệu.
-- Dung lượng pool và thời gian cần để quét.
-- Tỷ lệ thay đổi dữ liệu.
-- Loại media và lịch sử lỗi.
-- Redundancy và khả năng repair.
-- I/O budget và SLA của workload.
+- Data criticality and retention period.
+- Pool capacity and scan duration.
+- Data churn rate.
+- Media type and error history.
+- Redundancy and repair capability.
+- I/O budget and workload SLAs.
 
-Không có một lịch duy nhất cho mọi hệ thống. Pool lớn có thể cần nhiều giờ hoặc nhiều ngày để scrub; cần theo dõi tiến độ và tránh để scrub chồng lấn không kiểm soát.
+No single schedule fits every system. Large pools can take hours or days to scrub; track progress and prevent overlapping scrubs from running uncontrolled.
 
-## 8. Quy trình phát hiện và sửa checksum mismatch
+## 8. Workflow for Detecting and Repairing Checksum Mismatches
 
-### 8.1. Khi checksum không khớp
+### 8.1. When a Checksum Mismatches
 
-Một mismatch cho biết payload đọc được không khớp với giá trị kiểm tra đã lưu. Quy trình nên:
+A mismatch indicates the read payload disagrees with the stored verification value. Recommended workflow:
 
-1. Ghi nhận object/block, offset, thời điểm và loại checksum.
-2. Giữ lại log, counter và trạng thái pool trước khi sửa.
-3. Tránh tiếp tục ghi đè lên nguồn dữ liệu duy nhất có thể còn đúng.
-4. Yêu cầu filesystem/storage đọc bản sao khác nếu có.
-5. Xác minh bản thay thế bằng checksum đã bảo vệ.
-6. Sửa block lỗi nếu hệ thống hỗ trợ và có bản hợp lệ.
-7. Đọc lại sau sửa và chạy kiểm tra liên quan.
-8. Nếu không có bản đúng, đánh dấu dữ liệu unrecoverable và phục hồi từ backup hoặc nguồn authoritative.
-9. Tìm nguyên nhân gốc: thiết bị, RAM, controller, cáp, driver, firmware hoặc ứng dụng.
-10. Ghi nhận lỗi và theo dõi xem có tái diễn không.
+1. Record the object/block, offset, timestamp, and checksum type.
+2. Preserve logs, counters, and pool state before attempting repairs.
+3. Avoid overwriting the sole remaining copy that might still be valid.
+4. Instruct the filesystem/storage to read another replica if available.
+5. Verify the replacement copy against protected checksums.
+6. Repair the damaged block if supported and a valid copy exists.
+7. Re-read after repair and run related checks.
+8. If no valid copy exists, mark data unrecoverable and restore from backup or an authoritative source.
+9. Investigate root cause: drive, RAM, controller, cable, driver, firmware, or application.
+10. Document the incident and monitor for recurrence.
 
-### 8.2. Có redundancy và không có redundancy
+### 8.2. With Redundancy vs. Without Redundancy
 
-| Trạng thái | Kết quả có thể xảy ra |
+| Condition | Possible Outcome |
 | --- | --- |
-| Checksum lệch, có một replica khớp | Chọn replica hợp lệ và repair bản hỏng |
-| Checksum lệch, parity đủ và dữ liệu nguồn xác định được | Tái tạo block theo cơ chế storage |
-| Checksum lệch, mọi replica đều lệch | Không biết bản đúng nếu không có nguồn khác |
-| Checksum metadata hỏng | Có thể không xác định được vị trí hoặc mapping của dữ liệu |
-| Không có checksum | Có thể không phát hiện nội dung sai nếu cấu trúc vẫn đọc được |
+| Checksum mismatch, one matching replica exists | Select valid replica and repair damaged copy |
+| Checksum mismatch, sufficient parity and identifiable source data | Reconstruct block per storage mechanism |
+| Checksum mismatch, all replicas fail verification | Cannot tell valid copy without an external source |
+| Metadata checksum corrupted | May be unable to locate data or resolve mappings |
+| No checksums | Corrupted content may go undetected while structures remain readable |
 
-Redundancy chỉ có ích khi các bản sao không cùng chịu một lỗi logic và có cơ chế xác định bản đúng.
+Redundancy helps only when copies do not share the same logic bug and a mechanism exists to identify the valid copy.
 
-### 8.3. Không sửa bằng cách chép mù
+### 8.3. Never Repair by Blindly Overwriting
 
-Nếu hai bản sao khác nhau, không nên chọn bản mới hơn theo timestamp một cách máy móc. Timestamp có thể sai, clock có thể lệch và replica mới hơn có thể đã nhận dữ liệu hỏng.
+If two replicas disagree, do not mechanically pick the newer one by timestamp. Timestamps can be wrong, clocks can skew, and the newer replica may have ingested corrupted data.
 
-Hãy đối chiếu checksum authoritative, transaction log, version ID, application invariant hoặc bản backup đã xác minh. Khi chưa xác định được nguồn đúng, giữ nguyên các bản để điều tra.
+Cross-check authoritative checksums, transaction logs, version IDs, application invariants, or verified backups. Until the valid source is determined, preserve all copies for investigation.
 
-### 8.4. Repair không xóa nguyên nhân
+### 8.4. Repair Does Not Fix Root Causes
 
-Self-healing khôi phục block từ bản tốt nhưng không nhất thiết sửa được thiết bị, cáp hoặc controller gây lỗi. Nếu lỗi tiếp tục xuất hiện, scrub sau đó có thể lại phát hiện mismatch.
+Self-healing restores a block from a good copy, yet does not fix the failing drive, bad cable, or buggy controller causing errors. If the underlying fault persists, subsequent scrubs will catch new mismatches.
 
-Sau repair, kiểm tra counter, SMART, kernel log, controller log và xu hướng lỗi theo thời gian. Nhiều lỗi lặp lại có thể là dấu hiệu cần thay thiết bị hoặc điều tra đường dữ liệu.
+After repair, review counters, SMART data, kernel logs, controller logs, and error trends over time. Repeated errors often signal hardware replacement or data-path troubleshooting is needed.
 
-## 9. Kiểm tra toàn vẹn ở cấp file và backup
+## 9. Integrity Verification at File and Backup Levels
 
-### 9.1. Manifest checksum
+### 9.1. Checksum Manifests
 
-Một manifest có thể lưu tên file, kích thước, thuật toán hash và giá trị hash:
+A manifest can store filenames, sizes, hash algorithms, and hash digests:
 
 ~~~text
 algorithm: SHA-256
 path: database-backup-2026-11-29.tar
 size_bytes: 734003200
-digest: <64 ký tự hex>
+digest: <64 hex chars>
 created_at: 2026-11-29T02:00:00Z
 backup_id: backup-2026-11-29-0200
 ~~~
 
-Manifest giúp xác minh file sau copy, upload hoặc restore. Cần lưu manifest ở nơi có quyền truy cập và vòng đời phù hợp. Nếu manifest nằm cạnh file và có thể bị thay cùng file, kẻ tấn công hoặc lỗi logic có thể làm cả hai cùng thay đổi.
+Manifests allow verifying files after copying, uploading, or restoring. Store manifests with appropriate access controls and lifecycle isolation. If a manifest sits beside the file and can be altered alongside it, an attacker or bug can modify both together.
 
-### 9.2. Tạo và kiểm tra SHA-256 bằng công cụ hệ thống
+### 9.2. Generating and Verifying SHA-256 with System Tools
 
 ~~~sh
 sha256sum database-backup.tar > database-backup.tar.sha256
 sha256sum -c database-backup.tar.sha256
 ~~~
 
-Lệnh đầu tính hash rồi ghi manifest dạng đơn giản; lệnh thứ hai đọc lại file và so sánh. Cần bảo vệ file manifest khỏi sửa đổi ngoài ý muốn và xác minh đúng file/phiên bản backup.
+The first command computes the hash and writes a simple manifest; the second re-reads the file and verifies it. Protect the manifest from accidental alteration and verify it targets the intended backup file and version.
 
-Trên hệ điều hành khác có thể dùng công cụ tương đương, ví dụ shasum hoặc PowerShell Get-FileHash.
+On other operating systems, equivalent tools exist, such as `shasum` or PowerShell `Get-FileHash`.
 
-### 9.3. Tính hash theo luồng
+### 9.3. Streaming Hash Computation
 
-Với file lớn, không cần đọc toàn bộ file vào RAM. Có thể đọc theo chunk và cập nhật hash tăng dần:
+For large files, you do not need to load the entire file into RAM. Read in chunks and update the hash incrementally:
 
 ~~~python
 import hashlib
@@ -439,272 +439,272 @@ def sha256_file(path):
 print(sha256_file("database-backup.tar"))
 ~~~
 
-Bộ nhớ sử dụng gần với kích thước chunk, không tăng theo kích thước file. Nếu file có thể bị sửa trong lúc hash, cần snapshot hoặc cơ chế khóa/version để tránh đọc một hỗn hợp nhiều phiên bản.
+Memory usage stays close to chunk size rather than growing with file size. If the file can be modified while hashing, use a snapshot or locking/versioning mechanism to avoid hashing a torn mix of versions.
 
-### 9.4. Xác minh sau copy hoặc migration
+### 9.4. Verifying After Copy or Migration
 
-Một quy trình cơ bản:
+A baseline procedure:
 
-1. Xác định source version và tính checksum.
-2. Copy dữ liệu tới destination.
-3. Flush/close theo yêu cầu của storage path.
-4. Đọc lại destination và tính checksum.
-5. So sánh với checksum source đã lưu độc lập.
-6. Chỉ đánh dấu migration hoàn tất khi mọi object cần thiết đều khớp.
-7. Lưu log, manifest và kết quả kiểm tra.
+1. Identify the source version and compute its checksum.
+2. Copy data to the destination.
+3. Flush/close per storage-path requirements.
+4. Re-read the destination and compute its checksum.
+5. Compare against the independently stored source checksum.
+6. Mark migration complete only when all required objects match.
+7. Retain logs, manifests, and verification outcomes.
 
-Nếu dữ liệu thay đổi đồng thời trong lúc copy, checksum source trước và sau có thể khác nhau. Dùng snapshot nhất quán, version ID hoặc quiesce writer để xác định rõ phiên bản đang chuyển.
+If source data mutates concurrently during copying, pre- and post-copy checksums may differ. Use consistent snapshots, version IDs, or quiesce writers to establish a clean version boundary.
 
-### 9.5. Hash theo chunk cho file rất lớn
+### 9.5. Per-Chunk Hashing for Very Large Files
 
-Với object nhiều terabyte, một hash toàn file chỉ cho biết toàn bộ file có khớp hay không. Hash theo chunk giúp xác định vùng lỗi và chỉ truyền lại phần sai.
+For multi-terabyte objects, a single whole-file hash only indicates whether the entire file matches or not. Per-chunk hashing pinpoints corrupted regions so only damaged chunks need retransmission.
 
-Ví dụ chia file thành chunk 4 MiB, lưu hash mỗi chunk. Khi một chunk mismatch, hệ thống có thể đọc/copy lại đúng vùng đó. Kích thước chunk là đánh đổi giữa metadata, số request, khả năng định vị lỗi và chi phí tính hash.
+For instance, split a file into 4 MiB chunks and store each chunk's hash. When a chunk mismatches, the system re-reads or re-copies just that region. Chunk size trades off metadata volume, request counts, fault localization granularity, and hashing cost.
 
-### 9.6. Bảo vệ manifest
+### 9.6. Protecting Manifests
 
-Có thể bảo vệ manifest bằng:
+Manifests can be protected using:
 
-- Quyền ghi hạn chế và lưu tách biệt với dữ liệu.
-- HMAC nếu các bên chia sẻ khóa bí mật.
-- Chữ ký số nếu cần xác minh nguồn phát hành.
-- Lưu manifest trong hệ thống quản lý phiên bản hoặc catalog có audit.
-- Ghi backup ID, version, timestamp, algorithm và kích thước.
+- Restricted write permissions and storing separately from data.
+- HMAC when parties share a secret key.
+- Digital signatures when origin verification is needed.
+- Storing manifests in a versioned catalog with audit logging.
+- Recording backup ID, version, timestamp, algorithm, and size.
 
-Hash không mật mã không đủ để xác thực nguồn. Nếu attacker sửa được cả dữ liệu và manifest, phép so sánh vẫn có thể thành công.
+Non-cryptographic hashes cannot authenticate origin. If an attacker can alter both data and manifest, comparison still succeeds.
 
-## 10. Backup integrity và restore testing
+## 10. Backup Integrity and Restore Testing
 
-### 10.1. Backup thành công không đồng nghĩa backup dùng được
+### 10.1. A Successful Backup Does Not Guarantee a Usable Backup
 
-Một job báo exit code 0 có thể chỉ nói dữ liệu đã được ghi theo API của công cụ. File backup vẫn có thể bị hỏng về sau, thiếu object, thiếu catalog hoặc không thể khôi phục vì thiếu encryption key.
+A backup job exiting with code 0 may only mean the tool finished writing per its API. Backup files can still suffer later corruption, missing objects, broken catalogs, or missing encryption keys.
 
-Cần kiểm tra ít nhất:
+Verify at minimum:
 
-- Backup object tồn tại và có kích thước hợp lý.
-- Checksum/manifest khớp.
-- Catalog và metadata backup đọc được.
-- Encryption key và credential còn khả dụng.
-- Restore thử có thể dựng lại dữ liệu.
-- Ứng dụng sau restore thỏa invariant nghiệp vụ.
+- Backup objects exist and have plausible sizes.
+- Checksums/manifests match.
+- Backup catalogs and metadata are readable.
+- Encryption keys and credentials remain accessible.
+- A test restore actually rebuilds the data.
+- The restored application satisfies business invariants.
 
-### 10.2. Verify theo nhiều cấp
+### 10.2. Multi-Level Verification
 
-| Cấp kiểm tra | Câu hỏi |
+| Verification Level | Question |
 | --- | --- |
-| File hash | File backup có đúng byte đã tạo không? |
-| Chunk hash | Chunk nào bị hỏng hoặc thiếu? |
-| Archive/catalog listing | Có đủ object và metadata không? |
-| Restore test | Có thể giải nén/khôi phục thực tế không? |
-| Application validation | Dữ liệu sau restore có thỏa invariant không? |
-| Recovery exercise | Đội vận hành có thể hoàn tất trong RTO/RPO không? |
+| File hash | Do backup files match the exact bytes created? |
+| Chunk hash | Which specific chunks are corrupted or missing? |
+| Archive/catalog listing | Are all objects and metadata present? |
+| Restore test | Can contents actually be extracted/restored? |
+| Application validation | Does restored data satisfy invariants? |
+| Recovery exercise | Can operations complete recovery within RTO/RPO? |
 
-### 10.3. Quy tắc 3-2-1 và tính độc lập
+### 10.3. The 3-2-1 Rule and Independence
 
-Nhiều bản sao chỉ tăng độ tin cậy nếu chúng không cùng chịu một lỗi. Ví dụ ba bản copy trên cùng một pool không bảo vệ khỏi lỗi pool hoặc thao tác xóa nhầm. Một backup immutable/offline hoặc ở failure domain khác có thể giảm rủi ro.
+Multiple copies improve reliability only if they do not share the same failure mode. For example, three copies on the same storage pool do not protect against pool loss or accidental deletion. Immutable/offline backups or copies in separate failure domains reduce shared risk.
 
-Checksum giúp phát hiện một bản sao sai; bản sao độc lập giúp có nguồn phục hồi. Restore test chứng minh quy trình thực sự hoạt động.
+Checksums detect when a copy is bad; independent copies provide a source for recovery. Restore tests prove the recovery process actually works.
 
-### 10.4. Kiểm tra định kỳ và lấy mẫu
+### 10.4. Periodic Verification and Sampling
 
-Có thể xác minh mọi file theo lịch hoặc dùng sampling tùy quy mô và yêu cầu. Sampling giảm chi phí nhưng có xác suất bỏ sót lỗi ở vùng không được chọn. Với dữ liệu quan trọng hoặc thời gian lưu giữ dài, cần chiến lược quét đầy đủ định kỳ và kiểm tra restore đại diện.
+Systems may verify every file on schedule or use sampling depending on scale and requirements. Sampling cuts cost yet carries a probability of missing defects in unselected regions. For critical data or long retention, combine periodic full verification with representative restore testing.
 
-## 11. Giám sát toàn vẹn dữ liệu
+## 11. Monitoring Data Integrity
 
-### 11.1. Metric nên theo dõi
+### 11.1. Metrics to Track
 
-- Số checksum mismatch theo pool/filesystem.
-- Số block tự sửa thành công.
-- Số lỗi không thể sửa.
-- Tiến độ và thời gian scrub.
-- Số lần scrub bị hủy hoặc lỗi.
-- SMART media errors, pending sectors hoặc chỉ số tương đương theo thiết bị.
-- Kernel I/O errors và controller reset.
-- Tốc độ lỗi mới theo thời gian.
-- Backup verification failure.
-- Restore test success rate và thời gian khôi phục.
+- Checksum mismatch counts per pool/filesystem.
+- Self-healed block counts.
+- Uncorrectable error counts.
+- Scrub progress and duration.
+- Canceled or failed scrub counts.
+- SMART media errors, pending sectors, or device-equivalent counters.
+- Kernel I/O errors and controller resets.
+- Rate of new errors over time.
+- Backup verification failures.
+- Restore test success rates and restore durations.
 
-Tên metric và counter phụ thuộc filesystem, kernel, controller và thiết bị.
+Exact metric names and counters vary by filesystem, kernel, controller, and device.
 
-### 11.2. ZFS observability
+### 11.2. ZFS Observability
 
 ~~~sh
 zpool status -v tank
 zpool list
 ~~~
 
-zpool status cho biết trạng thái pool, lỗi read/write/checksum, tiến độ scrub và lỗi được phát hiện theo pool. Cần lưu kết quả theo thời gian để phân biệt lỗi mới với counter lịch sử.
+`zpool status` reports pool state, read/write/checksum errors, scrub progress, and per-pool errors. Store snapshots over time to distinguish newly emerging errors from historical counters.
 
-### 11.3. Btrfs observability
+### 11.3. Btrfs Observability
 
 ~~~sh
 btrfs scrub status /mnt/data
 btrfs device stats /mnt/data
 ~~~
 
-Các lệnh cho trạng thái scrub và counter lỗi theo device/filesystem. Kết quả cần được đọc cùng profile, phiên bản và log kernel.
+These commands report scrub status and per-device/filesystem error counters. Interpret results alongside active profiles, kernel versions, and kernel logs.
 
-### 11.4. SMART và kernel log
+### 11.4. SMART and Kernel Logs
 
 ~~~sh
 smartctl -a /dev/sda
 dmesg -T
 ~~~
 
-SMART attribute và ý nghĩa cụ thể có thể khác giữa hãng, firmware và loại thiết bị. Không nên chỉ dựa vào một con số tổng hợp. Đối chiếu self-test, media error, kernel log, controller log và xu hướng thay đổi.
+SMART attributes and their meanings vary across vendors, firmware, and device types. Never rely on a single aggregate pass/fail flag. Cross-check self-tests, media errors, kernel logs, controller logs, and trends.
 
-### 11.5. Cảnh báo theo xu hướng
+### 11.5. Trend-Based Alerting
 
-Một lỗi checksum được tự sửa vẫn là tín hiệu cần điều tra. Nếu lỗi tăng dần, thiết bị hoặc đường dữ liệu có thể đang suy giảm. Cảnh báo nên phân biệt:
+Even a self-healed checksum error is a signal worth investigating. Rising error rates indicate a degrading device or data path. Alerts should distinguish:
 
-- Có lỗi nhưng đã sửa.
-- Có lỗi chưa sửa.
-- Scrub chưa chạy đúng lịch.
-- Backup verify thất bại.
-- Restore test không đạt.
-- Nguồn dữ liệu authoritative không còn.
+- Errors detected and repaired.
+- Unrepaired errors.
+- Scrubs not running on schedule.
+- Backup verification failures.
+- Failed restore tests.
+- Loss of authoritative data sources.
 
-## 12. Quy trình vận hành định kỳ
+## 12. Routine Operational Workflow
 
-Một lịch vận hành có thể gồm:
+An operational schedule may include:
 
-1. Theo dõi checksum/I/O error liên tục.
-2. Chạy scrub định kỳ theo dung lượng, mức quan trọng và I/O budget.
-3. Kiểm tra SMART hoặc self-test theo hướng dẫn thiết bị.
-4. Xác minh manifest sau mỗi backup/copy quan trọng.
-5. Chạy restore test định kỳ trên môi trường cô lập.
-6. Lưu báo cáo checksum và scrub qua nhiều kỳ để nhận biết xu hướng.
-7. Kiểm tra nguồn điện, controller, firmware, cáp và RAM khi có lỗi lặp.
-8. Thay thiết bị có dấu hiệu suy giảm theo quy trình bảo trì.
-9. Xác nhận bản backup độc lập vẫn truy cập được.
-10. Diễn tập quy trình phục hồi và ghi nhận RTO/RPO thực tế.
+1. Continuously monitor checksum and I/O errors.
+2. Run periodic scrubs suited to capacity, criticality, and I/O budgets.
+3. Run SMART checks or self-tests per hardware guidelines.
+4. Verify manifests after every important backup or copy.
+5. Run periodic restore tests in isolated environments.
+6. Archive checksum and scrub reports over multiple cycles to spot trends.
+7. Inspect power, controllers, firmware, cables, and RAM on recurring errors.
+8. Replace degrading devices proactively under maintenance procedures.
+9. Confirm independent backups remain reachable.
+10. Rehearse recovery drills and measure actual RTO/RPO.
 
-Scrub và backup verification đều tiêu tốn I/O. Hãy đặt lịch để không gây ảnh hưởng quá mức tới workload, nhưng cũng không trì hoãn đến khi nhiều bản sao có thể cùng hỏng.
+Both scrubbing and backup verification consume I/O. Schedule them to avoid overloading live workloads without delaying so long that multiple copies fail together.
 
-## 13. Những hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| Checksum khớp chứng minh dữ liệu chắc chắn đúng | Nó chỉ cho thấy dữ liệu khớp giá trị checksum đang được tin cậy |
-| Checksum mismatch tự sửa được dữ liệu | Cần bản sao/parity hoặc nguồn authoritative để phục hồi |
-| RAID mirror bảo đảm dữ liệu không hỏng | Các replica có thể cùng nhận nội dung sai |
-| RAID parity check chứng minh payload đúng | Parity có thể nhất quán với payload đã bị ghi sai |
-| SMART báo khỏe nghĩa dữ liệu không thể hỏng | SMART không kiểm tra mọi nội dung theo checksum ứng dụng |
-| Filesystem journal bảo vệ mọi file data | Journal chủ yếu bảo vệ consistency theo semantics filesystem |
-| Scrub giống fsck | Scrub xác minh checksum; fsck kiểm tra cấu trúc filesystem |
-| Scrub thay thế backup | Scrub không bảo vệ khỏi xóa nhầm, lỗi logic hoặc mất cả pool |
-| Hash SHA-256 tự xác thực nguồn | Cần bảo vệ manifest hoặc dùng HMAC/chữ ký |
-| Hash một lần là đủ mãi mãi | Dữ liệu cần được xác minh định kỳ và sau copy/restore |
-| ECC và checksum giống nhau | ECC có thể sửa lỗi trong giới hạn; checksum thường phát hiện mismatch |
-| Hai bản sao giống nhau chắc chắn đúng | Cả hai có thể cùng bị hỏng hoặc chứa lỗi từ ứng dụng |
-| File copy trả thành công nghĩa nội dung đúng | Cần xác minh destination bằng checksum độc lập |
-| Restore chưa từng thử vẫn đáng tin | Cần restore test và kiểm tra ứng dụng thực tế |
+| Matching checksums prove data is definitely right | They only prove data matches the trusted reference checksum |
+| Checksum mismatches fix themselves | Repair requires replicas/parity or an authoritative source |
+| RAID mirroring prevents data corruption | Replicas can ingest identical corrupted contents |
+| RAID parity checks prove payloads are right | Parity can be consistent with miswritten payloads |
+| Healthy SMART status means data cannot corrupt | SMART does not check contents against application checksums |
+| Filesystem journals protect all file data | Journals primarily protect consistency per filesystem semantics |
+| Scrubbing is the same as fsck | Scrubbing verifies checksums; fsck checks filesystem structures |
+| Scrubbing replaces backups | Scrubbing does not protect against accidental deletion, logic bugs, or pool loss |
+| SHA-256 alone authenticates origin | Protect manifests or use HMAC/digital signatures |
+| Hashing once lasts forever | Data must be re-verified periodically and after copy/restore |
+| ECC and checksums are identical | ECC fixes errors within hardware limits; checksums detect mismatches |
+| Two identical copies must be correct | Both copies can be corrupted or contain application bugs |
+| File copy returning success proves content matches | Verify destinations with independent checksums |
+| Untested backups are trustworthy | Run actual restore tests and application checks |
 
-## 14. Quy trình thiết kế data integrity
+## 14. Data Integrity Design Process
 
-1. **Xác định object cần bảo vệ:** file, block, page database, snapshot, archive hay backup.
-2. **Xác định threat model:** lỗi ngẫu nhiên, media failure, bug, misdirected write hay attacker sửa dữ liệu.
-3. **Chọn thuật toán:** CRC/hash nhanh cho lỗi ngẫu nhiên; hash mật mã và MAC/chữ ký khi cần chống giả mạo.
-4. **Chọn granularity:** checksum toàn file, theo chunk hay theo block.
-5. **Bảo vệ metadata:** checksum table, tree, version và mapping phải có cơ chế kiểm tra.
-6. **Bảo vệ giá trị tham chiếu:** lưu root hash/manifest ở nơi đáng tin cậy.
-7. **Thiết kế redundancy:** mirror/parity/replica ở failure domain phù hợp.
-8. **Xác định repair policy:** nguồn nào được coi là authoritative và khi nào tự sửa.
-9. **Lập lịch scrub:** chọn tần suất, cửa sổ I/O và cách xử lý lỗi.
-10. **Xác minh backup:** hash sau copy, catalog check và restore test.
-11. **Giám sát:** mismatch, repaired/unrepaired, SMART, kernel I/O error và backup failure.
-12. **Diễn tập phục hồi:** chứng minh dữ liệu có thể được khôi phục trong RTO/RPO.
+1. **Identify protected objects:** files, blocks, database pages, snapshots, archives, or backups.
+2. **Define threat models:** random errors, media failures, software bugs, misdirected writes, or active tampering.
+3. **Select algorithms:** fast CRCs/hashes for random faults; cryptographic hashes and MACs/signatures against tampering.
+4. **Choose granularity:** whole-file, per-chunk, or per-block checksums.
+5. **Protect metadata:** ensure checksum tables, trees, versions, and mappings are verified.
+6. **Protect reference values:** store root hashes/manifests in trusted locations.
+7. **Design redundancy:** place mirrors/parity/replicas in suitable failure domains.
+8. **Define repair policies:** specify authoritative sources and when self-healing applies.
+9. **Schedule scrubs:** select cadence, I/O windows, and error-handling actions.
+10. **Verify backups:** post-copy hashing, catalog checks, and restore tests.
+11. **Monitor:** mismatches, repaired/unrepaired counts, SMART, kernel I/O errors, and backup failures.
+12. **Rehearse recovery:** prove data can be restored within RTO/RPO.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1: Nhận diện silent corruption
+### Exercise 1: Identifying Silent Corruption
 
-Một file đọc đủ byte, không có lỗi I/O nhưng một giá trị số trong file khác với bản đã lưu trước đó. Vì sao đây có thể là silent data corruption?
+A file reads its full byte count with no I/O errors, yet a numeric value inside differs from what was previously saved. Why might this be silent data corruption?
 
-**Gợi ý:** Giao diện đọc thành công không chứng minh payload đúng. Cần checksum hoặc invariant để phát hiện nội dung đã thay đổi.
+**Hint:** Interface-level read success does not prove payload correctness. Checksums or invariants are needed to detect altered contents.
 
-### Bài 2: CRC hay SHA-256?
+### Exercise 2: CRC or SHA-256?
 
-Một hệ thống cần phát hiện lỗi truyền ngẫu nhiên trên frame tốc độ cao. Một hệ thống khác cần xác minh backup trước nguy cơ sửa đổi có chủ đích. Nên cân nhắc cơ chế nào?
+One system must catch random transmission errors on high-speed frames. Another must verify backups against intentional tampering. Which mechanisms should be considered?
 
-**Gợi ý:** CRC phù hợp phát hiện lỗi ngẫu nhiên; SHA-256 giúp kiểm tra nội dung nhưng manifest cần được bảo vệ bằng chữ ký/HMAC nếu có attacker.
+**Hint:** CRC suits catching random errors; SHA-256 verifies contents, though manifests must be protected with signatures/HMACs if an attacker is in scope.
 
-### Bài 3: Checksum không sửa được
+### Exercise 3: Checksums Cannot Repair Alone
 
-Filesystem phát hiện block checksum mismatch nhưng chỉ có một bản dữ liệu. Hệ thống có thể tự khôi phục nội dung ban đầu không?
+A filesystem detects a block checksum mismatch, yet only a single copy exists. Can the system automatically recover the original contents?
 
-**Gợi ý:** Không. Checksum cho biết mismatch; cần redundancy hoặc backup có nội dung đúng.
+**Hint:** No. Checksums detect mismatches; redundancy or backups with valid contents are needed for recovery.
 
-### Bài 4: RAID parity
+### Exercise 4: RAID Parity
 
-Một block dữ liệu bị thay đổi và parity được cập nhật đồng thời cho khớp. Parity consistency check có thể chứng minh nội dung ứng dụng đúng không?
+A data block is altered and parity is updated simultaneously to match. Can a parity consistency check prove the application content is correct?
 
-**Gợi ý:** Không. Parity có thể nhất quán với dữ liệu sai; cần checksum hoặc nguồn tham chiếu độc lập.
+**Hint:** No. Parity can be consistent with wrong data; checksums or an independent reference are needed.
 
-### Bài 5: ECC và checksum
+### Exercise 5: ECC vs. Checksums
 
-ECC RAM có thể sửa một số lỗi bit. Checksum block trên filesystem có vai trò gì khác?
+ECC RAM can fix certain bit errors. What distinct role do filesystem block checksums play?
 
-**Gợi ý:** ECC phát hiện/sửa lỗi trong giới hạn phần cứng; checksum xác minh payload ở ranh giới filesystem/storage và thường cần bản sao để sửa.
+**Hint:** ECC detects/corrects errors within hardware limits; checksums verify payloads across filesystem/storage boundaries and usually need copies to repair.
 
-### Bài 6: Scrub và backup
+### Exercise 6: Scrubbing vs. Backups
 
-Một ZFS pool scrub thành công. Có thể kết luận backup ở object storage cũng khôi phục được không?
+A ZFS pool scrub finishes cleanly. Can you conclude that backups in object storage are also restorable?
 
-**Gợi ý:** Không. Scrub kiểm tra pool hiện tại; backup cần manifest verification và restore test riêng.
+**Hint:** No. Scrubbing checks the live pool; backups require separate manifest verification and restore testing.
 
-### Bài 7: Bảo vệ manifest
+### Exercise 7: Protecting Manifests
 
-File backup và file SHA-256 manifest cùng nằm trong thư mục mà một tài khoản không tin cậy có quyền sửa. Điều gì có thể xảy ra?
+A backup file and its SHA-256 manifest sit in a directory writable by an untrusted account. What can happen?
 
-**Gợi ý:** Tài khoản có thể thay cả file lẫn hash. Cần bảo vệ manifest độc lập, HMAC hoặc chữ ký số.
+**Hint:** That account can replace both the file and the hash. Protect manifests independently, or use HMACs or digital signatures.
 
-### Bài 8: Hash theo chunk
+### Exercise 8: Per-Chunk Hashing
 
-Một archive 10 TiB có một chunk hỏng. Lợi ích của hash theo chunk so với hash toàn file là gì?
+A 10 TiB archive has one corrupted chunk. What is the advantage of per-chunk hashing over whole-file hashing?
 
-**Gợi ý:** Có thể xác định vùng sai và truyền lại/khôi phục chunk đó thay vì phải xử lý lại toàn bộ archive.
+**Hint:** You can pinpoint the damaged region and retransfer/recover just that chunk instead of reprocessing the entire archive.
 
-### Bài 9: Misdirected write
+### Exercise 9: Misdirected Writes
 
-Một block có payload hợp lệ nhưng được ghi nhầm vào logical block khác. Vì sao hash chỉ trên payload có thể chưa đủ?
+A block holds a valid payload yet was accidentally written to a different logical block. Why can hashing only the payload fall short?
 
-**Gợi ý:** Nếu payload và checksum cùng đi theo block, nội dung có thể vẫn khớp. Gắn logical address/version vào dữ liệu được hash giúp phát hiện sai vị trí hoặc phiên bản.
+**Hint:** If both payload and checksum move together, payload hashes still match. Including logical address/version in the hashed input catches misplacement or stale versions.
 
-### Bài 10: Restore test
+### Exercise 10: Restore Testing
 
-Backup manifest và hash đều khớp nhưng ứng dụng không khởi động sau restore. Hệ thống còn thiếu kiểm tra nào?
+Backup manifests and hashes all match, yet the application fails to start after restore. What checks were missing?
 
-**Gợi ý:** Cần kiểm tra catalog, dependency, encryption key, schema/version và invariant nghiệp vụ bằng restore test thực tế.
+**Hint:** Verify catalogs, dependencies, encryption keys, schemas/versions, and business invariants via actual restore testing.
 
-## 16. Thuật ngữ cốt lõi
+## 16. Core Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Data integrity** | Tính toàn vẹn: dữ liệu giữ đúng nội dung theo giá trị tham chiếu |
-| **Silent data corruption** | Dữ liệu bị thay đổi nhưng thao tác đọc vẫn có thể báo thành công |
-| **Bit rot** | Cách gọi chung cho hỏng dữ liệu tích lũy theo thời gian |
-| **Checksum** | Giá trị kiểm tra được tính từ dữ liệu để phát hiện thay đổi |
-| **CRC** | Cyclic Redundancy Check, mã phát hiện lỗi theo đa thức |
-| **Hash function** | Hàm ánh xạ dữ liệu bất kỳ thành giá trị có độ dài cố định |
-| **Cryptographic hash** | Hash được thiết kế chống va chạm và tấn công tiền ảnh theo mục tiêu mật mã |
-| **Collision** | Hai đầu vào khác nhau cho cùng giá trị hash/checksum |
-| **HMAC** | Mã xác thực thông điệp dùng hash và khóa bí mật |
-| **Digital signature** | Chữ ký số xác thực nội dung bằng khóa mật mã |
-| **ECC** | Error-Correcting Code, mã có khả năng phát hiện và trong giới hạn có thể sửa lỗi |
-| **Torn write** | Ghi chỉ hoàn tất một phần đơn vị dữ liệu khi có sự cố |
-| **Misdirected write** | Dữ liệu được ghi vào vị trí logic không đúng |
-| **Metadata checksum** | Checksum bảo vệ cấu trúc mô tả dữ liệu |
-| **Merkle tree** | Cây hash mà mỗi nút cha được tính từ hash của các nút con |
-| **Scrub** | Quét dữ liệu đã lưu và xác minh checksum/consistency |
-| **Self-healing** | Tự sửa block lỗi từ bản sao hoặc parity hợp lệ |
-| **RAID parity** | Dữ liệu dư thừa dùng để tái tạo thành viên theo cấp RAID |
-| **Replica** | Bản sao dữ liệu trên một node hoặc thiết bị khác |
-| **Manifest** | Danh sách object, metadata và checksum để xác minh |
-| **End-to-end integrity** | Kiểm tra dữ liệu từ điểm tạo tới điểm sử dụng cuối |
-| **Backup verification** | Xác minh nội dung và cấu trúc bản sao lưu |
-| **Restore test** | Thử khôi phục thực tế để xác nhận backup sử dụng được |
-| **RTO** | Recovery Time Objective, thời gian mục tiêu để khôi phục dịch vụ |
-| **RPO** | Recovery Point Objective, mức dữ liệu tối đa có thể chấp nhận mất |
+| **Data integrity** | Property that data preserves exact contents per reference values |
+| **Silent data corruption** | Data altered while read operations may still report success |
+| **Bit rot** | General term for data degradation accumulating over time |
+| **Checksum** | Check value computed from data to detect alterations |
+| **CRC** | Cyclic Redundancy Check, polynomial-based error-detection code |
+| **Hash function** | Function mapping arbitrary data to a fixed-length value |
+| **Cryptographic hash** | Hash designed to resist collisions and preimage attacks per cryptographic goals |
+| **Collision** | Two distinct inputs producing the same hash/checksum value |
+| **HMAC** | Message authentication code combining a hash and secret key |
+| **Digital signature** | Cryptographic signature authenticating contents via cryptographic keys |
+| **ECC** | Error-Correcting Code, code able to detect and within limits correct errors |
+| **Torn write** | Write completing only part of a data unit during a failure |
+| **Misdirected write** | Data written to an incorrect logical location |
+| **Metadata checksum** | Checksum protecting structural metadata |
+| **Merkle tree** | Hash tree where each parent node is computed from child hashes |
+| **Scrub** | Scanning stored data and verifying checksums/consistency |
+| **Self-healing** | Automatically repairing corrupted blocks from valid copies or parity |
+| **RAID parity** | Redundant data used to reconstruct failed members per RAID level |
+| **Replica** | Data copy maintained on another node or device |
+| **Manifest** | List of objects, metadata, and checksums for verification |
+| **End-to-end integrity** | Checking data from point of creation through final consumption |
+| **Backup verification** | Verifying contents and structure of backup copies |
+| **Restore test** | Actual recovery drill confirming backups are usable |
+| **RTO** | Recovery Time Objective, target time to restore service |
+| **RPO** | Recovery Point Objective, maximum acceptable data loss |
 
-Checksum giúp hệ thống nhận biết dữ liệu đã khác với giá trị tham chiếu; redundancy cung cấp khả năng phục hồi; scrub tìm lỗi tiềm ẩn trước khi cần đọc; manifest và restore test xác minh bản sao lưu thực sự dùng được. **Hãy bảo vệ cả payload lẫn metadata checksum, giữ giá trị tham chiếu ở nơi đáng tin cậy, và kiểm tra định kỳ mọi bản sao quan trọng**; một hệ thống lưu trữ đáng tin cậy cần chứng minh được cả khả năng phát hiện lẫn khả năng khôi phục.
+Checksums tell a system when data differs from its reference value; redundancy provides the means to recover; scrubbing finds latent errors before reads hit them; manifests and restore tests prove backups actually work. **Protect both payloads and metadata checksums, store reference values trustworthily, and verify every critical copy regularly**; a trustworthy storage system must demonstrate both detection and recovery.

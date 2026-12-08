@@ -1,12 +1,12 @@
-# Biến môi trường, đối số, thư mục làm việc và luồng vào ra chuẩn
+# Environment Variables, Arguments, Working Directory, and Standard I/O Streams
 
-Khi hệ điều hành tạo một tiến trình, chương trình mới cần nhận thông tin để biết phải làm gì và tương tác với môi trường xung quanh ra sao. Thông tin đó thường được truyền qua **đối số dòng lệnh** (command-line arguments), **biến môi trường** (environment variables), **thư mục làm việc hiện tại** (current working directory) và ba luồng I/O chuẩn: **stdin**, **stdout**, **stderr**.
+When the operating system creates a process, the new program needs information to know what to do and how to interact with its surrounding environment. That information is typically passed through **command-line arguments**, **environment variables**, the **current working directory**, and three standard I/O streams: **stdin**, **stdout**, and **stderr**.
 
-Bốn thành phần này giải thích nhiều hành vi quen thuộc: vì sao cùng một lệnh chạy được trong terminal nhưng thất bại khi chạy dưới service, vì sao đường dẫn tương đối trỏ tới file khác, vì sao output xuất hiện trong file log thay vì màn hình, hoặc vì sao một tiến trình con không nhận được biến mà tiến trình cha đang dùng. Chúng cũng là các ranh giới quan trọng khi xây dựng pipeline, launcher, container và hệ thống tự động hóa.
+These four components explain many familiar behaviors: why the same command works in a terminal yet fails when run as a service, why a relative path points to a different file, why output appears in a log file instead of on screen, or why a child process does not receive a variable its parent process is using. They are also critical boundaries when building pipelines, launchers, containers, and automation systems.
 
-## 1. Bối cảnh khi một tiến trình được khởi chạy
+## 1. Context When a Process Is Launched
 
-Một chương trình thường được khởi chạy bởi shell, service manager, runtime hoặc một tiến trình khác. Bên gọi chuẩn bị executable, đối số, environment, working directory và các handle I/O; kernel tạo tiến trình hoặc thay thế image của một tiến trình hiện có theo API của hệ điều hành.
+A program is typically launched by a shell, service manager, runtime, or another process. The caller prepares the executable, arguments, environment, working directory, and I/O handles; the kernel creates a process or replaces the image of an existing process according to the operating system's API.
 
 ```mermaid
 flowchart TD
@@ -24,53 +24,53 @@ flowchart TD
     H --> I[Program starts and reads launch context]
 ```
 
-Trên Unix/Linux, `execve()` nhận đường dẫn executable, mảng `argv` và mảng `envp`; process hiện tại được thay bằng chương trình mới. Trên Windows, `CreateProcess()` nhận thông tin executable, command-line string, environment block, current directory và các tùy chọn handle. Các hệ điều hành khác nhau về API, nhưng chương trình vẫn cần một ngữ cảnh khởi chạy rõ ràng.
+On Unix/Linux, `execve()` takes the executable path, `argv` array, and `envp` array; the current process is replaced by the new program. On Windows, `CreateProcess()` takes executable info, a command-line string, an environment block, current directory, and handle options. Operating systems differ in their APIs, yet a program still needs a well-defined launch context.
 
-## 2. Đối số dòng lệnh là gì?
+## 2. What Are Command-Line Arguments?
 
-Đối số dòng lệnh là dữ liệu mà bên gọi truyền cho chương trình khi khởi chạy. Ví dụ:
+Command-line arguments are data passed by the caller to a program at launch time. For example:
 
 ```bash
 grep -n "network timeout" app.log
 ```
 
-Ở cấp chương trình, các thành phần thường được biểu diễn như sau:
+At the program level, the components are typically represented as follows:
 
-| Vị trí | Giá trị ví dụ | Ý nghĩa |
+| Position | Example value | Meaning |
 | --- | --- | --- |
-| `argv[0]` | `grep` | Tên chương trình theo quy ước của bên gọi. |
-| `argv[1]` | `-n` | Tùy chọn bật số dòng. |
-| `argv[2]` | `network timeout` | Mẫu cần tìm; có khoảng trắng nhưng vẫn là một đối số. |
-| `argv[3]` | `app.log` | Tệp đầu vào. |
+| `argv[0]` | `grep` | Program name by caller convention. |
+| `argv[1]` | `-n` | Option enabling line numbers. |
+| `argv[2]` | `network timeout` | Search pattern; contains a space yet remains a single argument. |
+| `argv[3]` | `app.log` | Input file. |
 
-Trong C/C++, hàm `main` thường nhận:
+In C/C++, `main` commonly receives:
 
 ```c
 int main(int argc, char *argv[])
 {
-    /* argc: số phần tử trong argv, không tính phần tử kết thúc NULL */
-    /* argv: mảng con trỏ tới các chuỗi đối số */
+    /* argc: number of elements in argv, excluding the terminating NULL pointer */
+    /* argv: array of pointers to argument strings */
 }
 ```
 
-- `argc` là số lượng đối số.
-- `argv` là mảng các chuỗi C.
-- `argv[argc]` được đặt bằng con trỏ null để đánh dấu kết thúc mảng.
-- `argv[0]` thường chứa tên hoặc đường dẫn chương trình, nhưng không nên coi đây là bằng chứng bảo mật về executable thực tế: bên gọi có thể cung cấp giá trị khác.
+- `argc` is the number of arguments.
+- `argv` is an array of C strings.
+- `argv[argc]` is set to a null pointer to mark the end of the array.
+- `argv[0]` usually holds the program name or path, though this must not be treated as security proof of the actual executable: the caller can supply a different value.
 
-Các đối số là chuỗi, còn ý nghĩa của chúng do chương trình tự định nghĩa. Chương trình có thể hiểu `-v` là verbose, `--port 8080` là cổng mạng hoặc coi một đối số là tên tệp.
+Arguments are strings, while their meaning is defined by the program itself. A program may interpret `-v` as verbose, `--port 8080` as a network port, or treat an argument as a filename.
 
-## 3. Shell phân tích dòng lệnh trước khi chạy chương trình
+## 3. The Shell Parses the Command Line Before Running the Program
 
-Khi người dùng nhập lệnh trong shell, shell phân tích cú pháp trước khi gọi chương trình. Shell xử lý dấu nháy, escape, biến, glob, command substitution, pipe và redirection. Kernel không nhận nguyên văn dòng lệnh mà người dùng gõ vào terminal theo cách đó trên POSIX; nó nhận mảng đối số đã được shell tạo.
+When a user types a command in a shell, the shell parses syntax before invoking the program. The shell handles quotes, escapes, variables, globs, command substitution, pipes, and redirection. The kernel does not receive the raw command line typed into the terminal that way on POSIX; it receives the argument array constructed by the shell.
 
-Ví dụ:
+For example:
 
 ```bash
 tool report.txt "quarter one" '*.csv'
 ```
 
-Chương trình thường nhận ba đối số sau tên chương trình:
+The program normally receives three arguments after the program name:
 
 ```text
 argv[1] = report.txt
@@ -78,47 +78,47 @@ argv[2] = quarter one
 argv[3] = *.csv
 ```
 
-Dấu nháy đơn giữ `*.csv` nguyên văn, không cho shell mở rộng wildcard. Dấu nháy kép giữ khoảng trắng trong cùng một đối số nhưng vẫn cho phép một số phép mở rộng như `$HOME` trong nhiều shell.
+Single quotes preserve `*.csv` literally, preventing the shell from expanding the wildcard. Double quotes preserve whitespace within a single argument while still allowing certain expansions such as `$HOME` in many shells.
 
-So sánh:
+Compare:
 
 ```bash
 printf '<%s>\n' one two
 printf '<%s>\n' "one two"
 ```
 
-Lệnh đầu truyền hai đối số; lệnh sau truyền một đối số chứa khoảng trắng.
+The first command passes two arguments; the second passes one argument containing a space.
 
-### Shell builtin và external command
+### Shell Built-ins vs. External Commands
 
-Một số lệnh như `cd`, `export`, `unset` hoặc `umask` thường là shell builtin. Chúng thay đổi trạng thái của chính shell. Các lệnh như `grep`, `ls` hoặc `curl` thường là external executable, được shell khởi chạy thành tiến trình con.
+Certain commands such as `cd`, `export`, `unset`, or `umask` are typically shell built-ins. They modify the state of the shell itself. Commands such as `grep`, `ls`, or `curl` are typically external executables launched by the shell as child processes.
 
-Điều này giải thích vì sao lệnh `cd /tmp` cần được thực hiện trong shell hiện tại. Nếu shell chạy một chương trình con chỉ để đổi thư mục, thư mục của tiến trình con thay đổi rồi mất khi tiến trình đó kết thúc; shell cha vẫn ở thư mục cũ.
+This explains why `cd /tmp` must execute inside the current shell. If the shell ran a child process just to change directories, the child's directory would change and then vanish when that process exited; the parent shell would remain in the old directory.
 
-## 4. Không nhầm shell parsing với argument parsing
+## 4. Do Not Confuse Shell Parsing with Argument Parsing
 
-Shell chỉ quyết định cách tạo đối số. Sau đó, chính chương trình phân tích các đối số theo quy ước của nó, ví dụ POSIX `getopt()` hoặc thư viện CLI riêng.
+The shell only determines how arguments are constructed. Afterward, the program itself parses those arguments according to its conventions, such as POSIX `getopt()` or a custom CLI library.
 
-Ví dụ:
+For example:
 
 ```bash
 app --output result.txt --verbose input.dat
 ```
 
-Shell chuyển các token thành chuỗi trong `argv`; chương trình quyết định `--output` nhận giá trị tiếp theo, `--verbose` là cờ và `input.dat` là input.
+The shell turns tokens into strings in `argv`; the program decides `--output` takes the next value, `--verbose` is a flag, and `input.dat` is the input.
 
-Không phải mọi chương trình đều dùng cùng một quy tắc:
+Not every program follows the same rules:
 
-- Một số chấp nhận `--key=value`.
-- Một số chấp nhận `-abc` như nhóm nhiều cờ.
-- Một số coi đối số sau `--` là dữ liệu, không phải option.
-- Một số cho phép option xuất hiện trước hoặc sau tên tệp; số khác yêu cầu thứ tự nhất định.
+- Some accept `--key=value`.
+- Some accept `-abc` as a cluster of multiple flags.
+- Some treat arguments after `--` as positional data rather than options.
+- Some allow options before or after filenames; others require a specific order.
 
-Không nên giả định shell sẽ tự hiểu option của ứng dụng. Hãy đọc help hoặc tài liệu chương trình.
+Do not assume the shell automatically understands application options. Check the program's help or documentation.
 
-## 5. argv trên POSIX: mảng chuỗi thay vì một command string
+## 5. `argv` on POSIX: String Array Rather Than a Single Command String
 
-API `execve()` trên POSIX nhận các đối số dưới dạng mảng chuỗi kết thúc bằng null. Ví dụ C:
+The `execve()` API on POSIX receives arguments as a null-terminated array of strings. C example:
 
 ```c
 #include <unistd.h>
@@ -141,41 +141,41 @@ int main(void)
     };
 
     execve("/usr/bin/grep", args, env);
-    perror("execve"); /* Chỉ chạy nếu execve thất bại */
+    perror("execve"); /* Only runs if execve fails */
     return 127;
 }
 ```
 
-Chuỗi `TODO item` được giữ trong một đối số duy nhất vì chương trình gọi API với mảng đã tách sẵn. Không có shell nào tự phân tích dấu nháy trong chuỗi đó.
+The string `TODO item` is kept in a single argument because the program calls the API with a pre-split array. No shell parses quotes inside that string.
 
-Khi `execve()` thành công, image chương trình hiện tại bị thay thế; lời gọi không quay về dòng tiếp theo. Nếu thất bại, nó trả về `-1` và đặt `errno`.
+When `execve()` succeeds, the current program image is replaced; the call does not return to the next line. If it fails, it returns `-1` and sets `errno`.
 
-### execve, execvp và PATH
+### `execve`, `execvp`, and `PATH`
 
-- `execve(path, argv, envp)` dùng đường dẫn executable cụ thể và environment được cung cấp.
-- `execv(path, argv)` dùng environment hiện tại của tiến trình.
-- `execvp(file, argv)` tìm executable theo `PATH` nếu tên không chứa dấu `/`, rồi thực hiện exec với environment hiện tại.
-- Các biến thể `execl*` nhận đối số theo danh sách tham số thay vì mảng.
+- `execve(path, argv, envp)` uses a specific executable path and supplied environment.
+- `execv(path, argv)` uses the process's current environment.
+- `execvp(file, argv)` searches for the executable via `PATH` if the name contains no `/`, then performs `exec` with the current environment.
+- The `execl*` variants take arguments as a parameter list rather than an array.
 
-`PATH` là danh sách thư mục phân tách bằng dấu `:` trên POSIX. Khi dùng `execvp()`, chương trình được tìm lần lượt theo danh sách đó. Trong chương trình đặc quyền hoặc launcher nhạy cảm, không nên tin `PATH` không kiểm soát hoặc đưa thư mục hiện tại `.` vào đầu danh sách.
+`PATH` is a `:`-separated list of directories on POSIX. When using `execvp()`, the program is searched sequentially along that list. In privileged programs or sensitive launchers, never trust an uncontrolled `PATH` or put the current directory `.` at the start of the list.
 
-Một phần tử rỗng trong `PATH` cũng có thể được hiểu là thư mục hiện tại trên các môi trường POSIX phổ biến. Vì vậy, `PATH=:/usr/bin` hoặc `PATH=/usr/bin:` có thể khiến executable trong CWD được tìm thấy. Dùng danh sách thư mục tuyệt đối, đáng tin cậy trong launcher nhạy cảm.
+An empty element in `PATH` can also be interpreted as the current directory on common POSIX environments. Thus, `PATH=:/usr/bin` or `PATH=/usr/bin:` can cause an executable in the CWD to be found. Use a trusted list of absolute directories in sensitive launchers.
 
-## 6. Giới hạn đối số và chuỗi môi trường
+## 6. Limits on Arguments and Environment Strings
 
-Đối số và biến môi trường thường được truyền dưới dạng chuỗi kết thúc bằng byte NUL. Vì vậy, một chuỗi đối số hoặc giá trị environment không thể chứa byte NUL ở giữa theo mô hình POSIX `execve()`.
+Arguments and environment variables are typically passed as NUL-terminated strings. Therefore, an argument string or environment value cannot contain an embedded NUL byte under the POSIX `execve()` model.
 
-Hệ điều hành đặt giới hạn tổng kích thước đối số và environment khi exec. Trên POSIX, vượt giới hạn có thể làm `execve()` thất bại với `E2BIG`. Có thể xem giới hạn tổng gần đúng trên hệ thống bằng:
+The operating system enforces a limit on the total size of arguments and environment during `exec`. On POSIX, exceeding the limit can cause `execve()` to fail with `E2BIG`. You can view the approximate aggregate limit on a system with:
 
 ```bash
 getconf ARG_MAX
 ```
 
-Giá trị cụ thể và cách áp dụng phụ thuộc hệ điều hành/kernel. Environment quá lớn, chẳng hạn nhúng cả dữ liệu lớn vào một biến, có thể khiến khởi chạy thất bại. Dữ liệu lớn nên truyền qua tệp, pipe, socket hoặc cơ chế IPC phù hợp.
+Exact values and enforcement depend on the operating system/kernel. An oversized environment, such as embedding large data blobs inside a variable, can cause launching to fail. Large data should be passed via files, pipes, sockets, or an appropriate IPC mechanism.
 
-## 7. Biến môi trường là gì?
+## 7. What Are Environment Variables?
 
-Environment là tập hợp các cặp tên-giá trị được cung cấp cho tiến trình. Ví dụ:
+The environment is a collection of name–value pairs supplied to a process. For example:
 
 ```text
 HOME=/home/linh
@@ -185,11 +185,11 @@ APP_MODE=production
 HTTP_PROXY=http://proxy.example.test:8080
 ```
 
-Ứng dụng thường dùng environment để nhận cấu hình mà không phải thêm mọi thông tin vào đối số dòng lệnh. Một số biến có quy ước rộng, như `PATH`, `HOME`, `LANG`, `TMPDIR`; nhiều biến khác do ứng dụng hoặc framework tự định nghĩa.
+Applications commonly use the environment to receive configuration without putting everything into command-line arguments. Some variables follow broad conventions, such as `PATH`, `HOME`, `LANG`, `TMPDIR`; many others are defined by applications or frameworks.
 
-Environment không phải cấu hình toàn cục của máy. Mỗi tiến trình có environment riêng tại thời điểm khởi chạy; hai tiến trình cùng chạy một executable có thể nhận các giá trị khác nhau.
+The environment is not machine-wide global configuration. Each process has its own environment at launch time; two processes running the same executable can receive different values.
 
-### Đọc environment trong shell
+### Reading the Environment in a Shell
 
 ```bash
 printenv
@@ -198,86 +198,86 @@ env
 echo "$HOME"
 ```
 
-- `printenv` in các biến môi trường.
-- `printenv PATH` in một biến cụ thể.
-- `env` không có đối số thường in environment; nó cũng có thể chạy chương trình với environment được sửa đổi.
-- `echo "$HOME"` yêu cầu shell mở rộng biến trong môi trường shell hiện tại.
+- `printenv` prints environment variables.
+- `printenv PATH` prints a specific variable.
+- `env` with no arguments normally prints the environment; it can also run a program with a modified environment.
+- `echo "$HOME"` asks the shell to expand the variable in the current shell environment.
 
-Không phải mọi biến shell đều là environment variable. Một biến shell chưa `export` thường không được truyền cho external command.
+Not every shell variable is an environment variable. An unexported shell variable is normally not passed to external commands.
 
-## 8. Shell variable và exported environment variable
+## 8. Shell Variables vs. Exported Environment Variables
 
-Trong Bash:
+In Bash:
 
 ```bash
 APP_MODE=debug
 ./app
 ```
 
-`APP_MODE` là biến shell nhưng chưa được export; external program `./app` thường không nhìn thấy nó trong environment.
+`APP_MODE` is a shell variable that has not been exported; the external program `./app` normally will not see it in its environment.
 
-Để truyền cho tiến trình con:
+To pass it to child processes:
 
 ```bash
 export APP_MODE=debug
 ./app
 ```
 
-Hoặc chỉ đặt cho một lệnh:
+Or set it for a single command only:
 
 ```bash
 APP_MODE=debug ./app
 ```
 
-Ở dạng thứ hai, shell tạo environment có `APP_MODE=debug` cho lệnh đó. Giá trị không nhất thiết trở thành biến export lâu dài trong shell sau khi lệnh kết thúc.
+In the second form, the shell constructs an environment containing `APP_MODE=debug` for that command. The value does not become a persistent exported variable in the shell after the command finishes.
 
-Kiểm tra:
+Verify:
 
 ```bash
 APP_MODE=debug
-printenv APP_MODE       # thường không in vì chưa export
+printenv APP_MODE       # typically prints nothing because it is not exported
 
 export APP_MODE
-printenv APP_MODE       # in debug
+printenv APP_MODE       # prints debug
 ```
 
-`export` đánh dấu biến shell để được đưa vào environment của các tiến trình con được khởi chạy sau đó.
+`export` marks a shell variable to be included in the environment of subsequently launched child processes.
 
-## 9. Environment được kế thừa qua fork và exec
+## 9. Environment Inheritance Across `fork` and `exec`
 
-Trên Unix/Linux, khi `fork()` tạo tiến trình con, tiến trình con nhận bản sao logic của không gian địa chỉ cha theo cơ chế copy-on-write; environment của child ban đầu giống parent. Sau đó hai tiến trình có thể sửa environment riêng.
+On Unix/Linux, when `fork()` creates a child process, the child receives a logical copy of the parent's address space via copy-on-write; the child's environment initially matches the parent's. Afterward, the two processes can modify their environments independently.
 
-Khi gọi `exec()`:
+When calling `exec()`:
 
-- `execve()` dùng chính `envp` mà bên gọi truyền vào.
-- Các hàm như `execvp()` thường dùng environment hiện tại của tiến trình.
-- Environment của tiến trình mới được khởi tạo từ mảng đó.
-- Parent không tự động nhận các thay đổi environment mà child thực hiện.
+- `execve()` uses the exact `envp` passed by the caller.
+- Functions such as `execvp()` normally use the process's current environment.
+- The new program's environment is initialized from that array.
+- The parent does not automatically receive environment changes made by the child.
 
 ```mermaid
 flowchart TD
     P[Parent process: APP_MODE=prod] --> F[fork]
-    F --> C[Child: bản sao environment ban đầu]
-    C --> M[Child đổi APP_MODE=debug]
+    F --> C[Child: initial copy of environment]
+    C --> M[Child changes APP_MODE=debug]
     M --> E[exec new program]
-    E --> N[New program nhận envp của child]
-    P --> U[Parent vẫn giữ APP_MODE=prod]
+    E --> N[New program receives child's envp]
+    P --> U[Parent still keeps APP_MODE=prod]
 ```
 
-Environment là dữ liệu truyền theo chiều cha → con khi khởi chạy. Nó không phải kênh đồng bộ hai chiều. Nếu child cần báo cấu hình hoặc trạng thái về parent, dùng exit status, pipe, socket, shared memory hoặc IPC khác.
+The environment is data passed in the parent → child direction at launch. It is not a two-way synchronization channel. If the child needs to report configuration or state back to the parent, use exit status, a pipe, a socket, shared memory, or another IPC mechanism.
 
-Environment thuộc về tiến trình, không phải một vùng cấu hình tự động đồng bộ giữa các tiến trình. Trong chương trình đa luồng, các thread cùng tiến trình quan sát cùng environment process-wide; thay đổi environment khi thread khác đồng thời đọc có thể gây vấn đề đồng bộ tùy API và runtime. Cách đơn giản là thiết lập environment trước khi tạo worker threads và tránh thay đổi nó đồng thời trong lúc chương trình đang chạy.
+The environment belongs to the process, not a configuration region automatically synchronized across processes. In a multithreaded program, threads in the same process observe the same process-wide environment; modifying the environment while another thread reads concurrently can cause synchronization issues depending on APIs and runtime. The simple approach is to configure the environment before spawning worker threads and avoid modifying it concurrently while the program runs.
 
-### Sửa environment trong chương trình C
+### Modifying the Environment in C Programs
 
-Các hàm phổ biến:
+Common functions:
 
-- `getenv("NAME")`: đọc giá trị biến.
-- `setenv("NAME", "value", overwrite)`: đặt biến.
-- `unsetenv("NAME")`: xóa biến.
-- `putenv()`: đưa chuỗi `NAME=value` vào environment; cần chú ý quyền sở hữu bộ nhớ của chuỗi theo quy tắc API.
+- `getenv("NAME")`: read variable value.
+- `setenv("NAME", "value", overwrite)`: set variable.
+- `unsetenv("NAME")`: remove variable.
+- `putenv()`: place a `NAME=value` string into the environment; pay attention to string memory ownership per API rules.
 
-Ví dụ:
+Example:
 
 ```c
 #include <stdio.h>
@@ -298,31 +298,31 @@ int main(void)
 }
 ```
 
-Thay đổi environment chỉ tác động tiến trình hiện tại và các tiến trình con được tạo sau đó. Nó không thay đổi environment của shell cha hoặc các tiến trình đang chạy khác.
+Modifying the environment affects only the current process and child processes created afterward. It does not change the environment of the parent shell or other running processes.
 
-## 10. Một số biến môi trường thường gặp
+## 10. Common Environment Variables
 
-| Biến | Mục đích thường dùng | Lưu ý |
+| Variable | Common purpose | Notes |
 | --- | --- | --- |
-| `PATH` | Danh sách thư mục tìm executable | Có thể làm chạy nhầm chương trình nếu thư mục không tin cậy đứng trước. |
-| `HOME` | Thư mục home theo quy ước | Không nên dùng thay cho xác thực danh tính hoặc quyền truy cập. |
-| `USER`, `LOGNAME` | Tên user theo quy ước | Có thể không phản ánh credentials kernel hiện tại; dùng UID/GID khi cần kiểm tra quyền. |
-| `PWD` | Thư mục hiện tại theo shell convention | Không phải trạng thái working directory authoritative của kernel. |
-| `SHELL` | Shell được khai báo cho user | Không chứng minh tiến trình hiện tại đang chạy shell đó. |
-| `LANG`, `LC_*` | Locale, encoding, quy tắc định dạng | Có thể ảnh hưởng thông báo, sort order và parsing. |
-| `TMPDIR` | Thư mục tạm theo quy ước | Ứng dụng cần kiểm tra quyền và cách tạo tên tệp an toàn. |
-| `TZ` | Time zone cho thư viện thời gian | Ảnh hưởng cách hiển thị thời gian, không thay đổi đồng hồ kernel. |
-| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | Cấu hình proxy cho một số client | Hỗ trợ và quy tắc viết hoa/thường tùy ứng dụng. |
-| `LD_LIBRARY_PATH` | Tìm shared library trong một số dynamic loader | Có thể thay đổi thư viện được nạp; nguy hiểm trong ngữ cảnh đặc quyền. |
-| `PYTHONPATH`, `NODE_OPTIONS` | Điều chỉnh runtime Python/Node | Có thể thay đổi module hoặc hành vi khởi chạy của ứng dụng. |
+| `PATH` | Directory list for finding executables | Can run the wrong program if an untrusted directory appears earlier. |
+| `HOME` | Conventional home directory | Should not be used in place of identity verification or access control. |
+| `USER`, `LOGNAME` | Conventional username | May not reflect current kernel credentials; use UID/GID for permission checks. |
+| `PWD` | Current directory by shell convention | Not the kernel's authoritative working directory state. |
+| `SHELL` | Shell declared for the user | Does not prove the current process is running that shell. |
+| `LANG`, `LC_*` | Locale, encoding, formatting rules | Can affect messages, sort order, and parsing. |
+| `TMPDIR` | Conventional temporary directory | Applications must check permissions and safe temp-file creation. |
+| `TZ` | Time zone for time libraries | Affects time display formatting, does not change the kernel clock. |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | Proxy configuration for certain clients | Support and case-sensitivity rules depend on the application. |
+| `LD_LIBRARY_PATH` | Shared library search path in certain dynamic loaders | Can alter loaded libraries; dangerous in privileged contexts. |
+| `PYTHONPATH`, `NODE_OPTIONS` | Adjust Python/Node runtime behavior | Can alter imported modules or application startup behavior. |
 
-Environment variable là giao diện cấu hình theo quy ước, không phải API bắt buộc mọi ứng dụng đều phải hỗ trợ. Ví dụ, `HTTP_PROXY` không tự động cấu hình proxy cho mọi chương trình.
+Environment variables are a convention-based configuration interface, not a mandatory API every application must support. For instance, `HTTP_PROXY` does not automatically configure a proxy for every program.
 
-## 11. Environment và cấu hình service/container
+## 11. Environment and Service/Container Configuration
 
-Ứng dụng chạy trong service manager hoặc container thường nhận environment khác với shell tương tác.
+Applications running under a service manager or container typically receive a different environment than in an interactive shell.
 
-Ví dụ systemd unit có thể khai báo:
+For example, a systemd unit may declare:
 
 ```ini
 [Service]
@@ -333,38 +333,38 @@ EnvironmentFile=/etc/catalog/catalog.env
 ExecStart=/usr/local/bin/catalog-server --port 8080
 ```
 
-- `WorkingDirectory=` đặt current working directory cho service.
-- `Environment=` thêm biến môi trường cho tiến trình service.
-- `EnvironmentFile=` đọc các cặp biến từ file theo cú pháp systemd.
-- `ExecStart=` xác định chương trình và đối số được chạy.
+- `WorkingDirectory=` sets the current working directory for the service.
+- `Environment=` adds environment variables for the service process.
+- `EnvironmentFile=` reads variable pairs from a file using systemd syntax.
+- `ExecStart=` specifies the program and arguments to run.
 
-Không nên giả định service tự nhận các biến đã export trong terminal của quản trị viên. Service manager thường tạo environment theo cấu hình và môi trường của chính manager.
+Do not assume a service inherits variables exported in an administrator's terminal. A service manager typically constructs the environment from its unit configuration and the manager's own environment.
 
-Container image/runtime cũng có thể đặt `ENV`, `WORKDIR`, `ENTRYPOINT` hoặc `CMD`. Những giá trị này góp phần hình thành launch context của tiến trình đầu tiên trong container; runtime/orchestrator có thể ghi đè hoặc bổ sung chúng.
+Container images/runtimes can also set `ENV`, `WORKDIR`, `ENTRYPOINT`, or `CMD`. These values help form the launch context of the first process inside the container; the runtime/orchestrator can override or supplement them.
 
-## 12. Current working directory là gì?
+## 12. What Is the Current Working Directory?
 
-**Current working directory (CWD)** là thư mục mà tiến trình dùng làm điểm bắt đầu khi phân giải pathname tương đối.
+The **current working directory (CWD)** is the directory a process uses as the starting point when resolving relative pathnames.
 
-Ví dụ, nếu tiến trình có CWD là `/srv/app` và mở:
+For example, if a process has CWD `/srv/app` and opens:
 
 ```c
 open("config/settings.json", O_RDONLY);
 ```
 
-kernel phân giải đường dẫn tương đối từ `/srv/app`, nên đối tượng được tìm là `/srv/app/config/settings.json` theo namespace hiện hành.
+the kernel resolves the relative path from `/srv/app`, so the target looked up is `/srv/app/config/settings.json` in the active namespace.
 
-CWD là trạng thái của tiến trình được kernel quản lý, không đơn thuần là chuỗi `PWD` trong environment. Mỗi tiến trình có thể có CWD riêng.
+CWD is process state managed by the kernel, not merely the `PWD` string in the environment. Each process can have its own CWD.
 
-### Đổi thư mục làm việc
+### Changing the Working Directory
 
-Trên POSIX:
+On POSIX:
 
-- `chdir(path)` đổi CWD của tiến trình gọi.
-- `fchdir(fd)` đổi CWD dựa trên một file descriptor tham chiếu tới thư mục.
-- `getcwd(buffer, size)` lấy pathname hiện tại nếu kernel/thư viện có thể xác định và buffer đủ lớn.
+- `chdir(path)` changes the CWD of the calling process.
+- `fchdir(fd)` changes the CWD based on a file descriptor referencing a directory.
+- `getcwd(buffer, size)` retrieves the current pathname if the kernel/library can determine it and the buffer is large enough.
 
-Ví dụ shell:
+Shell example:
 
 ```bash
 pwd
@@ -372,29 +372,29 @@ cd /var/log
 pwd
 ```
 
-`cd` thường là shell builtin nên đổi CWD của shell hiện tại. Các lệnh external chạy sau đó kế thừa CWD mới.
+`cd` is normally a shell built-in, so it changes the current shell's CWD. External commands launched afterward inherit the new CWD.
 
-### CWD được kế thừa thế nào?
+### How Is CWD Inherited?
 
-- `fork()` tạo child có CWD ban đầu giống parent.
-- Parent và child sau đó có thể gọi `chdir()` độc lập.
-- `exec()` thay image chương trình nhưng giữ CWD của tiến trình.
-- Tiến trình con mới không tự quay về thư mục chứa executable; CWD vẫn do bên gọi chuẩn bị.
+- `fork()` creates a child with an initial CWD matching the parent's.
+- Parent and child can subsequently call `chdir()` independently.
+- `exec()` replaces the program image while preserving the process's CWD.
+- A new child process does not automatically move to the directory containing the executable; CWD remains whatever the caller prepared.
 
-Điều này giải thích vì sao một chương trình chạy từ hai thư mục khác nhau có thể đọc hai file `config.json` khác nhau dù cùng executable và cùng đối số.
+This explains why a program launched from two different directories can read two different `config.json` files even with the exact same executable and arguments.
 
-## 13. PWD không phải CWD authoritative
+## 13. `PWD` Is Not the Authoritative CWD
 
-Shell thường duy trì biến `PWD` để hiển thị đường dẫn hiện tại và có thể giữ cách biểu diễn logical path, ví dụ có symbolic link. Kernel duy trì CWD bằng tham chiếu tới thư mục, không dựa vào giá trị environment `PWD` để phân giải pathname.
+Shells typically maintain the `PWD` variable to display the current path and may preserve a logical path representation, such as across symbolic links. The kernel maintains CWD via a reference to the directory, without relying on the `PWD` environment variable to resolve pathnames.
 
-Do đó:
+Therefore:
 
-- Một chương trình có thể thay đổi CWD bằng `chdir()` mà không cập nhật `PWD`.
-- Một tiến trình có thể nhận `PWD` không chính xác từ bên gọi.
-- `pwd -L` trong shell có thể hiển thị logical path; `pwd -P` yêu cầu đường dẫn vật lý đã phân giải symbolic link.
-- Khi cần xác minh CWD của process khác trên Linux, có thể xem `/proc/<pid>/cwd` nếu đủ quyền.
+- A program can change CWD with `chdir()` without updating `PWD`.
+- A process can receive an inaccurate `PWD` from its caller.
+- `pwd -L` in a shell can show the logical path; `pwd -P` requests the physical path with symbolic links resolved.
+- To verify another process's CWD on Linux, inspect `/proc/<pid>/cwd` if permissions allow.
 
-Lệnh:
+Commands:
 
 ```bash
 pwd
@@ -402,42 +402,42 @@ pwd -P
 readlink /proc/1234/cwd
 ```
 
-`1234` là PID ví dụ. Không nên dùng `echo "$PWD"` như bằng chứng duy nhất về CWD thực của một tiến trình khác.
+`1234` is an example PID. Do not use `echo "$PWD"` as the sole proof of another process's true CWD.
 
-## 14. Đường dẫn tương đối, tuyệt đối và openat
+## 14. Relative Paths, Absolute Paths, and `openat`
 
-Đường dẫn tuyệt đối bắt đầu từ root của namespace hiện hành; đường dẫn tương đối bắt đầu từ CWD hoặc từ một directory FD nếu dùng API như `openat()`.
+An absolute path begins from the root of the active namespace; a relative path begins from the CWD or from a directory FD when using an API like `openat()`.
 
 ```c
 int dirfd = open("/srv/app/config", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 int fd = openat(dirfd, "settings.json", O_RDONLY | O_CLOEXEC);
 ```
 
-`openat()` giúp chương trình neo thao tác vào thư mục đã mở thay vì phụ thuộc CWD có thể thay đổi. Nó hữu ích cho daemon đa luồng hoặc ứng dụng xử lý nhiều cây thư mục cùng lúc.
+`openat()` lets a program anchor operations to an opened directory instead of depending on a CWD that might change. It is useful for multithreaded daemons or applications handling multiple directory trees concurrently.
 
-### Lỗi do relative path
+### Bugs Caused by Relative Paths
 
-Một service có thể báo không tìm thấy `config/settings.json` dù file tồn tại. Các nguyên nhân thường gặp:
+A service may report `config/settings.json` not found even though the file exists. Common causes:
 
-- Service có `WorkingDirectory` khác thư mục dự kiến.
-- Service manager chạy từ `/` hoặc một thư mục mặc định.
-- Container dùng `WORKDIR` khác.
-- Tiến trình gọi `chdir()` trước khi mở file.
-- Đường dẫn nằm trong mount namespace khác.
+- The service has a `WorkingDirectory` different from the expected directory.
+- The service manager runs from `/` or a default directory.
+- The container uses a different `WORKDIR`.
+- The process calls `chdir()` before opening the file.
+- The path lives in a different mount namespace.
 
-Giải pháp bền vững cho cấu hình quan trọng là dùng đường dẫn tuyệt đối hoặc directory FD được quản lý rõ ràng; không phụ thuộc CWD ngầm nếu không cần.
+A robust solution for critical configuration is to use absolute paths or explicitly managed directory FDs; avoid relying on an implicit CWD unnecessarily.
 
-## 15. Ba luồng vào ra chuẩn
+## 15. Three Standard I/O Streams
 
-Trên Unix/Linux, mỗi tiến trình thường bắt đầu với ba file descriptor chuẩn:
+On Unix/Linux, each process normally starts with three standard file descriptors:
 
-| FD | Tên | Hướng | Mục đích |
+| FD | Name | Direction | Purpose |
 | ---: | --- | --- | --- |
-| `0` | `stdin` | Input | Đọc dữ liệu đầu vào. |
-| `1` | `stdout` | Output | Ghi kết quả thông thường. |
-| `2` | `stderr` | Output | Ghi lỗi và thông tin chẩn đoán. |
+| `0` | `stdin` | Input | Read input data. |
+| `1` | `stdout` | Output | Write normal output results. |
+| `2` | `stderr` | Output | Write errors and diagnostic information. |
 
-Các descriptor này là quy ước phổ biến, không phải lúc nào cũng trỏ tới terminal. Bên gọi có thể nối chúng tới file, pipe, socket hoặc thiết bị khác trước khi chương trình chạy.
+These descriptors are a widespread convention and do not always point to a terminal. The caller can connect them to files, pipes, sockets, or other devices before the program runs.
 
 ```mermaid
 flowchart LR
@@ -446,70 +446,70 @@ flowchart LR
     P -->|FD 2| ERR[Terminal / error file / pipe]
 ```
 
-Trên POSIX, `read(0, ...)` đọc stdin; `write(1, ...)` ghi stdout; `write(2, ...)` ghi stderr. Trong C stdio, các stream tương ứng thường là `stdin`, `stdout`, `stderr`.
+On POSIX, `read(0, ...)` reads stdin; `write(1, ...)` writes stdout; `write(2, ...)` writes stderr. In C stdio, the corresponding streams are typically `stdin`, `stdout`, and `stderr`.
 
-## 16. Vì sao tách stdout và stderr?
+## 16. Why Separate `stdout` and `stderr`?
 
-Tách hai luồng cho phép pipeline xử lý kết quả mà vẫn giữ lỗi riêng.
+Separating the two streams lets pipelines process output results while keeping errors separate.
 
-Ví dụ:
+For example:
 
 ```bash
 tool --format json >result.json 2>tool-errors.log
 ```
 
-- Kết quả được ghi vào `result.json`.
-- Thông báo lỗi được ghi vào `tool-errors.log`.
+- Results are written into `result.json`.
+- Error messages are written into `tool-errors.log`.
 
-Nếu chương trình ghi cả kết quả lẫn thông báo debug vào stdout, dữ liệu JSON/CSV hoặc output máy đọc có thể bị hỏng. Quy ước ghi kết quả vào stdout và chẩn đoán vào stderr giúp công cụ dễ kết hợp.
+If a program writes both results and debug messages to stdout, JSON/CSV data or machine-readable output can be corrupted. The convention of writing results to stdout and diagnostics to stderr makes tools easy to compose.
 
-Không nên coi stderr chỉ dành cho lỗi nghiêm trọng; nó có thể chứa warning, progress hoặc diagnostic. Exit status mới là một tín hiệu riêng để biểu thị kết quả thực thi.
+Do not treat stderr as reserved only for fatal errors; it can carry warnings, progress, or diagnostics. Exit status is a separate signal indicating execution outcome.
 
-## 17. Redirection của shell
+## 17. Shell Redirection
 
-Shell có thể thay đổi nơi stdin/stdout/stderr trỏ tới trước khi chạy chương trình.
+The shell can change where stdin/stdout/stderr point before running a program.
 
-| Cú pháp | Tác dụng |
+| Syntax | Effect |
 | --- | --- |
-| `command < input.txt` | Đọc stdin từ file. |
-| `command > output.txt` | Ghi stdout vào file, ghi đè file theo semantics shell. |
-| `command >> output.txt` | Nối stdout vào cuối file. |
-| `command 2> error.txt` | Ghi stderr vào file. |
-| `command >out.txt 2>err.txt` | Tách stdout và stderr. |
-| `command >/dev/null 2>&1` | Bỏ cả stdout và stderr trên hệ thống Unix có `/dev/null`. |
+| `command < input.txt` | Read stdin from file. |
+| `command > output.txt` | Write stdout to file, overwriting per shell semantics. |
+| `command >> output.txt` | Append stdout to the end of file. |
+| `command 2> error.txt` | Write stderr to file. |
+| `command >out.txt 2>err.txt` | Separate stdout and stderr. |
+| `command >/dev/null 2>&1` | Discard both stdout and stderr on Unix systems with `/dev/null`. |
 
-### Thứ tự redirection quan trọng
+### Redirection Order Matters
 
-Shell xử lý các redirection theo thứ tự từ trái sang phải. Hai lệnh sau không tương đương:
+The shell processes redirections from left to right. The following two commands are not equivalent:
 
 ```bash
 command >out.log 2>&1
 command 2>&1 >out.log
 ```
 
-Ở lệnh thứ nhất:
+In the first command:
 
-1. FD 1 được chuyển tới `out.log`.
-2. FD 2 được duplicate từ FD 1 hiện tại.
-3. Cả stdout và stderr đều ghi vào `out.log`.
+1. FD 1 is redirected to `out.log`.
+2. FD 2 is duplicated from the current FD 1.
+3. Both stdout and stderr write to `out.log`.
 
-Ở lệnh thứ hai:
+In the second command:
 
-1. FD 2 được duplicate từ FD 1 ban đầu, thường là terminal.
-2. FD 1 được chuyển tới `out.log`.
-3. stdout vào file, stderr vẫn đi tới nơi stdout đã trỏ trước redirection.
+1. FD 2 is duplicated from the original FD 1, usually the terminal.
+2. FD 1 is redirected to `out.log`.
+3. stdout goes to the file, while stderr still goes to where stdout pointed before redirection.
 
-Đây là lý do phải hiểu descriptor đang trỏ tới đâu tại từng thời điểm, không chỉ nhìn các ký hiệu redirection.
+This is why you must track where each descriptor points at each step, rather than just looking at redirection symbols.
 
-## 18. Pipe nối stdout của tiến trình này tới stdin của tiến trình khác
+## 18. Pipes Connect One Process's `stdout` to Another's `stdin`
 
-Pipe cho phép hai tiến trình trao đổi luồng byte mà không cần tạo file trung gian.
+A pipe lets two processes exchange a byte stream without creating an intermediate file.
 
 ```bash
 cat access.log | grep ' 500 ' | sort
 ```
 
-Shell tạo các pipe và sắp xếp descriptor:
+The shell creates pipes and arranges descriptors:
 
 ```mermaid
 flowchart LR
@@ -518,44 +518,44 @@ flowchart LR
     C -->|stdout| T[Terminal]
 ```
 
-- stdout của `cat` nối tới đầu ghi pipe 1.
-- stdin của `grep` nối tới đầu đọc pipe 1.
-- stdout của `grep` nối tới pipe 2.
-- stdin của `sort` nối tới đầu đọc pipe 2.
+- `cat`'s stdout connects to the write end of pipe 1.
+- `grep`'s stdin connects to the read end of pipe 1.
+- `grep`'s stdout connects to pipe 2.
+- `sort`'s stdin connects to the read end of pipe 2.
 
-Pipe là luồng byte, không giữ ranh giới record hoặc message như message queue. Nếu ứng dụng cần framing, nó phải tự định nghĩa delimiter, length prefix hoặc cấu trúc dữ liệu.
+A pipe is a byte stream and does not preserve record or message boundaries like a message queue. If an application needs framing, it must define its own delimiter, length prefix, or data structure.
 
-### EOF và đóng đầu pipe không dùng
+### EOF and Closing Unused Pipe Ends
 
-Reader nhận EOF khi mọi file descriptor tham chiếu tới đầu ghi của pipe đã được đóng và dữ liệu còn lại đã được đọc hết. Nếu parent hoặc child giữ thừa một bản sao đầu ghi, reader có thể chờ mãi dù tiến trình producer chính đã kết thúc.
+A reader receives EOF only when all file descriptors referencing the write end of the pipe have been closed and all remaining data has been read. If the parent or child leaves an extra copy of the write end open, the reader can wait forever even after the primary producer process has exited.
 
-Vì vậy, chương trình dùng `pipe()` và `fork()` phải đóng các đầu pipe không dùng trong cả parent và child. Đây là lỗi phổ biến gây pipeline treo.
+Therefore, programs using `pipe()` and `fork()` must close unused pipe ends in both parent and child. This is a common mistake that causes pipelines to hang.
 
-### stderr trong pipeline
+### `stderr` in Pipelines
 
-Trong Bash, `|` mặc định nối stdout của lệnh trước tới stdin của lệnh sau. `2>&1` có thể nối stderr vào cùng luồng trước khi pipe được thiết lập:
+In Bash, `|` by default connects the previous command's stdout to the next command's stdin. `2>&1` can merge stderr into the same stream before the pipe is established:
 
 ```bash
 command 2>&1 | tee combined.log
 ```
 
-Bash cũng hỗ trợ `|&` để nối cả stdout và stderr của lệnh trước vào pipe; cú pháp và hành vi chi tiết phụ thuộc shell.
+Bash also supports `|&` to connect both stdout and stderr of the preceding command into the pipe; exact syntax and behavior depend on the shell.
 
-## 19. File descriptor, fork và exec
+## 19. File Descriptors, `fork`, and `exec`
 
-Trên POSIX, `fork()` tạo child với các descriptor tương ứng với parent. Các descriptor trong parent và child thường tham chiếu cùng open file description, nên file offset và file status flags có thể được chia sẻ.
+On POSIX, `fork()` creates a child with descriptors corresponding to the parent's. Descriptors in parent and child typically reference the same open file description, so file offset and file status flags can be shared.
 
-Khi child gọi `exec()`:
+When the child calls `exec()`:
 
-- FD thường vẫn mở qua exec.
-- FD có `FD_CLOEXEC` được đóng khi exec thành công.
-- Các descriptor chuẩn 0, 1, 2 thường được giữ lại để chương trình mới tiếp tục dùng stdin/stdout/stderr.
+- FDs normally remain open across `exec`.
+- FDs with `FD_CLOEXEC` are closed when `exec` succeeds.
+- Standard descriptors 0, 1, and 2 are typically preserved so the new program continues using stdin/stdout/stderr.
 
-Điều này cho phép shell chuẩn bị redirection trước rồi exec chương trình. Chương trình mới không cần biết shell đã nối stdout tới terminal, file hay pipe; nó chỉ ghi vào FD 1.
+This allows the shell to set up redirections beforehand and then `exec` the program. The new program does not need to know whether the shell wired stdout to a terminal, file, or pipe; it simply writes to FD 1.
 
-### Tạo pipe trong C
+### Creating a Pipe in C
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```c
 #include <stdio.h>
@@ -581,7 +581,7 @@ int main(void)
     }
 
     if (pid == 0) {
-        /* Child: đọc từ pipe */
+        /* Child: read from pipe */
         close(p[1]);
         if (p[0] != STDIN_FILENO) {
             if (dup2(p[0], STDIN_FILENO) == -1) {
@@ -595,7 +595,7 @@ int main(void)
         _exit(127);
     }
 
-    /* Parent: ghi vào pipe */
+    /* Parent: write to pipe */
     close(p[0]);
     write(p[1], "one\ntwo\n", 8);
     close(p[1]);
@@ -604,54 +604,54 @@ int main(void)
 }
 ```
 
-Ví dụ minh họa luồng descriptor; chương trình thực tế cần kiểm tra giá trị trả về của `dup2()`, `write()` và các system call khác, xử lý partial write và lỗi `EINTR`. Parent đóng đầu ghi để child nhận EOF sau khi đọc hết dữ liệu.
+The example illustrates descriptor flow; real programs must check return values of `dup2()`, `write()`, and other system calls, and handle partial writes and `EINTR` errors. The parent closes the write end so the child receives EOF after reading all data.
 
-## 20. Buffering trong stdio
+## 20. Buffering in `stdio`
 
-`printf()` và `fprintf()` thường ghi qua buffer do thư viện C quản lý, không nhất thiết gọi `write()` cho mỗi lần in.
+`printf()` and `fprintf()` normally write through a buffer managed by the C library, rather than necessarily calling `write()` on every print call.
 
-Các chế độ buffering phổ biến:
+Common buffering modes:
 
-- **Unbuffered:** dữ liệu được chuyển đi gần như ngay lập tức qua thao tác output của stream.
-- **Line-buffered:** buffer được flush khi gặp newline trong các điều kiện tương ứng.
-- **Fully-buffered:** dữ liệu được giữ tới khi buffer đầy, được flush rõ ràng hoặc stream đóng.
+- **Unbuffered:** data is passed down nearly immediately via the stream's output operation.
+- **Line-buffered:** the buffer is flushed when encountering a newline under corresponding conditions.
+- **Fully-buffered:** data is held until the buffer is full, explicitly flushed, or the stream is closed.
 
-Theo quy ước C phổ biến, `stdout` thường line-buffered khi gắn với terminal tương tác và fully-buffered khi chuyển hướng sang file/pipe; `stderr` không được fully-buffered. Cấu hình cụ thể có thể được thay đổi bằng `setvbuf()` hoặc thư viện.
+By common C convention, `stdout` is usually line-buffered when attached to an interactive terminal and fully-buffered when redirected to a file/pipe; `stderr` is not fully-buffered. Exact configuration can be changed via `setvbuf()` or the library.
 
-Ví dụ:
+Example:
 
 ```c
 printf("processing...");
-/* Có thể chưa thấy output ngay nếu stdout đang fully-buffered. */
+/* Output may not appear immediately if stdout is fully-buffered. */
 fflush(stdout);
 ```
 
-`fflush(stdout)` yêu cầu đẩy dữ liệu trong buffer của stream ra lớp I/O bên dưới. Nó không đồng nghĩa dữ liệu đã được ghi bền vững xuống ổ đĩa; durability cần cơ chế như `fsync()` và semantics của filesystem/storage khi phù hợp.
+`fflush(stdout)` requests flushing data from the stream's buffer down to the underlying I/O layer. It does not mean data has been durably written to disk; durability requires mechanisms like `fsync()` and filesystem/storage semantics when appropriate.
 
-### Vì sao output bị trễ khi chạy qua pipe?
+### Why Is Output Delayed When Running Through a Pipe?
 
-Một chương trình có thể hiển thị progress tức thời khi chạy trực tiếp trong terminal nhưng output bị gom lại khi chạy qua pipe. Nguyên nhân thường là stdout chuyển từ line-buffered sang fully-buffered. Có thể thêm newline, gọi `fflush()`, hoặc cấu hình buffering phù hợp nếu chương trình hỗ trợ.
+A program may display progress immediately when run directly in a terminal, yet buffer output into chunks when piped. The cause is usually `stdout` switching from line-buffered to fully-buffered. You can add newlines, call `fflush()`, or configure buffering appropriately if the program supports it.
 
-Không nên dùng `stdbuf` như giải pháp phổ quát: nó phụ thuộc dynamic library/preload và không điều khiển được mọi chương trình, đặc biệt chương trình tự quản lý I/O hoặc dùng runtime khác.
+Do not rely on `stdbuf` as a universal solution: it depends on dynamic libraries/preloading and cannot control every program, especially programs managing their own I/O or using different runtimes.
 
-## 21. Tránh lỗi buffering khi fork
+## 21. Avoiding Buffering Bugs During `fork`
 
-Nếu tiến trình có dữ liệu trong stdio buffer rồi gọi `fork()`, child nhận bản sao buffer trong không gian địa chỉ của mình. Nếu cả parent và child cùng flush buffer đó, output có thể xuất hiện hai lần.
+If a process has data in a stdio buffer and then calls `fork()`, the child receives a copy of that buffer in its address space. If both parent and child flush that buffer, output can appear twice.
 
-Ví dụ:
+Example:
 
 ```c
-printf("ready"); /* chưa có newline, có thể còn trong buffer */
+printf("ready"); /* no newline yet, may still be in buffer */
 fork();
 ```
 
-Nếu cả hai tiến trình kết thúc bình thường và flush cùng bản sao buffer, chuỗi `ready` có thể được ghi hai lần. Cách xử lý thường là `fflush(NULL)` trước fork nếu cần flush mọi output stream, hoặc thiết kế child không flush buffer kế thừa ngoài ý muốn. Sau fork trong child, nếu exec thất bại, dùng `_exit()` trong đường lỗi để tránh flush lại buffer của parent.
+If both processes terminate normally and flush their copies of the buffer, the string `ready` can be written twice. The usual remedy is calling `fflush(NULL)` before `fork` when needed to flush all output streams, or designing the child not to flush inherited buffers unintentionally. After `fork` in the child, if `exec` fails, use `_exit()` on the error path to avoid re-flushing the parent's buffers.
 
-## 22. Exit status khác stdout/stderr
+## 22. Exit Status Differs from `stdout`/`stderr`
 
-Output mô tả điều chương trình ghi ra; **exit status** biểu thị kết quả kết thúc của tiến trình theo quy ước của hệ điều hành/shell.
+Output describes what a program writes; **exit status** represents how the process terminated according to OS/shell conventions.
 
-Trong shell POSIX:
+In a POSIX shell:
 
 ```bash
 command
@@ -659,28 +659,28 @@ status=$?
 printf 'exit status: %s\n' "$status"
 ```
 
-Thông thường:
+Normally:
 
-- `0` biểu thị thành công.
-- Giá trị khác `0` biểu thị lỗi hoặc trạng thái đặc biệt do chương trình định nghĩa.
-- Khi tiến trình kết thúc do signal, parent có thể quan sát thông tin termination riêng; shell thường biểu diễn thành status quy ước như `128 + signal number`.
+- `0` indicates success.
+- Non-zero values indicate an error or a special status defined by the program.
+- When a process terminates due to a signal, the parent can observe separate termination information; shells typically represent this as a conventional status such as `128 + signal number`.
 
-Một chương trình có thể in lỗi ra stderr nhưng trả exit status 0 do bug; ngược lại, chương trình có thể không in gì nhưng trả status khác 0. Script tự động hóa nên kiểm tra exit status, không chỉ tìm từ “error” trong output.
+A program can print an error to stderr yet return exit status `0` due to a bug; conversely, a program can print nothing yet return a non-zero status. Automation scripts should check exit status rather than merely searching output for the word "error".
 
-Với pipeline, shell có quy tắc riêng về status tổng thể. Nhiều shell mặc định lấy status của lệnh cuối cùng trong pipeline; trong Bash có thể bật `set -o pipefail` để pipeline trả về status khác 0 của lệnh phải nhất bị lỗi (hoặc 0 nếu tất cả thành công). Điều này hữu ích khi script cần phát hiện lỗi ở một bước giữa pipeline.
+For pipelines, shells have specific rules for overall status. Many shells default to the status of the last command in the pipeline; in Bash you can enable `set -o pipefail` so the pipeline returns the non-zero status of the rightmost failing command (or `0` if all succeed). This is useful when scripts must detect failures in an intermediate pipeline stage.
 
-## 23. CWD, environment và stdio trong service
+## 23. CWD, Environment, and `stdio` in Services
 
-Service manager thường khởi chạy tiến trình mà không có terminal tương tác. Vì vậy:
+Service managers typically launch processes without an interactive terminal. Therefore:
 
-- stdin có thể là `/dev/null` hoặc một pipe/socket theo cấu hình.
-- stdout/stderr có thể được chuyển vào journal hoặc file log.
-- CWD có thể là `/`, thư mục service hoặc một thư mục được cấu hình.
-- Environment chỉ gồm các biến được manager, unit file, environment file và cơ chế runtime cung cấp.
+- stdin may be `/dev/null` or a configured pipe/socket.
+- stdout/stderr may be routed into the journal or a log file.
+- CWD may be `/`, the service directory, or a configured directory.
+- Environment contains only variables provided by the manager, unit file, environment files, and runtime mechanisms.
 
-Trên POSIX, CWD là trạng thái của tiến trình và được các thread trong cùng process chia sẻ. Nếu một thread gọi `chdir()`, các thread khác cũng chịu ảnh hưởng khi phân giải pathname tương đối. Ứng dụng đa luồng thường nên tránh thay đổi CWD sau khi khởi tạo hoặc dùng directory FD/`openat()` để thao tác với thư mục xác định.
+On POSIX, CWD is process-level state shared by threads in the same process. If one thread calls `chdir()`, other threads are also affected when resolving relative pathnames. Multithreaded applications should normally avoid changing CWD after initialization or use directory FDs/`openat()` to operate on specific directories.
 
-Nếu chương trình hoạt động khi chạy tay nhưng thất bại dưới systemd, kiểm tra:
+If a program works when run manually yet fails under systemd, inspect:
 
 ```bash
 systemctl show example.service -p Environment -p WorkingDirectory -p StandardInput -p StandardOutput -p StandardError
@@ -688,23 +688,23 @@ systemctl cat example.service
 journalctl -u example.service -b
 ```
 
-Các property hiển thị mô tả cấu hình unit; chúng không nhất thiết là bản dump đầy đủ mọi biến thực tế trong environment của process, nhất là biến được manager/runtime kế thừa hoặc bổ sung ở nơi khác. Output cũng có thể bị giới hạn hoặc che giá trị nhạy cảm tùy phiên bản/cấu hình. Tránh đưa secret vào output chia sẻ.
+Displayed properties describe unit configuration; they are not necessarily a complete dump of every variable actually present in the process's environment, especially variables inherited from the manager/runtime or injected elsewhere. Output may also be truncated or redact sensitive values depending on version/configuration. Avoid putting secrets into shared output.
 
-Trong container, kiểm tra `WORKDIR`, `ENV`, entrypoint, command và cách runtime nối stdin/stdout/stderr. Một ứng dụng ghi log vào file nội bộ có thể không xuất hiện trong log collector nếu container platform chỉ thu stdout/stderr.
+In containers, check `WORKDIR`, `ENV`, entrypoint, command, and how the runtime connects stdin/stdout/stderr. An application writing logs to an internal file might not appear in the log collector if the container platform collects only stdout/stderr.
 
-`EnvironmentFile=` của systemd là file khai báo các phép gán biến theo cú pháp systemd; không nên coi nó là shell script có thể chạy lệnh, command substitution hoặc mọi cú pháp Bash. Hãy kiểm tra quy tắc quoting/escaping trong tài liệu systemd của phiên bản đang dùng.
+Systemd's `EnvironmentFile=` is a file declaring variable assignments under systemd syntax; do not treat it as a shell script capable of running commands, command substitution, or full Bash syntax. Check quoting/escaping rules in the systemd documentation for the version in use.
 
-## 24. Windows: command line, environment và current directory
+## 24. Windows: Command Line, Environment, and Current Directory
 
-Windows có mô hình khởi chạy khác POSIX ở một số điểm quan trọng:
+Windows has a launch model that differs from POSIX in several key respects:
 
-- `CreateProcessW()` thường nhận command line dưới dạng một chuỗi Unicode, không phải mảng `argv` trực tiếp.
-- Chương trình con hoặc runtime C/C++ phân tích chuỗi command line thành `argc/argv` theo quy tắc của runtime; chương trình có thể dùng parser khác.
-- Environment được truyền dưới dạng environment block, thường là các chuỗi `NAME=value` kết thúc bằng NUL kép.
-- `lpCurrentDirectory` trong `CreateProcessW()` có thể đặt working directory cho child; nếu không cung cấp, child thường kế thừa current directory của caller.
-- Standard handles có thể được kế thừa hoặc chuyển hướng thông qua startup information và handle inheritance.
+- `CreateProcessW()` normally receives the command line as a single Unicode string, rather than an `argv` array directly.
+- The child program or C/C++ runtime parses the command-line string into `argc/argv` according to runtime rules; programs may use different parsers.
+- The environment is passed as an environment block, typically `NAME=value` strings terminated by a double NUL.
+- `lpCurrentDirectory` in `CreateProcessW()` can set the child's working directory; if omitted, the child normally inherits the caller's current directory.
+- Standard handles can be inherited or redirected through startup information and handle inheritance.
 
-### Xem environment và thư mục trong PowerShell
+### Viewing Environment and Directory in PowerShell
 
 ```powershell
 Get-ChildItem Env:
@@ -712,60 +712,60 @@ $env:PATH
 Get-Location
 ```
 
-Đặt biến cho process PowerShell hiện tại và tiến trình con:
+Set a variable for the current PowerShell process and child processes:
 
 ```powershell
 $env:APP_MODE = "test"
 .\app.exe --verbose
 ```
 
-Thay đổi `$env:APP_MODE` ảnh hưởng environment của PowerShell và các tiến trình con được khởi chạy sau đó; nó không thay đổi environment của các process độc lập khác.
+Changing `$env:APP_MODE` affects PowerShell's environment and child processes launched afterward; it does not affect the environment of independent processes.
 
-Đổi thư mục:
+Change directory:
 
 ```powershell
 Set-Location C:\Services\Catalog
 Get-Location
 ```
 
-### Standard handles trên Windows
+### Standard Handles on Windows
 
-Windows cung cấp `GetStdHandle()` để lấy standard input/output/error handle. Khi tạo process, caller có thể dùng `STARTUPINFO` hoặc `STARTUPINFOEX` để chỉ định handle và cấu hình inheritance. Việc kế thừa handle cần được bật và giới hạn rõ ràng; không nên cho child kế thừa mọi handle đang mở nếu không cần.
+Windows provides `GetStdHandle()` to retrieve standard input/output/error handles. When creating a process, the caller can use `STARTUPINFO` or `STARTUPINFOEX` to specify handles and configure inheritance. Handle inheritance should be enabled and scoped explicitly; do not let a child inherit every open handle unnecessarily.
 
-## 25. Bảo mật: environment và command line có thể lộ dữ liệu
+## 25. Security: Environment and Command Line Can Expose Data
 
-Environment và argv rất tiện nhưng không phải kho bí mật. Giá trị có thể xuất hiện trong:
+Environment and `argv` are convenient, but they are not secret vaults. Values can appear in:
 
-- Danh sách process hoặc công cụ giám sát.
-- `/proc/<pid>/environ`, `/proc/<pid>/cmdline` trên Linux trong phạm vi quyền cho phép.
-- Log khởi chạy, crash report, telemetry hoặc debug output.
-- Environment được kế thừa bởi tiến trình con không cần biết secret.
-- Dump bộ nhớ hoặc hệ thống chẩn đoán.
+- Process lists or monitoring tools.
+- `/proc/<pid>/environ`, `/proc/<pid>/cmdline` on Linux within allowed permissions.
+- Startup logs, crash reports, telemetry, or debug output.
+- Environments inherited by child processes that do not need the secret.
+- Memory dumps or diagnostic systems.
 
-Không nên truyền password, private key hoặc token dài hạn qua command line nếu có lựa chọn an toàn hơn. Environment cũng có thể bị đọc bởi tiến trình cùng user hoặc root tùy OS và quyền. Dùng secret manager, credential store, file được bảo vệ, socket/FD hoặc cơ chế cấp credential chuyên dụng khi phù hợp.
+Do not pass passwords, private keys, or long-lived tokens on the command line when safer options exist. The environment can also be read by processes running under the same user or root depending on OS and permissions. Use a secret manager, credential store, protected file, socket/FD, or dedicated credential-passing mechanism when appropriate.
 
-### Environment injection
+### Environment Injection
 
-Một số biến có thể thay đổi cách chương trình hoặc runtime hoạt động:
+Certain variables can alter how a program or runtime behaves:
 
-- `PATH`: quyết định executable nào được tìm thấy.
-- `LD_PRELOAD`, `LD_LIBRARY_PATH`: ảnh hưởng dynamic loader trên một số hệ thống.
-- `PYTHONPATH`: ảnh hưởng module Python được import.
-- `NODE_OPTIONS`: thêm tùy chọn cho Node.js.
-- `IFS` và biến shell khác: có thể ảnh hưởng script nếu xử lý không an toàn.
-- Proxy variables: có thể chuyển traffic sang proxy khác.
+- `PATH`: determines which executable is found.
+- `LD_PRELOAD`, `LD_LIBRARY_PATH`: affect dynamic loaders on some systems.
+- `PYTHONPATH`: affects which Python modules are imported.
+- `NODE_OPTIONS`: injects options into Node.js.
+- `IFS` and other shell variables: can affect scripts if handled unsafely.
+- Proxy variables: can route traffic through a different proxy.
 
-Nếu chương trình chạy với quyền cao hoặc xử lý input không tin cậy, không nên kế thừa environment tùy tiện từ caller. Hãy tạo environment allowlist, đặt `PATH` an toàn, bỏ biến không cần thiết và dùng API exec trực tiếp thay vì ghép chuỗi lệnh qua shell.
+If a program runs with elevated privileges or handles untrusted input, do not inherit an arbitrary environment from the caller. Construct an environment allowlist, set a safe `PATH`, strip unnecessary variables, and use direct `exec` APIs instead of building command strings through a shell.
 
-### Tránh command injection
+### Avoiding Command Injection
 
-Khi ứng dụng gọi chương trình ngoài, truyền executable và argument array qua API như `execve()` hoặc API process tương đương sẽ tránh một lớp shell parsing. Nếu dùng `system()` hoặc tạo command string chạy qua shell, dữ liệu có ký tự shell như `;`, `$()`, backtick hoặc `&&` có thể bị diễn giải thành lệnh.
+When an application invokes an external program, passing the executable and argument array through an API like `execve()` or an equivalent process API avoids a layer of shell parsing. If you use `system()` or build a command string run through a shell, data containing shell characters like `;`, `$()`, backticks, or `&&` can be interpreted as commands.
 
-Không giải quyết command injection chỉ bằng cách thêm dấu nháy thủ công. Ưu tiên API nhận mảng đối số, xác thực input theo ngữ cảnh và tránh shell khi không cần tính năng shell.
+Do not rely solely on manually adding quotes to fix command injection. Prefer APIs that accept argument arrays, validate input according to context, and avoid invoking a shell when shell features are not needed.
 
-## 26. Công cụ quan sát trên Linux
+## 26. Observation Tools on Linux
 
-### Environment của shell hiện tại
+### Current Shell Environment
 
 ```bash
 env -i PATH=/usr/bin:/bin LANG=C ./app
@@ -774,9 +774,9 @@ printenv PATH
 declare -p APP_MODE
 ```
 
-`env -i` chạy chương trình với environment ban đầu rỗng rồi thêm các biến được nêu; hữu ích để kiểm tra phụ thuộc environment ẩn. `declare -p` là lệnh Bash để xem thuộc tính biến shell, bao gồm việc biến có được export hay không. Shell khác có công cụ tương ứng khác nhau.
+`env -i` runs the program starting with an empty environment and adds only the listed variables; this is useful for catching hidden environment dependencies. `declare -p` is a Bash command to inspect shell variable attributes, including whether a variable is exported. Other shells have different corresponding tools.
 
-### CWD và file descriptor của process
+### CWD and File Descriptors of a Process
 
 ```bash
 readlink /proc/1234/cwd
@@ -785,122 +785,122 @@ tr '\0' ' ' < /proc/1234/cmdline
 ls -l /proc/1234/fd
 ```
 
-Các lệnh dùng PID ví dụ `1234`. Quyền đọc phụ thuộc user, ptrace access checks và cấu hình hệ thống. `/proc/<pid>/environ` phản ánh vùng environment ban đầu theo cách Linux cung cấp; việc chương trình sửa environment lúc chạy có thể không được thể hiện như một bản dump hoàn chỉnh hiện tại. Không dùng output đó làm nguồn xác thực duy nhất.
+These commands use example PID `1234`. Read access depends on user, ptrace access checks, and system configuration. `/proc/<pid>/environ` reflects the initial environment region as exposed by Linux; runtime modifications made by the program may not appear as a complete current dump. Do not treat its output as the sole source of truth.
 
-### Theo dõi lời gọi exec
+### Tracing `exec` Calls
 
 ```bash
 strace -f -e trace=execve -s 200 -p 1234
 ```
 
-`strace` có thể giúp quan sát tiến trình gọi executable nào và các đối số/environment được truyền trong lời gọi exec, nếu quyền và cấu hình cho phép. Trace có thể làm lộ secret; giới hạn thời gian, quyền truy cập và nơi lưu output.
+`strace` can help observe which executables a process invokes and the arguments/environment passed to `exec` calls, if permissions and configuration permit. Traces can expose secrets; limit duration, access permissions, and where output is stored.
 
-## 27. Các lỗi thường gặp và cách khoanh vùng
+## 27. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Chạy tay được, chạy service không được | Environment khác, CWD khác, quyền khác, stdin không phải terminal | Kiểm tra unit, `WorkingDirectory`, `Environment`, journal và user service. |
-| Không tìm thấy executable | `PATH` khác hoặc executable không có quyền | Dùng đường dẫn tuyệt đối, `command -v`, kiểm tra permission. |
-| Không tìm thấy file cấu hình | Relative path được phân giải từ CWD khác | Kiểm tra `pwd`, `/proc/<pid>/cwd`, dùng absolute path hoặc `openat`. |
-| Ứng dụng không thấy biến | Biến shell chưa export hoặc child được truyền envp khác | `printenv`, `env`, kiểm tra launcher/exec API. |
-| Output bị trễ | stdout fully-buffered khi nối pipe/file | Kiểm tra terminal/pipe, newline, `fflush()` và buffering. |
-| Pipeline không kết thúc | Một tiến trình còn giữ đầu ghi pipe | Kiểm tra FD và đóng các đầu pipe không dùng. |
-| Error log trộn với output | Redirection `2>&1` đặt sai thứ tự | Kiểm tra thứ tự redirection từ trái sang phải. |
-| Process con nhận secret không cần thiết | Environment/handle kế thừa quá rộng | Dùng environment allowlist, close-on-exec và handle inheritance có chọn lọc. |
-| Lệnh bị lỗi `E2BIG` | argv và environment vượt giới hạn exec | Giảm dữ liệu truyền qua argv/env, dùng file hoặc IPC. |
-| Service đọc nhầm file cùng tên | CWD hoặc mount namespace khác | Xác minh CWD, namespace và đường dẫn tuyệt đối. |
+| Works manually, fails as service | Different environment, different CWD, different permissions, stdin not a terminal | Check unit, `WorkingDirectory`, `Environment`, journal, and service user. |
+| Executable not found | Different `PATH` or executable lacks permission | Use absolute path, `command -v`, check permissions. |
+| Config file not found | Relative path resolved from a different CWD | Check `pwd`, `/proc/<pid>/cwd`, use absolute path or `openat`. |
+| App does not see variable | Shell variable not exported or child passed different `envp` | `printenv`, `env`, check launcher/exec API. |
+| Delayed output | `stdout` fully-buffered when attached to pipe/file | Check terminal/pipe, newlines, `fflush()`, and buffering. |
+| Pipeline never finishes | A process still holds the write end of a pipe | Check FDs and close unused pipe ends. |
+| Error log mixed with output | `2>&1` redirection placed in wrong order | Trace redirection order left to right. |
+| Child process receives unneeded secrets | Overly broad environment/handle inheritance | Use environment allowlist, close-on-exec, and selective handle inheritance. |
+| Command fails with `E2BIG` | `argv` and environment exceed exec limit | Reduce data passed via `argv`/`env`, use files or IPC. |
+| Service reads wrong file with same name | Different CWD or mount namespace | Verify CWD, namespace, and absolute paths. |
 
-## 28. Quy trình chẩn đoán một tiến trình khởi chạy sai
+## 28. Procedure for Diagnosing a Mislaunched Process
 
-Khi một chương trình chạy sai trong service hoặc pipeline, hãy thu thập các thuộc tính theo thứ tự:
+When a program behaves incorrectly in a service or pipeline, inspect attributes in order:
 
-1. **Executable:** đường dẫn thực tế nào được chạy? Có bị `PATH` chọn nhầm binary không?
-2. **Arguments:** chương trình nhận bao nhiêu đối số và nội dung từng đối số là gì? Có bị shell tách khoảng trắng hoặc glob không?
-3. **Environment:** biến bắt buộc có tồn tại, đúng giá trị và được export/truyền không?
-4. **Working directory:** process bắt đầu ở thư mục nào? Relative path được phân giải ra đâu?
-5. **stdin:** chương trình đọc từ terminal, file, pipe hay `/dev/null`? Có bị chờ input vô hạn không?
-6. **stdout/stderr:** output được nối tới đâu? Có buffering hoặc redirection làm mất dấu lỗi không?
-7. **Exit status:** process kết thúc với status nào? Có bị signal không?
-8. **Inheritance:** child có nhận FD, handle hoặc environment không cần thiết không?
-9. **Permissions/identity:** UID/GID, token hoặc quyền truy cập file/socket có giống khi chạy tay không?
-10. **Runtime context:** service manager, container hoặc shell có thiết lập namespace, resource limit hay security policy khác không?
+1. **Executable:** which actual path ran? Did `PATH` pick the wrong binary?
+2. **Arguments:** how many arguments did the program receive and what is each argument's content? Did the shell split whitespace or expand globs?
+3. **Environment:** do required variables exist, have the right values, and get exported/passed?
+4. **Working directory:** which directory did the process start in? Where do relative paths resolve?
+5. **stdin:** is the program reading from a terminal, file, pipe, or `/dev/null`? Is it blocking forever waiting for input?
+6. **stdout/stderr:** where is output connected? Is buffering or redirection hiding errors?
+7. **Exit status:** what status did the process exit with? Was it killed by a signal?
+8. **Inheritance:** did the child receive unnecessary FDs, handles, or environment?
+9. **Permissions/identity:** do UID/GID, tokens, or file/socket permissions match manual runs?
+10. **Runtime context:** did the service manager, container, or shell configure a different namespace, resource limit, or security policy?
 
-Ghi lại context thực tế của process, không chỉ command mà người vận hành nghĩ rằng đã chạy. Với lỗi khó tái hiện, log launcher arguments, CWD và các biến không nhạy cảm tại thời điểm start.
+Record the actual runtime context of the process, not just the command the operator assumed ran. For hard-to-reproduce bugs, log launcher arguments, CWD, and non-sensitive variables at startup.
 
-## 29. Bài tập tự kiểm tra
+## 29. Self-Check Exercises
 
-### Bài 1: Biến shell chưa export
+### Exercise 1: Unexported Shell Variable
 
-Trong Bash, người dùng chạy:
+In Bash, a user runs:
 
 ```bash
 APP_MODE=debug
 ./server
 ```
 
-Vì sao `server` có thể không đọc được `APP_MODE`?
+Why might `server` fail to read `APP_MODE`?
 
-**Lời giải:** Biến chỉ tồn tại trong shell, chưa được export vào environment. Dùng `export APP_MODE` hoặc `APP_MODE=debug ./server` để truyền cho tiến trình con.
+**Solution:** The variable exists only in the shell and was not exported into the environment. Use `export APP_MODE` or `APP_MODE=debug ./server` to pass it to the child process.
 
-### Bài 2: Hai đối số hay một?
+### Exercise 2: Two Arguments or One?
 
-Shell chạy:
+The shell runs:
 
 ```bash
 tool alpha "beta gamma"
 ```
 
-Chương trình nhận bao nhiêu đối số ngoài `argv[0]`?
+How many arguments besides `argv[0]` does the program receive?
 
-**Lời giải:** Hai đối số: `alpha` và `beta gamma`. Dấu nháy kép giữ khoảng trắng trong cùng một đối số.
+**Solution:** Two arguments: `alpha` and `beta gamma`. Double quotes preserve whitespace inside a single argument.
 
-### Bài 3: Environment có truyền ngược về parent không?
+### Exercise 3: Does Environment Propagate Back to Parent?
 
-Child gọi `setenv("MODE", "test", 1)`. Parent có tự thấy `MODE=test` không?
+The child calls `setenv("MODE", "test", 1)`. Does the parent automatically see `MODE=test`?
 
-**Lời giải:** Không. Environment của parent và child là các bản riêng sau fork; thay đổi của child không tự truyền ngược. Cần IPC nếu muốn báo dữ liệu về parent.
+**Solution:** No. Parent and child environments are separate copies after `fork`; changes in the child do not propagate back automatically. IPC is needed to report data back to the parent.
 
-### Bài 4: Relative path trong service
+### Exercise 4: Relative Path in a Service
 
-Ứng dụng mở `config.json` thành công khi chạy từ `/srv/app`, nhưng thất bại khi chạy dưới systemd. Một nguyên nhân cần kiểm tra là gì?
+An application opens `config.json` successfully when run from `/srv/app`, yet fails when run under systemd. What is one cause to check?
 
-**Lời giải:** CWD của service có thể khác `/srv/app`. Kiểm tra `WorkingDirectory=` và CWD thực tế; dùng đường dẫn tuyệt đối nếu phù hợp.
+**Solution:** The service's CWD may differ from `/srv/app`. Check `WorkingDirectory=` and the actual CWD; use an absolute path if appropriate.
 
-### Bài 5: Redirection thứ tự
+### Exercise 5: Redirection Order
 
-Hai lệnh `cmd >out.log 2>&1` và `cmd 2>&1 >out.log` có cùng đưa stderr vào file không?
+Do `cmd >out.log 2>&1` and `cmd 2>&1 >out.log` both send stderr into the file?
 
-**Lời giải:** Không. Lệnh đầu chuyển stdout vào file rồi duplicate stderr theo stdout mới nên cả hai vào file. Lệnh sau duplicate stderr theo stdout cũ trước khi stdout được chuyển vào file.
+**Solution:** No. The first redirects stdout into the file and then duplicates stderr to the new stdout, so both go to the file. The second duplicates stderr to the old stdout before stdout is redirected to the file.
 
-### Bài 6: Pipe không nhận EOF
+### Exercise 6: Pipe Never Receives EOF
 
-Consumer đọc pipe nhưng không bao giờ nhận EOF dù producer đã kết thúc. Một nguyên nhân phổ biến là gì?
+A consumer reads from a pipe yet never receives EOF even though the producer has exited. What is a common cause?
 
-**Lời giải:** Một tiến trình khác vẫn giữ file descriptor của đầu ghi pipe mở. Đóng mọi bản sao đầu ghi không dùng để reader nhận EOF sau khi dữ liệu được đọc hết.
+**Solution:** Another process still holds a file descriptor for the write end of the pipe open. Close all unused copies of the write end so the reader receives EOF once all data has been read.
 
-### Bài 7: Output bị trễ
+### Exercise 7: Delayed Output
 
-Một chương trình in progress ra stdout. Khi chạy trực tiếp thì thấy ngay, khi nối pipe thì output xuất hiện theo từng khối lớn. Vì sao?
+A program prints progress to stdout. When run directly it appears immediately; when piped, output appears in large chunks. Why?
 
-**Lời giải:** stdout có thể chuyển từ line-buffered khi gắn terminal sang fully-buffered khi nối pipe. Thêm newline hoặc flush/configure buffering phù hợp.
+**Solution:** `stdout` may switch from line-buffered when connected to a terminal to fully-buffered when piped. Add newlines, flush, or configure buffering appropriately.
 
-### Bài 8: Chọn API chạy chương trình
+### Exercise 8: Choosing a Program Execution API
 
-Ứng dụng nhận tên tệp do người dùng cung cấp và cần gọi `grep` trên tệp đó. Vì sao truyền argument array qua `execve()` thường an toàn hơn ghép command string qua shell?
+An application accepts a user-provided filename and needs to run `grep` on that file. Why is passing an argument array via `execve()` generally safer than concatenating a command string through a shell?
 
-**Lời giải:** Argument array giữ dữ liệu người dùng trong một đối số theo ý định và không yêu cầu shell diễn giải ký tự điều khiển như `;`, `$()` hoặc `&&`. Vẫn cần kiểm tra input và đường dẫn theo chính sách ứng dụng.
+**Solution:** An argument array keeps user data inside the intended single argument and does not ask a shell to interpret control characters such as `;`, `$()`, or `&&`. You still must validate inputs and paths per application policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-- `argv` là mảng đối số mà chương trình nhận; shell phân tích dòng lệnh trước khi tạo mảng đó trên POSIX.
-- `argv[0]` là quy ước do bên gọi cung cấp, không phải bằng chứng tuyệt đối về executable thực tế.
-- Environment là các cặp `NAME=value` riêng cho mỗi tiến trình; biến shell chưa export thường không được truyền cho external command.
-- `fork()` tạo child với environment ban đầu và CWD giống parent; `exec()` thay image nhưng dùng environment được cung cấp và giữ CWD hiện tại.
-- `PATH` điều khiển tìm executable ở các API như `execvp()`; launcher nhạy cảm nên dùng đường dẫn và environment có kiểm soát.
-- CWD do kernel quản lý; `PWD` chỉ là biến theo quy ước shell. Relative path được phân giải từ CWD hoặc directory FD.
-- FD `0`, `1`, `2` lần lượt là stdin, stdout và stderr theo quy ước Unix; chúng có thể trỏ tới terminal, file, pipe hoặc thiết bị khác.
-- Redirection được shell xử lý trước khi exec; thứ tự `2>&1` và `>` ảnh hưởng nơi stderr được gửi.
-- Pipe là luồng byte; reader chỉ nhận EOF khi mọi đầu ghi đã đóng và dữ liệu còn lại đã đọc hết.
-- Buffering có thể làm output bị trễ khi stdout chuyển từ terminal sang pipe/file; dùng newline, `fflush()` hoặc cấu hình phù hợp.
-- Exit status độc lập với stdout/stderr; script cần kiểm tra mã thoát thay vì chỉ đọc nội dung output.
-- Environment, argv và inherited handles có thể làm lộ secret; dùng allowlist, quyền tối thiểu và API process không qua shell khi có thể.
+- `argv` is the argument array received by a program; the shell parses the command line before constructing that array on POSIX.
+- `argv[0]` is a convention supplied by the caller, not absolute proof of the actual executable.
+- The environment consists of per-process `NAME=value` pairs; unexported shell variables are normally not passed to external commands.
+- `fork()` creates a child with the same initial environment and CWD as the parent; `exec()` replaces the image while using the supplied environment and preserving the current CWD.
+- `PATH` controls executable lookup in APIs like `execvp()`; sensitive launchers should use controlled paths and environments.
+- CWD is managed by the kernel; `PWD` is merely a shell-convention variable. Relative paths resolve from CWD or a directory FD.
+- FDs `0`, `1`, and `2` are stdin, stdout, and stderr by Unix convention; they can point to a terminal, file, pipe, or other device.
+- Redirections are processed by the shell before `exec`; the relative order of `2>&1` and `>` determines where stderr goes.
+- A pipe is a byte stream; a reader receives EOF only after all write ends are closed and remaining data has been read.
+- Buffering can delay output when stdout switches from a terminal to a pipe/file; use newlines, `fflush()`, or appropriate configuration.
+- Exit status is independent of stdout/stderr; scripts should check exit codes rather than only scanning output text.
+- Environment, `argv`, and inherited handles can leak secrets; use allowlists, least privilege, and non-shell process APIs whenever possible.

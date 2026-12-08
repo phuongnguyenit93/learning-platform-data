@@ -1,76 +1,76 @@
-# Xác thực kho riêng bằng thông tin bí mật bên ngoài source trong Gradle
+# Authenticating Private Repositories Using External Secrets Outside Source in Gradle
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong nhóm **Kho thư viện** của Gradle, một dự án Java có thể phải tải JAR nội bộ từ Nexus/Artifactory/Maven-compatible repository, giải quyết Gradle plugin riêng hoặc xuất bản artifact vào kho của công ty. Các kho đó yêu cầu xác thực bằng username/password, personal access token, service account hoặc HTTP header. Nếu credential được viết thẳng trong `build.gradle.kts`, `settings.gradle.kts`, `gradle.properties` đã commit hoặc một URL có user/password, secret có nguy cơ xuất hiện trong Git, bản fork, CI log, backup và hệ thống phân tích build.
+Within Gradle's **Repositories** topic, a Java project may need to download internal JARs from a Nexus/Artifactory/Maven-compatible repository, resolve private Gradle plugins, or publish artifacts to a corporate repository. Those repositories require authentication using a username/password, personal access token, service account, or HTTP header. If credentials are written directly inside `build.gradle.kts`, `settings.gradle.kts`, a committed `gradle.properties`, or a URL containing `user:password`, secrets risk leaking into Git, forks, CI logs, backups, and build analytics systems.
 
-Cách thiết kế đúng là **giữ tên kho, địa chỉ HTTPS và phương thức xác thực trong mã nguồn; cung cấp giá trị bí mật từ một nguồn bên ngoài repository**. Gradle hỗ trợ cơ chế nhận credential từ Gradle project properties và environment theo tên repository, nên không cần đọc mật khẩu bằng code thủ công.
+The right design is to **keep the repository name, HTTPS URL, and authentication method in source code, while supplying secret values from a source outside the repository**. Gradle supports resolving credentials from Gradle project properties and environment variables based on the repository name, eliminating manual secret-reading code.
 
-Sau bài học này, bạn sẽ biết:
+After this lesson, you will know how to:
 
-1. Định vị đúng repository cần xác thực: project dependencies, plugin resolution hay publishing.
-2. Khai báo Maven repository an toàn với `PasswordCredentials` trong Kotlin DSL và Groovy DSL.
-3. Giải thích cách `name = "corpMaven"` tạo quy ước `corpMavenUsername` / `corpMavenPassword`.
-4. Lấy secret từ file riêng trong Gradle User Home, biến môi trường `ORG_GRADLE_PROJECT_*` hoặc secret manager trong CI.
-5. Dùng token ở HTTP header bằng `HttpHeaderCredentials` và `HttpHeaderAuthentication` khi server không dùng Basic.
-6. Lọc group được phép resolve, hạn chế nguy cơ rò rỉ tên dependency nội bộ và dependency confusion.
-7. Phân biệt credential đọc thư viện với credential publish, plugin repository, Gradle Wrapper và proxy.
-8. Xử lý 401/403/404/407, lỗi TLS và thiếu property mà không in credential.
-9. Thiết kế giới hạn quyền, xoay vòng token và bảo vệ workflow CI.
+1. Locate the right repository needing authentication: project dependencies, plugin resolution, or publishing.
+2. Securely declare Maven repositories with `PasswordCredentials` in Kotlin DSL and Groovy DSL.
+3. Explain how `name = "corpMaven"` establishes the `corpMavenUsername` / `corpMavenPassword` convention.
+4. Supply secrets from a private file in Gradle User Home, `ORG_GRADLE_PROJECT_*` environment variables, or a CI secret manager.
+5. Use HTTP header tokens via `HttpHeaderCredentials` and `HttpHeaderAuthentication` when servers do not use Basic auth.
+6. Filter allowed groups to mitigate internal dependency name leakage and dependency confusion.
+7. Distinguish library-reading credentials from publishing, plugin repository, Gradle Wrapper, and proxy credentials.
+8. Troubleshoot 401/403/404/407, TLS errors, and missing properties without printing credentials.
+9. Design least-privilege permissions, token rotation, and CI workflow protection.
 
-**Quan trọng:** `https://repo.example.invalid/...` và `org.example.internal:shared-utils:1.2.3` trong ví dụ là **địa chỉ và artifact giả dành cho tài liệu**, không phải một repository có thể đăng nhập. Những mẫu Gradle script hợp lệ về cấu trúc, nhưng chỉ resolve được khi bạn thay bằng endpoint, group, artifact, version thật do quản trị hệ thống cấp và cung cấp credential hợp lệ theo cách an toàn.
+**Important:** `https://repo.example.invalid/...` and `org.example.internal:shared-utils:1.2.3` in the examples are **placeholder addresses and artifacts for documentation**, not a repository you can log into. The Gradle script snippets are structurally valid, but will only resolve once replaced with real endpoints, groups, artifacts, and versions provided by your administrator alongside valid, securely supplied credentials.
 
-## 2. Phân biệt các repository trước khi cấu hình
+## 2. Distinguish Repository Scopes Before Configuring
 
-| Nhu cầu | Khối cấu hình | Tác dụng |
+| Need | Configuration Block | Effect |
 | --- | --- | --- |
-| Tải dependency cho source/test | `repositories {}` trong `build.gradle.kts` hoặc `dependencyResolutionManagement.repositories` trong Settings | Resolve Maven/Ivy modules, JAR, POM, metadata |
-| Tải plugin dùng trong `plugins {}` | `pluginManagement.repositories` trong `settings.gradle.kts` | Resolve Gradle plugin marker và implementation |
-| Đẩy artifact lên server | `publishing.repositories` khi dùng `maven-publish` | Upload JAR/POM/Gradle metadata |
-| Legacy buildscript classpath | `buildscript.repositories` | Resolve thư viện của buildscript cũ |
-| Tải Gradle distribution của Wrapper | `gradle/wrapper/gradle-wrapper.properties` và cơ chế Wrapper | Tải chính Gradle, trước khi xử lý project script |
+| Download dependencies for source/tests | `repositories {}` in `build.gradle.kts` or `dependencyResolutionManagement.repositories` in Settings | Resolves Maven/Ivy modules, JARs, POMs, metadata |
+| Download plugins used in `plugins {}` | `pluginManagement.repositories` in `settings.gradle.kts` | Resolves Gradle plugin markers and implementations |
+| Upload artifacts to a server | `publishing.repositories` when using `maven-publish` | Uploads JAR/POM/Gradle metadata |
+| Legacy buildscript classpath | `buildscript.repositories` | Resolves libraries for legacy buildscripts |
+| Download Gradle Wrapper distribution | `gradle/wrapper/gradle-wrapper.properties` and Wrapper mechanism | Downloads Gradle itself, before evaluating project scripts |
 
-Một sự cố `plugins { id("org.example.internal.plugin") }` không nhất thiết được sửa bằng cách thêm repository trong `build.gradle.kts`. Plugin resolution có **scope riêng**. Tương tự, build đọc dependency thành công nhưng publish thất bại có thể do repository publish dùng một token khác, thường cần quyền ghi.
+A `plugins { id("org.example.internal.plugin") }` failure will not necessarily be fixed by adding a repository in `build.gradle.kts`. Plugin resolution has **its own scope**. Similarly, a build that reads dependencies fine yet fails to publish may have a publishing repository using a different token that typically requires write access.
 
-Quy trình hợp lý là **xác định thao tác Gradle đang làm**, sau đó mới chọn đúng repository và tên credential.
+The logical workflow is to **identify what operation Gradle is performing**, then select the right repository and credential name.
 
-### 2.1. Sơ đồ luồng
+### 2.1. Flow Diagram
 
 ~~~text
 Gradle Wrapper
-   +--> distributionUrl (xác thực Wrapper nếu cần)
+   +--> distributionUrl (Wrapper authentication if needed)
 
 settings.gradle.kts
-   +--> pluginManagement.repositories (plugin)
-   +--> dependencyResolutionManagement.repositories (library)
+   +--> pluginManagement.repositories (plugins)
+   +--> dependencyResolutionManagement.repositories (libraries)
 
 build.gradle.kts
-   +--> repositories (project dependency, nếu không tập trung ở Settings)
-   +--> publishing.repositories (upload artifact)
+   +--> repositories (project dependencies, if not centralized in Settings)
+   +--> publishing.repositories (artifact upload)
 ~~~
 
-Đây là **bốn vị trí khác nhau**. Secret quản lý qua môi trường hoặc Gradle user properties có thể cùng nguồn cấp nhưng nên có **identity và quyền tách biệt**.
+These are **four separate locations**. Secrets managed via environment variables or Gradle user properties may come from the same secret store, yet should have **separate identities and permissions**.
 
-## 3. Nguyên tắc cơ bản: giữ bí mật ngoài source
+## 3. Core Principle: Keep Secrets Out of Source
 
-Đối với private repository, một cấu hình tốt phải đáp ứng đồng thời:
+For private repositories, a sound configuration must satisfy all of the following:
 
-- Source chỉ chứa URL HTTPS, repository name, kiểu authentication và quy tắc lọc nội dung.
-- Secret không được commit, không nhúng vào URL, không in qua `println`/logging, không đưa vào task output.
-- Credential được đưa vào Gradle qua cơ chế được hỗ trợ, như Gradle User Home `gradle.properties` hoặc các env vars `ORG_GRADLE_PROJECT_*`.
-- Token **chỉ có quyền cần thiết**, theo mô hình read-only cho build và read/write riêng cho release.
-- CI không cung cấp secret cho job chạy mã chưa được tin cậy, ví dụ PR từ fork chưa được review.
-- Repository phải dùng HTTPS với chứng chỉ TLS đáng tin; không bật cấu hình bỏ an toàn truyền tải để tránh lỗi.
-- Chỉ hỏi kho phù hợp về group artifact phù hợp; tránh để public repository thấy tọa độ package nội bộ.
-- Có quy trình thu hồi và xoay vòng credential khi lộ.
+- Source contains only the HTTPS URL, repository name, authentication type, and content filtering rules.
+- Secrets are never committed, never embedded in URLs, never printed via `println`/logging, and never written to task outputs.
+- Credentials are passed to Gradle through supported mechanisms, such as Gradle User Home `gradle.properties` or `ORG_GRADLE_PROJECT_*` env vars.
+- Tokens **hold only minimum required permissions**, following a read-only model for builds and a separate read/write model for releases.
+- CI never exposes secrets to jobs running untrusted code, such as unreviewed fork PRs.
+- Repositories must use HTTPS with trusted TLS certificates; never disable transport security to bypass errors.
+- Only query the appropriate repository for appropriate artifact groups; avoid exposing internal package coordinates to public repositories.
+- Maintain a process to revoke and rotate credentials upon exposure.
 
-**Ngoài source không đồng nghĩa đã mã hóa.** File ở `~/.gradle/gradle.properties` là văn bản thuần nếu người dùng tự điền credential. Nó tránh lộ vào Git, nhưng phải được bảo vệ bằng quyền hệ điều hành và chính sách quản lý thiết bị. Trên CI nên dùng secret store của nền tảng.
+**Outside source does not mean encrypted.** A `~/.gradle/gradle.properties` file is plaintext if filled in manually. It avoids committing to Git, but must still be protected by OS file permissions and device security policies. On CI, use the platform's secret store.
 
-## 4. Cơ chế khuyến nghị: named PasswordCredentials
+## 4. Recommended Mechanism: Named `PasswordCredentials`
 
-Gradle hỗ trợ `credentials(PasswordCredentials::class)` để tự tìm hai project property dựa trên **tên repository**.
+Gradle supports `credentials(PasswordCredentials::class)` to automatically look up two project properties based on the **repository name**.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 maven {
@@ -80,42 +80,42 @@ maven {
 }
 ~~~
 
-Khi repo có `name = "corpMaven"`, Gradle tìm:
+When a repo has `name = "corpMaven"`, Gradle looks for:
 
 ~~~text
 corpMavenUsername
 corpMavenPassword
 ~~~
 
-Các giá trị có thể được cung cấp qua:
+Values can be supplied via:
 
-- `~/.gradle/gradle.properties`, chính xác hơn là `$GRADLE_USER_HOME/gradle.properties`.
-- `ORG_GRADLE_PROJECT_corpMavenUsername` và `ORG_GRADLE_PROJECT_corpMavenPassword` trong environment của Gradle.
-- Các nguồn Gradle project property khác được hỗ trợ, nhưng không dùng command-line `-P`/`-D` để đưa secret vào process arguments.
+- `~/.gradle/gradle.properties`, or more precisely `$GRADLE_USER_HOME/gradle.properties`.
+- `ORG_GRADLE_PROJECT_corpMavenUsername` and `ORG_GRADLE_PROJECT_corpMavenPassword` in Gradle's environment.
+- Other supported Gradle project property sources, avoiding command-line `-P`/`-D` flags that put secrets into process arguments.
 
-Cơ chế này khác với việc đặt hẳn:
+This mechanism differs from hardcoding:
 
 ~~~kotlin
-// PHẢN VÍ DỤ: không đưa credential vào source.
+// ANTI-PATTERN: never put credentials in source.
 credentials {
     username = "real-user"
     password = "real-password-or-token"
 }
 ~~~
 
-Trong cách khuyến nghị, **không có username hoặc password trong build script**. Gradle dùng tên property cụ thể để yêu cầu giá trị khi kho cần được sử dụng.
+With the recommended approach, **no username or password exists in the build script**. Gradle uses specific property names to require values only when the repository is needed.
 
-### 4.1. Tên property phân biệt hoa/thường
+### 4.1. Property Names Are Case-Sensitive
 
-Nếu bạn đổi repository từ `corpMaven` thành `corp-maven`, quy tắc tự tìm credential cũng đổi theo tên mới. Vì vậy nên chọn tên ổn định, dễ đặt thành property hoặc biến môi trường. Với một dự án, thống nhất `corpMaven`, `corpPlugins`, `corpPublish` thay vì thay đổi tên vô tình giữa các file.
+If you rename the repository from `corpMaven` to `corp-maven`, the automatic credential property naming changes accordingly. Choose stable names that map cleanly to properties or environment variables. Across a project, standardize names like `corpMaven`, `corpPlugins`, and `corpPublish` rather than changing names inconsistently across files.
 
-### 4.2. Chỉ yêu cầu credential khi cần
+### 4.2. Credentials Are Only Required When Needed
 
-Typed named credentials không nhất thiết đòi đủ username/password khi bạn chạy một task **không dùng kho đó**. Chẳng hạn `./gradlew help` có thể thành công dù chưa cung cấp thông tin private Maven repository, nếu không có plugin hoặc dependency nào cần truy cập. Khi một task yêu cầu truy cập repo, Gradle có thể phát hiện property thiếu **trước khi chạy các task actions** và báo tên cần cung cấp.
+Typed named credentials do not necessarily require username/password to be present when running a task that **does not use that repository**. For example, `./gradlew help` can succeed even without private Maven repository credentials if no plugin or dependency needs access. When a task requires accessing the repository, Gradle can detect missing properties **before running task actions** and report the missing property names.
 
-Do vậy, `BUILD SUCCESSFUL` ở task `help` **không chứng minh** server đã xác thực thành công; kiểm tra bằng thao tác resolve thật khi cấu hình đã có endpoint và artifact chính xác.
+Hence, `BUILD SUCCESSFUL` on `help` **does not prove** server authentication succeeded; verify with an actual resolution step once valid endpoints and artifacts are configured.
 
-## 5. Ví dụ Kotlin DSL hoàn chỉnh cho dependency riêng
+## 5. Complete Kotlin DSL Example for a Private Dependency
 
 **settings.gradle.kts**
 
@@ -136,27 +136,27 @@ plugins {
 repositories {
     mavenCentral {
         content {
-            // Không hỏi kho public về group nội bộ.
+            // Do not query the public repository for internal groups.
             excludeGroup("org.example.internal")
         }
     }
 
     maven {
         name = "corpMaven"
-        // Địa chỉ minh họa. Thay bằng HTTPS URL thật.
+        // Placeholder address. Replace with a real HTTPS URL.
         url = uri("https://repo.example.invalid/maven/releases")
 
-        // Gradle tự đọc corpMavenUsername / corpMavenPassword
-        // từ Gradle project properties bên ngoài source.
+        // Gradle automatically reads corpMavenUsername / corpMavenPassword
+        // from Gradle project properties outside source.
         credentials(PasswordCredentials::class)
 
-        // Chỉ kho này được hỏi về group nội bộ.
+        // Query this repository only for the internal group.
         content {
             includeGroup("org.example.internal")
         }
 
-        // Dùng HTTP Basic khi server hỗ trợ và cần gửi
-        // credential preemptively (không chờ challenge).
+        // Use HTTP Basic when the server supports it and requires
+        // preemptive credentials (without waiting for a challenge).
         authentication {
             create<BasicAuthentication>("basic")
         }
@@ -164,21 +164,21 @@ repositories {
 }
 
 dependencies {
-    // Tọa độ minh họa, không có thật.
+    // Placeholder coordinates, not real.
     implementation("org.example.internal:shared-utils:1.2.3")
 }
 ~~~
 
-**Những ý quan trọng:**
+**Key points:**
 
-1. `java-library` tạo dependency configuration `implementation`.
-2. `mavenCentral` được lọc để không resolve `org.example.internal` từ nguồn công khai.
-3. Repository riêng được giới hạn chỉ nhận group nội bộ, tránh phải gửi các tọa độ public sang server không cần thiết.
-4. `PasswordCredentials` dùng tên `corpMaven` để tìm hai property, không cần code đọc env riêng.
-5. `BasicAuthentication` làm Gradle gửi credentials **preemptively**. Một số server trả HTTP 404 thay cho 401 nếu chưa có Basic header; cấu hình tường minh có thể cần khi server như vậy. Nếu server không sử dụng Basic, chọn cơ chế khác thay vì gửi sai scheme.
-6. Tất cả URL, group, artifact là **placeholder**, thay theo hướng dẫn tổ chức; không đưa secret vào script.
+1. `java-library` creates the `implementation` dependency configuration.
+2. `mavenCentral` is filtered so `org.example.internal` is never resolved from the public source.
+3. The private repository is restricted to receiving only the internal group, avoiding sending public coordinates to an unnecessary server.
+4. `PasswordCredentials` uses the `corpMaven` name to locate the two properties without custom env-reading code.
+5. `BasicAuthentication` causes Gradle to send credentials **preemptively**. Some servers return HTTP 404 instead of 401 when the Basic header is absent; explicit configuration can be required for such servers. If the server does not use Basic auth, pick the matching scheme instead of sending the wrong header.
+6. All URLs, groups, and artifacts are **placeholders** to replace per organizational guidelines; never put secrets in scripts.
 
-### 5.1. Thư mục và lệnh kiểm tra
+### 5.1. Directory Layout and Verification Commands
 
 ~~~text
 private-repository-demo/
@@ -191,73 +191,73 @@ private-repository-demo/
     └── gradle-wrapper.properties
 ~~~
 
-Giả định có Gradle Wrapper hợp lệ. Trên Linux/macOS:
+Assume a valid Gradle Wrapper is present. On Linux/macOS:
 
 ~~~bash
 ./gradlew help --console=plain
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 .\gradlew.bat help --console=plain
 ~~~
 
-Nếu script tương thích với Wrapper, lệnh `help` có thể cấu hình build thành công **mà không cần tải private library**. Sau khi thay URL và dependency thật, kiểm tra:
+If the script is compatible with the Wrapper, `help` can configure the build successfully **without downloading the private library**. After substituting a real URL and real dependency, test with:
 
 ~~~bash
 ./gradlew dependencies --configuration compileClasspath --console=plain
 ~~~
 
-Gradle khi đó mới cần truy cập metadata của `shared-utils`. Nếu mô-đun, endpoint hoặc credential không hợp lệ, thao tác resolve thất bại; không có stdout xác thực “chuẩn” nào cho placeholder ở ví dụ.
+Gradle will then need to access metadata for `shared-utils`. If the module, endpoint, or credentials are invalid, resolution fails; there is no "standard" authenticated stdout for the placeholders in the example.
 
-**Không chạy `./gradlew build` trên mẫu chưa thay URL** rồi kỳ vọng Java compile từ dependency giả. Bài học hướng dẫn **cấu hình an toàn**; kiểm tra HTTP authentication thật cần repository và tài khoản hợp lệ.
+**Do not run `./gradlew build` on the unedited placeholder template** expecting Java compilation of a fake dependency. This lesson teaches **secure configuration**; testing real HTTP authentication requires a valid repository and account.
 
-## 6. Cấp credential trên máy cá nhân
+## 6. Supplying Credentials on a Personal Machine
 
-### 6.1. Đặt ở Gradle User Home
+### 6.1. Placing in Gradle User Home
 
-Với cấu hình mặc định:
+With default settings:
 
 - macOS/Linux: `~/.gradle/gradle.properties`.
 - Windows: `%USERPROFILE%\.gradle\gradle.properties`.
-- Nếu đặt biến `GRADLE_USER_HOME`, file tương ứng là **`$GRADLE_USER_HOME/gradle.properties`**.
+- If `GRADLE_USER_HOME` is set, the file is **`$GRADLE_USER_HOME/gradle.properties`**.
 
-Ví dụ **nội dung minh họa** của file nằm **ngoài Git working tree**:
+**Illustrative** contents of the file residing **outside the Git working tree**:
 
 ~~~properties
-# Chỉ lưu trên máy được phép; không đưa file này vào Git.
+# Store only on authorized machines; never add this file to Git.
 corpMavenUsername=private-user-from-secret-manager
 corpMavenPassword=private-read-token-or-password
 ~~~
 
-Hai giá trị sau dấu bằng là *placeholder*, không phải credential được cấp. Trong thực tế hãy lấy credential từ cổng nội bộ/secret manager được tổ chức phê duyệt. Không paste secret vào chat hoặc tài liệu hướng dẫn.
+The values after the equals sign are *placeholders*, not issued credentials. In practice, obtain credentials from your organization's approved internal portal/secret manager. Never paste secrets into chat or documentation.
 
-Trên Unix-like OS, sau khi tạo file:
+On Unix-like OSes, after creating the file:
 
 ~~~bash
 chmod 600 "$HOME/.gradle/gradle.properties"
 ~~~
 
-Giúp giới hạn quyền đọc file với owner. Trên Windows dùng ACL, tài khoản máy riêng, thiết bị bảo mật và không đặt trong thư mục chia sẻ; không giả định chmod có tác dụng trên NTFS.
+This restricts file read permissions to the owner. On Windows, use ACLs, a dedicated machine account, device security, and avoid shared folders; do not assume `chmod` applies on NTFS.
 
-### 6.2. Vì sao không commit project gradle.properties?
+### 6.2. Why Not Commit Project `gradle.properties`?
 
-Gradle cũng đọc `gradle.properties` tại root dự án, nhưng nếu bạn đưa:
+Gradle also reads `gradle.properties` at the project root, but if you put:
 
 ~~~properties
 corpMavenPassword=some-secret
 ~~~
 
-vào file đang được Git track thì secret có thể nằm trong commit hiện tại và lịch sử Git. **Thêm `.gitignore` sau khi commit không xóa secret khỏi lịch sử.** Nếu lộ, cần thu hồi/rotate token, đánh giá những nơi đã truy cập, và xử lý lịch sử repository theo quy trình của tổ chức.
+into a Git-tracked file, the secret lands in the current commit and Git history. **Adding `.gitignore` after committing does not remove the secret from history.** If exposed, revoke/rotate the token, audit access logs, and rewrite/clean repository history per organizational procedures.
 
-Có thể giữ **cấu hình không nhạy cảm** như repository URL, environment name hoặc feature flag trong source; credential phải tách riêng.
+You may keep **non-sensitive configuration** such as repository URLs, environment names, or feature flags in source; credentials must stay separate.
 
-## 7. Cấp credential qua biến môi trường
+## 7. Supplying Credentials via Environment Variables
 
-Gradle ánh xạ biến có tiền tố `ORG_GRADLE_PROJECT_` thành project property.
+Gradle maps variables prefixed with `ORG_GRADLE_PROJECT_` into project properties.
 
-Đối với repo tên `corpMaven`:
+For the `corpMaven` repository:
 
 ~~~text
 ORG_GRADLE_PROJECT_corpMavenUsername -> corpMavenUsername
@@ -266,7 +266,7 @@ ORG_GRADLE_PROJECT_corpMavenPassword -> corpMavenPassword
 
 ### 7.1. Linux/macOS
 
-Giả định `REPO_USER` và `REPO_PASSWORD` **đã được** secret manager hoặc môi trường tin cậy cấp:
+Assuming `REPO_USER` and `REPO_PASSWORD` **have already been** provided by a secret manager or trusted environment:
 
 ~~~bash
 export ORG_GRADLE_PROJECT_corpMavenUsername="$REPO_USER"
@@ -275,7 +275,7 @@ export ORG_GRADLE_PROJECT_corpMavenPassword="$REPO_PASSWORD"
 ./gradlew dependencies --configuration compileClasspath
 ~~~
 
-Cách chỉ cấp cho một process:
+Scoped to a single process:
 
 ~~~bash
 ORG_GRADLE_PROJECT_corpMavenUsername="$REPO_USER" \
@@ -283,11 +283,11 @@ ORG_GRADLE_PROJECT_corpMavenPassword="$REPO_PASSWORD" \
 ./gradlew dependencies --configuration compileClasspath
 ~~~
 
-Các lệnh này **không tạo credential**; nếu biến nguồn chưa có, biến đích có thể rỗng. Không echo nội dung nguồn hoặc dùng `set -x` trong job chứa secret.
+These commands **do not create credentials**; if source variables are unset, target variables may be empty. Never echo source values or enable `set -x` in jobs containing secrets.
 
 ### 7.2. Windows PowerShell
 
-Giả định `$env:REPO_USER`, `$env:REPO_PASSWORD` đã được cấp an toàn:
+Assuming `$env:REPO_USER` and `$env:REPO_PASSWORD` are securely set:
 
 ~~~powershell
 $env:ORG_GRADLE_PROJECT_corpMavenUsername = $env:REPO_USER
@@ -296,45 +296,45 @@ $env:ORG_GRADLE_PROJECT_corpMavenPassword = $env:REPO_PASSWORD
 .\gradlew.bat dependencies --configuration compileClasspath
 ~~~
 
-Sau khi dùng xong phiên terminal dành cho kiểm tra:
+After finishing the test terminal session:
 
 ~~~powershell
 Remove-Item Env:ORG_GRADLE_PROJECT_corpMavenUsername
 Remove-Item Env:ORG_GRADLE_PROJECT_corpMavenPassword
 ~~~
 
-Nếu biến đã mất thì `Remove-Item` có thể báo không tìm thấy; không phải lỗi Gradle. Không dùng `Write-Host` để kiểm tra password.
+If the variables are already absent, `Remove-Item` may report not found; that is not a Gradle error. Never use `Write-Host` to inspect passwords.
 
-### 7.3. Ưu tiên project properties
+### 7.3. Project Property Precedence
 
-Các nguồn Gradle project properties cấp build có thứ tự ưu tiên điển hình **cao → thấp**:
+Build-level Gradle project property sources follow a typical **high -> low** precedence order:
 
-1. `-PpropertyName=value` trên CLI.
+1. `-PpropertyName=value` on the CLI.
 2. System property `-Dorg.gradle.project.propertyName=value`.
 3. `ORG_GRADLE_PROJECT_propertyName`.
-4. Gradle User Home `gradle.properties`, rồi build root, rồi Gradle installation theo quy tắc tương ứng.
+4. Gradle User Home `gradle.properties`, then build root, then Gradle installation per applicable rules.
 
-Vì thế environment của CI có thể ghi đè một cấu hình local khi chạy trên runner. **Không dùng `-P`/`-D` cho secret** dù là nguồn ưu tiên cao: command line có thể bị lưu trong lịch sử, process listing, log CI hoặc công cụ quan sát.
+Consequently, CI environment variables can override local configuration when running on a runner. **Never use `-P`/`-D` for secrets** despite their high precedence: command lines can be captured in shell history, process listings, pipeline logs, or monitoring tools.
 
-Environment variables cũng có rủi ro trên máy/runner không đáng tin, nên phải kiểm soát những process có thể đọc môi trường. Tuy vậy chúng là kênh phù hợp để CI truyền bí mật từ secret manager mà **không sửa source**.
+Environment variables still carry risks on untrusted machines/runners, so restrict which processes can inspect the environment. Nonetheless, they are the proper channel for CI to pass secrets from a secret manager **without editing source**.
 
-## 8. HTTP header token thay cho username/password
+## 8. HTTP Header Tokens Instead of Username/Password
 
-Một số server yêu cầu header như:
+Some servers require headers such as:
 
 ~~~text
 Private-Token: <token>
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 Authorization: Bearer <token>
 ~~~
 
-Khi server quy định kiểu này, dùng **`HttpHeaderCredentials`** cộng **`HttpHeaderAuthentication`**, không giả định HTTP Basic luôn đúng.
+When a server specifies this scheme, use **`HttpHeaderCredentials`** paired with **`HttpHeaderAuthentication`**, rather than assuming HTTP Basic always works.
 
-**build.gradle.kts — mẫu repository thay thế cho Basic**:
+**build.gradle.kts — alternative repository snippet replacing Basic:**
 
 ~~~kotlin
 import org.gradle.api.credentials.HttpHeaderCredentials
@@ -345,7 +345,7 @@ repositories {
         name = "corpHeader"
         url = uri("https://repo.example.invalid/maven/token")
 
-        // Gradle tự tìm hai property:
+        // Gradle automatically looks up two properties:
         // corpHeaderAuthHeaderName
         // corpHeaderAuthHeaderValue
         credentials(HttpHeaderCredentials::class)
@@ -361,7 +361,7 @@ repositories {
 }
 ~~~
 
-Mẫu này phải được đặt đúng trong build script hoặc Settings, và cần repository thật trước khi sử dụng; không giữ đồng thời hai repository trùng group mà không có lý do.
+This snippet must be placed properly in a build script or Settings and requires a real repository before use; do not keep two repositories serving overlapping groups without reason.
 
 Property names:
 
@@ -370,21 +370,21 @@ corpHeaderAuthHeaderName
 corpHeaderAuthHeaderValue
 ~~~
 
-File Gradle User Home **minh họa**:
+**Illustrative** Gradle User Home file:
 
 ~~~properties
 corpHeaderAuthHeaderName=Authorization
 corpHeaderAuthHeaderValue=Bearer <private-access-token>
 ~~~
 
-Trong CI, các biến môi trường là:
+In CI, the environment variables are:
 
 ~~~text
 ORG_GRADLE_PROJECT_corpHeaderAuthHeaderName
 ORG_GRADLE_PROJECT_corpHeaderAuthHeaderValue
 ~~~
 
-Ví dụ Linux khi secret đã nằm trong `REPO_TOKEN`:
+Linux example when the secret is already in `REPO_TOKEN`:
 
 ~~~bash
 export ORG_GRADLE_PROJECT_corpHeaderAuthHeaderName="Authorization"
@@ -393,18 +393,18 @@ export ORG_GRADLE_PROJECT_corpHeaderAuthHeaderValue="Bearer ${REPO_TOKEN}"
 ./gradlew dependencies --configuration compileClasspath
 ~~~
 
-**Điểm quan trọng:** Header `Name` và `Value` phụ thuộc hợp đồng API của server. Nếu server yêu cầu `Private-Token` thì dùng `Private-Token` cùng giá trị token, không tự thêm `Bearer`. Nếu server yêu cầu `Authorization: Bearer ...`, cần giá trị gồm tiền tố `Bearer `. Không in biến `AuthHeaderValue`.
+**Important:** Header `Name` and `Value` depend on the server's API contract. If the server expects `Private-Token`, use `Private-Token` with the raw token value rather than prepending `Bearer`. If the server expects `Authorization: Bearer ...`, the value must include the `Bearer ` prefix. Never print `AuthHeaderValue`.
 
-**Phân biệt:**
+**Distinction:**
 
-- `PasswordCredentials` là username/password. Một số server chấp nhận **username + token làm password**.
-- `HttpHeaderCredentials` là name/value của header, thường dành cho token hoặc OAuth bearer.
-- `HttpHeaderAuthentication` khai báo scheme tương ứng để client thực sự gửi header.
-- Một biến Gradle property tên `token` tự nó **không khiến Gradle biết cách auth**.
+- `PasswordCredentials` uses username/password. Some servers accept **username + token as the password**.
+- `HttpHeaderCredentials` uses a header name/value, commonly for tokens or OAuth bearer auth.
+- `HttpHeaderAuthentication` registers the matching scheme so the client actually sends the header.
+- A Gradle property named `token` by itself **does not tell Gradle how to authenticate**.
 
-## 9. Có thể lấy credential bằng Provider API trực tiếp không?
+## 9. Can You Read Credentials Directly via the Provider API?
 
-Có, đặc biệt khi tên biến môi trường của tổ chức không theo `ORG_GRADLE_PROJECT_`. Ví dụ:
+Yes, especially when an organization's environment variable names do not follow `ORG_GRADLE_PROJECT_`. Example:
 
 ~~~kotlin
 import org.gradle.api.credentials.PasswordCredentials
@@ -427,20 +427,20 @@ repositories {
 }
 ~~~
 
-Đây là đoạn cấu hình repository **hợp lệ về cú pháp**, cần endpoint/biến thật. `.orNull` có thể trả null nếu property chưa được cấp; lỗi khi truy cập có thể kém rõ ràng hơn cơ chế tự tìm credential. Nếu không có yêu cầu tích hợp đặc biệt, ưu tiên:
+This repository configuration snippet is **syntactically valid** and requires a real endpoint/variables. `.orNull` can return null if the property is missing; errors upon access may be less clear than with automatic credential lookup. Unless special integration is required, prefer:
 
 ~~~kotlin
 name = "corpMaven"
 credentials(PasswordCredentials::class)
 ~~~
 
-để Gradle tự kiểm tra và báo tên property thiếu khi repository được sử dụng.
+so Gradle checks automatically and reports missing property names when the repository is used.
 
-**Không tự `println(providers.environmentVariable(...).get())`** hoặc ghi giá trị vào Gradle log để xem có nhận đúng không. Xác nhận bằng một thao tác resolve thật khi endpoint và permission đã sẵn sàng.
+**Never `println(providers.environmentVariable(...).get())`** or log values to Gradle output to check whether they were received. Verify via an actual resolution operation once the endpoint and permissions are ready.
 
-## 10. Plugin repository cần cấu hình ở Settings
+## 10. Plugin Repositories Must Be Configured in Settings
 
-Khi code viết:
+When code states:
 
 ~~~kotlin
 plugins {
@@ -448,7 +448,7 @@ plugins {
 }
 ~~~
 
-Gradle có thể cần tải plugin marker và implementation **trước khi project script được đánh giá**. Repository trong `build.gradle.kts.repositories` không phải nơi giải quyết plugin này.
+Gradle may need to download the plugin marker and implementation **before the project script is evaluated**. Repositories in `build.gradle.kts` `repositories` do not resolve this plugin.
 
 **settings.gradle.kts**:
 
@@ -486,13 +486,13 @@ ORG_GRADLE_PROJECT_corpPluginsUsername
 ORG_GRADLE_PROJECT_corpPluginsPassword
 ~~~
 
-Khi plugin thật được apply trong build, ngay cả `./gradlew help` cũng có thể phải truy cập plugin repository, nên thiếu credential có thể làm build thất bại **trước các task actions**.
+When a real plugin is applied in the build, even `./gradlew help` may need to contact the plugin repository, so missing credentials can fail the build **before any task actions run**.
 
-Nếu lỗi `Plugin ... was not found` xảy ra dù username/password đúng, kiểm tra plugin ID, version, plugin marker module, Gradle plugin implementation dependency, URL và repository order. Không tự kết luận mọi 404 là do mật khẩu sai.
+If `Plugin ... was not found` occurs despite valid username/password, check plugin ID, version, plugin marker module, Gradle plugin implementation dependencies, URL, and repository order. Do not assume every 404 means a wrong password.
 
-### 10.1. Legacy buildscript
+### 10.1. Legacy `buildscript`
 
-Dự án cũ có thể dùng:
+Older projects may use:
 
 ~~~kotlin
 buildscript {
@@ -506,13 +506,13 @@ buildscript {
 }
 ~~~
 
-`buildscript.repositories` dùng cho classpath của buildscript, khác cả pluginManagement lẫn dependencies của ứng dụng. Nếu project đã chuyển sang `plugins {}` hiện đại, nên ưu tiên cơ chế tương ứng thay vì trộn cả hai mà không cần.
+`buildscript.repositories` serves the buildscript classpath, distinct from both `pluginManagement` and application dependencies. If a project already uses the modern `plugins {}` block, prefer its mechanism rather than mixing both unnecessarily.
 
-## 11. Tập trung repository declarations trong settings.gradle.kts
+## 11. Centralizing Repository Declarations in `settings.gradle.kts`
 
-Với nhiều subproject, việc mỗi module tự thêm URL/credential khó audit và dễ sai. Gradle hỗ trợ `dependencyResolutionManagement` trong Settings.
+With multiple subprojects, having every module declare URLs/credentials is hard to audit and error-prone. Gradle supports `dependencyResolutionManagement` in Settings.
 
-**settings.gradle.kts — một cấu hình mẫu độc lập**:
+**settings.gradle.kts — standalone template configuration**:
 
 ~~~kotlin
 import org.gradle.api.initialization.resolve.RepositoriesMode
@@ -559,11 +559,11 @@ dependencies {
 }
 ~~~
 
-Với `FAIL_ON_PROJECT_REPOS`, Gradle từ chối project repository do subproject (hoặc plugin) cố thêm vào ngoài Settings. Đây là một cơ chế kiểm soát hữu ích cho build có chính sách repository chặt chẽ; nếu một plugin hiện có khai báo project repository, cần điều chỉnh chiến lược thay vì tắt bảo vệ tùy tiện.
+With `FAIL_ON_PROJECT_REPOS`, Gradle rejects project repositories that subprojects (or plugins) attempt to add outside Settings. This is a useful control for builds with strict repository policies; if an existing plugin declares a project repository, adjust your strategy rather than disabling protection arbitrarily.
 
-### 11.1. Vì sao cần group filter?
+### 11.1. Why Are Group Filters Needed?
 
-Một build có Maven Central và kho private **không lọc** có thể hỏi kho công khai về module nội bộ. Điều này làm lộ tên package và tăng khả năng dependency confusion. Hai bộ lọc có ý nghĩa:
+A build with **unfiltered** Maven Central and a private repo can query the public repo for internal modules. This leaks package names and increases dependency confusion risk. Two meaningful filters:
 
 ~~~kotlin
 // Public repository:
@@ -577,17 +577,17 @@ content {
 }
 ~~~
 
-Nếu tổ chức có các subgroup như `org.example.internal.tools`, `includeGroup` chỉ khớp chính xác, không tự bao gồm mọi subgroup. Trên Gradle từ 8.1, cân nhắc `includeGroupAndSubgroups("org.example.internal")` và bộ lọc exclude tương ứng. Nếu artifact nội bộ **phải chỉ đi đến một repository**, tìm hiểu `exclusiveContent` theo tài liệu Gradle.
+If the organization has subgroups like `org.example.internal.tools`, `includeGroup` matches only exact groups, not subgroups automatically. On Gradle 8.1+, consider `includeGroupAndSubgroups("org.example.internal")` and its corresponding exclude filter. If internal artifacts **must route only to a single repository**, read about `exclusiveContent` in the Gradle documentation.
 
-### 11.2. HTTPS là bắt buộc về mặt thiết kế
+### 11.2. HTTPS Is Mandatory by Design
 
-Gradle phiên bản hiện đại từ chối repository HTTP không bảo mật theo mặc định. Không bật `isAllowInsecureProtocol = true` để “giải quyết nhanh” lỗi nếu đang truyền credential: một bên trên mạng có thể đánh cắp token hoặc thay JAR/POM đang tải. Nếu mạng nội bộ chỉ có HTTP, đề nghị cấu hình TLS endpoint/reverse proxy với chứng chỉ được hệ thống tin cậy.
+Modern Gradle versions reject insecure HTTP repositories by default. Do not enable `isAllowInsecureProtocol = true` as a "quick fix" when transmitting credentials: a network attacker could steal tokens or tamper with downloaded JARs/POMs. If an internal network only has HTTP, request configuring a TLS endpoint/reverse proxy with a system-trusted certificate.
 
-## 12. Publishing cần một repository và token ghi riêng
+## 12. Publishing Needs a Separate Repository and Write Token
 
-Đọc dependency nội bộ thường dùng token read-only; publish JAR/POM cần quyền write.
+Reading internal dependencies typically uses a read-only token; publishing JARs/POMs requires write permissions.
 
-**build.gradle.kts — ví dụ dự án Java library được phép phát hành:**
+**build.gradle.kts — example of a Java library project authorized to publish:**
 
 ~~~kotlin
 import org.gradle.api.credentials.PasswordCredentials
@@ -637,25 +637,25 @@ ORG_GRADLE_PROJECT_corpPublishUsername
 ORG_GRADLE_PROJECT_corpPublishPassword
 ~~~
 
-Đây **không phải lệnh yêu cầu bạn publish artifact ngay**. Chỉ chạy job phát hành sau khi có repo URL thật, namespace/version hợp lệ, policy release, approval và token ghi được cấp đúng phạm vi. Có thể xem task để xác nhận cấu trúc:
+This **is not a command telling you to publish artifacts immediately**. Run publishing jobs only with a real repo URL, valid namespace/version, release policy, approval, and an appropriately scoped write token. You can list tasks to verify structure:
 
 ~~~bash
 ./gradlew tasks --all --console=plain
 ~~~
 
-Với ví dụ này, Gradle thường tạo task theo tên kiểu `publishMavenJavaPublicationToCorpPublishRepository`; tên thực tế phụ thuộc publication/repository. `publishToMavenLocal` chỉ ghi kho Maven cục bộ và không chứng minh remote publishing đã được xác thực.
+With this example, Gradle typically generates a task named like `publishMavenJavaPublicationToCorpPublishRepository`; the exact name depends on the publication/repository names. `publishToMavenLocal` writes only to the local Maven repo and does not prove remote publishing is authenticated.
 
-**Khuyến nghị:** tên repo đọc và ghi khác nhau (`corpMaven` vs `corpPublish`) và token scope khác nhau. Token publish đừng cấp cho build kiểm tra PR thường ngày.
+**Recommendation:** use distinct names for read vs. write repos (`corpMaven` vs. `corpPublish`) and separate token scopes. Never expose publishing tokens to routine PR check builds.
 
-## 13. CI/CD: truyền secrets vào Gradle mà không đưa vào source
+## 13. CI/CD: Passing Secrets to Gradle Without Putting Them in Source
 
-Mô hình:
+Model:
 
 ~~~text
 CI secret manager
         |
         v
-Job đáng tin, quyền tối thiểu
+Trusted job, least privilege
         |
         | ORG_GRADLE_PROJECT_corpMavenUsername
         | ORG_GRADLE_PROJECT_corpMavenPassword
@@ -666,7 +666,7 @@ Gradle named PasswordCredentials
 HTTPS private Maven repository
 ~~~
 
-Ví dụ một workflow **GitHub Actions** chỉ chạy khi chủ động yêu cầu, không tự cấp secret cho PR từ fork.
+Example **GitHub Actions** workflow triggered only manually, never granting secrets automatically to fork PRs.
 
 **.github/workflows/gradle.yml**:
 
@@ -695,46 +695,46 @@ jobs:
         run: ./gradlew build --console=plain
 ~~~
 
-**Lưu ý:** `PRIVATE_REPO_USER`/`PRIVATE_REPO_READ_TOKEN` phải tồn tại trong secret store của GitHub Actions và được cấp đúng quyền. Các action versions ở ví dụ chỉ minh họa; tổ chức có thể yêu cầu pin action theo commit SHA, restrict network egress hoặc policy runner riêng. Đừng cho mã chưa review chạy trên runner chứa secret.
+**Note:** `PRIVATE_REPO_USER`/`PRIVATE_REPO_READ_TOKEN` must exist in GitHub Actions secrets with proper permissions. Action versions in the example are illustrative; organizations may require pinning actions by commit SHA, restricting network egress, or custom runner policies. Never run unreviewed code on runners holding secrets.
 
-### 13.1. Tại sao không dùng -P cho password?
+### 13.1. Why Not Use `-P` for Passwords?
 
-Không nên chạy:
+Avoid running:
 
 ~~~bash
-# PHẢN VÍ DỤ: tuyệt đối không làm với secret thật.
+# ANTI-PATTERN: strictly never do this with real secrets.
 ./gradlew build -PcorpMavenPassword=SECRET_HERE
 ~~~
 
-Giá trị có thể bị lộ qua shell history, process list, log pipeline hoặc tools ghi lại command line. Tương tự, không dùng URL chứa `user:password@host`.
+Values can leak via shell history, process listings, pipeline logs, or tools recording command lines. Likewise, never use URLs containing `user:password@host`.
 
-Cấp env vars từ secret manager vẫn cần cách ly runner, tránh debug log, tránh scripts `env`, `printenv`, `set -x` hoặc xuất nguyên process environment.
+Supplying env vars from a secret manager still requires isolating runners, avoiding debug logs, and avoiding `env`, `printenv`, `set -x`, or dumping the full process environment.
 
-### 13.2. Chỉ cấp secret cho những job cần
+### 13.2. Grant Secrets Only to Jobs That Need Them
 
-Một job chạy formatter hoặc kiểm tra file Markdown có thể không cần credential repo. Một job đọc dependency chỉ cần token read-only. Job publish cần token ghi riêng và có thể cần approval. Nếu pipeline chạy mã từ PR không đáng tin, tuyệt đối không tự cấp token publish để “test cho tiện”.
+A job running a formatter or linting Markdown files may not need repository credentials. A job reading dependencies needs only a read-only token. Publishing jobs need a separate write token and likely manual approval. If a pipeline runs code from untrusted PRs, never pass publishing tokens "for convenience".
 
-Dù nền tảng CI có tính năng mask secret, một script độc hại có thể truyền token ra endpoint ngoài. Bảo vệ **quyền thực thi mã trên runner** quan trọng không kém việc che log.
+Even when CI platforms mask secrets, a malicious script can exfiltrate a token to an external endpoint. Protecting **code execution rights on the runner** is just as important as log masking.
 
-## 14. HTTP authentication và lý do server trả 401/403/404
+## 14. HTTP Authentication and Why Servers Return 401/403/404
 
-| HTTP status / dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| HTTP status / symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| 401 Unauthorized | Token sai/hết hạn, chưa gửi credential, scheme auth không phù hợp | Kiểm tra loại credential, tên property, token và endpoint |
-| 403 Forbidden | Token có thể đã xác thực nhưng không có quyền đọc/ghi nhóm artifact | Kiểm tra ACL, scope, namespace và policy server |
-| 404 Not Found | Tọa độ/URL sai hoặc server che tài nguyên private bằng 404 | Kiểm tra repository path, Maven layout, group/artifact/version và cơ chế auth |
-| 407 Proxy Authentication Required | Proxy yêu cầu auth riêng | Kiểm tra cấu hình proxy của CI/JVM, không nhầm với repository username |
-| TLS handshake / PKIX | JDK không trust CA hoặc proxy làm TLS inspection | Cài CA đúng theo policy, kiểm tra truststore, không tắt HTTPS |
-| Missing <repo>Username/Password | Gradle không tìm được project properties | Kiểm tra tên repo, chữ hoa/thường, biến có vào process và Gradle User Home |
-| Không resolve plugin nội bộ | Kho private chỉ được khai báo trong dependency repositories | Bổ sung `pluginManagement.repositories` và xác minh plugin marker |
-| Resolve dependency được, publish 403 | Credential publish khác hoặc thiếu quyền write | Kiểm tra `publishing.repositories`, tên corpPublish, quyền token |
-| Máy cá nhân chạy được, CI lỗi | Local có user gradle.properties, CI thiếu secrets/mạng/JDK | So sánh cấu hình không nhạy cảm, không in credentials |
+| 401 Unauthorized | Wrong/expired token, credentials not sent, mismatched auth scheme | Check credential type, property names, token, and endpoint |
+| 403 Forbidden | Token may be authenticated but lacks read/write access for the artifact group | Check ACLs, scope, namespace, and server policy |
+| 404 Not Found | Wrong coordinates/URL, or server hides private resources behind 404 | Check repository path, Maven layout, group/artifact/version, and auth mechanism |
+| 407 Proxy Authentication Required | Proxy requires its own auth | Check CI/JVM proxy config; do not confuse with repository username |
+| TLS handshake / PKIX | JDK does not trust CA, or proxy performs TLS inspection | Install CA properly per policy, check truststore; never disable HTTPS |
+| Missing `<repo>Username`/`Password` | Gradle cannot find project properties | Check repo name, casing, env var presence in process, and Gradle User Home |
+| Internal plugin fails to resolve | Private repo only declared in dependency repositories | Add to `pluginManagement.repositories` and verify plugin marker |
+| Dependencies resolve, publish returns 403 | Publish credentials differ or lack write permissions | Check `publishing.repositories`, `corpPublish` name, token permissions |
+| Personal machine works, CI fails | Local has user `gradle.properties`; CI lacks secrets/network/JDK | Compare non-sensitive configs; never print credentials |
 
-Không dùng HTTP status như bằng chứng duy nhất. Một số server cố tình trả 404 để che sự tồn tại của artifact mà tài khoản không được phép xem. Một số server dùng reverse proxy hoặc SSO khiến lỗi nằm ngoài Gradle script.
+Do not treat HTTP status codes as sole proof. Some servers intentionally return 404 to hide the existence of artifacts an account is unauthorized to view. Some use a reverse proxy or SSO, placing the failure outside the Gradle script.
 
 ### 14.1. Preemptive HTTP Basic
 
-Gradle mặc định có thể chờ server trả authentication challenge (401) trước khi gửi credential cho một số scheme. Nếu server không trả challenge chuẩn và tài liệu server xác nhận dùng Basic, khai báo:
+By default, Gradle may wait for a server's authentication challenge (401) before sending credentials for some schemes. If a server does not send a standard challenge and server docs confirm Basic auth, declare:
 
 ~~~kotlin
 authentication {
@@ -742,26 +742,26 @@ authentication {
 }
 ~~~
 
-giúp Gradle gửi Basic credential từ đầu. Chỉ áp dụng với HTTPS endpoint tin cậy. Nếu server đòi header `Authorization: Bearer ...` hoặc `Private-Token`, Basic không phải giải pháp; chọn HttpHeaderAuthentication.
+to make Gradle send Basic credentials upfront. Apply only to trusted HTTPS endpoints. If the server requires `Authorization: Bearer ...` or `Private-Token`, Basic is not the solution; choose `HttpHeaderAuthentication`.
 
-### 14.2. Sai tên repo hoặc tên biến
+### 14.2. Wrong Repo Name or Variable Name
 
-Một biến `ORG_GRADLE_PROJECT_corpMavenPASSWORD` **không tương đương** với `ORG_GRADLE_PROJECT_corpMavenPassword`. Prefix bắt buộc đúng, phần tên property phải khớp chính xác với repo name và hậu tố `Username`/`Password` hoặc `AuthHeaderName`/`AuthHeaderValue`.
+A variable `ORG_GRADLE_PROJECT_corpMavenPASSWORD` is **not equivalent** to `ORG_GRADLE_PROJECT_corpMavenPassword`. The prefix must match exactly, and the property part must match the exact repo name plus `Username`/`Password` or `AuthHeaderName`/`AuthHeaderValue`.
 
-Nếu file ở một Gradle User Home khác với process đang dùng, Gradle cũng sẽ không thấy giá trị. Kiểm tra `GRADLE_USER_HOME` và quyền file mà **không hiển thị nội dung file**.
+If the file sits in a different Gradle User Home than the running process uses, Gradle will not see the values either. Check `GRADLE_USER_HOME` and file permissions **without displaying file contents**.
 
-### 14.3. Sai scope và lifecycle
+### 14.3. Wrong Scope and Lifecycle
 
-Lỗi xuất hiện lúc áp dụng plugin? → kiểm tra Settings `pluginManagement`.
-Lỗi khi chạy `compileJava`, `test` hoặc `dependencies`? → kiểm tra project/dependency repositories.
-Lỗi khi chạy `publish`? → kiểm tra publishing repositories và token write.
-Lỗi khi chạy `./gradlew` ngay trước khi Gradle khởi động? → có thể là Wrapper distribution/proxy/TLS.
+Error appears while applying a plugin? -> check Settings `pluginManagement`.
+Error when running `compileJava`, `test`, or `dependencies`? -> check project/dependency repositories.
+Error when running `publish`? -> check publishing repositories and write token.
+Error immediately when running `./gradlew` before Gradle starts? -> likely Wrapper distribution/proxy/TLS.
 
-Không chỉnh tất cả khối repository cùng một lúc; xử lý nơi phát sinh lỗi trước.
+Do not change every repository block at once; address the scope where the error originates first.
 
-## 15. Gradle Wrapper authentication là một cơ chế khác
+## 15. Gradle Wrapper Authentication Is a Separate Mechanism
 
-Gradle Wrapper tải distribution từ `distributionUrl` trong `gradle/wrapper/gradle-wrapper.properties` **trước khi Gradle đánh giá project build script**. Do đó, khai báo:
+The Gradle Wrapper downloads the distribution from `distributionUrl` in `gradle/wrapper/gradle-wrapper.properties` **before Gradle evaluates any project build script**. Therefore, declaring:
 
 ~~~kotlin
 repositories {
@@ -771,11 +771,11 @@ repositories {
 }
 ~~~
 
-không tự cấp credential để Wrapper tải Gradle distribution.
+does not supply credentials for the Wrapper to download the Gradle distribution.
 
-Nếu tổ chức tự host Wrapper distribution cần HTTP Basic, tài liệu Gradle mô tả các system properties chuyên dụng như `gradle.wrapperUser` và `gradle.wrapperPassword`. Cần cấp qua kênh bí mật được phê duyệt, tránh chứa user/password trong `distributionUrl`. Với Wrapper download qua proxy hoặc kho nội bộ, cũng phải bảo vệ TLS và verify distribution.
+If an organization self-hosts the Wrapper distribution requiring HTTP Basic, Gradle documentation describes dedicated system properties such as `gradle.wrapperUser` and `gradle.wrapperPassword`. Supply them via an approved secret channel, avoiding `user:password` inside `distributionUrl`. When downloading the Wrapper through a proxy or internal repo, also protect TLS and verify the distribution.
 
-Phân biệt:
+Distinguish:
 
 ~~~text
 Wrapper credential != Maven dependency credential
@@ -784,21 +784,21 @@ Publish credential != read-only credential
 Proxy credential   != repository credential
 ~~~
 
-Chúng có thể do cùng tổ chức quản lý nhưng không nên tùy tiện dùng chung secret lâu dài.
+They may be managed by the same organization, yet should not arbitrarily share long-lived secrets.
 
-## 16. Kiểm tra mà không hiển thị credential
+## 16. Verifying Without Displaying Credentials
 
-### 16.1. Kiểm tra script và plugin configuration
+### 16.1. Verifying Scripts and Plugin Configuration
 
 ~~~bash
 ./gradlew help --console=plain
 ~~~
 
-Với build có plugin nội bộ trong `plugins {}`, lệnh này có thể đã cần plugin repository. Với dependency repository chưa được dùng, `help` có thể **không kiểm tra** xác thực.
+For builds with internal plugins in `plugins {}`, this command may already require the plugin repository. For unused dependency repositories, `help` may **not exercise** authentication.
 
-### 16.2. Resolve một configuration thực sự
+### 16.2. Resolving a Real Configuration
 
-Khi đã cấu hình private URL và module thật:
+Once real private URLs and modules are configured:
 
 ~~~bash
 ./gradlew dependencies --configuration compileClasspath --console=plain
@@ -810,9 +810,9 @@ PowerShell:
 .\gradlew.bat dependencies --configuration compileClasspath --console=plain
 ~~~
 
-Chỉ kiểm tra được nếu project có configuration `compileClasspath` phù hợp và một module được phép truy cập. Output hiển thị dependency graph hoặc lỗi resolve, không phải xác nhận rằng mọi quyền publish đều đúng.
+This works only if the project has a matching `compileClasspath` configuration and an accessible module. The output shows the dependency graph or resolution error, not confirmation that all publish permissions are valid.
 
-### 16.3. Xem lý do dependency được chọn
+### 16.3. Inspecting Why a Dependency Was Selected
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -821,22 +821,22 @@ Chỉ kiểm tra được nếu project có configuration `compileClasspath` ph�
   --console=plain
 ~~~
 
-Tên dependency là ví dụ; cần thay bằng module thực. Lệnh `dependencyInsight` giúp hiểu version selection, không thay thế kiểm thử quyền truy cập khi artifact chưa được dùng.
+The dependency name is an example; replace with an actual module. `dependencyInsight` helps explain version selection, not verify access rights for an unused artifact.
 
-### 16.4. Không dùng debug log thiếu kiểm soát
+### 16.4. Avoid Uncontrolled Debug Logs
 
-`--info`, `--debug`, `--scan`, network traces hoặc log của plugin bên thứ ba có thể lộ thông tin nội bộ, path, URL và trong một số trường hợp giá trị nhạy cảm. Đừng in:
+`--info`, `--debug`, `--scan`, network traces, or third-party plugin logs can expose internal details, paths, URLs, and in some cases sensitive values. Never print:
 
 ~~~kotlin
-// PHẢN VÍ DỤ: tuyệt đối không đưa vào build script.
+// ANTI-PATTERN: strictly never put in a build script.
 println(providers.gradleProperty("corpMavenPassword").get())
 ~~~
 
-Nếu cần gửi log cho hỗ trợ kỹ thuật, kiểm tra và redact theo quy trình tổ chức. Đừng tin rằng một plugin luôn tự mask mọi secret.
+If logs must be sent to technical support, inspect and redact them per organizational process. Never assume a plugin always masks all secrets automatically.
 
-## 17. Ví dụ Groovy DSL tương đương
+## 17. Equivalent Groovy DSL Example
 
-Trong `build.gradle` dùng Groovy, cùng cơ chế named credentials:
+In `build.gradle` using Groovy, the same named credentials mechanism applies:
 
 ~~~groovy
 import org.gradle.api.credentials.PasswordCredentials
@@ -871,100 +871,100 @@ dependencies {
 }
 ~~~
 
-Tương ứng project properties `corpMavenUsername`, `corpMavenPassword`; dùng đúng Gradle User Home hoặc `ORG_GRADLE_PROJECT_*`. Groovy DSL không làm việc hard-code secret trở nên an toàn hơn.
+This corresponds to project properties `corpMavenUsername` and `corpMavenPassword`; use Gradle User Home or `ORG_GRADLE_PROJECT_*` as appropriate. Groovy DSL does not make hardcoding secrets any safer.
 
-Nếu server dùng header token, cơ chế tương đương trong Groovy là `credentials(HttpHeaderCredentials)` và `authentication { header(HttpHeaderAuthentication) }`, với các import tương ứng. Không trộn Basic và header auth trừ khi server thực sự hỗ trợ cả hai và bạn hiểu lựa chọn scheme.
+If the server uses a header token, the Groovy equivalent is `credentials(HttpHeaderCredentials)` and `authentication { header(HttpHeaderAuthentication) }`, with the corresponding imports. Do not mix Basic and header auth unless the server genuinely supports both and you understand the chosen scheme.
 
-## 18. Phân loại lỗi thường gặp
+## 18. Common Errors Classified
 
-| Lỗi cấu hình | Hậu quả | Cách sửa |
+| Configuration Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Password/token trong source | Secret vào Git và có thể bị nhân bản | Di chuyển sang user properties/CI secrets và rotate token bị lộ |
-| Chỉ thêm `.gitignore` sau khi đã commit secret | Secret vẫn còn trong history | Thu hồi secret, đánh giá phạm vi lộ, xử lý Git history theo policy |
-| Dùng `-Ppassword=value` | Secret có thể nằm trên process command line | Dùng `ORG_GRADLE_PROJECT_*` hoặc user gradle.properties |
-| Repo private đặt `http://` | Nguy cơ nghe lén và thay thế artifact | Chuyển HTTPS/truststore đáng tin |
-| Dùng Basic cho endpoint Bearer-only | HTTP 401/404 | Dùng HttpHeaderCredentials/Authentication đúng tài liệu |
-| Biến env sai chữ hoa/thường | Gradle báo missing property | Khớp đúng `name` và hậu tố property |
-| Repo cho project deps không có trong pluginManagement | Plugin resolve fail | Khai báo plugin repository ở Settings |
-| Credential read dùng để publish | Thường thiếu write permission | Token publish riêng, least privilege |
-| Không lọc internal group | Tên artifact nội bộ có thể bị hỏi ở public Maven | Lọc group hoặc dùng exclusiveContent |
-| Lạm dụng `--debug`/env dump | Có thể lộ credentials trong log | Chẩn đoán an toàn, redact, hạn chế truy cập log |
-| `help` thành công nên nghĩ auth đã đúng | Private repository có thể chưa được dùng | Thử resolve module thật |
-| Token hết hạn | Build CI fail đột ngột | Quy trình rotate và giám sát thời hạn |
-| Token quyền quá rộng | Tăng hậu quả khi lộ | Token read/write tách biệt theo job |
-| Dùng cache công cộng chứa file cấu hình bí mật | Nguy cơ secret lộ qua cache | Không cache file secret; rà soát paths/permissions |
-| Dùng token production trên PR từ fork | Code không tin cậy có thể lấy token | Protected job/environment và không cấp secret |
-| Hạ TLS verification để sửa PKIX | Mất bảo vệ kênh truyền | Sửa CA, truststore và proxy đúng cách |
+| Password/token in source | Secret enters Git and can be duplicated | Move to user properties/CI secrets and rotate exposed token |
+| Only adding `.gitignore` after committing secret | Secret remains in Git history | Revoke secret, assess exposure scope, clean Git history per policy |
+| Passing `-Ppassword=value` | Secret may appear on process command line | Use `ORG_GRADLE_PROJECT_*` or user `gradle.properties` |
+| Private repo configured with `http://` | Risk of eavesdropping and artifact tampering | Switch to HTTPS with trusted truststore |
+| Using Basic for Bearer-only endpoint | HTTP 401/404 | Use `HttpHeaderCredentials`/`Authentication` per docs |
+| Wrong casing in env var | Gradle reports missing property | Match exact `name` and property suffix |
+| Project deps repo missing from `pluginManagement` | Plugin resolution fails | Declare plugin repository in Settings |
+| Using read credential to publish | Usually lacks write permission | Separate publish token, least privilege |
+| Not filtering internal group | Internal artifact names may be queried on public Maven | Filter group or use `exclusiveContent` |
+| Overusing `--debug`/env dumps | Can expose credentials in logs | Diagnose safely, redact, restrict log access |
+| `help` succeeds so assuming auth works | Private repository might not have been hit yet | Test resolving an actual module |
+| Expired token | CI builds fail suddenly | Establish rotation and expiration monitoring |
+| Overly broad token permissions | Amplifies impact of compromise | Separate read/write tokens per job |
+| Using public cache holding secret config files | Risk of secret leaking via cache | Never cache secret files; audit paths/permissions |
+| Exposing production tokens on fork PRs | Untrusted code can steal tokens | Protected jobs/environments and withhold secrets |
+| Weakening TLS verification to fix PKIX | Loses transport security | Fix CA, truststore, and proxy properly |
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-**Câu 1:** Repo khai báo `name = "corpArtifacts"` và `credentials(PasswordCredentials::class)`. Gradle tìm properties nào?
+**Q1:** A repo declares `name = "corpArtifacts"` and `credentials(PasswordCredentials::class)`. Which properties does Gradle look up?
 
-**Đáp án:** `corpArtifactsUsername` và `corpArtifactsPassword`. Với CI, dùng `ORG_GRADLE_PROJECT_corpArtifactsUsername` và `ORG_GRADLE_PROJECT_corpArtifactsPassword`.
+**Answer:** `corpArtifactsUsername` and `corpArtifactsPassword`. In CI, use `ORG_GRADLE_PROJECT_corpArtifactsUsername` and `ORG_GRADLE_PROJECT_corpArtifactsPassword`.
 
-**Câu 2:** Có một token, nhất thiết dùng HttpHeaderCredentials không?
+**Q2:** If you have a token, must you always use `HttpHeaderCredentials`?
 
-**Đáp án:** Không. Nếu server chấp nhận token như password trong HTTP Basic, dùng PasswordCredentials. Nếu server yêu cầu `Authorization: Bearer ...` hoặc `Private-Token`, dùng HttpHeaderCredentials đúng format.
+**Answer:** No. If the server accepts the token as the password in HTTP Basic, use `PasswordCredentials`. If the server requires `Authorization: Bearer ...` or `Private-Token`, use `HttpHeaderCredentials` in the right format.
 
-**Câu 3:** Tải dependency bằng project `repositories` thành công nhưng plugin nội bộ báo không thấy. Vì sao?
+**Q3:** Downloading dependencies with project `repositories` works, yet an internal plugin reports not found. Why?
 
-**Đáp án:** Plugin resolution dùng Settings `pluginManagement.repositories`, không dùng project dependency repositories.
+**Answer:** Plugin resolution uses Settings `pluginManagement.repositories`, not project dependency repositories.
 
-**Câu 4:** Có nên đặt password trong repo root `gradle.properties` rồi thêm file vào `.gitignore`?
+**Q4:** Should you put passwords in the repo root `gradle.properties` and add the file to `.gitignore`?
 
-**Đáp án:** Không nên. Nếu file đã track hoặc từng commit, `.gitignore` không gỡ secret khỏi history. Dùng Gradle User Home hoặc CI secret store.
+**Answer:** No. If the file is tracked or ever committed, `.gitignore` does not remove secrets from history. Use Gradle User Home or a CI secret store.
 
-**Câu 5:** Lệnh `./gradlew help` thành công có chứng minh private Maven auth không?
+**Q5:** Does `./gradlew help` succeeding prove private Maven auth works?
 
-**Đáp án:** Chưa chắc. `help` có thể không resolve private library. Thử configuration/module thật khi đã có endpoint và quyền phù hợp.
+**Answer:** Not necessarily. `help` might not resolve the private library. Test an actual configuration/module once the endpoint and permissions are ready.
 
-**Câu 6:** Gradle báo 403 khi publish nhưng download vẫn được. Có nên đổi thành token quản trị toàn quyền?
+**Q6:** Gradle reports 403 when publishing while downloads work. Should you switch to a full-admin token?
 
-**Đáp án:** Không. Xác định policy/ACL, cấp token ghi tối thiểu cho publishing job, tách khỏi token đọc.
+**Answer:** No. Check policies/ACLs and issue a minimal write token for the publishing job, separate from the read token.
 
-**Câu 7:** Vì sao chỉ dùng `mavenCentral()` trước private Maven có thể gây vấn đề?
+**Q7:** Why can simply putting `mavenCentral()` before a private Maven repo cause issues?
 
-**Đáp án:** Một số request artifact nội bộ có thể gửi tên dependency đến public repo, tăng dependency confusion và rò rỉ thông tin. Cần content filters hoặc exclusiveContent.
+**Answer:** Some requests for internal artifacts can send dependency names to the public repo, increasing dependency confusion and information leakage. Use content filters or `exclusiveContent`.
 
-**Câu 8:** `ORG_GRADLE_PROJECT_corpMavenPASSWORD` đúng chưa?
+**Q8:** Is `ORG_GRADLE_PROJECT_corpMavenPASSWORD` correct?
 
-**Đáp án:** Chưa. Với repo `corpMaven`, hậu tố phải là `Password`: `ORG_GRADLE_PROJECT_corpMavenPassword`.
+**Answer:** No. For repo `corpMaven`, the suffix must be `Password`: `ORG_GRADLE_PROJECT_corpMavenPassword`.
 
-**Câu 9:** Kho chỉ có HTTP và yêu cầu token. Có nên bật `isAllowInsecureProtocol`?
+**Q9:** A repository only has HTTP and requires a token. Should you enable `isAllowInsecureProtocol`?
 
-**Đáp án:** Không. Cần HTTPS/TLS endpoint tin cậy, thay vì gửi token qua HTTP thuần.
+**Answer:** No. Use a trusted HTTPS/TLS endpoint rather than sending tokens over plaintext HTTP.
 
-**Câu 10:** Gradle Wrapper tải distribution riêng bị 401. Thêm PasswordCredentials vào project repositories có giúp không?
+**Q10:** The Gradle Wrapper gets 401 downloading a private distribution. Does adding `PasswordCredentials` to project repositories help?
 
-**Đáp án:** Không. Wrapper download xảy ra trước khi project build script được đánh giá; nó có cơ chế xác thực riêng.
+**Answer:** No. Wrapper download occurs before project build scripts are evaluated; it has its own authentication mechanism.
 
-## 20. Checklist áp dụng trong dự án
+## 20. Project Application Checklist
 
-1. Xác định đang resolve project dependency, plugin, publish hay Wrapper.
-2. Dùng HTTPS URL và tên repo ổn định trong source, ví dụ `corpMaven`.
-3. Chọn PasswordCredentials hoặc HttpHeaderCredentials theo scheme server.
-4. Đặt giá trị bí mật ngoài source: user gradle.properties có quyền file phù hợp hoặc CI secret store.
-5. Với named credentials, kiểm tra chính xác property names theo repo name.
-6. Không log secret và không truyền trực tiếp qua `-P`, `-D`, URL hoặc command line.
-7. Dùng group filter/exclusiveContent khi cần để ngăn hỏi sai repository.
-8. Cấp riêng token read và write, hạn chế CI job/branch/environment sử dụng.
-9. Chạy Gradle Wrapper, kiểm tra cấu hình rồi resolve dependency có thật.
-10. Nếu lỗi, phân loại HTTP status, repo scope, group/version, cert/proxy và token rights.
-11. Rà soát cache/log/artifact tránh chứa credential; rotate token khi nghi lộ.
-12. Đối chiếu tài liệu đúng phiên bản Gradle Wrapper trước khi thay đổi API hoặc security settings.
+1. Identify whether you are resolving project dependencies, plugins, publishing, or the Wrapper.
+2. Use HTTPS URLs and stable repo names in source, e.g., `corpMaven`.
+3. Choose `PasswordCredentials` or `HttpHeaderCredentials` per the server's scheme.
+4. Keep secret values outside source: user `gradle.properties` with proper file permissions or a CI secret store.
+5. With named credentials, verify exact property names matching the repo name.
+6. Never log secrets and never pass them directly via `-P`, `-D`, URLs, or command lines.
+7. Use group filters/`exclusiveContent` when needed to avoid querying the wrong repository.
+8. Issue separate read and write tokens, restricting which CI jobs/branches/environments use them.
+9. Run the Gradle Wrapper, verify configuration, and test resolving a real dependency.
+10. On errors, classify by HTTP status, repo scope, group/version, certs/proxy, and token rights.
+11. Audit caches/logs/artifacts to ensure no credentials are present; rotate tokens if exposure is suspected.
+12. Check documentation matching your exact Gradle Wrapper version before changing APIs or security settings.
 
-**Quy tắc nhớ nhanh:**
+**Quick cheat sheet:**
 
 ~~~text
-Source:      URL HTTPS + repository name + credentials(TYPE) + filters
-Secret:      GRADLE_USER_HOME/gradle.properties hoặc CI secret store
+Source:      HTTPS URL + repository name + credentials(TYPE) + filters
+Secret:      GRADLE_USER_HOME/gradle.properties or CI secret store
 Basic:       <repoName>Username + <repoName>Password
 HTTP Header: <repoName>AuthHeaderName + <repoName>AuthHeaderValue
 CI:          ORG_GRADLE_PROJECT_<propertyName>
-Không làm:   hard-code secret / echo token / truyền token qua -P
+Never do:    hardcode secrets / echo tokens / pass tokens via -P
 ~~~
 
-## 21. Tài liệu chính thức
+## 21. Official References
 
 - Gradle — Securing Repositories: https://docs.gradle.org/current/userguide/securing_repositories.html
 - Gradle — Supported Repository Protocols / HTTP(S) Authentication: https://docs.gradle.org/current/userguide/supported_repository_protocols.html
@@ -977,4 +977,4 @@ Không làm:   hard-code secret / echo token / truyền token qua -P
 - Gradle — HttpHeaderCredentials API: https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.credentials/-http-header-credentials/
 - Gradle — Configuration Cache Requirements: https://docs.gradle.org/current/userguide/configuration_cache_requirements.html
 
-Những liên kết `current` theo phiên bản Gradle mới nhất tại thời điểm truy cập. Đối với repository thực tế, luôn kiểm tra **phiên bản Gradle Wrapper** và yêu cầu của repository manager/CI đang sử dụng.
+These `current` links reflect the latest Gradle version at the time of access. For real repositories, always check your **Gradle Wrapper version** and the requirements of your repository manager/CI in use.

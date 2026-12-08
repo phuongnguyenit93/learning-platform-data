@@ -1,86 +1,86 @@
-# Tự biên dịch và chạy chương trình Java bằng dòng lệnh
+# Compiling and Running Java Programs Manually via the Command Line
 
-Khi làm việc với Java, IDE thường giúp tạo cấu trúc dự án, biên dịch mã nguồn và chạy chương trình chỉ bằng một nút bấm. Tuy nhiên, phía sau thao tác đó vẫn là các công cụ dòng lệnh của JDK. Hiểu cách gọi những công cụ này giúp bạn nắm rõ chương trình đi từ tệp mã nguồn đến lúc chạy trên JVM như thế nào, tự kiểm tra môi trường Java và xử lý lỗi khi IDE hoặc build tool báo lỗi.
+When working with Java, an IDE often helps create project structures, compile source code, and run programs with a single button click. Behind those actions, however, are still the JDK command-line tools. Understanding how to invoke these tools helps you grasp how a program goes from source files to running on the JVM, inspect your Java environment yourself, and troubleshoot errors reported by an IDE or build tool.
 
-Quy trình cơ bản có ba phần:
+The basic workflow has three parts:
 
 ```text
-Tệp mã nguồn .java
+.java source file
        |
        | javac
        v
-Tệp bytecode .class
+.class bytecode file
        |
        | java
        v
-JVM nạp và thực thi chương trình
+JVM loads and executes the program
 ```
 
-`javac` là trình biên dịch đi kèm JDK. Nó đọc mã nguồn Java và tạo bytecode trong các tệp `.class`. Lệnh `java` khởi chạy JVM, nạp lớp có phương thức `main` và bắt đầu thực thi chương trình. Hai lệnh này thường được dùng riêng biệt: biên dịch trước, sau đó chạy kết quả vừa biên dịch.
+`javac` is the compiler bundled with the JDK. It reads Java source code and produces bytecode in `.class` files. The `java` command launches the JVM, loads the class containing the `main` method, and begins executing the program. These two commands are typically used separately: compile first, then run the compiled output.
 
-## 1. Chuẩn bị JDK và kiểm tra môi trường
+## 1. Preparing the JDK and Checking the Environment
 
-Bạn cần cài **JDK (Java Development Kit)** để biên dịch chương trình. JDK cung cấp trình chạy Java cùng các công cụ phát triển như `javac` và `jar`. JVM là thành phần thực thi bytecode; thư viện chuẩn Java cung cấp các lớp mà chương trình có thể sử dụng.
+You need to install a **JDK (Java Development Kit)** to compile programs. The JDK provides the Java runtime launcher along with development tools such as `javac` and `jar`. The JVM is the component that executes bytecode; the Java standard library provides classes your program can use.
 
-Một máy chỉ có môi trường chạy Java có thể thực thi ứng dụng đã biên dịch nhưng chưa chắc có `javac`. Vì vậy, khi học cách tự biên dịch, hãy kiểm tra rằng bạn đang dùng JDK.
+A machine that only has a Java runtime environment can execute already-compiled applications, but it may not have `javac`. Therefore, when learning to compile manually, verify that you are using a JDK.
 
-Mở Terminal, PowerShell hoặc Command Prompt và chạy:
+Open Terminal, PowerShell, or Command Prompt and run:
 
 ```shell
 java -version
 javac -version
 ```
 
-Lệnh đầu tiên hiển thị phiên bản Java runtime. Lệnh thứ hai hiển thị phiên bản trình biên dịch. Hai lệnh đều phải chạy thành công. Nếu `java` có kết quả nhưng `javac` báo không tìm thấy lệnh, hãy kiểm tra lại gói JDK đã cài và đường dẫn thực thi.
+The first command displays the Java runtime version. The second displays the compiler version. Both commands must succeed. If `java` returns a result but `javac` reports command not found, double-check the installed JDK package and executable paths.
 
-### `JAVA_HOME` và `PATH`
+### `JAVA_HOME` and `PATH`
 
-Hai biến môi trường thường gặp có vai trò khác nhau:
+Two common environment variables serve different roles:
 
-- `JAVA_HOME` trỏ đến thư mục gốc của JDK, chẳng hạn thư mục cài đặt JDK trên máy. Giá trị này không kết thúc bằng thư mục `bin`.
-- `PATH` chứa các thư mục mà hệ điều hành tìm kiếm khi bạn gõ một lệnh. Đưa thư mục `bin` của JDK vào `PATH` giúp Terminal tìm thấy `java`, `javac` và `jar`.
+- `JAVA_HOME` points to the JDK root directory, such as the JDK installation folder on your machine. This value does not end with the `bin` directory.
+- `PATH` contains directories the operating system searches when you type a command. Adding the JDK's `bin` directory to `PATH` enables the Terminal to find `java`, `javac`, and `jar`.
 
-Ví dụ cấu hình tạm thời trong PowerShell, thay đường dẫn mẫu bằng thư mục JDK thực tế:
+Example temporary setup in PowerShell, replacing the sample path with your actual JDK directory:
 
 ```powershell
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-21'
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 ```
 
-Ví dụ trong shell trên Linux hoặc macOS:
+Example in a shell on Linux or macOS:
 
 ```shell
 export JAVA_HOME=/path/to/jdk
 export PATH="$JAVA_HOME/bin:$PATH"
 ```
 
-Các lệnh trên chỉ thay đổi môi trường của cửa sổ Terminal hiện tại. Muốn giữ cấu hình sau khi mở cửa sổ mới, hãy cập nhật biến môi trường trong phần cài đặt của hệ điều hành hoặc tệp cấu hình shell tương ứng. Sau khi thay đổi, mở Terminal mới và chạy lại hai lệnh kiểm tra phiên bản.
+The commands above only modify the environment of the current Terminal window. To persist configuration across new windows, update the environment variables in your operating system settings or the corresponding shell configuration file. After changing them, open a new Terminal and run both version-check commands again.
 
-Nếu máy có nhiều bản JDK, hãy kiểm tra chính xác tệp thực thi mà Terminal đang chọn. Trong PowerShell có thể dùng:
+If your machine has multiple JDKs installed, check the exact executables your Terminal selects. In PowerShell you can use:
 
 ```powershell
 Get-Command java, javac | Select-Object Name, Source
 ```
 
-Trong Command Prompt của Windows:
+In Windows Command Prompt:
 
 ```bat
 where java
 where javac
 ```
 
-Trong Linux hoặc macOS:
+On Linux or macOS:
 
 ```shell
 command -v java
 command -v javac
 ```
 
-Nếu `java` và `javac` đến từ hai thư mục JDK khác nhau, hãy sắp xếp lại `PATH` để cả hai lệnh sử dụng cùng một bộ công cụ phù hợp với dự án.
+If `java` and `javac` come from two different JDK directories, reorder `PATH` so both commands use the same toolkit suited to the project.
 
-## 2. Tạo và biên dịch chương trình Java đầu tiên
+## 2. Creating and Compiling Your First Java Program
 
-Trước tiên, tạo một thư mục làm việc. Trong ví dụ này, mã nguồn nằm trong `src`, còn kết quả biên dịch nằm trong `out`:
+First, create a working directory. In this example, source code lives in `src`, while compilation outputs live in `out`:
 
 ```text
 hello-java/
@@ -89,7 +89,7 @@ hello-java/
 └── out/
 ```
 
-Mở Terminal tại thư mục `hello-java`. Tạo hai thư mục nếu chúng chưa tồn tại.
+Open a Terminal in the `hello-java` directory. Create both directories if they do not already exist.
 
 PowerShell:
 
@@ -97,13 +97,13 @@ PowerShell:
 New-Item -ItemType Directory -Force src, out | Out-Null
 ```
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ```shell
 mkdir -p src out
 ```
 
-Tạo tệp `src/Hello.java` với nội dung:
+Create the file `src/Hello.java` with the following contents:
 
 ```java
 public class Hello {
@@ -113,84 +113,84 @@ public class Hello {
 }
 ```
 
-Tên tệp là `Hello.java` vì lớp public cấp cao nhất có tên `Hello`. Trong Java, tên tệp phải khớp chính xác với tên lớp public đó, bao gồm chữ hoa và chữ thường.
+The file is named `Hello.java` because the top-level public class is named `Hello`. In Java, the filename must match the name of that public class exactly, including uppercase and lowercase letters.
 
-Phương thức `main` là điểm bắt đầu quen thuộc của một ứng dụng Java độc lập:
+The `main` method is the familiar starting point of a standalone Java application:
 
 ```java
 public static void main(String[] args)
 ```
 
-- `public`: JVM có thể truy cập phương thức này để khởi chạy chương trình.
-- `static`: JVM gọi phương thức mà không cần tạo đối tượng từ lớp `Hello`.
-- `void`: phương thức không trả về giá trị.
-- `String[] args`: mảng chứa các đối số dòng lệnh truyền cho chương trình.
+- `public`: the JVM can access this method to start the program.
+- `static`: the JVM invokes the method without creating an instance of the `Hello` class.
+- `void`: the method does not return a value.
+- `String[] args`: an array containing command-line arguments passed to the program.
 
-### Biên dịch bằng `javac`
+### Compiling with `javac`
 
-Từ thư mục gốc `hello-java`, chạy:
+From the root `hello-java` directory, run:
 
 ```shell
 javac -encoding UTF-8 -d out src/Hello.java
 ```
 
-Ý nghĩa các thành phần:
+Meaning of the components:
 
-- `javac`: gọi trình biên dịch Java.
-- `-encoding UTF-8`: đọc tệp mã nguồn theo bảng mã UTF-8. Tùy chọn này hữu ích khi mã nguồn có tiếng Việt hoặc ký tự ngoài ASCII.
-- `-d out`: đặt các tệp `.class` được tạo ra trong thư mục `out`.
-- `src/Hello.java`: đường dẫn đến tệp mã nguồn cần biên dịch.
+- `javac`: invokes the Java compiler.
+- `-encoding UTF-8`: reads the source file using UTF-8 encoding. This option is useful when the source code contains Vietnamese or non-ASCII characters.
+- `-d out`: places the generated `.class` files in the `out` directory.
+- `src/Hello.java`: path to the source file to compile.
 
-Nếu biên dịch thành công, `javac` thường không in thông báo nào. Kiểm tra thư mục `out`, bạn sẽ thấy:
+If compilation succeeds, `javac` normally prints no output. Checking the `out` directory, you will see:
 
 ```text
 out/
 └── Hello.class
 ```
 
-`Hello.class` chứa bytecode mà JVM có thể nạp. Đây không phải mã nguồn Java để tiếp tục chỉnh sửa trực tiếp.
+`Hello.class` contains bytecode that the JVM can load. It is not Java source code meant to be edited directly.
 
-### Chạy bằng `java`
+### Running with `java`
 
-Tiếp tục đứng tại thư mục `hello-java`, chạy:
+Remaining in the `hello-java` directory, run:
 
 ```shell
 java -cp out Hello
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào Java!
 ```
 
-Ở đây:
+Here:
 
-- `java` khởi chạy môi trường thực thi Java.
-- `-cp out` đặt thư mục `out` vào classpath để JVM tìm các lớp đã biên dịch.
-- `Hello` là tên lớp cần khởi chạy.
+- `java` launches the Java runtime environment.
+- `-cp out` puts the `out` directory on the classpath so the JVM finds compiled classes.
+- `Hello` is the name of the class to launch.
 
-Tên lớp được truyền cho `java` không có phần mở rộng `.class`, cũng không phải đường dẫn `out/Hello.class`. JVM tìm lớp dựa trên tên lớp và classpath.
+The class name passed to `java` does not have the `.class` extension, nor is it the path `out/Hello.class`. The JVM finds the class based on its class name and the classpath.
 
-Khi sửa `Hello.java`, bạn phải biên dịch lại trước khi chạy để chương trình sử dụng bytecode mới. Nếu lệnh biên dịch thất bại nhưng thư mục `out` còn tệp `.class` từ lần trước, lệnh chạy sau đó có thể vô tình chạy phiên bản cũ. Khi cần kiểm tra chắc chắn, hãy xóa hoặc tạo lại thư mục đầu ra rồi biên dịch lại.
+When you modify `Hello.java`, you must recompile before running so the program uses the new bytecode. If compilation fails while the `out` directory still holds `.class` files from a previous run, a subsequent run command might accidentally execute the old version. When you need to verify cleanly, delete or recreate the output directory and recompile.
 
-## 3. Biên dịch và chạy lớp có khai báo package
+## 3. Compiling and Running a Class with a Package Declaration
 
-Trong ứng dụng thực tế, các lớp thường được đặt trong package để tổ chức mã nguồn và tránh trùng tên. Khai báo package ở đầu tệp quyết định tên đầy đủ của lớp.
+In real-world applications, classes are typically placed in packages to organize code and avoid name collisions. The package declaration at the top of a file determines the class's fully qualified name.
 
-Tạo tệp `src/com/example/app/Main.java`:
+Create the file `src/com/example/app/Main.java`:
 
 ```java
 package com.example.app;
 
 public class Main {
     public static void main(String[] args) {
-        System.out.println("Chương trình nằm trong package com.example.app");
+        System.out.println("The program is in package com.example.app");
     }
 }
 ```
 
-Cấu trúc thư mục nguồn tương ứng:
+Corresponding source directory structure:
 
 ```text
 src/
@@ -200,13 +200,13 @@ src/
             └── Main.java
 ```
 
-Từ thư mục gốc dự án, biên dịch:
+From the project root directory, compile:
 
 ```shell
 javac -encoding UTF-8 -d out src/com/example/app/Main.java
 ```
 
-Sau khi biên dịch, cấu trúc đầu ra là:
+After compiling, the output structure is:
 
 ```text
 out/
@@ -216,21 +216,21 @@ out/
             └── Main.class
 ```
 
-Tùy chọn `-d out` yêu cầu trình biên dịch tạo cấu trúc thư mục package trong `out`. Khi chạy, dùng tên đầy đủ của lớp, gồm package và tên lớp:
+The `-d out` option tells the compiler to create the package directory structure inside `out`. When running, use the fully qualified class name, consisting of the package and class name:
 
 ```shell
 java -cp out com.example.app.Main
 ```
 
-Class path phải trỏ đến **thư mục gốc của cây package** là `out`, không trỏ thẳng vào `out/com/example/app`. JVM sẽ ghép tên đầy đủ `com.example.app.Main` với classpath để tìm `com/example/app/Main.class`.
+The classpath must point to the **root directory of the package tree**, which is `out`, rather than pointing directly to `out/com/example/app`. The JVM combines the fully qualified name `com.example.app.Main` with the classpath to locate `com/example/app/Main.class`.
 
-## 4. Biên dịch nhiều lớp có quan hệ với nhau
+## 4. Compiling Multiple Interdependent Classes
 
-Một chương trình thường gồm nhiều lớp. Khi một lớp sử dụng lớp khác, trình biên dịch phải tìm được mã nguồn hoặc bytecode của lớp được tham chiếu.
+A program usually consists of multiple classes. When one class uses another, the compiler must be able to find the source code or bytecode of the referenced class.
 
-Giả sử ứng dụng có ba lớp sau.
+Suppose the application has the following three classes.
 
-Tệp `src/com/example/model/User.java`:
+File `src/com/example/model/User.java`:
 
 ```java
 package com.example.model;
@@ -248,7 +248,7 @@ public class User {
 }
 ```
 
-Tệp `src/com/example/service/GreetingService.java`:
+File `src/com/example/service/GreetingService.java`:
 
 ```java
 package com.example.service;
@@ -257,12 +257,12 @@ import com.example.model.User;
 
 public class GreetingService {
     public String greet(User user) {
-        return "Xin chào, " + user.getName() + "!";
+        return "Hello, " + user.getName() + "!";
     }
 }
 ```
 
-Tệp `src/com/example/app/Main.java`:
+File `src/com/example/app/Main.java`:
 
 ```java
 package com.example.app;
@@ -279,9 +279,9 @@ public class Main {
 }
 ```
 
-### Cách 1: liệt kê các tệp nguồn
+### Method 1: Listing the Source Files
 
-Bạn có thể truyền tất cả tệp cần biên dịch vào cùng một lệnh:
+You can pass all files to be compiled in a single command:
 
 ```shell
 javac -encoding UTF-8 -d out \
@@ -290,76 +290,76 @@ javac -encoding UTF-8 -d out \
   src/com/example/app/Main.java
 ```
 
-Ký tự `\` ở cuối dòng là cách nối dòng trong shell Linux/macOS. Trong PowerShell, có thể viết lệnh trên thành một dòng hoặc dùng dấu backtick để nối dòng. Việc truyền ba đường dẫn trên một dòng hoạt động trên cả hai môi trường:
+The `\` at the end of a line is line continuation in Linux/macOS shells. In PowerShell, you can write the command on one line or use the backtick character for line continuation. Passing all three paths on a single line works in both environments:
 
 ```shell
 javac -encoding UTF-8 -d out src/com/example/model/User.java src/com/example/service/GreetingService.java src/com/example/app/Main.java
 ```
 
-Chạy lớp chính:
+Run the main class:
 
 ```shell
 java -cp out com.example.app.Main
 ```
 
-Kết quả:
+Output:
 
 ```text
-Xin chào, Lan!
+Hello, Lan!
 ```
 
-### Cách 2: khai báo nơi tìm mã nguồn bằng `-sourcepath`
+### Method 2: Declaring Where to Find Source Code with `-sourcepath`
 
-Khi dự án có nhiều tệp, bạn có thể chỉ định thư mục gốc mã nguồn để `javac` tìm các lớp phụ thuộc cần thiết:
+When a project has many files, you can specify the source root directory so `javac` can locate required dependent classes:
 
 ```shell
 javac -encoding UTF-8 -sourcepath src -d out src/com/example/app/Main.java
 ```
 
-`-sourcepath src` cho trình biên dịch biết rằng mã nguồn được tổ chức bên dưới thư mục `src`. Khi biên dịch `Main.java`, `javac` có thể tìm `User.java` và `GreetingService.java` theo package tương ứng.
+`-sourcepath src` tells the compiler that source code is organized under the `src` directory. When compiling `Main.java`, `javac` can locate `User.java` and `GreetingService.java` according to their respective packages.
 
-`-sourcepath` chỉ chỉ ra nơi tìm **mã nguồn**. Nó không thay thế classpath dùng để tìm các lớp đã biên dịch hoặc thư viện JAR. Khi dự án sử dụng thư viện bên ngoài, bạn vẫn cần cấu hình classpath phù hợp.
+`-sourcepath` only indicates where to look for **source code**. It does not replace the classpath used to find compiled classes or JAR libraries. When a project uses external libraries, you still need to configure the appropriate classpath.
 
-## 5. Hiểu và sử dụng classpath
+## 5. Understanding and Using the Classpath
 
-Classpath là danh sách vị trí mà trình biên dịch hoặc JVM tìm kiếm lớp và tài nguyên. Một mục trong classpath thường là:
+The classpath is a list of locations where the compiler or JVM searches for classes and resources. An entry on the classpath is typically:
 
-- Thư mục gốc chứa các thư mục package và tệp `.class`.
-- Tệp JAR chứa lớp đã biên dịch và tài nguyên.
+- A root directory containing package folders and `.class` files.
+- A JAR file containing compiled classes and resources.
 
-Tùy chọn `-cp` (viết đầy đủ là `-classpath`) dùng để chỉ định classpath cho một lần biên dịch hoặc chạy. Đây là cách rõ ràng để khai báo các phụ thuộc của từng lệnh.
+The `-cp` option (short for `-classpath`) specifies the classpath for a single compilation or execution run. This is an explicit way to declare each command's dependencies.
 
-### Dùng JAR khi biên dịch
+### Using a JAR During Compilation
 
-Giả sử thư viện bên ngoài nằm tại `lib/example-library.jar` và mã nguồn của bạn gọi các lớp trong thư viện đó. Hãy thêm JAR vào classpath khi biên dịch:
+Suppose an external library is located at `lib/example-library.jar` and your source code calls classes in that library. Add the JAR to the classpath when compiling:
 
 ```shell
 javac -encoding UTF-8 -cp "lib/example-library.jar" -d out src/com/example/app/Main.java
 ```
 
-Nếu ứng dụng còn có mã nguồn nội bộ trong `src`, bạn có thể kết hợp `-sourcepath`:
+If the application also has internal source files in `src`, you can combine `-sourcepath`:
 
 ```shell
 javac -encoding UTF-8 -sourcepath src -cp "lib/example-library.jar" -d out src/com/example/app/Main.java
 ```
 
-### Dùng JAR khi chạy
+### Using a JAR at Runtime
 
-JVM cũng cần tìm thấy thư viện tại thời điểm chạy. Classpath khi chạy phải có thư mục chứa bytecode của ứng dụng và các JAR mà ứng dụng sử dụng.
+The JVM also needs to find the library at runtime. The runtime classpath must include the directory containing the application's bytecode as well as the JARs used by the application.
 
-Trên Windows, dấu phân cách giữa các mục classpath là dấu chấm phẩy `;`:
+On Windows, the separator between classpath entries is a semicolon `;`:
 
 ```powershell
 java -cp "out;lib/example-library.jar" com.example.app.Main
 ```
 
-Trên Linux và macOS, dấu phân cách là dấu hai chấm `:`:
+On Linux and macOS, the separator is a colon `:`:
 
 ```shell
 java -cp "out:lib/example-library.jar" com.example.app.Main
 ```
 
-Nếu có nhiều JAR trong một thư mục, Java hỗ trợ ký tự đại diện `*` để đưa các JAR trực tiếp trong thư mục đó vào classpath:
+If there are multiple JARs in a directory, Java supports the wildcard `*` to include all JARs directly inside that directory on the classpath:
 
 Windows:
 
@@ -367,135 +367,135 @@ Windows:
 java -cp "out;lib/*" com.example.app.Main
 ```
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ```shell
 java -cp "out:lib/*" com.example.app.Main
 ```
 
-Ký tự `*` ở đây áp dụng cho các tệp JAR trong `lib`, không tự tìm JAR trong mọi thư mục con.
+The `*` character here applies to JAR files directly inside `lib` and does not automatically search subdirectories.
 
-Khi đã chỉ định `-cp`, hãy khai báo đầy đủ những vị trí cần thiết cho lệnh đó. Không nên dựa vào một biến `CLASSPATH` toàn cục khó kiểm soát, vì nó có thể khiến chương trình chạy được trên máy này nhưng thất bại trên máy khác.
+When specifying `-cp`, declare all required locations for that command explicitly. Avoid relying on a hard-to-control global `CLASSPATH` environment variable, as it can make a program work on one machine while failing on another.
 
-## 6. Một số tùy chọn `javac` hữu ích
+## 6. Useful `javac` Options
 
-Các tùy chọn sau thường xuất hiện trong lệnh biên dịch:
+The following options commonly appear in compilation commands:
 
-| Tùy chọn | Công dụng |
+| Option | Purpose |
 |---|---|
-| `-d <dir>` | Đặt các tệp `.class` vào thư mục đầu ra. |
-| `-cp <path>` | Khai báo nơi tìm các lớp đã biên dịch và thư viện. |
-| `-sourcepath <path>` | Khai báo nơi tìm các tệp mã nguồn phụ thuộc. |
-| `-encoding UTF-8` | Chọn bảng mã dùng để đọc mã nguồn. |
-| `-Xlint:all` | Yêu cầu trình biên dịch hiển thị thêm các cảnh báo phổ biến. |
-| `--release <version>` | Biên dịch theo phiên bản Java mục tiêu, gồm cả giới hạn API của phiên bản đó. |
+| `-d <dir>` | Places `.class` files into the output directory. |
+| `-cp <path>` | Declares where to find compiled classes and libraries. |
+| `-sourcepath <path>` | Declares where to find dependent source files. |
+| `-encoding UTF-8` | Selects the character encoding used to read source code. |
+| `-Xlint:all` | Asks the compiler to display additional common warnings. |
+| `--release <version>` | Compiles for the target Java version, including that version's API boundaries. |
 
-Ví dụ, nếu đang dùng JDK mới nhưng muốn tạo bytecode và chỉ sử dụng API của Java 17:
+For example, if you are using a newer JDK but want to generate bytecode and only use Java 17 APIs:
 
 ```shell
 javac --release 17 -encoding UTF-8 -Xlint:all -d out src/com/example/app/Main.java
 ```
 
-Tùy chọn `--release` có từ JDK 9. Phiên bản mục tiêu phải được JDK đang dùng hỗ trợ. Việc chọn phiên bản mục tiêu cũng cần thống nhất với các thư viện phụ thuộc và môi trường triển khai.
+The `--release` option has been available since JDK 9. The target version must be supported by the JDK in use. Choosing the target version must also align with dependent libraries and the deployment environment.
 
-## 7. Đóng gói lớp đã biên dịch thành JAR có thể chạy
+## 7. Packaging Compiled Classes into a Runnable JAR
 
-Sau khi có các tệp `.class`, bạn có thể dùng công cụ `jar` trong JDK để đóng gói chúng. Với ví dụ có lớp chính `com.example.app.Main`, chạy lệnh sau từ thư mục dự án:
+Once you have `.class` files, you can use the JDK's `jar` tool to package them. With the example having main class `com.example.app.Main`, run the following command from the project directory:
 
 ```shell
 jar --create --file app.jar --main-class com.example.app.Main -C out .
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `--create`: tạo một tệp JAR mới.
-- `--file app.jar`: đặt tên tệp đầu ra là `app.jar`.
-- `--main-class com.example.app.Main`: khai báo lớp chính trong manifest của JAR.
-- `-C out .`: chuyển đến thư mục `out` rồi thêm nội dung của thư mục đó vào JAR.
+- `--create`: creates a new JAR file.
+- `--file app.jar`: names the output file `app.jar`.
+- `--main-class com.example.app.Main`: declares the main class in the JAR's manifest.
+- `-C out .`: changes to the `out` directory and adds its contents to the JAR.
 
-Chạy ứng dụng:
+Run the application:
 
 ```shell
 java -jar app.jar
 ```
 
-Khi dùng `-jar`, JVM đọc lớp chính từ manifest của JAR. Một JAR thông thường chỉ chứa những gì bạn đã đóng gói; lệnh trên không tự gom các thư viện bên ngoài vào trong JAR. Nếu ứng dụng phụ thuộc vào JAR khác, bạn cần đóng gói các phụ thuộc theo một cách phù hợp hoặc khai báo đường dẫn phụ thuộc trong manifest. Đây là một trong những công việc mà build tool thường tự động hóa.
+When using `-jar`, the JVM reads the main class from the JAR's manifest. A standard JAR only contains what you packaged into it; the command above does not automatically bundle external libraries inside the JAR. If the application depends on other JARs, you need to package dependencies appropriately or declare dependency paths in the manifest. This is one of the tasks build tools commonly automate.
 
-## 8. Chạy trực tiếp tệp nguồn với `java`
+## 8. Running a Source File Directly with `java`
 
-Từ Java 11, lệnh `java` hỗ trợ chế độ chạy trực tiếp một tệp nguồn:
+Since Java 11, the `java` command supports a mode to directly launch a single source file:
 
 ```shell
 java src/Hello.java
 ```
 
-Ở chế độ này, bạn không cần gọi `javac` riêng cho ví dụ đơn giản. Lệnh `java` biên dịch và chạy chương trình từ tệp nguồn trong một thao tác. Đây là cách nhanh để thử một đoạn mã độc lập.
+In this mode, you do not need to invoke `javac` separately for a simple example. The `java` command compiles and runs the program from the source file in one operation. This is a quick way to test a standalone snippet.
 
-Tuy nhiên, khi cần quan sát rõ bước biên dịch, tạo thư mục bytecode, tổ chức package, quản lý nhiều tệp nguồn hoặc cấu hình phụ thuộc, hãy dùng quy trình `javac` rồi `java` như các phần trước. Chế độ chạy tệp nguồn không làm mất đi các yêu cầu về phiên bản JDK, package và thư viện mà chương trình sử dụng.
+However, when you need to observe the compilation step clearly, produce a bytecode output directory, organize packages, manage multiple source files, or configure dependencies, use the `javac` then `java` workflow described in the previous sections. Source-file launch mode does not remove requirements around JDK versions, packages, and libraries used by the program.
 
-## 9. Đọc lỗi thường gặp
+## 9. Reading Common Errors
 
-Khi biên dịch hoặc chạy chương trình, hãy xác định lỗi xuất hiện ở bước nào. Lỗi do `javac` thường liên quan đến mã nguồn, đường dẫn nguồn hoặc phụ thuộc lúc biên dịch. Lỗi do `java` thường liên quan đến classpath, lớp chính, phiên bản bytecode hoặc phụ thuộc lúc chạy.
+When compiling or running a program, identify which step produced the error. Errors from `javac` usually relate to source code, source paths, or compile-time dependencies. Errors from `java` usually relate to the classpath, main class, bytecode version, or runtime dependencies.
 
-| Thông báo hoặc biểu hiện | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Message or Symptom | Common Cause | What to Check |
 |---|---|---|
-| `javac` không được nhận diện là lệnh | Chưa cài JDK hoặc thư mục `bin` của JDK chưa có trong `PATH`. | Kiểm tra JDK, `JAVA_HOME`, `PATH` và chạy lại `javac -version`. |
-| `error: file not found` | Đường dẫn tệp nguồn sai hoặc Terminal đang đứng ở thư mục khác. | Chạy lệnh từ thư mục dự án và kiểm tra đường dẫn tương đối. |
-| `class ... is public, should be declared in a file named ...` | Tên tệp không khớp tên lớp public. | Đổi tên tệp hoặc lớp để chúng khớp chính xác. |
-| `cannot find symbol` hoặc `package ... does not exist` | Thiếu tệp nguồn, thiếu thư viện hoặc classpath chưa đúng. | Kiểm tra import, danh sách tệp biên dịch, `-sourcepath` và `-cp`. |
-| `Could not find or load main class` | JVM không tìm thấy lớp cần chạy. | Kiểm tra classpath, tên đầy đủ của lớp và cấu trúc thư mục đầu ra. |
-| `NoClassDefFoundError` | Một lớp cần thiết không có trên classpath tại thời điểm chạy, hoặc lớp không thể khởi tạo do lỗi trước đó. | Kiểm tra classpath lúc chạy và nguyên nhân gốc trong stack trace. |
-| `Main method not found` | Lớp được gọi không có phương thức khởi chạy với chữ ký phù hợp. | Kiểm tra `public static void main(String[] args)` và tên lớp đang chạy. |
-| `UnsupportedClassVersionError` | Runtime đang dùng không hỗ trợ phiên bản bytecode đã biên dịch. | Dùng JDK/runtime tương thích hoặc biên dịch với `--release` phù hợp. |
-| Ký tự tiếng Việt hiển thị sai | Mã nguồn hoặc Terminal đang dùng bảng mã không thống nhất. | Lưu tệp bằng UTF-8, biên dịch với `-encoding UTF-8` và kiểm tra cấu hình Terminal. |
+| `javac` is not recognized as a command | JDK is not installed or the JDK's `bin` directory is missing from `PATH`. | Check JDK, `JAVA_HOME`, `PATH`, and re-run `javac -version`. |
+| `error: file not found` | Incorrect source file path or Terminal is in a different directory. | Run commands from the project directory and check relative paths. |
+| `class ... is public, should be declared in a file named ...` | Filename does not match the public class name. | Rename the file or class so they match exactly. |
+| `cannot find symbol` or `package ... does not exist` | Missing source file, missing library, or incorrect classpath. | Check imports, list of compiled files, `-sourcepath`, and `-cp`. |
+| `Could not find or load main class` | JVM cannot find the class to run. | Check classpath, fully qualified class name, and output directory structure. |
+| `NoClassDefFoundError` | A required class is missing from the runtime classpath, or the class failed initialization due to an earlier error. | Check the runtime classpath and the root cause in the stack trace. |
+| `Main method not found` | Invoked class lacks a launch method with a matching signature. | Check `public static void main(String[] args)` and the class name being run. |
+| `UnsupportedClassVersionError` | Running runtime does not support the compiled bytecode version. | Use a compatible JDK/runtime or compile with an appropriate `--release`. |
+| Vietnamese characters display incorrectly | Source file or Terminal is using mismatched character encodings. | Save files as UTF-8, compile with `-encoding UTF-8`, and check Terminal configuration. |
 
-Một số nguyên tắc giúp tìm lỗi nhanh hơn:
+A few principles help locate errors faster:
 
-1. Đọc thông báo lỗi đầu tiên và vị trí dòng được chỉ ra. Những lỗi phía sau đôi khi chỉ là hệ quả của lỗi đầu tiên.
-2. Kiểm tra thư mục hiện tại trước khi sửa mã nguồn. Đường dẫn tương đối được tính từ thư mục mà Terminal đang đứng.
-3. Phân biệt classpath lúc biên dịch và classpath lúc chạy. Một JAR có thể đã được `javac` nhìn thấy nhưng lại thiếu trong lệnh `java`.
-4. Kiểm tra phiên bản của cả `java` và `javac` khi gặp lỗi tương thích bytecode.
-5. Nếu nghi ngờ đang chạy bytecode cũ, xóa thư mục đầu ra, biên dịch lại và chạy lại.
+1. Read the first error message and its indicated line number. Later errors are sometimes just consequences of the first one.
+2. Check the current directory before editing source code. Relative paths are resolved from the Terminal's current working directory.
+3. Distinguish between compile-time classpath and runtime classpath. A JAR might have been visible to `javac` yet missing in the `java` command.
+4. Check the versions of both `java` and `javac` when encountering bytecode compatibility errors.
+5. If you suspect old bytecode is running, delete the output directory, recompile, and run again.
 
-## 10. Thói quen tốt khi làm việc bằng dòng lệnh
+## 10. Good Habits When Working from the Command Line
 
-- **Chạy lệnh từ thư mục gốc dự án.** Khi đó các đường dẫn như `src/...`, `out` và `lib/...` có ý nghĩa nhất quán.
-- **Tách mã nguồn và kết quả biên dịch.** Đặt mã nguồn trong `src`, bytecode trong `out` hoặc `build`, để dễ kiểm tra và làm sạch.
-- **Biên dịch lại sau khi sửa mã nguồn.** Lệnh `java` chỉ thực thi bytecode hiện có; nó không tự biết tệp `.java` vừa được thay đổi khi bạn chạy theo cách `java -cp ... ClassName`.
-- **Giữ classpath tường minh.** Ghi rõ thư mục đầu ra và thư viện cần thiết trong lệnh để người khác có thể tái hiện cách chạy.
-- **Đồng bộ phiên bản Java.** Phiên bản JDK dùng để biên dịch phải phù hợp với phiên bản runtime ở nơi chương trình được chạy.
-- **Không xem `.class` là mã nguồn.** Khi cần thay đổi hành vi, hãy sửa `.java` rồi biên dịch lại.
-- **Không đưa đầu ra biên dịch vào quản lý phiên bản nếu không có lý do cụ thể.** Thư mục `out` thường là kết quả có thể tạo lại từ mã nguồn và có thể được loại khỏi Git.
-- **Đặt dấu ngoặc kép quanh đường dẫn có khoảng trắng.** Ví dụ: `javac -d "build output" src/Hello.java`.
+- **Run commands from the project root directory.** Paths like `src/...`, `out`, and `lib/...` then retain consistent meanings.
+- **Separate source code from compilation outputs.** Keep source code in `src` and bytecode in `out` or `build` for easier inspection and cleaning.
+- **Recompile after editing source code.** The `java` command executes existing bytecode; it does not automatically detect `.java` modifications when running via `java -cp ... ClassName`.
+- **Keep the classpath explicit.** Clearly state the output directory and required libraries in commands so others can reproduce how to run it.
+- **Align Java versions.** The JDK version used for compiling must match or be compatible with the runtime version where the program runs.
+- **Do not treat `.class` files as source code.** When behavior needs changing, edit `.java` files and recompile.
+- **Do not commit compilation outputs to version control without a specific reason.** The `out` directory is typically reproducible from source code and can be excluded from Git.
+- **Wrap paths containing spaces in quotes.** For example: `javac -d "build output" src/Hello.java`.
 
-## 11. Mối liên hệ với build tool
+## 11. Connection to Build Tools
 
-Tự gọi `javac`, `java` và `jar` giúp bạn hiểu những bước cơ bản mà một dự án Java cần thực hiện. Khi dự án chỉ có một vài lớp, các lệnh thủ công có thể đủ dùng. Khi số lượng lớp, thư viện, môi trường và tác vụ tăng lên, việc ghi nhớ và chạy thủ công từng lệnh trở nên khó duy trì.
+Invoking `javac`, `java`, and `jar` manually helps you understand the fundamental steps a Java project must perform. When a project has only a few classes, manual commands may suffice. As the number of classes, libraries, environments, and tasks grows, remembering and manually running each command becomes hard to maintain.
 
-Build tool như Gradle hoặc Maven tự động hóa những công việc này. Tùy cấu hình dự án, build tool có thể:
+Build tools such as Gradle or Maven automate these tasks. Depending on project configuration, a build tool can:
 
-- Xác định thư mục mã nguồn và tài nguyên.
-- Phát hiện các lớp cần biên dịch và thứ tự phụ thuộc.
-- Tải và đưa thư viện vào classpath.
-- Chọn phiên bản Java hoặc cấu hình tương thích bytecode.
-- Tạo thư mục đầu ra, JAR hoặc các gói phân phối khác.
-- Chạy kiểm thử và báo cáo kết quả.
+- Identify source and resource directories.
+- Discover classes needing compilation and their dependency order.
+- Download and place libraries onto the classpath.
+- Select Java versions or bytecode compatibility settings.
+- Create output directories, JARs, or other distribution packages.
+- Run tests and report results.
 
-Khi một build tool báo lỗi biên dịch, kiến thức về `javac`, classpath, package và bytecode giúp bạn hiểu vấn đề nằm ở mã nguồn hay cấu hình build. Khi một ứng dụng chạy được trong IDE nhưng không chạy được từ Terminal, hãy kiểm tra lại lệnh chạy, thư mục làm việc, classpath và phiên bản Java. Đó cũng là những thành phần mà IDE và build tool phải cấu hình phía sau giao diện của chúng.
+When a build tool reports a compilation error, knowledge of `javac`, classpath, packages, and bytecode helps you tell whether the issue lies in source code or build configuration. When an application runs inside an IDE but fails from the Terminal, re-check the launch command, working directory, classpath, and Java version. Those are the exact pieces an IDE and build tool configure behind their interfaces.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-Thực hiện các bước sau trong một thư mục dự án mới:
+Perform the following steps in a new project directory:
 
-1. Chạy `java -version` và `javac -version`, ghi lại phiên bản hiển thị.
-2. Tạo `src/Hello.java` với một lớp có phương thức `main` in ra một câu tiếng Việt.
-3. Tạo thư mục `out`, sau đó biên dịch bằng `javac -encoding UTF-8 -d out src/Hello.java`.
-4. Kiểm tra rằng `out/Hello.class` đã được tạo.
-5. Chạy bằng `java -cp out Hello` và đối chiếu kết quả.
-6. Chuyển lớp `Hello` vào package `com.example.app`, cập nhật vị trí tệp và biên dịch lại.
-7. Chạy lớp bằng tên đầy đủ `com.example.app.Hello` với classpath trỏ đến thư mục gốc của bytecode.
-8. Tạo thêm một lớp phụ thuộc, biên dịch cả hai lớp hoặc thử dùng `-sourcepath`.
-9. Cố ý bỏ classpath khi chạy, quan sát lỗi, sau đó khôi phục classpath đúng.
-10. Đóng gói các lớp thành JAR có khai báo lớp chính và chạy bằng `java -jar`.
+1. Run `java -version` and `javac -version`, and note the displayed versions.
+2. Create `src/Hello.java` with a class whose `main` method prints a Vietnamese sentence.
+3. Create the `out` directory, then compile with `javac -encoding UTF-8 -d out src/Hello.java`.
+4. Verify that `out/Hello.class` has been created.
+5. Run with `java -cp out Hello` and verify the output.
+6. Move the `Hello` class into package `com.example.app`, update its file location, and recompile.
+7. Run the class by its fully qualified name `com.example.app.Hello` with the classpath pointing to the bytecode root directory.
+8. Create an additional dependent class, compile both classes, or try using `-sourcepath`.
+9. Intentionally omit the classpath when running, observe the error, and then restore the correct classpath.
+10. Package the classes into a JAR declaring a main class and run it with `java -jar`.
 
-Sau bài thực hành, bạn cần giải thích được vì sao phải có JDK để biên dịch, `javac` tạo ra tệp gì, `java` tìm lớp thông qua classpath như thế nào, tên package liên quan ra sao đến cấu trúc thư mục và vì sao một thư viện cần có mặt ở cả bước biên dịch lẫn bước chạy.
+After completing the exercise, you should be able to explain why a JDK is needed to compile, what files `javac` generates, how `java` locates classes via the classpath, how package names relate to directory structure, and why a library needs to be present at both compile time and runtime.

@@ -1,16 +1,16 @@
-# Quyền truy cập thư mục và tránh công khai tài nguyên nội bộ
+# Directory Permissions and Preventing Exposure of Internal Resources
 
-Một ứng dụng chạy trên Apache Tomcat thường chứa nhiều loại tài nguyên: trang JSP, HTML, JavaScript, CSS, file cấu hình, thư viện JAR, class Java, dữ liệu tạm và file người dùng tải lên. Không phải tài nguyên nào được đóng gói trong WAR cũng phải truy cập được bằng URL. Ranh giới giữa **tài nguyên công khai**, **tài nguyên chỉ dùng phía server** và **dữ liệu lưu ngoài WAR** quyết định trực tiếp mức độ an toàn của ứng dụng.
+An application running on Apache Tomcat typically contains many kinds of resources: JSP pages, HTML, JavaScript, CSS, configuration files, JAR libraries, Java classes, temporary data, and user-uploaded files. Not every resource packaged inside a WAR should be reachable via a URL. The boundary between **public resources**, **server-only resources**, and **data stored outside the WAR** directly determines the application's security posture.
 
-Tomcat cung cấp các quy tắc bảo vệ mặc định cho `WEB-INF` và `META-INF`, một DefaultServlet phục vụ nội dung tĩnh, JSP engine và cơ chế gắn thêm WebResourceSet. Tuy nhiên, một file bí mật nằm ở thư mục public, một reverse proxy trỏ nhầm thư mục, hay một servlet tải file với đường dẫn do người dùng cung cấp có thể làm lộ thông tin dù cấu hình Tomcat mặc định vẫn hợp lệ.
+Tomcat provides default protections for `WEB-INF` and `META-INF`, a `DefaultServlet` for static content, a JSP engine, and mechanisms to mount extra `WebResourceSet` sources. Nevertheless, a secret file dropped in a public folder, a mispointed reverse proxy directory, or a download servlet accepting user-controlled file paths can expose sensitive data even when Tomcat's own defaults are intact.
 
-Bài học này tập trung vào **quyền truy cập thư mục và ngăn công khai tài nguyên nội bộ** trong chương *JSP và tài nguyên* của module Tomcat: phân loại nội dung WAR, bố trí JSP/view an toàn, kiểm soát mapping và filesystem, xử lý tài nguyên do JAR đóng gói, giới hạn file upload/download và kiểm thử đường truy cập không mong muốn.
+This lesson focuses on **directory permissions and preventing exposure of internal resources** in the *JSP and Resources* chapter of the Tomcat module: classifying WAR contents, organizing JSP/views securely, controlling mappings and filesystems, handling JAR-packaged resources, securing uploads/downloads, and testing unintended access paths.
 
-## 1. Hiểu đường đi từ URL đến tài nguyên
+## 1. Understanding the Path from URL to Resource
 
-### 1.1. Document root của một web application
+### 1.1. Document Root of a Web Application
 
-Mỗi ứng dụng web có một *context path* và một *document root* (thư mục gốc nội dung hoặc nội dung bên trong WAR). Ví dụ `orders.war` triển khai dưới context path `/orders`:
+Each web application has a *context path* and a *document root* (content root directory or contents inside the WAR). For example, `orders.war` deployed under context path `/orders`:
 
 ```text
 orders.war
@@ -36,7 +36,7 @@ orders.war
     └── context.xml
 ```
 
-Những tài nguyên đặt tại gốc document root hoặc dưới `public/` có thể được ánh xạ tới URL như:
+Resources placed at the document root or under `public/` map to URLs such as:
 
 ```text
 GET /orders/index.html
@@ -45,52 +45,52 @@ GET /orders/public/images/logo.svg
 GET /orders/checkout.jsp
 ```
 
-Tùy servlet mapping, file tĩnh thường được DefaultServlet phục vụ; request tới `*.jsp` được Jasper/JSP servlet xử lý. Điều này không có nghĩa mọi file trong document root đều được phát ra: container bắt buộc bảo vệ những đường dẫn đặc biệt như `/WEB-INF` và `/META-INF`.
+Depending on servlet mappings, static files are usually served by `DefaultServlet` while `*.jsp` requests are handled by Jasper/JSP servlet. That does not mean everything inside the document root is exposed: the container strictly protects special paths such as `/WEB-INF` and `/META-INF`.
 
-### 1.2. Bảng phân loại nội dung
+### 1.2. Content Classification Table
 
-| Vị trí hoặc loại nội dung | Truy cập HTTP trực tiếp? | Cách sử dụng đúng |
+| Location or Content Type | Direct HTTP Access? | Proper Usage |
 |---|---|---|
-| `/public/css/site.css` | Có, nếu app cho phép | Asset tĩnh công khai |
-| `/index.html` | Có, nếu không bị chặn | Landing page công khai |
-| `/checkout.jsp` | Có thể gọi trực tiếp và chạy JSP | Chỉ dùng cho trang chủ đích công khai |
-| `/WEB-INF/views/checkout.jsp` | Không được trả trực tiếp | Servlet/controller `forward()` tới JSP |
-| `/WEB-INF/web.xml` | Không | Container đọc deployment descriptor |
-| `/WEB-INF/classes/*.class` | Không | Classloader của ứng dụng |
-| `/WEB-INF/classes/application.properties` | Không qua DefaultServlet chuẩn | Framework hoặc code phía server đọc |
-| `/WEB-INF/lib/*.jar` | Không | Thư viện của ứng dụng |
-| `/META-INF/context.xml` của WAR | Không | Metadata/cấu hình Context theo chính sách deploy |
-| `JAR!/META-INF/resources/...` | **Có thể có!** | Asset tĩnh/JSP do JAR công khai theo Servlet spec |
-| `$CATALINA_BASE/conf/server.xml` | Không nên thuộc document root | Cấu hình server bên ngoài ứng dụng |
-| `$CATALINA_BASE/logs/`, `work/`, `temp/` | Không được map làm public | Log, JSP biên dịch, dữ liệu tạm |
-| File upload của người dùng | Không mặc định | Kho dữ liệu riêng + endpoint có phân quyền |
+| `/public/css/site.css` | Yes, if app allows | Public static asset |
+| `/index.html` | Yes, if unrestricted | Public landing page |
+| `/checkout.jsp` | Directly callable and executes JSP | Use only for intentionally public entry pages |
+| `/WEB-INF/views/checkout.jsp` | Never served directly | Servlet/controller calls `forward()` to JSP |
+| `/WEB-INF/web.xml` | No | Container reads deployment descriptor |
+| `/WEB-INF/classes/*.class` | No | Application classloader |
+| `/WEB-INF/classes/application.properties` | No via standard `DefaultServlet` | Read by frameworks or server-side code |
+| `/WEB-INF/lib/*.jar` | No | Application libraries |
+| WAR's `/META-INF/context.xml` | No | Context metadata/config per deployment policy |
+| `JAR!/META-INF/resources/...` | **Potentially yes!** | Static assets/JSPs published by JAR per Servlet spec |
+| `$CATALINA_BASE/conf/server.xml` | Must never be in document root | Server configuration outside the application |
+| `$CATALINA_BASE/logs/`, `work/`, `temp/` | Must never be mapped publicly | Logs, compiled JSPs, temporary data |
+| User-uploaded files | Never by default | Separate storage + authorized endpoint |
 
-Chú ý: **không thể quyết định file có công khai hay không chỉ dựa vào đuôi file**. Một file tên `private.json` dưới `/public/` có thể được phục vụ như asset bình thường; một file `report.jsp` dưới `/WEB-INF/views/` lại không được truy cập trực tiếp.
+Note: **you cannot decide whether a file is public purely by filename extension**. A file named `private.json` under `/public/` can be served like any static asset; a file `report.jsp` under `/WEB-INF/views/` cannot be requested directly.
 
-### 1.3. Các bước xử lý request liên quan tài nguyên
+### 1.3. Request Handling Steps for Resources
 
 ```mermaid
 flowchart TD
-    A[HTTP request tới /orders/...] --> B[Connector, Host, Context]
-    B --> C{Đường dẫn được bảo vệ đặc biệt?}
-    C -->|WEB-INF / META-INF trực tiếp| D[Không phục vụ nội dung cho client]
-    C -->|Đường dẫn khác| E[Servlet mapping, filter, security constraint]
-    E --> F{Mapping được chọn}
-    F -->|JSP servlet| G[Biên dịch/chạy JSP]
-    F -->|DefaultServlet| H[Phục vụ static resource nếu hợp lệ]
-    F -->|Ứng dụng tự viết| I[Controller / download endpoint]
-    I --> J{Đã xác thực và phân quyền?}
-    J -->|Có| K[Truy xuất dữ liệu có kiểm soát]
-    J -->|Không| L[Từ chối truy cập]
+    A[HTTP request to /orders/...] --> B[Connector, Host, Context]
+    B --> C{Specially protected path?}
+    C -->|Direct WEB-INF / META-INF| D[Do not serve contents to client]
+    C -->|Other paths| E[Servlet mapping, filters, security constraints]
+    E --> F{Selected mapping}
+    F -->|JSP servlet| G[Compile/execute JSP]
+    F -->|DefaultServlet| H[Serve static resource if valid]
+    F -->|Custom app servlet| I[Controller / download endpoint]
+    I --> J{Authenticated and authorized?}
+    J -->|Yes| K[Controlled data retrieval]
+    J -->|No| L[Deny access]
 ```
 
-Đây là sơ đồ khái quát. Container còn áp dụng URL normalization, welcome-file handling, authentication, servlet filters và dispatcher type. Không nên chỉ dựa vào một sơ đồ để suy diễn trạng thái HTTP cụ thể cho mọi request.
+This is a high-level diagram. The container also applies URL normalization, welcome-file resolution, authentication, servlet filters, and dispatcher types. Never infer exact HTTP status codes for every request from one diagram alone.
 
-## 2. `WEB-INF` và `META-INF`: ranh giới bắt buộc của Servlet container
+## 2. `WEB-INF` and `META-INF`: Mandatory Servlet Container Boundaries
 
-### 2.1. Vì sao `WEB-INF` được bảo vệ?
+### 2.1. Why Is `WEB-INF` Protected?
 
-Theo Jakarta Servlet specification, `WEB-INF` chứa các thành phần nội bộ của web application. Container không được phục vụ trực tiếp các file nằm trong thư mục này cho client. Ví dụ:
+Per the Jakarta Servlet specification, `WEB-INF` holds internal components of the web application. Containers must not serve files inside this directory directly to clients. Examples:
 
 ```text
 GET /orders/WEB-INF/web.xml
@@ -99,35 +99,35 @@ GET /orders/WEB-INF/lib/orders-core.jar
 GET /orders/WEB-INF/views/checkout.jsp
 ```
 
-Khi xử lý theo cơ chế chuẩn, các yêu cầu này không được trả nội dung file. Servlet specification quy định `404 Not Found` cho truy cập client tới `WEB-INF` trong trường hợp thông thường.
+Under standard handling, these requests must never return file contents. The Servlet specification mandates `404 Not Found` for direct client requests to `WEB-INF` in normal cases.
 
-Lợi ích của cơ chế này:
+Benefits of this boundary:
 
-- Browser không thể dùng URL trực tiếp để tải deployment descriptor.
-- Client không tải được class/JAR chứa mã ứng dụng.
-- JSP đặt dưới `WEB-INF/views` không thể bị gọi trực tiếp ngoài ý muốn.
-- File cấu hình dành cho mã server không nằm trong cây tài nguyên public.
+- Browsers cannot fetch deployment descriptors via direct URLs.
+- Clients cannot download compiled classes or JARs containing application code.
+- JSPs under `WEB-INF/views` cannot be invoked directly bypassing controllers.
+- Server-side configuration files stay outside the public resource tree.
 
-**Không coi `WEB-INF` là kho bí mật đủ an toàn cho production.** File trong WAR vẫn có thể bị đọc bởi tiến trình ứng dụng, người có quyền truy cập artifact, bản backup hoặc pipeline. Nếu cấu hình chứa password thật, việc lưu nó trong `WEB-INF/classes` chỉ giúp ngăn direct HTTP theo đường mặc định, không giải quyết quản lý secret.
+**Never treat `WEB-INF` as a sufficient secret vault for production.** Files inside a WAR are still readable by the application process, anyone with access to build artifacts, backups, or CI pipelines. Storing real passwords inside `WEB-INF/classes` only blocks default direct HTTP access—it does not solve secret management.
 
-### 2.2. `META-INF` ở gốc ứng dụng
+### 2.2. `META-INF` at Application Root
 
-`META-INF` ở gốc WAR thường chứa `MANIFEST.MF` và có thể chứa `context.xml`. Servlet specification cũng yêu cầu nội dung thư mục `META-INF` của WAR không được phục vụ trực tiếp cho web client.
+`META-INF` at the WAR root typically holds `MANIFEST.MF` and possibly `context.xml`. The Servlet specification also requires containers not to serve the WAR's `META-INF` directory directly to web clients.
 
-Ví dụ, các URL sau không được trả về file metadata của WAR:
+For example, these URLs must not return WAR metadata files:
 
 ```text
 GET /orders/META-INF/MANIFEST.MF
 GET /orders/META-INF/context.xml
 ```
 
-Tuy nhiên, `META-INF/context.xml` có thể được Tomcat xử lý khi deploy theo cấu hình Host/Context. Không đóng gói secret production trong file này chỉ vì client không thể tải trực tiếp nó.
+However, `META-INF/context.xml` may be processed by Tomcat during deployment per Host/Context settings. Never bundle production secrets in this file simply because clients cannot download it directly.
 
-### 2.3. Ngoại lệ cần nhớ: `META-INF/resources` trong JAR
+### 2.3. Crucial Exception: `META-INF/resources` Inside JARs
 
-Đây là chi tiết quan trọng của Servlet 3.0+ và Tomcat hiện đại.
+This is a critical detail of Servlet 3.0+ and modern Tomcat.
 
-Nếu JAR được đặt trong `WEB-INF/lib` và có nội dung dưới đường dẫn:
+If a JAR sits in `WEB-INF/lib` and contains files under:
 
 ```text
 WEB-INF/lib/ui-components.jar
@@ -138,7 +138,7 @@ WEB-INF/lib/ui-components.jar
         └── checkout-info.html
 ```
 
-thì các tài nguyên dưới `META-INF/resources` của JAR được tích hợp vào web resource namespace. Chúng có thể được phục vụ tại:
+resources under the JAR's `META-INF/resources` become part of the web resource namespace. They can be served at:
 
 ```text
 GET /orders/widget.css
@@ -146,15 +146,15 @@ GET /orders/js/widget.js
 GET /orders/checkout-info.html
 ```
 
-JAR vẫn nằm dưới `WEB-INF/lib`, nhưng **nội dung `META-INF/resources` của JAR được thiết kế để có thể công khai**. Đây không phải lỗ hổng của Tomcat; đây là tính năng của Servlet specification, thường phục vụ thư viện UI và web components.
+Even though the JAR resides in `WEB-INF/lib`, **contents inside a JAR's `META-INF/resources` are intentionally designed to be publicly servable**. This is a Servlet specification feature rather than a Tomcat bug, widely used by UI libraries and web component packs.
 
-Do đó cần kiểm tra cả dependency JAR, không chỉ file nhìn thấy ở gốc WAR. Một file `debug.html`, `source.map`, `config.json` hoặc dữ liệu thử nghiệm nằm nhầm trong `META-INF/resources` của JAR có thể trở thành public asset.
+Therefore, inspect dependency JARs too, not just files visible at the WAR root. A `debug.html`, `source.map`, `config.json`, or sample dataset accidentally shipped inside a JAR's `META-INF/resources` becomes a public asset.
 
-Nếu cùng một đường dẫn có file ở gốc web application và ở `META-INF/resources` của một JAR, Servlet specification ưu tiên file ở gốc ứng dụng. Đừng dựa vào việc “có file cùng tên che file trong JAR” để bảo vệ dữ liệu nhạy cảm; hãy loại dữ liệu đó khỏi nội dung public.
+If the same path exists at both the application web root and inside a JAR's `META-INF/resources`, the Servlet specification prioritizes the file at the application root. Never rely on "shadowing a JAR file with a same-named file" to hide sensitive data; remove sensitive files from public packages altogether.
 
-### 2.4. Code phía server vẫn có thể đọc tài nguyên bảo vệ
+### 2.4. Server Code Can Still Read Protected Resources
 
-Việc chặn *direct HTTP* không ngăn mã ứng dụng sử dụng các API của `ServletContext`:
+Blocking *direct HTTP* does not prevent server-side code from calling `ServletContext` APIs:
 
 ```java
 try (InputStream stream = getServletContext()
@@ -162,48 +162,48 @@ try (InputStream stream = getServletContext()
     if (stream == null) {
         throw new FileNotFoundException("Internal template missing");
     }
-    // Đọc template nội bộ ở phía server.
+    // Read internal template on the server.
 }
 ```
 
-Ngoài ra, `getResource()`, `getResourcePaths()` và `RequestDispatcher` cung cấp những cách truy cập tài nguyên phía server. Vì thế, chính ứng dụng cũng có thể vô tình làm lộ dữ liệu nếu xây dựng endpoint nhận đường dẫn tùy ý rồi trả nội dung từ `getResourceAsStream()` cho client.
+Additionally, `getResource()`, `getResourcePaths()`, and `RequestDispatcher` access resources server-side. Consequently, an application can accidentally leak protected files if an endpoint takes an arbitrary path parameter and streams `getResourceAsStream()` back to the client.
 
-Ví dụ **không an toàn**:
+**Unsafe** example:
 
 ```java
-// Không làm như sau: user điều khiển đường dẫn file đọc.
+// Never do this: user controls the file path being read.
 String path = request.getParameter("path");
 try (InputStream input = getServletContext().getResourceAsStream(path)) {
-    // Copy input thẳng vào HTTP response.
+    // Copy input directly into the HTTP response.
 }
 ```
 
-Đoạn code này có thể tạo một đường vòng qua cơ chế `WEB-INF`: container chặn client đọc trực tiếp, nhưng servlet tự đọc rồi công khai file. Chỉ cho truy cập theo danh sách tài nguyên được phép và kiểm tra quyền nghiệp vụ.
+This creates a bypass around `WEB-INF`: the container blocks direct reads, yet the servlet reads and returns the file itself. Restrict access to an explicit allowlist of resources and enforce business authorization.
 
-## 3. Tổ chức JSP: public page và internal view
+## 3. Organizing JSPs: Public Pages vs. Internal Views
 
-### 3.1. JSP đặt ở document root có thể được request trực tiếp
+### 3.1. JSPs at the Document Root Can Be Requested Directly
 
-Ví dụ:
+For example:
 
 ```text
 orders.war
 └── checkout.jsp
 ```
 
-thường cho phép client gọi:
+normally lets clients request:
 
 ```text
 GET /orders/checkout.jsp
 ```
 
-Jasper sẽ xử lý JSP phía server và trả HTML. Điều này phù hợp với trang công khai chủ đích, nhưng không lý tưởng với view chỉ được phép hiển thị sau khi Controller xác thực và chuẩn bị model.
+Jasper executes the JSP server-side and returns HTML. This suits intentionally public pages, yet is poor practice for views that should only render after a Controller authenticates the user and populates the model.
 
-Nếu JSP phụ thuộc một attribute do Controller tạo, người dùng có thể truy cập trực tiếp JSP và nhận lỗi, nội dung thiếu hoặc bỏ qua bước kiểm tra quyền mà Controller đáng lẽ thực hiện.
+If the JSP depends on Controller-set attributes, direct requests can trigger errors, incomplete output, or bypass authorization logic meant to run in the Controller.
 
-### 3.2. Đặt JSP nội bộ dưới `WEB-INF/views`
+### 3.2. Placing Internal JSPs Under `WEB-INF/views`
 
-Cấu trúc được khuyến nghị cho ứng dụng MVC:
+Recommended MVC structure:
 
 ```text
 orders.war
@@ -218,7 +218,7 @@ orders.war
 │       └── admin-dashboard.jsp
 ```
 
-Controller xử lý request, kiểm tra quyền, nạp dữ liệu và dùng `RequestDispatcher.forward()` tới JSP nội bộ:
+The Controller handles requests, enforces authorization, loads data, and calls `RequestDispatcher.forward()` to an internal JSP:
 
 ```java
 import jakarta.servlet.ServletException;
@@ -236,14 +236,14 @@ public class OrdersServlet extends HttpServlet {
                          HttpServletResponse response)
             throws ServletException, IOException {
 
-        // Thực hiện xác thực và phân quyền trước khi render.
+        // Perform authentication and authorization before rendering.
         if (request.getUserPrincipal() == null) {
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
             return;
         }
 
-        // Dữ liệu mẫu, ứng dụng thực tế lấy từ service.
-        request.setAttribute("pageTitle", "Danh sách đơn hàng");
+        // Sample data; real apps fetch from a service layer.
+        request.setAttribute("pageTitle", "Order List");
 
         request.getRequestDispatcher("/WEB-INF/views/orders.jsp")
                 .forward(request, response);
@@ -251,11 +251,11 @@ public class OrdersServlet extends HttpServlet {
 }
 ```
 
-Mã minh họa sử dụng Jakarta Servlet API cho Tomcat 10+, không áp dụng nguyên import này cho Tomcat 9 sử dụng `javax.servlet`. Trong ứng dụng thực tế, `getUserPrincipal() != null` mới chỉ xác nhận đã có principal; phải kiểm tra quyền sở hữu đơn hàng hoặc role được phép trước khi truy cập dữ liệu.
+This code uses Jakarta Servlet APIs for Tomcat 10+; do not apply these exact imports to Tomcat 9 using `javax.servlet`. In real applications, `getUserPrincipal() != null` only checks authentication; also verify order ownership or required roles before loading data.
 
-### 3.3. URL bên ngoài không được forward tới JSP bằng tên file tùy ý
+### 3.3. Never Forward External URLs to Arbitrary JSP Filenames
 
-Controller nên chọn view từ danh sách hoặc routing được định nghĩa trong code, ví dụ:
+Controllers should select views from an explicit map or route table in code, e.g.:
 
 ```java
 Map<String, String> allowedViews = Map.of(
@@ -271,66 +271,66 @@ if (view == null) {
 request.getRequestDispatcher(view).forward(request, response);
 ```
 
-Đây là ví dụ về allowlist đường dẫn view, không phải cơ chế phân quyền đầy đủ. Mỗi route vẫn phải kiểm tra người dùng có quyền xem nội dung đó không.
+This illustrates a view path allowlist, not complete authorization. Every route must still verify the caller is authorized to view that content.
 
-Không làm:
+Do not do this:
 
 ```java
-// Nguy hiểm: input của user quyết định tài nguyên nội bộ.
+// Dangerous: user input selects internal resources directly.
 String view = request.getParameter("view");
 request.getRequestDispatcher("/WEB-INF/views/" + view)
        .forward(request, response);
 ```
 
-Ngoài lỗi truy cập ngoài ý muốn, việc chuyển hướng tới view tùy ý có thể tiết lộ trang quản trị hoặc bypass phần logic nghiệp vụ trước render.
+Beyond unintended resource exposure, forwarding to arbitrary views can expose admin screens or bypass pre-render business logic.
 
-### 3.4. Forward khác với redirect
+### 3.4. Forward vs. Redirect
 
-| Thao tác | HTTP client thấy gì? | Ý nghĩa bảo vệ |
+| Action | What HTTP Client Sees | Protection Significance |
 |---|---|---|
-| `forward("/WEB-INF/views/orders.jsp")` | Trình duyệt vẫn thấy URL controller | Server render JSP nội bộ mà không cho client gọi trực tiếp |
-| `sendRedirect("/orders/WEB-INF/views/orders.jsp")` | Browser gửi request mới tới đường dẫn JSP | Direct request bị chặn; không phải cách render view nội bộ |
-| Trả `/checkout.jsp` public | Browser gọi JSP trực tiếp | Cần thiết kế bảo vệ nếu JSP không nên public |
-| `include()` JSP nội bộ | Server ghép kết quả vào response | View được dùng phía server; vẫn cần kiểm tra model và quyền |
+| `forward("/WEB-INF/views/orders.jsp")` | Browser URL stays on the controller route | Server renders internal JSP without allowing direct client calls |
+| `sendRedirect("/orders/WEB-INF/views/orders.jsp")` | Browser sends a new request to the JSP path | Direct request is blocked; wrong way to render internal views |
+| Serving public `/checkout.jsp` | Browser calls JSP directly | Needs explicit guards if JSP should not be public |
+| `include()` internal JSP | Server embeds output into response | View runs server-side; still requires model and permission checks |
 
-Việc đặt JSP trong `WEB-INF` bảo vệ *đường truy cập file*. Nó không tự quyết định ai có quyền xem kết quả do controller render. Xác thực và phân quyền phải được áp dụng trong filter, servlet, framework hoặc security constraint phù hợp.
+Putting JSPs in `WEB-INF` protects *file access paths*. It does not decide who is allowed to see what the controller renders. Enforce authentication and authorization in filters, servlets, frameworks, or security constraints.
 
-### 3.5. Đừng nhầm bảo vệ JSP với chống XSS
+### 3.5. Do Not Confuse JSP Protection with XSS Prevention
 
-JSP được render phía server, nhưng dữ liệu người dùng vẫn có thể gây XSS nếu không HTML-escape. Cú pháp EL `${value}` không mặc nhiên escape HTML.
+JSPs render on the server, yet user data can still trigger XSS unless HTML-escaped. EL syntax `${value}` does not HTML-escape by default.
 
-Với Jakarta Tags (JSTL) đã được bổ sung dependency phù hợp:
+With compatible Jakarta Tags (JSTL) dependencies added:
 
 ```jsp
 <%@ taglib prefix="c" uri="jakarta.tags.core" %>
 <h1><c:out value="${pageTitle}" /></h1>
 ```
 
-`<c:out>` giúp escape XML/HTML theo cấu hình mặc định của tag. Tomcat/Jasper **không mặc nhiên cung cấp đầy đủ JSTL/Jakarta Tags implementation** cho mọi WAR; ứng dụng cần khai báo dependency phù hợp với phiên bản JSP/Tags của mình. Ngoài escaping, cần CSP và kiểm soát JavaScript/template injection theo ngữ cảnh.
+`<c:out>` escapes XML/HTML by default. Tomcat/Jasper **does not bundle full JSTL/Jakarta Tags implementations automatically** for every WAR; applications must declare matching dependencies for their JSP/Tags versions. Beyond escaping, enforce CSP and context-aware JavaScript/template injection defenses.
 
-## 4. DefaultServlet và những cấu hình dễ gây lộ tài nguyên
+## 4. DefaultServlet Settings Prone to Exposing Resources
 
-### 4.1. DefaultServlet làm gì?
+### 4.1. What Does DefaultServlet Do?
 
-Tomcat DefaultServlet xử lý static resource, welcome-file có liên quan và directory listing nếu được bật. Nó thường được khai báo mặc định ở `$CATALINA_BASE/conf/web.xml` và mapping `/`.
+Tomcat's `DefaultServlet` handles static resources, related welcome files, and directory listings if enabled. It is normally declared by default in `$CATALINA_BASE/conf/web.xml` mapped to `/`.
 
-Đừng nhầm DefaultServlet với JSP servlet: file JSP có mapping riêng, thường là `*.jsp` và `*.jspx`. Một static file như CSS hoặc HTML không được JSP engine xử lý chỉ vì nó nằm trong WAR.
+Do not confuse `DefaultServlet` with the JSP servlet: JSP files have separate mappings, typically `*.jsp` and `*.jspx`. Static files like CSS or HTML are not processed by the JSP engine merely because they reside inside a WAR.
 
-### 4.2. Các tham số quan trọng
+### 4.2. Key Parameters
 
-| Tham số DefaultServlet | Mặc định tài liệu Tomcat 11 | Ý nghĩa bảo mật |
+| DefaultServlet Parameter | Tomcat 11 Docs Default | Security Significance |
 |---|---|---|
-| `listings` | `false` | Không tạo directory listing khi không có welcome file |
-| `readonly` | `true` | Không cho DefaultServlet thay/xóa file bằng các HTTP method ghi như PUT/DELETE |
-| `debug` | `0` | Không bật debug không cần thiết |
-| `precompressed` | `false` | Có thể phục vụ bản `.br`/`.gz` nếu bật và browser hỗ trợ |
-| `showServerInfo` | `true` khi có directory listing | Có thể thêm thông tin server vào trang listing nếu tính năng được bật |
+| `listings` | `false` | Suppresses directory listings when no welcome file exists |
+| `readonly` | `true` | Blocks `DefaultServlet` from altering/deleting files via HTTP write methods like PUT/DELETE |
+| `debug` | `0` | Avoids unnecessary debug output |
+| `precompressed` | `false` | Can serve `.br`/`.gz` variants if enabled and supported by browser |
+| `showServerInfo` | `true` when listings enabled | May emit server info on listing pages if directory listings are turned on |
 
-Các giá trị là mặc định của DefaultServlet được tài liệu Tomcat 11 mô tả; cấu hình thực tế trong `conf/web.xml` hoặc `WEB-INF/web.xml` của ứng dụng có thể khác.
+These defaults reflect Tomcat 11 documentation; live settings in `conf/web.xml` or your app's `WEB-INF/web.xml` can differ.
 
-### 4.3. Giữ `listings=false` không có nghĩa mọi file được bảo vệ
+### 4.3. Keeping `listings=false` Does Not Protect Every File
 
-Nếu thư mục `/public/reports/` chứa:
+If `/public/reports/` contains:
 
 ```text
 public/reports/
@@ -339,30 +339,30 @@ public/reports/
 └── backup.zip
 ```
 
-thì `listings=false` chỉ ngăn trang danh sách thư mục. Nếu client **biết tên file**, request trực tiếp như `/orders/public/reports/customers.xlsx` vẫn có thể được xử lý như một static resource, trừ khi có cơ chế chặn riêng.
+`listings=false` only hides the directory index page. If a client **knows or guesses a filename**, direct requests like `/orders/public/reports/customers.xlsx` still succeed as static resources unless separately blocked.
 
-Vì vậy:
+Therefore:
 
-- Không đặt tài liệu nội bộ vào cây public.
-- Không lấy “URL khó đoán” làm cơ chế phân quyền.
-- Không dùng `robots.txt` để bảo vệ tài liệu; nó chỉ là hướng dẫn cho crawler.
-- Nếu tài liệu cần giới hạn người dùng, dùng endpoint tải file có xác thực và phân quyền, hoặc hệ thống lưu trữ hỗ trợ signed URL với phạm vi/thời hạn phù hợp.
+- Never put internal documents inside the public tree.
+- Never rely on "hard-to-guess URLs" as authorization.
+- Never use `robots.txt` to protect documents; it is merely a crawler hint.
+- For restricted documents, use authenticated/authorized download endpoints or scoped, time-limited signed URLs.
 
-### 4.4. Giữ `readonly=true`
+### 4.4. Keep `readonly=true`
 
-`readonly=true` bảo vệ tài nguyên **thông qua DefaultServlet** khỏi thao tác ghi/xóa bằng các method tương ứng. Nó không ngăn một Servlet khác của ứng dụng triển khai endpoint upload hoặc ghi file.
+`readonly=true` prevents writes/deletions **through DefaultServlet**. It does not prevent another application Servlet from implementing file upload or write endpoints.
 
-Không đổi `readonly=false` trên production nếu không có yêu cầu rõ ràng, xác thực mạnh, phân quyền, kiểm soát thư mục đích và giới hạn loại file. Với WebDAV hoặc endpoint file management, cần rà soát riêng các HTTP method ghi dữ liệu.
+Never switch `readonly=false` in production without an explicit requirement, strong authentication, authorization, destination-folder restrictions, and file-type validation. For WebDAV or file-management endpoints, audit every HTTP write method separately.
 
-### 4.5. Cẩn trọng với file nén sẵn
+### 4.5. Caution with Precompressed Files
 
-Khi bật `precompressed`, Tomcat có thể phục vụ `app.js.br` hoặc `app.js.gz` cho client hỗ trợ encoding. Tài liệu Tomcat lưu ý các file nén đó cũng có thể được truy cập trực tiếp bằng URL.
+When `precompressed` is enabled, Tomcat can serve `app.js.br` or `app.js.gz` to encoding-capable clients. Tomcat docs warn that those compressed files are also directly reachable by URL.
 
-Nếu đặt security constraint cho file gốc mà không bảo vệ bản nén cùng tên, có thể vô tình công khai cùng nội dung qua biến thể nén. Vì vậy, tốt nhất là không đặt tài nguyên nhạy cảm dưới đường dẫn được DefaultServlet phục vụ; nếu có quy tắc chặn path/file thì kiểm thử cả các biến thể nén và tên mở rộng.
+If a security constraint covers the original filename without matching its compressed variants, identical content may leak via `.gz`/`.br` URLs. Keep sensitive files out of `DefaultServlet`-served paths altogether, and test compressed extensions whenever writing path-blocking rules.
 
-### 4.6. Ví dụ không bật directory listing cho một ứng dụng
+### 4.6. Example Ensuring Directory Listings Stay Off for an Application
 
-Nếu cần cấu hình DefaultServlet riêng, Tomcat cho phép khai báo trong `/WEB-INF/web.xml` hoặc descriptor đặc thù `/WEB-INF/tomcat-web.xml`. Ví dụ:
+If configuring `DefaultServlet` explicitly, Tomcat supports declarations in `/WEB-INF/web.xml` or Tomcat-specific `/WEB-INF/tomcat-web.xml`. Example:
 
 ```xml
 <servlet>
@@ -384,13 +384,13 @@ Nếu cần cấu hình DefaultServlet riêng, Tomcat cho phép khai báo trong 
 </servlet-mapping>
 ```
 
-Đây là đoạn minh họa để đưa vào bên trong một deployment descriptor hợp lệ; nó không phải file `web.xml` hoàn chỉnh. Thông thường không cần lặp lại cấu hình này nếu mặc định của Tomcat đã phù hợp. Khi override, phải kiểm tra mappings khác và behavior của ứng dụng.
+This snippet illustrates what goes inside a valid deployment descriptor; it is not a complete `web.xml`. Normally you do not need to duplicate this if Tomcat's defaults already fit. When overriding, verify all other mappings and application behavior.
 
-## 5. Security constraint, Filter và phân quyền đường dẫn
+## 5. Security Constraints, Filters, and Path Authorization
 
-### 5.1. Khóa một URL namespace bằng `web.xml`
+### 5.1. Locking Down a URL Namespace via `web.xml`
 
-Khi có endpoint nội bộ chỉ cho quản trị viên, có thể dùng security constraint ở cấp Servlet container. Ví dụ, với một descriptor Jakarta Servlet hợp lệ:
+When internal endpoints belong solely to administrators, container-level security constraints can enforce access in a valid Jakarta Servlet descriptor:
 
 ```xml
 <security-constraint>
@@ -411,13 +411,13 @@ Khi có endpoint nội bộ chỉ cho quản trị viên, có thể dùng securi
 </security-role>
 ```
 
-Mẫu này yêu cầu role `admin` cho URL `/admin/*` và yêu cầu kênh bảo mật theo cấu hình container. Cần có phương thức xác thực, Realm hoặc framework tích hợp phù hợp; chỉ khai báo role mà không có cơ chế xác thực không tạo được một hệ thống quyền hoàn chỉnh.
+This requires role `admin` for `/admin/*` and requires a confidential transport per container setup. A working authentication method, Realm, or framework integration is still required; declaring roles without authentication does not enforce security.
 
-Không giới hạn chỉ `GET` nếu các method khác cũng được phép truy cập hoặc sửa dữ liệu. Trong ví dụ, không khai báo `<http-method>` nên ràng buộc được áp dụng cho tất cả method của URL pattern đó.
+Avoid restricting only `GET` if other HTTP methods can access or mutate data. Here, omitting `<http-method>` applies the constraint across all HTTP methods matching the pattern.
 
-### 5.2. Từ chối hoàn toàn một namespace không cần public
+### 5.2. Denying an Entire Non-Public Namespace
 
-Ví dụ cấu hình deny-all cho request client tới `/internal/*`:
+Deny-all example blocking client requests to `/internal/*`:
 
 ```xml
 <security-constraint>
@@ -429,44 +429,44 @@ Ví dụ cấu hình deny-all cho request client tới `/internal/*`:
 </security-constraint>
 ```
 
-Một `<auth-constraint/>` không có role thể hiện không principal nào được cấp quyền cho resource đó theo Servlet security model.
+An empty `<auth-constraint/>` with no roles means zero principals are authorized for that resource under the Servlet security model.
 
-Đây chỉ là lớp bảo vệ bổ sung cho URL namespace. Nếu là JSP/view cần render qua Controller, hãy đặt nó dưới `WEB-INF`. Không giữ file secret ngay trong public namespace rồi hy vọng một security constraint không bị sửa sai ở bản deploy sau.
+Treat this as an extra guard on URL namespaces. For JSPs/views rendered by Controllers, keep them inside `WEB-INF`. Never leave secrets inside a public namespace hoping a security constraint never gets broken in a future deploy.
 
-### 5.3. Filter bảo mật phải xét dispatcher type
+### 5.3. Security Filters Must Account for Dispatcher Types
 
-Servlet Filter có thể được ánh xạ theo URL và `dispatcherTypes`, chẳng hạn `REQUEST`, `FORWARD`, `INCLUDE`, `ERROR`, `ASYNC`.
+Servlet Filters match both URL patterns and `dispatcherTypes`, such as `REQUEST`, `FORWARD`, `INCLUDE`, `ERROR`, and `ASYNC`.
 
-Một filter chỉ chạy cho `REQUEST` không đương nhiên chạy lại khi servlet gọi `forward()` sang JSP. Nếu business authorization chỉ diễn ra trong filter đó, cần xác nhận logic được thực thi trước khi render, hoặc ánh xạ dispatcher type khi thực sự cần.
+A filter mapped only to `REQUEST` does not automatically re-run when a servlet calls `forward()` to a JSP. If authorization lives inside such a filter, confirm it runs prior to rendering, or map additional dispatcher types only when genuinely appropriate.
 
-Không giả định rằng việc forward tới tài nguyên bảo vệ bằng URL constraint sẽ tự áp dụng đầy đủ ràng buộc của một direct client request. Controller phải tự bảo đảm quyền trước khi chọn JSP và dữ liệu trả về.
+Do not assume forwarding to a URL-constrained target enforces the same checks as a direct client request. Controllers must verify authorization themselves before choosing JSPs and populating data.
 
-### 5.4. Đường dẫn private không thay thế quyền theo bản ghi dữ liệu
+### 5.4. Private Paths Do Not Replace Record-Level Authorization
 
-Ví dụ, `/orders/download?id=123` có thể được bảo vệ bằng đăng nhập nhưng vẫn không an toàn nếu mọi người dùng đã đăng nhập đều tải được đơn hàng 123.
+For instance, `/orders/download?id=123` may sit behind login yet still be insecure if any logged-in user can download order `123`.
 
-Bên cạnh authentication, cần kiểm tra **object-level authorization**: người dùng có quyền truy cập đúng bản ghi/file đang yêu cầu không?
+Alongside authentication, enforce **object-level authorization**: is the caller permitted to access the exact record or file requested?
 
-Các tình huống cần kiểm tra:
+Scenarios to test:
 
-- Người dùng A có tải được file của người dùng B chỉ bằng đổi ID không?
-- Người dùng role `staff` có vào endpoint `admin` qua method khác không?
-- Client có gọi được URL của file upload chưa được kiểm duyệt không?
-- Có thể lấy file bằng các path alias hoặc URL rewriting khác không?
+- Can user A download user B's file simply by changing an ID?
+- Can a `staff` user hit an `admin` endpoint via a different HTTP method?
+- Can clients fetch unapproved uploaded files directly by URL?
+- Can files be reached via path aliases or URL rewrite rules?
 
-### 5.5. Không nhầm CORS với access control
+### 5.5. Do Not Confuse CORS with Access Control
 
-CORS chỉ điều khiển cách browser cho phép JavaScript ở origin khác đọc response; nó không ngăn request từ `curl`, backend service hoặc client tự viết. Endpoint nội bộ vẫn phải có authentication, authorization và network policy tương ứng.
+CORS governs how browsers let cross-origin JavaScript read responses; it does not block requests from `curl`, backend services, or custom clients. Internal endpoints still require authentication, authorization, and network controls.
 
-Tương tự, giấu menu admin trong giao diện không khiến URL admin được bảo vệ.
+Likewise, hiding an admin menu link in HTML does not secure the admin URL.
 
-## 6. WebResourceSet, resource mount và symbolic link
+## 6. WebResourceSet, Resource Mounts, and Symbolic Links
 
-### 6.1. Tomcat có thể phục vụ tài nguyên bên ngoài WAR
+### 6.1. Tomcat Can Serve Resources Outside the WAR
 
-Tomcat có cơ chế `Resources` cho Context; `StandardRoot` có thể tích hợp `PreResources`, `JarResources` và `PostResources` từ thư mục, JAR hoặc WAR. Cơ chế này hữu ích để phục vụ asset được quản lý riêng, nhưng làm rộng vùng có thể được nhìn thấy từ web application.
+Tomcat provides `<Resources>` on Contexts; `StandardRoot` integrates `PreResources`, `JarResources`, and `PostResources` from directories, JARs, or WARs. While convenient for externally managed assets, it expands what is exposed through the web application.
 
-Ví dụ một mount chỉ dành cho asset public:
+Example mount strictly for public assets:
 
 ```xml
 <Context>
@@ -480,29 +480,29 @@ Ví dụ một mount chỉ dành cho asset public:
 </Context>
 ```
 
-Khi được cấu hình đúng, tài nguyên trong thư mục `/srv/orders-public-assets` có thể xuất hiện dưới URL `/orders/assets/...`.
+When configured properly, files under `/srv/orders-public-assets` become accessible at `/orders/assets/...`.
 
-**Đây là đường công khai.** Không đặt private key, backup, database export hoặc file cấu hình trong `base` của một resource mount public. Mount một thư mục cha quá rộng có thể đưa các file không chủ ý vào web resource tree.
+**This is a public route.** Never place private keys, backups, database exports, or config files inside a public mount's `base`. Mounting an overly broad parent directory exposes unintended files across the web resource tree.
 
-### 6.2. `allowLinking` là cài đặt nhạy cảm
+### 6.2. `allowLinking` Is a Sensitive Setting
 
-Với Tomcat StandardRoot, `allowLinking` quyết định việc cho phép liên kết tới file/thư mục ngoài cấu trúc tài nguyên thông thường. Mặc định là `false`. Bật tính năng này có thể mở ra nguy cơ truy cập file ngoài web root qua symlink.
+In Tomcat's `StandardRoot`, `allowLinking` determines whether resource sets follow symlinks outside normal resource roots. Default is `false`. Enabling it risks exposing files outside the web root via symlinks.
 
-Tài liệu bảo mật Tomcat nhấn mạnh rằng trên filesystem **không phân biệt chữ hoa/chữ thường**, như nhiều cấu hình Windows, việc đổi `allowLinking` khỏi mặc định `false` có thể vô hiệu một số biện pháp bảo vệ, bao gồm khả năng truy cập trực tiếp `WEB-INF`.
+Tomcat security documentation highlights that on **case-insensitive filesystems**, such as many Windows setups, changing `allowLinking` from its `false` default can defeat protections—even allowing direct access to `WEB-INF`.
 
-Vì vậy:
+Therefore:
 
-- Giữ `allowLinking=false` trừ khi có yêu cầu đã được đánh giá.
-- Không tạo symlink từ public asset path tới thư mục chứa secret.
-- Không mount `$CATALINA_BASE` hoặc thư mục dự án làm public resource root.
-- Kiểm tra đường dẫn thực tế sau canonicalization khi ứng dụng tự đọc file.
-- Rà soát cả symlink, junction và Windows reparse point nếu triển khai trên Windows.
+- Keep `allowLinking=false` unless explicitly reviewed and justified.
+- Never create symlinks from public asset paths into secret directories.
+- Never mount `$CATALINA_BASE` or a project workspace as a public resource root.
+- Verify canonical real paths whenever application code reads files directly.
+- Audit symlinks, junctions, and Windows reparse points when running on Windows.
 
-### 6.3. `docBase` phải trỏ vào đúng nội dung web application
+### 6.3. `docBase` Must Point Strictly to Web Application Contents
 
-`docBase` là document base của Context. Nếu vô tình trỏ tới thư mục quá rộng, như thư mục gốc dự án có chứa `.git`, `.env`, backup hoặc tài liệu nội bộ, các file ngoài `WEB-INF` có thể trở thành tài nguyên mà container/DefaultServlet xử lý.
+`docBase` is the Context's document base. Pointing it at an overly broad folder—such as a project root holding `.git`, `.env`, backups, or internal docs—exposes files outside `WEB-INF` to the container and `DefaultServlet`.
 
-Ví dụ **sai về thiết kế**:
+**Poorly designed** example:
 
 ```text
 /srv/projects/orders/
@@ -513,76 +513,76 @@ Ví dụ **sai về thiết kế**:
 └── web-content/
 ```
 
-Không đặt `docBase="/srv/projects/orders"` nếu chỉ `web-content/` mới là nội dung được phép công khai. An toàn hơn là build WAR từ một bộ file đã được kiểm soát, hoặc cấu hình `docBase` chính xác vào thư mục deploy mà pipeline tạo riêng.
+Never set `docBase="/srv/projects/orders"` if only `web-content/` is meant to be public. Instead, build a clean WAR from vetted files or set `docBase` strictly to a dedicated deployment directory assembled by CI.
 
-Tài liệu Context Reference của Tomcat cũng có quy tắc về `docBase` nằm trong/ngoài Host `appBase` để tránh double deployment. Khi cấu hình Context descriptor bên ngoài, cần tuân thủ quy tắc phiên bản đang dùng.
+Tomcat's Context Reference also specifies rules for `docBase` inside vs. outside the Host `appBase` to avoid double deployment. Follow your exact version's rules when configuring external Context descriptors.
 
-## 7. Quyền hệ điều hành và nguyên tắc tối thiểu
+## 7. Operating System Permissions and Principle of Least Privilege
 
-### 7.1. HTTP access và filesystem access là hai lớp khác nhau
+### 7.1. HTTP Access and Filesystem Access Are Separate Layers
 
-Một client web không được phép đọc `WEB-INF/web.xml` qua URL trực tiếp, nhưng tiến trình Tomcat vẫn cần quyền đọc file đó để cấu hình ứng dụng. Vì vậy:
+A web client must be blocked from fetching `WEB-INF/web.xml` directly over HTTP, yet the Tomcat process must still read that file to configure the app. Thus:
 
-- **Servlet container** quyết định tài nguyên nào có thể phục vụ qua HTTP.
-- **Filesystem ACL/permission** quyết định tiến trình hoặc người dùng hệ điều hành nào có thể đọc/ghi file.
-- **Application authorization** quyết định ai được truy cập dữ liệu nghiệp vụ sau khi servlet xử lý.
+- **Servlet container** governs what is servable over HTTP.
+- **Filesystem ACLs/permissions** govern which OS users or processes can read/write files.
+- **Application authorization** governs who can access business data once a servlet runs.
 
-Ba lớp này bổ sung nhau chứ không thay thế nhau.
+These three layers complement rather than replace each other.
 
-### 7.2. Ma trận quyền khuyến nghị
+### 7.2. Recommended Permission Matrix
 
-| Vị trí | Tomcat runtime account | Deployment/config account | Lưu ý |
+| Location | Tomcat Runtime Account | Deployment/Config Account | Notes |
 |---|---|---|---|
-| Tomcat binaries ở `CATALINA_HOME` | Đọc/chạy | Ghi khi nâng cấp | Tránh để ứng dụng sửa binary |
-| WAR và thư mục deploy | Đọc | Ghi khi release | Hạn chế hot edit |
-| `conf/server.xml`, Context XML | Đọc | Ghi theo quy trình | Không đưa vào web root |
-| Secret mount | Chỉ đọc đúng secret cần thiết | Quản lý qua secret platform | Giới hạn ACL, rotation |
-| `logs` | Ghi/thu thập theo chính sách | Quyền theo job vận hành | Có thể chứa dữ liệu nhạy cảm |
-| `temp`, `work` | Ghi | Hạn chế | JSP compiled code và file tạm |
-| Upload/private data volume | Đọc/ghi trong phạm vi ứng dụng | Theo data policy | Không map public trực tiếp |
-| Kho backup | Thường không cần | Backup service chuyên dụng | Mã hóa và hạn chế quyền |
+| Tomcat binaries in `CATALINA_HOME` | Read/execute | Write during upgrades | Prevent runtime edits to binaries |
+| WAR and deploy directory | Read | Write on release | Avoid hot editing |
+| `conf/server.xml`, Context XML | Read | Write via change process | Never place inside web root |
+| Secret mounts | Read-only for needed secrets | Managed via secrets platform | Restrict ACLs, enable rotation |
+| `logs` | Write/collect per policy | Ops job permissions | May contain sensitive data |
+| `temp`, `work` | Write | Restricted | Compiled JSPs and temp files |
+| Upload/private data volume | App-scoped read/write | Per data policy | Never map publicly |
+| Backup store | Usually no access | Dedicated backup service | Encrypt and restrict ACLs |
 
-Tomcat nên chạy dưới một service account riêng, không chạy bằng `root` trên Unix. Tài khoản runtime không nên có quyền sửa `server.xml` hoặc ghi WAR mới nếu mô hình triển khai cho phép tách quyền deploy.
+Run Tomcat under a dedicated service account—never as `root` on Unix. The runtime account should not hold write permissions to `server.xml` or WAR deployment directories if your deployment model separates deployment privileges.
 
-Ví dụ tạo thư mục dữ liệu riêng trên Linux:
+Example creating a dedicated private data folder on Linux:
 
 ```bash
 sudo install -d -o tomcat -g tomcat -m 0750 /var/lib/orders/private
 ```
 
-Lệnh minh họa giả định tài khoản `tomcat` đã tồn tại. Quyền chi tiết còn tùy nhóm vận hành và mô hình deploy; không dùng `chmod 777` để xử lý sự cố permission.
+This assumes the `tomcat` account exists. Exact permissions depend on ops and deployment workflows; never run `chmod 777` to silence permission errors.
 
-### 7.3. Hạn chế quyền trong cùng JVM
+### 7.3. Privilege Boundaries Within the Same JVM
 
-Filesystem ACL không phải sandbox giữa hai WAR khi cùng chạy dưới một tiến trình Tomcat và một OS user. Một WAR không đáng tin có thể có quyền đọc những file mà tiến trình Java được phép đọc.
+Filesystem ACLs do not isolate two WARs running inside the same Tomcat process under the same OS user. An untrusted WAR can read files accessible to the Java process.
 
-Do đó, Tomcat giả định web application là đáng tin cậy. Với ứng dụng từ nhiều bên hoặc có mức tin cậy khác nhau, cân nhắc tách Tomcat process/container/VM, service identity và secret store thay vì dựa hoàn toàn vào việc mỗi WAR có `WEB-INF` riêng.
+Tomcat therefore assumes deployed web applications are trusted. For multi-tenant or differing-trust workloads, separate Tomcat processes/containers/VMs, service identities, and secret stores rather than relying on per-WAR `WEB-INF` separation.
 
-Tomcat 11 đã loại bỏ hỗ trợ chạy dưới Java SecurityManager; không nên giới thiệu SecurityManager của Tomcat 9 như một lớp cô lập còn được hỗ trợ trên Tomcat 11.
+Tomcat 11 removed support for running under Java's `SecurityManager`; do not recommend Tomcat 9's `SecurityManager` as a supported isolation layer on Tomcat 11.
 
-### 7.4. Bảo vệ `work`, `temp` và log
+### 7.4. Protecting `work`, `temp`, and Logs
 
-Jasper có thể biên dịch JSP thành class Java trong thư mục `work`. File upload tạm và hoạt động của thư viện có thể sử dụng `java.io.tmpdir`, thông thường gắn với `$CATALINA_BASE/temp` khi khởi động bằng script Tomcat.
+Jasper compiles JSPs into Java classes inside `work`. Temporary uploads and library scratch files may use `java.io.tmpdir`, usually pointing to `$CATALINA_BASE/temp` under Tomcat startup scripts.
 
-Không chia sẻ các thư mục này thành static location trong reverse proxy. Cần backup/retention/quyền phù hợp vì dump và log có thể chứa request parameter, stack trace hoặc dữ liệu do ứng dụng ghi ra.
+Never expose these directories as static locations in reverse proxies. Enforce proper backups, retention, and ACLs since dumps and logs can contain request parameters, stack traces, or application data.
 
-## 8. Reverse proxy/CDN có thể phá vỡ bảo vệ mặc định
+## 8. Reverse Proxies/CDNs Can Break Default Protections
 
-### 8.1. Khi proxy tự phục vụ file, Tomcat không còn kiểm soát request đó
+### 8.1. When a Proxy Serves Files Directly, Tomcat Loses Control
 
-Giả sử browser truy cập:
+Suppose a browser requests:
 
 ```text
 https://example.test/orders/WEB-INF/web.xml
 ```
 
-Nếu request đi tới Tomcat qua Connector và ứng dụng chuẩn, Servlet container sẽ không phục vụ trực tiếp file này. Nhưng nếu Nginx/Apache HTTP Server được cấu hình `alias` hoặc `DocumentRoot` trỏ trực tiếp vào thư mục WAR đã giải nén, proxy có thể tự đọc và trả file **mà không đi qua bảo vệ `WEB-INF` của Tomcat**.
+If forwarded to Tomcat over a Connector in a standard setup, the Servlet container blocks direct file retrieval. However, if Nginx or Apache HTTP Server uses an `alias` or `DocumentRoot` pointing straight into the unpacked WAR directory, the proxy can read and return the file **bypassing Tomcat's `WEB-INF` protection**.
 
-Đây là lỗi kiến trúc: Tomcat không thể thực thi Servlet security rules cho file do máy chủ khác phục vụ trực tiếp.
+This is an architectural flaw: Tomcat cannot enforce Servlet security rules on files served directly by an upstream web server.
 
-### 8.2. Ví dụ mapping static asset đúng phạm vi
+### 8.2. Properly Scoped Static Asset Mapping Example
 
-Một cách làm dễ kiểm soát là để proxy chỉ phục vụ thư mục đã được kiểm duyệt dành riêng cho asset công khai:
+A controllable pattern lets the proxy serve only a dedicated, vetted folder of public assets:
 
 ```nginx
 location /orders/assets/ {
@@ -591,9 +591,9 @@ location /orders/assets/ {
 }
 ```
 
-Thư mục `/srv/orders-public-assets/` không được chứa secret hoặc dữ liệu người dùng cần kiểm soát. `autoindex off` chỉ tắt listing, không bảo vệ file có tên được biết trước.
+`/srv/orders-public-assets/` must hold zero secrets or access-controlled user files. `autoindex off` only disables directory listings—it does not protect files whose names are known.
 
-Không cấu hình `alias` trỏ tới:
+Never point `alias` at:
 
 ```text
 $CATALINA_BASE/
@@ -603,50 +603,50 @@ $CATALINA_BASE/logs/
 $CATALINA_BASE/webapps/orders/
 ```
 
-để phục vụ static asset cho mọi client. Nếu cần một phần CSS/JS từ ứng dụng, hãy publish một artifact asset riêng hoặc để request đi qua Tomcat DefaultServlet đã được bảo vệ đúng cách.
+to serve static assets to clients. If extracting CSS/JS from the app, publish a separate public-only asset artifact or proxy requests through Tomcat's properly secured `DefaultServlet`.
 
-### 8.3. URI normalization ở proxy và Tomcat
+### 8.3. URI Normalization Between Proxy and Tomcat
 
-Hai tầng có thể diễn giải đường dẫn khác nhau, đặc biệt với:
+Two tiers can interpret paths differently, especially with:
 
-- `..` hoặc encoded dot segment.
-- Encoded slash `%2F` hoặc backslash `%5C`.
-- Path parameter, ví dụ `;name=value`.
-- Nhiều dấu slash liên tiếp.
-- Khác biệt chữ hoa/chữ thường trên filesystem.
+- `..` or percent-encoded dot segments.
+- Encoded slashes `%2F` or backslashes `%5C`.
+- Path parameters such as `;name=value`.
+- Repeated consecutive slashes.
+- Case differences on filesystems.
 
-Nếu proxy kiểm tra quyền ở một URL dạng thô còn Tomcat normalize về đường dẫn khác, rule tại proxy có thể không khớp đúng tài nguyên cuối cùng.
+If the proxy checks rules against raw URLs while Tomcat normalizes to another path, proxy rules can fail to match the final target resource.
 
-Tài liệu bảo mật Tomcat khuyến nghị defense in depth: **cấu hình Tomcat an toàn ngay cả khi đã có reverse proxy**. Không thay các thiết lập như `encodedSolidusHandling`, `allowBackslash` hoặc URI normalization chỉ để “cho request lạ chạy được” mà chưa đánh giá hậu quả bảo mật.
+Tomcat's Security Considerations advise defense in depth: **keep Tomcat securely configured even behind a reverse proxy**. Never relax settings like `encodedSolidusHandling`, `allowBackslash`, or URI normalization just to "make odd URLs work" without assessing security impact.
 
-### 8.4. CDN/cache cũng cần kiểm soát
+### 8.4. CDNs and Caches Also Need Governance
 
-Không cache nhầm tài liệu riêng tư như invoice, báo cáo, download có phân quyền hoặc response chứa token. Với nội dung nhạy cảm, sử dụng `Cache-Control` phù hợp và xác định rõ cache key/cookie/authentication behavior của CDN.
+Never accidentally cache private documents such as invoices, reports, authorized downloads, or token-bearing responses. Set strict `Cache-Control` headers on sensitive content and verify CDN cache keys, cookies, and auth header behavior.
 
-Static asset công khai có thể dùng cache dài theo fingerprint, nhưng không nên đặt tài nguyên riêng tư trên cùng prefix chỉ vì tiện triển khai.
+Public static assets can use long fingerprinted caching, yet private resources must never share the same prefix merely for deployment convenience.
 
-## 9. Upload không được lưu trong cây public
+## 9. Uploads Must Not Live Inside the Public Tree
 
-### 9.1. Nguyên tắc lưu upload
+### 9.1. Upload Storage Principles
 
-File do người dùng gửi lên không được xem là an toàn chỉ vì tên đuôi là `.jpg`, `.pdf` hoặc `.txt`. Kẻ tấn công có thể tải lên HTML/JavaScript, tài liệu chứa active content hoặc một file giả dạng loại khác.
+User-submitted files are never safe merely because their extension is `.jpg`, `.pdf`, or `.txt`. Attackers can upload HTML/JavaScript, active-content documents, or spoofed formats.
 
-Một thiết kế an toàn nên:
+A safe design should:
 
-1. Lưu upload vào thư mục hoặc object storage **ngoài document root và ngoài WAR**.
-2. Sinh tên lưu trữ trên server, không dùng raw filename làm đường dẫn.
-3. Giới hạn dung lượng, số phần upload, extension và loại nội dung.
-4. Kiểm tra chữ ký file/loại nội dung nếu phù hợp; `Content-Type` từ client không đáng tin.
-5. Quét mã độc khi bài toán và rủi ro yêu cầu.
-6. Ghi metadata về chủ sở hữu, trạng thái kiểm duyệt và quyền truy cập.
-7. Chỉ cho tải về bằng endpoint có xác thực/ủy quyền hoặc signed URL có giới hạn.
-8. Chặn thực thi script nếu hệ thống lưu trữ có thể bị truy cập qua web.
+1. Store uploads in a folder or object store **outside the document root and outside the WAR**.
+2. Generate server-side storage keys rather than using raw client filenames as paths.
+3. Enforce size limits, part counts, allowed extensions, and content validation.
+4. Inspect file signatures/types where appropriate; client-sent `Content-Type` is untrusted.
+5. Scan for malware when risk and threat models warrant it.
+6. Record metadata for owner, moderation status, and access rights.
+7. Allow downloads solely through authenticated/authorized endpoints or scoped signed URLs.
+8. Disable script execution if storage is ever web-reachable.
 
-Không đặt file upload vào `webapps/orders/public/uploads`. Khi Tomcat redeploy, file có thể bị xóa; đồng thời những file chưa kiểm duyệt có thể được tải trực tiếp.
+Never store uploads inside `webapps/orders/public/uploads`. Redeploys can wipe uploaded files, and unvetted uploads become directly downloadable.
 
-### 9.2. Không tin tên file từ client
+### 9.2. Never Trust Client Filenames
 
-Ví dụ tên file:
+Filenames such as:
 
 ```text
 ../../config.xml
@@ -656,13 +656,13 @@ invoice.html
 report.pdf.exe
 ```
 
-không nên được ghép trực tiếp vào đường dẫn lưu trữ. Cần lấy phần tên cần thiết cho hiển thị một cách an toàn, chuẩn hóa để lưu metadata, dùng storage key ngẫu nhiên và không cho tên client quyết định vị trí ghi file.
+must never be concatenated onto storage paths. Sanitize display filenames safely for metadata, use random storage keys on disk/storage, and never let client input determine write locations.
 
-Đối với upload multipart Servlet, `Part.getSubmittedFileName()` có thể chứa tên người dùng cung cấp, nên phải coi là untrusted input.
+In Servlet multipart uploads, `Part.getSubmittedFileName()` returns user-controlled input and must be treated as untrusted.
 
-### 9.3. Mô hình download có kiểm soát
+### 9.3. Controlled Download Model
 
-Luồng xử lý:
+Processing flow:
 
 ```mermaid
 sequenceDiagram
@@ -672,45 +672,45 @@ sequenceDiagram
     participant FS as Private file store
 
     U->>S: GET /orders/download?id=opaque-id
-    S->>S: Xác thực người dùng
-    S->>DB: Tìm metadata theo opaque ID
-    DB-->>S: Owner, storage key, trạng thái
-    S->>S: Kiểm tra quyền trên đúng file
-    alt Không có quyền
-        S-->>U: 403 hoặc 404 theo chính sách
-    else Có quyền
-        S->>FS: Đọc file qua storage key server quản lý
+    S->>S: Authenticate user
+    S->>DB: Look up metadata by opaque ID
+    DB-->>S: Owner, storage key, status
+    S->>S: Check authorization for exact file
+    alt Unauthorized
+        S-->>U: 403 or 404 per policy
+    else Authorized
+        S->>FS: Read file via server-managed storage key
         FS-->>S: Byte stream
-        S-->>U: Response với header phù hợp
+        S-->>U: Response with safe headers
     end
 ```
 
-Người dùng chỉ cung cấp opaque ID. Server tự tìm storage key tương ứng và kiểm tra file thuộc sở hữu hoặc phạm vi quyền của người dùng. Không nhận đường dẫn tuyệt đối từ request.
+Clients supply only an opaque ID. The server resolves the storage key and verifies the caller owns or is permitted to read that file. Never accept raw paths from requests.
 
-### 9.4. Ngăn path traversal và symlink escape
+### 9.4. Preventing Path Traversal and Symlink Escapes
 
-Nếu buộc phải dùng filesystem, sau khi lấy storage key do server quản lý, hãy kiểm tra path cuối cùng thuộc private root. Ví dụ:
+When using local filesystems with a server-managed storage key, verify the final resolved path stays within the private root. Example:
 
 ```java
 Path root = Path.of("/var/lib/orders/private").toRealPath();
 
 Path candidate = root.resolve(storageKey).normalize();
-Path actual = candidate.toRealPath(); // Theo symlink tới đích thực tế.
+Path actual = candidate.toRealPath(); // Follow symlinks to real target.
 
 if (!actual.startsWith(root) || !Files.isRegularFile(actual)) {
     throw new SecurityException("Invalid file location");
 }
 
-// Chỉ đọc file sau khi đã kiểm tra quyền nghiệp vụ cho file này.
+// Read file only after enforcing business authorization for this record.
 ```
 
-Ví dụ giả định `storageKey` đã được tạo/kiểm soát phía server, không lấy trực tiếp từ `request.getParameter("path")`. `toRealPath()` có thể ném IOException nếu file không tồn tại; cần map lỗi thành `404` hoặc lỗi phù hợp mà không lộ cấu trúc thư mục.
+This assumes `storageKey` is server-generated/validated, never taken from `request.getParameter("path")`. `toRealPath()` throws `IOException` if the file is missing; map errors to `404` or an appropriate status without revealing directory paths.
 
-Đối với đối thủ có khả năng thay đổi symlink trong lúc request đang xử lý, bước kiểm tra rồi mở file có thể gặp **TOCTOU race**. Kho lưu trữ phải có quyền ghi hạn chế, cân nhắc API mở file chống symlink/race hoặc storage service nếu threat model yêu cầu. Canonical-path check không thay thế kiểm soát quyền ghi filesystem.
+Against attackers capable of swapping symlinks mid-request, check-then-open can face **TOCTOU races**. Keep storage write permissions tight, use race-safe/no-follow open APIs or object storage if your threat model requires it. Canonical path checks never substitute for filesystem ACLs.
 
-### 9.5. Header khi trả file
+### 9.5. Download Response Headers
 
-Một response download có thể sử dụng:
+A controlled download response can emit:
 
 ```http
 Content-Type: application/octet-stream
@@ -719,19 +719,19 @@ X-Content-Type-Options: nosniff
 Cache-Control: private, no-store
 ```
 
-Tùy loại file và nhu cầu hiển thị, có thể dùng `inline` thay vì `attachment`. Không sao chép nguyên `filename` do client cung cấp vào response header nếu chưa encode/validate đúng cách. Với tài liệu nhạy cảm cần chính sách cache nghiêm ngặt; không biến URL file riêng tư thành static URL công khai vĩnh viễn.
+Depending on file type and UX needs, `inline` may replace `attachment`. Never copy raw client-supplied filenames into response headers without proper validation and encoding. Sensitive documents require strict caching policies—never expose private files at permanently cacheable public URLs.
 
-## 10. Những tệp dễ bị công khai ngoài ý muốn
+## 10. Files Commonly Exposed by Mistake
 
-### 10.1. File cấu hình và bí mật
+### 10.1. Configuration Files and Secrets
 
-Các loại file không nên tồn tại trong public namespace:
+Files that must not reside in public namespaces:
 
 ```text
 .env
 application-prod.properties
-application.yml          # Nếu có secret hoặc endpoint nội bộ nhạy cảm
-config.json              # Nếu chứa token hoặc private endpoint
+application.yml          # If holding secrets or sensitive internal endpoints
+config.json              # If holding tokens or private endpoints
 credentials.json
 keystore.p12
 server.xml
@@ -739,11 +739,11 @@ tomcat-users.xml
 private-key.pem
 ```
 
-Không phải file cấu hình nào cũng là secret. Nhưng nếu một file có thông tin xác thực hoặc cấu hình riêng môi trường, không nên phục vụ trực tiếp. Với secret thực sự, dùng secret manager hoặc nguồn cấp runtime riêng thay vì commit vào WAR.
+Not every config file is a secret, yet any file holding credentials or environment-specific internal details must never be served directly. Supply real secrets via a secret manager or controlled runtime injection rather than committing them into WARs.
 
-### 10.2. Backup, log, source và artifact build
+### 10.2. Backups, Logs, Sources, and Build Artifacts
 
-Cần loại khỏi web root:
+Exclude from web roots:
 
 ```text
 .git/
@@ -761,52 +761,52 @@ debug/
 *.class
 *.sql
 *.dump
-*.map        # Nếu source map lộ source mà tổ chức không muốn public
+*.map        # If source maps reveal source code not intended for public release
 ```
 
-Một file chỉ bị đổi đuôi thành `.bak` không được Tomcat mặc định coi là bí mật. Nếu nằm trong public document tree và có static mapping phù hợp, nó có thể được tải.
+Renaming a file to `.bak` does not make Tomcat treat it as secret. Inside a public document tree with static serving enabled, it remains downloadable.
 
-Không dùng một blacklisting extension duy nhất làm phương án bảo vệ. Cách bền vững hơn là **allowlist nội dung được phép đóng gói/đặt ở cây public**.
+Never rely solely on an extension blacklist for protection. A stronger strategy is an **allowlist of content approved for packaging/placement in the public tree**.
 
-### 10.3. Trang debug, JSP source và exception detail
+### 10.3. Debug Pages, JSP Source, and Exception Details
 
-Trong production:
+In production:
 
-- Không deploy trang debug cho phép liệt kê file, đọc servlet context resource hoặc hiển thị environment variables.
-- Không public endpoint xem log hoặc stack trace mà không kiểm soát.
-- Tránh để ErrorReportValve/JSP error page hiển thị chi tiết nội bộ cho client.
-- Không công khai servlet source, cấu hình build hoặc output JSP compiled từ `work`.
-- Ghi lỗi chi tiết vào hệ thống logging nội bộ có phân quyền; client chỉ nhận thông tin vừa đủ.
+- Never deploy debug pages that list directories, dump `ServletContext` resources, or print environment variables.
+- Never leave log viewers or stack-trace endpoints publicly open without strict access control.
+- Prevent `ErrorReportValve` or JSP error pages from leaking internal technical details to clients.
+- Never expose servlet source, build configs, or compiled JSP outputs from `work`.
+- Write detailed errors to access-controlled internal logs; return minimal safe messages to clients.
 
-Tomcat Security Considerations có khuyến nghị về `ErrorReportValve` như `showReport=false` và `showServerInfo=false` nếu cần giảm thông tin kỹ thuật trong error page. Phải kiểm tra cấu hình theo đúng Tomcat version đang chạy.
+Tomcat Security Considerations note `ErrorReportValve` settings such as `showReport=false` and `showServerInfo=false` to trim technical disclosure in error responses. Verify exact options against your running Tomcat version.
 
-## 11. Kiểm tra an toàn trước và sau deployment
+## 11. Security Checks Before and After Deployment
 
-### 11.1. Kiểm tra cấu trúc WAR
+### 11.1. Inspecting WAR Contents
 
-Trước khi publish:
+Before publishing:
 
 ```bash
 unzip -l orders.war
 ```
 
-Rà soát:
+Audit for:
 
-- Có `.env`, `backup.zip`, `private-key.pem` hoặc file test nhạy cảm không?
-- JSP nội bộ đã nằm dưới `WEB-INF/views` chưa?
-- Asset public có bị trộn với cấu hình nội bộ không?
-- Có JAR nào đóng gói `META-INF/resources` cần kiểm tra không?
-- Có dependency mang file demo hoặc source map không chủ đích không?
-- Có file upload, log hoặc dữ liệu runtime bị đưa vào WAR không?
+- `.env`, `backup.zip`, `private-key.pem`, or sensitive test files?
+- Internal JSPs placed under `WEB-INF/views`?
+- Public assets separated cleanly from internal configs?
+- Any JARs bundling `META-INF/resources` needing review?
+- Dependencies carrying unintended demo pages or source maps?
+- Uploaded files, logs, or runtime data swept into the WAR?
 
-Lệnh này chỉ liệt kê archive; không tự phát hiện mọi vấn đề. Có thể bổ sung kiểm tra CI/SBOM/secret scanning và quy tắc allowlist file public.
+Listing archives alone cannot catch everything. Pair it with CI secret scans, SBOM checks, and public-file allowlists.
 
-### 11.2. Kiểm tra direct HTTP tới đường dẫn protected
+### 11.2. Testing Direct HTTP Access to Protected Paths
 
-Trong staging, sau khi deploy ứng dụng dưới `/orders`, kiểm tra:
+In staging, after deploying under `/orders`, test:
 
 ```bash
-# Chỉ kiểm tra status, không in nội dung tài nguyên lên terminal.
+# Check status codes only, without printing resource contents to terminal.
 curl -sS -o /dev/null -w "%{http_code}\n" \
   "http://localhost:8080/orders/WEB-INF/web.xml"
 
@@ -820,92 +820,92 @@ curl -sS -o /dev/null -w "%{http_code}\n" \
   "http://localhost:8080/orders/public/css/site.css"
 ```
 
-Với ứng dụng chuẩn, các direct requests tới `WEB-INF` và `META-INF` không được trả nội dung nội bộ; `404` là phản hồi thường gặp theo Servlet spec. Asset public hợp lệ có thể trả `200`. Nếu public asset cần auth, mã kết quả có thể khác theo yêu cầu thiết kế.
+In a properly configured app, direct requests to `WEB-INF` and `META-INF` never return internal contents; `404` is expected per Servlet spec. Valid public assets return `200` (or auth status if protected by design).
 
-Nếu thấy `200` từ URL lẽ ra private, phải kiểm tra response body thực tế trong môi trường kiểm thử và xác định có đang trả trang đăng nhập/chặn truy cập hay thật sự làm lộ nội dung. Không chỉ kết luận dựa trên status code mà bỏ qua reverse proxy.
+If an expected-private URL returns `200`, inspect the actual response body in a test environment to tell whether it is a login redirect/page or an actual file leak. Never judge solely by status code while ignoring reverse proxies.
 
-### 11.3. Kiểm tra qua proxy và trực tiếp Tomcat
+### 11.3. Testing Both Through the Proxy and Directly Against Tomcat
 
-Tạo hai nhóm test:
+Run two test groups:
 
-1. Gọi trực tiếp Tomcat trên mạng staging nội bộ để xác nhận container protection.
-2. Gọi qua hostname/public proxy thực tế để phát hiện `alias` hoặc cache/mapping sai.
+1. Direct requests to Tomcat on the internal staging network to verify container protections.
+2. Requests via the public hostname/reverse proxy to catch misconfigured `alias` or cache/mapping rules.
 
-Ví dụ hai URL của cùng tài nguyên:
+Two URLs targeting the same resource:
 
 ```text
 http://tomcat-staging.internal:8080/orders/WEB-INF/web.xml
 https://staging.example.test/orders/WEB-INF/web.xml
 ```
 
-Cả hai không được trả nội dung nội bộ. Nếu chỉ tầng proxy trả nội dung, nghi ngờ proxy đang phục vụ trực tiếp filesystem thay vì chuyển request tới Tomcat.
+Neither may return internal file contents. If only the proxy returns the file, suspect the proxy is serving the filesystem directly instead of forwarding to Tomcat.
 
-### 11.4. Kiểm tra normalization và traversal trong phạm vi được phép
+### 11.4. Testing Normalization and Traversal in Authorized Environments
 
-Trong môi trường staging do tổ chức sở hữu, dùng bộ test cho:
+In organization-owned staging environments, test:
 
-- Chữ hoa/chữ thường biến thể của `WEB-INF`.
-- Path segment `..` và encoded dot segment.
-- Encoded slash/backslash.
-- Path parameter.
-- URL có nhiều dấu slash.
-- Symlink/junction trỏ ra ngoài public root.
-- Proxy path rewrite hoặc alias.
+- Case variations of `WEB-INF`.
+- `..` segments and percent-encoded dot segments.
+- Encoded slashes/backslashes.
+- Path parameters.
+- Multiple consecutive slashes in URLs.
+- Symlinks/junctions pointing outside the public root.
+- Proxy path rewrites or aliases.
 
-Ví dụ chỉ quan sát mã trạng thái:
+Status-only check example:
 
 ```bash
 curl --path-as-is -sS -o /dev/null -w "%{http_code}\n" \
   "http://localhost:8080/orders/public/%2e%2e/WEB-INF/web.xml"
 ```
 
-Kết quả có thể là `400`, `403` hoặc `404` tùy cấu hình; điều cần xác minh là **không trả file nội bộ**. Chỉ chạy kiểm thử đường dẫn trên hệ thống được phép kiểm tra và không in dữ liệu nhạy cảm ra log/terminal.
+Expected statuses can be `400`, `403`, or `404` depending on settings; what matters is **internal files are never returned**. Run path-traversal tests only against systems you are authorized to test, and avoid printing sensitive data to logs or terminals.
 
-### 11.5. Kiểm tra bằng test tự động
+### 11.5. Automated Security Test Matrix
 
-Các kiểm thử nên có assertion cho:
+Tests should assert:
 
-| Nhóm | Điều kiện thành công |
+| Category | Pass Condition |
 |---|---|
-| Static public asset | Asset mong đợi truy cập được |
-| Internal JSP | Không truy cập trực tiếp, chỉ render qua controller hợp lệ |
-| `WEB-INF/web.xml` và `WEB-INF/classes` | Không có byte nội bộ trả về client |
-| `META-INF` của WAR | Không trả nội dung metadata trực tiếp |
-| JAR `META-INF/resources` | Chỉ có asset được phê duyệt |
-| Endpoint `/internal/*` | Không ai truy cập được từ đường trực tiếp |
-| Endpoint `/admin/*` | Người dùng thường không có quyền |
-| Download file A/B | User A không tải được file riêng của B |
-| Upload | Filename traversal không thoát private storage |
-| Proxy alias và URI normalization | Không bypass container/security constraint |
-| Sau redeploy | Không phát sinh file backup hoặc source map mới trong public root |
+| Static public assets | Expected assets are reachable |
+| Internal JSPs | Unreachable directly; render only via authorized controller |
+| `WEB-INF/web.xml` and `WEB-INF/classes` | Zero internal bytes returned to clients |
+| WAR `META-INF` | No metadata contents returned directly |
+| JAR `META-INF/resources` | Only approved assets exposed |
+| `/internal/*` endpoints | Unreachable directly by anyone |
+| `/admin/*` endpoints | Denied to regular users |
+| File downloads A/B | User A cannot download User B's private files |
+| Uploads | Filename traversal cannot escape private storage |
+| Proxy aliases and URI normalization | Cannot bypass container or security constraints |
+| Post-redeploy | No new backup files or unintended source maps appear in public root |
 
-Thử cả request không đăng nhập, role thấp, role quản trị và token không hợp lệ. Đối với API có nhiều HTTP method, cần kiểm thử method khác nhau nếu endpoint có hành vi ghi/xóa.
+Test unauthenticated requests, low-privilege roles, admin roles, and invalid tokens. For multi-method endpoints, test every HTTP method if writes or deletions exist.
 
-## 12. Quy trình xử lý khi phát hiện lộ tài nguyên
+## 12. Incident Response Procedure When Resource Exposure Is Found
 
-Giả sử kiểm thử phát hiện `/orders/public/backup.sql` trả nội dung database export.
+Suppose testing reveals `/orders/public/backup.sql` returns a database dump.
 
-1. **Khoanh vùng:** xác định URL, file, Host, Context, reverse proxy và thời gian file xuất hiện.
-2. **Chặn truy cập:** gỡ file khỏi vùng public, sửa resource mount/alias và chặn cache/CDN nếu có.
-3. **Đánh giá dữ liệu:** phân loại thông tin đã lộ, xác định có password, token, dữ liệu người dùng hay mã nguồn không.
-4. **Thu hồi bí mật:** nếu file chứa credential, rotate/revoke; chỉ xóa file không thu hồi được credential đã lộ.
-5. **Điều tra truy cập:** xem access log, CDN log, audit và artifact deployment, có phân quyền truy cập log.
-6. **Sửa nguồn phát hành:** loại file khỏi build output, thêm kiểm tra CI để không tái xuất hiện.
-7. **Khắc phục hệ thống:** kiểm tra các node/instance khác, backup public, cache và bản deploy cũ.
-8. **Xác minh:** chạy lại bộ test direct path, proxy path, alias/symlink và kiểm tra artifact sau deploy.
-9. **Báo cáo:** ghi nhận ảnh hưởng và xử lý theo quy trình an ninh/bảo vệ dữ liệu của tổ chức.
+1. **Scope:** identify the URL, file, Host, Context, reverse proxy, and when the file appeared.
+2. **Block access:** remove the file from public reach, fix resource mounts/aliases, and purge/block caches or CDNs.
+3. **Assess data:** classify exposed data—check for passwords, tokens, personal data, or source code.
+4. **Revoke secrets:** if credentials were exposed, rotate/revoke them immediately; deleting the file does not revoke leaked secrets.
+5. **Investigate access:** inspect access logs, CDN logs, audit trails, and deployment artifacts with proper log access controls.
+6. **Fix release source:** remove the file from build outputs and add CI checks so it cannot recur.
+7. **Remediate everywhere:** check all sibling nodes/instances, public backups, caches, and old deployments.
+8. **Verify:** re-run direct-path, proxy-path, alias/symlink tests, and inspect post-deploy artifacts.
+9. **Report:** document impact and escalate per organizational security and data-protection policies.
 
-Nếu dữ liệu nhạy cảm có thể đã bị tải, không suy luận “không ai biết URL” để bỏ qua điều tra. Các robot, scanner và công cụ tìm đường dẫn có thể phát hiện file public.
+If sensitive data may have been downloaded, never assume "nobody knew the URL" to skip investigation. Automated bots, scanners, and path-discovery tools routinely probe public files.
 
-## 13. Thực hành: triển khai ứng dụng `orders` an toàn
+## 13. Hands-On: Deploying the `orders` Application Securely
 
-Giả sử ứng dụng có ba yêu cầu:
+Suppose the application has three requirements:
 
-- Trả giao diện danh sách đơn hàng qua JSP.
-- Phục vụ CSS/JavaScript công khai.
-- Cho người dùng tải hóa đơn riêng tư sau khi đăng nhập.
+- Render an order list UI via JSP.
+- Serve public CSS/JavaScript.
+- Allow logged-in users to download private invoices.
 
-### Bước 1 — Tách rõ cây tài nguyên
+### Step 1 — Separate Resource Trees Clearly
 
 ```text
 orders.war
@@ -928,132 +928,132 @@ orders.war
 └── approved-static-files/
 ```
 
-Có thể không cần thư mục `/srv/orders-public-assets` nếu toàn bộ asset công khai đã nằm trong WAR. Chỉ dùng mount ngoài khi có lý do vận hành rõ ràng.
+`/srv/orders-public-assets` is unnecessary if all public assets already live inside the WAR. Use external mounts only with a clear operational rationale.
 
-### Bước 2 — Bảo vệ đường vào Controller
+### Step 2 — Guard Controller Entry Points
 
-Định nghĩa route `/orders` và `/invoices/*` bằng Servlet hoặc framework. Kiểm tra đăng nhập, role và quyền sở hữu từng đơn trước khi nạp dữ liệu.
+Define `/orders` and `/invoices/*` routes via Servlets or framework controllers. Verify login, roles, and per-order ownership before fetching data.
 
-Controller forward tới `/WEB-INF/views/orders.jsp` hoặc `/WEB-INF/views/invoice.jsp`. Browser không gọi trực tiếp URL của JSP nội bộ.
+Controllers forward to `/WEB-INF/views/orders.jsp` or `/WEB-INF/views/invoice.jsp`. Browsers never request internal JSP URLs directly.
 
-### Bước 3 — Cấp private storage và quyền OS
+### Step 3 — Provision Private Storage and OS Permissions
 
-Tạo thư mục private ngoài document root, chỉ cấp quyền cần thiết cho Tomcat runtime account. Không tạo symlink từ web root tới private storage. Không dùng cùng thư mục làm Nginx `alias` public.
+Create the private folder outside the document root, granting access strictly to the Tomcat runtime account. Never create symlinks from web root to private storage, and never expose that folder via a public Nginx `alias`.
 
-### Bước 4 — Download theo opaque ID
+### Step 4 — Download via Opaque IDs
 
-Client gọi `GET /orders/download?id=...`. Servlet tra metadata, kiểm tra người dùng có quyền với file, rồi tải file từ private storage bằng key do server quản lý.
+Clients call `GET /orders/download?id=...`. The Servlet looks up metadata, verifies user authorization for that file, and streams bytes from private storage using the server-managed key.
 
-Không dùng `GET /orders/download?path=/var/lib/orders/private/...`. Không cho đổi đường dẫn để tải file của người khác.
+Never accept `GET /orders/download?path=/var/lib/orders/private/...`, and never let path tweaks read another user's files.
 
-### Bước 5 — Cấu hình và rà soát server
+### Step 5 — Audit Server Configuration
 
-Kiểm tra:
+Verify:
 
-- Tomcat `DefaultServlet` vẫn `listings=false`, `readonly=true`.
-- `WEB-INF` và `META-INF` không được phục vụ trực tiếp.
-- `allowLinking` không bị bật nếu không cần.
-- WebResourceSet chỉ mount đúng static folder đã phê duyệt.
-- Reverse proxy không có alias tới `webapps`, `conf`, `work` hoặc `logs`.
-- Không có backup, `.env` hoặc file sinh ra trong public WAR.
-- App chạy với service account có quyền tối thiểu.
+- Tomcat `DefaultServlet` retains `listings=false`, `readonly=true`.
+- `WEB-INF` and `META-INF` are never directly servable.
+- `allowLinking` is disabled unless explicitly required and vetted.
+- `WebResourceSet` mounts only approved static folders.
+- Reverse proxies have no `alias` into `webapps`, `conf`, `work`, or `logs`.
+- Zero backups, `.env` files, or stray generated files reside in the public WAR.
+- App runs under a least-privilege service account.
 
-### Bước 6 — Chạy smoke test bảo mật
+### Step 6 — Run Security Smoke Tests
 
-Dùng cookie hợp lệ và cookie người dùng khác để kiểm tra download. Dùng `curl` với các đường dẫn protected để xác nhận không lộ nội dung. Gọi cả qua Tomcat nội bộ và domain qua proxy.
+Test downloads with valid cookies and cross-user cookies. Probe protected paths with `curl` to confirm no leaks. Test both internal Tomcat endpoints and public proxy domains.
 
-### Bước 7 — Theo dõi sau triển khai
+### Step 7 — Monitor Post-Deployment
 
-Ghi các sự kiện từ chối truy cập đáng chú ý, lỗi path normalization, truy cập đường dẫn `WEB-INF` và bất thường từ endpoint download. Không ghi session cookie, secret hoặc nội dung file vào access log.
+Log notable access denials, path-normalization errors, `WEB-INF` probe attempts, and download anomalies. Never log session cookies, secrets, or file contents in access logs.
 
-### Bước 8 — Chặn tái diễn trong CI/CD
+### Step 8 — Prevent Regressions in CI/CD
 
-Trong pipeline, chạy secret scan, duyệt danh sách file WAR và kiểm tra các `META-INF/resources` của thư viện. Thêm integration test bảo đảm JSP nội bộ không public và quyền tải hóa đơn không bị bypass qua path hoặc ID khác.
+In CI/CD, run secret scans, list WAR contents, and inspect dependency `META-INF/resources`. Add integration tests verifying internal JSPs are non-public and invoice downloads cannot be bypassed via path or ID tampering.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách xử lý |
+| Mistake | Why It Is Dangerous | Remedy |
 |---|---|---|
-| Đặt JSP nội bộ ở gốc WAR | Client gọi trực tiếp, bypass luồng chuẩn bị model của Controller | Đặt dưới `WEB-INF/views`, forward sau khi kiểm tra quyền |
-| Nghĩ `WEB-INF` bảo vệ toàn bộ secret trong WAR | Artifact, process và backup vẫn có thể đọc | Quản lý secret riêng khỏi WAR |
-| Nghĩ mọi file trong `WEB-INF/lib/*.jar` đều không thể public | `META-INF/resources` của JAR được thiết kế để phục vụ public | Kiểm tra dependency/JAR resources |
-| Chỉ đặt `listings=false` | Tên file đã biết vẫn có thể tải | Không đặt private file ở cây public |
-| Bật `readonly=false` để hỗ trợ upload | DefaultServlet có thể cho phép sửa/xóa web resource | Upload qua endpoint riêng tới private storage |
-| Bật `allowLinking=true` không đánh giá | Symlink/case-insensitive FS có thể mở đường truy cập nhạy cảm | Giữ mặc định false, kiểm thử nếu cần ngoại lệ |
-| Cho Nginx `alias` vào thư mục WAR | Bypass bảo vệ của Servlet container | Dùng thư mục public asset riêng hoặc reverse proxy tới Tomcat |
-| Mount cả thư mục dự án làm `PreResources` | Lộ `.git`, backup và file cấu hình | Mount chỉ cây asset được phê duyệt |
-| Dùng tên file upload làm đường dẫn lưu | Path traversal, ghi đè hoặc thực thi file | Server-generated key, private volume |
-| Endpoint tải file nhận raw path | Có thể đọc file ngoài phạm vi cho phép | Opaque ID, kiểm tra owner, canonical path |
-| Tin CORS là authentication | Client ngoài browser vẫn gọi được | Xác thực/phân quyền ở server |
-| Giấu link admin khỏi HTML | URL vẫn có thể gọi trực tiếp | Role-based access và object-level authorization |
-| Copy bản backup vào `public/` | File cũ có thể tải trực tiếp | Backup nằm ngoài appBase/document root |
-| Nghĩ lỗi 404 từ Tomcat bảo vệ proxy alias | Proxy có thể tự phục vụ file | Kiểm tra đường public qua proxy và đường nội bộ |
-| Cho Tomcat chạy bằng `root` | Tăng tác động nếu ứng dụng bị xâm nhập | Service account quyền tối thiểu |
-| Chỉ test status 200/404 | Response 200 có thể là trang login; hoặc 200 thật làm lộ file | Kiểm tra nội dung, authz và URL qua nhiều tầng |
+| Placing internal JSPs at WAR root | Clients call them directly, bypassing Controller model setup | Place under `WEB-INF/views`; forward after authz checks |
+| Assuming `WEB-INF` protects all WAR secrets | Artifacts, processes, and backups still read them | Manage secrets outside WARs |
+| Assuming nothing in `WEB-INF/lib/*.jar` is public | JAR `META-INF/resources` is designed for public exposure | Audit dependency/JAR resources |
+| Relying solely on `listings=false` | Known filenames remain downloadable | Never put private files in public tree |
+| Setting `readonly=false` for uploads | `DefaultServlet` may allow altering/deleting web resources | Handle uploads via dedicated endpoint to private storage |
+| Enabling `allowLinking=true` casually | Symlinks/case-insensitive FS can expose sensitive paths | Keep default `false`; audit if an exception is needed |
+| Pointing Nginx `alias` at WAR folder | Bypasses Servlet container protections | Serve dedicated public asset folder or proxy to Tomcat |
+| Mounting whole project folder as `PreResources` | Exposes `.git`, backups, and config files | Mount strictly approved asset directory |
+| Using uploaded filename as storage path | Path traversal, overwrites, or executable uploads | Server-generated keys, private volume |
+| Download endpoint taking raw path | Can read arbitrary files outside scope | Opaque ID, ownership check, canonical path guard |
+| Treating CORS as authentication | Non-browser clients bypass CORS freely | Enforce server-side authn/authz |
+| Hiding admin links in HTML | URLs remain directly callable | Enforce role-based and object-level authorization |
+| Leaving backups in `public/` | Old dumps/archives are directly downloadable | Keep backups outside `appBase`/document root |
+| Assuming Tomcat 404 protects proxy aliases | Proxy can serve files directly from disk | Test both proxy public routes and internal routes |
+| Running Tomcat as `root` | Maximizes blast radius on compromise | Use least-privilege service account |
+| Testing only HTTP 200/404 status | `200` might be a login screen—or a real file leak | Inspect bodies, authz, and URLs across every tier |
 
-## 15. Checklist trước khi publish WAR
+## 15. Pre-Publish WAR Checklist
 
-### Cấu trúc ứng dụng
+### Application Structure
 
-- [ ] Asset công khai nằm trong prefix được phê duyệt, ví dụ `/public/`.
-- [ ] JSP nội bộ và template server-side nằm dưới `WEB-INF`.
-- [ ] Không đóng gói `.env`, key, export, backup hoặc log nhạy cảm trong web root.
-- [ ] `WEB-INF/classes` và `WEB-INF/lib` chỉ chứa nội dung cần cho runtime.
-- [ ] Đã rà các `META-INF/resources` của dependency JAR.
-- [ ] Không có JSP/debug endpoint công khai ngoài dự kiến.
-- [ ] Dữ liệu upload và dữ liệu sinh ra được lưu ngoài WAR.
+- [ ] Public assets reside under approved prefixes such as `/public/`.
+- [ ] Internal JSPs and server-side templates live inside `WEB-INF`.
+- [ ] No `.env`, keys, exports, backups, or sensitive logs packaged in web root.
+- [ ] `WEB-INF/classes` and `WEB-INF/lib` hold only runtime necessities.
+- [ ] Audited `META-INF/resources` across all dependency JARs.
+- [ ] No unintended public JSP/debug endpoints.
+- [ ] Uploaded and generated runtime data stored outside the WAR.
 
-### Cấu hình Tomcat và hệ điều hành
+### Tomcat and OS Configuration
 
-- [ ] `DefaultServlet listings=false` và `readonly=true` nếu không có lý do ngoại lệ.
-- [ ] Không bật `allowLinking` tùy tiện.
-- [ ] `docBase` và WebResourceSet mount đúng phạm vi.
-- [ ] `CATALINA_HOME`/`CATALINA_BASE/conf`/`logs`/`work`/`temp` không bị map public.
-- [ ] Runtime account không phải `root` và có quyền tối thiểu.
-- [ ] Secret được cấp qua cơ chế runtime có kiểm soát.
-- [ ] Manager/JMX và trang debug không mở cho Internet.
-- [ ] Error page không lộ stack trace/source.
+- [ ] `DefaultServlet` `listings=false` and `readonly=true` absent an approved exception.
+- [ ] `allowLinking` not enabled arbitrarily.
+- [ ] `docBase` and `WebResourceSet` mounts strictly scoped.
+- [ ] `CATALINA_HOME`/`CATALINA_BASE/conf`/`logs`/`work`/`temp` not publicly mapped.
+- [ ] Runtime account is non-`root` with least privilege.
+- [ ] Secrets supplied via controlled runtime mechanisms.
+- [ ] Manager/JMX and debug pages closed to the public Internet.
+- [ ] Error pages omit stack traces and source fragments.
 
-### Routing, ứng dụng và proxy
+### Routing, Application, and Proxies
 
-- [ ] Controller kiểm tra quyền trước khi forward JSP.
-- [ ] Endpoint admin có authentication/authorization đúng role.
-- [ ] Endpoint download kiểm tra quyền đối với **đúng file**.
-- [ ] Endpoint upload không nhận raw path làm nơi ghi.
-- [ ] Proxy/CDN không bypass WEB-INF hoặc security constraint.
-- [ ] Đã kiểm tra URL normalization, symlink và path traversal trên staging.
-- [ ] CORS không được dùng thay cho authentication.
-- [ ] Không dùng URL ẩn/robots.txt làm phương án bảo vệ.
+- [ ] Controllers verify authorization before forwarding to JSPs.
+- [ ] Admin endpoints enforce authentication and role authorization.
+- [ ] Download endpoints verify authorization on **the specific target file**.
+- [ ] Upload endpoints never let raw client paths determine write destinations.
+- [ ] Proxies/CDNs do not bypass `WEB-INF` or security constraints.
+- [ ] Tested URL normalization, symlinks, and path traversal on staging.
+- [ ] CORS is not substituted for authentication.
+- [ ] Obscure URLs or `robots.txt` are not used for protection.
 
-### Kiểm chứng sau triển khai
+### Post-Deployment Verification
 
-- [ ] Direct GET tới `/WEB-INF` và `/META-INF` không trả nội dung file.
-- [ ] JSP dưới `WEB-INF/views` chỉ hiển thị qua route có quyền.
-- [ ] Public CSS/JS vẫn hoạt động.
-- [ ] User A không tải được file riêng của User B.
-- [ ] Upload không trở thành public asset khi chưa được cho phép.
-- [ ] Kiểm thử qua Tomcat nội bộ **và** reverse proxy/public domain.
-- [ ] Không có bản backup, source map hoặc key mới xuất hiện sau redeploy.
-- [ ] Log và cảnh báo bảo mật không chứa secret.
+- [ ] Direct `GET` to `/WEB-INF` and `/META-INF` returns no file contents.
+- [ ] JSPs under `WEB-INF/views` render only via authorized routes.
+- [ ] Public CSS/JS loads properly.
+- [ ] User A cannot download User B's private files.
+- [ ] Uploads never become public assets without authorization.
+- [ ] Tested directly against Tomcat **and** through reverse proxy/public domain.
+- [ ] No new backups, source maps, or keys appear after redeploy.
+- [ ] Logs and security alerts contain zero secrets.
 
-## 16. Những điểm cần nhớ
+## 16. Key Takeaways
 
-- **Tài nguyên có thể truy cập qua URL** không đồng nghĩa **tài nguyên tồn tại trong WAR**. Hãy phân loại public/static, internal/server-side và private data riêng.
-- Servlet specification bảo vệ direct HTTP tới `WEB-INF` và `META-INF` của web application, nhưng mã server có thể đọc bằng `ServletContext` và có thể vô tình làm lộ chúng qua servlet tự viết.
-- **Ngoại lệ quan trọng:** file dưới `META-INF/resources` của JAR trong `WEB-INF/lib` có thể được công khai tại context root; cần audit dependency.
-- JSP nội bộ nên nằm dưới `WEB-INF/views` và được Controller `forward()` sau khi xác thực, phân quyền và chuẩn bị model.
-- `DefaultServlet listings=false` không chặn tải file có tên đã biết. `readonly=true` không bảo vệ endpoint ghi file do ứng dụng tự triển khai.
-- Không bật `allowLinking` hoặc mount thư mục ngoài vào web resource namespace nếu chưa đánh giá an toàn.
-- Reverse proxy có thể bypass bảo vệ mặc định của Tomcat nếu trực tiếp phục vụ thư mục WAR hoặc alias nhầm tài nguyên nội bộ.
-- Dữ liệu upload, backup, log, compiled JSP và secret phải nằm ngoài document root, có quyền filesystem và chính sách truy cập riêng.
-- Download riêng tư cần xác thực, object-level authorization, storage key do server quản lý và kiểm tra path/symlink.
-- Phòng vệ phải nhiều lớp: Servlet security, quyền hệ điều hành, reverse proxy, quản lý secret, CI scan và kiểm thử thực tế.
+- **URL-accessible resources** are not equivalent to **files packaged in a WAR**. Classify public/static, internal/server-side, and private data separately.
+- The Servlet specification blocks direct HTTP access to a web application's `WEB-INF` and `META-INF`, yet server code can still read them via `ServletContext` and leak them through buggy servlets.
+- **Critical exception:** files under `META-INF/resources` inside JARs in `WEB-INF/lib` can be exposed at the context root; audit all dependencies.
+- Keep internal JSPs under `WEB-INF/views` and let Controllers `forward()` only after authentication, authorization, and model preparation.
+- `DefaultServlet` `listings=false` does not block downloading known filenames. `readonly=true` does not protect application-implemented write endpoints.
+- Never enable `allowLinking` or mount external folders into the web resource namespace without a security review.
+- Reverse proxies can bypass Tomcat's built-in protections if configured to serve the WAR directory or mis-alias internal paths.
+- Keep uploads, backups, logs, compiled JSPs, and secrets outside the document root with strict OS permissions and access policies.
+- Private downloads require authentication, object-level authorization, server-managed storage keys, and path/symlink checks.
+- Defense requires multiple layers: Servlet security, OS permissions, reverse proxy alignment, secret management, CI scans, and real verification tests.
 
-## Tài liệu tham chiếu chính thức
+## Official References
 
-Các ví dụ cấu hình tham chiếu Apache Tomcat 11.0.x và Jakarta Servlet 6.1, được đối chiếu ngày **28/11/2026**. Khi dùng Tomcat 9 hoặc 10.x cần kiểm tra tài liệu đúng nhánh và chuyển namespace `jakarta.servlet` / `javax.servlet` tương ứng.
+Configuration examples reference Apache Tomcat 11.0.x and Jakarta Servlet 6.1, verified **28/11/2026**. When using Tomcat 9 or 10.x, consult documentation for that exact branch and adjust `jakarta.servlet` / `javax.servlet` namespaces accordingly.
 
-- [Jakarta Servlet 6.1 Specification — Web Applications, WEB-INF/META-INF và tài nguyên JAR](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html)
+- [Jakarta Servlet 6.1 Specification — Web Applications, WEB-INF/META-INF, and JAR Resources](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html)
 - [Jakarta Servlet 6.1 API — ServletContext](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/ServletContext.html)
 - [Apache Tomcat 11 — Default Servlet Reference](https://tomcat.apache.org/tomcat-11.0-doc/default-servlet.html)
 - [Apache Tomcat 11 — Resources Component](https://tomcat.apache.org/tomcat-11.0-doc/config/resources.html)

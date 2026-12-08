@@ -1,217 +1,217 @@
-# Chọn một miền nhỏ cho dự án DSL thực hành
+# Selecting a Small Domain for a Practice DSL Project
 
-Một dự án ngôn ngữ đặc tả miền (Domain-Specific Language, DSL) thành công thường bắt đầu từ một vấn đề đủ cụ thể. Nếu chọn miền quá rộng, nhóm sẽ phải mô hình hóa quá nhiều khái niệm, quy tắc và ngoại lệ trước khi có thể tạo ra một chương trình chạy được. Nếu chọn miền quá hẹp hoặc không có quy tắc lặp lại, DSL có thể không mang lại lợi ích so với cấu hình hoặc một vài hàm thông thường.
+A successful Domain-Specific Language (DSL) project usually starts from a sufficiently concrete problem. If the chosen domain is too broad, the team will have to model too many concepts, rules, and exceptions before they can produce a working program. If the chosen domain is too narrow or lacks recurring rules, a DSL may offer no advantage over configuration or a few ordinary functions.
 
-**Chọn một miền nhỏ** là xác định một phạm vi nghiệp vụ có ranh giới rõ, có người dùng cụ thể, có thuật ngữ và quy tắc đủ ổn định để biểu diễn bằng ngôn ngữ chuyên biệt. Phạm vi nhỏ giúp nhóm học cách biến khái niệm miền thành cú pháp, kiểu dữ liệu, semantics và runtime mà không phải giải quyết toàn bộ hệ thống nghiệp vụ ngay từ đầu.
+**Selecting a small domain** means identifying a business scope with clear boundaries, specific users, and terminology and rules stable enough to be expressed in a specialized language. A small scope helps the team learn how to turn domain concepts into syntax, data types, semantics, and a runtime without having to solve the entire business system from the start.
 
-Miền phù hợp cho dự án thực hành thường có đầu vào và đầu ra nhận diện được, một số quy tắc có thể diễn đạt, ví dụ thực tế và cách xác minh kết quả. Chẳng hạn, thay vì xây DSL cho toàn bộ thương mại điện tử, có thể bắt đầu bằng DSL xác định điều kiện miễn phí vận chuyển cho một đơn hàng. Thay vì mô hình hóa toàn bộ ngân hàng, có thể chọn một DSL kiểm tra điều kiện phê duyệt hạn mức mẫu.
+A domain suitable for a practice project usually has identifiable inputs and outputs, several expressible rules, realistic examples, and a way to verify results. For instance, instead of building a DSL for all of e-commerce, one can start with a DSL that determines free-shipping eligibility for an order. Instead of modeling an entire bank, one can choose a DSL that checks eligibility for a sample credit limit approval.
 
-Chọn miền nhỏ không có nghĩa là chọn một bài toán tùy tiện. Cần hiểu vấn đề, người dùng, dữ liệu, ranh giới và tiêu chí thành công trước khi bắt đầu thiết kế ngôn ngữ.
+Selecting a small domain does not mean picking an arbitrary problem. It requires understanding the problem, users, data, boundaries, and success criteria before starting language design.
 
-## 1. Miền nghiệp vụ là gì?
+## 1. What is a business domain?
 
-### 1.1. Khái niệm domain
+### 1.1. The concept of a domain
 
-Domain là phạm vi kiến thức và hoạt động mà một hệ thống hoặc nhóm người dùng quan tâm. Một miền có:
-- Khái niệm và thuật ngữ riêng.
-- Đối tượng và quan hệ.
-- Quy tắc và ràng buộc.
-- Quy trình hoặc sự kiện.
-- Vai trò người tham gia.
-- Dữ liệu đầu vào và kết quả.
+A domain is the area of knowledge and activity that a system or group of users cares about. A domain has:
+- Its own concepts and terminology.
+- Objects and relationships.
+- Rules and constraints.
+- Processes or events.
+- Participant roles.
+- Input data and results.
 
-Ví dụ, miền quản lý đặt lịch có khái niệm Appointment, Resource, TimeSlot, Availability và CancellationPolicy. Miền định giá có Product, Price, Discount, CustomerTier và EffectiveDate.
+For example, an appointment scheduling domain has concepts such as Appointment, Resource, TimeSlot, Availability, and CancellationPolicy. A pricing domain has Product, Price, Discount, CustomerTier, and EffectiveDate.
 
 ### 1.2. Bounded context
 
-Bounded context là ranh giới trong đó một mô hình miền và thuật ngữ có ý nghĩa nhất quán. Một thuật ngữ có thể mang nghĩa khác ở context khác.
+A bounded context is a boundary within which a domain model and its terminology have consistent meaning. A term may carry a different meaning in another context.
 
-Ví dụ, Status trong miền đơn hàng có thể là PENDING, PAID hoặc CANCELLED; Status trong miền vận chuyển có thể là CREATED, IN_TRANSIT hoặc DELIVERED. Không nên gộp mọi trạng thái vào một enum chung nếu semantics khác nhau.
+For example, Status in the order domain might be PENDING, PAID, or CANCELLED; Status in the shipping domain might be CREATED, IN_TRANSIT, or DELIVERED. All statuses should not be merged into a single shared enum if their semantics differ.
 
-### 1.3. Miền nhỏ trong dự án thực hành
+### 1.3. Small domain in a practice project
 
-Miền nhỏ là một phần bounded context có thể được mô tả và kiểm chứng trong thời gian dự án. Nó không nhất thiết là một ngành nghề hoàn chỉnh. Ví dụ:
-- Tính điều kiện miễn phí vận chuyển.
-- Kiểm tra hồ sơ có đủ giấy tờ.
-- Phân loại ticket hỗ trợ.
-- Xác định quyền truy cập theo vai trò.
-- Chọn bước tiếp theo trong một workflow.
-- Kiểm tra điều kiện áp dụng khuyến mãi.
+A small domain is a portion of a bounded context that can be described and verified within the project timeframe. It does not need to be an entire industry. For example:
+- Evaluating free-shipping eligibility.
+- Checking whether an application file has all required documents.
+- Classifying support tickets.
+- Determining role-based access permissions.
+- Choosing the next step in a workflow.
+- Checking promotion eligibility conditions.
 
-### 1.4. Vấn đề nghiệp vụ và miền
+### 1.4. Business problem and domain
 
-Vấn đề nghiệp vụ là điều người dùng muốn giải quyết. Miền là phạm vi khái niệm và quy tắc liên quan. Một DSL tốt xuất phát từ vấn đề lặp lại trong miền, không xuất phát từ mong muốn tạo một cú pháp mới.
+A business problem is what users want to solve. A domain is the scope of related concepts and rules. A good DSL emerges from a recurring problem within a domain, not from the desire to invent a new syntax.
 
 ### 1.5. Domain expert
 
-Domain expert là người hiểu quy tắc và ngoại lệ thực tế. Người này có thể là chuyên viên nghiệp vụ, nhân viên vận hành, analyst hoặc người dùng giàu kinh nghiệm. Nhóm xây DSL cần trao đổi với họ để tránh tự suy đoán semantics.
+A domain expert is someone who understands the real-world rules and exceptions. This person may be a business specialist, operations staff member, analyst, or experienced user. The team building the DSL needs to consult with them to avoid guessing semantics.
 
-## 2. Vì sao nên bắt đầu bằng miền nhỏ?
+## 2. Why start with a small domain?
 
-### 2.1. Giảm phạm vi cần mô hình hóa
+### 2.1. Reduce the scope to model
 
-Một miền nhỏ giới hạn số entity, type, rule và workflow. Nhóm có thể tập trung vào chất lượng mô hình và semantics thay vì liên tục mở rộng phạm vi.
+A small domain limits the number of entities, types, rules, and workflows. The team can focus on model quality and semantics instead of continually expanding scope.
 
-### 2.2. Dễ kiểm chứng
+### 2.2. Easy to verify
 
-Miền có đầu vào và đầu ra rõ giúp tạo ví dụ và test. Ví dụ, một đơn hàng có tổng tiền, khu vực giao hàng và hạng khách hàng; kết quả là phí vận chuyển và lý do áp dụng.
+A domain with clear inputs and outputs makes it easy to create examples and tests. For example, an order has a total amount, delivery region, and customer tier; the result is the shipping fee and the reason applied.
 
-### 2.3. Dễ trao đổi với người dùng
+### 2.3. Easy to discuss with users
 
-Người dùng có thể xác nhận một quy tắc cụ thể dễ hơn một tuyên bố chung như "tự động hóa toàn bộ hoạt động bán hàng".
+Users can confirm a concrete rule more easily than a broad statement like "automate all sales operations."
 
-### 2.4. Hạn chế thiết kế quá mức
+### 2.4. Limit over-engineering
 
-Nếu bắt đầu bằng một miền lớn, nhóm dễ thêm abstraction cho những use case chưa biết. Phạm vi nhỏ giúp chỉ tạo cú pháp và type cần thiết cho bài toán hiện tại.
+If starting with a large domain, the team easily adds abstractions for unknown use cases. A small scope helps create only the syntax and types needed for the current problem.
 
-### 2.5. Có thể mở rộng sau
+### 2.5. Can expand later
 
-Một miền nhỏ có thể trở thành hạt nhân cho dự án lớn hơn. Khi có bằng chứng về nhu cầu, nhóm mới mở rộng sang miền liền kề hoặc tạo plugin.
+A small domain can become the kernel for a larger project. Once there is evidence of need, the team can expand into adjacent domains or create plugins.
 
-### 2.6. Hoàn thành được một vòng end-to-end
+### 2.6. Complete an end-to-end cycle
 
-Dự án thực hành nên đi qua toàn bộ vòng:
-1. Mô tả vấn đề.
-2. Chọn thuật ngữ.
-3. Thiết kế DSL.
-4. Parse và validate.
-5. Evaluate hoặc generate.
-6. Kiểm thử.
-7. Thử với ví dụ thực tế.
+A practice project should go through the full cycle:
+1. Describe the problem.
+2. Choose terminology.
+3. Design the DSL.
+4. Parse and validate.
+5. Evaluate or generate.
+6. Test.
+7. Try with realistic examples.
 
-Miền nhỏ giúp hoàn thành vòng này trong phạm vi có thể quản lý.
+A small domain helps complete this cycle within a manageable scope.
 
-## 3. Tiêu chí chọn miền phù hợp
+## 3. Criteria for selecting a suitable domain
 
-### 3.1. Có vấn đề cụ thể
+### 3.1. Has a concrete problem
 
-Mô tả được người dùng đang gặp khó khăn gì. Ví dụ: nhân viên phải đọc nhiều điều kiện để xác định đơn hàng có được miễn phí vận chuyển hay không.
+Be able to describe what difficulty users are facing. For example: operations staff must read many conditions to determine whether an order qualifies for free shipping.
 
-### 3.2. Có quy tắc lặp lại
+### 3.2. Has recurring rules
 
-DSL phù hợp khi nhiều quyết định có cấu trúc tương tự và thay đổi theo dữ liệu hoặc policy. Nếu chỉ có một thao tác đơn giản, một hàm hoặc cấu hình có thể đủ.
+A DSL fits when many decisions share a similar structure and change according to data or policy. If there is only one simple operation, a function or configuration may suffice.
 
-### 3.3. Có thuật ngữ ổn định
+### 3.3. Has stable terminology
 
-Người dùng có thể thống nhất tên và ý nghĩa của các khái niệm. Nếu mỗi người dùng một thuật ngữ khác nhau, cần làm rõ domain vocabulary trước.
+Users can agree on the names and meanings of concepts. If each person uses a different term, the domain vocabulary must be clarified first.
 
-### 3.4. Có input và output rõ
+### 3.4. Has clear inputs and outputs
 
-Có thể liệt kê dữ liệu đầu vào và kết quả:
+Input data and results can be listed:
 - Input: customer tier, order total, region.
 - Output: shipping decision, fee, reason.
 
-### 3.5. Có ranh giới
+### 3.5. Has boundaries
 
-Có thể nói rõ điều gì nằm trong và ngoài dự án. Ví dụ DSL chỉ quyết định phí vận chuyển, không xử lý thanh toán, tạo vận đơn hoặc quản lý kho.
+It is possible to state clearly what is inside and outside the project. For example, the DSL only decides the shipping fee; it does not process payments, create shipping labels, or manage inventory.
 
-### 3.6. Có ví dụ thực tế
+### 3.6. Has realistic examples
 
-Domain expert có thể cung cấp các trường hợp:
-- Bình thường.
-- Biên.
-- Ngoại lệ.
-- Xung đột.
-- Dữ liệu thiếu.
-- Quy tắc thay đổi.
+A domain expert can provide cases that are:
+- Normal.
+- Boundary.
+- Exceptional.
+- Conflicting.
+- Missing data.
+- Changing rules.
 
-### 3.7. Có cách xác minh
+### 3.7. Has a way to verify
 
-Có thể xác định expected result cho một tập ví dụ hoặc so sánh với quyết định đã được người có chuyên môn xác nhận.
+Expected results can be determined for a set of examples or compared against decisions confirmed by a subject-matter expert.
 
-### 3.8. Có thể lấy dữ liệu mẫu an toàn
+### 3.8. Safe sample data can be obtained
 
-Nhóm có thể dùng dữ liệu tổng hợp hoặc dữ liệu đã ẩn danh. Không nên để dự án phụ thuộc vào dữ liệu cá nhân hoặc hệ thống production mà không có quyền phù hợp.
+The team can use synthetic data or anonymized data. The project should not depend on personal data or production systems without proper authorization.
 
-### 3.9. Có quy mô phù hợp
+### 3.9. Has an appropriate scale
 
-Số khái niệm, rule và loại dữ liệu phải phù hợp thời gian, kỹ năng và công cụ của nhóm. Không cần chọn miền có hàng trăm trạng thái để chứng minh khả năng của DSL.
+The number of concepts, rules, and data types must match the team's time, skills, and tooling. There is no need to pick a domain with hundreds of states just to prove what the DSL can do.
 
-### 3.10. Có giá trị so với cách làm hiện tại
+### 3.10. Provides value over the current approach
 
-DSL nên làm cho việc mô tả, review, kiểm tra hoặc thay đổi quy tắc dễ hơn. Nếu một bảng cấu hình đơn giản đã đủ, DSL có thể không phải lựa chọn tốt.
+The DSL should make describing, reviewing, checking, or changing rules easier. If a simple configuration table is already enough, a DSL may not be the right choice.
 
-## 4. Phân biệt miền phù hợp và không phù hợp
+## 4. Distinguishing suitable and unsuitable domains
 
-| Dấu hiệu | Miền phù hợp | Miền chưa phù hợp |
+| Indicator | Suitable domain | Unsuitable domain yet |
 |---|---|---|
-| Quy tắc | Có nhiều rule lặp lại | Chỉ có một điều kiện đơn giản |
-| Thuật ngữ | Được người dùng hiểu chung | Mỗi người định nghĩa khác nhau |
-| Input/output | Xác định được | Phụ thuộc nhiều hệ thống chưa rõ |
-| Phạm vi | Có thể giới hạn | Bao trùm cả tổ chức |
-| Kiểm chứng | Có ví dụ và expected result | Không có oracle hoặc dữ liệu |
-| Thay đổi | Có policy cần người dùng quản lý | Logic thay đổi liên tục và chưa hiểu |
-| Giá trị DSL | Dễ đọc và review hơn code/config | Cú pháp mới làm việc khó hơn |
+| Rules | Many recurring rules | Only a single simple condition |
+| Terminology | Commonly understood by users | Defined differently by each person |
+| Input/output | Identifiable | Depends on many unclear systems |
+| Scope | Can be bounded | Spans the entire organization |
+| Verification | Has examples and expected results | Has no oracle or data |
+| Change | Has policies users need to manage | Logic changes constantly and is poorly understood |
+| DSL value | Easier to read and review than code/config | New syntax makes the work harder |
 
-### 4.1. Miền quá rộng
+### 4.1. Domain too broad
 
-Ví dụ "quản lý doanh nghiệp" gồm bán hàng, kế toán, nhân sự, kho, mua hàng và báo cáo. Đây là nhiều bounded context khác nhau, không phù hợp làm một miền đầu tiên.
+For example, "enterprise management" includes sales, accounting, human resources, inventory, purchasing, and reporting. These are multiple different bounded contexts, unsuitable as a first domain.
 
-### 4.2. Miền quá mơ hồ
+### 4.2. Domain too vague
 
-"AI ra quyết định thông minh" không mô tả được input, output, rule hay tiêu chí đúng. Cần thu hẹp thành một quyết định cụ thể.
+"AI makes smart decisions" does not describe inputs, outputs, rules, or correctness criteria. It must be narrowed down to a specific decision.
 
-### 4.3. Miền không có quy tắc ổn định
+### 4.3. Domain without stable rules
 
-Nếu quyết định hoàn toàn dựa vào đánh giá chủ quan và không thể mô tả điều kiện, DSL rule có thể không phù hợp. Có thể cần workflow, form hoặc công cụ hỗ trợ quyết định khác.
+If decisions rely entirely on subjective judgment and conditions cannot be described, a rule DSL may not fit. A workflow, form, or other decision-support tool may be needed.
 
-### 4.4. Miền phụ thuộc quá nhiều vào bên ngoài
+### 4.4. Domain overly dependent on external systems
 
-Một bài toán cần hàng chục dịch vụ, dữ liệu thời gian thực và quyền truy cập production có thể quá lớn cho dự án đầu tiên. Có thể mô phỏng dependency hoặc chọn một phần độc lập.
+A problem requiring dozens of services, real-time data, and production access may be too large for a first project. Dependencies can be mocked, or an independent portion can be chosen.
 
-## 5. Bắt đầu từ người dùng và công việc
+## 5. Starting from users and tasks
 
-### 5.1. Xác định persona
+### 5.1. Identify personas
 
-Ghi rõ ai sẽ viết, đọc, review hoặc vận hành DSL:
+Document who will write, read, review, or operate the DSL:
 - Domain analyst.
 - Business operator.
 - Developer.
 - Administrator.
 - Auditor.
 
-Mỗi persona có mức hiểu kỹ thuật và nhu cầu khác nhau.
+Each persona has different technical familiarity and needs.
 
-### 5.2. Xác định công việc
+### 5.2. Identify tasks
 
-Mô tả công việc theo dạng:
-- Người dùng nhận input gì?
-- Họ phải đưa ra quyết định nào?
-- Họ dựa vào quy tắc hoặc dữ liệu nào?
-- Họ tạo ra output gì?
-- Ai sử dụng output tiếp theo?
+Describe the task in the form:
+- What input do users receive?
+- What decision must they make?
+- Which rules or data do they rely on?
+- What output do they produce?
+- Who uses the output next?
 
-### 5.3. Quan sát quy trình hiện tại
+### 5.3. Observe the current process
 
-Tìm hiểu cách người dùng đang làm:
+Learn how users are currently doing the work:
 - Spreadsheet.
 - Form.
 - Rule engine.
 - Code.
 - Checklist.
-- Tài liệu hướng dẫn.
-- Trao đổi thủ công.
+- Instruction manual.
+- Manual communication.
 
-Ghi nhận chỗ nào lặp lại, dễ sai hoặc khó review.
+Note where work is repetitive, error-prone, or hard to review.
 
-### 5.4. Thu thập ví dụ và ngoại lệ
+### 5.4. Collect examples and exceptions
 
-Hỏi domain expert về một số trường hợp thật đã được ẩn danh:
-- Trường hợp dễ.
-- Trường hợp sát ngưỡng.
-- Trường hợp thiếu dữ liệu.
-- Trường hợp hai quy tắc cùng áp dụng.
-- Trường hợp ngoại lệ được phê duyệt.
+Ask the domain expert for several anonymized real-world cases:
+- Easy cases.
+- Near-threshold cases.
+- Missing-data cases.
+- Cases where two rules apply together.
+- Approved exception cases.
 
-### 5.5. Xác định người xác nhận
+### 5.5. Identify the verifier
 
-Một dự án cần biết ai có quyền xác nhận rule đúng về nghiệp vụ. Developer không nên tự quyết định semantics chỉ vì implementation dễ hơn.
+A project needs to know who has the authority to confirm that a rule is business-correct. Developers should not decide semantics on their own simply because the implementation is easier.
 
-## 6. Xây dựng domain vocabulary
+## 6. Building a domain vocabulary
 
-### 6.1. Thuật ngữ cốt lõi
+### 6.1. Core terminology
 
-Liệt kê danh từ, động từ, trạng thái và điều kiện thường dùng. Ví dụ miền miễn phí vận chuyển:
+List commonly used nouns, verbs, states, and conditions. For example, in the free-shipping domain:
 - Order.
 - Customer.
 - Region.
@@ -220,126 +220,126 @@ Liệt kê danh từ, động từ, trạng thái và điều kiện thường d
 - Eligibility.
 - ShippingFee.
 
-### 6.2. Định nghĩa thuật ngữ
+### 6.2. Define terms
 
-Mỗi thuật ngữ cần định nghĩa ngắn, ví dụ và đơn vị nếu có. "Total" có thể là tổng trước thuế, sau thuế hoặc sau giảm giá; cần xác định rõ.
+Each term needs a brief definition, an example, and a unit if applicable. "Total" could mean pre-tax total, post-tax total, or post-discount total; this must be specified clearly.
 
-### 6.3. Từ đồng nghĩa
+### 6.3. Synonyms
 
-Nếu người dùng dùng nhiều từ cho cùng một khái niệm, chọn canonical term và ghi lại alias. Tránh để cùng một từ mang hai nghĩa.
+If users use multiple words for the same concept, choose a canonical term and record aliases. Avoid letting the same word carry two meanings.
 
-### 6.4. Thuật ngữ trùng tên giữa miền
+### 6.4. Homonymous terms across domains
 
-Nếu OrderStatus và PaymentStatus khác nhau, dùng tên riêng hoặc namespace. Không gộp chỉ vì cả hai đều là trạng thái.
+If OrderStatus and PaymentStatus differ, use distinct names or namespaces. Do not merge them just because both are statuses.
 
 ### 6.5. Glossary
 
-Một glossary nhỏ có thể gồm:
+A small glossary might include:
 
-| Term | Định nghĩa | Ví dụ |
+| Term | Definition | Example |
 |---|---|---|
-| OrderTotal | Tổng giá trị đơn hàng theo policy đã chọn | 1.200.000 VND |
-| CustomerTier | Hạng khách hàng | GOLD |
-| Region | Khu vực giao hàng | INNER_CITY |
-| Eligible | Đủ điều kiện theo rule set | true |
-| ShippingFee | Phí vận chuyển cuối cùng | 0 VND |
+| OrderTotal | Total order value according to the selected policy | 1.200.000 VND |
+| CustomerTier | Customer tier | GOLD |
+| Region | Delivery region | INNER_CITY |
+| Eligible | Qualifies according to the rule set | true |
+| ShippingFee | Final shipping fee | 0 VND |
 
-### 6.6. Kiểm tra vocabulary với người dùng
+### 6.6. Verify vocabulary with users
 
-Đưa glossary cho domain expert đọc và yêu cầu họ sửa. Nếu không thể thống nhất từ ngữ, chưa nên khóa syntax.
+Give the glossary to the domain expert to read and ask them to revise it. If terminology cannot be agreed upon, syntax should not be locked down yet.
 
-## 7. Xác định đối tượng, thuộc tính và quan hệ
+## 7. Identifying objects, attributes, and relationships
 
 ### 7.1. Entity
 
-Entity là đối tượng có identity trong miền, ví dụ Customer, Order hoặc Shipment.
+An entity is an object with identity in the domain, such as Customer, Order, or Shipment.
 
 ### 7.2. Value object
 
-Value object được xác định bởi giá trị, ví dụ Money, Percentage, DateRange hoặc Address. Kiểu miền giúp tránh nhầm lẫn giữa các scalar cùng hình thức.
+A value object is defined by its value, such as Money, Percentage, DateRange, or Address. Domain types help avoid confusion between scalars of the same representation.
 
 ### 7.3. Attribute
 
-Liệt kê field cần thiết cho quyết định. Không lấy toàn bộ database schema nếu DSL chỉ cần vài trường.
+List the fields necessary for the decision. Do not pull in the entire database schema if the DSL only needs a few fields.
 
 ### 7.4. Relationship
 
-Xác định quan hệ:
-- Một Order thuộc một Customer.
-- Một Order có nhiều OrderItem.
-- Một Region có nhiều ShippingZone.
-- Một Customer có một Tier tại thời điểm quyết định.
+Identify relationships:
+- One Order belongs to one Customer.
+- One Order has many OrderItems.
+- One Region has many ShippingZones.
+- One Customer has one Tier at decision time.
 
-### 7.5. Cardinality và nullability
+### 7.5. Cardinality and nullability
 
-Ghi rõ quan hệ one-to-one, one-to-many, optional và required. Field có thể null cần có semantics cụ thể.
+Clearly document one-to-one, one-to-many, optional, and required relationships. Fields that can be null need explicit semantics.
 
 ### 7.6. Data ownership
 
-Xác định nguồn dữ liệu nào là nguồn sự thật. DSL có thể nhận snapshot input thay vì truy cập trực tiếp nhiều hệ thống trong dự án đầu tiên.
+Identify which data source is the source of truth. The DSL can accept a snapshot input instead of directly accessing multiple systems in the first project.
 
-## 8. Xác định quy tắc và quyết định
+## 8. Identifying rules and decisions
 
 ### 8.1. Rule inventory
 
-Lập danh sách rule bằng ngôn ngữ tự nhiên trước khi viết DSL:
-- Đơn hàng đạt ngưỡng được miễn phí vận chuyển.
-- Khách hàng VIP được giảm phí.
-- Một số khu vực có phụ phí.
-- Hàng cồng kềnh không áp dụng miễn phí.
+List rules in natural language before writing the DSL:
+- Orders meeting the threshold receive free shipping.
+- VIP customers receive a fee reduction.
+- Certain regions incur a surcharge.
+- Bulky items do not qualify for free shipping.
 
-### 8.2. Condition và action
+### 8.2. Condition and action
 
-Mỗi rule cần:
-- Điều kiện kích hoạt.
-- Kết quả hoặc hành động.
-- Mức ưu tiên nếu có.
-- Lý do nghiệp vụ.
-- Trạng thái bật/tắt.
+Each rule needs:
+- Trigger condition.
+- Result or action.
+- Priority level if any.
+- Business rationale.
+- Enabled/disabled status.
 - Owner.
 
 ### 8.3. Decision table
 
-Bảng quyết định giúp phát hiện tổ hợp thiếu:
+A decision table helps uncover missing combinations:
 
-| VIP | Total đạt ngưỡng | Hàng cồng kềnh | Kết quả |
+| VIP | Total meets threshold | Bulky item | Result |
 |---|---|---|---|
-| No | No | No | Tính phí chuẩn |
-| No | Yes | No | Miễn phí |
-| Yes | No | No | Giảm phí |
-| Yes | Yes | No | Miễn phí |
-| Any | Any | Yes | Phụ phí cồng kềnh |
+| No | No | No | Standard fee |
+| No | Yes | No | Free shipping |
+| Yes | No | No | Reduced fee |
+| Yes | Yes | No | Free shipping |
+| Any | Any | Yes | Bulky surcharge |
 
-Bảng chỉ là ví dụ; người sở hữu policy cần xác nhận ưu tiên giữa các điều kiện.
+The table is only an example; the policy owner must confirm priority among conditions.
 
-### 8.4. Conflict và precedence
+### 8.4. Conflict and precedence
 
-Nếu hai rule cùng khớp, cần quyết định:
-- Cộng kết quả.
-- Chọn rule ưu tiên cao nhất.
-- Chạy tất cả action.
-- Báo conflict.
-- Dùng một resolver được công bố.
+If two rules match together, decide whether to:
+- Combine results.
+- Pick the highest-priority rule.
+- Run all actions.
+- Report a conflict.
+- Use a published resolver.
 
-Không để hành vi phụ thuộc thứ tự file một cách ngẫu nhiên.
+Do not let behavior depend arbitrarily on file ordering.
 
-### 8.5. Boundary case
+### 8.5. Boundary cases
 
-Với ngưỡng 1.000.000 VND, kiểm tra 999.999, 1.000.000 và 1.000.001. Với ngày hiệu lực, kiểm tra trước, đúng và sau thời điểm chuyển.
+For a threshold of 1,000,000 VND, test 999,999, 1,000,000, and 1,000,001. For effective dates, test before, exactly at, and after the transition time.
 
 ### 8.6. Default behavior
 
-Xác định kết quả khi không có rule nào khớp. Không nên mặc định approve hoặc allow nếu policy yêu cầu fail closed.
+Determine the outcome when no rule matches. Do not default to approve or allow if the policy requires failing closed.
 
-### 8.7. Side effect
+### 8.7. Side effects
 
-Với miền đầu tiên, ưu tiên mô tả quyết định thuần nếu có thể. Gửi email, thanh toán hoặc cập nhật hệ thống có thể được mô phỏng thành command output để giới hạn phạm vi.
+For a first domain, prefer describing pure decisions if possible. Sending emails, charging payments, or updating systems can be modeled as command outputs to limit scope.
 
-## 9. Xác định input và output contract
+## 9. Defining the input and output contract
 
 ### 9.1. Input
 
-Liệt kê field cần thiết và kiểu:
+List required fields and types:
 ~~~text
 OrderInput {
     total: Money
@@ -351,7 +351,7 @@ OrderInput {
 
 ### 9.2. Output
 
-Kết quả nên cụ thể:
+Results should be concrete:
 ~~~text
 ShippingDecision {
     eligible: Boolean
@@ -362,150 +362,150 @@ ShippingDecision {
 
 ### 9.3. Context
 
-Có thể cần evaluation time, tenant, policy version hoặc locale. Chỉ đưa vào context những giá trị thực sự ảnh hưởng semantics.
+Evaluation time, tenant, policy version, or locale may be needed. Only put values in context that actually affect semantics.
 
 ### 9.4. Error
 
-Xác định lỗi do:
-- Input thiếu hoặc sai kiểu.
-- Không có dữ liệu tham chiếu.
-- Không có rule phù hợp.
-- Nhiều rule xung đột.
-- Dependency lỗi.
-- Policy version không tương thích.
+Identify errors caused by:
+- Missing or mistyped input.
+- Missing reference data.
+- No matching rule.
+- Multiple conflicting rules.
+- Dependency failure.
+- Incompatible policy version.
 
 ### 9.5. Explainability
 
-Nếu người dùng cần biết vì sao có kết quả, output nên chứa reason code hoặc decision trace, không chỉ một Boolean.
+If users need to know why a result occurred, output should contain reason codes or a decision trace, not just a Boolean.
 
-## 10. Đặt ranh giới scope
+## 10. Setting scope boundaries
 
 ### 10.1. In-scope
 
-Viết danh sách chức năng sẽ làm. Ví dụ:
-- Nhận OrderInput.
-- Đánh giá rule vận chuyển.
-- Trả ShippingDecision.
-- Giải thích rule đã áp dụng.
-- Hỗ trợ một bộ dữ liệu mẫu.
+Write a list of features to implement. For example:
+- Accept OrderInput.
+- Evaluate shipping rules.
+- Return ShippingDecision.
+- Explain applied rules.
+- Support a sample dataset.
 
 ### 10.2. Out-of-scope
 
-Ghi rõ những gì chưa làm:
-- Tạo vận đơn thật.
-- Thanh toán.
-- Quản lý kho.
-- Tính phí từ hãng vận chuyển trực tiếp.
-- Quản lý tài khoản khách hàng.
-- Tích hợp production.
+State clearly what will not be built:
+- Creating real shipping orders.
+- Payment processing.
+- Inventory management.
+- Calculating fees directly from carriers.
+- Customer account management.
+- Production integration.
 
 ### 10.3. Non-goals
 
-Non-goal giúp tránh mở rộng vô tình. Một dự án chọn miền vận chuyển không cần trở thành nền tảng thương mại điện tử.
+Non-goals help prevent accidental expansion. A project choosing the shipping domain does not need to become an e-commerce platform.
 
-### 10.4. Interface với hệ thống ngoài
+### 10.4. Interface with external systems
 
-Nếu cần dữ liệu từ hệ thống khác, xác định contract và dùng fixture hoặc fake adapter trong giai đoạn đầu.
+If data from another system is needed, define the contract and use fixtures or fake adapters in the initial phase.
 
 ### 10.5. Scope change
 
-Yêu cầu mới cần được đánh giá theo giá trị, chi phí và ảnh hưởng thời gian. Không tự thêm mọi trường hợp ngoại lệ vào giữa dự án.
+New requirements must be evaluated by value, cost, and timeline impact. Do not add every exception case ad hoc mid-project.
 
-## 11. Đánh giá quy mô và tính khả thi
+## 11. Evaluating scale and feasibility
 
-### 11.1. Số khái niệm
+### 11.1. Number of concepts
 
-Đếm entity, value object, enum và relationship cần thiết. Nếu có quá nhiều khái niệm, thu hẹp use case.
+Count the necessary entities, value objects, enums, and relationships. If there are too many concepts, narrow the use case.
 
-### 11.2. Số rule
+### 11.2. Number of rules
 
-Ước lượng số rule và số điều kiện. Một tập nhỏ nhưng có nhiều tương tác có thể khó hơn nhiều rule độc lập.
+Estimate the number of rules and conditions. A small set with heavy interaction can be harder than many independent rules.
 
-### 11.3. Độ phức tạp semantics
+### 11.3. Semantic complexity
 
-Đánh giá:
-- Có stateful behavior không?
-- Có side effect không?
-- Có thời gian hoặc concurrency không?
-- Có transaction không?
-- Có nhiều nguồn dữ liệu không?
-- Có cần authorization không?
+Assess:
+- Is there stateful behavior?
+- Are there side effects?
+- Is there time or concurrency?
+- Are there transactions?
+- Are there multiple data sources?
+- Is authorization required?
 
 ### 11.4. Data availability
 
-Xác định có thể tạo fixture và expected output hay không. Nếu không có dữ liệu hoặc domain expert, rủi ro dự án tăng.
+Determine whether fixtures and expected outputs can be created. Without data or a domain expert, project risk rises.
 
-### 11.5. Skill và toolchain
+### 11.5. Skills and toolchain
 
-Đánh giá nhóm có thể triển khai parser, runtime và test harness trong thời gian không. Không cần chọn miền đòi hỏi công nghệ mà nhóm chưa thể vận hành.
+Assess whether the team can implement the parser, runtime, and test harness within the timeframe. There is no need to choose a domain requiring technology the team cannot yet operate.
 
 ### 11.6. Feasibility spike
 
-Thử một rule đơn giản từ source DSL đến output. Nếu không thể hoàn thành vertical slice nhỏ, cần điều chỉnh scope trước khi mở rộng.
+Try one simple rule from DSL source to output. If a small vertical slice cannot be completed, adjust scope before expanding.
 
-## 12. Ma trận chấm điểm miền ứng viên
+## 12. Candidate domain scoring matrix
 
-### 12.1. Tiêu chí
+### 12.1. Criteria
 
-Có thể chấm mỗi miền từ 1 đến 5 theo:
-- Vấn đề cụ thể.
-- Tính lặp lại của rule.
-- Độ ổn định vocabulary.
-- Input/output rõ.
-- Khả năng có dữ liệu.
-- Khả năng xác minh.
-- Phạm vi có thể giới hạn.
-- Giá trị DSL so với code/config.
-- Mức rủi ro và dependency.
-- Mức độ quan tâm của người dùng.
+Each domain can be scored from 1 to 5 on:
+- Concrete problem.
+- Rule repeatability.
+- Vocabulary stability.
+- Clear input/output.
+- Data availability.
+- Verifiability.
+- Boundable scope.
+- DSL value over code/config.
+- Risk level and dependencies.
+- User interest level.
 
-### 12.2. Ma trận minh họa
+### 12.2. Illustrative matrix
 
-| Tiêu chí | Miễn phí vận chuyển | Phân loại ticket | Toàn bộ ERP |
+| Criterion | Free shipping | Ticket classification | Full ERP |
 |---|---:|---:|---:|
-| Vấn đề cụ thể | 5 | 4 | 2 |
-| Rule lặp lại | 5 | 4 | 4 |
-| Vocabulary ổn định | 4 | 4 | 2 |
-| Input/output rõ | 5 | 4 | 2 |
-| Dữ liệu mẫu | 5 | 4 | 2 |
-| Scope giới hạn | 5 | 4 | 1 |
-| Khả năng kiểm chứng | 5 | 3 | 2 |
-| Tổng minh họa | 34 | 27 | 15 |
+| Concrete problem | 5 | 4 | 2 |
+| Recurring rules | 5 | 4 | 4 |
+| Stable vocabulary | 4 | 4 | 2 |
+| Clear input/output | 5 | 4 | 2 |
+| Sample data | 5 | 4 | 2 |
+| Bounded scope | 5 | 4 | 1 |
+| Verifiability | 5 | 3 | 2 |
+| Illustrative total | 34 | 27 | 15 |
 
-Điểm số chỉ giúp so sánh có cấu trúc. Cần ghi lý do cho từng điểm và không coi tổng điểm là quyết định tự động.
+Scores only help structure comparisons. Record the rationale for each score and do not treat the total score as an automatic decision.
 
-### 12.3. Trọng số
+### 12.3. Weights
 
-Nếu tiêu chí có mức quan trọng khác nhau, có thể dùng trọng số. Ví dụ với dự án học tập, khả năng kiểm chứng và scope có thể quan trọng hơn tích hợp production.
+If criteria vary in importance, weights can be used. For example, in a learning project, verifiability and scope may matter more than production integration.
 
-### 12.4. Rủi ro loại trừ
+### 12.4. Disqualifying risks
 
-Một miền có thể bị loại dù tổng điểm cao nếu thiếu domain expert, không có dữ liệu hợp pháp hoặc không thể xác định expected result.
+A domain may be disqualified despite a high total score if it lacks a domain expert, lacks lawful data, or cannot have expected results determined.
 
-## 13. Các miền nhỏ phù hợp để thực hành
+## 13. Small domains well suited for practice
 
-### 13.1. Chính sách miễn phí vận chuyển
+### 13.1. Free-shipping policy
 
 Input:
-- Tổng đơn.
-- Hạng khách hàng.
-- Khu vực.
-- Loại hàng.
+- Order total.
+- Customer tier.
+- Region.
+- Item type.
 
 Output:
-- Đủ điều kiện miễn phí.
-- Phí cuối cùng.
+- Free-shipping eligibility.
+- Final fee.
 - Reason code.
 
-Ưu điểm: rule rõ, có ngưỡng, enum và conflict.
+Advantages: clear rules, thresholds, enums, and conflicts.
 
-### 13.2. Điều kiện áp dụng khuyến mãi
+### 13.2. Promotion eligibility conditions
 
 Input:
 - Customer tier.
 - Product category.
 - Order total.
-- Thời gian.
+- Time.
 - Coupon.
 
 Output:
@@ -513,39 +513,39 @@ Output:
 - Discount amount.
 - Reason.
 
-Cần giới hạn số loại promotion và quy tắc cộng dồn.
+Limit the number of promotion types and stacking rules.
 
-### 13.3. Kiểm tra hồ sơ
+### 13.3. Application document check
 
 Input:
-- Loại hồ sơ.
-- Tài liệu đã nộp.
-- Ngày hết hạn.
-- Nhóm khách hàng.
+- Application type.
+- Submitted documents.
+- Expiration date.
+- Customer group.
 
 Output:
 - Complete/incomplete.
 - Missing documents.
 - Reason code.
 
-Phù hợp để thực hành validation và decision table.
+Suitable for practicing validation and decision tables.
 
-### 13.4. Phân loại ticket hỗ trợ
+### 13.4. Support ticket classification
 
 Input:
 - Category.
 - Severity.
 - Customer tier.
-- Keywords hoặc metadata đã được chuẩn hóa.
+- Normalized keywords or metadata.
 
 Output:
 - Queue.
 - Priority.
 - SLA class.
 
-Có thể bắt đầu bằng rule tường minh, chưa cần machine learning.
+Can start with explicit rules without needing machine learning yet.
 
-### 13.5. Workflow phê duyệt chi phí
+### 13.5. Expense approval workflow
 
 Input:
 - Amount.
@@ -558,9 +558,9 @@ Output:
 - Required approvals.
 - Terminal status.
 
-Phù hợp với state transition nhưng cần giới hạn số trạng thái.
+Suitable for state transitions, though the number of states must be bounded.
 
-### 13.6. Policy truy cập tài nguyên
+### 13.6. Resource access policy
 
 Input:
 - Principal role.
@@ -572,59 +572,59 @@ Output:
 - Allow/deny.
 - Reason.
 
-Miền này có giá trị nhưng cần chú ý security semantics và default deny.
+This domain is valuable, though attention must be paid to security semantics and default deny.
 
-## 14. Các miền thường quá lớn cho dự án đầu tiên
+## 14. Domains usually too large for a first project
 
-### 14.1. ERP tổng thể
+### 14.1. Comprehensive ERP
 
-ERP chứa nhiều bounded context và workflow liên kết. Có thể chọn một phần như quy tắc duyệt mua hàng.
+An ERP spans many bounded contexts and interconnected workflows. One can select a slice such as purchase approval rules.
 
 ### 14.2. Banking core
 
-Giao dịch, ledger, compliance, fraud và settlement có yêu cầu cao. Có thể chọn một policy minh họa với dữ liệu giả lập, không triển khai nghiệp vụ thật.
+Transactions, ledgers, compliance, fraud, and settlement carry high requirements. One can choose an illustrative policy with simulated data rather than implementing real business operations.
 
 ### 14.3. Healthcare record platform
 
-Dữ liệu nhạy cảm và semantics lâm sàng phức tạp. Có thể chọn rule kiểm tra tính đầy đủ của một biểu mẫu giả lập nếu có domain review.
+Sensitive data and complex clinical semantics. One can choose completeness-checking rules for a simulated form if domain review is available.
 
 ### 14.4. General automation language
 
-Một ngôn ngữ làm mọi thứ dễ trở thành general-purpose language. Nên chọn một loại automation cụ thể như routing ticket hoặc phê duyệt workflow.
+A language that does everything easily becomes a general-purpose language. Choose a specific automation type such as ticket routing or workflow approval.
 
-### 14.5. AI policy cho mọi trường hợp
+### 14.5. AI policy for all cases
 
-"AI quyết định tất cả" không có input/output và oracle rõ. Hãy chọn một decision nhỏ có thể đánh giá được.
+"AI decides everything" lacks clear inputs/outputs and an oracle. Pick a small, evaluable decision instead.
 
-## 15. Viết project brief cho miền đã chọn
+## 15. Writing a project brief for the selected domain
 
 ### 15.1. Problem statement
 
-Mô tả:
-- Ai gặp vấn đề?
-- Công việc nào đang khó?
-- Tại sao cách hiện tại chưa tốt?
-- Kết quả mong muốn là gì?
+Describe:
+- Who faces the problem?
+- What task is difficult?
+- Why is the current approach inadequate?
+- What is the desired outcome?
 
 ### 15.2. Domain boundary
 
-Ghi rõ context, actor, entity, rule và dependency.
+Specify context, actors, entities, rules, and dependencies.
 
 ### 15.3. Glossary
 
-Đưa các thuật ngữ và định nghĩa được domain expert xác nhận.
+Include terms and definitions confirmed by the domain expert.
 
 ### 15.4. Rule catalog
 
-Liệt kê rule ID, condition, result, priority và source of truth.
+List rule ID, condition, result, priority, and source of truth.
 
 ### 15.5. Input/output schema
 
-Định nghĩa field, type, required, nullability, unit và error.
+Define fields, types, required flags, nullability, units, and errors.
 
 ### 15.6. Example set
 
-Chuẩn bị:
+Prepare:
 - Happy path.
 - Boundary.
 - Invalid input.
@@ -632,32 +632,32 @@ Chuẩn bị:
 - Conflict.
 - Exception.
 
-### 15.7. Scope và non-goals
+### 15.7. Scope and non-goals
 
-Nêu in-scope, out-of-scope và dependency được mô phỏng.
+State in-scope, out-of-scope, and simulated dependencies.
 
 ### 15.8. Success criteria
 
-Ví dụ:
-- Domain expert đọc được rule.
-- Compiler phát hiện field sai.
-- Runtime trả quyết định xác định.
-- Mỗi quyết định có reason code.
-- Bộ test bao phủ rule và boundary.
-- Có thể thêm rule mới mà không sửa runtime core.
+For example:
+- Domain experts can read the rules.
+- Compiler catches invalid fields.
+- Runtime returns deterministic decisions.
+- Every decision includes reason codes.
+- Test suite covers rules and boundaries.
+- New rules can be added without modifying the runtime core.
 
-## 16. Ví dụ hoàn chỉnh: chọn miền miễn phí vận chuyển
+## 16. Complete example: selecting the free-shipping domain
 
-### 16.1. Vấn đề
+### 16.1. Problem
 
-Nhân viên vận hành phải kiểm tra nhiều điều kiện để xác định đơn hàng có được miễn phí vận chuyển. Quy tắc được lưu trong bảng và thường khó biết rule nào quyết định kết quả.
+Operations staff must check many conditions to determine whether an order qualifies for free shipping. Rules are stored in spreadsheets, and it is often hard to tell which rule determined the outcome.
 
-### 16.2. Người dùng
+### 16.2. Users
 
-- Operations analyst viết policy.
-- Developer tích hợp runtime.
-- Support staff đọc reason code.
-- Domain owner xác nhận điều kiện.
+- Operations analyst writes policies.
+- Developer integrates the runtime.
+- Support staff reads reason codes.
+- Domain owner confirms conditions.
 
 ### 16.3. Vocabulary
 
@@ -689,7 +689,7 @@ ShippingDecision {
 }
 ~~~
 
-### 16.6. Rule mẫu
+### 16.6. Sample rules
 
 ~~~text
 rule FreeShippingByTotal {
@@ -710,130 +710,130 @@ rule BulkySurcharge {
 }
 ~~~
 
-Ví dụ này còn cần policy resolver nếu nhiều rule cùng khớp. Người sở hữu nghiệp vụ phải xác nhận ưu tiên và cách cộng phí.
+This example also requires a policy resolver if multiple rules match together. The business owner must confirm precedence and how fees combine.
 
 ### 16.7. Out-of-scope
 
-Dự án không:
-- Gọi hãng vận chuyển.
-- Tạo nhãn giao hàng.
-- Thanh toán phí.
-- Quản lý kho.
-- Cập nhật đơn hàng production.
+The project does not:
+- Call shipping carriers.
+- Generate shipping labels.
+- Process fee payments.
+- Manage inventory.
+- Update production orders.
 
 ### 16.8. Success criteria
 
-Một analyst có thể viết policy; compiler kiểm tra kiểu và tên field; runtime đánh giá input; kết quả có fee và reason; test xác nhận các ngưỡng và xung đột.
+An analyst can write policies; the compiler checks types and field names; the runtime evaluates inputs; results include the fee and reasons; tests verify thresholds and conflicts.
 
-## 17. Kiểm tra miền trước khi khóa scope
+## 17. Validating the domain before freezing scope
 
 ### 17.1. Domain walkthrough
 
-Mời domain expert đi qua các ví dụ và yêu cầu họ giải thích từng quyết định. Ghi lại nơi họ không đồng thuận.
+Invite the domain expert to walk through examples and ask them to explain each decision. Record where they disagree.
 
 ### 17.2. Counterexample
 
-Hỏi: "Có trường hợp nào dữ liệu giống thế này nhưng kết quả phải khác không?" Câu hỏi này giúp tìm thuộc tính còn thiếu hoặc ranh giới chưa rõ.
+Ask: "Is there any case where the data looks like this, yet the result must differ?" This question helps uncover missing attributes or unclear boundaries.
 
 ### 17.3. Rule conflict workshop
 
-Đặt hai hoặc nhiều điều kiện cùng đúng. Xác định resolver và lý do nghiệp vụ.
+Make two or more conditions true simultaneously. Determine the resolver and business rationale.
 
 ### 17.4. Missing data workshop
 
-Thảo luận field thiếu, null, default và dữ liệu stale. Không tự giả định missing bằng false hoặc zero.
+Discuss missing fields, nulls, defaults, and stale data. Do not assume missing equals false or zero on your own.
 
 ### 17.5. Boundary workshop
 
-Xác định ngưỡng, ngày hiệu lực, timezone, đơn vị và precision.
+Specify thresholds, effective dates, timezones, units, and precision.
 
 ### 17.6. Feasibility prototype
 
-Viết một rule từ đầu đến cuối. Nếu cần nhiều workaround hoặc dependency ngoài, đánh giá lại miền.
+Write one rule end-to-end. If many workarounds or external dependencies are needed, re-evaluate the domain.
 
 ### 17.7. Scope freeze
 
-Khi brief được xác nhận, ghi version và người phê duyệt. Yêu cầu mới đi qua change process.
+Once the brief is confirmed, record the version and approver. New requests go through a change process.
 
-## 18. Những sai lầm thường gặp
+## 18. Common mistakes
 
-### 18.1. Chọn miền vì nghe thú vị
+### 18.1. Picking a domain because it sounds interesting
 
-Một ý tưởng hấp dẫn nhưng không có người dùng, quy tắc hoặc dữ liệu sẽ khó hoàn thành. Bắt đầu từ vấn đề có thật.
+An appealing idea without users, rules, or data will be hard to finish. Start from a real problem.
 
-### 18.2. Chọn toàn bộ một ngành
+### 18.2. Choosing an entire industry
 
-Một ngành không phải một bounded context. Thu hẹp về một quyết định hoặc quy trình cụ thể.
+An industry is not a bounded context. Narrow down to a specific decision or workflow.
 
-### 18.3. Bỏ qua domain expert
+### 18.3. Ignoring the domain expert
 
-Developer có thể hiểu cấu trúc dữ liệu nhưng không biết ngoại lệ nghiệp vụ. Cần người xác nhận semantics.
+Developers may understand data structures without knowing business exceptions. Someone must confirm semantics.
 
-### 18.4. Viết cú pháp trước khi hiểu miền
+### 18.4. Writing syntax before understanding the domain
 
-Nếu bắt đầu từ grammar, nhóm dễ ép nghiệp vụ vào cú pháp đã nghĩ sẵn. Hãy hiểu vocabulary và rule trước.
+Starting from a grammar tempts the team to force the business into a preconceived syntax. Understand vocabulary and rules first.
 
-### 18.5. Không xác định output
+### 18.5. Not defining the output
 
-Nếu không biết DSL phải trả gì, khó định nghĩa type system, runtime và test.
+Without knowing what the DSL must return, it is hard to define the type system, runtime, and tests.
 
-### 18.6. Không xác định default và no-match
+### 18.6. Not defining defaults and no-match
 
-Một tập rule không khớp cần kết quả có chủ đích. Không nên vô tình cho phép thao tác.
+A rule set with no matches needs an intentional result. Do not accidentally allow operations.
 
-### 18.7. Đưa side effect vào quá sớm
+### 18.7. Introducing side effects too early
 
-Gửi email hoặc cập nhật production làm dự án phức tạp. Bắt đầu bằng decision output và command mô phỏng.
+Sending emails or updating production complicates the project. Start with decision outputs and simulated commands.
 
-### 18.8. Dùng dữ liệu thật không cần thiết
+### 18.8. Using real data unnecessarily
 
-Dữ liệu nhạy cảm làm tăng rủi ro và chi phí. Dùng synthetic hoặc anonymized fixture.
+Sensitive data increases risk and cost. Use synthetic or anonymized fixtures.
 
-### 18.9. Không có success criteria
+### 18.9. Having no success criteria
 
-Không có tiêu chí thành công thì nhóm dễ tiếp tục thêm tính năng mà không biết dự án đã hoàn thành chưa.
+Without success criteria, the team easily keeps adding features without knowing whether the project is complete.
 
 ### 18.10. Scope creep
 
-Mỗi yêu cầu mới có vẻ nhỏ nhưng tổng thể có thể biến dự án thành một platform lớn. Ghi nhận và đánh giá thay đổi trước khi nhận.
+Each new request looks small, yet together they can turn the project into a massive platform. Record and evaluate changes before accepting them.
 
-## 19. Quy trình chọn miền nhỏ
+## 19. Process for selecting a small domain
 
-Một quy trình thực tế có thể gồm:
-1. **Thu thập vấn đề:** phỏng vấn người dùng và quan sát công việc lặp lại.
-2. **Đưa ra candidate domain:** liệt kê vài phạm vi cụ thể.
-3. **Xác định bounded context:** chọn một vocabulary và mục tiêu thống nhất.
-4. **Xác định người dùng:** ai viết, đọc, review và vận hành DSL.
-5. **Lập glossary:** định nghĩa entity, value object, trạng thái và thuật ngữ.
-6. **Lập rule catalog:** điều kiện, kết quả, priority và ngoại lệ.
-7. **Định nghĩa input/output:** schema, type, nullability, unit và error.
-8. **Vẽ scope boundary:** in-scope, out-of-scope và external dependency.
-9. **Thu thập ví dụ:** normal, boundary, invalid, conflict và no-match.
-10. **Chấm tính khả thi:** dữ liệu, kiểm chứng, thời gian, kỹ năng và rủi ro.
-11. **Làm vertical slice:** một source DSL chạy đến kết quả.
-12. **Viết project brief:** problem, scope, rules, schema và success criteria.
-13. **Xác nhận với domain owner:** chốt semantics và phạm vi.
-14. **Quản lý thay đổi:** mọi mở rộng scope có review.
+A practical process may include:
+1. **Gather problems:** interview users and observe repetitive tasks.
+2. **Propose candidate domains:** list a few concrete scopes.
+3. **Define the bounded context:** choose a unified vocabulary and goal.
+4. **Identify users:** who writes, reads, reviews, and operates the DSL.
+5. **Build a glossary:** define entities, value objects, states, and terms.
+6. **Build a rule catalog:** conditions, results, priorities, and exceptions.
+7. **Define input/output:** schema, types, nullability, units, and errors.
+8. **Draw scope boundaries:** in-scope, out-of-scope, and external dependencies.
+9. **Collect examples:** normal, boundary, invalid, conflict, and no-match.
+10. **Score feasibility:** data, verification, timeline, skills, and risks.
+11. **Build a vertical slice:** one DSL source running to a result.
+12. **Write the project brief:** problem, scope, rules, schema, and success criteria.
+13. **Confirm with the domain owner:** lock down semantics and scope.
+14. **Manage changes:** any scope expansion goes through review.
 
-## 20. Câu hỏi tự đánh giá
+## 20. Self-assessment questions
 
-1. Domain và bounded context khác nhau như thế nào?
-2. Vì sao dự án DSL nên bắt đầu bằng một miền nhỏ?
-3. Những dấu hiệu nào cho thấy miền phù hợp với DSL?
-4. Khi nào một cấu hình hoặc hàm thông thường đủ tốt hơn DSL?
-5. Domain expert đóng vai trò gì trong việc chọn miền?
-6. Vì sao cần glossary trước khi thiết kế syntax?
-7. Entity, value object và relationship giúp xác định data model ra sao?
-8. Decision table giúp tìm rule conflict như thế nào?
-9. In-scope và out-of-scope giúp kiểm soát scope creep ra sao?
-10. Làm thế nào đánh giá khả năng kiểm chứng của một miền?
-11. Một project brief cần chứa những phần nào?
-12. Vì sao cần thử một vertical slice trước khi mở rộng?
-13. Những miền nào thường quá rộng cho dự án đầu tiên?
-14. Làm thế nào xác định success criteria có thể đo được?
+1. How do a domain and a bounded context differ?
+2. Why should a DSL project start with a small domain?
+3. What signs indicate a domain is suitable for a DSL?
+4. When is ordinary configuration or a regular function good enough compared to a DSL?
+5. What role does a domain expert play in selecting a domain?
+6. Why is a glossary needed before designing syntax?
+7. How do entities, value objects, and relationships help define the data model?
+8. How does a decision table help uncover rule conflicts?
+9. How do in-scope and out-of-scope help control scope creep?
+10. How do you evaluate the verifiability of a domain?
+11. What sections should a project brief contain?
+12. Why should you try a small vertical slice before expanding?
+13. Which domains are usually too broad for a first project?
+14. How do you define measurable success criteria?
 
-## Kết luận
+## Conclusion
 
-Chọn một miền nhỏ là bước nền tảng của dự án DSL thực hành. Miền cần có vấn đề cụ thể, người dùng nhận diện được, vocabulary nhất quán, rule lặp lại, input/output rõ và cách xác minh kết quả. Ranh giới bounded context giúp nhóm tránh gộp những khái niệm có semantics khác nhau, còn project brief xác định điều gì nằm trong và ngoài phạm vi.
+Selecting a small domain is the foundational step of a practice DSL project. The domain needs a concrete problem, identifiable users, consistent vocabulary, recurring rules, clear inputs/outputs, and a way to verify results. Bounded context boundaries help the team avoid merging concepts with different semantics, while the project brief defines what is in and out of scope.
 
-Quy trình hiệu quả bắt đầu bằng quan sát công việc và trao đổi với domain expert, sau đó lập glossary, rule catalog, schema, decision table và tập ví dụ. Nhóm đánh giá tính khả thi bằng dữ liệu, độ phức tạp, dependency và một vertical slice nhỏ trước khi khóa scope. Khi miền được chọn đúng, DSL có thể giải quyết một vấn đề thực tế, thể hiện rõ giá trị của ngôn ngữ chuyên biệt và tạo nền tảng có thể mở rộng khi có nhu cầu được chứng minh.
+An effective process starts by observing tasks and talking with domain experts, then creating a glossary, rule catalog, schema, decision table, and example set. The team evaluates feasibility through data, complexity, dependencies, and a small vertical slice before locking scope. When the right domain is chosen, the DSL can solve a real problem, demonstrate the value of a specialized language, and build a foundation that can expand when need is proven.

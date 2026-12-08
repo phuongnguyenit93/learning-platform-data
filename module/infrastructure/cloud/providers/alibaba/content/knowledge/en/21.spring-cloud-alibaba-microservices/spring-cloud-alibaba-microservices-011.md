@@ -1,54 +1,54 @@
-# Gray release và định tuyến phiên bản microservice
+# Gray Release and Microservice Version Routing
 
-Một nền tảng bán hàng chạy ba microservice **Order Service → Inventory Service → Pricing Service** trên Alibaba Cloud. Nhóm phát triển chuẩn bị phát hành Pricing v2 với cách tính khuyến mại mới. Nếu thay toàn bộ phiên bản ngay lập tức, một lỗi logic có thể ảnh hưởng mọi đơn hàng. Nếu chỉ cập nhật 5% pods nhưng **Service Discovery/LoadBalancer vẫn phân phối ngẫu nhiên** giữa v1 và v2, cùng một người dùng có thể thấy hai mức giá khác nhau. Nếu gateway đưa request vào bản canary của Order Service nhưng lời gọi tiếp theo lại rơi vào Inventory stable, chuỗi xử lý cũng có thể không đúng môi trường cần kiểm thử.
+An e-commerce platform operates three microservices—**Order Service → Inventory Service → Pricing Service**—on Alibaba Cloud. The development team prepares to launch Pricing v2 with updated promotional rules. Replacing every instance at once risks impacting all orders if a logic bug ships. Updating only 5% of Pods while **Service Discovery / LoadBalancer still distributes randomly** across v1 and v2 lets the same user see two inconsistent prices. Likewise, if the gateway routes a request to an Order Service canary while the next hop hits stable Inventory, the request chain misses the intended test path.
 
-**Gray release (phát hành xám)** là triển khai có kiểm soát để một **tập con traffic hoặc đối tượng người dùng** dùng phiên bản mới, đo kết quả rồi tăng tỷ lệ dần với cơ chế dừng/rollback. **Version routing** là quyết định mỗi HTTP request/RPC đi tới service instances mang **tag/metadata/version** nào. Ở kiến trúc nhiều hops, cần **end-to-end canary (full-link gray)**: cùng một cohort được duy trì qua các dịch vụ có bản gray; dịch vụ chưa có gray có thể fallback về stable theo chính sách.
+**Gray release** is a controlled rollout directing a **subset of traffic or target users** to a new version, measuring outcomes, and ramping traffic gradually with halt/rollback controls. **Version routing** determines which service instances carrying a **tag, metadata, or version** receive each HTTP/RPC call. Across multi-hop architectures, **end-to-end canary (full-link gray)** preserves cohort identity across services that have canary instances while falling back to baseline/stable on services without canary deployments per policy.
 
-Bài thuộc chương **Microservices với Spring Cloud Alibaba** của module **CLOUD_PROVIDERS_ALIBABA**. Module dạy xây dựng/vận hành ứng dụng Spring Boot trên Alibaba Cloud từ RAM, VPC, ECS, OSS, RDS tới container, serverless và sự kiện, nhấn mạnh an toàn, mở rộng, giám sát, kiểm soát chi phí. Nội dung tập trung **Spring Cloud Alibaba + Nacos Discovery/Config**, **Microservices Engine (MSE) Microservices Governance**, **MSE cloud-native gateway/MSE Ingress**, **ACK**, **Serverless App Engine (SAE)** và **Enterprise Distributed Application Service (EDAS)**, kèm ảnh hưởng của **RocketMQ**, RDS và observability.
+This lesson belongs to **Microservices with Spring Cloud Alibaba** in the **CLOUD_PROVIDERS_ALIBABA** module, covering Spring Boot operation on Alibaba Cloud across RAM, VPC, ECS, OSS, RDS, containers, serverless, and events with security, scaling, observability, and cost control. Content focuses on **Spring Cloud Alibaba + Nacos Discovery/Config**, **Microservices Engine (MSE) Microservices Governance**, **MSE Cloud-native Gateway / MSE Ingress**, **ACK**, **Serverless App Engine (SAE)**, and **Enterprise Distributed Application Service (EDAS)**, alongside **RocketMQ**, RDS, and observability impacts.
 
-> **Phạm vi tham chiếu 29/11/2026.** Tính năng, UI, framework tương thích, Java agent, edition, gateway, quota và phí khác nhau theo region/thời gian. Không coi **Nacos gray configuration**, **tag routing riêng từng service**, **MSE end-to-end lane**, **Kubernetes rollout** và **SAE/EDAS canary** là một tính năng duy nhất. Ví dụ ở đây dùng **LAB/giả lập**, không triển khai lên production, thay routing, cấp quyền, sửa cơ sở dữ liệu hay chạy lệnh destructive chỉ để học.
+> **Reference scope 2026-11-29.** Features, UIs, compatible frameworks, Java agents, editions, gateways, quotas, and pricing vary by Region and release date. Never conflate **Nacos gray configuration**, **single-service tag routing**, **MSE end-to-end lanes**, **Kubernetes rollouts**, and **SAE/EDAS canary** as one identical feature. Examples are **LAB/simulated**; never deploy to production, alter live routing, grant permissions, mutate databases, or execute destructive commands merely for study.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt rolling update, blue–green, canary/gray release, A/B testing, feature flags và cấu hình xám.
-2. Giải thích **Nacos registration metadata**, **MSE instance tag**, **gateway ingress rule** và **client-side LoadBalancer**.
-3. Thiết kế cohort routing theo **header, cookie, query parameter, user/tenant hash** hoặc tỷ lệ.
-4. Phân biệt **MSE tag-based routing từng service** với **full-link lane**, biết khi nào fallback baseline.
-5. Gắn `alicloud.service.tag` lên ACK Pod template hoặc ECS Java process và đọc trạng thái thực.
-6. Xác định compatibility JDK/Spring Boot/Spring Cloud/Gateway/MSE Java agent theo docs 2026.
-7. Kiểm chứng hop-by-hop route qua Gateway, Feign, RestTemplate, WebClient và MQ.
-8. Bảo vệ tính đúng nghiệp vụ khi v1/v2 chia sẻ RDS, cache, MQ và payment gateway.
-9. Thiết kế rollback an toàn bằng **expand–migrate–contract**, versioned events, idempotency.
-10. Theo dõi **cohort, QPS, p95/p99, error rate, saturation, conversion, cost và rollout guardrails**.
-11. Hoàn thành lab tabletop, read-only inspection, routing truth table và Go/No-Go trước production.
+1. Distinguish rolling updates, blue–green, canary/gray release, A/B testing, feature flags, and gray configurations.
+2. Explain **Nacos registration metadata**, **MSE instance tags**, **gateway ingress rules**, and **client-side LoadBalancers**.
+3. Design cohort routing using **headers, cookies, query parameters, user/tenant hashes**, or percentages.
+4. Separate **single-service MSE tag-based routing** from **full-link lanes** and know when baseline fallback occurs.
+5. Attach `alicloud.service.tag` to ACK Pod templates or ECS Java processes and verify live status.
+6. Verify JDK/Spring Boot/Spring Cloud/Gateway/MSE Java agent compatibility against 2026 matrices.
+7. Trace hop-by-hop routing through Gateway, Feign, RestTemplate, WebClient, and MQ.
+8. Protect business correctness when v1 and v2 share RDS, caches, MQ, and payment gateways.
+9. Design safe rollbacks using **expand–migrate–contract**, versioned events, and idempotency.
+10. Monitor **cohorts, QPS, p95/p99, error rates, saturation, conversion, cost, and rollout guardrails**.
+11. Complete tabletop labs, read-only inspections, routing truth tables, and Go/No-Go checklists ahead of production.
 
-## 2. Chiến lược triển khai và định tuyến khác nhau thế nào?
+## 2. How Deployment and Routing Strategies Differ
 
-| Chiến lược | Cách chạy | Phù hợp | Không tự bảo đảm |
+| Strategy | How it runs | Best suited for | Does NOT guarantee |
 |---|---|---|---|
-| **Rolling update** | Thay pods v1→v2 từng batch | Deploy thường xuyên | Sticky user/version routing |
-| **Blue–green** | Hai môi trường đầy đủ; chuyển traffic | Switch/rollback nhanh | Database rollback an toàn |
-| **Gray/canary** | Một subset users/requests sang v2 | Giới hạn blast radius | Full-link route chính xác |
-| **A/B testing** | Tập người dùng ổn định xem hai phiên bản | So sánh conversion/UX | Business state isolation |
-| **Feature flag** | Bật logic v2 trong cùng binary | Tách deploy/release | Version isolation |
-| **Nacos config canary** | Chỉ push config mới tới một nhóm instances | Kiểm thử config | Route RPC tới binary mới |
-| **Tag-based routing** | Match traffic tới node theo tag | Một service hoặc RPC hop | Toàn bộ call chain đều có tag |
-| **End-to-end lane** | Propagate lane identity qua hỗ trợ RPC | Thử nhiều services phiên bản mới | RDS/MQ tách biệt |
-| **Shadow/mirror** | Copy request vào bản test | Kiểm tra read path | An toàn nếu có side effects |
+| **Rolling update** | Replaces v1→v2 Pods in batches | Routine deployments | Sticky user/version routing |
+| **Blue–green** | Two complete environments; flips traffic | Fast switchover and rollback | Safe database rollback |
+| **Gray/canary** | Directs a subset of users/requests to v2 | Limiting blast radius | End-to-end multi-hop accuracy |
+| **A/B testing** | Consistent cohorts observe two variants | Comparing conversion or UX | Business state isolation |
+| **Feature flag** | Toggles v2 logic inside one binary | Decoupling deploy from release | Runtime version isolation |
+| **Nacos config canary** | Pushes updated config only to select instances | Testing configuration changes | Routing RPCs to new binaries |
+| **Tag-based routing** | Matches traffic to nodes by tag | Single service or RPC hop | Propagating tags across full call chain |
+| **End-to-end lane** | Propagates lane identity across supported RPCs | Testing multi-service new versions together | Separate RDS/MQ storage |
+| **Shadow/mirror** | Clones live requests to a test version | Validating read-only paths | Safety when writes/side effects exist |
 
-Một canary 5% traffic không có nghĩa 5% unique users, nhất là nếu một nhóm VIP chiếm phần lớn QPS.
+A 5% traffic canary does not equal 5% of unique users, especially if heavy VIP users generate disproportionate QPS.
 
-### 2.1. Deploy phiên bản ≠ tự chọn version đúng
+### 2.1. Deploying a Version Does Not Automatically Route It Correctly
 
-Đưa v2 vào Kubernetes tạo pods mới, nhưng Nacos/LoadBalancer có thể tiếp tục phân phối random cho cả v1/v2 cùng service name. Đặt `version: v2` trong Deployment labels cũng **không tự khiến Spring Cloud LoadBalancer lọc phiên bản**. Phải biết **control plane nào** thực sự quyết định routing.
+Rolling out v2 in Kubernetes launches new Pods, yet Nacos/LoadBalancer still distributes traffic randomly across all v1/v2 Pods registered under that service name. Adding `version: v2` in Kubernetes Deployment labels **does not instruct Spring Cloud LoadBalancer to filter versions**. Always identify **which control plane** governs routing.
 
-### 2.2. Feature flag và traffic isolation
+### 2.2. Feature Flags vs. Traffic Isolation
 
-Nếu v2 có khác biệt chỉ ở một nhánh tính năng nhỏ, feature flag có thể giảm chi phí tạo version riêng nhưng cần rollback flag, observability và test. Nếu đổi thư viện mạng, JVM hoặc giao thức RPC, canary lane thích hợp hơn feature flag đơn thuần.
+When v2 alters only an isolated business branch, feature flags avoid running extra versions while still needing flag rollback, observability, and tests. When swapping networking libraries, JVM versions, or RPC protocols, canary lanes provide cleaner isolation than feature flags alone.
 
-## 3. Kiến trúc Spring Cloud Alibaba trên Alibaba Cloud
+## 3. Spring Cloud Alibaba Architecture on Alibaba Cloud
 
 ~~~mermaid
 flowchart LR
@@ -69,25 +69,25 @@ flowchart LR
   GW --> OBS
 ~~~
 
-| Thành phần | Chức năng chính | Giới hạn |
+| Component | Primary role | Limitation |
 |---|---|---|
-| **Nacos Discovery** | Registry, service instances, namespace/group/metadata | Metadata chưa phải routing policy |
-| **Nacos Config** | Config management, gray config | Không tự chọn instance version |
-| **Spring Cloud LoadBalancer / OpenFeign** | Client chọn instance/gọi HTTP | Mặc định có thể không biết lane |
-| **Spring Cloud Gateway** | L7 ingress, predicates/filters | Không tự lan gray qua mọi downstream |
-| **MSE Microservices Governance** | Agent, tag routing, full-link lanes, metrics/protection | Phải onboard và hỗ trợ framework/version |
-| **MSE Gateway/Ingress** | Cloud ingress, route, auth | Gateway tag rules có thể xung đột full-link |
-| **ACK** | K8s Deployment/Service/readiness | Labels không thay network/agent route |
-| **SAE/EDAS** | Managed canary deployment và rollback | Cần xem mode, quotas và control plane |
-| **RDS/RocketMQ** | State, messaging | Không tự cô lập theo lane |
+| **Nacos Discovery** | Registry, service instances, namespace/group/metadata | Metadata alone is not a routing policy |
+| **Nacos Config** | Config distribution, gray configs | Does not select target binary versions |
+| **Spring Cloud LoadBalancer / OpenFeign** | Client instance picking / HTTP calls | Unaware of lanes by default |
+| **Spring Cloud Gateway** | L7 ingress predicates and filters | Does not propagate gray automatically down every hop |
+| **MSE Microservices Governance** | Agent, tag routing, full-link lanes, protections/metrics | Requires onboarding and compatible frameworks/versions |
+| **MSE Gateway/Ingress** | Cloud ingress, routing, authentication | Gateway tag rules can conflict with full-link lanes |
+| **ACK** | K8s Deployments, Services, readiness | Labels do not execute L7 routing or agent wiring |
+| **SAE/EDAS** | Managed canary deployments and rollbacks | Governed by modes, quotas, and specific control planes |
+| **RDS/RocketMQ** | Persistent state and messaging | Not isolated per lane automatically |
 
-**Nacos** giúp tìm instances; **MSE Microservices Governance** điều khiển traffic bằng instrumentation/agent. App đã dùng Nacos không tự có full-link gray. Nếu không bật MSE, phải implement custom LoadBalancer policy hoặc gateway/mesh routing tương thích release train.
+**Nacos** locates instances; **MSE Microservices Governance** steers traffic via instrumentation/agents. Using Nacos does not grant full-link gray automatically. Without MSE, teams must implement custom LoadBalancer policies or compatible gateway/mesh routing within their release train.
 
-### 3.1. Instrumentation có điều kiện
+### 3.1. Conditional Instrumentation
 
-MSE agent truyền lane context qua frameworks/protocols **được support** (Spring Cloud, Dubbo và những HTTP clients được nêu trong matrix). Raw network clients, gRPC, Go/PHP hay async thread pools có thể làm mất context hoặc cần ASM/SDK khác. Không mặc định câu “không sửa business code” đúng cho mọi topology.
+MSE agents propagate lane context across **supported** frameworks and protocols (Spring Cloud, Dubbo, and documented HTTP clients). Raw socket clients, gRPC, Go/PHP services, or custom async thread pools can drop context or require ASM/alternate SDKs. Never assume "zero code changes" holds universally across topologies.
 
-## 4. Quyết định định tuyến diễn ra tại bốn tầng
+## 4. Routing Decisions Happen Across Four Layers
 
 ~~~mermaid
 flowchart TD
@@ -106,58 +106,58 @@ flowchart TD
   B --> PROP
 ~~~
 
-Bốn bước phải được đo riêng:
+Measure each stage independently:
 
-1. **Ingress identity:** request thuộc user/tenant nào sau xác thực?
-2. **Cohort assignment:** có được chọn vào gray theo rule?
-3. **Provider selection:** load balancer có chọn đúng node mang tag?
-4. **Propagation/fallback:** qua A→B→C còn giữ context không, khi không có gray thì làm gì?
+1. **Ingress identity:** which verified user/tenant sent the request?
+2. **Cohort assignment:** did the request match a gray cohort rule?
+3. **Provider selection:** did the load balancer pick an appropriately tagged node?
+4. **Propagation/fallback:** does context survive A→B→C, and what happens if no gray provider exists?
 
-Một request có thể đi A-gray → B-stable (do B chưa có gray) → C-gray **nếu MSE giữ được lane context qua B**. Nếu B không instrumented hoặc gọi RPC raw client không hỗ trợ, C có thể nhận stable. Fallback sang B stable có thể hợp lệ cho logic tương thích, hoặc **sai nghiêm trọng** nếu schema/side effects v2 đòi B-gray.
+A request can traverse A-gray → B-stable (when B lacks gray) → C-gray **if MSE preserves lane context across B**. If B is uninstrumented or calls C via an unsupported client, C falls back to stable. Falling back to stable B works only for compatible APIs; it is **dangerous** if v2 schemas or side effects require B-gray.
 
-## 5. Content-based routing và sticky cohort
+## 5. Content-Based Routing and Sticky Cohorts
 
-Tài liệu MSE 2026 ưu tiên **routing by content** khi nhận diện được traffic source. Nội dung rule có thể là URL path, header, cookie, parameter hoặc HTTP body theo framework/support.
+2026 MSE docs recommend **content-based routing** whenever traffic identity is recognizable—matching URL paths, headers, cookies, parameters, or HTTP bodies per framework support.
 
-| Rule | Chọn ai | Điều kiện an toàn |
+| Rule | Target cohort | Safety prerequisite |
 |---|---|---|
-| `X-Canary-Cohort=qa` sau gateway xác thực | QA | Gateway strip header của client và tự đặt |
-| `hash(userId)%100<5` | 5% users nhất quán | UserId đã xác thực, salt cố định |
-| `tenantId=tenant-lab` | Tenant thử nghiệm | TenantId lấy từ verified token |
-| Cookie `experiment=b` | A/B | Cookie ký/chống sửa |
-| `path=/api/v2/quotes` | API v2 | Bảo đảm v2 API đã authorize |
+| `X-Canary-Cohort=qa` from trusted gateway | QA | Gateway strips client-supplied headers and injects verified one |
+| `hash(userId)%100<5` | Consistent 5% of users | Verified `userId`, fixed salt |
+| `tenantId=tenant-lab` | Pilot tenant | Extracted from verified auth token |
+| Cookie `experiment=b` | A/B slice | Signed/tamper-proof cookie |
+| `path=/api/v2/quotes` | v2 API | Enforce full authorization on v2 endpoints |
 
-**Không tin header/cookie do Internet client tự gửi** để mở đường tới endpoint hoặc dữ liệu nhạy cảm. Header routing không là authentication; gateway phải xóa/ghi đè internal routing headers theo policy.
+**Never trust raw headers or cookies sent directly from Internet clients** to unlock endpoints or sensitive data. Header routing is not authentication; gateways must strip or overwrite internal routing headers per policy.
 
-### 5.1. AND, OR và mẫu điều kiện
+### 5.1. AND, OR, and Rule Predicates
 
-Giả sử chỉ muốn QA trong tenant test khi gọi `/pricing/quote`. Cần **AND** giữa verified role/tenant/path. Nếu vô tình dùng **OR**, request chỉ trùng path đã có thể vào gray. Trong MSE tag-based routing console, lựa chọn “Meet all/any” ảnh hưởng logic; test cả positive/negative samples.
+Suppose only QA users inside a test tenant hitting `/pricing/quote` should reach gray. Enforce **AND** across verified role, tenant, and path. Accidentally picking **OR** lets any user matching the path into gray. In the MSE tag-routing console, toggling "Meet all / Meet any" directly alters matching—test both positive and negative cases.
 
-### 5.2. 10% request không đồng nghĩa 10% sessions
+### 5.2. 10% of Requests Is Not 10% of Sessions
 
-Nếu một phiên có 5 requests và router chọn **random độc lập 10% mỗi request**, xác suất ít nhất một request đi gray là:
+If one session issues 5 requests and a router picks **10% independently per request**, the probability at least one hits gray is:
 
 \[
 1-(1-0.1)^5\approx40.95\%
 \]
 
-Vì vậy quy trình nhiều bước nên dùng **deterministic hash theo stable user/tenant ID** hoặc signed cohort cookie khi có thể. Tài liệu MSE nói **ratio-based** có thể đưa requests cùng một source tới lanes khác nhau; không giả định sticky khi chỉ nhập tỷ lệ.
+Hence multi-step flows should apply **deterministic hashing on verified user/tenant IDs** or signed sticky cohort cookies where possible. MSE docs note **ratio-based** rules can send consecutive requests from the same source to different lanes—do not expect stickiness from percentages alone.
 
-## 6. Ratio-based canary và rollout ladder
+## 6. Ratio-Based Canaries and Rollout Ladders
 
-| Giai đoạn | Gray | Stable | Gate |
+| Stage | Gray | Stable | Gate |
 |---|---:|---:|---|
-| Internal smoke | 0% production | 100% | Contract/security tests |
-| Canary 1 | 1% | 99% | Error rate, p99, payment side effects |
-| Canary 2 | 5% | 95% | Load, DB errors, business metrics |
-| Canary 3 | 10% | 90% | Saturation, retry, timeout |
-| Canary 4 | 25% | 75% | So stable vs gray đủ samples |
-| Canary 5 | 50% | 50% | Capacity, retention, backup |
-| Promotion | 100% v2 | 0% v1 | Approve, monitor, cleanup |
+| Internal smoke | 0% production | 100% | Contract and security tests |
+| Canary 1 | 1% | 99% | Error rates, p99, payment side effects |
+| Canary 2 | 5% | 95% | Load, DB errors, business KPIs |
+| Canary 3 | 10% | 90% | Saturation, retries, timeouts |
+| Canary 4 | 25% | 75% | Statistically meaningful stable vs. gray comparison |
+| Canary 5 | 50% | 50% | Capacity, retention, backup health |
+| Promotion | 100% v2 | 0% v1 | Approvals, ongoing watch, cleanup |
 
-Đây là tỷ lệ/thứ tự **mẫu**, không là workflow MSE mặc định. Gate duration phụ thuộc traffic thật. Nếu hệ chỉ có 100 requests/giờ, canary 1% có một request/giờ nên “zero errors” không có ý nghĩa thống kê.
+Ratios and steps are **illustrative samples**, not enforced MSE workflows. Gate duration depends on volume: at 100 requests/hour, 1% yields one request/hour, making "zero errors" statistically meaningless.
 
-### 6.1. Pseudocode sticky percent
+### 6.1. Sticky Percentage Pseudocode
 
 ~~~text
 bucket = stableHash(verifiedUserId + experimentSalt) % 100
@@ -171,24 +171,24 @@ Requirements:
   handle anonymous clients with signed sticky cookie
 ~~~
 
-Đây là **thiết kế khái niệm**, không phải công thức nội bộ MSE. Một số rule MSE hỗ trợ percentage trên hash của header key; behavior theo từng gateway/agent/mode phải test.
+This is a **conceptual pattern**, not MSE's internal hash formula. Specific MSE rules support percentage hashing on header keys; test exact behavior per gateway, agent, and mode.
 
-### 6.2. Burst, heavy users và skew
+### 6.2. Bursts, Heavy Users, and Skew
 
-Nếu 5% users gray tạo 35% QPS (VIPs), canary ít pods có thể quá tải. Đo **QPS per version, p50/p95/p99, CPU, memory, GC, connection pools, lock contention, downstream 429**. Không nâng ratio dựa chỉ vào số pods khỏe.
+If the 5% gray cohort includes VIP accounts generating 35% of QPS, small canary pools saturate fast. Monitor **per-version QPS, p50/p95/p99, CPU, memory, GC, connection pools, lock contention, and downstream 429s** rather than promoting purely on healthy Pod status.
 
-## 7. MSE tag-based routing của một ứng dụng
+## 7. Single-Application MSE Tag-Based Routing
 
-Theo **Configure tag-based routing (27/08/2026)**:
+Per **Configure tag-based routing (August 27, 2026)**:
 
-1. Onboard ứng dụng vào MSE Microservices Governance và gắn tags cho instances.
-2. MSE Governance Center → **Application Governance → Traffic Management → Tag-based Routing**.
-3. Chọn `Application`/`Tag`/`Framework type`/HTTP path và điều kiện.
-4. Nếu rule match, route tới node mang tag tương ứng.
-5. Nếu không match, **Traffic Distribution** quyết định tỷ lệ giữa tagged và untagged instances theo cấu hình.
-6. Verify qua response chứa actual provider version/pod IP và metrics.
+1. Onboard the application to MSE Microservices Governance and assign tags to instances.
+2. Open MSE Governance Center → **Application Governance → Traffic Management → Tag-based Routing**.
+3. Pick `Application`/`Tag`/`Framework type`, HTTP path, and matching conditions.
+4. Matching traffic routes to instances bearing the matching tag.
+5. Unmatched traffic follows **Traffic Distribution** weights between tagged and untagged instances.
+6. Verify responses carry actual provider version/Pod IP headers and metrics.
 
-Ví dụ LAB:
+LAB example:
 
 ~~~text
 Application: pricing-service
@@ -206,19 +206,19 @@ Expected:
   normal -> untagged stable Pricing
 ~~~
 
-Không nhập block này vào Console như file cấu hình thật. Tag routing riêng service **không tự tạo full-link lane**: một hop mất header/context có thể khiến RPC tiếp theo không chọn đúng version.
+Do not paste this illustrative block into the Console as config. Single-service tag routing **does not create a full-link lane**: dropping headers or context on one hop lets downstream calls lose version pinning.
 
-## 8. MSE end-to-end canary lanes
+## 8. MSE End-to-End Canary Lanes
 
-Theo **MSE cloud-native gateway end-to-end canary (17/07/2026)**:
+Per **MSE Cloud-native Gateway end-to-end canary (July 17, 2026)**:
 
-- **Lane:** nhóm versions có tag riêng, ví dụ `gray`.
-- **Lane group:** các lanes chung entry/nhóm ứng dụng trong một namespace.
-- **Base environment:** nodes **untagged**, đóng vai stable/fallback.
-- **Traffic entry:** MSE cloud-native gateway, MSE Ingress hoặc self-managed Java gateway/Zuul được tích hợp theo docs.
-- **Propagation:** agent giữ context qua những lời gọi Spring Cloud/Dubbo được hỗ trợ.
-- **Fallback:** khi service mục tiêu thiếu gray instance, traffic có thể được đưa về base.
-- **Cảnh báo xung đột:** end-to-end lane dùng tag routing của **MSE Microservices Governance**, khác gateway tag routing; không bật thêm các rule canary/tag thủ công mâu thuẫn cho cùng apps.
+- **Lane:** group of tagged versions, e.g., `gray`.
+- **Lane group:** lanes sharing entry points and applications inside one namespace.
+- **Base environment:** **untagged** instances serving as stable/fallback.
+- **Traffic entry:** MSE Cloud-native Gateway, MSE Ingress, or integrated self-managed Java Gateway/Zuul per docs.
+- **Propagation:** agents carry context across supported Spring Cloud and Dubbo calls.
+- **Fallback:** when a target service lacks a gray instance, traffic routes back to base.
+- **Conflict warning:** end-to-end lanes leverage **MSE Microservices Governance** tag routing, distinct from gateway tag routing; avoid stacking conflicting manual canary/tag rules on the same apps.
 
 ~~~mermaid
 flowchart LR
@@ -233,42 +233,42 @@ flowchart LR
   B0 -. "supported context propagation" .-> C1
 ~~~
 
-**Quan trọng:** một lane không tách RDS hoặc MQ, không tạo snapshot/transaction riêng và không ngăn canary ghi tác động tới stable. Nếu cập nhật schema không backward compatible, 1% gray có thể phá 99% stable dù routing chính xác.
+**Important:** a lane does not isolate RDS or MQ, snapshot transactions, or stop canaries from corrupting stable data. An incompatible schema edit in 1% gray traffic can break 99% stable despite perfect routing.
 
-### 8.1. Content-based vs ratio-based trong lane group
+### 8.1. Content-Based vs. Ratio-Based Within a Lane Group
 
-| Mode | Lợi ích | Rủi ro |
+| Mode | Benefit | Risk |
 |---|---|---|
-| Content-based | Stable cohort, trace dễ | Cần trusted identifiers |
-| Ratio-based | Legacy clients không có cohort key | Một user có thể sang nhiều lanes |
-| QA manual cohort | Kiểm thử cụ thể, dễ đối chiếu | Không đại diện tải production |
+| Content-based | Sticky cohorts, straightforward tracing | Requires trusted identifiers |
+| Ratio-based | Works for legacy clients lacking cohort keys | One user can bounce across lanes |
+| QA manual cohort | Targeted testing, clear verification | Does not model production load skew |
 
-Docs 2026 nêu **mode chung trong một lane group cần nhất quán** và lựa chọn ở thời điểm tạo lane đầu tiên. Không coi việc đổi mode giữa rollout như toggle nhỏ.
+2026 docs specify keeping **one consistent mode across a lane group**, selected when creating the first lane. Do not treat switching modes mid-rollout as a trivial toggle.
 
-## 9. MSE Gateway, MSE Ingress và Java Gateway
+## 9. MSE Gateway, MSE Ingress, and Java Gateways
 
-### 9.1. MSE Cloud-native Gateway
+### 9.1. MSE Cloud-Native Gateway
 
-Là gateway L7 tích hợp với ACK/Nacos/service discovery và phương thức xác thực. Khi dùng full-link gray, chọn **ingress type MSE Cloud-native Gateway**, gateway thật, apps trong lane group và rule matching đúng. Tài liệu 2026 nêu **gateway 2.0.6+** để có end-to-end capabilities mới nhất của integration. Không suy rằng gateway 2.0.6 có thể instrument bất kỳ Java framework nào.
+An L7 gateway integrating ACK, Nacos/service discovery, and auth policies. For full-link gray, choose **ingress type MSE Cloud-native Gateway**, pick your gateway instance, enroll lane-group apps, and align matching rules. 2026 docs specify **gateway 2.0.6+** for latest full-link capabilities—though version 2.0.6 still cannot instrument arbitrary unsupported Java libraries.
 
 ### 9.2. MSE Ingress
 
-Với ACK/ACK Serverless, tài liệu **MSE Ingress end-to-end canary (17/07/2026)** yêu cầu MSE Ingress Controller đã cài/cấp quyền và **MSE Microservices Governance Professional Edition**, apps cùng lane group được nhận diện. Không tự bịa một annotation Kubernetes để bật routing; dùng controller và MSE Console trong đúng phiên bản.
+On ACK / ACK Serverless, **MSE Ingress end-to-end canary (July 17, 2026)** requires an installed/authorized MSE Ingress Controller plus **MSE Microservices Governance Professional Edition**, with lane-group apps recognized. Never invent custom Kubernetes annotations to force routing; rely on documented controller versions and MSE Console configs.
 
-### 9.3. Self-managed Spring Cloud Gateway hoặc Zuul
+### 9.3. Self-Managed Spring Cloud Gateway or Zuul
 
-Tài liệu **End-to-end canary with self-managed Spring Cloud Gateway/Zuul (20/06/2026)** cho phép chọn ingress là Java gateway app đã gắn agent. Nếu gateway NGINX/APISIX ngoài MSE, cần forwarding integration phù hợp. Đừng vừa viết một custom filter thay gray header vừa bật MSE rule khác quyết định cùng cohort mà không làm rõ precedence.
+**End-to-end canary with self-managed Spring Cloud Gateway/Zuul (June 20, 2026)** supports Java gateway apps carrying the MSE agent. External NGINX/APISIX gateways need appropriate context forwarding. Never combine a custom header-mutating filter with overlapping MSE cohort rules without documenting precedence.
 
-## 10. Gắn MSE tag lên ACK Pod template
+## 10. Tagging ACK Pod Templates for MSE
 
-Theo docs MSE tag routing 2026, agent/pilot integration có thể dùng:
+Per 2026 MSE tag-routing docs, agent/pilot onboarding uses Pod template labels such as:
 
 - `msePilotAutoEnable: "on"`
 - `msePilotCreateAppName: pricing-service`
 - `alicloud.service.tag: gray`
 
 ~~~yaml
-# ACK LAB ONLY. Không apply trên production.
+# ACK LAB ONLY. Never apply to production.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -309,29 +309,29 @@ spec:
               memory: "1Gi"
 ~~~
 
-`spec.template.metadata.labels` là cấp Pod template: đặt `alicloud.service.tag` chỉ trong Deployment `metadata.labels` không bảo đảm pods có tag. `readinessProbe` đòi app thật có Actuator readiness endpoint. `registry.example.invalid` là domain giả, nên manifest không chạy nếu chưa thay image/permissions.
+Labels belong under `spec.template.metadata.labels`: putting `alicloud.service.tag` solely on Deployment `metadata.labels` will not label Pods. `readinessProbe` assumes an active Actuator readiness endpoint, and `registry.example.invalid` is a dummy registry domain requiring valid images and pull permissions.
 
-### 10.1. Base phải untagged
+### 10.1. Base Instances Must Remain Untagged
 
-Trong MSE full-link, **base environment** được định nghĩa từ instances **không mang lane tag**. Đừng tùy ý gắn `alicloud.service.tag=stable` cho tất cả base rồi tin fallback vẫn chọn được; behavior của tag-based routing standalone khác full-link baseline. Phải xem instances MSE Console nhận diện thật.
+In MSE full-link lanes, the **base environment** comprises instances **carrying no lane tag**. Never arbitrarily label all stable Pods with `alicloud.service.tag=stable` assuming fallback still works—standalone tag routing behaves differently from full-link baseline fallback. Confirm recognized instances directly in MSE Console.
 
-### 10.2. Kubernetes Service bypass
+### 10.2. Kubernetes Service Bypass
 
-Kubernetes Service có selector `app=pricing-service` có thể chọn **cả v1/v2** nếu request đi trực tiếp tới ClusterIP. Nếu ứng dụng gọi `http://pricing-service` qua DNS bằng client không MSE-aware, kết quả có thể random. Kiểm tra **actual call path** và instrumentation/mesh, không chỉ xem tags trên Pod.
+A Kubernetes Service selecting `app=pricing-service` spans **both v1 and v2** on raw ClusterIP traffic. Direct `http://pricing-service` DNS calls via non-MSE-aware clients balance randomly across both versions. Inspect **actual call paths** and instrumentation/mesh rules rather than stopping at Pod labels.
 
-### 10.3. ECS Java service tag
+### 10.3. Tagging Java Services on ECS
 
-Theo MSE docs có thể gắn tag tại Java startup:
+MSE docs support setting tags at JVM startup:
 
 ~~~text
 -Dalicloud.service.tag=gray
 ~~~
 
-Chỉ có ý nghĩa khi agent/governance được tích hợp đúng, startup config và service identity tương ứng. Đặt biến môi trường tên khác không tự tương đương Java system property.
+This works only when agent onboarding, startup arguments, and service identity align; setting an unrelated environment variable is not equivalent to this Java system property.
 
-## 11. Nacos Discovery metadata khác MSE service tag
+## 11. Nacos Discovery Metadata Differs from MSE Service Tags
 
-Spring Cloud Alibaba Nacos Discovery hỗ trợ metadata qua `spring.cloud.nacos.discovery.metadata`, namespace, group và cluster-name (EDAS Nacos Discovery docs 2026).
+Spring Cloud Alibaba Nacos Discovery supports instance metadata via `spring.cloud.nacos.discovery.metadata`, namespace, group, and cluster-name (EDAS Nacos Discovery docs 2026).
 
 ~~~yaml
 # Spring Cloud Alibaba LAB application.yml
@@ -349,34 +349,34 @@ spring:
           buildVersion: "v2-lab"
 ~~~
 
-**`metadata.release=gray` không thay thế `alicloud.service.tag=gray`**. Nacos registry giúp client discover metadata, không tự chạy MSE lane routing. Nếu muốn tự xử lý, phải có custom Spring Cloud LoadBalancer instance selector được test với đúng release train.
+**`metadata.release=gray` does not replace `alicloud.service.tag=gray`.** Nacos metadata exposes instance attributes during discovery without executing MSE lane routing. Without MSE, filtering by metadata requires writing and testing a custom Spring Cloud LoadBalancer selector matching your release train.
 
-| Trường | Vai trò | Không thay |
+| Field | Role | Does NOT replace |
 |---|---|---|
-| Nacos namespace | Tách environments/teams ở registry | RAM/VPC isolation |
-| Nacos group | Tổ chức registry/config scope | Ingress cohort rules |
-| Nacos cluster-name | Locality/cluster | Version tag |
-| Nacos metadata | Tuỳ biến key-value trên instance | Tự động gray selection |
-| MSE `alicloud.service.tag` | Chọn tagged instance trong governance | DB isolation |
-| MSE lane/group | Full-link traffic identity | Business transaction |
+| Nacos namespace | Environment/team isolation inside registry | RAM/VPC isolation |
+| Nacos group | Organizes registry/config scope | Ingress cohort rules |
+| Nacos cluster-name | Locality/cluster affinity | Version tags |
+| Nacos metadata | Custom instance key-value pairs | Automatic gray routing |
+| MSE `alicloud.service.tag` | Selects tagged instances in governance | DB isolation |
+| MSE lane/group | Full-link traffic identity | Business transactions |
 
-### 11.1. Tránh copy BOM đời cũ
+### 11.1. Avoid Copying Legacy BOMs
 
-Tutorial Spring Cloud Alibaba cũ dùng Ribbon hoặc starter version cho Boot 2 có thể không tương thích project Boot 3/JDK21. Chọn **Spring Cloud Alibaba / Spring Cloud / Spring Boot release train** có compatibility công bố, test Nacos register/discovery, Gateway/Feign/LoadBalancer trong CI. Đừng hardcode một BOM ngẫu nhiên rồi coi việc app start là chứng minh routing đúng.
+Old Spring Cloud Alibaba tutorials referencing Ribbon or Boot 2 starters conflict with Boot 3 / JDK 21. Choose an officially compatible **Spring Cloud Alibaba / Spring Cloud / Spring Boot release train** and test Nacos registration, Gateway, Feign, and LoadBalancer in CI rather than hardcoding mismatched BOMs and assuming app boot proves routing works.
 
-## 12. Khi tự viết version-aware LoadBalancer
+## 12. Building Your Own Version-Aware LoadBalancer
 
-Nếu không dùng MSE Governance, ứng dụng có thể tự triển khai `ServiceInstanceListSupplier` hoặc bộ chọn instance dựa Nacos metadata, nhưng phải đảm bảo:
+Outside MSE Governance, apps can implement custom `ServiceInstanceListSupplier` filters on Nacos metadata, provided they handle:
 
-1. Metadata update/cache invalidation và healthy instances.
-2. Trusted context từ gateway không bị client spoof.
-3. Sticky cohort qua mọi Feign/WebClient/Reactor hops.
-4. Fallback rõ ràng khi không còn gray provider.
-5. Retry không vô tình đổi version khi gói side effect.
-6. Không dồn tất cả users vào một instance gray.
-7. Zone routing/circuit breaking/rate limiting vẫn hoạt động.
-8. Metric/trace cho actual provider version.
-9. K8s readiness/unregister và graceful shutdown.
+1. Metadata refresh, cache invalidation, and health checks.
+2. Preventing client spoofing of trusted gateway context.
+3. Sticky cohort propagation across every Feign, WebClient, and Reactor hop.
+4. Clear fallback rules when no gray provider exists.
+5. Ensuring retries do not flip versions mid-side-effect.
+6. Avoiding hotspotting all traffic onto a single gray Pod.
+7. Preserving zone routing, circuit breaking, and rate limits.
+8. Metrics/traces reporting actual provider versions reached.
+9. K8s readiness, deregistration, and graceful shutdown.
 10. Cross-version API/schema compatibility.
 
 ~~~text
@@ -393,37 +393,37 @@ for every serviceCall:
   log actual target version, lane and business outcome
 ~~~
 
-Đây là **pseudocode**, không phải drop-in implementation. Đặt header `X-Gray=true` rồi dùng Spring Gateway `lb://pricing-service` **không tự khiến mọi downstream có version-aware routing**.
+This is **pseudocode**, not a drop-in implementation. Injecting `X-Gray=true` in Spring Gateway toward `lb://pricing-service` **does not automatically make downstream hops version-aware**.
 
-## 13. Compatibility matrix MSE: kiểm tra theo feature
+## 13. MSE Compatibility Matrix: Check Per Feature
 
-Theo **Java frameworks supported by MSE Governance (11/03/2026)**:
+Per **Java frameworks supported by MSE Governance (March 11, 2026)**:
 
-| Hạng mục | Được công bố cho end-to-end canary trong matrix |
+| Item | Documented for end-to-end canary in matrix |
 |---|---|
-| **JDK 8** | Khuyến nghị >=8u212 trên Kubernetes |
-| **JDK 11/17** | MSE agent 2.9.x trở lên theo matrix |
-| **JDK 21** | MSE agent 3.2.x theo matrix |
-| **Spring Boot** | 2.x.x đến **3.2.3** |
+| **JDK 8** | Recommended ≥ 8u212 on Kubernetes |
+| **JDK 11/17** | MSE agent 2.9.x+ per matrix |
+| **JDK 21** | MSE agent 3.2.x per matrix |
+| **Spring Boot** | 2.x.x through **3.2.3** |
 | **Spring Cloud** | E/F/G/H, 2020.x, 2021.x, 2022.x, 2023.x |
 | **Spring Cloud Gateway** | **2.1.x–4.1.0** |
-| **Spring Cloud LoadBalancer / Ribbon** | Theo associated Spring Cloud versions |
-| **Nacos / Eureka / ZooKeeper** | Registry integrations được liệt kê |
+| **Spring Cloud LoadBalancer / Ribbon** | Matching associated Spring Cloud trains |
+| **Nacos / Eureka / ZooKeeper** | Listed registry integrations |
 | **Dubbo** | 2.7.x, 3.0.x, 3.1.x, 3.2.x |
-| **HTTP clients trên K8s Service** | Public preview, agent **4.2.5-proxyless** cho scenario tương ứng |
+| **HTTP clients on K8s Service** | Public preview, agent **4.2.5-proxyless** for matching scenarios |
 
-**Không mặc định Boot 3.4/4.x tương thích** chỉ vì version cao hơn, cũng không khẳng định không thể chạy nếu chưa thử: matrix là phạm vi Alibaba Cloud công bố tại thời điểm cập nhật. Kiểm tra lại mới nhất và POC với combination đang dùng.
+**Never assume Spring Boot 3.4/4.x is supported** simply because it is newer, nor dismiss untested combinations blindly—this matrix reflects Alibaba Cloud's published scope at update time. Always re-check latest docs and POC your exact stack.
 
-### 13.1. Gateway/agent/pilot versions là constraints riêng
+### 13.1. Gateway, Agent, and Pilot Versions Act as Separate Constraints
 
-- Gateway **2.0.6+** cho các tính năng full-link mới nhất ở gateway integration.
-- Agent **3.2.3+** cho percentage-based mode trong một số MSE docs.
-- `ack-onepilot 3.0.18+` trong hướng dẫn tỷ lệ cho Cloud-native Gateway cụ thể.
-- `4.2.5-proxyless` cho HTTP-client proxyless public-preview use case.
+- Gateway **2.0.6+** for latest gateway full-link integration capabilities.
+- Agent **3.2.3+** for percentage-based modes in specific MSE guides.
+- `ack-onepilot 3.0.18+` in Cloud-native Gateway ratio docs.
+- `4.2.5-proxyless` for public-preview proxyless HTTP-client Kubernetes scenarios.
 
-Không update một package rồi suy mọi feature sẽ chạy. POC cần JDK + Spring Boot/Cloud/SCA + gateway + LoadBalancer/client + Nacos + MSE agent/edition + ACK/SAE topology.
+Upgrading one piece does not unlock everything. Validate the full combination: JDK + Spring Boot/Cloud/SCA + gateway + LoadBalancer/client + Nacos + MSE agent/edition + ACK/SAE topology.
 
-### 13.2. Checklist compatibility
+### 13.2. Compatibility Checklist
 
 ~~~text
 JDK vendor/version/patch:
@@ -442,103 +442,103 @@ POC actual route trace:
 Rollback owner/ticket:
 ~~~
 
-## 14. Nacos gray configuration khác gray traffic routing
+## 14. Nacos Gray Configuration vs. Gray Traffic Routing
 
-Nacos có thể phát hành **config mới tới một nhóm clients** trước khi push rộng. Tài liệu **Configure a canary release for a Nacos instance (20/06/2026)** mô tả cơ chế này; khuyến nghị dùng **Nacos Client 2.x+** trong phạm vi ví dụ.
+Nacos can push **updated configs to a targeted subset of clients** prior to global rollout (**Configure a canary release for a Nacos instance, June 20, 2026**, recommending **Nacos Client 2.x+**).
 
-| Mục tiêu | Nacos Config canary | MSE traffic lane |
+| Goal | Nacos Config canary | MSE traffic lane |
 |---|---|---|
-| Thay một feature flag/config value | **Có** | Không phải chức năng chính |
-| Chỉ một số instances nhận cấu hình mới | **Có** | Tag version là khái niệm khác |
-| Đưa request của user A vào binary v2 | Không tự làm | **Có**, khi route supported |
-| Propagate lane identity qua A→B→C | Không | **Có**, qua supported agent/framework |
-| Rollback thay đổi config | Restore previous config + refresh | Disable lane/traffic rule, rollback pods |
-| Tách database | Không | Không |
+| Update a feature flag/config key | **Yes** | Not its primary role |
+| Deliver new config to select instances only | **Yes** | Tagging versions is separate |
+| Steer user A onto binary v2 | Does not do automatically | **Yes**, where routes support it |
+| Propagate lane identity across A→B→C | No | **Yes**, via supported agents/frameworks |
+| Roll back configuration edit | Restore prior config + refresh | Disable lane/rule, roll back Pods |
+| Isolate databases | No | No |
 
-Ví dụ thay `pricing.discount.max-rate` từ `0.10` lên `0.15` chỉ cho một nhóm instances **không tự khiến user cohort qa chỉ đi tới nhóm đó**; LoadBalancer vẫn có thể chọn cả instances đã/ chưa nhận config. Muốn thử đúng user cohort cần **kết hợp** config canary với instance routing hoặc feature flag evaluated per trusted principal.
+Raising `pricing.discount.max-rate` from `0.10` to `0.15` on select instances **does not constrain QA cohorts to those instances**: LoadBalancer still spreads calls across updated and un-updated Pods. Testing per-cohort configs requires **pairing** config canaries with instance routing or per-principal feature evaluation.
 
-### 14.1. Rủi ro dynamic config giữa các phiên bản
+### 14.1. Cross-Version Dynamic Config Risks
 
-Một client v1 không hiểu một property mới có thể bỏ qua, nhưng nếu đổi tên một property cũ hoặc type từ string sang number, v1 có thể boot lỗi trong lần restart kế tiếp. Khi rollout binary v2 và config v2, đánh dấu version/matrix tương thích:
+A v1 binary typically ignores newly added properties, yet renaming keys or changing strings to numbers can break v1 on restart. Map a binary-to-config compatibility matrix before rolling out both:
 
 | Binary | Config v1 | Config v2 |
 |---|---|---|
-| v1 | OK | Phải chứng minh, có thể FAIL |
-| v2 | Phải OK trong canary/fallback | OK |
-| Job worker cũ | Phải test | Phải test |
+| v1 | OK | Must prove safe; may FAIL |
+| v2 | Must stay safe during canary/fallback | OK |
+| Legacy job worker | Must test | Must test |
 
-**Không sửa global config production để “test” rồi kỳ vọng chỉ v2 đọc nó**. Dùng namespace/data ID/group/tag policy đúng docs, lưu previous snapshot và review impact với người vận hành.
+**Never edit global production configs to "test"** expecting only v2 to read them. Use documented namespaces, data IDs, groups, and tag rules with saved rollback snapshots.
 
-## 15. SAE: canary release theo batch và governance rule
+## 15. SAE: Batch Canary Releases and Governance Rules
 
-**Serverless App Engine (SAE)** có **canary release ứng dụng** và **MSE microservice governance canary rules**, nhưng chúng có lifecycle khác nhau.
+**Serverless App Engine (SAE)** separates **application canary releases** from **MSE microservice governance canary rules**.
 
-Theo **SAE Canary release for an application (17/07/2026)**:
+Per **SAE Canary release for an application (July 17, 2026)**:
 
-- Ứng dụng cần **hơn một instance** để phát hành canary.
-- **Canary batch tối đa 50% số instances** trong quá trình rollout được mô tả.
-- Có thể chọn traffic split theo tỷ lệ hoặc phiên bản/instance batch tùy mode.
-- Sau canary batch, operator quyết định tiếp tục promote hoặc rollback theo runbook.
-- Không tự coi canary trên một app SAE là full-link lane cho các apps khác.
+- An app needs **more than one instance** to run a canary release.
+- **Max canary batch is 50% of instances** during documented rollouts.
+- Supports percentage-based traffic splitting or version/instance batching depending on mode.
+- After validating the canary batch, operators decide whether to promote remaining instances or roll back.
+- An app-level SAE canary does not automatically span downstream apps as a full-link lane.
 
-Theo **SAE Manage canary release rules (17/07/2026)**:
+Per **SAE Manage canary release rules (July 17, 2026)**:
 
-- Tính năng Microservice Traffic/Layer-7 canary rules gắn với **MSE Governance Professional Edition** (billed separately).
-- Áp cho loại microservice apps tạo **từ 08/11/2023** theo giới hạn được công bố.
-- Rules có thể match content-based traffic, ALB Ingress hoặc microservice traffic theo mode.
-- **Xóa một rule không đồng nghĩa dừng phí MSE agent**: Microservices Governance vẫn bật.
-- **Disable Microservices Governance** có thể restart apps và dừng các tính năng governance khác; phải có change approval.
+- Microservice Traffic / Layer-7 canary rules tie to **MSE Governance Professional Edition** (billed separately).
+- Applies to microservice apps created **on or after November 8, 2023** per published limits.
+- Rules match content-based traffic, ALB Ingress, or microservice traffic by mode.
+- **Deleting a rule does not halt MSE agent billing** while Microservices Governance stays enabled.
+- **Disabling Microservices Governance** can restart apps and halt other governance features—require change approval.
 
-### 15.1. Triển khai SAE không được nhập nhằng
+### 15.1. Disciplined SAE Rollout Steps
 
-Giả sử `pricing-service` SAE có 4 instances, muốn gray v2:
+Suppose `pricing-service` runs 4 SAE instances and wants a v2 canary:
 
-1. Xác minh application/region/namespace và current v1 healthy.
-2. Chuẩn bị signed v2 image/artifact + release notes.
-3. Dùng SAE canary release một batch phù hợp quota, ví dụ **1 instance**.
-4. Tạo/kiểm tra rule route **trusted QA/cohort** tới canary nếu cần.
-5. Kiểm tra actual instance version qua trace, p95, business totals.
-6. Nếu v2 lỗi, rollback batch; không vội promote.
-7. Nếu v2 tốt, promote theo batch và theo dõi downstream.
-8. Chỉ sau khi không còn cần lane, tháo rule/tag và kiểm soát governance billing.
+1. Verify app, Region, namespace, and v1 health.
+2. Prepare a signed v2 image/artifact and release notes.
+3. Run an SAE canary batch sized within limits, e.g., **1 instance**.
+4. Configure/verify rules routing **trusted QA/cohort traffic** to the canary if needed.
+5. Verify target instance versions via traces, p95 latency, and business totals.
+6. If v2 fails, roll back the batch instead of promoting.
+7. If v2 passes, promote subsequent batches while watching downstream metrics.
+8. Once the lane is retired, clean up rules/tags and review governance billing.
 
-Tất cả là **runbook minh họa**, không phải lệnh thay production. Vùng/ứng dụng hiện có có thể dùng tính năng SAE khác; phải đọc đúng UI/version.
+All steps are **illustrative runbook examples**, not live commands; check your Region and UI options first.
 
-## 16. EDAS: canary release có manual approval/promotion
+## 16. EDAS: Canary Releases Requiring Manual Approval/Promotion
 
-Theo **EDAS Implement canary releases for Kubernetes applications (10/03/2026)**, EDAS:
+Per **EDAS Implement canary releases for Kubernetes applications (March 10, 2026)**, EDAS:
 
-1. Deploy nhóm canary instances v2 bên cạnh baseline v1.
-2. Route traffic theo **content**, **ratio** hoặc **lane** khi feature được hỗ trợ.
-3. Xem monitor và xác minh canary.
-4. Operator **approve/promote** v2 cho các batches còn lại.
-5. Nếu lỗi, rollback canary group về bản cũ.
+1. Deploys v2 canary instances alongside the v1 baseline.
+2. Routes traffic by **content**, **ratio**, or **lane** where supported.
+3. Monitors health and verifies canary metrics.
+4. Requires an operator to **manually approve/promote** v2 across remaining batches.
+5. Rolls back the canary group on failure.
 
-**EDAS không tự promote toàn bộ sau khi canary không thấy lỗi**, cần phê duyệt thủ công theo docs.
+**EDAS never auto-promotes remaining batches purely from error-free metrics**; manual sign-off is required per docs.
 
-### 16.1. Giới hạn EDAS cần biết
+### 16.1. Key EDAS Constraints
 
-- **HSF** không được hỗ trợ trong flow canary mô tả; Spring Cloud/Dubbo được hỗ trợ theo matrix.
-- Với Spring Cloud apps phụ thuộc `Deployment.Metadata.Name` hoặc `Deployment.Metadata.Uid` cho logic nội bộ, canary EDAS có thể gây behavior bất thường.
-- **Ingress trực tiếp qua SLB tới app** không nhất thiết tuân canary policy EDAS; cần ứng dụng client/server trung gian đúng kiến trúc hoặc gateway phù hợp.
-- Canary rule có thể có conditions theo cookie/header/parameter và percentage.
+- **HSF** is excluded from the documented canary flow (Spring Cloud and Dubbo are supported per matrix).
+- Spring Cloud apps reading `Deployment.Metadata.Name` or `Deployment.Metadata.Uid` internally may behave unexpectedly during EDAS canaries.
+- **Direct SLB ingress straight to apps** may bypass EDAS canary policies; route through documented gateways or intermediate clients.
+- Canary rules accept cookie, header, parameter, and percentage conditions.
 
-Đừng trộn hướng dẫn EDAS Kubernetes canary với MSE Cloud-native Gateway lane hoặc native Kubernetes rollout chỉ vì cùng từ “canary”.
+Avoid conflating EDAS Kubernetes canary guides with MSE Cloud-native Gateway lanes or native K8s rollouts simply because all say "canary."
 
-### 16.2. EDAS/SAE vs ACK/MSE: chọn gì?
+### 16.2. EDAS/SAE vs. ACK/MSE: Choosing a Starting Path
 
-| Hệ đang chạy | Lựa chọn ban đầu | Chi phí trade-off |
+| Current stack | Initial choice | Cost / trade-off |
 |---|---|---|
-| ACK native với Spring Cloud/Nacos | MSE Governance end-to-end lane + ACK Deployments | Agent fees, gateway/controller ops |
-| SAE đã dùng quản lý app | SAE canary + MSE rules khi cần | Sao chép canary instances, MSE separate billing |
-| EDAS managed K8s apps | EDAS canary workflow | EDAS edition/features, manual promotion |
-| ECS Java Spring Cloud | MSE agent tags + Gateway hoặc custom LoadBalancer | ECS/agent scaling, startup config |
-| Multi-language ACK | MSE Java agent + ASM/service mesh (khi supported) | Proxy/mesh overhead, license/network |
-| Chỉ một API stateless | Gateway percent split/blue–green có thể đủ | Không cần full-link agent nếu không có downstream |
+| Native ACK + Spring Cloud/Nacos | MSE Governance end-to-end lane + ACK Deployments | Agent fees, gateway/controller operations |
+| Existing SAE managed apps | SAE canary + MSE rules as needed | Extra canary instances + separate MSE billing |
+| EDAS-managed K8s apps | EDAS canary workflow | EDAS edition features, manual promotion |
+| ECS Java Spring Cloud | MSE agent tags + Gateway or custom LoadBalancer | ECS/agent scaling, JVM startup flags |
+| Polyglot ACK | MSE Java agent + ASM service mesh (where supported) | Sidecar overhead, mesh licensing/networking |
+| Single stateless API | Gateway percent split or blue–green | Skip full-link agents when no downstream hops exist |
 
-## 17. Cross-language full-link: Java agent và ASM
+## 17. Cross-Language Full-Link: Java Agent + ASM
 
-Một hệ có **Order Java/Spring Boot**, **Fraud Go** và **Inventory PHP**. Nếu chỉ Java services được MSE agent instrument, request qua Go/PHP có thể mất tag. Tài liệu **Implement end-to-end canary release for polyglot applications (27/08/2026)** mô tả phối hợp **MSE Java agent + Alibaba Cloud Service Mesh (ASM) proxies**, trong **MSE Governance Enterprise Edition** và môi trường ACK được hỗ trợ.
+Imagine **Order (Java/Spring Boot)**, **Fraud (Go)**, and **Inventory (PHP)**. Instrumenting only Java lets Go/PHP hops strip tags. **Implement end-to-end canary release for polyglot applications (August 27, 2026)** coordinates **MSE Java agents + Alibaba Cloud Service Mesh (ASM) proxies** inside **MSE Governance Enterprise Edition** on supported ACK clusters.
 
 ~~~mermaid
 flowchart LR
@@ -549,13 +549,13 @@ flowchart LR
   GO --> REG["Service routing config + telemetry"]
 ~~~
 
-**Không đảm bảo mọi protocol tự động propagate context** khi có ASM: service mesh/sidecar phải biết header/tag, trust boundary và routing policies; thử đường HTTP/gRPC/RPC thực tế. Thêm sidecar có CPU/memory, latency, failure modes và phí vận hành; không bật trên production chỉ vì muốn “hỗ trợ đa ngôn ngữ”.
+**ASM does not magically propagate every protocol**: sidecars must match headers/tags, trust boundaries, and policies across actual HTTP/gRPC/RPC calls. Sidecars also add CPU, memory, latency, failure modes, and operational spend—never enable mesh proxies in production casually just for "polyglot support."
 
-## 18. Header, cookie, RPC metadata và context propagation
+## 18. Headers, Cookies, RPC Metadata, and Context Propagation
 
-### 18.1. Request context đi xuyên A→B→C thế nào?
+### 18.1. How Context Traverses A→B→C
 
-Trong Spring Cloud:
+In Spring Cloud:
 
 ~~~mermaid
 sequenceDiagram
@@ -575,59 +575,59 @@ sequenceDiagram
   GW-->>U: HTTPS response
 ~~~
 
-**Một HTTP header tự thêm** ở gateway chỉ có tác dụng nếu framework/backend proxy **nhận, truyền tiếp và dùng** nó đúng. MSE full-link agent có thể tự xử lý trong supported Spring Cloud/Dubbo calls; không nên “đụng” internal MSE headers ngoài tài liệu chỉ để ép tuyến.
+**Injecting a custom HTTP header** at the gateway achieves nothing unless proxies and clients **accept, forward, and enforce** it. MSE full-link agents handle supported Spring Cloud and Dubbo calls natively—avoid tampering with internal undocumented MSE headers to force routes.
 
-### 18.2. Feign/RestTemplate/WebClient
+### 18.2. Feign / RestTemplate / WebClient Risks
 
-| Client/hop | Rủi ro |
+| Client / hop | Risk |
 |---|---|
-| **OpenFeign** qua service discovery | Version không đúng nếu client/agent không support hoặc context mất |
-| **RestTemplate + LoadBalancer** | Chọn provider base khi context không được instrumented |
-| **WebClient/Reactor** | ThreadLocal context mất qua async scheduler |
-| **Raw URL/IP client** | Bypass service discovery/tag routing |
-| **gRPC/custom client** | Có thể cần proxy/ASM routing hỗ trợ |
-| **MQ consumer → RPC** | Async message có thể không mang gray context |
-| **Scheduled task → RPC** | Không có ingress request/cookie; phải gắn trusted job context riêng |
+| **OpenFeign** via service discovery | Hits wrong version if client/agent unsupported or context drops |
+| **RestTemplate + LoadBalancer** | Falls back to base providers if uninstrumented |
+| **WebClient / Reactor** | `ThreadLocal` context drops across async schedulers |
+| **Raw URL / IP client** | Bypasses discovery and tag routing |
+| **gRPC / custom clients** | May require ASM/proxy routing |
+| **MQ consumer → RPC** | Async messages may carry no gray context |
+| **Scheduled task → RPC** | Lacks ingress headers/cookies; must bind trusted job context explicitly |
 
-Không tin **MDC/ThreadLocal** luôn đúng trên Reactor WebFlux/virtual threads/asynchronous tasks. Khi tự viết propagation, dùng cơ chế context phù hợp framework/SDK, clear sau request để tránh rò rỉ cohort/tenant giữa các requests trong thread pool.
+Never rely blindly on **MDC/`ThreadLocal`** inside Reactor WebFlux, virtual threads, or async pools. Use framework-native context propagation and clear context post-request so pooled threads never leak cohorts or tenants across users.
 
-### 18.3. Log được tag nhưng route sai
+### 18.3. Logged as Gray, Routed to Stable
 
-Một middleware có thể log `lane=gray` trong A, nhưng B vẫn gọi qua K8s ClusterIP và nhận stable. Logging **intended lane** không thay bằng chứng **actual target version**. Traces cần hiển thị **caller, callee, service instance address, build SHA, tag, route reason, fallback reason**.
+Middleware inside Service A might log `lane=gray`, while B calls C over raw K8s ClusterIP and hits stable. Logging **intended lane** never proves **actual target version**. Traces must capture **caller, callee, target instance address, build SHA, tag, routing decision, and fallback reason**.
 
-## 19. Fallback policy: availability hay isolation?
+## 19. Fallback Policy: Availability vs. Isolation
 
-Trong **MSE end-to-end** docs, nếu service không có gray provider, traffic thường **fallback về untagged base**. Điều đó giúp trải nghiệm không bị lỗi chỉ vì chưa deploy phiên bản ở mọi hop, nhưng không phải lúc nào đúng nghiệp vụ.
+In **MSE end-to-end** docs, missing gray providers typically trigger **fallback to untagged base**. That preserves availability for partially rolled-out chains, yet isn't always business-safe.
 
-### 19.1. Một tình huống fallback hợp lý
+### 19.1. Safe Fallback Scenario
 
-Order v2 thêm trường tùy chọn `couponCode`, Inventory stable vẫn hiểu đầy đủ các trường cũ và bỏ qua coupon. Routing A-gray→Inventory-base có thể hợp lý nếu **API contract backward compatible** và kết quả đã được test.
+Order v2 adds an optional `couponCode` field that stable Inventory ignores cleanly. Routing A-gray → Inventory-base is viable if **API contracts stay backward compatible** and integration tests confirm results.
 
-### 19.2. Một tình huống fallback nguy hiểm
+### 19.2. Dangerous Fallback Scenario
 
-Pricing v2 gửi field `taxMode=NEW` mà Inventory v1 không hiểu, dẫn tới tổng tiền sai. Nếu Pricing gray fallback vào v1 downstream, hệ có thể trả kết quả sai nhưng HTTP 200. Trong trường hợp này cần **strict isolation/fail closed** ở application/mesh hoặc không release Pricing v2 cho tới khi Inventory tương thích.
+Pricing v2 passes `taxMode=NEW`, which Inventory v1 ignores, computing wrong order totals. Falling back from Pricing-gray to Inventory-v1 can yield **wrong totals with HTTP 200**. Enforce **strict isolation / fail closed** at the app or mesh layer, or postpone releasing Pricing v2 until Inventory is compatible.
 
-### 19.3. Isolation matrix
+### 19.3. Isolation Matrix
 
-| Tình huống | Fallback allowed? | Bằng chứng |
+| Case | Fallback allowed? | Required proof |
 |---|---|---|
-| Canary handler thêm optional response field | Có thể | Consumer compatibility |
-| Database migration additive | Có thể | Schema read/write tests |
-| Destructive schema change | Không | Expand–contract chưa hoàn tất |
-| Payment/refund algorithm mới | Chỉ sau business review | Idempotency và ledger reconciliation |
-| Shadow-read endpoint | Có thể | Không có writes/side effects |
-| Canary-only test tenant data | Không được fallback vào production tenant | Data isolation controls |
-| New MQ event schema | Phụ thuộc consumer backward compatibility | Mixed-version replay tests |
+| Canary handler adds optional response field | Possible | Consumer compatibility tests |
+| Additive DB migration | Possible | Mixed v1/v2 read/write tests |
+| Destructive schema change | No | Expand–contract unfinished |
+| Revised payment/refund formula | Only post-business audit | Idempotency and ledger reconciliation |
+| Shadow-read endpoint | Possible | Zero writes or side effects |
+| Canary-only pilot tenant data | Never fall back into prod tenant pools | Strict data isolation guards |
+| New MQ event schema | Depends on consumer compatibility | Mixed-version replay tests |
 
-**MSE fallback là routing behavior**, không phải quyết định business risk. Nếu nghiêm ngặt, app phải validate feature/version expectations và có hành vi fail-safe.
+**MSE fallback is merely a routing choice**, not a business risk control. Enforce strict feature/version assertions inside services to fail safely when mixing is invalid.
 
-## 20. Database schema và contract khi v1/v2 chạy song song
+## 20. Database Schemas and Contracts While v1 and v2 Coexist
 
-Gray release yêu cầu một giai đoạn **cả v1 và v2 cùng tồn tại**. Điều này tạo ra ràng buộc khác rolling deploy toàn bộ ở downtime.
+Gray releases inherently create a window where **both v1 and v2 run concurrently**, imposing stricter rules than downtime cutovers.
 
-### 20.1. Expand–migrate–contract
+### 20.1. Expand–Migrate–Contract
 
-Ví dụ đổi dữ liệu đơn hàng:
+Evolving order tables:
 
 ~~~mermaid
 flowchart LR
@@ -637,81 +637,81 @@ flowchart LR
   FLIP --> CONTRACT["Contract: remove legacy only after no v1 consumers"]
 ~~~
 
-1. **Expand:** thêm cột nullable với default phù hợp, tạo bảng/index mới nếu cần; v1 vẫn chạy được.
-2. **Dual read/write logic:** v2 hiểu cả schema cũ/mới, versioned API; nếu cần dual-write thì có reconciliation và không double writes.
-3. **Migrate/backfill:** dữ liệu cũ được chuyển theo batch/transaction, đo locks/replication lag.
-4. **Switch:** tăng traffic gray theo gates, monitor business outcomes.
-5. **Contract:** chỉ xóa cột/field cũ khi không còn pods/jobs/consumers v1 và backup/PITR được chứng minh.
-6. **Rollback:** phải quay về v1 **mà không phá dữ liệu đã được v2 ghi**.
+1. **Expand:** add nullable columns with safe defaults or new tables/indexes; v1 keeps running untouched.
+2. **Dual read/write:** v2 supports both schemas and versioned APIs; any dual-writes require reconciliation without duplicating entries.
+3. **Migrate/backfill:** backfill historical rows in throttled batches while watching locks and replication lag.
+4. **Switch:** ramp gray traffic through validated gates while watching business metrics.
+5. **Contract:** drop legacy columns/fields only after zero v1 Pods, cron jobs, or consumers remain and backups/PITR are verified.
+6. **Rollback:** must allow reverting to v1 **without breaking data already written by v2**.
 
-**Không chạy `DROP COLUMN` trước gray rollout** rồi mong rollback container image giải quyết được schema. Rollback code **không đồng nghĩa rollback DB state**.
+**Never run `DROP COLUMN` before a gray rollout** expecting container rollbacks to undo schema edits. **Rolling back binaries never rolls back database state.**
 
-### 20.2. API compatibility matrix
+### 20.2. API Compatibility Matrix
 
-| Client | Order v1 | Order v2 |
+| Consumer | Order v1 | Order v2 |
 |---|---|---|
-| Mobile client cũ | Must work | Must work trong canary nếu nhận |
+| Legacy mobile client | Must work | Must work during canary if exposed |
 | Spring Gateway v1 | Must work | Must work |
-| Inventory v1 | Must work | Must work khi fallback được phép |
-| Pricing v1 | Must work | Chỉ nếu contract support |
-| Background worker v1 | Must work | Must work với event schema v2 hoặc buffer |
+| Inventory v1 | Must work | Must work where fallback permitted |
+| Pricing v1 | Must work | Only if contract supports |
+| Background worker v1 | Must work | Must handle v2 schemas or buffers |
 
-Một microservice version có thể không được deploy gray nhưng vẫn **gián tiếp nhận data format mới** qua DB/MQ/cache, vì vậy contract tests không chỉ trên HTTP.
+Services with zero canary Pods still encounter **v2 data formats indirectly** via shared DBs, caches, and MQ—run mixed-version contract tests beyond HTTP.
 
-### 20.3. Shared DB và transactions
+### 20.3. Shared DB and Concurrent Transactions
 
-Cả A-stable và A-gray dùng chung RDS có thể:
+When both A-stable and A-gray hit the same RDS:
 
-- Ghi cùng bảng `orders`.
-- Dùng khác nhau column default/enum values.
-- Cùng update optimistic locking `version`.
-- Race trên inventory reservation.
-- Tạo duplicate outbox event nếu payment callback retry.
+- Both write to `orders`.
+- Column defaults or enum meanings may diverge.
+- Both contend on optimistic-locking `version` columns.
+- Both race on inventory reservations.
+- Retrying payment callbacks can emit duplicate outbox events.
 
-Cần **unique constraints, idempotency key, conditional update, transaction isolation, lock handling**. Traffic isolation **không bảo đảm transaction isolation** giữa versions.
+Enforce **unique constraints, idempotency keys, conditional updates, transaction isolation, and lock discipline**. Traffic isolation **never guarantees transaction isolation** across versions.
 
-## 21. Cache, Redis/Tair và stateful session
+## 21. Caches, Redis/Tair, and Stateful Sessions
 
-Nếu stable và gray cùng Redis/Tair cache:
+Sharing Redis/Tair across stable and gray introduces serialization and routing risks:
 
-- v2 ghi một JSON object schema mới; v1 deserialize lỗi.
-- v2 đổi cache key namespace; v1 miss/hit sai.
-- v2 đưa enum mới vào session; v1 không hiểu.
-- User được route qua lanes khác nhau sẽ thấy carts/config inconsistent.
+- v2 writes an extended JSON payload that fails v1 deserialization.
+- v2 changes cache key namespaces, breaking v1 hit/miss symmetry.
+- v2 stores a new enum inside shared session objects unknown to v1.
+- Users bouncing across lanes see inconsistent carts or configs.
 
-**Các lựa chọn:** versioned cache keys (`price:v2:{id}`), backward-compatible serializers, TTL/dual-read, explicit invalidation và stable sticky cohort. Đừng đơn giản flush toàn Redis production khi v2 có lỗi vì có thể phá v1. Ràng buộc session state cần kiểm chứng trên web/mobile clients.
+**Mitigations:** versioned cache keys (`price:v2:{id}`), backward-compatible serializers, bounded TTLs/dual-reads, explicit invalidation, and sticky cohorts. Never flush all of production Redis over a v2 bug and cripple v1. Test session handling across mobile/web clients.
 
-### 21.1. Sticky session không phải sticky server
+### 21.1. Sticky Cohort vs. Sticky Pod
 
-- **Sticky cohort:** user luôn được chọn cùng lane qua các requests.
-- **Sticky pod:** user luôn tới cùng Pod instance (nếu LB supports).
-- **Sticky transaction:** các bước nghiệp vụ chỉ thực thi một lần dựa DB state.
+- **Sticky cohort:** user consistently routes to the same lane across requests.
+- **Sticky Pod:** user pins to one exact Pod instance (if LB supports).
+- **Sticky transaction:** business mutations execute once via durable DB state.
 
-Một hệ nên ưu tiên **stateless services + sticky cohort + transactional DB**, không phụ thuộc cùng một Pod có memory session mãi.
+Favor **stateless services + sticky cohorts + transactional DBs** rather than relying on JVM-local in-memory session state.
 
-## 22. MQ gray routing: RocketMQ có trường hợp dễ nhân đôi
+## 22. MQ Gray Routing: RocketMQ Default Behavior Can Duplicate Work
 
-HTTP lane propagation **không tự đảm bảo** asynchronous message processing cũng thuộc lane gray. Theo **MSE Configure message canary release (10/03/2026)**:
+HTTP lane propagation **does not automatically place async message consumers in the gray lane**. Per **MSE Configure message canary release (March 10, 2026)**:
 
-- Tính năng này hiện áp dụng **RocketMQ** trong MSE messaging gray, không mặc định RabbitMQ/SMQ/Kafka.
-- Producer/consumer cần **đều được onboard và bật messaging gray** theo docs.
-- Agent gắn environment context vào message properties, filter consumption theo tag.
-- Có client/server version constraints: Alibaba Cloud RocketMQ 5.x hỗ trợ server-side filtering; 4.x Platinum cho server-side SQL-92; client-side filtering có chi phí/rủi ro.
-- **MSE Agent không hỗ trợ transactional messages** trong tính năng được mô tả.
-- Consumer group canary được đổi tên dạng `group1_gray`; với ApsaraMQ commercial cần tạo group đó trước.
-- Bật/tắt tính năng có thể cần restart nodes; một số thay đổi consumption rules có thể dynamic theo docs.
+- Messaging gray currently targets **RocketMQ** in MSE rather than RabbitMQ/SMQ/Kafka by default.
+- Both producers and consumers must be **onboarded with messaging gray enabled** per docs.
+- Agents inject environment tags into message properties to filter consumption.
+- Version limits apply: Alibaba Cloud RocketMQ 5.x supports server-side filtering; 4.x Platinum offers server-side SQL-92; client-side filtering carries extra cost and risk.
+- **MSE Agent excludes transactional messages** in the documented feature.
+- Canary consumer groups use suffixed names like `group1_gray` (pre-create in commercial ApsaraMQ).
+- Toggling the feature can require node restarts, while certain consumption rules update dynamically per docs.
 
-### 22.1. Lưu ý đặc biệt: mặc định canary message có thể được hai nhóm consume
+### 22.1. Critical Watch-Out: Default Can Deliver Canary Messages to Both Groups
 
-Docs 2026 ghi nhận trong một configuration mặc định:
+2026 docs highlight a crucial default behavior:
 
-- **Baseline messages** → chỉ baseline consumers.
-- **Canary messages** → **cả baseline và canary consumers**, mỗi nhóm consume độc lập.
-- Muốn canary messages chỉ tới gray, **bỏ chọn Baseline Consumer** cho tag tương ứng trong cấu hình.
+- **Baseline messages** → baseline consumers only.
+- **Canary messages** → **both baseline and canary consumers**, each group consuming independently.
+- To restrict canary messages strictly to gray consumers, **deselect Baseline Consumer** for that tag in configuration.
 
-**Đây là rủi ro với payment/email/stock:** nếu hai nhóm cùng nhận `OrderPaid` và cả hai thực hiện side effect, có thể **tạo hai hóa đơn** hoặc gửi email hai lần. Đừng bật messaging gray rồi coi version isolation tự động hoàn hảo. Bảo đảm idempotency ở consumer và kiểm tra routing policy.
+**Financial/email/inventory risk:** if both groups process `OrderPaid`, both run business logic—potentially **issuing two invoices** or sending duplicate emails. Never enable messaging gray assuming automatic perfect isolation; build idempotent consumers and verify group rules explicitly.
 
-### 22.2. Message gray data flow
+### 22.2. Message Gray Data Flow
 
 ~~~mermaid
 flowchart LR
@@ -723,85 +723,85 @@ flowchart LR
   IDEM --> DB["RDS business commit once"]
 ~~~
 
-Trong một số rollout chỉ muốn **canary consumers shadow/read-only**, việc cả hai nhóm nhận có thể chủ đích. Nhưng nếu có writes, cần policy rõ: baseline off đối với gray message hoặc sử dụng effect dedupe.
+Dual delivery can be intentional for **read-only/shadow canary consumers**. Whenever consumers mutate state, enforce policy explicitly: disable baseline consumption on gray tags or deduplicate via an effect ledger.
 
-### 22.3. Không tắt canary consumer quá sớm
+### 22.3. Do Not Delete Canary Consumers Prematurely
 
-Với dynamic canary consumers, docs hướng dẫn so **offsets của baseline và canary consumer groups**, đảm bảo không mất gray messages khi chuyển lại baseline. Có thể có **duplicate consumption** khi chuyển, vì vậy business handler phải idempotent. MSE docs còn lưu ý xóa unused canary consumer group đúng quy trình; nếu để đó, nhóm có thể backlog và sau này replay unexpected old messages.
+For dynamic canary consumers, docs advise comparing **baseline vs. canary group offsets** so gray messages aren't stranded when draining back to baseline. Cutovers can trigger **duplicate deliveries**, demanding idempotent handlers. Also retire unused canary groups cleanly afterward so idle groups do not accumulate backlogs or replay stale messages later.
 
-**Không dùng thao tác delete consumer group/offset reset trên production để test.** Cần owner, recovery plan, DLQ/backlog metrics, row count và approval.
+**Never delete production consumer groups or reset offsets to test.** Require an owner, recovery runbook, DLQ/backlog checks, row counts, and formal approval.
 
-### 22.4. Transactional outbox vẫn quan trọng
+### 22.4. Transactional Outbox Still Matters
 
-Payment v2 ghi DB rồi publish MQ; nếu process crash trước publish thì mất event, dù lane routing đúng. Dùng **RDS transactional outbox + dispatcher + idempotent consumer**, không xem MSE agent là transaction coordinator.
+If payment v2 writes to RDS and crashes before publishing to MQ, events still vanish regardless of lane routing. Combine **RDS transactional outboxes + dispatchers + idempotent consumers** rather than expecting MSE agents to coordinate distributed commits.
 
-## 23. Reliability: circuit breaking, retries và graceful shutdown
+## 23. Reliability: Circuit Breaking, Retries, and Graceful Shutdown
 
-MSE traffic governance còn có **traffic protection, circuit breakers, overload protection và graceful start/shutdown** theo tài liệu 2026. Gray deployment không thể đánh giá chỉ theo HTTP 200.
+MSE traffic governance adds **traffic protection, circuit breaking, overload protection, and graceful start/shutdown** per 2026 docs. Never judge a gray release by HTTP 200 counts alone.
 
-| Failure | Hậu quả | Kiểm soát |
+| Failure | Impact | Control |
 |---|---|---|
-| Canary pod chưa Ready | Traffic fail/5xx hoặc fallback sai | Readiness, slow start/warmup |
-| Gray pod bị lỗi hàng loạt | Spike 5xx, DB connection exhaustion | Circuit breaking + automatic/approved stop |
-| Consumer retries cross-version | Thao tác lặp ở stable/gray | Idempotency, per-lane message policy |
-| RPC timeout rồi retry sang stable | Một business request xử lý hai lần | Idempotency, retry budget, route trace |
-| App dừng khi in-flight requests | Incomplete order/payment | Graceful termination, preStop, drain |
-| Gateway ingress không đồng nhất | Một phần requests đi rule cũ | Controlled rollout, config convergence |
-| Registry stale | Client chọn pod đã chết | Health checks, discovery TTL/refresh |
-| Backend DB lock tăng | Order throughput giảm cả stable | Resource protection, rollback gating |
+| Canary Pod not Ready | 5xx bursts or premature fallbacks | Readiness probes, warmup / slow start |
+| Gray Pods crash en masse | 5xx spike, DB pool exhaustion | Circuit breaking + automatic/approved halt |
+| Cross-version consumer retries | Duplicated effects across stable/gray | Idempotency, per-lane retry policy |
+| RPC times out then retries onto stable | One business intent runs twice | Idempotency keys, retry budgets, trace audits |
+| Pod killed mid-request | Half-finished orders/payments | Graceful termination, `preStop`, connection drain |
+| Divergent gateway configs | Mixed traffic matching stale rules | Controlled rollouts, config convergence checks |
+| Stale registry entries | Clients call dead Pods | Health checks, fast discovery TTLs |
+| Rising DB lock contention | Degrades stable order throughput too | Resource caps, deadlock gating |
 
-### 23.1. Retry không được thay đổi semantics
+### 23.1. Retries Must Never Alter Business Semantics
 
-Một request `POST /payments` tới gray, timeout, rồi retry vào stable có thể tạo **hai payment attempts** nếu API không có idempotency key. Với write operations, fallback/retry phải giữ business key, đọc provider state và không tái thực thi mù quáng; strict route isolation có thể an toàn hơn “cứ có lỗi thì gọi stable”.
+Timing out on `POST /payments` to gray and retrying onto stable risks **two payment charges** lacking shared idempotency keys. Write paths must preserve business keys, verify provider state rather than blind-retrying, and favor strict route isolation over "fallback to stable on error."
 
-### 23.2. Circuit breaking có thể che lỗi version
+### 23.2. Circuit Breakers Can Mask Broken Canaries
 
-Nếu canary lỗi và MSE/Sentinel tự chuyển nhiều traffic về base, aggregate success rate có thể đẹp, nhưng canary **thực sự không đạt**. Tách metrics:
+If a failing canary triggers automatic fallback/shedding onto baseline, aggregate HTTP success appears healthy while the **canary actually failed**. Separate telemetry into:
 
 - Intended gray traffic.
-- Actual gray-provider requests.
-- Fallback-to-base count/reason.
-- Canary error/breaker-open rate.
-- Final business success and duplicated side effects.
+- Actual gray-provider requests handled.
+- Fallback-to-base count and reason.
+- Canary error and breaker-open rates.
+- Confirmed business success and duplicate counts.
 
-Cần alert khi canary **không còn nhận traffic** dù rule vẫn Enabled; đó không phải bằng chứng canary tốt.
+Alert if a canary **drops to zero traffic** while its rule remains Enabled—silent starvation does not mean healthy code.
 
-## 24. Security: tag không phải identity/authorization
+## 24. Security: Routing Tags Are Not Identity or Authorization
 
-### 24.1. Các lớp
+### 24.1. Security Layers
 
-| Lớp | Yêu cầu |
+| Layer | Requirement |
 |---|---|
-| **Ingress/Gateway** | TLS, auth, trusted cohort extraction, strip client-supplied internal headers |
-| **RAM/STS** | Quyền quản trị lane/rule/agent và Nacos registry tối thiểu |
-| **Nacos/MSE** | Namespace isolation, service/instance authorization, change audit |
-| **VPC/SG/NetworkPolicy** | Chỉ các clients/services được phép kết nối RPC/RDS |
-| **Application** | Tenant authorization ở API/DB, không theo gray tag |
-| **Secrets/KMS** | Không chia sẻ production payment secrets sang gray sandbox |
-| **CI/CD** | Signed image, SBOM/SCA, approval, immutable artifact digest |
-| **Observability** | Trace IDs + tags nhưng mask PII, quyền xem logs theo team |
-| **MQ** | Topic/group least privilege, no cross-tenant consumption |
-| **Database** | Native grants, row ownership/tenant scope, audit và backup/PITR |
+| **Ingress/Gateway** | TLS, auth, trusted cohort mapping, strip client-forged internal headers |
+| **RAM/STS** | Least-privilege permissions over MSE rules, agents, and Nacos |
+| **Nacos/MSE** | Namespace isolation, service/instance auth, change auditing |
+| **VPC/SG/NetworkPolicy** | Only authorized services/clients reach RPC and RDS |
+| **Application** | Enforce tenant authorization in API/DB, independent of gray tags |
+| **Secrets/KMS** | Keep production payment secrets isolated from gray sandboxes |
+| **CI/CD** | Signed images, SBOM/SCA scans, approvals, immutable digests |
+| **Observability** | Include trace IDs/tags while masking PII; team-scoped log access |
+| **MQ** | Topic/group least privilege; block cross-tenant consumption |
+| **Database** | Native grants, row-level tenant ownership, audits, backups/PITR |
 
-**Một client không được truy cập sản phẩm mới chỉ bằng cách tự gửi `X-Canary-Cohort=qa`**. Tính năng mới vẫn cần authorization/entitlement ở backend; gray chỉ chọn nơi request được xử lý.
+**A client must never unlock unreleased features merely by sending `X-Canary-Cohort=qa`.** Backend endpoints must verify entitlements independently—gray only picks which code path serves authorized calls.
 
-### 24.2. Lane bleed và tenant data leak
+### 24.2. Lane Bleed and Cross-Tenant Data Leaks
 
-Nếu tester tenant A vào gray và request được fallback đến stable B đọc tenant B vì mất authorized context, đó là security incident chứ không phải “route hơi sai”. Tenant ID, role, scope phải được xác minh ở từng service; gray lane context chỉ bổ sung và **không bao giờ thay tenant authorization**.
+If pilot tenant A enters gray and falls back to stable B reading tenant B data due to dropped auth context, that constitutes a **security incident**, not a minor routing glitch. Validate tenant ID, roles, and scopes inside every service; lane context complements but **never replaces authorization**.
 
-### 24.3. QA header và logging
+### 24.3. QA Headers and Hygiene
 
-Một cách thử route là header `X-Lab-Cohort: qa` được gateway cấp cho IAM-authenticated QA, chỉ trên LAB. Không log cookie session, JWT hoặc PII trong debug header. Đừng copy config production auth tokens vào thử canary.
+Gates may inject `X-Lab-Cohort: qa` exclusively for IAM-authenticated QA testers in LABs. Never log session cookies, JWTs, or PII inside debug headers, and never copy live production auth tokens into canary configs.
 
-## 25. Observability: lấy bằng chứng từng hop
+## 25. Observability: Capturing Hop-by-Hop Evidence
 
-### 25.1. MSE và ARMS cung cấp gì?
+### 25.1. What MSE and ARMS Provide
 
-Tài liệu **MSE Application Governance (18/06/2026)** nêu application overview hiển thị **QPS/top interfaces**, API details có **response time/abnormal requests/concurrency**, node details có traffic và OS metrics. Kết hợp **Application Real-Time Monitoring Service (ARMS)**, **Simple Log Service (SLS)** và **CloudMonitor** để xem distributed traces, logs và alerts, tùy tích hợp hiện có.
+**MSE Application Governance (June 18, 2026)** surfaces **QPS and top interfaces** in overviews, **response times, abnormal calls, and concurrency** per API, and OS/node traffic stats. Pair with **ARMS**, **SLS**, and **CloudMonitor** for distributed traces, logs, and alerts as integrations permit.
 
-**Không giả định có sẵn một metric hoàn hảo tên `lane_fallback_total` ở mọi edition**. Nhiều metrics như business conversion, fallback reason hay per-user cohort consistency là **custom instrumentation**.
+**Never assume a built-in metric named `lane_fallback_total` exists out-of-the-box in every edition.** Business conversion, fallback reasons, and per-user cohort consistency frequently require **custom instrumentation**.
 
-### 25.2. Cột log gợi ý
+### 25.2. Recommended Structured Log Fields
 
 ~~~json
 {
@@ -821,25 +821,25 @@ Tài liệu **MSE Application Governance (18/06/2026)** nêu application overvie
 }
 ~~~
 
-Đây là **schema logging tự thiết kế**, không phải MSE log format chính thức. Không log personal user ID/raw tokens/secret. `tenantScope` nên masked/pseudonymized nếu là dữ liệu nhạy cảm.
+This is a **custom log schema**, not MSE's native log format. Exclude raw user IDs, tokens, and secrets, and pseudonymize `tenantScope` if sensitive.
 
-### 25.3. SLO và guardrails
+### 25.3. SLOs and Rollout Guardrails
 
-| SLO/Metric | Stable | Gray | Cách ra quyết định |
+| SLO / Metric | Stable | Gray | Decision rule |
 |---|---|---|---|
-| Availability success | Baseline | Theo traffic thực nhận | Stop nếu regression theo error budget |
-| HTTP 5xx/4xx | Theo endpoint | So cùng cohort mix | Đừng tính business 4xx thành server error |
-| p50/p95/p99 latency | Baseline | Chênh lệch và confidence | Stop nếu p99 vượt ngưỡng |
-| DB commit error/deadlock | Baseline | So per-version caller | Stop nếu shared DB ảnh hưởng stable |
-| Payment/refund invariants | Đúng tuyệt đối | Đúng tuyệt đối | **Critical: No-Go** khi duplicate |
-| Conversion/revenue | Baseline | Cohort-normalized | Chú ý traffic selection bias |
-| CPU/Memory/GC | Normal | Under same load | Cân đối resources/HPA |
-| MQ retry/DLQ | Normal | Per consumer group | Stop nếu messages leak/double effects |
-| Route correctness | Stable→base | Gray→expected tags | No-Go khi routing nhầm data |
-| Fallback count | Baseline | Theo policy | Đột tăng báo thiếu canary/sự cố |
-| Cost per request | Baseline | Canary | Không chỉ giá agent |
+| Availability success | Baseline | Normalized to traffic share | Halt if error budget burns faster |
+| HTTP 5xx/4xx | Per endpoint | Match identical cohort mix | Do not misclassify client 4xx as 5xx |
+| p50/p95/p99 latency | Baseline | Compare delta & sample confidence | Halt if p99 breaches limit |
+| DB commit errors / deadlocks | Baseline | Break out by caller version | Halt immediately if shared DB harms stable |
+| Payment/refund invariants | Zero errors | Zero errors | **Hard No-Go** on any duplicate |
+| Conversion / revenue | Baseline | Cohort-normalized | Watch out for selection bias |
+| CPU/Memory/GC | Normal | Equivalent load test | Balance limits and HPA |
+| MQ retries/DLQ | Normal | Per consumer group | Halt on leaked/duplicated events |
+| Route accuracy | Stable→base | Gray→expected tags | No-Go on cross-tenant/wrong-lane leaks |
+| Fallback rate | Baseline | Within policy | Spikes signal missing canaries or faults |
+| Cost per request | Baseline | Canary | Look beyond just agent fees |
 
-### 25.4. End-to-end trace
+### 25.4. End-to-End Trace
 
 ~~~mermaid
 sequenceDiagram
@@ -855,9 +855,9 @@ sequenceDiagram
   O-->>GW: business result
 ~~~
 
-Sau trace, người học phải trả lời: tại sao Inventory base được chọn? Có nằm trong compatibility matrix không? Có side effect? Đã ghi record được schema v1/v2 đọc chung chưa?
+From this trace, verify: why did Inventory pick base? Is B-base → C-gray supported in the compatibility matrix? Did writes touch schemas safely shared across v1/v2?
 
-### 25.5. Số liệu cần snapshot trước/sau
+### 25.5. Before/After Evidence Snapshot
 
 ~~~text
 Release ID / image digest / build SHA:
@@ -877,9 +877,9 @@ Decision: PROCEED / HOLD / ROLLBACK
 Approver, evidence links, timestamp:
 ~~~
 
-## 26. Release pipeline và manual gates
+## 26. Release Pipeline and Manual Gates
 
-Một pipeline canary cần tách **deploy artifact**, **enable routing**, **promote traffic** và **clean up**.
+A canary pipeline separates **deploying artifacts**, **enabling routing**, **ramping traffic**, and **cleaning up**.
 
 ~~~mermaid
 flowchart TD
@@ -898,111 +898,111 @@ flowchart TD
   PROM --> CHECK["Monitor + remove old resources safely"]
 ~~~
 
-### 26.1. Mỗi gate cần bằng chứng
+### 26.1. Evidence Required at Every Gate
 
-- **Build gate:** SBOM/dependency scan, unit tests và API contract tests.
-- **Staging gate:** Nacos, Gateway/Feign, RDS/MQ integration tests.
-- **Gray smoke:** actual tag route trace, user-level consistency.
-- **Business gate:** payment/invoice/stock invariants, PII/tenant boundaries.
-- **Performance gate:** matched traffic volume, latency/confidence, resource saturation.
-- **Rollback gate:** cách disable lane/rule, restore image, không xóa DB data mới.
-- **Approval:** đúng owner, SRE/DBA/Security tùy impact.
+- **Build gate:** SBOM/dependency scans, unit tests, API contract tests.
+- **Staging gate:** Nacos, Gateway/Feign, RDS/MQ integration checks.
+- **Gray smoke:** live tag routing trace and per-user consistency.
+- **Business gate:** payment, invoice, inventory invariants, tenant isolation.
+- **Performance gate:** statistically valid sample sizes, p99, resource saturation.
+- **Rollback gate:** tested lane/rule disablement, image reversion, non-destructive DB state preservation.
+- **Approval:** appropriate service, SRE, DBA, or security sign-offs.
 
-### 26.2. Promotion không có nghĩa xóa mọi dấu vết
+### 26.2. Promotion Does Not Mean Deleting History Immediately
 
-Sau khi v2 nhận 100% traffic: giữ v1 artifact/image digest và deployment rollback window theo policy; xác nhận không còn v1 pods/consumers/cron jobs rồi mới contract schema; cập nhật Nacos metadata/version tags và monitor. Không xóa metrics/traces vừa dùng đánh giá hoặc DB backup để tiết kiệm vài đồng.
+Once v2 serves 100% traffic: keep v1 digests and rollback windows per policy; verify zero v1 Pods, consumers, or cron jobs remain before running the DB contract phase; update Nacos metadata/version tags and keep monitoring. Never purge evaluation traces or DB backups just to save trivial storage fees.
 
-## 27. Rollback theo từng tầng
+## 27. Layer-by-Layer Rollback
 
-### 27.1. Điều gì xảy ra khi “turn off gray lane”?
+### 27.1. What Happens When You "Turn Off a Gray Lane"?
 
-Thông thường thao tác disable/close lane làm traffic quay về baseline; nhưng:
+Disabling/closing a lane redirects new requests back to baseline, yet:
 
-- Requests **in-flight** có thể tiếp tục xử lý trên gray.
-- Jobs/consumer messages đã phát vẫn có thể đến sau.
-- DB writes từ gray **không tự hoàn tác**.
-- Cache keys/data đã được gray ghi vẫn tồn tại.
-- Mobile clients có thể cache response/flag mới.
+- **In-flight** requests may finish on gray Pods.
+- Already-emitted jobs and MQ messages may still process downstream.
+- DB writes committed by gray **never undo automatically**.
+- Cache entries populated by gray remain live.
+- Mobile clients may still cache responses or feature flags.
 
-### 27.2. Playbook rollback
+### 27.2. Rollback Playbook
 
-1. **Freeze promotion** và ghi release/incident ID.
-2. Nếu lỗi security/financial critical: **tắt rule lane hoặc route gray về stable** theo cơ chế được phê duyệt.
-3. Verify new incoming requests thật sự về stable, kiểm tra gateway/registry convergence và fallback.
-4. Đánh giá in-flight requests, downstream retries và MQ consumer groups.
-5. Roll back image/deployment nếu cần; đừng chỉ disable label mà để gray pods tiếp tục nhận traffic từ path khác.
-6. Kiểm tra DB schemas/data/migration có backward compatible không; nếu không, xử lý **forward-fix**/reconcile dưới DBA.
-7. Reconcile payment/inventory/invoice effects, không phát lại bừa toàn bộ messages.
-8. Theo dõi error budget/p99 và khôi phục stable SLO.
-9. Lưu audit, root cause, owner và patch plan.
-10. Chỉ clean canary resources sau khi chứng minh không còn requests/jobs/consumers cần dùng.
+1. **Freeze promotions** and log release/incident IDs.
+2. For critical security/financial bugs: **disable lane rules or drain gray traffic back to baseline** per approved steps.
+3. Prove via traces that incoming traffic actually hits untagged stable instances cleanly.
+4. Inspect in-flight requests, downstream retries, and MQ consumer groups.
+5. Roll back deployment images if needed—never merely delete a Pod label while leaving gray Pods reachable on another path.
+6. Confirm backward compatibility of DB writes; if broken, run DBA-guided **forward-fixes** and reconciliation.
+7. Reconcile payments, inventory, and invoices rather than replaying all messages blindly.
+8. Watch error budgets and p99 return to baseline SLOs.
+9. Archive audits, root causes, owners, and patch plans.
+10. Clean up canary Pods/groups only after proving zero active dependencies remain.
 
-### 27.3. Rollback decision table
+### 27.3. Rollback Decision Table
 
-| Lỗi | Hành động đầu |
+| Failure | First action |
 |---|---|
-| v2 5xx tăng nhưng data chưa bị ghi sai | Disable gray route, rollback pods |
-| v2 ghi enum v1 không đọc được | Stop gray, chạy compatibility fix, không rollback DB mù |
-| Payment duplicate | P0 freeze writes/reconcile provider, effect ledger |
-| Traffic bị route sai tenant | Security incident, fail closed, revoke risky rule |
-| MQ canary group backlog | Giữ durable messages, theo offsets/runbook, không xóa group ngay |
-| MSE tag mất trên một pod | Remove unhealthy pod khỏi route, sửa agent onboarding |
-| Canary không nhận traffic do fallback | Verify available gray providers, alerts; không coi “0 errors” là PASS |
-| Gateway rule conflict | Chọn một control plane, rollback conflicting configuration |
-| Config canary mới gây crash | Restore Nacos config target, không áp rộng |
+| v2 5xx spike, zero corrupt writes | Disable gray route, roll back Pods |
+| v2 wrote enum unreadable by v1 | Halt gray, deploy compatibility fix, never blindly roll back DB |
+| Duplicate payments | P0 halt writes, reconcile PSP and effect ledgers |
+| Cross-tenant misroute | Security incident: fail closed and revoke rule |
+| MQ canary backlog growing | Retain durable messages, inspect offsets/runbooks, do not delete group immediately |
+| Pod loses MSE tag | Cordon/remove misbehaving Pod, fix agent onboarding |
+| Canary gets 0 QPS via fallback | Inspect gray readiness and alerts; never score "0 errors" as PASS |
+| Conflicting gateway rules | Designate one control plane and remove duplicate rule |
+| Config canary crashes Pods | Revert targeted Nacos config snapshot without pushing globally |
 
-**Một lệnh rollback Kubernetes** không phải “Undo” toàn bộ business state. Rollback an toàn là phục hồi tuyến traffic **và** bảo toàn dữ liệu/transactions.
+**A Kubernetes Deployment rollback** is not a universal business "Undo." Safe rollback restores clean traffic routing **and** safeguards persisted transactions.
 
-## 28. FinOps và chi phí song song hai phiên bản
+## 28. FinOps and Dual-Version Running Costs
 
-### 28.1. Các lớp chi phí
+### 28.1. Cost Drivers
 
-| Thành phần | Driver chính | Ghi chú khi gray release |
+| Component | Primary driver | Canary impact |
 |---|---|---|
-| **MSE Governance agent** | Số agents × giờ hoạt động × edition price | Mỗi pod/JVM có thể tương ứng một agent |
-| **MSE Gateway/Ingress** | Gateway instance/throughput và tier | Không thay bằng chi phí Java agent |
-| **MSE Nacos** | Registry/config engine instance edition/quota | Giá khác MSE Governance |
-| **ACK** | Nodes, pods CPU/RAM, load balancers, network | Gray pods tăng reserved capacity |
-| **SAE/EDAS** | Instances/resources và product management | Có billing riêng, không gộp agent rate |
-| **RDS/PolarDB** | Connection count, read/write I/O, indexes, backup | v1+v2 cùng tăng tải |
-| **RocketMQ** | Topics/groups, message traffic/storage | Canary group có thể consume thêm một lần |
-| **ARMS/SLS/CloudMonitor** | Traces, logs, retention, alerts | Tagging theo lane tăng cardinality |
-| **CDN/ALB/API Gateway** | Requests, bandwidth, rule/bandwidth tiers | Shadow/duplicate requests tăng traffic |
-| **CI/CD/ACR** | Builds, images, scanning, release orchestration | Giữ hai image versions và artifacts |
-| **Operations** | Monitor/rollback/on-call và test workload | Cost để giảm outage và false positives |
+| **MSE Governance agents** | Agent count × active hours × edition rate | Every Pod/JVM generally counts as an agent |
+| **MSE Gateway/Ingress** | Gateway instance/throughput and tier | Separate from Java agent billing |
+| **MSE Nacos** | Registry/config engine edition and quota | Separate from Governance billing |
+| **ACK** | Nodes, Pod CPU/RAM, load balancers, traffic | Gray Pods raise reserved capacity |
+| **SAE/EDAS** | App instances/resources and management tiers | Own billing separate from agent rates |
+| **RDS/PolarDB** | Connections, read/write IOPS, indexes, backups | Concurrent v1+v2 load |
+| **RocketMQ** | Topics, groups, message volume/retention | Canary groups may consume messages redundantly |
+| **ARMS/SLS/CloudMonitor** | Spans, log ingestion, retention, alerts | Lane labels increase tag cardinality |
+| **CDN/ALB/API Gateway** | Requests, bandwidth, rule tiers | Shadow/mirrored calls increase request counts |
+| **CI/CD/ACR** | Builds, image storage, scans, pipelines | Maintaining dual artifacts |
+| **Operations** | Monitoring, drills, on-call testing | Investment preventing outages and false positives |
 
-### 28.2. Đơn giá agent tham khảo trong docs 03/2026
+### 28.2. Reference Agent Pricing in March 2026 Docs
 
-Tài liệu **MSE Governance Billing Overview (02/03/2026)**:
+**MSE Governance Billing Overview (March 2, 2026)** lists:
 
-| Edition | Giá tham khảo |
-|---|---:|
-| **Professional** | **USD 0,008 / agent / giờ** |
-| **Enterprise** | **USD 0,025 / agent / giờ** |
+| Edition | Reference price |
+|---|---|
+| **Professional** | **USD 0.008 / agent / hour** |
+| **Enterprise** | **USD 0.025 / agent / hour** |
 
-MSE Governance tính pay-as-you-go theo **số application agents đang chạy × duration**, làm tròn phần giờ theo chính sách công bố. Một agent đại diện một ứng dụng process/pod instance được governance. **Đây là snapshot tài liệu, không phải báo giá hiện tại của account/region, chưa thuế/discount.**
+MSE Governance bills pay-as-you-go by **running application agents × duration**, rounded per published hourly rules, where one agent maps to one governed app process/Pod. **This is a documentation snapshot, not an account/Region quote, excluding taxes or discounts.**
 
-Giả sử Professional Edition có 10 stable instances, gray tăng thêm 5 instances, cả 15 chạy 24 giờ:
+Assume Professional Edition with 10 stable instances adds 5 gray instances, running 15 total for 24 hours:
 
 \[
 C_{15}=15\times24\times0.008=2.88\ \mathrm{USD/day}
 \]
 
-Baseline chỉ có 10 agents:
+Baseline cost with 10 agents:
 
 \[
 C_{10}=10\times24\times0.008=1.92\ \mathrm{USD/day}
 \]
 
-Phần tăng do **5 gray agents**:
+Incremental spend from **5 gray agents**:
 
 \[
 \Delta C=0.96\ \mathrm{USD/day}
 \]
 
-Đây **chỉ là phần MSE agent**, không bao gồm 5 pods CPU/RAM, RDS, MSE Gateway, Nacos, MQ và observability.
+This covers **MSE agents alone**, excluding 5 Pods' CPU/RAM, RDS, MSE Gateway, Nacos, MQ, and observability.
 
-### 28.3. TCO đầy đủ
+### 28.3. Full TCO
 
 \[
 TCO_{\mathrm{gray}}=
@@ -1015,27 +1015,27 @@ C_{\mathrm{observability}}+
 C_{\mathrm{operations}}
 \]
 
-Canary không nhất thiết có TCO âm so với deploy toàn bộ ngay, vì nó tốn capacity song song. Giá trị nhận được là **giảm blast radius và phát hiện lỗi sớm**. Cần so **chi phí + rủi ro với cùng SLO/security requirements**, không chỉ so tiền agent.
+Canaries rarely save direct infra compute compared to full swaps because dual stacks run concurrently; value lies in **shrinking blast radius and catching defects early**. Evaluate **cost + risk against identical SLO and security gates**, never agent fees in isolation.
 
-### 28.4. MSE governance phí vẫn chạy nếu rule đã xóa
+### 28.4. MSE Governance Charges Persist After Rule Deletion
 
-Theo docs SAE, **xóa canary rule không dừng billing MSE Governance** nếu agents vẫn bật. Không disable governance tùy tiện để tiết kiệm: có thể **restart application và tắt graceful shutdown/traffic protection**. Dùng product billing console, labels `owner`/`environment`/`cost-center`, budget alerts, rightsizing và lịch cleanup sau release đã phê duyệt.
+Per SAE docs, **deleting a canary rule does not stop MSE Governance billing** while agents remain enabled. Do not disable governance impulsively just to cut spend—doing so can **restart apps and strip graceful shutdown and traffic protections**. Track costs via billing consoles, `owner`/`environment`/`cost-center` labels, budgets, rightsizing, and post-release cleanup schedules.
 
-## 29. Lab 1 — Thiết kế policy gray release cho Order→Inventory→Pricing
+## 29. Lab 1 — Designing a Gray Policy for Order→Inventory→Pricing
 
-**Mục tiêu:** chỉ làm trên giấy; không tạo/đổi MSE rule.
+**Goal:** Tabletop exercise only; do not create or modify live MSE rules.
 
-### 29.1. Bài toán
+### 29.1. Scenario
 
-- Order v1 và Pricing v1 đang chạy trên ACK; Inventory v1 dùng Nacos.
-- Order v2 và Pricing v2 có canary pods, Inventory chưa có v2.
-- User QA đã xác thực với `userId=qa-001`.
-- Ngân sách thử trên production tối đa **5% requests**, không được tác động các orders của những người chưa chọn vào gray.
-- Pricing v2 thêm trường tùy chọn `couponCode`, stable Inventory không dùng trường mới.
-- RDS và RocketMQ chia sẻ giữa versions.
-- Release chỉ thành công khi đúng lane, không duplicate invoices, p99 không tăng vượt ngưỡng đã duyệt.
+- Order v1 and Pricing v1 run on ACK; Inventory v1 uses Nacos.
+- Order v2 and Pricing v2 have canary Pods; Inventory has no v2 yet.
+- Verified QA tester uses `userId=qa-001`.
+- Production pilot caps at **5% of requests**, leaving non-cohort user orders unaffected.
+- Pricing v2 introduces optional `couponCode`, which stable Inventory ignores.
+- Versions share RDS and RocketMQ.
+- Release succeeds only with accurate lane routing, zero duplicate invoices, and p99 within limits.
 
-### 29.2. Thiết kế lane
+### 29.2. Lane Design
 
 ~~~mermaid
 flowchart LR
@@ -1049,33 +1049,33 @@ flowchart LR
   I0 --> P1["Pricing base v1"]
 ~~~
 
-Nhiệm vụ học viên:
+Student deliverables:
 
-1. Xác định **lane group** gồm những apps nào.
-2. Chọn mode content-based cho QA vì muốn sticky.
-3. Giải thích tại sao Inventory **fallback base**; chứng minh nó tương thích `couponCode`.
-4. Mô tả header/cookie trusted từ gateway và cách chống spoof.
-5. Viết invariant: **mọi order PAID chỉ có một invoice và một inventory reservation**.
-6. Với 5% production traffic, nêu cách chọn stable cohort khi hash trên userId.
-7. Đề xuất tags trên pods và kiểm tra MSE agent.
-8. Định nghĩa test bắt lỗi **Pricing v2 ghi data mà Inventory v1 không đọc được**.
-9. Đề xuất rollback khi p99 Pricing gray tăng 2×.
-10. Nêu tối thiểu sáu metrics phải ghi.
+1. List apps belonging to the **lane group**.
+2. Choose content-based mode for QA to maintain stickiness.
+3. Explain why Inventory **falls back to base** and how to prove `couponCode` compatibility.
+4. Specify trusted gateway headers/cookies and anti-spoofing steps.
+5. State the invariant: **every PAID order holds at most one invoice and one inventory reservation**.
+6. Describe deterministic `userId` hashing for the 5% production cohort.
+7. Specify Pod tags and MSE agent checks.
+8. Design a test catching **Pricing v2 writing data unreadable by Inventory v1**.
+9. Define rollback triggers if Pricing-gray p99 doubles.
+10. Name at least six mandatory metrics to collect.
 
-### 29.3. Gợi ý đáp án
+### 29.3. Answer Hints
 
-- **Content-based lane** với userId verified, không raw `X-Gray`.
-- Order/Pricing gray pods gắn `alicloud.service.tag=gray`, Inventory để untagged.
-- End-to-end MSE agent truyền context qua supported hops.
-- Fallback Inventory v1 **chỉ được phép** nếu có contract tests.
-- Default traffic base; QA cohort nhận gray, trial 5% user cohort dùng hash ổn định nếu load cho phép.
-- Không tính “Pricing v2 HTTP 200” là thành công nếu business order totals sai.
+- Use a **content-based lane** keyed on verified `userId`, never raw `X-Gray`.
+- Tag Order and Pricing gray Pods with `alicloud.service.tag=gray`; leave Inventory untagged.
+- MSE end-to-end agents propagate context across supported hops.
+- Inventory v1 fallback is **permitted only** with verified contract tests.
+- Default traffic hits base; QA enters gray explicitly, and the 5% cohort uses stable hashing where load headroom permits.
+- Never score "Pricing v2 HTTP 200" as success if order totals compute inaccurately.
 
-## 30. Lab 2 — Đọc kiến trúc từ YAML/Nacos metadata
+## 30. Lab 2 — Inspecting YAML and Nacos Metadata Architecture
 
-**Mục tiêu:** phân biệt Kubernetes label, Nacos metadata và MSE routing; không áp manifest.
+**Goal:** Separate Kubernetes labels, Nacos metadata, and MSE routing without applying manifests.
 
-### 30.1. Hai cấu hình
+### 30.1. Two Configurations
 
 **A — Nacos metadata:**
 
@@ -1104,45 +1104,45 @@ spec:
         alicloud.service.tag: gray
 ~~~
 
-Manifest B là **đoạn YAML minh họa**, chưa đủ fields Kubernetes để triển khai. Câu hỏi:
+Manifest B is an **illustrative YAML fragment** missing full Kubernetes Deployment fields. Questions:
 
-1. A có tự bật MSE end-to-end routing không? **Không**.
-2. B có đủ để chứng minh traffic vào gray không? **Không**, còn agent/registry/lane/rules.
-3. Base nên gắn `alicloud.service.tag=stable` hay untagged? **Untagged** theo MSE full-link definition.
-4. Một request đi thẳng Kubernetes ClusterIP có tuân MSE routing không? **Không mặc định**.
-5. Feign nhận 200 từ `pricing-service` có chứng minh đúng v2 không? **Không**, phải trace actual provider.
-6. Có thể dùng Helm/CI/CD viết labels vào chart? Có, nhưng chỉ với template/version/ownership phù hợp và change control.
+1. Does A enable MSE end-to-end routing automatically? **No.**
+2. Is B sufficient alone to guarantee traffic routes to gray? **No**—agents, registry, lane rules, and gateways must align.
+3. Should baseline Pods set `alicloud.service.tag=stable` or remain untagged? **Untagged**, per MSE full-link definitions.
+4. Does calling a raw Kubernetes ClusterIP Service obey MSE routing? **Not by default.**
+5. Does Feign returning 200 from `pricing-service` prove v2 handled the request? **No**; inspect actual provider version traces.
+6. Can Helm/CI/CD inject labels into charts? Yes, with template, version, ownership, and change controls.
 
-### 30.2. Read-only commands nếu có quyền trên LAB
+### 30.2. Read-Only Commands in an Authorized LAB Cluster
 
 ~~~bash
-# Chỉ chạy với kube-context chỉ đọc, namespace LAB được phép.
+# Run only with a read-only kube-context on an approved LAB namespace.
 kubectl config current-context
 kubectl get deployments -n commerce-lab
 kubectl get pods -n commerce-lab -l app=pricing-service --show-labels
 kubectl get pods -n commerce-lab -l app=pricing-service -L alicloud.service.tag
 
-# Chỉ kiểm tra metadata; không apply, edit, delete, rollout restart.
+# Inspect metadata only; never apply, edit, delete, or rollout restart.
 ~~~
 
-Nếu không có cluster LAB/kubeconfig, chỉ đọc YAML ở trên và đánh dấu bài tập **tabletop**. Không xin quyền production để hoàn thành bài.
+Without a LAB cluster/kubeconfig, inspect the YAML above and submit as a **tabletop** exercise. Never request production permissions for labs.
 
-### 30.3. Tiêu chí đạt
+### 30.3. Acceptance Criteria
 
-- Gọi đúng điều kiện kích hoạt MSE agent và supported framework.
-- Phân biệt **metadata release=gray** với **service tag=gray**.
-- Không giả định K8s labels tự xử lý header propagation.
-- Chỉ đề xuất rollout khi baseline resources, fallback và IAM đều đã kiểm tra.
-- Ghi được ít nhất một trace mong đợi A-gray→B-base→C-gray và một negative trace.
+- State exact prerequisites for MSE agent activation and supported frameworks.
+- Separate **metadata `release=gray`** from **service tag `gray`**.
+- Never claim K8s labels handle HTTP header propagation alone.
+- Require baseline capacity, fallback safety, and IAM audits before proposing rollout.
+- Capture both an expected `A-gray→B-base→C-gray` trace and a negative trace.
 
-## 31. Lab 3 — Truth table content/ratio routing
+## 31. Lab 3 — Content/Ratio Routing Truth Table
 
-### 31.1. Policy mẫu
+### 31.1. Sample Policy
 
-Policy của gateway (chỉ mô tả logic, không là MSE DSL):
+Gateway pseudopolicy (conceptual logic, not MSE DSL):
 
 ~~~yaml
-# Pseudopolicy: dùng cho review chứ không import vào Console.
+# Pseudopolicy: for architecture review only; never import to Console.
 cohort:
   type: content
   allow:
@@ -1161,24 +1161,24 @@ security:
   stripUntrustedInternalHeaders: true
 ~~~
 
-### 31.2. Bảng test
+### 31.2. Test Matrix
 
-| Request | QA role? | Tenant | Path | Hash cohort | Kỳ vọng |
+| Request | QA role? | Tenant | Path | Hash cohort | Expected outcome |
 |---|---|---|---|---|---|
-| T1 | Có | tenant-test | /checkout/100 | bất kỳ | gray |
-| T2 | Không | tenant-test | /checkout/100 | base | stable |
-| T3 | Không | tenant-test | /checkout/100 | gray 5% | gray nếu policy bật hash branch |
-| T4 | Có | tenant-prod | /checkout/100 | base | stable |
-| T5 | Có | tenant-test | /public | base | stable |
-| T6 | Không | tenant-prod | /checkout/100 | base | stable |
-| T7 | Không | tenant-test | /checkout/100 + forged gray header | base | stable |
-| T8 | Có | tenant-test | /checkout/100 | gray nhưng Pricing gray down | fallback hoặc fail closed theo gate |
+| T1 | Yes | tenant-test | /checkout/100 | any | gray |
+| T2 | No | tenant-test | /checkout/100 | base | stable |
+| T3 | No | tenant-test | /checkout/100 | gray 5% | gray if hash branch active |
+| T4 | Yes | tenant-prod | /checkout/100 | base | stable |
+| T5 | Yes | tenant-test | /public | base | stable |
+| T6 | No | tenant-prod | /checkout/100 | base | stable |
+| T7 | No | tenant-test | /checkout/100 + forged gray header | base | stable |
+| T8 | Yes | tenant-test | /checkout/100 | gray, yet Pricing-gray down | fallback or fail closed per gate |
 
-**Lưu ý:** hai nhánh QA/5% hash trong bảng có thể được cấu hình **OR** ở cấp policy cao hơn, nhưng **điều kiện QA role AND tenant AND path** phải giữ đúng. Thay đổi thứ tự đánh giá có thể làm T3/T8 khác; học viên phải viết một predicate rõ, không chỉ điền tên tag.
+**Note:** QA allow rules and the 5% hash branch may combine via **OR** at the top level while keeping **`QA role AND tenant AND path`** strictly intact inside the allow clause. Changing evaluation order alters T3/T8—write exact predicates rather than guessing tag names.
 
-### 31.3. Truy vết routes
+### 31.3. Route Trace Record
 
-Học viên điền:
+Fill out per trace:
 
 ~~~text
 requestId:
@@ -1195,117 +1195,117 @@ time p99 measurement:
 Go/No-Go:
 ~~~
 
-## 32. Lab 4 — MQ canary và tác dụng phụ lặp
+## 32. Lab 4 — MQ Canary and Duplicate Side Effects
 
-**Mục tiêu:** nắm được điểm khác với full-link HTTP.
+**Goal:** Understand how async MQ canaries differ from full-link HTTP.
 
-Một event `OrderPaid{id=order-007}` được phát từ gray producer. MSE messaging gray trên RocketMQ được bật cho producer + consumers, tag `gray`. Config mặc định vẫn **chọn baseline consumer** xử lý canary messages.
+A gray producer emits `OrderPaid{id=order-007}` with MSE RocketMQ messaging gray enabled on producer + consumers tagged `gray`, while default config keeps **baseline consumer enabled** for canary messages.
 
-### 32.1. Tình huống
+### 32.1. Scenario
 
-- Group `invoice-workers` stable nhận event.
-- Group `invoice-workers_gray` gray nhận event.
-- Cả hai nhóm đều tạo invoice trên cùng RDS.
-- Stable và gray dùng cùng business key `invoice:order-007:payment-v1`.
+- Stable group `invoice-workers` receives the event.
+- Gray group `invoice-workers_gray` receives the event.
+- Both groups write invoices to the same RDS.
+- Both share business key `invoice:order-007:payment-v1`.
 
-**Hỏi:** có khả năng cả hai consumers cùng nhận không? **Có theo default behavior được docs mô tả**. Có thể tránh tạo hai invoices bằng gì? **Unique business effect ledger và transaction**; ngoài ra cấu hình không cho baseline consumer nhận gray message khi yêu cầu strict isolation.
+**Question:** Can both consumer groups receive the message? **Yes, under documented default behavior.** What prevents issuing two invoices? **A unique business effect ledger and DB transaction**, alongside disabling baseline consumption of gray tags when strict isolation is required.
 
-### 32.2. Một bảng trước/sau
+### 32.2. Before/After Comparison
 
-| Lựa chọn | Baseline consumer nhận gray message? | Rủi ro |
+| Option | Baseline gets gray message? | Risk |
 |---|---|---|
-| Default nếu chưa bỏ chọn Baseline Consumer | Có | Double side effects nếu không idempotent |
-| Bỏ chọn Baseline Consumer cho tag gray | Không theo policy | Backlog khi canary consumers offline |
-| Tắt toàn bộ gray consumers mà chưa restore baseline | Có thể backlog/mất coverage | Cần offsets/runbook |
-| Re-enable baseline rồi remove gray group theo docs | Chuyển xử lý có kiểm soát | Có thể duplicate, cần ledger |
+| Default (Baseline Consumer stays checked) | Yes | Double side effects without idempotency |
+| Uncheck Baseline Consumer for `gray` tag | No per policy | Backlog if canary consumers go offline |
+| Shut down all gray consumers without re-enabling baseline | Backlog / dropped coverage | Needs offset/runbook handling |
+| Re-enable baseline then remove gray group per docs | Controlled handover | Potential duplicates—requires ledger |
 
-Không chạm **production RocketMQ consumer groups** để kiểm thử bảng này. Chỉ mô phỏng consumer behavior và dùng metrics giả, hoặc triển khai trên MQ LAB cô lập có quota đủ.
+Never touch **production RocketMQ consumer groups** to test this table; simulate consumer counts or isolate inside a sandbox MQ instance.
 
-### 32.3. Lập release/revoke checklist
+### 32.3. Release / Retraction Checklist
 
-- Agent/client/server compatibility.
-- Group `group1_gray` đã được tạo khi dùng ApsaraMQ.
-- SQL-92 server-side filtering nếu hỗ trợ, không client-side burden vô hạn.
-- Producer/consumer đều enable và restart khi cần.
-- Consumption matrix của canary/baseline được hiểu và phê duyệt.
-- Offset comparison trước khi thu hồi dynamic canary.
-- Dedupe ledger đủ bền vững và downstream provider idempotency.
-- DLQ/backlog age và capacity alarms.
-- Không dùng MSE messaging gray như một transaction coordinator.
+- Verify agent, client, and broker compatibility.
+- Pre-create `group1_gray` on commercial ApsaraMQ.
+- Prefer SQL-92 server-side filtering where supported over unbounded client filtering.
+- Enable and restart both producers and consumers as required.
+- Review and approve the canary/baseline consumption matrix.
+- Compare offsets before retiring dynamic canary groups.
+- Verify durable dedupe ledgers and downstream provider idempotency.
+- Monitor DLQ/backlog age and consumer lag alerts.
+- Never treat MSE messaging gray as a distributed transaction coordinator.
 
-## 33. Lab 5 — Canary release game day và rollback tabletop
+## 33. Lab 5 — Canary Game Day and Rollback Tabletop
 
-Một release `pricing-v2` đang ở 10% traffic. Sau 8 phút:
+`pricing-v2` runs at 10% traffic. After 8 minutes:
 
-- Gray QPS 800/s, stable 7.200/s.
-- Gray p99 1.2s, stable p99 0.35s.
+- Gray QPS 800/s, stable 7,200/s.
+- Gray p99 1.2 s, stable p99 0.35 s.
 - Gray HTTP 5xx 1.2%, stable 0.1%.
-- Fallback-to-base tăng từ 0 lên 20% gray requests.
-- DB deadlocks tăng 4× khi cả versions chạy.
-- QA báo một số orders tính sai tổng tiền.
+- Fallback-to-base jumped from 0% to 20% of gray requests.
+- DB deadlocks jumped 4× under dual versions.
+- QA reports miscalculated order totals on certain checkouts.
 
-### 33.1. Quyết định
+### 33.1. Decision
 
-**No-Go/rollback ngay.** Không tăng 10→25% chỉ vì QPS ổn. Lý do: business totals sai là điều kiện dừng nghiêm trọng; lỗi HTTP/latency và DB contention cũng vượt ngưỡng hợp lý của một release an toàn.
+**Immediate No-Go / Rollback.** Do not advance 10→25% merely because QPS holds steady: corrupt business totals are a hard stop-ship defect, and HTTP errors, latency, and DB deadlocks breach safe release limits.
 
-### 33.2. Runbook nhóm học viên viết
+### 33.2. Group Runbook Deliverables
 
-1. Ghi release ID/image digest, MSE lane rule, owners và timestamp.
-2. Dừng tăng traffic, disable gray route theo change/incident procedure.
-3. Xác minh incoming requests quay về untagged stable thực sự, qua traces.
-4. Kiểm tra in-flight writes/feign retries/async MQ groups.
-5. Freeze risky side effects nếu cần, reconcile đơn tính sai.
-6. So DB schema/data, tránh rollback code phá dữ liệu đã ghi bởi v2.
-7. Điều tra fallback spike: thiếu gray nodes, agent, registry hay circuit breaker.
-8. Thu thập p99/error/DB telemetry và root cause.
-9. Chuẩn bị fix + contract tests + review; **không tự retry lại mọi order**.
-10. Đóng incident sau recovery và ghi postmortem.
+1. Record release ID/digest, MSE lane rules, owners, and UTC timestamp.
+2. Freeze traffic ramps and disable the gray route per incident procedures.
+3. Verify via traces that live traffic returns strictly to untagged stable Pods.
+4. Inspect in-flight writes, Feign retries, and async MQ consumer groups.
+5. Freeze high-risk side effects if needed and reconcile mispriced orders.
+6. Audit DB state/schemas so rolling back binaries never breaks v2-written rows.
+7. Investigate the fallback spike (missing gray Pods, agent issues, registry drift, or circuit breakers).
+8. Collect p99/error/DB metrics and pinpoint root cause.
+9. Prepare fixes, contract tests, and peer reviews—**never blindly replay all orders**.
+10. Close incident post-recovery with a formal postmortem.
 
-### 33.3. Bằng chứng
+### 33.3. Required Evidence
 
-Mỗi nhóm nộp **trace A/B/C**, screenshot hoặc bảng dữ liệu mock, timeline rollback, business invariants, ước lượng TCO và Go/No-Go criteria; không cần cluster production.
+Submit **traces A/B/C**, mock screenshots/tables, rollback timeline, business invariants, TCO estimates, and Go/No-Go gates without needing a production cluster.
 
-## 34. Troubleshooting: request không vào đúng version
+## 34. Troubleshooting: Requests Reaching the Wrong Version
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra đầu tiên |
+| Symptom | Possible cause | First check |
 |---|---|---|
-| MSE Console không thấy app | Chưa onboard agent/namespace sai | ack-onepilot, app name, region |
-| Pod có tag nhưng không route gray | Label sai cấp hoặc rule disabled | Pod template, MSE instance details |
-| Nacos metadata release=gray nhưng traffic random | Không có MSE/custom tag-aware policy | LoadBalancer, actual provider |
-| Gray 0 QPS dù rule Enabled | Conditions không match, traffic split=0, provider thiếu | Rule/trace/cohort samples |
-| Normal users rơi vào gray | Unmatched distribution >0 gray | Traffic Distribution, priorities |
-| QA có header gray nhưng đi base | Header bị strip, auth không match | Gateway trusted context |
-| User nhận v1/v2 xen kẽ | Ratio random và không sticky | Cohort hash/cookie |
-| A-gray gọi B-stable | B không có gray, fallback policy | Provider inventory, lanes |
-| A-gray→B-base→C-base dù C-gray có | B không propagate context | Framework/agent/client path |
-| Direct K8s Service truy cập cả v1/v2 | ClusterIP selector chọn chung pods | Call path, service endpoints |
-| Spring Cloud Gateway rule không có hiệu lực | Gateway self-managed chưa onboard MSE | Ingress type/agent |
-| MSE Gateway config đè routing | Rule chồng conflict với full-link | Gateway vs governance config |
-| MSE Ingress không xuất hiện | Controller/permissions chưa cài | ACK add-on, region |
-| Nacos service không discover | Namespace/group/network/RAM mismatch | Registration, registry health |
-| Feign vào bản sai khi retry | LB có thể chọn instance khác | Retry policy, idempotency |
-| WebClient mất gray context | Reactor/HTTP client chưa supported | MSE agent matrix, propagation |
-| Go/PHP hop mất tag | Không có ASM/proxy/headers | Mesh policies |
-| Canary config khác v1 nhưng cùng binary | Đang dùng Nacos gray config | Config vs traffic lane |
-| SAE canary batch không hoạt động | App một instance hoặc rule chưa bật | SAE limits/MSE edition |
-| SAE vẫn bị bill dù xóa rule | Governance agent còn bật | Billing/agent count |
-| EDAS rollout dừng sau batch đầu | Chưa manual approve | EDAS release workflow |
-| EDAS ingress traffic không theo rule | SLB trực tiếp app ingress | EDAS documented ingress limits |
-| Gray RocketMQ gửi hai invoices | Baseline cũng consume gray | MSE message gray policy + dedupe |
-| Canary group backlog | Offlined consumers không chuyển policy | Offsets, consumption matrix |
-| SQL-92 filter không hoạt động | Client/broker version/feature không hỗ trợ | RocketMQ compatibility |
-| Payment trả 2 lần sau rollback | Retry cross-version thiếu effect key | Ledger/provider reconciliation |
-| DB enum v2 làm v1 crash | Schema không backward compatible | Expand–contract plan |
-| Stable p99 xấu khi chỉ 5% gray | Shared DB/Redis/CPU bị tác động | RDS/Cache metrics |
-| Cache deserialize lỗi | v2 ghi format không đọc được bởi v1 | Cache key/version |
-| Canary routing đúng nhưng PII leak | Tag thay authorization/secret isolation | Tenant/role checks |
-| Canary p99 tốt nhưng không có business effects | Chỉ đo delivery/HTTP 200 | Business state + audit |
-| Fallback cao nhưng 5xx thấp | Circuit breaker đưa về base | Intent-vs-actual routing metrics |
-| CPU tăng sau MSE onboarding | Agent overhead/telemetry/network | Compare same load, agent version |
-| Bill tăng sau canary cleanup | Agents/gateway/gray pods còn chạy | Resource inventory, chargeback |
-| Rollback không phục hồi được v1 | Schema/data migration destructive | Backup/PITR, forward-fix |
+| App missing in MSE Console | Agent not onboarded or wrong namespace | `ack-onepilot`, app name, Region |
+| Pod has tag yet skips gray routing | Label on wrong YAML level or disabled rule | Pod template labels, MSE instance details |
+| Nacos metadata `release=gray` routes randomly | No MSE or custom tag-aware policy active | LoadBalancer and actual provider logs |
+| Gray gets 0 QPS with rule Enabled | Unmatched conditions, 0% split, missing providers | Rule predicates, traces, cohort samples |
+| Normal users hit gray | Unmatched Traffic Distribution > 0% gray | Traffic Distribution settings & priorities |
+| QA sends gray header yet hits base | Header stripped or failed auth check | Gateway trusted context injection |
+| User flips between v1 and v2 | Unsticky random percentage rule | Switch to deterministic cohort hash/cookie |
+| A-gray calls B-stable | B lacks gray instances → fallback policy | Provider inventory and lane group |
+| A-gray→B-base→C-base even with C-gray present | B fails to propagate context | Check B's framework/agent/HTTP client path |
+| Direct K8s Service hits both v1 and v2 | ClusterIP selector spans all Pods | Call path and service endpoints |
+| Spring Cloud Gateway rule ignored | Self-managed gateway not onboarded to MSE | Ingress type and agent status |
+| MSE Gateway config overrides full-link | Stacked gateway tag rule conflicts with lane | Gateway vs. governance policies |
+| MSE Ingress missing | Controller/permissions missing | ACK add-on and Region |
+| Nacos fails service discovery | Namespace/group/network/RAM mismatch | Registration state and registry health |
+| Feign hits wrong version on retry | LB picks another instance mid-retry | Retry policy and idempotency |
+| WebClient drops gray context | Unsupported Reactor/HTTP client path | MSE agent matrix and propagation |
+| Go/PHP hop loses tag | Missing ASM proxy or header forwarding | Mesh sidecar policies |
+| Config differs from v1 on same binary | Using Nacos gray config instead of lane | Config canary vs. traffic lane |
+| SAE canary batch stalls | Single-instance app or rule inactive | SAE batch limits and MSE edition |
+| SAE billing continues after rule deletion | Governance agent still enabled | Billing metrics and active agent count |
+| EDAS rollout pauses after first batch | Awaiting manual approval | EDAS release workflow |
+| EDAS ingress ignores canary rule | Direct SLB straight to app | EDAS documented ingress limits |
+| Gray RocketMQ creates duplicate invoices | Baseline consumer also reads gray tag | MSE message gray policy + dedupe ledger |
+| Canary consumer group backs up | Offline consumers without drain policy | Offsets and consumption matrix |
+| SQL-92 filtering fails | Unsupported client/broker version | RocketMQ compatibility matrix |
+| Duplicate payment after rollback | Cross-version retry missing effect key | Ledger and PSP reconciliation |
+| New v2 DB enum crashes v1 | Non-backward-compatible schema | Expand–contract rollout plan |
+| Stable p99 degrades at 5% gray | Contention on shared DB/Redis/CPU | RDS and cache metrics |
+| Cache deserialization failures | v2 wrote format unreadable by v1 | Versioned cache keys and serializers |
+| Routing passes yet PII leaks | Tag treated as auth/tenant boundary | Tenant and role authorization checks |
+| Canary p99 fast with missing business writes | Measuring HTTP 200 instead of outcomes | Verify business tables and audits |
+| High fallback yet low 5xx | Circuit breaker silently draining to base | Compare intended vs. actual routing metrics |
+| CPU climbs post-MSE onboarding | Agent/telemetry/network overhead | Benchmark identical load and agent build |
+| Spend stays elevated post-cleanup | Orphaned agents, gateways, or gray Pods | Inventory audit and chargeback |
+| Rollback cannot revert to v1 | Destructive schema/data migration | PITR backups and forward-fixes |
 
-### 34.1. Quy trình điều tra theo thứ tự
+### 34.1. Structured Investigation Flow
 
 ~~~mermaid
 flowchart TD
@@ -1328,124 +1328,123 @@ flowchart TD
   F --> TEST
 ~~~
 
-**Không xử lý bằng cách tăng ratio lên 100% để “xem có hết không”**. Cách đó có thể đưa toàn bộ customers vào version lỗi khi chưa biết nguyên nhân.
+**Never "debug" by ramping traffic to 100% "to see if errors clear."** Doing so exposes every user to an unproven release before diagnosing root causes.
 
-## 35. Ngộ nhận thường gặp
+## 35. Common Misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 |---|---|
-| “Deploy v2 vào 5% pods nghĩa 5% users đi v2.” | Phải có routing; pod ratio không tự là user cohort. |
-| “Nacos metadata release=gray tự bật MSE lane.” | Nacos metadata khác MSE service tag. |
-| “K8s Deployment label luôn áp lên pods.” | Cần label ở Pod template. |
-| “Gắn service tag là đủ cho full-link.” | Cần MSE onboarding, lane/ingress và supported calls. |
-| “Spring Gateway có header gray thì Feign sẽ tự hiểu.” | Propagation cần framework/agent hoặc custom implementation. |
-| “MSE full-link không bao giờ fallback stable.” | Docs nêu fallback untagged nếu missing gray. |
-| “Fallback stable luôn an toàn.” | Contract có thể không tương thích. |
-| “Gray lane cô lập database.” | Shared RDS vẫn chịu mọi writes/locks. |
-| “Canary 5% request là 5% user.” | Sticky cohort/ratio và traffic skew khác nhau. |
-| “Content-based header cũng là authentication.” | Header spoofing cần gateway strip/verified identity. |
-| “Chỉ cần Nacos namespace để tách tenant data.” | Cần IAM/app/native DB authorization. |
-| “Agent tự instrument mọi HTTP client.” | Xem framework matrix; một số preview. |
-| “Spring Boot đời mới chắc luôn tương thích agent.” | Không suy ra ngoài matrix/version test. |
-| “MSE Gateway tag routing và full-link rule áp chồng tốt.” | Docs cảnh báo conflict. |
-| “Nacos gray config là phát hành binary gray.” | Chỉ chọn nhóm nhận config. |
-| “SAE canary bản chất là MSE end-to-end.” | App batch và lane là hai lớp khác. |
-| “EDAS canary tự promote nếu không lỗi.” | Docs yêu cầu manual approval. |
-| “Canary không ảnh hưởng stable vì chỉ 1% traffic.” | Shared DB/cache/MQ có thể ảnh hưởng 100%. |
-| “Rollback image xong DB trở về trạng thái cũ.” | Schema/data writes không tự undo. |
-| “Circuit breaker đưa gray traffic về base nghĩa gray tốt.” | Có thể che lỗi và làm sai kết quả. |
-| “MSE RocketMQ gray messages chỉ gray consumers đọc.” | Default có thể cả base và gray; phải cấu hình. |
-| “Có message ID thì không double effect.” | Business idempotency cần unique ledger/provider token. |
-| “Tắt canary consumer có thể bỏ nhóm ngay.” | Offset/backlog/re-drive plan cần kiểm soát. |
-| “Kubernetes Service DNS luôn tôn trọng MSE tag.” | Có thể bypass instrumentation. |
-| “Gray no 5xx trong 1 phút đủ promote.” | Thiếu sample, business metrics và p99. |
-| “MSE agent phí dừng khi xóa canary rule.” | Billing theo agents còn chạy. |
-| “Full-link lane đảm bảo mọi ngôn ngữ.” | Polyglot cần MSE/ASM support và test. |
-| “Version header có thể do khách tự nhập.” | Không thay auth; trusted gateway chỉ định. |
-| “Khi p99 xấu, tăng worker count là đủ.” | Phải kiểm tra DB locks, retries, downstream quotas. |
-| “Rollback không cần kiểm tra MQ.” | Async events cũ có thể còn in-flight. |
+| "Deploying v2 to 5% of Pods routes 5% of users to v2." | Explicit routing is required; Pod ratios don't form user cohorts. |
+| "Nacos metadata `release=gray` activates MSE lanes." | Nacos metadata differs from MSE service tags. |
+| "Deployment labels apply automatically to Pods." | Labels must sit inside the Pod template. |
+| "Attaching service tags alone builds a full-link lane." | Needs MSE onboarding, lane/ingress setup, and supported calls. |
+| "Feign automatically honors gray headers from Spring Gateway." | Propagation requires agent/framework support or custom code. |
+| "MSE full-link lanes never fall back to stable." | Docs document untagged baseline fallback when gray is absent. |
+| "Baseline fallback is always safe." | Incompatible contracts break silently. |
+| "Gray lanes isolate databases." | Shared RDS still sees all concurrent writes and locks. |
+| "5% canary requests equals 5% of users." | Session stickiness and heavy-user skew change ratios. |
+| "Content-based headers serve as authentication." | Spoofable headers require gateway stripping and verified auth. |
+| "Nacos namespaces isolate tenant data." | Enforce IAM, app auth, and native DB tenant scoping. |
+| "Agents instrument every Java HTTP client automatically." | Check the compatibility matrix; some sit in preview. |
+| "Newer Spring Boot releases automatically work with existing agents." | Never extrapolate beyond published matrices and POCs. |
+| "Stacking MSE Gateway tag routing and full-link rules works fine." | Docs explicitly warn of conflicts. |
+| "Nacos gray config deploys canary binaries." | It only targets config updates to select clients. |
+| "SAE canary is equivalent to MSE end-to-end lanes." | App batching and multi-hop lanes operate at separate layers. |
+| "EDAS auto-promotes healthy canaries." | Docs require manual promotion approval. |
+| "1% gray traffic cannot harm stable." | Shared DB, cache, and MQ affect 100% of users. |
+| "Rolling back container images restores DB state." | Schema and data mutations never auto-revert. |
+| "Circuit breakers rerouting gray to base prove gray is healthy." | They can mask regressions and hide wrong outputs. |
+| "Only gray RocketMQ consumers read MSE gray messages." | Defaults can deliver to baseline too unless disabled. |
+| "Having a message ID prevents duplicate side effects." | Idempotency needs durable effect ledgers and provider tokens. |
+| "Deleting a canary consumer group mid-test is harmless." | Offset/backlog recovery must be managed carefully. |
+| "Kubernetes Service DNS always obeys MSE tags." | Direct ClusterIP calls can bypass instrumentation. |
+| "Zero 5xx for one minute in gray clears promotion." | Needs adequate sample size, business KPIs, and p99 checks. |
+| "Deleting canary rules stops MSE agent billing." | Billing tracks running governed agents. |
+| "Full-link lanes cover every language out of the box." | Polyglot flows require MSE + ASM support and verification. |
+| "Clients can pick their own routing header safely." | Never trust client headers for auth; trusted gateways assign cohorts. |
+| "Adding worker Pods fixes bad canary p99." | Check DB locks, retries, and downstream quotas first. |
+| "Rollbacks don't need to inspect MQ." | Old async events may still sit in queues or DLQs. |
 
-## 36. Câu hỏi tự đánh giá
+## 36. Self-Assessment Questions
 
-1. Gray release khác rolling update, blue–green và A/B thế nào?
-2. Vì sao 5% pods không đồng nghĩa 5% users?
-3. Nacos metadata, Nacos Config gray và MSE service tag khác nhau ở đâu?
-4. Khi dùng Spring Cloud LoadBalancer mặc định, metadata tự định tuyến được không?
-5. Full-link canary lane và tag routing của một service khác nhau thế nào?
-6. MSE lane group và base environment gồm những gì?
-7. Vì sao MSE untagged instance thường là base?
-8. Nếu một service thiếu gray node, fallback theo docs thế nào?
-9. Khi nào fallback base là rủi ro không chấp nhận được?
-10. Tại sao ratio-based có thể làm cùng user đi nhiều lanes?
-11. Cách tạo stable cohort bằng hash verified userId?
-12. Vì sao header `X-Gray=true` không phải authorization?
-13. Vì sao không bật chồng gateway tag rule và MSE full-link rule?
-14. `alicloud.service.tag` phải đặt ở đâu trên ACK Deployment?
-15. MSE agent có cần tương thích Spring Boot/Cloud/Gateway không?
-16. Vì sao Java agent hỗ trợ JDK21 không đồng nghĩa mọi Boot version chạy?
-17. Khi nào cần MSE Ingress thay self-managed Java Gateway?
-18. SAE canary batch có trần bao nhiêu theo docs 2026?
-19. EDAS promote sau canary có tự động không?
-20. Các lưu ý ingress/SLB trong EDAS là gì?
-21. Khi nào cần ASM cho Go/PHP trong full-link?
-22. Vì sao Feign và WebClient có thể mất route context khác nhau?
-23. Một request A-gray→B-base→C-gray có thể xảy ra không?
-24. Shared RDS phá isolation phiên bản như thế nào?
-25. Vì sao schema migration cần expand–migrate–contract?
-26. Cache keys và serializers nên version như thế nào?
-27. Sticky cohort khác sticky pod?
-28. MSE RocketMQ message canary mặc định được baseline consume không?
-29. Cần thực hiện gì để chỉ gray consumers xử lý gray messages?
-30. Vì sao `group1_gray` phải được tạo trước trong một số RocketMQ setups?
-31. Vì sao MSE Agent không hỗ trợ transactional message gray theo docs?
-32. Khi tắt gray consumer, offset/backlog có nguy cơ gì?
-33. Tại sao unique payment/invoice effect key quan trọng dù routing đúng?
-34. Những metrics nào chứng minh actual provider version của mỗi hop?
-35. Tại sao chỉ xem HTTP 200 không đủ xác nhận business outcome?
-36. Cần so stable/gray p95/p99, error, fallback và DB locks như thế nào?
-37. Một canary ở 1% requests cần mẫu quan sát bao lâu?
-38. Khi rollout từ 5→25%, gate tối thiểu gồm những gì?
-39. Khi rollback lane, dữ liệu nào không tự undo?
-40. Chi phí MSE Governance tính trên đơn vị gì?
-41. Nếu có 15 agents Professional chạy 24 giờ ở giá mẫu, phần agent cost?
-42. Vì sao xóa SAE canary rule không dừng phí agent?
-43. Những điều kiện No-Go thuộc security và financial invariants?
-44. Một cluster chỉ có Pod label đúng nhưng vẫn route sai, điều tra theo lớp nào?
-45. Làm sao test route A→B→C cả khi B không có canary?
-46. Vì sao một custom RPC bypass Nacos/LoadBalancer có thể leak traffic?
-47. Canary “không có QPS và không có lỗi” có phải thành công không?
-48. Khi nào nên dùng strict isolation/fail closed thay fallback?
-49. Nếu gray outage làm shared RDS tăng deadlocks, phải rollback theo bước nào?
-50. Nêu đầy đủ evidence package trước khi promote v2 lên stable.
+1. How does gray release differ from rolling updates, blue–green, and A/B testing?
+2. Why doesn't 5% of Pods equal 5% of users?
+3. How do Nacos metadata, Nacos gray config, and MSE service tags differ?
+4. With default Spring Cloud LoadBalancer, does instance metadata route versions automatically?
+5. How does a full-link canary lane differ from single-service tag routing?
+6. What compose an MSE lane group and base environment?
+7. Why should MSE base instances remain untagged?
+8. Under MSE docs, what happens when a service lacks a gray instance?
+9. When is baseline fallback an unacceptable business risk?
+10. Why can ratio-based rules split one user across multiple lanes?
+11. How do you build a sticky cohort using verified `userId` hashing?
+12. Why is `X-Gray=true` not authorization?
+13. Why avoid stacking gateway tag rules atop MSE full-link lane rules?
+14. Where must `alicloud.service.tag` live inside an ACK Deployment?
+15. Must MSE agents match Spring Boot, Spring Cloud, and Gateway versions?
+16. Why doesn't JDK 21 agent support guarantee every Spring Boot version works?
+17. When choose MSE Ingress over a self-managed Java Gateway?
+18. What is the max SAE canary batch percentage per 2026 docs?
+19. Does EDAS promote post-canary batches automatically?
+20. What EDAS ingress/SLB limitations must you respect?
+21. When is ASM needed alongside MSE for Go/PHP services in a full-link lane?
+22. Why do Feign and WebClient lose route context differently?
+23. Can a single request traverse `A-gray → B-base → C-gray`?
+24. How can a shared RDS undermine version isolation?
+25. Why must DB migrations follow expand–migrate–contract?
+26. How should cache keys and serializers be versioned?
+27. How does a sticky cohort differ from a sticky Pod?
+28. Do baseline consumers read MSE RocketMQ canary messages by default?
+29. How do you restrict gray RocketMQ messages strictly to gray consumers?
+30. Why pre-create `group1_gray` in certain RocketMQ deployments?
+31. Does the MSE agent support transactional message gray routing per docs?
+32. What offset/backlog hazards arise when retiring a gray consumer?
+33. Why are unique payment/invoice effect keys essential even with accurate routing?
+34. Which telemetry fields verify the actual provider version on every hop?
+35. Why isn't HTTP 200 proof of business correctness?
+36. How should you compare stable vs. gray p95/p99, error rates, fallbacks, and DB locks?
+37. How long should a 1% canary observe before gating?
+38. What minimum gates apply when stepping 5% → 25%?
+39. When turning off a gray lane, which effects fail to undo automatically?
+40. What billing unit drives MSE Governance charges?
+41. With 15 Professional agents running 24 hours at sample rates, what is the agent-only daily cost?
+42. Why doesn't deleting an SAE canary rule stop agent charges?
+43. Which security and financial invariant breaches force an immediate No-Go?
+44. If Pods carry proper labels yet traffic routes wrongly, which layers do you inspect?
+45. How do you test `A→B→C` when B has no canary version?
+46. Why can a custom RPC bypassing Nacos/LoadBalancer leak traffic?
+47. Is a canary showing "zero QPS and zero errors" successful?
+48. When prefer strict isolation / fail-closed over baseline fallback?
+49. If a gray rollout spikes deadlocks on shared RDS, in what order do you roll back?
+50. List the full evidence package required before promoting v2 to stable.
 
-## 37. Tài liệu Alibaba Cloud chính thức
+## 37. Official Alibaba Cloud References
 
-Các nguồn dưới đây được đối chiếu tới **29/11/2026**. Tính năng có thể khác theo **region, MSE edition, agent/controller version, framework support, SAE/EDAS deployment type**, nên phải xác minh trước khi kích hoạt production. Đây là nguồn để làm bài học và review kiến trúc, không phải giấy phép chạy thao tác thay đổi.
+Sources below were checked against documentation current through **2026-11-29**. Capabilities vary by **Region, MSE edition, agent/controller version, framework matrix, and SAE/EDAS deployment type**—verify before enabling in production. These references support study and design reviews, not unapproved production edits.
 
-1. [MSE — Configure tag-based routing](https://www.alibabacloud.com/help/en/mse/user-guide/configure-tag-based-routing): tags, traffic distributions, HTTP path/header/cookie/param/body rules, 27/08/2026.
-2. [MSE — End-to-end canary with MSE Cloud-native Gateway](https://www.alibabacloud.com/help/en/mse/user-guide/implement-an-end-to-end-canary-release-by-using-mse-cloud-native-gateways): lanes, tag labels, by-content/by-ratio, fallback, gateway 2.0.6+, 17/07/2026.
-3. [MSE — End-to-end canary with self-managed Spring Cloud Gateway/Zuul](https://www.alibabacloud.com/help/en/mse/user-guide/implement-an-end-to-end-canary-release-by-using-self-managed-spring-cloud-or-zuul-gateways): Java ingress, propagation, agent limits, 20/06/2026.
-4. [MSE — End-to-end canary via MSE Ingress](https://www.alibabacloud.com/help/en/mse/user-guide/configure-an-end-to-end-canary-release-based-on-mse-ingress-gateways): ACK ingress + Professional, controller/labels, 17/07/2026.
-5. [MSE — Supported Java frameworks and JDK versions](https://www.alibabacloud.com/help/en/mse/product-overview/frameworks-supported-by-microservices-governance): Boot/Cloud/Feign/Gateway/HTTP clients/JDK/agent matrix, 11/03/2026.
-6. [MSE — Traffic governance](https://www.alibabacloud.com/help/en/mse/user-guide/traffic-governance/): traffic protection, graceful start/shutdown, tag routing và message gray, 18/06/2026.
-7. [MSE — Traffic protection](https://www.alibabacloud.com/help/en/mse/user-guide/traffic-protection/): rate limiting/circuit breaking/system load guardrails, 16/06/2026.
-8. [MSE — Application governance](https://www.alibabacloud.com/help/en/mse/user-guide/application-governance/): QPS, interfaces, nodes và metrics, 18/06/2026.
-9. [MSE — Nacos configuration canary](https://www.alibabacloud.com/help/en/mse/user-guide/configure-canary-release): gray config khác traffic routing, 20/06/2026.
-10. [MSE — Configure message canary release](https://www.alibabacloud.com/help/en/mse/user-guide/configure-a-canary-release-for-messaging-for-traffic-protection): RocketMQ producer/consumer, baseline defaults/gray groups, 10/03/2026.
-11. [MSE — End-to-end canary with RocketMQ](https://www.alibabacloud.com/help/en/mse/use-cases/implement-an-end-to-end-canary-release-based-on-message-queue-for-apache-rocketmq): async gray, SQL-92, restart, consumer group settings, 21/08/2026.
-12. [MSE — Polyglot full-link canary with ASM](https://www.alibabacloud.com/help/en/mse/implementation-of-multi-language-full-link-gray-scale-based-on-mse-and): Java/Go/PHP, ASM proxy và MSE Enterprise, 27/08/2026.
-13. [MSE — CI/CD end-to-end canary with Jenkins](https://www.alibabacloud.com/help/en/mse/use-cases/implement-an-end-to-end-canary-release-by-using-ci-or-cd-pipelines-in-jenkins): lane automation và release gates.
-14. [MSE — Gateway service versions](https://www.alibabacloud.com/help/en/mse/user-guide/manage-service-versions-1): gateway-tag version registration/management, khác full-link lane.
-15. [MSE — Governance billing](https://www.alibabacloud.com/help/en/mse/product-overview/billing-overview): per-agent/hour Professional/Enterprise, 02/03/2026.
-16. [MSE — Feature release history](https://www.alibabacloud.com/help/en/mse/product-overview/historical-feature-release-record): agent/pilot, governance enhancements, 2026.
-17. [SAE — Canary release for an application](https://www.alibabacloud.com/help/en/sae/perform-a-canary-release-for-an-application): max canary batch 50% và lifecycle, 17/07/2026.
-18. [SAE — Manage canary release rules](https://www.alibabacloud.com/help/en/sae/manage-canary-release-rules): Microservice Traffic vs ALB ingress, edition/billing, 17/07/2026.
-19. [SAE — Full-link gray with MSE Gateway](https://www.alibabacloud.com/help/en/sae/full-link-gray-scale-based-on-mse-cloud-native-gateway): SAE Nacos/governance apps và lane group, 20/06/2026.
-20. [SAE — Full-link gray with Java service gateway](https://www.alibabacloud.com/help/en/sae/implementation-of-full-link-gray-based-on-java-service-gateway): tagged g1/g2 và fallback, 20/06/2026.
-21. [SAE — Full-link gray via cloud-native API Gateway](https://www.alibabacloud.com/help/en/sae/implement-an-end-to-end-canary-release-based-on-cloud-native-api-gateway): new gateway integration và caveats, 20/06/2026.
-22. [EDAS — Spring Cloud canary in Kubernetes](https://www.alibabacloud.com/help/en/edas/user-guide/use-the-edas-console-to-implement-canary-releases-of-applications-in-kubernetes-clusters): content/ratio/lane, manual promote và ingress limitations, 10/03/2026.
+1. [MSE — Configure tag-based routing](https://www.alibabacloud.com/help/en/mse/user-guide/configure-tag-based-routing): tags, traffic distributions, HTTP path/header/cookie/param/body rules, 2026-08-27.
+2. [MSE — End-to-end canary with MSE Cloud-native Gateway](https://www.alibabacloud.com/help/en/mse/user-guide/implement-an-end-to-end-canary-release-by-using-mse-cloud-native-gateways): lanes, tag labels, by-content/by-ratio, fallback, gateway 2.0.6+, 2026-07-17.
+3. [MSE — End-to-end canary with self-managed Spring Cloud Gateway/Zuul](https://www.alibabacloud.com/help/en/mse/user-guide/implement-an-end-to-end-canary-release-by-using-self-managed-spring-cloud-or-zuul-gateways): Java ingress, propagation, agent limits, 2026-06-20.
+4. [MSE — End-to-end canary via MSE Ingress](https://www.alibabacloud.com/help/en/mse/user-guide/configure-an-end-to-end-canary-release-based-on-mse-ingress-gateways): ACK ingress + Professional, controller/labels, 2026-07-17.
+5. [MSE — Supported Java frameworks and JDK versions](https://www.alibabacloud.com/help/en/mse/product-overview/frameworks-supported-by-microservices-governance): Boot/Cloud/Feign/Gateway/HTTP clients/JDK/agent matrix, 2026-03-11.
+6. [MSE — Traffic governance](https://www.alibabacloud.com/help/en/mse/user-guide/traffic-governance/): traffic protection, graceful start/shutdown, tag routing, and message gray, 2026-06-18.
+7. [MSE — Traffic protection](https://www.alibabacloud.com/help/en/mse/user-guide/traffic-protection/): rate limiting, circuit breaking, and system load guardrails, 2026-06-16.
+8. [MSE — Application governance](https://www.alibabacloud.com/help/en/mse/user-guide/application-governance/): QPS, interfaces, nodes, and metrics, 2026-06-18.
+9. [MSE — Nacos configuration canary](https://www.alibabacloud.com/help/en/mse/user-guide/configure-canary-release): gray config vs. traffic routing, 2026-06-20.
+10. [MSE — Configure message canary release](https://www.alibabacloud.com/help/en/mse/user-guide/configure-a-canary-release-for-messaging-for-traffic-protection): RocketMQ producer/consumer, baseline defaults/gray groups, 2026-03-10.
+11. [MSE — End-to-end canary with RocketMQ](https://www.alibabacloud.com/help/en/mse/use-cases/implement-an-end-to-end-canary-release-based-on-message-queue-for-apache-rocketmq): async gray, SQL-92, restarts, consumer group settings, 2026-08-21.
+12. [MSE — Polyglot full-link canary with ASM](https://www.alibabacloud.com/help/en/mse/implementation-of-multi-language-full-link-gray-scale-based-on-mse-and): Java/Go/PHP, ASM proxies, and MSE Enterprise, 2026-08-27.
+13. [MSE — CI/CD end-to-end canary with Jenkins](https://www.alibabacloud.com/help/en/mse/use-cases/implement-an-end-to-end-canary-release-by-using-ci-or-cd-pipelines-in-jenkins): lane automation and release gates.
+14. [MSE — Gateway service versions](https://www.alibabacloud.com/help/en/mse/user-guide/manage-service-versions-1): gateway-tag version registration/management vs. full-link lanes.
+15. [MSE — Governance billing](https://www.alibabacloud.com/help/en/mse/product-overview/billing-overview): per-agent/hour Professional/Enterprise rates, 2026-03-02.
+16. [MSE — Feature release history](https://www.alibabacloud.com/help/en/mse/product-overview/historical-feature-release-record): agent/pilot and governance enhancements, 2026.
+17. [SAE — Canary release for an application](https://www.alibabacloud.com/help/en/sae/perform-a-canary-release-for-an-application): max 50% canary batch and lifecycle, 2026-07-17.
+18. [SAE — Manage canary release rules](https://www.alibabacloud.com/help/en/sae/manage-canary-release-rules): Microservice Traffic vs. ALB ingress, edition/billing, 2026-07-17.
+19. [SAE — Full-link gray with MSE Gateway](https://www.alibabacloud.com/help/en/sae/full-link-gray-scale-based-on-mse-cloud-native-gateway): SAE Nacos/governance apps and lane groups, 2026-06-20.
+20. [SAE — Full-link gray with Java service gateway](https://www.alibabacloud.com/help/en/sae/implementation-of-full-link-gray-based-on-java-service-gateway): tagged g1/g2 and fallback, 2026-06-20.
+21. [SAE — Full-link gray via cloud-native API Gateway](https://www.alibabacloud.com/help/en/sae/implement-an-end-to-end-canary-release-based-on-cloud-native-api-gateway): gateway integration and caveats, 2026-06-20.
+22. [EDAS — Spring Cloud canary in Kubernetes](https://www.alibabacloud.com/help/en/edas/user-guide/use-the-edas-console-to-implement-canary-releases-of-applications-in-kubernetes-clusters): content/ratio/lane, manual promote, and ingress limits, 2026-03-10.
 23. [EDAS — Nacos service registration and discovery](https://www.alibabacloud.com/help/en/edas/developer-reference/implement-service-registration-and-discovery): Spring Cloud Alibaba metadata/namespace/group/cluster properties.
-24. [EDAS — Manage Kubernetes clusters](https://www.alibabacloud.com/help/en/edas/user-guide/use-the-edas-console-to-manage-kubernetes-clusters): EDAS canary/rollback/observability architecture.
+24. [EDAS — Manage Kubernetes clusters](https://www.alibabacloud.com/help/en/edas/user-guide/use-the-edas-console-to-manage-kubernetes-clusters): EDAS canary, rollback, and observability architecture.
 
-**Kết luận:** **gray release không chỉ là chạy v1 và v2 đồng thời**. Muốn định tuyến phiên bản microservice đáng tin cậy trên Alibaba Cloud, cần kiểm soát **cohort tại ingress** bằng identity đáng tin, gắn **MSE service tags** và dùng đúng **full-link lane**/framework agent khi chain A→B→C có nhiều hops, định nghĩa **fallback/strict-isolation**, bảo vệ **RDS/cache/RocketMQ** khỏi thay đổi không tương thích và side effects lặp, rồi quan sát **actual provider version, p99, business invariants và chi phí**. Chỉ promote khi có **release gates, negative tests, rollback/forward-fix, audit và Go/No-Go evidence**; một rule route thành công không đồng nghĩa toàn nghiệp vụ an toàn.
-
+**Conclusion:** **gray release is far more than running v1 and v2 side by side**. Reliable microservice version routing on Alibaba Cloud demands assigning **cohorts at ingress** with trusted identities, tagging **MSE services** and configuring **full-link lanes** with compatible framework agents across multi-hop A→B→C chains, enforcing **fallback vs. strict-isolation** policies, shielding **RDS/caches/RocketMQ** from breaking schemas and duplicate side effects, and monitoring **actual provider versions, p99 latencies, business invariants, and cost**. Promote only with **release gates, negative tests, rollback/forward-fix plans, audits, and Go/No-Go evidence**—a working route rule never guarantees the entire business flow is safe.

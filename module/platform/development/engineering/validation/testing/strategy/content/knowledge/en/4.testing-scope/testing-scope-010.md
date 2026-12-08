@@ -1,359 +1,359 @@
-# Rà soát khoảng trống hoặc trùng lặp giữa các nhóm phụ trách
+# Reviewing Gaps or Overlaps Across Responsible Teams
 
-Khi một sản phẩm được phát triển bởi nhiều nhóm, mỗi nhóm thường hiểu rõ phần việc của mình nhưng chưa chắc đã nhìn thấy toàn bộ luồng từ đầu đến cuối. Một nhóm có thể cho rằng nhóm khác đang kiểm tra một tích hợp; nhóm kia lại cho rằng phần đó nằm ngoài phạm vi. Ngược lại, hai nhóm có thể cùng duy trì những bộ kiểm thử gần như giống nhau, nhưng kết quả vẫn không phát hiện được lỗi tại ranh giới giữa hai thành phần.
+When a product is developed by multiple teams, each team usually understands its own work well yet may not see the entire end-to-end flow. One team may assume another team is testing an integration; the other team may consider that part out of scope. Conversely, two teams may maintain nearly identical test suites whose results still fail to catch defects at the boundary between two components.
 
-Vì vậy, rà soát phạm vi giữa các nhóm là hoạt động cần thiết để tìm ra **điều chưa có ai chịu trách nhiệm kiểm tra, điều đang được kiểm tra nhiều lần mà không tạo thêm giá trị, và phần giao tiếp cần phối hợp rõ ràng**. Mục tiêu là bảo đảm rủi ro quan trọng có người phụ trách và có bằng chứng phù hợp, đồng thời giữ lại những phần kiểm thử chồng lấp có chủ đích.
+Therefore, cross-team scope review is essential to uncover **what no one owns testing for, what is being tested repeatedly without adding value, and which communication points need clear coordination**. The goal is to ensure critical risks have an owner and adequate evidence while retaining intentional testing overlaps.
 
-## 1. Khoảng trống và trùng lặp trong phạm vi kiểm thử
+## 1. Gaps and Overlaps in Testing Scope
 
-### 1.1. Khoảng trống kiểm thử
+### 1.1. Testing Gaps
 
-Khoảng trống xuất hiện khi một yêu cầu, rủi ro, thành phần, luồng nghiệp vụ hoặc điều kiện quan trọng không được bao phủ bởi hoạt động kiểm thử phù hợp. Khoảng trống cũng có thể tồn tại khi một nhóm đã chạy kiểm thử nhưng không có người chịu trách nhiệm đánh giá kết quả hoặc xử lý lỗi.
+A gap appears when an important requirement, risk, component, business flow, or condition is not covered by appropriate testing activities. A gap also exists when a team runs tests yet no one is responsible for evaluating results or resolving failures.
 
-Một số biểu hiện thường gặp:
+Common symptoms include:
 
-- Một chức năng hoặc quy tắc nghiệp vụ không được liệt kê trong phạm vi của bất kỳ nhóm nào.
-- Hai nhóm đều giả định nhóm còn lại kiểm thử API, sự kiện hoặc bước bàn giao dữ liệu.
-- Kiểm thử chỉ bao gồm luồng thành công, bỏ qua timeout, dữ liệu không hợp lệ, quyền truy cập hoặc thao tác lặp.
-- Một thuộc tính chất lượng như hiệu năng, bảo mật, khả năng phục hồi hoặc khả năng tiếp cận chưa có kế hoạch kiểm tra.
-- Môi trường, dữ liệu kiểm thử hoặc dịch vụ phụ thuộc chưa có người chuẩn bị và xác nhận.
-- Không có chủ sở hữu chịu trách nhiệm khi kiểm thử tích hợp thất bại.
-- Một thay đổi được kiểm thử ở cấp thành phần nhưng chưa đánh giá tác động đến luồng người dùng hoặc vận hành.
+- A feature or business rule is absent from every team's scope.
+- Two teams both assume the other team tests an API, event, or data handoff step.
+- Testing covers only happy paths, omitting timeouts, invalid data, access permissions, or duplicate actions.
+- A quality attribute such as performance, security, resilience, or accessibility lacks a testing plan.
+- Environments, test data, or dependent services have no owner for preparation and verification.
+- No owner is accountable when integration tests fail.
+- A change is tested at the component level without assessing its impact on user flows or operations.
 
-Khoảng trống không chỉ là thiếu test case. Đó có thể là thiếu cơ sở kiểm thử, thiếu oracle, thiếu dữ liệu, thiếu môi trường, thiếu người quyết định hoặc thiếu bằng chứng để kết luận.
+A gap is not merely missing test cases. It can be a missing test basis, missing oracle, missing data, missing environment, missing decision-maker, or missing evidence needed to draw conclusions.
 
-### 1.2. Trùng lặp kiểm thử
+### 1.2. Testing Overlaps
 
-Trùng lặp xảy ra khi nhiều nhóm thực hiện các hoạt động có nội dung và mục tiêu gần như giống nhau mà không có lý do rõ ràng. Ví dụ, hai nhóm cùng duy trì một kịch bản đầu cuối, cùng dùng một bộ dữ liệu và cùng xác minh một điều kiện, nhưng không chia sẻ kết quả hoặc trách nhiệm bảo trì.
+Overlap occurs when multiple teams execute activities with nearly identical content and goals without a clear reason. For example, two teams maintain the same end-to-end scenario, use the same dataset, and assert the same condition without sharing results or maintenance responsibility.
 
-Trùng lặp không phải lúc nào cũng xấu. Có thể cần kiểm tra cùng một hành vi ở nhiều cấp hoặc từ nhiều góc nhìn để tăng độ tin cậy. Vấn đề cần xử lý là phần lặp lại không bổ sung độ bao phủ, tính độc lập, khả năng chẩn đoán hay bằng chứng có ích.
+Overlap is not always bad. Testing the same behavior across multiple layers or perspectives can increase confidence. What needs addressing is repetition that adds no coverage, independence, diagnostic power, or useful evidence.
 
-| Hiện tượng | Có phải vấn đề không? | Cách đánh giá |
+| Symptom | Is it a problem? | How to evaluate |
 |---|---|---|
-| Hai nhóm cùng kiểm tra hợp đồng API, một nhóm ở phía cung cấp và một nhóm ở phía sử dụng | Thường không | Hai góc nhìn độc lập có thể phát hiện sai lệch khác nhau; cần thống nhất hợp đồng và chia sẻ kết quả. |
-| Kiểm thử đơn vị, tích hợp và đầu cuối cùng xác minh một quy tắc quan trọng | Thường không | Mỗi cấp phát hiện một loại lỗi; cần bảo đảm mục tiêu và giá trị của từng cấp rõ ràng. |
-| Hai nhóm duy trì cùng một kịch bản đầu cuối, cùng dữ liệu và cùng oracle | Có thể là vấn đề | Xác định liệu có mục tiêu độc lập hay chỉ làm tăng chi phí bảo trì. |
-| Hai nhóm dùng expected result khác nhau cho cùng một quy tắc | Có | Đây là xung đột nguồn xác nhận; cần người có thẩm quyền thống nhất. |
-| Nhiều nhóm cùng chạy kiểm thử tải trên một môi trường mà không điều phối | Có thể là vấn đề | Hoạt động có thể gây nhiễu kết quả hoặc cạnh tranh tài nguyên. |
-| Một nhóm kiểm tra chức năng, nhóm khác kiểm tra bảo mật của cùng luồng | Thường không | Phạm vi khác nhau dù đối tượng có thể trùng nhau. |
+| Two teams verify an API contract, one on the provider side and one on the consumer side | Usually no | Two independent perspectives catch different mismatches; align the contract and share results. |
+| Unit, integration, and end-to-end tests verify the same critical rule | Usually no | Each layer catches different defect types; keep the goal and value of each layer clear. |
+| Two teams maintain the exact same end-to-end scenario, data, and oracle | Potentially a problem | Determine whether an independent goal exists or if it merely inflates maintenance cost. |
+| Two teams use different expected results for the same rule | Yes | This is an oracle conflict; an authorized owner must establish alignment. |
+| Multiple teams run load tests on the same environment without coordination | Potentially a problem | Activities can skew results or contend for resources. |
+| One team tests functionality while another tests security on the same flow | Usually no | Scopes differ even if the target object overlaps. |
 
-### 1.3. Trùng lặp có chủ đích và trùng lặp lãng phí
+### 1.3. Intentional Overlap vs. Wasteful Duplication
 
-Hãy đánh giá phần chồng lấp theo mục tiêu, phương pháp, dữ liệu, mức độ độc lập và cách sử dụng kết quả.
+Evaluate overlaps by objective, method, data, degree of independence, and how results are used.
 
-Trùng lặp có chủ đích có thể phục vụ:
+Intentional overlap can serve:
 
-- **Phòng vệ nhiều lớp:** kiểm tra cùng một quy tắc ở đơn vị, tích hợp và đầu cuối để phát hiện lỗi ở các ranh giới khác nhau.
-- **Xác minh độc lập:** một nhóm kiểm tra độc lập đánh giá lại kết quả có rủi ro cao.
-- **Góc nhìn nhà cung cấp và người sử dụng:** cả hai phía xác minh rằng hợp đồng giao tiếp được tuân thủ.
-- **Khác biệt môi trường hoặc nền tảng:** cùng một chức năng cần được kiểm tra trên các cấu hình hoặc thiết bị khác nhau.
-- **Khả năng phục hồi:** kiểm tra lại hành vi sau khi khôi phục, chuyển vùng hoặc triển khai phiên bản mới.
+- **Defense in depth:** testing the same rule at unit, integration, and end-to-end layers to catch bugs across different boundaries.
+- **Independent verification:** an independent team re-evaluating high-risk outcomes.
+- **Provider and consumer perspectives:** both parties verifying communication contract compliance.
+- **Environment or platform differences:** testing the same feature across different configurations or devices.
+- **Resilience:** re-verifying behavior after recovery, region failover, or new deployments.
 
-Trùng lặp lãng phí thường có các dấu hiệu: cùng một điều kiện và oracle, cùng cách thực hiện, không có yêu cầu độc lập, không ai sử dụng kết quả riêng biệt, và việc sửa một test case buộc nhiều nhóm sửa bản sao giống nhau.
+Wasteful duplication typically shows signs such as identical conditions and oracles, identical execution methods, no requirement for independence, nobody using separate outputs, and updating one test case forcing multiple teams to update identical copies.
 
-## 2. Đơn vị cần rà soát giữa các nhóm
+## 2. Units to Review Across Teams
 
-Không nên chỉ so sánh danh sách test case theo tên. Hai test case có tên khác nhau vẫn có thể kiểm tra cùng một điều kiện; hai test case có tên gần giống nhau có thể kiểm tra những rủi ro khác nhau.
+Do not compare test case lists merely by name. Two differently named test cases may test the exact same condition; two similarly named cases may test completely different risks.
 
-Nên lập bản đồ phạm vi theo các chiều sau:
+Map scope across these dimensions:
 
-| Chiều rà soát | Câu hỏi cần trả lời | Ví dụ |
+| Review dimension | Question to answer | Example |
 |---|---|---|
-| Yêu cầu và quy tắc | Quy tắc hoặc tiêu chí chấp nhận nào cần được xác minh? | Tính tổng tiền, quyền hủy đơn |
-| Luồng nghiệp vụ | Những bước nào tạo thành hành trình người dùng? | Tạo đơn, thanh toán, giao hàng, hoàn tiền |
-| Thành phần và dịch vụ | Thành phần nào được kiểm tra và bởi nhóm nào? | Order Service, Payment Service |
-| Giao diện tích hợp | Ai kiểm tra hợp đồng và hành vi tại ranh giới? | REST API, event, webhook, message queue |
-| Dữ liệu | Ai kiểm tra schema, mapping, tính toàn vẹn và dữ liệu biên? | Bảng đơn hàng, mã giao dịch |
-| Thuộc tính chất lượng | Ai kiểm tra hiệu năng, bảo mật, độ tin cậy và khả năng sử dụng? | Tải đồng thời, phân quyền, phục hồi |
-| Điều kiện và trạng thái | Trường hợp bình thường, lỗi, biên và chuyển trạng thái nào đã được bao phủ? | Timeout, callback lặp, phiên hết hạn |
-| Môi trường và cấu hình | Ai chuẩn bị và xác nhận cấu hình, feature flag, dịch vụ giả lập? | Sandbox thanh toán, cấu hình vùng |
-| Bằng chứng và quyết định | Ai đánh giá kết quả, phân loại lỗi và chấp nhận rủi ro còn lại? | Báo cáo kiểm thử, phê duyệt phát hành |
+| Requirements and rules | Which rules or acceptance criteria require verification? | Total calculation, order cancellation permissions |
+| Business flows | Which steps form the user journey? | Order creation, payment, shipping, refunds |
+| Components and services | Which components are tested and by which team? | Order Service, Payment Service |
+| Integration interfaces | Who verifies contracts and behavior at boundaries? | REST APIs, events, webhooks, message queues |
+| Data | Who verifies schemas, mapping, integrity, and boundary data? | Order tables, transaction IDs |
+| Quality attributes | Who verifies performance, security, reliability, and usability? | Concurrent load, authorization, recovery |
+| Conditions and states | Which normal, error, boundary, and state-transition cases are covered? | Timeouts, duplicate callbacks, expired sessions |
+| Environments and configs | Who prepares and verifies configs, feature flags, and mock services? | Payment sandbox, regional configs |
+| Evidence and decisions | Who evaluates results, triages bugs, and accepts residual risks? | Test reports, release approvals |
 
-Đơn vị rà soát hữu ích nhất thường là **rủi ro hoặc điều kiện cần xác minh**, gắn với yêu cầu và đối tượng kiểm thử. Từ đó mới xác định test case nào đáp ứng điều kiện, chạy ở cấp nào và nhóm nào chịu trách nhiệm.
+The most useful review unit is usually **a risk or condition to verify**, tied to requirements and test objects. From there, determine which test cases satisfy the condition, at which level they run, and which team is responsible.
 
-## 3. Chuẩn bị bản đồ phạm vi của từng nhóm
+## 3. Preparing Each Team's Scope Map
 
-Trước buổi rà soát, mỗi nhóm nên cung cấp một bản mô tả phạm vi có cấu trúc chung. Tối thiểu cần có:
+Before the review session, each team should provide a scope description using a shared structure. At minimum, include:
 
-- Mục tiêu và ranh giới trách nhiệm của nhóm.
-- Các yêu cầu, luồng nghiệp vụ, dịch vụ, API, dữ liệu và cấu hình phụ trách.
-- Rủi ro quan trọng và thuộc tính chất lượng cần kiểm tra.
-- Các cấp độ kiểm thử đang thực hiện: đơn vị, thành phần, hợp đồng, tích hợp, hệ thống, đầu cuối hoặc chấp nhận.
-- Điều kiện kiểm thử gồm luồng thành công, lỗi, biên, quyền truy cập và trạng thái đặc biệt.
-- Bộ test case, kiểm thử tự động, kiểm thử thăm dò và bằng chứng được tạo ra.
-- Nguồn xác nhận kết quả mong đợi và phiên bản đang sử dụng.
-- Môi trường, dữ liệu, công cụ và dịch vụ phụ thuộc.
-- Người thực hiện, người chịu trách nhiệm cuối cùng và nhóm phối hợp.
-- Các phần ngoài phạm vi cùng lý do loại trừ và nhóm nhận bàn giao nếu có.
+- The team's goals and responsibility boundaries.
+- Owned requirements, business flows, services, APIs, data, and configurations.
+- Critical risks and quality attributes to verify.
+- Active test levels: unit, component, contract, integration, system, end-to-end, or acceptance.
+- Test conditions including happy paths, errors, boundaries, access permissions, and edge states.
+- Test suites, automated tests, exploratory testing, and generated evidence.
+- Sources for validating expected outcomes (oracles) and versions in use.
+- Environments, data, tools, and dependent services.
+- Executors, ultimately accountable owners, and collaborating teams.
+- Out-of-scope items with exclusion rationale and handoff teams if applicable.
 
-Các nhóm cần dùng định danh chung cho yêu cầu, API, sự kiện, dịch vụ và luồng nghiệp vụ. Nếu mỗi nhóm dùng tên riêng, việc đối chiếu sẽ khó phát hiện hai bản ghi đang nói về cùng một đối tượng.
+Teams must use shared identifiers for requirements, APIs, events, services, and business flows. If each team uses its own naming, comparison struggles to spot when two records refer to the same object.
 
-Không cần thu thập mọi test case ngay từ đầu. Có thể bắt đầu bằng danh sách yêu cầu, rủi ro, đối tượng và trách nhiệm, sau đó mở rộng đến các trường hợp cụ thể ở vùng có rủi ro hoặc chồng lấp cao.
+There is no need to collect every single test case upfront. Start with lists of requirements, risks, objects, and responsibilities, then drill into concrete cases in high-risk or high-overlap areas.
 
-## 4. Lập ma trận trách nhiệm và độ bao phủ
+## 4. Building a Responsibility and Coverage Matrix
 
-Ma trận giúp nhìn thấy khoảng trống và giao nhau giữa các nhóm. Hàng có thể là yêu cầu, rủi ro, luồng hoặc giao diện; cột là nhóm chịu trách nhiệm. Trong mỗi ô, ghi vai trò và hoạt động cụ thể thay vì chỉ đánh dấu có hoặc không.
+A matrix makes gaps and intersections across teams visible. Rows can be requirements, risks, flows, or interfaces; columns represent responsible teams. Inside each cell, record the specific role and activity rather than a simple yes/no check.
 
-Ví dụ ký hiệu:
+Example notation:
 
-- **A — Accountable:** nhóm hoặc vai trò chịu trách nhiệm cuối cùng để phạm vi được kiểm tra và có kết luận.
-- **R — Responsible:** nhóm trực tiếp thiết kế hoặc thực hiện hoạt động kiểm thử.
-- **S — Supporting:** nhóm hỗ trợ môi trường, dữ liệu, chuyên môn hoặc dịch vụ phụ thuộc.
-- **I — Informed:** nhóm cần nhận thông tin về kết quả hoặc thay đổi.
-- **—:** chưa có trách nhiệm hoặc hoạt động được xác định.
+- **A — Accountable:** team or role ultimately accountable for ensuring the scope is tested and concluded.
+- **R — Responsible:** team directly designing or executing the testing activity.
+- **S — Supporting:** team supporting environments, data, expertise, or dependent services.
+- **I — Informed:** team needing updates on results or changes.
+- **—:** no responsibility or activity assigned yet.
 
-Một ví dụ minh họa:
+Illustrative example:
 
-| Rủi ro hoặc điều kiện | Nhóm Đơn hàng | Nhóm Thanh toán | Nhóm Nền tảng | Nhóm Vận hành |
+| Risk or condition | Orders Team | Payments Team | Platform Team | Operations Team |
 |---|---|---|---|---|
-| Tạo đơn hợp lệ và lưu trạng thái ban đầu | A/R: kiểm thử đơn hàng | I | S: môi trường | I |
-| API tạo giao dịch thanh toán | S: kiểm tra dữ liệu đơn | A/R: kiểm thử API và quy tắc giao dịch | S: sandbox | I |
-| Callback thanh toán đến lặp | A/R: chuyển trạng thái đơn idempotent | R: xử lý callback và khóa giao dịch | S: message broker | I |
-| Mất kết nối hoặc timeout nhà cung cấp | R: xác minh trạng thái đơn | A/R: xử lý timeout và đối soát | S: mô phỏng lỗi mạng | S: giám sát |
-| Khôi phục dịch vụ và cảnh báo | S: xác minh luồng nghiệp vụ sau phục hồi | S: xác minh giao dịch sau phục hồi | R: nền tảng khôi phục | A/R: runbook và cảnh báo |
+| Create valid order and save initial state | A/R: order testing | I | S: environment | I |
+| Payment transaction creation API | S: check order data | A/R: API and transaction rule tests | S: sandbox | I |
+| Duplicate payment callback arrives | A/R: idempotent order state transition | R: callback handling and transaction locking | S: message broker | I |
+| Provider disconnect or timeout | R: verify order status | A/R: timeout handling and reconciliation | S: network fault simulation | S: monitoring |
+| Service recovery and alerting | S: verify business flow post-recovery | S: verify transactions post-recovery | R: platform recovery | A/R: runbooks and alerts |
 
-Ma trận này chỉ là ví dụ. Khi áp dụng, cần chỉ định một vai trò chịu trách nhiệm cuối cùng cho từng kết quả hoặc rủi ro quan trọng. Với giao diện liên nhóm, có thể có nhiều nhóm cùng thực hiện kiểm thử, nhưng phải có một đầu mối điều phối và quy định rõ bằng chứng mà mỗi bên cung cấp.
+This matrix is an example only. In practice, assign one ultimately accountable role for each key outcome or risk. For cross-team interfaces, multiple teams may execute tests, yet a single coordinator and clear evidence deliverables from each party must be established.
 
-Nếu một hàng chỉ có dấu gạch ngang, đó là tín hiệu cần điều tra khoảng trống. Nếu một hàng có nhiều A mà không phân định quyết định, có thể tồn tại xung đột trách nhiệm. Nếu có nhiều R, hãy kiểm tra xem các hoạt động có mục tiêu bổ sung hay chỉ là bản sao.
+A row containing only dashes signals a gap needing investigation. A row with multiple `A`s without clear decision-making may indicate conflicting accountability. Where multiple `R`s exist, check whether activities have complementary objectives or are mere duplicates.
 
-## 5. Cách phát hiện khoảng trống
+## 5. How to Detect Gaps
 
-Có thể phát hiện khoảng trống bằng cách rà soát ma trận theo từng câu hỏi:
+Gaps can be detected by reviewing the matrix against targeted questions:
 
-### 5.1. Rà soát theo yêu cầu và rủi ro
+### 5.1. Reviewing by Requirements and Risks
 
-Với mỗi yêu cầu quan trọng, kiểm tra xem đã có:
+For each critical requirement, check whether these exist:
 
-- Điều kiện hoặc tình huống cần xác minh.
-- Nguồn xác nhận kết quả mong đợi có hiệu lực.
-- Nhóm chịu trách nhiệm thực hiện và đánh giá.
-- Dữ liệu, môi trường và phụ thuộc cần thiết.
-- Bằng chứng đủ để kết luận.
+- Conditions or scenarios to verify.
+- A valid source for validating expected outcomes (oracle).
+- A team responsible for execution and evaluation.
+- Necessary data, environments, and dependencies.
+- Sufficient evidence to draw conclusions.
 
-Nếu thiếu một trong các yếu tố này, ghi rõ loại khoảng trống. Ví dụ, yêu cầu có test case nhưng không có oracle thì chưa thể kết luận đạt hay không đạt.
+If any element is missing, document the exact gap type. For example, a requirement with test cases but no oracle cannot yet conclude pass or fail.
 
-### 5.2. Rà soát ranh giới giữa các nhóm
+### 5.2. Reviewing Boundaries Between Teams
 
-Những lỗi khó phát hiện thường nằm tại nơi dữ liệu hoặc trạng thái chuyển từ nhóm này sang nhóm khác. Hãy xem xét:
+Hard-to-spot bugs often reside where data or state transfers from one team to another. Examine:
 
-- Ai tạo dữ liệu và ai xác nhận dữ liệu đã nhận?
-- Ai chịu trách nhiệm hợp đồng API hoặc sự kiện?
-- Ai kiểm tra timeout, retry, thứ tự thông điệp và xử lý trùng?
-- Ai kiểm tra trạng thái khi một bên thành công nhưng bên kia thất bại?
-- Ai xác nhận việc rollback, bù trừ hoặc đối soát?
-- Ai điều tra lỗi khi log và trace nằm ở nhiều hệ thống?
+- Who generates data and who confirms receipt?
+- Who owns the API or event contract?
+- Who tests timeouts, retries, message ordering, and duplicate handling?
+- Who checks state when one side succeeds while the other fails?
+- Who validates rollback, compensation, or reconciliation?
+- Who investigates bugs when logs and traces span multiple systems?
 
-Một thành phần có thể được kiểm tra tốt trong phạm vi nội bộ nhưng vẫn lỗi khi tích hợp. Do đó, phải có hoạt động kiểm thử tại ranh giới và thống nhất cách phối hợp khi thất bại.
+A component may be well-tested internally yet still fail during integration. Therefore, boundary testing and failure coordination agreements are mandatory.
 
-### 5.3. Rà soát các điều kiện bị bỏ quên
+### 5.3. Reviewing Commonly Forgotten Conditions
 
-Đối chiếu phạm vi với các nhóm tình huống sau:
+Cross-check scope against these scenario categories:
 
-- Giá trị rỗng, thiếu trường, sai kiểu và dữ liệu ngoài miền hợp lệ.
-- Giá trị tối thiểu, tối đa, sát ngưỡng và trường hợp làm tròn.
-- Người dùng không đủ quyền, vai trò đặc biệt và phiên hết hạn.
-- Timeout, mất kết nối, retry, callback hoặc thông điệp lặp.
-- Xử lý đồng thời, tranh chấp cập nhật và thứ tự sự kiện khác nhau.
-- Dữ liệu cũ, dữ liệu không nhất quán và migration.
-- Tải cao, cạn tài nguyên, gián đoạn và khôi phục.
-- Cấu hình khác nhau giữa môi trường, vùng triển khai hoặc phiên bản.
-- Log, audit, cảnh báo và quy trình vận hành sau sự cố.
+- Null values, missing fields, wrong types, and out-of-domain data.
+- Minimum, maximum, threshold-adjacent, and rounding cases.
+- Unauthorized users, special roles, and expired sessions.
+- Timeouts, disconnections, retries, duplicate callbacks, or duplicate messages.
+- Concurrency, update races, and varying event orders.
+- Legacy data, inconsistent data, and migrations.
+- High load, resource exhaustion, interruptions, and recovery.
+- Configuration differences across environments, regions, or versions.
+- Logs, audits, alerts, and post-incident operational procedures.
 
-Không phải mọi trường hợp đều cần áp dụng cho mọi sản phẩm. Nhóm cần ghi nhận lý do ưu tiên hoặc loại trừ dựa trên rủi ro.
+Not every scenario applies to every product. Teams must record rationale for prioritization or exclusion based on risk.
 
-## 6. Cách phát hiện và xử lý trùng lặp
+## 6. How to Detect and Resolve Overlaps
 
-Để xác định hai hoạt động có thực sự trùng lặp, hãy so sánh ít nhất sáu yếu tố:
+To determine whether two activities truly duplicate each other, compare at least six factors:
 
-1. Mục tiêu hoặc rủi ro được kiểm tra.
-2. Điều kiện đầu vào và trạng thái ban đầu.
-3. Kết quả mong đợi và nguồn oracle.
-4. Cấp độ, phương pháp và môi trường thực hiện.
-5. Bằng chứng tạo ra và người sử dụng kết quả.
-6. Mức độ độc lập và khả năng phát hiện lỗi khác nhau.
+1. Objective or risk being verified.
+2. Input conditions and initial state.
+3. Expected outcome and oracle source.
+4. Test level, method, and execution environment.
+5. Generated evidence and consumers of results.
+6. Degree of independence and ability to catch distinct defects.
 
-Hai test case chỉ trùng tên hoặc cùng chạm vào một API chưa đủ để kết luận lãng phí. Chúng có thể kiểm tra quyền khác nhau, dữ liệu khác nhau hoặc lỗi ở hai phía của hợp đồng.
+Two test cases sharing a name or touching the same API do not automatically constitute waste. They may test different permissions, datasets, or two opposite sides of a contract.
 
-Khi xác định trùng lặp không cần thiết, có thể chọn một trong các cách:
+When unnecessary duplication is confirmed, choose one of these actions:
 
-- **Hợp nhất:** duy trì một trường hợp kiểm thử và chia sẻ kết quả cho các nhóm liên quan.
-- **Phân tách theo mục tiêu:** giữ các trường hợp có giá trị khác nhau nhưng làm rõ mục tiêu, điều kiện và chủ sở hữu.
-- **Chuyển cấp kiểm thử:** chuyển kiểm tra chi tiết về cấp đơn vị hoặc API; giữ một số luồng đầu cuối đại diện để xác minh tích hợp.
-- **Chia sẻ thành phần dùng chung:** tái sử dụng fixture, dữ liệu, thư viện hoặc bước chuẩn bị, đồng thời giữ các khẳng định riêng cần thiết.
-- **Ngừng bản sao:** khi đã xác nhận một hoạt động khác cung cấp cùng bằng chứng và không cần xác minh độc lập.
+- **Consolidate:** maintain one test case and share results across relevant teams.
+- **Separate by objective:** keep distinct-value cases while clarifying objectives, conditions, and owners.
+- **Shift test level:** move detailed checks down to unit or API layers; retain a few representative end-to-end flows to verify integration.
+- **Share common components:** reuse fixtures, data, libraries, or setup steps while preserving necessary distinct assertions.
+- **Retire duplicates:** once verified that another activity supplies identical evidence and independent verification is unneeded.
 
-Trước khi bỏ một kiểm thử, cần xác minh rằng nó không bảo vệ một rủi ro riêng, một nền tảng riêng hoặc một yêu cầu kiểm soát độc lập. Ghi lại lý do và người phê duyệt thay đổi phạm vi.
+Before dropping a test, verify it does not guard a distinct risk, platform, or independent control requirement. Document rationale and approvers for scope changes.
 
-## 7. Quy trình tổ chức buổi rà soát liên nhóm
+## 7. Cross-Team Review Workshop Process
 
-Một vòng rà soát có thể thực hiện theo các bước:
+A review cycle can follow these steps:
 
-### Bước 1: Chốt ranh giới và mục tiêu
+### Step 1: Lock Boundaries and Objectives
 
-Xác định sản phẩm, luồng, phiên bản hoặc thay đổi cần rà soát. Thống nhất nhóm tham gia và mức độ chi tiết. Bắt đầu từ rủi ro quan trọng, không cần đưa toàn bộ test case của sản phẩm vào một buổi họp.
+Identify the product, flow, version, or change to review. Align on participating teams and granularity level. Start with critical risks—there is no need to bring every product test case into one meeting.
 
-### Bước 2: Thu thập bản đồ phạm vi
+### Step 2: Gather Scope Maps
 
-Mỗi nhóm chuẩn bị danh sách yêu cầu, đối tượng, rủi ro, hoạt động kiểm thử, oracle, bằng chứng, người phụ trách và phần loại trừ. Dùng định danh chung và ghi rõ phiên bản.
+Each team prepares its list of requirements, objects, risks, testing activities, oracles, evidence, owners, and exclusions. Use shared identifiers and specify versions.
 
-### Bước 3: Ghép các bản đồ
+### Step 3: Merge Maps
 
-Đối chiếu các dòng theo yêu cầu, luồng, giao diện, dữ liệu và rủi ro. Đánh dấu:
+Align rows across requirements, flows, interfaces, data, and risks. Flag:
 
-- Chưa có nhóm hoặc hoạt động kiểm thử.
-- Có nhiều nhóm phụ trách nhưng chưa rõ ai quyết định.
-- Có nhiều hoạt động giống nhau chưa rõ giá trị bổ sung.
-- Có ranh giới chưa có kiểm thử tích hợp hoặc hợp đồng.
-- Có khác biệt về oracle, dữ liệu hoặc môi trường.
+- Items lacking a team or testing activity.
+- Items with multiple owners where decision-making is unclear.
+- Similar activities with unclear incremental value.
+- Boundaries lacking integration or contract tests.
+- Discrepancies in oracles, data, or environments.
 
-### Bước 4: Phân loại và đánh giá tác động
+### Step 4: Classify and Assess Impact
 
-Phân biệt khoảng trống thật, trùng lặp có chủ đích, trùng lặp lãng phí và khác biệt do phạm vi. Ước lượng tác động nếu bỏ sót, khả năng xảy ra, độ khó phát hiện và chi phí khắc phục sau phát hành.
+Distinguish true gaps, intentional overlaps, wasteful duplication, and scope discrepancies. Estimate impact if missed, likelihood, detection difficulty, and post-release remediation cost.
 
-### Bước 5: Thống nhất quyền sở hữu và phương án
+### Step 5: Agree on Ownership and Plans
 
-Chỉ định nhóm chịu trách nhiệm cuối cùng, nhóm thực hiện, nhóm hỗ trợ và người cần được thông báo. Với giao diện liên nhóm, thống nhất hợp đồng, dữ liệu, môi trường, cách tái hiện lỗi và đầu mối xử lý.
+Assign the ultimately accountable team, executing team, supporting teams, and stakeholders to inform. For cross-team interfaces, align on contracts, data, environments, bug reproduction methods, and triage contacts.
 
-### Bước 6: Ghi nhận hành động
+### Step 6: Record Action Items
 
-Mỗi vấn đề cần có mô tả, mức ưu tiên, người phụ trách, thời hạn, kết quả mong đợi và liên kết đến yêu cầu hoặc test case. Nếu giữ lại phần chồng lấp, ghi rõ lý do.
+Each issue needs a description, priority, owner, deadline, expected outcome, and link to requirements or test cases. If retaining an overlap, document the rationale.
 
-### Bước 7: Xác minh sau điều chỉnh
+### Step 7: Verify After Adjustments
 
-Sau khi cập nhật phạm vi, chạy hoặc kiểm tra bằng chứng liên quan. Xác nhận khoảng trống đã được bao phủ, bản sao không cần thiết đã được xử lý và các nhóm vẫn nhận được thông tin cần thiết.
+After updating scope, execute or inspect relevant evidence. Confirm gaps are covered, unnecessary duplicates are addressed, and teams still receive needed information.
 
-## 8. Ưu tiên xử lý theo rủi ro
+## 8. Prioritizing Resolution by Risk
 
-Không phải mọi khoảng trống hoặc trùng lặp đều cần xử lý ngay. Hãy ưu tiên dựa trên tác động và chi phí.
+Not every gap or overlap requires immediate action. Prioritize based on impact and cost.
 
-| Mức ưu tiên | Dấu hiệu | Hành động gợi ý |
+| Priority | Indicators | Suggested action |
 |---|---|---|
-| Rất cao | Không có owner cho rủi ro có thể gây mất dữ liệu, sai giao dịch, lộ thông tin, vi phạm quy định hoặc gián đoạn nghiêm trọng | Chỉ định owner và hoạt động xác minh trước mốc phát hành liên quan |
-| Cao | Thiếu kiểm thử tại ranh giới dịch vụ quan trọng, thiếu xử lý lỗi hoặc nhiều nhóm dùng oracle mâu thuẫn | Tổ chức phối hợp liên nhóm, chốt hợp đồng và bằng chứng |
-| Trung bình | Trùng lặp đáng kể làm chậm pipeline hoặc tăng chi phí bảo trì nhưng rủi ro vẫn có kiểm soát | Lập kế hoạch hợp nhất hoặc phân tách theo mục tiêu |
-| Thấp | Chồng lấp nhỏ, có thể giải thích và không ảnh hưởng đáng kể đến thời gian hoặc độ tin cậy | Ghi nhận lý do, theo dõi trong lần rà soát tiếp theo |
+| Very high | No owner for a risk that could cause data loss, erroneous transactions, data leaks, compliance violations, or major outages | Assign owner and verification activity prior to the relevant release milestone |
+| High | Missing tests at critical service boundaries, missing error handling, or teams using conflicting oracles | Organize cross-team coordination, lock contracts and evidence |
+| Medium | Significant duplication slowing pipelines or raising maintenance costs while risk remains controlled | Plan consolidation or separation by objective |
+| Low | Minor, explainable overlap without meaningful impact on time or reliability | Document rationale, revisit in next review cycle |
 
-Một cách xếp hạng đơn giản là đánh giá khả năng xảy ra và mức độ ảnh hưởng, sau đó bổ sung độ khó phát hiện, phạm vi lan truyền và chi phí khắc phục. Không nên dùng một điểm số duy nhất để thay thế thảo luận chuyên môn; rủi ro bảo mật, an toàn hoặc tuân thủ có thể cần tiêu chí bắt buộc riêng.
+A straightforward ranking method evaluates likelihood and impact, then adds detection difficulty, blast radius, and remediation cost. Do not let a single score replace expert discussion; security, safety, or compliance risks may carry mandatory criteria.
 
-## 9. Ví dụ: rà soát phạm vi giữa các nhóm trong luồng đặt hàng
+## 9. Example: Cross-Team Scope Review in an Ordering Flow
 
-Giả sử một nền tảng thương mại điện tử có bốn nhóm: Đơn hàng, Thanh toán, Nền tảng và Vận hành. Luồng chính gồm tạo đơn, tạo giao dịch, nhận callback, cập nhật trạng thái đơn và gửi thông báo.
+Suppose an e-commerce platform has four teams: Orders, Payments, Platform, and Operations. The main flow covers creating an order, creating a transaction, receiving callbacks, updating order status, and sending notifications.
 
-### 9.1. Phát hiện khoảng trống
+### 9.1. Identifying Gaps
 
-Trong buổi rà soát, nhóm Đơn hàng cho biết họ kiểm tra trạng thái đơn khi nhận callback thành công. Nhóm Thanh toán cho biết họ kiểm tra gửi giao dịch và nhận phản hồi từ nhà cung cấp. Tuy nhiên, chưa có nhóm nào xác minh trường hợp callback đến hai lần sau khi mạng bị gián đoạn.
+During the review, the Orders team states they check order status upon receiving a successful callback. The Payments team states they check transaction submission and provider responses. However, neither team verifies the case where a callback arrives twice after a network interruption.
 
-Đây là khoảng trống tại ranh giới:
+This is a boundary gap:
 
-- Nhóm Thanh toán cần kiểm tra việc xác minh callback, mã giao dịch và chống xử lý lặp.
-- Nhóm Đơn hàng cần kiểm tra chuyển trạng thái đơn một cách idempotent.
-- Hai nhóm cần một kiểm thử tích hợp để xác nhận cùng một callback không tạo hai lần ghi nhận hoặc gửi thông báo trùng.
-- Nhóm Nền tảng hỗ trợ mô phỏng việc gửi lại thông điệp và quan sát hàng đợi.
-- Nhóm Vận hành xác nhận log, cảnh báo và khả năng điều tra khi trạng thái không đồng bộ.
+- The Payments team needs to test callback verification, transaction IDs, and duplicate-processing prevention.
+- The Orders team needs to test idempotent order state transitions.
+- Both teams need an integration test confirming the same callback does not create two records or send duplicate notifications.
+- The Platform team supports simulating message redelivery and inspecting queues.
+- The Operations team verifies logs, alerts, and investigation capability when states go out of sync.
 
-Nhóm cần chỉ định đầu mối chịu trách nhiệm kết luận cho toàn bộ luồng và quy định bằng chứng mà từng nhóm cung cấp.
+The teams must assign an accountable lead for the end-to-end flow and specify evidence deliverables from each team.
 
-### 9.2. Phát hiện trùng lặp
+### 9.2. Identifying Overlaps
 
-Nhóm Đơn hàng và Thanh toán đều có một bộ kiểm thử đầu cuối từ tạo đơn đến hiển thị thanh toán thành công. Cả hai bộ đều dùng cùng môi trường, cùng dữ liệu và cùng xác minh một trạng thái cuối.
+Both the Orders and Payments teams maintain an end-to-end suite from order creation through successful payment display. Both suites use the same environment, same data, and assert the same final state.
 
-Sau khi so sánh, nhóm quyết định:
+After comparison, the teams decide:
 
-- Nhóm Đơn hàng duy trì kiểm thử đơn vị cho quy tắc và chuyển trạng thái đơn.
-- Nhóm Thanh toán duy trì kiểm thử API, callback, timeout và idempotency.
-- Hai nhóm cùng sở hữu kiểm thử hợp đồng và tích hợp tại ranh giới, với người điều phối được chỉ định.
-- Pipeline chung duy trì một số luồng đầu cuối đại diện để xác minh hành trình người dùng.
-- Các bộ kiểm thử đầu cuối trùng hoàn toàn được hợp nhất; kết quả vẫn được chia sẻ cho cả hai nhóm.
+- The Orders team maintains unit tests for order rules and state transitions.
+- The Payments team maintains API, callback, timeout, and idempotency tests.
+- Both teams co-own boundary contract and integration tests, with a designated coordinator.
+- The shared pipeline maintains a few representative end-to-end flows to verify user journeys.
+- Fully duplicated end-to-end suites are consolidated; results remain shared across both teams.
 
-Việc hợp nhất giảm thời gian chạy và công sức bảo trì nhưng vẫn giữ bằng chứng ở các cấp cần thiết. Nếu một nhóm cần kiểm thử độc lập vì yêu cầu kiểm soát, phần đó phải được ghi rõ và duy trì riêng.
+Consolidation cuts runtime and maintenance effort while keeping evidence at necessary layers. If one team requires independent testing for control compliance, that portion must be explicitly documented and maintained separately.
 
-### 9.3. Bản ghi kết quả rà soát
+### 9.3. Review Findings Record
 
-| Phát hiện | Phân loại | Owner | Hành động | Bằng chứng hoàn tất |
+| Finding | Classification | Owner | Action | Completion evidence |
 |---|---|---|---|---|
-| Callback lặp chưa được kiểm tra xuyên suốt | Khoảng trống | Đầu mối tích hợp Đơn hàng–Thanh toán | Thêm kiểm thử callback lặp và trạng thái đơn | Một callback được gửi lại không tạo giao dịch hoặc thông báo trùng |
-| Hai bộ E2E xác minh cùng luồng thành công | Trùng lặp lãng phí | Chủ sở hữu pipeline chung | Hợp nhất một luồng đại diện và chia sẻ kết quả | Một luồng chạy trong pipeline, cả hai nhóm truy cập được báo cáo |
-| Chưa thống nhất nguồn chuẩn cho trạng thái thanh toán | Xung đột oracle | Chủ nghiệp vụ thanh toán | Chốt state model và hợp đồng callback | Tài liệu trạng thái được duyệt và test case liên kết đúng phiên bản |
+| Duplicate callbacks untested end to end | Gap | Orders–Payments integration lead | Add duplicate callback and order state test | Resent callback creates no duplicate transactions or notifications |
+| Two E2E suites verify the exact same happy path | Wasteful duplication | Shared pipeline owner | Consolidate into one representative flow and share results | One flow runs in pipeline; both teams access reports |
+| Unaligned authoritative source for payment statuses | Oracle conflict | Payments domain owner | Lock state model and callback contract | Approved state doc and version-linked test cases |
 
-## 10. Duy trì phạm vi sau mỗi thay đổi
+## 10. Maintaining Scope After Every Change
 
-Ma trận phạm vi không nên chỉ được lập một lần rồi bỏ quên. Cần xem xét lại khi:
+The scope matrix must not be built once and forgotten. Review it whenever:
 
-- Thêm hoặc bỏ dịch vụ, API, sự kiện hoặc nhà cung cấp.
-- Thay đổi quyền sở hữu nhóm hoặc ranh giới tổ chức.
-- Có thay đổi lớn về kiến trúc, dữ liệu, luồng nghiệp vụ hoặc cấu hình.
-- Thêm nền tảng, vùng triển khai hoặc loại người dùng.
-- Xảy ra sự cố tại ranh giới giữa các nhóm.
-- Bộ kiểm thử bị hợp nhất, chuyển cấp hoặc ngừng duy trì.
-- Có thay đổi về chính sách, oracle hoặc tiêu chí phát hành.
+- Services, APIs, events, or providers are added or removed.
+- Team ownership or organizational boundaries shift.
+- Major changes occur in architecture, data, business flows, or configurations.
+- Platforms, deployment regions, or user types are added.
+- Incidents happen at boundaries between teams.
+- Test suites are merged, moved across tiers, or deprecated.
+- Policies, oracles, or release criteria change.
 
-Nên gắn hoạt động rà soát phạm vi với quy trình quản lý thay đổi và các mốc phát hành. Khi một nhóm bàn giao thành phần, cần bàn giao cả hợp đồng, giả định, test data, môi trường, lỗi đã biết, bằng chứng hiện có và người liên hệ.
+Tie scope reviews to change management and release milestones. When a team hands off a component, hand off contracts, assumptions, test data, environments, known defects, existing evidence, and contacts as well.
 
-## 11. Đo lường hiệu quả rà soát
+## 11. Measuring Review Effectiveness
 
-Chỉ số nên giúp nhận diện rủi ro và cải thiện phối hợp:
+Metrics should surface risks and improve coordination:
 
-- Số rủi ro quan trọng chưa có owner hoặc chưa có bằng chứng.
-- Số giao diện liên nhóm chưa có kiểm thử hợp đồng hoặc tích hợp phù hợp.
-- Số xung đột về expected result, dữ liệu chuẩn hoặc trách nhiệm.
-- Số hoạt động trùng lặp đã được phân loại, hợp nhất hoặc giữ lại có lý do.
-- Thời gian xử lý một khoảng trống từ lúc phát hiện đến lúc có owner và bằng chứng.
-- Số lỗi sau phát hành bắt nguồn từ ranh giới hoặc giả định giữa các nhóm.
-- Độ ổn định và thời gian chạy của bộ kiểm thử chung.
+- Number of critical risks lacking an owner or evidence.
+- Number of cross-team interfaces lacking suitable contract or integration tests.
+- Number of conflicts over expected results, authoritative data, or accountability.
+- Number of duplicate activities classified, consolidated, or retained with rationale.
+- Time to resolve a gap from discovery to assigned owner and evidence.
+- Number of post-release defects originating from cross-team boundaries or assumptions.
+- Stability and runtime of shared test suites.
 
-Không nên xem số lượng test case hoặc tỷ lệ trùng lặp thấp là mục tiêu độc lập. Một số trùng lặp có chủ đích làm tăng độ tin cậy; ngược lại, ma trận có vẻ đầy đủ vẫn có thể bỏ sót rủi ro nếu các hoạt động chỉ kiểm tra cùng một luồng thành công.
+Never treat low test case count or low duplication rate as standalone goals. Intentional overlap increases confidence; conversely, a seemingly complete matrix can still miss risks if activities only verify the same happy path.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-- **Chỉ so sánh tên test case:** dễ bỏ sót hai trường hợp cùng mục tiêu nhưng tên khác nhau, hoặc loại nhầm các trường hợp có mục tiêu riêng. Hãy so sánh điều kiện, oracle, phương pháp và bằng chứng.
-- **Giả định phần giao nhau tự có người phụ trách:** các nhóm thường tập trung vào ranh giới của mình. Cần chỉ định đầu mối và kiểm thử cho mỗi giao diện quan trọng.
-- **Xóa mọi kiểm thử trùng lặp:** có thể loại bỏ xác minh độc lập hoặc phòng vệ nhiều lớp. Trước khi hợp nhất, phải hiểu giá trị của từng hoạt động.
-- **Chỉ đếm số lượng nhóm hoặc số lượng test:** số lượng không cho biết rủi ro đã được bao phủ hay chưa. Rà soát theo yêu cầu, điều kiện và bằng chứng.
-- **Không thống nhất oracle:** hai nhóm có thể cùng chạy kiểm thử nhưng đưa ra kết luận trái ngược. Cần xác định nguồn có thẩm quyền và phiên bản.
-- **Không ghi phần ngoài phạm vi:** phần loại trừ dễ bị hiểu nhầm là đã có nhóm khác kiểm tra. Ghi rõ lý do và người chấp nhận rủi ro.
-- **Không cập nhật sau thay đổi:** ma trận nhanh chóng lỗi thời khi kiến trúc, nhóm hoặc phụ thuộc thay đổi. Gắn việc cập nhật với quy trình thay đổi.
-- **Không theo dõi hành động sau buổi rà soát:** vấn đề được thảo luận nhưng không có owner, thời hạn và bằng chứng hoàn tất sẽ tiếp tục tồn tại.
+- **Comparing test case names only:** easily misses two cases testing the same goal under different names, or mistakenly cuts cases with distinct goals. Compare conditions, oracles, methods, and evidence.
+- **Assuming intersecting areas automatically have owners:** teams naturally focus on their own boundaries. Assign coordinators and tests for each critical interface.
+- **Deleting all overlapping tests:** can strip away independent verification or defense in depth. Understand each activity's value before consolidating.
+- **Counting only teams or test counts:** volume does not indicate whether risks are covered. Review by requirements, conditions, and evidence.
+- **Failing to align oracles:** two teams can run tests and reach conflicting conclusions. Define authoritative sources and versions.
+- **Omitting out-of-scope records:** excluded items are easily assumed to be tested by another team. Record rationale and risk acceptors.
+- **Not updating after changes:** matrices quickly go stale when architecture, teams, or dependencies shift. Tie updates to change processes.
+- **Not tracking post-review action items:** issues discussed without owners, deadlines, and completion evidence persist unresolved.
 
-## 13. Mẫu ghi nhận rà soát phạm vi
+## 13. Scope Review Record Template
 
-Có thể dùng mẫu sau cho từng phát hiện:
+Use the following template for each finding:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Mã phát hiện | Định danh duy nhất |
-| Yêu cầu, rủi ro hoặc giao diện | Phần cần được bao phủ |
-| Các nhóm liên quan | Nhóm thực hiện, hỗ trợ và nhận kết quả |
-| Mô tả hiện trạng | Hoạt động kiểm thử đang có và bằng chứng |
-| Phân loại | Khoảng trống, trùng lặp lãng phí, trùng lặp có chủ đích, xung đột trách nhiệm hoặc xung đột oracle |
-| Tác động và mức ưu tiên | Hậu quả nếu bỏ sót hoặc tiếp tục duy trì |
-| Owner cuối cùng | Vai trò chịu trách nhiệm kết luận |
-| Hành động | Bổ sung, hợp nhất, phân tách, chuyển cấp hoặc giữ lại |
-| Thời hạn | Mốc cần hoàn tất |
-| Bằng chứng đóng | Kết quả kiểm thử, hợp đồng, báo cáo hoặc phê duyệt |
-| Trạng thái | Mới, đang xử lý, chờ xác nhận hoặc hoàn tất |
+| Finding ID | Unique identifier |
+| Requirement, risk, or interface | Area needing coverage |
+| Involved teams | Executing, supporting, and informed teams |
+| Current state description | Existing test activities and evidence |
+| Classification | Gap, wasteful duplication, intentional overlap, ownership conflict, or oracle conflict |
+| Impact and priority | Consequences if missed or continued |
+| Final owner | Role accountable for conclusion |
+| Action | Add, consolidate, split, shift level, or retain |
+| Deadline | Target completion milestone |
+| Closing evidence | Test results, contracts, reports, or approvals |
+| Status | New, in progress, pending verification, or completed |
 
-## 14. Luồng rà soát tổng thể
+## 14. Overall Review Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Thu thập phạm vi và rủi ro của từng nhóm"]
-    B["Chuẩn hóa định danh yêu cầu, luồng, dịch vụ và giao diện"]
-    C["Ghép ma trận trách nhiệm và bằng chứng"]
-    D{"Có khoảng trống hoặc chồng lấp?"}
-    E["Xác định khoảng trống<br/>Chưa có owner hoặc bằng chứng"]
-    F["Đánh giá phần chồng lấp<br/>Có giá trị bổ sung hay chỉ lặp lại?"]
-    G["Thống nhất owner, oracle và hoạt động"]
-    H["Ghi hành động, thời hạn và bằng chứng đóng"]
-    I["Xác minh phạm vi sau điều chỉnh"]
-    J["Cập nhật ma trận khi có thay đổi"]
+    A["Collect each team's scope and risks"]
+    B["Standardize IDs for requirements, flows, services, and interfaces"]
+    C["Merge responsibility and evidence matrix"]
+    D{"Gaps or overlaps?"}
+    E["Identify gaps<br/>Missing owner or evidence"]
+    F["Evaluate overlaps<br/>Added value or pure duplication?"]
+    G["Align owners, oracles, and activities"]
+    H["Record actions, deadlines, and closing evidence"]
+    I["Verify scope after adjustments"]
+    J["Update matrix on changes"]
     A --> B --> C --> D
-    D -->|Có| E
-    D -->|Có| F
-    D -->|Không| J
+    D -->|Yes| E
+    D -->|Yes| F
+    D -->|No| J
     E --> G
     F --> G
     G --> H --> I --> J
-    J -. "Thay đổi mới hoặc sự cố" .-> A
+    J -. "New changes or incidents" .-> A
 ~~~
 
-Một lần rà soát có chất lượng phải tạo ra quyết định cụ thể: rủi ro nào cần được kiểm tra, nhóm nào chịu trách nhiệm, phần giao nhau nào cần phối hợp, phần trùng lặp nào được giữ lại hoặc hợp nhất, và bằng chứng nào xác nhận hành động đã hoàn tất. Khi những quyết định này được ghi nhận và cập nhật cùng thay đổi của sản phẩm, các nhóm có thể phối hợp ở ranh giới rõ ràng hơn và giảm nguy cơ bỏ sót chất lượng giữa các phần việc.
+A high-quality review must yield concrete decisions: which risks need testing, which team is accountable, which intersections require coordination, which duplicates are retained or consolidated, and what evidence confirms completion. When these decisions are documented and kept up to date alongside product changes, teams coordinate across clearer boundaries and reduce the chance of quality slipping through the cracks between workstreams.

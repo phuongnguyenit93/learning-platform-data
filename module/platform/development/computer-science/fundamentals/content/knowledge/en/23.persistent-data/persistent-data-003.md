@@ -1,153 +1,153 @@
-# Lưu trực tiếp vào tệp, dùng hệ quản trị cơ sở dữ liệu và tiêu chí lựa chọn
+# Storing Directly in Files, Using a Database Management System, and Selection Criteria
 
-Một ứng dụng học tập cần lưu ghi chú của người dùng. Ban đầu, mỗi ghi chú được ghi thành một tệp JSON: dễ đọc, dễ sao chép, không cần cài đặt dịch vụ nào. Vài tháng sau, ứng dụng có hàng chục nghìn ghi chú, nhiều người cùng sửa, cần tìm theo ngày tạo, phân quyền xem và khôi phục sau khi máy gặp sự cố. Khi ấy, “cứ thêm một tệp nữa” không còn là quyết định hiển nhiên. Nhưng chuyển tất cả sang một máy chủ cơ sở dữ liệu cũng không phải luôn cần thiết: một công cụ dòng lệnh đơn giản có thể hoạt động tốt với vài tệp và một ứng dụng desktop có thể dùng **SQLite** mà không cần chạy máy chủ DB riêng.
+A learning application needs to save user notes. At first, each note is saved as a JSON file: easy to read, easy to copy, no extra service to install. Several months later, the app has tens of thousands of notes, multiple concurrent editors, needs searches by creation date, access permissions, and recovery after machine failures. At that point, "just add another file" is no longer an obvious decision. Yet moving everything onto a database server is not always necessary either: a simple CLI tool may work well with a handful of files, and a desktop app can use **SQLite** without running a separate DB server.
 
-Câu hỏi đúng không phải **“tệp hay cơ sở dữ liệu, cái nào luôn tốt hơn?”** mà là: **dữ liệu cần được bảo vệ, truy cập, cập nhật và vận hành theo hợp đồng nào, trong những điều kiện nào?**
+The right question is not **"files or databases—which is always better?"** but rather: **under what contract and conditions must data be protected, accessed, updated, and operated?**
 
-Bài thuộc chương **Dữ liệu bền vững** của module **COMPUTER_SCIENCE_FUNDAMENTALS**. Chủ đề nối tư duy mô hình hóa thông tin và thuật toán với cách chương trình sử dụng bộ nhớ, hệ điều hành, tệp, cơ sở dữ liệu, mạng, tính đồng thời và những yêu cầu thực tế như hiệu năng, an toàn, sao lưu, khôi phục.
+This lesson belongs to the **Persistent Data** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module. It connects information modeling and algorithmic thinking to how programs use memory, operating systems, files, databases, networks, concurrency, and practical requirements such as performance, safety, backups, and recovery.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **dữ liệu bền vững** khác với biến nằm trong RAM và vì sao `write()` thành công chưa đồng nghĩa dữ liệu đã an toàn trước mọi sự cố.
-2. Phân biệt **tệp do ứng dụng tự quản lý**, **DB nhúng dạng tệp**, **DB server** và **object storage**.
-3. Đánh giá JSON, CSV, JSON Lines và định dạng nhị phân theo cấu trúc, cập nhật, tính tương thích và khả năng truy vấn.
-4. Nhận ra rủi ro của **ghi đè tệp**, thao tác **read–modify–write**, mất cập nhật và hỏng dữ liệu khi crash.
-5. Giải thích mô hình **ghi tệp tạm rồi thay thế nguyên tử**, giới hạn của `rename/replace`, `flush`, `fsync` và tính bền vững.
-6. Mô tả **append-only log**, replay, snapshot, compaction và những vấn đề đồng bộ.
-7. Phân biệt **file API** với **hệ quản trị cơ sở dữ liệu (DBMS)**, các khái niệm schema, khóa, index, query, constraint, transaction.
-8. Sử dụng ví dụ Python + SQLite cho một bài toán có **bất biến dữ liệu**, xử lý transaction và thử nghiệm được.
-9. Hiểu các thuộc tính **ACID**, mức cô lập, WAL, crash recovery và những giới hạn của tính nhất quán.
-10. Lập bảng tiêu chí lựa chọn: quy mô, mẫu truy cập, số writer, đồng thời, yêu cầu truy vấn, latency, RPO/RTO, backup, bảo mật, khả năng mở rộng và chi phí vận hành.
-11. Chọn giải pháp hợp lý cho các tình huống: cấu hình, nhật ký, ghi chú cá nhân, tác vụ offline, đăng ký lớp học, analytics, tệp ảnh/video và hệ nhiều máy.
-12. Thiết kế kế hoạch **chuyển đổi dần** từ tệp sang DB khi nhu cầu thay đổi, không nhầm việc đổi nơi lưu với việc đảm bảo đúng nghiệp vụ.
+1. Explain how **persistent data** differs from variables in RAM and why a successful `write()` does not mean data is safe against every failure.
+2. Distinguish **application-managed files**, **embedded file DBs**, **DB servers**, and **object storage**.
+3. Evaluate JSON, CSV, JSON Lines, and binary formats by structure, updates, compatibility, and queryability.
+4. Recognize the risks of **file overwrites**, **read–modify–write** cycles, lost updates, and crash corruption.
+5. Explain the **write temp file then atomic replace** pattern, limits of `rename/replace`, `flush`, `fsync`, and durability.
+6. Describe **append-only logs**, replay, snapshots, compaction, and synchronization challenges.
+7. Distinguish **file APIs** from a **database management system (DBMS)**, including schemas, keys, indexes, queries, constraints, and transactions.
+8. Use a Python + SQLite example for a problem with **data invariants**, transaction handling, and testability.
+9. Understand **ACID** properties, isolation levels, WAL, crash recovery, and consistency limits.
+10. Build selection criteria covering scale, access patterns, writer count, concurrency, query needs, latency, RPO/RTO, backups, security, scalability, and operational cost.
+11. Choose sensible solutions for scenarios: configurations, logs, personal notes, offline tasks, class enrollment, analytics, image/video files, and multi-machine systems.
+12. Plan a **gradual migration** from files to a DB as needs evolve without confusing switching storage with guaranteeing business correctness.
 
-## 1. “Bền vững” nghĩa là gì?
+## 1. What Does "Persistent" Mean?
 
-Khi chương trình chạy, nó dùng **RAM** để giữ biến, đối tượng, stack và bộ nhớ đệm. RAM thường không giữ nguyên trạng thái của chương trình sau khi tiến trình kết thúc hoặc máy mất điện. **Dữ liệu bền vững (persistent data)** được lưu bằng một cơ chế có thể tồn tại sau vòng đời của tiến trình, ví dụ tệp trên thiết bị lưu trữ hoặc DB.
+While a program runs, it uses **RAM** to hold variables, objects, the stack, and caches. RAM generally does not retain program state after the process exits or the machine loses power. **Persistent data** is stored using a mechanism capable of surviving beyond the process's lifecycle, such as files on a storage device or a DB.
 
 ~~~text
-Ứng dụng đang chạy
+Running application
     |
-    +--- RAM: biến, đối tượng, cache, buffer
+    +--- RAM: variables, objects, caches, buffers
     |
-    +--- Lưu bền: tệp, SQLite, DB server, object storage
+    +--- Persistent storage: files, SQLite, DB server, object storage
               |
-              +--- Đọc lại sau khi ứng dụng khởi động lại
+              +--- Read back after the application restarts
 ~~~
 
-Một dữ liệu được gọi là “đã lưu” có thể mang **nhiều mức cam kết khác nhau**:
+Data described as "saved" can carry **very different levels of commitment**:
 
-- Đã được lưu trong **bộ nhớ của ứng dụng**.
-- Đã được chuyển vào **buffer của hệ điều hành**.
-- Đã được hệ điều hành yêu cầu thiết bị **đồng bộ xuống vùng lưu trữ**.
-- Đã được hệ thống lưu trữ **ghi nhận bền vững theo hợp đồng của nó**.
-- Đã được **nhân bản/sao lưu** đủ để chịu một số loại sự cố.
+- Stored inside **application memory**.
+- Passed into **operating system buffers**.
+- Requested from the OS for the device to **sync down to storage**.
+- Recorded **durably by the storage system under its contract**.
+- **Replicated/backed up** sufficiently to withstand certain failure classes.
 
-Các mức này không tự động đồng nghĩa. Một lệnh `write` trả số byte đã ghi theo API **không phải lời hứa chống mất điện trong mọi hệ thống**.
+These levels are not automatically equivalent. A `write` call returning the byte count written under the API **is not a universal promise against power loss**.
 
-### 1.1. Các loại sự cố cần nêu rõ
+### 1.1. Failure Classes Must Be Stated Explicitly
 
-| Sự cố | Ví dụ | Hậu quả có thể xảy ra |
+| Failure | Example | Possible consequence |
 | --- | --- | --- |
-| Tiến trình crash | Process bị kill, lỗi runtime | Buffer chỉ nằm trong tiến trình có thể mất |
-| OS crash | Kernel panic | Dữ liệu còn trong page cache có thể chưa bền vững |
-| Mất điện | Máy tắt đột ngột | Ghi chưa được thiết bị xác nhận bền vững có thể mất |
-| Thiết bị hỏng | SSD/HDD hỏng hoàn toàn | Có thể mất cả dữ liệu đã fsync nếu không có bản dự phòng |
-| Lỗi logic | Xóa nhầm, cập nhật sai | Lưu trữ vẫn có thể ghi bền **dữ liệu sai** |
-| Tấn công/ransomware | Sửa/xóa dữ liệu trong quyền ứng dụng | Khóa/transaction không tự tạo backup an toàn |
-| Sự cố vùng dữ liệu | Mất máy chủ hoặc cả vùng hạ tầng | Cần bản sao/khôi phục phù hợp yêu cầu |
+| Process crash | Process killed, runtime error | Buffers living only in the process may be lost |
+| OS crash | Kernel panic | Data still in page cache may not yet be durable |
+| Power loss | Sudden shutdown | Writes not durably acknowledged by the device may be lost |
+| Hardware failure | Total SSD/HDD failure | Even fsynced data may be lost without redundant copies |
+| Logic bug | Accidental delete, bad update | Storage may still durably persist **wrong data** |
+| Attack / ransomware | Modified/deleted data within app permissions | Locks/transactions do not automatically create safe backups |
+| Zone/datacenter outage | Host or full region lost | Requires replicas/recovery matching requirements |
 
-**Bền vững là một hợp đồng có phạm vi lỗi**, không phải nhãn “không bao giờ mất dữ liệu”.
+**Persistence is a contract with a failure scope**, not a blanket label of "never loses data."
 
-### 1.2. Tính đúng và tính bền vững khác nhau
+### 1.2. Correctness and Durability Are Different
 
-Giả sử ứng dụng ghi bền:
+Suppose an application durably writes:
 
 ~~~json
 {"available": 0, "confirmed_orders": 2, "initial_stock": 1}
 ~~~
 
-Các byte này có thể tồn tại qua restart nhưng **vi phạm bất biến** một suất học chỉ được xác nhận một lần. Bền vững không chữa được race condition hoặc lỗi nghiệp vụ.
+These bytes may survive restarts yet **violate the invariant** that a seat may only be confirmed once. Durability cannot fix race conditions or business bugs.
 
-## 2. Lưu vào tệp và dùng DBMS không phải hai thế giới tách biệt tuyệt đối
+## 2. Storing in Files and Using a DBMS Are Not Two Totally Separate Worlds
 
-**Tệp** là đối tượng lưu trữ mà chương trình đọc/ghi qua API hệ điều hành hoặc dịch vụ lưu trữ. **DBMS** là phần mềm quản lý dữ liệu, cung cấp những giao diện và cơ chế như truy vấn, transaction, index, ràng buộc hoặc kiểm soát truy cập tùy loại.
+A **file** is a storage object that programs read/write via OS or storage-service APIs. A **DBMS** is software managing data, offering interfaces and mechanisms such as queries, transactions, indexes, constraints, or access control depending on type.
 
-Nhiều DBMS **cũng lưu các trang dữ liệu và log vào tệp** trên đĩa hoặc lớp lưu trữ khác. Vậy sự khác biệt trọng yếu là **ai chịu trách nhiệm quản lý cấu trúc, truy vấn, đồng thời và phục hồi**:
+Many DBMSs **also store data pages and logs inside files** on disk or another storage layer. The key distinction is **who is responsible for managing structure, queries, concurrency, and recovery**:
 
-- **Tệp ứng dụng:** lập trình viên tự quyết định encoding, định dạng, cách tìm kiếm, sửa, khóa, recovery.
-- **DB nhúng:** thư viện DBMS nằm trong tiến trình ứng dụng và quản lý cấu trúc/transaction/index; ví dụ **SQLite**, thường dùng một tệp DB chính cùng những tệp phụ tùy chế độ.
-- **DB server:** dịch vụ độc lập quản lý nhiều kết nối/client; ví dụ hệ quan hệ như **PostgreSQL**, hoặc những loại DBMS khác với hợp đồng riêng.
-- **Object storage:** cung cấp API thao tác object/blob và metadata, không nhất thiết hỗ trợ truy vấn quan hệ hoặc transaction nhiều object như RDBMS.
+- **Application files:** the programmer directly manages encoding, formatting, search, updates, locking, and recovery.
+- **Embedded DB:** a DBMS library lives inside the application process and manages structures/transactions/indexes; e.g., **SQLite**, usually using one main DB file plus auxiliary files depending on mode.
+- **DB server:** an independent service managing multiple connections/clients; e.g., relational systems like **PostgreSQL**, or other DBMS families with their own contracts.
+- **Object storage:** offers APIs for objects/blobs and metadata, without necessarily supporting relational queries or multi-object transactions like an RDBMS.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng cần lưu dữ liệu"] --> B{"Ai quản lý cấu trúc và transaction?"}
-    B -->|"Ứng dụng tự thực hiện"| F["Tệp JSON/CSV/JSONL/binary"]
-    B -->|"Thư viện DB nhúng"| E["SQLite và DB engine cục bộ"]
-    B -->|"DBMS server"| D["PostgreSQL hoặc DB server"]
-    B -->|"Dịch vụ object"| O["Object storage: ảnh, video, blob"]
-    F --> L["Lưu trữ bền theo hợp đồng FS/OS"]
+    A["Application needs to store data"] --> B{"Who manages structure and transactions?"}
+    B -->|"Application manages directly"| F["JSON/CSV/JSONL/binary files"]
+    B -->|"Embedded DB library"| E["SQLite and local DB engines"]
+    B -->|"DBMS server"| D["PostgreSQL or DB server"]
+    B -->|"Object service"| O["Object storage: images, videos, blobs"]
+    F --> L["Durable storage per FS/OS contract"]
     E --> L
-    D --> S["Lưu trữ được DB server quản lý"]
-    O --> C["Lưu trữ dịch vụ, API và chính sách riêng"]
+    D --> S["Storage managed by DB server"]
+    O --> C["Service storage, APIs, and own policies"]
 ~~~
 
-### 2.1. Không đồng nhất “SQLite là tệp” với “tự sửa tệp SQLite”
+### 2.1. Do Not Equate "SQLite Is a File" with "Directly Editing the SQLite File"
 
-SQLite dùng định dạng tệp DB nhưng cung cấp **SQL, transaction, chỉ mục, kiểm soát đồng thời và cơ chế khôi phục**. Ứng dụng nên đi qua **API SQLite**, không tùy tiện sửa byte trong file `.db` như sửa JSON.
+SQLite uses a DB file format while providing **SQL, transactions, indexes, concurrency control, and recovery mechanisms**. Applications should go through the **SQLite API**, never arbitrarily edit bytes inside a `.db` file like editing JSON.
 
-### 2.2. Không đồng nhất “DBMS” với “SQL server”
+### 2.2. Do Not Equate "DBMS" with "SQL Server"
 
-Ngoài DB quan hệ còn có hệ key–value, document, graph, time-series, columnar/analytics và nhiều mô hình khác. Các hệ này có **đánh đổi về transaction, truy vấn, tính nhất quán, vận hành** khác nhau.
+Beyond relational DBs exist key–value, document, graph, time-series, columnar/analytics stores, and more. Each brings different **trade-offs in transactions, querying, consistency, and operations**.
 
-Trong bài, SQLite/PostgreSQL thường được dùng để minh họa **DB quan hệ**; mọi khái niệm cần được kiểm tra theo **DBMS và cấu hình cụ thể**.
+In this lesson, SQLite/PostgreSQL commonly illustrate **relational DBs**; check every concept against your **specific DBMS and configuration**.
 
-## 3. Trước khi chọn nơi lưu: viết hợp đồng dữ liệu
+## 3. Before Choosing Storage: Write a Data Contract
 
-Thay vì bắt đầu bằng câu “cài PostgreSQL hay ghi JSON?”, hãy hỏi:
+Instead of starting with "install PostgreSQL or write JSON?", ask:
 
-1. **Đơn vị dữ liệu** là gì? Một record học viên, một log event, một ảnh hay một snapshot?
-2. **Vòng đời:** cần sống sau một lần chạy, nhiều năm hay có chính sách xóa?
-3. **Đường đọc:** thường đọc toàn bộ hay tìm một record theo khóa?
-4. **Đường ghi:** append liên tục, cập nhật ít trường, thay cả tệp hay xóa?
-5. **Số writer:** một tiến trình, nhiều luồng, nhiều process hay nhiều server?
-6. **Bất biến:** dữ liệu nào phải được cập nhật như một đơn vị?
-7. **Mức mất dữ liệu chấp nhận được:** mất vài giây log có được không, hay một giao dịch đã xác nhận tuyệt đối không được bỏ qua theo hợp đồng?
-8. **Khôi phục:** cần phục hồi trong bao lâu, từ nguồn nào và kiểm tra ra sao?
-9. **Truy vấn:** tìm, lọc, join, aggregate, full-text hoặc phân tích?
-10. **Quyền:** ai được đọc/ghi, có audit và mã hóa không?
-11. **Triển khai:** offline trên một laptop, một server hay nhiều máy qua Internet?
-12. **Chi phí:** thời gian phát triển, RAM/CPU, dung lượng, dịch vụ vận hành và on-call?
+1. What is the **unit of data**? A student record, a log event, an image, or a snapshot?
+2. **Lifecycle:** must it outlive one run, last years, or have a deletion policy?
+3. **Read path:** usually read in full, or look up one record by key?
+4. **Write path:** continuous append, small field updates, whole-file replacement, or deletes?
+5. **Writers:** one process, multiple threads, multiple processes, or multiple servers?
+6. **Invariants:** which pieces of data must update as a single unit?
+7. **Acceptable data loss:** can a few seconds of logs be lost, or must an acknowledged transaction never be dropped per contract?
+8. **Recovery:** within what time, from which source, and how is it verified?
+9. **Queries:** lookup, filtering, joins, aggregation, full-text, or analytics?
+10. **Permissions:** who reads/writes, and are auditing and encryption required?
+11. **Deployment:** offline on one laptop, one server, or distributed over the Internet?
+12. **Costs:** development time, RAM/CPU, storage space, operational services, and on-call effort?
 
-### 3.1. Hai bài toán đều gọi là “lưu ghi chú”, nhưng khác nhau
+### 3.1. Two Problems Both Called "Saving Notes," Yet Different
 
-| Yêu cầu | Ghi chú cho một người trên một máy | Ghi chú cộng tác trên dịch vụ web |
+| Requirement | Single-user notes on one machine | Collaborative notes on a web service |
 | --- | --- | --- |
-| Số người sửa | Thường một | Nhiều người và nhiều API instance |
-| Offline | Quan trọng | Có thể có đồng bộ nhiều thiết bị |
-| Cách đọc | Đọc tập tệp nhỏ | Tìm theo user, quyền, tag, thời điểm |
-| Tính nhất quán | Một tiến trình quản lý | Phối hợp transaction và xung đột |
-| Phục hồi | Bản backup của người dùng | Restore/quy trình vận hành có kiểm chứng |
-| Lựa chọn gợi ý | Tệp hoặc SQLite | DBMS phù hợp, có thể kết hợp object storage |
+| Concurrent editors | Typically one | Many users and multiple API instances |
+| Offline support | Important | May need multi-device synchronization |
+| Read pattern | Reading small file sets | Query by user, permissions, tags, timestamps |
+| Consistency | Managed by one process | Coordinate transactions and conflicts |
+| Recovery | User's backup copy | Verified operational restore procedures |
+| Suggested choice | Files or SQLite | Suitable DBMS, possibly paired with object storage |
 
-**Tên nghiệp vụ giống nhau không dẫn tới cùng đáp án kỹ thuật.**
+**Identical business names do not lead to identical technical answers.**
 
-## 4. Những định dạng phổ biến khi lưu trực tiếp vào tệp
+## 4. Common Formats When Storing Directly in Files
 
-| Định dạng | Thế mạnh | Điểm cần quản lý |
+| Format | Strengths | Areas to manage |
 | --- | --- | --- |
-| **Plain text** | Dễ xem, phù hợp cấu hình/ghi chú | Encoding, quy tắc escape, thiếu cấu trúc nghiêm ngặt |
-| **JSON** | Object/list, phổ biến qua API | Không có kiểu thời gian/decimal mặc định; cập nhật một trường thường phải viết lại cấu trúc |
-| **CSV** | Dữ liệu bảng phẳng, import/export | Dấu phân cách, quoting, newline, schema/kiểu và encoding |
-| **JSON Lines / NDJSON** | Mỗi dòng một JSON value; tiện append event | Phải quy định newline, partial line, replay/dedup |
-| **Binary tự định nghĩa** | Có thể nhỏ/nhanh trong workload phù hợp | Endianness, version, parser, tương thích |
-| **Parquet/columnar file** | Hữu ích cho analytics quét cột và nén | Không phải mặc định tối ưu cho sửa từng giao dịch nhỏ |
-| **SQLite database file** | SQL/index/transaction, triển khai cục bộ đơn giản | Không nên sửa byte trực tiếp; cần backup đúng API và cấu hình |
+| **Plain text** | Readable; fits configs/notes | Encoding, escaping rules, lacks strict structure |
+| **JSON** | Objects/lists; ubiquitous over APIs | No native datetime/decimal; updating one field often rewrites the structure |
+| **CSV** | Flat tabular data; import/export | Delimiters, quoting, newlines, schema/types, and encoding |
+| **JSON Lines / NDJSON** | One JSON value per line; easy event append | Must handle newlines, partial lines, replay/dedup |
+| **Custom binary** | Compact/fast for fitting workloads | Endianness, versions, parsers, compatibility |
+| **Parquet/columnar files** | Great for columnar scans and compression | Not ideal by default for tiny transactional edits |
+| **SQLite database file** | SQL/indexes/transactions; simple local deploy | Never edit raw bytes directly; use proper backup APIs and config |
 
-### 4.1. JSON cho snapshot nhỏ
+### 4.1. JSON for Small Snapshots
 
 ~~~json
 {
@@ -159,16 +159,16 @@ Thay vì bắt đầu bằng câu “cài PostgreSQL hay ghi JSON?”, hãy hỏ
 }
 ~~~
 
-JSON thích hợp khi một object có thể được **đọc và ghi như một đơn vị**, số lượng ít hoặc việc đọc cả file không tốn kém.
+JSON fits when an object can be **read and written as a unit**, counts are modest, or reading the whole file is inexpensive.
 
-Lưu ý:
+Notes:
 
-- String thời gian là **quy ước ứng dụng**, không phải kiểu datetime tiêu chuẩn của JSON.
-- Decimal tiền tệ không nên tự tin chuyển qua JSON number nhị phân floating-point nếu cần chính xác tuyệt đối.
-- `null` và field vắng mặt có thể có nghĩa khác nhau trong schema.
-- Parser phải có giới hạn kích thước/độ sâu cho dữ liệu không tin cậy.
+- Timestamp strings are an **application convention**, not a standard JSON datetime type.
+- Currency decimals should not casually pass through binary floating-point JSON numbers when exact precision is needed.
+- `null` and an absent field can mean different things in a schema.
+- Parsers must enforce size/depth limits on untrusted inputs.
 
-### 4.2. CSV cho bảng dữ liệu phẳng
+### 4.2. CSV for Flat Tabular Data
 
 ~~~csv
 student_id,course_id,completed
@@ -176,9 +176,9 @@ SV001,CS101,true
 SV002,CS101,false
 ~~~
 
-CSV có thể phù hợp export/import. Nhưng phần mềm phải thống nhất **header, dialect, quoting, separator, newline, encoding và cách ánh xạ kiểu**. Không thể kết luận giá trị chuỗi `"true"` đã thành Boolean trong mọi công cụ.
+CSV works well for export/import. Still, software must agree on **headers, dialects, quoting, separators, newlines, encoding, and type mapping**. Never assume the string `"true"` turns into a Boolean across every tool.
 
-### 4.3. JSON Lines để append
+### 4.3. JSON Lines for Appends
 
 ~~~jsonl
 {"event_id":"e1","type":"lesson_completed","student":"SV001"}
@@ -186,108 +186,108 @@ CSV có thể phù hợp export/import. Nhưng phần mềm phải thống nhấ
 {"event_id":"e3","type":"badge_issued","student":"SV001"}
 ~~~
 
-Mỗi dòng là một record. Khi phần mềm chỉ **thêm event mới**, JSONL tránh phải đọc/viết lại một JSON array lớn sau mỗi event; đổi lại phải nghĩ tới **dòng bị ghi dở, nhiều writer, trùng event, replay và compaction**.
+Each line is one record. When software only **appends new events**, JSONL avoids re-reading/rewriting a huge JSON array per event; in return, plan for **partial trailing lines, multiple writers, duplicate events, replay, and compaction**.
 
-## 5. Cách chương trình đọc và ghi tệp
+## 5. How Programs Read and Write Files
 
-Ở mức khái niệm, chuỗi thường gặp:
+Conceptually, the typical pipeline:
 
 ~~~text
-object trong RAM
-    -> serialize thành bytes
-    -> write() qua runtime/OS
-    -> buffer của OS hoặc thiết bị
+object in RAM
+    -> serialize to bytes
+    -> write() through runtime/OS
+    -> OS or device buffers
     -> storage
 
-đọc lại:
+reading back:
 storage
-    -> read() trả bytes
-    -> decode và parse
+    -> read() returns bytes
+    -> decode and parse
     -> validate
-    -> object trong RAM
+    -> object in RAM
 ~~~
 
-### 5.1. Encoding không phải serialization
+### 5.1. Encoding Is Not Serialization
 
-- **Encoding** như UTF-8 chuyển ký tự thành byte theo chuẩn.
-- **Serialization** như JSON chuyển một cấu trúc dữ liệu thành biểu diễn có quy tắc; sau đó có thể encode thành UTF-8.
+- **Encoding** (like UTF-8) converts characters into bytes under a standard.
+- **Serialization** (like JSON) converts a data structure into a rule-governed representation, which can then be UTF-8 encoded.
 
-Không phải mọi byte sequence là UTF-8 hợp lệ; không phải mọi chuỗi UTF-8 hợp lệ là JSON hợp lệ; và không phải mọi JSON hợp lệ thỏa schema nghiệp vụ.
+Not every byte sequence is valid UTF-8; not every valid UTF-8 string is valid JSON; and not every valid JSON satisfies the business schema.
 
-### 5.2. Chọn chế độ mở file đúng
+### 5.2. Choosing the Right Open Mode
 
-Trong Python:
+In Python:
 
 ~~~python
-# Đọc văn bản với encoding rõ ràng.
+# Read text with explicit encoding.
 with open("settings.json", "r", encoding="utf-8") as file:
     text = file.read()
 
-# Ghi thay thế nội dung toàn bộ file.
+# Overwrite entire file content.
 with open("settings.json", "w", encoding="utf-8") as file:
     file.write('{"theme":"dark"}')
 
-# Append theo chế độ văn bản.
+# Append in text mode.
 with open("events.jsonl", "a", encoding="utf-8") as file:
     file.write('{"event_id":"e1"}\n')
 ~~~
 
-Mẫu `open(..., "w")` có thể **truncate file ngay khi mở thành công**. Nếu tiến trình crash ở giữa lần ghi, file có thể **mất bản cũ và chứa một phần bản mới**. Đối với dữ liệu quan trọng, không nên dùng `"w"` như bằng chứng ghi nguyên tử.
+`open(..., "w")` can **truncate the file immediately upon opening**. If the process crashes mid-write, the file may **lose the old version and hold only part of the new one**. For critical data, never treat `"w"` as an atomic write.
 
-### 5.3. File handle là tài nguyên cần đóng
+### 5.3. File Handles Are Resources Requiring Closure
 
-`with open(...)` đóng file handle khi rời block, kể cả khi có exception. Nhưng **đóng file** và **durable commit** là hai khái niệm khác nhau. Đối với yêu cầu chống crash/mất điện cần đánh giá `flush`, `fsync`, journaling/transaction hoặc những API phù hợp.
+`with open(...)` closes the file handle upon exiting the block, even on exceptions. Yet **closing a file** and **durable commit** are two different concepts. Crash/power-loss guarantees require evaluating `flush`, `fsync`, journaling/transactions, or matching APIs.
 
-## 6. Ghi đè tệp nguy hiểm ở đâu?
+## 6. Where Is Overwriting Files Dangerous?
 
-Ban đầu file:
+Initial file:
 
 ~~~json
 {"credits": 100, "history": []}
 ~~~
 
-Ứng dụng muốn ghi:
+Application wants to write:
 
 ~~~json
 {"credits": 90, "history": [{"spent": 10}]}
 ~~~
 
-Nếu mở với `"w"`, file cũ có thể bị truncate. Các thời điểm crash đáng chú ý:
+If opened with `"w"`, the old file can be truncated. Notable crash points:
 
 ~~~text
-t0: Bản cũ hoàn chỉnh
-t1: File được mở để ghi, có thể bị truncate
-t2: Mới ghi 18 byte của JSON mới
-t3: Process crash
-t4: Khởi động lại, file có thể không parse được
+t0: Complete old version
+t1: File opened for writing, possibly truncated
+t2: Only 18 bytes of new JSON written
+t3: Process crashes
+t4: On restart, file fails to parse
 ~~~
 
-Với một công cụ demo có thể chấp nhận viết lại file và mất vài ký tự. Với trạng thái tài chính hoặc kết quả học tập cần khôi phục, đây là rủi ro nghiêm trọng.
+For a toy demo, rewriting and losing a few characters might be acceptable. For financial balances or recoverable learning progress, it is a severe hazard.
 
-### 6.1. Cách tiếp cận: tạo tệp tạm và thay thế
+### 6.1. Approach: Write a Temporary File and Replace
 
-Một mô hình thường dùng:
+A common pattern:
 
 ~~~mermaid
 flowchart TD
-    O["data.json hiện tại"] --> T["Ghi snapshot mới vào temporary file cùng thư mục"]
-    T --> F["Flush và yêu cầu đồng bộ nội dung"]
-    F --> R["Thay thế đường dẫn đích bằng thao tác atomic nếu FS hỗ trợ"]
-    R --> D["Đồng bộ metadata/thư mục khi cần và có API phù hợp"]
-    D --> N["Lần đọc mới nhìn thấy bản cũ hoặc bản mới"]
+    O["Current data.json"] --> T["Write new snapshot to temp file in same directory"]
+    T --> F["Flush and request content synchronization"]
+    F --> R["Replace target path atomically if FS supports it"]
+    R --> D["Sync directory/metadata when needed and supported by API"]
+    D --> N["New reads observe either old version or new version"]
 ~~~
 
-Mục tiêu là tránh để reader bình thường thấy file đích được ghi **nửa chừng**, trong những giới hạn mà hệ điều hành/filesystem cung cấp.
+The goal is preventing ordinary readers from seeing a **half-written** target file within the limits the OS/filesystem provides.
 
-### 6.2. Atomic replacement khác durability
+### 6.2. Atomic Replacement Differs from Durability
 
-Một thao tác replace/rename có thể đảm bảo **tính nguyên tử khi đổi tên** trong điều kiện phù hợp, nhưng **không tự đảm bảo** dữ liệu và tên file sống qua mất điện. Để đạt hợp đồng durability còn có thể cần đồng bộ **nội dung tệp và thư mục chứa nó**, tùy OS/filesystem/thiết bị.
+A replace/rename operation can guarantee **atomicity of swapping the name** under right conditions, yet **does not automatically ensure** data and filename survive power loss. Achieving durability contracts may require syncing **both file contents and the parent directory**, depending on OS/filesystem/hardware.
 
-Không được khẳng định `os.replace` bảo vệ khỏi **mọi sự cố**, mọi network filesystem hay mọi thiết bị lưu trữ.
+Never claim `os.replace` protects against **all failures**, every network filesystem, or every storage device.
 
-## 7. Ví dụ Python: ghi snapshot JSON qua tệp tạm
+## 7. Python Example: Writing a JSON Snapshot via a Temporary File
 
-Ví dụ dưới đây tập trung vào **một writer** ghi một snapshot đầy đủ trên filesystem hỗ trợ thay thế tên tệp phù hợp. Đây không phải giải pháp tổng quát cho multi-writer, DB transaction hoặc mọi loại lỗi phần cứng.
+The example below focuses on a **single writer** saving a complete snapshot on a filesystem supporting proper filename replacement. It is not a universal solution for multi-writers, DB transactions, or all hardware failures.
 
 ~~~python
 import json
@@ -300,7 +300,7 @@ def write_json_snapshot(path: Path, value: object) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Serialize trước khi đụng vào đích để phát hiện lỗi encode sớm.
+    # Serialize before touching the target to catch encoding errors early.
     payload = (
         json.dumps(
             value,
@@ -313,7 +313,7 @@ def write_json_snapshot(path: Path, value: object) -> None:
 
     temporary_path = None
     try:
-        # File tạm ở CÙNG thư mục để tránh lỗi đổi filesystem.
+        # Temp file in the SAME directory to avoid cross-filesystem rename errors.
         with tempfile.NamedTemporaryFile(
             mode="wb",
             dir=path.parent,
@@ -326,7 +326,7 @@ def write_json_snapshot(path: Path, value: object) -> None:
             tmp.flush()
             os.fsync(tmp.fileno())
 
-        # Thay thế namespace đích; không giải quyết multi-writer.
+        # Replace target namespace entry; does not coordinate multiple writers.
         os.replace(temporary_path, path)
         temporary_path = None
     finally:
@@ -337,38 +337,38 @@ def write_json_snapshot(path: Path, value: object) -> None:
                 pass
 ~~~
 
-### 7.1. Giải thích từng bước
+### 7.1. Step-by-Step Explanation
 
-1. **Serialize trước** khi ghi để một object không chuyển thành JSON không làm ảnh hưởng file cũ.
-2. Tạo **tệp tạm cùng thư mục**, tránh rename xuyên filesystem vốn có semantics khác.
-3. Ghi **toàn bộ payload** qua thao tác file nhị phân.
-4. `flush()` đẩy buffer của Python xuống lớp tiếp theo; `os.fsync()` yêu cầu OS đồng bộ nội dung tệp theo khả năng nền tảng.
-5. `os.replace` đổi file đích sau khi file tạm đã hoàn chỉnh.
-6. Nếu bước trước replace thất bại, giữ bản cũ và thử dọn tệp tạm.
+1. **Serialize first** before writing so an un-serializable object never harms the existing file.
+2. Create the **temp file in the same directory**, avoiding cross-filesystem renames with different semantics.
+3. Write the **entire payload** via binary file operations.
+4. `flush()` pushes Python's buffer downward; `os.fsync()` asks the OS to sync file contents per platform capabilities.
+5. `os.replace` swaps in the temp file once complete.
+6. If any step before replace fails, preserve the old file and try cleaning up the temp file.
 
-### 7.2. Ví dụ này chưa đủ cho crash durability nghiêm ngặt
+### 7.2. This Example Is Not Enough for Strict Crash Durability
 
-Một số hệ POSIX/filesystem yêu cầu **fsync thư mục sau rename** để tăng bảo đảm tên file mới tồn tại sau mất điện. Cách mở và fsync directory không portable giữa mọi OS; cần viết và thử theo nền tảng mục tiêu, hoặc dùng thư viện được kiểm chứng.
+Some POSIX systems/filesystems require **directory `fsync` after rename** to strengthen survival of the new filename after power loss. Opening and fsyncing directories is not portable across all OSes; implement and test for your target platform or use proven libraries.
 
-Thêm nữa:
+In addition:
 
-- Nếu `os.replace` báo lỗi sau khi có thay đổi không chắc chắn, caller phải kiểm tra trạng thái.
-- Thiết bị lưu trữ có thể không thực hiện mọi cam kết vật lý như phần mềm giả định.
-- Reader đang giữ file handle cũ có thể tiếp tục đọc bản cũ trên một số hệ thống.
-- Permission/ACL của file mới có thể khác file cũ; ứng dụng phải xét.
-- `path.parent.mkdir` cũng tác động tới directory metadata với các yêu cầu bền vững riêng.
+- If `os.replace` errors after uncertain state changes, the caller must inspect state.
+- Hardware storage may not honor every physical flush contract software assumes.
+- Readers still holding an old open file handle may continue reading the old version on some systems.
+- Permissions/ACLs on the new file may differ from the old file; handle intentionally.
+- `path.parent.mkdir` also modifies directory metadata with its own durability considerations.
 
-**Mẫu này minh họa tính nguyên tử khi thay snapshot**, không phải bằng chứng đã hoàn tất review về độ bền trên mọi nền tảng.
+**This pattern illustrates snapshot replacement atomicity**, not a complete durability sign-off across every platform.
 
-### 7.3. Hạn chế khi có nhiều writer
+### 7.3. Limitations Under Multiple Writers
 
-Giả sử A và B cùng đọc snapshot version=1; A ghi version=2A bằng replace; B ghi version=2B bằng replace. Cả hai replace có thể hoàn chỉnh, nhưng **kết quả của A bị B ghi đè**. Đây là **lost update** dù không có file JSON hỏng.
+Suppose A and B both read snapshot version=1; A writes version=2A via replace; B writes version=2B via replace. Both replacements succeed cleanly, yet **A's result is overwritten by B**. This is a **lost update** with zero corrupt JSON files.
 
-Giải pháp cần quản lý **sở hữu writer, file locking đúng hệ hoặc version/CAS tại lớp lưu trữ**; một `os.replace` riêng lẻ không biến chuỗi read–modify–write thành transaction nhiều writer.
+Solving it requires **writer ownership, OS-appropriate file locking, or version/CAS checks at the storage tier**; a single `os.replace` does not turn read–modify–write into a multi-writer transaction.
 
-## 8. Append-only log: không sửa snapshot mỗi lần
+## 8. Append-Only Log: Not Rewriting the Snapshot Every Time
 
-Thay vì viết lại file lớn, một ứng dụng có thể **append các sự kiện**:
+Instead of rewriting a large file, an application can **append events**:
 
 ~~~jsonl
 {"id":"e1","type":"course_created","course":"CS101"}
@@ -376,16 +376,16 @@ Thay vì viết lại file lớn, một ứng dụng có thể **append các s�
 {"id":"e3","type":"student_enrolled","course":"CS101","student":"SV002"}
 ~~~
 
-Khi khởi động lại, ứng dụng có thể **replay** các event để dựng trạng thái:
+On restart, the application can **replay** events to rebuild state:
 
 ~~~text
 initial state = empty
-  apply e1 -> CS101 tồn tại
-  apply e2 -> SV001 được đăng ký
-  apply e3 -> SV002 được đăng ký
+  apply e1 -> CS101 exists
+  apply e2 -> SV001 enrolled
+  apply e3 -> SV002 enrolled
 ~~~
 
-### 8.1. Mẫu append theo dòng
+### 8.1. Line-by-Line Append Pattern
 
 ~~~python
 import json
@@ -398,71 +398,71 @@ def append_event(file_path: str, event: dict) -> None:
     with open(file_path, "a", encoding="utf-8", newline="\n") as file:
         file.write(line)
         file.flush()
-        # Nếu cần durability mạnh hơn, phải áp chính sách fsync phù hợp.
+        # If stronger durability is needed, apply an appropriate fsync policy.
 ~~~
 
-**Không mặc định append một dòng JSON qua text stream là nguyên tử dưới nhiều writer/process.** Dữ liệu có thể bị xen kẽ, thiếu dòng hoặc mới nằm trong OS cache theo filesystem, chế độ mở và phương thức buffer.
+**Never assume appending a JSON line via a text stream is atomic across multiple writers/processes.** Lines can interleave, truncate, or linger in OS caches depending on filesystem, open flags, and buffering.
 
-### 8.2. Partial record và phục hồi
+### 8.2. Partial Records and Recovery
 
-Nếu tệp kết thúc bằng:
+If the file ends with:
 
 ~~~text
 {"id":"e1","type":"created"}
 {"id":"e2","type":"enrol
 ~~~
 
-Record cuối **không hoàn chỉnh**. Chính sách phục hồi cần xác định:
+The final record is **incomplete**. Recovery policy must determine:
 
-- Cắt bỏ phần đuôi chưa được commit một cách an toàn?
-- Từ chối khởi động và yêu cầu khôi phục?
-- Dựa vào checksum/length/transaction marker?
-- Có snapshot hoặc nguồn sự thật khác để đối chiếu không?
+- Safely truncate the uncommitted tail?
+- Refuse startup and demand recovery?
+- Validate via checksums/lengths/transaction markers?
+- Cross-check against a snapshot or another source of truth?
 
-**Đừng cứ parse bỏ qua mọi dòng lỗi**: một dòng lỗi ở giữa tệp có thể báo corruption, không chỉ là cuối tệp bị cắt.
+**Never silently ignore all malformed lines**: a corrupt line in the middle of the file signals corruption, not a truncated tail.
 
-### 8.3. Snapshot và compaction
+### 8.3. Snapshots and Compaction
 
-Replay một triệu event có thể tốn thời gian. Một thiết kế có thể:
+Replaying a million events can take too long. A design can:
 
-1. Ghi **snapshot** trạng thái tại event sequence N.
-2. Ghi log sau N.
-3. Khi khởi động: đọc snapshot, rồi replay phần log mới.
-4. **Compaction** để giảm kích thước, theo quy tắc bảo tồn các event cần cho audit hoặc khôi phục.
+1. Write a state **snapshot** at event sequence N.
+2. Append logs after N.
+3. On startup: load the snapshot, then replay subsequent logs.
+4. **Compact** older logs to save space while obeying rules preserving events required for auditing or recovery.
 
-Không được xóa log trước khi snapshot được ghi/commit bền vững theo hợp đồng; crash giữa lúc compaction có thể làm mất khả năng dựng lại trạng thái.
+Never delete old logs before the snapshot is durably written/committed per contract; crashing mid-compaction destroys the ability to rebuild state.
 
-## 9. Đọc tệp đúng không chỉ là parse thành công
+## 9. Reading Files Correctly Is More Than Parsing Successfully
 
-Một tệp JSON có thể hợp cú pháp nhưng chứa **dữ liệu sai schema, sai miền giá trị hoặc thiếu khóa**:
+A JSON file can be syntactically valid yet hold **schema violations, out-of-range values, or missing keys**:
 
 ~~~json
 {"student_id": "", "score": -900, "completed": "yes"}
 ~~~
 
-Đọc JSON thành `dict` thành công không chứng minh `score >= 0`, `student_id` hợp lệ hoặc `completed` là Boolean.
+Parsing JSON into a `dict` does not prove `score >= 0`, `student_id` is valid, or `completed` is Boolean.
 
-### 9.1. Kiểm tra schema ở ranh giới
+### 9.1. Validating Schemas at Boundaries
 
 ~~~python
 def validate_progress(record: object) -> dict:
     if not isinstance(record, dict):
-        raise ValueError("Record phải là object")
+        raise ValueError("Record must be an object")
     student_id = record.get("student_id")
     score = record.get("score")
     completed = record.get("completed")
     if not isinstance(student_id, str) or not student_id:
-        raise ValueError("student_id không hợp lệ")
+        raise ValueError("Invalid student_id")
     if type(score) is not int or not (0 <= score <= 100):
-        raise ValueError("score phải là số nguyên từ 0 đến 100")
+        raise ValueError("score must be an integer from 0 to 100")
     if type(completed) is not bool:
-        raise ValueError("completed phải là Boolean")
+        raise ValueError("completed must be Boolean")
     return record
 ~~~
 
-Chọn `type(score) is int` vì `bool` là một kiểu con của `int` trong Python; `True` không nên được chấp nhận là `score=1` theo hợp đồng này.
+Using `type(score) is int` is deliberate because `bool` subclasses `int` in Python; `True` must not pass as `score=1` under this contract.
 
-### 9.2. Version hóa định dạng
+### 9.2. Versioning Formats
 
 ~~~json
 {
@@ -473,15 +473,15 @@ Chọn `type(score) is int` vì `bool` là một kiểu con của `int` trong Py
 }
 ~~~
 
-Nếu bản cũ dùng `score` còn bản mới dùng `score_points`, chương trình cần chiến lược **migration và compatibility**. Đừng chỉ đổi field trong mã rồi cho rằng file của mọi người dùng tự cập nhật.
+If older versions used `score` while newer ones use `score_points`, the program needs a **migration and compatibility** strategy. Never rename a field in code assuming everyone's saved files magically update themselves.
 
-### 9.3. Đọc dữ liệu không tin cậy
+### 9.3. Reading Untrusted Data
 
-Không **unpickle** dữ liệu từ nguồn không tin cậy bằng cơ chế Python `pickle` hoặc các định dạng có khả năng dựng object/thực thi hành vi nguy hiểm. Với JSON cũng phải đặt giới hạn kích thước/độ sâu và kiểm tra đầu vào.
+Never **unpickle** untrusted inputs using Python's `pickle` or formats capable of constructing arbitrary objects or executing unsafe code. Even for JSON, enforce size/depth limits and validate inputs.
 
-## 10. Cập nhật tệp và truy vấn: độ phức tạp có thể trở thành chi phí
+## 10. Updating Files and Querying: Complexity Can Become Cost
 
-Giả sử lưu N học viên trong một file JSON array. Muốn tìm học viên theo `student_id`:
+Suppose N students are saved in a JSON array file. To look up by `student_id`:
 
 ~~~python
 def find_student(students: list[dict], target: str):
@@ -491,48 +491,48 @@ def find_student(students: list[dict], target: str):
     return None
 ~~~
 
-Trong cách cài đặt này, tìm kiếm tuyến tính cần **O(N)** lần xét record trong trường hợp xấu. Nếu cần cập nhật một record và ghi lại toàn bộ JSON array, chi phí đọc/viết **có thể tỷ lệ với kích thước file**, chưa tính parse/serialize.
+In this implementation, linear search costs **O(N)** record inspections in the worst case. Updating one record and rewriting the entire JSON array incurs read/write costs **proportional to total file size**, plus parsing/serialization overhead.
 
-### 10.1. Không phải file luôn O(N)
+### 10.1. Files Are Not Always O(N)
 
-File nhị phân có **offset/index do ứng dụng tự xây**, key–value store hoặc tổ chức log + index có thể giảm chi phí tìm kiếm. Nhưng khi tự xây **index, transaction, locking, recovery**, ứng dụng đang tái tạo những phần việc mà DBMS được thiết kế để giải quyết.
+Binary files with **custom offsets/indexes**, key–value stores, or log + index layouts can reduce search cost. However, once an application builds its own **indexes, transactions, locks, and recovery**, it is reinventing the machinery a DBMS was built to provide.
 
-### 10.2. Index cũng có chi phí
+### 10.2. Indexes Also Have Costs
 
-Một index giúp tìm kiếm một số loại truy vấn nhanh hơn, nhưng:
+An index speeds up certain queries, yet:
 
-- Dùng thêm dung lượng.
-- Phải cập nhật khi dữ liệu thay đổi.
-- Có thể không hữu ích cho truy vấn khác với thứ tự key của index.
-- Có chi phí bảo trì và ảnh hưởng ghi.
+- Consumes extra storage.
+- Must be maintained whenever data changes.
+- May not accelerate queries misaligned with the index's key order.
+- Adds maintenance and write overhead.
 
-Vì vậy không nên mặc định “DB có index nên mọi query đều O(1)”. B-tree index thường có những đặc điểm chi phí theo chiều cao cây, còn tổng latency phụ thuộc dữ liệu, truy vấn, cache, I/O và concurrency.
+Never assume "the DB has an index so every query is O(1)." B-tree indexes have tree-height characteristics, while end-to-end latency depends on data distribution, query shape, caches, I/O, and concurrency.
 
-## 11. DBMS cung cấp những khả năng gì?
+## 11. What Capabilities Does a DBMS Provide?
 
-DBMS có thể quản lý:
+A DBMS can manage:
 
-- **Schema:** cấu trúc bảng/document và quy tắc kiểu.
-- **Query engine:** thực thi lọc, sort, aggregate, join hoặc truy vấn khác theo loại DB.
-- **Index:** cấu trúc giúp những đường truy cập thường dùng.
-- **Constraints:** primary key, unique, foreign key, check... tùy engine.
-- **Transactions:** một hoặc nhiều thao tác được nhóm theo hợp đồng nguyên tử và cô lập.
-- **Concurrency control:** nhiều kết nối đọc/ghi mà vẫn đáp ứng các bảo đảm đã chọn.
-- **Logging/recovery:** hỗ trợ phục hồi sau lỗi theo kiến trúc lưu trữ.
-- **Backup/restore:** công cụ và quy trình có thể khôi phục trạng thái theo mốc phù hợp.
-- **Quản trị/quan sát:** quyền, giám sát, replication hoặc HA tùy DBMS.
+- **Schemas:** table/document structures and type rules.
+- **Query engine:** filtering, sorting, aggregation, joins, or other queries by DB type.
+- **Indexes:** structures accelerating common access paths.
+- **Constraints:** primary keys, unique constraints, foreign keys, checks... per engine.
+- **Transactions:** grouping one or more operations under atomicity and isolation contracts.
+- **Concurrency control:** allowing concurrent reads/writes while upholding chosen guarantees.
+- **Logging/recovery:** supporting crash recovery per storage architecture.
+- **Backup/restore:** tools and procedures restoring consistent states at valid points.
+- **Administration/observability:** permissions, monitoring, replication, or HA depending on the DBMS.
 
-### 11.1. DBMS không tự hiểu mọi bất biến nghiệp vụ
+### 11.1. A DBMS Does Not Automatically Know Every Business Invariant
 
-DB có thể ngăn một trường `available` âm bằng `CHECK`, nhưng nếu hai request cùng đặt “ghế A12”, cần **unique constraint hoặc transaction** đúng chỗ. DB không thể đoán yêu cầu “một sinh viên chỉ được đăng ký một lần mỗi lớp” nếu ứng dụng chưa khai báo.
+A DB can forbid negative `available` via `CHECK`, yet if two requests reserve "seat A12," you need a **unique constraint or transaction** in the right place. The DB cannot guess "a student may enroll at most once per class" if the application never declared it.
 
-### 11.2. Cơ sở dữ liệu cũng có giới hạn tài nguyên
+### 11.2. Databases Also Have Resource Limits
 
-DBMS dùng RAM cho cache, CPU để xử lý query, đĩa cho data/WAL/index, mạng cho client/server và giới hạn connection/transaction. Việc “chuyển sang DB” không miễn trừ thiết kế truy vấn, index, schema và quản lý tải.
+DBMSs use RAM for caches, CPU for query processing, disk for data/WAL/indexes, network for client/server traffic, and enforce connection/transaction limits. "Moving to a DB" does not excuse ignoring query design, indexing, schema design, or load management.
 
-## 12. DB quan hệ: bảng, khóa và quan hệ
+## 12. Relational DBs: Tables, Keys, and Relationships
 
-Trong mô hình quan hệ, dữ liệu có thể được biểu diễn bằng các bảng:
+In the relational model, data can be structured as tables:
 
 ~~~text
 students(student_id, display_name)
@@ -540,15 +540,15 @@ courses(course_id, title, capacity)
 enrollments(student_id, course_id, enrolled_at)
 ~~~
 
-Những ràng buộc điển hình:
+Typical constraints:
 
-- `student_id` là khóa chính trong `students`.
-- `course_id` là khóa chính trong `courses`.
-- `enrollments(student_id, course_id)` là một khóa ghép duy nhất nếu mỗi sinh viên chỉ được đăng ký một lần cho mỗi khóa học.
-- Foreign key ngăn enrollment tham chiếu sinh viên hoặc khóa học không tồn tại theo quy tắc hệ thống.
-- `capacity >= 0`, nhưng cần **giao thức transaction** để không nhận số lượng đăng ký vượt sức chứa.
+- `student_id` is the primary key in `students`.
+- `course_id` is the primary key in `courses`.
+- `enrollments(student_id, course_id)` forms a composite unique key if each student may enroll only once per course.
+- Foreign keys prevent enrollments referencing nonexistent students or courses per system rules.
+- `capacity >= 0`, paired with a **transaction protocol** so total enrollments never exceed capacity.
 
-### 12.1. SQL minh họa schema
+### 12.1. Illustrative Schema SQL
 
 ~~~sql
 CREATE TABLE students (
@@ -570,9 +570,9 @@ CREATE TABLE enrollments (
 );
 ~~~
 
-Đây là một **schema minh họa**, chưa phải cơ chế chống overbooking hoàn chỉnh. Một số DBMS yêu cầu bật/thực thi foreign key theo cấu hình; với SQLite, cần xét `PRAGMA foreign_keys = ON` cho từng kết nối.
+This is an **illustrative schema**, not a complete anti-overbooking system by itself. Some DBMSs require enabling foreign keys per configuration; in SQLite, consider `PRAGMA foreign_keys = ON` per connection.
 
-### 12.2. JOIN cho một truy vấn thường gặp
+### 12.2. JOIN for a Common Query
 
 ~~~sql
 SELECT s.student_id, s.display_name, c.title
@@ -582,130 +582,130 @@ JOIN courses AS c ON c.course_id = e.course_id
 WHERE c.course_id = ?;
 ~~~
 
-Nếu dữ liệu nằm trong ba file CSV độc lập, ứng dụng phải tự viết code **đọc, tìm khóa, join và xử lý trường hợp thiếu dữ liệu**. DBMS cung cấp query engine để diễn đạt và tối ưu những thao tác đó theo khả năng hệ thống.
+If the same data sat in three separate CSV files, the application would have to **read, match keys, join, and handle missing references** manually. A DBMS provides a query engine to express and optimize those operations.
 
-## 13. Transaction: cập nhật nhiều thứ như một đơn vị
+## 13. Transactions: Updating Multiple Things as One Unit
 
-Ví dụ một người đăng ký vào lớp học còn một chỗ:
+Suppose someone enrolls in a class with one remaining seat:
 
-1. Kiểm tra lớp còn chỗ.
-2. Giảm `available` đi 1.
-3. Thêm bản ghi `enrollments`.
-4. Trả kết quả đăng ký.
+1. Check if seats remain.
+2. Decrement `available` by 1.
+3. Insert an `enrollments` record.
+4. Return enrollment result.
 
-Nếu bước 2 thành công nhưng bước 3 thất bại, ứng dụng **không nên mất một chỗ trống vô cớ**. Nếu hai người cùng đăng ký suất cuối, không được xác nhận hai lần.
+If step 2 succeeds and step 3 fails, the app **must not lose a seat for nothing**. If two people race for the last seat, both must not be confirmed.
 
-Một **transaction** giúp nhóm các thay đổi theo một hợp đồng commit/rollback và isolation cụ thể.
+A **transaction** groups changes under a defined commit/rollback and isolation contract.
 
 ~~~mermaid
 flowchart TD
-    A["BEGIN transaction"] --> B["Kiểm tra và cập nhật số chỗ"]
-    B --> C{"Còn chỗ và dữ liệu hợp lệ?"}
-    C -- "Không" --> R["ROLLBACK / kết quả không thành công"]
-    C -- "Có" --> D["Thêm enrollment và kiểm tra constraint"]
-    D --> E{"Mọi thao tác thành công?"}
-    E -- "Không" --> R
-    E -- "Có" --> F["COMMIT"]
-    F --> G["Xác nhận trạng thái được commit"]
+    A["BEGIN transaction"] --> B["Check and update seat count"]
+    B --> C{"Seats remain and data valid?"}
+    C -- "No" --> R["ROLLBACK / failure result"]
+    C -- "Yes" --> D["Insert enrollment and check constraints"]
+    D --> E{"All operations succeed?"}
+    E -- "No" --> R
+    E -- "Yes" --> F["COMMIT"]
+    F --> G["Confirm committed state"]
 ~~~
 
-**Không phải mọi DB có transaction đa bản ghi với cùng cam kết**, và không phải cứ có `BEGIN` là mọi lỗi concurrency biến mất. Cần đọc hợp đồng của DBMS, isolation level và constraint.
+**Not every DB offers multi-record transactions with identical promises**, and simply writing `BEGIN` does not erase all concurrency bugs. Read your DBMS's contract, isolation levels, and constraints.
 
-### 13.1. Transaction không phải mutex in-memory
+### 13.1. A Transaction Is Not an In-Memory Mutex
 
-Một `threading.Lock` chỉ điều phối những thread cùng thấy **chính object lock** đó. Nếu triển khai ba API server, mỗi server có một lock riêng, cả ba vẫn có thể cập nhật cùng DB.
+A `threading.Lock` coordinates only threads sharing **that exact lock object**. Across three API servers, each server holds its own lock, so all three can still race against the shared DB.
 
-DB transaction/constraint được áp dụng **ở nơi mọi writer gặp nhau** là một cách bảo vệ dữ liệu dùng chung rộng hơn.
+DB transactions/constraints enforced **where all writers meet** protect shared data much more broadly.
 
-### 13.2. Commit không tự gửi email thành công
+### 13.2. Commit Does Not Automatically Send an Email Successfully
 
-Giả sử transaction commit đăng ký lớp rồi ứng dụng gửi email xác nhận. Nếu gửi email lỗi, DB **không thể tự rollback email hoặc hành vi của hệ thống bên ngoài** theo một local DB transaction.
+Suppose a transaction commits an enrollment and then the app sends a confirmation email. If sending the email fails, the DB **cannot automatically roll back the email or external side effects** via a local DB transaction.
 
-Những yêu cầu liên quan nhiều hệ thống cần xử lý qua **outbox, idempotency, retry hoặc saga/compensation** theo mức độ phức tạp.
+Multi-system workflows require patterns like **outbox, idempotency, retries, or sagas/compensation** depending on complexity.
 
-## 14. ACID: bốn thuộc tính cần hiểu đúng
+## 14. ACID: Four Properties to Understand Accurately
 
-ACID là tên viết tắt thường dùng khi nói về các tính chất transaction:
+ACID is the acronym commonly used for transaction properties:
 
-| Thuộc tính | Ý nghĩa khái niệm | Ví dụ |
+| Property | Conceptual meaning | Example |
 | --- | --- | --- |
-| **Atomicity** | Transaction hoàn thành như một đơn vị, hoặc các thay đổi của nó không được commit | Trừ số chỗ và ghi đăng ký cùng thành công |
-| **Consistency** | Transaction tuân thủ các ràng buộc dữ liệu và hợp đồng được thiết kế | Không có `available < 0`, không trùng khóa |
-| **Isolation** | Những transaction đồng thời được quan sát theo bảo đảm của mức cô lập | Tránh một số interleaving gây sai |
-| **Durability** | Khi commit được xác nhận theo cấu hình, dữ liệu tồn tại qua những loại lỗi mà hệ thống hứa | Transaction không mất chỉ vì process ứng dụng restart |
+| **Atomicity** | Transaction finishes as one unit, or none of its changes commit | Seat decrement and enrollment insert succeed together |
+| **Consistency** | Transaction respects designed data constraints and contracts | No `available < 0`, no duplicate keys |
+| **Isolation** | Concurrent transactions observe guarantees per isolation level | Prevents certain harmful interleavings |
+| **Durability** | Once commit is acknowledged per config, data survives promised failures | Transactions survive an application process restart |
 
-### 14.1. ACID Consistency không có nghĩa DB biết mọi quy tắc nghiệp vụ
+### 14.1. ACID Consistency Does Not Mean the DB Knows Every Business Rule
 
-Nếu không khai báo `UNIQUE(student_id, course_id)`, DB có thể lưu hai enrollment giống nhau mà **không vi phạm constraint nào nó biết**. “Có ACID” không khiến DB suy ra điều kiện một học viên chỉ đăng ký một lần.
+Without declaring `UNIQUE(student_id, course_id)`, a DB can store duplicate enrollments **without violating any constraint it knows**. Having "ACID" will not make the DB invent an undeclared rule that a student may enroll only once.
 
-### 14.2. Isolation có nhiều mức
+### 14.2. Isolation Has Multiple Levels
 
-Các khái niệm thường gặp gồm:
+Common concepts include:
 
-- **Read Committed:** đọc dữ liệu theo các cam kết của hệ, nhưng tùy engine vẫn có thể gặp những hiện tượng concurrency khác.
-- **Repeatable Read:** tăng bảo đảm cho việc đọc lại trong transaction theo cách DBMS định nghĩa.
-- **Serializable:** hướng tới hiệu ứng tương đương một lịch transaction tuần tự theo mô hình, có thể phải **abort/retry** khi xung đột.
+- **Read Committed:** reads committed data per system guarantees, though engines may still exhibit other concurrency anomalies.
+- **Repeatable Read:** strengthens repeat-read guarantees within a transaction as defined by the DBMS.
+- **Serializable:** aims for effects equivalent to some serial execution order, potentially requiring **abort/retry** on conflicts.
 
-Tên isolation level giống nhau **không đảm bảo hai DBMS xử lý mọi hiện tượng giống hệt nhau**. Hãy kiểm tra tài liệu engine và các kiểu truy vấn cụ thể.
+Identical isolation level names **do not guarantee two DBMSs handle every anomaly identically**. Check engine documentation and query behavior.
 
-### 14.3. Durability chịu ảnh hưởng cấu hình
+### 14.3. Durability Depends on Configuration
 
-DBMS có thể cho phép điều chỉnh chế độ đồng bộ để đổi hiệu năng lấy mức an toàn theo giả định. Ví dụ điều chỉnh việc đồng bộ log xuống thiết bị có thể thay đổi **phạm vi lỗi mà commit được bảo vệ**.
+DBMSs often expose sync knobs trading safety assumptions for throughput. Altering log synchronization to physical devices changes the **failure scope covered by commit**.
 
-Không được lấy một cấu hình dùng để benchmark trong môi trường thử nghiệm rồi mặc nhiên dùng cho dữ liệu quan trọng.
+Never take a benchmark-only setting from a test lab and apply it blindly to critical data.
 
-## 15. WAL, journaling và khôi phục sau crash
+## 15. WAL, Journaling, and Crash Recovery
 
-Một DBMS cần giải quyết trường hợp:
+A DBMS must handle this scenario:
 
 ~~~text
-Transaction đang sửa nhiều trang dữ liệu
-    -> process/OS crash giữa chừng
-    -> khởi động lại
-    -> dữ liệu phải ở trạng thái được phép theo contract
+Transaction is modifying multiple data pages
+    -> process/OS crashes midway
+    -> restart
+    -> data must rest in a valid state per contract
 ~~~
 
-**Write-Ahead Logging (WAL)** là một họ kỹ thuật ghi thông tin phục hồi vào log **trước khi** áp dụng/công bố các thay đổi liên quan theo quy tắc engine. Khi khởi động lại, DBMS dùng log và metadata để **redo/undo hoặc phục hồi** trạng thái phù hợp.
+**Write-Ahead Logging (WAL)** is a family of techniques writing recovery records to a log **before** applying or publishing related changes per engine rules. On restart, the DBMS uses logs and metadata to **redo/undo or recover** a consistent state.
 
-### 15.1. Log của DB khác log sự kiện của ứng dụng
+### 15.1. DB Logs Differ from Application Event Logs
 
-| Loại log | Mục tiêu chính | Có nên tự ý xóa? |
+| Log type | Primary purpose | Should you delete it manually? |
 | --- | --- | --- |
-| **Application event log** | Lưu các sự kiện có nghĩa nghiệp vụ | Theo retention, snapshot và audit contract |
-| **WAL/journal của DB** | Duy trì transaction và recovery nội bộ | **Không**, chỉ dùng API/công cụ của DBMS |
-| **Operational log** | Debug, giám sát, chẩn đoán | Theo bảo mật, retention, backup riêng |
+| **Application event log** | Record business-meaningful events | Follow retention, snapshot, and audit contracts |
+| **DB WAL/journal** | Maintain internal transactions and recovery | **No**, use only official DBMS APIs/tools |
+| **Operational log** | Debugging, monitoring, diagnostics | Follow security, retention, and separate backup policies |
 
-Một event JSON Lines do ứng dụng tự append **không tự có** mọi bảo đảm recovery của WAL trong DBMS.
+An application-appended JSON Lines log **does not automatically inherit** the recovery guarantees of a DBMS WAL.
 
-### 15.2. SQLite và WAL mode
+### 15.2. SQLite and WAL Mode
 
-SQLite hỗ trợ **WAL journaling mode** trong các cấu hình phù hợp; chế độ này thường giúp reader và một writer hoạt động đồng thời tốt hơn trong nhiều workload cục bộ so với một số chế độ journal khác.
+SQLite supports **WAL journaling mode** in appropriate setups; it generally lets readers and a single writer proceed concurrently better in many local workloads than older journal modes.
 
-Nhưng:
+However:
 
-- SQLite vẫn có các giới hạn đồng thời ghi theo mô hình của nó.
-- Các file phụ như WAL/shared-memory có **vòng đời do SQLite quản lý**.
-- Backup chỉ copy file `.db` một cách tùy tiện khi DB đang hoạt động có thể không tạo snapshot nhất quán.
-- Cần dùng **SQLite backup API**, các cách snapshot được hỗ trợ hoặc quy trình tắt DB đúng cách.
-- Có những giới hạn về môi trường filesystem và nhiều máy; **không mặc định** đặt SQLite WAL trên network filesystem rồi chia sẻ writer giữa nhiều host là an toàn/được hỗ trợ.
+- SQLite still enforces write-concurrency limits under its locking model.
+- Auxiliary files like WAL/shared-memory have **lifecycles managed by SQLite**.
+- Arbitrarily copying only the `.db` file while the DB is active may fail to capture a consistent snapshot.
+- Use the **SQLite backup API**, supported snapshot workflows, or clean shutdown procedures.
+- Filesystem and multi-host constraints apply; **never assume** placing SQLite WAL on a network filesystem shared across multiple writer hosts is safe or supported.
 
-### 15.3. Recovery không thay thế backup
+### 15.3. Recovery Does Not Replace Backups
 
-WAL giúp DB phục hồi trước **một số kiểu crash**, nhưng nếu ổ đĩa bị phá hỏng, người dùng xóa nhầm toàn bộ bảng hoặc ransomware sửa dữ liệu, WAL không tự trở thành bản backup độc lập an toàn.
+WAL lets a DB recover from **specific crash types**, yet if the drive physically dies, a user drops an entire table by mistake, or ransomware encrypts data, WAL is not an independent safe backup.
 
-## 16. Ví dụ SQLite: lưu đăng ký lớp có ràng buộc
+## 16. SQLite Example: Enforcing Constraints on Class Enrollment
 
-Ta dùng **SQLite trong một tệp cục bộ** và thư viện chuẩn Python để minh họa lựa chọn nằm giữa tệp JSON tự quản lý và DB server. Mục tiêu:
+We use **SQLite in a local file** with Python's standard library to illustrate the middle ground between hand-rolled JSON files and a DB server. Goals:
 
-- Một lớp `CS101` ban đầu có **2 chỗ**.
-- Mỗi yêu cầu có `request_id` duy nhất để nhận diện retry.
-- Không để `available` âm.
-- Không ghi trùng cùng yêu cầu.
-- Việc trừ chỗ và thêm bản ghi đặt chỗ thuộc **một transaction**.
+- Course `CS101` starts with **2 seats**.
+- Each request carries a unique `request_id` to identify retries.
+- Never let `available` go negative.
+- Never double-record the same request.
+- Decrementing a seat and inserting a reservation belong to **one transaction**.
 
-Đây là ví dụ học thuật. Không tự suy rằng mã đã được chạy hoặc đã qua review sản xuất.
+This is an instructional example; do not assume it has been executed or production-hardened.
 
-### 16.1. Khởi tạo schema
+### 16.1. Initializing the Schema
 
 ~~~python
 import sqlite3
@@ -717,7 +717,7 @@ DB_PATH = Path("enrollment_demo.sqlite3")
 
 def open_db():
     conn = sqlite3.connect(DB_PATH, timeout=5.0)
-    # Bật ràng buộc FK cho đúng connection.
+    # Enable FK constraints on this connection.
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
@@ -747,9 +747,9 @@ def initialize_db() -> None:
             """, ("CS101", 2))
 ~~~
 
-**Quan trọng:** `ON CONFLICT ... DO NOTHING` không đặt lại số chỗ khi chạy lại ví dụ. Nếu file DB đã tồn tại với dữ liệu từ một lần thử trước, các `assert` minh họa sau đó có thể không đúng với trạng thái cũ. Khi tự thực hành, hãy dùng **một bản DB thử nghiệm mới**, hoặc reset dữ liệu **trong môi trường thử nghiệm có chủ đích**, không xóa DB sản xuất.
+**Important:** `ON CONFLICT ... DO NOTHING` does not reset seat counts on re-runs. If the DB file already holds data from a prior run, later illustrative `assert`s may mismatch stale state. When practicing, use a **fresh test DB** or reset state **deliberately in a test environment**, never touching production DBs.
 
-### 16.2. Transaction đặt chỗ
+### 16.2. Reservation Transaction
 
 ~~~python
 def reserve(
@@ -758,12 +758,12 @@ def reserve(
     request_id: str,
 ) -> bool:
     if not course_id or not student_id or not request_id:
-        raise ValueError("Thiếu định danh")
+        raise ValueError("Missing identifier")
 
     with closing(open_db()) as conn:
         with conn:
-            # Trong SQLite, BEGIN IMMEDIATE chủ động lấy quyền
-            # bắt đầu transaction có ý định ghi.
+            # In SQLite, BEGIN IMMEDIATE actively acquires write-intent
+            # locking when starting the transaction.
             conn.execute("BEGIN IMMEDIATE")
 
             prior = conn.execute(
@@ -774,9 +774,9 @@ def reserve(
             if prior is not None:
                 if prior != (course_id, student_id):
                     raise ValueError(
-                        "request_id đã dùng với nội dung khác"
+                        "request_id already used with different payload"
                     )
-                return True  # Retry cùng request: trả kết quả cũ.
+                return True  # Retry of same request: return prior result.
 
             updated = conn.execute("""
                 UPDATE courses
@@ -784,7 +784,7 @@ def reserve(
                 WHERE course_id = ? AND available > 0
             """, (course_id,))
             if updated.rowcount != 1:
-                return False  # Không còn chỗ hoặc course không tồn tại.
+                return False  # No seats left or course does not exist.
 
             conn.execute("""
                 INSERT INTO reservations(request_id, course_id, student_id)
@@ -793,21 +793,21 @@ def reserve(
             return True
 ~~~
 
-### 16.3. Vì sao `BEGIN IMMEDIATE` trong ví dụ?
+### 16.3. Why `BEGIN IMMEDIATE` in This Example?
 
-Trong một SQLite DB file được dùng đúng trên filesystem được hỗ trợ, `BEGIN IMMEDIATE` giúp **tuần tự hóa ý định ghi trước khi SELECT kiểm tra `request_id`**, thay vì để hai transaction đều đọc “chưa có ID” rồi xung đột khi ghi. Những writer khác có thể phải đợi hoặc nhận lỗi **database is locked** nếu hết timeout.
+In a local SQLite file on a supported filesystem, `BEGIN IMMEDIATE` **serializes write intent before the `SELECT` checking `request_id`**, rather than letting two transactions both read "ID absent" and collide when writing. Other writers may wait or fail with **database is locked** if the timeout expires.
 
-Đây là **lựa chọn phục vụ demo**; không phải khuyến nghị mọi transaction của mọi SQLite app đều phải `BEGIN IMMEDIATE`. Transaction chỉ đọc không nên vô cớ chặn writer; DB server có giao thức khác. Cần xét phiên bản, journal mode, thời lượng transaction, tải và mã lỗi thực tế.
+This is a **demo choice**, not a mandate that every transaction in every SQLite app use `BEGIN IMMEDIATE`. Read-only transactions should not needlessly block writers, and DB servers use different protocols. Consider versions, journal mode, transaction duration, load, and real error codes.
 
-### 16.4. Vì sao hai thao tác thuộc cùng commit?
+### 16.4. Why Do Both Operations Share One Commit?
 
-Nếu `UPDATE` giảm số chỗ xong nhưng `INSERT` vi phạm constraint hoặc ném exception, block `with conn:` của Python sqlite3 **rollback transaction** khi rời block vì exception; sau đó `closing` đóng connection.
+If `UPDATE` decrements seats yet `INSERT` violates a constraint or raises an exception, Python `sqlite3`'s `with conn:` block **rolls back the transaction** upon exception exit, and `closing` closes the connection.
 
-Nếu thành công, block commit cả hai. Nếu `updated.rowcount != 1`, hàm trả `False`; transaction không sửa hàng và được commit không có thay đổi nghiệp vụ.
+If both succeed, the block commits both together. If `updated.rowcount != 1`, the function returns `False`; no rows changed and the transaction ends cleanly without business effect.
 
-**Lưu ý về Python:** context manager của `sqlite3.Connection` giúp commit/rollback khi ra khỏi block, nhưng **không tự đóng connection**. Vì thế ví dụ kết hợp `contextlib.closing` để giải phóng connection rõ ràng.
+**Python note:** `sqlite3.Connection`'s context manager commits or rolls back on block exit, **not closing the connection**. Hence this example pairs it with `contextlib.closing` for deterministic cleanup.
 
-### 16.5. Truy vấn kết quả
+### 16.5. Querying the State
 
 ~~~python
 def snapshot():
@@ -823,54 +823,54 @@ def snapshot():
         return available[0], count[0]
 
 
-# Trên DB THỬ NGHIỆM MỚI:
+# On a FRESH TEST DB:
 # initialize_db()
 # assert reserve("CS101", "SV001", "req-1")
-# assert reserve("CS101", "SV001", "req-1")  # Retry idempotent
+# assert reserve("CS101", "SV001", "req-1")  # Idempotent retry
 # assert reserve("CS101", "SV002", "req-2")
 # assert not reserve("CS101", "SV003", "req-3")
 # assert snapshot() == (0, 2)
 ~~~
 
-**Giới hạn của `snapshot()`:** hai câu `SELECT` trên một connection đang không giữ read transaction rõ ràng có thể quan sát **hai thời điểm khác nhau** nếu writer khác commit ở giữa. Để đọc một **snapshot nhất quán** dưới concurrency, phải bao cả hai SELECT trong một transaction đọc phù hợp hoặc gộp thành một truy vấn có ngữ nghĩa nhất quán theo engine.
+**Limitation of `snapshot()`:** two separate `SELECT`s without an explicit read transaction can observe **two different points in time** if another writer commits in between. To read a **consistent snapshot** under concurrency, wrap both `SELECT`s inside a proper read transaction or combine them into a single consistent query per engine semantics.
 
-### 16.6. Phân biệt idempotency và tính duy nhất của sinh viên
+### 16.6. Distinguishing Idempotency from Student Uniqueness
 
-Schema demo chỉ `UNIQUE(request_id)`. Nếu một sinh viên dùng **hai request_id khác nhau**, anh ta có thể giữ **hai chỗ** nếu còn capacity. Nếu yêu cầu nghiệp vụ là **mỗi sinh viên chỉ được giữ một chỗ trong mỗi lớp**, cần thêm constraint như `UNIQUE(course_id, student_id)` và quyết định cách xử lý kết quả khi constraint vi phạm.
+The demo schema only enforces `UNIQUE(request_id)`. Using **two different `request_id`s**, one student could book **two seats** if capacity allowed. If business logic demands **at most one seat per student per course**, add a constraint such as `UNIQUE(course_id, student_id)` and handle constraint violations explicitly.
 
-**Một transaction chỉ làm đúng những bất biến mà schema và code thực sự áp đặt.**
+**A transaction only enforces invariants that schemas and code actually specify.**
 
-## 17. Cập nhật đồng thời: tệp và DB giải bài toán khác nhau thế nào?
+## 17. Concurrent Updates: How Files and DBs Solve the Problem Differently
 
-Giả sử `available=1`, hai request A/B cùng đăng ký.
+Suppose `available=1` and two requests A and B arrive concurrently.
 
-### 17.1. Mô hình read–modify–write trên tệp, không khóa
+### 17.1. Unlocked Read–Modify–Write on a File
 
 ~~~text
-A đọc: available = 1
-B đọc: available = 1
-A ghi snapshot: available = 0 và báo OK
-B ghi snapshot: available = 0 và báo OK
+A reads: available = 1
+B reads: available = 1
+A writes snapshot: available = 0 and reports OK
+B writes snapshot: available = 0 and reports OK
 ~~~
 
-Cuối cùng file vẫn chứa số không âm `0`, nhưng có **hai xác nhận thành công cho một chỗ**. Hai lệnh ghi file hoàn chỉnh không giải quyết được bất biến `confirmed + available = initial`.
+The file ends holding non-negative `0`, yet **two confirmations succeeded for one seat**. Two complete file writes fail to maintain `confirmed + available = initial`.
 
-### 17.2. Dùng file lock có giải quyết được không?
+### 17.2. Can File Locks Solve This?
 
-Một giao thức khóa liên tiến trình có thể giúp nếu **tất cả writer cùng tôn trọng khóa**, lock có semantics phù hợp với filesystem, và đoạn critical section bao trọn **đọc–kiểm tra–ghi–commit**.
+An inter-process locking protocol can help if **every writer honors the lock**, the lock matches filesystem semantics, and the critical section covers the full **read–check–write–commit** sequence.
 
-Tuy nhiên ứng dụng phải tự xử lý:
+Still, the application would have to implement:
 
-- Phân tán khóa giữa nhiều host.
-- Crash khi đang giữ/sửa file.
-- File metadata và phiên bản.
-- Reader thấy snapshot nhất quán.
-- Bản backup và recovery.
-- Lỗi lưu trữ, permission và partial write.
+- Distributed locking across hosts.
+- Crash recovery while holding/modifying the file.
+- File metadata and versioning.
+- Consistent snapshots for readers.
+- Backups and recovery.
+- Storage errors, permissions, and partial writes.
 
-Những công việc này khiến việc tự quản lý tệp trở nên **phức tạp gần giống xây một hệ dữ liệu nhỏ**.
+That work quickly turns custom file management into **rebuilding a miniature data engine**.
 
-### 17.3. Conditional UPDATE trong DB
+### 17.3. Conditional `UPDATE` in a DB
 
 ~~~sql
 UPDATE courses
@@ -878,20 +878,20 @@ SET available = available - 1
 WHERE course_id = 'CS101' AND available > 0;
 ~~~
 
-Trong DBMS phù hợp, kiểm tra điều kiện và cập nhật hàng diễn ra dưới **cơ chế concurrency control của engine**. Ứng dụng kiểm tra số hàng bị cập nhật để xác định có thành công không, rồi thực hiện những thay đổi liên quan **cùng transaction**.
+In a suitable DBMS, condition checking and row updating occur under the **engine's concurrency control**. The app checks rows updated to confirm success, then performs related changes in the **same transaction**.
 
-**Đừng chỉ chạy SELECT rồi UPDATE tách rời và coi hai câu là một hành động nguyên tử.**
+**Never execute a separate `SELECT` then `UPDATE` pretending those two statements form one atomic step.**
 
-## 18. Index, truy vấn và cấu trúc dữ liệu
+## 18. Indexes, Queries, and Data Structures
 
-Một DBMS phải quyết định cách tổ chức dữ liệu sao cho không cần quét toàn bộ mọi lúc. Cấu trúc thường gặp:
+A DBMS must organize data to avoid full scans every time. Common structures:
 
-- **B-tree/B+ tree:** hỗ trợ tìm kiếm khóa và phạm vi theo thứ tự, có chiều cao cây nhỏ trong nhiều workload.
-- **Hash-based index:** thích hợp một số truy vấn equality theo engine, nhưng không tự hỗ trợ sort/range giống B-tree.
-- **Inverted index:** hỗ trợ tìm theo term trong tài liệu/full-text.
-- **Column-oriented layout:** tối ưu quét một số cột trong phân tích dữ liệu.
+- **B-tree/B+ tree:** supports key lookups and ordered range scans with shallow tree height across many workloads.
+- **Hash-based index:** fits certain equality lookups depending on the engine, without supporting sorting/ranges like B-trees.
+- **Inverted index:** supports term lookups in documents/full-text search.
+- **Column-oriented layout:** optimizes scanning subsets of columns in analytical queries.
 
-### 18.1. Ví dụ truy vấn
+### 18.1. Query Example
 
 ~~~sql
 CREATE INDEX idx_enrollments_course
@@ -903,41 +903,41 @@ WHERE course_id = ?
 ORDER BY student_id;
 ~~~
 
-Index giúp ích khi query planner có thể sử dụng theo cấu trúc và thống kê dữ liệu phù hợp. Nhưng index thêm dung lượng và có **chi phí cập nhật khi INSERT/UPDATE/DELETE**.
+An index helps when the query planner can leverage it given table layout and data statistics. Yet indexes consume extra storage and impose **update costs on INSERT/UPDATE/DELETE**.
 
-### 18.2. Không suy “SQL nhanh hơn mọi cách đọc tệp”
+### 18.2. Never Assume "SQL Is Always Faster Than Reading Any File"
 
-Nếu một ứng dụng chỉ mở một JSON file 2 KB **một lần khi khởi động**, chạy DB server, thiết lập connection và query có thể không mang lại lợi ích đáng kể. Với workload **truy vấn lọc theo nhiều trường trên hàng triệu bản ghi**, DB/index có thể cải thiện mạnh khả năng phát triển và vận hành.
+If an app merely reads a 2 KB JSON file **once at startup**, running a DB server, opening connections, and querying brings negligible benefit. For workloads **filtering and joining across millions of records**, a DB with indexes drastically eases development and operations.
 
-Lựa chọn phải theo **mẫu truy cập**, không chỉ kích thước dữ liệu.
+Choose by **access pattern**, not data size alone.
 
-## 19. Một DB server giải quyết thêm những gì?
+## 19. What Else Does a DB Server Solve?
 
-Khi nhiều client/process/máy phải đọc ghi cùng bộ dữ liệu, DB server thường bổ sung:
+When multiple clients/processes/machines read and write shared data, a DB server typically adds:
 
-- Giao thức kết nối qua mạng và xác thực client.
-- Quản lý nhiều session/transaction.
-- Phân quyền theo user/role và schema.
-- Bộ nhớ cache và công cụ giám sát tập trung.
-- Backup, replication, failover theo sản phẩm/cấu hình.
-- Cơ chế đồng thời được thiết kế cho nhiều writer.
+- Network connection protocols and client authentication.
+- Multi-session and transaction management.
+- User/role and schema/table authorization.
+- Centralized buffer caches and monitoring tools.
+- Backup, replication, and failover features per product/config.
+- Concurrency control engineered for many writers.
 
 ~~~mermaid
 flowchart LR
     A["Web instance A"] --> P["Connection pool"]
     B["Web instance B"] --> P
-    C["Worker nền"] --> P
+    C["Background worker"] --> P
     P --> D["DB server"]
-    D --> S["Data + log + index"]
+    D --> S["Data + logs + indexes"]
 ~~~
 
-### 19.1. Dùng DB server không tự có high availability
+### 19.1. Using a DB Server Does Not Automatically Give High Availability
 
-Một DB server duy nhất trên một máy vẫn có thể là **single point of failure**. Replication và failover phải được cấu hình, kiểm tra tính đúng và vận hành. Các cơ chế này có thể làm tăng chi phí và độ phức tạp.
+A single DB server on one machine remains a **single point of failure**. Replication and failover must be configured, correctness-tested, and operated—increasing cost and complexity.
 
-### 19.2. Kết nối mạng tạo độ trễ
+### 19.2. Network Connections Add Latency
 
-Một query tới DB server qua mạng có thể chịu:
+A networked DB query can experience:
 
 \[
 T_{\mathrm{query}}\approx
@@ -947,220 +947,220 @@ T_{\mathrm{DB\ CPU/I/O}}+
 T_{\mathrm{return}}.
 \]
 
-Đây là phân rã **khái niệm**, có thể có chồng lấp. SQLite nhúng tránh một số round-trip tới DB server riêng, nhưng vẫn chịu I/O, locks, query processing và các giới hạn khác.
+This is a **conceptual decomposition** with possible overlap. Embedded SQLite avoids external server round-trips yet still incurs I/O, locking, query processing, and resource limits.
 
-### 19.3. Connection pool không thay thế transaction
+### 19.3. Connection Pools Do Not Replace Transactions
 
-Pool giúp tái sử dụng connection và giới hạn số kết nối, nhưng không tự ngăn một giao dịch mất cập nhật. Phải bắt đầu/commit/rollback transaction đúng phạm vi, kể cả khi connection được tái sử dụng giữa request.
+Pools reuse connections and cap concurrency, yet do not prevent lost updates. Begin, commit, and roll back transactions cleanly per scope, especially when connections return to a pool between requests.
 
-## 20. Dữ liệu dạng tệp lớn và object storage
+## 20. Large File Data and Object Storage
 
-Ảnh, video, bản PDF hoặc file zip thường có đường truy cập khác dữ liệu quan hệ. Một giải pháp điển hình:
+Images, videos, PDFs, or zip archives follow different access paths from relational rows. A common architecture:
 
 ~~~text
 DBMS: metadata
     document_id, owner_id, mime_type, byte_size, object_key, checksum
 
 Object storage:
-    bytes ảnh/video/tệp lớn
+    image/video/large file bytes
 ~~~
 
-**Object storage** thường cung cấp những thao tác như tạo/lấy/xóa object, metadata, quyền và các chính sách lưu trữ theo nhà cung cấp. Nó không nên được coi là “một thư mục POSIX có thể mở bằng `os.open`” nếu dịch vụ không cam kết cùng semantics.
+**Object storage** typically exposes operations like creating/getting/deleting objects, metadata, permissions, and storage classes per provider. Never treat it as "a POSIX directory you can `os.open`" unless the service explicitly guarantees those semantics.
 
-### 20.1. Khi nào BLOB trong DB phù hợp?
+### 20.1. When Do BLOBs in the DB Make Sense?
 
-BLOB trong DB có thể phù hợp nếu:
+BLOBs inside a DB can make sense when:
 
-- Kích thước tương đối nhỏ và cần giao dịch nhất quán cùng metadata.
-- Hệ thống ít file và quản trị dễ hơn khi dùng cùng cơ chế backup.
-- Truy cập gắn chặt với một bản ghi.
+- Sizes are relatively small and require atomic transactions with metadata.
+- File counts are low and unified DB backups simplify administration.
+- Access is tightly bound to a single row.
 
-Nhưng với file rất lớn, nhiều người tải, có CDN và chính sách lưu trữ riêng, object storage có thể phù hợp hơn. **Không có ngưỡng kích thước cố định** áp dụng cho mọi DB/app.
+For huge files, high download traffic, CDNs, and custom lifecycle policies, object storage usually fits better. **No universal byte threshold** applies to every DB or app.
 
-### 20.2. DB metadata và object có thể lệch nhau
+### 20.2. DB Metadata and Objects Can Diverge
 
-Nếu upload object xong nhưng INSERT metadata thất bại, ta có **orphan object**. Nếu ghi metadata trước khi upload hoàn tất, user có thể thấy file chưa tồn tại.
+If object upload succeeds yet inserting DB metadata fails, an **orphan object** remains. If metadata commits before upload completes, users see broken files.
 
-Thiết kế phải nêu rõ **trạng thái upload, điểm công bố, cleanup/reconciliation, retry và kiểm tra checksum**, vì DB transaction không tự bao trùm object store.
+Designs must specify **upload states, publication gates, cleanup/reconciliation, retries, and checksum checks**, since a DB transaction does not span object storage.
 
-### 20.3. Lựa chọn tier lưu trữ
+### 20.3. Choosing Storage Tiers
 
-Một số object store có mức nóng/lạnh, chính sách lifecycle và chi phí truy xuất khác nhau. Khi chọn phải xét **tần suất đọc, độ trễ phục hồi, dung lượng và chi phí request/egress** chứ không chỉ giá mỗi GB lưu trữ.
+Many object stores offer hot/cold tiers, lifecycle rules, and varying retrieval fees. Weigh **read frequency, restore latency, capacity, and request/egress fees**—not merely per-GB storage price.
 
-## 21. Khả năng mở rộng: số bản ghi không phải chỉ số duy nhất
+## 21. Scalability: Record Count Is Not the Only Metric
 
-Hai hệ thống đều lưu 1 triệu record nhưng nhu cầu khác:
+Two systems may both hold 1 million records yet face very different bottlenecks:
 
-| Hệ thống | Đặc điểm | Khó khăn nổi bật |
+| System | Characteristics | Key challenge |
 | --- | --- | --- |
-| Import báo cáo tháng | Ghi một lần, đọc phân tích hàng loạt | Throughput quét, compression, batch |
-| Học viên làm quiz | Nhiều cập nhật nhỏ, có yêu cầu không trùng | Transaction, concurrency, index |
-| Thư viện ảnh | Object lớn, nhiều request tải | Bandwidth, CDN, metadata, retention |
-| Telemetry | Ghi append tần suất cao, retention ngắn | Ingestion, compaction, storage lifecycle |
-| Ghi chú desktop | Một người, offline, dữ liệu vừa phải | Đơn giản, đồng bộ sau này, backup |
+| Monthly report import | Write once, bulk analytical reads | Scan throughput, compression, batching |
+| Student quizzes | Many small updates, uniqueness rules | Transactions, concurrency, indexes |
+| Media library | Large objects, heavy download traffic | Bandwidth, CDN, metadata, retention |
+| Telemetry | High-frequency appends, short retention | Ingestion, compaction, lifecycle rules |
+| Desktop notes | Single user, offline, moderate data | Simplicity, future sync, backups |
 
-### 21.1. Quy mô theo chiều nào?
+### 21.1. Scaling Along Which Dimension?
 
-- **Dung lượng lưu trữ** (GB/TB).
-- **Số record**.
-- **Số lần ghi/giây** và kích thước mỗi ghi.
-- **Số query/giây**, loại query, số người đồng thời.
-- **Số writer độc lập**.
-- **Số vùng/thiết bị cần chia sẻ**.
-- **Yêu cầu thời gian phản hồi** như p95/p99.
-- **Khối lượng restore/backup** và thời gian downtime.
+- **Storage volume** (GB/TB).
+- **Record count**.
+- **Writes/sec** and write size.
+- **Queries/sec**, query complexity, concurrent users.
+- **Independent writers**.
+- **Regions/devices sharing data**.
+- **Response-time SLAs** such as p95/p99.
+- **Backup/restore volume** and acceptable downtime.
 
-Một tệp lớn đọc tuần tự có thể hoạt động rất tốt; một file nhỏ bị hàng trăm writer tranh nhau sửa có thể khó quản lý hơn nhiều.
+One large file read sequentially may perform wonderfully; one tiny file fought over by hundreds of concurrent writers can become an operational nightmare.
 
-## 22. Chọn theo mẫu truy cập và thay đổi
+## 22. Choosing by Access and Mutation Patterns
 
-Các thao tác chính:
+Core operations:
 
-| Mẫu truy cập | Tệp ứng dụng | DBMS |
+| Access pattern | Application files | DBMS |
 | --- | --- | --- |
-| Đọc toàn bộ cấu hình lúc startup | Rất phù hợp khi nhỏ và kiểm soát một writer | Có thể không cần thiết |
-| Ghi snapshot thỉnh thoảng | Phù hợp nếu có atomic replace/backup | Phù hợp nếu cần query hoặc transaction |
-| Append log liên tục | Thích hợp với append-only + recovery rõ | Phù hợp khi cần index/query/retention phức tạp |
-| Tìm theo khóa | Tự xây index hoặc quét | Thường có index và query engine |
-| Truy vấn theo nhiều trường | Lập trình nhiều code đọc/parse | SQL/query engine giúp đáng kể |
-| Cập nhật nhiều record cùng lúc | Khó nếu tự tạo transaction/recovery | Transaction/constraint có thể giúp |
-| Nhiều writer độc lập | Khóa và conflict phức tạp | Có concurrency control được thiết kế |
-| Chia sẻ nhiều server | File share semantics phức tạp | DB server/distributed store thường phù hợp hơn |
-| Lưu file ảnh/video lớn | File/object store tự nhiên | DB metadata + object thường hợp lý |
-| Phân tích cột hàng loạt | CSV/Parquet có thể tốt | OLAP/columnar DB hoặc query engine phù hợp |
+| Read full config at startup | Great when small and single-writer | Often unnecessary |
+| Occasional snapshot writes | Fits with atomic replace/backups | Fits if querying or transactions are needed |
+| Continuous log appends | Works with append-only + clear recovery | Fits when complex indexes/queries/retention matter |
+| Lookup by key | Hand-roll indexes or scan | Typically offers built-in indexes and query engine |
+| Multi-field filtering queries | Substantial custom read/parse code | SQL/query engine helps significantly |
+| Multi-record atomic updates | Hard to hand-roll transactions/recovery | Built-in transactions and constraints help |
+| Many independent writers | Locking and conflict resolution get complex | Purpose-built concurrency control |
+| Multi-server sharing | Network file sharing semantics are tricky | DB server/distributed store usually fits better |
+| Large images/videos | File/object storage natural fit | DB metadata + object storage works well |
+| Bulk columnar analytics | CSV/Parquet can excel | OLAP/columnar DB or suitable query engine |
 
-### 22.1. Một kiến trúc có thể dùng nhiều cách lưu cùng lúc
+### 22.1. One Architecture Can Mix Multiple Storage Tiers
 
-Ví dụ ứng dụng học tập:
+Example learning platform:
 
-- `config.toml` hoặc JSON tệp cho cấu hình triển khai.
-- SQLite cho **offline progress** của ứng dụng cục bộ.
-- PostgreSQL cho user/khóa học/đăng ký trên server.
-- Object storage cho video hoặc file bài nộp.
-- JSON Lines hoặc hệ thống log/telemetry cho event vận hành.
+- `config.toml` or JSON files for deployment config.
+- SQLite for local **offline progress**.
+- PostgreSQL for server-side users, courses, and enrollments.
+- Object storage for videos and assignment uploads.
+- JSON Lines or telemetry log pipelines for operational events.
 
-**Không cần cưỡng ép tất cả dữ liệu vào một công nghệ duy nhất.** Quan trọng là xác định **nguồn sự thật** cho từng loại dữ liệu và cơ chế đồng bộ giữa các nguồn.
+**Never force every piece of data into one technology.** Define the **source of truth** per data type and clear synchronization mechanisms.
 
-## 23. Tiêu chí nhất quán: một writer hay nhiều writer?
+## 23. Consistency Criteria: Single Writer or Multiple Writers?
 
-### 23.1. Một writer, nhiều reader
+### 23.1. Single Writer, Multiple Readers
 
-Với tệp cấu hình do một tiến trình duy nhất ghi snapshot, atomic replace có thể đủ trong những điều kiện phù hợp. Reader có thể mở file mới và thấy **bản cũ hoặc bản mới**, không phải bản ghi dở, nếu filesystem/API thực hiện hợp đồng đó.
+For a config file updated by one process via snapshots, atomic replace can suffice under matching conditions. Readers opening the file see **either old or new**, never half-written bytes, if the OS/filesystem upholds that contract.
 
-Tuy nhiên reader có thể đang giữ handle tới bản cũ và OS/cache ảnh hưởng quan sát; cần đặt quy tắc version/refresh nếu quan trọng.
+However, readers holding open handles may keep reading old content, and OS caches affect visibility; set versioning/refresh rules if timely visibility matters.
 
-### 23.2. Nhiều writer trên một máy
+### 23.2. Multiple Writers on One Machine
 
-Một file cần khóa **liên tiến trình** với phạm vi và semantics đúng, không chỉ lock giữa thread trong một process. Cần phục hồi khi process crash và quản lý quyền.
+Files require **inter-process locks** with right scoping and semantics—not just intra-process thread locks—plus crash recovery and permission control.
 
-SQLite có thể đơn giản hóa ở một số ứng dụng đa process **trên filesystem cục bộ được hỗ trợ**, nhưng vẫn cần xem chế độ journal, timeout, long transaction và contention.
+SQLite can simplify multi-process local apps **on supported local filesystems**, provided you tune journal modes, timeouts, short transactions, and contention.
 
-### 23.3. Nhiều writer qua nhiều máy
+### 23.3. Multiple Writers Across Multiple Machines
 
-Nếu nhiều server cần cập nhật trạng thái chung, đòi hỏi DB server/distributed storage hoặc giao thức phối hợp phù hợp. Chia sẻ một file qua network filesystem **không tự tạo transaction nhiều máy**, ngay cả khi file có tên giống nhau trên mọi máy.
+When multiple servers update shared state, use a DB server, distributed storage, or dedicated coordination protocol. Sharing a file over a network filesystem **does not create distributed transactions**, even if the file carries the same path on every machine.
 
-### 23.4. Sở hữu dữ liệu giúp giảm xung đột
+### 23.4. Data Ownership Reduces Contention
 
-Một thiết kế có thể phân công **mỗi record/shard chỉ một owner writer**, để các tác vụ khác gửi yêu cầu qua queue. Điều này có thể giảm xung đột nhưng vẫn cần đảm bảo **durability, retry, failover và ordering** của owner/queue.
+Designs can assign **one owner writer per record/shard**, routing other requests through queues. This reduces lock contention while still requiring **durability, retries, failover, and ordering** on owners and queues.
 
-## 24. Mô hình lỗi: “đọc được sau restart” chưa đủ
+## 24. Failure Models: "Readable After Restart" Is Not Enough
 
-Hãy đặt những câu hỏi cụ thể:
+Ask concrete questions:
 
-1. Nếu tiến trình chết **trước** khi gọi fsync/commit, trạng thái nào được phép tồn tại?
-2. Nếu chết **sau khi trả thành công**, đã hứa điều gì với người dùng?
-3. Nếu mất điện ngay sau rename/commit, có thể mất bản mới không theo cấu hình?
-4. Nếu máy chứa dữ liệu hỏng, có bản sao nào **độc lập**?
-5. Nếu người dùng xóa nhầm hôm qua, có thể phục hồi đúng mốc không?
-6. Nếu DB đang thực hiện restore, hệ thống có thể phục vụ request không?
-7. Sau restore, ID và event có thể được replay/retry an toàn không?
+1. If the process dies **before** fsync/commit, which states are valid?
+2. If it dies **after returning success**, what was promised to the user?
+3. If power fails right after rename/commit, can the update be lost under current settings?
+4. If the host drive fails, where is an **independent copy**?
+5. If someone accidentally deletes data yesterday, can we restore to the exact right point?
+6. While the DB is restoring, can the system still serve traffic?
+7. After a restore, can IDs and events safely replay/retry?
 
-Không chọn giải pháp chỉ dựa trên câu “đã ghi file rồi”; **yêu cầu khả năng phục hồi phải được thiết kế trước khi có sự cố**.
+Never choose storage just because "writing to a file worked"; **design recoverability before incidents happen**.
 
-### 24.1. RPO và RTO
+### 24.1. RPO and RTO
 
-- **RPO (Recovery Point Objective)**: mục tiêu về **lượng dữ liệu tối đa có thể mất**, thường diễn tả bằng khoảng thời gian giữa điểm phục hồi và thời điểm sự cố.
-- **RTO (Recovery Time Objective)**: mục tiêu về **thời gian khôi phục dịch vụ** sau sự cố.
+- **RPO (Recovery Point Objective):** target for **maximum acceptable data loss**, often expressed as the time window between recovery point and failure.
+- **RTO (Recovery Time Objective):** target **duration to restore service** after an incident.
 
-Ví dụ:
+Example:
 
 ~~~text
-RPO = 5 phút: mục tiêu có thể chấp nhận mất dữ liệu tối đa tương đương 5 phút.
-RTO = 30 phút: mục tiêu đưa dịch vụ trở lại trong vòng 30 phút.
+RPO = 5 minutes: at most 5 minutes of recent data loss acceptable.
+RTO = 30 minutes: service restored within 30 minutes.
 ~~~
 
-Đây là **mục tiêu thiết kế**, không phải bảo đảm tự động chỉ vì ghi thông số vào tài liệu.
+These are **design targets**, not automatic guarantees just by writing numbers into docs.
 
-### 24.2. Đừng nhầm RPO=0 với “không bao giờ mất thứ gì”
+### 24.2. Never Confuse RPO=0 with "Impossible to Lose Anything"
 
-RPO=0 trong một kiến trúc được định nghĩa nghiêm ngặt cần kiểm tra những loại sự cố và commit/replication contract mà nó bảo vệ. Nó không tự bảo đảm khôi phục khỏi **xóa nhầm hợp lệ** hoặc tấn công sửa dữ liệu đã nhân bản sang mọi bản sao.
+Achieving RPO=0 in a strict architecture requires verifying exact failure classes and commit/replication contracts. It still does not protect against **valid mistaken deletes** or corrupted edits replicated across all nodes.
 
-## 25. Backup, restore và phiên bản hóa
+## 25. Backup, Restore, and Versioning
 
-Một hệ lưu trữ chỉ đáng tin khi có thể **khôi phục**, không phải chỉ có một nút “backup”.
+A storage system is only as reliable as its ability to **restore**, not its "backup" checkbox.
 
-### 25.1. Lựa chọn backup
+### 25.1. Backup Approaches
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 | --- | --- |
-| Ít tệp cấu hình | Copy/snapshot có phiên bản, kiểm tra checksum và quyền |
-| Tệp đang bị sửa thường xuyên | Snapshot nhất quán hoặc ứng dụng tạm ngừng ghi theo quy trình |
-| SQLite đang hoạt động | Dùng API backup của SQLite hoặc phương pháp được hỗ trợ |
-| PostgreSQL/DB server | Backup logic/physical và các phương án phục hồi theo DBMS |
-| Object storage | Versioning/replication/lifecycle và các phương án khôi phục theo provider |
+| Few config files | Versioned copies/snapshots with checksums and permission checks |
+| Frequently modified files | Consistent snapshots or coordinated write-quiesce procedures |
+| Live SQLite | SQLite backup API or officially supported snapshot flows |
+| PostgreSQL/DB servers | Logical/physical backups and DBMS recovery procedures |
+| Object storage | Versioning/replication/lifecycle and provider recovery workflows |
 
-**Đừng mặc định copy một tệp DB đang được ghi là một bản backup nhất quán.** Cần xác nhận với engine và journal mode.
+**Never assume copying an active DB file yields a valid backup.** Verify against the engine and journal mode.
 
-### 25.2. Backup phải được kiểm tra bằng restore
+### 25.2. Backups Must Be Verified by Restoring
 
-Một quy trình tối thiểu:
+Minimum workflow:
 
-1. Tạo backup theo lịch và retention.
-2. Lưu bản sao ở nơi có **phạm vi lỗi/credential** phù hợp.
-3. Ghi nhận version của schema/ứng dụng tương thích.
-4. Thử **restore vào môi trường riêng**, không ghi đè sản xuất.
-5. Kiểm tra số record, checksum, bất biến và quyền truy cập.
-6. Đo thời gian restore thực tế so với **RTO**.
-7. Xác nhận phần dữ liệu mất thực tế so với **RPO**.
+1. Schedule backups with defined retention.
+2. Isolate copies in separate **failure domains and credential scopes**.
+3. Record compatible schema and application versions.
+4. Test **restoring into an isolated environment**, never overwriting production.
+5. Verify record counts, checksums, invariants, and access permissions.
+6. Measure real restore time against **RTO**.
+7. Verify real data loss against **RPO**.
 
-Nếu không định kỳ thử restore, không có bằng chứng đáng tin rằng bản backup có thể cứu hệ thống khi sự cố xảy ra.
+Without periodic restore drills, there is no solid evidence backups will save you during a real outage.
 
-### 25.3. Retention và quyền xóa
+### 25.3. Retention and Deletion Rights
 
-Không phải mọi dữ liệu cần giữ vô hạn. Có thể phải xóa theo chính sách, quyền riêng tư hoặc chi phí. Bản backup, log, cache và object version cũng cần xem xét **retention/xóa hợp lệ**; lưu nhiều bản sao có thể làm việc xóa thông tin trở nên khó hơn.
+Not all data should stay forever. Policy, privacy rules, or storage costs may mandate deletion. Backups, logs, caches, and object versions must obey **retention and deletion rules**; keeping many copies complicates complete erasure.
 
-## 26. Bảo mật và quyền truy cập dữ liệu
+## 26. Security and Data Access Control
 
-Dữ liệu bền vững có thể chứa tên học viên, điểm, email, token hoặc thông tin giao dịch. Chọn tệp hay DBMS không loại bỏ trách nhiệm **phân quyền, bảo vệ bí mật và kiểm soát vòng đời**.
+Persistent data often stores student names, grades, emails, tokens, or transactions. Choosing files versus a DBMS never removes responsibility for **authorization, secret protection, and lifecycle governance**.
 
-### 26.1. Quyền ở tầng hệ điều hành
+### 26.1. Operating-System Permissions
 
-Với tệp, OS/filesystem có thể hỗ trợ quyền đọc/ghi, ACL, phân biệt owner/nhóm và các cơ chế mã hóa thiết bị/tệp. Nếu ứng dụng ghi file cấu hình chứa **API secret** vào thư mục ai cũng đọc được, việc dùng JSON hay YAML không làm secret an toàn. Tránh lưu credential trong log, source control hoặc bản export không kiểm soát.
+For files, the OS/filesystem enforces read/write bits, ACLs, owners/groups, and disk/file encryption. Writing a config file holding **API secrets** into a world-readable directory makes neither JSON nor YAML secure. Keep credentials out of logs, repos, and unguarded exports.
 
-### 26.2. Quyền trong DBMS
+### 26.2. Permissions Inside a DBMS
 
-DB server có thể bổ sung **user/role, quyền schema/bảng, audit** và những cơ chế bảo mật khác theo engine. Một số hệ hỗ trợ chính sách phân quyền ở mức hàng; vẫn cần cấu hình và kiểm tra quyền nghiệp vụ.
+DB servers add **users/roles, schema/table grants, auditing**, and engine security features—sometimes row-level security—all requiring proper configuration and testing.
 
-**Không được** kết luận “có DB server nên mọi bản ghi đã được phân quyền tốt”. Connection có quyền quản trị rộng có thể khiến lỗi API ảnh hưởng toàn bộ dữ liệu.
+**Never conclude** "we use a DB server so every row is secured." Using an overly privileged DB connection lets one API bug compromise all data.
 
-### 26.3. Mã hóa khi truyền và khi lưu
+### 26.3. Encryption in Transit and at Rest
 
-- **At rest:** mã hóa thiết bị, tệp, volume hoặc lớp lưu trữ theo yêu cầu.
-- **In transit:** mã hóa kênh giữa ứng dụng và DB/server/object storage, ví dụ TLS khi phù hợp.
-- **In use:** dữ liệu có thể hiện trong RAM đã giải mã; vẫn cần giới hạn quyền tiến trình.
+- **At rest:** encrypt drives, files, volumes, or storage tiers as required.
+- **In transit:** encrypt channels between apps and DB/servers/object storage using TLS where appropriate.
+- **In use:** decrypted data resides in RAM, requiring process isolation and least-privilege access.
 
-Mã hóa không tự phòng lỗi xóa nhầm hoặc phân quyền ứng dụng sai.
+Encryption does not prevent mistaken deletions or broken application authorization checks.
 
-### 26.4. SQL injection và tham số hóa
+### 26.4. SQL Injection and Parameterization
 
-Không nối dữ liệu người dùng trực tiếp vào chuỗi SQL:
+Never concatenate user input into SQL strings:
 
 ~~~python
-# KHÔNG AN TOÀN: ghép SQL từ input.
+# UNSAFE: string-concatenated SQL.
 # query = "SELECT * FROM students WHERE id='" + user_id + "'"
 ~~~
 
-Thay bằng parameterized query:
+Use parameterized queries instead:
 
 ~~~python
 row = conn.execute(
@@ -1170,63 +1170,63 @@ row = conn.execute(
 ).fetchone()
 ~~~
 
-Tham số hóa tách **giá trị dữ liệu** khỏi cấu trúc SQL nhưng không thay thế **authorization, validation, giới hạn truy vấn**.
+Parameterization separates **data values** from SQL structure, yet never replaces **authorization, input validation, or query limits**.
 
-### 26.5. Tệp và path traversal
+### 26.5. Files and Path Traversal
 
-Nếu ứng dụng lưu ghi chú bằng tên file lấy từ input người dùng, không được ghép input không tin cậy vào path rồi mở. Giá trị như **../secrets** có thể khiến chương trình đọc/ghi ngoài thư mục dự kiến. Cần dùng **ID nội bộ**, mapping và API filesystem an toàn với path/symlink theo môi trường.
+If an app saves notes under user-provided filenames, never concatenate untrusted input into file paths directly. Strings like **`../secrets`** let callers read/write outside the intended directory. Map via **internal IDs** and use filesystem APIs safely guarding paths and symlinks.
 
-## 27. Tính nhất quán giữa DB, cache và tệp
+## 27. Consistency Across DBs, Caches, and Files
 
-Ứng dụng thường giữ nhiều bản sao trạng thái:
+Applications often maintain multiple copies of state:
 
 ~~~mermaid
 flowchart LR
-    A["API"] --> C["Cache trong RAM"]
-    A --> D["DB nguồn sự thật"]
-    D --> O["Object storage / bản xuất"]
-    D --> E["Events và analytics"]
+    A["API"] --> C["In-RAM cache"]
+    A --> D["Authoritative DB"]
+    D --> O["Object storage / exports"]
+    D --> E["Events and analytics"]
 ~~~
 
-### 27.1. Cache có thể cũ
+### 27.1. Caches Can Go Stale
 
-Giả sử DB đã cập nhật điểm học viên từ 80 lên 90 nhưng cache vẫn giữ 80. Chương trình đọc từ cache có thể trả **dữ liệu cũ** dù transaction DB đã commit.
+Suppose the DB updates a score from 80 to 90 while the cache still holds 80. Reading from cache serves **stale data** even though the DB transaction committed.
 
-Cần định nghĩa **cache consistency contract**: dữ liệu được phép trễ bao lâu? Có cần read-your-writes không? Điều gì xảy ra nếu invalidation thất bại?
+Define a **cache consistency contract**: how stale can reads be? Is read-your-writes required? What happens if invalidation fails?
 
-### 27.2. Một nguồn sự thật
+### 27.2. Single Source of Truth
 
-Nếu DB là **source of truth**, các bản export, cache và search index thường là **dữ liệu dẫn xuất**. Chúng cần cơ chế cập nhật, tái tạo và đối soát. Không nên để hai nguồn có quyền sửa độc lập mà không quy định cách giải quyết xung đột.
+When the DB is the **source of truth**, exports, caches, and search indexes are **derived data**. They need clear update, rebuild, and reconciliation mechanisms. Avoid letting two independent stores accept uncoordinated writes with no conflict rules.
 
-### 27.3. Dual write có rủi ro
+### 27.3. Dual Writes Are Risky
 
 ~~~text
-1. INSERT vào DB thành công
-2. Ghi file export thất bại
+1. INSERT to DB succeeds
+2. Writing export file fails
 ~~~
 
-Thứ tự ngược lại cũng có thể lỗi giữa chừng. Hướng xử lý:
+The reverse order can fail mid-way too. Remedies:
 
-- Chọn **một nơi là nguồn sự thật**, nơi kia rebuild được.
-- Dùng **transactional outbox** cho event phát ra sau commit khi phù hợp.
-- Thiết kế **retry/idempotency**.
-- Có **reconciliation job** để phát hiện và sửa lệch.
+- Designate **one source of truth**, making the other rebuildable.
+- Use a **transactional outbox** for post-commit event publishing where fitting.
+- Implement **retries/idempotency**.
+- Run **reconciliation jobs** to detect and repair drift.
 
-Không gọi hai thao tác I/O riêng biệt là một transaction nguyên tử chỉ vì chúng nằm trong một hàm.
+Never treat two separate I/O calls as an atomic transaction merely because they sit in one function.
 
-### 27.4. Search index cập nhật chậm hơn DB
+### 27.4. Search Indexes Lag Behind DBs
 
-Khi hệ có DB nguồn và search index, kết quả tìm kiếm có thể **trễ hơn** DB. Cần nói rõ với người dùng và kiểm tra lại nguồn sự thật cho hành động đòi nhất quán mạnh trước khi commit.
+When pairing a primary DB with a search index, search results can **lag** behind committed rows. Communicate eventual behavior clearly and re-check the authoritative DB before committing consistency-sensitive actions.
 
-## 28. Schema evolution và migration
+## 28. Schema Evolution and Migrations
 
-Ứng dụng v1 lưu:
+App v1 stored:
 
 ~~~json
 {"student_id":"SV001","full_name":"Nguyễn An"}
 ~~~
 
-v2 muốn đổi thành:
+v2 wants:
 
 ~~~json
 {
@@ -1237,59 +1237,59 @@ v2 muốn đổi thành:
 }
 ~~~
 
-Chuyển một tên đầy đủ thành phần tên **không luôn xác định duy nhất** trong mọi ngôn ngữ/văn hóa. Migration có thể cần kiểm tra thủ công hoặc mô hình linh hoạt hơn.
+Splitting a full name into components is **not uniquely deterministic across all languages and cultures**. Migration may require manual review or a more flexible name model.
 
-### 28.1. Migration cho tệp
+### 28.1. File Migrations
 
-1. Liệt kê các file trong phạm vi.
-2. Đọc schema version và validate bản cũ.
-3. Transform dữ liệu.
-4. Ghi bản mới bằng phương pháp chống hỏng file.
-5. Giữ backup/version hoặc rollback plan.
-6. Đối soát ID, checksum, số file và bất biến.
+1. Enumerate in-scope files.
+2. Read schema versions and validate old records.
+3. Transform data.
+4. Write new versions using crash-safe file replacement.
+5. Keep backups/versions or rollback plans.
+6. Reconcile IDs, checksums, file counts, and invariants.
 
-Không sửa hàng loạt file sản xuất nếu không biết **file nào đã chuyển** khi job crash giữa chừng.
+Never batch-rewrite production files without tracking **which files succeeded** if the job crashes midway.
 
-### 28.2. Migration cho DB
+### 28.2. DB Migrations
 
 ~~~sql
 ALTER TABLE students ADD COLUMN display_name TEXT;
 ~~~
 
-Thêm cột chỉ là một bước. Còn cần backfill, cập nhật code, triển khai tương thích, thử với dữ liệu thực và cuối cùng bỏ cột cũ khi an toàn. Khả năng transactional DDL tùy DBMS.
+Adding a column is only step one. Follow up with backfilling, updating code, rolling out compatible readers/writers, testing on realistic data, and dropping legacy columns safely later. Transactional DDL support varies by DBMS.
 
-### 28.3. Expand–migrate–contract
+### 28.3. Expand–Migrate–Contract
 
-1. **Expand:** thêm field/cột mới nhưng còn hỗ trợ cấu trúc cũ.
-2. **Migrate:** cập nhật dần dữ liệu cũ, kiểm tra tiến độ.
-3. **Contract:** bỏ field cũ khi các consumer đã chuyển, có rollback plan.
+1. **Expand:** add new fields/columns while keeping old structures supported.
+2. **Migrate:** backfill historical records gradually while monitoring progress.
+3. **Contract:** drop old fields once consumers have transitioned, keeping a rollback plan.
 
-Không mặc định có thể đổi schema đồng thời trên **mọi client, worker, cache và bản export**.
+Never assume schemas change atomically across **all clients, workers, caches, and exports** at once.
 
-## 29. Tính tương thích và định dạng trao đổi
+## 29. Compatibility and Interchange Formats
 
-| Loại dữ liệu | Tiêu chí quan trọng |
+| Data type | Critical considerations |
 | --- | --- |
-| File config riêng | Dễ đọc, mặc định, nâng cấp |
-| JSON export | Documented schema, encoding, compatibility |
-| CSV cho công cụ khác | Locale, quoting, separator, tên cột |
-| DB schema nội bộ | Migration, constraint và query |
-| Event nhiều consumer | Version, ordering, dedup, contract |
-| File binary lưu dài hạn | Endianness, checksum, version, parser |
+| Private config files | Human readability, defaults, upgrades |
+| JSON exports | Documented schemas, encoding, compatibility |
+| CSV for external tools | Locale, quoting, separators, column names |
+| Internal DB schemas | Migrations, constraints, and queries |
+| Multi-consumer events | Versioning, ordering, deduplication, contracts |
+| Long-lived binary files | Endianness, checksums, versions, parsers |
 
-### 29.1. Tệp có thể là API
+### 29.1. Files Can Be APIs
 
-Nếu các nhóm khác dựa vào một JSON export, đổi tên field có thể phá hệ thống của họ. Cần **version và tài liệu hóa** như quản lý một API.
+If external teams depend on a JSON export, renaming a field breaks their pipelines. **Version and document exports** just like APIs.
 
-### 29.2. DB vẫn cần migration
+### 29.2. DBs Still Need Migrations
 
-Thêm một cột không cho null khi dữ liệu cũ chưa có giá trị có thể gây lỗi triển khai. Cần chuẩn bị default/backfill, thử migration và kiểm tra phiên bản ứng dụng cũ.
+Adding a non-null column when existing rows lack values breaks deployments unless prepared with defaults/backfills, tested migrations, and older-app compatibility checks.
 
-## 30. Kiểm tra integrity bằng checksum và manifest
+## 30. Verifying Integrity with Checksums and Manifests
 
-**Checksum/hash** giúp phát hiện một số kiểu thay đổi byte, nhưng không tự giải quyết quyền truy cập hoặc tính đúng nghiệp vụ.
+**Checksums/hashes** detect accidental byte changes yet do not manage access control or business correctness.
 
-### 30.1. Ví dụ hash file theo chunk
+### 30.1. Chunked File Hashing Example
 
 ~~~python
 import hashlib
@@ -1303,9 +1303,9 @@ def sha256_file(path: str) -> str:
     return digest.hexdigest()
 ~~~
 
-Hàm không phải nạp toàn bộ file vào RAM. Hash giúp so sánh byte, nhưng **kẻ tấn công sửa được cả file và manifest** có thể thay cả hai; cần chữ ký/HMAC và quản lý khóa nếu muốn xác thực chống sửa.
+This avoids loading the entire file into RAM. Hashes verify byte matches, yet **an attacker who can modify both file and manifest** can forge both; use signatures/HMACs and key management to prevent tampering.
 
-### 30.2. Manifest
+### 30.2. Manifests
 
 ~~~json
 {
@@ -1321,57 +1321,57 @@ Hàm không phải nạp toàn bộ file vào RAM. Hash giúp so sánh byte, nh�
 }
 ~~~
 
-Đây là ví dụ cấu trúc; chuỗi placeholder **không phải digest đã tính**. Việc commit **manifest cùng tập file** thành một snapshot nhất quán cũng cần giao thức rõ ràng.
+This illustrates structure; the placeholder string **is not a computed digest**. Committing a **manifest alongside its data files** as one consistent snapshot also requires an explicit protocol.
 
-### 30.3. Hash không thay validation
+### 30.3. Hashes Do Not Replace Validation
 
-File có checksum chính xác vẫn có thể chứa số dư âm hoặc ID trùng. Cần kiểm tra schema, unique constraint và bất biến **riêng với kiểm tra byte integrity**.
+A checksum-valid file can still carry negative balances or duplicate IDs. Validate schemas, unique constraints, and invariants **separately from byte integrity**.
 
-## 31. Hiệu năng: đo mẫu truy cập thay vì so khẩu hiệu
+## 31. Performance: Measure Access Patterns Instead of Repeating Slogans
 
-Đường đi của thao tác có thể khác:
+Execution paths differ:
 
 ~~~text
-File: serialize -> OS file cache -> storage
-Đọc file: read -> parse -> tìm trong code ứng dụng
+File write: serialize -> OS file cache -> storage
+File read: read -> parse -> search in app code
 
 SQLite: SQL/API -> query engine/cache/index -> file storage
 
 DB server: client -> network -> query engine/cache/index -> storage
 ~~~
 
-### 31.1. Những phép đo cần thiết
+### 31.1. Essential Measurements
 
-| Phép đo | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Thời gian đọc cả snapshot | Phù hợp cấu hình hoặc batch |
-| p50/p95/p99 latency | Độ trễ phân bố, kể cả phần đuôi |
-| Ghi/giây với 1 và nhiều writer | Mức contention |
-| Thời gian fsync/commit | Durability cost |
-| Kích thước index/storage | Dung lượng và write amplification |
-| CPU parse/serialize | Chi phí ứng dụng |
-| Bộ nhớ đỉnh | Rủi ro đọc cả file và concurrency |
-| Startup/replay duration | Khả năng phục hồi khi mở app |
-| Backup/restore duration | Khả năng đạt RTO |
-| Transaction retries/conflicts | Chi phí đồng thời |
+| Full snapshot read time | Fits configs or batch jobs |
+| p50/p95/p99 latency | Latency distribution including tail behavior |
+| Writes/sec with 1 vs. many writers | Contention behavior |
+| `fsync`/commit duration | Cost of durability |
+| Index/storage size | Footprint and write amplification |
+| Parse/serialize CPU | Application overhead |
+| Peak memory | Risk of full-file loads and concurrency |
+| Startup/replay duration | Recovery time on launch |
+| Backup/restore duration | Feasibility of meeting RTO |
+| Transaction retries/conflicts | Cost of concurrency |
 
-### 31.2. Benchmark công bằng
+### 31.2. Fair Benchmarks
 
-1. Dùng **cùng dữ liệu** và thao tác nghiệp vụ.
-2. Nêu rõ page cache nóng/lạnh.
-3. So **cùng hợp đồng durability**: đừng so file ghi chưa fsync với DB commit đồng bộ.
-4. Giữ tỷ lệ đọc/ghi và số writer giống thực tế.
-5. Dùng nhiều kích thước dữ liệu, chạy nhiều lần.
-6. Đo p95/p99 ngoài trung bình.
-7. Ghi phiên bản runtime/OS/filesystem/hardware.
+1. Use **identical data** and business operations.
+2. Specify warm vs. cold page cache.
+3. Compare **equal durability contracts**: never pit non-fsynced file writes against synced DB commits.
+4. Match realistic read/write ratios and writer counts.
+5. Test across multiple dataset sizes and multiple runs.
+6. Measure p95/p99 beyond averages.
+7. Record runtime/OS/filesystem/hardware versions.
 
-### 31.3. Dữ liệu nhỏ vẫn có thể cần DB
+### 31.3. Small Datasets Can Still Need a DB
 
-Một ứng dụng chỉ có 1.000 ghế nhưng **nhiều request đặt chỗ cùng lúc** có thể cần transaction hơn một file 50 GB chỉ đọc tuần tự. **Số byte không phải tiêu chí duy nhất.**
+An app with just 1,000 seats yet **hundreds of concurrent booking requests** needs transactions more than a 50 GB sequentially read file does. **Byte count is never the sole criterion.**
 
-## 32. Chi phí phát triển và vận hành
+## 32. Development and Operational Cost
 
-Tổng chi phí có thể chia theo:
+Total cost roughly splits into:
 
 \[
 \begin{aligned}
@@ -1381,25 +1381,25 @@ Tổng chi phí có thể chia theo:
 \end{aligned}
 \]
 
-Đây là cách phân loại định tính, không phải công thức dự đoán tiền chính xác.
+This is a qualitative breakdown, not an exact financial formula.
 
-### 32.1. Tệp đơn giản ban đầu, nhưng có thể đắt về sau
+### 32.1. Files Start Simple Yet Can Grow Expensive Later
 
-Với file cấu hình, code ít và dễ vận hành. Nhưng nếu tự viết **index, lock nhiều writer, WAL/recovery, schema migration, backup và replication**, tổng chi phí có thể vượt dùng một DBMS phù hợp.
+For configs, files take minimal code and ops. Once you manually implement **indexes, multi-writer locks, WAL/recovery, schema migrations, backups, and replication**, total cost often exceeds adopting a DBMS.
 
-### 32.2. DB server có chi phí thường xuyên
+### 32.2. DB Servers Carry Ongoing Operational Overhead
 
-Vận hành DB server thường đòi hỏi giám sát, backup/restore, nâng cấp phiên bản, migration, giới hạn connection/CPU/RAM/storage, tối ưu index, bảo mật và ứng cứu sự cố.
+Running a DB server requires monitoring, backup/restore drills, upgrades, migrations, connection/CPU/RAM/storage limits, index tuning, security, and incident response.
 
-Nếu ứng dụng nhỏ, offline, một writer, **SQLite** hoặc tệp có thể giảm đáng kể những khoản này.
+For small, offline, single-writer apps, **SQLite** or files dramatically reduce that burden.
 
-### 32.3. Managed service vẫn cần thiết kế đúng
+### 32.3. Managed Services Still Need Sound Design
 
-DB managed có thể giảm gánh nặng hệ thống nhưng **không tự kiểm tra business invariant, query logic, authorization, retention và idempotency**. SLA và khả năng khôi phục phải được xác minh.
+Managed DBs ease infrastructure chores yet **do not enforce business invariants, query logic, authorization, retention, or idempotency** automatically. SLAs and restore workflows still require verification.
 
-## 33. Trường hợp 1: cấu hình và ghi chú cục bộ
+## 33. Case Study 1: Local Config and Notes
 
-Một công cụ CLI có vài cấu hình:
+A CLI tool has a few settings:
 
 ~~~json
 {
@@ -1409,21 +1409,21 @@ Một công cụ CLI có vài cấu hình:
 }
 ~~~
 
-Đặc điểm: một writer, dữ liệu nhỏ, đọc toàn bộ lúc startup, không cần JOIN hoặc truy vấn phức tạp.
+Characteristics: one writer, tiny data, read whole file on startup, no JOINs or complex queries.
 
-**Lựa chọn có cơ sở:** file JSON/TOML/YAML theo format được ứng dụng hỗ trợ, với validation và atomic replace/backup theo yêu cầu.
+**Justified choice:** JSON/TOML/YAML file supported by the app, paired with validation and atomic replace/backups as needed.
 
-### 33.1. Khi nào chuyển sang SQLite?
+### 33.1. When to Move to SQLite?
 
-Khi ứng dụng bắt đầu lưu **hàng nghìn ghi chú, tìm theo tag/ngày, sửa từng phần hoặc nhiều cửa sổ/process truy cập**, SQLite có thể giúp với schema/index/transaction mà không cần máy chủ DB.
+Once the app tracks **thousands of notes, filters by tags/dates, updates subsets, or serves multiple windows/processes**, SQLite brings schemas, indexes, and transactions without deploying a DB server.
 
-### 33.2. Cấu hình không phải dữ liệu người dùng
+### 33.2. Configuration Is Not User Data
 
-Nếu người dùng có hàng triệu ghi chú, không nên cố lưu toàn bộ vào một file config chỉ vì app ban đầu dùng JSON. **Phân biệt cấu hình và dữ liệu nghiệp vụ** để có vòng đời và cách backup khác nhau.
+If users create millions of notes, do not cram them into one config file merely because the app started with JSON. **Separate configuration from business data** so each gets matching lifecycles and backups.
 
-## 34. Trường hợp 2: ứng dụng học offline trên một thiết bị
+## 34. Case Study 2: Single-Device Offline Learning App
 
-Ứng dụng desktop muốn lưu:
+A desktop app stores:
 
 ~~~text
 courses
@@ -1432,67 +1432,67 @@ progress(user_id, lesson_id, score, completed_at)
 bookmarks
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- Cần offline, không muốn DB server.
-- Có nhiều bảng và quan hệ.
-- Truy vấn theo khóa học, ngày và trạng thái học.
-- Khi hoàn tất bài, cần cập nhật progress và badge nhất quán.
+- Needs offline support; no DB server desired.
+- Multiple tables and relationships.
+- Queries by course, date, and completion status.
+- Completing a lesson must update progress and badges consistently.
 
-**Lựa chọn có cơ sở:** SQLite với schema, index, transaction và backup API phù hợp.
+**Justified choice:** SQLite with appropriate schemas, indexes, transactions, and backup APIs.
 
-### 34.1. Đồng bộ đa thiết bị là bài toán thêm
+### 34.1. Multi-Device Sync Adds Complexity
 
-Nếu cần sync giữa laptop/điện thoại, có thể cùng bài được cập nhật offline trên hai máy, đồng hồ khác nhau, xung đột ghi hoặc request được gửi lại.
+Syncing across laptops/phones introduces concurrent offline edits, skewed clocks, write conflicts, and retried requests.
 
-SQLite **không tự đồng bộ nhiều DB file qua mạng** chỉ bằng cách copy chúng. Cần giao thức sync, version/conflict resolution và nguồn sự thật hoặc mô hình phân tán khác.
+SQLite **does not automatically merge multiple DB files over a network** just by copying them. Sync protocols, versioning/conflict resolution, and authoritative state or distributed models are needed.
 
-### 34.2. Sao lưu SQLite đang hoạt động
+### 34.2. Backing Up Live SQLite
 
-Không nên chỉ copy file DB đang được mở mà bỏ qua chế độ journal/WAL. Dùng SQLite backup API hoặc quy trình snapshot được hỗ trợ, sau đó **thử restore**.
+Never simply copy an open DB file ignoring journal/WAL mode. Use the SQLite backup API or supported snapshot workflows, then **test restores**.
 
-## 35. Trường hợp 3: đăng ký lớp học qua nhiều API server
+## 35. Case Study 3: Class Enrollment Across Multiple API Servers
 
-Một dịch vụ có:
+A service runs:
 
 - 5 API instances.
-- Nhiều học viên cùng tranh suất cuối.
-- Tìm học viên theo khóa học và ngày.
-- Quy tắc không đăng ký trùng và không overbooking.
-- Backup, audit và quyền theo vai trò.
+- Many students racing for the final seat.
+- Queries for students by course and date.
+- Rules forbidding duplicate enrollment and overbooking.
+- Backups, auditing, and role-based permissions.
 
-**Lựa chọn có cơ sở:** DBMS server với transaction, constraint và concurrency control phù hợp; có thể kết hợp cache/object storage ở các phần khác.
+**Justified choice:** a DBMS server with suitable transactions, constraints, and concurrency control; optionally paired with caches/object storage elsewhere.
 
-### 35.1. Bất biến trước công nghệ
+### 35.1. Invariants Before Technology
 
 \[
 0\le\text{available},\qquad
 \text{available}+\text{confirmed}=\text{initial capacity}.
 \]
 
-Mô hình giả định không có nhập thêm chỗ, hủy hoặc chuyển suất. Nếu nghiệp vụ có những sự kiện đó, **mở rộng bất biến** theo trạng thái mới.
+This model assumes no added seats, cancellations, or transfers. If the domain includes those events, **extend the invariant** across all states.
 
-### 35.2. Quy trình transaction
+### 35.2. Transaction Workflow
 
-1. Nhận request và **idempotency key**.
-2. Kiểm tra kết quả cũ nếu là retry.
-3. Trừ chỗ **có điều kiện** nếu còn.
-4. Tạo enrollment và kiểm tra unique constraint.
-5. Commit cùng nhau và trả kết quả.
+1. Receive request and **idempotency key**.
+2. Return stored prior result if it is a retry.
+3. **Conditionally** decrement available seats if any remain.
+4. Insert enrollment and check unique constraints.
+5. Commit together and return the outcome.
 
-Nếu lỗi trước commit, rollback. Nếu client timeout sau commit, retry nhận ra kết quả cũ thay vì trừ thêm chỗ.
+On pre-commit failure, roll back. If a client times out after commit, retries receive the stored outcome instead of consuming another seat.
 
-### 35.3. Vì sao một file chia sẻ không hấp dẫn?
+### 35.3. Why Is a Shared File Unattractive Here?
 
-Tự quản lý file qua năm server cần lock toàn hệ, recovery, consistent snapshot và giải quyết xung đột. Nếu không có lý do đặc biệt, đó là việc **tái triển khai nhiều phần của DBMS**.
+Managing a shared file across five servers demands distributed locking, crash recovery, consistent snapshots, and conflict handling—effectively **re-implementing major pieces of a DBMS** without strong reason.
 
-## 36. Trường hợp 4: file bài nộp, ảnh và video
+## 36. Case Study 4: Submissions, Images, and Videos
 
-Một hệ học tập nhận ảnh đại diện 200 KB, PDF bài nộp 5 MB và video giảng dạy nhiều GB. Metadata gồm user, khóa học, thời gian, quyền xem và checksum.
+A learning platform accepts 200 KB avatars, 5 MB PDF submissions, and multi-GB lecture videos. Metadata tracks users, courses, timestamps, view permissions, and checksums.
 
-**Lựa chọn có cơ sở:** lưu metadata/quan hệ trong DB; lưu nội dung trong object storage hoặc hệ tệp phù hợp theo quy mô và cách triển khai.
+**Justified choice:** store metadata/relationships in a DB; store binary payloads in object storage or suitable file storage depending on scale and deployment.
 
-### 36.1. Upload có trạng thái
+### 36.1. Stateful Uploads
 
 ~~~text
 PENDING -> UPLOADING -> VERIFIED -> PUBLISHED
@@ -1500,89 +1500,89 @@ PENDING -> UPLOADING -> VERIFIED -> PUBLISHED
                 +----> FAILED / EXPIRED
 ~~~
 
-Object chưa upload đủ hoặc sai checksum **không nên được công bố** như file hợp lệ. Metadata và bytes cần có reconciliation khi một bước thất bại.
+Incomplete or checksum-failing uploads **must never be published** as valid files. Metadata and object bytes need reconciliation when steps fail.
 
-### 36.2. Phân quyền tải file
+### 36.2. Securing File Downloads
 
-Không dùng tên object khó đoán làm biện pháp bảo mật duy nhất. Cần ACL, token/URL ký có thời hạn, authentication hoặc cơ chế phục vụ file phù hợp.
+Never rely on hard-to-guess object names as the sole security control. Enforce ACLs, time-limited signed URLs/tokens, authentication, or controlled download endpoints.
 
-## 37. Trường hợp 5: log và dữ liệu phân tích
+## 37. Case Study 5: Logs and Analytical Data
 
-Một ứng dụng ghi hàng triệu event mỗi ngày, chủ yếu append; báo cáo quét dữ liệu theo ngày và loại event.
+An app emits millions of append-mostly events daily; reports scan by date and event type.
 
-Lựa chọn tùy mục tiêu:
+Choices depend on goals:
 
-- JSON Lines/CSV cho import/export đơn giản.
-- Parquet/columnar files cho analytics batch.
-- Message queue/log ingestion và hệ thống time-series/analytics khi phù hợp.
-- DB quan hệ nếu query và tải phù hợp.
+- JSON Lines/CSV for simple import/export.
+- Parquet/columnar files for batch analytics.
+- Message queues/log ingestion plus time-series/analytics engines where fitting.
+- Relational DB if query shapes and write load fit comfortably.
 
-### 37.1. Thước đo khác hệ thống đặt chỗ
+### 37.1. Metrics Differ from Booking Systems
 
-Với analytics, quan tâm:
+Analytics cares about:
 
-- Byte ingest/giây.
-- Chi phí lưu/query theo tháng.
-- Thời gian chạy truy vấn nhiều ngày.
-- Data freshness và retention.
-- Partitioning, compression, file size.
+- Ingest bytes/sec.
+- Monthly storage/query cost.
+- Multi-day scan duration.
+- Data freshness and retention.
+- Partitioning, compression, and file sizing.
 
-Không nhất thiết cần mỗi event xuất hiện ngay lập tức trên dashboard nếu hợp đồng chấp nhận trễ. Nhưng nếu log dùng để **kiểm toán quan trọng**, yêu cầu integrity và chống sửa có thể khắt khe hơn.
+Dashboards rarely require every event to appear instantaneously if contracts permit slight lag. Yet for **critical audit logs**, integrity and tamper-resistance requirements become much stricter.
 
-### 37.2. Không làm nghẽn DB giao dịch vì telemetry
+### 37.2. Do Not Choke the Transactional DB with Telemetry
 
-Đưa mọi event vận hành vào DB chính mà không cân nhắc write amplification, index, retention có thể làm transaction nghiệp vụ chậm. Hãy đo tải và xem liệu cần **pipeline lưu riêng** cho telemetry.
+Writing every operational event into the main transactional DB without accounting for write amplification, indexes, and retention slows user transactions. Measure load and evaluate a **separate telemetry storage pipeline**.
 
-## 38. Cây quyết định chọn nơi lưu
+## 38. Storage Selection Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Cần lưu dữ liệu sau restart"] --> B{"Chủ yếu lưu file/blob lớn?"}
-    B -- "Có" --> O["File/object storage + metadata khi cần"]
-    B -- "Không" --> C{"Nhỏ, một writer, đọc cả snapshot?"}
-    C -- "Có" --> F["Tệp có validation, atomic replace, backup"]
-    C -- "Không" --> D{"Offline cục bộ và cần query/transaction?"}
-    D -- "Có" --> S["SQLite / DB nhúng"]
-    D -- "Không" --> E{"Nhiều client/server, transaction chung?"}
-    E -- "Có" --> R["DBMS server phù hợp"]
-    E -- "Không hoặc append analytics" --> L["Xem thêm event file, columnar, key-value hoặc hệ chuyên dụng"]
+    A["Need data to survive restarts"] --> B{"Mostly storing large files/blobs?"}
+    B -- "Yes" --> O["File/object storage + metadata when needed"]
+    B -- "No" --> C{"Small, single writer, read whole snapshot?"}
+    C -- "Yes" --> F["Files with validation, atomic replace, backups"]
+    C -- "No" --> D{"Local offline and needs queries/transactions?"}
+    D -- "Yes" --> S["SQLite / embedded DB"]
+    D -- "No" --> E{"Multiple clients/servers, shared transactions?"}
+    E -- "Yes" --> R["Suitable DBMS server"]
+    E -- "No or append analytics" --> L["Consider event files, columnar, key-value, or specialized systems"]
 ~~~
 
-Đây là **cây gợi ý**, không phải thuật toán chọn công nghệ tuyệt đối. Mỗi nhánh còn phụ thuộc bảo mật, latency, dạng lỗi, RPO/RTO, chi phí, năng lực vận hành và nhu cầu tương lai.
+This is a **decision aid**, not a rigid algorithm. Every branch still depends on security, latency, failure modes, RPO/RTO, cost, operational capability, and future needs.
 
-### 38.1. Phân vân giữa file và SQLite
+### 38.1. Torn Between Files and SQLite
 
-SQLite là **bước trung gian hữu ích** khi không cần DB server nhưng muốn index/SQL/transaction. Nếu chỉ lưu vài KB cấu hình và một writer, file vẫn có thể đơn giản hơn.
+SQLite is a **practical middle step** when you want indexes/SQL/transactions without running a DB server. For a few KB of single-writer config, files stay simpler.
 
-### 38.2. Phân vân giữa SQLite và DB server
+### 38.2. Torn Between SQLite and a DB Server
 
-Hỏi **ai cần ghi đồng thời và từ đâu**. Một app cục bộ có thể phù hợp SQLite; dịch vụ nhiều API instances qua mạng thường cần DB server hoặc một hệ dữ liệu cung cấp giao thức chia sẻ chung.
+Ask **who writes concurrently and from where**. A local app often suits SQLite; networked multi-instance APIs typically call for a DB server or shared transactional data store.
 
-### 38.3. Phân vân giữa DB và object storage
+### 38.3. Torn Between a DB and Object Storage
 
-Với file lớn, ít sửa từng byte, nhiều lượt tải và nhu cầu CDN, object storage có thể phù hợp. Metadata, quyền và quan hệ vẫn có thể nằm trong DB. Kiến trúc **lai** thường tự nhiên hơn cố ép một nơi lưu đáp ứng mọi mẫu truy cập.
+For large immutable files, heavy downloads, and CDN delivery, object storage shines while metadata, permissions, and relationships live cleanly in a DB. **Hybrid architectures** are usually cleaner than forcing one store to fit every pattern.
 
-## 39. Ma trận lựa chọn có trọng số
+## 39. Weighted Selection Matrix
 
-Trong một dự án, nhiều tiêu chí xung đột. Một cách giúp nhóm thảo luận rõ hơn là **gán trọng số cho yêu cầu và chấm theo giả định đã công bố**. Điểm số **không phải chân lý khách quan**; nó ghi lại ưu tiên ở thời điểm ra quyết định.
+Criteria often conflict on real projects. Assigning **weights to priorities and scoring under documented assumptions** clarifies team trade-offs. Scores **are not objective truth**; they capture priorities when the decision was made.
 
-Giả sử xây một **ứng dụng học offline trên một máy**, có nhiều bảng tiến độ và cần transaction, nhưng chưa có nhiều máy ghi chung. Chọn thang điểm phù hợp từ 1 (kém phù hợp) tới 5 (rất phù hợp):
+Suppose you build a **single-machine offline learning app** with multiple progress tables and transactional needs, without multi-machine writers. Score from 1 (poor fit) to 5 (strong fit):
 
-| Tiêu chí | Trọng số | Tệp JSON tự quản | SQLite | DB server riêng |
+| Criterion | Weight | Self-managed JSON files | SQLite | Dedicated DB server |
 | --- | ---: | ---: | ---: | ---: |
-| Dễ triển khai ban đầu | 4 | 5 | 4 | 2 |
-| Truy vấn có cấu trúc | 3 | 2 | 5 | 5 |
-| Chạy offline độc lập | 5 | 5 | 5 | 2 |
-| Ít công vận hành | 3 | 5 | 4 | 1 |
-| Transaction nhiều record | 4 | 2 | 5 | 5 |
+| Ease of initial deployment | 4 | 5 | 4 | 2 |
+| Structured queries | 3 | 2 | 5 | 5 |
+| Standalone offline execution | 5 | 5 | 5 | 2 |
+| Low operational overhead | 3 | 5 | 4 | 1 |
+| Multi-record transactions | 4 | 2 | 5 | 5 |
 
-Tổng điểm có trọng số:
+Weighted sum:
 
 \[
 \text{score}(X)=\sum_i w_i s_{i,X}.
 \]
 
-Tính cho ví dụ:
+Computed for the example:
 
 \[
 \begin{aligned}
@@ -1592,53 +1592,53 @@ Tính cho ví dụ:
 \end{aligned}
 \]
 
-Với **những đánh giá chủ quan và giả định đã nêu**, SQLite là lựa chọn thuận lợi. Không có nghĩa SQLite sẽ luôn có điểm cao nhất cho mọi ứng dụng.
+Under these **subjective ratings and assumptions**, SQLite scores favorably. That does not mean SQLite wins for every application.
 
-### 39.1. Điều gì xảy ra khi yêu cầu thay đổi?
+### 39.1. What Happens When Requirements Change?
 
-Nếu một năm sau có **20 API server** và nhiều writer ghi chung, tiêu chí “offline độc lập” có thể giảm trọng số, trong khi tiêu chí “truy cập đồng thời qua mạng, phân quyền và HA” tăng mạnh. DB server có thể trở thành lựa chọn hợp lý hơn.
+A year later with **20 API servers** and shared concurrent writers, "offline standalone" drops in weight while "networked concurrent access, permissions, and HA" surge. A DB server then becomes the stronger fit.
 
-Đừng giữ quyết định chỉ vì bảng điểm một năm trước từng đúng với các yêu cầu cũ.
+Never cling to an old choice just because last year's scorecard fit last year's requirements.
 
-### 39.2. Ràng buộc cứng trước khi chấm điểm
+### 39.2. Hard Constraints Before Scoring
 
-Một số yêu cầu là **điều kiện bắt buộc**, không thể đổi bằng tổng điểm:
+Some requirements are **non-negotiable gates**, never tradable via weighted sums:
 
-- Dữ liệu chỉ được lưu trong một vùng địa lý nhất định.
-- Phải chạy offline hoàn toàn.
-- Nhiều máy phải cùng ghi với transaction.
-- Hạn chế tài nguyên của thiết bị nhúng.
-- Phải khôi phục trong một RTO hoặc RPO đã cam kết.
-- Phải dùng công nghệ nằm trong danh sách được tổ chức hỗ trợ.
+- Data must stay inside a specific geographic jurisdiction.
+- Must run completely offline.
+- Multiple hosts must execute shared transactions concurrently.
+- Strict embedded hardware limits.
+- Must recover within a committed RTO or RPO.
+- Must use technologies approved/supported by the organization.
 
-Nếu một lựa chọn **không đáp ứng điều kiện bắt buộc**, loại nó trước khi chấm điểm những ưu/nhược mềm khác.
+Any option **failing a hard constraint** must be eliminated before scoring soft preferences.
 
-### 39.3. Ghi quyết định thành tài liệu kiến trúc
+### 39.3. Recording Decisions in Architecture Docs
 
-Một bản ghi quyết định (*architecture decision record*) có thể chứa:
+An *architecture decision record* might read:
 
 ~~~text
 Context:
-    Ứng dụng desktop, 1 user, offline, 20.000 ghi chú.
+    Desktop app, 1 user, offline, 20,000 notes.
 
 Decision:
-    SQLite để lưu ghi chú, file JSON chỉ cho cấu hình.
+    SQLite for notes; JSON file solely for config.
 
 Reason:
-    Cần query theo tag/ngày, transaction, không muốn DB server.
+    Needs tag/date queries and transactions without managing a DB server.
 
 Tradeoffs:
-    Cần migration schema và backup đúng API SQLite.
+    Requires schema migrations and proper SQLite backup API usage.
 
 Revisit when:
-    Nhiều thiết bị ghi chung, cần đồng bộ qua server hoặc tốc độ ghi thay đổi lớn.
+    Multiple devices edit concurrently, server sync is added, or write rate shifts sharply.
 ~~~
 
-Mục tiêu không phải tạo nhiều tài liệu, mà là giữ được **lý do lựa chọn và điều kiện khiến lựa chọn cần được xem lại**.
+The goal is not bureaucracy—it is preserving the **rationale and triggers for revisiting the choice**.
 
-## 40. Từ tệp sang DB: migration và kiểm thử theo giai đoạn
+## 40. From Files to DB: Staged Migration and Testing
 
-Giả sử ứng dụng hiện có:
+Suppose the current app stores:
 
 ~~~text
 data/
@@ -1647,21 +1647,21 @@ data/
   SV003.json
 ~~~
 
-Mỗi file lưu điểm và tiến độ; phiên bản mới muốn chuyển sang SQLite hoặc DB server.
+Each file stores scores and progress; the next version migrates to SQLite or a DB server.
 
-### 40.1. Giai đoạn 1 — Kiểm kê và định nghĩa nguồn sự thật
+### 40.1. Phase 1 — Inventory and Source-of-Truth Definition
 
-1. Thống kê số file, kích thước, encoding, định dạng/schema version.
-2. Phát hiện file thiếu field, ID trùng, giá trị ngoài miền hoặc file lỗi.
-3. Định nghĩa **source of truth** hiện tại: file hay một service khác?
-4. Nêu rõ bản ghi nào phải tồn tại sau migration.
-5. Chuẩn bị backup/snapshot hoặc điểm phục hồi.
+1. Count files, sizes, encodings, and format/schema versions.
+2. Spot missing fields, duplicate IDs, out-of-range values, or corrupt files.
+3. Define the current **source of truth**: files or another service?
+4. Specify exactly which records must exist post-migration.
+5. Take backups/snapshots or recovery points beforehand.
 
-Nếu chưa biết có bao nhiêu record hợp lệ, không nên tuyên bố migration hoàn tất chỉ vì lệnh import không báo lỗi.
+Without knowing how many valid records exist, never declare migration complete merely because an import script exited without errors.
 
-### 40.2. Giai đoạn 2 — Thiết kế schema và bất biến DB
+### 40.2. Phase 2 — Schema Design and DB Invariants
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE progress (
@@ -1673,301 +1673,296 @@ CREATE TABLE progress (
 );
 ~~~
 
-Quy tắc nghiệp vụ:
+Business rules:
 
-- Không có hai progress record trùng cặp student/lesson.
-- Score trong khoảng 0–100.
-- Completed chỉ 0 hoặc 1 theo quy ước schema demo.
-- Mỗi record đầu vào phải được validate trước import.
+- No duplicate progress records for the same student/lesson pair.
+- Score between 0 and 100.
+- Completed restricted to 0 or 1 under this demo schema.
+- Validate every input record before importing.
 
-### 40.3. Giai đoạn 3 — Import với checkpoint
+### 40.3. Phase 3 — Checkpointed Imports
 
-Một chương trình migration có thể:
+A migration runner can:
 
-- Duyệt các file theo thứ tự ổn định.
-- Parse và validate từng file.
-- Map field cũ sang field mới.
-- Ghi **batch** trong transaction.
-- Ghi checkpoint **sau** khi batch đã commit, không trước.
-- Log những file lỗi để xử lý riêng.
-- Đảm bảo **chạy lại không tạo record trùng** bằng ID/key và policy upsert thích hợp.
+- Iterate files in deterministic order.
+- Parse and validate each file.
+- Map old fields to new fields.
+- Insert **batches** inside transactions.
+- Persist checkpoints **after** each batch commits, never before.
+- Log malformed files for separate resolution.
+- Guarantee **idempotent re-runs** via keys and appropriate upsert policies.
 
-Không được dùng một checkpoint trong RAM duy nhất làm bằng chứng batch đã commit bền vững; phải thống nhất thứ tự commit và checkpoint.
+Never treat an in-RAM checkpoint as proof a batch committed durably; commit and checkpoint ordering must align.
 
-### 40.4. Giai đoạn 4 — Đối soát
+### 40.4. Phase 4 — Reconciliation
 
-| Hạng mục | Kiểm tra |
+| Check item | Verification |
 | --- | --- |
-| Số record | Số file hợp lệ so với số row mới |
-| Khóa | Không thiếu/trùng student_id và lesson_id |
-| Giá trị | Score, completed, timestamp được chuyển đúng |
-| Quan hệ | Foreign key/tham chiếu hợp lệ |
-| Ràng buộc | CHECK/UNIQUE và bất biến nghiệp vụ |
-| Quyền | Chỉ đúng user được đọc/sửa |
-| Backup | Có thể restore được kết quả |
-| Hiệu năng | Query/giao dịch đạt mục tiêu với tải thử |
+| Record count | Valid source files vs. newly inserted rows |
+| Keys | No missing/duplicate `student_id` and `lesson_id` |
+| Values | Scores, completion flags, timestamps converted accurately |
+| Relationships | Valid foreign keys/references |
+| Constraints | CHECK/UNIQUE and business invariants |
+| Permissions | Only authorized users read/modify |
+| Backups | Imported DB restores cleanly |
+| Performance | Queries/transactions meet targets under test load |
 
-Đối soát phải dựa vào **số liệu thật** của bộ dữ liệu, không chỉ nhìn một vài record đầu.
+Reconcile against **real dataset metrics**, never just eyeballing the first few rows.
 
-### 40.5. Giai đoạn 5 — Cutover
+### 40.5. Phase 5 — Cutover
 
-Có thể chọn:
+Options include:
 
-- **Maintenance window:** dừng ghi vào file, đồng bộ phần chênh, kiểm tra, đổi ứng dụng sang DB.
-- **Một nguồn ghi duy nhất:** app chỉ ghi DB, file cũ trở thành read-only export.
-- **Chuyển dần theo phân vùng user:** xác định rõ user nào đã migrate để không có hai nguồn sự thật cho cùng record.
+- **Maintenance window:** pause file writes, sync remaining deltas, verify, switch app to DB.
+- **Single write target:** app writes only to DB; legacy files become read-only exports.
+- **Gradual user-partitioned cutover:** track explicitly which users migrated so no record has two active sources of truth.
 
-**Dual-write song song** giữa file và DB trong thời gian dài là nguy hiểm nếu không có cơ chế khôi phục/đối soát. Cần nêu rõ lỗi khi một bên ghi thành công, bên còn lại thất bại.
+Running **long-term parallel dual-writes** between files and DB is risky without recovery/reconciliation tooling. Handle partial failures explicitly whenever one side succeeds and the other fails.
 
-### 40.6. Giai đoạn 6 — Rollback và đóng hệ cũ
+### 40.6. Phase 6 — Rollback and Decommissioning Legacy Files
 
-Đặt điều kiện rollback **trước khi cutover**:
+Define rollback rules **before cutover**:
 
-- Phiên bản cũ có đọc được dữ liệu mới không?
-- Nếu DB đã nhận cập nhật mới, rollback về file cũ có làm mất dữ liệu không?
-- Cần export ngược hay chỉ rollback code và giữ DB là nguồn sự thật?
-- Khi nào mới được xóa các file cũ?
+- Can old code read newly migrated data?
+- Once the DB takes fresh writes, does rolling back to old files lose data?
+- Do you export back or only roll back app code while keeping the DB as source of truth?
+- When is it safe to delete legacy files?
 
-Không xóa bản cũ chỉ vì hệ mới qua một bài test smoke. Phải theo retention, bản backup và điều kiện nghiệm thu đã thống nhất.
+Never delete legacy data merely because the new system passed one smoke test. Follow retention, backups, and sign-off criteria.
 
-### 40.7. Test các lỗi và interleaving quan trọng
+### 40.7. Testing Critical Failures and Interleavings
 
-Hãy thử trong **môi trường thử nghiệm**:
+Test in an **isolated test environment**:
 
-1. Crash giữa ghi snapshot tạm và replace.
-2. Crash sau replace trước thời điểm đồng bộ metadata theo nền tảng.
-3. Hai writer cùng cập nhật một file.
-4. Một writer và một reader quan sát snapshot.
-5. File đầu vào sai schema, thiếu trường hoặc trùng ID.
-6. DB transaction lỗi sau UPDATE nhưng trước INSERT.
-7. Hai transaction tranh một suất cuối.
-8. Client retry sau khi server commit nhưng response mất.
-9. Backup khi DB còn hoạt động rồi restore trên môi trường khác.
-10. Hết dung lượng, lỗi permission và storage không khả dụng.
-11. Schema mới gặp phiên bản ứng dụng cũ.
-12. Một phần batch import đã commit trước khi job chết.
+1. Crash between writing temp snapshot and replace.
+2. Crash after replace before platform metadata sync.
+3. Two writers modifying the same file concurrently.
+4. One writer alongside a reader observing snapshots.
+5. Malformed input files, missing fields, or duplicate IDs.
+6. DB transaction failing after UPDATE before INSERT.
+7. Two transactions racing for the last seat.
+8. Client retrying after server commit when the response was lost.
+9. Backing up an active DB and restoring into another environment.
+10. Disk full, permission denied, and storage unavailability.
+11. New schema encountered by older app binaries.
+12. Batch importer crashing midway after committing partial batches.
 
-### 40.8. Tính đúng khi crash không chứng minh bằng một lần thử
+### 40.8. One Crash Test Does Not Prove Universal Crash Correctness
 
-Một lần kill process không tái tạo hết thứ tự flush/commit của mọi filesystem. Cần kết hợp **lý luận về giao thức ghi**, tài liệu OS/DBMS, các bài fault injection phù hợp và kiểm thử restore. Kết quả “PASS” của một ví dụ mô phỏng **không phải chứng chỉ độ bền**.
+Killing a process once does not exercise every filesystem flush/commit ordering. Pair **protocol reasoning**, OS/DBMS documentation, targeted fault-injection tests, and restore drills. A "PASS" in a toy simulation **is not a durability certificate**.
 
-## 41. Bài tập tự luyện
+## 41. Practice Exercises
 
-### Bài 1 — Bộ nhớ hay dữ liệu bền vững?
+### Exercise 1 — Memory vs. Persistent Data
 
-Một chương trình giữ danh sách học viên trong RAM rồi thoát. Mở lại ứng dụng, danh sách biến mất. Vì sao? Hãy nêu hai cách lưu bền và loại sự cố mà mỗi cách chưa tự bảo vệ.
+A program holds a student list in RAM and exits. Reopening the app shows an empty list. Why? Name two persistent storage options and one failure mode each does not protect against automatically.
 
-### Bài 2 — `write()` thành công nghĩa là gì?
+### Exercise 2 — What Does Successful `write()` Mean?
 
-Một tiến trình ghi JSON bằng Python `file.write()` rồi máy mất điện ngay. Có thể khẳng định dữ liệu chắc chắn ở ổ cứng không? Phân biệt buffer Python, page cache của OS và đồng bộ thiết bị.
+A process writes JSON via Python's `file.write()` right before sudden power loss. Can you guarantee the data sits safely on disk? Distinguish Python buffers, OS page cache, and device synchronization.
 
-### Bài 3 — Atomicity và durability
+### Exercise 3 — Atomicity vs. Durability
 
-Một tệp được thay thế bằng `os.replace` thành công. Vì sao **atomic replacement** và **độ bền qua mất điện** là hai yêu cầu khác nhau? Cơ chế nào có thể cần thêm theo filesystem?
+A file is replaced via `os.replace` cleanly. Why are **atomic replacement** and **power-loss durability** separate requirements? What extra step might the filesystem need?
 
-### Bài 4 — Crash giữa lúc ghi
+### Exercise 4 — Mid-Write Crash
 
-Ban đầu file `settings.json` hợp lệ, ứng dụng mở `"w"` rồi ghi được nửa nội dung trước khi crash. File có thể ở trạng thái nào? Hãy đề xuất giao thức ghi snapshot ít rủi ro hơn.
+`settings.json` starts valid; the app opens `"w"` and writes half the new payload before crashing. What state can the file end up in? Propose a lower-risk snapshot-writing protocol.
 
-### Bài 5 — Hai writer
+### Exercise 5 — Two Writers
 
-A và B đều đọc snapshot version 1, tính ra hai bản cập nhật khác nhau rồi cùng `os.replace` tuần tự. Có thể có **lost update** không dù mỗi replace nguyên tử? Vì sao?
+A and B both read snapshot version 1, compute distinct updates, and sequentially call `os.replace`. Can a **lost update** occur even though each replace is atomic? Why?
 
-### Bài 6 — JSON và JSON Lines
+### Exercise 6 — JSON vs. JSON Lines
 
-Một ứng dụng ghi 100.000 event mới mỗi ngày. So sánh:
+An app records 100,000 new events daily. Compare:
 
-- Một JSON array lớn được ghi lại sau mỗi event.
-- JSON Lines append một dòng mỗi event.
+- Rewriting one huge JSON array after every event.
+- Appending one line per event in JSON Lines.
 
-Nêu lợi ích append và các rủi ro partial line, replay, trùng event, nhiều writer.
+List append benefits alongside risks of partial lines, replay, duplicate events, and multiple writers.
 
-### Bài 7 — Schema version
+### Exercise 7 — Schema Versions
 
-File v1 có `full_name`, v2 có `given_name` và `family_name`. Tại sao đổi schema không đơn giản là rename? Nêu phương pháp migration phù hợp.
+File v1 uses `full_name`; v2 uses `given_name` and `family_name`. Why isn't schema evolution just renaming a field? Outline a migration strategy.
 
-### Bài 8 — CSV
+### Exercise 8 — CSV
 
-Một field chứa dấu phẩy, dấu ngoặc kép và newline. Tại sao không nên tự tạo CSV bằng cách nối các field với dấu phẩy? Cần có những quy tắc nào?
+A field contains commas, double quotes, and newlines. Why avoid building CSV by joining fields with commas? What rules must be enforced?
 
-### Bài 9 — Độ phức tạp tra cứu
+### Exercise 9 — Lookup Complexity
 
-Ứng dụng lưu 1 triệu record trong JSON array và tìm bằng vòng lặp từ đầu. Độ phức tạp theo số record là gì? Index có thể đổi cách tìm kiếm ra sao, và tại sao index lại tốn chi phí ghi?
+An app stores 1 million records in a JSON array and scans from the start. What is the lookup complexity in record count? How do indexes change lookup, and why do indexes add write cost?
 
-### Bài 10 — SQLite có phải “chỉ là một file”?
+### Exercise 10 — Is SQLite "Just a File"?
 
-Giải thích sự khác biệt giữa:
+Contrast:
 
-1. Ghi JSON bằng `open(..., "w")`.
-2. Dùng `sqlite3.execute("UPDATE ...")` qua SQLite.
-3. Tự sửa bytes trong file SQLite.
+1. Writing JSON with `open(..., "w")`.
+2. Running `sqlite3.execute("UPDATE ...")` through SQLite.
+3. Manually editing raw bytes inside a SQLite file.
 
-Vì sao cách thứ ba là nguy hiểm?
+Why is the third option dangerous?
 
-### Bài 11 — Khóa chính và UNIQUE
+### Exercise 11 — Primary Keys and `UNIQUE`
 
-Một sinh viên có thể làm lại một bài học nhiều lần, nhưng mỗi `attempt_id` phải duy nhất. Chọn khóa chính phù hợp, mô tả các cột và một constraint có thể dùng.
+A student can retry a lesson many times, yet every `attempt_id` must be unique. Choose an appropriate primary key, describe columns, and propose one useful constraint.
 
-### Bài 12 — JOIN
+### Exercise 12 — JOIN
 
-Cho các bảng `students`, `courses`, `enrollments`. Hãy viết SQL lấy tên sinh viên và tên khóa học mà sinh viên đó đã đăng ký. Nếu dùng ba file CSV, code ứng dụng cần tự thực hiện thao tác cấu trúc dữ liệu nào?
+Given tables `students`, `courses`, and `enrollments`, write SQL fetching each student's name and enrolled course titles. With three CSV files instead, what data-structure steps must application code perform manually?
 
-### Bài 13 — Transaction đặt chỗ
+### Exercise 13 — Booking Transaction
 
-Lớp có một suất, hai request cùng tới. Vẽ lịch có thể khiến cách **SELECT rồi UPDATE riêng** báo hai thành công. Đề xuất conditional UPDATE và transaction để đảm bảo không overbooking.
+One seat remains; two requests arrive concurrently. Trace an interleaving where **separate `SELECT` then `UPDATE`** falsely confirms both. Propose a conditional `UPDATE` and transaction preventing overbooking.
 
-### Bài 14 — Rollback
+### Exercise 14 — Rollback
 
-Trong một transaction, `UPDATE` giảm available thành công nhưng `INSERT reservations` vi phạm UNIQUE. Kết quả mong muốn đối với available là gì? Vì sao không được commit nửa giao dịch?
+Inside a transaction, `UPDATE` decrements seats cleanly, then `INSERT reservations` violates `UNIQUE`. What should happen to `available`? Why must partial transactions never commit?
 
-### Bài 15 — Retry sau timeout
+### Exercise 15 — Retry After Timeout
 
-Server commit đăng ký thành công nhưng client mất response. Client retry cùng request ID. Hãy mô tả cách trả lại kết quả trước mà không chiếm thêm suất, và constraint cần có.
+The server committed an enrollment, then the client lost the response. The client retries with the same request ID. Describe how to return the prior outcome without taking another seat, and name the required constraint.
 
-### Bài 16 — SQLite `BEGIN IMMEDIATE`
+### Exercise 16 — SQLite `BEGIN IMMEDIATE`
 
-Trong ví dụ bài, tại sao transaction bắt đầu bằng `BEGIN IMMEDIATE` trước khi SELECT request ID? Nó giúp điều phối nhiều writer SQLite như thế nào? Vì sao không mặc định mọi query chỉ đọc phải dùng cơ chế này?
+In the lesson's example, why did the transaction issue `BEGIN IMMEDIATE` before `SELECT`ing `request_id`? How does that coordinate competing SQLite writers? Why shouldn't read-only queries use it by default?
 
-### Bài 17 — Đọc snapshot nhất quán
+### Exercise 17 — Consistent Snapshot Reads
 
-Hàm `snapshot()` có hai câu SELECT riêng: một câu đọc số chỗ, một câu COUNT reservations. Nếu writer khác commit ở giữa, kết quả có thể lệch không? Hãy đề xuất một read transaction nhất quán hoặc một truy vấn phù hợp.
+`snapshot()` runs two separate `SELECT`s: one reads seats left, one runs `COUNT` on reservations. If another writer commits between them, can the pair diverge? Propose a consistent read transaction or unified query.
 
-### Bài 18 — ACID
+### Exercise 18 — ACID
 
-Giải thích bốn chữ ACID theo **một ví dụ đăng ký khóa học**. Vì sao một DB có ACID vẫn có thể lưu hai enrollment trùng nếu ứng dụng không khai báo bất biến?
+Explain all four ACID letters through a **course enrollment example**. Why can an ACID DB still store duplicate enrollments if the application omitted declaring the invariant?
 
-### Bài 19 — WAL
+### Exercise 19 — WAL
 
-DB đang commit thì process crash. WAL có vai trò gì trong recovery theo mô hình? Vì sao không được xóa file WAL bằng tay khi DB đang sử dụng nó?
+A DB crashes mid-commit. What role does the WAL play during recovery conceptually? Why must you never manually delete an active WAL file?
 
-### Bài 20 — Backup SQLite
+### Exercise 20 — Backing Up SQLite
 
-DB SQLite dùng WAL và còn đang có connection ghi. Vì sao copy tùy tiện duy nhất file `.db` có thể không phải snapshot nhất quán? Hãy đề xuất một phương pháp backup được hỗ trợ và cách thử restore.
+A SQLite DB runs in WAL mode with active writers. Why is casually copying only the `.db` file not guaranteed consistent? Propose a supported backup method and restore test.
 
-### Bài 21 — RPO/RTO
+### Exercise 21 — RPO/RTO
 
-Một dịch vụ quy định RPO 5 phút và RTO 30 phút. Điều đó có nghĩa gì? Nếu backup mỗi 24 giờ và phục hồi mất 4 giờ, có thể khẳng định đáp ứng hai mục tiêu không?
+A service sets RPO = 5 minutes and RTO = 30 minutes. What do those numbers mean? With backups every 24 hours taking 4 hours to restore, do you meet both targets?
 
-### Bài 22 — Object storage
+### Exercise 22 — Object Storage
 
-Ứng dụng lưu 100.000 video giảng dạy và metadata quyền xem. Vì sao có thể chọn object storage cho bytes và DB cho metadata? Hai nơi lưu có thể không nhất quán theo những cách nào?
+An app stores 100,000 lecture videos and viewing-permission metadata. Why pair object storage for bytes with a DB for metadata? How can those two stores fall out of sync?
 
-### Bài 23 — Upload chưa hoàn tất
+### Exercise 23 — Incomplete Uploads
 
-Ứng dụng đã tạo metadata trong DB nhưng upload object bị ngắt sau 70%. Làm sao tránh hiện thị file như đã hoàn thành? Thiết kế trạng thái PENDING/UPLOADING/VERIFIED/PUBLISHED và cleanup.
+The app inserted DB metadata, then the object upload dropped at 70%. How do you avoid displaying the file as ready? Design `PENDING/UPLOADING/VERIFIED/PUBLISHED` states and cleanup.
 
-### Bài 24 — Truy vấn analytics
+### Exercise 24 — Analytical Queries
 
-Một hệ thống lưu hàng triệu event chỉ append rồi quét theo cột. Khi nào JSON Lines là hợp lý, khi nào Parquet/columnar hoặc analytics DB đáng cân nhắc?
+A system appends millions of events and runs column-wide scans. When does JSON Lines fit, and when do Parquet/columnar files or an analytics DB make more sense?
 
-### Bài 25 — Tệp rất lớn nhưng ít writer
+### Exercise 25 — Huge File, Rare Writers
 
-Một file Parquet 40 GB được tạo mỗi ngày, sau đó chỉ đọc phân tích. Nó có nhất thiết phải chuyển thành PostgreSQL không? Hãy phân tích mẫu truy cập và query engine.
+A 40 GB Parquet file is generated daily and queried read-only afterward. Must it be migrated into PostgreSQL? Analyze the access pattern and query engines.
 
-### Bài 26 — Dữ liệu nhỏ nhưng nhiều writer
+### Exercise 26 — Tiny Dataset, High Write Concurrency
 
-Một bảng chỉ có 100 ghế, nhưng 10.000 người cùng đặt. Vì sao số byte thấp không có nghĩa một JSON file tự quản là đơn giản? Nêu ít nhất ba yêu cầu concurrency/recovery.
+A table has only 100 seats yet 10,000 concurrent buyers. Why doesn't low byte size make a self-managed JSON file simple? Name at least three concurrency/recovery requirements.
 
-### Bài 27 — Tối ưu không công bằng
+### Exercise 27 — Unfair Optimization Benchmark
 
-Benchmark file JSON ghi không fsync so với DB commit với durability cao rồi kết luận JSON “nhanh hơn 100 lần”. Hãy chỉ ra điều kiện so sánh sai và đề xuất phép đo công bằng hơn.
+Someone benchmarks non-fsynced JSON writes against high-durability DB commits and claims JSON is "100x faster." Point out the flawed comparison and design a fairer benchmark.
 
-### Bài 28 — SQL injection
+### Exercise 28 — SQL Injection
 
-Giải thích vì sao nối `user_id` vào câu SQL có thể nguy hiểm và cách parameterized query giúp ích. Những yêu cầu bảo mật nào vẫn còn sau khi dùng parameter?
+Explain why concatenating `user_id` into SQL strings is hazardous and how parameterized queries help. Which security checks remain necessary afterward?
 
-### Bài 29 — Phân quyền tệp
+### Exercise 29 — File Permissions
 
-Một file cấu hình chứa API secret được lưu trong thư mục có quyền đọc cho mọi user. Đổi từ JSON sang YAML có giảm nguy cơ không? Cần kiểm tra những lớp quyền nào?
+A config file holding an API secret sits in a world-readable folder. Does converting JSON to YAML reduce risk? Which permission layers must be audited?
 
-### Bài 30 — Dual write
+### Exercise 30 — Dual Writes
 
-Ứng dụng ghi DB thành công nhưng export JSON thất bại. Nếu hai nơi đều được xem là nguồn sự thật, sẽ có vấn đề gì? Hãy đề xuất source-of-truth, outbox/retry hoặc reconciliation.
+An app writes to the DB cleanly then fails writing a JSON export. If both are treated as sources of truth, what breaks? Propose a single source of truth, outbox/retries, or reconciliation.
 
-### Bài 31 — Migration 1.000 file
+### Exercise 31 — Migrating 1,000 Files
 
-Thiết kế quy trình chuyển 1.000 file JSON sang một DB gồm: validation, ID duy nhất, transaction theo batch, checkpoint, idempotency, đối soát và rollback. Nếu process crash sau khi batch đã commit nhưng trước khi ghi checkpoint, phải xử lý thế nào?
+Design a workflow migrating 1,000 JSON files to a DB covering validation, unique IDs, batched transactions, checkpoints, idempotency, reconciliation, and rollback. If the job crashes after committing a batch before saving its checkpoint, how do you handle it?
 
-### Bài 32 — Ma trận lựa chọn
+### Exercise 32 — Weighted Matrix
 
-Hãy điều chỉnh trọng số ở phần 39 cho một dịch vụ có **20 API servers**, yêu cầu transaction và nhiều writer, không cần offline. Giải thích tại sao DB server có thể thắng, và những ràng buộc cứng nào phải kiểm tra trước khi chấm điểm.
+Adjust the weights from section 39 for a service with **20 API servers**, multi-writer transactions, and zero offline requirement. Explain why a DB server wins and which hard constraints come before scoring.
 
-### Bài 33 — Kiến trúc hỗn hợp
+### Exercise 33 — Hybrid Architecture
 
-Thiết kế một ứng dụng học tập gồm cấu hình, tiến độ học, video, lịch sử đăng nhập và analytics. Chọn nơi lưu cho từng loại, chỉ ra source of truth và cách backup.
+Architect a learning app covering configs, learning progress, videos, login history, and analytics. Choose storage for each, identify sources of truth, and explain backup strategies.
 
-### Bài 34 — Crash và dữ liệu sai
+### Exercise 34 — Crashes vs. Bad Data
 
-Hai kỹ thuật viên tạo backup hoàn chỉnh của một DB đang chứa hai xác nhận cho cùng một suất. Backup đó có “đúng” không? Phân biệt **khôi phục byte bền vững** với **khôi phục bất biến nghiệp vụ**.
+Two engineers take clean backups of a DB already holding two confirmations for a single seat. Is that backup "correct"? Distinguish **durable byte recovery** from **business-invariant correctness**.
 
-### Bài 35 — Di chuyển dữ liệu khi yêu cầu đổi
+### Exercise 35 — Evolving Storage as Needs Grow
 
-Ứng dụng desktop ban đầu dùng JSON; sau đó thêm tìm kiếm, sync nhiều thiết bị và chia sẻ ghi chú. Hãy đề xuất **hai giai đoạn kiến trúc** có thể đi qua SQLite rồi DB server; liệt kê lúc nào mỗi quyết định cần xem lại.
+A desktop app begins with JSON, later adding search, multi-device sync, and shared notes. Outline **two architectural stages** moving through SQLite then a DB server, listing triggers to revisit each choice.
 
-### Bài 36 — Thực hành với lỗi
+### Exercise 36 — Fault Practice
 
-Tạo trong môi trường thử một file JSON, ghi qua tệp tạm rồi replace. Dựng các trường hợp serialize thất bại, hết chỗ đĩa, lỗi permission, hai writer và crash. Ghi rõ điều gì **được API cam kết** và điều gì chỉ là kết quả quan sát của bài thử.
+In a sandboxed environment, build a JSON snapshot writer using temp file + replace. Simulate serialization failures, disk full, permission errors, dual writers, and crashes. Document which behaviors are **guaranteed by APIs** versus merely observed in one run.
 
-### Bài 37 — Thiết kế backup có thể kiểm chứng
+### Exercise 37 — Verifiable Backup Design
 
-Cho một ứng dụng cần RPO 1 giờ, RTO 15 phút. Hãy nêu phương án backup/restore, cách thử định kỳ, cách đo thời gian và xử lý tình huống xóa nhầm dữ liệu hợp lệ.
+Given RPO = 1 hour and RTO = 15 minutes, design backup/restore mechanisms, periodic drill steps, timing measurements, and recovery from accidental valid deletions.
 
-### Bài 38 — Quyết định cuối cùng
+### Exercise 38 — Final Judgment Call
 
-Bạn có một nhóm hai người, ngân sách vận hành thấp, phải làm MVP trong một tháng. Dữ liệu ban đầu có một writer và truy vấn đơn giản; dự kiến một năm sau có nhiều tổ chức cùng dùng. Chọn giải pháp giai đoạn đầu và nêu điều kiện kích hoạt migration, đừng viện lý do “chắc chắn sẽ lớn” khi chưa có bằng chứng.
+You have a two-person team, tiny ops budget, and one month to ship an MVP. Initial load has a single writer and simple queries; in a year, multiple organizations may join. Pick an initial storage solution and state explicit migration triggers instead of claiming "we'll definitely scale huge" prematurely without evidence.
 
-## 42. Checklist ra quyết định và kiểm tra thiết kế
+## 42. Decision and Design Review Checklist
 
-1. **Đơn vị dữ liệu là gì?** Record, snapshot, event hay blob?
-2. **Dữ liệu cần tồn tại qua những sự cố nào?** Process crash, OS crash, mất điện, hỏng máy?
-3. **Đã viết bất biến nghiệp vụ chưa?** Không chỉ kiểm tra file parse được.
-4. **Có những writer nào?** Một thread/process, nhiều process hay nhiều server?
-5. **Mẫu đọc là gì?** Đọc toàn bộ, tìm khóa, lọc/aggregate/join, full-text?
-6. **Mẫu ghi là gì?** Append, replace snapshot, update nhiều trường/record?
-7. **File format và schema version đã rõ chưa?** Encoding, null, time, decimal, migration?
-8. **Nếu ghi file có chống truncate/partial write không?** Có cần atomic replace?
-9. **Đã phân biệt atomic rename và durability chưa?** Có điều kiện fsync theo nền tảng?
-10. **Nếu nhiều writer, có ngăn lost update không?** Lock/version/CAS/transaction đúng phạm vi?
-11. **Nếu dùng JSONL, có xử lý partial line và replay không?**
-12. **Nếu dùng SQLite, truy cập qua DB API và backup đúng cơ chế chưa?**
-13. **Nếu dùng DB, đã định nghĩa khóa, unique, FK, CHECK chưa?**
-14. **Đã chọn isolation/transaction phù hợp cho bất biến chưa?**
-15. **Đã thử rollback nếu bước giữa thất bại chưa?**
-16. **Đã xử lý client retry và idempotency chưa?**
-17. **Nếu có dữ liệu ở nhiều hệ, đâu là source of truth?** Có reconciliation không?
-18. **Có cache hoặc search index không?** Hợp đồng stale data thế nào?
-19. **Có nhu cầu offline không?** DB server có phù hợp môi trường triển khai không?
-20. **File lớn có nên tách metadata và bytes không?**
-21. **Có quyền truy cập theo người dùng không?** File ACL, DB role, ứng dụng authorization?
-22. **Dữ liệu nhạy cảm có yêu cầu mã hóa và retention không?**
-23. **RPO/RTO đã định lượng chưa?** Có thử khôi phục thực tế chưa?
-24. **Backup đang tạo snapshot nhất quán chứ?** Không copy tùy tiện DB đang ghi.
-25. **Có thể bị xóa nhầm hoặc ransomware không?** Có bản sao độc lập/chính sách truy cập?
-26. **Đã đo p95/p99, throughput, CPU, RAM, I/O, storage chưa?**
-27. **Benchmark có cùng workload/durability/cấu hình không?**
-28. **Chi phí vận hành phù hợp năng lực nhóm không?**
-29. **Có cần replication/failover không?** Đã thử quy trình chứ không chỉ cấu hình?
-30. **Có migration schema, data backfill và rollback plan không?**
-31. **Quyết định có điều kiện xem lại không?** Tránh chọn công nghệ “mãi mãi”.
-32. **Đã tách kết luận từ ví dụ/mô phỏng với cam kết sản xuất chưa?**
+1. **What is the data unit?** Record, snapshot, event, or blob?
+2. **Which failures must data survive?** Process crash, OS crash, power loss, host failure?
+3. **Are business invariants written down?** Do not merely check parseability.
+4. **Who writes?** Single thread/process, multiple processes, or multiple servers?
+5. **What is the read pattern?** Full load, key lookup, filter/aggregate/join, full-text?
+6. **What is the write pattern?** Append, snapshot replace, multi-field/multi-row edits?
+7. **Are file formats and schema versions explicit?** Encoding, nulls, timestamps, decimals, migrations?
+8. **If writing files, are truncations/partial writes prevented?** Is atomic replace needed?
+9. **Did you separate atomic rename from durability?** Check platform fsync semantics.
+10. **With multiple writers, are lost updates prevented?** Proper locks/versions/CAS/transactions?
+11. **If using JSONL, are partial lines and replay handled?**
+12. **If using SQLite, do you access via DB APIs and supported backups?**
+13. **If using a DB, are primary keys, UNIQUE, FK, and CHECK defined?**
+14. **Are isolation levels/transactions suited to invariants?**
+15. **Have mid-transaction failures/rollbacks been tested?**
+16. **Are client retries and idempotency handled?**
+17. **Across multiple stores, where is the source of truth?** Is reconciliation implemented?
+18. **Are caches or search indexes used?** Is the staleness contract clear?
+19. **Is offline usage required?** Does a DB server fit deployment constraints?
+20. **Should large files separate metadata from object bytes?**
+21. **Are per-user access controls needed?** File ACLs, DB roles, application authorization?
+22. **Do sensitive records need encryption and retention rules?**
+23. **Are RPO/RTO quantified?** Have restores been timed in drills?
+24. **Do backups take consistent snapshots?** Never arbitrarily copy active DB files.
+25. **Are accidental deletes and ransomware mitigated?** Isolated replicas/backups and tight permissions?
+26. **Have p95/p99 latency, throughput, CPU, RAM, I/O, and storage been measured?**
+27. **Do benchmarks match workloads, durability modes, and configurations?**
+28. **Does operational overhead fit team capacity?**
+29. **Are replication and failover needed?** Have failover drills run, not just config edits?
+30. **Are schema migrations, backfills, and rollback plans ready?**
+31. **Do decisions specify revisit triggers?** Avoid picking technology "forever."
+32. **Are toy simulation observations distinguished from production guarantees?**
 
-## Ghi nhớ
+## Remember
 
-- **Dữ liệu bền vững** phải sống qua vòng đời chương trình theo một **phạm vi lỗi đã định**. Gọi `write()` thành công không tự chứng minh chống mất điện hoặc hỏng thiết bị.
-- **Tệp và DBMS không đối lập tuyệt đối:** DBMS cũng có thể dùng tệp, nhưng cung cấp thêm **quản lý cấu trúc, transaction, index, query, concurrency và recovery**.
-- **JSON/CSV/JSONL** hữu ích cho cấu hình, export, snapshot hoặc append theo điều kiện; ứng dụng tự quản phải tự xử lý **framing, schema, ghi dở, version và nhiều writer**.
-- **Ghi tệp tạm rồi replace** có thể giảm rủi ro reader thấy snapshot viết dở, nhưng **atomic replacement khác durability** và **không ngăn lost update** của hai writer.
-- **Append-only log** giúp ghi sự kiện tuần tự nhưng cần **replay, partial-record recovery, snapshot, compaction và idempotency** nếu muốn dùng như nguồn sự thật.
-- **SQLite** là một DBMS nhúng dùng file, hữu ích khi cần **SQL/index/transaction offline** mà không cần DB server. Không được sửa byte DB trực tiếp hoặc backup đang hoạt động theo cách bỏ qua journal/WAL.
-- **DB server** thường phù hợp khi nhiều process/máy cần giao dịch trên cùng dữ liệu, nhưng đòi hỏi vận hành, bảo mật, backup, quản lý kết nối và query tốt.
-- **ACID và constraints** bảo vệ những bảo đảm đã được thiết kế; DB không tự hiểu mọi bất biến nghiệp vụ hoặc tự làm request idempotent.
-- **Object storage và DB có thể bổ trợ nhau:** blob lớn ở nơi phù hợp, metadata/quan hệ trong DB. Việc ghi hai hệ thống cần **giao thức nhất quán và phục hồi**.
-- **Backup chỉ có ý nghĩa khi restore được** với RPO/RTO đã kiểm chứng. Replication, WAL và backup là những công cụ **khác nhau**.
-- Quyết định lưu trữ cần dựa vào **mẫu truy cập, số writer, yêu cầu lỗi, schema, bảo mật, truy vấn, khả năng mở rộng và chi phí tổng thể**, không chỉ dung lượng dữ liệu hay tốc độ một microbenchmark.
+- **Persistent data** must outlive a program's run under a **defined failure scope**. A successful `write()` alone never proves resistance to power loss or disk failure.
+- **Files and DBMSs are not strict opposites:** DBMSs also build on files, adding **managed structure, transactions, indexes, queries, concurrency control, and recovery**.
+- **JSON/CSV/JSONL** fit configs, exports, snapshots, or conditional appends; app-managed files leave **framing, schemas, partial writes, versioning, and multi-writer sync** to you.
+- **Writing temp files then replacing** reduces half-written snapshot visibility, yet **atomic replacement differs from durability** and **never stops lost updates** from two concurrent writers.
+- **Append-only logs** aid sequential event recording yet require **replay, partial-record recovery, snapshots, compaction, and idempotency** to act as a source of truth.
+- **SQLite** is an embedded file-backed DBMS great for **offline SQL/indexes/transactions** without a server. Never edit DB bytes directly or back up live DBs ignoring journals/WAL.
+- **DB servers** fit multiple processes/machines sharing transactions, while demanding proper operations, security, backups, pooling, and query tuning.
+- **ACID and constraints** enforce what you specify; DBs never guess undeclared business invariants or automatically make requests idempotent.
+- **Object storage and DBs complement each other:** large blobs in object stores, metadata/relations in DBs. Spanning both requires **consistency and recovery protocols**.
+- **Backups matter only when restorable** within verified RPO/RTO. Replication, WAL, and backups are **distinct tools**.
+- Storage decisions must weigh **access patterns, writer count, failure requirements, schemas, security, queries, scalability, and total cost**—never raw megabytes or a single microbenchmark alone.
 
-**Câu hỏi tự kiểm tra:** Một nền tảng học tập bắt đầu bằng vài file JSON, rồi có 5 API server, 30.000 người dùng, video dung lượng lớn, yêu cầu không đăng ký trùng và phải khôi phục nhanh sau sự cố. Bạn sẽ chọn **tệp, SQLite, DB server, object storage** cho những loại dữ liệu nào? Hãy viết bất biến quan trọng, ranh giới transaction, chính sách backup/restore, RPO/RTO, cơ chế chống retry trùng, và những giả định có thể khiến quyết định ấy thay đổi.
-
-
-
-
-
+**Self-check question:** A learning platform begins with a few JSON files, then grows to 5 API servers, 30,000 users, massive lecture videos, strict no-duplicate-enrollment rules, and tight post-outage recovery SLAs. Which storage options (**files, SQLite, DB server, object storage**) would you pick for each data kind? Write down the core invariants, transaction boundaries, backup/restore policies, RPO/RTO targets, duplicate-retry defenses, and the assumptions that could overturn your choices later.

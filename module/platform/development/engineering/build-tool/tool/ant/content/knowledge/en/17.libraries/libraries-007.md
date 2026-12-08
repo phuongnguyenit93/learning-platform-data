@@ -1,12 +1,12 @@
-# Cấu hình resolver, repository và cache bằng `ivysettings.xml`
+# Configuring Resolvers, Repositories, and Cache with `ivysettings.xml`
 
-Apache Ant có thể gọi Apache Ivy để giải quyết dependency Java. Ivy cần biết lấy metadata và tệp JAR từ đâu, thử những nguồn nào trước, xác thực với repository riêng ra sao và lưu các artifact đã tải ở đâu. Những quy tắc này được cấu hình trong tệp `ivysettings.xml`.
+Apache Ant can invoke Apache Ivy to resolve Java dependencies. Ivy needs to know where to fetch metadata and JAR files, which sources to try first, how to authenticate against private repositories, and where to store downloaded artifacts. These rules are configured in the `ivysettings.xml` file.
 
-`ivysettings.xml` mô tả **cách tìm và lấy dependency**. Danh sách thư viện mà một module cần thường được khai báo trong `ivy.xml`. Hai tệp có vai trò khác nhau: một tệp mô tả dependency của dự án; tệp còn lại mô tả các resolver, repository và cache được dùng để tìm dependency đó.
+`ivysettings.xml` describes **how to locate and fetch dependencies**. The list of libraries required by a module is typically declared in `ivy.xml`. The two files have distinct roles: one describes the project's dependencies; the other describes the resolvers, repositories, and cache used to obtain those dependencies.
 
-## 1. Phân biệt `ivy.xml` và `ivysettings.xml`
+## 1. Distinguishing `ivy.xml` and `ivysettings.xml`
 
-Một dự án có thể dùng cấu trúc:
+A project can use the following layout:
 
 ```text
 inventory-app/
@@ -18,13 +18,13 @@ inventory-app/
 └── build/
 ```
 
-| Tệp | Trách nhiệm |
+| File | Responsibility |
 |---|---|
-| `ivy.xml` | Khai báo module hiện tại, các configuration và dependency cần thiết |
-| `ivysettings.xml` | Khai báo resolver, repository, thứ tự tìm kiếm, cache và thông tin truy cập nguồn riêng |
-| `build.xml` | Gọi các task Ivy như `settings`, `resolve`, `cachepath` hoặc `retrieve`, rồi dùng kết quả trong các task Ant khác |
+| `ivy.xml` | Declares the current module, its configurations, and required dependencies |
+| `ivysettings.xml` | Declares resolvers, repositories, search order, cache, and private source access details |
+| `build.xml` | Calls Ivy tasks such as `settings`, `resolve`, `cachepath`, or `retrieve`, then uses the results in other Ant tasks |
 
-Ví dụ `ivy.xml` khai báo ứng dụng cần thư viện JSON và logging:
+Example `ivy.xml` declaring that the application needs JSON and logging libraries:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -50,25 +50,25 @@ Ví dụ `ivy.xml` khai báo ứng dụng cần thư viện JSON và logging:
 </ivy-module>
 ```
 
-Tệp này nêu rõ dependency và phiên bản mà module yêu cầu. Ivy sẽ dùng cấu hình resolver trong `ivysettings.xml` để tìm metadata và artifact tương ứng.
+This file specifies the exact dependencies and versions required by the module. Ivy uses the resolver configuration in `ivysettings.xml` to locate the corresponding metadata and artifacts.
 
-## 2. Các khái niệm chính trong `ivysettings.xml`
+## 2. Key Concepts in `ivysettings.xml`
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Settings | Chọn resolver mặc định và các thiết lập chung |
-| Resolver | Quy tắc tìm metadata và artifact của một dependency |
-| Repository | Nơi lưu metadata và binary, ví dụ Maven repository hoặc thư mục nội bộ |
-| Resolver chain | Thử nhiều resolver theo thứ tự được khai báo |
-| Cache | Lưu metadata, kết quả phân giải và artifact tải về trên máy hoặc trong vùng cache được cấu hình |
-| Credentials | Cung cấp thông tin xác thực khi truy cập repository yêu cầu đăng nhập |
-| Module routing | Chọn resolver riêng cho một tổ chức hoặc module cụ thể |
+| Settings | Selects the default resolver and global options |
+| Resolver | Rules for locating metadata and artifacts for a dependency |
+| Repository | Storage holding metadata and binaries, such as a Maven repository or internal directory |
+| Resolver chain | Tries multiple resolvers in the declared order |
+| Cache | Stores metadata, resolution results, and downloaded artifacts locally or in a configured cache area |
+| Credentials | Supplies authentication details when accessing repositories requiring login |
+| Module routing | Selects a dedicated resolver for a specific organization or module |
 
-Repository là nơi chứa dependency; resolver là cơ chế Ivy dùng để truy cập và tìm dependency trong nguồn đó. Cache là vùng lưu cục bộ giúp tránh tải lại dữ liệu không cần thiết trong các lần build tiếp theo.
+A repository is where dependencies reside; a resolver is the mechanism Ivy uses to access and locate dependencies from that source. The cache is a local storage area that avoids unnecessary re-downloads in subsequent builds.
 
-## 3. Tệp settings tối thiểu dùng Maven repository
+## 3. Minimal Settings File Using a Maven Repository
 
-Ivy có resolver `ibiblio` để truy cập repository tương thích Maven. Ví dụ sau dùng Maven Central:
+Ivy includes the `ibiblio` resolver to access Maven-compatible repositories. The example below uses Maven Central:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -85,20 +85,20 @@ Ivy có resolver `ibiblio` để truy cập repository tương thích Maven. Ví
 </ivysettings>
 ```
 
-Giải thích:
+Explanation:
 
-- `<settings defaultResolver="central"/>` chọn resolver tên `central` làm resolver mặc định.
-- `<resolvers>` chứa các resolver được định nghĩa trong settings.
-- `<ibiblio>` truy cập repository theo cấu trúc Maven.
-- `m2compatible="true"` yêu cầu Ivy dùng quy ước đường dẫn Maven, trong đó group/artifact/version được ánh xạ theo cấu trúc repository.
-- `root` là URL gốc của repository.
-- `<caches>` đặt thư mục cache mặc định.
+- `<settings defaultResolver="central"/>` selects the resolver named `central` as the default resolver.
+- `<resolvers>` holds the resolvers defined in the settings.
+- `<ibiblio>` accesses a repository using Maven structure.
+- `m2compatible="true"` instructs Ivy to use Maven path conventions, mapping group/artifact/version according to Maven repository layout.
+- `root` is the repository's base URL.
+- `<caches>` sets the default cache directory.
 
-Nếu không chỉ định resolver mặc định, Ivy có thể dùng resolver mặc định nội bộ tùy cấu hình. Với dự án cần kiểm soát nguồn tải, nên khai báo rõ `defaultResolver` để người đọc biết dependency được tìm ở đâu.
+If no default resolver is specified, Ivy may fall back to an internal default resolver depending on configuration. For projects requiring strict control over download sources, declare `defaultResolver` explicitly so readers know where dependencies are resolved from.
 
-## 4. Resolver cho repository Maven nội bộ
+## 4. Resolver for an Internal Maven Repository
 
-Doanh nghiệp thường có repository riêng để lưu artifact nội bộ hoặc proxy các repository bên ngoài. Có thể khai báo resolver `ibiblio` khác với Maven Central:
+Enterprises often maintain private repositories to host internal artifacts or proxy external repositories. You can declare another `ibiblio` resolver instead of Maven Central:
 
 ```xml
 <ivysettings>
@@ -114,21 +114,21 @@ Doanh nghiệp thường có repository riêng để lưu artifact nội bộ ho
 </ivysettings>
 ```
 
-Thay URL ví dụ bằng endpoint repository được quản trị viên cung cấp. Endpoint có thể là repository hosted, proxy hoặc group repository tùy sản phẩm quản lý artifact của tổ chức.
+Replace the example URL with the repository endpoint provided by your administrator. The endpoint may be a hosted, proxy, or group repository depending on your organization's artifact manager.
 
-Khi dùng repository nội bộ, nên xác định rõ:
+When using an internal repository, clarify:
 
-- Repository có chứa artifact nội bộ, artifact bên thứ ba hay cả hai.
-- Có yêu cầu xác thực hay không.
-- Repository có proxy Maven Central hay không.
-- Có chính sách chặn phiên bản, artifact hoặc license nào không.
-- Endpoint nào được dùng cho môi trường phát triển và môi trường build chính thức.
+- Whether the repository hosts internal artifacts, third-party artifacts, or both.
+- Whether authentication is required.
+- Whether the repository proxies Maven Central.
+- Whether any policies block specific versions, artifacts, or licenses.
+- Which endpoints are used for development versus official build environments.
 
-Không nên cấu hình build dựa vào một repository cá nhân hoặc endpoint chỉ truy cập được từ máy của một thành viên.
+Avoid configuring builds to depend on a personal repository or an endpoint reachable only from one developer's machine.
 
-## 5. Resolver cho thư mục filesystem
+## 5. Resolver for a Filesystem Directory
 
-Ngoài repository HTTP, Ivy có thể tìm dependency trong thư mục trên máy hoặc trên vùng lưu trữ dùng chung thông qua resolver `filesystem`.
+In addition to HTTP repositories, Ivy can locate dependencies in a local directory or shared storage via the `filesystem` resolver:
 
 ```xml
 <ivysettings>
@@ -154,22 +154,22 @@ Ngoài repository HTTP, Ivy có thể tìm dependency trong thư mục trên má
 </ivysettings>
 ```
 
-Resolver `filesystem` sử dụng các pattern để xác định nơi tìm metadata Ivy và artifact. Các token trong pattern có ý nghĩa:
+The `filesystem` resolver uses patterns to determine where to look for Ivy metadata and artifacts. Pattern tokens have the following meanings:
 
-| Token | Ý nghĩa |
+| Token | Meaning |
 |---|---|
-| `[organisation]` | Tổ chức hoặc group của module |
-| `[module]` | Tên module/artifact |
-| `[revision]` | Phiên bản được yêu cầu |
-| `[artifact]` | Tên artifact cụ thể |
-| `[type]` | Loại artifact theo metadata Ivy |
-| `[ext]` | Phần mở rộng tệp, ví dụ `jar` hoặc `pom` |
+| `[organisation]` | Organization or group of the module |
+| `[module]` | Module/artifact name |
+| `[revision]` | Requested version |
+| `[artifact]` | Specific artifact name |
+| `[type]` | Artifact type according to Ivy metadata |
+| `[ext]` | File extension, e.g. `jar` or `pom` |
 
-Các pattern phải khớp với cấu trúc thực tế của repository. Nếu repository nội bộ không lưu metadata theo định dạng Ivy, có thể cần resolver phù hợp với layout của nó hoặc dùng repository Maven tương thích.
+Patterns must match the actual repository layout. If an internal repository does not store Ivy-format metadata, choose a resolver matching its layout or use a Maven-compatible repository.
 
-## 6. Kết hợp nhiều nguồn bằng resolver chain
+## 6. Combining Multiple Sources with a Resolver Chain
 
-Resolver chain cho phép Ivy thử nhiều nguồn theo thứ tự. Điều này hữu ích khi dự án có artifact nội bộ trong repository riêng và thư viện bên thứ ba trong Maven Central.
+A resolver chain lets Ivy try multiple sources in order. This is useful when a project has internal artifacts in a private repository and third-party libraries in Maven Central.
 
 ```xml
 <ivysettings>
@@ -190,17 +190,17 @@ Resolver chain cho phép Ivy thử nhiều nguồn theo thứ tự. Điều này
 </ivysettings>
 ```
 
-Với `returnFirst="true"`, chain dừng khi resolver đầu tiên tìm thấy dependency phù hợp. Nếu resolver đầu tiên không có module được yêu cầu, Ivy thử resolver tiếp theo.
+With `returnFirst="true"`, the chain stops as soon as the first resolver finds a matching dependency. If the first resolver does not contain the requested module, Ivy tries the next resolver.
 
-Thứ tự resolver có ý nghĩa. Nếu repository nội bộ là nguồn có thẩm quyền cho artifact công ty, nên đặt nó trước nguồn công khai. Tránh để một artifact cùng tọa độ có thể được lấy từ nguồn không mong muốn trước khi Ivy kiểm tra nguồn nội bộ.
+Resolver order matters. If the internal repository is the authoritative source for company artifacts, place it ahead of public sources. Avoid letting an artifact with the same coordinates be fetched from an untrusted source before Ivy checks the internal source.
 
-Resolver chain giúp cấu hình nhiều nguồn, nhưng không tự xác định chính sách ưu tiên phiên bản giữa các nguồn một cách tùy ý. Kết quả còn phụ thuộc revision được yêu cầu, metadata và resolver strategy.
+A resolver chain configures multiple sources, but it does not arbitrarily enforce version precedence across sources on its own. Outcomes also depend on requested revisions, metadata, and resolver strategy.
 
-## 7. Chọn resolver theo module
+## 7. Selecting a Resolver per Module
 
-Một số dự án cần dùng resolver khác nhau cho các nhóm module. Ví dụ, module nội bộ phải lấy từ repository công ty, trong khi dependency bên thứ ba được lấy từ Maven Central.
+Some projects need different resolvers for different groups of modules. For instance, internal modules must come from a company repository while third-party dependencies come from Maven Central.
 
-Ivy hỗ trợ phần tử `<modules>` để định tuyến theo tổ chức hoặc tên module:
+Ivy supports the `<modules>` element to route by organization or module name:
 
 ```xml
 <ivysettings>
@@ -223,15 +223,15 @@ Ivy hỗ trợ phần tử `<modules>` để định tuyến theo tổ chức ho
 </ivysettings>
 ```
 
-Trong ví dụ, các module có organization khớp mẫu `com.example.internal.*` được chuyển tới resolver `company`; các module còn lại dùng resolver mặc định `central`.
+In this example, modules whose organization matches `com.example.internal.*` are routed to the `company` resolver; remaining modules use the default `central` resolver.
 
-Quy tắc định tuyến nên dựa trên namespace ổn định của tổ chức. Tránh pattern quá rộng khiến thư viện bên thứ ba bị gửi nhầm tới repository nội bộ hoặc ngược lại.
+Routing rules should be based on stable organizational namespaces. Avoid overly broad patterns that misroute third-party libraries to internal repositories or vice versa.
 
-## 8. Hiểu cấu trúc cache của Ivy
+## 8. Understanding Ivy's Cache Structure
 
-Cache là vùng lưu cục bộ để Ivy giữ metadata đã phân giải và artifact đã tải. Khi một dependency được yêu cầu ở lần build sau, Ivy có thể dùng thông tin cache thay vì tải lại mọi thứ.
+The cache is a local storage area where Ivy keeps resolved metadata and downloaded artifacts. When a dependency is requested in a subsequent build, Ivy can reuse cached data instead of re-downloading everything.
 
-Có thể cấu hình thư mục cache mặc định:
+You can configure the default cache directory:
 
 ```xml
 <ivysettings>
@@ -245,24 +245,24 @@ Có thể cấu hình thư mục cache mặc định:
 </ivysettings>
 ```
 
-Trong đó `${user.home}` là thư mục home của người dùng đang chạy Ant/Ivy. Trên các máy khác nhau, đường dẫn thực tế có thể khác nhau.
+Here `${user.home}` is the home directory of the user running Ant/Ivy. On different machines, the actual path may vary.
 
-Không nên nhầm cache với repository:
+Do not confuse the cache with a repository:
 
-| Thành phần | Vị trí | Vai trò |
+| Component | Location | Role |
 |---|---|---|
-| Repository từ xa | Máy chủ Maven hoặc Ivy | Nguồn phân phối metadata và artifact |
-| Repository filesystem | Thư mục do dự án hoặc tổ chức quản lý | Nguồn artifact trên đĩa |
-| Ivy cache | Thư mục cục bộ trên máy build | Lưu kết quả resolve và các artifact đã tải |
-| `lib/` của dự án | Thư mục dự án nếu dùng `retrieve` | Bản dependency được lấy ra theo pattern để task khác sử dụng |
+| Remote repository | Maven or Ivy server | Authoritative distribution source for metadata and artifacts |
+| Filesystem repository | Directory managed by project or organization | Artifact source on disk |
+| Ivy cache | Local directory on the build machine | Stores resolution results and downloaded artifacts |
+| Project `lib/` | Project directory if using `retrieve` | Dependencies fetched according to a pattern for other tasks to use |
 
-Cache thường không nên được commit vào Git. Cache là dữ liệu có thể tái tạo từ repository và có thể chứa trạng thái riêng của máy. Thay vào đó, hãy commit `ivy.xml`, `ivysettings.xml` và các cấu hình cần thiết để mọi máy có thể resolve cùng dependency.
+The cache should generally not be committed to Git. The cache contains data reproducible from repositories and may hold machine-specific state. Instead, commit `ivy.xml`, `ivysettings.xml`, and required configuration so every machine resolves the same dependencies.
 
-## 9. Điều khiển cache và cập nhật dependency
+## 9. Controlling the Cache and Dependency Updates
 
-Ivy lưu cache nhằm giảm thời gian truy cập repository. Khi dependency được pin bằng revision cố định, các lần resolve sau thường có thể tái sử dụng metadata và artifact đã tải. Khi dùng revision động như `latest.integration` hoặc `1.+`, Ivy cần kiểm tra metadata mới để xác định phiên bản phù hợp; điều này làm kết quả build phụ thuộc trạng thái repository và thời điểm chạy.
+Ivy caches data to reduce repository access time. When dependencies are pinned to fixed revisions, subsequent resolves can usually reuse cached metadata and artifacts. When dynamic revisions such as `latest.integration` or `1.+` are used, Ivy must check fresh metadata to identify matching versions; this makes build results dependent on repository state and execution time.
 
-Đối với build có yêu cầu tái lập, nên ưu tiên revision cụ thể trong `ivy.xml` và kiểm soát thời điểm cập nhật cache. Ví dụ:
+For builds requiring reproducibility, prefer explicit revisions in `ivy.xml` and control when cache updates happen. Example:
 
 ```xml
 <dependency org="org.slf4j"
@@ -271,19 +271,19 @@ Ivy lưu cache nhằm giảm thời gian truy cập repository. Khi dependency �
             conf="compile->default"/>
 ```
 
-Nếu cần kiểm tra phiên bản mới, hãy thực hiện như một hoạt động cập nhật dependency có chủ đích, sau đó ghi revision đã chọn vào `ivy.xml`. Không dùng revision động trong build phát hành nếu dự án cần đầu ra ổn định.
+When checking for newer versions is needed, treat it as an intentional dependency-update activity and record the selected revision in `ivy.xml`. Do not use dynamic revisions in release builds when the project requires stable outputs.
 
-Ivy có tùy chọn refresh ở task resolve để yêu cầu kiểm tra lại metadata của dependency. Ví dụ:
+Ivy provides a `refresh` option on the resolve task to request re-checking dependency metadata. Example:
 
 ```xml
 <ivy:resolve refresh="true"/>
 ```
 
-`refresh` hữu ích khi repository vừa được cập nhật hoặc khi cần kiểm tra lại revision động. Nó không phải lệnh xóa toàn bộ cache. Xóa cache nên là thao tác xử lý có mục tiêu, vì xóa toàn bộ cache có thể khiến lần build sau phải tải lại nhiều dependency và làm tăng tải cho repository.
+`refresh` is helpful when a repository has just been updated or when re-evaluating dynamic revisions. It is not a command to wipe the entire cache. Cache deletion should be a targeted troubleshooting action, since wiping the entire cache forces the next build to re-download many dependencies and increases load on repositories.
 
-## 10. Resolver cho repository URL tùy chỉnh
+## 10. Resolver for Custom URL Repositories
 
-Nếu repository không theo layout Maven hoặc Ivy mặc định, có thể dùng resolver `url` với các pattern cụ thể:
+If a repository does not follow standard Maven or Ivy layouts, you can use a `url` resolver with explicit patterns:
 
 ```xml
 <ivysettings>
@@ -300,13 +300,13 @@ Nếu repository không theo layout Maven hoặc Ivy mặc định, có thể d�
 </ivysettings>
 ```
 
-Resolver `url` cho phép mô tả vị trí metadata và artifact theo pattern. Điều này phù hợp khi nhà cung cấp hoặc tổ chức có layout lưu trữ riêng. Pattern phải phản ánh đúng cấu trúc URL thực tế; nếu không, Ivy sẽ không tìm thấy file dù repository vẫn truy cập được.
+The `url` resolver lets you describe metadata and artifact locations using patterns. This fits vendors or organizations with custom storage layouts. Patterns must reflect the exact URL structure; otherwise, Ivy will fail to find files even when the repository is reachable.
 
-Nếu nguồn chỉ cung cấp artifact mà không có metadata Ivy tương ứng, cần chọn resolver và cấu hình metadata phù hợp với định dạng repository. Không giả định mọi máy chủ HTTP chứa JAR đều tự động hoạt động như Maven repository.
+If a source provides only artifacts without corresponding Ivy metadata, select a resolver and metadata configuration suited to the repository format. Do not assume any HTTP server hosting JARs automatically behaves like a Maven repository.
 
-## 11. Repository riêng có xác thực
+## 11. Authenticated Private Repositories
 
-Repository nội bộ có thể yêu cầu username/password. Ivy hỗ trợ khai báo credentials trong settings:
+Internal repositories may require a username and password. Ivy supports declaring credentials in settings:
 
 ```xml
 <ivysettings>
@@ -327,15 +327,15 @@ Repository nội bộ có thể yêu cầu username/password. Ivy hỗ trợ kha
 </ivysettings>
 ```
 
-`host` phải khớp host của repository; `realm` cần khớp realm mà máy chủ yêu cầu nếu có. Giá trị `repo.user` và `repo.password` chỉ là placeholder: hãy cung cấp chúng từ cơ chế cấu hình bí mật của môi trường build hoặc tệp riêng không được commit.
+`host` must match the repository host; `realm` must match the realm requested by the server if applicable. `repo.user` and `repo.password` are placeholders only: supply them from your build environment's secret configuration mechanism or an uncommitted private file.
 
-Không ghi mật khẩu thật vào `ivysettings.xml` được lưu trong repository. Tránh in credentials ra log hoặc truyền chúng qua tham số có thể bị lưu trong lịch sử shell. Với CI, dùng secret variables hoặc secret store của nền tảng để cấp thông tin xác thực cho tiến trình build.
+Never write real passwords into an `ivysettings.xml` stored in a repository. Avoid printing credentials to logs or passing them in command arguments that might be saved in shell history. On CI, use secret variables or the platform's secret store to inject credentials into the build process.
 
-## 12. Tích hợp `ivysettings.xml` với Ant
+## 12. Integrating `ivysettings.xml` with Ant
 
-Để sử dụng task Ivy, cần có Ivy jar trong classpath của Ant. Có thể đặt JAR phù hợp vào thư mục `lib` của Ant hoặc khởi chạy Ant với tùy chọn `-lib` trỏ tới vị trí Ivy jar. Phiên bản Ivy cần tương thích với phiên bản Ant và JDK của môi trường build.
+To use Ivy tasks, the Ivy JAR must be on Ant's classpath. You can place the appropriate JAR into Ant's `lib` directory or launch Ant with `-lib` pointing to the Ivy JAR location. The Ivy version must be compatible with the Ant and JDK versions of your build environment.
 
-Buildfile có thể khai báo namespace Antlib của Ivy:
+A buildfile can declare Ivy's Antlib namespace:
 
 ```xml
 <project name="ivy-ant-demo"
@@ -351,17 +351,17 @@ Buildfile có thể khai báo namespace Antlib của Ivy:
 </project>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `<ivy:settings>` nạp resolver và cache từ `ivysettings.xml`.
-- `<ivy:resolve>` đọc `ivy.xml`, tìm dependency và phân giải phiên bản.
-- `<ivy:retrieve>` sao chép artifact đã resolve ra thư mục dự án theo pattern.
+- `<ivy:settings>` loads resolvers and cache settings from `ivysettings.xml`.
+- `<ivy:resolve>` reads `ivy.xml`, looks up dependencies, and resolves versions.
+- `<ivy:retrieve>` copies resolved artifacts into the project directory according to the pattern.
 
-Pattern `lib/[artifact]-[revision].[ext]` tạo tên file có tên artifact và revision. Nếu dự án muốn giữ cấu trúc Maven-like, có thể dùng pattern chứa `[organisation]`, `[module]` và `[revision]` để tránh trùng tên giữa các tổ chức.
+The pattern `lib/[artifact]-[revision].[ext]` builds filenames with artifact name and revision. If the project wants a Maven-like layout, use a pattern containing `[organisation]`, `[module]`, and `[revision]` to prevent name collisions across organizations.
 
-## 13. Dùng cachepath để tạo classpath cho `javac`
+## 13. Using cachepath to Create a Classpath for `javac`
 
-Không nhất thiết phải retrieve JAR ra thư mục `lib`. Task `<ivy:cachepath>` có thể tạo Ant Path trỏ trực tiếp tới các artifact trong cache:
+Retrieving JARs into a `lib` directory is not always required. The `<ivy:cachepath>` task can create an Ant Path pointing directly to artifacts inside the cache:
 
 ```xml
 <project name="ivy-compile-demo"
@@ -390,9 +390,9 @@ Không nhất thiết phải retrieve JAR ra thư mục `lib`. Task `<ivy:cachep
 </project>
 ```
 
-`ivy:cachepath` tạo một Path có `id` để task `javac` tham chiếu. Cấu hình `conf="compile"` yêu cầu Ivy lấy dependency thuộc configuration compile đã khai báo trong `ivy.xml`.
+`ivy:cachepath` creates a Path with an `id` that the `javac` task references. Setting `conf="compile"` instructs Ivy to pull dependencies belonging to the `compile` configuration declared in `ivy.xml`.
 
-Để chạy ứng dụng, có thể tạo path riêng từ configuration runtime:
+To run the application, a separate path can be created from the runtime configuration:
 
 ```xml
 <target name="run" depends="compile">
@@ -406,11 +406,11 @@ Không nhất thiết phải retrieve JAR ra thư mục `lib`. Task `<ivy:cachep
 </target>
 ```
 
-Nếu dự án có dependency khác nhau giữa compile và runtime, hãy khai báo configuration trong `ivy.xml` và tạo path tương ứng cho từng task.
+If a project has different dependencies for compile and runtime, declare configurations in `ivy.xml` and construct the corresponding paths for each task.
 
-## 14. Chọn settings file theo môi trường
+## 14. Selecting Settings Files per Environment
 
-Một tổ chức có thể có repository khác nhau cho phát triển, kiểm thử và build phát hành. Có thể duy trì nhiều tệp settings:
+An organization may maintain different repositories for development, testing, and release builds. Multiple settings files can be kept:
 
 ```text
 config/
@@ -419,7 +419,7 @@ config/
 └── ivysettings-release.xml
 ```
 
-Mỗi tệp có thể định nghĩa resolver chain và cache phù hợp với môi trường. Buildfile nhận đường dẫn settings bằng property:
+Each file can define a resolver chain and cache suited to its environment. The buildfile accepts the settings path via a property:
 
 ```xml
 <project name="environment-aware-build"
@@ -436,62 +436,62 @@ Mỗi tệp có thể định nghĩa resolver chain và cache phù hợp với m
 </project>
 ```
 
-Có thể truyền settings khác khi chạy Ant bằng property dòng lệnh nếu buildfile chưa đặt property đó bằng một giá trị không thể ghi đè:
+You can pass a different settings file when running Ant via a command-line property, provided the buildfile does not set that property to an immutable value earlier:
 
 ```sh
 ant -Divy.settings.file=config/ivysettings-ci.xml resolve
 ```
 
-Ant property được truyền bằng `-D` có sẵn trước khi buildfile đặt giá trị mặc định, nên `<property>` trong buildfile không ghi đè giá trị đã được truyền. Cần bảo đảm mỗi settings file dùng đúng repository và credentials của môi trường tương ứng.
+Ant properties passed with `-D` are set before the buildfile assigns defaults, so `<property>` in the buildfile does not overwrite the supplied value. Ensure each settings file uses the right repositories and credentials for its corresponding environment.
 
-## 15. Cách kiểm tra cấu hình resolver và cache
+## 15. How to Inspect Resolver and Cache Configuration
 
-Khi dependency không được tìm thấy, hãy kiểm tra lần lượt:
+When a dependency cannot be found, check in sequence:
 
-1. Buildfile có nạp đúng `ivysettings.xml` hay không.
-2. `defaultResolver` có trỏ tới resolver đã khai báo hay không.
-3. Resolver có đúng root URL hoặc filesystem pattern hay không.
-4. Repository có metadata và artifact đúng tọa độ, revision hay không.
-5. Dependency có bị định tuyến sang resolver khác qua `<modules>` hay không.
-6. Credentials có đúng host/realm và quyền truy cập hay không.
-7. Cache có metadata cũ hoặc trạng thái không phù hợp hay không.
+1. Whether the buildfile loads the intended `ivysettings.xml`.
+2. Whether `defaultResolver` points to a declared resolver.
+3. Whether the resolver has the correct root URL or filesystem pattern.
+4. Whether the repository contains metadata and artifacts for the exact coordinates and revision.
+5. Whether the dependency is routed to a different resolver via `<modules>`.
+6. Whether credentials match the host/realm and have access permissions.
+7. Whether the cache holds stale metadata or inconsistent state.
 
-Có thể bật log chi tiết của Ant/Ivy để xem resolver được gọi và vị trí Ivy tìm kiếm. Ví dụ:
+You can enable verbose Ant/Ivy logging to see which resolvers were queried and where Ivy searched. Example:
 
 ```sh
 ant -verbose resolve
 ```
 
-Nếu nghi ngờ metadata cache đã cũ, có thể dùng `refresh="true"` trong `ivy:resolve` để yêu cầu kiểm tra lại. Chỉ xóa thư mục cache cụ thể khi đã xác định được vấn đề và hiểu rằng Ivy sẽ phải tải lại artifact liên quan.
+If you suspect cached metadata is stale, use `refresh="true"` on `ivy:resolve` to force re-checking. Only delete specific cache directories after confirming the problem and understanding that Ivy will have to re-download the affected artifacts.
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Ivy báo không có resolver mặc định | `defaultResolver` không khớp tên resolver hoặc resolver chưa được khai báo | Kiểm tra tên trong `<settings>` và phần `<resolvers>` |
-| Không tìm thấy dependency trên Maven repository | Sai group/module/revision hoặc resolver root/layout không đúng | Kiểm tra tọa độ trong `ivy.xml`, URL root và `m2compatible` |
-| Repository nội bộ không được thử | Resolver không nằm trong chain hoặc module routing trỏ sang resolver khác | Kiểm tra chain, thứ tự resolver và `<modules>` |
-| JAR tải được nhưng metadata không tìm thấy | Repository layout hoặc pattern không khớp vị trí metadata | Kiểm tra cấu trúc repository và pattern `[organisation]`, `[module]`, `[revision]` |
-| HTTP 401 hoặc 403 | Thiếu credentials, sai host/realm hoặc tài khoản không đủ quyền | Cấp credentials từ secret store và xác nhận quyền truy cập |
-| Máy này resolve được, máy khác không | Phụ thuộc cache cục bộ hoặc repository chỉ truy cập từ một mạng | Kiểm tra cấu hình resolver và cung cấp repository dùng chung ổn định |
-| Thay đổi repository nhưng Ivy vẫn dùng thông tin cũ | Metadata cache chưa được refresh hoặc revision động | Dùng refresh có chủ đích và kiểm tra cache liên quan |
-| Hai phiên bản dependency xuất hiện ngoài dự kiến | Revision động, conflict hoặc metadata từ nhiều resolver | Pin revision, xem log resolve và kiểm tra conflict strategy |
-| Ant báo không nhận diện `ivy:` task | Ivy jar chưa có trong classpath của Ant hoặc namespace chưa được khai báo | Cài/cấu hình Ivy jar, kiểm tra phiên bản và `xmlns:ivy` |
-| Task `javac` không nhận được dependency đã resolve | Path ID sai hoặc configuration resolve không đúng | Kiểm tra `pathid`, `conf` và thứ tự target `resolve` trước `compile` |
+| Ivy reports no default resolver | `defaultResolver` does not match a resolver name or no resolver is declared | Check the name in `<settings>` and `<resolvers>` |
+| Dependency not found in Maven repository | Wrong group/module/revision or wrong resolver root/layout | Check coordinates in `ivy.xml`, root URL, and `m2compatible` |
+| Internal repository is not tried | Resolver omitted from chain or module routing points elsewhere | Check chain, resolver order, and `<modules>` |
+| JAR downloaded but metadata not found | Repository layout or pattern does not match metadata path | Check repository structure and `[organisation]`, `[module]`, `[revision]` patterns |
+| HTTP 401 or 403 | Missing credentials, wrong host/realm, or insufficient account permissions | Supply credentials from a secret store and verify access permissions |
+| Resolves on one machine, fails on another | Relies on local cache or repository reachable only on one network | Check resolver settings and provide a stable shared repository |
+| Repository changed yet Ivy uses stale info | Cached metadata not refreshed or dynamic revision used | Use targeted refresh and inspect relevant cache entries |
+| Two dependency versions appear unexpectedly | Dynamic revision, conflict, or metadata across multiple resolvers | Pin revisions, inspect resolve logs, and check conflict strategy |
+| Ant reports `ivy:` task unrecognized | Ivy JAR missing from Ant classpath or namespace undeclared | Install/configure Ivy JAR, verify version and `xmlns:ivy` |
+| `javac` task does not receive resolved dependencies | Wrong Path ID or wrong resolved configuration | Check `pathid`, `conf`, and target order `resolve` before `compile` |
 
-## 17. Checklist cấu hình `ivysettings.xml`
+## 17. `ivysettings.xml` Configuration Checklist
 
-- [ ] `ivy.xml` khai báo dependency và revision cần thiết.
-- [ ] `ivysettings.xml` có `<settings>` và `defaultResolver` hợp lệ.
-- [ ] Resolver được khai báo với đúng loại và đúng repository root/layout.
-- [ ] Resolver chain có thứ tự phù hợp với nguồn artifact nội bộ và bên ngoài.
-- [ ] Module routing chỉ áp dụng cho đúng organization/module.
-- [ ] Cache directory được cấu hình phù hợp với môi trường build.
-- [ ] Credentials không bị ghi trực tiếp vào file được commit.
-- [ ] Ivy jar và Ant task namespace được cấu hình đúng.
-- [ ] `ivy:resolve` chạy trước `ivy:cachepath` hoặc `ivy:retrieve`.
-- [ ] Compile/runtime configurations được dùng đúng với task tương ứng.
-- [ ] Phiên bản dependency được pin khi build cần tái lập.
-- [ ] Đã kiểm tra log khi resolver không tìm được artifact.
+- [ ] `ivy.xml` declares required dependencies and revisions.
+- [ ] `ivysettings.xml` has `<settings>` and a valid `defaultResolver`.
+- [ ] Resolvers are declared with the right type and repository root/layout.
+- [ ] Resolver chains order internal and external artifact sources appropriately.
+- [ ] Module routing applies only to the intended organizations/modules.
+- [ ] Cache directory is configured appropriately for the build environment.
+- [ ] Credentials are never hardcoded directly in committed files.
+- [ ] Ivy JAR and Ant task namespace are configured properly.
+- [ ] `ivy:resolve` runs before `ivy:cachepath` or `ivy:retrieve`.
+- [ ] Compile/runtime configurations are mapped to the corresponding tasks.
+- [ ] Dependency versions are pinned when builds must be reproducible.
+- [ ] Logs have been inspected when a resolver fails to locate an artifact.
 
-`ivysettings.xml` giúp tách chính sách truy cập dependency khỏi danh sách dependency của module. Khi resolver, repository, thứ tự tìm kiếm và cache được cấu hình rõ ràng, Ant có thể dùng Ivy để resolve và cung cấp thư viện nhất quán cho các bước biên dịch, kiểm thử và chạy ứng dụng.
+`ivysettings.xml` separates dependency access policies from the module's dependency list. When resolvers, repositories, search order, and caching are configured clearly, Ant can use Ivy to resolve and deliver libraries consistently across compilation, testing, and application execution.

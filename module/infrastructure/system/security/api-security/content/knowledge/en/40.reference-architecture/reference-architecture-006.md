@@ -1,74 +1,74 @@
-# Dependency protection, SSRF defense và egress control
+# Dependency protection, SSRF defense, and egress control
 
-## 1. Vì sao outbound dependency là một trust boundary?
+## 1. Why are outbound dependencies a trust boundary?
 
-API không chỉ nhận request từ client; nó còn chủ động gọi các hệ thống khác để lấy dữ liệu, xác minh token, gửi webhook, tải ảnh, xử lý URL import, gọi payment provider hoặc truy cập object storage. Mỗi outbound request tạo ra một trust boundary mới: destination có thể không đáng tin, dữ liệu trả về có thể độc hại và kết nối có thể bị lợi dụng để đi tới tài nguyên nội bộ.
+An API does not merely receive requests from clients; it also actively calls other systems to fetch data, verify tokens, deliver webhooks, load images, process URL imports, call payment providers, or access object storage. Every outbound request creates a new trust boundary: the destination may be untrusted, returned data may be malicious, and the connection may be abused to reach internal resources.
 
-Server-Side Request Forgery (SSRF) xảy ra khi attacker khiến server gửi request tới một destination mà attacker không được phép truy cập trực tiếp. Server thường có network access rộng hơn browser hoặc client bên ngoài, nên SSRF có thể biến API thành điểm pivot để truy cập:
+Server-Side Request Forgery (SSRF) occurs when an attacker causes the server to send a request to a destination the attacker is not permitted to access directly. Because servers typically have broader network reach than external browsers or clients, SSRF can turn an API into a pivot point to access:
 
-- Cloud metadata service và credential của workload.
-- Loopback, private network, Kubernetes service, database admin endpoint.
-- Internal control plane, monitoring, debug hoặc management API.
-- Service khác trong cùng VPC/VNet hoặc cluster.
-- Endpoint chỉ có thể truy cập từ egress IP được tin cậy.
-- Dịch vụ bên thứ ba có quyền hoặc dữ liệu mà server đang giữ.
+- Cloud metadata services and workload credentials.
+- Loopback interfaces, private networks, Kubernetes services, and database admin endpoints.
+- Internal control planes, monitoring, debug, or management APIs.
+- Other services in the same VPC/VNet or cluster.
+- Endpoints reachable only from trusted egress IPs.
+- Third-party services holding permissions or data maintained by the server.
 
-SSRF không chỉ là lỗi kiểm tra URL. Một URL có vẻ hợp lệ vẫn có thể resolve sang IP nội bộ; redirect có thể chuyển sang destination bị cấm; DNS có thể thay đổi giữa lúc kiểm tra và kết nối; proxy có thể resolve hostname theo cách khác; response có thể làm parser tiêu tốn tài nguyên hoặc lộ dữ liệu.
+SSRF is not just a URL validation bug. An apparently valid URL can still resolve to an internal IP; redirects can point to forbidden destinations; DNS can change between validation and connection; proxies can resolve hostnames differently; and responses can exhaust parsers or leak data.
 
-Trong phạm vi **SECURITY_API_SECURITY**, dependency protection phải kết hợp validation ở application, kiểm soát DNS và kết nối, network egress policy, credential isolation, giới hạn response và giám sát. Mục tiêu là chỉ cho service gọi đúng dependency cần thiết, với quyền tối thiểu và khả năng kiểm chứng được.
+Within the scope of **SECURITY_API_SECURITY**, dependency protection must combine application validation, DNS and connection controls, network egress policies, credential isolation, response limits, and monitoring. The goal is to let services call only the exact dependencies required, with least privilege and verifiability.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện SSRF trong URL import, webhook, image fetch, document preview và các outbound integration.
-2. Xác thực destination theo scheme, hostname, port và IP thực tế.
-3. Ngăn DNS rebinding, redirect bypass và proxy confusion.
-4. Thiết kế egress allowlist ở application, proxy, service mesh và network layer.
-5. Bảo vệ cloud metadata, internal service và workload credential.
-6. Cấu hình HTTP client trong Spring để giới hạn redirect, timeout, body và parser.
-7. Tách credential của từng dependency và không gửi nhầm secret.
-8. Kiểm thử SSRF theo cả IPv4, IPv6, DNS, redirect, proxy và network path.
+1. Recognize SSRF in URL imports, webhooks, image fetches, document previews, and outbound integrations.
+2. Validate destinations by scheme, hostname, port, and resolved IP addresses.
+3. Prevent DNS rebinding, redirect bypasses, and proxy confusion.
+4. Design egress allowlists across application, proxy, service mesh, and network layers.
+5. Protect cloud metadata, internal services, and workload credentials.
+6. Configure Spring HTTP clients to restrict redirects, timeouts, bodies, and parsers.
+7. Isolate credentials per dependency and avoid sending secrets to wrong destinations.
+8. Test SSRF across IPv4, IPv6, DNS, redirects, proxies, and network paths.
 
-## 2. Threat model cho outbound request
+## 2. Threat model for outbound requests
 
-Trước khi chọn biện pháp, xác định ai điều khiển destination và server có thể truy cập những gì.
+Before choosing controls, determine who controls the destination and what the server can reach.
 
-| Luồng | Input do ai kiểm soát? | Rủi ro chính |
+| Flow | Who controls input? | Primary risk |
 |---|---|---|
-| Import từ URL | User hoặc tenant | SSRF tới internal/cloud metadata |
-| Fetch avatar/preview | User profile hoặc content | SSRF, response parser abuse |
-| Webhook delivery | Tenant cấu hình callback URL | Egress tới internal host, credential leak |
-| OAuth/JWKS discovery | Issuer/configuration | Trusting attacker-controlled issuer/JWKS URL |
-| PDF/document conversion | User gửi URL hoặc file reference | SSRF từ converter/renderer |
-| URL unfurl/link preview | User gửi link | Redirect, DNS rebinding, internal access |
+| Import from URL | User or tenant | SSRF to internal/cloud metadata |
+| Avatar/preview fetch | User profile or content | SSRF, response parser abuse |
+| Webhook delivery | Tenant-configured callback URL | Egress to internal hosts, credential leaks |
+| OAuth/JWKS discovery | Issuer/configuration | Trusting attacker-controlled issuer/JWKS URLs |
+| PDF/document conversion | User-supplied URL or file reference | SSRF from converter/renderer |
+| URL unfurl/link preview | User-supplied link | Redirects, DNS rebinding, internal access |
 | Third-party API client | Application configuration | Dependency compromise, credential exfiltration |
-| Service-to-service | Workload identity | Lateral movement và excessive trust |
+| Service-to-service | Workload identity | Lateral movement and excessive trust |
 
-### 2.1. Các câu hỏi phải trả lời
+### 2.1. Questions that must be answered
 
-- Destination có được user/tenant cung cấp không?
-- Hostname, scheme, port, path hoặc redirect có thể bị caller kiểm soát không?
-- Service chạy ở network nào và có route tới subnet nào?
-- HTTP client có dùng proxy hoặc DNS resolver riêng không?
-- Request có mang cookie, Authorization header, client certificate hoặc cloud credential không?
-- Response được parse bằng thư viện nào và giới hạn ra sao?
-- Destination có thể trả redirect, compressed body hoặc nội dung parser phức tạp không?
-- Có cách nào gọi thẳng dependency mà bỏ qua egress gateway không?
+- Is the destination supplied by a user or tenant?
+- Can hostname, scheme, port, path, or redirects be controlled by the caller?
+- Which network does the service run in, and which subnets can it route to?
+- Does the HTTP client use a proxy or separate DNS resolver?
+- Does the request carry cookies, Authorization headers, client certificates, or cloud credentials?
+- Which library parses the response, and what limits apply?
+- Can the destination return redirects, compressed bodies, or complex parser inputs?
+- Is there any way to reach dependencies directly while bypassing the egress gateway?
 
-### 2.2. SSRF có thể là blind SSRF
+### 2.2. SSRF can be blind SSRF
 
-Attacker không cần đọc response để khai thác. Chỉ cần server tạo outbound connection là có thể:
+Attackers do not need to read the response to exploit SSRF. Simply forcing the server to initiate an outbound connection can:
 
-- Gửi request tới endpoint nội bộ gây side effect.
-- Kích hoạt callback hoặc scan port thông qua timing.
-- Gửi DNS query tới domain do attacker kiểm soát.
-- Gọi metadata endpoint và làm lộ credential qua một kênh khác.
-- Tạo request tới dịch vụ có trust theo source network.
+- Send requests to internal endpoints that cause side effects.
+- Trigger callbacks or scan ports via timing differences.
+- Issue DNS queries to attacker-controlled domains.
+- Call metadata endpoints and exfiltrate credentials through another channel.
+- Reach services that trust requests based on source network.
 
-Vì vậy, chỉ kiểm tra response body hoặc chỉ chặn việc trả nội dung về client không ngăn được SSRF.
+Therefore, checking only response bodies or withholding responses from clients does not prevent SSRF.
 
-## 3. Reference architecture cho outbound dependency
+## 3. Reference architecture for outbound dependencies
 
-Một luồng outbound an toàn có nhiều lớp. Application hiểu business intent và destination policy; egress layer kiểm tra network destination tại thời điểm kết nối; response được giới hạn trước khi đưa vào parser.
+A secure outbound flow has multiple layers. The application understands business intent and destination policy; the egress layer verifies the network destination at connection time; responses are bounded before reaching parsers.
 
 ```mermaid
 flowchart TD
@@ -88,63 +88,63 @@ flowchart TD
     I -->|Denied| N
 ```
 
-Các lớp không thay thế nhau:
+These layers do not replace each other:
 
-- Application validation hiểu endpoint nào được phép gọi theo nghiệp vụ.
-- DNS/IP policy kiểm tra destination thực tế.
-- Egress proxy/firewall hạn chế đường mạng ngay cả khi application có lỗi.
-- HTTP client giới hạn redirect, timeout, connection pool và response.
-- Parser sandbox/limits giảm rủi ro từ nội dung trả về.
+- Application validation understands which endpoints are allowed by business logic.
+- DNS/IP policies verify the actual network destination.
+- Egress proxies/firewalls constrain network paths even if application logic has bugs.
+- HTTP clients bound redirects, timeouts, connection pools, and responses.
+- Parser sandboxes/limits reduce risks from returned content.
 
-Nếu chỉ có URL regex ở controller, SSRF vẫn có thể xảy ra qua redirect, DNS rebinding hoặc client behavior khác.
+If a controller only checks a URL regex, SSRF can still happen via redirects, DNS rebinding, or differing client behavior.
 
-## 4. Thiết kế destination policy theo nghiệp vụ
+## 4. Designing destination policies by business intent
 
-Tốt nhất là application không nhận một URL tùy ý nếu nghiệp vụ chỉ cần một loại dependency đã biết.
+Ideally, the application never accepts an arbitrary URL when business logic only requires a known dependency type.
 
-Ví dụ, thay vì cho client gửi URL payment provider, client gửi `providerCode`; server map providerCode sang endpoint cố định trong configuration. Thay vì cho user nhập URL JWKS, server lấy issuer từ danh sách identity provider được quản trị.
+For example, instead of letting clients send a payment provider URL, clients send `providerCode`, and the server maps `providerCode` to a fixed configured endpoint. Instead of letting users enter a JWKS URL, the server fetches the issuer from a governed identity provider list.
 
-### 4.1. Ưu tiên destination identifier thay cho raw URL
+### 4.1. Prefer destination identifiers over raw URLs
 
-Thiết kế API:
+API design:
 
-- Request nhận `sourceId`, `providerId` hoặc `integrationId`.
-- Server tải destination đã đăng ký và được owner phê duyệt.
-- Policy gắn với tenant, operation, scheme, hostname, port và credential.
-- User chỉ được chọn integration thuộc tenant của mình.
-- Thay đổi destination cần quyền quản trị và audit.
+- Requests accept `sourceId`, `providerId`, or `integrationId`.
+- The server loads a registered destination approved by an owner.
+- Policies bind tenant, operation, scheme, hostname, port, and credentials.
+- Users can select only integrations belonging to their own tenant.
+- Changing destinations requires administrative permissions and auditing.
 
-Cách này giảm đáng kể input attacker kiểm soát.
+This drastically shrinks attacker-controlled input.
 
-### 4.2. Khi nghiệp vụ buộc phải nhận URL
+### 4.2. When business requirements force accepting URLs
 
-Ví dụ link preview hoặc import từ website công khai có thể cần URL do user cung cấp. Khi đó:
+Features like link previews or public website imports may require user-supplied URLs. In that case:
 
-- Chỉ cho phép scheme cần thiết, thường là HTTPS.
-- Chặn userinfo và URL syntax mơ hồ.
-- Dùng parser chuẩn và một quy trình canonicalization duy nhất.
-- Allowlist hostname/port nếu có thể.
-- Kiểm tra DNS/IP ngay trước kết nối.
-- Chặn redirect hoặc kiểm tra lại từng hop.
-- Không forward credential/cookie của application.
-- Gửi qua egress gateway có policy.
-- Giới hạn thời gian, bytes, content type và parser.
+- Permit only required schemes, typically HTTPS.
+- Reject userinfo and ambiguous URL syntax.
+- Use a standard parser and a single canonicalization pipeline.
+- Allowlist hostnames/ports whenever possible.
+- Verify DNS/IPs immediately prior to connection.
+- Disable redirects or re-validate every hop.
+- Never forward application credentials/cookies.
+- Route through a policy-enforcing egress gateway.
+- Enforce limits on time, bytes, content types, and parsers.
 
-Không xem URL đã qua validation là một capability vô hạn. Nó chỉ được phép cho một operation cụ thể và trong một giới hạn cụ thể.
+Never treat a validated URL as an unlimited capability. It is permitted only for a specific operation within defined bounds.
 
-### 4.3. Allowlist tốt hơn denylist
+### 4.3. Allowlists are better than denylists
 
-Denylist phải dự đoán mọi hostname/IP nội bộ, alias, encoding và protocol đặc biệt. Allowlist chỉ cho phép destination đã biết.
+Denylists must anticipate every internal hostname/IP, alias, encoding trick, and special protocol. Allowlists permit only known destinations.
 
-Nếu nghiệp vụ cần truy cập Internet rộng, vẫn phải có deny policy cho address space không được định tuyến công khai, metadata, loopback, link-local, private và các destination đặc biệt; đồng thời bắt buộc egress proxy/firewall. Với integration quan trọng, dùng allowlist domain chính xác.
+Even when business needs require broad Internet access, maintain a deny policy for non-publicly-routable address spaces, metadata, loopback, link-local, private, and special destinations—paired with mandatory egress proxies/firewalls. For critical integrations, use exact domain allowlists.
 
-## 5. Parse và canonicalize URL đúng cách
+## 5. Parsing and canonicalizing URLs properly
 
-Không kiểm tra URL bằng regex đơn giản hoặc substring. URL parser và HTTP client có thể diễn giải authority khác nhau nếu input có encoding, userinfo, IPv6 literal hoặc ký tự phân cách bất thường.
+Never validate URLs with simple regexes or substring checks. URL parsers and HTTP clients can interpret authority components differently when inputs contain encodings, userinfo, IPv6 literals, or unusual delimiters.
 
-### 5.1. Chỉ chấp nhận scheme cần thiết
+### 5.1. Accept only required schemes
 
-Với HTTP fetch thông thường, chỉ cho phép `https`. Từ chối scheme không cần như:
+For typical HTTP fetches, permit only `https`. Reject unnecessary schemes such as:
 
 - `file:`
 - `ftp:`
@@ -156,46 +156,46 @@ Với HTTP fetch thông thường, chỉ cho phép `https`. Từ chối scheme k
 - `dict:`
 - `smb:`
 
-HTTP client của ứng dụng có thể không hỗ trợ một số scheme, nhưng parser, converter hoặc thư viện khác có thể hỗ trợ. Policy nên từ chối ngay ở boundary.
+Your application's HTTP client may not support some schemes, yet parsers, converters, or other libraries might. Policies should reject them immediately at the boundary.
 
-### 5.2. Reject URL có userinfo
+### 5.2. Reject URLs containing userinfo
 
-Từ chối dạng `https://user:password@host.example/`. Userinfo có thể tạo ambiguity giữa parser, log và proxy; nó cũng có thể chứa secret không nên lưu hoặc forward.
+Reject forms like `https://user:password@host.example/`. Userinfo introduces ambiguity across parsers, logs, and proxies; it can also carry secrets that should not be stored or forwarded.
 
-Không dùng phần trước dấu `@` để xác định host. Dùng parser URI chuẩn và kiểm tra authority components.
+Never use the substring before `@` to determine the host. Use a standard URI parser and inspect authority components directly.
 
-### 5.3. Kiểm tra host và port tách biệt
+### 5.3. Validate host and port separately
 
-- Host phải parse được và không rỗng.
-- Port phải thuộc allowlist; nếu không chỉ định, áp dụng default port của scheme.
-- Không chấp nhận port tùy ý chỉ vì scheme là HTTPS.
-- Từ chối IPv6 zone identifier nếu nghiệp vụ không có use case rõ.
-- Nếu chỉ cho phép hostname, từ chối IP literal.
-- Không cho host có syntax mơ hồ hoặc parser không thể canonicalize an toàn.
+- The host must parse cleanly and be non-empty.
+- The port must be in the allowlist; if unspecified, apply the scheme's default port.
+- Never accept arbitrary ports just because the scheme is HTTPS.
+- Reject IPv6 zone identifiers unless business requirements explicitly need them.
+- If only hostnames are allowed, reject IP literals.
+- Reject hosts with ambiguous syntax or forms the parser cannot canonicalize safely.
 
-### 5.4. Canonicalize hostname
+### 5.4. Canonicalize hostnames
 
-Một quy trình có thể gồm:
+A workflow can include:
 
-1. Parse authority bằng URI parser chuẩn.
-2. Lấy hostname đã tách khỏi userinfo/port.
-3. Chuyển internationalized domain name sang ASCII bằng IDNA policy thống nhất.
-4. Chuyển chữ thường.
-5. Chuẩn hóa trailing dot theo policy.
-6. So khớp allowlist trên hostname canonical.
-7. Giữ một giá trị canonical duy nhất cho DNS, policy, logging và HTTP client.
+1. Parse the authority with a standard URI parser.
+2. Extract the hostname separated from userinfo/port.
+3. Convert internationalized domain names to ASCII using a consistent IDNA policy.
+4. Lowercase the result.
+5. Normalize trailing dots per policy.
+6. Match the allowlist against the canonical hostname.
+7. Retain one single canonical value for DNS, policy, logging, and the HTTP client.
 
-Không decode `%2f`, `%40` hoặc ký tự authority bằng một helper tùy tiện rồi parse lại theo cách khác. Reject các dạng không chuẩn nếu các tầng không diễn giải thống nhất.
+Do not decode `%2f`, `%40`, or authority characters via an ad-hoc helper and re-parse differently. Reject non-standard forms whenever layers do not interpret them identically.
 
-### 5.5. So khớp domain suffix đúng ranh giới
+### 5.5. Match domain suffixes at exact label boundaries
 
-Nếu policy cho phép mọi subdomain của `example.com`, điều kiện phải là hostname bằng `example.com` hoặc kết thúc bằng `.example.com`. Không dùng `endsWith("example.com")` đơn thuần vì `evil-example.com` cũng có thể vượt qua.
+If policy permits all subdomains of `example.com`, the condition must check that the hostname equals `example.com` or ends with `.example.com`. Never use a bare `endsWith("example.com")`, because `evil-example.com` would also pass.
 
-Ngay cả suffix allowlist cũng cần cân nhắc ai có quyền tạo subdomain, CNAME và DNS record. Với destination nhạy cảm, allowlist exact hostname thường an toàn hơn.
+Even suffix allowlists must consider who controls subdomains, CNAMEs, and DNS records. For sensitive destinations, exact hostname allowlists are generally safer.
 
-### 5.6. Ví dụ validation cấu trúc URL trong Java
+### 5.6. Java URL structural validation example
 
-Đây là ví dụ minh họa lớp kiểm tra syntax và allowlist host. Nó chưa thay thế DNS/IP validation, connection pinning hoặc egress firewall:
+This example illustrates syntax checks and host allowlisting. It does not replace DNS/IP validation, connection pinning, or egress firewalls:
 
 ```java
 URI uri = URI.create(rawUrl);
@@ -230,105 +230,105 @@ if (port != 443 || !allowedHosts.contains(canonicalHost)) {
 }
 ```
 
-Production code cần xử lý đúng IPv6 literal, IDN version/policy, malformed authority, default port, path/query và các khác biệt parser của HTTP client. Nếu URI parser không trả host rõ ràng, reject thay vì tự đoán.
+Production code must properly handle IPv6 literals, IDN versions/policies, malformed authorities, default ports, paths/queries, and HTTP client parser differences. If the URI parser does not yield an unambiguous host, reject instead of guessing.
 
-## 6. DNS resolution và IP address validation
+## 6. DNS resolution and IP address validation
 
-Allowlist hostname không đủ nếu hostname có thể resolve tới IP nội bộ. Attacker có thể kiểm soát DNS record hoặc domain được allowlist có subdomain do tenant quản lý.
+Allowlisting hostnames is insufficient if a hostname can resolve to an internal IP. Attackers may control DNS records, or an allowlisted domain may have tenant-managed subdomains.
 
-### 6.1. Kiểm tra mọi A và AAAA record
+### 6.1. Check all A and AAAA records
 
-Khi resolve hostname, kiểm tra tất cả địa chỉ IPv4 và IPv6 trả về:
+When resolving a hostname, inspect every returned IPv4 and IPv6 address:
 
-- Nếu có bất kỳ địa chỉ không được phép, reject destination hoặc áp dụng policy rất rõ cho tập địa chỉ được chọn.
-- Không chỉ kiểm tra record đầu tiên.
-- Không bỏ qua AAAA vì IPv4 có vẻ an toàn.
-- Không để Happy Eyeballs chọn một địa chỉ khác với địa chỉ đã kiểm tra.
+- If any address is disallowed, reject the destination or enforce a strict policy over the selected address set.
+- Do not check only the first record.
+- Do not ignore AAAA records just because IPv4 looks safe.
+- Do not let Happy Eyeballs pick a different address than the one checked.
 
-Reject toàn bộ tập mixed public/private thường là policy dễ review và an toàn hơn.
+Rejecting any mixed public/private answer set is usually easier to audit and safer.
 
-### 6.2. Những nhóm địa chỉ cần chặn theo mặc định
+### 6.2. Address ranges to block by default
 
-Nếu service chỉ được gọi Internet công khai, chặn các nhóm đặc biệt như:
+If a service may only call the public Internet, block special-purpose groups such as:
 
-| Nhóm | Ví dụ | Lý do |
+| Group | Example | Reason |
 |---|---|---|
-| Unspecified | `0.0.0.0`, `::` | Không phải public destination hợp lệ |
-| Loopback | `127.0.0.0/8`, `::1` | Truy cập chính host/container |
-| Private IPv4 | `10/8`, `172.16/12`, `192.168/16` | Internal network |
-| Shared address space | `100.64.0.0/10` | Carrier-grade/shared network |
-| Link-local | `169.254.0.0/16`, `fe80::/10` | Có thể tới metadata hoặc link-local service |
+| Unspecified | `0.0.0.0`, `::` | Not a valid public destination |
+| Loopback | `127.0.0.0/8`, `::1` | Accesses the host/container itself |
+| Private IPv4 | `10/8`, `172.16/12`, `192.168/16` | Internal networks |
+| Shared address space | `100.64.0.0/10` | Carrier-grade/shared networks |
+| Link-local | `169.254.0.0/16`, `fe80::/10` | Can reach metadata or link-local services |
 | Unique-local IPv6 | `fc00::/7` | Private IPv6 |
-| Multicast | `224.0.0.0/4`, `ff00::/8` | Không phải unicast destination |
-| Documentation/test ranges | Các dải IANA dành cho tài liệu/test | Không phải public production target |
-| Reserved/future-use | Các dải reserved theo IANA | Không nên coi là Internet destination |
-| IPv4-mapped IPv6 | `::ffff:127.0.0.1` | Có thể che giấu địa chỉ IPv4 nội bộ |
+| Multicast | `224.0.0.0/4`, `ff00::/8` | Not a unicast destination |
+| Documentation/test ranges | IANA documentation/test ranges | Not public production targets |
+| Reserved/future-use | IANA reserved ranges | Should not be treated as Internet destinations |
+| IPv4-mapped IPv6 | `::ffff:127.0.0.1` | Can disguise internal IPv4 addresses |
 
-Danh sách này chỉ là ví dụ. Dùng IANA Special-Purpose Address Registries và policy mạng hiện tại để xây dựng classifier đầy đủ; không duy trì một regex hoặc danh sách viết tay thiếu cập nhật.
+This list is illustrative. Use the IANA Special-Purpose Address Registries and current network policies to build a complete classifier; avoid maintaining stale regexes or hand-written lists.
 
-### 6.3. Java InetAddress flags không đủ
+### 6.3. Java InetAddress flags are not enough
 
-Các method như `isLoopbackAddress()`, `isSiteLocalAddress()` hoặc `isLinkLocalAddress()` hữu ích nhưng không phân loại đầy đủ mọi special-purpose range, shared address space, mapped IPv6 hoặc các dải đặc biệt theo môi trường cloud.
+Methods such as `isLoopbackAddress()`, `isSiteLocalAddress()`, or `isLinkLocalAddress()` are helpful, but they do not classify all special-purpose ranges, shared address spaces, mapped IPv6 addresses, or cloud-specific ranges.
 
-Dùng thư viện IP address parser/validator được duy trì hoặc egress policy ở lớp network. Việc parse IP phải chuẩn hóa IPv4/IPv6 và xử lý mapped address, zone identifier, unusual textual representation.
+Use a maintained IP address parser/validator library or network-layer egress policy. IP parsing must normalize IPv4/IPv6 and handle mapped addresses, zone identifiers, and unusual textual representations.
 
-### 6.4. Xử lý CNAME và DNS chain
+### 6.4. Handling CNAMEs and DNS chains
 
-Hostname có thể là CNAME tới một hostname khác. Policy phải áp dụng trên địa chỉ cuối cùng mà socket thực sự kết nối, không chỉ record ban đầu.
+A hostname can be a CNAME pointing to another hostname. Policies must evaluate the final IP addresses the socket actually connects to, not just the initial record.
 
-Nếu dùng resolver riêng, kiểm tra kết quả cuối cùng của chain và tất cả A/AAAA record. Không cho CNAME chain chuyển sang destination ngoài policy.
+If using a custom resolver, inspect the end of the CNAME chain and all A/AAAA records. Never let a CNAME chain point to an out-of-policy destination.
 
-### 6.5. Không chấp nhận mixed answer một cách vô thức
+### 6.5. Never accept mixed answers blindly
 
-Một hostname có thể trả cả public IP và private IP. Nếu HTTP client tự chọn address theo thứ tự, family preference hoặc Happy Eyeballs, kiểm tra một record rồi kết nối record khác sẽ tạo bypass.
+A hostname can return both public and private IPs. If the HTTP client chooses addresses by order, family preference, or Happy Eyeballs, checking one record while connecting to another creates a bypass.
 
-Policy mặc định nên reject nếu bất kỳ record nào thuộc dải cấm. Nếu có lý do nghiệp vụ chọn một address cụ thể, connection layer phải bị ràng buộc vào đúng address đã được policy duyệt.
+Default policy should reject if any returned record falls in a blocked range. If business logic necessitates picking one specific address, the connection layer must be pinned to that exact policy-approved address.
 
-## 7. DNS rebinding và time-of-check/time-of-use
+## 7. DNS rebinding and time-of-check/time-of-use
 
-DNS rebinding xảy ra khi hostname resolve thành địa chỉ public lúc kiểm tra nhưng trả về địa chỉ private khi HTTP client thực hiện kết nối. Đây là lỗi time-of-check/time-of-use (TOCTOU).
+DNS rebinding occurs when a hostname resolves to a public IP at check time yet resolves to a private IP when the HTTP client opens the connection. This is a time-of-check/time-of-use (TOCTOU) vulnerability.
 
-Luồng nguy hiểm:
+Dangerous sequence:
 
-1. Application kiểm tra `download.example` và thấy public IP.
-2. TTL hết hoặc attacker thay DNS response.
-3. HTTP client resolve lại cùng hostname.
-4. DNS trả `127.0.0.1` hoặc private IP.
-5. Server kết nối tới internal service.
+1. Application checks `download.example` and sees a public IP.
+2. TTL expires or the attacker swaps the DNS response.
+3. HTTP client re-resolves the same hostname.
+4. DNS returns `127.0.0.1` or a private IP.
+5. Server connects to an internal service.
 
-### 7.1. Kiểm tra DNS một lần không đủ
+### 7.1. Checking DNS once is insufficient
 
-Không thể bảo đảm an toàn nếu application kiểm tra DNS rồi để một HTTP client khác tự resolve lại không có ràng buộc. Cần đảm bảo IP được kiểm tra chính là IP dùng ở socket connection.
+Safety cannot be guaranteed if the application checks DNS and then lets another HTTP client re-resolve without binding. Ensure the IP checked is the exact IP used for the socket connection.
 
 ### 7.2. Connection pinning
 
-Một mô hình an toàn:
+A safe pattern:
 
-- Resolve hostname bằng resolver được kiểm soát.
-- Canonicalize và validate toàn bộ IP.
-- Chọn một IP đã được phép.
-- Kết nối socket tới đúng IP đó.
-- Vẫn dùng hostname gốc cho TLS SNI và certificate hostname verification.
-- Gửi Host header đúng hostname canonical.
-- Không cho client tự resolve lại hoặc fallback sang IP chưa kiểm tra.
+- Resolve the hostname through a controlled resolver.
+- Canonicalize and validate all returned IPs.
+- Select one permitted IP.
+- Connect the socket directly to that exact IP.
+- Keep the original hostname for TLS SNI and certificate hostname verification.
+- Send the `Host` header matching the canonical hostname.
+- Prevent the client from re-resolving or falling back to unchecked IPs.
 
-Connection pinning cần được triển khai ở DNS resolver/HTTP transport layer; không thay URL hostname thành IP một cách ngây thơ vì sẽ làm sai TLS hostname verification hoặc virtual hosting.
+Connection pinning must be implemented in the DNS resolver/HTTP transport layer; never naively rewrite the URL hostname to an IP, as that breaks TLS hostname verification and virtual hosting.
 
-### 7.3. Egress proxy có thể thực hiện kiểm tra tại connect time
+### 7.3. Egress proxies can enforce checks at connect time
 
-Một egress proxy chuyên dụng có thể nhận hostname, resolve, validate IP và tạo upstream connection theo một policy duy nhất. Proxy cần chặn private/special IP ở thời điểm kết nối và không cho client bypass bằng direct egress.
+A dedicated egress proxy can receive the hostname, resolve DNS, validate IPs, and establish the upstream connection under one unified policy. The proxy must block private/special IPs at connection time and prevent clients from bypassing via direct egress.
 
-Đây thường là lựa chọn dễ quản trị hơn việc tự xây DNS pinning trong từng service.
+This is often easier to govern than implementing custom DNS pinning in every service.
 
-### 7.4. DNS cache và TTL
+### 7.4. DNS caching and TTLs
 
-Cache DNS giúp giảm latency nhưng không phải security control duy nhất. Cần biết resolver cache ở JVM, HTTP client, sidecar, proxy và operating system. TTL dài có thể giữ IP cũ; TTL ngắn không tự ngăn rebinding nếu connection layer resolve lại không kiểm tra.
+DNS caching reduces latency, but it is not a standalone security control. Account for resolver caches across the JVM, HTTP client, sidecar, proxy, and operating system. Long TTLs retain stale IPs; short TTLs do not prevent rebinding if the connection layer re-resolves without checking.
 
-## 8. Redirect là một SSRF bypass phổ biến
+## 8. Redirects are a common SSRF bypass
 
-Một URL ban đầu có thể trỏ tới public host nhưng response trả `Location` tới loopback, private IP hoặc metadata endpoint.
+An initial URL may point to a public host whose response returns a `Location` header pointing to loopback, a private IP, or a metadata endpoint.
 
-Ví dụ:
+Example:
 
 ```http
 GET /preview HTTP/1.1
@@ -338,193 +338,193 @@ HTTP/1.1 302 Found
 Location: http://169.254.169.254/latest/meta-data/
 ```
 
-Nếu HTTP client tự follow redirect, validation ban đầu không còn ý nghĩa.
+If the HTTP client follows redirects automatically, the initial validation becomes meaningless.
 
-### 8.1. Tắt auto-redirect cho URL do caller kiểm soát
+### 8.1. Disable auto-redirect for caller-controlled URLs
 
-Đối với fetcher có SSRF risk, mặc định không tự động follow redirect. Nếu nghiệp vụ cần redirect:
+For fetchers exposed to SSRF risk, disable automatic redirect following by default. If business logic requires redirects:
 
-1. Đọc `Location`.
-2. Resolve relative URI dựa trên URI hiện tại bằng parser chuẩn.
-3. Parse/canonicalize lại URL mới.
-4. Chạy lại scheme/host/port allowlist.
-5. Resolve DNS và kiểm tra IP mới.
-6. Áp dụng giới hạn redirect count nhỏ.
-7. Chỉ sau đó mới tạo request tiếp theo.
+1. Read `Location`.
+2. Resolve relative URIs against the current URI with a standard parser.
+3. Re-parse and canonicalize the new URL.
+4. Re-run the scheme/host/port allowlist.
+5. Re-resolve DNS and validate new IPs.
+6. Enforce a small redirect count limit.
+7. Only then issue the next request.
 
-### 8.2. Không forward credential qua redirect
+### 8.2. Never forward credentials across redirects
 
-Không mang Authorization header, Cookie, client certificate hoặc custom secret header sang destination khác. Redirect cross-origin phải được coi là một request mới với credential policy mới.
+Do not carry `Authorization` headers, cookies, client certificates, or custom secret headers to a different destination. Cross-origin redirects must be treated as new requests with fresh credential policies.
 
-Với third-party dependency, credential nên gắn với exact destination và không được tự động kế thừa.
+For third-party dependencies, credentials should be bound to exact destinations and never inherited automatically.
 
-### 8.3. Redirect loop và method semantics
+### 8.3. Redirect loops and method semantics
 
-Giới hạn số hop, tổng deadline và tổng bytes qua tất cả hop. Hiểu semantics 301/302/303/307/308 đối với method/body; không để POST có side effect bị chuyển thành GET hoặc bị replay theo behavior không dự kiến.
+Bound hop counts, total deadlines, and total bytes across all hops. Understand 301/302/303/307/308 method/body semantics; never let a side-effecting POST silently turn into a GET or replay unexpectedly.
 
-## 9. Proxy, environment variable và route confusion
+## 9. Proxies, environment variables, and route confusion
 
-HTTP client có thể dùng proxy được cấu hình từ application, JVM hoặc environment. Proxy có thể resolve hostname ở phía proxy, vì vậy application-side DNS check có thể không tương ứng với IP thực tế.
+HTTP clients may pick up proxy settings from the application, JVM, or environment. Proxies may resolve hostnames on the proxy side, meaning application-side DNS checks may not match the actual destination IP.
 
-Cần kiểm tra:
+Verify:
 
-- `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` hoặc cấu hình tương đương có được dùng không.
-- JVM system properties và HTTP client proxy selector.
-- Proxy có tự resolve DNS và có destination policy không.
-- Client có thể gửi absolute-form request hoặc override proxy không.
-- `NO_PROXY` có wildcard/suffix behavior an toàn không.
-- Internal service có bị bỏ qua egress proxy không.
-- TLS CONNECT tunnel có được kiểm tra hostname/port/IP không.
+- Whether `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, or equivalent settings are active.
+- JVM system properties and HTTP client proxy selectors.
+- Whether the proxy resolves DNS itself and enforces destination policies.
+- Whether clients can submit absolute-form requests or override proxy routing.
+- Whether `NO_PROXY` wildcards/suffix rules behave safely.
+- Whether internal services bypass the egress proxy.
+- Whether TLS CONNECT tunnels validate hostnames/ports/IPs.
 
-Không tin `X-Forwarded-Host`, `Forwarded` hoặc header proxy do inbound client gửi để quyết định outbound destination. Trusted proxy metadata chỉ được chấp nhận từ proxy đã xác thực và được cấu hình rõ.
+Never trust `X-Forwarded-Host`, `Forwarded`, or proxy headers sent by inbound clients to decide outbound destinations. Trusted proxy metadata must come only from explicitly configured, authenticated proxies.
 
 ### 9.1. Direct egress bypass
 
-Nếu network cho phép pod/container kết nối Internet trực tiếp, attacker có thể bỏ qua egress proxy bằng một code path hoặc thư viện khác. Dùng network policy/firewall để chỉ cho workload ra ngoài qua egress gateway cần thiết.
+If the network allows pods/containers to reach the Internet directly, an attacker can bypass the egress proxy through another code path or library. Use network policies/firewalls so workloads can reach the outside only via the required egress gateway.
 
-### 9.2. Proxy credential
+### 9.2. Proxy credentials
 
-Proxy authentication credential cũng là secret. Không đưa nó vào URL, exception message hoặc access log. Không để destination bên ngoài nhận proxy header hoặc proxy credential.
+Proxy authentication credentials are also secrets. Never place them in URLs, exception messages, or access logs. Ensure external destinations never receive proxy headers or proxy credentials.
 
-## 10. Chặn cloud metadata và internal control plane
+## 10. Blocking cloud metadata and internal control planes
 
-Cloud metadata service thường cung cấp identity hoặc credential của workload. SSRF tới metadata có thể biến lỗi fetch URL thành compromise cloud account.
+Cloud metadata services often expose workload identities or credentials. SSRF reaching metadata can escalate a URL fetch flaw into a cloud account compromise.
 
 ### 10.1. Cloud metadata
 
-Các cloud environment có metadata endpoint riêng. Ví dụ nhiều nền tảng dùng địa chỉ link-local `169.254.169.254`; AWS IMDS, Azure IMDS và Google Cloud metadata có protocol/header behavior riêng. Một số nền tảng có địa chỉ hoặc hostname metadata khác.
+Cloud environments use dedicated metadata endpoints. Many platforms use link-local `169.254.169.254`; AWS IMDS, Azure IMDS, and Google Cloud metadata each have distinct protocol/header behaviors. Some platforms use different metadata addresses or hostnames.
 
-Không chỉ chặn một URL cụ thể. Cần:
+Do not block just a single URL. You must:
 
-- Chặn link-local metadata IP ở egress network.
-- Dùng metadata service mode bảo vệ phù hợp (ví dụ IMDSv2 khi chạy AWS).
-- Giới hạn quyền IAM/workload identity tối thiểu.
-- Không cho workload không cần metadata truy cập endpoint.
-- Không expose metadata proxy cho container không tin cậy.
-- Theo dõi request tới metadata destination.
+- Block link-local metadata IPs at the egress network layer.
+- Enforce hardened metadata service modes (e.g., IMDSv2 on AWS).
+- Restrict IAM/workload identity permissions to least privilege.
+- Deny metadata endpoint access entirely to workloads that do not need it.
+- Never expose metadata proxies to untrusted containers.
+- Monitor requests targeting metadata destinations.
 
-IMDSv2 giảm một số kiểu SSRF đơn giản nhưng không thay thế egress restriction hoặc quyền IAM tối thiểu.
+IMDSv2 mitigates certain simple SSRF attacks, but it does not replace egress restrictions or least-privilege IAM permissions.
 
-### 10.2. Kubernetes và platform endpoint
+### 10.2. Kubernetes and platform endpoints
 
-Chặn hoặc chỉ allowlist rõ:
+Block or strictly allowlist:
 
-- Kubernetes API server.
-- Kubelet/read-only port hoặc node management.
-- Internal DNS/admin endpoint.
-- Service mesh admin/metrics endpoint.
-- Container runtime socket proxy.
-- Cloud control plane private endpoint.
-- Database, cache và message broker management interface.
+- The Kubernetes API server.
+- Kubelet/read-only ports or node management interfaces.
+- Internal DNS/admin endpoints.
+- Service mesh admin/metrics endpoints.
+- Container runtime socket proxies.
+- Cloud control plane private endpoints.
+- Database, cache, and message broker management interfaces.
 
-NetworkPolicy ở Kubernetes thường có semantics phụ thuộc CNI và không phải mọi môi trường đều enforce egress giống nhau. Xác minh bằng test network thực tế và kết hợp firewall/security group khi cần.
+Kubernetes `NetworkPolicy` semantics depend on the CNI and are not enforced identically everywhere. Verify with real network tests and combine with firewalls/security groups where needed.
 
-### 10.3. Không chỉ bảo vệ HTTP
+### 10.3. Do not protect only HTTP
 
-Một số thư viện có thể mở socket TCP/UDP, dùng FTP, SMB hoặc protocol khác. Nếu attacker kiểm soát URL và parser, egress policy cần giới hạn protocol và port ở network layer, không chỉ HTTP scheme validation.
+Some libraries can open raw TCP/UDP sockets or use FTP, SMB, or other protocols. When attackers influence URLs and parsers, egress policies must restrict protocols and ports at the network layer, not merely validate HTTP schemes.
 
 ## 11. Network egress control
 
-Egress control là lớp bảo vệ độc lập với application. Nó giới hạn workload có thể kết nối ra đâu, bằng protocol/port nào và qua điểm kiểm soát nào.
+Egress control is a defense layer independent of the application. It limits where workloads can connect, over which protocols/ports, and through which enforcement points.
 
 ### 11.1. Default deny
 
-Một baseline tốt:
+A solid baseline:
 
-- Deny outbound theo mặc định.
-- Allow DNS tới resolver được chỉ định.
-- Allow egress gateway/proxy cần thiết.
-- Allow exact dependency hoặc destination group theo service.
-- Chỉ mở port cần thiết.
-- Không cho pod/container truy cập private network tùy ý.
-- Quản lý exception có owner, reason và expiry.
+- Deny outbound traffic by default.
+- Allow DNS only to designated resolvers.
+- Allow required egress gateways/proxies.
+- Allow exact dependencies or destination groups per service.
+- Open only required ports.
+- Deny arbitrary private network access from pods/containers.
+- Govern exceptions with owners, reasons, and expiration dates.
 
-Default deny phải được rollout có kiểm thử để không làm gián đoạn dependency hợp lệ hoặc DNS/time/identity service.
+Default deny must be rolled out with testing so legitimate dependencies and DNS/time/identity services are not disrupted.
 
 ### 11.2. Network segmentation
 
-Tách network theo workload và trust level:
+Segment networks by workload and trust level:
 
 - Public API ingress.
-- Application service.
+- Application services.
 - Data tier.
 - Management/control plane.
 - Egress gateway.
-- Third-party integration worker.
+- Third-party integration workers.
 
-Một service chỉ cần gọi payment provider không nên có route tới database admin subnet hoặc metadata service. Segmentation làm giảm blast radius khi application validation có lỗi.
+A service that only calls a payment provider should have no route to database admin subnets or metadata services. Segmentation shrinks the blast radius when application validation has bugs.
 
-### 11.3. Egress proxy và firewall
+### 11.3. Egress proxies and firewalls
 
-Egress proxy có thể thực hiện:
+An egress proxy can enforce:
 
-- Destination hostname policy.
-- DNS resolution và IP classification.
-- Port/scheme restriction.
+- Destination hostname policies.
+- DNS resolution and IP classification.
+- Port/scheme restrictions.
 - Connection logging.
-- TLS policy hoặc CONNECT control.
-- Per-workload identity/quota.
-- Deny metadata/private network.
-- Centralized incident block.
+- TLS policies or CONNECT controls.
+- Per-workload identity/quotas.
+- Denying metadata/private networks.
+- Centralized incident blocking.
 
-Firewall/security group/network policy có thể enforce IP/port và chặn direct egress. Hai lớp kết hợp tốt hơn chỉ một proxy.
+Firewalls/security groups/network policies enforce IP/port rules and block direct egress. Combining both layers is stronger than relying on a proxy alone.
 
-### 11.4. DNS policy không thay egress firewall
+### 11.4. DNS policies do not replace egress firewalls
 
-Chặn DNS query tới hostname nội bộ không ngăn được caller dùng IP literal, DNS-over-HTTPS hoặc resolver khác. Ngược lại, firewall chỉ chặn IP có thể khó quản lý các dependency dùng IP thay đổi.
+Blocking DNS queries for internal hostnames does not stop callers from using IP literals, DNS-over-HTTPS, or alternative resolvers. Conversely, IP-only firewalls are hard to manage for dependencies with rotating IPs.
 
-Dùng DNS policy, egress proxy và network layer theo nhiều lớp; xác minh không có đường bypass.
+Use DNS policies, egress proxies, and network layers together, and verify there are no bypass paths.
 
-### 11.5. FQDN allowlist và cloud IP range
+### 11.5. FQDN allowlists and cloud IP ranges
 
-Một số cloud provider thay đổi IP range. Không hardcode danh sách IP vĩnh viễn nếu provider công bố range động. Dùng egress proxy/domain policy, provider-managed prefix list hoặc automation cập nhật range đã xác minh.
+Some cloud providers rotate IP ranges. Do not permanently hardcode IPs when providers publish dynamic ranges. Use egress proxies/domain policies, provider-managed prefix lists, or automated updates from verified ranges.
 
-Không cho phép toàn bộ cloud provider CIDR nếu chỉ cần một service cụ thể.
+Never allow an entire cloud provider's CIDR when only one specific service is needed.
 
-## 12. Bảo vệ dependency đã biết
+## 12. Protecting known dependencies
 
-Không phải mọi outbound request đều có input URL từ user. Dependency cố định vẫn cần bảo vệ vì DNS, TLS, credential, response và supply chain có thể bị compromise.
+Not every outbound request takes a user-supplied URL. Fixed dependencies still require protection because DNS, TLS, credentials, responses, and supply chains can be compromised.
 
 ### 12.1. TLS verification
 
-- Giữ certificate chain validation.
-- Kiểm tra hostname.
-- Không tắt hostname verification để “sửa lỗi certificate”.
-- Dùng trust store được quản trị.
-- Rotate CA/certificate theo kế hoạch.
-- Với mTLS, cấp certificate riêng cho workload và scope.
-- Không chấp nhận downgrade protocol/cipher ngoài policy.
+- Maintain certificate chain validation.
+- Verify hostnames.
+- Never disable hostname verification to "fix certificate errors".
+- Use managed trust stores.
+- Rotate CAs/certificates on schedule.
+- For mTLS, issue separate certificates per workload and scope.
+- Reject protocol/cipher downgrades outside policy.
 
 ### 12.2. Dependency identity
 
-Dùng credential riêng cho từng dependency, không chia sẻ một API key rộng giữa nhiều provider. Ưu tiên workload identity hoặc short-lived credential khi hỗ trợ.
+Use separate credentials per dependency; never share one broad API key across multiple providers. Prefer workload identity or short-lived credentials where supported.
 
-Mỗi outbound credential cần:
+Every outbound credential needs:
 
-- Owner.
+- An owner.
 - Exact audience/destination.
-- Scope tối thiểu.
-- Expiry và rotation.
-- Revoke mechanism.
+- Least-privilege scopes.
+- Expiry and rotation.
+- A revocation mechanism.
 - Usage monitoring.
 
-### 12.3. Không gửi inbound identity sang third party
+### 12.3. Never send inbound identities to third parties
 
-Không forward Authorization header, session cookie hoặc user token của inbound request sang third-party chỉ để tiện gọi. Nếu cần delegation, dùng token exchange hoặc credential được cấp đúng audience/scope.
+Do not forward inbound `Authorization` headers, session cookies, or user tokens to third parties out of convenience. When delegation is required, use token exchange or credentials issued for the exact target audience/scope.
 
-Chỉ gửi dữ liệu user cần thiết cho operation. Không đưa tenant secret hoặc internal header vào outbound request.
+Send only the user data required for the operation. Never include tenant secrets or internal headers in outbound requests.
 
-### 12.4. Cookie jar và connection pool
+### 12.4. Cookie jars and connection pools
 
-Không dùng cookie jar dùng chung giữa user/tenant hoặc giữa dependency khác nhau. Tách connection pool theo trust boundary khi có credential hoặc TLS identity khác nhau. Không để cookie/Authorization header từ một request rò sang request khác.
+Do not share cookie jars across users/tenants or across different dependencies. Isolate connection pools across trust boundaries whenever credentials or TLS identities differ. Prevent cookies or `Authorization` headers from one request from leaking into another.
 
-## 13. Timeout, retry, circuit breaker và resource limits
+## 13. Timeouts, retries, circuit breakers, and resource limits
 
-Dependency có thể chậm, lỗi hoặc trả response rất lớn. Outbound call cần budget tài nguyên rõ ràng.
+Dependencies can be slow, error out, or return huge responses. Outbound calls need explicit resource budgets.
 
-### 13.1. Timeout nhiều lớp
+### 13.1. Layered timeouts
 
-Cấu hình riêng:
+Configure separately:
 
 - Connection pool acquisition timeout.
 - DNS resolution timeout.
@@ -535,169 +535,169 @@ Cấu hình riêng:
 - Total request deadline.
 - Parser/processing deadline.
 
-Một read timeout không luôn đồng nghĩa tổng thời gian request bị giới hạn. Attacker có thể gửi từng byte nhỏ để kéo dài operation; cần total deadline.
+A read timeout does not always cap total request duration. An attacker can trickle one byte at a time to stall an operation; a total deadline is required.
 
-### 13.2. Retry có kiểm soát
+### 13.2. Controlled retries
 
-Retry có thể làm outage nặng hơn hoặc lặp side effect:
+Retries can worsen outages or duplicate side effects:
 
-- Chỉ retry lỗi transient phù hợp.
-- Dùng exponential backoff và jitter.
-- Có retry budget/maximum attempts.
-- Không retry 401/403/invalid destination.
-- Không tự retry request có side effect nếu thiếu idempotency key.
-- Không retry vô hạn khi dependency đang down.
-- Tôn trọng `Retry-After` nếu contract yêu cầu.
+- Retry only appropriate transient failures.
+- Use exponential backoff and jitter.
+- Enforce a retry budget/maximum attempts.
+- Never retry 401/403/invalid destination errors.
+- Never automatically retry side-effecting requests without an idempotency key.
+- Never retry indefinitely while a dependency is down.
+- Respect `Retry-After` when required by contract.
 
-### 13.3. Circuit breaker và bulkhead
+### 13.3. Circuit breakers and bulkheads
 
-Circuit breaker ngăn service tiếp tục gọi dependency đang lỗi. Bulkhead giới hạn số request đồng thời để một dependency không chiếm hết thread/connection pool.
+Circuit breakers prevent a service from hammering a failing dependency. Bulkheads cap concurrent calls so one dependency cannot exhaust all threads or connection pools.
 
-Tách pool theo dependency và trust boundary. Không để một URL fetch do user điều khiển dùng chung pool với token introspection hoặc payment authorization.
+Separate pools by dependency and trust boundary. Never let user-controlled URL fetchers share a pool with token introspection or payment authorization.
 
-### 13.4. Giới hạn response
+### 13.4. Response limits
 
-Đặt giới hạn:
+Enforce limits on:
 
-- Maximum response bytes thực tế đọc.
+- Maximum actual response bytes read.
 - Maximum decompressed bytes.
 - Maximum header count/size.
 - Maximum redirect hops.
-- Maximum content length nếu khai báo, nhưng vẫn đếm bytes thật.
+- Maximum declared content length, while still counting actual bytes.
 - Maximum JSON depth/array length/string length.
-- Maximum XML entity/expansion (tắt external entities).
+- Maximum XML entities/expansion (disable external entities).
 - Maximum archive entries/expansion ratio.
 - Maximum image pixels/document pages.
 - Maximum parser CPU/memory/time.
 
-Không tải toàn bộ response vào byte array rồi mới kiểm tra size.
+Never buffer an entire response into a byte array before checking its size.
 
-### 13.5. Content-Type không đủ tin cậy
+### 13.5. Content-Type is not trustworthy alone
 
-`Content-Type` do server ngoài trả về có thể sai. Dùng allowlist media type, kiểm tra magic bytes/signature khi phù hợp và parse trong giới hạn. Không render HTML/SVG/Office/PDF trực tiếp ở context có quyền hoặc origin nhạy cảm mà không sandbox.
+`Content-Type` returned by an external server can lie. Use media-type allowlists, inspect magic bytes/signatures when appropriate, and parse within strict limits. Never render HTML/SVG/Office/PDF content directly in privileged contexts or sensitive origins without sandboxing.
 
-## 14. Webhook outbound và SSRF
+## 14. Outbound webhooks and SSRF
 
-Webhook thường cho tenant cấu hình callback URL. Đây là một nguồn SSRF phổ biến vì server gửi request tới destination do customer cung cấp.
+Webhooks typically let tenants configure callback URLs. This is a classic SSRF vector because the server sends requests to customer-supplied destinations.
 
-### 14.1. Tách webhook dispatcher
+### 14.1. Separate the webhook dispatcher
 
-Thiết kế một dispatcher riêng:
+Design a dedicated dispatcher:
 
-- Nhận webhook event nội bộ đã xác thực.
-- Lookup endpoint đã được tenant đăng ký và verify.
-- Áp dụng destination policy/egress gateway.
-- Dùng signing secret riêng cho webhook.
-- Không gửi application bearer token hoặc cloud credential.
-- Giới hạn retry, timeout và payload.
-- Lưu delivery attempt với status và request ID.
+- Receives verified internal webhook events.
+- Looks up registered, verified tenant endpoints.
+- Applies destination policy/egress gateway.
+- Uses dedicated webhook signing secrets.
+- Never sends application bearer tokens or cloud credentials.
+- Bounds retries, timeouts, and payloads.
+- Records delivery attempts with status and request ID.
 
-Không để mọi service tùy ý POST tới URL trong business object.
+Do not let arbitrary services POST to URLs stored on business objects.
 
 ### 14.2. Verify endpoint ownership
 
-Có thể yêu cầu endpoint verification challenge để chứng minh tenant kiểm soát destination. Tuy nhiên, challenge cũng là outbound request và phải đi qua SSRF validation. Không coi việc tenant sở hữu hostname là bằng chứng hostname an toàn về network.
+Require an endpoint verification challenge proving the tenant controls the destination. However, the challenge itself is an outbound request and must pass through SSRF validation. Never treat tenant ownership of a hostname as proof that the hostname is network-safe.
 
-### 14.3. DNS và redirect với webhook
+### 14.3. DNS and redirects for webhooks
 
-Destination có thể đổi DNS sau khi verify hoặc redirect sang host khác. Mỗi delivery cần áp dụng policy tại thời điểm kết nối. Tắt redirect mặc định; nếu cho phép, validate lại từng hop.
+Destinations can change DNS after verification or redirect to other hosts. Every delivery must enforce policy at connection time. Disable redirects by default; if permitted, re-validate every hop.
 
-### 14.4. Webhook response
+### 14.4. Webhook responses
 
-Chỉ cần status/response metadata tối thiểu để xác định delivery. Không cần tải hoặc parse body tùy ý. Giới hạn response bytes và không dùng response body làm lệnh hoặc URL tiếp theo.
+Only minimal status/response metadata is needed to confirm delivery. Do not download or parse arbitrary response bodies. Bound response bytes and never treat response bodies as commands or subsequent URLs.
 
-## 15. URL fetcher, image preview và document conversion
+## 15. URL fetchers, image previews, and document conversion
 
-Các tính năng preview thường có nguy cơ SSRF vì nhận URL tùy ý và có thể chạy qua nhiều thư viện.
+Preview features carry elevated SSRF risk because they accept arbitrary URLs and invoke complex libraries.
 
-### 15.1. Image fetch
+### 15.1. Image fetching
 
-- Chỉ fetch HTTPS destination được phép.
-- Chặn private/link-local/loopback và metadata.
-- Giới hạn bytes, dimensions, frame count và decode time.
-- Từ chối SVG hoặc xử lý trong sandbox vì SVG có thể tham chiếu external resource.
-- Không để image decoder tải URL phụ mà bỏ qua egress policy.
-- Xóa metadata không cần thiết khi re-encode.
+- Fetch only permitted HTTPS destinations.
+- Block private/link-local/loopback and metadata addresses.
+- Bound bytes, dimensions, frame counts, and decode time.
+- Reject SVGs or process them in a sandbox, as SVGs can reference external resources.
+- Prevent image decoders from fetching subresources outside egress policy.
+- Strip unnecessary metadata when re-encoding.
 
 ### 15.2. Document/PDF conversion
 
-Renderer có thể tải external image, font, stylesheet hoặc URL trong document. Một file có thể kích hoạt SSRF gián tiếp trong converter.
+Renderers may load external images, fonts, stylesheets, or embedded URLs inside documents. A single file can trigger indirect SSRF inside the converter.
 
-- Chạy converter trong isolated worker/container.
-- Tắt network nếu không cần.
-- Nếu cần network, dùng egress proxy policy riêng.
-- Giới hạn CPU, memory, page count và execution time.
-- Tắt external entity/remote resource loading theo thư viện.
-- Không mount cloud credential hoặc service account token không cần thiết vào worker.
+- Run converters in isolated workers/containers.
+- Disable networking if unnecessary.
+- If network access is required, route through a dedicated policy-enforcing egress proxy.
+- Bound CPU, memory, page counts, and execution time.
+- Disable external entity/remote resource loading in the library.
+- Never mount unnecessary cloud credentials or service account tokens in converter workers.
 
-### 15.3. URL preview và HTML parsing
+### 15.3. URL previews and HTML parsing
 
-Không để HTML parser, browser automation hoặc headless renderer truy cập mọi URL phụ. Tắt JavaScript và external resource loading nếu không cần; nếu cần, mọi subresource request cũng phải qua egress policy.
+Prevent HTML parsers, browser automation, or headless renderers from accessing arbitrary subresource URLs. Disable JavaScript and external resource loading if unnecessary; if needed, route all subresource requests through egress policy as well.
 
-## 16. OAuth, JWKS và callback destination
+## 16. OAuth, JWKS, and callback destinations
 
-Các endpoint discovery như issuer metadata, JWKS URI, token endpoint và webhook callback là trust configuration.
+Discovery endpoints such as issuer metadata, JWKS URIs, token endpoints, and webhook callbacks are trust configurations.
 
-### 16.1. Không nhận issuer tùy ý từ token
+### 16.1. Never accept arbitrary issuers from tokens
 
-JWT `iss` là claim cần so sánh với issuer được tin cậy; không lấy giá trị `iss` từ token để tự động tải metadata/JWKS. Nếu làm vậy, attacker có thể điều khiển server gọi URL của họ hoặc internal service.
+JWT `iss` is a claim to compare against trusted issuers; never take `iss` from an untrusted token to dynamically fetch metadata/JWKS. Doing so lets attackers force the server to call their URL or internal services.
 
-### 16.2. Allowlist identity provider
+### 16.2. Allowlist identity providers
 
-- Cấu hình issuer từ control plane hoặc allowlist đã quản trị.
-- Ràng buộc issuer với audience và tenant.
-- Fetch discovery/JWKS qua HTTP client có egress policy.
-- Validate TLS và issuer metadata.
-- Giới hạn response và refresh rate.
-- Cache key theo issuer đã canonicalize.
-- Unknown issuer phải thất bại an toàn.
+- Configure issuers from the control plane or a governed allowlist.
+- Bind issuers to audiences and tenants.
+- Fetch discovery/JWKS via an HTTP client governed by egress policy.
+- Validate TLS and issuer metadata.
+- Bound response size and refresh rate.
+- Key caches by canonicalized issuer.
+- Fail safely on unknown issuers.
 
-### 16.3. Redirect và key rotation
+### 16.3. Redirects and key rotation
 
-JWKS endpoint hoặc metadata endpoint có thể redirect. Tắt redirect hoặc validate từng hop theo policy của issuer. Unknown `kid` có thể kích hoạt JWKS refresh; chống refresh storm và không cho `kid` điều khiển URL/path.
+JWKS or metadata endpoints might redirect. Disable redirects or re-validate every hop under the issuer policy. Unknown `kid` values can trigger JWKS refreshes; guard against refresh storms and never allow `kid` to control URLs/paths.
 
-## 17. Bảo vệ response và chống data exfiltration
+## 17. Protecting responses and preventing data exfiltration
 
-SSRF có thể dùng response từ internal service làm kênh exfiltration.
+SSRF can turn responses from internal services into an exfiltration channel.
 
-Cần kiểm soát:
+Controls needed:
 
-- Chỉ trả dữ liệu cần thiết cho business operation.
-- Không phản chiếu raw upstream body vào response public.
-- Không trả internal IP, hostname, stack trace hoặc header nhạy cảm.
-- Không lưu raw upstream response nếu không cần.
-- Mask credential và query parameter nhạy cảm trong log.
-- Không theo redirect sang destination ngoài policy.
-- Không cho response điều khiển URL fetch tiếp theo mà không qua policy.
-- Dùng schema validation trước khi dữ liệu upstream đi vào domain logic.
+- Return only data required for the business operation.
+- Never reflect raw upstream bodies in public responses.
+- Never return internal IPs, hostnames, stack traces, or sensitive headers.
+- Avoid persisting raw upstream responses unnecessarily.
+- Mask credentials and sensitive query parameters in logs.
+- Never follow redirects to out-of-policy destinations.
+- Never let responses dictate subsequent fetch URLs without re-validating against policy.
+- Run schema validation before upstream data enters domain logic.
 
 ### 17.1. Error mapping
 
-Phân biệt lỗi destination policy, DNS failure, connect timeout, TLS failure, upstream 4xx/5xx, body too large và parser error. Public response nên có error code ổn định nhưng không tiết lộ network topology.
+Distinguish destination policy errors, DNS failures, connect timeouts, TLS failures, upstream 4xx/5xx responses, oversized bodies, and parser errors. Public responses should carry stable error codes without exposing network topology.
 
-### 17.2. DNS exfiltration và blind channel
+### 17.2. DNS exfiltration and blind channels
 
-Ngay cả khi response không được trả về client, request tới attacker-controlled DNS/domain có thể tạo side channel. Không cho user điều khiển hostname tùy ý trong những tính năng không cần Internet fetch. Theo dõi DNS query từ workload và egress destination lạ.
+Even when responses are never returned to clients, requests to attacker-controlled DNS/domains create side channels. Disallow arbitrary user-controlled hostnames in features that do not require Internet fetching. Monitor workload DNS queries and anomalous egress destinations.
 
 ## 18. Spring Boot HTTP client hardening
 
-Spring cung cấp `RestClient`, `WebClient` và các request factory/connector khác nhau. Security policy phải được áp dụng ở transport layer thực sự dùng, không chỉ ở wrapper service.
+Spring offers `RestClient`, `WebClient`, and various request factories/connectors. Security policies must be enforced in the actual transport layer in use, not merely in a wrapper service.
 
-### 18.1. Dùng client riêng cho dependency
+### 18.1. Use dedicated clients per dependency
 
-Tách client cho:
+Separate clients for:
 
-- Fixed first-party dependency.
-- Third-party provider.
-- User-supplied URL fetch.
-- Webhook dispatcher.
-- Identity/JWKS endpoint.
+- Fixed first-party dependencies.
+- Third-party providers.
+- User-supplied URL fetching.
+- Webhook dispatching.
+- Identity/JWKS endpoints.
 
-Mỗi client có destination policy, timeout, credential, pool, retry và logging riêng. URL fetcher do user điều khiển không dùng chung client có default Authorization header của internal service.
+Each client gets its own destination policy, timeouts, credentials, pool, retries, and logging. User-controlled URL fetchers must never share a client configured with default internal-service `Authorization` headers.
 
-### 18.2. Ví dụ RestClient tắt redirect và đặt timeout
+### 18.2. RestClient example disabling redirects and setting timeouts
 
-Ví dụ với Apache HttpClient 5 làm transport:
+Example using Apache HttpClient 5 as transport:
 
 ```java
 CloseableHttpClient httpClient = HttpClients.custom()
@@ -717,11 +717,11 @@ RestClient restClient = RestClient.builder()
     .build();
 ```
 
-Ví dụ này thể hiện redirect/cookie behavior và một số timeout. Cần cấu hình response/read/total deadline, response byte limit và TLS policy theo đúng phiên bản Apache HttpClient/Spring đang dùng. Đừng giả định connect timeout đã giới hạn toàn bộ request.
+This example shows redirect/cookie behavior and select timeouts. Configure response/read/total deadlines, response byte limits, and TLS policies for the exact Apache HttpClient/Spring versions in use. Do not assume connect timeout bounds the entire request.
 
-### 18.3. Ví dụ WebClient giới hạn thời gian và redirect
+### 18.3. WebClient example bounding timeouts and redirects
 
-Với Reactor Netty, có thể tắt redirect và đặt connect/response timeout:
+With Reactor Netty, redirects can be disabled and connect/response timeouts configured:
 
 ```java
 HttpClient httpClient = HttpClient.create()
@@ -734,253 +734,252 @@ WebClient webClient = WebClient.builder()
     .build();
 ```
 
-Đây chưa phải một SSRF-safe fetcher hoàn chỉnh. Cần thêm destination validation, DNS/IP policy tại connection layer hoặc egress proxy, total deadline, bounded body handling và parser limits.
+This is not yet a complete SSRF-safe fetcher. Add destination validation, DNS/IP policy at the connection layer or egress proxy, total deadlines, bounded body handling, and parser limits.
 
-### 18.4. Giới hạn response body theo bytes thực nhận
+### 18.4. Bound response bodies by actual bytes received
 
-Với WebClient, tránh dùng `bodyToMono(byte[].class)` cho response không tin cậy nếu chưa có bounded reader. Dùng streaming `DataBuffer` và đếm tổng bytes; khi vượt limit, cancel subscription và release buffer đúng cách để tránh memory leak.
+With `WebClient`, avoid `bodyToMono(byte[].class)` on untrusted responses without a bounded reader. Stream `DataBuffer` chunks and count total bytes; upon exceeding the limit, cancel the subscription and release buffers properly to prevent memory leaks.
 
-Không chỉ dựa vào `Content-Length`, vì response có thể không khai báo hoặc khai báo sai; compressed body có thể lớn hơn nhiều sau giải nén.
+Never rely solely on `Content-Length`, as responses may omit it or misreport it; compressed bodies can also expand far beyond their wire size.
 
-### 18.5. DNS resolver và connection pinning
+### 18.5. DNS resolvers and connection pinning
 
-Cấu hình HTTP client mặc định thường tự resolve hostname. Nếu application tự resolve và kiểm tra IP nhưng transport resolve lại, DNS rebinding vẫn có thể xảy ra.
+Default HTTP client configurations resolve hostnames themselves. If the application resolves and checks IPs while the transport re-resolves independently, DNS rebinding can still occur.
 
-Đưa DNS validation vào resolver/connector thực sự mở socket hoặc chuyển việc đó cho egress proxy. Giữ hostname gốc cho TLS hostname verification/SNI. Không thay host bằng IP trong URL rồi tắt certificate validation.
+Move DNS validation into the resolver/connector that opens sockets, or delegate it to an egress proxy. Keep the original hostname for TLS hostname verification/SNI. Never replace the host with an IP in the URL and disable certificate validation.
 
 ### 18.6. Proxy configuration
 
-Cấu hình proxy rõ ràng trong application/connector. Không dựa vào environment variable ngoài kiểm soát mà không biết `NO_PROXY` hoặc bypass behavior. Egress network policy cần chặn direct route để mọi outbound request bắt buộc đi qua điểm kiểm soát.
+Configure proxies explicitly in the application/connector. Do not rely on uncontrolled environment variables without knowing `NO_PROXY` or bypass behavior. Egress network policies must block direct routes so every outbound request is forced through the enforcement point.
 
-## 19. Destination policy service trong application
+## 19. Destination policy service in the application
 
-Có thể xây một thành phần tập trung để các tính năng outbound dùng chung policy:
+Build a centralized component so outbound features share one policy:
 
-- `DestinationPolicy`: scheme, host, port, allowed path prefix, tenant/client, purpose.
-- `UrlCanonicalizer`: parse và canonicalize URL.
-- `DnsPolicyResolver`: resolve và classify IP.
-- `OutboundRequestExecutor`: gọi qua connector đã pin/egress proxy.
-- `ResponseLimiter`: byte/header/decompression limit.
-- `AuditPublisher`: ghi decision và request reference.
+- `DestinationPolicy`: scheme, host, port, allowed path prefixes, tenant/client, purpose.
+- `UrlCanonicalizer`: parses and canonicalizes URLs.
+- `DnsPolicyResolver`: resolves and classifies IPs.
+- `OutboundRequestExecutor`: calls through a pinned connector/egress proxy.
+- `ResponseLimiter`: enforces byte/header/decompression limits.
+- `AuditPublisher`: records decisions and request references.
 
-Không để từng controller tự viết URL validation khác nhau.
+Do not let individual controllers write separate URL validation logic.
 
-### 19.1. Policy theo purpose
+### 19.1. Policy by purpose
 
-Cùng một hostname có thể được phép cho webhook nhưng không được phép cho identity discovery. Gắn policy với purpose và credential, không chỉ hostname.
+The same hostname may be permitted for webhooks yet forbidden for identity discovery. Bind policies to purpose and credentials, not just hostnames.
 
-Ví dụ:
+Examples:
 
 | Purpose | Destination | Credential | Response |
 |---|---|---|---|
-| Payment API | Exact provider host | Provider-specific token | JSON schema nhỏ |
-| JWKS | Trusted issuer JWKS | Không gửi user token | JWK set bounded |
-| Webhook | Verified tenant endpoint | Webhook signature riêng | Status metadata |
-| Link preview | Public HTTPS hosts theo policy | Không credential | HTML/image bounded |
-| Internal service | Exact service identity/route | Workload identity | Contract nội bộ |
+| Payment API | Exact provider host | Provider-specific token | Small JSON schema |
+| JWKS | Trusted issuer JWKS | Never send user tokens | Bounded JWK set |
+| Webhook | Verified tenant endpoint | Dedicated webhook signature | Status metadata |
+| Link preview | Public HTTPS hosts per policy | No credentials | Bounded HTML/image |
+| Internal service | Exact service identity/route | Workload identity | Internal contract |
 
 ### 19.2. Tenant isolation
 
-Tenant không được thay destination policy của tenant khác. Cache key phải bao gồm tenant/purpose khi policy khác nhau. Không dùng một global allowlist rộng nếu tenant có thể đăng ký endpoint tùy ý.
+One tenant must never alter another tenant's destination policy. Cache keys must include tenant/purpose whenever policies differ. Never use a single broad global allowlist if tenants can register arbitrary endpoints.
 
 ### 19.3. Fail closed
 
-Nếu không thể xác minh URL, DNS, policy version hoặc egress identity, từ chối outbound call. Không fallback sang “bỏ qua validation” để tăng availability. Với dependency cố định, có thể có degraded mode chỉ đọc dữ liệu cache đã xác minh.
+If URL, DNS, policy version, or egress identity cannot be verified, reject the outbound call. Never fall back to "skip validation" to boost availability. For fixed dependencies, a degraded mode reading only verified cached data may be used.
 
-## 20. Logging, metrics và alerting cho egress
+## 20. Logging, metrics, and alerting for egress
 
-Telemetry phải giúp điều tra mà không biến log thành nơi chứa secret hoặc URL nhạy cảm.
+Telemetry must support investigations without turning logs into a store of secrets or sensitive URLs.
 
-### 20.1. Log decision
+### 20.1. Log egress decisions
 
-Ghi:
+Record:
 
 - Request/trace ID.
-- Service và workload identity.
-- Purpose và destination policy ID.
-- Hostname canonical hoặc destination reference đã được mask theo policy.
+- Service and workload identity.
+- Purpose and destination policy ID.
+- Canonical hostname or destination reference masked per policy.
 - Scheme/port.
-- Kết quả DNS/IP policy.
+- DNS/IP policy result.
 - Redirect count.
 - Upstream status class.
-- Bytes nhận được.
-- Duration và timeout category.
+- Bytes received.
+- Duration and timeout category.
 - Policy decision allow/deny.
 - Egress proxy/region.
 
-Không ghi Authorization header, cookie, API key, signed URL đầy đủ, query parameter có secret hoặc response body raw. URL path/query có thể chứa PII và token; redact theo schema.
+Never log `Authorization` headers, cookies, API keys, full signed URLs, secret query parameters, or raw response bodies. URL paths/queries can contain PII and tokens; redact per schema.
 
 ### 20.2. Metrics
 
-Theo dõi:
+Monitor:
 
-- Outbound request count theo dependency/purpose.
-- Destination denied.
-- DNS answer chứa IP bị cấm.
-- Redirect bị từ chối.
-- Unknown host/port/scheme.
-- Connect/TLS/response timeout.
-- Response too large/parser limit.
-- Egress proxy deny và direct-egress attempt.
-- Bytes và duration theo dependency.
-- Circuit breaker open/retry count.
-- Metadata endpoint access attempt.
-- JWKS/discovery refresh failure.
+- Outbound request counts by dependency/purpose.
+- Denied destinations.
+- DNS answers containing blocked IPs.
+- Rejected redirects.
+- Unknown hosts/ports/schemes.
+- Connect/TLS/response timeouts.
+- Oversized responses/parser limits hit.
+- Egress proxy denies and direct-egress attempts.
+- Bytes and duration by dependency.
+- Circuit breaker opens/retry counts.
+- Metadata endpoint access attempts.
+- JWKS/discovery refresh failures.
 
-Dùng label cardinality thấp như service, purpose, dependency ID, decision và status class. Không dùng raw URL, tenant ID hoặc IP tùy ý làm metric label.
+Use low-cardinality labels such as service, purpose, dependency ID, decision, and status class. Never use raw URLs, tenant IDs, or arbitrary IPs as metric labels.
 
-### 20.3. Alert
+### 20.3. Alerts
 
-Alert ưu tiên cao khi:
+High-priority alerts when:
 
-- Workload cố kết nối metadata/private/loopback destination.
-- Egress proxy phát hiện nhiều denied destination.
-- Service bất ngờ tạo outbound tới hostname mới.
-- Một endpoint URL fetch có tỷ lệ deny/redirect tăng.
-- DNS answer của allowlisted hostname thay đổi sang special-purpose range.
-- Direct egress xuất hiện ngoài baseline.
-- Outbound credential bị dùng tới host không được phép.
+- Workloads attempt to connect to metadata/private/loopback destinations.
+- The egress proxy observes spikes in denied destinations.
+- A service unexpectedly initiates outbound calls to a new hostname.
+- A URL-fetching endpoint shows rising deny/redirect rates.
+- DNS answers for an allowlisted hostname change into special-purpose ranges.
+- Direct egress appears outside baseline.
+- Outbound credentials are used toward unauthorized hosts.
 
-## 21. Kiểm thử SSRF và egress policy
+## 21. Testing SSRF and egress policies
 
-Test phải kiểm tra request có thực sự bị chặn trước khi kết nối và không chỉ kiểm tra response code.
+Tests must verify that requests are actually blocked before connecting, not merely check response codes.
 
 ### 21.1. URL parser/canonicalization
 
-- Scheme không phải HTTPS.
-- Userinfo có username/password.
-- Host rỗng hoặc malformed.
-- Port không được phép.
-- IP literal IPv4/IPv6.
-- Domain Unicode/IDN và trailing dot.
-- Host suffix confusion như `trusted.example.attacker.test`.
-- Encoded separator, backslash và authority ambiguity.
-- IPv6 zone identifier.
-- URL có fragment hoặc syntax không được hỗ trợ.
-- Parser khác nhau giữa validator và HTTP client.
+- Non-HTTPS schemes.
+- Userinfo containing username/password.
+- Empty or malformed hosts.
+- Disallowed ports.
+- IPv4/IPv6 literals.
+- Unicode/IDN domains and trailing dots.
+- Host suffix confusion like `trusted.example.attacker.test`.
+- Encoded separators, backslashes, and authority ambiguity.
+- IPv6 zone identifiers.
+- URLs with fragments or unsupported syntax.
+- Parser differentials between validator and HTTP client.
 
 ### 21.2. DNS/IP validation
 
-- Host resolve tới loopback.
-- Host resolve tới private IPv4.
-- Host resolve tới link-local/metadata IP.
-- Host resolve tới unique-local IPv6.
+- Host resolving to loopback.
+- Host resolving to private IPv4.
+- Host resolving to link-local/metadata IP.
+- Host resolving to unique-local IPv6.
 - Mixed public/private A/AAAA answers.
-- CNAME chain tới private destination.
+- CNAME chain resolving to a private destination.
 - IPv4-mapped IPv6.
-- DNS response thay đổi giữa check và connect.
-- DNS TTL hết hạn trong lúc request.
-- Happy Eyeballs chọn address khác.
-- DNS timeout hoặc resolver unavailable.
+- DNS response changing between check and connect.
+- DNS TTL expiring mid-request.
+- Happy Eyeballs picking a different address.
+- DNS timeouts or unavailable resolvers.
 
-### 21.3. Redirect và proxy
+### 21.3. Redirects and proxies
 
-- Public URL redirect tới loopback/private IP.
-- Redirect tới metadata endpoint.
-- Redirect qua nhiều hop hoặc loop.
-- Relative redirect và scheme downgrade.
-- Cross-origin redirect không được mang credential.
-- Proxy resolve hostname thành IP khác.
-- `NO_PROXY` bypass egress proxy.
-- Direct egress không đi qua proxy.
-- Proxy authentication không bị lộ.
+- Public URL redirecting to loopback/private IP.
+- Redirecting to metadata endpoints.
+- Multi-hop redirects or redirect loops.
+- Relative redirects and scheme downgrades.
+- Cross-origin redirects stripping credentials.
+- Proxy resolving hostnames to different IPs.
+- `NO_PROXY` bypassing the egress proxy.
+- Direct egress bypassing the proxy.
+- Proxy authentication not leaking.
 
-### 21.4. Cloud/internal destination
+### 21.4. Cloud/internal destinations
 
-- AWS/Azure/GCP metadata address/hostname theo môi trường.
+- Environment-specific AWS/Azure/GCP metadata addresses/hostnames.
 - Kubernetes API/kubelet/internal DNS.
-- Loopback service và private management port.
-- Internal service có DNS name public-looking.
-- Container không có quyền đọc cloud metadata hoặc service account token nếu không cần.
-- Network firewall chặn egress dù application validation bị cố tình bypass trong test.
+- Loopback services and private management ports.
+- Internal services with public-looking DNS names.
+- Containers lacking permission to read cloud metadata or service account tokens when unnecessary.
+- Network firewall blocking egress even when application validation is intentionally bypassed in tests.
 
 ### 21.5. Response/resource limits
 
-- Response không có Content-Length.
-- Content-Length khai báo nhỏ hơn bytes thực.
-- Compressed response expansion lớn.
-- Header quá lớn hoặc quá nhiều.
-- Slow response gửi từng byte.
-- Redirect response body lớn.
-- JSON/XML nesting quá sâu.
-- HTML/SVG external resource.
-- Image có pixel dimensions cực lớn.
-- Archive có nhiều entry hoặc expansion ratio cao.
-- Parser timeout và cancellation cleanup.
+- Responses lacking `Content-Length`.
+- `Content-Length` smaller than actual bytes.
+- Large compressed response expansion.
+- Oversized or excessive headers.
+- Slow-drip responses sending one byte at a time.
+- Large redirect response bodies.
+- Excessively deep JSON/XML nesting.
+- HTML/SVG external resources.
+- Images with massive pixel dimensions.
+- Archives with high entry counts or expansion ratios.
+- Parser timeouts and cancellation cleanup.
 
-### 21.6. Dependency identity và credential
+### 21.6. Dependency identity and credentials
 
-- Authorization header không được gửi tới URL fetcher.
-- Credential của provider A không xuất hiện ở provider B.
-- Cookie không chia sẻ giữa tenant.
-- TLS certificate hostname mismatch bị từ chối.
-- mTLS certificate đúng workload mới được dùng.
-- Credential revoke/rotate được phản ánh ở outbound client.
-- Log không chứa signed URL hoặc secret query parameter.
+- `Authorization` headers never sent to URL fetchers.
+- Provider A credentials never sent to provider B.
+- Cookies never shared across tenants.
+- TLS certificate hostname mismatches rejected.
+- Only correct workload mTLS certificates used.
+- Credential revocation/rotation reflected in outbound clients.
+- Logs exclude signed URLs and secret query parameters.
 
-### 21.7. Test qua network thật
+### 21.7. Testing over real networks
 
-Unit test URL parser không chứng minh egress firewall hoạt động. Chạy integration test trong cùng network policy/container runtime hoặc môi trường staging tương đương production. Xác minh cả đường gateway, sidecar, proxy, DNS resolver và direct socket.
+Unit testing a URL parser does not prove the egress firewall works. Run integration tests inside the same network policy/container runtime or a production-like staging environment. Verify gateway, sidecar, proxy, DNS resolver, and direct socket paths.
 
-## 22. Những lỗi thiết kế thường gặp
+## 22. Common design mistakes
 
-1. **Dùng regex để validate URL.** Parser khác nhau có thể hiểu authority khác nhau.
-2. **Chỉ allowlist hostname.** DNS có thể resolve tới private IP.
-3. **Chỉ kiểm tra IPv4.** IPv6 hoặc mapped IPv6 có thể bypass.
-4. **Chỉ kiểm tra record DNS đầu tiên.** HTTP client có thể chọn record khác.
-5. **Resolve để kiểm tra rồi resolve lại khi connect.** Tạo DNS rebinding/TOCTOU.
-6. **Tự động follow redirect.** URL public có thể redirect tới metadata/internal.
-7. **Forward Authorization qua redirect.** Credential có thể rò sang host khác.
-8. **Tin `NO_PROXY` hoặc environment proxy mặc định.** Có thể bypass egress gateway.
-9. **Chỉ dùng denylist IP.** Bỏ sót alias, range đặc biệt hoặc destination mới.
-10. **Chỉ dùng egress proxy nhưng vẫn cho direct egress.** Attacker có đường bypass.
-11. **Chỉ dùng network firewall IP allowlist.** Khó quản lý hostname/provider range động nếu thiếu automation.
-12. **Tắt TLS verification.** Cho phép dependency impersonation và MITM.
-13. **Dùng HTTP client chung cho mọi dependency.** Cookie, credential, pool và policy bị trộn.
-14. **Không giới hạn response bytes.** Upstream có thể làm cạn memory/disk.
-15. **Chỉ tin Content-Length.** Chunked hoặc compressed response có thể vượt giới hạn.
-16. **Parse HTML/PDF/SVG trong process chính.** External resource hoặc parser abuse có thể ảnh hưởng service.
-17. **Cho webhook tenant tự gọi URL tùy ý.** Server trở thành SSRF proxy.
-18. **Lấy JWKS URI từ token claim/header.** Token không tin cậy điều khiển outbound request.
-19. **Log raw URL và query.** Có thể lộ signed URL, PII hoặc credential.
-20. **Chỉ test application validation.** Không chứng minh DNS pinning hoặc network egress thực sự chặn.
+1. **Using regex to validate URLs.** Different parsers can interpret authorities differently.
+2. **Allowlisting hostnames only.** DNS can still resolve to private IPs.
+3. **Checking only IPv4.** IPv6 or mapped IPv6 can bypass checks.
+4. **Checking only the first DNS record.** HTTP clients can pick another record.
+5. **Resolving to check and re-resolving to connect.** Creates DNS rebinding/TOCTOU.
+6. **Automatically following redirects.** Public URLs can redirect to metadata/internal targets.
+7. **Forwarding Authorization across redirects.** Credentials can leak to other hosts.
+8. **Trusting `NO_PROXY` or default environment proxies.** Can bypass the egress gateway.
+9. **Using IP denylists alone.** Misses aliases, special ranges, or new destinations.
+10. **Using an egress proxy while permitting direct egress.** Attackers retain a bypass path.
+11. **Using network firewall IP allowlists alone.** Hard to maintain dynamic hostnames/provider ranges without automation.
+12. **Disabling TLS verification.** Enables dependency impersonation and MITM.
+13. **Sharing one HTTP client across all dependencies.** Mixes cookies, credentials, pools, and policies.
+14. **Not bounding response bytes.** Upstreams can exhaust memory/disk.
+15. **Trusting `Content-Length` alone.** Chunked or compressed responses can exceed limits.
+16. **Parsing HTML/PDF/SVG in the main process.** External resources or parser abuse can impact the service.
+17. **Letting tenant webhooks call arbitrary URLs.** Turns the server into an SSRF proxy.
+18. **Fetching JWKS URIs from token claims/headers.** Untrusted tokens steer outbound requests.
+19. **Logging raw URLs and queries.** Can expose signed URLs, PII, or credentials.
+20. **Testing only application validation.** Fails to prove DNS pinning or network egress actually blocks connections.
 
-## 23. Checklist triển khai dependency protection
+## 23. Dependency protection implementation checklist
 
-Trước khi đưa outbound integration vào production, xác nhận:
+Before taking an outbound integration to production, confirm:
 
-- [ ] Có inventory dependency, purpose, owner và destination.
-- [ ] Caller được authenticate và authorize trước khi tạo outbound request.
-- [ ] Ưu tiên destination ID/configuration thay vì raw URL từ user.
-- [ ] Chỉ cho phép scheme cần thiết, thường là HTTPS.
-- [ ] URL được parse/canonicalize bằng một parser policy nhất quán.
-- [ ] Userinfo, malformed authority và port ngoài allowlist bị từ chối.
-- [ ] Host allowlist dùng exact match hoặc suffix boundary đúng.
-- [ ] DNS kiểm tra tất cả A/AAAA và CNAME chain.
-- [ ] Special-purpose/private/loopback/link-local/mapped IP bị chặn theo policy.
-- [ ] DNS validation gắn với socket connection hoặc được egress proxy thực hiện tại connect time.
-- [ ] TLS SNI và hostname verification vẫn dùng hostname gốc.
-- [ ] Auto-redirect tắt; mỗi redirect hop được validate lại nếu được hỗ trợ.
-- [ ] Credential/cookie không được forward sang destination khác.
-- [ ] Cloud metadata và internal control plane bị chặn ở network layer.
-- [ ] Egress default deny hoặc allowlist theo workload được áp dụng.
-- [ ] Direct egress không thể bypass egress proxy.
-- [ ] HTTP client có timeout, pool, retry và circuit breaker hợp lý.
-- [ ] Response bytes/header/decompression/parser có giới hạn.
-- [ ] Dependency credential riêng, scope tối thiểu, expiry và rotation.
-- [ ] Webhook, preview và document conversion dùng isolated worker/dispatcher.
-- [ ] JWKS/issuer destination đến từ trusted configuration.
-- [ ] Log redact URL query, Authorization, cookie, API key và response body.
-- [ ] Metrics/alerts có destination deny, metadata attempt và direct-egress signal.
-- [ ] Test parser, DNS rebinding, IPv4/IPv6, redirect, proxy và cloud metadata.
-- [ ] Test network policy thật, bao gồm direct socket và service mesh path.
-- [ ] Incident runbook có bước revoke credential, block destination và preserve evidence.
+- [ ] Inventory exists covering dependencies, purposes, owners, and destinations.
+- [ ] Callers are authenticated and authorized before initiating outbound requests.
+- [ ] Destination IDs/configurations are preferred over raw user URLs.
+- [ ] Only required schemes are allowed, typically HTTPS.
+- [ ] URLs are parsed/canonicalized using one consistent parser policy.
+- [ ] Userinfo, malformed authorities, and non-allowlisted ports are rejected.
+- [ ] Host allowlists use exact matches or proper suffix boundaries.
+- [ ] DNS checks all A/AAAA records and CNAME chains.
+- [ ] Special-purpose/private/loopback/link-local/mapped IPs are blocked per policy.
+- [ ] DNS validation is bound to the socket connection or enforced at connect time by an egress proxy.
+- [ ] TLS SNI and hostname verification still use the original hostname.
+- [ ] Auto-redirect is disabled; every redirect hop is re-validated if supported.
+- [ ] Credentials/cookies are never forwarded to other destinations.
+- [ ] Cloud metadata and internal control planes are blocked at the network layer.
+- [ ] Egress default deny or per-workload allowlists are enforced.
+- [ ] Direct egress cannot bypass the egress proxy.
+- [ ] HTTP clients configure appropriate timeouts, pools, retries, and circuit breakers.
+- [ ] Response bytes/headers/decompression/parsers are bounded.
+- [ ] Dependency credentials are isolated, least-privilege, expiring, and rotated.
+- [ ] Webhooks, previews, and document conversions use isolated workers/dispatchers.
+- [ ] JWKS/issuer destinations come from trusted configuration.
+- [ ] Logs redact URL queries, `Authorization`, cookies, API keys, and response bodies.
+- [ ] Metrics/alerts track destination denies, metadata attempts, and direct-egress signals.
+- [ ] Tests cover parsers, DNS rebinding, IPv4/IPv6, redirects, proxies, and cloud metadata.
+- [ ] Real network policies are tested, including direct sockets and service mesh paths.
+- [ ] Incident runbooks include steps to revoke credentials, block destinations, and preserve evidence.
 
-## 24. Kết luận
+## 24. Conclusion
 
-Dependency protection bắt đầu từ việc coi mọi outbound destination và response là một trust boundary. SSRF không thể được ngăn chỉ bằng regex URL hoặc kiểm tra hostname: application phải canonicalize destination, kiểm tra scheme/host/port, xác thực DNS/IP và bảo đảm địa chỉ được kiểm tra chính là địa chỉ socket kết nối. Redirect, proxy, IPv6, CNAME và DNS rebinding đều phải nằm trong threat model.
+Dependency protection begins by treating every outbound destination and response as a trust boundary. SSRF cannot be stopped with URL regexes or hostname checks alone: the application must canonicalize destinations, verify scheme/host/port, validate DNS/IPs, and ensure the checked address is the exact address the socket connects to. Redirects, proxies, IPv6, CNAMEs, and DNS rebinding must all be in the threat model.
 
-Egress proxy, network firewall và workload segmentation tạo lớp bảo vệ độc lập nếu application có lỗi. Cloud metadata, loopback, private network và control plane cần bị chặn theo mặc định; dependency hợp lệ chỉ được cấp quyền outbound tối thiểu. HTTP client phải giới hạn redirect, timeout, retry, response bytes và parser; credential/cookie không được chia sẻ tùy tiện giữa destination.
+Egress proxies, network firewalls, and workload segmentation provide independent defenses when applications have bugs. Cloud metadata, loopback, private networks, and control planes must be blocked by default; legitimate dependencies receive only minimum outbound access. HTTP clients must bound redirects, timeouts, retries, response bytes, and parsers; credentials/cookies must never be shared carelessly across destinations.
 
-Một kiến trúc tham chiếu tốt kết hợp destination policy theo purpose, DNS/connect-time enforcement, egress control, credential isolation, bounded response handling và telemetry. Kiểm thử phải chạy qua network path thực tế để chứng minh server không thể bị biến thành proxy truy cập tài nguyên nội bộ. Khi các lớp này hoạt động đồng bộ, API có thể tích hợp dependency cần thiết mà vẫn kiểm soát được destination, dữ liệu và blast radius.
-
+A strong reference architecture combines purpose-bound destination policies, DNS/connect-time enforcement, egress control, credential isolation, bounded response handling, and telemetry. Testing must exercise real network paths to prove the server cannot be turned into a proxy for internal resources. When these layers operate together, APIs can safely integrate required dependencies while keeping destinations, data, and blast radius under control.

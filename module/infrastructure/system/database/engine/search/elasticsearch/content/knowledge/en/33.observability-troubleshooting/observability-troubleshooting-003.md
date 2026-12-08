@@ -1,36 +1,36 @@
-# Search slow log, indexing slow log và nhật ký hệ thống
+# Search Slow Log, Indexing Slow Log, and Server Logs
 
-Khi Elasticsearch chậm, một chỉ số latency tổng thể thường chưa đủ để xác định nguyên nhân. Một request search có thể mất thời gian ở coordinator, chờ thread pool, thực thi query trên shard, fetch document, truyền dữ liệu qua mạng hoặc chờ ứng dụng xử lý response. Một bulk indexing có thể chậm do queue, mapping, ingest pipeline, disk I/O, refresh, merge hoặc replica. Nhật ký phù hợp giúp thu hẹp phạm vi điều tra và nối hoạt động trên node với request từ ứng dụng.
+When Elasticsearch is slow, an overall latency metric alone is rarely enough to pinpoint the cause. A search request may spend time on the coordinator, wait in a thread pool, execute a query on a shard, fetch documents, transfer data over the network, or wait for the application to process the response. Bulk indexing can slow down due to queues, mappings, ingest pipelines, disk I/O, refreshes, merges, or replicas. The right logs help narrow the investigation scope and connect node-level activity to application requests.
 
-Elasticsearch có nhiều loại log phục vụ những câu hỏi khác nhau. Search slow log ghi thời gian xử lý search ở từng shard; indexing slow log ghi thao tác index document chậm; server log ghi sự kiện vận hành, cảnh báo và lỗi của node. Ở các phiên bản/deployment hỗ trợ query logging, query log cung cấp góc nhìn thời gian request search ở coordinator và bao phủ nhiều ngôn ngữ truy vấn. Các loại log này bổ sung cho nhau, không nên xem một loại là bằng chứng đầy đủ cho toàn bộ đường đi của request.
+Elasticsearch has multiple log types tailored to different questions. The search slow log records search processing time on each shard; the indexing slow log captures slow document indexing operations; the server log records node operational events, warnings, and errors. In versions/deployments that support query logging, the query log provides coordinator-side search request timing and covers multiple query languages. These log types complement one another; no single log should be treated as complete evidence for the entire request path.
 
-## 1. Phân biệt các loại nhật ký Elasticsearch
+## 1. Distinguishing Elasticsearch Log Types
 
-| Loại log | Phạm vi ghi nhận | Dùng để trả lời câu hỏi |
+| Log Type | Recording Scope | Used to Answer |
 | --- | --- | --- |
-| Search slow log | Thời gian query phase và fetch phase trên từng shard | Shard nào xử lý chậm? Pha query hay fetch tốn thời gian? |
-| Indexing slow log | Thao tác index từng document vượt ngưỡng trên index | Document/index nào có thao tác ghi chậm? |
-| Query log | Thời gian request query ở coordinator, nếu phiên bản/deployment hỗ trợ | Request search tổng thể mất bao lâu, do user nào và query nào? |
-| Server log | Sự kiện runtime, cluster coordination, node, shard, transport và lỗi | Điều gì đang xảy ra trong node hoặc cluster? |
-| Deprecation log | API, setting hoặc hành vi deprecated được sử dụng | Cần sửa gì trước khi nâng cấp major version? |
-| Audit log | Sự kiện xác thực, phân quyền và hành động bảo mật | Ai được phép hoặc bị từ chối thực hiện hành động nào? |
+| Search slow log | Query phase and fetch phase duration on each shard | Which shard is slow? Is the query or fetch phase taking time? |
+| Indexing slow log | Individual document indexing operations exceeding threshold on an index | Which document/index has slow write operations? |
+| Query log | Coordinator-side query request duration, if supported by version/deployment | How long did the overall search request take, by which user and query? |
+| Server log | Runtime events, cluster coordination, nodes, shards, transport, and errors | What is happening inside a node or the cluster? |
+| Deprecation log | Usage of deprecated APIs, settings, or behaviors | What needs to be fixed before a major version upgrade? |
+| Audit log | Authentication, authorization, and security events | Who was allowed or denied performing which action? |
 
-Slow log chỉ ghi các thao tác vượt ngưỡng. Nó không đo toàn bộ thời gian client nhìn thấy. Ví dụ, request có thể chờ lâu trong queue trước khi được xử lý, hoặc mất thời gian trên mạng và phía ứng dụng, nhưng từng shard vẫn xử lý nhanh hơn ngưỡng slow log. Query log ở các phiên bản hỗ trợ ghi thời gian request do Elasticsearch đo ở coordinator, giúp lấp một phần khoảng trống này.
+Slow logs only record operations exceeding a threshold. They do not measure the full latency seen by the client. For example, a request might wait a long time in a queue before execution, or lose time on the network and application side, while individual shards still execute faster than the slow log threshold. Query logging, in supported versions, records request duration measured by Elasticsearch on the coordinator, helping close part of this gap.
 
-## 2. Search slow log
+## 2. Search Slow Log
 
-Search slow log giúp phát hiện shard xử lý query hoặc fetch chậm. Elasticsearch đánh giá thời gian ở cấp shard và ghi riêng hai pha:
+The search slow log helps detect shards with slow query or fetch processing. Elasticsearch evaluates timing at the shard level and logs the two phases separately:
 
-- **Query phase:** shard thực hiện query, tính điểm, chọn top document và chuẩn bị thông tin kết quả.
-- **Fetch phase:** shard lấy nội dung document cho các hit đã được chọn để trả về coordinator.
+- **Query phase:** the shard executes the query, computes scores, selects top documents, and prepares result metadata.
+- **Fetch phase:** the shard retrieves document contents for selected hits to return to the coordinator.
 
-Một search request phân tán có thể tạo nhiều slow log entries trên nhiều shard. Tổng thời gian của các entry không nhất thiết bằng thời gian request ở client vì shard có thể chạy song song, coordinator còn thực hiện merge kết quả và request còn chịu queue/network overhead.
+A distributed search request can produce multiple slow log entries across multiple shards. The sum of entry durations does not necessarily equal client request time because shards execute in parallel, the coordinator merges results, and requests incur queue/network overhead.
 
-### 2.1. Cấu hình ngưỡng search slow log
+### 2.1. Configuring Search Slow Log Thresholds
 
-Search slow log được cấu hình bằng index settings. Các ngưỡng có bốn cấp độ từ ít chi tiết đến nhiều chi tiết: `warn`, `info`, `debug`, `trace`. Mặc định tất cả ngưỡng là `-1`, nghĩa là tắt slow logging.
+Search slow logs are configured via index settings. Thresholds have four severity levels from least to most verbose: `warn`, `info`, `debug`, `trace`. By default, all thresholds are `-1`, meaning slow logging is disabled.
 
-Ví dụ bật log cho query phase và fetch phase trên index `orders-2026.11`:
+Example enabling logs for query and fetch phases on index `orders-2026.11`:
 
 ```http
 PUT orders-2026.11/_settings
@@ -47,13 +47,13 @@ PUT orders-2026.11/_settings
 }
 ```
 
-Các giá trị chỉ là ví dụ để minh họa thứ tự ngưỡng. Chọn ngưỡng theo baseline và mục tiêu điều tra. Nếu đặt threshold quá thấp trên index có lưu lượng lớn, số lượng log có thể tăng nhanh và tạo thêm tải cho node cùng hệ thống thu thập log.
+These values are examples illustrating threshold ordering. Choose thresholds based on your baseline and investigation goals. Setting thresholds too low on high-traffic indices can cause log volume to surge and add load to nodes and the log collection pipeline.
 
-`index.search.slowlog.include.user: true` yêu cầu Elasticsearch đưa metadata `user.*` và `auth.type` vào entry nếu thông tin xác thực có sẵn. Điều này giúp truy vết service account hoặc user phát sinh query, nhưng cần bảo vệ các trường danh tính trong hệ thống log tập trung.
+`index.search.slowlog.include.user: true` instructs Elasticsearch to include `user.*` and `auth.type` metadata in entries when authentication details are available. This helps trace service accounts or users issuing queries, though identity fields must be protected in centralized logging systems.
 
-### 2.2. Đọc search slow log
+### 2.2. Reading the Search Slow Log
 
-Search slow log được ghi dưới logger tương ứng với query hoặc fetch phase, thường có tên như `index.search.slowlog.query` và `index.search.slowlog.fetch`. Một entry JSON có thể chứa các trường sau:
+Search slow logs are written under loggers corresponding to the query or fetch phase, typically named `index.search.slowlog.query` and `index.search.slowlog.fetch`. A JSON entry may contain fields such as:
 
 ```json
 {
@@ -75,13 +75,13 @@ Search slow log được ghi dưới logger tương ứng với query hoặc fet
 }
 ```
 
-Đây là ví dụ chuẩn hóa để minh họa, không phải cam kết mọi phiên bản đều phát ra đầy đủ các trường với đúng cấu trúc này. Hãy đọc raw JSON từ cluster thực tế và kiểm tra logger, `took`, index/shard, query source, opaque ID và user metadata nếu có.
+This is a normalized illustrative example, not a guarantee that every version emits all fields with this exact structure. Read raw JSON from your actual cluster and inspect logger, `took`, index/shard, query source, opaque ID, and user metadata if present.
 
-Nếu query phase chậm, điều tra độ chọn lọc của query, mapping/analyzer, số shard, segment, cache, aggregation và CPU. Nếu fetch phase chậm, kiểm tra số lượng hit, kích thước `_source`, stored fields, doc values, network transfer, page cache và kích thước response. Cũng cần so sánh request `size`, `from`, sort và các field được trả về.
+If the query phase is slow, investigate query selectivity, mapping/analyzers, shard count, segments, caches, aggregations, and CPU. If the fetch phase is slow, examine hit count, `_source` size, stored fields, doc values, network transfer, page cache, and response size. Also compare request `size`, `from`, sorting, and returned fields.
 
-### 2.3. Bật search slow log cho index mới
+### 2.3. Enabling Search Slow Log for New Indices
 
-Slow log thresholds là index settings. Với các index được tạo liên tục theo ngày hoặc theo rollover, hãy đặt chúng trong index template để index mới nhận cấu hình tự động.
+Slow log thresholds are index settings. For indices created continuously on a daily or rollover basis, put them in an index template so new indices inherit the configuration automatically.
 
 ```http
 PUT _index_template/orders-slowlog-template
@@ -99,17 +99,17 @@ PUT _index_template/orders-slowlog-template
 }
 ```
 
-Kiểm tra các template đang tồn tại để tránh ghi đè cấu hình hoặc tạo template có priority không phù hợp. Template chỉ ảnh hưởng index được tạo sau khi template có hiệu lực; các index đã tồn tại cần cập nhật riêng bằng Update Index Settings API.
+Check existing templates to avoid overwriting settings or creating templates with conflicting priorities. Templates only affect indices created after the template takes effect; existing indices must be updated separately using the Update Index Settings API.
 
-### 2.4. Xem và tắt ngưỡng search slow log
+### 2.4. Viewing and Disabling Search Slow Log Thresholds
 
-Đọc setting hiện tại:
+Read current settings:
 
 ```http
 GET _all/_settings?expand_wildcards=all&filter_path=*.settings.index.*.slowlog
 ```
 
-Tắt các ngưỡng đã bật bằng cách đặt lại `-1`:
+Disable enabled thresholds by resetting them to `-1`:
 
 ```http
 PUT orders-2026.11/_settings
@@ -125,13 +125,13 @@ PUT orders-2026.11/_settings
 }
 ```
 
-Sau khi điều tra xong, tắt các ngưỡng tạm thời để tránh ghi log không cần thiết. Giữ lại cấu hình trong template nếu tổ chức chủ động muốn theo dõi liên tục một số index quan trọng.
+After completing an investigation, turn off temporary thresholds to avoid unnecessary logging. Keep settings in a template only if your organization intentionally wants continuous monitoring on specific critical indices.
 
-## 3. Indexing slow log
+## 3. Indexing Slow Log
 
-Indexing slow log ghi thao tác index document vượt ngưỡng. Khác với search slow log vốn tách query và fetch phase, indexing slow log sử dụng ngưỡng `index` cho thao tác indexing.
+The indexing slow log records document indexing operations exceeding a threshold. Unlike the search slow log, which separates query and fetch phases, the indexing slow log uses `index` thresholds for indexing operations.
 
-Ví dụ bật log cho index `orders-2026.11`:
+Example enabling logs for index `orders-2026.11`:
 
 ```http
 PUT orders-2026.11/_settings
@@ -146,28 +146,28 @@ PUT orders-2026.11/_settings
 }
 ```
 
-`index.indexing.slowlog.include.user` bổ sung `user.*` và `auth.type` khi có thông tin xác thực. `index.indexing.slowlog.source` quy định số ký tự `_source` được ghi vào log. Mặc định Elasticsearch ghi 1000 ký tự đầu tiên. Đặt `false` hoặc `0` để không ghi source; đặt `true` để ghi toàn bộ source bất kể kích thước.
+`index.indexing.slowlog.include.user` adds `user.*` and `auth.type` when authentication info is available. `index.indexing.slowlog.source` specifies how many characters of `_source` are logged. By default, Elasticsearch logs the first 1,000 characters. Set `false` or `0` to omit source; set `true` to log the entire source regardless of size.
 
-Không nên ghi toàn bộ source trong production nếu chưa đánh giá dữ liệu nhạy cảm và dung lượng. Document có thể chứa email, số điện thoại, địa chỉ, token nghiệp vụ hoặc thông tin cá nhân. Chỉ tăng số ký tự trong một khoảng điều tra có kiểm soát và bảo đảm quyền truy cập log tương ứng.
+Do not log full `_source` in production without evaluating sensitive data and storage volume. Documents may contain emails, phone numbers, addresses, business tokens, or personal data. Only increase character limits during a controlled investigation window and ensure appropriate log access controls.
 
-`index.indexing.slowlog.reformat` mặc định là `true`, giúp chuyển source thành một dòng log. Đặt `false` sẽ giữ định dạng ban đầu của document, có thể tạo entry nhiều dòng và làm phức tạp việc parse/ship log.
+`index.indexing.slowlog.reformat` defaults to `true`, formatting the source into a single log line. Setting `false` preserves the original document formatting, which can create multiline entries and complicate log parsing/shipping.
 
-### 3.1. Indexing slow log không phải Bulk API latency log
+### 3.1. Indexing Slow Log Is Not a Bulk API Latency Log
 
-Indexing slow log ghi thao tác document trên index. Một Bulk API request có thể chứa nhiều document, có thể thành công một phần và chịu thêm thời gian ở client, coordinator, queue hoặc network. Một bulk request chậm không nhất thiết tạo một indexing slow log entry tương ứng với toàn bộ thời gian bulk.
+The indexing slow log records per-document operations on an index. A Bulk API request can contain many documents, succeed partially, and incur additional time at the client, coordinator, queue, or network. A slow bulk request does not necessarily generate an indexing slow log entry matching the full bulk duration.
 
-Khi bulk latency tăng, hãy đối chiếu:
+When bulk latency increases, correlate:
 
-- Thời gian từng item và lỗi trong response Bulk API.
-- Indexing slow log để xác định thao tác document/shard chậm.
-- Thread pool `write` và queue/rejections.
-- Indexing pressure, ingest pipeline, mapping và dynamic field.
-- Refresh, translog, merge, replica và disk I/O.
-- `X-Opaque-Id` hoặc request ID trong log ứng dụng để nối request với hoạt động Elasticsearch.
+- Per-item timing and errors in the Bulk API response.
+- Indexing slow logs to identify slow document/shard operations.
+- The `write` thread pool and its queues/rejections.
+- Indexing pressure, ingest pipelines, mappings, and dynamic fields.
+- Refreshes, translogs, merges, replicas, and disk I/O.
+- `X-Opaque-Id` or request IDs in application logs to correlate requests with Elasticsearch activity.
 
-### 3.2. Tắt indexing slow log
+### 3.2. Disabling Indexing Slow Log
 
-Đặt các threshold về `-1`; đồng thời có thể đặt `source` về `false` để chắc chắn không ghi document source:
+Reset thresholds to `-1`; you can also set `source` to `false` to ensure document sources are not logged:
 
 ```http
 PUT orders-2026.11/_settings
@@ -180,28 +180,28 @@ PUT orders-2026.11/_settings
 }
 ```
 
-## 4. Logger level và nơi lưu slow log
+## 4. Logger Levels and Where Slow Logs Are Stored
 
-Index settings quyết định thao tác nào đủ chậm để tạo event ở một cấp độ. Cấu hình logger quyết định event ở cấp độ đó có được ghi ra file hay không. Hai lớp này phải tương thích.
+Index settings determine which operations are slow enough to emit an event at a given level. Logger configuration determines whether events at that level are written to a file. Both layers must align.
 
-Elasticsearch dùng Log4j 2. Trong cấu hình mặc định, các logger slow log được đặt ở mức `TRACE` để những event được tạo theo threshold có thể được ghi ra file. Nếu logger bị nâng lên `WARN`, các entry `INFO`, `DEBUG` và `TRACE` sẽ bị lọc dù index settings đã cấu hình threshold tương ứng.
+Elasticsearch uses Log4j 2. In the default configuration, slow log loggers are set to `TRACE` so that events emitted by thresholds can be written to disk. If a logger is raised to `WARN`, `INFO`, `DEBUG`, and `TRACE` entries will be filtered out even when index settings specify those thresholds.
 
-Slow log được ghi vào các file JSON riêng trong thư mục log của node, thường có hậu tố:
+Slow logs are written to separate JSON files inside the node's log directory, typically with suffixes:
 
 - Search: `*_index_search_slowlog.json`.
 - Indexing: `*_index_indexing_slowlog.json`.
 
-Tên file và đường dẫn thực tế phụ thuộc cluster name, `path.logs`, bản phân phối và cấu hình logging. Trong cấu hình mặc định, file được rolling theo kích thước; Elastic Docs hiện mô tả mặc định slow log rolling file ở mức 1 GB và tối đa bốn bản backup. Hãy kiểm tra `log4j2.properties` của đúng bản cài đặt trước khi giả định chính sách rotation.
+Actual filenames and paths depend on cluster name, `path.logs`, distribution, and logging configuration. Under the default configuration, files roll by size; current Elastic Docs describe default slow log rolling at 1 GB with up to four backup files. Verify `log4j2.properties` for your exact installation before assuming rotation policies.
 
-### 4.1. Tại sao không nên chỉnh Log4j2 tùy tiện?
+### 4.1. Why Not Modify Log4j2 Arbitrarily?
 
-Elastic khuyến nghị giữ cấu hình Log4j 2 mặc định được đóng gói cùng Elasticsearch. Việc tự sửa appender, layout hoặc rollover có thể làm mất log, thay đổi schema hoặc khiến bản nâng cấp khó áp dụng.
+Elastic recommends keeping the default Log4j 2 configuration packaged with Elasticsearch. Manually editing appenders, layouts, or rollover settings can drop logs, change schemas, or complicate upgrades.
 
-Chỉ chỉnh `log4j2.properties` khi có yêu cầu rõ ràng về nơi lưu, rotation hoặc layout và đã kiểm thử trên môi trường tương ứng. Nếu chỉ cần tăng/giảm độ chi tiết của một logger, ưu tiên cơ chế dynamic logger level khi phù hợp.
+Only edit `log4j2.properties` when there is a clear requirement for storage paths, rotation, or layouts and after testing in a matching environment. If you only need to adjust verbosity for one logger, prefer dynamic logger levels when appropriate.
 
-### 4.2. Thay đổi logger level động
+### 4.2. Dynamically Updating Logger Levels
 
-Có thể thay đổi mức logger bằng Cluster Settings API với tiền tố `logger.`. Ví dụ bật DEBUG cho hoạt động shard recovery trong thời gian điều tra:
+You can change logger levels via the Cluster Settings API using the `logger.` prefix. Example enabling `DEBUG` for shard recovery during an investigation:
 
 ```http
 PUT _cluster/settings
@@ -212,9 +212,9 @@ PUT _cluster/settings
 }
 ```
 
-Tên logger phải đúng package/class cần điều tra. Chỉ bật DEBUG hoặc TRACE theo hướng dẫn cụ thể, trong thời gian ngắn và theo dõi dung lượng log. Không lọc bỏ INFO hoặc các mức cao hơn trên toàn cluster vì có thể mất thông tin cần để hiểu hành vi và xử lý sự cố.
+The logger name must match the exact package/class being investigated. Enable `DEBUG` or `TRACE` only per specific guidance, for short intervals, while monitoring log volume. Do not filter out `INFO` or higher levels cluster-wide, as doing so can lose critical diagnostic context during incidents.
 
-Khôi phục mức mặc định sau khi điều tra:
+Restore the default level after investigating:
 
 ```http
 PUT _cluster/settings
@@ -225,17 +225,17 @@ PUT _cluster/settings
 }
 ```
 
-Đặt `null` xóa override transient để logger quay lại cấu hình mặc định hoặc cấu hình cấp thấp hơn đang áp dụng. Nếu đã dùng `persistent`, cần xóa đúng scope tương ứng.
+Setting `null` clears the transient override so the logger reverts to its default or lower-precedence configuration. If you used `persistent`, clear it in the corresponding scope.
 
-## 5. Query logging: góc nhìn request search tổng thể
+## 5. Query Logging: Overall Search Request Perspective
 
-Ở các phiên bản/deployment hỗ trợ query logging, Elasticsearch có cơ chế ghi một entry cho mỗi query request đủ điều kiện. Theo tài liệu Elastic hiện hành, tính năng này được đánh dấu Stack Preview từ Elasticsearch 9.4 trở lên và không khả dụng trên Serverless; phạm vi triển khai có thể thay đổi theo phiên bản. Hãy xác nhận availability trong tài liệu của phiên bản và loại deployment trước khi dùng.
+In versions/deployments supporting query logging, Elasticsearch can write an entry for each eligible query request. According to current Elastic documentation, this feature is marked Stack Preview as of Elasticsearch 9.4+ and is unavailable on Serverless; availability may vary by version. Confirm availability in your version and deployment type documentation before using it.
 
-Query logging có thể ghi Query DSL, ES|QL, EQL và SQL; tài liệu hiện hành cũng liệt kê PromQL theo trạng thái triển khai riêng. Khác với slow log, query log đo thời gian request ở coordinator, có thể chứa query text, index expressions, user, `X-Opaque-Id`, trace ID và thông tin lỗi. Query log không ghi thao tác indexing.
+Query logging can capture Query DSL, ES|QL, EQL, and SQL; current docs also list PromQL under its own rollout status. Unlike slow logs, the query log measures request duration at the coordinator and can include query text, index expressions, user, `X-Opaque-Id`, trace ID, and error details. The query log does not record indexing operations.
 
-### 5.1. Bật query logging khi được hỗ trợ
+### 5.1. Enabling Query Logging When Supported
 
-Ví dụ cấu hình bằng Cluster Settings API:
+Example configuration via Cluster Settings API:
 
 ```http
 PUT _cluster/settings
@@ -249,25 +249,25 @@ PUT _cluster/settings
 }
 ```
 
-`elasticsearch.querylog.enabled` bật tính năng. `elasticsearch.querylog.threshold` giới hạn các request được ghi theo thời gian; đặt giá trị lớn hơn 0 để chỉ ghi request đạt hoặc vượt ngưỡng. Nếu threshold bằng 0, mọi request đều đủ điều kiện theo ngưỡng và có thể tạo lượng log rất lớn. `include.user` điều khiển metadata người dùng; `include.system_indices` điều khiển việc ghi query chỉ nhắm đến system indices.
+`elasticsearch.querylog.enabled` turns the feature on. `elasticsearch.querylog.threshold` limits logged requests by duration; set a value greater than 0 to log only requests meeting or exceeding the threshold. Setting threshold to 0 makes every request eligible and can generate massive log volume. `include.user` controls user metadata; `include.system_indices` controls logging queries targeting only system indices.
 
-Query log được ghi ở coordinator node trong file `*_querylog.json`. Cơ chế ghi bất đồng bộ nhằm giảm ảnh hưởng lên việc thực thi query, nhưng nếu lượng request vượt khả năng ghi log thì một số entry có thể bị drop. Khi có dấu hiệu drop hoặc volume cao, tăng threshold để chỉ giữ các query có giá trị điều tra.
+Query logs are written on coordinator nodes into `*_querylog.json` files. Logging is asynchronous to minimize query execution overhead, though if request volume exceeds logging capacity some entries may be dropped. If drops or high volume occur, raise the threshold to retain only diagnostically valuable queries.
 
-### 5.2. Query log và slow log khác nhau thế nào?
+### 5.2. How Query Logs Differ from Slow Logs
 
-| Tiêu chí | Search slow log | Query log |
+| Criterion | Search Slow Log | Query Log |
 | --- | --- | --- |
-| Đo thời gian | Shard-level query/fetch phase | Request-level do Elasticsearch đo ở coordinator |
-| Phạm vi query | Search operations được hỗ trợ bởi slow log | Query DSL, ES|QL, EQL, SQL và loại khác theo phiên bản |
-| Phạm vi indexing | Không | Không |
-| Cấu hình | Index-level, tách query/fetch, nhiều threshold level | Cluster-level, một threshold chính |
-| Số entry | Có thể nhiều entry cho một request vì từng shard | Một entry cho request tại coordinator |
-| Giới hạn | Không thể hiện queue/network/client delay đầy đủ | Không đo toàn bộ thời gian từ client qua mạng và xử lý ở ứng dụng |
-| Availability | Stack deployments hỗ trợ slow log | Phụ thuộc phiên bản/deployment; hiện được đánh dấu Preview 9.4+ trong tài liệu tham khảo |
+| Timing measured | Shard-level query/fetch phases | Request-level measured by Elasticsearch at the coordinator |
+| Query scope | Search operations supported by slow logs | Query DSL, ES|QL, EQL, SQL, and others depending on version |
+| Indexing scope | No | No |
+| Configuration | Index-level, split query/fetch, multiple threshold levels | Cluster-level, one primary threshold |
+| Entry count | Potentially multiple entries per request (per shard) | One entry per request at the coordinator |
+| Limitations | Does not fully show queue/network/client delays | Does not measure full client round-trip across network and application processing |
+| Availability | Stack deployments supporting slow logs | Version/deployment dependent; currently marked Preview 9.4+ in reference docs |
 
-Với search, query logging là hướng thống nhất hơn khi môi trường đã hỗ trợ. Search slow log vẫn hữu ích để soi riêng query/fetch phase trên shard và là lựa chọn cần biết khi vận hành các phiên bản chưa hỗ trợ query log. Indexing slow log vẫn cần cho các thao tác ghi chậm.
+For search, query logging is a more unified direction when supported by your environment. The search slow log remains useful for inspecting shard-level query/fetch phases and is essential when running versions that do not support query logging. The indexing slow log remains necessary for slow write operations.
 
-### 5.3. Tắt query logging sau điều tra
+### 5.3. Disabling Query Logging After Investigation
 
 ```http
 PUT _cluster/settings
@@ -278,32 +278,32 @@ PUT _cluster/settings
 }
 ```
 
-Nếu dùng `transient` thay vì `persistent`, xóa đúng setting ở scope đã cấu hình. Kiểm tra lại cluster settings và xác nhận file query log không tiếp tục tăng ngoài khoảng thời gian dự kiến.
+If `transient` was used instead of `persistent`, clear the setting in the same scope. Verify cluster settings and confirm the query log file stops growing outside the expected window.
 
-## 6. Nhật ký hệ thống (server logs)
+## 6. Server Logs
 
-Server log ghi hoạt động của tiến trình Elasticsearch. Đây là nguồn chính để điều tra node không khởi động, cluster formation, master election, shard allocation, recovery, transport, circuit breaker, lỗi plugin, cảnh báo JVM và các sự kiện vận hành khác.
+Server logs record Elasticsearch process activity. They are the primary source for investigating nodes failing to start, cluster formation, master elections, shard allocation, recovery, transport, circuit breakers, plugin errors, JVM warnings, and other operational events.
 
-### 6.1. JSON log và Elastic Common Schema
+### 6.1. JSON Logs and Elastic Common Schema
 
-Các bản Elasticsearch hiện đại sử dụng JSON logging theo Elastic Common Schema (ECS) cho phần lớn log. Một dòng thường là một JSON object, có các trường như:
+Modern Elasticsearch versions use JSON logging following the Elastic Common Schema (ECS) for most logs. Each entry is typically a JSON object with fields such as:
 
-Từ Elasticsearch 8.0, server JSON logs tuân theo ECS; slow logs và deprecation logs không còn phát ra bản plaintext. Nếu pipeline cũ parse plaintext hoặc schema tùy chỉnh của phiên bản trước, cần cập nhật parser và mapping trước khi nâng cấp. Server logs vẫn có thể có định dạng plaintext tùy cấu hình, nhưng nên ưu tiên JSON ECS để chuẩn hóa.
+Since Elasticsearch 8.0, server JSON logs follow ECS; slow logs and deprecation logs no longer emit plaintext versions. If legacy pipelines parse plaintext or pre-8.0 custom schemas, update parsers and mappings before upgrading. Server logs can still use plaintext depending on configuration, though ECS JSON should be preferred for standardization.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `@timestamp` | Thời điểm phát log |
-| `log.level` | Mức độ `INFO`, `WARN`, `ERROR`... |
-| `log.logger` | Logger phát thông điệp |
-| `message` | Nội dung log |
-| `ecs.version` | Phiên bản schema ECS |
-| `service.name` | Tên service theo schema |
-| `elasticsearch.cluster.name` | Tên cluster |
-| `elasticsearch.node.name` | Tên node |
-| `process.thread.name` | Thread phát log |
-| `error.type`, `error.message`, `error.stack_trace` | Thông tin lỗi nếu có |
+| `@timestamp` | Log emission timestamp |
+| `log.level` | Severity level (`INFO`, `WARN`, `ERROR`, etc.) |
+| `log.logger` | Logger emitting the message |
+| `message` | Log message content |
+| `ecs.version` | ECS schema version |
+| `service.name` | Service name per schema |
+| `elasticsearch.cluster.name` | Cluster name |
+| `elasticsearch.node.name` | Node name |
+| `process.thread.name` | Thread emitting the log |
+| `error.type`, `error.message`, `error.stack_trace` | Error details if present |
 
-Ví dụ log server đã rút gọn:
+Truncated server log example:
 
 ```json
 {
@@ -318,57 +318,57 @@ Ví dụ log server đã rút gọn:
 }
 ```
 
-Ví dụ này minh họa cấu trúc ECS, không phải một thông điệp cố định mà mọi phiên bản sẽ phát ra. Khi log có exception, JSON object có thể được trải qua nhiều dòng vì stack trace được ghi thành một JSON array tiếp theo. Collector phải hỗ trợ cách ghi này, không nên luôn giả định mỗi dòng vật lý là một JSON document độc lập trong mọi tình huống.
+This example illustrates ECS structure, not a fixed message emitted by all versions. When a log includes an exception, the JSON object may span multiple lines because the stack trace is written as a subsequent JSON array. Collectors must support this format and should not assume every physical line is always a standalone JSON document.
 
-### 6.2. Các nhóm sự kiện thường gặp
+### 6.2. Common Event Categories
 
-| Nhóm | Ví dụ tình huống | Dấu hiệu cần tìm |
+| Category | Example Scenario | Signals to Look For |
 | --- | --- | --- |
-| Startup/configuration | Node không khởi động | Setting sai, JVM option không hợp lệ, plugin lỗi, quyền file |
-| Cluster coordination | Node không join hoặc master thay đổi liên tục | Discovery, voting configuration, network partition, cluster UUID |
-| Shard allocation | Shard unassigned hoặc relocation lặp lại | Disk watermark, allocation decider, tier, node role |
-| Recovery | Peer recovery hoặc snapshot recovery thất bại | Repository, network, disk, shard corruption, recovery throttle |
+| Startup/configuration | Node fails to start | Invalid settings, invalid JVM options, plugin errors, file permissions |
+| Cluster coordination | Node cannot join or master churns repeatedly | Discovery, voting configuration, network partition, cluster UUID |
+| Shard allocation | Unassigned shards or repeated relocations | Disk watermarks, allocation deciders, tiers, node roles |
+| Recovery | Peer or snapshot recovery fails | Repository, network, disk, shard corruption, recovery throttling |
 | Indexing | Mapping exception, rejected execution | Mapping, ingest pipeline, write thread pool, indexing pressure |
-| Search | Search rejection, timeout, breaker | Search queue, CPU, heap, query, shard fan-out |
-| Transport/network | Node disconnect hoặc request timeout | TLS, firewall, DNS, network latency, connection reset |
-| JVM/resource | GC pause, OOM, native thread failure | Heap, native memory, thread count, container limit |
-| Security | Authentication/authorization error | Realm, certificate, role, API key, audit event |
+| Search | Search rejections, timeouts, breakers | Search queue, CPU, heap, query, shard fan-out |
+| Transport/network | Node disconnects or request timeouts | TLS, firewall, DNS, network latency, connection resets |
+| JVM/resource | GC pauses, OOM, native thread failure | Heap, native memory, thread count, container limits |
+| Security | Authentication/authorization errors | Realm, certificates, roles, API keys, audit events |
 
-Đọc server log theo một khoảng thời gian và một node cụ thể. Một lỗi xuất hiện trên coordinator có thể là hậu quả của shard node khác; hãy tìm cùng request ID, task ID, shard ID hoặc timestamp trên các node liên quan.
+Read server logs for a specific time window and node. An error logged on a coordinator may originate from another shard node; search for the same request ID, task ID, shard ID, or timestamp across related nodes.
 
-### 6.3. Tìm vị trí log theo cách triển khai
+### 6.3. Locating Logs by Deployment Type
 
-Đường dẫn log phụ thuộc deployment:
+Log paths depend on the deployment method:
 
-- **Self-managed:** thường nằm dưới `path.logs` trong cấu hình node; tên file dựa trên cluster name và cấu hình Log4j2.
-- **Docker:** log có thể được đưa ra stdout/stderr để container runtime hoặc logging driver thu thập.
-- **Kubernetes/ECK:** có thể xem container logs bằng công cụ Kubernetes và thu thập bằng Elastic Agent/Fluent Bit hoặc pipeline tổ chức.
-- **Elastic Cloud:** dùng phần Logs and metrics/monitoring của deployment và các công cụ quan sát được cung cấp bởi dịch vụ.
+- **Self-managed:** typically under `path.logs` in node configuration; filenames depend on cluster name and Log4j2 configuration.
+- **Docker:** logs may be written to stdout/stderr for collection by the container runtime or logging driver.
+- **Kubernetes/ECK:** container logs can be inspected via Kubernetes tools and collected via Elastic Agent/Fluent Bit or your organization's pipeline.
+- **Elastic Cloud:** use the deployment's Logs and metrics/monitoring section and observability tools provided by the service.
 
-Không giả định mọi deployment có cùng file path hoặc quyền truy cập filesystem. Trước khi viết collector, xác định nguồn log, định dạng, rotation, thời gian lưu và phương thức truy cập thực tế.
+Never assume all deployments share identical file paths or filesystem access. Before writing a collector, verify the actual log source, format, rotation, retention, and access method.
 
-## 7. Deprecation log và chuẩn bị nâng cấp
+## 7. Deprecation Logs and Upgrade Preparation
 
-Deprecation log ghi thông điệp khi ứng dụng sử dụng API hoặc tính năng đã bị deprecated. Đây là nguồn quan trọng để chuẩn bị nâng cấp major version, vì API hiện vẫn hoạt động có thể bị loại bỏ trong phiên bản kế tiếp.
+The deprecation log records messages when applications use deprecated APIs or features. It is an essential source for major version upgrade preparation because currently functional APIs may be removed in the next version.
 
-Elasticsearch ghi deprecation messages vào log directory. Mức `CRITICAL` thường biểu thị tính năng dự kiến bị loại bỏ trong major version tiếp theo; mức `WARN` biểu thị cảnh báo ít khẩn cấp hơn và có thể bị loại bỏ trong tương lai. Cấu trúc và mức độ cụ thể cần đọc theo phiên bản.
+Elasticsearch writes deprecation messages into the log directory. The `CRITICAL` level usually indicates features scheduled for removal in the next major version; `WARN` indicates less urgent warnings that may be removed in the future. Read exact structure and severity definitions for your version.
 
-Quy trình xử lý deprecation:
+Deprecation remediation workflow:
 
-1. Thu thập deprecation log từ tất cả node và môi trường.
-2. Nhóm theo API, logger, index, ứng dụng và caller.
-3. Xác định phiên bản đích và tính năng thay thế.
-4. Sửa client/application hoặc cấu hình, triển khai lên staging.
-5. Chạy integration test và xác nhận thông điệp đã biến mất.
-6. Theo dõi lại trong production trước khi nâng cấp.
+1. Collect deprecation logs from all nodes and environments.
+2. Group by API, logger, index, application, and caller.
+3. Identify target version and replacement features.
+4. Update clients/applications or configurations and deploy to staging.
+5. Run integration tests and confirm the messages disappear.
+6. Re-monitor in production prior to upgrading.
 
-Không tắt deprecation logging chỉ để làm sạch log; cần xử lý nguyên nhân sử dụng tính năng cũ. Có thể dùng Upgrade Assistant nếu môi trường cung cấp để bổ sung kiểm tra trước nâng cấp.
+Do not disable deprecation logging just to keep logs clean; fix the underlying usage of deprecated features. Use Upgrade Assistant if provided by your environment for additional pre-upgrade checks.
 
-## 8. Thu thập và phân tích log tập trung
+## 8. Centralized Log Collection and Analysis
 
-Trong cluster nhiều node, việc SSH từng node để tìm log không hiệu quả. Hãy chuyển server log, slow log, query log và deprecation log đến hệ thống tập trung bằng Elastic Agent, Filebeat, Logstash hoặc công cụ quan sát của tổ chức.
+In multi-node clusters, SSHing into individual nodes to search logs is inefficient. Ship server logs, slow logs, query logs, and deprecation logs to a centralized system using Elastic Agent, Filebeat, Logstash, or your organization's observability platform.
 
-Luồng thu thập tham khảo:
+Reference collection flow:
 
 ```mermaid
 flowchart LR
@@ -380,9 +380,9 @@ flowchart LR
     E --> G[Alerts and incident response]
 ```
 
-### 8.1. Ví dụ Filebeat filestream
+### 8.1. Filebeat Filestream Example
 
-Ví dụ sau thu thập server JSON log và slow log JSON từ một self-managed node. Thay đường dẫn theo `path.logs` thực tế và điều chỉnh pattern theo tên file đang dùng:
+This example collects server JSON logs and slow log JSON files from a self-managed node. Update paths per actual `path.logs` and adjust patterns to match active filenames:
 
 ```yaml
 filebeat.inputs:
@@ -405,39 +405,39 @@ filebeat.inputs:
           add_error_key: true
 ```
 
-Slow log và server log có thể có file rotation/compression khác nhau. Kiểm tra collector xử lý file đang ghi, file đã rotate, file gzip và multiline exception phù hợp. Với Docker/Kubernetes, có thể thu thập stdout/stderr thay vì đọc file node.
+Slow logs and server logs may have different rotation or compression rules. Test that the collector handles actively written files, rotated files, gzipped files, and multiline exceptions properly. For Docker/Kubernetes, collect stdout/stderr rather than reading node files directly.
 
-### 8.2. Chuẩn hóa và giữ ngữ cảnh
+### 8.2. Normalizing and Preserving Context
 
-Các trường nên được giữ hoặc bổ sung khi ingest:
+Fields to preserve or enrich during ingest:
 
-- Cluster name/UUID, node name/ID, host và deployment.
-- Timestamp UTC, log level, logger, message và stack trace.
-- Index, shard, phase, duration và query source nếu có.
-- User, realm, auth type nếu được bật và phù hợp với chính sách.
-- `X-Opaque-Id`, trace ID, task ID và parent task ID.
-- Dataset hoặc log category để phân biệt server, search slow, indexing slow, query và deprecation.
+- Cluster name/UUID, node name/ID, host, and deployment.
+- UTC timestamp, log level, logger, message, and stack trace.
+- Index, shard, phase, duration, and query source if available.
+- User, realm, and auth type if enabled and permitted by policy.
+- `X-Opaque-Id`, trace ID, task ID, and parent task ID.
+- Dataset or log category to distinguish server, search slow, indexing slow, query, and deprecation logs.
 
-Giữ raw event để có thể parse lại khi schema thay đổi. Tránh chuyển tất cả trường thành text; các trường thời gian, duration, log level, index, user và node cần mapping phù hợp cho filter, sort và aggregation.
+Keep raw events so they can be reparsed if schemas evolve. Avoid mapping every field as `text`; timestamp, duration, log level, index, user, and node fields need appropriate mappings for filtering, sorting, and aggregations.
 
-### 8.3. Theo dõi collector và mất log
+### 8.3. Monitoring Collectors and Log Loss
 
-Một dashboard chỉ hiển thị log mới không chứng minh mọi node đều đang gửi log. Cần giám sát:
+A dashboard showing recent logs does not prove all nodes are shipping logs. Monitor:
 
-- Số node dự kiến và số node thực sự gửi event.
-- Thời điểm event mới nhất theo từng node và dataset.
-- Collector errors, backpressure, retry, registry/state và lỗi parse.
-- Dung lượng disk của node nguồn và đích lưu trữ.
-- Rotation/retention, quyền đọc file, TLS và authentication.
-- Chênh lệch event count giữa nguồn và đích nếu có thể đo.
+- Expected node count vs. nodes actively shipping events.
+- Timestamp of the newest event per node and dataset.
+- Collector errors, backpressure, retries, registry/state, and parse errors.
+- Disk space on source nodes and destination storage.
+- Rotation/retention, file read permissions, TLS, and authentication.
+- Event count discrepancies between source and destination where measurable.
 
-Tạo alert khi một node ngừng gửi log lâu hơn ngưỡng cho phép. Đặc biệt, khi cluster đang gặp sự cố, log shipper không được âm thầm dừng vì hết dung lượng hoặc không đọc được file.
+Create alerts when a node stops shipping logs beyond an acceptable threshold. In particular, during cluster incidents, log shippers must not silently stall due to full disks or unreadable files.
 
-## 9. Tương quan log với request và task
+## 9. Correlating Logs with Requests and Tasks
 
-Để nối slow log với application log, client nên truyền `X-Opaque-Id` duy nhất cho mỗi request hoặc nghiệp vụ. Elasticsearch tự đưa opaque ID vào một số log liên quan, bao gồm search slow log và query log trong các phiên bản hỗ trợ. Với query log, trace ID cũng có thể xuất hiện nếu client cung cấp và môi trường hỗ trợ.
+To tie slow logs to application logs, clients should pass a unique `X-Opaque-Id` per request or business operation. Elasticsearch automatically includes the opaque ID in relevant logs, including search slow logs and query logs in supported versions. For query logs, a trace ID may also appear if supplied by the client and supported by the environment.
 
-Ví dụ request:
+Example request:
 
 ```http
 POST orders-*/_search
@@ -454,35 +454,35 @@ Content-Type: application/json
 }
 ```
 
-Giá trị opaque ID không nên chứa token, password, email hoặc thông tin cá nhân. Nên có request ID ở gateway và application log để điều tra được cả lỗi trước khi request đến Elasticsearch.
+Opaque ID values must not contain tokens, passwords, emails, or personal data. Gateways and application logs should also record request IDs to investigate errors that occur before requests reach Elasticsearch.
 
-Task ID giúp nối request với task con hoặc thao tác nền. Khi điều tra, kết hợp log với Task Management API, thread pool, node hot threads và cluster health thay vì chỉ dựa vào một thông điệp.
+Task IDs link requests to child tasks or background operations. During investigations, combine logs with the Task Management API, thread pools, node hot threads, and cluster health instead of relying on a single log message.
 
-## 10. API hỗ trợ chẩn đoán khi đọc log
+## 10. Diagnostic APIs Supporting Log Analysis
 
-### 10.1. Kiểm tra slow log settings
+### 10.1. Checking Slow Log Settings
 
 ```http
 GET _all/_settings?expand_wildcards=all&filter_path=*.settings.index.*.slowlog
 ```
 
-### 10.2. Kiểm tra thread pool
+### 10.2. Checking Thread Pools
 
 ```http
 GET _cat/thread_pool?v&s=t,n&h=type,name,node_name,pool_size,active,queue,rejected,completed
 ```
 
-Queue tăng và rejected tăng có thể chỉ ra node đang quá tải hoặc workload vượt khả năng xử lý. Đối chiếu với slow log để xem thao tác nặng là nguyên nhân hay chỉ là triệu chứng.
+Rising queues and rejections can indicate overloaded nodes or workloads exceeding processing capacity. Cross-check with slow logs to determine whether heavy operations are the cause or merely a symptom.
 
-### 10.3. Xem hot threads
+### 10.3. Viewing Hot Threads
 
 ```http
 GET _nodes/hot_threads
 ```
 
-Hot threads giúp quan sát thread đang tiêu thụ CPU hoặc mắc ở một đường thực thi nào đó tại thời điểm lấy mẫu. Nó không tự chỉ ra một request cụ thể; hãy đối chiếu timestamp, node, thread name và Task Management API.
+Hot threads show which threads are consuming CPU or stuck in an execution path at sampling time. It does not identify a specific request on its own; correlate timestamps, node, thread name, and the Task Management API.
 
-### 10.4. Xem task đang chạy
+### 10.4. Viewing Running Tasks
 
 ```http
 GET _tasks?human=true&detailed=true
@@ -490,9 +490,9 @@ GET _tasks?human=true&detailed=true&actions=indices:*search*
 GET _tasks?human=true&detailed=true&actions=indices:*write*
 ```
 
-Tìm task có `running_time_in_nanos` cao, node thực thi, action và trạng thái. Một số loại query như ES|QL, EQL hoặc SQL có cách biểu diễn task khác; dùng API và tài liệu tương ứng với loại query đang điều tra.
+Look for tasks with high `running_time_in_nanos`, executing node, action, and status. Some query types such as ES|QL, EQL, or SQL represent tasks differently; use the APIs and documentation corresponding to the query type under investigation.
 
-### 10.5. Xem cluster health và node stats
+### 10.5. Viewing Cluster Health and Node Stats
 
 ```http
 GET _cluster/health?pretty
@@ -500,27 +500,27 @@ GET _cat/nodes?v&s=cpu:desc
 GET _nodes/stats/jvm,process,os,thread_pool,indices
 ```
 
-Đối chiếu heap/GC, CPU, filesystem, thread pool, indexing/search metrics và trạng thái shard. Nếu log báo lỗi allocation, dùng allocation explain để tìm quyết định khiến shard không thể phân bổ.
+Correlate heap/GC, CPU, filesystem, thread pools, indexing/search metrics, and shard status. If logs report allocation errors, use allocation explain to identify the decider preventing shard assignment.
 
-### 10.6. Dùng Profile API đúng mục đích
+### 10.6. Using the Profile API Appropriately
 
-Sau khi xác định một query cụ thể có vấn đề, Profile API giúp phân tích thời gian các thành phần query trên shard. Profile tạo thêm overhead và thay đổi cách thực thi, vì vậy thường phù hợp để điều tra query đại diện ở staging hoặc trong một lần kiểm tra có kiểm soát. Không dùng kết quả Profile làm phép đo latency production thông thường.
+Once a specific problematic query is identified, the Profile API breaks down query component timings on shards. Profiling adds overhead and alters execution behavior, so it is best suited for investigating representative queries in staging or during controlled checks. Do not use Profile results as routine production latency measurements.
 
-## 11. Search task watchdog và hot threads tự động
+## 11. Search Task Watchdog and Automatic Hot Threads
 
-Một số phiên bản Elasticsearch cung cấp Search Task Watchdog để ghi hot threads khi search task chạy quá lâu. Watchdog có thể theo dõi coordinator task và shard-level search operation; mặc định tính năng này có thể bị tắt.
+Some Elasticsearch versions provide the Search Task Watchdog to log hot threads when search tasks run too long. The watchdog can monitor coordinator tasks and shard-level search operations; this feature may be disabled by default.
 
-Các setting thường được mô tả trong Search Settings:
+Settings commonly documented under Search Settings:
 
-| Setting | Vai trò |
+| Setting | Role |
 | --- | --- |
-| `search.task_watchdog.enabled` | Bật/tắt watchdog |
-| `search.task_watchdog.coordinator_threshold` | Ngưỡng task trên coordinator |
-| `search.task_watchdog.data_node_threshold` | Ngưỡng search task trên data node |
-| `search.task_watchdog.interval` | Chu kỳ kiểm tra |
-| `search.task_watchdog.cooldown_period` | Khoảng thời gian tối thiểu giữa các lần log trên node |
+| `search.task_watchdog.enabled` | Enables/disables the watchdog |
+| `search.task_watchdog.coordinator_threshold` | Task threshold on the coordinator |
+| `search.task_watchdog.data_node_threshold` | Search task threshold on data nodes |
+| `search.task_watchdog.interval` | Inspection interval |
+| `search.task_watchdog.cooldown_period` | Minimum interval between log entries on a node |
 
-Ví dụ bật watchdog và chọn ngưỡng điều tra:
+Example enabling the watchdog and choosing investigation thresholds:
 
 ```http
 PUT _cluster/settings
@@ -535,106 +535,106 @@ PUT _cluster/settings
 }
 ```
 
-Các giá trị cần được kiểm tra theo phiên bản. Chu kỳ quá ngắn hoặc ngưỡng quá thấp có thể tăng chi phí quan sát và tạo log nhiều khi cluster đang quá tải. Watchdog là tín hiệu hỗ trợ; hãy kết hợp với query log/slow log, task, thread pool và metrics.
+Verify exact setting values for your version. Overly short intervals or low thresholds can increase observability overhead and generate heavy log volume while the cluster is already overloaded. The watchdog is a supporting signal; combine it with query/slow logs, tasks, thread pools, and metrics.
 
-## 12. Quy trình điều tra search chậm
+## 12. Workflow for Investigating Slow Searches
 
-Khi người dùng báo search latency tăng, có thể đi theo trình tự:
+When users report rising search latency, follow this sequence:
 
-1. Xác định request ID, endpoint, thời gian bắt đầu và index/data stream được truy vấn.
-2. So sánh client latency với thời gian request ở gateway và Elasticsearch.
-3. Nếu query logging có sẵn, tìm entry theo opaque ID, user, index, duration và outcome.
-4. Nếu chưa có query logging, dùng search slow log để xác định shard và query/fetch phase vượt ngưỡng.
-5. Kiểm tra số shard được gọi, shard có thời gian bất thường và node đang xử lý.
-6. Đối chiếu thread pool queue/rejections, hot threads, task duration, CPU, heap/GC, disk và network.
-7. Nếu query phase chậm, xem query DSL, filter selectivity, aggregation, sort, mapping, analyzer và shard distribution.
-8. Nếu fetch phase chậm, xem `_source`, stored fields, số lượng hit, doc values, response size và page cache.
-9. Chạy Profile API với query đại diện trong môi trường phù hợp để phân tích thành phần query.
-10. Ghi lại thay đổi, kiểm tra bằng benchmark cùng dữ liệu/tải và tắt logging/watchdog tạm thời sau điều tra.
+1. Identify request ID, endpoint, start time, and target index/data stream.
+2. Compare client latency with gateway and Elasticsearch request duration.
+3. If query logging is available, find the entry by opaque ID, user, index, duration, and outcome.
+4. If query logging is unavailable, use the search slow log to identify shards and query/fetch phases exceeding thresholds.
+5. Check the number of queried shards, shards with abnormal times, and handling nodes.
+6. Correlate thread pool queues/rejections, hot threads, task duration, CPU, heap/GC, disk, and network.
+7. If the query phase is slow, examine Query DSL, filter selectivity, aggregations, sorting, mappings, analyzers, and shard distribution.
+8. If the fetch phase is slow, examine `_source`, stored fields, hit count, doc values, response size, and page cache.
+9. Run the Profile API with a representative query in an appropriate environment to inspect query components.
+10. Document changes, validate with benchmarks using matching data/load, and disable temporary logging/watchdog after investigating.
 
-Không kết luận một query là nguyên nhân chỉ vì nó xuất hiện trong slow log. Slow log cho biết thao tác vượt ngưỡng; node có thể đang chậm vì CPU, disk hoặc queue dùng chung. So sánh với baseline và các chỉ số cùng thời điểm.
+Do not blame a query solely because it appeared in the slow log. Slow logs report operations exceeding thresholds; the node may be slow due to shared CPU, disk, or queue contention. Compare against baselines and metrics from the same timestamp.
 
-## 13. Quy trình điều tra indexing chậm
+## 13. Workflow for Investigating Slow Indexing
 
-Khi bulk/indexing throughput giảm:
+When bulk/indexing throughput drops:
 
-1. Lấy request ID/opaque ID và kiểm tra thời gian từng Bulk API request ở client.
-2. Đọc response Bulk để xác định item nào thất bại, retry hoặc bị reject.
-3. Kiểm tra indexing slow log trên index liên quan để xác định thao tác document chậm.
-4. Xem write thread pool queue/rejections và indexing pressure.
-5. Kiểm tra ingest pipeline, mapping update, dynamic fields, analyzer và document size.
-6. Kiểm tra refresh interval, translog, segment merge, replica count, disk I/O và recovery.
-7. Xem node hot threads và server log để tìm lỗi mapping, circuit breaker, disk watermark hoặc transport.
-8. Thử thay đổi batch size/concurrency hoặc pipeline trong staging và đo throughput, latency, rejection.
-9. Tắt source logging hoặc giảm ngưỡng sau khi thu đủ bằng chứng.
+1. Capture request IDs/opaque IDs and check per-request Bulk API timings on the client.
+2. Inspect Bulk responses to identify failed, retried, or rejected items.
+3. Check the indexing slow log on the relevant index to identify slow document operations.
+4. Check the `write` thread pool queue/rejections and indexing pressure.
+5. Examine ingest pipelines, mapping updates, dynamic fields, analyzers, and document size.
+6. Check refresh interval, translog, segment merges, replica count, disk I/O, and recovery.
+7. Inspect node hot threads and server logs for mapping errors, circuit breakers, disk watermarks, or transport issues.
+8. Test adjustments to batch size/concurrency or pipelines in staging and measure throughput, latency, and rejections.
+9. Disable source logging or raise thresholds once sufficient evidence has been gathered.
 
-Indexing slow log không thay thế metrics về throughput và backpressure. Cần theo dõi số document/second, bytes/second, rejected operations, bulk latency, queue và disk/merge activity.
+Indexing slow logs do not replace throughput and backpressure metrics. Monitor documents/second, bytes/second, rejected operations, bulk latency, queues, and disk/merge activity.
 
-## 14. Quản lý dung lượng và dữ liệu nhạy cảm trong log
+## 14. Managing Log Volume and Sensitive Data
 
-Slow log và query log có thể chứa query text, user metadata, index name, opaque ID và đôi khi cả document source. Các thông tin này có thể tiết lộ cấu trúc dữ liệu, thông tin cá nhân hoặc logic nghiệp vụ.
+Slow logs and query logs can contain query text, user metadata, index names, opaque IDs, and sometimes document sources. This information can expose data schemas, personal data, or business logic.
 
-Áp dụng các nguyên tắc sau:
+Apply these principles:
 
-- Chỉ bật threshold và event cần thiết cho mục tiêu điều tra.
-- Tránh `index.indexing.slowlog.source: true` trong production trừ khi có kế hoạch bảo vệ rõ ràng.
-- Không bật request body logging hoặc query logging ở threshold 0 trong thời gian dài nếu chưa đánh giá volume.
-- Phân quyền đọc log riêng; không cấp quyền rộng như quyền đọc index nghiệp vụ.
-- Dùng TLS khi ship log và mã hóa storage theo chính sách.
-- Đặt retention, rollover và archive; theo dõi dung lượng disk.
-- Che hoặc loại bỏ trường nhạy cảm trong pipeline khi chính sách yêu cầu, nhưng giữ raw evidence ở vùng lưu trữ được kiểm soát nếu cần.
-- Đồng bộ thời gian giữa Elasticsearch, gateway, ứng dụng và hệ thống log tập trung.
+- Enable only the thresholds and events required for your investigation.
+- Avoid `index.indexing.slowlog.source: true` in production unless a clear protection plan exists.
+- Do not leave request body logging or query logging at threshold 0 enabled long-term without evaluating volume.
+- Restrict log read permissions separately; do not grant broad permissions equivalent to business index read access.
+- Use TLS when shipping logs and encrypt storage per policy.
+- Configure retention, rollover, and archiving; monitor disk capacity.
+- Mask or strip sensitive fields in pipelines when required by policy, while retaining raw evidence in controlled storage if needed.
+- Synchronize clocks across Elasticsearch, gateways, applications, and centralized logging.
 
-Logging có thể tiêu thụ CPU, disk I/O và dung lượng lưu trữ. Khi node đã quá tải, bật DEBUG/TRACE hoặc threshold thấp trên mọi index có thể làm sự cố nghiêm trọng hơn. Tăng độ chi tiết từng bước và theo dõi tác động.
+Logging consumes CPU, disk I/O, and storage. When a node is already overloaded, enabling `DEBUG`/`TRACE` or low thresholds across all indices can worsen an incident. Increase verbosity incrementally and monitor impact.
 
-## 15. Lỗi thường gặp
+## 15. Common Issues
 
-### Đã đặt threshold nhưng không có slow log
+### Threshold Set but No Slow Logs Appear
 
-Kiểm tra threshold có khác `-1` không, logger level có cho phép mức log đó không, thao tác có thực sự vượt ngưỡng không và request có đi qua index/node được cấu hình không. Xác nhận đường dẫn log, file rotation và collector.
+Verify the threshold is not `-1`, the logger level permits that severity, operations actually exceed the threshold, and requests hit the configured index/node. Confirm log paths, file rotation, and collectors.
 
-### Có slow log nhưng client latency vẫn cao hơn nhiều
+### Slow Logs Exist, Yet Client Latency Is Much Higher
 
-Slow log đo shard-level time. Kiểm tra coordinator, queue, network, response transfer, proxy và client. Nếu phiên bản hỗ trợ, dùng query logging để quan sát thời gian request ở coordinator; vẫn phải so sánh với thời gian client.
+Slow logs measure shard-level time. Check the coordinator, queues, network, response transfer, proxies, and clients. If supported by your version, use query logging to observe coordinator request duration; still compare against client-side timings.
 
-### Indexing slow log ghi quá nhiều document source
+### Indexing Slow Log Captures Too Much Document Source
 
-Kiểm tra `index.indexing.slowlog.source`. Đặt về `false` hoặc `0` để tắt source logging, giảm số ký tự hoặc bật lại chỉ trong một đợt điều tra ngắn. Kiểm tra quyền truy cập và retention của log đã phát sinh.
+Check `index.indexing.slowlog.source`. Set it to `false` or `0` to disable source logging, reduce character limits, or enable it only for a brief investigation window. Audit permissions and retention for already generated logs.
 
-### Không thấy INFO/DEBUG dù threshold đã cấu hình
+### Missing INFO/DEBUG Entries Despite Configured Thresholds
 
-Kiểm tra logger `index.search.slowlog` hoặc `index.indexing.slowlog.index` có bị đặt level cao hơn không. Index threshold và Log4j logger level là hai bộ lọc độc lập.
+Check whether `index.search.slowlog` or `index.indexing.slowlog.index` loggers are set to a higher level. Index thresholds and Log4j logger levels are two independent filters.
 
-### Server log chỉ có lỗi chung, không thấy nguyên nhân
+### Server Log Shows Only Generic Errors Without Root Cause
 
-Tìm cùng timestamp trên các node khác, kiểm tra node ID, task, shard, thread pool và hot threads. Chỉ bật DEBUG cho logger cụ thể khi đã xác định thành phần cần quan sát.
+Search the same timestamp on peer nodes; inspect node IDs, tasks, shards, thread pools, and hot threads. Enable `DEBUG` only for the specific logger once the suspect component is narrowed down.
 
-### JSON parse lỗi sau khi ship log
+### JSON Parse Errors After Shipping Logs
 
-Kiểm tra exception stack trace nhiều dòng, file rotation, gzip và parser NDJSON. Giữ raw event và kiểm thử pipeline với cả entry thường lẫn entry có exception.
+Check multiline exception stack traces, file rotation, gzip handling, and NDJSON parsers. Retain raw events and test pipelines with both normal entries and exception entries.
 
-### Deprecation log tăng trước nâng cấp
+### Deprecation Logs Spiking Before Upgrade
 
-Nhóm thông điệp theo API/logger và caller; sửa client hoặc cấu hình; xác nhận không còn event tương ứng trong staging. Không bỏ qua chỉ vì request vẫn trả về thành công.
+Group messages by API/logger and caller; fix the client or configuration; confirm the corresponding events disappear in staging. Do not ignore them just because requests still succeed.
 
-## 16. Checklist vận hành
+## 16. Operational Checklist
 
-- [ ] Phân biệt search slow log, indexing slow log, query log, server log, deprecation log và audit log.
-- [ ] Bật search slow log riêng cho query phase và fetch phase khi cần điều tra shard.
-- [ ] Bật indexing slow log cho index có vấn đề; chọn threshold phù hợp với baseline.
-- [ ] Hiểu rằng indexing slow log ghi thao tác document, không đo toàn bộ Bulk API request.
-- [ ] Kiểm tra Log4j logger level và đường dẫn output khi threshold đã bật nhưng không thấy log.
-- [ ] Đặt slow log thresholds trong index template nếu cần áp dụng cho index mới.
-- [ ] Dùng query logging khi phiên bản/deployment hỗ trợ và cần thời gian request tổng thể.
-- [ ] Giữ server log ở mức INFO trở lên; chỉ bật DEBUG/TRACE có chọn lọc và tạm thời.
-- [ ] Thu thập ECS JSON, giữ raw event và giám sát log shipper/rotation.
-- [ ] Dùng opaque ID, trace ID, task ID để nối log với request và node.
-- [ ] Theo dõi thread pool, tasks, hot threads, node stats và cluster health cùng log.
-- [ ] Hạn chế source/query body, phân quyền log và thiết lập retention.
-- [ ] Xử lý deprecation log trước khi nâng cấp major version.
-- [ ] Tắt các cấu hình chẩn đoán tạm thời sau khi đã thu thập đủ bằng chứng.
+- [ ] Distinguish search slow log, indexing slow log, query log, server log, deprecation log, and audit log.
+- [ ] Enable search slow logs separately for query and fetch phases when investigating shards.
+- [ ] Enable indexing slow logs for problematic indices; pick thresholds matching baseline.
+- [ ] Remember that indexing slow logs record document operations, not full Bulk API request durations.
+- [ ] Check Log4j logger levels and output paths if thresholds are enabled but logs are missing.
+- [ ] Place slow log thresholds in index templates when they must apply to newly created indices.
+- [ ] Use query logging when supported by version/deployment and full request duration is needed.
+- [ ] Keep server logs at INFO or higher; enable DEBUG/TRACE selectively and temporarily.
+- [ ] Collect ECS JSON, preserve raw events, and monitor log shippers/rotation.
+- [ ] Use opaque IDs, trace IDs, and task IDs to correlate logs with requests and nodes.
+- [ ] Monitor thread pools, tasks, hot threads, node stats, and cluster health alongside logs.
+- [ ] Restrict source/query bodies, enforce log access control, and configure retention.
+- [ ] Remediate deprecation logs before major version upgrades.
+- [ ] Disable temporary diagnostic logging once sufficient evidence has been collected.
 
-## Tài liệu tham khảo
+## References
 
 - [Elastic Docs: Slow query and index logging](https://www.elastic.co/docs/deploy-manage/monitor/logging-configuration/slow-logs)
 - [Elastic Docs: Slow log settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/slow-log)
@@ -646,4 +646,4 @@ Nhóm thông điệp theo API/logger và caller; sửa client hoặc cấu hình
 - [Elastic Docs: Search settings and task watchdog](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/search-settings)
 - [Elastic Docs: Task queue backlog](https://www.elastic.co/docs/troubleshoot/elasticsearch/task-queue-backlog)
 
-Slow log cho biết phần xử lý nào vượt ngưỡng ở shard hoặc index; query log, khi được hỗ trợ, cho biết thời gian request search ở coordinator; server log giải thích trạng thái và lỗi của node. Kết hợp các nguồn này với request ID, task, thread pool và metrics sẽ giúp xác định đúng nút thắt, đo tác động của thay đổi và tránh bật logging quá mức trong lúc cluster đang chịu tải.
+Slow logs show which processing phase exceeded thresholds at the shard or index level; query logs, when supported, show coordinator-side search request duration; server logs explain node state and errors. Combining these sources with request IDs, tasks, thread pools, and metrics helps pinpoint true bottlenecks, measure change impact, and avoid excessive logging while the cluster is under load.

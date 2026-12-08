@@ -1,10 +1,10 @@
-# Từ goal thất bại đến execution, mô-đun và nguyên nhân gốc
+# From Failed Goal to Execution, Module, and Root Cause
 
-> Thuộc nhóm **Chẩn đoán lỗi** của **Build Tool Maven**. Bài hướng dẫn truy lỗi từ thông báo Maven “Failed to execute goal” tới **plugin goal**, **execution ID**, **module trong reactor** và **nguyên nhân gốc**. Dự án ví dụ Java 17 có bốn mô-đun và một JUnit assertion sai có chủ đích, giúp quan sát failure rồi sửa và kiểm chứng.
+> Part of the **Troubleshooting** group for **Build Tool Maven**. This guide traces errors from Maven's “Failed to execute goal” message to the **plugin goal**, **execution ID**, **module in the reactor**, and **root cause**. The Java 17 example project has four modules and an intentional failing JUnit assertion, allowing you to observe the failure, then fix and verify it.
 
-## 1. Đừng xem BUILD FAILURE là lời giải thích
+## 1. Do Not Treat BUILD FAILURE as an Explanation
 
-Một Maven build có thể kết thúc bằng:
+A Maven build can end with:
 
 ```text
 [ERROR] Failed to execute goal
@@ -14,46 +14,46 @@ There are test failures.
 [INFO] BUILD FAILURE
 ```
 
-Dòng trên là **địa chỉ của nơi lỗi được báo**, chưa phải nguyên nhân gốc. Nó cho biết:
+The lines above are the **address of where the error was reported**, not the root cause yet. They tell you:
 
-| Trường | Giá trị | Cách đọc |
+| Field | Value | How to read |
 | --- | --- | --- |
-| Plugin | `org.apache.maven.plugins:maven-surefire-plugin` | Component Maven chạy unit tests |
-| Plugin version | `3.5.2` | Implementation thực sự được invoke |
-| Goal | `test` | Tác vụ cụ thể của plugin |
-| Execution ID | `default-test` | Một lần thực thi trong build plan |
-| Project | `diagnostic-app` | MavenProject/module thực thi goal |
-| Triệu chứng | `There are test failures` | Một hoặc nhiều tests không pass |
-| Root cause | Chưa biết từ dòng này | Phải đọc Surefire report/assertion/stack trace |
+| Plugin | `org.apache.maven.plugins:maven-surefire-plugin` | Maven component that runs unit tests |
+| Plugin version | `3.5.2` | Actual implementation invoked |
+| Goal | `test` | Specific task of the plugin |
+| Execution ID | `default-test` | A specific execution in the build plan |
+| Project | `diagnostic-app` | MavenProject/module executing the goal |
+| Symptom | `There are test failures` | One or more tests did not pass |
+| Root cause | Unknown from this line | Must read the Surefire report/assertion/stack trace |
 
-**Phân biệt:** “Goal thất bại” là mô tả một **bước build**. “Nguyên nhân gốc” có thể là assertion sai, Java compiler không thấy symbol, dependency chưa resolve, JDK không hợp lệ, plugin configuration sai, hoặc một service bên ngoài không sẵn sàng.
+**Distinction:** “Failed goal” describes a **build step**. The “root cause” could be a wrong assertion, a Java compiler missing a symbol, an unresolved dependency, an invalid JDK, a misconfigured plugin, or an unavailable external service.
 
-Một plugin không nhất thiết có bug khi báo build fail. Surefire đúng khi từ chối một test có assertion sai.
+A plugin does not necessarily have a bug when it reports a build failure. Surefire is right to reject a test with a failing assertion.
 
-## 2. Goal, phase và execution ID
+## 2. Goal, Phase, and Execution ID
 
-Trong log thường có:
+Logs typically contain:
 
 ```text
 [INFO] --- maven-compiler-plugin:3.13.0:compile (default-compile) @ diagnostic-app ---
 [INFO] --- maven-surefire-plugin:3.5.2:test (default-test) @ diagnostic-app ---
 ```
 
-Cấu trúc:
+Structure:
 
 ```text
 plugin-artifactId : version : goal  (execution-id)  @ module-artifactId
 ```
 
-- **Goal** là thao tác của plugin: `compiler:compile`, `surefire:test`, `jar:jar`.
-- **Phase** là mốc lifecycle: `validate`, `compile`, `test`, `package`, `verify`.
-- **Execution ID** nhận diện một cấu hình/lần chạy goal; cùng goal có thể được bind nhiều lần.
+- **Goal** is the plugin operation: `compiler:compile`, `surefire:test`, `jar:jar`.
+- **Phase** is a lifecycle milestone: `validate`, `compile`, `test`, `package`, `verify`.
+- **Execution ID** identifies a configuration/run of a goal; the same goal can be bound multiple times.
 
-Ví dụ `mvn test` gọi **phase `test` của default lifecycle**, Maven thực hiện các goals được bind từ các phase trước đến phase này. `mvn surefire:test` lại là gọi **plugin goal trực tiếp**, không tự đảm bảo đã compile source/test classes trước. Vì thế không được coi hai lệnh là tương đương.
+For example, `mvn test` invokes the **`test` phase of the default lifecycle**, so Maven executes the goals bound from preceding phases up to this phase. By contrast, `mvn surefire:test` invokes a **plugin goal directly**, which does not automatically ensure source/test classes have been compiled beforehand. Therefore, the two commands must not be treated as equivalent.
 
-Execution ID `default-test` thường được lifecycle mapping của `jar` packaging tạo ra; **không bắt buộc** phải xuất hiện trong `pom.xml` của module. Một execution ID khác có thể do parent POM hoặc profile khai.
+The execution ID `default-test` is usually generated by the lifecycle mapping of `jar` packaging; it does **not** have to appear in the module's `pom.xml`. Another execution ID may be declared by a parent POM or a profile.
 
-### Một custom execution
+### A custom execution
 
 ```xml
 <plugin>
@@ -79,19 +79,19 @@ Execution ID `default-test` thường được lifecycle mapping của `jar` pac
 </plugin>
 ```
 
-Đây là **fragment minh họa**, không thuộc POM runnable bên dưới. Nếu bind vào một project, log có thể là:
+This is an **illustrative fragment**, not part of the runnable POM below. If bound to a project, the log might look like:
 
 ```text
 maven-antrun-plugin:3.2.0:run (create-build-note) @ some-module
 ```
 
-Nếu chỉ nói “antrun lỗi”, bạn chưa biết execution `create-build-note` hay một execution khác. Phải tìm đúng `<id>`, `<phase>`, `<goals>` và `<configuration>`.
+If you only say “antrun failed”, you do not yet know whether it was the `create-build-note` execution or another execution. You must locate the exact `<id>`, `<phase>`, `<goals>`, and `<configuration>`.
 
-## 3. Reactor Summary: FAILURE khác SKIPPED
+## 3. Reactor Summary: FAILURE vs. SKIPPED
 
-Maven reactor sắp xếp các modules theo quan hệ dependency/parent, plugin relationships và thứ tự khai báo khi không có ràng buộc khác.
+The Maven reactor orders modules based on dependency/parent relationships, plugin relationships, and declaration order when no other constraints apply.
 
-Ví dụ:
+Example:
 
 ```text
 [INFO] Reactor Summary for reactor-diagnostics 1.0.0-SNAPSHOT:
@@ -103,36 +103,36 @@ Ví dụ:
 [INFO] BUILD FAILURE
 ```
 
-- `diagnostic-app FAILURE`: module có goal báo lỗi.
-- `diagnostic-runner SKIPPED`: module phụ thuộc app; chưa có điều kiện để build tiếp.
-- `diagnostic-extra SKIPPED`: có thể chỉ vì Maven **fail-fast**, dù module độc lập.
-- `SKIPPED` **không phải** bằng chứng code trong module đó có bug.
+- `diagnostic-app FAILURE`: the module whose goal reported an error.
+- `diagnostic-runner SKIPPED`: a module depending on app; prerequisites to continue building it are not met.
+- `diagnostic-extra SKIPPED`: may simply be due to Maven **fail-fast**, even though the module is independent.
+- `SKIPPED` is **not** evidence that code in that module has a bug.
 
-Các flag quan trọng:
+Important flags:
 
-| Flag | Hành vi | Lưu ý |
+| Flag | Behavior | Note |
 | --- | --- | --- |
-| `-ff` | Fail-fast (mặc định): dừng tại failure | Các module độc lập phía sau có thể bị skip |
-| `-fae` | Fail-at-end: tiếp tục các modules không bị ảnh hưởng rồi báo fail | Hữu ích để thu nhiều kết quả mà vẫn giữ failure |
-| `-fn` | Fail-never: không làm command báo exit failure theo cách thông thường | **Không dùng cho CI gate** vì có thể tạo tín hiệu xanh giả |
-| `-T 1` | Build tuần tự | Dễ đọc log khi parallel modules làm output xen kẽ |
+| `-ff` | Fail-fast (default): stop at the failure | Subsequent independent modules may be skipped |
+| `-fae` | Fail-at-end: continue unaffected modules then report failure | Useful for collecting more results while preserving failure |
+| `-fn` | Fail-never: does not make the command exit with failure normally | **Do not use as a CI gate** because it can produce false green signals |
+| `-T 1` | Sequential build | Makes logs easier to read when parallel modules interleave output |
 
-## 4. Quy trình chẩn đoán có thứ tự
+## 4. Ordered Diagnostic Workflow
 
-1. **Ghi lại command và môi trường**: working directory, `mvn -version`, source commit, active profiles, `-D`, `-pl`, `-rf` và toolchain.
-2. **Đọc Reactor Summary**: module nào `FAILURE`? Modules nào bị `SKIPPED` vì dependency hoặc fail-fast?
-3. **Tìm “Failed to execute goal”**: plugin/version/goal/execution và `on project`.
-4. **Quay lên phía trên**, tìm lỗi cụ thể xuất hiện trong phần goal: `cannot find symbol`, `expected/actual`, `Could not find artifact`, HTTP 401/403, exception/cause, process exit.
-5. **Mở report tại đúng module**: Surefire/Failsafe, compiler, Enforcer hay report của plugin tương ứng.
-6. **Đối chiếu effective POM** và active profiles để hiểu tại sao goal/execution được gọi.
-7. **Tái hiện phạm vi nhỏ nhất có đủ prerequisites**, không cắt mất upstream dependencies.
-8. **Sửa nguyên nhân**, chạy targeted test rồi full reactor.
+1. **Record the command and environment**: working directory, `mvn -version`, source commit, active profiles, `-D`, `-pl`, `-rf`, and toolchain.
+2. **Read the Reactor Summary**: which module is `FAILURE`? Which modules are `SKIPPED` due to dependencies or fail-fast?
+3. **Locate “Failed to execute goal”**: plugin/version/goal/execution and `on project`.
+4. **Scroll up** to find the specific error appearing within that goal's section: `cannot find symbol`, `expected/actual`, `Could not find artifact`, HTTP 401/403, exception/cause, process exit.
+5. **Open the report in the exact module**: Surefire/Failsafe, compiler, Enforcer, or the corresponding plugin's report.
+6. **Check the effective POM** and active profiles to understand why the goal/execution was invoked.
+7. **Reproduce in the smallest scope that includes prerequisites**, without cutting off upstream dependencies.
+8. **Fix the root cause**, run targeted tests, then run the full reactor.
 
-Không chỉ trích dòng `[ERROR] -> [Help 1]`. Đó là gợi ý tham khảo chung, không phải Java file gây lỗi.
+Do not cite only the `[ERROR] -> [Help 1]` line. That is a general reference link, not the Java file causing the error.
 
-## 5. Dự án Java 17 đa mô-đun thực hành
+## 5. Hands-on Multi-Module Java 17 Project
 
-Ta tạo project:
+Let us create the project:
 
 ```text
 reactor-diagnostics/
@@ -153,22 +153,22 @@ reactor-diagnostics/
     └── src/main/java/dev/lesson/extra/Extra.java
 ```
 
-Quan hệ:
+Relationships:
 
 ```text
 reactor-diagnostics (parent/aggregator)
         |
    core -> app -> runner
         |
-      extra (độc lập với app)
+      extra (independent of app)
 ```
 
-Lưu ý sơ đồ biểu diễn parent và dependency relationships ở mức khái niệm; `extra` cũng kế thừa parent nhưng không phụ thuộc core/app.
+Note that this diagram conceptually illustrates parent and dependency relationships; `extra` also inherits from the parent but does not depend on core/app.
 
-- `core`: library cộng số, tests pass.
-- `app`: phụ thuộc core, **một assertion sai có chủ đích**.
-- `runner`: phụ thuộc app nên bị skip khi app fail.
-- `extra`: độc lập, giúp quan sát `-fae`.
+- `core`: addition library, tests pass.
+- `app`: depends on core, **one intentional wrong assertion**.
+- `runner`: depends on app, so it is skipped when app fails.
+- `extra`: independent, helpful for observing `-fae`.
 
 ### 5.1. Parent `pom.xml`
 
@@ -233,7 +233,7 @@ Lưu ý sơ đồ biểu diễn parent và dependency relationships ở mức kh
 </project>
 ```
 
-**Giải thích:** `<modules>` tạo reactor membership; `<parent>` trong POM con để kế thừa configuration. `dependencyManagement` quản lý **version**, không tự tạo dependency. `pluginManagement` quản lý version/config cho plugins được lifecycle sử dụng, không tự bind mọi arbitrary goal. `packaging=pom` của parent không tạo Java JAR. Compiler release 17 cần JDK có thể biên dịch target đó.
+**Explanation:** `<modules>` creates reactor membership; `<parent>` in child POMs enables configuration inheritance. `dependencyManagement` manages **versions**, it does not automatically create a dependency. `pluginManagement` manages versions/configuration for plugins used by the lifecycle, it does not automatically bind arbitrary goals. The parent's `packaging=pom` does not produce a Java JAR. Compiler release 17 requires a JDK capable of compiling for that target.
 
 ### 5.2. `core/pom.xml`
 
@@ -299,7 +299,7 @@ class CalculatorTest {
 }
 ```
 
-Hai tests `core` dự kiến pass.
+Both `core` tests are expected to pass.
 
 ### 5.5. `app/pom.xml`
 
@@ -363,13 +363,13 @@ import org.junit.jupiter.api.Test;
 class DiagnosticAppTest {
     @Test
     void reportsCorrectSum() {
-        // Chủ ý viết expected sai để tạo failure rõ ràng.
+        // Intentionally wrong expected value to produce a clear failure.
         assertEquals(6, Calculator.add(2, 3));
     }
 }
 ```
 
-Trong Java, `Calculator.add(2,3)` trả về 5. Test này đòi 6 nên bị **JUnit assertion failure**. Đây là failure giả lập để học; không được lấy nó làm bằng chứng plugin Surefire lỗi.
+In Java, `Calculator.add(2,3)` returns 5. This test expects 6, so it hits a **JUnit assertion failure**. This is a simulated failure for learning; do not treat it as proof that the Surefire plugin is buggy.
 
 ### 5.8. `runner/pom.xml`
 
@@ -444,9 +444,9 @@ public final class Extra {
 }
 ```
 
-## 6. Gây lỗi một lần và đọc đúng nơi cần đọc
+## 6. Trigger the Failure Once and Read the Right Place
 
-Từ root `reactor-diagnostics`:
+From the `reactor-diagnostics` root:
 
 ```bash
 mvn -version
@@ -454,7 +454,7 @@ java -version
 mvn -B -ntp clean verify
 ```
 
-Build **dự kiến fail tại app**, vì JUnit assertion sai. Một phần log minh họa:
+The build is **expected to fail at app**, due to the wrong JUnit assertion. An illustrative log excerpt:
 
 ```text
 [INFO] --- maven-surefire-plugin:3.5.2:test (default-test) @ diagnostic-app ---
@@ -473,13 +473,13 @@ org.apache.maven.plugins:maven-surefire-plugin:3.5.2:test
 [INFO] BUILD FAILURE
 ```
 
-**Các dòng log là dạng minh họa**, format có thể khác ở Maven/JUnit/Surefire versions khác nhau.
+**These log lines are illustrative**; formatting may differ across Maven/JUnit/Surefire versions.
 
-Phân tích chính xác: goal `surefire:test` thuộc execution `default-test` đang chạy ở module `diagnostic-app`. Test method `reportsCorrectSum` đòi **6**, actual **5**. Bởi 2+3=5 theo đặc tả demo, lỗi là **test expectation**.
+Accurate analysis: goal `surefire:test` belonging to execution `default-test` is running in module `diagnostic-app`. Test method `reportsCorrectSum` expects **6**, actual **5**. Because 2+3=5 according to the demo specification, the bug is the **test expectation**.
 
-### Đọc report Surefire
+### Reading the Surefire report
 
-Maven Surefire mặc định ghi reports dưới `target/surefire-reports` **của từng module**:
+Maven Surefire writes reports by default under each module's `target/surefire-reports`:
 
 ```text
 app/target/surefire-reports/
@@ -501,17 +501,17 @@ Get-ChildItem app\target\surefire-reports
 Get-Content app\target\surefire-reports\dev.lesson.app.DiagnosticAppTest.txt
 ```
 
-Đừng chỉ tìm root `target` rồi nghĩ không có test reports. Phần lỗi Maven có thể nằm trong `app/target` khi project root chỉ `packaging=pom`.
+Do not look only in the root `target` and assume there are no test reports. Maven's failing artifacts can reside in `app/target` when the root project only has `packaging=pom`.
 
-## 7. `-fae` tách module lỗi và module độc lập
+## 7. `-fae` Separates Failing Modules and Independent Modules
 
-Thử:
+Try:
 
 ```bash
 mvn -B -ntp -fae clean verify
 ```
 
-Một kết quả reactor hợp lý:
+A plausible reactor result:
 
 ```text
 reactor-diagnostics ........ SUCCESS
@@ -522,29 +522,29 @@ diagnostic-extra ........... SUCCESS
 BUILD FAILURE
 ```
 
-`diagnostic-extra` không bị ảnh hưởng bởi app, nên có thể được build. `runner` vẫn phụ thuộc app nên không chạy thành công. Tổng thể Maven **vẫn fail**. Đây là lý do `-fae` hữu ích hơn `-fn` khi muốn nhìn toàn bộ các module độc lập mà không che lỗi khỏi CI.
+`diagnostic-extra` is unaffected by app, so it can be built. `runner` still depends on app, so it does not run successfully. Overall, Maven **still fails**. This is why `-fae` is more useful than `-fn` when you want visibility into all independent modules without hiding failures from CI.
 
-## 8. `-pl` và `-am`: chọn đúng module, giữ đủ dependencies
+## 8. `-pl` and `-am`: Select the Right Module, Keep Required Dependencies
 
-Từ root:
+From root:
 
 ```bash
 mvn -B -ntp -pl :diagnostic-app -am test
 ```
 
-- `-pl :diagnostic-app` chọn Maven project theo artifactId `diagnostic-app`; dấu `:` giúp phân biệt selector với path.
-- `-am` xây cùng các reactor projects mà app cần, ở đây có `diagnostic-core`.
-- Phase `test` chạy đủ quá trình compile/test cho các modules đã chọn.
+- `-pl :diagnostic-app` selects the Maven project by artifactId `diagnostic-app`; the `:` prefix distinguishes the selector from a filesystem path.
+- `-am` also builds reactor projects that app needs, here `diagnostic-core`.
+- The `test` phase runs compile/test sufficiently for the selected modules.
 
-Nếu chỉ chạy:
+If you only run:
 
 ```bash
 mvn -B -ntp -pl :diagnostic-app test
 ```
 
-core có thể không được build trong invocation. Nếu `diagnostic-core:1.0.0-SNAPSHOT` chưa có trong Maven local repository, bạn sẽ nhận thêm lỗi `Could not find artifact`. Đó là **lỗi giả do phạm vi tái hiện sai**, không phải lỗi JUnit ban đầu.
+core may not be built in the invocation. If `diagnostic-core:1.0.0-SNAPSHOT` is not yet in the Maven local repository, you will get an additional `Could not find artifact` error. That is a **false error caused by the wrong reproduction scope**, not the original JUnit failure.
 
-### Chỉ chạy một test method
+### Running a single test method
 
 ```bash
 mvn -B -ntp -pl :diagnostic-app -am test \
@@ -552,34 +552,34 @@ mvn -B -ntp -pl :diagnostic-app -am test \
   -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
-Vì `-Dtest` áp dụng cho cả reactor selection, core không có `DiagnosticAppTest`. `surefire.failIfNoSpecifiedTests=false` cho phép các modules không chứa test được chỉ định không tạo thêm lỗi “no matching tests”.
+Because `-Dtest` applies to the entire reactor selection, core does not have `DiagnosticAppTest`. `surefire.failIfNoSpecifiedTests=false` allows modules without the specified test to avoid producing an additional “no matching tests” error.
 
-Đây **chỉ là phép kiểm có chọn lọc**; sau khi sửa vẫn cần chạy tất cả tests và full reactor.
+This is **only a selective check**; after fixing, you still need to run all tests and the full reactor.
 
-## 9. Sửa đúng nguyên nhân, xác minh đến cuối
+## 9. Fix the True Cause, Verify to the End
 
-Trong `app/src/test/java/dev/lesson/app/DiagnosticAppTest.java`, thay:
+In `app/src/test/java/dev/lesson/app/DiagnosticAppTest.java`, replace:
 
 ```java
 assertEquals(6, Calculator.add(2, 3));
 ```
 
-bằng:
+with:
 
 ```java
 assertEquals(5, Calculator.add(2, 3));
 ```
 
-Trong demo này, code chính xác đã trả 5. **Không sửa implementation đúng để phù hợp test sai**.
+In this demo, the correct code already returns 5. **Do not modify a correct implementation to match a wrong test**.
 
-Chạy:
+Run:
 
 ```bash
 mvn -B -ntp -pl :diagnostic-app -am test
 mvn -B -ntp clean verify
 ```
 
-Khi build thành công, bạn có thể chạy mains với classes đã compile:
+Once the build succeeds, you can run the main classes with the compiled classes:
 
 Linux/macOS:
 
@@ -589,7 +589,7 @@ java -cp "runner/target/classes:app/target/classes:core/target/classes" dev.less
 java -cp "extra/target/classes" dev.lesson.extra.Extra
 ```
 
-**Stdout theo thứ tự:**
+**Stdout in order:**
 
 ```text
 APP_SUM=5
@@ -597,7 +597,7 @@ RUNNER_SUM=5
 EXTRA_OK
 ```
 
-PowerShell (dấu `;` làm classpath separator):
+PowerShell (`;` as the classpath separator):
 
 ```powershell
 java -cp "app\target\classes;core\target\classes" dev.lesson.app.DiagnosticApp
@@ -605,55 +605,55 @@ java -cp "runner\target\classes;app\target\classes;core\target\classes" dev.less
 java -cp "extra\target\classes" dev.lesson.extra.Extra
 ```
 
-Demo chỉ dùng Java SE runtime; nếu dự án thật có external runtime dependencies, phải dựng classpath đủ các JAR tương ứng.
+The demo uses only the Java SE runtime; if a real project has external runtime dependencies, you must build a classpath containing all corresponding JARs.
 
-## 10. `-rf`: resume có thể gây lỗi dependency mới
+## 10. `-rf`: Resuming Can Cause New Dependency Errors
 
-Maven thường gợi ý:
+Maven often suggests:
 
 ```bash
 mvn -B -ntp verify -rf :diagnostic-app
 ```
 
-`-rf` / `--resume-from` **bắt đầu từ một module trong reactor order**, không tự đảm bảo upstream modules đã được rebuild. Nếu core chưa được `install` vào local Maven repository, app có thể không resolve được dependency core:
+`-rf` / `--resume-from` **starts from a module in the reactor order**; it does not automatically ensure upstream modules have been rebuilt. If core has not been `install`ed into the local Maven repository, app may fail to resolve the core dependency:
 
 ```text
 Could not resolve dependencies for project dev.lesson:diagnostic-app:
 Could not find artifact dev.lesson:diagnostic-core:jar:1.0.0-SNAPSHOT
 ```
 
-Đây là khả năng tùy workspace/local repository state, không phải `-rf` luôn fail. Lệnh an toàn hơn trong demo:
+This possibility depends on workspace/local repository state; `-rf` does not always fail. A safer command in the demo:
 
 ```bash
 mvn -B -ntp -pl :diagnostic-app -am verify
 ```
 
-Sau đó kiểm toàn bộ:
+Then verify the entire reactor:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-`-amd` / `--also-make-dependents` làm việc theo chiều ngược lại với `-am`: khi core thay đổi, muốn kiểm các modules phụ thuộc nó:
+`-amd` / `--also-make-dependents` works in the opposite direction of `-am`: when core changes and you want to verify modules depending on it:
 
 ```bash
 mvn -B -ntp -pl :diagnostic-core -amd verify
 ```
 
-Điều này chọn nhánh downstream core→app→runner, không bắt buộc bao gồm `extra` độc lập.
+This selects the downstream branch core→app→runner, and does not necessarily include the independent `extra` module.
 
-## 11. Truy nguồn execution qua effective POM
+## 11. Trace Execution Origin via Effective POM
 
-Khi một execution xuất hiện dù bạn không nhìn thấy trong `app/pom.xml`, cần kiểm:
+When an execution appears even though you do not see it in `app/pom.xml`, check:
 
-- Lifecycle bindings theo `packaging=jar`.
-- Parent/super POM và pluginManagement.
-- `build/plugins` và `<executions><execution>`.
-- Active profiles trong POM/settings, `-P`/`-D` trên command line.
-- Plugin executions có cùng ID được merge/override qua inheritance.
-- Custom packaging, build extensions hoặc CLI-invoked plugin goals.
+- Lifecycle bindings for `packaging=jar`.
+- Parent/super POM and pluginManagement.
+- `build/plugins` and `<executions><execution>`.
+- Active profiles in POM/settings, `-P`/`-D` on the command line.
+- Plugin executions with the same ID merged/overridden through inheritance.
+- Custom packaging, build extensions, or CLI-invoked plugin goals.
 
-### Xem effective POM của app
+### View the effective POM of app
 
 ```bash
 mvn -B -ntp -f app/pom.xml \
@@ -661,16 +661,16 @@ mvn -B -ntp -f app/pom.xml \
   -Dverbose
 ```
 
-`help:effective-pom` cho thấy parent inheritance/interpolation/active profiles; verbose thêm nhận xét nguồn XML. Nếu muốn lưu ra file, dùng `-Doutput=path/to/effective-pom.xml` tại path có quyền ghi và kiểm đường dẫn thực tế.
+`help:effective-pom` shows parent inheritance/interpolation/active profiles; verbose adds XML source comments. If you want to save to a file, use `-Doutput=path/to/effective-pom.xml` at a writable path and check the actual path.
 
-### Xem active profiles
+### View active profiles
 
 ```bash
 mvn -B -ntp -f app/pom.xml \
   org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 ```
 
-### Tra tham số và goal
+### Inspect parameters and goals
 
 ```bash
 mvn -B -ntp \
@@ -679,11 +679,11 @@ mvn -B -ntp \
   -Dgoal=test -Ddetail=true
 ```
 
-Goal `help:describe` giải thích các plugin parameters/user properties. Không tự đoán tên `-Dproperty` chỉ từ XML field.
+The `help:describe` goal explains plugin parameters/user properties. Do not guess `-Dproperty` names solely from XML field names.
 
-### Ví dụ execution lỗi riêng
+### Example of a separate failing execution
 
-Fragment **không thuộc demo POM**:
+Fragment **not part of the demo POM**:
 
 ```xml
 <plugin>
@@ -709,11 +709,11 @@ Fragment **không thuộc demo POM**:
 </plugin>
 ```
 
-Nếu thêm ở `build/plugins` và chạy Maven bằng JDK 21, execution `require-java-17-runtime` có thể fail ở phase `validate`. Root cause là **Java runtime chạy Maven không thỏa rule**, chứ không phải assertion trong app. Kiểm `mvn -version`: Java runtime Maven dùng có thể khác Java của terminal.
+If added in `build/plugins` and Maven is run with JDK 21, the `require-java-17-runtime` execution can fail in the `validate` phase. The root cause is that **the Java runtime running Maven does not satisfy the rule**, not an assertion in app. Check `mvn -version`: the Java runtime Maven uses may differ from the terminal's Java.
 
-## 12. `-e`, `-X` và `Caused by`
+## 12. `-e`, `-X`, and `Caused by`
 
-Một build error có thể có chuỗi:
+A build error may have a chain:
 
 ```text
 Failed to execute goal ...: MojoExecutionException ...
@@ -721,50 +721,50 @@ Caused by: java.lang.IllegalStateException: ...
 Caused by: java.nio.file.NoSuchFileException: ...
 ```
 
-`MojoExecutionException` là wrapper thông báo plugin goal không hoàn thành; `Caused by` sâu hơn giúp xác định file/exception. Nhưng không máy móc chọn sâu nhất: nguyên nhân nghiệp vụ/config có thể ở lớp trên.
+`MojoExecutionException` is a wrapper reporting that the plugin goal did not complete; deeper `Caused by` entries help identify the file/exception. However, do not mechanically pick the deepest one: the business/config cause may be at a higher layer.
 
 ```bash
 mvn -B -ntp -e clean verify
 ```
 
-`-e` giúp xem exception details.
+`-e` helps display exception details.
 
 ```bash
 mvn -B -ntp -X clean verify
 ```
 
-`-X` rất chi tiết, hữu ích cho resolver/config nhưng có thể chứa nội bộ URLs, settings/system properties và dữ liệu nhạy cảm. **Redact secrets trước khi chia sẻ log**. Không chạy mã từ repository chưa tin cậy trên môi trường có production credentials chỉ để xem `-X`.
+`-X` is very detailed, useful for resolver/config debugging, but may contain internal URLs, settings/system properties, and sensitive data. **Redact secrets before sharing logs**. Do not run code from an untrusted repository in an environment with production credentials just to inspect `-X`.
 
-## 13. Các kiểu failure thường gặp khác
+## 13. Other Common Failure Types
 
-| Thông báo / goal | Gốc vấn đề có thể | Cách kiểm tra |
+| Message / goal | Possible root issue | How to check |
 | --- | --- | --- |
-| `compiler:compile` + `cannot find symbol` | Source/import/classpath hoặc generator chưa chạy | Java file/line, dependencies, generated sources |
-| `invalid target release: 17` | JDK/Compiler không hỗ trợ target | `mvn -version`, `JAVA_HOME` |
-| `surefire:test` + expected/actual | Test assertion | `target/surefire-reports` của module |
-| `failsafe:verify` | Integration test fail | `target/failsafe-reports`, services/test data |
+| `compiler:compile` + `cannot find symbol` | Source/import/classpath or generator not run | Java file/line, dependencies, generated sources |
+| `invalid target release: 17` | JDK/Compiler does not support target | `mvn -version`, `JAVA_HOME` |
+| `surefire:test` + expected/actual | Test assertion | Module's `target/surefire-reports` |
+| `failsafe:verify` | Integration test failure | `target/failsafe-reports`, services/test data |
 | `Could not resolve dependencies` | GAV, parent, reactor selection, repo/cache | `-pl`/`-am`, `settings.xml`, artifact coordinates |
 | `Plugin ... could not be resolved` | Plugin GAV/pluginRepository/mirror/network | POM/pluginManagement/settings |
 | `resources:resources` | File path/encoding/filtering | Resource directories, effective config |
-| `enforcer:enforce` | Build policy rule vi phạm | Execution ID, rule, Maven/JDK/dependencies |
+| `enforcer:enforce` | Build policy rule violated | Execution ID, rule, Maven/JDK/dependencies |
 | `jar:jar` | Packaging/archive | target/classes, permissions, manifest |
 | `deploy:deploy` + `401/403` | Repository auth/ACL | `distributionManagement`, server ID/settings |
 | `site:site` | Site rendering/reporting | Doxia content, site descriptor |
 | Plugin external process exit code | CLI/process/OS | Args, cwd, env, permissions |
 
-Phải phân biệt **test failure** (assertion sai), **test error** (exception), **skipped test** và **0 tests**. Trường hợp 0 tests có thể do cấu hình discovery/provider sai; không tự xem là full QA pass.
+You must distinguish **test failure** (wrong assertion), **test error** (exception), **skipped test**, and **0 tests**. A 0-tests case may be caused by misconfigured discovery/provider; do not automatically consider it a full QA pass.
 
-`cannot find symbol` có thể do generated sources chưa được tạo, không chỉ lỗi Java trực tiếp. Một `Could not resolve dependencies` ở downstream có thể do upstream module fail hoặc chọn reactor thiếu prerequisites.
+`cannot find symbol` may occur because generated sources have not been created yet, not just a direct Java error. A `Could not resolve dependencies` in a downstream module may happen because an upstream module failed or the reactor selection omitted prerequisites.
 
-## 14. Nếu CI fail nhưng local pass
+## 14. If CI Fails While Local Passes
 
-Thu thập cùng một bộ bằng chứng:
+Collect the same set of evidence:
 
 ```text
 Git commit/tag + dirty state
 Exact mvn invocation + working directory
 Maven/JDK version, OS/architecture
-Profiles, properties, settings/mirrors (không lộ secrets)
+Profiles, properties, settings/mirrors (without exposing secrets)
 Reactor Summary + module order
 Plugin/version/goal (execution-id) @ module
 First actionable error + relevant Caused by chain
@@ -772,9 +772,9 @@ Surefire/Failsafe/compiler/repository logs
 Targeted reproduction + full reactor validation
 ```
 
-Những khác biệt hay gặp: profiles `-Pci`, container JDK, dependency SNAPSHOT/ranges, cache, env variables, network/proxy/TLS, filesystem case sensitivity, parallel tests, shared ports, clock/locale và CI checkout location.
+Common differences: `-Pci` profiles, container JDK, SNAPSHOT dependencies/ranges, cache, env variables, network/proxy/TLS, filesystem case sensitivity, parallel tests, shared ports, clock/locale, and CI checkout location.
 
-Bash lưu log mà vẫn giữ Maven exit status:
+Bash to save logs while preserving the Maven exit status:
 
 ```bash
 set -o pipefail
@@ -782,11 +782,11 @@ mvn -B -ntp clean verify 2>&1 | tee build.log
 grep -nE 'Failed to execute goal|Reactor Summary|Caused by:|Tests run:|cannot find symbol|Could not resolve' build.log
 ```
 
-`grep` chỉ chỉ ra vị trí cần đọc; không tự xác định nguyên nhân. Không đăng log chứa secrets lên issue công khai.
+`grep` only points to where to read; it does not determine the cause by itself. Do not post logs containing secrets on public issues.
 
-## 15. Tránh “fix” bằng cách che lỗi
+## 15. Avoid “Fixing” by Hiding the Error
 
-Những lệnh sau **không sửa assertion**:
+The following commands **do not fix an assertion**:
 
 ```bash
 mvn -DskipTests clean verify
@@ -794,95 +794,95 @@ mvn -Dmaven.test.skip=true package
 mvn -fn verify
 ```
 
-- `skipTests` bỏ chạy test, không sửa code/test sai.
-- `maven.test.skip` còn có thể bỏ test compilation.
-- `-fn` có thể che exit failure khỏi CI.
-- Xóa test, tắt Enforcer, đổi expected mà không xem spec có thể gây lỗi nghiêm trọng.
-- Xóa `~/.m2/repository` hoặc thêm `-U` không sửa sai artifact GAV/JDK; còn có thể thay dependency resolution và che dấu nguyên nhân.
+- `skipTests` skips running tests, it does not fix broken code/tests.
+- `maven.test.skip` can also skip test compilation.
+- `-fn` can hide exit failures from CI.
+- Deleting tests, disabling Enforcer, or changing expected values without checking the spec can cause serious defects.
+- Deleting `~/.m2/repository` or adding `-U` does not fix wrong artifact GAVs/JDKs; it can also alter dependency resolution and mask the cause.
 
-Một sửa lỗi đúng cần chứng minh **giả thuyết → thay đổi tối thiểu → targeted test pass → full reactor pass**.
+A proper fix must demonstrate **hypothesis → minimal change → targeted test pass → full reactor pass**.
 
-## 16. Ticket chẩn đoán mẫu
+## 16. Sample Diagnostic Ticket
 
-**Tiêu đề:** `diagnostic-app — surefire:test (default-test) assertion sai`.
+**Title:** `diagnostic-app — surefire:test (default-test) wrong assertion`.
 
-**Build:** `mvn -B -ntp clean verify` từ root, JDK17, Maven3.9.
+**Build:** `mvn -B -ntp clean verify` from root, JDK17, Maven3.9.
 
 **Goal/module:** `maven-surefire-plugin:3.5.2:test (default-test) @ diagnostic-app`.
 
-**Bằng chứng:** `DiagnosticAppTest.reportsCorrectSum` expected 6, actual 5. Reactor: core SUCCESS, app FAILURE, runner/extra SKIPPED.
+**Evidence:** `DiagnosticAppTest.reportsCorrectSum` expected 6, actual 5. Reactor: core SUCCESS, app FAILURE, runner/extra SKIPPED.
 
-**Root cause:** Test expected value sai theo định nghĩa phép cộng; không phải Surefire/plugin hoặc Calculator implementation.
+**Root cause:** Wrong expected value in test per the definition of addition; not Surefire/plugin or the Calculator implementation.
 
 **Fix:** `assertEquals(5, Calculator.add(2,3))`.
 
-**Validation:** `mvn -pl :diagnostic-app -am test` và `mvn clean verify` đều pass, `APP_SUM=5` khi chạy Java.
+**Validation:** Both `mvn -pl :diagnostic-app -am test` and `mvn clean verify` pass, `APP_SUM=5` when running Java.
 
-Không đưa token/password vào ticket và không dùng log demo làm bằng chứng cho một run chưa thực thi.
+Do not include tokens/passwords in tickets and do not use demo logs as evidence for an unexecuted run.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1.** Dòng `maven-surefire-plugin:3.5.2:test (default-test) @ diagnostic-app` cho biết gì?
+**1.** What does the line `maven-surefire-plugin:3.5.2:test (default-test) @ diagnostic-app` tell you?
 
-**Đáp án:** Plugin/version, goal, execution ID và module. Phải đọc report mới biết test nào lỗi.
+**Answer:** Plugin/version, goal, execution ID, and module. You must read the report to know which test failed.
 
-**2.** `default-test` có nhất thiết được khai trong app POM?
+**2.** Does `default-test` have to be declared in the app POM?
 
-**Đáp án:** Không. Nó có thể đến từ lifecycle mapping của `jar` packaging.
+**Answer:** No. It can come from the lifecycle mapping of `jar` packaging.
 
-**3.** `runner SKIPPED` có nghĩa Runner.java sai?
+**3.** Does `runner SKIPPED` mean `Runner.java` is broken?
 
-**Đáp án:** Không. App upstream fail có thể khiến runner không được build.
+**Answer:** No. Upstream app failure can prevent runner from being built.
 
-**4.** Vì sao dùng `-fae` thay vì `-fn`?
+**4.** Why use `-fae` instead of `-fn`?
 
-**Đáp án:** `-fae` tiếp tục modules không bị ảnh hưởng và vẫn giữ build failure; `-fn` có thể che exit status lỗi.
+**Answer:** `-fae` continues unaffected modules while preserving build failure; `-fn` can mask the failure exit status.
 
-**5.** `-pl :diagnostic-app -am` có tác dụng gì?
+**5.** What does `-pl :diagnostic-app -am` do?
 
-**Đáp án:** Chọn app và build các reactor dependencies như core; tránh missing artifact do chọn thiếu upstream.
+**Answer:** Selects app and builds reactor dependencies such as core; avoids missing artifact errors caused by omitting upstream modules.
 
-**6.** `-rf :diagnostic-app` có tự build core không?
+**6.** Does `-rf :diagnostic-app` automatically build core?
 
-**Đáp án:** Không bảo đảm; nếu core chưa được install, lỗi dependency mới có thể xuất hiện.
+**Answer:** Not guaranteed; if core has not been installed, a new dependency error may occur.
 
-**7.** Trong demo nên sửa test hay Calculator?
+**7.** In the demo, should you fix the test or Calculator?
 
-**Đáp án:** Test; 2+3=5, implementation đúng.
+**Answer:** The test; 2+3=5, the implementation is correct.
 
-**8.** Surefire report nằm đâu?
+**8.** Where is the Surefire report located?
 
-**Đáp án:** Ở `target/surefire-reports` của từng module, ví dụ `app/target/surefire-reports`.
+**Answer:** In each module's `target/surefire-reports`, for example `app/target/surefire-reports`.
 
-**9.** Khi nào cần `help:effective-pom`?
+**9.** When is `help:effective-pom` needed?
 
-**Đáp án:** Khi cần xem cấu hình sau parent inheritance/profiles/pluginManagement và tìm nguồn execution.
+**Answer:** When you need to inspect configuration after parent inheritance/profiles/pluginManagement and trace an execution's origin.
 
-**10.** Vì sao phải chạy full reactor sau targeted fix?
+**10.** Why must you run the full reactor after a targeted fix?
 
-**Đáp án:** Để bảo đảm downstream modules và các quality gates khác vẫn pass.
+**Answer:** To ensure downstream modules and other quality gates still pass.
 
-## 18. Checklist khi gặp lỗi Maven trong dự án thật
+## 18. Checklist When Encountering Maven Errors in Real Projects
 
-- [ ] Biết commit, command, cwd, Maven/JDK và active profiles.
-- [ ] Xác định `FAILURE`/`SKIPPED` trong Reactor Summary.
-- [ ] Ghi plugin/version/goal, execution ID và project artifactId.
-- [ ] Đọc error message cụ thể, report đúng module và stack trace.
-- [ ] Phân biệt module báo failure với nơi root cause xuất hiện.
-- [ ] Kiểm parent/effective POM, `pluginManagement`, profiles và executions.
-- [ ] Kiểm dependency GAV, settings/mirror và upstream modules.
-- [ ] Dùng `-pl -am` khi cô lập branch có dependencies.
-- [ ] Cẩn thận với `-rf` nếu upstream chưa có artifact trong local repo.
-- [ ] Dùng `-fae` nếu muốn quan sát modules không bị ảnh hưởng.
-- [ ] Không dùng `-fn` hoặc `skipTests` để che failure.
-- [ ] Kiểm JDK/toolchain, locale, network và CI environment.
-- [ ] Không chia sẻ debug logs chứa secrets.
-- [ ] Sửa theo business spec, không chỉ để có `BUILD SUCCESS`.
-- [ ] Xác minh targeted test, full reactor và CI exit code.
+- [ ] Know commit, command, cwd, Maven/JDK, and active profiles.
+- [ ] Identify `FAILURE`/`SKIPPED` in the Reactor Summary.
+- [ ] Record plugin/version/goal, execution ID, and project artifactId.
+- [ ] Read the specific error message, report in the right module, and stack trace.
+- [ ] Distinguish the module reporting failure from where the root cause lies.
+- [ ] Check parent/effective POM, `pluginManagement`, profiles, and executions.
+- [ ] Check dependency GAVs, settings/mirrors, and upstream modules.
+- [ ] Use `-pl -am` when isolating a branch with dependencies.
+- [ ] Be careful with `-rf` if upstream artifacts are not yet in the local repo.
+- [ ] Use `-fae` if you want to observe unaffected modules.
+- [ ] Do not use `-fn` or `skipTests` to hide failures.
+- [ ] Check JDK/toolchain, locale, network, and CI environment.
+- [ ] Do not share debug logs containing secrets.
+- [ ] Fix according to the business spec, not just to get `BUILD SUCCESS`.
+- [ ] Verify targeted tests, full reactor, and CI exit code.
 
-**Kết luận:** Maven hiển thị **goal và execution ID** để chỉ ra điểm build thất bại, nhưng **root cause** phải xác nhận qua test reports, compiler diagnostics, dependency resolution hoặc stack trace của đúng module. Biết dùng `-pl`, `-am`, `-rf`, `-fae` và effective POM giúp điều tra nhanh mà không tạo lỗi giả; chẩn đoán chỉ hoàn thành khi nguyên nhân đã sửa và **full reactor được kiểm chứng lại**.
+**Conclusion:** Maven displays the **goal and execution ID** to pinpoint where the build failed, but the **root cause** must be confirmed through test reports, compiler diagnostics, dependency resolution, or the stack trace of the right module. Knowing how to use `-pl`, `-am`, `-rf`, `-fae`, and effective POM speeds up investigation without introducing false errors; troubleshooting is only complete once the cause is fixed and **the full reactor is re-verified**.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven — Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
@@ -895,4 +895,4 @@ Không đưa token/password vào ticket và không dùng log demo làm bằng ch
 - [Maven Failsafe Plugin](https://maven.apache.org/surefire/maven-failsafe-plugin/)
 - [Maven Enforcer Rule — Require Java Version](https://maven.apache.org/enforcer/enforcer-rules/requireJavaVersion.html)
 
-*Dự án demo dùng Java17, Maven3.9.x, JUnit Jupiter5.11.4, Compiler Plugin3.13.0, Surefire3.5.2, Resources3.3.1 và JAR3.4.2. Test `DiagnosticAppTest` được cố ý viết sai để người học tự tái hiện; các đoạn log và stdout là kết quả dự kiến từ cấu hình, chưa được chạy build độc lập khi biên soạn bài.*
+*The demo project uses Java 17, Maven 3.9.x, JUnit Jupiter 5.11.4, Compiler Plugin 3.13.0, Surefire 3.5.2, Resources 3.3.1, and JAR 3.4.2. The `DiagnosticAppTest` test is intentionally written incorrectly for learners to reproduce; the log snippets and stdout are expected results from the configuration, not from an independent build run executed when authoring this guide.*

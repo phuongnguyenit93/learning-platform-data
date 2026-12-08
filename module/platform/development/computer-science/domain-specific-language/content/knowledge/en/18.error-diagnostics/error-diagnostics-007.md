@@ -1,202 +1,202 @@
-# Gợi ý sửa lỗi
+# Fix Suggestions
 
-## 1. Gợi ý sửa lỗi là gì?
+## 1. What are diagnostic repair suggestions?
 
-Trong một ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL), trình phân tích cú pháp, bộ kiểm tra ngữ nghĩa hoặc runtime có thể phát hiện một vấn đề trong chương trình. **Gợi ý sửa lỗi (diagnostic repair suggestion)** là đề xuất cụ thể giúp người viết hiểu cách khắc phục vấn đề đó.
+In a Domain-Specific Language (DSL), the parser, semantic checker, or runtime can detect a problem in a program. A **diagnostic repair suggestion** is a concrete proposal helping the author understand how to resolve that issue.
 
-Ví dụ, người dùng viết:
+For example, suppose a user writes:
 
 ~~~text
 discount 10 precent
 ~~~
 
-Parser hoặc bộ kiểm tra tên có thể phát hiện từ precent không phải đơn vị hợp lệ. Một diagnostic chỉ thông báo:
+The parser or name checker can detect that `precent` is not a valid unit. A diagnostic stating only:
 
 ~~~text
 Unknown unit: precent
 ~~~
 
-cho biết điều gì sai. Một gợi ý hữu ích hơn có thể là:
+tells what is wrong. A more helpful suggestion is:
 
 ~~~text
 Unknown unit "precent". Did you mean "percent"?
 ~~~
 
-Nếu công cụ biết chính xác vị trí và cách thay thế, nó có thể cung cấp một thao tác sửa:
+If the tool knows the exact location and replacement, it can offer an edit operation:
 
 ~~~text
 discount 10 percent
 ~~~
 
-Gợi ý sửa lỗi giúp người dùng đi từ việc nhận biết vấn đề đến hành động khắc phục. Trong IDE, đề xuất có thể xuất hiện dưới dạng quick fix, code action, nút sửa lỗi hoặc danh sách lựa chọn. Trong CLI, nó có thể được hiển thị dưới dạng dòng lệnh, đoạn mã thay thế hoặc patch.
+Fix suggestions bridge the gap from spotting an issue to resolving it. In an IDE, proposals appear as quick fixes, code actions, fix buttons, or option menus. In a CLI, they can be displayed as command flags, replacement snippets, or patches.
 
-Một hệ thống tốt cần phân biệt:
+A well-designed system distinguishes:
 
-- **Diagnostic:** mô tả vấn đề được phát hiện.
-- **Suggestion:** đưa ra một hoặc nhiều cách có thể giải quyết vấn đề.
-- **Text edit:** thay đổi cụ thể trên văn bản nguồn.
-- **Code action:** thao tác mà người dùng có thể chọn, có thể chứa một hoặc nhiều text edit hoặc hành động khác.
-- **Refactoring:** thay đổi cấu trúc chương trình nhằm cải thiện thiết kế, thường không nhằm sửa một diagnostic cụ thể.
+- **Diagnostic:** describes the detected issue.
+- **Suggestion:** proposes one or more ways to resolve the issue.
+- **Text edit:** a concrete modification to source text.
+- **Code action:** a user-selectable operation that may contain one or more text edits or other actions.
+- **Refactoring:** structural program changes to improve design, typically not aimed at fixing a specific diagnostic.
 
-Một diagnostic có thể không có gợi ý nếu công cụ không đủ thông tin để đề xuất an toàn. Ngược lại, một code action có thể được cung cấp theo ngữ cảnh dù không có lỗi, chẳng hạn tạo khai báo hoặc chuyển đổi cấu trúc.
+A diagnostic may lack a suggestion if the tool does not have enough information to propose a safe repair. Conversely, a code action can be offered contextually even without an error, such as generating a declaration or converting syntax.
 
-## 2. Diagnostic tốt là nền tảng của gợi ý sửa lỗi
+## 2. Good diagnostics are the foundation of fix suggestions
 
-Không thể tạo gợi ý đáng tin cậy nếu diagnostic không xác định rõ vấn đề và vị trí nguồn.
+Reliable suggestions cannot be built if the diagnostic fails to pinpoint the issue and source location.
 
-Một diagnostic thường có:
+A diagnostic typically includes:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Code | Mã lỗi ổn định để máy và công cụ nhận diện | DSL_UNKNOWN_UNIT |
-| Severity | Mức độ nghiêm trọng | Error, Warning, Information |
-| Message | Giải thích ngắn gọn | Unknown unit "precent" |
-| Primary range | Vị trí chính của vấn đề | Từ ký tự đầu đến cuối từ precent |
-| Related information | Vị trí liên quan | Nơi khai báo unit hợp lệ |
-| Expected / actual | Giá trị mong đợi và giá trị gặp phải | percent / precent |
-| Tags | Nhãn bổ sung | Deprecated, unnecessary |
-| Data | Thông tin nội bộ phục vụ code action | SymbolId hoặc loại lỗi |
+| Code | Stable error identifier for machines and tools | `DSL_UNKNOWN_UNIT` |
+| Severity | Level of seriousness | `Error`, `Warning`, `Information` |
+| Message | Concise explanation | `Unknown unit "precent"` |
+| Primary range | Main span of the problem | From first to last character of `precent` |
+| Related information | Related locations | Where valid units are declared |
+| Expected / actual | Expected vs. encountered values | `percent` / `precent` |
+| Tags | Additional tags | `Deprecated`, `Unnecessary` |
+| Data | Internal metadata for code actions | `SymbolId` or error kind |
 
-Diagnostic nên chỉ ra phần nguồn liên quan trực tiếp. Nếu cả dòng có lỗi nhưng chỉ một identifier sai, hãy đánh dấu identifier đó thay vì tô sáng cả file.
+Diagnostics should point directly to the relevant slice. If only one identifier on a line is wrong, highlight that identifier rather than the whole file.
 
-### 2.1 Mã lỗi ổn định
+### 2.1 Stable error codes
 
-Không nên dùng toàn bộ câu thông báo làm định danh lỗi. Nội dung message có thể được biên tập hoặc dịch sang ngôn ngữ khác. Mã lỗi ổn định cho phép:
+Do not use the full message sentence as an error identifier. Message text may be edited or translated into other languages. Stable error codes allow:
 
-- Quick fix tìm đúng loại diagnostic.
-- IDE nhóm và lọc lỗi.
-- Tài liệu tham chiếu đến quy tắc cụ thể.
-- Test xác nhận loại lỗi mà không phụ thuộc câu chữ.
-- Chính sách suppress hoặc cấu hình severity theo mã.
+- Quick fixes to match the exact diagnostic kind.
+- IDEs to group and filter errors.
+- Documentation to link to specific rules.
+- Tests to assert error kinds without coupling to wording.
+- Suppression policies or per-code severity overrides.
 
-Ví dụ:
+Example:
 
 ~~~text
 code = DSL_UNKNOWN_IDENTIFIER
 message = Unknown identifier "custmer"
 ~~~
 
-### 2.2 Vị trí nguồn chính xác
+### 2.2 Accurate source locations
 
-Một gợi ý sửa cần biết đoạn văn bản nào được thay đổi. Source range thường có vị trí bắt đầu và kết thúc:
+A fix suggestion must know which slice of text is being replaced. Source ranges typically have start and end positions:
 
 ~~~text
 start = line 4, column 18
 end   = line 4, column 25
 ~~~
 
-Cần thống nhất cách đếm cột. Một số giao thức dùng UTF-16 code units, trong khi thư viện khác dùng byte offset hoặc Unicode code point. Nếu lexer, parser, editor và code action dùng quy ước khác nhau, thao tác sửa có thể thay nhầm ký tự, nhất là với văn bản Unicode.
+Column counting conventions must align. Some protocols use UTF-16 code units, whereas other libraries use byte offsets or Unicode code points. If lexer, parser, editor, and code actions disagree on conventions, edits can corrupt characters—especially in Unicode text.
 
 ### 2.3 Related information
 
-Một diagnostic có thể liên quan đến nhiều vị trí. Ví dụ, khai báo trùng tên nên chỉ ra cả khai báo hiện tại và khai báo trước:
+A diagnostic can reference multiple locations. For instance, a duplicate declaration should point to both the current declaration and the earlier one:
 
 ~~~text
 Duplicate declaration "taxRate".
 The previous declaration is at config.dsl:3:5.
 ~~~
 
-Related information giúp người dùng hiểu nguồn gốc xung đột và tạo gợi ý đổi tên phù hợp.
+Related information helps users understand the source of the conflict and enables appropriate rename suggestions.
 
-## 3. Phân loại gợi ý sửa lỗi
+## 3. Categories of fix suggestions
 
-Không phải mọi gợi ý đều giống nhau. Việc phân loại giúp công cụ chọn cách trình bày và mức tự động hóa phù hợp.
+Not all suggestions behave alike. Categorizing them helps tools pick suitable presentation and automation levels.
 
-### 3.1 Sửa lỗi cú pháp
+### 3.1 Syntax fixes
 
-Ví dụ:
+Example:
 
 ~~~text
 if customer.active
   approve()
 ~~~
 
-Nếu grammar yêu cầu từ khóa then:
+If the grammar requires the `then` keyword:
 
 ~~~text
 if customer.active then
   approve()
 ~~~
 
-Gợi ý có thể chèn token còn thiếu tại vị trí parser mong đợi.
+The suggestion can insert the missing token where the parser expected it.
 
-### 3.2 Sửa tên hoặc symbol
+### 3.2 Name or symbol fixes
 
-Ví dụ:
+Example:
 
 ~~~text
 apply_discount(order.totl)
 ~~~
 
-Nếu có thuộc tính order.total tương tự và đúng kiểu, công cụ có thể đề xuất thay totl bằng total.
+If a similar property `order.total` exists with a compatible type, the tool can propose replacing `totl` with `total`.
 
-### 3.3 Sửa kiểu dữ liệu
+### 3.3 Data type fixes
 
-Ví dụ:
+Example:
 
 ~~~text
 timeout = "30"
 ~~~
 
-Nếu timeout yêu cầu Duration, gợi ý có thể chuyển thành:
+If `timeout` requires `Duration`, the suggestion can convert it to:
 
 ~~~text
 timeout = 30 seconds
 ~~~
 
-Không phải lúc nào cũng có một phép chuyển đổi an toàn. Nếu chuỗi có thể chứa định dạng phức tạp hoặc giá trị không rõ, công cụ nên giải thích kiểu mong đợi thay vì tự tạo một phép chuyển đổi có thể sai.
+A safe conversion is not always available. If a string can hold complex formats or ambiguous values, the tool should explain the expected type rather than fabricating a potentially wrong conversion.
 
-### 3.4 Sửa tham số và chữ ký hàm
+### 3.4 Parameter and function signature fixes
 
-Ví dụ:
+Example:
 
 ~~~text
 send_email(customer.email, true, "urgent", 10)
 ~~~
 
-Nếu hàm chỉ nhận ba tham số, gợi ý có thể chỉ ra đối số thừa hoặc đề xuất hàm khác. Việc tự xóa đối số chỉ an toàn khi công cụ biết chắc đối số đó không cần thiết và không có tác dụng phụ.
+If the function accepts only three parameters, the suggestion can flag the extra argument or propose another overload/function. Auto-deleting an argument is safe only when the tool knows with certainty the argument is unneeded and side-effect free.
 
-### 3.5 Sửa phạm vi và import
+### 3.5 Scope and import fixes
 
-Ví dụ:
+Example:
 
 ~~~text
 use calculate_tax(order)
 ~~~
 
-Nếu calculate_tax tồn tại trong module khác, code action có thể đề xuất thêm import tương ứng. Nhưng nếu có nhiều symbol cùng tên, công cụ cần hiển thị các lựa chọn thay vì tự chọn một.
+If `calculate_tax` exists in another module, a code action can propose adding the corresponding import. However, if multiple symbols share the name, the tool must display the choices rather than silently picking one.
 
-### 3.6 Sửa giá trị cấu hình
+### 3.6 Configuration value fixes
 
-Ví dụ:
+Example:
 
 ~~~text
 retry_count = -3
 ~~~
 
-Nếu miền yêu cầu số lần thử không âm, công cụ có thể đề xuất giá trị hợp lệ gần nhất hoặc đưa ra tài liệu về giới hạn. Không nên tự thay -3 thành 0 nếu chưa biết ý định của người dùng.
+If the domain requires a non-negative retry count, the tool can suggest the nearest valid value or link to documentation on limits. Do not automatically change `-3` to `0` without knowing the user's intent.
 
-### 3.7 Sửa lỗi null và dữ liệu tùy chọn
+### 3.7 Null and optional data fixes
 
-Ví dụ:
+Example:
 
 ~~~text
 print(customer.address.city)
 ~~~
 
-Nếu address có kiểu nullable, gợi ý có thể là kiểm tra null hoặc dùng safe navigation:
+If `address` is nullable, suggestions might include a null check or safe navigation:
 
 ~~~text
 print(customer.address?.city)
 ~~~
 
-Hai cách có ngữ nghĩa khác nhau. Kiểm tra null có thể yêu cầu một nhánh xử lý; safe navigation lan truyền null. Công cụ nên cung cấp lựa chọn và giải thích ảnh hưởng, thay vì giả định hai cách tương đương.
+Both options have different semantics. A null check can require a fallback branch; safe navigation propagates null. Tools should present choices and explain their effects instead of treating them as equivalent.
 
-## 4. Mô hình dữ liệu cho diagnostic và code action
+## 4. Data model for diagnostics and code actions
 
-Một kiến trúc rõ ràng tách diagnostic khỏi các đề xuất sửa.
+A clean architecture separates diagnostics from repair proposals.
 
-Ví dụ mô hình Java:
+Example Java model:
 
 ~~~java
 record SourceRange(
@@ -230,125 +230,125 @@ record CodeAction(
 ) {}
 ~~~
 
-Đây là mô hình tối giản để minh họa. Hệ thống thực tế thường cần thêm URI của tài liệu, phiên bản tài liệu, related information, diagnostic association, command, workspace edit và metadata.
+This is a minimal illustrative model. Production systems typically add document URI, document version, related information, diagnostic association, commands, workspace edits, and metadata.
 
-### 4.1 Một diagnostic có nhiều code action
+### 4.1 One diagnostic with multiple code actions
 
-Ví dụ, tên không được định nghĩa có thể có các lựa chọn:
+For example, an undefined name may offer several choices:
 
-- Đổi thành symbol gần giống nhất.
-- Thêm import cho symbol phù hợp.
-- Tạo khai báo mới.
-- Đổi tên một khai báo khác để giải quyết shadowing.
+- Rename to the closest matching symbol.
+- Add an import for a matching symbol.
+- Create a new declaration.
+- Rename another declaration to resolve shadowing.
 
-Không nên gộp mọi lựa chọn vào một edit duy nhất. Người dùng cần nhìn thấy ý nghĩa của từng hành động.
+Do not bundle multiple alternatives into one edit. Users need to see the intent of each action clearly.
 
-### 4.2 Một code action có nhiều text edit
+### 4.2 One code action with multiple text edits
 
-Một thao tác có thể cần sửa nhiều vị trí:
+A single action may require modifying multiple locations:
 
-- Đổi tên symbol tại mọi nơi tham chiếu.
-- Thêm import ở đầu file và thay tên sử dụng.
-- Thêm dấu ngoặc quanh một biểu thức và sửa vị trí liên quan.
-- Cập nhật khai báo cùng các điểm sử dụng.
+- Renaming a symbol at all reference sites.
+- Adding an import at the top of the file and updating the call site.
+- Wrapping an expression in parentheses and adjusting related spots.
+- Updating a declaration alongside its usage sites.
 
-Các edit cần được áp dụng như một thay đổi nhất quán. Nếu một edit thất bại do tài liệu đã thay đổi, không nên để một nửa thao tác được áp dụng.
+Edits must be applied atomically as one consistent change. If one edit fails because the document changed, never leave the file half-updated.
 
-### 4.3 Diagnostic không bắt buộc có code action
+### 4.3 Diagnostics do not require code actions
 
-Một lỗi có thể cần người dùng quyết định về nghiệp vụ. Ví dụ, hai rule xung đột không thể tự sửa nếu công cụ không biết rule nào quan trọng hơn. Khi đó, diagnostic rõ ràng và related information có giá trị hơn một quick fix đoán mò.
+An error may require a user's business decision. For example, two conflicting rules cannot be auto-fixed if the tool does not know which rule takes priority. In such cases, a clear diagnostic with related information is far more valuable than a speculative quick fix.
 
-## 5. Sinh gợi ý từ các loại lỗi khác nhau
+## 5. Generating suggestions from different error sources
 
-Nguồn phát hiện lỗi ảnh hưởng đến cách tạo đề xuất.
+Where an error is detected shapes how proposals are generated.
 
-### 5.1 Parser diagnostic
+### 5.1 Parser diagnostics
 
-Parser biết:
+The parser knows:
 
-- Token vừa gặp.
-- Token hoặc production đang mong đợi.
-- Vị trí parser bị dừng.
-- Các nhánh grammar có thể áp dụng.
+- The token just encountered.
+- The expected token or production.
+- Where the parser stopped.
+- Applicable grammar branches.
 
-Từ đó, parser có thể đề xuất:
+From this, the parser can propose:
 
-- Chèn token bị thiếu.
-- Xóa token thừa.
-- Thay token sai bằng token mong đợi.
-- Thêm dấu đóng ngoặc hoặc dấu kết thúc.
+- Inserting a missing token.
+- Removing an extra token.
+- Replacing a wrong token with an expected one.
+- Adding a closing parenthesis or terminator.
 
-Ví dụ:
+Example:
 
 ~~~text
 discount 10 percent
 ~~~
 
-Nếu thiếu dấu kết thúc theo grammar:
+If a terminator is missing per the grammar:
 
 ~~~text
 discount 10 percent;
 ~~~
 
-Parser có thể tạo insertion edit tại vị trí sau percent.
+The parser can construct an insertion edit right after `percent`.
 
-### 5.2 Name resolution diagnostic
+### 5.2 Name resolution diagnostics
 
-Name resolver biết symbol nào tồn tại trong scope và module hiện tại. Nó có thể đề xuất:
+The name resolver knows which symbols exist in the current scope and modules. It can suggest:
 
-- Tên gần giống.
-- Import còn thiếu.
-- Tạo khai báo.
-- Dùng tên đã được phân giải trong scope.
+- Similarly spelled names.
+- Missing imports.
+- Creating declarations.
+- Using an already resolved in-scope name.
 
-Gợi ý tên gần giống nên dựa trên symbol có thể truy cập và đúng ngữ cảnh, không chỉ so sánh chuỗi trên toàn bộ dự án.
+Near-match name suggestions should draw from accessible, context-valid symbols rather than blind string matching across the entire project.
 
-### 5.3 Type checking diagnostic
+### 5.3 Type checking diagnostics
 
-Type checker biết kiểu thực tế và kiểu mong đợi. Nó có thể đề xuất:
+The type checker knows both actual and expected types. It can suggest:
 
-- Chuyển đổi kiểu tường minh.
-- Dùng thuộc tính hoặc hàm trả về kiểu phù hợp.
-- Thêm kiểm tra null.
-- Điều chỉnh literal hoặc đơn vị.
-- Chọn overload phù hợp.
+- Explicit type conversion.
+- Using a property or function returning a compatible type.
+- Adding a null check.
+- Adjusting a literal or unit.
+- Selecting an appropriate overload.
 
-Ví dụ:
+Example:
 
 ~~~text
 price + duration
 ~~~
 
-Nếu price có kiểu Money và duration có kiểu Duration, phép cộng có thể không hợp lệ. Không nên đề xuất ép Duration thành Money vì không có phép chuyển đổi hợp lý. Gợi ý nên chỉ ra hai kiểu không tương thích và hướng người dùng đến biểu thức đúng theo mục đích.
+If `price` is `Money` and `duration` is `Duration`, addition is invalid. Do not suggest casting `Duration` to `Money` because no sensible conversion exists. The suggestion should explain the type incompatibility and guide the user toward the intended expression.
 
-### 5.4 Domain validation diagnostic
+### 5.4 Domain validation diagnostics
 
-Bộ kiểm tra miền biết các ràng buộc như số lượng phải dương, ngày kết thúc không trước ngày bắt đầu hoặc tỷ lệ nằm trong một khoảng.
+The domain checker knows constraints such as positive quantities, end dates not preceding start dates, or bounded rates.
 
-Ví dụ:
+Example:
 
 ~~~text
 discount = 150 percent
 ~~~
 
-Nếu miền giới hạn giảm giá trong khoảng 0 đến 100%, công cụ có thể đề xuất giới hạn hợp lệ. Nhưng nếu có nhiều giá trị hợp lệ, không nên tự chọn một giá trị mà không có cơ sở.
+If the domain caps discounts between 0 and 100%, the tool can state the allowed limit. However, when many valid values exist, it should not pick one arbitrarily without basis.
 
-### 5.5 Runtime diagnostic
+### 5.5 Runtime diagnostics
 
-Runtime có thể phát hiện dữ liệu thực tế không đáp ứng điều kiện:
+The runtime can detect that live data fails conditions:
 
-- Thuộc tính bắt buộc bị thiếu.
-- Giá trị vượt giới hạn tại thời điểm chạy.
-- Dịch vụ không khả dụng.
-- Quyền thực thi bị từ chối.
+- Missing required property.
+- Out-of-bounds value at execution time.
+- Service unavailable.
+- Execution permission denied.
 
-Các lỗi này thường không thể sửa bằng cách thay văn bản DSL. Gợi ý có thể hướng người dùng đến trường dữ liệu, cấu hình hoặc quyền cần cập nhật. Không nên đề xuất sửa source nếu nguyên nhân nằm ở dữ liệu runtime.
+These errors usually cannot be repaired by editing DSL text. Suggestions can point users to the data field, configuration, or permission needing updates. Avoid proposing source edits when the root cause lies in runtime data.
 
-## 6. Gợi ý sửa lỗi từ parser
+## 6. Fix suggestions from the parser
 
-Parser thường có thể tạo một số loại edit cơ bản.
+Parsers can typically generate several basic kinds of edits.
 
-### 6.1 Chèn token bị thiếu
+### 6.1 Inserting a missing token
 
 Input:
 
@@ -357,18 +357,18 @@ let total = 10
 print(total)
 ~~~
 
-Nếu DSL yêu cầu dấu chấm phẩy:
+If the DSL requires semicolons:
 
 ~~~text
 let total = 10;
 print(total);
 ~~~
 
-Diagnostic có thể chỉ vị trí parser mong đợi SEMICOLON. Code action chèn dấu đó tại cuối câu lệnh.
+Diagnostics can point where the parser expected `SEMICOLON`. A code action inserts the semicolon at statement end.
 
-Chỉ nên tự động chèn khi vị trí được xác định rõ. Nếu có nhiều cách đặt token hoặc việc chèn làm thay đổi cách parse, hãy đưa ra gợi ý có thể xem trước.
+Auto-insert only when the spot is unambiguous. If multiple placements exist or insertion alters how code parses, offer a previewable suggestion.
 
-### 6.2 Xóa token thừa
+### 6.2 Deleting an extraneous token
 
 Input:
 
@@ -376,11 +376,11 @@ Input:
 print(total)); 
 ~~~
 
-Nếu dấu đóng ngoặc thứ hai không khớp, parser có thể đề xuất xóa token thừa.
+If the second closing parenthesis is unmatched, the parser can propose deleting the extra token.
 
-Trước khi xóa, cần xem token có thể thuộc cấu trúc bên ngoài hay không. Trong trường hợp lồng nhiều block, xóa nhầm dấu đóng có thể làm hỏng phần còn lại.
+Before deleting, verify whether the token could belong to an enclosing construct. With deeply nested blocks, deleting the wrong delimiter can break the rest of the file.
 
-### 6.3 Thay token không hợp lệ
+### 6.3 Replacing an invalid token
 
 Input:
 
@@ -388,11 +388,11 @@ Input:
 if customer.active ture
 ~~~
 
-Nếu parser hoặc validator nhận diện ture là literal gần giống true, có thể đề xuất thay từ đó.
+If the parser or validator recognizes `ture` as close to the literal `true`, it can propose replacing that word.
 
-Sửa token bằng cách thay thế một range nhỏ thường an toàn hơn việc viết lại cả câu lệnh.
+Fixing a token via a small localized replacement is usually safer than rewriting the whole statement.
 
-### 6.4 Thêm dấu ngoặc hoặc dấu phân cách
+### 6.4 Adding brackets or delimiters
 
 Input:
 
@@ -400,58 +400,58 @@ Input:
 calculate(a, b
 ~~~
 
-Parser có thể đề xuất thêm dấu đóng ngoặc tại vị trí phù hợp. Nếu thiếu cả dấu ngoặc lẫn dấu chấm phẩy, có thể có nhiều cách sửa; công cụ nên trình bày một hoặc nhiều code action có giải thích.
+The parser can propose inserting a closing parenthesis at the appropriate spot. If both a parenthesis and a semicolon are missing, multiple repairs may exist; the tool should present one or more explained code actions.
 
-## 7. Gợi ý tên gần giống
+## 7. Near-match name suggestions
 
-Một lỗi phổ biến trong DSL là viết sai identifier, tên thuộc tính, enum hoặc hàm.
+A common mistake in DSLs is misspelling an identifier, property, enum, or function name.
 
-Ví dụ:
+Example:
 
 ~~~text
 customer.emali
 ~~~
 
-Trong scope hiện tại có thuộc tính email. Công cụ có thể đề xuất thay emali bằng email.
+The current scope has property `email`. The tool can propose replacing `emali` with `email`.
 
-### 7.1 Khoảng cách chỉnh sửa
+### 7.1 Edit distance
 
-Một cách đơn giản để tìm tên gần giống là Levenshtein distance. Khoảng cách này đếm số phép chèn, xóa hoặc thay ký tự tối thiểu để biến một chuỗi thành chuỗi khác.
+A simple way to find similar names is Levenshtein distance, which counts the minimum insertions, deletions, or substitutions needed to transform one string into another.
 
-Ví dụ:
+Example:
 
 ~~~text
 emali -> email
 ~~~
 
-Có thể tính điểm gần giống dựa trên:
+Similarity scoring can weigh:
 
-- Khoảng cách chỉnh sửa tuyệt đối.
-- Độ dài tên.
-- Tiền tố hoặc hậu tố chung.
-- Cách viết hoa và dấu gạch dưới.
-- Trọng số cho lỗi đảo hai ký tự liền nhau.
+- Absolute edit distance.
+- Name length.
+- Shared prefix or suffix.
+- Casing and underscores.
+- Transposition weight for swapped adjacent characters.
 
-Khoảng cách chuỗi chỉ là một tín hiệu. Nó không chứng minh hai symbol có cùng ý nghĩa.
+String distance is only a heuristic signal. It does not prove two symbols carry the same meaning.
 
-### 7.2 Lọc theo scope và kiểu
+### 7.2 Filtering by scope and type
 
-Giả sử có hai symbol gần giống:
+Suppose two similarly named symbols exist:
 
-- customer.email: String
-- customer.emailVerified: Boolean
+- `customer.email: String`
+- `customer.emailVerified: Boolean`
 
-Nếu ngữ cảnh yêu cầu Boolean, emailVerified có thể phù hợp hơn dù khoảng cách ký tự lớn hơn. Vì vậy, xếp hạng cần kết hợp:
+If the context requires a `Boolean`, `emailVerified` may be the better match despite a larger character distance. Ranking should therefore combine:
 
-1. Symbol có nhìn thấy trong scope hiện tại không?
-2. Symbol có thể truy cập theo quyền không?
-3. Kiểu của symbol có tương thích với ngữ cảnh không?
-4. Symbol có cùng loại vai trò với tên sai không?
-5. Tên có gần giống về mặt văn bản không?
+1. Is the symbol visible in the current scope?
+2. Is the symbol accessible under visibility permissions?
+3. Is the symbol's type compatible with the context?
+4. Does the symbol play the same kind of role as the misspelled name?
+5. How textually similar is the name?
 
-### 7.3 Khi có nhiều ứng viên
+### 7.3 When multiple candidates exist
 
-Nếu hai tên có điểm tương đương, nên hiển thị lựa chọn:
+If two names score comparably, present the options:
 
 ~~~text
 Unknown identifier "status".
@@ -460,154 +460,154 @@ Possible matches:
   order.status
 ~~~
 
-Không nên tự chọn một symbol khi ngữ cảnh không phân biệt được.
+Do not silently pick one symbol when context cannot disambiguate.
 
-## 8. Gợi ý chuyển đổi kiểu
+## 8. Type conversion suggestions
 
-Type checker có thể tạo gợi ý khi kiểu thực tế không tương thích với kiểu mong đợi.
+The type checker can generate suggestions when the actual type conflicts with the expected type.
 
-### 8.1 Chuyển đổi an toàn
+### 8.1 Safe conversions
 
-Ví dụ, một kiểu Integer có thể được mở rộng sang Decimal nếu DSL định nghĩa phép chuyển đổi không mất thông tin:
+For instance, an `Integer` may widen to `Decimal` if the DSL defines a lossless conversion:
 
 ~~~text
 let amount: Decimal = 10
 ~~~
 
-Nếu chuyển đổi tự động được hệ kiểu cho phép, không cần quick fix. Nếu DSL yêu cầu tường minh, code action có thể thêm cast hoặc constructor:
+If the type system allows implicit widening, no quick fix is needed. If the DSL requires explicit conversion, a code action can insert a cast or constructor:
 
 ~~~text
 let amount: Decimal = decimal(10)
 ~~~
 
-### 8.2 Chuyển đổi có mất thông tin
+### 8.2 Lossy conversions
 
-Chuyển Decimal sang Integer có thể làm mất phần thập phân. Không nên tự đề xuất phép ép kiểu nếu chưa biết quy tắc làm tròn mong muốn.
+Converting `Decimal` to `Integer` can drop fractional digits. Never auto-propose a plain cast without knowing the desired rounding rule.
 
-Có thể đưa ra các lựa chọn:
+Options can be presented:
 
-- Làm tròn gần nhất.
-- Làm tròn xuống.
-- Làm tròn lên.
-- Từ chối chuyển đổi và yêu cầu xử lý riêng.
+- Round to nearest.
+- Round down (floor).
+- Round up (ceiling).
+- Reject conversion and require explicit handling.
 
-### 8.3 Chuyển đổi đơn vị
+### 8.3 Unit conversions
 
-Ví dụ:
+Example:
 
 ~~~text
 timeout = 30
 ~~~
 
-Nếu timeout yêu cầu Duration, có thể đề xuất:
+If `timeout` requires `Duration`, the tool might suggest:
 
 ~~~text
 timeout = 30 seconds
 ~~~
 
-Nhưng nếu không biết đơn vị người dùng định dùng, công cụ không nên tự gán seconds. Có thể đề xuất các lựa chọn dựa trên cấu hình miền hoặc hiển thị thông báo kiểu mong đợi.
+Yet if the intended unit is unknown, the tool should not blindly assume `seconds`. It can offer choices based on domain conventions or show a message explaining the expected type.
 
 ### 8.4 Nullability
 
-Nếu giá trị có kiểu String? được truyền vào tham số String, gợi ý có thể:
+If a `String?` value is passed to a `String` parameter, suggestions might include:
 
-- Kiểm tra null trước khi gọi.
-- Dùng giá trị mặc định.
-- Dùng safe navigation nếu kết quả cũng được phép nullable.
-- Thay API nhận kiểu không nullable bằng API phù hợp nếu có.
+- Checking for null before the call.
+- Supplying a default value.
+- Using safe navigation if the result may also be nullable.
+- Switching to a nullable-aware API if one exists.
 
-Các lựa chọn có ngữ nghĩa khác nhau và cần được trình bày riêng.
+Each choice carries different semantics and must be presented distinctly.
 
-## 9. Gợi ý import và phạm vi
+## 9. Import and scope suggestions
 
-Khi identifier tồn tại trong module khác nhưng chưa được import, compiler có thể đề xuất thêm import.
+When an identifier exists in another module yet has not been imported, the compiler can propose adding an import.
 
-Ví dụ:
+Example:
 
 ~~~text
 use calculate_tax(order)
 ~~~
 
-Symbol calculate_tax tồn tại trong module finance.tax. Code action:
+Symbol `calculate_tax` lives in module `finance.tax`. Code action:
 
 ~~~text
 import finance.tax.calculate_tax
 ~~~
 
-Sau đó lời gọi có thể được phân giải.
+Once added, the call resolves cleanly.
 
-### 9.1 Nhiều symbol cùng tên
+### 9.1 Multiple symbols with the same name
 
-Nếu có nhiều module cung cấp calculate_tax, công cụ nên đưa ra lựa chọn có tên module và chữ ký. Không nên tự chọn module đầu tiên trong kết quả tìm kiếm.
+If multiple modules provide `calculate_tax`, the tool should present choices showing module names and signatures. Never pick the first search result automatically.
 
-### 9.2 Alias import
+### 9.2 Aliased imports
 
-Nếu tên bị xung đột, có thể đề xuất alias:
+If names collide, an alias can be proposed:
 
 ~~~text
 import finance.tax.calculate_tax as calculate_vat
 ~~~
 
-Việc thay đổi tên sử dụng cần được thực hiện nhất quán trong phạm vi thích hợp.
+Updating the usage sites must be applied consistently across the appropriate scope.
 
-### 9.3 Kiểm tra visibility
+### 9.3 Visibility checks
 
-Một symbol có thể tồn tại nhưng không public hoặc không được phép truy cập từ module hiện tại. Không nên đề xuất import một symbol không thể truy cập như thể nó là một cách sửa hợp lệ.
+A symbol may exist yet be private or inaccessible from the current module. Do not suggest importing an inaccessible symbol as if it were a valid fix.
 
-## 10. Gợi ý sửa lỗi trong IDE
+## 10. Fix suggestions in IDEs
 
-Trong IDE, gợi ý thường xuất hiện dưới dạng quick fix hoặc code action.
+In IDEs, suggestions typically appear as quick fixes or code actions.
 
-Một quy trình phổ biến:
+A common flow:
 
-1. Người dùng đặt con trỏ hoặc mở danh sách lỗi.
-2. IDE yêu cầu code action tại range hiện tại.
-3. Language server nhận diagnostic và context tài liệu.
-4. Server tạo danh sách hành động phù hợp.
-5. IDE hiển thị tiêu đề, loại hành động và có thể cả preview.
-6. Người dùng chọn một hành động.
-7. IDE áp dụng workspace edit.
-8. Tài liệu được phân tích lại và diagnostic được cập nhật.
+1. User places the cursor or opens the diagnostics list.
+2. IDE requests code actions at the active range.
+3. Language server receives the diagnostic and document context.
+4. Server generates matching actions.
+5. IDE displays titles, action kinds, and optionally previews.
+6. User picks an action.
+7. IDE applies the workspace edit.
+8. Document is re-analyzed and diagnostics refresh.
 
-### 10.1 Quick fix và refactoring
+### 10.1 Quick fixes vs. refactoring
 
-Quick fix thường gắn với một diagnostic cụ thể, ví dụ đổi tên identifier sai.
+Quick fixes attach to a specific diagnostic, such as renaming a typoed identifier.
 
-Refactoring có thể được gọi độc lập, ví dụ:
+Refactorings can be invoked independently, such as:
 
 - Rename symbol.
 - Extract expression.
 - Inline variable.
 - Move declaration.
 
-Một code action có thể là quick fix hoặc refactoring. Hãy gắn loại phù hợp để IDE hiển thị và nhóm thao tác đúng.
+A code action can be categorized as quick fix or refactoring. Tag it appropriately so the IDE displays and groups actions properly.
 
-### 10.2 Preview trước khi áp dụng
+### 10.2 Preview before applying
 
-Với thay đổi nhiều dòng hoặc nhiều file, preview giúp người dùng hiểu toàn bộ tác động. Các thao tác rủi ro như đổi tên toàn dự án, thay đổi schema hoặc cập nhật nhiều policy nên có preview rõ ràng.
+For multi-line or multi-file changes, previews help users understand full impact. High-risk operations like project-wide renames, schema changes, or updating multiple policies should offer clear previews.
 
-### 10.3 Áp dụng theo phiên bản tài liệu
+### 10.3 Applying against document versions
 
-Code action được tạo dựa trên một phiên bản văn bản cụ thể. Nếu người dùng tiếp tục gõ trước khi chọn action, range cũ có thể không còn đúng.
+Code actions are built against a specific text version. If the user keeps typing before choosing an action, old ranges may no longer match.
 
-Hệ thống nên:
+The system should:
 
-- Gắn version hoặc document identifier vào edit.
-- Kiểm tra tài liệu vẫn phù hợp trước khi áp dụng.
-- Từ chối hoặc tính lại action nếu nội dung đã thay đổi.
-- Không áp dụng edit vào range đã lỗi thời.
+- Attach version or document identifiers to edits.
+- Verify the document still matches before applying.
+- Reject or recompute actions if content changed.
+- Never apply edits to stale ranges.
 
-## 11. Text edit và workspace edit
+## 11. Text edits and workspace edits
 
-Một text edit thường gồm:
+A text edit typically contains:
 
-- Tài liệu cần sửa.
+- Target document.
 - Source range.
-- Nội dung thay thế.
+- Replacement text.
 
-Một workspace edit có thể chứa nhiều text edit trên một hoặc nhiều tài liệu.
+A workspace edit can contain multiple text edits across one or more documents.
 
-Ví dụ đổi tên symbol:
+Symbol rename example:
 
 ~~~text
 Before:
@@ -619,183 +619,183 @@ let customer = load_customer(10)
 print(customer.name)
 ~~~
 
-Code action cần thay cả khai báo lẫn các tham chiếu đã được name resolver xác định. Không nên thay mọi chuỗi custmer trong file vì có thể có chuỗi literal, comment hoặc một symbol khác cùng tên.
+The code action must update both the declaration and all references identified by the name resolver. Never replace every raw string `custmer` in the file, as that could corrupt string literals, comments, or unrelated symbols.
 
-### 11.1 Range không chồng lấn
+### 11.1 Non-overlapping ranges
 
-Các edit trong cùng tài liệu thường cần có range không chồng lấn hoặc được áp dụng theo quy tắc xác định. Nếu hai edit chồng lên nhau, kết quả có thể không rõ.
+Edits within the same document usually must have non-overlapping ranges or apply under deterministic rules. Overlapping edits yield undefined results.
 
-Trước khi gửi workspace edit, cần kiểm tra:
+Before dispatching a workspace edit, verify:
 
-- Mỗi range thuộc tài liệu đúng.
-- Các range hợp lệ với phiên bản tài liệu.
-- Edit không chồng lấn theo hợp đồng giao thức.
-- Thứ tự áp dụng không làm lệch offset của edit khác.
-- Tài liệu liên quan vẫn mở hoặc có thể chỉnh sửa.
+- Every range belongs to the right document.
+- Ranges match the document version.
+- Edits do not overlap per protocol contract.
+- Application order does not shift offsets of subsequent edits.
+- Target documents remain open or writable.
 
-### 11.2 Áp dụng nguyên tử
+### 11.2 Atomic application
 
-Với thao tác nhiều edit, nên áp dụng như một đơn vị nhất quán. Nếu một phần không thể áp dụng, công cụ cần báo lỗi hoặc yêu cầu tính lại thay vì để source ở trạng thái nửa cũ nửa mới.
+Multi-edit actions should apply as one consistent unit. If any part cannot be applied, the tool should fail cleanly or request recomputation rather than leaving source half-old and half-new.
 
-## 12. Xếp hạng gợi ý sửa lỗi
+## 12. Ranking fix suggestions
 
-Một diagnostic có thể có nhiều cách sửa. Hệ thống cần sắp xếp đề xuất để lựa chọn hữu ích xuất hiện trước.
+A diagnostic may have several possible repairs. The system must rank proposals so the most helpful choice appears first.
 
-Các tín hiệu có thể dùng:
+Signals to consider:
 
-- Mức độ chắc chắn của quan hệ giữa lỗi và edit.
-- Tính tương thích kiểu.
-- Symbol có nằm trong scope hiện tại không.
-- Số lượng edit cần thực hiện.
-- Phạm vi thay đổi: một token, một câu lệnh, một file hay nhiều file.
-- Nguy cơ thay đổi hành vi.
-- Khả năng áp dụng tự động.
-- Lịch sử lựa chọn của người dùng nếu chính sách sản phẩm cho phép.
+- Confidence of the link between error and edit.
+- Type compatibility.
+- Whether the symbol is already in scope.
+- Number of edits needed.
+- Scope of change: single token, statement, single file, or multiple files.
+- Risk of altering program behavior.
+- Eligibility for automatic application.
+- User selection history if permitted by product policy.
 
-### 12.1 Điểm xếp hạng minh họa
+### 12.1 Illustrative ranking score
 
-Có thể mô hình hóa điểm:
+A score can be modeled as:
 
 \[
 Score = w_1 C + w_2 T + w_3 S - w_4 R - w_5 E
 \]
 
-Trong đó:
+Where:
 
-- C: độ tin cậy của quan hệ với diagnostic.
-- T: mức phù hợp kiểu.
-- S: mức phù hợp scope.
-- R: rủi ro thay đổi hành vi.
-- E: chi phí hoặc độ rộng của edit.
-- w: trọng số được chọn theo mục tiêu của công cụ.
+- `C`: confidence in relation to the diagnostic.
+- `T`: type compatibility score.
+- `S`: scope suitability score.
+- `R`: risk of changing behavior.
+- `E`: cost or breadth of the edit.
+- `w`: weights tuned to tool goals.
 
-Đây chỉ là một mô hình minh họa, không phải công thức bắt buộc. Hệ thống có thể dùng rule-based ranking hoặc mô hình thống kê, nhưng thứ tự cuối cùng cần có thể giải thích và kiểm thử.
+This is only an illustrative model, not a mandatory formula. Systems may use rule-based ranking or statistical models, yet final ordering must be explainable and testable.
 
-### 12.2 Đề xuất mặc định
+### 12.2 Preferred default suggestion
 
-Nếu một đề xuất có độ tin cậy cao, chỉ thay một token và không đổi semantics, nó có thể được đánh dấu preferred. Nếu nhiều lựa chọn có rủi ro hoặc ý nghĩa khác nhau, không nên đánh dấu một lựa chọn là mặc định.
+If a proposal has high confidence, modifies a single token, and preserves semantics, it can be marked `preferred`. When alternatives carry different risks or meanings, avoid flagging one as default.
 
-### 12.3 Không nhầm độ gần chuỗi với độ đúng
+### 12.3 Do not confuse string similarity with correctness
 
-Một tên gần giống có thể thuộc module hoặc scope khác. Một giá trị số gần nhất có thể vẫn sai về nghiệp vụ. Xếp hạng phải kết hợp thông tin cú pháp, symbol, kiểu và miền.
+A similarly spelled name may reside in the wrong module or scope. The closest numeric value may still be wrong for business logic. Ranking must combine syntax, symbol, type, and domain info.
 
-## 13. Mức độ tự động hóa và an toàn
+## 13. Automation levels and safety
 
-Không phải gợi ý nào cũng nên được tự động áp dụng.
+Not every suggestion should be applied automatically.
 
-Có thể chia thành:
+Levels can be separated into:
 
-| Mức | Hành vi | Ví dụ |
+| Level | Behavior | Example |
 |---|---|---|
-| Gợi ý thông tin | Chỉ giải thích, không có edit | Nêu kiểu mong đợi |
-| Quick fix cần chọn | Người dùng xác nhận một edit | Đổi precent thành percent |
-| Preferred quick fix | Một edit có độ tin cậy cao được đề xuất trước | Chèn dấu chấm phẩy bị thiếu |
-| Tự sửa theo cấu hình | Công cụ áp dụng các sửa đổi đã được cho phép | Format hoặc thay đổi máy móc |
-| Refactoring nhiều phạm vi | Cần preview và xác nhận | Đổi tên symbol toàn dự án |
+| Informational suggestion | Explains only, no edit | Stating expected type |
+| Selectable quick fix | User confirms an edit | Replacing `precent` with `percent` |
+| Preferred quick fix | High-confidence edit ranked first | Inserting missing semicolon |
+| Configured auto-fix | Tool applies pre-approved edits | Formatting or mechanical cleanups |
+| Multi-scope refactoring | Requires preview and confirmation | Project-wide symbol rename |
 
-### 13.1 Sửa tự động khi an toàn
+### 13.1 Safe auto-fixes
 
-Một edit thường an toàn hơn khi:
+An edit is generally safer when:
 
-- Vị trí lỗi xác định rõ.
-- Chỉ có một cách sửa hợp lý.
-- Không làm thay đổi ý nghĩa nghiệp vụ ngoài ý muốn.
-- Không ảnh hưởng symbol khác.
-- Có thể kiểm tra lại sau khi áp dụng.
+- The error location is unambiguous.
+- Only one reasonable fix exists.
+- It does not cause unintended business behavior changes.
+- It does not impact unrelated symbols.
+- Output can be re-validated immediately after applying.
 
-Ví dụ, thêm dấu chấm phẩy bị thiếu ở cuối câu lệnh có thể khá an toàn nếu grammar không mơ hồ.
+For instance, inserting a missing semicolon at statement end is fairly safe if the grammar is unambiguous.
 
-### 13.2 Khi không nên tự sửa
+### 13.2 When NOT to auto-fix
 
-Không nên tự động:
+Never automatically:
 
-- Chọn giữa hai module cùng cung cấp một symbol.
-- Đổi giá trị nghiệp vụ chỉ vì muốn đưa nó vào giới hạn.
-- Xóa một đối số có thể có tác dụng phụ.
-- Chọn một timezone hoặc currency mà người dùng chưa chỉ định.
-- Thay một biểu thức nullable bằng giá trị mặc định tùy tiện.
-- Xóa rule hoặc khai báo vì đang xung đột.
+- Pick between two modules providing the same symbol.
+- Alter a business value merely to force it into bounds.
+- Delete an argument that could have side effects.
+- Choose a time zone or currency the user did not specify.
+- Replace a nullable expression with an arbitrary default value.
+- Delete a rule or declaration simply because it conflicts.
 
-Trong các trường hợp này, hãy đưa ra giải thích và lựa chọn có thể review.
+In these cases, provide explanations and reviewable options.
 
-### 13.3 Không tạo sửa đổi phá hủy dữ liệu
+### 13.3 Avoid destructive edits
 
-Code action cần giữ nội dung người dùng không liên quan. Thao tác thay thế cả file để sửa một token nhỏ có thể làm mất comment, định dạng hoặc thay đổi chưa lưu.
+Code actions must preserve unrelated user content. Rewriting an entire file to fix one small token can wipe out comments, formatting, or unsaved edits.
 
-Ưu tiên edit nhỏ, có range chính xác và chỉ tác động phần cần thiết.
+Prefer small, tightly scoped edits touching only what is needed.
 
-## 14. Sửa lỗi theo ngữ cảnh thay vì chỉ dựa vào chuỗi
+## 14. Context-aware repair instead of plain string matching
 
-Gợi ý tốt cần hiểu cấu trúc DSL.
+Good suggestions understand DSL structure.
 
-Ví dụ:
+Example:
 
 ~~~text
 discount = "10 percent"
 ~~~
 
-Nếu trường discount yêu cầu Percentage, một phép thay thế chuỗi không đủ. Công cụ cần biết literal có thể parse thành giá trị số và đơn vị, hoặc cần constructor cụ thể.
+If `discount` requires `Percentage`, simple string replacement is inadequate. The tool needs to know the literal parses as a number plus unit or requires a specific constructor.
 
-Một quy trình theo ngữ cảnh:
+A context-aware workflow:
 
-1. Xác định node AST gắn với diagnostic.
-2. Xác định kiểu mong đợi tại vị trí đó.
-3. Tìm các biểu thức hoặc symbol hợp lệ trong scope.
-4. Sinh candidate edit theo loại lỗi.
-5. Kiểm tra candidate có tạo cấu trúc hợp lệ không.
-6. Xếp hạng theo độ phù hợp và rủi ro.
+1. Locate the AST node attached to the diagnostic.
+2. Determine the expected type at that spot.
+3. Search valid expressions or symbols in scope.
+4. Generate candidate edits per error category.
+5. Check whether candidates produce valid structure.
+6. Rank by fitness and risk.
 
-### 14.1 Type-directed suggestion
+### 14.1 Type-directed suggestions
 
-Nếu một tham số cần Duration, chỉ nên ưu tiên giá trị hoặc biểu thức có kiểu Duration. Không nên chọn một identifier chỉ vì tên của nó gần giống.
+If a parameter expects `Duration`, prioritize values or expressions of type `Duration`. Do not pick an identifier simply because its spelling is close.
 
-### 14.2 Scope-aware suggestion
+### 14.2 Scope-aware suggestions
 
-Nếu tên chưa được định nghĩa trong block hiện tại nhưng có tên tương tự trong module khác, công cụ cần cân nhắc visibility và import. Gợi ý chỉ hợp lệ nếu sau khi thêm import, symbol thực sự có thể được truy cập.
+If a name is undefined in the current block yet a similar name exists in another module, check visibility and imports. A suggestion is valid only if importing actually grants access to the symbol.
 
-### 14.3 Domain-aware suggestion
+### 14.3 Domain-aware suggestions
 
-Một DSL về lịch làm việc có thể có các giá trị weekday hợp lệ. Gợi ý Saturday cho một giá trị sai gần giống là hợp lý nếu miền định nghĩa rõ. Một DSL về thuế hoặc tiền tệ cần cẩn trọng hơn vì thay giá trị có thể làm thay đổi quyết định tài chính.
+A scheduling DSL may have valid weekday names. Suggesting `Saturday` for a close typo is reasonable when the domain is finite and clear. A tax or currency DSL demands greater caution because changing values alters financial decisions.
 
-## 15. Sửa lỗi trong khi parser đang phục hồi
+## 15. Fixing errors during parser recovery
 
-Parser thường cố gắng tiếp tục sau lỗi để có thể báo nhiều diagnostic. Nhưng parse tree được tạo sau recovery có thể chứa token tổng hợp hoặc context không hoàn chỉnh.
+Parsers often try to continue after an error to emit multiple diagnostics. However, a parse tree produced after recovery may contain synthetic tokens or incomplete contexts.
 
-Gợi ý từ parse tree đã phục hồi cần thận trọng:
+Suggestions from recovered trees need extra care:
 
-- Xác định diagnostic có đến từ token thật hay token tổng hợp.
-- Không dùng range giả làm vị trí edit trong source.
-- Không đề xuất xóa token nếu parser đã tự chèn token thay thế.
-- Không tạo code action dựa trên context chưa đủ tin cậy.
-- Có thể trì hoãn gợi ý cho đến khi parser có cấu trúc ổn định hơn.
+- Check whether the diagnostic came from a real token or a synthetic token.
+- Do not use a fake range as an edit position in source.
+- Do not propose deleting a token if the parser itself inserted a placeholder.
+- Do not generate code actions from unreliable contexts.
+- Optionally defer suggestions until the parser reaches a stable construct.
 
-Ví dụ, nếu parser chèn một dấu đóng ngoặc tổng hợp để tiếp tục phân tích, diagnostic có thể đề xuất người dùng thêm dấu đó vào source. Nhưng range của token tổng hợp không phải một range văn bản thực tế; code action cần dùng vị trí insertion do parser cung cấp.
+For example, if the parser inserted a synthetic closing parenthesis to continue parsing, the diagnostic can suggest the user add that parenthesis in source. Because a synthetic token's range is not real source text, the code action must use the parser's insertion point.
 
-## 16. Gợi ý sửa lỗi và ngôn ngữ máy đọc được
+## 16. Fix suggestions and machine-readable languages
 
-Một số DSL được viết bởi con người; một số được sinh tự động hoặc dùng trong pipeline cấu hình. Cách đề xuất sửa có thể khác nhau.
+Some DSLs are written by humans; others are auto-generated or used inside configuration pipelines. Repair proposals may differ accordingly.
 
-Với DSL do con người viết:
+For human-authored DSLs:
 
-- Ưu tiên thông báo dễ hiểu.
-- Đề xuất một số cách sửa có lý do.
-- Giữ định dạng và comment.
-- Cho phép preview.
+- Prioritize clear explanations.
+- Propose a few reasoned fixes.
+- Preserve formatting and comments.
+- Enable previews.
 
-Với DSL được sinh tự động:
+For auto-generated DSLs:
 
-- Có thể cung cấp lỗi có mã và cấu trúc JSON.
-- Gắn source span hoặc đường dẫn cấu hình.
-- Đề xuất sửa ở tầng schema hoặc generator.
-- Tránh sửa trực tiếp output nếu cần sửa nguồn tạo ra output.
+- Emit coded errors and JSON structures.
+- Attach source spans or config paths.
+- Suggest fixing at the schema or generator layer.
+- Avoid patching generated output when the source template should be edited.
 
-Nếu file DSL được sinh từ một công cụ khác, sửa output có thể bị ghi đè ở lần build sau. Diagnostic nên chỉ ra nguồn gốc hoặc file cấu hình gốc khi có thể.
+If a DSL file was generated by another tool, editing the output directly may be overwritten on the next build. Diagnostics should point to the upstream source or original config file when possible.
 
-## 17. Giao thức Language Server Protocol
+## 17. Language Server Protocol
 
-Trong IDE, Language Server Protocol (LSP) là một giao thức phổ biến để client và language server trao đổi diagnostic, code action và edit.
+In IDEs, the Language Server Protocol (LSP) is widely used to exchange diagnostics, code actions, and edits between clients and language servers.
 
-Một luồng khái quát:
+A general flow:
 
 ~~~text
 Editor
@@ -823,34 +823,34 @@ Editor applies edit
 
 ### 17.1 Publish diagnostics
 
-Server gửi danh sách diagnostic cho tài liệu, thường gồm range, severity, code, source và message. Client có thể hiển thị gạch chân, danh sách lỗi hoặc thông tin khi hover.
+The server sends a list of diagnostics for a document, typically with range, severity, code, source, and message. The client renders underlines, problems lists, or hover tips.
 
 ### 17.2 Code action request
 
-Client yêu cầu code action cho một range hoặc một số diagnostic. Server có thể trả về:
+The client requests code actions for a range or set of diagnostics. The server can return:
 
-- Quick fix.
-- Refactoring.
-- Source action như format hoặc organize imports.
-- Command do server định nghĩa.
+- Quick fixes.
+- Refactorings.
+- Source actions like format or organize imports.
+- Server-defined commands.
 
 ### 17.3 WorkspaceEdit
 
-Code action có thể chứa WorkspaceEdit với nhiều thay đổi trên một hoặc nhiều tài liệu. Nếu cần xác nhận phiên bản tài liệu, server và client phải dùng cơ chế versioned document changes theo khả năng giao thức.
+A code action can carry a `WorkspaceEdit` containing changes across one or more documents. When verifying document versions is required, server and client must use versioned document changes per protocol capabilities.
 
-### 17.4 Resolve code action
+### 17.4 Resolving code actions
 
-Để giảm chi phí, server có thể trả action ban đầu với thông tin tối thiểu rồi tính chi tiết khi client yêu cầu resolve. Ví dụ, danh sách đổi tên có thể được tính khi người dùng mở menu thay vì ngay khi mọi diagnostic được tạo.
+To reduce upfront cost, servers can return initial actions with minimal fields and compute full edits when the client requests `resolve`. For instance, a list of rename edits can be computed when the user opens the menu rather than upfront for every diagnostic.
 
-Không nên gửi một code action có title nhưng không thể thực hiện. Nếu action cần tính lại do tài liệu thay đổi, server nên trả lỗi phù hợp hoặc yêu cầu client yêu cầu action mới.
+Never return a code action with a title that cannot execute. If an action needs recomputing because the document changed, the server should return an appropriate error or ask the client to request fresh actions.
 
-## 18. Gợi ý sửa lỗi ở CLI và pipeline tự động
+## 18. Fix suggestions in CLIs and automated pipelines
 
-Không phải mọi người dùng DSL đều làm việc trong IDE.
+Not all DSL users work inside an IDE.
 
 ### 18.1 CLI
 
-CLI có thể hiển thị:
+A CLI can display:
 
 ~~~text
 config.dsl:4:18: error DSL_UNKNOWN_UNIT
@@ -858,7 +858,7 @@ Unknown unit "precent".
 Suggested replacement: "percent"
 ~~~
 
-Có thể hỗ trợ:
+It may support:
 
 ~~~text
 dsl check --suggest
@@ -866,205 +866,205 @@ dsl fix --preview
 dsl fix --apply
 ~~~
 
-Đây là tên lệnh minh họa. Một công cụ nên tách rõ chế độ chỉ hiển thị đề xuất, preview patch và áp dụng thay đổi.
+These command names are illustrative. A tool should cleanly separate showing suggestions, previewing patches, and applying edits.
 
 ### 18.2 CI
 
-Trong CI, gợi ý có thể được xuất dưới dạng:
+In CI, suggestions can be exported as:
 
 - JSON diagnostics.
-- SARIF hoặc định dạng tương thích công cụ phân tích.
-- Patch artifact.
-- Annotation gắn với dòng nguồn.
+- SARIF or analysis-compatible formats.
+- Patch artifacts.
+- Line-attached annotations.
 
-Không nên để CI tự áp dụng thay đổi nghiệp vụ chỉ vì có quick fix. Pipeline có thể tạo patch để review.
+Never let CI silently apply business edits solely because a quick fix exists. Pipelines can generate patches for human review.
 
-### 18.3 Batch fix
+### 18.3 Batch fixes
 
-Nếu áp dụng nhiều sửa đổi cùng lúc, cần:
+When applying multiple fixes at once:
 
-- Xác định thứ tự edit.
-- Phát hiện edit xung đột.
-- Bảo đảm mỗi edit vẫn áp dụng được sau các edit trước.
-- Chạy lại parser và validator.
-- Ghi nhận file nào đã thay đổi.
-- Có khả năng hủy hoặc khôi phục nếu thao tác thất bại.
+- Determine edit ordering.
+- Detect conflicting edits.
+- Ensure subsequent edits remain valid after earlier ones.
+- Re-run parser and validator.
+- Record modified files.
+- Support rollback or cancellation if any step fails.
 
-## 19. Kiểm chứng một gợi ý trước khi hiển thị
+## 19. Validating a suggestion before showing it
 
-Gợi ý được tạo ra từ heuristic có thể không đúng. Hệ thống có thể kiểm tra candidate trước khi đưa ra.
+Heuristic suggestions can be wrong. Systems can validate candidates before presenting them.
 
-Một quy trình:
+A validation workflow:
 
-1. Tạo bản sửa giả lập trên snapshot source.
-2. Parse lại vùng hoặc tài liệu liên quan.
-3. Kiểm tra lỗi cú pháp có giảm hay không.
-4. Chạy name resolution và type checking ở phạm vi phù hợp.
-5. Kiểm tra diagnostic ban đầu đã được giải quyết chưa.
-6. Kiểm tra có lỗi mới nghiêm trọng nào xuất hiện không.
-7. Đánh giá phạm vi thay đổi và rủi ro.
+1. Apply a simulated edit on a source snapshot.
+2. Re-parse the affected region or document.
+3. Verify syntax errors decrease.
+4. Run name resolution and type checking on the relevant scope.
+5. Verify the target diagnostic is resolved.
+6. Check that no severe new errors were introduced.
+7. Assess edit scope and risk.
 
-Không phải mọi gợi ý đều có thể chứng minh là đúng. Việc candidate parse thành công chỉ cho biết cú pháp hợp lệ, không chứng minh ý nghĩa nghiệp vụ đúng.
+Not every suggestion can be proven right. Passing parsing confirms syntactic validity only—not business correctness.
 
-### 19.1 Không yêu cầu mọi lỗi biến mất
+### 19.1 Do not demand all errors vanish
 
-Một sửa đổi có thể giải quyết lỗi hiện tại nhưng để lại lỗi độc lập khác. Hệ thống nên đánh giá lỗi liên quan đến edit thay vì yêu cầu toàn bộ dự án không còn diagnostic.
+One edit may solve the current error while leaving unrelated errors untouched. Evaluate errors related to the edit rather than requiring zero diagnostics project-wide.
 
-### 19.2 So sánh trước và sau
+### 19.2 Before-and-after comparison
 
-Có thể so sánh:
+Compare:
 
-- Diagnostic mục tiêu.
-- Diagnostic mới trên vùng thay đổi.
-- Kiểu suy luận trước và sau.
-- Symbol binding.
-- AST hoặc IR liên quan.
-- Các test miền nếu có.
+- Target diagnostic.
+- New diagnostics in the edited region.
+- Inferred types before and after.
+- Symbol bindings.
+- Relevant AST or IR.
+- Domain tests if available.
 
-Với thay đổi có thể ảnh hưởng behavior, cần preview và xác nhận thay vì coi việc parse thành công là đủ.
+For edits affecting behavior, require preview and confirmation rather than treating successful parsing as sufficient.
 
-### 19.3 Candidate validation không phải bảo đảm tuyệt đối
+### 19.3 Candidate validation is not an absolute guarantee
 
-Một gợi ý được kiểm tra thành công vẫn có thể không đúng ý định người viết. Công cụ nên diễn đạt đây là đề xuất và cho phép người dùng review.
+A validated suggestion might still miss the author's intent. Present it as a proposal and allow user review.
 
-## 20. Kiểm thử hệ thống gợi ý sửa lỗi
+## 20. Testing fix suggestion systems
 
-Nên kiểm thử cả diagnostic, candidate edit và kết quả sau khi áp dụng.
+Test diagnostics, candidate edits, and post-application outcomes.
 
-### 20.1 Kiểm thử diagnostic
+### 20.1 Testing diagnostics
 
-- Mã lỗi ổn định.
-- Severity đúng.
-- Message có nội dung rõ.
-- Range đánh dấu đúng token hoặc biểu thức.
-- Related information trỏ đúng vị trí.
+- Stable error codes.
+- Accurate severities.
+- Clear messages.
+- Ranges highlight exact tokens or expressions.
+- Related information points accurately.
 
-### 20.2 Kiểm thử gợi ý
+### 20.2 Testing suggestions
 
-- Diagnostic có đúng các action mong đợi không?
-- Title có mô tả chính xác thay đổi không?
-- Edit có đúng range không?
-- Nội dung thay thế có giữ định dạng không?
-- Action có bị đưa ra khi thiếu điều kiện không?
-- Thứ tự đề xuất có hợp lý không?
+- Does the diagnostic produce the expected actions?
+- Do titles accurately describe changes?
+- Do edits target exact ranges?
+- Does replacement text preserve formatting?
+- Are actions suppressed when preconditions fail?
+- Is suggestion ordering sensible?
 
-### 20.3 Kiểm thử áp dụng edit
+### 20.3 Testing edit application
 
-Với mỗi quick fix:
+For each quick fix:
 
-1. Chuẩn bị source trước sửa.
-2. Tạo diagnostic.
-3. Lấy code action.
-4. Áp dụng text edit.
-5. So sánh source sau sửa với kết quả mong đợi.
-6. Parse và kiểm tra lại.
+1. Prepare pre-edit source.
+2. Produce diagnostic.
+3. Fetch code action.
+4. Apply text edit.
+5. Compare post-edit source with expected output.
+6. Re-parse and re-validate.
 
-### 20.4 Kiểm thử Unicode và range
+### 20.4 Testing Unicode and ranges
 
-Thử với:
+Test with:
 
-- Ký tự có dấu.
+- Accented characters.
 - Emoji.
-- Ký tự ngoài BMP.
-- CRLF và LF.
-- Tab và khoảng trắng.
-- File có newline cuối hoặc không có newline cuối.
+- Non-BMP characters.
+- CRLF and LF.
+- Tabs and spaces.
+- Files with and without trailing newlines.
 
-Các test này phát hiện lỗi chuyển đổi offset và cột.
+These catch offset and column conversion bugs.
 
-### 20.5 Kiểm thử nhiều edit
+### 20.5 Testing multiple edits
 
-- Hai edit không chồng lấn.
-- Edit chồng lấn bị từ chối hoặc xử lý theo quy tắc.
-- Tài liệu đổi phiên bản trước khi áp dụng.
-- Một file trong workspace không thể chỉnh sửa.
-- Rename nhiều nơi giữ đúng symbol binding.
+- Two non-overlapping edits.
+- Overlapping edits rejected or handled per rules.
+- Document version changed before application.
+- Read-only file in workspace.
+- Multi-site renames preserve symbol bindings.
 
-## 21. Đo chất lượng gợi ý
+## 21. Measuring suggestion quality
 
-Ngoài test chức năng, có thể đo hiệu quả của hệ thống bằng các chỉ số:
+Beyond functional tests, effectiveness can be tracked using metrics:
 
-- **Acceptance rate:** tỷ lệ gợi ý được người dùng chọn.
-- **Application success:** tỷ lệ edit áp dụng thành công.
-- **Resolution rate:** tỷ lệ diagnostic mục tiêu biến mất sau khi áp dụng.
-- **Regression rate:** tỷ lệ gợi ý tạo thêm lỗi hoặc làm hỏng chương trình.
-- **Time to repair:** thời gian trung bình từ khi thấy lỗi đến khi sửa xong.
-- **Precision:** tỷ lệ đề xuất đúng trong số đề xuất được hiển thị.
+- **Acceptance rate:** share of suggestions chosen by users.
+- **Application success:** share of edits applied cleanly.
+- **Resolution rate:** share of target diagnostics disappearing after application.
+- **Regression rate:** share of suggestions introducing errors or breaking programs.
+- **Time to repair:** average time from spotting an error to fixing it.
+- **Precision:** share of valid suggestions among displayed ones.
 
-Không nên tối ưu acceptance rate đơn lẻ. Một gợi ý dễ được chọn nhưng thường làm thay đổi semantics sai là một hệ thống kém chất lượng.
+Never optimize acceptance rate in isolation. A tempting suggestion that frequently introduces semantic bugs indicates a low-quality system.
 
-Nếu thu thập telemetry, cần tuân thủ chính sách dữ liệu của sản phẩm. Source DSL có thể chứa thông tin nhạy cảm; không nên gửi toàn bộ văn bản hoặc identifier lên dịch vụ phân tích nếu không có cơ sở và sự cho phép phù hợp.
+If collecting telemetry, follow product data policies. DSL source can contain sensitive info; never send raw text or identifiers to analytics services without proper grounds and consent.
 
-## 22. Những sai lầm thường gặp
+## 22. Common mistakes
 
-### Đưa ra một cách sửa duy nhất khi có nhiều cách hiểu
+### Offering a single fix when multiple interpretations exist
 
-Một identifier có thể khớp nhiều symbol hoặc một giá trị có thể được diễn giải theo nhiều đơn vị.
+An identifier might match multiple symbols or a value might fit multiple units.
 
-**Cách khắc phục:** hiển thị các lựa chọn có ngữ cảnh và giải thích khác biệt.
+**Remedy:** display contextual choices and explain their differences.
 
-### Dựa chỉ vào độ gần chuỗi
+### Relying solely on string similarity
 
-Tên gần giống có thể sai scope hoặc sai kiểu.
+A similarly spelled name may belong to the wrong scope or type.
 
-**Cách khắc phục:** kết hợp khoảng cách chỉnh sửa với symbol resolution, visibility và type compatibility.
+**Remedy:** combine edit distance with symbol resolution, visibility, and type compatibility.
 
-### Tự sửa giá trị nghiệp vụ
+### Auto-fixing business values
 
-Đổi 150% thành 100% có thể làm chương trình hợp lệ nhưng không đúng ý định.
+Changing `150%` to `100%` may make the program valid yet violate intent.
 
-**Cách khắc phục:** đề xuất giới hạn và để người dùng quyết định giá trị.
+**Remedy:** state the valid bounds and let the user decide the value.
 
-### Sửa toàn bộ văn bản thay vì range nhỏ
+### Replacing whole text instead of minimal ranges
 
-Thay cả dòng hoặc cả file có thể xóa comment, format hoặc chỉnh sửa khác.
+Replacing a full line or file can wipe out comments, formatting, or adjacent edits.
 
-**Cách khắc phục:** dùng text edit nhỏ và source range chính xác.
+**Remedy:** use small text edits with precise source ranges.
 
-### Áp dụng action trên phiên bản tài liệu cũ
+### Applying actions to stale document versions
 
-Range cũ có thể trỏ đến nội dung khác sau khi người dùng tiếp tục gõ.
+Old ranges point to different text after the user keeps typing.
 
-**Cách khắc phục:** gắn version, kiểm tra snapshot và tính lại action khi cần.
+**Remedy:** attach versions, check snapshots, and recompute actions when needed.
 
-### Không kiểm tra edit nhiều vị trí
+### Failing to verify multi-site edits
 
-Một thao tác rename có thể đổi khai báo nhưng bỏ sót tham chiếu hoặc sửa nhầm string literal.
+A rename might update a declaration yet miss references or corrupt string literals.
 
-**Cách khắc phục:** dựa vào symbol binding và kiểm tra toàn bộ workspace edit.
+**Remedy:** rely on symbol bindings and verify the complete workspace edit.
 
-### Coi parse thành công là đúng nghiệp vụ
+### Treating successful parsing as business correctness
 
-Một candidate có thể đúng cú pháp nhưng sai semantics.
+A candidate may be syntactically valid yet semantically wrong.
 
-**Cách khắc phục:** kiểm tra type, symbol binding và ràng buộc miền; với thay đổi quan trọng, yêu cầu review.
+**Remedy:** check types, symbol bindings, and domain constraints; require review on impactful changes.
 
-### Đề xuất sửa lỗi từ dữ liệu runtime bằng cách sửa source
+### Suggesting source edits for runtime data errors
 
-Nếu dịch vụ bị timeout hoặc dữ liệu bị thiếu, source có thể hoàn toàn đúng.
+If a service times out or input data is missing, the source may be completely valid.
 
-**Cách khắc phục:** phân biệt lỗi source, lỗi dữ liệu và lỗi hạ tầng trước khi tạo action.
+**Remedy:** distinguish source errors, data errors, and infrastructure errors before creating actions.
 
-## 23. Quy trình thiết kế gợi ý sửa lỗi
+## 23. Workflow for designing fix suggestions
 
-Khi xây dựng tính năng sửa lỗi cho DSL, có thể triển khai theo trình tự:
+When building repair features for a DSL, follow this sequence:
 
-1. **Chuẩn hóa diagnostic:** mã lỗi, severity, message, source range và related information.
-2. **Phân loại nguyên nhân:** cú pháp, tên, kiểu, miền, dữ liệu hay hạ tầng.
-3. **Xác định ngữ cảnh:** AST node, symbol, kiểu mong đợi, scope và phiên bản tài liệu.
-4. **Sinh candidate:** tạo một hoặc nhiều text edit hoặc code action.
-5. **Lọc candidate:** bỏ đề xuất không hợp lệ, không truy cập được hoặc có rủi ro không chấp nhận được.
-6. **Xếp hạng:** dùng độ tin cậy, kiểu, scope, phạm vi và rủi ro.
-7. **Kiểm tra edit:** range, version, overlap và tính nguyên tử.
-8. **Hiển thị phù hợp:** quick fix, preview, lựa chọn hoặc thông tin hướng dẫn.
-9. **Áp dụng và phân tích lại:** cập nhật source và diagnostics.
-10. **Đo kết quả:** kiểm tra resolution rate, regression và trải nghiệm sửa lỗi.
+1. **Standardize diagnostics:** error codes, severities, messages, source ranges, and related info.
+2. **Classify root causes:** syntax, name, type, domain, data, or infrastructure.
+3. **Determine context:** AST node, symbol, expected type, scope, and document version.
+4. **Generate candidates:** build one or more text edits or code actions.
+5. **Filter candidates:** drop invalid, inaccessible, or unacceptably risky proposals.
+6. **Rank:** score using confidence, type, scope, breadth, and risk.
+7. **Validate edits:** check ranges, versions, overlaps, and atomicity.
+8. **Present appropriately:** quick fix, preview, choices, or instructional guidance.
+9. **Apply and re-analyze:** update source and diagnostics.
+10. **Measure outcomes:** track resolution rate, regressions, and repair experience.
 
-Mỗi gợi ý nên trả lời được ba câu hỏi: vấn đề nằm ở đâu, công cụ đề xuất thay đổi gì và thay đổi đó có thể ảnh hưởng đến điều gì.
+Each suggestion should answer three questions: where is the issue, what edit is proposed, and what might that edit affect?
 
-## 24. Ví dụ tổng hợp
+## 24. Comprehensive example
 
-Giả sử người dùng viết:
+Suppose a user writes:
 
 ~~~text
 policy "Gold discount"
@@ -1073,7 +1073,7 @@ policy "Gold discount"
   then discount 10 precent
 ~~~
 
-Hệ thống phát hiện precent là unit không được định nghĩa.
+The system detects `precent` is an undefined unit.
 
 ### 24.1 Diagnostic
 
@@ -1086,7 +1086,7 @@ range: token "precent"
 
 ### 24.2 Candidate
 
-Name index chứa unit percent hợp lệ và không có ứng viên nào khác gần tương đương.
+The name index contains valid unit `percent` and no other comparably close candidate.
 
 Code action:
 
@@ -1097,39 +1097,39 @@ Edit:
   newText = "percent"
 ~~~
 
-### 24.3 Kiểm tra candidate
+### 24.3 Candidate validation
 
-Sau khi áp dụng giả lập:
+After simulated application:
 
 ~~~text
 then discount 10 percent
 ~~~
 
-Parser nhận diện được literal phần trăm. Type checker xác nhận kiểu Percentage phù hợp với hành động discount. Diagnostic DSL_UNKNOWN_UNIT biến mất và không có lỗi liên quan mới xuất hiện.
+The parser recognizes the percentage literal. The type checker confirms `Percentage` matches the `discount` action. Diagnostic `DSL_UNKNOWN_UNIT` disappears and no related new errors arise.
 
-### 24.4 Kết quả
+### 24.4 Result
 
-IDE hiển thị quick fix:
+The IDE displays the quick fix:
 
 ~~~text
 Replace "precent" with "percent"
 ~~~
 
-Người dùng chọn action, editor áp dụng edit đúng range và chạy lại phân tích. Source sau sửa được giữ nguyên các phần không liên quan.
+The user selects the action, the editor applies the edit at the exact range, and re-analysis runs. Unrelated parts of the source remain untouched.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-check questions
 
-1. Phân biệt diagnostic, suggestion, text edit và code action.
-2. Vì sao diagnostic cần mã lỗi ổn định và source range chính xác?
-3. Gợi ý tên gần giống nên xét những yếu tố nào ngoài khoảng cách chuỗi?
-4. Khi nào một sửa đổi cú pháp có thể được tự động áp dụng?
-5. Vì sao sửa giá trị nghiệp vụ thường cần người dùng xác nhận?
-6. Phân biệt quick fix và refactoring.
-7. Một workspace edit nhiều vị trí cần bảo đảm những điều gì?
-8. Vì sao cần kiểm tra phiên bản tài liệu trước khi áp dụng edit?
-9. Semantic predicate hoặc parser recovery có thể ảnh hưởng gợi ý sửa như thế nào?
-10. LSP hỗ trợ trao đổi diagnostic và code action qua những bước nào?
-11. Vì sao parse thành công chưa đủ chứng minh candidate đúng?
-12. Những chỉ số nào giúp đánh giá chất lượng gợi ý sửa lỗi?
+1. Distinguish diagnostic, suggestion, text edit, and code action.
+2. Why do diagnostics need stable error codes and accurate source ranges?
+3. Besides string distance, what factors should near-match name suggestions consider?
+4. When can a syntactic fix be applied automatically?
+5. Why do business-value edits typically require user confirmation?
+6. Distinguish quick fixes from refactoring.
+7. What guarantees must a multi-location workspace edit provide?
+8. Why check document version before applying edits?
+9. How can semantic predicates or parser recovery affect repair suggestions?
+10. Through what steps does LSP exchange diagnostics and code actions?
+11. Why is successful parsing insufficient to prove a candidate right?
+12. Which metrics help evaluate fix suggestion quality?
 
-Gợi ý sửa lỗi là cầu nối giữa chẩn đoán và hành động khắc phục. Khi diagnostic có vị trí chính xác, candidate được tạo từ ngữ cảnh cú pháp và ngữ nghĩa, edit được kiểm tra theo phiên bản tài liệu và mức rủi ro, công cụ DSL có thể giúp người dùng sửa nhanh mà vẫn giữ quyền kiểm soát đối với thay đổi của mình.
+Fix suggestions bridge diagnosis and remediation. When diagnostics carry accurate locations, candidates emerge from syntactic and semantic context, and edits are checked against document versions and risk levels, DSL tooling helps users fix errors rapidly while keeping control over their changes.

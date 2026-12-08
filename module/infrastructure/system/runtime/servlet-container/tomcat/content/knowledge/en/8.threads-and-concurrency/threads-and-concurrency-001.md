@@ -1,25 +1,25 @@
-# Mô hình luồng từ tiếp nhận kết nối đến thực thi Servlet
+# Thread Model from Connection Acceptance to Servlet Execution
 
-Khi một trình duyệt gửi request tới Apache Tomcat, request đi qua nhiều bước: hệ điều hành nhận kết nối TCP, Connector tiếp nhận socket, cơ chế I/O theo dõi dữ liệu, Tomcat phân tích HTTP, rồi một luồng thực thi chạy qua pipeline của Catalina để gọi Filter và Servlet. Sau khi ứng dụng tạo response, Tomcat ghi dữ liệu trở lại socket.
+When a browser sends a request to Apache Tomcat, the request goes through multiple stages: the operating system accepts the TCP connection, the Connector accepts the socket, the I/O mechanism monitors data, Tomcat parses HTTP, and an execution thread runs through Catalina's pipeline to invoke Filters and Servlets. After the application produces a response, Tomcat writes the data back to the socket.
 
-Để vận hành đúng, cần phân biệt **kết nối**, **request**, **tác vụ xử lý** và **thread**. Một kết nối có thể mang nhiều request; một request có thể phát sinh nhiều tác vụ; thread chỉ là tài nguyên thực thi được dùng để chạy các tác vụ đó. Nhầm lẫn các khái niệm này thường dẫn tới việc tăng `maxThreads` sai cách, đánh giá sai số lượng request đồng thời hoặc tạo ra lỗi tranh chấp dữ liệu trong Servlet.
+To operate properly, it is necessary to distinguish **connection**, **request**, **processing task**, and **thread**. A connection can carry multiple requests; a request can generate multiple tasks; a thread is simply an execution resource used to run those tasks. Confusing these concepts often leads to improperly increasing `maxThreads`, misjudging the number of concurrent requests, or creating data contention bugs in Servlets.
 
-## 1. Bốn khái niệm cần phân biệt
+## 1. Four Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ trong Tomcat |
+| Concept | Meaning | Example in Tomcat |
 |---|---|---|
-| Connection | Kênh giao tiếp giữa client và server, thường là TCP socket | Trình duyệt giữ một kết nối HTTP keep-alive tới cổng 8080 |
-| HTTP request | Một thông điệp yêu cầu server thực hiện thao tác | `GET /products` hoặc `POST /orders` |
-| Task | Một đơn vị công việc cần được thực thi | Phân tích socket, gọi Servlet, gửi email nền |
-| Thread | Luồng thực thi chạy task | Một worker thread xử lý request trong Tomcat Executor |
+| Connection | Communication channel between client and server, usually a TCP socket | A browser keeps an HTTP keep-alive connection open to port 8080 |
+| HTTP request | A message requesting the server to perform an operation | `GET /products` or `POST /orders` |
+| Task | A unit of work that needs to be executed | Parsing a socket, invoking a Servlet, sending a background email |
+| Thread | An execution thread that runs a task | A worker thread processing a request in the Tomcat Executor |
 
-Một kết nối TCP có thể tồn tại lâu hơn một request. Với HTTP/1.1 keep-alive, client gửi request, nhận response rồi giữ socket mở để gửi request tiếp theo. Khi socket đang chờ dữ liệu, không nhất thiết có worker thread bị giữ riêng cho nó.
+A TCP connection can outlive a single request. With HTTP/1.1 keep-alive, the client sends a request, receives a response, and keeps the socket open to send the next request. While the socket is waiting for data, a worker thread does not necessarily remain dedicated to it.
 
-Một request cũng không nhất thiết tương ứng với một thread cố định trong suốt vòng đời. Trong xử lý đồng bộ, thread phục vụ request thường chạy qua các bước xử lý ứng dụng cho tới khi response hoàn tất. Trong xử lý bất đồng bộ, thread ban đầu có thể được trả về pool trước khi công việc nghiệp vụ hoàn tất.
+A request also does not necessarily correspond to a single fixed thread throughout its entire lifecycle. In synchronous processing, the request-serving thread typically runs through the application processing steps until the response is complete. In asynchronous processing, the initial thread can be returned to the pool before the business work completes.
 
-## 2. Bức tranh tổng thể: từ socket đến Servlet
+## 2. Overall Picture: From Socket to Servlet
 
-Với HTTP Connector dùng NIO, có thể mô hình hóa luồng xử lý như sau:
+For an HTTP Connector using NIO, the processing flow can be modeled as follows:
 
 ```mermaid
 sequenceDiagram
@@ -32,54 +32,54 @@ sequenceDiagram
     participant Catalina
     participant App as Filter / Servlet
 
-    Client->>OS: Mở kết nối TCP
-    OS->>Acceptor: Kết nối đến cổng lắng nghe
-    Acceptor->>Poller: Đăng ký socket/channel
-    Poller->>Poller: Theo dõi sự kiện đọc/ghi
-    Client->>OS: Gửi HTTP request
-    Poller->>Executor: Giao tác vụ xử lý socket
-    Executor->>Coyote: Đọc và phân tích HTTP
-    Coyote->>Catalina: Chuyển request qua Adapter
-    Catalina->>App: Chạy pipeline, Filter và Servlet
-    App-->>Catalina: Tạo kết quả response
-    Catalina-->>Coyote: Hoàn tất xử lý request
-    Coyote-->>Executor: Ghi response ra socket
-    Executor-->>Client: Response được gửi
-    Note over Client,OS: Socket có thể tiếp tục mở cho request kế tiếp
+    Client->>OS: Open TCP connection
+    OS->>Acceptor: Connection arrives at listening port
+    Acceptor->>Poller: Register socket/channel
+    Poller->>Poller: Monitor read/write events
+    Client->>OS: Send HTTP request
+    Poller->>Executor: Dispatch socket processing task
+    Executor->>Coyote: Read and parse HTTP
+    Coyote->>Catalina: Pass request via Adapter
+    Catalina->>App: Run pipeline, Filter, and Servlet
+    App-->>Catalina: Produce response result
+    Catalina-->>Coyote: Complete request processing
+    Coyote-->>Executor: Write response to socket
+    Executor-->>Client: Response is sent
+    Note over Client,OS: Socket may remain open for the next request
 ```
 
-Sơ đồ thể hiện các vai trò chính, không phải cam kết rằng mọi phiên bản Tomcat luôn tạo đúng một task hoặc một lần chuyển thread ở từng mũi tên. Chi tiết dispatch phụ thuộc Connector, giao thức, trạng thái socket, Executor và phiên bản Tomcat.
+The diagram shows the main roles, not a guarantee that every Tomcat version always creates exactly one task or one thread handoff at each arrow. Dispatch details depend on the Connector, protocol, socket state, Executor, and Tomcat version.
 
-## 3. Acceptor: nhận kết nối mới
+## 3. Acceptor: Accepting New Connections
 
-Acceptor là thành phần chờ kết nối mới trên server socket. Khi client thực hiện TCP handshake và kết nối tới port của Connector, Acceptor nhận socket mới rồi chuyển socket vào cơ chế xử lý tiếp theo.
+The Acceptor is the component waiting for new connections on the server socket. When a client performs a TCP handshake and connects to the Connector's port, the Acceptor accepts the new socket and hands it off to the next processing mechanism.
 
-Một số điểm cần hiểu:
+Some key points to understand:
 
-- Acceptor làm việc ở tầng kết nối mạng, chưa thực hiện logic nghiệp vụ của Servlet.
-- Một Connector có thể dùng một hoặc nhiều Acceptor tùy cấu hình và implementation.
-- Khi giới hạn kết nối đạt ngưỡng, khả năng tiếp nhận kết nối mới có thể bị điều tiết.
-- Acceptor không phải worker thread chuyên xử lý request nghiệp vụ.
+- The Acceptor operates at the network connection layer and does not execute Servlet business logic.
+- A Connector can use one or more Acceptors depending on configuration and implementation.
+- When the connection limit reaches its threshold, the ability to accept new connections may be throttled.
+- The Acceptor is not a worker thread dedicated to processing business requests.
 
-Nếu Acceptor không thể nhận kết nối hoặc backlog đầy, client có thể gặp lỗi kết nối, timeout hoặc bị từ chối trước khi request đến được Servlet. Khi đó, tăng số thread xử lý Servlet chưa chắc giải quyết được vấn đề.
+If the Acceptor cannot accept connections or the backlog is full, clients may encounter connection errors, timeouts, or rejections before requests ever reach a Servlet. In that case, increasing the number of Servlet processing threads will not necessarily solve the problem.
 
-## 4. Poller và cơ chế theo dõi socket của NIO
+## 4. Poller and NIO's Socket Monitoring Mechanism
 
-Với NIO Connector, Tomcat dùng Java NIO để theo dõi trạng thái sẵn sàng đọc/ghi của nhiều socket. Poller quản lý các channel đã đăng ký với Selector. Khi socket có dữ liệu hoặc có thể ghi, Poller phát hiện sự kiện và lên lịch công việc xử lý tương ứng.
+With the NIO Connector, Tomcat uses Java NIO to monitor read/write readiness across many sockets. The Poller manages channels registered with a Selector. When a socket has data available or is writable, the Poller detects the event and schedules the corresponding processing work.
 
-Điểm quan trọng là nhiều kết nối có thể được theo dõi mà không cần giữ một thread blocking riêng cho từng kết nối đang chờ. Đây là một lý do NIO phù hợp với workload có nhiều kết nối đồng thời, đặc biệt khi phần lớn kết nối đang chờ client gửi dữ liệu.
+The key point is that many connections can be monitored without holding a dedicated blocking thread for each waiting connection. This is one reason NIO is well suited for workloads with many concurrent connections, especially when most connections are waiting for clients to send data.
 
-Poller không chạy Servlet. Nó theo dõi sự kiện I/O và phối hợp với endpoint để đưa socket vào bước xử lý. Worker thread mới thực hiện phần công việc cần chạy trên luồng thực thi.
+The Poller does not execute Servlets. It monitors I/O events and coordinates with the endpoint to pass the socket into the processing step. Worker threads execute the portion of work that needs to run on an execution thread.
 
-NIO2 sử dụng API Asynchronous I/O của Java và có cách tổ chức callback/sự kiện khác. Dù dùng NIO hay NIO2, ứng dụng Servlet blocking vẫn có thể chiếm worker thread trong thời gian xử lý. Chọn NIO2 không tự biến mã ứng dụng thành non-blocking.
+NIO2 uses Java's Asynchronous I/O API and organizes callbacks/events differently. Regardless of whether NIO or NIO2 is used, a blocking Servlet application can still occupy a worker thread during processing. Choosing NIO2 does not automatically turn application code into non-blocking code.
 
-## 5. Executor và worker thread
+## 5. Executor and Worker Threads
 
-Sau khi có sự kiện cần xử lý, Tomcat tạo hoặc phân phối task tới nhóm thread thực thi. Nếu Connector sử dụng thread pool nội bộ, các thuộc tính như `maxThreads` và `minSpareThreads` có vai trò điều khiển pool. Nếu Connector được gắn với một Executor dùng chung, cần xem cấu hình pool ở Executor đó.
+Once there is an event to process, Tomcat creates or dispatches a task to the execution thread group. If the Connector uses an internal thread pool, attributes such as `maxThreads` and `minSpareThreads` control the pool. If the Connector is attached to a shared Executor, check the pool configuration on that Executor.
 
-Một worker thread có thể xử lý nhiều request ở các thời điểm khác nhau. Sau khi hoàn thành công việc, thread thường quay lại pool để được tái sử dụng, thay vì tạo một thread mới cho mỗi request.
+A worker thread can process many requests at different times. After completing a job, the thread typically returns to the pool to be reused, rather than creating a new thread per request.
 
-Ví dụ cấu hình Connector dùng pool nội bộ:
+Example configuration of a Connector using an internal pool:
 
 ```xml
 <Connector
@@ -91,11 +91,11 @@ Ví dụ cấu hình Connector dùng pool nội bộ:
     acceptCount="100" />
 ```
 
-Các giá trị trên chỉ minh họa. Không nên sao chép nguyên vào production mà chưa đo tải và kiểm tra giới hạn CPU, RAM, database, downstream service và file descriptor.
+The values above are illustrative only. Do not copy them directly into production without load testing and checking CPU, RAM, database, downstream service, and file descriptor limits.
 
-### Dùng Executor chung
+### Using a Shared Executor
 
-Có thể khai báo một Executor trong Service rồi gắn Connector vào Executor đó:
+You can declare an Executor inside a Service and attach the Connector to that Executor:
 
 ```xml
 <Service name="Catalina">
@@ -113,42 +113,42 @@ Có thể khai báo một Executor trong Service rồi gắn Connector vào Exec
         acceptCount="100" />
 
     <Engine name="Catalina" defaultHost="localhost">
-        <!-- Host và ứng dụng -->
+        <!-- Hosts and applications -->
     </Engine>
 </Service>
 ```
 
-Executor dùng chung có thể phục vụ nhiều Connector trong cùng Service. Khi đó, các Connector chia sẻ năng lực thực thi của pool. Nếu một Connector nhận nhiều tác vụ chậm, nó có thể làm giảm số worker còn lại cho Connector khác.
+A shared Executor can serve multiple Connectors in the same Service. When it does, the Connectors share the execution capacity of the pool. If one Connector receives many slow tasks, it can reduce the number of remaining workers available to another Connector.
 
-Cần quản lý tổng tải của tất cả Connector cùng dùng pool. Đừng giả định mỗi Connector có riêng số thread bằng `maxThreads` khi chúng đang dùng chung Executor.
+You must manage the total load of all Connectors sharing the pool. Do not assume each Connector has its own `maxThreads` count when they share an Executor.
 
-## 6. Coyote và Catalina: phân tích HTTP rồi định tuyến request
+## 6. Coyote and Catalina: Parsing HTTP Then Routing Requests
 
-Tomcat có thể được nhìn qua hai lớp chính:
+Tomcat can be viewed through two main layers:
 
-- **Coyote** xử lý giao thức kết nối, bao gồm HTTP parsing, request/response và trao đổi dữ liệu với Connector.
-- **Catalina** là servlet container, quản lý Engine, Host, Context, Wrapper và pipeline xử lý request.
+- **Coyote** handles the connection protocol, including HTTP parsing, request/response, and exchanging data with the Connector.
+- **Catalina** is the servlet container, managing Engine, Host, Context, Wrapper, and the request processing pipeline.
 
-Sau khi Coyote phân tích HTTP request, `CoyoteAdapter` chuyển thông tin vào mô hình request/response của Catalina. Catalina chạy các Valve trong pipeline, chọn Host và Context, sau đó gọi Filter chain và Servlet tương ứng.
+After Coyote parses the HTTP request, `CoyoteAdapter` translates the information into Catalina's request/response model. Catalina runs Valves in the pipeline, selects the Host and Context, and then invokes the Filter chain and corresponding Servlet.
 
-Một request thường đi qua các bước:
+A request typically goes through these steps:
 
-1. Connector nhận dữ liệu và tạo cấu trúc HTTP request.
-2. Coyote phân tích request line, header và body theo giao thức.
-3. Adapter chuyển request vào Catalina.
-4. Engine/Mapper xác định Host và Context.
-5. Pipeline của Engine, Host và Context chạy các Valve liên quan.
-6. Application filter chain chạy các Filter đã mapping.
-7. Wrapper chọn Servlet phù hợp và gọi phương thức xử lý như `service`, `doGet` hoặc `doPost`.
-8. Ứng dụng tạo response; container ghi response về client.
+1. The Connector receives data and constructs the HTTP request structure.
+2. Coyote parses the request line, headers, and body according to the protocol.
+3. The Adapter passes the request into Catalina.
+4. Engine/Mapper determines the Host and Context.
+5. The pipelines of Engine, Host, and Context run the relevant Valves.
+6. The application filter chain runs the mapped Filters.
+7. The Wrapper selects the appropriate Servlet and invokes its handler method such as `service`, `doGet`, or `doPost`.
+8. The application generates the response; the container writes the response back to the client.
 
-Các bước này có thể bao gồm dispatch bổ sung khi dùng async, forward, include hoặc error handling. Một số thao tác không nhất thiết chạy trên cùng một thread ban đầu.
+These steps may involve additional dispatches when using async, forward, include, or error handling. Certain operations do not necessarily run on the same initial thread.
 
-## 7. Servlet được gọi đồng thời như thế nào?
+## 7. How Are Servlets Invoked Concurrently?
 
-Trong cách triển khai Servlet thông thường, container quản lý một instance Servlet theo khai báo và có thể gọi Servlet đó từ nhiều request đồng thời. Vì vậy, không được giả định mỗi request có một object Servlet riêng.
+In standard Servlet deployments, the container manages one Servlet instance per declaration and may invoke that Servlet from multiple concurrent requests. Therefore, never assume each request has its own Servlet object.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 public class SearchServlet extends HttpServlet {
@@ -164,9 +164,9 @@ public class SearchServlet extends HttpServlet {
 }
 ```
 
-Hai request đồng thời có thể ghi đè `currentKeyword`, làm request này trả kết quả của request khác.
+Two concurrent requests can overwrite `currentKeyword`, causing one request to return the other request's result.
 
-Cách an toàn hơn là giữ dữ liệu riêng của request trong biến cục bộ:
+A safer approach is to keep request-specific data in local variables:
 
 ```java
 public class SearchServlet extends HttpServlet {
@@ -181,44 +181,44 @@ public class SearchServlet extends HttpServlet {
 }
 ```
 
-Biến cục bộ nằm trong stack frame của lần gọi phương thức và không bị request khác ghi đè. Tuy nhiên, object mà biến đó tham chiếu tới vẫn có thể là object dùng chung. Nếu nhiều request cùng sửa một cache, collection hoặc service singleton, vẫn cần cơ chế đồng bộ hoặc thiết kế dữ liệu an toàn luồng.
+Local variables reside in the stack frame of the method invocation and cannot be overwritten by another request. However, the object that the variable references may still be a shared object. If multiple requests concurrently modify a shared cache, collection, or singleton service, synchronization or thread-safe data design is still required.
 
-Một số nguyên tắc:
+Some principles:
 
-- Tránh lưu dữ liệu request/user vào field mutable của Servlet.
-- Dùng biến cục bộ cho dữ liệu chỉ thuộc một lần gọi.
-- Thiết kế service singleton và cache có thread safety.
-- Dùng transaction và cơ chế khóa phù hợp khi cập nhật dữ liệu chung.
-- Không giữ lock trong khi chờ I/O mạng hoặc database nếu có thể tránh.
-- Nếu dùng `ThreadLocal`, luôn dọn dữ liệu trong `finally` để tránh rò rỉ trạng thái khi thread được tái sử dụng.
+- Avoid storing request/user data in mutable Servlet fields.
+- Use local variables for data belonging only to a single invocation.
+- Design singleton services and caches with thread safety.
+- Use transactions and appropriate locking mechanisms when updating shared data.
+- Do not hold locks while waiting on network or database I/O if avoidable.
+- If using `ThreadLocal`, always clean up the data in `finally` to prevent state leakage when threads are reused.
 
-## 8. Xử lý đồng bộ: worker thread chờ đến khi request hoàn tất
+## 8. Synchronous Processing: Worker Thread Waits Until Request Completes
 
-Trong xử lý đồng bộ, worker thread thực hiện logic Servlet và thường bị giữ trong suốt thời gian xử lý request. Nếu Servlet gọi database hoặc dịch vụ HTTP bên ngoài theo kiểu blocking, thread đó tiếp tục bị chiếm dụng trong khi chờ kết quả.
+In synchronous processing, the worker thread executes Servlet logic and is typically held for the entire duration of request processing. If the Servlet calls a database or external HTTP service in a blocking manner, that thread remains occupied while waiting for the result.
 
-Ví dụ:
+Example:
 
 ```java
 protected void doGet(HttpServletRequest request,
                      HttpServletResponse response)
         throws IOException {
     Order order = orderService.loadOrder(
-        request.getParameter("id")); // Có thể blocking
+        request.getParameter("id")); // May block
 
     response.setContentType("application/json");
     response.getWriter().write(toJson(order));
 }
 ```
 
-Nếu database mất 2 giây để trả kết quả, worker thread vẫn bị chiếm trong khoảng chờ đó. Khi có nhiều request cùng chờ database, số worker bận có thể tăng nhanh dù CPU chưa sử dụng hết.
+If the database takes 2 seconds to return a result, the worker thread remains occupied throughout that wait. When many requests wait on the database simultaneously, the number of busy workers can grow rapidly even when CPU is not fully utilized.
 
-Đây là lý do cần quan sát cả thread pool lẫn database pool và thời gian phản hồi của dịch vụ phụ thuộc. Tăng thread chỉ làm tăng số request có thể chờ đồng thời; nó không tự làm database xử lý nhanh hơn.
+This is why you must observe both the thread pool and the database pool as well as dependent service response times. Increasing threads only increases how many requests can wait concurrently; it does not automatically make the database process faster.
 
-## 9. Xử lý bất đồng bộ với AsyncContext
+## 9. Asynchronous Processing with AsyncContext
 
-Servlet API hỗ trợ async processing để giải phóng thread phục vụ request ban đầu trong lúc một công việc khác đang chờ hoàn tất. Servlet có thể gọi `request.startAsync()`, trả quyền điều khiển về container và hoàn tất response sau đó thông qua `AsyncContext`.
+The Servlet API supports async processing to release the initial request-serving thread while other work is waiting to complete. A Servlet can call `request.startAsync()`, return control to the container, and complete the response later via `AsyncContext`.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @WebServlet(urlPatterns = "/reports", asyncSupported = true)
@@ -236,7 +236,7 @@ public class ReportServlet extends HttpServlet {
                 asyncResponse.setContentType("application/json");
                 asyncResponse.getWriter().write(result.toJson());
             } catch (IOException ex) {
-                // Ghi log và xử lý lỗi theo chính sách ứng dụng.
+                // Log and handle errors according to application policy.
             } finally {
                 async.complete();
             }
@@ -245,24 +245,24 @@ public class ReportServlet extends HttpServlet {
 }
 ```
 
-Ví dụ này minh họa vòng đời async; callback cần được chạy bởi executor phù hợp và ứng dụng phải quản lý lỗi, timeout, hủy tác vụ và việc hoàn tất response an toàn. Trong ứng dụng thực tế, cần bảo đảm response chỉ được ghi theo một luồng điều khiển tại một thời điểm và không gọi `complete()` nhiều lần.
+This example illustrates the async lifecycle; the callback must be executed by an appropriate executor, and the application must safely manage errors, timeouts, task cancellation, and response completion. In real applications, ensure the response is only written by one control flow at a time and `complete()` is not called multiple times.
 
-Các điểm cần lưu ý:
+Points to note:
 
-- Các Filter trong chuỗi phải hỗ trợ async nếu request cần đi qua async processing.
-- Timeout của AsyncContext cần được xử lý; không để request treo vô hạn.
-- Nếu dùng Executor riêng của ứng dụng, cần giới hạn queue và thread, xử lý từ chối task và dừng pool đúng vòng đời.
-- AsyncContext không tự làm một API blocking trở thành non-blocking.
-- Nếu callback chờ database hoặc HTTP client blocking, thread của executor chạy callback vẫn bị chiếm dụng.
-- Khi dùng async dispatch, container có thể đưa request quay lại pipeline để tiếp tục xử lý.
+- Filters in the chain must support async if the request needs to go through async processing.
+- `AsyncContext` timeouts must be handled; do not leave requests hanging indefinitely.
+- If using an application-owned Executor, bound the queue and threads, handle task rejections, and shut down the pool properly according to lifecycle.
+- `AsyncContext` does not automatically turn a blocking API into a non-blocking one.
+- If the callback waits on a blocking database or HTTP client, the executor thread running the callback is still occupied.
+- When using async dispatch, the container can route the request back into the pipeline to continue processing.
 
-## 10. Non-blocking I/O trong Servlet
+## 10. Non-blocking I/O in Servlets
 
-Servlet 3.1 bổ sung API non-blocking I/O cho request và response thông qua `ReadListener` và `WriteListener`. Cơ chế này hữu ích khi xử lý body lớn hoặc streaming mà không muốn giữ một thread blocking trong suốt thời gian chờ socket.
+Servlet 3.1 added non-blocking I/O APIs for requests and responses via `ReadListener` and `WriteListener`. This mechanism is useful when handling large bodies or streaming without holding a blocking thread for the entire time spent waiting on the socket.
 
-Đối với response, ứng dụng có thể đăng ký `WriteListener` và chỉ ghi khi `ServletOutputStream.isReady()` trả về true. Khi buffer có thể nhận thêm dữ liệu, container gọi callback `onWritePossible()`.
+For responses, an application can register a `WriteListener` and write only when `ServletOutputStream.isReady()` returns true. When the buffer can accept more data, the container invokes the `onWritePossible()` callback.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 ServletOutputStream output = response.getOutputStream();
@@ -277,147 +277,146 @@ output.setWriteListener(new WriteListener() {
 
     @Override
     public void onError(Throwable error) {
-        // Ghi log và kết thúc luồng dữ liệu phù hợp.
+        // Log and terminate the data stream appropriately.
     }
 });
 ```
 
-Đoạn code trên chỉ mô tả nguyên tắc. Một implementation thực tế cần quản lý trạng thái stream, nguồn dữ liệu, đóng tài nguyên, lỗi và việc hoàn tất async lifecycle. Không gọi write khi stream chưa sẵn sàng; không dùng callback như nơi thực hiện công việc blocking kéo dài.
+The code above only describes the principle. A real implementation must manage stream state, data sources, resource closing, errors, and async lifecycle completion. Do not write when the stream is not ready; do not use callbacks as a place to perform prolonged blocking work.
 
-Non-blocking I/O cần thiết kế theo trạng thái và callback. Nếu ứng dụng chỉ có một vài endpoint đơn giản, async/non-blocking có thể làm tăng độ phức tạp mà không đem lại lợi ích rõ ràng.
+Non-blocking I/O requires state- and callback-driven design. If an application only has a few simple endpoints, async/non-blocking can add complexity without clear benefits.
 
-## 11. HTTP/2 và quan hệ giữa connection, stream, request
+## 11. HTTP/2 and the Relationship Between Connection, Stream, and Request
 
-HTTP/2 cho phép nhiều stream cùng tồn tại trên một kết nối TCP. Mỗi stream mang một trao đổi request/response riêng. Frame của nhiều stream có thể được xen kẽ trên cùng kết nối.
+HTTP/2 allows multiple streams to coexist over a single TCP connection. Each stream carries a separate request/response exchange. Frames from multiple streams can be interleaved on the same connection.
 
-Do đó:
+Therefore:
 
-- Một TCP connection HTTP/2 có thể mang nhiều request đang hoạt động.
-- Không thể suy ra số request đồng thời chỉ từ số socket đang mở.
-- Các stream có thể được xử lý độc lập ở tầng giao thức, nhưng vẫn chia sẻ tài nguyên như connection, CPU, thread pool và downstream.
-- Giới hạn stream đồng thời của HTTP/2 khác với giới hạn connection của Connector.
+- A single HTTP/2 TCP connection can carry multiple active requests.
+- You cannot infer the number of concurrent requests solely from the number of open sockets.
+- Streams can be processed independently at the protocol layer, while still sharing resources such as connection, CPU, thread pool, and downstream services.
+- HTTP/2's concurrent stream limit is different from the Connector's connection limit.
 
-HTTP/2 không có nghĩa một thread duy nhất xử lý tất cả stream. Tomcat phân phối công việc theo cơ chế Connector và Executor của phiên bản đang dùng. Hãy quan sát số request, stream, thread và latency ở đúng lớp thay vì chỉ đếm kết nối TCP.
+HTTP/2 does not mean a single thread handles all streams. Tomcat distributes work according to the Connector and Executor mechanisms of the version in use. Observe requests, streams, threads, and latency at the proper layer rather than just counting TCP connections.
 
-## 12. Các giới hạn và hàng đợi không có cùng ý nghĩa
+## 12. Limits and Queues That Do Not Mean the Same Thing
 
-Một số thuộc tính dễ bị nhầm lẫn:
+Several attributes are easily confused:
 
-| Thuộc tính | Giới hạn điều gì? | Không có nghĩa là |
+| Attribute | What does it limit? | What does it NOT mean? |
 |---|---|---|
-| `maxConnections` | Số kết nối đồng thời endpoint quản lý | Số request mỗi giây |
-| `maxThreads` | Số worker thread tối đa trong pool nội bộ của Connector | Số socket tối đa |
-| Executor `maxThreads` | Số thread tối đa của pool dùng chung | Mỗi Connector có pool riêng |
-| `acceptCount` | Hàng đợi kết nối đến khi endpoint chưa thể nhận thêm | Hàng đợi business task trong ứng dụng |
-| HTTP/2 max concurrent streams | Số stream đồng thời trên một kết nối theo giới hạn cấu hình | Số worker thread |
-| Database pool max active | Số kết nối database hoạt động tối đa | Số request Tomcat có thể nhận |
+| `maxConnections` | Maximum concurrent connections managed by the endpoint | Requests per second |
+| `maxThreads` | Maximum worker threads in the Connector's internal pool | Maximum sockets |
+| Executor `maxThreads` | Maximum threads in the shared pool | Each Connector having its own pool |
+| `acceptCount` | Queue of incoming connections when the endpoint cannot accept more | Application business task queue |
+| HTTP/2 max concurrent streams | Concurrent streams on a single connection per configured limit | Number of worker threads |
+| Database pool max active | Maximum active database connections | Number of requests Tomcat can receive |
 
-Khi thread pool bận hết, task mới có thể phải chờ hoặc bị từ chối tùy endpoint, Executor, queue và cấu hình. Khi hàng đợi tăng liên tục, latency tăng và hệ thống có thể rơi vào tình trạng quá tải dây chuyền.
+When the thread pool is completely busy, new tasks may wait or be rejected depending on the endpoint, Executor, queue, and configuration. When queues grow continuously, latency increases and the system can fall into cascading overload.
 
-Cần phân biệt hàng đợi kết nối ở tầng endpoint với hàng đợi tác vụ của Executor và hàng đợi riêng do ứng dụng tạo ra. Mỗi hàng đợi có giới hạn, timeout và chính sách từ chối khác nhau.
+Distinguish the endpoint-level connection queue from the Executor's task queue and application-created queues. Each queue has different limits, timeouts, and rejection policies.
 
-## 13. Sizing thread pool theo workload
+## 13. Sizing the Thread Pool by Workload
 
-Không có một giá trị `maxThreads` tối ưu cho mọi ứng dụng. Việc sizing cần dựa vào thời gian CPU, thời gian chờ I/O, database pool, downstream concurrency và giới hạn tài nguyên máy chủ.
+There is no single optimal `maxThreads` value for all applications. Sizing must be based on CPU time, I/O wait time, database pool, downstream concurrency, and server resource limits.
 
-Một cách ước lượng sơ bộ số request trung bình trong hệ thống là định luật Little: L = λ × W.
-
-
-
-Trong đó:
-
-- `L`: số request trung bình đang ở trong hệ thống.
-- `λ`: tốc độ request hoàn tất trung bình (request/giây).
-- `W`: thời gian trung bình từ lúc request đi vào hệ thống đến khi hoàn tất, tính bằng giây.
-
-Ví dụ, hệ thống xử lý 120 request/giây với thời gian trung bình trong hệ thống là 0,25 giây thì số request trung bình đang trong hệ thống xấp xỉ: L = 120 × 0,25 = 30.
+A rough way to estimate the average number of requests in the system is Little's Law: L = λ × W.
 
 
 
-Đây chỉ là ước lượng theo trạng thái trung bình. Peak load, latency tail, request mix, thời gian chờ database và burst traffic có thể làm số lượng đồng thời cao hơn nhiều.
+Where:
 
-Khi sizing:
+- `L`: average number of requests currently in the system.
+- `λ`: average request completion rate (requests/second).
+- `W`: average time from when a request enters the system until completion, in seconds.
 
-- Với workload CPU-bound, quá nhiều worker có thể gây context switching và tranh chấp CPU.
-- Với workload blocking I/O, số worker cần tính đến thời gian chờ, nhưng không thể tăng vô hạn.
-- Với workload database-bound, giới hạn pool database và năng lực database thường quyết định concurrency hữu ích.
-- Với nhiều Tomcat instance, cần tính tổng thread và tổng kết nối database trên toàn cụm.
-- Cần đặt timeout và giới hạn queue để hệ thống có thể từ chối sớm thay vì giữ request chờ quá lâu.
+For example, if a system processes 120 requests/second with an average time in the system of 0.25 seconds, the average number of requests in the system is approximately: L = 120 × 0.25 = 30.
 
-## 14. Theo dõi thread pool và tình trạng nghẽn
 
-Khi điều tra chậm hoặc timeout, cần theo dõi các chỉ số:
 
-| Chỉ số | Ý nghĩa | Dấu hiệu cần chú ý |
+This is only a steady-state average estimate. Peak load, tail latency, request mix, database wait times, and burst traffic can drive actual concurrency much higher.
+
+When sizing:
+
+- For CPU-bound workloads, too many workers can cause context switching and CPU contention.
+- For blocking I/O workloads, worker count needs to account for wait time, but cannot grow infinitely.
+- For database-bound workloads, the database pool limit and database capacity usually dictate useful concurrency.
+- With multiple Tomcat instances, calculate total threads and total database connections across the entire cluster.
+- Set timeouts and queue limits so the system can fail fast rather than holding requests waiting too long.
+
+## 14. Monitoring the Thread Pool and Bottlenecks
+
+When investigating slowness or timeouts, monitor these metrics:
+
+| Metric | Meaning | Warning signs |
 |---|---|---|
-| Current thread count | Số thread hiện có trong pool | Tăng liên tục hoặc gần max |
-| Current threads busy | Số thread đang bận | Gần bằng max trong thời gian dài |
-| Max threads | Giới hạn thread pool | Pool chạm trần thường xuyên |
-| Connection count | Số kết nối đang mở | Cao nhưng ít request hoặc socket tồn tại lâu |
-| Request count | Tổng số request đã xử lý | Tăng chậm trong khi traffic đầu vào cao |
-| Processing time | Thời gian xử lý tích lũy/trung bình tùy metric | Tăng nhanh, cần phân rã theo endpoint |
-| Queue depth | Số tác vụ đang chờ | Tăng liên tục |
-| Rejected tasks | Tác vụ bị từ chối | Có dấu hiệu quá tải hoặc queue/pool cạn |
-| Database active/wait | Số kết nối đang dùng và thời gian chờ | Pool database bão hòa |
+| Current thread count | Number of threads currently in the pool | Growing continuously or near max |
+| Current threads busy | Number of threads currently busy | Close to max for prolonged periods |
+| Max threads | Thread pool limit | Pool frequently hitting ceiling |
+| Connection count | Number of open connections | High despite few requests, or long-lived sockets |
+| Request count | Total requests processed | Increasing slowly while incoming traffic is high |
+| Processing time | Cumulative/average processing time depending on metric | Increasing rapidly; needs breakdown by endpoint |
+| Queue depth | Number of waiting tasks | Growing continuously |
+| Rejected tasks | Tasks rejected | Signs of overload or queue/pool exhaustion |
+| Database active/wait | Connections in use and wait time | Database pool saturated |
 
-Tomcat có thể cung cấp số liệu qua JMX, ví dụ MBean của `ThreadPool` và `GlobalRequestProcessor`. Tên ObjectName và thuộc tính cụ thể phụ thuộc connector, phiên bản và cấu hình. Hãy xác minh qua JConsole, VisualVM hoặc hệ thống metrics/JMX exporter thay vì giả định mọi bản Tomcat có cùng schema.
+Tomcat can expose metrics via JMX, for example `ThreadPool` and `GlobalRequestProcessor` MBeans. Exact ObjectNames and attributes depend on the connector, version, and configuration. Verify via JConsole, VisualVM, or a metrics/JMX exporter rather than assuming all Tomcat versions share the same schema.
 
-Khi thread busy cao, lấy thread dump để xem thread đang làm gì. Các dấu hiệu thường gặp:
+When busy threads are high, capture thread dumps to see what threads are doing. Common signs:
 
-- Nhiều thread cùng chờ JDBC connection.
-- Nhiều thread chờ HTTP client hoặc socket đọc dữ liệu.
-- Nhiều thread bị block trên cùng monitor/lock.
-- Nhiều thread thực hiện tính toán CPU-bound.
-- Thread pool ứng dụng nền sử dụng hết thread và queue tăng.
+- Many threads simultaneously waiting for a JDBC connection.
+- Many threads waiting on an HTTP client or socket read.
+- Many threads blocked on the same monitor/lock.
+- Many threads performing CPU-bound computation.
+- Application background thread pool exhausting threads and queue growing.
 
-Một thread dump tại một thời điểm chỉ là ảnh chụp. Nên lấy nhiều dump cách nhau một khoảng ngắn để xem thread có tiến triển hay bị kẹt lâu. Khi phân tích, đối chiếu stack trace với request log, database metrics và downstream latency.
+A single thread dump at one point in time is just a snapshot. Capture multiple dumps spaced shortly apart to see if threads are making progress or stuck for long periods. When analyzing, correlate stack traces with request logs, database metrics, and downstream latency.
 
-## 15. Các lỗi concurrency phổ biến trong ứng dụng Servlet
+## 15. Common Concurrency Pitfalls in Servlet Applications
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Pitfall | Cause | Resolution |
 |---|---|---|
-| Request đọc nhầm dữ liệu của nhau | Dùng field mutable trong Servlet hoặc singleton | Dùng biến cục bộ, immutable object hoặc đồng bộ dữ liệu dùng chung |
-| Thread pool cạn | Request blocking lâu, downstream chậm hoặc thread leak | Tìm stack trace, đặt timeout và tối ưu I/O |
-| Database pool cạn | Request giữ connection lâu hoặc pool quá nhỏ | Rút ngắn transaction, đóng connection đúng cách, sizing pool |
-| Deadlock | Các thread giữ lock theo thứ tự khác nhau | Giảm vùng khóa, thống nhất thứ tự lock, phân tích thread dump |
-| Queue tăng vô hạn | Tác vụ đến nhanh hơn tốc độ xử lý | Giới hạn queue, backpressure và chính sách từ chối |
-| Rò rỉ ThreadLocal | Không xóa dữ liệu khi thread được tái sử dụng | Dùng try/finally và gọi remove |
-| Async request không hoàn tất | Quên complete, timeout không xử lý hoặc callback lỗi | Quản lý lifecycle và AsyncListener |
-| Response bị ghi đồng thời | Nhiều callback cùng thao tác response | Chỉ định một luồng điều khiển response và đồng bộ trạng thái |
+| Requests reading each other's data | Mutable fields in Servlet or singleton | Use local variables, immutable objects, or synchronize shared data |
+| Thread pool exhaustion | Long blocking requests, slow downstream, or thread leaks | Inspect stack traces, set timeouts, and optimize I/O |
+| Database pool exhaustion | Requests holding connections long or pool too small | Shorten transactions, close connections properly, size pool |
+| Deadlock | Threads acquiring locks in different orders | Shrink lock scope, enforce consistent lock ordering, analyze thread dumps |
+| Unbounded queue growth | Tasks arriving faster than processing rate | Bound queues, apply backpressure and rejection policies |
+| ThreadLocal leak | Not clearing data when threads are reused | Use try/finally and call remove |
+| Async request never completes | Missing complete, unhandled timeout, or callback error | Manage lifecycle and AsyncListener |
+| Concurrent response writes | Multiple callbacks writing to response | Designate a single response control flow and synchronize state |
 
-Không dùng `synchronized` quanh toàn bộ phương thức Servlet chỉ để tránh race condition. Cách này có thể tuần tự hóa mọi request trên cùng instance và làm giảm thông lượng nghiêm trọng. Hãy xác định dữ liệu nào thật sự dùng chung rồi áp dụng cơ chế đồng bộ đúng phạm vi.
+Do not put `synchronized` around an entire Servlet method just to avoid race conditions. This can serialize every request on the same instance and severely degrade throughput. Identify which data is actually shared and apply synchronization with the proper scope.
 
-## 16. Quy trình chẩn đoán từ request đến thread
+## 16. Diagnostic Workflow from Request to Thread
 
-Khi request chậm hoặc bị timeout, có thể điều tra theo thứ tự:
+When requests are slow or timing out, investigate in order:
 
-1. **Kết nối:** client có kết nối được tới đúng IP/port không? Có lỗi reset, timeout hoặc TLS handshake không?
-2. **Connector:** số connection có chạm `maxConnections` không? Acceptor/Poller có hoạt động không?
-3. **Executor:** thread busy có gần max không? Có task queue tăng hoặc bị từ chối không?
-4. **HTTP parsing:** request có header/body quá lớn, client gửi chậm hoặc giữ kết nối lâu không?
-5. **Catalina pipeline:** Valve, Filter hoặc authentication có làm request chậm không?
-6. **Servlet:** endpoint nào chiếm thời gian? Có lock, vòng lặp CPU hoặc xử lý đồng bộ dài không?
-7. **Dependency:** database, HTTP service, message broker hay filesystem có chậm không?
-8. **Response:** response có bị backpressure do client đọc chậm hoặc payload lớn không?
+1. **Connectivity:** Can clients connect to the right IP/port? Are there resets, timeouts, or TLS handshake errors?
+2. **Connector:** Are connections hitting `maxConnections`? Are Acceptor/Poller functioning?
+3. **Executor:** Are busy threads near max? Are task queues growing or tasks being rejected?
+4. **HTTP parsing:** Do requests have overly large headers/bodies, slow clients, or long-held connections?
+5. **Catalina pipeline:** Are Valves, Filters, or authentication slowing down the request?
+6. **Servlet:** Which endpoints take time? Are there locks, CPU loops, or long synchronous processing?
+7. **Dependencies:** Are the database, HTTP services, message broker, or filesystem slow?
+8. **Response:** Is the response experiencing backpressure from slow-reading clients or large payloads?
 
-Kết hợp access log có thời gian xử lý, application tracing, JMX metrics, thread dump và metrics của dependency để khoanh vùng. Một request có thể mất thời gian ở nhiều lớp; chỉ nhìn tổng latency không cho biết thread bị giữ ở đâu.
+Combine access logs with processing times, application tracing, JMX metrics, thread dumps, and dependency metrics to isolate the issue. A request can spend time across multiple layers; looking only at total latency does not tell you where the thread is being held.
 
-## 17. Checklist vận hành thread và concurrency
+## 17. Thread and Concurrency Operational Checklist
 
-Trước khi đưa ứng dụng vào production, hãy kiểm tra:
+Before deploying an application to production, verify:
 
-- [ ] Đã xác định Connector dùng NIO hay NIO2 và phiên bản Tomcat tương ứng.
-- [ ] Đã xác định Connector dùng pool nội bộ hay Executor chung.
-- [ ] Đã sizing thread pool theo workload và giới hạn downstream.
-- [ ] Đã đặt giới hạn connection, queue và timeout.
-- [ ] Servlet không lưu trạng thái request vào field mutable dùng chung.
-- [ ] Các service singleton, cache và collection dùng chung có thread safety.
-- [ ] Database connection được đóng đúng cách và transaction không kéo dài.
-- [ ] AsyncContext có timeout, xử lý lỗi và hoàn tất lifecycle.
-- [ ] Executor của ứng dụng có queue giới hạn, chính sách từ chối và shutdown.
-- [ ] Có metrics thread busy, connection count, queue, request latency và database pool.
-- [ ] Có quy trình lấy và phân tích thread dump khi xảy ra nghẽn.
-- [ ] Đã thử tải đồng thời, burst traffic và soak test trong staging.
+- [ ] Identified whether the Connector uses NIO or NIO2 and the corresponding Tomcat version.
+- [ ] Identified whether the Connector uses an internal pool or a shared Executor.
+- [ ] Sized thread pools according to workload and downstream limits.
+- [ ] Configured connection, queue, and timeout limits.
+- [ ] Servlets do not store request state in shared mutable fields.
+- [ ] Singleton services, caches, and shared collections are thread-safe.
+- [ ] Database connections are closed properly and transactions are kept short.
+- [ ] `AsyncContext` has timeouts, error handling, and lifecycle completion.
+- [ ] Application-owned Executors have bounded queues, rejection policies, and shutdown handling.
+- [ ] Metrics exist for busy threads, connection count, queues, request latency, and database pools.
+- [ ] A procedure exists to capture and analyze thread dumps when bottlenecks occur.
+- [ ] Tested concurrent load, burst traffic, and soak tests in staging.
 
-Tomcat tiếp nhận kết nối, theo dõi socket và phân phối tác vụ qua Connector/Executor trước khi request đi vào pipeline của Catalina và Servlet. Hiểu đúng từng lớp giúp chọn giới hạn phù hợp, viết Servlet an toàn khi có nhiều request đồng thời và tìm đúng nơi gây nghẽn khi hệ thống chậm.
-
+Tomcat accepts connections, monitors sockets, and dispatches tasks via Connector/Executor before requests enter Catalina's pipeline and Servlets. Understanding each layer accurately helps choose appropriate limits, write thread-safe Servlets under concurrent requests, and pinpoint bottlenecks when the system slows down.

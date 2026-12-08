@@ -1,16 +1,16 @@
-# Giữ dữ liệu và trạng thái phụ thuộc độc lập giữa các lần kiểm thử
+# Keeping Data and Dependency State Independent Across Tests
 
-Một bài kiểm thử có thể **chạy đúng khi đứng một mình nhưng thất bại khi chạy cả bộ test**. Nguyên nhân thường không nằm ở logic được kiểm thử mà ở **trạng thái còn sót từ lần chạy trước**: repository giả lưu dữ liệu, mock giữ số lần gọi, cache tĩnh chưa được xóa, connection dùng chung chưa được trả hoặc một đồng hồ phụ thuộc thời gian thực.
+A test can **pass when run alone yet fail when the full suite runs**. Often the root cause is not the logic under test, but **leftover state from an earlier run**: a fake repository retaining data, a mock preserving call counts, an uncleared static cache, an unreturned shared connection, or a clock tied to wall-clock time.
 
-**Dependency Injection (DI)** giúp giải quyết vấn đề bằng cách cho phép mỗi bài kiểm thử **tự cấp các cộng tác viên cần thiết**. Tuy nhiên, việc class nhận phụ thuộc qua constructor không tự động làm test độc lập: nếu nhiều test vẫn inject **cùng một instance có trạng thái**, chúng vẫn có thể ảnh hưởng nhau. Cần thiết kế rõ *ranh giới tạo fixture, phạm vi chia sẻ, dữ liệu đầu vào và quyền sở hữu tài nguyên*.
+**Dependency Injection (DI)** helps solve this by letting each test **supply its own collaborators**. However, receiving dependencies through constructors does not automatically make tests independent: if multiple tests inject **the exact same stateful instance**, they can still interfere with one another. You must explicitly design *fixture creation boundaries, sharing scope, input data, and resource ownership*.
 
-Bài này thuộc chương **Kiểm thử** của nội dung **Dependency Injection và Inversion of Control (IoC)**. Ta sẽ thực hành constructor injection bằng Java thuần, tạo fixture mới cho mỗi phép kiểm thử, xử lý fake có trạng thái, kiểm soát thời gian bằng `Clock`, tách kiểm thử nghiệp vụ khỏi kiểm thử lắp ghép và chuẩn bị cho những trường hợp có DI container, cơ sở dữ liệu hoặc chạy test song song.
+This lesson belongs to the **Testing** chapter of **Dependency Injection and Inversion of Control (IoC)**. We will practice constructor injection in plain Java, build fresh fixtures for each test, manage stateful fakes, control time with `Clock`, separate business tests from wiring tests, and prepare for scenarios involving DI containers, databases, or parallel test execution.
 
-## 1. Thế nào là hai phép kiểm thử độc lập?
+## 1. What Makes Two Tests Independent?
 
-Một phép kiểm thử có tính độc lập khi **kết quả của nó không phụ thuộc vào việc phép kiểm thử khác đã chạy hay chưa, chạy trước hay sau, hoặc để lại trạng thái nào**. Nó phải tự chuẩn bị dữ liệu cần thiết, thực hiện hành vi cần kiểm tra, đánh giá kết quả rồi dọn những tài nguyên do chính nó sở hữu.
+A test is independent when **its outcome does not depend on whether another test ran, ran before or after it, or left any state behind**. It must prepare its own data, exercise the behavior under test, evaluate the outcome, and clean up any resources it owns.
 
-Ví dụ, hai bài kiểm thử cùng dùng `InMemoryBookingRepository`:
+For example, suppose two tests share one `InMemoryBookingRepository`:
 
 ```text
 Test A:
@@ -21,24 +21,24 @@ Test B:
   assert find("BK-001") == null
 ```
 
-Nếu cả hai dùng **chung repository**, Test B chỉ đúng khi chạy trước Test A. Đây là **test pollution**: bài kiểm thử bị ảnh hưởng bởi trạng thái mà bài khác để lại. Nếu mỗi test tự tạo repository mới, cả hai có thể đúng trong bất kỳ thứ tự nào.
+If both use the **same repository**, Test B passes only when run before Test A. That is **test pollution**: a test is affected by state left behind by another test. If each test instantiates a fresh repository, both pass in any order.
 
-Các loại trạng thái có thể gây ô nhiễm:
+Sources of state that can cause pollution:
 
-| Nơi giữ trạng thái | Ví dụ | Biện pháp thường phù hợp |
+| Where State Lives | Examples | Typically Appropriate Measure |
 | --- | --- | --- |
-| Đối tượng fake/mock | Danh sách `save(...)` đã gọi, bộ đếm `send(...)` | Tạo fake mới trong từng test |
-| Repository trong bộ nhớ | `Map<String, Booking>` lưu booking từ test trước | Tạo repository mới hoặc kho dữ liệu riêng |
-| Biến `static` mutable/singleton | Cache, counter, registry toàn cục | Tránh trạng thái chung; nếu bắt buộc, cô lập và dọn rõ ràng |
-| Đồng hồ/random/ID | `Instant.now()`, UUID mới, random seed không cố định | Inject `Clock`, bộ sinh ID hoặc nguồn ngẫu nhiên kiểm soát được |
-| Tài nguyên ngoài | File, database, queue, server, environment | Sử dụng tài nguyên riêng cho test; cleanup và chính sách ownership |
-| DI container | Bean singleton có trạng thái, context cache | Hiểu scope, tách dữ liệu giữa test và kiểm tra cơ chế reset/cleanup |
+| Fake/mock objects | Recorded `save(...)` calls, `send(...)` counters | Instantiate fresh fakes in each test |
+| In-memory repositories | `Map<String, Booking>` holding bookings from an earlier test | Create a fresh repository or isolated data store |
+| Mutable `static`/singleton fields | Global caches, counters, registries | Avoid shared state; if unavoidable, isolate and clean explicitly |
+| Clocks/random/IDs | `Instant.now()`, fresh UUIDs, unfixed random seeds | Inject `Clock`, ID generators, or controllable random sources |
+| External resources | Files, databases, queues, servers, environment variables | Use test-dedicated resources with explicit cleanup and ownership |
+| DI containers | Stateful singleton beans, cached contexts | Understand scopes, isolate test data, and verify reset/cleanup |
 
-**Tính độc lập không có nghĩa mọi object trong mọi test đều phải khác nhau.** Một constant bất biến, định nghĩa enum hoặc bộ dữ liệu chỉ đọc không gây ô nhiễm thì có thể dùng chung. Điều cần tránh là **trạng thái mutable được chia sẻ ngoài chủ ý**.
+**Independence does not mean every object in every test must be distinct.** An immutable constant, enum definition, or read-only dataset causes no pollution and can be shared. What to avoid is **unintentionally shared mutable state**.
 
-## 2. DI hỗ trợ cô lập test theo cơ chế nào?
+## 2. How Does DI Support Test Isolation?
 
-Với constructor injection, `BookingService` yêu cầu những cộng tác viên nó cần:
+With constructor injection, `BookingService` declares the collaborators it needs:
 
 ```java
 final class BookingService {
@@ -59,7 +59,7 @@ final class BookingService {
 }
 ```
 
-Trong ứng dụng chạy thật, **composition root** tạo repository và notifier phù hợp rồi inject vào service. Trong unit test, **mỗi phép thử đóng vai trò composition root thu nhỏ**: nó tạo fake/repository riêng, chọn đồng hồ cố định và gọi chính constructor đó.
+In production, the **composition root** builds the real repository and notifier and injects them into the service. In unit tests, **each test acts as a miniature composition root**: it creates its own fake/repository, picks a fixed clock, and calls that exact constructor.
 
 ```mermaid
 flowchart TB
@@ -81,16 +81,16 @@ flowchart TB
     end
 ```
 
-Ở sơ đồ, Test A và Test B không có cạnh nối giữa các object có trạng thái. Khi A lưu booking vào repository A, B không quan sát được dữ liệu đó. Hai test cũng có bộ đếm lời gọi notifier riêng. Đây là một lợi ích thiết thực của **IoC**: service không giữ quyền tự tạo hoặc tra cứu các cộng tác viên toàn cục; caller của constructor kiểm soát đồ thị được sử dụng trong mỗi lần kiểm thử.
+In this diagram, Test A and Test B share no edges between stateful objects. When A saves a booking into repository A, B cannot observe that record. Both tests also have separate notifier call counters. This is a practical benefit of **IoC**: the service holds no authority to create or look up global collaborators; the constructor caller controls the graph used in each test run.
 
-Điều quan trọng cần phân biệt: **DI là cơ chế truyền phụ thuộc; tính độc lập là chính sách tạo và sử dụng các instance khi test**. Chỉ viết `@Inject` hoặc dùng framework mock không làm chính sách đó tự đúng.
+An important distinction: **DI is the dependency-passing mechanism; independence is the policy for creating and using instances in tests**. Simply adding `@Inject` or using a mocking framework does not make that policy right automatically.
 
-## 3. Một anti-pattern nhỏ nhưng dễ mắc
+## 3. A Small Yet Easy-to-Hit Anti-Pattern
 
-Xét phép thử sau:
+Consider these tests:
 
 ```java
-// Anti-pattern minh họa: các lớp được định nghĩa ở phần ví dụ phía dưới.
+// Illustrative anti-pattern: classes are defined in the example sections below.
 final class SharedTests {
     static final InMemoryBookingRepository REPOSITORY =
         new InMemoryBookingRepository();
@@ -104,17 +104,17 @@ final class SharedTests {
     }
 
     static void testEmptyRepository() {
-        // Có thể thất bại nếu testCreate chạy trước!
+        // Fails if testCreate runs first!
         if (REPOSITORY.findById("BK-001") != null) {
-            throw new AssertionError("Repository phai rong");
+            throw new AssertionError("Repository must be empty");
         }
     }
 }
 ```
 
-Mặc dù mỗi test tạo một `BookingService` mới, **cả hai service vẫn dùng repository và notifier tĩnh chung**. Bộ đếm notifier cũng có thể tích lũy, khiến các assertion kiểu “chỉ gọi một lần” thất bại vì test trước đã gọi.
+Even though each test constructs a new `BookingService`, **both services share the same static repository and notifier**. The notifier's counter also accumulates, breaking “called only once” assertions because an earlier test incremented it.
 
-Thay bằng:
+Replace with:
 
 ```java
 static void testCreate() {
@@ -127,50 +127,50 @@ static void testCreate() {
         java.time.Clock.fixed(
             java.time.Instant.parse("2026-01-01T00:00:00Z"),
             java.time.ZoneOffset.UTC));
-    // ... thực hiện test này ...
+    // ... execute this test ...
 }
 
 static void testEmptyRepository() {
     InMemoryBookingRepository repository =
         new InMemoryBookingRepository();
-    // Repository chưa bị test nào khác thay đổi.
+    // Repository has not been mutated by any other test.
 }
 ```
 
-Đây là mẫu minh họa, không phải chương trình biên dịch độc lập; `BookingAppTest.RecordingNotifier` là fake được định nghĩa trong file kiểm thử ở phần 6. Khi thấy một object được khai báo `static final`, **đừng mặc định nó bất biến**: `final` chỉ ngăn gán lại **tham chiếu**, không ngăn sửa nội dung `Map` hoặc bộ đếm bên trong.
+This is an illustrative pattern, not a standalone compilable file; `BookingAppTest.RecordingNotifier` is the fake defined in the test file in Section 6. When you see a field declared `static final`, **never assume it is immutable**: `final` only prevents reassigning the **reference**, not mutating the `Map` or counters inside it.
 
-## 4. Thiết kế test data, fake và fixture theo phạm vi từng phép thử
+## 4. Designing Test Data, Fakes, and Fixtures per Test Scope
 
-Một fixture là **tập đối tượng và dữ liệu cần thiết để chạy một phép kiểm thử**. Với service tạo booking, fixture có thể gồm:
+A fixture is the **set of objects and data required to run one test**. For the booking service, a fixture might consist of:
 
-- `InMemoryBookingRepository` mới, ban đầu rỗng.
-- `RecordingNotifier` mới, ban đầu chưa ghi nhận lời gọi nào.
-- `Clock.fixed(...)` để thời điểm có thể dự đoán.
-- `BookingService` mới, nhận ba cộng tác viên đó qua constructor.
+- A fresh `InMemoryBookingRepository`, initially empty.
+- A fresh `RecordingNotifier`, initially with zero recorded calls.
+- `Clock.fixed(...)` for a predictable timestamp.
+- A fresh `BookingService`, receiving those three collaborators via its constructor.
 
-Fixture không nên tự thực hiện một loạt hành động khó đoán khi được tạo. Nó nên **chuẩn bị trạng thái ban đầu rõ ràng**; bài test quyết định khi nào gọi nghiệp vụ và khi nào thêm dữ liệu cho kịch bản.
+A fixture should not silently perform a flurry of surprising actions upon construction. It should **set up a clear starting state**; the test decides when to call business methods and what scenario data to add.
 
 ```mermaid
 flowchart LR
-    Setup["Tạo fixture mới"] --> Arrange["Arrange: chuẩn bị dữ liệu test"]
-    Arrange --> Act["Act: gọi method cần kiểm tra"]
-    Act --> Assert["Assert: so sánh đầu ra + tương tác"]
-    Assert --> Cleanup["Cleanup: tài nguyên do test sở hữu"]
+    Setup["Create fresh fixture"] --> Arrange["Arrange: prepare test data"]
+    Arrange --> Act["Act: call method under test"]
+    Act --> Assert["Assert: compare output + interactions"]
+    Assert --> Cleanup["Cleanup: test-owned resources"]
 ```
 
-Đây là cấu trúc **Arrange – Act – Assert – Cleanup**. Với fake thuần Java và các object trong bộ nhớ không có `close()`, thường không cần thao tác cleanup riêng; các instance trở nên có thể thu gom khi test kết thúc và không còn tham chiếu tới chúng. Với file, kết nối, socket, thread hoặc container, cleanup cần thực hiện rõ.
+This is the **Arrange – Act – Assert – Cleanup** structure. With plain Java fakes and in-memory objects without `close()`, explicit cleanup is rarely needed; instances become eligible for collection once the test ends and references drop. For files, connections, sockets, threads, or containers, cleanup must be explicit.
 
-Một lưu ý nhỏ nhưng quan trọng: không nên đưa mọi thứ vào một `BaseTest` toàn cục rồi tự động cấu hình hàng chục dependency dù test chỉ cần hai. Fixture nên **nhỏ, có tên rõ và đủ minh bạch** để người đọc biết dữ liệu ban đầu của test là gì.
+A small yet vital note: do not dump everything into a monolithic `BaseTest` that auto-configures dozens of dependencies when a test only needs two. Fixtures should be **small, clearly named, and transparent** so readers know each test's exact initial state.
 
-## 5. Ví dụ ứng dụng Java thuần
+## 5. Plain Java Application Example
 
-Ta dùng `BookingService` với ba dependency. Repository lưu booking; notifier ghi nhận sự kiện tạo thành công; clock cung cấp thời gian. Quy tắc nghiệp vụ là:
+We use `BookingService` with three dependencies. The repository persists bookings; the notifier records creation events; the clock supplies time. Business rules:
 
-1. Booking phải có ID gồm chữ, số hoặc dấu gạch ngang và có số tiền dương.
-2. Booking trùng ID không được lưu đè.
-3. Chỉ thông báo **sau khi** repository lưu thành công.
+1. A booking must have an ID containing letters, digits, or hyphens, and a positive amount.
+2. Duplicate booking IDs must not overwrite existing entries.
+3. Notify only **after** the repository saves successfully.
 
-Tạo file `BookingApp.java` trong một thư mục riêng dành cho ví dụ để tránh trùng tên class với mã ở các bài học khác:
+Create `BookingApp.java` in a dedicated directory for this example to avoid class-name collisions with other lessons:
 
 ```java
 import java.time.Clock;
@@ -186,10 +186,10 @@ final class Booking {
 
     Booking(String id, int amount, Instant createdAt) {
         if (id == null || !id.matches("[A-Za-z0-9-]+")) {
-            throw new IllegalArgumentException("bookingId khong hop le");
+            throw new IllegalArgumentException("Invalid bookingId");
         }
         if (amount <= 0) {
-            throw new IllegalArgumentException("amount phai > 0");
+            throw new IllegalArgumentException("amount must be > 0");
         }
         this.id = id;
         this.amount = amount;
@@ -219,14 +219,14 @@ interface BookingNotifier {
 }
 
 final class InMemoryBookingRepository implements BookingRepository {
-    // HashMap du cho vi du test tuan tu; khong mac dinh thread-safe.
+    // HashMap suffices for sequential test demo; not thread-safe by default.
     private final Map<String, Booking> bookings = new HashMap<>();
 
     @Override
     public void save(Booking booking) {
         Objects.requireNonNull(booking, "booking");
         if (bookings.containsKey(booking.id())) {
-            throw new IllegalStateException("bookingId da ton tai");
+            throw new IllegalStateException("bookingId already exists");
         }
         bookings.put(booking.id(), booking);
     }
@@ -272,7 +272,7 @@ final class BookingService {
 
 public class BookingApp {
     public static void main(String[] args) {
-        // Composition root cua chuong trinh chay that.
+        // Composition root of the live program.
         InMemoryBookingRepository repository =
             new InMemoryBookingRepository();
         BookingNotifier notifier = new ConsoleBookingNotifier();
@@ -287,14 +287,14 @@ public class BookingApp {
 }
 ```
 
-Biên dịch và chạy với JDK 8 trở lên:
+Compile and run with JDK 8 or later:
 
 ```bash
 javac BookingApp.java
 java BookingApp
 ```
 
-Kết quả:
+Output:
 
 ```text
 NOTIFY BK-001
@@ -302,11 +302,11 @@ CREATED BK-001
 SAVED true
 ```
 
-Ở chương trình thực, composition root chủ động chọn `ConsoleBookingNotifier` và `Clock.systemUTC()`. Trong test, ta sẽ thay notifier bằng fake ghi nhận lời gọi và đồng hồ bằng một giá trị cố định, còn **mã của `BookingService` không đổi**.
+In the live program, the composition root explicitly picks `ConsoleBookingNotifier` and `Clock.systemUTC()`. In tests, we swap the notifier for a recording fake and the clock for a fixed instant, while **`BookingService`'s code stays untouched**.
 
-## 6. Test đầy đủ: tạo fixture mới trong mỗi phép thử
+## 6. Complete Tests: Creating a Fresh Fixture in Every Test
 
-Tạo file `BookingAppTest.java` cùng thư mục với `BookingApp.java`. Đây là bộ test Java thuần, dùng `main` và `AssertionError` để tránh phụ thuộc vào JUnit hay thư viện mock.
+Create `BookingAppTest.java` in the same directory as `BookingApp.java`. This is a plain Java test suite using `main` and `AssertionError` to avoid dependencies on JUnit or mocking libraries.
 
 ```java
 import java.time.Clock;
@@ -314,7 +314,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 
 public class BookingAppTest {
-    // Du lieu bat bien co the dung chung giua cac phep thu.
+    // Immutable data safe to share across tests.
     private static final Instant FIXED_TIME =
         Instant.parse("2026-01-01T00:00:00Z");
 
@@ -348,18 +348,18 @@ public class BookingAppTest {
     }
 
     static void testCreateSavesAndNotifies() {
-        Fixture f = new Fixture(); // Tao moi, khong nhan state tu test khac.
+        Fixture f = new Fixture(); // Created fresh; inherits no state from other tests.
 
         Booking booking = f.service.create("BK-001", 250);
 
         check(f.repository.findById("BK-001") == booking,
-            "Khong luu booking vua tao");
-        check(f.repository.count() == 1, "Kho phai co mot booking");
-        check(booking.amount() == 250, "Sai so tien");
-        check(booking.createdAt().equals(FIXED_TIME), "Sai thoi diem");
-        check(f.notifier.calls == 1, "Phai thong bao dung mot lan");
+            "Did not save newly created booking");
+        check(f.repository.count() == 1, "Store must contain one booking");
+        check(booking.amount() == 250, "Incorrect amount");
+        check(booking.createdAt().equals(FIXED_TIME), "Incorrect timestamp");
+        check(f.notifier.calls == 1, "Must notify exactly once");
         check(f.notifier.lastBooking == booking,
-            "Phai thong bao dung booking");
+            "Must notify with the right booking");
     }
 
     static void testDuplicateDoesNotNotifyAgain() {
@@ -373,12 +373,12 @@ public class BookingAppTest {
             rejected = true;
         }
 
-        check(rejected, "Phai tu choi bookingId trung");
+        check(rejected, "Must reject duplicate bookingId");
         check(f.repository.findById("BK-DUP") == first,
-            "Khong duoc ghi de booking da co");
-        check(f.repository.count() == 1, "Khong duoc tao booking thu hai");
+            "Must not overwrite existing booking");
+        check(f.repository.count() == 1, "Must not create a second booking");
         check(f.notifier.calls == 1,
-            "Lan save that bai khong duoc gui thong bao");
+            "Failed save must not send a notification");
     }
 
     static void testInvalidInputDoesNotTouchDependencies() {
@@ -391,13 +391,13 @@ public class BookingAppTest {
             rejected = true;
         }
 
-        check(rejected, "Phai tu choi ID khong hop le");
-        check(f.repository.count() == 0, "Khong duoc luu du lieu sai");
-        check(f.notifier.calls == 0, "Khong thong bao khi du lieu sai");
+        check(rejected, "Must reject invalid ID");
+        check(f.repository.count() == 0, "Must not save invalid data");
+        check(f.notifier.calls == 0, "Must not notify on invalid data");
     }
 
     static void testRepositoryFailureDoesNotNotify() {
-        // Fake phu thuoc rieng cho kịch ban repository loi.
+        // Dedicated fake dependency for the repository-failure scenario.
         BookingRepository failingRepository = new BookingRepository() {
             @Override
             public void save(Booking booking) {
@@ -421,9 +421,9 @@ public class BookingAppTest {
             failed = true;
         }
 
-        check(failed, "Loi repository phai duoc truyen len");
+        check(failed, "Repository error must propagate");
         check(notifier.calls == 0,
-            "Khong thong bao khi repository chua luu thanh cong");
+            "Must not notify when repository did not save");
     }
 
     static void testSeparateFixturesDoNotShareState() {
@@ -432,18 +432,18 @@ public class BookingAppTest {
 
         a.service.create("BK-SAME", 100);
         check(b.repository.findById("BK-SAME") == null,
-            "Fixture B khong duoc thay du lieu cua A");
+            "Fixture B must not see A's data");
         check(b.notifier.calls == 0,
-            "Notifier B khong duoc nhan loi goi tu A");
+            "Notifier B must not receive calls from A");
 
-        // Co the dung cung ID vi hai kho la hai instance rieng.
+        // Same ID can be used since the two stores are distinct instances.
         b.service.create("BK-SAME", 200);
         check(a.repository.findById("BK-SAME").amount() == 100,
-            "Du lieu A khong duoc bi B ghi de");
+            "A's data must not be overwritten by B");
         check(b.repository.findById("BK-SAME").amount() == 200,
-            "B phai giu du lieu rieng");
+            "B must retain its own data");
         check(a.notifier.calls == 1 && b.notifier.calls == 1,
-            "Moi notifier chi ghi nhan loi goi cua fixture minh");
+            "Each notifier records only its own fixture's calls");
     }
 
     static void check(boolean condition, String message) {
@@ -454,51 +454,51 @@ public class BookingAppTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac BookingApp.java BookingAppTest.java
 java BookingAppTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 BookingAppTest PASSED
 ```
 
-Các test dùng cùng **`FIXED_TIME` bất biến** nhưng không dùng chung repository hay notifier. Test thứ nhất tạo một booking; test thứ hai tự chuẩn bị booking trùng; test thứ ba cố tình dùng dữ liệu sai; test thứ tư inject một repository ném lỗi; test cuối chứng minh hai fixture có dữ liệu và bộ đếm lời gọi độc lập.
+The tests share the same **immutable `FIXED_TIME`** yet never share repositories or notifiers. The first test creates a booking; the second prepares its own duplicate booking; the third deliberately supplies invalid input; the fourth injects a failing repository; and the last proves two fixtures keep independent data and call counters.
 
-**Điểm then chốt:** mọi test có thể chạy mà không cần một test khác chuẩn bị dữ liệu trước. Không có phương thức `testCreateSavesAndNotifies()` nào phải chạy để `testDuplicateDoesNotNotifyAgain()` có đủ dữ liệu; test duplicate tự tạo trạng thái cho chính nó.
+**Key takeaway:** every test can run without another test preparing data beforehand. `testCreateSavesAndNotifies()` does not have to run for `testDuplicateDoesNotNotifyAgain()` to have data; the duplicate test creates its own state.
 
-## 7. Vì sao tạo fixture mới thường tốt hơn gọi `reset()`?
+## 7. Why Creating Fresh Fixtures Beats Calling `reset()`
 
-Có thể viết một fake với phương thức xóa dữ liệu, rồi dùng lại fake trong nhiều test:
+You could write a fake with a clear method and reuse that fake across tests:
 
 ```java
-// Minh họa một lựa chọn dễ bị quên chi tiết.
+// Illustrates an approach where fields are easy to miss.
 sharedRepository.clear();
 sharedNotifier.resetCount();
 sharedNotifier.resetLastBooking();
 ```
 
-Cách này có một số rủi ro:
+This carries several risks:
 
-1. Khi fake được thêm trường mới, ví dụ `lastError` hoặc `events`, người bảo trì phải nhớ cập nhật `reset()`.
-2. Một test có thể quên reset, khiến kết quả phụ thuộc thứ tự.
-3. Nếu test chạy song song, test A có thể reset đúng lúc test B đang sử dụng instance.
-4. Nếu service hoặc đối tượng khác giữ tham chiếu, reset fake chưa chắc xóa hết trạng thái liên quan.
+1. When a new field like `lastError` or `events` is added to the fake, maintainers must remember to update `reset()`.
+2. A test can forget to reset, making results order-dependent.
+3. If tests run in parallel, Test A can reset right while Test B is using the instance.
+4. If services or other objects retain references, resetting the fake might not clear all related state.
 
-**Tạo instance mới theo từng test thường đơn giản và rõ hơn** cho fake/repository nhẹ trong bộ nhớ. Reset vẫn có thể phù hợp khi phụ thuộc cực kỳ tốn kém hoặc framework định nghĩa một cơ chế làm sạch đáng tin cậy. Khi đó, phải kiểm soát ownership, trạng thái được reset và concurrency, thay vì xem reset như lựa chọn mặc định.
+**Creating fresh instances per test is usually simpler and clearer** for lightweight in-memory fakes/repositories. Resetting can still fit when a dependency is extremely expensive or a framework defines a reliable cleanup mechanism. Even then, control ownership, reset scope, and concurrency rather than treating reset as the default.
 
-Với thư viện mock, thao tác reset invocation cũng không tự động dọn database, file, cache, message queue hay những thay đổi khác mà mock không sở hữu.
+With mocking libraries, resetting recorded invocations also does not automatically clean up databases, files, caches, message queues, or other changes the mock does not own.
 
-## 8. Cô lập dữ liệu đầu vào, không chỉ cô lập mock
+## 8. Isolate Input Data Too, Not Just Mocks
 
-Một test có fake riêng nhưng vẫn có thể chia sẻ **dữ liệu mutable**:
+A test with its own fake can still share **mutable input data**:
 
 ```java
-// Anti-pattern minh họa:
+// Illustrative anti-pattern:
 static final java.util.List<String> SHARED_ITEMS =
     new java.util.ArrayList<>();
 
@@ -508,33 +508,33 @@ static void testA() {
 
 static void testB() {
     if (!SHARED_ITEMS.isEmpty()) {
-        throw new AssertionError("Tuong test moi co du lieu rong");
+        throw new AssertionError("Expected fresh test to have empty data");
     }
 }
 ```
 
-Thay vì cho tất cả test sửa cùng danh sách tĩnh, hãy tạo dữ liệu mới tại nơi chuẩn bị:
+Instead of mutating a shared static list across tests, create fresh input data in setup:
 
 ```java
 java.util.List<String> ids = new java.util.ArrayList<>();
 ids.add("BK-001");
-// ids thuoc test dang chay; test khac tao danh sach moi.
+// ids belongs to the running test; other tests create fresh lists.
 ```
 
-Nếu một fixture nhận một object nghiệp vụ mutable rồi fake lưu chính tham chiếu của object đó, thay đổi object ở sau thời điểm gọi có thể khiến assertion về **dữ liệu đã được gửi trước đó** khó tin cậy. Khi contract yêu cầu snapshot, fake hoặc DTO test có thể tạo bản sao bất biến tại thời điểm ghi nhận. Không nhất thiết deep-copy mọi thứ: hãy quyết định theo hợp đồng dữ liệu, và ưu tiên **value object bất biến** cho các giá trị cần so sánh.
+If a fixture receives a mutable domain object and a fake stores that exact reference, mutating the object after the call can make assertions about **what was sent earlier** unreliable. When contracts demand snapshots, fakes or test DTOs can capture immutable copies upon recording. You do not need to deep-copy everything: decide based on data contracts, and prefer **immutable value objects** for values you assert on.
 
-**Tên và ID test** cũng có thể là nguồn va chạm khi dùng tài nguyên ngoài. Dùng `BK-001` trong hai repository mới là hợp lệ vì hai kho độc lập. Nhưng nếu hai test cùng ghi `BK-001` vào **một bảng DB dùng chung**, đó là xung đột dù hai service/fake ở Java là hai instance riêng.
+**Test names and IDs** can also collide when touching external resources. Reusing `BK-001` across two fresh repositories is valid because the two in-memory stores are separate. Yet if two tests both insert `BK-001` into **the same shared DB table**, they collide even though their Java services and fakes are separate instances.
 
-## 9. Đồng hồ, random và thứ tự chạy phải có thể kiểm soát
+## 9. Clocks, Randomness, and Execution Order Must Be Controllable
 
-Nhiều bài test tưởng là độc lập nhưng thực tế phụ thuộc nguồn dữ liệu không ổn định:
+Many seemingly independent tests actually depend on unstable data sources:
 
 ```java
-// Test dễ flaky nếu khẳng định timestamp tuyệt đối:
+// Flaky test if asserting an exact timestamp:
 java.time.Instant now = java.time.Instant.now();
 ```
 
-Nếu logic cần biết thời gian, cho service nhận `Clock` và truyền `Clock.fixed(...)` trong test:
+If logic needs time, have the service accept `Clock` and pass `Clock.fixed(...)` in tests:
 
 ```java
 java.time.Instant expected =
@@ -543,21 +543,21 @@ java.time.Clock testClock =
     java.time.Clock.fixed(expected, java.time.ZoneOffset.UTC);
 ```
 
-Đồng hồ cố định **không đồng nghĩa mô phỏng toàn bộ hệ thống thời gian**; nếu cần kiểm tra hết hạn theo tiến trình, hãy dùng một `Clock` có thể điều khiển bước tiến hoặc tạo fixture mới với mốc thời gian xác định.
+A fixed clock **does not simulate a full time system**; to test step-by-step expiration, use an advanceable `Clock` or create fresh fixtures at specific timestamps.
 
-Tương tự, đối với ID do hệ thống sinh ra, có thể inject `IdGenerator` hoặc một factory nhận seed/cấu hình cố định khi test. Khi dùng random, tránh để assertion dựa vào **giá trị không thể dự đoán** nếu bản thân tính ngẫu nhiên không phải mục tiêu kiểm tra.
+Similarly, for system-generated IDs, inject an `IdGenerator` or a factory taking a fixed seed/configuration in tests. When randomness is involved, avoid tying assertions to **unpredictable values** unless randomness itself is what is being verified.
 
-Về thứ tự, đừng giải quyết test pollution bằng cách “đặt test A chạy trước B” hoặc `Thread.sleep(...)` để chờ test khác hoàn tất. Làm vậy chỉ che giấu mối phụ thuộc. Mỗi phép kiểm thử nên tạo chính dữ liệu của nó, còn sự đồng bộ phải dựa trên tín hiệu hoặc điều kiện cụ thể khi kiểm tra luồng bất đồng bộ.
+As for ordering, never fix test pollution by “making Test A run before B” or calling `Thread.sleep(...)` to wait on another test. That merely hides the coupling. Each test should create its own data, and async synchronization should rely on explicit signals or conditions.
 
-## 10. Khi có JUnit hoặc framework kiểm thử
+## 10. When Using JUnit or a Testing Framework
 
-Ví dụ `main` ở trên giúp nhìn rõ việc tạo fixture trong Java thuần. Khi dùng JUnit, ý tưởng tương đương là khởi tạo các dependency trong **mỗi test method** hoặc `@BeforeEach`.
+The `main` examples above show fixture creation clearly in plain Java. In JUnit, the equivalent idea is initializing dependencies inside **each test method** or `@BeforeEach`.
 
-Ví dụ khung JUnit 5:
+JUnit 5 skeleton example:
 
 ```java
-// Minh họa cho JUnit Jupiter; cần dependency JUnit 5.
-// Các class nghiệp vụ là những class trong BookingApp.java.
+// Illustrates JUnit Jupiter; requires JUnit 5 dependencies.
+// Business classes are those from BookingApp.java.
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -584,38 +584,38 @@ class BookingServiceJUnitTest {
 }
 ```
 
-`@BeforeEach` làm rõ ranh giới tạo fixture. Tuy nhiên, **việc framework tạo test class mới không bảo đảm trạng thái ngoài class được tách biệt**. Một biến `static` mutable, database chung hoặc bean singleton trong application context cache vẫn có thể sống qua nhiều phương thức test. Hãy xem phạm vi thật của từng object, không chỉ annotation trên test.
+`@BeforeEach` makes fixture boundaries explicit. Still, **having the framework create a new test class instance does not guarantee state outside the class is isolated**. A mutable `static` field, shared database, or singleton bean in a cached application context can survive across test methods. Inspect the true scope of every object, not just test annotations.
 
-Đối với mock framework, tạo mock mới tại `@BeforeEach` hoặc cơ chế tương đương giúp số lần gọi được tính từ đầu cho từng test. Nếu test phải thay thế nhiều mock giữa chừng, có thể là dấu hiệu fixture đang chứa quá nhiều trách nhiệm hoặc một test đang gộp nhiều kịch bản.
+With mocking frameworks, creating fresh mocks in `@BeforeEach` or equivalent hooks resets call counts per test. If a test has to swap out numerous mocks mid-method, that may signal the fixture owns too many responsibilities or a single test is cramming multiple scenarios together.
 
-## 11. Khi kiểm thử với DI container: context cache không phải dữ liệu test riêng
+## 11. When Testing with a DI Container: Context Caching Is Not Isolated Test Data
 
-DI container thường quản lý **đối tượng dùng chung** theo scope; bộ kiểm thử có thể cache application context để giảm chi phí khởi động. Đây là tối ưu hữu ích, nhưng dễ làm người viết test lầm tưởng mỗi test tự nhiên có repository trống hoặc singleton mới.
+DI containers often manage **shared objects** per scope; test runners may cache application contexts to reduce startup overhead. This is a useful optimization, yet it can mislead test authors into assuming every test automatically starts with an empty repository or fresh singletons.
 
-Hãy phân biệt:
+Distinguish carefully:
 
-| Điều có thể được dùng lại | Nguy cơ | Cách kiểm soát |
+| What Can Be Reused | Risk | How to Control |
 | --- | --- | --- |
-| Application context/injector | Bean singleton giữ state từ test trước | Test chỉ dùng bean stateless, hoặc tổ chức dữ liệu riêng/reset có chủ đích |
-| Bean repository in-memory | Map dữ liệu tồn tại qua nhiều test | Tạo repository theo test, thay binding hoặc xóa dữ liệu có kiểm soát |
-| Database test | Bản ghi/sequence tồn tại sau transaction | Transaction rollback khi phù hợp, schema/test data riêng, cleanup |
-| External service giả lập | Request log hoặc kịch bản lỗi còn sót | Reset stub server hoặc tạo server riêng cho test |
-| Scope theo request | Request scope chưa được kích hoạt hoặc bị sử dụng ngoài scope | Thiết lập đúng test context/request và dọn sau test |
+| Application context/injector | Singleton beans retain state from earlier tests | Keep beans stateless, or organize isolated data / explicit resets |
+| In-memory repository bean | Map data persists across multiple tests | Create per-test repositories, override bindings, or clear data deliberately |
+| Test database | Records/sequences linger after transactions | Transaction rollbacks where appropriate, isolated schemas/test data, cleanup |
+| Simulated external service | Request logs or fault scripts linger | Reset stub server or spin up isolated per-test servers |
+| Request-scoped bean | Request scope inactive or leaked outside scope | Set up proper test request contexts and tear down after the test |
 
-Một container có thể cung cấp chức năng **thay binding, dùng profile riêng, reset context hoặc đánh dấu context cần tạo lại**. Tên API và hậu quả hiệu năng khác nhau giữa Spring, Jakarta CDI, Guice và các công cụ liên quan. Trong Spring, chẳng hạn, có `@DirtiesContext` cho những trường hợp context đã bị thay đổi cần được loại khỏi cache; không nên dùng nó đại trà chỉ để che một thiết kế test giữ quá nhiều trạng thái chia sẻ.
+Containers may support **overriding bindings, dedicated profiles, resetting contexts, or marking contexts dirty**. API names and performance tradeoffs differ across Spring, Jakarta CDI, Guice, and similar tools. In Spring, for example, `@DirtiesContext` exists for cases where a context was mutated and must leave the cache; avoid sprinkling it everywhere just to paper over tests carrying excessive shared state.
 
-**Scope singleton không có nghĩa test độc lập.** Nếu bean singleton có một `ArrayList` các sự kiện đã xử lý, test sau vẫn có thể nhìn thấy sự kiện cũ khi cùng context được tái sử dụng. Cần hoặc loại bỏ state không cần thiết khỏi singleton, hoặc cấp môi trường riêng cho từng test.
+**Singleton scope does not mean test independence.** If a singleton bean holds an `ArrayList` of processed events, later tests reuse that context and see stale events. Either remove unnecessary state from singletons or provision an isolated environment per test.
 
-Ngoài ra, một test unit service dùng fake chỉ chứng minh hành vi service. Nó **không kiểm tra** container chọn đúng bean, qualifier, scope hoặc lifecycle; những mục đó cần test wiring/container riêng.
+Moreover, a service unit test using fakes only proves service behavior. It **does not check** whether the container selects the right bean, qualifier, scope, or lifecycle; those require dedicated wiring/container tests.
 
-## 12. Cô lập tài nguyên ngoài: file, database, message queue
+## 12. Isolating External Resources: Files, Databases, Message Queues
 
-### 12.1. File tạm theo từng test
+### 12.1. Dedicated Temp Files per Test
 
-Nếu test adapter ghi ra file, đừng cho mọi test ghi chung `data/output.txt`. Hãy dùng đường dẫn tạm riêng rồi dọn tài nguyên trong `finally`:
+If an adapter test writes files, never have every test write to the same `data/output.txt`. Use a dedicated temporary path and clean up in `finally`:
 
 ```java
-// Mẫu Java thuần độc lập: minh họa quyền sở hữu file test.
+// Standalone plain Java snippet: illustrates test file ownership.
 java.nio.file.Path file =
     java.nio.file.Files.createTempFile("booking-test-", ".txt");
 try {
@@ -626,108 +626,108 @@ try {
         java.nio.file.Files.readAllBytes(file),
         java.nio.charset.StandardCharsets.UTF_8);
     if (!"BK-001".equals(content)) {
-        throw new AssertionError("Sai noi dung file");
+        throw new AssertionError("Incorrect file content");
     }
 } finally {
     java.nio.file.Files.deleteIfExists(file);
 }
 ```
 
-Đây là đoạn minh họa để đặt trong một phương thức có khai báo hoặc xử lý `IOException`. Nó không nằm trong hai file chương trình chạy được ở phần 5–6. Nếu adapter mở stream/connection, cần đóng stream trước khi xóa file; một số hệ điều hành không cho xóa file còn đang mở.
+This snippet belongs inside a method declaring or handling `IOException`. It is not part of the two runnable files in Sections 5–6. If an adapter opens streams or connections, close them before deleting the file; some operating systems refuse to delete files still open.
 
-### 12.2. Database
+### 12.2. Databases
 
-Với integration test, có thể dùng database/schema riêng, transaction rollback, dữ liệu có ID riêng hoặc môi trường test được tạo/hủy theo suite. Mỗi cách có giới hạn:
+For integration tests, you can use isolated databases/schemas, transaction rollbacks, unique test IDs, or suite-managed ephemeral environments. Each has limits:
 
-- **Rollback** hữu ích khi toàn bộ thao tác chạy trong **cùng transaction** được kiểm soát; nó không mặc nhiên hoàn tác lời gọi từ luồng khác, transaction đã commit riêng, email gửi đi hay thông điệp đã publish.
-- **Truncate bảng dùng chung** có thể phá dữ liệu của test chạy song song; cần database/schema cô lập hoặc cơ chế điều phối phù hợp.
-- **ID riêng cho test** giảm va chạm tên nhưng không tự cô lập sequence, global constraint, cache hoặc các bảng liên quan.
-- **Test container hoặc database tạm** có chi phí nhưng cho phép kiểm tra schema/SQL thực tế và giảm nguy cơ dùng nhầm dữ liệu sản xuất.
+- **Rollbacks** work when all operations run inside **the same controlled transaction**; they do not automatically undo work on other threads, separately committed transactions, sent emails, or published messages.
+- **Truncating shared tables** can break concurrent tests; isolated databases/schemas or proper coordination are required.
+- **Per-test unique IDs** reduce key collisions yet do not isolate sequences, global constraints, caches, or related tables.
+- **Testcontainers or ephemeral databases** have startup cost, yet let you verify real schemas/SQL and reduce the risk of touching production data.
 
-Khi test repository, hãy xác nhận kết quả qua dữ liệu thực sự được ghi/đọc, không chỉ kiểm tra rằng object `JdbcBookingRepository` được khởi tạo.
+When testing repositories, verify outcomes via data actually written and read back, not just that a `JdbcBookingRepository` object instantiated cleanly.
 
-### 12.3. Queue, network và bất đồng bộ
+### 12.3. Queues, Networks, and Asynchrony
 
-Nếu test gửi event vào queue dùng chung, sự kiện có thể vẫn còn khi test khác bắt đầu. Khi đó, chọn queue/topic namespace riêng, consumer group riêng hoặc dọn hàng đợi theo quy trình kiểm soát; đồng thời chờ **tín hiệu hoàn tất phù hợp** trước khi assert. Tránh `sleep` với thời gian đoán mò.
+If a test publishes events to a shared queue, messages may remain when the next test starts. Pick isolated queue/topic namespaces, dedicated consumer groups, or controlled queue draining, and wait for **an appropriate completion signal** before asserting. Avoid guessing delays with `sleep`.
 
-Việc fake một gateway trong unit test giúp cô lập side effect, nhưng integration test vẫn cần xác nhận việc gọi gateway thật trong môi trường thử nghiệm có quyền truy cập và dữ liệu an toàn.
+Faking a gateway in unit tests isolates side effects, yet integration tests must still confirm real gateway calls work in a test environment with safe credentials and synthetic data.
 
-## 13. Kiểm thử song song làm lộ những phụ thuộc bị giấu
+## 13. Parallel Test Execution Exposes Hidden Dependencies
 
-Hai test có thể qua khi chạy tuần tự nhưng thất bại khi chạy song song nếu chúng chia sẻ cache tĩnh, port mạng, thư mục tạm, ID cố định trên database chung hoặc singleton mutable.
+Two tests can pass sequentially yet fail in parallel if they share static caches, network ports, temporary directories, hardcoded IDs on a shared database, or mutable singletons.
 
 ```text
-Test A: xóa bảng booking
-Test B: tạo booking BK-002
-Test A: assert bảng rỗng      -> có thể thất bại
-Test B: assert booking tồn tại -> có thể thất bại nếu A xóa sau bước tạo
+Test A: clears booking table
+Test B: inserts booking BK-002
+Test A: asserts table is empty      -> may fail
+Test B: asserts booking exists      -> may fail if A cleared after B's insert
 ```
 
-Trong bài kiểm thử độc lập, **đừng lấy việc chạy tuần tự thành công làm bằng chứng an toàn khi chạy song song**. Muốn chạy song song cần bổ sung biện pháp cô lập ở mức tài nguyên ngoài và đồng bộ cho bất cứ trạng thái chung bắt buộc nào.
+In independent testing, **never take sequential passes as proof of parallel safety**. Parallel execution requires isolating external resources and synchronizing any truly unavoidable shared state.
 
-Cũng không nên “sửa” bằng cách khóa toàn bộ suite nếu có thể cấp cơ sở dữ liệu, schema, topic hoặc path riêng: khóa khiến test phụ thuộc lẫn nhau và giảm khả năng phát hiện sự chia sẻ không mong muốn. Khóa hoặc chạy tuần tự có thể cần thiết với tài nguyên độc quyền thực sự, nhưng nên là quyết định được ghi rõ.
+Nor should you “fix” it by locking the entire suite if you can supply separate databases, schemas, topics, or file paths: coarse locks reintroduce hidden coupling and mask unintended sharing. Locking or sequential execution may be necessary for genuinely exclusive resources, yet should be a documented decision.
 
-`HashMap` trong ví dụ chạy tuần tự chưa phải repository thread-safe. Hai test sử dụng **hai instance HashMap khác nhau** không gây xung đột giữa chúng; nhưng nếu nhiều luồng cùng thao tác trên **một** instance, vẫn phải chọn cấu trúc và cơ chế đồng bộ phù hợp.
+The `HashMap` in our sequential example is not a thread-safe repository. Two tests using **two distinct `HashMap` instances** never conflict; yet if multiple threads touch **one** instance simultaneously, appropriate data structures and synchronization are required.
 
-## 14. Độc lập không đồng nghĩa tránh mọi loại test tích hợp
+## 14. Independence Does Not Mean Avoiding Integration Tests
 
-Kiến trúc kiểm thử nên có các lớp rõ ràng:
+A test architecture should keep layers distinct:
 
-| Lớp kiểm thử | Đối tượng được xác minh | Phụ thuộc sử dụng | Chiến lược cô lập |
+| Test Layer | Subject Verified | Dependencies Used | Isolation Strategy |
 | --- | --- | --- | --- |
-| **Unit test** | Quy tắc của `BookingService` | Fake repository/notifier, fixed clock | Instance mới mỗi test, dữ liệu tự chuẩn bị |
-| **Wiring test** | Composition root/container chọn và nối đúng implementation | Cấu hình, context/injector có kiểm soát | Binding/profile riêng, không giữ state bị ô nhiễm |
-| **Integration test** | Repository, DB, file hoặc gateway thực hiện hợp đồng | Tài nguyên thử nghiệm thực | Database/schema/path riêng, cleanup đáng tin cậy |
-| **End-to-end test** | Luồng đầy đủ từ đầu vào tới kết quả | Nhiều thành phần thật | Môi trường, tài khoản và dữ liệu test cô lập; quản lý side effect |
+| **Unit test** | `BookingService` rules | Fake repository/notifier, fixed clock | Fresh instances per test, self-prepared data |
+| **Wiring test** | Composition root/container selects and wires right implementations | Controlled configuration, context/injector | Separate bindings/profiles, no polluted state |
+| **Integration test** | Repository, DB, file, or gateway fulfills contract | Real test resources | Isolated DB/schema/path, reliable cleanup |
+| **End-to-end test** | Full flow from input to outcome | Multiple real components | Isolated test environment, accounts, and data; managed side effects |
 
-Nếu một unit test thất bại, có thể tập trung vào mã service và các lời gọi fake. Nếu một wiring test thất bại, điều tra binding/scope. Nếu integration test thất bại, xem schema, cấu hình, transaction và trạng thái tài nguyên. Việc tách mục tiêu làm lỗi dễ chẩn đoán hơn và hạn chế bài test phải khởi động cả hệ thống khi không cần.
+When a unit test fails, focus on service code and fake calls. When a wiring test fails, investigate bindings/scopes. When an integration test fails, examine schemas, configurations, transactions, and resource state. Separating objectives speeds up diagnosis and keeps tests from booting the whole system unnecessarily.
 
-Không phải mọi test đều phải chạy cùng một cấp: **mức cô lập và mức hiện thực của phụ thuộc cần phù hợp với câu hỏi test muốn trả lời**.
+Not every test should run at the same level: **isolation and dependency realism should match the question the test is trying to answer**.
 
-## 15. Các lỗi phổ biến và hướng xử lý
+## 15. Common Pitfalls and Remedies
 
-| Lỗi thiết kế test | Hậu quả | Hướng khắc phục |
+| Test Design Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Dùng `static final` cho fake mutable | Dữ liệu và số lời gọi tồn tại qua nhiều test | Tạo fake/fixture mới cho mỗi test |
-| Test B dựa vào dữ liệu Test A tạo ra | Kết quả phụ thuộc thứ tự chạy | Test B tự arrange dữ liệu cần thiết |
-| Chỉ tạo service mới, vẫn inject repository cũ | Vẫn chia sẻ state qua phụ thuộc | Tạo **cả đồ thị stateful** phù hợp với test |
-| Gọi `reset()` nhưng quên trường mới | State sót lại, test khó đoán | Ưu tiên khởi tạo mới hoặc reset có hợp đồng đầy đủ |
-| Dùng `Instant.now()` rồi so sánh timestamp tuyệt đối | Flaky do thời gian thực | Inject `Clock.fixed(...)` |
-| Hai integration test cùng dùng một file hoặc DB ID | Dữ liệu trùng, ghi đè, xóa nhầm | Tài nguyên/namespaces riêng và cleanup |
-| Container cache singleton mutable mà không reset | Test sau thấy state test trước | Điều chỉnh scope, binding hoặc cô lập context |
-| Chỉ mock repository, cho rằng đã kiểm tra SQL | Lỗi adapter không bị phát hiện | Integration test repository với DB thử nghiệm |
-| Bật chạy song song trên state chung | Race condition và lỗi không ổn định | Cô lập tài nguyên hoặc đồng bộ có chủ đích |
-| Quên đóng tài nguyên mở trong test | Rò rỉ handle, cổng, connection, thread | `try-with-resources`, `finally` hoặc lifecycle hook phù hợp |
+| Using `static final` for mutable fakes | Data and call counts leak across tests | Create fresh fakes/fixtures for each test |
+| Test B relies on data created by Test A | Order-dependent results | Test B arranges all data it needs |
+| Creating a new service while injecting the old repository | Still shares state through the dependency | Recreate **the entire stateful subgraph** per test |
+| Calling `reset()` yet forgetting a new field | Leftover state, unpredictable tests | Prefer fresh instantiation or contract-complete resets |
+| Using `Instant.now()` and comparing exact timestamps | Flaky due to wall-clock timing | Inject `Clock.fixed(...)` |
+| Two integration tests share one file or DB ID | Collisions, overwrites, accidental deletes | Dedicated resources/namespaces and cleanup |
+| Container caches mutable singletons without reset | Later tests observe earlier state | Adjust scope, bindings, or context isolation |
+| Mocking only the repository and assuming SQL works | Adapter bugs go undetected | Integration-test repositories against a test DB |
+| Enabling parallel execution over shared state | Race conditions and intermittent failures | Isolate resources or synchronize intentionally |
+| Forgetting to close test-opened resources | Leaks handles, ports, connections, threads | `try-with-resources`, `finally`, or proper lifecycle hooks |
 
-## 16. Checklist trước khi thêm một phép kiểm thử
+## 16. Checklist Before Adding a Test
 
-1. **Xác định đối tượng cần kiểm tra:** service, cách lắp ghép, adapter hay luồng end-to-end?
-2. **Liệt kê mọi phụ thuộc có trạng thái:** repository, fake, cache, clock, ID generator, file, DB, queue, context container.
-3. **Chỉ rõ phạm vi fixture:** thành phần mutable nào được tạo mới cho phép kiểm thử này?
-4. **Tự chuẩn bị input:** test có thể chạy ngay cả khi chưa test nào khác chạy không?
-5. **Sử dụng nguồn dữ liệu có thể dự đoán:** đồng hồ cố định, ID rõ, dữ liệu được định nghĩa trong test.
-6. **Assert đúng mục tiêu:** giá trị kết quả, trạng thái lưu và tương tác cần thiết; không dựa vào log hoặc thứ tự ngầm.
-7. **Dọn tài nguyên mình sở hữu:** file tạm, transaction, connection, server giả lập và công việc nền.
-8. **Kiểm tra thực thi lặp lại:** test có qua khi chạy riêng, chạy nhiều lần và đảo thứ tự không?
-9. **Nếu chạy song song:** tài nguyên ngoài, ID, cache và mutable singleton đã được cô lập hoặc đồng bộ chưa?
-10. **Khi dùng DI container:** test có vô tình dùng context/bean singleton từ phép thử trước không?
+1. **Identify what is under test:** service, wiring, adapter, or end-to-end flow?
+2. **List all stateful dependencies:** repositories, fakes, caches, clocks, ID generators, files, DBs, queues, container contexts.
+3. **Define fixture boundaries:** which mutable components are created fresh for this test?
+4. **Prepare own inputs:** can this test pass even if no other test runs first?
+5. **Use predictable data sources:** fixed clock, explicit IDs, test-defined inputs.
+6. **Assert the right targets:** return values, saved state, and required interactions; avoid hidden log or order assumptions.
+7. **Clean up owned resources:** temp files, transactions, connections, stub servers, and background work.
+8. **Test repeatability:** does it pass alone, repeatedly, and in reversed order?
+9. **If running in parallel:** are external resources, IDs, caches, and mutable singletons isolated or synchronized?
+10. **When using a DI container:** could this test accidentally reuse a context or singleton bean from an earlier test?
 
-## 17. Bài tập tự luyện
+## 17. Self-Practice Exercises
 
-**Bài 1 — Tìm nguồn ô nhiễm.** Một lớp test khai báo `static final RecordingNotifier NOTIFIER`. Test đầu tiên gọi service hai lần; test thứ hai mong `NOTIFIER.calls == 0`. Hãy giải thích vì sao test thứ hai phụ thuộc thứ tự, rồi sửa để mỗi test có notifier riêng.
+**Exercise 1 — Locate the pollution source.** A test class declares `static final RecordingNotifier NOTIFIER`. The first test calls the service twice; the second expects `NOTIFIER.calls == 0`. Explain why the second test depends on execution order, then refactor so each test gets its own notifier.
 
-**Bài 2 — Fixture độc lập.** Mở rộng `BookingAppTest` với `testCreateSecondBooking`. Hãy tạo `new Fixture()` và dùng lại ID `BK-001` mà test trước đã dùng. Kiểm tra số booking là 1 và notifier được gọi một lần. Giải thích tại sao ID trùng giữa hai test không gây vấn đề trong trường hợp này.
+**Exercise 2 — Independent fixtures.** Extend `BookingAppTest` with `testCreateSecondBooking`. Create a `new Fixture()` and reuse the ID `BK-001` used by an earlier test. Assert the booking count is 1 and the notifier was called once. Explain why reusing the same ID causes no conflict here.
 
-**Bài 3 — Phụ thuộc thất bại.** Viết một `FailingNotifier` ném exception trong `onCreated(...)`. Sau khi gọi `service.create(...)`, repository có thể đã lưu booking nhưng request báo lỗi. Hãy viết test để chứng minh hành vi hiện tại và nêu cơ chế phù hợp hơn (transaction/outbox hoặc chính sách retry) nếu nghiệp vụ đòi hỏi tính nhất quán mạnh. Test không tự giải quyết tính nguyên tử.
+**Exercise 3 — Failing dependency.** Write a `FailingNotifier` that throws an exception in `onCreated(...)`. After calling `service.create(...)`, the repository may already hold the saved booking even though the request reports an error. Write a test proving this behavior and name stronger mechanisms (transactions/outbox or retry policy) if strong consistency is required. Tests alone do not create atomicity.
 
-**Bài 4 — Đồng hồ.** Thay `Clock.systemUTC()` bằng `Clock.fixed(...)` trong một unit test kiểm tra `createdAt`. Giải thích vì sao test không cần `Thread.sleep(...)` và tại sao đồng hồ cố định tạo kết quả lặp lại được.
+**Exercise 4 — Clock.** Replace `Clock.systemUTC()` with `Clock.fixed(...)` in a unit test checking `createdAt`. Explain why the test needs no `Thread.sleep(...)` and why a fixed clock produces repeatable results.
 
-**Bài 5 — File tạm.** Thay một fake repository bằng adapter ghi file. Cho mỗi test một đường dẫn tạo bởi `Files.createTempFile(...)`; đọc lại nội dung và xóa trong `finally`. Sau đó chạy hai test với cùng booking ID và xác nhận chúng không chạm cùng file.
+**Exercise 5 — Temp files.** Swap the fake repository for a file-writing adapter. Give each test a path created by `Files.createTempFile(...)`; read back the contents and delete in `finally`. Run two tests using the same booking ID and confirm they never touch the same file.
 
-**Bài 6 — Container cache.** Một integration test dùng bean singleton `InMemoryBookingRepository` trong application context được cache. Test A thêm booking; Test B giả định repository rỗng. Hãy đề xuất hai cách sửa: thiết kế lại cách cô lập repository/context, hoặc dọn dữ liệu có kiểm soát trước mỗi test. Nêu giới hạn khi test chạy song song.
+**Exercise 6 — Cached container.** An integration test uses a singleton `InMemoryBookingRepository` bean in a cached application context. Test A adds a booking; Test B assumes an empty repository. Propose two fixes: redesigning repository/context isolation, or clearing data explicitly before each test. Note limitations under parallel execution.
 
-**Bài 7 — Chạy theo thứ tự bất kỳ.** Đổi thứ tự các hàm test trong `BookingAppTest.main(...)`. Nếu đã thiết kế fixture đúng, các test vẫn qua vì mỗi hàm tự tạo state cần thiết. Hãy thử thêm một biến tĩnh `savedBooking` dùng chung để thấy vì sao thứ tự lại trở thành vấn đề.
+**Exercise 7 — Arbitrary order.** Reorder the test calls in `BookingAppTest.main(...)`. With proper fixtures, all tests still pass because each constructs its own state. Try introducing one shared static `savedBooking` variable to see how order becomes a problem.
 
-**Bài 8 — Phân biệt mức kiểm thử.** Một test dùng `RecordingRepository` và kiểm tra service gọi `save` một lần. Có kết luận được câu SQL `INSERT` của `JdbcBookingRepository` đúng không? *Đáp án:* không; cần integration test adapter với schema và database thử nghiệm.
+**Exercise 8 — Distinguishing test levels.** A test uses `RecordingRepository` and checks the service called `save` once. Can you conclude the `INSERT` SQL statement in `JdbcBookingRepository` is right? *Answer:* no; an adapter integration test against a test schema and database is required.
 
-**Kết luận:** constructor injection làm cho việc **cấp phụ thuộc khác nhau ở từng phép kiểm thử** trở nên đơn giản, nhưng tính độc lập chỉ xuất hiện khi **dữ liệu và trạng thái có thể thay đổi không bị dùng chung ngoài chủ ý**. Hãy tạo fixture mới, giữ nguồn thời gian và ID kiểm soát được, xác định đúng scope/ownership và làm sạch tài nguyên ngoài. Với những nguyên tắc đó, bộ test Java thuần có thể chạy lặp lại, không phụ thuộc thứ tự và tiếp tục đáng tin khi ứng dụng chuyển sang DI container.
+**Conclusion:** constructor injection makes **supplying different dependencies per test** straightforward, yet true independence appears only when **mutable data and state are never shared unintentionally**. Create fresh fixtures, keep time and IDs controllable, define scope and ownership cleanly, and clean up external resources. With those principles, plain Java test suites run repeatably in any order and stay reliable as an application moves to a DI container.

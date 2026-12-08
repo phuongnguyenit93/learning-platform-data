@@ -1,35 +1,35 @@
-# Tránh che tác dụng phụ sau tên gọi hoặc biểu thức khó đoán
+# Avoid Hiding Side Effects Behind Misleading Names or Expressions
 
-Một phương thức tên `calculateTotal()` tưởng như chỉ tính tiền, nhưng lại ghi một bản ghi giảm giá vào cơ sở dữ liệu. Một phương thức `isEligible()` tưởng như chỉ kiểm tra điều kiện, nhưng lại giữ hàng trong kho. Một biểu thức `stream().peek(...).findFirst()` có thể thực hiện ít tác dụng phụ hơn người viết dự đoán. Những đoạn mã này thường khó đọc vì người xem phải đoán **chương trình thực sự làm thay đổi điều gì**.
+A method named `calculateTotal()` looks like it merely computes an amount, yet writes a discount record into the database. A method `isEligible()` looks like a condition check, yet reserves inventory. An expression `stream().peek(...).findFirst()` may execute fewer side effects than the author expected. Such code is hard to read because readers have to guess **what the program actually changes**.
 
-Trong chương **Khả năng đọc** của **CODE_QUALITY_FUNDAMENTALS**, bài học này tập trung vào việc khiến tác dụng phụ (*side effect*) xuất hiện rõ ở tên gọi, cấu trúc lệnh và ranh giới trách nhiệm. Đây là một phần của mục tiêu học phần: hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Một đoạn mã dễ đọc cho người bảo trì biết được giá trị nào chỉ được tính toán, dữ liệu nào được đọc, trạng thái nào có thể thay đổi, và thay đổi diễn ra theo thứ tự nào.
+In the **Readability** chapter of **CODE_QUALITY_FUNDAMENTALS**, this lesson focuses on making *side effects* explicit in names, statement structure, and responsibility boundaries. This supports the module's goal: understanding the properties that determine whether source code is **reliable, easy to understand, and easy to change**. Readable code lets maintainers tell which values are purely computed, which data is read, which state may mutate, and in what order mutations occur.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện tác dụng phụ trực tiếp và gián tiếp trong mã Java.
-2. Phát hiện sự không khớp giữa **tên phương thức** và **hành vi thực sự**, đặc biệt ở các hàm trông như truy vấn.
-3. Giải thích vì sao nhét tác dụng phụ vào toán tử điều kiện, biểu thức phức tạp, Stream hoặc Optional làm khó dự đoán chương trình.
-4. Tách **tính toán, kiểm tra, quyết định** khỏi **thực thi hành động thay đổi trạng thái** khi thích hợp.
-5. Thiết kế tên gọi, trình tự lệnh và kiểm thử thể hiện rõ những thay đổi có thể quan sát.
+1. Identify direct and indirect side effects in Java code.
+2. Spot mismatches between **method names** and **actual behavior**, especially in query-looking methods.
+3. Explain why placing side effects inside conditional operators, complex expressions, Streams, or Optionals makes programs hard to predict.
+4. Separate **computation, validation, and decision** from **executing state-changing actions** when appropriate.
+5. Design names, statement sequences, and tests that clearly surface observable changes.
 
-## 1. Tác dụng phụ là gì và vì sao liên quan đến khả năng đọc?
+## 1. What Are Side Effects and Why Do They Matter for Readability?
 
-**Tác dụng phụ** là tác động có thể quan sát ngoài giá trị mà biểu thức hay phương thức trả về. Trong lập trình Java, đó có thể là:
+A **side effect** is an observable effect beyond the value returned by an expression or method. In Java programming, this can include:
 
-- Thay đổi trường của đối tượng, biến dùng chung, collection hoặc cache.
-- Ghi cơ sở dữ liệu, tạo/xóa tệp, gửi HTTP request có thay đổi dữ liệu.
-- Gửi email, thông báo, thanh toán, phát thông điệp.
-- Ghi log, cập nhật số liệu đo lường, thay đổi bộ đếm.
-- Làm thay đổi đối tượng được truyền vào qua tham chiếu.
+- Mutating object fields, shared variables, collections, or caches.
+- Writing to a database, creating/deleting files, or sending state-changing HTTP requests.
+- Sending emails, notifications, payments, or publishing messages.
+- Writing logs, updating metrics, or incrementing counters.
+- Mutating an object passed by reference.
 
-Ngay cả thao tác chỉ đọc cơ sở dữ liệu hoặc tệp cũng là một **tương tác với môi trường bên ngoài**: kết quả có thể thay đổi giữa các lần đọc, thời gian thực hiện có thể lớn, và thao tác có thể ném ngoại lệ I/O. Nó không nhất thiết là *thay đổi trạng thái nghiệp vụ*, nhưng không phải một phép tính thuần chỉ phụ thuộc vào tham số.
+Even a read-only database or file lookup is an **interaction with the external environment**: results can vary across calls, latency can be significant, and I/O exceptions can be thrown. It may not be a *domain state mutation*, yet it is not a pure computation depending solely on parameters.
 
-Ví dụ đối chiếu:
+Contrast example:
 
 ```java
-// Chỉ tính kết quả từ đầu vào; không sửa trạng thái của đối tượng khác.
+// Computes result purely from inputs; mutates no external object state.
 static long calculateSubtotal(long unitPrice, int quantity) {
     if (unitPrice < 0 || quantity < 0) {
         throw new IllegalArgumentException("Negative price or quantity");
@@ -37,34 +37,34 @@ static long calculateSubtotal(long unitPrice, int quantity) {
     return Math.multiplyExact(unitPrice, quantity);
 }
 
-// Thay đổi trạng thái ngoài phương thức: có tác dụng phụ.
+// Mutates state outside the method: has a side effect.
 void saveOrder(Order order) {
     orderRepository.save(order);
 }
 ```
 
-Hàm `calculateSubtotal` là phép tính thuần đối với các đầu vào được cung cấp (ngoại lệ của `Math.multiplyExact` khi tràn số cũng được xác định bởi đầu vào). `saveOrder` có chủ đích ghi dữ liệu. Cả hai đều có thể là mã tốt nếu **người đọc nhìn vào tên và vị trí gọi có thể nhận biết loại hành vi**.
+`calculateSubtotal` is a pure calculation with respect to its inputs (the overflow exception from `Math.multiplyExact` is also determined solely by inputs). `saveOrder` intentionally writes data. Both can be good code when **readers can tell the behavior type from the name and call site**.
 
-Tác dụng phụ **không phải điều xấu mặc định**: hệ thống phải lưu đơn hàng, trừ tồn kho và gửi thông báo để tạo ra giá trị. Vấn đề xuất hiện khi chúng bị che giấu, xảy ra vào lúc người gọi không dự kiến hoặc bị thực thi nhiều hay ít lần ngoài ý muốn.
+Side effects are **not inherently bad**: systems must persist orders, deduct inventory, and send notifications to deliver value. Trouble arises when they are hidden, happen at unexpected moments, or execute more or fewer times than intended.
 
-### Ba câu hỏi khi đọc một lời gọi
+### Three Questions When Reading a Call
 
-Khi gặp `service.method(argument)`, hãy tự hỏi:
+When seeing `service.method(argument)`, ask:
 
-1. Phương thức **đọc hay thay đổi** trạng thái nào?
-2. Nếu nó thay đổi trạng thái, **thay đổi diễn ra khi nào, bao nhiêu lần** và có thể thất bại giữa chừng không?
-3. Tên gọi, kiểu trả về và vị trí trong luồng xử lý có **thể hiện kỳ vọng đó** không?
+1. Which state does this method **read or mutate**?
+2. If it mutates state, **when does the change occur, how many times**, and can it fail mid-way?
+3. Do the name, return type, and placement in the flow **reflect that expectation**?
 
-Nếu câu trả lời chỉ có thể tìm thấy bằng cách mở hàng loạt hàm lồng nhau, mã có thể đang che tác dụng phụ.
+If answers require opening a chain of nested methods, the code may be hiding side effects.
 
-## 2. Tên gọi phải phản ánh hành vi có thể quan sát
+## 2. Names Must Reflect Observable Behavior
 
-Tên phương thức tạo ra một lời hứa với người đọc. Những động từ như `is`, `has`, `find`, `calculate`, `format` thường khiến người đọc kỳ vọng một thao tác kiểm tra, đọc hoặc tính toán. Những động từ như `save`, `update`, `reserve`, `send`, `charge`, `delete`, `publish` báo trước hành động có thể tạo tác dụng phụ.
+Method names make a promise to readers. Verbs like `is`, `has`, `find`, `calculate`, and `format` create expectations of checking, reading, or computing. Verbs like `save`, `update`, `reserve`, `send`, `charge`, `delete`, and `publish` warn of potential side effects.
 
-### Ví dụ: `isReadyToShip()` âm thầm giữ hàng
+### Example: `isReadyToShip()` Quietly Reserves Inventory
 
 ```java
-// Tên gợi ý một phép kiểm tra, nhưng implementation đang ghi trạng thái.
+// Name suggests a check, yet implementation mutates state.
 boolean isReadyToShip(Order order) {
     if (!inventory.reserve(order.sku(), order.quantity())) {
         return false;
@@ -78,11 +78,11 @@ if (isReadyToShip(order) && fraudService.isApproved(order)) {
 }
 ```
 
-Trong biểu thức `&&` trên, Java đánh giá vế trái trước. Nếu `isReadyToShip` trả về `true`, kho đã bị giữ và thông báo có thể đã được gửi **trước khi** kiểm tra chống gian lận. Nếu `fraudService.isApproved(order)` trả về `false`, lệnh đặt lịch vận chuyển không chạy nhưng hai tác dụng phụ trước đó đã xảy ra.
+In the `&&` expression above, Java evaluates the left operand first. If `isReadyToShip` returns `true`, stock is reserved and a notification may already be sent **before** fraud checking runs. If `fraudService.isApproved(order)` returns `false`, shipment scheduling skips, yet two prior side effects have already occurred.
 
-Điều nguy hiểm là tên `isReadyToShip` và vị trí trong điều kiện khiến người đọc tưởng cả hai vế chỉ đang kiểm tra. Người sửa mã có thể đổi thứ tự vế, gọi phương thức hai lần để debug hoặc retry toàn bộ đoạn mã mà không thấy rủi ro.
+The danger is that `isReadyToShip` and its placement inside an `if` make readers assume both sides are pure checks. A maintainer might reorder operands, call the method twice during debugging, or retry the block without seeing the risk.
 
-### Tách quyết định và hành động
+### Separating Decisions from Actions
 
 ```java
 void prepareShipment(Order order) {
@@ -90,46 +90,46 @@ void prepareShipment(Order order) {
         return;
     }
 
-    // Hành động thay đổi tồn kho hiện rõ trong luồng điều khiển.
+    // Inventory mutation is explicit in the control flow.
     Reservation reservation =
             inventory.reserve(order.sku(), order.quantity());
 
-    // Các hành động có tác dụng phụ tiếp theo đều có tên gọi chủ động.
+    // Subsequent side-effecting calls all have active command names.
     shipmentService.schedule(order.id(), reservation.id());
     notifications.queueReservationNotice(order.id());
 }
 ```
 
-Ví dụ này dùng `inventory.reserve` như một **lệnh giữ hàng nguyên tử**: nó trả về `Reservation` hoặc báo lỗi nếu không thể giữ đủ hàng. Cần lưu ý rằng sắp xếp câu lệnh rõ ràng **chưa tự bảo đảm giao dịch xuyên qua kho, vận chuyển và thông báo**. Nếu một bước thất bại, ứng dụng vẫn phải có chính sách nhất quán, bù trừ, retry hoặc outbox phù hợp.
+This example treats `inventory.reserve` as an **atomic reservation command**: it returns a `Reservation` or throws if insufficient stock exists. Note that clear statement ordering **does not automatically provide cross-system transactions across inventory, shipping, and notifications**. If a later step fails, the application still needs consistency policies, compensation, retries, or an outbox.
 
-Điểm cải thiện về khả năng đọc là **người xem thấy rõ các bước thay đổi trạng thái và thứ tự của chúng**. Thay đổi nghiệp vụ cũng dễ đặt đúng chỗ hơn: nếu phải kiểm tra một điều kiện mới trước khi giữ hàng, người sửa mã biết thêm vào đâu.
+The readability gain is that **readers clearly see state-changing steps and their ordering**. Business changes also land in the right spot: if a new check is needed before reserving inventory, maintainers know exactly where to add it.
 
-### Bảng đặt tên theo kỳ vọng hành vi
+### Naming Table Matching Behavior Expectations
 
-| Tên gợi nhầm lẫn | Hành vi thực tế | Tên hoặc cách tổ chức dễ hiểu hơn |
+| Misleading name | Actual behavior | Clearer name or organization |
 | --- | --- | --- |
-| `getNextOrderId()` | Tăng và lưu bộ đếm cấp ID. | `allocateOrderId()` hoặc `reserveNextOrderId()`. |
-| `calculateDiscount()` | Tính mức giảm **và sử dụng** voucher. | `calculateDiscount()` để tính, `redeemVoucher()` để tiêu thụ lượt dùng. |
-| `isCustomerValid()` | Kiểm tra rồi tự động sửa hồ sơ khách hàng. | `validateCustomer()` để kiểm tra, `normalizeAndSaveCustomer()` để sửa/lưu. |
-| `findOrCreateAccount()` | Đọc hoặc tạo bản ghi mới. | Giữ tên `findOrCreate` nếu hợp đồng nói rõ hành vi tạo; đừng đổi thành `findAccount()`. |
-| `loadReport()` | Đọc từ ổ đĩa và tải dữ liệu lên hệ thống khác. | Tách `loadReport()` và `uploadReport()`. |
-| `checkAndSend()` | Vừa kiểm tra vừa gửi thông báo. | Tách `canSend()` và `sendNotification()` nếu ranh giới nghiệp vụ cho phép. |
+| `getNextOrderId()` | Increments and persists an ID counter. | `allocateOrderId()` or `reserveNextOrderId()`. |
+| `calculateDiscount()` | Computes discount **and consumes** voucher. | `calculateDiscount()` to compute, `redeemVoucher()` to consume usage. |
+| `isCustomerValid()` | Checks and auto-fixes customer profile. | `validateCustomer()` to check, `normalizeAndSaveCustomer()` to fix/save. |
+| `findOrCreateAccount()` | Reads or creates a new record. | Keep `findOrCreate` if contract states creation; never rename to `findAccount()`. |
+| `loadReport()` | Reads from disk and uploads data elsewhere. | Split `loadReport()` and `uploadReport()`. |
+| `checkAndSend()` | Both checks and sends notification. | Split `canSend()` and `sendNotification()` if domain boundaries allow. |
 
-Các quy ước tên không phải luật tuyệt đối. Ví dụ `getOrCreate`, `computeIfAbsent` và `saveAndFlush` có thể là API hợp lý nếu người dùng hiểu rõ hợp đồng của chúng. Điều quan trọng là **tên gọi và tài liệu công khai không khiến tác dụng phụ trở thành bất ngờ**.
+Naming conventions are not absolute laws. APIs like `getOrCreate`, `computeIfAbsent`, and `saveAndFlush` can be completely valid when callers clearly understand their contracts. What matters is that **names and public documentation never turn side effects into surprises**.
 
-## 3. Tách truy vấn và lệnh: tư duy Command–Query Separation
+## 3. Separating Queries and Commands: Command–Query Separation
 
-Một nguyên tắc hữu ích là **Command–Query Separation (CQS)**:
+A useful guideline is **Command–Query Separation (CQS)**:
 
-- **Query:** trả lời câu hỏi về dữ liệu, không chủ đích thay đổi trạng thái nghiệp vụ.
-- **Command:** yêu cầu hệ thống thực hiện thay đổi trạng thái; tên gọi làm rõ hành động đó.
+- **Query:** answers a question about data without intentionally mutating business state.
+- **Command:** asks the system to perform a state change; its name makes the action explicit.
 
-Ví dụ với dịch vụ vé:
+Example with a ticketing service:
 
 ```java
 interface SeatStore {
-    int remainingSeats(String eventId);              // Đọc trạng thái.
-    boolean reserveSeats(String eventId, int count); // Thay đổi trạng thái.
+    int remainingSeats(String eventId);              // Reads state.
+    boolean reserveSeats(String eventId, int count); // Mutates state.
 }
 
 final class TicketService {
@@ -152,23 +152,23 @@ final class TicketService {
 }
 ```
 
-`canBook` làm công việc đọc; `book` thực hiện lệnh. Chữ ký `book` trả về `boolean` để báo thành công không có nghĩa nó trở thành query: **một command vẫn có thể trả về mã kết quả, định danh hoặc biên nhận** trong một API thực tế. CQS là định hướng để giảm tác dụng phụ bất ngờ trong cách tổ chức phương thức, không phải đòi hỏi mọi command phải có kiểu trả về `void`.
+`canBook` performs a read; `book` executes a command. Having `book` return `boolean` to report success does not turn it into a query: **a command can still return a status code, identifier, or receipt** in a real API. CQS is a design guideline to reduce surprising side effects in method organization, not a demand that every command return `void`.
 
-**Ranh giới tính đúng đắn:** `canBook()` chỉ phản ánh tình trạng ghế ở **thời điểm đọc**. Hai yêu cầu đồng thời có thể cùng nhận `true`; vì thế `reserveSeats` cần cập nhật nguyên tử và kiểm tra số ghế còn lại ở nơi lưu trữ. Không được xem query kiểm tra trước là bảo đảm đặt vé thành công.
+**Correctness boundary:** `canBook()` reflects seat availability only at **the instant it was read**. Two concurrent requests could both receive `true`; hence `reserveSeats` must atomically check and update remaining seats in the data store. Never treat a pre-check query as a booking guarantee.
 
-CQS ở **cấp phương thức** cũng không đồng nghĩa với **CQRS** (Command Query Responsibility Segregation), một lựa chọn kiến trúc tách các đường đọc/ghi ở cấp hệ thống. Bạn không cần xây dựng CQRS để đặt tên query/command rõ ràng trong một ứng dụng Java nhỏ.
+Method-level CQS is also not **CQRS** (Command Query Responsibility Segregation), an architectural pattern separating read and write paths at the system level. You do not need CQRS to name queries and commands clearly in a small Java application.
 
-### Khi nào không nhất thiết phải tách?
+### When Splitting Is Unnecessary
 
-Một thao tác có ý nghĩa nghiệp vụ thống nhất vẫn có thể vừa thay đổi trạng thái, vừa trả về kết quả. Chẳng hạn `inventory.reserve(...)` thực hiện việc giữ hàng và trả về mã giữ hàng trong cùng một giao dịch. Tách nó thành `hasStock()` rồi `decreaseStock()` có thể gây lỗi đồng thời và làm người gọi phải tự phối hợp nhiều bước.
+An operation with unified business meaning can both mutate state and return a result. For example, `inventory.reserve(...)` reserves stock and returns a reservation ID in one transaction. Splitting it into `hasStock()` followed by `decreaseStock()` can introduce race conditions and force callers to coordinate multiple steps.
 
-Mục tiêu là làm **ranh giới hiệu ứng** rõ ràng, không phải chia một thao tác nguyên tử thành nhiều hàm chỉ để các hàm trông nhỏ hơn.
+The aim is making **effect boundaries** clear, not breaking an atomic operation into multiple functions just to make methods look smaller.
 
-## 4. Tác dụng phụ ẩn trong biểu thức điều kiện
+## 4. Side Effects Hidden in Conditional Expressions
 
-Các toán tử `&&`, `||` và `?:` cho phép viết gọn logic. Tuy nhiên, khi một vế ghi trạng thái, **điều kiện đánh giá** đồng thời quyết định **tác dụng phụ có được thực hiện hay không**.
+Operators `&&`, `||`, and `?:` allow concise logic. Yet when one operand writes state, **condition evaluation** simultaneously determines **whether the side effect runs**.
 
-Ví dụ:
+Example:
 
 ```java
 if (isValid(order) && repository.save(order) != null) {
@@ -176,9 +176,9 @@ if (isValid(order) && repository.save(order) != null) {
 }
 ```
 
-`repository.save` thay đổi dữ liệu nhưng bị nhúng trong một điều kiện trông như phép kiểm tra. Người đọc phải lần theo cả giá trị trả về và hành động ẩn để biết vì sao một số dòng được ghi, một số dòng không.
+`repository.save` writes data while embedded inside a check-like condition. Readers must trace both the return value and the hidden write to see why some records are persisted and others are not.
 
-Viết tuyến tính dễ theo dõi hơn:
+Linear code is easier to follow:
 
 ```java
 if (!isValid(order)) {
@@ -189,11 +189,11 @@ Order savedOrder = repository.save(order);
 audit.logCreated(savedOrder.id());
 ```
 
-Đoạn thứ hai làm rõ thời điểm ghi đơn và ghi audit. Nếu `repository.save` có thể trả về `null` theo hợp đồng thực tế, phải xử lý kết quả thiếu một cách rõ ràng thay vì mặc định nó luôn thành công. Khi `save` có thể ném ngoại lệ hoặc cần giao dịch chung với audit, cách bảo đảm nhất quán cũng phải được thiết kế riêng.
+The second snippet clarifies when order persistence and audit logging happen. If `repository.save` can return `null` under its real contract, handle missing results explicitly rather than assuming it always succeeds. When `save` can throw or must share a transaction with auditing, design consistency explicitly.
 
-### Thứ tự đánh giá và ngắt mạch
+### Evaluation Order and Short-Circuiting
 
-Trong Java, `&&` và `||` là toán tử **ngắt mạch** (*short-circuit*): vế phải không được đánh giá nếu đã biết kết quả từ vế trái.
+In Java, `&&` and `||` are **short-circuit** operators: the right operand is skipped once the left operand determines the result.
 
 ```java
 if (isInStock(item) && sendPromotionEmail(customer)) {
@@ -201,11 +201,11 @@ if (isInStock(item) && sendPromotionEmail(customer)) {
 }
 ```
 
-Nếu `isInStock(item)` trả về `false`, email không được gửi. Nếu ai đó đổi thứ tự vế để “tối ưu” mà không biết `sendPromotionEmail` có tác dụng phụ, chương trình có thể bắt đầu gửi email cho cả khách hàng có mặt hàng đã hết.
+If `isInStock(item)` returns `false`, the email is not sent. If someone reorders operands to “optimize” without realizing `sendPromotionEmail` has side effects, the program may start emailing customers for out-of-stock items.
 
-Việc gọi một hàm có tác dụng phụ bên trong biểu thức điều kiện cũng khiến việc thêm log hoặc debug khó an toàn: gọi thử cùng phương thức để xem kết quả có thể thực thi hành động lần nữa.
+Calling side-effecting functions inside conditions also makes logging or debugging unsafe: evaluating the same call again to inspect its value can trigger the action a second time.
 
-### Gán hoặc tăng biến ngay trong điều kiện
+### Assigning or Incrementing Inside Conditions
 
 ```java
 int index = 0;
@@ -214,7 +214,7 @@ while (index++ < records.size()) {
 }
 ```
 
-Mã này có thể hoạt động với một `records` ổn định, nhưng người đọc phải ghi nhớ `index++` trả **giá trị cũ**, sau đó mới tăng biến. Nếu cần thao tác theo chỉ số, vòng `for` thông thường diễn đạt ý định rõ hơn:
+This may work for a stable `records` list, yet readers must mentally track that `index++` yields the **previous value** before incrementing. For indexed iteration, a standard `for` loop states intent much more clearly:
 
 ```java
 for (int index = 0; index < records.size(); index++) {
@@ -222,13 +222,13 @@ for (int index = 0; index < records.size(); index++) {
 }
 ```
 
-Không phải mọi biểu thức `++` hay phép gán trong điều kiện đều sai. Ví dụ `while ((line = reader.readLine()) != null)` là mẫu đọc stream phổ biến. Tuy nhiên, nó đồng thời cập nhật biến `line` và đọc I/O; cần bảo đảm người xem hiểu quy tắc này và lựa chọn có chủ ý, đặc biệt trong mã nhiều nhánh.
+Not every `++` or assignment in a condition is wrong. For example, `while ((line = reader.readLine()) != null)` is a familiar stream-reading idiom. Still, it mutates `line` and performs I/O together; make sure readers recognize the idiom and choose it deliberately, especially in branched code.
 
-## 5. Stream: tránh dùng `peek` để điều khiển tác dụng phụ nghiệp vụ
+## 5. Streams: Avoid Using `peek` to Drive Business Side Effects
 
-Java Stream là một ví dụ quan trọng vì nhiều thao tác trung gian như `map`, `filter`, `peek` có cơ chế **đánh giá lười** (*lazy evaluation*). Một pipeline thường không chạy cho đến khi có thao tác kết thúc (*terminal operation*), và thao tác kết thúc có thể **ngắt sớm**.
+Java Streams are a prime example because intermediate operations like `map`, `filter`, and `peek` use **lazy evaluation**. A pipeline typically does not run until a *terminal operation* is invoked, and terminal operations can **short-circuit**.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 boolean hasOverdue = invoices.stream()
@@ -236,9 +236,9 @@ boolean hasOverdue = invoices.stream()
         .anyMatch(Invoice::isOverdue);
 ```
 
-Người đọc có thể nghĩ tất cả hóa đơn đều được đánh dấu “đã xem” rồi mới kiểm tra có quá hạn hay không. Thực tế, `anyMatch` có thể dừng ngay khi gặp hóa đơn quá hạn đầu tiên, nên chỉ một phần hóa đơn có thể đi qua `peek`. Việc dùng tác dụng phụ bên trong `peek` cũng có thể hành xử khác khi đổi pipeline, thay nguồn dữ liệu hoặc dùng stream song song.
+Readers might think all invoices are marked “reviewed” before checking for overdue ones. In fact, `anyMatch` can stop at the very first overdue invoice, so only a subset of invoices may pass through `peek`. Using side effects inside `peek` can also behave unexpectedly when pipelines change, data sources vary, or parallel streams are used.
 
-Nếu yêu cầu là **đánh dấu tất cả hóa đơn đã xem**, hãy biểu diễn đó là một bước nghiệp vụ độc lập:
+If the requirement is **marking all invoices as reviewed**, express it as an independent business step:
 
 ```java
 for (Invoice invoice : invoices) {
@@ -249,39 +249,39 @@ boolean hasOverdue = invoices.stream()
         .anyMatch(Invoice::isOverdue);
 ```
 
-Bây giờ người đọc thấy rõ bước ghi trạng thái và bước trả lời câu hỏi. Nếu một lần `markReviewed` thất bại giữa vòng lặp, có thể có một phần hóa đơn đã được đánh dấu; đó là vấn đề giao dịch cần giải quyết theo hợp đồng, không phải điều cú pháp Stream hay vòng `for` tự khắc phục.
+Now readers clearly see the state-writing step and the query step. If `markReviewed` fails mid-loop, a partial set of invoices may already be marked; that is a transactional problem to solve per contract, not something Stream syntax or `for` loops resolve automatically.
 
-### `map`, `filter` và `peek` có vai trò gì?
+### What Roles Do `map`, `filter`, and `peek` Have?
 
-| Thao tác | Ý định dễ hiểu | Rủi ro khi giấu side effect |
+| Operation | Readable intent | Risk when hiding side effects |
 | --- | --- | --- |
-| `map` | Chuyển mỗi phần tử thành giá trị khác. | Ghi DB/gửi thông báo khi biến đổi, có thể bị bỏ qua nếu phần tử không được tiêu thụ. |
-| `filter` | Chọn phần tử thỏa điều kiện. | Predicate sửa trạng thái khiến việc lọc phụ thuộc thứ tự gọi. |
-| `peek` | Quan sát phần tử đi qua pipeline, thường để debug. | Không nên dựa vào nó cho hiệu ứng bắt buộc với mọi phần tử. |
-| `forEach` | Thực hiện hành động với các phần tử được duyệt. | Hành động được thể hiện rõ hơn, nhưng stream song song có thể tạo vấn đề thứ tự và an toàn luồng. |
-| `findFirst`, `anyMatch`, `limit` | Có thể chỉ xử lý một phần nguồn. | Tác dụng phụ ở bước trung gian không bảo đảm chạy trên mọi phần tử. |
+| `map` | Transform each element into another value. | Writing DB/sending notices during mapping may be skipped if elements are unconsumed. |
+| `filter` | Select elements matching a condition. | Mutating state inside a predicate makes filtering depend on call order. |
+| `peek` | Inspect elements flowing through, mainly for debugging. | Should not be relied upon for mandatory effects across all elements. |
+| `forEach` | Perform an action on traversed elements. | Actions are explicit, though parallel streams introduce ordering and thread-safety issues. |
+| `findFirst`, `anyMatch`, `limit` | May process only part of the source. | Side effects in intermediate steps are not guaranteed to run on every item. |
 
-Với yêu cầu “gửi thông báo cho từng khách hàng”, một vòng lặp với lời gọi `notificationService.send(...)` có thể dễ kiểm soát ngoại lệ và trạng thái thành công/thất bại hơn pipeline lồng nhiều phép biến đổi. Với mục tiêu “chuyển danh sách thành dữ liệu hiển thị”, Stream thuần thường rất dễ đọc.
+For “send a notification to each customer”, a loop calling `notificationService.send(...)` can make exception handling and per-item success/failure tracking much clearer than a nested transformation pipeline. For “convert a list into display data”, pure Streams are usually very readable.
 
-## 6. Optional và các biểu thức fallback có hiệu ứng
+## 6. `Optional` and Fallback Expressions with Effects
 
-`Optional` giúp mô hình hóa giá trị có hoặc không, nhưng cũng dễ bị lạm dụng để giấu những thao tác thay đổi trạng thái.
+`Optional` models presence or absence cleanly, yet can be misused to conceal state-mutating operations.
 
-### `orElse` đánh giá tham số ngay
+### `orElse` Evaluates Its Argument Eagerly
 
 ```java
 User user = optionalUser.orElse(userRepository.createGuest());
 ```
 
-Trong Java, đối số của `orElse(...)` được đánh giá **trước khi gọi `orElse`**. Vì vậy, `createGuest()` có thể chạy và ghi bản ghi guest **ngay cả khi** `optionalUser` đang chứa một `User` hợp lệ. Đây là tác dụng phụ khó nhìn thấy nếu đọc nhanh dòng code.
+In Java, the argument to `orElse(...)` is evaluated **before `orElse` is called**. Consequently, `createGuest()` can execute and persist a guest record **even when** `optionalUser` already holds a valid `User`. This side effect is easy to miss when skimming the line.
 
-Nếu cần tạo guest **chỉ khi không có user**:
+If guest creation should run **only when no user is present**:
 
 ```java
 User user = optionalUser.orElseGet(userRepository::createGuest);
 ```
 
-`orElseGet` nhận một `Supplier` và chỉ gọi nó khi Optional rỗng. Nhưng nếu việc tạo guest là một bước nghiệp vụ quan trọng cần ghi log, kiểm soát giao dịch và xử lý lỗi riêng, cách tách nhánh có thể còn rõ ràng hơn:
+`orElseGet` accepts a `Supplier` and invokes it only when the Optional is empty. Yet if creating a guest is a major business step requiring logging, transaction control, and custom error handling, explicit branching can be even clearer:
 
 ```java
 User user;
@@ -292,9 +292,9 @@ if (optionalUser.isPresent()) {
 }
 ```
 
-Ở đây `isPresent()` và `get()` được dùng sau khi đã kiểm tra, nên ví dụ an toàn với Optional này. Không phải lúc nào cũng cần đổi mọi `orElseGet` thành `if`; chọn cách diễn đạt giúp hành động có tác dụng phụ đủ nổi bật trong luồng nghiệp vụ.
+Here `isPresent()` and `get()` are used after checking presence, so the Optional usage is safe. You do not always have to turn `orElseGet` into `if`; pick the phrasing that keeps side-effecting actions appropriately visible in the business flow.
 
-### `map` không phải nơi mặc định để ghi dữ liệu
+### `map` Is Not a Default Place for Writing Data
 
 ```java
 Optional<String> email = optionalUser.map(user -> {
@@ -303,20 +303,20 @@ Optional<String> email = optionalUser.map(user -> {
 });
 ```
 
-Dù `Optional.map` thực thi ánh xạ khi có giá trị, biểu thức này trộn hai công việc: lấy email và ghi sự kiện đã xem. Một người chỉ muốn lấy email có thể không nghĩ thao tác sẽ ghi DB.
+Even though `Optional.map` executes the mapper when present, this expression mixes two jobs: retrieving an email and recording a view event. Someone intending only to fetch an email may not expect a database write.
 
-Có thể tách:
+Split them:
 
 ```java
 Optional<String> email = optionalUser.map(User::email);
 optionalUser.ifPresent(user -> auditRepository.recordViewed(user.id()));
 ```
 
-Ở bản sau, `ifPresent` nói rõ một hành động có điều kiện, dù việc ghi audit cần diễn ra trước hay sau khi lấy email vẫn phải theo yêu cầu nghiệp vụ. Nếu thao tác audit là bắt buộc, nên đặt nó trong bước nghiệp vụ có tên chủ động như `recordProfileView` thay vì gắn ngầm vào thao tác đọc hồ sơ.
+In the second version, `ifPresent` signals a conditional action, though whether auditing must occur before or after reading email must follow business rules. If auditing is mandatory, put it in an active step like `recordProfileView` rather than attaching it implicitly to profile reads.
 
-## 7. Getter, `toString`, `equals` và collection cũng cần hợp đồng rõ
+## 7. Getters, `toString`, `equals`, and Collections Also Need Clear Contracts
 
-### Getter có tác dụng phụ ẩn
+### Getters with Hidden Side Effects
 
 ```java
 public int getRewardPoints() {
@@ -325,53 +325,53 @@ public int getRewardPoints() {
 }
 ```
 
-Tên `getRewardPoints` gợi ý đọc giá trị, nhưng phương thức tính lại và ghi dữ liệu. Gọi getter trong giao diện, log hoặc lúc debug có thể bất ngờ làm thay đổi điểm. Nếu tính lại là một thao tác nghiệp vụ, hãy tách:
+`getRewardPoints` implies reading a value, yet recalculates and saves data. Invoking this getter in a UI template, logger, or debugger can unexpectedly mutate points. If recalculation is a business operation, separate it:
 
 ```java
 rewardService.recalculateAndSavePoints(customerId);
 int points = rewardRepository.currentPoints(customerId);
 ```
 
-Một getter có cache nội bộ là tình huống khác: nó có thể thay đổi bộ nhớ để tối ưu. Việc cache không nhất thiết làm đổi kết quả nghiệp vụ, nhưng vẫn đặt ra vấn đề về đồng thời, tính mới của dữ liệu và chi phí. Khi cache ảnh hưởng đến hành vi mà người gọi quan tâm, hợp đồng phải nói rõ.
+An internally cached getter is a different case: it may mutate memory for optimization. Caching does not necessarily change business results, yet raises questions about concurrency, staleness, and cost. When caching affects behavior callers care about, state it in the contract.
 
-### `toString`, `equals` và `hashCode`
+### `toString`, `equals`, and `hashCode`
 
-Các phương thức này có thể được framework, debugger, logger hoặc collection gọi gián tiếp. Tránh thiết kế chúng để gửi network request, ghi trạng thái nghiệp vụ hoặc phụ thuộc vào tác dụng phụ.
+Frameworks, debuggers, loggers, and collections call these methods implicitly. Avoid designing them to send network requests, write business state, or rely on side effects.
 
-Ví dụ, một đối tượng làm key trong `HashMap` cần `equals` và `hashCode` nhất quán. Nếu chúng đồng thời thay đổi thuộc tính quyết định hash hoặc gây hiệu ứng bên ngoài, việc tra cứu sẽ khó dự đoán và có thể làm hỏng các giả định của cấu trúc dữ liệu.
+For instance, an object used as a `HashMap` key needs consistent `equals` and `hashCode`. If they mutate hash-determining attributes or trigger external effects, lookups become unpredictable and can violate data structure invariants.
 
-### Đầu vào bị sửa qua tham chiếu
+### Mutating Inputs Through References
 
 ```java
 List<Order> eligible = filterEligible(orders);
 ```
 
-Nếu `filterEligible` thực hiện `orders.removeIf(...)` rồi trả lại chính danh sách ban đầu, tên `filterEligible` có thể che việc **thay đổi collection của người gọi**. Một phiên bản thuần về mặt dữ liệu có thể tạo danh sách mới:
+If `filterEligible` runs `orders.removeIf(...)` and returns the original list, the name `filterEligible` can hide that it **mutates the caller's collection**. A pure-data version returns a new list:
 
 ```java
 List<Order> eligible = orders.stream()
         .filter(Order::isEligible)
-        .toList(); // Java 16+: danh sách kết quả không hỗ trợ thao tác sửa.
+        .toList(); // Java 16+: resulting list does not support structural mutation.
 ```
 
-Nếu yêu cầu đúng là sửa danh sách tại chỗ, tên như `removeIneligibleOrdersInPlace(orders)` báo rõ tác dụng phụ. Lưu ý rằng `Stream.toList()` không tự biến các phần tử `Order` thành bất biến; nếu `Order` có thể bị sửa, phần tử trong hai danh sách vẫn có thể trỏ tới cùng đối tượng.
+If in-place modification is truly required, a name like `removeIneligibleOrdersInPlace(orders)` announces the side effect clearly. Note that `Stream.toList()` does not make `Order` elements immutable; if `Order` itself is mutable, elements in both lists still point to the same objects.
 
-### API thư viện có hành vi ghi không thể bỏ qua
+### Library APIs with Unignorable Write Behavior
 
-`Map.computeIfAbsent(key, mappingFunction)` có thể **thêm phần tử mới vào map** nếu khóa chưa có ánh xạ giá trị khác `null`. Vì thế nó phù hợp với thao tác tạo cache có chủ đích nhưng không nên bị xem là phép tính thuần chỉ vì tên chứa từ `compute`.
+`Map.computeIfAbsent(key, mappingFunction)` can **insert a new entry into the map** if the key has no non-null mapping. Thus it fits intentional cache population, yet must not be mistaken for a pure calculation just because its name contains `compute`.
 
 ```java
 Map<String, List<String>> groups = new HashMap<>();
 groups.computeIfAbsent("java", key -> new ArrayList<>()).add("readability");
 ```
 
-Dòng này có thể vừa thêm một danh sách mới vào `groups`, vừa thêm phần tử vào danh sách. Nó là idiom Java phổ biến và có thể rõ ràng với người quen API; nếu đây là trạng thái nghiệp vụ quan trọng, nên đặt trong một phương thức có tên phản ánh thao tác như `addTopicToGroup`.
+This line may both insert a new list into `groups` and append an item to that list. It is a common Java idiom and clear to readers familiar with the API; if it manages important business state, wrap it in a method whose name states the operation, such as `addTopicToGroup`.
 
-## 8. Làm rõ tác dụng phụ bằng cấu trúc mã
+## 8. Exposing Side Effects Through Code Structure
 
-Đọc được mã không chỉ là đặt tên đúng. **Trình tự lệnh, mức trừu tượng và nơi xử lý lỗi** cũng quyết định người bảo trì có đoán đúng hành vi hay không.
+Readable code is not just good naming. **Statement ordering, abstraction levels, and error-handling locations** also decide whether maintainers predict behavior accurately.
 
-### Trước: biểu thức ngắn nhưng giấu nhiều hành động
+### Before: Short Expression Hiding Multiple Actions
 
 ```java
 boolean accepted = cart.isValid()
@@ -380,9 +380,9 @@ boolean accepted = cart.isValid()
         && emailService.sendReceipt(cart.customer());
 ```
 
-Biểu thức trả về boolean, nhưng đằng sau là **tiêu thụ coupon, thanh toán và gửi email**. Nếu email thất bại, `accepted` là `false` dù coupon và khoản thanh toán có thể đã được thực hiện. Nếu người gọi retry toàn bộ biểu thức, tác dụng phụ trước đó có thể lặp lại. Sự ngắn gọn khiến những vấn đề này khó được phát hiện trong review.
+The expression returns a boolean, yet behind it sit **coupon redemption, payment charging, and email sending**. If emailing fails, `accepted` becomes `false` even though the coupon and payment charge may already have completed. If the caller retries the expression, earlier side effects may repeat. Brevity makes these flaws harder to catch in review.
 
-### Sau: nêu rõ ý định và kết quả từng bước
+### After: Making Intent and Per-Step Outcomes Explicit
 
 ```java
 if (!cart.isValid()) {
@@ -398,37 +398,37 @@ receiptService.queueReceipt(cart.customer(), payment.id());
 return CheckoutResult.accepted(payment.id(), redemption.id());
 ```
 
-Những kiểu `CheckoutResult`, `CouponRedemption` và `PaymentReceipt` là ví dụ API miền. Mỗi lời gọi có tên chủ động và kết quả riêng, giúp đặt điểm xử lý lỗi. `cart.id()` có thể được dùng làm thành phần khóa lặp an toàn **nếu** hợp đồng nghiệp vụ đã xác nhận một cart tương ứng một lần checkout; không được tự suy điều đó chỉ từ tên ID.
+`CheckoutResult`, `CouponRedemption`, and `PaymentReceipt` are illustrative domain API types. Each call has an active name and its own outcome, making error-handling points visible. `cart.id()` can serve as part of a safe idempotency key **only if** the business contract confirms one cart maps to one checkout attempt; never assume that from the ID name alone.
 
-Đây là cải thiện về **khả năng đọc**, chưa phải thiết kế giao dịch hoàn chỉnh. Coupon và thanh toán có thể nằm trên hai hệ thống khác nhau; nếu bước sau lỗi, cần quy trình bù trừ, idempotency và đối soát tương ứng. Việc tách hành động ra từng lệnh giúp nhìn thấy vấn đề và thiết kế cách xử lý, thay vì khiến chúng biến mất sau toán tử `&&`.
+This is a **readability** improvement, not yet a complete transactional design. Coupons and payments may reside in separate systems; if a later step fails, compensation, idempotency, and reconciliation workflows are needed. Separating actions into distinct statements surfaces those problems so they can be designed for, rather than hiding them behind `&&`.
 
-### Làm rõ hành động nào được phép lặp
+### Clarifying Which Actions Are Safe to Repeat
 
-Một phương thức `calculateTotal(cart)` thường nên gọi được nhiều lần mà không phát sinh charge hay redeem. Một phương thức `chargePayment(...)` cần nói rõ quy tắc khi gọi lại, ví dụ yêu cầu idempotency key. Nếu một hàm vừa tính, vừa trừ tiền, người gọi khó biết nó an toàn đến đâu khi cache, retry hoặc dùng cho màn hình xem trước.
+A method `calculateTotal(cart)` should normally be safe to invoke repeatedly without charging cards or redeeming coupons. A method `chargePayment(...)` must clearly state repeat-call rules, such as requiring an idempotency key. If one function both calculates and charges, callers cannot tell how safely it can be cached, retried, or called for a checkout preview.
 
-Đó là mối liên hệ giữa **khả năng đọc** và **độ tin cậy**: tên gọi không tự bảo đảm idempotency, nhưng nó giúp người viết và người review xác định chính xác chỗ cần cơ chế bảo vệ tác dụng phụ.
+That is the link between **readability** and **reliability**: naming alone does not guarantee idempotency, yet helps authors and reviewers pinpoint exactly where side-effect safeguards belong.
 
-## 9. Đánh giá tác dụng phụ theo mức độ và ngữ cảnh
+## 9. Evaluating Side Effects by Severity and Context
 
-Không phải cứ nhìn thấy một tác dụng phụ là phải tách thành phương thức mới. Hãy cân nhắc **tính dự đoán được, phạm vi ảnh hưởng, khả năng thất bại và chi phí đọc hiểu**:
+Not every side effect requires extracting a new method. Weigh **predictability, blast radius, failure likelihood, and reading cost**:
 
-| Tình huống | Mức độ cần làm rõ | Hướng xử lý |
+| Situation | Need for explicitness | Approach |
 | --- | --- | --- |
-| Tăng biến chỉ số trong vòng `for` quen thuộc. | Thấp. | Giữ cấu trúc chuẩn, không cần helper. |
-| Thu thập `metrics.incrementCounter()` trong một command. | Thường thấp đến trung bình. | Có thể chấp nhận nếu không làm sai nghiệp vụ; cần tránh để metrics gây lỗi chính. |
-| Getter tự đồng bộ và ghi dữ liệu. | Cao. | Tách lệnh đồng bộ khỏi truy vấn hoặc công bố rõ hợp đồng. |
-| `Stream.peek` gửi email. | Cao. | Dùng bước gửi rõ ràng với quy tắc lỗi/retry cụ thể. |
-| `computeIfAbsent` tạo cache. | Phụ thuộc ngữ cảnh. | Phù hợp nếu nhóm phát triển hiểu hành vi; cân nhắc bao bọc trong API có tên rõ. |
-| `isReady()` đồng thời giữ tài nguyên. | Cao. | Đổi tên thành command hoặc tách kiểm tra và thực thi theo hợp đồng. |
-| Thao tác `reserve()` ghi DB và trả biên nhận. | Tác dụng phụ được công bố. | Giữ một command nguyên tử khi nghiệp vụ yêu cầu. |
+| Incrementing a loop index in a familiar `for` loop. | Low. | Keep standard structure; no helper needed. |
+| Calling `metrics.incrementCounter()` inside a command. | Usually low to medium. | Acceptable if it does not corrupt domain logic; prevent metrics from failing the main flow. |
+| Getter auto-syncing and persisting data. | High. | Separate sync command from query or document contract explicitly. |
+| `Stream.peek` sending emails. | High. | Use an explicit send step with concrete error/retry rules. |
+| `computeIfAbsent` populating a cache. | Context-dependent. | Fine if team knows the API; consider wrapping in a clearly named API. |
+| `isReady()` also reserving resources. | High. | Rename to a command or split check and execution per contract. |
+| `reserve()` writing DB and returning a receipt. | Side effect is advertised. | Keep a single atomic command when the domain requires it. |
 
-Một thước đo thực tế: **người đọc có thể đánh dấu ngay các dòng làm thay đổi trạng thái quan trọng mà không phải lần theo nhánh lồng nhau hay không?** Nếu không, mã có thể cần tổ chức lại.
+A practical test: **can readers immediately mark the lines that mutate important state without tracing nested branches?** If not, the code may need restructuring.
 
-## 10. Kiểm thử hành vi và khả năng đọc
+## 10. Testing Behavior and Readability
 
-Kiểm thử không đo trực tiếp “mã dễ đọc hay chưa”, nhưng có thể bảo vệ **hợp đồng tác dụng phụ** mà tên gọi và cấu trúc mã đang hứa hẹn.
+Tests do not measure directly whether “code is readable yet”, yet they protect the **side-effect contract** promised by names and structure.
 
-Với `TicketService` ở trên, một fake đơn giản giúp chứng minh `canBook` chỉ đọc và `book` gọi thao tác giữ chỗ:
+For `TicketService` above, a simple fake demonstrates that `canBook` only reads while `book` invokes reservation:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -488,78 +488,78 @@ class TicketServiceTest {
 }
 ```
 
-Ví dụ test thể hiện **hợp đồng đọc/ghi ở cấp phương thức**. Nó không chứng minh việc đặt ghế đồng thời đúng trên cơ sở dữ liệu thật; kiểm thử tích hợp và cơ chế cập nhật nguyên tử là trách nhiệm khác.
+This test illustrates **method-level read/write contracts**. It does not prove concurrent booking correctness against a real database; integration testing and atomic updates are separate responsibilities.
 
-### Câu hỏi dùng trong code review
+### Questions for Code Review
 
-Khi review một thay đổi có logic nghiệp vụ, nên đọc các lời gọi theo thứ tự xuất hiện:
+When reviewing a change with business logic, read calls in execution order:
 
-1. **Tên gọi có nói thật về hành động không?** `is`, `get`, `find`, `calculate` có đang ghi DB hoặc gửi request không?
-2. **Có tác dụng phụ nằm trong predicate, toán tử điều kiện, biểu thức tam phân hoặc lambda không?** Nó có chạy đúng số lần và đúng thứ tự dự kiến không?
-3. **Đầu vào có bị sửa bất ngờ không?** Một danh sách có bị `removeIf` hoặc một DTO có bị mutate mà không được nêu rõ không?
-4. **Kết quả trả về có mô tả đúng trạng thái sau khi chạy không?** Nếu bước cuối thất bại, các bước trước đã tác động đến hệ thống hay chưa?
-5. **Có thể thêm log, cache hoặc retry mà không lặp hành động nghiệp vụ ngoài ý muốn không?** Nếu không, hợp đồng có chỉ ra nơi cần bảo vệ không?
-6. **Thứ tự hành động có được trình bày tuyến tính và có lý do không?** Nếu đổi thứ tự hai dòng, hiệu ứng nào sẽ thay đổi?
+1. **Do names tell the truth about actions?** Do `is`, `get`, `find`, or `calculate` methods write to the DB or send requests?
+2. **Are side effects tucked inside predicates, conditional operators, ternaries, or lambdas?** Do they execute the expected number of times and in the right order?
+3. **Are inputs mutated unexpectedly?** Is a list altered with `removeIf` or a DTO mutated without making it clear?
+4. **Does the return value accurately describe post-execution state?** If the last step fails, have earlier steps already affected the system?
+5. **Can logging, caching, or retries be added without unintentionally repeating business actions?** If not, does the contract show where safeguards are needed?
+6. **Is action order presented linearly with clear reasons?** If two lines swap order, what effects change?
 
-Không cần biến các câu hỏi này thành yêu cầu tạo lớp mới cho mọi dòng code. Chúng giúp nhận ra nơi một thay đổi rất nhỏ có thể gây hiệu ứng lớn vì người bảo trì đã hiểu nhầm tác dụng của phương thức.
+There is no need to turn these questions into demands for new classes on every line. They help spot places where a tiny edit can cause big consequences because a maintainer misunderstood what a method actually does.
 
-## 11. Sai lầm thường gặp và cách điều chỉnh
+## 11. Common Mistakes and How to Correct Them
 
-**“Tên ngắn là tên tốt.”** Tên `check()` hoặc `process()` không cho biết hành động nào được thực hiện. Hãy chọn tên diễn đạt **mục đích và tác động chính**: `validateInvoice()`, `postInvoice()`, `sendInvoiceEmail()`.
+**“Short names are good names.”** `check()` or `process()` fails to indicate which action occurs. Pick names stating **purpose and primary effect**: `validateInvoice()`, `postInvoice()`, `sendInvoiceEmail()`.
 
-**“Tác dụng phụ trong lambda vẫn rõ vì lambda ngắn.”** Lambda ba dòng có thể gửi email hoặc sửa collection. Độ dài không phản ánh phạm vi tác dụng; cần xem vị trí lambda được thực thi, có lazy/short-circuit/parallel hay không.
+**“Side effects in a lambda are obvious because the lambda is short.”** A three-line lambda can send email or mutate a collection. Length does not determine effect scope; inspect where the lambda runs and whether lazy evaluation, short-circuiting, or parallelism applies.
 
-**“Kết quả boolean đủ để biết thành công hay thất bại.”** Nếu một biểu thức có ba lệnh ghi và lệnh cuối trả về `false`, boolean không nói được hai lệnh đầu đã thực hiện. Dùng các bước có tên và kết quả/trạng thái lỗi rõ hơn.
+**“A boolean return is enough to tell success from failure.”** If an expression runs three writes and the last returns `false`, a boolean hides that the first two writes already happened. Use named steps and clearer outcomes/error states.
 
-**“Đổi tên thôi là đủ.”** Đổi `isReady` thành `reserveIfReady` giúp cảnh báo tác dụng phụ, nhưng vẫn cần xử lý tính nguyên tử, thứ tự và lỗi khi bước giữ tài nguyên thất bại.
+**“Renaming alone is enough.”** Changing `isReady` to `reserveIfReady` warns of the side effect, yet atomicity, ordering, and failure handling when resource reservation fails must still be addressed.
 
-**“CQS yêu cầu command phải `void`.”** Trong thực tế, command có thể trả về kết quả cho người gọi. Điều cốt lõi là phân biệt lời gọi đọc với lời gọi có thể thay đổi trạng thái.
+**“CQS requires commands to be `void`.”** In practice, commands can return results to callers. The core idea is separating read calls from state-mutating calls.
 
-**“Dùng Stream luôn dễ đọc hơn vòng lặp.”** Stream rất hợp với biến đổi dữ liệu thuần; một quy trình gửi thông báo hay cập nhật DB đôi khi rõ ràng và an toàn hơn dưới dạng các lệnh tường minh.
+**“Streams are always more readable than loops.”** Streams excel for pure data transforms; notification or DB-update workflows are often clearer and safer as explicit imperative statements.
 
-**“Getter được framework gọi nên có thể tận dụng để ghi dữ liệu.”** Getter dễ được gọi trong nhiều ngữ cảnh ngoài dự tính. Nếu cần hành động nghiệp vụ, hãy dùng phương thức command riêng và gọi tại điểm có chủ đích.
+**“Getters are invoked by frameworks, so we can piggyback writes there.”** Getters get called in many unexpected contexts. For business actions, use dedicated command methods invoked intentionally.
 
-**“Tách side effect khỏi expression tự động làm hệ thống đáng tin.”** Cấu trúc tuyến tính giúp nhìn thấy các ranh giới thất bại, nhưng vẫn cần transaction, kiểm soát đồng thời, retry/idempotency và đối soát khi hợp đồng đòi hỏi.
+**“Pulling side effects out of expressions automatically makes the system reliable.”** Linear structure exposes failure boundaries, yet transactions, concurrency control, retries/idempotency, and reconciliation are still required when contracts demand them.
 
-## 12. Quy trình thực hành khi viết hoặc sửa mã
+## 12. Practical Workflow When Writing or Modifying Code
 
-1. **Liệt kê những gì đoạn mã đọc và thay đổi.** Bao gồm đối tượng đầu vào, DB, email, message queue, file và trạng thái chia sẻ.
-2. **So khớp hành vi với tên.** Đổi tên hàm hoặc tách hàm khi người đọc khó dự đoán tác dụng phụ.
-3. **Đưa lệnh có hiệu ứng ra khỏi biểu thức khó theo dõi.** Tránh dùng chúng làm predicate, điều kiện toán tử hoặc bước Stream chỉ để rút ngắn số dòng.
-4. **Giữ các phép tính thuần ở nơi có thể.** Các hàm `calculate`, `format`, `validate` nên dễ gọi lại, kiểm thử và tái sử dụng.
-5. **Tổ chức các command theo trình tự nghiệp vụ.** Đặt tên kết quả trung gian và bộc lộ nơi có thể phát sinh lỗi.
-6. **Bảo vệ tính đúng đắn ở ranh giới ghi.** Không thay một lệnh nguyên tử bằng nhiều bước kiểm tra rồi ghi nếu có khả năng cạnh tranh dữ liệu.
-7. **Viết kiểm thử cho cả kết quả và tác dụng phụ.** Kiểm tra có hoặc không có thao tác ghi theo hợp đồng; với DB và tích hợp bên ngoài, kiểm thử ở mức thích hợp.
-8. **Review bằng góc nhìn người chưa biết implementation.** Chỉ nhìn tên phương thức và luồng lệnh, họ có dự đoán đúng hiệu ứng quan trọng không?
+1. **List what the code reads and mutates.** Include input objects, DB, emails, message queues, files, and shared state.
+2. **Align behavior with names.** Rename or split methods when readers cannot easily predict side effects.
+3. **Move side-effecting calls out of hard-to-trace expressions.** Avoid putting them in predicates, conditional operators, or Stream stages just to save lines.
+4. **Keep pure calculations separate where possible.** Methods like `calculate`, `format`, and `validate` should be easy to repeat, test, and reuse.
+5. **Arrange commands in business order.** Name intermediate results and expose where errors can arise.
+6. **Protect correctness at write boundaries.** Do not replace an atomic operation with check-then-write steps if concurrent races are possible.
+7. **Write tests for both outcomes and side effects.** Verify presence or absence of writes per contract; for DBs and external integrations, test at appropriate levels.
+8. **Review from the perspective of someone unfamiliar with the implementation.** Looking only at method names and statement flow, would they predict all major effects accurately?
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Hàm `getDiscount()` trả đúng mức giảm giá nhưng đồng thời trừ một lượt sử dụng voucher. Vì sao tên đó khó đọc?
+**Question 1.** `getDiscount()` returns the right discount amount while also consuming one voucher use. Why is that name hard to read?
 
-*Gợi ý:* `get` khiến người gọi kỳ vọng phép đọc. Người gọi thử lại hoặc hiển thị bản xem trước có thể vô tình tiêu thụ thêm lượt voucher. Nên tách bước tính hoặc đổi thành command có hợp đồng rõ.
+*Hint:* `get` leads callers to expect a read. Callers retrying or rendering a preview can accidentally consume extra voucher uses. Separate the calculation step or rename it to a command with an explicit contract.
 
-**Câu 2.** Trong `stream().peek(sendEmail).findFirst()`, có chắc email được gửi cho mọi phần tử không?
+**Question 2.** In `stream().peek(sendEmail).findFirst()`, is an email guaranteed to be sent for every element?
 
-*Gợi ý:* Không. Stream đánh giá lười và `findFirst` có thể ngắt sớm; `peek` không phải nơi phù hợp để bắt buộc phát email cho toàn bộ nguồn.
+*Hint:* No. Streams evaluate lazily and `findFirst` can short-circuit; `peek` is not suitable for enforcing email delivery across an entire source.
 
-**Câu 3.** `optionalUser.orElse(repository.createGuest())` có tạo guest khi Optional đã có người dùng không?
+**Question 3.** Can `optionalUser.orElse(repository.createGuest())` create a guest even when the Optional already contains a user?
 
-*Gợi ý:* Có thể có. Đối số của `orElse` được tính trước khi gọi phương thức. Dùng `orElseGet` để thực hiện fallback lười, hoặc tách nhánh nếu đây là hành động nghiệp vụ quan trọng.
+*Hint:* Yes, it can. The argument to `orElse` is evaluated before calling `orElse`. Use `orElseGet` for lazy fallback, or branch explicitly if creating a guest is a significant business action.
 
-**Câu 4.** Một phương thức `reserveSeats` vừa trừ ghế vừa trả về `boolean`. Nó có trái với mục tiêu làm rõ side effect không?
+**Question 4.** `reserveSeats` both deducts seats and returns a `boolean`. Does that violate the goal of making side effects clear?
 
-*Gợi ý:* Không nhất thiết. Tên `reserve` đã công bố hành động ghi, còn boolean cho biết kết quả. Thao tác giữ chỗ cần được bảo vệ nguyên tử trong cơ sở dữ liệu.
+*Hint:* Not necessarily. `reserve` announces the write action, and the boolean reports the outcome. The reservation operation still needs atomic protection in the database.
 
-**Câu 5.** Nếu viết lại một biểu thức thanh toán phức tạp thành các câu lệnh tách biệt, hệ thống đã tự bảo đảm không trừ tiền hai lần khi retry chưa?
+**Question 5.** If a complex payment expression is rewritten into separate statements, is the system automatically safe against double-charging on retries?
 
-*Gợi ý:* Chưa. Mã đã dễ đọc và review hơn, nhưng bảo đảm nghiệp vụ còn cần idempotency, transaction hoặc quy trình bù trừ/đối soát theo ranh giới hệ thống.
+*Hint:* No. The code is easier to read and review, yet business guarantees still require idempotency, transactions, or compensation/reconciliation across system boundaries.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Tên gọi là một phần hợp đồng đọc hiểu.** Phương thức gợi ý chỉ kiểm tra hoặc tính toán không nên âm thầm thực thi hành động nghiệp vụ quan trọng.
-- **Tác dụng phụ nên xuất hiện tại vị trí người đọc dự kiến.** Đặt command ở lệnh tường minh, có tên rõ và có kết quả/lỗi phù hợp.
-- **Biểu thức điều kiện, Stream, Optional và getter** có thể che thời điểm, thứ tự hoặc số lần tác dụng phụ được thực hiện.
-- **Tách query và command theo ý nghĩa nghiệp vụ**, đồng thời giữ những thao tác cần nguyên tử tại ranh giới ghi thích hợp.
-- **Mã dễ đọc giúp phát hiện rủi ro**, nhưng vẫn cần kiểm thử, giao dịch, kiểm soát đồng thời và bảo vệ retry để đạt tính đúng đắn và độ tin cậy.
+- **Names are part of the comprehension contract.** Methods suggesting checks or pure computation must not quietly execute major business actions.
+- **Side effects should appear where readers expect them.** Place commands in explicit statements with clear names and appropriate results/errors.
+- **Conditional expressions, Streams, Optionals, and getters** can obscure when, in what order, or how many times side effects execute.
+- **Separate queries and commands by business meaning**, while keeping operations that require atomicity together at the right write boundary.
+- **Readable code helps surface risk**, yet testing, transactions, concurrency control, and retry protection are still required for correctness and reliability.
 
-**Nguyên tắc áp dụng:** Khi đọc một dòng lệnh, hãy hỏi “Dòng này chỉ trả lời một câu hỏi, hay còn làm thay đổi thế giới bên ngoài?” Nếu có thay đổi, tên gọi và vị trí của nó cần giúp người tiếp theo nhận ra ngay.
+**Practical rule:** When reading a statement, ask “Does this line only answer a question, or does it change the outside world?” If it changes anything, its name and placement should make the next reader notice immediately.

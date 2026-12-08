@@ -1,57 +1,57 @@
-# Permission test: kiểm thử quyền truy cập các tính năng nhạy cảm của trình duyệt
+# Permission test: testing browser access permissions for sensitive features
 
-> **Chương:** Kiểm thử nâng cao  
-> **Học phần:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Advanced Testing  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyzing security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practicing XSS, CSRF, and clickjacking defenses using CSP, Trusted Types, and security headers, and verifying real behavior.
 
-**Permission test** là kiểm thử cách ứng dụng yêu cầu, sử dụng, phản ứng với việc từ chối và xử lý thay đổi quyền của các tính năng trình duyệt. Những tính năng thường cần kiểm thử gồm geolocation, camera, microphone, notifications, clipboard, fullscreen, screen capture, Bluetooth, USB và các API truy cập thiết bị khác.
+**Permission testing** verifies how an application requests, uses, reacts to denials of, and handles changes in permissions for browser features. Commonly tested features include geolocation, camera, microphone, notifications, clipboard, fullscreen, screen capture, Bluetooth, USB, and other device-access APIs.
 
-Một permission test đầy đủ phải phân biệt ít nhất bốn lớp: API có tồn tại trong browser hay không; origin có được phép dùng feature theo Permissions Policy hay không; browser đã cấp quyền cho origin chưa; và hệ điều hành/thiết bị có cho phép thao tác hay không. Trạng thái permission là một phần của quyết định, không phải bằng chứng rằng API chắc chắn sẽ thành công.
+A complete permission test must distinguish at least four layers: whether the API exists in the browser; whether the origin is allowed to use the feature under Permissions Policy; whether the browser has granted permission to the origin; and whether the operating system/device permits the operation. Permission state is only one part of the decision, not proof that the API will definitely succeed.
 
-Bài này xây dựng quy trình kiểm thử theo trạng thái và ngữ cảnh, dùng Permissions API để quan sát khi được hỗ trợ, gọi API thật để xác minh hành vi, kiểm tra user activation, secure context, iframe delegation và quyền hệ điều hành. Phần automation sử dụng Playwright để cấp quyền trong browser context và CDP cho một số ca Chromium-specific; phần manual test giúp xác nhận prompt thật, thu hồi quyền và hành vi trên browser/mobile mà automation không mô phỏng đầy đủ.
+This lesson builds a state- and context-driven testing workflow: using the Permissions API to observe state where supported, invoking real APIs to verify behavior, checking user activation, secure context, iframe delegation, and OS permissions. The automation section uses Playwright to grant permissions in browser contexts and CDP for certain Chromium-specific cases; manual testing confirms real prompts, revocation, and behavior on browsers/mobile devices that automation cannot fully emulate.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt API availability, Permissions API state, Permissions Policy, browser grant và OS/device permission.
-2. Giải thích ba trạng thái phổ biến granted, denied và prompt.
-3. Dùng navigator.permissions.query() mà không nhầm nó với thao tác xin quyền.
-4. Kiểm thử API thật thay vì chỉ kiểm tra permission state.
-5. Phân loại lỗi NotAllowedError, SecurityError, NotFoundError, NotReadableError, AbortError và lỗi riêng của từng API.
-6. Kiểm thử secure context, user activation và trạng thái focus khi API yêu cầu.
-7. Kiểm tra quyền trong top-level document, same-origin iframe và cross-origin iframe.
-8. Đánh giá tác động của Permissions-Policy header và iframe allow attribute.
-9. Kiểm thử vòng đời quyền: prompt, grant, deny, reload, revoke và đổi browser profile.
-10. Thiết kế test matrix cho browser desktop, mobile và WebView.
-11. Tự động hóa các ca ổn định bằng Playwright và nhận diện giới hạn browser-specific.
-12. Bảo đảm ứng dụng xin quyền đúng thời điểm, dùng đúng phạm vi và có fallback an toàn.
+1. Distinguish API availability, Permissions API state, Permissions Policy, browser grant, and OS/device permission.
+2. Explain the three common states: `granted`, `denied`, and `prompt`.
+3. Use `navigator.permissions.query()` without confusing it with requesting permission.
+4. Test real APIs rather than checking only permission state.
+5. Classify `NotAllowedError`, `SecurityError`, `NotFoundError`, `NotReadableError`, `AbortError`, and API-specific errors.
+6. Test secure context, user activation, and focus state when required by an API.
+7. Test permissions in top-level documents, same-origin iframes, and cross-origin iframes.
+8. Evaluate the impact of the `Permissions-Policy` header and iframe `allow` attribute.
+9. Test the permission lifecycle: prompt, grant, deny, reload, revoke, and changing browser profiles.
+10. Design a test matrix for desktop browsers, mobile browsers, and WebViews.
+11. Automate stable test cases with Playwright and recognize browser-specific limitations.
+12. Ensure applications request permissions at the right time, with minimal scope, and provide safe fallbacks.
 
-## 1. Mô hình quyền của browser
+## 1. The browser permission model
 
-### 1.1 Permission không phải một boolean duy nhất
+### 1.1 Permission is not a single boolean
 
-Một API chỉ hoạt động khi nhiều điều kiện cùng thỏa mãn:
+An API succeeds only when multiple conditions are simultaneously satisfied:
 
 ~~~text
-Ứng dụng muốn gọi một browser API
+Application wants to call a browser API
               |
               v
-API có được runtime hỗ trợ?
+Is the API supported by the runtime?
               |
               v
-Document có secure context?
+Does the document have a secure context?
               |
               v
-Permissions Policy có cho feature ở origin/frame này?
+Does Permissions Policy allow the feature for this origin/frame?
               |
               v
-Browser permission state là gì?
+What is the browser permission state?
    +----------+-----------+
    |          |           |
  granted    prompt      denied
    |          |           |
    |          v           v
-   |      User decision   API bị từ chối
+   |      User decision   API rejected
    |          |
    +----------+
               |
@@ -59,47 +59,47 @@ Browser permission state là gì?
 User activation / focus / API-specific preconditions?
               |
               v
-OS permission và thiết bị có sẵn?
+Are OS permission and hardware device available?
               |
               v
-API thực thi hoặc trả lỗi
+API executes or returns an error
 ~~~
 
-Ví dụ, browser permission của camera có thể là granted nhưng API vẫn thất bại vì hệ điều hành chưa cấp quyền camera cho browser, camera đang bị ứng dụng khác sử dụng hoặc thiết bị không tồn tại. Ngược lại, API có thể không xuất hiện vì browser không hỗ trợ dù permission state không phải denied.
+For instance, camera browser permission may be `granted`, yet the API still fails because the OS has not granted camera access to the browser, another application is using the camera, or no camera exists. Conversely, an API may be absent because the browser does not support it even when the permission state is not `denied`.
 
-### 1.2 Bốn lớp cần tách riêng
+### 1.2 Four layers to separate
 
-| Lớp | Câu hỏi kiểm thử | Ví dụ |
+| Layer | Testing question | Example |
 |---|---|---|
-| API capability | Runtime có expose API không? | navigator.mediaDevices.getUserMedia tồn tại |
-| Permissions Policy | Document/frame có được dùng feature không? | camera bị chặn bởi response header |
-| Browser permission | Người dùng đã cho origin quyền chưa? | camera permission là granted/denied/prompt |
-| OS và thiết bị | Browser/OS có truy cập được thiết bị không? | OS chặn camera hoặc không có microphone |
+| API capability | Does the runtime expose the API? | `navigator.mediaDevices.getUserMedia` exists |
+| Permissions Policy | Is the document/frame allowed to use the feature? | Camera blocked by response header |
+| Browser permission | Has the user granted the origin permission? | Camera permission is `granted`/`denied`/`prompt` |
+| OS and device | Can the browser/OS access the hardware device? | OS blocks camera or no microphone is attached |
 
-CORS là một cơ chế khác. CORS quyết định script có được đọc response cross-origin; nó không cấp camera, geolocation hay clipboard permission.
+CORS is a separate mechanism. CORS determines whether scripts can read cross-origin responses; it does not grant camera, geolocation, or clipboard permissions.
 
-### 1.3 Quyền thường gắn với origin và browser profile
+### 1.3 Permissions generally bind to origin and browser profile
 
-Browser thường lưu quyết định permission theo origin và profile; với một số ngữ cảnh nhúng, khóa permission còn xét top-level origin cùng origin của frame. Origin gồm scheme, host và port. Các địa chỉ sau là những origin khác nhau:
+Browsers generally store permission decisions per origin and profile; in certain embedded contexts, the permission key also considers the top-level origin alongside the frame's origin. An origin consists of scheme, host, and port. The following addresses are distinct origins:
 
-- http://localhost:3000
-- http://localhost:3001
-- https://app.example.com
-- http://app.example.com
+- `http://localhost:3000`
+- `http://localhost:3001`
+- `https://app.example.com`
+- `http://app.example.com`
 
-Không suy ra quyền từ hostname đơn lẻ. Quyền ở profile thường không tự chuyển sang profile khác, cửa sổ riêng tư, browser khác hoặc WebView. Chính sách doanh nghiệp và cài đặt người dùng cũng có thể thay đổi hành vi.
+Do not infer permissions from hostname alone. Permissions in one profile do not automatically carry over to another profile, private window, different browser, or WebView. Enterprise policies and user settings can also alter behavior.
 
-### 1.4 Grant không đồng nghĩa authorization
+### 1.4 Grant does not mean authorization
 
-Permission camera cho phép trang yêu cầu dùng camera theo chính sách browser. Nó không chứng minh người dùng có quyền truy cập tài khoản, hồ sơ hoặc tài nguyên của ứng dụng.
+Camera permission allows a page to request camera usage under browser policy. It does not prove the user is authorized to access an application account, profile, or resource.
 
-Server vẫn phải xác thực và phân quyền từng thao tác. Không dùng browser permission state làm căn cứ cho quyền nghiệp vụ phía server.
+The server must still authenticate and authorize every operation. Never use browser permission state as a basis for server-side business privileges.
 
-## 2. Permissions API và ba trạng thái
+## 2. Permissions API and the three states
 
-### 2.1 query() chỉ đọc trạng thái
+### 2.1 query() only reads state
 
-Permissions API cung cấp cách hỏi trạng thái một permission descriptor:
+The Permissions API provides a way to query the state of a permission descriptor:
 
 ~~~js
 async function readPermission(name) {
@@ -125,21 +125,21 @@ async function readPermission(name) {
 readPermission("geolocation").then(console.log);
 ~~~
 
-query() không hiển thị prompt và không cấp quyền. Một số browser chỉ hỗ trợ một tập descriptor nhất định; descriptor lạ hoặc chưa được triển khai có thể làm query reject. Hãy xử lý lỗi thay vì coi việc query thất bại là trạng thái denied.
+`query()` neither displays a prompt nor grants permission. Some browsers support only a subset of descriptors; unfamiliar or unimplemented descriptors can cause `query()` to reject. Handle errors gracefully rather than treating a failed query as a `denied` state.
 
-### 2.2 granted, denied và prompt
+### 2.2 granted, denied, and prompt
 
-| State | Ý nghĩa | Hành vi cần kiểm thử |
+| State | Meaning | Behavior to test |
 |---|---|---|
-| granted | Browser cho phép feature theo permission state hiện tại | Gọi API thật và kiểm tra điều kiện thiết bị/OS |
-| denied | Browser báo feature bị từ chối trong context hiện tại | UI giải thích cách thay đổi quyền; API không được giả định thành công |
-| prompt | Browser có thể hỏi người dùng khi API được gọi | Chỉ yêu cầu ở thời điểm phù hợp, thường sau hành động rõ ràng |
+| `granted` | Browser allows the feature per current permission state | Invoke the real API and check device/OS conditions |
+| `denied` | Browser reports the feature is denied in the current context | UI explains how to change permissions; API is not assumed to succeed |
+| `prompt` | Browser may prompt the user when the API is called | Request only at an appropriate moment, typically after explicit user action |
 
-prompt không bảo đảm browser sẽ hiển thị hộp thoại. Prompt có thể bị chặn bởi Permissions Policy, user activation, cài đặt browser, quyền đã bị từ chối trước đó hoặc quy tắc riêng của API.
+`prompt` does not guarantee the browser will show a dialog. A prompt can be suppressed by Permissions Policy, missing user activation, browser settings, prior denials, or API-specific rules.
 
-### 2.3 PermissionStatus và onchange
+### 2.3 PermissionStatus and onchange
 
-PermissionStatus có state và event change. Ứng dụng có thể cập nhật UI khi browser thông báo trạng thái thay đổi:
+`PermissionStatus` exposes `state` and a `change` event. Applications can update the UI when the browser signals a state change:
 
 ~~~js
 async function watchPermission(name, onChange) {
@@ -165,24 +165,24 @@ watchPermission("geolocation", state => {
 });
 ~~~
 
-Không giả định mọi browser phát change giống nhau hoặc ngay khi người dùng thay đổi setting ở mọi bối cảnh. Với test quan trọng, hãy quay lại trang, query lại state và gọi API thật.
+Do not assume every browser fires `change` identically or immediately whenever a user alters settings in every context. For critical tests, return to the page, re-query the state, and invoke the real API.
 
-### 2.4 Descriptor support không đồng đều
+### 2.4 Uneven descriptor support
 
-Các descriptor thường gặp gồm geolocation, notifications, camera, microphone, clipboard-read và clipboard-write. Mức hỗ trợ Permissions API thay đổi theo browser và phiên bản; có API không có descriptor tương ứng được triển khai đồng đều.
+Common descriptors include `geolocation`, `notifications`, `camera`, `microphone`, `clipboard-read`, and `clipboard-write`. Permissions API support varies across browsers and versions; some APIs lack uniformly implemented descriptors.
 
-Hãy tách hai bài test:
+Separate two tests:
 
-1. Browser có hỗ trợ query descriptor hay không?
-2. Browser có thực thi API và áp dụng quyền đúng hay không?
+1. Does the browser support querying the descriptor?
+2. Does the browser execute the API and enforce permissions properly?
 
-Nếu query camera bị từ chối vì descriptor không được hỗ trợ, không kết luận camera API bị chặn. Kiểm tra navigator.mediaDevices và gọi getUserMedia trong một test có tương tác người dùng.
+If querying `camera` rejects because the descriptor is unsupported, do not conclude the camera API is blocked. Check `navigator.mediaDevices` and invoke `getUserMedia` in a test with user interaction.
 
-### 2.5 Notification có giao diện riêng
+### 2.5 Notifications have their own interface
 
-Notification API cung cấp Notification.permission với các giá trị granted, denied hoặc default. default thường có nghĩa là người dùng chưa đưa ra quyết định và ứng dụng chưa có quyền hiển thị notification.
+The Notification API provides `Notification.permission` with values `granted`, `denied`, or `default`. `default` generally means the user has not made a decision yet and the application does not have permission to display notifications.
 
-Notifications là một permission mạnh nhưng không phải policy-controlled feature của Permissions Policy. Vì vậy, không thêm directive notifications vào header Permissions-Policy; hãy kiểm tra Notification.permission và requestPermission() theo quy tắc riêng của API. Đây là ví dụ cho thấy một permission có thể thuộc Permissions API mà không có directive Permissions Policy tương ứng.
+Notifications is a powerful permission, yet it is not a policy-controlled feature of Permissions Policy. Therefore, do not add a `notifications` directive to the `Permissions-Policy` header; check `Notification.permission` and `requestPermission()` per the API's own rules. This illustrates how a permission can belong to the Permissions API without having a corresponding Permissions Policy directive.
 
 ~~~js
 async function requestNotificationsFromClick() {
@@ -203,13 +203,13 @@ async function requestNotificationsFromClick() {
 }
 ~~~
 
-Gọi requestPermission() sau một thao tác người dùng rõ ràng. Browser có thể hạn chế prompt nếu ứng dụng hỏi ngay khi tải trang hoặc lặp lại nhiều lần.
+Call `requestPermission()` after an explicit user action. Browsers may throttle or block prompts if an application asks immediately on page load or repeatedly.
 
-## 3. Chuẩn bị test environment
+## 3. Preparing the test environment
 
-### 3.1 Dùng HTTPS hoặc localhost
+### 3.1 Use HTTPS or localhost
 
-Các API nhạy cảm thường yêu cầu secure context. Production nên dùng HTTPS. Browser coi localhost và một số loopback address là potentially trustworthy cho phát triển, nhưng môi trường test vẫn phải dùng đúng host và scheme.
+Sensitive APIs typically require a secure context. Production should use HTTPS. Browsers treat `localhost` and certain loopback addresses as potentially trustworthy for development, but the test environment must still use the proper host and scheme.
 
 ~~~js
 console.log({
@@ -221,74 +221,74 @@ console.log({
 });
 ~~~
 
-Không dùng địa chỉ LAN HTTP rồi giả định hành vi giống localhost. Một trang http://192.168.x.x có thể không phải secure context.
+Do not use a plain HTTP LAN address and assume behavior matches `localhost`. A page at `http://192.168.x.x` may not be a secure context.
 
-### 3.2 Tạo profile sạch
+### 3.2 Create clean profiles
 
-Permission state có thể tồn tại giữa các lần tải trang. Để test prompt ban đầu:
+Permission state can persist across page loads. To test initial prompts:
 
-- Dùng browser profile mới hoặc automation context mới.
-- Xóa permission của origin trong Site settings.
-- Xóa các policy doanh nghiệp nếu môi trường cho phép.
-- Kiểm tra browser không chạy trong chế độ private có chính sách khác.
-- Ghi lại phiên bản browser và hệ điều hành.
+- Use a fresh browser profile or new automation context.
+- Clear origin permissions in Site settings.
+- Remove enterprise policies if the environment permits.
+- Verify the browser is not running in a private mode with different policies.
+- Record browser and OS versions.
 
-Không dùng một profile đã cấp camera từ trước để kiểm thử lần đầu xin quyền.
+Do not use a profile that has previously granted camera access to test first-time permission prompts.
 
-### 3.3 Ghi nhận môi trường
+### 3.3 Record the environment
 
-Mỗi test run nên ghi:
+Every test run should record:
 
-- Browser family và version.
-- Engine/version nếu biết.
-- OS và version.
-- Origin, scheme và port.
-- Top-level page hay iframe.
-- API/feature được kiểm thử.
-- Permission state ban đầu.
-- Permissions Policy header và iframe allow.
-- Thiết bị thật hay thiết bị giả lập.
-- User activation có được tạo bằng thao tác thật hay không.
+- Browser family and version.
+- Engine/version if known.
+- OS and version.
+- Origin, scheme, and port.
+- Top-level page or iframe.
+- API/feature tested.
+- Initial permission state.
+- `Permissions-Policy` header and iframe `allow`.
+- Real device or fake/emulated device.
+- Whether user activation was triggered by real input.
 
-### 3.4 Không dùng dữ liệu thiết bị thật trong test không cần thiết
+### 3.4 Avoid real device data in unnecessary tests
 
-Với geolocation, dùng tọa độ giả lập. Với camera/microphone, ưu tiên fake device trong automation. Nếu phải kiểm tra thiết bị thật, không lưu video, âm thanh hoặc tọa độ; chỉ ghi nhận pass/fail và lỗi đã chuẩn hóa.
+For geolocation, use mocked coordinates. For camera/microphone, prefer fake devices in automation. When real hardware must be tested, do not store video, audio, or coordinates; record only pass/fail and normalized errors.
 
-## 4. Kiểm thử permission theo vòng đời
+## 4. Testing permissions across their lifecycle
 
 ### 4.1 State transition matrix
 
-| Bước | State trước | Thao tác | Kết quả cần quan sát |
+| Step | Prior state | Action | Outcome to observe |
 |---|---|---|---|
-| P01 | Chưa có quyết định | Mở trang | UI không tự xin quyền nếu chưa cần |
-| P02 | prompt/default | Người dùng bấm nút feature | Browser có thể hiển thị prompt |
-| P03 | prompt | Người dùng Allow | State có thể chuyển granted; API được thử lại |
-| P04 | prompt | Người dùng Block | State chuyển denied; UI có hướng dẫn |
-| P05 | granted | Reload | Kiểm tra quyền có còn theo profile/origin |
-| P06 | granted | Revoke trong Site settings | State/API phản ánh thay đổi sau khi browser cập nhật |
-| P07 | denied | Reload | Không lặp prompt liên tục |
-| P08 | denied | Người dùng đổi setting sang Allow | UI cập nhật khi quay lại hoặc query lại |
-| P09 | granted | Đóng tab/mở tab mới cùng profile | Kiểm tra persistence theo browser |
-| P10 | granted | Dùng profile riêng tư hoặc profile khác | Không giả định quyền được chia sẻ |
-| P11 | granted | Đổi origin scheme/port | Quyền không được suy rộng sang origin mới |
-| P12 | granted | OS thu hồi quyền thiết bị | API có thể thất bại dù browser state vẫn báo granted |
+| P01 | Undecided | Open page | UI does not request permission prematurely |
+| P02 | `prompt`/`default` | User clicks feature button | Browser may show prompt |
+| P03 | `prompt` | User clicks Allow | State may become `granted`; API is retried |
+| P04 | `prompt` | User clicks Block | State becomes `denied`; UI shows guidance |
+| P05 | `granted` | Reload | Verify whether permission persists per profile/origin |
+| P06 | `granted` | Revoke in Site settings | State/API reflects change after browser updates |
+| P07 | `denied` | Reload | Does not re-prompt repeatedly |
+| P08 | `denied` | User changes setting to Allow | UI updates when returning or re-querying |
+| P09 | `granted` | Close tab/open new tab in same profile | Check persistence per browser |
+| P10 | `granted` | Use private profile or different profile | Do not assume permissions are shared |
+| P11 | `granted` | Change origin scheme/port | Permissions must not carry over to the new origin |
+| P12 | `granted` | OS revokes device permission | API can fail even though browser state still reports `granted` |
 
-### 4.2 Test prompt đúng thời điểm
+### 4.2 Testing timely prompts
 
-Ứng dụng nên giải thích lý do trước khi yêu cầu permission và gọi API sau thao tác rõ ràng. Test các trường hợp:
+Applications should explain why permission is needed beforehand and invoke the API only after an explicit action. Test these cases:
 
-- Không có prompt khi trang vừa tải.
-- Prompt chỉ xuất hiện sau nút có nhãn mô tả feature.
-- Người dùng có thể hủy hoặc bỏ qua prompt.
-- Người dùng từ chối không bị lặp prompt liên tục.
-- Có hướng dẫn mở Site settings khi state denied.
-- Ứng dụng vẫn hoạt động ở chế độ không có feature.
+- No prompt appears on initial page load.
+- Prompt appears only after clicking a button clearly labeled for the feature.
+- Users can cancel or dismiss the prompt.
+- Users who deny are not bombarded with repeated prompts.
+- Guidance is provided to open Site settings when the state is `denied`.
+- The application still works in a degraded mode without the feature.
 
-Không tạo giao diện giả giống browser permission prompt. Điều đó dễ gây nhầm lẫn và làm người dùng cấp quyền ngoài ý muốn.
+Never build fake UI mimicking a browser permission prompt. That misleads users and tricks them into granting unintended permissions.
 
-### 4.3 Test grant và gọi API thật
+### 4.3 Testing grant and calling the real API
 
-Permission state granted không đủ. Gọi API thật với thiết bị và điều kiện phù hợp. Ví dụ geolocation:
+A `granted` permission state is insufficient on its own. Call the real API with appropriate hardware and conditions. Geolocation example:
 
 ~~~js
 function testGeolocation() {
@@ -311,64 +311,64 @@ function testGeolocation() {
 }
 ~~~
 
-Trong test bảo mật, không cần lưu latitude/longitude. Chỉ xác nhận API thành công hoặc ghi loại lỗi.
+In security tests, there is no need to save latitude/longitude. Simply confirm the API succeeds or record the error type.
 
-### 4.4 Test deny và fallback
+### 4.4 Testing deny and fallback
 
-Khi người dùng từ chối, ứng dụng phải:
+When a user denies permission, the application must:
 
-- Không crash hoặc tạo unhandled rejection.
-- Không tiếp tục gọi API theo vòng lặp.
-- Không giả vờ rằng feature đã hoạt động.
-- Hiển thị trạng thái rõ ràng và hướng dẫn phù hợp.
-- Cho phép dùng chức năng thay thế nếu có.
-- Không ép người dùng bật quyền để tiếp tục một tác vụ không cần feature đó.
+- Not crash or produce unhandled rejections.
+- Not keep calling the API in a loop.
+- Not pretend the feature succeeded.
+- Display clear status and appropriate instructions.
+- Allow using an alternative workflow if available.
+- Not force the user to enable permission to continue a task that does not require that feature.
 
-### 4.5 Test revoke trong lúc trang đang mở
+### 4.5 Testing revocation while the page is open
 
-Thu hồi quyền có thể xảy ra từ browser settings hoặc OS settings. Tùy API và browser, trang có thể nhận PermissionStatus change, API call kế tiếp thất bại hoặc stream hiện tại bị dừng.
+Permission revocation can happen from browser settings or OS settings. Depending on the API and browser, the page might receive a `PermissionStatus` `change` event, subsequent API calls may fail, or an active stream may end.
 
-Test riêng:
+Test separately:
 
-- Thu hồi khi trang đang idle.
-- Thu hồi khi stream camera/microphone đang mở.
-- Thu hồi khi geolocation watch đang chạy.
-- Thu hồi rồi gọi API lần nữa.
-- Quay lại tab sau khi thay đổi setting.
-- Kiểm tra cleanup: stop MediaStream tracks, clear watch và cập nhật UI.
+- Revoking while the page is idle.
+- Revoking while a camera/microphone stream is active.
+- Revoking while a geolocation watch is running.
+- Revoking and then calling the API again.
+- Returning to the tab after changing settings.
+- Checking cleanup: stop `MediaStream` tracks, clear watches, and update the UI.
 
-Không giả định mọi API phát event giống nhau khi permission bị thu hồi.
+Do not assume every API fires identical events when permissions are revoked.
 
-## 5. Kiểm thử theo từng browser API
+## 5. Testing by individual browser API
 
 ### 5.1 Geolocation
 
-API: navigator.geolocation.getCurrentPosition() và watchPosition().
+APIs: `navigator.geolocation.getCurrentPosition()` and `watchPosition()`.
 
 Test:
 
-- API tồn tại và secure context.
-- prompt/granted/denied.
-- User Allow, Block, dismiss và timeout.
-- Position unavailable và timeout.
-- watchPosition được clear khi component unmount hoặc user tắt feature.
-- Permission bị thu hồi trong lúc watch đang chạy.
-- iframe cross-origin có được delegate hay không.
-- Không log tọa độ thật.
+- API availability and secure context.
+- `prompt`/`granted`/`denied`.
+- User Allow, Block, dismiss, and timeout.
+- Position unavailable and timeout.
+- `watchPosition` is cleared when the component unmounts or the user disables the feature.
+- Permission revoked while watch is running.
+- Whether cross-origin iframes are properly delegated.
+- Do not log real coordinates.
 
-Geolocation error có code riêng:
+Geolocation errors have specific codes:
 
-| Code | Hằng số | Ý nghĩa |
+| Code | Constant | Meaning |
 |---|---|---|
-| 1 | PERMISSION_DENIED | Browser từ chối quyền hoặc policy ngăn truy cập |
-| 2 | POSITION_UNAVAILABLE | Không xác định được vị trí |
-| 3 | TIMEOUT | Không có kết quả trong thời hạn yêu cầu |
+| 1 | `PERMISSION_DENIED` | Browser denied permission or policy blocked access |
+| 2 | `POSITION_UNAVAILABLE` | Unable to determine position |
+| 3 | `TIMEOUT` | No result within the requested timeout |
 
-PERMISSION_DENIED không luôn chứng minh người dùng bấm Block; Permissions Policy hoặc browser setting cũng có thể ngăn truy cập.
+`PERMISSION_DENIED` does not always prove the user clicked Block; Permissions Policy or browser settings can also block access.
 
-### 5.2 Camera và microphone
+### 5.2 Camera and microphone
 
-API: navigator.mediaDevices.getUserMedia().
+API: `navigator.mediaDevices.getUserMedia()`.
 
 ~~~js
 async function testCamera() {
@@ -393,120 +393,120 @@ async function testCamera() {
 
 Test:
 
-- Camera và microphone được yêu cầu riêng theo nhu cầu.
-- Deny camera không tự động làm ứng dụng xin microphone.
-- User có thể chọn thiết bị nếu có nhiều thiết bị.
-- Không có thiết bị trả NotFoundError.
-- Thiết bị bận hoặc OS chặn có thể trả NotReadableError.
-- Constraint không thỏa mãn có thể trả OverconstrainedError.
-- User từ chối hoặc policy chặn có thể trả NotAllowedError.
-- Stop tất cả track sau test để đèn camera tắt.
-- Không lưu stream hoặc ghi âm ngoài mục đích test.
+- Camera and microphone are requested separately according to need.
+- Denying camera does not automatically cause the application to request microphone.
+- Users can choose among devices if multiple are attached.
+- Missing device returns `NotFoundError`.
+- Busy device or OS block can return `NotReadableError`.
+- Unsatisfiable constraints can return `OverconstrainedError`.
+- User denial or policy block can return `NotAllowedError`.
+- Stop all tracks after testing so the camera indicator light turns off.
+- Do not save streams or record audio outside test objectives.
 
-Không dùng getUserMedia khi page load. Hãy gọi từ thao tác rõ ràng của người dùng và giải thích lý do.
+Do not call `getUserMedia` on page load. Trigger it from an explicit user action and explain why.
 
 ### 5.3 Notifications
 
 Test:
 
-- Notification API có tồn tại.
-- Notification.permission ban đầu.
-- requestPermission chỉ chạy sau thao tác người dùng.
-- Allow, deny và default.
-- Browser chặn prompt hoặc yêu cầu cài đặt PWA trên một số nền tảng.
-- Không gửi notification có nội dung nhạy cảm trên màn hình khóa.
-- Service Worker notification và Push permission được kiểm thử riêng.
+- `Notification` API exists.
+- Initial `Notification.permission`.
+- `requestPermission` runs only after a user action.
+- Allow, deny, and default.
+- Browser blocks prompts or requires PWA installation on certain platforms.
+- Do not send notifications with sensitive content visible on lock screens.
+- Service Worker notifications and Push permissions are tested separately.
 
-Permission notifications không chứng minh Push API hoặc service worker đã sẵn sàng.
+Notification permission does not prove the Push API or service worker is ready.
 
 ### 5.4 Clipboard
 
-Các API: navigator.clipboard.readText(), writeText(), read() và write().
+APIs: `navigator.clipboard.readText()`, `writeText()`, `read()`, and `write()`.
 
 Test:
 
 - Secure context.
-- User activation/focus nếu browser yêu cầu.
-- Permission descriptor clipboard-read/clipboard-write nếu query được hỗ trợ.
-- Đọc và ghi với thao tác người dùng rõ ràng.
-- Browser có thể cho write nhưng hạn chế read.
-- Paste event từ người dùng khác với gọi clipboard.readText().
-- Permission state không bảo đảm mọi thao tác clipboard đều thành công.
+- User activation/focus if required by the browser.
+- Permission descriptors `clipboard-read`/`clipboard-write` if querying is supported.
+- Reading and writing with explicit user actions.
+- Browsers may allow write while restricting read.
+- User-triggered `paste` events differ from calling `clipboard.readText()`.
+- Permission state does not guarantee every clipboard operation succeeds.
 
-Không đọc clipboard tự động khi trang tải hoặc gửi nội dung clipboard lên server để debug.
+Never read the clipboard automatically on page load or send clipboard contents to the server for debugging.
 
 ### 5.5 Fullscreen
 
-API: Element.requestFullscreen() và document.exitFullscreen().
+APIs: `Element.requestFullscreen()` and `document.exitFullscreen()`.
 
 Test:
 
-- API tồn tại.
-- requestFullscreen được gọi sau transient user activation.
-- Document không bị Permissions Policy chặn.
-- iframe cần allow="fullscreen" khi thích hợp.
-- Escape, chuyển tab và navigation thoát fullscreen.
-- fullscreenchange event cập nhật UI.
-- Không coi fullscreen là permission prompt thông thường; user activation và policy là điều kiện quan trọng.
+- API exists.
+- `requestFullscreen` is called after transient user activation.
+- Document is not blocked by Permissions Policy.
+- iframes require `allow="fullscreen"` when appropriate.
+- Escape, tab switching, and navigation exit fullscreen.
+- `fullscreenchange` event updates the UI.
+- Do not treat fullscreen as a typical permission prompt; user activation and policy are the key conditions.
 
 ### 5.6 Screen capture
 
-API: navigator.mediaDevices.getDisplayMedia().
+API: `navigator.mediaDevices.getDisplayMedia()`.
 
 Test:
 
-- API và secure context.
-- Gọi sau user activation.
-- Browser hiển thị chooser chọn màn hình/window/tab.
-- User cancel chooser.
-- Track kết thúc khi user bấm Stop sharing.
-- Lắng nghe track ended và cập nhật UI.
-- Không lưu hoặc truyền screen capture nếu chưa có mục đích rõ ràng.
+- API and secure context.
+- Called after user activation.
+- Browser displays a chooser to pick screen/window/tab.
+- User cancels the chooser.
+- Track ends when the user clicks Stop sharing.
+- Listen for track `ended` and update the UI.
+- Do not store or transmit screen captures without a clear purpose.
 
-Không giả định Playwright grantPermissions có thể bỏ qua chooser. Screen capture thường có UI chọn nguồn riêng; automation cần cơ chế riêng theo browser và môi trường.
+Do not assume Playwright `grantPermissions` can bypass the chooser. Screen capture typically uses a dedicated source-selection UI; automation requires browser- and environment-specific mechanisms.
 
-### 5.7 Bluetooth, USB, Serial và HID
+### 5.7 Bluetooth, USB, Serial, and HID
 
-Các API thiết bị thường yêu cầu secure context, user activation, lựa chọn thiết bị và có thể có permission lưu theo device. Chúng không nhất thiết có descriptor Permissions API tương ứng hoặc hỗ trợ đồng đều.
+Device APIs generally require a secure context, user activation, a device picker, and may persist permissions per device. They do not necessarily have corresponding Permissions API descriptors or uniform support.
 
 Test:
 
 - Feature detection.
 - Browser/OS compatibility.
-- User activation trước khi mở chooser.
-- Người dùng cancel chooser.
-- Thiết bị không hỗ trợ hoặc disconnect.
-- Origin chỉ truy cập thiết bị đã được người dùng chọn.
-- Thu hồi quyền thiết bị trong site settings.
-- Không enumerate hoặc truy cập thiết bị ngoài mục đích.
+- User activation before opening the picker.
+- User canceling the picker.
+- Unsupported device or disconnection.
+- Origin accesses only the device selected by the user.
+- Revoking device permissions in site settings.
+- Do not enumerate or access devices outside intended scope.
 
-Không dùng automation giả lập permission chung để kết luận chooser thiết bị thật hoạt động đúng.
+Do not use generic permission-mocking automation to conclude that real hardware pickers behave properly.
 
-## 6. Permissions Policy và iframe
+## 6. Permissions Policy and iframes
 
-### 6.1 Browser permission và Permissions Policy là hai lớp khác nhau
+### 6.1 Browser permission and Permissions Policy are two different layers
 
-Browser permission thể hiện quyết định của người dùng hoặc browser profile. Permissions Policy giới hạn document và frame nào được sử dụng feature.
+Browser permission reflects the user's or browser profile's decision. Permissions Policy restricts which documents and frames are allowed to use a feature.
 
-Ví dụ response header:
+Example response header:
 
 ~~~http
 Permissions-Policy: geolocation=(self), camera=(), microphone=(), fullscreen=(self "https://video.example.net"), display-capture=(self)
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Geolocation được phép cho same-origin.
-- Camera và microphone bị tắt cho mọi origin.
-- Fullscreen được phép cho same-origin và origin video đã chỉ định.
+- Geolocation is permitted for same-origin.
+- Camera and microphone are disabled for all origins.
+- Fullscreen is permitted for same-origin and the specified video origin.
 
-Nếu policy chặn feature, việc người dùng đã grant browser permission không làm policy tự mở lại.
+If the policy blocks a feature, a user having granted browser permission does not override the policy.
 
-Khi Permissions Policy chặn một powerful feature, Permissions API có thể phản ánh state là denied. Vì vậy, state denied không luôn chứng minh người dùng đã bấm Block; hãy đối chiếu response header, iframe policy và browser settings. Notifications là ngoại lệ vì nó không phải policy-controlled feature.
+When Permissions Policy blocks a powerful feature, the Permissions API may reflect the state as `denied`. Therefore, a `denied` state does not always prove the user clicked Block; cross-check response headers, iframe policies, and browser settings. Notifications are an exception because they are not a policy-controlled feature.
 
-### 6.2 iframe cần delegation phù hợp
+### 6.2 iframes require proper delegation
 
-Ví dụ parent cho phép origin widget dùng geolocation:
+Example parent allowing a widget origin to use geolocation:
 
 ~~~http
 Permissions-Policy: geolocation=(self "https://maps.example.net")
@@ -516,36 +516,36 @@ Permissions-Policy: geolocation=(self "https://maps.example.net")
 <iframe
   src="https://maps.example.net/embed"
   allow="geolocation"
-  title="Bản đồ">
+  title="Map">
 </iframe>
 ~~~
 
-Cả policy của ancestor và allow attribute của iframe phải phù hợp. Child không thể bật lại feature đã bị ancestor tắt.
+Both the ancestor's policy and the iframe's `allow` attribute must permit it. A child cannot re-enable a feature disabled by an ancestor.
 
-### 6.3 Test ma trận frame
+### 6.3 Frame test matrix
 
-| Ca | Parent policy | iframe allow | Origin child | Kết quả cần xác minh |
+| Case | Parent policy | iframe `allow` | Child origin | Outcome to verify |
 |---|---|---|---|---|
-| F01 | Cho self và child | Có feature | Cross-origin được liệt kê | API có thể tiếp tục tới bước browser permission |
-| F02 | Chỉ cho self | Có feature | Cross-origin không được liệt kê | Feature vẫn bị policy giới hạn |
-| F03 | Tắt feature | allow rộng | Same/cross-origin | Child không thể mở lại |
-| F04 | Cho child | Thiếu allow | Cross-origin | Container policy có thể không delegate |
-| F05 | Cho child | Có allow | Same-origin child | Kiểm tra inheritance và policy hiệu lực |
-| F06 | Cho child | Có allow | Redirect sang origin khác | Kiểm tra origin đích và delegation |
+| F01 | Allows `self` and child | Feature included | Listed cross-origin | API can proceed to browser permission check |
+| F02 | Allows `self` only | Feature included | Unlisted cross-origin | Feature remains restricted by policy |
+| F03 | Disables feature | Broad `allow` | Same/cross-origin | Child cannot re-enable it |
+| F04 | Allows child | Missing `allow` | Cross-origin | Container policy may block delegation |
+| F05 | Allows child | Includes `allow` | Same-origin child | Check inheritance and effective policy |
+| F06 | Allows child | Includes `allow` | Redirects to another origin | Check destination origin and delegation |
 
-### 6.4 Test response header, không chỉ cấu hình server
+### 6.4 Test response headers, not just server config
 
-Dùng DevTools Network kiểm tra response HTML cuối cùng của parent và từng iframe. CDN, proxy hoặc middleware có thể xóa/ghi đè Permissions-Policy. Ghi nhận URL sau redirect và origin chính xác gồm scheme, host và port.
+Use DevTools Network to inspect the final HTML response of the parent and each iframe. CDNs, proxies, or middleware can strip or overwrite `Permissions-Policy`. Record post-redirect URLs and exact origins including scheme, host, and port.
 
-### 6.5 Sandbox và policy cùng ảnh hưởng
+### 6.5 Sandbox and policy both take effect
 
-iframe sandbox có thể thay đổi origin thành opaque origin nếu không có allow-same-origin, đồng thời giới hạn script và navigation. Permissions Policy không thay thế sandbox, CSP frame-src hoặc frame-ancestors. Test các cơ chế riêng biệt và phối hợp theo thiết kế.
+Iframe `sandbox` can change the origin to an opaque origin if `allow-same-origin` is absent, while restricting scripts and navigation. Permissions Policy does not replace `sandbox`, CSP `frame-src`, or `frame-ancestors`. Test each mechanism independently and in combination per design.
 
-## 7. User activation, focus và điều kiện API
+## 7. User activation, focus, and API preconditions
 
-### 7.1 Permission grant không tạo user activation
+### 7.1 Granting permission does not create user activation
 
-Một số API yêu cầu transient user activation, ví dụ fullscreen, getDisplayMedia và clipboard read ở nhiều browser. Grant permission không thay thế thao tác người dùng.
+Some APIs require transient user activation, such as fullscreen, `getDisplayMedia`, and clipboard reads in many browsers. Granting permission does not substitute for user interaction.
 
 ~~~js
 button.addEventListener("click", async () => {
@@ -557,143 +557,143 @@ button.addEventListener("click", async () => {
 });
 ~~~
 
-Nếu gọi requestFullscreen từ timer hoặc tự động sau page load, API có thể reject dù feature được policy cho phép.
+Calling `requestFullscreen` from a timer or automatically after page load may reject even if the feature is allowed by policy.
 
-### 7.2 Automation phải tạo input giống người dùng
+### 7.2 Automation must generate user-like input
 
-Trong Playwright, dùng locator.click() để tạo thao tác tương tác:
+In Playwright, use `locator.click()` to generate an interactive action:
 
 ~~~js
-await page.getByRole("button", { name: "Bật fullscreen" }).click();
+await page.getByRole("button", { name: "Enable fullscreen" }).click();
 ~~~
 
-Không dùng page.evaluate() để gọi API cần activation rồi kết luận rằng người dùng thật cũng bị chặn. evaluate chạy script trong page nhưng không đại diện cho thao tác input tin cậy của người dùng.
+Do not use `page.evaluate()` to call an activation-gated API and conclude that real users are also blocked. `evaluate` runs script inside the page and does not represent trusted user input.
 
-### 7.3 Focus và visibility
+### 7.3 Focus and visibility
 
-Clipboard, notifications và một số API khác có điều kiện phụ thuộc tab đang active, document focus hoặc visibility. Test:
+Clipboard, notifications, and certain other APIs have conditions tied to the active tab, document focus, or visibility. Test:
 
-- Tab active và foreground.
-- Tab background.
-- Window mất focus.
+- Tab active and in foreground.
+- Tab in background.
+- Window unfocused.
 - Document hidden.
-- Browser permission granted nhưng focus không thỏa mãn.
+- Browser permission granted while focus requirements are unmet.
 
-Ghi nhận lỗi thực tế thay vì suy ra nguyên nhân chỉ từ permission state.
+Record the actual error rather than inferring the cause solely from permission state.
 
-## 8. Phân loại lỗi khi test permission
+## 8. Classifying errors in permission testing
 
-### 8.1 DOMException phổ biến
+### 8.1 Common DOMExceptions
 
-| Error name | Nguyên nhân có thể | Cách kiểm tra tiếp |
+| Error name | Possible causes | Next check |
 |---|---|---|
-| NotAllowedError | User deny, policy block, thiếu activation hoặc browser từ chối | Kiểm tra permission, Permissions Policy, user gesture và Console |
-| SecurityError | Secure context hoặc security restriction | Kiểm tra scheme, origin và policy |
-| NotFoundError | Không có thiết bị/track phù hợp | Kiểm tra thiết bị và constraints |
-| NotReadableError | Thiết bị có nhưng không đọc được, có thể đang bận hoặc OS chặn | Kiểm tra OS settings, thiết bị và app khác |
-| AbortError | Thao tác bị hủy hoặc không thể hoàn tất | Kiểm tra lifecycle và thiết bị |
-| OverconstrainedError | Constraints không thể đáp ứng | Đọc constraint gây lỗi và nới điều kiện |
-| TypeError | API/descriptor/argument không hợp lệ hoặc thiếu điều kiện | Kiểm tra feature detection và cấu trúc tham số |
+| `NotAllowedError` | User denied, policy blocked, missing activation, or browser rejected | Check permission, Permissions Policy, user gesture, and Console |
+| `SecurityError` | Secure context or security restriction | Check scheme, origin, and policy |
+| `NotFoundError` | No matching device/track | Check devices and constraints |
+| `NotReadableError` | Device exists but unreadable, possibly busy or OS blocked | Check OS settings, hardware, and other apps |
+| `AbortError` | Operation canceled or could not complete | Check lifecycle and device |
+| `OverconstrainedError` | Constraints cannot be satisfied | Inspect failing constraint and relax requirements |
+| `TypeError` | Invalid API/descriptor/argument or missing precondition | Check feature detection and parameter structure |
 
-Tên lỗi và thông điệp có thể khác theo API/browser. Không hiển thị nguyên message nội bộ của browser như một lời giải thích chắc chắn về nguyên nhân.
+Error names and messages can vary by API/browser. Do not display raw internal browser error messages as authoritative explanations of root cause.
 
-### 8.2 Phân biệt deny với không có thiết bị
+### 8.2 Distinguishing denial from missing hardware
 
-Camera denied và camera không tồn tại là hai tình huống khác nhau:
+Camera denied and camera missing are two distinct situations:
 
-- Denied: người dùng hoặc policy không cho phép truy cập.
-- NotFoundError: không có thiết bị/track thỏa mãn.
-- NotReadableError: thiết bị không đọc được dù có thể tồn tại.
-- OverconstrainedError: yêu cầu constraint không thể đáp ứng.
+- Denied: user or policy prohibits access.
+- `NotFoundError`: no matching device/track exists.
+- `NotReadableError`: device exists but cannot be read.
+- `OverconstrainedError`: requested constraints cannot be satisfied.
 
-UI nên đưa ra hướng dẫn phù hợp thay vì chỉ hiển thị "Không thể mở camera".
+The UI should provide tailored guidance instead of merely displaying “Cannot open camera.”
 
-### 8.3 Không dựa vào error message để phân loại máy móc
+### 8.3 Do not classify mechanically by error message text
 
-Message text có thể thay đổi theo browser và ngôn ngữ. Dùng error.name, error.code nếu API định nghĩa, trạng thái permission khi hỗ trợ và ngữ cảnh request. Không parse chuỗi message để quyết định quyền hoặc hành động bảo mật.
+Message strings can vary by browser and locale. Rely on `error.name`, `error.code` where defined by the API, permission state when supported, and request context. Never parse message strings to make authorization or security decisions.
 
-## 9. Thiết kế bộ test thủ công
+## 9. Designing a manual test suite
 
-### 9.1 Checklist cho mỗi feature
+### 9.1 Per-feature checklist
 
-Với mỗi feature, chạy các ca:
+For each feature, run these cases:
 
-1. API không được hỗ trợ.
-2. Secure context không thỏa mãn.
-3. Permission state prompt/default.
-4. User grant.
-5. User deny.
-6. User dismiss/cancel.
-7. Permission đã grant từ trước.
-8. Permission đã deny từ trước.
-9. Revoke khi trang đang mở.
-10. Revoke rồi reload.
-11. Browser profile mới.
-12. OS permission bị tắt.
-13. Thiết bị không tồn tại.
-14. Thiết bị bận hoặc không đọc được.
-15. API gọi không có user activation.
-16. Permissions Policy chặn.
-17. iframe delegation hợp lệ.
-18. iframe delegation thiếu hoặc origin sai.
-19. Browser mobile/WebView.
-20. Fallback UI và cleanup.
+1. API unsupported.
+2. Secure context unmet.
+3. Permission state `prompt`/`default`.
+4. User grants.
+5. User denies.
+6. User dismisses/cancels.
+7. Permission previously granted.
+8. Permission previously denied.
+9. Revoked while page is open.
+10. Revoked then reloaded.
+11. Fresh browser profile.
+12. OS permission disabled.
+13. Device does not exist.
+14. Device busy or unreadable.
+15. API invoked without user activation.
+16. Blocked by Permissions Policy.
+17. Valid iframe delegation.
+18. Missing iframe delegation or wrong origin.
+19. Mobile browser/WebView.
+20. Fallback UI and cleanup.
 
-### 9.2 Test không cấp quyền
+### 9.2 Testing without granting permission
 
-Một ứng dụng tốt vẫn phải có đường đi hữu ích khi người dùng từ chối. Kiểm tra:
+A well-built application still provides a useful path when users decline. Check:
 
-- Người dùng có thể bỏ qua feature.
-- Nội dung chính không bị khóa vô lý.
-- Không liên tục hiển thị prompt.
-- Có hướng dẫn bật lại quyền trong browser settings.
-- Không gửi request tới API thiết bị sau khi deny.
-- Không lưu dữ liệu cũ và giả vờ là dữ liệu mới.
-- Không log nội dung nhạy cảm.
+- Users can skip the feature.
+- Core content is not unreasonably locked.
+- Prompts are not displayed repeatedly.
+- Instructions exist for re-enabling permissions in browser settings.
+- No requests are sent to device APIs after denial.
+- Stale data is not cached and presented as fresh data.
+- Sensitive contents are not logged.
 
-### 9.3 Test quyền tối thiểu
+### 9.3 Testing least-privilege requests
 
-Đánh giá ứng dụng có yêu cầu quyền quá sớm hoặc quá rộng không:
+Assess whether the application requests permissions too early or too broadly:
 
-- Chỉ xin camera khi người dùng bật chức năng camera.
-- Chỉ xin microphone nếu tác vụ cần âm thanh.
-- Không xin geolocation cho trang không dùng vị trí.
-- Không yêu cầu clipboard read khi chỉ cần write.
-- Không dùng camera/microphone để thay thế một chức năng có thể hoạt động bằng input thường.
-- Không yêu cầu quyền cho toàn bộ widget nếu chỉ một frame cần feature.
+- Request camera only when the user enables the camera feature.
+- Request microphone only if the task requires audio.
+- Do not request geolocation on pages that do not use location.
+- Do not request clipboard read when only write is needed.
+- Do not use camera/microphone as a substitute for functionality that works with standard inputs.
+- Do not request permissions for an entire widget if only one frame requires the feature.
 
-### 9.4 Test multi-tab và account switch
+### 9.4 Testing multi-tab and account switching
 
-Permission browser thường thuộc origin/profile chứ không thuộc tài khoản ứng dụng. Khi người dùng đăng xuất rồi đăng nhập tài khoản khác, quyền camera vẫn có thể còn granted cho cùng origin.
+Browser permissions generally belong to an origin/profile rather than an application account. When a user logs out and logs into another account, camera permission may remain `granted` for that same origin.
 
-Test đảm bảo ứng dụng:
+Tests must verify the application:
 
-- Không coi permission là session authentication.
-- Không giữ stream cũ sau logout.
-- Stop tracks và giải phóng tài nguyên.
-- Xóa dữ liệu người dùng khỏi UI.
-- Không chia sẻ kết quả permission hoặc dữ liệu thiết bị giữa account.
-- Không gửi dữ liệu từ session cũ sau khi đổi tài khoản.
+- Does not treat permission as session authentication.
+- Does not keep old streams running after logout.
+- Stops tracks and releases resources.
+- Clears user data from the UI.
+- Does not share permission results or device data across accounts.
+- Does not transmit data from an old session after switching accounts.
 
-## 10. Tự động hóa với Playwright
+## 10. Automating with Playwright
 
-### 10.1 Automation phù hợp với ca nào?
+### 10.1 Which cases suit automation?
 
-Playwright hữu ích để kiểm tra:
+Playwright is effective for verifying:
 
-- UI khi API permission state đã được grant.
-- API geolocation với tọa độ giả lập.
-- UI fallback khi permission bị đặt denied trong Chromium.
-- Permission theo origin/context.
-- Không có request permission khi page load.
-- Cleanup stream và trạng thái giao diện.
-- Regression của flow khi reload.
+- UI when API permission state is already granted.
+- Geolocation API with mocked coordinates.
+- Fallback UI when permission is explicitly set to denied in Chromium.
+- Permissions scoped by origin/context.
+- No permission requests fired on page load.
+- Stream cleanup and UI state reset.
+- Flow regressions across reloads.
 
-Automation không thay thế manual test cho prompt thật, OS permission dialog, browser chooser, thiết bị thật, profile doanh nghiệp và browser WebView. API grant của automation thay đổi theo engine/browser.
+Automation does not replace manual testing for real prompts, OS permission dialogs, browser pickers, real hardware, enterprise profiles, and WebViews. Automation grant APIs vary across engines/browsers.
 
-### 10.2 Cài đặt
+### 10.2 Setup
 
-Trong thư mục test riêng:
+In a dedicated test directory:
 
 ~~~bash
 npm init -y
@@ -701,11 +701,11 @@ npm install --save-dev @playwright/test
 npx playwright install chromium
 ~~~
 
-Ví dụ dưới đây dùng Chromium. Nếu chạy Firefox hoặc WebKit, kiểm tra permission descriptor và khả năng giả lập trong phiên bản Playwright tương ứng.
+The examples below use Chromium. If running Firefox or WebKit, check descriptor and emulation support in your Playwright version.
 
-### 10.3 Trang test tối thiểu
+### 10.3 Minimal test page
 
-Trang ứng dụng cần có nút geolocation với ID geo và vùng kết quả result. Khi click, trang gọi getCurrentPosition và chỉ hiển thị thành công/lỗi, không hiển thị tọa độ:
+The app page needs a geolocation button with ID `geo` and a result area `result`. On click, the page calls `getCurrentPosition` and displays only success/error, never coordinates:
 
 ~~~js
 const result = document.querySelector("#result");
@@ -731,7 +731,7 @@ document.querySelector("#geo").addEventListener("click", () => {
 });
 ~~~
 
-### 10.4 Test grant geolocation
+### 10.4 Testing geolocation grant
 
 ~~~ts
 import { test, expect } from "@playwright/test";
@@ -756,11 +756,11 @@ test("geolocation succeeds when permission is granted", async ({ browser }) => {
 });
 ~~~
 
-Tọa độ là dữ liệu giả lập cho test. Ứng dụng chỉ xác nhận API thành công và không hiển thị hoặc gửi tọa độ.
+Coordinates are mock test data. The application confirms only API success and neither displays nor transmits coordinates.
 
-### 10.5 Test denied trong Chromium bằng CDP
+### 10.5 Testing denied in Chromium via CDP
 
-Playwright có API grant/clear permissions; để đặt state denied tường minh trong Chromium, có thể dùng Chrome DevTools Protocol. Đây là test Chromium-specific, không phải API portable cho mọi engine:
+Playwright provides grant/clear permissions APIs; to set an explicit `denied` state in Chromium, you can use Chrome DevTools Protocol. This is a Chromium-specific test, not a portable cross-engine API:
 
 ~~~ts
 import { test, expect } from "@playwright/test";
@@ -788,9 +788,9 @@ test("geolocation is denied in Chromium", async ({ browser, browserName }) => {
 });
 ~~~
 
-Nếu browser/Playwright version không hỗ trợ CDP command này, bỏ qua ca automation và thực hiện deny bằng Site settings trong manual test. Không thay nó bằng giả định rằng grantPermissions([]) luôn có nghĩa denied ở mọi browser.
+If your browser/Playwright version does not support this CDP command, skip the automation case and test denial manually via Site settings. Do not substitute an assumption that `grantPermissions([])` means `denied` on every browser.
 
-### 10.6 Test permission query
+### 10.6 Testing permission query
 
 ~~~ts
 import { test, expect } from "@playwright/test";
@@ -823,9 +823,9 @@ test("permission query is observable when descriptor is supported", async ({ pag
 });
 ~~~
 
-Test này chỉ kiểm tra query behavior. Nó không chứng minh API geolocation sẽ thành công; cần test gọi API thật như hai ca ở trên.
+This test verifies only query behavior. It does not prove the geolocation API will succeed; call the real API as in the two tests above.
 
-### 10.7 Test không xin quyền khi page load
+### 10.7 Testing no permission request on page load
 
 ~~~ts
 import { test, expect } from "@playwright/test";
@@ -859,22 +859,22 @@ test("page load does not invoke geolocation", async ({ page }) => {
 });
 ~~~
 
-Đây là kiểm tra hành vi code của ứng dụng, không phải mô phỏng prompt browser. Trong test suite TypeScript, có thể khai báo kiểu cho __geoCalls hoặc dùng fixture riêng để tránh ép kiểu không cần thiết.
+This checks application code behavior rather than simulating a browser prompt. In a TypeScript test suite, you can declare types for `__geoCalls` or use a dedicated fixture to avoid unnecessary type assertions.
 
-### 10.8 Dọn permission giữa các test
+### 10.8 Clearing permissions between tests
 
-Mỗi test nên dùng BrowserContext mới để cô lập cookie, storage và permission override. Có thể dùng:
+Each test should use a new `BrowserContext` to isolate cookies, storage, and permission overrides. You can use:
 
 ~~~js
 await context.clearPermissions();
 await context.close();
 ~~~
 
-clearPermissions xóa override do automation đặt; nó không xóa mọi setting OS hoặc chính sách doanh nghiệp. Đóng context sau mỗi test giúp tránh state rò sang test tiếp theo.
+`clearPermissions` removes automation overrides; it does not clear all OS settings or enterprise policies. Closing the context after each test prevents state from leaking into the next test.
 
-### 10.9 Camera và microphone với fake device
+### 10.9 Camera and microphone with fake devices
 
-Chromium có thể chạy với fake media device để test luồng getUserMedia mà không dùng camera thật. Ví dụ cấu hình launch args:
+Chromium can run with fake media devices to test `getUserMedia` flows without a physical camera. Example launch args config:
 
 ~~~ts
 import { defineConfig } from "@playwright/test";
@@ -891,7 +891,7 @@ export default defineConfig({
 });
 ~~~
 
-Cấp quyền trong context:
+Grant permissions in the context:
 
 ~~~ts
 await context.grantPermissions(
@@ -900,17 +900,17 @@ await context.grantPermissions(
 );
 ~~~
 
-Các cờ này dành cho Chromium và có thể thay đổi theo browser build. Test fake device chỉ xác nhận luồng ứng dụng; vẫn cần manual test với thiết bị thật và OS permission.
+These flags are specific to Chromium and may vary across browser builds. Fake-device tests confirm only application flow; manual tests with real hardware and OS permissions are still needed.
 
-### 10.10 Automation và user activation
+### 10.10 Automation and user activation
 
-Dùng page.click()/locator.click() cho thao tác cần activation. Không dùng evaluate để gọi API trực tiếp rồi kết luận rằng user activation đã được mô phỏng.
+Use `page.click()`/`locator.click()` for actions requiring activation. Never use `evaluate` to invoke APIs directly and claim user activation was simulated.
 
-Một số browser automation có thể xử lý activation khác nhau. Nếu fullscreen, clipboard hoặc display capture thất bại trong automation, đối chiếu manual test và tài liệu browser trước khi coi đó là lỗi ứng dụng.
+Different browser automation tools may handle activation differently. If fullscreen, clipboard, or display capture fails in automation, cross-check with manual tests and browser documentation before filing an application bug.
 
-## 11. Lab manual: kiểm tra quyền trên localhost
+## 11. Manual lab: testing permissions on localhost
 
-### 11.1 Cấu trúc thư mục
+### 11.1 Directory structure
 
 ~~~text
 permission-test-lab/
@@ -920,7 +920,7 @@ permission-test-lab/
     app.js
 ~~~
 
-### 11.2 Tạo server.mjs
+### 11.2 Create server.mjs
 
 ~~~js
 import { createServer } from "node:http";
@@ -977,7 +977,7 @@ server.listen(3000, "localhost", () => {
 });
 ~~~
 
-### 11.3 Tạo public/index.html
+### 11.3 Create public/index.html
 
 ~~~html
 <!doctype html>
@@ -994,41 +994,41 @@ server.listen(3000, "localhost", () => {
     <p id="environment"></p>
 
     <section>
-      <h2>Trạng thái có thể query</h2>
-      <button id="inspect" type="button">Đọc permission state</button>
-      <pre id="states">Chưa kiểm tra.</pre>
+      <h2>Queryable states</h2>
+      <button id="inspect" type="button">Read permission state</button>
+      <pre id="states">Not checked yet.</pre>
     </section>
 
     <section>
       <h2>Geolocation</h2>
-      <button id="geo" type="button">Thử đọc vị trí</button>
+      <button id="geo" type="button">Try reading location</button>
     </section>
 
     <section>
       <h2>Camera</h2>
-      <button id="camera" type="button">Thử camera</button>
+      <button id="camera" type="button">Try camera</button>
     </section>
 
     <section>
       <h2>Microphone</h2>
-      <button id="microphone" type="button">Thử microphone</button>
+      <button id="microphone" type="button">Try microphone</button>
     </section>
 
     <section>
       <h2>Notifications</h2>
-      <button id="notification" type="button">Xin notification permission</button>
+      <button id="notification" type="button">Request notification permission</button>
     </section>
 
     <section>
-      <h2>Kết quả</h2>
-      <pre id="result">Chưa thực hiện thao tác.</pre>
+      <h2>Result</h2>
+      <pre id="result">No action taken yet.</pre>
     </section>
   </main>
 </body>
 </html>
 ~~~
 
-### 11.4 Tạo public/app.js
+### 11.4 Create public/app.js
 
 ~~~js
 const environment = document.querySelector("#environment");
@@ -1086,7 +1086,7 @@ document.querySelector("#geo").addEventListener("click", () => {
 
   navigator.geolocation.getCurrentPosition(
     () => {
-      result.textContent = "Geolocation SUCCESS; tọa độ không được hiển thị.";
+      result.textContent = "Geolocation SUCCESS; coordinates are not displayed.";
     },
     error => {
       result.textContent = JSON.stringify({
@@ -1148,222 +1148,222 @@ document.querySelector("#notification").addEventListener("click", async () => {
 });
 ~~~
 
-### 11.5 Chạy lab
+### 11.5 Run the lab
 
 ~~~bash
 node server.mjs
 ~~~
 
-Mở:
+Open:
 
 ~~~text
 http://localhost:3000
 ~~~
 
-Kiểm tra secureContext là true. Mở DevTools → Network và xác nhận response HTML có Permissions-Policy. Lab không tự xin quyền khi trang tải.
+Verify `secureContext` is `true`. Open DevTools → Network and confirm the HTML response includes `Permissions-Policy`. The lab does not request permissions automatically on page load.
 
-### 11.6 Chạy các ca manual
+### 11.6 Run manual cases
 
-1. Bấm Đọc permission state và ghi nhận descriptor nào được browser hỗ trợ.
-2. Bấm Thử đọc vị trí; chọn Allow, Block hoặc dismiss theo từng lượt test.
-3. Reset permission trong Site settings rồi tải lại để kiểm tra prompt ban đầu.
-4. Bấm Thử camera và microphone riêng; xác nhận track được stop sau khi test.
-5. Bấm Xin notification permission sau khi đọc giải thích.
-6. Thu hồi quyền trong Site settings rồi quay lại tab và thử API lần nữa.
-7. Tắt quyền camera của browser trong OS settings và thử lại để phân biệt browser với OS.
-8. Chạy cùng test trên browser khác hoặc profile riêng tư và ghi lại khác biệt.
+1. Click Read permission state and note which descriptors the browser supports.
+2. Click Try reading location; choose Allow, Block, or dismiss across separate runs.
+3. Reset permissions in Site settings and reload to check the initial prompt.
+4. Click Try camera and Try microphone separately; confirm tracks are stopped after testing.
+5. Click Request notification permission after reading the explanation.
+6. Revoke permissions in Site settings, return to the tab, and invoke the API again.
+7. Disable browser camera access in OS settings and retry to distinguish browser from OS permissions.
+8. Repeat the same tests on another browser or private profile and record differences.
 
-Không dùng vị trí hoặc thiết bị thật cho dữ liệu production; lab không lưu tọa độ, ảnh, âm thanh hay notification payload.
+Do not use real locations or devices for production data; the lab stores no coordinates, video, audio, or notification payloads.
 
-### 11.7 Test Permissions Policy chặn feature
+### 11.7 Test Permissions Policy blocking a feature
 
-Đổi header geolocation trong server thành:
+Change the geolocation directive in the server header to:
 
 ~~~http
 Permissions-Policy: geolocation=(), camera=(self), microphone=(self), fullscreen=(self)
 ~~~
 
-Khởi động lại server, tải lại trang và thử geolocation. API có thể bị chặn dù browser permission trước đó là granted. Kết quả cụ thể và error name có thể khác theo browser; đối chiếu Console và response header.
+Restart the server, reload the page, and test geolocation. The API may be blocked even if browser permission was previously `granted`. Specific results and error names can vary by browser; cross-check Console and response headers.
 
-### 11.8 Dọn lab
+### 11.8 Clean up the lab
 
-Dừng Node server bằng Ctrl+C. Thu hồi permission của localhost trong Site settings nếu cần. Không xóa permission profile dùng cho công việc khác.
+Stop the Node server with Ctrl+C. Revoke permissions for `localhost` in Site settings if needed. Do not wipe profile permissions used for other work.
 
-## 12. Ma trận tương thích và phạm vi automation
+## 12. Compatibility matrix and automation scope
 
-### 12.1 Không có một ma trận permission chung cho mọi API
+### 12.1 There is no universal permission matrix for every API
 
-Hỗ trợ thay đổi theo browser, phiên bản, OS, API và descriptor. Một browser có thể hỗ trợ camera nhưng không hỗ trợ query camera descriptor qua Permissions API. Một API có thể tồn tại nhưng bị policy hoặc user activation giới hạn.
+Support varies by browser, version, OS, API, and descriptor. A browser may support camera capture without supporting querying the `camera` descriptor via the Permissions API. An API may exist yet be restricted by policy or user activation.
 
-Ghi nhận theo capability cụ thể thay vì chỉ đánh dấu browser là hỗ trợ/không hỗ trợ.
+Record support by specific capability rather than simply marking a browser supported/unsupported.
 
-### 12.2 Ma trận kiểm thử khuyến nghị
+### 12.2 Recommended test matrix
 
-| Runtime | Permissions API | Geolocation | Camera/mic | Notifications | Ghi chú |
+| Runtime | Permissions API | Geolocation | Camera/mic | Notifications | Notes |
 |---|---|---|---|---|---|
-| Chromium desktop | Query nhiều descriptor phổ biến; vẫn cần feature detection | Hỗ trợ trong secure context | Hỗ trợ với thiết bị và OS permission | Hỗ trợ; prompt có thể bị hạn chế | Playwright/CDP có khả năng automation rộng |
-| Firefox desktop | Descriptor support khác Chromium | Hỗ trợ trong secure context | Hỗ trợ tùy OS/device | Hỗ trợ với chính sách riêng | Kiểm tra permission UI và automation theo version |
-| Safari macOS | Descriptor support giới hạn hơn tùy phiên bản | Hỗ trợ trong secure context | Phụ thuộc WebKit, OS privacy settings và thiết bị | Hỗ trợ theo chính sách Safari | Kiểm thử thực tế trên Safari |
-| Chrome Android | Browser/OS permission cùng ảnh hưởng | Hỗ trợ | Phụ thuộc Android permission và thiết bị | Hỗ trợ theo browser/PWA context | Kiểm tra cả tab và installed PWA nếu liên quan |
-| Safari iOS | Hỗ trợ và prompt chịu quy tắc WebKit/iOS | Hỗ trợ theo secure context và setting | Quyền camera/mic chịu OS và WebKit | Có giới hạn theo phiên bản và PWA context | Kiểm thử trên thiết bị thật |
-| Android WebView | Phụ thuộc WebView và host app | Cần host app xử lý permission phù hợp | Host app phải khai báo và cấp OS permission | Phụ thuộc WebView/host app | Test native bridge và WebChromeClient |
-| Embedded browser | Có thể bị giới hạn | Phụ thuộc host | Phụ thuộc host và OS | Có thể khác browser chính | Không suy rộng từ browser desktop |
+| Chromium desktop | Queries many common descriptors; feature detection still required | Supported in secure context | Supported with hardware and OS permission | Supported; prompts may be throttled | Playwright/CDP has broad automation capabilities |
+| Firefox desktop | Descriptor support differs from Chromium | Supported in secure context | Supported depending on OS/device | Supported with distinct policies | Check permission UI and automation per version |
+| Safari macOS | More limited descriptor support depending on version | Supported in secure context | Depends on WebKit, OS privacy settings, and device | Supported per Safari policy | Test on real Safari |
+| Chrome Android | Both browser and OS permissions apply | Supported | Depends on Android permission and device | Supported per browser/PWA context | Test both tabs and installed PWAs if relevant |
+| Safari iOS | Support and prompts follow WebKit/iOS rules | Supported per secure context and settings | Camera/mic governed by OS and WebKit | Restricted by version and PWA context | Test on real devices |
+| Android WebView | Depends on WebView and host app | Host app must handle permissions appropriately | Host app must declare and grant OS permissions | Depends on WebView/host app | Test native bridge and `WebChromeClient` |
+| Embedded browser | May be restricted | Depends on host | Depends on host and OS | May differ from primary browsers | Do not extrapolate from desktop browsers |
 
-Đây là ma trận phạm vi kiểm thử, không phải cam kết phiên bản tối thiểu. Trước release, kiểm tra browser support hiện tại của từng API và descriptor; xác minh cả thiết bị/OS được hỗ trợ.
+This is a testing scope matrix, not a minimum-version guarantee. Before release, verify current browser support for each API and descriptor, as well as supported devices/OSes.
 
-### 12.3 Playwright không thay thế browser matrix
+### 12.3 Playwright does not replace a browser matrix
 
-Playwright có thể chạy Chromium, Firefox và WebKit, nhưng API grant permission không bảo đảm cùng semantics giữa các engine. CDP chỉ áp dụng cho Chromium-based browser. Test automation nên ghi engine và version trong kết quả.
+Playwright can run Chromium, Firefox, and WebKit, but permission-grant APIs do not guarantee identical semantics across engines. CDP applies only to Chromium-based browsers. Automated tests should log engine and version in results.
 
-Dùng automation cho regression ổn định, manual test cho prompt thật, OS setting, thiết bị và browser embedded.
+Use automation for stable regressions, and manual tests for real prompts, OS settings, hardware, and embedded browsers.
 
-### 12.4 WebDriver và browser-specific permission controls
+### 12.4 WebDriver and browser-specific permission controls
 
-WebDriver có thể điều khiển thao tác người dùng và browser session, nhưng permission prompt/OS chooser không được chuẩn hóa đầy đủ thành một API portable cho mọi browser. Selenium, Playwright và CDP có khả năng khác nhau.
+WebDriver can drive user actions and browser sessions, yet permission prompts/OS pickers are not fully standardized into a single portable API across all browsers. Selenium, Playwright, and CDP differ in capabilities.
 
-Nếu test cần kiểm tra dialog thật, dùng browser profile sạch và quy trình manual/OS-specific. Không giả lập một click vào prompt rồi tuyên bố tất cả browser xử lý giống nhau.
+If a test must verify real dialogs, use a clean browser profile and manual/OS-specific procedures. Never simulate clicking a prompt once and claim all browsers behave identically.
 
-## 13. Chẩn đoán lỗi permission test
+## 13. Troubleshooting permission tests
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| navigator.permissions.query reject | Descriptor không được hỗ trợ hoặc tham số không hợp lệ | Feature detect, catch lỗi và test API trực tiếp |
-| State granted nhưng API lỗi | OS/device, user activation, policy hoặc API condition | Kiểm tra error name, OS settings và policy |
-| State prompt nhưng không hiện prompt | API chưa được gọi, thiếu activation hoặc browser chặn prompt | Gọi từ user gesture và kiểm tra Console |
-| Geolocation trả code 1 | User deny hoặc Permissions Policy chặn | Kiểm tra Site settings và response header |
-| Camera trả NotFoundError | Không có thiết bị phù hợp | Kiểm tra thiết bị và constraints |
-| Camera trả NotReadableError | Thiết bị bận hoặc OS không cho browser truy cập | Đóng app khác, kiểm tra OS privacy setting |
-| API lỗi trong HTTP page | Không phải secure context | Dùng HTTPS hoặc localhost |
-| iframe bị chặn dù user đã grant | Ancestor policy hoặc allow attribute không phù hợp | Kiểm tra toàn bộ frame chain |
-| Playwright khác browser thật | Permission emulation và user activation khác | Ghi engine/version và chạy manual regression |
-| Permission vẫn granted sau logout | Permission gắn với origin/profile, không phải account | Stop stream và tách permission khỏi session |
-| Thu hồi quyền nhưng UI không đổi ngay | Browser không phát change hoặc component không query lại | Query khi tab focus/visibility trở lại |
-| OS đã cấp quyền nhưng browser bị deny | Browser-level permission riêng | Kiểm tra Site settings |
-| Browser grant nhưng OS deny | OS permission riêng | Bật quyền cho browser trong OS settings |
-| Fullscreen thất bại | Thiếu user activation hoặc policy | Gọi từ click và kiểm tra allow/header |
-| Screen capture không mở chooser trong test | Automation không mô phỏng chooser | Manual test hoặc cơ chế browser-specific |
+| `navigator.permissions.query` rejects | Unsupported descriptor or invalid argument | Feature-detect, catch errors, and test the API directly |
+| State is `granted` yet API fails | OS/device, user activation, policy, or API condition | Inspect error name, OS settings, and policy |
+| State is `prompt` yet no prompt appears | API not called, missing activation, or browser throttled prompt | Call from user gesture and check Console |
+| Geolocation returns code 1 | User denied or Permissions Policy blocked | Check Site settings and response headers |
+| Camera returns `NotFoundError` | No matching device | Check attached hardware and constraints |
+| Camera returns `NotReadableError` | Device busy or OS denies browser access | Close other apps, check OS privacy settings |
+| API fails on an HTTP page | Not a secure context | Use HTTPS or `localhost` |
+| iframe blocked despite user grant | Ancestor policy or `allow` attribute mismatch | Inspect the entire frame chain |
+| Playwright differs from real browser | Permission emulation and user activation differ | Record engine/version and run manual regression |
+| Permission stays `granted` after logout | Permission binds to origin/profile, not account | Stop streams and decouple permissions from session |
+| Permission revoked yet UI doesn't update immediately | Browser doesn't fire `change` or component doesn't re-query | Re-query on tab focus/visibility return |
+| OS granted permission yet browser denied | Separate browser-level permission | Check Site settings |
+| Browser granted yet OS denied | Separate OS permission | Enable browser access in OS settings |
+| Fullscreen fails | Missing user activation or policy | Call from click and check `allow`/headers |
+| Screen capture picker doesn't open in test | Automation does not emulate picker | Run manual test or browser-specific mechanism |
 
-## 14. Ma trận test case tổng hợp
+## 14. Comprehensive test case matrix
 
-| ID | Feature | State/Context | Kết quả cần xác nhận |
+| ID | Feature | State/Context | Outcome to verify |
 |---|---|---|---|
-| PT01 | Geolocation | Secure + granted | API thành công với vị trí giả lập |
-| PT02 | Geolocation | Denied | Error code 1 và fallback |
-| PT03 | Geolocation | Policy disabled | API bị chặn; không coi là user deny chắc chắn |
-| PT04 | Geolocation | Insecure context | API không khả dụng hoặc bị chặn |
-| PT05 | Geolocation | Timeout | UI kết thúc chờ và không giữ spinner |
-| PT06 | Camera | Granted + fake device | getUserMedia thành công, track được stop |
-| PT07 | Camera | Denied | NotAllowedError hoặc lỗi phù hợp; UI hướng dẫn |
-| PT08 | Camera | No device | NotFoundError |
-| PT09 | Camera | Device busy/OS denied | NotReadableError hoặc lỗi browser-specific |
-| PT10 | Microphone | Camera denied, microphone granted | Quyền được xử lý độc lập |
-| PT11 | Notifications | Default | Prompt chỉ sau user action |
-| PT12 | Notifications | Denied | Không lặp prompt; UI hướng dẫn setting |
-| PT13 | Clipboard | No user activation | API bị từ chối theo browser policy |
-| PT14 | Clipboard | User gesture + granted | Thao tác phù hợp thành công |
-| PT15 | Fullscreen | Click activation | Vào fullscreen nếu policy cho phép |
-| PT16 | Fullscreen | Timer/no activation | Request thất bại |
-| PT17 | Screen capture | User cancel chooser | UI trở về trạng thái idle |
-| PT18 | Screen capture | User stops sharing | Track ended và UI cập nhật |
-| PT19 | iframe | Child origin được delegate | API có thể tiếp tục tới permission check |
-| PT20 | iframe | Child không nằm allowlist | Feature bị policy giới hạn |
-| PT21 | iframe | Ancestor tắt feature | Child không bật lại được |
-| PT22 | Lifecycle | Grant rồi reload | Kiểm tra persistence trong profile |
-| PT23 | Lifecycle | Revoke khi đang chạy | UI cleanup và lần gọi sau thất bại |
-| PT24 | Account | Logout/login account khác | Không giữ stream hoặc dữ liệu session cũ |
-| PT25 | Browser profile | Profile mới | Không kế thừa grant ngoài dự kiến |
-| PT26 | OS | Browser grant, OS deny | API không được coi là thành công |
-| PT27 | Automation | Context mới | State cô lập giữa test |
-| PT28 | Automation | CDP denied | Chỉ áp dụng Chromium, kết quả ghi rõ engine |
+| PT01 | Geolocation | Secure + granted | API succeeds with mocked coordinates |
+| PT02 | Geolocation | Denied | Error code 1 and fallback |
+| PT03 | Geolocation | Policy disabled | API blocked; do not assume definite user denial |
+| PT04 | Geolocation | Insecure context | API unavailable or blocked |
+| PT05 | Geolocation | Timeout | UI stops waiting and does not leave a spinner stuck |
+| PT06 | Camera | Granted + fake device | `getUserMedia` succeeds, tracks stopped |
+| PT07 | Camera | Denied | `NotAllowedError` or appropriate error; UI shows guidance |
+| PT08 | Camera | No device | `NotFoundError` |
+| PT09 | Camera | Device busy/OS denied | `NotReadableError` or browser-specific error |
+| PT10 | Microphone | Camera denied, microphone granted | Permissions handled independently |
+| PT11 | Notifications | Default | Prompt appears only after user action |
+| PT12 | Notifications | Denied | No repeated prompts; UI guides to settings |
+| PT13 | Clipboard | No user activation | API rejected per browser policy |
+| PT14 | Clipboard | User gesture + granted | Matching operation succeeds |
+| PT15 | Fullscreen | Click activation | Enters fullscreen if policy allows |
+| PT16 | Fullscreen | Timer/no activation | Request fails |
+| PT17 | Screen capture | User cancels picker | UI returns to idle state |
+| PT18 | Screen capture | User stops sharing | Track `ended` fires and UI updates |
+| PT19 | iframe | Child origin delegated | API can proceed to permission check |
+| PT20 | iframe | Child not on allowlist | Feature restricted by policy |
+| PT21 | iframe | Ancestor disables feature | Child cannot re-enable it |
+| PT22 | Lifecycle | Grant then reload | Check persistence in profile |
+| PT23 | Lifecycle | Revoke while active | UI cleans up and subsequent calls fail |
+| PT24 | Account | Logout/login different account | Old streams or session data not retained |
+| PT25 | Browser profile | Fresh profile | Does not unexpectedly inherit grants |
+| PT26 | OS | Browser grant, OS deny | API must not be treated as succeeding |
+| PT27 | Automation | New context | State isolated across tests |
+| PT28 | Automation | CDP denied | Chromium-only; results record engine explicitly |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Câu 1.** Permissions API query() có hiển thị prompt không?
+**Question 1.** Does `navigator.permissions.query()` display a prompt?
 
-**Đáp án:** Không. query() chỉ đọc trạng thái permission descriptor nếu browser hỗ trợ. API thật mới có thể kích hoạt prompt.
+**Answer:** No. `query()` only reads the state of a permission descriptor if supported by the browser. Only invoking the real API can trigger a prompt.
 
-**Câu 2.** Permission state granted có bảo đảm camera mở được không?
+**Question 2.** Does a `granted` permission state guarantee the camera will open?
 
-**Đáp án:** Không. OS permission, thiết bị, user activation, Permissions Policy và điều kiện API vẫn có thể làm thao tác thất bại.
+**Answer:** No. OS permissions, hardware availability, user activation, Permissions Policy, and API preconditions can still cause the operation to fail.
 
-**Câu 3.** CORS có cấp quyền geolocation hoặc camera không?
+**Question 3.** Does CORS grant geolocation or camera permissions?
 
-**Đáp án:** Không. CORS kiểm soát khả năng đọc response cross-origin; permission và Permissions Policy kiểm soát feature trình duyệt.
+**Answer:** No. CORS controls cross-origin response reading; browser permissions and Permissions Policy govern browser features.
 
-**Câu 4.** Vì sao cần test secure context?
+**Question 4.** Why test secure contexts?
 
-**Đáp án:** Nhiều API nhạy cảm chỉ được expose trong secure context. HTTP LAN không nhất thiết được browser coi là trustworthy như localhost.
+**Answer:** Many sensitive APIs are exposed only in secure contexts. Plain HTTP LAN addresses are not necessarily treated by browsers as trustworthy like `localhost`.
 
-**Câu 5.** Vì sao không gọi requestPermission ngay khi page load?
+**Question 5.** Why not call `requestPermission` immediately on page load?
 
-**Đáp án:** Prompt bất ngờ làm người dùng khó hiểu mục đích, có thể bị browser hạn chế và khuyến khích cấp quyền không cần thiết. Hãy xin sau hành động có chủ đích.
+**Answer:** Unexpected prompts make it hard for users to understand why access is needed, may be throttled by browsers, and encourage unnecessary permission grants. Request only after an intentional user action.
 
-**Câu 6.** Permissions Policy khác browser permission thế nào?
+**Question 6.** How does Permissions Policy differ from browser permission?
 
-**Đáp án:** Browser permission phản ánh quyết định của browser/người dùng; Permissions Policy giới hạn document và frame nào được sử dụng feature. Child không thể mở lại feature bị ancestor tắt.
+**Answer:** Browser permission reflects the user's/browser's decision; Permissions Policy restricts which documents and frames may use a feature. A child cannot re-enable a feature disabled by an ancestor.
 
-**Câu 7.** NotAllowedError luôn có nghĩa người dùng bấm Block?
+**Question 7.** Does `NotAllowedError` always mean the user clicked Block?
 
-**Đáp án:** Không. Policy, thiếu activation hoặc browser/OS restriction cũng có thể dẫn đến lỗi từ chối.
+**Answer:** No. Policy, missing user activation, or browser/OS restrictions can also result in a denial error.
 
-**Câu 8.** Vì sao test camera cần stop MediaStream tracks?
+**Question 8.** Why must camera tests stop `MediaStream` tracks?
 
-**Đáp án:** Để giải phóng thiết bị, dừng capture và tránh giữ camera/microphone hoạt động sau test.
+**Answer:** To release the hardware device, stop capture, and avoid leaving the camera/microphone active after the test finishes.
 
-**Câu 9.** Vì sao Playwright CDP permission test không portable?
+**Question 9.** Why are Playwright CDP permission tests non-portable?
 
-**Đáp án:** CDP là giao thức của Chromium. Firefox, WebKit, Safari, WebView và OS chooser có cơ chế riêng.
+**Answer:** CDP is a Chromium protocol. Firefox, WebKit, Safari, WebViews, and OS pickers have separate mechanisms.
 
-**Câu 10.** Permission có thuộc về tài khoản ứng dụng không?
+**Question 10.** Do permissions belong to an application account?
 
-**Đáp án:** Thông thường permission được quản lý theo origin và browser profile. Logout không tự thu hồi permission; ứng dụng phải cleanup stream và dữ liệu session riêng.
+**Answer:** Permissions are normally managed per origin and browser profile. Logout does not automatically revoke browser permissions; the application must clean up streams and session data separately.
 
-## 16. Checklist trước khi release
+## 16. Pre-release checklist
 
-### Thiết kế và UX
+### Design and UX
 
-- [ ] Chỉ yêu cầu feature thực sự cần thiết.
-- [ ] Giải thích mục đích trước khi mở prompt.
-- [ ] Xin quyền sau thao tác rõ ràng của người dùng.
-- [ ] Có đường đi hữu ích khi người dùng deny hoặc dismiss.
-- [ ] Không lặp prompt liên tục.
-- [ ] Không giả mạo giao diện browser permission prompt.
+- [ ] Request only features that are genuinely needed.
+- [ ] Explain the purpose before triggering a prompt.
+- [ ] Request permissions after an explicit user action.
+- [ ] Provide a useful path when the user denies or dismisses.
+- [ ] Do not repeat prompts endlessly.
+- [ ] Do not spoof browser permission prompt UI.
 
-### Browser và API
+### Browser and API
 
-- [ ] Kiểm tra API availability.
-- [ ] Kiểm tra secure context.
-- [ ] Query Permissions API có try/catch.
-- [ ] Không coi descriptor unsupported là denied.
-- [ ] Gọi API thật sau khi kiểm tra state.
-- [ ] Kiểm tra user activation/focus khi API yêu cầu.
-- [ ] Phân loại error name/code theo API.
-- [ ] Không log tọa độ, video, audio hoặc clipboard data.
+- [ ] Check API availability.
+- [ ] Check secure context.
+- [ ] Wrap Permissions API queries in `try/catch`.
+- [ ] Do not treat unsupported descriptors as `denied`.
+- [ ] Call the real API after checking state.
+- [ ] Verify user activation/focus when required by the API.
+- [ ] Classify error names/codes per API.
+- [ ] Never log coordinates, video, audio, or clipboard data.
 
-### Policy và frame
+### Policy and frames
 
-- [ ] Kiểm tra Permissions-Policy trên response HTML thực tế.
-- [ ] Kiểm tra toàn bộ ancestor policy.
-- [ ] Kiểm tra iframe allow attribute và origin chính xác.
-- [ ] Kiểm tra sandbox độc lập với Permissions Policy.
-- [ ] Test redirect và origin đích nếu có iframe navigation.
-- [ ] Không dùng CORS như cơ chế cấp permission.
+- [ ] Inspect `Permissions-Policy` on actual HTML responses.
+- [ ] Check the full ancestor policy chain.
+- [ ] Check iframe `allow` attributes and exact origins.
+- [ ] Test `sandbox` independently from Permissions Policy.
+- [ ] Test redirects and destination origins if iframes navigate.
+- [ ] Never use CORS as a permission-granting mechanism.
 
-### Automation và vận hành
+### Automation and operations
 
-- [ ] Dùng browser context mới cho mỗi test.
-- [ ] Grant/revoke permission theo origin rõ ràng.
-- [ ] Ghi engine/version cho test CDP-specific.
-- [ ] Dùng fake device và tọa độ giả lập khi phù hợp.
-- [ ] Manual test prompt thật và OS settings.
-- [ ] Test profile riêng tư, mobile và WebView mục tiêu.
-- [ ] Stop stream, clear watch và cleanup khi test kết thúc.
-- [ ] Không coi automation là bằng chứng tương thích mọi browser.
-- [ ] Ghi kết quả và lỗi mà không chứa dữ liệu nhạy cảm.
+- [ ] Use a fresh browser context for each test.
+- [ ] Explicitly grant/revoke permissions by origin.
+- [ ] Record engine/version for CDP-specific tests.
+- [ ] Use fake devices and mocked coordinates where appropriate.
+- [ ] Manually test real prompts and OS settings.
+- [ ] Test target private profiles, mobile browsers, and WebViews.
+- [ ] Stop streams, clear watches, and clean up when tests finish.
+- [ ] Do not treat automation as proof of compatibility across all browsers.
+- [ ] Record results and errors without sensitive data.
 
-**Ghi nhớ:** Permission test phải xác minh toàn bộ đường đi từ API capability, secure context và Permissions Policy đến browser grant, user activation, OS và thiết bị. Hãy kết hợp state inspection với lời gọi API thật, test cả grant/deny/revoke, giữ quyền ở mức tối thiểu và dùng automation đúng phạm vi mà browser hỗ trợ.
+**Key takeaway:** Permission testing must verify the entire path from API capability, secure context, and Permissions Policy down to browser grant, user activation, OS, and hardware. Combine state inspection with real API calls, test grant/deny/revoke flows, keep permissions least-privilege, and use automation strictly within the scope each browser supports.
 
-## Tài liệu tham khảo
+## References
 
 - [W3C — Permissions](https://www.w3.org/TR/permissions/)
 - [W3C — Permissions Registry](https://www.w3.org/TR/permissions/#permissions-registry)
@@ -1379,4 +1379,3 @@ Nếu test cần kiểm tra dialog thật, dùng browser profile sạch và quy 
 - [Playwright — BrowserContext.grantPermissions()](https://playwright.dev/docs/api/class-browsercontext#browser-context-grant-permissions)
 - [Playwright — BrowserContext.clearPermissions()](https://playwright.dev/docs/api/class-browsercontext#browser-context-clear-permissions)
 - [Chrome DevTools Protocol — Browser.setPermission](https://chromedevtools.github.io/devtools-protocol/tot/Browser/#method-setPermission)
-

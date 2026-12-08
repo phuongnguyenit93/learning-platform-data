@@ -1,125 +1,125 @@
-# Vét cạn và sử dụng lời giải đơn giản làm mốc đối chiếu
+# Brute Force and Using a Simple Solution as a Baseline
 
-> **Chương:** Thiết kế thuật toán  
-> **Phạm vi:** COMPUTER_SCIENCE_FUNDAMENTALS — nền tảng khoa học máy tính từ tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu đến phân tích độ phức tạp; liên hệ với chương trình thực thi trên hệ điều hành, mạng, cơ sở dữ liệu và bài toán thực tế.
+> **Chapter:** Algorithm Design  
+> **Scope:** COMPUTER_SCIENCE_FUNDAMENTALS — computer science fundamentals from computational thinking, information representation, logic, algorithms, and data structures to complexity analysis; connecting to programs executing on operating systems, networks, databases, and real-world problems.
 
-Khi gặp một bài toán mới, nhiều người tìm ngay thuật toán nhanh nhất. Nhưng nếu chưa hiểu thế nào là đáp án đúng, việc tối ưu sớm rất dễ tạo ra một chương trình **chạy nhanh nhưng trả kết quả sai**. Một chiến lược thiết kế đáng tin cậy là viết trước **lời giải đơn giản, dễ kiểm tra**; với bài toán thích hợp, lời giải đó là **vét cạn (brute force)**: liệt kê tất cả phương án có thể có, kiểm tra từng phương án và chọn đáp án thỏa yêu cầu.
+When encountering a new problem, many people immediately look for the fastest algorithm. However, if you do not yet understand what a correct answer looks like, premature optimization easily produces a program that **runs fast but returns wrong results**. A reliable design strategy is to first write a **simple, easy-to-verify solution**; for suitable problems, that solution is **brute force**: enumerating all possible candidates, checking each candidate, and selecting an answer that satisfies the requirements.
 
-Vét cạn có thể chậm, song nó làm rõ phạm vi tìm kiếm, điều kiện đúng và những tình huống biên. Một triển khai đơn giản được kiểm chứng có thể làm **mốc đối chiếu (baseline/reference implementation)** để thử nghiệm thuật toán tối ưu hơn. Tuy nhiên, **vét cạn không đồng nghĩa với mọi baseline**; và **đơn giản không tự động đồng nghĩa với đúng**. Điều cần học là cách tạo mốc đáng tin, chứng minh giới hạn của nó và sử dụng đúng phạm vi.
+Brute force can be slow, yet it clarifies the search space, correctness conditions, and edge cases. A verified simple implementation can serve as a **baseline / reference implementation** for testing a more optimized algorithm. However, **brute force is not synonymous with every baseline**, and **simple does not automatically mean correct**. What you need to learn is how to build a trustworthy baseline, prove its limits, and use it within the right scope.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Đặc tả bài toán thành **đầu vào**, **đầu ra**, **ràng buộc**, **tiêu chí đúng** và **tiêu chí tối ưu** trước khi chọn thuật toán.
-2. Phân biệt **vét cạn**, **tìm kiếm có cắt tỉa**, **heuristic**, **baseline** và **oracle kiểm thử**.
-3. Xây dựng thuật toán vét cạn bằng vòng lặp, đệ quy hoặc biểu diễn bitmask; giải thích tính đầy đủ và tính đúng của phép liệt kê.
-4. Phân tích các quy mô không gian tìm kiếm như \(n^2\), \(2^n\), \(n!\), và \(\binom{n}{k}\), cùng chi phí kiểm tra mỗi ứng viên.
-5. Viết một lời giải đơn giản làm chuẩn cho thuật toán nhanh hơn; so sánh **ngữ nghĩa đầu ra**, không chỉ so chuỗi in ra hoặc thời gian.
-6. Tạo kiểm thử đối chiếu (differential testing), kiểm thử biên, kiểm thử thuộc tính và phản ví dụ cho những tối ưu không an toàn.
-7. Thiết kế phép đo hiệu năng công bằng, có thể tái lập và biết khi nào baseline không còn chạy được trên dữ liệu lớn.
+1. Specify a problem into **inputs**, **outputs**, **constraints**, **correctness criteria**, and **optimization criteria** before choosing an algorithm.
+2. Distinguish **brute force**, **search with pruning**, **heuristic**, **baseline**, and **test oracle**.
+3. Construct brute-force algorithms using loops, recursion, or bitmask representation; explain the completeness and correctness of the enumeration.
+4. Analyze search space sizes such as \(n^2\), \(2^n\), \(n!\), and \(\binom{n}{k}\), along with the cost of checking each candidate.
+5. Write a simple solution as a reference for a faster algorithm; compare **output semantics**, not just printed strings or runtime.
+6. Create differential testing, boundary testing, property-based testing, and counterexamples for unsafe optimizations.
+7. Design fair, reproducible performance measurements and recognize when a baseline can no longer run on large data.
 
-## 2. Bắt đầu từ đặc tả, không bắt đầu từ vòng lặp
+## 2. Start from the Specification, Not from the Loop
 
-### 2.1. Ba dạng bài toán thường gặp
+### 2.1. Three Common Problem Types
 
-Một thuật toán chỉ có ý nghĩa khi đầu ra được xác định rõ. Ba dạng phổ biến:
+An algorithm only makes sense when the output is clearly defined. Three common types:
 
-| Dạng bài toán | Yêu cầu | Ví dụ | Điều kiện cần chứng minh |
+| Problem Type | Requirement | Example | What Needs to Be Proved |
 | --- | --- | --- | --- |
-| **Quyết định** | Trả **có/không** | Có tập con nào có tổng bằng T? | Có khi và chỉ khi tồn tại lời giải hợp lệ |
-| **Tìm kiếm** | Trả một **nhân chứng** hợp lệ | Trả cặp chỉ số có tổng bằng T | Nhân chứng thỏa ràng buộc; nếu báo không có thì thật sự không có |
-| **Tối ưu hóa** | Trả lời giải tốt nhất | Chọn ít thiết bị nhất để phủ tất cả khu vực | Nghiệm khả thi và không có nghiệm khả thi tốt hơn |
+| **Decision** | Return **yes/no** | Is there a subset whose sum equals T? | Yes if and only if a valid solution exists |
+| **Search** | Return a valid **witness** | Return a pair of indices whose sum equals T | The witness satisfies constraints; if reporting none, none truly exists |
+| **Optimization** | Return the best solution | Choose the fewest devices to cover all regions | The solution is feasible and no better feasible solution exists |
 
-Phải phân biệt **tính khả thi** với **tính tối ưu**. Ví dụ trong bài toán đường đi ngắn nhất, một đường nối đỉnh đầu và cuối có thể hợp lệ nhưng chưa phải ngắn nhất. Thuật toán vét cạn tìm nghiệm tối ưu chỉ khi nó **bao phủ mọi ứng viên cần xét** và **so sánh theo đúng hàm mục tiêu**.
+You must distinguish **feasibility** from **optimality**. For example, in a shortest path problem, a path connecting the start and end vertices may be valid without being the shortest. A brute-force algorithm finds an optimal solution only when it **covers all relevant candidates** and **compares them using the exact objective function**.
 
-### 2.2. Mẫu đặc tả trước khi thiết kế
+### 2.2. Specification Template Before Designing
 
-Ví dụ bài toán **Two Sum**:
+Example of the **Two Sum** problem:
 
-> Cho danh sách số nguyên `a` dài n và số nguyên `target`. Tìm hai **chỉ số khác nhau** \(i,j\) với \(0\le i<j<n\) sao cho \(a_i+a_j=\text{target}\). Nếu có nhiều cặp, trả cặp có thứ tự từ điển nhỏ nhất: ưu tiên i nhỏ hơn, rồi j nhỏ hơn. Nếu không có cặp nào, trả `None`.
+> Given a list of integers `a` of length n and an integer `target`. Find two **distinct indices** \(i,j\) with \(0\le i<j<n\) such that \(a_i+a_j=\text{target}\). If there are multiple pairs, return the lexicographically smallest pair: prioritize smaller i, then smaller j. If no such pair exists, return `None`.
 
-Với đặc tả ấy:
+With that specification:
 
-- Đầu vào là **số nguyên**; không tự suy mở rộng sang float vì so sánh dấu phẩy động có các tình huống riêng.
-- Hai chỉ số **phải khác nhau**, nhưng **hai giá trị có thể giống nhau** nếu chúng nằm ở hai vị trí.
-- Kết quả có kiểu `tuple[int, int] | None` theo Python 3.10+.
-- Nếu không có đáp án thì `None` mang ý nghĩa rõ ràng, không phải cặp rỗng hoặc `(-1, -1)`.
-- Quy định **cặp nhỏ nhất theo thứ tự từ điển** tránh tranh cãi khi so sánh hai thuật toán đều tìm được cặp hợp lệ nhưng trả hai cặp khác nhau.
+- Inputs are **integers**; do not arbitrarily generalize to floats because floating-point comparisons have their own edge cases.
+- The two indices **must be distinct**, though **the two values may be equal** if they lie at two different positions.
+- The result has type `tuple[int, int] | None` in Python 3.10+.
+- When there is no answer, `None` has a clear meaning, rather than an empty tuple or `(-1, -1)`.
+- Specifying the **lexicographically smallest pair** avoids ambiguity when comparing two algorithms that both find valid pairs but return different ones.
 
-Nếu yêu cầu thực tế chỉ là “trả **bất kỳ** một cặp hợp lệ”, việc so sánh hai đầu ra cần kiểm tra **tính hợp lệ** và **có nghiệm hay không**, chứ không bắt buộc hai cặp phải bằng nhau. **Mốc đối chiếu tốt phải khớp hợp đồng đầu ra**, không áp đặt thêm quy tắc mà bài toán chưa có.
+If the actual requirement is only “return **any** valid pair,” comparing two outputs should check **validity** and **existence of a solution**, rather than forcing the two pairs to be identical. **A good baseline must match the output contract**, without imposing extra rules the problem does not have.
 
-### 2.3. Quy trình thiết kế tổng quát
+### 2.3. General Design Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Đặc tả đầu vào, đầu ra, điều kiện đúng"] --> B["Xác định không gian ứng viên"]
-    B --> C["Chọn cách liệt kê đầy đủ"]
-    C --> D["Viết bộ kiểm tra ứng viên"]
-    D --> E["Chọn đáp án theo tiêu chí"]
-    E --> F["Chứng minh và thử nghiệm baseline"]
-    F --> G["Xây thuật toán nhanh hơn"]
-    G --> H["Đối chiếu kết quả trên dữ liệu nhỏ"]
-    H --> I["Đo hiệu năng và kiểm tra đầu vào lớn"]
+    A["Specify inputs, outputs, and correctness conditions"] --> B["Define the candidate space"]
+    B --> C["Choose a complete enumeration method"]
+    C --> D["Write a candidate checker"]
+    D --> E["Select the answer according to criteria"]
+    E --> F["Prove and test the baseline"]
+    F --> G["Build a faster algorithm"]
+    G --> H["Cross-check results on small data"]
+    H --> I["Measure performance and test large inputs"]
 ~~~
 
-Trong quy trình này, baseline là **điểm khởi đầu để suy luận và kiểm chứng**, không phải mục tiêu cuối cùng hay tiêu chuẩn tuyệt đối trong mọi môi trường.
+In this workflow, the baseline is a **starting point for reasoning and verification**, not the final goal or an absolute standard in every environment.
 
-## 3. Vét cạn là gì và khi nào trả lời chính xác?
+## 3. What Is Brute Force and When Does It Answer Accurately?
 
-**Vét cạn (exhaustive search / brute force)** là chiến lược kiểm tra một tập các ứng viên sao cho mọi lời giải cần xét đều nằm trong tập ấy. Với bài toán hữu hạn, một mẫu thông dụng:
+**Exhaustive search / brute force** is a strategy that inspects a set of candidates such that every solution under consideration lies within that set. For a finite problem, a common pattern is:
 
 ~~~text
-best = chưa có nghiệm
-for mỗi ứng viên c trong không gian ứng viên:
-    if c thỏa tất cả ràng buộc:
-        if chưa có best hoặc c tốt hơn best:
+best = no solution yet
+for each candidate c in candidate_space:
+    if c satisfies all constraints:
+        if no best yet or c is better than best:
             best = c
 return best
 ~~~
 
-Khi đầu ra chỉ cần một nhân chứng, có thể **dừng ở ứng viên hợp lệ đầu tiên** nếu quy định đầu ra cho phép. Khi tìm tối ưu, không thể tùy tiện dừng ở nghiệm khả thi đầu tiên; cần kiểm tra hoặc loại trừ hợp lệ tất cả ứng viên có khả năng tốt hơn.
+When the output only requires a single witness, you can **stop at the first valid candidate** if the output specification permits. When optimizing, you cannot arbitrarily stop at the first feasible solution; you must check or validly rule out all potentially better candidates.
 
-### 3.1. Ba điều kiện để vét cạn đáng tin
+### 3.1. Three Conditions for Trustworthy Brute Force
 
-1. **Đầy đủ (completeness):** mọi ứng viên có thể là lời giải đều được sinh ra, hoặc mọi lời giải đều có đại diện không bị bỏ sót.
-2. **Kiểm tra đúng (correctness of predicate):** bộ kiểm tra phân biệt chính xác ứng viên hợp lệ và không hợp lệ, kể cả trường hợp biên.
-3. **Quy tắc lựa chọn đúng:** nếu cần tối ưu hoặc ưu tiên thứ tự, thuật toán cập nhật kết quả đúng theo tiêu chí ấy.
+1. **Completeness:** every candidate that could be a solution is generated, or every solution has a representative without omission.
+2. **Correctness of predicate:** the checker accurately distinguishes valid from invalid candidates, including edge cases.
+3. **Correct selection rule:** if optimization or tie-breaking order is required, the algorithm updates the result properly according to that criterion.
 
-Ba điều kiện này độc lập. Một bộ sinh đúng nhưng bộ kiểm tra sai sẽ cho đáp án sai; một bộ kiểm tra đúng nhưng bộ sinh bỏ sót ứng viên cũng vậy. Một thuật toán tìm được nghiệm hợp lệ nhưng **không so sánh hết phương án tốt hơn** thì chưa chứng minh được tính tối ưu.
+These three conditions are independent. A correct generator with a buggy checker yields a wrong answer; a correct checker with a generator that misses candidates does as well. An algorithm that finds a valid solution without **comparing against all better options** has not established optimality.
 
-### 3.2. Tính đúng của mẫu vét cạn
+### 3.2. Correctness of the Brute-Force Pattern
 
-Giả sử tập ứng viên hữu hạn là \(C\); hàm \(\operatorname{valid}(c)\) kiểm tra chính xác ràng buộc; hàm \(\operatorname{cost}(c)\) trả chi phí phải **tối thiểu hóa**.
+Suppose the finite candidate set is \(C\); the function \(\operatorname{valid}(c)\) accurately checks the constraints; the function \(\operatorname{cost}(c)\) returns the cost to be **minimized**.
 
-Sau khi xử lý k ứng viên đầu tiên, có thể dùng bất biến:
+After processing the first k candidates, you can use the invariant:
 
-> `best` là ứng viên hợp lệ có chi phí nhỏ nhất trong k ứng viên đã xét, hoặc “chưa có nghiệm” nếu chưa ứng viên nào hợp lệ.
+> `best` is a valid candidate with the smallest cost among the k candidates examined so far, or “no solution yet” if no candidate has been valid yet.
 
-Bất biến đúng ban đầu khi chưa xét gì. Ở bước tiếp theo, ứng viên mới hoặc không hợp lệ, hoặc hợp lệ và được so với `best`, nên bất biến vẫn giữ. Khi duyệt **toàn bộ C**, `best` tối ưu trên C. Nếu C chứa **mọi phương án hợp lệ của bài toán** thì `best` tối ưu cho cả bài toán.
+The invariant holds initially when nothing has been examined. In the next step, the new candidate is either invalid, or valid and compared with `best`, so the invariant is preserved. After traversing **all of C**, `best` is optimal over C. If C contains **all valid candidates of the problem**, then `best` is optimal for the entire problem.
 
-Nếu hai nghiệm có cùng chi phí, quy tắc **phá hòa (tie-break)** phải được đặc tả riêng nếu cần kết quả ổn định.
+If two solutions have the same cost, a **tie-break** rule must be specified separately when deterministic output is needed.
 
-### 3.3. Vét cạn không luôn là “thử ngẫu nhiên”
+### 3.3. Brute Force Is Not Always “Random Guessing”
 
-Vét cạn cổ điển thường **xem xét có hệ thống** không gian ứng viên; nó có thể sinh theo thứ tự tăng, theo bitmask, theo hoán vị hoặc theo cây đệ quy. **Random search** chọn mẫu ngẫu nhiên có thể hữu ích cho heuristic, nhưng nếu chỉ thử vài phương án thì không thể kết luận đã kiểm tra hết. Chỉ khi quy tắc liệt kê bảo đảm phủ toàn bộ mới được gọi là kiểm tra vét cạn đầy đủ.
+Classical brute force usually **systematically inspects** the candidate space; it can generate candidates in ascending order, by bitmask, by permutation, or via a recursion tree. **Random search**, which samples randomly, can be useful for heuristics, but trying only a few candidates cannot conclude that everything has been checked. Only when the enumeration rule guarantees full coverage is it called complete exhaustive search.
 
-### 3.4. Baseline rộng hơn vét cạn
+### 3.4. Baseline Is Broader Than Brute Force
 
-**Baseline** là một cách giải rõ ràng dùng làm mốc so sánh **tính đúng hoặc hiệu năng**. Baseline có thể là:
+A **baseline** is a clear approach used as a reference point for comparing **correctness or performance**. A baseline can be:
 
-- Một thuật toán vét cạn chính xác cho đầu vào nhỏ.
-- Một thuật toán đơn giản nhưng chính xác và có độ phức tạp đa thức, chẳng hạn tìm tuyến tính thay cho dùng chỉ mục.
-- Một heuristic đơn giản nếu mục tiêu là đo **chất lượng của các heuristic**, nhưng khi đó nó **không phải oracle chính xác**.
-- Một phiên bản hiện đang triển khai (production baseline) để so độ trễ hoặc tài nguyên giữa các bản phát hành.
+- An exact brute-force algorithm for small inputs.
+- A simple yet exact polynomial-time algorithm, such as linear search instead of using an index.
+- A simple heuristic if the goal is to measure **the quality of heuristics**, though in that case it is **not an exact oracle**.
+- A currently deployed version (production baseline) to compare latency or resource usage across releases.
 
-Vì vậy cần ghi rõ **baseline nào**, **cam kết nào** và **dữ liệu nào** được phép dùng để đối chiếu.
+Therefore, you must specify **which baseline**, **which guarantees**, and **which datasets** are valid for comparison.
 
-## 4. Ví dụ 1 — Two Sum bằng vét cạn hai vòng lặp
+## 4. Example 1 — Two Sum with Two-Loop Brute Force
 
-### 4.1. Thuật toán rõ ràng nhất
+### 4.1. The Most Straightforward Algorithm
 
-Theo đặc tả mục 2, duyệt các cặp \((i,j)\) với \(i<j\) theo thứ tự i tăng, rồi j tăng. Cặp hợp lệ đầu tiên chính là cặp nhỏ nhất theo thứ tự từ điển.
+Following the specification in Section 2, iterate over pairs \((i,j)\) with \(i<j\) in increasing order of i, then increasing order of j. The first valid pair found is the lexicographically smallest pair.
 
 ~~~python
 def two_sum_brute(a: list[int], target: int) -> tuple[int, int] | None:
@@ -138,19 +138,19 @@ assert two_sum_brute([1], 2) is None
 assert two_sum_brute([], 0) is None
 ~~~
 
-Điểm hay của cách làm này không phải nhanh, mà là **dễ suy luận**: ta không bỏ qua cặp có thể hợp lệ và không dùng lại một chỉ số. Số lượng cặp được xét khi không có đáp án hoặc đáp án đến sau cùng là:
+The strength of this approach is not speed, but **ease of reasoning**: we neither skip any potentially valid pair nor reuse the same index. The number of pairs examined when no answer exists or when the answer comes last is:
 
 \[
 \binom{n}{2}=\frac{n(n-1)}{2}.
 \]
 
-Vì mỗi lần kiểm tra chỉ dùng phép truy cập, cộng và so sánh trên số nguyên có kích thước được xem là chặn bởi một hằng số trong mô hình chi phí, thời gian trường hợp xấu nhất là **\(\Theta(n^2)\)** và bộ nhớ phụ là **\(O(1)\)**. Với số nguyên độ dài bit tùy ý, phải tính thêm chi phí phép toán theo số bit; cách phát biểu \(\Theta(n^2)\) là theo mô hình thao tác số nguyên thông thường.
+Since each check only performs indexing, addition, and comparison on integers whose size is treated as bounded by a constant in the cost model, worst-case time is **\(\Theta(n^2)\)** and auxiliary memory is **\(O(1)\)**. For arbitrary-bit-length integers, operation cost in terms of bit length must also be accounted for; the \(\Theta(n^2)\) bound follows the standard integer-operation model.
 
-Nếu có đáp án rất sớm, thuật toán có thể chạy ít bước hơn, nhưng **tối ưu trên một vài đầu vào dễ không xóa được cận trường hợp xấu nhất**.
+If an answer appears very early, the algorithm may take fewer steps, but **being fast on a few easy inputs does not eliminate the worst-case bound**.
 
-### 4.2. Một giải pháp nhanh hơn vẫn giữ đúng quy tắc chọn cặp
+### 4.2. A Faster Solution That Still Preserves the Pair Selection Rule
 
-Để cải thiện thời gian, ta dùng một **bảng băm (dictionary)**. Bài toán khó hơn phiên bản “trả bất kỳ cặp nào”, vì cần giữ **cặp nhỏ nhất theo thứ tự từ điển**. Một cách phù hợp là duyệt chỉ số **từ phải sang trái**, lưu với mỗi giá trị chỉ số nhỏ nhất đã gặp **ở bên phải**:
+To improve runtime, we use a **hash table (dictionary)**. The problem is stricter than the “return any pair” version because we must keep the **lexicographically smallest pair**. A suitable approach is to scan indices **from right to left**, storing for each value the smallest index seen so far **on the right**:
 
 ~~~python
 def two_sum_hash(a: list[int], target: int) -> tuple[int, int] | None:
@@ -162,8 +162,8 @@ def two_sum_hash(a: list[int], target: int) -> tuple[int, int] | None:
         if j is not None:
             answer = (i, j)
 
-        # Sau bước i, vị trí i là chỉ số nhỏ nhất đã thấy
-        # của giá trị a[i] trong phần hậu tố từ i trở đi.
+        # After step i, position i is the smallest index seen
+        # for value a[i] in the suffix from i onward.
         first_right[a[i]] = i
 
     return answer
@@ -175,35 +175,35 @@ assert two_sum_hash([1, 4, 2, 5], 6) == (0, 3)
 assert two_sum_hash([1], 2) is None
 ~~~
 
-**Vì sao đúng?** Trước khi xử lý i, `first_right` chứa chỉ số nhỏ nhất của từng giá trị xuất hiện ở **các vị trí j > i**. Nếu tồn tại `j` sao cho \(a_i+a_j=\text{target}\), phép tra cứu trả **j nhỏ nhất** trong các vị trí hợp lệ cho i. Khi duyệt i giảm dần, mỗi lần tìm được cặp hợp lệ sẽ cập nhật `answer`; ở cuối, `answer` tương ứng **i nhỏ nhất** có cặp, và với i đó là **j nhỏ nhất**. Như vậy kết quả khớp baseline về cả **tính hợp lệ** lẫn **thứ tự ưu tiên**.
+**Why is this correct?** Before processing i, `first_right` holds the smallest index of each value appearing at **positions j > i**. If there exists `j` such that \(a_i+a_j=\text{target}\), the lookup returns the **smallest j** among valid positions for i. As i decreases, each valid pair found updates `answer`; at the end, `answer` corresponds to the **smallest i** that has a valid partner, and for that i, the **smallest j**. Thus, the result matches the baseline in both **validity** and **tie-breaking priority**.
 
-Trong mô hình bảng băm có tra cứu/chèn trung bình \(O(1)\), thời gian trung bình hoặc kỳ vọng thường được mô hình hóa **\(O(n)\)** và bộ nhớ **\(O(n)\)**. Đây không phải cận chắc chắn cho mọi triển khai hash table và mọi chuỗi đầu vào đối kháng: va chạm băm, chi phí hash, cấp phát và mô hình máy có thể ảnh hưởng trường hợp xấu.
+Under a hash table model with \(O(1)\) average lookup/insertion, average or expected time is commonly modeled as **\(O(n)\)** and memory as **\(O(n)\)**. This is not an unconditional worst-case guarantee for every hash table implementation or adversarial input sequence: hash collisions, hashing cost, allocations, and the machine model can affect worst-case behavior.
 
-### 4.3. Cách tối ưu dễ viết nhưng có thể thay đổi đáp án
+### 4.3. An Optimization Easy to Write That Can Change the Answer
 
-Một giải pháp bảng băm thông dụng là duyệt từ trái sang phải, kiểm tra phần bù rồi trả cặp đầu tiên tìm thấy. Nó đúng nếu yêu cầu chỉ cần **một cặp hợp lệ**, nhưng có thể **khác baseline** nếu bài toán yêu cầu cặp \((i,j)\) nhỏ nhất theo thứ tự từ điển. Với `[1,4,2,5]` và mục tiêu 6, thứ tự duyệt có thể tìm `(1,2)` trước `(0,3)`.
+A common hash-table solution scans from left to right, checks for the complement, and returns the first pair found. It is correct if the requirement only asks for **one valid pair**, but it can **differ from the baseline** if the problem requires the lexicographically smallest pair \((i,j)\). With `[1,4,2,5]` and target 6, that traversal order can find `(1,2)` before `(0,3)`.
 
-**Bài học:** trước khi so sánh hai thuật toán, phải xác định “cùng đúng” nghĩa là **cùng giá trị cụ thể** hay chỉ **cùng thỏa quan hệ đặc tả**.
+**Lesson:** before comparing two algorithms, define whether “equally correct” means **the exact same concrete value** or simply **satisfying the specification relation**.
 
-## 5. Ví dụ 2 — Vét cạn tập con bằng bitmask
+## 5. Example 2 — Subset Brute Force via Bitmask
 
-### 5.1. Bài toán Subset Sum
+### 5.1. The Subset Sum Problem
 
-Cho danh sách số nguyên `nums` dài n, có thể chứa **số âm, số dương và số 0**; tìm một tập **chỉ số khác nhau** sao cho tổng giá trị ở các chỉ số ấy bằng `target`. Cho phép tập rỗng: tổng của tập rỗng là 0. Nếu không có tập hợp lệ, trả `None`.
+Given a list of integers `nums` of length n, which may contain **negative numbers, positive numbers, and 0**, find a set of **distinct indices** such that the sum of the values at those indices equals `target`. The empty set is allowed: the sum of the empty set is 0. If no valid set exists, return `None`.
 
-Với n phần tử, mỗi phần tử có hai lựa chọn: **lấy** hoặc **không lấy**. Tất cả các lựa chọn tạo thành \(2^n\) tập con theo chỉ số. Ta có thể dùng **n bit** để biểu diễn một tập:
+With n elements, each element has two choices: **include** or **exclude**. All combinations form \(2^n\) index subsets. We can use **n bits** to represent a subset:
 
 ~~~text
 nums    = [ 3, -2,  7,  1]
 index   =   0   1   2   3
-mask    =   1   1   0   0   (hiển thị theo thứ tự index)
+mask    =   1   1   0   0   (displayed in index order)
 selected=  {0, 1}
 sum     =   3 + (-2) = 1
 ~~~
 
-Mỗi bit \(i\) bằng 1 nếu chọn phần tử ở chỉ số i, bằng 0 nếu bỏ qua. Ta đánh giá mọi `mask` trong đoạn từ 0 đến \(2^n-1\).
+Each bit \(i\) is 1 if the element at index i is chosen, and 0 if skipped. We evaluate every `mask` in the range from 0 to \(2^n-1\).
 
-### 5.2. Lời giải vét cạn đơn giản
+### 5.2. Simple Brute-Force Solution
 
 ~~~python
 def subset_sum_bruteforce(
@@ -229,59 +229,59 @@ assert subset_sum_bruteforce([], 2) is None
 assert subset_sum_bruteforce([5, 5], 10) == [0, 1]
 ~~~
 
-**Lưu ý:** khi `target == 0`, nghiệm rỗng `[]` là hợp lệ. Không kiểm tra “có nghiệm” bằng `if result:`, vì `[]` là falsy trong Python. Dùng `result is not None` để phân biệt **có nghiệm rỗng** với **không có nghiệm**.
+**Note:** when `target == 0`, the empty solution `[]` is valid. Do not check “whether a solution exists” with `if result:`, because `[]` is falsy in Python. Use `result is not None` to distinguish **having an empty solution** from **having no solution**.
 
-### 5.3. Chứng minh đúng và độ phức tạp
+### 5.3. Correctness Proof and Complexity
 
-Mỗi tập con chỉ số của \(\{0,\ldots,n-1\}\) ứng với đúng một bitmask có n bit; duyệt toàn bộ \(\text{mask}\in[0,2^n-1]\) sẽ **không bỏ sót tập con nào**. Với một mask, code lấy đúng các chỉ số có bit 1 rồi tính đúng tổng của chúng. Do đó:
+Each index subset of \(\{0,\ldots,n-1\}\) corresponds to exactly one n-bit bitmask; iterating over all \(\text{mask}\in[0,2^n-1]\) **misses no subset**. For a given mask, the code collects exactly the indices with bit 1 and computes their exact sum. Therefore:
 
-- Nếu hàm trả một tập chỉ số, tổng của tập ấy bằng `target` nên tập hợp lệ.
-- Nếu hàm trả `None`, mọi mask đã được kiểm tra mà đều không thỏa, nên **không tồn tại** tập con hợp lệ.
+- If the function returns a list of indices, their sum equals `target`, so the subset is valid.
+- If the function returns `None`, every mask has been checked and none satisfied the condition, so **no valid subset exists**.
 
-Với phép toán số nguyên được xem là chi phí hằng số, có \(2^n\) mask và tối đa n phần tử cần xét cho mỗi mask:
+Assuming integer operations take constant cost, there are \(2^n\) masks and at most n elements checked per mask:
 
 \[
 T(n)=O(n\,2^n),\qquad S(n)=O(n)
 \]
 
-cho cách hiện thực trên, không tính dữ liệu đầu vào. Chi phí khởi tạo và duyệt bitmask còn phụ thuộc chiều dài bit của số nguyên máy nếu xét mô hình bit-complexity; với mục tiêu nhập môn, đây là cận theo các thao tác cơ bản.
+for the implementation above, excluding the input data. The cost of constructing and iterating bitmasks also depends on machine-integer bit width under a bit-complexity model; for introductory analysis, this bound counts basic operations.
 
-**Thứ tự liệt kê** giúp thuật toán cho đáp án ổn định: nó trả tập có **giá trị mask nhỏ nhất** trong những tập hợp lệ, không nhất thiết tập dùng ít phần tử nhất. Nếu muốn **ít phần tử nhất**, phải đổi tiêu chí và thuật toán chọn; không được suy rằng “đầu tiên trong các mask tăng” cũng tối ưu theo số lượng phần tử.
+**Enumeration order** makes the algorithm deterministic: it returns the valid subset with the **smallest mask value**, not necessarily the subset with the fewest elements. If you want the **fewest elements**, you must change the selection criterion and algorithm; do not assume “first in increasing mask order” also minimizes element count.
 
-### 5.4. Không cắt tỉa sai khi có số âm
+### 5.4. Do Not Prune Incorrectly When Negative Numbers Exist
 
-Một ý tưởng tưởng hợp lý: “nếu tổng hiện tại đã lớn hơn target, không cần xét thêm phần tử”. Với **mọi số đều không âm**, và ta chỉ còn **thêm phần tử** nên tổng không thể giảm, quy tắc này có thể được dùng an toàn trong tìm kiếm theo thứ tự thích hợp. Nhưng với số âm, nó **sai**.
+A seemingly reasonable idea: “if the current sum already exceeds target, there is no need to consider more elements.” When **all numbers are non-negative** and we only **add elements** so the sum cannot decrease, this rule can be safely used in an appropriate search order. With negative numbers, however, it is **wrong**.
 
-Phản ví dụ:
+Counterexample:
 
 ~~~text
 nums = [6, -5]
 target = 1
 
-Sau khi chọn 6: tổng tạm thời 6 > target 1
-Nếu cắt nhánh ngay: bỏ lỡ tập {6, -5} có tổng 1
+After choosing 6: temporary sum is 6 > target 1
+If we prune immediately: we miss the subset {6, -5} whose sum is 1
 ~~~
 
-Cắt tỉa chỉ hợp lệ khi có **chứng minh rằng không lời giải nào trong nhánh bị loại còn đáp ứng yêu cầu**. Với số âm, muốn loại nhánh cần dùng cận chặt hơn, xét các phần tử chưa chọn và phạm vi tổng có thể đạt được.
+Pruning is only valid when there is a **proof that no solution in the discarded branch can satisfy the requirement**. With negative numbers, discarding branches requires tighter bounds that account for unselected elements and the reachable sum range.
 
-### 5.5. Hướng phát triển từ baseline
+### 5.5. Directions to Improve from the Baseline
 
-Với Subset Sum, có thể cân nhắc:
+For Subset Sum, you can consider:
 
-- **Đệ quy chọn/bỏ:** cùng \(2^n\) khả năng nhưng diễn tả quyết định theo cây.
-- **Backtracking có cắt tỉa:** bỏ nhánh khi chứng minh không thể đạt mục tiêu; đòi hỏi tiền điều kiện.
-- **Quy hoạch động:** lưu các tổng có thể đạt; với **số nguyên không âm** và target không âm, một dạng DP có thời gian \(O(n\cdot (\text{target}+1))\) và bộ nhớ phụ thuộc target.
-- **Meet-in-the-middle:** chia dãy làm hai nửa, liệt kê tổng của mỗi nửa rồi ghép; có thể giảm mũ từ \(2^n\) xuống mức liên quan \(2^{n/2}\) đổi lấy bộ nhớ đáng kể.
+- **Include/exclude recursion:** the same \(2^n\) possibilities, expressed as a decision tree.
+- **Backtracking with pruning:** discard branches when proved unable to reach the target; requires preconditions.
+- **Dynamic programming:** store reachable sums; for **non-negative integers** and a non-negative target, one DP form takes \(O(n\cdot (\text{target}+1))\) time and target-dependent memory.
+- **Meet-in-the-middle:** split the sequence into two halves, enumerate sums for each half, and combine; can reduce the exponential base from \(2^n\) to around \(2^{n/2}\) at the cost of substantial memory.
 
-Cận \(O(n\cdot\text{target})\) của DP là **giả đa thức (pseudo-polynomial)**: nếu target được mã hóa nhị phân thì số bit của target chỉ cỡ \(\log_2(\text{target})\); tuyến tính theo **giá trị target** không đồng nghĩa đa thức theo **độ dài mã hóa đầu vào**.
+The DP bound \(O(n\cdot\text{target})\) is **pseudo-polynomial**: if target is encoded in binary, its bit length is only around \(\log_2(\text{target})\); being linear in the **value of target** is not the same as being polynomial in the **input encoding length**.
 
-## 6. Ví dụ 3 — Thử hoán vị cho một bài toán tối ưu
+## 6. Example 3 — Testing Permutations for an Optimization Problem
 
-### 6.1. Bài toán người du lịch (TSP) cỡ nhỏ
+### 6.1. Small Traveling Salesperson Problem (TSP)
 
-Có n thành phố; xuất phát ở thành phố 0, thăm **mỗi thành phố còn lại đúng một lần**, rồi quay lại 0; hãy tìm chu trình có tổng chi phí thấp nhất. Xét biến thể đơn giản với **đồ thị đầy đủ, vô hướng**, chi phí cạnh là số nguyên không âm, ma trận chi phí đối xứng và đường chéo bằng 0; giả sử \(n\ge2\).
+There are n cities; starting at city 0, visit **each remaining city exactly once**, and return to 0; find a tour with the lowest total cost. Consider a simple variant on a **complete, undirected graph** with non-negative integer edge costs, a symmetric cost matrix, and zeros on the diagonal; assume \(n\ge2\).
 
-Nếu cố định thành phố 0 là điểm đầu và cuối, ta còn **(n−1)! hoán vị** của những thành phố còn lại. Mỗi hoán vị là một lộ trình hợp lệ theo mô hình đồ thị đầy đủ.
+If city 0 is fixed as the start and end point, there remain **(n−1)! permutations** of the other cities. Every permutation forms a valid tour in the complete graph model.
 
 ~~~python
 from itertools import permutations
@@ -290,12 +290,12 @@ from itertools import permutations
 def tsp_bruteforce(
     costs: list[list[int]],
 ) -> tuple[int, tuple[int, ...]]:
-    """Yêu cầu: n >= 2; ma trận n×n, đối xứng, đường chéo 0,
-    chi phí nguyên không âm, mọi cặp thành phố có cạnh.
+    """Requires: n >= 2; n×n symmetric matrix, 0 diagonal,
+    non-negative integer costs, an edge between every pair of cities.
     """
     n = len(costs)
     if n < 2:
-        raise ValueError("Ví dụ này yêu cầu ít nhất 2 thành phố")
+        raise ValueError("This example requires at least 2 cities")
 
     best_cost: int | None = None
     best_tour: tuple[int, ...] | None = None
@@ -327,90 +327,90 @@ assert route[0] == route[-1] == 0
 assert set(route[:-1]) == {0, 1, 2, 3}
 ~~~
 
-**Tại sao tối ưu?** Mỗi chu trình hợp lệ có thể biểu diễn bằng cách cố định điểm đầu 0 và sắp thứ tự các thành phố còn lại; tất cả thứ tự đều được duyệt. Bộ chọn giữ chi phí nhỏ nhất đã nhìn thấy. Vì đã xét hết mọi chu trình hợp lệ theo mô hình, kết quả tối ưu.
+**Why is this optimal?** Every valid tour can be represented by fixing start vertex 0 and ordering the remaining cities; all orderings are traversed. The selector retains the smallest cost seen. Since every valid tour under the model has been examined, the result is optimal.
 
-Chi phí tính tổng một tour là \(O(n)\). Có \((n-1)!\) tour nên cận trên là **\(O(n(n-1)!)\)** phép toán cơ bản, bộ nhớ phụ khoảng **\(O(n)\)** không tính ma trận. Tăng n lên vài đơn vị có thể làm số ứng viên nhân lên rất nhanh. Đây là mốc xác minh tốt cho **n nhỏ**, không phải cách triển khai thích hợp cho dịch vụ định tuyến hàng nghìn điểm.
+Computing one tour’s total cost takes \(O(n)\). With \((n-1)!\) tours, an upper bound is **\(O(n(n-1)!)\)** basic operations and auxiliary memory is around **\(O(n)\)** excluding the matrix. Increasing n by just a few units multiplies the candidate count dramatically. This is a good verification baseline for **small n**, not a suitable implementation for a routing service with thousands of stops.
 
-Với ma trận đối xứng, tour thuận và tour ngược có cùng chi phí; có thể giảm phần lặp bằng quy tắc đối xứng nếu chứng minh cách giảm không bỏ nghiệm. Nếu đổi sang TSP không đối xứng hoặc có cạnh bị cấm, phải điều chỉnh ứng viên và bộ kiểm tra; không thể giữ nguyên mọi lập luận.
+For a symmetric matrix, a forward tour and its reverse have the same cost; you can reduce duplicate work using a symmetry rule if you prove the reduction drops no optimal solution. If switching to asymmetric TSP or graphs with forbidden edges, both candidates and the checker must be adjusted; not all arguments carry over unchanged.
 
-### 6.2. Vì sao cần oracle dù giải tối ưu bằng thuật toán khác?
+### 6.2. Why Is an Oracle Useful Even When Optimizing with Another Algorithm?
 
-Các phương pháp TSP tốt hơn có thể dùng **quy hoạch động trên tập con**, **nhánh-cận**, **heuristic đổi cạnh** hoặc thuật toán xấp xỉ trong những biến thể có điều kiện. Với n nhỏ, nghiệm vét cạn có thể làm mốc để:
+Better TSP approaches may use **dynamic programming over subsets**, **branch-and-bound**, **edge-exchange heuristics**, or approximation algorithms under restricted variants. For small n, the brute-force solution serves as a benchmark to:
 
-- Xác minh thuật toán khác **không báo chi phí nhỏ hơn tối ưu đã xác định** nếu bài toán giống hệt nhau.
-- Phát hiện thuật toán mới trả một route **thiếu đỉnh**, **lặp đỉnh** hoặc **không quay về điểm xuất phát**.
-- Đo **khoảng cách tới tối ưu** cho heuristic, ví dụ \((\text{cost heuristic} - \text{OPT})/\text{OPT}\) khi OPT > 0.
-- Tạo dữ liệu tham chiếu cho kiểm thử hồi quy khi thay đổi cấu trúc dữ liệu hoặc cách tính chi phí.
+- Verify another algorithm **never reports a cost smaller than the known optimum** on the exact same problem.
+- Detect when a new algorithm returns a route that **misses vertices**, **repeats vertices**, or **fails to return to the start**.
+- Measure the **optimality gap** for a heuristic, e.g. \((\text{heuristic cost} - \text{OPT})/\text{OPT}\) when OPT > 0.
+- Generate reference data for regression tests when changing data structures or cost calculations.
 
-Nhưng nếu baseline và thuật toán mới **khác mô hình chi phí**, chẳng hạn một bên dùng khoảng cách đường chim bay còn bên kia dùng thời gian thực tế có tắc đường, thì **không thể so như cùng một bài toán tối ưu**.
+However, if the baseline and the new algorithm use **different cost models**—for example, straight-line distance versus real-world travel time with traffic—they **cannot be compared as the same optimization problem**.
 
-## 7. Hình dạng không gian tìm kiếm và chi phí vét cạn
+## 7. Search Space Shapes and Brute-Force Cost
 
-### 7.1. Đếm ứng viên trước khi code
+### 7.1. Count Candidates Before Coding
 
-Không gian tìm kiếm quyết định mức độ khả thi ban đầu:
+The search space determines initial feasibility:
 
-| Cấu trúc ứng viên | Số lượng thường gặp | Ví dụ |
+| Candidate Structure | Common Count | Example |
 | --- | --- | --- |
-| Một phần tử trong n phần tử | \(n\) | Tìm phần tử thỏa vị từ |
-| Một cặp **khác chỉ số, không xét thứ tự** | \(\binom n2 = n(n-1)/2\) | Two Sum, chọn hai vị trí |
-| Mỗi phần tử chọn hoặc bỏ | \(2^n\) | Subset Sum, chọn tính năng |
-| Chọn đúng k phần tử không xét thứ tự | \(\binom nk\) | Chọn k cảm biến trong n vị trí |
-| Sắp xếp n phần tử phân biệt | \(n!\) | Liệt kê thứ tự công việc |
-| Chuỗi độ dài n trên bảng chữ cái có b ký hiệu | \(b^n\) | Sinh toàn bộ mã dài n |
-| Chọn một trong b nhánh ở mỗi độ sâu d | \(b^d\) | Cây tìm kiếm không có cắt tỉa |
+| One element out of n elements | \(n\) | Find an element satisfying a predicate |
+| One pair with **distinct indices, unordered** | \(\binom n2 = n(n-1)/2\) | Two Sum, choosing two positions |
+| Each element chosen or skipped | \(2^n\) | Subset Sum, feature selection |
+| Choosing exactly k elements, unordered | \(\binom nk\) | Choosing k sensors out of n locations |
+| Ordering n distinct elements | \(n!\) | Enumerating task execution orders |
+| String of length n over an alphabet of b symbols | \(b^n\) | Generating all codes of length n |
+| Choosing one of b branches at each depth d | \(b^d\) | Search tree without pruning |
 
-Tổng thời gian không đơn giản là số ứng viên: nếu có \(N\) ứng viên, mỗi ứng viên phải tạo và kiểm tra mất \(C(n)\), tổng chi phí có thể là **\(O(N\cdot C(n))\)**. Đối với vòng lặp sinh lười (generator), bộ nhớ có thể nhỏ hơn nhiều so với việc **lưu tất cả N ứng viên**.
+Total runtime is not simply the candidate count: if there are \(N\) candidates and each takes \(C(n)\) to generate and check, total cost can be **\(O(N\cdot C(n))\)**. With lazy iteration (generators), memory can be much smaller than **storing all N candidates**.
 
-### 7.2. Cảm nhận tốc độ tăng
+### 7.2. Feeling the Growth Rate
 
 | n | \(n(n-1)/2\) | \(2^n\) | \(n!\) |
 | ---: | ---: | ---: | ---: |
 | 5 | 10 | 32 | 120 |
-| 10 | 45 | 1.024 | 3.628.800 |
-| 20 | 190 | 1.048.576 | 2.432.902.008.176.640.000 |
-| 30 | 435 | 1.073.741.824 | ≈ 2,65 × 10^32 |
+| 10 | 45 | 1,024 | 3,628,800 |
+| 20 | 190 | 1,048,576 | 2,432,902,008,176,640,000 |
+| 30 | 435 | 1,073,741,824 | ≈ 2.65 × 10^32 |
 
-Các số trên là **đếm ứng viên**, chưa phải giây hoặc dung lượng thực tế. Mỗi ứng viên còn có chi phí kiểm tra; Python có chi phí khởi tạo đối tượng và gọi hàm khác C++; việc đọc đĩa, gọi mạng hay truy vấn cơ sở dữ liệu còn có độ trễ lớn hơn nhiều.
+The numbers above are **candidate counts**, not actual seconds or memory size. Each candidate also incurs checking cost; Python has object creation and function call overhead different from C++; disk reads, network calls, or database queries carry far higher latency.
 
-### 7.3. Vì sao một phép đo ngắn không chứng minh Big-O?
+### 7.3. Why a Short Measurement Does Not Prove Big-O
 
-Nếu code mất 2 ms với n = 10 và 4 ms với n = 20, chưa đủ để kết luận nó tuyến tính: kích thước quá nhỏ, thời gian khởi động, cache, bộ lập lịch và dữ liệu đầu vào có thể chi phối kết quả. **Độ phức tạp tiệm cận** là một lập luận về số bước khi n tăng dưới mô hình tính toán; **benchmark** đo hệ quả vận hành trên máy và dữ liệu cụ thể.
+If code takes 2 ms for n = 10 and 4 ms for n = 20, that is not enough to conclude it is linear: sizes are too small, and startup time, caches, OS scheduling, and input data can dominate the measurement. **Asymptotic complexity** is a mathematical argument about step counts as n grows under a computational model; a **benchmark** measures execution behavior on a specific machine and dataset.
 
-Hai loại bằng chứng bổ sung cho nhau: **chứng minh** giúp dự đoán giới hạn tăng trưởng; **đo đạc** giúp biết chương trình thực tế có đạt yêu cầu độ trễ/bộ nhớ trong môi trường sử dụng không.
+Both types of evidence complement each other: **proofs** predict growth bounds; **measurements** tell whether the actual program meets latency/memory requirements in its target environment.
 
-## 8. Từ vét cạn đến backtracking, branch-and-bound và quy hoạch động
+## 8. From Brute Force to Backtracking, Branch-and-Bound, and Dynamic Programming
 
-### 8.1. Cây quyết định thay cho danh sách ứng viên
+### 8.1. Decision Tree Instead of a Candidate List
 
-Một lời giải vét cạn có thể sinh ứng viên bằng cách đi qua một **cây lựa chọn**. Với Subset Sum, ở độ sâu i ta quyết định **lấy** hoặc **không lấy** phần tử i:
+A brute-force solution can generate candidates by traversing a **choice tree**. For Subset Sum, at depth i we decide to **take** or **skip** element i:
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu: chưa xét phần tử"] --> B["Lấy phần tử 0"]
-    A --> C["Bỏ phần tử 0"]
-    B --> D["Lấy phần tử 1"]
-    B --> E["Bỏ phần tử 1"]
-    C --> F["Lấy phần tử 1"]
-    C --> G["Bỏ phần tử 1"]
-    D --> H["... tiếp tục tới lá"]
+    A["Start: no elements considered"] --> B["Take element 0"]
+    A --> C["Skip element 0"]
+    B --> D["Take element 1"]
+    B --> E["Skip element 1"]
+    C --> F["Take element 1"]
+    C --> G["Skip element 1"]
+    D --> H["... continue to leaves"]
     E --> H
     F --> H
     G --> H
 ~~~
 
-Nếu đi hết cây mà không loại nhánh, ta vẫn xét mọi lựa chọn, tương đương liệt kê \(2^n\) tập con. Tuy nhiên, biểu diễn dạng cây cho phép dừng sớm một nhánh nếu có **chứng minh về các lời giải còn lại trong nhánh ấy**.
+If we traverse the entire tree without discarding branches, we still examine all choices, equivalent to enumerating \(2^n\) subsets. However, the tree representation allows stopping a branch early if we have a **proof about all remaining solutions in that branch**.
 
-### 8.2. Cắt tỉa không làm mất lời giải
+### 8.2. Pruning Without Losing Solutions
 
-Ví dụ với **toàn bộ phần tử không âm** và `target >= 0`, nếu tổng đã chọn vượt target thì thêm phần tử không thể làm tổng giảm. Ta có thể cắt nhánh:
+For example, with **all elements non-negative** and `target >= 0`, if the selected sum already exceeds target, adding more elements cannot reduce the sum. We can prune the branch:
 
 ~~~python
 def subset_sum_nonnegative(
     nums: list[int], target: int
 ) -> list[int] | None:
     if target < 0 or any(x < 0 for x in nums):
-        raise ValueError("Chỉ nhận số nguyên không âm và target >= 0")
+        raise ValueError("Only accepts non-negative integers and target >= 0")
 
     selected: list[int] = []
 
@@ -420,14 +420,14 @@ def subset_sum_nonnegative(
         if i == len(nums) or total > target:
             return None
 
-        # Nhánh chọn nums[i].
+        # Branch choosing nums[i].
         selected.append(i)
         result = dfs(i + 1, total + nums[i])
         selected.pop()
         if result is not None:
             return result
 
-        # Nhánh bỏ nums[i].
+        # Branch skipping nums[i].
         return dfs(i + 1, total)
 
     return dfs(0, 0)
@@ -438,103 +438,103 @@ assert subset_sum_nonnegative([4, 6, 9], 7) is None
 assert subset_sum_nonnegative([], 0) == []
 ~~~
 
-Điều kiện `total > target` là **cắt tỉa hợp lệ nhờ miền số không âm**. Nếu bỏ kiểm tra tiền điều kiện và dùng cùng mã với số âm, lời giải có thể bị bỏ sót. Với một số đầu vào, pruning làm giảm rất nhiều nhánh; nhưng trường hợp xấu nhất vẫn có thể tăng theo hàm mũ.
+The condition `total > target` is **valid pruning thanks to the non-negative domain**. If you remove the precondition check and run the same code with negative numbers, valid solutions can be missed. For some inputs, pruning cuts away many branches; yet the worst case can still grow exponentially.
 
-Hàm trả về một nhân chứng hợp lệ, không cam kết trùng tập chỉ số với baseline theo thứ tự bitmask. Khi đối chiếu hai hàm, cần so **có nghiệm hay không** và **kiểm tra tổng của nhân chứng**, chứ không nhất thiết so trực tiếp danh sách chỉ số.
+The function returns a valid witness and does not guarantee matching the exact index list of the bitmask baseline. When cross-checking the two functions, compare **whether a solution exists** and **verify the witness sum**, rather than necessarily comparing index lists directly.
 
-### 8.3. Nhánh-cận cho bài toán tối ưu
+### 8.3. Branch-and-Bound for Optimization Problems
 
-Trong **branch-and-bound**, ta giữ chi phí của nghiệm khả thi tốt nhất đã tìm được (*incumbent*), rồi tính **cận dưới** cho chi phí nhỏ nhất mà một nhánh có thể đạt. Với bài toán **cực tiểu**, nếu:
+In **branch-and-bound**, we maintain the cost of the best feasible solution found so far (*incumbent*) and compute a **lower bound** on the smallest cost a branch could possibly achieve. For a **minimization** problem, if:
 
 \[
-\operatorname{lowerBound}(\text{nhánh})
+\operatorname{lowerBound}(\text{branch})
 \ge \operatorname{cost}(\text{best}),
 \]
 
-thì nhánh **không thể tạo nghiệm có chi phí nhỏ hơn** best, nên có thể bỏ nếu chỉ cần **giá trị tối ưu và một nghiệm bất kỳ**. Nếu bài toán còn yêu cầu **phá hòa theo quy tắc thứ tự**, việc bỏ nhánh có khả năng cho nghiệm **bằng chi phí nhưng ưu tiên cao hơn** phải được xét riêng.
+then the branch **cannot produce a solution with strictly smaller cost** than best, so it can be pruned if you only need the **optimal value and any optimal solution**. If the problem also specifies a **tie-breaking order**, pruning a branch that could achieve **equal cost with higher priority** must be analyzed separately.
 
-Ví dụ TSP với **trọng số cạnh không âm**: chi phí của các cạnh đã đi là một cận dưới đơn giản cho chi phí cuối cùng, vì những cạnh chưa đi không thể làm chi phí giảm. Một cận dưới mạnh hơn có thể tính thêm chi phí tối thiểu bắt buộc của các đoạn chưa đi, miễn được chứng minh không lớn hơn chi phí hoàn tất khả thi tốt nhất từ nhánh.
+For TSP with **non-negative edge weights**: the cost of the edges already traversed is a simple lower bound on the final cost, because untraversed edges cannot decrease the cost. A stronger lower bound can include the minimum required cost of untraversed segments, provided it is proved never to exceed the best feasible completion cost from that branch.
 
-**Không dùng một giá trị dự đoán tùy ý làm cận toán học.** Nếu “cận dưới” thực ra có thể **lớn hơn** chi phí hoàn tất tốt nhất, thuật toán sẽ cắt mất nghiệm tối ưu.
+**Do not use an arbitrary heuristic estimate as a mathematical bound.** If the “lower bound” can actually be **larger** than the best completion cost, the algorithm will prune away the optimal solution.
 
-### 8.4. Quy hoạch động: không tính lại cùng trạng thái
+### 8.4. Dynamic Programming: Never Recompute the Same State
 
-Vét cạn theo cây có thể giải đi giải lại **những bài toán con tương đương**. Ví dụ trong Subset Sum, trạng thái \((i,\text{remaining})\) biểu diễn “từ phần tử thứ i trở đi, còn cần đạt tổng bao nhiêu?”. Nếu nhiều đường đi tới cùng trạng thái, có thể **ghi nhớ (memoization)** kết quả thay vì tính lại.
+Tree-based brute force may repeatedly solve **equivalent subproblems**. For instance, in Subset Sum, the state \((i,\text{remaining})\) represents “from element i onward, what remaining sum must be reached?”. If multiple paths arrive at the same state, we can **memoize** the result instead of recomputing it.
 
-Quy hoạch động cần xác định đúng **thông tin trạng thái đủ**: hai đường đi chỉ có thể dùng chung kết quả nếu chúng có cùng bài toán tiếp diễn theo đặc tả. Bỏ sót một biến có ảnh hưởng đến tương lai có thể khiến bảng ghi nhớ trả kết quả sai, dù chương trình rất nhanh.
+Dynamic programming requires identifying **sufficient state information**: two paths can only share a result if they face the exact same continuation subproblem under the specification. Omitting a variable that affects future choices can cause the memo table to return wrong results, even if the program runs very fast.
 
-### 8.5. Không nhầm các chiến lược
+### 8.5. Do Not Confuse the Strategies
 
-| Chiến lược | Khác biệt chính | Có giữ tính tối ưu/đầy đủ không? |
+| Strategy | Main Difference | Preserves Optimality / Completeness? |
 | --- | --- | --- |
-| Vét cạn đầy đủ | Duyệt hết ứng viên cần xét | Có, nếu bộ sinh và phép kiểm tra đúng |
-| Backtracking | Tạo ứng viên theo nhánh, quay lui | Có thể có, nếu không loại nhánh hợp lệ |
-| Branch-and-bound | Cắt nhánh dựa trên cận chứng minh được | Có thể giữ tối ưu nếu cận đúng |
-| Quy hoạch động | Gộp các trạng thái con trùng nhau | Có nếu trạng thái và truy hồi đúng |
-| Greedy | Chọn quyết định cục bộ theo quy tắc | Chỉ tối ưu trong những bài toán có chứng minh thích hợp |
-| Heuristic | Tìm phương án tốt trong ngân sách | Không mặc nhiên có bảo đảm tối ưu |
-| Random search | Thử các phương án ngẫu nhiên | Không đầy đủ nếu không kiểm tra hết không gian |
+| Full brute force | Examines all relevant candidates | Yes, if generator and checker are correct |
+| Backtracking | Builds candidates branch by branch, undoing choices | Can preserve them if no valid branch is pruned |
+| Branch-and-bound | Prunes branches using provable bounds | Preserves optimality if the bound is valid |
+| Dynamic programming | Merges identical subproblem states | Yes, if states and recurrence are correct |
+| Greedy | Makes local decisions by a rule | Optimal only for problems with an appropriate proof |
+| Heuristic | Finds a good candidate within a budget | No default optimality guarantee |
+| Random search | Samples candidates randomly | Not complete unless the entire space is covered |
 
-Điểm chung của quá trình cải tiến là **loại bớt phép thử không cần thiết**. Mỗi phép loại bỏ cần có lý do: dùng cận, dùng cấu trúc dữ liệu, ghi nhớ trạng thái hoặc khai thác tính chất toán học; nếu không có lý do, việc “tối ưu” có thể đánh đổi âm thầm tính đúng.
+The common thread of optimization is **eliminating unnecessary trials**. Every elimination needs a justification: a bound, a data structure, state memoization, or a mathematical property; without justification, “optimizing” can silently trade away correctness.
 
-## 9. Baseline, reference implementation và oracle kiểm thử
+## 9. Baseline, Reference Implementation, and Test Oracle
 
-### 9.1. Ba vai trò không hoàn toàn trùng nhau
+### 9.1. Three Roles That Do Not Fully Overlap
 
-**Baseline hiệu năng** là phương pháp làm mốc về thời gian, bộ nhớ hoặc chất lượng. **Reference implementation** là hiện thực được xem là tuân thủ đặc tả và thường ưu tiên tính rõ ràng. **Test oracle** là cơ chế quyết định **kết quả mong đợi/điều kiện đúng** cho một ca kiểm thử.
+A **performance baseline** is a method serving as a benchmark for runtime, memory, or solution quality. A **reference implementation** is an implementation considered compliant with the specification, usually prioritizing clarity. A **test oracle** is the mechanism that determines the **expected output / correctness condition** for a test case.
 
-Một thuật toán vét cạn đã được kiểm chứng có thể vừa là baseline vừa là oracle trên đầu vào nhỏ. Nhưng ba khái niệm không luôn đồng nhất:
+A verified brute-force algorithm can serve as both baseline and oracle on small inputs. Yet the three concepts are not always identical:
 
-| Đối tượng | Mục đích | Ví dụ |
+| Role | Purpose | Example |
 | --- | --- | --- |
-| Baseline hiệu năng | Đo một phiên bản mới có nhanh hơn không | Tìm tuyến tính so với tra cứu băm |
-| Baseline chất lượng | Đo cải thiện theo thước đo chất lượng | Greedy ban đầu so với heuristic mới |
-| Reference chính xác | Giữ cách giải dễ hiểu theo đặc tả | Two Sum hai vòng lặp |
-| Oracle độc lập | Kiểm tra đáp án của một ca thử | Kết quả tính tay, chứng minh, nghiệm vét cạn cỡ nhỏ |
-| Bộ kiểm tra nhân chứng | Xác nhận **đầu ra hợp lệ** | Kiểm tra tập chỉ số và tổng bằng target |
+| Performance baseline | Measure whether a new version is faster | Linear search vs. hash lookup |
+| Quality baseline | Measure improvement on a quality metric | Initial greedy vs. new heuristic |
+| Correctness reference | Keep an easy-to-follow solution matching the spec | Two-loop Two Sum |
+| Independent oracle | Verify a test case's answer | Hand calculation, proof, small brute-force solution |
+| Witness checker | Confirm **output validity** | Verify index set and sum equal target |
 
-Một bộ kiểm tra nhân chứng chỉ có thể nói **đáp án trả về đúng loại/hợp lệ**, không chứng minh rằng **không còn đáp án tốt hơn** hoặc **không tồn tại đáp án** nếu thuật toán báo `None`. Đó là lý do nghiệm vét cạn chính xác hữu ích trên dữ liệu nhỏ.
+A witness checker can only tell whether **a returned answer has the right type and is valid**; it does not prove that **no better answer exists** or that **no answer exists** when the algorithm returns `None`. That is why an exact brute-force solution is valuable on small inputs.
 
-### 9.2. Baseline cũng phải được kiểm tra
+### 9.2. The Baseline Must Also Be Tested
 
-Chỉ vì code ngắn không có nghĩa nó không lỗi. Các nguồn sai điển hình:
+Short code does not mean bug-free code. Typical bug sources:
 
-- Quên xét tập rỗng, phần tử đầu/cuối, hoặc trường hợp một phần tử.
-- Nhầm `i != j` với `a[i] != a[j]`.
-- Không kiểm tra tất cả cạnh/điều kiện cứng khi đánh giá ứng viên.
-- Khởi tạo `best = 0` sai khi chi phí có thể âm hoặc chưa có nghiệm.
-- Gộp hai nghiệm có thứ tự khác nhau theo một quy tắc không hợp lệ.
-- Dùng `if result:` và đánh đồng `[]` với không có nghiệm.
-- Tính sai hàm mục tiêu, đặc biệt khi có điểm quay về trong tour.
-- Tạo ứng viên từ dữ liệu bị biến đổi trong quá trình duyệt mà không có chủ ý.
+- Forgetting the empty set, first/last elements, or single-element inputs.
+- Confusing `i != j` with `a[i] != a[j]`.
+- Failing to check all edges or hard constraints when evaluating a candidate.
+- Wrongly initializing `best = 0` when costs can be negative or no solution has been found yet.
+- Merging two solutions with different ordering under an invalid rule.
+- Using `if result:` and mistaking `[]` for “no solution.”
+- Miscalculating the objective function, especially the return leg of a tour.
+- Generating candidates from data unintentionally mutated during iteration.
 
-Một mốc tham chiếu mạnh cần có **đặc tả độc lập**, **bằng chứng tính đúng** và **kiểm thử biên**. Nếu baseline và thuật toán mới dùng cùng một hàm tính chi phí bị lỗi, so sánh khớp nhau vẫn có thể là **cùng sai**.
+A strong reference requires an **independent specification**, **correctness reasoning**, and **boundary tests**. If the baseline and the new algorithm share the same buggy cost helper, matching outputs can still be **equally wrong**.
 
-### 9.3. Khác biệt giữa đúng ngữ nghĩa và bằng nhau từng byte
+### 9.3. Semantic Correctness vs. Byte-for-Byte Equality
 
-Nếu bài toán chỉ yêu cầu **bất kỳ** đường đi ngắn nhất nào, hai đáp án có thể đi qua các đỉnh khác nhau nhưng có cùng tổng chi phí tối ưu. So sánh hai mảng đỉnh bằng phép `==` sẽ báo khác dù cả hai đúng.
+If a problem only requires **any** shortest path, two valid answers may visit different vertices while having the same optimal total cost. Comparing two vertex lists with `==` will report a mismatch even though both are right.
 
-Với bài toán có nhiều nghiệm, nên kiểm tra:
+For problems with multiple valid solutions, check:
 
-1. Nghiệm có **đúng miền giá trị và cấu trúc** không?
-2. Các **ràng buộc khả thi** có được thỏa không?
-3. Chi phí có bằng **OPT của oracle** không, nếu yêu cầu tối ưu?
-4. Nếu có quy tắc ưu tiên giữa các nghiệm cùng tốt, nó có được tuân thủ không?
+1. Does the solution have the **valid domain and structure**?
+2. Are all **feasibility constraints** satisfied?
+3. Does the cost equal the **oracle's OPT**, if optimality is required?
+4. If a tie-breaking priority rule exists among equally good solutions, is it respected?
 
-Với Two Sum mục 4, vì hợp đồng quy định cặp nhỏ nhất theo thứ tự từ điển, có thể so trực tiếp hai tuple. Nhưng khi đổi hợp đồng thành “bất kỳ cặp nào”, phép so trực tiếp không còn là tiêu chí thích hợp.
+For Two Sum in Section 4, because the contract specifies the lexicographically smallest pair, you can compare two tuples directly. But when changing the contract to “any valid pair,” direct equality is no longer the appropriate criterion.
 
-## 10. Differential testing: dùng baseline kiểm tra thuật toán nhanh
+## 10. Differential Testing: Using a Baseline to Verify a Fast Algorithm
 
-### 10.1. Kiểm thử đối chiếu là gì?
+### 10.1. What Is Differential Testing?
 
-**Differential testing** chạy nhiều hiện thực của **cùng đặc tả** trên cùng đầu vào và tìm sự khác biệt trong kết quả hoặc hành vi. Giả định là một hiện thực đơn giản đã được kiểm tra kỹ và được dùng làm **mốc**; khác biệt là dấu hiệu cần phân tích.
+**Differential testing** runs multiple implementations of the **same specification** on identical inputs and looks for discrepancies in results or behavior. The assumption is that one simple implementation has been thoroughly vetted and serves as the **reference**; any difference signals something to investigate.
 
-Với Two Sum đã đặc tả kết quả duy nhất theo thứ tự từ điển:
+For Two Sum specified with a unique lexicographically smallest output:
 
 ~~~python
 from itertools import product
 
-for n in range(6):  # Độ dài từ 0 đến 5.
+for n in range(6):  # Lengths from 0 to 5.
     for values in product(range(-2, 3), repeat=n):
         data = list(values)
         for target in range(-4, 5):
@@ -543,24 +543,24 @@ for n in range(6):  # Độ dài từ 0 đến 5.
             assert actual == expected, (data, target, expected, actual)
 ~~~
 
-Đoạn trên kiểm tra **toàn bộ** danh sách có độ dài 0–5 trên miền giá trị \(-2,-1,0,1,2\), cùng các target trong \([-4,4]\). Số danh sách là:
+The snippet tests **all** lists of length 0–5 over the value domain \(-2,-1,0,1,2\), along with targets in \([-4,4]\). The number of lists is:
 
 \[
 \sum_{n=0}^{5}5^n = 3906,
 \]
 
-và số trường hợp có tính target là \(3906\times 9=35\,154\). Đây là **kiểm thử toàn bộ một miền hữu hạn nhỏ**, không phải chứng minh bằng thực nghiệm cho mọi danh sách số nguyên có độ dài bất kỳ.
+and the total test cases including target is \(3906\times 9=35\,154\). This is **exhaustive testing of a small finite domain**, not an empirical proof for all integer lists of arbitrary length.
 
-### 10.2. Kiểm tra thêm điều kiện độc lập
+### 10.2. Add Independent Condition Checks
 
-Nếu chỉ đối chiếu hai hàm có cùng lỗi, kiểm thử vẫn có thể PASS. Nên bổ sung một **bộ kiểm tra nhân chứng** không dựa vào cách cài đặt của hai thuật toán:
+If you only cross-check two functions that share the same bug, tests will still pass. Add a **witness checker** independent of how either algorithm is implemented:
 
 ~~~python
 def valid_two_sum_answer(
     a: list[int], target: int, answer: tuple[int, int] | None
 ) -> bool:
     if answer is None:
-        return True  # Chỉ kiểm tra cú pháp; chưa chứng minh không có cặp.
+        return True  # Syntax check only; does not prove no pair exists.
 
     if not isinstance(answer, tuple) or len(answer) != 2:
         return False
@@ -581,25 +581,25 @@ assert valid_two_sum_answer(sample, 6, answer)
 assert answer == two_sum_brute(sample, 6)
 ~~~
 
-Hàm `valid_two_sum_answer` **cố ý không** kết luận `None` là đúng: khi không có nhân chứng, chỉ việc vét cạn hoặc một chứng minh không tồn tại nghiệm mới đủ xác nhận. Nó cũng không kiểm tra quy tắc **cặp nhỏ nhất**; điều ấy đang được so với reference. Đừng đưa một chức năng vượt khả năng vào tên hoặc mô tả của oracle.
+`valid_two_sum_answer` **deliberately does not** conclude `None` is correct: when no witness is returned, only exhaustive search or a non-existence proof confirms it. Nor does it check the **smallest pair** rule; that is compared against the reference. Do not claim capabilities beyond what an oracle actually checks in its name or description.
 
-### 10.3. Khi kết quả khác nhau thì làm gì?
+### 10.3. What to Do When Outputs Differ
 
-Một sự khác nhau có thể do:
+A discrepancy can be caused by:
 
-1. **Hai thuật toán có lỗi** ở một trong các nhánh.
-2. **Đặc tả chưa rõ**: một hàm trả nghiệm đầu tiên, một hàm trả nghiệm ít phần tử nhất.
-3. **Đầu vào không hợp lệ** hoặc chưa được chuẩn hóa kiểu/giá trị.
-4. **Khác cách xử lý ngoại lệ**, `None`, overflow, Unicode hoặc số dấu phẩy động.
-5. **Cùng ngữ nghĩa nhưng khác biểu diễn**: thứ tự phần tử, chuỗi JSON hoặc tên đỉnh có thể khác.
+1. **A bug in one of the branches** of either algorithm.
+2. **An underspecified contract**: one function returns the first solution found, another returns the fewest elements.
+3. **Invalid input** or unnormalized types/values.
+4. **Different handling of exceptions**, `None`, overflow, Unicode, or floating-point numbers.
+5. **Same semantics but different representation**: element ordering, JSON string, or vertex naming may differ.
 
-Hãy lưu **đầu vào nhỏ nhất gây khác biệt** cùng phiên bản code, rồi kiểm tra bằng lập luận độc lập. Không nên “sửa để hai hàm in cùng chuỗi” trước khi xác định biểu thức nào thực sự đúng.
+Save the **minimal failing input** along with the code version, then verify by independent reasoning. Do not “patch one function to print the same string” before determining which behavior is actually right.
 
-## 11. Kiểm thử thuộc tính và kiểm thử biến hình khi oracle đắt
+## 11. Property-Based and Metamorphic Testing When Oracles Are Expensive
 
-### 11.1. Tính chất của đầu ra có thể kiểm tra rẻ hơn tìm đầu ra
+### 11.1. Output Properties Can Be Cheaper to Check Than Finding an Output
 
-Với một nhân chứng Subset Sum `indices`, có thể kiểm tra:
+For a Subset Sum witness `indices`, you can verify:
 
 ~~~python
 def valid_subset_witness(
@@ -620,23 +620,23 @@ assert result is not None
 assert valid_subset_witness(nums, 1, result)
 ~~~
 
-Kiểm tra **nghiệm đã cho** thường rẻ hơn **tìm một nghiệm**. Tuy nhiên:
+Checking a **given solution** is usually cheaper than **finding a solution**. However:
 
-- Nếu hàm trả `None`, kiểm tra nhân chứng không chứng minh được “không có nghiệm”.
-- Với bài toán tối ưu, kiểm tra “nghiệm hợp lệ” chưa chứng minh “nghiệm tối ưu”.
-- Có những bài toán khó cả việc xác minh hoặc tính mục tiêu; không nên mặc định mọi bài toán đều có một oracle rẻ.
+- If the function returns `None`, a witness checker does not prove “no solution exists.”
+- For optimization problems, checking “valid solution” does not prove “optimal solution.”
+- Some problems make even verification or objective evaluation hard; do not assume every problem has a cheap oracle.
 
-Vì vậy cần phân tầng: **kiểm tra định dạng → kiểm tra ràng buộc → kiểm tra chất lượng → kiểm tra tính tối ưu** nếu có cơ sở.
+Therefore, layer your checks: **format check → constraint check → quality check → optimality check** where grounded.
 
-### 11.2. Metamorphic testing: biến đổi đầu vào mà vẫn biết quan hệ kết quả
+### 11.2. Metamorphic Testing: Transforming Inputs While Knowing Output Relations
 
-Khi không có oracle để biết đáp án cụ thể, ta có thể biết một số **quan hệ giữa các lần chạy**. Đây là kiểm thử **biến hình (metamorphic testing)**.
+When no oracle gives the concrete answer, you may still know **relations across runs**. This is **metamorphic testing**.
 
-Với Two Sum trên các số nguyên và quy tắc trả cặp chỉ số nhỏ nhất:
+For Two Sum over integers with the smallest-index-pair rule:
 
-- Nếu cộng cùng hằng số c vào **mọi phần tử** và cộng **2c** vào target, các cặp chỉ số hợp lệ không thay đổi.
-- Nếu đổi dấu mọi phần tử và target, các cặp chỉ số hợp lệ không thay đổi.
-- Nếu chỉ hoán vị phần tử, tính **tồn tại nghiệm** được giữ, nhưng **cặp chỉ số trả về có thể đổi** do vị trí thay đổi.
+- Adding the same constant c to **every element** and adding **2c** to target leaves the valid index pairs unchanged.
+- Negating every element and target leaves the valid index pairs unchanged.
+- Permuting elements preserves **solution existence**, though the **returned index pair may change** because positions shifted.
 
 ~~~python
 a = [-3, 1, 7, 5, 9]
@@ -652,13 +652,13 @@ negated = [-x for x in a]
 assert two_sum_brute(negated, -target) == original
 ~~~
 
-Những quan hệ này có **cơ sở toán học**: \((a_i+c)+(a_j+c)=a_i+a_j+2c\), nên cặp thỏa target cũ khi và chỉ khi nó thỏa target mới đã dịch. Do đó toàn bộ tập cặp hợp lệ giữ nguyên, bao gồm cặp nhỏ nhất.
+These relations have a **mathematical basis**: \((a_i+c)+(a_j+c)=a_i+a_j+2c\), so a pair matches the old target if and only if it matches the shifted target. Hence the entire set of valid pairs remains identical, including the smallest pair.
 
-Không nên tự nghĩ ra một quan hệ biến hình chỉ vì trông hợp lý. Chẳng hạn **thêm một phần tử mới** có thể tạo cặp hợp lệ với chỉ số i sớm hơn cặp cũ; khi có quy tắc thứ tự từ điển, kết quả có thể đổi.
+Do not invent a metamorphic relation just because it sounds plausible. For example, **adding a new element** might create a valid pair with an earlier index i than the old pair; under lexicographical ordering, the output can change.
 
-### 11.3. Dữ liệu kiểm thử ngẫu nhiên và giới hạn của nó
+### 11.3. Randomized Test Data and Its Limits
 
-Sau khi đã vét cạn được miền nhỏ, có thể sinh nhiều đầu vào có seed cố định để mở rộng phạm vi, ví dụ:
+After exhaustively testing small domains, you can generate many inputs with a fixed seed to broaden coverage, for example:
 
 ~~~python
 import random
@@ -672,47 +672,47 @@ for _ in range(1000):
     assert two_sum_hash(data, target) == two_sum_brute(data, target)
 ~~~
 
-**Seed giúp tái lập**, không biến 1.000 lần thử thành chứng minh cho mọi n và mọi giá trị. Cũng cần chủ động thử:
+**A seed enables reproducibility**, not a proof for all n and all values. Also intentionally test:
 
 - n = 0, 1, 2.
-- Dữ liệu có nhiều phần tử trùng nhau.
-- Không có lời giải, có đúng một lời giải, có nhiều lời giải.
-- Số âm, 0, số dương, giá trị rất lớn trong miền cho phép.
-- Đầu vào đã sắp xếp, đảo thứ tự, toàn một giá trị, hoặc đối kháng với giả định tối ưu.
+- Data with many duplicate values.
+- No solution, exactly one solution, and multiple solutions.
+- Negative numbers, 0, positive numbers, and extreme values in the allowed domain.
+- Sorted inputs, reverse-sorted inputs, constant arrays, or inputs adversarial to optimization assumptions.
 
-Nếu phát hiện lỗi, hãy **rút gọn phản ví dụ**: bỏ phần tử không cần thiết, giảm độ lớn số, giảm n hoặc giữ lại điều kiện kích hoạt lỗi. Một phản ví dụ ngắn như `[3,3]` thường giải thích bug dùng trùng chỉ số tốt hơn một danh sách 10.000 phần tử.
+If a bug is found, **shrink the counterexample**: drop unnecessary elements, reduce magnitudes, reduce n, or isolate the bug trigger. A tiny counterexample like `[3,3]` usually explains a duplicate-index bug far better than a 10,000-element list.
 
-### 11.4. Vì sao tính độc lập của oracle quan trọng?
+### 11.4. Why Oracle Independence Matters
 
-Hai thuật toán có thể dùng **cùng bộ lọc ứng viên sai**. Nếu cả hai bỏ qua tập rỗng hoặc đều hiểu nhầm “phải chọn ít nhất hai chỉ số”, kết quả có thể khớp hoàn toàn nhưng trái đặc tả.
+Two algorithms can share the **same flawed candidate filter**. If both skip the empty set or both misinterpret “must pick at least two indices,” their outputs may agree completely while violating the specification.
 
-Để giảm nguy cơ “cùng sai”, nên phối hợp:
+To reduce the risk of “failing together,” combine:
 
-1. Chứng minh bằng các bất biến/phân tích tổ hợp.
-2. Ca kiểm thử tính tay có đáp án biết trước.
-3. Bộ kiểm tra nhân chứng viết từ định nghĩa bài toán.
-4. Baseline có cấu trúc triển khai khác thuật toán tối ưu.
-5. Kiểm thử biến hình có quan hệ toán học độc lập.
-6. Kiểm thử tích hợp tại ranh giới kiểu dữ liệu, I/O và trạng thái.
+1. Proofs using invariants or combinatorial analysis.
+2. Hand-calculated test cases with known answers.
+3. Witness checkers written directly from the problem definition.
+4. A baseline with an implementation structure different from the optimized algorithm.
+5. Metamorphic testing with independent mathematical relations.
+6. Integration tests at data-type, I/O, and state boundaries.
 
-Không có một hình thức kiểm thử đơn lẻ nào thay thế hoàn toàn phần còn lại.
+No single form of testing replaces the others.
 
-## 12. Benchmark công bằng: so nhanh/chậm như thế nào?
+## 12. Fair Benchmarking: How to Compare Speed Properly
 
-### 12.1. Phân biệt correctness test và performance test
+### 12.1. Distinguish Correctness Tests from Performance Tests
 
-**Correctness test** hỏi thuật toán có trả kết quả đúng trong điều kiện đã định hay không. **Performance test** hỏi mất bao lâu, bao nhiêu bộ nhớ, I/O, hoặc CPU trên một máy và dữ liệu cụ thể. Chạy nhanh không làm một thuật toán sai trở thành đúng.
+A **correctness test** asks whether the algorithm returns the right result under specified conditions. A **performance test** asks how much time, memory, I/O, or CPU it takes on a specific machine and dataset. Running fast does not make a wrong algorithm right.
 
-Để benchmark hợp lệ:
+For valid benchmarks:
 
-- Cùng **ngữ nghĩa bài toán** và đầu vào, chỉ so những giải pháp đã có căn cứ đúng.
-- Tách **thời gian tạo dữ liệu**, **thời gian giải** và **thời gian in kết quả** nếu mục tiêu là đo thuật toán.
-- Dùng nhiều n và nhiều dạng dữ liệu; với vét cạn có dừng sớm, cần có cả trường hợp **dễ**, **xấu** và **đại diện**.
-- Lặp lại nhiều lần, xem **trung vị**, phân bố và sai lệch; không chỉ chọn một số đẹp nhất.
-- Ghi phiên bản môi trường, cấu hình, kích thước dữ liệu, seed và cách chạy.
-- Đo **bộ nhớ đỉnh** khi có cấu trúc băm, bảng DP hoặc lưu nhiều ứng viên; không chỉ so thời gian.
+- Keep the **problem semantics** and inputs identical, comparing only solutions with grounded correctness.
+- Separate **data generation time**, **solving time**, and **output formatting time** if measuring the algorithm.
+- Use multiple values of n and varied input shapes; for brute force with early exit, include **easy**, **worst-case**, and **representative** cases.
+- Repeat multiple times and inspect the **median**, distribution, and variance; never cherry-pick the single best number.
+- Record environment versions, configuration, dataset sizes, seeds, and execution commands.
+- Measure **peak memory** when using hash tables, DP tables, or storing many candidates; do not compare runtime alone.
 
-Một ví dụ dùng `time.perf_counter` và `statistics.median` trong Python:
+An example using `time.perf_counter` and `statistics.median` in Python:
 
 ~~~python
 from statistics import median
@@ -721,10 +721,10 @@ from time import perf_counter
 
 def median_seconds(operation, repeats: int = 7) -> float:
     if repeats < 1:
-        raise ValueError("repeats phải dương")
+        raise ValueError("repeats must be positive")
     times: list[float] = []
 
-    # Warm-up ở cùng ngữ cảnh kiểm thử.
+    # Warm-up in the same test context.
     operation()
     for _ in range(repeats):
         start = perf_counter()
@@ -735,7 +735,7 @@ def median_seconds(operation, repeats: int = 7) -> float:
 
 for n in (20, 100, 500, 2000):
     values = list(range(n))
-    target = -1  # Không có cặp: vét cạn phải kiểm tra hết.
+    target = -1  # No pair: brute force must check everything.
 
     assert two_sum_brute(values, target) is None
     assert two_sum_hash(values, target) is None
@@ -749,103 +749,103 @@ for n in (20, 100, 500, 2000):
     print(n, brute_time, hash_time)
 ~~~
 
-Đây là **đo thử minh họa**, không có số kết quả giả định trước. Đo bằng Python còn chịu ảnh hưởng của trình thông dịch, GC, cache, lập lịch và thời gian hệ thống; cần nhiều đợt chạy và môi trường ổn định hơn nếu dùng làm căn cứ hiệu năng sản phẩm.
+This is an **illustrative benchmark script**, with no pre-assumed output timings. Measurements in Python are also affected by interpreter overhead, GC, caches, scheduling, and system load; multiple runs in a stabilized environment are needed when evaluating production performance.
 
-### 12.2. Không ép baseline giải dữ liệu quá lớn
+### 12.2. Do Not Force the Baseline to Solve Oversized Inputs
 
-Nếu một thuật toán vét cạn có \(2^{50}\) ứng viên, chạy nó chỉ để “lấy số benchmark đầy đủ” có thể vượt giới hạn CPU, bộ nhớ hoặc thời gian. Có thể:
+If a brute-force algorithm has \(2^{50}\) candidates, running it just to “get complete benchmark numbers” can exceed CPU, memory, or time limits. Instead:
 
-1. Giới hạn baseline ở các kích thước mà nó hoàn tất và báo **phạm vi áp dụng**.
-2. Kiểm tra correctness bằng baseline trong **miền nhỏ**, rồi đánh giá thuật toán mới trên miền lớn bằng các **bất biến/thuộc tính** bổ sung.
-3. Đo tốc độ tăng và so với phân tích độ phức tạp, nhưng **không bịa kết quả** cho đầu vào chưa chạy.
-4. Ghi **timeout/resource limit** như một trạng thái riêng, không đổi thành “đáp án không tồn tại”.
+1. Limit the baseline to sizes where it completes and report its **applicable range**.
+2. Verify correctness against the baseline on a **small domain**, then evaluate the new algorithm on large inputs using additional **invariants/properties**.
+3. Measure growth rate and compare against complexity analysis, but **never fabricate results** for unrun inputs.
+4. Record **timeout / resource limit** as a distinct status, never converting it into “no solution exists.”
 
-Đặt ngân sách cho test và benchmark là trách nhiệm vận hành. Một oracle chậm không nên trở thành nguyên nhân khiến pipeline kiểm thử liên tục chạy vô hạn.
+Setting test and benchmark budgets is an operational responsibility. A slow oracle should not cause a CI pipeline to run indefinitely.
 
-### 12.3. Đơn vị so sánh và giao dịch I/O
+### 12.3. Units of Comparison and I/O Transactions
 
-Trong bài toán thuần CPU, có thể so phép so sánh, phép cộng hoặc số bước. Trong cơ sở dữ liệu, chi phí thường bị chi phối bởi **số truy vấn, I/O và khóa**. Trong mạng, **độ trễ mỗi yêu cầu** có thể quan trọng hơn số thao tác xử lý cục bộ.
+In CPU-bound problems, you may compare comparisons, additions, or step counts. In databases, cost is often dominated by **query count, I/O, and locks**. In networking, **per-request latency** can outweigh local computation steps.
 
-Không nên so “100 ms” với “10 ms” nếu một thuật toán đã đưa dữ liệu vào cache còn thuật toán kia phải tải dữ liệu từ đĩa, hoặc một phiên bản tính thêm xác thực/kiểm tra còn phiên bản kia bỏ qua. Phải thống nhất **khối lượng công việc và những bước được tính**.
+Do not compare “100 ms” with “10 ms” if one algorithm already has data cached while the other reads from disk, or if one performs validation while the other skips it. Align the **workload and included steps**.
 
-### 12.4. Các chỉ số nên ghi trong báo cáo
+### 12.4. Metrics to Report
 
-| Nhóm | Chỉ số hữu ích | Điều cần công bố |
+| Category | Useful Metrics | Context to Disclose |
 | --- | --- | --- |
-| Đúng | Số ca đúng/sai, phản ví dụ, loại lỗi | Phạm vi dữ liệu và oracle |
-| Thời gian | Median, phân vị, trường hợp xấu | Thiết bị, phiên bản, đầu vào |
-| Bộ nhớ | Bộ nhớ phụ, bộ nhớ đỉnh | Đo bằng gì; có tính đầu vào không |
-| Chất lượng nghiệm | Chi phí, khoảng cách tới OPT | Hàm mục tiêu và miền áp dụng |
-| Mở rộng | Thời gian theo n và theo dạng dữ liệu | Mô hình n, phân phối ca thử |
-| Ổn định | Sai lệch giữa lần chạy | Số lần lặp, seed, cache, tải hệ thống |
+| Correctness | Pass/fail counts, counterexamples, bug types | Data range and oracle used |
+| Time | Median, percentiles, worst case | Hardware, versions, inputs |
+| Memory | Auxiliary memory, peak memory | Measurement tool; whether input is included |
+| Solution quality | Cost, gap to OPT | Objective function and valid domain |
+| Scalability | Time vs. n and input shape | Model of n, test-case distribution |
+| Stability | Variance across runs | Repeat count, seed, cache, system load |
 
-Không nên dùng một thước đo như “x lần nhanh hơn” mà không nói **đo trên bộ dữ liệu nào**. Với thuật toán có dừng sớm, một mốc đối chiếu tốt cần có ca thử **không tìm thấy nghiệm**, ca thử **nghiệm xuất hiện đầu tiên**, và ca thử **nhiều nghiệm**.
+Avoid citing a metric like “x times faster” without stating **on which dataset it was measured**. For algorithms with early exit, a good benchmark suite includes **no-solution**, **early-solution**, and **multiple-solution** cases.
 
-## 13. Liên hệ với hệ thống thực tế
+## 13. Connections to Real-World Systems
 
-### 13.1. Cơ sở dữ liệu: quét tuyến tính so với dùng chỉ mục
+### 13.1. Databases: Linear Scan vs. Index Lookup
 
-Giả sử cần tìm bản ghi người dùng theo mã định danh duy nhất. Một baseline đơn giản là **đọc từng bản ghi** và so mã; một triển khai tối ưu hơn có thể dựa trên **chỉ mục B-tree hoặc hash** do hệ quản trị cung cấp.
+Suppose you need to look up a user record by unique ID. A simple baseline **reads each record sequentially** and compares IDs; an optimized implementation may rely on a **B-tree or hash index** provided by the DBMS.
 
-Nếu hai cách truy vấn có cùng điều kiện lọc, cùng snapshot dữ liệu, cùng ngữ nghĩa so sánh và cùng xử lý `NULL`, chúng cần trả **cùng tập bản ghi**. Nhưng hiệu năng có thể rất khác vì chỉ mục giảm số trang phải đọc, còn quét tuần tự có thể phù hợp khi phần lớn bản ghi đều được dùng.
+If both queries share the same filter predicate, data snapshot, comparison semantics, and `NULL` handling, they must return the **same record set**. Yet performance differs drastically because an index reduces pages read, whereas sequential scan can be appropriate when most rows are needed anyway.
 
-Khi kiểm thử đối chiếu, cần kiểm soát:
+When differential-testing queries, control:
 
-- Tập dữ liệu/snapshot giống nhau; nếu có giao dịch đồng thời, hai lần truy vấn có thể nhìn thấy dữ liệu khác nhau.
-- Điều kiện `WHERE`, `NULL`, collation và kiểu dữ liệu giống nhau.
-- Không áp dụng `ORDER BY` mà lại đòi thứ tự hàng cố định: SQL thường **không cam kết thứ tự kết quả** nếu không yêu cầu sắp xếp.
-- Phân biệt **tính đúng của kết quả SQL** với **chất lượng kế hoạch thực thi**.
+- Identical dataset/snapshot; under concurrent transactions, two queries may observe different states.
+- Identical `WHERE` clauses, `NULL` semantics, collation, and data types.
+- Do not omit `ORDER BY` and expect fixed row order: SQL typically **does not guarantee result order** without explicit sorting.
+- Distinguish **SQL result correctness** from **execution plan quality**.
 
-Đây là ví dụ baseline **không cần vét cạn mọi cấu hình có thể**: quét tuyến tính có thể là lời giải đơn giản và chính xác mà chi phí chỉ tuyến tính theo số bản ghi.
+This is an example of a baseline that **does not brute-force every possible configuration**: a linear scan can be a simple, exact solution whose cost scales linearly with record count.
 
-### 13.2. Lập lịch và phân bổ tài nguyên
+### 13.2. Scheduling and Resource Allocation
 
-Khi số tác vụ ít, ta có thể vét cạn các **hoán vị thứ tự thực hiện**, đánh giá thời gian chờ trung bình hoặc thời gian hoàn tất và tìm thứ tự tốt nhất. Với hàng trăm tác vụ, n! thường không khả thi; cần quy tắc ưu tiên, lập lịch heuristic, tối ưu tổ hợp có cắt tỉa hoặc mô hình khác.
+When task counts are small, you can brute-force **permutations of execution order**, evaluate average waiting time or makespan, and pick the best order. With hundreds of tasks, n! is infeasible; you need priority rules, scheduling heuristics, pruned combinatorial optimization, or another model.
 
-Baseline vét cạn cỡ nhỏ vẫn có ích để kiểm tra:
+A small brute-force baseline remains useful to verify:
 
-- Một heuristic có tôn trọng **thứ tự phụ thuộc công việc** hay không.
-- Thuật toán có sử dụng **số tài nguyên hợp lệ** hay không.
-- Một cải tiến có thật sự giảm chi phí so với nghiệm tối ưu đã biết hay chỉ tăng tốc bằng cách **bỏ qua ràng buộc**.
+- Whether a heuristic respects **task dependency ordering**.
+- Whether the algorithm uses a **valid resource count**.
+- Whether an optimization actually reduces cost compared to a known optimum or merely speeds up by **ignoring constraints**.
 
-Tính hợp lệ của lịch trình không đồng nhất với tính tối ưu. Lập lịch hệ điều hành còn cần xét quyền ưu tiên, tiến trình tương tác, công bằng và điều kiện thời gian thực — không thể suy mọi mục tiêu từ một hàm chi phí đơn lẻ.
+Schedule validity is not identical to optimality. OS scheduling also involves preemption, interactive responsiveness, fairness, and real-time deadlines—not all goals reduce to a single cost function.
 
-### 13.3. Mạng: cách làm đơn giản và cách làm tối ưu
+### 13.3. Networking: Simple vs. Optimized Delivery
 
-Ví dụ cần gửi dữ liệu đến nhiều điểm nhận. Baseline có thể gửi lần lượt từng điểm và chờ xác nhận; phiên bản mới có thể gửi **song song** hoặc **gộp yêu cầu**. Cùng nhận được dữ liệu chưa đủ để nói hai cách có cùng hành vi: phải xét **thứ tự**, **timeout**, **trùng lặp**, **idempotency** và **mức bảo đảm giao nhận**.
+Suppose you need to send data to multiple recipients. A baseline might send to each recipient sequentially and wait for acknowledgment; a new version might send **in parallel** or **batch requests**. Receiving the same payload is not enough to prove equivalent behavior: you must examine **ordering**, **timeouts**, **duplicates**, **idempotency**, and **delivery guarantees**.
 
-Ở bài toán mạng, một thuật toán **nhanh hơn** về thông lượng có thể tạo nhiều yêu cầu đồng thời, làm tăng tải hoặc làm lộ lỗi cạnh tranh. Các baseline đo latency thường cần mô phỏng lỗi mất gói, độ trễ, retry và khả năng quá tải, không chỉ đo vòng lặp thuần trong bộ nhớ.
+In networking, a **higher-throughput** algorithm may issue many concurrent requests, increasing load or exposing race conditions. Latency baselines often need to simulate packet loss, jitter, retries, and overload, not just measure an in-memory loop.
 
-### 13.4. Xử lý dữ liệu: chuẩn giản đơn để phát hiện lỗi
+### 13.4. Data Processing: Simple Reference to Catch Bugs
 
-Một pipeline dữ liệu có thể bắt đầu từ cách dễ hiểu: đọc các bản ghi, chuẩn hóa theo quy tắc đã công bố, lọc và tính tổng bằng một vòng lặp. Phiên bản tối ưu có thể dùng **vectorization**, xử lý song song hoặc cơ chế phân tán.
+A data pipeline can start from a clear implementation: read records, normalize according to documented rules, filter, and sum in a loop. An optimized version may use **vectorization**, parallel processing, or distributed execution.
 
-Cần đối chiếu **kiểu dữ liệu, quy tắc thiếu giá trị, thứ tự phép toán, làm tròn và khả năng trùng bản ghi**. Hai tổng tính bằng dấu phẩy động theo thứ tự khác nhau có thể không giống hệt từng bit do **tính không kết hợp tuyệt đối của phép cộng dấu phẩy động**; khi ấy phải xác định có chấp nhận dung sai hay yêu cầu số học chính xác.
+Cross-check **data types, missing-value rules, operation order, rounding, and duplicate handling**. Two floating-point sums computed in different orders may not match bit-for-bit due to the **non-associativity of floating-point addition**; in such cases, define whether a tolerance is acceptable or exact arithmetic is required.
 
-**Bài học chung:** khi đi từ thuật toán nhỏ trong RAM tới ứng dụng có CPU, đĩa, mạng và cơ sở dữ liệu, mốc đối chiếu vẫn cần, nhưng đặc tả phải bao gồm cả những hành vi ngoài giá trị trả về của một hàm.
+**General lesson:** when moving from a small in-RAM algorithm to an application involving CPU, disk, network, and databases, a baseline is still needed, but the specification must cover behaviors beyond a single function's return value.
 
-## 14. Quy trình thực hành: xây baseline và tối ưu mà không đánh mất tính đúng
+## 14. Practical Workflow: Build a Baseline and Optimize Without Losing Correctness
 
-### Bước 1 — Khóa đặc tả
+### Step 1 — Lock Down the Specification
 
-Viết đầu vào, đầu ra, các trường hợp không có nghiệm, tiêu chí so sánh và giới hạn tài nguyên. Cần ghi rõ:
+Write down inputs, outputs, no-solution cases, comparison criteria, and resource limits. Specify:
 
-- Miền giá trị có **số âm**, số 0, giá trị trùng, dữ liệu thiếu hay không.
-- Nghiệm phải **duy nhất**, **bất kỳ nghiệm hợp lệ**, hay **tối ưu**; có **tie-break** không.
-- Số lượng dữ liệu có thể lớn tới đâu; n đo bằng **số phần tử**, **độ dài bit**, **số đỉnh/cạnh** hay một đại lượng khác.
-- Sai sót được phép chấp nhận hay không; nếu cho phép xấp xỉ, chất lượng được đo bằng gì.
+- Whether the domain allows **negative numbers**, 0, duplicates, or missing values.
+- Whether the solution must be **unique**, **any valid solution**, or **optimal**, and whether there is a **tie-break**.
+- How large the input can get; whether n measures **element count**, **bit length**, **vertex/edge count**, or another metric.
+- Whether approximation error is acceptable; if so, how quality is measured.
 
-Không thể chứng minh một thuật toán đã đúng nếu đề bài vẫn thay đổi âm thầm giữa các phiên bản.
+You cannot prove an algorithm correct if the problem statement shifts silently between versions.
 
-### Bước 2 — Xác định ứng viên và kiểm tra một ứng viên
+### Step 2 — Define Candidates and a Single-Candidate Checker
 
-Trước khi duyệt, hãy viết một hàm hoặc một mô tả **kiểm tra tính khả thi**. Với lịch trình, phải kiểm tra việc không trùng tài nguyên; với tập con, kiểm tra tổng; với tour, kiểm tra đi đủ đỉnh và đóng chu trình; với cặp chỉ số, kiểm tra `i < j` và tổng.
+Before searching, write a function or description for **checking feasibility**. For schedules, check non-overlapping resources; for subsets, check the sum; for tours, check full vertex coverage and cycle closure; for index pairs, check `i < j` and the sum.
 
-Nếu không kiểm tra được ứng viên theo cách rõ ràng, đó thường là dấu hiệu **đặc tả chưa đủ cụ thể**.
+If you cannot clearly write how to check a candidate, that usually signals the **specification is not concrete enough**.
 
-### Bước 3 — Xây baseline đơn giản nhất có thể chứng minh
+### Step 3 — Build the Simplest Provable Baseline
 
-Chọn một cách sinh ứng viên **đầy đủ**: hai vòng lặp cho cặp, bitmask cho tập con, permutations cho thứ tự, DFS cho đường đi hoặc cây trạng thái. Chưa cần cắt tỉa tinh vi. Tách rõ:
+Choose a **complete** candidate generator: nested loops for pairs, bitmasks for subsets, permutations for orderings, DFS for paths or state trees. Do not add clever pruning yet. Separate clearly:
 
 ~~~text
 generate_candidates()
@@ -854,75 +854,75 @@ evaluate(candidate)
 select_best(candidate, best)
 ~~~
 
-Đây là sơ đồ trách nhiệm chứ không nhất thiết là tên bốn hàm trong mọi chương trình. Với tìm kiếm một nhân chứng, có thể trả về sớm; với tối ưu, phải giữ quy tắc so sánh nhất quán.
+This is a diagram of responsibilities, not necessarily four literal function names in every program. For single-witness search, you can return early; for optimization, keep a consistent comparison rule.
 
-### Bước 4 — Chứng minh tính đúng
+### Step 4 — Prove Correctness
 
-Kiểm tra:
+Check:
 
-1. **Không bỏ sót:** mọi lời giải tiềm năng có xuất hiện hay được đại diện hợp lệ?
-2. **Không chọn sai:** có thể trả ứng viên trái ràng buộc không?
-3. **Không bỏ qua nghiệm tốt hơn:** quy tắc cập nhật đã xét hết cơ hội cải thiện chưa?
-4. **Kết thúc:** không gian ứng viên có hữu hạn và vòng lặp có thực sự đi tới kết thúc không?
-5. **Trường hợp biên:** đầu vào rỗng, kích thước 1, không có nghiệm, nhiều nghiệm, giá trị lặp?
+1. **No omission:** does every potential solution appear or have a valid representative?
+2. **No false acceptance:** can a candidate violating constraints be returned?
+3. **No missed better solution:** does the update rule examine every opportunity for improvement?
+4. **Termination:** is the candidate space finite and does the loop actually reach the end?
+5. **Edge cases:** empty input, size 1, no solution, multiple solutions, duplicate values?
 
-Nếu bỏ ứng viên đối xứng, phải chứng minh mỗi lớp tương đương còn ít nhất một đại diện và tiêu chí mục tiêu giữ nguyên dưới phép biến đổi.
+If discarding symmetric candidates, prove that each equivalence class retains at least one representative and that the objective remains invariant under the symmetry transformation.
 
-### Bước 5 — Xây các ca thử nhỏ đáng tin
+### Step 5 — Build Trustworthy Small Test Cases
 
-Tạo các ví dụ có thể tính tay; xét hết miền hữu hạn nhỏ khi chi phí cho phép. Với bài toán tối ưu, cần những ví dụ mà **greedy rõ ràng chọn sai** để xác nhận baseline không vô tình kiểm tra một trường hợp quá dễ.
+Create hand-verifiable examples; exhaustively test small finite domains when affordable. For optimization problems, include cases where **obvious greedy choices fail** so the baseline does not accidentally test only trivial cases.
 
-Lưu đầu vào và kỳ vọng dưới dạng test có thể tái lập. Tránh tạo đáp án kỳ vọng bằng **chính** thuật toán đang kiểm tra.
+Store inputs and expectations as reproducible tests. Avoid generating expected answers using the **exact same algorithm** under test.
 
-### Bước 6 — Tối ưu có căn cứ
+### Step 6 — Optimize with Justification
 
-Tìm nút thắt trong phân tích hoặc phép đo:
+Locate bottlenecks through analysis or measurement:
 
-- Lặp lại so sánh nhiều cặp? → Cân nhắc bảng băm hoặc sắp xếp.
-- Lặp lại cùng trạng thái con? → Ghi nhớ/quy hoạch động.
-- Kiểm tra nhiều nhánh không thể cải thiện? → Cắt tỉa/nhánh-cận với chứng minh.
-- Tạo nhiều đối tượng trung gian? → Dùng generator hoặc tái sử dụng bộ đệm.
-- Truy cập đĩa/mạng nhiều lần? → Cân nhắc gom yêu cầu và chỉ mục, với kiểm tra ngữ nghĩa.
+- Repeatedly comparing many pairs? → Consider a hash table or sorting.
+- Repeatedly solving the same subproblem states? → Memoization / dynamic programming.
+- Exploring branches that cannot improve? → Pruning / branch-and-bound with a proof.
+- Creating many intermediate objects? → Use generators or reuse buffers.
+- Many disk/network round trips? → Consider batching and indexing, with semantic checks.
 
-Ở bước này, mỗi thay đổi phải có một **lý do về tính đúng** và một **giả thuyết về chi phí**.
+At this step, every change must have a **correctness rationale** and a **cost hypothesis**.
 
-### Bước 7 — Đối chiếu và đo lường
+### Step 7 — Cross-Check and Measure
 
-Chạy cả hai trên miền nhỏ giống nhau, đối chiếu ngữ nghĩa đầu ra và kiểm tra nhân chứng; sau khi PASS mới đo hiệu năng trên những tập dữ liệu đại diện. Đo cả bộ nhớ phụ, hành vi lỗi, độ ổn định và trường hợp không có đáp án.
+Run both implementations on the same small domain, compare output semantics and verify witnesses; once passing, benchmark on representative datasets. Measure auxiliary memory, error handling, stability, and no-solution cases.
 
-Khi baseline không đủ nhanh cho dữ liệu lớn, giữ baseline như **oracle cỡ nhỏ**, kết hợp các tính chất độc lập cho dữ liệu lớn thay vì cố chạy vét cạn vô giới hạn.
+When the baseline is too slow for large inputs, keep it as a **small-scale oracle**, combined with independent property checks for large inputs rather than running brute force indefinitely.
 
-### Bước 8 — Ghi lại giới hạn và điều kiện áp dụng
+### Step 8 — Document Limits and Applicability
 
-Một bản mô tả thuật toán tốt nên nói rõ: yêu cầu đầu vào, quy tắc khi không có nghiệm, tính đúng đã chứng minh ở đâu, cận độ phức tạp, bộ nhớ phụ, những phép đo đã làm, và trường hợp bản tối ưu vẫn có thể không phù hợp. Đây là cách đưa kiến thức thiết kế thuật toán vào kỹ nghệ phần mềm có trách nhiệm.
+A solid algorithm description states: input requirements, no-solution behavior, where correctness was proved, complexity bounds, auxiliary memory, measurements performed, and situations where the optimized version may still be unsuitable. This brings algorithm design into responsible software engineering.
 
-## 15. Những lỗi phổ biến khi dùng vét cạn làm mốc
+## 15. Common Pitfalls When Using Brute Force as a Baseline
 
-| Lỗi | Vì sao nguy hiểm? | Cách sửa |
+| Mistake | Why Is It Dangerous? | Fix |
 | --- | --- | --- |
-| Cho rằng “vét cạn luôn đúng” | Có thể sinh thiếu ứng viên hoặc kiểm tra sai | Chứng minh **đầy đủ + hợp lệ + quy tắc chọn** |
-| Quên `i < j` trong Two Sum | Dùng một phần tử hai lần, hoặc tạo cặp không hợp lệ | Duyệt j từ i + 1 |
-| Đánh đồng hai giá trị trùng với cùng một chỉ số | Bỏ sót cặp `[3, 3]` cho target 6 | Phân biệt **chỉ số** và **giá trị** |
-| Dùng `if answer:` để kiểm tra nghiệm tập con | Nghiệm rỗng `[]` bị coi như không tồn tại | Dùng `is not None` |
-| Trả nghiệm khả thi đầu tiên cho bài toán tối ưu | Nghiệm đầu chưa chắc có chi phí nhỏ nhất | Giữ best và xét mọi cơ hội cải thiện |
-| Đánh giá nhầm hàm mục tiêu | Tìm tối ưu của **bài toán sai** | Viết bộ kiểm tra chi phí độc lập |
-| Cắt nhánh khi `sum > target` dù có số âm | Bỏ mất nghiệm cần số âm bù vào | Ghi tiền điều kiện, chứng minh cắt tỉa |
-| Cắt nhánh bằng “ước lượng” không phải cận đúng | Có thể loại mất nghiệm tối ưu | Dùng lower/upper bound được chứng minh |
-| So nguyên mảng đáp án khi cho phép nhiều nghiệm | Báo sai giữa hai nghiệm đều đúng | So tính khả thi và mục tiêu theo đặc tả |
-| Dùng cùng helper lỗi trong baseline và bản mới | Cả hai cùng sai nhưng vẫn khớp | Ca kiểm thử tính tay và kiểm tra độc lập |
-| Đo một lần trên n nhỏ rồi kết luận Big-O | Nhiễu và hằng số có thể che tốc độ tăng | Phân tích lý thuyết, thử nhiều n và dạng dữ liệu |
-| Chạy vét cạn không giới hạn trong pipeline | Có thể làm hết thời gian/CPU/RAM | Giới hạn kích thước, deadline và báo timeout |
-| So trên dữ liệu đã thay đổi bởi một trong hai hàm | Kết quả không còn độc lập | Dùng dữ liệu bất biến hoặc bản sao được kiểm soát |
-| Đổi đầu vào float và kỳ vọng so bằng tuyệt đối | Làm tròn, NaN có thể phá giả định | Định nghĩa miền số và tiêu chí so sánh |
-| Dùng kết quả cache/DB tại hai thời điểm làm oracle | Trạng thái khác nhau gây sai khác không phải do thuật toán | Cố định snapshot và điều kiện đo |
+| Assuming “brute force is always right” | Can miss candidates or check wrongly | Prove **completeness + validity + selection rule** |
+| Forgetting `i < j` in Two Sum | Reuses one element twice or makes invalid pairs | Loop j from i + 1 |
+| Conflating duplicate values with the same index | Misses pair `[3, 3]` for target 6 | Distinguish **index** from **value** |
+| Using `if answer:` to check subset existence | Empty solution `[]` is treated as non-existent | Use `is not None` |
+| Returning first feasible solution in optimization | First solution may not minimize cost | Maintain best and check all improvements |
+| Evaluating the wrong objective function | Optimizes the **wrong problem** | Write an independent cost checker |
+| Pruning on `sum > target` with negative numbers | Loses solutions compensated by negatives | Record preconditions and prove pruning |
+| Pruning with an “estimate” that is not a valid bound | Can discard the optimal solution | Use a proved lower/upper bound |
+| Comparing full solution arrays when ties are allowed | False failure between two valid answers | Check feasibility and objective per spec |
+| Sharing the same buggy helper in baseline and new code | Both fail identically and still match | Hand-calculated tests and independent checks |
+| Measuring once on small n and claiming Big-O | Noise and constants mask growth rate | Theoretical analysis, multiple n and shapes |
+| Running unbounded brute force in CI pipelines | Can exhaust time/CPU/RAM | Bound sizes, set deadlines, report timeouts |
+| Comparing on input mutated by one function | Inputs are no longer independent | Use immutable data or controlled copies |
+| Passing floats and expecting exact equality | Rounding and NaN break assumptions | Define numeric domain and comparison criteria |
+| Using live cache/DB at two times as an oracle | State drift causes non-algorithmic diffs | Fix snapshot and test conditions |
 
-## 16. Bài tập thực hành có gợi ý
+## 16. Guided Practice Exercises
 
-### Bài 1. Kiểm tra Two Sum theo tất cả trường hợp biên
+### Exercise 1. Test Two Sum Across All Edge Cases
 
-**Đề:** Xét hàm vét cạn và hàm bảng băm mục 4. Viết kiểm thử cho danh sách rỗng; một phần tử; hai giá trị trùng; không có nghiệm; nhiều nghiệm; số âm và 0.
+**Prompt:** Consider the brute-force and hash-table functions from Section 4. Write tests for empty list; single element; duplicate values; no solution; multiple solutions; negative numbers and 0.
 
-**Gợi ý:**
+**Hint:**
 
 ~~~python
 cases = [
@@ -940,92 +940,92 @@ for a, target, expected in cases:
     assert two_sum_hash(a, target) == expected
 ~~~
 
-**Câu hỏi:** nếu bỏ yêu cầu cặp nhỏ nhất theo thứ tự từ điển, cần đổi cách kiểm thử như thế nào? **Đáp án định hướng:** cần kiểm tra nghiệm có đúng và tồn tại nghiệm, không bắt buộc cùng tuple khi có nhiều cặp.
+**Question:** If the lexicographically smallest pair requirement is dropped, how must testing change? **Guiding answer:** check that the returned pair is valid and that solution existence matches, without requiring identical tuples when multiple pairs exist.
 
-### Bài 2. Thêm cắt tỉa cho Subset Sum
+### Exercise 2. Add Pruning to Subset Sum
 
-**Đề:** Hãy sửa hàm vét cạn của Subset Sum để chỉ nhận số nguyên không âm và áp dụng backtracking cắt nhánh khi tổng đã vượt target.
+**Prompt:** Modify the Subset Sum brute-force approach to accept only non-negative integers and apply backtracking that prunes branches once the sum exceeds target.
 
-**Gợi ý:** dùng `subset_sum_nonnegative` ở mục 8 làm tham khảo. Kiểm tra trường hợp `target == 0`, dữ liệu rỗng và số 0. Hãy tự đưa ra phản ví dụ khi bỏ tiền điều kiện không âm (ví dụ `[6,-5]`, target 1). Cần giải thích vì sao cắt nhánh là đúng **nhờ giả định miền dữ liệu**.
+**Hint:** Use `subset_sum_nonnegative` in Section 8 as a reference. Test `target == 0`, empty input, and 0 values. Construct a counterexample when the non-negativity precondition is dropped (e.g., `[6,-5]`, target 1). Explain why pruning is valid **thanks to the domain assumption**.
 
-### Bài 3. Tối ưu tìm cặp sau khi sắp xếp
+### Exercise 3. Optimize Pair Finding After Sorting
 
-**Đề:** Thiết kế lời giải Two Sum bằng **sắp xếp các cặp (giá trị, chỉ số)** và dùng hai con trỏ. Nêu cận độ phức tạp.
+**Prompt:** Design a Two Sum solution by **sorting `(value, index)` pairs** and using two pointers. State its complexity bounds.
 
-**Gợi ý:** sắp xếp mất \(O(n\log n)\), quét hai con trỏ mất \(O(n)\). Đừng quên **chỉ số gốc** và quy tắc **tie-break**. Một cách hai con trỏ đơn giản có thể trả cặp hợp lệ nhưng chưa phải cặp từ điển nhỏ nhất; nếu bài toán yêu cầu kết quả ấy, phải thiết kế thêm logic lựa chọn.
+**Hint:** Sorting takes \(O(n\log n)\), and the two-pointer scan takes \(O(n)\). Do not forget **original indices** and **tie-break** rules. A basic two-pointer scan may return a valid pair that is not lexicographically smallest; if the problem requires that specific pair, extra selection logic is needed.
 
-### Bài 4. Đếm số tour thay vì thử bằng tay
+### Exercise 4. Count Tours Instead of Hand-Trying
 
-**Đề:** Với TSP cố định điểm xuất phát 0, có bao nhiêu thứ tự thành phố nếu n = 5, 8 và 11?
+**Prompt:** For TSP with fixed start city 0, how many city orderings exist for n = 5, 8, and 11?
 
-**Đáp án:** số hoán vị cần xét lần lượt là \((5-1)! = 24\), \((8-1)! = 5.040\), \((11-1)! = 3.628.800\). Mỗi tour còn có chi phí cộng cạnh. Hãy giải thích vì sao n tăng tuyến tính nhưng số tour tăng cực nhanh.
+**Answer:** The number of permutations to consider is \((5-1)! = 24\), \((8-1)! = 5,040\), and \((11-1)! = 3,628,800\), respectively. Each tour also incurs edge summation cost. Explain why n grows linearly while tour count explodes rapidly.
 
-### Bài 5. Xác minh một thuật toán trả nghiệm khác oracle
+### Exercise 5. Verify an Algorithm Returning a Different Answer from the Oracle
 
-**Đề:** Một bài toán chỉ yêu cầu tìm **bất kỳ** tập con có tổng bằng target. Baseline trả `[0,2]`, thuật toán mới trả `[1,3]`; cả hai đều có tổng đúng. Có phải thuật toán mới sai không?
+**Prompt:** A problem only asks for **any** subset whose sum equals target. The baseline returns `[0,2]`, and the new algorithm returns `[1,3]`; both have the correct sum. Is the new algorithm wrong?
 
-**Gợi ý:** không kết luận từ việc hai danh sách khác nhau. Kiểm tra cả hai có chỉ số hợp lệ/khác nhau và tổng bằng target, xem đặc tả có yêu cầu tối ưu hoặc thứ tự ưu tiên nào không. Nếu chỉ cần nhân chứng, cả hai có thể đều đúng.
+**Hint:** Do not conclude from the two lists being different. Check that both have valid/distinct indices summing to target, and verify whether the specification requires optimality or a tie-breaking order. If any witness suffices, both can be correct.
 
-### Bài 6. Thiết kế cận cho một nhánh tối ưu
+### Exercise 6. Design a Bound for an Optimization Branch
 
-**Đề:** Trong TSP với mọi cạnh có chi phí không âm, đang xét một nhánh có chi phí đã đi bằng 120; nghiệm hoàn chỉnh tốt nhất đã biết có chi phí 100. Có thể cắt nhánh không?
+**Prompt:** In TSP with all non-negative edge costs, a branch currently under exploration has accumulated cost 120; the best complete solution known has cost 100. Can you prune this branch?
 
-**Gợi ý:** có, nếu chỉ cần tối ưu chi phí và các cạnh còn lại không thể làm tổng giảm. Chi phí hoàn tất của nhánh ít nhất 120 nên không thể cải thiện best = 100. Nếu có cạnh âm, lập luận này không còn tự đúng.
+**Hint:** Yes, if you only need cost optimality and remaining edges cannot decrease the total. The branch's completion cost is at least 120, so it cannot improve upon best = 100. If negative edges exist, this argument is no longer automatically valid.
 
-### Bài 7. Thiết kế benchmark có thể tái lập
+### Exercise 7. Design a Reproducible Benchmark
 
-**Đề:** Đề xuất bảng benchmark cho Two Sum theo n = 50, 200, 1000, 5000 với ba dạng dữ liệu:
+**Prompt:** Propose a benchmark table for Two Sum at n = 50, 200, 1000, 5000 across three input shapes:
 
-1. Có nghiệm ngay cặp `(0,1)`.
-2. Không có nghiệm.
-3. Có nhiều nghiệm phân bố trong danh sách.
+1. A solution exists immediately at pair `(0,1)`.
+2. No solution exists.
+3. Multiple solutions distributed through the list.
 
-**Gợi ý:** ghi seed, phiên bản Python, cấu hình máy, số lần đo, thời gian trung vị, bộ nhớ và đúng/sai. Tránh dùng cùng một kết quả từ một lần chạy duy nhất để tuyên bố “nhanh hơn mọi trường hợp”.
+**Hint:** Record seed, Python version, machine specs, repeat count, median runtime, memory, and correctness status. Avoid using a single run to claim “faster in all cases.”
 
-### Bài 8. Nhận diện baseline không phải oracle chính xác
+### Exercise 8. Recognize a Baseline That Is Not an Exact Oracle
 
-**Đề:** Một heuristic chọn tác vụ ngắn nhất trước trả lịch trình có tổng thời gian chờ nhỏ trong dữ liệu thử. Có nên dùng heuristic ấy làm **oracle tối ưu** cho mọi bộ dữ liệu không?
+**Prompt:** A shortest-job-first heuristic yields schedules with low total waiting time on test datasets. Should that heuristic be used as an **optimality oracle** for all datasets?
 
-**Gợi ý:** không. Một quy tắc greedy có thể tối ưu dưới các giả định cụ thể, nhưng với ràng buộc ưu tiên, hạn chót, nhiều máy và phụ thuộc tác vụ, phải phân tích lại. Nếu chưa có chứng minh, chỉ nên dùng nó làm **baseline chất lượng/hiệu năng**, không làm thước đo “đúng tối ưu” cho mọi đầu vào.
+**Hint:** No. A greedy rule may be optimal under specific assumptions, but with priorities, deadlines, multiple machines, or task dependencies, it must be re-analyzed. Without a proof, use it only as a **quality/performance baseline**, not as an “optimal truth” oracle for every input.
 
-## 17. Tự đánh giá: câu hỏi và đáp án
+## 17. Self-Assessment: Questions and Answers
 
-**1. Vét cạn và baseline có phải một khái niệm?**  
-Không. Vét cạn là phương pháp duyệt ứng viên; baseline là mốc so sánh. Baseline có thể là vét cạn, thuật toán chính xác đơn giản khác hoặc heuristic tùy mục tiêu so sánh.
+**1. Are brute force and baseline the same concept?**  
+No. Brute force is a candidate-enumeration method; a baseline is a reference for comparison. A baseline may be brute force, another simple exact algorithm, or a heuristic depending on the comparison goal.
 
-**2. Điều kiện nào làm thuật toán vét cạn cho nghiệm tối ưu?**  
-Không bỏ sót mọi ứng viên có thể tối ưu, kiểm tra khả thi đúng, tính hàm mục tiêu đúng và chọn ứng viên tốt nhất theo quy tắc đã định.
+**2. What conditions make a brute-force algorithm yield an optimal solution?**  
+Missing no potentially optimal candidate, checking feasibility accurately, computing the objective function properly, and selecting the best candidate according to the defined rule.
 
-**3. Với n phần tử, có bao nhiêu tập con chỉ số?**  
-\(2^n\). Các phần tử có cùng **giá trị** vẫn được xem là các **vị trí** khác nhau nếu bài toán chọn theo chỉ số.
+**3. With n elements, how many index subsets exist?**  
+\(2^n\). Elements with equal **values** are still treated as distinct **positions** when the problem selects by index.
 
-**4. Vì sao `if result:` là sai khi kiểm tra Subset Sum có lời giải?**  
-Vì tập rỗng `[]` có thể là nghiệm hợp lệ với target 0 nhưng là falsy; phải phân biệt với `None`.
+**4. Why is `if result:` wrong when checking whether Subset Sum has a solution?**  
+Because the empty list `[]` can be a valid solution for target 0 yet evaluates as falsy; it must be distinguished from `None`.
 
-**5. Vì sao thuật toán bảng băm Two Sum có thể trả cặp khác lời giải hai vòng lặp?**  
-Vì thứ tự tìm kiếm khác nhau; nếu quy tắc ưu tiên yêu cầu cặp từ điển nhỏ nhất thì cần bảo toàn đúng quy tắc ấy.
+**5. Why might a Two Sum hash-table algorithm return a different pair from a nested-loop solution?**  
+Because search orders differ; if the priority rule requires the lexicographically smallest pair, you must preserve that rule explicitly.
 
-**6. Khi nào được cắt nhánh nếu tổng hiện tại vượt target?**  
-Khi có chứng minh rằng những lựa chọn còn lại **không thể giảm tổng đủ để về target**, chẳng hạn tất cả giá trị chưa xét không âm trong mô hình chỉ cộng thêm.
+**6. When is it safe to prune if the current sum exceeds target?**  
+When there is a proof that remaining choices **cannot reduce the sum enough to return to target**, such as when all unexamined values are non-negative in an additive model.
 
-**7. Một nghiệm hợp lệ có chứng minh là tối ưu không?**  
-Không. Tính tối ưu cần so với mọi khả năng hợp lệ hoặc dùng một cận/chứng minh tương đương.
+**7. Does a valid solution prove optimality?**  
+No. Optimality requires comparison against all feasible possibilities or an equivalent bound/proof.
 
-**8. Differential testing có thay được chứng minh tính đúng không?**  
-Không. Nó kiểm tra trên tập đầu vào đã thử; hai triển khai vẫn có thể cùng sai hoặc bỏ sót các trường hợp chưa kiểm tra.
+**8. Does differential testing replace a correctness proof?**  
+No. It checks only the tested inputs; two implementations can still fail identically or miss untested cases.
 
-**9. Khi baseline timeout, có kết luận “không có nghiệm” được không?**  
-Không. Timeout là **hết ngân sách tính toán**, khác với kết quả toán học “không tồn tại nghiệm”.
+**9. When a baseline times out, can we conclude “no solution exists”?**  
+No. A timeout means **running out of computational budget**, which differs from the mathematical result “no solution exists.”
 
-**10. Tại sao phải thống nhất đặc tả trước khi so thời gian?**  
-Vì nếu một thuật toán bỏ qua kiểm tra hợp lệ hoặc giải bài toán khác, việc nó nhanh hơn không chứng minh bất kỳ cải tiến hữu ích nào.
+**10. Why must the specification be aligned before comparing runtimes?**  
+Because if one algorithm skips validity checks or solves a different problem, running faster does not demonstrate any meaningful improvement.
 
-## 18. Kết luận: giải pháp đơn giản là công cụ tư duy và kiểm chứng
+## 18. Conclusion: Simple Solutions Are Tools for Thinking and Verification
 
-**Vét cạn** cung cấp phương pháp có hệ thống để tìm lời giải bằng cách duyệt tất cả ứng viên và kiểm tra theo đặc tả. Nó đặc biệt hữu ích với **đầu vào nhỏ**, khi cần hiểu bản chất bài toán, tìm phản ví dụ, kiểm tra tính tối ưu hoặc xây một reference implementation đơn giản.
+**Brute force** provides a systematic way to find solutions by checking all candidates against the specification. It is especially useful on **small inputs**, when clarifying problem structure, finding counterexamples, checking optimality, or building a simple reference implementation.
 
-**Baseline** giúp chuyển việc tối ưu thuật toán thành một quy trình có thể kiểm chứng: bắt đầu bằng lời giải đáng tin, xác định chi phí, đưa ra cải tiến, đối chiếu đầu ra và đo lại hiệu năng. Nhưng baseline **không tự động chính xác**: nó vẫn cần lập luận về tính đầy đủ, tính khả thi, hàm mục tiêu và các trường hợp biên. Mốc đối chiếu cũng không phải chân lý nếu hai phiên bản cùng dùng một giả định sai.
+A **baseline** turns algorithm optimization into a verifiable workflow: start with a reliable solution, identify costs, introduce improvements, cross-check outputs, and re-measure performance. Yet a baseline is **not automatically correct**: it still requires reasoning about completeness, feasibility, the objective function, and edge cases. Nor is a baseline an absolute oracle if both implementations share a flawed assumption.
 
-Khi kích thước đầu vào tăng, hãy dùng bảng băm, chia để trị, backtracking có cắt tỉa đúng, quy hoạch động, nhánh-cận hoặc heuristic/xấp xỉ theo đúng yêu cầu. **Không đánh đổi tính đúng một cách âm thầm để lấy tốc độ.** Với thuật toán mới, hãy duy trì kiểm thử đối chiếu trên miền nhỏ, kiểm tra thuộc tính trên miền lớn và phân biệt rõ **chứng minh độ phức tạp** với **số đo trên máy thật**.
+As input size grows, apply hash tables, divide and conquer, properly pruned backtracking, dynamic programming, branch-and-bound, or heuristics/approximations as requirements dictate. **Never silently trade away correctness for speed.** For any new algorithm, maintain differential testing on small domains, property checks on large domains, and a clear distinction between **complexity proofs** and **measurements on real machines**.
 
-Những nguyên tắc ấy kết nối thiết kế thuật toán với toàn bộ nền tảng khoa học máy tính: logic giúp phát biểu điều kiện đúng; biểu diễn thông tin quyết định dữ liệu đầu vào; cấu trúc dữ liệu làm thay đổi chi phí truy cập; độ phức tạp dự đoán tốc độ tăng; còn hệ điều hành, mạng và cơ sở dữ liệu quyết định chi phí cũng như rủi ro khi chương trình hoạt động trong môi trường thực tế.
+These principles connect algorithm design to the broader foundations of computer science: logic articulates correctness conditions; information representation shapes input data; data structures alter access costs; complexity predicts growth rates; and operating systems, networks, and databases determine real-world costs and operational risks.

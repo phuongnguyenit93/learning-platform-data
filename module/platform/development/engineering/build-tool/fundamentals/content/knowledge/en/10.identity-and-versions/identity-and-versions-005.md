@@ -1,46 +1,46 @@
-# Ý nghĩa của SNAPSHOT trong hệ sinh thái kho Maven
+# The Meaning of SNAPSHOT in the Maven Repository Ecosystem
 
-Trong Maven, hậu tố **SNAPSHOT** đánh dấu một phiên bản đang được phát triển và có thể tiếp tục thay đổi. Ví dụ, **2.4-SNAPSHOT** là phiên bản phát triển của thư viện 2.4. Nhóm có thể triển khai nhiều lần cùng phiên bản này khi mã nguồn tiếp tục được cập nhật. Maven và kho lưu trữ sử dụng metadata để xác định bản snapshot cụ thể cần tải.
+In Maven, the **SNAPSHOT** suffix marks an in-development version that may continue to change. For example, **2.4-SNAPSHOT** is the development version of library 2.4. A team can deploy the same version multiple times as source code continues to be updated. Maven and the repository use metadata to determine the specific snapshot build to download.
 
-SNAPSHOT giúp các module và dự án khác dùng phiên bản đang phát triển của một thư viện mà không cần tăng số phiên bản sau mỗi lần chỉnh sửa. Tuy nhiên, vì cùng một tọa độ phụ thuộc có thể trỏ tới nội dung khác nhau theo thời điểm, SNAPSHOT ảnh hưởng trực tiếp đến tính ổn định và khả năng tái lập của build. Cần hiểu cách Maven phân giải, lưu cache và cập nhật snapshot để sử dụng đúng trong quá trình phát triển và phát hành.
+SNAPSHOT allows other modules and projects to consume an in-development version of a library without bumping the version number after every single edit. However, because the same dependency coordinates can point to different contents over time, SNAPSHOT directly impacts build stability and reproducibility. You need to understand how Maven resolves, caches, and updates snapshots to use them properly during development and release.
 
-## 1. Phiên bản SNAPSHOT là gì?
+## 1. What Is a SNAPSHOT Version?
 
-Một phiên bản Maven thông thường có thể là:
+A standard Maven version might look like:
 
     2.4.0
 
-Phiên bản phát triển tương ứng thường được biểu diễn:
+The corresponding development version is typically represented as:
 
     2.4.0-SNAPSHOT
 
-Hậu tố SNAPSHOT phải viết đúng chữ hoa. Nó cho biết phiên bản đó là một bản phát triển chưa được xem như một bản phát hành cố định. Nhà phát triển có thể sửa mã nguồn, triển khai lại và cập nhật nội dung được cung cấp dưới cùng phiên bản SNAPSHOT.
+The SNAPSHOT suffix must be written in uppercase. It indicates that the version is an in-development build not yet treated as a fixed release. Developers can modify source code, redeploy, and update the content served under the same SNAPSHOT version.
 
-Ví dụ, nhóm đang phát triển thư viện dùng chung có thể duy trì:
+For example, a team developing a shared library might maintain:
 
     com.example:catalog-api:2.4.0-SNAPSHOT
 
-Một ứng dụng phụ thuộc vào tọa độ này có thể nhận bản mới hơn sau khi nhóm thư viện triển khai snapshot mới và Maven kiểm tra metadata để cập nhật.
+An application depending on these coordinates can receive a newer build after the library team deploys a new snapshot and Maven checks metadata for updates.
 
-Phiên bản phát hành:
+A release version:
 
     com.example:catalog-api:2.4.0
 
-được dùng để biểu diễn một bản release. Theo quy ước Maven, release nên bất biến sau khi đã phát hành. Kho release của tổ chức nên ngăn ghi đè nội dung đã phát hành để cùng một tọa độ luôn có ý nghĩa ổn định.
+is used to represent a release build. By Maven convention, a release should be immutable once published. An organization's release repository should prevent overwriting published contents so that the same coordinates always have a stable meaning.
 
-SNAPSHOT không có nghĩa là một nhánh Git, một commit cụ thể hoặc một bản build duy nhất. Nó là quy ước phiên bản trong hệ sinh thái Maven.
+SNAPSHOT does not mean a Git branch, a specific commit, or a single build. It is a versioning convention within the Maven ecosystem.
 
-## 2. Tọa độ phụ thuộc vẫn giữ tên SNAPSHOT
+## 2. Dependency Coordinates Retain the SNAPSHOT Name
 
-Maven xác định một artifact bằng các tọa độ, thường gồm:
+Maven identifies an artifact using coordinates, typically consisting of:
 
-- **groupId:** nhóm hoặc tổ chức sở hữu artifact.
-- **artifactId:** tên artifact.
-- **version:** phiên bản.
-- **packaging:** loại gói, ví dụ jar hoặc pom.
-- **classifier:** hậu tố phân biệt biến thể, nếu có.
+- **groupId:** the group or organization owning the artifact.
+- **artifactId:** the artifact name.
+- **version:** the version.
+- **packaging:** the package type, such as jar or pom.
+- **classifier:** a suffix distinguishing a variant, if any.
 
-Ví dụ một dependency:
+Example dependency:
 
     <dependency>
         <groupId>com.example</groupId>
@@ -48,38 +48,38 @@ Ví dụ một dependency:
         <version>2.4.0-SNAPSHOT</version>
     </dependency>
 
-Trong POM của ứng dụng, version vẫn được khai báo là **2.4.0-SNAPSHOT**. Khi tải từ một remote repository hỗ trợ snapshot, Maven có thể dùng metadata để tìm một bản timestamped snapshot cụ thể. Người khai báo dependency không cần tự viết timestamp vào POM.
+In the application's POM, the version is still declared as **2.4.0-SNAPSHOT**. When downloading from a remote repository that supports snapshots, Maven can use metadata to locate a specific timestamped snapshot build. The person declaring the dependency does not manually write timestamps into the POM.
 
-Một snapshot là một phiên bản logic có thể được triển khai nhiều lần. Tọa độ logic giúp các dự án phụ thuộc tiếp tục tham chiếu đến dòng phát triển đó, còn metadata giúp xác định bản triển khai thực tế.
+A snapshot is a logical version that can be deployed multiple times. Logical coordinates allow dependent projects to continue referencing that development line, while metadata resolves the actual deployed build.
 
-## 3. Vì sao kho Maven dùng timestamped snapshot?
+## 3. Why Do Maven Repositories Use Timestamped Snapshots?
 
-Nếu mỗi lần triển khai đều ghi đè trực tiếp lên cùng một tệp tên catalog-api-2.4.0-SNAPSHOT.jar, người dùng và kho lưu trữ khó phân biệt các lần triển khai khác nhau. Maven hỗ trợ snapshot duy nhất (unique snapshot) bằng cách gắn timestamp và số build vào tên artifact được triển khai.
+If every deployment directly overwrote the exact same file named catalog-api-2.4.0-SNAPSHOT.jar, users and repositories would have difficulty distinguishing different deployments. Maven supports unique snapshots by attaching a timestamp and build number to the deployed artifact's filename.
 
-Ví dụ, tọa độ logic:
+For example, the logical coordinates:
 
     com.example:catalog-api:2.4.0-SNAPSHOT
 
-có thể được lưu trong thư mục phiên bản:
+can be stored in the version directory:
 
     com/example/catalog-api/2.4.0-SNAPSHOT/
 
-Trong đó, một bản triển khai có thể có tên tệp dạng:
+Inside it, a specific deployment might have filenames such as:
 
     catalog-api-2.4.0-20261113.061500-3.jar
     catalog-api-2.4.0-20261113.061500-3.pom
 
-Phần timestamp và số build phân biệt lần triển khai cụ thể. Tên thực tế phụ thuộc thời điểm và số thứ tự do quá trình deploy quản lý; ví dụ trên chỉ minh họa định dạng.
+The timestamp and build number distinguish a specific deployment. Exact names depend on the time and sequence number managed by the deploy process; the example above only illustrates the format.
 
-Trong POM của ứng dụng, dependency vẫn là **2.4.0-SNAPSHOT**. Maven đọc metadata của phiên bản snapshot để biết bản timestamped nào tương ứng với extension và classifier cần tải.
+In the application's POM, the dependency remains **2.4.0-SNAPSHOT**. Maven reads the snapshot version's metadata to determine which timestamped build corresponds to the requested extension and classifier.
 
-Một số kho hoặc cấu hình cũ có thể dùng snapshot không duy nhất, tức tệp được lưu với tên chứa trực tiếp hậu tố SNAPSHOT. Không nên giả định mọi repository đều lưu snapshot theo cùng một kiểu tên tệp. Với Maven hiện đại và cấu hình deploy thông dụng, timestamped snapshot là cách triển khai phổ biến.
+Some older repositories or configurations may use non-unique snapshots, meaning the file is stored directly with the SNAPSHOT suffix in its name. Do not assume every repository stores snapshots using the same filename layout. With modern Maven and standard deploy configurations, timestamped snapshots are the common implementation.
 
-## 4. Vai trò của maven-metadata.xml
+## 4. The Role of maven-metadata.xml
 
-Metadata giúp Maven ánh xạ phiên bản snapshot logic sang bản triển khai cụ thể. Trong thư mục phiên bản snapshot, kho có thể lưu tệp **maven-metadata.xml** chứa timestamp, số build và thông tin các biến thể artifact.
+Metadata allows Maven to map a logical snapshot version to a specific deployment. In the snapshot version directory, the repository can store a **maven-metadata.xml** file containing the timestamp, build number, and artifact variant information.
 
-Ví dụ rút gọn về cấu trúc metadata:
+Simplified example of metadata structure:
 
     <metadata>
       <version>2.4.0-SNAPSHOT</version>
@@ -101,48 +101,48 @@ Ví dụ rút gọn về cấu trúc metadata:
       </versioning>
     </metadata>
 
-Đây là ví dụ giản lược để minh họa các trường quan trọng; metadata thực tế có thể chứa thêm groupId, artifactId, thời điểm cập nhật và classifier.
+This is a simplified example illustrating the key fields; real metadata may additionally contain groupId, artifactId, lastUpdated timestamps, and classifiers.
 
-Khi Maven cần tải **2.4.0-SNAPSHOT**, resolver đọc metadata của repository được chọn, xác định phiên bản snapshot cụ thể phù hợp với loại tệp và classifier, rồi tải artifact tương ứng. Khi có lần deploy mới, metadata có thể được cập nhật để trỏ tới bản timestamped mới hơn.
+When Maven needs to download **2.4.0-SNAPSHOT**, the resolver reads metadata from the selected repository, determines the specific snapshot version matching the file type and classifier, and downloads the corresponding artifact. When a new deployment occurs, metadata can be updated to point to the newer timestamped build.
 
-Metadata là một phần quan trọng của cơ chế snapshot. Nếu metadata ở local cache hoặc trên repository manager bị cũ, Maven có thể tiếp tục dùng bản snapshot trước đó dù một bản mới đã được triển khai.
+Metadata is a critical part of the snapshot mechanism. If metadata in the local cache or on the repository manager is stale, Maven may continue using an earlier snapshot even though a new build has already been deployed.
 
-## 5. Local repository và remote repository
+## 5. Local Repository and Remote Repository
 
-Maven thường làm việc với ít nhất hai loại kho lưu trữ:
+Maven typically works with at least two types of repositories:
 
 ### Local repository
 
-Local repository nằm trên máy của người phát triển. Vị trí mặc định thường là:
+The local repository resides on the developer's machine. Its default location is usually:
 
     ~/.m2/repository
 
-Trên Windows, đường dẫn thường nằm trong thư mục người dùng, ví dụ:
+On Windows, the path is typically inside the user's home directory, for example:
 
     C:\Users\your-user\.m2\repository
 
-Local repository lưu các artifact đã tải hoặc cài đặt cục bộ, metadata và một số thông tin phục vụ việc phân giải dependency. Khi Maven đã tải một bản snapshot, nó có thể sử dụng bản đã lưu trong local repository cho đến khi chính sách cập nhật yêu cầu kiểm tra lại.
+The local repository stores downloaded or locally installed artifacts, metadata, and resolution tracking information. Once Maven has downloaded a snapshot, it can reuse the build stored in the local repository until the update policy requires checking again.
 
-Đường dẫn local repository có thể được thay đổi trong settings.xml bằng thuộc tính localRepository. Vì vậy, không phải dự án nào cũng dùng đúng thư mục mặc định.
+The local repository path can be changed in settings.xml via the localRepository element. Therefore, not every project uses the exact default directory.
 
 ### Remote repository
 
-Remote repository là kho trên máy chủ, thường do Maven Central, tổ chức hoặc repository manager nội bộ cung cấp. Dự án có thể tải dependency từ một hoặc nhiều remote repository.
+A remote repository is a server-hosted repository, typically provided by Maven Central, an organization, or an internal repository manager. A project can download dependencies from one or more remote repositories.
 
-Với SNAPSHOT, remote repository cần cho phép lưu và phân phối snapshot. Một kho chỉ phục vụ release có thể từ chối snapshot hoặc không cung cấp metadata snapshot cần thiết.
+For SNAPSHOTs, the remote repository must allow storing and serving snapshots. A release-only repository may reject snapshots or lack the necessary snapshot metadata.
 
-Một tổ chức thường tách kho snapshot và kho release để áp dụng chính sách khác nhau:
+An organization typically separates snapshot and release repositories to apply different policies:
 
-| Loại kho | Nội dung | Chính sách thường dùng |
+| Repository Type | Contents | Typical Policy |
 | --- | --- | --- |
-| Snapshot repository | Phiên bản phát triển như 2.4.0-SNAPSHOT | Cho phép triển khai nhiều lần và cập nhật metadata |
-| Release repository | Phiên bản phát hành như 2.4.0 | Hạn chế hoặc cấm ghi đè phiên bản đã phát hành |
+| Snapshot repository | Development versions like 2.4.0-SNAPSHOT | Allows repeated deployments and metadata updates |
+| Release repository | Release versions like 2.4.0 | Restricts or forbids overwriting published versions |
 
-Maven có thể dùng repository manager làm điểm truy cập chung, từ đó quản lý proxy, cache, quyền truy cập và chính sách lưu trữ.
+Maven can use a repository manager as a unified access point, managing proxies, caches, access permissions, and storage policies from there.
 
-## 6. Cấu hình repository để tải snapshot
+## 6. Configuring Repositories to Download Snapshots
 
-Trong POM, phần **repositories** khai báo những kho mà Maven có thể sử dụng để phân giải dependency. Ví dụ:
+In a POM, the **repositories** section declares which repositories Maven can use for dependency resolution. For example:
 
     <repositories>
         <repository>
@@ -158,23 +158,23 @@ Trong POM, phần **repositories** khai báo những kho mà Maven có thể s�
         </repository>
     </repositories>
 
-Trong ví dụ:
+In this example:
 
-- **id** là định danh repository, được dùng trong cấu hình và log.
-- **url** là địa chỉ repository.
-- **releases** bật hoặc tắt việc phân giải release từ kho đó.
-- **snapshots** bật hoặc tắt việc phân giải snapshot.
-- **updatePolicy** quy định khi nào Maven kiểm tra metadata hoặc artifact cập nhật.
+- **id** is the repository identifier, used in configuration and logs.
+- **url** is the repository address.
+- **releases** enables or disables resolving releases from that repository.
+- **snapshots** enables or disables resolving snapshots.
+- **updatePolicy** specifies when Maven checks for updated metadata or artifacts.
 
-Nếu snapshots bị đặt **enabled=false**, Maven sẽ không dùng repository đó để phân giải snapshot theo cấu hình này. Khi dependency chỉ có ở snapshot repository, build có thể thất bại vì không tìm thấy artifact.
+If snapshots is set to **enabled=false**, Maven will not use that repository to resolve snapshots under this configuration. When a dependency exists only in a snapshot repository, the build may fail because the artifact cannot be found.
 
-Repository có thể được khai báo trong POM hoặc settings.xml. Settings phù hợp với cấu hình phụ thuộc môi trường, mirror và thông tin truy cập của người dùng. Tránh đặt mật khẩu hoặc token trực tiếp trong POM được commit.
+Repositories can be declared in the POM or in settings.xml. Settings are suited for environment-specific configurations, mirrors, and user access details. Avoid placing passwords or tokens directly in a committed POM.
 
-## 7. Cấu hình nơi triển khai snapshot và release
+## 7. Configuring Deployment Targets for Snapshots and Releases
 
-Phần **distributionManagement** trong POM chỉ định nơi Maven triển khai artifact của chính dự án khi chạy lifecycle deploy. Nó khác với **repositories**, vốn dùng để tìm dependency.
+The **distributionManagement** section in a POM specifies where Maven deploys the project's own artifacts when running the deploy lifecycle. It differs from **repositories**, which are used to locate dependencies.
 
-Ví dụ:
+For example:
 
     <distributionManagement>
         <repository>
@@ -187,9 +187,9 @@ Ví dụ:
         </snapshotRepository>
     </distributionManagement>
 
-Khi version của dự án kết thúc bằng SNAPSHOT, Maven deploy plugin thường chọn **snapshotRepository**. Với phiên bản release, nó dùng **repository**. Repository manager và plugin deploy thực hiện việc lưu artifact cùng metadata tương ứng.
+When the project version ends with SNAPSHOT, the Maven deploy plugin typically selects **snapshotRepository**. For release versions, it uses **repository**. The repository manager and deploy plugin handle storing the artifact along with corresponding metadata.
 
-Thông tin đăng nhập thường được đặt trong settings.xml, với server id khớp id trong distributionManagement:
+Credentials are typically placed in settings.xml, with the server id matching the id in distributionManagement:
 
     <settings>
         <servers>
@@ -201,103 +201,103 @@ Thông tin đăng nhập thường được đặt trong settings.xml, với ser
         </servers>
     </settings>
 
-Đây là ví dụ cấu trúc; thông tin xác thực thực tế cần được cung cấp an toàn qua cấu hình máy hoặc CI secret. Không commit mật khẩu, token hay khóa truy cập vào repository mã nguồn.
+This is a structural example; real credentials should be provided securely via machine configuration or CI secrets. Never commit passwords, tokens, or access keys to a source code repository.
 
-Lệnh triển khai thường dùng:
+Common deployment command:
 
     mvn deploy
 
-Lệnh này chạy các phase trước deploy của Maven lifecycle, tạo artifact và triển khai lên repository được cấu hình. Với version SNAPSHOT, kho snapshot là đích phù hợp.
+This command executes the Maven lifecycle phases prior to deploy, packages the artifact, and deploys it to the configured repository. With a SNAPSHOT version, the snapshot repository is the appropriate target.
 
-## 8. Chính sách cập nhật snapshot
+## 8. Snapshot Update Policies
 
-Maven không nhất thiết kiểm tra remote repository ở mọi lần chạy. Mỗi repository có thể khai báo **updatePolicy** cho snapshots và releases.
+Maven does not necessarily check remote repositories on every execution. Each repository can declare an **updatePolicy** for snapshots and releases.
 
-Các giá trị updatePolicy thường dùng:
+Common updatePolicy values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| **always** | Kiểm tra cập nhật mỗi lần Maven cần phân giải artifact từ repository đó. |
-| **daily** | Kiểm tra tối đa theo chu kỳ hằng ngày; đây là giá trị mặc định phổ biến. |
-| **interval:X** | Kiểm tra theo khoảng thời gian X phút. Ví dụ interval:30. |
-| **never** | Không tự kiểm tra cập nhật theo chính sách thông thường. |
+| **always** | Checks for updates every time Maven needs to resolve an artifact from that repository. |
+| **daily** | Checks at most once per day; this is the common default value. |
+| **interval:X** | Checks at intervals of X minutes. For example, interval:30. |
+| **never** | Does not automatically check for updates under normal policy. |
 
-Ví dụ:
+For example:
 
     <snapshots>
         <enabled>true</enabled>
         <updatePolicy>always</updatePolicy>
     </snapshots>
 
-Nếu dùng **daily**, một snapshot mới được deploy lên remote có thể chưa được tải ngay nếu local repository đã kiểm tra trong ngày. Maven có thể tiếp tục dùng bản đã lưu cho đến lần kiểm tra tiếp theo.
+If using **daily**, a newly deployed snapshot on the remote repository might not be downloaded immediately if the local repository already checked earlier that day. Maven may continue using the locally stored build until the next check interval.
 
-Nếu dùng **never**, người dùng có thể tiếp tục dùng bản đã cache lâu dài, trừ khi xóa dữ liệu cục bộ hoặc dùng cơ chế ép cập nhật phù hợp. Cấu hình này không phù hợp nếu nhóm mong muốn mọi build thường xuyên nhận bản snapshot mới nhất.
+If using **never**, users may continue using the cached build indefinitely unless local data is removed or an appropriate force-update mechanism is used. This configuration is unsuitable if the team expects builds to regularly pick up the latest snapshot.
 
-Update policy có thể cấu hình riêng cho releases và snapshots. Chính sách nên phù hợp với vai trò repository: snapshot thường cần kiểm tra thường xuyên hơn release.
+Update policies can be configured separately for releases and snapshots. The policy should match the repository's role: snapshots generally require more frequent checks than releases.
 
-## 9. Ép Maven kiểm tra snapshot mới
+## 9. Forcing Maven to Check for New Snapshots
 
-Khi cần kiểm tra ngay xem remote đã có snapshot mới hay chưa, có thể chạy:
+When you need to check immediately whether the remote repository has a newer snapshot, run:
 
     mvn -U clean verify
 
-Tùy chọn **-U** yêu cầu Maven kiểm tra các release còn thiếu và snapshot đã cập nhật trên remote repository. Nó hữu ích khi một thành viên vừa deploy snapshot mới nhưng máy khác vẫn đang dùng kết quả cache cũ.
+The **-U** option instructs Maven to check for missing releases and updated snapshots on remote repositories. It is useful when a teammate has just deployed a new snapshot while another machine is still using a stale cached result.
 
-Ví dụ quy trình:
+Example workflow:
 
-1. Nhóm thư viện triển khai phiên bản **2.4.0-SNAPSHOT** mới.
-2. Ứng dụng phụ thuộc vào **2.4.0-SNAPSHOT**.
-3. Người phát triển chạy Maven bình thường nhưng local cache chưa đến thời điểm kiểm tra lại.
-4. Người phát triển chạy **mvn -U clean verify** để yêu cầu kiểm tra snapshot cập nhật.
+1. The library team deploys a new **2.4.0-SNAPSHOT** build.
+2. The application depends on **2.4.0-SNAPSHOT**.
+3. A developer runs Maven normally, but the local cache has not yet reached the next check interval.
+4. The developer runs **mvn -U clean verify** to force checking for updated snapshots.
 
-Tùy chọn này không sửa dependency version trong POM và không tự triển khai artifact mới. Nó chỉ yêu cầu Maven kiểm tra cập nhật trong quá trình phân giải.
+This option does not modify dependency versions in the POM and does not deploy a new artifact itself. It only tells Maven to check for updates during resolution.
 
-Nếu Maven chạy ở chế độ offline:
+If Maven runs in offline mode:
 
     mvn -o verify
 
-Maven không truy cập remote repository. Khi đó, chỉ những artifact đã có sẵn trong local repository mới có thể được sử dụng. Chế độ offline hữu ích khi không có mạng, nhưng không thể lấy snapshot mới vừa được deploy từ xa.
+Maven does not access remote repositories. In that mode, only artifacts already present in the local repository can be used. Offline mode is useful without network access, but cannot fetch newly deployed remote snapshots.
 
-## 10. Vì sao SNAPSHOT làm giảm tính tái lập của build?
+## 10. Why Does SNAPSHOT Reduce Build Reproducibility?
 
-Giả sử hai lần build của một ứng dụng đều dùng dependency:
+Suppose two builds of an application both use the dependency:
 
     com.example:catalog-api:2.4.0-SNAPSHOT
 
-Ở lần build thứ nhất, Maven phân giải snapshot timestamped A. Sau đó nhóm thư viện deploy snapshot timestamped B. Một máy khác hoặc lần build sau có thể phân giải B, trong khi máy thứ nhất vẫn dùng A do cache hoặc update policy.
+In the first build, Maven resolves timestamped snapshot A. Later, the library team deploys timestamped snapshot B. Another machine or subsequent build may resolve B, while the first machine continues using A due to caching or update policies.
 
-Như vậy, cùng một commit của ứng dụng có thể được build với nội dung dependency khác nhau ở hai thời điểm. Điều này có thể làm kết quả kiểm thử, hành vi ứng dụng hoặc artifact cuối khác nhau.
+Thus, the exact same commit of the application can be built with different dependency contents at two points in time. This can cause test results, application behavior, or final artifacts to differ.
 
-Các yếu tố thường ảnh hưởng:
+Factors commonly involved:
 
-- Thời điểm Maven kiểm tra metadata.
-- Chính sách updatePolicy.
-- Snapshot nào đang được repository manager cung cấp.
-- Local repository của máy đã cache phiên bản nào.
-- Chế độ offline hoặc mirror đang hoạt động.
-- Repository có cho phép ghi đè snapshot hoặc chỉ giữ timestamped snapshot.
+- When Maven checks metadata.
+- The updatePolicy configuration.
+- Which snapshot the repository manager currently serves.
+- Which version the machine's local repository has cached.
+- Offline mode or active mirrors.
+- Whether the repository allows overwriting snapshots or preserves timestamped snapshots.
 
-Vì vậy, build dựa vào SNAPSHOT có tính linh hoạt cao cho phát triển nhưng không lý tưởng cho bản phát hành cần tái lập. Với phát hành, nên dùng phiên bản release bất biến và lưu lại thông tin dependency, artifact và môi trường build.
+Therefore, builds relying on SNAPSHOTs offer high flexibility for development but are not ideal for releases requiring reproducibility. For releases, use immutable release versions and record dependency, artifact, and build environment information.
 
-## 11. SNAPSHOT có phải là phiên bản mới nhất không?
+## 11. Does SNAPSHOT Mean the Latest Version?
 
-Không nên nhầm SNAPSHOT với một từ khóa chung có nghĩa “lấy bản mới nhất”.
+Do not confuse SNAPSHOT with a generic keyword meaning "get the latest version."
 
-**2.4.0-SNAPSHOT** là một phiên bản phát triển cụ thể theo quy ước Maven. Maven tìm bản triển khai phù hợp của phiên bản đó thông qua metadata. Nó không có nghĩa lấy bất kỳ version nào mới nhất của artifact.
+**2.4.0-SNAPSHOT** is a specific development version under Maven conventions. Maven locates the corresponding deployed build of that version via metadata. It does not mean fetching whatever version of the artifact is newest overall.
 
-Ví dụ:
+For example:
 
-- **2.4.0-SNAPSHOT** yêu cầu dòng phát triển 2.4.0-SNAPSHOT.
-- **2.3.1** yêu cầu bản release 2.3.1.
-- **2.4.0** yêu cầu bản release 2.4.0.
+- **2.4.0-SNAPSHOT** requests the 2.4.0-SNAPSHOT development line.
+- **2.3.1** requests the 2.3.1 release.
+- **2.4.0** requests the 2.4.0 release.
 
-Mỗi version là một tọa độ khác nhau. Nếu dự án cần nâng từ 2.3.1 lên 2.4.0-SNAPSHOT, phải thay đổi version dependency hoặc quản lý version qua property/BOM tương ứng.
+Each version represents distinct coordinates. If a project needs to upgrade from 2.3.1 to 2.4.0-SNAPSHOT, the dependency version must be changed or managed via a corresponding property or BOM.
 
-## 12. SNAPSHOT trong dependency bắc cầu
+## 12. SNAPSHOTs in Transitive Dependencies
 
-Một dự án có thể không khai báo trực tiếp snapshot nhưng vẫn nhận snapshot qua dependency bắc cầu (transitive dependency).
+A project may not declare a snapshot directly yet still receive one via a transitive dependency.
 
-Ví dụ:
+For example:
 
     application
        |
@@ -305,74 +305,74 @@ Ví dụ:
                     |
                     +----> catalog-api:2.4.0-SNAPSHOT
 
-Trong trường hợp này, ứng dụng phụ thuộc vào reporting-client release, nhưng POM của reporting-client lại tham chiếu catalog-api snapshot. Kết quả build của ứng dụng vẫn có thể thay đổi khi snapshot bắc cầu được cập nhật.
+In this case, the application depends on a release version of reporting-client, but reporting-client's POM references a catalog-api snapshot. The application's build outcome can still change whenever the transitive snapshot is updated.
 
-Có thể xem cây dependency bằng:
+You can inspect the dependency tree with:
 
     mvn dependency:tree
 
-Hoặc lọc một artifact cụ thể:
+Or filter for a specific artifact:
 
     mvn dependency:tree -Dincludes=com.example:catalog-api
 
-Khi điều tra một build thay đổi ngoài dự kiến, cần kiểm tra cả dependency trực tiếp và bắc cầu. Việc chỉ tìm chuỗi SNAPSHOT trong POM gốc có thể bỏ sót một dependency phát sinh từ POM của thư viện khác.
+When investigating unexpected build changes, check both direct and transitive dependencies. Simply searching for the string SNAPSHOT in the root POM can miss a dependency originating from another library's POM.
 
-## 13. Quy trình phát triển và phát hành thường dùng
+## 13. Common Development and Release Workflow
 
-Một quy trình Maven phổ biến sử dụng SNAPSHOT trong giai đoạn phát triển:
+A typical Maven workflow uses SNAPSHOTs during the development phase:
 
-1. Nhóm thư viện phát triển trên version như **2.4.0-SNAPSHOT**.
-2. Mỗi khi có thay đổi cần chia sẻ, CI hoặc người phát triển triển khai snapshot lên snapshot repository.
-3. Các dự án phụ thuộc dùng version SNAPSHOT và cập nhật theo update policy hoặc dùng **-U** khi cần.
-4. Khi sẵn sàng phát hành, nhóm chuyển sang version release như **2.4.0**.
-5. Artifact release được triển khai lên release repository với chính sách không ghi đè.
-6. Sau phát hành, dự án quay lại version phát triển tiếp theo, chẳng hạn **2.4.1-SNAPSHOT**.
+1. The library team develops on a version such as **2.4.0-SNAPSHOT**.
+2. Whenever shareable changes are ready, CI or a developer deploys a snapshot to the snapshot repository.
+3. Dependent projects use the SNAPSHOT version and update per the update policy or with **-U** when needed.
+4. When ready to release, the team switches to a release version such as **2.4.0**.
+5. The release artifact is deployed to the release repository under a non-overwrite policy.
+6. After release, the project moves to the next development version, such as **2.4.1-SNAPSHOT**.
 
-Maven Release Plugin có thể hỗ trợ quy trình chuẩn bị phát hành, tạo tag và chuyển version phát triển. Cách cấu hình cụ thể phụ thuộc SCM, plugin và quy ước của tổ chức.
+The Maven Release Plugin can assist with preparing releases, creating tags, and advancing development versions. Exact configuration depends on the SCM, plugins, and organizational conventions.
 
-Tách snapshot repository và release repository giúp giảm rủi ro vô tình thay đổi artifact đã phát hành. Nó cũng cho phép áp dụng quyền ghi và chính sách dọn dẹp khác nhau cho từng loại.
+Separating snapshot and release repositories reduces the risk of accidentally modifying already published artifacts. It also enables applying distinct write permissions and cleanup policies to each repository type.
 
-## 14. Thực hành tốt khi sử dụng SNAPSHOT
+## 14. Best Practices When Using SNAPSHOTs
 
-- Dùng SNAPSHOT cho phát triển tích hợp giữa các module khi cần chia sẻ thay đổi thường xuyên.
-- Không dùng SNAPSHOT làm dependency không kiểm soát trong artifact phát hành cuối cùng.
-- Triển khai snapshot lên repository được thiết kế để lưu phiên bản phát triển.
-- Cấu hình updatePolicy phù hợp với nhu cầu nhận bản mới và tải lên repository.
-- Dùng **-U** khi cần buộc kiểm tra snapshot mới, thay vì xóa toàn bộ local repository.
-- Không giả định máy của mọi thành viên đang dùng cùng một snapshot chỉ vì POM ghi cùng version.
-- Ghi lại phiên bản timestamped hoặc checksum/artifact cụ thể khi cần tái hiện một build.
-- Tránh cho phép ghi đè release; dùng version mới cho mỗi lần phát hành.
-- Kiểm tra dependency bắc cầu để phát hiện snapshot ẩn.
-- Giữ thông tin xác thực trong settings.xml hoặc secret store, không commit vào POM.
+- Use SNAPSHOTs for cross-module integration development when changes must be shared frequently.
+- Do not use uncontrolled SNAPSHOT dependencies in final released artifacts.
+- Deploy snapshots to repositories designed to store development versions.
+- Configure updatePolicy to balance freshness needs against repository load.
+- Use **-U** when needing to force a check for new snapshots rather than deleting the entire local repository.
+- Do not assume every teammate's machine is using the same snapshot simply because their POM lists the same version.
+- Record the exact timestamped version or checksum/artifact when needing to reproduce a build.
+- Avoid allowing release overwrites; use a new version for each release.
+- Inspect transitive dependencies to uncover hidden snapshots.
+- Keep credentials in settings.xml or a secret store rather than committing them into the POM.
 
-Nếu cần tái lập build, có thể thay SNAPSHOT bằng release version bất biến, quản lý phiên bản dependency tập trung qua BOM hoặc properties, và lưu lại artifact đã phân giải cùng metadata build. Việc cố định version release vẫn cần đi kèm chính sách repository không ghi đè để bảo đảm tọa độ release thực sự bất biến.
+When build reproducibility is required, replace SNAPSHOTs with immutable release versions, manage dependency versions centrally via BOMs or properties, and record resolved artifacts alongside build metadata. Pinning release versions still requires a non-overwrite repository policy to ensure release coordinates remain truly immutable.
 
-## 15. Chẩn đoán khi Maven không tải snapshot mới
+## 15. Diagnosing Why Maven Does Not Download a New Snapshot
 
-Khi một snapshot vừa được deploy nhưng ứng dụng vẫn dùng bản cũ, hãy kiểm tra theo thứ tự:
+When a new snapshot has been deployed yet the application still uses an older build, check in order:
 
-1. **Version trong POM:** dependency có đúng hậu tố SNAPSHOT và đúng groupId/artifactId không?
-2. **Repository nguồn:** repository được cấu hình có bật snapshots không?
-3. **Repository manager:** bản snapshot mới đã được deploy thành công và metadata đã cập nhật chưa?
-4. **Update policy:** local repository có đang dùng chính sách daily hoặc never không?
-5. **Local cache:** Maven có đang dùng metadata hoặc artifact cũ trong local repository không?
-6. **Mirror và settings:** settings.xml có chuyển yêu cầu sang repository khác không?
-7. **Offline mode:** lệnh có đang dùng tùy chọn -o hoặc cấu hình offline không?
-8. **Dependency bắc cầu:** snapshot có đến từ một thư viện trung gian không?
+1. **Version in POM:** Does the dependency have the exact SNAPSHOT suffix and correct groupId/artifactId?
+2. **Source repository:** Does the configured repository have snapshots enabled?
+3. **Repository manager:** Did the new snapshot deploy successfully and did metadata update?
+4. **Update policy:** Is the local repository using daily or never policy?
+5. **Local cache:** Is Maven using stale metadata or a stale artifact in the local repository?
+6. **Mirrors and settings:** Is settings.xml redirecting requests to a different repository?
+7. **Offline mode:** Is the command using the -o flag or offline configuration?
+8. **Transitive dependencies:** Is the snapshot coming from an intermediate library?
 
-Một số lệnh hữu ích:
+Some useful commands:
 
     mvn -U dependency:resolve
     mvn -U clean verify
     mvn dependency:tree
     mvn help:effective-pom
 
-Lệnh đầu tiên yêu cầu kiểm tra và phân giải dependency; lệnh thứ hai thực hiện build cùng kiểm tra cập nhật; dependency:tree cho biết cây dependency; effective-pom giúp xem cấu hình POM sau khi kế thừa và áp dụng profile.
+The first command forces checking and resolving dependencies; the second runs a build while checking for updates; dependency:tree displays the dependency tree; effective-pom shows the POM configuration after parent inheritance and profile application.
 
-Nếu vẫn nghi ngờ local metadata bị cũ, có thể kiểm tra đúng thư mục artifact trong local repository, thường theo cấu trúc groupId/artifactId/version. Chỉ xóa thư mục phiên bản SNAPSHOT cụ thể khi đã xác định đúng artifact cần tải lại. Không cần xóa toàn bộ ~/.m2/repository, vì thao tác đó buộc Maven tải lại nhiều dependency không liên quan và làm mất cache hữu ích.
+If stale local metadata is still suspected, inspect the specific artifact directory in the local repository, typically structured as groupId/artifactId/version. Delete only the specific SNAPSHOT version directory once you have identified the exact artifact needing re-download. There is no need to delete the entire ~/.m2/repository, as doing so forces Maven to re-download unrelated dependencies and discards useful caches.
 
-## 16. Tổng kết
+## 16. Summary
 
-SNAPSHOT là quy ước Maven cho một phiên bản đang phát triển, có thể được triển khai nhiều lần dưới cùng version logic. Metadata và timestamped snapshots giúp Maven xác định bản triển khai cụ thể trong repository, còn update policy và local cache quyết định thời điểm máy phát triển nhận được bản mới.
+SNAPSHOT is a Maven convention for an in-development version that can be deployed multiple times under the same logical version. Metadata and timestamped snapshots let Maven identify a specific deployment in a repository, while update policies and local caches govern when a developer's machine receives newer builds.
 
-SNAPSHOT phù hợp cho tích hợp và thử nghiệm trong quá trình phát triển. Tuy nhiên, vì cùng một tọa độ SNAPSHOT có thể phân giải thành nội dung khác nhau theo thời điểm, nó làm giảm khả năng tái lập của build. Đối với phát hành, nên dùng release version bất biến, tách kho snapshot và release, và ghi lại chính xác artifact được sử dụng.
+SNAPSHOTs are well suited for integration and testing during development. However, because the same SNAPSHOT coordinates can resolve to different contents over time, they reduce build reproducibility. For releases, use immutable release versions, separate snapshot and release repositories, and record the exact artifacts used.

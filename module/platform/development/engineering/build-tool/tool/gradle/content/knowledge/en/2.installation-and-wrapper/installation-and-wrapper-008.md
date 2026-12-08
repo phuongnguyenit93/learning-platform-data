@@ -1,93 +1,93 @@
-# Nâng cấp Gradle Wrapper và xử lý quyền thực thi, đường dẫn, proxy
+# Upgrading the Gradle Wrapper and Troubleshooting Execute Permissions, Paths, and Proxies
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-**Gradle Wrapper** cho phép một dự án dùng phiên bản Gradle do chính dự án chỉ định, kể cả trên máy chưa cài lệnh **gradle** toàn cục. Khi làm việc nhóm hoặc chạy CI, Wrapper là cách khởi động build nên được ưu tiên. Bài học tập trung vào ba nhóm công việc có quan hệ chặt chẽ:
+The **Gradle Wrapper** lets a project use a project-specified Gradle version, even on machines where the global **gradle** command is not installed. In team collaboration and CI, the Wrapper is the preferred way to launch builds. This lesson focuses on three closely related task areas:
 
-1. **Nâng cấp Wrapper an toàn:** chọn bản Gradle tương thích, cập nhật đầy đủ các file Wrapper, xác minh bản phân phối và kiểm thử lại build.
-2. **Xử lý lỗi môi trường và đường dẫn:** quyền thực thi trên Unix, file mode trong Git, line ending, thư mục gọi lệnh, Java/JDK và các đường dẫn cache.
-3. **Xử lý mạng/proxy:** phân biệt tải Gradle distribution với tải dependency, cấu hình HTTP/HTTPS proxy đúng chỗ, xử lý xác thực, timeout và chứng chỉ TLS.
+1. **Safe Wrapper upgrades:** selecting a compatible Gradle version, updating all Wrapper files completely, verifying the distribution, and re-testing the build.
+2. **Resolving environment and path issues:** Unix execute permissions, Git file modes, line endings, working directory when invoking commands, Java/JDK, and cache paths.
+3. **Resolving networking/proxy issues:** distinguishing Gradle distribution downloads from dependency downloads, configuring HTTP/HTTPS proxies in the right place, handling authentication, timeouts, and TLS certificates.
 
-Sau khi học, bạn có thể tự trả lời: “Tại sao cùng một repo chạy được trên Windows nhưng CI Linux báo Permission denied?”, “Vì sao Wrapper đã đổi version mà JAR/script vẫn cũ?”, và “Vì sao curl tải được file nhưng Gradle vẫn không vào được mạng?”.
+After this lesson, you will be able to answer: "Why does the same repo work on Windows while Linux CI reports Permission denied?", "Why did the Wrapper version change while the JAR/scripts stayed old?", and "Why can curl download files while Gradle still fails to reach the network?".
 
-## 2. Wrapper hoạt động như thế nào?
+## 2. How Does the Wrapper Work?
 
-### 2.1. Bốn file cần nhận diện
+### 2.1. Four Files to Recognize
 
-Một dự án đã có Wrapper thường có cấu trúc:
+A project with a Wrapper typically has this structure:
 
 ~~~text
 gradle-project/
-├── settings.gradle             # Hoặc settings.gradle.kts
-├── build.gradle                # Hoặc build.gradle.kts
-├── gradlew                     # Script cho Linux/macOS
-├── gradlew.bat                 # Script cho Windows
+├── settings.gradle             # Or settings.gradle.kts
+├── build.gradle                # Or build.gradle.kts
+├── gradlew                     # Script for Linux/macOS
+├── gradlew.bat                 # Script for Windows
 └── gradle/
     └── wrapper/
         ├── gradle-wrapper.jar
         └── gradle-wrapper.properties
 ~~~
 
-| File | Vai trò | Có đưa vào Git? |
+| File | Role | Commit to Git? |
 | --- | --- | --- |
-| **gradlew** | Shell script khởi động Wrapper trên Linux/macOS. | Có, giữ executable bit. |
-| **gradlew.bat** | Batch script khởi động Wrapper trên Windows. | Có. |
-| **gradle/wrapper/gradle-wrapper.jar** | Mã Java bootstrap để tìm, tải và khởi chạy Gradle distribution. | Có, xác minh nguồn gốc/checksum. |
-| **gradle/wrapper/gradle-wrapper.properties** | Cấu hình distribution URL, checksum, đường dẫn lưu và tùy chọn tải. | Có, không nhúng secret. |
+| **gradlew** | Shell script that launches the Wrapper on Linux/macOS. | Yes, keep the executable bit. |
+| **gradlew.bat** | Batch script that launches the Wrapper on Windows. | Yes. |
+| **gradle/wrapper/gradle-wrapper.jar** | Bootstrap Java code to locate, download, and launch the Gradle distribution. | Yes, verify provenance/checksum. |
+| **gradle/wrapper/gradle-wrapper.properties** | Configures distribution URL, checksum, storage paths, and download options. | Yes, do not embed secrets. |
 
-Không nên thêm **.gradle/** hoặc **build/** vào commit: đó là cache và đầu ra phát sinh. Ngược lại, **gradle/wrapper/gradle-wrapper.jar** phải được lưu trong repo dù là file nhị phân nhỏ, vì máy chưa có Gradle cần chính JAR này để bootstrap.
+Do not commit **.gradle/** or **build/**: those are caches and generated outputs. By contrast, **gradle/wrapper/gradle-wrapper.jar** must be stored in the repo even though it is a small binary file, because machines without Gradle need that exact JAR to bootstrap.
 
-Luồng khởi động:
+Startup flow:
 
 ~~~text
-./gradlew hoặc .\gradlew.bat
+./gradlew or .\gradlew.bat
              |
              v
-Kiểm tra Java để chạy gradle-wrapper.jar
+Checks Java to run gradle-wrapper.jar
              |
              v
-Đọc gradle/wrapper/gradle-wrapper.properties
+Reads gradle/wrapper/gradle-wrapper.properties
              |
              v
-Có Gradle distribution phù hợp trong cache?
+Matching Gradle distribution in cache?
         /                          \
-      Có                          Chưa
+      Yes                           No
        |                            |
-       |                 Tải ZIP qua mạng/proxy
+       |                 Downloads ZIP over network/proxy
        |                            |
-       |                 Kiểm tra SHA-256 nếu có cấu hình
+       |                 Checks SHA-256 if configured
        |                            |
-       |                 Giải nén vào Wrapper cache
+       |                 Extracts into Wrapper cache
         \                          /
          v                        v
-                 Chạy Gradle
+                 Runs Gradle
                      |
                      v
-          Cấu hình project, chạy task
+          Configures project, runs tasks
 ~~~
 
-**Hai lần tải khác nhau cần phân biệt:** (1) Wrapper tải **bản phân phối Gradle** được trỏ tới bởi **distributionUrl**; (2) bản Gradle đã khởi động mới giải quyết **plugin và library dependencies** từ các repository như Maven Central. Một lỗi mạng ở bước (1) xảy ra trước khi logic build của dự án chạy; sửa **repositories { ... }** trong **build.gradle** không giải quyết lỗi tải distribution.
+**Distinguish two separate downloads:** (1) the Wrapper downloads the **Gradle distribution** pointed to by **distributionUrl**; (2) the launched Gradle instance then resolves **plugins and library dependencies** from repositories such as Maven Central. A network failure in step (1) occurs before project build logic runs; editing **repositories { ... }** in **build.gradle** will not fix distribution download failures.
 
-### 2.2. Bốn giá trị dễ nhầm
+### 2.2. Four Easily Confused Values
 
-- **Gradle version:** phiên bản thực thi được ghim trong Wrapper, xem qua **./gradlew --version** hoặc **distributionUrl**.
-- **Wrapper JAR/script version:** phiên bản mã bootstrap đã sinh ra các file Wrapper; sau lần chạy upgrade đầu tiên có thể vẫn là bản cũ.
-- **JDK chạy Gradle:** runtime Java dùng để khởi động Gradle; chịu ảnh hưởng bởi môi trường Java, yêu cầu phiên bản của Gradle và cấu hình daemon.
-- **Java toolchain:** JDK dùng biên dịch/kiểm thử chương trình, có thể khác JDK chạy Gradle.
+- **Gradle version:** the runtime version pinned in the Wrapper, visible via **./gradlew --version** or **distributionUrl**.
+- **Wrapper JAR/script version:** the version of the bootstrap code that generated the Wrapper files; after the first upgrade run, it may still be the old version.
+- **JDK running Gradle:** the Java runtime used to start Gradle; governed by the Java environment, the Gradle release's requirements, and daemon settings.
+- **Java toolchain:** the JDK used to compile/test the program, which can differ from the JDK running Gradle.
 
-Nâng Gradle lên bản mới chưa có nghĩa tự động đổi JDK của source code hoặc nâng tất cả plugin, dependency. Ngược lại, JDK quá cũ có thể làm Wrapper tải xong nhưng Gradle mới không khởi động được.
+Upgrading Gradle does not automatically change your source code's JDK or upgrade all plugins and dependencies. Conversely, an overly old JDK may let the Wrapper finish downloading yet prevent the new Gradle from starting.
 
-## 3. Quy trình nâng cấp Wrapper có kiểm soát
+## 3. Controlled Wrapper Upgrade Workflow
 
-### 3.1. Trước khi nâng cấp
+### 3.1. Before Upgrading
 
-1. Xác định **bản Gradle hiện tại** bằng **./gradlew --version** (Linux/macOS) hoặc **.\gradlew.bat --version** (Windows PowerShell).
-2. Đọc file **gradle/wrapper/gradle-wrapper.properties** để biết bản đích hiện tại, **-bin** hay **-all**, checksum, URL nội bộ, timeout hoặc cài đặt mirror.
-3. Kiểm tra **release notes**, yêu cầu JDK chạy Gradle và khả năng tương thích của plugin quan trọng (ví dụ Spring Boot, Android Gradle Plugin, Kotlin, plugin nội bộ). Đừng nâng phiên bản chỉ vì nó mới nhất.
-4. Đảm bảo repository ở trạng thái đã lưu các thay đổi công việc quan trọng vào Git; thực hiện upgrade trên một nhánh riêng khi cần review.
-5. Chạy kiểm thử baseline, ví dụ **./gradlew help** và **./gradlew build**, để biết điều gì đã hỏng từ trước thay vì quy lỗi cho upgrade.
+1. Check the **current Gradle version** using **./gradlew --version** (Linux/macOS) or **.\gradlew.bat --version** (Windows PowerShell).
+2. Read **gradle/wrapper/gradle-wrapper.properties** to check the current target version, **-bin** vs **-all**, checksum, internal URLs, timeouts, or mirror settings.
+3. Check **release notes**, Gradle runtime JDK requirements, and compatibility of critical plugins (e.g., Spring Boot, Android Gradle Plugin, Kotlin, internal plugins). Do not upgrade simply because a version is the latest.
+4. Ensure the repository has important in-progress work saved in Git; perform the upgrade on a separate branch when review is needed.
+5. Run a baseline check, such as **./gradlew help** and **./gradlew build**, to know what was already broken instead of blaming the upgrade.
 
-Có thể kiểm tra nhanh tại root project:
+Quick inspection at the project root:
 
 **Linux/macOS (Bash):**
 
@@ -111,26 +111,26 @@ java -version
 .\gradlew.bat help
 ~~~
 
-Nếu các lệnh này chưa chạy được, giải quyết lỗi Java, quyền, đường dẫn hoặc mạng ở các mục sau trước khi kết luận phiên bản Gradle mới không tương thích.
+If these commands do not yet run, fix Java, permission, path, or network issues covered in later sections before concluding the new Gradle version is incompatible.
 
-### 3.2. Chọn version cụ thể và lấy checksum
+### 3.2. Pick a Specific Version and Obtain Its Checksum
 
-Ví dụ dưới đây dùng **Gradle 9.9.0**, một bản được phân phối chính thức. Đây là **phiên bản minh họa**, chỉ nâng đến nó khi plugin và JDK của dự án tương thích. Lưu số phiên bản chính xác như **9.9.0** thay vì tự động chọn **latest** để CI và các máy có cùng đầu vào.
+The example below uses **Gradle 9.9.0**, an officially published release. This is an **illustrative version**—only upgrade to it when your project's plugins and JDK are compatible. Store an exact version number like **9.9.0** rather than dynamically selecting **latest** so CI and workstations receive identical inputs.
 
-Gradle cung cấp hai loại distribution:
+Gradle provides two distribution types:
 
-- **bin:** runtime cần cho build; kích thước nhỏ hơn, thường phù hợp cho developer/CI.
-- **all:** thêm source/documentation của Gradle; hữu ích trong một số tình huống IDE/debug nhưng tải nặng hơn.
+- **bin:** runtime needed for builds; smaller size, usually suitable for developers/CI.
+- **all:** adds Gradle source/documentation; helpful in some IDE/debugging scenarios but heavier to download.
 
-Kiểm tra checksum SHA-256 chính thức trên **https://gradle.org/release-checksums/**; file checksum tương ứng với bản **bin** của ví dụ có địa chỉ:
+Check the official SHA-256 checksum at **https://gradle.org/release-checksums/**; the checksum file for the example's **bin** distribution is at:
 
 ~~~text
 https://services.gradle.org/distributions/gradle-9.9.0-bin.zip.sha256
 ~~~
 
-Mỗi checksum phải khớp **đúng version và đúng loại distribution**. Không lấy checksum của **-all.zip** cho **-bin.zip**.
+Every checksum must match the **exact version and exact distribution type**. Never use the checksum of **-all.zip** for **-bin.zip**.
 
-**Linux/macOS (Bash; cần curl):**
+**Linux/macOS (Bash; requires curl):**
 
 ~~~bash
 checksum=$(curl -fsSL https://services.gradle.org/distributions/gradle-9.9.0-bin.zip.sha256)
@@ -144,13 +144,13 @@ $checksum = (Invoke-RestMethod -Uri 'https://services.gradle.org/distributions/g
 $checksum
 ~~~
 
-Giá trị trả về phải là chuỗi SHA-256 gồm 64 ký tự hệ thập lục phân. Đối chiếu với trang checksum chính thức trước khi dùng. Cần truy cập HTTPS được tin cậy; nếu môi trường không tải được checksum, tìm nguyên nhân mạng thay vì tự điền một chuỗi đoán.
+The returned value must be a 64-character hexadecimal SHA-256 string. Cross-check against the official checksum page before using it. Trusted HTTPS access is required; if the environment cannot fetch the checksum, troubleshoot the network cause rather than guessing a string.
 
-### 3.3. Chạy task wrapper hai lần
+### 3.3. Run the `wrapper` Task Twice
 
-Từ **root project**, sử dụng Wrapper **đã có** để thực thi task **:wrapper**. Dấu hai chấm hướng tới task ở root, đặc biệt hữu ích trong multi-project build.
+From the **root project**, use the **existing** Wrapper to execute the **:wrapper** task. The colon targets the root task, which is especially helpful in multi-project builds.
 
-**Linux/macOS (Bash, tiếp tục dùng biến checksum vừa lấy):**
+**Linux/macOS (Bash, reusing the checksum variable just fetched):**
 
 ~~~bash
 ./gradlew :wrapper --gradle-version 9.9.0 --distribution-type bin --gradle-distribution-sha256-sum "$checksum"
@@ -158,7 +158,7 @@ Từ **root project**, sử dụng Wrapper **đã có** để thực thi task **
 ./gradlew --version
 ~~~
 
-**Windows PowerShell (tiếp tục dùng biến checksum vừa lấy):**
+**Windows PowerShell (reusing the checksum variable just fetched):**
 
 ~~~powershell
 .\gradlew.bat :wrapper --gradle-version 9.9.0 --distribution-type bin --gradle-distribution-sha256-sum $checksum
@@ -166,29 +166,29 @@ Từ **root project**, sử dụng Wrapper **đã có** để thực thi task **
 .\gradlew.bat --version
 ~~~
 
-**Vì sao chạy hai lần?**
+**Why run it twice?**
 
-- **Lần 1:** phiên bản Gradle cũ chạy task **:wrapper**, cập nhật cấu hình trỏ đến bản mới (đặc biệt **gradle-wrapper.properties**). Wrapper JAR/script có thể vẫn được tạo bằng bản Gradle cũ.
-- **Lần 2:** script khởi động tải/chạy bản Gradle mới theo cấu hình vừa đổi, rồi sinh lại Wrapper JAR và script bằng mã của phiên bản mới.
-- **Sau cùng:** lệnh **--version** phải hiển thị **Gradle 9.9.0** trong ví dụ, và build/test phải chạy lại thành công.
+- **Run 1:** the old Gradle version runs **:wrapper**, updating configuration to point to the new version (notably **gradle-wrapper.properties**). The Wrapper JAR/scripts may still be generated by the old Gradle.
+- **Run 2:** the launcher script downloads and runs the new Gradle according to the updated config, then regenerates the Wrapper JAR and scripts using the new version's code.
+- **Finally:** **--version** must show **Gradle 9.9.0** in this example, and builds/tests must pass again.
 
-Nếu chạy lần 1 thành công nhưng lần 2 báo lỗi khi tải Gradle mới hoặc plugin không tương thích, phải xử lý lỗi đó trước. Không đánh dấu upgrade hoàn tất chỉ vì **distributionUrl** đã thay đổi.
+If run 1 succeeds but run 2 fails while downloading the new Gradle or hitting plugin incompatibilities, resolve that failure first. Do not mark an upgrade complete merely because **distributionUrl** changed.
 
-Trên dự án cũ không hỗ trợ tùy chọn **--gradle-distribution-sha256-sum** hoặc đang có cấu hình đặc biệt, tra tài liệu của phiên bản hiện tại để chọn lộ trình trung gian. Thay đổi thủ công **distributionUrl** chỉ nên là biện pháp khôi phục có kiểm chứng; việc đó không tự cập nhật JAR/script.
+On legacy projects that do not support **--gradle-distribution-sha256-sum** or have custom setups, consult the docs for the current version to pick an intermediate upgrade path. Manually editing **distributionUrl** should only be a verified recovery measure; it does not update the JAR/scripts.
 
-### 3.4. Trường hợp dự án chưa có Wrapper
+### 3.4. When a Project Has No Wrapper Yet
 
-Chỉ để **khởi tạo** Wrapper, cần có Gradle CLI đã cài từ nguồn đáng tin trên một máy:
+Only to **initialize** the Wrapper, you need a Gradle CLI installed from a trusted source on one machine:
 
 ~~~bash
 gradle :wrapper --gradle-version 9.9.0 --distribution-type bin
 ~~~
 
-Sau đó thiết lập **distributionSha256Sum** đúng giá trị chính thức và chạy lại task **:wrapper** bằng Wrapper để đồng bộ các file. Với dự án đã có Wrapper, thường **không cần** cài Gradle toàn cục hoặc dùng lệnh **gradle build**.
+Then set **distributionSha256Sum** to the official value and re-run the **:wrapper** task using the Wrapper to synchronize the files. For projects that already have a Wrapper, you normally **do not need** to install Gradle globally or run **gradle build**.
 
-### 3.5. Kiểm tra file thay đổi và commit
+### 3.5. Inspect Changed Files and Commit
 
-Sau upgrade:
+After upgrading:
 
 ~~~bash
 git status --short
@@ -197,32 +197,32 @@ git diff -- gradle/wrapper/gradle-wrapper.properties gradlew gradlew.bat
 git ls-files -s gradlew
 ~~~
 
-Cần review đủ bốn file Wrapper. **gradle-wrapper.jar** là nhị phân nên **git diff** thường chỉ cho biết file thay đổi; phải kiểm tra checksum nguồn gốc riêng. Script **gradlew** nên có Git mode **100755** (có bit thực thi); mode **100644** báo không được ghi nhận là executable.
+Review all four Wrapper files. **gradle-wrapper.jar** is binary so **git diff** usually only notes that the file changed; verify its source checksum separately. The **gradlew** script should have Git mode **100755** (executable bit set); mode **100644** means it is not recorded as executable.
 
-Khi review/commit, phạm vi file thông thường:
+When reviewing/committing, typical file scope:
 
 ~~~bash
 git add gradlew gradlew.bat gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties
 git diff --cached --check
 ~~~
 
-Đây là ví dụ chuẩn bị commit; chỉ commit khi các bước kiểm thử và chính sách review của dự án đã đạt. Không vô tình commit cache hoặc file chứa password.
+This is an example commit preparation; only commit after tests and project review policies pass. Do not accidentally commit caches or files containing passwords.
 
-## 4. Xác minh tính toàn vẹn và an toàn khi nâng cấp
+## 4. Integrity Verification and Safety During Upgrades
 
-### 4.1. Checksum distribution
+### 4.1. Distribution Checksum
 
-Task wrapper với **--gradle-distribution-sha256-sum** ghi property **distributionSha256Sum**. Gradle Wrapper kiểm tra SHA-256 khi tải distribution chưa có trong cache. Nếu checksum không khớp, download bị từ chối.
+Running the wrapper task with **--gradle-distribution-sha256-sum** writes the **distributionSha256Sum** property. The Gradle Wrapper verifies SHA-256 when downloading a distribution not yet in cache. If the checksum mismatches, the download is rejected.
 
-Điểm cần hiểu:
+Points to keep in mind:
 
-- Kiểm tra checksum phải dùng giá trị lấy từ nguồn chính thức, độc lập với file ZIP tải xuống.
-- **distributionSha256Sum** bảo vệ Gradle ZIP; nó **không** thay thế kiểm tra Wrapper JAR.
-- Với ZIP đã tồn tại trong cache, không nên cho rằng việc chạy Wrapper lần nữa sẽ bắt buộc kiểm tra lại toàn bộ bản tải cũ. Khi đánh giá một incident liên quan cache, đối chiếu thủ công và chỉ xóa bản phân phối bị nghi ngờ sau khi xác định đúng thư mục.
+- Checksum verification must use a value obtained from an official source independent of the downloaded ZIP.
+- **distributionSha256Sum** protects the Gradle ZIP; it does **not** replace verifying the Wrapper JAR.
+- For a ZIP already in cache, do not assume another Wrapper run will force re-checking all previously cached downloads. When investigating a cache-related incident, verify manually and delete only the suspected distribution after confirming the exact directory path.
 
-### 4.2. Xác minh Wrapper JAR
+### 4.2. Verifying the Wrapper JAR
 
-Wrapper JAR chạy **trước** build script, nên cần xem nó như mã thực thi được đưa vào repository. Đối chiếu SHA-256 với bản Wrapper JAR chính thức trên **https://gradle.org/release-checksums/** hoặc file checksum được công bố của đúng phiên bản.
+The Wrapper JAR runs **before** build scripts, so treat it as executable code committed to the repository. Compare its SHA-256 against the official Wrapper JAR on **https://gradle.org/release-checksums/** or the published checksum file for that exact version.
 
 **Linux:**
 
@@ -242,28 +242,28 @@ shasum -a 256 gradle/wrapper/gradle-wrapper.jar
 (Get-FileHash .\gradle\wrapper\gradle-wrapper.jar -Algorithm SHA256).Hash.ToLower()
 ~~~
 
-Với ví dụ 9.9.0, checksum JAR chính thức được công bố tại:
+For the 9.9.0 example, the official JAR checksum is published at:
 
 ~~~text
 https://services.gradle.org/distributions/gradle-9.9.0-wrapper.jar.sha256
 ~~~
 
-Khi so sánh, chú ý **wrapper JAR** và **distribution ZIP** là hai artifact khác nhau, có checksum khác nhau. Nếu JAR checksum khớp một phiên bản cũ vì mới chạy **:wrapper** một lần, chạy lần thứ hai sau khi kiểm chứng Gradle mới. Nếu checksum không khớp bất kỳ nguồn đáng tin nào, ngừng sử dụng JAR đó và điều tra nguồn thay đổi; không bỏ qua cảnh báo bảo mật.
+When comparing, note that **wrapper JAR** and **distribution ZIP** are two separate artifacts with different checksums. If the JAR checksum matches an older version because **:wrapper** was only run once, run it a second time after verifying the new Gradle. If the checksum matches no trusted source, stop using that JAR and investigate where the change came from; never ignore security warnings.
 
-## 5. Khắc phục lỗi quyền thực thi trên Linux/macOS
+## 5. Fixing Execute Permission Errors on Linux/macOS
 
-### 5.1. Permission denied
+### 5.1. Permission Denied
 
-Ví dụ:
+Example:
 
 ~~~text
 $ ./gradlew --version
 bash: ./gradlew: Permission denied
 ~~~
 
-Lỗi thường do file **gradlew** không có bit execute, đặc biệt khi repo được tạo hoặc chỉnh qua Windows, ZIP hoặc hệ thống file không giữ permission của Unix.
+This error usually happens because **gradlew** lacks the execute bit, especially when a repo was created or edited via Windows, ZIP archives, or filesystems that do not preserve Unix permissions.
 
-Kiểm tra và sửa trong thư mục chứa **gradlew**:
+Check and fix inside the directory containing **gradlew**:
 
 ~~~bash
 ls -l gradlew
@@ -271,9 +271,9 @@ chmod +x gradlew
 ./gradlew --version
 ~~~
 
-Phần quyền nên hiện dạng như **-rwxr-xr-x** nếu chính sách dự án cho phép. Không dùng **chmod 777**: mở quyền ghi không cần thiết, tạo rủi ro đối với script sẽ thực thi mã.
+Permissions should look like **-rwxr-xr-x** if project policy allows. Never use **chmod 777**: it grants unnecessary write access, creating risk for an executable script.
 
-Để quyền tồn tại qua Git checkout và CI, kiểm tra Git index:
+To make the permission persist across Git checkouts and CI, inspect the Git index:
 
 ~~~bash
 git ls-files -s gradlew
@@ -281,67 +281,67 @@ git update-index --chmod=+x gradlew
 git ls-files -s gradlew
 ~~~
 
-Kết quả mong muốn là mode **100755** thay vì **100644**. Sau đó đưa thay đổi mode vào commit theo quy trình của repo. **chmod +x** trên máy hiện tại và việc Git lưu execute bit là hai việc liên quan nhưng không đồng nhất.
+The expected mode is **100755** instead of **100644**. Then commit the mode change per your repo's workflow. Running **chmod +x** on the local machine and recording the execute bit in Git are related but separate steps.
 
-### 5.2. Tránh nhầm với script Windows
+### 5.2. Avoiding Confusion with the Windows Script
 
-- Linux/macOS: gọi **./gradlew** (trên POSIX shell, dấu **./** cho biết thực thi file trong thư mục hiện tại).
-- Windows PowerShell: gọi **.\gradlew.bat**. PowerShell thường không tự tìm file trong current directory nếu chỉ gõ tên trần.
-- Windows cmd.exe: có thể gọi **gradlew.bat** ngay tại thư mục dự án, hoặc dùng đường dẫn tương ứng.
+- Linux/macOS: invoke **./gradlew** (in POSIX shells, **./** specifies executing a file in the current directory).
+- Windows PowerShell: invoke **.\gradlew.bat**. PowerShell usually does not search the current directory if you type only the bare filename.
+- Windows cmd.exe: you can invoke **gradlew.bat** directly in the project directory or via its path.
 
-Không dùng **chmod +x gradlew.bat** để xử lý lỗi trên Windows; file **.bat** không dựa trên Unix executable bit.
+Do not run **chmod +x gradlew.bat** to troubleshoot Windows errors; **.bat** files do not rely on a Unix executable bit.
 
-### 5.3. Lỗi CRLF / dấu ^M trong script shell
+### 5.3. CRLF / `^M` Errors in Shell Scripts
 
-Script Unix cần line ending **LF**. Khi file **gradlew** bị đổi sang **CRLF**, lỗi có thể là:
+Unix scripts require **LF** line endings. When **gradlew** is converted to **CRLF**, the error can appear as:
 
 ~~~text
 /bin/sh^M: bad interpreter
 ~~~
 
-hoặc thông báo “No such file or directory” dù file vẫn tồn tại. **chmod +x** không sửa được line ending sai.
+or "No such file or directory" even though the file exists. **chmod +x** cannot fix wrong line endings.
 
-Kiểm tra:
+Check with:
 
 ~~~bash
 file gradlew
 head -n 1 gradlew
 ~~~
 
-Nếu Git đang đổi line ending, quy ước **.gitattributes** nên giữ:
+If Git is altering line endings, **.gitattributes** conventions should keep:
 
 ~~~gitattributes
 gradlew text eol=lf
 gradlew.bat text eol=crlf
 ~~~
 
-Sau khi quy ước được review và áp dụng, có thể chuẩn hóa **đúng hai script này**:
+Once the convention is reviewed and applied, normalize **only these two scripts**:
 
 ~~~bash
 git add --renormalize gradlew gradlew.bat
 git diff --cached --check
 ~~~
 
-Kiểm tra lại dữ liệu trong working tree trước khi chạy; với một số môi trường có thể cần checkout lại script để áp dụng line ending của Git. Đừng chuyển line ending bừa bãi cho tất cả file trong repository.
+Inspect the working tree contents before running; in some environments you may need to re-checkout the scripts for Git's line-ending rules to take effect. Never convert line endings across every file in the repository indiscriminately.
 
-### 5.4. File hiện hữu nhưng vẫn không chạy
+### 5.4. File Exists Yet Still Fails to Run
 
-Nếu **./gradlew** báo không tìm được file:
+If **./gradlew** reports file not found:
 
-1. Chạy **pwd** và **ls -l gradlew** để xác định thư mục hiện tại.
-2. Kiểm tra shebang (dòng đầu) và line ending; một đường dẫn interpreter chứa ký tự CR có thể gây thông báo giống thiếu file.
-3. Kiểm tra quyền execute của thư mục cha và chính sách mount, nhất là file system gắn **noexec**.
-4. Nếu đang gọi lệnh từ subproject, dùng đường dẫn tương đối đúng như **../gradlew** hoặc chuyển về root; không tạo thêm Wrapper cho mỗi module nếu cả repo đã dùng Wrapper gốc.
+1. Run **pwd** and **ls -l gradlew** to verify your current directory.
+2. Check the shebang (first line) and line endings; an interpreter path containing a CR character can produce a missing-file-like error.
+3. Check execute permissions on parent directories and mount policies, especially filesystems mounted **noexec**.
+4. If invoking from a subproject, use the proper relative path like **../gradlew** or move to root; do not create extra Wrappers per module if the whole repo uses a single root Wrapper.
 
-Có thể thử **sh ./gradlew --version** để phân biệt vấn đề execute bit với lỗi khác, nhưng cách gọi này **không** thay thế việc sửa quyền trong Git/CI. Chỉ chạy script khi đã xác minh nó đến từ nguồn repo đáng tin.
+You can test **sh ./gradlew --version** to distinguish an execute-bit issue from other failures, though this invocation does **not** replace fixing permissions in Git/CI. Only run a script after verifying it comes from a trusted repo source.
 
-## 6. Lỗi đường dẫn và Java/JDK
+## 6. Path and Java/JDK Errors
 
-### 6.1. Bạn đang đứng ở thư mục nào?
+### 6.1. Which Directory Are You In?
 
-Một lỗi phổ biến là gọi **./gradlew** trong thư mục không chứa script, hoặc IDE/terminal mở tại sai working directory.
+A common mistake is running **./gradlew** in a directory that does not contain the script, or opening an IDE/terminal in the wrong working directory.
 
-Ví dụ repo đa module:
+Multi-module repo example:
 
 ~~~text
 repo/
@@ -353,32 +353,32 @@ repo/
     └── build.gradle
 ~~~
 
-Trong **repo/**:
+In **repo/**:
 
 ~~~bash
 ./gradlew :service-a:build
 ~~~
 
-Trong **repo/service-a/** có thể gọi script ở cha bằng **../gradlew**, nhưng trở về root giúp việc quan sát và xử lý đường dẫn rõ ràng hơn:
+Inside **repo/service-a/** you can invoke the parent script via **../gradlew**, though returning to root makes observing and handling paths clearer:
 
 ~~~bash
 cd ..
 ./gradlew :service-a:build
 ~~~
 
-Tên task/path cụ thể tùy cấu hình **settings.gradle**; **:service-a:build** chỉ đúng khi project **service-a** thực sự được include.
+Exact task/project paths depend on **settings.gradle**; **:service-a:build** works only if project **service-a** is actually included.
 
-### 6.2. Phân biệt JAVA_HOME, PATH, GRADLE_HOME và GRADLE_USER_HOME
+### 6.2. Distinguishing JAVA_HOME, PATH, GRADLE_HOME, and GRADLE_USER_HOME
 
-| Giá trị | Dùng để làm gì? | Dấu hiệu sai |
+| Setting | What is it for? | Signs of misconfiguration |
 | --- | --- | --- |
-| **JAVA_HOME** | Chỉ thư mục cài JDK được dùng để chọn Java khởi động (trừ khi có cơ chế cấu hình JVM khác phù hợp). | “JAVA_HOME is set to an invalid directory”; không chạy được Java. |
-| **PATH** | Giúp shell tìm executable như **java** hay **git**. | **java: command not found** hoặc chạy nhầm JDK. |
-| **GRADLE_HOME** | Thư mục Gradle được cài thủ công nếu có. | Lệnh **gradle** toàn cục sai phiên bản; không nên dùng nó thay Wrapper. |
-| **GRADLE_USER_HOME** | Nơi Gradle lưu config người dùng, cache, distribution tải bởi Wrapper, log. | Không ghi được cache, tải lại liên tục hoặc thiếu proxy config đang kỳ vọng. |
-| **Project root** | Nơi chứa **settings.gradle(.kts)**, **gradlew**, các build script. | Chạy nhầm project/task hoặc không tìm được Wrapper. |
+| **JAVA_HOME** | Points to the JDK install directory used to select startup Java (unless another matching JVM selection mechanism overrides it). | "JAVA_HOME is set to an invalid directory"; Java cannot start. |
+| **PATH** | Helps the shell find executables like **java** or **git**. | **java: command not found** or wrong JDK invoked. |
+| **GRADLE_HOME** | Manually installed Gradle directory, if any. | Global **gradle** command runs wrong version; avoid using it instead of the Wrapper. |
+| **GRADLE_USER_HOME** | Where Gradle stores user config, caches, Wrapper-downloaded distributions, and logs. | Cannot write cache, repeated downloads, or expected proxy config missing. |
+| **Project root** | Directory containing **settings.gradle(.kts)**, **gradlew**, and build scripts. | Running wrong project/task or Wrapper not found. |
 
-Vị trí **GRADLE_USER_HOME** mặc định thường là **~/.gradle** (Linux/macOS) hoặc **C:\Users\<tài-khoản>\.gradle** (Windows). Đây không phải **./.gradle** trong project; hai vị trí có mục đích khác nhau.
+The default **GRADLE_USER_HOME** location is typically **~/.gradle** (Linux/macOS) or **C:\Users\<account>\.gradle** (Windows). This is not **./.gradle** inside the project; the two locations serve different purposes.
 
 **Linux/macOS:**
 
@@ -400,9 +400,9 @@ Get-Command java
 .\gradlew.bat --version
 ~~~
 
-Nếu **JAVA_HOME** sai, trỏ nó về **thư mục gốc JDK**, không phải thư mục **bin** hay file **java.exe**. Đường dẫn cài JDK thực tế khác nhau giữa máy; kiểm tra đường dẫn đã tồn tại trước khi cấu hình môi trường.
+If **JAVA_HOME** is wrong, point it to the **JDK root directory**, not the **bin** folder or the **java.exe** file. Actual JDK paths differ across machines; verify the path exists before configuring the environment.
 
-Khi cần tách cache CI hoặc muốn chẩn đoán Gradle User Home hiện tại, có thể chọn một thư mục riêng cho **phiên terminal**:
+When isolating CI caches or diagnosing the current Gradle User Home, you can set a dedicated directory for the **terminal session**:
 
 **Bash:**
 
@@ -418,21 +418,21 @@ $env:GRADLE_USER_HOME = Join-Path $env:USERPROFILE '.gradle-wrapper-lab'
 .\gradlew.bat --version
 ~~~
 
-Hãy nhớ cấu hình proxy, repository hoặc credentials đặt trong **GRADLE_USER_HOME** cũ sẽ **không tự chuyển** sang vị trí mới. Đây là kỹ thuật cô lập môi trường để kiểm tra, không phải lý do để xóa toàn bộ cache cũ.
+Remember that proxy settings, repositories, or credentials stored in the old **GRADLE_USER_HOME** will **not automatically carry over** to the new location. This is an environment-isolation diagnostic technique, not a reason to delete your entire existing cache.
 
-### 6.3. Đường dẫn có dấu cách hoặc ký tự đặc biệt
+### 6.3. Paths with Spaces or Special Characters
 
-Windows thường cài JDK ở đường dẫn có dấu cách như **Program Files**. Khi chạy trực tiếp một file bằng đường dẫn đầy đủ trong PowerShell, dùng toán tử gọi **&** và dấu nháy:
+Windows often installs JDKs in paths containing spaces such as **Program Files**. When running a file directly by path in PowerShell, use the call operator **&** and quotes:
 
 ~~~powershell
 & '.\gradlew.bat' --version
 ~~~
 
-Tại project có đường dẫn chứa dấu cách, vẫn gọi **.\gradlew.bat** sau khi chuyển đến đúng thư mục. Không tự sửa script Wrapper chỉ để “khắc phục khoảng trắng”; script sinh bởi Gradle đã xử lý các trường hợp đường dẫn chuẩn.
+In projects whose path contains spaces, still invoke **.\gradlew.bat** after navigating to the right directory. Do not edit the Wrapper scripts manually just to "fix spaces"; Gradle-generated scripts already handle standard path cases.
 
-### 6.4. JDK chạy Gradle khác Java toolchain
+### 6.4. JDK Running Gradle vs Java Toolchain
 
-Ví dụ **build.gradle** có:
+Suppose **build.gradle** contains:
 
 ~~~groovy
 plugins {
@@ -446,33 +446,33 @@ java {
 }
 ~~~
 
-Cấu hình này yêu cầu **Java 17 toolchain để biên dịch**; nó **không tự hạ** JDK đang khởi động bản Gradle mới. Khi gặp thông báo Java runtime không tương thích hoặc **Unsupported class file major version**, kiểm tra cả phiên bản JDK đang chạy Gradle, phiên bản Gradle được chọn và plugin được áp dụng. Đọc release notes/compatibility matrix trước khi sửa.
+This configuration requests a **Java 17 toolchain for compilation**; it does **not downgrade** the JDK launching the new Gradle release. When seeing incompatible Java runtime or **Unsupported class file major version** errors, inspect the JDK running Gradle, the selected Gradle version, and the applied plugins. Read release notes and the compatibility matrix before making changes.
 
-## 7. Wrapper hoạt động sau proxy như thế nào?
+## 7. How Does the Wrapper Work Behind a Proxy?
 
-### 7.1. Phân biệt các đích mạng
+### 7.1. Distinguishing Network Destinations
 
-Trong môi trường doanh nghiệp, có thể có các đích:
+In corporate environments, destinations may include:
 
-- **services.gradle.org**: tải Gradle distribution theo **distributionUrl** mặc định.
-- **plugins.gradle.org** hoặc plugin repository nội bộ: giải quyết Gradle plugins.
-- **repo.maven.apache.org** hoặc Maven repository nội bộ: tải dependency Java.
-- **Mirror** được doanh nghiệp quản lý: phân phối Gradle hoặc dependencies qua mạng nội bộ.
+- **services.gradle.org**: downloads Gradle distributions per the default **distributionUrl**.
+- **plugins.gradle.org** or internal plugin repositories: resolves Gradle plugins.
+- **repo.maven.apache.org** or internal Maven repositories: downloads Java dependencies.
+- **Corporate-managed mirrors**: serves Gradle or dependencies over the internal network.
 
-Một proxy có thể cho phép truy cập repository nội bộ nhưng chặn Internet công cộng. Do đó **./gradlew --version** có thể thành công nhờ đã cache distribution, trong khi **./gradlew build** vẫn lỗi tải dependency; hoặc ngược lại, build chưa kịp khởi động vì distribution chưa được tải.
+A proxy may allow internal repositories while blocking the public Internet. Hence **./gradlew --version** can succeed because the distribution is cached while **./gradlew build** fails fetching dependencies; or conversely, the build cannot even start because the distribution is not yet downloaded.
 
-### 7.2. Cấu hình HTTP/HTTPS proxy bằng JVM system properties
+### 7.2. Configuring HTTP/HTTPS Proxies via JVM System Properties
 
-Gradle dùng các **JVM system properties** để cấu hình proxy. Với thiết lập cá nhân, nơi nên đặt là:
+Gradle uses **JVM system properties** to configure proxies. For personal settings, place them in:
 
 ~~~text
 Linux/macOS: ~/.gradle/gradle.properties
 Windows:     %USERPROFILE%\.gradle\gradle.properties
 ~~~
 
-Nếu **GRADLE_USER_HOME** được đổi, dùng file **gradle.properties** bên trong thư mục đó.
+If **GRADLE_USER_HOME** is customized, use the **gradle.properties** inside that directory.
 
-Ví dụ cấu hình **không chứa tài khoản hoặc mật khẩu**; tên **proxy.example.org** là domain minh họa, cần thay bằng địa chỉ proxy do mạng của bạn cung cấp:
+Example configuration **without usernames or passwords**; **proxy.example.org** is an illustrative domain to replace with the proxy address provided by your network:
 
 ~~~properties
 systemProp.http.proxyHost=proxy.example.org
@@ -484,33 +484,33 @@ systemProp.https.proxyPort=8080
 systemProp.http.nonProxyHosts=localhost|127.*|*.internal.example.org
 ~~~
 
-Giải thích:
+Explanation:
 
-- **http.proxyHost / http.proxyPort** dành cho kết nối HTTP qua proxy.
-- **https.proxyHost / https.proxyPort** dành cho kết nối HTTPS qua proxy.
-- **http.nonProxyHosts** là danh sách host được phép đi trực tiếp, phân cách bằng ký tự **|**; tài liệu Gradle dùng property này cho ví dụ HTTPS nữa. Điều chỉnh danh sách theo chính sách mạng thực tế.
-- Port **8080** chỉ là ví dụ. Proxy thực tế có thể dùng port khác; không suy đoán port từ việc trang đích sử dụng HTTPS.
+- **http.proxyHost / http.proxyPort** apply to HTTP connections through the proxy.
+- **https.proxyHost / https.proxyPort** apply to HTTPS connections through the proxy.
+- **http.nonProxyHosts** lists hosts allowed to connect directly, separated by **|**; Gradle documentation uses this property for HTTPS examples as well. Adjust the list to match actual network policy.
+- Port **8080** is only an example. Actual proxies may use a different port; do not guess the port from the destination URL using HTTPS.
 
-File cấu hình ở **user home** áp dụng theo người dùng, hữu ích để không đưa proxy cá nhân hoặc secret vào source repo. Trong multi-project Gradle, các **systemProp.*** được khai báo trong **gradle.properties** của root project mới được xét theo quy tắc tương ứng; file **gradle.properties** ở subproject không phải chỗ đáng tin để đặt toàn bộ cấu hình proxy.
+Configuration in **user home** applies per user, keeping personal proxies and secrets out of the source repo. In multi-project Gradle builds, **systemProp.*** entries declared in the root project's **gradle.properties** are evaluated according to Gradle's rules; subproject **gradle.properties** files are not a reliable place for global proxy settings.
 
-Các biến shell **HTTP_PROXY**, **HTTPS_PROXY** hoặc **NO_PROXY** không bảo đảm được Wrapper/Gradle đọc giống **curl** hay trình duyệt. Khi curl hoạt động mà Gradle báo timeout, kiểm tra **JVM proxy properties** và môi trường Java được chạy thay vì chỉ nhìn các biến môi trường của shell.
+Shell variables **HTTP_PROXY**, **HTTPS_PROXY**, or **NO_PROXY** are not guaranteed to be read by the Wrapper/Gradle the way **curl** or browsers read them. When curl works while Gradle times out, check **JVM proxy properties** and the active Java environment rather than only shell environment variables.
 
-### 7.3. Proxy có xác thực
+### 7.3. Authenticated Proxies
 
-Nếu proxy yêu cầu username/password, các property JVM liên quan là **http.proxyUser**, **http.proxyPassword**, **https.proxyUser**, **https.proxyPassword**; với proxy kiểu NTLM đôi khi cần thêm domain theo tài liệu mạng của Gradle/JDK.
+If the proxy requires a username/password, the relevant JVM properties are **http.proxyUser**, **http.proxyPassword**, **https.proxyUser**, and **https.proxyPassword**; NTLM proxies may additionally require a domain per Gradle/JDK networking docs.
 
-Không ghi mật khẩu proxy trực tiếp vào file **gradle.properties** đã commit, script Wrapper, URL công khai hoặc build log. Ngay cả file trong user home cũng có rủi ro nếu người khác đọc được; dùng cơ chế cung cấp credential được doanh nghiệp hỗ trợ, giới hạn quyền đọc và không in secret vào terminal/log.
+Never write proxy passwords directly into committed **gradle.properties**, Wrapper scripts, public URLs, or build logs. Even user-home files carry risk if readable by others; use an organization-supported credential mechanism, restrict file permissions, and avoid printing secrets to terminals/logs.
 
-**Proxy authentication** khác với **distribution server authentication**:
+**Proxy authentication** is distinct from **distribution server authentication**:
 
-- Proxy yêu cầu xác thực để chuyển tiếp yêu cầu ra ngoài.
-- Server nội bộ chứa Gradle ZIP có thể yêu cầu Basic/Bearer authentication **sau** khi kết nối qua proxy thành công.
+- A proxy requires authentication to forward outbound requests.
+- An internal server hosting the Gradle ZIP may require Basic/Bearer authentication **after** connecting through the proxy.
 
-Gradle Wrapper hỗ trợ các thuộc tính xác thực server như **gradle.wrapperUser**, **gradle.wrapperPassword** hoặc token có scope theo hostname. Nếu cần, cấu hình cho **đúng máy chủ được tin cậy**, dùng HTTPS và tránh nhúng username/password vào **distributionUrl** sẽ được commit vào Git. Nhầm hai lớp xác thực thường dẫn đến cấu hình đúng proxy nhưng vẫn gặp HTTP 401.
+The Gradle Wrapper supports server authentication properties such as **gradle.wrapperUser**, **gradle.wrapperPassword**, or hostname-scoped tokens. When needed, configure them for the **exact trusted host**, use HTTPS, and avoid embedding usernames/passwords in **distributionUrl** committed to Git. Confusing these two authentication layers often results in a properly configured proxy still failing with HTTP 401.
 
-### 7.4. Timeout, retries và mirror nội bộ
+### 7.4. Timeouts, Retries, and Internal Mirrors
 
-Khi đường truyền chậm, Wrapper cho phép cấu hình thời gian chờ và số lần retry. Ví dụ trong **gradle/wrapper/gradle-wrapper.properties** (minh họa các khóa, những property URL/checksum hiện có vẫn cần được giữ):
+On slow connections, the Wrapper supports configuring timeouts and retry counts. Example in **gradle/wrapper/gradle-wrapper.properties** (illustrating keys; existing URL/checksum properties must still be retained):
 
 ~~~properties
 networkTimeout=30000
@@ -518,30 +518,30 @@ retries=3
 retryBackOffMs=1000
 ~~~
 
-**networkTimeout** dùng mili giây. **retries=3** yêu cầu thử lại khi tải Gradle distribution gặp lỗi có thể retry; **retryBackOffMs** là khoảng chờ ban đầu. Các giá trị này **không** sửa lỗi HTTP 407, sai credentials, thiếu trust certificate hoặc URL 404.
+**networkTimeout** is in milliseconds. **retries=3** enables retrying retryable failures when downloading the Gradle distribution; **retryBackOffMs** is the initial wait interval. These settings do **not** fix HTTP 407, wrong credentials, missing trust certificates, or HTTP 404 URLs.
 
-Nếu tổ chức dùng Gradle mirror riêng, task **:wrapper** có tùy chọn **--gradle-distribution-url** để cấu hình URL của ZIP được phục vụ nội bộ. Chỉ sử dụng URL HTTPS được phê duyệt, checksum tương ứng và kiểm tra rằng server hỗ trợ cơ chế xác thực/HEAD request theo chính sách. Đừng đổi tên distribution hoặc trộn checksum của ZIP khác.
+If your organization operates an internal Gradle mirror, the **:wrapper** task accepts **--gradle-distribution-url** to set the internally hosted ZIP URL. Use only approved HTTPS URLs with matching checksums, and ensure the server supports required authentication/HEAD requests per policy. Never rename distributions or mix checksums from different ZIPs.
 
-**--offline** không phải giải pháp để “tải vượt proxy”: khi chưa có Gradle distribution hoặc dependency cần thiết trong cache, offline không thể tạo ra những tệp đó.
+**--offline** is not a workaround to "bypass a proxy": if the Gradle distribution or required dependencies are not already cached, offline mode cannot produce those files.
 
-### 7.5. TLS và chứng chỉ
+### 7.5. TLS and Certificates
 
-Lỗi dạng:
+Errors such as:
 
 ~~~text
 PKIX path building failed
 unable to find valid certification path to requested target
 ~~~
 
-thường liên quan tới Java truststore hoặc chứng chỉ TLS do proxy/corporate gateway cung cấp. Cần xác minh chain chứng chỉ, JDK đang dùng và CA được cấp phát cho doanh nghiệp; nếu cần, import CA được tin cậy theo quy trình IT và dùng truststore đúng JVM.
+usually involve the Java truststore or TLS certificates presented by a corporate proxy/gateway. Verify the certificate chain, the active JDK, and corporate-issued CAs; if needed, import trusted CAs via IT procedures and use the truststore for the right JVM.
 
-Không giải quyết lỗi TLS bằng cách tắt kiểm tra chứng chỉ, đổi sang HTTP không mã hóa hoặc chấp nhận JAR/ZIP không rõ nguồn. Việc **curl** kết nối thành công không bảo đảm truststore của JVM có cùng CA/cấu hình mạng.
+Never resolve TLS errors by disabling certificate checks, switching to unencrypted HTTP, or accepting JARs/ZIPs from unknown sources. **curl** succeeding does not guarantee the JVM truststore shares the same CAs or network configuration.
 
-## 8. Bài thực hành có thể chạy: kiểm chứng Wrapper sau nâng cấp
+## 8. Runnable Lab: Verifying the Wrapper After an Upgrade
 
-Mục tiêu là dùng một project Java 17 cực nhỏ để thấy rõ **Wrapper khởi động đúng phiên bản**, task Java hoạt động và chương trình chạy được. Cần JDK đáp ứng yêu cầu của Gradle được chọn và Java 17 toolchain đã có hoặc được cung cấp qua cơ chế được cấu hình.
+The goal is to use a tiny Java 17 project to clearly observe the **Wrapper launching the right version**, Java tasks running, and the program executing. You need a JDK compatible with the chosen Gradle version and a Java 17 toolchain installed or available via a configured resolver.
 
-### 8.1. Cấu trúc
+### 8.1. Structure
 
 ~~~text
 wrapper-lab/
@@ -554,7 +554,7 @@ wrapper-lab/
 └── src/main/java/example/WrapperDemo.java
 ~~~
 
-File Wrapper có thể được sinh bằng **gradle :wrapper** trên máy đã cài Gradle rồi nâng cấp theo mục 3. Các file nguồn như sau.
+Wrapper files can be generated with **gradle :wrapper** on a machine with Gradle installed, then upgraded per section 3. The source files are as follows.
 
 **settings.gradle**
 
@@ -591,9 +591,9 @@ public final class WrapperDemo {
 }
 ~~~
 
-Java class và file trùng tên; package **example** khớp thư mục **src/main/java/example/**. Chương trình chỉ dùng Java standard library và không cần dependency ngoài.
+The Java class and file share the same name; package **example** matches directory **src/main/java/example/**. The program uses only the Java standard library and requires no external dependencies.
 
-### 8.2. Chạy bằng Wrapper
+### 8.2. Running with the Wrapper
 
 **Linux/macOS:**
 
@@ -611,142 +611,142 @@ java -cp build/classes/java/main example.WrapperDemo
 java -cp .\build\classes\java\main example.WrapperDemo
 ~~~
 
-Dòng stdout **chính xác của chương trình Java**:
+Exact stdout **of the Java program**:
 
 ~~~text
 Gradle Wrapper OK
 ~~~
 
-Gradle sẽ in thêm log task, thời gian build và trạng thái cache khác nhau tùy môi trường. Kỳ vọng **./gradlew --version** hiển thị đúng version đã cấu hình và **build** kết thúc bằng **BUILD SUCCESSFUL**; không gán số lượng task hay thời gian cố định. Câu lệnh **java -cp** được chạy sau build thành công; với JDK 17 trở lên, source class ví dụ có thể chạy theo lệnh trên.
+Gradle will print additional task logs, build times, and cache status that vary by environment. Expect **./gradlew --version** to display the configured version and **build** to end with **BUILD SUCCESSFUL**; do not hardcode fixed task counts or durations. The **java -cp** command runs after a successful build; with JDK 17 or higher, the example class runs as shown above.
 
-Có thể biên dịch/chạy riêng bằng JDK mà không cần Gradle để đối chiếu phần Java:
+You can compile and run directly with the JDK without Gradle to cross-check the Java portion:
 
 ~~~bash
 javac -d out src/main/java/example/WrapperDemo.java
 java -cp out example.WrapperDemo
 ~~~
 
-Kết quả stdout vẫn là **Gradle Wrapper OK**. Cách chạy này chứng minh chương trình Java đúng; nó **không** xác minh khả năng tải Gradle distribution, cấu hình plugin hoặc task build, vì vậy kiểm thử Wrapper vẫn phải dùng **./gradlew**.
+Stdout remains **Gradle Wrapper OK**. Running this proves the Java code is valid; it does **not** verify Gradle distribution downloading, plugin configuration, or build tasks, so Wrapper testing must still use **./gradlew**.
 
-### 8.3. Ba tình huống quan sát
+### 8.3. Three Observable Scenarios
 
-1. **Chạy lần đầu trên máy sạch:** Wrapper cần tải Gradle ZIP nên xuất hiện log download; Gradle sau đó compile chương trình.
-2. **Chạy lần hai khi cache còn hợp lệ:** Wrapper có thể sử dụng Gradle distribution đã tải, task Java có thể được báo **UP-TO-DATE**; điều này thường bình thường.
-3. **CI Linux báo Permission denied:** kiểm tra file mode **100755** của **gradlew** và line ending **LF** trong Git thay vì sửa logic **WrapperDemo.java**.
+1. **First run on a clean machine:** the Wrapper needs to download the Gradle ZIP so download logs appear; Gradle then compiles the program.
+2. **Second run with valid cache:** the Wrapper can reuse the cached Gradle distribution, and Java tasks may be reported as **UP-TO-DATE**; this is normal.
+3. **Linux CI reports Permission denied:** inspect **gradlew** file mode **100755** and **LF** line endings in Git rather than modifying **WrapperDemo.java**.
 
-## 9. Bảng chẩn đoán lỗi theo dấu hiệu
+## 9. Symptom-Based Diagnostic Table
 
-| Dấu hiệu | Lớp lỗi nên kiểm tra trước | Cách kiểm chứng/xử lý |
+| Symptom | Error layer to check first | How to verify/resolve |
 | --- | --- | --- |
-| **./gradlew: Permission denied** | Execute bit/file system Unix | **ls -l gradlew**, **chmod +x gradlew**, **git ls-files -s gradlew**; kiểm tra mount **noexec** nếu cần. |
-| **/bin/sh^M: bad interpreter** | CRLF trên shell script | Kiểm tra **file gradlew**, giữ **gradlew** dạng LF qua **.gitattributes**. |
-| **gradlew: command not found** | Shell/path | Đứng tại root và gọi **./gradlew**, không gọi tên trần trên POSIX shell. |
-| **'.\gradlew.bat' is not recognized** | Sai thư mục, thiếu file hoặc cú pháp gọi Windows | **Get-Location**, **Get-ChildItem .\gradlew*** rồi gọi **.\gradlew.bat**. |
-| **Could not find or load main class org.gradle.wrapper.GradleWrapperMain** | **gradle-wrapper.jar** bị thiếu/hỏng hoặc classpath bootstrap sai | Kiểm tra file JAR từ Git và checksum chính thức; khôi phục từ nguồn tin cậy hoặc sinh lại bằng Gradle CLI phù hợp. |
-| **JAVA_HOME is set to an invalid directory** | Đường dẫn JDK | Kiểm tra **JAVA_HOME**, JDK root, **java -version** và đường dẫn thật của Java. |
-| **Gradle requires Java ... / Unsupported class file major version** | Không tương thích Gradle/JDK/plugin | So yêu cầu JDK của Gradle mới, plugin và toolchain; chọn phiên bản tương thích. |
-| **Read timed out / Connect timed out** | Mạng, DNS, firewall, proxy, server | Phân biệt đang tải distribution hay dependency; kiểm tra host/port/proxy; timeout/retry chỉ hỗ trợ mạng chậm. |
-| **HTTP 407 Proxy Authentication Required** | Xác thực tại proxy | Xác minh proxy host/port, quyền truy cập và cách cấp credential proxy; không sửa repository Maven thay cho proxy. |
-| **HTTP 401 Unauthorized** | Xác thực server/repository | Xác định URL bị từ chối: server phân phối Gradle hay Maven/plugin repository; cấu hình credential đúng host. |
-| **PKIX path building failed** | TLS/JVM truststore | Kiểm tra chứng chỉ CA của proxy, JDK và truststore; không vô hiệu hóa xác thực TLS. |
-| **HTTP 404 khi tải Gradle ZIP** | Sai version, distribution URL hoặc mirror | Kiểm tra chính xác tên bản **-bin/-all**, URL HTTPS và phiên bản tồn tại. |
-| **Checksum verification failed** | ZIP khác checksum, tải hỏng hoặc artifact bị thay đổi | Dừng và đối chiếu checksum chính thức với URL/version; kiểm tra cache/mirror; không tắt xác minh để chạy tiếp. |
-| **Could not resolve dependencies/plugin** | Repository/plugin management, mạng sau bootstrap | Wrapper đã khởi động; kiểm tra **repositories**, **pluginManagement**, proxy và repository credentials. |
-| **Access denied vào .gradle/cache** | Quyền ghi, file lock, antivirus hoặc user profile | Kiểm tra thư mục **GRADLE_USER_HOME**, quyền tài khoản và tiến trình đang giữ lock; giới hạn thao tác vào đúng phần lỗi. |
+| **./gradlew: Permission denied** | Unix execute bit / filesystem | **ls -l gradlew**, **chmod +x gradlew**, **git ls-files -s gradlew**; check **noexec** mount if needed. |
+| **/bin/sh^M: bad interpreter** | CRLF on shell script | Check **file gradlew**, keep **gradlew** as LF via **.gitattributes**. |
+| **gradlew: command not found** | Shell / path | Run from root using **./gradlew**, not the bare name in POSIX shells. |
+| **'.\gradlew.bat' is not recognized** | Wrong directory, missing file, or Windows invocation syntax | **Get-Location**, **Get-ChildItem .\gradlew***, then invoke **.\gradlew.bat**. |
+| **Could not find or load main class org.gradle.wrapper.GradleWrapperMain** | Missing/corrupted **gradle-wrapper.jar** or broken bootstrap classpath | Check JAR in Git and official checksum; restore from trusted source or regenerate with a suitable Gradle CLI. |
+| **JAVA_HOME is set to an invalid directory** | JDK path | Check **JAVA_HOME**, JDK root, **java -version**, and actual Java binary path. |
+| **Gradle requires Java ... / Unsupported class file major version** | Gradle/JDK/plugin incompatibility | Check new Gradle's JDK requirement, plugins, and toolchain; pick compatible versions. |
+| **Read timed out / Connect timed out** | Network, DNS, firewall, proxy, server | Distinguish distribution download vs dependency download; check host/port/proxy; timeout/retry only help slow networks. |
+| **HTTP 407 Proxy Authentication Required** | Proxy authentication | Verify proxy host/port, access rights, and proxy credential setup; do not edit Maven repositories instead of proxy settings. |
+| **HTTP 401 Unauthorized** | Server/repository authentication | Identify which URL rejected access: Gradle distribution server or Maven/plugin repo; configure credentials for the exact host. |
+| **PKIX path building failed** | TLS / JVM truststore | Inspect proxy CA certificates, JDK, and truststore; never disable TLS verification. |
+| **HTTP 404 downloading Gradle ZIP** | Wrong version, distribution URL, or mirror | Check exact **-bin/-all** name, HTTPS URL, and that the version exists. |
+| **Checksum verification failed** | ZIP checksum mismatch, corrupt download, or altered artifact | Stop and check official checksum against URL/version; inspect cache/mirror; never disable verification to continue. |
+| **Could not resolve dependencies/plugin** | Repository/plugin management, post-bootstrap network | Wrapper already started; check **repositories**, **pluginManagement**, proxy, and repository credentials. |
+| **Access denied to .gradle/cache** | Write permissions, file lock, antivirus, or user profile | Inspect **GRADLE_USER_HOME**, account permissions, and locking processes; restrict fixes to the failing path. |
 
-### 9.1. Trình tự điều tra giúp tránh sửa sai chỗ
+### 9.1. Investigation Order to Avoid Fixing the Wrong Layer
 
 ~~~text
-1. Có tìm thấy đúng script gradlew / gradlew.bat?
+1. Found the right gradlew / gradlew.bat script?
       |
-      +-- Không: sửa thư mục làm việc/đường dẫn/file thiếu.
-      |
-      v
-2. Script khởi động được JVM?
-      |
-      +-- Không: quyền execute, CRLF, JAVA_HOME/JDK.
+      +-- No: fix working directory / path / missing files.
       |
       v
-3. Wrapper tải/khởi chạy đúng Gradle distribution?
+2. Script launches the JVM?
       |
-      +-- Không: distributionUrl, checksum, DNS/proxy/TLS/cache.
-      |
-      v
-4. Gradle cấu hình được project?
-      |
-      +-- Không: plugin compatibility, settings/build script,
-      |          plugin repository, JDK runtime.
+      +-- No: execute permission, CRLF, JAVA_HOME/JDK.
       |
       v
-5. Gradle chạy compile/test/build?
+3. Wrapper downloads/launches the right Gradle distribution?
       |
-      +-- Không: toolchain, dependency repository, test/source.
+      +-- No: distributionUrl, checksum, DNS/proxy/TLS/cache.
       |
       v
-6. Chạy đúng bản Gradle và toàn bộ quality gate đạt.
+4. Gradle configures the project?
+      |
+      +-- No: plugin compatibility, settings/build script,
+      |       plugin repository, runtime JDK.
+      |
+      v
+5. Gradle runs compile/test/build?
+      |
+      +-- No: toolchain, dependency repository, tests/source.
+      |
+      v
+6. Runs exact Gradle version and all quality gates pass.
 ~~~
 
-Việc phân tầng đặc biệt hữu ích khi log dài. Nhìn **dòng lỗi đầu tiên có nguyên nhân thực sự** và URL đang được tải: lỗi của Wrapper launcher khác với lỗi Gradle đã khởi động rồi mới cấu hình project.
+Layering is especially helpful with long logs. Look at the **first root-cause error line** and the URL being fetched: a Wrapper launcher failure differs from a failure after Gradle has started and begun configuring the project.
 
-## 10. Khôi phục nâng cấp lỗi và tránh phá cache
+## 10. Recovering from a Failed Upgrade Without Breaking Cache
 
-Nếu upgrade thất bại, hãy xác định **mốc thành công cuối cùng**: (1) trước khi đổi properties, (2) sau lần chạy :wrapper đầu, (3) sau khi Wrapper tải Gradle mới, hay (4) sau khi plugin/build thực thi.
+If an upgrade fails, identify the **last successful milestone**: (1) before editing properties, (2) after the first `:wrapper` run, (3) after the Wrapper downloaded the new Gradle, or (4) after plugins/build executed.
 
-Các bước phù hợp:
+Appropriate recovery steps:
 
-1. Giữ lại log lỗi đủ để phân biệt quyền, Java, mạng và tương thích plugin.
-2. Nếu tính tương thích chưa đạt, quay về các file Wrapper đã được **review và version-control** theo chính sách Git của repo. Nếu có thay đổi cá nhân khác cùng file, phải tách/giữ phần đó trước khi khôi phục; không dùng lệnh reset hàng loạt làm mất công việc.
-3. Chạy lại **Wrapper --version** và **help/build** trên phiên bản đã biết hoạt động để xác định baseline thực sự được phục hồi.
-4. Nếu cần nâng theo nhiều bước vì Gradle/plugin quá cũ, chọn các version trung gian có hỗ trợ được xác nhận và kiểm thử từng bước.
-5. Nếu nghi ZIP cache hỏng, tìm chính xác thư mục distribution tương ứng dưới **GRADLE_USER_HOME/wrapper/dists/** và chỉ xử lý bản bị lỗi sau khi đã kiểm tra đường dẫn thực. Không xóa nguyên thư mục **~/.gradle** hoặc **build/** tùy tiện để che lỗi gốc.
+1. Keep sufficient error logs to distinguish permission, Java, network, and plugin compatibility errors.
+2. If compatibility is not yet met, revert to the **reviewed and version-controlled** Wrapper files per your repo's Git workflow. If unrelated personal edits exist in the same files, preserve/separate them before reverting; avoid blanket reset commands that discard work.
+3. Re-run **Wrapper --version** and **help/build** on the last known-working version to confirm the baseline is truly restored.
+4. If a multi-step upgrade is needed because Gradle/plugins are very old, pick verified intermediate supported versions and test each step.
+5. If a cached ZIP is suspected to be corrupt, locate the exact distribution directory under **GRADLE_USER_HOME/wrapper/dists/** and remove only the broken entry after verifying the actual path. Do not delete the entire **~/.gradle** or **build/** directory arbitrarily to mask root causes.
 
-**Dấu hiệu đáng quan sát trên Git:** một commit upgrade chỉ đổi **gradle-wrapper.properties** nhưng không đổi **gradle-wrapper.jar** có thể là do chỉ chạy **:wrapper** một lần. Đừng kết luận sai ngay rằng build không hoạt động; hãy đồng bộ đầy đủ bằng lần chạy thứ hai và thực hiện checksum verification trước khi merge.
+**Useful Git signal:** an upgrade commit that modifies only **gradle-wrapper.properties** without updating **gradle-wrapper.jar** likely ran **:wrapper** only once. Do not immediately conclude the build is broken; synchronize properly with the second run and verify checksums before merging.
 
-## 11. Checklist hoàn tất cho developer và CI
+## 11. Completion Checklist for Developers and CI
 
-| Cổng kiểm tra | Điều kiện đạt |
+| Check gate | Passing condition |
 | --- | --- |
-| **Phiên bản** | Wrapper báo đúng version mục tiêu; **distributionUrl** là URL được duyệt, đúng **-bin/-all**. |
-| **Tính toàn vẹn** | **distributionSha256Sum** khớp bản ZIP; **gradle-wrapper.jar** được xác thực theo checksum/nguồn chính thức. |
-| **File trong Git** | Có đủ **gradlew**, **gradlew.bat**, Wrapper JAR và properties; **gradlew** mode **100755**, line ending LF. |
-| **Khả năng chạy đa nền tảng** | Linux/macOS gọi **./gradlew**, Windows gọi **.\gradlew.bat**; path và quyền thực thi đúng. |
-| **Java** | JDK chạy Gradle đáp ứng yêu cầu bản mới; toolchain biên dịch phù hợp module. |
-| **Mạng** | Distribution, plugin và dependencies truy cập được qua proxy/mirror, với TLS và credential đúng scope. |
-| **Chất lượng** | Baseline và build/test đã chạy sau upgrade; lỗi tương thích plugin được xử lý. |
-| **Review** | Kiểm tra diff bốn file, không lộ secret, không commit cache; CI chạy cùng Wrapper. |
+| **Version** | Wrapper reports target version; **distributionUrl** is an approved URL with the right **-bin/-all** type. |
+| **Integrity** | **distributionSha256Sum** matches ZIP; **gradle-wrapper.jar** verified against official checksum/source. |
+| **Files in Git** | **gradlew**, **gradlew.bat**, Wrapper JAR, and properties all present; **gradlew** mode **100755**, LF line endings. |
+| **Cross-platform execution** | Linux/macOS invokes **./gradlew**, Windows invokes **.\gradlew.bat**; paths and permissions are valid. |
+| **Java** | JDK running Gradle meets new version requirements; compilation toolchains suit modules. |
+| **Networking** | Distribution, plugins, and dependencies are reachable via proxy/mirror with properly scoped TLS and credentials. |
+| **Quality** | Baseline and build/tests passed after upgrade; plugin compatibility issues resolved. |
+| **Review** | Diff of all four files checked, no leaked secrets, no committed caches; CI uses the same Wrapper. |
 
-Trong CI, nên dùng Wrapper từ checkout của chính commit được build, kiểm tra checksum Wrapper JAR bằng cơ chế được hỗ trợ, cài JDK phù hợp, rồi chạy các quality gate. Một pipeline **không nên** phụ thuộc vào bản Gradle toàn cục tình cờ có sẵn trên runner.
+In CI, use the Wrapper checked out from the exact commit being built, verify the Wrapper JAR checksum via a supported mechanism, install a suitable JDK, and run quality gates. A pipeline **must not** rely on whatever global Gradle happens to be preinstalled on the runner.
 
-## 12. Câu hỏi củng cố và bài tập
+## 12. Review Questions and Practice Exercise
 
-**Câu 1.** Đổi **distributionUrl** từ một phiên bản sang bản mới có đủ để khẳng định toàn bộ Wrapper đã được nâng cấp chưa?
+**Q1.** Is changing **distributionUrl** from an old version to a new one enough to consider the entire Wrapper upgraded?
 
-**Câu 2.** Trên Windows chạy được **gradlew.bat**, lên Linux gặp **Permission denied**. Nên sửa source Java, nâng Gradle hay kiểm tra điều gì trước?
+**Q2.** **gradlew.bat** works on Windows, while Linux hits **Permission denied**. Should you edit Java source code, upgrade Gradle, or check something else first?
 
-**Câu 3.** Proxy đã được khai báo trong biến môi trường **HTTPS_PROXY**, nhưng Wrapper vẫn timeout. Vì sao cần kiểm tra **systemProp.https.proxyHost**?
+**Q3.** The proxy is already exported in **HTTPS_PROXY**, yet the Wrapper still times out. Why should you check **systemProp.https.proxyHost**?
 
-**Câu 4.** Lệnh **./gradlew --version** thành công, **./gradlew build** thất bại với lỗi dependency. Lỗi ở lớp nào?
+**Q4.** **./gradlew --version** succeeds, while **./gradlew build** fails on dependency resolution. Which layer is failing?
 
-**Câu 5.** Khi nghi vấn lỗi checksum ZIP, vì sao không nên tắt kiểm tra SHA-256 chỉ để build qua?
+**Q5.** When encountering a ZIP checksum error, why shouldn't you disable SHA-256 verification just to let the build pass?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. **Chưa.** Chạy **:wrapper** lần thứ hai bằng Gradle mới, kiểm tra đủ JAR/script/properties và chạy build.
-2. Kiểm tra **gradlew** executable bit trong filesystem và Git (**100755**), cùng line ending **LF**.
-3. Gradle/Wrapper dùng cơ chế proxy của JVM; biến shell được curl/trình duyệt hiểu không bảo đảm được Java tự sử dụng.
-4. Distribution/bootstrap đã hoạt động; kiểm tra mạng, proxy, repository hoặc credential ở giai đoạn giải quyết dependency/plugin.
-5. Checksum phát hiện ZIP bị sai, hỏng hoặc không đáng tin; phải xác minh version, nguồn và cache trước khi thực thi artifact.
+1. **No.** Run **:wrapper** a second time with the new Gradle, verify all JAR/script/properties files, and run the build.
+2. Check the **gradlew** executable bit on the filesystem and in Git (**100755**), along with **LF** line endings.
+3. Gradle/Wrapper uses JVM proxy settings; shell variables understood by curl/browsers are not guaranteed to be used by Java.
+4. Distribution/bootstrap succeeded; inspect networking, proxy, repositories, or credentials during dependency/plugin resolution.
+5. Checksums detect wrong, corrupted, or untrusted ZIPs; verify the version, source, and cache before executing the artifact.
 
-**Bài tập thực hành:** tạo project **wrapper-lab**, chuẩn bị Wrapper, nâng đúng một phiên bản tương thích với JDK và plugin, kiểm tra **./gradlew --version**, chạy **build**, đối chiếu Git execute bit, sau đó mô tả điều gì thay đổi giữa hai lần chạy **:wrapper** và nơi đặt cấu hình proxy user-level. Thử chẩn đoán theo mục 9 nếu môi trường không có kết nối Internet: phân biệt “chưa tải Gradle ZIP” với “Gradle đã chạy nhưng thiếu dependency”.
+**Practice exercise:** create the **wrapper-lab** project, set up the Wrapper, upgrade one version compatible with your JDK and plugins, verify **./gradlew --version**, run **build**, check the Git execute bit, then describe what changes between the two **:wrapper** runs and where user-level proxy settings belong. Try diagnosing per section 9 in an environment without Internet access: distinguish "Gradle ZIP not yet downloaded" from "Gradle launched but dependencies are missing".
 
-## 13. Tài liệu chính thức
+## 13. Official Documentation
 
-- [Gradle Wrapper — thêm, dùng và nâng cấp](https://docs.gradle.org/current/userguide/gradle_wrapper.html)
-- [Wrapper Basics — các file Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper_basics.html)
-- [Networking with Gradle — cấu hình HTTP/HTTPS proxy](https://docs.gradle.org/current/userguide/networking.html)
-- [Build Environment Configuration — property, JAVA_HOME và GRADLE_USER_HOME](https://docs.gradle.org/current/userguide/build_environment.html)
+- [Gradle Wrapper — adding, using, and upgrading](https://docs.gradle.org/current/userguide/gradle_wrapper.html)
+- [Wrapper Basics — Wrapper files](https://docs.gradle.org/current/userguide/gradle_wrapper_basics.html)
+- [Networking with Gradle — configuring HTTP/HTTPS proxies](https://docs.gradle.org/current/userguide/networking.html)
+- [Build Environment Configuration — properties, JAVA_HOME, and GRADLE_USER_HOME](https://docs.gradle.org/current/userguide/build_environment.html)
 - [Gradle-managed Directories and Caches](https://docs.gradle.org/current/userguide/directory_layout.html)
 - [Gradle Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html)
 - [Gradle Release Checksums](https://gradle.org/release-checksums/)
 
-Một lần nâng cấp Wrapper đạt chất lượng là một lần **nâng có chủ đích, xác minh được, chạy được trên nhiều máy và có đường khôi phục**. Nắm vững ranh giới giữa script, JDK, Gradle distribution, repository và proxy giúp giải quyết đúng nguyên nhân, giữ build ổn định từ laptop đến CI.
+A high-quality Wrapper upgrade is **deliberate, verifiable, cross-platform, and reversible**. Understanding the boundaries among scripts, JDK, Gradle distribution, repositories, and proxies helps you fix the exact root cause and keep builds stable from laptops to CI.

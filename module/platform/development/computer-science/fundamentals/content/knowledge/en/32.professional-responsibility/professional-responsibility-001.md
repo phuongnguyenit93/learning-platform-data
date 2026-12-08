@@ -1,153 +1,153 @@
-# Tác động của hệ thống máy tính đến cá nhân, tổ chức và xã hội
+# Impact of Computer Systems on Individuals, Organizations, and Society
 
-Một chương trình có thể thực hiện đúng thuật toán nhưng vẫn tạo ra kết quả không mong muốn cho con người. Ví dụ, hệ thống đăng ký một khóa học miễn phí có thể cấp chỗ cho người gửi biểu mẫu sớm nhất, song người không có điện thoại thông minh hoặc kết nối Internet ổn định sẽ khó có cơ hội tương đương. Về mặt kỹ thuật, việc sắp xếp theo thời điểm đăng ký là đúng; về mặt xã hội, quy tắc và cách triển khai cần được xem xét thêm.
+A program can execute an algorithm correctly yet still produce undesirable outcomes for people. For example, a registration system for a free course might award spots to those who submit the form earliest, yet people without smartphones or stable Internet connections will struggle to have an equal opportunity. Technically, sorting by registration timestamp is correct; socially, the rules and implementation require further scrutiny.
 
-Đó là lý do **trách nhiệm nghề nghiệp** gắn liền với khoa học máy tính. Người xây dựng hệ thống cần hiểu dữ liệu được biểu diễn ra sao, thuật toán đưa ra quyết định thế nào, hệ điều hành và mạng duy trì dịch vụ ra sao, cũng như những quyết định đó ảnh hưởng đến ai.
+That is why **professional responsibility** is closely tied to computer science. System builders need to understand how data is represented, how algorithms make decisions, how operating systems and networks sustain services, and who is affected by those decisions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt tác động trực tiếp, gián tiếp, dự kiến và ngoài dự kiến của một hệ thống máy tính.
-2. Phân tích lợi ích và rủi ro ở ba cấp độ: cá nhân, tổ chức và xã hội.
-3. Giải thích cách dữ liệu, thuật toán, cấu trúc dữ liệu, cơ sở dữ liệu, mạng và hạ tầng kỹ thuật tạo ra các hệ quả thực tế.
-4. Nhận diện những vấn đề về quyền riêng tư, an toàn thông tin, công bằng, khả năng tiếp cận, trách nhiệm giải trình và môi trường.
-5. Đề xuất biện pháp thiết kế, vận hành và đánh giá tác động phù hợp với mức độ rủi ro.
+1. Distinguish between direct, indirect, intended, and unintended impacts of a computer system.
+2. Analyze benefits and risks across three levels: individuals, organizations, and society.
+3. Explain how data, algorithms, data structures, databases, networks, and technical infrastructure produce real-world consequences.
+4. Identify issues related to privacy, information security, fairness, accessibility, accountability, and the environment.
+5. Propose design, operational, and impact-assessment measures proportionate to the level of risk.
 
-## 1. Từ phép tính đến tác động đối với con người
+## 1. From Computation to Human Impact
 
-**Hệ thống máy tính** là tập hợp phần mềm, phần cứng, dữ liệu, con người và quy trình phối hợp để thực hiện một mục đích. Một ứng dụng đặt lịch không chỉ là giao diện và đoạn mã xử lý: nó còn có cơ sở dữ liệu lưu hồ sơ, máy chủ xác thực, đường truyền mạng, người quản trị, quy tắc ưu tiên và cách xử lý khi hệ thống ngừng hoạt động.
+A **computer system** is a collection of software, hardware, data, people, and processes working together to fulfill a purpose. A scheduling application is not merely a user interface and processing code: it also includes a database storing records, authentication servers, network links, administrators, priority rules, and procedures for handling downtime.
 
-Có thể xem quá trình tạo tác động như sau:
+The process of generating impact can be viewed as follows:
 
 ~~~mermaid
 flowchart LR
-    A["Con người và hoạt động thực tế"] --> B["Thu thập, biểu diễn dữ liệu"]
-    B --> C["Lưu trữ và xử lý"]
-    C --> D["Thuật toán hoặc quy tắc quyết định"]
-    D --> E["Hành động, thông báo, phân bổ nguồn lực"]
-    E --> F["Kết quả đối với con người"]
-    F --> G["Phản hồi và dữ liệu mới"]
+    A["People and real-world activities"] --> B["Data collection and representation"]
+    B --> C["Storage and processing"]
+    C --> D["Algorithms or decision rules"]
+    D --> E["Actions, notifications, resource allocation"]
+    E --> F["Outcomes for people"]
+    F --> G["Feedback and new data"]
     G --> B
 ~~~
 
-Mỗi mắt xích đều chứa lựa chọn thiết kế. Chẳng hạn, nếu trường dữ liệu *địa chỉ* chỉ cho phép chọn các quận nội thành, một người ở vùng ngoại thành có thể bị loại từ bước nhập liệu, trước cả khi thuật toán chạy. Nếu thuật toán tối ưu số lượng yêu cầu xử lý mỗi giây mà không xét thời gian chờ của những nhóm người khác nhau, hệ thống có thể đạt chỉ số hiệu năng tốt nhưng phục vụ thiếu công bằng.
+Every link in this chain contains design choices. For instance, if the *address* field only allows selecting inner-city districts, a person in a suburban area might be excluded at the data-entry step before the algorithm even runs. If an algorithm optimizes the number of requests processed per second without considering wait times across different groups of people, the system may achieve strong performance metrics while delivering unfair service.
 
-Một tác động có thể được phân loại theo nhiều chiều:
+An impact can be classified along multiple dimensions:
 
-| Chiều phân tích | Ý nghĩa | Ví dụ |
+| Analysis Dimension | Meaning | Example |
 |---|---|---|
-| Trực tiếp | Xảy ra khi người dùng tương tác với hệ thống | Người học nhận kết quả đăng ký ngay lập tức |
-| Gián tiếp | Xuất hiện qua thay đổi hành vi hoặc quy trình | Đơn vị đào tạo giảm quầy đăng ký trực tiếp |
-| Dự kiến | Được tính đến khi xây dựng | Giảm thời gian nhập hồ sơ |
-| Ngoài dự kiến | Phát sinh do ngữ cảnh thực tế | Người mạng yếu liên tục mất lượt |
-| Ngắn hạn | Dễ quan sát ngay | Hoàn thành giao dịch nhanh hơn |
-| Dài hạn | Tích lũy theo thời gian | Hình thành lệ thuộc vào một nền tảng duy nhất |
+| Direct | Occurs when users interact with the system | Learners receive registration results immediately |
+| Indirect | Emerges through changes in behavior or processes | The training unit reduces in-person registration desks |
+| Intended | Accounted for during construction | Reducing form-entry time |
+| Unintended | Arises due to real-world context | Users with weak networks repeatedly lose their slot |
+| Short-term | Easily observable right away | Completing transactions faster |
+| Long-term | Accumulates over time | Developing dependence on a single platform |
 
-**Câu hỏi cốt lõi:** Hệ thống tạo ra lợi ích cho ai, đặt thêm gánh nặng lên ai, và ai có quyền phát hiện, giải thích, sửa chữa hậu quả?
+**Core question:** Who does the system benefit, who does it place an extra burden on, and who has the authority to detect, explain, and remedy the consequences?
 
-## 2. Tác động đối với cá nhân
+## 2. Impact on Individuals
 
-### 2.1. Cơ hội học tập, làm việc và tiếp cận dịch vụ
+### 2.1. Learning, Work, and Service Access Opportunities
 
-Máy tính giúp tự động hóa công việc lặp lại, tìm kiếm thông tin, giao tiếp từ xa và tiếp cận dịch vụ mà trước đây phụ thuộc vào vị trí địa lý hoặc giờ làm việc. Công cụ hỗ trợ đọc màn hình, phụ đề hay nhập liệu bằng giọng nói cũng có thể tăng khả năng tham gia của người khuyết tật.
+Computers help automate repetitive tasks, search for information, communicate remotely, and access services that previously depended on geographic location or business hours. Screen readers, captions, or voice input tools can also increase participation for people with disabilities.
 
-Tuy nhiên, lợi ích chỉ hình thành khi người dùng **thực sự sử dụng được** dịch vụ. Một ứng dụng hoạt động tốt trên máy tính đời mới nhưng không đáp ứng màn hình nhỏ, kết nối chậm, bàn phím hoặc trình đọc màn hình có thể vô tình tạo thêm rào cản. Khả năng tiếp cận (accessibility) vì vậy là thuộc tính chất lượng cần thiết kế và kiểm thử, không phải phần trang trí.
+However, benefits only materialize when users can **actually use** the service. An application that works well on modern computers but fails to accommodate small screens, slow connections, keyboard navigation, or screen readers can inadvertently create new barriers. Accessibility is therefore a quality attribute that must be designed and tested, not an afterthought decoration.
 
-### 2.2. Quyền riêng tư, dữ liệu cá nhân và khả năng tự quyết
+### 2.2. Privacy, Personal Data, and Autonomy
 
-Ngay cả dữ liệu tưởng chừng vô hại, như thời điểm đăng nhập, lịch sử nhấp chuột hay vị trí tương đối, cũng có thể tiết lộ thói quen khi kết hợp với nhau. Có bốn câu hỏi cần phân biệt:
+Even seemingly harmless data, such as login timestamps, click history, or approximate location, can reveal habits when combined. Four questions should be distinguished:
 
-- **Thu thập:** Có thực sự cần thông tin này để cung cấp chức năng không?
-- **Sử dụng:** Thông tin có được dùng đúng mục đích đã thông báo và có cơ sở phù hợp không?
-- **Chia sẻ:** Những ai có quyền truy cập, kể cả nhà cung cấp hạ tầng và bên thứ ba?
-- **Lưu giữ và xóa:** Dữ liệu tồn tại bao lâu, có trong bản sao lưu hay nhật ký hệ thống không?
+- **Collection:** Is this information truly needed to provide the functionality?
+- **Use:** Is the information used strictly for the stated purpose and on an appropriate basis?
+- **Sharing:** Who has access, including infrastructure providers and third parties?
+- **Retention and deletion:** How long does the data persist, and does it remain in backups or system logs?
 
-Ví dụ, nền tảng học trực tuyến cần lưu tiến độ học để hiển thị bài chưa hoàn thành. Nhưng việc theo dõi chi tiết mọi lần di chuột rồi suy đoán mức độ tập trung là một mục đích khác, đòi hỏi lý do, giới hạn và đánh giá rủi ro riêng.
+For example, an online learning platform needs to store learning progress to display unfinished lessons. However, tracking every mouse hover in detail to infer concentration levels is a different purpose, requiring separate justification, limits, and risk assessment.
 
-Ẩn tên khỏi bảng dữ liệu chưa chắc đã tạo ra dữ liệu ẩn danh: mã người dùng, thời gian và các thuộc tính kết hợp có thể cho phép nhận diện lại. Việc băm (hash) một định danh cũng không tự động xóa mọi rủi ro quyền riêng tư.
+Removing names from a data table does not necessarily create anonymous data: user IDs, timestamps, and combined attributes can allow re-identification. Hashing an identifier also does not automatically eliminate all privacy risks.
 
-### 2.3. An toàn, tài chính và sức khỏe tinh thần
+### 2.3. Safety, Finances, and Mental Well-being
 
-Lỗi phần mềm, lộ thông tin đăng nhập, lừa đảo trực tuyến hay quyết định tự động sai có thể gây mất tiền, gián đoạn công việc hoặc ảnh hưởng danh tiếng. Các cơ chế gợi ý và thông báo cũng có thể khuyến khích sử dụng quá mức nếu chỉ tối ưu số lần nhấp hoặc thời lượng tương tác.
+Software bugs, credential leaks, online scams, or erroneous automated decisions can cause financial loss, work disruption, or reputational harm. Recommendation and notification mechanisms can also encourage excessive use if they optimize solely for clicks or engagement duration.
 
-Một hệ thống có trách nhiệm cần cho người dùng khả năng hiểu thông tin quan trọng, sửa sai, thay đổi lựa chọn và tìm được người hỗ trợ khi tự động hóa thất bại. Mức bảo vệ cần tăng theo mức thiệt hại có thể xảy ra: lỗi gợi ý bài hát và lỗi xử lý đơn hỗ trợ khẩn cấp không có cùng mức độ nghiêm trọng.
+A responsible system must enable users to understand important information, correct errors, change choices, and reach human support when automation fails. The level of protection should scale with potential harm: an error in song recommendations and an error in processing emergency assistance requests do not carry the same severity.
 
-## 3. Tác động đối với tổ chức
+## 3. Impact on Organizations
 
-### 3.1. Năng suất và chất lượng quyết định
+### 3.1. Productivity and Decision Quality
 
-Trong doanh nghiệp, bệnh viện, trường học hoặc cơ quan công, hệ thống máy tính có thể giảm nhập liệu trùng lặp, kiểm soát tồn kho, phối hợp nhân sự, phân tích nhu cầu và lưu vết quyết định. Cơ sở dữ liệu cho phép nhiều bộ phận dùng thông tin nhất quán; thuật toán giúp xử lý số lượng yêu cầu vượt khả năng làm thủ công.
+In businesses, hospitals, schools, or public agencies, computer systems can reduce duplicate data entry, control inventory, coordinate staff, analyze demand, and maintain decision audit trails. Databases allow multiple departments to use consistent information; algorithms help process request volumes beyond manual capacity.
 
-Ví dụ, khi trường học chuyển từ bảng tính riêng lẻ sang hệ thống đăng ký môn học có giao dịch dữ liệu, hai sinh viên sẽ ít gặp tình trạng được cấp cùng một chỗ cuối cùng do hai nhân viên cùng cập nhật. Đây là lợi ích của **tính nhất quán dữ liệu**, không chỉ của giao diện đẹp.
+For instance, when a school transitions from separate spreadsheets to a course registration system with database transactions, two students are far less likely to be assigned the same final seat due to simultaneous updates by two staff members. This is a benefit of **data consistency**, not just a polished user interface.
 
-### 3.2. Rủi ro vận hành và phụ thuộc công nghệ
+### 3.2. Operational Risk and Technology Dependence
 
-Tự động hóa có thể khuếch đại lỗi: một công thức tính sai áp dụng cho 10.000 hồ sơ gây hậu quả lớn hơn một phép tính thủ công sai. Tích hợp nhiều hệ thống tạo thêm điểm phụ thuộc; một dịch vụ xác thực hoặc kết nối mạng gặp sự cố có thể làm gián đoạn toàn bộ quy trình.
+Automation can amplify errors: a faulty calculation formula applied to 10,000 records causes far greater damage than a single manual miscalculation. Integrating multiple systems introduces additional dependency points; a failure in an authentication service or network link can disrupt the entire workflow.
 
-Tổ chức phải cân nhắc cả **chi phí vòng đời**: mua hoặc phát triển ban đầu, bảo trì, giám sát, cập nhật bảo mật, đào tạo nhân sự, sao lưu, khôi phục dữ liệu, chuyển đổi nhà cung cấp và xử lý khi ngừng dịch vụ. Việc chọn giải pháp rẻ trước mắt có thể tạo nợ kỹ thuật hoặc lệ thuộc nhà cung cấp về sau.
+Organizations must also consider **lifecycle costs**: initial purchase or development, maintenance, monitoring, security updates, staff training, backups, data recovery, vendor switching, and decommissioning. Choosing an inexpensive short-term solution can create technical debt or vendor lock-in later.
 
-### 3.3. Con người, quy trình và trách nhiệm
+### 3.3. People, Processes, and Responsibility
 
-Áp dụng phần mềm làm thay đổi công việc của người tiếp nhận, người kiểm duyệt, nhóm hỗ trợ và người quản lý. Nhân viên cần được đào tạo để nhận biết kết quả bất thường, không chỉ được hướng dẫn bấm nút. Khi hệ thống đề xuất quyết định, tổ chức phải xác định rõ ai có quyền phê duyệt, ai nhận khiếu nại và ai có thể dừng hệ thống.
+Adopting software changes the work of intake staff, reviewers, support teams, and managers. Staff must be trained to recognize anomalous results, not merely instructed on which buttons to click. When a system recommends decisions, the organization must clearly define who holds approval authority, who handles appeals, and who can halt the system.
 
-Một bảng điều khiển hiển thị số lượng hồ sơ xử lý tăng 30% chưa chứng minh chất lượng dịch vụ tăng: vẫn cần đo số hồ sơ bị trả lại, số người không hoàn thành được quy trình và mức hài lòng hoặc thiệt hại phát sinh. **Chỉ số được tối ưu** không nhất thiết là **mục tiêu thật**.
+A dashboard showing a 30% increase in processed applications does not prove service quality improved: one must still measure returned applications, users unable to complete the process, and resulting satisfaction or harm. The **metric being optimized** is not necessarily the **true goal**.
 
-## 4. Tác động đối với xã hội
+## 4. Impact on Society
 
-### 4.1. Phổ biến tri thức và cải thiện dịch vụ
+### 4.1. Knowledge Dissemination and Service Improvement
 
-Mạng máy tính cho phép chia sẻ tài liệu, cộng tác khoa học, quản lý giao thông, cảnh báo thiên tai và cung cấp dịch vụ công trên quy mô rộng. Dữ liệu tổng hợp có thể giúp nhận diện xu hướng, nhưng giá trị của chúng phụ thuộc chất lượng dữ liệu, phương pháp phân tích và việc sử dụng kết quả có phù hợp hay không.
+Computer networks enable document sharing, scientific collaboration, traffic management, disaster warnings, and public service delivery at scale. Aggregated data can help identify trends, but its value depends on data quality, analytical methodology, and whether the results are applied appropriately.
 
-### 4.2. Khoảng cách số và phân phối cơ hội
+### 4.2. The Digital Divide and Distribution of Opportunity
 
-Không phải ai cũng có cùng thiết bị, băng thông, kỹ năng số, ngôn ngữ hoặc điều kiện hỗ trợ. Dịch vụ chỉ tồn tại trên mạng có thể giảm chi phí cho số đông nhưng làm tăng chi phí tiếp cận với một nhóm người. Vì thế, khi đánh giá tác động xã hội, cần xem cả những người **không xuất hiện trong dữ liệu sử dụng**: họ có thể đã bị loại ngay từ bước tiếp cận.
+Not everyone has the same devices, bandwidth, digital literacy, language proficiency, or support conditions. An online-only service may reduce costs for the majority while raising access barriers for a specific group. Therefore, when assessing social impact, it is necessary to look at people **absent from usage data**: they may have been excluded at the point of access.
 
-Khoảng cách số không đơn thuần là thiếu Internet. Nó còn bao gồm khả năng hiểu thông báo, xác minh thông tin, bảo vệ tài khoản, sử dụng công nghệ hỗ trợ và có kênh giải quyết khi gặp lỗi.
+The digital divide is not merely a lack of Internet access. It also encompasses the ability to understand notices, verify information, protect accounts, use assistive technologies, and access error-resolution channels.
 
-### 4.3. Thông tin, thị trường lao động và sự tập trung quyền lực
+### 4.3. Information, the Labor Market, and Concentration of Power
 
-Hệ thống tìm kiếm, xếp hạng và gợi ý ảnh hưởng đến thông tin mà mọi người nhìn thấy. Nội dung sai lệch có thể lan rộng khi cơ chế phân phối ưu tiên khả năng thu hút tương tác hơn độ tin cậy. Tự động hóa thay đổi cơ cấu kỹ năng cần thiết: một số nhiệm vụ giảm đi, nhiệm vụ mới xuất hiện, và chi phí chuyển đổi không được phân bổ đồng đều.
+Search, ranking, and recommendation systems shape what information people see. Misinformation can spread widely when distribution mechanisms prioritize engagement over reliability. Automation alters the mix of required skills: some tasks decline, new ones emerge, and transition costs are not distributed evenly.
 
-Khi dữ liệu, hạ tầng hoặc kênh phân phối tập trung vào số ít đơn vị, quyết định kỹ thuật của các đơn vị đó có thể tác động đến nhiều tổ chức khác. Khả năng tương tác giữa hệ thống, tính di chuyển dữ liệu và chính sách quản trị minh bạch giúp giảm phần nào rủi ro lệ thuộc.
+When data, infrastructure, or distribution channels are concentrated among a few entities, technical decisions made by those entities can affect many other organizations. System interoperability, data portability, and transparent governance policies help mitigate lock-in risks to some extent.
 
-### 4.4. Tài nguyên và môi trường
+### 4.4. Resources and the Environment
 
-Trung tâm dữ liệu, thiết bị đầu cuối, mạng truyền dẫn và quá trình sản xuất phần cứng đều tiêu thụ tài nguyên. Tác động môi trường cần tính cả điện năng vận hành, nước làm mát tùy hạ tầng, nguyên vật liệu, vận chuyển và rác thải điện tử. Một thuật toán tiết kiệm thời gian xử lý có thể giảm điện năng cho mỗi yêu cầu, nhưng tổng tiêu thụ vẫn tăng nếu số yêu cầu tăng mạnh.
+Data centers, end-user devices, transmission networks, and hardware manufacturing all consume resources. Environmental impact must account for operational electricity, cooling water depending on infrastructure, raw materials, transportation, and electronic waste. An algorithm that saves processing time can reduce energy per request, yet total consumption may still rise if request volume surges sharply.
 
-Vì vậy, ngoài độ trễ và chi phí, nhóm phát triển có thể theo dõi mức dùng tài nguyên ở tải thực tế, kéo dài vòng đời thiết bị khi khả thi và tránh thu thập hoặc xử lý dữ liệu không tạo giá trị tương xứng.
+Therefore, beyond latency and cost, development teams can monitor resource usage under realistic loads, extend device lifespans where feasible, and avoid collecting or processing data that does not deliver commensurate value.
 
-## 5. Tại sao các khái niệm nền tảng khoa học máy tính quyết định tác động?
+## 5. Why Core Computer Science Concepts Determine Impact
 
-Tác động xã hội không tách khỏi các lựa chọn kỹ thuật. Các khái niệm căn bản giúp chỉ ra **nguyên nhân** và **đòn bẩy cải thiện**:
+Social impact is inseparable from technical choices. Fundamental concepts help pinpoint **root causes** and **levers for improvement**:
 
-| Thành phần | Câu hỏi kỹ thuật | Tác động có thể xuất hiện |
+| Component | Technical Question | Potential Impact |
 |---|---|---|
-| Biểu diễn thông tin | Trường dữ liệu, mã hóa, định dạng có mô tả đúng đối tượng không? | Dữ liệu thiếu, sai hoặc loại trừ một nhóm người |
-| Thuật toán và quy tắc | Hệ thống tối ưu tiêu chí gì; xử lý trường hợp ngoại lệ ra sao? | Phân bổ thời gian, quyền truy cập hoặc nguồn lực khác nhau |
-| Cấu trúc dữ liệu | Việc tìm kiếm, cập nhật, loại bỏ dữ liệu có đúng và hiệu quả? | Thời gian chờ, khả năng sửa hồ sơ, nguy cơ giữ dữ liệu quá mức |
-| Độ phức tạp | Thời gian và bộ nhớ tăng thế nào khi lượng người dùng tăng? | Dịch vụ chậm hoặc ngừng phục vụ khi nhu cầu cao |
-| Hệ điều hành và hạ tầng | Tài nguyên, tiến trình, quyền truy cập, sao lưu được quản lý ra sao? | Gián đoạn, mất dữ liệu hoặc truy cập trái phép |
-| Mạng máy tính | Kết nối chậm, mất gói, dịch vụ trung gian lỗi thì sao? | Người ở khu vực mạng yếu chịu bất lợi |
-| Cơ sở dữ liệu | Dữ liệu có nhất quán, chính xác, được bảo vệ và xóa đúng hạn? | Quyết định sai, rò rỉ dữ liệu, khó sửa sai |
-| Kiểm thử và vận hành | Đo lỗi ở trường hợp thông thường lẫn trường hợp biên? | Lỗi âm thầm kéo dài và ảnh hưởng nhiều người |
+| Information representation | Do data fields, encodings, and formats accurately describe the subject? | Missing, inaccurate, or exclusionary data for a group of people |
+| Algorithms and rules | What criteria does the system optimize; how are edge cases handled? | Unequal distribution of time, access rights, or resources |
+| Data structures | Are searching, updating, and removing data accurate and efficient? | Wait times, record editability, risk of over-retention |
+| Complexity | How do time and memory grow as user volume increases? | Service slowdown or outage during high demand |
+| Operating systems and infrastructure | How are resources, processes, access rights, and backups managed? | Downtime, data loss, or unauthorized access |
+| Computer networks | What happens under slow connections, packet loss, or intermediary service failures? | Users in weak-network areas face disadvantages |
+| Databases | Is data consistent, accurate, protected, and deleted on schedule? | Wrong decisions, data leaks, difficulty correcting errors |
+| Testing and operations | Are failures measured across both normal cases and edge cases? | Silent bugs persisting and affecting many people |
 
-### 5.1. Dữ liệu không phải là bản sao hoàn hảo của thực tế
+### 5.1. Data Is Not a Perfect Copy of Reality
 
-Một điểm số, một nhãn phân loại hay một trường *đã hoàn thành* chỉ là cách biểu diễn giản lược tình huống thật. Giá trị thiếu không đồng nghĩa giá trị bằng 0. Dữ liệu thu từ người đã dùng ứng dụng có thể không đại diện cho người chưa có điều kiện sử dụng.
+A score, a classification label, or a *completed* field is only a simplified representation of a real-world situation. A missing value does not mean zero. Data collected from existing app users may not represent people who lacked the means to use it.
 
-Trong hệ thống tuyển chọn, dùng số lần đăng nhập để suy ra động lực học tập có thể dẫn đến kết luận sai: người học có thể tải bài về để đọc ngoại tuyến. Đổi từ một định dạng dữ liệu sang định dạng khác, gộp nhóm hoặc làm tròn giá trị cũng có thể làm mất thông tin quan trọng.
+In a selection system, using login count to infer learning motivation can lead to false conclusions: learners might download materials to read offline. Converting from one data format to another, aggregating into buckets, or rounding values can also discard critical information.
 
-### 5.2. Thuật toán chính xác vẫn có thể thể hiện quy tắc bất hợp lý
+### 5.2. A Correct Algorithm Can Still Enforce an Unreasonable Rule
 
-Giả sử có hai hồ sơ đăng ký một suất học, được lưu như sau:
+Suppose two applications for a study slot are recorded as follows:
 
-| Hồ sơ | Thời điểm hệ thống nhận | Kênh đăng ký | Hoàn cảnh |
+| Application | System Receipt Time | Registration Channel | Circumstances |
 |---|---|---|---|
-| A | 08:01 | Trực tuyến | Kết nối ổn định tại nhà |
-| B | 08:12 | Quầy tiếp nhận | Không có thiết bị truy cập mạng |
+| A | 08:01 | Online | Stable connection at home |
+| B | 08:12 | Intake desk | No network-capable device |
 
-Đoạn mã dưới đây xếp thứ tự theo thời điểm hệ thống nhận hồ sơ:
+The code snippet below orders applications by system receipt time:
 
 ~~~python
 def xep_thu_tu(ho_so):
@@ -157,199 +157,199 @@ def xep_thu_tu(ho_so):
     )
 ~~~
 
-Nếu có *n* hồ sơ, cách sắp xếp thông dụng này thường có độ phức tạp thời gian O(n log n). Nó xử lý nhất quán quy tắc “hồ sơ đến trước được phục vụ trước”, nhưng **không chứng minh rằng quy tắc công bằng trong mọi hoàn cảnh**. Hồ sơ B có thể phải di chuyển đến quầy tiếp nhận, trong khi hồ sơ A gửi được ngay khi hệ thống mở.
+For *n* applications, this standard sorting approach typically has O(n log n) time complexity. It consistently enforces the rule "first come, first served," but **does not prove that the rule is fair under all circumstances**. Applicant B may have had to travel to the intake desk, whereas applicant A could submit immediately when the system opened.
 
-Giải pháp không nhất thiết là viết thuật toán phức tạp hơn. Tổ chức có thể phối hợp thời gian mở đăng ký giữa các kênh, bố trí hỗ trợ trực tiếp, dành khoảng thời gian tiếp nhận phù hợp hoặc công bố tiêu chí ưu tiên dựa trên mục tiêu của chương trình. Mỗi lựa chọn cần được kiểm tra với quy định và hoàn cảnh thật.
+The solution is not necessarily writing a more complex algorithm. The organization can coordinate registration opening times across channels, provide in-person support, allocate an appropriate intake window, or publish priority criteria aligned with program goals. Each option should be tested against regulations and real-world conditions.
 
-### 5.3. Các vòng phản hồi có thể khuếch đại chênh lệch
+### 5.3. Feedback Loops Can Amplify Disparities
 
-Giả sử hệ thống gợi ý khóa học ưu tiên các khóa đã có nhiều lượt nhấp. Khóa được hiển thị nhiều sẽ tiếp tục nhận thêm lượt nhấp; khóa ít được hiển thị càng có ít cơ hội được chọn. Nếu thuật toán học từ dữ liệu tương tác mới mà không đo sự đa dạng và chất lượng thực tế, sự chênh lệch ban đầu có thể ngày càng lớn.
+Suppose a course recommendation system prioritizes courses that already have many clicks. Heavily displayed courses continue receiving more clicks; less displayed courses get even fewer chances to be chosen. If the algorithm learns from new interaction data without measuring diversity and actual quality, initial disparities can grow increasingly wide.
 
-Đây là **vòng phản hồi**: đầu ra của hệ thống làm thay đổi dữ liệu đầu vào tương lai. Khi phân tích thuật toán xếp hạng, dự báo hoặc phân loại, cần xem cả các tác động phát sinh sau nhiều vòng sử dụng.
+This is a **feedback loop**: system outputs alter future input data. When analyzing ranking, forecasting, or classification algorithms, one must also examine impacts that emerge over multiple cycles of use.
 
-### 5.4. An toàn thông tin gắn trực tiếp với sự tin cậy
+### 5.4. Information Security Is Directly Tied to Trust
 
-Ba mục tiêu thường được dùng khi xem xét an toàn thông tin là:
+Three goals commonly used when evaluating information security are:
 
-- **Bí mật (confidentiality):** chỉ người hoặc hệ thống được phép mới truy cập thông tin; ví dụ, không để lộ hồ sơ cá nhân.
-- **Toàn vẹn (integrity):** dữ liệu và kết quả không bị sửa đổi trái phép hoặc ngoài ý muốn; ví dụ, số chỗ còn lại phải chính xác.
-- **Sẵn sàng (availability):** dịch vụ hoạt động khi cần; ví dụ, người dùng vẫn có cách nộp hồ sơ khi một máy chủ gặp lỗi.
+- **Confidentiality:** only authorized people or systems can access information; for example, preventing exposure of personal records.
+- **Integrity:** data and outputs are not altered without authorization or unintentionally; for example, remaining seat counts must be accurate.
+- **Availability:** the service operates when needed; for example, users still have a way to submit applications if one server fails.
 
-Các biện pháp tương ứng gồm xác thực và phân quyền, mã hóa thích hợp, kiểm tra dữ liệu, sao lưu, phục hồi, giới hạn lưu lượng, giám sát và quy trình xử lý sự cố. Không biện pháp đơn lẻ nào bảo đảm tuyệt đối; mức đầu tư phải tương xứng với hậu quả nếu hệ thống thất bại.
+Corresponding measures include authentication and authorization, appropriate encryption, data validation, backups, recovery, rate limiting, monitoring, and incident response procedures. No single measure guarantees absolute safety; investment must match the consequences of system failure.
 
-## 6. Tình huống xuyên suốt: hệ thống đăng ký lớp học cộng đồng
+## 6. Running Case Study: A Community Class Registration System
 
-Một trung tâm tổ chức các lớp tin học miễn phí, mỗi lớp có 100 chỗ. Trước đây, người học nộp giấy tại quầy; trung tâm muốn bổ sung đăng ký trực tuyến để giảm thời gian chờ. Ví dụ này mang tính giả định nhằm luyện phân tích tác động.
+A center organizes free computer literacy classes, each with 100 seats. Previously, learners submitted paper forms at a desk; the center wants to add online registration to reduce wait times. This hypothetical example is designed to practice impact analysis.
 
-### 6.1. Xác định các bên liên quan
+### 6.1. Identifying Stakeholders
 
-| Bên liên quan | Lợi ích kỳ vọng | Rủi ro cần khảo sát |
+| Stakeholder | Expected Benefit | Risks to Investigate |
 |---|---|---|
-| Người đăng ký có mạng ổn định | Đăng ký nhanh, xem trạng thái từ xa | Lộ thông tin liên hệ, lỗi nhập liệu |
-| Người không có thiết bị phù hợp | Có thêm lựa chọn khi được hỗ trợ | Không tiếp cận được biểu mẫu, mất cơ hội |
-| Nhân viên tiếp nhận | Giảm nhập liệu thủ công | Khó xử lý ngoại lệ, thiếu hướng dẫn |
-| Trung tâm | Biết số chỗ, hạn chế hồ sơ trùng | Dữ liệu sai, sự cố quá tải, mất uy tín |
-| Đơn vị hỗ trợ kỹ thuật | Quản lý dịch vụ tập trung | Truy cập vượt quyền, rủi ro từ nhà cung cấp |
-| Cộng đồng | Cơ hội học tập được mở rộng | Chênh lệch cơ hội nếu quy tắc phân bổ không phù hợp |
+| Applicants with stable Internet | Fast registration, remote status checks | Contact info exposure, input errors |
+| People without suitable devices | Additional options when supported | Unable to access the form, lost opportunity |
+| Intake staff | Reduced manual data entry | Difficulty handling exceptions, lack of guidance |
+| The center | Real-time seat tracking, fewer duplicate applications | Corrupted data, overload outages, reputational loss |
+| Technical support unit | Centralized service management | Excessive access privileges, vendor risks |
+| Community | Expanded learning opportunities | Unequal opportunity if allocation rules are unsuitable |
 
-### 6.2. Thiết kế hành trình và điểm kiểm soát
+### 6.2. Designing the Journey and Control Points
 
 ~~~mermaid
 flowchart TD
-    A["Người học đăng ký trực tuyến hoặc tại quầy"] --> B["Kiểm tra dữ liệu tối thiểu"]
-    B --> C{"Thông tin hợp lệ?"}
-    C -- "Không" --> D["Hiển thị lỗi rõ ràng, cho phép sửa"]
+    A["Learner registers online or at the desk"] --> B["Validate minimal data"]
+    B --> C{"Is information valid?"}
+    C -- "No" --> D["Show clear error, allow correction"]
     D --> B
-    C -- "Có" --> E["Ghi nhận hồ sơ và mã theo dõi"]
-    E --> F["Áp dụng quy tắc phân bổ đã công bố"]
-    F --> G["Thông báo kết quả qua kênh phù hợp"]
-    G --> H{"Có thắc mắc hoặc sai sót?"}
-    H -- "Có" --> I["Nhân viên tiếp nhận và giải quyết"]
-    H -- "Không" --> J["Hoàn thành"]
+    C -- "Yes" --> E["Record application and tracking ID"]
+    E --> F["Apply published allocation rules"]
+    F --> G["Notify outcome via appropriate channel"]
+    G --> H{"Questions or errors?"}
+    H -- "Yes" --> I["Staff intake and resolution"]
+    H -- "No" --> J["Completed"]
     I --> J
 ~~~
 
-Các câu hỏi phải quyết định **trước khi lập trình** gồm: yêu cầu thông tin nào là bắt buộc; người không có email nhận thông báo thế nào; trường hợp hệ thống mở trễ hoặc nghẽn mạng được xử lý ra sao; quy tắc phân bổ và khiếu nại có được công khai; ai được xem thông tin cá nhân; hồ sơ bị xóa khi nào.
+Questions that must be decided **before programming** include: which fields are mandatory; how applicants without email receive notifications; how delayed system openings or network congestion are handled; whether allocation and appeal rules are public; who can view personal information; and when records are deleted.
 
-### 6.3. Biện pháp kỹ thuật đi kèm trách nhiệm vận hành
+### 6.3. Technical Measures Paired with Operational Responsibility
 
-1. **Thu thập tối thiểu:** Chỉ yêu cầu thông tin cần cho việc liên hệ, xác minh điều kiện và tổ chức lớp học. Không thêm trường dữ liệu chỉ vì “có thể hữu ích sau này”.
-2. **Đảm bảo nhất quán:** Khi cấp chỗ, dùng cơ chế giao dịch phù hợp để tránh vượt quá 100 chỗ nếu nhiều yêu cầu đến cùng lúc. Kiểm tra cả trường hợp người dùng gửi lại biểu mẫu.
-3. **Thiết kế tiếp cận:** Biểu mẫu hỗ trợ bàn phím, nhãn rõ ràng, thông báo lỗi dễ hiểu, thiết bị nhỏ và đường truyền yếu; duy trì kênh hỗ trợ tại quầy.
-4. **Giải thích và sửa sai:** Công bố nguyên tắc phân bổ; cấp mã theo dõi; cung cấp cách chỉnh sửa hồ sơ và yêu cầu xem xét lại.
-5. **Bảo mật và phân quyền:** Nhân viên chỉ xem dữ liệu cần cho nhiệm vụ; ghi nhật ký các thao tác nhạy cảm; bảo vệ và giới hạn thời gian lưu nhật ký.
-6. **Chuẩn bị sự cố:** Có cách tiếp nhận tạm thời khi dịch vụ ngừng, quy trình khôi phục và thông báo rõ ràng cho người bị ảnh hưởng.
+1. **Minimal collection:** Request only information needed for contact, eligibility verification, and class organization. Do not add fields just because they "might be useful later."
+2. **Consistency guarantees:** When assigning seats, use appropriate transaction mechanisms to avoid exceeding 100 seats if multiple requests arrive concurrently. Also handle duplicate form submissions.
+3. **Accessible design:** Support keyboard navigation, clear labels, understandable error messages, small screens, and weak connections; maintain an in-person desk channel.
+4. **Explanation and error correction:** Publish allocation principles; issue tracking IDs; provide ways to edit applications and request reconsideration.
+5. **Security and access control:** Staff view only the data needed for their tasks; log sensitive actions; protect logs and limit retention periods.
+6. **Incident preparedness:** Maintain a temporary intake method during service outages, a recovery workflow, and clear notices for affected users.
 
-Nhật ký có thể hỗ trợ giải quyết tranh chấp nếu lưu *mã hồ sơ, phiên bản quy tắc, kết quả và thời điểm xử lý* thay vì sao chép toàn bộ thông tin cá nhân vào mỗi dòng. Tuy vậy, mã hồ sơ vẫn có thể liên kết đến một người, nên nhật ký phải được bảo vệ và giới hạn truy cập như dữ liệu có tính nhận dạng. Mức lưu trữ cụ thể phụ thuộc mục đích, nghĩa vụ áp dụng và thời gian cần thiết.
+Logs can aid dispute resolution if they store *application ID, rule version, outcome, and processing timestamp* rather than copying full personal details into every line. However, an application ID can still be linked to an individual, so logs must be protected and access-restricted like identifiable data. Specific retention durations depend on purpose, applicable obligations, and required timeframes.
 
-### 6.4. Không đánh giá hệ thống chỉ bằng tốc độ
+### 6.4. Do Not Evaluate the System by Speed Alone
 
-Sau khi triển khai, trung tâm cần quan sát cả hiệu năng kỹ thuật và tác động đối với con người:
+After deployment, the center needs to observe both technical performance and human impact:
 
-| Nhóm thước đo | Ví dụ câu hỏi | Điều cần lưu ý |
+| Metric Group | Example Question | Considerations |
 |---|---|---|
-| Hiệu năng | 95% yêu cầu được xử lý trong bao lâu? | Đo ở tải cao và kết nối yếu, không chỉ môi trường thử nghiệm |
-| Độ tin cậy | Bao nhiêu yêu cầu bị lỗi hoặc nhận hai lần? | Kiểm tra nhất quán số chỗ và khả năng khôi phục |
-| Khả năng tiếp cận | Người dùng bàn phím, màn hình nhỏ có hoàn tất được không? | Kết hợp kiểm thử kỹ thuật với người sử dụng thực tế |
-| Mức độ bao phủ | Có bao nhiêu hồ sơ đến từ quầy và trực tuyến? | Ít hồ sơ tại quầy không nhất thiết nghĩa là mọi người đều có mạng |
-| Công bằng | Các nhóm người dùng có gặp rào cản khác nhau không? | Chỉ xử lý dữ liệu phục vụ đo lường khi có cơ sở và bảo vệ phù hợp |
-| Quyền riêng tư | Có yêu cầu xóa, sửa hoặc khiếu nại dữ liệu nào? | Tránh biến hoạt động giám sát thành theo dõi quá mức |
-| Chất lượng phục vụ | Có bao nhiêu trường hợp cần can thiệp và được giải quyết? | Đo kết quả thực tế, không chỉ số lượt nhấp |
+| Performance | How fast are 95% of requests processed? | Measure under high load and weak connections, not only in test environments |
+| Reliability | How many requests fail or are received twice? | Verify seat-count consistency and recovery capability |
+| Accessibility | Can keyboard and small-screen users complete registration? | Combine technical testing with real users |
+| Coverage | How many applications come from the desk vs. online? | Few desk applications do not necessarily mean everyone has Internet access |
+| Fairness | Do different user groups face different barriers? | Process measurement data only with proper basis and safeguards |
+| Privacy | Are there data deletion, correction, or complaint requests? | Avoid turning monitoring into excessive surveillance |
+| Service quality | How many cases require intervention and get resolved? | Measure real outcomes, not just click counts |
 
-Nếu thời gian nộp trung bình giảm nhưng người dùng kết nối yếu liên tục thất bại, giải pháp chưa đạt mục tiêu phục vụ cộng đồng. Nhóm triển khai cần điều chỉnh dựa trên phản hồi và số liệu đáng tin cậy, thay vì mặc định hệ thống đang công bằng vì mọi tài khoản thấy cùng một giao diện.
+If average submission time drops while weak-connection users repeatedly fail, the solution has not met its community-service goal. The deployment team should adjust based on feedback and reliable metrics rather than assuming the system is fair simply because every account sees the same interface.
 
-## 7. Đánh đổi giữa các mục tiêu
+## 7. Trade-offs Between Goals
 
-Không phải lúc nào các mục tiêu cũng đồng thời được tối ưu. Trách nhiệm nghề nghiệp đòi hỏi **nhận diện và giải thích đánh đổi**, có căn cứ cho quyết định và xem xét lại khi hoàn cảnh thay đổi.
+Goals cannot always be optimized simultaneously. Professional responsibility requires **identifying and explaining trade-offs**, grounding decisions in evidence, and revisiting them when circumstances change.
 
-| Tình huống | Lợi ích cần đạt | Đánh đổi cần quản lý | Hướng xử lý có thể cân nhắc |
+| Situation | Desired Benefit | Trade-off to Manage | Options to Consider |
 |---|---|---|---|
-| Cá nhân hóa nội dung | Gợi ý phù hợp hơn | Cần thêm dữ liệu hành vi, nguy cơ suy luận nhạy cảm | Giảm dữ liệu, cho phép điều chỉnh lựa chọn, đặt thời hạn lưu |
-| Xác thực nhiều bước | Bảo vệ tài khoản | Thêm thao tác, có thể cản người ít kỹ năng số | Chọn phương thức dễ tiếp cận và có cơ chế khôi phục |
-| Xử lý toàn bộ qua mạng | Giảm chi phí vận hành | Một số người không có kết nối phù hợp | Kênh hỗ trợ khác và quy trình đồng bộ rõ ràng |
-| Tối ưu thời gian phản hồi | Giao diện nhanh hơn | Cache có thể hiển thị dữ liệu cũ | Xác định dữ liệu nào chấp nhận trễ, kiểm tra nhất quán ở giao dịch quan trọng |
-| Lưu nhật ký chi tiết | Dễ tìm lỗi và điều tra sự cố | Gia tăng dữ liệu có thể bị lộ | Ghi có chọn lọc, phân quyền, giới hạn lưu giữ |
-| Mở rộng tính toán | Đáp ứng nhu cầu cao | Tăng chi phí và dùng tài nguyên | Cải thiện thuật toán, đo tải thực tế, điều chỉnh quy mô |
+| Content personalization | More relevant recommendations | Requires more behavioral data, risk of sensitive inference | Minimize data, allow preference adjustments, set retention limits |
+| Multi-factor authentication | Account protection | Extra steps, may hinder users with lower digital literacy | Choose accessible methods and provide recovery mechanisms |
+| Fully online processing | Lower operational cost | Some people lack suitable connectivity | Alternative support channels and clear synchronization workflows |
+| Response-time optimization | Faster interface | Caching may show stale data | Define which data tolerates staleness, enforce consistency on critical transactions |
+| Detailed logging | Easier debugging and incident investigation | Increases data exposed to potential leaks | Selective logging, access controls, retention limits |
+| Scaling computation | Meeting high demand | Higher cost and resource consumption | Improve algorithms, measure real load, right-size capacity |
 
-Các khái niệm như “công bằng”, “minh bạch” hay “giải thích được” cần được xác định cho từng trường hợp. Ví dụ, có tình huống ưu tiên người đăng ký trước, có tình huống phải xét nhu cầu hỗ trợ đặc biệt. Không thể chọn một công thức duy nhất và coi đó là công bằng cho mọi dịch vụ.
+Concepts like "fairness," "transparency," or "explainability" must be defined per context. For example, some situations prioritize first-come applicants, while others must account for special support needs. One cannot pick a single formula and treat it as fair for every service.
 
-## 8. Quy trình đánh giá tác động có trách nhiệm
+## 8. A Responsible Impact Assessment Process
 
-Quy trình sau phù hợp cả khi đề xuất tính năng mới lẫn khi cải tiến dịch vụ đang vận hành.
+The following process fits both proposing new features and improving running services.
 
-### Bước 1 — Xác định mục đích và ranh giới
+### Step 1 — Define Purpose and Boundaries
 
-Mô tả vấn đề cần giải quyết, đối tượng được phục vụ, dữ liệu cần dùng, quyết định mà hệ thống hỗ trợ và những việc hệ thống không được tự quyết định. Đặt câu hỏi: nếu không xây hệ thống hoặc chỉ cải tiến quy trình thủ công thì kết quả sẽ khác thế nào?
+Describe the problem to solve, the target population, required data, decisions the system supports, and what the system must not decide autonomously. Ask: if we did not build the system or only improved the manual process, how would outcomes differ?
 
-### Bước 2 — Liệt kê bên liên quan, kể cả người ít được nhìn thấy
+### Step 2 — List Stakeholders, Including Less Visible Ones
 
-Ngoài người dùng thường xuyên, xem xét người sử dụng công nghệ hỗ trợ, người có kết nối kém, nhân viên vận hành, bên thứ ba nhận dữ liệu và người chịu hậu quả dù không trực tiếp dùng ứng dụng. Phỏng vấn hoặc thử nghiệm với những nhóm phù hợp để kiểm tra giả định.
+Beyond regular users, consider people using assistive technology, people with poor connectivity, operations staff, third parties receiving data, and people affected despite not directly using the application. Interview or test with appropriate groups to validate assumptions.
 
-### Bước 3 — Phân tích đường đi dữ liệu và luồng quyết định
+### Step 3 — Analyze Data Flows and Decision Paths
 
-Vẽ dữ liệu đến từ đâu, được biến đổi thế nào, lưu ở đâu, ai đọc hoặc chỉnh sửa, có truyền qua mạng đến hệ thống khác không, và kết quả cuối cùng tác động đến hành động nào. Với hệ thống dùng mô hình dự báo, ghi rõ dữ liệu huấn luyện hoặc quy tắc đánh giá, giới hạn áp dụng và các trường hợp cần con người xem xét.
+Map where data originates, how it is transformed, where it is stored, who reads or modifies it, whether it travels over networks to other systems, and which actions final outputs trigger. For systems using predictive models, document training data or evaluation rules, scope of applicability, and cases requiring human review.
 
-### Bước 4 — Đánh giá rủi ro theo mức ảnh hưởng
+### Step 4 — Assess Risks by Impact Level
 
-Một cách sàng lọc đơn giản là chấm **khả năng xảy ra** và **mức độ hậu quả** theo thang 1–3, rồi nhân hai giá trị để ưu tiên kiểm tra. Điểm số chỉ giúp sắp xếp công việc, không thay thế đánh giá chuyên môn. Hậu quả rất nghiêm trọng vẫn cần chú ý dù xác suất thấp.
+A simple screening method scores **likelihood** and **severity of consequence** on a 1–3 scale, then multiplies them to prioritize checks. Scores only organize work and do not replace expert judgment. Very severe consequences still require attention even when probability is low.
 
-| Rủi ro giả định | Khả năng (1–3) | Hậu quả (1–3) | Điểm sơ bộ | Cách giảm thiểu |
+| Hypothetical Risk | Likelihood (1–3) | Consequence (1–3) | Preliminary Score | Mitigation |
 |---|---:|---:|---:|---|
-| Biểu mẫu không chạy trên thiết bị cũ | 2 | 2 | 4 | Kiểm thử đa thiết bị, có quầy hỗ trợ |
-| Một người được cấp hai chỗ | 2 | 2 | 4 | Giao dịch dữ liệu, kiểm tra gửi trùng |
-| Nhân viên xem dữ liệu ngoài nhiệm vụ | 2 | 3 | 6 | Phân quyền, giám sát truy cập, đào tạo |
-| Dịch vụ ngừng khi mở đăng ký | 2 | 3 | 6 | Thử tải, dự phòng, quy trình tiếp nhận tạm |
+| Form fails on older devices | 2 | 2 | 4 | Cross-device testing, support desk available |
+| One person assigned two seats | 2 | 2 | 4 | Database transactions, duplicate submission checks |
+| Staff view data outside their duties | 2 | 3 | 6 | Role-based access, access monitoring, training |
+| Service outage when registration opens | 2 | 3 | 6 | Load testing, redundancy, temporary intake procedure |
 
-Các điểm trong bảng **chỉ minh họa**, không phải ước lượng rủi ro thật của một tổ chức. Khi triển khai thực tế, cần dựa trên dữ liệu sự cố, môi trường vận hành và hậu quả cụ thể.
+Table scores are **illustrative only**, not actual risk estimates for an organization. In real deployments, assessments must rely on incident data, operating environment, and specific consequences.
 
-### Bước 5 — Chọn kiểm soát, người phụ trách và tiêu chí chấp nhận
+### Step 5 — Select Controls, Owners, and Acceptance Criteria
 
-Với mỗi rủi ro quan trọng, xác định cách phòng ngừa, cách phát hiện, phương án phục hồi, người có quyền quyết định và dấu hiệu cho thấy biện pháp hoạt động. Các tình huống tác động mạnh đến quyền lợi hoặc an toàn có thể cần sự tham gia của chuyên gia lĩnh vực, pháp lý, bảo mật và đại diện người dùng.
+For each significant risk, specify prevention methods, detection mechanisms, recovery plans, the decision owner, and signs showing the control works. Situations heavily affecting rights or safety may require input from domain experts, legal counsel, security specialists, and user representatives.
 
-### Bước 6 — Kiểm thử, triển khai có giám sát và cải tiến
+### Step 6 — Test, Deploy with Monitoring, and Iterate
 
-Kiểm tra trường hợp thông thường, trường hợp biên, mạng chậm, mất kết nối, dữ liệu sai, truy cập trái phép và nhu cầu đột biến. Sau khi chạy thật, theo dõi chỉ số, tiếp nhận khiếu nại, phân tích sự cố và cập nhật thiết kế. Cần có cơ chế tạm dừng hoặc quay lại quy trình an toàn khi rủi ro vượt ngưỡng chấp nhận.
+Test normal cases, edge cases, slow networks, disconnections, malformed data, unauthorized access, and traffic spikes. After launch, monitor metrics, handle complaints, analyze incidents, and update designs. Have a mechanism to pause or revert to safe processes if risk exceeds acceptable thresholds.
 
-## 9. Trách nhiệm của người làm nghề máy tính
+## 9. Responsibilities of Computing Professionals
 
-Trách nhiệm không thuộc riêng lập trình viên hay nhóm bảo mật. Nó được phân chia trong toàn bộ vòng đời sản phẩm:
+Responsibility does not belong solely to programmers or security teams. It is shared across the entire product lifecycle:
 
-| Vai trò | Trách nhiệm nổi bật |
+| Role | Key Responsibilities |
 |---|---|
-| Người xác định yêu cầu, chủ sản phẩm | Làm rõ mục tiêu, người bị ảnh hưởng và tiêu chí thành công ngoài chỉ số kinh doanh |
-| Người thiết kế trải nghiệm | Bảo đảm thông tin dễ hiểu, khả năng tiếp cận, quyền lựa chọn và đường xử lý ngoại lệ |
-| Lập trình viên, kiến trúc sư | Chọn cấu trúc dữ liệu và thuật toán đúng, xử lý lỗi, giảm thiểu dữ liệu, triển khai kiểm soát bảo mật |
-| Người kiểm thử, đánh giá chất lượng | Kiểm tra trường hợp biên, sai lệch kết quả, độ tin cậy và khả năng sử dụng |
-| Người vận hành, quản trị dữ liệu | Theo dõi, phân quyền, sao lưu, phản ứng sự cố, thực hiện thời hạn lưu dữ liệu |
-| Người quản lý, đơn vị triển khai | Phân bổ nguồn lực, xây dựng quy trình giải trình, đào tạo, quyết định rủi ro được chấp nhận |
+| Requirements owner, product owner | Clarify goals, affected people, and success criteria beyond business metrics |
+| Experience designer | Ensure comprehensible information, accessibility, user choice, and exception-handling paths |
+| Programmer, architect | Choose sound data structures and algorithms, handle errors, minimize data, implement security controls |
+| Tester, quality assurance | Verify edge cases, output discrepancies, reliability, and usability |
+| Operator, data administrator | Monitor systems, manage access rights, back up data, respond to incidents, enforce retention limits |
+| Manager, deploying organization | Allocate resources, establish accountability processes, train staff, decide acceptable risk |
 
-Các nguyên tắc hành nghề có thể thực hiện ngay:
+Practical principles that can be applied immediately:
 
-1. **Nói rõ giới hạn:** Không tuyên bố thuật toán “khách quan tuyệt đối” hoặc phần mềm “an toàn tuyệt đối”.
-2. **Ưu tiên phòng tránh thiệt hại có thể dự đoán:** Đặc biệt khi ảnh hưởng đến sức khỏe, sinh kế, học tập, tài chính hoặc quyền lợi cơ bản.
-3. **Bảo vệ dữ liệu theo mục đích:** Chỉ thu thập, truy cập, sử dụng và lưu giữ khi cần thiết và phù hợp quy định áp dụng.
-4. **Cho phép kiểm tra và sửa sai:** Ghi nhận phiên bản quy tắc, quyết định quan trọng và cơ chế yêu cầu hỗ trợ.
-5. **Tôn trọng người dùng khác biệt:** Thử nghiệm với hoàn cảnh, thiết bị và nhu cầu tiếp cận đa dạng.
-6. **Báo cáo sự cố trung thực:** Có quy trình nâng cấp mức độ xử lý và thông tin phù hợp cho người chịu ảnh hưởng.
-7. **Học và cập nhật liên tục:** Hạ tầng, nguy cơ bảo mật, thực tiễn xã hội và yêu cầu pháp lý thay đổi theo thời gian.
+1. **State limitations clearly:** Never claim an algorithm is "completely objective" or software is "completely secure."
+2. **Prioritize preventing foreseeable harm:** Especially when affecting health, livelihoods, education, finances, or fundamental rights.
+3. **Protect data by purpose:** Collect, access, use, and retain only when necessary and aligned with applicable rules.
+4. **Enable inspection and error correction:** Record rule versions, critical decisions, and support request mechanisms.
+5. **Respect diverse users:** Test across varied circumstances, devices, and accessibility needs.
+6. **Report incidents honestly:** Maintain escalation paths and notify affected individuals appropriately.
+7. **Learn and update continuously:** Infrastructure, security threats, social practices, and legal requirements evolve over time.
 
-**Giới hạn của vai trò kỹ thuật:** Người phát triển có trách nhiệm nêu rủi ro và đề xuất kiểm soát nhưng không nên tự ý quyết định mọi câu hỏi về phân bổ quyền lợi xã hội. Những câu hỏi này cần có người chịu trách nhiệm tổ chức, chuyên gia lĩnh vực và cơ chế tham vấn phù hợp. Tuân thủ pháp luật là yêu cầu nền tảng; đánh giá trách nhiệm nghề nghiệp còn xem xét các tác động thực tế mà một danh sách yêu cầu kỹ thuật có thể chưa bao quát.
+**Limits of technical roles:** Developers are responsible for surfacing risks and proposing controls, but should not unilaterally decide every question about distributing social benefits. Those questions require organizational owners, domain experts, and appropriate consultation mechanisms. Legal compliance is a baseline requirement; professional responsibility assessment also examines real-world impacts that a technical checklist might not yet cover.
 
-## 10. Bài tập tự kiểm tra và vận dụng
+## 10. Self-Check and Practice Exercises
 
-**Bài tập 1 — Phân biệt hiệu quả và công bằng.** Một hệ thống xếp hồ sơ theo thời gian nhận đã giảm thời gian xử lý từ hai ngày còn vài phút. Hãy nêu một lợi ích, một rủi ro đối với người dùng ít có khả năng truy cập mạng và một phép đo giúp phát hiện rủi ro ấy.
+**Exercise 1 — Distinguishing Efficiency and Fairness.** A system sorting applications by receipt time reduced processing time from two days to a few minutes. State one benefit, one risk for users with limited Internet access, and one metric to detect that risk.
 
-*Gợi ý:* Lợi ích là giảm thời gian chờ. Rủi ro là một nhóm người nộp hồ sơ muộn do hạn chế kết nối. Có thể đo tỷ lệ hoàn tất, số lần thất bại, thời gian nộp và phân bố kết quả giữa các kênh tiếp nhận, đồng thời bảo vệ dữ liệu phục vụ phân tích.
+*Hint:* The benefit is shorter wait time. The risk is that a group submits late due to connectivity limits. One can measure completion rates, failure counts, submission timestamps, and outcome distributions across intake channels while protecting analysis data.
 
-**Bài tập 2 — Dòng đời dữ liệu.** Ứng dụng học tập lưu tên, email, tiến độ học, từng lần nhấp chuột và nhật ký địa chỉ IP. Hãy xác định dữ liệu cần thiết cho chức năng “xem bài đã học” và đặt ít nhất ba câu hỏi về phần dữ liệu còn lại.
+**Exercise 2 — Data Lifecycle.** A learning app stores name, email, study progress, every click, and IP address logs. Identify the data needed for the "view completed lessons" feature and pose at least three questions about the remaining data.
 
-*Gợi ý:* Tiến độ học gắn với tài khoản hoặc mã định danh phù hợp thường trực tiếp hỗ trợ chức năng; những trường khác cần đánh giá theo mục đích xác thực, liên hệ, bảo mật và hỗ trợ. Hỏi về mục đích, thời hạn lưu, quyền truy cập, khả năng xóa và việc có cách đạt mục đích với ít dữ liệu hơn.
+*Hint:* Learning progress tied to an account or appropriate identifier directly supports the feature; other fields must be evaluated against authentication, contact, security, and support purposes. Ask about purpose, retention period, access rights, deletion capability, and whether the goal can be achieved with less data.
 
-**Bài tập 3 — Sự cố vận hành.** Hệ thống đăng ký lớp học ngừng hoạt động đúng giờ mở đăng ký. Nhóm kỹ thuật có thể phục hồi sau 30 phút, nhưng hồ sơ gửi trước khi lỗi chưa rõ có được ghi nhận. Bạn sẽ làm gì trước khi mở lại?
+**Exercise 3 — Operational Incident.** A class registration system goes down right at opening time. The technical team can restore it after 30 minutes, but it is unclear whether submissions sent before the crash were recorded. What should you do before reopening?
 
-*Gợi ý:* Xác minh dữ liệu và giao dịch chưa hoàn tất, ngăn cấp chỗ trùng, công bố cách xử lý minh bạch, xác định kênh tạm thời và kiểm tra tải; không tự suy luận rằng mọi người đều có điều kiện đăng ký lại.
+*Hint:* Verify data and incomplete transactions, prevent duplicate seat allocations, communicate the resolution transparently, establish a temporary channel, and run load checks; do not assume everyone can simply re-register.
 
-**Bài tập 4 — Phản biện chỉ số.** Một nhóm đề xuất đánh giá nền tảng học tập chỉ bằng số phút người học ở lại ứng dụng. Hãy nêu hai lý do khiến chỉ số này thiếu đầy đủ và đề xuất hai chỉ số bổ sung.
+**Exercise 4 — Critiquing Metrics.** A team proposes evaluating a learning platform solely by minutes spent inside the app. Give two reasons why this metric is incomplete and propose two complementary metrics.
 
-*Gợi ý:* Thời gian dài có thể do khó sử dụng hoặc bị phân tâm; học ngoại tuyến không được ghi nhận. Có thể kết hợp mức hoàn thành mục tiêu học tập, kết quả bài đánh giá phù hợp, tỷ lệ lỗi và phản hồi của người học.
+*Hint:* Long durations may stem from poor usability or distraction; offline study goes unrecorded. Combine learning-goal completion, appropriate assessment results, error rates, and learner feedback.
 
-**Bài tập 5 — Thảo luận đánh đổi.** Nếu chỉ có ngân sách cải tiến một phần của hệ thống đăng ký cộng đồng, nên ưu tiên: thêm hiệu ứng giao diện, thử tải vào giờ cao điểm, hay hỗ trợ người dùng bàn phím? Hãy đưa ra lựa chọn có điều kiện, nêu dữ liệu cần thu thập và người cần tham vấn.
+**Exercise 5 — Trade-off Discussion.** With budget to improve only one part of the community registration system, should you prioritize: adding UI animations, load testing for peak hours, or supporting keyboard users? Make a conditional choice, listing data to collect and stakeholders to consult.
 
-*Gợi ý:* Không có đáp án chung cho mọi hệ thống. Quyết định cần xét mức hậu quả, tần suất lỗi, nhóm chịu ảnh hưởng, khả năng khắc phục và các yêu cầu tiếp cận bắt buộc. Với dịch vụ thiết yếu, việc tránh gián đoạn và bảo đảm tiếp cận thường phải được xem xét trước các cải tiến thuần thẩm mỹ.
+*Hint:* No single answer fits every system. Decisions must weigh consequence severity, error frequency, affected groups, remediation options, and mandatory accessibility requirements. For essential services, preventing outages and ensuring accessibility generally come before purely aesthetic enhancements.
 
-## 11. Thuật ngữ cần nhớ
+## 11. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa trong bài |
+| Term | Meaning in This Lesson |
 |---|---|
-| Tác động xã hội | Hệ quả của hệ thống đối với cơ hội, hành vi, quyền lợi và điều kiện sống của con người |
-| Bên liên quan (stakeholder) | Cá nhân hoặc nhóm nhận lợi ích, chịu chi phí hoặc có trách nhiệm với hệ thống |
-| Quyền riêng tư (privacy) | Khả năng kiểm soát thích hợp đối với việc thu thập, sử dụng và tiết lộ thông tin về cá nhân |
-| Công bằng (fairness) | Cách đánh giá sự phân bổ cơ hội, lợi ích và thiệt hại dựa trên ngữ cảnh và mục tiêu được xác định |
-| Khả năng tiếp cận (accessibility) | Khả năng sử dụng dịch vụ của người có nhu cầu, năng lực và công nghệ hỗ trợ khác nhau |
-| Trách nhiệm giải trình (accountability) | Khả năng xác định ai chịu trách nhiệm, giải thích quyết định và khắc phục hậu quả |
-| Vòng phản hồi (feedback loop) | Đầu ra của hệ thống ảnh hưởng đến dữ liệu hoặc hành vi làm đầu vào trong tương lai |
-| Giảm thiểu dữ liệu (data minimization) | Giới hạn dữ liệu thu thập và sử dụng ở mức cần thiết cho mục đích đã xác định |
+| Social impact | Consequences of a system on people's opportunities, behaviors, rights, and living conditions |
+| Stakeholder | Individual or group receiving benefits, bearing costs, or holding responsibility for a system |
+| Privacy | Appropriate control over how information about an individual is collected, used, and disclosed |
+| Fairness | Evaluating how opportunities, benefits, and harms are distributed based on defined context and goals |
+| Accessibility | Ability of people with diverse needs, abilities, and assistive technologies to use a service |
+| Accountability | Ability to identify who is responsible, explain decisions, and remedy consequences |
+| Feedback loop | System outputs influencing data or behavior that become future inputs |
+| Data minimization | Limiting collected and used data to what is necessary for a defined purpose |
 
-## Kết luận
+## Conclusion
 
-Máy tính mang lại tốc độ, quy mô, khả năng kết nối và những dịch vụ trước đây khó thực hiện. Nhưng cùng một cơ chế có thể mở rộng cơ hội hoặc khuếch đại sai sót, thiên lệch và sự loại trừ. Tư duy trách nhiệm nghề nghiệp bắt đầu từ việc nhìn hệ thống như **một phần của đời sống con người**, hiểu mối liên hệ giữa dữ liệu, thuật toán, hạ tầng và quy trình, rồi kiểm chứng tác động ở cấp cá nhân, tổ chức và xã hội trong suốt vòng đời sử dụng.
+Computers bring speed, scale, connectivity, and services that were previously difficult to deliver. Yet the same mechanisms can expand opportunity or amplify errors, bias, and exclusion. Responsible professional thinking begins by viewing systems as **part of human life**, understanding the links among data, algorithms, infrastructure, and processes, and verifying impacts at individual, organizational, and societal levels throughout the entire usage lifecycle.

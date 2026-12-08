@@ -1,357 +1,357 @@
-# Miền giá trị, mở rộng dấu, cắt bớt bit và tràn số nguyên
+# Value Ranges, Sign Extension, Bit Truncation, and Integer Overflow
 
-## 1. Độ rộng bit quyết định miền giá trị
+## 1. Bit Width Determines Value Range
 
-Máy tính lưu số nguyên bằng một số lượng bit hữu hạn. Một giá trị có thể được biểu diễn bằng 8, 16, 32, 64 bit hoặc độ rộng khác tùy kiểu dữ liệu và kiến trúc. Khi độ rộng cố định là \(n\) bit, chỉ có \(2^n\) mẫu bit khác nhau. Vì vậy, kiểu số nguyên luôn có một miền giá trị hữu hạn.
+Computers store integers using a finite number of bits. A value can be represented using 8, 16, 32, 64 bits, or another width depending on the data type and architecture. When the width is fixed at \(n\) bits, there are only \(2^n\) distinct bit patterns. Therefore, integer types always have a finite value range.
 
-Hai cách diễn giải phổ biến là:
+The two common interpretations are:
 
-- **Số nguyên không dấu (unsigned):** mọi mẫu bit biểu diễn một giá trị không âm.
-- **Số nguyên có dấu (signed):** một số bit được diễn giải để biểu diễn cả giá trị âm và dương; cách phổ biến trên CPU hiện đại là bù hai (two's complement).
+- **Unsigned integer:** every bit pattern represents a non-negative value.
+- **Signed integer:** bits are interpreted to represent both negative and positive values; the common method on modern CPUs is two's complement.
 
-Các phép chuyển đổi giữa kiểu có độ rộng khác nhau có thể cần thêm bit, bỏ bớt bit hoặc diễn giải lại cùng một mẫu bit. Nếu không hiểu chính xác quy tắc, chương trình có thể tạo ra giá trị khác dự kiến, so sánh sai, tính toán sai hoặc cấp phát bộ nhớ với kích thước không an toàn.
+Conversions between types of different widths may require adding bits, discarding bits, or reinterpreting the same bit pattern. Without an accurate grasp of the rules, a program can produce unexpected values, compare incorrectly, compute inaccurately, or allocate memory with unsafe sizes.
 
-Bài học này tập trung vào bốn khái niệm có liên quan:
+This lesson focuses on four related concepts:
 
-- **Miền giá trị:** các giá trị có thể biểu diễn với một độ rộng bit và cách diễn giải nhất định.
-- **Mở rộng dấu (sign extension):** tăng độ rộng số có dấu bằng cách lặp lại bit dấu.
-- **Cắt bớt bit (truncation):** giảm độ rộng bằng cách giữ lại các bit thấp.
-- **Tràn số nguyên (integer overflow):** kết quả toán học nằm ngoài miền mà kiểu đích có thể biểu diễn.
+- **Value range:** the values representable for a given bit width and interpretation.
+- **Sign extension:** increasing the width of a signed number by replicating the sign bit.
+- **Bit truncation:** reducing width by keeping only the lower bits.
+- **Integer overflow:** a mathematical result falling outside the range representable by the target type.
 
-## 2. Miền giá trị của số nguyên không dấu
+## 2. Value Range of Unsigned Integers
 
-Với số nguyên không dấu \(n\) bit, tất cả bit đều đóng góp vào giá trị theo trọng số nhị phân:
+For an \(n\)-bit unsigned integer, every bit contributes to the value by binary positional weight:
 
 \[
 x = \sum_{i=0}^{n-1} b_i 2^i
 \]
 
-Mỗi bit \(b_i\) nhận giá trị 0 hoặc 1. Giá trị nhỏ nhất xuất hiện khi tất cả bit bằng 0; giá trị lớn nhất xuất hiện khi tất cả bit bằng 1.
+Each bit \(b_i\) takes the value 0 or 1. The minimum value occurs when all bits are 0; the maximum value occurs when all bits are 1.
 
 \[
 0 \leq x \leq 2^n - 1
 \]
 
-Ví dụ:
+Examples:
 
-| Độ rộng | Giá trị nhỏ nhất | Giá trị lớn nhất |
+| Width | Minimum value | Maximum value |
 |---:|---:|---:|
-| 8 bit | 0 | 255 |
-| 16 bit | 0 | 65.535 |
-| 32 bit | 0 | 4.294.967.295 |
-| 64 bit | 0 | 18.446.744.073.709.551.615 |
+| 8 bits | 0 | 255 |
+| 16 bits | 0 | 65,535 |
+| 32 bits | 0 | 4,294,967,295 |
+| 64 bits | 0 | 18,446,744,073,709,551,615 |
 
-Với 8 bit:
+With 8 bits:
 
 \[
 11111111_2 = 128+64+32+16+8+4+2+1 = 255
 \]
 
-Không có mẫu bit nào khác để biểu diễn 256 trong 8 bit không dấu. Nếu phép toán cần kết quả lớn hơn 255, chương trình phải dùng kiểu rộng hơn, phát hiện tràn hoặc chủ động áp dụng quy tắc modulo/saturation theo yêu cầu.
+There is no other bit pattern to represent 256 in 8-bit unsigned. If an operation requires a result larger than 255, the program must use a wider type, detect overflow, or intentionally apply modulo/saturation rules as required.
 
-## 3. Miền giá trị của số nguyên có dấu bù hai
+## 3. Value Range of Signed Two's Complement Integers
 
-### 3.1. Cách diễn giải bù hai
+### 3.1. Two's Complement Interpretation
 
-Với số nguyên có dấu \(n\) bit theo bù hai, bit cao nhất là bit dấu. Nếu bit cao nhất bằng 0, giá trị không âm; nếu bằng 1, giá trị âm. Công thức diễn giải một mẫu bit là:
+For an \(n\)-bit signed integer in two's complement, the highest bit is the sign bit. If the highest bit is 0, the value is non-negative; if 1, the value is negative. The interpretation formula for a bit pattern is:
 
 \[
 x = -b_{n-1}2^{n-1} + \sum_{i=0}^{n-2} b_i2^i
 \]
 
-Miền giá trị:
+Value range:
 
 \[
 -2^{n-1} \leq x \leq 2^{n-1}-1
 \]
 
-Ví dụ:
+Examples:
 
-| Độ rộng | Giá trị nhỏ nhất | Giá trị lớn nhất |
+| Width | Minimum value | Maximum value |
 |---:|---:|---:|
-| 8 bit | -128 | 127 |
-| 16 bit | -32.768 | 32.767 |
-| 32 bit | -2.147.483.648 | 2.147.483.647 |
-| 64 bit | -9.223.372.036.854.775.808 | 9.223.372.036.854.775.807 |
+| 8 bits | -128 | 127 |
+| 16 bits | -32,768 | 32,767 |
+| 32 bits | -2,147,483,648 | 2,147,483,647 |
+| 64 bits | -9,223,372,036,854,775,808 | 9,223,372,036,854,775,807 |
 
-### 3.2. Vì sao miền âm có thêm một giá trị?
+### 3.2. Why Does the Negative Range Have One Extra Value?
 
-Với \(n\) bit, có \(2^n\) mẫu bit. Bù hai phân chia các mẫu thành \(2^{n-1}\) giá trị âm và \(2^{n-1}\) giá trị không âm. Vì số 0 nằm trong nhóm không âm, miền âm có độ lớn lớn hơn miền dương một đơn vị.
+With \(n\) bits, there are \(2^n\) bit patterns. Two's complement partitions the patterns into \(2^{n-1}\) negative values and \(2^{n-1}\) non-negative values. Because 0 belongs to the non-negative group, the negative range extends one unit further in magnitude than the positive range.
 
-Với 8 bit:
+With 8 bits:
 
-- Giá trị không âm: 0 đến 127.
-- Giá trị âm: -128 đến -1.
+- Non-negative values: 0 to 127.
+- Negative values: -128 to -1.
 
-Do đó, trị tuyệt đối của giá trị âm nhỏ nhất không thể biểu diễn bằng cùng kiểu có dấu 8 bit:
+Consequently, the absolute value of the smallest negative number cannot be represented in the same 8-bit signed type:
 
 \[
 |-128| = 128 > 127
 \]
 
-Đây là nguồn gây lỗi phổ biến khi chương trình lấy trị tuyệt đối của số nguyên có dấu nhỏ nhất hoặc cố gắng đổi dấu nó trong cùng độ rộng.
+This is a common source of bugs when programs take the absolute value of the minimum signed integer or attempt to negate it within the same width.
 
-### 3.3. Cùng bit nhưng khác giá trị
+### 3.3. Same Bits, Different Values
 
-Mẫu bit `11111111` có thể được diễn giải như sau:
+The bit pattern `11111111` can be interpreted as:
 
-- Unsigned 8-bit: 255.
-- Signed two's complement 8-bit: -1.
+- 8-bit unsigned: 255.
+- 8-bit signed two's complement: -1.
 
-Các bit không thay đổi; chỉ cách diễn giải thay đổi. Vì vậy, khi đọc dữ liệu nhị phân từ tệp, mạng hoặc thanh ghi thiết bị, chương trình phải biết kiểu dữ liệu, độ rộng và quy ước biểu diễn.
+The bits do not change; only the interpretation changes. Therefore, when reading binary data from files, networks, or device registers, the program must know the data type, width, and representation convention.
 
-## 4. Mở rộng dấu và mở rộng không dấu
+## 4. Sign Extension and Zero Extension
 
-Khi đưa một số có độ rộng nhỏ vào phép toán hoặc thanh ghi rộng hơn, CPU hay compiler cần mở rộng mẫu bit. Cách mở rộng phụ thuộc cách diễn giải số.
+When bringing a narrower number into a wider operation or register, the CPU or compiler must extend the bit pattern. The extension method depends on how the number is interpreted.
 
-### 4.1. Zero extension
+### 4.1. Zero Extension
 
-**Zero extension** tăng độ rộng bằng cách thêm các bit 0 vào bên trái. Cách này bảo toàn giá trị của số nguyên không dấu.
+**Zero extension** increases width by adding 0 bits on the left. This preserves the value of unsigned integers.
 
-Ví dụ mở rộng 8 bit thành 16 bit:
+Example extending 8 bits to 16 bits:
 
 \[
 11111011_2 \quad \longrightarrow \quad 0000000011111011_2
 \]
 
-Nếu diễn giải ban đầu là unsigned:
+If originally interpreted as unsigned:
 
 \[
 11111011_2 = 251
 \]
 
-Sau zero extension, giá trị vẫn là 251.
+After zero extension, the value remains 251.
 
-### 4.2. Sign extension
+### 4.2. Sign Extension
 
-**Sign extension** tăng độ rộng bằng cách sao chép bit dấu của số có dấu vào các vị trí mới ở bên trái. Nếu bit dấu là 0, các bit thêm vào là 0; nếu bit dấu là 1, các bit thêm vào là 1.
+**Sign extension** increases width by copying the sign bit of a signed number into the newly added positions on the left. If the sign bit is 0, the added bits are 0; if the sign bit is 1, the added bits are 1.
 
-Ví dụ số -5 ở dạng bù hai 8 bit:
+Example of -5 in 8-bit two's complement:
 
 \[
 -5 = 11111011_2
 \]
 
-Mở rộng thành 16 bit:
+Extending to 16 bits:
 
 \[
 11111011_2 \quad \longrightarrow \quad 1111111111111011_2
 \]
 
-Mẫu bit 16 bit mới vẫn biểu diễn -5. Các bit 1 được thêm vào giữ nguyên giá trị số âm khi độ rộng tăng.
+The new 16-bit pattern still represents -5. The added 1 bits preserve the negative value as width increases.
 
-### 4.3. So sánh hai cách mở rộng
+### 4.3. Comparing the Two Extension Methods
 
-Cùng mẫu bit 8 bit `11111011`:
+Same 8-bit pattern `11111011`:
 
-| Cách diễn giải ban đầu | Phép mở rộng | Mẫu 16 bit | Giá trị sau mở rộng |
+| Original interpretation | Extension | 16-bit pattern | Value after extension |
 |---|---|---|---:|
 | Unsigned 251 | Zero extension | `0000000011111011` | 251 |
 | Signed -5 | Sign extension | `1111111111111011` | -5 |
 
-Nếu lấy một số âm rồi zero-extend, kết quả sẽ khác:
+If you take a negative number and zero-extend it, the result changes:
 
 \[
 0000000011111011_2 = 251
 \]
 
-Do đó, dùng sai kiểu mở rộng có thể biến một số âm thành số dương lớn.
+Hence, using the wrong extension type can turn a negative number into a large positive number.
 
-### 4.4. Quy tắc tổng quát
+### 4.4. General Rules
 
-- Mở rộng số nguyên không dấu: thêm bit 0 ở bên trái.
-- Mở rộng số nguyên có dấu bù hai: lặp lại bit dấu.
-- Mở rộng địa chỉ hoặc bitmask: cần theo quy ước kiểu dữ liệu; không mặc định sign extension.
-- Khi chuyển từ kiểu nhỏ sang kiểu lớn trong ngôn ngữ lập trình: quy tắc phụ thuộc kiểu nguồn, kiểu đích và quy tắc chuyển đổi của ngôn ngữ.
+- Extending an unsigned integer: add 0 bits on the left.
+- Extending a signed two's complement integer: replicate the sign bit.
+- Extending addresses or bitmasks: follow the data type convention; do not assume sign extension by default.
+- When converting from a smaller type to a larger type in a programming language: rules depend on the source type, destination type, and language conversion rules.
 
-Trong assembly, một số ISA cung cấp lệnh riêng cho sign extension và zero extension. Ví dụ trên x86 có các dạng lệnh như `MOVSX`/`MOVSXD` để mở rộng có dấu và `MOVZX` để mở rộng không dấu. Tên lệnh cụ thể phụ thuộc kiến trúc.
+In assembly, some ISAs provide dedicated instructions for sign extension and zero extension. For instance, x86 has instruction forms such as `MOVSX`/`MOVSXD` for sign extension and `MOVZX` for zero extension. Exact instruction names depend on the architecture.
 
-## 5. Cắt bớt bit (Truncation)
+## 5. Bit Truncation
 
-### 5.1. Cắt bớt hoạt động thế nào?
+### 5.1. How Does Truncation Work?
 
-Khi chuyển từ kiểu rộng sang kiểu hẹp, các bit cao bị loại bỏ và chỉ giữ lại \(m\) bit thấp nếu kiểu đích có độ rộng \(m\).
+When converting from a wider type to a narrower type, high bits are discarded and only the lowest \(m\) bits are kept if the target type has width \(m\).
 
-Ví dụ cắt từ 16 bit xuống 8 bit:
+Example truncating from 16 bits down to 8 bits:
 
 \[
 0000000100101100_2 \quad \longrightarrow \quad 00101100_2
 \]
 
-Giá trị ban đầu là 300; mẫu 8 bit còn lại là 44. Phần bit bị bỏ chứa thông tin cần thiết để phân biệt 300 với 44.
+The original value is 300; the remaining 8-bit pattern is 44. The discarded high bits contained the information needed to distinguish 300 from 44.
 
-Với số nguyên không dấu, giữ lại \(m\) bit thấp tương đương lấy phần dư theo modulo \(2^m\):
+For unsigned integers, keeping the lowest \(m\) bits is equivalent to taking the remainder modulo \(2^m\):
 
 \[
 x_{\text{truncated}} = x \bmod 2^m
 \]
 
-Do đó, truncation chỉ bảo toàn giá trị nếu giá trị ban đầu nằm trong miền của kiểu đích.
+Therefore, truncation preserves the value only if the original value lies within the range of the target type.
 
-### 5.2. Cắt bớt số có dấu
+### 5.2. Truncating Signed Numbers
 
-Cắt bớt số có dấu cũng giữ các bit thấp, nhưng cách diễn giải mẫu bit sau đó vẫn theo kiểu đích. Giá trị có thể đổi dấu hoặc đổi độ lớn.
+Truncating a signed number also keeps the low bits, while the resulting pattern is interpreted according to the target type. The value can change sign or magnitude.
 
-Ví dụ, số -130 ở dạng bù hai 16 bit:
+For example, -130 in 16-bit two's complement:
 
 \[
 -130 = 1111111101111110_2
 \]
 
-Cắt xuống 8 bit:
+Truncating to 8 bits:
 
 \[
 01111110_2 = 126
 \]
 
-Ví dụ này cho thấy việc cắt bớt có thể thay đổi cả độ lớn và dấu của giá trị. Đây là mô hình cắt bit ở mức biểu diễn; khi chuyển kiểu trong ngôn ngữ lập trình, cần tuân theo quy tắc chuyển đổi của ngôn ngữ. Một trường hợp khác:
+This example shows that truncation can change both the magnitude and the sign of a value. This is bit truncation at the representation level; when casting in a programming language, follow the language's conversion rules. Another case:
 
 \[
 -129 \; (16\text{-bit}) \longrightarrow 01111111_2 = 127 \; (8\text{-bit})
 \]
 
-Cả hai kết quả đều không còn biểu diễn giá trị ban đầu.
+Neither result represents the original value anymore.
 
-### 5.3. Khi nào truncation bảo toàn giá trị?
+### 5.3. When Does Truncation Preserve the Value?
 
-Đối với kiểu đích không dấu \(m\) bit, giá trị được bảo toàn nếu:
+For an \(m\)-bit unsigned destination type, the value is preserved if:
 
 \[
 0 \leq x \leq 2^m - 1
 \]
 
-Đối với kiểu đích có dấu bù hai \(m\) bit, giá trị được bảo toàn nếu:
+For an \(m\)-bit signed two's complement destination type, the value is preserved if:
 
 \[
 -2^{m-1} \leq x \leq 2^{m-1}-1
 \]
 
-Trước khi thu hẹp kiểu, nên kiểm tra giá trị nằm trong miền đích. Nếu không, cần quy định rõ ứng dụng muốn báo lỗi, bão hòa, wrap modulo hay dùng kiểu rộng hơn.
+Before narrowing a type, check that the value lies within the target range. Otherwise, clearly define whether the application should report an error, saturate, wrap modulo, or use a wider type.
 
-### 5.4. Truncation không giống làm tròn
+### 5.4. Truncation Is Not Rounding
 
-Truncation ở đây là loại bỏ các bit cao khi giảm độ rộng số nguyên. Nó không phải phép làm tròn số thực. Khi chuyển số thực sang số nguyên, ngôn ngữ có quy tắc riêng về phần thập phân, miền giá trị và trường hợp không biểu diễn được.
+Truncation here means discarding high bits when reducing integer bit width. It is not floating-point rounding. When converting floating-point numbers to integers, languages have separate rules for fractional parts, ranges, and unrepresentable cases.
 
-## 6. Tràn số nguyên (Integer Overflow)
+## 6. Integer Overflow
 
-### 6.1. Tràn là gì?
+### 6.1. What Is Overflow?
 
-Tràn xảy ra khi kết quả toán học nằm ngoài miền giá trị mà kiểu đích có thể biểu diễn. Với phép toán số nguyên độ rộng cố định, phần cứng vẫn tạo ra một mẫu bit có độ rộng xác định; mẫu đó có thể không còn biểu diễn kết quả toán học dự định.
+Overflow occurs when a mathematical result lies outside the range that the target type can represent. With fixed-width integer operations, hardware still produces a bit pattern of fixed width; that pattern may no longer represent the intended mathematical result.
 
-Ví dụ với unsigned 8 bit:
+8-bit unsigned example:
 
 \[
 250 + 10 = 260
 \]
 
-Nhưng miền unsigned 8 bit chỉ từ 0 đến 255. Nếu kết quả được giữ lại trong 8 bit theo modulo:
+However, the 8-bit unsigned range is only 0 to 255. If the result is kept in 8 bits modulo 256:
 
 \[
 260 \bmod 256 = 4
 \]
 
-Mẫu bit kết quả là `00000100`, tức 4. Đây là wraparound.
+The resulting bit pattern is `00000100`, which is 4. This is wraparound.
 
-### 6.2. Tràn số có dấu
+### 6.2. Signed Overflow
 
-Với signed 8 bit bù hai, miền giá trị là -128 đến 127. Phép cộng:
+With 8-bit signed two's complement, the range is -128 to 127. The addition:
 
 \[
 127 + 1 = 128
 \]
 
-không thể biểu diễn trong signed 8 bit. Phần cứng tạo mẫu bit `10000000`; nếu diễn giải mẫu đó theo bù hai 8 bit, giá trị là -128. Đây là dấu hiệu signed overflow ở mức phép toán phần cứng.
+cannot be represented in 8-bit signed. Hardware produces the bit pattern `10000000`; interpreted in 8-bit two's complement, the value is -128. This signals signed overflow at the hardware operation level.
 
-Một ví dụ khác:
+Another example:
 
 \[
 -128 - 1 = -129
 \]
 
-Kết quả toán học nhỏ hơn giá trị nhỏ nhất -128. Nếu chỉ giữ 8 bit, mẫu kết quả sẽ quay về một giá trị khác trong miền biểu diễn.
+The mathematical result is smaller than the minimum value -128. If only 8 bits are kept, the resulting pattern wraps to another value within the representable range.
 
-Điểm quan trọng: hành vi của phép toán trong ngôn ngữ lập trình không nhất thiết giống cách mô tả bit-level của phần cứng. Ví dụ, signed overflow trong C là hành vi không xác định (undefined behavior); compiler được phép giả định chương trình không thực hiện phép tràn có dấu hợp lệ. Vì vậy không được dựa vào wraparound signed trong C chỉ vì CPU tạo ra một mẫu bit cụ thể.
+Key point: the behavior of an operation in a programming language does not necessarily match the bit-level description of hardware. For example, signed overflow in C is undefined behavior; the compiler is permitted to assume the program never performs an invalid signed overflow. Therefore, you must not rely on signed wraparound in C just because the CPU produces a specific bit pattern.
 
-## 7. Phân biệt Carry và Signed Overflow
+## 7. Distinguishing Carry and Signed Overflow
 
-Hai khái niệm này thường bị nhầm:
+These two concepts are frequently confused:
 
-- **Carry-out:** bit nhớ thoát ra khỏi bit cao nhất khi cộng theo phép toán nhị phân không dấu.
-- **Signed overflow:** kết quả phép toán có dấu nằm ngoài miền biểu diễn của kiểu có dấu.
+- **Carry-out:** the carry bit exiting the highest bit when adding in unsigned binary arithmetic.
+- **Signed overflow:** a signed operation's result falling outside the representable range of the signed type.
 
-### 7.1. Ví dụ unsigned có carry
+### 7.1. Unsigned Example with Carry
 
-Cộng 8 bit:
+8-bit addition:
 
 \[
 11111111_2 + 00000001_2 = 1\,00000000_2
 \]
 
-Kết quả đầy đủ cần 9 bit. Nếu chỉ giữ 8 bit, kết quả là `00000000` và carry-out bằng 1. Với unsigned, đây là dấu hiệu tổng vượt quá 255.
+The full result needs 9 bits. Keeping only 8 bits gives `00000000` with carry-out equal to 1. For unsigned, this signals that the sum exceeded 255.
 
-### 7.2. Ví dụ signed overflow không cần carry-out
+### 7.2. Signed Overflow Without Carry-Out
 
-Cộng signed 8 bit:
+8-bit signed addition:
 
 \[
 01111111_2 + 00000001_2 = 10000000_2
 \]
 
-Carry-out cuối cùng bằng 0, nhưng phép toán +127 + 1 vượt miền signed 8 bit. Vì vậy có signed overflow.
+The final carry-out is 0, yet +127 + 1 exceeds the 8-bit signed range. Thus signed overflow occurs.
 
-### 7.3. Quy tắc nhận biết signed overflow khi cộng
+### 7.3. Rule for Detecting Signed Overflow in Addition
 
-Với phép cộng bù hai, signed overflow xảy ra khi hai toán hạng có cùng dấu nhưng kết quả có dấu khác:
+In two's complement addition, signed overflow occurs when both operands have the same sign, yet the result has the opposite sign:
 
-- Số dương + số dương cho kết quả âm.
-- Số âm + số âm cho kết quả không âm.
+- Positive + positive gives a negative result.
+- Negative + negative gives a non-negative result.
 
-Một công thức phần cứng phổ biến:
+A common hardware formula:
 
 \[
 V = C_{\text{in,MSB}} \oplus C_{\text{out,MSB}}
 \]
 
-Trong đó \(C_{\text{in,MSB}}\) là carry vào bit dấu, còn \(C_{\text{out,MSB}}\) là carry ra khỏi bit dấu.
+where \(C_{\text{in,MSB}}\) is the carry into the sign bit and \(C_{\text{out,MSB}}\) is the carry out of the sign bit.
 
-Carry và overflow có thể cùng xuất hiện hoặc không; ý nghĩa của chúng phụ thuộc cách diễn giải có dấu hay không dấu và cờ trạng thái mà ISA cung cấp.
+Carry and overflow can occur together or independently; their meaning depends on signed vs. unsigned interpretation and the status flags provided by the ISA.
 
-### 7.4. Tràn khi trừ
+### 7.4. Overflow in Subtraction
 
-Với phép trừ, điều kiện overflow có dấu cũng có thể được suy ra từ dấu của hai toán hạng và dấu kết quả. Với \(A-B\), overflow xảy ra khi A và B khác dấu, còn kết quả có dấu khác A.
+For subtraction, the signed overflow condition can also be inferred from the operand signs and the result sign. For \(A-B\), overflow occurs when A and B have opposite signs and the result has a sign different from A.
 
-Cờ carry/borrow sau phép trừ có quy ước khác nhau giữa các ISA. Một số kiến trúc biểu diễn carry như “không mượn” (no borrow), vì vậy phải đọc tài liệu ISA trước khi dùng cờ cho so sánh unsigned.
+Carry/borrow flags after subtraction follow different conventions across ISAs. Some architectures represent carry as "no borrow," so always read the ISA documentation before using flags for unsigned comparisons.
 
-## 8. Tràn ở các phép toán khác
+## 8. Overflow in Other Operations
 
-Tràn không chỉ xảy ra với phép cộng:
+Overflow does not occur only in addition:
 
-- **Nhân:** tích của hai số n bit có thể cần tới 2n bit để giữ toàn bộ kết quả.
-- **Trừ:** phép trừ unsigned có thể cần borrow; phép trừ signed có thể overflow nếu kết quả nằm ngoài miền.
-- **Dịch trái:** các bit cao bị đẩy ra ngoài độ rộng có thể làm thay đổi giá trị; quy tắc của ngôn ngữ đối với dịch số có dấu cần được kiểm tra.
-- **Tăng/giảm:** tăng giá trị lớn nhất hoặc giảm giá trị nhỏ nhất có thể tràn.
-- **Tính kích thước:** phép nhân số phần tử với kích thước mỗi phần tử có thể overflow trước khi cấp phát bộ nhớ.
-- **Chuyển kiểu:** chuyển sang kiểu hẹp hoặc kiểu có dấu khác có thể làm mất thông tin hoặc tạo giá trị không như mong đợi.
+- **Multiplication:** the product of two n-bit numbers can require up to 2n bits to hold the full result.
+- **Subtraction:** unsigned subtraction can require a borrow; signed subtraction can overflow if the result lies outside the range.
+- **Left shift:** high bits pushed beyond the width can change the value; language rules for shifting signed numbers must be checked.
+- **Increment/decrement:** incrementing the maximum value or decrementing the minimum value can overflow.
+- **Size calculation:** multiplying element count by element size can overflow before memory allocation.
+- **Type conversion:** casting to a narrower type or different signedness can lose information or produce unexpected values.
 
-Khi thiết kế thuật toán, cần xem độ rộng của cả toán hạng trung gian, không chỉ kiểu của biến nhận kết quả. Gán kết quả rộng vào biến hẹp sau khi phép toán đã tràn ở kiểu trung gian không thể khôi phục phần thông tin bị mất.
+When designing algorithms, consider the width of intermediate operands as well, not just the type of the variable receiving the final result. Assigning a result to a wide variable after the operation has already overflowed in a narrower intermediate type cannot recover the lost information.
 
-## 9. Quy tắc của ngôn ngữ lập trình
+## 9. Programming Language Rules
 
-Phần cứng có độ rộng thanh ghi và cờ trạng thái, nhưng ngôn ngữ lập trình quyết định phép toán được diễn giải ra sao ở cấp chương trình.
+Hardware has register widths and status flags, while the programming language defines how operations are observed at the program level.
 
-| Ngôn ngữ / kiểu | Hành vi đáng chú ý |
+| Language / Type | Notable behavior |
 |---|---|
-| C unsigned | Phép toán unsigned được thực hiện theo modulo \(2^n\) của kiểu unsigned tương ứng; cần chú ý integer promotions và kiểu của biểu thức trung gian |
-| C signed | Signed overflow trong phép toán số nguyên là undefined behavior; không dựa vào wraparound |
-| Java `int` / `long` | Số nguyên có dấu bù hai; phép cộng/nhân thông thường wrap theo độ rộng kiểu; có các hàm `Math.addExact`/`multiplyExact` để phát hiện tràn |
-| Rust | Có các phương thức tường minh như `checked_add`, `wrapping_add`, `saturating_add`, `overflowing_add`; hành vi toán tử thông thường khi tràn phụ thuộc cấu hình kiểm tra overflow của build |
-| Python `int` | Số nguyên có độ chính xác tùy ý về mặt ngữ nghĩa; vẫn bị giới hạn bởi bộ nhớ và thời gian thực thi |
+| C unsigned | Unsigned operations are performed modulo \(2^n\) of the respective unsigned type; watch integer promotions and intermediate expression types |
+| C signed | Signed integer overflow in arithmetic is undefined behavior; do not rely on wraparound |
+| Java `int` / `long` | Signed two's complement integers; standard addition/multiplication wraps by type width; methods like `Math.addExact`/`multiplyExact` detect overflow |
+| Rust | Provides explicit methods such as `checked_add`, `wrapping_add`, `saturating_add`, `overflowing_add`; standard operator overflow behavior depends on build overflow-check configuration |
+| Python `int` | Arbitrary-precision integers semantically; still bounded by memory and execution time |
 
-### 9.1. Integer promotion trong C
+### 9.1. Integer Promotion in C
 
-Các kiểu số nguyên hẹp như `uint8_t` hoặc `int16_t` có thể được nâng lên `int` hoặc `unsigned int` trước khi thực hiện phép toán. Vì vậy, kiểu của biến nhận không nhất thiết là kiểu mà phép cộng đang sử dụng.
+Narrow integer types such as `uint8_t` or `int16_t` can be promoted to `int` or `unsigned int` before an operation is performed. Therefore, the type of the receiving variable is not necessarily the type used for the addition.
 
-Ví dụ:
+Example:
 
 ~~~c
 #include <stdint.h>
@@ -359,16 +359,16 @@ Ví dụ:
 uint8_t a = 250;
 uint8_t b = 10;
 
-/* a và b thường được integer-promote lên int trước phép cộng. */
-int sum = a + b;          /* 260 trên nền tảng có int đủ rộng */
-uint8_t wrapped = (uint8_t)sum; /* chuyển sang unsigned 8 bit: 4 */
+/* a and b are typically integer-promoted to int before addition. */
+int sum = a + b;                /* 260 on platforms with sufficiently wide int */
+uint8_t wrapped = (uint8_t)sum; /* converted to 8-bit unsigned: 4 */
 ~~~
 
-Ép kiểu sang `uint8_t` làm kết quả modulo 256 theo quy tắc chuyển đổi sang kiểu unsigned. Điều này khác với việc thực hiện phép cộng signed 8 bit và giả định nó wrap.
+Casting to `uint8_t` reduces the result modulo 256 per unsigned conversion rules. This differs from performing 8-bit signed addition and assuming it wraps.
 
-### 9.2. Phát hiện tràn trước khi cộng
+### 9.2. Detecting Overflow Before Addition
 
-Với unsigned 32 bit, có thể kiểm tra trước khi thực hiện phép cộng:
+For 32-bit unsigned, you can check before performing the addition:
 
 ~~~c
 #include <stdint.h>
@@ -384,7 +384,7 @@ bool add_u32(uint32_t a, uint32_t b, uint32_t *out) {
 }
 ~~~
 
-Với signed 32 bit, cần kiểm tra giới hạn trước phép cộng để tránh thực hiện chính phép toán có thể gây undefined behavior:
+For 32-bit signed, check bounds before addition to avoid performing an operation that could invoke undefined behavior:
 
 ~~~c
 #include <stdint.h>
@@ -404,73 +404,73 @@ bool add_i32(int32_t a, int32_t b, int32_t *out) {
 }
 ~~~
 
-Các hàm minh họa giả định con trỏ `out` hợp lệ và không null. Trong thư viện thực tế cần kiểm tra con trỏ, xác định cách báo lỗi và kiểm thử biên của từng kiểu.
+The illustrative functions assume the pointer `out` is valid and non-null. Production libraries should validate pointers, define error reporting, and test boundary values for each type.
 
-## 10. Các chiến lược xử lý overflow
+## 10. Strategies for Handling Overflow
 
-Không phải ứng dụng nào cũng cần cùng một hành vi khi kết quả vượt miền biểu diễn. Cần chọn chiến lược dựa trên ý nghĩa dữ liệu.
+Not all applications need the same behavior when results exceed the representable range. Choose a strategy based on the meaning of the data.
 
-### 10.1. Checked arithmetic
+### 10.1. Checked Arithmetic
 
-Checked arithmetic kiểm tra phép toán có tràn hay không. Nếu tràn, hàm trả trạng thái lỗi hoặc giá trị biểu thị thất bại để ứng dụng quyết định.
+Checked arithmetic verifies whether an operation overflows. If it does, the function returns an error status or failure indicator so the application can decide what to do.
 
-Phù hợp với:
+Suitable for:
 
-- Số tiền và số lượng hàng hóa.
-- Kích thước bộ nhớ.
-- Bộ đếm cần chính xác.
-- Chỉ số và offset trong tệp.
-- Các phép tính có thể ảnh hưởng đến quyền truy cập hoặc an toàn bộ nhớ.
+- Monetary amounts and item quantities.
+- Memory sizes.
+- Counters requiring exactness.
+- File indices and offsets.
+- Calculations that can affect access control or memory safety.
 
-### 10.2. Saturating arithmetic
+### 10.2. Saturating Arithmetic
 
-Saturating arithmetic giới hạn kết quả ở giá trị nhỏ nhất hoặc lớn nhất thay vì wrap. Ví dụ với unsigned 8 bit:
+Saturating arithmetic clamps the result at the minimum or maximum value instead of wrapping. Example with 8-bit unsigned:
 
 \[
 \min(250+10,255)=255
 \]
 
-Kết quả bị chặn tại 255. Cách này hữu ích trong xử lý tín hiệu, màu sắc, âm thanh hoặc bộ điều khiển, nơi giá trị vượt ngưỡng nên được kẹp lại.
+The result is clamped at 255. This is useful in signal processing, color channels, audio, or controllers, where out-of-threshold values should be clamped.
 
-### 10.3. Wrapping arithmetic
+### 10.3. Wrapping Arithmetic
 
-Wrapping arithmetic chủ động lấy kết quả modulo \(2^n\). Ví dụ unsigned 8 bit:
+Wrapping arithmetic intentionally takes the result modulo \(2^n\). Example with 8-bit unsigned:
 
 \[
 250 + 10 \pmod{256} = 4
 \]
 
-Cách này phù hợp với bộ đếm vòng, thao tác bit hoặc thuật toán được thiết kế dựa trên số học modulo. Cần dùng API hoặc kiểu có ngữ nghĩa rõ ràng thay vì vô tình để overflow xảy ra.
+This fits ring counters, bit manipulation, or algorithms designed around modular arithmetic. Use APIs or types with explicit wrapping semantics rather than letting overflow happen accidentally.
 
-### 10.4. Widening arithmetic
+### 10.4. Widening Arithmetic
 
-Có thể dùng kiểu rộng hơn để chứa kết quả trung gian. Ví dụ, nhân hai giá trị unsigned 16 bit có thể cần kiểu 32 bit để giữ tích đầy đủ.
+A wider type can be used to hold intermediate results. For instance, multiplying two 16-bit unsigned values may require a 32-bit type to retain the full product.
 
-Widening chỉ giúp nếu kiểu đích thực sự đủ rộng. Tổng của rất nhiều số vẫn có thể vượt kiểu 64 bit; việc tăng độ rộng không thay thế kiểm tra giới hạn.
+Widening only helps if the target type is genuinely wide enough. Summing many numbers can still exceed 64 bits; increasing width does not replace bounds checking.
 
-### 10.5. Arbitrary-precision arithmetic
+### 10.5. Arbitrary-Precision Arithmetic
 
-Một số ngôn ngữ và thư viện cung cấp số nguyên có độ chính xác tùy ý. Chúng mở rộng số bit khi cần, trong giới hạn bộ nhớ và tài nguyên. Cách này hữu ích cho số học lớn, mật mã và tính toán chính xác, nhưng có chi phí thời gian và bộ nhớ cao hơn số nguyên máy có độ rộng cố định.
+Some languages and libraries provide arbitrary-precision integers. They expand the number of bits as needed, within memory and resource limits. This is useful for large-number arithmetic, cryptography, and exact computation, though it carries higher time and memory overhead than fixed-width machine integers.
 
-## 11. Overflow và an toàn bộ nhớ
+## 11. Overflow and Memory Safety
 
-Tràn số nguyên có thể trở thành lỗ hổng bảo mật khi kết quả được dùng để cấp phát bộ nhớ, tính offset hoặc kiểm tra ranh giới.
+Integer overflow can become a security vulnerability when results are used to allocate memory, compute offsets, or check bounds.
 
-Ví dụ, ứng dụng muốn cấp phát bộ đệm cho `count` phần tử, mỗi phần tử có `element_size` byte:
+For example, an application wants to allocate a buffer for `count` elements, each `element_size` bytes:
 
 \[
 size = count \times element\_size
 \]
 
-Nếu phép nhân overflow, `size` có thể nhỏ hơn kích thước thực cần thiết. Chương trình cấp phát vùng nhớ quá nhỏ nhưng sau đó vẫn ghi đủ `count` phần tử, dẫn tới ghi vượt bộ đệm.
+If the multiplication overflows, `size` can end up smaller than the actual size needed. The program allocates a buffer that is too small and then writes all `count` elements, leading to a buffer overflow.
 
-Một mẫu kiểm tra unsigned an toàn trước phép nhân:
+A safe unsigned check pattern before multiplication:
 
 \[
 count \leq \left\lfloor \frac{SIZE\_MAX}{element\_size} \right\rfloor
 \]
 
-Ví dụ C:
+C example:
 
 ~~~c
 #include <stdint.h>
@@ -489,67 +489,66 @@ bool checked_array_size(size_t count,
 }
 ~~~
 
-Nếu `element_size` bằng 0, tích bằng 0 và phép chia cần được tránh để không chia cho 0. Trong ứng dụng thực tế cũng cần xác minh `result` hợp lệ, kiểm tra giới hạn nghiệp vụ và xử lý trường hợp cấp phát thất bại.
+If `element_size` equals 0, the product is 0 and division must be avoided so as not to divide by zero. Real applications should also verify `result` validity, enforce domain limits, and handle allocation failures.
 
-Các tình huống cần đặc biệt chú ý:
+Situations requiring special care:
 
-- Tính `count + header_size` trước khi cấp phát.
-- Tính offset `base + length`.
-- Chuyển độ dài từ kiểu rộng sang kiểu hẹp.
-- Nhận kích thước từ tệp hoặc gói mạng do bên ngoài kiểm soát.
-- Tính số byte khi chuyển đổi giữa phần tử và byte.
-- Tính chỉ số cuối `start + count - 1`.
+- Computing `count + header_size` before allocation.
+- Computing offset `base + length`.
+- Converting lengths from a wider type to a narrower type.
+- Accepting sizes from externally controlled files or network packets.
+- Computing byte counts when converting between element counts and bytes.
+- Computing an inclusive end index `start + count - 1`.
 
-Kiểm tra sau khi phép toán đã overflow thường quá muộn. Nên kiểm tra trước phép toán hoặc dùng hàm checked arithmetic.
+Checking after an operation has already overflowed is usually too late. Validate before the operation or use checked arithmetic functions.
 
-## 12. Ví dụ tổng hợp
+## 12. Combined Example
 
-Giả sử một bộ cảm biến gửi giá trị nhiệt độ dưới dạng số nguyên 8 bit có dấu, còn bộ điều khiển xử lý bằng thanh ghi 32 bit.
+Suppose a sensor sends a temperature reading as an 8-bit signed integer, while the controller processes it in 32-bit registers.
 
-- Giá trị `-5` được mã hóa 8 bit là `11111011`.
-- Bộ điều khiển phải sign-extend thành 32 bit: `11111111...11111011`.
-- Nếu đọc nhầm thành unsigned rồi zero-extend, cùng byte sẽ trở thành 251.
-- Nếu lưu kết quả vào một trường 8 bit nhưng giá trị vượt miền -128 đến 127, việc thu hẹp có thể làm thay đổi giá trị.
-- Nếu cộng nhiều mẫu cảm biến, tổng trung gian có thể vượt miền 8 bit; cần dùng kiểu rộng hơn hoặc kiểm tra overflow.
-- Nếu ứng dụng chuyển kết quả sang phần trăm hoặc đơn vị khác, phép nhân trước khi chia cũng có thể overflow dù kết quả cuối cùng nằm trong miền.
+- The value `-5` is encoded in 8 bits as `11111011`.
+- The controller must sign-extend it to 32 bits: `11111111...11111011`.
+- If mistakenly read as unsigned and zero-extended, the same byte becomes 251.
+- If storing a result back into an 8-bit field when the value falls outside -128 to 127, narrowing can alter the value.
+- If summing multiple sensor samples, the intermediate sum can exceed the 8-bit range; a wider type or overflow check is required.
+- If the application converts the result to a percentage or another unit, multiplying before dividing can also overflow even when the final result fits in range.
 
-Một quy trình xử lý an toàn:
+A safe processing workflow:
 
-1. Xác định độ rộng và signedness của dữ liệu nguồn.
-2. Giải mã đúng thứ tự byte và quy ước biểu diễn.
-3. Mở rộng đúng kiểu trước khi tính toán.
-4. Dùng kiểu trung gian đủ rộng.
-5. Kiểm tra phép toán có vượt miền hay không.
-6. Chỉ thu hẹp sau khi xác nhận giá trị nằm trong miền đích hoặc đã chọn rõ quy tắc wrap/saturate.
-7. Kiểm tra lại dữ liệu khi serialize hoặc gửi sang hệ thống khác.
+1. Identify the width and signedness of the source data.
+2. Decode with the correct byte order and representation convention.
+3. Extend using the appropriate extension before computing.
+4. Use a sufficiently wide intermediate type.
+5. Check whether operations can exceed the range.
+6. Narrow only after confirming the value fits the destination range or choosing an explicit wrap/saturate rule.
+7. Re-validate data when serializing or sending it to another system.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-**“Thêm bit 0 luôn là mở rộng đúng.”** Zero extension phù hợp với unsigned. Số signed âm theo bù hai cần sign extension để giữ nguyên giá trị.
+**"Adding 0 bits is always the right extension."** Zero extension suits unsigned values. Negative signed numbers in two's complement require sign extension to preserve their value.
 
-**“Cắt bớt bit chỉ làm giảm độ chính xác một chút.”** Với số nguyên, cắt bit cao có thể thay đổi hoàn toàn giá trị hoặc dấu; 300 thu hẹp xuống 8 bit thành 44.
+**"Truncating bits just reduces precision slightly."** For integers, discarding high bits can completely change the value or sign; 300 narrowed to 8 bits becomes 44.
 
-**“Carry-out và signed overflow là cùng một cờ.”** Carry-out liên quan phép toán unsigned; signed overflow liên quan miền số có dấu. Chúng có thể khác nhau trong cùng phép cộng.
+**"Carry-out and signed overflow are the same flag."** Carry-out pertains to unsigned arithmetic; signed overflow pertains to signed numeric ranges. They can differ in the same addition.
 
-**“CPU wrap thì mọi ngôn ngữ cũng wrap.”** Phần cứng tạo mẫu bit hữu hạn, nhưng ngôn ngữ định nghĩa hoặc giới hạn cách chương trình được phép quan sát phép toán. Signed overflow trong C là undefined behavior.
+**"If the CPU wraps, every language wraps too."** Hardware produces a finite bit pattern, whereas languages define or restrict how programs may observe operations. Signed overflow in C is undefined behavior.
 
-**“Ép kiểu sang biến rộng sau phép toán sẽ cứu được overflow.”** Nếu phép toán đã tràn trong kiểu hẹp trước khi gán, phần thông tin đã mất. Cần mở rộng toán hạng trước phép toán.
+**"Casting to a wider variable after an operation rescues an overflow."** If an operation already overflowed in a narrow type before assignment, the information is lost. Widen operands before the operation.
 
-**“Dùng kiểu 64 bit là không thể tràn.”** Giá trị đủ lớn hoặc phép nhân/tổng đủ nhiều vẫn có thể vượt 64 bit. Cần kiểm tra theo miền dữ liệu thực tế.
+**"Using a 64-bit type makes overflow impossible."** Sufficiently large values or enough multiplications/sums can still exceed 64 bits. Check against real data ranges.
 
-**“Overflow luôn là lỗi.”** Một số thuật toán cố ý dùng arithmetic modulo hoặc saturating arithmetic. Điều quan trọng là chọn và ghi rõ ngữ nghĩa, không để wrap xảy ra ngoài dự kiến.
+**"Overflow is always a bug."** Some algorithms intentionally use modular or saturating arithmetic. What matters is choosing and documenting the semantics rather than letting unintended wraparound happen.
 
-## 14. Kết nối với nền tảng hệ thống máy tính
+## 14. Connection to Computer System Foundations
 
-Miền giá trị, mở rộng dấu, truncation và overflow kết nối nhiều tầng của hệ thống:
+Value ranges, sign extension, truncation, and overflow connect multiple layers of a system:
 
-- **Biểu diễn nhị phân:** mẫu bit chỉ có ý nghĩa khi biết độ rộng và cách diễn giải signed/unsigned.
-- **Logic số và ALU:** mạch cộng tạo bit tổng, carry và cờ overflow theo độ rộng phần cứng.
-- **ISA và thanh ghi CPU:** lệnh mở rộng dấu/không dấu, phép cộng và cờ trạng thái quyết định cách dữ liệu đi qua datapath.
-- **Compiler và ngôn ngữ:** integer promotion, conversion và quy tắc undefined/wrapping ảnh hưởng kết quả mà chương trình được phép dựa vào.
-- **Bộ nhớ và I/O:** kích thước, offset và chỉ số cần được kiểm tra để tránh cấp phát sai hoặc truy cập ngoài vùng.
-- **Mạng và định dạng dữ liệu:** trường độ dài, counter và số nguyên serialize phải thống nhất độ rộng, signedness và byte order.
-- **Bảo mật:** integer overflow trong tính kích thước hoặc giới hạn có thể dẫn tới buffer overflow, bypass kiểm tra và lỗi logic.
+- **Binary representation:** bit patterns only have meaning when width and signed/unsigned interpretation are known.
+- **Digital logic and ALU:** adder circuits produce sum bits, carry, and overflow flags according to hardware width.
+- **ISA and CPU registers:** sign/zero extension instructions, addition, and status flags govern how data flows through the datapath.
+- **Compiler and language:** integer promotion, conversion, and undefined/wrapping rules govern what results a program may rely on.
+- **Memory and I/O:** sizes, offsets, and indices must be checked to avoid bad allocations or out-of-bounds accesses.
+- **Networking and data formats:** length fields, counters, and serialized integers must agree on width, signedness, and byte order.
+- **Security:** integer overflow in size or bounds calculations can lead to buffer overflows, check bypasses, and logic bugs.
 
-Khi gặp một kết quả số nguyên bất thường, hãy xác định kiểu nguồn, kiểu trung gian, kiểu đích, độ rộng bit, signedness và quy tắc của ngôn ngữ. Sau đó kiểm tra phép toán có cần mở rộng, có làm mất bit hay có thể vượt miền hay không. Cách phân tích này nối biểu diễn bit ở mức phần cứng với hành vi thực tế của chương trình.
-
+When encountering an unexpected integer result, identify the source type, intermediate type, destination type, bit width, signedness, and language rules. Then check whether the operation needed extension, discarded bits, or could exceed the range. This analysis connects bit-level representation in hardware to actual program behavior.

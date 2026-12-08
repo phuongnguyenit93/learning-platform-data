@@ -1,133 +1,133 @@
-# Chi phí khấu hao và sự khác nhau với chi phí trung bình
+# Amortized Cost and How It Differs from Average Cost
 
-Một mảng động thường cho phép thêm phần tử vào cuối rất nhanh. Tuy nhiên, khi vùng nhớ đã đầy, nó phải cấp phát vùng lớn hơn và **sao chép toàn bộ phần tử đang có**. Một lần thêm phần tử như vậy có thể tốn thời gian tỉ lệ với kích thước mảng. Vậy tại sao thao tác thêm cuối của mảng động vẫn thường được mô tả là có **chi phí khấu hao `O(1)`**?
+A dynamic array typically allows appending an element at the end very quickly. However, when its memory region is full, it must allocate a larger region and **copy all existing elements**. Such an insertion can take time proportional to the array size. So why is appending to the end of a dynamic array still commonly described as having **`O(1)` amortized cost**?
 
-Câu trả lời nằm ở việc **phân tích một chuỗi thao tác**, thay vì chỉ nhìn từng thao tác riêng lẻ. Những lần sao chép tốn kém không xảy ra ở mọi lần thêm; nếu dung lượng tăng theo cấp số nhân, tổng số phần tử từng phải sao chép trong nhiều lần thêm vẫn bị chặn tuyến tính theo số thao tác. Kết quả này là một **bảo đảm toán học**, không đòi hỏi giả thiết rằng dữ liệu đầu vào xuất hiện ngẫu nhiên.
+The answer lies in **analyzing a sequence of operations**, rather than looking only at individual operations in isolation. Expensive copies do not occur on every append; if capacity grows geometrically, the total number of elements ever copied across many appends remains linearly bounded in the number of operations. This result is a **mathematical guarantee**, requiring no assumption that input data arrives randomly.
 
-Điều đó khác với **phân tích trường hợp trung bình** (*average-case analysis*), vốn cần xác định phân phối xác suất của các đầu vào hoặc trường hợp được xét. Bài học sẽ làm rõ sự khác biệt thông qua mảng động, bộ đếm nhị phân, ngăn xếp, hàng đợi hai ngăn xếp và các ví dụ gần với cấu trúc dữ liệu trong chương trình thực.
+That differs from **average-case analysis**, which requires specifying a probability distribution over the inputs or cases considered. This lesson clarifies the distinction through dynamic arrays, binary counters, stacks, two-stack queues, and examples close to data structures in real programs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **chi phí một thao tác**, **chi phí tệ nhất của một thao tác**, **tổng chi phí chuỗi thao tác**, **chi phí khấu hao** và **chi phí trung bình theo xác suất**.
-2. Giải thích chính xác ý nghĩa của phát biểu «`append` có chi phí khấu hao `O(1)`» mà không hiểu nhầm mọi lần `append` đều nhanh.
-3. Áp dụng ba phương pháp khấu hao: **phân tích tổng cộng** (*aggregate method*), **kế toán/tín dụng** (*accounting method*) và **hàm thế năng** (*potential method*).
-4. Phân tích mảng động tăng dung lượng gấp đôi, bộ đếm nhị phân, `MULTIPOP` và hàng đợi xây dựng từ hai ngăn xếp.
-5. Phát hiện tình huống mà một tuyên bố khấu hao không còn đúng, chẳng hạn thay đổi chính sách tăng/giảm dung lượng.
-6. Kết nối kết quả lý thuyết với bộ nhớ, thời gian chạy, kiểm thử hiệu năng và thiết kế API/hệ thống thực.
+1. Distinguish **per-operation cost**, **single-operation worst-case cost**, **total cost of an operation sequence**, **amortized cost**, and **probabilistic average cost**.
+2. Explain accurately what "`append` has `O(1)` amortized cost" means without mistakenly thinking every `append` is fast.
+3. Apply three amortization methods: **aggregate method**, **accounting/credit method**, and **potential method**.
+4. Analyze capacity-doubling dynamic arrays, binary counters, `MULTIPOP`, and a queue built from two stacks.
+5. Spot situations where an amortized claim breaks down, such as changing growth/shrinking policies.
+6. Connect theoretical results to memory, runtime, performance testing, and real API/system design.
 
-## 1. Trước tiên phải định nghĩa đang đếm «chi phí» gì
+## 1. First Define What "Cost" Is Being Counted
 
-**Phân tích chi phí** chỉ có ý nghĩa khi biết phép toán cơ bản nào được tính và đầu vào có kích thước ra sao.
+**Cost analysis** is meaningful only when we know which basic operations are counted and how large the input is.
 
-Ví dụ với mảng động, ta chọn một **mô hình chi phí minh họa**:
+For dynamic arrays, we choose an **illustrative cost model**:
 
-- Ghi một phần tử vào ô nhớ được tính **1 đơn vị**.
-- Sao chép một phần tử sang vùng nhớ mới được tính **1 đơn vị**.
-- Chưa tính chi tiết chi phí xin cấp phát từ hệ điều hành, cache CPU và các hằng số triển khai.
+- Writing one element into a memory slot costs **1 unit**.
+- Copying one element to a new memory region costs **1 unit**.
+- OS allocation overhead, CPU caches, and implementation constants are excluded for now.
 
-Theo mô hình đó:
+Under that model:
 
-| Tình huống | Công việc | Chi phí thực tế của thao tác trong mô hình |
+| Situation | Work | Actual operation cost in model |
 | --- | --- | --- |
-| Còn chỗ trong mảng | Ghi một phần tử mới | `1` |
-| Mảng đầy, đang có `k` phần tử | Sao chép `k` phần tử rồi ghi phần tử mới | `k+1` |
-| Xem kết quả sau `m` lần thêm | Cộng tất cả chi phí của `m` thao tác | `\sum_{i=1}^{m}c_i` |
+| Space remains in array | Write one new element | `1` |
+| Array full, holding `k` elements | Copy `k` elements then write new element | `k+1` |
+| Looking at result after `m` appends | Sum all costs of `m` operations | `\sum_{i=1}^{m}c_i` |
 
-Ký hiệu `c_i` là **chi phí thực** (*actual cost*) của thao tác thứ `i` trong mô hình. Từ «thực» ở đây đối lập với **chi phí khấu hao do phương pháp chứng minh gán cho thao tác**; nó không nhất thiết là số mili giây đo trên máy thật.
+Let `c_i` denote the **actual cost** of the `i`-th operation in the model. Here "actual" contrasts with the **amortized cost assigned to the operation by the proof method**; it does not necessarily mean milliseconds measured on a real machine.
 
-### Các tầng đánh giá khác nhau
+### Different Levels of Evaluation
 
 ```mermaid
 flowchart TD
-    A["Đặc tả thao tác và trạng thái dữ liệu"] --> B["Chọn mô hình chi phí"]
-    B --> C["Đếm chi phí c_i của từng thao tác"]
-    C --> D["Xét tổng chi phí của cả chuỗi"]
-    D --> E["Chứng minh cận khấu hao"]
-    B --> F["Nếu có phân phối xác suất"]
-    F --> G["Tính chi phí kỳ vọng / trung bình"]
-    E --> H["Đối chiếu với đo hiệu năng thực tế"]
+    A["Operation spec and data state"] --> B["Choose cost model"]
+    B --> C["Count actual cost c_i per operation"]
+    C --> D["Examine total cost of whole sequence"]
+    D --> E["Prove amortized bound"]
+    B --> F["If probability distribution exists"]
+    F --> G["Compute expected / average cost"]
+    E --> H["Cross-check with empirical benchmarks"]
     G --> H
 ```
 
-Không thể đổi tùy ý giữa **số phép sao chép**, **số lệnh CPU**, **số truy cập đĩa** và **thời gian phản hồi** mà vẫn giữ nguyên kết luận. Một phân tích `O(1)` theo số thao tác trên ô nhớ có thể chưa phản ánh chi phí cấp phát, dịch vụ I/O hoặc nội dung phần tử cần sao chép rất lớn.
+You cannot freely swap **copy counts**, **CPU instructions**, **disk accesses**, and **response time** while keeping the same conclusion. An `O(1)` analysis in memory-slot operations may not reflect allocation overhead, I/O services, or copying very large element payloads.
 
-## 2. Chi phí khấu hao chính xác là gì?
+## 2. What Exactly Is Amortized Cost?
 
-**Phân tích khấu hao** (*amortized analysis*) tìm cách bảo đảm tổng chi phí của **bất kỳ chuỗi thao tác hợp lệ nào** theo các điều kiện khởi tạo và quy tắc cấu trúc dữ liệu đã nêu.
+**Amortized analysis** seeks to guarantee the total cost of **any valid sequence of operations** under the stated initialization conditions and data-structure rules.
 
-Một phát biểu điển hình:
+A typical statement:
 
-> Với mọi số nguyên `m\ge 1` và mọi chuỗi `m` thao tác hợp lệ bắt đầu từ trạng thái được quy định, tổng chi phí không quá `Cm+B`, trong đó `C` và `B` là các hằng số không phụ thuộc `m`.
+> For every integer `m\ge 1` and every sequence of `m` valid operations starting from the specified state, total cost is at most `Cm+B`, where `C` and `B` are constants independent of `m`.
 
-Viết ngắn gọn:
+Written concisely:
 
 $$
 \forall \sigma=(op_1,\ldots,op_m),\qquad
 \sum_{i=1}^{m}c_i(\sigma)\le Cm+B.
 $$
 
-Khi đó **chi phí khấu hao trung bình trên mỗi thao tác** được chặn bởi:
+Then the **average amortized cost per operation** is bounded by:
 
 $$
 \frac{1}{m}\sum_{i=1}^{m}c_i
 \le C+\frac{B}{m}.
 $$
 
-Ta thường gọi đây là **chi phí khấu hao `O(1)` mỗi thao tác**. Điều đó **không** có nghĩa `c_i=O(1)` với *từng* thao tác độc lập; một thao tác riêng lẻ vẫn có thể rất đắt.
+We typically call this **`O(1)` amortized cost per operation**. This does **not** mean `c_i=O(1)` for *each* operation independently; a single operation can still be very expensive.
 
-### Vì sao gọi là «khấu hao»?
+### Why Is It Called "Amortized"?
 
-Ta hình dung các thao tác nhẹ tạo một khoản **dự trữ** để thanh toán cho một lần xử lý nặng xảy ra về sau. Chi phí lớn được **phân bổ** lên nhiều thao tác trong chuỗi.
+We imagine lightweight operations building up a **reserve** to pay for a heavy operation occurring later. The large cost is **spread across** many operations in the sequence.
 
-Đây là phép tương tự trong phân tích thuật toán, **không phải khấu hao tài sản cố định trong kế toán tài chính**. Từ «khấu hao» ở đây nói về cách **phân bổ chi phí tính toán** để chứng minh một cận tổng.
+This is an analogy in algorithm analysis, **not fixed-asset depreciation/amortization in financial accounting**. The word "amortized" here describes **distributing computational cost** to prove a total bound.
 
-### Giới hạn của bảo đảm
+### Limits of the Guarantee
 
-Bảo đảm khấu hao phụ thuộc vào:
+Amortized guarantees depend on:
 
-- **Tập thao tác được xét:** chỉ thêm phần tử, hay cả xóa và thu nhỏ?
-- **Trạng thái ban đầu:** mảng rỗng, ngăn xếp rỗng hay một cấu trúc đã có dữ liệu?
-- **Chính sách thực hiện:** tăng dung lượng gấp đôi hay mỗi lần thêm một ô?
-- **Mô hình chi phí:** sao chép một phần tử có tính là một đơn vị hay không?
+- **The considered operation set:** insertions only, or deletions and shrinking too?
+- **Initial state:** empty array, empty stack, or an already populated structure?
+- **Execution policy:** doubling capacity or adding one slot each time?
+- **Cost model:** does copying one element count as one unit?
 
-Thay đổi một trong các điều này có thể khiến chứng minh cũ **không còn áp dụng**.
+Changing any of these can cause the old proof **no longer to apply**.
 
-## 3. Khấu hao khác với trường hợp trung bình như thế nào?
+## 3. How Does Amortized Differ from Average-Case?
 
-Ba cách nói sau tưởng giống nhau nhưng khác về **đối tượng và lượng từ**:
+The following three statements sound similar yet differ in **subject and quantifiers**:
 
-| Cách phân tích | Câu hỏi | Có cần phân phối xác suất? | Loại bảo đảm |
+| Analysis type | Question | Needs probability distribution? | Type of guarantee |
 | --- | --- | --- | --- |
-| **Tệ nhất cho một thao tác** (*worst-case per operation*) | Một lần thao tác đơn lẻ có thể tốn nhiều nhất bao nhiêu trong trạng thái hợp lệ? | Không | Cận trên của từng lần |
-| **Trung bình / kỳ vọng** (*average-case*) | Khi đầu vào hoặc tình huống được lấy theo một phân phối đã nêu, chi phí kỳ vọng là bao nhiêu? | **Có** | Cận cho kỳ vọng theo phân phối |
-| **Khấu hao** (*amortized*) | Với **mọi chuỗi** thao tác hợp lệ, tổng chi phí bị chặn ra sao? | **Không** | Cận tổng, phân bổ cho số thao tác |
+| **Worst-case per operation** | At most how much can a single operation cost in a valid state? | No | Upper bound on each individual step |
+| **Average-case** | When inputs or scenarios are drawn from a stated distribution, what is the expected cost? | **Yes** | Bound on expectation under distribution |
+| **Amortized** | Over **any sequence** of valid operations, how is total cost bounded? | **No** | Total bound distributed over operation count |
 
-Đối với mảng động tăng dung lượng gấp đôi, một lần thêm có thể phải sao chép `k` phần tử nên **tệ nhất là `\Theta(k)`** theo kích thước hiện tại. Nhưng **`m` lần thêm liên tiếp từ mảng rỗng** có tổng chi phí `O(m)`; vì thế trung bình khấu hao là `O(1)` cho mỗi lần thêm.
+For a capacity-doubling dynamic array, one append may have to copy `k` elements, so **worst case is `\Theta(k)`** in current size. Yet **`m` consecutive appends from an empty array** have `O(m)` total cost; hence the amortized average is `O(1)` per append.
 
-**Không có mâu thuẫn:** một chuỗi có thể chứa vài thao tác đắt và rất nhiều thao tác rẻ. Cận khấu hao chỉ ràng buộc **tổng chi phí**, không bắt buộc chi phí của từng lần luôn nhỏ.
+**No contradiction:** a sequence can contain a few expensive operations and many cheap ones. An amortized bound constrains only **total cost**, not requiring every individual step's cost to be small.
 
-### Khấu hao không phải «lấy trung bình một tập kết quả đo»
+### Amortized Is Not "Averaging a Set of Measured Results"
 
-Nếu chạy chín lần thêm và thấy tổng 24 đơn vị, ta có thể tính **trung bình quan sát được** là `24/9\approx2,67` đơn vị. Con số ấy mô tả đúng **chuỗi đã chạy**, nhưng tự nó chưa chứng minh được kết quả cho mọi chuỗi có độ dài lớn hơn.
+If we run nine appends and observe a total of 24 units, we can compute the **observed mean** `24/9\approx2.67` units. That number accurately describes **the sequence that was run**, yet by itself proves nothing about all sequences of larger lengths.
 
-Phân tích khấu hao làm bước mạnh hơn: **chứng minh cận tổng cho mọi chuỗi hợp lệ**. Phân tích trung bình theo xác suất lại làm một bước khác: **giả định phân phối**, rồi lấy kỳ vọng của chi phí. Hai cách có thể cùng đúng nhưng không được đánh đồng.
+Amortized analysis takes a stronger step: **proving a total bound for every valid sequence**. Probabilistic average-case analysis takes a different step: **assuming a distribution**, then taking the expectation of cost. Both can be true simultaneously without being equated.
 
-## 4. Phương pháp tổng cộng (*aggregate method*)
+## 4. Aggregate Method
 
-Đây là cách trực tiếp nhất: **đếm tổng chi phí** của một chuỗi `m` thao tác, sau đó chia cho `m`.
+This is the most direct approach: **sum the total cost** of a sequence of `m` operations, then divide by `m`.
 
-### 4.1. Mảng động tăng dung lượng gấp đôi
+### 4.1. Capacity-Doubling Dynamic Array
 
-Giả sử mảng động ban đầu có **dung lượng 1**, đang chứa **0 phần tử**. Mỗi lần thêm cuối:
+Suppose a dynamic array initially has **capacity 1** and holds **0 elements**. On each append to the end:
 
-1. Nếu vẫn còn chỗ, chỉ ghi phần tử mới, chi phí `1`.
-2. Nếu đầy, cấp vùng mới **gấp đôi dung lượng cũ**, sao chép mọi phần tử đang có, rồi ghi phần tử mới. Với `k` phần tử cũ, chi phí theo mô hình là `k+1`.
+1. If space remains, just write the new element, cost `1`.
+2. If full, allocate a new region of **double the old capacity**, copy all existing elements, then write the new element. With `k` old elements, modeled cost is `k+1`.
 
-Một ví dụ với 9 lần thêm:
+An example with 9 appends:
 
-| Lần thêm | Số phần tử trước | Dung lượng trước | Số phần tử sao chép | Chi phí `c_i` | Dung lượng sau |
+| Append | Elements before | Capacity before | Elements copied | Cost `c_i` | Capacity after |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | 0 | 1 | 0 | 1 | 1 |
 | 2 | 1 | 1 | 1 | 2 | 2 |
@@ -139,53 +139,53 @@ Một ví dụ với 9 lần thêm:
 | 8 | 7 | 8 | 0 | 1 | 8 |
 | 9 | 8 | 8 | 8 | 9 | 16 |
 
-Tổng số thao tác ghi mới là `9`. Tổng số phần tử bị sao chép khi tăng dung lượng:
+Total new element writes are `9`. Total elements copied during expansions:
 
 ```text
 1 + 2 + 4 + 8 = 15
 
-Tổng chi phí = 9 + 15 = 24
-Trung bình trong chuỗi = 24 / 9 ≈ 2,67
+Total cost = 9 + 15 = 24
+Sequence average = 24 / 9 ≈ 2.67
 ```
 
-Lần thứ 9 tốn **9 đơn vị**, lớn hơn nhiều so với các lần thông thường, nhưng tổng của cả chuỗi vẫn nhỏ hơn `3\times9=27`.
+The 9th step costs **9 units**, far more than ordinary steps, yet the total for the whole sequence stays below `3\times9=27`.
 
-### 4.2. Chứng minh tổng chi phí `O(m)`
+### 4.2. Proving `O(m)` Total Cost
 
-Khi đã thêm `m` phần tử, các lần tăng dung lượng chỉ xảy ra khi số phần tử cũ là:
+Once `m` elements have been appended, capacity expansions occurred only when the prior element count was:
 
 ```text
 1, 2, 4, 8, 16, ...
 ```
 
-Gọi `k` là số phần tử phải sao chép ở **lần tăng dung lượng cuối cùng** trước hoặc trong lần thêm thứ `m`. Khi đó `k` là một lũy thừa của 2 và `k<m`.
+Let `k` be the number of elements copied at the **final expansion** before or during the `m`-th append. Then `k` is a power of 2 and `k<m`.
 
-Tổng số phần tử được sao chép không vượt:
+Total copied elements never exceed:
 
 $$
 1+2+4+\cdots+k=2k-1<2m.
 $$
 
-Mỗi phần tử mới còn được ghi đúng một lần, tổng `m` lần ghi. Vì thế:
+Each new element is also written exact once, totaling `m` writes. Thus:
 
 $$
-\underbrace{\sum_{i=1}^{m}c_i}_{\text{tổng chi phí}}
-=m+\underbrace{\text{tổng số bản sao}}_{<2m}
+\underbrace{\sum_{i=1}^{m}c_i}_{\text{total cost}}
+=m+\underbrace{\text{total copies}}_{<2m}
 <3m.
 $$
 
-Nếu `m=1` thì chưa có lần tăng dung lượng, tổng là `1` và cận trên vẫn đúng. Vì thế **`m` lần `append` từ mảng rỗng tốn `O(m)`**, kéo theo **`O(1)` khấu hao mỗi lần `append`**.
+If `m=1`, no expansion occurs, total is `1`, and the upper bound still holds. Therefore, **`m` `append` calls from an empty array cost `O(m)`**, yielding **`O(1)` amortized per `append`**.
 
-**Điều chưa được chứng minh:** từng lần thêm chạy `O(1)` trong trường hợp tệ nhất. Thực tế một lần thêm khi mảng đầy vẫn có thể mất `\Theta(k)` vì phải sao chép `k` phần tử.
+**What has NOT been proved:** that each individual append runs in `O(1)` worst case. Actually, appending to a full array can still cost `\Theta(k)` because `k` elements must be copied.
 
-### 4.3. Mô phỏng đếm chi phí bằng Python
+### 4.3. Simulating Cost Counting in Python
 
-Đoạn mã sau mô phỏng **đúng mô hình số phép ghi/sao chép**, không phải đo thời gian cấp phát thực của `list` trong CPython:
+The following code simulates **exact write/copy counts in the model**, not measuring real `list` allocation runtime in CPython:
 
 ```python
 def chi_phi_them_mang_dong(m: int) -> list[int]:
     if type(m) is not int or m < 0:
-        raise ValueError("m phải là số nguyên không âm")
+        raise ValueError("m must be a non-negative integer")
 
     size = 0
     capacity = 1
@@ -197,7 +197,7 @@ def chi_phi_them_mang_dong(m: int) -> list[int]:
             copies = size
             capacity *= 2
 
-        costs.append(copies + 1)  # Sao chép + ghi phần tử mới.
+        costs.append(copies + 1)  # Copies + write new element.
         size += 1
 
     return costs
@@ -209,28 +209,28 @@ print(sum(costs))    # 24
 print(len(costs))    # 9
 ```
 
-Chạy mô phỏng với `m=9` giúp đối chiếu bảng. **Chứng minh tổng cộng** mới là cơ sở của cận `O(m)` cho các giá trị `m` tùy ý.
+Running the simulation with `m=9` cross-checks the table. The **aggregate proof** is what establishes the `O(m)` bound for arbitrary `m`.
 
-## 5. Phương pháp kế toán (*accounting method*): thu trước, trả sau
+## 5. Accounting Method: Pay Early, Spend Later
 
-Phương pháp kế toán gán cho mỗi thao tác một **mức phí khấu hao** `\hat c_i`, có thể lớn hơn hoặc nhỏ hơn chi phí thực `c_i`. Phần thu dư được lưu như **tín dụng** (*credit*) để trả cho các thao tác đắt về sau.
+The accounting method assigns each operation an **amortized fee** `\hat c_i`, which may be larger or smaller than actual cost `c_i`. The surplus charged is stored as **credit** to pay for expensive operations later.
 
-Điều kiện quan trọng: tổng tín dụng chưa sử dụng **không được âm** tại bất kỳ tiền tố nào của chuỗi, nếu ta muốn dùng tổng phí khấu hao để chặn tổng chi phí thực.
+Crucial condition: total unused credit must **never become negative** on any prefix of the sequence, if we want total amortized fees to upper-bound total actual cost.
 
-Gọi `B_t` là số tín dụng còn lại sau `t` thao tác. Trong mô hình ngân hàng đơn giản:
+Let `B_t` be the remaining credit balance after `t` operations. In a simple bank model:
 
 $$
 B_0=0,\qquad
 B_t=B_{t-1}+\hat c_t-c_t.
 $$
 
-Muốn bảo đảm không «vay» chi phí tương lai không hợp lệ, ta cần:
+To guarantee no invalid "borrowing" against future costs, we need:
 
 $$
-B_t\ge 0 \qquad\text{với mọi }t.
+B_t\ge 0 \qquad\text{for all }t.
 $$
 
-Khi đó:
+Then:
 
 $$
 \sum_{i=1}^{m}c_i
@@ -238,18 +238,18 @@ $$
 \le\sum_{i=1}^{m}\hat c_i.
 $$
 
-### 5.1. Thu 3 đơn vị cho mỗi lần thêm mảng động
+### 5.1. Charging 3 Units per Dynamic Array Append
 
-Trong mô hình mảng tăng dung lượng gấp đôi:
+In the capacity-doubling array model:
 
-- **1 đơn vị** trả ngay việc ghi phần tử mới.
-- **2 đơn vị** được dự trữ để chi trả cho những lần sao chép khi tăng dung lượng.
+- **1 unit** immediately pays for writing the new element.
+- **2 units** are saved to pay for future copying during expansion.
 
-Tại một lần tăng từ dung lượng `k` lên `2k`, cần sao chép `k` phần tử. Kể từ lần tăng dung lượng trước (từ `k/2` lên `k`), có `k/2` lần thêm; mỗi lần đã dự trữ **2** đơn vị, đủ tổng `k` để trả cho đợt sao chép kế tiếp. Trường hợp tăng đầu tiên từ 1 lên 2 được chi trả bởi tín dụng của lần thêm đầu tiên. Số tín dụng có thể còn dư.
+Upon expanding from capacity `k` to `2k`, `k` elements must be copied. Since the previous expansion (from `k/2` to `k`), `k/2` appends occurred; each saved **2** units, totaling `k` to pay for the upcoming copy pass. The first expansion from 1 to 2 is covered by the first append's credit. Some credit may remain left over.
 
-Với chín lần thêm ở phần trước, nếu thu `3` đơn vị mỗi lần:
+For the nine appends above, charging `3` units each time:
 
-| Lần thêm | Chi phí thực `c_i` | Thu `\hat c_i` | Số dư sau thao tác |
+| Append | Actual cost `c_i` | Charged `\hat c_i` | Balance after op |
 | ---: | ---: | ---: | ---: |
 | 1 | 1 | 3 | 2 |
 | 2 | 2 | 3 | 3 |
@@ -261,36 +261,36 @@ Với chín lần thêm ở phần trước, nếu thu `3` đơn vị mỗi lầ
 | 8 | 1 | 3 | 9 |
 | 9 | 9 | 3 | 3 |
 
-Số dư **không âm** ở mọi bước. Tổng phí được thu là `27`, tổng chi phí thực là `24`, tín dụng còn lại là `3`. Do đó mức phí khấu hao **3 đơn vị cho mỗi lần thêm** là đủ trong mô hình này.
+The balance is **nonnegative** at every step. Total fee collected is `27`, total actual cost is `24`, remaining credit is `3`. Hence an amortized charge of **3 units per append** suffices in this model.
 
-### 5.2. Ý nghĩa của tín dụng
+### 5.2. Meaning of Credit
 
-Tín dụng là **công cụ chứng minh**, không bắt buộc phải được lưu thành biến trong chương trình đang chạy. Nó không phải chi phí CPU thật hoặc khoản tiền kế toán. Phân tích kế toán giúp trả lời câu hỏi: «Một thao tác rẻ có thể trả trước bao nhiêu để bù cho việc nó tạo ra trong tương lai?»
+Credit is a **proof tool**, not required to be stored as a variable in the running program. It is neither real CPU cost nor financial accounting money. Accounting analysis helps answer: "How much can a cheap operation pre-pay to cover the future work it creates?"
 
-Mức phí gán ra **không nhất thiết bằng chi phí trung bình quan sát được**. Ta chủ động chọn một mức đủ lớn để **bảo đảm không âm ở mọi tiền tố** của bất kỳ chuỗi hợp lệ nào.
+The assigned fee **need not equal the observed average cost**. We deliberately pick a fee large enough to **guarantee non-negativity across all prefixes** of any valid sequence.
 
-## 6. Phương pháp thế năng (*potential method*)
+## 6. Potential Method
 
-Thay vì lưu tín dụng rời rạc cho từng phần tử, phương pháp thế năng gán một giá trị `\Phi(D)` cho **trạng thái cấu trúc dữ liệu** `D`.
+Instead of attaching discrete credits to individual elements, the potential method assigns a value `\Phi(D)` to the **data structure state** `D`.
 
-Gọi:
+Let:
 
-- `D_{i-1}` là trạng thái trước thao tác thứ `i`.
-- `D_i` là trạng thái sau thao tác.
-- `c_i` là chi phí thực của thao tác.
-- `\Phi(D)` là **hàm thế năng** (*potential function*) do ta chọn.
+- `D_{i-1}` be the state before the `i`-th operation.
+- `D_i` be the state after the operation.
+- `c_i` be the actual cost of the operation.
+- `\Phi(D)` be our chosen **potential function**.
 
-Chi phí khấu hao được định nghĩa:
+Amortized cost is defined as:
 
 $$
 \hat c_i=c_i+\Phi(D_i)-\Phi(D_{i-1}).
 $$
 
-**Cách đọc:** nếu một thao tác tích lũy thêm thế năng, phí khấu hao cao hơn chi phí thực; nếu thao tác tiêu thụ thế năng, phí khấu hao có thể thấp hơn chi phí thực. Hàm thế năng được xây dựng để lượng tích lũy có thể «chi trả» cho công việc tương lai.
+**How to read it:** if an operation builds up potential, amortized cost exceeds actual cost; if an operation releases potential, amortized cost can be lower than actual cost. The potential function is crafted so accumulated potential "pays" for future work.
 
-### 6.1. Tổng thu gọn theo chuỗi
+### 6.1. Telescoping Sum Across the Sequence
 
-Cộng qua `m` thao tác:
+Summing over `m` operations:
 
 $$
 \begin{aligned}
@@ -301,113 +301,113 @@ $$
 \end{aligned}
 $$
 
-Suy ra:
+Hence:
 
 $$
 \sum_{i=1}^{m}c_i
 =\sum_{i=1}^{m}\hat c_i+\Phi(D_0)-\Phi(D_m).
 $$
 
-Nếu chọn `\Phi(D_0)=0` và `\Phi(D_i)\ge0` trong mọi trạng thái đạt được, thì:
+If we choose `\Phi(D_0)=0` and `\Phi(D_i)\ge0` across all reachable states, then:
 
 $$
 \sum_{i=1}^{m}c_i\le\sum_{i=1}^{m}\hat c_i.
 $$
 
-Đó là lý do **điều kiện thế năng ban đầu và thế năng không âm** thường xuất hiện trong chứng minh khấu hao. Nếu `\Phi(D_0)` khác 0, cần giữ lại hạng `\Phi(D_0)` trong cận tổng; không được tự ý bỏ nó.
+That is why **initial-potential and non-negative-potential conditions** regularly appear in amortized proofs. If `\Phi(D_0)` is nonzero, keep the `\Phi(D_0)` term in the total bound; do not drop it arbitrarily.
 
-Không phải mọi hàm thế năng tùy tiện đều giúp chứng minh cận tốt. Ta phải chọn `\Phi` phản ánh **công việc có thể tích lũy hoặc giải phóng** trong trạng thái.
+Not every arbitrary potential function yields a good bound. We must choose `\Phi` to reflect **work that can be stored up or released** within the state.
 
-## 7. Ví dụ thế năng: bộ đếm nhị phân
+## 7. Potential Example: Binary Counter
 
-Xét bộ đếm nhị phân không âm, ban đầu bằng `0`. Thao tác `INCREMENT` tăng bộ đếm thêm một. **Chi phí thực** được tính bằng **số bit phải lật** trong phép tăng.
+Consider a nonnegative binary counter, initially `0`. The `INCREMENT` operation increments the counter by one. **Actual cost** is measured by the **number of bits flipped** during the increment.
 
-Ví dụ:
+Examples:
 
 ```text
-0000 -> 0001 : lật 1 bit
-0001 -> 0010 : lật 2 bit
-0011 -> 0100 : lật 3 bit
-0111 -> 1000 : lật 4 bit
+0000 -> 0001 : flip 1 bit
+0001 -> 0010 : flip 2 bits
+0011 -> 0100 : flip 3 bits
+0111 -> 1000 : flip 4 bits
 ```
 
-Ta giả định biểu diễn có thể mở rộng đủ bit khi cần, không tràn ở một độ rộng cố định. Một lần tăng sau dãy bit `1` kéo dài có thể đắt, nhưng các lần tăng khác rất rẻ.
+Assume the representation can expand to enough bits as needed, without overflowing a fixed width. An increment following a long trailing run of `1` bits can be expensive, yet other increments are very cheap.
 
-### 7.1. Đếm số bit lật
+### 7.1. Counting Bit Flips
 
-Gọi `t` là số bit `1` liên tiếp ở cuối biểu diễn **trước khi tăng**.
+Let `t` be the number of consecutive trailing `1` bits **before incrementing**.
 
-- `t` bit `1` phía cuối sẽ đổi thành `0`.
-- Bit `0` kế tiếp sẽ đổi thành `1` (hoặc thêm bit cao mới khi cần).
+- Those `t` trailing `1` bits flip to `0`.
+- The next `0` bit flips to `1` (or a new higher-order bit is added if needed).
 
-Vì thế chi phí thực:
+Thus actual cost:
 
 $$
 c_i=t+1.
 $$
 
-### 7.2. Chọn thế năng là số bit 1
+### 7.2. Choosing Potential as the Number of 1-Bits
 
-Đặt:
+Define:
 
 $$
-\Phi(D)=\text{số lượng bit 1 trong bộ đếm}.
+\Phi(D)=\text{number of 1-bits in the counter}.
 $$
 
-Thế năng ban đầu bằng 0 và luôn không âm. Khi tăng:
+Initial potential is 0 and is always nonnegative. When incrementing:
 
-- `t` bit 1 bị xóa làm thế năng giảm `t`.
-- Một bit 0 trở thành 1 làm thế năng tăng `1`.
+- `t` 1-bits are cleared, decreasing potential by `t`.
+- One 0-bit becomes 1, increasing potential by `1`.
 
-Do đó:
+Therefore:
 
 $$
 \Delta\Phi=1-t.
 $$
 
-Chi phí khấu hao của mỗi lần tăng:
+Amortized cost of each increment:
 
 $$
 \hat c_i=(t+1)+(1-t)=2.
 $$
 
-**Kết luận:** mọi lần tăng có **chi phí khấu hao đúng 2 đơn vị** trong mô hình đếm bit lật, dù một lần tăng riêng lẻ có thể lật rất nhiều bit.
+**Conclusion:** every increment has an **amortized cost of exact 2 units** in the bit-flip model, even though a single increment can flip very many bits.
 
-| Thay đổi | Bit lật, `c_i` | `\Phi` trước → sau | `\Delta\Phi` | `\hat c_i` |
+| Transition | Bits flipped, `c_i` | `\Phi` before → after | `\Delta\Phi` | `\hat c_i` |
 | --- | ---: | --- | ---: | ---: |
 | `0 → 1` | 1 | `0 → 1` | +1 | 2 |
 | `1 → 2` | 2 | `1 → 1` | 0 | 2 |
 | `3 → 4` | 3 | `2 → 1` | -1 | 2 |
 | `7 → 8` | 4 | `3 → 1` | -2 | 2 |
 
-Một chuỗi `m` lần tăng từ 0 có tổng số bit lật **không quá `2m`**, vì `\Phi(D_m)\ge0`.
+A sequence of `m` increments from 0 flips **at most `2m` bits in total**, because `\Phi(D_m)\ge0`.
 
-### 7.3. Bằng chứng khác bằng tổng số lần lật
+### 7.3. Alternative Proof by Summing Flips
 
-Trong `m` lần tăng, bit thấp nhất có thể lật ở mọi lần; bit kế tiếp lật tối đa khoảng mỗi hai lần; bit thứ ba tối đa mỗi bốn lần. Do đó:
+Over `m` increments, the lowest bit flips on every increment; the next bit flips at most roughly every two increments; the third bit at most every four increments. Thus:
 
 $$
-\text{tổng số bit lật}
+\text{total bit flips}
 \le m+\left\lfloor\frac m2\right\rfloor+
 \left\lfloor\frac m4\right\rfloor+\cdots
 <2m.
 $$
 
-Đây là **phương pháp tổng cộng** cho cùng kết luận khấu hao `O(1)` trên mỗi lần tăng. Hai cách chứng minh khác nhau nhưng cùng giải thích vì sao **những lần lật nhiều bit xuất hiện thưa**.
+This is the **aggregate method** giving the same `O(1)` amortized conclusion per increment. The two proofs differ yet both explain why **large-flip steps happen rarely**.
 
-### 7.4. Mã minh họa đếm bit lật
+### 7.4. Illustrative Code Counting Bit Flips
 
 ```python
 def chi_phi_tang_nhi_phan(steps: int) -> list[int]:
     if type(steps) is not int or steps < 0:
-        raise ValueError("steps phải là số nguyên không âm")
+        raise ValueError("steps must be a non-negative integer")
 
     value = 0
     costs = []
     for _ in range(steps):
         before = value
         value += 1
-        # XOR có bit 1 ở đúng những vị trí đã thay đổi.
+        # XOR has 1-bits at exact positions that changed.
         flips = (before ^ value).bit_count()
         costs.append(flips)
     return costs
@@ -417,29 +417,29 @@ print(chi_phi_tang_nhi_phan(8))
 # [1, 2, 1, 3, 1, 2, 1, 4]
 ```
 
-Mã đếm số bit đổi giá trị để kiểm tra ví dụ; **không đo thời gian CPU** của phép XOR hay `bit_count`, vì chúng cũng có chi phí phụ thuộc biểu diễn số nguyên ở mức hiện thực.
+The code counts changed bits to verify the example; it **does not measure CPU time** of XOR or `bit_count`, as those also have costs depending on integer representation at implementation level.
 
-## 8. Thế năng cho chính mảng động tăng gấp đôi
+## 8. Potential for the Doubling Dynamic Array Itself
 
-Ta cũng có thể dùng phương pháp thế năng để phân tích mảng động phần 4, thay vì dựa vào tổng hình học hoặc tín dụng.
+We can also use the potential method to analyze the section 4 dynamic array, rather than relying on geometric sums or credits.
 
-Gọi:
+Let:
 
-- `s` là số phần tử đang có.
-- `c` là dung lượng hiện tại.
-- Mảng bắt đầu với `s=0`, `c=1`, **chỉ thêm** và **chỉ tăng gấp đôi khi đầy**, không thực hiện xóa/thu nhỏ.
+- `s` be the current element count.
+- `c` be the current capacity.
+- The array starts at `s=0`, `c=1`, **append-only** and **doubling when full**, with no deletions/shrinking.
 
-Chọn:
+Choose:
 
 $$
 \Phi(D)=\max(0,2s-c).
 $$
 
-Hàm này luôn không âm và ban đầu `\Phi(D_0)=0`.
+This function is always nonnegative and initially `\Phi(D_0)=0`.
 
-### 8.1. Không cần tăng dung lượng
+### 8.1. No Expansion Needed
 
-Nếu `s<c`, thêm một phần tử có chi phí thực `1`. Dung lượng `c` không đổi, số phần tử tăng từ `s` lên `s+1`, nên thế năng tăng **không quá 2**:
+If `s<c`, appending an element costs actual `1`. Capacity `c` is unchanged and element count rises from `s` to `s+1`, so potential increases by **at most 2**:
 
 $$
 \Delta\Phi
@@ -447,100 +447,100 @@ $$
 \le2.
 $$
 
-Vì thế `\hat c_i\le1+2=3`.
+Thus `\hat c_i\le1+2=3`.
 
-### 8.2. Phải tăng gấp đôi
+### 8.2. Doubling Required
 
-Khi mảng đầy, `s=c=k`. Thao tác sao chép `k` phần tử, ghi thêm một phần tử, nên `c_i=k+1`.
+When the array is full, `s=c=k`. The operation copies `k` elements and writes one new element, so `c_i=k+1`.
 
-Trước khi thêm:
-
-$$
-\Phi_{\text{trước}}=\max(0,2k-k)=k.
-$$
-
-Sau khi tăng dung lượng `k\to2k` và thêm phần tử, số phần tử mới là `k+1`:
+Before appending:
 
 $$
-\Phi_{\text{sau}}
+\Phi_{\text{before}}=\max(0,2k-k)=k.
+$$
+
+After expanding capacity `k\to2k` and adding the element, the new element count is `k+1`:
+
+$$
+\Phi_{\text{after}}
 =\max(0,2(k+1)-2k)=2.
 $$
 
-Do đó:
+Hence:
 
 $$
 \hat c_i=(k+1)+(2-k)=3.
 $$
 
-**Cả hai trường hợp đều có chi phí khấu hao không quá 3**. Suy ra `m` lần thêm từ trạng thái ban đầu tốn không quá `3m` đơn vị thực trong mô hình, đúng với kết luận từ phương pháp tổng cộng và kế toán.
+**Both cases have amortized cost at most 3.** Therefore `m` appends from the initial state cost at most `3m` actual units in the model, matching the conclusions from the aggregate and accounting methods.
 
-Hàm thế năng ở ví dụ này được thiết kế **riêng** cho chính sách tăng gấp đôi mà **không xóa phần tử**. Nếu thay chính sách cấp phát hoặc thêm thao tác thu nhỏ, không được giữ nguyên hàm và mặc nhiên tuyên bố cận cũ vẫn đúng.
+The potential function in this example is tailored **specifically** to the doubling policy **without element deletion**. If the allocation policy changes or shrinking is added, do not keep the same function and assume the old bound still holds.
 
-## 9. Ví dụ ngăn xếp với `MULTIPOP`
+## 9. Stack with `MULTIPOP` Example
 
-Xét một ngăn xếp ban đầu rỗng, hỗ trợ:
+Consider an initially empty stack supporting:
 
-- `PUSH(x)`: đẩy một phần tử, chi phí 1 đơn vị.
-- `POP()`: lấy phần tử trên cùng khi ngăn xếp không rỗng, chi phí 1 đơn vị.
-- `MULTIPOP(k)`: lấy tối đa `k` phần tử từ đỉnh, chi phí bằng **số phần tử thực sự lấy ra**.
+- `PUSH(x)`: push one element, cost 1 unit.
+- `POP()`: pop the top element when non-empty, cost 1 unit.
+- `MULTIPOP(k)`: pop up to `k` elements from the top, cost equal to **number of elements actually popped**.
 
-Một lời gọi `MULTIPOP(k)` có thể xóa rất nhiều phần tử, nên chi phí tệ nhất của lời gọi đó có thể là `O(n)` với `n` là kích thước ngăn xếp hiện tại.
+A single `MULTIPOP(k)` call can remove many elements, so its single-call worst-case cost can be `O(n)` where `n` is the current stack size.
 
-### 9.1. Tổng cộng trên mọi chuỗi thao tác
+### 9.1. Aggregate Over Any Sequence of Operations
 
-Tính từ **ngăn xếp rỗng**, mỗi phần tử chỉ được:
+Starting from an **empty stack**, each element can only be:
 
-1. Đẩy vào **một lần**.
-2. Lấy ra **tối đa một lần** trước khi không còn nằm trong ngăn xếp.
+1. Pushed **once**.
+2. Popped **at most once** before no longer being in the stack.
 
-Nếu chuỗi có `m` lời gọi hợp lệ, đặt `p` là số lời gọi `PUSH`. Tổng số lần lấy phần tử ra — qua `POP` và `MULTIPOP` — không thể vượt `p`.
+If a sequence has `m` valid calls, let `p` be the number of `PUSH` calls. Total pops — across both `POP` and `MULTIPOP` — cannot exceed `p`.
 
-Vậy:
+Thus:
 
 $$
-\text{tổng chi phí}\le
-\underbrace{p}_{\text{đẩy}}+
-\underbrace{p}_{\text{lấy ra}}
+\text{total cost}\le
+\underbrace{p}_{\text{pushes}}+
+\underbrace{p}_{\text{pops}}
 \le2m.
 $$
 
-Suy ra chi phí khấu hao **`O(1)` cho mỗi lời gọi** trong mô hình này, dù một lời gọi `MULTIPOP` riêng lẻ có thể là `\Theta(n)`.
+Hence amortized cost is **`O(1)` per call** in this model, even though a single `MULTIPOP` call can be `\Theta(n)`.
 
-### 9.2. Chứng minh bằng tín dụng
+### 9.2. Credit Proof
 
-Có thể thu **2 đơn vị** cho mỗi `PUSH`:
+Charge **2 units** for each `PUSH`:
 
-- 1 đơn vị trả thao tác đẩy.
-- 1 đơn vị được gắn như tín dụng lên phần tử vừa đẩy.
+- 1 unit pays for the push itself.
+- 1 unit stays attached as credit on the newly pushed element.
 
-Khi một phần tử bị `POP` hoặc `MULTIPOP` lấy ra, dùng tín dụng đã gắn với **chính phần tử đó** để trả công việc. Vì mỗi phần tử được lấy ra nhiều nhất một lần, không có khoản nào cần trả hai lần.
+When an element is popped by `POP` or `MULTIPOP`, use the credit attached to **that very element** to pay for the work. Because each element is popped at most once, nothing ever needs to be paid twice.
 
-**Lưu ý:** phân tích này chưa tính một khoản kiểm tra điều kiện hằng số cho mỗi lời gọi. Nếu mỗi lời gọi tốn thêm `O(1)` phí điều phối, tổng vẫn là `O(m)`; chỉ thay đổi hằng số trong cận.
+**Note:** this analysis omits a constant condition-check fee per call. If each call incurs an extra `O(1)` dispatch cost, the total remains `O(m)`; only the constant in the bound changes.
 
-### 9.3. Vì sao ví dụ này quan trọng?
+### 9.3. Why This Example Matters
 
-Nó cho thấy **một thao tác tốn nhiều công việc không nhất thiết phá vỡ bảo đảm khấu hao**, nếu công việc đó chỉ xử lý những đối tượng được tạo ra bởi các thao tác trước và **không thể bị xử lý đắt lặp đi lặp lại vô hạn**.
+It shows that **an operation doing lots of work does not necessarily break an amortized guarantee**, provided that work only processes objects created by earlier operations and **cannot be repeatedly re-processed expensively without bound**.
 
-## 10. Hàng đợi bằng hai ngăn xếp: một lần lấy có thể đắt
+## 10. Two-Stack Queue: A Single Dequeue Can Be Expensive
 
-Ta có thể tạo hàng đợi **FIFO** (*vào trước, ra trước*) bằng hai ngăn xếp **LIFO** (*vào sau, ra trước*):
+We can build a **FIFO** (*first-in, first-out*) queue using two **LIFO** (*last-in, first-out*) stacks:
 
-- `in_stack` chứa các phần tử mới thêm.
-- `out_stack` chứa các phần tử sẵn sàng được lấy ra theo thứ tự FIFO.
-- Khi cần `dequeue` mà `out_stack` rỗng, chuyển tất cả phần tử từ `in_stack` sang `out_stack` bằng các thao tác `pop` rồi `push`. Quá trình đảo thứ tự làm phần tử vào sớm nhất nằm trên đỉnh `out_stack`.
+- `in_stack` holds newly enqueued elements.
+- `out_stack` holds elements ready to be dequeued in FIFO order.
+- When `dequeue` is needed and `out_stack` is empty, move all elements from `in_stack` to `out_stack` via `pop` then `push`. This reversal puts the earliest-inserted element on top of `out_stack`.
 
 ```mermaid
 flowchart TD
-    A["enqueue(x)"] --> B["Đẩy x vào in_stack"]
-    C["dequeue()"] --> D{"out_stack có phần tử?"}
-    D -- "Có" --> E["Pop từ out_stack"]
-    D -- "Không" --> F["Chuyển toàn bộ in_stack sang out_stack"]
-    F --> G{"out_stack còn rỗng?"}
-    G -- "Không" --> E
-    G -- "Có" --> H["Báo hàng đợi rỗng"]
+    A["enqueue(x)"] --> B["Push x onto in_stack"]
+    C["dequeue()"] --> D{"Does out_stack have elements?"}
+    D -- "Yes" --> E["Pop from out_stack"]
+    D -- "No" --> F["Transfer all of in_stack to out_stack"]
+    F --> G{"Is out_stack still empty?"}
+    G -- "No" --> E
+    G -- "Yes" --> H["Raise empty queue error"]
 ```
 
-### 10.1. Cài đặt Python
+### 10.1. Python Implementation
 
 ```python
 class HangDoiHaiStack:
@@ -556,7 +556,7 @@ class HangDoiHaiStack:
             while self.in_stack:
                 self.out_stack.append(self.in_stack.pop())
         if not self.out_stack:
-            raise IndexError("Không thể lấy từ hàng đợi rỗng")
+            raise IndexError("Cannot dequeue from an empty queue")
         return self.out_stack.pop()
 
 
@@ -571,183 +571,183 @@ print(q.dequeue())  # 30
 print(q.dequeue())  # 40
 ```
 
-### 10.2. Phân tích bằng tổng cộng
+### 10.2. Aggregate Analysis
 
-Mỗi phần tử có vòng đời tối đa:
+Each element has a maximum lifecycle of:
 
-1. Được đẩy vào `in_stack` **một lần**.
-2. Được lấy ra khỏi `in_stack` **một lần**.
-3. Được đẩy vào `out_stack` **một lần**.
-4. Được lấy ra khỏi `out_stack` **một lần**.
+1. Pushed onto `in_stack` **once**.
+2. Popped from `in_stack` **once**.
+3. Pushed onto `out_stack` **once**.
+4. Popped from `out_stack` **once**.
 
-Trong mô hình tính mỗi thao tác stack bằng 1 đơn vị, mỗi phần tử gây tối đa **4 thao tác stack** trên toàn bộ vòng đời. Vì thế một chuỗi `m` thao tác hàng đợi hợp lệ có tổng chi phí `O(m)` (kể cả phí kiểm tra hằng số mỗi lời gọi).
+In a model where each stack operation costs 1 unit, each element causes at most **4 stack operations** across its entire lifetime. Thus any valid sequence of `m` queue operations has `O(m)` total cost (even including constant per-call checks).
 
-Một `dequeue` phải chuyển `k` phần tử có thể tốn `2k+1` thao tác stack, tức **`O(k)` tệ nhất cho một lời gọi**. Nhưng phần tử đã chuyển sang `out_stack` sẽ **không bị chuyển ngược về `in_stack`**, nên tổng số lần chuyển trong cả chuỗi vẫn bị chặn tuyến tính.
+A `dequeue` that must transfer `k` elements can take `2k+1` stack operations, i.e., **`O(k)` single-call worst case**. Yet elements moved to `out_stack` are **never moved back to `in_stack`**, so total transfers across the sequence remain linearly bounded.
 
-### 10.3. Phân tích bằng hàm thế năng
+### 10.3. Potential Method Analysis
 
-Đặt:
+Set:
 
 $$
 \Phi(D)=2\cdot|\texttt{in\_stack}|.
 $$
 
-Thế năng ban đầu bằng 0 và luôn không âm.
+Initial potential is 0 and always nonnegative.
 
-| Thao tác | Chi phí thực | Độ biến thiên thế năng | Chi phí khấu hao |
+| Operation | Actual cost | Potential change | Amortized cost |
 | --- | --- | --- | --- |
-| `enqueue` | 1 lần `push` | `+2` | `3` |
-| `dequeue` khi `out_stack` không rỗng | 1 lần `pop` | 0 | `1` |
-| `dequeue` khi phải chuyển `k` phần tử | `2k+1` thao tác stack | `-2k` | `1` |
+| `enqueue` | 1 `push` | `+2` | `3` |
+| `dequeue` when `out_stack` non-empty | 1 `pop` | 0 | `1` |
+| `dequeue` transferring `k` elements | `2k+1` stack ops | `-2k` | `1` |
 
-Do đó mọi lời gọi thành công có **chi phí khấu hao không quá một hằng số**. Đây là một ví dụ rất rõ: **phần lớn công việc chuyển phần tử đã được trả trước bằng thế năng tích lũy khi thêm vào hàng đợi**.
+Hence every successful call has **amortized cost bounded by a constant**. This is a crystal-clear example: **most of the transfer work was pre-paid via potential accumulated on enqueue**.
 
-Phân tích giả định các thao tác stack cơ bản có chi phí `O(1)` theo mô hình phù hợp. Với `list` trong Python, `append` cũng có thể dùng kỹ thuật cấp phát mảng động; khi muốn phân tích từ cấp độ phần cứng tới chương trình, phải xét thêm chính sách cấp phát của cấu trúc nền tảng thay vì coi kết quả mô hình là thời gian tuyệt đối.
+The analysis assumes underlying stack operations cost `O(1)` in the appropriate model. With Python `list`, `append` itself uses dynamic array allocation; when analyzing all the way from hardware up to program level, the underlying structure's allocation policy must also be considered rather than treating modeled results as absolute runtime.
 
-## 11. Phân tích trung bình theo xác suất: ví dụ tìm kiếm tuyến tính
+## 11. Probabilistic Average-Case Analysis: Linear Search Example
 
-Để thấy rõ **average-case** là một câu hỏi khác, xét thuật toán tìm kiếm tuyến tính trên danh sách `n\ge1` phần tử. Nó so sánh `x` lần lượt với các phần tử từ đầu đến khi thấy khớp hoặc duyệt hết.
+To see clearly that **average-case** is a different question, consider linear search on a list of `n\ge1` elements. It compares `x` sequentially against elements from the start until a match is found or the end is reached.
 
-Giả sử **chắc chắn tìm thấy**, có đúng một vị trí chứa `x`, và vị trí ấy được chọn **đồng xác suất** từ `0` đến `n-1`.
+Suppose it is **guaranteed to be found**, exact one position holds `x`, and that position is chosen **uniformly at random** from `0` to `n-1`.
 
-- Nếu `x` ở chỉ số `0`, cần `1` phép so sánh.
-- Nếu ở chỉ số `1`, cần `2` phép so sánh.
-- Nếu ở chỉ số `n-1`, cần `n` phép so sánh.
+- If `x` is at index `0`, `1` comparison is needed.
+- If at index `1`, `2` comparisons are needed.
+- If at index `n-1`, `n` comparisons are needed.
 
-Đặt `C` là số phép so sánh. Chi phí kỳ vọng:
+Let `C` be the number of comparisons. Expected cost:
 
 $$
 \begin{aligned}
-\mathbb{E}[C\mid\text{tìm thấy}]
+\mathbb{E}[C\mid\text{found}]
 &=\frac1n\sum_{i=1}^{n}i\\
 &=\frac{n+1}{2}.
 \end{aligned}
 $$
 
-Vậy trong **mô hình xác suất vừa nêu**, số phép so sánh trung bình là `(n+1)/2=\Theta(n)`. Nhưng vẫn tồn tại trường hợp cần **`n` phép so sánh**; nếu `x` không xuất hiện thì cũng phải so sánh cả `n` phần tử.
+Thus in the **stated probability model**, average comparisons are `(n+1)/2=\Theta(n)`. Yet a case needing **`n` comparisons** still exists; if `x` does not appear, all `n` elements must also be compared.
 
-### 11.1. Nếu có xác suất không tìm thấy
+### 11.1. If There Is a Probability of Not Finding It
 
-Giả sử thêm:
+Further suppose:
 
-- Xác suất truy vấn **tìm thấy** là `p`.
-- Khi tìm thấy, vị trí khớp duy nhất **phân bố đều** như trên.
-- Khi không tìm thấy, thuật toán dùng đúng `n` phép so sánh.
+- Probability a query **succeeds** is `p`.
+- When found, the unique match position is **uniformly distributed** as above.
+- When not found, the algorithm uses exact `n` comparisons.
 
-Khi đó:
+Then:
 
 $$
 \mathbb{E}[C]
 =p\cdot\frac{n+1}{2}+(1-p)\cdot n.
 $$
 
-Thay đổi `p` hoặc phân phối vị trí khớp sẽ thay đổi kỳ vọng. Ví dụ các truy vấn thường tìm phần tử đầu tiên sẽ có chi phí kỳ vọng khác với truy vấn thường tìm phần tử cuối, dù **thuật toán tìm kiếm không hề thay đổi**.
+Changing `p` or the match position distribution changes the expectation. For example, queries usually seeking the first element will have a different expected cost from queries usually seeking the last element, even though **the search algorithm has not changed at all**.
 
-### 11.2. Đặt cạnh nhau hai loại phát biểu
+### 11.2. Side-by-Side Comparison of the Two Claim Types
 
-| Mảng động tăng gấp đôi | Tìm kiếm tuyến tính |
+| Capacity-doubling dynamic array | Linear search |
 | --- | --- |
-| «Với **mọi** chuỗi `m` lần thêm từ trạng thái chuẩn, tổng chi phí `O(m)`.» | «Theo **phân phối vị trí khớp đã giả định**, số phép so sánh kỳ vọng là `(n+1)/2`.» |
-| Không cần xác suất. | Phải nêu mô hình xác suất. |
-| Có thể có một lần thêm rất đắt. | Có thể có một truy vấn tốn `n` phép so sánh. |
-| Cận nói về **tổng chi phí qua một chuỗi thao tác**. | Cận nói về **kỳ vọng trên đầu vào/trường hợp**. |
+| "For **every** sequence of `m` appends from standard state, total cost is `O(m)`." | "Under the **assumed match-position distribution**, expected comparisons are `(n+1)/2`." |
+| Needs no probability. | Must state a probability model. |
+| A single append can be very expensive. | A single query can take `n` comparisons. |
+| Bound describes **total cost over an operation sequence**. | Bound describes **expectation over inputs/cases**. |
 
-**Cẩn thận:** cả hai nơi đều có từ «trung bình» nhưng **không cùng lượng từ**. Chi phí khấu hao là cách phân bổ cận tổng được chứng minh cho mọi chuỗi; trường hợp trung bình là kỳ vọng phụ thuộc một phân phối xác suất.
+**Caution:** both places use the word "average", yet **with different quantifiers**. Amortized cost is a way of distributing a total bound proved for every sequence; average-case is an expectation dependent on a probability distribution.
 
-## 12. Ba phương pháp khấu hao có cùng mục tiêu
+## 12. Three Amortization Methods Sharing the Same Goal
 
-Một bài toán khấu hao có thể được chứng minh bằng nhiều phương pháp:
+An amortized problem can be proved using several methods:
 
-| Phương pháp | Ý tưởng chứng minh | Khi nào dễ dùng |
+| Method | Proof idea | When easiest to use |
 | --- | --- | --- |
-| **Tổng cộng** (*aggregate*) | Cộng trực tiếp toàn bộ công việc trong một chuỗi `m` thao tác | Khi đếm được số lần tái cấp phát, lật bit, đẩy/lấy phần tử |
-| **Kế toán** (*accounting*) | Thu một khoản trên mỗi thao tác, để dành tín dụng cho việc đắt về sau | Khi có thể gắn tín dụng cho phần tử hoặc lần thao tác |
-| **Thế năng** (*potential*) | Gán thế năng cho trạng thái; biến thiên thế năng bù chi phí đắt | Khi trạng thái có một đại lượng tổng quát dễ đo |
+| **Aggregate** | Directly sum all work across a sequence of `m` operations | When reallocations, bit flips, or pushes/pops can be counted |
+| **Accounting** | Charge a fee per operation, saving credit for future expensive work | When credit can be attached to elements or steps |
+| **Potential** | Assign potential to state; potential drops cover expensive cost | When state has a clean global measurable quantity |
 
-Với mảng động:
+For dynamic arrays:
 
-- Tổng cộng: số lần sao chép tạo cấp số nhân, tổng nhỏ hơn `2m`.
-- Kế toán: thu 3 đơn vị mỗi `append`, tích lũy phần dư cho lần sao chép.
-- Thế năng: `\Phi(D)=\max(0,2s-c)`, mỗi `append` có `\hat c_i\le3`.
+- Aggregate: copy counts form a geometric series, summing below `2m`.
+- Accounting: charge 3 units per `append`, saving surplus for copies.
+- Potential: `\Phi(D)=\max(0,2s-c)`, every `append` has `\hat c_i\le3`.
 
-Với bộ đếm nhị phân:
+For binary counters:
 
-- Tổng cộng: bit thứ `j` lật thưa dần theo tần suất cấp số nhân.
-- Thế năng: số bit 1 đang có, mỗi lần tăng có `\hat c_i=2`.
+- Aggregate: bit `j` flips exponentially less frequently.
+- Potential: current count of 1-bits, each increment has `\hat c_i=2`.
 
-Với hàng đợi hai stack:
+For two-stack queues:
 
-- Tổng cộng: mỗi phần tử đi qua tối đa bốn thao tác stack.
-- Thế năng: `2|in\_stack|` bù cho lần chuyển hàng loạt.
+- Aggregate: each element undergoes at most four stack operations.
+- Potential: `2|in\_stack|` covers bulk transfers.
 
-Một chứng minh tốt là chứng minh **dễ kiểm tra, giữ đúng điều kiện ban đầu và không che giấu chi phí**. Không bắt buộc mỗi bài toán phải sử dụng đủ cả ba phương pháp.
+A good proof is one that is **easy to check, preserves initial conditions, and hides no costs**. Every problem does not have to use all three methods.
 
-## 13. Khi phân tích khấu hao bị phá vỡ bởi chính sách cập nhật
+## 13. When Amortized Analysis Breaks Due to Update Policies
 
-Phân tích khấu hao **không nói rằng bất cứ cấu trúc dữ liệu có thao tác hiếm nhưng đắt nào cũng tự động đạt `O(1)`**. Cần chứng minh các thao tác đắt **không thể xảy ra quá thường xuyên so với công việc rẻ tạo ra chúng**.
+Amortized analysis **does not claim that any data structure with rare expensive operations automatically achieves `O(1)`**. You must prove expensive operations **cannot happen too frequently relative to the cheap work funding them**.
 
-### 13.1. Mảng tăng dung lượng mỗi lần đúng một ô
+### 13.1. Array Growing by Exact One Slot Each Time
 
-Giả sử mảng bắt đầu dung lượng 1. Khi đầy, thay vì tăng gấp đôi, ta **chỉ tăng dung lượng thêm 1**.
+Suppose the array starts at capacity 1. When full, instead of doubling, we **grow capacity by only 1**.
 
-Để thêm lần thứ `i` (với `i\ge2`), mảng có thể phải sao chép `i-1` phần tử. Sau `m` lần thêm:
+On the `i`-th append (for `i\ge2`), the array may have to copy `i-1` elements. After `m` appends:
 
 $$
-\text{tổng bản sao}
+\text{total copies}
 =1+2+3+\cdots+(m-1)
 =\frac{m(m-1)}2.
 $$
 
-Tổng chi phí là `\Theta(m^2)`; chi phí khấu hao **`\Theta(m)` mỗi lần thêm** nếu xét bình quân trên chuỗi `m` lần thêm. Không thể chỉ vì dùng tên «mảng động» mà gán kết luận `O(1)` khấu hao cho **mọi chính sách tăng dung lượng**.
+Total cost is `\Theta(m^2)`; amortized cost is **`\Theta(m)` per append** averaged over the sequence of `m` appends. You cannot slap an `O(1)` amortized label onto **every growth policy** just because the structure is called a "dynamic array".
 
-### 13.2. Thu nhỏ quá sớm có thể gây *thrashing*
+### 13.2. Shrinking Too Early Can Cause *Thrashing*
 
-Giả sử chính sách:
+Consider the policy:
 
-- Khi đầy, tăng dung lượng **gấp đôi**.
-- Khi xóa khiến số phần tử còn đúng **một nửa dung lượng**, lập tức thu nhỏ dung lượng về **một nửa**.
+- When full, **double** capacity.
+- When a deletion leaves elements at exact **half capacity**, immediately shrink capacity by **half**.
 
-Nếu đang có `k+1` phần tử trong dung lượng `2k`:
+If there are `k+1` elements in capacity `2k`:
 
-1. Xóa một phần tử còn `k`, lập tức thu nhỏ từ `2k` về `k`, phải sao chép `k` phần tử.
-2. Thêm một phần tử khi vùng dung lượng `k` đã đầy, phải tăng từ `k` lên `2k`, lại sao chép `k` phần tử.
-3. Lặp lại hai thao tác ấy.
+1. Delete one element leaving `k`, immediately shrink from `2k` to `k`, copying `k` elements.
+2. Append one element when capacity `k` is full, expanding from `k` to `2k`, again copying `k` elements.
+3. Repeat those two operations.
 
-Mỗi cặp xóa–thêm chỉ thay đổi kích thước quanh `k` nhưng có thể buộc sao chép `\Theta(k)` phần tử **mỗi lần**. Đây là hiện tượng cấp phát qua lại (*thrashing*).
+Each delete–append pair changes size only around `k` yet can force copying `\Theta(k)` elements **every time**. This is allocation **thrashing**.
 
-Một cách thiết kế thường gặp là **dùng ngưỡng thu nhỏ thấp hơn ngưỡng mở rộng**, chẳng hạn chỉ thu nhỏ khi số phần tử ở mức khoảng **một phần tư dung lượng**, để tạo khoảng đệm giữa hai lần cấp phát. Nhưng muốn khẳng định cận khấu hao cho một chính sách cụ thể, vẫn cần chứng minh với cả **thao tác thêm lẫn xóa**, hàm thế năng hoặc tín dụng phù hợp.
+A common design is to **use a shrinking threshold lower than the expansion threshold**, such as shrinking only when elements drop to roughly **one-quarter of capacity**, leaving a buffer between allocations. Still, to claim an amortized bound for a specific policy, you must prove it for both **insertions and deletions** using a suitable potential function or credit scheme.
 
-### 13.3. Chi phí bên ngoài cấu trúc
+### 13.3. Costs Outside the Structure
 
-Ngay cả khi số phép sao chép là `O(m)`, thời gian thật có thể chịu thêm:
+Even when copy counts are `O(m)`, real runtime may incur:
 
-- Chi phí xin cấp phát và giải phóng vùng nhớ.
-- Sự khác biệt giữa sao chép byte và sao chép đối tượng phức tạp.
-- Cache CPU, truy cập bộ nhớ không liên tục hoặc lỗi trang.
-- Độ trễ tạm dừng do bộ gom rác hoặc các thao tác đồng bộ.
-- Khối lượng công việc khác trên máy.
+- Memory allocation and deallocation overhead.
+- Differences between copying raw bytes and copying complex objects.
+- CPU caches, non-contiguous memory accesses, or page faults.
+- Garbage-collector pause latencies or synchronization operations.
+- Other workloads running on the machine.
 
-**Kết quả khấu hao là phát biểu trong mô hình chi phí đã định nghĩa**, không phải cam kết rằng không có lần thao tác nào gây trễ cao. Với hệ thống có hạn phản hồi cứng (*hard real-time*), cận tệ nhất **cho từng thao tác** có thể quan trọng hơn cận khấu hao.
+**Amortized results are statements within the defined cost model**, not promises that no single operation causes high latency. For **hard real-time** systems, **per-operation** worst-case bounds can matter more than amortized bounds.
 
-## 14. Khấu hao không thay thế đo lường và kiểm thử
+## 14. Amortization Does Not Replace Measurement and Testing
 
-Để đánh giá một hiện thực thực tế, cần kết hợp **chứng minh lý thuyết** với **đo thực nghiệm**.
+To evaluate a real implementation, combine **theoretical proofs** with **empirical measurement**.
 
-### 14.1. Đo gì?
+### 14.1. What to Measure?
 
-| Đại lượng | Trả lời điều gì? | Giới hạn |
+| Metric | What does it answer? | Limitations |
 | --- | --- | --- |
-| Tổng số thao tác/copies | Tổng công việc theo mô hình lý thuyết | Không phản ánh trực tiếp mili giây |
-| Thời gian toàn chuỗi | Tổng công việc trên thiết bị thật | Có thể che mất lần thao tác chậm bất thường |
-| Độ trễ từng thao tác | Lần nào gây dừng lâu? | Bị ảnh hưởng môi trường và nhiễu đo |
-| Phân vị độ trễ (p95, p99) | Một phần lớn thao tác phản hồi ở mức nào? | Phụ thuộc tập mẫu và quy tắc đo |
-| Bộ nhớ đỉnh và dung lượng dự trữ | Đổi bộ nhớ lấy tốc độ ra sao? | Chính sách cấp phát khác nhau giữa hiện thực |
+| Total operations/copies | Total work in theoretical model | Does not directly reflect milliseconds |
+| Whole-sequence time | Total work on real hardware | Can mask unusually slow single steps |
+| Per-operation latency | Which steps cause long pauses? | Affected by environment and measurement noise |
+| Latency percentiles (p95, p99) | At what level do most operations respond? | Depends on sample set and measurement rules |
+| Peak memory and reserve capacity | How is memory traded for speed? | Allocation policies differ across implementations |
 
-Một mảng động có `O(1)` khấu hao cho `append` vẫn có những lần thêm buộc di chuyển lượng dữ liệu lớn. Nếu ứng dụng cần mọi thao tác kết thúc dưới một ngưỡng thời gian nghiêm ngặt, chỉ dựa vào chứng minh khấu hao là **không đủ**.
+A dynamic array with `O(1)` amortized `append` still has appends that must move large amounts of data. If an application needs every operation to finish under a strict latency threshold, an amortized proof alone is **insufficient**.
 
-### 14.2. Bài thực hành đo chi phí mô hình
+### 14.2. Lab Exercise Measuring Modeled Cost
 
-Dùng hàm `chi_phi_them_mang_dong` ở phần 4:
+Using `chi_phi_them_mang_dong` from section 4:
 
 ```python
 for m in (1, 2, 3, 5, 9, 17, 33):
@@ -757,118 +757,118 @@ for m in (1, 2, 3, 5, 9, 17, 33):
     print(m, total, mean_observed, max(costs))
 ```
 
-Hãy quan sát:
+Observe:
 
-- Tổng chi phí tăng theo số lần thêm như thế nào?
-- Vì sao `max(costs)` tăng khi chạm lần mở rộng, trong khi `total/m` vẫn bị chặn?
-- Những `m` ngay sau khi tăng dung lượng có trung bình quan sát cao hơn hay thấp hơn các `m` gần trước lần tăng dung lượng?
+- How does total cost grow with append count?
+- Why does `max(costs)` jump at expansions while `total/m` stays bounded?
+- Do values of `m` right after an expansion have higher or lower observed mean than values of `m` just before an expansion?
 
-**Lưu ý:** mô phỏng giúp hình dung số lần sao chép; nó không tự chứng minh cận tổng. Không nên lấy kết quả vài thí nghiệm làm cơ sở duy nhất để kết luận `O(1)` khấu hao.
+**Note:** simulation helps visualize copy counts; it does not by itself prove the total bound. Do not rely solely on a few experiments as proof of `O(1)` amortized cost.
 
-### 14.3. Không suy ra tính đúng từ độ nhanh
+### 14.3. Do Not Infer Correctness from Speed
 
-Chương trình có thể chạy rất nhanh nhưng **trả sai kết quả**. Phân tích chi phí phải đặt sau hoặc đi cùng:
+A program can run very fast while **returning wrong results**. Cost analysis must follow or accompany:
 
-1. Đặc tả đầu vào/đầu ra và trường hợp biên.
-2. Chứng minh hoặc kiểm tra tính đúng đắn.
-3. Mô hình chi phí phù hợp.
-4. Đánh giá chi phí tệ nhất, khấu hao hoặc kỳ vọng tùy mục tiêu.
-5. Đo lường trên môi trường đích.
+1. Input/output specification and edge cases.
+2. Correctness proofs or testing.
+3. Appropriate cost model.
+4. Worst-case, amortized, or expected evaluation depending on goal.
+5. Measurement in the target environment.
 
-Với cấu trúc dữ liệu có trạng thái thay đổi, cần kiểm tra cả **chuỗi thao tác** thay vì chỉ từng lời gọi cô lập; một lỗi trong lần thu nhỏ hoặc chuyển stack có thể chỉ lộ ra sau nhiều thao tác đan xen.
+For stateful data structures, test **operation sequences** rather than isolated calls; a bug in shrinking or stack transfers may surface only after many interleaved operations.
 
-## 15. Những hiểu lầm thường gặp
+## 15. Common Misconceptions
 
-| Hiểu lầm | Vì sao sai | Phát biểu đúng hơn |
+| Misconception | Why wrong | Better statement |
 | --- | --- | --- |
-| «`O(1)` khấu hao nghĩa là mọi thao tác đều `O(1)`» | Một lần cấp phát lại có thể sao chép `k` phần tử | Cận `O(1)` áp dụng sau khi phân bổ tổng chi phí trên chuỗi |
-| «Khấu hao là trung bình theo xác suất» | Không cần chọn phân phối đầu vào | Phải chứng minh cận cho mọi chuỗi hợp lệ |
-| «Chi phí trung bình chỉ là tổng chia số thao tác» | Trung bình thực nghiệm không phải kỳ vọng trên phân phối | Phân biệt *trung bình quan sát* với *average-case* |
-| «Một lần thao tác đắt làm hỏng bảo đảm khấu hao» | Vấn đề là tổng số lần và chi phí các thao tác đắt | Xét tổng chi phí của cả chuỗi |
-| «Tăng dung lượng thế nào cũng có `O(1)` khấu hao» | Tăng một ô mỗi lần gây `\Theta(m^2)` tổng chi phí | Phụ thuộc chính sách tăng và mô hình sao chép |
-| «Cache luôn khiến thuật toán nhanh hơn» | Quản lý cache tốn tài nguyên; có thể ít trạng thái lặp | Phân tích số lần tái sử dụng và chi phí bộ nhớ |
-| «Hàm thế năng chỉ cần trông hợp lý» | Phải kiểm tra điều kiện ban đầu, không âm và mọi loại thao tác | Chứng minh biến thiên thế năng cho từng trường hợp |
-| «`O(1)` khấu hao bảo đảm không có độ trễ cao» | Thao tác riêng có thể chậm | Với hạn cứng, xem xét cận tệ nhất từng thao tác |
-| «Một thử nghiệm nhanh chứng minh cận tiệm cận» | Thử nghiệm chỉ khảo sát các kích thước và môi trường đã đo | Kết hợp phép đếm, chứng minh và đo thực nghiệm |
-| «Khấu hao và kế toán tài chính là một» | Đây là thuật ngữ phân tích thuật toán | Hiểu là phân bổ chi phí tính toán qua một chuỗi |
+| "`O(1)` amortized means every op is `O(1)`" | A reallocation can copy `k` elements | `O(1)` bound applies after spreading total cost over sequence |
+| "Amortized is probabilistic average" | No input distribution is needed | Bound must be proved for every valid sequence |
+| "Average cost is just total divided by ops" | Empirical mean is not expectation over a distribution | Distinguish *observed mean* from *average-case* |
+| "One expensive op breaks amortized guarantee" | What matters is frequency and total cost of expensive ops | Examine total cost of the entire sequence |
+| "Any capacity growth gives `O(1)` amortized" | Growing by 1 slot each time gives `\Theta(m^2)` total cost | Depends on growth policy and copy model |
+| "Caching always makes algorithms faster" | Cache management costs resources; repeated states may be rare | Analyze reuse count and memory cost |
+| "A potential function just needs to look plausible" | Must check initial state, non-negativity, and every operation type | Prove potential change for every case |
+| "`O(1)` amortized ensures no high latency" | Individual operations can still be slow | For hard deadlines, examine per-operation worst case |
+| "One quick experiment proves asymptotic bound" | Experiments only probe tested sizes and environment | Combine counting, proofs, and empirical measurement |
+| "Algorithmic amortization and financial accounting are identical" | This is an algorithm-analysis term | Understand it as distributing computational cost across a sequence |
 
-## 16. Bài tập tự luyện có gợi ý
+## 16. Self-Practice Exercises with Hints
 
-### Bài 1 — Đếm chi phí mảng động
+### Exercise 1 — Counting Dynamic Array Costs
 
-Mảng bắt đầu rỗng với dung lượng 1, tăng gấp đôi khi đầy. Mỗi phần tử sao chép tốn 1 đơn vị, ghi phần tử mới tốn 1 đơn vị. Hãy tính chi phí của **5 lần thêm**.
+An array starts empty with capacity 1, doubling when full. Copying an element costs 1 unit, writing a new element costs 1 unit. Compute the cost of **5 appends**.
 
-**Đáp án đối chiếu:** chi phí lần lượt `[1,2,3,1,5]`; tổng `12`. Hai lần mở rộng sao chép 1 và 2 phần tử trước khi mở rộng lần tiếp theo sao chép 4 phần tử ở lần thêm thứ 5; tổng bản sao `1+2+4=7`, cộng 5 lần ghi mới được `12`.
+**Reference answer:** costs are `[1,2,3,1,5]`; total `12`. Two expansions copy 1 and 2 elements before the next expansion copies 4 elements on the 5th append; total copies `1+2+4=7`, plus 5 new writes equals `12`.
 
-### Bài 2 — Chứng minh tổng cộng
+### Exercise 2 — Aggregate Proof
 
-Với `m` lần thêm và dung lượng tăng gấp đôi, vì sao tổng số bản sao nhỏ hơn `2m`? Sử dụng tổng cấp số nhân.
+With `m` appends and capacity doubling, why is total copies less than `2m`? Use a geometric series sum.
 
-**Gợi ý:** kích thước các lần sao chép là `1,2,4,\ldots,k` với `k<m`. Tổng bằng `2k-1<2m`; thêm `m` lần ghi mới cho tổng chi phí nhỏ hơn `3m`.
+**Hint:** copy sizes are `1,2,4,\ldots,k` with `k<m`. Sum equals `2k-1<2m`; adding `m` new writes yields total cost less than `3m`.
 
-### Bài 3 — Tạo bảng tín dụng
+### Exercise 3 — Building a Credit Table
 
-Thu `3` đơn vị phí khấu hao cho mỗi lần thêm mảng. Bắt đầu số dư 0. Với dãy chi phí `[1,2,3,1,5,1,1,1,9]`, tính số dư sau từng lần.
+Charge `3` amortized units per array append. Start with balance 0. Given the cost sequence `[1,2,3,1,5,1,1,1,9]`, compute the balance after each step.
 
-**Đáp án:** `[2,3,3,5,3,5,7,9,3]`. Không có tiền tố nào có số dư âm; tổng phí 27, chi phí thực 24, còn 3.
+**Answer:** `[2,3,3,5,3,5,7,9,3]`. No prefix has a negative balance; total fee 27, actual cost 24, remaining 3.
 
-### Bài 4 — Thế năng bộ đếm nhị phân
+### Exercise 4 — Binary Counter Potential
 
-Một bộ đếm đang có giá trị `15` (nhị phân `1111`), sau đó tăng lên `16`. Chi phí thực theo số bit lật là bao nhiêu? Nếu thế năng là **số bit 1**, hãy tính chi phí khấu hao.
+A counter currently holds `15` (binary `1111`), then increments to `16`. What is the actual cost in bit flips? If potential is the **number of 1-bits**, compute the amortized cost.
 
-**Đáp án:** phải lật 5 bit (bốn bit `1` thành `0` và một bit cao mới thành `1`), nên `c_i=5`. Thế năng từ 4 xuống 1, `\Delta\Phi=-3`; chi phí khấu hao `5-3=2`.
+**Answer:** 5 bits must flip (four `1` bits to `0` and one new high bit to `1`), so `c_i=5`. Potential drops from 4 to 1, `\Delta\Phi=-3`; amortized cost `5-3=2`.
 
-### Bài 5 — Khấu hao hay average-case?
+### Exercise 5 — Amortized or Average-Case?
 
-Phân loại các phát biểu:
+Classify these statements:
 
-1. «Với mọi chuỗi `m` lần thêm mảng, tổng số phép ghi/sao chép nhỏ hơn `3m`».
-2. «Giả sử vị trí tìm thấy phân bố đều, tìm kiếm tuyến tính dùng trung bình `(n+1)/2` phép so sánh».
-3. «Một lần mở rộng mảng có thể sao chép `n` phần tử».
+1. "For every sequence of `m` array appends, total writes/copies are less than `3m`."
+2. "Assuming match position is uniformly distributed, linear search uses `(n+1)/2` comparisons on average."
+3. "A single array expansion can copy `n` elements."
 
-**Đáp án:** (1) **cận khấu hao/tổng chuỗi**; (2) **trường hợp trung bình theo mô hình xác suất**; (3) **tệ nhất của một thao tác**.
+**Answer:** (1) **amortized/sequence bound**; (2) **average-case under probability model**; (3) **single-operation worst case**.
 
-### Bài 6 — Phân tích `MULTIPOP`
+### Exercise 6 — Analyzing `MULTIPOP`
 
-Bắt đầu với ngăn xếp rỗng. Sau 100 lời gọi `PUSH`, thực hiện `MULTIPOP(100)`. Lời gọi cuối có chi phí bao nhiêu theo số phần tử lấy ra? Tổng cả chuỗi là bao nhiêu? Chi phí khấu hao bình quân trên 101 lời gọi có bị tăng theo 100 không?
+Start with an empty stack. After 100 `PUSH` calls, run `MULTIPOP(100)`. How much does the final call cost in popped elements? What is the sequence total? Does the average amortized cost across 101 calls grow with 100?
 
-**Đáp án:** `MULTIPOP` lấy 100 phần tử, chi phí 100; tổng chi phí `100+100=200`; bình quân `200/101<2`, phù hợp với cận tổng tuyến tính. Một thao tác cuối vẫn đắt.
+**Answer:** `MULTIPOP` pops 100 elements, costing 100; total cost `100+100=200`; average `200/101<2`, consistent with the linear total bound. The final single operation remains expensive.
 
-### Bài 7 — Hàng đợi hai ngăn xếp
+### Exercise 7 — Two-Stack Queue
 
-Thực hiện `enqueue(1)`, `enqueue(2)`, `enqueue(3)`, `dequeue()`, `enqueue(4)`, `dequeue()`. Hãy lần vết `in_stack`, `out_stack` và những phần tử trả ra.
+Execute `enqueue(1)`, `enqueue(2)`, `enqueue(3)`, `dequeue()`, `enqueue(4)`, `dequeue()`. Trace `in_stack`, `out_stack`, and returned values.
 
-**Gợi ý:** lần `dequeue` đầu chuyển ba phần tử sang `out_stack`, rồi trả `1`; lần tiếp theo lấy `2` ngay từ `out_stack`, không chuyển phần tử `4` vẫn nằm trong `in_stack`. Hai lần trả là **1, 2**, đúng FIFO.
+**Hint:** the first `dequeue` moves three elements to `out_stack`, then returns `1`; the next pops `2` directly from `out_stack`, leaving `4` untouched in `in_stack`. The two returned values are **1, 2**, proper FIFO.
 
-### Bài 8 — Hỏng bảo đảm khi tăng một ô
+### Exercise 8 — Broken Guarantee When Growing by One Slot
 
-Nếu mỗi lần mảng đầy chỉ tăng dung lượng thêm 1 và phải sao chép tất cả `k` phần tử đang có, hãy tính tổng số bản sao trong `m` lần thêm.
+If every time the array is full, capacity increases by only 1 and all `k` existing elements must be copied, compute total copies across `m` appends.
 
-**Đáp án:** `1+2+\cdots+(m-1)=m(m-1)/2=\Theta(m^2)`. Vì thế chi phí khấu hao bình quân trên `m` lần thêm là `\Theta(m)` trong mô hình này, không phải `O(1)`.
+**Answer:** `1+2+\cdots+(m-1)=m(m-1)/2=\Theta(m^2)`. Hence average amortized cost over `m` appends is `\Theta(m)` in this model, not `O(1)`.
 
-### Bài 9 — Thu nhỏ quá sớm
+### Exercise 9 — Shrinking Too Early
 
-Mảng có dung lượng `2k` và `k+1` phần tử. Chính sách thu nhỏ khi còn đúng một nửa dung lượng. Lần lượt xóa một phần tử rồi thêm một phần tử, lặp lại. Hãy chỉ ra những lần sao chép xảy ra.
+An array has capacity `2k` and `k+1` elements. Policy shrinks when exact half full. Repeatedly delete one element then append one element. Show which copies occur.
 
-**Gợi ý:** xóa còn `k` làm co về dung lượng `k` và sao chép `k` phần tử; thêm vào mảng đầy `k` làm tăng về `2k` và lại sao chép `k` phần tử. Lặp lại có thể khiến cặp thao tác nào cũng đắt; cần thiết kế ngưỡng thu nhỏ khác hoặc chứng minh cận với chính sách mới.
+**Hint:** deleting down to `k` shrinks to capacity `k` and copies `k` elements; appending to full capacity `k` grows to `2k` and copies `k` elements again. Repeating makes every operation pair expensive; a different shrinking threshold or a fresh proof under the new policy is needed.
 
-### Bài 10 — Chọn cận cho hệ thống thực
+### Exercise 10 — Choosing Bounds for a Real System
 
-Một dịch vụ phải trả lời **mọi yêu cầu trong dưới một ngưỡng thời gian cứng**, kể cả khi danh sách nội bộ vừa đầy. Cận `O(1)` khấu hao của `append` có đủ để cam kết điều đó không?
+A service must respond to **every request under a hard latency limit**, even when an internal list happens to be full. Is an `O(1)` amortized bound for `append` sufficient to guarantee that?
 
-**Gợi ý:** không. Khấu hao bảo đảm **tổng chi phí**, không chặn độ trễ của từng lần cấp phát lại. Cần cận tệ nhất cho thao tác, chiến lược cấp phát phù hợp, kiểm soát bộ nhớ và đo/kiểm thử trên thiết bị đích.
+**Hint:** no. Amortization guarantees **total cost**, not per-reallocation latency. You need per-operation worst-case bounds, suitable allocation strategies, memory control, and testing/measurement on target hardware.
 
-## 17. Bảng kiểm khi phân tích chi phí khấu hao
+## 17. Checklist for Amortized Cost Analysis
 
-1. **Mô hình chi phí:** đang đếm phần tử sao chép, bit lật, phép toán stack hay thời gian thật?
-2. **Trạng thái ban đầu:** cấu trúc rỗng hay đã có dữ liệu; thế năng/tín dụng ban đầu là bao nhiêu?
-3. **Tập thao tác:** chứng minh áp dụng cho thêm, xóa, tìm, chuyển trạng thái hay toàn bộ tổ hợp thao tác nào?
-4. **Chi phí tệ nhất riêng lẻ:** thao tác nào có thể đắt, và đắt đến mức nào?
-5. **Tổng chi phí:** có thể đếm số lần việc đắt xảy ra hoặc số lần mỗi phần tử bị xử lý không?
-6. **Phương pháp chứng minh:** tổng cộng, tín dụng hay thế năng phù hợp hơn?
-7. **Tính hợp lệ:** nếu dùng tín dụng, số dư có không âm trên mọi tiền tố không; nếu dùng thế năng, có điều kiện đủ để chặn tổng không?
-8. **Phân phối xác suất:** nếu nói «trung bình», đã nêu rõ là kỳ vọng trên phân phối hay trung bình quan sát một chuỗi chưa?
-9. **Chính sách cập nhật:** việc đổi quy tắc tăng/giảm dung lượng hoặc cho phép thêm loại thao tác có phá vỡ chứng minh không?
-10. **Yêu cầu sản phẩm:** hệ thống cần tối ưu tổng thông lượng, chi phí dài hạn hay giới hạn độ trễ tệ nhất của từng lời gọi?
+1. **Cost model:** counting copied elements, bit flips, stack ops, or real time?
+2. **Initial state:** empty structure or pre-populated; what is initial potential/credit?
+3. **Operation set:** does the proof cover inserts, deletes, lookups, transfers, or which combinations?
+4. **Individual worst case:** which operations can be expensive, and how expensive?
+5. **Total cost:** can we count how often expensive work occurs or how many times each element is handled?
+6. **Proof method:** aggregate, credit, or potential — which fits best?
+7. **Validity:** if using credits, is balance nonnegative on all prefixes; if using potential, do conditions suffice to bound the total?
+8. **Probability distribution:** when saying "average", did we clarify expectation over a distribution vs. observed mean of one sequence?
+9. **Update policies:** does changing growth/shrink rules or adding operation types invalidate the proof?
+10. **Product requirements:** must the system optimize total throughput, long-run cost, or per-call worst-case latency?
 
-**Ghi nhớ:** **phân tích khấu hao** là chứng minh một **cận tổng chi phí trên mọi chuỗi thao tác hợp lệ**, rồi phân bổ cận ấy cho các thao tác; nó **không cần phân phối xác suất** và **không bảo đảm từng thao tác đều rẻ**. **Phân tích trường hợp trung bình** là kỳ vọng của chi phí theo **một phân phối đã nêu**. Ba phương pháp tổng cộng, kế toán và thế năng giúp giải thích vì sao những thao tác đắt xảy ra thưa hoặc đã được «trả trước» có thể tạo ra chi phí khấu hao thấp, nhưng mọi kết luận đều phải gắn với **mô hình chi phí, trạng thái ban đầu và chính sách thao tác** cụ thể.
+**Key takeaway:** **amortized analysis** proves a **total cost bound across every valid sequence of operations**, then spreads that bound across the operations; it **needs no probability distribution** and **does not guarantee every single operation is cheap**. **Average-case analysis** is the expectation of cost under **a stated distribution**. The three methods — aggregate, accounting, and potential — explain why rare or "pre-paid" expensive operations yield low amortized cost, yet every conclusion remains tied to its specific **cost model, initial state, and operation policy**.

@@ -1,78 +1,78 @@
-# Mutation test
+# Mutation Testing
 
-## 1. Mutation testing trong kiểm thử DSL
+## 1. Mutation Testing in DSL Testing
 
-Một DSL thường có nhiều tầng xử lý: lexer, parser, name resolution, type checking, semantic analysis, lowering, code generation và runtime. Test suite có thể chạy rất nhiều test case nhưng vẫn bỏ sót lỗi ở một nhánh điều kiện, một toán tử so sánh hoặc một quy tắc xử lý biên. Mutation testing (kiểm thử đột biến) là kỹ thuật đánh giá khả năng phát hiện lỗi của test suite bằng cách cố ý tạo các phiên bản chương trình có thay đổi nhỏ, sau đó kiểm tra xem test có phát hiện những thay đổi đó hay không.
+A DSL typically has multiple processing layers: lexer, parser, name resolution, type checking, semantic analysis, lowering, code generation, and runtime. A test suite may run hundreds of test cases yet still miss a bug in a conditional branch, comparison operator, or boundary rule. Mutation testing is a technique for evaluating a test suite's fault-detection capability by intentionally introducing small changes into program versions and checking whether tests catch those changes.
 
-Một thay đổi được tạo ra gọi là mutation; phiên bản chương trình đã bị thay đổi gọi là mutant. Nếu test suite thất bại khi chạy mutant, mutant được xem là đã bị kill. Nếu toàn bộ test vẫn pass, mutant sống sót (survived) và có thể cho thấy test chưa kiểm tra hành vi bị thay đổi. Tuy nhiên, mutant sống sót không luôn có nghĩa test yếu: thay đổi có thể không làm thay đổi hành vi quan sát được hoặc có thể tạo ra một chương trình tương đương.
+Each introduced change is called a mutation; the modified program version is called a mutant. If the test suite fails when run against a mutant, that mutant is considered killed. If all tests still pass, the mutant survived, often indicating that tests do not verify the altered behavior. However, a surviving mutant does not always mean weak tests: the mutation may not change observable behavior or may yield an equivalent program.
 
-Ví dụ, một DSL có điều kiện:
+For example, a DSL condition:
 
 ~~~text
 rule "free-shipping" when order.total >= 500
 then shipping.cost = 0
 ~~~
 
-Mutation operator có thể thay toán tử lớn hơn hoặc bằng thành lớn hơn:
+A mutation operator can replace greater-than-or-equal with strictly greater-than:
 
 ~~~text
 rule "free-shipping" when order.total > 500
 then shipping.cost = 0
 ~~~
 
-Nếu test chỉ kiểm tra total = 700, cả hai phiên bản đều cho cùng kết quả. Test đó không phát hiện thay đổi. Nếu test có trường hợp total = 500 và kỳ vọng miễn phí vận chuyển, mutant sẽ bị kill.
+If tests only check `total = 700`, both versions give the same result. That test misses the change. If a test includes `total = 500` expecting free shipping, the mutant is killed.
 
-Mutation testing không chứng minh chương trình hoàn toàn đúng. Nó cung cấp bằng chứng về khả năng phân biệt hành vi đúng và hành vi sai của test suite trong phạm vi mutation operators được áp dụng.
+Mutation testing does not prove a program is completely bug-free. It provides evidence of how well a test suite distinguishes correct from faulty behavior within the scope of the applied mutation operators.
 
-## 2. Vì sao DSL cần mutation testing
+## 2. Why DSLs Need Mutation Testing
 
-Test thông thường thường xác nhận một số input cụ thể cho kết quả dự kiến. Mutation testing đặt câu hỏi ngược lại: nếu một lỗi phổ biến xuất hiện trong implementation, test có phát hiện được không?
+Conventional tests typically confirm that specific inputs yield expected outputs. Mutation testing flips the question: if a common bug appeared in the implementation, would tests detect it?
 
-Với DSL, câu hỏi này đặc biệt hữu ích vì nhiều lỗi nằm trong semantics:
+For DSLs, this question is especially valuable because many bugs live in semantics:
 
-- Lexer nhận diện sai keyword hoặc literal.
-- Parser bỏ qua một nhánh grammar.
-- Precedence hoặc associativity của toán tử bị thay đổi.
-- Name resolver chấp nhận identifier chưa khai báo.
-- Type checker bỏ qua một điều kiện tương thích kiểu.
-- Semantic analyzer bỏ qua invariant.
-- Code generator phát sinh instruction sai.
-- Runtime chọn nhánh hoặc cập nhật state không đúng.
-- Error handling biến lỗi thành kết quả mặc định.
-- Optimizer thay đổi hành vi có thể quan sát được.
+- Lexer misidentifies a keyword or literal.
+- Parser drops a grammar branch.
+- Operator precedence or associativity changes.
+- Name resolver accepts an undeclared identifier.
+- Type checker skips a type compatibility rule.
+- Semantic analyzer ignores an invariant.
+- Code generator emits a wrong instruction.
+- Runtime picks the wrong branch or updates state incorrectly.
+- Error handling turns errors into default values.
+- Optimizer alters observable behavior.
 
-Một test suite chỉ kiểm tra happy path có thể pass ngay cả khi nhiều lỗi như vậy tồn tại. Mutation testing giúp tìm những vùng test chưa đủ nhạy.
+A test suite covering only happy paths may pass even with many such bugs present. Mutation testing highlights areas where tests lack sensitivity.
 
-### 2.1. Đánh giá test, không chỉ đánh giá source
+### 2.1. Evaluating tests, not only source code
 
-Code coverage cho biết dòng hoặc nhánh nào đã được thực thi. Nó không cho biết assertion có phát hiện kết quả sai hay không. Một test có thể chạy qua dòng code nhưng không kiểm tra output quan trọng.
+Code coverage reports which lines or branches executed. It does not indicate whether assertions actually check for wrong outputs. A test can execute a line without verifying any critical output.
 
-Mutation testing thêm một câu hỏi: nếu dòng đó thay đổi theo một kiểu lỗi cụ thể, test có thất bại không?
+Mutation testing adds the question: if this line changes according to a specific fault pattern, will a test fail?
 
-### 2.2. Ưu tiên vùng có rủi ro cao
+### 2.2. Prioritizing high-risk areas
 
-Có thể áp dụng mutation testing cho các phần có tác động lớn như type checking, authorization rule, transaction condition, expression evaluation và code generation.
+Apply mutation testing to high-impact components such as type checking, authorization rules, transaction conditions, expression evaluation, and code generation.
 
-### 2.3. Hỗ trợ thay đổi ngôn ngữ
+### 2.3. Supporting language evolution
 
-Khi DSL thêm operator, type hoặc syntax mới, mutation operators mới có thể giúp đánh giá test suite có bao phủ semantics mới hay chưa.
+When a DSL adds operators, types, or syntax, new mutation operators help assess whether the test suite covers the new semantics.
 
-### 2.4. Không thay thế các kỹ thuật khác
+### 2.4. Complementary to other techniques
 
-Mutation testing bổ sung cho unit test, integration test, property-based test, fuzzing, golden test và contract test. Mỗi kỹ thuật tìm một lớp lỗi khác nhau.
+Mutation testing complements unit tests, integration tests, property-based tests, fuzzing, golden tests, and contract tests. Each technique catches different classes of bugs.
 
-## 3. Quy trình mutation testing
+## 3. Mutation Testing Workflow
 
-Một vòng mutation testing thường gồm các bước:
+A mutation testing cycle typically consists of:
 
-1. Chọn source code hoặc module cần phân tích.
-2. Chạy test suite gốc để xác nhận baseline pass.
-3. Sinh các mutant theo mutation operators.
-4. Biên dịch hoặc chuẩn bị từng mutant.
-5. Chạy test suite trên mutant.
-6. Phân loại mutant bị kill, survived, equivalent hoặc không chạy được.
-7. Phân tích nguyên nhân và cải thiện test khi cần.
-8. Tính mutation score theo quy ước đã chọn.
+1. Select the source code or module to analyze.
+2. Run the original test suite to confirm a passing baseline.
+3. Generate mutants using mutation operators.
+4. Compile or prepare each mutant.
+5. Run the test suite against each mutant.
+6. Classify mutants as killed, survived, equivalent, or invalid.
+7. Analyze root causes and improve tests where warranted.
+8. Compute the mutation score using the chosen convention.
 
 ~~~text
 Original Program
@@ -99,45 +99,45 @@ Analyze Results
 Improve Tests or Mutation Model
 ~~~
 
-Baseline quan trọng: nếu test gốc đã fail, không thể diễn giải kết quả mutation một cách đáng tin cậy. Cần xử lý lỗi baseline trước khi chạy chiến dịch mutation.
+The baseline matters: if the original suite already fails, mutation results cannot be interpreted reliably. Fix baseline failures before running a mutation campaign.
 
-## 4. Các trạng thái của mutant
+## 4. Mutant States
 
-Kết quả mutation cần được phân loại cẩn thận.
+Mutation results must be classified carefully.
 
 ### 4.1. Killed
 
-Mutant bị kill khi ít nhất một test thất bại do hành vi bị thay đổi. Test có thể fail ở assertion, exception expectation, snapshot hoặc một điều kiện kiểm tra khác.
+A mutant is killed when at least one test fails due to the altered behavior. Failures may come from assertions, exception expectations, snapshots, or other checks.
 
 ### 4.2. Survived
 
-Mutant sống sót khi test suite chạy xong mà không phát hiện khác biệt. Đây là tín hiệu để xem lại test, nhưng chưa phải kết luận tự động rằng mutant là lỗi thật.
+A mutant survives when the test suite finishes without detecting any difference. This signals a need to review tests, though it does not automatically prove a real test gap exists.
 
 ### 4.3. Equivalent mutant
 
-Equivalent mutant là phiên bản thay đổi source nhưng hành vi quan sát được tương đương với chương trình gốc trong miền input và semantics đang xét. Test không thể kill mutant tương đương bằng một input hợp lệ.
+An equivalent mutant alters source while keeping observable behavior identical to the original program across the valid input domain and semantics under consideration. No valid test input can kill an equivalent mutant.
 
 ### 4.4. Invalid mutant
 
-Mutant có thể không biên dịch hoặc vi phạm cấu trúc chương trình. Một số công cụ loại mutant này khỏi score; một số báo riêng. Không nên coi compile error là test đã phát hiện lỗi runtime.
+A mutant may fail to compile or violate program structure. Some tools exclude invalid mutants from the score; others report them separately. Never count compile errors as tests detecting runtime faults.
 
 ### 4.5. Timed out
 
-Mutant có thể khiến test chạy quá lâu hoặc rơi vào vòng lặp. Timeout có thể được tính là kill nếu harness xác định đây là khác biệt hành vi, nhưng cần tránh timeout quá thấp gây false positive.
+A mutant may cause tests to run too long or enter infinite loops. Timeouts can count as killed if the harness confirms an execution difference, though thresholds must not be set so low that they cause false positives.
 
 ### 4.6. No coverage
 
-Một số công cụ đánh dấu mutant không nằm trên đường thực thi của bất kỳ test nào. Đây thường là một dạng survived hoặc trạng thái riêng, tùy công cụ.
+Some tools mark mutants not reached by any test execution path. This is typically a form of survival or a separate state depending on the tool.
 
 ### 4.7. Runtime error
 
-Mutant có thể gây exception không mong đợi. Nếu test thất bại vì exception đó, mutant thường được kill. Cần giữ error report để biết test nào phát hiện.
+A mutant may trigger an unexpected exception. If tests fail because of that exception, the mutant is typically killed. Retain error reports to see which test caught it.
 
-## 5. Mutation score
+## 5. Mutation Score
 
-Mutation score là tỷ lệ mutant có thể kill trong tập mutant được dùng để tính.
+The mutation score is the ratio of killed mutants among the applicable mutants evaluated.
 
-Một công thức phổ biến:
+A common formula:
 
 \[
 Mutation\ Score =
@@ -145,39 +145,39 @@ Mutation\ Score =
 \times 100\%
 \]
 
-Ví dụ có 100 mutant hợp lệ, 8 mutant được xác định là equivalent và 72 mutant bị kill:
+For example, given 100 valid mutants, 8 identified as equivalent, and 72 killed:
 
 \[
 \frac{72}{100-8}\times 100\% \approx 78.26\%
 \]
 
-### 5.1. Quy ước mẫu số
+### 5.1. Denominator conventions
 
-Các công cụ có thể xử lý invalid, timeout hoặc no-coverage khác nhau. Khi báo score, cần ghi rõ trạng thái nào được đưa vào mẫu số.
+Tools may treat invalid, timed-out, or uncovered mutants differently. When reporting scores, state explicitly which categories belong in the denominator.
 
-### 5.2. Score không phải xác suất correctness
+### 5.2. Score is not a probability of correctness
 
-Mutation score 90% không có nghĩa chương trình đúng 90%. Score chỉ mô tả kết quả trên tập mutation operators và mutant cụ thể.
+A 90% mutation score does not mean the program is 90% bug-free. The score only reflects effectiveness against the specific mutation operators and mutants generated.
 
-### 5.3. Score cao nhưng test vẫn thiếu
+### 5.3. High score can still leave test gaps
 
-Nếu mutation operators không mô phỏng loại lỗi quan trọng của DSL, score cao vẫn có thể bỏ sót lỗi semantics.
+If mutation operators fail to model critical DSL fault classes, a high score can still miss semantic bugs.
 
-### 5.4. Score thấp không luôn có nghĩa chất lượng kém
+### 5.4. Low score does not always mean poor quality
 
-Một tập mutation có nhiều equivalent mutant hoặc operator không phù hợp có thể làm score thấp và khó diễn giải.
+A mutation set containing many equivalent mutants or ill-suited operators can depress scores and obscure interpretation.
 
-### 5.5. So sánh score
+### 5.5. Comparing scores
 
-Chỉ nên so sánh hai module hoặc hai lần chạy khi mutation operators, tool version, exclusions, baseline và test scope tương đương.
+Compare two modules or runs only when mutation operators, tool versions, exclusions, baselines, and test scopes match.
 
-## 6. Mutation operators phổ biến
+## 6. Common Mutation Operators
 
-Mutation operator là quy tắc tạo thay đổi có chủ đích. Operator nên đại diện cho lỗi lập trình có khả năng xảy ra.
+A mutation operator is a rule producing deliberate edits. Operators should represent plausible programming mistakes.
 
 ### 6.1. Arithmetic operator replacement
 
-Thay phép cộng bằng trừ, nhân bằng chia hoặc một phép toán tương tự.
+Replace addition with subtraction, multiplication with division, or similar operations.
 
 ~~~java
 int total = price + tax;
@@ -191,87 +191,87 @@ int total = price - tax;
 
 ### 6.2. Relational operator replacement
 
-Thay toán tử nhỏ hơn thành nhỏ hơn hoặc bằng, lớn hơn thành lớn hơn hoặc bằng, hoặc bằng thành khác. Đây là operator rất hữu ích cho boundary condition.
+Replace less-than with less-than-or-equal, greater-than with greater-than-or-equal, or equality with inequality. Very useful for boundary conditions.
 
 ### 6.3. Conditional operator replacement
 
-Thay AND bằng OR hoặc ngược lại. Ví dụ điều kiện yêu cầu cả authenticated và authorized có thể bị mutation thành chỉ cần một trong hai.
+Replace `AND` with `OR` or vice versa. For instance, a rule requiring both `authenticated` and `authorized` might mutate to requiring only one.
 
 ### 6.4. Boolean literal replacement
 
-Thay true thành false hoặc false thành true.
+Replace `true` with `false` or vice versa.
 
 ### 6.5. Return value replacement
 
-Thay kết quả trả về bằng null, zero, empty value hoặc một boolean cố định. Operator này kiểm tra assertion về output.
+Replace return values with `null`, zero, empty values, or a fixed boolean. Checks whether callers assert outputs.
 
 ### 6.6. Statement deletion
 
-Xóa một statement hoặc bỏ lời gọi quan trọng. Có thể phát hiện test thiếu kiểm tra side effect.
+Delete a statement or drop a critical call. Catches tests that fail to verify side effects.
 
 ### 6.7. Negation
 
-Đảo điều kiện hoặc biểu thức boolean. Ví dụ một rule chỉ được chạy khi account active có thể bị đảo thành chạy khi account không active.
+Invert conditionals or boolean expressions. For example, a rule that should run only when an account is active might mutate to run when inactive.
 
 ### 6.8. Constant replacement
 
-Thay một hằng số bằng giá trị khác hoặc zero. Ví dụ limit 100 thành 99.
+Replace a constant with a different value or zero. For example, limit `100` mutated to `99`.
 
 ### 6.9. Method call replacement
 
-Thay một method call bằng method khác có kiểu tương thích hoặc bỏ lời gọi. Có thể phát hiện test không kiểm tra interaction quan trọng.
+Replace a method call with a type-compatible alternative or remove the call. Catches missing interaction assertions.
 
 ### 6.10. Exception mutation
 
-Thay loại exception, bỏ throw hoặc chuyển exception thành giá trị mặc định.
+Change exception types, drop `throw`, or turn exceptions into default values.
 
-## 7. Mutation testing cho lexer
+## 7. Mutation Testing for Lexers
 
-Lexer chuyển source text thành token. Một mutation trong lexer có thể làm sai loại token, vị trí hoặc nội dung literal.
+The lexer turns source text into tokens. A lexer mutation can corrupt token kinds, positions, or literal contents.
 
 ### 7.1. Keyword mutation
 
-Thay keyword thành identifier hoặc ngược lại. Test cần xác nhận reserved word được nhận diện đúng và identifier gần giống keyword vẫn hợp lệ theo grammar.
+Replace keywords with identifiers or vice versa. Tests must verify reserved words are recognized and keyword-like identifiers remain valid per grammar.
 
 ### 7.2. Operator boundary mutation
 
-Đổi cách nhận diện >= thành > rồi = hoặc đổi != thành ! và =. Test cần kiểm tra tokenization của operator nhiều ký tự.
+Change recognition of `>=` into `>` followed by `=`, or `!=` into `!` and `=`. Tests must check multi-character operator tokenization.
 
 ### 7.3. String escape mutation
 
-Bỏ xử lý escape sequence hoặc đổi cách xử lý dấu quote. Test cần bao phủ newline, quote, backslash và escape không hợp lệ.
+Drop escape sequence handling or alter quote handling. Tests must cover newlines, quotes, backslashes, and invalid escapes.
 
 ### 7.4. Number literal mutation
 
-Thay quy tắc nhận diện decimal, exponent, dấu âm hoặc separator. Test nên có giá trị biên và literal malformed.
+Alter recognition rules for decimals, exponents, minus signs, or separators. Tests should include boundaries and malformed literals.
 
 ### 7.5. Comment mutation
 
-Thay quy tắc kết thúc comment hoặc bỏ qua comment. Test cần xác nhận comment không làm token sau bị mất hoặc nhập nhầm.
+Alter comment termination rules or comment skipping. Tests must ensure comments do not drop or merge subsequent tokens.
 
 ### 7.6. Source position mutation
 
-Thay offset hoặc line/column calculation. Test nên kiểm tra diagnostic location, nhất là với Unicode, tab và newline nhiều kiểu.
+Alter offset or line/column calculations. Tests should verify diagnostic locations, especially with Unicode, tabs, and varied newline styles.
 
 ### 7.7. Whitespace mutation
 
-Thay tập ký tự whitespace được chấp nhận. Test cần xác nhận newline, tab và whitespace Unicode theo grammar.
+Alter the set of accepted whitespace characters. Tests must verify newlines, tabs, and Unicode whitespace per grammar.
 
-## 8. Mutation testing cho parser
+## 8. Mutation Testing for Parsers
 
-Parser xác định cấu trúc syntax từ token stream. Một mutation có thể thay đổi grammar hoặc cách xây AST.
+The parser determines syntactic structure from the token stream. Mutations can alter the grammar or AST construction.
 
 ### 8.1. Grammar alternative deletion
 
-Bỏ một alternative trong grammar, ví dụ không còn parse được else branch. Test cần có case cho từng alternative.
+Drop a grammar alternative, such as no longer parsing an `else` branch. Tests need cases for every alternative.
 
 ### 8.2. Optional clause mutation
 
-Bỏ qua clause tùy chọn như timeout hoặc retry policy. Test cần xác nhận clause được parse và xuất hiện đúng trong AST.
+Skip optional clauses such as timeout or retry policies. Tests must verify optional clauses parse and appear accurately in the AST.
 
 ### 8.3. Precedence mutation
 
-Thay precedence của and, or, equality hoặc arithmetic. Test nên kiểm tra expression có nhiều operator:
+Alter precedence among `and`, `or`, equality, or arithmetic. Tests should check multi-operator expressions:
 
 ~~~text
 a or b and c
@@ -279,361 +279,361 @@ a or b and c
 
 ### 8.4. Associativity mutation
 
-Đổi left-associative thành right-associative hoặc ngược lại. Điều này quan trọng với phép trừ, phép chia và một số operator DSL.
+Flip left-associative to right-associative or vice versa. Critical for subtraction, division, and specific DSL operators.
 
 ### 8.5. Parenthesis mutation
 
-Bỏ qua grouping hoặc chấp nhận dấu ngoặc không cân bằng. Test cần kiểm tra nested expression và syntax error.
+Ignore grouping or accept unbalanced parentheses. Tests must check nested expressions and syntax errors.
 
 ### 8.6. AST child mutation
 
-Đổi thứ tự child, bỏ node hoặc gắn node vào parent sai. AST structural assertion hoặc test downstream có thể phát hiện.
+Reorder children, drop nodes, or attach nodes to wrong parents. AST structural assertions or downstream tests catch these.
 
 ### 8.7. Error recovery mutation
 
-Bỏ qua synchronization point hoặc tiếp tục parse sai vị trí. Test cần kiểm tra nhiều diagnostic sau một syntax error và xác nhận parser không làm hỏng các declaration tiếp theo.
+Skip synchronization points or resume parsing at wrong positions. Tests must check multiple diagnostics after a syntax error and ensure following declarations remain intact.
 
-## 9. Mutation testing cho name resolution và scope
+## 9. Mutation Testing for Name Resolution and Scope
 
-Name resolution liên kết identifier trong expression với declaration tương ứng.
+Name resolution binds identifiers in expressions to their corresponding declarations.
 
 ### 9.1. Scope lookup mutation
 
-Thay lookup hiện tại bằng lookup ở parent hoặc bỏ qua parent scope. Test cần có biến shadowing và nested block.
+Replace current-scope lookup with parent-scope lookup or skip parent scopes. Tests need variable shadowing and nested blocks.
 
 ### 9.2. Declaration visibility
 
-Thay thời điểm declaration có hiệu lực. Test cần xác định forward reference có được phép hay không.
+Change when a declaration becomes visible. Tests must verify whether forward references are permitted.
 
 ### 9.3. Shadowing mutation
 
-Bỏ kiểm tra duplicate hoặc shadowing. Test cần xác nhận chính sách cho phép hoặc cấm shadowing.
+Drop duplicate or shadowing checks. Tests must verify policies permitting or forbidding shadowing.
 
 ### 9.4. Unknown identifier
 
-Bỏ lỗi khi identifier không tồn tại. Test phải xác nhận diagnostic và vị trí source.
+Drop the error for non-existent identifiers. Tests must verify diagnostics and source positions.
 
 ### 9.5. Symbol identity
 
-Thay symbol reference bằng symbol cùng tên ở scope khác. Test cần kiểm tra binding identity, không chỉ text của identifier.
+Bind a reference to a same-named symbol from another scope. Tests must verify binding identity, not only identifier text.
 
 ### 9.6. Import resolution
 
-Bỏ kiểm tra module import hoặc thay precedence giữa local declaration và imported symbol. Test nên bao phủ alias, circular import và missing module.
+Skip module import checks or flip precedence between local declarations and imported symbols. Tests should cover aliases, circular imports, and missing modules.
 
-## 10. Mutation testing cho type checker
+## 10. Mutation Testing for Type Checkers
 
-Type checker kiểm tra phép toán và giá trị có tương thích kiểu hay không. Một lỗi nhỏ có thể khiến chương trình sai được chấp nhận.
+The type checker verifies operations and values are type-compatible. One small bug can allow ill-typed programs through.
 
 ### 10.1. Type compatibility mutation
 
-Bỏ điều kiện kiểm tra type equality hoặc assignability. Test cần có cặp kiểu tương thích và không tương thích.
+Drop type equality or assignability checks. Tests need both compatible and incompatible type pairs.
 
 ### 10.2. Numeric promotion
 
-Thay quy tắc promotion giữa integer, decimal và floating point. Test cần xác nhận kết quả và kiểu suy luận.
+Change promotion rules across integer, decimal, and floating point. Tests must check both runtime results and inferred types.
 
 ### 10.3. Nullability
 
-Bỏ kiểm tra nullable hoặc non-null. Test cần bao phủ dereference null và flow analysis nếu DSL hỗ trợ.
+Skip nullable or non-null checks. Tests must cover null dereferencing and flow analysis if supported by the DSL.
 
 ### 10.4. Generic substitution
 
-Thay type argument hoặc bỏ substitution. Test nên dùng generic function, nested generic và type bound.
+Swap type arguments or drop substitution. Tests should exercise generic functions, nested generics, and type bounds.
 
 ### 10.5. Function arity
 
-Bỏ kiểm tra số lượng argument hoặc parameter type. Test cần kiểm tra thiếu, thừa và sai kiểu.
+Drop checks on argument count or parameter types. Tests must verify too few, too many, and wrong-typed arguments.
 
 ### 10.6. Return type
 
-Bỏ kiểm tra return expression với declared return type. Test cần có function trả sai kiểu và function có nhiều return branch.
+Drop checks matching return expressions against declared return types. Tests need functions returning wrong types and multi-return-branch functions.
 
 ### 10.7. Exhaustiveness
 
-Bỏ kiểm tra pattern match hoặc enum case còn thiếu. Test cần xác nhận compiler báo lỗi khi chưa xử lý mọi variant nếu semantics yêu cầu exhaustive.
+Drop checks for missing pattern matches or enum cases. Tests must confirm compiler errors when variants are omitted if semantics require exhaustiveness.
 
-## 11. Mutation testing cho semantic analysis
+## 11. Mutation Testing for Semantic Analysis
 
-Semantic analysis kiểm tra những quy tắc vượt ra ngoài cú pháp và kiểu.
+Semantic analysis enforces rules beyond syntax and types.
 
-### 11.1. Required field
+### 11.1. Required fields
 
-Bỏ kiểm tra field bắt buộc hoặc default. Test cần có object thiếu field.
+Drop checks for mandatory fields or defaults. Tests need objects missing fields.
 
-### 11.2. Duplicate declaration
+### 11.2. Duplicate declarations
 
-Bỏ kiểm tra tên declaration trùng trong cùng scope.
+Drop checks for duplicate declaration names in the same scope.
 
 ### 11.3. Constraint mutation
 
-Thay range, length hoặc pattern constraint. Test cần bao phủ giá trị ngay dưới, đúng tại và ngay trên boundary.
+Alter range, length, or pattern constraints. Tests must cover values just below, right at, and just above boundaries.
 
 ### 11.4. State transition mutation
 
-Bỏ điều kiện chuyển trạng thái hoặc thay trạng thái đích. Test cần kiểm tra transition hợp lệ và bất hợp lệ.
+Drop state transition guards or alter target states. Tests must cover both valid and invalid transitions.
 
-### 11.5. Authorization rule
+### 11.5. Authorization rules
 
-Bỏ một điều kiện quyền hoặc thay AND thành OR. Test phải xác nhận request thiếu một quyền bị từ chối.
+Drop a permission condition or change `AND` to `OR`. Tests must confirm requests lacking any single permission are rejected.
 
 ### 11.6. Dependency validation
 
-Bỏ kiểm tra dependency hoặc cycle. Test cần có graph hợp lệ và graph có cycle.
+Drop dependency or cycle checks. Tests need acyclic graphs and cyclic graphs.
 
 ### 11.7. Invariant mutation
 
-Bỏ một invariant của domain object. Test cần xác nhận trạng thái vi phạm bị từ chối ở đúng phase.
+Drop a domain object invariant. Tests must verify violating states are rejected in the proper phase.
 
-## 12. Mutation testing cho runtime evaluator
+## 12. Mutation Testing for Runtime Evaluators
 
-Runtime evaluator thực thi expression và statement của DSL.
+The runtime evaluator executes DSL expressions and statements.
 
 ### 12.1. Arithmetic evaluation
 
-Thay phép cộng thành trừ hoặc đổi thứ tự operand. Test nên dùng giá trị làm kết quả khác nhau rõ ràng.
+Change addition to subtraction or swap operand order. Tests should use values where outputs differ clearly.
 
 ### 12.2. Short-circuit behavior
 
-Bỏ short-circuit của AND/OR hoặc đảo thứ tự đánh giá. Test cần kiểm tra expression có operand gây side effect hoặc lỗi.
+Remove short-circuiting from `AND`/`OR` or flip evaluation order. Tests must check expressions whose operands trigger side effects or errors.
 
 ### 12.3. Branch selection
 
-Đảo điều kiện if hoặc chọn sai branch. Test cần kiểm tra cả nhánh true và false.
+Invert `if` conditions or select the wrong branch. Tests must cover both true and false branches.
 
-### 12.4. Loop boundary
+### 12.4. Loop boundaries
 
-Thay điều kiện dừng hoặc số lần lặp. Test cần kiểm tra zero iteration, một iteration và nhiều iteration.
+Change loop stop conditions or iteration counts. Tests must cover zero iterations, one iteration, and multiple iterations.
 
 ### 12.5. Variable assignment
 
-Bỏ assignment hoặc ghi vào scope sai. Test cần xác nhận giá trị sau block và shadowing.
+Drop assignments or write to the wrong scope. Tests must verify values after blocks and under shadowing.
 
 ### 12.6. Exception propagation
 
-Bỏ propagate exception hoặc biến lỗi thành null/default. Test cần xác nhận lỗi đến đúng handler.
+Drop exception propagation or turn errors into `null`/defaults. Tests must verify errors reach proper handlers.
 
 ### 12.7. State mutation
 
-Đổi thứ tự cập nhật state hoặc bỏ một field. Test cần kiểm tra toàn bộ state có thể quan sát được.
+Reorder state updates or omit a field. Tests must inspect all observable state.
 
-## 13. Mutation testing cho code generation
+## 13. Mutation Testing for Code Generation
 
-Code generator chuyển IR thành bytecode, Java source, SQL, JSON hoặc một output khác.
+Code generators convert IR into bytecode, Java source, SQL, JSON, or other outputs.
 
 ### 13.1. Instruction mutation
 
-Thay instruction hoặc opcode được sinh. Test có thể compile và thực thi generated artifact để phát hiện.
+Change emitted instructions or opcodes. Tests can compile and run generated artifacts to catch faults.
 
 ### 13.2. Operand mutation
 
-Đổi operand, constant hoặc variable slot. Test cần xác nhận output value.
+Swap operands, constants, or variable slots. Tests must verify output values.
 
 ### 13.3. Branch target mutation
 
-Chuyển jump target sang label khác. Test cần có cả đường đi và nhánh không được chọn.
+Redirect jump targets to different labels. Tests need both taken paths and untaken branches.
 
 ### 13.4. Type descriptor mutation
 
-Thay descriptor hoặc cast. Test cần xác nhận generated code tương thích kiểu.
+Alter descriptors or casts. Tests must verify type compatibility of generated code.
 
 ### 13.5. Source map mutation
 
-Đổi line mapping hoặc source range. Test cần xác nhận stack trace và diagnostic trỏ đúng dòng DSL.
+Alter line mappings or source ranges. Tests must verify stack traces and diagnostics point to the right DSL lines.
 
 ### 13.6. Optimization mutation
 
-Bỏ hoặc áp dụng sai optimization. Test cần kiểm tra semantic equivalence giữa optimized và unoptimized output.
+Skip or misapply optimizations. Tests must verify semantic equivalence between optimized and unoptimized outputs.
 
-### 13.7. Golden output
+### 13.7. Golden outputs
 
-Snapshot generated output có thể phát hiện thay đổi format hoặc cấu trúc, nhưng chỉ snapshot không đủ để chứng minh output chạy đúng. Kết hợp compile/run test khi phù hợp.
+Snapshotting generated output detects formatting or structural changes, though snapshots alone do not prove output runs properly. Combine with compile/run tests where appropriate.
 
-## 14. Mutation testing cho optimizer
+## 14. Mutation Testing for Optimizers
 
-Optimizer có thể làm thay đổi biểu diễn chương trình nhưng phải giữ nguyên semantics quan sát được.
+Optimizers may alter program representation while preserving observable semantics.
 
 ### 14.1. Constant folding
 
-Thay phép tính constant hoặc bỏ folding. Test cần so sánh kết quả trước và sau optimization.
+Alter constant calculations or skip folding. Tests must compare results before and after optimization.
 
 ### 14.2. Dead code elimination
 
-Bỏ một statement có side effect hoặc giữ lại code chết. Test cần phân biệt expression thuần và expression có side effect.
+Delete a side-effecting statement or retain dead code. Tests must distinguish pure expressions from side-effecting ones.
 
 ### 14.3. Common subexpression elimination
 
-Thay cách chia sẻ kết quả biểu thức. Test cần xem xét mutability, exceptions và side effects.
+Alter expression-result sharing. Tests must consider mutability, exceptions, and side effects.
 
-### 14.4. Control flow simplification
+### 14.4. Control-flow simplification
 
-Đổi nhánh hoặc điều kiện sau khi phân tích constant. Test cần bao phủ branch semantics.
+Flip branches or conditions after constant analysis. Tests must cover branch semantics.
 
 ### 14.5. Inlining
 
-Thay function call bằng body nhưng có thể làm sai evaluation order hoặc exception stack. Test nên kiểm tra cả kết quả lẫn hành vi quan sát được.
+Replace function calls with bodies, which can alter evaluation order or exception stacks. Tests should check both final results and observable behavior.
 
 ### 14.6. Differential execution
 
-Chạy cùng chương trình trên optimized và unoptimized runtime, so sánh output, state và error theo semantics đã định nghĩa.
+Run the same program on optimized and unoptimized runtimes, comparing outputs, state, and errors per defined semantics.
 
-## 15. DSL-specific mutation operators
+## 15. DSL-Specific Mutation Operators
 
-Mutation testing cho code Java của compiler có thể dùng operator chung. Tuy nhiên, DSL còn cần mutation ở cấp syntax và semantics.
+Mutation testing for the compiler's Java code can use standard operators. However, DSLs also require mutations at the syntax and semantics level.
 
-### 15.1. Grammar mutation
+### 15.1. Grammar mutations
 
-- Bỏ một production.
-- Thay token terminal.
-- Thay optional thành required hoặc ngược lại.
-- Thay repetition zero-or-more thành one-or-more.
-- Đổi precedence hoặc associativity.
+- Drop a production.
+- Swap terminal tokens.
+- Change optional to required or vice versa.
+- Change zero-or-more repetition to one-or-more.
+- Flip precedence or associativity.
 
-### 15.2. AST mutation
+### 15.2. AST mutations
 
-- Bỏ node.
-- Đổi node kind.
-- Đổi child order.
-- Thay literal value.
-- Thay source range.
-- Đổi reference tới declaration.
+- Drop nodes.
+- Change node kinds.
+- Reorder children.
+- Alter literal values.
+- Alter source ranges.
+- Point references to different declarations.
 
-### 15.3. Type rule mutation
+### 15.3. Type rule mutations
 
-- Bỏ một compatibility check.
-- Thay type promotion.
-- Đổi nullability.
-- Bỏ generic bound.
-- Thay inferred return type.
+- Drop a compatibility check.
+- Alter type promotion.
+- Flip nullability.
+- Drop generic bounds.
+- Alter inferred return types.
 
-### 15.4. Runtime semantics mutation
+### 15.4. Runtime semantics mutations
 
-- Đảo comparison.
-- Bỏ state update.
-- Đổi evaluation order.
-- Bỏ exception propagation.
-- Thay default value.
+- Invert comparisons.
+- Drop state updates.
+- Alter evaluation order.
+- Drop exception propagation.
+- Alter default values.
 
-### 15.5. Integration contract mutation
+### 15.5. Integration contract mutations
 
-- Bỏ required request field.
-- Đổi endpoint hoặc method.
-- Bỏ authentication requirement.
-- Thay response mapping.
-- Bỏ idempotency key.
+- Drop required request fields.
+- Change endpoints or methods.
+- Drop authentication requirements.
+- Alter response mappings.
+- Drop idempotency keys.
 
-### 15.6. Policy mutation
+### 15.6. Policy mutations
 
-- Bỏ authorization condition.
-- Thay timeout.
-- Nới retry limit.
-- Đổi fallback branch.
-- Bỏ audit event.
+- Drop authorization conditions.
+- Alter timeouts.
+- Relax retry limits.
+- Swap fallback branches.
+- Drop audit events.
 
-Các mutation policy cần được thiết kế cẩn thận để không tạo hành vi gây side effect trong môi trường thật. Nên chạy trong sandbox hoặc fake adapter.
+Policy mutations must be designed carefully so they never trigger real-world side effects. Always run inside sandboxes or fake adapters.
 
-## 16. Thiết kế test để kill mutant
+## 16. Designing Tests to Kill Mutants
 
-Khi mutant sống sót, không phải lúc nào cũng cần thêm test mới. Có thể assertion hiện tại chưa kiểm tra đúng thuộc tính.
+When a mutant survives, adding a brand-new test is not always required. Existing assertions may simply fail to check the right property.
 
-### 16.1. Test boundary
+### 16.1. Test boundaries
 
-Với điều kiện amount >= 500, kiểm tra 499, 500 và 501. Boundary test thường kill relational operator mutant.
+For `amount >= 500`, test `499`, `500`, and `501`. Boundary tests routinely kill relational operator mutants.
 
-### 16.2. Test cả hai nhánh
+### 16.2. Test both branches
 
-Một if/else cần test điều kiện true và false. Với nhiều nhánh, test mỗi branch và các transition quan trọng.
+An `if`/`else` needs tests for both `true` and `false` conditions. With multiple branches, test every branch and critical transition.
 
-### 16.3. Assert kết quả có ý nghĩa
+### 16.3. Assert meaningful outputs
 
-Không chỉ xác nhận execution không ném exception. Kiểm tra output, state change, error code hoặc side effect cần thiết.
+Do not merely assert that execution throws no exceptions. Verify outputs, state changes, error codes, or required side effects.
 
-### 16.4. Negative test
+### 16.4. Negative tests
 
-Kiểm tra input không hợp lệ, quyền thiếu, type mismatch và state transition bị cấm.
+Test invalid inputs, missing permissions, type mismatches, and forbidden state transitions.
 
-### 16.5. Interaction assertion
+### 16.5. Interaction assertions
 
-Với adapter hoặc external port, kiểm tra operation được gọi đúng số lần và với argument phù hợp. Tránh over-mocking khiến test chỉ lặp lại implementation.
+For adapters or external ports, verify operations are called the right number of times with appropriate arguments. Avoid over-mocking that merely mirrors implementation.
 
-### 16.6. Property assertion
+### 16.6. Property assertions
 
-Kiểm tra invariant tổng quát như tổng phân bổ không vượt budget, parse rồi pretty-print giữ semantics hoặc evaluation không thay đổi state khi expression thuần.
+Check general invariants such as total allocation not exceeding budget, parse/pretty-print preserving semantics, or pure expressions leaving state unchanged.
 
-### 16.7. Error assertion
+### 16.7. Error assertions
 
-Kiểm tra loại lỗi, diagnostic code và source range, không chỉ kiểm tra có exception bất kỳ.
+Check error types, diagnostic codes, and source ranges rather than merely asserting any exception occurred.
 
-### 16.8. Test input đa dạng
+### 16.8. Diverse test inputs
 
-Dùng giá trị biên, empty, null, duplicate, Unicode, nested structure và các variant hiếm để tăng khả năng phân biệt hành vi.
+Use boundary values, empty, `null`, duplicates, Unicode, nested structures, and rare variants to sharpen behavioral discrimination.
 
-## 17. Equivalent mutants và cách xử lý
+## 17. Equivalent Mutants and How to Handle Them
 
-Equivalent mutant làm source khác đi nhưng không tạo khác biệt quan sát được trong miền chương trình hợp lệ.
+Equivalent mutants modify source without producing any observable difference across valid programs.
 
-### 17.1. Ví dụ tương đương
+### 17.1. Equivalence example
 
-Nếu compiler đã chứng minh x luôn lớn hơn 0 trong scope, thay điều kiện x > 0 bằng true có thể không thay đổi hành vi trên miền state hợp lệ.
+If the compiler already proved `x` is always greater than `0` in scope, replacing `x > 0` with `true` may cause no behavioral change across valid states.
 
-### 17.2. Tương đương phụ thuộc miền input
+### 17.2. Input-domain-dependent equivalence
 
-Một mutant có thể tương đương chỉ khi input thỏa precondition. Nếu test generator không biết precondition, việc phân loại sẽ khó.
+A mutant may be equivalent only when inputs satisfy preconditions. If test generators lack precondition awareness, classification becomes difficult.
 
-### 17.3. Không thể tự động chứng minh dễ dàng
+### 17.3. Hard to prove automatically
 
-Xác định hai chương trình có cùng hành vi nói chung là vấn đề khó. Nhiều công cụ chỉ đánh dấu suspected equivalent dựa trên phân tích hoặc cần con người xác nhận.
+Determining whether two programs behave identically in general is undecidable. Many tools flag suspected equivalents heuristically or require human confirmation.
 
-### 17.4. Ghi nhận lý do
+### 17.4. Documenting rationale
 
-Khi loại mutant khỏi score, nên lưu lý do, phạm vi input và người xác nhận. Tránh loại mutant chỉ vì nó khó kill.
+When excluding a mutant from the score, record the reason, input scope, and reviewer. Avoid excluding mutants merely because they are hard to kill.
 
-### 17.5. Equivalent không phải invalid
+### 17.5. Equivalent is not invalid
 
-Invalid mutant không tạo chương trình hợp lệ để chạy; equivalent mutant có thể chạy bình thường nhưng không đổi hành vi. Hai trạng thái này cần được phân biệt.
+Invalid mutants fail to yield a valid runnable program; equivalent mutants run normally without changing behavior. Keep these two states distinct.
 
-## 18. Surviving mutants và triage
+## 18. Surviving Mutants and Triage
 
-Mutant sống sót là nguồn thông tin cần phân tích, không phải danh sách lỗi test để sửa máy móc.
+Surviving mutants are diagnostic signals for analysis, not a mechanical checklist of test patches.
 
-### 18.1. Kiểm tra coverage
+### 18.1. Check coverage
 
-Xác định test nào chạy qua code bị mutation. Nếu không test nào chạy tới, cần bổ sung scenario.
+Identify which tests exercise the mutated code. If no test reaches it, add a scenario.
 
-### 18.2. Kiểm tra assertion
+### 18.2. Check assertions
 
-Nếu test có chạy nhưng vẫn pass, xem output có được assert đủ cụ thể không.
+If tests run through the code and still pass, inspect whether assertions verify outputs specifically enough.
 
-### 18.3. Xác định semantics
+### 18.3. Check semantics
 
-Mutant có thể không ảnh hưởng behavior theo contract. Nếu vậy, xem xét equivalent hoặc operator không phù hợp.
+The mutant may not affect behavior under the contract. If so, consider whether it is equivalent or stems from an unsuitable operator.
 
-### 18.4. Ưu tiên theo rủi ro
+### 18.4. Prioritize by risk
 
-Mutant ở authorization, monetary calculation, state transition hoặc parser boundary thường đáng chú ý hơn mutation ở formatting không quan trọng.
+Mutants in authorization, monetary calculations, state transitions, or parser boundaries warrant higher attention than harmless formatting edits.
 
-### 18.5. Không viết test chỉ để giết mutant
+### 18.5. Do not write tests solely to kill mutants
 
-Test mới cần thể hiện một yêu cầu hoặc invariant có ý nghĩa. Tránh assertion giả tạo chỉ phụ thuộc implementation detail.
+New tests must express meaningful requirements or invariants. Avoid artificial assertions coupled to implementation details.
 
-### 18.6. Nhóm mutant tương tự
+### 18.6. Group similar mutants
 
-Nhiều mutant có thể được kill bởi cùng một test hoặc cùng một thiếu sót. Nhóm theo method, operator hoặc semantics giúp triage hiệu quả.
+Multiple mutants may be killed by the same test or stem from the same gap. Grouping by method, operator, or semantics speeds triage.
 
-## 19. Mutation testing với Java và PIT
+## 19. Mutation Testing in Java with PIT
 
-PIT (Pitest) là một mutation testing system phổ biến cho Java và JVM. Nó sửa bytecode theo các mutation operators, chạy test liên quan và báo cáo mutant.
+PIT (Pitest) is a popular mutation testing system for Java and the JVM. It modifies bytecode using mutation operators, runs relevant tests, and reports mutant outcomes.
 
-### 19.1. Cách hoạt động khái quát
+### 19.1. High-level workflow
 
-1. Chạy test suite gốc.
-2. Phân tích coverage để xác định test liên quan đến code.
-3. Tạo mutant bytecode.
-4. Chạy test được chọn.
-5. Dừng sớm khi mutant bị kill.
-6. Tổng hợp report.
+1. Run the original test suite.
+2. Analyze coverage to map tests to code.
+3. Generate bytecode mutants.
+4. Execute selected tests.
+5. Stop early once a mutant is killed.
+6. Aggregate reports.
 
-### 19.2. Maven configuration minh họa
+### 19.2. Illustrative Maven configuration
 
 ~~~xml
 <plugin>
@@ -656,31 +656,31 @@ PIT (Pitest) là một mutation testing system phổ biến cho Java và JVM. N�
 </plugin>
 ~~~
 
-Version trong ví dụ là placeholder. Project cần pin phiên bản PIT tương thích với Java, build tool, test framework và plugin hiện dùng.
+The version above is a placeholder. Projects must pin a PIT version compatible with their Java version, build tool, test framework, and plugins.
 
-### 19.3. Chọn target
+### 19.3. Selecting targets
 
-Không nhất thiết mutation toàn bộ repository ngay từ đầu. Có thể chọn compiler core, evaluator hoặc module có rủi ro cao để giới hạn chi phí.
+You do not need to mutate the entire repository upfront. Target the compiler core, evaluator, or high-risk modules to bound cost.
 
 ### 19.4. Test selection
 
-Coverage-based test selection giúp tránh chạy toàn bộ suite cho mọi mutant. Tuy nhiên, test dependency hoặc shared state có thể khiến lựa chọn test liên quan không đơn giản.
+Coverage-based test selection avoids running the entire suite per mutant. However, test dependencies or shared state can complicate test selection.
 
 ### 19.5. Custom mutators
 
-PIT có thể được mở rộng bằng mutator phù hợp. Với DSL, custom mutator có thể nhắm vào type rule, semantic check hoặc adapter policy trong code Java.
+PIT can be extended with custom mutators. For DSLs, custom mutators can target type rules, semantic checks, or adapter policies in Java code.
 
-### 19.6. Giới hạn
+### 19.6. Limitations
 
-Mutation bytecode không tự hiểu toàn bộ grammar hoặc semantics của DSL. Muốn mutation ở cấp DSL source, cần thêm generator hoặc transformation riêng.
+Bytecode mutation does not inherently understand full DSL grammar or semantics. To mutate at the DSL source level, add dedicated generators or transformations.
 
-## 20. Mutation testing ở cấp source DSL
+## 20. Mutation Testing at the DSL Source Level
 
-Ngoài mutation implementation, có thể tạo mutant trực tiếp từ chương trình DSL để kiểm tra end-to-end compiler và runtime.
+Beyond implementation mutation, you can mutate DSL programs directly to test the end-to-end compiler and runtime.
 
 ### 20.1. Source mutation
 
-Từ một chương trình DSL hợp lệ, tạo bản sao có thay đổi nhỏ:
+Starting from a valid DSL program, produce copies with small edits:
 
 ~~~text
 if account.balance >= requested
@@ -698,291 +698,291 @@ else
     reject()
 ~~~
 
-Test chạy source mutant qua compiler và runtime, sau đó so sánh kết quả với expected behavior.
+Tests run the source mutant through the compiler and runtime and compare results against expected behavior.
 
 ### 20.2. Grammar-aware mutation
 
-Generator cần tạo source vẫn parse được khi muốn kiểm tra semantics. Nếu mục tiêu là kiểm tra parser error handling, có thể cố ý tạo source malformed và kỳ vọng diagnostic.
+Generators must produce parseable sources when testing semantics. When testing parser error handling, mutations can deliberately produce malformed sources expecting diagnostics.
 
 ### 20.3. Type-aware mutation
 
-Chỉ tạo thay đổi giữ chương trình type-correct khi mục tiêu là kiểm tra runtime semantics. Với test type checker, mutation có thể cố ý tạo type error.
+Apply only changes that keep the program type-correct when testing runtime semantics. When testing the type checker, mutations can deliberately inject type errors.
 
-### 20.4. Preserve source metadata
+### 20.4. Preserving source metadata
 
-Mutant cần giữ mapping từ vị trí source gốc sang source thay đổi để report chỉ ra dòng và biểu thức liên quan.
+Mutants should maintain mappings from original source positions to modified source so reports pinpoint relevant lines and expressions.
 
-### 20.5. End-to-end oracle
+### 20.5. End-to-end oracles
 
-Oracle có thể là expected result, invariant, snapshot hoặc reference interpreter. Cần tránh dùng cùng implementation logic để sinh expected result vì có thể lặp lại cùng lỗi.
+Oracles can be expected results, invariants, snapshots, or a reference interpreter. Avoid using the same implementation logic to generate expected results, which can replicate bugs.
 
-## 21. Mutation testing cho parser và compiler pipeline
+## 21. Mutation Testing for Parsers and Compiler Pipelines
 
-Compiler có nhiều phase phụ thuộc nhau. Một mutant ở phase sớm có thể gây lỗi ở phase sau.
+Compilers have interdependent phases. A mutant in an early phase can cause failures in later phases.
 
 ### 21.1. Phase-level tests
 
-Unit test riêng lexer, parser, resolver và type checker giúp xác định mutant bị kill ở đâu.
+Dedicated unit tests for lexer, parser, resolver, and type checker reveal exactly which phase killed a mutant.
 
 ### 21.2. Integration tests
 
-Compile toàn bộ chương trình DSL và kiểm tra diagnostic hoặc artifact. Điều này phát hiện lỗi khi các phase phối hợp.
+Compile full DSL programs and inspect diagnostics or artifacts. This catches integration bugs across phases.
 
 ### 21.3. Differential tests
 
-So sánh compiler version mới với reference implementation hoặc compiler trước đó trên tập input đã xác định. Cần phân loại thay đổi được mong đợi và regression.
+Compare the new compiler version against a reference implementation or prior compiler on a defined input set. Classify expected differences versus regressions.
 
 ### 21.4. Golden tests
 
-Lưu AST dump, diagnostic hoặc generated code làm expected artifact. Golden test hữu ích cho regression nhưng cần cập nhật có review khi contract thay đổi.
+Store AST dumps, diagnostics, or generated code as expected artifacts. Golden tests catch regressions well, though updates must be reviewed when contracts change.
 
 ### 21.5. Semantic equivalence
 
-Hai AST khác cấu trúc vẫn có thể có semantics tương đương. Test nên so sánh kết quả theo contract thay vì chỉ so sánh object tree khi mục tiêu là behavior.
+Two structurally different ASTs can share identical semantics. Tests should compare contract results rather than only object trees when behavior is the goal.
 
-## 22. Mutation testing và property-based testing
+## 22. Mutation Testing and Property-Based Testing
 
-Hai kỹ thuật có thể bổ trợ nhau.
+The two techniques reinforce one another.
 
 ### 22.1. Property-based testing
 
-Property-based test sinh nhiều input và kiểm tra một thuộc tính tổng quát. Ví dụ parse rồi pretty-print rồi parse lại phải giữ AST semantics.
+Property-based tests generate diverse inputs and check general properties, such as parse then pretty-print then reparse preserving AST semantics.
 
 ### 22.2. Mutation testing
 
-Mutation testing thay đổi implementation và kiểm tra property test có phát hiện sai lệch hay không.
+Mutation testing modifies the implementation and checks whether property tests detect the deviations.
 
-### 22.3. Kết hợp
+### 22.3. Combining them
 
-Property-based test có thể kill nhiều mutant nhờ input đa dạng. Ngược lại, surviving mutant giúp nhận ra property chưa đủ mạnh.
+Property-based tests kill many mutants via diverse inputs. Conversely, surviving mutants expose properties that are too weak.
 
 ### 22.4. Shrinking
 
-Khi property test tìm thấy input làm mutant khác behavior, shrinking có thể rút gọn input để tạo ví dụ dễ hiểu và dễ lưu thành regression test.
+When a property test finds an input causing a mutant's behavior to diverge, shrinking reduces it to a clear example easy to save as a regression test.
 
 ### 22.5. Oracle independence
 
-Property nên mô tả invariant độc lập với code implementation. Nếu property gọi lại cùng helper bị mutation, test có thể không phát hiện lỗi.
+Properties should state invariants independent of implementation code. If a property calls the same mutated helper, the test may miss the bug.
 
-## 23. Mutation testing và fuzzing
+## 23. Mutation Testing and Fuzzing
 
-Fuzzing tập trung sinh input đa dạng hoặc bất thường để tìm crash, hang và lỗi parser/runtime. Mutation testing tập trung thay đổi chương trình để đánh giá test.
+Fuzzing focuses on generating varied or abnormal inputs to uncover crashes, hangs, and parser/runtime bugs. Mutation testing focuses on modifying programs to evaluate tests.
 
-### 23.1. Fuzz input
+### 23.1. Fuzzing inputs
 
-Fuzzer có thể tạo source DSL ngẫu nhiên, token stream hoặc JSON payload. Mục tiêu thường là tìm crash, panic, resource exhaustion hoặc parser inconsistency.
+Fuzzers generate random DSL sources, token streams, or JSON payloads. Goals typically include finding crashes, panics, resource exhaustion, or parser inconsistencies.
 
-### 23.2. Mutation input
+### 23.2. Mutating inputs
 
-Grammar-based mutator có thể sửa chương trình DSL hợp lệ để tạo biến thể gần với source gốc. Đây là mutation trên input, cần phân biệt với mutation trên implementation.
+Grammar-based mutators modify valid DSL programs to yield variants close to original sources. This is input mutation, distinct from implementation mutation.
 
-### 23.3. Kết hợp
+### 23.3. Combining them
 
-Có thể chạy corpus fuzzing trên từng mutant hoặc dùng input được fuzzer tìm thấy làm test regression để kill mutant.
+Run the fuzzing corpus against each mutant, or turn fuzzer-discovered inputs into regression tests to kill mutants.
 
 ### 23.4. Resource bounds
 
-Fuzzing và mutation có thể tạo input hoặc chương trình chạy rất lâu. Cần giới hạn thời gian, memory và số lần thực thi.
+Fuzzing and mutation can produce long-running inputs or programs. Enforce timeouts, memory caps, and execution limits.
 
-## 24. Mutation testing cho security và policy
+## 24. Mutation Testing for Security and Policies
 
-DSL có thể mô tả quyền, workflow, dữ liệu và tích hợp nên một số mutation có tác động bảo mật.
+DSLs may express permissions, workflows, data, and integrations, giving certain mutations security impact.
 
-### 24.1. Authorization mutation
+### 24.1. Authorization mutations
 
-Thay điều kiện yêu cầu cả hai permission thành chỉ một permission. Test cần xác nhận caller thiếu bất kỳ quyền bắt buộc nào đều bị từ chối.
+Change a condition requiring two permissions into requiring only one. Tests must confirm callers missing any mandatory permission are rejected.
 
-### 24.2. Tenant isolation mutation
+### 24.2. Tenant isolation mutations
 
-Bỏ điều kiện tenant ID khi truy vấn hoặc mapping. Test cần tạo hai tenant và xác nhận dữ liệu không bị đọc chéo.
+Drop tenant ID filters in queries or mappings. Tests must create two tenants and verify data cannot be read cross-tenant.
 
-### 24.3. Input validation mutation
+### 24.3. Input validation mutations
 
-Bỏ kiểm tra range hoặc schema. Test cần xác nhận payload sai bị reject trước khi tạo side effect.
+Drop range or schema checks. Tests must confirm invalid payloads are rejected prior to producing side effects.
 
-### 24.4. Secret redaction mutation
+### 24.4. Secret redaction mutations
 
-Bỏ redaction trong log. Test cần xác nhận secret không xuất hiện trong log output hoặc diagnostic.
+Drop log redaction. Tests must confirm secrets never appear in log outputs or diagnostics.
 
-### 24.5. TLS policy mutation
+### 24.5. TLS policy mutations
 
-Cho phép endpoint không an toàn hoặc bỏ certificate validation. Kiểm tra policy phải chạy trong test environment với fake transport, không gọi endpoint thật.
+Allow insecure endpoints or skip certificate validation. Policy checks must run in test environments with fake transports, never against live endpoints.
 
-### 24.6. Audit mutation
+### 24.6. Audit mutations
 
-Bỏ audit event cho operation nhạy cảm. Test cần xác nhận sự kiện audit được tạo với metadata cần thiết.
+Drop audit events for sensitive operations. Tests must confirm audit events are emitted with required metadata.
 
 ### 24.7. Safe execution
 
-Security mutation phải được chạy trong môi trường cô lập, với fake service và dữ liệu tổng hợp. Không để mutant vô hiệu hóa policy tác động tới production.
+Security mutations must execute in isolated environments with fake services and synthetic data. Never let policy-disabling mutants affect production.
 
-## 25. Hiệu năng của mutation campaign
+## 25. Performance of Mutation Campaigns
 
-Mutation testing có thể tốn nhiều thời gian vì phải chạy test nhiều lần.
+Mutation testing can be time-consuming because tests run repeatedly.
 
 ### 25.1. Mutant count
 
-Số mutant phụ thuộc kích thước code và operators. Không cần tạo mọi mutation có thể; chọn operator đại diện cho lỗi có khả năng xảy ra.
+Mutant count scales with code size and operator count. You do not need every possible mutation; choose operators representing plausible bugs.
 
 ### 25.2. Test prioritization
 
-Chạy test có khả năng kill mutant trước để dừng sớm. Test selection dựa trên coverage có thể giảm chi phí.
+Run tests most likely to kill mutants first to fail fast. Coverage-guided test selection reduces cost.
 
 ### 25.3. Parallel execution
 
-Mutant độc lập có thể chạy song song, nhưng cần giới hạn concurrency để không làm quá tải CPU, memory hoặc database test.
+Independent mutants can run in parallel, though concurrency must be bounded to avoid exhausting CPU, memory, or test databases.
 
 ### 25.4. Baseline reuse
 
-Build artifact và dependency có thể được tái sử dụng nếu tool hỗ trợ an toàn. Tránh chia sẻ mutable output giữa các mutant.
+Build artifacts and dependencies can be reused if tools support safe isolation. Never share mutable output across mutants.
 
 ### 25.5. Incremental mutation
 
-Chạy mutation cho code vừa thay đổi hoặc module rủi ro cao trong vòng lặp phát triển; chạy chiến dịch rộng hơn theo lịch.
+Run mutations on recently changed code or high-risk modules in development loops; run broader campaigns on a schedule.
 
 ### 25.6. Timeout calibration
 
-Timeout phải dựa trên thời gian test bình thường và đặc tính workload. Timeout quá thấp tạo false kill; quá cao làm campaign kéo dài.
+Timeouts must reflect normal test durations and workload traits. Too-low timeouts yield false kills; overly high ones prolong campaigns.
 
 ### 25.7. Flaky tests
 
-Test không ổn định làm kết quả mutant khó diễn giải. Cần xác định baseline repeatability trước khi tin mutation report.
+Unstable tests make mutant results hard to interpret. Establish baseline repeatability before trusting mutation reports.
 
-## 26. Đọc mutation report
+## 26. Reading Mutation Reports
 
-Mutation report nên giúp người phát triển đi từ mutant đến test và source liên quan.
+Mutation reports should guide developers directly from a mutant to relevant tests and source code.
 
-### 26.1. Source location
+### 26.1. Source locations
 
-Report cần chỉ ra class, method, dòng hoặc source location của mutation.
+Reports should identify the mutated class, method, line, or source span.
 
-### 26.2. Mutator description
+### 26.2. Mutator descriptions
 
-Hiển thị loại thay đổi, ví dụ conditional boundary hoặc return value mutation.
+Display the mutation kind, such as conditional boundary or return value mutation.
 
-### 26.3. Killing test
+### 26.3. Killing tests
 
-Với mutant bị kill, report nên nêu test đầu tiên làm thất bại và lý do.
+For killed mutants, reports should name the first failing test and the failure reason.
 
-### 26.4. Survived mutant
+### 26.4. Surviving mutants
 
-Với mutant sống sót, hiển thị test đã chạy và coverage liên quan để người đọc phân tích.
+For surviving mutants, show executed tests and related coverage so analysts can inspect gaps.
 
-### 26.5. Trend
+### 26.5. Trends
 
-Theo dõi score theo thời gian và module. Một đợt giảm score có thể báo test suite không theo kịp thay đổi code.
+Track scores over time and across modules. A sudden drop can signal tests failing to keep pace with code changes.
 
-### 26.6. Exclusion
+### 26.6. Exclusions
 
-Ghi rõ module hoặc mutation nào bị loại, lý do và thời hạn xem xét lại. Exclusion không nên trở thành cách làm đẹp score.
+Record which modules or mutations were excluded, why, and review dates. Exclusions must not become a shortcut to inflate scores.
 
-## 27. Tích hợp mutation testing vào quy trình phát triển
+## 27. Integrating Mutation Testing into Development Workflows
 
-Không nhất thiết chạy toàn bộ mutation campaign trong mọi lần commit.
+You do not need to run full mutation campaigns on every commit.
 
 ### 27.1. Developer feedback
 
-Developer có thể chạy mutation trên class hoặc package đang sửa để nhận phản hồi nhanh.
+Developers can run mutations locally on edited classes or packages for fast feedback.
 
-### 27.2. Pull request
+### 27.2. Pull requests
 
-CI có thể chạy một phạm vi mutation giới hạn cho module quan trọng hoặc diff code, tùy tool hỗ trợ.
+CI can run scoped mutations on critical modules or changed code diffs, depending on tool support.
 
-### 27.3. Scheduled campaign
+### 27.3. Scheduled campaigns
 
-Chiến dịch rộng chạy theo lịch để kiểm tra test suite trên toàn bộ compiler/runtime.
+Broad scheduled campaigns evaluate the test suite across the entire compiler/runtime.
 
-### 27.4. Quality gate
+### 27.4. Quality gates
 
-Có thể đặt ngưỡng mutation score cho module có rủi ro cao. Gate nên xét trend, equivalent mutant, timeout và test flakiness, không chỉ một con số tổng.
+Mutation score thresholds can protect high-risk modules. Gates should weigh trends, equivalent mutants, timeouts, and test flakiness rather than a single raw number.
 
 ### 27.5. Ownership
 
-Mỗi module cần owner xử lý surviving mutant. Report cần được gắn với issue hoặc review nếu mutant cho thấy lỗ hổng test đáng kể.
+Each module needs an owner for triaging surviving mutants. Reports should link to issues or reviews when mutants reveal notable test gaps.
 
 ### 27.6. Baseline management
 
-Khi nâng tool hoặc thay mutation operators, score có thể thay đổi dù source và test không đổi. Lưu tool version và cấu hình cùng report.
+Upgrading tools or changing mutation operators can shift scores even when source and tests remain unchanged. Store tool versions and configurations alongside reports.
 
-## 28. Những sai lầm thường gặp
+## 28. Common Mistakes
 
-### 28.1. Coi mutation score là mục tiêu duy nhất
+### 28.1. Treating mutation score as the sole goal
 
-Đội ngũ có thể viết assertion vô nghĩa chỉ để kill mutant. Đánh giá chất lượng test dựa trên behavior và risk, không chạy theo score.
+Teams may write meaningless assertions merely to kill mutants. Judge test quality by behavior and risk rather than chasing scores.
 
-### 28.2. Bỏ qua equivalent mutant mà không ghi lý do
+### 28.2. Ignoring equivalent mutants without justification
 
-Loại mutant không có bằng chứng làm score thiếu minh bạch. Ghi nhận lý do và phạm vi tương đương.
+Excluding mutants without evidence makes scores opaque. Document reasons and equivalence scopes.
 
-### 28.3. Chỉ dùng mutation operators chung
+### 28.3. Using only generic mutation operators
 
-Mutation arithmetic hoặc boolean trong Java có thể bỏ sót grammar và semantics của DSL. Bổ sung DSL-specific operators.
+Java arithmetic or boolean mutations miss DSL grammar and semantics. Add DSL-specific operators.
 
-### 28.4. Chỉ kiểm tra line coverage
+### 28.4. Checking only line coverage
 
-Code đã chạy chưa chắc assertion đủ mạnh. Xem surviving mutant và output mà test kiểm tra.
+Executed code does not imply strong assertions. Inspect surviving mutants and what outputs tests assert.
 
-### 28.5. Chạy test không ổn định
+### 28.5. Running unstable tests
 
-Flaky test có thể làm mutant bị kill ngẫu nhiên. Ổn định baseline trước khi phân tích score.
+Flaky tests randomly kill mutants. Stabilize the baseline before analyzing scores.
 
-### 28.6. Mutation quá nhiều và không có ưu tiên
+### 28.6. Mutating too broadly without prioritization
 
-Campaign lớn làm chậm feedback và khó triage. Chọn module, operator và risk theo từng đợt.
+Large campaigns slow feedback and complicate triage. Prioritize modules, operators, and risks iteratively.
 
-### 28.7. Không cô lập side effect
+### 28.7. Failing to isolate side effects
 
-Mutant có thể gọi dịch vụ thật hoặc ghi dữ liệu. Dùng fake, sandbox và test database riêng.
+Mutants might call live services or corrupt data. Use fakes, sandboxes, and dedicated test databases.
 
-### 28.8. Không xem xét compile failure
+### 28.8. Failing to inspect compile failures
 
-Mutant không biên dịch không chứng minh test phát hiện lỗi behavior. Phân loại invalid riêng.
+Non-compiling mutants do not prove tests detect behavioral faults. Classify invalid mutants separately.
 
-### 28.9. Thêm test chỉ để giết mutant
+### 28.9. Adding tests purely to kill mutants
 
-Test phải phản ánh contract hoặc invariant. Tránh phụ thuộc implementation detail.
+Tests must reflect contracts or invariants. Avoid coupling to implementation details.
 
-### 28.10. Không phân biệt source mutation và implementation mutation
+### 28.10. Conflating source mutation and implementation mutation
 
-Thay đổi source DSL và thay đổi code compiler là hai loại mutation khác nhau. Chọn đúng loại để trả lời câu hỏi kiểm thử.
+Altering DSL source and altering compiler code are two distinct kinds of mutation. Pick the right one for the testing question.
 
-## 29. Quy trình áp dụng mutation testing cho DSL
+## 29. Workflow for Applying Mutation Testing to DSLs
 
-1. **Chọn phạm vi.** Xác định lexer, parser, type checker, runtime, code generator hoặc integration layer cần đánh giá.
-2. **Ổn định baseline.** Chạy test gốc và xác nhận kết quả lặp lại.
-3. **Chọn mutation operators.** Kết hợp operator JVM chung và operator đặc thù cho grammar, type rule, state và policy.
-4. **Xác định oracle.** Chọn expected output, invariant, diagnostic, contract hoặc differential execution.
-5. **Cô lập môi trường.** Dùng sandbox, fake adapter, test data và resource limit.
-6. **Sinh mutant có kiểm soát.** Gắn mutant với source location, operator và seed nếu có random generation.
-7. **Chạy test.** Dùng test selection, timeout và concurrency có giới hạn.
-8. **Phân loại kết quả.** Killed, survived, equivalent, invalid, timed out và no coverage.
-9. **Triage surviving mutant.** Kiểm tra test coverage, assertion, semantics và risk.
-10. **Cải thiện test.** Bổ sung boundary, negative, property, interaction hoặc error assertion có ý nghĩa.
-11. **Tính score minh bạch.** Ghi rõ mẫu số, exclusions, tool version và operator set.
-12. **Theo dõi xu hướng.** Lưu report và so sánh theo module, release hoặc pull request.
-13. **Điều chỉnh operator.** Bổ sung mutation khi DSL có syntax hoặc semantics mới.
-14. **Review security mutation.** Chạy các mutation policy trong môi trường cô lập.
-15. **Đưa vào quy trình.** Chọn feedback nhanh cho developer và campaign rộng theo lịch.
+1. **Choose scope.** Identify whether lexer, parser, type checker, runtime, code generator, or integration layer is under evaluation.
+2. **Stabilize baseline.** Run original tests and confirm repeatability.
+3. **Select mutation operators.** Combine standard JVM operators with operators targeting grammar, type rules, states, and policies.
+4. **Define oracles.** Choose expected outputs, invariants, diagnostics, contracts, or differential execution.
+5. **Isolate environments.** Use sandboxes, fake adapters, synthetic test data, and resource limits.
+6. **Generate controlled mutants.** Tag mutants with source locations, operators, and seeds if using random generation.
+7. **Run tests.** Use test selection, timeouts, and bounded concurrency.
+8. **Classify outcomes.** Killed, survived, equivalent, invalid, timed out, and no coverage.
+9. **Triage surviving mutants.** Inspect coverage, assertions, semantics, and risk.
+10. **Improve tests.** Add meaningful boundary, negative, property, interaction, or error assertions.
+11. **Compute transparent scores.** Document denominators, exclusions, tool versions, and operator sets.
+12. **Track trends.** Archive reports and compare across modules, releases, or pull requests.
+13. **Tune operators.** Add mutations as the DSL introduces new syntax or semantics.
+14. **Review security mutations.** Execute policy mutations strictly inside isolated environments.
+15. **Operationalize workflow.** Use fast feedback for developers and broad campaigns on schedule.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-1. Mutation testing là gì và mutant được tạo ra nhằm mục đích gì?
-2. Phân biệt killed, survived, equivalent, invalid và timed-out mutant.
-3. Mutation score được tính như thế nào và vì sao không phải xác suất correctness?
-4. Mutation testing khác code coverage ở điểm nào?
-5. Những mutation operators chung nào thường được dùng?
-6. Lexer có thể được kiểm tra bằng keyword, operator, literal và source-position mutation ra sao?
-7. Parser mutation có thể làm lộ lỗi precedence, associativity và error recovery như thế nào?
-8. Name resolution mutation nên bao phủ scope, shadowing và import ra sao?
-9. Type checker mutation có thể kiểm tra compatibility, nullability và generic substitution như thế nào?
-10. Semantic analysis mutation có thể tác động required field, invariant và authorization ra sao?
-11. Runtime evaluator và code generator cần những mutation operators nào?
-12. Equivalent mutant là gì và vì sao khó tự động xác định?
-13. Làm thế nào triage một surviving mutant mà không viết assertion phụ thuộc implementation?
-14. PIT hoạt động khái quát ra sao và giới hạn nào khi áp dụng cho DSL?
-15. Phân biệt mutation trên implementation với mutation trực tiếp trên source DSL.
-16. Mutation testing kết hợp property-based testing và fuzzing như thế nào?
-17. Vì sao security mutation phải chạy trong sandbox hoặc fake environment?
-18. Làm thế nào giảm chi phí mutation campaign mà vẫn giữ giá trị phát hiện lỗi?
-19. Một mutation report tốt cần cung cấp thông tin gì?
-20. Hãy đề xuất bộ mutation operators và test oracle cho một DSL có expression, type system, authorization rule và workflow state transition.
+1. What is mutation testing, and what purpose do mutants serve?
+2. Distinguish killed, survived, equivalent, invalid, and timed-out mutants.
+3. How is the mutation score computed, and why is it not a probability of correctness?
+4. How does mutation testing differ from code coverage?
+5. Which generic mutation operators are commonly used?
+6. How can lexers be tested using keyword, operator, literal, and source-position mutations?
+7. How can parser mutations expose precedence, associativity, and error recovery gaps?
+8. How should name resolution mutations cover scope, shadowing, and imports?
+9. How can type checker mutations test compatibility, nullability, and generic substitution?
+10. How can semantic analysis mutations impact required fields, invariants, and authorization?
+11. Which mutation operators suit runtime evaluators and code generators?
+12. What is an equivalent mutant, and why is automatic detection hard?
+13. How do you triage a surviving mutant without writing implementation-coupled assertions?
+14. How does PIT work at a high level, and what are its limits when applied to DSLs?
+15. Distinguish implementation mutation from direct DSL source mutation.
+16. How does mutation testing combine with property-based testing and fuzzing?
+17. Why must security mutations run in sandboxes or fake environments?
+18. How can mutation campaign costs be reduced while preserving fault-detection value?
+19. What information should a strong mutation report provide?
+20. Propose a set of mutation operators and test oracles for a DSL with expressions, a type system, authorization rules, and workflow state transitions.

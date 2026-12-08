@@ -1,114 +1,114 @@
-# Tập hợp như kiểu dữ liệu trừu tượng không chứa phần tử trùng
+# Sets as an Abstract Data Type Without Duplicate Elements
 
-Một hệ thống đăng ký hội thảo nhận được những mã người tham dự sau: `["A17", "B04", "A17", "C12", "B04"]`. Nếu mục tiêu là đếm **người tham dự khác nhau**, câu trả lời phải là `3` chứ không phải `5`. Ta không quan tâm một mã được gửi đến mấy lần; điều quan trọng là mã đó **có thuộc tập mã đã đăng ký hay không**.
+A conference registration system receives the following attendee codes: `["A17", "B04", "A17", "C12", "B04"]`. If the goal is to count **distinct attendees**, the answer must be `3`, not `5`. We do not care how many times a code was submitted; what matters is whether that code **belongs to the set of registered codes**.
 
-Đây là tư duy của **tập hợp** (*set*), một **kiểu dữ liệu trừu tượng** (*abstract data type – ADT*) biểu diễn một tập các phần tử phân biệt và cung cấp những thao tác như thêm, xóa, kiểm tra thành viên, hợp và giao. Tính chất trung tâm là: **một phần tử không thể xuất hiện hai lần theo quan hệ bằng nhau mà tập hợp đã chọn**.
+This is the mindset of a **set**, an **abstract data type (ADT)** that represents a collection of distinct elements and provides operations such as insertion, deletion, membership testing, union, and intersection. The central property is: **an element cannot appear twice under the equality relation chosen by the set**.
 
-Bài học thuộc chương **Tập hợp và ánh xạ** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời nghiên cứu bất biến, phép toán và độ phức tạp về thời gian, bộ nhớ để chọn cấu trúc phù hợp. Từ Set ADT, ta sẽ thấy **cùng một hợp đồng logic** có thể được cài bằng mảng, danh sách liên kết, bảng băm, cây tìm kiếm hoặc dãy bit, nhưng chi phí rất khác nhau.
+This lesson belongs to the **Sets and Maps** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds a data structures foundation through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; at the same time, it studies invariants, operations, and time/space complexity to select the right structure. From the Set ADT, we will see that **the same logical contract** can be implemented using arrays, linked lists, hash tables, search trees, or bit sequences, but with very different costs.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đặc tả tập hợp bằng **trạng thái, bất biến và các phép toán**, không phụ thuộc cách lưu trữ.
-- Giải thích tính không trùng lặp theo **quan hệ bằng nhau** chứ không đơn thuần theo địa chỉ đối tượng.
-- Phân biệt `Set` với `List`, `Multiset` và `Map`, đặc biệt về thứ tự và số lần xuất hiện.
-- Viết các phép thêm, xóa, kiểm tra thành viên, hợp, giao, hiệu, hiệu đối xứng và kiểm tra tập con.
-- Phân tích chi phí của những cách cài đặt khác nhau và lý do Hash Set chỉ có `O(1)` **kỳ vọng** cho một số thao tác.
-- Áp dụng tập hợp để khử trùng, theo dõi trạng thái đã thăm trong đồ thị và xử lý danh sách quyền.
+- Specify a set in terms of **state, invariants, and operations**, independent of storage representation.
+- Explain uniqueness in terms of an **equality relation** rather than merely by object address.
+- Distinguish `Set` from `List`, `Multiset`, and `Map`, especially regarding ordering and multiplicity.
+- Write operations for adding, removing, membership testing, union, intersection, difference, symmetric difference, and subset checking.
+- Analyze the costs of different implementations and why a Hash Set only achieves **expected** `O(1)` for certain operations.
+- Apply sets to deduplication, tracking visited states in graphs, and processing permission lists.
 
-## 1. Set là một ADT, không phải một kiểu mảng cụ thể
+## 1. A Set Is an ADT, Not a Specific Array Type
 
-Trong toán học, một tập hợp `S` là một tập các phần tử, trong đó mỗi phần tử chỉ được tính **một lần**. Chẳng hạn:
+In mathematics, a set `S` is a collection of elements in which each element is counted only **once**. For example:
 
 \[
 S=\{2,5,8\}.
 \]
 
-Khi nói “thêm `5` vào `S`”, ta không tạo một phần tử `5` thứ hai:
+When we say "add `5` to `S`", we do not create a second `5` element:
 
 \[
 \{2,5,8\}\cup\{5\}=\{2,5,8\}.
 \]
 
-Ở mức ADT, Set mô tả:
+At the ADT level, a Set describes:
 
-- **Trạng thái quan sát được:** tập các phần tử hiện có.
-- **Quy tắc bằng nhau:** khi nào hai đầu vào được coi là cùng một phần tử.
-- **Phép toán hợp lệ:** thêm, xóa, kiểm tra có mặt, lấy số phần tử, kết hợp nhiều tập.
-- **Cam kết đối với người dùng:** phần tử không trùng và các phép toán trả kết quả đúng theo đặc tả.
+- **Observable state:** the collection of elements currently present.
+- **Equality rule:** when two inputs are considered the same element.
+- **Valid operations:** add, remove, membership check, get element count, combine multiple sets.
+- **Guarantees to the user:** elements are unique and operations return results conforming to the specification.
 
-ADT **không bắt buộc** phải dùng bảng băm. Một `Set` có thể lưu bằng danh sách chưa sắp xếp, mảng đã sắp, cây tìm kiếm cân bằng hoặc bitset. Tính duy nhất là **bất biến logic**; cách duy trì bất biến mới quyết định độ phức tạp.
+The ADT **does not require** using a hash table. A `Set` can be stored using an unsorted list, a sorted array, a balanced search tree, or a bitset. Uniqueness is a **logical invariant**; how that invariant is maintained determines the complexity.
 
-### 1.1. Sự khác nhau giữa tập hợp và dãy
+### 1.1. The Difference Between a Set and a Sequence
 
-Xét hai dãy:
+Consider two sequences:
 
 ```text
 L1 = [2, 5, 2, 8]
 L2 = [8, 2, 5]
 ```
 
-Là **dãy** (*sequence*), chúng khác nhau: `L1` chứa hai lần `2` và có thứ tự khác `L2`. Nhưng nếu diễn giải thành tập hợp, cả hai cho:
+As **sequences**, they are different: `L1` contains `2` twice and has a different order from `L2`. However, when interpreted as sets, both yield:
 
 \[
 \operatorname{set}(L1)=\operatorname{set}(L2)=\{2,5,8\}.
 \]
 
-Từ “không chứa phần tử trùng” nghĩa là không ghi nhận số lần xuất hiện; không có nghĩa mọi ngôn ngữ phải hiển thị tập theo một thứ tự cố định. Nếu đề bài cần **thứ tự xuất hiện** hoặc **số lần lặp**, một Set đơn thuần không cung cấp đủ thông tin.
+"Contains no duplicate elements" means that occurrence counts are not recorded; it does not mean every language must display a set in a fixed order. If the problem requires **insertion/occurrence order** or **repetition counts**, a plain Set does not provide enough information.
 
-### 1.2. Quan hệ bằng nhau là phần của hợp đồng
+### 1.2. The Equality Relation Is Part of the Contract
 
-Giả sử hai bản ghi:
+Suppose we have two records:
 
 ```text
 User(id=42, name="Minh")
 User(id=42, name="MINH")
 ```
 
-Chúng là **cùng phần tử hay hai phần tử khác nhau**? Điều này tùy quy tắc:
+Are they **the same element or two different elements**? This depends on the rule:
 
-- Nếu định danh người dùng là `id`, hai bản ghi có cùng `id=42` là một người.
-- Nếu so sánh toàn bộ cặp `(id,name)`, chúng có thể được coi là khác.
-- Nếu tên được so sánh không phân biệt chữ hoa/chữ thường, có thể cần **chuẩn hóa** trước khi xác định bằng nhau.
+- If the user identifier is `id`, two records with the same `id=42` represent one user.
+- If comparing the entire pair `(id,name)`, they may be considered different.
+- If names are compared case-insensitively, **normalization** may be needed before determining equality.
 
-Đối với một Set, quan hệ nhận biết “cùng phần tử” phải đủ nhất quán để các phép kiểm tra và thao tác duy trì được tính duy nhất. Về mặt toán học, quan hệ tương đương thường cần **phản xạ, đối xứng và bắc cầu**. Nếu phép bằng nhau thay đổi tùy thời điểm hoặc không nhất quán với cách đánh chỉ mục, một tập hợp đã cài có thể hoạt động khó dự đoán.
+For a Set, the relation recognizing "same element" must be consistent enough for checks and operations to preserve uniqueness. Mathematically, an equivalence relation typically requires **reflexivity, symmetry, and transitivity**. If equality changes over time or is inconsistent with how indexing is performed, an implemented set may behave unpredictably.
 
-## 2. Đặc tả hình thức của Set ADT
+## 2. Formal Specification of the Set ADT
 
-Gọi `U` là miền các phần tử được phép đưa vào tập. Trạng thái của ADT là một tập con hữu hạn:
+Let `U` be the universe of elements permitted in the set. The state of the ADT is a finite subset:
 
 \[
 S\subseteq U.
 \]
 
-Trong mỗi thao tác, ký hiệu `S` là trạng thái **trước**, `S'` là trạng thái **sau**. Một hợp đồng cơ bản có thể là:
+In each operation, denote `S` as the **before** state and `S'` as the **after** state. A basic contract might be:
 
-| Phép toán | Điều kiện đầu vào | Giá trị trả về | Trạng thái sau |
+| Operation | Input precondition | Return value | After state |
 | --- | --- | --- | --- |
-| `empty()` | Không | Set rỗng | `S' = ∅` |
-| `contains(x)` | `x ∈ U` | `true` khi và chỉ khi `x ∈ S` | `S' = S` |
-| `add(x)` | `x ∈ U` | Có thể trả cờ “mới được thêm” | `S' = S ∪ {x}` |
-| `discard(x)` | `x ∈ U` | Có thể trả cờ “đã xóa” | `S' = S ∖ {x}` |
-| `size()` | Không | Số phần tử của `S` | `S' = S` |
-| `is_empty()` | Không | `true` khi `S` không có phần tử | `S' = S` |
-| `clear()` | Không | Không bắt buộc | `S' = ∅` |
+| `empty()` | None | Empty set | `S' = ∅` |
+| `contains(x)` | `x ∈ U` | `true` if and only if `x ∈ S` | `S' = S` |
+| `add(x)` | `x ∈ U` | May return a "newly added" flag | `S' = S ∪ {x}` |
+| `discard(x)` | `x ∈ U` | May return a "removed" flag | `S' = S ∖ {x}` |
+| `size()` | None | Number of elements in `S` | `S' = S` |
+| `is_empty()` | None | `true` when `S` has no elements | `S' = S` |
+| `clear()` | None | Optional | `S' = ∅` |
 
-Chỉ `add`, `discard` và `clear` thay đổi trạng thái. Những thao tác đọc như `contains` và `size` không đổi tập.
+Only `add`, `discard`, and `clear` mutate state. Read operations such as `contains` and `size` do not change the set.
 
-### 2.1. Các hậu điều kiện quan trọng
+### 2.1. Important Postconditions
 
-Với `add(x)`:
+For `add(x)`:
 
-- Sau khi thêm, `contains(x)` phải đúng.
-- Nếu `x` đã thuộc `S`, tập không thay đổi.
-- Nếu `x` chưa thuộc `S`, kích thước tăng đúng `1`.
+- After adding, `contains(x)` must be true.
+- If `x` is already in `S`, the set does not change.
+- If `x` is not yet in `S`, the size increases by exactly `1`.
 
-Với `discard(x)`:
+For `discard(x)`:
 
-- Sau khi xóa, `contains(x)` phải sai.
-- Nếu `x` không có sẵn, tập không thay đổi.
-- Nếu `x` có sẵn, kích thước giảm đúng `1`.
+- After removing, `contains(x)` must be false.
+- If `x` is absent, the set does not change.
+- If `x` is present, the size decreases by exactly `1`.
 
-Do đó, hai thao tác này có **tính lũy đẳng** ở mức trạng thái:
+Therefore, these two operations are **idempotent** at the state level:
 
 \[
 \operatorname{add}(\operatorname{add}(S,x),x)
@@ -120,46 +120,46 @@ Do đó, hai thao tác này có **tính lũy đẳng** ở mức trạng thái:
 =\operatorname{discard}(S,x).
 \]
 
-Lưu ý: không phải mọi API dùng cùng tên hay cùng kiểu giá trị trả về. Trong Python, `set.add(x)` trả `None`, `set.discard(x)` không lỗi nếu `x` vắng mặt, còn `set.remove(x)` ném `KeyError` khi vắng mặt. Trong C++ `std::unordered_set::insert` trả thông tin về việc thêm có thành công hay phần tử đã tồn tại. **Hợp đồng ADT** tách ngữ nghĩa tập hợp khỏi lựa chọn API cụ thể.
+Note: not all APIs use the same names or return types. In Python, `set.add(x)` returns `None`, `set.discard(x)` does not error if `x` is absent, whereas `set.remove(x)` raises `KeyError` when absent. In C++, `std::unordered_set::insert` returns information on whether the insertion succeeded or the element already existed. The **ADT contract** separates set semantics from specific API choices.
 
-### 2.2. Bất biến biểu diễn và bất biến logic
+### 2.2. Representation Invariants and Logical Invariant
 
-**Bất biến logic** là:
+The **logical invariant** is:
 
 \[
-\forall x\in U,\quad \text{số lần xuất hiện của }x\text{ trong }S\in\{0,1\}.
+\forall x\in U,\quad \text{number of occurrences of }x\text{ in }S\in\{0,1\}.
 \]
 
-Nhưng cách cài đặt phải diễn đạt bất biến theo biểu diễn đang dùng:
+However, an implementation must express the invariant in terms of the representation being used:
 
-- **Mảng chưa sắp:** không có hai vị trí `i ≠ j` chứa hai giá trị được coi là bằng nhau.
-- **Mảng đã sắp:** mọi phần tử theo thứ tự khóa và không có hai phần tử kề nhau bằng nhau.
-- **Hash Set:** phần tử được đặt vào bucket theo hash, không có hai khóa bằng nhau trong toàn tập.
-- **Cây tìm kiếm cân bằng:** khóa tuân thủ quan hệ thứ tự của cây; không có hai khóa bằng nhau.
-- **Bitset:** bit `i` chỉ có hai trạng thái `0` hoặc `1`, tự nhiên không lưu được “ba bản sao” của phần tử thứ `i`.
+- **Unsorted array:** no two positions `i ≠ j` contain two values considered equal.
+- **Sorted array:** all elements are in key order and no two adjacent elements are equal.
+- **Hash Set:** elements are placed into buckets by hash, with no two equal keys across the entire set.
+- **Balanced search tree:** keys obey the tree ordering relation; there are no two equal keys.
+- **Bitset:** bit `i` has only two states, `0` or `1`, naturally incapable of storing "three copies" of the `i`-th element.
 
-Như vậy, “đưa thêm phần tử trùng vào Set” không đơn thuần là lỗi hiển thị. Nó sẽ phá đặc tả `size`, `contains` và các phép toán tập hợp.
+Thus, "inserting a duplicate element into a Set" is not merely a display bug. It breaks the specification of `size`, `contains`, and set operations.
 
-## 3. Các phép đại số trên tập hợp
+## 3. Algebraic Operations on Sets
 
-Với hai tập `A` và `B` cùng quy tắc định danh phần tử, những phép cơ bản gồm:
+Given two sets `A` and `B` sharing the same element identity rule, the basic operations include:
 
-| Phép | Ký hiệu | Ý nghĩa |
+| Operation | Notation | Meaning |
 | --- | --- | --- |
-| **Hợp** (*union*) | `A ∪ B` | Có trong ít nhất một tập |
-| **Giao** (*intersection*) | `A ∩ B` | Có trong cả hai tập |
-| **Hiệu** (*difference*) | `A ∖ B` | Có trong `A` nhưng không có trong `B` |
-| **Hiệu đối xứng** (*symmetric difference*) | `A △ B` | Có trong đúng một tập |
-| **Tập con** (*subset*) | `A ⊆ B` | Mọi phần tử của `A` cũng thuộc `B` |
-| **Rời nhau** (*disjoint*) | `A ∩ B = ∅` | Không có phần tử chung |
+| **Union** | `A ∪ B` | Present in at least one set |
+| **Intersection** | `A ∩ B` | Present in both sets |
+| **Difference** | `A ∖ B` | Present in `A` but not in `B` |
+| **Symmetric difference** | `A △ B` | Present in exactly one set |
+| **Subset** | `A ⊆ B` | Every element of `A` also belongs to `B` |
+| **Disjoint** | `A ∩ B = ∅` | No common elements |
 
-Đặt:
+Let:
 
 \[
 A=\{1,2,3,5\},\qquad B=\{3,4,5,7\}.
 \]
 
-Ta có:
+We have:
 
 ```text
 A = {1, 2, 3, 5}
@@ -172,49 +172,49 @@ B ∖ A = {4, 7}
 A △ B = {1, 2, 4, 7}
 ```
 
-Tập hợp **không chứa trùng** nên trong `A ∪ B`, các phần tử `3` và `5` chỉ xuất hiện một lần, dù chúng có mặt ở cả hai tập.
+Because sets **do not contain duplicates**, in `A ∪ B` the elements `3` and `5` appear only once, even though they are present in both sets.
 
-### 3.1. Các luật cần nhớ
+### 3.1. Laws to Remember
 
-Với các tập `A`, `B`, `C`:
+For sets `A`, `B`, `C`:
 
-**Giao hoán:**
+**Commutative:**
 
 \[
 A\cup B=B\cup A,\qquad A\cap B=B\cap A.
 \]
 
-**Kết hợp:**
+**Associative:**
 
 \[
 (A\cup B)\cup C=A\cup(B\cup C).
 \]
 
-**Lũy đẳng:**
+**Idempotent:**
 
 \[
 A\cup A=A,\qquad A\cap A=A.
 \]
 
-**Phân phối:**
+**Distributive:**
 
 \[
 A\cap(B\cup C)=(A\cap B)\cup(A\cap C).
 \]
 
-**Hiệu không giao hoán:** `A ∖ B` thường **khác** `B ∖ A`.
+**Difference is non-commutative:** `A ∖ B` is generally **different** from `B ∖ A`.
 
-**Kích thước hợp hai tập:**
+**Size of the union of two sets:**
 
 \[
 |A\cup B|=|A|+|B|-|A\cap B|.
 \]
 
-Ví dụ `A` và `B` đều có 4 phần tử, giao có 2 phần tử nên hợp có `4+4-2=6` phần tử. Công thức này phản ánh việc không được tính phần tử chung hai lần.
+For example, `A` and `B` each have 4 elements and their intersection has 2 elements, so their union has `4+4-2=6` elements. This formula reflects the rule that common elements must not be counted twice.
 
-### 3.2. Hai phép kiểm tra rất hữu ích
+### 3.2. Two Very Useful Checks
 
-Ta có:
+We have:
 
 \[
 A\subseteq B\quad\Longleftrightarrow\quad A\setminus B=\varnothing,
@@ -222,14 +222,14 @@ A\subseteq B\quad\Longleftrightarrow\quad A\setminus B=\varnothing,
 
 \[
 A\cap B=\varnothing\quad\Longleftrightarrow\quad
-\text{A và B rời nhau}.
+\text{A and B are disjoint}.
 \]
 
-Những đẳng thức này vừa là định nghĩa, vừa có thể dùng làm kiểm thử tự động cho một hiện thực Set.
+These identities serve both as definitions and as automated tests for a Set implementation.
 
-## 4. Python `set`: ví dụ đầy đủ về ngữ nghĩa
+## 4. Python `set`: A Complete Semantics Example
 
-Python cung cấp `set` để lưu các phần tử phân biệt và `frozenset` cho một tập bất biến ở mức giao diện. Mặc định, `set` dùng phép bằng nhau và hash của các phần tử.
+Python provides `set` to store distinct elements and `frozenset` for an interface-level immutable set. By default, `set` uses the equality and hash of its elements.
 
 ```python
 attendees = {"A17", "B04", "A17", "C12", "B04"}
@@ -239,20 +239,20 @@ assert attendees == {"A17", "B04", "C12"}
 assert "A17" in attendees
 assert "Z99" not in attendees
 
-attendees.add("A17")     # Đã có: không thêm lần hai.
+attendees.add("A17")     # Already present: do not add a second time.
 assert len(attendees) == 3
 
-attendees.add("D08")     # Mã mới: tăng đúng một phần tử.
+attendees.add("D08")     # New code: increases by exactly one element.
 assert len(attendees) == 4
 
-attendees.discard("Z99") # Vắng mặt: không ném lỗi.
-attendees.remove("D08")  # Có mặt: xóa phần tử.
+attendees.discard("Z99") # Absent: does not raise an error.
+attendees.remove("D08")  # Present: removes the element.
 assert attendees == {"A17", "B04", "C12"}
 ```
 
-**Không nên phụ thuộc thứ tự duyệt của `set` trong Python.** Việc in `set` có thể cho thứ tự trông ổn định trong một số lần chạy nhưng API không cam kết một thứ tự chèn hay thứ tự sắp xếp. Tương tự, thứ tự các kết quả của phép hợp/giao không phải phần của Set ADT.
+**Do not rely on the iteration order of `set` in Python.** Printing a `set` might look consistent across some runs, but the API does not guarantee insertion order or sorted order. Similarly, the order of results from union/intersection is not part of the Set ADT.
 
-### 4.1. Tập rỗng: cú pháp dễ nhầm
+### 4.1. Empty Set: An Easily Confused Syntax
 
 ```python
 empty_set = set()
@@ -263,9 +263,9 @@ assert isinstance(empty_dict, dict)
 assert len(empty_set) == 0
 ```
 
-Trong Python, `{}` tạo **dictionary (map)** rỗng chứ không tạo set rỗng; vì vậy phải dùng `set()`.
+In Python, `{}` creates an empty **dictionary (map)** rather than an empty set; therefore, `set()` must be used.
 
-### 4.2. Các phép tập hợp trong Python
+### 4.2. Set Operations in Python
 
 ```python
 a = {1, 2, 3, 5}
@@ -282,16 +282,16 @@ assert a.issuperset({1, 5})
 assert {8, 9}.isdisjoint(a)
 assert a != b
 
-# Các phương thức ở trên tạo tập kết quả mới, không sửa a và b.
+# The methods above create new result sets without mutating a or b.
 assert a == {1, 2, 3, 5}
 assert b == {3, 4, 5, 7}
 ```
 
-Ở đây dùng phương thức để tránh nhầm toán tử bit với phép tập hợp, nhưng Python `set` cũng hỗ trợ toán tử tương ứng: `a | b` cho hợp, `a & b` cho giao, `a - b` cho hiệu và `a ^ b` cho hiệu đối xứng. Khi viết những toán tử này bên trong **bảng Markdown**, ký tự gạch đứng cần được thoát để không bị hiểu nhầm là cột mới.
+Methods are used here to avoid confusing bitwise operators with set operations, though Python `set` also supports the corresponding operators: `a | b` for union, `a & b` for intersection, `a - b` for difference, and `a ^ b` for symmetric difference. When writing these operators inside a **Markdown table**, the pipe character needs to be escaped so it is not misinterpreted as a new column.
 
-### 4.3. Tính duy nhất không có nghĩa “phân biệt mọi kiểu”
+### 4.3. Uniqueness Does Not Mean "Distinct Across All Types"
 
-Trong Python:
+In Python:
 
 ```python
 values = {1, True}
@@ -302,7 +302,7 @@ codes = {"a", "A"}
 assert len(codes) == 2
 ```
 
-`True` được coi là bằng `1` trong ngữ nghĩa so sánh và hash thích hợp của Python, nên tập trên chỉ có một phần tử. Trong khi đó hai chuỗi `"a"` và `"A"` được coi là khác theo phép bằng nhau mặc định. Nếu nghiệp vụ yêu cầu **không phân biệt chữ hoa/chữ thường**, hãy **chuẩn hóa trước** khi đưa vào tập:
+`True` is considered equal to `1` under Python's comparison and compatible hashing semantics, so the set above has only one element. Meanwhile, the two strings `"a"` and `"A"` are considered different under default equality. If the business logic requires **case-insensitivity**, **normalize beforehand** when inserting into the set:
 
 ```python
 raw_codes = ["AbC", "abc", "XYZ", "xYz"]
@@ -310,50 +310,50 @@ normalized = {code.casefold() for code in raw_codes}
 assert normalized == {"abc", "xyz"}
 ```
 
-Với mã người dùng, địa chỉ email, tên sản phẩm hoặc chuỗi Unicode, quy tắc chuẩn hóa phải được thiết kế theo nghiệp vụ; `casefold()` là một kỹ thuật so khớp không phân biệt hoa/thường chứ không phải quy tắc nhận dạng chính xác mọi loại định danh.
+For user codes, email addresses, product names, or Unicode strings, normalization rules must be designed according to domain requirements; `casefold()` is a case-insensitive matching technique, not an exact identity rule for every kind of identifier.
 
-## 5. Tập hợp không có phần tử trùng khác gì List, Multiset và Map?
+## 5. How Does a Set Without Duplicates Differ from List, Multiset, and Map?
 
-Nhiều lỗi thiết kế bắt nguồn từ việc dùng Set khi bài toán thực sự cần **thứ tự**, **tần suất** hoặc **giá trị gắn với khóa**.
+Many design bugs stem from using a Set when the problem actually requires **order**, **frequency**, or **values associated with keys**.
 
-| Kiểu dữ liệu trừu tượng | Phần tử trùng | Có yêu cầu thứ tự vị trí? | Thông tin chính |
+| Abstract Data Type | Duplicate elements | Positional order required? | Primary information |
 | --- | --- | --- | --- |
-| **Set** | Không, theo quan hệ bằng nhau đã chọn | Không, theo ADT cơ bản | Phần tử có thuộc tập hay không |
-| **List/Sequence** | Có thể có | Có | Phần tử ở vị trí thứ `i`; thứ tự xuất hiện |
-| **Multiset/Bag** | Có, lưu số lần xuất hiện | Không bắt buộc | Phần tử xuất hiện **bao nhiêu lần** |
-| **Map/Dictionary** | **Khóa** không trùng; giá trị có thể trùng | Không bắt buộc theo ADT cơ bản | Ánh xạ từ mỗi khóa đến một giá trị |
+| **Set** | No, under chosen equality relation | No, under basic ADT | Whether an element belongs to the set |
+| **List/Sequence** | Possible | Yes | Element at position `i`; occurrence order |
+| **Multiset/Bag** | Yes, stores occurrence counts | Not required | **How many times** an element appears |
+| **Map/Dictionary** | **Keys** are unique; values may duplicate | Not required under basic ADT | Mapping from each key to a value |
 
-Xét dữ liệu:
+Consider the data:
 
 ```text
 ["red", "blue", "red", "green", "red"]
 ```
 
-- `Set` giữ `{"red","blue","green"}`: có 3 màu phân biệt.
-- `List` giữ cả 5 lượt theo thứ tự.
-- `Multiset` ghi số lần: `red:3`, `blue:1`, `green:1`.
-- `Map` có thể lưu `{"red":3,"blue":1,"green":1}`; đây là một cách **cài đếm tần suất bằng map**, không có nghĩa mọi Map đều là Multiset.
+- `Set` keeps `{"red","blue","green"}`: there are 3 distinct colors.
+- `List` keeps all 5 occurrences in order.
+- `Multiset` records counts: `red:3`, `blue:1`, `green:1`.
+- `Map` can store `{"red":3,"blue":1,"green":1}`; this is one way of **implementing frequency counting using a map**, which does not mean every Map is a Multiset.
 
-### 5.1. Set và Map có quan hệ nhưng không đồng nhất
+### 5.1. Set and Map Are Related but Not Identical
 
-Một Map chứa các cặp `(key,value)`; mỗi khóa chỉ có một giá trị đang được gắn vào tại thời điểm quan sát. Ta có thể xem **tập các khóa** của Map là một Set, nhưng Map giữ thêm dữ liệu ở mỗi khóa.
+A Map contains `(key,value)` pairs; each key has only one associated value at any point of observation. We can view the **set of keys** of a Map as a Set, but a Map additionally holds data for each key.
 
-Ví dụ Python:
+Python example:
 
 ```python
 scores = {"Lan": 9, "Minh": 8, "Hoa": 9}
-names = set(scores)  # Lấy các khóa của map.
+names = set(scores)  # Retrieve the keys of the map.
 
 assert names == {"Lan", "Minh", "Hoa"}
 assert len(names) == 3
 assert scores["Lan"] == scores["Hoa"] == 9
 ```
 
-Hai giá trị `9` giống nhau không làm Map vi phạm tính duy nhất: **chỉ có khóa mới phải duy nhất**. Nếu cần lưu nhiều giá trị cho cùng một khóa, có thể thiết kế `Map<Key, List<Value>>` hoặc một multimap theo đúng yêu cầu.
+Two identical values of `9` do not violate Map uniqueness: **only keys must be unique**. If you need to store multiple values for the same key, you can design a `Map<Key, List<Value>>` or a multimap according to requirements.
 
-### 5.2. Khử trùng nhưng vẫn giữ thứ tự xuất hiện
+### 5.2. Deduplicating While Preserving Occurrence Order
 
-Nếu đầu ra cần giữ thứ tự **lần xuất hiện đầu tiên**, không nên chỉ chuyển danh sách sang `set` rồi dùng trực tiếp thứ tự duyệt. Có thể dùng một Set để kiểm tra nhanh, đồng thời giữ một List làm kết quả:
+If the output must preserve **first-seen order**, you should not simply convert a list to a `set` and rely directly on its iteration order. You can use a Set for fast membership checks while maintaining a List as the result:
 
 ```python
 def unique_in_first_seen_order(items: list[str]) -> list[str]:
@@ -371,11 +371,11 @@ data = ["A17", "B04", "A17", "C12", "B04"]
 assert unique_in_first_seen_order(data) == ["A17", "B04", "C12"]
 ```
 
-Với giả định tra cứu/thêm hash set có thời gian hằng số kỳ vọng, toàn bộ thao tác mất `O(n)` thời gian kỳ vọng, thêm `O(k)` bộ nhớ cho `k` phần tử phân biệt. Nó trả **dãy không lặp theo thứ tự xuất hiện**, không phải bản thân Set có thứ tự.
+Assuming hash set lookup/insertion takes expected constant time, the whole operation takes `O(n)` expected time plus `O(k)` space for `k` distinct elements. It returns a **non-repeating sequence in occurrence order**, not an ordered Set itself.
 
-## 6. Tự xây Set bằng danh sách: thấy rõ bất biến không trùng
+## 6. Building a Set with a List: Seeing the Uniqueness Invariant Clearly
 
-Để hiểu Set là ADT, ta có thể cài một phiên bản đơn giản bằng mảng động. Cách này **không tối ưu**, nhưng minh họa rõ điều kiện “thêm nếu chưa có”.
+To understand Set as an ADT, we can implement a simple version using a dynamic array. This approach is **not optimal**, but it clearly illustrates the "add if absent" condition.
 
 ```python
 class ListBackedSet:
@@ -386,14 +386,14 @@ class ListBackedSet:
         return x in self._items
 
     def add(self, x: int) -> bool:
-        """Trả True nếu thêm mới; False nếu đã có."""
+        """Return True if newly added; False if already present."""
         if self.contains(x):
             return False
         self._items.append(x)
         return True
 
     def discard(self, x: int) -> bool:
-        """Trả True nếu thực sự xóa; False nếu x vắng mặt."""
+        """Return True if actually removed; False if x is absent."""
         for i, value in enumerate(self._items):
             if value == x:
                 self._items.pop(i)
@@ -418,80 +418,80 @@ assert my_set.discard(2) is False
 assert my_set.size() == 1
 ```
 
-**Bất biến:** với mọi `i ≠ j` là chỉ số hợp lệ, `_items[i] != _items[j]` theo phép bằng nhau đã chọn.
+**Invariant:** for all valid indices `i ≠ j`, `_items[i] != _items[j]` under the chosen equality relation.
 
-**Vì sao `add` giữ bất biến?**
+**Why does `add` preserve the invariant?**
 
-1. Trước `add`, giả định danh sách chưa có phần tử trùng.
-2. Nếu tìm thấy `x`, thuật toán không làm gì: bất biến vẫn đúng.
-3. Nếu không tìm thấy `x`, thêm một phần tử mới khác mọi phần tử đang có: bất biến vẫn đúng.
+1. Before `add`, assume the list has no duplicate elements.
+2. If `x` is found, the algorithm does nothing: the invariant still holds.
+3. If `x` is not found, a new element distinct from all existing elements is appended: the invariant still holds.
 
-**Vì sao `discard` giữ bất biến?** Xóa một phần tử khỏi một danh sách không trùng không thể tạo ra hai phần tử trùng mới.
+**Why does `discard` preserve the invariant?** Removing an element from a duplicate-free list cannot create two new duplicate elements.
 
-Chi phí: `contains` duyệt tối đa `n` phần tử nên `O(n)`; `add` cũng `O(n)` do kiểm tra tồn tại; `discard` tìm kiếm và có thể dồn phần tử trong mảng nên `O(n)` trường hợp xấu. Bộ nhớ lưu `n` phần tử là `O(n)`, chưa kể dung lượng dự trữ của mảng động. Tuy chậm với `n` lớn, đây vẫn là một **hiện thực Set đúng**.
+Costs: `contains` scans up to `n` elements so it is `O(n)`; `add` is also `O(n)` due to the existence check; `discard` searches and may shift array elements so it is `O(n)` worst-case. Memory to store `n` elements is `O(n)`, excluding dynamic array spare capacity. Although slow for large `n`, this is still a **correct Set implementation**.
 
-## 7. Các cách biểu diễn Set và độ phức tạp
+## 7. Set Representations and Complexity
 
-Gọi `n=|S|` là số phần tử phân biệt. Bảng dưới xét thao tác đơn lẻ trong điều kiện triển khai và so sánh khóa phù hợp.
+Let `n=|S|` be the number of distinct elements. The table below examines single operations under appropriate implementation and key comparison conditions.
 
-| Biểu diễn | `contains(x)` | `add(x)` | `discard(x)` | Thế mạnh / hạn chế |
+| Representation | `contains(x)` | `add(x)` | `discard(x)` | Strengths / limitations |
 | --- | --- | --- | --- | --- |
-| Mảng/danh sách chưa sắp | `O(n)` xấu nhất | `O(n)` xấu nhất để chống trùng | `O(n)` xấu nhất | Dễ cài; phù hợp tập nhỏ |
-| Mảng đã sắp, không trùng | `O(log(n+1))` bằng nhị phân | `O(n)` xấu nhất do dịch phần tử | `O(n)` xấu nhất | Duyệt theo thứ tự, cache tốt; cập nhật giữa dãy tốn kém |
-| Hash Set với băm/phân bố phù hợp | `O(1)` kỳ vọng | `O(1)` kỳ vọng, khấu hao khi mở rộng | `O(1)` kỳ vọng | Tra cứu nhanh; không bảo đảm thứ tự duyệt |
-| Cây tìm kiếm cân bằng | `O(log(n+1))` xấu nhất | `O(log(n+1))` xấu nhất | `O(log(n+1))` xấu nhất | Duyệt có thứ tự và hỗ trợ truy vấn khoảng |
-| Bitset trên miền `m` phần tử đã đánh số | `O(1)` truy cập bit | `O(1)` đặt bit | `O(1)` xóa bit | Bộ nhớ phụ thuộc miền: `Θ(m)` bit, dù tập thưa |
+| Unsorted array/list | `O(n)` worst-case | `O(n)` worst-case to prevent duplicates | `O(n)` worst-case | Easy to implement; suitable for small sets |
+| Sorted array, no duplicates | `O(log(n+1))` via binary search | `O(n)` worst-case due to shifting elements | `O(n)` worst-case | Ordered iteration, good cache locality; mid-array updates expensive |
+| Hash Set with suitable hashing/distribution | `O(1)` expected | `O(1)` expected, amortized on resize | `O(1)` expected | Fast lookup; no guaranteed iteration order |
+| Balanced search tree | `O(log(n+1))` worst-case | `O(log(n+1))` worst-case | `O(log(n+1))` worst-case | Ordered iteration and supports range queries |
+| Bitset over numbered universe of `m` elements | `O(1)` bit access | `O(1)` set bit | `O(1)` clear bit | Space depends on universe: `Θ(m)` bits, even for sparse sets |
 
-Đối với Hash Set, các cận kỳ vọng phụ thuộc chất lượng hàm băm, quản lý tải và mô hình khóa. **Trường hợp xấu** của thao tác riêng lẻ có thể là `O(n)` khi nhiều khóa va chạm hoặc cấu trúc cần mở rộng; do đó không được nói “mọi lần thêm hay tìm của Set đều chắc chắn `O(1)`”.
+For a Hash Set, expected bounds depend on hash function quality, load management, and the key model. The **worst case** of an individual operation can be `O(n)` when many keys collide or the structure needs to resize; therefore, one must not say "every insertion or lookup in a Set is guaranteed `O(1)`".
 
-Ở một số bảng băm triển khai bucket bằng cây hoặc có cơ chế chống tấn công va chạm, cận xấu nhất có thể khác. Muốn đưa ra bảo đảm cụ thể, phải dựa trên hợp đồng thư viện đang dùng.
+In some hash tables that implement buckets using trees or employ collision-attack mitigations, worst-case bounds may differ. To state specific guarantees, one must rely on the contract of the library in use.
 
-### 7.1. Dung lượng bộ nhớ
+### 7.1. Memory Usage
 
-- **Mảng chứa `n` phần tử:** `O(n)` ô chứa, có thể có dung lượng trống dự trữ.
-- **Hash Set:** thường `O(n)` bộ nhớ theo số phần tử với bảng có hệ số tải được khống chế; có thêm bucket, metadata và khoảng trống.
-- **Cây cân bằng:** `O(n)` nút, mỗi nút thường mang thêm con trỏ và thông tin cân bằng.
-- **Bitset:** `m` bit cho toàn miền cộng đệm theo từ máy; thích hợp khi `m` quản lý được và thao tác tập hợp số lượng lớn là thường xuyên.
+- **Array holding `n` elements:** `O(n)` slots, possibly with reserved spare capacity.
+- **Hash Set:** typically `O(n)` memory in the number of elements for a table with a controlled load factor; includes additional buckets, metadata, and empty slots.
+- **Balanced tree:** `O(n)` nodes, each typically carrying pointers and balancing metadata.
+- **Bitset:** `m` bits for the entire universe plus machine-word padding; suitable when `m` is manageable and bulk set operations are frequent.
 
-Thứ tự duyệt là khác biệt chức năng: một **ordered set** như `std::set` của C++ duyệt khóa theo thứ tự so sánh; một **unordered set** như `std::unordered_set` không cam kết thứ tự ấy. Không được dựa vào việc “hash set hiện ra đã sắp” chỉ vì dữ liệu đầu vào nhỏ.
+Iteration order is a functional difference: an **ordered set** like C++ `std::set` iterates keys in comparison order; an **unordered set** like C++ `std::unordered_set` makes no such ordering guarantee. Do not rely on a "hash set appearing sorted" just because the input data is small.
 
-### 7.2. Chi phí so sánh khóa
+### 7.2. Cost of Key Comparison
 
-Ký hiệu `O(1)` cho kiểm tra một khóa thường giả định việc tính hash hoặc so sánh một khóa có chi phí hằng số. Nếu khóa là chuỗi dài `L` ký tự, tính hash và so sánh có thể tốn thời gian theo `L`; khi đó phải tính thêm chi phí xử lý khóa.
+The `O(1)` notation for checking a key usually assumes hashing or comparing a key takes constant time. If keys are strings of length `L` characters, hashing and comparison can take time proportional to `L`; in that case, the cost of key processing must be accounted for.
 
-Tương tự, cây tìm kiếm cần một phép so sánh thứ tự nhất quán; với khóa dài và bộ so sánh phức tạp, `O(log n)` bước trong cây không đồng nghĩa `O(log n)` thời gian máy không phụ thuộc kích thước khóa.
+Similarly, a search tree requires a consistent ordering comparison; with long keys and complex comparators, `O(log n)` steps in the tree do not imply `O(log n)` machine time independent of key size.
 
-## 8. Hash Set: bằng nhau, băm và phần tử có thể thay đổi
+## 8. Hash Set: Equality, Hashing, and Mutable Elements
 
-Với Set cài bằng bảng băm, hàm `hash(x)` quyết định vùng dự kiến để tìm `x`. Muốn hoạt động đúng, hai phần tử **bằng nhau** phải cho giá trị hash **bằng nhau**:
+For a Set implemented with a hash table, the function `hash(x)` determines the expected region to look up `x`. To work properly, two **equal** elements must yield **equal** hash values:
 
 \[
 x=y\quad\Longrightarrow\quad hash(x)=hash(y).
 \]
 
-Chiều ngược lại **không bắt buộc**: hai giá trị khác nhau có thể va chạm hash và vẫn phải được giữ thành hai phần tử của Set nếu chúng không bằng nhau.
+The converse is **not required**: two different values may collide in hash and must still be kept as two separate elements of the Set if they are not equal.
 
-### 8.1. Vì sao khóa phải ổn định khi nằm trong Hash Set?
+### 8.1. Why Must Keys Be Stable While Inside a Hash Set?
 
-Giả sử một đối tượng được đưa vào bảng băm dựa trên trường `id`. Sau đó chương trình sửa `id`, làm thay đổi kết quả hash hoặc bằng nhau. Khi tìm lại, bảng có thể tra theo bucket mới trong khi đối tượng vẫn nằm ở bucket cũ. Lúc đó, việc tìm, xóa hoặc ngăn phần tử trùng có thể thất bại.
+Suppose an object is placed into a hash table based on its `id` field. Later, the program modifies `id`, changing the hash or equality result. Upon lookup, the table might search the new bucket while the object remains in the old bucket. At that point, finding, deleting, or preventing duplicate elements may fail.
 
-Vì vậy, một nguyên tắc thực hành là **không sửa những thuộc tính quyết định hash/equality của phần tử trong lúc nó đang nằm trong Hash Set**. Nếu cần đổi khóa, hãy xóa theo khóa cũ, tạo khóa mới rồi thêm lại theo hợp đồng thư viện; cũng có thể dùng đối tượng khóa bất biến.
+Therefore, a practical rule is **do not mutate properties that determine hash/equality of an element while it resides in a Hash Set**. If you need to change the key, remove it under the old key, create the new key, and re-insert it according to the library contract; alternatively, use immutable key objects.
 
-Trong Python, `set` yêu cầu phần tử **hashable**. List và dictionary có thể thay đổi nên mặc định không thể làm phần tử của `set`:
+In Python, `set` requires elements to be **hashable**. Lists and dictionaries are mutable and thus cannot be elements of a `set` by default:
 
 ```python
 allowed = {(12, "read"), (15, "write")}
 assert (12, "read") in allowed
 
-# Lỗi TypeError nếu chạy vì list không hashable:
+# Raises TypeError if run because list is unhashable:
 # bad = {[12, "read"]}
 ```
 
-Không phải một tuple bất kỳ đều hashable: nếu bên trong tuple chứa một list thì tuple ấy cũng không thể được hash theo mặc định. Ngược lại, Set ADT về mặt toán học **không đòi hỏi hash**; đó là ràng buộc của một kiểu hiện thực.
+Not every tuple is hashable: if a tuple contains a list inside it, that tuple also cannot be hashed by default. Conversely, the mathematical Set ADT **does not require hashing**; that is a constraint of a particular implementation type.
 
-### 8.2. Khóa định danh bất biến
+### 8.2. Immutable Identifier Keys
 
-Với một bản ghi người dùng, nên phân biệt **định danh dùng làm khóa Set** và **các thuộc tính có thể thay đổi**:
+For a user record, distinguish between **the identifier used as the Set key** and **mutable attributes**:
 
 ```python
 from dataclasses import dataclass
@@ -511,13 +511,13 @@ assert len(registered) == 2
 assert UserKey(1, 42) in registered
 ```
 
-Ở đây `UserKey(1,42)` và `UserKey(2,42)` là **hai khóa khác nhau** vì `tenant_id` khác. Bộ khóa bất biến giúp giữ ổn định ngữ nghĩa của hash và equality; phần hồ sơ có thể thay đổi nên được lưu riêng, chẳng hạn trong Map từ `UserKey` đến dữ liệu hồ sơ.
+Here `UserKey(1,42)` and `UserKey(2,42)` are **two distinct keys** because `tenant_id` differs. An immutable key composite keeps hash and equality semantics stable; mutable profile fields should be stored separately, such as in a Map from `UserKey` to profile data.
 
-### 8.3. Chú ý hiệu lực của bộ duyệt
+### 8.3. Notes on Iterator Validity
 
-Set là tập hợp **không có thứ tự logic** theo đặc tả cơ bản, nhưng mỗi cách cài vẫn có một cơ chế duyệt. Thao tác thêm/xóa khi đang duyệt có thể làm bộ duyệt mất hiệu lực hoặc ném lỗi, tùy container.
+A Set is **logically unordered** under its basic specification, yet every implementation still has an iteration mechanism. Adding/removing during iteration can invalidate iterators or raise errors, depending on the container.
 
-Trong Python, đổi kích thước `set` trong lúc lặp trực tiếp có thể gây `RuntimeError`. Nếu cần xóa theo điều kiện, có thể tạo tập kết quả mới:
+In Python, changing the size of a `set` during direct iteration can raise `RuntimeError`. If conditional removal is needed, you can build a new result set:
 
 ```python
 ids = {10, 11, 12, 13}
@@ -525,32 +525,32 @@ ids = {x for x in ids if x % 2 == 0}
 assert ids == {10, 12}
 ```
 
-Trong C++, `std::unordered_set` có thể làm mất iterator khi rehash; việc xóa phần tử làm mất iterator tới chính phần tử bị xóa. **Không thể suy quy tắc iterator chỉ từ việc Set có duy nhất các phần tử.**
+In C++, `std::unordered_set` can invalidate iterators upon rehash; erasing an element invalidates iterators to that erased element. **You cannot deduce iterator rules solely from the fact that a Set has unique elements.**
 
-## 9. Đếm chi phí của hợp, giao và hiệu
+## 9. Counting the Cost of Union, Intersection, and Difference
 
-Đặt `n=|A|` và `m=|B|`. Nếu `A` và `B` được lưu bằng **Hash Set** và kiểm tra thành viên có thời gian `O(1)` kỳ vọng, ta có thể cài các phép toán như sau:
+Let `n=|A|` and `m=|B|`. If `A` and `B` are stored as **Hash Sets** and membership checks take `O(1)` expected time, the operations can be implemented as follows:
 
-| Phép | Phương pháp | Thời gian kỳ vọng | Bộ nhớ cho kết quả |
+| Operation | Method | Expected time | Space for result |
 | --- | --- | --- | --- |
-| `A ∪ B` | Đưa toàn bộ phần tử của `A` và `B` vào Set mới | `O(n+m)` | `O(n+m)` trường hợp xấu |
-| `A ∩ B` | Duyệt tập nhỏ hơn, kiểm tra thành viên trong tập lớn hơn | `O(min(n,m))` | `O(min(n,m))` |
-| `A ∖ B` | Duyệt `A`, giữ phần tử không có trong `B` | `O(n)` | `O(n)` |
-| `A △ B` | Lấy phần tử chỉ thuộc đúng một tập | `O(n+m)` | `O(n+m)` |
-| `A ⊆ B` | Kiểm tra từng phần tử của `A` có trong `B` không | `O(n)` | `O(1)` phụ |
-| `A` và `B` rời nhau | Duyệt tập nhỏ hơn, dừng khi thấy phần tử chung | `O(min(n,m))` xấu nhất theo kỳ vọng hash | `O(1)` phụ |
+| `A ∪ B` | Insert all elements of `A` and `B` into a new Set | `O(n+m)` | `O(n+m)` worst-case |
+| `A ∩ B` | Iterate the smaller set, check membership in the larger set | `O(min(n,m))` | `O(min(n,m))` |
+| `A ∖ B` | Iterate `A`, keep elements not in `B` | `O(n)` | `O(n)` |
+| `A △ B` | Take elements belonging to exactly one set | `O(n+m)` | `O(n+m)` |
+| `A ⊆ B` | Check if each element of `A` is in `B` | `O(n)` | `O(1)` auxiliary |
+| `A` and `B` disjoint | Iterate the smaller set, stop when a common element is found | `O(min(n,m))` worst-case under hash expectation | `O(1)` auxiliary |
 
-Bảng giả định chỉ tính số thao tác trên phần tử/khóa với chi phí hash và so sánh phù hợp; các cận bộ nhớ kết quả không bao gồm dữ liệu nguồn. Một phép hợp/giao tạo Set mới còn phải cấp phát vùng lưu trữ và có thể rehash.
+The table assumes we only count element/key operations with appropriate hashing and comparison costs; result space bounds exclude the source data. A union/intersection creating a new Set must also allocate storage and may rehash.
 
-**Lưu ý về cận giao `O(min(n,m))`:** kết quả được xây bằng cách duyệt **tập có ít phần tử hơn** và tra cứu trong tập kia. Nếu code luôn duyệt tập lớn, cận thao tác theo kích thước lớn hơn có thể thành `O(max(n,m))`.
+**Note on the `O(min(n,m))` intersection bound:** the result is built by iterating over **the set with fewer elements** and looking them up in the other set. If the code always iterates over the larger set, the operation bound in terms of the larger size can become `O(max(n,m))`.
 
-### 9.1. Cùng phép toán, biểu diễn khác thì chi phí khác
+### 9.1. Same Operation, Different Representation Yields Different Cost
 
-Nếu hai tập được lưu bằng **hai dãy đã sắp**, ta có thể tìm giao bằng hai con trỏ, mỗi con trỏ tiến về phía trước không quá số phần tử của dãy:
+If two sets are stored as **two sorted arrays**, we can find the intersection using two pointers, each advancing forward at most the number of elements in its array:
 
 ```python
 def intersect_sorted_unique(a: list[int], b: list[int]) -> list[int]:
-    """Hai dãy đầu vào đã tăng nghiêm ngặt, không trùng."""
+    """Both input arrays are strictly increasing, without duplicates."""
     i = j = 0
     result: list[int] = []
 
@@ -570,24 +570,24 @@ def intersect_sorted_unique(a: list[int], b: list[int]) -> list[int]:
 assert intersect_sorted_unique([1, 3, 5, 7], [2, 3, 4, 7, 9]) == [3, 7]
 ```
 
-Độ phức tạp là `O(n+m)` thời gian và `O(|A∩B|)` bộ nhớ đầu ra, chưa kể hai dãy đầu vào. Cách làm này có thể tận dụng truy cập tuần tự và locality của mảng.
+The complexity is `O(n+m)` time and `O(|A∩B|)` output space, excluding the two input arrays. This approach can leverage sequential access and array locality.
 
-Nếu các tập có miền hữu hạn `U={0,...,M-1}` được biểu diễn bằng **bitset** với `w` bit mỗi từ máy, hợp và giao dùng phép bitwise OR/AND theo từng từ: thời gian `O(⌈M/w⌉)`, không phụ thuộc trực tiếp vào số phần tử thực sự có mặt. Đó là lý do bài toán có rất nhiều phép kết hợp tập trên một miền nhỏ thường cân nhắc bitset.
+If sets have a finite universe `U={0,...,M-1}` represented by a **bitset** with `w` bits per machine word, union and intersection use word-wise bitwise OR/AND: time `O(⌈M/w⌉)`, not directly dependent on the actual number of elements present. That is why problems involving many set combinations over a small universe often consider bitsets.
 
-### 9.2. Không nhầm chi phí để dựng Set với chi phí sau khi đã có Set
+### 9.2. Do Not Confuse the Cost of Building a Set with the Cost After Having the Set
 
-Nếu dữ liệu ban đầu là một danh sách `n` phần tử, xây một Hash Set bằng cách thêm tuần tự thường mất `O(n)` **kỳ vọng**, rồi tra một khóa mới mất `O(1)` **kỳ vọng**. Với đúng **một** truy vấn, công dựng Set có thể vượt lợi ích.
+If the initial data is a list of `n` elements, building a Hash Set by sequential insertion usually takes `O(n)` **expected** time, after which looking up a new key takes `O(1)` **expected** time. For strictly **one** query, the cost of building the Set may outweigh the benefit.
 
-Nếu có `q` truy vấn thành viên trên cùng một tập:
+If there are `q` membership queries on the same set:
 
-- Duyệt tuyến tính mỗi truy vấn có tổng chi phí xấu nhất `O(qn)`.
-- Xây Hash Set một lần rồi tra `q` lần có tổng chi phí kỳ vọng `O(n+q)`, giả định hash và so sánh khóa không đắt.
+- Scanning linearly for each query has total worst-case cost `O(qn)`.
+- Building a Hash Set once and then querying `q` times has total expected cost `O(n+q)`, assuming hashing and key comparisons are inexpensive.
 
-Nhưng nếu dữ liệu liên tục đổi, cần tính thêm chi phí cập nhật, đồng bộ, duy trì bộ nhớ và nguy cơ va chạm hash. Chọn cấu trúc dựa trên **tải công việc tổng thể**, không chỉ một phép `contains`.
+However, if the data changes continuously, one must also account for update costs, synchronization, memory maintenance, and hash collision risks. Choose the structure based on the **overall workload**, not just a single `contains` call.
 
-## 10. Ví dụ C++: hai hiện thực khác nhau của Set
+## 10. C++ Example: Two Different Implementations of Set
 
-C++ có `std::set<T>` thường được hiện thực bằng cây tìm kiếm cân bằng và `std::unordered_set<T>` dựa trên bảng băm. Hai cấu trúc đều bảo đảm **khóa là duy nhất**, nhưng khác thứ tự và độ phức tạp.
+C++ has `std::set<T>`, typically implemented using a balanced search tree, and `std::unordered_set<T>`, based on a hash table. Both structures guarantee **unique keys**, but differ in ordering and complexity.
 
 ```cpp
 #include <cassert>
@@ -604,25 +604,25 @@ int main() {
     assert(hashed.count(7) == 0);
 
     auto [it, inserted] = hashed.insert(5);
-    assert(!inserted); // 5 đã có, không thêm một bản sao.
+    assert(!inserted); // 5 already exists, no duplicate added.
 
     ordered.insert(3);
-    assert(*ordered.begin() == 2); // set có thứ tự tăng mặc định.
+    assert(*ordered.begin() == 2); // set is in ascending order by default.
 
     hashed.erase(9);
     assert(hashed.find(9) == hashed.end());
 }
 ```
 
-`std::set` có thể duyệt các khóa theo thứ tự, thường cho `O(log n)` với tìm/thêm/xóa. `std::unordered_set` có thời gian trung bình hằng số cho những thao tác này khi giả định băm phù hợp, nhưng không cam kết thứ tự. Trong `std::set`, việc không cho sửa trực tiếp khóa thông qua iterator cũng liên quan tới việc bảo vệ bất biến thứ tự của cây.
+`std::set` can iterate keys in order, typically giving `O(log n)` for search/insert/erase. `std::unordered_set` has constant average time for these operations under suitable hashing assumptions, but makes no ordering guarantees. In `std::set`, disallowing direct modification of keys through iterators is also tied to protecting the tree's ordering invariant.
 
-**Đừng nhầm tên `set` với một độ phức tạp cố định.** Python `set` và C++ `std::set` không được cài theo cùng chiến lược mặc định; phải xác định rõ loại container khi phân tích.
+**Do not confuse the name `set` with a fixed complexity.** Python `set` and C++ `std::set` are not implemented with the same default strategy; you must identify the specific container type when analyzing.
 
-## 11. Ứng dụng thực tế của tính duy nhất
+## 11. Practical Applications of Uniqueness
 
-### 11.1. Khử trùng mã từ sự kiện
+### 11.1. Deduplicating Event IDs
 
-Nếu hệ thống nhận thông báo đăng ký có thể bị gửi lại, một Set mã đăng ký giúp kiểm tra mã đã được xử lý:
+If a system receives registration notifications that may be redelivered, a Set of registration IDs helps check whether an ID has already been processed:
 
 ```python
 processed: set[str] = set()
@@ -637,16 +637,16 @@ for event_id in events:
 assert new_events == ["evt-1", "evt-2", "evt-3"]
 ```
 
-**Giới hạn nghiệp vụ:** Set trong bộ nhớ chỉ ghi nhận những mã đã được xử lý **trong vòng đời của tiến trình và phạm vi đang lưu**. Một hệ thống phân tán cần chống xử lý lặp xuyên nhiều tiến trình hoặc sau khởi động lại phải có cơ chế lưu bền vững, đồng bộ hay giao dịch thích hợp; một `set` cục bộ không tự bảo đảm “xử lý đúng một lần”.
+**Domain limitation:** An in-memory Set only tracks IDs processed **within the lifetime of the process and the stored scope**. A distributed system needing to prevent duplicate processing across multiple processes or after restarts must have appropriate persistent storage, synchronization, or transactions; a local `set` does not by itself guarantee "exactly-once processing".
 
-### 11.2. Tập đỉnh đã thăm trong đồ thị
+### 11.2. Visited Vertex Set in Graphs
 
-Trong tìm kiếm đồ thị, `visited` là một Set để mỗi đỉnh chỉ được đưa vào danh sách chờ duyệt một lần:
+In graph traversal, `visited` is a Set so each vertex is added to the pending traversal list only once:
 
 ```python
 def reachable(graph: dict[str, list[str]], start: str) -> set[str]:
     visited = {start}
-    pending = [start]  # Dùng list như stack LIFO.
+    pending = [start]  # Use list as a LIFO stack.
 
     while pending:
         u = pending.pop()
@@ -667,84 +667,84 @@ graph = {
 assert reachable(graph, "A") == {"A", "B", "C", "D"}
 ```
 
-Bất biến của `visited`: một đỉnh đã được thêm sẽ không bị thêm lần hai, nhờ vậy tránh bị mắc kẹt trong chu trình `A -> C -> A`. Với biểu diễn danh sách kề và tra cứu Set có chi phí hằng số kỳ vọng, thuật toán duyệt các đỉnh/cạnh có chi phí `O(V+E)` kỳ vọng trên phần đồ thị được thăm.
+Invariant of `visited`: a vertex once added will not be added a second time, thereby avoiding getting stuck in a cycle `A -> C -> A`. With an adjacency list representation and expected constant-time Set lookups, traversing the reachable vertices/edges takes `O(V+E)` expected time on the visited portion of the graph.
 
-Nếu chương trình cần biết **số đường đi đến một đỉnh**, Set `visited` là không đủ; bài toán đếm đường đi cần thêm thuật toán và trạng thái khác. Tính không trùng là một đặc tính hữu ích, nhưng không giải quyết mọi yêu cầu đồ thị.
+If the program needs to know **the number of paths to a vertex**, a `visited` Set is insufficient; path counting requires different algorithms and state. Uniqueness is a useful property, but it does not solve every graph requirement.
 
-### 11.3. So sánh hai danh sách quyền
+### 11.3. Comparing Two Permission Lists
 
-Giả sử nhóm A có các quyền `{"read","write","delete"}` và nhóm B có `{"read","export"}`. Các câu hỏi:
+Suppose group A has permissions `{"read","write","delete"}` and group B has `{"read","export"}`. Questions:
 
-- Quyền **chung** là `A ∩ B`: `{"read"}`.
-- Quyền **chỉ A có** là `A ∖ B`: `{"write","delete"}`.
-- Quyền **hợp** là `A ∪ B`: `{"read","write","delete","export"}`.
-- A có đủ quyền yêu cầu `required` hay không: `required ⊆ A`.
+- **Common** permissions are `A ∩ B`: `{"read"}`.
+- Permissions **only A has** are `A ∖ B`: `{"write","delete"}`.
+- **Combined** permissions are `A ∪ B`: `{"read","write","delete","export"}`.
+- Does A have all required permissions `required`: `required ⊆ A`.
 
-Set thích hợp khi mỗi quyền được định danh duy nhất và không cần ghi số lần cấp. Nếu quyền có ràng buộc theo thời gian, vai trò phân cấp hoặc chính sách từ chối, cần mô hình bổ sung chứ không chỉ có phép tập hợp.
+A Set is suitable when each permission is uniquely identified and grant counts do not need to be recorded. If permissions involve time bounds, hierarchical roles, or deny policies, an additional model is needed rather than just set operations.
 
-## 12. Những lỗi phổ biến khi dùng Set
+## 12. Common Mistakes When Using Sets
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Xem Set như List có thể lưu nhiều bản sao | `size` và phép đếm bị hiểu sai | Chọn Multiset/Map đếm tần suất nếu cần số lần xuất hiện |
-| Cho rằng Set luôn giữ thứ tự chèn | Đầu ra phụ thuộc triển khai | Dùng dãy kết quả song song nếu cần thứ tự đầu tiên |
-| Dùng `{}` tạo set rỗng trong Python | Thực tế tạo dictionary | Dùng `set()` |
-| So sánh hai đối tượng bằng địa chỉ khi nghiệp vụ cần so theo ID | Vẫn xuất hiện “trùng nghiệp vụ” | Định nghĩa khóa chuẩn hóa và quy tắc equality |
-| Đổi trường tham gia hash/equality khi đối tượng đang ở Hash Set | Tra cứu/xóa có thể sai | Dùng khóa bất biến hoặc xóa rồi thêm lại |
-| Nghĩ hai khóa có hash giống nhau phải là cùng phần tử | Đánh đồng va chạm với bằng nhau | Sau hash vẫn phải kiểm tra equality |
-| Tuyên bố thao tác của mọi Set đều `O(1)` | Bỏ qua cách cài và trường hợp xấu | Phân biệt mảng, cây, hash và bitset |
-| Tạo Set để phục vụ một lần tìm duy nhất trên dữ liệu nhỏ | Có thể tăng chi phí dựng và cấp phát | Cân nhắc duyệt trực tiếp nếu thích hợp |
-| Đổi Set trong lúc đang lặp mà không theo API | Iterator có thể mất hiệu lực hoặc lỗi | Dùng kết quả mới hoặc phương thức xóa được hỗ trợ |
-| Trộn các khóa sử dụng quy tắc chuẩn hóa khác nhau | Hợp/giao trả kết quả sai nghĩa nghiệp vụ | Chuẩn hóa trước khi đưa khóa vào Set |
-| Dùng Set cục bộ làm chứng nhận xử lý đúng một lần phân tán | Không giữ trạng thái giữa tiến trình/khởi động lại | Kết hợp lưu bền vững và đồng bộ/giao dịch |
-| Dùng Set khi cần gắn nhiều giá trị với một khóa | Mất thông tin liên kết | Dùng Map hoặc cấu trúc thích hợp |
+| Treating Set like a List that can store multiple copies | `size` and counting are misunderstood | Choose Multiset/frequency Map if occurrence counts are needed |
+| Assuming Set always preserves insertion order | Output depends on implementation | Use a parallel result sequence if first-seen order is needed |
+| Using `{}` to create an empty set in Python | Actually creates a dictionary | Use `set()` |
+| Comparing two objects by address when domain requires ID comparison | "Domain duplicates" still appear | Define normalized keys and equality rules |
+| Mutating fields involved in hash/equality while object is in Hash Set | Lookup/deletion may fail | Use immutable keys or remove and re-insert |
+| Thinking two keys with the same hash must be the same element | Confuses collision with equality | Must still check equality after hashing |
+| Claiming all Set operations are `O(1)` | Ignores implementation and worst case | Distinguish arrays, trees, hashes, and bitsets |
+| Creating a Set for a single lookup on small data | May increase construction and allocation cost | Consider direct scan when appropriate |
+| Modifying a Set while iterating without following the API | Iterators may become invalidated or error | Build a new result or use supported deletion methods |
+| Mixing keys using different normalization rules | Union/intersection yield domain-incorrect results | Normalize keys before inserting into the Set |
+| Using a local Set as proof of distributed exactly-once processing | State is lost across processes/restarts | Combine persistent storage and synchronization/transactions |
+| Using a Set when multiple values must be associated with a key | Loses relational information | Use a Map or appropriate structure |
 
-### 12.1. Quy trình lựa chọn biểu diễn
+### 12.1. Representation Selection Checklist
 
-1. **Xác định phần tử và bằng nhau:** “trùng” nghĩa là cùng ID, cùng nội dung hay cùng khóa chuẩn hóa?
-2. **Xác định phép toán chính:** kiểm tra thành viên, cập nhật, hợp/giao, duyệt theo thứ tự hay truy vấn khoảng?
-3. **Xác định kích thước:** số phần tử hiện diện `n` so với kích thước toàn miền `m` là bao nhiêu?
-4. **Đánh giá chi phí:** có cần ưu tiên tra nhanh kỳ vọng, bảo đảm logarit trường hợp xấu hay lưu trữ liên tiếp ít overhead?
-5. **Xem vòng đời khóa:** các thuộc tính làm khóa có thể đổi không, có dùng nhiều luồng hoặc lưu bền vững không?
-6. **Kiểm tra đầu ra:** kết quả cần một tập, một dãy giữ thứ tự, hay bảng đếm?
+1. **Define elements and equality:** does "duplicate" mean same ID, same content, or same normalized key?
+2. **Identify primary operations:** membership testing, updates, union/intersection, ordered iteration, or range queries?
+3. **Determine sizes:** how large is the number of present elements `n` compared to the universe size `m`?
+4. **Evaluate costs:** do you need fast expected lookups, worst-case logarithmic guarantees, or contiguous storage with low overhead?
+5. **Check key lifecycle:** can key attributes change, and will it be used with multiple threads or persistence?
+6. **Check output:** does the result need to be a set, an order-preserving sequence, or a count table?
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-**Bài 1 — Tính duy nhất.** Chuyển danh sách `[4,2,4,2,5,4]` thành tập. Số phần tử của tập là bao nhiêu? Thêm `5` lần nữa có làm thay đổi số phần tử không?
+**Exercise 1 — Uniqueness.** Convert the list `[4,2,4,2,5,4]` into a set. How many elements does the set have? Does adding `5` again change the number of elements?
 
-**Bài 2 — Đặc tả phép thêm/xóa.** Cho `S={1,3,5}`. Hãy xác định `S'` và độ thay đổi kích thước sau các thao tác `add(3)`, `add(7)`, `discard(2)` và `discard(1)`, thực hiện tuần tự.
+**Exercise 2 — Add/remove specification.** Given `S={1,3,5}`. Determine `S'` and the size changes after the operations `add(3)`, `add(7)`, `discard(2)`, and `discard(1)`, executed sequentially.
 
-**Bài 3 — Hợp, giao, hiệu.** Với `A={1,2,3,5}` và `B={3,4,5,7}`, hãy tính `A∪B`, `A∩B`, `A∖B`, `B∖A` và `A△B`. Kiểm tra công thức kích thước hợp.
+**Exercise 3 — Union, intersection, difference.** Given `A={1,2,3,5}` and `B={3,4,5,7}`, compute `A∪B`, `A∩B`, `A∖B`, `B∖A`, and `A△B`. Verify the union size formula.
 
-**Bài 4 — Chọn ADT.** Chọn List, Set, Multiset hoặc Map cho từng yêu cầu: (a) giữ lịch sử mã theo thứ tự nhận, kể cả mã lặp; (b) kiểm tra mã đã xuất hiện chưa; (c) đếm số lần xuất hiện mỗi mã; (d) tra điểm theo mã học viên.
+**Exercise 4 — Choosing an ADT.** Choose List, Set, Multiset, or Map for each requirement: (a) keep a history of codes in the order received, including duplicate codes; (b) check whether a code has already appeared; (c) count how many times each code appears; (d) look up a score by student ID.
 
-**Bài 5 — Hiện thực bằng mảng.** Vì sao `add(x)` của `ListBackedSet` cần kiểm tra `contains(x)` trước khi thêm? Nếu bỏ kiểm tra ấy, bất biến nào bị phá? Chi phí trường hợp xấu là bao nhiêu?
+**Exercise 5 — Array-backed implementation.** Why does `add(x)` in `ListBackedSet` need to check `contains(x)` before appending? If that check is omitted, which invariant is broken? What is the worst-case cost?
 
-**Bài 6 — Hash/equality.** Hai đối tượng có `id` bằng nhau và `hash` bằng nhau nhưng `name` khác nhau. Trong một Hash Set, chúng có được xem là một phần tử không? Cần biết thêm điều gì để trả lời?
+**Exercise 6 — Hash/equality.** Two objects have equal `id` and equal `hash`, but different `name`. In a Hash Set, are they treated as one element? What else must you know to answer?
 
-**Bài 7 — Chi phí.** Có `n` khóa phân biệt và `q` truy vấn kiểm tra thành viên. So sánh chi phí tra tuyến tính trên mảng với việc dựng Hash Set rồi tra `q` lần. Điều kiện nào khiến cận `O(n+q)` chỉ là kỳ vọng?
+**Exercise 7 — Cost.** There are `n` distinct keys and `q` membership queries. Compare the cost of linear lookup on an array with building a Hash Set and querying `q` times. What conditions make the `O(n+q)` bound only expected?
 
-**Bài 8 — Khử trùng giữ thứ tự.** Với dãy `["X","Y","X","Z","Y"]`, hãy viết logic trả `["X","Y","Z"]` mà không dựa vào thứ tự duyệt của Set.
+**Exercise 8 — Order-preserving deduplication.** Given the sequence `["X","Y","X","Z","Y"]`, write logic that returns `["X","Y","Z"]` without relying on Set iteration order.
 
-**Bài 9 — Thuộc tính kiểm thử.** Đề xuất bốn bất biến/đẳng thức có thể dùng kiểm thử `add`, `discard`, `union`, `intersection` và `size`.
+**Exercise 9 — Testing properties.** Propose four invariants/identities that can be used to test `add`, `discard`, `union`, `intersection`, and `size`.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. Tập là `{2,4,5}`, số phần tử `3`; thêm `5` lần nữa không thay đổi tập hay `size`.
-2. Bắt đầu `{1,3,5}`: `add(3)` không đổi, kích thước `3`; `add(7)` thành `{1,3,5,7}`, kích thước `4`; `discard(2)` không đổi; `discard(1)` thành `{3,5,7}`, kích thước `3`.
-3. Hợp `{1,2,3,4,5,7}`; giao `{3,5}`; hiệu `A∖B={1,2}` và `B∖A={4,7}`; hiệu đối xứng `{1,2,4,7}`. `|A∪B|=4+4-2=6`.
-4. (a) List; (b) Set; (c) Multiset hoặc Map từ mã tới số lần; (d) Map từ mã tới điểm.
-5. Nếu thêm thẳng vào danh sách, có thể tồn tại hai vị trí có cùng giá trị, trái bất biến không trùng. `contains` phải duyệt `O(n)` phần tử trong trường hợp xấu; `add` do đó `O(n)`.
-6. Chưa đủ thông tin: `hash` giống nhau **không chứng minh** hai đối tượng bằng nhau. Phải biết phép equality mà Set dùng; nếu chỉ so `id` thì trùng, nếu so cả `name` thì có thể là hai phần tử.
-7. Duyệt mảng `q` lần là `O(qn)` trường hợp xấu; dựng Hash Set và tra là `O(n+q)` kỳ vọng khi hash phân bố phù hợp và tính hash/so sánh khóa có chi phí thích hợp. Va chạm, rehash và khóa có chi phí lớn làm thay đổi chi phí thực tế.
-8. Duyệt dãy gốc, giữ `seen=set()` và `result=[]`; chỉ append vào `result` và add vào `seen` khi phần tử chưa thuộc `seen`. Kết quả theo thứ tự xuất hiện đầu tiên.
-9. Ví dụ: thêm cùng `x` hai lần không đổi tập so với thêm một lần; `size(add(S,x))` tăng tối đa một; sau `discard(S,x)` thì `x` không thuộc tập; `A∪A=A`; `A∩A=A`; `|A∪B|=|A|+|B|-|A∩B|`.
+1. The set is `{2,4,5}`, element count `3`; adding `5` again does not change the set or `size`.
+2. Starting with `{1,3,5}`: `add(3)` unchanged, size `3`; `add(7)` becomes `{1,3,5,7}`, size `4`; `discard(2)` unchanged; `discard(1)` becomes `{3,5,7}`, size `3`.
+3. Union `{1,2,3,4,5,7}`; intersection `{3,5}`; differences `A∖B={1,2}` and `B∖A={4,7}`; symmetric difference `{1,2,4,7}`. `|A∪B|=4+4-2=6`.
+4. (a) List; (b) Set; (c) Multiset or Map from code to count; (d) Map from ID to score.
+5. If appended directly to the list, two positions could hold the same value, violating the uniqueness invariant. `contains` must scan `O(n)` elements in the worst case; `add` is therefore `O(n)`.
+6. Not enough information: identical `hash` **does not prove** two objects are equal. You must know the equality rule used by the Set; if it only compares `id` they collide as duplicates, if it also compares `name` they may be two distinct elements.
+7. Scanning the array `q` times is `O(qn)` worst-case; building a Hash Set and querying is `O(n+q)` expected when hashes distribute well and hashing/comparing keys have appropriate costs. Collisions, rehashing, and expensive keys change actual costs.
+8. Iterate through the original sequence, keeping `seen=set()` and `result=[]`; only append to `result` and add to `seen` when the element is not in `seen`. Result is in first-seen order.
+9. Examples: adding the same `x` twice leaves the set unchanged compared to adding it once; `size(add(S,x))` increases by at most one; after `discard(S,x)`, `x` is not in the set; `A∪A=A`; `A∩A=A`; `|A∪B|=|A|+|B|-|A∩B|`.
 
 </details>
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Set là ADT của các phần tử phân biệt; thêm một phần tử đã có không tạo bản sao thứ hai.** Trạng thái logic của tập và các phép `contains`, `add`, `discard`, `union`, `intersection` hay `difference` được định nghĩa độc lập với việc lưu bằng mảng, hash table, cây hoặc bitset.
+**A Set is an ADT of distinct elements; adding an element already present does not create a second copy.** The logical state of the set and operations `contains`, `add`, `discard`, `union`, `intersection`, or `difference` are defined independently of storage via array, hash table, tree, or bitset.
 
-Để dùng Set đúng, hãy xác định **quy tắc bằng nhau**, **bất biến không trùng**, **kiểu đầu ra cần thiết** và **chi phí cài đặt**. Set rất phù hợp cho tra cứu thành viên, khử trùng và theo dõi đối tượng đã thăm; nhưng nếu cần **thứ tự, số lần lặp hoặc giá trị gắn với khóa**, hãy dùng List, Multiset hoặc Map tương ứng. Một thiết kế cấu trúc dữ liệu tốt luôn xuất phát từ hợp đồng bài toán rồi mới chọn biểu diễn và thuật toán.
+To use a Set properly, define the **equality rule**, **uniqueness invariant**, **required output type**, and **implementation cost**. A Set is well-suited for membership lookup, deduplication, and tracking visited objects; however, if you need **order, repetition counts, or values associated with keys**, use a List, Multiset, or Map respectively. Good data structure design always starts from the problem contract before choosing representations and algorithms.

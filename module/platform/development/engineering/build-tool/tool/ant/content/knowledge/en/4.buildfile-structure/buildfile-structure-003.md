@@ -1,18 +1,18 @@
-# Phân biệt target, task và khai báo kiểu dữ liệu trong `build.xml`
+# Distinguishing Targets, Tasks, and Datatype Declarations in `build.xml`
 
-Trong Apache Ant, tệp `build.xml` mô tả cách một dự án được xây dựng bằng các phần tử XML. Khi đọc một buildfile, bạn sẽ thường gặp những tên như `<project>`, `<target>`, `<javac>`, `<copy>`, `<path>` và `<fileset>`. Chúng đều xuất hiện dưới dạng thẻ XML, nhưng không có cùng vai trò.
+In Apache Ant, the `build.xml` file describes how a project is built using XML elements. When reading a buildfile, you will frequently encounter names such as `<project>`, `<target>`, `<javac>`, `<copy>`, `<path>`, and `<fileset>`. Although they all appear as XML tags, they do not serve the same role.
 
-Ba khái niệm cần phân biệt là:
+The three concepts to distinguish are:
 
-- **Target**: một mục tiêu hoặc một nhóm bước trong quy trình build. Target gom các công việc có liên quan và có thể phụ thuộc vào target khác.
-- **Task**: một thao tác cụ thể mà Ant thực hiện, chẳng hạn tạo thư mục, biên dịch mã nguồn, sao chép tệp hoặc đóng gói JAR.
-- **Datatype (kiểu dữ liệu của Ant)**: một cấu trúc dữ liệu mô tả thông tin để task sử dụng, chẳng hạn danh sách đường dẫn classpath hoặc tập hợp tệp cần xử lý.
+- **Target**: a goal or a group of steps in the build process. A target groups related work and can depend on other targets.
+- **Task**: a specific operation performed by Ant, such as creating a directory, compiling source code, copying files, or packaging a JAR.
+- **Datatype**: a data structure describing information for tasks to use, such as a classpath list or a set of files to process.
 
-Ví dụ, target `compile` có thể chứa task `<javac>`. Task này nhận một datatype `<path>` làm classpath để tìm các thư viện cần thiết. Target tổ chức công việc, task thực hiện công việc, còn datatype cung cấp dữ liệu cho công việc đó.
+For example, the `compile` target can contain a `<javac>` task. That task accepts a `<path>` datatype as its classpath to locate required libraries. Targets organize work, tasks perform work, and datatypes supply data for that work.
 
-## 1. Cấu trúc cơ bản của một buildfile
+## 1. Basic Structure of a Buildfile
 
-Một buildfile thông thường bắt đầu bằng phần tử gốc `<project>`:
+A typical buildfile starts with the `<project>` root element:
 
 ```xml
 <project name="first-java" default="compile" basedir=".">
@@ -29,54 +29,54 @@ Một buildfile thông thường bắt đầu bằng phần tử gốc `<project
 </project>
 ```
 
-Trong ví dụ trên:
+In the example above:
 
-- `<project>` là phần tử gốc của buildfile. Thuộc tính `name` đặt tên dự án, `default` chỉ định target mặc định và `basedir` xác định thư mục cơ sở dùng để phân giải các đường dẫn tương đối.
-- Hai phần tử `<property>` đặt các thuộc tính dùng lại trong buildfile. Giá trị của chúng có thể được tham chiếu bằng cú pháp `${tên-thuộc-tính}`.
-- `<target name="compile">` khai báo một target tên `compile`.
-- `<mkdir>` và `<javac>` là các task nằm bên trong target. Ant thực hiện chúng khi target được chạy.
+- `<project>` is the root element of the buildfile. The `name` attribute sets the project name, `default` specifies the default target, and `basedir` defines the base directory used to resolve relative paths.
+- Two `<property>` elements define reusable properties in the buildfile. Their values can be referenced using `${property-name}` syntax.
+- `<target name="compile">` declares a target named `compile`.
+- `<mkdir>` and `<javac>` are tasks inside the target. Ant executes them when the target runs.
 
-Nếu chạy lệnh `ant compile` tại thư mục chứa `build.xml`, Ant sẽ thực hiện target `compile`. Nếu chỉ chạy `ant`, Ant sẽ chọn target được khai báo trong thuộc tính `default` của `<project>`.
+If you run `ant compile` in the directory containing `build.xml`, Ant executes the `compile` target. If you run just `ant`, Ant selects the target declared in the `default` attribute of `<project>`.
 
-## 2. Target: mục tiêu tổ chức các bước build
+## 2. Target: Organizing Unit for Build Steps
 
-Target là đơn vị tổ chức quy trình trong buildfile. Một target thường đại diện cho một giai đoạn có ý nghĩa, ví dụ:
+A target is the workflow organization unit in a buildfile. A target usually represents a meaningful stage, such as:
 
-- `clean`: xóa kết quả build cũ.
-- `init`: chuẩn bị các thư mục cần thiết.
-- `compile`: biên dịch mã nguồn.
-- `test`: chạy kiểm thử.
-- `jar`: đóng gói các lớp đã biên dịch thành tệp JAR.
-- `run`: chạy ứng dụng.
+- `clean`: delete previous build outputs.
+- `init`: prepare necessary directories.
+- `compile`: compile source code.
+- `test`: run tests.
+- `jar`: package compiled classes into a JAR file.
+- `run`: run the application.
 
-Khai báo target có dạng tổng quát:
+The general form of a target declaration is:
 
 ```xml
 <target
-    name="tên-target"
-    depends="target-phụ-thuộc"
-    description="Mô tả ngắn"
-    if="tên-property"
-    unless="tên-property">
-    <!-- Các task được thực hiện trong target -->
+    name="target-name"
+    depends="dependent-targets"
+    description="Short description"
+    if="property-name"
+    unless="property-name">
+    <!-- Tasks executed inside the target -->
 </target>
 ```
 
-Các thuộc tính thường dùng:
+Common attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `name` | Tên định danh của target. Đây là tên được dùng khi gọi target hoặc khai báo trong `depends`. |
-| `depends` | Danh sách target cần chạy trước target hiện tại, phân cách bằng dấu phẩy. |
-| `description` | Mô tả target, hữu ích khi liệt kê trợ giúp của dự án. |
-| `if` | Chỉ chạy target khi property có tên được chỉ định đã tồn tại. |
-| `unless` | Chỉ chạy target khi property có tên được chỉ định chưa tồn tại. |
+| `name` | Identifying name of the target. This name is used when invoking the target or listing it in `depends`. |
+| `depends` | Comma-separated list of targets that must run before the current target. |
+| `description` | Description of the target, useful when listing project help. |
+| `if` | Run the target only if the named property is set. |
+| `unless` | Run the target only if the named property is not set. |
 
-`name` là thuộc tính quan trọng nhất vì Ant cần tên target để xác định mục tiêu cần thực hiện. Nên đặt tên ngắn gọn và thể hiện hành động hoặc giai đoạn, ví dụ `compile`, `test`, `package`.
+`name` is the most important attribute because Ant needs the target name to identify which goal to execute. Use concise names that express an action or phase, such as `compile`, `test`, or `package`.
 
-### 2.1. Quan hệ phụ thuộc giữa các target
+### 2.1. Dependencies Between Targets
 
-Một target có thể cần kết quả từ target khác. Thuộc tính `depends` mô tả thứ tự phụ thuộc đó. Ví dụ:
+One target may require the output of another target. The `depends` attribute expresses that dependency order. Example:
 
 ```xml
 <project name="demo" default="jar">
@@ -87,69 +87,69 @@ Một target có thể cần kết quả từ target khác. Thuộc tính `depen
     </target>
 
     <target name="compile" depends="init">
-        <echo message="Biên dich ma nguon" />
+        <echo message="Compiling source code" />
     </target>
 
     <target name="jar" depends="compile">
-        <echo message="Dong goi ung dung" />
+        <echo message="Packaging application" />
     </target>
 </project>
 ```
 
-Khi gọi `ant jar`, Ant xử lý các target theo quan hệ phụ thuộc:
+When `ant jar` is invoked, Ant resolves targets according to their dependencies:
 
 ```text
 jar
  |
- +-- cần compile trước
+ +-- requires compile first
        |
-       +-- cần init trước
+       +-- requires init first
 
-Thứ tự thực hiện: init -> compile -> jar
+Execution order: init -> compile -> jar
 ```
 
-`depends` nhận tên target, không nhận tên task. Trong ví dụ, `jar` phụ thuộc vào target `compile`, còn `compile` phụ thuộc vào target `init`.
+`depends` takes target names, not task names. In this example, `jar` depends on the `compile` target, and `compile` depends on the `init` target.
 
-Nếu một target phụ thuộc vào nhiều target, có thể liệt kê chúng bằng dấu phẩy:
+If a target depends on multiple targets, list them separated by commas:
 
 ```xml
 <target name="package" depends="compile,test">
-    <echo message="Chuan bi dong goi" />
+    <echo message="Preparing package" />
 </target>
 ```
 
-Ant xử lý các target phụ thuộc theo thứ tự được khai báo, cùng với các phụ thuộc bắc cầu của chúng. Trong một lần gọi Ant, một target chỉ được thực hiện tối đa một lần, kể cả khi nhiều nhánh phụ thuộc cùng yêu cầu target đó.
+Ant processes dependent targets in the declared order along with their transitive dependencies. Within a single Ant invocation, a target is executed at most once, even if multiple dependency branches require it.
 
-### 2.2. Điều kiện `if` và `unless`
+### 2.2. `if` and `unless` Conditions
 
-Target có thể được bật hoặc bỏ qua dựa trên sự tồn tại của property:
+A target can be enabled or skipped based on whether a property exists:
 
 ```xml
 <target name="deploy" if="deploy.enabled">
-    <echo message="Thuc hien deploy" />
+    <echo message="Performing deploy" />
 </target>
 
 <target name="local-report" unless="ci.build">
-    <echo message="Day la build local" />
+    <echo message="This is a local build" />
 </target>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `deploy` chỉ được thực hiện khi property `deploy.enabled` đã được đặt.
-- `local-report` chỉ được thực hiện khi property `ci.build` chưa được đặt.
+- `deploy` is executed only if the `deploy.enabled` property has been set.
+- `local-report` is executed only if the `ci.build` property has not been set.
 
-Điều kiện ở đây kiểm tra property có tồn tại hay không; nó không phải biểu thức so sánh giá trị như `deploy.enabled == true`. Có thể đặt property từ buildfile hoặc truyền từ dòng lệnh, ví dụ:
+The condition here checks whether the property exists; it is not a value comparison expression like `deploy.enabled == true`. Properties can be set in the buildfile or passed from the command line, for example:
 
 ```bash
 ant -Ddeploy.enabled=true deploy
 ```
 
-Lưu ý rằng target bị bỏ qua do điều kiện không thỏa mãn vẫn có thể được xem là đã xử lý trong lần chạy đó; điều kiện không phải cơ chế lặp lại target cho đến khi đúng.
+Note that a target skipped because its condition is unmet is still considered processed in that run; conditions are not a loop mechanism that retries a target until true.
 
-### 2.3. Target không phải task
+### 2.3. A Target Is Not a Task
 
-Target không tự thực hiện một thao tác cụ thể. Nó tạo một phạm vi để nhóm các task và xác định khi nào nhóm đó được chạy. Chẳng hạn:
+A target does not perform a concrete operation by itself. It creates a scope that groups tasks and defines when that group runs. For instance:
 
 ```xml
 <target name="clean">
@@ -157,51 +157,51 @@ Target không tự thực hiện một thao tác cụ thể. Nó tạo một ph�
 </target>
 ```
 
-`clean` là tên target; `<delete>` mới là task xóa thư mục. Khi gọi `ant clean`, Ant chọn target `clean`, rồi thực hiện task `<delete>` bên trong.
+`clean` is the target name; `<delete>` is the actual task that deletes the directory. When you run `ant clean`, Ant selects the `clean` target and then executes the `<delete>` task inside it.
 
-## 3. Task: thao tác mà Ant thực hiện
+## 3. Task: Operation Executed by Ant
 
-Task là đơn vị công việc cụ thể. Mỗi task thường được biểu diễn bằng một phần tử XML nằm trong target. Tên phần tử cho Ant biết cần gọi thao tác nào; thuộc tính và phần tử con cung cấp tham số cho thao tác đó.
+A task is a concrete unit of work. Each task is typically represented as an XML element inside a target. The element name tells Ant which operation to invoke; attributes and child elements provide parameters for that operation.
 
-Một số task thường gặp:
+Common tasks:
 
-| Task | Công dụng | Ví dụ |
+| Task | Purpose | Example |
 |---|---|---|
-| `<echo>` | In thông báo ra màn hình build. | `<echo message="Building..." />` |
-| `<mkdir>` | Tạo thư mục. | `<mkdir dir="build/classes" />` |
-| `<delete>` | Xóa tệp hoặc thư mục. | `<delete dir="build" />` |
-| `<copy>` | Sao chép tệp hoặc thư mục. | `<copy file="app.properties" todir="build" />` |
-| `<javac>` | Biên dịch mã nguồn Java. | `<javac srcdir="src" destdir="build/classes" />` |
-| `<jar>` | Tạo tệp JAR. | `<jar destfile="build/app.jar" basedir="build/classes" />` |
-| `<java>` | Khởi chạy lớp Java hoặc chương trình Java. | `<java classname="com.example.Main" fork="true" />` |
+| `<echo>` | Print a message to the build output. | `<echo message="Building..." />` |
+| `<mkdir>` | Create a directory. | `<mkdir dir="build/classes" />` |
+| `<delete>` | Delete files or directories. | `<delete dir="build" />` |
+| `<copy>` | Copy files or directories. | `<copy file="app.properties" todir="build" />` |
+| `<javac>` | Compile Java source code. | `<javac srcdir="src" destdir="build/classes" />` |
+| `<jar>` | Create a JAR file. | `<jar destfile="build/app.jar" basedir="build/classes" />` |
+| `<java>` | Launch a Java class or Java program. | `<java classname="com.example.Main" fork="true" />` |
 
-Ví dụ target có nhiều task:
+Example of a target with multiple tasks:
 
 ```xml
 <target name="prepare">
-    <echo message="Chuan bi thu muc build" />
+    <echo message="Preparing build directories" />
     <mkdir dir="build" />
     <mkdir dir="build/classes" />
 </target>
 ```
 
-Khi target `prepare` được gọi, Ant thực hiện các task theo thứ tự chúng xuất hiện trong target: in thông báo, tạo thư mục `build`, rồi tạo thư mục `build/classes`.
+When the `prepare` target is invoked, Ant executes the tasks in the order they appear inside the target: printing the message, creating the `build` directory, and then creating `build/classes`.
 
-### 3.1. Thuộc tính và phần tử con của task
+### 3.1. Attributes and Child Elements of a Task
 
-Task nhận dữ liệu thông qua thuộc tính XML. Ví dụ:
+A task receives data through XML attributes. Example:
 
 ```xml
 <copy file="config/app.properties" todir="build" overwrite="true" />
 ```
 
-Trong đó:
+Where:
 
-- `file` chỉ định tệp nguồn.
-- `todir` chỉ định thư mục đích.
-- `overwrite` yêu cầu ghi đè tệp đích nếu cần.
+- `file` specifies the source file.
+- `todir` specifies the destination directory.
+- `overwrite` requests overwriting the destination file if needed.
 
-Một số task còn nhận cấu hình qua phần tử con. Ví dụ, task `<javac>` có thể nhận classpath qua phần tử `<classpath>`:
+Some tasks also accept configuration through child elements. For example, the `<javac>` task can receive a classpath via a `<classpath>` element:
 
 ```xml
 <javac srcdir="src" destdir="build/classes" includeantruntime="false">
@@ -211,13 +211,13 @@ Một số task còn nhận cấu hình qua phần tử con. Ví dụ, task `<ja
 </javac>
 ```
 
-Ở đây `<javac>` là task. Phần tử `<classpath>` cung cấp cấu hình đường dẫn cho task, còn `<pathelement>` mô tả một mục trên đường dẫn. Các phần tử con này được diễn giải theo cấu trúc mà task hỗ trợ; không phải cứ là một thẻ XML bên trong target thì đều là task độc lập.
+Here `<javac>` is the task. The `<classpath>` element supplies path configuration for the task, and `<pathelement>` describes one entry on that path. These child elements are interpreted according to the structure supported by the task; not every XML tag inside a target is an independent task.
 
-### 3.2. Task tích hợp sẵn và task tự định nghĩa
+### 3.2. Built-in Tasks and Custom Tasks
 
-Ant cung cấp nhiều task tích hợp sẵn như `javac`, `copy`, `delete`, `jar` và `java`. Ngoài ra, Ant cho phép đăng ký task do dự án hoặc thư viện bên ngoài cung cấp bằng task `<taskdef>`.
+Ant provides many built-in tasks such as `javac`, `copy`, `delete`, `jar`, and `java`. In addition, Ant allows registering tasks supplied by the project or external libraries using the `<taskdef>` task.
 
-Ví dụ về hình thức khai báo:
+Example declaration form:
 
 ```xml
 <taskdef name="mycheck" classname="com.example.ant.MyCheckTask" />
@@ -227,30 +227,30 @@ Ví dụ về hình thức khai báo:
 </target>
 ```
 
-`<taskdef>` đăng ký tên task `mycheck` với lớp triển khai tương ứng. Sau khi được đăng ký và lớp triển khai có thể được nạp, `<mycheck>` có thể được sử dụng như một task trong target. Đây là cơ chế mở rộng Ant; bài thực hành cơ bản thường chỉ cần các task có sẵn.
+`<taskdef>` registers the task name `mycheck` with its implementing class. Once registered and loadable, `<mycheck>` can be used like any task inside a target. This is Ant's extension mechanism; basic exercises usually only need built-in tasks.
 
-## 4. Datatype: cấu trúc dữ liệu dùng để cấu hình task
+## 4. Datatype: Data Structures Used to Configure Tasks
 
-Datatype trong Ant là cấu trúc mô tả dữ liệu mà task có thể sử dụng. Datatype không đại diện cho một mục tiêu build và cũng không trực tiếp thực hiện công việc như task.
+A datatype in Ant is a structure that describes data a task can use. A datatype does not represent a build goal and does not directly execute work like a task does.
 
-Một số datatype thường gặp:
+Common datatypes:
 
-| Datatype | Dữ liệu được mô tả | Trường hợp sử dụng |
+| Datatype | Data described | Use case |
 |---|---|---|
-| `path` | Một danh sách đường dẫn gồm thư mục, tệp JAR hoặc các mục đường dẫn khác. | Cấu hình classpath cho trình biên dịch hoặc chương trình Java. |
-| `fileset` | Tập hợp tệp được chọn từ một thư mục theo các mẫu include/exclude. | Chọn tệp nguồn, tài nguyên hoặc tệp cần sao chép. |
-| `dirset` | Tập hợp thư mục được chọn theo mẫu. | Chọn các thư mục cần xử lý. |
-| `patternset` | Các quy tắc chọn hoặc loại trừ tên tệp. | Dùng lại quy tắc include/exclude trong nhiều fileset. |
-| `mapper` | Quy tắc ánh xạ tên hoặc đường dẫn đầu vào sang tên hoặc đường dẫn đầu ra. | Đổi tên tệp khi sao chép hoặc xử lý hàng loạt. |
-| `filterset` | Các cặp bộ lọc thay thế nội dung văn bản. | Thay placeholder trong tệp cấu hình khi copy. |
+| `path` | An ordered list of path entries including directories, JAR files, or other path items. | Configuring the classpath for a compiler or Java program. |
+| `fileset` | A set of files selected from a directory using include/exclude patterns. | Selecting source files, resources, or files to copy. |
+| `dirset` | A set of directories selected by pattern. | Selecting directories to process. |
+| `patternset` | Rules for including or excluding filenames. | Reusing include/exclude rules across multiple filesets. |
+| `mapper` | Rules mapping input filenames or paths to output filenames or paths. | Renaming files during copy or batch operations. |
+| `filterset` | Token-replacement pairs for text content. | Replacing placeholders in configuration files during copy. |
 
-Datatype thường xuất hiện dưới dạng phần tử con của task hoặc được khai báo riêng để nhiều task cùng tham chiếu. Các datatype phổ biến có thể có thuộc tính `id` để định danh và được tham chiếu lại bằng `refid`.
+Datatypes commonly appear as child elements of tasks or are declared independently so multiple tasks can reference them. Common datatypes can have an `id` attribute for identification and be referenced elsewhere with `refid`.
 
-## 5. Khai báo và sử dụng datatype
+## 5. Declaring and Using Datatypes
 
-### 5.1. Khai báo datatype lồng trong task
+### 5.1. Declaring a Datatype Nested Inside a Task
 
-Nếu chỉ một task cần dữ liệu, bạn có thể khai báo datatype ngay bên trong task đó. Ví dụ:
+If only one task needs the data, you can declare the datatype directly inside that task. Example:
 
 ```xml
 <target name="compile">
@@ -263,11 +263,11 @@ Nếu chỉ một task cần dữ liệu, bạn có thể khai báo datatype nga
 </target>
 ```
 
-`<classpath>` là cấu trúc dữ liệu đường dẫn mà `<javac>` sử dụng. Hai phần tử `<pathelement>` mô tả hai mục trên đường dẫn: tệp thư viện và thư mục chứa các lớp đã biên dịch. Cấu trúc này chỉ được khai báo tại nơi task cần dùng.
+`<classpath>` is the path data structure used by `<javac>`. The two `<pathelement>` elements describe two entries on the path: a library file and the directory containing compiled classes. This structure is declared only where the task needs it.
 
-### 5.2. Khai báo datatype có `id` để dùng lại
+### 5.2. Declaring a Datatype with `id` for Reuse
 
-Nếu nhiều task cần cùng một dữ liệu, hãy khai báo datatype ở cấp project và gán `id`:
+If multiple tasks need the same data, declare the datatype at the project level and assign an `id`:
 
 ```xml
 <project name="demo" default="compile">
@@ -284,17 +284,17 @@ Nếu nhiều task cần cùng một dữ liệu, hãy khai báo datatype ở c�
 </project>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `<path>` khai báo một datatype đường dẫn.
-- `id="compile.classpath"` đặt tên tham chiếu cho datatype đó.
-- `<classpath refid="compile.classpath" />` yêu cầu task sử dụng cấu trúc đường dẫn đã khai báo.
+- `<path>` declares a path datatype.
+- `id="compile.classpath"` assigns a reference name to that datatype.
+- `<classpath refid="compile.classpath" />` instructs the task to use the declared path structure.
 
-`id` và `refid` giúp tránh lặp lại cùng một cấu hình ở nhiều vị trí. Khi classpath thay đổi, bạn chỉ cần cập nhật khai báo dùng chung.
+`id` and `refid` avoid duplicating the same configuration in multiple places. When the classpath changes, you only need to update the shared declaration.
 
-### 5.3. Kết hợp `fileset` và `path`
+### 5.3. Combining `fileset` and `path`
 
-Classpath thường cần chứa tất cả tệp JAR trong thư mục thư viện. Thay vì liệt kê từng JAR, bạn có thể dùng `fileset` bên trong `path`:
+A classpath often needs to include all JAR files inside a library directory. Instead of listing each JAR individually, you can use `fileset` inside `path`:
 
 ```xml
 <path id="compile.classpath">
@@ -304,13 +304,13 @@ Classpath thường cần chứa tất cả tệp JAR trong thư mục thư vi�
 </path>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `path` là datatype đường dẫn tổng hợp.
-- `fileset` chọn các tệp từ thư mục `lib`.
-- `include` đưa các tệp có tên khớp mẫu `**/*.jar` vào tập hợp. Mẫu này chọn các tệp JAR trong thư mục `lib` và các thư mục con.
+- `path` is the composite path datatype.
+- `fileset` selects files from the `lib` directory.
+- `include` adds files matching the pattern `**/*.jar` to the set. This pattern selects JAR files in `lib` and its subdirectories.
 
-Sau đó task có thể tham chiếu đường dẫn bằng `refid`:
+Tasks can then reference the path using `refid`:
 
 ```xml
 <javac srcdir="src" destdir="build/classes" includeantruntime="false">
@@ -318,7 +318,7 @@ Sau đó task có thể tham chiếu đường dẫn bằng `refid`:
 </javac>
 ```
 
-Một `fileset` cũng có thể được dùng trực tiếp trong task như `<copy>` hoặc `<delete>` khi task hỗ trợ kiểu dữ liệu này:
+A `fileset` can also be used directly inside tasks such as `<copy>` or `<delete>` when the task supports that datatype:
 
 ```xml
 <copy todir="build/resources">
@@ -329,19 +329,19 @@ Một `fileset` cũng có thể được dùng trực tiếp trong task như `<c
 </copy>
 ```
 
-Trong ví dụ, `<copy>` là task sao chép; `<fileset>` mô tả các tệp nguồn; `<include>` và `<exclude>` là các quy tắc chọn tệp bên trong fileset. Các phần tử con này cấu hình dữ liệu đầu vào cho task copy.
+In this example, `<copy>` is the copy task; `<fileset>` describes the source files; `<include>` and `<exclude>` are file selection rules inside the fileset. These child elements configure the input data for the copy task.
 
-## 6. Phân biệt `id`, `refid` và property
+## 6. Distinguishing `id`, `refid`, and Properties
 
-Khi đọc buildfile, bạn có thể thấy cả `id`, `refid` và property. Chúng đều giúp tái sử dụng thông tin nhưng có vai trò khác nhau.
+When reading a buildfile, you may see `id`, `refid`, and properties. All of them enable reuse of information, but they serve different roles.
 
-| Thành phần | Vai trò | Cách sử dụng |
+| Construct | Role | Usage |
 |---|---|---|
-| `id` | Đặt định danh cho một đối tượng datatype để có thể tham chiếu. | `id="compile.classpath"` |
-| `refid` | Tham chiếu đến datatype đã được định danh. | `refid="compile.classpath"` |
-| Property | Lưu một giá trị dạng thuộc tính để thay thế trong buildfile. | `${src.dir}` |
+| `id` | Assigns an identifier to a datatype object so it can be referenced. | `id="compile.classpath"` |
+| `refid` | References a datatype that has already been identified. | `refid="compile.classpath"` |
+| Property | Stores a string-like property value for substitution in the buildfile. | `${src.dir}` |
 
-Ví dụ kết hợp:
+Combined example:
 
 ```xml
 <property name="lib.dir" location="lib" />
@@ -359,13 +359,13 @@ Ví dụ kết hợp:
 </target>
 ```
 
-Ở đây, `${lib.dir}` thay bằng giá trị property `lib.dir`; `id` đặt tên cho datatype `path`; `refid` kết nối cấu hình path đó với task `javac`.
+Here, `${lib.dir}` expands to the value of the `lib.dir` property; `id` names the `path` datatype; `refid` connects that path configuration to the `javac` task.
 
-Property trong Ant thường được đặt theo nguyên tắc chỉ thiết lập một lần: khi một property đã có giá trị, một lần khai báo thông thường sau đó không ghi đè giá trị cũ. Property có thể được đặt từ dòng lệnh bằng `-D`, vì vậy người chạy build có thể truyền giá trị tùy môi trường. Property không phải datatype `path` hay `fileset`; nó lưu giá trị để dùng trong biểu thức `${...}`.
+Properties in Ant generally follow a write-once rule: once a property has a value, a subsequent normal declaration does not overwrite the existing value. Properties can be set from the command line with `-D`, allowing the user running the build to supply environment-specific values. A property is not a `path` or `fileset` datatype; it stores a value for use in `${...}` expressions.
 
-## 7. Phân biệt các phần tử khi đọc `build.xml`
+## 7. Identifying Elements When Reading `build.xml`
 
-Vì target, task và datatype đều được viết dưới dạng phần tử XML, người mới học dễ nhầm chúng với nhau. Hãy xem một ví dụ tổng hợp:
+Because targets, tasks, and datatypes are all written as XML elements, beginners can easily confuse them. Consider a combined example:
 
 ```xml
 <project name="sample" default="compile">
@@ -389,35 +389,35 @@ Vì target, task và datatype đều được viết dưới dạng phần tử 
 </project>
 ```
 
-| Phần tử hoặc thuộc tính | Phân loại | Giải thích |
+| Element or attribute | Classification | Explanation |
 |---|---|---|
-| `<project>` | Phần tử gốc | Chứa cấu hình của toàn bộ buildfile. |
-| `<property>` | Task | Đặt giá trị property để dùng trong buildfile. |
-| `<path>` | Datatype | Khai báo danh sách đường dẫn. |
-| `<pathelement>` | Thành phần datatype | Thêm một mục vào path. |
-| `<target>` | Target | Nhóm các task thành mục tiêu build có tên. |
-| `depends` | Thuộc tính của target | Khai báo target cần chạy trước. |
-| `<mkdir>` | Task | Tạo thư mục. |
-| `<javac>` | Task | Biên dịch mã nguồn Java. |
-| `<classpath>` | Phần tử cấu hình datatype của task | Cung cấp classpath cho task javac. |
-| `refid` | Thuộc tính tham chiếu | Trỏ đến datatype có `id` tương ứng. |
-| `<echo>` | Task | In thông báo. |
+| `<project>` | Root element | Contains the configuration of the entire buildfile. |
+| `<property>` | Task | Sets a property value for use in the buildfile. |
+| `<path>` | Datatype | Declares a list of path entries. |
+| `<pathelement>` | Datatype component | Adds an entry to a path. |
+| `<target>` | Target | Groups tasks into a named build goal. |
+| `depends` | Target attribute | Declares targets that must run beforehand. |
+| `<mkdir>` | Task | Creates a directory. |
+| `<javac>` | Task | Compiles Java source code. |
+| `<classpath>` | Task datatype configuration element | Supplies the classpath to the javac task. |
+| `refid` | Reference attribute | Points to a datatype with the matching `id`. |
+| `<echo>` | Task | Prints a message. |
 
-Trong ví dụ, khi chạy `ant compile`, Ant cần chạy `init` trước do target `compile` khai báo `depends="init"`. Target `init` thực hiện task `mkdir`; target `compile` thực hiện task `javac` rồi task `echo`. Task `javac` lấy classpath từ datatype có `id="app.classpath"`.
+In this example, when running `ant compile`, Ant must run `init` first because the `compile` target declares `depends="init"`. The `init` target runs the `mkdir` task; the `compile` target runs `javac` and then `echo`. The `javac` task obtains its classpath from the datatype with `id="app.classpath"`.
 
-Một cách nhận biết nhanh là xem phần tử đang trả lời câu hỏi nào:
+A quick way to identify an element is to check which question it answers:
 
-- **Khi nào hoặc mục tiêu nào cần chạy?** Hãy tìm `<target>` và các thuộc tính như `name`, `depends`, `if`, `unless`.
-- **Ant cần thực hiện thao tác gì?** Hãy tìm task như `<javac>`, `<copy>`, `<mkdir>`, `<delete>`.
-- **Task cần nhận tập dữ liệu hoặc đường dẫn nào?** Hãy tìm datatype như `<path>`, `<fileset>`, `<patternset>` và cách tham chiếu `id`/`refid`.
+- **When or which goal needs to run?** Look for `<target>` and attributes such as `name`, `depends`, `if`, and `unless`.
+- **What operation does Ant need to perform?** Look for tasks such as `<javac>`, `<copy>`, `<mkdir>`, and `<delete>`.
+- **What dataset or path does the task need?** Look for datatypes such as `<path>`, `<fileset>`, `<patternset>`, and `id`/`refid` references.
 
-Không nên phân loại một phần tử chỉ dựa trên việc nó nằm trong hay ngoài target. Hãy xét vai trò và ngữ cảnh mà Ant định nghĩa cho phần tử đó. Ví dụ, property task và datatype `path` có thể được khai báo ở cấp project, còn các task thực thi thông thường được đặt trong target.
+Do not classify an element solely by whether it sits inside or outside a target. Consider the role and context Ant defines for that element. For example, the `property` task and `path` datatype can be declared at the project level, whereas executable build tasks are normally placed inside targets.
 
-## 8. Một số nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-### Nhầm `depends` với `refid`
+### Confusing `depends` with `refid`
 
-`depends` nối các target theo thứ tự thực hiện. `refid` nối một nơi sử dụng với datatype đã được khai báo bằng `id`.
+`depends` chains targets in execution order. `refid` links a usage site to a datatype previously declared with `id`.
 
 ```xml
 <target name="compile" depends="init">
@@ -427,15 +427,15 @@ Không nên phân loại một phần tử chỉ dựa trên việc nó nằm tr
 </target>
 ```
 
-Ở đây, `init` là tên target phụ thuộc; `compile.classpath` là định danh của datatype. Hai giá trị này không thể thay thế cho nhau.
+Here, `init` is the name of a dependent target; `compile.classpath` is the identifier of a datatype. These two values are not interchangeable.
 
-### Nhầm datatype với task
+### Confusing a Datatype with a Task
 
-`<path>` mô tả một tập hợp đường dẫn. Nó không tự biên dịch, sao chép hay chạy chương trình. `<javac>` mới là task thực hiện biên dịch và nhận path làm dữ liệu đầu vào.
+`<path>` describes a collection of paths. It does not compile, copy, or execute a program by itself. `<javac>` is the task that performs compilation and accepts a path as input data.
 
-### Nghĩ rằng mọi thẻ con đều là task
+### Assuming Every Child Tag Is a Task
 
-Trong đoạn sau, chỉ `<javac>` là task thực hiện biên dịch:
+In the snippet below, only `<javac>` is a task that performs compilation:
 
 ```xml
 <javac srcdir="src" destdir="build/classes">
@@ -445,23 +445,23 @@ Trong đoạn sau, chỉ `<javac>` là task thực hiện biên dịch:
 </javac>
 ```
 
-`classpath` và `pathelement` là cấu hình dữ liệu cho task `javac`. Chúng không phải các thao tác độc lập được chạy như `mkdir` hay `copy`.
+`classpath` and `pathelement` are data configuration for the `javac` task. They are not standalone operations executed like `mkdir` or `copy`.
 
-### Nghĩ rằng target tự chạy theo thứ tự xuất hiện trong file
+### Assuming Targets Automatically Run in File Order
 
-Ant không đơn giản chạy tất cả target từ trên xuống dưới. Khi gọi một target, Ant xét target được yêu cầu và các target trong quan hệ phụ thuộc `depends`. Bên trong từng target, các task được thực hiện theo thứ tự khai báo. Do đó, hãy mô tả quan hệ phụ thuộc rõ ràng thay vì dựa vào vị trí của target trong file.
+Ant does not simply run all targets from top to bottom. When a target is invoked, Ant evaluates the requested target and the targets in its `depends` chain. Inside each target, tasks are executed in their declared order. Therefore, express dependencies explicitly rather than relying on target position in the file.
 
-### Nhầm tên target với tên task
+### Confusing Target Names with Task Names
 
-Lệnh `ant compile` chọn target có `name="compile"`. Nó không có nghĩa Ant tìm một task tên `compile`. Một target có thể chứa task `<javac>`, nhưng tên target và tên task là hai định danh riêng.
+The command `ant compile` selects the target with `name="compile"`. It does not mean Ant looks for a task named `compile`. A target may contain the `<javac>` task, but the target name and task name are two separate identifiers.
 
-## 9. Bài thực hành
+## 9. Hands-on Exercise
 
-Hãy tạo một buildfile nhỏ để vận dụng cả ba khái niệm.
+Create a small buildfile to practice all three concepts.
 
-### Yêu cầu
+### Instructions
 
-Tạo cấu trúc dự án:
+Create the project structure:
 
 ```text
 ant-sample/
@@ -469,10 +469,10 @@ ant-sample/
 ├── src/
 │   └── Hello.java
 └── lib/
-    └── (các thư viện JAR nếu có)
+    └── (JAR libraries if any)
 ```
 
-Tệp `src/Hello.java`:
+File `src/Hello.java`:
 
 ```java
 public class Hello {
@@ -482,7 +482,7 @@ public class Hello {
 }
 ```
 
-Tạo `build.xml`:
+Create `build.xml`:
 
 ```xml
 <project name="ant-sample" default="compile" basedir=".">
@@ -514,44 +514,44 @@ Tạo `build.xml`:
 </project>
 ```
 
-Trong buildfile này:
+In this buildfile:
 
-- `clean`, `init` và `compile` là ba target.
-- `delete`, `mkdir` và `javac` là các task.
-- `compile.classpath` là datatype `path`; `fileset` mô tả các tệp JAR trong thư mục `lib`.
-- `compile` phụ thuộc vào `init`, nên thư mục đầu ra được tạo trước khi biên dịch.
-- Các property giúp quản lý đường dẫn ở một nơi và tái sử dụng chúng.
+- `clean`, `init`, and `compile` are three targets.
+- `delete`, `mkdir`, and `javac` are tasks.
+- `compile.classpath` is a `path` datatype; `fileset` describes the JAR files in the `lib` directory.
+- `compile` depends on `init`, so the output directory is created before compilation.
+- Properties manage paths in one place and allow reuse.
 
-Mở Terminal tại thư mục `ant-sample` và chạy:
+Open a terminal in the `ant-sample` directory and run:
 
 ```bash
 ant compile
 ```
 
-Sau khi chạy thành công, lớp đã biên dịch nằm trong `build/classes`. Có thể chạy ứng dụng bằng:
+After a successful run, the compiled class is located in `build/classes`. You can run the application with:
 
 ```bash
 java -cp build/classes Hello
 ```
 
-Nếu muốn xóa kết quả build, chạy:
+If you want to remove the build output, run:
 
 ```bash
 ant clean
 ```
 
-Thử thay đổi `default="compile"` thành `default="clean"`, sau đó chạy `ant` để quan sát target mặc định được chọn. Tiếp theo, thêm một target `package` phụ thuộc vào `compile` và sử dụng task `<jar>` để đóng gói lớp đã biên dịch.
+Try changing `default="compile"` to `default="clean"`, then run `ant` to observe which default target is chosen. Next, add a `package` target that depends on `compile` and uses the `<jar>` task to package the compiled classes.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Trong `build.xml`, phần tử nào khai báo một target và thuộc tính nào đặt tên cho target?
-2. Vì sao `<javac>` được xem là task còn `<target>` không phải task?
-3. Khi chạy `ant compile`, `depends="init"` có tác dụng gì?
-4. Datatype `path` dùng để mô tả loại dữ liệu nào?
-5. `id="compile.classpath"` và `refid="compile.classpath"` liên hệ với nhau như thế nào?
-6. Vì sao `<fileset>` có thể xuất hiện bên trong `<path>` hoặc bên trong task `<copy>`?
-7. Property `${classes.dir}` khác datatype có `id` ở điểm nào?
+1. In `build.xml`, which element declares a target and which attribute names the target?
+2. Why is `<javac>` considered a task while `<target>` is not?
+3. When running `ant compile`, what effect does `depends="init"` have?
+4. What kind of data does the `path` datatype describe?
+5. How are `id="compile.classpath"` and `refid="compile.classpath"` related?
+6. Why can `<fileset>` appear inside `<path>` or inside a `<copy>` task?
+7. How does a property like `${classes.dir}` differ from a datatype with an `id`?
 
-## Kết luận
+## Conclusion
 
-Khi đọc hoặc viết `build.xml`, hãy phân biệt rõ ba vai trò. Target xác định mục tiêu và quan hệ phụ thuộc của quy trình build. Task thực hiện thao tác cụ thể như biên dịch, sao chép, tạo thư mục hoặc đóng gói. Datatype mô tả dữ liệu mà task cần, ví dụ classpath hoặc tập hợp tệp. Các thuộc tính `depends`, `id`, `refid` và property giúp kết nối những phần này để buildfile dễ đọc, tái sử dụng và bảo trì hơn.
+When reading or writing `build.xml`, keep the three roles distinct. Targets define goals and dependency relationships in the build workflow. Tasks execute concrete operations such as compiling, copying, creating directories, or packaging. Datatypes describe data that tasks need, such as classpaths or file collections. Attributes like `depends`, `id`, `refid`, and properties connect these parts so the buildfile stays readable, reusable, and maintainable.

@@ -1,100 +1,100 @@
-# Đánh giá kiểm thử và bằng chứng xác minh
+# Evaluating Tests and Verification Evidence
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, chất lượng mã nguồn được đánh giá qua khả năng làm phần mềm **đáng tin cậy, dễ hiểu và dễ thay đổi**. Ở chương **Rà soát mã**, việc xem test trong một pull request (PR) không chỉ là kiểm tra xem có thêm file test hay pipeline có màu xanh. Reviewer cần hiểu **thay đổi tuyên bố điều gì**, **bằng chứng nào hỗ trợ tuyên bố đó**, và **phạm vi nào vẫn chưa được xác minh**.
+In the `CODE_QUALITY_FUNDAMENTALS` module, source code quality is judged by how well it makes software **reliable, understandable, and easy to change**. In the **Code Review** chapter, inspecting tests in a pull request (PR) is not merely checking whether a test file was added or the pipeline is green. Reviewers need to understand **what the change claims**, **what evidence supports that claim**, and **which scope remains unverified**.
 
-Một PR thay điều kiện áp dụng chiết khấu từ “lớn hơn 500.000 đồng” thành “từ 500.000 đồng trở lên”. Tác giả bổ sung một test với đơn hàng 500.000 đồng và test pass. Đó là bằng chứng hữu ích cho trường hợp biên, nhưng reviewer vẫn cần hỏi: dưới ngưỡng có giữ nguyên không? Trên ngưỡng có giảm đúng không? Quy tắc làm tròn có đổi không? Test có đang tính expected bằng chính công thức của production hay không? Cấu hình CI có thực sự chạy test mới?
+A PR changes a discount condition from “greater than 500,000 VND” to “500,000 VND and above.” The author adds a test with a 500,000 VND order and the test passes. That is useful evidence for the boundary case, yet the reviewer still needs to ask: is behavior below the threshold unchanged? Is the discount above the threshold calculated accurately? Did rounding rules change? Does the test compute its expected value using the production formula itself? Did the CI configuration actually execute the new test?
 
-**Test pass chỉ chứng minh các kiểm tra đã chạy thỏa mãn trong điều kiện cụ thể.** Một bằng chứng tốt cần liên hệ với hợp đồng nghiệp vụ, bao phủ những trường hợp quan trọng và có khả năng phát hiện lỗi mà thay đổi có thể gây ra. Review test là đánh giá chất lượng của lập luận đó.
+**Passing tests only prove that the executed checks passed under specific conditions.** Good evidence connects to the business contract, covers critical scenarios, and is capable of catching defects the change might introduce. Reviewing tests is evaluating the strength of that argument.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Đọc test cùng diff sản phẩm để xác định hành vi nào đang được bảo vệ.
-- Đánh giá expected có độc lập và phản ánh đúng hợp đồng hay không.
-- Nhận diện thiếu kiểm thử giá trị biên, đầu vào sai, lỗi, trạng thái và tác dụng phụ.
-- Phân biệt test kiểm tra hành vi với test phụ thuộc quá chặt vào chi tiết triển khai.
-- Đánh giá tính độc lập, tính xác định, khả năng tái hiện và mức hữu ích của assertion.
-- Diễn giải coverage, mutation testing, integration test và bằng chứng CI đúng giới hạn.
-- Viết nhận xét review cụ thể, có thể hành động và dựa trên rủi ro.
+- Read tests alongside the production diff to determine which behaviors are being protected.
+- Evaluate whether expected results are independent and accurately reflect the contract.
+- Spot missing tests for boundary values, invalid inputs, errors, state, and side effects.
+- Distinguish tests checking behavior from tests coupled too tightly to implementation details.
+- Evaluate test independence, determinism, reproducibility, and assertion usefulness.
+- Interpret coverage, mutation testing, integration tests, and CI evidence within their true limits.
+- Write specific, actionable, risk-based review comments.
 
-## 1. Test trong PR là một tuyên bố cần bằng chứng
+## 1. Tests in a PR Are a Claim Requiring Evidence
 
-Một thay đổi thường mang theo một hoặc nhiều tuyên bố:
+A change typically carries one or more claims:
 
-- “Lỗi tại giá trị biên đã được sửa.”
-- “Thêm trạng thái mới mà không làm thay đổi luồng cũ.”
-- “Có thể retry yêu cầu mà không tạo giao dịch trùng.”
-- “Đổi cấu trúc nội bộ nhưng giữ nguyên hành vi công khai.”
-- “Thay adapter của nhà cung cấp mà hợp đồng nghiệp vụ vẫn được giữ.”
+- “The boundary bug has been fixed.”
+- “Added a new state without altering existing flows.”
+- “Requests can be retried without creating duplicate transactions.”
+- “Changed internal structure while preserving public behavior.”
+- “Swapped provider adapter while preserving the business contract.”
 
-Reviewer cần tìm **bằng chứng phù hợp với từng tuyên bố**, không chỉ đếm số test mới.
+Reviewers must look for **evidence matching each claim**, not just count new tests.
 
-| Tuyên bố của PR | Bằng chứng phù hợp | Điều bằng chứng đó chưa tự chứng minh |
+| PR Claim | Suitable Evidence | What That Evidence Does Not Prove on Its Own |
 | --- | --- | --- |
-| Sửa lỗi giá trị biên | Test trước đây tái hiện lỗi, test sau sửa pass ở biên và các phía lân cận | Mọi tổ hợp giá, thuế, phí đều đúng |
-| Giữ nguyên hành vi khi refactor | Test hợp đồng/characterization trước và sau, kiểm tra các nhánh liên quan | Không có khác biệt ở mọi môi trường |
-| Ngăn giao dịch trùng | Test cùng idempotency key, test cạnh tranh và kiểm chứng dữ liệu đã commit | Nhà cung cấp bên ngoài luôn phản hồi đúng |
-| Tăng hiệu năng | Benchmark/load test cùng điều kiện, số đo latency/throughput/tài nguyên | Hành vi đúng và an toàn dưới mọi tải |
-| Tương thích API | Test schema/status/contract với bên gọi hoặc bên cung cấp | Mọi client thực tế đã nâng cấp |
-| Sửa lỗi quyền truy cập | Test cho vai trò được phép và không được phép, ở ranh giới bảo vệ thật | Không còn lỗ hổng ở mọi endpoint khác |
+| Fixed boundary bug | Test previously reproducing bug, passing after fix at boundary and adjacent sides | All combinations of prices, taxes, and fees are right |
+| Preserved behavior during refactor | Before/after contract or characterization tests covering relevant branches | No differences in any environment |
+| Prevented duplicate transactions | Same-idempotency-key tests, concurrency tests, and committed-data verification | External provider always responds properly |
+| Improved performance | Same-condition benchmarks/load tests, latency/throughput/resource numbers | Correctness and safety under every load |
+| API compatibility | Schema/status/contract tests with callers or providers | All real clients have upgraded |
+| Fixed authorization bug | Tests for authorized and unauthorized roles at the real enforcement boundary | No vulnerabilities remain in other endpoints |
 
-Một test đơn vị có thể chứng minh một quy tắc thuần; nó không chứng minh giao dịch DB, quyền truy cập HTTP hay tích hợp nhà cung cấp. Ngược lại, một end-to-end test đi qua nhiều tầng có thể cho thấy hành trình thành công nhưng khó xác định chính xác quy tắc nào đang được bảo vệ. **Bằng chứng phải phù hợp với phạm vi của tuyên bố.**
+A unit test can prove a pure rule; it does not prove DB transactions, HTTP permissions, or provider integrations. Conversely, an end-to-end test traversing multiple layers may show a successful journey yet make it hard to pinpoint which rule is actually guarded. **Evidence must match the scope of the claim.**
 
-### Chuỗi suy luận khi review
+### Chain of Reasoning During Review
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu / hợp đồng"] --> B["Thay đổi trong diff"]
-    B --> C["Hành vi có thể sai hoặc thay đổi"]
-    C --> D["Test và phép kiểm tra tương ứng"]
-    D --> E["Kết quả thực thi có thể tái lập"]
-    E --> F["Kết luận trong phạm vi đã kiểm tra"]
-    F --> G["Ghi nhận giới hạn và rủi ro còn lại"]
+    A["Requirement / contract"] --> B["Changes in diff"]
+    B --> C["Behaviors that may fail or shift"]
+    C --> D["Corresponding tests and checks"]
+    D --> E["Reproducible execution results"]
+    E --> F["Conclusion within checked scope"]
+    F --> G["Record limitations and residual risk"]
 ```
 
-Nếu một mắt xích bị thiếu, reviewer cần hỏi để làm rõ. Ví dụ test có assertion nhưng không rõ expected đến từ đâu; pipeline xanh nhưng không biết test task có chạy; coverage tăng nhưng không chứng minh assertion có thể phát hiện lỗi.
+If a link in the chain is missing, the reviewer must ask for clarification. For instance, a test has assertions but the source of expected values is unclear; the pipeline is green yet it is unknown whether the test task ran; coverage rises without proving assertions can catch bugs.
 
-## 2. Đọc test cùng với thay đổi sản phẩm
+## 2. Read Tests Alongside Production Changes
 
-Đừng bắt đầu bằng việc đọc toàn bộ file test một cách tách rời. Trước tiên hãy hiểu diff sản phẩm:
+Do not start by reading an entire test file in isolation. First understand the production diff:
 
-1. **Thay đổi hợp đồng nào?** Đầu vào, đầu ra, trạng thái, lỗi, side effect hay hiệu năng?
-2. **Điều kiện nào đã thay đổi?** Nhánh mới, điều kiện biên, kiểu dữ liệu, thứ tự thao tác hoặc chính sách retry?
-3. **Ai chịu ảnh hưởng?** Người dùng, client API, DB, dịch vụ ngoài, tác vụ nền hay mã gọi nội bộ?
-4. **Điều gì có thể hỏng?** Sai kết quả, mất dữ liệu, ghi trùng, lộ thông tin, timeout hoặc giảm tương thích?
-5. **Test nào thể hiện các hành vi đó?** Có ca trước/sau, thành công/thất bại và trường hợp biên không?
+1. **Which contract changed?** Inputs, outputs, state, errors, side effects, or performance?
+2. **Which conditions changed?** New branches, boundary conditions, data types, operation order, or retry policies?
+3. **Who is affected?** Users, API clients, DB, external services, background jobs, or internal callers?
+4. **What could break?** Wrong results, data loss, duplicate writes, leaked info, timeouts, or broken compatibility?
+5. **Which tests demonstrate those behaviors?** Are there before/after, success/failure, and boundary cases?
 
-Sau đó đọc test để kiểm tra liệu chúng thực sự mô tả **hành vi cần giữ** hay chỉ chạy qua dòng code mới. Một PR có thể thêm nhiều test nhưng tất cả đều kiểm tra cùng một trường hợp thành công, trong khi nhánh lỗi quan trọng vẫn chưa có bằng chứng.
+Then read the tests to verify whether they actually describe **the behavior to preserve** or simply execute the new lines of code. A PR may add many tests that all check the same success scenario while a critical error branch has no evidence at all.
 
-### Từ diff đến ma trận hành vi
+### From Diff to Behavior Matrix
 
-Ví dụ thay đổi quy tắc số lượng đặt hàng:
+Example change to order-quantity rules:
 
-| Nhóm tình huống | Hành vi cần xác minh |
+| Scenario Group | Behavior to Verify |
 | --- | --- |
-| Số lượng hợp lệ thông thường | Đơn được tạo với số lượng đã yêu cầu |
-| Số lượng bằng 1 | Giá trị nhỏ nhất hợp lệ được chấp nhận |
-| Số lượng bằng 0 hoặc âm | Bị từ chối trước khi ghi dữ liệu |
-| Số lượng vượt tồn kho | Không xác nhận vượt số lượng khả dụng |
-| Số lượng ở giới hạn tối đa | Không tràn số hoặc vượt giới hạn nghiệp vụ |
-| Hai request cạnh tranh | Không bán vượt tồn kho |
-| DB hoặc upstream lỗi | Trạng thái và phản hồi phản ánh đúng mức độ chắc chắn |
-| Client gửi lại request | Không tạo đơn hoặc trừ kho hai lần nếu hợp đồng idempotent |
+| Normal valid quantity | Order is created with requested quantity |
+| Quantity equal to 1 | Smallest valid value is accepted |
+| Quantity 0 or negative | Rejected before writing data |
+| Quantity exceeding stock | Does not confirm beyond available stock |
+| Quantity at maximum limit | No overflow or business-limit violation |
+| Two concurrent requests | Does not oversell stock |
+| DB or upstream fails | State and response accurately reflect level of certainty |
+| Client retries request | Does not create order or deduct stock twice if contract is idempotent |
 
-Ma trận này giúp reviewer tìm ra khoảng trống mà chỉ nhìn tên test khó nhận ra. Không phải mọi PR đều cần test tất cả các hàng; hãy chọn theo **phần hành vi bị tác động và rủi ro có liên quan**.
+This matrix helps reviewers spot gaps that are hard to see from test names alone. Not every PR needs tests for every row; select based on **affected behaviors and relevant risks**.
 
-## 3. Đánh giá expected: test có biết điều gì là đúng?
+## 3. Evaluating Expected Values: Does the Test Know What Is Right?
 
-Một test có cấu trúc rõ thường có ba phần:
+A clearly structured test usually has three parts:
 
-- **Arrange:** thiết lập đầu vào, trạng thái ban đầu và phụ thuộc.
-- **Act:** thực hiện hành vi đang kiểm tra.
-- **Assert:** kiểm tra kết quả hoặc tương tác quan trọng.
+- **Arrange:** set up inputs, initial state, and dependencies.
+- **Act:** execute the behavior under test.
+- **Assert:** verify outcomes or important interactions.
 
-Tên test nên mô tả hành vi và điều kiện, ví dụ `rejectsQuantityAboveAvailableStock` thay vì `testReserve2`. Nhưng tên rõ không cứu được một expected sai. Reviewer cần biết **nguồn của expected**: yêu cầu, quy tắc miền, hợp đồng API, chuẩn dữ liệu hay hành vi được xác nhận.
+Test names should describe behavior and conditions, e.g. `rejectsQuantityAboveAvailableStock` instead of `testReserve2`. Yet a clear name cannot save a wrong expected value. Reviewers need to know the **source of the expected value**: requirements, domain rules, API contracts, data standards, or confirmed behavior.
 
-### Expected độc lập với implementation
+### Expected Values Independent of Implementation
 
-Test dễ mất giá trị nếu tính expected bằng chính logic production:
+Tests lose value if they compute expected values using the production logic itself:
 
 ```java
 @Test
@@ -106,9 +106,9 @@ void calculatesDiscount() {
 }
 ```
 
-Test trên gần như chỉ so sánh một lời gọi với chính nó. Nếu hàm trả kết quả sai một cách ổn định, test vẫn pass.
+The test above nearly compares a call to itself. If the function consistently returns wrong numbers, the test still passes.
 
-Một test hữu ích hơn nêu expected đã được xác định độc lập từ hợp đồng:
+A more useful test specifies an expected value independently derived from the contract:
 
 ```java
 @Test
@@ -120,46 +120,46 @@ void appliesTenPercentDiscountAtThreshold() {
 }
 ```
 
-Expected 450.000 phải đến từ quy tắc nghiệp vụ đã xác nhận “từ 500.000 đồng trở lên giảm 10%”, không phải từ việc chạy code rồi sao chép kết quả. Với phép tính tiền, cũng phải ghi rõ chính sách làm tròn và đơn vị.
+The expected value 450,000 must come from the confirmed business rule “10% off from 500,000 VND and up,” not from running the code and copying its output. For monetary calculations, rounding policies and units must also be explicitly stated.
 
-### Tránh assertion quá yếu
+### Avoiding Weak Assertions
 
-Một số assertion không đủ mạnh để bảo vệ thay đổi:
+Some assertions are too weak to protect a change:
 
-| Assertion | Khoảng trống |
+| Assertion | Gap |
 | --- | --- |
-| `assertNotNull(result)` | Không chứng minh giá trị đúng hoặc trạng thái đúng |
-| `assertTrue(result != null)` | Tương tự, còn kém diễn đạt hơn assertion chuyên biệt |
-| `assertDoesNotThrow(action)` | Không kiểm tra kết quả hoặc side effect có đúng không |
-| `assertTrue(list.size() > 0)` | Không xác minh phần tử, thứ tự hoặc số lượng chính xác |
-| `assertEquals(expected.size(), actual.size())` | Hai danh sách cùng kích thước vẫn có thể chứa dữ liệu sai |
-| `verify(repository).save(any())` | Chỉ chứng minh có gọi save, không chắc dữ liệu được lưu đúng |
+| `assertNotNull(result)` | Does not prove the value or state is right |
+| `assertTrue(result != null)` | Same, and less expressive than a dedicated assertion |
+| `assertDoesNotThrow(action)` | Does not check whether results or side effects are right |
+| `assertTrue(list.size() > 0)` | Does not verify exact elements, order, or count |
+| `assertEquals(expected.size(), actual.size())` | Two lists of the same size can still contain wrong data |
+| `verify(repository).save(any())` | Only proves save was called, not that the saved data is right |
 
-Assertion nên khẳng định **điều quan trọng nhất trong hợp đồng**. Có thể giữ thêm assertion phụ về side effect hoặc trạng thái, nhưng tránh kiểm tra quá nhiều chi tiết không liên quan khiến test dễ vỡ khi refactor.
+Assertions should verify **what matters most in the contract**. Secondary assertions on side effects or state can be kept, while avoiding checking so many irrelevant details that tests break easily during refactoring.
 
-## 4. Kiểm tra trường hợp biên, lỗi và trạng thái
+## 4. Checking Boundary Cases, Errors, and State
 
-Lỗi thường xuất hiện tại ranh giới của một quy tắc: giá trị bằng ngưỡng, danh sách rỗng, số lượng tối đa, thời điểm hết hạn, dữ liệu thiếu hoặc hai thao tác đồng thời. Review test cần tìm những trường hợp mà một phép so sánh, phép chuyển đổi hoặc thứ tự thao tác có thể thay đổi kết quả.
+Bugs commonly appear at rule boundaries: threshold values, empty lists, maximum counts, expiration instants, missing data, or two concurrent operations. Test review must look for cases where a comparison, conversion, or operation order can alter results.
 
-### Phân hoạch đầu vào
+### Input Partitioning
 
-Một cách hữu ích là chia đầu vào thành các nhóm có hành vi tương đương (*equivalence partitions*), sau đó chọn đại diện và biên:
+A useful approach is dividing inputs into groups with equivalent behavior (*equivalence partitions*), then choosing representatives and boundaries:
 
-| Loại dữ liệu | Nhóm nên cân nhắc |
+| Data Kind | Groups to Consider |
 | --- | --- |
-| Số lượng | Âm, 0, giá trị nhỏ nhất hợp lệ, thông thường, giới hạn, vượt giới hạn, tràn số |
-| Tiền/tỷ lệ | 0, âm, bằng ngưỡng, ngay dưới/trên ngưỡng, scale, làm tròn, khác tiền tệ |
-| Chuỗi/ID | Null, rỗng, khoảng trắng, định dạng sai, độ dài tối đa, ký tự đặc biệt |
-| Danh sách | Rỗng, một phần tử, trùng phần tử, rất lớn, phần tử null nếu hợp đồng cho phép |
-| Thời gian | Trước, đúng lúc bắt đầu/kết thúc, sau, múi giờ và chuyển ngày |
-| Trạng thái | Trạng thái ban đầu, chuyển hợp lệ, chuyển không hợp lệ, thao tác lặp |
-| Tích hợp | Thành công, dữ liệu rỗng, timeout, lỗi xác thực, giới hạn tần suất, phản hồi sai |
+| Quantity | Negative, 0, smallest valid, typical, at limit, over limit, overflow |
+| Money/rates | 0, negative, at threshold, just below/above threshold, scale, rounding, different currency |
+| Strings/IDs | Null, empty, whitespace, malformed, max length, special characters |
+| Lists | Empty, single element, duplicates, very large, null elements if contract allows |
+| Time | Before, right at start/end, after, timezones and date rollovers |
+| State | Initial state, valid transitions, invalid transitions, repeated operations |
+| Integrations | Success, empty data, timeouts, auth failures, rate limits, malformed responses |
 
-Không cần tạo tổ hợp Cartesian của tất cả giá trị. Chọn test theo **rủi ro và quan hệ giữa các biến**; dùng pairwise hoặc kỹ thuật kiểm thử tổ hợp khi số chiều lớn và có căn cứ.
+There is no need to generate the Cartesian product of all values. Select tests by **risk and relationships among variables**; use pairwise or combinatorial techniques when dimensions are large and justified.
 
-### Ví dụ Java: quy tắc giảm giá và ba phía của ngưỡng
+### Java Example: Discount Rule and Three Sides of the Threshold
 
-Giả sử hợp đồng xác nhận: đơn từ 500.000 đồng được giảm 10%; đơn thấp hơn không giảm; kết quả làm tròn tới đồng nguyên bằng `HALF_UP`.
+Suppose the confirmed contract states: orders from 500,000 VND get 10% off; smaller orders get no discount; results round to whole VND using `HALF_UP`.
 
 ```java
 import java.math.BigDecimal;
@@ -186,7 +186,7 @@ final class DiscountPolicy {
 }
 ```
 
-Test hồi quy có thể kiểm tra:
+Regression tests can verify:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -224,37 +224,37 @@ class DiscountPolicyTest {
 }
 ```
 
-Reviewer có thể xác minh ba điểm: test đúng với hợp đồng, expected độc lập, và các giá trị sát biên có khả năng bắt lỗi dùng `>` thay cho `>=`. Nếu quy tắc thật là “lớn hơn 500.000” thì test tại ngưỡng phải đổi theo hợp đồng đã xác nhận; không được tự suy từ tên test.
+Reviewers can verify three points: tests match the contract, expected values are independent, and values around the boundary can catch using `>` instead of `>=`. If the real rule is “greater than 500,000,” the threshold test must change to match the confirmed contract; never infer rules solely from test names.
 
-### Test chuyển trạng thái quan trọng hơn test từng setter
+### Testing State Transitions Matters More Than Testing Setters
 
-Với đơn hàng, kiểm tra từng giá trị enum chưa đủ. Hợp đồng có thể yêu cầu:
+For orders, testing each enum value is not enough. The contract may require:
 
-- `DRAFT -> CONFIRMED` khi còn đủ hàng và dữ liệu hợp lệ.
-- `CONFIRMED -> PAID` khi thanh toán được xác nhận.
-- `CANCELLED` không thể chuyển thành `PAID`.
-- Gọi `confirm()` lần hai không được tạo side effect lặp.
+- `DRAFT -> CONFIRMED` when stock is sufficient and data is valid.
+- `CONFIRMED -> PAID` when payment is confirmed.
+- `CANCELLED` cannot transition to `PAID`.
+- Calling `confirm()` a second time must not produce duplicate side effects.
 
-Test cần gọi **hành vi chuyển trạng thái** và kiểm tra cả trạng thái cuối lẫn tác dụng phụ. Một test chỉ đặt `status = PAID` rồi assert getter trả `PAID` không chứng minh quy tắc chuyển trạng thái được bảo vệ.
+Tests must invoke **state-transition behavior** and check both final state and side effects. A test that merely sets `status = PAID` and asserts the getter returns `PAID` does not prove transition rules are enforced.
 
-## 5. Test phải ổn định, độc lập và có thể tái hiện
+## 5. Tests Must Be Stable, Independent, and Reproducible
 
-Một test chỉ cung cấp bằng chứng hữu ích nếu kết quả của nó đủ ổn định để người khác tin và điều tra. Test thỉnh thoảng pass/thỉnh thoảng fail khi không có thay đổi có chủ đích thường được gọi là **flaky test**. Nó làm giảm niềm tin vào CI, khiến nhóm rerun theo thói quen và có thể che giấu lỗi thật.
+A test provides useful evidence only if its results are reliable enough for others to trust and investigate. A test that occasionally passes/fails without intentional changes is called a **flaky test**. It erodes trust in CI, trains teams to rerun blindly, and can mask real bugs.
 
-### Các nguồn gây không ổn định
+### Sources of Instability
 
-| Nguồn | Dấu hiệu | Cách review |
+| Source | Symptom | How to Review |
 | --- | --- | --- |
-| Thời gian hệ thống | Test chỉ fail gần nửa đêm, đầu tháng hoặc ngày hết hạn | Inject `Clock`; cố định mốc và kiểm tra biên |
-| Ngẫu nhiên | Lỗi hiếm, không biết cách tạo lại | Dùng seed ghi nhận được hoặc fake điều khiển kết quả; giữ random bảo mật trong production |
-| Thứ tự test | Chạy riêng pass, chạy suite fail | Kiểm tra trạng thái static, system property, DB/cache và cleanup |
-| Đồng thời | Chỉ fail dưới tải hoặc khi chạy song song | Kiểm tra synchronization, race, timeout và điều kiện chờ |
-| Mạng/dịch vụ ngoài | Phụ thuộc trạng thái sandbox hoặc internet | Dùng fake/stub cho unit test; test tích hợp có kiểm soát riêng |
-| Chia sẻ dữ liệu | Test khác sửa cùng bản ghi/file | Dữ liệu riêng, transaction rollback hoặc namespace độc lập |
-| Sleep và timeout tùy tiện | CI chậm fail, máy cá nhân pass | Chờ tín hiệu hoàn tất với deadline có ý nghĩa |
-| Locale/múi giờ/môi trường | Khác nhau giữa máy dev và CI | Thiết lập rõ locale, timezone, encoding và phiên bản runtime |
+| System time | Fails only near midnight, start of month, or expiration | Inject `Clock`; fix timestamps and test boundaries |
+| Randomness | Rare failures, unknown how to reproduce | Use logged seeds or fakes controlling output; keep secure random in production |
+| Test order | Passes alone, fails in suite | Check static state, system properties, DB/cache, and cleanup |
+| Concurrency | Fails only under load or parallel runs | Inspect synchronization, races, timeouts, and wait conditions |
+| Network/external services | Depends on sandbox or internet state | Use fakes/stubs in unit tests; isolated controlled integration tests |
+| Shared data | Another test edits the same record/file | Isolated data, transaction rollback, or independent namespaces |
+| Arbitrary sleeps and timeouts | Fails on slow CI, passes locally | Wait on completion signals with meaningful deadlines |
+| Locale/timezone/environment | Differs between dev machines and CI | Explicitly configure locale, timezone, encoding, and runtime version |
 
-### Ví dụ test chờ sai cách
+### Example of Waiting the Wrong Way in a Test
 
 ```java
 @Test
@@ -265,7 +265,7 @@ void exportCompletes() throws Exception {
 }
 ```
 
-Test này giả định tác vụ luôn hoàn tất trong 200 ms. Sleep không thiết lập quan hệ hoàn tất; nó chỉ trì hoãn test. Nếu API cung cấp tín hiệu hoàn thành, nên chờ kết quả đó với timeout:
+This test assumes the task always finishes within 200 ms. Sleeping establishes no happens-before completion relationship; it merely delays the test. If the API provides a completion signal, wait on that result with a timeout:
 
 ```java
 @Test
@@ -278,92 +278,92 @@ void exportCompletesWithinTestDeadline() throws Exception {
 }
 ```
 
-`startAsync()` là API minh họa. Trong dự án thật, reviewer cần xem timeout 5 giây có phù hợp với môi trường test và hợp đồng hay không. Timeout của test giúp ngăn treo vô hạn; nó không tự chứng minh SLA production.
+`startAsync()` is an illustrative API. In a real project, reviewers need to assess whether a 5-second timeout suits the test environment and contract. Test timeouts prevent infinite hangs; they do not prove production SLAs.
 
-### Test không nên phụ thuộc vào thứ tự hoặc dữ liệu còn sót
+### Tests Should Not Depend on Ordering or Leftover Data
 
-Một test nên tự chuẩn bị dữ liệu mà nó cần và dọn trạng thái mà nó sở hữu. Reviewer nên cảnh giác khi:
+A test should prepare the data it needs and clean up state it owns. Reviewers should be alert when:
 
-- Test dùng ID cố định trong DB dùng chung mà không dọn hoặc cô lập.
-- Test phụ thuộc một test khác đã tạo cache, file hoặc cấu hình.
-- Một test thay `System.setProperty`, default timezone hoặc locale mà không khôi phục.
-- Test dùng biến `static` mutable hoặc singleton làm trạng thái chung.
-- Test chạy song song nhưng ghi vào cùng một tài nguyên.
+- Tests use hardcoded IDs in a shared DB without cleanup or isolation.
+- A test relies on another test having created caches, files, or configuration.
+- A test alters `System.setProperty`, default timezone, or locale without restoring it.
+- Tests use mutable `static` variables or singletons as shared state.
+- Tests run in parallel while writing to the same resource.
 
-Nếu test cần dữ liệu lịch sử hoặc trạng thái được tạo bởi một quy trình khác, phải nói rõ đây là **test tích hợp** và cách fixture được chuẩn bị. Không nên ngụy trang sự phụ thuộc đó thành unit test độc lập.
+If a test requires historical data or state prepared by another workflow, state clearly that it is an **integration test** and how fixtures are prepared. Never disguise that dependency as an independent unit test.
 
-### Đừng mock mọi thứ
+### Do Not Mock Everything
 
-Mock giúp cô lập phụ thuộc và tạo tình huống lỗi, nhưng quá nhiều mock có thể khiến test chỉ chứng minh **các lời gọi đã được sắp xếp như người viết nghĩ**, không chứng minh hệ thống thực sự hoạt động.
+Mocks help isolate dependencies and simulate failure cases, yet too many mocks can make tests prove only **that calls occurred in the sequence the author imagined**, not that the system actually works.
 
-| Cách dùng test double | Khi hữu ích | Điều cần review |
+| Test Double Usage | When Useful | What to Review |
 | --- | --- | --- |
-| Fake repository trong unit test | Kiểm tra logic miền mà không cần DB | Fake có giữ đúng hợp đồng quan trọng của repository không? |
-| Stub HTTP client trả timeout | Kiểm tra cách ứng dụng xử lý lỗi upstream | Test này không chứng minh cấu hình timeout của HTTP client thật |
-| Mock để xác nhận gửi email một lần | Khi “không gửi trùng” là yêu cầu nghiệp vụ | Có kiểm tra điều kiện khiến email được gửi và trạng thái commit chưa? |
-| Mock mọi lớp trong cùng module | Có thể tách một thành phần phức tạp | Test dễ bị ràng buộc vào cấu trúc nội bộ, thay đổi refactor là fail |
-| Dùng DB thật trong integration test | Xác minh SQL, transaction, constraint, mapping | Dữ liệu phải cô lập, test phải quản lý vòng đời và môi trường |
+| Fake repository in unit test | Checking domain logic without DB | Does the fake uphold key repository contracts? |
+| Stub HTTP client returning timeout | Checking how app handles upstream error | Does not prove real HTTP client timeout configuration |
+| Mock verifying email sent once | When “do not duplicate send” is a business rule | Are the trigger conditions and commit state checked? |
+| Mocking every class inside one module | May indicate splitting a complex component | Tests easily couple to internal structure, failing on refactor |
+| Real DB in integration test | Verifying SQL, transactions, constraints, mapping | Data must be isolated; tests manage lifecycle and environment |
 
-Một dấu hiệu test quá phụ thuộc implementation là chỉ cần đổi từ một helper sang helper khác, giữ nguyên đầu ra và hợp đồng, hàng loạt test fail vì verify chính xác chuỗi gọi nội bộ. Reviewer nên hỏi tương tác đó có phải yêu cầu hay chỉ là chi tiết thiết kế.
+A sign of over-coupled tests is when switching from one helper to another while preserving outputs and contracts causes dozens of tests to fail because they verify exact internal call sequences. Reviewers should ask whether that interaction is a requirement or merely an implementation detail.
 
-## 6. Chọn tầng kiểm thử phù hợp với tuyên bố
+## 6. Choosing the Testing Layer Matching the Claim
 
-Không có một loại test duy nhất chứng minh mọi thứ. Một thay đổi thường cần nhiều tầng bằng chứng với phạm vi khác nhau:
+No single test type proves everything. A change often needs multiple layers of evidence with different scopes:
 
-| Tầng | Điều có thể xác minh tốt | Giới hạn thường gặp |
+| Layer | What It Verifies Well | Common Limitations |
 | --- | --- | --- |
-| **Unit test** | Quy tắc thuần, giá trị biên, nhánh lỗi, bất biến cục bộ | Không chứng minh DB, mạng, serialization hoặc cấu hình thật |
-| **Integration test** | Tương tác giữa repository, transaction, framework, adapter và DB thật | Chỉ bao phủ môi trường và đường tích hợp được dựng |
-| **Contract test** | Cấu trúc và hành vi giao tiếp giữa consumer/provider | Hợp đồng có thể thiếu một quy tắc nghiệp vụ hoặc không phản ánh mọi provider |
-| **Component/service test** | Một dịch vụ với các phụ thuộc được kiểm soát | Không bao phủ toàn hành trình qua mọi dịch vụ |
-| **End-to-end test** | Hành trình từ giao diện/API đến các hệ thống liên quan trong môi trường test | Chậm, khó chẩn đoán và không nên dùng để kiểm tra mọi tổ hợp nhỏ |
-| **Performance/load test** | Latency, throughput, tài nguyên và hành vi dưới tải đã mô tả | Không tự chứng minh logic đúng hoặc môi trường production giống hệt |
-| **Security test** | Một lớp kiểm soát hoặc tình huống tấn công cụ thể | Không chứng minh không còn lỗ hổng khác |
+| **Unit test** | Pure rules, boundaries, error branches, local invariants | Does not prove real DB, network, serialization, or configs |
+| **Integration test** | Interactions among repositories, transactions, frameworks, adapters, and real DB | Covers only the configured environment and integration path |
+| **Contract test** | Communication structure and behavior between consumer/provider | Contract may omit a business rule or not reflect every provider |
+| **Component/service test** | One service with controlled dependencies | Does not cover full journeys across all services |
+| **End-to-end test** | Journeys from UI/API across involved systems in test env | Slow, hard to diagnose, unsuitable for checking every small combination |
+| **Performance/load test** | Latency, throughput, resources, behavior under described load | Does not prove logic correctness or identical production env |
+| **Security test** | A specific control layer or attack scenario | Does not prove no other vulnerabilities exist |
 
-### Ví dụ: thêm trường tiền tệ vào lưu trữ
+### Example: Adding a Currency Field to Storage
 
-Giả sử PR bổ sung cột `currency_code` cho đơn hàng:
+Suppose a PR adds a `currency_code` column to orders:
 
-- Unit test xác minh `Money` không cộng hai tiền tệ khác nhau.
-- Integration test xác minh DB lưu/đọc đúng cả `amount` và `currency_code`, constraint và migration.
-- Contract/API test xác minh JSON trả đúng mã tiền và client có thể đọc.
-- Test dữ liệu lịch sử xác minh bản ghi cũ được chuyển đổi theo quy tắc đã thống nhất.
-- Test end-to-end có thể xác minh người dùng tạo và xem đơn với tiền tệ đúng.
+- Unit tests verify `Money` refuses to add two different currencies.
+- Integration tests verify the DB stores/reads both `amount` and `currency_code`, constraints, and migrations.
+- Contract/API tests verify JSON returns the right currency code and clients can read it.
+- Historical-data tests verify old records convert according to agreed rules.
+- End-to-end tests can verify users create and view orders with the right currency.
 
-Nếu PR chỉ thêm unit test cho `Money`, reviewer không nên kết luận migration và API tương thích. Nếu chỉ có end-to-end test thành công, reviewer vẫn có thể yêu cầu unit test cho các giá trị biên vì test rộng khó cô lập nguyên nhân.
+If the PR only adds unit tests for `Money`, the reviewer should not conclude migrations and APIs are compatible. If only end-to-end tests pass, the reviewer can still ask for unit tests on boundary values because broad tests isolate causes poorly.
 
-### Khi test phụ thuộc dịch vụ ngoài
+### When Tests Depend on External Services
 
-Một test gọi sandbox nhà cung cấp thanh toán có thể cần thiết để xác minh giao thức, nhưng không nên là bằng chứng duy nhất cho mọi lần chạy CI nếu sandbox không ổn định. Hãy phân biệt:
+A test calling a payment provider sandbox may be needed to verify protocol handling, yet should not be the sole evidence on every CI run if the sandbox is unstable. Separate:
 
-- Unit test: fake phản hồi thành công, từ chối, timeout và trạng thái không rõ.
-- Contract/integration test: kiểm tra schema, xác thực, timeout và ánh xạ status với sandbox hoặc stub server.
-- End-to-end: xác minh một số hành trình đại diện, với dữ liệu và tài khoản thử được cô lập.
+- Unit tests: fake success, decline, timeout, and unknown-state responses.
+- Contract/integration tests: check schemas, auth, timeouts, and status mappings against sandbox or stub server.
+- End-to-end: verify representative journeys with isolated test data and accounts.
 
-Với thao tác có tác dụng phụ, phải có idempotency key hoặc môi trường an toàn để test không tạo giao dịch thật. Timeout không chứng minh nhà cung cấp chưa xử lý request; test cần kiểm tra cách hệ thống tra cứu và đối soát trạng thái.
+For operations with side effects, use idempotency keys or safe environments so tests do not trigger real transactions. Timeouts do not prove the provider never processed the request; tests must check how the system queries and reconciles state.
 
-## 7. Đọc coverage đúng giới hạn
+## 7. Reading Coverage Within Its True Limits
 
-**Code coverage** cho biết phần mã nào đã được thực thi bởi tập test trong một lần đo và theo cách công cụ định nghĩa. Nó hữu ích để tìm vùng chưa có test, nhưng **không đo trực tiếp chất lượng assertion**.
+**Code coverage** reports which parts of code executed during a given measurement run according to the tool's definition. It helps locate untested code, yet **does not directly measure assertion quality**.
 
-Một dòng code có thể được thực thi mà test không hề kiểm tra kết quả. Một nhánh có thể chạy nhưng assertion quá yếu. Một test có thể đạt 100% line coverage mà vẫn bỏ qua trạng thái dữ liệu sai hoặc side effect trùng.
+A line of code can execute without any test checking its output. A branch can run while assertions are too weak. A test suite can reach 100% line coverage and still miss corrupt data states or duplicate side effects.
 
-### Các loại coverage thường gặp
+### Common Coverage Metrics
 
-| Chỉ số | Câu hỏi trả lời | Không tự chứng minh |
+| Metric | Question Answered | Does Not Prove on Its Own |
 | --- | --- | --- |
-| Line coverage | Dòng nào được thực thi? | Dòng đó được kiểm tra đúng hay chưa |
-| Statement coverage | Câu lệnh nào được thực thi? | Mọi nhánh và điều kiện đã được kiểm chứng |
-| Branch coverage | Các nhánh quyết định đã được đi qua chưa? | Mọi tổ hợp điều kiện hoặc mọi giá trị miền |
-| Condition coverage | Các điều kiện con đã nhận true/false chưa? | Mọi tổ hợp điều kiện hoặc quan hệ giữa điều kiện |
-| Method coverage | Phương thức nào đã được gọi? | Phương thức được kiểm tra đầy đủ |
-| Path coverage | Những đường thực thi nào đã đi qua? | Thường khó đạt đầy đủ với số đường tăng rất lớn hoặc vòng lặp |
+| Line coverage | Which lines executed? | Whether those lines were checked accurately |
+| Statement coverage | Which statements executed? | All branches and conditions were verified |
+| Branch coverage | Were decision branches traversed? | All condition combinations or all domain values |
+| Condition coverage | Did sub-conditions evaluate true/false? | All combinations or relationships between conditions |
+| Method coverage | Which methods were called? | The method was thoroughly tested |
+| Path coverage | Which execution paths were traversed? | Often impractical to cover fully with exponential paths or loops |
 
-Không nên đặt một ngưỡng coverage chung rồi xem nó là mục tiêu chất lượng duy nhất. Ngưỡng có thể hữu ích như **quality gate tối thiểu**, nhưng phải kết hợp review nội dung test, rủi ro nghiệp vụ và các trường hợp chưa được kiểm tra.
+Do not set a blanket coverage threshold and treat it as the sole quality goal. Thresholds can serve as a **minimum quality gate**, but must combine with reviewing test content, business risk, and unchecked scenarios.
 
-### Coverage tăng nhưng bằng chứng có thể không mạnh hơn
+### Coverage Can Rise Without Making Evidence Stronger
 
-Ví dụ thêm test:
+Consider adding this test:
 
 ```java
 @Test
@@ -372,32 +372,32 @@ void callsDiscountMethod() {
 }
 ```
 
-Test gọi phương thức và có thể làm coverage tăng, nhưng không assert kết quả. Nếu logic sai, test vẫn pass. Một test có assertion độc lập và xác minh các trường hợp biên có giá trị hơn cho tuyên bố về tính đúng đắn.
+The test calls the method and can raise coverage, yet asserts nothing about the result. If the logic is wrong, the test still passes. A test with independent assertions verifying boundary cases provides far stronger backing for correctness claims.
 
-Khi review báo cáo coverage, hỏi:
+When reviewing a coverage report, ask:
 
-- Báo cáo thuộc **đúng commit** đang review không?
-- Tệp generated code, DTO, adapter hoặc test fixture có làm lệch mẫu số không?
-- Coverage có được thu từ test đã thực sự chạy hay chỉ từ một tác vụ cũ/cache?
-- Những nhánh rủi ro cao đã được kiểm tra chưa?
-- Test có assertion đủ mạnh và expected có nguồn rõ không?
-- Có dòng/nhánh bị loại trừ khỏi báo cáo mà không có lý do không?
+- Does the report belong to the **exact commit** under review?
+- Do generated code, DTOs, adapters, or test fixtures skew the denominator?
+- Was coverage gathered from tests that actually ran, or from a stale/cached task?
+- Have high-risk branches been tested?
+- Do tests have strong enough assertions and clear expected sources?
+- Were lines/branches excluded from the report without justification?
 
-## 8. Mutation testing: test có phát hiện thay đổi sai không?
+## 8. Mutation Testing: Do Tests Catch Wrong Changes?
 
-**Mutation testing** đánh giá sức mạnh phát hiện lỗi của test bằng cách tạo những biến thể nhỏ, có chủ đích, trong mã sản phẩm (*mutants*). Ví dụ:
+**Mutation testing** evaluates a test suite's fault-detection power by introducing small, deliberate variants into production code (*mutants*). For example:
 
-- Đổi `>=` thành `>`.
-- Đổi `&&` thành `||`.
-- Đảo một điều kiện boolean.
-- Thay một giá trị trả về bằng hằng số.
-- Bỏ một lời gọi hoặc thay đổi phép toán.
+- Changing `>=` to `>`.
+- Changing `&&` to `||`.
+- Inverting a boolean condition.
+- Replacing a return value with a constant.
+- Removing a call or changing an arithmetic operator.
 
-Nếu một mutant làm thay đổi hành vi nhưng toàn bộ test vẫn pass, có thể test chưa kiểm tra điều mà thay đổi đó ảnh hưởng.
+If a mutant changes behavior yet all tests still pass, tests may not be checking what that change affects.
 
-### Ví dụ với quy tắc chiết khấu
+### Example with the Discount Rule
 
-Code ban đầu:
+Original code:
 
 ```java
 if (subtotal.compareTo(THRESHOLD) >= 0) {
@@ -415,201 +415,201 @@ if (subtotal.compareTo(THRESHOLD) > 0) {
 return subtotal;
 ```
 
-Nếu test chỉ có 600.000 đồng và 400.000 đồng, cả hai phiên bản đều có thể pass. Test ở đúng 500.000 đồng sẽ làm mutant bị phát hiện (*killed*). Đây là bằng chứng cụ thể rằng test bảo vệ dấu bằng tại biên.
+If tests only cover 600,000 VND and 400,000 VND, both versions can pass. A test at exactly 500,000 VND causes the mutant to be detected (*killed*). That is concrete evidence that the test guards equality at the boundary.
 
-### Diễn giải mutation score
+### Interpreting Mutation Scores
 
-Một công cụ có thể báo:
+A tool may report:
 
-- **Killed:** test thất bại khi chạy mutant; test phát hiện thay đổi đó.
-- **Survived:** test vẫn pass; có thể thiếu assertion hoặc mutant không ảnh hưởng đến đường được test.
-- **No coverage:** mã bị biến đổi không được test thực thi.
-- **Timeout/error:** mutant không thể được phân loại bình thường; cần xem riêng.
-- **Equivalent mutant:** biến thể không làm thay đổi hành vi có thể quan sát trong phạm vi liên quan; không nên tính nó như một lỗi test còn sống mà không phân tích.
+- **Killed:** tests failed when running the mutant; tests detected that change.
+- **Survived:** tests still passed; assertions may be missing or the mutant did not affect tested paths.
+- **No coverage:** the mutated code was never executed by tests.
+- **Timeout/error:** mutant could not be classified normally; inspect separately.
+- **Equivalent mutant:** variant that does not alter observable behavior in the relevant scope; should not be counted as a surviving test gap without analysis.
 
-Mutation score thường được tính trên nhóm mutant có thể phân loại, nhưng cách loại trừ mutant tương đương và lỗi công cụ khác nhau giữa nền tảng. **Không so sánh phần trăm giữa hai công cụ hoặc hai cấu hình khác nhau mà không hiểu cách tính.**
+Mutation score is usually computed over classifiable mutants, though handling of equivalent mutants and tool errors differs across platforms. **Do not compare percentages between two tools or configurations without understanding how they calculate them.**
 
-Mutation testing có chi phí chạy và review. Không nhất thiết áp dụng toàn bộ repository trong mọi PR; có thể chọn module/rule quan trọng hoặc chạy định kỳ. Nó bổ sung bằng chứng về chất lượng test, không thay thế đặc tả, review hoặc kiểm thử tích hợp.
+Mutation testing carries execution and review cost. It need not run across the whole repository on every PR; it can target critical modules/rules or run periodically. It adds evidence on test quality and does not replace specifications, reviews, or integration testing.
 
-## 9. Những thay đổi trong test cần reviewer chú ý đặc biệt
+## 9. Test Changes That Reviewers Must Watch Especially Closely
 
-Một PR có thể thêm test nhưng đồng thời **làm yếu hoặc loại bỏ** bằng chứng cũ. Hãy xem toàn bộ diff của test, không chỉ những file mới.
+A PR can add tests while simultaneously **weakening or removing** old evidence. Inspect the entire test diff, not just new files.
 
-### 9.1. Assertion bị xóa hoặc nới lỏng
+### 9.1. Assertions Deleted or Relaxed
 
-Các dấu hiệu đáng hỏi:
+Warning signs worth questioning:
 
-- `assertEquals(expected, actual)` bị thay bằng `assertNotNull(actual)`.
-- Test kiểm tra đúng status cụ thể chuyển thành kiểm tra “không phải lỗi”.
-- Kiểm tra số lần gọi side effect bị xóa dù yêu cầu “chỉ gửi một lần” vẫn còn.
-- Test cho trạng thái lỗi bị đổi thành `assertDoesNotThrow` mà không có lý do hợp đồng.
-- Snapshot expected được cập nhật tự động mà không review khác biệt nghiệp vụ.
+- `assertEquals(expected, actual)` replaced with `assertNotNull(actual)`.
+- Tests checking exact status codes loosened to “not an error.”
+- Checks on side-effect call counts deleted even though “send only once” still holds.
+- Error-state tests changed to `assertDoesNotThrow` without a contract rationale.
+- Expected snapshots auto-updated without reviewing business differences.
 
-Không phải mọi thay đổi assertion đều sai. Có thể expected cũ đã lỗi thời hoặc một hợp đồng được làm rõ. Reviewer cần yêu cầu **lý do và nguồn của expected mới**, đồng thời kiểm tra test có còn phát hiện lỗi quan trọng hay không.
+Not every assertion change is wrong. Old expectations may be outdated or a contract may have been clarified. Reviewers should ask for the **reason and source of the new expectation**, while verifying tests still catch important defects.
 
-### 9.2. Test bị xóa, skip hoặc disable
+### 9.2. Tests Deleted, Skipped, or Disabled
 
-Khi PR xóa hoặc bỏ qua test, cần hỏi:
+When a PR deletes or skips a test, ask:
 
-1. Hành vi mà test cũ bảo vệ còn tồn tại không?
-2. Có test khác thay thế cùng bằng chứng không?
-3. Test cũ sai vì hợp đồng thay đổi, vì flaky hay vì môi trường?
-4. Nếu tạm skip, ai sở hữu việc sửa, có issue/mốc xem lại không?
-5. Pipeline có hiển thị rõ test đã skip không?
+1. Does the behavior guarded by the old test still exist?
+2. Does another test replace the same evidence?
+3. Did the old test fail due to a contract change, flakiness, or environment?
+4. If temporarily skipped, who owns fixing it, and is there a tracking issue/target date?
+5. Does the pipeline clearly display skipped tests?
 
-Một test flaky có thể được quarantine tạm để khôi phục độ tin cậy của pipeline, nhưng **quarantine không giải quyết nguyên nhân**. Cần lưu bằng chứng lần fail, lý do, phạm vi rủi ro, chủ sở hữu và cách đưa test trở lại.
+A flaky test can be temporarily quarantined to restore pipeline reliability, yet **quarantine does not solve the root cause**. Save failure evidence, rationale, risk scope, owner, and reinstatement criteria.
 
-### 9.3. Mock/stub thay đổi theo hướng khiến test luôn pass
+### 9.3. Mocks/Stubs Altered to Always Pass
 
-Ví dụ trước đây fake repository có thể trả lỗi khi không tìm thấy bản ghi, nhưng PR đổi fake thành luôn trả một đối tượng hợp lệ. Các ca test lỗi có thể biến mất mà production chưa được bảo vệ. Reviewer nên xem:
+For example, previously a fake repository threw an error when a record was missing, and the PR alters the fake to always return a valid object. Error-path tests might vanish while production remains unprotected. Reviewers should check:
 
-- Setup mới có phản ánh hợp đồng thật không?
-- Mock có trả đúng giá trị mà test đang cần hay vô tình che một nhánh?
-- Có kiểm tra số lần gọi quan trọng hoặc dữ liệu gửi đi không?
-- Có test tích hợp để xác minh mapping thật không?
+- Does the new setup reflect the real contract?
+- Does the mock return the value the test needs or accidentally mask a branch?
+- Are critical call counts or sent payloads verified?
+- Are there integration tests verifying real mappings?
 
-Không nên xác nhận một test tốt chỉ vì dùng nhiều mock hoặc có nhiều dòng `verify`. Số lượng tương tác được kiểm tra không tương đương chất lượng bằng chứng.
+Do not judge a test good merely because it uses many mocks or many `verify` lines. The number of verified interactions does not equal evidence quality.
 
-### 9.4. Test chỉ kiểm tra chi tiết triển khai
+### 9.4. Tests Checking Only Implementation Details
 
-Một test có thể fail khi đổi tên helper, thay cấu trúc collection hoặc trích xuất phương thức, dù hành vi công khai không đổi. Đó là dấu hiệu test bị gắn với implementation quá chặt.
+A test that fails when renaming a helper, swapping a collection structure, or extracting a method—even when public behavior is unchanged—is a sign of over-coupling to implementation.
 
-Ví dụ, nếu yêu cầu là “mỗi request hợp lệ chỉ phát một sự kiện xác nhận”, verify số lần phát sự kiện là hợp lý vì đây là side effect có ý nghĩa. Nhưng verify thứ tự gọi ba private helper trong một service thường không phải hợp đồng. Review cần phân biệt **tương tác nghiệp vụ quan trọng** với **cấu trúc nội bộ dễ thay đổi**.
+For example, if the requirement is “each valid request emits one confirmation event,” verifying the event emission count is reasonable because it is a meaningful side effect. Yet verifying the exact invocation order of three private helpers inside a service is usually not part of the contract. Reviews must separate **important business interactions** from **changeable internal structure**.
 
-### 9.5. Test mới không được CI thực thi
+### 9.5. New Tests Not Executed by CI
 
-Một file test có thể tồn tại nhưng không chạy vì:
+A test file can exist yet never run because:
 
-- Tên/lớp không khớp quy ước discovery của test runner.
-- Nằm ngoài source set hoặc module được cấu hình.
-- Bị annotation/condition skip.
-- Test task không chạy trong pipeline PR.
-- Profile CI loại bỏ test hoặc chạy một tập chọn lọc khác.
+- File/class naming does not match the test runner's discovery conventions.
+- It sits outside configured source sets or modules.
+- An annotation/condition skips it.
+- The test task does not run in the PR pipeline.
+- CI profiles exclude the test or run a different selective suite.
 
-Reviewer nên xem report của đúng commit, số test đã chạy, skipped/disabled và task thực thi. **Sự tồn tại của test trong diff không phải bằng chứng test đã chạy.**
+Reviewers should inspect the report for the exact commit, counts of executed/skipped/disabled tests, and tasks run. **The presence of a test in the diff is not proof that the test ran.**
 
-## 10. Đọc bằng chứng từ CI và môi trường
+## 10. Reading CI and Environment Evidence
 
-Khi pipeline báo xanh, hãy xác định **bước nào đã chạy, trên commit nào, trong điều kiện nào**. Một báo cáo đáng tin thường có:
+When the pipeline reports green, verify **which steps ran, on which commit, and under what conditions**. A reliable report typically includes:
 
-- Commit SHA hoặc revision chính xác của PR.
-- Phiên bản JDK, build tool, dependency lock/version và cấu hình liên quan.
-- Tên task đã chạy (compile, unit test, integration test, static analysis...).
-- Số lượng test pass/fail/skipped/aborted và report tương ứng.
-- Trạng thái analyzer và phạm vi source được phân tích.
-- Thông tin môi trường dịch vụ phụ thuộc hoặc container test khi cần.
-- Artifact, log hoặc trace đủ để tái hiện lỗi mà không lộ dữ liệu nhạy cảm.
+- Exact commit SHA or revision of the PR.
+- JDK version, build tool, dependency lock/versions, and relevant configurations.
+- Executed task names (compile, unit test, integration test, static analysis...).
+- Counts of passed/failed/skipped/aborted tests and corresponding reports.
+- Analyzer status and scope of source analyzed.
+- Environment info for dependent services or test containers when relevant.
+- Artifacts, logs, or traces sufficient to reproduce failures without leaking sensitive data.
 
-### Phân biệt trạng thái pipeline
+### Distinguishing Pipeline Statuses
 
-| Trạng thái | Bằng chứng thực sự có |
+| Status | Actual Evidence Available |
 | --- | --- |
-| **Passed** | Bước đã chạy và các điều kiện của bước đạt trong phạm vi cấu hình |
-| **Failed** | Bước đã chạy nhưng có assertion, lỗi build hoặc quality gate không đạt |
-| **Skipped** | Bước không được thực thi theo điều kiện cấu hình |
-| **Blocked/Error** | Không thể hoàn tất kiểm tra do môi trường, dependency, quyền hoặc lỗi công cụ |
-| **Inconclusive** | Có kết quả nhưng thiếu phần quan trọng để kết luận, ví dụ report bị cắt hoặc test không chạy đủ |
+| **Passed** | Step ran and its criteria passed within configured scope |
+| **Failed** | Step ran and assertions, build errors, or quality gates failed |
+| **Skipped** | Step was not executed per configuration conditions |
+| **Blocked/Error** | Could not complete checks due to environment, dependencies, permissions, or tool failure |
+| **Inconclusive** | Results exist yet lack critical parts to conclude, e.g., truncated report or incomplete test run |
 
-Nếu integration test bị skip do sandbox không sẵn sàng, không nên nói “tất cả test đều pass”. Cách báo chính xác là “unit test pass; integration test bị skip do sandbox; hợp đồng tích hợp chưa được xác minh trong lần chạy này”.
+If integration tests were skipped because the sandbox was unavailable, do not say “all tests passed.” An accurate report is “unit tests passed; integration tests skipped due to sandbox; integration contracts not verified in this run.”
 
-### Test chạy lại và test ổn định là hai bằng chứng khác nhau
+### Re-Run Passes and Stable Tests Are Different Evidence
 
-Một lần rerun pass sau khi fail có thể cho thấy lỗi không ổn định hoặc môi trường đã hồi phục. Nó **không xóa** bằng chứng của lần fail trước. Với flaky test, nên lưu:
+Passing on a rerun after failing may indicate flakiness or environmental recovery. It **does not erase** the evidence of the initial failure. For flaky tests, record:
 
-- Lần chạy đầu và lần rerun, cùng commit.
-- Tần suất fail quan sát được và số lần thử.
-- Môi trường, mức tải, thứ tự chạy và các phụ thuộc.
-- Điều kiện tái hiện hoặc bằng chứng chưa thể tái hiện.
-- Kế hoạch xử lý và chủ sở hữu nếu test được quarantine.
+- Initial run and rerun, with commit.
+- Observed failure rate and attempt count.
+- Environment, load level, execution order, and dependencies.
+- Reproduction conditions or evidence of inability to reproduce.
+- Remediation plan and owner if the test is quarantined.
 
-Không kết luận “đã sửa flaky” chỉ vì chạy lại vài lần xanh. Bản sửa cần giải thích nguyên nhân biến động và có phép thử phù hợp.
+Do not conclude “flaky test fixed” merely because a few reruns turned green. A fix must explain the source of variability and include an appropriate check.
 
-## 11. Quy trình review test có trọng tâm
+## 11. Focused Test Review Process
 
-Một quy trình review thực tế có thể đi theo các bước:
+A practical review workflow can follow these steps:
 
-**Bước 1 — Đọc mục tiêu PR và hợp đồng liên quan.** Tóm tắt hành vi trước/sau và tiêu chí chấp nhận. Nếu yêu cầu mơ hồ, hỏi tác giả hoặc người sở hữu nghiệp vụ trước khi đánh giá expected.
+**Step 1 — Read PR goal and relevant contracts.** Summarize before/after behavior and acceptance criteria. If requirements are vague, ask the author or business owner before judging expected values.
 
-**Bước 2 — Xác định rủi ro của diff.** Tìm thay đổi điều kiện, kiểu dữ liệu, trạng thái, transaction, concurrency, side effect, API và dependency.
+**Step 2 — Identify diff risks.** Look for changes to conditions, data types, state, transactions, concurrency, side effects, APIs, and dependencies.
 
-**Bước 3 — Liệt kê các tình huống cần bằng chứng.** Thành công, lỗi, biên, dữ liệu rỗng/thiếu, trạng thái lặp, cạnh tranh và timeout tùy phạm vi.
+**Step 3 — List scenarios needing evidence.** Success, error, boundaries, empty/missing data, repeated states, contention, and timeouts depending on scope.
 
-**Bước 4 — Đọc test mới và test bị sửa/xóa.** Kiểm tra Arrange/Act/Assert, tên test, expected, assertion, fake/mock, cleanup và mức gắn với implementation.
+**Step 4 — Read new and modified/deleted tests.** Check Arrange/Act/Assert, test names, expected values, assertions, fakes/mocks, cleanup, and coupling to implementation.
 
-**Bước 5 — Đối chiếu tầng kiểm thử.** Unit, integration, contract, end-to-end hoặc performance test có phù hợp tuyên bố không? Có cần bằng chứng ở ranh giới khác không?
+**Step 5 — Check test layers.** Do unit, integration, contract, end-to-end, or performance tests match the claims? Is evidence needed at another boundary?
 
-**Bước 6 — Đọc report thực thi.** Đúng commit? Task bắt buộc đã chạy? Có skipped, flaky, lỗi setup hoặc analyzer không hoàn tất không?
+**Step 6 — Inspect execution reports.** Right commit? Required tasks ran? Any skipped, flaky, setup errors, or incomplete analyzers?
 
-**Bước 7 — Đánh giá coverage và chất lượng assertion.** Coverage có chỉ ra khoảng trống? Với logic quan trọng, mutation test có thể giúp phát hiện test yếu không?
+**Step 7 — Assess coverage and assertion strength.** Does coverage expose gaps? For critical logic, could mutation testing catch weak tests?
 
-**Bước 8 — Viết nhận xét cụ thể.** Chỉ rõ hành vi/rủi ro, bằng chứng đang thiếu và test hoặc thay đổi nào sẽ giải quyết.
+**Step 8 — Write concrete comments.** Specify behavior/risk, missing evidence, and which test or change resolves it.
 
-**Bước 9 — Đánh giá lại sau sửa.** Xác minh test mới thực sự bắt được lỗi mục tiêu và test đối chứng vẫn pass.
+**Step 9 — Re-evaluate after fixes.** Verify new tests actually catch the target bug and control tests still pass.
 
 ```mermaid
 flowchart TD
-    A["Đọc mục tiêu và hợp đồng"] --> B["Xem diff sản phẩm"]
-    B --> C["Lập ma trận hành vi/rủi ro"]
-    C --> D["Đánh giá test, expected và assertion"]
-    D --> E["Kiểm tra tầng test và CI report"]
-    E --> F{"Bằng chứng đủ cho rủi ro?"}
-    F -->|Chưa| G["Ghi nhận xét cụ thể / yêu cầu bổ sung"]
+    A["Read goal and contract"] --> B["Inspect production diff"]
+    B --> C["Build behavior/risk matrix"]
+    C --> D["Evaluate tests, expected values, and assertions"]
+    D --> E["Check test layers and CI reports"]
+    E --> F{"Evidence sufficient for risk?"}
+    F -->|Not yet| G["Leave specific comments / request additions"]
     G --> D
-    F -->|Đủ| H["Review giới hạn và chấp nhận"]
+    F -->|Sufficient| H["Review limitations and approve"]
 ```
 
-Không phải PR nào cũng cần coverage report, mutation test hoặc end-to-end test mới. Mức bằng chứng phải **tương xứng với hậu quả và phạm vi thay đổi**. Một đổi tên biến cục bộ không cần bộ test lớn; thay đổi cách ghi nhận thanh toán, phân quyền hoặc cập nhật tồn kho cần bằng chứng chặt hơn.
+Not every PR needs a coverage report, mutation run, or new end-to-end tests. Evidence depth must be **proportional to consequences and change scope**. Renaming a local variable needs no large suite; changing payment recording, authorization, or inventory updates requires stronger proof.
 
-## 12. Viết nhận xét review có thể hành động
+## 12. Writing Actionable Review Comments
 
-Một nhận xét hữu ích có ba phần:
+A useful comment has three parts:
 
-1. **Điều đang quan sát:** test hoặc diff hiện thiếu/khẳng định điều gì?
-2. **Rủi ro:** hành vi sai nào có thể lọt qua?
-3. **Yêu cầu cụ thể:** nên thêm phép kiểm tra, xác nhận hợp đồng hoặc bằng chứng nào?
+1. **What is observed:** what is missing or asserted in the test or diff?
+2. **Risk:** what incorrect behavior could slip through?
+3. **Specific request:** what check, contract confirmation, or evidence should be added?
 
-### Ví dụ nhận xét
+### Comment Examples
 
-**Chưa đủ cụ thể:**
+**Not specific enough:**
 
-> “Thiếu test edge case.”
+> “Missing edge-case tests.”
 
-**Cụ thể hơn:**
+**More specific:**
 
-> “Điều kiện mới dùng `>=` nên kết quả khác ở đúng 500.000 đồng. Test hiện chỉ kiểm tra 400.000 và 600.000, vì vậy cả `>` và `>=` đều có thể pass. Vui lòng thêm ca đúng ngưỡng với expected theo chính sách đã xác nhận.”
+> “The new condition uses `>=`, so behavior differs at exactly 500,000 VND. Tests currently only check 400,000 and 600,000, so both `>` and `>=` pass. Please add a test right at the threshold with the expected value per confirmed policy.”
 
-**Chưa đủ căn cứ:**
+**Insufficiently grounded:**
 
-> “Coverage thấp, cần tăng lên 90%.”
+> “Coverage is low, raise it to 90%.”
 
-**Cụ thể hơn:**
+**More specific:**
 
-> “Nhánh xử lý timeout của `PaymentGateway` chưa có test. Nếu request đã được nhà cung cấp xử lý nhưng response thất lạc, retry có thể thu tiền hai lần. Vui lòng bổ sung test cho trạng thái không xác định và chứng minh luồng tra cứu dùng cùng idempotency key.”
+> “The timeout branch of `PaymentGateway` has no test. If the provider processed the request but the response was lost, retries could double-charge. Please add a test for the unknown state and verify the lookup flow reuses the same idempotency key.”
 
-**Quá gắn với implementation:**
+**Over-coupled to implementation:**
 
-> “Hãy mock đúng ba helper theo thứ tự này.”
+> “Mock these exact three helpers in this order.”
 
-**Tập trung vào hợp đồng:**
+**Focused on the contract:**
 
-> “Test cần chứng minh thao tác xác nhận chỉ phát một sự kiện sau khi giao dịch được commit. Có thể kiểm tra side effect ở ranh giới này; cách tổ chức helper nội bộ có thể thay đổi.”
+> “The test needs to prove confirmation emits only one event after the transaction commits. We can assert the side effect at that boundary; how internal helpers are organized can stay flexible.”
 
-### Phân biệt mức độ nhận xét
+### Distinguishing Comment Severity
 
-- **Blocking:** thiếu bằng chứng cho một rủi ro có hậu quả lớn hoặc test cho thấy hành vi vi phạm hợp đồng.
-- **Non-blocking/suggestion:** có thể cải thiện tính rõ ràng, độ bền của test hoặc giảm chi phí bảo trì nhưng không chặn tiêu chí hiện tại.
-- **Question:** cần làm rõ hợp đồng hoặc nguồn expected trước khi kết luận.
-- **Nit:** nhận xét nhỏ về phong cách/diễn đạt, không nên trình bày như lỗi chức năng.
+- **Blocking:** missing evidence for a high-consequence risk, or tests showing contract-violating behavior.
+- **Non-blocking/suggestion:** improves clarity, test durability, or lowers maintenance cost without blocking current criteria.
+- **Question:** need contract clarification or expected-value source before concluding.
+- **Nit:** minor style/phrasing note that should not be presented as a functional defect.
 
-Không nên dùng nhãn blocking cho mọi sở thích test. Một nhận xét nghiêm trọng cần nêu rõ **hậu quả và bằng chứng**, để tác giả biết vì sao phải xử lý trước khi merge.
+Do not slap blocking labels on every test preference. A serious comment must state **consequences and evidence**, so the author understands why it must be resolved before merge.
 
-## 13. Dữ liệu test, fixture và tính dễ hiểu
+## 13. Test Data, Fixtures, and Understandability
 
-Một test có thể có assertion đúng nhưng dữ liệu dựng quá phức tạp, khiến người đọc không hiểu điều kiện nào quan trọng. Reviewer cần xem liệu fixture có làm nổi bật **điều kiện đang được kiểm tra** hay che nó trong nhiều lớp cấu hình.
+A test can have right assertions yet set up overly complex data, hiding which condition actually matters. Reviewers should check whether fixtures highlight **the condition under test** or bury it under layers of configuration.
 
-### Dữ liệu nên nhỏ nhưng đủ ý nghĩa
+### Data Should Be Small Yet Meaningful
 
-Với một test tính giá, dữ liệu sau dễ đọc:
+For a pricing test, the following data is easy to read:
 
 ```java
 BigDecimal subtotal = new BigDecimal("500000");
@@ -617,24 +617,24 @@ String tier = "VIP";
 BigDecimal expected = new BigDecimal("450000");
 ```
 
-So với việc dựng 30 sản phẩm, 5 khách hàng, nhiều trạng thái đơn và mock hàng loạt khi test chỉ cần xác minh một ngưỡng, ví dụ nhỏ giúp người review nhanh chóng thấy **điều kiện và kết quả**.
+Compared to building 30 products, 5 customers, multiple order states, and stacks of mocks when the test only verifies one threshold, a small example helps reviewers quickly grasp **condition and outcome**.
 
-Nhưng không nên thu nhỏ đến mức bỏ mất yếu tố làm lỗi xuất hiện. Nếu lỗi do hai request cùng đặt sản phẩm cuối cùng, fixture phải tạo được **hai thao tác cạnh tranh thực sự**; chuyển test thành một lời gọi tuần tự không còn kiểm tra cùng rủi ro.
+However, do not shrink data so far that you drop the factor triggering the bug. If the bug comes from two requests booking the last item simultaneously, the fixture must create **two truly concurrent operations**; collapsing the test into one sequential call no longer tests the same risk.
 
-### Builder và fixture dùng chung
+### Builders and Shared Fixtures
 
-Builder có thể giúp tạo đối tượng phức tạp, nhưng default của builder phải hợp lý và nhìn thấy được. Reviewer nên hỏi:
+Builders help construct complex objects, yet builder defaults must be reasonable and visible. Reviewers should ask:
 
-- Giá trị mặc định có khiến test vô tình dùng trạng thái khác dự định không?
-- Có trường nào quan trọng được set ngầm trong helper không?
-- Một thay đổi default có làm nhiều test đổi nghĩa mà diff không thể hiện rõ không?
-- Fixture có dùng chung mutable state giữa các test không?
+- Could defaults cause a test to use an unintended state accidentally?
+- Are critical fields set implicitly inside a helper?
+- Could changing a default alter the meaning of many tests without showing up clearly in diffs?
+- Do fixtures share mutable state across tests?
 
-Một helper tên `validOrder()` có thể hữu ích nếu nó thực sự tạo đơn hợp lệ theo hợp đồng. Nhưng nếu test cần kiểm tra một trường cụ thể, hãy thể hiện trường đó rõ ràng trong test thay vì buộc người đọc mở nhiều helper để tìm.
+A helper named `validOrder()` can be helpful if it genuinely creates a valid contract-compliant order. Yet if a test checks a specific field, display that field explicitly in the test instead of forcing readers to open multiple helpers to find it.
 
-### Test parameterized khi nhiều trường hợp cùng quy tắc
+### Parameterized Tests When Multiple Cases Share One Rule
 
-Với các giá trị biên của ngưỡng, parameterized test có thể tránh lặp và làm bảng dữ liệu rõ:
+For threshold boundaries, parameterized tests avoid repetition and clarify data tables:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -665,94 +665,94 @@ class DiscountPolicyParameterizedTest {
 }
 ```
 
-Parameterized test giúp thể hiện tập trường hợp cùng một hành vi. Không nên gom những tình huống có **lý do khác nhau** vào một test duy nhất đến mức tên test và báo cáo lỗi không còn chỉ ra được vấn đề.
+Parameterized tests express a set of cases sharing one behavior. Do not lump situations with **different reasons** into a single test until the test name and failure report no longer pinpoint the problem.
 
-### Property-based testing khi không thể liệt kê hết đầu vào
+### Property-Based Testing When Inputs Cannot Be Exhaustively Listed
 
-Với một hàm có miền đầu vào rộng, có thể kiểm tra các **tính chất** thay vì chỉ vài ví dụ:
+For functions with wide input domains, **properties** can be tested instead of only a few examples:
 
-- Tổng tiền trước giảm không âm thì kết quả sau giảm theo tỷ lệ trong [0, 1] không vượt quá tổng ban đầu, nếu chính sách không có phụ phí.
-- Cộng số lượng hợp lệ không được âm thầm tràn số.
-- Chuẩn hóa một giá trị hợp lệ hai lần phải cho cùng giá trị.
-- Một thao tác idempotent khi lặp cùng định danh không tạo thêm hiệu ứng nghiệp vụ.
+- With a non-negative pre-discount total and a discount rate in [0, 1], the post-discount result never exceeds the original total if the policy has no surcharges.
+- Summing valid quantities must never silently overflow.
+- Normalizing a valid value twice must yield the same value.
+- Repeating an idempotent operation with the same identifier produces no additional business effects.
 
-Framework property-based có thể sinh nhiều đầu vào và thu nhỏ trường hợp thất bại. Khi review, cần xem **property có đúng theo miền** không, seed có thể tái hiện không, và dữ liệu thu nhỏ có còn giữ điều kiện gây lỗi không. Sinh hàng nghìn đầu vào với một property sai chỉ làm kiểm thử sai chạy nhanh hơn.
+Property-based frameworks can generate many inputs and shrink failing cases. During review, inspect **whether properties match the domain**, whether seeds are reproducible, and whether shrunk data still preserves the failure condition. Generating thousands of inputs against a wrong property only runs the wrong check faster.
 
-## 14. Đánh giá gói bằng chứng trước khi chấp nhận PR
+## 14. Evaluating the Evidence Package Before Accepting a PR
 
-Một bản review tốt kết thúc bằng kết luận **đúng mức**. Có thể dùng bảng sau để ghi nhận:
+A good review concludes at the **right level of confidence**. The table below can help summarize:
 
-| Câu hỏi | Bằng chứng nên có | Kết luận nếu thiếu |
+| Question | Evidence Needed | Conclusion If Missing |
 | --- | --- | --- |
-| Hành vi thay đổi đã được hiểu? | Mục tiêu PR, hợp đồng, ví dụ đầu vào/đầu ra | Cần làm rõ yêu cầu trước khi đánh giá expected |
-| Test có kiểm tra điều quan trọng? | Assertion độc lập, ca biên/lỗi, trạng thái | Test có thể pass nhưng bỏ lọt lỗi |
-| Test có ổn định và tự chủ? | Setup rõ, cleanup, thời gian/random kiểm soát | Kết quả CI khó tái hiện |
-| Tầng test phù hợp? | Unit/integration/contract/e2e theo ranh giới | Chưa có bằng chứng cho tích hợp hoặc vận hành liên quan |
-| Bằng chứng đã chạy đúng commit? | CI run, SHA, task, số test và report | Chưa xác minh bản thay đổi đang review |
-| Coverage được diễn giải đúng? | Phạm vi, loại coverage, nhánh rủi ro | Không dùng phần trăm làm kết luận chất lượng |
-| Có kiểm tra sức mạnh test khi cần? | Mutation result hoặc phân tích assertion cho logic quan trọng | Chưa biết test có bắt được thay đổi sai tinh vi |
-| Rủi ro còn lại đã rõ? | Test skip, môi trường thiếu, giả định và kế hoạch theo dõi | Kết luận cần giới hạn hoặc yêu cầu thêm bằng chứng |
+| Is the changed behavior understood? | PR goal, contract, input/output examples | Clarify requirements before judging expected values |
+| Do tests check what matters? | Independent assertions, boundaries/errors, state | Tests may pass while letting bugs slip through |
+| Are tests stable and self-contained? | Clear setup, cleanup, controlled time/randomness | CI results hard to reproduce |
+| Are test layers appropriate? | Unit/integration/contract/e2e matching boundaries | No evidence for related integration or operations |
+| Did evidence run on the exact commit? | CI run, SHA, task, test counts, and reports | Have not verified the change under review |
+| Is coverage interpreted accurately? | Scope, coverage type, risky branches | Do not use percentage as a quality verdict |
+| Was test strength checked when needed? | Mutation results or assertion analysis for key logic | Unknown if tests catch subtle wrong changes |
+| Are residual risks clear? | Skipped tests, missing env, assumptions, follow-up plan | Scope conclusion or request extra evidence |
 
-### Ví dụ tóm tắt kết luận review
+### Example Review Summary Conclusion
 
-> **Đã xác minh:** quy tắc giảm giá mới được kiểm tra dưới, đúng và trên ngưỡng; expected khớp hợp đồng đã xác nhận. Ca đầu vào âm vẫn bị từ chối. Unit test của đúng commit đã chạy và pass.
+> **Verified:** new discount rule is tested below, at, and above threshold; expected values match confirmed contract. Negative inputs remain rejected. Unit tests for the exact commit ran and passed.
 >
-> **Chưa xác minh:** integration test với repository thật bị skip do môi trường DB không sẵn sàng. Vì vậy mapping và transaction chưa được kiểm chứng trong lần chạy này.
+> **Not verified:** integration tests against the real repository were skipped because the DB environment was unavailable. Mapping and transactions were therefore not verified in this run.
 >
-> **Đề nghị:** bổ sung/khôi phục integration test trước khi phát hành nếu thay đổi có tác động tới lưu trữ; không kết luận toàn bộ đường thanh toán đã được xác minh từ unit test.
+> **Recommendation:** add/restore integration tests before release if the change impacts storage; do not conclude the whole payment path is verified from unit tests alone.
 
-Kết luận này vừa công nhận bằng chứng đã có, vừa giữ rõ giới hạn. Nó có ích hơn câu “LGTM, CI xanh” khi còn một ranh giới quan trọng chưa được kiểm tra.
+This conclusion both acknowledges available evidence and states limits clearly. It is far more helpful than “LGTM, CI is green” when an important boundary remains unchecked.
 
-### Khi không cần thêm test mới
+### When New Tests Are Not Needed
 
-Không phải mọi PR đều cần thêm test. Một thay đổi có thể chỉ đổi comment, format hoặc tên biến mà không thay đổi hành vi. Khi đó reviewer vẫn cần kiểm tra phạm vi diff, và có thể dựa vào test hiện có nếu chúng đủ phù hợp. Nhưng nếu PR **đổi điều kiện, trạng thái, dữ liệu, side effect hoặc hợp đồng**, tác giả cần giải thích test hiện tại đã bảo vệ hành vi mới như thế nào hoặc vì sao không cần thêm bằng chứng.
+Not every PR requires new tests. A change may only touch comments, formatting, or variable names without changing behavior. Reviewers still verify diff scope and can rely on existing tests if they fit well. However, if a PR **changes conditions, state, data, side effects, or contracts**, the author should explain how existing tests protect the new behavior or why no extra evidence is needed.
 
-Không thêm test vì “đã có nhiều test” không phải lý do đủ. Cần chỉ ra **test hiện có nào** bao phủ hành vi và assertion nào phát hiện sai khác.
+Skipping tests because “there are already lots of tests” is insufficient. Point to **which existing tests** cover the behavior and which assertions catch discrepancies.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài 1 — Từ diff đến bằng chứng
+### Exercise 1 — From Diff to Evidence
 
-Một PR đổi điều kiện áp dụng phí giao hàng miễn phí từ `subtotal > 1.000.000` thành `subtotal >= 1.000.000`. Test hiện chỉ kiểm tra 900.000 và 1.100.000. Hãy viết ma trận test tối thiểu, expected theo hợp đồng mới và một nhận xét review cụ thể giải thích khoảng trống.
+A PR changes the free-shipping condition from `subtotal > 1,000,000` to `subtotal >= 1,000,000`. Current tests only check 900,000 and 1,100,000. Write a minimal test matrix, expected values per the new contract, and one concrete review comment explaining the gap.
 
-### Bài 2 — Expected có độc lập không?
+### Exercise 2 — Are Expected Values Independent?
 
-Một test gọi `service.calculate()` để lấy expected, rồi gọi lại cùng phương thức với cùng đầu vào để lấy actual. Hãy giải thích vì sao test vẫn pass khi implementation sai. Viết lại test với expected lấy từ một quy tắc đã xác nhận và chỉ rõ nguồn của expected.
+A test calls `service.calculate()` to get expected, then calls the same method with the same inputs to get actual. Explain why the test still passes when the implementation is wrong. Rewrite the test with an expected value derived from a confirmed rule and state the source of expected.
 
-### Bài 3 — Assertion quá yếu
+### Exercise 3 — Weak Assertions
 
-Một test cho thao tác tạo đơn chỉ assert `assertNotNull(orderId)`. Hãy xác định các hành vi quan trọng có thể vẫn sai (khách hàng, tổng tiền, tồn kho, trạng thái, side effect) và chọn những assertion phù hợp với hợp đồng. Không thêm assertion cho chi tiết nội bộ không có ý nghĩa.
+A test for order creation only asserts `assertNotNull(orderId)`. Identify key behaviors that could still be wrong (customer, total, inventory, state, side effects) and select assertions aligned with the contract. Do not add assertions on meaningless internal details.
 
-### Bài 4 — Flaky test
+### Exercise 4 — Flaky Test
 
-Test khởi chạy tác vụ nền, `sleep(100)` rồi kiểm tra trạng thái `DONE`. Test fail trên CI nhưng pass cục bộ. Hãy đề xuất cách chờ tín hiệu hoàn thành, đặt deadline, cô lập dữ liệu và ghi nhận bằng chứng của lần fail đầu. Giải thích vì sao rerun pass chưa chứng minh test ổn định.
+A test starts a background job, calls `sleep(100)`, then checks `DONE` status. The test fails on CI yet passes locally. Propose how to await a completion signal, set a deadline, isolate data, and record evidence of the initial failure. Explain why a passing rerun does not prove the test is stable.
 
-### Bài 5 — Coverage và mutation
+### Exercise 5 — Coverage and Mutation
 
-Một module đạt 95% line coverage nhưng mutant đổi `>=` thành `>` vẫn sống. Hãy giải thích hai kết quả không mâu thuẫn vì sao. Đề xuất test bổ sung để kill mutant và nêu giới hạn của mutation score.
+A module achieves 95% line coverage yet a mutant changing `>=` to `>` survives. Explain why these two results do not contradict each other. Propose an additional test to kill the mutant and state limits of mutation scores.
 
-### Bài 6 — Chọn tầng test
+### Exercise 6 — Choosing Test Layers
 
-PR đổi cách ánh xạ trường `currencyCode` giữa JSON, domain object và DB. Hãy phân chia bằng chứng cần có ở unit, integration và contract/API test. Nêu điều nào không thể kết luận từ unit test với repository fake.
+A PR changes how `currencyCode` maps across JSON, domain objects, and DB. Split the required evidence across unit, integration, and contract/API tests. State what cannot be concluded from unit tests with a fake repository.
 
-### Bài 7 — Test bị xóa
+### Exercise 7 — Deleted Test
 
-PR xóa một test kiểm tra giao dịch timeout vì test “không ổn định”. Hãy viết các câu hỏi review cần đặt ra, thông tin cần giữ từ lần fail, biện pháp quarantine có trách nhiệm và tiêu chí để khôi phục test.
+A PR deletes a test checking transaction timeout because the test is “unstable.” Write the review questions to ask, details to preserve from the failure, responsible quarantine measures, and criteria to reinstate the test.
 
-### Bài 8 — Review mock
+### Exercise 8 — Reviewing Mocks
 
-Một test verify chính xác năm phương thức private được gọi theo thứ tự, nhưng không assert kết quả nghiệp vụ. Hãy giải thích test đang bảo vệ điều gì, điều gì bị bỏ trống và cách kiểm tra lại hợp đồng ở ranh giới công khai.
+A test verifies five private methods were invoked in exact order, yet asserts nothing about business outcomes. Explain what the test protects, what is left unguarded, and how to re-test the contract at the public boundary.
 
-### Bài 9 — Báo cáo CI không đầy đủ
+### Exercise 9 — Incomplete CI Report
 
-CI báo xanh nhưng integration test bị skip và analyzer không xuất report. Hãy viết kết luận chính xác về những gì đã pass, những gì chưa chạy và bằng chứng cần bổ sung trước khi phát hành một thay đổi liên quan DB.
+CI reports green, yet integration tests were skipped and the analyzer emitted no report. Write an accurate conclusion detailing what passed, what did not run, and what evidence must be added before releasing a DB-related change.
 
-### Bài 10 — Nhận xét review có mức độ
+### Exercise 10 — Tiered Review Comments
 
-Viết ba nhận xét cho cùng một PR: một blocking vì thiếu test cho rủi ro mất dữ liệu, một question vì expected chưa rõ theo yêu cầu, và một suggestion để làm test dễ đọc. Mỗi nhận xét phải nêu điều quan sát, rủi ro và hành động cụ thể; tránh biến sở thích cá nhân thành blocker.
+Write three comments for the same PR: one blocking due to missing tests for a data-loss risk, one question because expected behavior is unclear against requirements, and one suggestion to make tests easier to read. Each comment must state observation, risk, and concrete action; avoid turning personal taste into a blocker.
 
-**Tiêu chí tự đánh giá:** người học phải nối được **hợp đồng → rủi ro → test → assertion → kết quả thực thi → giới hạn kết luận**. Một câu trả lời chỉ nói “đã có test”, “coverage cao” hoặc “CI xanh” là chưa đủ nếu không giải thích bằng chứng đó bảo vệ hành vi nào.
+**Self-assessment criteria:** learners must connect **contract → risk → test → assertion → execution outcome → conclusion limits**. Answering merely “tests exist,” “coverage is high,” or “CI is green” is insufficient without explaining which behavior that evidence protects.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Review kiểm thử là review chất lượng bằng chứng cho hành vi thay đổi.** Hãy đọc test cùng diff và hợp đồng, kiểm tra expected độc lập, assertion đủ mạnh, trường hợp biên/lỗi và tính ổn định. Chọn tầng kiểm thử phù hợp; diễn giải coverage và mutation testing đúng giới hạn; xác minh test thật sự chạy trên đúng commit. Khi viết nhận xét, nêu rõ rủi ro và phép kiểm tra còn thiếu. Một PR đáng tin không phải PR có nhiều test hoặc phần trăm coverage cao nhất, mà là PR có **bằng chứng phù hợp với rủi ro, có thể tái hiện và có giới hạn được trình bày trung thực**.
+**Reviewing tests means reviewing the quality of evidence for changed behavior.** Read tests alongside the diff and contract, check independent expected values, strong assertions, boundaries/error cases, and stability. Pick the right testing layers; interpret coverage and mutation testing within their true limits; verify tests actually ran on the right commit. When writing comments, specify risks and missing checks. A trustworthy PR is not the one with the most tests or highest coverage percentage, but the one with **risk-appropriate, reproducible evidence whose limits are reported honestly**.

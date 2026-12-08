@@ -1,47 +1,47 @@
-# Điểm mở rộng extension-point và extensionOf
+# Extension Points: extension-point and extensionOf
 
-Trong một dự án Apache Ant, nhiều phần của quy trình build có thể được tách thành các build file hoặc target riêng. Một build file chính thường cần xác định những mốc công việc chung, trong khi các phần mở rộng cần có cách bổ sung bước xử lý vào đúng mốc đó mà không phải sửa danh sách dependency của build file chính mỗi lần có thành phần mới.
+In an Apache Ant project, different parts of the build workflow can be split into separate build files or targets. A main build file often needs to define shared workflow milestones, while extensions need a way to insert processing steps at those exact milestones without modifying the main build file's dependency lists every time a new component is added.
 
-Ant cung cấp hai cơ chế dành cho mục đích này:
+Ant provides two mechanisms for this purpose:
 
-- `<extension-point>` khai báo một điểm mà các target khác có thể mở rộng.
-- Thuộc tính `extensionOf` trên một `<target>` đăng ký target đó vào điểm mở rộng đã khai báo.
+- `<extension-point>` declares a point that other targets can extend.
+- The `extensionOf` attribute on a `<target>` registers that target into a declared extension point.
 
-Cơ chế này hữu ích khi chia build thành nhiều phần, ví dụ một build file phụ bổ sung bước đóng gói tài liệu, sao chép cấu hình, tạo báo cáo hoặc chuẩn bị artifact. Build file chính định nghĩa quy trình tổng thể; phần mở rộng chỉ cần khai báo target và điểm mà target muốn tham gia.
+This mechanism is useful when splitting a build into multiple parts—for example, a secondary build file that adds documentation packaging, configuration copying, report generation, or artifact preparation. The main build file defines the overall workflow; extensions only need to declare targets and the point they want to participate in.
 
-`extension-point` và `extensionOf` được hỗ trợ từ Apache Ant 1.8.0. Nếu dự án cần chạy trên Ant cũ hơn, phải nâng phiên bản Ant hoặc thiết kế dependency theo cách khác.
+`extension-point` and `extensionOf` are supported starting in Apache Ant 1.8.0. If a project must run on an older Ant version, you must upgrade Ant or design dependencies differently.
 
-## 1. Extension point là gì?
+## 1. What is an extension point?
 
-Một extension point là một mốc trong đồ thị thực thi target. Nó có thể có các dependency như một target thông thường, nhưng bản thân nó không chứa các task xử lý. Các target khác có thể đăng ký để trở thành dependency bổ sung của extension point đó.
+An extension point is a milestone in the target execution graph. It can have dependencies like an ordinary target, but it contains no processing tasks of its own. Other targets can register themselves to become additional dependencies of that extension point.
 
-Cú pháp:
+Syntax:
 
 ```xml
 <extension-point name="prepare-distribution" depends="compile" />
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `prepare-distribution` là tên extension point.
-- `depends="compile"` yêu cầu target `compile` chạy trước khi extension point hoàn tất.
-- Các target khác có thể mở rộng `prepare-distribution` bằng thuộc tính `extensionOf`.
+- `prepare-distribution` is the name of the extension point.
+- `depends="compile"` requires target `compile` to run before the extension point completes.
+- Other targets can extend `prepare-distribution` using the `extensionOf` attribute.
 
-Có thể xem extension point như một vị trí được chừa sẵn trong quy trình build. Nó xác định **khi nào** các phần mở rộng cần được thực thi, còn từng target mở rộng xác định **làm gì** tại vị trí đó.
+You can think of an extension point as a reserved slot in the build workflow. It defines **when** extensions should execute, while each extending target defines **what to do** at that point.
 
-Một extension point có thể được gọi như một target:
+An extension point can be invoked like a target:
 
 ```text
 ant prepare-distribution
 ```
 
-Khi gọi nó, Ant thực hiện các dependency của extension point, bao gồm dependency được khai báo trực tiếp trong `depends` và những target đã đăng ký mở rộng điểm đó.
+When invoked, Ant executes the extension point's dependencies, including dependencies declared directly in `depends` and any targets registered as extending that point.
 
-## 2. extensionOf là gì?
+## 2. What is extensionOf?
 
-`extensionOf` là thuộc tính của phần tử `<target>`. Khi một target khai báo thuộc tính này, Ant thêm target đó vào danh sách dependency của extension point được chỉ định.
+`extensionOf` is an attribute of the `<target>` element. When a target declares this attribute, Ant adds that target to the dependency list of the specified extension point.
 
-Ví dụ:
+Example:
 
 ```xml
 <extension-point name="prepare-distribution" depends="compile" />
@@ -54,25 +54,25 @@ Ví dụ:
 </target>
 ```
 
-Target `copy-application-files` vẫn là một target bình thường: nó có tên, có thể có dependency riêng và chứa các task. Điểm khác biệt là target này tự đăng ký vào `prepare-distribution`. Khi một target khác phụ thuộc vào extension point, Ant cũng chạy target mở rộng đó.
+Target `copy-application-files` remains an ordinary target: it has a name, can have its own dependencies, and contains tasks. The difference is that this target registers itself into `prepare-distribution`. When another target depends on the extension point, Ant also runs that extending target.
 
-Thuộc tính `extensionOf` không sao chép nội dung của extension point vào target và cũng không tạo một loại plugin độc lập. Nó chỉ bổ sung quan hệ dependency giữa các target trong build.
+The `extensionOf` attribute does not copy the extension point's content into the target, nor does it create a standalone plugin type. It simply adds a dependency relationship between targets in the build.
 
-Một target có thể vừa khai báo dependency riêng, vừa mở rộng extension point:
+A target can both declare its own dependencies and extend an extension point:
 
 ```xml
 <target name="generate-api-docs"
         depends="compile"
         extensionOf="prepare-distribution">
-    <!-- Tạo tài liệu API vào thư mục staging -->
+    <!-- Generate API docs into the staging directory -->
 </target>
 ```
 
-Trong trường hợp này, target `generate-api-docs` cần `compile` hoàn thành trước khi thực hiện công việc của nó, đồng thời được thêm vào điểm `prepare-distribution`.
+In this case, target `generate-api-docs` requires `compile` to finish before performing its work, and is also added to the `prepare-distribution` point.
 
-## 3. Ví dụ đơn giản trong cùng một build file
+## 3. Simple example within a single build file
 
-Trước khi tách nhiều build file, hãy xem cách nhiều target cùng mở rộng một điểm:
+Before splitting across multiple build files, look at how multiple targets extend a single point:
 
 ```xml
 <project name="sample" default="verify">
@@ -98,27 +98,27 @@ Trước khi tách nhiều build file, hãy xem cách nhiều target cùng mở 
 </project>
 ```
 
-Khi chạy:
+When running:
 
 ```text
 ant verify
 ```
 
-Ant thực hiện các công việc theo quan hệ dependency:
+Ant executes the work according to dependency relationships:
 
-1. Chạy `compile`.
-2. Chạy các target đã mở rộng extension point `verification`, gồm `check-format` và `run-tests`.
-3. Thực hiện phần task bên trong target `verify`.
+1. Runs `compile`.
+2. Runs the targets extending the `verification` extension point, including `check-format` and `run-tests`.
+3. Executes the task body inside target `verify`.
 
-Hai target `check-format` và `run-tests` đều được đăng ký vào cùng một extension point. Build file không cần ghi tên từng target đó trong thuộc tính `depends` của `verify`.
+Both `check-format` and `run-tests` are registered to the same extension point. The build file does not need to list each of those targets in `verify`'s `depends` attribute.
 
-Không nên dựa vào thứ tự tình cờ giữa nhiều target cùng mở rộng một extension point nếu thứ tự đó ảnh hưởng đến kết quả. Nếu một bước bắt buộc phải chạy sau bước khác, hãy thể hiện quan hệ đó bằng `depends` hoặc thiết kế các extension point theo từng giai đoạn.
+Do not rely on incidental ordering among multiple targets extending the same extension point if that order affects the outcome. If one step must run after another, express that relationship with `depends` or design staged extension points.
 
-## 4. Dùng extension-point để chia build thành nhiều file
+## 4. Using extension-point to split a build across multiple files
 
-Đây là trường hợp sử dụng phổ biến: build file chính định nghĩa extension point, còn build file phụ bổ sung target vào điểm đó.
+This is a common use case: the main build file defines extension points, while secondary build files add targets to those points.
 
-Giả sử dự án có cấu trúc:
+Suppose the project has the structure:
 
 ```text
 my-ant-project/
@@ -133,7 +133,7 @@ my-ant-project/
     └── application.properties
 ```
 
-Build file chính `build.xml`:
+Main build file `build.xml`:
 
 ```xml
 <project name="my-ant-project" default="dist" basedir=".">
@@ -155,7 +155,7 @@ Build file chính `build.xml`:
                encoding="UTF-8" />
     </target>
 
-    <!-- Khai báo điểm mở rộng trước khi nạp build file bổ sung. -->
+    <!-- Declare the extension point before importing extra build files. -->
     <extension-point name="prepare-distribution"
                      depends="compile" />
 
@@ -170,7 +170,7 @@ Build file chính `build.xml`:
 </project>
 ```
 
-Build file phụ `distribution-extra.xml`:
+Secondary build file `distribution-extra.xml`:
 
 ```xml
 <project name="distribution-extra">
@@ -199,39 +199,39 @@ Build file phụ `distribution-extra.xml`:
 </project>
 ```
 
-Khi chạy:
+When running:
 
 ```text
 ant dist
 ```
 
-quy trình diễn ra như sau:
+the workflow proceeds as follows:
 
-1. Target `dist` phụ thuộc vào `prepare-distribution`.
-2. Extension point `prepare-distribution` phụ thuộc vào `compile`, nên mã Java được biên dịch trước.
-3. Ba target `copy-application`, `copy-documentation` và `copy-configuration` đã mở rộng điểm này sẽ được đưa vào danh sách dependency của nó.
-4. Sau khi extension point hoàn tất, Ant chạy các task trong target `dist` để nén thư mục staging thành ZIP.
+1. Target `dist` depends on `prepare-distribution`.
+2. Extension point `prepare-distribution` depends on `compile`, so Java code is compiled first.
+3. The three targets `copy-application`, `copy-documentation`, and `copy-configuration` that extended this point are included in its dependency list.
+4. Once the extension point finishes, Ant runs the tasks in target `dist` to compress the staging directory into a ZIP archive.
 
-Nhờ vậy, build file phụ có thể bổ sung nội dung phân phối mà không phải sửa target `dist` trong build file chính. Khi thêm một phần đóng gói mới, chỉ cần định nghĩa target mở rộng đúng extension point.
+As a result, the secondary build file can add distribution contents without modifying target `dist` in the main build file. When adding a new packaging part, you only need to define a target extending the right extension point.
 
-Trong ví dụ, các thư mục `src/main/java`, `docs` và `config` cần tồn tại, đồng thời dự án phải có JDK để chạy task `javac`. Có thể điều chỉnh các đường dẫn theo cấu trúc thật của dự án.
+In this example, the directories `src/main/java`, `docs`, and `config` must exist, and the project must have a JDK to run the `javac` task. Paths can be adjusted to match the actual structure of your project.
 
-## 5. Vai trò của import và thứ tự khai báo
+## 5. Role of import and declaration order
 
-`extensionOf` thường được dùng cùng `<import>` để các build file có thể mở rộng lẫn nhau. Build file được import tham gia vào cùng project Ant, nên các target trong đó có thể dùng property và target được định nghĩa trong build file chính.
+`extensionOf` is often used together with `<import>` so build files can extend one another. An imported build file participates in the same Ant project, so targets inside it can use properties and targets defined in the main build file.
 
-Một quy tắc bố trí dễ hiểu là:
+An easy-to-follow layout rule is:
 
-1. Khai báo property và target nền tảng mà build file phụ cần sử dụng.
-2. Khai báo extension point mà phần mở rộng sẽ đăng ký.
-3. Import build file chứa các target mở rộng.
-4. Khai báo target tổng hợp phụ thuộc vào extension point.
+1. Declare foundational properties and targets that secondary build files need to use.
+2. Declare the extension points to which extensions will register.
+3. Import build files containing extending targets.
+4. Declare composite targets that depend on the extension points.
 
-Đặc biệt, trong cấu trúc ví dụ trên, extension point được khai báo trước khi import file mở rộng. Cách bố trí này giúp điểm mà file phụ tham chiếu đã hiện diện khi Ant xử lý phần mở rộng.
+In particular, in the example structure above, the extension point is declared before importing the extension file. This layout ensures the point referenced by the secondary file is already present when Ant processes the extensions.
 
-Không nên tạo một target mở rộng tham chiếu nhầm tên extension point. Tên trong `extensionOf` phải khớp với tên đã khai báo. Nếu đổi tên extension point, cần cập nhật tất cả target đang mở rộng nó.
+Do not create an extending target that references a misspelled extension point name. The name in `extensionOf` must match the declared name. If an extension point is renamed, update all targets extending it.
 
-Có thể chia theo trách nhiệm, chẳng hạn:
+You can divide by responsibility, for example:
 
 ```text
 build.xml
@@ -248,21 +248,21 @@ dist
   └── depends on prepare-distribution
 ```
 
-Không cần tách mọi target thành một file riêng. Chỉ nên tách khi các phần có ranh giới trách nhiệm rõ ràng hoặc được nhiều nhóm/thành phần quản lý độc lập.
+You do not need to split every target into a separate file. Split only when parts have clear responsibility boundaries or are managed independently by different teams or components.
 
-## 6. So sánh depends và extensionOf
+## 6. Comparing depends and extensionOf
 
-Hai cơ chế đều tạo quan hệ dependency nhưng diễn đạt ý định từ hai phía khác nhau.
+Both mechanisms create dependency relationships, but they express intent from opposite sides.
 
-| Tiêu chí | `depends` | `extensionOf` |
+| Criterion | `depends` | `extensionOf` |
 |---|---|---|
-| Khai báo ở đâu? | Target cần sử dụng dependency | Target muốn tham gia một extension point |
-| Ý nghĩa | Target này cần các target kia chạy trước | Thêm target hiện tại vào dependency của extension point |
-| Ai cần biết tên target? | Target gọi phải liệt kê dependency | Extension point không cần liệt kê trước tên target mở rộng |
-| Trường hợp phù hợp | Quan hệ phụ thuộc cố định, trực tiếp | Các bước mở rộng được bổ sung từ module/build file khác |
-| Có thể dùng cùng nhau? | Có | Có |
+| Where is it declared? | On the target that uses the dependencies | On the target that wants to join an extension point |
+| Meaning | This target needs those targets to run first | Add the current target to the extension point's dependencies |
+| Who must know target names? | The calling target must list dependencies | The extension point does not need to list extending target names in advance |
+| Suitable use case | Fixed, direct dependency relationships | Extension steps added from other modules or build files |
+| Can they be used together? | Yes | Yes |
 
-Ví dụ với `depends`:
+Example with `depends`:
 
 ```xml
 <target name="dist" depends="compile,copy-docs,copy-config">
@@ -270,9 +270,9 @@ Ví dụ với `depends`:
 </target>
 ```
 
-Mỗi lần thêm bước mới, target `dist` phải được sửa để thêm tên dependency.
+Every time a new step is added, target `dist` must be edited to add the dependency name.
 
-Cùng ý tưởng đó với extension point:
+The same idea with an extension point:
 
 ```xml
 <extension-point name="prepare-dist" depends="compile" />
@@ -290,13 +290,13 @@ Cùng ý tưởng đó với extension point:
 </target>
 ```
 
-Target `dist` chỉ phụ thuộc vào điểm `prepare-dist`. Các target mở rộng tự đăng ký vào điểm đó. Đây là cách giảm sự liên kết trực tiếp giữa quy trình chính và các bước bổ sung.
+Target `dist` depends only on `prepare-dist`. Extending targets register themselves into that point. This reduces direct coupling between the main workflow and additional steps.
 
-## 7. Mở rộng một target vào nhiều extension point
+## 7. Extending a target into multiple extension points
 
-Một target có thể mở rộng nhiều extension point bằng cách liệt kê các tên, phân tách bằng dấu phẩy. Điều này hữu ích khi một công việc cần tham gia vào nhiều giai đoạn đã được định nghĩa trong build.
+A target can extend multiple extension points by listing their names separated by commas. This is useful when a piece of work must participate in multiple defined stages of the build.
 
-Ví dụ:
+Example:
 
 ```xml
 <extension-point name="before-package" />
@@ -308,23 +308,23 @@ Ví dụ:
 </target>
 ```
 
-Trong ví dụ này, `generate-metadata` được đăng ký vào cả hai extension point. Cần cân nhắc kỹ khi dùng cách này: target sẽ được đưa vào dependency của cả hai điểm. Trong một lần chạy Ant, một target chỉ được thực thi một lần; target sẽ chạy khi Ant đi tới nó qua dependency của một trong các điểm được gọi. Việc gắn cùng một target vào nhiều giai đoạn có thể làm ý nghĩa của quy trình khó hiểu.
+In this example, `generate-metadata` is registered into both extension points. Use this pattern carefully: the target will be added to the dependencies of both points. Within a single Ant run, a target executes only once; it will run when Ant reaches it via the dependencies of whichever point is reached first. Attaching the same target to multiple stages can make the workflow's intent harder to follow.
 
-Nếu công việc thực sự cần chạy ở hai thời điểm khác nhau, nên tách thành hai target có tên riêng hoặc thiết kế lại các extension point. Chỉ mở rộng nhiều điểm khi việc dùng chung cùng một target là chủ đích rõ ràng.
+If the work genuinely needs to run at two different times, split it into two separately named targets or redesign the extension points. Only extend multiple points when sharing the exact same target is clearly intentional.
 
-## 8. Xử lý extension point không tồn tại
+## 8. Handling missing extension points
 
-Mặc định, nếu target khai báo `extensionOf` nhưng extension point được tham chiếu không tồn tại, Ant báo lỗi. Điều này giúp phát hiện lỗi chính tả hoặc việc thiếu build file nền tảng.
+By default, if a target declares `extensionOf` but the referenced extension point does not exist, Ant reports an error. This helps catch typos or missing base build files.
 
-Thuộc tính `onMissingExtensionPoint` cho phép chọn cách xử lý khi điểm mở rộng không có mặt:
+The `onMissingExtensionPoint` attribute lets you choose how to handle an absent extension point:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `fail` | Dừng với lỗi; đây là mặc định |
-| `warn` | Ghi cảnh báo và tiếp tục |
-| `ignore` | Bỏ qua việc không tìm thấy extension point |
+| `fail` | Stop with an error; this is the default |
+| `warn` | Log a warning and continue |
+| `ignore` | Ignore that the extension point was not found |
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="publish-optional-report"
@@ -334,15 +334,15 @@ Ví dụ:
 </target>
 ```
 
-Cách xử lý này phù hợp khi một build file mở rộng có thể được dùng trong nhiều dự án, trong đó không phải dự án nào cũng khai báo extension point `after-verification`.
+This handling is suitable when an extension build file may be used across multiple projects, not all of which declare the `after-verification` extension point.
 
-Không nên đặt `warn` hoặc `ignore` chỉ để che lỗi cấu hình. Nếu extension point là bắt buộc để build tạo ra sản phẩm đúng, hãy giữ mặc định `fail` để lỗi được phát hiện ngay.
+Do not set `warn` or `ignore` merely to hide configuration mistakes. If the extension point is required for the build to produce valid artifacts, keep the default `fail` so errors are caught immediately.
 
-## 9. Điều khiển thứ tự thực thi
+## 9. Controlling execution order
 
-Extension point bổ sung dependency vào đồ thị target của Ant. Vì vậy, cần thiết kế quan hệ phụ thuộc có chủ đích.
+Extension points add dependencies to Ant's target graph. Therefore, dependency relationships must be designed intentionally.
 
-Giả sử cần thực hiện:
+Suppose you need to execute:
 
 ```text
 compile
@@ -358,7 +358,7 @@ prepare-distribution
 dist
 ```
 
-Trong đó, hai bước sao chép có thể độc lập. Nếu một bước cần kết quả của bước kia, hãy khai báo dependency trực tiếp:
+Here, the two copy steps can be independent. If one step needs the output of the other, declare a direct dependency:
 
 ```xml
 <target name="copy-application"
@@ -373,24 +373,24 @@ Trong đó, hai bước sao chép có thể độc lập. Nếu một bước c�
 </target>
 ```
 
-Target `generate-checksum` phụ thuộc vào `copy-application`, do đó Ant phải hoàn tất việc sao chép ứng dụng trước khi tạo checksum. Đây là quan hệ thứ tự được khai báo rõ ràng.
+Target `generate-checksum` depends on `copy-application`, so Ant must complete copying the application before generating the checksum. This is an explicitly declared ordering relationship.
 
-Cần tránh dependency vòng. Ví dụ, nếu `compile` phụ thuộc vào `prepare-distribution`, trong khi `prepare-distribution` lại phụ thuộc vào `compile`, Ant không thể tạo thứ tự thực thi hợp lệ và sẽ báo lỗi circular dependency.
+Circular dependencies must be avoided. For instance, if `compile` depends on `prepare-distribution` while `prepare-distribution` depends on `compile`, Ant cannot form a valid execution order and will report a circular dependency error.
 
-Không dùng extension point để thay thế mọi quan hệ `depends`. Với các bước có quan hệ cố định, `depends` vẫn là cách thể hiện trực tiếp và dễ đọc nhất.
+Do not use extension points to replace every `depends` relationship. For steps with fixed relationships, `depends` remains the most direct and readable expression.
 
-## 10. Quy ước đặt tên và tổ chức module mở rộng
+## 10. Naming conventions and organizing extension modules
 
-Khi nhiều build file cùng tham gia một dự án, nên thống nhất cách đặt tên:
+When multiple build files participate in a project, unify naming conventions:
 
-- Tên extension point mô tả giai đoạn hoặc thời điểm, ví dụ `before-compile`, `prepare-distribution`, `after-test`.
-- Tên target mở rộng mô tả hành động, ví dụ `copy-documentation`, `generate-report`, `publish-metadata`.
-- Tránh tên chung chung như `extra`, `step1` hoặc `custom` khi dự án có nhiều module.
-- Đặt target và extension point ở build file sở hữu trách nhiệm tương ứng.
-- Ghi chú rõ dependency bắt buộc và các property mà target mở rộng cần.
-- Không để nhiều module cùng ghi vào một tệp staging theo cách gây ghi đè ngoài ý muốn.
+- Extension point names should describe stages or timing, such as `before-compile`, `prepare-distribution`, or `after-test`.
+- Extending target names should describe actions, such as `copy-documentation`, `generate-report`, or `publish-metadata`.
+- Avoid generic names like `extra`, `step1`, or `custom` in multi-module projects.
+- Place targets and extension points in the build file that owns the corresponding responsibility.
+- Clearly document required dependencies and properties that extending targets expect.
+- Prevent multiple modules from writing to the same staging file in a way that causes unintended overwrites.
 
-Ví dụ tổ chức:
+Example organization:
 
 ```text
 build/
@@ -401,46 +401,46 @@ build/
 └── reports.xml
 ```
 
-Build file chính có thể định nghĩa các extension point như `after-compile`, `before-dist` hoặc `after-test`; từng file được import sẽ cung cấp target mở rộng phù hợp. Hãy giữ số lượng extension point vừa đủ để quy trình dễ theo dõi. Một extension point cho mỗi task nhỏ sẽ khiến đồ thị build trở nên phức tạp và khó đọc.
+The main build file can define extension points such as `after-compile`, `before-dist`, or `after-test`; each imported file supplies the appropriate extending targets. Keep the number of extension points reasonable so the workflow remains easy to follow. An extension point for every tiny task makes the build graph complex and hard to read.
 
-## 11. Các lỗi thường gặp
+## 11. Common errors
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 |---|---|---|
-| Ant báo không tìm thấy extension point | Sai tên trong `extensionOf`, thiếu build file khai báo điểm đó hoặc import chưa đúng | Đối chiếu tên và thứ tự khai báo/import |
-| Target mở rộng không được chạy | Target không được đăng ký vào extension point mà target tổng hợp đang phụ thuộc | Kiểm tra `extensionOf` và dependency của target gọi |
-| Target mở rộng chạy nhưng thiếu dữ liệu đầu vào | Extension target chưa khai báo dependency cần thiết | Thêm `depends` phù hợp hoặc dùng extension point có dependency nền |
-| Build báo circular dependency | Các target tạo thành vòng phụ thuộc | Vẽ lại đồ thị target và loại bỏ dependency vòng |
-| Thứ tự các target mở rộng không như mong đợi | Đang dựa vào thứ tự giữa các extension target độc lập | Khai báo dependency tường minh giữa các target |
-| Một extension point bị tham chiếu sai sau khi đổi tên | Một hoặc nhiều file phụ vẫn dùng tên cũ | Tìm tất cả `extensionOf` và cập nhật đồng bộ |
-| Target bị bỏ qua khi extension point không có | Cấu hình `onMissingExtensionPoint` là `warn` hoặc `ignore` | Dùng `fail` nếu điểm mở rộng là bắt buộc |
-| Hai target ghi đè cùng một tệp | Các module mở rộng dùng chung đường dẫn output | Tách tên tệp hoặc thư mục staging theo module |
+| Ant reports extension point not found | Typo in `extensionOf`, missing build file declaring that point, or incorrect import order | Verify names and declaration/import order |
+| Extending target does not run | Target is not registered to the extension point that the composite target depends on | Check `extensionOf` and the calling target's dependencies |
+| Extending target runs but lacks input data | Extension target did not declare required dependencies | Add appropriate `depends` or use an extension point with base dependencies |
+| Build reports circular dependency | Targets form a dependency cycle | Redraw the target graph and remove circular dependencies |
+| Order of extending targets is unexpected | Relying on incidental order between independent extension targets | Declare explicit dependencies between targets |
+| An extension point is misreferenced after renaming | One or more secondary files still use the old name | Search all `extensionOf` attributes and update them consistently |
+| Target is skipped when extension point is missing | `onMissingExtensionPoint` is configured as `warn` or `ignore` | Use `fail` if the extension point is mandatory |
+| Two targets overwrite the same file | Extension modules share the same output path | Separate file names or staging directories by module |
 
-Khi điều tra, hãy xem tên target, dependency và build file nơi target được khai báo. Có thể chạy Ant ở mức thông tin chi tiết hơn để quan sát target và task đang được thực thi:
+When investigating, inspect target names, dependencies, and the build file where the target is declared. You can run Ant at a higher verbosity level to observe which targets and tasks execute:
 
 ```text
 ant -verbose dist
 ```
 
-Thông tin chi tiết giúp xác định dependency nào được chạy trước và target mở rộng có được đưa vào quy trình hay không.
+Verbose output helps identify which dependencies ran first and whether the extending target was included in the workflow.
 
-## 12. Khi nào nên dùng extension-point?
+## 12. When should you use extension-point?
 
-Nên dùng extension point khi build có một quy trình chung và nhiều phần độc lập cần bổ sung bước vào các giai đoạn đã định nghĩa. Một số ví dụ:
+Use extension points when a build has a common workflow and multiple independent parts need to insert steps at defined stages. Some examples:
 
-- Build chính biên dịch ứng dụng; module tài liệu bổ sung bước tạo tài liệu trước khi đóng gói.
-- Build chính chuẩn bị artifact; module cấu hình bổ sung các tệp cấu hình vào staging.
-- Quy trình kiểm thử có các target kiểm tra định dạng, chạy test và tạo báo cáo được đăng ký vào một điểm xác minh chung.
-- Các module triển khai khác nhau bổ sung bước chuẩn bị vào điểm trước khi phát hành.
+- The main build compiles the application; a documentation module adds a documentation-generation step before packaging.
+- The main build prepares artifacts; a configuration module adds config files to staging.
+- A testing workflow has formatting checks, test runs, and report generation targets registered to a shared verification point.
+- Different deployment modules add preparation steps to a pre-release point.
 
-Không cần dùng extension point khi chỉ có một vài target phụ thuộc cố định và danh sách đó hiếm khi thay đổi. Khi đó, `depends` trực tiếp thường dễ đọc và dễ bảo trì hơn.
+There is no need to use extension points when there are only a few fixed dependent targets and that list rarely changes. In that case, direct `depends` is usually easier to read and maintain.
 
-Khi thiết kế một extension point, hãy trả lời rõ ba câu hỏi: điểm này xảy ra ở giai đoạn nào, target mở rộng cần những đầu vào gì, và target tổng hợp nào sẽ phụ thuộc vào điểm đó. Nếu các câu trả lời rõ ràng, cơ chế mở rộng sẽ giúp build linh hoạt mà vẫn giữ được thứ tự thực thi có thể dự đoán.
+When designing an extension point, clearly answer three questions: at what stage does this point occur, what inputs do extending targets need, and which composite target depends on this point. When the answers are clear, the extension mechanism makes the build flexible while preserving predictable execution order.
 
-## 13. Tóm tắt quan hệ giữa các thành phần
+## 13. Summary of component relationships
 
 ```text
-Build file chính
+Main build file
   |
   +-- target compile
   |
@@ -454,8 +454,7 @@ Build file chính
   +-- target dist
           |
           +-- depends: prepare-distribution
-          +-- tạo gói phát hành
+          +-- create release package
 ```
 
-`<extension-point>` xác định điểm trong quy trình mà các phần khác có thể tham gia. `extensionOf` cho phép một target tự đăng ký vào điểm đó. Khi target tổng hợp phụ thuộc vào extension point, Ant thực thi cả các dependency nền và các target mở rộng đã đăng ký. Kết hợp đúng với `depends`, cơ chế này giúp chia build thành các phần có trách nhiệm riêng, dễ bổ sung và dễ duy trì.
-
+`<extension-point>` defines a point in the workflow where other parts can participate. `extensionOf` lets a target register itself into that point. When a composite target depends on an extension point, Ant executes both its base dependencies and the registered extending targets. Combined properly with `depends`, this mechanism helps split a build into parts with distinct responsibilities that are easy to extend and maintain.

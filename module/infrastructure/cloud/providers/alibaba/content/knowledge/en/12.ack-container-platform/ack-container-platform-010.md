@@ -1,25 +1,25 @@
-# Ingress và tích hợp Application Load Balancer (ALB) với Alibaba Cloud ACK
+# Ingress and Application Load Balancer (ALB) Integration with Alibaba Cloud ACK
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học xong bài này, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích **Ingress**, **Ingress Controller**, **IngressClass**, **AlbConfig**, **Service**, **EndpointSlice** và cách chúng kết hợp trong **Container Service for Kubernetes (ACK)**.
-2. Phân biệt **control plane** của ALB Ingress Controller với **data plane** của Application Load Balancer (ALB); biết tài nguyên nào nên chỉnh qua Kubernetes thay vì sửa tay trong ALB console.
-3. Lựa chọn **Internet ALB** hoặc **Intranet ALB**, vSwitch đa AZ, phương án ALB mới/có sẵn và các ràng buộc quyền RAM, phiên bản add-on.
-4. Cấu hình route theo **host/path** bằng Ingress chuẩn **networking.k8s.io/v1** tới Service và Pod; phân biệt môi trường **Terway** và **Flannel**.
-5. Bật **HTTPS/TLS**, chứng chỉ từ Certificate Management Service hoặc Secret, chuyển hướng HTTP sang HTTPS, xác định chính xác giao thức từ ALB tới backend.
-6. Thiết kế readiness/liveness/startup probes và **ALB health check**, hiểu các tình huống 404/502/503/504 và server group không có backend khỏe.
-7. Sử dụng annotation để thực hiện canary theo header/cookie/weight, cấu hình thứ tự route, sticky session, connection draining, security, log và monitoring.
-8. Thực hiện bài lab có bước kiểm thử, rollback và dự toán chi phí; tránh công khai dịch vụ hoặc xóa ALB ngoài kế hoạch.
+1. Explain **Ingress**, **Ingress Controller**, **IngressClass**, **AlbConfig**, **Service**, **EndpointSlice**, and how they combine in **Container Service for Kubernetes (ACK)**.
+2. Distinguish the **control plane** of the ALB Ingress Controller from the **data plane** of Application Load Balancer (ALB); know which resources to edit via Kubernetes rather than manually in the ALB console.
+3. Choose **Internet ALB** or **Intranet ALB**, multi-AZ vSwitches, new/existing ALB modes, and navigate RAM permission and add-on version constraints.
+4. Configure **host/path** routing using standard **networking.k8s.io/v1** Ingress to Services and Pods; distinguish **Terway** and **Flannel** environments.
+5. Enable **HTTPS/TLS**, certificates from Certificate Management Service or Secrets, HTTP-to-HTTPS redirects, and accurately specify the protocol from ALB to backend.
+6. Design readiness/liveness/startup probes and **ALB health checks**, diagnose 404/502/503/504 scenarios, and troubleshoot server groups with no healthy backends.
+7. Use annotations for header/cookie/weight canary releases, rule ordering, sticky sessions, connection draining, security, logging, and monitoring.
+8. Execute a lab with verification tests, rollback, and cost estimation without accidentally exposing services or deleting live ALBs.
 
-## 1. Ingress nằm ở đâu trong kiến trúc ACK?
+## 1. Where Does Ingress Fit in the ACK Architecture?
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, doanh nghiệp triển khai ứng dụng Spring Boot trên ECS hoặc Kubernetes **ACK**, lưu giao dịch ở ApsaraDB RDS, file ở OSS, và cần một điểm vào ổn định cho người dùng. Trong cluster Kubernetes, **Pod IP có thể thay đổi** khi reschedule, rollout hoặc scale. **Service** tạo tên và endpoint logic để tìm các Pod; **Ingress** mô tả quy tắc chuyển HTTP/HTTPS request từ bên ngoài tới Service.
+In the **CLOUD_PROVIDERS_ALIBABA** module, an enterprise deploys Spring Boot apps on ECS or **ACK**, stores transactions in ApsaraDB RDS, files in OSS, and needs a stable user entrypoint. Inside a Kubernetes cluster, **Pod IPs can change** during rescheduling, rollouts, or scaling. **Service** provides a logical name and endpoint for locating Pods; **Ingress** declares rules for forwarding external HTTP/HTTPS requests to Services.
 
-Kubernetes **Ingress** là đối tượng khai báo **Layer 7**: host, path, TLS và backend Service. Bản thân YAML Ingress **không xử lý network traffic**. Phải có một **Ingress Controller** quan sát API server và thực thi các rule lên proxy/load balancer thật.
+Kubernetes **Ingress** is a declarative **Layer 7** object: host, path, TLS, and backend Service. Ingress YAML itself **does not process network traffic**. An **Ingress Controller** must watch the API server and apply rules to a real proxy/load balancer.
 
-Trên Alibaba Cloud ACK, **ALB Ingress Controller** quan sát **Ingress, IngressClass và AlbConfig**, gọi Alibaba Cloud API để cấu hình **ALB instance**, listener, forwarding rules và server groups. **ALB instance** mới là thành phần nhận request từ client và forward tới backend. Controller là **control plane**, không nằm trên đường truyền payload trong mỗi request.
+On Alibaba Cloud ACK, the **ALB Ingress Controller** watches **Ingress, IngressClass, and AlbConfig**, calling Alibaba Cloud APIs to configure an **ALB instance**, listeners, forwarding rules, and server groups. The **ALB instance** is what actually receives client requests and forwards them to backends. The controller is the **control plane** and does not sit on the data path of every request.
 
 ~~~mermaid
 flowchart TB
@@ -38,86 +38,86 @@ flowchart TB
     PODB --> OSS
 ~~~
 
-Sơ đồ mang tính logic. Với **Terway**, ALB có thể kết nối backend Pod qua địa chỉ IP của Pod trong VPC. Với **Flannel**, đường đi phổ biến đi qua **node/NodePort**, không phải một kết nối trực tiếp giống Terway. Chính sách VPC, security group, CNI và Service type ảnh hưởng đường truyền thực tế.
+This diagram is logical. With **Terway**, ALB can connect to backend Pods directly via VPC Pod IPs. With **Flannel**, the typical path routes through **nodes/NodePort**, rather than connecting directly to Pods as in Terway. VPC policies, security groups, CNI, and Service types shape the actual traffic path.
 
-### 1.1. Từ Ingress tới Pod: các đối tượng có vai trò khác nhau
+### 1.1. From Ingress to Pod: Objects with Distinct Roles
 
-| Thành phần | Tài nguyên tương ứng | Nhiệm vụ | Ai quản lý? |
+| Component | Corresponding resource | Responsibility | Managed by? |
 | --- | --- | --- | --- |
-| **Workload** | Deployment/StatefulSet + Pods | Chạy container ứng dụng | Team ứng dụng/ACK |
-| **Backend abstraction** | Service + EndpointSlice | Chọn tập Pod và cổng backend | Kubernetes control plane |
-| **Routing declaration** | Ingress | Host/path/TLS/backend Service | Team ứng dụng theo phân quyền |
-| **Controller selector** | IngressClass | Chọn loại controller, tham chiếu AlbConfig | Team platform |
-| **ALB configuration** | AlbConfig CRD | Khai báo ALB, listeners, zone mappings, access log | Team platform |
-| **Reconciler** | ALB Ingress Controller | Đồng bộ Ingress và AlbConfig sang ALB APIs | ACK add-on |
-| **Data plane** | ALB instance, listeners, rules, groups | Nhận request và forward tới backend | Alibaba Cloud ALB |
-| **Name resolution** | DNS / CNAME | Đưa domain ứng dụng tới DNS ALB | Team DNS/platform |
+| **Workload** | Deployment/StatefulSet + Pods | Runs application containers | App team / ACK |
+| **Backend abstraction** | Service + EndpointSlice | Selects target Pods and backend ports | Kubernetes control plane |
+| **Routing declaration** | Ingress | Host/path/TLS/backend Service | App team per permissions |
+| **Controller selector** | IngressClass | Selects controller type, references AlbConfig | Platform team |
+| **ALB configuration** | AlbConfig CRD | Declares ALB, listeners, zone mappings, access logs | Platform team |
+| **Reconciler** | ALB Ingress Controller | Syncs Ingress and AlbConfig to ALB APIs | ACK add-on |
+| **Data plane** | ALB instance, listeners, rules, groups | Accepts requests and forwards to backends | Alibaba Cloud ALB |
+| **Name resolution** | DNS / CNAME | Resolves app domain to ALB DNS | DNS/platform team |
 
-**Ingress rule không tạo Pod mới.** Nếu Service selector sai hoặc Pod không Ready, ALB có thể không tìm được backend hữu dụng dù Ingress đã được tạo thành công.
+**Ingress rules do not create Pods.** If the Service selector is wrong or Pods are not Ready, ALB finds no usable backends even if the Ingress object was created cleanly.
 
-### 1.2. Ingress khác Service LoadBalancer, Nginx Ingress và MSE
+### 1.2. Ingress vs. Service LoadBalancer, Nginx Ingress, and MSE
 
-| Giải pháp | Đặc điểm | Khi chọn |
+| Solution | Characteristics | When to choose |
 | --- | --- | --- |
-| **Service type LoadBalancer** | Công khai một Service qua load balancer được hỗ trợ; không tự gom nhiều host/path ứng dụng vào một Ingress | Ứng dụng riêng biệt hoặc Layer 4 cần thiết |
-| **Nginx Ingress Controller** | Nginx ingress pods làm data plane; team quản trị ingress resources/capacity | Cần tính năng tùy biến của Nginx hoặc đã vận hành Nginx |
-| **ALB Ingress** | ALB managed Layer 7 ở ngoài Pod; controller đồng bộ cấu hình | HTTP/HTTPS, host/path routing, TLS, canary, ALB metrics |
-| **MSE Ingress** | Gateway cloud-native khác, có tính năng microservices riêng | API gateway/service governance tùy yêu cầu |
+| **Service type LoadBalancer** | Exposes one Service via a supported LB; does not consolidate multiple app hosts/paths into one Ingress | Standalone apps or Layer 4 needs |
+| **Nginx Ingress Controller** | Nginx ingress pods act as data plane; team manages ingress pods/capacity | Need Nginx customizations or already standardized on Nginx |
+| **ALB Ingress** | Managed Layer 7 ALB outside Pods; controller syncs config | HTTP/HTTPS, host/path routing, TLS, canary, ALB metrics |
+| **MSE Ingress** | Cloud-native gateway with dedicated microservices features | API gateway/service governance per requirements |
 
-Các sản phẩm có thể hỗ trợ một số annotation tương tự nhưng **không hoán đổi mọi annotation**. Không copy cấu hình từ Nginx Ingress rồi giả định ALB hiểu. Dùng **ALB Ingress Configuration Dictionary** đúng phiên bản và khả năng Region.
+Products may support similar annotations, yet **annotations are not interchangeable across controllers**. Never copy Nginx Ingress configs expecting ALB to understand them. Always consult the **ALB Ingress Configuration Dictionary** for your version and Region.
 
-### 1.3. Routing theo host và path
+### 1.3. Host- and Path-Based Routing
 
-Ví dụ:
+Example:
 
-| Host | Path | Dịch vụ đích |
+| Host | Path | Target service |
 | --- | --- | --- |
 | **shop.example.com** | / | **web-svc:80** |
 | **api.example.com** | /orders | **orders-svc:80** |
 | **api.example.com** | /catalog | **catalog-svc:80** |
-| **admin.example.com** | / | **admin-svc:80** qua ALB intranet |
+| **admin.example.com** | / | **admin-svc:80** via intranet ALB |
 
-Quy tắc **Prefix** khớp path theo semantics Kubernetes, còn **Exact** khớp chính xác. Ingress **không tự rewrite path**: backend xử lý /orders hoặc cần annotation rewrite phù hợp. Hai route chồng nhau phải xét độ ưu tiên và thứ tự rule do controller/ALB thực thi.
+**Prefix** matches paths per Kubernetes semantics, whereas **Exact** matches verbatim. Ingress **does not rewrite paths automatically**: backends must handle `/orders` or use an appropriate rewrite annotation. Overlapping routes require verifying priority and rule ordering enforced by controller/ALB.
 
-## 2. Điều kiện tiên quyết: cluster, VPC, ALB và IAM
+## 2. Prerequisites: Cluster, VPC, ALB, and IAM
 
-### 2.1. Chọn network plugin và backend Service type
+### 2.1. Choosing Network Plugin and Backend Service Type
 
-| CNI của ACK | Backend Service cho ALB Ingress | Điểm chú ý |
+| ACK CNI | Backend Service for ALB Ingress | Watch-outs |
 | --- | --- | --- |
-| **Terway** | **ClusterIP** có thể dùng theo hướng dẫn ALB Ingress | Pod IP qua ENI, security group và địa chỉ Pod phải reachable |
-| **Flannel** | **NodePort** hoặc **LoadBalancer**; **không dùng ClusterIP** làm backend ALB Ingress | ALB chuyển tiếp tới node/NodePort thay vì trực tiếp tới Pod |
-| **ACK Serverless / môi trường khác** | Theo loại cluster và phiên bản cụ thể | Không áp dụng giả định của ACK managed lên mọi mô hình |
+| **Terway** | **ClusterIP** usable per ALB Ingress guide | Pod IPs via ENI; security groups and Pod addresses must be reachable |
+| **Flannel** | **NodePort** or **LoadBalancer**; **cannot use ClusterIP** as ALB Ingress backend | ALB forwards via node/NodePort instead of directly to Pods |
+| **ACK Serverless / other environments** | Depends on cluster type and version | Do not apply ACK managed assumptions across all variants |
 
-Theo tài liệu ACK cập nhật **09/10/2026**, với **Flannel**, backend Service của ALB Ingress giới hạn ở **NodePort** và **LoadBalancer**. Đây là lỗi thường gặp khi copy YAML ClusterIP từ cluster Terway. Với Flannel, nếu dùng Service type LoadBalancer còn có thể tạo một load balancer khác và phát sinh phí; **NodePort** thường là lựa chọn gọn hơn trong ví dụ dùng ALB làm điểm vào.
+Per ACK docs updated **09/10/2026**, on **Flannel**, ALB Ingress backends are limited to **NodePort** and **LoadBalancer**. Copying a ClusterIP YAML from a Terway cluster is a frequent mistake. On Flannel, using `Service type: LoadBalancer` can also provision a separate load balancer with extra cost; **NodePort** is usually leaner when using ALB as the entrypoint.
 
-**CNI được chọn khi tạo ACK cluster và không thể đổi trực tiếp sau đó.** Vì vậy chọn Terway/Flannel ảnh hưởng topology, policy mạng và cách tiếp cận backend dài hạn.
+**CNI is selected at ACK cluster creation and cannot be changed directly afterward.** Therefore, choosing Terway vs. Flannel affects long-term topology, network policies, and backend design.
 
-### 2.2. Yêu cầu vSwitch và ALB edition
+### 2.2. vSwitch and ALB Edition Requirements
 
-Một triển khai ALB phổ biến cần:
+A typical ALB setup requires:
 
-1. ACK cluster có VPC và các **vSwitch trong ALB-supported availability zones**.
-2. **Ít nhất hai vSwitch ở hai AZ khác nhau** trong cùng VPC, trừ trường hợp Region chỉ có một AZ được sản phẩm hỗ trợ.
-3. CIDR vSwitch có đủ IP cho ALB endpoints, ECS nodes và Pod ENIs khi dùng Terway.
-4. Quyền RAM để controller quản lý ALB, listeners, server groups và tài nguyên liên quan.
-5. ALB edition **Standard** hoặc **WAF-enhanced** khi gắn vào controller theo hướng dẫn; **Basic ALB không được hỗ trợ** trong tích hợp này.
-6. Nếu reuse ALB có sẵn, ALB phải **cùng VPC** với cluster và chưa được gắn vào một cluster khác trong trường hợp tài liệu không cho phép.
+1. An ACK cluster with a VPC and **vSwitches in ALB-supported availability zones**.
+2. **At least two vSwitches across two different AZs** in the same VPC, unless the Region only supports one AZ for the product.
+3. vSwitch CIDRs with enough free IPs for ALB endpoints, ECS nodes, and Terway Pod ENIs.
+4. RAM permissions for the controller to manage ALBs, listeners, server groups, and related resources.
+5. ALB edition **Standard** or **WAF-enhanced** when attaching to the controller per guides; **Basic ALB is not supported** in this integration.
+6. If reusing an existing ALB, it must be in the **same VPC** as the cluster and not already attached to another cluster where disallowed.
 
-**Không chọn hai vSwitch cùng AZ** rồi xem đó là multi-AZ HA. Một ALB được triển khai nhiều AZ nhưng tất cả Pod ở một AZ vẫn có điểm yếu ứng dụng. Nên cấu hình **Deployment replicas**, **topology spread** và node pools ở nhiều AZ.
+**Never pick two vSwitches in the same AZ** and call it multi-AZ HA. A multi-AZ ALB fronting Pods trapped in one AZ still leaves an application single point of failure. Configure **Deployment replicas**, **topology spread**, and node pools across multiple AZs.
 
-### 2.3. Internet ALB hay Intranet ALB?
+### 2.3. Internet ALB or Intranet ALB?
 
-| Kiểu ALB | Đường truy cập | Kịch bản | Rủi ro |
+| ALB type | Access path | Use cases | Risks |
 | --- | --- | --- | --- |
-| **Internet** | Có public entry point theo cấu hình | Website, API cho khách hàng ngoài Internet | WAF/TLS/ACL/abuse, chi phí Internet |
-| **Intranet** | Chỉ truy cập qua mạng private và các kết nối được phép | API nội bộ, ứng dụng back-office | Sai route/VPN/CEN, access control nội bộ |
+| **Internet** | Public entrypoint per config | Websites, customer-facing APIs | WAF/TLS/ACL/abuse, Internet traffic fees |
+| **Intranet** | Reachable only via private network and allowed links | Internal APIs, back-office apps | Misconfigured routes/VPN/CEN, internal access control |
 
-Thông số **spec.config.addressType** được chọn khi **tạo AlbConfig/ALB**; với ALB do controller tạo, đây là thuộc tính **creation-only** theo tài liệu. Không giả định chỉ đổi Internet thành Intranet qua YAML sẽ chuyển ALB hiện có an toàn. Khi muốn đổi phương án public/private, thường phải lập kế hoạch ALB mới và cutover.
+The **spec.config.addressType** field is set when **creating AlbConfig/ALB**; for controller-created ALBs, it is **creation-only** per documentation. Do not assume changing `Internet` to `Intranet` in YAML safely converts an existing ALB. Switching public/private generally requires planning a new ALB and cutover.
 
-### 2.4. Kiểm tra tài nguyên trước khi triển khai
+### 2.4. Pre-Deployment Resource Inspection
 
-Các lệnh sau **chỉ đọc Kubernetes state** khi kubeconfig đã trỏ đúng cluster được phép:
+The following commands **read Kubernetes state only** when `kubectl` targets an authorized cluster:
 
 ~~~bash
 kubectl config current-context
@@ -129,41 +129,41 @@ kubectl get ingress -A
 kubectl get svc -A
 ~~~
 
-Kết quả cần xác định: **IngressClass alb** có tồn tại không; **AlbConfig alb** do controller tạo đã liên kết ALB nào, có listener port 80 chưa, có 443 chưa; controller add-on có hoạt động không. Với cluster đang phục vụ production, không tự tạo thêm AlbConfig cùng tên hoặc thay IngressClass đang dùng.
+Confirm: does **IngressClass `alb`** exist? Which ALB is linked to controller-created **AlbConfig `alb`**, and does it have listener port 80 or 443? Is the controller add-on running? On production clusters, never create duplicate `AlbConfig` resources with the same name or replace active `IngressClass` objects.
 
-## 3. Cài đặt ALB Ingress Controller và quản lý vòng đời
+## 3. Installing ALB Ingress Controller and Managing Its Lifecycle
 
-### 3.1. Ba lựa chọn khi cài add-on
+### 3.1. Three Installation Options
 
-Trong **ACK console → Clusters → chọn cluster → Add-ons/Components → Networking → ALB Ingress Controller**, có các phương án:
+In **ACK console → Clusters → select cluster → Add-ons/Components → Networking → ALB Ingress Controller**, options are:
 
-| Phương án | Tác động | Khi phù hợp |
+| Option | Effect | When appropriate |
 | --- | --- | --- |
-| **New** | Tạo **ALB instance** mới, **AlbConfig tên alb**, **IngressClass tên alb** và HTTP listener **80** | Cluster mới hoặc cần ALB riêng |
-| **Existing** | Liên kết ALB có sẵn đủ điều kiện, tạo AlbConfig/IngressClass | Tận dụng ALB đã chuẩn hóa |
-| **None** | Chỉ cài controller, **không tạo ALB/AlbConfig/IngressClass** | Team platform muốn chủ động tạo cấu hình riêng |
+| **New** | Creates a new **ALB instance**, **AlbConfig named `alb`**, **IngressClass named `alb`**, and HTTP listener **80** | New clusters or dedicated ALB needed |
+| **Existing** | Binds an eligible existing ALB, creates AlbConfig/IngressClass | Reusing a standardized ALB |
+| **None** | Installs controller only, **creates no ALB/AlbConfig/IngressClass** | Platform team wants to manage custom configs explicitly |
 
-Khi chọn **New/Existing**, không tự tạo thêm các tài nguyên có tên **alb** nếu đã có. Chọn **None** mà quên tạo AlbConfig/IngressClass sẽ khiến Ingress không có ALB nào để áp dụng.
+When picking **New/Existing**, never create duplicate resources named `alb` if already present. Picking **None** and forgetting to create `AlbConfig`/`IngressClass` leaves Ingresses with no ALB to reconcile to.
 
-### 3.2. Phiên bản controller và cấp quyền
+### 3.2. Controller Versions and Permissions
 
-ACK managed clusters tạo sau **05/2024** không hỗ trợ add-on ALB Ingress Controller quá cũ **v2.12.0-aliyun.1** hoặc trước đó do thay đổi hạn chế bảo mật. Tài liệu release notes có các phiên bản mới hơn trong năm 2026; hãy chọn bản **tương thích với Kubernetes/cluster** và đọc release notes trước khi upgrade.
+ACK managed clusters created after **05/2024** no longer support overly old ALB Ingress Controller add-on **v2.12.0-aliyun.1** or earlier due to security restrictions. Release notes list newer 2026 versions; pick one **compatible with your Kubernetes/cluster version** and read release notes before upgrading.
 
-Quyền RAM phải được cấp qua **cluster-managed roles/service accounts** theo hướng dẫn ACK; ở **ACK dedicated** có bước cấp quyền riêng. Không nhúng AccessKey vào Pod YAML. Kiểm tra controller có quyền tạo/sửa ALB, listener, server group và truy cập API tương ứng; lỗi thiếu quyền thường xuất hiện trong event/controller logs và ALB resource không được tạo.
+RAM permissions must be granted through **cluster-managed roles/service accounts** per ACK guidance; **ACK dedicated** has its own grant steps. Never embed AccessKeys in Pod YAML. Verify the controller has rights to create/modify ALBs, listeners, and server groups; missing permissions show up in events/controller logs and block ALB creation.
 
-### 3.3. Controller quản lý ALB: tránh hai nguồn thay đổi
+### 3.3. Controller Manages ALB: Avoid Two Sources of Truth
 
-Một **AlbConfig** ánh xạ **1:1 tới một ALB instance**, còn nhiều Ingress có thể dùng chung IngressClass/ALB đó khi thiết kế cho phép.
+One **AlbConfig** maps **1:1 to one ALB instance**, while multiple Ingresses can share that IngressClass/ALB if design permits.
 
-**Không sửa trực tiếp listener, ACL, tags, timeout, access logs hoặc forward rules trên ALB console** của ALB do AlbConfig quản lý. Controller reconcile từ Kubernetes có thể **ghi đè thay đổi thủ công** hoặc tạo drift/error. Nếu muốn thay cấu hình, cập nhật **AlbConfig hoặc Ingress annotations** tương ứng, theo quy trình change và kiểm tra diff.
+**Never directly modify listeners, ACLs, tags, timeouts, access logs, or forward rules in the ALB console** for an ALB managed by `AlbConfig`. Controller reconciles from Kubernetes can **overwrite manual edits** or trigger drift/errors. Make changes via **AlbConfig or Ingress annotations** under change review and diff checks.
 
-Khi xóa **AlbConfig**, controller có thể release **ALB instance liên kết**. Khi gỡ controller, tài liệu hướng dẫn xử lý AlbConfig theo thứ tự để tránh tài nguyên orphan hoặc mất ALB ngoài ý muốn. **Không xóa AlbConfig trong production chỉ để thử câu lệnh cleanup.**
+Deleting **AlbConfig** may release the **associated ALB instance**. When uninstalling the controller, docs prescribe ordering `AlbConfig` cleanup carefully to avoid orphaned resources or unintended ALB deletion. **Never delete `AlbConfig` in production just to test cleanup commands.**
 
-## 4. AlbConfig – IngressClass – Ingress: mối liên kết bắt buộc
+## 4. AlbConfig – IngressClass – Ingress: The Required Chain
 
-### 4.1. AlbConfig là custom resource của Alibaba Cloud
+### 4.1. AlbConfig Is an Alibaba Cloud Custom Resource
 
-Một ví dụ **chỉ dành cho lab** khi cài controller bằng lựa chọn **None** và cần tạo ALB mới:
+**Lab-only** example when the controller was installed with **None** and needs a new ALB:
 
 ~~~yaml
 apiVersion: alibabacloud.com/v1
@@ -183,13 +183,13 @@ spec:
       protocol: HTTP
 ~~~
 
-Phải thay các vSwitch IDs bằng **hai vSwitch thực** ở hai AZ được ALB hỗ trợ trong cùng VPC ACK. Các tên minh họa chưa chắc hợp lệ; không apply trước khi thay. Mẫu trên có thể tạo **ALB public tính phí** nếu áp dụng thật.
+Replace vSwitch IDs with **two real vSwitches** in two ALB-supported AZs in the same ACK VPC. Illustrative IDs are invalid; never apply before replacing. Applying this template provisions a **billable public ALB**.
 
-**Không tạo mẫu này khi installation mode đã có AlbConfig alb**, trừ khi bạn chủ đích thêm **ALB thứ hai**, có quota và đã duyệt chi phí.
+**Do not create this when installation mode already provisioned `AlbConfig alb`**, unless intentionally adding a **second ALB** with approved quota and budget.
 
-### 4.2. IngressClass gắn AlbConfig với Ingress
+### 4.2. IngressClass Links AlbConfig to Ingress
 
-Với AlbConfig tên **alb-lab**, một IngressClass tương ứng:
+Matching `IngressClass` for `AlbConfig` named **alb-lab**:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -204,24 +204,24 @@ spec:
     name: alb-lab
 ~~~
 
-Khi Ingress chỉ định **spec.ingressClassName: alb-lab**, controller áp dụng rule lên ALB instance trong AlbConfig **alb-lab**. Nếu controller cài kiểu **New** và đã tạo mặc định **alb**, thường dùng **ingressClassName: alb** mà không cần tạo hai manifest trên.
+When an Ingress sets **spec.ingressClassName: alb-lab**, the controller syncs rules onto the ALB instance in `AlbConfig alb-lab`. If the controller used **New** and created default **alb**, typically reference **ingressClassName: alb** without creating these two manifests.
 
-### 4.3. Một ALB phục vụ nhiều Ingress hay nhiều ALB riêng?
+### 4.3. One Shared ALB for Many Ingresses or Separate ALBs?
 
-| Thiết kế | Ưu điểm | Cần cân nhắc |
+| Design | Advantage | Considerations |
 | --- | --- | --- |
-| **Một ALB, nhiều Ingress** | Ít ALB instances, chia sẻ listener và capacity | Rule limits, blast radius, security boundary, ownership |
-| **ALB riêng cho ứng dụng nhạy cảm** | Tách WAF/access logs/network/chi phí rõ | Nhiều resources và phí cố định hơn |
-| **Public ALB và private ALB riêng** | Tách traffic người dùng và nội bộ | Cần hai AlbConfig/IngressClass và DNS riêng |
-| **ALB riêng cho môi trường prod/dev** | Dễ quản trị thay đổi và hạn chế rủi ro | Tăng chi phí nhưng giảm nhầm cấu hình |
+| **One ALB, multiple Ingresses** | Fewer ALB instances, shared listeners and capacity | Rule limits, blast radius, security boundaries, ownership |
+| **Dedicated ALB for sensitive apps** | Clean separation of WAF/access logs/network/billing | More resources and higher base fees |
+| **Separate public and private ALBs** | Separates external and internal traffic | Needs two AlbConfigs/IngressClasses and separate DNS |
+| **Dedicated ALBs for prod/dev** | Cleaner change control and lower risk | Higher cost, yet prevents config accidents |
 
-Một ALB có giới hạn listeners, certificates, forward rules, server groups và capacity; phải đối chiếu **quotas thực tế** trước khi gom hàng chục ứng dụng vào cùng ALB. Không trộn traffic dev và prod trên cùng ALB chỉ vì muốn giảm phí.
+Each ALB has limits on listeners, certificates, forwarding rules, server groups, and capacity; check **actual quotas** before packing dozens of apps onto one ALB. Never mix dev and prod traffic on the same ALB merely to save fees.
 
-## 5. Triển khai HTTP route: Deployment → Service → Ingress
+## 5. Deploying an HTTP Route: Deployment → Service → Ingress
 
-### 5.1. Mô hình thực hành
+### 5.1. Lab Model
 
-Giả sử ACK cluster đã cài ALB Ingress Controller bằng tùy chọn **New**, có **AlbConfig alb** và **IngressClass alb**. Ứng dụng demo nằm ở namespace **shop-demo** và phục vụ domain minh họa **shop.example.com**.
+Suppose the ACK cluster installed ALB Ingress Controller using **New**, providing **AlbConfig `alb`** and **IngressClass `alb`**. The demo app lives in namespace **shop-demo** serving illustrative domain **shop.example.com**.
 
 ~~~text
 http://shop.example.com/
@@ -239,9 +239,9 @@ Service shop-web-svc:80
 2 Pods nginx-demo:80
 ~~~
 
-Image **nginxdemos** trong ví dụ lấy từ tài liệu ACK; chỉ dùng trong lab, không tự dùng image tag latest cho production khi chưa kiểm chứng. Với production, pin image digest, dùng registry được tin cậy và cập nhật theo quy trình bảo mật.
+The **nginxdemos** image comes from ACK docs; use for lab only—never deploy unverified `latest` tags to production. In production, pin digests from trusted registries under security workflows.
 
-### 5.2. Namespace, Deployment và Service
+### 5.2. Namespace, Deployment, and Service
 
 ~~~yaml
 apiVersion: v1
@@ -292,9 +292,9 @@ spec:
       protocol: TCP
 ~~~
 
-**Manifest dùng Service ClusterIP khi ACK chạy Terway.** Nếu cluster dùng **Flannel**, sửa Service thành **type: NodePort** trước khi apply; Flannel không hỗ trợ ClusterIP làm backend ALB Ingress. Service type LoadBalancer cũng được hỗ trợ nhưng có thể tạo một load balancer khác, gây phí và phức tạp hơn.
+**This manifest uses `Service ClusterIP` assuming ACK runs Terway.** If the cluster uses **Flannel**, change Service to **type: NodePort** before applying; Flannel does not support `ClusterIP` as an ALB Ingress backend. `Service type: LoadBalancer` also works, yet provisions an extra load balancer adding cost and complexity.
 
-Kiểm tra Pod và endpoint trước khi tạo Ingress:
+Inspect Pods and endpoints before creating the Ingress:
 
 ~~~bash
 kubectl get deployment,service,pods -n shop-demo -o wide
@@ -303,9 +303,9 @@ kubectl rollout status deployment/shop-web -n shop-demo
 kubectl describe service shop-web-svc -n shop-demo
 ~~~
 
-**Namespace** chỉ là phạm vi logic của Kubernetes object; không tự tạo network isolation. Muốn chặn truy cập giữa namespace phải kết hợp NetworkPolicy hoặc các lớp security được CNI hỗ trợ.
+**Namespace** is only a logical scope for Kubernetes objects; it provides no network isolation on its own. Blocking cross-namespace access requires NetworkPolicy or CNI-supported security layers.
 
-### 5.3. Tạo Ingress và health check
+### 5.3. Creating Ingress and Health Checks
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -337,17 +337,17 @@ spec:
                   number: 80
 ~~~
 
-Điểm kiểm tra:
+Checkpoints:
 
-- **ingressClassName** phải tham chiếu đúng IngressClass/AlbConfig đang hoạt động.
-- **Service** phải ở cùng namespace với Ingress, selector phải chọn đúng Pod và **port** phải bằng số được khai báo ở Service (không tự lấy containerPort).
-- Annotation health check dùng **GET /** thay cho mặc định HEAD, vì không phải backend nào cũng hỗ trợ HEAD trả 2xx.
-- **shop.example.com** là tên miền minh họa; dùng domain do bạn quản lý hoặc Host header khi kiểm thử.
-- Mặc định ALB mới do controller tạo có listener **HTTP 80**, chưa có listener HTTPS 443.
+- **ingressClassName** must point to the active IngressClass/AlbConfig.
+- **Service** must sit in the same namespace as the Ingress, its selector must match Pods, and **port** must match the Service port (not blindly the containerPort).
+- Health check annotation sets **GET /** instead of default HEAD, since not all backends return 2xx for HEAD.
+- **shop.example.com** is illustrative; use a domain you own or pass a `Host` header while testing.
+- By default, a controller-created ALB starts with listener **HTTP 80**, without HTTPS 443.
 
-### 5.4. Thực hiện có kiểm soát
+### 5.4. Controlled Execution
 
-Sau khi lưu các resource vào **shop-web.yaml** trong môi trường lab được phép:
+After saving resources into **shop-web.yaml** in an authorized lab:
 
 ~~~bash
 kubectl config current-context
@@ -361,11 +361,11 @@ kubectl get ingressclass alb -o yaml
 kubectl get albconfig alb -o yaml
 ~~~
 
-Trên production có GitOps, thay đổi phải đi qua repository/pipeline được phê duyệt; không apply một bản manifest chưa review. Nếu câu lệnh dry-run hoặc diff thất bại, dừng và sửa, không bỏ qua lỗi rồi tiếp tục.
+In production using GitOps, changes must pass approved repositories/pipelines; never apply unreviewed manifests. If `dry-run` or `diff` fails, stop and fix rather than ignoring errors.
 
-### 5.5. DNS và request đầu tiên
+### 5.5. DNS and First Request
 
-ALB có **DNS name** trong console/Ingress status. Với domain public, thường tạo **CNAME** từ tên miền ứng dụng đến DNS của ALB; không hardcode một IP thay đổi theo kiến trúc. Có thể kiểm thử host-based routing **trước khi sửa DNS**:
+ALB exposes a **DNS name** in the console and Ingress status. For public domains, create a **CNAME** from the app domain to the ALB DNS name; never hardcode dynamic ALB IPs. You can test host-based routing **before updating DNS**:
 
 ~~~bash
 ALB_DNS="REPLACE-WITH-ALB-DNS-NAME"
@@ -376,9 +376,9 @@ kubectl get svc shop-web-svc -n shop-demo -o yaml
 kubectl get endpointslice -n shop-demo
 ~~~
 
-Với **Intranet ALB**, phải chạy từ ECS/VPC hoặc mạng có kết nối hợp lệ. DNS trỏ về private ALB không làm client Internet có quyền truy cập.
+With an **Intranet ALB**, run tests from an ECS/VPC or connected private network. Pointing public DNS to a private ALB does not grant Internet clients access.
 
-### 5.6. Nhiều Service cùng host, route theo path
+### 5.6. Multiple Services on One Host, Path-Based Routing
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -408,38 +408,38 @@ spec:
                   number: 80
 ~~~
 
-Đây là ví dụ route giả định **orders-svc** đã tồn tại cùng namespace. Ingress không tự xóa **/api/orders** khỏi URI gửi về backend; nếu ứng dụng chỉ phục vụ **/**, cần cấu hình path rewrite của ALB và kiểm thử lại. Khi nhiều rules chồng nhau, phải kiểm tra **priority/order** và không trông chờ thứ tự xuất hiện trong file YAML luôn quyết định kết quả.
+This routing example assumes **orders-svc** already exists in the same namespace. Ingress does not strip **/api/orders** from the URI sent to backends; if the app only serves **/**, configure ALB path rewrite and re-test. When rules overlap, verify **priority/order** rather than assuming YAML file order always governs execution.
 
-Không đưa **admin.example.com** lên chung Internet ALB chỉ vì ít ai biết URL; yêu cầu API nội bộ nên dùng **Intranet ALB** riêng hoặc policy truy cập phù hợp.
+Never put **admin.example.com** on a shared Internet ALB just because few people know the URL; internal APIs belong behind a dedicated **Intranet ALB** or strict access policies.
 
-## 6. HTTPS, chứng chỉ, redirect và TLS tới backend
+## 6. HTTPS, Certificates, Redirects, and TLS to Backends
 
-### 6.1. Hai chặng bảo mật đường truyền
+### 6.1. Two Transport Security Hops
 
-ALB có thể **terminate TLS** ở listener HTTPS 443, sau đó forward tới Pod qua HTTP, HTTPS hoặc gRPC theo cấu hình. **HTTPS từ browser đến ALB không tự bảo đảm HTTPS từ ALB đến Pod**.
+ALB can **terminate TLS** at the HTTPS 443 listener, then forward to Pods over HTTP, HTTPS, or gRPC per configuration. **HTTPS from browser to ALB does not automatically encrypt traffic from ALB to Pods.**
 
 ~~~text
-Browser ── HTTPS/TLS ──> ALB:443 ── HTTP hoặc HTTPS ──> Backend Pod
+Browser ── HTTPS/TLS ──> ALB:443 ── HTTP or HTTPS ──> Backend Pod
                 ^                          ^
-         Chứng chỉ tại ALB          Backend-protocol thực tế
+       Certificate on ALB          Actual backend-protocol
 ~~~
 
-Tài liệu Alibaba Cloud ACK cập nhật **12/10/2026** mô tả ba cách cung cấp chứng chỉ:
+Alibaba Cloud ACK docs updated **12/10/2026** describe three certificate provisioning methods:
 
-| Phương án | Nơi lưu chứng chỉ | Khi phù hợp |
+| Method | Where certificates live | When suitable |
 | --- | --- | --- |
-| **Automatic certificate discovery** | Certificate Management Service; tìm theo TLS host | Team quản lý cert tập trung ở cloud |
-| **Kubernetes TLS Secret** | Secret loại kubernetes.io/tls cùng namespace Ingress | Cert-manager hoặc pipeline quản lý cert trong cluster |
-| **Certificates trong AlbConfig** | Certificate ID từ Certificate Management Service | Team platform muốn chỉ định cert ở HTTPS listener |
+| **Automatic certificate discovery** | Certificate Management Service; matched by TLS host | Team manages certs centrally in cloud |
+| **Kubernetes TLS Secret** | Secret of type `kubernetes.io/tls` in Ingress namespace | Cert-manager or pipeline manages certs in-cluster |
+| **Certificates in AlbConfig** | Certificate ID from Certificate Management Service | Platform team pins certs directly on HTTPS listener |
 
-Với TLS Secret, phải quản lý private key, quyền RBAC, backup/renewal và encryption at rest cho cluster theo yêu cầu. Không đưa certificate private key vào Git hoặc các ví dụ công khai.
+With TLS Secrets, manage private keys, RBAC permissions, backup/renewal, and cluster encryption at rest. Never place certificate private keys in Git or public examples.
 
-### 6.2. ALB mới mặc định chưa có HTTPS listener
+### 6.2. New ALBs Lack an HTTPS Listener by Default
 
-Khi controller cài kiểu New, **AlbConfig alb** thường chỉ có **HTTP:80**. Để bật HTTPS, cập nhật AlbConfig hiện hữu, thêm listener:
+When installed with **New**, **AlbConfig `alb`** normally has only **HTTP:80**. To enable HTTPS, update the existing `AlbConfig` to add listener 443:
 
 ~~~yaml
-# Trích đoạn spec.listeners, KHÔNG phải manifest AlbConfig hoàn chỉnh.
+# spec.listeners excerpt, NOT a complete AlbConfig manifest.
 spec:
   listeners:
     - port: 80
@@ -448,7 +448,7 @@ spec:
       protocol: HTTPS
 ~~~
 
-Thực hiện:
+Execute:
 
 ~~~bash
 kubectl get albconfig alb -o yaml
@@ -456,21 +456,21 @@ kubectl edit albconfig alb
 kubectl get albconfig alb -o yaml
 ~~~
 
-**Giữ nguyên spec.config** và các listener/cert/ACL/log hiện có. Trích đoạn trên chỉ minh họa vị trí field; không apply nó như một file đầy đủ vì có thể làm mất cấu hình. HTTPS listener cần chứng chỉ tương thích, nếu không controller có thể báo lỗi hoặc ALB không phục vụ HTTPS.
+**Preserve `spec.config`** and existing listeners/certs/ACLs/logs. This snippet shows field placement only; never apply it as a standalone file or existing configs may be wiped. An HTTPS listener requires a compatible certificate; otherwise the controller errors or ALB fails to serve HTTPS.
 
-### 6.3. Dùng TLS Secret cho Ingress
+### 6.3. Using a TLS Secret with Ingress
 
-Giả sử đã có chứng chỉ hợp lệ cho **shop.example.com** tại máy quản trị:
+Assuming a valid certificate exists for **shop.example.com** on the admin workstation:
 
 ~~~bash
-# Chỉ thực hiện trên cluster lab; không commit private key.
+# Lab only; never commit private keys.
 kubectl create secret tls shop-tls \
   --cert=shop-cert.pem \
   --key=shop-key.pem \
   -n shop-demo
 ~~~
 
-Một Ingress HTTPS thay thế cho Ingress HTTP trước đó:
+HTTPS Ingress replacing the earlier HTTP Ingress:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -505,65 +505,65 @@ spec:
                   number: 80
 ~~~
 
-**Ý nghĩa:**
+**Meaning:**
 
-- **listen-ports** chọn cả HTTP 80 và HTTPS 443 cho Ingress; hai listeners phải có trong AlbConfig.
-- **ssl-redirect: true** redirect từ HTTP sang HTTPS; theo Alibaba Cloud ALB Ingress tài liệu hiện hành, dùng **HTTP 308**.
-- **backend-protocol: http** nghĩa là ALB kết nối tới backend bằng HTTP; chứng chỉ HTTPS chỉ bảo vệ chặng client→ALB.
-- **tls.hosts** phải phù hợp host của routing rule, **secretName** tham chiếu Secret ở cùng namespace.
+- **listen-ports** attaches the Ingress to both HTTP 80 and HTTPS 443; both listeners must exist in `AlbConfig`.
+- **ssl-redirect: true** redirects HTTP to HTTPS; per current Alibaba Cloud ALB Ingress docs, uses **HTTP 308**.
+- **backend-protocol: http** tells ALB to talk HTTP to backends; the TLS cert protects only client→ALB.
+- **tls.hosts** must match routing hosts, and **secretName** references a Secret in the same namespace.
 
-Trong lab, **sửa Ingress shop-web-ingress hiện có**, đừng tạo một Ingress thứ hai trùng host/path rồi khiến rule priority xung đột.
+In the lab, **update existing `shop-web-ingress`** instead of creating a second Ingress with overlapping host/path that causes rule priority conflicts.
 
-### 6.4. Dùng Certificate Management Service
+### 6.4. Using Certificate Management Service
 
-Nếu cert được quản lý ở **Certificate Management Service (CMS)**, có thể dùng **automatic discovery** theo host trong spec.tls mà **không điền secretName**, hoặc chỉ định certificate ID trong AlbConfig listener theo tài liệu. Chọn một cơ chế rõ ràng và kiểm tra **precedence** khi nhiều cơ chế cùng áp dụng. Chứng chỉ ở CMS thay đổi không phải lúc nào cũng được controller dùng ngay nếu không có reconcile event; xem hướng dẫn refresh/renewal của đúng version.
+If certs live in **Certificate Management Service (CMS)**, use **automatic discovery** by matching hosts in `spec.tls` **without `secretName`**, or specify certificate IDs on the `AlbConfig` listener per docs. Pick one clear mechanism and check **precedence** if combining methods. CMS cert updates do not always take effect immediately without a reconcile event; check renewal/refresh docs for your version.
 
-**Không bật HTTPS bằng self-signed certificate cho production public** vì client thường không tin CA; self-signed chỉ phù hợp lab cô lập.
+**Never enable public production HTTPS with self-signed certificates**, as browsers/clients reject untrusted CAs; self-signed certs belong solely in isolated labs.
 
-### 6.5. HTTPS tới backend và HTTP/2 hoặc gRPC
+### 6.5. HTTPS to Backends and HTTP/2 or gRPC
 
-Annotation **alb.ingress.kubernetes.io/backend-protocol** cho phép các giá trị chính **http**, **https** và **grpc** theo loại listener. Nếu muốn TLS từ ALB đến Pod:
+Annotation **alb.ingress.kubernetes.io/backend-protocol** supports **http**, **https**, and **grpc** depending on listener type. To use TLS from ALB to Pods:
 
-1. Container thực sự lắng nghe HTTPS ở đúng port.
-2. Service **targetPort** và Ingress Service port trỏ tới cổng đó.
-3. Chọn backend-protocol **https**.
-4. Đặt health check protocol tương thích với backend.
-5. Kiểm tra chứng chỉ của backend, cách ALB xử lý TLS, khả năng hỗ trợ SNI/trust theo sản phẩm và network path thực.
+1. Containers must actually listen on HTTPS on the right port.
+2. Service `targetPort` and Ingress Service port must point to that port.
+3. Set `backend-protocol: https`.
+4. Set a health check protocol compatible with the backend.
+5. Verify backend certificates, ALB TLS handling, SNI/trust behavior, and live network paths.
 
-Đừng giả định Secret TLS của Ingress cũng tự cấu hình HTTPS trên Spring Boot container. Với gRPC, ALB có điều kiện về HTTPS listener, protocol và health check gRPC riêng; kiểm tra docs thay vì chỉ đổi chuỗi annotation.
+Do not assume an Ingress TLS Secret configures HTTPS inside your Spring Boot container. For gRPC, ALB enforces specific HTTPS listener, protocol, and gRPC health check rules; read docs rather than just changing an annotation string.
 
-### 6.6. Kiểm tra chứng chỉ và chuyển hướng
+### 6.6. Verifying Certificates and Redirects
 
 ~~~bash
-# Sau khi DNS hợp lệ:
+# Once DNS is valid:
 curl -Iv https://shop.example.com/
 curl -I http://shop.example.com/
 
-# Xem chứng chỉ do ALB trả:
+# Inspect certificate served by ALB:
 openssl s_client -connect shop.example.com:443 \
   -servername shop.example.com -showcerts
 ~~~
 
-Xác nhận chứng chỉ SAN đúng domain, chain/expiry, TLS versions và HTTP→HTTPS redirect không tạo vòng lặp. **Không dùng curl -k** để bỏ qua lỗi chứng chỉ trong kiểm tra production.
+Confirm SAN matches the domain, chain/expiry, TLS versions, and that HTTP→HTTPS redirect creates no loops. **Never use `curl -k`** to ignore certificate errors during production verification.
 
-Backend Spring Boot có thể dựa vào **X-Forwarded-Proto, X-Forwarded-For, Host** để nhận biết client scheme và IP; cần trust proxy đúng cách. Không tin forwarding headers do client tự gửi khi ALB chưa kiểm soát/sanitize theo chính sách. Các chính sách CORS, HSTS, cookie Secure/SameSite và CSRF phải được kiểm chứng riêng.
+Spring Boot backends may rely on **X-Forwarded-Proto, X-Forwarded-For, Host** to detect client scheme and IP; configure trusted proxies carefully. Never trust forwarding headers sent directly by clients unless ALB sanitizes/overwrites them per policy. Verify CORS, HSTS, Secure/SameSite cookies, and CSRF independently.
 
-## 7. Health check hai tầng: Kubernetes và ALB
+## 7. Two-Tier Health Checks: Kubernetes and ALB
 
-### 7.1. Readiness không giống ALB health check
+### 7.1. Readiness Differs from ALB Health Checks
 
-| Kiểm tra | Thực hiện bởi | Mục đích | Tín hiệu |
+| Check | Performed by | Purpose | Signal |
 | --- | --- | --- | --- |
-| **Startup probe** | Kubelet | Cho app đủ thời gian khởi tạo | Container startup |
-| **Liveness probe** | Kubelet | Quyết định restart container khi app không còn hoạt động | Healthy ở mức process |
-| **Readiness probe** | Kubelet | Quyết định Pod có đủ điều kiện nhận request qua Service | Endpoint Ready |
-| **ALB health check** | ALB server group | Đánh giá backend có thể phục vụ traffic qua ALB không | Healthy/Unhealthy trên ALB |
+| **Startup probe** | Kubelet | Give app time to initialize | Container startup |
+| **Liveness probe** | Kubelet | Restart container when app is deadlocked | Process-level health |
+| **Readiness probe** | Kubelet | Control whether Pod receives Service traffic | Endpoint Ready |
+| **ALB health check** | ALB server group | Verify backend can serve traffic via ALB | Healthy/Unhealthy in ALB |
 
-Pod Kubernetes **Running** chưa chắc **Ready**, và Pod Ready chưa chắc ALB đã cho backend **Healthy**. Một Pod có thể trả HTTP 200 cho readiness endpoint nhưng ALB lại probe sai **path, method, host header, port hoặc protocol** và đánh dấu Unhealthy.
+A Kubernetes **Running** Pod is not necessarily **Ready**, and a Ready Pod is not necessarily **Healthy** in ALB. A Pod might return HTTP 200 on readiness while ALB probes the wrong **path, method, host header, port, or protocol** and marks it Unhealthy.
 
-### 7.2. Spring Boot Actuator readiness endpoint
+### 7.2. Spring Boot Actuator Readiness Endpoint
 
-Với một Spring Boot API, có thể dùng **/actuator/health/readiness** và **/actuator/health/liveness**, sau khi cài Actuator và cấu hình health probes. Trong ứng dụng, một cấu hình minh họa:
+For Spring Boot APIs, use **/actuator/health/readiness** and **/actuator/health/liveness** after adding Actuator and enabling health probes. Illustrative app config:
 
 ~~~yaml
 management:
@@ -577,10 +577,10 @@ management:
         include: health,info
 ~~~
 
-Kubernetes Deployment dùng các probes khác nhau:
+Kubernetes Deployment using distinct probes:
 
 ~~~yaml
-# Trích đoạn spec.template.spec.containers[0] trong Deployment.
+# Excerpt from spec.template.spec.containers[0] in Deployment.
 containers:
   - name: orders-api
     image: registry.example.com/shop/orders-api:1.0.0
@@ -606,11 +606,11 @@ containers:
       failureThreshold: 3
 ~~~
 
-**Image registry.example.com chỉ là placeholder**, và các probe phải được đưa đúng vị trí trong Deployment thật. Tùy phiên bản Spring Boot/Spring Security, endpoints có thể bị giới hạn; hãy bảo đảm **readiness trả 200 khi sẵn sàng**, không bị login redirect/401, còn khi không sẵn sàng trả trạng thái báo lỗi. Không làm liveness phụ thuộc vào RDS/OSS đến mức sự cố dịch vụ bên ngoài khiến toàn bộ container restart đồng loạt.
+**Image `registry.example.com` is a placeholder**, and probes belong inside the full Deployment manifest. Depending on Spring Boot/Spring Security versions, endpoints may be secured; ensure **readiness returns 200 when ready**, never a login redirect or 401, and returns an error code when unready. Avoid tying liveness to RDS/OSS so tightly that an external outage restarts all containers simultaneously.
 
-### 7.3. ALB health check cho API
+### 7.3. ALB Health Checks for APIs
 
-Một Ingress route tới orders-svc có thể dùng:
+An Ingress routing to `orders-svc` can declare:
 
 ~~~yaml
 metadata:
@@ -626,43 +626,43 @@ metadata:
     alb.ingress.kubernetes.io/unhealthy-threshold-count: "3"
 ~~~
 
-Các annotations này cấu hình **ALB server group** theo hướng dẫn. Trường healthcheck-enabled mặc định có thể là **false**, nên bật và đặt chính xác khi backend cần health check riêng. **ALB health check** không tự copy **readinessProbe** từ Pod. Khi gắn nhiều Service/rules, kiểm tra phạm vi tác dụng annotation và server group thực tế thay vì cho rằng mọi route đều dùng cùng health config.
+These annotations configure the **ALB server group** per documentation. `healthcheck-enabled` may default to **false**, so enable and tune it explicitly when backends need specific checks. **ALB health checks** do not automatically copy Pod **readinessProbes**. When combining multiple Services/rules, verify annotation scope and actual server groups rather than assuming every route shares the same health config.
 
-### 7.4. Cân bằng probe với thời gian startup
+### 7.4. Balancing Probes with Startup Time
 
-Một ứng dụng Java có thể cần 20–60 giây để khởi tạo schema/cache. Nếu liveness quá sớm, kubelet liên tục restart app. Nếu ALB unhealthy threshold quá nhạy, ALB có thể loại backend khi chỉ có độ trễ nhỏ. Ngược lại health interval quá dài khiến failover chậm.
+A Java app may take 20–60 seconds to initialize schemas/caches. Too-early liveness triggers restart loops. Too-sensitive ALB unhealthy thresholds drop backends during brief latency blips. Conversely, overly long intervals slow failover.
 
-Với mọi môi trường cần quyết định:
+For every environment, establish:
 
-- Thời gian khởi tạo/p99 startup của ứng dụng.
-- Khi nào Pod thật sự sẵn sàng nhận request.
-- Độ trễ cho phép để ALB loại backend không khỏe.
-- Thời gian giữ connection khi scale down/rolling deploy.
-- Thời gian và số backend tối thiểu để đáp ứng SLO.
+- Application initialization / p99 startup duration.
+- When a Pod is genuinely ready for traffic.
+- Acceptable detection lag for ALB to pull unhealthy backends.
+- In-flight connection drain time during scale-in/rolling updates.
+- Minimum backend count and recovery time to meet SLOs.
 
-Trên Kubernetes, **PodDisruptionBudget**, rollingUpdate **maxUnavailable/maxSurge**, readiness và **preStop/terminationGracePeriodSeconds** giúp giảm gián đoạn. Trên ALB, có **connection draining** và **slow start** khi hỗ trợ; chúng bổ sung cho nhau, không thay thế.
+In Kubernetes, **PodDisruptionBudget**, rollingUpdate `maxUnavailable/maxSurge`, readiness, and `preStop/terminationGracePeriodSeconds` reduce disruption. On ALB, **connection draining** and **slow start** complement them—neither replaces the other.
 
-## 8. Canary release, routing priority và advanced annotations
+## 8. Canary Releases, Routing Priority, and Advanced Annotations
 
-### 8.1. Canary là phân phối request có điều kiện
+### 8.1. Canary Is Conditional Request Distribution
 
-Giả sử team shop chuẩn bị nâng cấp **orders-api v1 → v2**. Thay vì chuyển 100% traffic ngay, tạo một **Service v2** và một **canary Ingress** cùng host/path với Ingress production. ALB phân traffic theo header/cookie/weight theo rule được hỗ trợ.
+Suppose the shop team upgrades **orders-api v1 → v2**. Instead of shifting 100% of traffic immediately, create a **v2 Service** and a **canary Ingress** sharing the production Ingress's host/path. ALB splits traffic by header/cookie/weight per supported rules.
 
 ~~~mermaid
 flowchart LR
     C["Client"] --> ALB["ALB listener 443"]
-    ALB --> TEST{"Có header test hoặc điều kiện canary?"}
+    ALB --> TEST{"Test header or canary condition?"}
     TEST -- "Test cohort" --> V2["orders-v2-svc"]
-    TEST -- "Khác" --> WEIGHT{"Tỷ lệ canary?"}
+    TEST -- "Other" --> WEIGHT{"Canary weight?"}
     WEIGHT -- "10%" --> V2
     WEIGHT -- "90%" --> V1["orders-v1-svc"]
 ~~~
 
-Theo hướng dẫn **ALB Ingress canary 23/06/2026**, thứ tự điều kiện có độ ưu tiên: **header → cookie → weight**. Với môi trường có canary rule theo header và theo weight, nên tạo **hai canary Ingress riêng**, không trộn header/cookie-based và weight-based trong cùng một Ingress.
+Per **ALB Ingress canary docs dated 23/06/2026**, condition evaluation priority is: **header → cookie → weight**. When combining header-based and weight-based canary rules, create **two separate canary Ingresses** rather than mixing header/cookie and weight rules in one Ingress.
 
-### 8.2. Canary theo weight
+### 8.2. Weight-Based Canary
 
-Giả sử Ingress chính đã route **api.example.com/api/orders** tới **orders-v1-svc:80**. Sau khi triển khai **orders-v2-svc** cùng namespace, thêm Ingress canary:
+Suppose the primary Ingress routes **api.example.com/api/orders** to **orders-v1-svc:80**. After deploying **orders-v2-svc** in the same namespace, add a canary Ingress:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -689,13 +689,13 @@ spec:
                   number: 80
 ~~~
 
-**Yêu cầu bắt buộc:** Có Ingress production cùng host/path, canary Ingress đặt **canary: "true"** và host **khớp chính xác** host production. Với nhiều canary rules, chỉ định **order** (1–1000, số nhỏ ưu tiên cao) để tránh hành vi phụ thuộc sắp xếp tên/namespace.
+**Mandatory requirements:** a production Ingress with the same host/path must exist, the canary Ingress sets **canary: "true"**, and the host **matches exactly**. With multiple canary rules, set **order** (1–1000, lower number = higher priority) to avoid behavior depending on name/namespace sorting.
 
-**10% là phân phối dựa trên traffic và policy**, không phải cam kết cứ 10 request là một request v2. Sticky session, retry, khách hàng có tần suất request khác nhau và tập mẫu nhỏ có thể khiến kết quả quan sát khác 10%.
+**10% is a traffic distribution policy**, not a guarantee that exactly 1 in every 10 requests hits v2. Sticky sessions, retries, uneven client rates, and small sample sizes cause observed ratios to vary around 10%.
 
-### 8.3. Canary theo header
+### 8.3. Header-Based Canary
 
-Để nhóm QA có thể thử v2 ngay cả khi chưa cho nhiều khách hàng vào:
+To let QA test v2 before exposing it broadly to customers:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -730,98 +730,98 @@ curl -i -H 'X-Release-Track: qa' https://api.example.com/api/orders
 curl -i https://api.example.com/api/orders
 ~~~
 
-Backend v1 và v2 nên có response header hoặc log marker khác nhau để biết request đi đâu. Nếu người dùng có thể tự gán header canary và v2 chứa tính năng chưa được phép công khai, **header-based canary không phải authorization**. Chỉ sử dụng nó cho thử nghiệm traffic, không làm ranh giới bảo mật cho feature nhạy cảm.
+Backends v1 and v2 should emit distinct response headers or log markers to verify routing. Since external callers can forge headers if v2 holds unreleased features, **header-based canary is not authorization**. Use it for traffic testing, never as a security boundary for sensitive features.
 
-### 8.4. Canary theo cookie
+### 8.4. Cookie-Based Canary
 
-Có thể dùng annotation **canary-by-cookie** và giá trị cookie **always** hoặc **never** theo tài liệu. Ví dụ nếu tên cookie là **qa_track**, client có giá trị **always** sẽ được route tới canary theo rule phù hợp, giá trị **never** sẽ dùng phiên bản cũ. Không giả định cookie bất kỳ như **beta=true** được ALB hiểu nếu khác định dạng mà controller yêu cầu.
+Use annotation **canary-by-cookie** with cookie values **always** or **never** per documentation. For example, with cookie name **qa_track**, clients sending `always` route to canary per rule while `never` routes to baseline. Do not expect arbitrary cookies like **beta=true** to work if they violate the controller's expected value format.
 
-### 8.5. Quy trình rollout và rollback
+### 8.5. Rollout and Rollback Workflow
 
-| Giai đoạn | Traffic v2 | Điều kiện chuyển |
+| Stage | v2 traffic | Promotion criteria |
 | --- | --- | --- |
-| **Preparation** | 0% | v2 Pods Ready, DB migration tương thích, health check |
-| **Internal QA** | Header/cookie | Chức năng, latency và error rate tốt |
-| **Canary nhỏ** | Ví dụ 5–10% | Theo dõi 4xx/5xx, p95/p99, CPU và business metrics |
-| **Canary lớn** | Ví dụ 25–50% | So sánh với v1, không có regression |
-| **Promotion** | 100% tới v2 | Cập nhật production Ingress/Service có kiểm soát |
-| **Cleanup** | Bỏ canary Ingress | Gỡ rule và version cũ sau khi đã xác minh |
+| **Preparation** | 0% | v2 Pods Ready, compatible DB migration, health checks |
+| **Internal QA** | Header/cookie | Functional, latency, and error rates clean |
+| **Small canary** | e.g., 5–10% | Watch 4xx/5xx, p95/p99, CPU, and business metrics |
+| **Larger canary** | e.g., 25–50% | Compare against v1, zero regressions |
+| **Promotion** | 100% to v2 | Update production Ingress/Service safely |
+| **Cleanup** | Remove canary Ingress | Clean up rule and old version after verification |
 
-**Rollback nhanh** có thể bắt đầu bằng giảm canary-weight về **0**, bỏ header/cookie canary rules hoặc dừng version v2, tùy tình trạng. Nếu đã đổi schema database không tương thích, đổi weight về 0 **chưa chắc đủ**; phải có migration/rollback plan cho cả dữ liệu.
+**Fast rollback** can start by setting `canary-weight` to **0**, removing header/cookie canary rules, or stopping v2, depending on state. If incompatible database schema changes already ran, setting weight to 0 **may not suffice**; prepare data migration/rollback plans too.
 
-### 8.6. Các annotations vận hành khác
+### 8.6. Other Operational Annotations
 
-| Annotation / tính năng | Dùng khi | Lưu ý |
+| Annotation / feature | Use when | Notes |
 | --- | --- | --- |
-| **alb.ingress.kubernetes.io/order** | Nhiều rule có điều kiện chồng lấn | Số nhỏ được ưu tiên cao hơn |
-| **alb.ingress.kubernetes.io/backend-scheduler** | Chọn weighted round-robin, least connections hoặc hash | Kiểm tra khác biệt giữa wrr/wlc/sch/uch |
-| **alb.ingress.kubernetes.io/sticky-session** | Giữ client trên cùng backend theo cookie | Không thay session store chung |
-| **alb.ingress.kubernetes.io/slow-start-enabled** | Tránh dồn traffic lên Pod mới | Phải quan sát capacity và thời gian khởi tạo |
-| **alb.ingress.kubernetes.io/connection-drain-enabled** | Hoàn tất request khi Pod rời server group | Phối hợp preStop và terminationGracePeriodSeconds |
-| **alb.ingress.kubernetes.io/traffic-limit-qps** | Giảm request rate vào một forward rule | Không thay rate limit theo user/token |
-| **alb.ingress.kubernetes.io/rewrite-target** | Backend không nhận path đầy đủ | Kiểm tra URI và query sau rewrite |
-| **alb.ingress.kubernetes.io/enable-cors** | Browser cross-origin API | CORS không phải authentication |
-| **alb.ingress.kubernetes.io/backend-keepalive** | Tái sử dụng kết nối backend | Phối hợp timeout/ngắt kết nối |
+| **alb.ingress.kubernetes.io/order** | Multiple overlapping rules | Lower number gets higher priority |
+| **alb.ingress.kubernetes.io/backend-scheduler** | Pick weighted round-robin, least connections, or hash | Check differences among `wrr`/`wlc`/`sch`/`uch` |
+| **alb.ingress.kubernetes.io/sticky-session** | Pin client to same backend via cookie | Does not replace shared session store |
+| **alb.ingress.kubernetes.io/slow-start-enabled** | Avoid flooding newly started Pods | Monitor capacity and warm-up duration |
+| **alb.ingress.kubernetes.io/connection-drain-enabled** | Finish active requests as Pod leaves server group | Coordinate with `preStop` and `terminationGracePeriodSeconds` |
+| **alb.ingress.kubernetes.io/traffic-limit-qps** | Cap request rate on a forward rule | Does not replace per-user/token rate limits |
+| **alb.ingress.kubernetes.io/rewrite-target** | Backend does not accept full path | Verify rewritten URI and query strings |
+| **alb.ingress.kubernetes.io/enable-cors** | Browser cross-origin APIs | CORS is not authentication |
+| **alb.ingress.kubernetes.io/backend-keepalive** | Reuse backend connections | Align idle timeouts and resets |
 
-Một số trường hỗ trợ, dải giá trị và mặc định thay đổi theo controller version. Trước khi thêm annotation, **đối chiếu configuration dictionary**, kiểm tra tài nguyên ALB được reconcile thành công và thử nghiệm có giám sát.
+Supported fields, value ranges, and defaults evolve across controller versions. Before adding an annotation, **check the configuration dictionary**, verify ALB reconciliation succeeds, and monitor tests.
 
-## 9. Bảo mật ALB Ingress: từ Internet tới Pod
+## 9. Securing ALB Ingress: From Internet to Pod
 
-### 9.1. Đe dọa và lớp bảo vệ
+### 9.1. Threats and Defensive Layers
 
-| Ranh giới | Nguy cơ | Biện pháp |
+| Boundary | Threat | Controls |
 | --- | --- | --- |
-| **Client → Internet ALB** | Tấn công API, brute force, bot, TLS yếu | HTTPS, WAF, ACL, rate limiting, log, auth |
-| **ALB listener → Pod/Node** | Backend mở sai port hoặc SG | VPC/SG, NetworkPolicy, đúng backend protocol |
-| **Ingress/AlbConfig API** | User Kubernetes sửa route hoặc public ALB | RBAC, admission policies, GitOps review |
-| **Kubernetes TLS Secret** | Key bị đọc bởi user không phù hợp | RBAC, encryption at rest, rotation |
-| **App → RDS/OSS** | Container credential bị lộ | RAM role/RRSA, least privilege, private endpoint |
-| **App API authorization** | User đọc dữ liệu người khác | Login, entitlement, ownership check tại ứng dụng |
-| **Monitoring/logging** | Lộ token/cookie/PII qua log | Masking, retention, access control |
+| **Client → Internet ALB** | API attacks, brute force, bots, weak TLS | HTTPS, WAF, ACL, rate limiting, logs, auth |
+| **ALB listener → Pod/Node** | Exposed wrong backend port or SG | VPC/SG, NetworkPolicy, matching backend protocol |
+| **Ingress/AlbConfig API** | Kubernetes users altering routes or exposing public ALBs | RBAC, admission policies, GitOps review |
+| **Kubernetes TLS Secret** | Private keys read by unauthorized users | RBAC, encryption at rest, rotation |
+| **App → RDS/OSS** | Container credentials leaked | RAM role/RRSA, least privilege, private endpoints |
+| **App API authorization** | Users reading other users' data | Login, entitlement, ownership checks in app |
+| **Monitoring/logging** | Tokens/cookies/PII leaked in logs | Masking, retention, access control |
 
-**ALB Ingress giúp định tuyến và bảo vệ traffic, nhưng không thay xác thực/phân quyền nghiệp vụ** trong Spring Boot. Một rule host/path cho phép request đến đúng API không chứng minh người gọi được phép truy cập đơn hàng hoặc dữ liệu cá nhân.
+**ALB Ingress routes and shields traffic, yet never replaces business authentication/authorization** inside Spring Boot. A host/path rule letting a request reach the right API does not prove the caller is allowed to view an order or personal data.
 
-### 9.2. Intranet ALB cho endpoint nội bộ
+### 9.2. Intranet ALB for Internal Endpoints
 
-Các endpoint như **admin API, internal service, metrics hoặc database proxy** không nên mặc định đi qua Internet ALB. Một Intranet ALB chỉ có private IP theo thiết kế, truy cập qua VPC/VPN/CEN/Express Connect được phép. Vẫn cần network ACL, Pod policy và authorization: **private network không đồng nghĩa trusted identity**.
+Endpoints such as **admin APIs, internal services, metrics, or database proxies** should not go through an Internet ALB by default. An Intranet ALB has only private IPs by design, reachable over authorized VPC/VPN/CEN/Express Connect links. Still enforce network ACLs, Pod policies, and authorization: **private network does not equal trusted identity**.
 
-Trong môi trường nhiều team/namespace, xem xét:
+In multi-team/namespace clusters, consider:
 
-- ALB riêng cho domain nội bộ và domain public.
-- RBAC giới hạn ai được sửa **AlbConfig, IngressClass, Ingress, Secret TLS**.
-- Admission checks để chặn tạo public Ingress ngoài danh sách được phép.
-- Namespace và resource quota để tránh tranh giành tài nguyên.
-- Security group chỉ cho đúng ALB kết nối Pod/Node ở cổng backend.
+- Separate ALBs for internal vs. public domains.
+- RBAC restricting who can edit **AlbConfig, IngressClass, Ingress, TLS Secrets**.
+- Admission checks blocking unauthorized public Ingress creation.
+- Namespaces and resource quotas to prevent contention.
+- Security groups permitting only the ALB to reach Pod/Node backend ports.
 
-### 9.3. Terway và NetworkPolicy
+### 9.3. Terway and NetworkPolicy
 
-**Terway** hỗ trợ Pod networking với ENI và NetworkPolicy theo chế độ được hỗ trợ; **Flannel** trong ACK không có cùng mức hỗ trợ NetworkPolicy. Vì vậy:
+**Terway** supports Pod networking with ENIs and NetworkPolicy in supported modes; **Flannel** in ACK lacks equivalent NetworkPolicy enforcement. Therefore:
 
-- Với **Terway**, có thể tạo policy chỉ cho Pod nhận kết nối từ dải/đối tượng được cấp phép, nhưng phải đối chiếu **source IP thực tế sau ALB** và Pod VPC topology.
-- Với **Flannel**, phải chú ý NodePort và security group của node; không kỳ vọng NetworkPolicy tự chặn nếu CNI không hỗ trợ.
-- Nếu egress pod truy cập RDS/OSS qua VPC, cần cấu hình policy và RAM đúng; tránh mở rộng egress toàn Internet khi không cần.
+- With **Terway**, write policies letting Pods accept connections only from authorized ranges/peers, while checking **actual source IP behind ALB** and Pod VPC topology.
+- With **Flannel**, lock down NodePort and node security groups; never expect NetworkPolicy to block traffic if the CNI lacks support.
+- For Pod egress to RDS/OSS over VPC, configure policies and RAM cleanly instead of leaving full Internet egress open unnecessarily.
 
-Một network policy viết đúng cú pháp nhưng sai IP/source model có thể **chặn tất cả ALB health checks**. Luôn kiểm tra với traffic thật trước khi bật deny rộng trên production.
+A syntactically valid NetworkPolicy with the wrong IP/source model can **block all ALB health checks**. Always test with live traffic before enforcing broad denies in production.
 
-### 9.4. WAF và rate limiting
+### 9.4. WAF and Rate Limiting
 
-ALB có edition **WAF-enhanced** và tích hợp Web Application Firewall theo sản phẩm/gói hỗ trợ. Có thể áp dụng managed rules, custom rules và chính sách chống lạm dụng. Tuy vậy:
+ALB offers a **WAF-enhanced** edition and Web Application Firewall integrations per supported plan, enabling managed rules, custom rules, and abuse protection. Still:
 
-- WAF không tự phát hiện user đã mua hàng hoặc có quyền xem dữ liệu.
-- QPS limit theo ALB rule không tương đương rate limiting theo account/API key.
-- Bot challenge có thể gây ảnh hưởng cho mobile app, API client và synthetic health checks.
-- CORS **không phải** lớp chống request từ server khác; các client không phải browser có thể bỏ qua CORS.
-- Ghi log để phân biệt blocked request với lỗi backend, có exception rule và rollback.
+- WAF cannot tell whether a user purchased an item or owns a record.
+- Rule-level ALB QPS caps are not equivalent to per-account/API-key rate limiting.
+- Bot challenges can disrupt mobile apps, API clients, and synthetic health checks.
+- CORS is **not** protection against server-to-server requests; non-browser clients ignore CORS.
+- Log blocked requests separately from backend errors, with exception rules and rollbacks.
 
-### 9.5. Quản lý forwarding headers và IP client
+### 9.5. Managing Forwarding Headers and Client IPs
 
-ALB có thể gửi **X-Forwarded-For**, **X-Forwarded-Proto** và các forwarding headers. Ứng dụng phải được cấu hình chỉ tin header do trusted proxy tạo, không chấp nhận IP client do người dùng tự khai báo. Nếu dùng nhiều tầng **CDN → WAF → ALB**, nguồn IP và header chain phải được thống nhất, nếu không security audit hoặc rate limiting có thể bị sai.
+ALB can attach **X-Forwarded-For**, **X-Forwarded-Proto**, and related forwarding headers. Configure applications to trust forwarding headers only from trusted proxies, never trusting raw client-supplied IP headers. Across multi-hop chains (**CDN → WAF → ALB**), align trusted IP extraction across layers or security audits and rate limits will break.
 
-Không ghi Bearer token/JWT, cookie xác thực hoặc thông tin cá nhân nguyên văn vào access logs. Tạo request ID/trace ID xuyên qua ALB và backend để đối soát sự cố.
+Never log Bearer tokens/JWTs, auth cookies, or raw PII in access logs. Propagate a request ID/trace ID across ALB and backends for incident correlation.
 
-## 10. Observability, ALB access logs và kiểm soát chi phí
+## 10. Observability, ALB Access Logs, and Cost Control
 
-### 10.1. Một request đi qua nhiều lớp nên phải giám sát nhiều lớp
+### 10.1. Requests Traverse Multiple Layers, So Monitor Every Layer
 
 ~~~mermaid
 flowchart LR
@@ -833,41 +833,41 @@ flowchart LR
     B -. "Trace ID" .-> E
 ~~~
 
-Nếu ứng dụng trả 5xx, cần tìm nơi phát sinh lỗi. **ALB 5xx** có thể do không có backend khỏe hoặc timeout; **backend 5xx** có thể do Spring Boot exception hay lỗi RDS. Một dashboard chỉ đếm tổng 5xx không đủ để điều tra.
+When users see 5xx, pinpoint where it originated. **ALB 5xx** can come from zero healthy backends or timeouts; **backend 5xx** can stem from Spring Boot exceptions or RDS failures. A dashboard counting only total 5xx is insufficient.
 
-| Tín hiệu | Nguồn | Câu hỏi cần trả lời |
+| Signal | Source | Question to answer |
 | --- | --- | --- |
-| **ALB 4xx/5xx** | CloudMonitor/ALB metrics | Edge chặn request hay không có backend? |
-| **Backend HTTP status/latency** | ALB access log, SLS | Pod trả mã gì, mất bao lâu? |
-| **Healthy/Unhealthy server count** | ALB server groups | Có backend sẵn sàng nhận request không? |
-| **Connection count, QPS, bytes** | ALB metrics | Có spike tải hoặc DDoS/bot? |
-| **Controller reconciliation errors** | Kubernetes events/controller logs | Ingress đã được đồng bộ sang ALB chưa? |
-| **Pod Ready, restarts, OOMKilled** | kubectl/ACK | Ứng dụng đang thực sự khỏe không? |
-| **EndpointSlice** | Kubernetes API | Service đã chọn đúng Pod/port chưa? |
-| **p95/p99 API latency** | APM/tracing/SLS | Độ trễ đến từ ALB hay ứng dụng/RDS? |
-| **Certificate expiration** | Certificate Management Service/Kubernetes | TLS có sắp hết hạn? |
-| **ALB fee/LCU/EIP traffic** | Billing, CloudMonitor | Chi phí tăng vì traffic hay nhiều rule? |
+| **ALB 4xx/5xx** | CloudMonitor/ALB metrics | Edge rejecting requests or missing backends? |
+| **Backend HTTP status/latency** | ALB access logs, SLS | Which status code and latency did Pods return? |
+| **Healthy/Unhealthy server count** | ALB server groups | Are healthy backends ready for traffic? |
+| **Connection count, QPS, bytes** | ALB metrics | Traffic spike or DDoS/bot surge? |
+| **Controller reconciliation errors** | Kubernetes events/controller logs | Did Ingress sync cleanly to ALB? |
+| **Pod Ready, restarts, OOMKilled** | kubectl/ACK | Is the app genuinely healthy? |
+| **EndpointSlice** | Kubernetes API | Did Service select the right Pods/ports? |
+| **p95/p99 API latency** | APM/tracing/SLS | Is latency in ALB or app/RDS? |
+| **Certificate expiration** | Certificate Management Service/Kubernetes | Is TLS nearing expiry? |
+| **ALB fee/LCU/EIP traffic** | Billing, CloudMonitor | Did costs jump from traffic or rule count? |
 
-### 10.2. SLS access logs và CloudLens for ALB
+### 10.2. SLS Access Logs and CloudLens for ALB
 
-**Alibaba Cloud ALB** tích hợp với **Simple Log Service (SLS)** cho access logs. Theo hướng dẫn ACK cập nhật 24/06/2026, có thể vào **ACK console → Operations → Log Center → Network Component Logs → ALB Ingress** để cài thành phần và xem dashboard ở **CloudLens for ALB**, với các quyền liên quan.
+**Alibaba Cloud ALB** integrates with **Simple Log Service (SLS)** for access logs. Per ACK docs updated 24/06/2026, go to **ACK console → Operations → Log Center → Network Component Logs → ALB Ingress** to install the integration and view **CloudLens for ALB** dashboards with appropriate permissions.
 
-Một AlbConfig có thể chỉ định **spec.config.accessLogConfig** với **logProject** và **logStore**; Logstore của ALB có quy tắc tên theo tài liệu, ví dụ bắt đầu bằng **alb_**. Nếu cluster đã có pipeline SLS, đừng tạo lại Logstore/Project ngoài kế hoạch; phải gán đúng role và quyền truy cập.
+An `AlbConfig` can specify **spec.config.accessLogConfig** with **logProject** and **logStore**; ALB Logstores follow documented naming conventions, e.g., starting with **alb_**. If the cluster already runs an SLS pipeline, avoid creating duplicate Logstores/Projects outside plan; bind the right role and permissions.
 
-**ALB access logs chỉ ghi lại các HTTP/HTTPS requests được thiết lập thành công**, không bao gồm toàn bộ lỗi bắt tay TLS, TCP connection failure hoặc port scan. Nếu client báo không thể kết nối TLS nhưng access log trống, phải kiểm tra certificate/listener/network/WAF và metrics khác chứ không kết luận không có traffic.
+**ALB access logs record established HTTP/HTTPS requests only**, omitting failed TLS handshakes, dropped TCP connections, or port scans. If clients report TLS failures while access logs stay empty, inspect certificates, listeners, networking, WAF, and other metrics rather than assuming zero traffic arrived.
 
-Đối với bảo mật và chi phí:
+For security and cost:
 
-- Chỉ bật log fields cần thiết và che token, query chứa thông tin nhạy cảm.
-- Đặt retention, lifecycle và truy cập SLS theo nhóm vận hành.
-- Kiểm tra thông tin địa lý/IP có tuân thủ chính sách dữ liệu.
-- Tạo correlation/request ID để nối ALB logs với application logs.
-- Thiết lập cảnh báo trên health, 5xx, latency, traffic và certificate expiry.
+- Log only necessary fields and mask tokens/sensitive query parameters.
+- Configure SLS retention, lifecycle, and access controls per ops team.
+- Verify IP/geo data complies with privacy policies.
+- Include correlation/request IDs linking ALB logs to application logs.
+- Alert on health drops, 5xx, latency spikes, traffic anomalies, and certificate expiration.
 
-### 10.3. Quy trình kiểm tra bằng kubectl
+### 10.3. Verification Workflow with kubectl
 
 ~~~bash
-# Kubernetes resources và event:
+# Kubernetes resources and events:
 kubectl get ingress -A -o wide
 kubectl get ingressclass -o wide
 kubectl get albconfig -o yaml
@@ -880,100 +880,100 @@ kubectl get endpointslice -n shop-demo -o wide
 kubectl get pods -n shop-demo -o wide
 kubectl describe pod -n shop-demo -l app=shop-web
 
-# Application logs của ví dụ:
+# Application logs in example:
 kubectl logs deployment/shop-web -n shop-demo --tail=100
 ~~~
 
-Controller thường là **ACK managed add-on**. Tên namespace/deployment/pod của ALB Ingress Controller phụ thuộc add-on version; tra trong ACK console trước khi dùng kubectl logs thay vì đoán tên và xóa nhầm component.
+The controller is typically an **ACK managed add-on**. Exact namespace/deployment/pod names of the ALB Ingress Controller vary by add-on version; check the ACK console before running `kubectl logs` rather than guessing names or deleting components by mistake.
 
-### 10.4. Cách tính chi phí ALB
+### 10.4. How ALB Billing Works
 
-Theo **ALB billing 20/08/2026**, chi phí pay-as-you-go gồm:
+Per **ALB billing docs dated 20/08/2026**, pay-as-you-go charges include:
 
-1. **ALB instance fee:** tính theo thời gian tồn tại, ngay cả khi không còn backend hoặc không có traffic.
-2. **LCU fee:** tính theo load balancer capacity units dựa trên các chiều sử dụng như **new connections, concurrent connections, data transfer và rule evaluations**. Với từng listener, dựa trên chiều có mức tiêu thụ cao nhất trong kỳ tính phí, không đơn giản cộng bốn chiều.
-3. **Internet data transfer/EIP:** với **Internet ALB**; **Intranet ALB** không có phí truyền Internet ở chính ALB nhưng các dịch vụ liên quan vẫn có chi phí.
-4. **WAF, chứng chỉ, SLS, tracing, backend ECS/ACK/ECI:** tùy tính năng và dịch vụ được bật.
+1. **ALB instance fee:** charged hourly while the instance exists, even with zero backends or zero traffic.
+2. **LCU fee:** billed by Load Balancer Capacity Units across dimensions including **new connections, concurrent connections, data transfer, and rule evaluations**. For each listener, billing uses the highest-consumption dimension in the billing cycle rather than summing all four.
+3. **Internet data transfer/EIP:** applies to **Internet ALB**; **Intranet ALB** has no ALB Internet transfer fee itself, though companion services still incur costs.
+4. **WAF, certificates, SLS, tracing, backend ECS/ACK/ECI:** billed per enabled features and services.
 
-Ví dụ định tính:
+Qualitative comparison:
 
-| Kiến trúc | Phần chi phí cần tính |
+| Architecture | Cost components to include |
 | --- | --- |
-| Một ALB public dùng chung cho 3 Ingress | Một ALB instance fee, LCU theo traffic/rules, Internet EIP |
-| Ba ALB tách riêng cho 3 ứng dụng | Ba ALB instance fees, LCU từng instance, EIP public tương ứng |
-| Một Intranet ALB cho API nội bộ | Instance + LCU, không có Internet data transfer của ALB |
-| Canary cùng ALB | Thêm route/traffic và capacity; không tự tạo ALB instance khác |
-| Bật access log | Phí SLS ingest, storage, queries, retention theo cấu hình |
+| One shared public ALB for 3 Ingresses | One ALB instance fee, LCU by traffic/rules, Internet EIP |
+| Three separate ALBs for 3 apps | Three ALB instance fees, per-instance LCUs, matching public EIPs |
+| One Intranet ALB for internal APIs | Instance + LCU, no ALB Internet data transfer fee |
+| Canary on same ALB | Adds rules/traffic and capacity; creates no extra ALB instance |
+| Access logs enabled | SLS ingestion, storage, queries, retention per config |
 
-**Số lượng Ingress không trực tiếp quyết định ALB instance fee** nếu nhiều Ingress cùng share một ALB; nhưng số forwarding rules và request evaluations có thể làm tăng LCU. Ngược lại tạo ALB khác cho từng Ingress có thể tăng phí instance mà không cải thiện latency tương ứng. Trước khi tạo ALB public lab, kiểm tra ngân sách/quota; sau lab chỉ giải phóng tài nguyên theo ownership và kế hoạch đã duyệt.
+**Ingress count does not directly multiply ALB instance fees** when Ingresses share one ALB, though extra forwarding rules and evaluations can increase LCU. Conversely, creating a separate ALB per Ingress multiplies instance fees without necessarily improving latency. Check budget/quotas before spinning up public lab ALBs; during cleanup, release only resources you own per approved plan.
 
-### 10.5. Vận hành đa AZ
+### 10.5. Multi-AZ Operations
 
-Để giảm downtime khi một AZ gặp sự cố:
+To minimize downtime during an AZ outage:
 
-- AlbConfig dùng các **vSwitch khác AZ** được ALB hỗ trợ.
-- Node pool/Pod replicas đặt ở **nhiều AZ**, có topology spread/affinity hợp lý.
-- Pod requests/limits, HPA và capacity node pool đủ cho tải một AZ bị mất theo mục tiêu HA.
-- ALB health check loại các backend không khỏe, Kubernetes readiness loại Pod chưa sẵn sàng.
-- Đảm bảo dữ liệu RDS/OSS và dịch vụ ngoài cluster cũng có tính sẵn sàng phù hợp.
-- Diễn tập rollout/reboot/drain một node trước khi tin rằng hệ thống không downtime.
+- Configure `AlbConfig` with **vSwitches across different AZs** supported by ALB.
+- Spread node pools/Pod replicas across **multiple AZs** with proper topology spread/affinity.
+- Ensure Pod requests/limits, HPA, and node pool headroom handle traffic from a lost AZ per HA targets.
+- Use ALB health checks to eject unhealthy backends and Kubernetes readiness to pull unready Pods.
+- Ensure RDS/OSS and external dependencies also meet HA targets.
+- Rehearse rollouts, reboots, and node drains before trusting zero-downtime claims.
 
-**ALB multi-AZ không cứu được backend chỉ chạy ở một node.** HA phải được thiết kế xuyên nhiều lớp.
+**A multi-AZ ALB cannot save a backend running on a single node.** HA must span every layer.
 
-## 11. Chẩn đoán 404, 502, 503, 504, TLS và lỗi reconcile
+## 11. Diagnosing 404, 502, 503, 504, TLS, and Reconcile Failures
 
-### 11.1. Bảng điều tra nhanh
+### 11.1. Quick Investigation Table
 
-| Triệu chứng | Nguyên nhân có thể | Bước xác minh |
+| Symptom | Possible cause | Verification step |
 | --- | --- | --- |
-| **Ingress created nhưng ALB không có rule** | Controller chưa cài, sai ingressClass, lỗi RAM API | kubectl get ingressclass/albconfig, describe ingress, controller events |
-| **Ingress ADDRESS trống** | AlbConfig/ALB chưa Ready hoặc reconcile lỗi | AlbConfig status, ALB instance state, quyền RAM |
-| **HTTP 404 từ ALB** | Host header/path không match forwarding rule | curl với Host đúng; xem listener/rules/order |
-| **HTTP 404 từ app** | ALB route đúng nhưng backend không hỗ trợ URI | Application logs, path rewrite, endpoint |
+| **Ingress created yet ALB has no rules** | Controller missing, wrong `ingressClass`, RAM API error | `kubectl get ingressclass/albconfig`, describe ingress, controller events |
+| **Ingress ADDRESS blank** | `AlbConfig`/ALB not Ready or reconcile failed | `AlbConfig` status, ALB instance state, RAM permissions |
+| **HTTP 404 from ALB** | Host header/path matches no forwarding rule | `curl` with exact Host; inspect listeners/rules/order |
+| **HTTP 404 from app** | ALB routed properly yet backend lacks URI | App logs, path rewrite, endpoints |
 | **HTTP 502** | Backend reset, port/protocol mismatch, container crash | ALB access logs, Pod logs, Service port/targetPort |
-| **HTTP 503** | Không có backend healthy, server group rỗng | ALB health, EndpointSlice, readiness, node/pod status |
-| **HTTP 504** | Backend chậm hoặc timeout | ALB request timeout, API latency, DB/network dependencies |
-| **TLS handshake fail** | HTTPS listener/cert chưa có, chain/SAN/TLS policy | AlbConfig listener 443, certificate validity, openssl |
-| **HTTP redirect loop** | ssl-redirect, app/framework tự redirect sai scheme | curl -I và X-Forwarded-Proto handling |
-| **Flannel + ClusterIP không hoạt động** | Service type không được ALB Ingress hỗ trợ | Xem CNI; đổi Service sang NodePort/LoadBalancer |
-| **Terway backend không reachable** | Pod SG/VPC IP/route hoặc health check port | Pod IP/ENI, SG, vSwitch CIDR, ALB health |
-| **Mới deploy app mà ALB Healthy chậm** | Startup/readiness chưa đạt, ALB threshold | Pod probes, ALB health logs, startup time |
-| **ALB config sửa console rồi tự trở lại** | Controller reconcile từ AlbConfig/Ingress | Xem Kubernetes manifest/source of truth |
-| **Controller permission denied** | RAM role thiếu quyền ALB/VPC/SLB | IAM/ACK add-on grants và API error |
-| **Canary 10% nhưng không như mong muốn** | Thiếu canary annotation, host mismatch, order/cookie/header priority | Kiểm tra toàn bộ Ingress và request sampling |
-| **Traffic 5xx trong rolling deploy** | Connection draining/preStop chưa phù hợp, replicas/capacity thiếu | Deployment strategy, ALB health/drain, Pod termination |
-| **DNS đúng nhưng client không vào được** | ALB Intranet, SG/firewall, chưa có listener | Test từ VPC, ALB network type và listener |
-| **ALB instance fee còn tăng sau test** | ALB chưa được release | Resource ownership, AlbConfig, billing console |
+| **HTTP 503** | Zero healthy backends, empty server group | ALB health, EndpointSlice, readiness, node/pod status |
+| **HTTP 504** | Slow backend or timeout | ALB request timeout, API latency, DB/network dependencies |
+| **TLS handshake fail** | Missing HTTPS listener/cert, chain/SAN/TLS policy | `AlbConfig` listener 443, certificate validity, `openssl` |
+| **HTTP redirect loop** | `ssl-redirect`, app/framework redirecting on wrong scheme | `curl -I` and `X-Forwarded-Proto` handling |
+| **Flannel + ClusterIP doesn't work** | Service type unsupported by ALB Ingress | Check CNI; switch Service to `NodePort`/`LoadBalancer` |
+| **Terway backend unreachable** | Pod SG/VPC IP/route or health check port | Pod IP/ENI, SG, vSwitch CIDR, ALB health |
+| **Newly deployed app slow to become ALB Healthy** | Startup/readiness incomplete, ALB thresholds | Pod probes, ALB health logs, startup time |
+| **Console ALB edits revert automatically** | Controller reconciles from `AlbConfig`/Ingress | Inspect Kubernetes manifests/source of truth |
+| **Controller permission denied** | RAM role lacks ALB/VPC/SLB rights | IAM/ACK add-on grants and API errors |
+| **Canary 10% behaves unexpectedly** | Missing `canary` annotation, host mismatch, order/cookie/header priority | Inspect all Ingresses and sample requests |
+| **5xx during rolling deploy** | Missing connection draining/`preStop`, low replicas/capacity | Deployment strategy, ALB health/drain, Pod termination |
+| **DNS resolves yet client cannot connect** | Intranet ALB, SG/firewall, missing listener | Test from VPC, check ALB network type and listeners |
+| **ALB instance fees keep rising post-test** | ALB was not released | Resource ownership, `AlbConfig`, billing console |
 
-### 11.2. Quy trình khoanh vùng theo hop
+### 11.2. Hop-by-Hop Isolation Workflow
 
-Khi request **https://api.example.com/api/orders** lỗi:
+When **https://api.example.com/api/orders** fails:
 
-1. **DNS:** Domain có trỏ đúng ALB DNS không? ALB là Internet hay Intranet?
-2. **TLS/listener:** Chứng chỉ khớp host, listener 443 hoạt động, HTTP redirect đúng?
-3. **Ingress:** Có đúng host, path, ingressClassName và annotation priority?
-4. **ALB forward rule/server group:** Có rule tới đúng Service và backend healthy?
-5. **Service/EndpointSlice:** Selector/port/targetPort có đúng; Pod có Ready?
-6. **CNI/network:** Terway Pod IP hay Flannel NodePort; security group/route có cho ALB kết nối?
-7. **Application:** Endpoint trả status gì, có lỗi DB/OSS hoặc Java exception?
-8. **Monitoring:** ALB logs, metrics, SLS/APM và tracing cho biết lỗi ở đâu?
+1. **DNS:** Does the domain resolve to the right ALB DNS? Is the ALB Internet or Intranet?
+2. **TLS/listener:** Does the certificate match the host, is listener 443 active, and does HTTP redirect properly?
+3. **Ingress:** Are host, path, `ingressClassName`, and priority annotations correct?
+4. **ALB forward rule/server group:** Does a rule target the right Service with healthy backends?
+5. **Service/EndpointSlice:** Are selector/port/targetPort right and Pods Ready?
+6. **CNI/network:** Terway Pod IP or Flannel NodePort; do SGs/routes allow ALB connections?
+7. **Application:** What status does the endpoint return—any DB/OSS error or Java exception?
+8. **Monitoring:** What do ALB logs, metrics, SLS/APM, and traces reveal?
 
 ~~~mermaid
 flowchart TD
-    REQ["Request lỗi"] --> DNS{"DNS / reachability OK?"}
-    DNS -- "Không" --> NET["Xem DNS, ALB public/private, VPC"]
-    DNS -- "Có" --> LISTEN{"TLS + listener OK?"}
-    LISTEN -- "Không" --> TLS["Cert, AlbConfig listener, redirect"]
-    LISTEN -- "Có" --> ROUTE{"Ingress host/path match?"}
-    ROUTE -- "Không" --> RULE["IngressClass, rules, priority"]
-    ROUTE -- "Có" --> HEALTH{"ALB backend healthy?"}
-    HEALTH -- "Không" --> ENDPOINT["Service, EndpointSlice, CNI, probes"]
-    HEALTH -- "Có" --> APP["App logs, port, RDS, timeout"]
+    REQ["Failing request"] --> DNS{"DNS / reachability OK?"}
+    DNS -- "No" --> NET["Check DNS, public/private ALB, VPC"]
+    DNS -- "Yes" --> LISTEN{"TLS + listener OK?"}
+    LISTEN -- "No" --> TLS["Cert, AlbConfig listener, redirect"]
+    LISTEN -- "Yes" --> ROUTE{"Ingress host/path matches?"}
+    ROUTE -- "No" --> RULE["IngressClass, rules, priority"]
+    ROUTE -- "Yes" --> HEALTH{"ALB backend healthy?"}
+    HEALTH -- "No" --> ENDPOINT["Service, EndpointSlice, CNI, probes"]
+    HEALTH -- "Yes" --> APP["App logs, port, RDS, timeout"]
 ~~~
 
-### 11.3. Ví dụ so sánh lỗi health check
+### 11.3. Example Health Check Mismatch
 
-Giả sử Pod trả:
+Suppose a Pod returns:
 
 ~~~text
 GET /actuator/health/readiness → 200
@@ -981,26 +981,26 @@ HEAD /                         → 405
 GET /api/orders                → 200
 ~~~
 
-Nếu ALB health check mặc định **HEAD /**, ALB có thể đánh dấu backend Unhealthy mặc dù API hoạt động. Sửa **healthcheck-method: GET** và **healthcheck-path: /actuator/health/readiness** trên Ingress phù hợp, không tắt health checks hoặc cho phép mọi HTTP status code.
+With ALB's default **HEAD /** health check, ALB marks the backend Unhealthy even though the API works. Set **healthcheck-method: GET** and **healthcheck-path: /actuator/health/readiness** on the Ingress rather than disabling health checks or allowing all HTTP status codes.
 
-Một ví dụ khác: ALB chuyển **http** tới Service **targetPort 8443** đang chỉ chấp nhận TLS. Backend có thể reset kết nối, tạo 502; phải khớp **backend-protocol: https**, Service port và endpoint TLS.
+Another example: ALB sends **http** to a Service `targetPort: 8443` that expects TLS only. Backends reset connections producing 502; align **backend-protocol: https**, Service port, and TLS listener.
 
-### 11.4. Khi nào lỗi xuất phát từ controller, không phải ALB?
+### 11.4. When Is the Fault in the Controller Rather Than ALB?
 
-Controller là control plane. Nếu controller bị lỗi hoặc thiếu quyền, **rule mới có thể không được đồng bộ**, nhưng ALB data plane đang tồn tại có thể vẫn phục vụ theo cấu hình cũ. Không dùng trạng thái Pod của controller để kết luận ALB đã ngừng phục vụ; đồng thời cũng không coi ALB vẫn trả 200 là bằng chứng mọi manifest mới đã có hiệu lực.
+The controller is the control plane. If the controller crashes or lacks permissions, **new rules fail to sync**, while the existing ALB data plane keeps serving old configs. Do not judge whether ALB is down solely from controller Pod status; conversely, ALB returning 200 does not prove new manifests have reconciled.
 
-Ghi lại version controller và đọc release notes khi nâng cấp. Trước thay đổi lớn, lưu snapshot cấu hình Kubernetes, kiểm tra Ingress/AlbConfig, quota ALB và rollback plan.
+Record controller versions and read release notes before upgrading. Prior to major changes, snapshot Kubernetes configs and verify Ingress/AlbConfig, ALB quotas, and rollback plans.
 
-## 12. Bài thực hành: công khai Spring Boot API qua ALB Ingress
+## 12. Lab Exercise: Exposing a Spring Boot API via ALB Ingress
 
-### 12.1. Bối cảnh và yêu cầu
+### 12.1. Context and Requirements
 
-Đội thương mại điện tử vận hành ứng dụng **shop-api** trên ACK. Hai chức năng chính:
+The e-commerce team runs **shop-api** on ACK with two main entrypoints:
 
-- **Web frontend** tại **shop.example.com/**.
-- **Orders API** tại **api.example.com/api/orders**.
+- **Web frontend** at **shop.example.com/**.
+- **Orders API** at **api.example.com/api/orders**.
 
-Ứng dụng cần HTTPS, scale hai Pod tại hai AZ, readiness/ALB health check, và một đợt canary cho orders-api v2. Dữ liệu đơn hàng nằm ở **ApsaraDB RDS** private, tệp ảnh nằm ở **OSS**.
+Requirements: HTTPS, two Pods across two AZs, readiness/ALB health checks, and a canary rollout for `orders-api` v2. Order data lives in private **ApsaraDB RDS**, images in **OSS**.
 
 ~~~mermaid
 flowchart TB
@@ -1010,45 +1010,45 @@ flowchart TB
     ALB --> API["orders Service v1/v2"]
     WEB --> WPODS["Frontend Pods AZ A/B"]
     API --> APODS["Spring Boot Pods AZ A/B"]
-    APODS --> RDS["RDS private"]
+    APODS --> RDS["Private RDS"]
     APODS --> OSS["OSS"]
     ALB --> SLS["SLS access logs / CloudMonitor"]
     APODS --> APPLOG["Application logs / traces"]
 ~~~
 
-**Không bắt buộc tạo tài nguyên cloud thật để hoàn thành kiến thức.** Nếu không có cluster hoặc ngân sách, có thể nộp manifest, bảng thiết kế và ma trận kết quả kỳ vọng. Nếu có lab, chỉ thao tác trên account/cluster/namespace **được phép**, không dùng cluster production.
+**Creating live cloud resources is optional for learning.** Without cluster/budget, submit manifests, design tables, and expected test matrices. If using a live lab, operate strictly within **authorized** accounts/clusters/namespaces—never production.
 
-### 12.2. Nhiệm vụ A – Chọn kiến trúc
+### 12.2. Task A – Architectural Choices
 
-Lập bảng:
+Fill in the table:
 
-| Quyết định | Lựa chọn lab tham khảo | Lý do cần giải thích |
+| Decision | Reference lab choice | Rationale to explain |
 | --- | --- | --- |
-| Cluster | ACK managed, Terway hoặc Flannel | Quyết định backend Service type |
-| VPC | Một VPC riêng môi trường lab | Không trùng CIDR on-premises |
-| vSwitch | Hai AZ được ALB hỗ trợ | ALB HA và capacity |
-| ALB | Internet Standard; lab riêng | User Internet phải truy cập |
-| Cách cài controller | New hoặc Existing | Có AlbConfig/IngressClass tạo sẵn không? |
-| IngressClass | alb | Gắn đúng AlbConfig |
-| Backend Web | ClusterIP trên Terway, NodePort trên Flannel | CNI compatibility |
-| Backend API | Service riêng | Path route không tự tạo Pod |
-| TLS | Secret hoặc CMS cert | Quyền đọc Secret và renewal |
-| Health check | GET readiness 2xx | Không bị redirect/401 |
-| Canary | Header QA và weight thấp | Có rollback |
-| Monitoring | CloudMonitor + SLS + app traces | Chẩn đoán đủ các hop |
+| Cluster | ACK managed, Terway or Flannel | Determines backend Service type |
+| VPC | Dedicated lab VPC | Avoid overlap with on-premises CIDRs |
+| vSwitches | Two ALB-supported AZs | ALB HA and capacity |
+| ALB | Internet Standard; dedicated lab instance | Internet users must access it |
+| Controller install mode | New or Existing | Is default AlbConfig/IngressClass already created? |
+| IngressClass | `alb` | Binds the right AlbConfig |
+| Web backend | ClusterIP on Terway, NodePort on Flannel | CNI compatibility |
+| API backend | Separate Service | Path routes do not spawn Pods |
+| TLS | Secret or CMS cert | Secret read permissions and renewal |
+| Health check | GET readiness 2xx | Avoid redirects/401 |
+| Canary | QA header and low weight | Rollback ready |
+| Monitoring | CloudMonitor + SLS + app traces | Covers every hop |
 
-Giải thích tại sao **ALB multi-AZ** không đủ nếu toàn bộ orders-api Pods chỉ nằm trên một node/AZ.
+Explain why a **multi-AZ ALB** is insufficient if all `orders-api` Pods sit on one node/AZ.
 
-### 12.3. Nhiệm vụ B – Kiểm tra add-on và networking
+### 12.3. Task B – Inspect Add-Ons and Networking
 
-1. Trên ACK console, xác nhận controller đã cài, version tương thích.
-2. Xem ALB instance/AlbConfig/IngressClass hiện có, tránh tạo trùng.
-3. Kiểm tra CNI đã chọn lúc tạo cluster là **Terway** hay **Flannel**.
-4. Xác nhận hai vSwitch ở AZ khác nhau, route và IP capacity.
-5. Xác định ALB public hay private và DNS name.
-6. Kiểm tra RAM permissions của controller; không hardcode AccessKey vào Pod.
+1. In ACK console, verify controller is installed with a compatible version.
+2. Inspect existing ALB instances/AlbConfig/IngressClass to avoid collisions.
+3. Check whether cluster CNI at creation is **Terway** or **Flannel**.
+4. Confirm two vSwitches span distinct AZs with valid routes and free IPs.
+5. Identify whether ALB is public or private and record its DNS name.
+6. Verify controller RAM permissions; never hardcode AccessKeys in Pods.
 
-Các lệnh quan sát:
+Observation commands:
 
 ~~~bash
 kubectl config current-context
@@ -1058,217 +1058,217 @@ kubectl get albconfig -o yaml
 kubectl get ingress -A -o wide
 ~~~
 
-**Kết quả đạt:** Người học biết controller đang quản lý ALB nào, đúng VPC/IngressClass và backend Service phải dùng type gì.
+**Passing outcome:** learner knows which ALB the controller manages, exact VPC/IngressClass, and required backend Service type.
 
-### 12.4. Nhiệm vụ C – HTTP Ingress cho ứng dụng mẫu
+### 12.4. Task C – HTTP Ingress for Sample App
 
-1. Tạo namespace lab và Deployment/Service trong mục 5.
-2. Sửa **Service type** nếu cluster dùng Flannel.
-3. Triển khai Ingress có **host shop.example.com** và **GET /** health check.
-4. Chờ Pod **Ready** và ALB server group **Healthy**.
-5. Dùng HTTP Host header kiểm tra route trước khi thêm DNS.
-6. Ghi status code, response, ALB DNS, Ingress, EndpointSlice, Pod labels và port.
+1. Create the lab namespace and Section 5 Deployment/Service.
+2. Adjust **Service type** if the cluster runs Flannel.
+3. Deploy Ingress with **host `shop.example.com`** and **GET /** health check.
+4. Wait for Pods **Ready** and ALB server group **Healthy**.
+5. Test routing using an HTTP `Host` header before touching DNS.
+6. Record status codes, responses, ALB DNS, Ingress, EndpointSlice, Pod labels, and ports.
 
-Ma trận kiểm thử:
+Test matrix:
 
-| Test | Đầu vào | Kỳ vọng |
+| Test | Input | Expected |
 | --- | --- | --- |
-| Correct host/path | Host shop.example.com, GET / | Trả 200 từ app demo |
-| Wrong host | Host unknown.example.com, GET / | Không match đúng rule; phản hồi tùy default listener |
-| Wrong path | GET /missing | ALB có thể forward nếu Prefix /, backend quyết định 404/200 |
-| Service selector sai | Đổi selector trong mô phỏng | EndpointSlice trống, backend không healthy |
-| Terway/Flannel mismatch | Flannel dùng ClusterIP | Không có backend routing hợp lệ |
-| Pod chưa Ready | ReadinessProbe fail | Pod không được phục vụ đúng như dự kiến |
+| Correct host/path | Host `shop.example.com`, GET `/` | Returns 200 from demo app |
+| Wrong host | Host `unknown.example.com`, GET `/` | Matches no rule; response depends on default listener |
+| Wrong path | GET `/missing` | ALB forwards if Prefix `/`, backend returns 404/200 |
+| Wrong Service selector | Simulate selector mismatch | Empty EndpointSlice, backend unhealthy |
+| Terway/Flannel mismatch | ClusterIP used on Flannel | No valid backend routing |
+| Pod not Ready | ReadinessProbe fails | Pod excluded from serving |
 
-**Lưu ý:** Với Prefix **/**, path **/missing** vẫn được forward tới backend. Vì vậy không tự kết luận mọi 404 là lỗi host/path của ALB; response có thể đến từ ứng dụng.
+**Note:** With Prefix **/**, `/missing` still forwards to the backend. Never automatically blame ALB host/path rules for every 404; the response may come from the application.
 
-### 12.5. Nhiệm vụ D – HTTPS và bảo mật
+### 12.5. Task D – HTTPS and Security
 
-1. Chuẩn bị chứng chỉ test được tin cậy cho domain bạn quản lý (hoặc self-signed **chỉ trong lab**).
-2. Tạo HTTPS listener 443 trong AlbConfig và cấu hình certificate qua Secret/CMS.
-3. Sửa Ingress cũ để dùng HTTP + HTTPS và **ssl-redirect: true**.
-4. Kiểm tra HTTP trả **308** sang HTTPS và HTTPS trả nội dung đúng.
-5. Kiểm tra TLS chain, SAN/hostname, renewal, không dùng curl -k.
-6. Xác nhận **backend-protocol** đang là HTTP hay HTTPS và vì sao lựa chọn phù hợp.
-7. Bật access logs/metric theo quyền được cấp; bảo vệ token/cookie trong log.
+1. Prepare a trusted test cert for a domain you own (or self-signed **in lab only**).
+2. Add HTTPS listener 443 in `AlbConfig` and configure certificate via Secret/CMS.
+3. Update the existing Ingress to use HTTP + HTTPS and **ssl-redirect: true**.
+4. Confirm HTTP returns **308** to HTTPS and HTTPS serves expected content.
+5. Verify TLS chain, SAN/hostname, renewal, without `curl -k`.
+6. Verify whether `backend-protocol` is HTTP or HTTPS and justify why.
+7. Enable access logs/metrics within permissions; protect tokens/cookies in logs.
 
-Yêu cầu viết giải thích **hai chặng TLS** và tại sao việc có TLS Secret ở Ingress không làm Spring Boot Pod tự lắng nghe HTTPS.
+Write an explanation of **two-hop TLS** and why adding a TLS Secret to Ingress does not make Spring Boot Pods listen on HTTPS themselves.
 
-### 12.6. Nhiệm vụ E – Canary orders-api
+### 12.6. Task E – Canary orders-api
 
-Giả sử team đã có **orders-v1-svc** và **orders-v2-svc** cùng namespace:
+Assume **orders-v1-svc** and **orders-v2-svc** exist in the same namespace:
 
-1. Cấu hình production Ingress route **api.example.com/api/orders** tới v1.
-2. Tạo canary Ingress v2 theo header **X-Release-Track: qa**.
-3. Gửi request có/không header; kiểm tra version marker ở response/log.
-4. Tạo **canary-weight: 10** ở Ingress riêng cùng host/path.
-5. Thử 100–500 requests trong lab (chỉ khi có quyền và rate hợp lý), thống kê v1/v2.
-6. Tăng weight theo kết quả metrics, không bỏ qua error budget.
-7. Thử rollback weight về 0 và gỡ canary route.
+1. Configure production Ingress routing **api.example.com/api/orders** to v1.
+2. Create v2 canary Ingress matching header **X-Release-Track: qa**.
+3. Send requests with and without the header; verify version markers in responses/logs.
+4. Create a separate **canary-weight: 10** Ingress on the same host/path.
+5. Send 100–500 test requests in lab (only with authorization and safe rate), tallying v1/v2 counts.
+6. Increase weight based on metrics without ignoring error budgets.
+7. Test rolling back weight to 0 and removing canary routes.
 
-Kết quả phải mô tả rõ vì sao **header-based routing có độ ưu tiên cao hơn weight**, và vì sao weight 10% không có nghĩa mọi tập 10 requests đều chính xác một request v2.
+Results must explain why **header-based routing takes priority over weight**, and why 10% weight does not mean every batch of 10 requests sends exactly one to v2.
 
-### 12.7. Nhiệm vụ F – Diễn tập lỗi
+### 12.7. Task F – Fault Drills
 
-| Tình huống | Bằng chứng cần thu | Hành động đề xuất |
+| Scenario | Evidence to collect | Proposed action |
 | --- | --- | --- |
-| HTTPS listener 443 chưa tạo | AlbConfig listeners, Ingress TLS error | Bổ sung listener/certificate đúng |
-| Backend Pod trả 401 trên readiness | Pod probe, ALB health, Spring Security | Sửa endpoint/policy cho health probe |
-| Flannel Service là ClusterIP | CNI và Service type | Chọn NodePort/LoadBalancer |
-| Ingress sai class | IngressClass/AlbConfig/events | Sửa ingressClassName |
-| Pod crash liên tục | Pod events/log, liveness/startup | Sửa application startup/probes |
-| Không có backend healthy | Server group, EndpointSlice, SG | Kiểm tra network/protocol/ports/probes |
-| Deploy v2 tăng 5xx | v1/v2 error rate và canary rules | Hạ weight, rollback và điều tra |
-| ALB console sửa nhưng Kubernetes ghi đè | AlbConfig/Ingress source | Chỉnh qua GitOps/Kubernetes |
-| Chi phí tăng ngay cả khi không có traffic | ALB instance, EIP, bill | Kiểm tra idle instance fee |
+| HTTPS listener 443 missing | `AlbConfig` listeners, Ingress TLS errors | Add valid listener/certificate |
+| Backend Pod returns 401 on readiness | Pod probe, ALB health, Spring Security | Expose safe health probe endpoint |
+| Flannel Service set to ClusterIP | CNI and Service type | Switch to NodePort/LoadBalancer |
+| Ingress wrong class | IngressClass/AlbConfig/events | Fix `ingressClassName` |
+| Pod crashing continuously | Pod events/logs, liveness/startup | Fix app startup/probes |
+| Zero healthy backends | Server group, EndpointSlice, SG | Check network/protocol/ports/probes |
+| v2 deploy spikes 5xx | v1/v2 error rates and canary rules | Drop weight, roll back, investigate |
+| ALB console edit overwritten by Kubernetes | AlbConfig/Ingress source | Edit via GitOps/Kubernetes |
+| Costs rise even with zero traffic | ALB instance, EIP, bill | Inspect idle instance fees |
 
-### 12.8. Nhiệm vụ G – Tính chi phí và cleanup có kiểm soát
+### 12.8. Task G – Cost Accounting and Controlled Cleanup
 
-Tạo một bảng theo dõi: ALB instance hours, LCUs, Internet EIP data transfer, WAF/SLS/cert, node/Pod cost và các resources thử nghiệm. Giải thích sự khác biệt giữa:
+Build a tracking table covering ALB instance-hours, LCUs, Internet EIP data transfer, WAF/SLS/certs, node/Pod costs, and test resources. Explain the differences between:
 
-- **Share một ALB** cho 3 Ingress: không phát sinh thêm instance fee chỉ vì có thêm Ingress.
-- **Tạo 3 ALB**: tăng instance fees, tách biệt blast radius.
-- **Intranet ALB**: không có phí Internet data transfer của chính ALB, vẫn có instance/LCU fees.
+- **Sharing one ALB** across 3 Ingresses: incurs no extra instance fee merely for adding Ingresses.
+- **Creating 3 ALBs**: multiplies instance fees while isolating blast radius.
+- **Intranet ALB**: omits ALB Internet data transfer fees yet still bills instance/LCU fees.
 
-**Cleanup chỉ khi được phép và chắc chắn là tài nguyên lab của mình:** xóa các manifest workload/Ingress, kiểm tra AlbConfig/ALB ownership, xử lý controller/ALB release theo quy trình. **Không xóa AlbConfig dùng chung của cluster production**; xóa AlbConfig có thể làm release ALB liên quan. Kiểm tra billing sau cleanup.
+**Clean up only when authorized and certain resources belong to your lab:** delete workload/Ingress manifests, check AlbConfig/ALB ownership, and release controller/ALB per procedure. **Never delete shared production `AlbConfig`**, which can release live ALBs. Verify billing afterward.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Bài lab đạt khi có sơ đồ VPC/ALB/Ingress/Service/Pod, lựa chọn CNI/backend type chính xác, YAML có thể giải thích được, kiểm thử HTTP/HTTPS/health thành công hoặc kết quả dự đoán có căn cứ, canary theo header/weight có rollback, checklist bảo mật, log/metrics, bảng lỗi và chi phí.
+The lab passes with a VPC/ALB/Ingress/Service/Pod diagram, accurate CNI/backend type choices, explainable YAML, verified HTTP/HTTPS/health checks (or well-reasoned expected results), header/weight canary with rollback, security checklist, logs/metrics, fault matrix, and cost breakdown.
 
-## 13. Sai lầm phổ biến và bài học rút ra
+## 13. Common Mistakes and Lessons Learned
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Tạo Ingress nhưng không có controller | Không có ALB route | Kiểm tra ACK add-on/IngressClass |
-| Nhầm ALB Ingress Controller là proxy nhận traffic | Điều tra sai data plane | Phân biệt control plane/controller và ALB |
-| Dùng Flannel Service type ClusterIP | ALB không forward hợp lệ | Dùng NodePort/LoadBalancer theo hướng dẫn |
-| AlbConfig dùng hai vSwitch cùng AZ | Không có multi-AZ HA thật | Chọn AZ khác nhau, supported zones |
-| Dùng Basic ALB cho ALB Ingress | Controller không hỗ trợ | Standard hoặc WAF-enhanced |
-| Cài controller kiểu None rồi không tạo AlbConfig | Ingress không có ALB | Tạo AlbConfig + IngressClass phù hợp |
-| IngressClass tham chiếu sai AlbConfig | Rule không đồng bộ | Kiểm tra parameters.name và ingressClassName |
-| Chỉnh trực tiếp ALB console | Bị controller ghi đè | Chỉnh AlbConfig/Ingress qua GitOps |
-| Chọn Internet ALB cho API nội bộ | Tăng exposure | Intranet ALB và auth/policy |
-| Nghĩ HTTPS tự có sau khi bật Ingress TLS | Không có listener/certificate | Thêm HTTPS listener 443 |
-| Nghĩ HTTPS client→ALB mã hóa luôn ALB→Pod | Backend còn HTTP | Xem backend-protocol và Pod TLS |
-| Dùng readiness path bị Spring Security chặn | ALB Unhealthy/503 | Expose health endpoint an toàn cho probe |
-| Nhầm Pod Running = Pod Ready = ALB Healthy | 5xx khi backend chưa sẵn sàng | Kiểm tra ba trạng thái riêng |
-| Service port nhầm targetPort | 502/503 | Kiểm tra Service/EndpointSlice/Pod listen |
-| Ingress Prefix tự bỏ path prefix | Backend trả 404 | Config rewrite nếu cần |
-| Canary không có canary: true | Đè rule production | Đặt annotation bắt buộc |
-| Canary header và weight chung một Ingress | Routing sai hoặc conflict | Tách Ingress theo loại rule |
-| Không kiểm tra priority | Route bị rule khác bắt trước | Dùng order và test host/path |
-| Bật sticky session thay thế session store | Mất session khi Pod đổi | Session external store hoặc stateless auth |
-| Không bật connection draining | Request đang chạy bị reset | Kết hợp drain, preStop, grace period |
-| Không tách quyền Ingress/AlbConfig | Team khác mở public endpoint | RBAC, admission, review |
-| Không gắn log/budget | Khó tìm nguồn 5xx, tăng chi phí | SLS, CloudMonitor, Billing alert |
-| Xóa AlbConfig dùng chung để cleanup lab | Có thể release ALB thật | Xác định ownership trước thao tác |
+| Creating Ingress without a controller | No ALB routes created | Verify ACK add-on/IngressClass |
+| Confusing ALB Ingress Controller as traffic proxy | Investigating wrong data plane | Separate control plane/controller from ALB |
+| Using Flannel with `Service type: ClusterIP` | ALB fails to forward properly | Use NodePort/LoadBalancer per docs |
+| AlbConfig using two vSwitches in the same AZ | No true multi-AZ HA | Pick different AZs across supported zones |
+| Using Basic ALB with ALB Ingress | Unsupported by controller | Use Standard or WAF-enhanced |
+| Installing controller with `None` and skipping `AlbConfig` | Ingress has no ALB | Create matching `AlbConfig` + `IngressClass` |
+| `IngressClass` points to wrong `AlbConfig` | Rules never sync | Check `parameters.name` and `ingressClassName` |
+| Editing ALB console directly | Overwritten by controller | Manage `AlbConfig`/Ingress via GitOps |
+| Choosing Internet ALB for internal APIs | Unnecessary exposure | Use Intranet ALB and auth/policies |
+| Thinking Ingress TLS enables HTTPS automatically | Missing listener/cert | Add HTTPS 443 listener |
+| Thinking client→ALB HTTPS encrypts ALB→Pod | Backend remains plaintext HTTP | Configure `backend-protocol` and Pod TLS |
+| Readiness path blocked by Spring Security | ALB Unhealthy / 503 | Permit safe health endpoint for probes |
+| Equating Pod Running = Pod Ready = ALB Healthy | 5xx when backend isn't ready | Check all three states independently |
+| Mixing up Service `port` and `targetPort` | 502/503 | Check Service/EndpointSlice/Pod listening port |
+| Expecting Ingress `Prefix` to strip path prefix | Backend returns 404 | Configure rewrite if needed |
+| Canary missing `canary: true` | Overrides production rule | Set mandatory annotation |
+| Mixing header and weight canary in one Ingress | Misrouting or conflicts | Split Ingresses by rule type |
+| Ignoring rule priority | Route hijacked by another rule | Use `order` and test host/path |
+| Using sticky session instead of session store | Sessions lost when Pods cycle | External session store or stateless auth |
+| Omitting connection draining | In-flight requests reset | Combine drain, `preStop`, grace period |
+| Not separating Ingress/AlbConfig permissions | Other teams expose public endpoints | Enforce RBAC, admission, code review |
+| Omitting logs/budgets | Hard to trace 5xx, surprise bills | Enable SLS, CloudMonitor, Billing alerts |
+| Deleting shared `AlbConfig` during lab cleanup | Can release real production ALB | Verify ownership before deleting |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1. Ingress và ALB Ingress Controller khác nhau thế nào?**
+**1. How do Ingress and ALB Ingress Controller differ?**
 
-Ingress là Kubernetes object khai báo rule. ALB Ingress Controller quan sát rule và đồng bộ tới ALB; ALB data plane mới trực tiếp nhận request.
+Ingress is a Kubernetes resource declaring routing rules. ALB Ingress Controller watches rules and syncs them to ALB; the ALB data plane receives and forwards live requests.
 
-**2. AlbConfig, IngressClass và Ingress liên kết thế nào?**
+**2. How do AlbConfig, IngressClass, and Ingress connect?**
 
-AlbConfig cấu hình ALB instance/listeners. IngressClass có **spec.controller = ingress.k8s.alibabacloud/alb** và **parameters.name** trỏ AlbConfig. Ingress dùng **ingressClassName** trỏ IngressClass.
+`AlbConfig` configures the ALB instance/listeners. `IngressClass` sets `spec.controller = ingress.k8s.alibabacloud/alb` and `parameters.name` pointing to `AlbConfig`. Ingress sets `ingressClassName` pointing to `IngressClass`.
 
-**3. Khi controller tạo ALB mới mặc định có listener nào?**
+**3. Which listener does a controller-created ALB include by default?**
 
-Thông thường **HTTP 80**. Muốn HTTPS phải thêm listener 443 và certificate.
+Normally **HTTP 80**. HTTPS requires adding listener 443 and a certificate.
 
-**4. Tại sao Flannel không dùng ClusterIP làm backend ALB Ingress?**
+**4. Why can't Flannel use ClusterIP as an ALB Ingress backend?**
 
-Theo khả năng ACK ALB Ingress, Flannel chỉ hỗ trợ Service **NodePort** hoặc **LoadBalancer**; Terway có thể dùng ClusterIP khi các điều kiện mạng đáp ứng.
+Per ACK ALB Ingress capabilities, Flannel supports only **NodePort** or **LoadBalancer** Services; Terway can use ClusterIP when network conditions are met.
 
-**5. Có thể dùng ALB Basic hiện hữu cho ALB Ingress không?**
+**5. Can an existing Basic ALB be used for ALB Ingress?**
 
-Không theo tài liệu ACK hiện hành; dùng ALB **Standard** hoặc **WAF-enhanced** phù hợp.
+No per current ACK docs; use an eligible **Standard** or **WAF-enhanced** ALB.
 
-**6. Vì sao sửa trực tiếp một forward rule trên ALB console có thể mất hiệu lực?**
+**6. Why can directly editing a forwarding rule in the ALB console stop working?**
 
-ALB Ingress Controller reconcile từ AlbConfig/Ingress và có thể ghi đè thao tác ngoài Kubernetes.
+ALB Ingress Controller reconciles from `AlbConfig`/Ingress and overwrites out-of-band changes made outside Kubernetes.
 
-**7. Ingress có tự tạo backend Pod hoặc Service không?**
+**7. Does Ingress create backend Pods or Services automatically?**
 
-Không. Pod/Deployment và Service phải tồn tại, Service selector/ports hợp lệ.
+No. Pods/Deployments and Services must exist with valid selectors and ports.
 
-**8. TLS Secret của Ingress bảo vệ những chặng nào?**
+**8. Which hop does an Ingress TLS Secret protect?**
 
-Chủ yếu chặng client→ALB. ALB→Pod dùng backend-protocol HTTP/HTTPS riêng; Pod cần tự hỗ trợ TLS nếu yêu cầu mã hóa toàn tuyến.
+Primarily client→ALB. ALB→Pod uses a separate HTTP/HTTPS `backend-protocol`; Pods must serve TLS themselves if end-to-end encryption is required.
 
-**9. ALB health check và Kubernetes readinessProbe có giống nhau không?**
+**9. Are ALB health checks and Kubernetes readinessProbes the same?**
 
-Không. Kubelet quyết định Pod Ready; ALB đánh giá backend server group bằng probe riêng. Cần cấu hình đồng bộ về path/method/port/status.
+No. Kubelet marks Pods Ready; ALB evaluates backend server groups with its own probes. Align path, method, port, and status codes across both.
 
-**10. Khi thấy 503, phải kiểm tra đâu trước?**
+**10. When seeing 503, what should you inspect first?**
 
-ALB server group Healthy count, Service EndpointSlice, Pod readiness, network CNI/SG và health check path.
+ALB server group Healthy count, Service EndpointSlice, Pod readiness, CNI/SG networking, and health check path.
 
-**11. Canary theo header, cookie và weight có thứ tự nào?**
+**11. What priority order applies to header, cookie, and weight canaries?**
 
-Theo tài liệu ALB Ingress: **header → cookie → weight**. Header/cookie-based và weight-based nên ở các Ingress riêng trong cấu hình canary kết hợp.
+Per ALB Ingress docs: **header → cookie → weight**. Separate header/cookie rules from weight rules across distinct Ingresses in combined setups.
 
-**12. Vì sao canary 10% không nhất thiết cho đúng 10/100 request ở mỗi mẫu nhỏ?**
+**12. Why doesn't a 10% canary send exactly 10 of 100 requests in every small sample?**
 
-Traffic split là xác suất/chính sách phân phối, có ảnh hưởng sampling, sticky session và pattern client, không phải bộ đếm theo nhóm cố định.
+Traffic splitting is probabilistic/policy-driven and affected by sampling, sticky sessions, and client patterns—not a deterministic round-robin counter.
 
-**13. Có nên dùng CORS hoặc WAF để thay authorization của API đơn hàng không?**
+**13. Should CORS or WAF replace API authorization for orders?**
 
-Không. CORS chủ yếu là chính sách browser; WAF lọc threat signals. Quyền xem đơn hàng phải được kiểm tra trong ứng dụng.
+No. CORS is mainly a browser policy; WAF filters threat signatures. Order ownership checks belong inside the application.
 
-**14. Intranet ALB có miễn phí hoàn toàn không?**
+**14. Is an Intranet ALB completely free?**
 
-Không. Vẫn có ALB instance và LCU fees; chỉ không áp khoản Internet data transfer của ALB theo network type.
+No. ALB instance and LCU fees still apply; only ALB Internet data transfer fees are omitted per network type.
 
-**15. Ingress tăng từ 1 lên 5 có chắc ALB instance fee tăng 5 lần không?**
+**15. If Ingresses grow from 1 to 5, do ALB instance fees multiply by 5?**
 
-Không nếu tất cả dùng chung ALB; chi phí phụ thuộc số ALB instances, LCU consumption, transfer và add-ons.
+No if all share one ALB; costs depend on ALB instance count, LCU usage, transfer, and add-ons.
 
-**16. Để đạt HA, dùng ALB hai AZ đã đủ chưa?**
+**16. Is a two-AZ ALB sufficient for HA?**
 
-Chưa. Pod/node cần phân tán đa AZ, đủ capacity, health checks, dữ liệu phụ thuộc và rollback/DR plan phù hợp.
+No. Pods/nodes must also span multiple AZs with enough capacity, health checks, HA data dependencies, and rollback/DR plans.
 
-## 15. Thuật ngữ
+## 15. Glossary
 
-| Thuật ngữ | Diễn giải |
+| Term | Definition |
 | --- | --- |
-| **ACK** | Container Service for Kubernetes của Alibaba Cloud |
-| **ALB** | Application Load Balancer, load balancer Layer 7 |
-| **Ingress** | Kubernetes resource khai báo HTTP(S) routing |
-| **Ingress Controller** | Thành phần reconcile Ingress sang data plane |
-| **AlbConfig** | Alibaba Cloud custom resource quản lý ALB instance/listeners |
-| **IngressClass** | Xác định controller và AlbConfig cho Ingress |
-| **CRD** | Custom Resource Definition mở rộng Kubernetes API |
-| **Listener** | Cổng/protocol ALB nhận request |
-| **Forwarding rule** | Quy tắc host/path/condition chuyển request |
-| **Server group** | Nhóm backend mà ALB kiểm tra sức khỏe và forward |
-| **Service** | Địa chỉ/port logic chọn Pods trong Kubernetes |
-| **EndpointSlice** | Danh sách endpoint Pod phục vụ một Service |
-| **Terway** | CNI Alibaba Cloud hỗ trợ Pod networking dựa trên ENI |
-| **Flannel** | CNI phổ biến dùng VPC route trong ACK |
-| **NodePort** | Service xuất cổng trên Kubernetes nodes |
-| **ClusterIP** | Service chỉ có IP logic trong cluster |
-| **Ingress TLS Secret** | Secret chứa chứng chỉ/key TLS cho Ingress |
-| **Certificate Management Service** | Dịch vụ quản lý chứng chỉ của Alibaba Cloud |
-| **Backend protocol** | Protocol ALB dùng để kết nối backend |
-| **Readiness/Liveness/Startup** | Kubernetes probes cho trạng thái Pod |
-| **ALB health check** | Probe của server group trên ALB |
-| **Canary** | Phân phối một phần request tới phiên bản mới |
-| **Sticky session** | Giữ client tương đối ổn định trên backend |
-| **Connection draining** | Hoàn tất các kết nối còn hoạt động trước khi bỏ backend |
-| **Slow start** | Tăng lưu lượng đến backend mới theo thời gian |
-| **SLS** | Simple Log Service cho access logs và phân tích |
-| **CloudMonitor** | Dịch vụ metric và cảnh báo trên Alibaba Cloud |
-| **LCU** | Load Balancer Capacity Unit, đơn vị tính phí theo tải ALB |
+| **ACK** | Alibaba Cloud Container Service for Kubernetes |
+| **ALB** | Application Load Balancer, Layer 7 load balancer |
+| **Ingress** | Kubernetes resource declaring HTTP(S) routing |
+| **Ingress Controller** | Component reconciling Ingress to the data plane |
+| **AlbConfig** | Alibaba Cloud custom resource managing ALB instances/listeners |
+| **IngressClass** | Identifies controller and AlbConfig for an Ingress |
+| **CRD** | Custom Resource Definition extending the Kubernetes API |
+| **Listener** | ALB port/protocol accepting incoming requests |
+| **Forwarding rule** | Host/path/condition rule routing requests |
+| **Server group** | Backend pool health-checked and targeted by ALB |
+| **Service** | Logical address/port selecting Kubernetes Pods |
+| **EndpointSlice** | List of Pod endpoints backing a Service |
+| **Terway** | Alibaba Cloud CNI supporting ENI-based Pod networking |
+| **Flannel** | CNI using VPC routing in ACK |
+| **NodePort** | Service exposing ports across Kubernetes nodes |
+| **ClusterIP** | Service with cluster-internal logical IP only |
+| **Ingress TLS Secret** | Secret storing TLS certificate/key for Ingress |
+| **Certificate Management Service** | Alibaba Cloud certificate management service |
+| **Backend protocol** | Protocol ALB uses to reach backends |
+| **Readiness/Liveness/Startup** | Kubernetes probes tracking Pod health |
+| **ALB health check** | Server group probe executed by ALB |
+| **Canary** | Routing a subset of traffic to a new version |
+| **Sticky session** | Keeping a client pinned to one backend via cookie |
+| **Connection draining** | Completing active connections before removing a backend |
+| **Slow start** | Gradually ramping traffic to newly added backends |
+| **SLS** | Simple Log Service for access logs and analytics |
+| **CloudMonitor** | Alibaba Cloud metrics and alerting service |
+| **LCU** | Load Balancer Capacity Unit, ALB load billing unit |
 | **WAF** | Web Application Firewall |
-| **CNAME** | DNS record trỏ tên miền đến tên DNS khác |
-| **GitOps** | Quản trị cấu hình triển khai theo source-controlled manifests |
+| **CNAME** | DNS record mapping one domain to another DNS name |
+| **GitOps** | Managing deployment configs via source-controlled manifests |
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-Các tài liệu dưới đây được đối chiếu theo nội dung **Alibaba Cloud năm 2026**. Hành vi controller, annotations, giới hạn listeners/certificates và chính sách giá có thể thay đổi theo loại cluster, Region và phiên bản add-on; cần xác minh lại tại thời điểm triển khai.
+The documents below align with **2026 Alibaba Cloud** content. Controller behavior, annotations, listener/certificate limits, and pricing can change by cluster type, Region, and add-on version; re-verify at deployment time.
 
 1. [ACK – Expose services with ALB Ingress](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/create-and-use-alb-ingress-to-expose-services-to-the-public).
 2. [ACK – Install, upgrade and uninstall the ALB Ingress controller](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/manage-the-alb-ingress-controller-1).
@@ -1285,4 +1285,4 @@ Các tài liệu dưới đây được đối chiếu theo nội dung **Alibaba
 13. [Kubernetes – Ingress concepts](https://kubernetes.io/docs/concepts/services-networking/ingress/).
 14. [Spring Boot – Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-**Ghi nhớ:** **Ingress khai báo đường đi, Controller đồng bộ cấu hình, ALB nhận và chuyển traffic.** Cần liên kết đúng **AlbConfig → IngressClass → Ingress → Service → Pods**, chọn backend Service theo **Terway/Flannel**, cấu hình rõ **HTTPS và health checks ở hai tầng**, quản lý thay đổi qua Kubernetes/GitOps, rồi theo dõi **ALB health, application errors, canary rollout và LCU costs** xuyên suốt vòng đời.
+**Key takeaway:** **Ingress declares the route, the Controller syncs configuration, and ALB receives and forwards traffic.** Link **AlbConfig → IngressClass → Ingress → Service → Pods** properly, pick backend Services matching **Terway/Flannel**, configure **HTTPS and two-tier health checks** explicitly, manage changes via Kubernetes/GitOps, and monitor **ALB health, app errors, canary rollouts, and LCU costs** throughout the lifecycle.

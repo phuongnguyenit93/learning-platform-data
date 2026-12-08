@@ -1,100 +1,100 @@
-# Vai trò của Elasticsearch trong Elastic Stack và hệ thống ứng dụng
+# Role of Elasticsearch in the Elastic Stack and Application Systems
 
-Elasticsearch là công cụ tìm kiếm và phân tích dữ liệu tài liệu (document) phân tán, xây dựng trên Apache Lucene. Trong **Elastic Stack**, Elasticsearch là nơi lưu trữ chỉ mục, thực thi truy vấn và tổng hợp dữ liệu; các thành phần xung quanh giúp thu thập, biến đổi, quan sát và khai thác dữ liệu đó. Trong **hệ thống ứng dụng**, Elasticsearch thường phục vụ các nhu cầu đọc chuyên biệt như tìm kiếm toàn văn, lọc kết hợp, xếp hạng kết quả, phân tích sự kiện, tìm kiếm địa lý hoặc tìm kiếm vector.
+Elasticsearch is a distributed document search and analytics engine built on Apache Lucene. In the **Elastic Stack**, Elasticsearch is where indexes are stored, queries are executed, and data is aggregated; the surrounding components help collect, transform, observe, and exploit that data. In **application systems**, Elasticsearch typically serves specialized read workloads such as full-text search, combined filtering, result ranking, event analytics, geospatial search, or vector search.
 
-Bài học này giải thích Elasticsearch đứng ở đâu trong kiến trúc tổng thể, quan hệ của nó với các thành phần Elastic Stack, cách ứng dụng tích hợp và các đánh đổi cần biết trước khi đưa vào vận hành.
+This lesson explains where Elasticsearch sits in the overall architecture, its relationship with Elastic Stack components, how applications integrate with it, and the trade-offs to understand before putting it into production.
 
-## 1. Elasticsearch giải quyết bài toán nào?
+## 1. What Problems Does Elasticsearch Solve?
 
-Xét một sàn thương mại điện tử với hàng triệu sản phẩm. Người dùng có thể gõ “tai nghe bluetooth chống ồn”, lọc thương hiệu và khoảng giá, sau đó sắp xếp theo mức độ liên quan. Một truy vấn SQL lọc chính xác vẫn hữu ích, nhưng khi cần đồng thời **phân tích văn bản, tính điểm liên quan, lọc, tổng hợp và phản hồi nhanh** trên một tập dữ liệu lớn, một công cụ tìm kiếm chuyên dụng phù hợp hơn.
+Consider an e-commerce platform with millions of products. Users might type “tai nghe bluetooth chống ồn”, filter by brand and price range, and then sort by relevance. A SQL query for exact filtering is still useful, but when you simultaneously need **text analysis, relevance scoring, filtering, aggregation, and fast responses** over a large dataset, a dedicated search engine is a better fit.
 
-Elasticsearch tổ chức dữ liệu dưới dạng **document**, thường được gửi và nhận dưới dạng JSON. Các document cùng mục đích nằm trong một **index**; mỗi trường có kiểu dữ liệu và cách lập chỉ mục do **mapping** quyết định. Sau khi nhận document, Elasticsearch tạo các cấu trúc phục vụ truy vấn:
+Elasticsearch organizes data as **documents**, typically sent and received as JSON. Documents with the same purpose reside in an **index**; each field has a data type and indexing behavior determined by a **mapping**. After receiving a document, Elasticsearch builds structures to serve queries:
 
-- **Inverted index (chỉ mục đảo):** cho biết thuật ngữ xuất hiện trong những document nào, giúp tìm kiếm văn bản hiệu quả.
-- **Doc values:** cấu trúc lưu trữ theo cột cho nhiều kiểu trường, hỗ trợ sắp xếp và aggregation.
-- **Cấu trúc chuyên dụng:** chẳng hạn cấu trúc phục vụ truy vấn địa lý và tìm kiếm vector, tùy loại trường.
+- **Inverted index:** records which documents contain which terms, enabling efficient text search.
+- **Doc values:** a column-oriented storage structure for many field types, supporting sorting and aggregations.
+- **Specialized structures:** such as structures for geospatial queries and vector search, depending on the field type.
 
-Nhờ đó, Elasticsearch hỗ trợ các nhóm nhu cầu chính:
+As a result, Elasticsearch supports several major categories of needs:
 
-| Nhu cầu | Khả năng Elasticsearch | Ví dụ |
+| Need | Elasticsearch Capability | Example |
 | --- | --- | --- |
-| Tìm kiếm toàn văn | Analyzer, truy vấn toàn văn, tính điểm liên quan | Tìm bài viết theo nội dung và từ khóa |
-| Tìm kiếm có cấu trúc | Lọc theo giá trị, khoảng số/ngày, trạng thái | Lọc sản phẩm còn hàng dưới một mức giá |
-| Phân tích dữ liệu | Aggregation đếm, thống kê, nhóm, phân bố theo thời gian | Số lỗi HTTP theo dịch vụ mỗi 5 phút |
-| Quan sát hệ thống | Lập chỉ mục và tra cứu log, metric, trace | Tìm các request lỗi theo trace ID |
-| Tìm kiếm ngữ nghĩa | Trường vector, tìm kiếm láng giềng gần, kết hợp lexical search | Tìm tài liệu có ý nghĩa tương tự câu hỏi |
+| Full-text search | Analyzers, full-text queries, relevance scoring | Searching articles by content and keywords |
+| Structured search | Filtering by value, numeric/date ranges, status | Filtering in-stock products below a price threshold |
+| Data analytics | Aggregations for counting, statistics, grouping, time distributions | HTTP error counts by service every 5 minutes |
+| System observability | Indexing and querying logs, metrics, traces | Finding failed requests by trace ID |
+| Semantic search | Vector fields, nearest-neighbor search, combining with lexical search | Finding documents semantically similar to a question |
 
-Khả năng nổi bật của Elasticsearch là **kết hợp** các phép tìm kiếm và lọc trên cùng tập document. Tuy nhiên, nó không tự hiểu nghiệp vụ hoặc bảo đảm dữ liệu luôn được đồng bộ tức thời với cơ sở dữ liệu gốc.
+Elasticsearch's standout capability is **combining** search and filtering operations on the same set of documents. However, it does not automatically understand business logic or guarantee that data is always synchronized instantaneously with the source database.
 
-## 2. Elasticsearch đứng ở đâu trong Elastic Stack?
+## 2. Where Does Elasticsearch Sit in the Elastic Stack?
 
-**Elastic Stack** là hệ sinh thái các thành phần phục vụ thu thập, xử lý, lưu trữ, tìm kiếm, phân tích và trực quan hóa dữ liệu. Tên gọi lịch sử **ELK Stack** bắt nguồn từ Elasticsearch, Logstash và Kibana; hệ sinh thái hiện đại còn có các tác nhân thu thập và nhiều tích hợp khác.
+The **Elastic Stack** is an ecosystem of components for collecting, processing, storing, searching, analyzing, and visualizing data. The historical name **ELK Stack** came from Elasticsearch, Logstash, and Kibana; the modern ecosystem also includes collection agents and many other integrations.
 
-| Thành phần | Vai trò chính | Quan hệ với Elasticsearch |
+| Component | Primary Role | Relationship with Elasticsearch |
 | --- | --- | --- |
-| **Elasticsearch** | Lưu chỉ mục document; tìm kiếm, lọc, chấm điểm và aggregation | Thành phần trung tâm xử lý dữ liệu và truy vấn |
-| **Kibana** | Giao diện khám phá dữ liệu, dashboard, quản trị, quan sát và phân tích | Gửi truy vấn đến Elasticsearch rồi trình bày kết quả |
-| **Logstash** | Pipeline nhận, lọc, biến đổi và chuyển tiếp sự kiện | Có thể chuẩn hóa dữ liệu trước khi ghi vào Elasticsearch |
-| **Elastic Agent / Beats** | Thu thập và chuyển tiếp log, metric và dữ liệu từ nguồn | Gửi dữ liệu qua các tuyến thu thập được cấu hình |
-| **Ingest pipeline của Elasticsearch** | Xử lý document phía máy chủ bằng các processor trước khi lập chỉ mục | Biến đổi document ngay trên tuyến ghi vào Elasticsearch |
+| **Elasticsearch** | Stores document indexes; searches, filters, scores, and aggregates | Central component for processing data and queries |
+| **Kibana** | UI for data exploration, dashboards, administration, observability, and analytics | Sends queries to Elasticsearch and renders results |
+| **Logstash** | Pipeline for receiving, filtering, transforming, and forwarding events | Can normalize data before writing to Elasticsearch |
+| **Elastic Agent / Beats** | Collects and forwards logs, metrics, and data from sources | Sends data through configured collection routes |
+| **Elasticsearch Ingest Pipeline** | Server-side document processing via processors prior to indexing | Transforms documents right on the write path into Elasticsearch |
 
-Không phải hệ thống nào cũng cần toàn bộ thành phần. Ứng dụng có thể gọi REST API của Elasticsearch trực tiếp; Logstash không phải tầng bắt buộc. Ngược lại, một nền tảng quan sát hệ thống có thể cần các agent, pipeline, Elasticsearch và Kibana phối hợp với nhau.
+Not every system needs all components. Applications can call Elasticsearch's REST API directly; Logstash is not a mandatory layer. Conversely, an observability platform may need agents, pipelines, Elasticsearch, and Kibana working together.
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng, CSDL, log, metric"] --> B["Agent, CDC, ETL hoặc Logstash"]
-    A -->|Ghi trực tiếp khi phù hợp| C
+    A["Applications, DBs, logs, metrics"] --> B["Agent, CDC, ETL, or Logstash"]
+    A -->|Direct write when appropriate| C
     B --> C["Elasticsearch: index, search, aggregation"]
-    C --> D["API tìm kiếm của ứng dụng"]
-    C --> E["Kibana: khám phá và dashboard"]
-    D --> F["Web / Mobile / Dịch vụ khác"]
+    C --> D["Application Search API"]
+    C --> E["Kibana: exploration and dashboards"]
+    D --> F["Web / Mobile / Other services"]
 ~~~
 
-Sơ đồ thể hiện hai cách đưa dữ liệu vào Elasticsearch: qua tầng thu thập/xử lý hoặc trực tiếp từ ứng dụng. Ở chiều đọc, dịch vụ tìm kiếm phục vụ giao diện người dùng, còn Kibana hỗ trợ khám phá và vận hành. Một cluster Elasticsearch có thể phục vụ nhiều loại workload, nhưng nhu cầu tài nguyên và chính sách quản trị của chúng có thể khác nhau.
+The diagram illustrates two ways to ingest data into Elasticsearch: through a collection/processing layer or directly from the application. On the read path, a search service serves the user interface while Kibana supports exploration and operations. A single Elasticsearch cluster can serve multiple workloads, though their resource requirements and governance policies may differ.
 
-## 3. Bốn vai trò kỹ thuật cốt lõi
+## 3. Four Core Technical Roles
 
-### 3.1. Lập chỉ mục để dữ liệu có thể được tìm thấy
+### 3.1. Indexing So Data Can Be Found
 
-Khi lập chỉ mục một document, Elasticsearch dùng **mapping** để xác định kiểu trường và dùng **analyzer** để xử lý nội dung các trường văn bản. Ví dụ, tên sản phẩm phù hợp với kiểu **text** để tìm toàn văn, mã sản phẩm phù hợp với **keyword** để so khớp chính xác, giá phù hợp với kiểu số và thời điểm tạo phù hợp với **date**.
+When indexing a document, Elasticsearch uses a **mapping** to determine field types and uses **analyzers** to process the content of text fields. For example, a product name fits the **text** type for full-text search, a product SKU fits **keyword** for exact matching, price fits a numeric type, and creation timestamp fits **date**.
 
-Phân biệt hai nhóm trường rất quan trọng:
+Distinguishing these two field groups is very important:
 
-- Trường **text** được phân tích thành các token, phục vụ tìm kiếm theo từ/ngữ và tính điểm liên quan.
-- Trường **keyword** giữ giá trị cho so khớp chính xác, lọc, nhóm và sắp xếp; không dùng cơ chế phân tích văn bản toàn phần như text.
+- **text** fields are analyzed into tokens, serving word/phrase search and relevance scoring.
+- **keyword** fields keep values for exact matching, filtering, grouping, and sorting; they do not use full text analysis like `text`.
 
-Một trường có thể có **multi-field** để vừa tìm toàn văn vừa sắp xếp hoặc nhóm theo giá trị nguyên bản. Chất lượng kết quả phụ thuộc cách phân tích ngôn ngữ, dữ liệu đầu vào và cấu hình truy vấn. Với tiếng Việt, cần thử nghiệm khả năng tách từ, dấu, cách viết biến thể và từ đồng nghĩa; analyzer mặc định chưa chắc đáp ứng trải nghiệm tìm kiếm mong muốn.
+A field can have **multi-fields** to support both full-text search and sorting or grouping on the original value. Result quality depends on language analysis, input data, and query configuration. For Vietnamese, you need to test word segmentation, diacritics, variant spellings, and synonyms; the default analyzer may not meet the desired search experience.
 
-### 3.2. Truy vấn và xếp hạng theo mức độ liên quan
+### 3.2. Querying and Ranking by Relevance
 
-Elasticsearch cung cấp **Query DSL**, một cấu trúc truy vấn JSON, để phối hợp tìm kiếm và điều kiện lọc. Một truy vấn có thể đồng thời:
+Elasticsearch provides **Query DSL**, a JSON-based query structure, to combine search and filter conditions. A single query can simultaneously:
 
-- Tìm “tai nghe bluetooth” trong tên và mô tả.
-- Ưu tiên kết quả khớp trong tên bằng cách tăng trọng số cho trường đó.
-- Chỉ lấy sản phẩm đang bán, còn hàng và thuộc khoảng giá yêu cầu.
-- Phân trang, sắp xếp và chỉ trả về các trường cần cho giao diện.
+- Search for “tai nghe bluetooth” in the name and description.
+- Prioritize matches in the name by boosting that field's weight.
+- Return only active, in-stock products within a requested price range.
+- Paginate, sort, and return only the fields needed by the UI.
 
-Trong ngữ cảnh văn bản, Elasticsearch thường dùng **BM25** để tính điểm liên quan mặc định. Điều kiện trong ngữ cảnh **filter** giúp quyết định document có thỏa điều kiện hay không và thông thường không đóng góp vào điểm liên quan. Điểm số là tín hiệu xếp hạng trong ngữ cảnh truy vấn, không phải xác suất tuyệt đối rằng kết quả “đúng”.
+In text contexts, Elasticsearch typically uses **BM25** for default relevance scoring. Conditions in a **filter** context decide whether a document matches and normally do not contribute to the relevance score. The score is a ranking signal within the context of a query, not an absolute probability that a result is “correct”.
 
-### 3.3. Phân tích dữ liệu bằng aggregation
+### 3.3. Analyzing Data with Aggregations
 
-Ngoài danh sách kết quả tìm kiếm, Elasticsearch có thể tính **aggregation** ngay trên các document đã lập chỉ mục: nhóm theo danh mục, đếm theo mã lỗi, tính trung bình giá hoặc tạo histogram theo thời gian. Chẳng hạn, trang tìm kiếm sản phẩm có thể hiển thị số kết quả theo từng thương hiệu bên cạnh danh sách sản phẩm; dashboard vận hành có thể hiển thị số lỗi 5xx theo thời điểm.
+Beyond a list of search hits, Elasticsearch can compute **aggregations** directly on indexed documents: grouping by category, counting by error code, computing average price, or building time histograms. For instance, a product search page can display result counts by brand alongside the product list; an operations dashboard can show 5xx error counts over time.
 
-Aggregation đặc biệt phù hợp với các trường được mapping đúng kiểu và với nhu cầu phân tích tương tác. Nó không tự thay thế kho dữ liệu hay hệ thống xử lý giao dịch khi bài toán đòi hỏi phép nối phức tạp, đối soát kế toán hoặc giao dịch nhiều bước.
+Aggregations are especially well suited for properly mapped fields and interactive analytics needs. They do not replace a data warehouse or transactional system when the problem requires complex joins, accounting reconciliation, or multi-step transactions.
 
-### 3.4. Mở rộng khả năng xử lý bằng kiến trúc phân tán
+### 3.4. Scaling Processing with Distributed Architecture
 
-Một index được chia thành các **primary shard**, mỗi shard là một phần của chỉ mục và được thực thi bằng các cấu trúc Lucene. Các **replica shard** có thể hỗ trợ sẵn sàng cao và một phần tải truy vấn. Cluster phân phối shard lên các node để khai thác thêm tài nguyên.
+An index is divided into **primary shards**, each being part of the index implemented using Lucene structures. **Replica shards** can support high availability and part of the query load. The cluster distributes shards across nodes to utilize additional resources.
 
-Khả năng phân tán không có nghĩa hiệu năng tự tăng vô hạn: số shard quá nhiều, truy vấn quá rộng, aggregation có số lượng nhóm lớn hoặc mapping không hợp lý đều làm tăng chi phí CPU, RAM, đĩa và mạng. Lựa chọn số shard, phân bổ node và vòng đời dữ liệu phải dựa trên khối lượng thực tế.
+Distributed architecture does not mean performance scales infinitely on its own: too many shards, overly broad queries, high-cardinality aggregations, or poor mappings all increase CPU, RAM, disk, and network costs. Choosing shard counts, node allocation, and data lifecycle must be based on actual volume.
 
-## 4. Ví dụ: chức năng tìm kiếm sản phẩm
+## 4. Example: Product Search Feature
 
-Giả sử ứng dụng có dữ liệu sản phẩm trong một cơ sở dữ liệu giao dịch. Elasticsearch giữ **bản biểu diễn phục vụ tìm kiếm** của sản phẩm, gồm các trường mà người dùng cần tra cứu và lọc.
+Suppose an application stores product data in a transactional database. Elasticsearch holds a **search-serving representation** of each product containing the fields users need to query and filter.
 
-### Bước 1: Tạo index với mapping rõ ràng
+### Step 1: Create an Index with Explicit Mapping
 
-Các ví dụ dưới đây thể hiện HTTP method, đường dẫn và JSON body theo REST API của Elasticsearch. Chúng lược bỏ địa chỉ cluster và thông tin xác thực.
+The examples below show HTTP methods, paths, and JSON bodies using the Elasticsearch REST API. They omit cluster addresses and authentication details.
 
 ~~~http
 PUT /products
@@ -119,9 +119,9 @@ Content-Type: application/json
 }
 ~~~
 
-Ở đây, **name** hỗ trợ tìm kiếm toàn văn; **name.raw** dùng khi cần thao tác trên tên nguyên bản; **category** phục vụ lọc hoặc nhóm; **price** hỗ trợ truy vấn khoảng. Trong hệ thống tiền tệ thật, cần chọn cách lưu tiền chính xác theo yêu cầu nghiệp vụ, ví dụ số nguyên đơn vị nhỏ nhất hoặc kiểu số có tỷ lệ phù hợp, thay vì mặc nhiên dùng số thực.
+Here, **name** supports full-text search; **name.raw** is used when operations on the original unanalyzed name are needed; **category** serves filtering or grouping; **price** supports range queries. In a real monetary system, choose an exact representation for currency according to business requirements—such as an integer in the smallest currency unit or a scaled numeric type—rather than defaulting to floating-point numbers.
 
-### Bước 2: Ghi một document
+### Step 2: Write a Document
 
 ~~~http
 PUT /products/_doc/p-1001?refresh=wait_for
@@ -137,11 +137,11 @@ Content-Type: application/json
 }
 ~~~
 
-ID ổn định **p-1001** giúp luồng đồng bộ cập nhật đúng document khi sản phẩm thay đổi. Tham số **refresh=wait_for** chỉ dùng ở đây để dễ quan sát kết quả tìm kiếm ngay sau khi ghi: Elasticsearch đợi một lần refresh phù hợp trước khi hoàn tất yêu cầu. Trong tải ghi lớn, nên cân nhắc Bulk API, batching và chiến lược refresh thay vì gắn tham số này vào mọi thao tác.
+The stable ID **p-1001** lets the sync pipeline update the right document when the product changes. The **refresh=wait_for** parameter is used here only so search results are easy to observe right after writing: Elasticsearch waits for an appropriate refresh before completing the request. Under heavy write load, consider the Bulk API, batching, and refresh strategies instead of attaching this parameter to every operation.
 
-**Lưu ý về tính thời gian thực:** một yêu cầu ghi thành công không đồng nghĩa document đã hiển thị tức thì trong mọi truy vấn tìm kiếm. Elasticsearch là công cụ tìm kiếm **near real-time**; khả năng nhìn thấy dữ liệu mới phụ thuộc các lần refresh. Đây là điểm khác với kỳ vọng nhất quán tức thời của nhiều hệ thống giao dịch.
+**Note on real-time visibility:** a successful write request does not mean the document appears instantaneously in all search queries. Elasticsearch is a **near real-time** search engine; visibility of new data depends on refresh cycles. This differs from the immediate consistency expectations of many transactional systems.
 
-### Bước 3: Tìm kiếm, tăng trọng số và lọc
+### Step 3: Search, Boost, and Filter
 
 ~~~http
 GET /products/_search
@@ -170,93 +170,93 @@ Content-Type: application/json
 }
 ~~~
 
-Khối **multi_match** tìm trong tên và mô tả; **name^3** tăng ảnh hưởng của trường tên tới xếp hạng. Các điều kiện **term** và **range** giới hạn tập document đáp ứng nhu cầu nghiệp vụ. Phản hồi chứa danh sách **hits** cùng metadata, trong đó có điểm **_score** khi truy vấn có tính điểm. Dịch vụ ứng dụng thường chuyển đổi kết quả này thành định dạng API riêng trước khi trả cho giao diện.
+The **multi_match** block searches in name and description; **name^3** increases the influence of the name field on ranking. The **term** and **range** conditions restrict the document set to business requirements. The response contains a **hits** list along with metadata, including **_score** when the query uses scoring. The application service typically transforms this response into its own API format before returning it to the UI.
 
-Để hiển thị bộ lọc dạng “12 sản phẩm âm thanh, 8 sản phẩm phụ kiện”, có thể bổ sung **terms aggregation** trên trường **category**. Khi làm việc với tập dữ liệu lớn, cần giới hạn kích thước kết quả và chọn chiến lược phân trang phù hợp.
+To display filters like “12 audio products, 8 accessories”, you can add a **terms aggregation** on the **category** field. When working with large datasets, bound result sizes and choose an appropriate pagination strategy.
 
-## 5. Elasticsearch trong kiến trúc ứng dụng
+## 5. Elasticsearch in Application Architecture
 
-Một cách triển khai phổ biến là giữ hệ quản trị cơ sở dữ liệu giao dịch làm **nguồn dữ liệu chuẩn (system of record)**, còn Elasticsearch là **read model / search index** phục vụ truy vấn. Ví dụ:
+A common deployment pattern keeps a relational DBMS as the **system of record**, while Elasticsearch serves as the **read model / search index** for queries. For example:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant S as Product Service
-    participant DB as CSDL giao dịch
+    participant DB as Transactional DB
     participant SYNC as Outbox / CDC / Consumer
     participant ES as Elasticsearch
-    U->>S: Cập nhật sản phẩm
-    S->>DB: Ghi giao dịch
-    DB-->>S: Commit thành công
-    DB-->>SYNC: Phát hiện thay đổi đã commit
+    U->>S: Update product
+    S->>DB: Write transaction
+    DB-->>S: Commit succeeded
+    DB-->>SYNC: Detect committed change
     SYNC->>ES: Index / Update / Delete document
-    U->>S: Tìm kiếm sản phẩm
+    U->>S: Search products
     S->>ES: Query DSL
-    ES-->>S: Các document phù hợp
-    S-->>U: Kết quả tìm kiếm
+    ES-->>S: Matching documents
+    S-->>U: Search results
 ~~~
 
-Ở đây, người dùng vẫn tạo hoặc thay đổi sản phẩm thông qua **Product Service** và cơ sở dữ liệu nguồn. Luồng **outbox, CDC hoặc consumer sự kiện** đưa thay đổi đã commit sang Elasticsearch. Luồng này có thể chạy không đồng bộ, vì vậy kết quả tìm kiếm đôi lúc chậm hơn dữ liệu giao dịch một khoảng ngắn.
+Here, users still create or modify products through the **Product Service** and source database. An **outbox, CDC, or event consumer** pipeline propagates committed changes to Elasticsearch. Because this pipeline can run asynchronously, search results may sometimes lag slightly behind transactional data.
 
-Có ba lựa chọn tích hợp thường gặp:
+There are three common integration options:
 
-| Mô hình | Khi nào phù hợp | Đánh đổi cần xử lý |
+| Model | When Suitable | Trade-offs to Handle |
 | --- | --- | --- |
-| Ứng dụng gọi Elasticsearch trực tiếp | Dịch vụ tìm kiếm đơn giản, dữ liệu được tạo ngay trong dịch vụ | Phụ thuộc Elasticsearch và cần kiểm soát việc ghi dữ liệu |
-| Đồng bộ sau giao dịch qua sự kiện / outbox / CDC | Có CSDL chuẩn và cần chỉ mục tìm kiếm tách biệt | Độ trễ đồng bộ, xử lý trùng lặp, mất thứ tự và retry |
-| Pipeline thu thập (Agent, Logstash, ingest pipeline) | Log, metric, trace hoặc luồng sự kiện từ nhiều nguồn | Chi phí vận hành pipeline và chuẩn hóa định dạng dữ liệu |
+| Application calls Elasticsearch directly | Simple search service where data originates in that service | Coupling to Elasticsearch and need to control writes |
+| Post-transaction sync via events / outbox / CDC | Authoritative DB exists and a decoupled search index is needed | Sync lag, duplicate handling, out-of-order events, and retries |
+| Collection pipeline (Agent, Logstash, ingest pipeline) | Logs, metrics, traces, or multi-source event streams | Pipeline operational overhead and data format normalization |
 
-**Không nên xem hai thao tác ghi cơ sở dữ liệu và ghi Elasticsearch là một giao dịch nguyên tử** chỉ vì chúng cùng được gọi trong một request. Nếu ghi DB thành công nhưng ghi chỉ mục thất bại, hệ thống cần cơ chế phát lại sự kiện, retry và đối soát. Document ID nên ổn định, thao tác cập nhật nên chịu được việc nhận lại cùng sự kiện, và sự kiện xóa cũng phải được phản ánh vào chỉ mục. Khi thứ tự sự kiện quan trọng, cần thiết kế versioning hoặc cơ chế bảo vệ trước cập nhật cũ.
+**Do not treat two writes—one to the database and one to Elasticsearch—as an atomic transaction** simply because they are invoked within the same request. If the DB write succeeds but indexing fails, the system needs event replay, retries, and reconciliation. Document IDs should be stable, updates should tolerate receiving the same event again, and delete events must also propagate to the index. When event ordering matters, design versioning or stale-update guards.
 
-Từ phía Java/Spring, có thể tích hợp qua **Elasticsearch Java API Client**, hoặc dùng **Spring Data Elasticsearch** để quản lý document, repository và truy vấn theo mức trừu tượng của Spring. Dù dùng client nào, các nguyên tắc về mapping, độ trễ đồng bộ và Query DSL vẫn là trách nhiệm thiết kế của ứng dụng.
+From Java/Spring, you can integrate via the **Elasticsearch Java API Client**, or use **Spring Data Elasticsearch** to manage documents, repositories, and queries at Spring's abstraction level. Regardless of the client used, principles around mapping, sync lag, and Query DSL remain the application's design responsibility.
 
-## 6. Elasticsearch trong quan sát hệ thống và phân tích sự kiện
+## 6. Elasticsearch in System Observability and Event Analytics
 
-Ngoài tìm kiếm sản phẩm, Elasticsearch thường là tầng truy vấn cho dữ liệu vận hành:
+Beyond product search, Elasticsearch frequently serves as the query layer for operational data:
 
-1. **Elastic Agent / Beats hoặc nguồn phát sự kiện** thu thập log, metric, trace.
-2. **Pipeline thu thập** có thể gắn timestamp, chuẩn hóa field, loại bỏ dữ liệu nhạy cảm hoặc làm giàu ngữ cảnh.
-3. **Elasticsearch** lập chỉ mục dữ liệu, cho phép tìm sự kiện theo thời gian, dịch vụ, mã lỗi, trace ID và phân tích theo nhóm.
-4. **Kibana** cung cấp giao diện khám phá, dashboard, biểu đồ và các tính năng theo giải pháp được cấu hình.
+1. **Elastic Agent / Beats or event producers** collect logs, metrics, and traces.
+2. **Ingestion pipelines** can attach timestamps, normalize fields, redact sensitive data, or enrich context.
+3. **Elasticsearch** indexes the data, allowing events to be searched by time, service, error code, or trace ID, and analyzed by groups.
+4. **Kibana** provides exploration UIs, dashboards, charts, and features per configured solution.
 
-Chẳng hạn, khi API thanh toán tăng lỗi 500, nhóm vận hành có thể lọc sự kiện theo service và khoảng thời gian, nhóm số lỗi theo từng phút, rồi tra cứu log liên quan đến một trace ID. Với dữ liệu liên tục theo thời gian, **data stream** và chính sách vòng đời dữ liệu giúp tổ chức quá trình ghi, lưu giữ và tối ưu chi phí.
+For example, when a payment API experiences a spike in 500 errors, operations teams can filter events by service and time range, bucket error counts per minute, and then inspect logs associated with a trace ID. For continuous time-series data, **data streams** and data lifecycle policies help organize writes, retention, and cost optimization.
 
-Tương tự, Elasticsearch có thể lưu chỉ mục vector để tìm các document gần nhau trong không gian embedding. Trong ứng dụng hỏi đáp tài liệu, một mô hình embedding tạo vector cho đoạn văn và câu hỏi; Elasticsearch tìm các đoạn liên quan rồi dịch vụ ứng dụng cung cấp chúng cho mô hình ngôn ngữ. Elasticsearch đảm nhiệm **truy xuất**, còn việc tạo embedding, kiểm soát quyền truy cập và sinh câu trả lời là trách nhiệm của các thành phần khác. Khi cần, có thể kết hợp truy vấn vector với truy vấn từ khóa để tận dụng cả tương đồng ngữ nghĩa và so khớp thuật ngữ.
+Similarly, Elasticsearch can store vector indexes to find nearby documents in embedding space. In a document Q&A application, an embedding model generates vectors for text passages and questions; Elasticsearch retrieves relevant passages, and the application service supplies them to a language model. Elasticsearch handles **retrieval**, while embedding generation, access control, and answer generation are the responsibilities of other components. When needed, vector queries can be combined with keyword queries to leverage both semantic similarity and exact term matching.
 
-## 7. Khi nào nên và không nên chọn Elasticsearch?
+## 7. When Should You Choose—or Avoid—Elasticsearch?
 
-| Tiêu chí | CSDL giao dịch, ví dụ PostgreSQL | Elasticsearch |
+| Criterion | Transactional DB, e.g., PostgreSQL | Elasticsearch |
 | --- | --- | --- |
-| Mục tiêu chính | Ghi/đọc dữ liệu nghiệp vụ và bảo toàn ràng buộc | Tìm kiếm, xếp hạng, lọc đa chiều, phân tích document |
-| Giao dịch | Hỗ trợ giao dịch và ràng buộc dữ liệu mạnh | Không phải nơi thay thế giao dịch ACID nhiều document của CSDL quan hệ |
-| Truy vấn | SQL, join, ràng buộc quan hệ; có thể hỗ trợ full-text | Query DSL, relevance, aggregation, truy vấn địa lý/vector |
-| Mô hình dữ liệu | Bảng, quan hệ, chuẩn hóa khi phù hợp | Document, thường phi chuẩn hóa cho nhu cầu tìm kiếm |
-| Đồng bộ | Dữ liệu nguồn được cập nhật trong giao dịch | Có thể là bản sao tìm kiếm với độ trễ và cơ chế rebuild |
-| Chi phí | Tùy workload và thiết kế truy vấn | Phải quản trị mapping, shard, tài nguyên cluster, lifecycle |
+| Primary purpose | Writing/reading business data and preserving constraints | Search, ranking, faceted filtering, document analytics |
+| Transactions | Strong transactional and data constraint support | Not a replacement for multi-document ACID transactions of an RDBMS |
+| Queries | SQL, joins, relational constraints; may support full-text | Query DSL, relevance, aggregations, geospatial/vector queries |
+| Data model | Tables, relations, normalized where appropriate | Documents, usually denormalized for search needs |
+| Synchronization | Source data updated within transactions | Often a search replica with lag and rebuild mechanisms |
+| Cost | Depends on workload and query design | Requires managing mappings, shards, cluster resources, lifecycle |
 
-**Nên cân nhắc Elasticsearch** khi sản phẩm có nhu cầu tìm kiếm văn bản và xếp hạng phức tạp, nhiều bộ lọc, analytics trên dữ liệu sự kiện, log/metric/trace tập trung hoặc tìm kiếm vector ở quy mô đủ lớn để lợi ích vượt chi phí triển khai.
+**Consider Elasticsearch** when a product needs complex text search and ranking, rich filtering, event analytics, centralized logs/metrics/traces, or vector search at sufficient scale for benefits to outweigh deployment cost.
 
-**Chưa chắc cần Elasticsearch** nếu ứng dụng chỉ tra cứu chính xác theo khóa chính, vài điều kiện đơn giản, dữ liệu nhỏ và cơ sở dữ liệu hiện tại đã đáp ứng tốt. Các hệ quản trị như PostgreSQL cũng có khả năng tìm kiếm văn bản; quyết định cần dựa vào mức độ liên quan, độ trễ, quy mô, ngân sách vận hành và đặc điểm dữ liệu thực tế.
+**You may not need Elasticsearch** if the application only performs exact primary-key lookups, a few simple filters, has small data volume, and the existing database already meets requirements well. DBMSs like PostgreSQL also support text search; the decision should be based on relevance needs, latency, scale, operational budget, and real data characteristics.
 
-## 8. Các nguyên tắc cần nhớ khi đưa vào production
+## 8. Production Principles to Remember
 
-- **Thiết kế mapping và analyzer trước khi nạp dữ liệu lớn.** Sai kiểu trường có thể khiến filter, sort hoặc aggregation không hoạt động như kỳ vọng. Một số thay đổi mapping cần tạo index mới, reindex và chuyển alias.
-- **Đo chất lượng tìm kiếm bằng truy vấn thật.** Đánh giá độ liên quan, từ đồng nghĩa, dấu tiếng Việt, tiêu chí lọc, tỷ lệ kết quả không mong muốn; không chỉ đo thời gian phản hồi.
-- **Phân biệt indexing với khả năng nhìn thấy trong search.** Thiết kế UX chấp nhận độ trễ phù hợp; với luồng đồng bộ bất đồng bộ, giám sát cả độ trễ consumer và số sự kiện lỗi.
-- **Quản lý tải và tài nguyên.** Dùng batching/Bulk API phù hợp, thiết kế shard và replica theo khối lượng dữ liệu, giới hạn truy vấn đắt đỏ, theo dõi tài nguyên và điều chỉnh chính sách lưu giữ.
-- **Bảo vệ dữ liệu.** Sử dụng TLS, xác thực, phân quyền tối thiểu, quản lý bí mật truy cập và tránh đưa dữ liệu nhạy cảm vào chỉ mục không cần thiết.
-- **Chuẩn bị khôi phục.** Replica tăng tính sẵn sàng khi node lỗi, nhưng không thay thế **snapshot và phương án phục hồi** trước xóa nhầm hoặc sự cố dữ liệu.
-- **Tách API tìm kiếm khỏi hạ tầng lưu trữ khi có thể.** Dịch vụ ứng dụng nên kiểm soát cấu trúc truy vấn, phân trang, quyền truy cập tài liệu và định dạng phản hồi thay vì để trình duyệt truy cập cluster tự do.
+- **Design mappings and analyzers before ingesting large data.** Wrong field types can prevent filters, sorts, or aggregations from working as expected. Some mapping changes require creating a new index, reindexing, and switching aliases.
+- **Measure search quality with real queries.** Evaluate relevance, synonyms, Vietnamese diacritics, filter criteria, and unwanted result rates—not just response times.
+- **Distinguish indexing from search visibility.** Design UX to tolerate appropriate lag; for asynchronous sync pipelines, monitor both consumer lag and failed event counts.
+- **Manage load and resources.** Use batching/Bulk API appropriately, size shards and replicas for data volume, restrict expensive queries, monitor resources, and tune retention policies.
+- **Protect data.** Use TLS, authentication, least-privilege authorization, access secret management, and avoid indexing sensitive data unnecessarily.
+- **Prepare for recovery.** Replicas improve availability on node failure, but do not replace **snapshots and recovery plans** against accidental deletion or data incidents.
+- **Separate the search API from storage infrastructure when possible.** An application service should control query structure, pagination, document access permissions, and response format rather than letting browsers query the cluster freely.
 
-## 9. Tự kiểm tra hiểu biết
+## 9. Self-Check Scenarios
 
-**Tình huống A:** Một cửa hàng lưu đơn hàng trong CSDL quan hệ và muốn tìm sản phẩm theo mô tả, có bộ lọc giá, thương hiệu và gợi ý từ khóa. Elasticsearch nên đóng vai trò gì?  
-**Gợi ý:** Là chỉ mục chuyên phục vụ tìm kiếm; CSDL giao dịch vẫn quản lý dữ liệu nguồn. Cần luồng đồng bộ thay đổi, mapping phù hợp và chiến lược xử lý độ trễ.
+**Scenario A:** A store saves orders in a relational DB and wants to search products by description, with price/brand filters and keyword suggestions. What role should Elasticsearch play?  
+**Hint:** As a dedicated search index; the transactional DB still manages the source data. You need a change-sync pipeline, suitable mapping, and a strategy for handling lag.
 
-**Tình huống B:** Dashboard Kibana không hiển thị log mới, dù dịch vụ vẫn ghi log ra file. Nên khảo sát những tầng nào?  
-**Gợi ý:** Nguồn log → agent/collector → pipeline → ghi và refresh chỉ mục → quyền truy cập và truy vấn theo thời gian trong Kibana; không mặc định kết luận Elasticsearch đã mất dữ liệu.
+**Scenario B:** A Kibana dashboard does not show new logs, even though the service is still writing logs to files. Which layers should be investigated?  
+**Hint:** Log source → agent/collector → pipeline → index write and refresh → access permissions and time-range query in Kibana; do not assume by default that Elasticsearch lost data.
 
-**Tình huống C:** Cluster có replica, vậy có thể bỏ snapshot không?  
-**Gợi ý:** Không. Replica phục vụ tính sẵn sàng của bản sao shard, còn snapshot là một cơ chế cho sao lưu và khôi phục khi xảy ra các dạng mất dữ liệu khác.
+**Scenario C:** The cluster has replicas—can we skip snapshots?  
+**Hint:** No. Replicas provide shard-copy availability, whereas snapshots are a mechanism for backup and recovery when other types of data loss occur.
 
-Điểm cốt lõi là: **Elasticsearch cung cấp tầng chỉ mục, tìm kiếm và phân tích document; Elastic Stack tổ chức đường đi của dữ liệu vào và cách khai thác dữ liệu ra; ứng dụng chịu trách nhiệm giữ đúng dữ liệu nghiệp vụ, đồng bộ và trải nghiệm người dùng.** Hiểu ranh giới trách nhiệm này giúp chọn đúng kiến trúc trước khi đi sâu vào mapping, analyzer, Query DSL, aggregation, vector search, bảo mật và vận hành cluster.
+The core takeaway is: **Elasticsearch provides the document indexing, search, and analytics layer; the Elastic Stack organizes how data flows in and how insights are extracted; the application is responsible for keeping business data accurate, synchronized, and delivering the user experience.** Understanding these responsibility boundaries helps you choose the right architecture before diving into mappings, analyzers, Query DSL, aggregations, vector search, security, and cluster operations.

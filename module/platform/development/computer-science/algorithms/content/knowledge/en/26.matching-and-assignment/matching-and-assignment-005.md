@@ -1,89 +1,88 @@
-# Chuyển bài toán ghép cặp hai phía thành luồng mạng
+# Reducing Bipartite Matching to Network Flow
 
-Bài toán **ghép cặp hai phía (bipartite matching)** xuất hiện khi cần phân công người cho công việc, sinh viên cho đề tài, máy cho nhiệm vụ hoặc nhân viên cho ca làm. Mỗi đối tượng ở **phía trái** chỉ được chọn tối đa một đối tượng tương thích ở **phía phải**, và ngược lại. Mục tiêu căn bản là chọn được **nhiều cặp hợp lệ nhất**. Một cách giải rất quan trọng là **biến bài toán ghép cặp thành một mạng luồng có dung lượng 1**, rồi tìm luồng cực đại.
+The **bipartite matching** problem arises when assigning people to jobs, students to projects, machines to tasks, or staff to shifts. Each object on the **left side** can choose at most one compatible object on the **right side**, and vice versa. The fundamental goal is to select **as many valid pairs as possible**. A very important approach is to **transform the matching problem into a flow network with unit capacities**, and then find a maximum flow.
 
-Bài thuộc nhóm **Ghép cặp và phân công** trong Computer Science Algorithms, tập trung chính xác vào **“Chuyển bài toán ghép cặp hai phía thành luồng mạng”**. Nội dung giải thích từng cạnh được thêm khi quy đổi, vì sao matching tương ứng với luồng nguyên, cách các **cung dư ngược** thay đổi ghép cặp đã chọn, cách dựng lại danh sách cặp từ luồng, nhận biết ghép cặp hoàn hảo, lấy **phủ đỉnh nhỏ nhất** từ đồ thị dư theo định lý Kőnig, so sánh độ phức tạp với các thuật toán chuyên dụng và xử lý những dữ liệu biên.
+This lesson belongs to the **Matching and Assignment** group in Computer Science Algorithms, focusing specifically on **"Reducing Bipartite Matching to Network Flow"**. It explains every edge added during the reduction, why matchings correspond to integer flows, how **backward residual arcs** change previously chosen pairings, how to reconstruct the pair list from flow, recognizing perfect matchings, extracting a **minimum vertex cover** from the residual graph via Kőnig's theorem, comparing complexity with specialized algorithms, and handling boundary inputs.
 
-Phần Java 17+ là chương trình độc lập: dựng mạng bốn lớp **s → L → R → t**, chạy tăng luồng bằng BFS, in đường tăng và matching cuối, trích phủ đỉnh nhỏ nhất, đồng thời so sánh với **hai bộ giải vét cạn độc lập** trên 5.058 đồ thị hai phía nhỏ và 1.200 bộ input có seed. Tất cả giá trị được đối chiếu với ví dụ và chứng minh, không cần phụ thuộc thư viện ngoài Java chuẩn.
+The Java 17+ section is a standalone program: it builds the four-layer network **s → L → R → t**, runs flow augmentation via BFS, prints augmenting paths and the final matching, extracts a minimum vertex cover, and cross-checks against **two independent brute-force solvers** across 5,058 small bipartite graphs and 1,200 seeded inputs. All values are verified against examples and proofs, with no dependencies outside standard Java.
 
-## 1. Định nghĩa ghép cặp hai phía
+## 1. Definition of Bipartite Matching
 
-Cho đồ thị hai phía G=(L∪R,E). Tập L và R **rời nhau**; mỗi cạnh ghép đôi tiềm năng nối một đỉnh u thuộc L với một đỉnh v thuộc R. Không có cạnh hợp lệ nối hai đỉnh cùng phía trong mô hình đơn giản này.
+Given a bipartite graph G=(L∪R,E). The sets L and R are **disjoint**; every potential pairing edge connects a vertex u in L with a vertex v in R. No valid edge connects two vertices on the same side in this simple model.
 
-Một **matching M** là tập các cạnh sao cho **không hai cạnh nào có chung đầu mút**. Nếu M chứa (u,v), cả u lẫn v được gọi là **đã ghép**; các đỉnh không xuất hiện trong M là **chưa ghép**.
+A **matching M** is a set of edges such that **no two edges share an endpoint**. If M contains `(u,v)`, both u and v are called **matched**; vertices not appearing in M are **unmatched**.
 
-**Maximum-cardinality matching** là matching có **số cạnh lớn nhất** trong tất cả matching hợp lệ. Giá trị tối ưu được ký hiệu |M*|, có cận hiển nhiên:
+A **maximum-cardinality matching** is a matching with the **largest number of edges** among all valid matchings. The optimal value is denoted `|M*|`, with the obvious bound:
 
 ~~~text
 0 <= |M*| <= min(|L|, |R|).
 ~~~
 
-Ví dụ mô hình sinh viên–đồ án:
+Student–project model example:
 
 ~~~text
-L = {A, B}  (hai sinh viên)
-R = {X, Y}  (hai đồ án)
+L = {A, B}  (two students)
+R = {X, Y}  (two projects)
 
-Cạnh tương thích:
+Compatible edges:
 A -- X
 A -- Y
 B -- X
 ~~~
 
-Chọn A–X trước rồi kết luận B không có đồ án còn trống chỉ thu được **một cặp**. Nhưng cách chọn **A–Y và B–X** đạt **hai cặp**, tối ưu. Điều này cho thấy thuật toán tham lam “gặp cặp hợp lệ thì chốt luôn, không sửa” **không đúng** cho bài tổng quát.
+Picking A–X first and concluding B has no remaining project yields only **one pair**. Yet choosing **A–Y and B–X** achieves **two pairs**, which is optimal. This shows that the greedy algorithm "lock in any valid pair encountered and never revise" is **incorrect** in general.
 
-## 2. Vì sao đưa matching về bài toán max flow?
+## 2. Why Reduce Matching to Max Flow?
 
-Trong mô hình matching, mỗi đỉnh L chỉ được tham gia **tối đa một cạnh ghép** và mỗi đỉnh R cũng vậy. Trong bài toán luồng mạng, **dung lượng cạnh** giới hạn số đơn vị luồng được gửi qua cạnh.
+In the matching model, each L vertex may participate in **at most one matched edge**, and likewise for each R vertex. In network flow, **edge capacities** limit how many units of flow can be sent across an edge.
 
-Nếu mọi đường từ nguồn đến đích đều phải đi qua một đỉnh trái và một đỉnh phải, và những cạnh “đi vào phía trái”, “nối hai phía”, “đi ra phía phải” đều có dung lượng 1, thì mỗi **đơn vị luồng nguyên** sẽ tương ứng với việc ghép một cặp L–R.
+If every path from source to sink must pass through one left vertex and one right vertex, and the edges "entering the left side", "connecting the two sides", and "leaving the right side" all have capacity 1, then each **unit of integer flow** corresponds to matching one L–R pair.
 
-Ta tạo thêm một **nguồn siêu (source) s** và một **đích siêu (sink) t**. Mạng luồng là đồ thị **có hướng** dù đồ thị ghép cặp ban đầu thường biểu diễn vô hướng. Hướng của cạnh không mang ý nghĩa sinh viên “đi tới” đồ án trong thế giới thực; nó chỉ mô tả tuyến luồng dùng cho phép quy đổi.
+We add a **super-source s** and a **super-sink t**. The flow network is a **directed** graph even though the original matching graph is usually represented as undirected. Edge direction does not mean a student "flows to" a project in the real world; it simply describes the flow routing used for the reduction.
 
-Mục tiêu mới: tối đa hóa lượng luồng từ s đến t. Giá trị max flow thu được phải bằng số cặp tối ưu; các phần sau sẽ chứng minh điều này theo cả hai chiều.
+New goal: maximize flow from s to t. The resulting max flow value must equal the optimal number of pairs; the following sections prove this in both directions.
 
-## 3. Quy tắc dựng mạng bốn lớp
+## 3. Rules for Building the Four-Layer Network
 
-Với L có a đỉnh và R có b đỉnh:
+Given L with a vertices and R with b vertices:
 
-1. Thêm nguồn s và đích t.
-2. Với **mỗi** u∈L, thêm cạnh có hướng **s→u**, dung lượng **1**.
-3. Với **mỗi cạnh tương thích** (u,v)∈E, thêm cạnh có hướng **u→v**, dung lượng **1**.
-4. Với **mỗi** v∈R, thêm cạnh có hướng **v→t**, dung lượng **1**.
-5. **Không thêm** cạnh t→v, v→u hay u→s như **cạnh gốc**; những chiều ngược cần thiết sẽ xuất hiện dưới dạng **cung dư ngược**, được quản lý riêng bởi thuật toán max flow.
+1. Add source s and sink t.
+2. For **each** u∈L, add directed edge **s→u**, capacity **1**.
+3. For **each compatible edge** (u,v)∈E, add directed edge **u→v**, capacity **1**.
+4. For **each** v∈R, add directed edge **v→t**, capacity **1**.
+5. **Do not add** t→v, v→u, or u→s as **original edges**; necessary reverse directions appear as **backward residual arcs**, managed internally by the max flow algorithm.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-             các cạnh           các cạnh
-s --(1)--> L --(1 nếu hợp lệ)--> R --(1)--> t
-             tương thích
+             compatible        edges
+s --(1)--> L --(1 if valid)--> R --(1)--> t
 
-Mỗi đường đơn s→t trong mạng ban đầu:
-s → một đỉnh L → một đỉnh R → t.
+Every simple s->t path in the initial network:
+s -> a vertex in L -> a vertex in R -> t.
 ~~~
 
-**Vì sao đều dùng capacity 1?** Cạnh s→u giới hạn u được dùng tối đa một lần; cạnh v→t giới hạn v được dùng tối đa một lần; cạnh u→v mô tả một lựa chọn ghép hợp lệ. Nếu đặt capacity 2 cho s→u thì một người có thể được ghép tới hai công việc, **không còn bài matching chuẩn**.
+**Why use capacity 1 everywhere?** Edge s→u limits u to at most one use; edge v→t limits v to at most one use; edge u→v represents one valid pairing option. Setting capacity 2 on s→u would let one person receive up to two jobs, **no longer standard matching**.
 
-Số đỉnh mạng mới là **N=a+b+2**. Số cạnh có hướng vật lý trước khi sinh cung dư là **E'=a+|E|+b**. Thuật toán residual sẽ thêm một cung ngược cho mỗi cạnh gốc, do đó tổng số cung lưu trữ là 2E'.
+The new network has **N=a+b+2** vertices. The number of physical directed edges before creating residual arcs is **E'=a+|E|+b**. The residual algorithm adds one backward arc for each original edge, so total stored arcs are `2E'`.
 
-## 4. Cách đánh số đỉnh khi lập trình
+## 4. Vertex Indexing When Programming
 
-Để tránh nhầm chỉ số của hai phía, chương trình quy định:
+To avoid mixing up indices of the two sides, the program specifies:
 
 ~~~text
 source s = 0.
 
-L_i  (i=0..a-1) có ID mạng = 1+i.
+L_i  (i=0..a-1) has network ID = 1+i.
 
-R_j  (j=0..b-1) có ID mạng = 1+a+j.
+R_j  (j=0..b-1) has network ID = 1+a+j.
 
 sink t = 1+a+b.
 
-Tổng số đỉnh = a+b+2.
+Total vertices = a+b+2.
 ~~~
 
-Với a=2, b=2:
+For a=2, b=2:
 
 ~~~text
 s = 0
@@ -91,117 +90,117 @@ L_0 = 1, L_1 = 2
 R_0 = 3, R_1 = 4
 t = 5
 
-Các cạnh tương thích:
+Compatible edges:
 (L_0,R_0), (L_0,R_1), (L_1,R_0)
 
-Cạnh mạng:
+Network edges:
 0->1, 0->2,
 1->3, 1->4, 2->3,
 3->5, 4->5.
 
-Tất cả capacity = 1.
+All capacity = 1.
 ~~~
 
-Các số 0,1 trong cặp ghép **là chỉ số bên trong từng phía**, không phải ID toàn mạng. Ví dụ cặp (0,1) nghĩa là **L_0–R_1**, được thể hiện trong mạng bởi cung **1→4**.
+The numbers `0,1` in a matched pair **are indices within each side**, not global network IDs. For example pair `(0,1)` means **L_0–R_1**, represented in the network by arc **1→4**.
 
-## 5. Chiều thuận: một matching tạo thành một luồng
+## 5. Forward Direction: A Matching Forms a Flow
 
-Giả sử đã chọn matching M hợp lệ có k cạnh. Với mỗi cặp (u,v)∈M, gửi **đúng một đơn vị luồng** trên ba cạnh:
+Suppose a valid matching M of size k is chosen. For each pair `(u,v)∈M`, send **exactly one unit of flow** along three edges:
 
 ~~~text
 s -> u -> v -> t.
 ~~~
 
-Vì matching không dùng trùng đỉnh trái, hai đường trên không tranh cùng cạnh s→u. Tương tự không dùng trùng đỉnh phải nên không tranh v→t. Mỗi cặp chỉ sử dụng một cạnh tương thích u→v capacity 1. Do đó **mọi cạnh đều không vượt dung lượng**.
+Because the matching does not reuse left vertices, no two such paths compete for the same s→u edge. Similarly, no right vertices are reused, so they do not compete for v→t. Each pair uses only one compatible capacity-1 edge u→v. Hence **no edge exceeds capacity**.
 
-Tại u∈L đã ghép, một đơn vị đi từ s vào và một đơn vị đi sang R; tại v∈R đã ghép, một đơn vị từ L vào và một đơn vị đi tới t. Tại đỉnh chưa ghép, luồng 0. Bảo toàn luồng được duy trì ở mọi đỉnh nội bộ.
+At a matched u∈L, one unit enters from s and one unit leaves toward R; at a matched v∈R, one unit enters from L and one unit goes to t. At unmatched vertices, flow is 0. Flow conservation holds at every internal vertex.
 
-Tổng luồng đi khỏi s bằng đúng k vì có k cặp. Như vậy **bất kỳ matching k cặp cũng tạo ra một luồng hợp lệ có giá trị k**. Suy ra:
+Total flow leaving s equals k because there are k pairs. Thus **any k-pair matching induces a valid flow of value k**. Consequently:
 
 ~~~text
 maximum flow >= maximum matching size.
 ~~~
 
-Điều này đặc biệt quan trọng: quy đổi không loại bỏ một phương án ghép nào. Mọi matching đều có cách biểu diễn thành luồng.
+This is especially important: the reduction does not discard any valid matching. Every matching has a flow representation.
 
-## 6. Chiều ngược: một luồng nguyên tạo thành matching
+## 6. Reverse Direction: An Integer Flow Forms a Matching
 
-Chiều ngược cần giả thiết **luồng nguyên**. Mạng chỉ dùng capacity nguyên 0 hoặc 1, khởi tạo f=0 và tăng qua các đường dư với bottleneck nguyên, nên Ford–Fulkerson/Edmonds–Karp duy trì luồng nguyên; định lý tích phân luồng cũng bảo đảm tồn tại nghiệm tối ưu nguyên.
+The reverse direction requires the **integer flow** assumption. The network uses only integer capacities 0 or 1, starts at `f=0`, and augments along residual paths with integer bottlenecks, so Ford–Fulkerson/Edmonds–Karp preserves integer flow; the integrality theorem also guarantees an optimal integer solution exists.
 
-Xét một luồng nguyên hợp lệ. Với mỗi cạnh tương thích u→v:
+Consider a valid integer flow. For each compatible edge u→v:
 
-- f(u,v) chỉ có thể là 0 hoặc 1 vì capacity bằng 1.
-- Nếu f(u,v)=1, đưa cặp (u,v) vào M.
-- Cạnh s→u capacity 1 cùng bảo toàn tại u khiến **tổng số cạnh ghép từ u không vượt 1**.
-- Cạnh v→t capacity 1 cùng bảo toàn tại v khiến **tổng số cạnh ghép tới v không vượt 1**.
+- `f(u,v)` can only be 0 or 1 because capacity is 1.
+- If `f(u,v)=1`, include pair `(u,v)` in M.
+- Capacity-1 edge s→u together with flow conservation at u forces **the total matched edges from u not to exceed 1**.
+- Capacity-1 edge v→t together with flow conservation at v forces **the total matched edges into v not to exceed 1**.
 
-Vậy những cạnh u→v có luồng 1 **không xung đột đầu mút** và tạo thành matching. Tổng số cặp đúng bằng tổng luồng qua các cạnh s→L, tức **giá trị luồng**.
+Therefore the edges u→v carrying flow 1 **have no conflicting endpoints** and form a matching. The total number of pairs equals the total flow across s→L edges, i.e., **the flow value**.
 
-Do đó một luồng nguyên giá trị F quy đổi thành matching F cặp. Kết hợp với chiều thuận:
-
-~~~text
-KÍCH THƯỚC MATCHING CỰC ĐẠI
-         = GIÁ TRỊ LUỒNG CỰC ĐẠI.
-~~~
-
-Nếu dùng một thuật toán tính **luồng phân số bất kỳ** mà không bảo đảm nguyên, không được tự chọn mọi cạnh có f>0 làm matching: nhiều cạnh có thể mang phân số dương qua cùng một đỉnh. Việc dùng **dung lượng nguyên và thuật toán tăng luồng nguyên** là mắt xích quan trọng.
-
-## 7. Đồ thị dư giúp thay đổi lựa chọn ghép cũ
-
-Sau khi chọn cặp (u,v), cạnh gốc u→v có capacity 1 và f=1. Residual:
+Thus an integer flow of value F converts into an F-pair matching. Combining with the forward direction:
 
 ~~~text
-Cung thuận u->v có residual = 1-f = 0.
-Cung ngược v->u có residual = f = 1.
+MAXIMUM MATCHING SIZE
+         = MAXIMUM FLOW VALUE.
 ~~~
 
-Cung ngược v→u cho phép **rút lại cặp u–v** đã chọn trong quá khứ. Khi đường tăng sử dụng cung ngược đó, luồng trên cạnh tương ứng bị giảm 1; một cặp cũ được bỏ để giải phóng đỉnh cho cặp khác.
+If an algorithm computes an **arbitrary fractional flow** without guaranteeing integrality, you cannot simply pick all edges with `f>0` as a matching: multiple edges could carry positive fractions through the same vertex. Using **integer capacities and an integer augmenting-flow algorithm** is a critical link.
 
-Đây chính là cơ chế giúp tìm matching tối ưu thay vì chấp nhận sai lầm của greedy. Một đường tăng có thể **xen kẽ cạnh chưa ghép và cạnh đã ghép**; sau khi thay đổi trạng thái các cạnh, số cặp tăng thêm 1.
+## 7. Residual Graph Enables Changing Old Pairing Choices
 
-Cung dư ngược **không phải một cạnh tương thích mới** của bài ghép cặp. Ví dụ có A→X trong mạng thì X→A là cung ngược phục vụ hủy A–X, không có nghĩa bài toán cho phép ghép X với A theo một hướng nghiệp vụ mới.
+After choosing pair `(u,v)`, original edge u→v has capacity 1 and `f=1`. Residual:
 
-## 8. Truy vết hai lần tăng trên ví dụ A,B và X,Y
+~~~text
+Forward arc u->v has residual = 1-f = 0.
+Backward arc v->u has residual = f = 1.
+~~~
 
-Dùng chỉ số:
+The backward arc v→u allows **revoking the pair u–v** chosen earlier. When an augmenting path traverses that backward arc, flow on the corresponding edge decreases by 1; an old pair is dropped to free a vertex for another pair.
+
+This is precisely the mechanism that finds the optimal matching rather than accepting greedy's mistake. An augmenting path can **alternate between unmatched and matched edges**; after toggling edge states, the pair count increases by 1.
+
+A backward residual arc **is not a new compatibility edge** of the matching problem. For example, given A→X in the network, X→A is a backward arc serving to cancel A–X, not an allowance to match X with A in a new business direction.
+
+## 8. Tracing Two Augmentations on the A,B and X,Y Example
+
+Using indices:
 
 ~~~text
 s=0, A=L_0=1, B=L_1=2,
 X=R_0=3, Y=R_1=4, t=5.
 
-Cặp hợp lệ: A-X, A-Y, B-X.
+Valid pairs: A-X, A-Y, B-X.
 ~~~
 
-Chạy BFS tìm đường tăng của Edmonds–Karp, với adjacency được lưu theo thứ tự cạnh trong chương trình.
+Run Edmonds–Karp BFS for augmenting paths, with adjacency stored in the program's edge order.
 
-**Lượt 1:** tìm đường ngắn:
+**Pass 1:** finds short path:
 
 ~~~text
 0 -> 1 -> 3 -> 5
 s -> A -> X -> t
 
 Bottleneck = 1.
-Matching hiện tại: {A-X}.
+Current matching: {A-X}.
 ~~~
 
-Bây giờ cạnh 1→3 bão hòa và cung ngược 3→1 có residual 1. B vẫn chưa ghép và Y còn trống.
+Now edge 1→3 is saturated and backward arc 3→1 has residual 1. B is still unmatched and Y is vacant.
 
-**Lượt 2:** không thể chỉ đi B→X→t vì cạnh X→t đã bão hòa. Tuy nhiên đồ thị dư có đường:
+**Pass 2:** cannot simply go B→X→t because edge X→t is saturated. However, the residual graph contains path:
 
 ~~~text
 0 -> 2 -> 3 -> 1 -> 4 -> 5
 s -> B -> X -> A -> Y -> t
-          ^--- cung X->A là cung ngược
+          ^--- arc X->A is a backward arc
 ~~~
 
-Khi tăng 1 qua đường này:
+When augmenting 1 along this path:
 
-- Thêm B–X.
-- Đi qua cung ngược X→A để **hủy A–X**.
-- Thêm A–Y.
-- Hai đầu A và B đều ghép, X và Y đều ghép.
+- Add B–X.
+- Traverse backward arc X→A to **cancel A–X**.
+- Add A–Y.
+- Both A and B are matched, and both X and Y are matched.
 
-Matching cuối:
+Final matching:
 
 ~~~text
 M = {(A,Y),(B,X)}
@@ -210,127 +209,127 @@ M = {(A,Y),(B,X)}
 |M| = 2.
 ~~~
 
-Đường tăng thứ hai có nhiều cung hơn đường thứ nhất nhưng **cải thiện toàn bộ matching**, vì nó sắp xếp lại một cặp trước đó.
+The second augmenting path has more arcs than the first, yet **improves the overall matching** by rearranging an earlier pair.
 
-## 9. Vì sao greedy đơn giản có thể sai?
+## 9. Why Can Simple Greedy Fail?
 
-Một cách làm rất thường gặp là duyệt từng đỉnh bên trái rồi chọn **đỉnh bên phải đầu tiên còn rảnh**, nhưng **không cho phép thay đổi cặp đã chọn**. Với thứ tự A trước B:
+A very common approach scans each left vertex and picks the **first available right vertex**, while **not allowing existing pairs to change**. With A before B:
 
 ~~~text
-A chọn X.
-B chỉ có X nhưng X đã bận.
-Greedy kết thúc với 1 cặp.
+A chooses X.
+B only has X, which is busy.
+Greedy ends with 1 pair.
 ~~~
 
-Trong khi matching 2 cặp vẫn tồn tại: A–Y, B–X.
+Yet a 2-pair matching exists: A–Y, B–X.
 
-Cả thuật toán **đường tăng (augmenting path)** chuyên dụng cho matching và thuật toán **luồng cực đại với cạnh ngược residual** đều khắc phục vấn đề bằng cách **đổi ghép** trên một chuỗi xen kẽ.
+Both specialized matching **augmenting-path** algorithms and **max flow with backward residual arcs** fix this by **swapping pairs** along an alternating chain.
 
-Nghĩa là “đã ghép rồi” **không bắt buộc là vĩnh viễn**. Trong bài tối ưu toàn cục, có thể cần hủy một cặp cục bộ để tăng số cặp tổng thể.
+That means "already matched" **is not forced to be permanent**. In global optimization, a local pair may need to be undone to increase total pair count.
 
-Đây không phải việc tạo ra hai cặp cùng sử dụng một đỉnh trong quá trình. Khi tăng luồng trên toàn đường dư, các thay đổi phối hợp với nhau và **bảo toàn ràng buộc capacity**, nên trạng thái cuối mỗi lượt vẫn là matching hợp lệ.
+This does not create two pairs using the same vertex in the process. When pushing flow along the entire residual path, updates coordinate and **preserve capacity constraints**, so the state at the end of every pass remains a valid matching.
 
-## 10. Hai lần tăng tương ứng đường xen kẽ
+## 10. Two Augmentations Correspond to Alternating Paths
 
-Trong đồ thị hai phía, một **đường tăng matching** là một đường bắt đầu tại một đỉnh trái chưa ghép, kết thúc tại một đỉnh phải chưa ghép, và các cạnh xen kẽ:
+In a bipartite graph, a **matching augmenting path** is a path starting at an unmatched left vertex, ending at an unmatched right vertex, with edges alternating:
 
 ~~~text
-cạnh chưa ghép
-cạnh đã ghép
-cạnh chưa ghép
-cạnh đã ghép
+unmatched edge
+matched edge
+unmatched edge
+matched edge
 ...
-cạnh chưa ghép.
+unmatched edge.
 ~~~
 
-Đổi trạng thái (flip) của mọi cạnh trên đường:
+Flipping the status of all edges on the path:
 
-- Các cạnh trước đó chưa ghép trở thành đã ghép.
-- Các cạnh trước đó đã ghép bị loại khỏi matching.
-- Tổng số cạnh tăng **1** vì có một cạnh chưa ghép nhiều hơn số cạnh đã ghép trên đường.
+- Formerly unmatched edges become matched.
+- Formerly matched edges are removed from the matching.
+- Total edge count increases by **1** because there is one more unmatched edge than matched edges on the path.
 
-Trong mạng luồng, đường từ s tới t tương ứng với đường xen kẽ này sau khi bỏ s,t; cung L→R thuận là khả năng chọn cạnh chưa ghép và cung R→L ngược là khả năng bỏ cạnh đã ghép.
+In the flow network, an s-to-t path corresponds to this alternating path after removing s and t; forward L→R arcs represent picking unmatched edges, and backward R→L arcs represent dropping matched edges.
 
-**Định lý Berge:** một matching là cực đại theo **số cặp** khi và chỉ khi **không còn đường tăng**. Đây là cách diễn đạt tương ứng của định lý không còn đường tăng trong max flow. Không nên nhầm **maximal matching** (không thêm được trực tiếp một cạnh mới mà vẫn hợp lệ) với **maximum matching** (nhiều cặp nhất): greedy có thể maximal nhưng không maximum.
+**Berge's lemma:** a matching is maximum by **number of pairs** if and only if **no augmenting path remains**. This is the corresponding phrasing of the no-augmenting-path theorem in max flow. Do not confuse **maximal matching** (cannot directly add a single new edge validly) with **maximum matching** (most pairs): greedy can be maximal without being maximum.
 
-## 11. Chạy max flow bằng Edmonds–Karp
+## 11. Running Max Flow via Edmonds–Karp
 
-Chương trình Java dùng BFS trong đồ thị dư. Mỗi lần tìm đường:
+The Java program uses BFS in the residual graph. In each path search:
 
-1. Khởi tạo queue với s, seen[s]=true.
-2. Từ đỉnh u, chỉ duyệt những cung có **residual>0**.
-3. Với đỉnh mới v, lưu **parentArc[v]** là đúng đối tượng cung u→v.
-4. Khi tới t, truy ngược parentArc để dựng đường và tìm **bottleneck**.
-5. Giảm residual của cung thuận theo chiều đi và tăng residual của cung reverse; luồng tổng cộng tăng bottleneck.
-6. Lặp lại với mảng seen/parentArc **mới** vì mạng dư đã thay đổi.
-7. Khi không tìm được đường s→t, dừng. Luồng hiện tại cực đại.
+1. Initialize queue with s, `seen[s]=true`.
+2. From vertex u, inspect only arcs with **residual>0**.
+3. For a new vertex v, record **`parentArc[v]`** as the exact arc object u→v.
+4. Upon reaching t, backtrack `parentArc` to build the path and find **bottleneck**.
+5. Decrease forward arc residual in the traversed direction and increase reverse arc residual; total flow increases by bottleneck.
+6. Repeat with **fresh** `seen`/`parentArc` arrays since the residual network changed.
+7. When no s→t path can be found, stop. Current flow is maximum.
 
-Với mạng matching dung lượng 1, **mọi lần tăng có bottleneck đúng 1**. Vì vậy số lượt tăng đúng bằng kích thước matching tối ưu. Điều này còn giúp giải thích vì sao trace Java có **2 đường** khi đáp án là 2 cặp.
+With a unit-capacity matching network, **every augmentation has bottleneck exactly 1**. Hence the number of passes equals the optimal matching size. This also explains why the Java trace prints **2 paths** when the answer is 2 pairs.
 
-Việc chọn BFS thay vì DFS không thay đổi đáp án tối ưu. BFS bảo đảm chọn đường tăng ít cung dư nhất ở từng lượt, và là phiên bản **Edmonds–Karp** với bảo đảm đa thức tổng quát.
+Choosing BFS over DFS does not change the optimal value. BFS guarantees picking a shortest-arc residual augmenting path in each pass, making it **Edmonds–Karp** with general polynomial guarantees.
 
-## 12. Lấy matching từ các cạnh mang luồng 1
+## 12. Extracting the Matching from Edges Carrying Flow 1
 
-Sau khi max flow dừng, ta không cần suy đoán matching từ những đường tăng đã in ra, bởi đường tăng sau có thể **hủy** một cặp từng được dùng trước đó. Cách đúng là kiểm tra **trạng thái cuối của từng cạnh gốc L→R**.
+After max flow stops, we do not deduce the matching from the printed augmenting paths, because a later augmenting path can **undo** a pair used earlier. The right way is to check the **final state of each original L→R edge**.
 
-Với cạnh gốc có capacity=1:
+For an original edge with `capacity=1`:
 
 ~~~text
 f(u,v) = 1 - forwardResidual(u,v).
 
-Nếu forwardResidual(u,v) == 0:
-    cạnh đã có f=1 => đưa (u,v) vào matching.
+If forwardResidual(u,v) == 0:
+    edge has f=1 => include (u,v) in matching.
 
-Nếu forwardResidual(u,v) == 1:
-    cạnh có f=0 => không chọn.
+If forwardResidual(u,v) == 1:
+    edge has f=0 => do not include.
 ~~~
 
-Chương trình lưu đối tượng Arc thuận của **từng cặp đầu vào** để đọc residual chính xác, rồi xuất Pair(left,right). Không dùng các cung s→L, R→t hoặc cung dư ngược để dựng danh sách matching.
+The program retains the forward `Arc` object of **each input pair** to read residual accurately, then outputs `Pair(left,right)`. Do not use s→L, R→t, or backward residual arcs to build the matching list.
 
-Nếu input chứa hai cạnh trùng (u,v), sẽ có **hai Arc thuận khác nhau**, nhưng do s→u và v→t cùng capacity 1, tối đa **một** cạnh trong đó có thể được chọn. Bộ kiểm thử có trường hợp lặp cùng một cặp và xác nhận matching chỉ có kích thước 1.
+If the input contains duplicate `(u,v)` edges, there will be **two distinct forward `Arc`s**, yet because s→u and v→t both have capacity 1, at most **one** of them can be chosen. The test suite includes a duplicate pair case and confirms the matching has size 1.
 
-## 13. Định lý max-flow/min-cut bảo đảm tối ưu
+## 13. Max-Flow/Min-Cut Theorem Guarantees Optimality
 
-Trong mọi mạng có hướng, một **lát cắt s–t** chia các đỉnh thành S chứa s và T chứa t. Dung lượng lát cắt là tổng capacity của các cạnh gốc đi từ S sang T.
+In any directed network, an **s–t cut** partitions vertices into S containing s and T containing t. Cut capacity is the sum of capacities of original edges going from S to T.
 
-Mọi luồng hợp lệ có giá trị **không lớn hơn** dung lượng của bất kỳ lát cắt nào. Khi không còn đường tăng trên mạng dư, S là tập đỉnh còn **reachable từ s theo những cung có residual>0**, và t không thuộc S.
+Any valid flow has value **at most** the capacity of any cut. When no augmenting path remains in the residual network, S is the set of vertices still **reachable from s along arcs with residual>0**, and t is not in S.
 
-Các cạnh gốc đi S→T đều bão hòa; các cạnh đi T→S không mang luồng theo chiều gốc, nên:
+Original edges going S→T are all saturated; edges going T→S carry no forward flow, so:
 
 ~~~text
 maxFlow = capacity(S,T) = minCut.
 ~~~
 
-Vì đã chứng minh kích thước matching tối ưu bằng giá trị max flow, và max flow đạt cận trên min cut, một đáp án matching được trích từ luồng cực đại sẽ là **đáp án tối ưu toàn cục**.
+Since we proved optimal matching size equals max flow value, and max flow attains the min-cut upper bound, a matching extracted from max flow is a **globally optimal solution**.
 
-Mạng được tạo từ matching có cấu trúc đặc biệt; ngoài việc lấy giá trị tối ưu, ta còn có thể trích một **phủ đỉnh nhỏ nhất** chỉ bằng tính reachability trên mạng dư cuối cùng.
+The network built from matching has a special structure; besides obtaining the optimal value, we can also extract a **minimum vertex cover** purely via reachability in the final residual network.
 
-## 14. Phủ đỉnh là gì và liên hệ với matching?
+## 14. What Is a Vertex Cover and How Does It Relate to Matching?
 
-**Vertex cover (phủ đỉnh)** của đồ thị hai phía là một tập đỉnh C⊆L∪R sao cho **mỗi cạnh tương thích (u,v) có ít nhất một đầu mút nằm trong C**.
+A **vertex cover** of a bipartite graph is a vertex set C⊆L∪R such that **every compatible edge (u,v) has at least one endpoint in C**.
 
-Ví dụ đồ thị A–X, A–Y, B–X:
+Example for graph A–X, A–Y, B–X:
 
 ~~~text
-{A,B} là một phủ đỉnh (chọn cả hai đỉnh trái).
-{X,Y} cũng là một phủ đỉnh.
-{A,X} cũng là một phủ đỉnh.
+{A,B} is a vertex cover (choosing both left vertices).
+{X,Y} is also a vertex cover.
+{A,X} is also a vertex cover.
 
-Không có phủ đỉnh chỉ 1 đỉnh, vì không đỉnh nào
-phủ được đồng thời tất cả 3 cạnh.
+There is no 1-vertex cover, because no single vertex
+covers all 3 edges simultaneously.
 ~~~
 
-Một matching gồm k cạnh **không chung đầu mút**, nên mọi phủ đỉnh phải chứa **ít nhất k đỉnh** để chạm tới cả k cạnh ấy. Do đó:
+A matching of k edges **shares no endpoints**, so any vertex cover must contain **at least k vertices** to touch all k edges. Hence:
 
 ~~~text
 maximum matching size <= minimum vertex cover size.
 ~~~
 
-Với **đồ thị hai phía**, định lý **Kőnig** phát biểu hai đại lượng này **bằng nhau**. Đây là tính chất đặc biệt; không được mặc định đúng cho **đồ thị tổng quát** không hai phía.
+For **bipartite graphs**, **Kőnig's theorem** states that these two quantities **are equal**. This is a special property; do not assume it holds for **general non-bipartite graphs**.
 
-## 15. Lấy phủ đỉnh nhỏ nhất từ mạng dư
+## 15. Extracting Minimum Vertex Cover from the Residual Network
 
-Sau khi tìm max flow, BFS từ s theo các cung dư có residual>0; gọi Z là tập reachable trong **mạng luồng**. Đặt:
+After finding max flow, run BFS from s along residual arcs with `residual>0`; call Z the reachable set in the **flow network**. Set:
 
 ~~~text
 Z_L = Z ∩ L.
@@ -340,65 +339,65 @@ MinimumVertexCover =
     (L \ Z_L) ∪ Z_R.
 ~~~
 
-Nghĩa là **chọn những đỉnh trái không reachable** và **những đỉnh phải reachable**.
+Meaning **pick unreachable left vertices** and **reachable right vertices**.
 
-Với ví dụ hai trái hai phải đã có matching hoàn hảo, tất cả cạnh s→L đều bão hòa. Không có đường dư đi khỏi s, nên Z={s}; ta thu:
+For the two-left two-right example with a perfect matching, all s→L edges are saturated. No residual edge leaves s, so `Z={s}`; we get:
 
 ~~~text
 L \ Z_L = {A,B}.
 Z_R = ∅.
 
-Một minimum vertex cover = {A,B}.
-Độ lớn = 2 = số cặp ghép tối đa.
+A minimum vertex cover = {A,B}.
+Size = 2 = maximum number of matched pairs.
 ~~~
 
-Phủ đỉnh tối thiểu **không nhất thiết duy nhất**. Trên ví dụ còn có {X,Y} và {A,X}, đều có hai đỉnh. Công thức reachable trả một phủ đỉnh tối thiểu phụ thuộc matching cuối và cấu trúc residual; không cần liệt kê mọi đáp án.
+A minimum vertex cover **need not be unique**. On the example there are also `{X,Y}` and `{A,X}`, each of two vertices. The reachability formula returns one minimum vertex cover depending on the final matching and residual structure; there is no need to list all solutions.
 
-## 16. Chứng minh công thức phủ đỉnh từ reachable
+## 16. Proof of the Reachable Vertex Cover Formula
 
-Đặt C=(L\Z_L)∪Z_R sau khi max flow.
+Set `C=(L\Z_L)∪Z_R` after max flow.
 
-**C là một phủ đỉnh:** giả sử tồn tại cạnh hợp lệ u∈L, v∈R nhưng cả hai **không** thuộc C. Khi đó u∈Z_L và v∉Z_R. Xét cung gốc u→v capacity=1.
+**C is a vertex cover:** suppose a valid edge u∈L, v∈R exists with neither in C. Then u∈Z_L and v∉Z_R. Consider original arc u→v with capacity=1.
 
-- Nếu cung thuận còn residual=1, vì u reachable nên v cũng reachable, mâu thuẫn với v∉Z_R.
-- Nếu cung thuận residual=0, cạnh u–v đang ghép và cung ngược v→u có residual=1. Vì u đã được ghép, cạnh s→u bão hòa, không thể đi trực tiếp từ s vào u. Đường dư tới u, nếu có, phải tới qua cung ngược của cạnh ghép u–v (u không có cạnh vào khác từ phía trái trong cấu trúc bốn lớp). Điều đó buộc v đã reachable, lại mâu thuẫn.
+- If the forward arc still has `residual=1`, since u is reachable, v is also reachable, contradicting `v∉Z_R`.
+- If the forward arc has `residual=0`, edge u–v is matched and backward arc v→u has `residual=1`. Because u is matched, edge s→u is saturated, so s cannot reach u directly. Any residual path to u must enter via the backward arc of matched edge u–v (u has no other incoming edge from the left side in the four-layer structure). That forces v to already be reachable, again a contradiction.
 
-Vậy mọi cạnh phải chạm ít nhất một đỉnh C.
+Thus every edge must touch at least one vertex in C.
 
-**C có kích thước tối thiểu:** lát cắt reachable của mạng bốn lớp không có cung L→R có capacity dương đi từ Z sang phần bù: nếu có cung thuận residual dương sẽ làm đỉnh bên phải reachable; nếu cung đã ghép thì lập luận vừa nêu cũng loại trường hợp đầu trái reachable, đầu phải không reachable.
+**C has minimum size:** the reachable cut of the four-layer network has no L→R arc of positive capacity crossing from Z to its complement: any forward arc with positive residual would make the right endpoint reachable; if the arc is matched, the argument above rules out left reachable while right is unreachable.
 
-Dung lượng của lát cắt vì thế chỉ gồm các cạnh:
+The capacity of the cut therefore consists only of:
 
-- s→u với u∈L\Z_L: mỗi cạnh capacity 1.
-- v→t với v∈Z_R: mỗi cạnh capacity 1.
+- s→u with `u∈L\Z_L`: each capacity 1.
+- v→t with `v∈Z_R`: each capacity 1.
 
-Suy ra cutCapacity = |L\Z_L|+|Z_R|=|C|. Theo max-flow/min-cut, |C| bằng giá trị luồng cực đại, cũng bằng số cặp matching tối đa. Mà mọi phủ đỉnh có kích thước ít nhất số cặp matching, nên C là **phủ đỉnh nhỏ nhất**.
+Hence `cutCapacity = |L\Z_L|+|Z_R|=|C|`. By max-flow/min-cut, `|C|` equals the maximum flow value, which equals the maximum matching size. Since every vertex cover has size at least the matching size, C is a **minimum vertex cover**.
 
-Đây cũng là một cách chứng minh trực tiếp định lý **Kőnig** qua mạng luồng.
+This is also a direct proof of **Kőnig's theorem** via network flow.
 
-## 17. Ghép cặp hoàn hảo và điều kiện Hall
+## 17. Perfect Matching and Hall's Condition
 
-Một **matching phủ hết phía trái (left-perfect)** cần ghép mỗi đỉnh u∈L đúng một lần. Điều kiện kiểm tra rất đơn giản sau khi tìm maximum matching:
+A **left-perfect matching** must match each vertex u∈L exactly once. The check is very simple after finding maximum matching:
 
 ~~~text
 leftPerfect ⇔ matchingSize == |L|.
 ~~~
 
-Nếu hai phía có cùng số đỉnh và matchingSize=|L|=|R|, matching là **perfect matching của cả hai phía**. Nếu |L|≠|R|, không thể ghép hết **cả hai phía** bằng các cặp một–một, dù vẫn có thể ghép hết phía nhỏ hơn.
+If both sides have the same vertex count and `matchingSize=|L|=|R|`, the matching is a **perfect matching of both sides**. If `|L|≠|R|`, **both sides** cannot be completely matched one-to-one, though the smaller side may still be saturated.
 
-**Định lý Hall:** tồn tại matching phủ hết L khi và chỉ khi **mọi tập con X⊆L** đều có ít nhất |X| hàng xóm phân biệt ở R:
+**Hall's theorem:** a matching covering all of L exists if and only if **every subset X⊆L** has at least |X| distinct neighbors in R:
 
 ~~~text
-|N(X)| >= |X| với mọi X ⊆ L.
+|N(X)| >= |X| for all X ⊆ L.
 ~~~
 
-Nếu hai sinh viên chỉ phù hợp cùng một đồ án, tập X gồm hai sinh viên có |N(X)|=1<2, nên không thể ghép cả hai. Định lý Hall diễn giải nguyên nhân thất bại dưới dạng **thiếu khả năng lựa chọn**; max flow là cách tính đáp án mà **không cần duyệt mọi X**.
+If two students only fit the same single project, the subset X of those two students has `|N(X)|=1<2`, so both cannot be matched. Hall's theorem explains the failure as **lack of choices**; max flow computes the answer **without enumerating all X**.
 
-**Trường hợp L rỗng:** theo quy ước toán học, matching rỗng phủ hết L vì không có đỉnh trái nào bị bỏ sót. Nếu nghiệp vụ yêu cầu ít nhất một người được phân công, thêm điều kiện |L|>0 riêng cho ứng dụng.
+**Empty L case:** by mathematical convention, the empty matching covers all of L because no left vertex is left out. If business rules require at least one person assigned, add a separate `|L|>0` check for the application.
 
-## 18. Ví dụ còn đỉnh không ghép được
+## 18. Example with Unmatched Vertices Remaining
 
-Lấy L có 3 đỉnh, R có 2 đỉnh và các cạnh:
+Take L with 3 vertices, R with 2 vertices, and edges:
 
 ~~~text
 L_0 -> R_0.
@@ -406,17 +405,17 @@ L_1 -> R_0.
 L_2 -> R_1.
 ~~~
 
-Một matching tối đa là:
+One maximum matching is:
 
 ~~~text
 M = {(L_0,R_0),(L_2,R_1)}.
 |M| = 2.
 
-L_1 không được ghép.
-Không có left-perfect matching vì |L|=3 mà |R|=2.
+L_1 is unmatched.
+No left-perfect matching exists since |L|=3 while |R|=2.
 ~~~
 
-Sau max flow, tìm Z từ s trên mạng dư. Do L_1 chưa ghép, cạnh s→L_1 còn residual dương; từ L_1 có thể tới R_0, rồi qua cung ngược của cạnh ghép L_0→R_0 tới L_0. Phía phải R_1 không reachable.
+After max flow, find Z from s in the residual network. Because L_1 is unmatched, edge s→L_1 retains positive residual; from L_1 we reach R_0, and via the backward arc of matched edge L_0→R_0 we reach L_0. Right vertex R_1 is unreachable.
 
 ~~~text
 Z_L = {L_0,L_1}.
@@ -428,83 +427,83 @@ C = (L \ Z_L) ∪ Z_R
 |C| = 2.
 ~~~
 
-Đây là một minimum vertex cover: L_2 chạm cạnh L_2–R_1, R_0 chạm hai cạnh còn lại. Mã Java in chính các tập này để thấy rõ công thức không chỉ hoạt động khi matching hoàn hảo.
+This is a minimum vertex cover: L_2 touches L_2–R_1, and R_0 touches the remaining two edges. The Java code prints these exact sets to show the formula works even when the matching is not perfect.
 
-## 19. Độ phức tạp của phép chuyển
+## 19. Complexity of the Reduction
 
-Gọi a=|L|, b=|R|, m=|E| là số cặp tương thích đầu vào (tính cả phần tử trùng nếu có).
+Let `a=|L|`, `b=|R|`, `m=|E|` be the number of input compatible pairs (including duplicates if present).
 
-Mạng có:
+The network has:
 
 ~~~text
-N = a+b+2 đỉnh.
-E' = a+b+m cạnh gốc có hướng.
-2E' cung trong residual adjacency.
+N = a+b+2 vertices.
+E' = a+b+m original directed edges.
+2E' arcs in residual adjacency.
 ~~~
 
-Dựng mạng: O(N+E') thời gian và bộ nhớ.
+Building the network: O(N+E') time and memory.
 
-Chương trình dùng BFS mỗi lần tìm đường. Trên mạng matching capacity 1:
+The program uses BFS for each path search. On a unit-capacity matching network:
 
-- Mỗi augment tăng **đúng 1** đơn vị luồng.
-- Tối đa K=min(a,b) đơn vị luồng có thể đi từ s tới t.
-- Mỗi lần BFS quét O(N+E') trên adjacency dư.
-- Suy ra thời gian của **riêng bản cài đặt này** là **O(K(N+E'))**, chưa tính ghi log kết quả.
-- Bộ nhớ cơ bản của residual, parentArc, visited, danh sách cặp và cover là **O(N+E')**.
+- Each augmentation increases flow by **exactly 1** unit.
+- At most `K=min(a,b)` units of flow can travel from s to t.
+- Each BFS scans O(N+E') on the residual adjacency list.
+- Therefore the time of **this specific implementation** is **O(K(N+E'))**, excluding result logging.
+- Base memory for residual network, `parentArc`, `visited`, pair list, and cover is **O(N+E')**.
 
-Vì demo lưu **toàn bộ các đường augmentingPath** để giải thích, nó dùng thêm **O(KN)** bộ nhớ ở trường hợp xấu, vì mỗi đường có thể dài O(N). Nếu chỉ cần giá trị và matching cuối, có thể bỏ trường trace để giữ bộ nhớ phụ O(N+E').
+Because the demo saves **all `augmentingPath` lists** for explanation, it uses an extra **O(KN)** memory in the worst case, since each path can have length O(N). If only the value and final matching are needed, omit the trace field to keep auxiliary memory O(N+E').
 
-Cận tổng quát của Edmonds–Karp trên mạng tùy ý là **O(NE'²)**, không phụ thuộc trị số capacity. Cận riêng O(K(N+E')) ở đây chặt và hữu ích hơn vì mọi capacity đều 1 và mỗi augment tăng 1.
+The general bound of Edmonds–Karp on arbitrary networks is **O(NE'²)**, independent of capacity values. The tighter **O(K(N+E'))** bound here is sharper and more useful because every capacity is 1 and each augmentation adds 1.
 
-## 20. So với thuật toán chuyên dụng cho matching
+## 20. Comparison with Specialized Matching Algorithms
 
-Mạng luồng là một phép quy đổi mang tính tổng quát và rất dễ liên hệ với ràng buộc capacity, nhưng không phải luôn là cách nhanh nhất:
+Network flow is a general reduction that easily accommodates capacity constraints, though it is not always the fastest:
 
-| Phương pháp | Trọng tâm | Ghi chú |
+| Method | Focus | Notes |
 | --- | --- | --- |
-| Max flow bằng Edmonds–Karp | Dựng s→L→R→t rồi BFS trên residual | Tổng quát, dễ chứng minh, phù hợp dữ liệu nhỏ/vừa |
-| DFS đường tăng kiểu Kuhn | Duyệt các cạnh alternating trong đồ thị hai phía | Thường O(a·m), không cần dựng s,t thật |
-| Hopcroft–Karp | Tìm nhiều đường tăng ngắn nhất trong một pha | O(m√(a+b)) cho matching hai phía đơn |
-| Min-cost max-flow | Có chi phí/lợi ích trên từng cặp | Giải ghép cặp có trọng số kèm mục tiêu phù hợp |
-| Hungarian algorithm | Bài toán assignment có ma trận chi phí | Thuật toán chuyên cho phân công trọng số, thường O(n³) |
-| Luồng với capacity đỉnh >1 | Một đỉnh được phép nhận nhiều đối tác | Dạng b-matching hoặc phân bổ có hạn mức, không còn matching một–một |
+| Max flow via Edmonds–Karp | Build s→L→R→t then BFS on residual | General, easy to prove, suitable for small/medium data |
+| Kuhn-style augmenting DFS | Traverse alternating edges in bipartite graph | Typically O(a·m), no real s,t needed |
+| Hopcroft–Karp | Find multiple shortest augmenting paths in one phase | O(m√(a+b)) for simple bipartite matching |
+| Min-cost max-flow | Costs/profits on each pair | Solves weighted matching with matching objective |
+| Hungarian algorithm | Assignment problem with cost matrix | Specialized for weighted assignment, typically O(n³) |
+| Flow with vertex capacities >1 | One vertex allowed multiple partners | Form of b-matching or capacitated allocation, no longer 1–1 |
 
-Với đồ thị hai phía lớn có nhiều cạnh, **Hopcroft–Karp** thường phù hợp hơn bản Edmonds–Karp giáo khoa vì xử lý nhiều đường tăng trong từng pha. Tuy nhiên phép quy đổi max flow trở nên cực kỳ hữu ích khi đề thêm những điều kiện về năng lực, nhóm, hạn mức hoặc ràng buộc mạng.
+For large bipartite graphs with many edges, **Hopcroft–Karp** usually outperforms textbook Edmonds–Karp by processing multiple augmenting paths per phase. However, the max flow reduction becomes invaluable when problems add capacity, group, quota, or network constraints.
 
-**Cảnh báo về trọng số:** nếu mỗi cặp có giá trị/chí phí khác nhau, mục tiêu “tối đa số cặp” chưa đủ. Không thể chỉ thay capacity từ 1 thành điểm số rồi hy vọng max flow tối ưu tổng điểm; cần một bài toán **luồng chi phí nhỏ nhất** hoặc thuật toán assignment đúng mục tiêu.
+**Warning on weights:** if pairs have differing values/costs, maximizing pair count is not enough. You cannot simply change capacities from 1 to scores and hope max flow optimizes total score; a **minimum-cost flow** or proper assignment algorithm is needed.
 
-## 21. Đa cạnh, đỉnh cô lập, phía rỗng và dữ liệu lỗi
+## 21. Multiedges, Isolated Vertices, Empty Sides, and Invalid Input
 
-**Cạnh tương thích bị lặp:** hai bản ghi giống nhau (u,v) có thể xuất hiện trong dữ liệu. Nếu chỉ hỏi quan hệ có thể ghép, loại bản trùng trước khi dựng cũng được; Java demo **cho phép trùng** và tạo hai cạnh residual riêng, nhưng matching vẫn không dùng một u hoặc v hai lần nhờ các cạnh s→L, R→t capacity 1.
+**Duplicate compatibility edges:** two identical `(u,v)` records may appear in the data. If only asking whether pairing is possible, deduplicating before building works; the Java demo **allows duplicates** and creates two separate residual edges, yet the matching still never uses u or v twice thanks to capacity-1 s→L and R→t edges.
 
-**Đỉnh cô lập:** một sinh viên không nối tới đồ án nào không thể ghép. Giá trị matching vẫn được tính cho các đỉnh còn lại; đỉnh cô lập có thể xuất hiện ở phần reachable sau max flow nhưng không tạo cặp mới.
+**Isolated vertices:** a student connected to no project cannot match. Matching size is still computed for remaining vertices; isolated vertices can appear in the reachable set after max flow without creating new pairs.
 
-**Một phía rỗng:** không có đường qua bốn lớp s→L→R→t, nên đáp án là 0 và matching rỗng. Phủ đỉnh nhỏ nhất cũng là rỗng vì không có cạnh L–R cần phủ.
+**One side empty:** no path crosses the four layers s→L→R→t, so the answer is 0 and the matching is empty. Minimum vertex cover is also empty because no L–R edges need covering.
 
-**Số lượng hai phía khác nhau:** matchingSize≤min(a,b), không thể kết luận mọi người đã được phân công chỉ từ điều kiện matchingSize=b khi a>b.
+**Different partition sizes:** `matchingSize≤min(a,b)`; you cannot conclude everyone was assigned solely from `matchingSize=b` when `a>b`.
 
-**Đầu mút sai phía hoặc vượt phạm vi:** dữ liệu Pair(left,right) phải chứa left trong [0,a) và right trong [0,b). Không chấp nhận số âm, null hoặc chỉ số ngoài miền; code chủ động ném IllegalArgumentException.
+**Wrong-side or out-of-range endpoints:** `Pair(left,right)` data must have `left` in `[0,a)` and `right` in `[0,b)`. Negative numbers, nulls, or out-of-range indices are rejected; the code explicitly throws `IllegalArgumentException`.
 
-**Đồ thị không hai phía:** không thể lấy một cạnh giữa hai đỉnh cùng nhóm rồi ép nó vào mô hình L→R mà vẫn giữ nguyên bài toán. Trước tiên phải bảo đảm hai nhóm rời nhau và mọi cạnh hợp lệ nối khác phía, hoặc dùng thuật toán matching cho đồ thị tổng quát.
+**Non-bipartite graphs:** you cannot take an edge between two vertices in the same group and force it into an L→R model while preserving the problem. First ensure two disjoint groups with every valid edge crossing sides, or use a general-graph matching algorithm.
 
-**Giới hạn demo:** tổng a+b không quá 1000; giới hạn này giúp tài liệu có một hợp đồng rõ ràng cho phép thử thực hành, không phải giới hạn lý thuyết của phương pháp.
+**Demo limit:** total `a+b` at most 1000; this limit gives the documentation a clear contract for practical testing, not a theoretical limit of the method.
 
-## 22. Java 17+ hoàn chỉnh: mạng luồng, matching và vertex cover
+## 22. Complete Java 17+: Flow Network, Matching, and Vertex Cover
 
-Lưu toàn bộ mã dưới đây trong **BipartiteMatchingAsFlow.java**. Chương trình thực hiện:
+Save all code below in **`BipartiteMatchingAsFlow.java`**. The program performs:
 
-1. **solve(a,b,edges):** xác nhận dữ liệu, dựng mạng s→L→R→t với tất cả capacity 1.
-2. **ResidualNetwork.addEdge:** tạo đúng cặp Arc thuận/ngược, liên kết con trỏ reverse.
-3. **findPath:** BFS trên những cung có residual dương; trả mảng parent arc để dựng đường tăng.
-4. **Cập nhật residual:** giảm dung lượng dư theo chiều đi, tăng cung ngược để có thể đổi ghép.
-5. **Trích matching:** kiểm tra những Arc thuận L→R có residual bằng 0; đảm bảo không chung đầu mút.
-6. **Trích minimum vertex cover:** BFS reachable từ s sau khi max flow; trả L\Z_L và Z_R.
-7. **Oracle riêng:** dùng quay lui liệt kê matching và dùng bitmask liệt kê phủ đỉnh trên input nhỏ.
-8. **Kiểm thử:** các đồ thị vét cạn, input ngẫu nhiên có cạnh lặp, một bài matching hoàn hảo 100×100 và các trường hợp lỗi.
+1. **`solve(a,b,edges)`:** validates input, builds s→L→R→t network with all capacities 1.
+2. **`ResidualNetwork.addEdge`:** creates forward/backward `Arc` pairs and links reverse pointers.
+3. **`findPath`:** BFS over arcs with positive residual; returns `parent` arc array to reconstruct the augmenting path.
+4. **Update residual:** decreases forward residual along the path, increases backward residual to allow re-pairing.
+5. **Extract matching:** checks forward L→R arcs with residual 0; ensures no shared endpoints.
+6. **Extract minimum vertex cover:** BFS reachable from s after max flow; returns `L\Z_L` and `Z_R`.
+7. **Independent oracles:** uses backtracking to enumerate matchings and bitmasking to enumerate vertex covers on small inputs.
+8. **Testing:** exhaustive small graphs, random inputs with duplicate edges, a 100×100 perfect matching instance, and invalid-input cases.
 
-**Đầu vào:** leftSize,rightSize≥0; leftSize+rightSize≤1000; danh sách Pair không null; mỗi pair hợp lệ theo miền 0-based của từng phía; có thể lặp cặp. Kết quả chứa số cặp tối ưu, các cặp đã chọn, chỉ số cover của hai phía, và các đường tăng ở **ID mạng**. List kết quả được sao chép phòng vệ; mỗi augmenting path cũng được sao chép thành danh sách bất biến.
+**Input:** `leftSize,rightSize≥0`; `leftSize+rightSize≤1000`; non-null `Pair` list; each pair valid in 0-based bounds of each side; duplicate pairs allowed. Result holds optimal pair count, chosen pairs, cover indices for both sides, and augmenting paths in **network IDs**. Result lists are defensively copied; each augmenting path is also copied into an immutable list.
 
-Bản chạy có chủ đích lưu trace để dễ học. Nếu áp dụng cho mạng lớn, hãy loại bỏ trace nhằm giảm bộ nhớ; không được nhầm danh sách đường tăng lịch sử với **matching cuối**, vì một đường tăng sau có thể hoàn tác cặp cũ.
+This run intentionally keeps traces for easier learning. If applied to large networks, remove the trace to save memory; do not confuse historical augmenting-path lists with the **final matching**, since a later augmenting path can undo an earlier pair.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -909,14 +908,14 @@ public final class BipartiteMatchingAsFlow {
 }
 ~~~
 
-Biên dịch và chạy từ thư mục chứa tệp:
+Compile and run from the directory containing the file:
 
 ~~~bash
 javac BipartiteMatchingAsFlow.java
 java BipartiteMatchingAsFlow
 ~~~
 
-**Stdout chính xác** của chương trình khi chạy thành công:
+**Exact stdout** of the program when run successfully:
 
 ~~~text
 Maximum matching size: 2
@@ -938,68 +937,68 @@ Perfect size-100 instance: PASS
 Invalid-input checks: PASS
 ~~~
 
-Ở phần đầu, luồng đầu tiên mang cặp L_0–R_0; đường tăng thứ hai đi qua cung residual ngược R_0→L_0, đổi cặp cũ thành L_0–R_1 rồi ghép L_1–R_0. Hai cặp cuối tương ứng hai cạnh L→R có luồng 1; các chỉ số 0–5 in trong đường tăng là **chỉ số của mạng**, không phải chỉ số riêng của từng phía.
+In the first part, the first flow carries pair L_0–R_0; the second augmenting path traverses backward residual arc R_0→L_0, swaps the old pair to L_0–R_1, and matches L_1–R_0. The final two pairs correspond to two L→R edges carrying flow 1; the indices 0–5 printed in the augmenting paths are **network indices**, not per-side indices.
 
-## 23. Oracle độc lập: vét cạn tất cả matching nhỏ
+## 23. Independent Oracle: Brute-Forcing All Small Matchings
 
-Để tránh chỉ so max flow với một bản max flow khác có thể mắc cùng lỗi residual, code có hàm **bruteMatching** hoạt động trực tiếp trên ma trận cho phép allowed[i][j].
+To avoid comparing max flow only against another max flow implementation that might share a residual bug, the code includes **`bruteMatching`**, operating directly on the boolean permission matrix `allowed[i][j]`.
 
-Quy trình quay lui:
+Backtracking procedure:
 
 ~~~text
 best(i, usedRight):
-    Nếu i == a: trả 0.
+    If i == a: return 0.
 
-    Phương án 1: bỏ qua L_i:
+    Option 1: skip L_i:
         answer = best(i+1, usedRight)
 
-    Phương án 2: với mỗi R_j là hàng xóm của L_i,
-                  và R_j chưa bị sử dụng:
+    Option 2: for each R_j adjacent to L_i,
+                  and R_j not yet used:
         answer = max(answer,
-                     1 + best(i+1, usedRight thêm j))
+                     1 + best(i+1, usedRight with j added))
 
-    Trả answer.
+    Return answer.
 ~~~
 
-Với mỗi trái, oracle hoặc không ghép nó, hoặc ghép với **một** phải chưa dùng. Nó không dựa vào source, sink, residual hoặc BFS, nên logic độc lập với cách triển khai luồng.
+For each left vertex, the oracle either leaves it unmatched or matches it with **one** unused right vertex. It does not rely on source, sink, residual, or BFS, so its logic is independent of the flow implementation.
 
-Độ phức tạp quay lui có thể tăng theo cấp số mũ hoặc giai thừa theo kích thước đồ thị, vì vậy chỉ dùng cho input nhỏ. Trong bài chạy thực tế có n lớn, **không** dùng brute force làm thuật toán chính; nó là một công cụ kiểm thử đáng tin cậy.
+Backtracking complexity can grow exponentially or factorially with graph size, so use it only for small inputs. In real runs with large n, **do not** use brute force as the main algorithm; it is a reliable testing tool.
 
-Input trùng cặp được gom về giá trị boolean trong ma trận allowed, đúng theo nghĩa đồ thị tương thích: cùng một u–v xuất hiện hai lần không tạo khả năng ghép thêm người.
+Duplicate input pairs collapse into a boolean entry in the `allowed` matrix, faithfully reflecting compatibility graphs: the same `(u,v)` appearing twice does not create a chance to match more people.
 
-## 24. Oracle độc lập: vét cạn phủ đỉnh
+## 24. Independent Oracle: Brute-Forcing Vertex Cover
 
-Ngoài matching brute force, code còn tính **minimum vertex cover** mà không dùng công thức reachable.
+In addition to brute-force matching, the code computes **minimum vertex cover** without using the reachable formula.
 
-Với a+b đỉnh, một bitmask có a+b bit biểu diễn một tập C bất kỳ. Tập ấy là cover hợp lệ khi với **mỗi cạnh (u,v)**, ít nhất một trong hai bit tương ứng u hoặc v được bật.
+With `a+b` vertices, an `(a+b)`-bit bitmask represents an arbitrary subset C. That subset is a valid cover when for **every edge `(u,v)`**, at least one of the two bits corresponding to u or v is set.
 
-Pseudo-code:
+Pseudocode:
 
 ~~~text
 minCover = a+b
 
-for mask từ 0 đến 2^(a+b)-1:
-    nếu số bit bật >= minCover:
-        bỏ qua vì không cải thiện được
+for mask from 0 to 2^(a+b)-1:
+    if popcount(mask) >= minCover:
+        skip because no improvement possible
 
-    kiểm tra mọi cạnh (u,v):
-        left u được chọn? hoặc right v được chọn?
+    check every edge (u,v):
+        left u selected? or right v selected?
 
-    nếu mọi cạnh được phủ:
-        minCover = số bit bật
+    if every edge is covered:
+        minCover = popcount(mask)
 
 return minCover
 ~~~
 
-Đây là phép duyệt **tập đỉnh** khác hẳn bruteMatching vốn duyệt **lựa chọn ghép theo trái**. Hai oracle độc lập này còn xác nhận định lý Kőnig trên miền thử: khi thuật toán và cả hai oracle cùng trả cùng một giá trị, ta đã kiểm tra đồng thời luồng, matching và cover.
+This enumerates **vertex subsets**, completely distinct from `bruteMatching` which enumerates **left-side pairing choices**. These two independent oracles also verify Kőnig's theorem across the test domain: when the algorithm and both oracles return the same value, flow, matching, and cover are checked simultaneously.
 
-Không dùng oracle phủ đỉnh cho a+b lớn, vì nó tốn O(2^(a+b)·m) ở trường hợp xấu.
+Do not use the vertex-cover oracle for large `a+b`, because it takes `O(2^(a+b)·m)` in the worst case.
 
-## 25. Vét cạn 5.058 đồ thị hai phía
+## 25. Exhaustive Testing Over 5,058 Bipartite Graphs
 
-Chương trình sinh **tất cả đồ thị hai phía đơn gắn nhãn** với a từ 0 đến 4 và b từ 0 đến 3. Với mỗi cặp (i,j) có một khả năng được thêm hoặc không được thêm; số đồ thị cho a,b cố định là 2^(a·b).
+The program generates **all simple labeled bipartite graphs** with a from 0 to 4 and b from 0 to 3. Each pair `(i,j)` has a choice of present or absent; the number of graphs for fixed a, b is `2^(a·b)`.
 
-Tổng số trường hợp:
+Total cases:
 
 ~~~text
 a=0, b=0..3:  1+1+1+1            =    4.
@@ -1008,102 +1007,102 @@ a=2, b=0..3:  1+4+16+64          =   85.
 a=3, b=0..3:  1+8+64+512         =  585.
 a=4, b=0..3:  1+16+256+4096      = 4369.
 
-Tổng = 4+15+85+585+4369 = 5058 đồ thị.
+Total = 4+15+85+585+4369 = 5058 graphs.
 ~~~
 
-Với từng đồ thị, verifyOne kiểm tra:
+For each graph, `verifyOne` verifies:
 
-- Cardinality bằng kết quả bruteMatching.
-- Cardinality bằng minCover của oracle bitmask.
-- Các cặp kết quả là cạnh có thật và không dùng trùng đỉnh trái/phải.
-- Danh sách augmenting path bắt đầu tại s, kết thúc tại t, không lặp đỉnh.
-- Mỗi lần tăng là một đơn vị trong mạng capacity 1 nên số đường bằng cardinality.
-- Các đỉnh trích trong cover không bị lặp, và cover chạm được **mọi cạnh input**.
+- Cardinality equals `bruteMatching`.
+- Cardinality equals `minCover` from the bitmask oracle.
+- Returned pairs are real edges and use no left/right vertex twice.
+- Every augmenting path starts at s, ends at t, and repeats no vertex.
+- Each augmentation pushes one unit in the unit-capacity network, so path count equals cardinality.
+- Extracted cover vertices contain no duplicates, and the cover touches **every input edge**.
 
-Vét cạn bao gồm đồ thị rỗng, đỉnh cô lập, chỉ một cạnh, cạnh tranh một đối tác, ghép hoàn hảo, ghép không hoàn hảo và nhiều matching tối ưu khác nhau. Mục đích không phải chọn một matching cố định duy nhất, mà kiểm tra mọi matching được trả **hợp lệ và đạt số cặp tối ưu**.
+Exhaustive testing covers empty graphs, isolated vertices, single edges, partner contention, perfect matchings, non-perfect matchings, and graphs with multiple optimal matchings. The goal is not to demand one fixed unique matching, but to check that every returned matching is **valid and attains optimal pair count**.
 
-## 26. Kiểm thử 1.200 dữ liệu có cặp lặp và trường hợp biên
+## 26. Testing 1,200 Inputs with Duplicate Pairs and Edge Cases
 
-Mã dùng Random(3462026L), cho a từ 1 đến 6, mỗi a sinh 200 input, tổng **6×200=1.200 bộ**. Số lượng đỉnh phải b được chọn ngẫu nhiên từ 0 đến 5. Danh sách các cặp được tạo bằng việc chọn chỉ số trái/phải độc lập, vì thế có thể có **cặp lặp**, đỉnh cô lập hoặc hai phía kích thước chênh lệch.
+The code uses `Random(3462026L)` for a from 1 to 6, generating 200 inputs per a, totaling **6×200=1,200 test cases**. The right vertex count b is picked randomly from 0 to 5. Pair lists are created by sampling left/right indices independently, allowing **duplicate pairs**, isolated vertices, or unbalanced sides.
 
-Mỗi input được so với bruteMatching và bruteCover, và kiểm tra danh sách matching/cover như ở phần vét cạn. Việc cho phép cặp lặp là một kiểm tra quan trọng: dù có hai bản ghi (u,v), cách chọn tối ưu vẫn không cho phép dùng cùng u hoặc v hai lần.
+Each input is checked against `bruteMatching` and `bruteCover`, plus the matching/cover checks as in exhaustive testing. Allowing duplicate pairs is an important check: even with two `(u,v)` records, optimal selection still forbids using the same u or v twice.
 
-Các thử nghiệm khác:
+Other tests:
 
-- **100 trái và 100 phải:** có ít nhất các cặp đường chéo (i,i), nên matching hoàn hảo kích thước 100. Mã còn thêm các cặp (i,(i+1) mod 100) để kiểm tra khi có nhiều lựa chọn.
-- **Hai phía có thể rỗng hoặc không có cạnh:** matching size 0; cover rỗng.
-- **Một cặp xuất hiện hai lần:** matching size 1, không phải 2.
-- **Dữ liệu sai:** số lượng đỉnh âm, vượt giới hạn demo, danh sách null, cặp null và chỉ số vượt phạm vi phải bị từ chối.
+- **100 left and 100 right:** includes diagonal pairs `(i,i)`, so a perfect matching of size 100 exists. The code also adds `(i,(i+1) mod 100)` to test when multiple choices exist.
+- **Empty partitions or no edges:** matching size 0; cover empty.
+- **One pair appearing twice:** matching size 1, not 2.
+- **Invalid inputs:** negative sizes, exceeding the demo limit, null list, null pair, and out-of-range indices must be rejected.
 
-Tổng có **5.058+1.200=6.258 bộ đồ thị/input** trong hai tập lớn, ngoài một số ca biên. Các kết quả PASS được in trong stdout đã được chạy; chúng là kiểm chứng triển khai chứ **không thay thế chứng minh** bằng tính tích phân luồng và định lý max-flow/min-cut.
+In total there are **5,058+1,200=6,258 graphs/inputs** across the two large suites, plus edge cases. The PASS lines printed to stdout were executed; they verify the implementation, yet **do not replace the proof** via flow integrality and the max-flow/min-cut theorem.
 
-## 27. Những lỗi phổ biến khi chuyển matching thành flow
+## 27. Common Mistakes When Reducing Matching to Flow
 
-1. **Không phân biệt L và R** khi đánh chỉ số, dẫn tới các cạnh sai phía hoặc xung đột ID.
-2. **Đặt capacity s→L lớn hơn 1**, vô tình cho một người nhận nhiều công việc.
-3. **Đặt capacity R→t lớn hơn 1**, cho một công việc nhận nhiều người trong matching chuẩn.
-4. **Quên cạnh L→R cho một cặp hợp lệ**, khiến đáp án bị giảm.
-5. **Thêm cạnh L→R cho một cặp không tương thích**, khiến đáp án giả tăng.
-6. **Thêm cả hai hướng như cạnh gốc** vì nghĩ matching là vô hướng; sẽ thay đổi cấu trúc mạng và tính toán.
-7. **Không thêm cung ngược residual**, không thể sửa ghép đã chọn.
-8. **Coi cung dư ngược là cặp ghép có thật**, làm sai danh sách matching.
-9. **Lấy các cặp của từng đường tăng lịch sử làm kết quả cuối**, quên đường sau có thể hủy cặp trước.
-10. **Lấy mọi cạnh residual=0** kể cả s→L, R→t; chỉ được xét cạnh gốc giữa L và R.
-11. **Không lưu tham chiếu Arc thuận** khi có cạnh trùng, đọc nhầm cung ngược hoặc bản ghi không còn luồng.
-12. **Không reset seen/parentArc ở mỗi BFS**, gây bỏ sót đường tăng mới sau thay đổi residual.
-13. **Nhầm maximal với maximum matching**, chấp nhận greedy mà không kiểm tra đường xen kẽ.
-14. **Coi maximum cardinality đồng nghĩa max total weight**, dù bài có trọng số cặp khác nhau.
-15. **Không nêu điều kiện luồng nguyên**, rồi rút matching từ một luồng phân số.
-16. **Nhầm vertex cover với edge cover**, hai khái niệm không giống nhau.
-17. **Áp dụng công thức phủ đỉnh theo reachable trước khi max flow kết thúc**, không có bảo đảm tối thiểu.
-18. **Đổi vai L/R trong công thức cover**, đúng là L không reachable cộng R reachable.
-19. **Giả định matching hoàn hảo chỉ vì số cặp bằng |R|**, khi |L|>|R| vẫn có trái chưa ghép.
-20. **Dùng max flow đơn thuần cho phân công có chi phí**, thiếu cơ chế tối ưu chi phí.
-21. **Duyệt tất cả bitmask cover trên input lớn**, dù oracle chỉ dành cho kiểm thử nhỏ.
-22. **Lưu mọi đường augmenting path khi không cần**, gây tăng bộ nhớ tới O(KN).
-23. **Không kiểm tra input L/R rỗng hoặc không có cạnh**, gây index lỗi dù đáp án hợp lệ là 0.
-24. **Không làm rõ cặp trùng có phải một quan hệ hay nhiều khả năng vật lý**, khiến quy tắc nghiệp vụ và code không nhất quán.
+1. **Not separating L and R** when indexing, causing wrong-side edges or ID collisions.
+2. **Setting capacity s→L greater than 1**, accidentally allowing one person multiple jobs.
+3. **Setting capacity R→t greater than 1**, allowing one job multiple people in standard matching.
+4. **Forgetting L→R edges for a valid pair**, undercounting the answer.
+5. **Adding L→R edges for incompatible pairs**, artificially inflating the answer.
+6. **Adding both directions as original edges** thinking matching is undirected; this alters the network structure and results.
+7. **Omitting backward residual arcs**, preventing revision of already chosen pairings.
+8. **Treating backward residual arcs as real matched pairs**, corrupting the matching list.
+9. **Taking pairs from historical augmenting paths as the final result**, forgetting later paths can cancel earlier pairs.
+10. **Collecting all edges with residual=0** including s→L and R→t; only original L→R edges should be checked.
+11. **Failing to store forward `Arc` references** when duplicate edges exist, misreading backward arcs or zero-flow duplicates.
+12. **Not resetting `seen`/`parentArc` on each BFS**, missing new augmenting paths after residual updates.
+13. **Confusing maximal with maximum matching**, accepting greedy without checking alternating paths.
+14. **Treating maximum cardinality as max total weight**, even when pairs carry differing weights.
+15. **Omitting the integer-flow requirement**, then extracting a matching from fractional flows.
+16. **Confusing vertex cover with edge cover** — two distinct concepts.
+17. **Applying the reachable cover formula before max flow completes**, with no minimality guarantee.
+18. **Swapping L/R roles in the cover formula**, which must be unreachable L plus reachable R.
+19. **Assuming a matching is perfect just because pair count equals |R|**, when `|L|>|R|` leaves unmatched left vertices.
+20. **Using plain max flow for weighted assignment**, lacking a cost-optimization mechanism.
+21. **Running the bitmask cover oracle on large inputs**, when the oracle is only for small tests.
+22. **Storing all augmenting paths unnecessarily**, inflating memory to O(KN).
+23. **Failing to check empty L/R or zero-edge inputs**, causing index errors when the valid answer is 0.
+24. **Not clarifying whether duplicate pairs represent one relation or multiple physical capacities**, causing mismatches between business rules and code.
 
-## 28. Quy trình giải một bài matching bằng flow
+## 28. Procedure for Solving a Matching Problem via Flow
 
-1. Đọc đề và xác định **hai nhóm rời nhau** L, R, cùng **cạnh tương thích** giữa nhóm.
-2. Phân biệt mục tiêu **tối đa số cặp** với các biến thể có chi phí, quota hay ưu tiên.
-3. Chốt quy ước đánh số riêng trong L/R và đánh số đỉnh toàn mạng.
-4. Dựng nguồn s, đích t, các cạnh **s→L capacity1**, **L→R capacity1**, **R→t capacity1**.
-5. Tạo các cung residual thuận/ngược với liên kết đối ứng.
-6. Chạy max flow đến khi **không còn đường tăng** trong residual network.
-7. Lấy matching từ **những cạnh gốc L→R có flow=1**; xác minh không đỉnh nào được dùng hai lần.
-8. Giá trị matching size bằng max flow; kiểm tra cận min(|L|,|R|).
-9. Nếu cần phủ hết L, kiểm tra matchingSize==|L|; nếu cần perfect toàn bộ, yêu cầu thêm |L|=|R|.
-10. Nếu cần **minimum vertex cover**, BFS reachable từ s trong residual cuối và lấy (L\Z_L)∪Z_R.
-11. Nếu bài có trọng số/hạn mức, xem xét min-cost max-flow hoặc phiên bản có capacity phù hợp, không biến thể tùy tiện.
-12. Kiểm tra ít nhất các ca: greedy sai, đỉnh cô lập, cạnh trùng, phía rỗng, matching hoàn hảo, matching không hoàn hảo.
-13. Đối chiếu input nhỏ với brute-force matching/cover trước khi tối ưu theo kích cỡ lớn.
+1. Read the problem and identify the **two disjoint groups** L, R and **compatibility edges** between them.
+2. Distinguish the **maximum pair count** goal from variants with costs, quotas, or priorities.
+3. Fix per-side indexing conventions in L/R and global network vertex indexing.
+4. Build source s, sink t, and edges **s→L capacity 1**, **L→R capacity 1**, **R→t capacity 1**.
+5. Create forward/backward residual arcs with paired reverse pointers.
+6. Run max flow until **no augmenting path remains** in the residual network.
+7. Extract the matching from **original L→R edges with flow=1**; verify no vertex is used twice.
+8. Matching size equals max flow; check the `min(|L|,|R|)` bound.
+9. If all of L must be covered, check `matchingSize==|L|`; if globally perfect is required, also require `|L|=|R|`.
+10. If a **minimum vertex cover** is needed, run BFS from s in the final residual network and take `(L\Z_L)∪Z_R`.
+11. If the problem involves weights/quotas, consider min-cost max-flow or a suitably capacitated variant, not arbitrary hacks.
+12. Test at least: greedy fails, isolated vertices, duplicate edges, empty partitions, perfect matching, and non-perfect matching.
+13. Cross-check small inputs against brute-force matching/cover before scaling up.
 
-## 29. Bài tập tự luyện
+## 29. Practice Exercises
 
-**Bài 1 — Dựng mạng:** với L={A,B}, R={X,Y}, E={A–X,A–Y,B–X}, đánh ID s,L,R,t như mục 4, viết toàn bộ cạnh gốc và capacity. Đếm N và E' chính xác.
+**Exercise 1 — Network construction:** given L={A,B}, R={X,Y}, E={A–X,A–Y,B–X}, assign IDs s,L,R,t as in section 4, and list all original edges and capacities. Count N and E' exactly.
 
-**Bài 2 — Chạy tay hai lần tăng:** bắt đầu f=0. Truy vết đường 0→1→3→5, cập nhật residual từng cung. Sau đó tìm đường 0→2→3→1→4→5 và xác định cạnh matching nào bị hủy.
+**Exercise 2 — Tracing two augmentations by hand:** start at `f=0`. Trace path 0→1→3→5 and update every arc's residual. Then find path 0→2→3→1→4→5 and identify which matched edge gets canceled.
 
-**Bài 3 — Greedy phản ví dụ:** chọn A–X rồi thử ghép B. Vì sao greedy không đổi ghép trả 1, còn augmenting path trả 2? Phân biệt maximal và maximum.
+**Exercise 3 — Greedy counterexample:** pick A–X then try matching B. Why does greedy without re-pairing return 1 while augmenting paths return 2? Distinguish maximal and maximum.
 
-**Bài 4 — Chứng minh giảm bài:** từ matching k cặp dựng luồng k. Từ luồng nguyên F trích matching F cặp. Nêu chính xác vai trò của ba loại capacity bằng 1.
+**Exercise 4 — Reduction proof:** from a k-pair matching build a flow of value k. From an integer flow F extract an F-pair matching. State the exact role of all three types of unit-capacity edges.
 
-**Bài 5 — Phủ đỉnh:** dùng mạng residual của ví dụ, lấy Z reachable, tính C=(L\Z_L)∪Z_R. Kiểm tra mỗi cạnh của đồ thị hai phía được C phủ và |C|=|M*|=2.
+**Exercise 5 — Vertex cover:** using the example's residual network, find reachable Z and compute `C=(L\Z_L)∪Z_R`. Verify C covers every bipartite edge and `|C|=|M*|=2`.
 
-**Bài 6 — Không hoàn hảo:** cho L có 3 đỉnh, R có 2 đỉnh với các cạnh (0,0),(1,0),(2,1), tìm matching tối đa, phía nào còn đỉnh không ghép, và một minimum vertex cover. Dùng định lý Hall giải thích vì sao không thể phủ hết L.
+**Exercise 6 — Imperfect matching:** given L with 3 vertices, R with 2 vertices, and edges `(0,0),(1,0),(2,1)`, find a maximum matching, which side keeps an unmatched vertex, and a minimum vertex cover. Use Hall's theorem to explain why all of L cannot be covered.
 
-**Bài 7 — Cạnh lặp:** thêm hai bản ghi giống nhau (L_0,R_0). Dựng hai cặp Arc residual riêng; chứng minh vẫn chỉ có thể ghép tối đa một cặp nhờ s→L_0 và R_0→t capacity1.
+**Exercise 7 — Duplicate edges:** add two identical records `(L_0,R_0)`. Build two separate residual arc pairs; prove at most one pair can still be matched thanks to capacity-1 s→L_0 and R_0→t edges.
 
-**Bài 8 — Đếm tổng số trường hợp:** với a≤4,b≤3, tự tính tổng 2^(a·b)=5.058. Chọn ngẫu nhiên vài case rồi so kết quả code với quay lui bruteMatching.
+**Exercise 8 — Counting total cases:** for `a≤4,b≤3`, compute `∑2^(a·b)=5,058` by hand. Pick a few random cases and compare code output against `bruteMatching`.
 
-**Bài 9 — Mở rộng năng lực:** một giáo viên được hướng dẫn tối đa 3 sinh viên, mỗi sinh viên được một giáo viên. Chỉnh capacity **s→giáo viên** thành 3; các cạnh giáo viên→sinh viên và sinh viên→t là 1. Giải thích vì sao đây là **phân bổ có hạn mức**, không còn matching một–một.
+**Exercise 9 — Extending capacity:** one advisor can supervise up to 3 students, and each student gets one advisor. Change **s→advisor** capacity to 3; advisor→student and student→t remain 1. Explain why this is **capacitated allocation**, no longer 1–1 matching.
 
-**Bài 10 — Phân công có chi phí:** mỗi người–việc có cost khác nhau, yêu cầu tối đa số cặp rồi tối thiểu tổng cost. Phác thảo cách dùng **min-cost max-flow** với capacity1 và cost trên cạnh L→R; giải thích vì sao max flow thường không bảo đảm tiêu chí chi phí.
+**Exercise 10 — Costed assignment:** each person–job pair has a distinct cost, and the problem asks to maximize pair count then minimize total cost. Sketch how to use **min-cost max-flow** with capacity 1 and cost on L→R edges; explain why plain max flow does not guarantee cost optimality.
 
-**Bài 11 — Tối ưu hiệu năng:** với a+b lớn, thử Hopcroft–Karp thay vì Edmonds–Karp, đối chiếu cùng số cặp và tính hợp lệ trên các case nhỏ. Đừng chỉ so danh sách matching vì có thể có nhiều đáp án tối ưu.
+**Exercise 11 — Performance optimization:** for large `a+b`, try Hopcroft–Karp instead of Edmonds–Karp, cross-checking pair counts and validity on small cases. Do not compare only the matching list because multiple optimal answers may exist.
 
-**Bài 12 — Không dùng trace:** chỉnh chương trình để chỉ trả maxMatching, các cặp đã chọn và minimum cover. So bộ nhớ với bản lưu mọi augmenting path khi K rất lớn.
+**Exercise 12 — Omitting traces:** modify the program to return only `maxMatching`, selected pairs, and minimum cover. Compare memory usage against storing all augmenting paths when K is very large.
 
-**Kết luận:** bài toán **ghép cặp hai phía tối đa số cặp** có thể chuyển chính xác thành **max flow** bằng mạng bốn lớp s→L→R→t, tất cả capacity bằng 1. Mỗi matching tạo một luồng nguyên cùng giá trị, và mỗi luồng nguyên tạo lại một matching hợp lệ; vì vậy giá trị tối ưu của hai bài bằng nhau. **Cung dư ngược** cho phép hủy và đổi cặp cũ để vượt greedy, còn điều kiện không còn đường tăng bảo đảm tối ưu. Từ residual cuối, công thức **(L\Z_L)∪Z_R** trích phủ đỉnh nhỏ nhất và làm rõ định lý Kőnig. Đây là một phép quy đổi quan trọng để mở rộng từ phân công một–một sang các bài có hạn mức, ưu tiên và chi phí.
+**Conclusion:** the **maximum-cardinality bipartite matching** problem reduces exactly to **max flow** using a four-layer network s→L→R→t with all capacities equal to 1. Every matching creates an integer flow of equal value, and every integer flow yields a valid matching back; thus the two problems share the same optimal value. **Backward residual arcs** allow revoking and swapping old pairs to surpass greedy, while having no augmenting path guarantees optimality. From the final residual network, **`(L\Z_L)∪Z_R`** extracts a minimum vertex cover and illustrates Kőnig's theorem. This is a pivotal reduction for generalizing from one-to-one matching to problems with quotas, priorities, and costs.

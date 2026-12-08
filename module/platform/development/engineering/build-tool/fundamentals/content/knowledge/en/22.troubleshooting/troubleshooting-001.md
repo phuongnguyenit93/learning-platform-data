@@ -1,23 +1,23 @@
-# Đọc mã thoát, thông báo lỗi gốc và chuỗi nguyên nhân
+# Reading Exit Codes, Root Error Messages, and Cause Chains
 
-Khi một lệnh Gradle kết thúc, terminal hoặc hệ thống CI nhận được **mã thoát** (process exit code) của tiến trình Gradle. Mã này cho biết lệnh build thành công hay thất bại ở cấp tiến trình. Nó không mô tả chi tiết lỗi là do biên dịch, dependency, kiểm thử, cấu hình hay môi trường.
+When a Gradle command finishes, the terminal or CI system receives the **exit code** (process exit code) of the Gradle process. This code indicates whether the build command succeeded or failed at the process level. It does not describe the failure details, such as whether it was caused by compilation, dependencies, testing, configuration, or the environment.
 
-Để tìm nguyên nhân, cần đọc nhiều lớp thông tin cùng nhau: mã thoát, dòng Gradle báo task thất bại, phần **What went wrong**, vị trí lỗi và chuỗi exception gồm **Caused by** hoặc **Suppressed**. Thông báo như **Execution failed for task** thường chỉ cho biết task nào thất bại; nguyên nhân cụ thể có thể nằm sâu hơn trong compiler output, lỗi kết nối, lỗi cấu hình hoặc exception gốc.
+To find the cause, you need to read multiple layers of information together: the exit code, the line where Gradle reports the failed task, the **What went wrong** section, the error location, and the exception chain including **Caused by** or **Suppressed**. A message like **Execution failed for task** usually only identifies which task failed; the specific cause may lie deeper in compiler output, connection errors, configuration errors, or the underlying exception.
 
-Bài này hướng dẫn cách đọc các dấu hiệu đó theo thứ tự, cách lấy thêm thông tin bằng tùy chọn Gradle, và cách chuyển kết quả thành bước điều tra có thể tái hiện trên máy phát triển hoặc CI.
+This lesson explains how to read those signals in order, how to gather more information using Gradle options, and how to turn the findings into reproducible investigation steps on a development machine or CI.
 
-## 1. Mã thoát là gì?
+## 1. What Is an Exit Code?
 
-Mã thoát là một số nguyên mà tiến trình trả về cho hệ điều hành khi kết thúc. Shell hoặc hệ thống CI dùng mã này để quyết định bước tiếp theo.
+An exit code is an integer that a process returns to the operating system when it terminates. The shell or CI system uses this code to decide the next step.
 
-Quy ước phổ biến:
+Common convention:
 
-- **0**: tiến trình hoàn thành thành công.
-- **Khác 0**: tiến trình báo lỗi hoặc không hoàn thành theo yêu cầu.
+- **0**: the process completed successfully.
+- **Non-zero**: the process reported an error or did not complete as requested.
 
-Với Gradle, một build thành công thường trả về mã 0. Khi build thất bại, Gradle trả về mã khác 0, thường là 1. Không nên dựa vào một mã số cụ thể để phân biệt mọi loại lỗi Gradle; không có một bảng mã thoát ổn định kiểu “mã 2 là lỗi dependency, mã 3 là lỗi compile” cho mọi trường hợp.
+With Gradle, a successful build usually returns code 0. When a build fails, Gradle returns a non-zero code, typically 1. You should not rely on a specific numeric code to distinguish all types of Gradle errors; there is no fixed exit code table such as "code 2 means dependency error, code 3 means compile error" for all cases.
 
-Ví dụ:
+Example:
 
 ~~~text
 BUILD SUCCESSFUL in 4s
@@ -25,7 +25,7 @@ BUILD SUCCESSFUL in 4s
 Process finished with exit code 0
 ~~~
 
-Và khi build thất bại:
+And when the build fails:
 
 ~~~text
 BUILD FAILED in 2s
@@ -33,34 +33,34 @@ BUILD FAILED in 2s
 Process finished with exit code 1
 ~~~
 
-Dòng **Process finished with exit code** có thể do IDE, terminal hoặc runner hiển thị. Còn **BUILD SUCCESSFUL** hoặc **BUILD FAILED** là thông báo kết quả do Gradle in ra.
+The **Process finished with exit code** line may be displayed by the IDE, terminal, or runner. Meanwhile, **BUILD SUCCESSFUL** or **BUILD FAILED** is the result message printed by Gradle.
 
-Mã thoát là tín hiệu tổng quát cho shell/CI. Muốn biết thất bại ở đâu, cần đọc log và exception.
+The exit code is a high-level signal for the shell/CI. To know where the failure occurred, you need to read the logs and exceptions.
 
-## 2. Mã thoát của Gradle khác trạng thái của task
+## 2. Gradle Exit Codes Are Different from Task Outcomes
 
-Một build gồm nhiều task. Mỗi task có thể có trạng thái như:
+A build consists of many tasks. Each task can have an outcome such as:
 
-| Task outcome | Ý nghĩa |
+| Task outcome | Meaning |
 |---|---|
-| **SUCCESS** hoặc không có hậu tố đặc biệt | Task action đã chạy và hoàn thành |
-| **UP-TO-DATE** | Output hiện tại hợp lệ, không cần chạy action |
-| **FROM-CACHE** | Output được khôi phục từ build cache |
-| **NO-SOURCE** | Task được chọn nhưng không có source phù hợp |
-| **SKIPPED** | Task được chọn nhưng action bị bỏ qua theo điều kiện |
-| **FAILED** | Task thực thi thất bại |
+| **SUCCESS** or no special suffix | The task action ran and completed |
+| **UP-TO-DATE** | Existing outputs are valid; no need to run the action |
+| **FROM-CACHE** | Outputs were restored from the build cache |
+| **NO-SOURCE** | The task was selected, but there are no matching sources |
+| **SKIPPED** | The task was selected, but its action was skipped based on a condition |
+| **FAILED** | Task execution failed |
 
-Các trạng thái trên không phải mã thoát của tiến trình. Một task có thể là UP-TO-DATE trong khi toàn build vẫn thành công với mã 0. Một task có thể là SKIPPED nhưng build vẫn thành công. Nếu một task bắt buộc thất bại và lỗi không được xử lý, Gradle thường kết thúc build với mã khác 0.
+These outcomes are not process exit codes. A task can be UP-TO-DATE while the overall build succeeds with code 0. A task can be SKIPPED and the build still succeeds. If a required task fails and the error is not handled, Gradle typically ends the build with a non-zero code.
 
-Ngoài ra, build có thể thất bại trước khi bất kỳ task nào chạy, ví dụ settings script hoặc build script không biên dịch được, plugin không tìm thấy, hoặc dependency không phân giải được trong giai đoạn cấu hình.
+Additionally, a build can fail before any task runs—for example, if the settings script or build script fails to compile, a plugin cannot be found, or dependencies cannot be resolved during the configuration phase.
 
-Do đó, đừng kết luận loại lỗi chỉ từ mã thoát hoặc từ số task đã thực thi.
+Therefore, do not infer the error type solely from the exit code or from the number of executed tasks.
 
-## 3. Shell và CI lấy mã thoát như thế nào?
+## 3. How Do the Shell and CI Capture the Exit Code?
 
-Mã thoát cần được đọc ngay sau khi chạy lệnh Gradle. Nếu chạy thêm lệnh khác trước, biến trạng thái của shell có thể đã thay đổi.
+The exit code must be read immediately after running the Gradle command. If you run another command first, the shell's status variable may have already changed.
 
-### Bash hoặc shell tương tự
+### Bash or similar shells
 
 ~~~bash
 ./gradlew build
@@ -73,9 +73,9 @@ else
 fi
 ~~~
 
-Trong Bash, biến **$?** chứa mã thoát của lệnh gần nhất. Hãy gán nó ngay sau lệnh Gradle.
+In Bash, the **$?** variable holds the exit code of the most recent command. Assign it immediately after the Gradle command.
 
-Nếu chuyển output qua pipe:
+If piping output:
 
 ~~~bash
 set -o pipefail
@@ -83,9 +83,9 @@ set -o pipefail
 status=$?
 ~~~
 
-**pipefail** giúp pipeline trả về lỗi của một lệnh trong pipe thay vì chỉ phản ánh trạng thái của lệnh cuối. Nếu không bật pipefail, việc dùng tee có thể khiến script hiểu nhầm pipeline thành công dù Gradle thất bại.
+**pipefail** makes a pipeline return the error of a command inside the pipe rather than reflecting only the status of the last command. Without pipefail enabled, using tee can cause a script to mistakenly treat the pipeline as successful even when Gradle failed.
 
-### PowerShell trên Windows
+### PowerShell on Windows
 
 ~~~powershell
 .\gradlew.bat build
@@ -99,26 +99,26 @@ else {
 }
 ~~~
 
-Với chương trình native như gradlew.bat, **$LASTEXITCODE** giữ mã thoát của tiến trình. Biến **$?** chỉ thể hiện trạng thái thành công/thất bại của lệnh PowerShell gần nhất, không thay thế cho mã số chi tiết.
+For native programs like gradlew.bat, **$LASTEXITCODE** holds the process exit code. The **$?** variable only indicates the success/failure status of the last PowerShell command and does not replace the numeric exit code.
 
-### Command Prompt trên Windows
+### Command Prompt on Windows
 
 ~~~bat
 call gradlew.bat build
 echo %ERRORLEVEL%
 ~~~
 
-**%ERRORLEVEL%** chứa mã thoát của lệnh vừa chạy. Từ batch script, có thể dùng giá trị này để quyết định có tiếp tục các bước đóng gói hoặc phát hành hay không.
+**%ERRORLEVEL%** holds the exit code of the command just executed. From a batch script, you can use this value to decide whether to proceed with packaging or release steps.
 
-### Trong CI
+### In CI
 
-Hầu hết CI runner coi process exit code khác 0 là một bước thất bại. Vì vậy, không nên bắt lỗi rồi trả về 0 nếu build thực tế thất bại, trừ khi pipeline có chủ đích xử lý lỗi và ghi nhận kết quả riêng.
+Most CI runners treat a non-zero process exit code as a failed step. Therefore, you should not catch an error and return 0 if the build actually failed, unless the pipeline intentionally handles the failure and records the result separately.
 
-Ví dụ, một script chạy Gradle rồi tiếp tục upload artifact dù build lỗi có thể làm pipeline báo xanh sai hoặc phát hành artifact cũ. Hãy giữ nguyên mã thoát của Gradle cho bước kiểm tra bắt buộc.
+For example, a script that runs Gradle and continues to upload artifacts despite a build failure can make the pipeline falsely report green or release stale artifacts. Preserve Gradle's original exit code for mandatory check steps.
 
-## 4. Đọc phần kết quả cuối của Gradle
+## 4. Reading Gradle's Final Output Section
 
-Một log thất bại thường có dạng:
+A failure log typically looks like this:
 
 ~~~text
 > Task :app:compileJava FAILED
@@ -137,19 +137,19 @@ Execution failed for task ':app:compileJava'.
 BUILD FAILED in 3s
 ~~~
 
-Đọc theo thứ tự:
+Read in order:
 
-1. **Task path**: task nào thất bại, ví dụ **:app:compileJava**.
-2. **What went wrong**: mô tả trực tiếp của Gradle về lỗi.
-3. **Thông báo chi tiết phía dưới**: compiler, plugin hoặc thư viện có thể cung cấp lỗi cụ thể.
-4. **Try**: gợi ý tùy chọn để lấy thêm thông tin.
-5. **BUILD FAILED**: kết quả tổng thể của build.
+1. **Task path**: which task failed, e.g., **:app:compileJava**.
+2. **What went wrong**: Gradle's direct description of the error.
+3. **Detailed messages below**: the compiler, plugin, or library may provide the specific error.
+4. **Try**: suggested options to get more information.
+5. **BUILD FAILED**: the overall result of the build.
 
-Dòng **Execution failed for task** là thông tin quan trọng nhưng thường là lớp bọc của Gradle. Nó chưa chắc là nguyên nhân cuối cùng. Với lỗi biên dịch, thông tin hữu ích có thể nằm ở các dòng compiler diagnostic trước phần tổng kết. Với lỗi runtime hoặc plugin, nguyên nhân có thể nằm trong stack trace.
+The **Execution failed for task** line is important information, but it is usually a Gradle wrapper layer. It is not necessarily the ultimate root cause. For compilation errors, useful details may appear in compiler diagnostic lines before the summary. For runtime or plugin errors, the cause may lie inside the stack trace.
 
-## 5. Phân biệt thông báo tổng quát và lỗi gốc
+## 5. Distinguishing General Messages from the Root Error
 
-Ví dụ:
+Example:
 
 ~~~text
 Execution failed for task ':app:runIntegrationTest'.
@@ -159,17 +159,17 @@ OrderRepositoryIntegrationTest > connectsToDatabase FAILED
     java.net.ConnectException: Connection refused
 ~~~
 
-Thông báo tổng quát là task integration test thất bại vì có test không qua. Nguyên nhân có thể là test không kết nối được database.
+The general message is that the integration test task failed because tests did not pass. The cause may be that the test could not connect to the database.
 
-Nếu chỉ xử lý dòng **Execution failed for task**, ta biết task nào thất bại nhưng chưa biết phải sửa gì. Cần tìm diagnostic gần nhất có thể hành động:
+If you only focus on the **Execution failed for task** line, you know which task failed, but you do not yet know what to fix. Look for the nearest actionable diagnostic:
 
-- Test nào thất bại?
-- Test đang kết nối host và port nào?
-- Database có đang chạy không?
-- Credential, network hoặc container có đúng không?
-- Lỗi xuất hiện trước hay sau khi test gửi request?
+- Which test failed?
+- Which host and port is the test connecting to?
+- Is the database running?
+- Are the credentials, network, or container correct?
+- Did the error appear before or after the test sent the request?
 
-Một ví dụ khác:
+Another example:
 
 ~~~text
 Execution failed for task ':app:compileJava'.
@@ -182,15 +182,15 @@ Execution failed for task ':app:compileJava'.
   location: class Main
 ~~~
 
-Ở đây, compiler diagnostic mới là thông tin cụ thể: không tìm thấy kiểu Customer tại dòng 18. Có thể thiếu import, source không nằm trong source set, project dependency chưa được khai báo hoặc class không có trên compile classpath.
+Here, the compiler diagnostic provides the specific information: the Customer type cannot be found at line 18. It could be a missing import, the source file not being in the source set, an undeclared project dependency, or the class not being on the compile classpath.
 
-Nguyên tắc là tìm thông báo đầu tiên chỉ ra điều kiện kỹ thuật bị vi phạm, rồi lần theo thông tin dẫn đến nó.
+The principle is to find the first message indicating the technical condition that was violated, then trace the information leading to it.
 
-## 6. Exception chain và ý nghĩa của Caused by
+## 6. Exception Chains and the Meaning of Caused by
 
-Java exception có thể bọc một exception khác. Exception bên ngoài mô tả ngữ cảnh mà một lớp xử lý phát hiện lỗi; exception bên trong cho biết nguyên nhân được ném ra ở lớp thấp hơn.
+A Java exception can wrap another exception. The outer exception describes the context in which a handling layer detected the failure; the inner exception indicates the cause thrown at a lower layer.
 
-Ví dụ:
+Example:
 
 ~~~text
 org.gradle.api.tasks.TaskExecutionException:
@@ -203,36 +203,36 @@ Caused by: java.net.ConnectException:
 Connection refused
 ~~~
 
-Có thể đọc chuỗi như sau:
+You can read the chain as follows:
 
-- **TaskExecutionException**: Gradle báo task thất bại.
-- **ExecException**: task chạy một tiến trình con và tiến trình đó trả về mã khác 0.
-- **ConnectException**: chương trình con không kết nối được tới dịch vụ đích.
+- **TaskExecutionException**: Gradle reports that the task failed.
+- **ExecException**: the task ran a child process and that process returned a non-zero exit code.
+- **ConnectException**: the child program could not connect to the target service.
 
-Trong ví dụ này, lỗi kết nối là nguyên nhân sâu nhất được hiển thị. Tuy nhiên, không phải lúc nào dòng Caused by cuối cùng cũng là điều duy nhất cần sửa. Cần đọc cả ngữ cảnh của các lớp bọc và thông tin ở task hoặc plugin.
+In this example, the connection error is the deepest displayed cause. However, the last Caused by line is not always the only thing that needs fixing. You need to read both the context of the wrapping layers and the information in the task or plugin.
 
-### Root cause là gì?
+### What is the root cause?
 
-Root cause là nguyên nhân nền tảng giải thích vì sao chuỗi thao tác thất bại. Trong exception chain, nó thường xuất hiện ở cause sâu nhất, nhưng có trường hợp exception gốc không được giữ lại hoặc lỗi được biểu diễn bằng diagnostic riêng thay vì exception.
+The root cause is the underlying reason explaining why the chain of operations failed. In an exception chain, it often appears in the deepest cause, though there are cases where the original exception is not preserved or the error is represented by a separate diagnostic rather than an exception.
 
-Ví dụ:
+Examples:
 
-- Compiler báo thiếu symbol: lỗi gốc là kiểu hoặc member không được resolve.
-- HTTP request trả 401: lỗi gốc có thể là credential hoặc quyền truy cập.
-- Database connection refused: dịch vụ không lắng nghe tại địa chỉ/port hoặc kết nối bị từ chối.
-- NoSuchMethodError: runtime đang nạp phiên bản class không có method mà bytecode cần.
-- Could not find plugin: plugin ID, version, repository hoặc plugin management configuration không phù hợp.
+- Compiler reports missing symbol: the root error is that the type or member cannot be resolved.
+- HTTP request returns 401: the root error may be credentials or access permissions.
+- Database connection refused: the service is not listening at the address/port or the connection is being rejected.
+- NoSuchMethodError: the runtime is loading a class version that lacks a method required by the bytecode.
+- Could not find plugin: the plugin ID, version, repository, or plugin management configuration does not match.
 
-Không nên sửa exception wrapper ở tầng trên nếu nguyên nhân thật nằm ở cấu hình hoặc dependency phía dưới.
+Do not try to fix upper-layer exception wrappers when the real cause lies in configuration or dependencies underneath.
 
-## 7. Caused by khác Suppressed như thế nào?
+## 7. How Does Caused by Differ from Suppressed?
 
-Java Throwable có thể chứa:
+A Java Throwable can contain:
 
-- **Cause**: exception gây ra exception hiện tại.
-- **Suppressed exceptions**: exception phát sinh trong quá trình xử lý hoặc dọn dẹp một lỗi khác.
+- **Cause**: the exception that caused the current exception.
+- **Suppressed exceptions**: exceptions thrown while handling or cleaning up another error.
 
-Ví dụ:
+Example:
 
 ~~~java
 try {
@@ -242,18 +242,18 @@ try {
 }
 ~~~
 
-Exception gốc được gắn làm cause của IllegalStateException.
+The original exception is attached as the cause of IllegalStateException.
 
-Với try-with-resources, nếu thân khối try đã ném exception và thao tác close cũng thất bại, exception khi close có thể được gắn vào danh sách suppressed để không che mất lỗi chính.
+With try-with-resources, if the try block body throws an exception and closing the resource also fails, the exception during close can be attached to the suppressed list so it does not mask the primary error.
 
-Khi đọc stack trace:
+When reading a stack trace:
 
-- **Caused by** thường giúp lần xuống nguyên nhân của exception hiện tại.
-- **Suppressed** thường là lỗi phụ xảy ra trong lúc xử lý hoặc dọn dẹp.
-- Không nên bỏ qua suppressed nếu nó cho biết tài nguyên không được đóng hoặc cleanup thất bại.
-- Không nên coi suppressed đầu tiên là root cause nếu exception chính đã chỉ rõ lỗi ban đầu.
+- **Caused by** usually helps trace down to the cause of the current exception.
+- **Suppressed** is usually a secondary error occurring during handling or cleanup.
+- Do not ignore suppressed exceptions if they indicate that resources were not closed or cleanup failed.
+- Do not treat the first suppressed exception as the root cause when the primary exception already points out the initial error.
 
-Ví dụ:
+Example:
 
 ~~~text
 java.lang.IllegalStateException: Request failed
@@ -264,13 +264,13 @@ Caused by: java.net.SocketTimeoutException: Read timed out
     at ...
 ~~~
 
-Trong ví dụ này, timeout là nguyên nhân của request failure; lỗi close là vấn đề bổ sung cần điều tra riêng.
+In this example, the timeout is the cause of the request failure; the close error is an additional issue to investigate separately.
 
-## 8. Dùng stack trace để tìm vị trí phát sinh lỗi
+## 8. Using Stack Traces to Locate Where the Error Originated
 
-Stack trace là danh sách các frame thể hiện đường gọi hàm tại thời điểm exception được ném ra.
+A stack trace is a list of frames showing the call path at the moment the exception was thrown.
 
-Ví dụ:
+Example:
 
 ~~~text
 Caused by: java.lang.IllegalArgumentException: Invalid customer id
@@ -279,37 +279,37 @@ Caused by: java.lang.IllegalArgumentException: Invalid customer id
     at com.example.app.Main.main(Main.java:22)
 ~~~
 
-Đọc từ trên xuống trong cùng một stack trace:
+Read from top to bottom within the same stack trace:
 
-- Dòng đầu của exception cho biết loại lỗi và thông điệp.
-- Frame gần đầu thường là nơi exception được ném ra hoặc được phát hiện.
-- Các frame phía dưới cho thấy đường gọi dẫn đến vị trí đó.
-- Frame thuộc JDK hoặc framework có thể cho biết lỗi phát sinh trong thư viện, nhưng nguyên nhân dữ liệu sai có thể đến từ caller của ứng dụng.
+- The first line of the exception gives the error type and message.
+- The frames near the top are usually where the exception was thrown or detected.
+- The frames below show the call path leading to that location.
+- Frames belonging to the JDK or framework may show that the error occurred inside a library, while the invalid data may have originated from the application caller.
 
-Tìm file và số dòng thuộc source của dự án trước. Mở đúng dòng và kiểm tra giá trị đầu vào, trạng thái object và điều kiện trước khi gọi thư viện.
+Look for files and line numbers belonging to your project's source first. Open the exact line and inspect input values, object state, and preconditions before the library call.
 
-Stack trace không phải lúc nào cũng có dòng source của ứng dụng. Lỗi có thể xảy ra trong native code, compiler, daemon, worker process hoặc thư viện đã bị đóng gói mà không có source line.
+Stack traces do not always contain application source lines. An error may occur inside native code, the compiler, the daemon, a worker process, or a packaged library without source lines.
 
-## 9. Các giai đoạn có thể phát sinh lỗi trong Gradle
+## 9. Phases Where Errors Can Occur in Gradle
 
-Không phải mọi lỗi đều là task execution failure. Có thể phân loại theo giai đoạn:
+Not all errors are task execution failures. They can be categorized by phase:
 
-| Giai đoạn | Dấu hiệu thường gặp | Hướng điều tra |
+| Phase | Common symptoms | Investigation direction |
 |---|---|---|
-| Wrapper/JVM startup | Không tìm thấy Java, không tải được Gradle distribution, JVM không khởi động | JAVA_HOME, PATH, wrapper properties, network |
-| Settings evaluation | Lỗi trong settings.gradle(.kts), include project sai | Settings file và project path |
-| Plugin resolution | Plugin không tìm thấy hoặc không tải được | Plugin ID/version, pluginManagement và repository |
-| Build script compilation/evaluation | Lỗi cú pháp hoặc API trong build.gradle(.kts) | Dòng file được chỉ ra, plugin DSL và version |
-| Dependency resolution | Could not resolve, Could not find, HTTP/SSL error | Tọa độ, repository, credential, metadata, network |
-| Task execution | Task path FAILED, Execution failed for task | Task action, input/output, stack trace |
-| Test execution | Test class/method FAILED, assertion hoặc exception | Test report, test logs và fixture |
-| Packaging/runtime | Artifact tạo được nhưng không chạy | Manifest, classpath, resource, dependency và runtime |
+| Wrapper/JVM startup | Java not found, failed to download Gradle distribution, JVM fails to start | JAVA_HOME, PATH, wrapper properties, network |
+| Settings evaluation | Error in settings.gradle(.kts), incorrect project include | Settings file and project paths |
+| Plugin resolution | Plugin not found or failed to download | Plugin ID/version, pluginManagement, and repositories |
+| Build script compilation/evaluation | Syntax or API error in build.gradle(.kts) | Indicated file line, plugin DSL, and versions |
+| Dependency resolution | Could not resolve, Could not find, HTTP/SSL error | Coordinates, repositories, credentials, metadata, network |
+| Task execution | Task path FAILED, Execution failed for task | Task action, inputs/outputs, stack trace |
+| Test execution | Test class/method FAILED, assertion or exception | Test report, test logs, and fixtures |
+| Packaging/runtime | Artifact builds successfully but fails to run | Manifest, classpath, resources, dependencies, and runtime |
 
-Việc xác định đúng giai đoạn giúp chọn lệnh và file cần kiểm tra. Nếu settings evaluation thất bại, chạy dependencyInsight của một configuration có thể không giúp ích vì project chưa cấu hình xong.
+Identifying the right phase helps you choose which commands and files to inspect. If settings evaluation fails, running dependencyInsight on a configuration will not help because the project has not finished configuring yet.
 
-## 10. Nhận diện lỗi dependency resolution
+## 10. Identifying Dependency Resolution Errors
 
-Một lỗi dependency thường có dạng:
+A dependency error typically looks like this:
 
 ~~~text
 Could not resolve all files for configuration ':app:runtimeClasspath'.
@@ -318,31 +318,31 @@ Could not resolve all files for configuration ':app:runtimeClasspath'.
     ...
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 Could not GET 'https://repo.example.com/...'.
 > Received status code 401 from server
 ~~~
 
-Hãy phân biệt các nguyên nhân:
+Distinguish the causes:
 
-- **Could not find**: tọa độ hoặc version không tồn tại trong repository được tìm kiếm, hoặc repository không cung cấp metadata tương ứng.
-- **401 Unauthorized**: credential thiếu hoặc không hợp lệ.
-- **403 Forbidden**: tài khoản được nhận diện nhưng không có quyền truy cập.
-- **404 Not Found**: URL/artifact không tồn tại hoặc repository trả 404 cho tài nguyên không được phép truy cập.
-- **PKIX path building failed**: JVM không tin cậy certificate chain của máy chủ.
-- **Connection timed out**: không nhận được phản hồi trong thời gian chờ.
-- **Connection refused**: kết nối bị từ chối tại host/port đích.
-- **No matching variant**: module có variant nhưng attributes của consumer không tương thích với variant được publish.
+- **Could not find**: the coordinates or version do not exist in the searched repositories, or the repository does not provide the corresponding metadata.
+- **401 Unauthorized**: credentials are missing or invalid.
+- **403 Forbidden**: the account is recognized but lacks access permissions.
+- **404 Not Found**: the URL/artifact does not exist, or the repository returns 404 for unauthorized resources.
+- **PKIX path building failed**: the JVM does not trust the server's certificate chain.
+- **Connection timed out**: no response was received within the timeout period.
+- **Connection refused**: the connection was rejected at the target host/port.
+- **No matching variant**: the module has variants, but the consumer's attributes are incompatible with the published variants.
 
-Các dòng phía dưới thông báo Gradle thường cho biết URL, repository, configuration hoặc variant liên quan. Không nên đổi version ngay nếu lỗi thực chất là xác thực hoặc mạng.
+The lines below the Gradle message usually indicate the relevant URL, repository, configuration, or variant. Do not change the version immediately if the error is actually authentication or network related.
 
-## 11. Nhận diện lỗi biên dịch và lỗi kiểm thử
+## 11. Identifying Compilation Errors and Test Failures
 
-### Lỗi biên dịch
+### Compilation errors
 
-Compiler diagnostic thường có file, dòng, cột và mô tả:
+Compiler diagnostics usually include the file, line, column, and description:
 
 ~~~text
 Main.java:18: error: cannot find symbol
@@ -350,11 +350,11 @@ Main.java:24: error: incompatible types
 Main.java:31: error: method ... cannot be applied to given types
 ~~~
 
-Đây là thông tin cụ thể hơn exception wrapper của task compileJava. Kiểm tra import, kiểu dữ liệu, method signature, source set, module readability và compile classpath.
+This is more specific information than the compileJava task's exception wrapper. Check imports, data types, method signatures, source sets, module readability, and the compile classpath.
 
-### Lỗi kiểm thử
+### Test failures
 
-Khi task test thất bại, Gradle có thể in:
+When the test task fails, Gradle may print:
 
 ~~~text
 > Task :test FAILED
@@ -363,220 +363,220 @@ Some tests failed. See the report at:
 file:///.../build/reports/tests/test/index.html
 ~~~
 
-Mở báo cáo để xác định class, method, assertion và exception. Phân biệt:
+Open the report to identify the class, method, assertion, and exception. Distinguish:
 
-- Assertion failure: kết quả thực tế khác kỳ vọng.
-- Exception trong test: code hoặc fixture ném exception.
-- Test infrastructure failure: database, port, container hoặc service không sẵn sàng.
-- Test discovery failure: framework không tìm thấy hoặc không khởi chạy test theo cấu hình.
+- Assertion failure: actual result differs from expected.
+- Exception in test: application code or fixture threw an exception.
+- Test infrastructure failure: database, port, container, or service is not ready.
+- Test discovery failure: the test framework could not find or launch tests according to configuration.
 
-Task test thất bại không có nghĩa mọi test đều thất bại. Báo cáo cho biết số lượng passed, failed và skipped.
+A failed test task does not mean every test failed. The report shows the counts of passed, failed, and skipped tests.
 
-## 12. Các tùy chọn Gradle để lấy thêm thông tin
+## 12. Gradle Options for Gathering More Information
 
-Có thể tăng mức thông tin theo từng bước, tránh bật log quá chi tiết ngay từ đầu.
+You can increase the level of detail step by step, avoiding turning on overly verbose logs right from the start.
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 |---|---|
-| **--stacktrace** | In stack trace cho exception |
-| **--full-stacktrace** | In stack trace đầy đủ hơn, gồm nhiều frame nội bộ |
-| **--info** | In thêm thông tin về quá trình build và task |
-| **--debug** | Log rất chi tiết, hữu ích khi điều tra sâu |
-| **--console=plain** | Dùng output dạng văn bản ổn định, phù hợp lưu log CI |
-| **--warning-mode all** | Hiển thị tất cả deprecation warning |
-| **--continue** | Tiếp tục chạy các task độc lập sau khi một task thất bại nếu graph cho phép |
-| **--scan** | Tạo Build Scan để xem thông tin build chi tiết trên dịch vụ được cấu hình |
+| **--stacktrace** | Prints the stack trace for exceptions |
+| **--full-stacktrace** | Prints a fuller stack trace, including internal frames |
+| **--info** | Prints additional information about the build process and tasks |
+| **--debug** | Very detailed logging, useful for deep investigation |
+| **--console=plain** | Uses plain text output, suitable for saving CI logs |
+| **--warning-mode all** | Displays all deprecation warnings |
+| **--continue** | Continues running independent tasks after a task fails if the graph allows |
+| **--scan** | Generates a Build Scan to view detailed build insights on the configured service |
 
-Ví dụ bắt đầu với stack trace:
+Example starting with stack trace:
 
 ~~~bash
 ./gradlew build --stacktrace --console=plain
 ~~~
 
-Nếu chưa đủ thông tin:
+If more information is needed:
 
 ~~~bash
 ./gradlew build --info --stacktrace --console=plain
 ~~~
 
-Khi cần điều tra sâu:
+When deep investigation is needed:
 
 ~~~bash
 ./gradlew build --debug --stacktrace --console=plain
 ~~~
 
-Log debug có thể chứa đường dẫn nội bộ, thông tin repository, header hoặc dữ liệu nhạy cảm tùy plugin và môi trường. Không đăng nguyên log debug lên nơi công khai nếu chưa kiểm tra và loại bỏ secret.
+Debug logs may contain internal paths, repository details, headers, or sensitive data depending on plugins and the environment. Do not post raw debug logs in public places without reviewing and removing secrets.
 
-Build Scan có thể gửi thông tin build đến dịch vụ scan. Chỉ sử dụng theo chính sách của tổ chức, đặc biệt với repository riêng, tên project nội bộ, thông tin môi trường và dữ liệu nhạy cảm.
+A Build Scan may send build information to a scan service. Use it only in accordance with your organization's policy, especially for private repositories, internal project names, environment details, and sensitive data.
 
-## 13. --continue giúp gì khi có nhiều lỗi?
+## 13. How Does --continue Help When There Are Multiple Errors?
 
-Mặc định, khi một task thất bại, Gradle có thể dừng các task phụ thuộc vào task đó. Các task độc lập có thể không được chạy nếu build dừng sớm.
+By default, when a task fails, Gradle may stop tasks that depend on it. Independent tasks may not be run if the build stops early.
 
-Tùy chọn:
+The option:
 
 ~~~bash
 ./gradlew build --continue
 ~~~
 
-cho phép Gradle tiếp tục chạy những task không phụ thuộc vào task đã thất bại, trong phạm vi graph và các điều kiện còn lại cho phép. Cuối cùng build vẫn báo thất bại nếu có task thất bại.
+allows Gradle to continue running tasks that do not depend on the failed task, within what the task graph and remaining conditions allow. Ultimately, the build will still report failure if any task failed.
 
-Điều này hữu ích khi muốn thu thập nhiều lỗi độc lập trong một lần chạy, ví dụ nhiều subproject có test riêng.
+This is useful when you want to collect multiple independent errors in a single run, such as multiple subprojects with their own tests.
 
-Không nên dùng --continue để che lỗi hoặc coi build thành công. Nó thay đổi cách Gradle tiếp tục thực thi sau failure, không biến task FAILED thành task thành công.
+Do not use --continue to hide errors or treat the build as successful. It changes how Gradle continues executing after a failure; it does not turn a FAILED task into a successful task.
 
-## 14. Đọc lỗi trong multi-project build
+## 14. Reading Errors in Multi-Project Builds
 
-Trong multi-project build, task path đầy đủ giúp xác định project gây lỗi.
+In a multi-project build, the full task path helps identify the project causing the error.
 
-Ví dụ:
+Example:
 
 ~~~text
 > Task :services:api:compileJava FAILED
 > Task :libraries:domain:test
 ~~~
 
-Task **:services:api:compileJava** thuộc project services:api. Dấu hai chấm đầu tiên biểu thị root, các thành phần tiếp theo biểu thị project path và task.
+Task **:services:api:compileJava** belongs to project services:api. The leading colon represents the root, and subsequent segments represent the project path and task.
 
-Khi điều tra:
+When investigating:
 
-1. Ghi lại task path đầy đủ.
-2. Chạy riêng task đó bằng project path.
-3. Kiểm tra dependency của configuration liên quan trong project đó.
-4. Xem project dependency nào cung cấp class hoặc artifact bị thiếu.
-5. Xác định lỗi xuất hiện ở producer hay consumer.
+1. Record the full task path.
+2. Run that task individually using its project path.
+3. Inspect the dependencies of the relevant configuration in that project.
+4. Check which project dependency provides the missing class or artifact.
+5. Determine whether the error originates in the producer or the consumer.
 
-Ví dụ:
+Example:
 
 ~~~bash
 ./gradlew :services:api:compileJava --stacktrace --info
 ~~~
 
-Xem dependency của project:
+Inspect the project's dependencies:
 
 ~~~bash
 ./gradlew :services:api:dependencies --configuration compileClasspath
 ~~~
 
-Truy nguyên một dependency:
+Trace a specific dependency:
 
 ~~~bash
 ./gradlew :services:api:dependencyInsight --dependency domain --configuration compileClasspath
 ~~~
 
-Project consumer có thể báo lỗi do output của project producer không phù hợp. Cần xác định project tạo ra class/artifact và project sử dụng nó, không chỉ sửa build script ở task đang báo FAILED.
+A consumer project may report an error due to an unsuitable output from a producer project. You need to identify both the project creating the class/artifact and the project using it, rather than only editing the build script of the task reporting FAILED.
 
-## 15. Phân biệt deprecation warning với build failure
+## 15. Distinguishing Deprecation Warnings from Build Failures
 
-Gradle có thể hiển thị warning như:
+Gradle may display warnings such as:
 
 ~~~text
 Deprecated Gradle features were used in this build,
 making it incompatible with a future Gradle version.
 ~~~
 
-Warning này cho biết build đang dùng API hoặc behavior đã bị deprecated. Nó không nhất thiết làm build hiện tại thất bại.
+This warning indicates that the build is using deprecated APIs or behaviors. It does not necessarily cause the current build to fail.
 
-Có thể xem tất cả warning:
+You can view all warnings:
 
 ~~~bash
 ./gradlew build --warning-mode all
 ~~~
 
-Cần phân biệt:
+Distinguish between:
 
-- **Warning**: cảnh báo về hành vi hoặc API cần được xử lý.
-- **Error**: lỗi khiến một phần cấu hình hoặc task không thể hoàn thành.
-- **Build failure**: kết quả tổng thể khi có lỗi không được xử lý.
+- **Warning**: an alert about behavior or APIs that should be addressed.
+- **Error**: an issue that prevents a configuration step or task from completing.
+- **Build failure**: the overall result when an unhandled error occurs.
 
-Một warning có thể trở thành lỗi sau khi nâng cấp Gradle nếu API bị loại bỏ. Vì vậy, nên xử lý deprecation trước khi nâng cấp major version, nhưng không nên nhầm warning với nguyên nhân của một task FAILED hiện tại.
+A warning can become an error after upgrading Gradle if the API is removed. Therefore, deprecations should be addressed before major version upgrades, but warnings should not be mistaken for the cause of a current task FAILED.
 
-## 16. Đọc log daemon và lỗi môi trường
+## 16. Reading Daemon Logs and Environment Errors
 
-Gradle daemon chạy nền và có log riêng trong Gradle User Home, thường dưới thư mục:
+The Gradle daemon runs in the background and keeps its own logs in the Gradle User Home, usually under the directory:
 
 ~~~text
 .gradle/daemon/<gradle-version>/
 ~~~
 
-Tên file log có thể chứa process ID. Log daemon hữu ích khi lỗi liên quan đến JVM, daemon crash, worker hoặc quá trình giao tiếp với daemon.
+Log filenames may contain the process ID. Daemon logs are useful when errors involve the JVM, daemon crashes, workers, or communication with the daemon.
 
-Một số bước kiểm tra:
+Some checks to perform:
 
-- Xác nhận JDK đang được dùng bằng lệnh java -version.
-- Kiểm tra JAVA_HOME và Gradle toolchain.
-- Chạy lại với --no-daemon để so sánh nếu nghi ngờ daemon.
-- Kiểm tra daemon log khi terminal chỉ hiển thị lỗi giao tiếp.
-- Xác nhận quyền đọc/ghi thư mục project và Gradle User Home.
-- Kiểm tra bộ nhớ, disk space và tiến trình bị hệ điều hành dừng.
+- Verify the JDK being used with `java -version`.
+- Check JAVA_HOME and the Gradle toolchain.
+- Run again with --no-daemon to compare if the daemon is suspected.
+- Check the daemon log when the terminal only shows a communication error.
+- Verify read/write permissions for the project directory and Gradle User Home.
+- Check memory, disk space, and whether the OS terminated the process.
 
-Lệnh xem daemon:
+Command to inspect daemons:
 
 ~~~bash
 ./gradlew --status
 ~~~
 
-Dừng daemon đang chạy:
+Stop running daemons:
 
 ~~~bash
 ./gradlew --stop
 ~~~
 
-Không nên xóa toàn bộ Gradle cache như bước đầu tiên. Trước tiên hãy lấy log và xác định có dấu hiệu cache hỏng hay không.
+Do not delete the entire Gradle cache as a first step. First, collect logs and determine whether there are signs of cache corruption.
 
-## 17. Quy trình đọc lỗi theo thứ tự
+## 17. Step-by-Step Error Reading Workflow
 
-Khi build thất bại, có thể đi theo quy trình sau:
+When a build fails, you can follow this workflow:
 
-**Bước 1: Ghi lại lệnh và mã thoát**
+**Step 1: Record the command and exit code**
 
-Lưu command đầy đủ, thư mục chạy, phiên bản Gradle/JDK và mã thoát. Điều này giúp tái hiện đúng bối cảnh.
+Save the full command, working directory, Gradle/JDK versions, and exit code. This helps reproduce the exact context.
 
-**Bước 2: Xác định build thất bại ở giai đoạn nào**
+**Step 2: Identify which phase the build failed in**
 
-Xem lỗi xuất hiện khi wrapper khởi động, settings, plugin resolution, build script evaluation, dependency resolution hay task execution.
+Determine whether the error occurred during wrapper startup, settings, plugin resolution, build script evaluation, dependency resolution, or task execution.
 
-**Bước 3: Tìm task path nếu có**
+**Step 3: Find the task path if present**
 
-Ghi lại task có hậu tố FAILED, ví dụ **:app:compileJava** hoặc **:service:test**. Nếu không có task path, lỗi có thể xảy ra trước execution phase.
+Record the task with the FAILED suffix, such as **:app:compileJava** or **:service:test**. If there is no task path, the error may have occurred before the execution phase.
 
-**Bước 4: Đọc What went wrong**
+**Step 4: Read What went wrong**
 
-Tìm mô tả trực tiếp của Gradle. Xác định đây là lỗi compiler, test, dependency, plugin, filesystem hay tiến trình con.
+Find Gradle's direct description. Identify whether this is a compiler, test, dependency, plugin, filesystem, or child process error.
 
-**Bước 5: Lần theo exception chain**
+**Step 5: Trace the exception chain**
 
-Đọc từng Caused by. Tìm exception hoặc diagnostic cụ thể nhất có thể giải thích lỗi. Xem cả suppressed exception nếu nó cho biết cleanup hoặc tài nguyên phụ cũng thất bại.
+Read each Caused by. Find the most specific exception or diagnostic that explains the error. Check suppressed exceptions as well if they indicate cleanup or secondary resources also failed.
 
-**Bước 6: Mở đúng file và dòng**
+**Step 6: Open the exact file and line**
 
-Nếu có đường dẫn source hoặc build script, mở đúng dòng và kiểm tra input, configuration hoặc lời gọi gây lỗi.
+If there is a source or build script path, open the exact line and inspect the input, configuration, or call causing the failure.
 
-**Bước 7: Chạy task nhỏ nhất có thể tái hiện lỗi**
+**Step 7: Run the smallest task that reproduces the error**
 
-Ví dụ:
+Example:
 
 ~~~bash
 ./gradlew :app:compileJava --stacktrace --info
 ~~~
 
-Chạy task nhỏ giúp log ngắn và loại bỏ các task không liên quan.
+Running a smaller task keeps the log short and eliminates unrelated tasks.
 
-**Bước 8: Thay đổi một nguyên nhân tại một thời điểm**
+**Step 8: Change one cause at a time**
 
-Ví dụ sửa repository credential, dependency version hoặc source code riêng biệt. Nếu đổi nhiều yếu tố cùng lúc, sẽ khó biết thay đổi nào thực sự giải quyết lỗi.
+For example, fix repository credentials, dependency version, or source code separately. If you change multiple factors at once, it is hard to know which change actually solved the error.
 
-**Bước 9: Chạy lại và so sánh**
+**Step 9: Re-run and compare**
 
-Kiểm tra mã thoát, task outcome và thông báo mới. Một lỗi có thể được giải quyết nhưng làm lộ ra lỗi tiếp theo; hãy tiếp tục theo chuỗi cho đến khi build hoàn tất.
+Check the exit code, task outcome, and new messages. Resolving one error may expose the next one; keep following the chain until the build completes.
 
-**Bước 10: Xác nhận trong môi trường tương đương CI**
+**Step 10: Verify in a CI-equivalent environment**
 
-Nếu lỗi xảy ra trên CI, kiểm tra cùng JDK, biến môi trường, credential scope, working directory và lệnh Gradle. Build thành công trên máy cá nhân chưa chứng minh CI đã được sửa.
+If the error occurred on CI, check the same JDK, environment variables, credential scope, working directory, and Gradle command. A successful build on a local machine does not prove CI is fixed.
 
-## 18. Ví dụ đọc một chuỗi nguyên nhân hoàn chỉnh
+## 18. Example of Reading a Complete Cause Chain
 
-Giả sử CI báo:
+Suppose CI reports:
 
 ~~~text
 > Task :app:integrationTest FAILED
@@ -595,14 +595,14 @@ BUILD FAILED in 42s
 Process finished with exit code 1
 ~~~
 
-Bước đầu ta biết:
+Initially, we know:
 
-- Process Gradle thất bại và trả mã khác 0.
-- Task path là **:app:integrationTest**.
-- Gradle báo có test thất bại.
-- Báo cáo HTML chứa tên test và exception cụ thể.
+- The Gradle process failed and returned a non-zero exit code.
+- The task path is **:app:integrationTest**.
+- Gradle reports there are failing tests.
+- The HTML report contains the test names and specific exceptions.
 
-Mở report, giả sử thấy:
+Opening the report, suppose we see:
 
 ~~~text
 OrderRepositoryIntegrationTest > savesOrder FAILED
@@ -614,92 +614,92 @@ Caused by: org.postgresql.util.PSQLException:
 Connection to localhost:5432 refused
 ~~~
 
-Chuỗi nguyên nhân:
+Cause chain:
 
-1. Task integrationTest thất bại vì test không qua.
-2. Test không lấy được JDBC connection.
-3. PostgreSQL driver báo kết nối localhost:5432 bị từ chối.
-4. Cần kiểm tra database test có chạy, port mapping có đúng, service readiness và cấu hình connection string trong CI.
+1. Task integrationTest failed because a test did not pass.
+2. The test could not obtain a JDBC connection.
+3. The PostgreSQL driver reported that the connection to localhost:5432 was refused.
+4. You need to check whether the test database is running, port mapping is correct, service readiness is ensured, and connection string configuration in CI is accurate.
 
-Việc tăng stack trace có thể giúp xem đường gọi sâu hơn, nhưng report và thông báo kết nối đã cung cấp nguyên nhân có thể hành động. Không cần sửa logic repository nếu database chưa sẵn sàng.
+Increasing the stack trace can help see deeper call paths, but the report and connection message already provide an actionable cause. There is no need to modify repository logic if the database is not ready.
 
-## 19. Ví dụ lỗi có mã thoát khác 0 nhưng không có task FAILED
+## 19. Example of an Error with Non-Zero Exit Code but No FAILED Task
 
-Giả sử build script có lỗi cú pháp:
+Suppose a build script has a syntax error:
 
 ~~~text
 Could not compile build file 'build.gradle.kts'.
 > ... Unexpected tokens ...
 ~~~
 
-Trong trường hợp này:
+In this case:
 
-- Gradle process trả mã khác 0.
-- Build thất bại.
-- Không nhất thiết có task nào hiển thị FAILED vì task graph có thể chưa được tạo.
-- Cần sửa build script tại vị trí compiler chỉ ra.
+- The Gradle process returns a non-zero exit code.
+- The build fails.
+- There is not necessarily any task showing FAILED because the task graph may not have been created yet.
+- You need to fix the build script at the location indicated by the compiler.
 
-Một ví dụ khác là plugin không được tìm thấy trong plugin repository. Đây là lỗi plugin resolution, xảy ra trong quá trình cấu hình. Chạy riêng task test hoặc compileJava cũng không giải quyết được vì Gradle chưa hoàn thành cấu hình project.
+Another example is a plugin not found in the plugin repository. This is a plugin resolution error occurring during configuration. Running the test or compileJava task separately will not solve it because Gradle has not finished configuring the project.
 
-Điều này cho thấy mã thoát khác 0 chỉ nói lệnh thất bại. Không có task FAILED không có nghĩa shell báo sai; lỗi có thể xảy ra trước khi task bắt đầu.
+This shows that a non-zero exit code only indicates that the command failed. Having no FAILED task does not mean the shell misreported; the error may have occurred before tasks began.
 
-## 20. Ghi log có ích cho CI
+## 20. Keeping Useful Logs for CI
 
-Một log CI tốt nên giữ:
+A good CI log should preserve:
 
-- Lệnh Gradle chính xác.
-- Gradle Wrapper version và JDK version.
+- The exact Gradle command.
+- Gradle Wrapper version and JDK version.
 - Process exit code.
-- Task path hoặc giai đoạn thất bại.
-- Phần What went wrong.
-- Stack trace phù hợp.
-- Test report hoặc dependency report nếu liên quan.
-- Thông tin môi trường cần thiết nhưng không chứa secret.
+- Task path or failed phase.
+- The What went wrong section.
+- Appropriate stack traces.
+- Test reports or dependency reports if relevant.
+- Necessary environment details without containing secrets.
 
-Có thể dùng:
+You can use:
 
 ~~~bash
 ./gradlew build --stacktrace --console=plain
 ~~~
 
-Nếu cần log chi tiết hơn:
+If more detailed logs are needed:
 
 ~~~bash
 ./gradlew build --info --stacktrace --console=plain
 ~~~
 
-Không nên bật --debug cho mọi build CI vì log rất lớn và có thể chứa dữ liệu nhạy cảm. Hãy chỉ dùng khi điều tra có mục tiêu, kiểm tra log trước khi chia sẻ và lưu theo chính sách bảo mật của tổ chức.
+Do not enable --debug for every CI build because logs become huge and may contain sensitive data. Use it only during targeted investigations, review logs before sharing, and store them according to your organization's security policy.
 
-Nếu dùng Build Scan, xác nhận dữ liệu nào được gửi và ai có quyền truy cập. Scan rất hữu ích để xem timeline, task và dependency, nhưng không nên upload thông tin nội bộ trái với chính sách của dự án.
+If using Build Scan, verify what data is uploaded and who has access. Scans are very useful for inspecting timelines, tasks, and dependencies, but internal information should not be uploaded in violation of project policy.
 
-## 21. Những lỗi thường gặp khi đọc mã thoát và exception
+## 21. Common Pitfalls When Reading Exit Codes and Exceptions
 
-| Hiểu nhầm hoặc biểu hiện | Thực tế | Cách xử lý |
+| Misconception or symptom | Reality | How to handle |
 |---|---|---|
-| Exit code 1 cho biết lỗi compile | Mã thoát không phân loại nguyên nhân | Đọc task path, What went wrong và diagnostic |
-| Execution failed for task là root cause | Thường là exception wrapper của Gradle | Tìm compiler output hoặc Caused by cụ thể |
-| Không có task FAILED nghĩa build thành công | Lỗi có thể xảy ra trong settings hoặc configuration | Xác định giai đoạn build thất bại |
-| Caused by cuối cùng luôn là điều duy nhất cần sửa | Cause sâu nhất có thể chỉ là biểu hiện thấp tầng | Đọc toàn bộ chain và ngữ cảnh task |
-| Suppressed exception là nguyên nhân chính | Thường là lỗi phụ khi cleanup | Xác định exception chính và kiểm tra suppressed riêng |
-| UP-TO-DATE là task bị lỗi | Nó có nghĩa output còn hợp lệ | Đọc task outcome chính xác |
-| --continue làm build thành công dù có lỗi | Build vẫn thất bại nếu có task thất bại | Dùng để thu thập thêm lỗi độc lập |
-| Warning deprecation là nguyên nhân của mọi build failure | Warning có thể không làm build hiện tại thất bại | Tìm thông báo ERROR hoặc task FAILED cụ thể |
-| Pipe qua tee luôn giữ exit code Gradle | Shell có thể trả mã của lệnh cuối trong pipe | Dùng pipefail hoặc lưu mã thoát đúng cách |
-| Xóa cache là cách đầu tiên để sửa lỗi | Có thể mất dữ liệu chẩn đoán và không giải quyết nguyên nhân | Thu thập log, xác định cache có liên quan trước |
+| Exit code 1 means compilation error | Exit codes do not classify error types | Read the task path, What went wrong, and diagnostics |
+| Execution failed for task is the root cause | It is usually a Gradle exception wrapper | Find the specific compiler output or Caused by |
+| No FAILED task means the build succeeded | Errors can occur during settings or configuration | Identify the failed build phase |
+| The last Caused by is always the only thing to fix | The deepest cause may just be a low-level symptom | Read the entire chain and task context |
+| Suppressed exception is the primary cause | Usually a secondary error during cleanup | Identify the primary exception and inspect suppressed separately |
+| UP-TO-DATE means the task failed | It means outputs are still valid | Read task outcomes accurately |
+| --continue makes the build succeed despite errors | The build still fails if any task fails | Use it to collect additional independent errors |
+| Deprecation warnings cause all build failures | Warnings may not fail the current build | Look for specific ERROR messages or FAILED tasks |
+| Piping through tee always preserves Gradle's exit code | The shell may return the code of the last command in the pipe | Use pipefail or save the exit code properly |
+| Deleting cache is the first step to fix errors | Can lose diagnostic data and fail to fix the cause | Collect logs and verify cache involvement first |
 
-## 22. Những nguyên tắc cần nhớ
+## 22. Key Principles to Remember
 
-- Exit code 0 thường biểu thị Gradle process thành công; mã khác 0 báo build hoặc quá trình khởi động thất bại.
-- Mã thoát không cho biết loại lỗi cụ thể và không phải mã trạng thái của từng task.
-- **Execution failed for task** xác định task thất bại nhưng nguyên nhân có thể nằm sâu hơn.
-- Đọc **What went wrong**, task path, compiler/test diagnostic và exception chain.
-- **Caused by** thể hiện nguyên nhân được bọc; **Suppressed** thể hiện lỗi phụ được đính kèm.
-- Root cause thường nằm sâu trong chain nhưng phải đọc ngữ cảnh, không chỉ lấy dòng cuối.
-- Lỗi có thể xảy ra trước task execution trong wrapper, settings, plugin resolution, build script hoặc dependency resolution.
-- Dùng **--stacktrace**, **--info** và **--console=plain** để lấy thông tin có mục tiêu; chỉ bật **--debug** khi cần và bảo vệ log.
-- Dùng **--continue** để chạy thêm task độc lập sau failure, không phải để biến build lỗi thành thành công.
-- Trong multi-project build, ghi lại task path đầy đủ để xác định đúng project.
-- Đọc mã thoát ngay sau lệnh Gradle; chú ý cách Bash, PowerShell, Command Prompt và CI truyền trạng thái.
-- Tái hiện lỗi bằng task nhỏ nhất, thay đổi từng nguyên nhân và xác nhận lại trên môi trường tương đương CI.
+- Exit code 0 usually indicates the Gradle process succeeded; a non-zero code reports that the build or startup failed.
+- Exit codes do not indicate the specific error type and are not individual task status codes.
+- **Execution failed for task** identifies the failed task, but the cause may lie deeper.
+- Read **What went wrong**, task path, compiler/test diagnostics, and the exception chain.
+- **Caused by** represents the wrapped cause; **Suppressed** represents attached secondary errors.
+- The root cause often lies deep in the chain, but you must read the context rather than just taking the last line.
+- Errors can occur before task execution in the wrapper, settings, plugin resolution, build script, or dependency resolution.
+- Use **--stacktrace**, **--info**, and **--console=plain** to get targeted information; enable **--debug** only when needed and protect logs.
+- Use **--continue** to run additional independent tasks after a failure, not to turn a failed build into a success.
+- In multi-project builds, record the full task path to identify the right project.
+- Read the exit code immediately after the Gradle command; pay attention to how Bash, PowerShell, Command Prompt, and CI propagate status.
+- Reproduce the error with the smallest task, change one cause at a time, and re-verify in a CI-equivalent environment.
 
-Mã thoát cho biết kết quả của tiến trình Gradle ở cấp hệ điều hành. Thông báo task và exception chain cho biết lỗi xảy ra ở đâu và vì sao. Khi đọc đúng thứ tự từ kết quả tổng thể đến diagnostic cụ thể, người phát triển có thể tìm ra nguyên nhân thực tế, sửa đúng tầng cấu hình hoặc mã nguồn và giữ cho CI phản ánh chính xác trạng thái build.
+The exit code indicates the result of the Gradle process at the OS level. Task messages and the exception chain tell you where and why the error occurred. By reading in the right order from overall outcome to specific diagnostics, developers can pinpoint the real cause, fix the right configuration or source code layer, and ensure CI accurately reflects the build status.

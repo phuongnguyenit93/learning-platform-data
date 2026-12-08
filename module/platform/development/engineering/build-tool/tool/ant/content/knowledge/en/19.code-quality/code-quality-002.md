@@ -1,72 +1,72 @@
-# Kiểm tra quy ước mã bằng Checkstyle
+# Checking Code Conventions with Checkstyle
 
-Checkstyle là công cụ phân tích tĩnh mã nguồn Java để phát hiện những chỗ không tuân theo quy ước định dạng và quy tắc chất lượng mà nhóm đã thống nhất. Công cụ đọc mã nguồn, kiểm tra cấu trúc và báo các vi phạm như dòng quá dài, import wildcard, thiếu dấu ngoặc nhọn, khoảng trắng không đúng hoặc Javadoc chưa đạt yêu cầu.
+Checkstyle is a static analysis tool for Java source code that detects places that do not conform to the formatting conventions and quality rules agreed upon by the team. The tool reads source code, inspects its structure, and reports violations such as overly long lines, wildcard imports, missing curly braces, improper whitespace, or insufficient Javadoc.
 
-Trong một dự án Apache Ant, Checkstyle có thể được tích hợp thành một target riêng. Khi đó, lập trình viên có thể chạy kiểm tra từ terminal, còn CI có thể thực hiện cùng một cấu hình trước khi cho phép build hoặc phát hành. Quy tắc được lưu trong tệp cấu hình và quản lý cùng mã nguồn, giúp kết quả nhất quán giữa các máy.
+In an Apache Ant project, Checkstyle can be integrated as a dedicated target. Developers can then run checks from the terminal, while CI can execute the exact same configuration before allowing a build or release. Rules are stored in configuration files and managed alongside source code, ensuring consistent results across machines.
 
-Checkstyle tập trung vào quy ước và một số quy tắc phân tích mã nguồn. Nó không thay thế compiler, unit test, kiểm tra bảo mật hay review thiết kế. Một chương trình có thể biên dịch thành công nhưng vẫn vi phạm Checkstyle; ngược lại, mã nguồn không có vi phạm Checkstyle vẫn có thể chứa lỗi logic.
+Checkstyle focuses on coding conventions and certain source code analysis rules. It does not replace the compiler, unit tests, security checks, or design reviews. A program can compile successfully and still violate Checkstyle; conversely, source code with zero Checkstyle violations can still contain logic bugs.
 
-## 1. Checkstyle kiểm tra điều gì?
+## 1. What Does Checkstyle Check?
 
-Checkstyle đọc các tệp Java và áp dụng tập hợp module kiểm tra được khai báo trong cấu hình. Mỗi module chịu trách nhiệm cho một quy tắc hoặc nhóm quy tắc.
+Checkstyle reads Java files and applies a set of check modules declared in the configuration. Each module is responsible for a rule or group of rules.
 
-Các nhóm quy tắc thường dùng:
+Commonly used rule groups:
 
-| Nhóm | Ví dụ | Mục đích |
+| Group | Example | Purpose |
 |---|---|---|
-| Định dạng | Indentation, LineLength, WhitespaceAround | Giữ mã nguồn dễ đọc và nhất quán |
-| Cấu trúc mã | NeedBraces, AvoidNestedBlocks | Khuyến khích cấu trúc rõ ràng |
-| Import | AvoidStarImport, CustomImportOrder | Quản lý import nhất quán |
-| Naming | TypeName, MethodName, ConstantName | Thống nhất cách đặt tên |
-| Javadoc | JavadocType, JavadocMethod | Chuẩn hóa tài liệu API |
-| Modifier | ModifierOrder, RedundantModifier | Giữ khai báo rõ ràng |
-| Kích thước và độ phức tạp | MethodLength, CyclomaticComplexity | Phát hiện phương thức hoặc cấu trúc quá phức tạp theo ngưỡng nhóm đặt ra |
+| Formatting | Indentation, LineLength, WhitespaceAround | Keep source code readable and consistent |
+| Code structure | NeedBraces, AvoidNestedBlocks | Encourage clear code structure |
+| Imports | AvoidStarImport, CustomImportOrder | Manage imports consistently |
+| Naming | TypeName, MethodName, ConstantName | Standardize naming conventions |
+| Javadoc | JavadocType, JavadocMethod | Standardize API documentation |
+| Modifiers | ModifierOrder, RedundantModifier | Keep declarations clear |
+| Size and complexity | MethodLength, CyclomaticComplexity | Detect overly complex methods or structures based on team thresholds |
 
-Checkstyle có nhiều module hơn các ví dụ trên. Không nên bật tất cả quy tắc ngay lập tức cho một codebase cũ. Hãy chọn một tập quy tắc phù hợp, áp dụng nhất quán và tăng dần mức kiểm tra khi nhóm đã xử lý được các vi phạm hiện có.
+Checkstyle has many more modules than the examples above. You should not enable all rules at once on a legacy codebase. Choose an appropriate set of rules, apply them consistently, and gradually tighten checks once the team resolves existing violations.
 
-## 2. Checkstyle hoạt động cùng Ant như thế nào?
+## 2. How Does Checkstyle Work with Ant?
 
-Checkstyle không phải task có sẵn trong Ant core. Muốn gọi task Checkstyle từ build file, cần đưa thư viện Checkstyle vào môi trường của Ant và đăng ký task bằng taskdef.
+Checkstyle is not a built-in task in Ant core. To invoke the Checkstyle task from a build file, you need to bring the Checkstyle library into Ant's environment and register the task with taskdef.
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~text
 build.xml
    |
    +-- taskdef
    |     |
-   |     +-- nạp Checkstyle Ant task từ thư viện Checkstyle
+   |     +-- load Checkstyle Ant task from the Checkstyle library
    |
    +-- target checkstyle
          |
-         +-- đọc config/checkstyle.xml
+         +-- read config/checkstyle.xml
          |
-         +-- chọn các tệp Java bằng fileset
+         +-- select Java files via fileset
          |
-         +-- chạy các module kiểm tra
+         +-- run check modules
          |
-         +-- ghi báo cáo
+         +-- write report
          |
-         +-- quyết định build tiếp tục hay thất bại
+         +-- decide whether build continues or fails
 ~~~
 
-Cần phân biệt ba thành phần:
+Three components must be distinguished:
 
-- **Checkstyle tool JAR:** chứa công cụ và task Ant; phải được Ant nạp.
-- **Tệp cấu hình:** định nghĩa những quy tắc cần áp dụng.
-- **Fileset:** xác định mã nguồn nào sẽ được kiểm tra.
+- **Checkstyle tool JAR:** contains the tool and Ant task; must be loaded by Ant.
+- **Configuration file:** defines which rules to apply.
+- **Fileset:** specifies which source code files will be checked.
 
-Việc khai báo Checkstyle trong classpath của Ant không tự động thêm thư viện đó vào classpath biên dịch hoặc runtime của ứng dụng. Đây là công cụ build, không phải dependency ứng dụng.
+Declaring Checkstyle on Ant's classpath does not automatically add that library to the application's compile or runtime classpath. It is a build tool, not an application dependency.
 
-## 3. Chuẩn bị Checkstyle cho dự án
+## 3. Preparing Checkstyle for the Project
 
-### 3.1. Chọn và cố định phiên bản
+### 3.1. Choosing and Pinning a Version
 
-Chọn một phiên bản Checkstyle tương thích với JDK chạy Ant và cú pháp Java mà dự án sử dụng. Phiên bản Checkstyle quá cũ có thể không phân tích được cú pháp Java mới; phiên bản mới có thể yêu cầu JDK mới hơn.
+Choose a Checkstyle version compatible with the JDK running Ant and the Java syntax used by the project. A Checkstyle version that is too old may fail to parse newer Java syntax; a newer version may require a newer JDK.
 
-Không nên tải một bản bất kỳ hoặc dùng tên động như latest. Hãy chốt phiên bản cụ thể, lưu artifact vào kho công cụ được quản lý và ghi nhận checksum theo quy trình dependency của dự án.
+Do not download an arbitrary build or use dynamic names such as latest. Pin a specific version, store the artifact in a managed tool repository, and record its checksum according to the project's dependency policy.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 my-ant-project/
@@ -84,11 +84,11 @@ my-ant-project/
     └── reports/
 ~~~
 
-Tên checkstyle-<version>-all.jar là dạng minh họa. Thay <version> bằng phiên bản thật đã được dự án chọn. Artifact dạng all thường đóng gói các dependency cần thiết của Checkstyle; nếu dùng JAR không chứa dependency, phải cung cấp đầy đủ các thư viện phụ thuộc trong classpath của task.
+The name checkstyle-<version>-all.jar is illustrative. Replace <version> with the actual version chosen by the project. All-in-one artifacts typically bundle Checkstyle's required dependencies; if using a JAR without bundled dependencies, all required dependency libraries must be provided on the task's classpath.
 
-### 3.2. Đăng ký task bằng taskdef
+### 3.2. Registering the Task with taskdef
 
-Checkstyle cung cấp resource checkstyletask.properties để Ant đăng ký task. Ví dụ:
+Checkstyle provides the checkstyletask.properties resource for Ant to register the task. Example:
 
 ~~~xml
 <property name="checkstyle.jar"
@@ -102,22 +102,22 @@ Checkstyle cung cấp resource checkstyletask.properties để Ant đăng ký ta
          classpathref="checkstyle.tool.classpath" />
 ~~~
 
-Khi build file được nạp, Ant sử dụng classpath trên để tìm resource và lớp triển khai task Checkstyle. Sau đó, target có thể gọi phần tử checkstyle.
+When the build file is loaded, Ant uses the above classpath to locate the resource and Checkstyle task implementation class. Targets can then invoke the checkstyle element.
 
-Nếu dùng artifact không phải bản all, hãy thêm tất cả dependency cần thiết vào path. Nếu taskdef báo không tìm thấy resource hoặc class, kiểm tra tên JAR, phiên bản, classpath và các dependency đi kèm.
+If using a non-all artifact, add all required dependencies to the path. If taskdef reports that the resource or class cannot be found, verify the JAR name, version, classpath, and accompanying dependencies.
 
-Có thể đăng ký task bằng tên lớp cụ thể nếu cấu hình dự án yêu cầu, nhưng dùng resource đi kèm Checkstyle giúp tránh phải tự ánh xạ tên task sang implementation class.
+You can register the task using a specific class name if required by project configuration, but using the resource bundled with Checkstyle avoids manually mapping the task name to an implementation class.
 
-## 4. Tạo tệp cấu hình checkstyle.xml
+## 4. Creating the checkstyle.xml Configuration File
 
-### 4.1. Cấu trúc Checker và TreeWalker
+### 4.1. Checker and TreeWalker Structure
 
-Cấu hình Checkstyle thường có module gốc tên là Checker. Các module kiểm tra được đặt trực tiếp dưới Checker hoặc bên trong TreeWalker, tùy loại quy tắc.
+A Checkstyle configuration usually has a root module named Checker. Check modules are placed directly under Checker or inside TreeWalker, depending on the rule type.
 
-- Checker xử lý các kiểm tra ở mức tệp hoặc luồng đầu vào, ví dụ độ dài dòng và bộ lọc suppression.
-- TreeWalker phân tích cây cú pháp Java và chạy các module cần cấu trúc cú pháp, ví dụ quy tắc import, naming hoặc dấu ngoặc.
+- Checker handles file-level or input-stream checks, such as line length and suppression filters.
+- TreeWalker parses the Java syntax tree and runs modules that require AST structure, such as import, naming, or brace rules.
 
-Ví dụ cấu hình cơ bản:
+Basic configuration example:
 
 ~~~xml
 <?xml version="1.0"?>
@@ -141,24 +141,24 @@ Ví dụ cấu hình cơ bản:
 </module>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- LineLength giới hạn dòng Java ở 120 ký tự.
-- AvoidStarImport yêu cầu import từng lớp thay vì dùng wildcard.
-- NeedBraces yêu cầu dùng dấu ngoặc nhọn cho các cấu trúc điều khiển theo quy tắc của module.
-- WhitespaceAround kiểm tra khoảng trắng quanh các toán tử và token được hỗ trợ.
+- LineLength limits Java lines to 120 characters.
+- AvoidStarImport requires importing individual classes instead of using wildcards.
+- NeedBraces requires curly braces for control flow structures according to the module's rules.
+- WhitespaceAround checks whitespace around supported operators and tokens.
 
-Đây là cấu hình khởi đầu, không phải bộ quy tắc bắt buộc cho mọi dự án. Nhóm có thể điều chỉnh giới hạn dòng, bổ sung naming/Javadoc hoặc bỏ những quy tắc không phù hợp với convention hiện tại.
+This is a starter configuration, not a mandatory ruleset for every project. The team can adjust line limits, add naming/Javadoc checks, or remove rules that do not fit current conventions.
 
-### 4.2. Đặt quy tắc ở đúng cấp
+### 4.2. Placing Rules at the Correct Level
 
-Không phải module nào cũng đặt trong TreeWalker. Ví dụ, LineLength là module trực tiếp của Checker trong cấu hình trên. Các module cần phân tích cây cú pháp Java được đặt bên trong TreeWalker.
+Not every module goes inside TreeWalker. For example, LineLength is a direct child module of Checker in the configuration above. Modules that need to analyze the Java syntax tree are placed inside TreeWalker.
 
-Nếu đặt module sai cấp, Checkstyle có thể báo cấu hình không hợp lệ hoặc không khởi tạo được module. Khi thêm một quy tắc, hãy tra tài liệu module để xác định parent module, thuộc tính bắt buộc, giá trị mặc định và phiên bản hỗ trợ.
+If a module is placed at the wrong level, Checkstyle may report an invalid configuration or fail to initialize the module. When adding a rule, consult the module documentation to determine its parent module, required properties, default values, and supported versions.
 
-### 4.3. Điều chỉnh thuộc tính của module
+### 4.3. Adjusting Module Properties
 
-Nhiều module có thể được cấu hình bằng phần tử property. Ví dụ, có thể điều chỉnh giới hạn độ dài dòng:
+Many modules can be configured using property elements. For example, you can adjust the line length limit:
 
 ~~~xml
 <module name="LineLength">
@@ -167,11 +167,11 @@ Nhiều module có thể được cấu hình bằng phần tử property. Ví d
 </module>
 ~~~
 
-Một số module hỗ trợ nhiều thuộc tính khác nhau. Không nên sao chép thuộc tính từ module này sang module khác nếu chưa kiểm tra tài liệu; tên và kiểu giá trị thuộc tính phụ thuộc từng module.
+Some modules support many different properties. Do not copy properties from one module to another without checking the documentation; property names and value types depend on each module.
 
-## 5. Chọn tệp Java bằng fileset
+## 5. Selecting Java Files with fileset
 
-Ant dùng fileset để xác định tập hợp tệp cần kiểm tra. Ví dụ chỉ kiểm tra mã nguồn chính:
+Ant uses fileset to define the set of files to check. Example checking only main source code:
 
 ~~~xml
 <checkstyle config="${basedir}/config/checkstyle.xml">
@@ -180,7 +180,7 @@ Ant dùng fileset để xác định tập hợp tệp cần kiểm tra. Ví d�
 </checkstyle>
 ~~~
 
-Mẫu **/*.java chọn các tệp Java trong thư mục gốc và các thư mục con. Nếu dự án có mã nguồn test, có thể tạo một fileset riêng:
+The **/*.java pattern selects Java files in the root directory and subdirectories. If the project has test source code, you can add a separate fileset:
 
 ~~~xml
 <checkstyle config="${basedir}/config/checkstyle.xml">
@@ -191,7 +191,7 @@ Mẫu **/*.java chọn các tệp Java trong thư mục gốc và các thư mụ
 </checkstyle>
 ~~~
 
-Có thể loại trừ mã nguồn được sinh tự động hoặc thư mục không thuộc phạm vi quy ước của nhóm:
+You can exclude generated code or directories outside the team's conventions:
 
 ~~~xml
 <fileset dir="${basedir}/src"
@@ -199,15 +199,15 @@ Có thể loại trừ mã nguồn được sinh tự động hoặc thư mục 
          excludes="**/generated/**,**/vendor/**" />
 ~~~
 
-Chỉ loại trừ thư mục khi có lý do rõ ràng. Nếu loại trừ quá rộng, mã nguồn quan trọng sẽ không được kiểm tra. Nên ghi chú phạm vi loại trừ trong build file hoặc tài liệu dự án.
+Only exclude directories when there is a clear reason. If exclusions are too broad, important source code will go unchecked. Document the exclusion scope in the build file or project documentation.
 
-Nếu dự án dùng nhiều source root, hãy thêm từng fileset tương ứng. Không nên trỏ fileset vào toàn bộ workspace hoặc thư mục build vì có thể quét nhầm mã nguồn sinh tự động, mã đã biên dịch hoặc thư viện được giải nén.
+If the project uses multiple source roots, add a corresponding fileset for each. Do not point fileset at the entire workspace or build directory, as it may accidentally scan generated code, compiled artifacts, or unpacked libraries.
 
-## 6. Tạo target Checkstyle trong build.xml
+## 6. Creating a Checkstyle Target in build.xml
 
-### 6.1. Target kiểm tra và lưu báo cáo
+### 6.1. Check and Report Saving Target
 
-Ví dụ target cơ bản:
+Basic target example:
 
 ~~~xml
 <property name="checkstyle.config"
@@ -232,20 +232,20 @@ Ví dụ target cơ bản:
 </target>
 ~~~
 
-Target này thực hiện các bước:
+This target performs the following steps:
 
-1. Tạo thư mục báo cáo.
-2. Đọc tệp cấu hình Checkstyle.
-3. Chọn mã nguồn Java trong src/main/java.
-4. Chạy các module kiểm tra.
-5. Ghi kết quả theo định dạng XML.
-6. Làm build thất bại nếu có vi phạm theo chính sách failOnViolation.
+1. Creates the report directory.
+2. Reads the Checkstyle configuration file.
+3. Selects Java source files in src/main/java.
+4. Runs the check modules.
+5. Writes results in XML format.
+6. Fails the build if violations occur according to the failOnViolation policy.
 
-Thuộc tính failOnViolation điều khiển việc task có làm build thất bại khi phát hiện vi phạm hay không. Với CI, nên bật để quy tắc chất lượng trở thành điều kiện của pipeline. Nếu đặt false, task có thể tạo báo cáo nhưng build vẫn tiếp tục; khi đó cần có bước khác đọc kết quả và quyết định trạng thái.
+The failOnViolation attribute controls whether the task fails the build when violations are detected. For CI, enable it so quality rules become a pipeline condition. If set to false, the task can generate reports while the build continues; in that case, another step is needed to read the results and determine status.
 
-### 6.2. Lưu báo cáo dễ đọc
+### 6.2. Saving Human-Readable Reports
 
-Có thể tạo báo cáo plain text bên cạnh XML:
+You can generate a plain text report alongside XML:
 
 ~~~xml
 <checkstyle config="${checkstyle.config}"
@@ -259,19 +259,19 @@ Có thể tạo báo cáo plain text bên cạnh XML:
 </checkstyle>
 ~~~
 
-Báo cáo plain text thuận tiện để đọc trong terminal hoặc tải về. XML phù hợp cho hệ thống CI, dashboard hoặc công cụ tổng hợp kết quả.
+Plain text reports are convenient for reading in a terminal or downloading. XML is suitable for CI systems, dashboards, or result aggregation tools.
 
-Nếu build thất bại do vi phạm, hãy giữ báo cáo làm artifact của job để lập trình viên biết file, dòng và module gây lỗi. Cấu hình pipeline cần lưu báo cáo ngay cả khi bước Checkstyle trả về trạng thái thất bại.
+If the build fails due to violations, keep the report as a job artifact so developers know the file, line, and module causing the error. Pipeline configuration should preserve reports even when the Checkstyle step returns a failed status.
 
-## 7. Điều khiển mức độ nghiêm ngặt
+## 7. Controlling Strictness
 
 ### 7.1. failOnViolation
 
-Khi failOnViolation="true", vi phạm được Checkstyle phát hiện sẽ làm task báo lỗi theo cấu hình. Đây là lựa chọn phù hợp khi nhóm muốn mọi thay đổi mới phải tuân theo quy ước.
+When failOnViolation="true", violations detected by Checkstyle cause the task to report an error as configured. This is the right choice when the team wants all new changes to comply with conventions.
 
-Khi failOnViolation="false", task có thể hoàn tất và tạo báo cáo mà không làm build thất bại chỉ vì vi phạm. Cách này hữu ích trong giai đoạn đầu áp dụng cho codebase cũ, nhưng không nên để trạng thái cảnh báo kéo dài mà không có kế hoạch xử lý.
+When failOnViolation="false", the task can complete and produce a report without failing the build solely due to violations. This is useful during initial adoption on a legacy codebase, but warning-only status should not persist indefinitely without a remediation plan.
 
-Có thể tách hai target:
+You can separate two targets:
 
 ~~~xml
 <target name="checkstyle-report">
@@ -294,13 +294,13 @@ Có thể tách hai target:
 </target>
 ~~~
 
-Target report dành cho việc thu thập và xem kết quả; target strict dành cho pipeline hoặc bước xác nhận bắt buộc. Cả hai nên dùng cùng config để không tạo ra hai bộ quy tắc khác nhau.
+The report target is for collecting and viewing results; the strict target is for the pipeline or mandatory verification step. Both should use the same config so you do not end up with two different rulesets.
 
-### 7.2. Severity của từng module
+### 7.2. Per-Module Severity
 
-Module Checkstyle có thể cấu hình mức severity, thường gồm error, warning, info hoặc ignore. Mức severity giúp phân loại mức độ quan trọng của vi phạm trong báo cáo.
+Checkstyle modules can configure a severity level, typically error, warning, info, or ignore. Severity levels help classify the importance of violations in reports.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <module name="TreeWalker">
@@ -313,15 +313,15 @@ Ví dụ:
 </module>
 ~~~
 
-Severity phân loại thông điệp. Cách task Ant quyết định thất bại còn phụ thuộc cấu hình failOnViolation và hành vi của phiên bản Checkstyle/task đang dùng. Hãy kiểm tra tài liệu phiên bản dự án và xác nhận bằng một ví dụ vi phạm có chủ đích trước khi dựa vào severity để phân nhánh CI.
+Severity classifies messages. How the Ant task decides to fail also depends on the failOnViolation configuration and the behavior of the Checkstyle/task version in use. Check the documentation for your project's version and verify with an intentional violation before relying on severity for CI branching.
 
-Không nên coi mọi warning là vô hại. Nhóm cần thống nhất quy tắc nào là bắt buộc và quy tắc nào chỉ mang tính khuyến nghị.
+Do not treat all warnings as harmless. The team should agree on which rules are mandatory and which are merely advisory.
 
-## 8. Dùng suppression có kiểm soát
+## 8. Using Controlled Suppressions
 
-Trong codebase hiện hữu, có thể có một số tệp chưa thể tuân theo quy tắc mới ngay lập tức. Checkstyle hỗ trợ suppression để bỏ qua một số vi phạm có phạm vi xác định.
+In an existing codebase, some files may not immediately comply with new rules. Checkstyle supports suppressions to ignore specific violations within a defined scope.
 
-Có thể khai báo SuppressionFilter trong cấu hình:
+You can declare SuppressionFilter in the configuration:
 
 ~~~xml
 <module name="Checker">
@@ -337,9 +337,9 @@ Có thể khai báo SuppressionFilter trong cấu hình:
 </module>
 ~~~
 
-Đường dẫn config_loc là biến cấu hình thường được truyền vào Checkstyle để trỏ tới thư mục chứa config. Nếu dùng biến này, hãy bảo đảm task Ant cung cấp property tương ứng hoặc thay bằng đường dẫn rõ ràng phù hợp với cấu trúc dự án.
+The path config_loc is a configuration variable often passed to Checkstyle to point to the directory containing the config. If using this variable, make sure the Ant task provides the corresponding property or replace it with an explicit path suited to your project structure.
 
-Một tệp suppression có thể có dạng:
+A suppression file can look like this:
 
 ~~~xml
 <?xml version="1.0"?>
@@ -355,40 +355,40 @@ Một tệp suppression có thể có dạng:
 </suppressions>
 ~~~
 
-Ví dụ này minh họa việc giới hạn suppression theo tên tệp, dòng và loại check. Hãy điều chỉnh biểu thức chính quy theo đúng đường dẫn và thông điệp thực tế của báo cáo.
+This example illustrates restricting suppression by file name, lines, and check type. Adjust regular expressions to match the actual paths and messages in reports.
 
-Suppression nên hẹp và có lý do:
+Suppressions should be narrow and justified:
 
-- Chỉ loại trừ tệp hoặc dòng thật sự cần thiết.
-- Ghi chú lý do và thời hạn xử lý nếu đó là ngoại lệ tạm thời.
-- Không loại trừ toàn bộ module hoặc toàn bộ thư mục chỉ để build xanh.
-- Rà soát suppression khi mã nguồn được chỉnh sửa hoặc quy tắc được cập nhật.
+- Only exclude files or lines that genuinely need it.
+- Document the reason and resolution deadline if it is a temporary exception.
+- Do not exclude entire modules or entire directories just to get a green build.
+- Review suppressions when the source code is edited or rules are updated.
 
-Nếu một quy tắc không phù hợp với dự án, hãy quyết định rõ có nên thay đổi cấu hình chung hay không. Không dùng suppression để che lỗi thiết kế cấu hình.
+If a rule does not fit the project, decide explicitly whether to change the shared configuration. Do not use suppressions to mask configuration design flaws.
 
-## 9. Tích hợp Checkstyle vào luồng build
+## 9. Integrating Checkstyle into the Build Flow
 
-### 9.1. Chạy độc lập
+### 9.1. Standalone Execution
 
-Lập trình viên có thể chạy:
+Developers can run:
 
 ~~~text
 ant checkstyle
 ~~~
 
-Lệnh này chỉ chạy target Checkstyle cùng các dependency của target đó. Đây là cách nhanh để kiểm tra mã nguồn trước khi commit.
+This command runs only the Checkstyle target and its dependencies. It is a fast way to check source code before committing.
 
-Có thể chạy target nghiêm ngặt:
+You can run the strict target:
 
 ~~~text
 ant checkstyle-strict
 ~~~
 
-Tên target phụ thuộc build file dự án. Hãy thống nhất tên giữa tài liệu và cấu hình CI.
+Target names depend on the project build file. Keep names consistent between documentation and CI configuration.
 
-### 9.2. Gắn với target verify hoặc ci
+### 9.2. Attaching to verify or ci Targets
 
-Có thể tạo target tổng hợp:
+You can create aggregate targets:
 
 ~~~xml
 <target name="verify"
@@ -398,21 +398,21 @@ Có thể tạo target tổng hợp:
         depends="clean,verify,package" />
 ~~~
 
-Khi gọi ant ci, Ant thực hiện các target phụ thuộc theo đồ thị dependency. Nếu Checkstyle hoặc test làm build thất bại, target tổng hợp không thể hoàn tất thành công.
+When invoking ant ci, Ant executes dependent targets according to the dependency graph. If Checkstyle or tests fail the build, the aggregate target cannot complete successfully.
 
-Không nên để target package hoặc deploy bỏ qua Checkstyle nếu quy trình phát hành yêu cầu kiểm tra này. Hãy xác định rõ target nào là luồng chính của CI và bảo đảm các job release gọi đúng target đó.
+Do not let package or deploy targets bypass Checkstyle if the release process requires this check. Clearly define which target is the main CI flow and ensure release jobs invoke that target.
 
-### 9.3. Kiểm tra mã nguồn mới hay toàn bộ codebase
+### 9.3. Checking New Code vs. the Entire Codebase
 
-Một số nhóm chỉ muốn kiểm tra phần mã thay đổi trong pull request, trong khi vẫn chạy full Checkstyle định kỳ. Checkstyle Ant task nhận fileset; có thể cấp danh sách tệp thay đổi bằng một bước tạo danh sách hoặc fileset động phù hợp.
+Some teams only want to check changed code in pull requests while running full Checkstyle periodically. The Checkstyle Ant task accepts a fileset; you can supply a list of changed files via a list-generation step or an appropriate dynamic fileset.
 
-Tuy nhiên, không nên làm cho target local và CI dùng bộ quy tắc khác nhau mà không có lý do. Nếu CI chỉ kiểm tra mã thay đổi, vẫn nên có một job định kỳ kiểm tra toàn bộ codebase để phát hiện vi phạm tồn đọng hoặc config drift.
+However, do not let local and CI targets use different rulesets without good reason. If CI only checks changed code, you should still run a periodic job across the entire codebase to catch existing violations or config drift.
 
-## 10. Tổ chức cấu hình theo dự án
+## 10. Organizing Configuration by Project
 
-### 10.1. Giữ cấu hình trong repository
+### 10.1. Keeping Configuration in the Repository
 
-Nên lưu các tệp sau cùng mã nguồn:
+Store the following files alongside source code:
 
 ~~~text
 config/
@@ -429,13 +429,13 @@ build/
     └── checkstyle.txt
 ~~~
 
-Nhờ đó, mọi lập trình viên và runner CI sử dụng cùng phiên bản công cụ và cùng quy tắc. Nếu nhóm thay đổi quy ước, thay đổi config sẽ được review như một phần của mã nguồn.
+This ensures all developers and CI runners use the same tool version and the same rules. When the team changes conventions, config changes are reviewed as part of the codebase.
 
-Thư mục build/reports là đầu ra sinh tự động, thường có thể bỏ qua trong Git và lưu dưới dạng artifact CI. Công cụ Checkstyle và config là đầu vào build, cần được quản lý phiên bản theo chính sách dự án.
+The build/reports directory is generated output, typically ignored in Git and saved as a CI artifact. The Checkstyle tool and config are build inputs and must be version-managed according to project policy.
 
-### 10.2. Truyền property cho cấu hình
+### 10.2. Passing Properties to the Configuration
 
-Nếu config cần dùng đường dẫn tương đối, có thể truyền property cho Checkstyle task:
+If the config needs relative paths, you can pass a properties file to the Checkstyle task:
 
 ~~~xml
 <checkstyle config="${checkstyle.config}"
@@ -446,24 +446,24 @@ Nếu config cần dùng đường dẫn tương đối, có thể truyền prop
 </checkstyle>
 ~~~
 
-Tệp properties có thể chứa các giá trị được tham chiếu từ cấu hình Checkstyle, tùy cơ chế property expansion của phiên bản task. Hãy xác nhận tên property và thứ tự nạp trong tài liệu Checkstyle tương ứng. Không nhầm Ant project property với property file mà Checkstyle sử dụng để mở rộng giá trị trong config.
+The properties file can contain values referenced from the Checkstyle configuration, depending on the task version's property expansion mechanism. Confirm property names and loading order in the corresponding Checkstyle documentation. Do not confuse Ant project properties with the properties file Checkstyle uses to expand values inside its config.
 
-## 11. Checkstyle và các công cụ chất lượng khác
+## 11. Checkstyle and Other Quality Tools
 
-Checkstyle chỉ là một phần của quy trình chất lượng mã. Các công cụ khác có mục tiêu khác nhau:
+Checkstyle is only one part of a code quality workflow. Other tools serve different purposes:
 
-| Công cụ hoặc bước | Mục tiêu chính |
+| Tool or Step | Primary Goal |
 |---|---|
-| Checkstyle | Quy ước mã, định dạng, cấu trúc và một số quy tắc tĩnh |
-| javac | Kiểm tra mã nguồn có biên dịch được hay không |
-| Unit test | Xác minh hành vi của các thành phần theo test case |
-| Integration test | Kiểm tra sự phối hợp giữa nhiều thành phần |
-| Static analysis chuyên sâu | Phát hiện một số lỗi logic, bug pattern hoặc vấn đề bảo mật |
-| Code review | Đánh giá thiết kế, khả năng bảo trì, yêu cầu nghiệp vụ và rủi ro |
+| Checkstyle | Code conventions, formatting, structure, and certain static rules |
+| javac | Verify whether source code compiles |
+| Unit tests | Verify component behavior against test cases |
+| Integration tests | Verify coordination across multiple components |
+| Deep static analysis | Detect certain logic errors, bug patterns, or security issues |
+| Code review | Evaluate design, maintainability, business requirements, and risks |
 
-Không nên dùng Checkstyle như bằng chứng duy nhất rằng mã nguồn không có bug. Một class có thể tuân thủ hoàn toàn quy tắc định dạng nhưng vẫn tính sai kết quả hoặc xử lý exception không đúng.
+Do not use Checkstyle as sole proof that code is bug-free. A class can completely obey formatting rules while still computing wrong results or mishandling exceptions.
 
-Một pipeline thường chạy theo thứ tự:
+A typical pipeline runs in this order:
 
 ~~~text
 checkout source
@@ -487,69 +487,68 @@ package
 publish artifact
 ~~~
 
-Chạy Checkstyle sớm giúp phát hiện lỗi quy ước trước khi tốn thời gian cho các bước build nặng hơn. Thứ tự chính xác có thể thay đổi theo dependency của dự án, nhưng các bước kiểm tra bắt buộc cần được nối vào target CI.
+Running Checkstyle early catches convention errors before spending time on heavier build steps. The exact order may vary depending on project dependencies, but mandatory checks must be wired into the CI target.
 
-## 12. Xử lý codebase cũ khi bắt đầu áp dụng
+## 12. Handling Legacy Codebases During Initial Adoption
 
-Nếu dự án có nhiều năm mã nguồn, bật hàng chục quy tắc với failOnViolation="true" có thể làm toàn bộ build thất bại ngay lập tức. Có thể triển khai theo giai đoạn:
+If a project has years of source code, enabling dozens of rules with failOnViolation="true" can fail the entire build immediately. You can roll it out in phases:
 
-1. Chọn một nhóm quy tắc nhỏ, rõ ràng và có lợi ích cao.
-2. Chạy Checkstyle trên toàn bộ mã nguồn để tạo báo cáo hiện trạng.
-3. Sửa các vi phạm phổ biến hoặc ảnh hưởng lớn.
-4. Dùng suppression hẹp cho phần mã cũ chưa thể xử lý.
-5. Bật failOnViolation trong CI cho các quy tắc đã thống nhất.
-6. Bổ sung quy tắc mới theo từng đợt và review tác động.
-7. Loại bỏ suppression khi phần mã liên quan đã được sửa.
+1. Pick a small, clear, high-value group of rules.
+2. Run Checkstyle across the entire codebase to establish a status report.
+3. Fix common or high-impact violations.
+4. Use narrow suppressions for legacy code that cannot be fixed yet.
+5. Enable failOnViolation in CI for the agreed-upon rules.
+6. Add new rules in batches and review their impact.
+7. Remove suppressions once the affected code has been fixed.
 
-Nếu muốn tránh đưa thêm vi phạm mới trong khi chưa sửa hết codebase, nhóm có thể so sánh báo cáo với baseline hoặc chỉ kiểm tra các tệp thay đổi. Cơ chế baseline cần được quản lý cẩn thận để không biến thành danh sách bỏ qua vô thời hạn.
+To prevent introducing new violations while the full codebase is still being cleaned up, teams can compare reports against a baseline or check only changed files. Baseline mechanisms must be carefully managed so they do not turn into a permanent ignore list.
 
-Không nên tự động xóa hoặc sửa toàn bộ mã nguồn chỉ để làm Checkstyle hết lỗi. Một số thay đổi định dạng có thể ảnh hưởng diff, merge conflict hoặc làm khó review. Hãy dùng formatter và thay đổi theo từng phạm vi có thể kiểm soát.
+Do not automatically delete or rewrite the entire codebase just to silence Checkstyle. Broad formatting changes can distort diffs, cause merge conflicts, or hinder code reviews. Use formatters and apply changes in controllable scopes.
 
-## 13. Các lỗi thường gặp và cách xử lý
+## 13. Common Errors and Troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Ant báo không nhận ra task checkstyle | Chưa đăng ký taskdef hoặc thiếu Checkstyle JAR | Kiểm tra taskdef resource, classpath và dependency |
-| Không tìm thấy checkstyletask.properties | Artifact không chứa resource hoặc classpath trỏ sai | Dùng distribution phù hợp và kiểm tra nội dung JAR |
-| Checkstyle không phân tích được cú pháp Java mới | Phiên bản Checkstyle quá cũ so với source language | Nâng phiên bản công cụ đã được dự án phê duyệt |
-| Config báo module không hợp lệ | Module đặt sai cấp hoặc tên/property không đúng | Kiểm tra tài liệu module và vị trí dưới Checker/TreeWalker |
-| Không tìm thấy tệp cấu hình | Đường dẫn config tương đối được tính từ thư mục làm việc khác dự kiến | Dùng basedir và location để tạo đường dẫn rõ ràng |
-| Không có tệp nào được kiểm tra | Fileset sai thư mục gốc hoặc include/exclude không khớp | Kiểm tra source root và mẫu **/*.java |
-| Báo cáo không được tạo | Thư mục đích chưa tồn tại hoặc quyền ghi không đủ | Tạo thư mục trước và kiểm tra quyền |
-| Build vẫn thành công dù có vi phạm | failOnViolation=false hoặc target không nằm trong luồng CI | Bật failOnViolation và nối target vào verify/ci |
-| Quá nhiều vi phạm trong codebase cũ | Quy tắc được bật quá rộng cùng lúc | Áp dụng theo giai đoạn và dùng suppression có kiểm soát |
-| CI và local cho kết quả khác nhau | Phiên bản Checkstyle hoặc config khác nhau | Cố định artifact/config và in phiên bản công cụ trong log |
-| Tệp sinh tự động bị báo lỗi | Fileset bao gồm thư mục generated hoặc build | Loại trừ đúng thư mục không thuộc phạm vi kiểm tra |
+| Ant reports checkstyle task unrecognized | taskdef not registered or Checkstyle JAR missing | Check taskdef resource, classpath, and dependencies |
+| checkstyletask.properties not found | Artifact lacks the resource or classpath points elsewhere | Use the proper distribution and inspect JAR contents |
+| Checkstyle cannot parse newer Java syntax | Checkstyle version is too old for the source language | Upgrade to a project-approved tool version |
+| Config reports invalid module | Module placed at wrong level or wrong name/property | Check module documentation and placement under Checker/TreeWalker |
+| Configuration file not found | Relative config path resolved from an unexpected working directory | Use basedir and location to build explicit paths |
+| No files checked | Fileset has wrong root directory or mismatched include/exclude | Check source root and **/*.java pattern |
+| Report not generated | Destination directory does not exist or insufficient write permissions | Create directory beforehand and check permissions |
+| Build succeeds despite violations | failOnViolation=false or target not wired into CI flow | Enable failOnViolation and attach target to verify/ci |
+| Too many violations in legacy codebase | Rules enabled too broadly at once | Roll out in phases and use controlled suppressions |
+| CI and local produce different results | Different Checkstyle versions or configs | Pin artifact/config and print tool version in logs |
+| Generated files trigger errors | Fileset includes generated or build directories | Exclude directories outside check scope properly |
 
-Khi điều tra, hãy xác định lỗi thuộc bước nạp task, đọc config, chọn tệp, chạy module hay ghi báo cáo. Mỗi loại có nguyên nhân khác nhau; thay đổi rule config sẽ không giải quyết được lỗi classpath hoặc quyền ghi tệp.
+When investigating, determine whether the failure occurs during task loading, config reading, file selection, module execution, or report writing. Each category has different root causes; editing rule configs will not fix classpath or file permission errors.
 
-## 14. Checklist tích hợp Checkstyle với Ant
+## 14. Checklist for Integrating Checkstyle with Ant
 
-- [ ] Đã chọn phiên bản Checkstyle tương thích với JDK và cú pháp Java của dự án.
-- [ ] Đã lưu artifact Checkstyle ở vị trí được quản lý và cố định phiên bản.
-- [ ] Đã đăng ký task bằng taskdef với đầy đủ classpath.
-- [ ] Đã tạo config/checkstyle.xml và đặt module đúng cấp.
-- [ ] Đã xác định source root cần kiểm tra bằng fileset.
-- [ ] Đã loại trừ có chủ đích các mã nguồn sinh tự động hoặc không thuộc phạm vi.
-- [ ] Đã tạo thư mục báo cáo trước khi chạy task.
-- [ ] Đã cấu hình formatter phù hợp để lưu báo cáo.
-- [ ] Đã quyết định failOnViolation theo chính sách của dự án.
-- [ ] Đã nối target Checkstyle vào verify hoặc CI nếu đây là bước bắt buộc.
-- [ ] Đã quản lý suppression hẹp, có lý do và có thể rà soát.
-- [ ] Đã bảo đảm local và CI dùng cùng công cụ và cấu hình.
+- [ ] Selected a Checkstyle version compatible with the project's JDK and Java syntax.
+- [ ] Stored the Checkstyle artifact in a managed location and pinned its version.
+- [ ] Registered the task via taskdef with a complete classpath.
+- [ ] Created config/checkstyle.xml with modules placed at the proper levels.
+- [ ] Defined source roots to check using fileset.
+- [ ] Intentionally excluded generated or out-of-scope source code.
+- [ ] Created the report directory before running the task.
+- [ ] Configured appropriate formatters to save reports.
+- [ ] Decided failOnViolation according to project policy.
+- [ ] Attached the Checkstyle target to verify or CI if it is a mandatory step.
+- [ ] Managed suppressions narrowly, with justification and reviewability.
+- [ ] Ensured local and CI environments use the same tool and configuration.
 
-## 15. Nguyên tắc duy trì
+## 15. Maintenance Principles
 
-- Coi Checkstyle là một bước kiểm tra mã nguồn độc lập trong build Ant.
-- Cố định phiên bản Checkstyle và quản lý JAR cùng công cụ build.
-- Giữ config trong repository để nhóm và CI dùng cùng quy tắc.
-- Chọn rule phù hợp với convention của dự án, không bật mọi rule một cách máy móc.
-- Dùng fileset để giới hạn đúng source root.
-- Tạo báo cáo XML hoặc plain text để hỗ trợ xử lý vi phạm.
-- Bật failOnViolation cho những quy tắc đã trở thành điều kiện bắt buộc.
-- Dùng suppression có phạm vi hẹp và có lý do.
-- Không nhầm Checkstyle với compiler, test hoặc công cụ phân tích bảo mật.
-- Kiểm tra phiên bản công cụ, cấu hình và target CI để tránh sai khác giữa các môi trường.
+- Treat Checkstyle as an independent source check step in the Ant build.
+- Pin the Checkstyle version and manage the JAR alongside build tools.
+- Keep config in the repository so the team and CI use the same rules.
+- Choose rules that match project conventions rather than enabling every rule mechanically.
+- Use fileset to scope to the exact source roots.
+- Generate XML or plain text reports to assist with fixing violations.
+- Enable failOnViolation for rules that have become mandatory conditions.
+- Use suppressions with narrow scope and documented justification.
+- Do not confuse Checkstyle with the compiler, tests, or security analysis tools.
+- Verify tool versions, configs, and CI targets to prevent environment drift.
 
-Khi Checkstyle được tích hợp thành target Ant rõ ràng, quy ước mã trở thành một phần có thể thực thi và kiểm tra lặp lại của quy trình build. Nhóm có thể thống nhất cách viết Java, phát hiện sớm vi phạm và giữ kết quả kiểm tra nhất quán trên máy phát triển lẫn CI.
-
+When Checkstyle is integrated as an explicit Ant target, coding conventions become an executable and repeatable part of the build process. The team can standardize Java style, catch violations early, and keep check results consistent across developer machines and CI.

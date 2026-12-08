@@ -1,37 +1,37 @@
-# WATCH, UNWATCH và kiểm soát đồng thời lạc quan trong Redis
+# WATCH, UNWATCH, and Optimistic Concurrency Control in Redis
 
-> **Chương:** Giao dịch và đồng thời  
-> **Phạm vi:** Redis `WATCH`, `UNWATCH` và cơ chế optimistic concurrency control (OCC) cùng `MULTI`/`EXEC`/`DISCARD`; xử lý race condition, xung đột, retry, timeout, Redis Cluster và Java Jedis.  
-> **Bối cảnh:** Module `DATABASE_ENGINE_KEY_VALUE_REDIS` nghiên cứu Redis như hệ thống khóa–giá trị, từ String, Hash, Set, Sorted Set và Streams đến TTL, persistence, replication, clustering và tích hợp Java. Bài này tập trung vào **điều kiện để một nhóm lệnh được thực thi an toàn khi nhiều client cùng sửa dữ liệu**.
+> **Chapter:** Transactions and Concurrency  
+> **Scope:** Redis `WATCH`, `UNWATCH`, and optimistic concurrency control (OCC) alongside `MULTI`/`EXEC`/`DISCARD`; handling race conditions, conflicts, retries, timeouts, Redis Cluster, and Java Jedis.  
+> **Context:** Module `DATABASE_ENGINE_KEY_VALUE_REDIS` examines Redis as a key-value system, from Strings, Hashes, Sets, Sorted Sets, and Streams to TTL, persistence, replication, clustering, and Java integration. This lesson focuses on **conditions for executing a group of commands safely when multiple clients modify data concurrently**.
 
-Hai request đến cùng lúc cùng đọc số lượng hàng còn trong kho là 5. Cả hai quyết định “còn hàng” và ghi số lượng mới thành 2 sau khi đặt 3 sản phẩm. Nếu không có kiểm soát đồng thời, một lần cập nhật có thể **ghi đè** lần kia; hệ thống trả rằng cả hai đơn hàng thành công nhưng kho chỉ giảm 3 thay vì 6. Đây là ví dụ của **lost update**.
+Two requests arrive simultaneously and both read remaining inventory as 5. Both conclude "in stock" and write the new quantity as 2 after ordering 3 items. Without concurrency control, one update can **overwrite** the other; the system reports both orders succeeded, yet inventory only dropped by 3 instead of 6. This is an example of a **lost update**.
 
-Redis thực hiện từng lệnh đơn lẻ một cách nguyên tử, nhưng **một chuỗi nhiều lệnh từ client** như `GET` → kiểm tra điều kiện → `SET` không tự trở thành một thao tác nguyên tử. `WATCH` cung cấp một hình thức **khóa lạc quan**: client theo dõi một hoặc nhiều key, đọc dữ liệu và chuẩn bị thay đổi; khi gọi `EXEC`, Redis chỉ thực thi transaction nếu **không key được theo dõi nào bị thay đổi** trong khoảng chờ. Nếu có xung đột, Redis **hủy toàn bộ transaction trước khi thực thi các lệnh đã xếp hàng**; ứng dụng phải đọc lại và quyết định thử lại hay báo xung đột.
+Redis executes each single command atomically, yet **a multi-command sequence from a client** such as `GET` → check condition → `SET` does not automatically become an atomic operation. `WATCH` provides a form of **optimistic locking**: the client watches one or more keys, reads data, and prepares changes; when calling `EXEC`, Redis executes the transaction only if **none of the watched keys changed** during the wait. If there is a conflict, Redis **aborts the entire transaction before executing any queued commands**; the application must re-read and decide whether to retry or report conflict.
 
-`UNWATCH` giúp **hủy việc theo dõi key** khi không cần transaction nữa. Nó không xóa key, không mở khóa của người khác, cũng không phải lệnh hoàn tác các ghi đã thực thi.
+`UNWATCH` **stops watching keys** when a transaction is no longer needed. It does not delete keys, does not release someone else's lock, and is not a command to undo executed writes.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt atomic command, Redis transaction và optimistic check-and-set (CAS).
-- Viết đúng thứ tự `WATCH → đọc → kiểm tra → MULTI → ghi vào hàng đợi → EXEC`.
-- Hiểu `EXEC` trả kết quả bình thường hay null khi bị xung đột.
-- Sử dụng `UNWATCH` khi bỏ nhánh xử lý, tránh sót trạng thái WATCH trên connection tái sử dụng.
-- Phân tích xung đột do client khác, chính client hiện tại, key expire/evict và Redis Cluster.
-- Thiết kế retry có giới hạn, backoff/jitter và idempotency khi client timeout.
-- Chọn khi nào dùng `WATCH`, lệnh nguyên tử sẵn có, Lua/Redis Function hoặc transaction tại database nguồn.
-- Viết Java Jedis an toàn về connection, transaction, xử lý lỗi và giám sát.
-- Thực hành hai kết nối cạnh tranh và tự kiểm chứng tính đúng đắn.
+- Distinguish an atomic command, a Redis transaction, and optimistic check-and-set (CAS).
+- Write the exact sequence `WATCH → read → check → MULTI → queue writes → EXEC`.
+- Understand when `EXEC` returns normal results versus null on conflict.
+- Use `UNWATCH` when exiting an execution branch, avoiding stale WATCH state on reused connections.
+- Analyze conflicts caused by other clients, the current client itself, key expiration/eviction, and Redis Cluster.
+- Design bounded retries, backoff/jitter, and idempotency for client timeouts.
+- Decide when to use `WATCH`, built-in atomic commands, Lua/Redis Functions, or source-database transactions.
+- Write connection-safe Java Jedis code for transactions, error handling, and monitoring.
+- Practice with two competing connections and verify correctness yourself.
 
-## 1. Bài toán: Redis lệnh đơn nguyên tử nhưng tổ hợp nhiều lệnh có thể race
+## 1. The Problem: Single Redis Commands Are Atomic, Multi-Command Sequences Can Race
 
-Giả sử String `stock:sku17` lưu số lượng còn lại:
+Suppose String `stock:sku17` stores remaining quantity:
 
 ```redis
 SET lab:tx:005:stock 5
 GET lab:tx:005:stock
 ```
 
-Một ứng dụng Java muốn giữ 3 đơn vị:
+A Java application wants to reserve 3 units:
 
 ```text
 current = GET stock
@@ -42,33 +42,33 @@ else:
     return OUT_OF_STOCK
 ```
 
-Đây là thao tác **read–check–write**. Dù `GET` và `SET` riêng lẻ đều được Redis xử lý nguyên tử, chúng không bảo đảm tính nguyên tử **khi ghép vào cùng một quyết định nghiệp vụ**.
+This is a **read–check–write** operation. Even though `GET` and `SET` individually are processed atomically by Redis, they do not guarantee atomicity **when combined into a single business decision**.
 
-### 1.1. Lịch thực thi sai khi có hai client
+### 1.1. Incorrect Execution Schedule with Two Clients
 
 ```text
-Stock ban đầu = 5
+Initial stock = 5
 
 Client A                          Client B
 --------                          --------
 GET stock -> 5
                                   GET stock -> 5
-kiểm tra 5 >= 3 -> đúng
-                                  kiểm tra 5 >= 3 -> đúng
+check 5 >= 3 -> true
+                                  check 5 >= 3 -> true
 SET stock 2
                                   SET stock 2
 return SUCCESS                    return SUCCESS
 
-Stock cuối = 2, nhưng cả hai đã báo đặt 3 sản phẩm thành công!
+Final stock = 2, yet both reported reserving 3 items successfully!
 ```
 
-Một trường hợp khác là hai client cùng tăng counter bằng `GET` rồi `SET`. Nếu cả hai đọc 10 rồi ghi 11, ta mất một lần tăng.
+Another case is two clients incrementing a counter using `GET` then `SET`. If both read 10 and write 11, one increment is lost.
 
-### 1.2. Vì sao không chỉ dùng MULTI/EXEC?
+### 1.2. Why Not Just Use MULTI/EXEC?
 
-`MULTI`/`EXEC` thực thi các **lệnh đã được đưa vào transaction** theo thứ tự, không cho lệnh từ client khác chen vào trong giai đoạn `EXEC`. Nhưng nếu quyết định đã được tính từ dữ liệu đọc **trước MULTI**, Redis cần biết các giá trị đọc đó còn hợp lệ hay không.
+`MULTI`/`EXEC` runs **commands already placed in the transaction** in order, without allowing other clients' commands to interleave during `EXEC`. However, if the decision was computed from data read **before MULTI**, Redis needs to know whether those read values are still valid.
 
-Ví dụ chưa an toàn:
+Unsafe example:
 
 ```redis
 GET lab:tx:005:stock
@@ -77,19 +77,19 @@ SET lab:tx:005:stock 2
 EXEC
 ```
 
-Một client khác vẫn có thể sửa stock giữa `GET` và `MULTI`, và lệnh `SET 2` trong transaction sẽ ghi đè giá trị mới. `WATCH` chính là cơ chế thêm **điều kiện về phiên bản/trạng thái key** cho `EXEC`.
+Another client can still modify stock between `GET` and `MULTI`, and `SET 2` inside the transaction will overwrite the new value. `WATCH` is the mechanism that adds a **key version/state precondition** to `EXEC`.
 
-## 2. Optimistic concurrency control (OCC) là gì?
+## 2. What Is Optimistic Concurrency Control (OCC)?
 
-**Kiểm soát đồng thời lạc quan** giả định xung đột không xảy ra thường xuyên. Thay vì giữ khóa độc quyền trong suốt thời gian client xử lý, hệ thống:
+**Optimistic concurrency control** assumes conflicts happen infrequently. Instead of holding an exclusive lock throughout client processing, the system:
 
-1. Đánh dấu những key cần theo dõi.
-2. Đọc trạng thái hiện tại.
-3. Tính toán thay đổi mong muốn.
-4. Yêu cầu ghi có điều kiện.
-5. Nếu một trong các key đã đổi, từ chối commit và cho client thử lại từ dữ liệu mới.
+1. Marks the keys to monitor.
+2. Reads current state.
+3. Computes desired changes.
+4. Requests a conditional write.
+5. If any watched key changed, rejects the commit and lets the client retry using fresh data.
 
-Redis cung cấp trình tự điển hình:
+Redis provides the typical sequence:
 
 ```redis
 WATCH key
@@ -99,94 +99,94 @@ SET key newValue
 EXEC
 ```
 
-`EXEC` là **điểm xác minh xung đột và thực thi transaction**, không phải `MULTI`. Các lệnh nằm giữa `MULTI` và `EXEC` được **xếp hàng** trên kết nối và trả `QUEUED`, chứ chưa sửa dữ liệu ngay tại thời điểm gửi.
+`EXEC` is the **point of conflict verification and transaction execution**, not `MULTI`. Commands between `MULTI` and `EXEC` are **queued** on the connection and return `QUEUED`, without modifying data when sent.
 
-### 2.1. WATCH theo dõi key, không phải một giá trị trả về
+### 2.1. WATCH Monitors a Key, Not a Returned Value
 
-`WATCH key` đặt trạng thái theo dõi thay đổi trên **connection hiện tại**. Redis không yêu cầu client truyền giá trị kỳ vọng vào `WATCH`; việc đọc giá trị và quyết định tính gì vẫn do ứng dụng làm.
+`WATCH key` sets change-tracking state on the **current connection**. Redis does not ask the client to pass an expected value into `WATCH`; reading values and deciding what to compute remain the application's job.
 
-`WATCH` có thể theo dõi:
+`WATCH` can monitor:
 
-- String dùng làm stock hoặc counter.
-- Hash dùng làm trạng thái đơn hàng.
-- Set chứa thành viên, Sorted Set chứa score.
-- Một key chưa tồn tại (việc tạo key có thể tạo xung đột).
-- Nhiều key cùng lúc nếu transaction cần một điều kiện dựa trên nhiều nguồn.
+- A String used as stock or a counter.
+- A Hash used for order state.
+- A Set containing members, or a Sorted Set containing scores.
+- A non-existent key (creating the key can trigger a conflict).
+- Multiple keys simultaneously if the transaction requires a multi-source condition.
 
-Redis phát hiện thay đổi đối với **key được WATCH**, không chỉ một field Hash đã đọc. Nếu một client sửa field khác của cùng Hash, giao dịch đang theo dõi cả Hash có thể bị hủy dù field ứng dụng quan tâm chưa đổi.
+Redis detects modifications to **the watched key**, not merely one Hash field that was read. If another client modifies a different field in the same Hash, a transaction watching that Hash can still be aborted even though the field of interest did not change.
 
-### 2.2. WATCH không phải mutex
+### 2.2. WATCH Is Not a Mutex
 
-`WATCH` **không cấm** client B sửa key mà A đang theo dõi. B vẫn có thể thực hiện `SET`, `HSET`, `INCR`, `DEL`… như bình thường. Khi A gọi `EXEC`, Redis xác định những key được theo dõi có còn nguyên vẹn không.
+`WATCH` **does not forbid** Client B from modifying a key A is watching. B can still execute `SET`, `HSET`, `INCR`, `DEL`, etc. normally. When A calls `EXEC`, Redis checks whether the watched keys are still intact.
 
-Ưu điểm: không cần giữ distributed lock và không lo “quên unlock” sau crash. Nhược điểm: nếu xung đột nhiều, các client liên tục đọc lại và retry, tăng RTT và chi phí.
+Advantage: no need to hold distributed locks and no worry about "forgetting to unlock" after a crash. Disadvantage: under heavy contention, clients repeatedly re-read and retry, increasing RTT and cost.
 
-## 3. Cú pháp WATCH, UNWATCH, MULTI, EXEC và DISCARD
+## 3. Syntax of WATCH, UNWATCH, MULTI, EXEC, and DISCARD
 
-| Lệnh | Cú pháp | Vai trò |
+| Command | Syntax | Role |
 | --- | --- | --- |
-| `WATCH` | `WATCH key [key ...]` | Theo dõi thay đổi của một/nhiều key trước transaction |
-| `UNWATCH` | `UNWATCH` | Hủy toàn bộ watched keys trên connection hiện tại |
-| `MULTI` | `MULTI` | Bắt đầu hàng đợi lệnh transaction |
-| `EXEC` | `EXEC` | Kiểm tra WATCH và thực thi các lệnh đã queue nếu hợp lệ |
-| `DISCARD` | `DISCARD` | Bỏ hàng đợi transaction chưa chạy và kết thúc transaction |
+| `WATCH` | `WATCH key [key ...]` | Monitor changes to one or more keys before a transaction |
+| `UNWATCH` | `UNWATCH` | Clear all watched keys on the current connection |
+| `MULTI` | `MULTI` | Begin transaction command queue |
+| `EXEC` | `EXEC` | Verify WATCH and execute queued commands if valid |
+| `DISCARD` | `DISCARD` | Drop unexecuted transaction queue and end transaction |
 
-### 3.1. Thứ tự phải nhớ
+### 3.1. Order to Remember
 
 ```text
-WATCH <các key có ảnh hưởng đến điều kiện>
+WATCH <keys affecting the condition>
     |
     v
-GET/HGET/... đọc trạng thái hiện tại
+GET/HGET/... read current state
     |
-    +-- Điều kiện không đạt --> UNWATCH --> kết thúc
+    +-- Condition not met --> UNWATCH --> stop
     |
     v
-Tính giá trị/chuỗi lệnh mới
+Compute new values / command sequence
     |
     v
 MULTI
     |
-    +-- SET/HSET/DECRBY/... → QUEUED
+    +-- SET/HSET/DECRBY/... -> QUEUED
     |
     v
 EXEC
     |
-    +-- Kết quả transaction: thành công ở cấp thực thi
+    +-- Transaction result: execution-level success
     |
-    +-- Null: key được WATCH bị thay đổi → bỏ transaction và đọc lại
+    +-- Null: watched key changed -> discard transaction and re-read
 ```
 
-**WATCH phải diễn ra trước khi đọc** dữ liệu cần bảo vệ. Nếu đọc trước rồi mới WATCH, một client khác có thể sửa key đúng trong khoảng trống giữa hai bước, và giá trị cũ không được bảo vệ.
+**WATCH must occur before reading** the data to protect. If you read first and WATCH afterward, another client could modify the key right in the gap between the two steps, leaving the stale read unprotected.
 
-### 3.2. WATCH nhiều lần
+### 3.2. Calling WATCH Multiple Times
 
-`WATCH` có thể được gọi nhiều lần trên cùng connection:
+`WATCH` can be called multiple times on the same connection:
 
 ```redis
 WATCH lab:tx:005:stock
 WATCH lab:tx:005:reserved
 ```
 
-Kết quả có ý nghĩa giống theo dõi hai key, nhưng mỗi lệnh bắt đầu theo dõi key tại thời điểm gọi. Với logic đa key, nên WATCH **đủ các key trước khi bắt đầu đọc** chúng để tránh một snapshot kết hợp được xây từ trạng thái không đồng nhất.
+The effect is equivalent to watching both keys, though each command begins tracking its key at the moment called. For multi-key logic, WATCH **all relevant keys before reading** any of them to avoid building a combined snapshot from inconsistent points in time.
 
-### 3.3. WATCH không dùng bên trong MULTI
+### 3.3. WATCH Is Not Used Inside MULTI
 
-Không đặt `WATCH` vào hàng đợi giữa `MULTI` và `EXEC` với kỳ vọng nó kiểm tra giá trị đã đọc trước đó. Redis chỉ cho phép dùng cơ chế WATCH đúng quy trình trước transaction; đặt sai vị trí không tạo optimistic locking mong muốn.
+Do not queue `WATCH` between `MULTI` and `EXEC` expecting it to check previously read values. Redis only supports using WATCH properly before a transaction; misplacing it does not yield the intended optimistic locking.
 
-Tương tự, đọc `GET` bên trong `MULTI` chỉ trả `QUEUED` tại thời điểm gửi, không có giá trị để ứng dụng Java dùng làm điều kiện cho những lệnh tiếp theo trong cùng transaction. Muốn kiểm tra điều kiện **trên server trong một thao tác nguyên tử**, có thể cân nhắc Lua script/Redis Function ở phần sau.
+Similarly, calling `GET` inside `MULTI` only returns `QUEUED` at submission time, providing no value for Java to use as a condition for later commands in the same transaction. To evaluate conditions **on the server in one atomic operation**, consider Lua scripts / Redis Functions covered later.
 
-## 4. Ví dụ đơn luồng: tăng một String bằng WATCH
+## 4. Single-Threaded Example: Incrementing a String with WATCH
 
-Để hiểu OCC, ta cố ý tự xây thao tác tăng số, dù Redis đã có lệnh `INCR`.
+To understand OCC, we intentionally build an increment manually, even though Redis already has `INCR`.
 
-Khởi tạo trên Redis test:
+Initialize on test Redis:
 
 ```redis
 SET lab:tx:005:counter 10
 ```
 
-Thực hiện trên **một kết nối**:
+Run on **one connection**:
 
 ```redis
 WATCH lab:tx:005:counter
@@ -197,38 +197,38 @@ EXEC
 GET lab:tx:005:counter
 ```
 
-Nếu không có ai sửa key trong khoảng WATCH→EXEC:
+If nobody modified the key between WATCH and EXEC:
 
-- `WATCH` trả `OK`.
-- `GET` trả `"10"`.
-- `MULTI` trả `OK`.
-- `SET` trong transaction trả `QUEUED`.
-- `EXEC` trả một mảng kết quả chứa `OK` của `SET`.
-- `GET` cuối trả `"11"`.
+- `WATCH` returns `OK`.
+- `GET` returns `"10"`.
+- `MULTI` returns `OK`.
+- `SET` inside the transaction returns `QUEUED`.
+- `EXEC` returns an array containing `OK` for `SET`.
+- Final `GET` returns `"11"`.
 
-**Đừng hardcode 11 trong code thật:** giá trị mới phải được tính từ kết quả `GET` thuộc **chính lần attempt hiện tại**. Nếu có retry, phải WATCH và GET lại từ đầu.
+**Do not hardcode 11 in real code:** the new value must be calculated from the `GET` result of **the current attempt**. On retry, you must WATCH and GET again from the start.
 
-### 4.1. Cách đơn giản hơn: INCR
+### 4.1. Simpler Alternative: INCR
 
-Với phép tăng không có điều kiện phức tạp:
+For increments without complex conditions:
 
 ```redis
 INCR lab:tx:005:counter
 ```
 
-`INCR` đã là một lệnh nguyên tử và thường tối ưu hơn `WATCH + GET + MULTI + SET + EXEC`. Bài toán dùng WATCH không phải vì Redis không biết tăng counter, mà vì ứng dụng cần **read–modify–write có điều kiện** chưa được một lệnh sẵn có biểu đạt đầy đủ.
+`INCR` is already an atomic command and is generally superior to `WATCH + GET + MULTI + SET + EXEC`. Using WATCH is appropriate not because Redis cannot increment a counter, but because the application needs a **conditional read–modify–write** not fully expressed by a single built-in command.
 
-Ví dụ có điều kiện “chỉ tăng quota nếu tổng chưa tới limit” hoặc “chuyển từ trạng thái DRAFT sang PAID khi version và các ràng buộc cùng hợp lệ” phù hợp để phân tích OCC hơn.
+Cases like "only increment quota if total has not reached limit" or "transition from DRAFT to PAID when both version and constraints hold" are better suited to OCC analysis.
 
-## 5. Thí nghiệm hai client: WATCH phát hiện lost update
+## 5. Two-Client Experiment: WATCH Detects a Lost Update
 
-Trên Redis test, mở **hai cửa sổ redis-cli** kết nối cùng Redis instance. Chuẩn bị:
+On test Redis, open **two `redis-cli` windows** connected to the same Redis instance. Setup:
 
 ```redis
 SET lab:tx:005:counter 10
 ```
 
-**Terminal A** (dừng trước EXEC):
+**Terminal A** (stop before EXEC):
 
 ```redis
 WATCH lab:tx:005:counter
@@ -237,28 +237,28 @@ MULTI
 SET lab:tx:005:counter 11
 ```
 
-Sau khi A nhận `QUEUED`, **Terminal B** thực hiện:
+After A receives `QUEUED`, **Terminal B** runs:
 
 ```redis
 INCR lab:tx:005:counter
 GET lab:tx:005:counter
 ```
 
-Terminal B tăng từ 10 lên 11. Quay lại **Terminal A**:
+Terminal B increments from 10 to 11. Return to **Terminal A**:
 
 ```redis
 EXEC
 GET lab:tx:005:counter
 ```
 
-Kỳ vọng:
+Expected:
 
-- `EXEC` của A trả **null reply**/`(nil)` tùy RESP và redis-cli, không phải mảng kết quả của `SET`.
-- `SET ... 11` của A **không được thực thi**.
-- Giá trị cuối vẫn là `11`, do lần `INCR` của B.
-- Để cập nhật theo ý định của A, A phải **WATCH, GET lại từ 11**, tính 12 và thực hiện transaction mới.
+- A's `EXEC` returns a **null reply**/`(nil)` depending on RESP and redis-cli, not the `SET` result array.
+- A's `SET ... 11` **is not executed**.
+- The final value remains `11`, from B's `INCR`.
+- To apply A's intended update, A must **WATCH and GET again starting from 11**, compute 12, and execute a new transaction.
 
-### 5.1. Lịch hai client
+### 5.1. Two-Client Timeline
 
 ```mermaid
 sequenceDiagram
@@ -273,49 +273,49 @@ sequenceDiagram
     B->>R: INCR counter
     R-->>B: 11
     A->>R: EXEC
-    R-->>A: Null, transaction bị hủy
-    Note over R: Giá trị cuối là 11, không ghi đè thay đổi của B
+    R-->>A: Null, transaction aborted
+    Note over R: Final value is 11, B's change is not overwritten
 ```
 
-**Xung đột không phải lỗi hạ tầng:** Redis đã làm đúng việc bảo vệ điều kiện. Ứng dụng nên phân loại nó là `CONFLICT/RETRYABLE`, tách khỏi `WRONGTYPE`, lỗi lệnh, timeout hoặc mất kết nối.
+**Conflicts are not infrastructure failures:** Redis did its job protecting the condition. Applications should classify this as `CONFLICT/RETRYABLE`, separate from `WRONGTYPE`, command errors, timeouts, or connection drops.
 
-## 6. EXEC trả null nghĩa là gì?
+## 6. What Does EXEC Returning Null Mean?
 
-Đây là điểm dễ bị diễn giải sai khi lập trình.
+This is easily misinterpreted in code.
 
-| Phản hồi của `EXEC` | Ý nghĩa |
+| `EXEC` Reply | Meaning |
 | --- | --- |
-| Mảng có các kết quả của lệnh queued | WATCH không báo xung đột; các lệnh được đưa vào giai đoạn thực thi |
-| Null array trên RESP2 / null trên RESP3 | Một hoặc nhiều key watched bị sửa trước EXEC; **không thực thi các lệnh đã queue** |
-| Lỗi lệnh trước EXEC (khi queue) | Transaction có thể bị đánh dấu không hợp lệ, `EXEC` từ chối thực thi |
-| Mảng có chứa kết quả lỗi runtime của một lệnh | Transaction **đã được thực thi**; một lệnh lỗi không tự rollback các lệnh khác |
-| Client timeout/connection reset khi gửi EXEC | Có thể **không biết chắc** EXEC đã chạy hay chưa; không suy ra tự động rằng đã hủy |
+| Array containing results of queued commands | WATCH detected no conflict; commands entered execution phase |
+| Null array in RESP2 / null in RESP3 | One or more watched keys were modified before EXEC; **queued commands were not executed** |
+| Command error before EXEC (at queue time) | Transaction may be marked invalid, `EXEC` refuses execution |
+| Array containing a runtime error for one command | Transaction **was executed**; one failing command does not roll back others |
+| Client timeout / connection reset when sending EXEC | May be **uncertain** whether EXEC ran; do not automatically assume canceled |
 
-### 6.1. Null không phải mảng rỗng thành công
+### 6.1. Null Is Not an Empty Success Array
 
-Khi `EXEC` bị WATCH abort, Redis trả null để báo **không có lệnh nào trong transaction được thực hiện**. Đây là kết quả bình thường khi xung đột.
+When `EXEC` aborts due to WATCH, Redis returns null to indicate **no commands in the transaction were executed**. This is normal behavior on conflict.
 
-Không viết:
-
-```text
-if (execResult == null) {
-    return success; // SAI: transaction chưa được áp dụng
-}
-```
-
-Đúng hơn:
+Do not write:
 
 ```text
 if (execResult == null) {
-    retryFromWatchAndRead(); // hoặc trả CONFLICT khi hết số lần thử
+    return success; // WRONG: transaction was not applied
 }
 ```
 
-Đối với một nhóm không có lệnh queued hoặc các phản hồi khác, xử lý theo contract driver. Trong Java Jedis phổ biến, `Transaction.exec()` trả `List<Object>` và trả `null` khi watched transaction bị hủy do xung đột.
+Better:
 
-### 6.2. Redis transaction không rollback lỗi runtime
+```text
+if (execResult == null) {
+    retryFromWatchAndRead(); // or return CONFLICT when retries exhausted
+}
+```
 
-Ví dụ:
+For empty transactions or other replies, follow the driver's contract. In common Java Jedis usage, `Transaction.exec()` returns `List<Object>` and returns `null` when a watched transaction aborts due to conflict.
+
+### 6.2. Redis Transactions Do Not Roll Back Runtime Errors
+
+Example:
 
 ```redis
 SET lab:tx:005:wrongtype text
@@ -326,32 +326,32 @@ EXEC
 GET lab:tx:005:marker
 ```
 
-`INCR` trên String không phải số nguyên gây lỗi runtime; lệnh `SET marker done` sau đó vẫn có thể được thực thi trong cùng transaction. Redis không có rollback như một database SQL đầy đủ.
+`INCR` on a non-integer String raises a runtime error; the subsequent `SET marker done` can still execute in the same transaction. Redis does not provide rollback like a full SQL database.
 
-**Phải phân biệt:**
-- WATCH conflict: **không lệnh queued nào chạy**.
-- Lỗi cú pháp/queue làm transaction bị abort trước EXEC: **không thực thi**.
-- Lỗi runtime của một lệnh sau khi EXEC bắt đầu: các lệnh khác **vẫn có thể chạy**, không có rollback.
+**Must distinguish:**
+- WATCH conflict: **no queued commands run**.
+- Syntax/queue error aborting transaction before EXEC: **not executed**.
+- Runtime error on one command after EXEC begins: other commands **can still run**, no rollback.
 
-Do đó, khi `EXEC` trả mảng, cần **kiểm tra từng phần tử phản hồi** nếu các lệnh có thể lỗi nghiệp vụ, chứ không chỉ xem mảng khác null rồi tuyên bố mọi bước thành công.
+Therefore, when `EXEC` returns an array, **inspect each reply element** if commands can fail at runtime, rather than treating non-null array as meaning every step succeeded.
 
-## 7. Những thay đổi nào làm WATCH bị xung đột?
+## 7. What Changes Trigger a WATCH Conflict?
 
-Redis theo dõi thay đổi key, không so sánh text của giá trị cuối theo cách do client tự viết.
+Redis tracks key modifications rather than comparing final text values using client-defined rules.
 
-### 7.1. Client khác ghi dữ liệu
+### 7.1. Another Client Writes Data
 
-Một số ví dụ dễ hiểu:
+Simple example:
 
 ```redis
 WATCH lab:tx:005:key
 ```
 
-Nếu sau đó có client khác thực hiện `SET key ...`, `INCR key`, `DEL key`, `HSET` hoặc thay đổi cấu trúc key tương ứng, `EXEC` sau đó có thể bị hủy.
+If another client subsequently runs `SET key ...`, `INCR key`, `DEL key`, `HSET`, or modifies that key's structure, the later `EXEC` can be aborted.
 
-**Thay đổi rồi trả về giá trị cũ không xóa dấu xung đột.** WATCH quan tâm key đã bị sửa trong khoảng quan sát, không chỉ hỏi “giá trị cuối có bằng giá trị ban đầu không?”.
+**Modifying and then restoring the old value does not clear the conflict flag.** WATCH checks whether the key was modified during the observation window, not merely "does the final value equal the initial value?"
 
-### 7.2. Client đang WATCH tự sửa key cũng có thể làm abort
+### 7.2. A WATCHing Client Modifying Its Own Key Can Also Cause an Abort
 
 ```redis
 SET lab:tx:005:self 10
@@ -362,21 +362,21 @@ SET lab:tx:005:self 12
 EXEC
 ```
 
-Lệnh `SET self 11` chạy **ngoài MULTI** sau WATCH; chính connection này đã sửa watched key nên `EXEC` bị hủy. Đây là bug phổ biến nếu service dùng chung connection cho cả bước đọc/chuẩn bị và những thao tác ghi ngoài transaction.
+`SET self 11` ran **outside MULTI** after WATCH; this same connection modified the watched key, so `EXEC` aborts. This is a common bug if a service shares one connection for read/prep steps and out-of-transaction writes.
 
-Ngược lại, các lệnh **được queue bên trong MULTI** không tự gây WATCH conflict với chính transaction vì chúng chỉ thực thi sau bước kiểm tra điều kiện tại EXEC.
+Conversely, commands **queued inside MULTI** do not cause a self-conflict with that transaction because they only execute after the condition check at EXEC.
 
-### 7.3. Key expiry và eviction
+### 7.3. Key Expiry and Eviction
 
-Watch cũng có thể bị hủy nếu Redis làm thay đổi key được theo dõi do:
+Watch can also abort if Redis modifies a watched key via:
 
-- **Expiration**: key đang WATCH hết TTL.
-- **Eviction**: Redis loại key do chính sách bộ nhớ.
-- Những thay đổi dữ liệu do lệnh/logic khác thực hiện.
+- **Expiration**: a watched key's TTL expires.
+- **Eviction**: Redis evicts the key due to memory policy.
+- Data mutations performed by other commands/logic.
 
-Theo tài liệu Redis, **từ Redis 6.0.9** trở đi, key hết hạn trong thời gian WATCH có thể làm `EXEC` abort. Ở Redis cũ hơn 6.0.9, expired watched key có hành vi khác; không bỏ qua ảnh hưởng version khi thiết kế code còn chạy trên hệ thống cũ.
+According to Redis documentation, **from Redis 6.0.9** onward, a key expiring during WATCH can cause `EXEC` to abort. Prior to Redis 6.0.9, expired watched keys behaved differently; do not ignore version differences if maintaining older deployments.
 
-### 7.4. WATCH key không tồn tại vẫn hữu ích
+### 7.4. WATCHing a Non-Existent Key Is Still Useful
 
 ```redis
 DEL lab:tx:005:initially-absent
@@ -384,21 +384,21 @@ WATCH lab:tx:005:initially-absent
 EXISTS lab:tx:005:initially-absent
 ```
 
-Nếu không tồn tại lúc bắt đầu, ứng dụng có thể tính kế hoạch tạo key. Nếu client khác tạo key trước `EXEC`, WATCH có thể abort việc tạo từ ứng dụng đầu tiên.
+If absent initially, the application can plan to create the key. If another client creates the key before `EXEC`, WATCH can abort creation by the first application.
 
-Nhưng khi bài toán chỉ là “tạo key nếu chưa tồn tại”, **`SET key value NX`** đã biểu đạt điều kiện nguyên tử trong một lệnh, thường đơn giản và hiệu quả hơn dùng WATCH.
+However, when the problem is simply "create key only if it does not exist," **`SET key value NX`** already expresses that atomic condition in a single command, usually simpler and more efficient than WATCH.
 
-## 8. UNWATCH: chủ động bỏ theo dõi khi không cần commit
+## 8. UNWATCH: Proactively Stopping Watching When No Commit Is Needed
 
-Cú pháp:
+Syntax:
 
 ```redis
 UNWATCH
 ```
 
-`UNWATCH` **không nhận tên key**; nó hủy **tất cả watched keys** của connection hiện tại. Hành vi này hữu ích khi sau khi đọc, ứng dụng quyết định không tiếp tục transaction.
+`UNWATCH` **takes no key names**; it clears **all watched keys** on the current connection. This is useful when, after reading, the application decides not to proceed with a transaction.
 
-Ví dụ:
+Example:
 
 ```redis
 WATCH lab:tx:005:stock
@@ -406,25 +406,25 @@ GET lab:tx:005:stock
 UNWATCH
 ```
 
-Nếu stock không đủ, worker nên `UNWATCH` rồi trả về `OUT_OF_STOCK` thay vì giữ trạng thái WATCH trên connection.
+If stock is insufficient, the worker should `UNWATCH` and return `OUT_OF_STOCK` instead of leaving WATCH state active on the connection.
 
-### 8.1. Khi nào UNWATCH tự xảy ra?
+### 8.1. When Does UNWATCH Happen Automatically?
 
-| Sự kiện | Watched keys còn không? |
+| Event | Do Watched Keys Remain? |
 | --- | --- |
-| `UNWATCH` | Không; xóa hết watch |
-| `EXEC` thành công | Không; Redis tự unwatch |
-| `EXEC` bị WATCH abort | Không; Redis cũng tự unwatch |
-| `DISCARD` | Không; kết thúc transaction và unwatch |
-| Connection đóng | Không; watch gắn với connection không còn |
-| Một `GET` bình thường | Có; lệnh đọc không hủy watch |
-| Gọi `WATCH` thêm key | Có; bổ sung phạm vi watch |
+| `UNWATCH` | No; clears all watches |
+| `EXEC` succeeds | No; Redis automatically unwatches |
+| `EXEC` aborts via WATCH | No; Redis also automatically unwatches |
+| `DISCARD` | No; ends transaction and unwatches |
+| Connection closes | No; connection-bound watches are gone |
+| Normal `GET` | Yes; read commands do not clear watches |
+| Calling `WATCH` on more keys | Yes; expands watch scope |
 
-**Không cần `UNWATCH` sau mỗi `EXEC`**, nhưng cần cleanup khi đã WATCH rồi chọn nhánh thoát **mà chưa EXEC hoặc DISCARD**.
+**You do not need `UNWATCH` after every `EXEC`**, but you must clean up when you called WATCH and then exited **without calling EXEC or DISCARD**.
 
-### 8.2. UNWATCH không thay thế DISCARD
+### 8.2. UNWATCH Does Not Replace DISCARD
 
-Nếu đã vào `MULTI` và queue nhiều lệnh nhưng quyết định không thực thi, dùng `DISCARD`:
+If you already entered `MULTI` and queued commands but decide not to run them, use `DISCARD`:
 
 ```redis
 MULTI
@@ -433,26 +433,26 @@ DISCARD
 EXISTS lab:tx:005:discard-demo
 ```
 
-Kết quả `EXISTS = 0` nếu key chưa tồn tại. Chỉ gọi `UNWATCH` không phải cách “hủy hàng đợi transaction” đã bắt đầu: đây là trách nhiệm của `DISCARD`.
+The result is `EXISTS = 0` if the key did not previously exist. Calling `UNWATCH` alone is not how to "cancel an already-started transaction queue": that is `DISCARD`'s job.
 
-### 8.3. Connection pool và trạng thái WATCH
+### 8.3. Connection Pools and WATCH State
 
-Redis WATCH là trạng thái **theo connection**, không theo HTTP request hoặc Java thread logic. Nếu application mượn một Jedis connection, gọi WATCH, rồi trả connection vào pool mà không cleanup, request khác dùng lại connection đó có thể bị ảnh hưởng bởi trạng thái còn sót tùy cách client/pool quản lý.
+Redis WATCH state is **per-connection**, not per HTTP request or logical Java thread. If an application borrows a Jedis connection, calls WATCH, and returns the connection to the pool without cleanup, another request reusing that connection can be affected by leftover state depending on client/pool handling.
 
-**Quy tắc an toàn:** toàn bộ `WATCH → đọc → MULTI → EXEC/UNWATCH/DISCARD` phải chạy trên **cùng một connection mượn riêng**, có nhánh cleanup rõ ràng. Không gửi WATCH bằng một Jedis rồi EXEC qua một Jedis khác.
+**Safety rule:** the entire `WATCH → read → MULTI → EXEC/UNWATCH/DISCARD` sequence must run on **the same dedicated borrowed connection**, with explicit cleanup branches. Never send WATCH through one Jedis instance and EXEC through another.
 
-## 9. Ví dụ nghiệp vụ: đặt hàng khi kho còn đủ
+## 9. Business Example: Placing an Order When Inventory Is Sufficient
 
-Giả sử cần giữ `quantity=3` nếu `stock >= 3`. Khi giữ thành công, giảm available và tăng reserved trong cùng transaction.
+Suppose we need to reserve `quantity=3` if `stock >= 3`. Upon success, decrement `available` and increment `reserved` in the same transaction.
 
-Khởi tạo:
+Initialization:
 
 ```redis
 SET lab:tx:005:stock 5
 SET lab:tx:005:reserved 0
 ```
 
-**Bước thực hiện cho một request (giá trị 5 được đọc ở chính lần attempt):**
+**Execution steps for one request (value 5 was read in this attempt):**
 
 ```redis
 WATCH lab:tx:005:stock
@@ -463,18 +463,18 @@ INCRBY lab:tx:005:reserved 3
 EXEC
 ```
 
-Nếu không ai sửa stock trước EXEC:
+If nobody modified `stock` before EXEC:
 
 ```text
-stock:    5 → 2
-reserved: 0 → 3
+stock:    5 -> 2
+reserved: 0 -> 3
 ```
 
-Nếu client khác giảm stock xuống 2 trước EXEC, transaction của request hiện tại bị WATCH abort và **không** giảm tiếp xuống âm.
+If another client reduced `stock` to 2 before EXEC, this request's transaction aborts via WATCH and **does not** decrement further into negative values.
 
-### 9.1. Tại sao cần đọc và kiểm tra trước MULTI?
+### 9.1. Why Read and Check Before MULTI?
 
-Thử tự suy luận phương án sai:
+Consider the wrong approach:
 
 ```redis
 MULTI
@@ -482,9 +482,9 @@ DECRBY lab:tx:005:stock 3
 EXEC
 ```
 
-Lệnh `DECRBY` là nguyên tử, nhưng nó **không tự kiểm tra stock còn đủ**. Với stock=2, nó có thể trả -1 và số lượng trở thành âm. WATCH không thay thế điều kiện `current >= quantity` ở ứng dụng.
+`DECRBY` is atomic, yet it **does not check whether stock is sufficient**. With `stock=2`, it can return `-1` and inventory becomes negative. WATCH does not replace the application-side `current >= quantity` check.
 
-Một vòng xử lý đúng:
+A correct processing loop:
 
 ```text
 WATCH stock
@@ -503,27 +503,27 @@ else:
     verify command results and report success
 ```
 
-### 9.2. WATCH những key nào?
+### 9.2. Which Keys Should Be WATCHed?
 
-Nếu điều kiện chỉ là `stock >= quantity` và cập nhật `reserved` bằng `INCRBY` nguyên tử, WATCH `stock` có thể đủ để bảo vệ điều kiện tồn kho trong ví dụ. Nhưng nếu nghiệp vụ còn kiểm tra **giới hạn reserved** hoặc **phiên bản bảng giá** từ những key khác, tất cả key ảnh hưởng quyết định phải được WATCH từ trước khi đọc:
+If the condition is solely `stock >= quantity` and `reserved` is updated via atomic `INCRBY`, watching `stock` may suffice to protect the stock condition in this example. However, if business rules also check a **reserved cap** or **price-table version** in other keys, all keys influencing the decision must be WATCHed before reading:
 
 ```redis
 WATCH lab:tx:005:stock lab:tx:005:reserved lab:tx:005:price-version
 ```
 
-Nếu bỏ sót key quan trọng, giao dịch có thể vẫn EXEC thành công trên **một giả định đã lỗi thời** vì Redis không theo dõi key bạn chưa WATCH.
+If an important key is omitted, the transaction can still EXEC successfully on **an outdated assumption** because Redis does not track keys you did not WATCH.
 
-### 9.3. Đừng quên idempotency đơn hàng
+### 9.3. Do Not Forget Order Idempotency
 
-WATCH bảo vệ cạnh tranh **khi có cùng key thay đổi**, nhưng không tự ngăn một HTTP request bị gửi lại sau khi lần trước đã đặt thành công. Nếu client mất phản hồi sau EXEC, retry từ đầu có thể **giảm kho thêm lần nữa**.
+WATCH protects against concurrency **when the same key is modified**, yet does not automatically stop an HTTP request from being resent after the previous attempt already succeeded. If the client loses the reply after EXEC, retrying from scratch can **deduct inventory a second time**.
 
-Một hệ thống đặt hàng cần idempotency key, ví dụ `reservation:<orderId>`, và một nguồn trạng thái bền vững. Nếu muốn transaction Redis tự kiểm tra và ghi dấu, key idempotency cũng phải nằm trong tập WATCH, được đọc và ghi nguyên tử cùng bước đặt hàng; việc chuyển trạng thái đơn hàng trong database khác vẫn cần outbox/transaction hoặc cơ chế reconciliation.
+An ordering system needs an idempotency key—such as `reservation:<orderId>`—and a durable state source. If the Redis transaction itself should check and record the marker, the idempotency key must also be inside the WATCH set, read and written atomically alongside the reservation step; updating order state in another database still requires an outbox/transaction or reconciliation mechanism.
 
-## 10. Redis Cluster: tất cả key liên quan phải cùng hash slot
+## 10. Redis Cluster: All Involved Keys Must Share the Same Hash Slot
 
-Trong Redis Cluster chuẩn, các lệnh nhiều key trong transaction và `WATCH` có ràng buộc hash slot. Một Redis key thuộc một trong **16.384 slots**; việc tất cả key có chung prefix không bảo đảm cùng slot.
+In standard Redis Cluster, multi-key commands inside a transaction and `WATCH` are bound by hash slot constraints. Each Redis key belongs to one of **16,384 slots**; sharing a common prefix does not guarantee sharing a slot.
 
-Ví dụ không nên mặc định hợp lệ trên cluster:
+Example not guaranteed valid on a cluster:
 
 ```text
 stock:sku17
@@ -531,7 +531,7 @@ reserved:sku17
 reservation:order1001
 ```
 
-Thiết kế hash tag cho một phạm vi nghiệp vụ có thể cần transaction nguyên tử:
+Hash-tag design for a business scope requiring atomic transactions:
 
 ```text
 stock:{sku17}
@@ -539,58 +539,58 @@ reserved:{sku17}
 reservation:{sku17}:order1001
 ```
 
-Các key có phần trong ngoặc nhọn `{sku17}` giống nhau sẽ vào cùng slot, giúp WATCH và MULTI/EXEC trên cùng shard theo quy định.
+Keys with the same `{sku17}` substring inside braces map to the same slot, enabling WATCH and MULTI/EXEC on the same shard as required.
 
-### 10.1. Trade-off của hash tag
+### 10.1. Hash Tag Trade-Offs
 
-Đặt tất cả sản phẩm vào `{inventory}` làm chúng tập trung vào **một slot**, dù cluster có nhiều node. Điều này có thể biến một thao tác đặt hàng đông khách thành hot slot/hot node.
+Putting all products under `{inventory}` concentrates them into **one slot**, even if the cluster has many nodes. This can turn a popular checkout flow into a hot slot / hot node.
 
-Chia theo SKU/tenant hoặc phần miền nghiệp vụ cần atomicity, nhưng nếu một đơn hàng cần trừ **nhiều SKU nằm ở nhiều slot**, `WATCH + MULTI/EXEC` **không tạo transaction toàn cluster**. Phải thiết kế saga, đặt chỗ theo từng item và bù trừ, hoặc dùng một hệ thống transaction phù hợp như database nguồn.
+Shard by SKU, tenant, or the domain unit needing atomicity; if a single order must deduct **multiple SKUs across different slots**, `WATCH + MULTI/EXEC` **does not create a cluster-wide transaction**. You must design a saga with per-item reservations and compensation, or use an appropriate transactional system such as the source database.
 
-### 10.2. Chuyển slot và failover khi đang WATCH
+### 10.2. Slot Migration and Failover During WATCH
 
-Redis Cluster có thể reshard hoặc failover. Nếu client nhận `MOVED`/`ASK`, connection reset hay timeout giữa WATCH và EXEC, không nên tự động tiếp tục transaction trên một node mới mà giữ nguyên dữ liệu đọc từ node cũ. Hãy hủy attempt hiện tại, lấy connection đúng node và đọc lại. Nếu **không biết chắc EXEC đã được gửi hay thực thi**, không được coi đó chỉ là WATCH conflict; cần tra cứu trạng thái nghiệp vụ/idempotency.
+Redis Cluster can reshard or fail over. If the client encounters `MOVED`/`ASK`, connection reset, or timeout between WATCH and EXEC, do not automatically resume the transaction on a new node while keeping data read from the old node. Cancel the current attempt, obtain a connection to the right node, and re-read. If **it is uncertain whether EXEC was sent or executed**, do not treat it merely as a WATCH conflict; check business/idempotency state.
 
-## 11. Retry có giới hạn: OCC không phải vòng lặp vô hạn
+## 11. Bounded Retries: OCC Is Not an Infinite Loop
 
-Nếu `EXEC` bị WATCH abort, lời giải thường là **thử lại từ đầu**. Nhưng không nên viết:
+When `EXEC` aborts due to WATCH, the usual response is to **retry from the beginning**. Never write:
 
 ```text
 while true:
     WATCH; GET; MULTI; SET; EXEC
 ```
 
-vì dưới contention cao, các worker có thể lặp vô hạn, chiếm CPU, network, connection pool và gây nghẽn dây chuyền.
+because under high contention, workers can loop endlessly, saturating CPU, network, and connection pools and causing cascading congestion.
 
-### 11.1. Một chính sách retry hợp lý
+### 11.1. A Sensible Retry Policy
 
-Một chính sách minh họa:
+An illustrative policy:
 
-1. Mỗi request tối đa **5 attempts**.
-2. Mỗi attempt mượn một connection và kết thúc WATCH đúng cách.
-3. Khi `EXEC` trả null, tăng metric `optimistic_conflict`.
-4. Chờ ngắn với **exponential backoff + jitter** để các worker không retry đồng loạt.
-5. Dừng khi request bị hủy, deadline HTTP hết hoặc vượt số lần thử.
-6. Trả lỗi nghiệp vụ `CONFLICT_RETRY_LATER`/HTTP 409 hoặc 503 tùy contract; không giả vờ đã đặt hàng thành công.
+1. Maximum **5 attempts** per request.
+2. Each attempt borrows a connection and properly terminates WATCH.
+3. When `EXEC` returns null, increment metric `optimistic_conflict`.
+4. Pause briefly with **exponential backoff + jitter** so workers do not retry in lockstep.
+5. Stop if the request is canceled, the HTTP deadline expires, or attempts are exhausted.
+6. Return business error `CONFLICT_RETRY_LATER`/HTTP 409 or 503 per API contract; never pretend the order succeeded.
 
-Giá trị 5 attempts chỉ là ví dụ. Trong thực tế cần đo conflict rate, latency budget và độ nóng của key.
+The value of 5 attempts is illustrative only. In practice, calibrate against conflict rate, latency budget, and key hotness.
 
-### 11.2. Không retry mọi lỗi Redis giống nhau
+### 11.2. Do Not Retry All Redis Errors Identically
 
-| Loại lỗi | Có thể retry ngay? | Cần lưu ý |
+| Error Type | Safe to Retry Immediately? | Things to Note |
 | --- | --- | --- |
-| `EXEC` trả null vì WATCH | Có thể retry từ WATCH, đọc lại | Đây là OCC conflict được nhận biết |
-| `WRONGTYPE` | Thường không | Lỗi schema/key ownership |
-| Dữ liệu `GET` không phải số | Không, trừ khi đã sửa dữ liệu | Lỗi integrity |
-| Không đủ stock theo dữ liệu vừa đọc | Không phải xung đột | Trả OUT_OF_STOCK; UNWATCH |
-| Syntax/queue error | Không tự retry vô hạn | Sửa code/driver |
-| Timeout khi gửi EXEC | **Không chắc** | Reconcile/idempotency, có thể đã thực thi |
-| Failover/redirect khi WATCH đang mở | Retry ở connection mới sau khi xác minh | Không tái sử dụng snapshot cũ |
-| Hết deadline request | Không | Ngừng thay vì giữ connection vô hạn |
+| `EXEC` returns null due to WATCH | Can retry from WATCH and re-read | Recognized OCC conflict |
+| `WRONGTYPE` | Usually no | Schema/key-ownership bug |
+| `GET` data is non-numeric | No, unless data is repaired | Integrity error |
+| Insufficient stock from read data | Not a conflict | Return OUT_OF_STOCK; UNWATCH |
+| Syntax/queue error | Do not blindly retry | Fix code/driver |
+| Timeout while sending EXEC | **Uncertain** | Reconcile/idempotency; may have executed |
+| Failover/redirect while WATCH open | Retry on new connection after verifying | Do not reuse old snapshot |
+| Request deadline exceeded | No | Stop instead of holding connections indefinitely |
 
-### 11.3. Đo conflict rate
+### 11.3. Measuring Conflict Rate
 
-Một hệ thống nên có metric:
+A system should track metrics:
 
 ```text
 transactions.attempts
@@ -602,11 +602,11 @@ transactions.exec_ambiguous
 transactions.duration_ms
 ```
 
-Conflict rate có thể ước lượng bằng `watch_conflicts / attempts` theo một cửa sổ thời gian. Tỉ lệ cao báo hiệu key quá nóng, thời gian từ WATCH đến EXEC quá dài, hoặc thao tác WATCH quá nhiều key không liên quan.
+Conflict rate can be estimated as `watch_conflicts / attempts` over a time window. A high ratio signals an overly hot key, too long a gap between WATCH and EXEC, or watching too many unrelated keys.
 
-## 12. Java Jedis: CAS cho tồn kho với MULTI/EXEC
+## 12. Java Jedis: Inventory CAS with MULTI/EXEC
 
-Ví dụ dưới đây minh họa API Jedis đồng bộ. Tùy phiên bản Jedis, transaction có thể được biểu diễn bởi `Transaction`/`AbstractTransaction`; cần kiểm tra chữ ký dependency thực tế, nhưng **thứ tự lệnh Redis và cách hiểu kết quả EXEC không thay đổi**.
+The example below illustrates the synchronous Jedis API. Depending on Jedis version, transactions may be represented by `Transaction`/`AbstractTransaction`; verify exact dependency signatures, while **Redis command order and interpretation of EXEC replies remain the same**.
 
 ```java
 import java.util.List;
@@ -633,7 +633,7 @@ public final class InventoryReservation {
 
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try (Jedis jedis = pool.getResource()) {
-                // WATCH và EXEC phải dùng cùng một Jedis connection.
+                // WATCH and EXEC must use the same Jedis connection.
                 jedis.watch(STOCK);
 
                 String stockText = jedis.get(STOCK);
@@ -651,7 +651,7 @@ public final class InventoryReservation {
                 }
 
                 if (available < quantity) {
-                    jedis.unwatch(); // Không vào MULTI/EXEC.
+                    jedis.unwatch(); // Do not enter MULTI/EXEC.
                     return false;
                 }
 
@@ -661,16 +661,16 @@ public final class InventoryReservation {
 
                     List<Object> replies = tx.exec();
                     if (replies == null) {
-                        // Có key WATCH bị sửa: không lệnh queued nào chạy.
-                        // Retry phải đọc lại stock ở attempt tiếp theo.
+                        // A WATCHed key changed: no queued command ran.
+                        // Retry must re-read stock on the next attempt.
                         continue;
                     }
 
                     if (replies.size() != 2) {
                         throw new IllegalStateException("Unexpected EXEC reply");
                     }
-                    // Production: kiểm tra cả phần tử lỗi runtime của EXEC,
-                    // không coi mọi mảng khác null là thành công.
+                    // Production: also check for runtime error elements in EXEC,
+                    // do not treat every non-null array as success.
                     return true;
                 }
             }
@@ -681,27 +681,27 @@ public final class InventoryReservation {
 }
 ```
 
-**Phạm vi ví dụ:** minh họa OCC và retry bằng lần đọc mới, chưa đủ production: chưa có idempotency theo orderId, chưa có backoff/jitter, metrics, retry budget/deadline, nhận diện ambiguous EXEC timeout và quy trình transaction của database ngoài Redis. Các dòng exception/return cố ý khác nhau để nhấn mạnh **xung đột** không phải **thiếu hàng**.
+**Example scope:** illustrates OCC and retrying with fresh reads, not yet production-ready: lacks orderId idempotency, backoff/jitter, metrics, retry budget/deadline, ambiguous EXEC timeout detection, and external database transaction coordination. The distinct exception/return paths intentionally emphasize that **conflict** is not **out-of-stock**.
 
-### 12.1. Vì sao không dùng GET rồi WATCH?
+### 12.1. Why Not GET Then WATCH?
 
-Sai:
+Wrong:
 
 ```java
-String old = jedis.get(STOCK); // đọc trước
-jedis.watch(STOCK);           // WATCH quá muộn
+String old = jedis.get(STOCK); // read first
+jedis.watch(STOCK);           // WATCH too late
 ```
 
-Một writer khác có thể sửa stock giữa hai dòng. WATCH đặt **sau** lần đọc không bảo vệ snapshot mà ứng dụng đang dùng.
+Another writer can modify stock between those two lines. Placing WATCH **after** the read does not protect the snapshot the application is using.
 
-Đúng:
+Right:
 
 ```java
 jedis.watch(STOCK);
 String old = jedis.get(STOCK);
 ```
 
-### 12.2. Khi thiếu hàng, phải UNWATCH
+### 12.2. When Out of Stock, Call UNWATCH
 
 ```java
 if (available < quantity) {
@@ -710,41 +710,41 @@ if (available < quantity) {
 }
 ```
 
-Nếu không có transaction để commit, việc gọi UNWATCH làm rõ và dọn trạng thái theo dõi trên connection. Khi nhiều request dùng pool, không để logic exit sớm tạo trạng thái WATCH rò rỉ.
+If there is no transaction to commit, calling UNWATCH clarifies intent and clears watch state on the connection. When multiple requests share a pool, never let early-exit logic leak WATCH state.
 
-### 12.3. Khi dùng nhiều key và một transaction
+### 12.3. Using Multiple Keys in One Transaction
 
-Đảm bảo các key trong `tx.decrBy` và `tx.incrBy` nằm cùng slot khi chạy Redis Cluster; các key mẫu có cùng hash tag `{sku17}`. Nếu muốn đảm bảo cả reserved không vượt một limit riêng, cần WATCH/đọc và kiểm tra cả key chứa reserved/limit ở đầu attempt.
+Ensure keys in `tx.decrBy` and `tx.incrBy` share a slot when running Redis Cluster; the sample keys share hash tag `{sku17}`. If you also want to ensure `reserved` does not exceed a separate limit, you must WATCH/read and validate the key(s) holding reserved/limit at the start of the attempt.
 
-### 12.4. Connection không biết kết quả của EXEC
+### 12.4. Connection Loses EXEC Result
 
-Ví dụ:
+Example:
 
 ```text
-tx.exec() đã tới server và stock đã bị giảm
-mạng đứt trước khi Java nhận List<Object>
-ứng dụng thấy timeout
+tx.exec() reached the server and stock was decremented
+network drops before Java receives List<Object>
+application sees timeout
 ```
 
-Không được retry `reserve(quantity)` như một request mới mà không có idempotency; có thể trừ stock hai lần. Hãy gắn `orderId` và lưu kết quả đặt chỗ tại nơi có thẩm quyền hoặc trong cùng transaction Redis, sau đó tra cứu/reconcile trước khi thử lại.
+Do not retry `reserve(quantity)` as a brand-new request without idempotency; it could deduct stock twice. Attach an `orderId` and store reservation outcomes at an authoritative store or inside the same Redis transaction, then look up/reconcile before retrying.
 
-## 13. Transaction lỗi và cleanup an toàn
+## 13. Transaction Errors and Safe Cleanup
 
-Trong vòng đời connection Jedis, có ba loại nhánh cần quản lý:
+In a Jedis connection lifecycle, three branch types must be managed:
 
 ```mermaid
 flowchart TD
-    A[WATCH key] --> B[GET và validate]
-    B --> C{Có tiếp tục không?}
-    C -->|Không| D[UNWATCH, trả kết quả]
-    C -->|Có| E[MULTI, queue commands]
+    A[WATCH key] --> B[GET and validate]
+    B --> C{Continue?}
+    C -->|No| D[UNWATCH, return result]
+    C -->|Yes| E[MULTI, queue commands]
     E --> F{EXEC}
-    F -->|Null do WATCH| G[Thoát transaction, retry từ đầu]
-    F -->|Mảng kết quả| H[Kiểm tra reply từng lệnh]
-    F -->|Timeout không rõ| I[Không retry mù; reconcile]
+    F -->|Null from WATCH| G[Exit transaction, retry from start]
+    F -->|Result array| H[Inspect each command reply]
+    F -->|Ambiguous timeout| I[Do not blindly retry; reconcile]
 ```
 
-### 13.1. DISCARD dành cho transaction đã bắt đầu
+### 13.1. DISCARD Is for Already-Started Transactions
 
 ```redis
 MULTI
@@ -753,23 +753,23 @@ DISCARD
 EXISTS lab:tx:005:discard-test
 ```
 
-Nếu chưa có key trước đó, `EXISTS` trả `0`. `DISCARD` bỏ các command queued, không thực thi chúng. Nó cũng bỏ trạng thái WATCH trên connection.
+If the key did not previously exist, `EXISTS` returns `0`. `DISCARD` drops queued commands without executing them. It also clears WATCH state on the connection.
 
-Sau `EXEC` hoặc `DISCARD`, thông thường không cần gọi thêm `UNWATCH`. Nhưng nếu ứng dụng dừng sau WATCH mà chưa MULTI, hãy gọi `UNWATCH`.
+After `EXEC` or `DISCARD`, calling `UNWATCH` is normally unnecessary. However, if the application stops after WATCH before entering MULTI, call `UNWATCH`.
 
-### 13.2. Không giấu lỗi runtime trong List<Object>
+### 13.2. Do Not Hide Runtime Errors Inside `List<Object>`
 
-Một transaction có thể trả mảng chứa lỗi của lệnh. Với dữ liệu số không hợp lệ, một `INCR` lỗi vẫn có thể khiến các lệnh queued khác được chạy. Nếu nghiệp vụ yêu cầu “cả hai lệnh đều thành công hoặc không thay đổi gì”, **chỉ dùng MULTI/EXEC chưa đủ nếu có khả năng lỗi runtime**. Cần:
+A transaction can return an array containing command errors. With invalid numeric data, a failing `INCR` can still allow other queued commands to run. If business rules require "both commands succeed or nothing changes," **`MULTI/EXEC` alone is insufficient if runtime errors are possible**. You need to:
 
-- Validate dữ liệu và types trước MULTI, WATCH đủ các key đầu vào.
-- Tránh các lệnh có thể thất bại vì điều kiện runtime không được xác minh.
-- Kiểm tra mọi reply từ EXEC.
-- Cân nhắc Lua script/Function kiểm tra điều kiện trước khi viết; lưu ý script cũng không tự rollback nếu đã viết rồi mới gặp lỗi.
-- Với giao dịch nhiều hệ thống, dùng database transaction/saga tương ứng.
+- Validate data and types before MULTI, WATCHing all input keys.
+- Avoid commands that can fail due to unverified runtime conditions.
+- Check every reply from EXEC.
+- Consider Lua scripts / Functions that validate conditions before writing; note scripts also do not auto-roll back if they fail after writing.
+- For multi-system transactions, use appropriate database transactions/sagas.
 
-### 13.3. Hạn chế chạy side effect ngoại vi giữa WATCH và EXEC
+### 13.3. Avoid External Side Effects Between WATCH and EXEC
 
-Không gọi API thanh toán hoặc gửi email trong đoạn:
+Do not call a payment API or send an email during:
 
 ```text
 WATCH stock
@@ -780,32 +780,32 @@ MULTI
 EXEC
 ```
 
-Nếu Redis abort do WATCH conflict, **side effect ngoài Redis đã xảy ra** và không được tự động hoàn tác. Đồng thời khoảng WATCH→EXEC dài tạo thêm xung đột.
+If Redis aborts due to a WATCH conflict, **the external side effect already happened** and is not automatically undone. Furthermore, a long WATCH→EXEC window creates additional conflicts.
 
-Thiết kế nên tách bước xác nhận reservation/transaction phù hợp, rồi thực thi side effect theo outbox/idempotent workflow. Không giữ connection Redis đang WATCH trong suốt một HTTP call kéo dài vài giây nếu không có lý do rất rõ.
+Design should separate committing the reservation/transaction cleanly, then execute side effects via an outbox/idempotent workflow. Never hold a WATCHing Redis connection open across a multi-second HTTP call without a very clear reason.
 
-## 14. So sánh WATCH với các lựa chọn khác
+## 14. Comparing WATCH with Other Options
 
-| Tình huống | Lựa chọn thường phù hợp | Vì sao? |
+| Scenario | Typically Appropriate Choice | Why? |
 | --- | --- | --- |
-| Tăng counter đơn | `INCR`, `INCRBY`, `HINCRBY` | Đã nguyên tử, ít round-trip |
-| Chỉ tạo key nếu chưa có | `SET key value NX` | Điều kiện được kiểm tra trong một lệnh |
-| Lấy item từ List/Set | `LPOP`, `LMOVE`, `SPOP` | Có thao tác nguyên tử tích hợp |
-| Read–check–write không có lệnh sẵn | `WATCH + MULTI/EXEC` | OCC dễ hiểu, tính toán có thể ở client |
-| Điều kiện phức tạp cần kiểm tra và ghi ở Redis | Lua script hoặc Redis Function | Gộp logic vào một lần thực thi phía server |
-| Độ tranh chấp cực cao một key | Lệnh chuyên dụng hoặc script; đổi data model | WATCH retry dễ bị conflict liên tục |
-| Cần transaction ACID với nhiều bảng/dịch vụ | Database transaction, saga/outbox | Redis WATCH không bao phủ hệ thống khác |
-| So sánh rồi SET String trên Redis hỗ trợ version mới | Conditional SET như `IFEQ`/`IFNE` trong Redis 8.4+ | Một số CAS đơn giản có lệnh chuyên dụng |
+| Simple counter increment | `INCR`, `INCRBY`, `HINCRBY` | Already atomic, fewer round trips |
+| Create key only if absent | `SET key value NX` | Condition checked in a single command |
+| Pop item from List/Set | `LPOP`, `LMOVE`, `SPOP` | Built-in atomic operations |
+| Read–check–write with no built-in command | `WATCH + MULTI/EXEC` | Easy-to-understand OCC, logic can live on client |
+| Complex conditions needing check and write in Redis | Lua script or Redis Function | Combine logic into one server-side execution |
+| Extremely high contention on one key | Dedicated command or script; change data model | WATCH retries suffer continuous conflicts |
+| ACID transaction across multiple tables/services | Database transaction, saga/outbox | Redis WATCH does not cover external systems |
+| Compare-then-SET String on recent Redis versions | Conditional SET like `IFEQ`/`IFNE` in Redis 8.4+ | Dedicated commands for certain simple CAS cases |
 
-Theo tài liệu Redis, từ **Redis 8.4** có các tùy chọn `SET` compare-and-set như `IFEQ`, `IFNE`, `IFDEQ`, `IFDNE` và `DELEX` cho tình huống so sánh/xóa có điều kiện trên String. Phải kiểm tra phiên bản và semantics trước khi thay thế luồng WATCH; chúng **không tự thay thế mọi transaction nhiều key**.
+According to Redis documentation, starting with **Redis 8.4**, compare-and-set `SET` options such as `IFEQ`, `IFNE`, `IFDEQ`, `IFDNE`, and `DELEX` are available for conditional String comparison/deletion. Verify version and semantics before replacing WATCH flows; they **do not automatically replace all multi-key transactions**.
 
-### 14.1. Lua script như một phương án server-side
+### 14.1. Lua Script as a Server-Side Option
 
-Ví dụ giới hạn stock trong một key:
+Example capping stock in one key:
 
 ```lua
--- KEYS[1] là key stock (String dạng số nguyên)
--- ARGV[1] là quantity > 0
+-- KEYS[1] is the stock key (integer-formatted String)
+-- ARGV[1] is quantity > 0
 local quantity = tonumber(ARGV[1])
 if not quantity or quantity <= 0 or quantity ~= math.floor(quantity) then
     return redis.error_reply('INVALID_QUANTITY')
@@ -829,21 +829,21 @@ redis.call('DECRBY', KEYS[1], quantity)
 return 1
 ```
 
-Redis thực thi script như một thao tác server-side không bị lệnh của client khác chen vào giữa. Đây là lựa chọn khi cần tránh nhiều lần đi lại `WATCH → GET → MULTI → EXEC`. Script cần validate **trước lệnh ghi**; Redis không tự rollback những ghi script đã làm nếu script phát sinh lỗi sau đó.
+Redis executes the script as a server-side operation without other clients' commands interleaving. This is a good option when avoiding multiple `WATCH → GET → MULTI → EXEC` round trips. Scripts must validate **before write commands**; Redis does not automatically roll back writes already performed by a script if it raises an error afterward.
 
-**Không copy script thành cơ chế thanh toán có exactly-once**: vẫn phải xử lý retry khi mất phản hồi, ID nghiệp vụ, persistence và các hiệu ứng ở hệ thống khác.
+**Do not copy a script into a payment mechanism claiming exactly-once**: you still must handle retries on lost responses, business IDs, persistence, and effects in external systems.
 
-## 15. Thiết kế OCC với Hash và phiên bản dữ liệu
+## 15. Designing OCC with Hashes and Data Versioning
 
-Nhiều ứng dụng có Hash `order:<id>`:
+Many applications have a Hash `order:<id>`:
 
 ```redis
 HSET lab:tx:005:order:100 status DRAFT version 1
 ```
 
-Yêu cầu: chỉ chuyển `DRAFT → CONFIRMED` khi version mong đợi là 1.
+Requirement: transition `DRAFT → CONFIRMED` only when expected version is 1.
 
-Tư duy:
+Approach:
 
 ```text
 WATCH order:100
@@ -856,7 +856,7 @@ HINCRBY order:100 version 1
 EXEC
 ```
 
-Trong Redis CLI:
+In Redis CLI:
 
 ```redis
 WATCH lab:tx:005:order:100
@@ -867,26 +867,26 @@ HINCRBY lab:tx:005:order:100 version 1
 EXEC
 ```
 
-**Điều kiện must-check nằm ở client trước MULTI.** Redis WATCH giúp phát hiện mọi chỉnh sửa của key trong khoảng. Nhưng nếu yêu cầu chỉ cho phép cập nhật version cụ thể trên một hệ thống ghi khác (PostgreSQL), Redis không thể thay thế constraint/transaction của hệ thống đó.
+**Must-check conditions sit on the client before MULTI.** Redis WATCH detects any modification to the key in the interval. However, if the requirement enforces versioned updates in another write system (PostgreSQL), Redis cannot replace that system's constraints/transactions.
 
-### 15.1. WATCH toàn Hash có thể tạo conflict giả về mặt nghiệp vụ
+### 15.1. WATCHing an Entire Hash Can Cause Business-Level False Conflicts
 
-Nếu một service khác cập nhật `last_viewed_at` của cùng Hash, transaction theo dõi Hash cũng có thể abort dù trường `status` và `version` không đổi. Khi xung đột không cần thiết quá cao, cân nhắc:
+If another service updates `last_viewed_at` on the same Hash, a transaction watching that Hash can abort even though `status` and `version` never changed. When unnecessary conflicts grow too high, consider:
 
-- Tách key của trạng thái quan trọng khỏi metadata biến động nhanh.
-- Dùng lệnh/script kiểm tra riêng những field liên quan.
-- Gộp update có điều kiện tại database có transactional locking phù hợp.
-- Không cố giảm conflict bằng cách **bỏ WATCH key mà điều kiện thật sự phụ thuộc**.
+- Separating critical state keys from fast-changing metadata.
+- Using commands/scripts that check only the relevant fields.
+- Consolidating conditional updates in a database with suitable transactional locking.
+- Never reducing conflicts by **omitting WATCH on a key the condition actually depends on**.
 
-### 15.2. Lost update có thể xảy ra khi không WATCH đầy đủ
+### 15.2. Lost Updates Can Happen When WATCH Is Incomplete
 
-Nếu client đọc `order status` từ Redis nhưng đọc `limit` ở một key khác mà không WATCH limit, transaction có thể EXEC sau khi limit đã bị giảm. Vì vậy OCC chỉ bảo vệ **đúng tập key đã khai báo**, không tự bảo đảm điều kiện từ database/HTTP ngoài Redis.
+If a client reads `order status` from Redis and reads `limit` from another key without WATCHing `limit`, the transaction can EXEC after `limit` has been lowered. Hence OCC only protects **the exact set of keys declared**, and does not automatically enforce conditions from external databases or HTTP services.
 
-## 16. WATCH, key hết hạn và race với TTL
+## 16. WATCH, Key Expiration, and TTL Races
 
-### 16.1. Ví dụ key bị expire
+### 16.1. Example of an Expiring/Deleted Key
 
-Trên một Redis test hiện đại:
+On a modern test Redis instance:
 
 **Terminal A:**
 
@@ -896,7 +896,7 @@ WATCH lab:tx:005:ttl
 GET lab:tx:005:ttl
 ```
 
-**Terminal B** (trong khi A còn WATCH):
+**Terminal B** (while A is still WATCHing):
 
 ```redis
 DEL lab:tx:005:ttl
@@ -910,65 +910,65 @@ SET lab:tx:005:ttl 11
 EXEC
 ```
 
-Vì B đã xóa watched key, EXEC của A bị abort. Trường hợp key **tự hết TTL** sau WATCH cũng có thể làm abort trên Redis 6.0.9+.
+Because B deleted the watched key, A's EXEC aborts. A key **expiring naturally via TTL** after WATCH can also cause an abort on Redis 6.0.9+.
 
-### 16.2. WATCH không gia hạn TTL
+### 16.2. WATCH Does Not Extend TTL
 
-`WATCH` và `GET` không làm TTL tự được gia hạn. Nếu key còn 200 ms và transaction mất 1 giây chuẩn bị, key có thể hết hạn trước EXEC. Một Redis server có pressure eviction cũng có thể làm thay đổi key.
+`WATCH` and `GET` do not extend a key's TTL. If a key has 200 ms left and the transaction spends 1 second preparing, the key may expire before EXEC. A Redis server under eviction pressure can also modify/remove keys.
 
-Đối với các bài toán session/lease, cần định nghĩa rõ `EXPIRE`/`PEXPIRE`, version và điều kiện TTL; không dùng WATCH như một thao tác giữ sống session.
+For session/lease problems, explicitly define `EXPIRE`/`PEXPIRE`, version, and TTL rules; never use WATCH as a keep-alive mechanism for sessions.
 
-### 16.3. Redis transaction không tự bảo vệ key khỏi expiration vô thời hạn
+### 16.3. Redis Transactions Do Not Protect Keys from Expiration Indefinitely
 
-Một transaction `MULTI`/`EXEC` không giữ lock trong lúc ứng dụng đang tính toán; dữ liệu được bảo vệ thông qua kiểm tra WATCH tại thời điểm EXEC. Thời điểm key expire so với các lệnh queued và thời gian chạy transaction cần được hiểu theo Redis, không đồng nhất với snapshot isolation của database quan hệ.
+A `MULTI`/`EXEC` transaction does not hold a lock while the application computes; data is protected by checking WATCH at EXEC time. Key expiration timing relative to queued commands and transaction execution must be understood per Redis behavior, not conflated with relational snapshot isolation.
 
-## 17. Độ phức tạp, contention và chi phí network
+## 17. Complexity, Contention, and Network Cost
 
-`WATCH` có độ phức tạp khoảng `O(1)` cho mỗi key theo dõi, `UNWATCH` khoảng `O(1)`. Tuy nhiên, tổng chi phí của một attempt gồm:
+`WATCH` has roughly `O(1)` complexity per watched key, and `UNWATCH` is roughly `O(1)`. However, the total cost of an attempt includes:
 
 ```text
 WATCH round-trip
 + GET/HGET round-trip(s)
-+ tính toán ở client
++ client-side computation
 + MULTI round-trip
-+ gửi lệnh queued
++ sending queued commands
 + EXEC round-trip
-+ nguy cơ phải lặp lại toàn bộ
++ risk of repeating the entire flow
 ```
 
-Dùng pipeline phù hợp có thể giảm một số RTT ở tầng client khi đã biết các lệnh queued, nhưng **không được pipeline hóa lệnh đọc điều kiện rồi dùng giá trị chưa có để tính kế hoạch** như thể giá trị đã trả về. Pipeline cũng không tự thay WATCH.
+Proper pipelining can eliminate some client-side RTTs once queued commands are known, but **never pipeline conditional read commands and then use not-yet-received values to plan** as if they had already returned. Pipelining also does not replace WATCH.
 
-### 17.1. Conflict rate tăng theo cửa sổ WATCH→EXEC
+### 17.1. Conflict Rate Grows with the WATCH→EXEC Window
 
-Giữ key WATCH trong 20 ms thường có xác suất xung đột thấp hơn giữ 2 giây, nhất là với hot key. Vì vậy:
+Holding a watched key for 20 ms generally has a lower conflict probability than holding it for 2 seconds, especially on a hot key. Therefore:
 
-- Chỉ WATCH những key thật sự ảnh hưởng quyết định.
-- Giảm số Redis round-trip và xử lý nặng giữa WATCH và EXEC.
-- Không gọi API ngoài trong cửa sổ WATCH.
-- Tránh one giant Hash biến động liên tục nếu mỗi request chỉ quan tâm một field.
-- Với hot counter đơn, thay `GET+WATCH+SET` bằng `INCRBY`.
-- Nếu conflict liên tục, cân nhắc script hoặc phân vùng dữ liệu.
+- WATCH only keys that genuinely affect the decision.
+- Minimize Redis round trips and heavy processing between WATCH and EXEC.
+- Never call external APIs inside the WATCH window.
+- Avoid one giant continuously mutated Hash when each request cares about only one field.
+- For simple hot counters, replace `GET+WATCH+SET` with `INCRBY`.
+- If conflicts persist, consider scripts or data partitioning.
 
-### 17.2. Không tăng retry vô hạn để “tăng độ tin cậy”
+### 17.2. Do Not Increase Retries Infinitely to "Improve Reliability"
 
-Thêm retry có thể làm tỷ lệ thành công tốt hơn trong xung đột nhẹ, nhưng dưới contention cao, các retry làm tăng lưu lượng và áp lực lên chính key nóng. Cần giới hạn request deadline, backoff/jitter, queueing hoặc chuyển mô hình concurrency.
+Adding retries can improve success rates under mild contention, but under heavy contention, retries increase traffic and pressure on the very same hot key. Bound request deadlines, use backoff/jitter, queue work, or change the concurrency model.
 
-## 18. Giám sát và vận hành
+## 18. Monitoring and Operations
 
-| Metric / công cụ | Ý nghĩa | Cần lưu ý |
+| Metric / Tool | Meaning | Notes |
 | --- | --- | --- |
-| `transaction_attempts` | Số lần thử `WATCH→EXEC` | Đếm attempt, không chỉ request |
-| `watch_conflicts` | Số lần `EXEC` bị null do WATCH | Metric ứng dụng, Redis không tự gắn business key |
-| `retry_exhausted` | Request hết ngân sách retry | Dấu hiệu contention/hot key |
-| `ambiguous_exec` | Timeout/mất kết nối quanh EXEC | Không cùng nghĩa với WATCH conflict |
-| `transaction_latency_ms` | Thời gian từ WATCH tới kết thúc | Phân biệt thời gian chờ client và server |
-| `INFO commandstats` | Số lệnh/CPU theo command | Không biết lý do nghiệp vụ của xung đột |
-| `SLOWLOG GET 10` | Lệnh xử lý chậm phía server | Không gồm RTT/client processing |
-| `INFO clients` | Connection và pool pressure | Nhiều attempts có thể giữ nhiều connection |
-| `INFO memory` | Memory, eviction, pressure | Eviction watched key có thể gây abort |
-| `ACL LOG` khi được cấp quyền | Lỗi quyền Redis | Không phải authorization người dùng cuối |
+| `transaction_attempts` | Count of `WATCH→EXEC` attempts | Count attempts, not just requests |
+| `watch_conflicts` | Count of `EXEC` returning null due to WATCH | Application metric; Redis does not tag business keys |
+| `retry_exhausted` | Requests exhausting retry budget | Sign of contention / hot key |
+| `ambiguous_exec` | Timeout/disconnect around EXEC | Not the same as WATCH conflict |
+| `transaction_latency_ms` | Duration from WATCH to completion | Separate client wait time from server time |
+| `INFO commandstats` | Command counts/CPU per command | Does not know business reasons for conflicts |
+| `SLOWLOG GET 10` | Slow server-side commands | Excludes RTT / client processing |
+| `INFO clients` | Connections and pool pressure | Multiple attempts may hold multiple connections |
+| `INFO memory` | Memory, eviction, pressure | Eviction of watched keys can trigger aborts |
+| `ACL LOG` (when permitted) | Redis permission errors | Not end-user authorization |
 
-Ví dụ lệnh đọc trên Redis test:
+Example diagnostic commands on test Redis:
 
 ```redis
 INFO commandstats
@@ -977,27 +977,27 @@ INFO memory
 SLOWLOG GET 10
 ```
 
-### 18.1. Phân loại lỗi đúng
+### 18.1. Classifying Errors Accurately
 
-| Triệu chứng | Khả năng | Hành động |
+| Symptom | Likely Cause | Action |
 | --- | --- | --- |
-| `EXEC` trả `(nil)` | Watched key đổi | Retry từ WATCH hoặc trả conflict |
-| `EXEC` có mảng nhưng một phần tử lỗi | Runtime command error | Không coi transaction đã rollback; đánh giá partial effects |
-| `UNWATCH` không đổi dữ liệu | Đúng ngữ nghĩa | UNWATCH chỉ bỏ watch |
-| WATCH qua connection A, EXEC qua B | Sai thiết kế connection | Giữ cùng Jedis connection |
-| Mỗi lần giữ stock đều conflict | Hot key/long watch window | Đo key contention, rút ngắn cửa sổ, script |
-| Sau timeout kho bị giảm hai lần | Ambiguous EXEC + retry không idempotent | Dùng reservation ID, reconcile |
-| `CROSSSLOT` | Nhiều key khác slot | Hash tag hoặc đổi kiến trúc |
-| Không đủ hàng nhưng transaction vẫn chạy | Thiếu kiểm tra ở client | Validate sau WATCH, trước MULTI |
-| `WRONGTYPE` | Key bị ghi sai kiểu | Schema/namespace và quyền ghi |
-| TTL hết hạn khiến transaction abort | WATCH nhận thấy expiry | Kiểm tra TTL và version |
-| Sai số lượng sau nhiều service | Trạng thái ngoài Redis không transaction | Database source truth/outbox/saga |
+| `EXEC` returns `(nil)` | Watched key changed | Retry from WATCH or return conflict |
+| `EXEC` returns array with an error element | Runtime command error | Do not assume rollback; evaluate partial effects |
+| `UNWATCH` modifies no data | Expected semantics | UNWATCH only stops watching |
+| WATCH on connection A, EXEC on B | Broken connection design | Keep the same Jedis connection |
+| Every stock reservation conflicts | Hot key / long watch window | Measure key contention, shorten window, use script |
+| After timeout, inventory drops twice | Ambiguous EXEC + non-idempotent retry | Use reservation ID and reconcile |
+| `CROSSSLOT` | Multiple keys in different slots | Hash tag or redesign architecture |
+| Insufficient stock yet transaction runs | Missing client-side check | Validate after WATCH, before MULTI |
+| `WRONGTYPE` | Key written with wrong type | Schema/namespace discipline and write ownership |
+| TTL expiry aborts transaction | WATCH noticed expiry | Check TTL and version rules |
+| Count mismatch across multiple services | External state outside transaction | Database source of truth / outbox / saga |
 
-## 19. Bài thực hành: tự kiểm chứng WATCH và UNWATCH
+## 19. Lab Exercises: Verifying WATCH and UNWATCH Yourself
 
-**Điều kiện:** dùng Redis test riêng, mọi key có tiền tố `lab:tx:005:`. Không dùng `FLUSHDB`/`FLUSHALL` hoặc xóa namespace của ứng dụng khác. Để kiểm chứng xung đột, cần **hai cửa sổ redis-cli khác connection**.
+**Prerequisites:** use a dedicated test Redis instance, all keys prefixed with `lab:tx:005:`. Never use `FLUSHDB`/`FLUSHALL` or touch another application's namespace. To verify conflicts, you need **two separate redis-cli windows with different connections**.
 
-### 19.1. WATCH thành công khi không có cạnh tranh
+### 19.1. WATCH Succeeds Without Contention
 
 ```redis
 SET lab:tx:005:counter 10
@@ -1009,9 +1009,9 @@ EXEC
 GET lab:tx:005:counter
 ```
 
-Kỳ vọng `EXEC` trả mảng chứa `OK`, `GET` cuối là 11.
+Expect `EXEC` to return an array containing `OK`, and final `GET` to be 11.
 
-### 19.2. WATCH abort khi key bị client khác sửa
+### 19.2. WATCH Aborts When Key Is Modified by Another Client
 
 **Terminal A:**
 
@@ -1023,7 +1023,7 @@ MULTI
 SET lab:tx:005:counter 11
 ```
 
-**Terminal B (chạy trước A gọi EXEC):**
+**Terminal B (run before A calls EXEC):**
 
 ```redis
 INCR lab:tx:005:counter
@@ -1036,7 +1036,7 @@ EXEC
 GET lab:tx:005:counter
 ```
 
-Kỳ vọng `EXEC` A trả nil; counter vẫn là 11 do B. Nếu A muốn tăng thêm, A phải khởi động **attempt mới**:
+Expect A's `EXEC` to return nil; counter remains 11 from B. If A wants to increment further, A must start a **new attempt**:
 
 ```redis
 WATCH lab:tx:005:counter
@@ -1046,9 +1046,9 @@ SET lab:tx:005:counter 12
 EXEC
 ```
 
-Kết quả mới thành công nếu không có xung đột khác.
+The new attempt succeeds if no other conflict occurs.
 
-### 19.3. UNWATCH khi không cần commit
+### 19.3. UNWATCH When No Commit Is Needed
 
 ```redis
 SET lab:tx:005:stock 2
@@ -1057,9 +1057,9 @@ GET lab:tx:005:stock
 UNWATCH
 ```
 
-Giả định muốn lấy 3 sản phẩm, vì stock=2 nên không được vào MULTI. Mục tiêu là xác minh `UNWATCH` trả `OK` và không làm stock đổi.
+Assume we want 3 items; since `stock=2`, we must not enter MULTI. The goal is to verify `UNWATCH` returns `OK` and leaves stock unchanged.
 
-### 19.4. DISCARD bỏ hàng đợi lệnh
+### 19.4. DISCARD Drops the Command Queue
 
 ```redis
 MULTI
@@ -1068,9 +1068,9 @@ DISCARD
 EXISTS lab:tx:005:discard-test
 ```
 
-Kỳ vọng `EXISTS=0`, với điều kiện key chưa có từ lần chạy trước.
+Expect `EXISTS=0`, provided the key did not exist from a previous run.
 
-### 19.5. Xung đột từ chính connection sau WATCH
+### 19.5. Self-Conflict from the Same Connection After WATCH
 
 ```redis
 SET lab:tx:005:self 10
@@ -1082,9 +1082,9 @@ EXEC
 GET lab:tx:005:self
 ```
 
-Kỳ vọng `EXEC` nil vì lệnh SET ngoài MULTI đã sửa key watched; giá trị cuối là 11. Đây là lỗi thường gặp khi ứng dụng có nhiều câu lệnh viết trước khi bắt đầu transaction.
+Expect `EXEC` to return nil because the `SET` outside `MULTI` modified the watched key; final value is 11. This is a common bug when applications issue write commands before starting the transaction.
 
-### 19.6. Nhiều key được theo dõi
+### 19.6. Multiple Watched Keys
 
 **Terminal A:**
 
@@ -1113,9 +1113,9 @@ GET lab:tx:005:stock
 GET lab:tx:005:reserved
 ```
 
-Kỳ vọng `EXEC` A bị abort dù chỉ `reserved` thay đổi, vì A đã WATCH cả hai key. Sau cùng stock=5, reserved=1, trừ khi có thao tác ngoài bài test.
+Expect A's `EXEC` to abort even though only `reserved` changed, because A WATCHed both keys. Afterward `stock=5` and `reserved=1`, barring external interference.
 
-### 19.7. Khác biệt giữa lỗi runtime và WATCH conflict
+### 19.7. Difference Between Runtime Error and WATCH Conflict
 
 ```redis
 SET lab:tx:005:wrongtype hello
@@ -1126,9 +1126,9 @@ EXEC
 GET lab:tx:005:marker
 ```
 
-Kỳ vọng `EXEC` trả mảng gồm một lỗi của `INCR` và thành công của `SET`; `marker` thành `updated`. Đây **không** phải WATCH abort và transaction Redis **không rollback** lệnh khác.
+Expect `EXEC` to return an array containing an error for `INCR` and success for `SET`; `marker` becomes `updated`. This is **not** a WATCH abort, and Redis transactions **do not roll back** other commands.
 
-### 19.8. Dọn đúng key của bài
+### 19.8. Cleaning Up Only This Lesson's Keys
 
 ```redis
 UNLINK lab:tx:005:stock lab:tx:005:reserved lab:tx:005:counter
@@ -1138,62 +1138,62 @@ UNLINK lab:tx:005:ttl lab:tx:005:initially-absent
 UNLINK lab:tx:005:key lab:tx:005:order:100
 ```
 
-Chỉ xóa những key **do bạn sở hữu** trên Redis test. Không chạy ví dụ có ghi đè trên hệ thống đang phục vụ người dùng.
+Delete only keys **you own** on the test Redis instance. Do not run overwriting examples on a production system serving users.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Vì sao `GET counter` rồi `SET counter old+1` có thể bị lost update dù từng lệnh Redis là nguyên tử?
+**Question 1.** Why can `GET counter` followed by `SET counter old+1` suffer lost updates even though each Redis command is atomic?
 
-**Câu 2.** `MULTI/EXEC` bảo đảm điều gì, và vì sao vẫn cần `WATCH` khi điều kiện nghiệp vụ phụ thuộc dữ liệu đọc trước đó?
+**Question 2.** What does `MULTI/EXEC` guarantee, and why is `WATCH` still needed when business conditions depend on previously read data?
 
-**Câu 3.** Hãy viết thứ tự lệnh đúng để chỉ giảm stock nếu stock ≥ 3 và tránh hai client cùng dùng giá trị cũ.
+**Question 3.** Write the correct command order to decrement stock only if `stock ≥ 3` while preventing two clients from using the same stale read.
 
-**Câu 4.** Một client gọi `WATCH key` rồi `GET key`. Client khác sửa key, sau đó giá trị được trả lại như cũ. `EXEC` đầu tiên có chắc được phép commit không?
+**Question 4.** A client calls `WATCH key` then `GET key`. Another client modifies the key, then restores the original value. Is the first client's `EXEC` guaranteed to commit?
 
-**Câu 5.** `EXEC` trả null trên RESP2/RESP3 có nghĩa gì? Các lệnh queued của attempt đó đã chạy chưa?
+**Question 5.** What does `EXEC` returning null in RESP2/RESP3 mean? Did the queued commands of that attempt run?
 
-**Câu 6.** `EXEC` trả một mảng có chứa lỗi runtime của `INCR`. Có chắc mọi lệnh sau nó đã rollback không?
+**Question 6.** `EXEC` returns an array containing a runtime error from `INCR`. Can you assume commands after it were rolled back?
 
-**Câu 7.** Nên dùng `UNWATCH` khi nào? `UNWATCH` khác `DISCARD` ra sao?
+**Question 7.** When should `UNWATCH` be used? How does `UNWATCH` differ from `DISCARD`?
 
-**Câu 8.** Sau một lần `EXEC` bị abort do watched key đổi, ứng dụng có cần `UNWATCH` rồi mới WATCH lại không?
+**Question 8.** After an `EXEC` aborts because a watched key changed, must the application call `UNWATCH` before `WATCH`ing again?
 
-**Câu 9.** Vì sao `WATCH` và `EXEC` phải chạy trên cùng một connection? Rủi ro khi mượn Jedis từ pool rồi trả lại trước EXEC?
+**Question 9.** Why must `WATCH` and `EXEC` run on the same connection? What is the risk of borrowing Jedis from a pool and returning it before `EXEC`?
 
-**Câu 10.** Từ Redis 6.0.9, một key watched hết hạn có thể gây điều gì? `WATCH` có tự gia hạn TTL không?
+**Question 10.** From Redis 6.0.9, what can an expiring watched key cause? Does `WATCH` automatically extend TTL?
 
-**Câu 11.** Tại sao `INCRBY` thường tốt hơn việc dùng `WATCH + GET + MULTI + SET` cho một counter đơn?
+**Question 11.** Why is `INCRBY` usually better than `WATCH + GET + MULTI + SET` for a simple counter?
 
-**Câu 12.** Một request đặt hàng đã được Redis EXEC thành công nhưng Java timeout trước khi nhận kết quả. Có được retry vô điều kiện không? Cần cơ chế nào?
+**Question 12.** An order reservation succeeded in Redis EXEC, but Java timed out before receiving the reply. May it retry unconditionally? What mechanism is needed?
 
-**Câu 13.** Redis Cluster chứa `stock:sku17` và `reserved:sku17` trên hai hash slot. Có dùng WATCH và transaction nhiều key như một transaction toàn cluster được không?
+**Question 13.** Redis Cluster holds `stock:sku17` and `reserved:sku17` in two different hash slots. Can WATCH and a multi-key transaction treat them as a single cluster-wide transaction?
 
-**Câu 14.** Tại sao WATCH một Hash có nhiều field cập nhật thường xuyên có thể gây xung đột dù trạng thái nghiệp vụ quan trọng chưa đổi?
+**Question 14.** Why can WATCHing a Hash with many frequently updated fields cause conflicts even when the key business state has not changed?
 
-**Câu 15.** Thế nào là retry có giới hạn, backoff/jitter, và vì sao chúng quan trọng khi stock là hot key?
+**Question 15.** What are bounded retries and backoff/jitter, and why do they matter when stock is a hot key?
 
-**Câu 16.** Lua/Redis Function có lợi thế gì khi điều kiện và ghi cần nằm phía server? Lua script có tự rollback những ghi đã xảy ra trước một lỗi runtime không?
+**Question 16.** What advantage do Lua/Redis Functions have when conditions and writes belong on the server? Does a Lua script roll back writes executed before a runtime error?
 
-**Câu 17.** Nếu ứng dụng cần giao dịch tiền trên PostgreSQL và Redis trong cùng một thao tác, WATCH có giải quyết transaction phân tán không?
+**Question 17.** If an application needs a monetary transaction spanning PostgreSQL and Redis in one step, does WATCH solve distributed transactions?
 
-**Câu 18.** Hãy nêu hai tình huống OCC cần retry và hai tình huống nên dừng để sửa dữ liệu/logic thay vì retry vô hạn.
+**Question 18.** Name two OCC scenarios where retrying makes sense and two scenarios where you should stop and fix data/logic rather than retrying infinitely.
 
-**Gợi ý đáp án:** (1) Lệnh xen kẽ làm hai client đọc cùng giá trị cũ. (2) MULTI/EXEC không cho chen lệnh trong giai đoạn EXEC nhưng không xác minh snapshot đọc trước; WATCH cho phép abort khi watched key đổi. (3) WATCH stock → GET → kiểm tra → MULTI → DECRBY → EXEC → xử lý null. (4) Không; WATCH theo dõi sửa đổi, không chỉ so giá trị cuối. (5) Transaction bị hủy, không lệnh queued nào thực thi. (6) Không; Redis không rollback lỗi runtime. (7) UNWATCH khi bỏ nhánh trước transaction, DISCARD bỏ hàng đợi đã MULTI. (8) Không bắt buộc; EXEC tự unwatch. (9) Watch gắn với connection; dùng khác connection không giữ điều kiện. (10) Có thể abort; WATCH không gia hạn TTL. (11) Một lệnh nguyên tử ít RTT hơn. (12) Không; cần idempotency/reconciliation. (13) Không; thiết kế cùng hash slot hoặc đổi kiến trúc. (14) Conflict ở cấp key toàn Hash. (15) Giới hạn tải khi cạnh tranh cao. (16) Kiểm tra và ghi nguyên tử ở server; script không có rollback tổng quát. (17) Không, dùng transaction DB/outbox/saga. (18) WATCH conflict/reshard có thể retry sau đọc lại; WRONGTYPE/malformed data cần sửa nguồn.
+**Suggested answers:** (1) Interleaved commands let two clients read the same stale value. (2) MULTI/EXEC prevents interleaving during EXEC but does not validate prior snapshots; WATCH aborts when watched keys change. (3) WATCH stock → GET → check → MULTI → DECRBY → EXEC → handle null. (4) No; WATCH tracks modifications, not just final value equality. (5) Transaction aborted, no queued commands ran. (6) No; Redis does not roll back runtime errors. (7) UNWATCH when exiting before transaction, DISCARD drops an already-MULTIed queue. (8) Not required; EXEC clears watches automatically. (9) Watch is connection-bound; different connections lose the precondition. (10) Can abort; WATCH does not extend TTL. (11) Single atomic command uses fewer RTTs. (12) No; needs idempotency/reconciliation. (13) No; use the same hash slot or change architecture. (14) Conflicts occur at the Hash key level. (15) Limit load under heavy contention. (16) Atomic server-side check-and-write; scripts lack general rollback. (17) No, use DB transactions/outbox/saga. (18) WATCH conflict/resharding can retry after re-read; WRONGTYPE/malformed data require fixing the source.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis Transactions — MULTI, EXEC, DISCARD, WATCH và optimistic locking](https://redis.io/docs/latest/develop/using-commands/transactions/)
-- [Redis WATCH — theo dõi key trong transaction](https://redis.io/docs/latest/commands/watch/)
-- [Redis UNWATCH — xóa trạng thái theo dõi](https://redis.io/docs/latest/commands/unwatch/)
-- [Redis MULTI — bắt đầu transaction](https://redis.io/docs/latest/commands/multi/)
-- [Redis EXEC — kết quả và WATCH abort](https://redis.io/docs/latest/commands/exec/)
-- [Redis DISCARD — hủy hàng đợi lệnh](https://redis.io/docs/latest/commands/discard/)
-- [Redis EXPIRE — TTL và thay đổi watched key](https://redis.io/docs/latest/commands/expire/)
-- [Redis FAQ — key hết hạn trong MULTI/EXEC](https://redis.io/faq/doc/11ed4zroc6/can-a-key-expire-within-a-multi-exec-transaction)
+- [Redis Transactions — MULTI, EXEC, DISCARD, WATCH, and optimistic locking](https://redis.io/docs/latest/develop/using-commands/transactions/)
+- [Redis WATCH — watching keys in a transaction](https://redis.io/docs/latest/commands/watch/)
+- [Redis UNWATCH — clearing watch state](https://redis.io/docs/latest/commands/unwatch/)
+- [Redis MULTI — starting a transaction](https://redis.io/docs/latest/commands/multi/)
+- [Redis EXEC — results and WATCH aborts](https://redis.io/docs/latest/commands/exec/)
+- [Redis DISCARD — discarding queued commands](https://redis.io/docs/latest/commands/discard/)
+- [Redis EXPIRE — TTL and watched key modifications](https://redis.io/docs/latest/commands/expire/)
+- [Redis FAQ — key expiration within a MULTI/EXEC transaction](https://redis.io/faq/doc/11ed4zroc6/can-a-key-expire-within-a-multi-exec-transaction)
 - [Redis Jedis — Pipelines and transactions](https://redis.io/docs/latest/develop/clients/jedis/transpipe/)
-- [Redis scripting — server-side atomicity và lỗi script](https://redis.io/docs/latest/develop/programmability/eval-intro/)
-- [Redis SET — NX và các option CAS theo phiên bản](https://redis.io/docs/latest/commands/set/)
-- [Redis Cluster specification — hash slot và multi-key](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
-- [Redis persistence — AOF, RDB, replication và durability](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+- [Redis scripting — server-side atomicity and script errors](https://redis.io/docs/latest/develop/programmability/eval-intro/)
+- [Redis SET — NX and versioned CAS options](https://redis.io/docs/latest/commands/set/)
+- [Redis Cluster specification — hash slots and multi-key](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
+- [Redis persistence — AOF, RDB, replication, and durability](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
 
-**Ghi nhớ:** `WATCH` là cơ chế **optimistic concurrency control**: theo dõi key **trước khi đọc**, kiểm tra điều kiện ở client, rồi gọi `EXEC` để chỉ commit nếu key không thay đổi. `EXEC` trả null khi có xung đột và các lệnh queued **chưa chạy**; `UNWATCH` chủ động bỏ theo dõi nếu không tiếp tục. WATCH không phải mutex, không thay transaction của database ngoài Redis, không ngăn duplicate request và không cung cấp rollback runtime. Thiết kế thực tế cần retry giới hạn, xử lý timeout không chắc kết quả, idempotency và quan sát contention; khi có lệnh nguyên tử sẵn hoặc Lua/Function phù hợp, hãy cân nhắc chúng để giảm round-trip và cửa sổ xung đột.
+**Key takeaway:** `WATCH` is an **optimistic concurrency control** mechanism: watch keys **before reading**, evaluate conditions on the client, and call `EXEC` to commit only if watched keys have not changed. `EXEC` returns null on conflict and queued commands **have not run**; `UNWATCH` proactively stops watching if not proceeding. WATCH is not a mutex, does not replace transactions in external databases, does not prevent duplicate requests, and does not provide runtime rollback. Practical designs require bounded retries, ambiguous-timeout handling, idempotency, and contention monitoring; when built-in atomic commands or Lua/Functions fit, consider them to cut round trips and shrink conflict windows.

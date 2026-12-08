@@ -1,111 +1,111 @@
-# Load test và xác định năng lực phục vụ của một instance Java trên Alibaba Cloud
+# Load Testing and Determining the Serving Capacity of a Java Instance on Alibaba Cloud
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Khi triển khai ứng dụng Java lên Alibaba Cloud, câu hỏi quan trọng không chỉ là “ứng dụng có chạy được không?” mà còn là: **một instance có thể phục vụ bao nhiêu yêu cầu mỗi giây trong khi vẫn đáp ứng cam kết chất lượng?** Load test (kiểm thử tải) tạo ra lưu lượng có kiểm soát để trả lời câu hỏi đó bằng số liệu thay vì suy đoán từ số vCPU hoặc dung lượng RAM.
+When deploying a Java application to Alibaba Cloud, the key question is not merely "can the application run?" but also: **how many requests per second can a single instance serve while still meeting quality commitments?** Load testing generates controlled traffic to answer that question with data rather than guessing from vCPU counts or RAM capacity.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt throughput, concurrency, response time, error rate và *năng lực phục vụ bền vững* của một instance.
-- Xây dựng kịch bản tải gần với hoạt động thực tế cho API Java/Spring Boot trên ECS hoặc một replica ứng dụng trong ACK.
-- Đo độ trễ, lỗi, CPU, bộ nhớ, GC, thread pool, connection pool và giới hạn của các hệ thống phụ thuộc.
-- Xác định ngưỡng tải đạt SLO, nhận diện điểm bão hòa, phân biệt lỗi ứng dụng với giới hạn của công cụ phát tải.
-- Quy đổi năng lực đo được thành số instance cần triển khai, có dự phòng và có phương pháp kiểm chứng lại.
+- Distinguish throughput, concurrency, response time, error rate, and the *sustainable serving capacity* of an instance.
+- Build load scenarios close to real operations for a Java/Spring Boot API on ECS or an application replica in ACK.
+- Measure latency, errors, CPU, memory, GC, thread pools, connection pools, and dependency limits.
+- Identify load thresholds meeting SLOs, recognize saturation points, and distinguish application errors from load-generator limitations.
+- Convert measured capacity into the number of instances to deploy, with headroom and a re-verification method.
 
-Ví dụ xuyên suốt giả định một dịch vụ Spring Boot cung cấp API đọc chi tiết sản phẩm, chạy trên một ECS instance của Alibaba Cloud. Phương pháp tương tự áp dụng cho một pod trong Alibaba Cloud Container Service for Kubernetes (ACK), miễn là **đối tượng đo và tài nguyên được cô lập, ghi nhận rõ**.
+The running example assumes a Spring Boot service providing a product-detail read API, running on an Alibaba Cloud ECS instance. The same methodology applies to a pod in Alibaba Cloud Container Service for Kubernetes (ACK), provided **the measurement target and resources are isolated and clearly recorded**.
 
-## 2. “Năng lực phục vụ một instance” có nghĩa là gì?
+## 2. What Does "Single-Instance Serving Capacity" Mean?
 
-Không có một con số RPS đúng cho mọi ứng dụng hoặc mọi API. Một endpoint đọc dữ liệu được cache có thể đạt thông lượng cao hơn nhiều so với endpoint tạo đơn hàng có transaction và ghi cơ sở dữ liệu. Vì thế, phải định nghĩa năng lực theo **cấu hình tài nguyên + phiên bản phần mềm + mẫu tải + điều kiện hệ thống phụ thuộc + SLO**.
+There is no universal RPS number valid for every application or API. A cached read endpoint can achieve much higher throughput than an order-creation endpoint with transactions and database writes. Therefore, capacity must be defined by **resource configuration + software version + load pattern + dependency conditions + SLO**.
 
-| Khái niệm | Cách hiểu | Điều cần tránh |
+| Concept | Meaning | What to Avoid |
 | --- | --- | --- |
-| Offered request rate | Số yêu cầu/giây mà bộ phát tải cố gắng gửi tới hệ thống | Nhầm số yêu cầu dự kiến với số đã được xử lý thành công |
-| Completed throughput (RPS) | Số yêu cầu đã hoàn thành/giây, nên tách riêng thành công và thất bại | Dùng tổng request gồm lỗi để tuyên bố năng lực |
-| Concurrency / in-flight requests | Số yêu cầu đang thực thi đồng thời tại một thời điểm | Coi 100 người dùng ảo tương đương 100 RPS |
-| Latency p50, p95, p99 | Các phân vị thời gian phản hồi; p95 là 95% mẫu không vượt quá giá trị đó | Chỉ theo dõi trung bình, bỏ qua đuôi phân phối |
-| Error rate | Tỷ lệ timeout, HTTP 5xx, các phản hồi không mong đợi hoặc lỗi nghiệp vụ theo quy ước | Chỉ đếm lỗi HTTP mà bỏ qua kết quả nghiệp vụ sai |
-| Saturation | Mức chạm giới hạn CPU, GC, pool, hàng đợi, I/O hoặc dependency | Quy tất cả nghẽn cổ chai cho CPU |
-| Sustainable capacity | Tải cao nhất **đã kiểm chứng** có thể duy trì trong khoảng đo quy định và vẫn đạt SLO | Lấy đỉnh RPS trong vài giây làm công suất triển khai |
+| Offered request rate | Requests per second the load generator attempts to send | Confusing intended request rate with successfully processed rate |
+| Completed throughput (RPS) | Completed requests per second, separating successes from failures | Using total requests including errors to claim capacity |
+| Concurrency / in-flight requests | Requests executing concurrently at a point in time | Equating 100 virtual users with 100 RPS |
+| Latency p50, p95, p99 | Response time percentiles; p95 means 95% of samples do not exceed this value | Tracking only averages and ignoring tail distribution |
+| Error rate | Rate of timeouts, HTTP 5xx, unexpected responses, or business failures by convention | Counting only HTTP errors while ignoring incorrect business results |
+| Saturation | Reaching limits of CPU, GC, pools, queues, I/O, or dependencies | Attributing all bottlenecks to CPU |
+| Sustainable capacity | Highest **verified** load maintainable over the defined window while meeting SLOs | Taking a few-second RPS spike as deployment capacity |
 
-Một tiêu chí chấp nhận minh họa cho `GET /api/v1/products/{id}` là: `p95 < 400 ms`, `p99 < 900 ms`, lỗi `< 1%`, không rơi lượt phát tải, không tăng hàng đợi không giới hạn và instance hoạt động ổn định trong **10 phút ở mỗi mức tải**. Giới hạn CPU trung bình `< 85%` có thể được thêm như chính sách dự phòng của hệ thống này; đó **không phải ngưỡng phổ quát**. Dự án thực tế phải tự chọn SLO dựa trên trải nghiệm người dùng, độ quan trọng của nghiệp vụ và ngân sách.
+An illustrative acceptance criterion for `GET /api/v1/products/{id}` is: `p95 < 400 ms`, `p99 < 900 ms`, errors `< 1%`, no dropped load-generator iterations, no unbounded queue growth, and stable instance operation for **10 minutes per load step**. An average CPU cap `< 85%` can be added as a headroom policy for this system; it is **not a universal threshold**. Real projects must choose SLOs based on user experience, business criticality, and budget.
 
-**Little's Law** giúp kiểm tra tính hợp lý của phép đo trong trạng thái ổn định:
+**Little's Law** helps sanity-check measurements in steady state:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó `L` là số request đồng thời trung bình trong hệ thống đang xét, `λ` là throughput hoàn thành trung bình (request/giây), `W` là thời gian trung bình request lưu trong chính hệ thống đó (giây). Chẳng hạn khi hoàn thành `200 req/s` và thời gian trung bình đầu cuối `0,15 s`, trung bình có khoảng `30` request in-flight. Công thức này **không** nói rằng tăng số người dùng ảo sẽ tuyến tính tăng RPS; nó giả định các đại lượng đo cùng ranh giới và hệ thống đủ ổn định.
+Where `L` is average concurrent requests in the system under observation, `λ` is average completed throughput (requests/second), and `W` is average time a request spends inside that same system (seconds). For instance, completing `200 req/s` with `0.15 s` average end-to-end time yields roughly `30` in-flight requests on average. This formula does **not** imply increasing virtual users linearly increases RPS; it assumes quantities are measured over the same boundary and the system is sufficiently stable.
 
-## 3. Xác định đúng ranh giới một instance
+## 3. Defining the Single-Instance Boundary Correctly
 
-Để kết quả có ý nghĩa, trước tiên phải quyết định đang đo cái gì: một **ECS instance chạy JVM**, một **container/pod**, hay một **replica ứng dụng**. Nếu máy ECS chạy nhiều JVM thì năng lực tổng của máy không tương đương năng lực riêng từng JVM. Nếu một pod có CPU limit khác tài nguyên vật lý của node, kết quả phải gắn với CPU limit đó.
+For meaningful results, first decide what is being measured: an **ECS instance running a JVM**, a **container/pod**, or an **application replica**. If an ECS machine runs multiple JVMs, total machine capacity does not equal individual JVM capacity. If a pod has a CPU limit lower than the node's physical resources, results must be tied to that CPU limit.
 
 ```mermaid
 flowchart LR
-    A[Máy phát tải PTS hoặc k6] -->|HTTP request| B[ALB / đường truy cập kiểm thử]
-    B --> C[Một ECS / một pod Java cần đo]
+    A[Load generator: PTS or k6] -->|HTTP request| B[ALB / test access path]
+    B --> C[Single ECS / single Java pod under test]
     C --> D[(ApsaraDB RDS / cache / OSS)]
     C -. Metrics & traces .-> E[ARMS / CloudMonitor / SLS]
-    A -. Kết quả latency & lỗi .-> F[Bảng kết quả load test]
+    A -. Latency & error results .-> F[Load test results table]
     E --> F
 ```
 
-Nếu đi qua Application Load Balancer (ALB), hãy cấu hình để lưu lượng đo tới **đúng một backend** và kiểm chứng số request trên backend đó. Đường đi qua ALB cũng làm kết quả chứa phần thời gian mạng và load balancer; cần nêu rõ phạm vi này trong báo cáo. Trong ACK, tạm cô lập một replica cho bài đo hoặc chọn một test deployment với replica cố định và tắt HPA trong thời gian thí nghiệm có kiểm soát. Khi muốn đo năng lực cả cụm, phải thực hiện một thí nghiệm khác.
+If routing through an Application Load Balancer (ALB), configure it so test traffic reaches **exactly one backend** and verify the request count on that backend. Going through ALB also includes network and load balancer time in results; state this scope clearly in the report. In ACK, temporarily isolate one replica for the measurement or use a dedicated test deployment with fixed replicas and disable HPA during the controlled experiment. Measuring cluster-wide capacity requires a separate experiment.
 
-Các phụ thuộc như RDS, Redis/Tair, OSS, API bên ngoài và DNS vẫn có thể trở thành điểm nghẽn. Vì thế, “một instance đạt 250 RPS” thực chất là **250 RPS trong điều kiện dependency được ghi nhận**, không có nghĩa có thể tăng lên 10 instance rồi mặc nhiên đạt 2.500 RPS.
+Dependencies such as RDS, Redis/Tair, OSS, external APIs, and DNS can still become bottlenecks. Thus, "one instance achieves 250 RPS" actually means **250 RPS under the recorded dependency conditions**, not that scaling to 10 instances will automatically yield 2,500 RPS.
 
-## 4. Thiết kế thí nghiệm trước khi phát tải
+## 4. Designing the Experiment Before Generating Load
 
-### 4.1. Chốt cấu hình và điều kiện kiểm thử
+### 4.1. Lock Configuration and Test Conditions
 
-Ghi vào biên bản tối thiểu:
+Record at minimum in the test log:
 
-| Thành phần | Ví dụ cần ghi |
+| Component | Example Details to Record |
 | --- | --- |
-| Hạ tầng | Region/zone, loại ECS và vCPU/RAM; hoặc ACK requests/limits của pod, số replica bằng 1 |
-| Runtime | Java/JDK version, framework version, loại GC, heap `-Xms`/`-Xmx`, giới hạn container, JVM options |
-| Ứng dụng | Git commit/build, cấu hình thread pool, HTTP server, timeout, connection pool, mức logging |
-| Dịch vụ phụ thuộc | Phiên bản/cấu hình RDS, cache, kích thước pool, giới hạn kết nối, dataset, trạng thái cache |
-| Mạng | Vị trí load generator, protocol, TLS, ALB/cổng trực tiếp, keep-alive, retry policy |
-| Mẫu tải | Tỷ lệ endpoint, kích thước payload, loại người dùng, phân bố dữ liệu, yêu cầu đọc/ghi, SLO |
-| Môi trường | Staging hoặc môi trường hiệu năng được phép thử, không có tác vụ cạnh tranh ngoài kế hoạch |
+| Infrastructure | Region/zone, ECS type and vCPU/RAM; or ACK pod requests/limits, replica count = 1 |
+| Runtime | Java/JDK version, framework version, GC type, heap `-Xms`/`-Xmx`, container limits, JVM options |
+| Application | Git commit/build, thread pool, HTTP server, timeouts, connection pool configs, logging level |
+| Dependencies | RDS/cache version/config, pool sizes, connection limits, dataset, cache state |
+| Network | Load generator location, protocol, TLS, ALB/direct port, keep-alive, retry policy |
+| Load pattern | Endpoint mix, payload sizes, user types, data distribution, read/write ratio, SLO |
+| Environment | Authorized staging or performance environment, no unscheduled competing jobs |
 
-Đặt máy phát tải gần region kiểm thử để giảm nhiễu do Internet; nếu mục tiêu là trải nghiệm người dùng toàn cầu thì đo thêm từ nhiều khu vực như một thí nghiệm riêng. Đồng bộ thời gian và ghi nhận thời điểm bắt đầu/kết thúc để đối chiếu metric máy phát với metric ứng dụng.
+Place the load generator close to the test region to reduce Internet noise; if the goal is global user experience, measure from multiple regions as a separate experiment. Synchronize clocks and record start/end timestamps to correlate generator metrics with application metrics.
 
-### 4.2. Mô phỏng giao dịch thực tế
+### 4.2. Simulating Realistic Transactions
 
-Một thử nghiệm chỉ gọi liên tục cùng một ID sản phẩm có thể vô tình đo tốc độ cache. Ví dụ workload của hệ thống thương mại điện tử có thể gồm **60% xem chi tiết sản phẩm, 25% tìm kiếm, 10% đọc giỏ hàng, 5% cập nhật giỏ hàng**; đây là tỷ lệ minh họa, không phải đặc điểm mặc định của dịch vụ Alibaba Cloud. Khi chỉ muốn đo một endpoint, cần ghi rõ đó là *micro-benchmark ở cấp API*, chưa đại diện cho năng lực của cả dịch vụ.
+A test repeatedly calling the same product ID may inadvertently measure cache speed. For example, an e-commerce workload might comprise **60% product detail views, 25% search, 10% cart reads, 5% cart updates**; these are illustrative ratios, not default characteristics of Alibaba Cloud services. When measuring only a single endpoint, clearly label it an *API-level micro-benchmark*, not representative of full-service capacity.
 
-Thiết kế dữ liệu test sao cho ID truy cập có phân bố phù hợp, số record đủ lớn, payload giống thực tế, cache ở trạng thái được định nghĩa (`cold`, `warm` hoặc phối hợp), token được cấp hợp lệ và các thao tác ghi có cơ chế tái tạo hoặc rollback dữ liệu thử nghiệm. Chỉ phát tải vào hệ thống được phép và xác định trước chi phí phát sinh của ECS, PTS, băng thông, database và giám sát.
+Design test data so accessed IDs have realistic distribution, record counts are large enough, payloads mirror production, cache state is explicitly defined (`cold`, `warm`, or mixed), tokens are validly issued, and write operations have data reset or rollback mechanisms. Only send load to authorized systems and estimate costs for ECS, PTS, bandwidth, databases, and monitoring beforehand.
 
-**Retry cần được kiểm soát:** nếu client tự retry khi timeout thì số request thực tế vào backend có thể lớn hơn số thao tác nghiệp vụ ban đầu. Báo cáo riêng tỷ lệ retry và chính sách timeout; không để retry che lỗi hoặc khuếch đại tải ngoài dự kiến.
+**Retries must be controlled:** if clients automatically retry on timeout, actual backend requests may exceed initial business operations. Report retry rates and timeout policies separately; do not let retries mask errors or amplify load unexpectedly.
 
-### 4.3. Chọn mô hình phát tải
+### 4.3. Choosing a Load Model
 
-- **Closed model (theo người dùng ảo):** mỗi VU gửi request, chờ hoàn thành rồi mới gửi tiếp; phù hợp mô phỏng chuỗi hành vi có think time. Khi hệ thống chậm đi, tốc độ yêu cầu thường tự giảm, dễ gây *coordinated omission* nếu dùng cách này để tìm ngưỡng RPS.
-- **Open model (theo arrival rate):** máy phát cố gắng tạo request theo nhịp xác định, không phụ thuộc request trước đã hoàn tất. Phù hợp đo khả năng phục vụ tại các mốc `100`, `200`, `250`, `300 req/s`. Phải giám sát số lượt bị rơi do **máy phát tải không kịp phát**.
+- **Closed model (virtual-user based):** each VU sends a request, waits for completion, then sends the next; suited for simulating user journeys with think time. When the system slows down, request rate drops automatically, easily causing *coordinated omission* if used to find RPS thresholds.
+- **Open model (arrival-rate based):** the generator attempts to issue requests at a fixed pace regardless of whether prior requests completed. Suited for measuring serving capacity at steps like `100`, `200`, `250`, `300 req/s`. Monitor dropped iterations caused by the **load generator failing to keep pace**.
 
-Để xác định công suất, nên dùng open model ở từng mức RPS và xác nhận rằng máy phát không quá tải CPU, băng thông, giới hạn connection hay số VU.
+For capacity determination, use an open model at each RPS step and verify that the generator is not saturated on CPU, bandwidth, connection limits, or VU count.
 
-## 5. Quy trình tải theo từng giai đoạn
+## 5. Staged Load Testing Procedure
 
-1. **Smoke test:** vài request để xác nhận URL, DNS, TLS, token, dữ liệu, HTTP status và metric đều hoạt động.
-2. **Baseline:** đo độ trễ và mức CPU khi gần như không tải, phát hiện lỗi cấu hình hoặc dependency trước khi benchmark.
-3. **Warm-up:** chạy tải thấp 5–10 phút để JVM JIT, class loading, pool kết nối và cache đạt trạng thái dự kiến. Không dùng riêng số liệu warm-up để công bố năng lực.
-4. **Step load:** tăng theo bậc, thí dụ `50 → 100 → 150 → 200 → 250 → 300 → 350 req/s`; duy trì mỗi bậc khoảng 10 phút, tách giai đoạn chuyển tiếp ra khỏi cửa sổ đánh giá.
-5. **Tìm điểm gãy:** ở gần mức đầu tiên không đạt SLO, tăng/giảm theo bước nhỏ hơn, chẳng hạn giữa `250` và `300 req/s` đo thêm `275` và `285`.
-6. **Soak test:** giữ mức ứng viên khoảng 30–60 phút hoặc lâu hơn theo đặc điểm hệ thống để tìm memory leak, connection leak, tích tụ queue, log/disk pressure, GC pause tăng dần.
-7. **Spike/recovery test:** gửi đợt tăng tải ngắn có giới hạn rồi trả về bình thường; quan sát timeout, retry, khả năng hồi phục và sự tích tụ công việc.
+1. **Smoke test:** a few requests to confirm URL, DNS, TLS, tokens, test data, HTTP statuses, and metrics all work.
+2. **Baseline:** measure latency and CPU near zero load to catch configuration or dependency errors before benchmarking.
+3. **Warm-up:** run low load for 5–10 minutes so JVM JIT, class loading, connection pools, and caches reach expected steady state. Do not use warm-up metrics alone to publish capacity.
+4. **Step load:** increase in steps, e.g., `50 → 100 → 150 → 200 → 250 → 300 → 350 req/s`; hold each step for about 10 minutes, excluding transition phases from the evaluation window.
+5. **Find the breaking point:** near the first step failing the SLO, adjust in finer increments—for example, test `275` and `285` between `250` and `300 req/s`.
+6. **Soak test:** hold the candidate load for 30–60 minutes or longer depending on system traits to uncover memory leaks, connection leaks, queue buildup, log/disk pressure, or rising GC pauses.
+7. **Spike/recovery test:** send a bounded traffic burst and return to normal; observe timeouts, retries, recovery time, and backlog clearance.
 
-Giữa các lần đo, reset dữ liệu test/queue và khôi phục trạng thái đã định nghĩa nếu cần. Chạy lặp lại mức ứng viên ít nhất vài lần vào điều kiện tương đương để xem sai số; biến động lớn cho thấy môi trường chưa đủ ổn định. Không tăng tải vô hạn khi hệ thống đã gây ảnh hưởng tới dependency dùng chung.
+Between runs, reset test data/queues and restore defined state if needed. Repeat the candidate load several times under equivalent conditions to assess variance; high variance indicates an unstable environment. Never increase load unboundedly when impacting shared dependencies.
 
-## 6. Ví dụ thực hành với k6 cho Spring Boot API
+## 6. Hands-On Example with k6 for a Spring Boot API
 
-Giả sử endpoint kiểm thử là `GET /api/v1/products/123`. Có thể dùng Alibaba Cloud **Performance Testing Service (PTS)** để xây dựng kịch bản và phát tải, hoặc k6 trên máy phát tải riêng. Ví dụ k6 sau sử dụng `constant-arrival-rate`, cho phép đổi RPS của mỗi lần chạy bằng biến môi trường. Nội dung tương đương có thể dựng thành các bậc tải trong PTS.
+Suppose the endpoint under test is `GET /api/v1/products/123`. You can use Alibaba Cloud **Performance Testing Service (PTS)** to build scenarios and generate load, or k6 on a dedicated load generator. The k6 example below uses `constant-arrival-rate`, allowing the RPS of each run to be set via an environment variable. Equivalent steps can be configured in PTS.
 
-Tạo file `load.js` trên **máy phát tải** với nội dung:
+Create `load.js` on the **load generator**:
 
 ```javascript
 import http from 'k6/http';
@@ -115,7 +115,7 @@ const rate = Number(__ENV.RATE || 100);
 const baseUrl = __ENV.BASE_URL;
 
 if (!baseUrl) {
-  throw new Error('Cần truyền BASE_URL cho máy chủ kiểm thử');
+  throw new Error('BASE_URL must be provided for the test server');
 }
 
 export const options = {
@@ -153,12 +153,12 @@ export default function () {
 
   check(response, {
     'HTTP 200': (res) => res.status === 200,
-    'body không rỗng': (res) => Boolean(res.body),
+    'non-empty body': (res) => Boolean(res.body),
   });
 }
 ```
 
-Ví dụ gọi trên shell có k6:
+Example shell invocation with k6:
 
 ```bash
 k6 run -e BASE_URL=https://staging.example.internal -e RATE=200 -e DURATION=10m load.js
@@ -166,135 +166,135 @@ k6 run -e BASE_URL=https://staging.example.internal -e RATE=250 -e DURATION=10m 
 k6 run -e BASE_URL=https://staging.example.internal -e RATE=300 -e DURATION=10m load.js
 ```
 
-`BASE_URL` là URL môi trường thử nghiệm do nhóm tự cấu hình; không phải endpoint có thật. Nếu API cần đăng nhập, truyền `TEST_TOKEN` qua cơ chế secret của môi trường chạy và tránh ghi token vào log, script hoặc command history. Với hệ thống thực, cần thay đường dẫn, kiểm tra thêm tính đúng đắn của dữ liệu và phân phối nhiều ID để tránh đánh giá quá cao nhờ cache.
+`BASE_URL` is a test environment URL configured by your team; it is not a real endpoint. If the API requires authentication, pass `TEST_TOKEN` through the execution environment's secret mechanism and avoid writing tokens to logs, scripts, or command history. For real systems, replace the path, validate data correctness, and distribute requests across multiple IDs to avoid overestimating capacity due to caching.
 
-Giải thích các metric quan trọng trong kết quả k6:
+Key k6 metrics explained:
 
-- `http_reqs`: tổng request đã gửi; so với thời lượng để xác nhận RPS thực.
-- `http_req_duration`: thời gian thực hiện HTTP request; quan sát các phân vị và ghi rõ ranh giới đo. Với hành trình nhiều API, đo thêm thời gian transaction đầu cuối.
-- `http_req_failed`: tỷ lệ request bị coi là thất bại theo quy tắc k6; `checks` còn xác nhận status và nội dung trả về mong đợi.
-- `dropped_iterations`: lịch phát tải không thực hiện được, ví dụ thiếu VU; nếu khác 0, không được suy ra backend thiếu năng lực chỉ từ việc offered rate chưa đạt.
-- `vus`/`vus_max`: số VU đang dùng/giới hạn, giúp nhận diện thiếu khả năng phát tải. VU là mô hình thực thi của k6, không trực tiếp là số người dùng thật.
+- `http_reqs`: total requests sent; divide by duration to confirm actual RPS.
+- `http_req_duration`: HTTP request duration; examine percentiles and note the measurement boundary. For multi-API journeys, measure end-to-end transaction time separately.
+- `http_req_failed`: failure rate per k6 rules; `checks` additionally verifies expected status codes and response bodies.
+- `dropped_iterations`: scheduled iterations that could not execute, e.g., due to insufficient VUs; if non-zero, do not infer backend saturation solely because the offered rate fell short.
+- `vus`/`vus_max`: active/max VUs, helping identify generator capacity shortages. A VU is k6's execution unit, not directly a real user.
 
-`maxVUs` cao không tự bảo đảm máy phát đủ CPU/network. Nên thử chuẩn máy phát bằng endpoint hoặc mock nhẹ trong điều kiện được phép, theo dõi tài nguyên của chính generator và khi cần phân tán phát tải. Việc tăng số VU chỉ hỗ trợ giữ nhịp arrival rate khi request bị kéo dài, không cải thiện năng lực xử lý của backend.
+High `maxVUs` alone does not guarantee the generator has enough CPU or network bandwidth. Calibrate the generator against a lightweight endpoint or mock under authorized conditions, monitor generator resources, and distribute load generation when necessary. Increasing VUs only helps maintain the arrival rate when requests slow down; it does not increase backend processing capacity.
 
-## 7. Đo đồng thời ở ứng dụng và hạ tầng Alibaba Cloud
+## 7. Measuring Simultaneously Across Application and Alibaba Cloud Infrastructure
 
-Đồ thị từ k6/PTS cho biết phía client đang gặp gì. Để tìm nguyên nhân, phải ghép với metric của **đúng instance nhận tải** và dependency tại cùng thời gian.
+Charts from k6/PTS show what the client experiences. To find the root cause, correlate them with metrics from the **exact instance under load** and its dependencies over the same window.
 
-| Lớp | Metric nên theo dõi | Công cụ/nguồn thường dùng |
+| Layer | Metrics to Track | Common Tools / Sources |
 | --- | --- | --- |
-| Load generator | Offered RPS, completed RPS, p50/p95/p99, timeout, HTTP status, dropped iterations, CPU generator | k6 hoặc Alibaba Cloud PTS |
-| JVM/Spring Boot | Request latency/status theo route, active request, thread pool, heap/non-heap, GC pause/count, process CPU, queue | Micrometer + Spring Boot Actuator; Application Real-Time Monitoring Service (ARMS) khi được cấu hình |
-| ECS hoặc pod | CPU sử dụng, CPU throttling nếu có quota, RAM/RSS, network in/out, disk I/O, restart/OOM | CloudMonitor, ECS metrics, ACK/Kubernetes metrics |
-| Database | Query latency, slow SQL, connection count, CPU, disk IOPS, lock/wait, pool wait time | Giám sát ApsaraDB RDS và metric connection pool |
-| Cache/queue | Hit/miss, latency, eviction, connection, backlog, consumer lag | Metric Tair/Redis, Message Queue hoặc hệ thống tương ứng |
-| Logs/traces | Exception, `429`, `5xx`, timeout, dependency spans, trace chậm | Simple Log Service (SLS), ARMS/tracing khi được bật |
+| Load generator | Offered RPS, completed RPS, p50/p95/p99, timeouts, HTTP status, dropped iterations, generator CPU | k6 or Alibaba Cloud PTS |
+| JVM/Spring Boot | Request latency/status by route, active requests, thread pools, heap/non-heap, GC pauses/count, process CPU, queues | Micrometer + Spring Boot Actuator; Application Real-Time Monitoring Service (ARMS) when configured |
+| ECS or pod | CPU usage, CPU throttling if quota-limited, RAM/RSS, network in/out, disk I/O, restarts/OOM | CloudMonitor, ECS metrics, ACK/Kubernetes metrics |
+| Database | Query latency, slow SQL, connection count, CPU, disk IOPS, locks/waits, pool wait time | ApsaraDB RDS monitoring and connection pool metrics |
+| Cache/queue | Hit/miss, latency, evictions, connections, backlog, consumer lag | Tair/Redis, Message Queue, or corresponding system metrics |
+| Logs/traces | Exceptions, `429`, `5xx`, timeouts, dependency spans, slow traces | Simple Log Service (SLS), ARMS/tracing when enabled |
 
-Với Spring Boot, có thể bật `spring-boot-starter-actuator` và cấu hình Micrometer registry phù hợp để xuất metric. Cần quản lý bảo mật endpoint quan sát (ví dụ không công khai `/actuator/prometheus` ra Internet), thống nhất nhãn endpoint để tránh cardinality quá lớn, và kiểm tra metric server/cấu hình Actuator phù hợp với phiên bản Spring Boot đang dùng. Ghi nhận tần suất lấy mẫu; sampling quá thưa có thể che spike CPU hoặc GC.
+With Spring Boot, enable `spring-boot-starter-actuator` and configure an appropriate Micrometer registry to export metrics. Secure observability endpoints (e.g., do not expose `/actuator/prometheus` to the Internet), standardize endpoint labels to prevent high cardinality, and verify metrics-server/Actuator configuration for your Spring Boot version. Record sampling intervals; overly coarse sampling can hide CPU or GC spikes.
 
-### Cách đọc tín hiệu nghẽn cổ chai
+### Interpreting Bottleneck Signals
 
-| Quan sát đồng thời | Giả thuyết cần xác minh | Cách kiểm tra tiếp |
+| Simultaneous Observation | Hypothesis to Verify | Next Check |
 | --- | --- | --- |
-| CPU Java/ECS gần trần, RPS không tăng, p99 tăng mạnh | CPU-bound, serialization, crypto, hotspot hoặc giới hạn CPU | Profile CPU, so sánh CPU theo tiến trình, kiểm tra throttling và flame graph |
-| CPU còn thấp nhưng request chờ lâu | DB/network/lock, pool hoặc hàng đợi nghẽn | Theo dõi pool wait, slow query, trace dependency, thread dump |
-| GC pause/heap tăng dần trong soak test | Allocation quá nhiều, memory pressure hoặc leak | Đo allocation/GC, heap sau các chu kỳ GC, kiểm tra RSS và OOM |
-| Nhiều `429` hoặc `503` từ gateway/dependency | Rate limit, connection quota hoặc hệ thống phụ thuộc quá tải | Xác định nơi trả mã lỗi qua log/trace và metric gateway/dependency |
-| Offered RPS cao nhưng nhiều `dropped_iterations`, backend còn nhàn | Máy phát tải hoặc cấu hình VU không đủ | Đo CPU/network generator, tăng nguồn phát hoặc điều chỉnh VU có kiểm soát |
-| Số connection/queue tăng liên tục dù p95 lúc đầu tốt | Tải không bền vững; backlog tích lũy | Kéo dài bước tải/soak test, xem thời gian phục hồi và tốc độ queue tăng |
+| Java/ECS CPU near ceiling, RPS flat, p99 surges | CPU-bound work, serialization, crypto, hotspots, or CPU limits | Profile CPU, compare per-process CPU, inspect throttling and flame graphs |
+| CPU still low while requests wait long | DB/network/lock, pool, or queue bottleneck | Inspect pool wait, slow queries, dependency traces, thread dumps |
+| GC pauses/heap steadily grow during soak test | Excessive allocation, memory pressure, or leak | Measure allocation/GC, post-GC heap over cycles, RSS and OOM events |
+| Many `429` or `503` responses from gateway/dependencies | Rate limits, connection quotas, or overloaded downstream services | Identify error source via logs/traces and gateway/dependency metrics |
+| High offered RPS with many `dropped_iterations`, backend idle | Insufficient load generator or VU configuration | Check generator CPU/network, add generators, or adjust VUs carefully |
+| Connections/queues climb steadily even if initial p95 looks fine | Unsustainable load; accumulating backlog | Extend step/soak duration, observe recovery time and queue growth rate |
 
-Khi thấy độ trễ tăng, hãy xác minh thành phần bị bão hòa trước khi tăng số vCPU hoặc thread. Ví dụ tăng `maximumPoolSize` của HikariCP có thể tăng số truy vấn cùng lúc vào RDS và khiến database chậm hơn nếu RDS đã bão hòa.
+When latency rises, identify the saturated component before adding vCPUs or threads. For instance, raising HikariCP `maximumPoolSize` can send more concurrent queries to RDS and slow the database down further if RDS is already saturated.
 
-## 8. Xác định ngưỡng RPS từ kết quả thực nghiệm
+## 8. Determining the RPS Threshold from Experimental Results
 
-Giả sử một ECS chạy Spring Boot với cấu hình cố định. Sau warm-up, nhóm thu được dữ liệu **minh họa** sau (mỗi mức giữ 10 phút, không có dropped iterations):
+Suppose an ECS instance runs Spring Boot with fixed settings. After warm-up, the team collects the following **illustrative** data (10 minutes per step, zero dropped iterations):
 
-| RPS phát đến | RPS thành công xấp xỉ | p95 | p99 | Tỷ lệ lỗi | CPU ứng dụng trung bình | Đạt tiêu chí? |
+| Offered RPS | Approx. Successful RPS | p95 | p99 | Error Rate | Avg App CPU | Meets Criteria? |
 | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 100 | 100 | 95 ms | 190 ms | 0,0% | 32% | Đạt |
-| 150 | 150 | 130 ms | 250 ms | 0,0% | 46% | Đạt |
-| 200 | 200 | 210 ms | 440 ms | 0,1% | 61% | Đạt |
-| 250 | 249,5 | 320 ms | 710 ms | 0,2% | 76% | Đạt |
-| 300 | 295,8 | 480 ms | 1.100 ms | 1,4% | 89% | Không đạt |
-| 350 | 341,6 | 1.200 ms | 2.700 ms | 2,4% | 97% | Không đạt |
+| 100 | 100 | 95 ms | 190 ms | 0.0% | 32% | Pass |
+| 150 | 150 | 130 ms | 250 ms | 0.0% | 46% | Pass |
+| 200 | 200 | 210 ms | 440 ms | 0.1% | 61% | Pass |
+| 250 | 249.5 | 320 ms | 710 ms | 0.2% | 76% | Pass |
+| 300 | 295.8 | 480 ms | 1,100 ms | 1.4% | 89% | Fail |
+| 350 | 341.6 | 1,200 ms | 2,700 ms | 2.4% | 97% | Fail |
 
-Theo SLO minh họa (`p95 < 400 ms`, `p99 < 900 ms`, lỗi `< 1%`) và chính sách CPU trung bình `< 85%`, **250 RPS là mức cao nhất đã đo và xác nhận đạt điều kiện**. Không gọi nó là công suất cực đại chính xác: ngưỡng thật có thể nằm giữa `250` và `300 RPS`. Cần đo thêm `275` và `285 RPS`, thử lặp lại, rồi chạy soak test ở mức được chọn. Số ở bảng chỉ để thực hành cách đọc kết quả, **không phải benchmark chính thức của Alibaba Cloud, ECS, Java hay Spring Boot**.
+Under the illustrative SLO (`p95 < 400 ms`, `p99 < 900 ms`, errors `< 1%`) and average CPU policy `< 85%`, **250 RPS is the highest measured and confirmed passing level**. Do not call it the exact maximum capacity: the true threshold may lie between `250` and `300 RPS`. Measure `275` and `285 RPS`, repeat trials, and run a soak test at the chosen level. Table values are solely for practicing result interpretation and are **not official benchmarks of Alibaba Cloud, ECS, Java, or Spring Boot**.
 
-Trong báo cáo, nên phân biệt ba giá trị:
+In the report, distinguish three values:
 
-1. **Peak observed throughput:** đỉnh RPS quan sát được, có thể vượt SLO và vì vậy không dùng để sizing.
-2. **Validated sustainable capacity (`C_validated`):** RPS thành công cao nhất đã đo ổn định và đạt SLO với workload/cấu hình cụ thể.
-3. **Planning capacity (`C_plan`):** công suất quy hoạch sau khi chừa dự phòng cho biến động tải, rolling deployment, nhiễu tài nguyên và sai số đo.
+1. **Peak observed throughput:** maximum observed RPS, which may violate SLOs and therefore must not be used for sizing.
+2. **Validated sustainable capacity (`C_validated`):** highest successful RPS stably measured and meeting SLOs under a specific workload and configuration.
+3. **Planning capacity (`C_plan`):** capacity used for planning after reserving headroom for traffic fluctuations, rolling deployments, resource noise, and measurement error.
 
-Ví dụ một nhóm chọn hệ số quy hoạch `0,70` theo yêu cầu vận hành của mình:
+For example, a team chooses a planning factor of `0.70` based on operational requirements:
 
 \[
-C_{plan} = C_{validated} \times 0{,}70
-= 250 \times 0{,}70 = 175\ \text{req/s/instance}
+C_{plan} = C_{validated} \times 0.70
+= 250 \times 0.70 = 175\ \text{req/s/instance}
 \]
 
-Nếu đỉnh tải dự báo là `1.600 req/s` với **cùng workload**:
+If forecasted peak load is `1,600 req/s` for the **same workload**:
 
 \[
 N_{base}=\left\lceil \frac{1600}{175}\right\rceil=10
 \]
 
-Nếu còn phải giữ đủ năng lực khi **một instance bị mất**, điều kiện đơn giản là `(N - 1) × 175 ≥ 1600`, suy ra tối thiểu **11 instance**. Đây chỉ là tính toán khởi đầu: load balancer phải phân phối đủ đều, database/cache phải chịu nổi tổng tải, availability zone và ngân sách phải được xem xét. Trong hệ thống đa dạng endpoint, một RPS của API đọc sản phẩm không thể đại diện cho một RPS của mọi giao dịch; cần benchmark bằng workload mix tương ứng.
+If full capacity must still hold when **one instance is lost**, the simple condition `(N - 1) × 175 ≥ 1600` yields at least **11 instances**. This is only an initial calculation: the load balancer must distribute evenly, databases/caches must handle aggregate load, and availability zones plus budgets must be evaluated. In multi-endpoint systems, RPS for a product-read API cannot represent RPS for all transactions; benchmark with the corresponding workload mix.
 
-Khi thử scale từ 1 lên N instance, phải thực hiện **cluster load test** riêng để đo hiệu suất mở rộng, contention trên RDS, giới hạn ALB, cache hot key và network. Khả năng scale tuyến tính chỉ là giả định cần kiểm chứng.
+When scaling from 1 to N instances, conduct a separate **cluster load test** to measure scaling efficiency, RDS contention, ALB limits, cache hot keys, and networking. Linear scaling is an assumption that must be verified.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-- **Công bố RPS tối đa bằng đỉnh giây đơn lẻ:** một đợt burst thành công không chứng minh có thể duy trì liên tục; luôn gắn RPS với SLO và thời lượng.
-- **Chỉ nhìn CPU:** CPU thấp vẫn có thể do chờ database, lock, external API hoặc thiếu connection pool; phải ghép metric nhiều lớp.
-- **Đo khi auto scaling đang thay đổi số replica:** làm mất ý nghĩa “một instance”. Ghi rõ số replica thực và cô lập mục tiêu.
-- **Lạm dụng cache khi test một ID:** tạo kết quả cao nhưng không đại diện cho workload sản xuất; dùng dữ liệu và phân bố ID thực tế.
-- **Chỉ dùng số người dùng ảo:** không suy ra RPS khi thiếu think time, latency, mô hình open/closed và nhịp phát tải.
-- **Bỏ qua generator:** `dropped_iterations` hoặc generator CPU cao có thể khiến kết luận về backend sai.
-- **Tính RPS từ toàn bộ HTTP status:** lỗi 5xx/429 không phải năng lực xử lý nghiệp vụ thành công; phân loại status/timeout rõ ràng.
-- **Test quá ngắn:** không bắt được GC, memory leak, backlog, cache eviction hoặc phụ thuộc xuống cấp theo thời gian.
-- **Đo ở staging quá khác production:** kích cỡ RDS, cache, TLS, dataset, log/tracing và tài nguyên khác nhau có thể làm kết quả lệch lớn.
-- **Nhân thẳng RPS một instance lên số instance:** các hệ thống phụ thuộc dùng chung có thể bão hòa trước khi đạt thông lượng dự kiến.
+- **Publishing max RPS from a single-second peak:** a successful burst does not prove continuous sustainability; always tie RPS to SLOs and duration.
+- **Looking only at CPU:** low CPU can still coincide with waiting on databases, locks, external APIs, or exhausted connection pools; correlate multi-layer metrics.
+- **Measuring while auto scaling changes replica counts:** invalidates "single-instance" results. Record exact replica counts and isolate the target.
+- **Over-relying on cache by testing a single ID:** produces inflated numbers unrepresentative of production workloads; use realistic data and ID distributions.
+- **Using only virtual user counts:** RPS cannot be derived without think time, latency, open/closed model details, and pacing.
+- **Ignoring generator health:** `dropped_iterations` or high generator CPU can skew conclusions about the backend.
+- **Computing RPS from all HTTP statuses:** 5xx/429 errors are not successful business capacity; break down statuses and timeouts clearly.
+- **Running tests that are too short:** misses GC behavior, memory leaks, backlog buildup, cache eviction, or dependency degradation over time.
+- **Testing in staging vastly different from production:** differing RDS tiers, caches, TLS, datasets, logging/tracing, and resources can cause large discrepancies.
+- **Multiplying single-instance RPS linearly by instance count:** shared dependencies may saturate well before projected aggregate throughput.
 
-## 10. Mẫu biên bản báo cáo load test
+## 10. Load Test Report Template
 
-Người học có thể ghi một báo cáo có khả năng tái lập theo cấu trúc sau:
+Learners can record a reproducible report using the following structure:
 
 ```text
-Thí nghiệm: Single-instance Spring Boot product-detail capacity
-Thời gian: <ngày giờ và múi giờ>
-Môi trường: <region/zone, ECS type hoặc ACK pod requests/limits>
+Experiment: Single-instance Spring Boot product-detail capacity
+Time: <date, time, and timezone>
+Environment: <region/zone, ECS type or ACK pod requests/limits>
 Build: <commit, JDK, Spring Boot, JVM options>
-Dependency: <RDS/cache config, dataset, cache state>
-Đường truy cập: <direct/ALB, số backend=1, TLS/network>
-Workload: <endpoint hoặc tỷ trọng API, payload, token, retry, think time>
-SLO: p95 < ... ms; p99 < ... ms; error < ...%; duration ... phút
-Generator: <PTS/k6 version, region, loại arrival model, VU, dropped requests>
+Dependencies: <RDS/cache config, dataset, cache state>
+Access path: <direct/ALB, backend count=1, TLS/network>
+Workload: <endpoint or API mix, payload, token, retry, think time>
+SLO: p95 < ... ms; p99 < ... ms; error < ...%; duration ... minutes
+Generator: <PTS/k6 version, region, arrival model type, VUs, dropped requests>
 
-Từng mức tải:
+Per load step:
   - offered RPS, successful RPS, error breakdown
-  - p50/p95/p99, timeout, dropped iterations
-  - CPU/RAM/GC/pool/queue và metric dependency tại cùng thời điểm
+  - p50/p95/p99, timeouts, dropped iterations
+  - CPU/RAM/GC/pools/queues and dependency metrics at the same timestamps
 
-Kết luận:
-  - C_validated: ... req/s, được xác nhận tại ... phút và ... lần chạy
-  - Khoảng ngưỡng chưa xác định: ... đến ... req/s
-  - C_plan: ... req/s/instance, hệ số dự phòng và lý do
-  - Điểm nghẽn, thay đổi cấu hình, rủi ro còn lại
-  - Link dashboard, kết quả thô, script và phiên bản cấu hình
+Conclusions:
+  - C_validated: ... req/s, verified over ... minutes and ... runs
+  - Unverified threshold range: ... to ... req/s
+  - C_plan: ... req/s/instance, headroom factor, and rationale
+  - Bottlenecks, configuration changes, remaining risks
+  - Links to dashboards, raw results, scripts, and config versions
 ```
 
-### Tiêu chí hoàn thành bài thực hành
+### Lab Completion Criteria
 
-Bài đo đạt yêu cầu khi: (1) xác nhận chỉ một instance nhận tải; (2) có kịch bản tải và dữ liệu đã mô tả; (3) có SLO và thời lượng rõ ràng; (4) thu đủ latency, throughput, lỗi và metric ứng dụng/hạ tầng/dependency; (5) chứng minh generator không làm sai số liệu; (6) chọn mức RPS bền vững bằng số đo, có bước đo sát ngưỡng; và (7) đưa ra phép tính sizing cùng giả định phải thử lại khi scale.
+The measurement passes when: (1) it is confirmed only one instance receives load; (2) the load scenario and test data are documented; (3) SLOs and durations are explicit; (4) latency, throughput, errors, and app/infra/dependency metrics are captured; (5) the generator is proven not to distort results; (6) sustainable RPS is chosen from measurements with steps near the threshold; and (7) sizing calculations include assumptions that must be re-tested when scaling.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao `p95` và `p99` có thể tăng mạnh dù latency trung bình tăng ít? Điều này ảnh hưởng thế nào tới trải nghiệm người dùng?
-2. Khi máy phát cố gắng gửi `300 req/s` nhưng có nhiều `dropped_iterations`, bạn cần xác minh điều gì trước khi kết luận backend đạt hay không đạt `300 RPS`?
-3. Một instance có CPU 45% nhưng p99 vượt SLO và connection pool chờ dài. Bạn sẽ kiểm tra metric nào tiếp theo?
-4. Vì sao kết quả benchmark một API GET có cache không đủ để sizing toàn bộ ứng dụng có giao dịch ghi?
-5. Nếu mỗi instance có `C_plan = 175 req/s`, tải đỉnh `1.600 req/s` và cần chịu mất một instance, phép tính tối thiểu cho N là gì? Những dependency nào có thể làm phép tính sai khi scale thật?
+1. Why can `p95` and `p99` rise sharply even when average latency increases only slightly? How does this affect user experience?
+2. When the generator attempts `300 req/s` but records many `dropped_iterations`, what must you verify before concluding whether the backend can handle `300 RPS`?
+3. An instance shows 45% CPU while p99 violates SLO and connection pools have long waits. Which metrics would you inspect next?
+4. Why is benchmarking a cached GET API insufficient for sizing an entire application that includes write transactions?
+5. If each instance has `C_plan = 175 req/s`, peak load is `1,600 req/s`, and one instance loss must be tolerated, what is the minimum calculation for N? Which dependencies could invalidate this calculation at full scale?
 
-**Kết luận thực hành:** Năng lực phục vụ của một instance Java phải được định nghĩa bằng **mức tải duy trì đã được kiểm chứng đáp ứng SLO trong điều kiện nêu rõ**, kèm giới hạn của công cụ phát tải và hệ thống phụ thuộc. Trên Alibaba Cloud, kết hợp PTS hoặc k6 với quan sát ứng dụng, ECS/ACK, RDS và ARMS/CloudMonitor/SLS giúp chuyển kết quả load test thành quyết định sizing có thể giải thích, lặp lại và kiểm chứng.
+**Practical takeaway:** the serving capacity of a Java instance must be defined as **the verified sustained load meeting SLOs under stated conditions**, alongside load-generator and dependency limits. On Alibaba Cloud, combining PTS or k6 with application, ECS/ACK, and RDS observability via ARMS/CloudMonitor/SLS turns load test results into explainable, repeatable, and verifiable sizing decisions.

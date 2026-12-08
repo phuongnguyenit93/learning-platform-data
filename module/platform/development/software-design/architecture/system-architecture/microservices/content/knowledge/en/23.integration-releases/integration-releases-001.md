@@ -1,65 +1,65 @@
-# Pipeline độc lập cho từng dịch vụ và điều kiện phát hành tự chủ
+# Independent Pipelines per Service and Conditions for Autonomous Releases
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong kiến trúc microservices, mỗi dịch vụ đảm nhiệm một năng lực nghiệp vụ, có vòng đời thay đổi riêng và thường do một nhóm chịu trách nhiệm. Nếu mọi dịch vụ phải chờ cùng một pipeline tổng hoặc cùng một đợt triển khai, hệ thống vẫn bị ràng buộc theo nhịp phát hành chung dù đã chia nhỏ mã nguồn.
+In a microservices architecture, each service is responsible for a business capability, has its own change lifecycle, and is typically owned by one team. If every service must wait for the same monolithic pipeline or the same deployment window, the system remains coupled to a shared release cadence even though the codebase has been split.
 
-**Pipeline độc lập** là luồng tự động kiểm tra, đóng gói và triển khai dành cho một dịch vụ cụ thể. **Phát hành tự chủ** là khả năng nhóm sở hữu dịch vụ quyết định khi nào đưa một phiên bản đã đủ điều kiện vào môi trường đích, trong phạm vi các quy tắc an toàn chung. Tự chủ không có nghĩa bỏ qua kiểm thử, bảo mật, hợp đồng tích hợp hoặc khả năng khôi phục.
+An **independent pipeline** is an automated flow for verification, packaging, and deployment dedicated to a specific service. **Autonomous release** is the ability of the team owning a service to decide when to promote a qualified version to a target environment, within shared safety rules. Autonomy does not mean bypassing testing, security, integration contracts, or recoverability.
 
-Sau bài này, người học có thể:
-- Phân biệt độc lập về mã nguồn, build, pipeline, artifact và triển khai.
-- Thiết kế đường đi từ commit tới production cho từng microservice với các cổng kiểm soát rõ ràng.
-- Xác định điều kiện để phát hành một dịch vụ mà không phải đồng bộ phát hành toàn hệ thống.
-- Xử lý tương thích API, sự kiện và schema dữ liệu trong quá trình phát hành lệch phiên bản.
-- Chọn chiến lược rollout, quan sát và khôi phục phù hợp với rủi ro thay đổi.
+After this lesson, learners will be able to:
+- Distinguish independence across source code, builds, pipelines, artifacts, and deployments.
+- Design the path from commit to production for each microservice with clear control gates.
+- Identify the conditions required to release a service without synchronizing a system-wide release.
+- Handle API, event, and data schema compatibility during mixed-version releases.
+- Choose rollout, observability, and recovery strategies aligned with change risk.
 
-## 2. Độc lập thực sự nghĩa là gì?
+## 2. What Does True Independence Mean?
 
-Một dịch vụ có thể ở repository riêng nhưng vẫn không phát hành độc lập nếu phải dùng phiên bản thư viện chung mới nhất, phải chờ dịch vụ khác nâng cấp API hoặc mọi nhóm đều cần họp để chốt một release train. Ngược lại, nhiều dịch vụ cùng nằm trong monorepo vẫn có thể phát hành độc lập nếu hệ thống build và triển khai xác định đúng phạm vi ảnh hưởng.
+A service may live in its own repository and still fail to release independently if it must use the latest shared library version, wait for another service to upgrade an API, or require every team to meet and sign off on a release train. Conversely, multiple services living in a monorepo can still release independently if the build and deployment systems accurately scope the impact.
 
-| Khía cạnh | Mục tiêu độc lập | Điều cần giữ chung |
+| Aspect | Independence Goal | What Must Remain Shared |
 | --- | --- | --- |
-| Nguồn mã | Thay đổi dịch vụ A không mặc định kích hoạt release B | Chuẩn mã nguồn, quy tắc review, quản lý dependency |
-| CI | A có bộ kiểm thử, build và kết quả riêng | Mẫu pipeline, quy tắc tối thiểu về chất lượng |
-| Artifact | A tạo image/package bất biến, định danh riêng | Registry, ký artifact, truy xuất nguồn gốc và SBOM |
-| CD | A triển khai và rollback riêng, có release history riêng | Cơ chế phân quyền, cấu hình môi trường, quan sát |
-| Nghiệp vụ | A có thể tiến hóa giao diện theo hướng tương thích | Hợp đồng giữa producer và consumer, chính sách deprecation |
-| Vận hành | Nhóm A sở hữu lỗi và SLO của A | Chính sách an toàn production và xử lý sự cố liên dịch vụ |
+| Source code | A change in service A does not trigger a release of B by default | Code standards, review rules, dependency management |
+| CI | A has its own test suite, build, and results | Pipeline templates, minimum quality rules |
+| Artifact | A produces an immutable image/package with its own identity | Registry, artifact signing, provenance, and SBOM |
+| CD | A deploys and rolls back independently, with its own release history | Authorization mechanisms, environment configuration, observability |
+| Business capability | A can evolve its interface in a compatible manner | Producer-consumer contracts, deprecation policy |
+| Operations | Team A owns A's errors and SLOs | Production safety policies and cross-service incident handling |
 
-Mô hình mong muốn là **tự chủ trong giới hạn chuẩn nền tảng**: platform team cung cấp đường ray triển khai và kiểm soát bắt buộc, còn service team chọn thời điểm phát hành khi đã đi qua các điều kiện đó.
+The desired model is **autonomy within platform guardrails**: the platform team provides the deployment rails and mandatory controls, while the service team chooses when to release once those conditions are met.
 
-## 3. Luồng CI/CD tham chiếu cho một microservice
+## 3. Reference CI/CD Flow for a Microservice
 
 ~~~mermaid
 flowchart TD
-    A[Commit hoặc pull request của dịch vụ] --> B[Lint, unit test, kiểm tra mã]
-    B --> C[Build và kiểm tra bảo mật]
-    C --> D[Integration và contract tests]
-    D --> E[Đóng gói artifact bất biến]
-    E --> F[Đưa artifact lên registry]
-    F --> G[Triển khai vào môi trường kiểm chứng]
-    G --> H[Smoke test và kiểm tra tương thích]
-    H --> I{Release gate đạt?}
-    I -- Không --> J[Chặn phát hành và tạo tín hiệu xử lý]
-    I -- Có --> K[Rollout từng phần ở production]
-    K --> L{Tín hiệu vận hành ổn định?}
-    L -- Không --> M[Dừng rollout, rollback hoặc roll forward]
-    L -- Có --> N[Mở rộng traffic và chốt release]
+    A[Service commit or pull request] --> B[Lint, unit tests, code checks]
+    B --> C[Build and security checks]
+    C --> D[Integration and contract tests]
+    D --> E[Package immutable artifact]
+    E --> F[Push artifact to registry]
+    F --> G[Deploy to verification environment]
+    G --> H[Smoke tests and compatibility checks]
+    H --> I{Release gate passed?}
+    I -- No --> J[Block release and generate actionable signal]
+    I -- Yes --> K[Progressive rollout in production]
+    K --> L{Operational signals stable?}
+    L -- No --> M[Halt rollout, rollback or roll forward]
+    L -- Yes --> N[Expand traffic and finalize release]
 ~~~
 
-Các giai đoạn có thể triển khai bằng GitHub Actions, GitLab CI, Jenkins hoặc một hệ thống tương đương. Hình trên mô tả **quan hệ trách nhiệm**, không yêu cầu mỗi dịch vụ sở hữu một công cụ CI riêng.
+These stages can be implemented using GitHub Actions, GitLab CI, Jenkins, or an equivalent system. The diagram above illustrates **responsibility relationships**, not a requirement that each service own a separate CI tool.
 
-**CI trên pull request** kiểm chứng thay đổi có thể hợp nhất an toàn. **CI trên nhánh phát hành** tạo artifact được lưu và định danh. **CD** mang đúng artifact đã được kiểm chứng qua các môi trường; tránh rebuild bằng nguồn mã mới ở từng môi trường vì kết quả có thể khác nhau.
+**CI on pull requests** verifies that changes can be merged safely. **CI on the release branch** builds, stores, and identifies the artifact. **CD** promotes the exact verified artifact across environments; avoid rebuilding from fresh source code in each environment because the output may differ.
 
-Một pipeline hữu ích phải tạo ra bằng chứng: commit, phiên bản, digest image, kết quả test, bản kiểm tra dependency, môi trường đích, lịch sử ai hoặc chính sách nào phê duyệt, và kết quả rollout.
+A useful pipeline must produce evidence: commit, version, image digest, test results, dependency scan records, target environment, approval history (who or which policy approved), and rollout outcome.
 
-## 4. Kích hoạt đúng dịch vụ cần chạy
+## 4. Triggering Only the Services That Need to Run
 
-**Nhiều repository:** pipeline của catalog-service được kích hoạt bởi thay đổi trong repository catalog-service, các cập nhật cấu hình/secret liên quan và những trigger thủ công hoặc định kỳ được cho phép.
+**Multi-repository:** the catalog-service pipeline is triggered by changes in the catalog-service repository, related configuration/secret updates, and authorized manual or scheduled triggers.
 
-**Monorepo:** pipeline của catalog-service quan sát các đường dẫn thuộc dịch vụ và phụ thuộc build thực tế của nó. Thay đổi ở shared library phải kích hoạt kiểm tra cho các dịch vụ thực sự phụ thuộc thư viện đó; thay đổi README không liên quan không nên gây phát hành hàng loạt.
+**Monorepo:** the catalog-service pipeline watches paths belonging to the service and its actual build dependencies. Changes to a shared library must trigger checks for the services that actually depend on that library; unrelated README edits should not cause mass releases.
 
-Ví dụ quy ước kích hoạt dạng mô tả:
+Example declarative trigger convention:
 
 ~~~yaml
 service: catalog-service
@@ -74,171 +74,171 @@ artifact:
   identity: immutable_digest
 ~~~
 
-Đây là **cấu hình minh họa**, không phải cú pháp có thể nạp trực tiếp vào một công cụ CI. Khi hiện thực hóa, cần xác định đồ thị phụ thuộc, đường dẫn cấu hình triển khai, phiên bản image và quyền của trigger. Không để pipeline của A thực hiện lệnh deploy B chỉ vì hai dịch vụ cùng dựa vào một thư viện.
+This is an **illustrative configuration**, not syntax that can be loaded directly into a CI tool. During implementation, you must define the dependency graph, deployment configuration paths, image versioning, and trigger permissions. Do not let A's pipeline execute a deploy command for B just because both services depend on the same library.
 
-## 5. Các cổng kiểm soát chất lượng của từng pipeline
+## 5. Quality Control Gates for Each Pipeline
 
-Mỗi cổng phải trả lời được: **kiểm tra điều gì, bằng chứng nào cho thấy đạt, ai xử lý khi thất bại, và có cho phép đi tiếp hay không**.
+Each gate must answer: **what is being checked, what evidence proves it passed, who handles failures, and whether progression is allowed**.
 
-| Giai đoạn | Điều kiện gợi ý | Khi không đạt |
+| Stage | Suggested Conditions | On Failure |
 | --- | --- | --- |
-| Review và build | Nhánh được bảo vệ; review theo quy định; build lặp lại được | Không merge hoặc không tạo release |
-| Unit/static analysis | Unit test, lint, quy tắc chất lượng và phát hiện lỗi nghiêm trọng đạt ngưỡng | Chặn build |
-| Security/supply chain | Dependency scan, secret scan, image scan, quy tắc license, provenance phù hợp | Chặn khi vi phạm chính sách; ngoại lệ phải được ghi nhận có thời hạn |
-| Tích hợp | Test với database, broker và các adapter chính trong môi trường kiểm soát | Chặn đưa artifact đi tiếp |
-| Contract | API/event của phiên bản mới còn đáp ứng hợp đồng consumer đang được hỗ trợ | Chặn phát hành breaking change |
-| Kiểm chứng triển khai | Startup, readiness, migration, smoke test và xác thực cấu hình/secrets thành công | Chặn promote |
-| Production rollout | SLO, error rate, latency, saturation và tín hiệu nghiệp vụ trong ngưỡng chính sách | Tạm dừng, rollback hoặc roll forward |
+| Review and build | Protected branch; required reviews; repeatable build | Do not merge or do not create release |
+| Unit/static analysis | Unit tests, lint, quality rules, and critical bug detection meet thresholds | Block build |
+| Security/supply chain | Dependency scan, secret scan, image scan, license rules, valid provenance | Block on policy violation; exceptions must be time-bound and recorded |
+| Integration | Tests against database, broker, and key adapters in a controlled environment | Block artifact progression |
+| Contract | New version's API/events still satisfy supported consumer contracts | Block breaking change release |
+| Deployment verification | Startup, readiness, migration, smoke tests, and config/secrets validation succeed | Block promotion |
+| Production rollout | SLO, error rate, latency, saturation, and business signals within policy thresholds | Pause, rollback, or roll forward |
 
-Ngưỡng cụ thể phải lấy từ yêu cầu nghiệp vụ, mức độ rủi ro và SLO thực tế của từng dịch vụ. Một chính sách chung có thể bắt buộc các loại kiểm tra, nhưng không nên áp một giá trị latency tùy ý cho mọi service.
+Specific thresholds must be derived from business requirements, risk levels, and the actual SLOs of each service. A shared policy may mandate categories of checks, but should not enforce an arbitrary latency value across every service.
 
-Một số kiểm tra tích hợp nặng hoặc kiểm thử hỗn loạn có thể chạy theo lịch hay trước thay đổi rủi ro cao; không phải lúc nào cũng cần đặt toàn bộ vào đường đi nhanh của mọi commit. Cần chỉ rõ loại test nào là **release gate** bắt buộc, loại nào là tín hiệu bổ sung và chính sách xử lý khi phát hiện vấn đề muộn.
+Some heavy integration checks or chaos tests can run on a schedule or before high-risk changes; not everything belongs on the fast path of every commit. It must be clearly specified which tests are mandatory **release gates**, which are supplementary signals, and what policy governs late-discovered issues.
 
-## 6. Artifact bất biến và truy xuất nguồn gốc
+## 6. Immutable Artifacts and Provenance Traceability
 
-Nguyên tắc quan trọng: **build một lần, phát hành cùng một artifact**.
+Core principle: **build once, release the exact same artifact**.
 
-1. CI build image/package và gắn định danh phiên bản cùng mã commit.
-2. Registry lưu artifact theo digest bất biến. Tag có thể thuận tiện để tra cứu nhưng không thay cho digest.
-3. Pipeline ghi kết quả kiểm tra, provenance, SBOM hoặc chữ ký theo chính sách tổ chức.
-4. CD đưa chính digest đã được chấp thuận qua các môi trường. Khác biệt giữa staging và production nằm ở cấu hình được quản lý, không ở một lần build lại.
-5. Mỗi triển khai ghi dịch vụ, môi trường, digest trước/sau, thời điểm, người hoặc automation kích hoạt, kết quả quan sát.
+1. CI builds the image/package and attaches a version identifier along with the commit hash.
+2. The registry stores artifacts by immutable digest. Tags can be convenient for lookup, but do not replace digests.
+3. The pipeline records test results, provenance, SBOM, or signatures according to organizational policy.
+4. CD promotes the exact approved digest across environments. Differences between staging and production lie in managed configuration, not in a rebuild.
+5. Every deployment records the service, environment, before/after digest, timestamp, triggering person or automation, and observed outcome.
 
-Ví dụ lịch sử phát hành: catalog-service phiên bản 2.8.4 trỏ tới digest sha256:...; production đang chạy 2.8.3; chuyển đổi chỉ ảnh hưởng deployment của catalog-service. Khi sự cố xảy ra, lịch sử này giúp xác định chính xác thứ đã thay đổi và artifact có thể khôi phục.
+Example release history: catalog-service version 2.8.4 points to digest sha256:...; production is running 2.8.3; the transition affects only the catalog-service deployment. When an incident occurs, this history identifies exactly what changed and which artifact can be restored.
 
-Không đưa secret vào image hoặc log. Dùng secret manager, danh tính workload, quyền tối thiểu và cơ chế cấp credential ngắn hạn như OIDC khi nền tảng hỗ trợ. Tách rõ quyền build, quyền ghi registry và quyền deploy production.
+Do not embed secrets in images or logs. Use a secret manager, workload identity, least privilege, and short-lived credential issuance such as OIDC when supported by the platform. Strictly separate build permissions, registry write permissions, and production deployment permissions.
 
-## 7. Điều kiện để một dịch vụ được phát hành tự chủ
+## 7. Conditions for a Service to Release Autonomously
 
-Dịch vụ chỉ thật sự có khả năng phát hành độc lập khi **đồng thời** thỏa mãn các nhóm điều kiện sau.
+A service can only achieve genuine independent releasability when it satisfies **all** of the following condition groups simultaneously.
 
-### 7.1. Ranh giới sở hữu rõ ràng
+### 7.1. Clear Ownership Boundaries
 
-Có nhóm chịu trách nhiệm code, pipeline, cấu hình, dữ liệu, vận hành và xử lý sự cố của dịch vụ. Tài nguyên triển khai, namespace, service account và quyền CI/CD được tách đủ để release A không vô tình ghi đè B. Hạ tầng dùng chung vẫn được quản lý theo chuẩn chung.
+A team owns the service's code, pipeline, configuration, data, operations, and incident response. Deployment resources, namespaces, service accounts, and CI/CD permissions are sufficiently isolated so that releasing A cannot accidentally overwrite B. Shared infrastructure continues to be managed under shared standards.
 
-### 7.2. Hợp đồng liên dịch vụ tương thích
+### 7.2. Compatible Inter-Service Contracts
 
-API mới cần giữ hành vi đã cam kết với consumer cũ trong cửa sổ tương thích. Hợp đồng REST/gRPC có thể kiểm chứng bằng contract tests; event cần có schema evolution rule. Không giả định producer và mọi consumer đều nâng cấp cùng lúc.
+A new API must preserve committed behavior for older consumers during the compatibility window. REST/gRPC contracts can be verified with contract tests; events require schema evolution rules. Never assume the producer and all consumers upgrade at the same time.
 
-Ví dụ thay đổi response: trước đây GET /products trả về id và name; bản mới thêm optional field category. Consumer cũ thường vẫn đọc được. Ngược lại, xóa name, đổi kiểu id hoặc đổi nghĩa trạng thái có thể là breaking change dù cả hai dịch vụ vẫn build thành công.
+Example response change: previously GET /products returned id and name; the new version adds an optional field category. Older consumers can usually still read it. Conversely, removing name, changing the type of id, or altering status semantics can be a breaking change even if both services still build successfully.
 
-Quy trình an toàn khi bỏ trường cũ:
-1. Thêm đường đi mới tương thích và công bố hợp đồng mới.
-2. Chuyển consumer sang sử dụng đường đi mới, quan sát phiên bản còn sử dụng trường cũ.
-3. Chỉ loại bỏ trường cũ sau khi hết giai đoạn hỗ trợ, có bằng chứng không còn consumer phụ thuộc.
+Safe process for removing an old field:
+1. Add a new compatible path and publish the new contract.
+2. Migrate consumers to use the new path and monitor versions still consuming the old field.
+3. Remove the old field only after the support window ends and evidence confirms no remaining dependent consumers.
 
-### 7.3. Thay đổi dữ liệu không bắt buộc lockstep
+### 7.3. Data Changes Without Mandatory Lockstep
 
-Dịch vụ ưu tiên sở hữu schema và quyền ghi dữ liệu của mình. Với migration, dùng chiến lược **expand → migrate → contract**:
-- **Expand:** thêm cột/bảng/field mới theo cách ứng dụng cũ vẫn hoạt động.
-- **Migrate:** triển khai code đọc/ghi tương thích, chuyển dữ liệu cũ dần dần, kiểm tra hoàn chỉnh.
-- **Contract:** loại bỏ cấu trúc cũ sau khi chắc chắn phiên bản cũ không còn sử dụng.
+Services should preferably own their own schemas and write permissions. For migrations, use the **expand → migrate → contract** strategy:
+- **Expand:** add new columns/tables/fields in a way that keeps the old application working.
+- **Migrate:** deploy compatible read/write code, gradually backfill old data, and verify completeness.
+- **Contract:** remove old structures after confirming the old version is no longer in use.
 
-Migration phải có idempotency phù hợp, đánh giá thời gian lock và tải sản xuất, kế hoạch xử lý khi chạy dở. Rollback ứng dụng không tự động đảo ngược một migration phá hủy dữ liệu; nếu không thể đảo ngược an toàn, cần kế hoạch **roll forward**.
+Migrations must have appropriate idempotency, assessment of lock duration and production load, and a plan for partial execution failures. Application rollback does not automatically reverse a destructive migration; if safe reversal is impossible, a **roll forward** plan is required.
 
-### 7.4. Dịch vụ có khả năng vận hành khi phiên bản lệch nhau
+### 7.4. Ability to Operate Under Mixed Versions
 
-Trong rolling/canary deployment, old và new instances cùng tồn tại. Caller và callee cũng có thể ở các version khác nhau. Cần quan tâm timeout, retry có giới hạn, idempotency, circuit breaker, xử lý duplicate event và tính tương thích message. Các biện pháp này giảm phụ thuộc vào thời điểm triển khai đồng loạt.
+During rolling/canary deployments, old and new instances coexist. Callers and callees may also run different versions. Pay attention to timeouts, bounded retries, idempotency, circuit breakers, duplicate event handling, and message compatibility. These measures reduce dependency on simultaneous deployment timing.
 
-### 7.5. Bằng chứng vận hành đủ để đưa ra quyết định
+### 7.5. Sufficient Operational Evidence for Decisions
 
-Có health/readiness probe, log có correlation id, tracing và metric theo service/version. Mỗi release cần biết phiên bản nào tạo lỗi, người dùng hoặc flow nào bị ảnh hưởng và ngưỡng nào khiến rollout phải dừng.
+Have health/readiness probes, logs with correlation IDs, tracing, and metrics broken down by service/version. Every release needs visibility into which version produces errors, which users or flows are affected, and which thresholds trigger a rollout halt.
 
-### 7.6. Quy tắc phát hành minh bạch
+### 7.6. Transparent Release Rules
 
-Quy định rõ thời điểm có thể tự động promote, khi nào cần duyệt thủ công (ví dụ thay đổi dữ liệu rủi ro cao), ai có quyền override, cách lưu dấu vết phê duyệt và cách xử lý khẩn cấp. Gate có thể khác theo mức độ rủi ro mà vẫn dùng cùng nền tảng CI/CD. Không biến việc chờ một cuộc họp release tập trung thành điều kiện mặc định cho mọi thay đổi nhỏ.
+Clearly define when promotion can be automated, when manual approval is required (for example, high-risk data changes), who has override authority, how approval trails are stored, and how emergencies are handled. Gates may vary by risk level while sharing the same CI/CD platform. Do not turn waiting for a centralized release meeting into the default condition for every minor change.
 
-## 8. Từ deploy đến release: rollout và feature flag
+## 8. From Deploy to Release: Rollouts and Feature Flags
 
-**Deploy** là đưa bản chạy mới lên hạ tầng. **Release** là cho người dùng hoặc hệ thống phụ thuộc sử dụng hành vi mới. Hai thời điểm có thể khác nhau nếu dùng feature flag hoặc traffic routing.
+**Deploy** is placing the new runtime artifact onto infrastructure. **Release** is exposing the new behavior to users or dependent systems. These two moments can be decoupled using feature flags or traffic routing.
 
-- **Rolling update:** thay thế từng phần instance, phù hợp thay đổi tương thích và khả năng quan sát tốt.
-- **Canary:** cho một tỷ lệ nhỏ traffic vào bản mới, so sánh tín hiệu với baseline rồi tăng dần.
-- **Blue/green:** giữ hai môi trường chạy, chuyển traffic khi phiên bản mới đạt điều kiện; cần tính toán chi phí và tác động dữ liệu.
-- **Feature flag:** deploy code trước, mở tính năng riêng theo nhóm hoặc thời gian; có cơ chế dọn flag để tránh nợ kỹ thuật.
+- **Rolling update:** replaces instances incrementally; suitable for compatible changes with strong observability.
+- **Canary:** routes a small percentage of traffic to the new version, compares signals against a baseline, and then ramps up gradually.
+- **Blue/green:** maintains two running environments and switches traffic once the new version qualifies; requires accounting for cost and data impact.
+- **Feature flag:** deploys code first and enables the feature selectively by cohort or schedule; includes a flag cleanup mechanism to prevent technical debt.
 
-Quy tắc canary minh họa: triển khai 5% traffic, theo dõi error rate, độ trễ p95, saturation và tỷ lệ giao dịch thành công trong khoảng quan sát đã định; nếu vượt budget hoặc phát sinh lỗi nghiêm trọng thì tự động dừng, còn tín hiệu ổn định thì chuyển 25%, 50%, 100%. **Các phần trăm và ngưỡng ở đây chỉ là ví dụ**; production phải dùng dữ liệu lưu lượng, SLO và đặc điểm nghiệp vụ thực tế.
+Illustrative canary rule: roll out to 5% of traffic, monitor error rate, p95 latency, saturation, and transaction success rate over a defined observation window; if error budgets are breached or critical errors arise, halt automatically; if signals remain stable, shift to 25%, 50%, 100%. **Percentages and thresholds here are examples only**; production must use actual traffic volume, SLOs, and business characteristics.
 
-Đừng chỉ nhìn HTTP 200. Một dịch vụ thanh toán có thể vẫn phản hồi 200 nhưng ghi giao dịch sai. Release gate cần kết hợp metric hạ tầng, chất lượng request và chỉ số nghiệp vụ.
+Do not look solely at HTTP 200. A payment service might still respond with 200 while recording incorrect transactions. Release gates must combine infrastructure metrics, request quality, and business indicators.
 
-## 9. Rollback, roll forward và đường xử lý sự cố
+## 9. Rollback, Roll Forward, and Incident Handling Paths
 
-Thiết kế cơ chế dừng phát hành trước khi phát hành lần đầu:
+Design release stop mechanisms before the first release:
 
-- **Rollback artifact:** khi phiên bản mới gây lỗi và dữ liệu/hợp đồng vẫn tương thích, quay traffic hoặc deployment về digest ổn định gần nhất.
-- **Roll forward:** khi dữ liệu đã chuyển đổi hoặc việc đảo migration là nguy hiểm, triển khai bản sửa tương thích mới, có thể khóa tính năng lỗi tạm thời.
-- **Kill switch/feature flag:** tắt hành vi mới nhanh mà không cần thay toàn bộ image nếu đã thiết kế sẵn.
-- **Điều tra:** dùng deployment marker, tracing, logs, alert và event timeline để kết nối lỗi với phiên bản.
-- **Hậu kiểm:** ghi nguyên nhân, cải thiện test/gate/runbook khi có chứng cứ thực tế.
+- **Artifact rollback:** when the new version causes errors and data/contracts remain compatible, route traffic or deployment back to the latest stable digest.
+- **Roll forward:** when data has already been transformed or reversing a migration is dangerous, deploy a new compatible fix, optionally disabling the faulty feature temporarily.
+- **Kill switch/feature flag:** disable new behavior rapidly without replacing the entire image if designed upfront.
+- **Investigation:** use deployment markers, tracing, logs, alerts, and event timelines to correlate errors with versions.
+- **Postmortem:** document root causes and improve tests/gates/runbooks based on concrete evidence.
 
-Pipeline rollback phải được kiểm thử định kỳ trong điều kiện đại diện. Không tuyên bố rằng một nút rollback có thể phục hồi mọi loại migration, sự kiện đã phát đi hoặc tác động nghiệp vụ ngoài hệ thống.
+Rollback pipelines must be tested periodically under representative conditions. Never claim that a rollback button can undo every migration, already-emitted event, or external business side effect.
 
-## 10. Các kiểu phụ thuộc có thể phá vỡ phát hành tự chủ
+## 10. Dependency Patterns That Break Autonomous Releases
 
-| Phụ thuộc | Dấu hiệu | Cách cải thiện |
+| Dependency | Symptom | Remediation |
 | --- | --- | --- |
-| Shared database | Hai dịch vụ cùng sửa trực tiếp một bảng | Tách quyền sở hữu, dùng API/event và kế hoạch di trú dữ liệu |
-| Shared library bắt buộc đồng phiên bản | Release A luôn yêu cầu nâng toàn bộ service | Phiên bản hóa thư viện, giữ API tương thích và dependency độc lập |
-| Breaking API/event | A deploy là B lỗi ngay | Contract tests, hỗ trợ phiên bản cũ trong cửa sổ chuyển đổi |
-| Release train tập trung | Mọi thay đổi chờ ngày phát hành chung | Gate tự động theo service; duyệt theo rủi ro và trách nhiệm |
-| Pipeline monolith | Một job rebuild/deploy toàn bộ hệ thống | Tách trigger, artifact, promotion và release history theo service |
-| Config/secrets dùng chung thiếu cô lập | Deploy A ghi đè cấu hình B | IaC/manifest tách theo service, policy phân quyền và review |
-| Kiểm thử end-to-end duy nhất | Thay đổi nhỏ phải chờ test toàn hệ thống rất lâu | Dịch chuyển kiểm tra hợp đồng và tích hợp về từng service; giữ E2E cho critical journeys |
+| Shared database | Two services directly modify the same table | Separate ownership, use APIs/events and a data migration plan |
+| Shared library requiring lockstep versions | Releasing A always forces upgrading all services | Version the library, keep APIs compatible and dependencies independent |
+| Breaking API/event | Deploying A immediately breaks B | Contract tests, support old versions during transition window |
+| Centralized release train | Every change waits for a common release date | Automated per-service gates; approval aligned with risk and ownership |
+| Monolithic pipeline | One job rebuilds/deploys the whole system | Separate triggers, artifacts, promotions, and release history per service |
+| Shared config/secrets lacking isolation | Deploying A overwrites B's configuration | Separate IaC/manifests per service, RBAC policies, and reviews |
+| Sole reliance on end-to-end tests | Small changes wait extensively for full-system tests | Shift contract and integration checks to each service; reserve E2E for critical journeys |
 
-Một thay đổi có tác động xuyên dịch vụ đôi khi vẫn cần phối hợp. **Tự chủ** là giảm số thay đổi buộc phối hợp, không phủ nhận các tình huống như migration chia sẻ, thay đổi giao thức nền hoặc sự cố nghiêm trọng.
+Cross-service coordination is still occasionally required for changes with cross-cutting impact. **Autonomy** is about minimizing changes that force coordination, not denying scenarios like shared migrations, underlying protocol shifts, or severe incidents.
 
-## 11. Ví dụ theo dòng thời gian: catalog-service
+## 11. Timeline Example: catalog-service
 
-Giả sử hệ thống gồm catalog-service, cart-service và order-service. Nhóm catalog muốn thêm trường phân loại sản phẩm, giữ API cũ tương thích.
+Suppose a system consists of catalog-service, cart-service, and order-service. The catalog team wants to add a product category field while keeping the old API compatible.
 
-1. **Code review:** nhóm sửa code catalog và test, thêm field tùy chọn vào hợp đồng response. Pull request chạy CI của catalog; contract test xác nhận cart và order vẫn đọc response hợp lệ.
-2. **Build:** pipeline tạo image catalog-service từ commit đã merge, scan dependency/image, phát hành digest bất biến vào registry.
-3. **Staging:** CD triển khai catalog bằng digest đó; chạy smoke test, kiểm tra migration thêm cột nếu cần và test nghiệp vụ đọc danh mục.
-4. **Production canary:** đưa một phần traffic qua phiên bản mới; theo dõi request latency, lỗi, các thao tác xem sản phẩm và tín hiệu cơ sở dữ liệu.
-5. **Promote:** nếu các ngưỡng đạt, tăng traffic tới 100%, ghi release record và thông báo theo kênh nhóm sở hữu.
-6. **Sự cố:** nếu lỗi đọc danh mục tăng, dừng canary, đưa traffic về phiên bản cũ hoặc tắt flag; lưu kết quả phục vụ điều tra.
+1. **Code review:** the team updates catalog code and tests, adding an optional field to the response contract. The pull request runs catalog's CI; contract tests confirm cart and order can still read valid responses.
+2. **Build:** the pipeline builds the catalog-service image from the merged commit, runs dependency/image scans, and publishes an immutable digest to the registry.
+3. **Staging:** CD deploys catalog using that digest; runs smoke tests, verifies any column-addition migration if needed, and executes catalog read business tests.
+4. **Production canary:** shifts a fraction of traffic to the new version; monitors request latency, errors, product view operations, and database signals.
+5. **Promote:** if thresholds pass, increases traffic to 100%, logs the release record, and notifies via the owning team's channel.
+6. **Incident:** if catalog read errors spike, halts the canary, shifts traffic back to the old version or toggles the flag off, and preserves artifacts/data for investigation.
 
-Cart và order không cần build hoặc deploy lại vì hợp đồng vẫn tương thích. Nếu catalog muốn đổi nghĩa mã sản phẩm, nhóm phải thiết kế giai đoạn tương thích và kiểm chứng consumer trước; việc tất cả pipeline đều xanh không bảo đảm thay đổi nghiệp vụ đó an toàn.
+Cart and order do not need to rebuild or redeploy because the contract remains compatible. If catalog wanted to change the semantics of product codes, the team would need to design a compatibility phase and verify consumers upfront; all pipelines passing green does not guarantee such a business change is safe.
 
-## 12. Mô hình trách nhiệm giữa service team và platform team
+## 12. Responsibility Model Between Service Teams and Platform Teams
 
-**Platform team** cung cấp runner, registry, mẫu pipeline, secret management, policy engine, observability stack, GitOps/deployment controller, network policies và các tiêu chuẩn kiểm chứng tối thiểu. Họ quản lý tính tin cậy của nền tảng và các thay đổi hạ tầng dùng chung.
+The **platform team** provides runners, registries, pipeline templates, secret management, policy engines, observability stacks, GitOps/deployment controllers, network policies, and minimum verification standards. They manage platform reliability and shared infrastructure changes.
 
-**Service team** sở hữu mã, test, API contract, database migration, SLO, dashboard, alert, ngưỡng rollout đặc thù, tài liệu vận hành và quyết định release theo chính sách. Mẫu pipeline phải cho phép cấu hình hợp lệ theo mức rủi ro mà không để mỗi nhóm tự bỏ security gate cốt lõi.
+The **service team** owns code, tests, API contracts, database migrations, SLOs, dashboards, alerts, service-specific rollout thresholds, operational documentation, and policy-compliant release decisions. Pipeline templates must allow valid risk-based configuration without letting individual teams bypass core security gates.
 
-Một golden path hợp lý tạo sẵn pipeline khi sinh dịch vụ mới: skeleton test, build, scan, publish artifact, deploy, smoke/canary, telemetry, rollback runbook. Nhờ đó nhân rộng tự chủ mà không tạo hàng chục pipeline thiếu nhất quán.
+A well-designed golden path scaffolds the pipeline automatically when creating a new service: test skeleton, build, scan, artifact publishing, deploy, smoke/canary, telemetry, and rollback runbook. This scales autonomy without spawning dozens of inconsistent pipelines.
 
-## 13. Đo lường hiệu quả
+## 13. Measuring Effectiveness
 
-Không đánh giá chỉ bằng số lần deploy. Theo dõi cùng nhau:
+Do not evaluate solely by deployment count. Track these together:
 
-- **Deployment frequency:** tần suất phát hành thành công theo từng dịch vụ.
-- **Lead time for changes:** thời gian từ thay đổi mã đến khi chạy trên production.
-- **Change failure rate:** tỷ lệ phát hành gây gián đoạn hoặc cần khắc phục.
-- **Failed deployment recovery time:** thời gian phục hồi sau một lần triển khai lỗi.
-- **Pipeline feedback time:** thời gian developer nhận kết quả build và kiểm thử.
-- **Số lần phải phối hợp release:** tỷ lệ thay đổi chỉ của một dịch vụ nhưng cần cập nhật hoặc phê duyệt dịch vụ khác.
-- **Chất lượng hệ thống:** SLO, error budget, bảo mật và các chỉ số nghiệp vụ quan trọng.
+- **Deployment frequency:** rate of successful releases per individual service.
+- **Lead time for changes:** time from code change to running in production.
+- **Change failure rate:** percentage of releases causing disruption or requiring remediation.
+- **Failed deployment recovery time:** time to recover after a faulty deployment.
+- **Pipeline feedback time:** time until developers receive build and test results.
+- **Release coordination rate:** percentage of single-service changes requiring updates or approvals from other services.
+- **System quality:** SLOs, error budgets, security, and key business metrics.
 
-Nếu deployment frequency tăng nhưng change failure rate và sự cố khách hàng tăng mạnh, quy trình chưa đạt mục tiêu. Ngược lại, gate quá chậm có thể đẩy nhóm tới thao tác thủ công; cần tối ưu tốc độ phản hồi mà vẫn giữ bằng chứng an toàn.
+If deployment frequency rises while change failure rate and customer incidents spike, the process is missing its goal. Conversely, overly slow gates can push teams toward manual workarounds; optimize feedback speed while preserving safety evidence.
 
-## 14. Bài tập áp dụng
+## 14. Practice Exercise
 
-Hệ thống có ba service: account, catalog và checkout. Checkout gọi account và catalog; cả ba dùng một monorepo. Yêu cầu: cho phép nhóm catalog phát hành một bản thêm field tùy chọn mà không triển khai lại checkout.
+A system has three services: account, catalog, and checkout. Checkout calls account and catalog; all three share a monorepo. Requirement: allow the catalog team to release an addition of an optional field without redeploying checkout.
 
-Hãy thiết kế:
-1. Điều kiện path/dependency để chỉ pipeline liên quan chạy, bao gồm khi thay đổi thư viện dùng chung.
-2. Cổng unit, integration, contract, security và smoke test dành cho catalog.
-3. Cách lưu artifact digest, bản ghi phát hành và tách secret/quyền deploy.
-4. Điều kiện mở canary và tín hiệu tự động dừng rollout.
-5. Trình tự cần làm nếu ở lần sau muốn xóa field mà checkout cũ đang sử dụng.
+Design the following:
+1. Path/dependency conditions so only relevant pipelines run, including when a shared library changes.
+2. Unit, integration, contract, security, and smoke test gates for catalog.
+3. How artifact digests, release records, and separated secrets/deploy permissions are stored.
+4. Conditions to start a canary and signals to automatically halt the rollout.
+5. The sequence required next time if the team wants to remove a field currently used by an older checkout version.
 
-Một thiết kế đạt yêu cầu phải cho thấy pipeline của catalog có thể đi tới production với hợp đồng tương thích, đồng thời các thay đổi phá vỡ hợp đồng được phát hiện trước release. Cần nêu rõ phương án xử lý migration hoặc event không thể đảo ngược thay vì chỉ ghi “rollback”.
+A satisfactory design must demonstrate that catalog's pipeline can reach production with a compatible contract while breaking changes are caught prior to release. Specify how to handle irreversible migrations or events rather than simply writing "rollback".
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- Tách service chỉ hữu ích khi có thể **build, kiểm chứng, deploy và vận hành theo phiên bản riêng**.
-- Tự chủ luôn đi cùng contract compatibility, ownership, security policy và observability.
-- Artifact bất biến cùng bằng chứng kiểm thử giúp một release truy xuất được và đáng tin cậy.
-- Progressive delivery, feature flags và kế hoạch rollback/roll forward làm giảm rủi ro triển khai.
-- Mục tiêu cuối cùng là đưa thay đổi nhỏ tới người dùng nhanh, an toàn, có thể kiểm soát và không kéo theo một đợt phát hành toàn hệ thống.
+- Splitting services is only worthwhile when they can be **built, verified, deployed, and operated on independent versions**.
+- Autonomy always pairs with contract compatibility, ownership, security policies, and observability.
+- Immutable artifacts combined with test evidence make a release traceable and trustworthy.
+- Progressive delivery, feature flags, and rollback/roll-forward plans reduce deployment risk.
+- The ultimate goal is delivering small changes to users quickly, safely, controllably, and without dragging along a system-wide release.

@@ -1,40 +1,40 @@
-# Kiểm thử dữ liệu trình bày và quyết định chọn View
+# Testing Presentation Data and View Selection Decisions
 
-Trong ứng dụng MVC, Controller không chỉ tiếp nhận request mà còn quyết định phản hồi sẽ được trình bày như thế nào. Với một request đọc dữ liệu, Controller hoặc lớp điều phối có thể chọn View chi tiết, View danh sách, trang rỗng hoặc trang không tìm thấy. Dữ liệu đưa vào View thường đã được chuyển thành DTO hoặc ViewModel để giao diện không phụ thuộc trực tiếp vào Entity và quy tắc nghiệp vụ.
+In an MVC application, the Controller not only receives requests but also decides how responses will be presented. For a data-reading request, the Controller or orchestration layer may choose a detail View, a list View, an empty page, or a not-found page. Data passed to the View is usually transformed into a DTO or ViewModel so the UI does not depend directly on Entities and business rules.
 
-Kiểm thử phần này cần trả lời hai câu hỏi: dữ liệu nào được cung cấp cho giao diện và ứng dụng đã chọn đúng View cho kết quả xử lý hay chưa? Một bài kiểm thử chỉ xác nhận Service được gọi chưa chứng minh Controller chọn đúng template. Một bài kiểm thử chỉ xác nhận tên View cũng chưa chứng minh template thực sự kết xuất HTML đúng và an toàn.
+Testing this layer must answer two questions: what data is supplied to the UI, and did the application select the right View for the processing outcome? A test that only verifies a Service was called does not prove the Controller picked the right template. A test that only verifies a View name also does not prove the template actually renders safe, accurate HTML.
 
-Trong MVC, nên kiểm thử theo các ranh giới: mapper tạo dữ liệu trình bày, Controller chọn View và đưa dữ liệu vào Model, ViewResolver tìm template, template engine kết xuất nội dung, cuối cùng trình duyệt nhận phản hồi phù hợp.
+In MVC, testing should follow the boundaries: mappers construct presentation data, Controllers select Views and populate the Model, ViewResolvers locate templates, the template engine renders content, and finally the browser receives the appropriate response.
 
-## 1. Dữ liệu trình bày trong MVC
+## 1. Presentation data in MVC
 
-Dữ liệu trình bày là phần thông tin được chuẩn bị cho một màn hình hoặc một dạng phản hồi cụ thể. Nó có thể gồm dữ liệu nghiệp vụ đã chọn lọc, nhãn hiển thị, chuỗi định dạng, trạng thái giao diện và các quyền hiển thị hành động.
+Presentation data is the information prepared for a specific screen or response format. It may include selected business data, display labels, formatted strings, UI state flags, and action visibility permissions.
 
-Ví dụ trang chi tiết đơn hàng có thể cần:
+For example, an order detail page might need:
 
-- Mã đơn hàng.
-- Tên khách hàng.
-- Nhãn trạng thái đã dịch.
-- Ngày tạo theo múi giờ người xem.
-- Tổng tiền đã định dạng theo Locale.
-- Cờ cho biết có thể hiển thị nút hủy đơn hay không.
+- Order number.
+- Customer name.
+- Localized status label.
+- Creation date in the viewer's time zone.
+- Total amount formatted according to Locale.
+- A flag indicating whether the cancel order button can be shown.
 
-Trang không cần nhận toàn bộ Entity đơn hàng, đối tượng thanh toán, thông tin nội bộ hoặc dữ liệu xác thực.
+The page does not need the entire order Entity, payment objects, internal notes, or authentication credentials.
 
-### 1.1. Phân biệt Entity, DTO và ViewModel
+### 1.1. Distinguishing Entity, DTO, and ViewModel
 
-| Kiểu dữ liệu | Mục đích | Ví dụ |
+| Data type | Purpose | Example |
 |---|---|---|
-| Entity/Domain Model | Trạng thái và quy tắc nghiệp vụ | **Order**, **OrderLine** |
-| Projection/query result | Lấy đúng các trường cần truy vấn | **OrderDetailProjection** |
-| DTO | Trao đổi dữ liệu qua ranh giới tầng hoặc API | **OrderDetailResponse** |
-| ViewModel | Chuẩn bị dữ liệu cho một màn hình cụ thể | **OrderDetailView** |
+| Entity/Domain Model | State and business rules | **Order**, **OrderLine** |
+| Projection/query result | Retrieves only the fields needed by a query | **OrderDetailProjection** |
+| DTO | Transfers data across layer or API boundaries | **OrderDetailResponse** |
+| ViewModel | Prepares data for a specific screen | **OrderDetailView** |
 
-Không phải dự án nào cũng cần đủ bốn kiểu. Một ứng dụng nhỏ có thể dùng DTO làm ViewModel. Tuy nhiên, cần giữ ý nghĩa rõ ràng: dữ liệu trình bày được thiết kế theo nhu cầu giao diện, còn Entity bảo vệ trạng thái và quy tắc miền nghiệp vụ.
+Not every project needs all four types. A small application can use a DTO as a ViewModel. However, keep the distinction clear: presentation data is shaped around UI needs, while Entities protect domain state and business rules.
 
-### 1.2. ViewModel là một hợp đồng có thể kiểm thử
+### 1.2. ViewModel as a testable contract
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderDetailView(
@@ -47,42 +47,42 @@ public record OrderDetailView(
 ) {}
 ~~~
 
-Hợp đồng này mô tả đúng dữ liệu trang chi tiết cần. Khi kiểm thử, có thể xác nhận mapper tạo đủ trường, định dạng đúng và không đưa dữ liệu nội bộ vào ViewModel.
+This contract describes the exact data needed by the detail page. Tests can verify that the mapper populates all fields, formats values accurately, and excludes internal data from the ViewModel.
 
-Không nên đưa trực tiếp những trường như **paymentToken**, **internalNote** hoặc thông tin xác thực vào ViewModel chỉ vì Entity đang có sẵn chúng.
+Never place fields such as **paymentToken**, **internalNote**, or authentication details into a ViewModel simply because the Entity happens to hold them.
 
-## 2. Những quyết định cần kiểm thử
+## 2. Decisions that need testing
 
-Một request MVC thường có một số nhánh kết quả. Mỗi nhánh có thể yêu cầu View, status code và dữ liệu khác nhau.
+An MVC request typically has several outcome branches. Each branch may require a distinct View, status code, and payload.
 
-| Tình huống | View hoặc phản hồi mong đợi | Dữ liệu cần kiểm tra |
+| Scenario | Expected View or response | Data to verify |
 |---|---|---|
-| Tìm thấy tài nguyên | **orders/detail** | ViewModel chi tiết |
-| Danh sách có dữ liệu | **orders/list** | Items, metadata phân trang |
-| Danh sách rỗng | **orders/list** | Items rỗng và trạng thái rỗng |
-| Không tìm thấy tài nguyên | **errors/404** | Thông tin lỗi an toàn, status 404 |
-| Dữ liệu biểu mẫu không hợp lệ | View biểu mẫu ban đầu | Giá trị đã nhập và lỗi theo trường |
-| Gửi biểu mẫu thành công | Redirect sang GET | URL đích và flash message |
-| Không đủ quyền | Trang 403 hoặc response phù hợp | Không lộ dữ liệu tài nguyên |
-| Lỗi hệ thống | Trang lỗi chung hoặc API error | Không lộ stack trace |
+| Resource found | **orders/detail** | Detail ViewModel |
+| Non-empty list | **orders/list** | Items, pagination metadata |
+| Empty list | **orders/list** | Empty items and empty state |
+| Resource not found | **errors/404** | Safe error info, status 404 |
+| Invalid form input | Original form View | Retained inputs and field errors |
+| Successful form submission | Redirect to GET | Target URL and flash message |
+| Insufficient permissions | 403 page or appropriate response | No leaked resource data |
+| System error | Generic error page or API error | No stack trace exposed |
 
-Không phải mọi ứng dụng đều dùng đúng các tên View trên. Điều cần kiểm thử là hợp đồng đã thiết kế: kết quả nào dẫn đến phản hồi nào và phản hồi đó chứa những dữ liệu gì.
+Not every application uses these exact View names. What must be tested is the designed contract: which outcome leads to which response and what data that response contains.
 
-### 2.1. Tách quyết định nghiệp vụ khỏi quyết định trình bày
+### 2.1. Separating business decisions from presentation decisions
 
-Service xác định đơn hàng có tồn tại, người dùng có quyền xem hoặc thao tác có hợp lệ hay không. Controller chuyển kết quả đó thành View hoặc HTTP response.
+The Service determines whether an order exists, whether a user is authorized to view it, or whether an operation is valid. The Controller translates that outcome into a View or HTTP response.
 
-Ví dụ, Service có thể trả về **Optional<OrderDetailView>** cho truy vấn chi tiết. Controller chọn View chi tiết nếu có dữ liệu và chọn trang 404 nếu không có. Quy tắc “đơn hàng đã giao không được hủy” vẫn phải nằm trong nghiệp vụ; View chỉ quyết định có hiển thị nút hủy theo khả năng đã được xác định hay không.
+For example, a Service can return **Optional<OrderDetailView>** for a detail query. The Controller selects the detail View if present and selects the 404 page if empty. The rule "a shipped order cannot be cancelled" must still reside in business logic; the View only decides whether to render the cancel button based on the resolved capability flag.
 
-Kiểm thử nên xác nhận Controller ánh xạ kết quả đúng, đồng thời có kiểm thử riêng cho Service để bảo đảm quy tắc nghiệp vụ không bị đặt nhầm vào template.
+Tests should verify that the Controller maps outcomes accurately, alongside separate Service tests to ensure business rules have not leaked into templates.
 
-## 3. Kiểm thử ViewModel và mapper
+## 3. Testing ViewModels and mappers
 
-Mapper thường chuyển projection hoặc dữ liệu nghiệp vụ thành cấu trúc dành cho giao diện. Đây là nơi phù hợp cho unit test vì có thể kiểm tra đầu vào và đầu ra mà không cần khởi động Spring MVC.
+Mappers typically convert projections or domain data into UI-oriented structures. This is an ideal spot for unit tests because inputs and outputs can be verified without starting Spring MVC.
 
-### 3.1. Kiểm tra ánh xạ trường
+### 3.1. Testing field mapping
 
-Ví dụ mapper đơn giản:
+Example simple mapper:
 
 ~~~java
 public class OrderViewMapper {
@@ -100,23 +100,23 @@ public class OrderViewMapper {
 
     private String statusLabel(OrderStatus status) {
         return switch (status) {
-            case PENDING -> "Đang chờ";
-            case PAID -> "Đã thanh toán";
-            case SHIPPED -> "Đang giao";
-            case CANCELLED -> "Đã hủy";
+            case PENDING -> "Pending";
+            case PAID -> "Paid";
+            case SHIPPED -> "Shipped";
+            case CANCELLED -> "Cancelled";
         };
     }
 }
 ~~~
 
-Bài kiểm thử nên xác nhận từng trường được ánh xạ đúng, đặc biệt các trường dễ nhầm như mã trạng thái, tên hiển thị và quyền hành động.
+Tests should verify each field is mapped accurately, especially error-prone fields such as status codes, display names, and action flags.
 
 ~~~java
 @Test
 void mapsOrderProjectionToDetailView() {
     OrderDetailProjection source = new OrderDetailProjection(
         "ORD-1001",
-        "Nguyễn An",
+        "Nguyen An",
         OrderStatus.PAID,
         "19/11/2026 15:30",
         "1.250.000 ₫",
@@ -127,8 +127,8 @@ void mapsOrderProjectionToDetailView() {
 
     assertThat(actual).isEqualTo(new OrderDetailView(
         "ORD-1001",
-        "Nguyễn An",
-        "Đã thanh toán",
+        "Nguyen An",
+        "Paid",
         "19/11/2026 15:30",
         "1.250.000 ₫",
         false
@@ -136,15 +136,15 @@ void mapsOrderProjectionToDetailView() {
 }
 ~~~
 
-Đây là unit test cho hợp đồng ánh xạ. Nếu ViewModel dùng chuỗi đã định dạng, cần có kiểm thử riêng cho Locale và múi giờ thay vì chỉ kiểm tra rằng chuỗi không rỗng.
+This is a unit test for the mapping contract. If the ViewModel uses formatted strings, write dedicated tests for Locale and time zones rather than merely asserting strings are non-empty.
 
-### 3.2. Kiểm thử Locale và múi giờ
+### 3.2. Testing Locale and time zones
 
-Cùng một thời điểm có thể hiển thị khác nhau theo Locale và ZoneId. Ví dụ Instant lưu trong database có thể được trình bày theo giờ Việt Nam ở một màn hình và theo giờ UTC ở một API.
+The same instant can be displayed differently depending on Locale and ZoneId. For example, an `Instant` stored in the database might be presented in Vietnam time on a screen and in UTC in an API.
 
-Mapper nên nhận Locale và múi giờ tường minh hoặc dùng một abstraction cung cấp ngữ cảnh đã xác định. Tránh phụ thuộc ngầm vào timezone mặc định của máy chạy test.
+Mappers should accept Locale and time zone explicitly or use an abstraction supplying a deterministic context. Avoid relying implicitly on the default time zone of the machine running tests.
 
-Ví dụ:
+Example:
 
 ~~~java
 public String formatCreatedAt(
@@ -160,47 +160,47 @@ public String formatCreatedAt(
 }
 ~~~
 
-Khi kiểm thử:
+When testing:
 
-- Chọn một Instant cố định, không dùng thời điểm hiện tại.
-- Chọn Locale cụ thể như **vi-VN**.
-- Chọn ZoneId cụ thể như **Asia/Ho_Chi_Minh**.
-- Xác nhận ngày/giờ thuộc múi giờ mong muốn.
-- Không để kết quả phụ thuộc timezone của máy developer hoặc CI.
+- Pick a fixed `Instant`, never the current time.
+- Pick a specific Locale such as **vi-VN**.
+- Pick a specific ZoneId such as **Asia/Ho_Chi_Minh**.
+- Assert the date/time belongs to the expected time zone.
+- Ensure results do not depend on the developer's or CI runner's time zone.
 
-Dữ liệu ngày giờ được định dạng có thể thay đổi nhẹ giữa phiên bản JDK do bộ dữ liệu Locale. Nếu hợp đồng yêu cầu chuỗi chính xác, hãy cố định môi trường và định dạng mẫu rõ ràng. Nếu chỉ cần hành vi, kiểm tra các thành phần quan trọng thay vì so sánh toàn bộ chuỗi theo một snapshot dễ vỡ.
+Formatted date/time strings can vary slightly across JDK versions due to Locale data updates. If the contract mandates an exact string, pin the environment and specify an explicit pattern. If only behavior matters, assert key components rather than comparing entire strings against brittle snapshots.
 
-### 3.3. Kiểm thử tiền tệ và số
+### 3.3. Testing currency and numbers
 
-Dữ liệu tiền nên giữ kiểu số chính xác và mã tiền tệ trong tầng nghiệp vụ. ViewModel mới chuyển thành chuỗi theo Locale.
+Monetary values should retain exact numeric types and currency codes in the business layer, converting to Locale-formatted strings only in the ViewModel.
 
-Các trường hợp cần kiểm tra:
+Cases to test:
 
-- Giá trị 0 và giá trị âm nếu nghiệp vụ cho phép.
-- Giá trị lớn, có nhiều chữ số.
-- Mã tiền tệ khác nhau.
-- Locale dùng dấu phân cách thập phân khác nhau.
-- Không chuyển tiền qua **double** nếu cần độ chính xác thập phân.
+- Zero values and negative values if permitted by business rules.
+- Large values with many digits.
+- Different currency codes.
+- Locales using different decimal and grouping separators.
+- Avoid converting money through **double** when decimal precision is required.
 
-Không nên kiểm thử bằng cách so sánh một chuỗi định dạng duy nhất trong mọi JDK nếu định dạng không phải hợp đồng cố định. Với định dạng do sản phẩm quy định, kiểm thử chính xác chuỗi; với định dạng Locale mặc định, kiểm tra quy tắc và ký hiệu quan trọng.
+Avoid testing by matching a single formatted string across all JDKs if the exact formatting is not a fixed contract. For product-specified formats, assert the exact string; for default Locale formats, verify rules and key symbols.
 
-### 3.4. Kiểm thử trạng thái rỗng và giá trị thiếu
+### 3.4. Testing empty states and missing values
 
-ViewModel cần quy định rõ cách biểu diễn dữ liệu thiếu:
+ViewModels must define clearly how missing data is represented:
 
-- Tên khách hàng không có: dùng nhãn phù hợp hoặc giá trị thay thế.
-- Danh sách rỗng: giữ collection rỗng, không dùng **null**.
-- Ảnh đại diện không có: dùng placeholder.
-- Ngày chưa xác định: hiển thị trạng thái chưa có dữ liệu.
-- Quyền thao tác không có: mặc định không cho phép.
+- Missing customer name: use an appropriate label or fallback text.
+- Empty list: keep an empty collection, never **null**.
+- Missing avatar: use a placeholder.
+- Unset date: display a no-data state.
+- Missing action permission: default to disallowed.
 
-Unit test nên xác nhận các trường hợp null/empty được xử lý theo hợp đồng. Đừng để template tự đoán mọi trường có thể null rồi phát sinh lỗi khi render.
+Unit tests should confirm that null/empty cases are handled per contract. Do not leave templates guessing which fields might be null and failing at render time.
 
-## 4. Kiểm thử quyết định chọn View ở Controller
+## 4. Testing View selection decisions in the Controller
 
-Controller nhận kết quả từ Service và chọn View logic. Đây là trách nhiệm quan trọng của MVC và có thể kiểm thử mà không cần render HTML thật.
+The Controller receives outcomes from the Service and picks a logical View. This is a core MVC responsibility and can be tested without rendering real HTML.
 
-### 4.1. Controller ví dụ
+### 4.1. Example Controller
 
 ~~~java
 @Controller
@@ -230,11 +230,11 @@ public class OrderPageController {
 }
 ~~~
 
-Controller không tự truy vấn database hoặc tự xây HTML. Nó gọi Service, sau đó quyết định View và dữ liệu trình bày.
+The Controller neither queries the database nor builds HTML manually. It calls the Service, then decides the View and presentation data.
 
-### 4.2. Kiểm thử nhánh tìm thấy tài nguyên
+### 4.2. Testing the resource-found branch
 
-Với JUnit 5, Mockito và MockMvc standalone:
+Using JUnit 5, Mockito, and standalone MockMvc:
 
 ~~~java
 @ExtendWith(MockitoExtension.class)
@@ -263,8 +263,8 @@ class OrderPageControllerTest {
 
         OrderDetailView expected = new OrderDetailView(
             "ORD-1001",
-            "Nguyễn An",
-            "Đã thanh toán",
+            "Nguyen An",
+            "Paid",
             "19/11/2026 15:30",
             "1.250.000 ₫",
             false
@@ -283,9 +283,9 @@ class OrderPageControllerTest {
 }
 ~~~
 
-Bài kiểm thử xác nhận ba điều: route được gọi đúng, Controller chọn tên View mong đợi và Model chứa ViewModel đúng. Nó không kiểm tra template có tồn tại hay HTML có được render thành công hay không.
+This test verifies three things: the route is matched, the Controller picks the expected View name, and the Model contains the expected ViewModel. It does not verify that the template file exists or that HTML renders successfully.
 
-### 4.3. Kiểm thử nhánh không tìm thấy
+### 4.3. Testing the not-found branch
 
 ~~~java
 @Test
@@ -305,35 +305,35 @@ void choosesNotFoundViewWhenOrderDoesNotExist() throws Exception {
 }
 ~~~
 
-Kiểm thử này bảo đảm tài nguyên không tồn tại không vô tình trả View chi tiết với Model rỗng. Nó cũng xác nhận status code đúng với nội dung trang lỗi.
+This test ensures a missing resource does not accidentally return the detail View with an empty Model. It also confirms the status code matches the error page content.
 
-### 4.4. Kiểm thử các nhánh chọn View khác
+### 4.4. Testing other View selection branches
 
-Một Controller có thể có nhiều kết quả:
+A Controller may have several possible outcomes:
 
-- Trang danh sách khi truy vấn thành công.
-- Trang chi tiết khi tìm thấy bản ghi.
-- Trang 404 khi không tìm thấy.
-- Trang 403 khi chính sách yêu cầu hiển thị trang cấm truy cập.
-- Trả lại form khi validation thất bại.
-- Redirect sau khi thao tác ghi thành công.
+- List page when a query succeeds.
+- Detail page when a record is found.
+- 404 page when not found.
+- 403 page when policy requires displaying an access-denied page.
+- Returning the form when validation fails.
+- Redirecting after a successful write operation.
 
-Nên viết test riêng cho mỗi nhánh có ý nghĩa. Không cần kiểm tra mọi tổ hợp tham số nếu chúng không làm thay đổi quyết định View; hãy tập trung vào các điều kiện làm thay đổi phản hồi.
+Write separate tests for each meaningful branch. Avoid testing every parameter combination if they do not alter the View decision; focus on conditions that change the response.
 
-## 5. Kiểm thử Model được đưa vào View
+## 5. Testing the Model passed to the View
 
-Tên View đúng nhưng Model sai vẫn tạo ra trang lỗi hoặc hiển thị dữ liệu không chính xác. Cần kiểm tra:
+The right View name with the wrong Model still produces broken pages or inaccurate display. Verify:
 
-- Tên thuộc tính trong Model.
-- Kiểu dữ liệu của thuộc tính.
-- Giá trị của từng trường.
-- Collection rỗng và metadata phân trang.
-- Cờ quyền hiển thị hành động.
-- Không có Entity hoặc trường nhạy cảm không được phép xuất hiện.
+- Attribute names in the Model.
+- Data types of attributes.
+- Values of individual fields.
+- Empty collections and pagination metadata.
+- Action visibility permission flags.
+- Absence of Entities or unauthorized sensitive fields.
 
-### 5.1. Kiểm tra thuộc tính bắt buộc
+### 5.1. Verifying required attributes
 
-Với MockMvc, có thể kiểm tra thuộc tính Model:
+With MockMvc, assert Model attributes:
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", id))
@@ -342,11 +342,11 @@ mockMvc.perform(get("/orders/{id}", id))
     .andExpect(model().attribute("order", expectedView));
 ~~~
 
-Nếu View cần nhiều thuộc tính độc lập như **pageTitle**, **breadcrumbs** và **canEdit**, hãy xác nhận các thuộc tính đó tồn tại và có giá trị đúng. Tránh kiểm tra quá nhiều chi tiết nội bộ không thuộc hợp đồng View.
+If a View requires multiple independent attributes such as **pageTitle**, **breadcrumbs**, and **canEdit**, verify they exist and hold the expected values. Avoid asserting excessive internal details outside the View contract.
 
-### 5.2. Kiểm tra dữ liệu không bị lộ
+### 5.2. Verifying sensitive data is not exposed
 
-Có thể xác nhận Model chỉ chứa ViewModel đã chọn lọc:
+Confirm that the Model contains only the curated ViewModel:
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", id))
@@ -361,30 +361,30 @@ mockMvc.perform(get("/orders/{id}", id))
     ));
 ~~~
 
-Trong thực tế, các trường nhạy cảm có thể nằm bên trong một object. Kiểm tra kiểu ViewModel và các trường công khai của nó; không chỉ kiểm tra tên thuộc tính cấp cao nhất.
+In practice, sensitive fields may sit nested inside an object. Assert the ViewModel type and its public fields rather than checking only top-level attribute names.
 
-Không nên đưa Entity vào Model rồi trông chờ template không hiển thị trường nhạy cảm. Dữ liệu không cần cho View không nên được truyền tới View.
+Never place an Entity into the Model and rely on the template to hide sensitive fields. Data unnecessary for the View should never be passed to the View.
 
-### 5.3. Kiểm tra dữ liệu phân trang
+### 5.3. Verifying pagination data
 
-Với trang danh sách, kiểm thử:
+For list pages, verify:
 
-- **items** có đúng số phần tử.
-- **number** và **size** phản ánh trang đã chuẩn hóa.
-- **totalElements** và **totalPages** đúng theo hợp đồng.
-- **hasNext**/**hasPrevious** nhất quán.
-- Link điều hướng giữ filter và sort.
-- Danh sách rỗng có metadata hợp lệ.
+- **items** contains the expected number of elements.
+- **number** and **size** reflect the normalized page.
+- **totalElements** and **totalPages** adhere to the contract.
+- **hasNext**/**hasPrevious** are consistent.
+- Navigation links preserve filters and sorting.
+- Empty lists have valid metadata.
 
-Đừng chỉ kiểm tra rằng thuộc tính **orders** tồn tại. Một trang có thể render nhưng vẫn hiển thị sai số trang hoặc link dẫn tới bộ lọc khác.
+Do not merely assert that an **orders** attribute exists. A page can render while still showing wrong page numbers or links pointing to a different filter.
 
-## 6. Kiểm thử form, validation và redirect
+## 6. Testing forms, validation, and redirects
 
-Form có những quyết định View riêng. Khi dữ liệu không hợp lệ, ứng dụng thường trả lại View biểu mẫu cùng lỗi. Khi thành công, ứng dụng thường dùng Post/Redirect/Get.
+Forms involve dedicated View decisions. When data is invalid, the application typically re-renders the form View with errors. When valid, it typically applies Post/Redirect/Get.
 
-### 6.1. Validation thất bại trả lại form
+### 6.1. Validation failure returns the form
 
-Ví dụ Controller:
+Example Controller:
 
 ~~~java
 @PostMapping
@@ -402,15 +402,15 @@ public String create(
 }
 ~~~
 
-Bài kiểm thử cần xác nhận:
+The test must verify:
 
-- View trả lại là **orders/new**.
-- Model có form và BindingResult.
-- Thông báo lỗi gắn đúng trường.
-- Giá trị người dùng đã nhập được giữ lại theo chính sách.
-- Service ghi dữ liệu không được gọi khi validation thất bại.
+- Returned View is **orders/new**.
+- Model contains the form and `BindingResult`.
+- Error messages attach to the right fields.
+- Previously entered valid values are preserved per policy.
+- The write Service is not called when validation fails.
 
-Ví dụ:
+Example:
 
 ~~~java
 mockMvc.perform(post("/orders")
@@ -425,11 +425,11 @@ mockMvc.perform(post("/orders")
 verify(orderCommandService, never()).create(any());
 ~~~
 
-Đoạn mã giả định form có validation constraint tương ứng và controller được cấu hình để bind lỗi. Test phải dùng đúng tên trường và quy tắc thực tế của ứng dụng.
+This snippet assumes the form defines the corresponding validation constraints and the controller is configured to bind errors. Tests must use the application's actual field names and rules.
 
-### 6.2. Thành công dùng redirect
+### 6.2. Success uses a redirect
 
-Khi POST thành công, kiểm thử URL redirect và status:
+On successful POST, assert the redirect URL and status:
 
 ~~~java
 mockMvc.perform(post("/orders")
@@ -439,28 +439,28 @@ mockMvc.perform(post("/orders")
     .andExpect(redirectedUrl("/orders"));
 ~~~
 
-Nếu dùng flash message, kiểm tra flash attribute được đưa vào redirect. Không nên chỉ xác nhận Controller trả chuỗi bắt đầu bằng **redirect:** nếu hành vi HTTP là điều người dùng thực sự nhận.
+If using flash messages, verify flash attributes on the redirect. Do not merely check that the Controller returns a string starting with **redirect:** when HTTP behavior is what users actually experience.
 
-### 6.3. Phân biệt View lỗi với lỗi kỹ thuật
+### 6.3. Distinguishing error Views from technical errors
 
-Validation thất bại có thể trả form với status 200 trong một số ứng dụng SSR, còn lỗi tài nguyên không tồn tại thường cần status 404. Cần xác định rõ status code theo hợp đồng của sản phẩm. Không dùng cùng một View lỗi chung cho mọi trường hợp nếu giao diện cần hướng dẫn người dùng khác nhau.
+Validation failures may return the form with status 200 in some SSR apps, whereas missing resources typically require status 404. Define status codes clearly in the product contract. Avoid reusing a single generic error View across all scenarios when the UI needs to give users distinct guidance.
 
-## 7. Kiểm thử template và HTML được render thực tế
+## 7. Testing templates and actual rendered HTML
 
-Kiểm thử tên View chưa chứng minh ViewResolver tìm được template hoặc template engine kết xuất thành công. Cần một lớp kiểm thử tích hợp sử dụng cấu hình MVC và template engine thật.
+Checking the View name does not prove the ViewResolver can locate the template or that the template engine renders cleanly. You need an integration test layer that uses the real MVC configuration and template engine.
 
-### 7.1. MockMvc standalone và kiểm thử tích hợp khác nhau
+### 7.1. Differences between standalone MockMvc and integration tests
 
-| Cách kiểm thử | Có thể xác nhận | Không tự xác nhận |
+| Test approach | Can verify | Does not automatically verify |
 |---|---|---|
-| Gọi trực tiếp Controller | Giá trị trả về và Model | Route, filter, resolver |
-| MockMvc standaloneSetup | Mapping, status, tên View, Model | Cấu hình ViewResolver/template engine thực tế |
-| MockMvc với ApplicationContext | MVC config, ViewResolver và nhiều thành phần tích hợp | Hành vi đầy đủ của trình duyệt |
-| Browser/E2E test | HTML hiển thị, CSS/JS và điều hướng thực tế | Mọi nhánh nghiệp vụ nội bộ |
+| Direct Controller call | Return value and Model | Routes, filters, resolvers |
+| MockMvc standaloneSetup | Mapping, status, View name, Model | Actual ViewResolver/template engine configuration |
+| MockMvc with ApplicationContext | MVC config, ViewResolver, and integrated components | Full browser behavior |
+| Browser/E2E test | Rendered HTML, CSS/JS, and real navigation | Every internal business branch |
 
-Dùng unit test và standalone MockMvc cho các nhánh Controller nhanh, dễ cô lập. Dùng integration test để xác nhận template thật được tìm thấy và render. Dùng E2E cho những hành trình quan trọng mà DOM và hành vi trình duyệt ảnh hưởng kết quả.
+Use unit tests and standalone MockMvc for fast, isolated Controller branches. Use integration tests to verify real templates are resolved and rendered. Use E2E tests for critical journeys where DOM and browser behavior affect the outcome.
 
-### 7.2. Ví dụ kiểm thử HTML với cấu hình ứng dụng
+### 7.2. Example HTML test with application configuration
 
 ~~~java
 @SpringBootTest
@@ -483,81 +483,81 @@ class OrderPageRenderingTest {
                 containsString("ORD-1001")
             ))
             .andExpect(content().string(
-                containsString("Đã thanh toán")
+                containsString("Paid")
             ));
     }
 }
 ~~~
 
-Test cần có dữ liệu fixture trong test database hoặc một nguồn dữ liệu tích hợp đã được chuẩn bị. Không phụ thuộc vào dữ liệu của môi trường phát triển hoặc production.
+The test requires fixture data in a test database or prepared integration data source. Never rely on development or production environment data.
 
-### 7.3. Kiểm tra nội dung quan trọng, tránh snapshot quá mong manh
+### 7.3. Verify meaningful content, avoid brittle snapshots
 
-Có thể kiểm tra:
+You can assert:
 
-- Tiêu đề trang và mã tài nguyên.
-- Trạng thái và thông tin chính.
-- Link điều hướng có URL đúng.
-- Trạng thái rỗng hoặc thông báo lỗi.
-- Các trường không được phép không xuất hiện.
-- HTML có cấu trúc và thuộc tính truy cập cần thiết.
+- Page title and resource identifier.
+- Status and key information.
+- Navigation links with accurate URLs.
+- Empty states or error messages.
+- Unauthorized fields are absent.
+- Required HTML structure and accessibility attributes.
 
-Tránh so sánh toàn bộ HTML theo một chuỗi dài nếu thứ tự thuộc tính, khoảng trắng hoặc markup có thể thay đổi mà không ảnh hưởng trải nghiệm. Snapshot hữu ích cho một số giao diện phức tạp, nhưng cần được rà soát có chủ đích khi cập nhật.
+Avoid comparing entire HTML strings if attribute ordering, whitespace, or markup may change without affecting user experience. Snapshots can be useful for complex UI sections, but must be reviewed deliberately when updated.
 
-### 7.4. Kiểm tra escaping và XSS
+### 7.4. Verifying escaping and XSS
 
-Template phải escape dữ liệu động theo ngữ cảnh. Với Thymeleaf, **th:text** escape văn bản theo mặc định; **th:utext** cho phép chèn nội dung HTML và cần được dùng rất thận trọng.
+Templates must escape dynamic data in context. In Thymeleaf, **th:text** escapes text by default; **th:utext** allows raw HTML insertion and must be used with extreme caution.
 
-Giả sử tên khách hàng chứa:
+Suppose a customer name contains:
 
 ~~~text
 <script>alert(1)</script>
 ~~~
 
-Khi render dưới dạng văn bản, HTML phải biểu diễn các dấu ngoặc theo dạng đã escape, không thực thi script. Integration test nên xác nhận payload xuất hiện như văn bản hoặc không được chèn vào markup thực thi.
+When rendered as text, HTML must encode angle brackets in escaped form rather than executing the script. Integration tests should assert that the payload appears as text or is not injected as executable markup.
 
-Không nên chỉ kiểm tra HttpOnly hay CSP rồi bỏ qua escaping trong template. Những biện pháp đó bổ sung cho nhau.
+Do not rely solely on `HttpOnly` or CSP and skip template escaping. Those defenses complement one another.
 
-## 8. Kiểm thử ViewResolver và cấu hình template
+## 8. Testing ViewResolver and template configuration
 
-ViewResolver ánh xạ tên View logic sang tài nguyên trình bày. Lỗi prefix, suffix, thứ tự resolver hoặc tên template có thể chỉ xuất hiện khi render thật.
+The ViewResolver maps logical View names to presentation resources. Mistakes in prefix, suffix, resolver ordering, or template names may only surface during real rendering.
 
-Các trường hợp cần kiểm tra:
+Cases to check:
 
-- **orders/detail** tìm đúng template chi tiết.
-- **orders/list** tìm đúng template danh sách.
-- View lỗi 404/403 có template tương ứng.
-- Fragment dùng chung được tìm thấy.
-- Layout được áp dụng đúng.
-- Template thiếu hoặc lỗi cú pháp được phát hiện trong kiểm thử tích hợp.
-- Không có resolver ưu tiên sai khiến một tên View được xử lý bởi công nghệ khác.
+- **orders/detail** resolves to the detail template.
+- **orders/list** resolves to the list template.
+- 404/403 error Views have corresponding templates.
+- Shared fragments are resolved.
+- Layouts are applied accurately.
+- Missing templates or syntax errors are caught in integration tests.
+- No misprioritized resolver hijacks a View name meant for another technology.
 
-Nếu ứng dụng có nhiều ViewResolver, cần kiểm thử các tên View thuộc từng resolver và thứ tự ưu tiên. Đừng chỉ kiểm tra một template đại diện rồi giả định toàn bộ resolver đều đúng.
+If an application uses multiple ViewResolvers, test View names belonging to each resolver and their priority order. Do not test a single sample template and assume every resolver works.
 
-Một cách tổ chức tốt là giữ tên View logic ổn định, cấu hình prefix/suffix tập trung và tránh tạo tên View động từ dữ liệu người dùng. Không cho client gửi trực tiếp tên template để Controller phân giải; điều đó có thể dẫn đến truy cập View ngoài dự kiến.
+A good organizational practice is keeping logical View names stable, centralizing prefix/suffix configuration, and avoiding constructing View names dynamically from user input. Never let clients pass template names directly for Controllers to resolve, as that can expose unintended Views.
 
-## 9. Kiểm thử quyết định HTML, JSON và redirect
+## 9. Testing HTML, JSON, and redirect decisions
 
-Một số ứng dụng cung cấp cả HTML và JSON. Cần xác định rõ endpoint nào trả View và endpoint nào trả dữ liệu qua message converter.
+Some applications serve both HTML and JSON. Clarify which endpoints return Views and which return serialized data through message converters.
 
-Ví dụ:
+For example:
 
-- **GET /orders/42** trả HTML cho trang chi tiết.
-- **GET /api/orders/42** trả JSON cho client.
-- **POST /orders** thành công redirect về trang danh sách.
-- **POST /api/orders** trả JSON hoặc status theo hợp đồng API.
+- **GET /orders/42** returns HTML for the detail page.
+- **GET /api/orders/42** returns JSON for API clients.
+- **POST /orders** redirects to the list page on success.
+- **POST /api/orders** returns JSON or a status code per the API contract.
 
-Kiểm thử cần xác nhận status, Content-Type và nội dung phản hồi. Không mặc định mọi handler đều đi qua ViewResolver.
+Tests must verify status, `Content-Type`, and response payload. Do not assume every handler flows through a ViewResolver.
 
-Nếu dùng content negotiation theo header **Accept**, hãy kiểm thử các giá trị được hỗ trợ và phản hồi khi không có representation phù hợp. Với Spring MVC, handler trả tên View và handler dùng **@ResponseBody** có đường xử lý khác nhau; cần kiểm tra đúng cấu hình thực tế.
+If using content negotiation via the **Accept** header, test supported values and the response when no compatible representation exists. In Spring MVC, View-returning handlers and **@ResponseBody** handlers take different execution paths; test against the real configuration.
 
-Không nên chọn View dựa trên chuỗi **Accept** tự phân tích thủ công trong từng Controller. Dùng cơ chế content negotiation của framework hoặc tách endpoint rõ ràng để hợp đồng dễ hiểu.
+Avoid selecting Views by manually parsing the **Accept** header string inside individual Controllers. Use framework content negotiation or split endpoints cleanly so contracts remain clear.
 
-## 10. Kiểm thử phân quyền ảnh hưởng đến dữ liệu trình bày
+## 10. Testing how authorization affects presentation data
 
-Một View có thể hiển thị hoặc ẩn nút theo quyền. Tuy nhiên, việc ẩn nút chỉ là quyết định trình bày, không phải kiểm soát truy cập.
+A View can show or hide buttons based on permissions. However, hiding a button is merely a presentation decision, not access control.
 
-Ví dụ ViewModel có trường:
+Example ViewModel field:
 
 ~~~java
 public record OrderDetailView(
@@ -567,122 +567,121 @@ public record OrderDetailView(
 ) {}
 ~~~
 
-Test cần xác nhận **canCancel** đúng với quyền và trạng thái. Nhưng phải có test riêng để xác nhận request hủy đơn bị từ chối ở Service hoặc security layer khi người dùng không có quyền, kể cả khi tự gửi request.
+Tests must verify that **canCancel** matches the user's permissions and order status. Yet separate tests must verify that cancel requests are rejected at the Service or security layer when an unauthorized user sends a request directly.
 
-Các tình huống nên kiểm thử:
+Scenarios to test:
 
-- Người dùng có quyền xem: nhận đúng dữ liệu được phép.
-- Người dùng không có quyền: không nhận ViewModel chứa dữ liệu riêng tư.
-- Người dùng có quyền xem nhưng không có quyền hủy: trang hiển thị chi tiết nhưng không hiển thị nút hủy.
-- Request hủy gửi trực tiếp vẫn bị từ chối nếu không đủ quyền.
-- Không để dữ liệu của tenant khác xuất hiện trong Model hoặc HTML.
+- Authorized viewer: receives permitted data.
+- Unauthorized user: does not receive a ViewModel containing private data.
+- User permitted to view but not cancel: page renders details without the cancel button.
+- Direct cancel request is still rejected if unauthorized.
+- Data from another tenant never appears in the Model or HTML.
 
-## 11. Kiểm thử lỗi và trạng thái giao diện
+## 11. Testing errors and UI states
 
-Một View tốt phải xử lý trạng thái không thành công rõ ràng. Cần kiểm thử cả status HTTP và nội dung trình bày.
+A solid View handles failure states clearly. Verify both HTTP status codes and presentation content.
 
-| Trường hợp | Status/điều hướng | Nội dung cần xác nhận |
+| Case | Status/navigation | Content to verify |
 |---|---|---|
-| Không tìm thấy | 404 | Trang không tìm thấy, không có dữ liệu chi tiết |
-| Không đủ quyền | 403 hoặc 404 theo chính sách | Không tiết lộ tài nguyên |
-| Validation lỗi | Trả lại form | Lỗi đúng trường và giữ dữ liệu hợp lệ |
-| Xung đột phiên bản | 409/412 hoặc trang xung đột | Hướng dẫn tải lại/giải quyết |
-| Lỗi hệ thống | 500/503 | Thông báo chung, không lộ stack trace |
-| Danh sách rỗng | 200 | Trạng thái rỗng và hướng dẫn phù hợp |
-| Session hết hạn | 401 hoặc redirect login | Thông báo hoặc luồng đăng nhập rõ |
+| Not found | 404 | Not-found page, no detail data exposed |
+| Forbidden | 403 or 404 per policy | Does not disclose resource existence |
+| Validation error | Returns form | Field-level errors and valid inputs retained |
+| Version conflict | 409/412 or conflict page | Guidance to reload/resolve |
+| System error | 500/503 | Generic message, no stack trace |
+| Empty list | 200 | Empty state and helpful guidance |
+| Session expired | 401 or login redirect | Clear message or login flow |
 
-Không dùng status 200 cho mọi lỗi chỉ vì có một trang HTML để hiển thị. Status code là một phần hợp đồng với browser, crawler, proxy và client tự động.
+Do not return status 200 for every error simply because an HTML page is rendered. Status codes are part of the contract with browsers, crawlers, proxies, and automated clients.
 
-## 12. Kiểm thử View có thể truy cập và dễ sử dụng
+## 12. Testing accessible and usable Views
 
-Kiểm thử dữ liệu và tên View vẫn chưa đủ để xác nhận giao diện dễ sử dụng. Với các trang quan trọng, cần kiểm tra cấu trúc và hành vi:
+Testing data and View names alone is not enough to prove an interface is usable. For critical pages, verify structure and behavior:
 
-- Mỗi trang có tiêu đề chính dễ nhận biết.
-- Form có label gắn với input.
-- Lỗi validation được liên kết với trường tương ứng.
-- Trạng thái hiện tại được thể hiện bằng văn bản, không chỉ bằng màu.
-- Link và nút có tên dễ hiểu.
-- Bảng có header phù hợp.
-- Thành phần điều hướng có nhãn.
-- Thông báo cập nhật dùng vùng live phù hợp khi cần.
-- Nội dung vẫn đọc được khi phóng to hoặc dùng bàn phím.
+- Every page has a clear main heading.
+- Forms associate labels with inputs.
+- Validation errors are linked to corresponding fields.
+- Current statuses are communicated via text, not color alone.
+- Links and buttons have clear accessible names.
+- Tables include appropriate headers.
+- Navigation landmarks are labeled.
+- Dynamic updates use live regions when needed.
+- Content remains legible under zoom and keyboard navigation.
 
-Có thể kiểm tra một số thuộc tính DOM bằng browser automation. Không nên viết assertion chỉ dựa vào class CSS nội bộ nếu mục tiêu là xác nhận hành vi người dùng.
+Some DOM attributes can be verified using browser automation. Avoid writing assertions tied solely to internal CSS classes when the goal is verifying user behavior.
 
-## 13. Ma trận kiểm thử tổng hợp
+## 13. Comprehensive testing matrix
 
-| Tầng | Mục tiêu | Công cụ/cách làm |
+| Layer | Target | Tools/approach |
 |---|---|---|
-| Mapper/ViewModel | Ánh xạ, định dạng, null/empty, quyền hiển thị | JUnit, AssertJ |
-| Controller | Route, Model, tên View, status, redirect | MockMvc standalone |
-| Security boundary | Quyền truy cập và không rò dữ liệu | Spring Security Test |
-| ViewResolver/template | Template tồn tại, fragment/layout render | MockMvc với ApplicationContext |
-| HTML output | Nội dung, escaping, link, trạng thái | MockMvc integration |
-| Browser | DOM, điều hướng, responsive, bàn phím | Browser automation/E2E |
+| Mapper/ViewModel | Mapping, formatting, null/empty handling, action flags | JUnit, AssertJ |
+| Controller | Route, Model, View name, status, redirect | Standalone MockMvc |
+| Security boundary | Access control and zero data leaks | Spring Security Test |
+| ViewResolver/template | Template exists, fragments/layout render | MockMvc with ApplicationContext |
+| HTML output | Content, escaping, links, states | MockMvc integration |
+| Browser | DOM, navigation, responsive behavior, keyboard | Browser automation/E2E |
 
-Một bộ kiểm thử hiệu quả không cần kiểm tra cùng một điều ở mọi tầng. Mapper test xác nhận ánh xạ; Controller test xác nhận lựa chọn View; integration test xác nhận template; E2E test xác nhận hành trình người dùng.
+An effective test suite does not re-verify the exact same thing at every layer. Mapper tests verify transformations; Controller tests verify View selection; integration tests verify templates; and E2E tests verify user journeys.
 
-### 13.1. Ma trận tình huống tối thiểu
+### 13.1. Minimal scenario matrix
 
-| Tình huống | Dữ liệu Model | View/Response | Kiểm tra bổ sung |
+| Scenario | Model data | View/Response | Additional checks |
 |---|---|---|---|
-| Chi tiết tồn tại | OrderDetailView hợp lệ | **orders/detail** | HTML render đúng |
-| Chi tiết không tồn tại | Không có order | **errors/404**, 404 | Không lộ dữ liệu |
-| Danh sách có dữ liệu | Items và metadata | **orders/list** | Link phân trang |
-| Danh sách rỗng | Items rỗng | **orders/list** | Empty state |
-| Form không hợp lệ | Form và BindingResult | **orders/new** | Lỗi theo trường |
-| Form hợp lệ | Không cần Model form cũ | Redirect | PRG và flash message |
-| Không có quyền | Không đưa dữ liệu riêng tư | 403/404 | Direct request bị chặn |
-| Nội dung chứa HTML độc hại | ViewModel có text không tin cậy | View tương ứng | Output được escape |
+| Detail exists | Valid `OrderDetailView` | **orders/detail** | HTML renders properly |
+| Detail missing | No order | **errors/404**, 404 | No data leaked |
+| Non-empty list | Items and metadata | **orders/list** | Pagination links |
+| Empty list | Empty items | **orders/list** | Empty state |
+| Invalid form | Form and `BindingResult` | **orders/new** | Field-level errors |
+| Valid form | Old form Model not needed | Redirect | PRG and flash message |
+| Unauthorized | No private data passed | 403/404 | Direct request blocked |
+| Malicious HTML input | ViewModel with untrusted text | Corresponding View | Output is escaped |
 
-## 14. Những lỗi kiểm thử thường gặp
+## 14. Common testing pitfalls
 
-### Chỉ kiểm tra Service được gọi
+### Verifying only that the Service was called
 
-Test xác nhận Service được gọi chưa chứng minh Controller chọn đúng View, status hoặc Model. Hãy kiểm tra kết quả HTTP và view name.
+A test confirming the Service was invoked does not prove the Controller picked the right View, status, or Model. Assert HTTP outcomes and view names.
 
-### Chỉ kiểm tra tên View
+### Verifying only the View name
 
-Tên View đúng chưa chứng minh template tồn tại hoặc render được. Bổ sung integration test với ViewResolver và template engine thật.
+A valid View name does not prove the template exists or renders cleanly. Add integration tests using the real ViewResolver and template engine.
 
-### Kiểm tra HTML quá chi tiết
+### Asserting overly detailed HTML
 
-So sánh toàn bộ HTML có thể làm test hỏng vì thay đổi khoảng trắng hoặc markup không ảnh hưởng hành vi. Ưu tiên kiểm tra nội dung và cấu trúc có ý nghĩa.
+Comparing full HTML documents causes tests to break on whitespace or markup adjustments that do not affect behavior. Prefer asserting meaningful content and structure.
 
-### Dùng Entity làm dữ liệu kiểm thử trình bày
+### Using Entities as presentation test data
 
-Test phụ thuộc vào Entity lớn và quan hệ persistence khiến việc thiết lập fixture phức tạp. Dùng projection/ViewModel hoặc fixture builder phù hợp với tầng đang kiểm thử.
+Tests depending on large Entities and persistence relationships complicate fixture setup. Use projections/ViewModels or fixture builders suited to the layer under test.
 
-### Bỏ qua Locale và múi giờ
+### Ignoring Locale and time zones
 
-Test chạy trên máy có timezone khác có thể cho kết quả khác. Đặt Locale và ZoneId tường minh, dùng thời điểm cố định.
+Tests running on machines in different time zones may produce inconsistent results. Set Locale and ZoneId explicitly and use fixed timestamps.
 
-### Chỉ kiểm tra nút đã bị ẩn
+### Testing only that a button is hidden
 
-Nút ẩn không chứng minh request được bảo vệ. Cần test authorization ở server cho chính endpoint thực hiện hành động.
+A hidden button does not prove an action is secured. Test server-side authorization on the actual action endpoint.
 
-### Không kiểm tra dữ liệu nhạy cảm
+### Skipping checks for sensitive data
 
-Trang có thể hiển thị đúng thông tin cần nhưng đồng thời đưa thêm trường nội bộ vào Model hoặc HTML. Kiểm tra ViewModel và response để xác nhận dữ liệu được giới hạn.
+A page may display required details while also leaking internal fields into the Model or HTML. Inspect the ViewModel and response to confirm data is properly scoped.
 
-### Mock toàn bộ MVC trong integration test
+### Mocking all of MVC in integration tests
 
-Nếu mock ViewResolver hoặc template engine, test không thể phát hiện lỗi template thực tế. Chỉ mock những dependency ngoài phạm vi; giữ cấu hình trình bày thật ở bài kiểm thử render.
+If you mock the ViewResolver or template engine, tests cannot catch real template bugs. Mock only out-of-scope dependencies; keep real presentation configuration in render tests.
 
-## 15. Quy trình thiết kế bộ kiểm thử
+## 15. Test suite design workflow
 
-1. Xác định ViewModel hoặc DTO mà màn hình cần.
-2. Liệt kê các nhánh kết quả làm thay đổi View, status hoặc redirect.
-3. Viết unit test cho mapper và quy tắc định dạng.
-4. Viết Controller test để xác nhận tên View và thuộc tính Model.
-5. Kiểm thử validation, lỗi và redirect theo hợp đồng HTTP.
-6. Chạy integration test với ViewResolver và template engine thật.
-7. Kiểm tra escaping, dữ liệu nhạy cảm và quyền truy cập.
-8. Dùng E2E cho các hành trình giao diện quan trọng.
-9. Khi template hoặc ViewModel thay đổi, cập nhật đúng lớp test liên quan.
-10. Giữ test tập trung vào hợp đồng người dùng nhìn thấy, tránh phụ thuộc chi tiết triển khai không cần thiết.
+1. Define the ViewModel or DTO needed by the screen.
+2. List outcome branches that change the View, status, or redirect.
+3. Write unit tests for mappers and formatting rules.
+4. Write Controller tests to verify View names and Model attributes.
+5. Test validation, errors, and redirects against the HTTP contract.
+6. Run integration tests with the real ViewResolver and template engine.
+7. Verify escaping, sensitive data exclusion, and access control.
+8. Use E2E tests for critical UI journeys.
+9. When templates or ViewModels change, update the relevant test layer.
+10. Keep tests focused on user-visible contracts, avoiding unnecessary implementation coupling.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử dữ liệu trình bày và quyết định chọn View cần bao phủ cả dữ liệu được truyền sang giao diện lẫn phản hồi mà Controller lựa chọn. Unit test cho mapper xác nhận ViewModel đúng; MockMvc xác nhận route, Model, status và tên View; integration test xác nhận ViewResolver cùng template engine render HTML thật; E2E kiểm tra hành trình người dùng. Khi kiểm thử đúng ranh giới, ứng dụng MVC tránh hiển thị sai dữ liệu, chọn nhầm trang, làm lộ thông tin hoặc chỉ phát hiện lỗi template khi đã triển khai.
-
+Testing presentation data and View selection decisions must cover both the data passed to the UI and the response chosen by the Controller. Unit tests for mappers verify accurate ViewModels; MockMvc verifies routing, Models, statuses, and View names; integration tests confirm that the ViewResolver and template engine render real HTML; and E2E tests verify user journeys. Testing at the right boundaries prevents MVC applications from showing wrong data, choosing wrong pages, leaking information, or discovering template bugs only after deployment.

@@ -1,54 +1,54 @@
-# Scheduler, subscribeOn và observeOn trong RxJava
+# Scheduler, subscribeOn, and observeOn in RxJava
 
-RxJava xử lý dữ liệu bằng các chuỗi sự kiện, nhưng việc một chuỗi phát tín hiệu không đồng nghĩa mọi thao tác đều chạy trên cùng một thread. Khi một ứng dụng đọc dữ liệu từ mạng, biến đổi dữ liệu và cập nhật giao diện, ta cần chọn nơi thực thi cho từng phần công việc. RxJava dùng **Scheduler** để biểu diễn môi trường thực thi, **subscribeOn** để điều phối quá trình đăng ký vào nguồn và **observeOn** để chuyển việc xử lý tín hiệu ở phía downstream.
+RxJava processes data through chains of events, but a chain emitting signals does not mean every operation runs on the same thread. When an application reads data from the network, transforms data, and updates the UI, we need to choose where each piece of work executes. RxJava uses **Scheduler** to represent an execution environment, **subscribeOn** to schedule subscription to the source, and **observeOn** to shift downstream signal processing.
 
-Bài học thuộc chương **RxJava** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy theo các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; người học thực hành **Mono**, **Flux**, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trong phần này, ta tập trung vào RxJava 3 và cách lựa chọn Scheduler, đặt ranh giới thread, quản lý vòng đời subscription và kiểm thử thời gian thực thi.
+This lesson belongs to the **RxJava** chapter of the **REACTIVE_PROGRAMMING** module. The module teaches thinking in asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice **Mono**, **Flux**, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. In this section, we focus on RxJava 3 and how to select a Scheduler, place thread boundaries, manage subscription lifecycles, and test execution timing.
 
-## Scheduler là gì?
+## What Is a Scheduler?
 
-Một **Scheduler** là abstraction mà RxJava dùng để lập lịch công việc. Nó quyết định tác vụ được thực thi trên thread hiện tại, một thread dùng chung, một pool thread hay một executor do ứng dụng cung cấp. Scheduler không thay đổi ý nghĩa của dữ liệu; nó thay đổi cách và thời điểm các tác vụ của pipeline được thực thi.
+A **Scheduler** is the abstraction RxJava uses to schedule work. It decides whether a task executes on the current thread, a shared thread, a thread pool, or an application-provided executor. A Scheduler does not change the meaning of data; it changes how and when pipeline tasks execute.
 
-Một pipeline có thể gồm nhiều loại công việc:
+A pipeline can contain multiple kinds of work:
 
-- Đọc tệp hoặc gọi thư viện HTTP đồng bộ: có thể phải chờ I/O.
-- Parse JSON, tính toán hoặc lọc dữ liệu lớn: chủ yếu dùng CPU.
-- Cập nhật component giao diện: phải chạy trên thread giao diện của nền tảng.
-- Chạy tác vụ tuần tự: có thể cần một worker để giữ thứ tự thực thi.
+- Reading files or calling synchronous HTTP libraries: may wait on I/O.
+- Parsing JSON, computing, or filtering large datasets: mainly uses CPU.
+- Updating UI components: must run on the platform's UI thread.
+- Running sequential tasks: may require a single worker to preserve execution order.
 
-Đưa mọi công việc vào cùng một thread có thể làm giao diện bị treo hoặc khiến các tác vụ độc lập chờ nhau. Ngược lại, tạo quá nhiều thread cũng làm tăng chi phí chuyển ngữ cảnh và sử dụng bộ nhớ. Chọn Scheduler theo loại công việc giúp kiểm soát các đánh đổi đó.
+Putting all work onto one thread can freeze the UI or force independent tasks to wait on each other. Conversely, creating too many threads increases context-switching overhead and memory usage. Choosing a Scheduler per work type helps balance those trade-offs.
 
-## Các Scheduler thường dùng trong RxJava
+## Common Schedulers in RxJava
 
-RxJava 3 cung cấp các Scheduler tĩnh qua lớp **Schedulers**:
+RxJava 3 provides static Schedulers through the **Schedulers** class:
 
-| Scheduler | Đặc điểm | Trường hợp sử dụng |
+| Scheduler | Characteristics | Use cases |
 |---|---|---|
-| `Schedulers.io()` | Tái sử dụng worker cho các tác vụ I/O; có thể tạo thêm thread khi nhu cầu tăng và thu hồi worker nhàn rỗi | Gọi API đồng bộ, JDBC, đọc tệp hoặc thư viện blocking |
-| `Schedulers.computation()` | Pool worker có kích thước dựa trên số CPU khả dụng | Parse, tính toán và biến đổi CPU-bound |
-| `Schedulers.single()` | Một thread dùng chung cho các tác vụ cần thực thi tuần tự | Tác vụ nhẹ cần thứ tự chung |
-| `Schedulers.newThread()` | Tạo thread mới cho worker | Trường hợp đặc biệt cần worker riêng; tránh tạo liên tục cho tác vụ ngắn |
-| `Schedulers.trampoline()` | Xếp tác vụ vào hàng đợi và chạy trên thread hiện tại | Điều phối tuần tự mà không chuyển sang thread khác |
-| `Schedulers.from(executor)` | Dùng Executor do ứng dụng cung cấp | Cần kiểm soát pool, giới hạn tài nguyên hoặc tích hợp executor có sẵn |
+| `Schedulers.io()` | Reuses workers for I/O tasks; can spawn more threads as demand rises and reclaim idle workers | Calling synchronous APIs, JDBC, file reads, or blocking libraries |
+| `Schedulers.computation()` | Worker pool sized based on available CPUs | Parsing, calculations, and CPU-bound transformations |
+| `Schedulers.single()` | One shared thread for tasks needing sequential execution | Lightweight tasks needing global ordering |
+| `Schedulers.newThread()` | Creates a new thread per worker | Special cases needing a dedicated worker; avoid spawning repeatedly for short tasks |
+| `Schedulers.trampoline()` | Queues tasks and runs them on the current thread | Sequential coordination without switching to another thread |
+| `Schedulers.from(executor)` | Uses an application-provided Executor | Need pool control, resource limits, or integrating an existing executor |
 
-Không nên dùng `Schedulers.computation()` cho I/O blocking. Các worker của Scheduler này được thiết kế cho công việc CPU-bound; nếu chúng bị giữ trong lúc chờ mạng hoặc đĩa, các phép tính khác có thể bị trì hoãn.
+Do not use `Schedulers.computation()` for blocking I/O. Its workers are designed for CPU-bound work; if they are tied up waiting on network or disk, other computations can be delayed.
 
-`Schedulers.io()` phù hợp với API đồng bộ có thời gian chờ, nhưng pool có thể tăng theo lượng công việc đồng thời. Nó không phải hàng đợi có giới hạn concurrency cho toàn bộ ứng dụng. Nếu cần giới hạn số thao tác blocking, có thể tạo một `ExecutorService` có kích thước và hàng đợi phù hợp rồi bọc bằng `Schedulers.from(executor)`. Ứng dụng cần quản lý vòng đời của executor do mình tạo.
+`Schedulers.io()` fits synchronous APIs with wait times, but the pool can grow with concurrent workload. It is not an application-wide concurrency-bounded queue. If you need to cap the number of blocking operations, create an `ExecutorService` with an appropriate size and queue and wrap it with `Schedulers.from(executor)`. The application must manage the lifecycle of any executor it creates.
 
-`Schedulers.single()` dùng một thread chung cho các subscription sử dụng Scheduler đó. Nó hữu ích cho công việc tuần tự nhẹ, nhưng một tác vụ blocking dài có thể làm mọi tác vụ khác trên worker phải chờ. `Schedulers.newThread()` tạo worker mới thay vì tái sử dụng pool, nên thường không phù hợp khi có nhiều tác vụ ngắn.
+`Schedulers.single()` uses a single shared thread across subscriptions using that Scheduler. It is useful for lightweight sequential work, but one long blocking task will make every other task on that worker wait. `Schedulers.newThread()` creates a new worker instead of reusing a pool, so it is generally unsuitable when there are many short tasks.
 
-Trên Android, ứng dụng thường cần cập nhật giao diện bằng Scheduler của RxAndroid:
+On Android, applications often need to update the UI using RxAndroid's Scheduler:
 
 ~~~java
 AndroidSchedulers.mainThread()
 ~~~
 
-Đây là Scheduler bổ sung từ thư viện RxAndroid, không phải một phần của RxJava core. Với Java desktop hoặc framework giao diện khác, cần dùng Scheduler do nền tảng đó cung cấp.
+This is an additional Scheduler from the RxAndroid library, not part of RxJava core. For Java desktop or other UI frameworks, use the Scheduler provided by that platform.
 
-## subscribeOn điều phối quá trình đăng ký vào nguồn
+## subscribeOn Schedules Subscription to the Source
 
-`subscribeOn(scheduler)` lập lịch thao tác subscribe vào nguồn upstream trên Scheduler được chọn. Với nguồn đồng bộ, phần công việc diễn ra bên trong quá trình subscribe thường cũng chạy trên worker đó.
+`subscribeOn(scheduler)` schedules subscribing to the upstream source on the chosen Scheduler. For synchronous sources, the work taking place inside subscription typically also runs on that worker.
 
-Ví dụ, đọc tệp bằng API đồng bộ:
+For example, reading a file with a synchronous API:
 
 ~~~java
 Single<String> fileContent = Single.fromCallable(
@@ -56,9 +56,9 @@ Single<String> fileContent = Single.fromCallable(
     .subscribeOn(Schedulers.io());
 ~~~
 
-`Single.fromCallable` trì hoãn lời gọi `Files.readString` đến lúc subscribe và chuyển exception được ném thành `onError`. `subscribeOn(Schedulers.io())` đưa quá trình gọi này lên worker dành cho I/O. Thread gọi `subscribe()` không phải trực tiếp chờ việc đọc tệp hoàn tất.
+`Single.fromCallable` defers the `Files.readString` call until subscribe time and turns thrown exceptions into `onError`. `subscribeOn(Schedulers.io())` moves this call onto a worker meant for I/O. The thread calling `subscribe()` does not directly wait for the file read to finish.
 
-Nếu viết như sau:
+If written as:
 
 ~~~java
 Single<String> fileContent =
@@ -66,15 +66,15 @@ Single<String> fileContent =
         .subscribeOn(Schedulers.io());
 ~~~
 
-thì `Files.readString(path)` đã được thực thi trước khi `Single.just` nhận đối số. `subscribeOn` không thể chuyển ngược một thao tác đã xảy ra. Với lời gọi đồng bộ có thể ném exception, hãy đặt lời gọi bên trong `fromCallable`, `fromSupplier` hoặc một nguồn trì hoãn thích hợp.
+then `Files.readString(path)` has already executed before `Single.just` receives its argument. `subscribeOn` cannot retroactively move an operation that already happened. For synchronous calls that can throw exceptions, place the call inside `fromCallable`, `fromSupplier`, or an appropriate deferred source.
 
-`subscribeOn` cũng không biến API blocking thành API non-blocking. Nó chỉ chuyển công việc sang Scheduler phù hợp để không chiếm thread gọi subscribe, ví dụ event loop hoặc thread giao diện. Nếu nguồn là API bất đồng bộ tự quản lý thread và callback, `subscribeOn` chủ yếu điều phối lúc đăng ký; nó không ép mọi callback của thư viện đó phát trên worker đã chọn.
+`subscribeOn` also does not turn a blocking API into a non-blocking API. It only moves the work to an appropriate Scheduler so it does not occupy the subscribing thread, such as an event loop or UI thread. If the source is an asynchronous API that manages its own threads and callbacks, `subscribeOn` mainly schedules the registration step; it does not force every callback from that library to emit on the chosen worker.
 
-Trong đa số pipeline, nên đặt một `subscribeOn` rõ ràng gần nguồn. Có thể xuất hiện nhiều `subscribeOn` trong chuỗi lồng nhau, nhưng chúng có thể tạo thêm các bước lập lịch và làm khó việc xác định nguồn chạy ở đâu. Dùng `observeOn` khi mục tiêu là chuyển phần xử lý tín hiệu phía sau một ranh giới cụ thể.
+In most pipelines, place one clear `subscribeOn` near the source. Multiple `subscribeOn` calls can appear in nested chains, but they can introduce extra scheduling steps and make it harder to tell where the source runs. Use `observeOn` when the goal is to shift signal processing after a specific boundary.
 
-## observeOn chuyển việc xử lý tín hiệu downstream
+## observeOn Shifts Downstream Signal Processing
 
-`observeOn(scheduler)` tạo ranh giới bất đồng bộ: các tín hiệu từ vị trí toán tử này trở đi được xếp lịch để xử lý trên Scheduler đã chọn. Các toán tử đặt trước `observeOn` vẫn chạy theo thread của upstream; các toán tử đặt sau nó chạy trên Scheduler được chọn, trừ khi có một ranh giới khác được thêm vào sau đó.
+`observeOn(scheduler)` creates an asynchronous boundary: signals from this operator onward are scheduled for processing on the chosen Scheduler. Operators placed before `observeOn` still run on the upstream thread; operators placed after it run on the chosen Scheduler, unless another boundary is added later.
 
 ~~~java
 Observable<Result> results = source
@@ -84,15 +84,15 @@ Observable<Result> results = source
     .map(this::calculate);
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- Nguồn được subscribe trên `Schedulers.io()`.
-- `decode` nằm trước `observeOn`, nên chạy theo thread phát tín hiệu từ nguồn.
-- `calculate` nằm sau `observeOn`, nên được xử lý trên `Schedulers.computation()`.
+- The source is subscribed to on `Schedulers.io()`.
+- `decode` comes before `observeOn`, so it runs on the thread emitting signals from the source.
+- `calculate` comes after `observeOn`, so it is processed on `Schedulers.computation()`.
 
-Nếu `decode` cũng là phép tính CPU nặng, có thể đặt `observeOn(Schedulers.computation())` trước `decode`. Vị trí ranh giới nên phản ánh phần công việc muốn chuyển, không chỉ dựa vào thói quen đặt toán tử.
+If `decode` is also a heavy CPU computation, you can place `observeOn(Schedulers.computation())` before `decode`. Boundary placement should reflect the work you want to move, not just habit in placing operators.
 
-Có thể chuyển lần nữa để cập nhật giao diện:
+You can switch again to update the UI:
 
 ~~~java
 source
@@ -103,33 +103,33 @@ source
     .subscribe(view::render, view::showError);
 ~~~
 
-Ở đây, `buildViewModel` chạy trên Scheduler tính toán, còn `view.render` và `view.showError` chạy trên main thread Android. Nếu không dùng Android, thay Scheduler cuối bằng Scheduler giao diện tương ứng.
+Here, `buildViewModel` runs on the computation Scheduler, while `view.render` and `view.showError` run on the Android main thread. If you are not using Android, replace the last Scheduler with the corresponding UI Scheduler.
 
-## So sánh subscribeOn và observeOn
+## Comparing subscribeOn and observeOn
 
-Hai toán tử giải quyết hai nhu cầu khác nhau:
+The two operators address different needs:
 
-| Tiêu chí | `subscribeOn` | `observeOn` |
+| Criterion | `subscribeOn` | `observeOn` |
 |---|---|---|
-| Tác động chính | Lập lịch quá trình subscribe vào nguồn upstream | Lập lịch việc xử lý tín hiệu downstream |
-| Vị trí thường đặt | Gần nguồn | Trước nhóm toán tử cần chạy trên Scheduler mới |
-| Số lần dùng | Thường một lần để xác định nơi nguồn bắt đầu | Có thể nhiều lần để tạo các ranh giới thực thi |
-| Ví dụ | Chuyển lời gọi JDBC đồng bộ sang I/O worker | Chuyển kết quả sang CPU worker rồi sang UI thread |
+| Primary effect | Schedules subscribing to the upstream source | Schedules downstream signal processing |
+| Typical placement | Near the source | Before a group of operators that need to run on a new Scheduler |
+| Usage count | Usually once to establish where the source starts | Can be used multiple times to create execution boundaries |
+| Example | Moving a synchronous JDBC call to an I/O worker | Moving results to a CPU worker and then to the UI thread |
 
-Một cách nhớ hữu ích: `subscribeOn` trả lời “đăng ký và khởi chạy nguồn ở đâu?”, còn `observeOn` trả lời “từ đây trở xuống, xử lý tín hiệu ở đâu?”.
+A helpful mnemonic: `subscribeOn` answers “where do we subscribe and start the source?”, while `observeOn` answers “from here downward, where do we process signals?”.
 
-Không nên đặt `observeOn(Schedulers.io())` sau một nguồn blocking và cho rằng thao tác blocking trước đó đã được chuyển đi. Nguồn đã chạy trong quá trình subscribe trước khi tín hiệu tới `observeOn`. Để cách ly lời gọi blocking, hãy dùng `subscribeOn` tại nguồn.
+Do not place `observeOn(Schedulers.io())` after a blocking source and assume the earlier blocking operation was moved. The source already ran during subscription before signals reached `observeOn`. To isolate a blocking call, use `subscribeOn` at the source.
 
-## observeOn, hàng đợi và backpressure
+## observeOn, Queues, and Backpressure
 
-`observeOn` cần chuyển tín hiệu giữa hai môi trường thực thi, nên nó sử dụng hàng đợi để giữ phần tử chờ downstream xử lý. Điều này tạo ra ranh giới bất đồng bộ và có thể làm tăng bộ nhớ sử dụng nếu upstream phát nhanh hơn downstream tiêu thụ.
+`observeOn` needs to transfer signals between two execution environments, so it uses a queue to hold elements waiting for downstream processing. This creates an asynchronous boundary and can increase memory usage if upstream emits faster than downstream consumes.
 
-RxJava có hai họ API quan trọng:
+RxJava has two important API families:
 
-- `Observable` không hỗ trợ giao thức backpressure. Nếu nguồn phát nhanh hơn downstream, hàng đợi của các toán tử như `observeOn` có thể tích lũy nhiều phần tử.
-- `Flowable` hỗ trợ backpressure. `observeOn` phối hợp demand và prefetch để lấy phần tử từ upstream theo lô, đồng thời quản lý hàng đợi theo chính sách của toán tử.
+- `Observable` does not support a backpressure protocol. If the source emits faster than downstream, queues in operators like `observeOn` can accumulate many elements.
+- `Flowable` supports backpressure. `observeOn` coordinates demand and prefetch to fetch elements from upstream in batches while managing its queue per operator policy.
 
-Ví dụ với `Flowable`:
+Example with `Flowable`:
 
 ~~~java
 Flowable<Integer> processed = Flowable.range(1, 1_000_000)
@@ -137,13 +137,13 @@ Flowable<Integer> processed = Flowable.range(1, 1_000_000)
     .map(this::cpuHeavyTransform);
 ~~~
 
-Tham số `128` là kích thước prefetch được yêu cầu cho `observeOn` trong ví dụ. Nó không có nghĩa toàn bộ pipeline chỉ bao giờ dùng đúng 128 phần tử bộ nhớ: downstream có thể yêu cầu thêm theo cơ chế replenishment, và các toán tử khác cũng có thể có hàng đợi riêng. Hãy chọn prefetch dựa trên độ trễ, kích thước phần tử và tốc độ xử lý thực tế.
+The `128` parameter is the prefetch size requested for `observeOn` in this example. It does not mean the entire pipeline ever uses exactly 128 elements of memory: downstream can request more via replenishment, and other operators may also have their own queues. Choose prefetch based on latency, element size, and actual processing speed.
 
-Nếu dữ liệu có thể được bỏ hoặc gộp, hãy chọn chính sách backpressure phù hợp như `onBackpressureDrop`, `onBackpressureLatest` hoặc `onBackpressureBuffer` trước ranh giới xử lý tương ứng. Nếu mọi phần tử đều quan trọng, cần kiểm soát tốc độ nguồn hoặc thiết kế lưu trữ và giới hạn hàng đợi. Đổi Scheduler không tự giải quyết quá tải.
+If data can be dropped or conflated, choose an appropriate backpressure policy such as `onBackpressureDrop`, `onBackpressureLatest`, or `onBackpressureBuffer` before the corresponding processing boundary. If every element matters, control the source rate or design storage and queue limits. Changing Schedulers does not solve overload on its own.
 
-## Một pipeline có nhiều loại công việc
+## A Pipeline With Multiple Types of Work
 
-Giả sử ứng dụng tải danh sách đơn hàng, tính tổng giá trị và cập nhật giao diện. Có thể chia pipeline theo trách nhiệm:
+Suppose an application loads an order list, computes total values, and updates the UI. You can split the pipeline by responsibility:
 
 ~~~java
 Disposable subscription = Flowable.fromCallable(
@@ -161,22 +161,22 @@ Disposable subscription = Flowable.fromCallable(
     );
 ~~~
 
-Đoạn mã minh họa các ranh giới:
+The snippet illustrates the boundaries:
 
-1. `fromCallable` trì hoãn API đồng bộ cho đến subscribe.
-2. `subscribeOn(io())` cách ly thời gian chờ của client.
-3. `flatMapIterable` phát từng đơn hàng.
-4. `observeOn(computation())` chuyển việc tính summary sang pool CPU.
-5. `toList()` gom các summary thành một danh sách sau khi nguồn hoàn tất.
-6. `observeOn(mainThread())` chuyển callback cuối về thread giao diện.
+1. `fromCallable` defers the synchronous API until subscribe.
+2. `subscribeOn(io())` isolates the client's wait time.
+3. `flatMapIterable` emits each order individually.
+4. `observeOn(computation())` moves summary calculation to the CPU pool.
+5. `toList()` collects summaries into a list after the source completes.
+6. `observeOn(mainThread())` moves the final callback back to the UI thread.
 
-Nếu `fetchOrders` đã là API bất đồng bộ trả về Publisher, không cần bọc nó bằng `fromCallable` hoặc chuyển nó sang I/O chỉ vì nó thực hiện mạng. Hãy kiểm tra hợp đồng của client và đặt Scheduler theo hành vi thật của nguồn.
+If `fetchOrders` is already an asynchronous API returning a Publisher, do not wrap it in `fromCallable` or shift it to I/O just because it performs networking. Check the client's contract and place Schedulers according to the source's real behavior.
 
-`toList()` giữ toàn bộ kết quả trong bộ nhớ cho đến khi upstream hoàn tất. Nếu danh sách có thể rất lớn hoặc cần hiển thị tăng dần, hãy cân nhắc giữ luồng phần tử và cập nhật giao diện theo lô phù hợp.
+`toList()` holds the entire result in memory until upstream completes. If the list can be very large or needs incremental display, consider keeping the element stream and updating the UI in appropriate batches.
 
-## Quản lý subscription và Scheduler
+## Managing Subscriptions and Schedulers
 
-`subscribe()` thường trả về một `Disposable`. Khi màn hình hoặc thành phần sở hữu pipeline không còn cần kết quả, hãy hủy subscription:
+`subscribe()` usually returns a `Disposable`. When the screen or component owning the pipeline no longer needs the result, cancel the subscription:
 
 ~~~java
 private final CompositeDisposable disposables =
@@ -196,17 +196,17 @@ void clearScreen() {
 }
 ~~~
 
-`dispose()` yêu cầu chuỗi subscription ngừng nhận tín hiệu và hủy các tác vụ đã lập lịch nếu có thể. Một lời gọi blocking đã bắt đầu có thể không dừng ngay lập tức; khả năng ngắt phụ thuộc nguồn và API được gọi. Vì vậy, cancellation cần được kết hợp với timeout, giới hạn thời gian và API I/O có khả năng hủy khi nghiệp vụ yêu cầu.
+`dispose()` asks the subscription chain to stop receiving signals and cancel scheduled tasks if possible. A blocking call that has already started may not stop immediately; interruptibility depends on the source and the called API. Therefore, cancellation should be combined with timeouts, time limits, and cancellable I/O APIs when business logic requires it.
 
-Các Scheduler dùng chung như `Schedulers.io()` và `Schedulers.computation()` được RxJava quản lý. Thông thường, một subscription không nên tự shutdown Scheduler toàn cục sau khi hoàn tất. Nếu ứng dụng tạo Executor riêng và bọc bằng `Schedulers.from`, ứng dụng cần quản lý vòng đời Executor đó theo phạm vi sở hữu của mình.
+Shared Schedulers like `Schedulers.io()` and `Schedulers.computation()` are managed by RxJava. Normally, a subscription should not shut down global Schedulers upon completion. If the application creates its own Executor and wraps it with `Schedulers.from`, the application must manage that Executor's lifecycle according to its ownership scope.
 
-Khi dùng `Scheduler.Worker` trực tiếp, Worker là tài nguyên lập lịch có thể dispose. Hãy dispose Worker khi công việc kết thúc để giải phóng hàng đợi và tác vụ đã lên lịch không còn cần thiết.
+When using `Scheduler.Worker` directly, a Worker is a disposable scheduling resource. Dispose the Worker when work finishes to release queues and scheduled tasks that are no longer needed.
 
-## Kiểm thử việc lập lịch bằng TestScheduler
+## Testing Scheduling With TestScheduler
 
-Kiểm thử phụ thuộc thời gian hoặc Scheduler không nên dựa vào `Thread.sleep`, vì test sẽ chậm và dễ chập chờn. RxJava cung cấp **TestScheduler** để điều khiển thời gian và tác vụ một cách tường minh.
+Tests that depend on time or Schedulers should not rely on `Thread.sleep`, because tests become slow and flaky. RxJava provides **TestScheduler** to control time and tasks explicitly.
 
-Kiểm tra `subscribeOn` trì hoãn việc chạy nguồn cho đến khi Scheduler được kích hoạt:
+Verify that `subscribeOn` defers running the source until the Scheduler triggers:
 
 ~~~java
 TestScheduler scheduler = new TestScheduler();
@@ -224,9 +224,9 @@ observer.assertResult(1);
 assertEquals(1, calls.get());
 ~~~
 
-Trước `triggerActions`, subscription đã được đăng ký nhưng tác vụ nguồn vẫn đang chờ trên TestScheduler. Khi kích hoạt các tác vụ đã lên lịch, nguồn chạy và phát kết quả.
+Before `triggerActions`, the subscription has been registered, but the source task is still waiting on TestScheduler. Once scheduled actions are triggered, the source runs and emits the result.
 
-Kiểm tra `observeOn` tạo ranh giới cho callback downstream:
+Verify that `observeOn` creates a boundary for downstream callbacks:
 
 ~~~java
 TestScheduler scheduler = new TestScheduler();
@@ -240,9 +240,9 @@ scheduler.triggerActions();
 observer.assertResult(1, 2, 3);
 ~~~
 
-Nguồn `Observable.just` phát đồng bộ, nhưng các thông báo phía sau `observeOn` được xếp vào TestScheduler. Chỉ sau `triggerActions`, observer mới nhận các phần tử.
+`Observable.just` emits synchronously, but notifications after `observeOn` are queued onto TestScheduler. Only after `triggerActions` does the observer receive the elements.
 
-Có thể điều khiển thời gian của một nguồn định kỳ:
+You can control time for a periodic source:
 
 ~~~java
 TestScheduler clock = new TestScheduler();
@@ -259,32 +259,32 @@ clock.advanceTimeBy(1, TimeUnit.SECONDS);
 observer.assertResult(0L, 1L);
 ~~~
 
-`advanceTimeBy` di chuyển đồng hồ ảo và chạy các tác vụ đến hạn. Cách kiểm thử này giúp xác minh hành vi theo thời gian mà không cần chờ thật.
+`advanceTimeBy` moves the virtual clock forward and runs due tasks. This testing approach verifies time-based behavior without real waiting.
 
-Để test service dễ kiểm soát, nên truyền Scheduler vào constructor hoặc phương thức thay vì gọi trực tiếp `Schedulers.io()` ở nhiều nơi. Trong production có thể truyền Scheduler thật; trong test truyền `TestScheduler`. Điều này giúp kiểm thử cả vị trí chuyển thread lẫn thời điểm tác vụ chạy.
+To keep services easy to test, inject Schedulers via constructor or method parameters instead of calling `Schedulers.io()` directly in many places. In production you can pass real Schedulers; in tests pass `TestScheduler`. This lets you test both thread-switching locations and task execution timing.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Cách làm | Vấn đề | Cách xử lý |
+| Practice | Problem | Fix |
 |---|---|---|
-| Dùng `Schedulers.computation()` cho I/O blocking | Giữ worker CPU trong lúc chờ I/O | Dùng `Schedulers.io()` hoặc Executor có giới hạn |
-| Dùng `just(blockingCall())` rồi thêm `subscribeOn` | Lời gọi đã chạy trước khi subscribe | Dùng `fromCallable` |
-| Dùng `observeOn` để chuyển nguồn blocking | `observeOn` chỉ tác động tới downstream | Đặt `subscribeOn` tại nguồn |
-| Chuyển Scheduler ở mọi toán tử | Tạo nhiều ranh giới và hàng đợi không cần thiết | Chỉ chuyển ở ranh giới trách nhiệm |
-| Cho rằng `Observable.observeOn` có backpressure | Observable không có demand protocol | Dùng Flowable hoặc chính sách giới hạn dữ liệu |
-| Không dispose subscription khi màn hình đóng | Callback có thể tiếp tục giữ tham chiếu tới view | Quản lý bằng `CompositeDisposable` theo lifecycle |
-| Gọi `Thread.sleep` trong kiểm thử | Test chậm và không ổn định | Dùng `TestScheduler` |
+| Using `Schedulers.computation()` for blocking I/O | Ties up CPU workers while waiting on I/O | Use `Schedulers.io()` or a bounded Executor |
+| Using `just(blockingCall())` then adding `subscribeOn` | The call already ran before subscribe | Use `fromCallable` |
+| Using `observeOn` to move a blocking source | `observeOn` only affects downstream | Place `subscribeOn` at the source |
+| Switching Schedulers at every operator | Creates unnecessary boundaries and queues | Switch only at responsibility boundaries |
+| Assuming `Observable.observeOn` has backpressure | Observable has no demand protocol | Use Flowable or a data-bounding policy |
+| Not disposing subscriptions when a screen closes | Callbacks can retain references to the view | Manage with `CompositeDisposable` per lifecycle |
+| Calling `Thread.sleep` in tests | Slow and flaky tests | Use `TestScheduler` |
 
-## Nguyên tắc lựa chọn Scheduler
+## Principles for Selecting Schedulers
 
-Trước khi đặt Scheduler cho một pipeline RxJava, hãy xác định:
+Before placing Schedulers on an RxJava pipeline, determine:
 
-1. Nguồn là đồng bộ, blocking hay đã bất đồng bộ?
-2. Công việc chủ yếu chờ I/O hay sử dụng CPU?
-3. Nhóm toán tử nào cần chạy trên cùng môi trường thực thi?
-4. Có cần chuyển sang thread giao diện ở cuối pipeline không?
-5. Hàng đợi của `observeOn` có thể tích lũy nhiều phần tử không và nguồn có hỗ trợ backpressure không?
-6. Ai sở hữu subscription, Executor hoặc Worker và chịu trách nhiệm dispose chúng?
-7. Có thể inject Scheduler để kiểm thử bằng `TestScheduler` không?
+1. Is the source synchronous, blocking, or already asynchronous?
+2. Is the work mainly waiting on I/O or using CPU?
+3. Which group of operators needs to run on the same execution environment?
+4. Do we need to switch to a UI thread at the end of the pipeline?
+5. Could `observeOn`'s queue accumulate many elements, and does the source support backpressure?
+6. Who owns the subscription, Executor, or Worker and is responsible for disposing them?
+7. Can Schedulers be injected to test with `TestScheduler`?
 
-Scheduler xác định nơi tác vụ được thực thi; `subscribeOn` điều phối việc đăng ký và khởi chạy nguồn; `observeOn` chuyển việc xử lý tín hiệu ở phía downstream. Khi đặt các ranh giới đúng theo loại công việc, kiểm soát hàng đợi và quản lý subscription theo vòng đời ứng dụng, pipeline RxJava sẽ dễ dự đoán và ít gây nghẽn hơn.
+A Scheduler defines where tasks execute; `subscribeOn` schedules subscribing to and starting the source; `observeOn` shifts downstream signal processing. When boundaries are placed properly by work type, queues are controlled, and subscriptions are managed by application lifecycle, RxJava pipelines become predictable and less prone to bottlenecks.

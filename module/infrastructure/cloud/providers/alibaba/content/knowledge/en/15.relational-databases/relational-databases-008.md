@@ -1,56 +1,56 @@
-# Connection limit, connection pool và database proxy
+# Connection Limits, Connection Pools, and Database Proxies
 
-## 1. Tại sao nhiều Pod lại báo “Too many connections”?
+## 1. Why Do Multiple Pods Report “Too Many Connections”?
 
-Một hệ thống bán hàng trên **Alibaba Cloud** chạy Spring Boot trong **Container Service for Kubernetes (ACK)**, có API trên ECS, worker xử lý đơn hàng và một số **Function Compute** nhận sự kiện. Cơ sở dữ liệu là **ApsaraDB RDS for MySQL**; báo cáo riêng có thể chạy trên **ApsaraDB RDS for PostgreSQL**. Ngày thường mọi thứ hoạt động, nhưng lúc khuyến mãi HPA tăng số Pod và các function được invoke đồng thời. RDS bắt đầu trả lỗi `Too many connections`, dù CPU database chưa chắc đạt 100%.
+An e-commerce system on **Alibaba Cloud** runs Spring Boot in **Container Service for Kubernetes (ACK)**, APIs on ECS, order-processing workers, and **Function Compute** event handlers. The primary database is **ApsaraDB RDS for MySQL**, while reporting may run on **ApsaraDB RDS for PostgreSQL**. On ordinary days everything runs fine, yet during a flash sale HPA scales up Pod counts and functions invoke concurrently. RDS begins throwing `Too many connections`, even though database CPU has not necessarily hit 100%.
 
-Nguyên nhân có thể là:
+Possible root causes include:
 
-- Mỗi process tạo quá nhiều connections; **số replica nhân với pool size** vượt connection limit của RDS.
-- Không dùng pooling nên mỗi request lại TCP/TLS/authentication, gây connection churn.
-- Connection leak: code mượn connection nhưng không trả về pool.
-- SQL hoặc transaction lâu: connections bị giữ, queue của pool tăng.
-- Proxy sai loại pooling; transaction/session features làm backend connection bị **pinned**.
-- Read/write splitting định tuyến query đến một node có giới hạn hoặc độ trễ khác dự kiến.
+- Each process opens too many connections; **replica count multiplied by pool size** exceeds the RDS connection limit.
+- No pooling at all, forcing every request through TCP/TLS/authentication and causing connection churn.
+- Connection leaks: code borrows a connection and never returns it to the pool.
+- Slow SQL or long transactions: connections stay held while pool queues grow.
+- Wrong proxy pooling mode; transaction/session features cause backend connections to be **pinned**.
+- Read/write splitting routes queries to a node with tighter limits or unexpected latency.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng Alibaba Cloud từ RAM/VPC/ECS/OSS/database tới container, serverless, event integration, security, monitoring và cost control. Bài thuộc chương **Cơ sở dữ liệu quan hệ** và tập trung vào quản trị kết nối database khi ứng dụng mở rộng.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate Alibaba Cloud applications from RAM/VPC/ECS/OSS/databases to containers, serverless, event integration, security, monitoring, and cost control. This lesson in the **Relational Databases** chapter focuses on managing database connections as applications scale.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-1. Phân biệt connection, session, transaction, active query, pool và proxy endpoint.
-2. Đọc connection limits RDS MySQL/PostgreSQL, giới hạn instance, DB user và app pool.
-3. Ước tính connection budget khi nhiều ACK Pods, ECS/FC instances, rolling deployments.
-4. Cấu hình HikariCP trong Spring Boot với pool max, acquire timeout, idle và max lifetime.
-5. So sánh MySQL database proxy, PostgreSQL database proxy và PgBouncer.
-6. Phân biệt session/transaction pooling và điều kiện pinning.
-7. Áp dụng read/write splitting mà không đọc sai dữ liệu vừa ghi do replica lag.
-8. Giám sát active/idle/queued connections, query time, failure và backend health.
-9. Thực hành, xử lý lỗi và kiểm soát chi phí/HA bằng test có giới hạn.
+1. Distinguish connections, sessions, transactions, active queries, pools, and proxy endpoints.
+2. Interpret RDS MySQL/PostgreSQL connection limits across instances, DB users, and app pools.
+3. Calculate connection budgets across multiple ACK Pods, ECS/FC instances, and rolling deployments.
+4. Configure HikariCP in Spring Boot with max pool size, acquire timeout, idle timeout, and max lifetime.
+5. Compare MySQL database proxy, PostgreSQL database proxy, and PgBouncer.
+6. Distinguish session pooling vs transaction pooling and pinning conditions.
+7. Apply read/write splitting without reading stale post-write data from replica lag.
+8. Monitor active/idle/queued connections, query times, failures, and backend health.
+9. Practice troubleshooting and controlling costs/HA through bounded tests.
 
-**Phạm vi:** ví dụ dùng database sandbox, không tạo nhiều connection trên production. Thông số, instance type và địa chỉ đều minh họa; chọn tính năng theo RDS engine/edition/proxy version/Region hiện hành.
+**Scope:** examples use sandbox databases—never open floods of connections on production. Specs, instance types, and addresses are illustrative; select features matching your current RDS engine/edition/proxy version/Region.
 
-## 2. Khái niệm: một connection không phải một query
+## 2. Concepts: A Connection Is Not a Query
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **TCP connection** | Kênh mạng client tới DB hoặc proxy | JDBC socket TCP 3306/5432 |
-| **Database session** | Ngữ cảnh DB gắn connection/phiên | User, schema, session variables |
-| **Transaction** | Đơn vị ACID được commit/rollback | `BEGIN` → `UPDATE` → `COMMIT` |
-| **Query** | SQL statement; chạy ngắn hoặc rất lâu | `SELECT`, `INSERT`, `CALL` |
-| **Concurrent connections** | Số session đang mở | 320 client sessions |
-| **Active queries** | Số query đang chạy, khác idle connections | 20 đang chạy trên 320 sessions |
-| **Application-side pool** | Tập connections tái sử dụng trong một app instance/JVM | HikariCP max=10 |
-| **Proxy frontend connection** | Client session đến proxy | 500 clients đang nối proxy |
-| **Proxy backend connection** | Connection từ proxy tới RDS node | 60 backend connections |
-| **Read replica** | Node phục vụ read, có thể trễ primary | RDS read-only instance |
+| **TCP connection** | Network channel from client to DB or proxy | JDBC TCP socket on 3306/5432 |
+| **Database session** | DB context bound to a connection | User, schema, session variables |
+| **Transaction** | ACID unit committed or rolled back | `BEGIN` → `UPDATE` → `COMMIT` |
+| **Query** | SQL statement; short or very slow | `SELECT`, `INSERT`, `CALL` |
+| **Concurrent connections** | Open sessions | 320 open client sessions |
+| **Active queries** | Queries currently executing, distinct from idle sessions | 20 running across 320 sessions |
+| **Application-side pool** | Reusable connections inside one app instance/JVM | HikariCP max=10 |
+| **Proxy frontend connection** | Client session into the proxy | 500 clients connected to proxy |
+| **Proxy backend connection** | Connection from proxy to an RDS node | 60 backend connections |
+| **Read replica** | Node serving reads, may lag primary | RDS read-only instance |
 
-Một DB có 500 connections mở nhưng chỉ 15 active statements vẫn có thể hết slots và từ chối request mới. Ngược lại 40 SQL nặng có thể làm CPU/IO/locks bão hòa dù còn hàng trăm slots.
+A DB with 500 open connections and only 15 active statements can still exhaust slots and reject new logins. Conversely, 40 heavy SQL queries can saturate CPU/IO/locks with hundreds of free slots remaining.
 
 ~~~mermaid
 flowchart TB
     USER["HTTP/Event requests"] --> APPS["ACK Pods / ECS / FC instances"]
     APPS --> POOL["Application pool: HikariCP"]
-    POOL --> ROUTE{"Direct DB hay proxy?"}
+    POOL --> ROUTE{"Direct DB or proxy?"}
     ROUTE -->|Direct| PRI["RDS primary: max_connections"]
     ROUTE -->|Proxy| FE["Proxy frontend sessions"]
     FE --> BE["Backend pooling, pinning, read/write rules"]
@@ -60,48 +60,48 @@ flowchart TB
     REPLICA --> DB
 ~~~
 
-**Một Pod dùng 10 JDBC connections không có nghĩa toàn cluster chỉ mở 10.** Mỗi process có pool riêng; proxy còn có thể nhân connections sang nhiều backend nodes.
+**One Pod using 10 JDBC connections does not mean the whole cluster opens only 10.** Each process runs its own pool, and proxies can fan connections out across multiple backend nodes.
 
-## 3. Ba kiến trúc phổ biến
+## 3. Three Common Architectures
 
-### 3.1. Direct connection
+### 3.1. Direct Connection
 
 ~~~text
 Spring Boot (Hikari pool 8) ─────────► RDS MySQL primary
-                                      8 backend sessions từ process đó
+                                      8 backend sessions from that process
 ~~~
 
-Ưu điểm: ít thành phần, session semantics rõ; JDBC/Hibernate và migration tool tương thích. Nhược điểm: số client connections tăng theo replica count. **Direct + Hikari hợp lý khi số app instances đã được kiểm soát và workload cần session state ổn định.**
+Pros: fewer moving parts, clear session semantics, full JDBC/Hibernate and migration-tool compatibility. Cons: client connection count grows linearly with replica count. **Direct + Hikari fits well when app instance counts are bounded and workloads rely on stable session state.**
 
-### 3.2. App pool → MySQL database proxy
+### 3.2. App Pool → MySQL Database Proxy
 
 ~~~text
 Pod A Hikari ──┐
-Pod B Hikari ──┼─► Proxy endpoint ─► RDS primary: write
-FC worker ─────┘                  └─► RDS read-only nodes: read
+Pod B Hikari ──┼─► Proxy endpoint ─► RDS primary: writes
+FC worker ─────┘                  └─► RDS read-only nodes: reads
 ~~~
 
-Proxy hỗ trợ read/write splitting, connection pooling, failover/persistent connections tùy edition và mode. **Đặt proxy vào giữa mà không chọn đúng pooling không tự bảo đảm giảm backend connections.** Tài liệu MySQL mô tả mô hình **1:N** nếu transaction-level pool tắt: một frontend session có thể có backend connection tới primary và các read-only nodes.
+The proxy supports read/write splitting, connection pooling, and failover/persistent connections depending on edition and mode. **Putting a proxy in the middle without selecting the right pooling mode does not guarantee fewer backend connections.** MySQL docs describe a **1:N** pattern when transaction-level pooling is off: one frontend session may open backend connections to the primary and all read-only nodes.
 
 ### 3.3. App → PgBouncer → PostgreSQL
 
 ~~~text
-Spring Boot / Functions ─► PgBouncer endpoint (mặc định :6432)
+Spring Boot / Functions ─► PgBouncer endpoint (default :6432)
                         └─► pooled backends ─► RDS PostgreSQL :5432
 ~~~
 
-PgBouncer do RDS PostgreSQL cung cấp có port mặc định 6432, tách khỏi direct PostgreSQL 5432. RDS PostgreSQL còn có **Database Proxy** để read/write splitting và transaction-level pool (theo tính năng 2026). **PgBouncer và RDS Database Proxy là hai cấu hình/sản phẩm khác nhau**, không được dùng cùng tên và port trong hướng dẫn triển khai.
+RDS-managed PgBouncer defaults to port 6432, separate from direct PostgreSQL on 5432. RDS PostgreSQL also offers **Database Proxy** for read/write splitting and transaction-level pooling (per 2026 features). **PgBouncer and RDS Database Proxy are two separate products/configs**—never mix up their names or ports in deployment guides.
 
-## 4. RDS MySQL: `max_connections` và giới hạn theo user
+## 4. RDS MySQL: `max_connections` and Per-User Limits
 
-Hai tham số cần biết:
+Two parameters to know:
 
-- **`max_connections`**: giới hạn số connections đồng thời của server/instance.
-- **`max_user_connections`**: giới hạn của MySQL database user theo cơ chế phiên bản/cấu hình; không phải RAM user của Alibaba Cloud.
+- **`max_connections`**: maximum concurrent connections allowed on the server/instance.
+- **`max_user_connections`**: limit per MySQL database user per version/config rules (not Alibaba Cloud RAM users).
 
-Tài liệu Alibaba Cloud cập nhật **19/08/2026** hướng dẫn chỉnh qua RDS Console/API trong giới hạn instance và cho biết các tham số có thể được áp dụng động. Điều đó **không** có nghĩa tăng trần vô hạn là an toàn: mỗi session cần memory/thread/file descriptors, nhiều query có thể gây OOM và latency.
+Alibaba Cloud docs updated **19/08/2026** explain adjusting these via RDS Console/API within instance limits dynamically. That **does not** mean raising the ceiling indefinitely is safe: each session consumes memory/threads/file descriptors, and high query concurrency can trigger OOM and latency spikes.
 
-### 4.1. Lệnh quan sát MySQL an toàn
+### 4.1. Safe MySQL Observation Commands
 
 ~~~sql
 SHOW VARIABLES LIKE 'max_connections';
@@ -112,37 +112,37 @@ SHOW GLOBAL STATUS LIKE 'Max_used_connections';
 SHOW GLOBAL STATUS LIKE 'Connections';
 SHOW GLOBAL STATUS LIKE 'Aborted_connects';
 
--- Phụ thuộc quyền DB user; có thể thấy sessions của người dùng khác.
+-- Depends on DB user privileges; may display other users' sessions.
 SHOW FULL PROCESSLIST;
 ~~~
 
-| Metric | Ý nghĩa | Giới hạn khi suy luận |
+| Metric | Meaning | Inference Limits |
 | --- | --- | --- |
-| `Threads_connected` | Connections đang mở, gồm idle/Sleep | Không bằng active query count |
-| `Threads_running` | Threads đang xử lý, không Sleep | Không phải tổng connections |
-| `Max_used_connections` | Đỉnh từng thấy | Không chứng tỏ sử dụng hiện tại |
-| `Connections` | Tổng lần thử mở connection | Nếu tăng nhanh có thể do churn |
-| `Aborted_connects` | Lỗi bắt tay/auth/network | Cần phân loại theo lỗi |
+| `Threads_connected` | Open connections, including idle/`Sleep` | Not equal to active query count |
+| `Threads_running` | Threads actively executing, not `Sleep` | Not total open connections |
+| `Max_used_connections` | Historical high-water mark | Does not prove current usage |
+| `Connections` | Cumulative connection attempts | Rapid growth may indicate churn |
+| `Aborted_connects` | Failed handshakes/auth/network drops | Break down by error type |
 
-Với proxy endpoint, `SHOW PROCESSLIST` có thể tổng hợp từ nhiều backend nodes; không suy mọi dòng là một request hiện hoạt.
+Through a proxy endpoint, `SHOW PROCESSLIST` can aggregate across backend nodes; never assume every row is an active incoming request.
 
-### 4.2. Những lỗi MySQL điển hình
+### 4.2. Typical MySQL Errors
 
-| Lỗi | Nhóm nguyên nhân | Hướng đầu tiên |
+| Error | Root Cause Category | First Direction |
 | --- | --- | --- |
-| `ERROR 1040 (HY000): Too many connections` | Hết slots DB | Xem max/threads/pools/idle |
-| `ERROR 1203 (42000): ... max_user_connections ...` | Hết slots MySQL DB user | Kiểm user limit và workloads chia tài khoản |
-| `ERROR 1045 (28000): Access denied for user` | Auth/whitelist/account host | Không tăng max_connections |
-| `Communications link failure` | Network/failover/socket/TLS | Xem endpoint, VPC/SG, timeouts |
-| Query timeout/deadlock | SQL/lock/IO | Xem SQL và transaction |
+| `ERROR 1040 (HY000): Too many connections` | DB slots exhausted | Inspect max/threads/pools/idle |
+| `ERROR 1203 (42000): ... max_user_connections ...` | MySQL DB user slot cap hit | Check user limit and workloads sharing that user |
+| `ERROR 1045 (28000): Access denied for user` | Auth/whitelist/account host | Do not raise `max_connections` |
+| `Communications link failure` | Network/failover/socket/TLS | Check endpoints, VPC/SG, timeouts |
+| Query timeout/deadlock | SQL/locks/IO | Inspect SQL and transactions |
 
-**Không `KILL` hàng loạt sessions production** để chữa biểu đồ Threads_connected; có thể rollback transactions và gây lỗi nghiệp vụ. Cần xác định nguồn và thay đổi được phê duyệt.
+**Never mass-`KILL` production sessions** just to make `Threads_connected` look cleaner; it rolls back active transactions and causes business errors. Identify the source and follow approved change steps.
 
-## 5. RDS PostgreSQL: process, memory và reserved slots
+## 5. RDS PostgreSQL: Processes, Memory, and Reserved Slots
 
-PostgreSQL thường dùng backend process gắn connection, nên quá nhiều idle sessions cũng tiêu tốn memory/overhead. Giới hạn theo RDS instance specifications, engine version, reserved slots và roles.
+PostgreSQL normally dedicates a backend OS process per connection, so excessive idle sessions still consume memory and overhead. Limits depend on RDS instance specs, engine version, reserved slots, and roles.
 
-### 5.1. Quan sát PostgreSQL
+### 5.1. Observing PostgreSQL
 
 ~~~sql
 SHOW max_connections;
@@ -170,20 +170,20 @@ ORDER BY xact_start ASC
 LIMIT 20;
 ~~~
 
-**`idle in transaction` là tín hiệu nguy hiểm**: transaction có thể giữ locks và cản vacuum, đồng thời pin connection. **`idle` thông thường** có thể là pool giữ sẵn physical connections; không tự coi mọi idle là leak.
+**`idle in transaction` is a dangerous signal**: open transactions can hold locks, block vacuum, and pin connections. Plain **`idle`** often reflects pool-warmed physical connections rather than a leak.
 
-### 5.2. Lỗi PostgreSQL
+### 5.2. PostgreSQL Errors
 
-- `FATAL: sorry, too many clients already` hoặc `SQLSTATE 53300`: hết slots.
-- `remaining connection slots are reserved ...`: user ứng dụng chạm reserved boundary.
-- `canceling statement due to statement timeout`: SQL timeout, **khác** connection limit.
-- DNS/connection refused: kiểm endpoint, VPC/SG, readiness, không vội sửa max.
+- `FATAL: sorry, too many clients already` or `SQLSTATE 53300`: slots exhausted.
+- `remaining connection slots are reserved ...`: app user hit the reserved-slot boundary.
+- `canceling statement due to statement timeout`: SQL execution timeout, **distinct from** connection limits.
+- DNS/connection refused: check endpoints, VPC/SG, readiness—do not raise max connections reflexively.
 
-Chỉnh thông số RDS PostgreSQL qua **RDS Parameters** có change/rollback; một số giá trị có thể cần restart theo engine/edition. Không dùng `ALTER SYSTEM` tùy ý trên managed RDS.
+Edit RDS PostgreSQL settings via **RDS Parameters** with change/rollback tracking; some edits require restarts per engine/edition. Never run arbitrary `ALTER SYSTEM` on managed RDS.
 
-## 6. Connection budget: tính toàn bộ quá trình mở rộng
+## 6. Connection Budgeting: Accounting for Every Scaling Layer
 
-**Công thức trần frontend theo cấu hình:**
+**Configured frontend ceiling formula:**
 
 \[
 \text{Max frontend} \approx
@@ -192,77 +192,77 @@ Chỉnh thông số RDS PostgreSQL qua **RDS Parameters** có change/rollback; m
 + \text{batch/admin/migrations}.
 \]
 
-Đây là **trần số connections các app có thể mở**, không có nghĩa toàn bộ đã mở. Transaction-level proxy có frontend khác backend, nhưng vẫn phải tính giới hạn của cả hai tầng.
+This is the **maximum connections apps can open**, not necessarily all open right now. Transaction-level proxies decouple frontend and backend counts, yet both tiers must stay budgeted.
 
-| Nguồn kết nối | Replica/instances tối đa | Pool mỗi process | Trần frontend |
+| Connection Source | Max Replicas / Instances | Pool per Process | Frontend Ceiling |
 | --- | ---: | ---: | ---: |
 | Spring Boot `shop-api` | 20 | 12 | 240 |
 | `checkout-worker` | 8 | 10 | 80 |
 | `catalog-api` | 10 | 8 | 80 |
 | FC order processor | 30 | 3 | 90 |
-| ETL/admin tools | Các phiên có hạn | Budget riêng | 30 |
-| **Tổng** | | | **520** |
+| ETL/admin tools | Limited sessions | Separate budget | 30 |
+| **Total** | | | **520** |
 
-Nếu DB dành **700 slots cho ứng dụng** (giả định đã trừ reserves), trần 520 chiếm khoảng **74,3%**, còn 180 slots cho spike/bảo trì. Không đặt budget sát 100%; reconnect sau failover, HPA và rolling upgrades có thể làm tổng tăng.
+If the DB leaves **700 slots for applications** (after reserved slots), a ceiling of 520 consumes **74.3%**, leaving 180 slots for spikes and maintenance. Never budget near 100%; post-failover reconnects, HPA, and rolling upgrades push totals higher.
 
-### 6.1. Rolling surge
+### 6.1. Rolling Surge
 
-Nếu `shop-api` có 20 Pods và rollout tạo thêm **5 surge Pods**, số connection tối đa của nó là:
+If `shop-api` runs 20 Pods and a rolling deployment spawns **5 surge Pods**, its max connections climb to:
 
 \[
 (20+5)\times12=300,
 \]
 
-tăng **60** so với 240. Cần tính **HPA maxReplicas và rollout maxSurge cùng lúc**; không chỉ nhìn số replica hiện tại.
+adding **60** above 240. Always combine **HPA `maxReplicas` and rollout `maxSurge`**, rather than looking at steady-state replica counts.
 
-### 6.2. Vì sao backend budget khác khi bật proxy?
+### 6.2. Why Backend Budgets Differ With a Proxy
 
-- **MySQL proxy không có transaction pool**: frontend có thể tạo backend connections ở **nhiều DB nodes**, nên backend áp lực có thể lớn.
-- **Transaction pool**: nhiều frontend sessions lần lượt dùng ít backend nếu transactions ngắn, không pinned.
-- **Session pool**: giảm overhead mở connection giữa các client sessions ngắn; session còn mở thường vẫn giữ một backend.
-- **PgBouncer**: frontend maximum và backend pool size là hai giới hạn khác nhau, chịu pool mode/user/db.
+- **MySQL proxy without transaction pooling:** each frontend connection can open backend connections on **multiple DB nodes**, raising backend pressure.
+- **Transaction pool:** many frontend sessions multiplex onto fewer backend connections if transactions stay short and unpinned.
+- **Session pool:** avoids repeated connection handshakes across short client sessions; open sessions still hold backend connections.
+- **PgBouncer:** frontend max and backend pool size are separate limits governed by pool mode and user/db grouping.
 
-Không suy số backend bằng một công thức cố định cho mọi proxy mode; phải theo dõi actual backend sessions trong load test.
+Never calculate backend slots from one fixed formula across all proxy modes; measure actual backend sessions under load tests.
 
-## 7. Pool lớn hơn không mặc định nhanh hơn
+## 7. Bigger Pools Are Not Automatically Faster
 
-Số connection lớn không đồng nghĩa SQL nhanh. Nếu DB đang bão hòa CPU/IO hoặc lock, mở thêm connection có thể làm queue **bên trong DB**, tăng p99 latency.
+More connections do not accelerate SQL. When DB CPU/IO or locks saturate, opening extra connections pushes queuing **inside the DB**, worsening p99 latency.
 
-Mô hình Little's Law dự toán **số connections đang được mượn**:
+Little's Law estimates **concurrently borrowed connections**:
 
 \[
 L \approx \lambda\times W,
 \]
 
-trong đó \(L\) là concurrency trung bình giữ connection, \(\lambda\) là operations/giây, \(W\) là thời gian mượn connection (giây).
+where \(L\) is average connection concurrency, \(\lambda\) is operations/second, and \(W\) is connection hold time (seconds).
 
-**Ví dụ:** mỗi Pod xử lý 60 RPS, mỗi request giữ DB connection trung bình 40ms:
+**Example:** each Pod handles 60 RPS, holding a DB connection for 40 ms on average:
 
 \[
 60\times0.040=2.4.
 \]
 
-Trung bình khoảng **2,4 connections đang bận** trong Pod, trước headroom cho p95/p99 và burst. Một pool max 8 hoặc 10 có thể là điểm bắt đầu kiểm thử, **không phải một giá trị tối ưu chung**. Nếu transaction gọi API bên ngoài 3 giây, thời gian giữ connection tăng mạnh.
+About **2.4 connections are busy** on average per Pod before adding headroom for p95/p99 and bursts. A pool max of 8 or 10 is a reasonable test starting point, **not a universal optimum**. If a transaction makes a 3-second external HTTP call, connection hold time balloons.
 
-### 7.1. Đo hai thời gian riêng biệt
+### 7.1. Measure Two Separate Times
 
-- **Pool acquisition/wait**: chờ lấy connection từ Hikari/PgBouncer.
-- **SQL execution**: câu lệnh thực thi sau khi đã có connection.
+- **Pool acquisition/wait:** waiting to borrow a connection from Hikari/PgBouncer.
+- **SQL execution:** running statements after acquiring the connection.
 
-Pool wait cao, SQL nhanh và DB dư capacity có thể gợi ý pool max quá nhỏ hoặc leak. Pool wait cao kèm DB CPU/lock/IO cao thường cần **tối ưu SQL và giảm concurrency**, không chỉ tăng pool.
+High pool wait with fast SQL and spare DB capacity hints at an undersized pool or connection leak. High pool wait alongside high DB CPU/locks/IO calls for **SQL tuning and lower concurrency**, not raising pool size.
 
 ~~~text
 100 concurrent requests
-  ├─ 10 borrow connections → chạy SQL
-  └─ 90 chờ trong application với timeout/backpressure
+  ├─ 10 borrow connections → execute SQL
+  └─ 90 wait in app with timeout/backpressure
 
-Pool hạn chế số query cùng tác động vào DB,
-nhưng queue application vẫn cần giới hạn riêng.
+The pool caps concurrent queries hitting the DB,
+but the app queue still needs its own bounds.
 ~~~
 
-## 8. Connection pool trong Spring Boot: HikariCP
+## 8. Application Connection Pools in Spring Boot: HikariCP
 
-HikariCP giữ một tập **physical JDBC connections** trong từng JVM. Khi code mượn connection, pool cho dùng một kết nối sẵn có hoặc tạo mới nếu chưa đến max; khi code `close()` qua wrapper đúng cách, connection **được trả về pool**, không nhất thiết đóng TCP.
+HikariCP maintains a pool of **physical JDBC connections** inside each JVM. Borrowing checks out an idle connection or opens a new one up to max; calling `close()` on the wrapper **returns it to the pool** rather than closing the TCP socket.
 
 ~~~mermaid
 sequenceDiagram
@@ -272,13 +272,13 @@ sequenceDiagram
     participant DB as RDS / proxy endpoint
     HTTP->>APP: GET /orders
     APP->>P: Borrow
-    alt Có idle connection
+    alt Idle connection available
         P-->>APP: Reuse
-    else Chưa đạt pool max
+    else Below pool max
         P->>DB: TCP/TLS/auth
         DB-->>P: Physical connection
         P-->>APP: New connection
-    else Pool đầy
+    else Pool full
         P-->>APP: Wait up to connectionTimeout
     end
     APP->>DB: SQL
@@ -287,22 +287,22 @@ sequenceDiagram
     APP-->>HTTP: Response
 ~~~
 
-| Cấu hình Hikari | Ý nghĩa | Rủi ro |
+| Hikari Setting | Meaning | Risk |
 | --- | --- | --- |
-| `maximumPoolSize` | Trần idle + in-use connections của **một pool** | Mỗi Pod có pool, tăng replicas nhân slots |
-| `minimumIdle` | Mức idle pool cố duy trì | Cao gây idle connection storm khi nhiều Pod start |
-| `connectionTimeout` | Thời gian tối đa chờ borrow | Quá dài tích lũy pending requests |
-| `idleTimeout` | Dọn idle khi pool có thể co | Không phải SQL query timeout |
-| `maxLifetime` | Tuổi thọ tối đa của physical connection | Nên tránh lớn hơn giới hạn server/network phù hợp |
-| `keepaliveTime` | Kiểm connection idle còn sống | Tốn traffic, phải nhỏ hơn maxLifetime |
-| `validationTimeout` | Thời gian kiểm tra kết nối | Không thay socket/query timeout |
-| `leakDetectionThreshold` | Cảnh báo connection bị giữ quá lâu | Chẩn đoán, không tự giải phóng leaked connection |
+| `maximumPoolSize` | Cap on idle + in-use connections in **one pool** | Each Pod runs a pool; scaling replicas multiplies slots |
+| `minimumIdle` | Idle connections pool tries to maintain | Too high causes idle connection storms when many Pods start |
+| `connectionTimeout` | Max wait to borrow a connection | Too long piles up pending requests |
+| `idleTimeout` | Evicts excess idle connections | Not a SQL query timeout |
+| `maxLifetime` | Max age of a physical connection | Must stay shorter than server/network closure limits |
+| `keepaliveTime` | Periodic liveness check on idle connections | Adds traffic; must be shorter than `maxLifetime` |
+| `validationTimeout` | Timeout for checking connection validity | Does not replace socket/query timeouts |
+| `leakDetectionThreshold` | Warns if a connection stays borrowed too long | Diagnostic only; does not auto-reclaim leaked connections |
 
-Không đặt `minimumIdle=maximumPoolSize=50` trong hàng trăm Pod nếu connection budget không cho phép. Pool là **công cụ giới hạn concurrency và tái sử dụng**, không phải yêu cầu mọi process giữ nhiều connections nhàn rỗi.
+Never set `minimumIdle=maximumPoolSize=50` across hundreds of Pods unless your budget explicitly allows it. Pools exist to **cap concurrency and reuse sockets**, not to park idle connections everywhere.
 
-## 9. Spring Boot HikariCP: cấu hình có giới hạn
+## 9. Spring Boot HikariCP: Bounded Configuration
 
-Ví dụ ứng dụng Spring Boot kết nối **MySQL private/proxy endpoint**, dùng biến môi trường thay vì hardcode secrets:
+Example Spring Boot app connecting to a **MySQL private/proxy endpoint** via environment variables instead of hardcoded secrets:
 
 ~~~yaml
 spring:
@@ -324,34 +324,34 @@ spring:
     open-in-view: false
 ~~~
 
-**Các số dùng để minh họa benchmark, không phải defaults khuyến nghị toàn cục.** Hikari dùng **milliseconds** cho các giá trị timeout/lifetime này. `maximum-pool-size: 10` là 10 connections tối đa **mỗi JVM**. Nếu một workload có 24 Pods ở peak, trần của workload là 240 trước cộng batch/admin.
+**Numbers are illustrative benchmark defaults, not global recommendations.** Hikari timeouts/lifetimes use **milliseconds**. `maximum-pool-size: 10` means 10 connections max **per JVM**. At 24 Pods during peak, that workload alone can hit 240 before counting batch/admin.
 
-### 9.1. TLS và credentials
+### 9.1. TLS and Credentials
 
-- `MYSQL_HOST` phải là đúng **private RDS endpoint hoặc database proxy endpoint**, không phải EIP/public DB endpoint để “cho dễ”.
-- Trong production bật **TLS server certificate/hostname verification** theo MySQL Connector/J và CA RDS (ví dụ `sslMode=VERIFY_IDENTITY` kèm trust configuration phù hợp); cấu hình ví dụ trên chưa chứa đầy đủ TLS options.
-- Mật khẩu lấy từ secret được cấp quyền; **RAM role không tự cấp DB SQL permissions**.
-- Database whitelist/SG/VPC/DNS phải thông trước. Pool không thể sửa lỗi private routing.
+- `MYSQL_HOST` must be the exact **private RDS endpoint or database proxy endpoint**, never an EIP/public DB endpoint “for convenience”.
+- In production, enable **TLS server certificate/hostname verification** matching MySQL Connector/J and the RDS CA (e.g., `sslMode=VERIFY_IDENTITY` with proper trust config); the example snippet omits full TLS parameters.
+- Fetch passwords from authorized secret stores; **RAM roles do not grant DB SQL privileges**.
+- Database whitelists/SGs/VPC/DNS must pass first—pools cannot fix broken private routing.
 
-### 9.2. Spring/JPA và thời gian giữ connection
+### 9.2. Spring/JPA and Connection Hold Time
 
-`spring.jpa.open-in-view=false` giúp tránh kéo dài persistence context theo chu kỳ render HTTP trong nhiều hệ thống, nhưng không tự sửa mọi connection leak. Transaction boundaries phải có chủ đích; không đặt `@Transactional` bao quanh lời gọi dịch vụ ngoài, xử lý ảnh/OSS hoặc chờ queue.
+`spring.jpa.open-in-view=false` prevents holding persistence contexts through HTTP rendering in many apps, though it will not fix every leak. Keep transaction boundaries deliberate; never wrap external API calls, OSS file transfers, or queue waits inside `@Transactional`.
 
-**Ví dụ không nên làm:**
+**Anti-pattern:**
 
 ~~~java
-// Pseudocode: transaction có thể giữ JDBC connection trong lúc chờ HTTP.
+// Pseudocode: transaction holds a JDBC connection while waiting on HTTP.
 @Transactional
 public void checkout(Order order) {
     orderRepository.save(order);
-    externalPaymentClient.charge(order); // Có thể chờ vài giây.
+    externalPaymentClient.charge(order); // Can block for seconds.
     orderRepository.markPaid(order.id());
 }
 ~~~
 
-**Hướng xử lý:** transaction ngắn ghi order trạng thái `PENDING_PAYMENT` và outbox; commit; worker gọi API thanh toán ngoài transaction; sau đó update kết quả trong transaction khác, có idempotency key để tránh charge lặp. Thiết kế phải xét rollback/business consistency, không chỉ tách method để giảm pool hold time.
+**Better approach:** use a short transaction to save `PENDING_PAYMENT` and an outbox row; commit; let a worker call the payment API outside any DB transaction; then update state in a second short transaction with an idempotency key to prevent duplicate charges. Design for rollback/business consistency rather than splitting methods solely to shrink pool hold times.
 
-### 9.3. Mẫu JDBC đóng resource
+### 9.3. Proper JDBC Resource Closing
 
 ~~~java
 import java.sql.Connection;
@@ -371,7 +371,7 @@ public final class OrderLookup {
         try (Connection c = dataSource.getConnection();
              PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setLong(1, orderId);
-            ps.setQueryTimeout(3); // seconds, theo JDBC driver.
+            ps.setQueryTimeout(3); // seconds, per JDBC driver.
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next();
             }
@@ -380,53 +380,53 @@ public final class OrderLookup {
 }
 ~~~
 
-Khi dùng Spring TransactionManager, không trộn mở/đóng connection tùy tiện với transaction-bound connection; có thể dùng `JdbcTemplate`, Spring Data hoặc API chuẩn trong transaction do Spring quản lý.
+When using Spring's `TransactionManager`, avoid mixing manual open/close calls with transaction-bound connections; use `JdbcTemplate`, Spring Data, or Spring-managed APIs consistently.
 
-## 10. HPA, rolling update và Function Compute tạo connection storm
+## 10. HPA, Rolling Updates, and Function Compute Connection Storms
 
-HPA tăng Pod, Cluster Autoscaler/GOATScaler bổ sung ECS, rồi mỗi Spring Boot process tạo Hikari pool; đồng thời Function Compute tạo instances theo event burst. RDS **không tự tăng connection limit tuyến tính** theo số Pod.
+HPA adds Pods, Cluster Autoscaler/GOATScaler provisions ECS nodes, each Spring Boot JVM starts a Hikari pool, and Function Compute spins up instances on event bursts. RDS **does not linearly expand its connection ceiling** as Pods scale.
 
 ~~~mermaid
 flowchart TB
     PEAK["Flash sale / event burst"] --> HPA["HPA: 6 → 24 Pods"]
     HPA --> PODS["Spring Boot 24 pools × 10 = 240"]
     PEAK --> FC["FC 40 instances × 3 = 120"]
-    PODS --> TOTAL["360 frontend connections có thể mở"]
+    PODS --> TOTAL["360 potential frontend connections"]
     FC --> TOTAL
-    TOTAL --> C{"DB/proxy capacity đủ?"}
-    C -->|Có| DB["RDS primary / proxy"]
-    C -->|Không| ERR["Pool wait / Too many connections / 5xx"]
+    TOTAL --> C{"DB/proxy capacity enough?"}
+    C -->|Yes| DB["RDS primary / proxy"]
+    C -->|No| ERR["Pool wait / Too many connections / 5xx"]
 ~~~
 
-**Nên bảo vệ bằng nhiều giới hạn cùng lúc:**
+**Layer multiple safeguards simultaneously:**
 
-1. `maximumPoolSize` và `minimumIdle` vừa phải; hạn chế startup connection storm, có jitter nếu cần.
-2. HPA `maxReplicas` và behavior theo CPU/RPS nhưng có **DB connection budget**.
-3. FC maximum on-demand instances, per-instance concurrency và connection reuse được kiểm soát.
-4. Readiness chỉ báo Ready khi dependencies cần thiết đạt điều kiện, không tạo lỗi cascade bằng quá nhiều DB checks.
-5. Circuit breaker, backpressure, bounded retries và job idempotency.
-6. Nếu DB đã giới hạn CPU/IO, tối ưu SQL/index, giảm transaction time hoặc bổ sung read replicas; không chỉ mở max connections.
+1. Keep `maximumPoolSize` and `minimumIdle` modest; tame startup connection storms with jitter if needed.
+2. Bound HPA `maxReplicas` and scale-out speed against the **DB connection budget**.
+3. Cap FC maximum on-demand instances, per-instance concurrency, and connection reuse.
+4. Keep readiness checks from cascading DB blips into Pod restart loops.
+5. Apply circuit breakers, backpressure, bounded retries, and job idempotency.
+6. If CPU/IO saturates, tune SQL/indexes, shorten transactions, or add read replicas rather than only raising `max_connections`.
 
-## 11. Connection leak và long-running transactions
+## 11. Connection Leaks and Long-Running Transactions
 
-| Mẫu lỗi | Kết quả | Cách tìm |
+| Failure Pattern | Result | How to Spot |
 | --- | --- | --- |
-| JDBC `Connection` không đóng | `hikaricp.connections.active` cứ tăng, không giảm | Leak logs, code path, stack trace |
-| Transaction bao quanh HTTP call | Mượn connection lâu, pool wait | Distributed tracing, transaction duration |
-| SQL scan không có index | Query chiếm connection và CPU/IO | Slow query/SQL Explorer, EXPLAIN |
-| PostgreSQL `idle in transaction` | Giữ locks, cản vacuum, pin backend | `pg_stat_activity` và transaction age |
-| Retry không giới hạn | Mở nhiều kết nối khi DB failover | Request logs, retry metrics |
-| Long-running migration cùng pool ứng dụng | Chặn request quan trọng | Pool/job riêng, lịch bảo trì |
+| Unclosed JDBC `Connection` | `hikaricp.connections.active` climbs steadily without dropping | Leak logs, code paths, stack traces |
+| Transaction wrapping HTTP calls | Connections held long, pool waits spike | Distributed tracing, transaction duration |
+| Unindexed SQL scan | Queries hog connections and CPU/IO | Slow query/SQL Explorer, `EXPLAIN` |
+| PostgreSQL `idle in transaction` | Holds locks, blocks vacuum, pins backends | `pg_stat_activity` and transaction age |
+| Unbounded retries | Opens waves of connections during DB failover | Request logs, retry metrics |
+| Long migration sharing app pool | Starves critical user requests | Dedicated pools/jobs, maintenance windows |
 
-`leakDetectionThreshold` của Hikari **chủ yếu phát cảnh báo**, không tự thu hồi connection. Một transaction hợp lệ dài cũng có thể bị gắn nhãn nghi leak; xác minh bằng trace và logic code trước khi sửa.
+Hikari's `leakDetectionThreshold` **logs warnings only**—it does not force-reclaim leaked connections. Legitimate long transactions also trip it, so inspect traces and code before changing thresholds.
 
-### 11.1. Trong production, ai được KILL session?
+### 11.1. In Production, Who Can `KILL` Sessions?
 
-Việc kill SQL sessions có thể rollback transaction, phá thứ tự tác vụ và kích hoạt retry hàng loạt. Chỉ DBA/SRE được cấp quyền thực hiện trong quy trình incident, sau khi xác định user/application owner, state, runtime và ảnh hưởng. Lab này không yêu cầu `KILL CONNECTION` hay `pg_terminate_backend`.
+Killing SQL sessions aborts transactions, disrupts ordering, and triggers retry storms. Only authorized DBAs/SREs following an incident runbook may do so after checking session owner, state, runtime, and blast radius. This lab never requires `KILL CONNECTION` or `pg_terminate_backend`.
 
 ## 12. ApsaraDB RDS for MySQL Database Proxy
 
-MySQL database proxy là tầng giữa ứng dụng và RDS, có thể cung cấp **read/write splitting, connection pooling, persistent connections, transaction splitting, SSL và HA** tùy edition/proxy version. Tài liệu cập nhật 09/10/2026 nêu điều kiện engine/edition: **MySQL RDS Basic Edition không hỗ trợ feature này**, cần High-availability/Cluster Edition và minor version phù hợp.
+MySQL database proxy sits between apps and RDS, offering **read/write splitting, connection pooling, persistent connections, transaction splitting, SSL, and HA** depending on edition/proxy version. Docs updated **09/10/2026** note prerequisites: **MySQL RDS Basic Edition does not support this feature**; High-availability/Cluster Edition with eligible minor versions is required.
 
 ~~~mermaid
 flowchart LR
@@ -437,270 +437,270 @@ flowchart LR
     RULE["Weights / replication-lag threshold / splitting"] -.-> END
 ~~~
 
-| Loại | Đặc điểm | Billing |
+| Type | Characteristics | Billing |
 | --- | --- | --- |
-| **General-purpose proxy** | Tầng proxy dùng chung, hỗ trợ tính năng cơ bản theo edition | Tài liệu ghi miễn phí proxy; primary/read-only RDS vẫn tính tiền |
-| **Dedicated proxy** | Chọn proxy node CPU/spec theo nhu cầu, một số deployment/HA tùy chọn | Trả phí proxy riêng, chưa gồm backend RDS |
+| **General-purpose proxy** | Shared proxy tier offering basic features per edition | Docs note proxy itself is free; primary/read-only RDS still billed |
+| **Dedicated proxy** | Provisioned proxy node CPU/specs, optional HA/deployment | Dedicated proxy fee billed separately from backend RDS |
 
-**Bật proxy nhưng ứng dụng vẫn dùng primary endpoint = ứng dụng không đi qua proxy.** Phải đổi `MYSQL_HOST`/JDBC URL thành đúng **proxy endpoint** rồi verify. Có thể có nhiều proxy endpoints với read/write attribute khác nhau; **thêm endpoint không tự tăng throughput**, vốn phụ thuộc proxy nodes và DB backends.
+**Enabling the proxy while the app still points at the primary endpoint means zero traffic goes through the proxy.** Update `MYSQL_HOST`/JDBC URL to the exact **proxy endpoint** and verify. Multiple proxy endpoints can have distinct read/write policies; **adding extra endpoints does not boost throughput**, which depends on proxy nodes and DB backends.
 
-### 12.1. Read/write splitting và replica lag
+### 12.1. Read/Write Splitting and Replica Lag
 
-| SQL | Route thường thấy | Lưu ý |
+| SQL | Typical Route | Notes |
 | --- | --- | --- |
-| `INSERT/UPDATE/DELETE/DDL` | Primary | Transaction/write permissions |
-| `SELECT` thông thường | Read replicas theo weights khi được phép | Có thể thấy dữ liệu cũ |
-| Đọc trong transaction, nhất là sau write | Primary hoặc transaction-splitting logic | Không suy route cứng nếu policy/hint đặc biệt |
-| `SELECT ... FOR UPDATE` | Primary do cần lock | Không dùng như read báo cáo |
-| Báo cáo chấp nhận trễ | Read-only endpoint/replica | Monitor replication lag |
+| `INSERT`/`UPDATE`/`DELETE`/DDL | Primary | Write transactions/permissions |
+| Routine `SELECT` | Read replicas by weights if eligible | Can see stale data |
+| Reads inside transactions, especially post-write | Primary or transaction-splitting rules | Do not assume fixed routing with special policies/hints |
+| `SELECT ... FOR UPDATE` | Primary (needs lock) | Never treat as reporting read |
+| Lag-tolerant reporting | Read-only endpoint/replica | Monitor replication lag |
 
-Ví dụ ghi order trạng thái `PAID` rồi đọc ngay bằng query tách riêng qua read/write proxy: read replica có thể chưa nhận kịp event replication và trả `PENDING`. **Không lấy một proxy endpoint làm cam kết read-after-write strong consistency.** Chọn primary endpoint/transaction phù hợp hoặc cơ chế nhất quán được sản phẩm hỗ trợ cho luồng quan trọng.
+For example, updating an order to `PAID` and immediately running a separate `SELECT` through a read/write proxy can hit a lagging replica still showing `PENDING`. **Never treat a proxy endpoint as an automatic read-after-write guarantee.** Route critical flows to primary/within transactions or enable supported consistency levels.
 
-### 12.2. Transaction splitting
+### 12.2. Transaction Splitting
 
-MySQL proxy có **transaction splitting**, cho phép một số read **trước thao tác write** trong transaction đi tới read-only node để bớt tải primary. Việc bật/tắt và hành vi mặc định phụ thuộc mode/version. Tính năng này **không tự biến eventual read replica thành strong consistency** cho mọi read; test thực tế với ORM, isolation level và replica lag.
+MySQL proxy offers **transaction splitting**, letting reads *before* the first write in a transaction hit read-only nodes to ease primary load. Default behavior and toggling depend on mode/version. This feature **does not turn eventual replicas into strong consistency** for early reads; test against your ORM, isolation level, and replica lag.
 
-### 12.3. Mức nhất quán của MySQL proxy phải được chọn có chủ đích
+### 12.3. MySQL Proxy Consistency Levels Must Be Chosen Deliberately
 
-Tài liệu Alibaba Cloud **Configure a consistency level** (28/03/2026) nêu MySQL proxy có ba mức **eventual**, **session** và **global consistency** trên proxy version/engine được hỗ trợ (ví dụ proxy version **2.25.1 trở lên** theo điều kiện tài liệu). Mức **eventual** là mặc định nếu không cấu hình khác:
+Alibaba Cloud **Configure a consistency level** docs (28/03/2026) define **eventual**, **session**, and **global consistency** on supported proxy/engine versions (e.g., proxy version **2.25.1+** per docs). **Eventual** is the default unless configured otherwise:
 
-| Consistency level | Cam kết phạm vi | Đánh đổi |
+| Consistency Level | Scope Guarantee | Trade-off |
 | --- | --- | --- |
-| **Eventual** | Replica sẽ bắt kịp về sau, chưa chắc đọc ngay giá trị mới | Tốc độ tốt, có nguy cơ stale read |
-| **Session** | Đọc sau ghi **trong cùng session** theo tính năng hỗ trợ | Proxy có thể chờ GTID/replica hoặc route primary, thêm latency |
-| **Global** | Yêu cầu nhất quán mạnh hơn qua nhiều sessions trong phạm vi tính năng | Chi phí latency và primary fallback cao hơn |
+| **Eventual** | Replicas catch up asynchronously; reads may be stale | Fast, carries stale-read risk |
+| **Session** | Read-your-writes **within the same session** per feature rules | Proxy may wait for GTID/replica or route to primary, adding latency |
+| **Global** | Stronger cross-session consistency within feature scope | Higher latency and primary fallback load |
 
-Các mức mạnh hơn sử dụng theo dõi vị trí replication/GTID và **có thể tăng thời gian chờ hoặc tải primary**; không mặc định bật global consistency trên mọi endpoint. Điều kiện phiên bản, read/write attribute, timeout và ngữ nghĩa phải được kiểm chứng bằng test write-then-read cụ thể; giao dịch thanh toán có thể vẫn chọn **direct primary** để kiểm soát rõ hơn.
+Stronger modes track replication/GTID positions and **increase wait latency or primary load**; never blindly enable global consistency everywhere. Test version prerequisites, read/write attributes, timeouts, and exact write-then-read flows; payment processing may still prefer **direct primary** for strict control.
 
-### 12.4. Mô hình 1:N khi không có transaction pool
+### 12.4. The 1:N Pattern Without Transaction Pooling
 
-Tài liệu usage notes nêu khi **transaction-level connection pooling bị tắt**, một frontend connection có thể tương ứng connections trên primary và **tất cả read-only nodes** của endpoint, nên giới hạn có thể bị ràng buộc bởi **backend yếu nhất**. Vì vậy "proxy hỗ trợ nhiều frontend clients" không đồng nghĩa backend có vô hạn slots.
+Usage notes warn that when **transaction-level connection pooling is off**, one frontend connection can maintain backend connections to the primary and **all read-only nodes** behind the endpoint, bounded by the **weakest backend**. Thus, high frontend capacity on a proxy does not mean unlimited backend slots.
 
-## 13. MySQL proxy session pool và transaction pool
+## 13. MySQL Proxy Session Pool vs Transaction Pool
 
-Theo tài liệu Alibaba Cloud cập nhật **27/10/2026**, MySQL proxy có hai kiểu pooling. Chúng **không phải** một tính năng duy nhất:
+Per Alibaba Cloud docs updated **27/10/2026**, MySQL proxy offers two pooling modes that are **not** the same thing:
 
-| Tiêu chí | Session-level | Transaction-level |
+| Criterion | Session-Level | Transaction-Level |
 | --- | --- | --- |
-| Mượn backend | Khi client session cần kết nối, có thể reuse | Khi thực hiện transaction/request |
-| Trả backend | Khi client session kết thúc | Sau transaction nếu không bị pinned |
-| Giảm handshake short-lived | Có | Có |
-| Giảm backend connection khi nhiều sessions idle | Không đáng kể | Có thể giảm rõ |
-| Session state | Tương thích hơn | Bị hạn chế với temp table, PREPARE, vars |
-| App có HikariCP lâu sống | Có thể không đem nhiều lợi ích | Chỉ bật sau compatibility tests |
-| Use case | Short sessions cần session semantics | FC/PHP, nhiều short transactions |
+| Borrows backend | When client session connects; reusable afterward | Per transaction/request |
+| Returns backend | When client session closes | After transaction completes, unless pinned |
+| Cuts short-lived handshakes | Yes | Yes |
+| Cuts backends for many idle sessions | Negligibly | Significantly |
+| Session state | Higher compatibility | Restricted with temp tables, `PREPARE`, user vars |
+| App already using long-lived HikariCP | Often minimal gain | Enable only after compatibility testing |
+| Use case | Short sessions needing session semantics | FC/PHP, waves of short transactions |
 
-**MySQL transaction pool có giới hạn pinning.** Tài liệu liệt kê `PREPARE`, tạo temporary table, thay user variables, xử lý large packets (ví dụ >=16 MB), `LOCK TABLE`, multi-statement query và stored procedure khiến backend connection bị giữ cho tới khi frontend session kết thúc. Các hàm `LAST_INSERT_ID`, `ROW_COUNT`, `FOUND_ROWS` có những hạn chế độ đúng theo proxy minor version.
+**MySQL transaction pooling has pinning restrictions.** Docs list `PREPARE`, temporary tables, user variables, large packets (e.g., >=16 MB), `LOCK TABLE`, multi-statement queries, and stored procedures as pinning the backend connection until the frontend session ends. Functions like `LAST_INSERT_ID`, `ROW_COUNT`, and `FOUND_ROWS` also carry minor-version accuracy limits.
 
-### 13.1. Ví dụ tạo session state (chỉ chạy trong lab)
+### 13.1. Commands Creating Session State (Run in Lab Only)
 
 ~~~sql
--- Các lệnh này có thể làm MySQL transaction pool không multiplex.
+-- These statements can stop MySQL transaction pooling from multiplexing.
 CREATE TEMPORARY TABLE session_items (id BIGINT);
 SET @shop_tenant = 101;
 PREPARE stmt FROM 'SELECT 1';
 ~~~
 
-JDBC/ORM có thể dùng server-side prepared statements, session SQL variables, temp tables hoặc driver-specific state. Trong transaction pool, backend có thể thay đổi giữa transactions; không giả định session state của transaction trước còn ở backend tiếp theo.
+JDBC/ORMs may emit server-side prepared statements, session SQL variables, temp tables, or driver-specific state. Under transaction pooling, the backend can swap between transactions; never rely on prior-transaction session state persisting.
 
-### 13.2. Generated keys
+### 13.2. Generated Keys
 
-Không mặc định `SELECT LAST_INSERT_ID()` sau một hành động được proxy multiplex sẽ trả đúng cho mọi proxy minor version và session pattern. Ưu tiên **JDBC generated keys qua driver/protocol**, kiểm chứng trên proxy version và transaction boundary thật; nếu ứng dụng cần session identity lâu dài, dùng direct/session pool khi cần.
+Never assume `SELECT LAST_INSERT_ID()` works identically across every proxy minor version when multiplexed. Prefer **JDBC `getGeneratedKeys()` via driver/protocol**, test on your real proxy version and transaction boundaries, and fall back to direct/session pooling when long-lived session identity is essential.
 
-### 13.3. Kết hợp với HikariCP
+### 13.3. Pairing With HikariCP
 
-Alibaba Cloud hướng dẫn **không nhất thiết cần bật proxy pooling** khi ứng dụng đã có Hikari/Druid/DBCP/C3P0 với số connections ổn định. Proxy vẫn có thể hữu ích cho read/write splitting/HA; nhưng việc bật thêm transaction pooling cần kiểm thử ORM, prepared statements và SQL state.
+Alibaba Cloud notes **enabling proxy pooling is not strictly necessary** when apps already use Hikari/Druid/DBCP/C3P0 with steady connection counts. Proxies still add value for read/write splitting and HA, yet adding transaction pooling requires testing ORM behavior, prepared statements, and SQL state.
 
-## 14. RDS PostgreSQL: PgBouncer pool do Alibaba Cloud quản lý
+## 14. RDS PostgreSQL: Alibaba Cloud-Managed PgBouncer Pool
 
-Trong RDS PostgreSQL, **PgBouncer** được bật từ **Database Connection → Enable PgBouncer** nếu engine/edition/minor version đáp ứng điều kiện. Tài liệu cập nhật **28/03/2026** nêu PostgreSQL 11+ với minor engine version phù hợp và một số edition hỗ trợ; không suy PostgreSQL 10/edition bất kỳ tự bật được PgBouncer.
+In RDS PostgreSQL, **PgBouncer** is enabled via **Database Connection → Enable PgBouncer** when engine/edition/minor version qualifies. Docs updated **28/03/2026** cite PostgreSQL 11+ with eligible minor versions and editions; never assume PostgreSQL 10 or any random edition supports it.
 
-- Cổng **PostgreSQL direct** mặc định `5432`.
-- Cổng **PgBouncer** mặc định `6432`, có thể đổi theo console.
-- Client dùng **hostname hiện có với port PgBouncer**, các tham số user/password/DB được giữ tương ứng.
-- Tính năng do RDS quản lý được tài liệu nêu **miễn phí**, nhưng DB instance, networking và các sản phẩm khác vẫn tính phí.
-- Khi tắt PgBouncer, app còn trỏ port 6432 sẽ lỗi kết nối; cần cutover/rollback app connection config trước.
+- Direct **PostgreSQL port** defaults to `5432`.
+- **PgBouncer port** defaults to `6432`, changeable in console.
+- Clients keep the **existing hostname on the PgBouncer port** with matching user/password/DB.
+- Docs state the RDS-managed PgBouncer feature itself is **free**, while DB instances, networking, and add-ons remain billed.
+- Disabling PgBouncer breaks apps still pointed at 6432; cut over/roll back app connection strings first.
 
 ~~~text
-JDBC PostgreSQL direct:
+Direct PostgreSQL JDBC:
   jdbc:postgresql://rds-private-host:5432/shop
 
-JDBC qua RDS PgBouncer:
+PostgreSQL JDBC via RDS PgBouncer:
   jdbc:postgresql://rds-private-host:6432/shop
 ~~~
 
-**Lưu ý:** port ở trên chỉ là defaults. Luôn dùng giá trị hiển thị trong RDS Console; kết nối phải nằm trên VPC private path và TLS/auth settings được duyệt.
+**Note:** ports above are defaults only. Always read live values from the RDS Console and keep connections on approved VPC private paths with TLS/auth.
 
-### 14.1. Các pool modes trong PgBouncer
+### 14.1. PgBouncer Pool Modes
 
-| Mode | Trả backend về pool khi nào? | Phù hợp | Lưu ý |
+| Mode | When Backend Returns to Pool | Suitable For | Caution |
 | --- | --- | --- | --- |
-| **`session`** | Client session disconnect | Workload cần session state, `LISTEN`, temp tables, advisory locks | Không multiplex nhiều idle sessions hiệu quả |
-| **`transaction`** | Kết thúc transaction | API/worker giao dịch ngắn, nhiều client connections | Prepared statements, session GUC, temp tables, advisory locks có giới hạn |
-| **`statement`** | Sau từng SQL statement | Autocommit-only workload đơn giản | Không hỗ trợ multi-statement transaction bình thường |
+| **`session`** | Client session disconnects | Workloads needing session state, `LISTEN`, temp tables, advisory locks | Does not multiplex many idle sessions well |
+| **`transaction`** | Transaction ends | APIs/workers with short transactions and many clients | Prepared statements, session GUCs, temp tables, advisory locks restricted |
+| **`statement`** | After each SQL statement | Simple autocommit-only loads | Breaks standard multi-statement transactions |
 
-`transaction` là default được tài liệu RDS PgBouncer nêu khi bật tính năng. **Không mặc định mọi Hibernate/JDBC workload đều tương thích:** một driver có thể tạo server-side prepared statements hoặc thay `search_path`/session config, vốn không được bảo đảm khi backend được trả về pool giữa transactions.
+`transaction` is the default cited in RDS PgBouncer docs when enabled. **Never assume all Hibernate/JDBC apps work out of the box:** drivers may emit server-side prepared statements or modify `search_path`/session GUCs that break when backends rotate between transactions.
 
-### 14.2. Tham số connection budget của PgBouncer
+### 14.2. PgBouncer Connection Budget Parameters
 
-| Tham số | Điều khiển | Ví dụ khái niệm |
+| Parameter | Controls | Conceptual Example |
 | --- | --- | --- |
-| `pgbouncer.max_client_conn` | Số client connections đầu vào PgBouncer chấp nhận | 100 |
-| `pgbouncer.default_pool_size` | Số backend connections trong một pool theo cách phân nhóm user/database | 20 |
-| `pgbouncer.min_pool_size` | Mức backend pool tối thiểu theo cấu hình | 0 |
-| `pgbouncer.query_wait_timeout` | Giới hạn chờ backend connection | 120 giây là một default tài liệu nêu |
-| `pgbouncer.pool_mode` | Session/transaction/statement | `transaction` |
+| `pgbouncer.max_client_conn` | Max frontend client connections PgBouncer accepts | 100 |
+| `pgbouncer.default_pool_size` | Backend connections per pool (grouped by user/database) | 20 |
+| `pgbouncer.min_pool_size` | Minimum kept backend pool size per config | 0 |
+| `pgbouncer.query_wait_timeout` | Wait limit for an available backend connection | 120 seconds (a documented default) |
+| `pgbouncer.pool_mode` | `session`/`transaction`/`statement` | `transaction` |
 
-**Phân biệt:** `max_client_conn=100` **không** có nghĩa RDS tối đa 100 backend; `default_pool_size=20` **không phải** trần toàn instance nếu PgBouncer có nhiều database/user pools hoặc các connections direct khác. Số backend tổng phải đo bằng actual metrics và còn chịu `max_connections` RDS.
+**Distinction:** `max_client_conn=100` **does not** cap RDS at 100 backends; `default_pool_size=20` is **not** an instance-wide cap if PgBouncer serves multiple user/database pools or direct connections coexist. Measure real backend counts and respect RDS `max_connections`.
 
-### 14.3. JDBC prepared statements, session GUC và schema migrations
+### 14.3. JDBC Prepared Statements, Session GUCs, and Schema Migrations
 
-Transaction pooling không duy trì cùng PostgreSQL backend session giữa các transactions. Những workload phụ thuộc vào `PREPARE`, named statements, `SET search_path` ngoài transaction, `LISTEN/NOTIFY`, advisory locks, temp tables, cursors và session-level extensions có thể lỗi hoặc thay đổi ngữ nghĩa.
+Transaction pooling does not keep the same PostgreSQL backend across transactions. Workloads relying on `PREPARE`, named statements, out-of-transaction `SET search_path`, `LISTEN`/`NOTIFY`, advisory locks, temp tables, cursors, or session-scoped extensions can fail or misbehave.
 
-Với **PostgreSQL JDBC**, cấu hình `prepareThreshold=0` có thể giúp tránh việc driver tự chuyển sang server-side prepared statements trong một số kịch bản; **không** tự đảm bảo tương thích mọi ứng dụng/proxy version. Kiểm thử ORM/migrations trong staging trước khi bật. Với schema migrations (`Flyway/Liquibase`), `pg_dump`, long analytics hoặc logical replication, ưu tiên **direct endpoint** hoặc session mode theo yêu cầu.
+With **PostgreSQL JDBC**, setting `prepareThreshold=0` prevents the driver from switching to server-side prepared statements in many cases, though it **does not** guarantee universal app/proxy compatibility—test ORMs/migrations in staging. Run schema migrations (`Flyway`/`Liquibase`), `pg_dump`, long analytics, and logical replication on the **direct endpoint** or session mode as needed.
 
-### 14.4. Metrics PgBouncer do RDS cung cấp
+### 14.4. RDS PgBouncer Metrics
 
-Tài liệu RDS **Enhanced Monitoring** có metrics như:
+RDS **Enhanced Monitoring** exposes metrics such as:
 
 - `db.pgbouncer.client_connections.active` / `waiting`
 - `db.pgbouncer.server_connections.active` / `idle`
 - `db.pgbouncer.total_pooled_connections`
 - `db.pgbouncer.num_pools`
 
-Nếu **waiting clients** tăng trong khi server connections đã chạm ngưỡng, cần xem SQL hold time, transaction pinning và backend capacity. Không chỉ nâng `max_client_conn`, vì như vậy nhiều clients có thể chờ lâu hơn mà throughput DB không tăng.
+If **waiting clients** climb while server connections hit their cap, check SQL hold times, transaction pinning, and backend capacity. Raising `max_client_conn` alone just lets more clients queue without boosting DB throughput.
 
-## 15. RDS PostgreSQL Database Proxy không đồng nhất với PgBouncer
+## 15. RDS PostgreSQL Database Proxy Is Not PgBouncer
 
-Alibaba Cloud có **database proxy cho RDS PostgreSQL** phục vụ **read/write splitting, transaction splitting, proxy endpoint** và các tính năng HA tùy edition. Tài liệu cập nhật **13/10/2026** nêu yêu cầu PostgreSQL version/edition/cloud disk và proxy nodes. Đặc biệt, tài liệu ngày **23/09/2026** mô tả **transaction-level connection pool được bật có chọn lựa ở proxy endpoint**.
+Alibaba Cloud provides a **database proxy for RDS PostgreSQL** supporting **read/write splitting, transaction splitting, proxy endpoints**, and HA features per edition. Docs updated **13/10/2026** detail PostgreSQL version/edition/cloud-disk and proxy-node prerequisites. Notably, docs from **23/09/2026** describe **opt-in transaction-level connection pooling on the proxy endpoint**.
 
-### 15.1. Vì sao tài liệu có vẻ mâu thuẫn?
+### 15.1. Why Do Docs Appear Contradictory?
 
-Một FAQ cũ về RDS PostgreSQL database proxy nói “không hỗ trợ connection pooling”, trong khi tài liệu **Configure a transaction-level connection pool** mới hơn xác nhận **proxy có thể bật transaction-level pool**. Đây là tình huống tài liệu/product thay đổi theo phiên bản. Khi triển khai:
+An older RDS PostgreSQL database proxy FAQ stated “connection pooling is not supported”, while the newer **Configure a transaction-level connection pool** guide confirms **the proxy can enable transaction-level pooling**. This reflects product evolution across versions. When deploying:
 
-1. Xem **DB proxy minor version**, edition và điều kiện khu vực thực tế.
-2. Kiểm trong **Database Proxy → Proxy Endpoint → Modify Configuration** có lựa chọn transaction-level pool hay không.
-3. Nếu không có, **không** giả định feature hiện diện; dùng PgBouncer/connection pool ứng dụng theo tính năng được hỗ trợ.
-4. Nếu có, thử SQL/ORM/staging compatibility trước khi bật production.
+1. Check live **DB proxy minor version**, edition, and region support.
+2. Inspect **Database Proxy → Proxy Endpoint → Modify Configuration** to see if transaction-level pooling appears.
+3. If absent, **do not** assume it exists; use PgBouncer or app pools as supported.
+4. If present, test SQL/ORM compatibility in staging before production.
 
-**Đừng viết quy tắc tuyệt đối rằng “PostgreSQL database proxy không bao giờ có pool”**, cũng đừng giả định mọi proxy endpoint đã bật pool mặc định. Tài liệu RDS mới cho biết pooling trên PostgreSQL proxy **tắt mặc định** và thay đổi cấu hình thường áp dụng cho connections mới.
+**Never state as an absolute rule that “PostgreSQL database proxy never supports pooling”**, nor assume pooling is on by default. Newer RDS docs state PostgreSQL proxy pooling is **disabled by default** and config changes typically apply only to new connections.
 
-### 15.2. Khi nào dùng tính năng nào?
+### 15.2. Which Feature Fits Which Need?
 
-| Tùy chọn | Chức năng chính | Điều nên kiểm tra |
+| Option | Primary Role | What to Check |
 | --- | --- | --- |
-| PostgreSQL **direct** | Ngữ nghĩa session đầy đủ, không thêm tầng proxy | Application pool size và max_connections |
-| **RDS PgBouncer** port 6432 | Reuse backend, xử lý nhiều client connections | pool_mode, max_client_conn, default_pool_size, driver |
-| **RDS PostgreSQL Database Proxy** | Read/write split, proxy endpoint, HA; transaction pool khi được hỗ trợ | Endpoint policy, lag, transaction semantics, feature version |
-| App-side **HikariCP** | Reuse JDBC connections trong mỗi JVM | Tổng pool qua replicas, timeouts, leaks |
+| PostgreSQL **direct** | Full session semantics, zero extra proxy hop | App pool sizes and `max_connections` |
+| **RDS PgBouncer** port 6432 | Backend reuse, absorbing massive client counts | `pool_mode`, `max_client_conn`, `default_pool_size`, driver |
+| **RDS PostgreSQL Database Proxy** | Read/write split, proxy endpoint, HA; transaction pool if supported | Endpoint policies, lag, transaction semantics, feature version |
+| App-side **HikariCP** | Reuses JDBC connections inside each JVM | Sum across replicas, timeouts, leaks |
 
-Không kết luận “cứ xếp Hikari → PgBouncer → Database Proxy → RDS thì tốt hơn”. Nhiều tầng có thể tạo các queue/timeout khác nhau và phức tạp hóa session state, observability, TLS/credential và troubleshooting. Chỉ chọn layering sau khi có mục tiêu rõ và load test.
+Never assume “stacking Hikari → PgBouncer → Database Proxy → RDS is automatically better”. Extra layers add independent queues/timeouts and complicate session state, observability, TLS/credentials, and debugging. Layer only with a clear goal and load tests.
 
-### 15.3. PostgreSQL proxy transaction pool cũng có pinning
+### 15.3. PostgreSQL Proxy Transaction Pooling Also Pins Backends
 
-Tài liệu RDS PostgreSQL proxy liệt kê `PREPARE`, large packets, Copy/Flush modes, temp tables, sequences, views, cursors và active transactions là các điều kiện có thể pin backend. Khi dùng `CANCEL`, advisory locks, `LISTEN/NOTIFY` hoặc holdable cursors, tài liệu cảnh báo về tương thích. `pg_backend_pid()` có thể thay đổi giữa transactions; không dùng backend PID làm ID bền vững cho một client session.
+RDS PostgreSQL proxy docs list `PREPARE`, large packets, Copy/Flush modes, temp tables, sequences, views, cursors, and active transactions as pinning conditions. Docs also warn about compatibility with `CANCEL`, advisory locks, `LISTEN`/`NOTIFY`, and holdable cursors. `pg_backend_pid()` can change across transactions—never treat backend PID as a persistent client session ID.
 
-## 16. Ma trận chọn direct, Hikari, proxy và PgBouncer
+## 16. Decision Matrix: Direct, Hikari, Proxy, and PgBouncer
 
-| Workload | Lựa chọn ban đầu để kiểm thử | Vì sao |
+| Workload | Initial Candidate to Test | Why |
 | --- | --- | --- |
-| Spring Boot API 8 Pods, queries ngắn | **Hikari → primary direct** hoặc proxy nếu cần splitting/HA | App có pool, dễ quản lý session semantics |
-| Spring Boot 80 Pods nhiều short transactions | Hikari tối ưu + MySQL proxy transaction pool **nếu tương thích** | Giảm backend sessions khi frontend nhiều |
-| PHP/FC nhiều kết nối rất ngắn vào MySQL | MySQL proxy session/transaction pool | Giảm handshake/churn, phụ thuộc session state |
-| RDS MySQL cần nhiều read replicas | Database proxy read/write endpoint | Read weights/lag thresholds, consistency |
-| PostgreSQL web/API cần pool trung gian | **PgBouncer** hoặc proxy transaction pool được hỗ trợ | Giảm backend sessions cho nhiều clients |
-| PostgreSQL migration/replication tool | **Direct PostgreSQL** | Session features, prepared statements, long-running operations |
-| Transaction nhiều locks/SQL chậm | Tối ưu SQL/transaction trước | Pool không giải quyết lock/CPU bottleneck |
-| Compliance cần audit nguồn client thật | Direct hoặc cấu hình proxy audit tương thích | Processlist IP/PID có thể là proxy backend |
+| Spring Boot API, 8 Pods, short queries | **Hikari → primary direct** or proxy if splitting/HA needed | App already pools; simple session semantics |
+| Spring Boot, 80 Pods, many short transactions | Tuned Hikari + MySQL proxy transaction pool **if compatible** | Cuts backend sessions under high frontend fan-out |
+| PHP/FC with bursts of very short connections to MySQL | MySQL proxy session/transaction pool | Cuts handshakes/churn, subject to session state |
+| RDS MySQL needing multiple read replicas | Database proxy read/write endpoint | Read weights/lag thresholds, consistency |
+| PostgreSQL web/API needing intermediate pooling | **PgBouncer** or supported proxy transaction pool | Cuts backend sessions across many clients |
+| PostgreSQL migration/replication tool | **Direct PostgreSQL** | Full session features, prepared statements, long tasks |
+| Heavy locks/slow SQL | Tune SQL/transactions first | Pools do not remove lock/CPU bottlenecks |
+| Compliance needing real client source audit | Direct or audit-compatible proxy setup | Processlist IP/PID may show proxy backend |
 
-### 16.1. Những câu hỏi phải trả lời trước khi đổi endpoint
+### 16.1. Questions to Answer Before Changing Endpoints
 
-1. Vấn đề thực tế là **hết DB connection slots**, **connection churn**, **SQL latency** hay **read throughput**?
-2. Đang có bao nhiêu frontend sessions và backend sessions? Peak/duration/active ratio?
-3. App phụ thuộc **server-side prepared statements, session vars, temp tables, advisory locks** hoặc `LAST_INSERT_ID()` không?
-4. Có read-after-write consistency yêu cầu ngay hay chấp nhận replica lag?
-5. Mạng VPC, RDS whitelist, SG, TLS CA và database user có được duy trì khi đổi endpoint?
-6. Có thể **canary** một tỷ lệ traffic và rollback bằng connection string config không?
-7. Tăng thêm proxy nodes/read replicas có chi phí và giới hạn gì?
+1. Is the real issue **exhausted DB slots**, **connection churn**, **SQL latency**, or **read throughput**?
+2. How many frontend vs backend sessions exist? What are peak, duration, and active ratios?
+3. Does the app depend on **server-side prepared statements, session vars, temp tables, advisory locks**, or `LAST_INSERT_ID()`?
+4. Is immediate read-after-write required, or is replica lag acceptable?
+5. Are VPC networking, RDS whitelists, SGs, TLS CAs, and DB users preserved across the endpoint switch?
+6. Can you **canary** a slice of traffic and roll back cleanly via connection string config?
+7. What are the cost and capacity limits of added proxy nodes/read replicas?
 
-## 17. Thao tác bật MySQL database proxy trong RDS Console
+## 17. Console Steps to Enable MySQL Database Proxy
 
-Hướng dẫn **mô tả** theo tài liệu năm 2026; giao diện có thể đổi:
+**Illustrative** workflow per 2026 docs; UI labels may evolve:
 
-1. Vào **ApsaraDB RDS Console**, chọn Region và **primary RDS MySQL instance**.
-2. Kiểm **engine version, instance edition, minor version** đáp ứng điều kiện proxy; xác nhận instance đang dùng VPC/private endpoint.
-3. Mở **Database Proxy → Enable**, chọn **General-purpose** hoặc **Dedicated** phù hợp tính năng/budget.
-4. Chọn proxy nodes/zone/specifications theo nhu cầu và hướng dẫn của Console; không mặc định general-purpose có HA/nearest access giống dedicated.
-5. Tạo/xem **proxy endpoint**, kiểm endpoint ID, private hostname, port, **Read/Write Attributes** và read weights nếu dùng read-only instances.
-6. Nếu cần pooling, vào **Modify Configuration** của proxy endpoint, chọn **Transaction-level**, **Session-level** hoặc **Disable**. Đọc limitations theo engine/proxy minor version.
-7. Đảm bảo RDS **whitelist** và VPC/SG cho client. Theo docs, MySQL proxy **chia sẻ IP whitelist với primary**, nhưng endpoint nằm trong VPC/vSwitch riêng theo cấu hình proxy; không đổi VPC của primary rồi nghĩ proxy tự chuyển mạng.
-8. Từ workload sandbox, thử **private DNS/TCP/TLS/MySQL auth**, sau đó `SELECT 1`, read/write transaction và application smoke tests.
-9. Canary đổi `MYSQL_HOST` của một nhóm Pod sang proxy endpoint; theo dõi DB connections, pool waits, replica lag, query errors, p95, 5xx, throughput.
-10. Chỉ migrate phần traffic còn lại khi đạt tiêu chí; giữ kế hoạch **rollback về endpoint cũ** với DB session draining.
+1. Open **ApsaraDB RDS Console**, selecting Region and the **primary RDS MySQL instance**.
+2. Verify **engine version, instance edition, minor version** meet proxy prerequisites, and confirm VPC/private networking.
+3. Go to **Database Proxy → Enable**, choosing **General-purpose** or **Dedicated** per features/budget.
+4. Choose proxy nodes/zones/specs as guided; never assume general-purpose offers Dedicated's HA or nearest-access options.
+5. View/create the **proxy endpoint**, checking endpoint ID, private hostname, port, **Read/Write Attributes**, and read weights if using ROs.
+6. If pooling is needed, open the endpoint's **Modify Configuration** and choose **Transaction-level**, **Session-level**, or **Disable**; read engine/minor-version limitations.
+7. Confirm RDS **whitelists** and VPC/SGs cover clients. Docs note MySQL proxy **shares the primary's IP whitelist**, though proxy endpoints live in configured VPC/vSwitches; never move primary VPCs assuming proxy networking updates automatically.
+8. From a sandbox workload, verify **private DNS/TCP/TLS/MySQL auth**, then `SELECT 1`, read/write transactions, and app smoke tests.
+9. Canary-switch `MYSQL_HOST` on one Pod group to the proxy endpoint; watch DB connections, pool waits, replica lag, query errors, p95, 5xx, and throughput.
+10. Migrate remaining traffic only when gates pass; keep a **rollback plan to the old endpoint** with graceful DB session draining.
 
-**Quan trọng:** Các thay đổi endpoint policy có thể chỉ áp dụng với **new connections**, nên rolling restart/drain pool có kiểm soát để tránh giữ connection cũ theo policy cũ. Không ngắt toàn bộ RDS sessions đột ngột.
+**Important:** endpoint policy edits may apply only to **new connections**, so use controlled rolling restarts/pool drains rather than leaving stale connections on old policies or dropping all RDS sessions abruptly.
 
-### 17.1. PostgreSQL: bật PgBouncer hoặc proxy theo mục đích
+### 17.1. PostgreSQL: Enabling PgBouncer or Proxy by Purpose
 
-- Với **PgBouncer**, RDS PostgreSQL Console → **Database Connection → Enable PgBouncer**, xác nhận port và chế độ pool. Đổi JDBC port sang `6432` nếu đó là port mới, đo metrics trong Enhanced Monitoring.
-- Với **RDS PostgreSQL Database Proxy**, vào **Database Proxy**, bật theo điều kiện edition/cloud disk/engine, tạo proxy endpoint, chọn read/write policy; nếu thấy **transaction-level connection pool** ở endpoint configuration thì mới cân nhắc bật.
-- **Không tự động bật cả hai** cho cùng một JDBC path. Bảo đảm connection string trỏ đến đúng sản phẩm đang dùng.
+- For **PgBouncer**, go to RDS PostgreSQL Console → **Database Connection → Enable PgBouncer**, check port and pool mode, switch JDBC port to `6432` if assigned, and track Enhanced Monitoring metrics.
+- For **RDS PostgreSQL Database Proxy**, open **Database Proxy**, verify edition/cloud-disk/engine eligibility, create a proxy endpoint, choose read/write policy, and enable **transaction-level connection pool** only if visible on that endpoint.
+- **Never enable both automatically** on the same JDBC path. Make sure connection strings target the intended product.
 
-## 18. Bảo mật: proxy không thay IAM, SQL auth hoặc TLS
+## 18. Security: Proxies Do Not Replace IAM, SQL Auth, or TLS
 
-Đường kết nối private nên đi **ECS/ACK/FC trong VPC → RDS private/proxy endpoint**. Có proxy không có nghĩa database public; cũng không có nghĩa user đã được cấp SQL permission.
+Private connectivity should follow **ECS/ACK/FC in VPC → RDS private/proxy endpoint**. Having a proxy never makes a database public, nor does it grant SQL permissions automatically.
 
-| Lớp | Kiểm soát | Nhận xét |
+| Layer | Control | Notes |
 | --- | --- | --- |
-| VPC/vSwitch/SG | Private routing, inbound/outbound rules | Không mở DB public chỉ để benchmark |
-| RDS IP whitelist | CIDR thực sự được client/FC dùng | MySQL proxy dùng whitelist primary theo tài liệu |
-| Database user/role | GRANT `SELECT/INSERT/...` tối thiểu | RAM role không thay SQL account |
-| TLS | Verify CA + hostname trên JDBC/client→proxy/DB | Kiểm riêng đường proxy→backend nếu sản phẩm cấu hình |
-| Secrets | KMS Secrets Manager / injection + rotation | Không hardcode credentials vào manifest |
-| SQL semantics | Transactions/constraints/idempotency | Proxy không sửa được lỗi double-charge |
-| Audit | RDS SQL Explorer/Audit, CloudMonitor, SLS, ActionTrail | Proxy IP/PID khác client thật; dùng app correlation ID |
+| VPC/vSwitch/SG | Private routing, inbound/outbound rules | Never make DB public just to benchmark |
+| RDS IP whitelist | Exact client/FC CIDRs | MySQL proxy shares primary's whitelist per docs |
+| Database user/role | Least-privilege `SELECT`/`INSERT`/... `GRANT`s | RAM roles do not replace SQL accounts |
+| TLS | Verify CA + hostname on client→proxy/DB | Check proxy→backend encryption separately if configurable |
+| Secrets | KMS Secrets Manager / injection + rotation | Never hardcode credentials in manifests |
+| SQL semantics | Transactions/constraints/idempotency | Proxies cannot prevent double-charges |
+| Audit | RDS SQL Explorer/Audit, CloudMonitor, SLS, ActionTrail | Proxy IP/PID masks real client; log app correlation IDs |
 
-### 18.1. Đổi endpoint có thể đổi đối tượng TLS
+### 18.1. Changing Endpoints Changes the TLS Target
 
-Khi đổi từ primary hostname sang proxy hostname, kiểm tra **certificate SAN/hostname**, TLS policy, CA chain và driver. **Không** tắt SSL verification để vượt qua lỗi tên host; dùng CA, SNI và endpoint phù hợp theo tài liệu sản phẩm.
+When switching from primary hostname to proxy hostname, verify **certificate SAN/hostname**, TLS policy, CA chain, and driver settings. **Never** disable SSL verification to bypass hostname mismatches; update CA, SNI, and endpoints per product docs.
 
-### 18.2. Chia quyền và tài nguyên theo workload
+### 18.2. Separating Privileges and Quotas by Workload
 
-Không dùng một DB admin account cho tất cả API/worker; nếu mọi service chung MySQL user, `max_user_connections` và audit theo user khó phân biệt. Dùng DB users/roles tối thiểu và `application_name` cho PostgreSQL để dễ quan sát; giới hạn số migrations/analytics sessions riêng.
+Avoid sharing one DB admin account across all APIs/workers; sharing one MySQL user conflates `max_user_connections` and per-user audits. Use least-privilege DB users/roles and set PostgreSQL `application_name` for visibility, isolating migration/analytics session limits separately.
 
-### 18.3. Least privilege khi bật proxy
+### 18.3. Least Privilege for Proxy Operations
 
-Chỉ platform/DBA có quyền bật/tắt proxy, sửa endpoint/read weights/lag thresholds, DB whitelist hoặc parameters. Application service account chỉ cần connect/SQL quyền nghiệp vụ; không cấp toàn tài khoản `AdministratorAccess` chỉ vì `Too many connections`.
+Only platform/DBA roles should enable/disable proxies or edit endpoints, read weights, lag thresholds, DB whitelists, or parameters. App service accounts only need business-schema SQL permissions—never grant account-wide `AdministratorAccess` because of `Too many connections`.
 
-## 19. Metric và giám sát: phải nhìn cả application pool và RDS
+## 19. Metrics and Monitoring: Watch Both App Pools and RDS
 
-**Không chỉ theo dõi số connection đang mở.** Cần quan sát **pool borrow/wait**, **DB backend sessions**, **query latency**, **proxy frontend/backend load**, **read replica lag** và **errors** trên cùng biểu đồ thời gian.
+**Do not watch open connection counts alone.** Correlate **pool borrow/wait**, **DB backend sessions**, **query latency**, **proxy frontend/backend load**, **read replica lag**, and **errors** on the same timeline.
 
-| Tầng | Metric/nguồn | Chẩn đoán |
+| Layer | Metric / Source | Diagnostic Value |
 | --- | --- | --- |
-| HikariCP | `hikaricp.connections.active` | Connections app đang cho mượn |
-| HikariCP | `hikaricp.connections.idle` | Connections sẵn có nhưng chưa dùng |
-| HikariCP | `hikaricp.connections.pending` | App threads đang chờ mượn |
-| HikariCP | `hikaricp.connections.max`/`min` | Pool capacity theo process |
-| HikariCP | Acquire/usage/creation time metrics | Khác biệt pool wait và DB hold time |
+| HikariCP | `hikaricp.connections.active` | Connections currently checked out by app |
+| HikariCP | `hikaricp.connections.idle` | Available connections sitting idle |
+| HikariCP | `hikaricp.connections.pending` | App threads waiting to borrow |
+| HikariCP | `hikaricp.connections.max`/`min` | Per-process pool bounds |
+| HikariCP | Acquire/usage/creation timers | Distinguishes pool wait from DB hold time |
 | RDS MySQL | `Threads_connected`, `Threads_running`, `Max_used_connections` | Open sessions vs active load/peak |
-| RDS PostgreSQL | `pg_stat_activity` theo state/user/app | Idle/active/idle in transaction |
-| RDS SQL Explorer/slow query | SQL duration, locks, top queries | Tìm query giữ connection |
-| MySQL/PostgreSQL proxy | Proxy connections, CPU, latency, backend load | Proxy có bottleneck riêng không |
-| RDS PgBouncer | `client_connections.waiting`, `server_connections.active/idle` | Có thiếu backend pool slots |
-| Read-only replicas | Replication lag, SQL latency, load | Read/write split có đang chọn replica phù hợp |
-| VPC/SG/TLS | TCP timeout, reset, handshake failures | Không phải mọi lỗi connect là hết slots |
+| RDS PostgreSQL | `pg_stat_activity` by state/user/app | `idle`/`active`/`idle in transaction` |
+| RDS SQL Explorer/slow query | SQL duration, locks, top queries | Identifies queries holding connections |
+| MySQL/PostgreSQL proxy | Proxy connections, CPU, latency, backend load | Detects if proxy itself bottlenecks |
+| RDS PgBouncer | `client_connections.waiting`, `server_connections.active/idle` | Backend pool slot exhaustion |
+| Read-only replicas | Replication lag, SQL latency, load | Verifies read/write split health |
+| VPC/SG/TLS | TCP timeouts, resets, handshake failures | Separates network faults from slot exhaustion |
 
-Với Spring Boot Actuator + Micrometer, có thể expose metrics Hikari ra Prometheus/Managed Service for Prometheus; tên metric khi export có thể được chuẩn hóa khác nhau (ví dụ `hikaricp_connections_active` dạng Prometheus). Xem **metrics endpoint thật**, không tự giả định mọi phiên bản có cùng tên.
+With Spring Boot Actuator + Micrometer, Hikari metrics export to Prometheus/Managed Service for Prometheus (metric names normalize slightly per exporter, e.g., `hikaricp_connections_active`). Inspect your live **metrics endpoint** rather than assuming identical names across versions.
 
-### 19.1. Một dashboard nên có
+### 19.1. Essential Correlated Dashboard
 
 ~~~text
-Time UTC → cùng time range
+Time UTC → unified time window
 
 API p95 / 5xx       ───────────────┐
 HPA replicas        ───────────────┤
-Hikari active/pending/wait         ├─ tìm tương quan
+Hikari active/pending/wait         ├─ correlate together
 DB max/connected/running           │
 SQL p95 / lock wait                │
 Proxy backend/client/pinning       │
@@ -708,55 +708,55 @@ Replica lag / proxy CPU            │
 RDS CPU / memory / IO              ┘
 ~~~
 
-Gắn `clusterId`, `namespace`, `deployment`, `pod`, `dbInstanceId`, `proxyEndpointId`, `application_name` và trace ID. Không log DB passwords, raw connection URLs chứa credentials, SQL literals chứa PII hoặc signed URLs.
+Tag with `clusterId`, `namespace`, `deployment`, `pod`, `dbInstanceId`, `proxyEndpointId`, `application_name`, and trace ID. Never log DB passwords, credential-bearing URLs, PII SQL literals, or signed URLs.
 
-### 19.2. Ví dụ alert có điều kiện
+### 19.2. Conditional Alert Examples
 
-- MySQL `Threads_connected / max_connections` cao **và** tăng liên tục trong vài phút.
-- Hikari `pending > 0` kéo dài cùng pool acquisition p95 vượt SLO.
-- PostgreSQL `idle in transaction` tồn tại quá ngưỡng nghiệp vụ.
-- PgBouncer `client_connections.waiting` tăng mà backend capacity không tăng.
-- RDS proxy backend connections tăng sau bật pooling, trái kỳ vọng.
-- Read replica lag tăng khi có read/write split, hoặc tỷ lệ đọc sai dữ liệu mới tăng.
-- SQL latency/lock wait cao ngay cả khi `Threads_connected` thấp.
-- FC burst/ACK HPA maxReplicas chạm giới hạn connection budget đã duyệt.
+- MySQL `Threads_connected / max_connections` high **and** climbing steadily over minutes.
+- Hikari `pending > 0` sustained alongside pool-acquisition p95 breaching SLO.
+- PostgreSQL `idle in transaction` exceeding business duration limits.
+- PgBouncer `client_connections.waiting` rising while backend capacity stalls.
+- RDS proxy backend connections unexpectedly rising after enabling pooling.
+- Read replica lag spiking during read/write splitting, or stale-read mismatches climbing.
+- High SQL latency/lock waits even while `Threads_connected` stays low.
+- FC burst/ACK HPA `maxReplicas` nearing approved connection budgets.
 
-**Ngưỡng cụ thể** phải hiệu chỉnh từ baseline và SLO. Không dùng mặc định “connection >80% thì scale database” cho mọi hệ thống; phần lớn connections idle có thể có nguyên nhân khác với active queries quá tải.
+Tune **exact thresholds** from baselines and SLOs. Never apply a blanket rule like “scale DB whenever connections > 80%”—idle connections require different fixes than saturated active queries.
 
-## 20. Thời gian chờ và retry: bốn loại timeout khác nhau
+## 20. Timeouts and Retries: Four Distinct Timeout Layers
 
-| Timeout | Quy định | Rủi ro |
+| Timeout | Controls | Risk |
 | --- | --- | --- |
-| **TCP connect timeout** | Chờ thiết lập socket đến RDS/proxy | Quá dài che lỗi DNS/SG/VPC |
-| **Pool acquisition timeout** | Chờ Hikari/PgBouncer cấp connection | Pending requests tích tụ |
-| **Query/statement timeout** | Giới hạn thời gian SQL chạy | Có thể hủy query hoặc statement đang chạy |
-| **Network/read/socket timeout** | Chờ đọc response mạng | Socket chết lâu; ảnh hưởng retry |
-| **Transaction timeout** | Giới hạn toàn transaction | Nếu không rollback đúng, giữ locks |
-| **Server idle timeout** | DB/proxy đóng session nhàn rỗi | App pool có thể giữ stale sockets |
+| **TCP connect timeout** | Establishing socket to RDS/proxy | Too long hides DNS/SG/VPC failures |
+| **Pool acquisition timeout** | Waiting for Hikari/PgBouncer to lend a connection | Piles up pending app requests |
+| **Query/statement timeout** | SQL execution time limit | Aborts slow queries/statements |
+| **Network/read/socket timeout** | Waiting for network response bytes | Dead sockets hang; affects retries |
+| **Transaction timeout** | Total transaction lifetime | Unclean rollbacks leave locks |
+| **Server idle timeout** | DB/proxy closing idle sessions | App pool may retain stale sockets |
 
-Tạo **timeout budget** từ user SLO, ví dụ HTTP deadline 3 giây không thể dùng pool acquisition 5 giây + SQL timeout 10 giây mà vẫn kỳ vọng client được trả đúng hạn. Cần thiết kế ràng buộc tương thích giữa app, driver, proxy và database.
+Build a **timeout budget** backward from user SLOs—for instance, a 3-second HTTP deadline cannot tolerate a 5-second pool timeout plus a 10-second SQL timeout. Align app, driver, proxy, and database limits.
 
-### 20.1. Không retry mọi lỗi giống nhau
+### 20.1. Do Not Retry All Errors Identically
 
-| Lỗi | Có nên retry tự động? | Nguyên tắc |
+| Error | Auto-Retry? | Principle |
 | --- | --- | --- |
-| Temporary network failover trước khi transaction chạy | Có thể | Backoff/jitter, giới hạn số lần |
-| Pool acquisition timeout khi DB quá tải | Cẩn trọng | Backpressure, retry budget, tránh avalanche |
-| Deadlock/serialization failure | Có thể ở **mức toàn transaction** | Idempotency và rollback rõ ràng |
-| Invalid SQL, permission denied | Không | Sửa code/permissions |
-| Timeout sau `COMMIT` mà client không biết kết quả | Không replay mù quáng | Kiểm idempotency key/trạng thái bền vững |
-| Read replica stale result | Không giải quyết bằng random retry | Read primary khi cần consistency |
+| Transient network failover before transaction starts | Yes | Backoff/jitter, capped attempts |
+| Pool acquisition timeout while DB overloaded | Carefully | Backpressure, retry budget, avoid avalanches |
+| Deadlock/serialization failure | Can retry **entire transaction** | Clear idempotency and rollback |
+| Invalid SQL, permission denied | No | Fix code/permissions |
+| Post-`COMMIT` timeout with unknown outcome | Never replay blindly | Query idempotency key/durable state |
+| Stale read from replica | Random retries won't guarantee freshness | Route to primary when consistency required |
 
-**Đặc biệt quan trọng với thanh toán/đặt hàng:** mất network response sau một `INSERT/COMMIT` không có nghĩa transaction chưa commit. Retry không có idempotency sẽ tạo double charge hoặc duplicate orders.
+**Critical for payments/orders:** losing a network response after `INSERT`/`COMMIT` does not mean rollback. Non-idempotent retries cause double charges or duplicate orders.
 
-## 21. Tách connection pool theo mục đích nghiệp vụ
+## 21. Separating Connection Pools by Business Purpose
 
-Trong ứng dụng lớn, cùng một pool xử lý cả checkout latency-sensitive, báo cáo SQL 30 giây và batch ETL có thể gây **head-of-line blocking**. Tách workload/pool hợp lý giúp bảo vệ ưu tiên, nhưng tổng số connection slots phải nằm trong budget.
+In large apps, sharing one pool across latency-sensitive checkout, 30-second reporting SQL, and batch ETL invites **head-of-line blocking**. Splitting pools protects priority paths, provided total slots stay within budget.
 
 ~~~text
 shop-api:
   primary DataSource (writes / consistent reads): max 8
-  readonly DataSource (reports that tolerate lag): max 4
+  readonly DataSource (lag-tolerant reports): max 4
 
 analytics-worker:
   readonly connection pool: max 3
@@ -765,26 +765,26 @@ DB connection budget =
   sum across all app instances and both pools
 ~~~
 
-### 21.1. Read/write routing tại ứng dụng hay tại proxy?
+### 21.1. Read/Write Routing in App vs Proxy?
 
-| Chiến lược | Ưu điểm | Đánh đổi |
+| Strategy | Pros | Trade-offs |
 | --- | --- | --- |
-| Một MySQL proxy endpoint read/write | App ít routing code | Cần hiểu transaction routing và replica lag |
-| Hai DataSources primary và read-only | Ứng dụng chọn consistency rõ hơn | Code/transaction manager phức tạp; nhiều pools |
-| Một PostgreSQL PgBouncer port | Multiplex nhiều short transactions | Không tự cung cấp read/write splitting |
-| PostgreSQL database proxy endpoint | Có read/write policy theo sản phẩm | Cần kiểm minor version/transaction pool semantics |
+| Single MySQL RW proxy endpoint | Minimal app routing code | Must understand transaction routing and lag |
+| Dual primary & read-only DataSources | App enforces explicit consistency | Extra code/TxManager complexity; double pools |
+| PostgreSQL PgBouncer port | Multiplexes many short transactions | Does not provide read/write splitting itself |
+| PostgreSQL database proxy endpoint | Read/write policy per product | Must check minor version/transaction pool rules |
 
-**Không dùng annotation `@Transactional(readOnly=true)` như cam kết tự động chuyển sang replica** khi DataSource chỉ nối một direct primary endpoint. Muốn read routing cần cấu hình **proxy policy hoặc application routing** thực sự.
+**Never rely on `@Transactional(readOnly=true)` to route to a replica automatically** when pointing at a single direct primary endpoint. Real read routing requires explicit **proxy policies or app-level routing**.
 
-### 21.2. Lợi ích và giới hạn của bulkhead
+### 21.2. Bulkhead Benefits and Limits
 
-Pool riêng cho batch có thể ngăn các báo cáo chiếm hết pool checkout; nhưng batch vẫn tranh **CPU, locks, IO và max_connections** trong cùng RDS. Với báo cáo nặng, cân nhắc read-only replica riêng, queue, rate limits hoặc khung giờ ngoài peak.
+A dedicated batch pool keeps reports from exhausting checkout's pool slots, yet batch jobs still share **CPU, locks, IO, and `max_connections`** on the same RDS. For heavy reports, consider dedicated read-only replicas, queues, rate limits, or off-peak schedules.
 
-## 22. Lab 1: quan sát connection limit trên MySQL (chỉ đọc)
+## 22. Lab 1: Read-Only Observation of MySQL Connection Limits
 
-**Mục tiêu:** biết trần, số đang mở và nơi phát sinh sessions, không stress database. Điều kiện: một **RDS MySQL sandbox** với DB user có quyền đọc status phù hợp, CLI/SQL client được phép qua private VPC. Không chỉnh RDS parameters trong bài.
+**Objective:** inspect ceilings, open counts, and session origins without stressing the DB. Prerequisites: an **RDS MySQL sandbox** with a read-status DB user and private VPC access. Do not alter RDS parameters in this lab.
 
-### 22.1. Tập lệnh lab
+### 22.1. Lab SQL Set
 
 ~~~sql
 SELECT VERSION() AS mysql_version;
@@ -795,41 +795,41 @@ SHOW GLOBAL STATUS LIKE 'Threads_running';
 SHOW GLOBAL STATUS LIKE 'Max_used_connections';
 SHOW GLOBAL STATUS LIKE 'Connections';
 
--- Phụ thuộc quyền: chỉ xem các sessions bạn có quyền.
+-- Permission-dependent: inspects sessions you are allowed to view.
 SHOW FULL PROCESSLIST;
 ~~~
 
-Ghi vào bảng:
+Record in table:
 
-| Giá trị cần đo | Trước lab | Sau truy vấn bình thường |
+| Measured Value | Before Lab | After Light Queries |
 | --- | --- | --- |
-| `max_connections` | Người học ghi | Dự kiến không đổi |
-| `Threads_connected` | Đo thực | Có thể chênh do session khác |
-| `Threads_running` | Đo thực | Có thể tăng ngắn hạn |
-| `Max_used_connections` | Đo thực | Giữ hoặc tăng, không tự giảm |
-| CPU/SQL latency | Theo CloudMonitor | So cùng time range |
+| `max_connections` | Learner records | Expected unchanged |
+| `Threads_connected` | Live reading | May vary from other sessions |
+| `Threads_running` | Live reading | Brief bumps possible |
+| `Max_used_connections` | Live reading | Stays same or rises; never auto-drops |
+| CPU/SQL latency | From CloudMonitor | Compare same time window |
 
-**Bài tập:** giả sử `max_connections=800`, hệ thống giữ 100 slots cho admin/other apps, bạn có 20 Pods và Hikari max=20: sử dụng tối đa 400 slots, còn khoảng 300 slots của ngân sách ứng dụng. Nếu tăng lên 35 Pods, 35×20=700, **vừa chạm ngân sách 700** và không còn margin. Giảm pool size, cap replicas hoặc dùng pooling phù hợp trước khi tăng max tùy tiện.
+**Exercise:** suppose `max_connections=800`, 100 slots reserved for admin/other apps, 20 Pods with Hikari max=20: max 400 slots used, leaving 300 slots in the 700 app budget. Scaling to 35 Pods gives `35 × 20 = 700`, **hitting the exact 700 ceiling** with zero margin. Reduce pool size, cap replicas, or enable compatible pooling before blindly raising `max_connections`.
 
-### 22.2. Không gây lỗi 1040 cố ý ở production
+### 22.2. Never Intentionally Trigger Error 1040 in Production
 
-Lỗi 1040 có thể làm cả account khác mất kết nối. Muốn kiểm trong staging, dùng **fake DB/proxy simulator** hoặc một RDS sandbox cô lập có limit được thiết lập và budget rõ; không khởi tạo hàng nghìn TCP connections để tạo lỗi nhân tạo.
+Error 1040 can lock out other accounts. To test limits in staging, use a **mock DB/proxy simulator** or an isolated sandbox RDS with a tight cap and budget—never open thousands of TCP connections against shared databases.
 
-## 23. Lab 2: Spring Boot Hikari và ACK replica count
+## 23. Lab 2: Spring Boot Hikari and ACK Replica Count
 
-**Mục tiêu:** quan sát Hikari connections trong một Deployment sandbox, kiểm mối quan hệ giữa replica count và max pool. Có sẵn app demo do nhóm sở hữu, một RDS sandbox và quyền `kubectl` read-only/Deployment theo namespace.
+**Objective:** observe Hikari connections in a sandbox Deployment to verify how replica counts multiply max pools. Requires a demo app, a sandbox RDS, and namespace-scoped `kubectl` access.
 
-### 23.1. Các bước
+### 23.1. Steps
 
-1. Triển khai app Spring Boot với `maximum-pool-size=5`, `minimum-idle=1`, connections tới RDS sandbox, expose **Actuator metrics** chỉ nội bộ/Prometheus.
-2. Quan sát với **2 replicas**; ghi `active`, `idle`, `pending`, total connections từ hai Pods.
-3. Giữ test HTTP rất nhẹ và có giới hạn; ghi pool acquisition p95 và SQL latency (không chạy SQL phá dữ liệu).
-4. Nếu có phép thử trong sandbox, scale lên **4 replicas**; so tổng số connections và thời gian app startup.
-5. Quan sát MySQL `Threads_connected` cùng thời điểm. Không kỳ vọng `2×5=10` hay `4×5=20` **luôn đã mở**, vì `minimumIdle` và mức dùng thực có thể thấp hơn max.
-6. Thử `connection-timeout` nhỏ hơn SLO trong môi trường mô phỏng pool contention, quan sát exception/5xx; không tạo tải vượt budget.
-7. Thu hẹp về baseline, dọn resources và ghi kết luận.
+1. Deploy Spring Boot with `maximum-pool-size=5`, `minimum-idle=1` targeting the sandbox RDS, exposing **Actuator metrics** internally/to Prometheus.
+2. Observe at **2 replicas**; record `active`, `idle`, `pending`, and total connections across both Pods.
+3. Run light, bounded HTTP reads; log pool-acquisition p95 and SQL latency (no destructive SQL).
+4. If permitted in the sandbox, scale to **4 replicas**; compare total connections and startup time.
+5. Watch MySQL `Threads_connected` concurrently. Do not assume `2×5=10` or `4×5=20` are **always open**, as `minimumIdle` and actual demand can stay below max.
+6. Test a tight `connection-timeout` under simulated pool contention to observe exceptions/5xx without exceeding budget.
+7. Scale back down, clean up resources, and record conclusions.
 
-### 23.2. Lệnh quan sát (trong namespace lab)
+### 23.2. Observation Commands (Inside Lab Namespace)
 
 ~~~bash
 kubectl -n db-pool-lab get deploy,pods -o wide
@@ -837,52 +837,52 @@ kubectl -n db-pool-lab get hpa
 kubectl -n db-pool-lab get events --sort-by=.lastTimestamp
 kubectl -n db-pool-lab logs deployment/shop-api --tail=100
 
-# Chỉ trong sandbox được phê duyệt và đã kiểm ngân sách DB:
+# Only inside an approved sandbox after checking DB connection budget:
 # kubectl -n db-pool-lab scale deployment/shop-api --replicas=4
 ~~~
 
-Không log raw JDBC URL nếu chứa credentials. Trong multi-Pod logs, cần chỉ rõ Pod ID; `logs deployment/...` có thể không tự gom mọi replica theo cách bạn kỳ vọng.
+Never log raw JDBC URLs containing credentials. Across multi-Pod logs, check specific Pod IDs rather than assuming `logs deployment/...` aggregates all replicas as expected.
 
-### 23.3. Kỳ vọng
+### 23.3. Expectations
 
-- **Mỗi Pod có pool riêng**; tổng pool max tăng cùng replicas.
-- Peak `active` không vượt configured maximum của pool.
-- Khi `pending` tăng, acquisition time tăng; lỗi pool timeout không nhất thiết là `Too many connections` phía RDS.
-- Dù Hikari tổng tối đa cao, RDS `Threads_connected` còn chịu các ứng dụng khác và proxy settings.
+- **Each Pod owns its own pool**; max frontend pool scales with replicas.
+- Peak `active` never exceeds configured pool maximum.
+- As `pending` grows, acquisition wait grows; pool timeouts are distinct from RDS `Too many connections`.
+- Regardless of Hikari's theoretical ceiling, RDS `Threads_connected` reflects all apps and proxy behavior.
 
-## 24. Lab 3: so sánh direct endpoint với MySQL proxy
+## 24. Lab 3: Comparing Direct Endpoints With MySQL Proxy
 
-**Điều kiện:** RDS MySQL sandbox được hỗ trợ database proxy, có budget cho proxy/read-only instances, một script/app test **read-only** và quyền bật/sửa proxy. Không thay endpoint production.
+**Prerequisites:** a sandbox RDS MySQL supporting database proxy, budget for proxy/RO instances, a **read-only** test script/app, and permissions to toggle proxy settings. Never alter production endpoints.
 
-### 24.1. Ma trận thí nghiệm
+### 24.1. Experiment Matrix
 
-| Lượt | Connection path | Pooling | Traffic | Điều cần đo |
+| Run | Connection Path | Pooling | Traffic | What to Measure |
 | --- | --- | --- | --- | --- |
-| A | Direct primary | Hikari app-side | Read-only SQL nhẹ | DB threads/CPU, latency |
-| B | MySQL proxy endpoint | **Proxy pooling disabled** | Cùng traffic | Frontend/backend connections, latency |
+| A | Direct primary | App-side Hikari | Light read-only SQL | DB threads/CPU, latency |
+| B | MySQL proxy endpoint | **Proxy pooling disabled** | Same traffic | Frontend/backend connections, latency |
 | C | MySQL proxy endpoint | **Session-level** | Short connections | Handshake rate, backend sessions |
-| D | MySQL proxy endpoint | **Transaction-level** | Short transactions không dùng session state | Backend sessions, pinning, query correctness |
-| E | MySQL proxy read/write | Theo policy được kiểm thử | Write + immediate read trên dữ liệu **giả** | Read-after-write behavior/replica lag |
+| D | MySQL proxy endpoint | **Transaction-level** | Short transactions, no session state | Backend sessions, pinning, query correctness |
+| E | MySQL RW proxy | Tested policy | Write + immediate read on **synthetic** data | Read-after-write behavior/replica lag |
 
-**Không nhất thiết bật đủ mọi chế độ** nếu instance edition/minor version/chi phí không cho phép; có thể phân tích bằng bảng/kết quả mô phỏng.
+**You do not need to run every mode live** if edition/minor version/budget restricts it; analyze via tables/simulated results where needed.
 
-### 24.2. Những kiểm thử compatibility cần có
+### 24.2. Mandatory Compatibility Tests
 
-1. Query đơn giản `SELECT 1`.
-2. Transaction với `INSERT`/`SELECT` trên bảng sandbox, commit/rollback đúng.
-3. Prepared statements qua driver/JPA.
-4. Temporary tables/session variables nếu app dùng; quan sát pinning và reconnect.
-5. Generated keys / `LAST_INSERT_ID()` trên proxy version được hỗ trợ.
-6. Read-after-write consistency với read replicas có replica lag.
-7. Failover/test switchover **chỉ khi có change được phê duyệt**, có retry/idempotency.
+1. Simple `SELECT 1`.
+2. Transactions with `INSERT`/`SELECT` on sandbox tables, verifying commit/rollback.
+3. Prepared statements via driver/JPA.
+4. Temporary tables/session variables if used by the app; watch pinning and reconnects.
+5. Generated keys / `LAST_INSERT_ID()` on supported proxy versions.
+6. Read-after-write consistency against lagging read replicas.
+7. Failover/test switchover **only with approved change control**, verifying retries/idempotency.
 
-**Tiêu chí:** không regression nghiệp vụ, backend connection count/DB CPU/latency giảm hoặc giữ trong SLO, chi phí proxy/read replicas hợp lý. Nếu transaction pool không tương thích, rollback endpoint/pool mode bằng quy trình có kiểm soát.
+**Criteria:** zero business regressions, backend connections/DB CPU/latency reduced or within SLO, and reasonable proxy/RO cost. If transaction pooling proves incompatible, revert endpoint/pool mode cleanly.
 
-## 25. Lab 4: PostgreSQL direct, PgBouncer và proxy transaction pool
+## 25. Lab 4: PostgreSQL Direct, PgBouncer, and Proxy Transaction Pool
 
-**Mục tiêu:** hiểu khác biệt port 5432/6432 và kiểm tra session semantics. Dùng RDS PostgreSQL sandbox với quyền tạo test DB/user; không chạy trên production.
+**Objective:** contrast ports 5432 vs 6432 and inspect session semantics using a sandbox RDS PostgreSQL with test DB/user rights; never run on production.
 
-### 25.1. SQL chỉ đọc
+### 25.1. Read-Only SQL
 
 ~~~sql
 SHOW max_connections;
@@ -894,49 +894,49 @@ GROUP BY state;
 SELECT pg_backend_pid();
 ~~~
 
-### 25.2. Các bước
+### 25.2. Steps
 
-1. Kết nối **direct** qua port 5432, ghi backend PID và pool metrics.
-2. Nếu edition hỗ trợ, bật **PgBouncer** và kết nối qua port 6432 với user/password/DB tương ứng; đặt pool mode `transaction`.
-3. Chạy nhiều **giao dịch ngắn tuần tự** và xem backend count/pg_backend_pid; không suy PID giữ nguyên toàn bộ client lifecycle.
-4. Thử tính năng session state trong sandbox (prepared statement, temp table hoặc `SET search_path`) để thấy sự khác biệt trước/sau transaction; không làm trên DB thật.
-5. Ghi metrics `client_connections.waiting`, `server_connections.active/idle` qua Enhanced Monitoring.
-6. Nếu RDS PostgreSQL **Database Proxy** thực sự có lựa chọn transaction pool theo minor version/edition, thử trên một **proxy endpoint riêng** với canary; không nhập nhằng với PgBouncer.
-7. Đóng app connections rồi mới thay mode/port, tránh làm tất cả client lỗi cùng lúc.
+1. Connect **directly** on port 5432; record backend PID and pool metrics.
+2. If supported by edition, enable **PgBouncer** and connect on port 6432 using matching credentials; set pool mode `transaction`.
+3. Execute several **short sequential transactions**, inspecting backend counts/`pg_backend_pid()`; never assume one PID stays bound across the client lifecycle.
+4. Test session-state features in the sandbox (prepared statement, temp table, or `SET search_path`) to observe cross-transaction differences—never on real DBs.
+5. Track `client_connections.waiting` and `server_connections.active/idle` in Enhanced Monitoring.
+6. If RDS PostgreSQL **Database Proxy** offers transaction pooling for your minor version/edition, test on a **separate proxy endpoint** with a canary; never confuse it with PgBouncer.
+7. Drain/close app connections before toggling modes/ports so clients don't all error together.
 
-**Kết quả mong muốn:** phân biệt được connection count phía client/proxy/DB và xác định tool nào cần **direct session** thay vì transaction pooling. Nếu thấy documentation trong console khác hướng dẫn năm 2026, ghi lại version và báo cho DBA thay vì cố bật option không có.
+**Expected outcome:** distinguish client/proxy/DB connection counts and identify which tools require **direct sessions** rather than transaction pooling. If your live console differs from 2026 docs, log your exact version and escalate to DBAs rather than forcing unavailable options.
 
-## 26. Runbook: khắc phục lỗi connection mà không làm gián đoạn dữ liệu
+## 26. Runbook: Fixing Connection Errors Without Data Disruption
 
-### 26.1. Runbook từ triệu chứng đến nguyên nhân
+### 26.1. From Symptom to Root Cause
 
-1. **Xác định phạm vi**: chỉ một service, một node, một AZ hay toàn bộ RDS? Ghi UTC timestamp, Region, RDS instance ID, endpoint type, error code và phiên bản ứng dụng.
-2. **Phân loại lỗi**: MySQL 1040/1203, PostgreSQL 53300, Hikari acquisition timeout, network TCP timeout hay SQL query timeout? Không gọi tất cả là “database down”.
-3. **Kiểm endpoint**: app đang dùng direct primary, proxy endpoint, read-only endpoint hay PostgreSQL PgBouncer port 6432? Sai host/port là một nhóm lỗi riêng.
-4. **Đo số kết nối**: MySQL `Threads_connected/Threads_running/Max_used_connections`; PostgreSQL `pg_stat_activity`; Hikari active/idle/pending; proxy client/backend.
-5. **Rà nguồn tạo connections**: HPA/ACK replicas, FC instances, cron/batch, rolling surge, app release mới, migrations, admin sessions. So với connection budget đã duyệt.
-6. **Kiểm SQL/transaction**: slow queries, lock waits, `idle in transaction`, `@Transactional` gọi API bên ngoài, leak; xác định nếu DB đã CPU/IO saturated.
-7. **Nếu có proxy**, kiểm loại pooling và pinning, proxy CPU, read weights, replica lag, consistency level, TLS, endpoint policy.
-8. **Giảm áp lực an toàn**: throttle traffic, giới hạn worker/FC concurrency, dừng batch không quan trọng, giảm pool kích thước khi cần; không làm HPA/health check tạo retry storm.
-9. **Khắc phục nguyên nhân gốc**: đóng connection đúng, transaction ngắn, tối ưu index/SQL, chỉnh pool theo budget, thêm read-only node nếu read-heavy, tăng RDS instance type nếu cần.
-10. **Đổi tham số có kiểm soát**: chỉ khi có DBA change approval, theo guide RDS Console, backup/rollback plan, không đặt max_connections cao hơn instance supported spec.
-11. **Xác minh phục hồi**: application p95/5xx, Hikari pending, DB connection ratio, proxy backend, read consistency và transaction correctness.
-12. **Viết postmortem**: lưu bằng chứng, dashboard, request trace, root cause và action items (limits, load tests, alerts, code fix).
+1. **Scope the outage:** single service, node, AZ, or entire RDS? Record UTC timestamp, Region, RDS instance ID, endpoint type, error code, and app version.
+2. **Classify the error:** MySQL 1040/1203, PostgreSQL 53300, Hikari acquisition timeout, TCP timeout, or SQL query timeout? Never lump everything under “database down”.
+3. **Check endpoints:** direct primary, proxy endpoint, read-only endpoint, or PostgreSQL PgBouncer 6432? Wrong host/port is a distinct fault.
+4. **Measure connections:** MySQL `Threads_connected`/`Threads_running`/`Max_used_connections`; PostgreSQL `pg_stat_activity`; Hikari active/idle/pending; proxy client/backend.
+5. **Audit connection sources:** HPA/ACK replicas, FC instances, cron/batch jobs, rolling surges, new releases, migrations, admin sessions—compare against approved budget.
+6. **Check SQL/transactions:** slow queries, lock waits, `idle in transaction`, `@Transactional` wrapping HTTP calls, leaks; see if DB CPU/IO is saturated.
+7. **If using a proxy:** check pool mode and pinning, proxy CPU, read weights, replica lag, consistency level, TLS, and endpoint rules.
+8. **Shed load safely:** rate-limit traffic, cap worker/FC concurrency, pause non-critical batch jobs, lower pool sizes if needed—stop HPA/health probes from amplifying retry storms.
+9. **Fix root cause:** close leaked connections, shorten transactions, tune indexes/SQL, align pools to budget, add read-only nodes for read-heavy loads, or scale RDS instance specs if warranted.
+10. **Adjust parameters safely:** only with DBA approval via RDS Console, backup/rollback plan, keeping `max_connections` within instance limits.
+11. **Verify recovery:** app p95/5xx, Hikari pending, DB connection ratio, proxy backends, read consistency, and transaction correctness.
+12. **Write postmortem:** archive evidence, dashboards, trace IDs, root cause, and action items (caps, load tests, alerts, code fixes).
 
-### 26.2. Cây quyết định nhanh
+### 26.2. Quick Decision Tree
 
 ~~~mermaid
 flowchart TB
-    ERR["Ứng dụng lỗi DB connection"] --> TYPE{"Lỗi thuộc loại nào?"}
-    TYPE -->|DNS/TCP/TLS| NET["Kiểm private endpoint, VPC/SG, CA, DNS"]
+    ERR["App DB connection error"] --> TYPE{"Error type?"}
+    TYPE -->|DNS/TCP/TLS| NET["Check private endpoint, VPC/SG, CA, DNS"]
     TYPE -->|Auth/permission| AUTH["DB user, whitelist, password, grants"]
-    TYPE -->|Hikari acquisition timeout| POOL["Đo active/pending, SQL hold time, leaks"]
-    TYPE -->|DB Too many connections| LIMIT["Đo DB connected/limit và tổng pool replicas"]
-    TYPE -->|SQL/lock timeout| SQL["Tối ưu query, locks, transactions"]
-    POOL --> CAP{"DB còn throughput/capacity?"}
+    TYPE -->|Hikari acquisition timeout| POOL["Check active/pending, SQL hold time, leaks"]
+    TYPE -->|DB Too many connections| LIMIT["Check DB connected/limit and total replica pools"]
+    TYPE -->|SQL/lock timeout| SQL["Optimize queries, locks, transactions"]
+    POOL --> CAP{"DB has spare throughput/capacity?"}
     LIMIT --> CAP
-    CAP -->|Có| CFG["Rightsize pools, scale budgets"]
-    CAP -->|Không| OPT["Giảm concurrency, SQL tuning, read replica/scale DB"]
+    CAP -->|Yes| CFG["Right-size pools, adjust budgets"]
+    CAP -->|No| OPT["Cap concurrency, tune SQL, add replica/scale DB"]
     CFG --> CHECK["Smoke test + SLO + read consistency"]
     OPT --> CHECK
     NET --> CHECK
@@ -944,193 +944,193 @@ flowchart TB
     SQL --> CHECK
 ~~~
 
-### 26.3. Lỗi connection chỉ ở thời điểm deploy?
+### 26.3. Errors Only During Deployments?
 
-Đặt giả thuyết **rollout surge + minimumIdle + startup retry** tạo connection storm. So thời gian app start, Hikari creation attempts, RDS Connections delta và số Pod mới. Giảm startup stampede, pool min idle, dùng readiness phù hợp và rollout rate giới hạn; đừng chỉ nâng max connections mỗi lần deploy.
+Suspect **rollout surge + `minimumIdle` + startup retries** causing a connection storm. Correlate Pod startup times, Hikari creation rates, RDS `Connections` deltas, and new Pod counts. Mitigate with gentle startup throttling, low `minimumIdle`, tuned readiness, and bounded `maxSurge` rather than raising `max_connections` every deploy.
 
-### 26.4. Lỗi chỉ xuất hiện sau switchover/failover?
+### 26.4. Errors Only After Switchover/Failover?
 
-Kiểm stale pooled sockets, DNS cache TTL, Hikari validation/keepalive, server wait timeout và JDBC driver retry behavior. Một proxy có persistent-connection feature **có thể** giảm gián đoạn ở một số tình huống, nhưng không đảm bảo transaction đang chạy luôn sống sót qua primary failover. Phải có idempotency/reconnect/transaction retry plan và SLO alert.
+Inspect stale pooled sockets, DNS cache TTLs, Hikari validation/keepalive, server `wait_timeout`, and JDBC driver retries. Persistent-connection proxies **can** cushion some planned disruptions, yet never guarantee in-flight transactions survive primary failover. Maintain idempotency/reconnect/transaction retry logic and SLO alerts.
 
-## 27. Kiểm thử nghiệm thu trước khi đổi pool hoặc endpoint
+## 27. Acceptance Tests Before Changing Pools or Endpoints
 
-| ID | Điều kiện | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| C01 | Ứng dụng direct MySQL kết nối private endpoint | SQL login/read chỉ bằng user đúng quyền |
-| C02 | Đặt Hikari max=8, một Pod | `active <= 8`, pool wait được đo |
-| C03 | Scale 4 Pods có pool max=8 | Trần app 32 frontend, không mặc định actual=32 |
-| C04 | SQL chậm nhưng DB connections chưa đầy | Detect SQL latency/lock, không tăng max vô điều kiện |
-| C05 | Hikari pool hết slots | Acquisition timeout được phân loại khác MySQL 1040 |
-| C06 | MySQL `max_user_connections` thấp | Test mô phỏng phân biệt DB user cap và global cap |
-| C07 | MySQL proxy bật nhưng app vẫn dùng primary endpoint | Không thay đổi proxy path; biết phải đổi JDBC host |
-| C08 | MySQL proxy không transaction pool | Backend connections có thể theo 1:N, đo trên nodes |
-| C09 | MySQL proxy transaction pool, short transactions | Backend reuse được quan sát nếu không pin |
-| C10 | MySQL proxy `PREPARE`/temp table | Test pinning và semantics, không publish nếu mismatch |
-| C11 | Read/write split, write rồi đọc ngay | Có thể stale theo eventual; chọn consistency phù hợp |
-| C12 | Session/global consistency nếu version hỗ trợ | Đo GTID wait/primary fallback/latency |
-| C13 | PostgreSQL direct 5432 | Phù hợp session-dependent tools |
-| C14 | PostgreSQL PgBouncer 6432, transaction mode | Đo frontend vs backend, app compatible |
-| C15 | PostgreSQL proxy có transaction pool option | Chỉ bật khi edition/minor version hỗ trợ |
-| C16 | JDBC server-side prepared statements | Test migration/ORM correctness khi multiplex |
-| C17 | RDS primary failover trong staging được phê duyệt | Reconnect/retry/idempotency không ghi trùng |
-| C18 | FC burst/ACK HPA rollout | Tổng pool và DB connections trong budget |
-| C19 | RDS password rotation | Pool refresh credentials, không leak secret |
-| C20 | TLS hostname/CA thay đổi khi dùng proxy | Validation thành công, không tắt TLS verify |
-| C21 | Giảm traffic sau peak | Pending/wait trở lại baseline, idle pool phù hợp |
-| C22 | Tắt PgBouncer hoặc proxy (rollback) | App chuyển port/endpoint trước, không mất dữ liệu |
+| C01 | App connects directly to MySQL private endpoint | SQL login/reads work only with scoped user |
+| C02 | Hikari max=8 on one Pod | `active <= 8`, pool wait measured |
+| C03 | Scale 4 Pods with pool max=8 | App ceiling 32 frontend, actual may be lower |
+| C04 | Slow SQL while DB slots still free | Identify SQL latency/locks; don't blindly raise max |
+| C05 | Hikari pool exhausted | Acquisition timeout logged distinctly from MySQL 1040 |
+| C06 | Low MySQL `max_user_connections` | Simulated test distinguishes user cap from global cap |
+| C07 | MySQL proxy enabled yet app still points to primary | Traffic bypasses proxy; confirms JDBC host change required |
+| C08 | MySQL proxy without transaction pool | Backend connections follow 1:N across nodes |
+| C09 | MySQL proxy transaction pool, short txns | Backend reuse observed when unpinned |
+| C10 | MySQL proxy `PREPARE`/temp tables | Pinning/semantics tested; don't ship if incompatible |
+| C11 | Read/write split, immediate read after write | Staleness possible under eventual; pick matching consistency |
+| C12 | Session/global consistency where supported | GTID waits/primary fallback/latency measured |
+| C13 | PostgreSQL direct 5432 | Works for session-dependent tools |
+| C14 | PostgreSQL PgBouncer 6432, transaction mode | Frontend vs backend measured, app verified compatible |
+| C15 | PostgreSQL proxy transaction pool option | Enabled only where supported by edition/minor version |
+| C16 | JDBC server-side prepared statements | Migration/ORM correctness verified under multiplexing |
+| C17 | RDS primary failover in approved staging | Reconnect/retry/idempotency leaves zero duplicates |
+| C18 | FC burst/ACK HPA rollout | Total pools and DB connections stay under budget |
+| C19 | RDS password rotation | Pools refresh credentials without leaking secrets |
+| C20 | TLS hostname/CA change on proxy | Validation succeeds; never disable TLS verification |
+| C21 | Traffic drops after peak | Pending/waits return to baseline, idle pool right-sized |
+| C22 | Disabling PgBouncer or proxy (rollback) | App switches port/endpoint first with zero data loss |
 
-Nghiệm thu phải có **số liệu trước/sau**, không chỉ “request HTTP 200”: application p95, pool acquisition p95, DB active/connected, proxy CPU/backend count, read replica lag, SQL correctness, 5xx/timeout rate và chi phí.
+Acceptance requires **before/after metrics**, not just “HTTP 200”: app p95, pool acquisition p95, DB active/connected, proxy CPU/backends, replica lag, SQL correctness, 5xx/timeout rates, and cost.
 
-## 28. Case study: flash sale trên ACK và Function Compute
+## 28. Case Study: Flash Sale on ACK and Function Compute
 
-**Bối cảnh giả định:** doanh nghiệp bán lẻ chạy `shop-api`/`checkout-worker` trên ACK, Function Compute xử lý `order.created` qua event bus, RDS MySQL private giữ đơn hàng. Có Redis/Tair làm cache và OSS lưu file; service giao tiếp qua VPC riêng. Mỗi process có Hikari/DB connections riêng.
+**Hypothetical scenario:** a retailer runs `shop-api`/`checkout-worker` on ACK, Function Compute processes `order.created` events from an event bus, and private RDS MySQL stores orders. Redis/Tair provides caching and OSS stores files inside a private VPC. Every process manages its own Hikari/DB pool.
 
-### 28.1. Dự toán frontend connection budget
+### 28.1. Estimating Frontend Connection Budget
 
-| Workload | Normal | Peak | Trần connections/instance | Tổng tại peak |
+| Workload | Normal | Peak | Max Connections/Instance | Peak Total |
 | --- | ---: | ---: | ---: | ---: |
 | `shop-api` | 6 Pods | 30 Pods HPA max | 10 | 300 |
 | `checkout-worker` | 3 Pods | 6 Pods | 5 | 30 |
 | `order-event-fc` | 5 instances | 20 instances | 2 | 40 |
-| Admin/migration/BI | 10 slots | 20 slots | Theo quyền riêng | 20 |
-| **Tổng frontend peak** | | | | **390** |
+| Admin/migration/BI | 10 slots | 20 slots | Scoped credentials | 20 |
+| **Total frontend peak** | | | | **390** |
 
-Giả sử RDS có **400 application slots** trong budget sau khi trừ O&M/admin reserves. 390 gần như đầy (**97,5% budget**), không có margin cho extra rollback Pods, connection retries hoặc cron jobs. **Không được chọn cấu hình này cho production chỉ vì 390 nhỏ hơn 400.**
+Suppose RDS leaves **400 application slots** after O&M/admin reserves. 390 sits at **97.5% budget**, leaving almost zero margin for rollout surge Pods, connection retries, or cron jobs. **Never approve this production config merely because 390 < 400.**
 
-### 28.2. Phương án cải thiện
+### 28.2. Remediation Plan
 
-1. Profile `shop-api` cho thấy average 2 connections đang bận/Pod; hạ Hikari max từ 10 xuống **6** trong staging, giữ SLO và đủ burst.
-2. Trần `shop-api`: \(30 \times 6 = 180\), giảm 120 slots lý thuyết.
-3. Trần toàn bộ hệ thống: \(180+30+40+20=270\) slots, dùng **67,5%** budget 400; còn 130 slots dự phòng.
-4. Nếu flash sale cần nhiều read throughput, cân nhắc **RDS MySQL database proxy + read-only instances** với read weights và consistency levels cho catalog/report, nhưng **checkout read-after-write** được đưa về primary hoặc mức nhất quán được hỗ trợ.
-5. Với lượng short-lived FC invocations rất lớn, thử **transaction-level MySQL proxy pooling** sau khi xác nhận business code không phụ thuộc session variables/temp tables/prepared behavior.
-6. Đặt alert pool pending + RDS connected/active + SQL p95; giới hạn FC event concurrency/ACK HPA max theo cả CPU và DB budget.
-7. Đối chiếu connection count thực trên proxy primary/read-only nodes, không kết luận chỉ từ app pool configs.
+1. Profiling `shop-api` shows an average of 2 busy connections/Pod; lower Hikari max from 10 to **6** in staging while preserving SLOs and burst headroom.
+2. `shop-api` ceiling becomes \(30 \times 6 = 180\), saving 120 theoretical slots.
+3. Total system ceiling drops to \(180+30+40+20=270\) slots, **67.5%** of the 400 budget with 130 slots spare.
+4. If the flash sale needs high read throughput, add **RDS MySQL database proxy + read-only instances** with tuned read weights and consistency for catalog/reporting, keeping **checkout read-after-write** on primary or strong consistency.
+5. For massive short-lived FC invocations, test **transaction-level MySQL proxy pooling** after confirming business code avoids session variables/temp tables/prepared state issues.
+6. Set alerts on pool pending + RDS connected/active + SQL p95; cap FC concurrency and ACK HPA max by both CPU and DB budget.
+7. Verify actual connection counts on proxy primary/read-only nodes rather than assuming from app configs alone.
 
-### 28.3. Khi workload chậm, liệu mở pool lại có giúp?
+### 28.3. When Workloads Slow Down, Does Opening the Pool Help?
 
-Nếu checkout p95 tăng do **RDS row locks** trong lúc flash sale, dù pool giảm xuống 6 vẫn có thể tạo queue. Tối ưu transaction (row lock order, index, transaction time) và kiểm soát backpressure mới xử lý đúng nguyên nhân. Pool chỉ giữ số query cùng lúc trong khả năng DB; nó không tăng khả năng commit vốn bị ràng buộc CPU/IO/locks.
+If checkout p95 spikes from **RDS row locks** during a flash sale, keeping pool size at 6 still queues requests—and rightly so. Tune transactions (lock ordering, indexes, short transactions) and apply backpressure to fix the root cause. Pools protect DB concurrency; they cannot increase commit capacity bound by CPU/IO/locks.
 
-### 28.4. Read replicas và consistency
+### 28.4. Read Replicas and Consistency
 
-`catalog` có thể đọc từ replicas với eventual/session consistency tùy yêu cầu; `order payment status` cần dữ liệu tức thời. Chia read workloads theo độ nhạy nhất quán thay vì gửi tất cả `SELECT` đến read-only instances và tin rằng proxy luôn trả bản mới nhất.
+`catalog` can read replicas with eventual/session consistency as needed; `order payment status` needs fresh data. Classify read workloads by staleness sensitivity instead of sending all `SELECT`s to ROs expecting the proxy to return latest data magically.
 
-## 29. Availability, failover và chi phí proxy
+## 29. Availability, Failover, and Proxy Costs
 
-### 29.1. Proxy không thay HA của database
+### 29.1. Proxies Do Not Replace Database HA
 
-MySQL/PostgreSQL proxy có thể hỗ trợ reconnect/persistent sessions, load splitting và proxy-node HA theo edition. Nhưng:
+MySQL/PostgreSQL proxies help with reconnects/persistent sessions, load splitting, and proxy-node HA per edition. However:
 
-- Primary RDS phải có **HA/backup/PITR** theo RPO/RTO được duyệt.
-- Read replicas không thay một **backup có thể restore**; replication có thể nhân lỗi xóa dữ liệu.
-- Một transaction đang commit khi failover có thể trả trạng thái không rõ; idempotent readback cần thiết.
-- Proxy endpoint, AZ placement và VPC network có thể trở thành điểm khó điều tra nếu app không có direct fallback/runbook.
-- Chính sách thay đổi read weights/replica removal cần drain active requests đúng hướng dẫn.
+- Primary RDS still needs **HA/backups/PITR** per approved RPO/RTO.
+- Read replicas do not replace **restorable backups**; deletions replicate.
+- In-flight transactions during failover can return ambiguous status; idempotent readback is mandatory.
+- Proxy endpoints, AZ placement, and VPC routes must be included in direct-fallback/incident runbooks.
+- Changing read weights or removing replicas requires draining active requests per guidelines.
 
-### 29.2. Mô hình chi phí
+### 29.2. Cost Model
 
 ~~~text
-Tổng chi phí data tier ≈
+Total data-tier cost ≈
     RDS primary instance hours + storage + backups/snapshots
-  + read-only RDS node hours/storage (nếu có)
-  + Dedicated database proxy nodes (nếu chọn)
-  + network/cross-zone traffic theo sản phẩm
+  + read-only RDS node hours/storage (if any)
+  + Dedicated database proxy nodes (if chosen)
+  + network/cross-zone traffic per product
   + logging, SQL Explorer/Audit, CloudMonitor/SLS
-  + chi phí ứng dụng do connection failures/retries/latency
+  + application cost from connection failures/retries/latency
 ~~~
 
-Tài liệu RDS MySQL/PostgreSQL nêu **General-purpose proxy miễn phí** và **Dedicated proxy trả phí** trong phạm vi tính năng được hỗ trợ. PostgreSQL **PgBouncer managed** được tài liệu nêu miễn phí, nhưng tổng hệ thống **không miễn phí** vì RDS/read replicas/network vẫn tính. Tính giá theo pricing/Region hiện hành, không tự suy con số từ ví dụ này.
+RDS MySQL/PostgreSQL docs note **General-purpose proxy is free** while **Dedicated proxy is billed** within supported features. Managed PostgreSQL **PgBouncer** is noted as free, yet total system costs are **never free** since RDS/read replicas/networking remain billed. Check current Regional pricing rather than guessing from examples.
 
-### 29.3. Chi phí ẩn của “nhiều kết nối”
+### 29.3. Hidden Cost of “Too Many Connections”
 
-Connection churn tăng TCP/TLS/auth CPU; số kết nối quá lớn gây memory pressure/OOM; SQL backlog làm request retry kéo dài, tăng CPU của ECS/ACK và FC billing, cùng tỷ lệ thất bại nghiệp vụ. Một pool đúng kích thước có thể **tiết kiệm cả DB capacity và chi phí ứng dụng** mà không cần nâng instance ngay.
+Connection churn burns CPU on TCP/TLS/auth; excess open sessions drive memory pressure/OOM; SQL backlogs trigger long retries, inflating ECS/ACK/FC compute bills and business failures. Right-sizing pools often **saves both DB capacity and app compute** without upgrading instances.
 
-## 30. Những sai lầm phổ biến
+## 30. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách đúng |
+| Mistake | Why It Is Wrong | Right Approach |
 | --- | --- | --- |
-| “`max_connections` là số query đồng thời” | Bao gồm idle sessions | Đo `Threads_running`/SQL active riêng |
-| “Pool max=20 là toàn cluster có 20” | Mỗi Pod/JVM có pool riêng | Nhân theo replicas + surge + FC |
-| “Tăng `max_connections` lên cực lớn là xong” | Memory/CPU/lock vẫn hạn chế | Budget/SQL tuning/instance specs |
-| “Idle connections luôn leak” | Pool có thể cố giữ idle | Phân biệt idle và borrowed/leaked |
-| “Hikari timeout nghĩa RDS 1040” | Hikari có queue borrow riêng | Phân loại errors và metrics |
-| “Pool càng lớn SQL càng nhanh” | Tăng DB contention | Benchmark với SLO/throughput |
-| “Tất cả SQL chạy trong một @Transactional càng an toàn” | Giữ connection/locks xuyên HTTP/I/O | Transaction ngắn, outbox/idempotency |
-| “Proxy mặc định giảm backend connections” | Không transaction pool có mô hình 1:N | Đọc proxy mode, đo backend |
-| “Session pooling = transaction pooling” | Trả backend tại thời điểm khác nhau | Chọn theo session state |
-| “Transaction pool không ảnh hưởng ORM” | Prepared/temp/session variables có thể pin/lỗi | Compatibility test trong staging |
-| “MySQL proxy read/write split luôn đọc thấy write vừa xong” | Read replica lag và eventual consistency | Primary/session/global consistency nếu hỗ trợ |
-| “Đổi endpoint mà app vẫn dùng primary được hưởng proxy” | Client phải thực sự đi qua proxy | Cập nhật JDBC host/port và xác minh |
-| “PostgreSQL Database Proxy không bao giờ có pooling” | Tài liệu Sep 2026 có transaction pool | Kiểm version/endpoint options |
-| “PgBouncer và RDS PostgreSQL Proxy là một” | Khác sản phẩm/endpoint/behavior | Phân biệt mục đích và port |
-| “Dùng PgBouncer transaction mode cho mọi migration” | Session state/advisory locks có thể lỗi | Direct/session mode cho tools |
-| “DB proxy làm vô hạn connections” | Backend DB còn max/CPU/IO giới hạn | Monitor client/backend/DB |
-| “Chỉ cần nâng read replicas để cải thiện writes” | Writes vẫn về primary | Optimize primary writes/transactions |
-| “Proxy free nghĩa toàn hệ thống free” | Read replicas, dedicated proxy, RDS có phí | Tính total cost |
-| “Không cần TLS do VPC private” | VPC không thay encryption/auth | TLS verify + least privilege |
-| “Mất response thì chắc chưa COMMIT” | Transaction có thể đã commit | Idempotency và state reconciliation |
+| “`max_connections` means concurrent queries.” | Includes idle sessions | Measure `Threads_running`/active SQL separately |
+| “Pool max=20 means 20 cluster-wide.” | Each Pod/JVM has its own pool | Multiply by replicas + surge + FC |
+| “Just set `max_connections` huge.” | Memory/CPU/locks still bottleneck | Budget pools/tune SQL/upgrade specs |
+| “Idle connections always indicate a leak.” | Pools intentionally keep idle sockets warm | Distinguish idle vs borrowed/leaked |
+| “Hikari timeout means RDS Error 1040.” | Hikari maintains its own borrow queue | Classify errors and check metrics |
+| “Bigger pools make SQL faster.” | Increases DB contention | Benchmark against SLOs/throughput |
+| “Wrap everything in one `@Transactional` to be safe.” | Holds connections/locks across HTTP/I/O | Keep transactions short; use outbox/idempotency |
+| “Proxy automatically reduces backend connections.” | Without transaction pooling, 1:N can occur | Check proxy mode; measure backends |
+| “Session pooling = transaction pooling.” | Releases backends at different times | Pick based on session-state usage |
+| “Transaction pooling never affects ORMs.” | Prepared/temp/session vars can pin or break | Compatibility-test in staging |
+| “MySQL proxy split always sees fresh writes.” | Replica lag and eventual consistency | Primary/session/global consistency as supported |
+| “Enabling proxy speeds up apps still using primary endpoint.” | Clients must actually hit the proxy endpoint | Update JDBC host/port and verify |
+| “PostgreSQL Database Proxy never supports pooling.” | Sept 2026 docs add transaction pooling | Check version/endpoint options |
+| “PgBouncer and RDS PostgreSQL Proxy are identical.” | Distinct products, endpoints, behaviors | Distinguish purposes and ports |
+| “Use PgBouncer transaction mode for all migrations.” | Session state/advisory locks can fail | Use direct/session mode for tools |
+| “DB proxy gives infinite connections.” | Backend DB still caps max/CPU/IO | Monitor client/backend/DB tiers |
+| “Add read replicas to speed up writes.” | Writes still hit primary | Tune primary writes/transactions |
+| “Free proxy means zero extra cost.” | Read replicas, dedicated proxies, RDS still cost | Calculate total TCO |
+| “Private VPC eliminates need for TLS.” | VPC does not replace encryption/auth | Verify TLS + least privilege |
+| “Lost response guarantees rollback.” | Commit may have succeeded | Idempotency and state reconciliation |
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-**1. Ở MySQL, `Threads_connected` và `Threads_running` khác gì?** Connected là connections đang mở gồm cả idle; Running thể hiện threads đang xử lý.
+**1. In MySQL, how do `Threads_connected` and `Threads_running` differ?** Connected counts all open connections including idle; Running counts threads actively executing work.
 
-**2. 20 Pods, Hikari max=15 tạo bao nhiêu connections?** Trần tối đa **300 frontend connections** của workload, trước khi cộng worker/surge/other apps; thực tế có thể thấp hơn.
+**2. 20 Pods with Hikari max=15 open how many connections?** Upper bound of **300 frontend connections** for that workload before adding workers/surge/other apps; live active count may be lower.
 
-**3. Hikari `connectionTimeout` kiểm soát gì?** Thời gian app chờ **mượn connection từ pool**, không trực tiếp là SQL query timeout.
+**3. What does Hikari `connectionTimeout` control?** Max time an app thread waits to **borrow a connection from the pool**, not SQL query execution timeout.
 
-**4. Vì sao DB 500 connections idle vẫn lỗi connection limit?** Idle sessions vẫn chiếm slots/resources, trần có thể bị đạt trước CPU.
+**4. Why can a DB with 500 idle connections still hit connection limits?** Idle sessions occupy slots/resources, hitting the cap before CPU saturates.
 
-**5. Vì sao tăng pool có thể làm latency tăng?** DB phải xử lý nhiều SQL đồng thời, tăng lock/IO/CPU contention.
+**5. Why can raising pool sizes increase latency?** The DB executes more concurrent SQL, intensifying lock/IO/CPU contention.
 
-**6. MySQL database proxy có luôn giảm connection count tới primary?** Không. Tùy transaction pool bật hay không và session pinning; mô hình không pool có thể 1:N.
+**6. Does MySQL database proxy always reduce connection counts to primary?** No. Depends on whether transaction pooling is enabled and pinning; unpooled modes can create 1:N connections.
 
-**7. Session-level khác transaction-level thế nào?** Session pool trả backend khi **frontend session đóng**; transaction pool trả khi **transaction kết thúc**, nếu không pinned.
+**7. How do session-level and transaction-level pooling differ?** Session pooling releases the backend when the **frontend session closes**; transaction pooling releases when the **transaction ends**, unless pinned.
 
-**8. `PREPARE`, temp table và session variables có liên quan gì tới pool?** Chúng có thể pin backend hoặc không tương thích với transaction multiplexing.
+**8. How do `PREPARE`, temp tables, and session variables impact pooling?** They can pin backend connections or break under transaction multiplexing.
 
-**9. RDS MySQL proxy có ba consistency levels gì?** Eventual, session và global ở proxy version/engine hỗ trợ; mặc định eventual theo tài liệu.
+**9. What are the three consistency levels of RDS MySQL proxy?** Eventual, session, and global on supported proxy/engine versions; eventual is default per docs.
 
-**10. PgBouncer port mặc định RDS PostgreSQL là gì?** Thường **6432**, trong khi direct PostgreSQL thường **5432**; kiểm trên console.
+**10. What is the default RDS PostgreSQL PgBouncer port?** Typically **6432**, while direct PostgreSQL is typically **5432**; confirm in the console.
 
-**11. PostgreSQL có vừa PgBouncer vừa database proxy không?** Có các tính năng riêng trong sản phẩm; tùy engine/edition/version, không coi chúng tương đương và không tự ghép hai tầng.
+**11. Does PostgreSQL have both PgBouncer and Database Proxy?** Yes, as distinct product features depending on engine/edition/version; never treat them as identical or stack them blindly.
 
-**12. PostgreSQL proxy có transaction pooling không?** Tài liệu mới Sep 2026 có, nhưng phải kiểm proxy minor version và endpoint thực, không giả định mọi instance đã bật.
+**12. Does PostgreSQL proxy offer transaction pooling?** Newer Sept 2026 docs confirm it, though you must check proxy minor version and endpoint settings rather than assuming every instance has it.
 
-**13. Khi nào nên kết nối direct thay vì transaction pool?** Schema migrations, long-lived session state, replication, advisory locks, prepared statements phức tạp hoặc ứng dụng chưa được kiểm chứng tương thích.
+**13. When should you connect directly instead of via transaction pooling?** Schema migrations, long-lived session state, replication, advisory locks, complex prepared statements, or unverified compatibility.
 
-**14. Tại sao dùng read-only replica có thể đọc trạng thái cũ?** Replication là bất đồng bộ theo cấu hình và có lag; route đọc phải xem consistency requirement.
+**14. Why can a read-only replica return stale state?** Replication is asynchronous per config and lags; route reads according to consistency requirements.
 
-**15. Scale HPA/FC ảnh hưởng RDS thế nào?** Mỗi instance/pool bổ sung possible connections và query concurrency, phải có budget trước khi scale.
+**15. How does HPA/FC scaling affect RDS?** Each instance/pool adds potential connections and concurrency; stay within an approved budget.
 
-**16. Proxy có thay thế TLS, SQL grants và VPC SG không?** Không. Đây là các lớp bảo mật riêng.
+**16. Do proxies replace TLS, SQL grants, and VPC SGs?** No. Each remains a distinct security layer.
 
-**17. Khi quá tải nên `KILL` toàn bộ DB sessions không?** Không. Cần điều tra owner/transaction và hành động có phê duyệt.
+**17. Under overload, should you `KILL` all DB sessions?** No. Identify owners/transactions and act through approved runbooks.
 
-**18. Ngay sau failover, retry `INSERT` có luôn an toàn không?** Không. Có thể commit thành công nhưng response mất; dùng idempotency key và đối soát state.
+**18. Right after failover, is retrying `INSERT` always safe?** No. Commit may have succeeded before the response dropped; use idempotency keys and check state.
 
-## 32. Tài liệu Alibaba Cloud và Kubernetes/Spring tham khảo
+## 32. Alibaba Cloud, Kubernetes, and Spring References
 
-Các nguồn bên dưới thuộc tài liệu chính thức được dùng để xây bài; trạng thái sản phẩm/giá/điều kiện engine/proxy version có thể thay đổi sau ngày học. Các ngày trong chú thích nhằm nhấn mạnh những tính năng đã cập nhật vào năm **2026**.
+Official sources used to build this lesson; product availability, pricing, engine/proxy version rules may evolve after publication. Dates highlight features updated in **2026**:
 
-1. [RDS MySQL – Modify maximum connection parameters](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/modify-the-parameters-that-specify-the-maximum-number-of-connections-to-an-apsaradb-rds-for-mysql-instance) – `max_connections`/`max_user_connections`; cập nhật 19/08/2026.
+1. [RDS MySQL – Modify maximum connection parameters](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/modify-the-parameters-that-specify-the-maximum-number-of-connections-to-an-apsaradb-rds-for-mysql-instance) – `max_connections`/`max_user_connections`; updated 19/08/2026.
 2. [RDS MySQL – Database proxy overview](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/what-are-database-proxies) – proxy modes, read/write split, persistent connections.
-3. [RDS MySQL – Enable database proxy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/enable-and-configure-the-dedicated-proxy-feature-for-an-apsaradb-rds-for-mysql-instance) – engine/edition, proxy nodes, billing; cập nhật 09/10/2026.
+3. [RDS MySQL – Enable database proxy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/enable-and-configure-the-dedicated-proxy-feature-for-an-apsaradb-rds-for-mysql-instance) – engine/edition, proxy nodes, billing; updated 09/10/2026.
 4. [RDS MySQL – Usage notes for database proxies](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/usage-notes-for-database-proxies) – 1:N connections, routing, processlist, whitelist.
-5. [RDS MySQL – Configure connection pooling](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/set-the-connection-pool-type-of-an-apsaradb-rds-for-mysql-instance) – session-level/transaction-level, pinning, SQL limitations; cập nhật 27/10/2026.
+5. [RDS MySQL – Configure connection pooling](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/set-the-connection-pool-type-of-an-apsaradb-rds-for-mysql-instance) – session-level/transaction-level, pinning, SQL limitations; updated 27/10/2026.
 6. [RDS MySQL – Configure proxy endpoint policies](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-access-policies-for-a-database-proxy-endpoint) – read/write attributes, pool type, latency threshold.
-7. [RDS MySQL – Set read weights](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-read-write-attributes-and-read-weights) – read weight, primary and read replicas; cập nhật 16/09/2026.
+7. [RDS MySQL – Set read weights](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-read-write-attributes-and-read-weights) – read weights, primary and read replicas; updated 16/09/2026.
 8. [RDS MySQL – Configure consistency levels](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/configure-consistency-levels) – eventual/session/global, GTID catch-up, version prerequisites.
-9. [RDS MySQL – Connect through proxy endpoint](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-a-proxy-endpoint-to-connect-to-an-apsaradb-rds-for-mysql-instance) – tìm endpoint/port và chuyển client.
+9. [RDS MySQL – Connect through proxy endpoint](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-a-proxy-endpoint-to-connect-to-an-apsaradb-rds-for-mysql-instance) – finding endpoint/port and switching clients.
 10. [RDS MySQL – Transaction splitting](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-transaction-splitting-feature-on-an-apsaradb-rds-for-mysql-instance) – read-before-write routing.
 11. [RDS PostgreSQL – Enable PgBouncer](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/use-pgbouncer-to-enable-or-disable-connection-pooling) – port 6432, pool modes, metrics.
-12. [RDS PostgreSQL – Enable Database Proxy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/enable-and-configure-the-database-proxy-feature-for-an-apsaradb-rds-for-postgresql-instance) – read/write splitting, proxy editions, prerequisites; cập nhật 13/10/2026.
-13. [RDS PostgreSQL – Configure proxy transaction-level pool](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/configure-a-transaction-scoped-connection-pool) – pooling support, pinning, endpoint-level config; cập nhật 23/09/2026.
-14. [RDS PostgreSQL – Database proxy FAQ](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/faq-about-the-database-proxy-feature) – usage notes và các nội dung có thể cũ hơn guide transaction pool.
-15. [RDS PostgreSQL – Excessive connections troubleshooting](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/how-to-handle-excessive-connections-of-an-apsaradb-rds-for-postgresql-instance) – connection limit, diagnostics.
+12. [RDS PostgreSQL – Enable Database Proxy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/enable-and-configure-the-database-proxy-feature-for-an-apsaradb-rds-for-postgresql-instance) – read/write splitting, proxy editions, prerequisites; updated 13/10/2026.
+13. [RDS PostgreSQL – Configure proxy transaction-level pool](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/configure-a-transaction-scoped-connection-pool) – pooling support, pinning, endpoint-level config; updated 23/09/2026.
+14. [RDS PostgreSQL – Database proxy FAQ](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/faq-about-the-database-proxy-feature) – usage notes and items older than the transaction pool guide.
+15. [RDS PostgreSQL – Excessive connections troubleshooting](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/how-to-handle-excessive-connections-of-an-apsaradb-rds-for-postgresql-instance) – connection limits, diagnostics.
 16. [RDS PostgreSQL – Quotas and limits](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-postgresql/quotas-and-limits) – instance-dependent limits.
-17. [Kubernetes – Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/) – replica scale-out của workloads.
+17. [Kubernetes – Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/) – workload replica scale-out.
 18. [Spring Boot – Data access properties](https://docs.spring.io/spring-boot/reference/data/sql.html) – DataSource/JDBC/Hikari configuration.
 19. [HikariCP – Configuration reference](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby) – pool size, lifetime, keepalive, timeouts.
-20. [PostgreSQL – Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html) – `pg_stat_activity` và session states.
+20. [PostgreSQL – Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html) – `pg_stat_activity` and session states.
 
-**Tổng kết:** xử lý lỗi database connection đòi hỏi nhìn cả **số process/replicas, pool ứng dụng, proxy frontend/backend, DB max connections, SQL hold time và consistency semantics**. **HikariCP** bảo vệ mỗi JVM khỏi mở quá nhiều connections; **RDS MySQL/PostgreSQL database proxy và PgBouncer** có thể hỗ trợ tái sử dụng backend/read splitting trong điều kiện phù hợp. Chọn pool size, proxy mode, endpoint và read consistency từ **số liệu thực**, bảo mật private/TLS, kiểm thử failover, hạn chế retries và có rollback. Không biến việc tăng `max_connections` thành cách mặc định để chữa mọi sự cố.
+**Summary:** Solving database connection errors requires looking across **process/replica counts, app pools, proxy frontends/backends, DB `max_connections`, SQL hold times, and consistency semantics**. **HikariCP** shields each JVM from opening too many connections; **RDS MySQL/PostgreSQL database proxies and PgBouncer** help multiplex backends and split reads when properly matched. Size pools, proxy modes, endpoints, and read consistency from **live measurements**, secure private/TLS paths, test failovers, bound retries, and plan rollbacks—never treating `max_connections` increases as a default cure-all.

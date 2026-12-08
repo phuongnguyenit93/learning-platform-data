@@ -1,23 +1,23 @@
-# Viết task chứa các task con bằng TaskContainer
+# Writing Tasks That Contain Child Tasks with `TaskContainer`
 
-Apache Ant cho phép một task tự định nghĩa nhận những task Ant khác làm phần tử con. Cơ chế này hữu ích khi muốn tạo một task bao quanh nhiều thao tác, chẳng hạn chạy một chuỗi bước theo thứ tự, thêm log trước và sau từng bước, áp dụng một chính sách chung hoặc điều phối các task theo một quy tắc riêng.
+Apache Ant allows a custom-defined task to accept other Ant tasks as child elements. This mechanism is useful when you want to create a task that wraps multiple operations—such as running a sequence of steps in order, adding logs before and after each step, enforcing a shared policy, or orchestrating tasks according to custom rules.
 
-Để thực hiện điều đó, lớp task Java có thể triển khai interface **TaskContainer**. Ant sẽ gọi phương thức **addTask(Task task)** cho từng task con được khai báo trong XML. Task cha lưu các đối tượng này, sau đó quyết định cách thực thi chúng trong phương thức **execute()**.
+To accomplish this, the Java task class can implement the **TaskContainer** interface. Ant will invoke **addTask(Task task)** for each child task declared in XML. The parent task stores these objects and then decides how to execute them inside its **execute()** method.
 
-Điểm quan trọng là TaskContainer chỉ cung cấp cơ chế nhận task con. Chính task do bạn viết quyết định thứ tự chạy, cách xử lý lỗi và những hành vi điều phối khác.
+The key point is that `TaskContainer` only provides the mechanism to receive child tasks. Your task determines the execution order, error handling, and other orchestration behaviors.
 
-## 1. TaskContainer giải quyết vấn đề gì?
+## 1. What Problem Does `TaskContainer` Solve?
 
-Một task thông thường nhận dữ liệu qua attribute hoặc nested element có cấu trúc. Ví dụ task copy nhận file, todir và một FileSet:
+A standard task receives data through attributes or structured nested elements. For instance, the `copy` task accepts `file`, `todir`, and a `FileSet`:
 
 ~~~xml
 <copy file="config/default.properties"
       tofile="build/config/application.properties"/>
 ~~~
 
-Những phần tử FileSet hoặc Path trong task Ant thường là cấu trúc dữ liệu được cấu hình theo quy tắc riêng. Chúng không phải là những task độc lập cần được thực thi tuần tự.
+Elements like `FileSet` or `Path` in Ant tasks are data structures configured according to their own rules. They are not standalone tasks to be executed sequentially.
 
-Một task container có mục đích khác: nó nhận các task như echo, mkdir, copy hoặc javac làm con và tự điều khiển chúng:
+A task container serves a different purpose: it accepts tasks such as `echo`, `mkdir`, `copy`, or `javac` as children and controls them itself:
 
 ~~~xml
 <task-group label="prepare">
@@ -28,25 +28,25 @@ Một task container có mục đích khác: nó nhận các task như echo, mkd
 </task-group>
 ~~~
 
-Task **task-group** có thể:
+The **task-group** task can:
 
-- Ghi thông điệp trước khi bắt đầu.
-- Thực thi từng task con theo thứ tự XML.
-- Dừng khi một task con báo lỗi.
-- Ghi thông điệp kết thúc nếu tất cả task con hoàn tất.
-- Áp dụng chính sách chung như kiểm tra số lượng task hoặc ghi log thời gian.
+- Log a message before starting.
+- Execute each child task in XML order.
+- Stop if a child task reports an error.
+- Log a completion message if all child tasks finish.
+- Enforce shared policies such as checking task count or logging elapsed time.
 
-Không cần tạo một task Java riêng cho từng thao tác con. Các task con vẫn là task Ant tiêu chuẩn hoặc task tùy chỉnh đã được đăng ký.
+There is no need to create a separate Java task for each child operation. Child tasks remain standard Ant tasks or already-registered custom tasks.
 
-## 2. Interface TaskContainer
+## 2. The `TaskContainer` Interface
 
-Interface **org.apache.tools.ant.TaskContainer** định nghĩa hợp đồng nhận task con thông qua một phương thức:
+The **org.apache.tools.ant.TaskContainer** interface defines the contract for accepting child tasks through a single method:
 
 ~~~java
 void addTask(Task task);
 ~~~
 
-Một lớp task thường mở rộng **org.apache.tools.ant.Task** và triển khai **TaskContainer**:
+A task class typically extends **org.apache.tools.ant.Task** and implements **TaskContainer**:
 
 ~~~java
 package example;
@@ -74,21 +74,21 @@ public class TaskGroup extends Task implements TaskContainer {
 }
 ~~~
 
-Các thành phần chính:
+Key components:
 
-- **extends Task** giúp lớp trở thành một task Ant và cung cấp project context, logging, location cùng các tiện ích liên quan.
-- **implements TaskContainer** cho Ant biết lớp có thể nhận task con.
-- **addTask(Task task)** được Ant gọi khi cấu hình từng task con.
-- **nestedTasks** lưu các task theo thứ tự chúng được khai báo.
-- **execute()** điều khiển việc chạy các task đã nhận.
+- **extends Task** makes the class an Ant task and supplies project context, logging, location, and related utilities.
+- **implements TaskContainer** tells Ant that the class can receive child tasks.
+- **addTask(Task task)** is called by Ant when configuring each child task.
+- **nestedTasks** stores the tasks in the order they were declared.
+- **execute()** controls running the received tasks.
 
-Danh sách là một **ArrayList**, nên giữ thứ tự thêm vào. Trong ví dụ, task con đầu tiên trong XML được thực thi trước task con thứ hai.
+The list is an **ArrayList**, so it preserves insertion order. In this example, the first child task in XML executes before the second child task.
 
-## 3. Ant chuyển XML thành các task con như thế nào?
+## 3. How Does Ant Convert XML into Child Tasks?
 
-Khi Ant đọc một lời gọi task container, nó tạo và cấu hình task cha, sau đó xử lý những phần tử task được lồng bên trong.
+When Ant reads a task container invocation, it creates and configures the parent task, then processes the task elements nested inside it.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <task-group label="prepare">
@@ -97,18 +97,18 @@ Ví dụ:
 </task-group>
 ~~~
 
-Quá trình khái quát:
+General process:
 
-1. Ant nhận diện phần tử task-group thông qua tên task đã đăng ký.
-2. Ant tạo instance của lớp TaskGroup.
-3. Attribute label được ánh xạ tới setter tương ứng nếu lớp có khai báo setter.
-4. Ant tạo và cấu hình task echo.
-5. Ant gọi addTask() của TaskGroup để chuyển task echo vào container.
-6. Ant tạo và cấu hình task mkdir rồi gọi addTask() lần nữa.
-7. Khi đến lượt thực thi task-group, Ant gọi execute() của task cha.
-8. Task cha duyệt danh sách và thực thi từng task con.
+1. Ant recognizes the `task-group` element via the registered task name.
+2. Ant instantiates `TaskGroup`.
+3. The `label` attribute maps to the corresponding setter if declared on the class.
+4. Ant creates and configures the `echo` task.
+5. Ant calls `addTask()` on `TaskGroup` to pass the `echo` task into the container.
+6. Ant creates and configures the `mkdir` task and calls `addTask()` again.
+7. When it is time to run `task-group`, Ant calls `execute()` on the parent task.
+8. The parent task iterates through the list and executes each child task.
 
-Có thể hình dung:
+Visualized:
 
 ~~~text
 XML build file
@@ -120,7 +120,7 @@ XML build file
     |-- <copy/>
     |
     v
-Ant cấu hình các task con
+Ant configures child tasks
     |
     +---- addTask(echo)
     +---- addTask(mkdir)
@@ -134,13 +134,13 @@ TaskGroup.execute()
     +---- copy.perform()
 ~~~
 
-Ant đã tạo và cấu hình task con trước khi task container thực thi. Vì vậy, addTask() nên tập trung lưu task vào danh sách. Không nên thực thi task ngay trong addTask(), bởi khi đó container mất quyền điều khiển trình tự tổng thể và có thể chạy task trước khi toàn bộ cấu hình của cha được hoàn tất.
+Ant has already created and configured child tasks before the task container executes. Therefore, `addTask()` should focus on storing the task in the list. Do not execute tasks inside `addTask()`, because doing so causes the container to lose overall sequencing control and may execute tasks before the parent's full configuration is complete.
 
-## 4. Đăng ký custom task bằng taskdef
+## 4. Registering the Custom Task with `taskdef`
 
-Sau khi biên dịch lớp Java thành class file hoặc đóng gói thành JAR, cần đăng ký tên task để build file có thể sử dụng.
+After compiling the Java class into `.class` files or packaging it into a JAR, you must register the task name so the build file can use it.
 
-Ví dụ đăng ký một lớp nằm trong JAR:
+Example registering a class inside a JAR:
 
 ~~~xml
 <taskdef name="task-group"
@@ -148,7 +148,7 @@ Ví dụ đăng ký một lớp nằm trong JAR:
          classpath="lib/ant-custom-tasks.jar"/>
 ~~~
 
-Sau đó gọi task trong target:
+Then invoke the task inside a target:
 
 ~~~xml
 <target name="demo">
@@ -159,13 +159,13 @@ Sau đó gọi task trong target:
 </target>
 ~~~
 
-Trong đó:
+Here:
 
-- **name** là tên XML mà build file sử dụng.
-- **classname** là tên đầy đủ của lớp Java, gồm package.
-- **classpath** chỉ tới JAR hoặc thư mục chứa class của task tùy chỉnh.
+- **name** is the XML name used by the build file.
+- **classname** is the fully qualified Java class name, including package.
+- **classpath** points to the JAR or directory containing the custom task classes.
 
-Nếu task được đóng gói trong một thư mục class thay vì JAR, classpath có thể trỏ trực tiếp tới thư mục đó:
+If the task is packaged in a class directory rather than a JAR, `classpath` can point directly to that directory:
 
 ~~~xml
 <taskdef name="task-group"
@@ -173,11 +173,11 @@ Nếu task được đóng gói trong một thư mục class thay vì JAR, class
          classpath="build/ant-tasks"/>
 ~~~
 
-Task tùy chỉnh cần được biên dịch với Ant API trên classpath. Khi chạy, Ant phải có thể nạp lớp task và các dependency mà lớp đó cần.
+The custom task must be compiled with the Ant API on the classpath. At runtime, Ant must be able to load the task class and any dependencies that class requires.
 
-### Ví dụ biên dịch task tùy chỉnh
+### Example Compiling the Custom Task
 
-Giả sử mã nguồn nằm trong **src/ant-tasks**:
+Suppose the source code resides in **src/ant-tasks**:
 
 ~~~xml
 <property name="ant.lib" location="lib/ant"/>
@@ -196,15 +196,15 @@ Giả sử mã nguồn nằm trong **src/ant-tasks**:
 </target>
 ~~~
 
-Trong dự án thực tế, đường dẫn tới **ant.jar** phụ thuộc vào cách cài đặt Ant. Có thể lấy JAR từ thư mục lib của Ant hoặc cấu hình một thư mục thư viện riêng cho việc phát triển custom task.
+In real projects, the path to **ant.jar** depends on how Ant is installed. You can take the JAR from Ant's `lib` directory or configure a dedicated library directory for custom task development.
 
-Một cách triển khai đơn giản hơn là biên dịch và đóng gói custom task trước, sau đó đăng ký bằng taskdef ở cấp project. Khi taskdef được thực thi, classpath phải trỏ tới nơi chứa class đã biên dịch.
+A simpler workflow is to compile and package the custom task beforehand, then register it with `taskdef` at the project level. When `taskdef` runs, the classpath must point to where the compiled classes reside.
 
-## 5. Kết hợp attribute với TaskContainer
+## 5. Combining Attributes with `TaskContainer`
 
-Task container không chỉ nhận task con. Nó vẫn có thể nhận attribute thông thường thông qua các setter public.
+A task container does not only accept child tasks. It can still accept regular attributes via public setters.
 
-Ví dụ mở rộng TaskGroup với attribute label:
+Example extending `TaskGroup` with a `label` attribute:
 
 ~~~java
 package example;
@@ -241,7 +241,7 @@ public class TaskGroup extends Task implements TaskContainer {
 }
 ~~~
 
-Cách sử dụng:
+Usage:
 
 ~~~xml
 <taskdef name="task-group"
@@ -261,29 +261,29 @@ Cách sử dụng:
 </target>
 ~~~
 
-Ant ánh xạ attribute **label** tới phương thức **setLabel(String label)** theo quy tắc introspection của JavaBean. Tên attribute được chuyển thành tên setter tương ứng.
+Ant maps the **label** attribute to **setLabel(String label)** according to JavaBean introspection rules. The attribute name is converted into the corresponding setter name.
 
-Có thể bổ sung các attribute khác như failOnError, description hoặc mode. Tuy nhiên, nên giữ giao diện nhỏ và chỉ thêm những giá trị thực sự làm thay đổi hành vi của container.
+You can add other attributes such as `failOnError`, `description`, or `mode`. However, keep the interface small and only add values that genuinely change the container's behavior.
 
-## 6. Vì sao nên gọi perform() thay vì execute()?
+## 6. Why Call `perform()` Instead of `execute()`?
 
-Khi chạy một task con, nên gọi:
+When running a child task, call:
 
 ~~~java
 task.perform();
 ~~~
 
-thay vì gọi trực tiếp:
+instead of calling directly:
 
 ~~~java
 task.execute();
 ~~~
 
-Phương thức **perform()** là điểm thực thi task theo lifecycle của Ant. Nó xử lý ngữ cảnh thực thi và các cơ chế xung quanh task như logging, thông báo bắt đầu/kết thúc và xử lý lỗi theo cách Ant quản lý.
+The **perform()** method is the task execution entry point within Ant's lifecycle. It handles the execution context and surrounding mechanisms such as logging, start/finish notifications, and error handling as managed by Ant.
 
-Gọi trực tiếp execute() bỏ qua một phần lifecycle đó. Một số task có thể vẫn chạy, nhưng container không nên tự bỏ qua cơ chế thực thi chuẩn của Ant.
+Calling `execute()` directly bypasses part of that lifecycle. Some tasks may still run, yet a container should not bypass Ant's standard execution framework.
 
-Do đó, mẫu thông dụng là:
+Consequently, the common pattern is:
 
 ~~~java
 for (Task task : nestedTasks) {
@@ -291,13 +291,13 @@ for (Task task : nestedTasks) {
 }
 ~~~
 
-Không cần tự tạo instance task con bằng constructor, cũng không cần tự gán Project hoặc Location cho từng task. Ant đã tạo và cấu hình các task con trong quá trình xử lý XML trước khi chuyển chúng cho TaskContainer.
+You do not need to instantiate child tasks via constructors, nor assign `Project` or `Location` to each task manually. Ant already created and configured the child tasks while processing XML before passing them to the `TaskContainer`.
 
-## 7. Thứ tự thực thi và xử lý lỗi
+## 7. Execution Order and Error Handling
 
-TaskContainer không tự áp đặt chính sách tuần tự hay song song. Chính phần execute() của custom task quyết định điều đó.
+`TaskContainer` does not impose a sequential or parallel execution policy on its own. The custom task's `execute()` implementation decides that.
 
-Với một container tuần tự, nên duyệt danh sách theo thứ tự thêm vào:
+For a sequential container, iterate through the list in insertion order:
 
 ~~~java
 public void execute() throws BuildException {
@@ -307,9 +307,9 @@ public void execute() throws BuildException {
 }
 ~~~
 
-Nếu task con thứ hai thất bại và ném **BuildException**, ngoại lệ sẽ truyền ra khỏi execute(). Vòng lặp dừng tại đó, các task con phía sau không được chạy và Ant đánh dấu build thất bại.
+If the second child task fails and throws **BuildException**, the exception propagates out of `execute()`. The loop stops there, subsequent child tasks do not run, and Ant marks the build as failed.
 
-Ví dụ XML:
+XML example:
 
 ~~~xml
 <task-group>
@@ -319,15 +319,15 @@ Ví dụ XML:
 </task-group>
 ~~~
 
-Khi chạy container theo mẫu tuần tự mặc định, task fail làm dừng chuỗi. Thông điệp cuối không được in.
+When running the container using the default sequential pattern, the `fail` task halts the sequence. The final message is not printed.
 
-Đây thường là hành vi phù hợp cho các bước build phụ thuộc lẫn nhau: nếu tạo thư mục thất bại thì không nên tiếp tục copy; nếu biên dịch thất bại thì không nên đóng gói.
+This is usually the right behavior for interdependent build steps: if directory creation fails, copying should not proceed; if compilation fails, packaging should not proceed.
 
-### Có nên bắt BuildException không?
+### Should You Catch `BuildException`?
 
-Nếu muốn container tiếp tục chạy những task còn lại dù một task con thất bại, có thể bắt ngoại lệ và ghi nhận lỗi. Tuy nhiên, không nên nuốt lỗi rồi trả về thành công.
+If you want the container to continue running remaining tasks even if one child task fails, you can catch the exception and record the error. However, never swallow the error and return as if it succeeded.
 
-Ví dụ một chính sách thu thập lỗi:
+Example of an error-collecting policy:
 
 ~~~java
 public void execute() throws BuildException {
@@ -350,9 +350,9 @@ public void execute() throws BuildException {
 }
 ~~~
 
-Với cách này, các task sau vẫn được thử chạy, nhưng container cuối cùng vẫn báo lỗi cho Ant. Chính sách này chỉ phù hợp khi các task độc lập và việc tiếp tục có ý nghĩa, chẳng hạn thu thập nhiều kết quả kiểm tra. Không dùng cho chuỗi thao tác mà bước sau cần đầu ra hợp lệ của bước trước.
+With this approach, later tasks are still attempted, yet the container still reports failure to Ant at the end. This policy only makes sense when child tasks are independent and continuing is meaningful, such as collecting multiple check results. Do not use it for a pipeline where a later step relies on valid output from an earlier step.
 
-Nếu cần cleanup khi lỗi, có thể dùng try/finally:
+If cleanup is needed on failure, use `try`/`finally`:
 
 ~~~java
 public void execute() throws BuildException {
@@ -366,13 +366,13 @@ public void execute() throws BuildException {
 }
 ~~~
 
-Khối finally được thực hiện khi task con ném BuildException. Tuy nhiên, cleanup thực tế cần được thiết kế cẩn thận: nếu cleanup cũng ném lỗi, nó có thể che mất lỗi ban đầu. Với tác vụ có tài nguyên ngoài JVM như server hoặc container, nên cân nhắc task cleanup riêng hoặc cơ chế xử lý lỗi rõ ràng.
+The `finally` block runs when a child task throws `BuildException`. However, real cleanup must be designed carefully: if cleanup also throws an error, it can mask the original failure. For operations involving resources outside the JVM such as servers or containers, consider a dedicated cleanup task or explicit error handling.
 
-## 8. Kiểm tra đầu vào của container
+## 8. Validating Container Inputs
 
-Một custom task có thể xác thực số lượng task con hoặc attribute trước khi thực thi.
+A custom task can validate the number of child tasks or attributes before execution.
 
-Ví dụ bắt buộc có ít nhất một task con:
+Example requiring at least one child task:
 
 ~~~java
 public void execute() throws BuildException {
@@ -389,9 +389,9 @@ public void execute() throws BuildException {
 }
 ~~~
 
-Dùng **getLocation()** khi tạo BuildException giúp Ant gắn lỗi với vị trí task trong build file. Điều này hữu ích khi một project có nhiều lần gọi cùng một custom task.
+Using **getLocation()** when creating `BuildException` lets Ant tie the error to the task's location in the build file. This is helpful when a project has multiple invocations of the same custom task.
 
-Có thể kiểm tra attribute trước khi chạy:
+Attributes can also be validated before running:
 
 ~~~java
 public void execute() throws BuildException {
@@ -408,18 +408,18 @@ public void execute() throws BuildException {
 }
 ~~~
 
-Nếu một giá trị là bắt buộc, cũng có thể kiểm tra nó ngay trong setter hoặc trong execute(). Kiểm tra trong execute() thường giúp gom validation về một chỗ và bảo đảm thông báo lỗi nhất quán.
+If a value is required, you can validate it directly in the setter or in `execute()`. Validating in `execute()` keeps validation consolidated in one place and ensures consistent error messages.
 
-## 9. TaskContainer khác với nested element thông thường
+## 9. How `TaskContainer` Differs from Regular Nested Elements
 
-Không phải mọi phần tử con trong XML Ant đều là task. Có hai nhóm cần phân biệt:
+Not every child element in Ant XML is a task. Two groups must be distinguished:
 
-1. **Nested task** là một task có thể thực thi, ví dụ echo, mkdir, copy hoặc javac.
-2. **Nested data element** là cấu trúc dữ liệu được task cha cấu hình, ví dụ fileset, path hoặc mapper.
+1. **Nested tasks** are executable tasks, such as `echo`, `mkdir`, `copy`, or `javac`.
+2. **Nested data elements** are data structures configured by the parent task, such as `fileset`, `path`, or `mapper`.
 
-TaskContainer được thiết kế để nhận nhóm thứ nhất thông qua addTask(Task task). Nếu custom task cần nhận một data element có cấu trúc, nên dùng các quy tắc nested element của Ant như **createX()**, **addX()** hoặc **addConfiguredX()**.
+`TaskContainer` is designed to accept the first group via `addTask(Task task)`. If a custom task needs to accept a structured data element, use Ant's nested element conventions such as **createX()**, **addX()**, or **addConfiguredX()**.
 
-Ví dụ một task nhận FileSet có thể khai báo:
+For example, a task accepting a `FileSet` can declare:
 
 ~~~java
 private FileSet sourceSet;
@@ -429,7 +429,7 @@ public void addFileset(FileSet fileset) {
 }
 ~~~
 
-XML tương ứng:
+Corresponding XML:
 
 ~~~xml
 <my-copy-task>
@@ -439,9 +439,9 @@ XML tương ứng:
 </my-copy-task>
 ~~~
 
-FileSet không phải task được thực thi độc lập bằng perform(). Nó là cấu hình mô tả tập resource cho task cha.
+`FileSet` is not an independent task executed with `perform()`. It is configuration describing a resource set for the parent task.
 
-Ngược lại:
+Conversely:
 
 ~~~xml
 <task-group>
@@ -450,22 +450,22 @@ Ngược lại:
 </task-group>
 ~~~
 
-Copy và echo là task con, vì vậy phù hợp với TaskContainer.
+`copy` and `echo` are child tasks, so they fit `TaskContainer`.
 
-Không nên triển khai TaskContainer chỉ để nhận FileSet, Path hoặc một cấu trúc dữ liệu khác. Hãy chọn cơ chế nested element phù hợp với loại nội dung XML mà task cần nhận.
+Do not implement `TaskContainer` just to accept a `FileSet`, `Path`, or other data structure. Choose the nested element mechanism that matches the type of XML content the task needs to receive.
 
-## 10. Khi nào dùng TaskContainer, khi nào dùng macro hoặc sequential?
+## 10. When to Use `TaskContainer`, `macrodef`, or `sequential`?
 
-Ant đã có task **sequential** để chạy một chuỗi task theo thứ tự. Trước khi viết custom TaskContainer, cần xác định có thực sự cần logic Java riêng hay không.
+Ant already has the **sequential** task to run a sequence of tasks in order. Before writing a custom `TaskContainer`, determine whether custom Java logic is truly needed.
 
-| Cơ chế | Mục đích | Khi nên dùng |
+| Mechanism | Purpose | When to Use |
 |---|---|---|
-| **sequential** | Chạy một nhóm task lần lượt | Chỉ cần nhóm task theo thứ tự |
-| **macrodef** | Tái sử dụng một mẫu task với attribute/element đầu vào | Cần cùng một chuỗi task ở nhiều nơi |
-| **TaskContainer** | Viết task Java nhận và điều phối các task con | Cần logic điều phối riêng, validation hoặc tích hợp Java |
-| **target** | Tổ chức các bước build theo dependency graph | Cần gọi theo tên target, phụ thuộc target hoặc điều khiển luồng build |
+| **sequential** | Run a group of tasks sequentially | Only need to group tasks in order |
+| **macrodef** | Reuse a task template with input attributes/elements | Need the same task sequence in multiple places |
+| **TaskContainer** | Write a Java task that receives and orchestrates child tasks | Need custom orchestration logic, validation, or Java integration |
+| **target** | Organize build steps as a dependency graph | Need to invoke by target name, declare target dependencies, or control build flow |
 
-Ví dụ dùng sequential nếu chỉ cần chạy tuần tự:
+Example using `sequential` if only sequential execution is needed:
 
 ~~~xml
 <sequential>
@@ -476,7 +476,7 @@ Ví dụ dùng sequential nếu chỉ cần chạy tuần tự:
 </sequential>
 ~~~
 
-Dùng macrodef nếu cùng chuỗi đó cần chạy cho nhiều module với đầu vào khác nhau:
+Use `macrodef` if the same sequence needs to run for multiple modules with different inputs:
 
 ~~~xml
 <macrodef name="prepare-module">
@@ -488,19 +488,19 @@ Dùng macrodef nếu cùng chuỗi đó cần chạy cho nhiều module với đ
 </macrodef>
 ~~~
 
-Dùng TaskContainer khi cần viết Java để điều phối task con theo một chính sách mà các cơ chế khai báo sẵn không thể thể hiện rõ, chẳng hạn xác thực số task, ghi log theo ngữ cảnh Java hoặc thu thập lỗi theo quy tắc riêng.
+Use `TaskContainer` when you need Java code to orchestrate child tasks under a policy that built-in declarative mechanisms cannot express clearly, such as validating task counts, logging with Java context, or collecting errors under custom rules.
 
-## 11. Ví dụ hoàn chỉnh: custom task bao quanh các bước chuẩn bị
+## 11. Complete Example: Custom Task Wrapping Preparation Steps
 
-Giả sử cần một task **task-group** để:
+Suppose you need a **task-group** task to:
 
-- Nhận attribute label.
-- Nhận nhiều task con.
-- Ghi log bắt đầu và kết thúc.
-- Yêu cầu có ít nhất một task con.
-- Dừng ngay khi một task con thất bại.
+- Accept a `label` attribute.
+- Accept multiple child tasks.
+- Log start and completion messages.
+- Require at least one child task.
+- Stop immediately if any child task fails.
 
-Lớp Java:
+Java class:
 
 ~~~java
 package example;
@@ -558,7 +558,7 @@ public class TaskGroup extends Task implements TaskContainer {
 }
 ~~~
 
-Đăng ký task:
+Register the task:
 
 ~~~xml
 <taskdef name="task-group"
@@ -566,7 +566,7 @@ public class TaskGroup extends Task implements TaskContainer {
          classpath="lib/ant-custom-tasks.jar"/>
 ~~~
 
-Sử dụng trong build file:
+Use in a build file:
 
 ~~~xml
 <target name="prepare-catalog">
@@ -590,74 +590,73 @@ Sử dụng trong build file:
 </target>
 ~~~
 
-Mỗi lần gọi task-group có một instance riêng và một danh sách task con riêng. Container thực thi các task theo thứ tự XML. Nếu copy thất bại, BuildException truyền ra ngoài và các bước phía sau trong cùng nhóm không được chạy.
+Each `task-group` invocation gets its own instance and its own list of child tasks. The container executes the tasks in XML order. If `copy` fails, `BuildException` propagates outward and subsequent steps in the same group do not run.
 
-## 12. Lưu ý về trạng thái và khả năng tái sử dụng
+## 12. Notes on State and Reusability
 
-Task container nên giữ trạng thái ở mức tối thiểu. Danh sách task con là dữ liệu của một instance task, vì vậy không nên dùng biến static để lưu danh sách.
+A task container should keep state to a minimum. The child task list is data belonging to a single task instance, so never store the list in a `static` field.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~java
 private static final List<Task> nestedTasks =
     new ArrayList<Task>();
 ~~~
 
-Một danh sách static có thể làm task con từ các lần gọi khác nhau bị trộn lẫn hoặc tạo ra trạng thái dùng chung ngoài ý muốn.
+A `static` list can mix child tasks from different invocations or create unintended shared state.
 
-Nên dùng trường instance:
+Use an instance field:
 
 ~~~java
 private final List<Task> nestedTasks =
     new ArrayList<Task>();
 ~~~
 
-Ngoài ra:
+In addition:
 
-- Không lưu task con vào property toàn project.
-- Không thực thi task trong addTask().
-- Không gọi execute() trực tiếp trên task con.
-- Không chạy cùng một task con nhiều lần trừ khi đó là hành vi được thiết kế rõ ràng.
-- Không giữ tham chiếu task sau khi container hoàn thành nếu không có nhu cầu cụ thể.
-- Không bắt và bỏ qua BuildException nếu kết quả thất bại phải được phản ánh về Ant.
+- Do not store child tasks in project-wide properties.
+- Do not execute tasks inside `addTask()`.
+- Do not call `execute()` directly on child tasks.
+- Do not run the same child task multiple times unless that is explicitly designed behavior.
+- Do not retain task references after the container completes without a specific reason.
+- Do not catch and ignore `BuildException` if the failure must be reported back to Ant.
 
-TaskContainer nên có một trách nhiệm rõ ràng: nhận task con và áp dụng một chính sách thực thi nhất quán.
+`TaskContainer` should have a clear single responsibility: accepting child tasks and applying a consistent execution policy.
 
-## 13. Các lỗi thường gặp
+## 13. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Ant báo task tùy chỉnh không tồn tại | Chưa đăng ký taskdef hoặc classpath sai | Kiểm tra name, classname và classpath |
-| Ant báo task con không hợp lệ | Phần tử con không phải task đã đăng ký hoặc không được hỗ trợ | Dùng task Ant hợp lệ hoặc đăng ký custom task trước |
-| Không có task con nào chạy | addTask() không lưu task hoặc execute() không duyệt danh sách | Lưu trong addTask và thực thi trong execute |
-| Task con chạy ngay khi đọc XML | addTask() gọi perform() quá sớm | Chỉ lưu task trong addTask; thực thi trong execute |
-| Task con không có log/lifecycle như mong đợi | Gọi execute() trực tiếp | Gọi perform() |
-| Task con chạy sai thứ tự | Dùng collection không giữ thứ tự hoặc sắp xếp lại danh sách | Dùng List có thứ tự thêm và duyệt tuần tự |
-| Build vẫn thành công sau task con thất bại | Bắt BuildException nhưng không ném lại | Truyền lỗi ra ngoài hoặc tổng hợp rồi ném BuildException |
-| FileSet không được nhận như task con | FileSet là nested data element, không phải task | Dùng addFileset/createFileset hoặc cơ chế nested element |
-| Nhiều lần gọi bị trộn task | Dùng static collection hoặc trạng thái dùng chung | Dùng collection instance riêng cho mỗi task |
-| Thông báo lỗi thiếu vị trí XML | Tạo BuildException không gắn location | Dùng constructor nhận getLocation() |
+| Ant reports custom task does not exist | `taskdef` not registered or wrong classpath | Check `name`, `classname`, and `classpath` |
+| Ant reports child task is invalid | Child element is not a registered or supported task | Use a valid Ant task or register the custom task first |
+| No child tasks run | `addTask()` does not store the task or `execute()` does not iterate the list | Store in `addTask` and execute in `execute` |
+| Child task runs immediately when reading XML | `addTask()` calls `perform()` too early | Only store the task in `addTask`; execute in `execute` |
+| Child task lacks expected logging/lifecycle behavior | Called `execute()` directly | Call `perform()` |
+| Child tasks run in the wrong order | Used an unordered collection or reordered the list | Use an ordered `List` preserving insertion order and iterate sequentially |
+| Build still succeeds after a child task fails | Caught `BuildException` without rethrowing | Let the error propagate or aggregate and throw `BuildException` |
+| `FileSet` is not accepted as a child task | `FileSet` is a nested data element, not a task | Use `addFileset`/`createFileset` or standard nested element mechanisms |
+| Multiple invocations mix tasks | Used a static collection or shared state | Use a separate instance collection per task |
+| Error message lacks XML location | Created `BuildException` without location | Use a constructor accepting `getLocation()` |
 
-## 14. Nguyên tắc triển khai
+## 14. Implementation Principles
 
-- Triển khai **TaskContainer** khi task Java cần nhận các task Ant khác làm con.
-- Dùng **addTask(Task task)** để lưu từng task được Ant cấu hình.
-- Dùng List giữ thứ tự khai báo nếu container chạy tuần tự.
-- Đợi đến **execute()** mới điều phối task con.
-- Gọi **perform()** để thực thi task con theo lifecycle của Ant.
-- Để BuildException truyền ra ngoài nếu task con thất bại và build cần dừng.
-- Chỉ tiếp tục sau lỗi khi các task con độc lập và chính sách lỗi được xác định rõ.
-- Dùng setter public cho attribute và taskdef để đăng ký lớp custom task.
-- Dùng create/add/addConfigured cho nested data element; TaskContainer dành cho nested task.
-- Tránh static state và giữ danh sách task riêng cho từng instance.
-- Chọn sequential hoặc macrodef nếu chỉ cần gom nhóm hay tái sử dụng task mà không cần logic Java riêng.
+- Implement **TaskContainer** when a Java task needs to accept other Ant tasks as children.
+- Use **addTask(Task task)** to store each task configured by Ant.
+- Use an insertion-ordered `List` if the container runs sequentially.
+- Wait until **execute()** to orchestrate child tasks.
+- Call **perform()** to execute child tasks through Ant's lifecycle.
+- Let `BuildException` propagate if a child task fails and the build should stop.
+- Only continue after an error when child tasks are independent and the error policy is clearly defined.
+- Use public setters for attributes and `taskdef` to register the custom task class.
+- Use `create`/`add`/`addConfigured` for nested data elements; `TaskContainer` is for nested tasks.
+- Avoid static state and keep task lists per-instance.
+- Choose `sequential` or `macrodef` if you only need to group or reuse tasks without custom Java logic.
 
-TaskContainer biến một task Ant tùy chỉnh thành nơi tiếp nhận và điều phối các task con. Ant lo việc tạo và cấu hình từng task; custom task lưu chúng qua addTask() rồi quyết định cách thực thi trong execute(). Khi giữ đúng ranh giới này, task container có thể bổ sung validation, logging, thứ tự và chính sách xử lý lỗi mà vẫn tận dụng được các task Ant sẵn có.
+`TaskContainer` turns a custom Ant task into a receiver and coordinator of child tasks. Ant handles creating and configuring each task; the custom task stores them via `addTask()` and decides how to execute them in `execute()`. Maintaining this boundary allows a task container to add validation, logging, ordering, and error-handling policies while leveraging Ant's built-in tasks.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — Writing Tasks](https://ant.apache.org/manual/develop.html)
 - [Apache Ant API — TaskContainer](https://ant.apache.org/manual/api/org/apache/tools/ant/TaskContainer.html)
 - [Apache Ant API — Task](https://ant.apache.org/manual/api/org/apache/tools/ant/Task.html)
 - [Apache Ant — TaskDef Task](https://ant.apache.org/manual/Tasks/taskdef.html)
-

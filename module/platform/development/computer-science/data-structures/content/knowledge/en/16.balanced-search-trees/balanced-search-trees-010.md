@@ -1,25 +1,25 @@
-# So sánh AVL với đỏ–đen theo tra cứu, cập nhật và thông tin phụ
+# Comparing AVL vs. Red–Black on Lookup, Update, and Augmented Metadata
 
-AVL và red-black tree (cây đỏ–đen) đều là **cây tìm kiếm nhị phân tự cân bằng**. Cả hai duy trì thứ tự BST và bảo đảm chiều cao O(log n), nên tìm kiếm, chèn và xóa đều có độ phức tạp O(log n) trong trường hợp xấu nhất. Khác biệt nằm ở **mức độ cân bằng, loại metadata phải duy trì và cách khôi phục bất biến sau cập nhật**.
+AVL and red–black trees are both **self-balancing binary search trees**. Both maintain BST ordering and guarantee O(log n) height, so search, insertion, and deletion all have O(log n) worst-case complexity. The differences lie in **how tightly balance is enforced, what metadata must be maintained, and how invariants are restored after updates**.
 
-AVL giữ cây chặt hơn: tại mỗi nút, chiều cao hai cây con chênh không quá 1. Red-black tree dùng màu đỏ/đen và bất biến black-height để cho phép hình dạng linh hoạt hơn. Vì vậy AVL thường có chiều cao nhỏ hơn và phù hợp khi tra cứu chiếm ưu thế; red-black tree thường được chọn khi cần cân bằng tốt giữa tra cứu và cập nhật. Đây là xu hướng thiết kế, không phải lời hứa rằng một loại luôn nhanh hơn trong mọi workload.
+AVL keeps the tree tighter: at every node, the heights of the two subtrees differ by at most 1. A red–black tree uses red/black colors and the black-height invariant to allow a more flexible shape. Consequently, AVL typically has smaller height and suits lookup-dominated workloads; a red–black tree is often chosen when a good balance between lookups and updates is needed. These are design tendencies, not a promise that one is always faster across every workload.
 
-Bài thuộc chương **Cây tìm kiếm cân bằng** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, tập trung vào **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Bài này so sánh AVL và cây đỏ–đen theo tra cứu, cập nhật, metadata, phép quay và khả năng bổ sung thông tin phụ như kích thước cây con để hỗ trợ rank/select.
+This lesson belongs to the **Balanced Search Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, focusing on **invariants, operations, and time/space complexity**. This lesson compares AVL and red–black trees across lookup, update, metadata, rotations, and the ability to support augmented metadata such as subtree size for rank/select.
 
-## 1. Điểm chung: cả hai đều là BST có bảo đảm chiều cao
+## 1. Common Ground: Both Are BSTs with Height Guarantees
 
-Trước hết, AVL và red-black tree đều phải thỏa **bất biến thứ tự BST**:
+First, both AVL and red–black trees must satisfy the **BST ordering invariant**:
 
-- Mọi khóa trong toàn bộ cây con trái của nút k nhỏ hơn k.
-- Mọi khóa trong toàn bộ cây con phải của nút k lớn hơn k.
-- Mỗi cây con cũng phải là BST theo cùng comparator và chính sách khóa trùng.
+- Every key in the entire left subtree of node k is less than k.
+- Every key in the entire right subtree of node k is greater than k.
+- Each subtree must also be a BST under the same comparator and duplicate-key policy.
 
-Nhờ đó, duyệt inorder cho ra khóa theo thứ tự tăng dần. Tìm một khóa có thể loại bỏ một cây con sau mỗi phép so sánh.
+As a result, inorder traversal outputs keys in ascending order. Searching for a key eliminates one subtree after each comparison.
 
-Khác với BST thường, hai cấu trúc này bổ sung bất biến cân bằng để ngăn cây biến thành một đường dài.
+Unlike a plain BST, these two structures add a balance invariant to prevent the tree from degenerating into a long chain.
 
 ~~~text
-BST thường có thể lệch:          Cây cân bằng có chiều cao thấp:
+Plain BST can skew:              Balanced tree has low height:
 
 10                                  20
   \                                /  \
@@ -30,38 +30,38 @@ BST thường có thể lệch:          Cây cân bằng có chiều cao thấp
          40
 ~~~
 
-Hình bên phải chỉ minh họa chiều cao thấp hơn; một cây cân bằng cụ thể còn phải thỏa chính xác bất biến AVL hoặc red-black.
+The diagram on the right only illustrates lower height; a concrete balanced tree must also satisfy the exact AVL or red–black invariant.
 
-Với n nút:
+With n nodes:
 
-- BST thường có thể cao n-1, nên thao tác tìm kiếm/chèn/xóa có thể O(n).
-- AVL và red-black tree bảo đảm chiều cao O(log n), nên các thao tác theo một đường từ gốc xuống có O(log n).
+- A plain BST can reach height n-1, so search/insert/delete can take O(n).
+- AVL and red–black trees guarantee O(log n) height, so operations along a root-to-node path take O(log n).
 
-## 2. AVL: cân bằng chiều cao tại từng nút
+## 2. AVL: Height Balance at Every Node
 
-AVL là BST có điều kiện cân bằng cục bộ rất chặt. Đặt:
+AVL is a BST with a very tight local balance condition. Let:
 
 \[
 height(v)=1+\max(height(v.left),height(v.right)),
 \]
 
-với quy ước cây rỗng có height = -1 và lá có height = 0.
+under the convention that an empty tree has height = -1 and a leaf has height = 0.
 
-Balance factor của nút v:
+The balance factor of node v is:
 
 \[
 BF(v)=height(v.left)-height(v.right).
 \]
 
-Bất biến AVL yêu cầu:
+The AVL invariant requires:
 
 \[
 |BF(v)|\le 1
 \]
 
-tại **mọi nút**.
+at **every node**.
 
-Ví dụ cân bằng:
+Balanced example:
 
 ~~~text
               40
@@ -71,9 +71,9 @@ Ví dụ cân bằng:
         10  30  50  70
 ~~~
 
-Mỗi nút đều có chênh lệch chiều cao hai cây con không quá 1.
+At every node, the height difference between its two subtrees is at most 1.
 
-Ví dụ vi phạm:
+Violation example:
 
 ~~~text
         40
@@ -85,31 +85,31 @@ Ví dụ vi phạm:
   5
 ~~~
 
-Tại 40, cây con trái cao hơn cây con phải quá 1; bất biến AVL bị phá vỡ. Thuật toán sẽ thực hiện một hoặc nhiều phép quay để khôi phục.
+At 40, the left subtree is taller than the right subtree by more than 1; the AVL invariant is broken. The algorithm performs one or more rotations to restore it.
 
-### 2.1. Metadata AVL cần lưu
+### 2.1. AVL Metadata to Store
 
-Mỗi nút AVL thường lưu:
+Each AVL node typically stores:
 
-- key và value.
-- left, right; có thể thêm parent.
-- **height** hoặc **balance factor**.
+- key and value.
+- left, right; optionally parent.
+- **height** or **balance factor**.
 
-Có thể lưu height rồi tính BF khi cần, hoặc lưu BF trực tiếp và cập nhật theo quy tắc của thuật toán. Lưu cả height lẫn BF có thể dư thừa nếu không có lý do rõ ràng; mỗi trường thêm vào đều phải được duy trì chính xác.
+You can store height and compute BF when needed, or store BF directly and update it per the algorithm's rules. Storing both height and BF may be redundant without a clear reason; every added field must be kept accurate.
 
-Sau khi thay đổi một cây con, chiều cao nút cha có thể thay đổi. Vì vậy AVL thường cập nhật metadata khi đi ngược từ vị trí chèn/xóa lên gốc.
+After modifying a subtree, the parent's height can change. Hence AVL normally updates metadata while walking back up from the insert/delete site to the root.
 
-## 3. Red-black tree: cân bằng bằng màu và black-height
+## 3. Red–Black Tree: Balance via Colors and Black-Height
 
-Red-black tree cũng là BST, nhưng thay điều kiện chênh lệch chiều cao tại từng nút bằng các quy tắc màu.
+A red–black tree is also a BST, but replaces the per-node height-difference condition with color rules.
 
-Một định nghĩa phổ biến gồm:
+One common definition comprises:
 
-1. Mỗi nút là **đỏ** hoặc **đen**.
-2. Gốc là đen.
-3. Các lá NIL/null sentinel được xem là đen.
-4. Nút đỏ không có con đỏ (không có hai nút đỏ liên tiếp trên một đường).
-5. Với mỗi nút, mọi đường từ nút đó tới các lá NIL hậu duệ có **cùng số nút đen** (*black-height*).
+1. Every node is **red** or **black**.
+2. The root is black.
+3. NIL/null sentinel leaves are treated as black.
+4. A red node has no red children (no two consecutive red nodes on a path).
+5. For every node, all paths from that node to descendant NIL leaves contain the **same number of black nodes** (*black-height*).
 
 ~~~text
                  40(B)
@@ -119,161 +119,161 @@ Một định nghĩa phổ biến gồm:
           10(B) 30(B) 50(B) 70(B)
 ~~~
 
-(B) là đen, (R) là đỏ. Hình minh họa một red-black tree hợp lệ theo các quy tắc trên nếu các con null ở dưới các nút lá đều được tính là NIL đen.
+(B) is black, (R) is red. The diagram illustrates a valid red–black tree under these rules if null children below the leaves are counted as black NILs.
 
-**Black-height** là số nút đen trên đường từ một nút tới một lá NIL, theo một quy ước đếm nhất quán. Nhiều cách cài đặt không lưu trực tiếp black-height; nó được suy ra từ màu và cấu trúc.
+**Black-height** is the number of black nodes on a path from a node to a NIL leaf, under a consistent counting convention. Many implementations do not store black-height directly; it is implied by colors and structure.
 
-### 3.1. Vì sao quy tắc màu giới hạn chiều cao?
+### 3.1. Why Do Color Rules Bound Height?
 
-Trên một đường từ gốc tới NIL:
+On a path from the root to a NIL:
 
-- Không có hai nút đỏ liên tiếp, nên số nút đỏ không thể vượt số nút đen.
-- Mọi đường từ gốc tới NIL có cùng black-height.
-- Do đó đường dài nhất không thể dài hơn gấp đôi đường ngắn nhất theo số nút đen.
+- There are no two consecutive red nodes, so red nodes cannot outnumber black nodes.
+- Every path from the root to NIL has the same black-height.
+- Therefore, the longest path cannot be more than twice as long as the shortest path in black-node count.
 
-Từ lập luận kết hợp với số nút trong cây, chiều cao red-black bị chặn bởi:
+Combining this argument with node counts in the tree bounds red–black height by:
 
 \[
 h\le 2\log_2(n+1).
 \]
 
-Red-black tree vì thế không cần cân bằng chặt tại từng nút như AVL nhưng vẫn giữ chiều cao logarit.
+Thus a red–black tree does not need strict per-node height balance like AVL yet keeps logarithmic height.
 
-### 3.2. Metadata red-black cần lưu
+### 3.2. Red–Black Metadata to Store
 
-Mỗi nút thường lưu:
+Each node typically stores:
 
-- key và value.
-- left, right và thường có parent.
-- **màu** đỏ/đen, thường có thể biểu diễn bằng một bit về mặt logic.
-- Có thể thêm subtree_size, tổng, min/max hoặc metadata nghiệp vụ khác.
+- key and value.
+- left, right, and usually parent.
+- red/black **color**, which can logically be represented in one bit.
+- Optionally `subtree_size`, sum, min/max, or other domain metadata.
 
-Một số implementation dùng sentinel NIL chung thay cho con trỏ null; một số dùng null và xem null là đen. Cách biểu diễn khác nhau nhưng phải giữ cùng ngữ nghĩa bất biến.
+Some implementations use a shared NIL sentinel instead of null pointers; others use null and treat null as black. Representations differ, yet must uphold the same invariant semantics.
 
-## 4. So sánh chiều cao và số phép so sánh khi tra cứu
+## 4. Comparing Height and Comparisons on Lookup
 
-AVL cân bằng chặt hơn red-black tree. Với n nút và height tính theo số cạnh, giới hạn chiều cao thường được nêu:
+AVL balances more tightly than a red–black tree. With n nodes and height measured in edges, the commonly cited height bounds are:
 
-- AVL: xấp xỉ \(h\le 1.4405\log_2(n+2)-0.3277\).
-- Red-black: cận \(h\le 2\log_2(n+1)\).
+- AVL: approximately \(h\le 1.4405\log_2(n+2)-0.3277\).
+- Red–black: bound \(h\le 2\log_2(n+1)\).
 
-Các hằng số là cận lý thuyết, không phải số phép so sánh chính xác cho mọi lần tìm. Chúng cho thấy AVL có thể thấp hơn trong trường hợp xấu nhất.
+These constants are theoretical bounds, not exact comparison counts for every lookup. They show that AVL can be shorter in the worst case.
 
-| Tiêu chí | AVL | Red-black tree |
+| Criterion | AVL | Red–black tree |
 | --- | --- | --- |
-| Quy tắc cân bằng | \(|BF(v)|\le 1\) tại mọi nút | Màu và black-height |
-| Chiều cao worst-case | Cận chặt hơn, khoảng 1.44 log₂ n | Cận khoảng 2 log₂ n |
-| Số phép so sánh khi tìm | O(log n), thường ít hơn khi cây gần cận | O(log n), có thể đi sâu hơn |
-| Inorder | Khóa tăng dần | Khóa tăng dần |
-| Bảo đảm cân bằng | Chặt ở từng nút | Linh hoạt hơn, không yêu cầu chênh chiều cao ≤ 1 |
+| Balance rule | \(|BF(v)|\le 1\) at every node | Colors and black-height |
+| Worst-case height | Tighter bound, roughly 1.44 log₂ n | Bound roughly 2 log₂ n |
+| Comparisons on search | O(log n), often fewer near the bound | O(log n), may traverse deeper |
+| Inorder | Ascending keys | Ascending keys |
+| Balance guarantee | Tight at every node | More flexible, does not require height diff ≤ 1 |
 
-### 4.1. Khi workload chủ yếu là tra cứu
+### 4.1. When the Workload Is Lookup-Dominated
 
-Nếu hệ thống:
+If a system:
 
-- Có rất nhiều find/get.
-- Ít insert/delete.
-- Cần số bước tìm kiếm worst-case nhỏ.
-- Chấp nhận chi phí cập nhật và metadata AVL.
+- Executes very frequent find/get calls.
+- Performs rare insert/delete calls.
+- Needs small worst-case lookup steps.
+- Accepts AVL update costs and metadata.
 
-thì AVL là lựa chọn đáng cân nhắc. Chiều cao thấp hơn thường giảm số nút phải đi qua khi tìm.
+then AVL is worth considering. Lower height generally reduces the number of nodes visited during search.
 
-Tuy vậy, tốc độ thực tế còn phụ thuộc cache locality, bố trí node, comparator, cấp phát bộ nhớ và implementation. Cận chiều cao không đủ để kết luận AVL luôn nhanh hơn red-black trong benchmark.
+Even so, actual speed also depends on cache locality, node layout, comparators, memory allocation, and implementation details. Height bounds alone are not enough to declare AVL always faster than red–black in benchmarks.
 
-### 4.2. Khi workload có nhiều cập nhật
+### 4.2. When the Workload Has Frequent Updates
 
-Nếu insert/delete diễn ra thường xuyên, red-black tree thường là lựa chọn cân bằng tốt vì quy tắc ít chặt hơn và thuật toán cập nhật có thể dùng đổi màu cùng một số lượng phép quay nhỏ. Nhưng AVL cũng vẫn có O(log n) cập nhật; không nên gọi red-black là O(1) hay kết luận nó luôn nhanh hơn.
+If inserts/deletes happen frequently, a red–black tree is often a well-balanced choice because its rule is less strict and update algorithms can rely on recoloring plus a small number of rotations. Yet AVL also has O(log n) updates; do not call red–black O(1) or assume it is universally faster.
 
-## 5. So sánh chèn: AVL quay và red-black đổi màu
+## 5. Comparing Insertion: AVL Rotates and Red–Black Recolors
 
-Cả hai bắt đầu bằng cách chèn nút mới như BST thông thường: đi theo comparator tới vị trí rỗng. Sau đó chúng sửa bất biến cân bằng.
+Both begin by inserting the new node like a plain BST: follow the comparator to an empty slot. Then they repair the balance invariant.
 
-### 5.1. AVL insertion
+### 5.1. AVL Insertion
 
-Sau khi chèn, chiều cao các nút trên đường từ vị trí mới lên gốc có thể thay đổi. Khi gặp nút đầu tiên có |BF| = 2, thuật toán xác định một trong bốn trường hợp:
+After insertion, node heights along the path from the new slot to the root may change. Upon hitting the first node with |BF| = 2, the algorithm identifies one of four cases:
 
-| Trường hợp | Dạng lệch | Sửa |
+| Case | Skew shape | Fix |
 | --- | --- | --- |
-| LL | Trái rồi trái | Quay phải |
-| RR | Phải rồi phải | Quay trái |
-| LR | Trái rồi phải | Quay trái tại con trái, rồi quay phải |
-| RL | Phải rồi trái | Quay phải tại con phải, rồi quay trái |
+| LL | Left then left | Right rotation |
+| RR | Right then right | Left rotation |
+| LR | Left then right | Left rotation at left child, then right rotation |
+| RL | Right then left | Right rotation at right child, then left rotation |
 
-Với **chèn AVL**, một lần tái cân bằng tại nút mất cân bằng đầu tiên là đủ để chiều cao vùng cây được khôi phục về mức trước khi chèn. Vì vậy thuật toán chèn AVL chuẩn cần tối đa **hai phép quay đơn** (một quay đơn hoặc một quay kép), ngoài chi phí đi và cập nhật đường tổ tiên.
+For **AVL insertion**, one rebalancing at the first unbalanced node suffices to restore the region's height back to its pre-insertion level. Hence standard AVL insertion needs at most **two single rotations** (one single rotation or one double rotation), aside from walking and updating the ancestor path.
 
-### 5.2. Red-black insertion
+### 5.2. Red–Black Insertion
 
-Sau khi chèn nút đỏ ở vị trí lá, thuật toán có thể gặp:
+After inserting a red node at a leaf slot, the algorithm may encounter:
 
-- Cha đen: không có vi phạm đỏ-đỏ, kết thúc.
-- Cha đỏ, chú đỏ: đổi màu cha/chú thành đen, ông thành đỏ rồi tiếp tục xét ông.
-- Cha đỏ, chú đen hoặc NIL: dùng quay trái/phải và đổi màu theo hình dạng tam giác/đường thẳng.
+- Black parent: no red–red violation, done.
+- Red parent, red uncle: color parent/uncle black, grandparent red, and continue checking the grandparent.
+- Red parent, black or NIL uncle: use left/right rotations and recolor according to triangle/straight-line shape.
 
-Trong thuật toán red-black chuẩn thường dùng, insert cần **tối đa hai phép quay**, nhưng có thể cần đổi màu qua nhiều mức, tối đa O(log n) bước sửa.
+In commonly used standard red–black insertion, insert requires **at most two rotations**, though recoloring may climb multiple levels—up to O(log n) fixup steps.
 
-### 5.3. Bảng so sánh chèn
+### 5.3. Insertion Comparison Table
 
-| Nội dung | AVL | Red-black |
+| Aspect | AVL | Red–black |
 | --- | --- | --- |
-| Tìm vị trí | O(log n) | O(log n) |
-| Metadata chính | Height hoặc BF | Color |
-| Phục hồi | Cập nhật height/BF, quay LL/RR/LR/RL | Recolor và quay |
-| Số quay chuẩn khi chèn | Tối đa 2 phép quay đơn tại điểm mất cân bằng đầu tiên | Tối đa 2 phép quay trong thuật toán chuẩn |
-| Lan truyền sửa | Cập nhật height dọc đường; sau điểm quay có thể dừng khi chiều cao đã phục hồi | Đổi màu có thể lan lên O(log n) mức |
+| Find slot | O(log n) | O(log n) |
+| Primary metadata | Height or BF | Color |
+| Recovery | Update height/BF, rotate LL/RR/LR/RL | Recolor and rotate |
+| Standard rotation count on insert | At most 2 single rotations at first unbalanced node | At most 2 rotations in standard algorithm |
+| Repair propagation | Update height along path; after rotation can stop once height recovers | Recoloring can propagate up O(log n) levels |
 
-Số phép quay là đặc điểm của thuật toán chuẩn, không phải quy tắc độc lập với mọi biến thể triển khai.
+Rotation counts are properties of standard algorithms, not rules independent of every implementation variant.
 
-## 6. So sánh xóa: nơi khác biệt cập nhật thể hiện rõ hơn
+## 6. Comparing Deletion: Where Update Differences Become Clearer
 
-Xóa trong cả hai cây bắt đầu như BST: xử lý nút lá, một con hoặc hai con (thường dùng successor/predecessor). Sau khi nối lại cây, bất biến cân bằng có thể bị phá vỡ.
+Deletion in both trees starts as in a BST: handle leaf, one child, or two children (typically using successor/predecessor). After relinking, the balance invariant may be broken.
 
-### 6.1. AVL deletion
+### 6.1. AVL Deletion
 
-Sau xóa, chiều cao cây con có thể giảm. Điều này có thể khiến nhiều tổ tiên liên tiếp mất cân bằng. Thuật toán phải:
+After deletion, subtree height can drop. This can unbalance multiple consecutive ancestors. The algorithm must:
 
-1. Cập nhật height hoặc BF tại nút cha.
-2. Nếu |BF| > 1, xác định hướng nặng hơn và BF của con.
-3. Chọn quay đơn hoặc kép.
-4. Tiếp tục đi lên vì chiều cao vùng vừa sửa vẫn có thể giảm.
+1. Update height or BF at the parent node.
+2. If |BF| > 1, identify the heavier direction and the child's BF.
+3. Choose a single or double rotation.
+4. Continue walking upward because the repaired region's height may still be reduced.
 
-Khác với insertion, **xóa AVL có thể cần tái cân bằng tại nhiều mức**. Số phép quay có thể O(log n) trong trường hợp xấu nhất, dù mỗi phép quay cục bộ là O(1).
+Unlike insertion, **AVL deletion may require rebalancing at multiple levels**. The number of rotations can be O(log n) in the worst case, even though each local rotation is O(1).
 
-### 6.2. Red-black deletion
+### 6.2. Red–Black Deletion
 
-Xóa một nút đen có thể làm mất cân bằng số nút đen trên các đường tới NIL. Thuật toán red-black xử lý trạng thái thường gọi là **double black** (một cách mô tả tình trạng thiếu black-height), xét màu của sibling và các con của sibling để đổi màu hoặc quay.
+Deleting a black node can unbalance black-node counts along paths to NIL. The red–black algorithm handles a state often called **double black** (describing a black-height deficit), inspecting the colors of the sibling and the sibling's children to recolor or rotate.
 
-Trong thuật toán red-black tree chuẩn kiểu CLRS, xóa cần tối đa **ba phép quay**; quá trình sửa màu có thể lan lên O(log n) mức. Các implementation có thể tổ chức mã và sentinel khác nhau, nhưng vẫn phải bảo đảm các bất biến red-black.
+In the standard CLRS-style red–black deletion algorithm, deletion needs at most **three rotations**; color repair can propagate up O(log n) levels. Implementations may organize code and sentinels differently, yet must still guarantee red–black invariants.
 
-### 6.3. Bảng so sánh xóa
+### 6.3. Deletion Comparison Table
 
-| Nội dung | AVL | Red-black tree |
+| Aspect | AVL | Red–black tree |
 | --- | --- | --- |
-| Tìm nút và nối lại BST | O(log n) | O(log n) |
-| Sửa metadata | Cập nhật height/BF trên đường lên | Xử lý màu và black-height |
-| Phạm vi sửa | Có thể đi qua nhiều tổ tiên | Có thể lan truyền đổi màu lên nhiều tổ tiên |
-| Số phép quay | Có thể O(log n) trong trường hợp xấu | Tối đa 3 trong thuật toán chuẩn kiểu CLRS |
-| Độ phức tạp tổng | O(log n) | O(log n) |
+| Find node and relink BST | O(log n) | O(log n) |
+| Fix metadata | Update height/BF upward | Handle colors and black-height |
+| Repair scope | May traverse multiple ancestors | Recoloring may propagate across multiple ancestors |
+| Rotation count | Up to O(log n) in worst case | At most 3 in CLRS-style standard algorithm |
+| Total complexity | O(log n) | O(log n) |
 
-**Cả hai đều xóa O(log n)** trong trường hợp xấu nhất. Số phép quay không phải toàn bộ chi phí: tìm nút, nối lại liên kết, cập nhật metadata và sửa màu cũng cần thời gian.
+**Both delete in O(log n)** worst-case time. Rotation count is not the entire cost: finding the node, relinking, updating metadata, and recoloring also take time.
 
-## 7. Metadata cấu trúc: height, balance factor và color
+## 7. Structural Metadata: Height, Balance Factor, and Color
 
-Metadata cấu trúc là thông tin mỗi nút cần để xác định hoặc duy trì cân bằng.
+Structural metadata is the information each node needs to detect or maintain balance.
 
-| Metadata | AVL | Red-black tree |
+| Metadata | AVL | Red–black tree |
 | --- | --- | --- |
-| Height | Thường lưu trực tiếp hoặc suy ra | Không bắt buộc |
-| Balance factor | Thường lưu trực tiếp hoặc tính từ height | Không dùng để định nghĩa cân bằng |
-| Color | Không cần | Bắt buộc về mặt logic |
-| Black-height | Không dùng | Được suy ra từ màu/đường tới NIL, có thể không lưu |
-| Parent pointer | Tùy implementation | Tùy implementation, thường hữu ích |
-| Subtree size | Metadata bổ sung tùy nhu cầu | Metadata bổ sung tùy nhu cầu |
+| Height | Usually stored directly or derived | Not required |
+| Balance factor | Usually stored directly or computed from height | Not used to define balance |
+| Color | Not needed | Logically required |
+| Black-height | Not used | Implied by colors/paths to NIL, usually not stored |
+| Parent pointer | Optional per implementation | Optional per implementation, often helpful |
+| Subtree size | Optional augmented metadata | Optional augmented metadata |
 
-### 7.1. Chi phí cập nhật metadata
+### 7.1. Metadata Update Cost
 
-Với AVL, mỗi khi thay đổi một cây con, chiều cao nút cha có thể đổi. Khi quay, cần cập nhật nút cũ trước, rồi gốc mới vì chiều cao gốc mới phụ thuộc cây con vừa thay đổi.
+In AVL, whenever a subtree changes, the parent's height can change. During rotation, update the old demoted node first, then the new root, because the new root's height depends on the shifted subtree.
 
-Ví dụ quay trái:
+Left-rotation example:
 
 ~~~text
         x                     y
@@ -283,45 +283,45 @@ Ví dụ quay trái:
         B   C             A   B
 ~~~
 
-Cập nhật:
-1. Tính lại height(x) sau khi B đã chuyển thành cây con phải của x.
-2. Tính lại height(y) sau khi x đã là cây con trái của y.
+Update:
+1. Recompute height(x) after B has moved to x's right subtree.
+2. Recompute height(y) after x has become y's left subtree.
 
-Với red-black tree, một phép quay thường đi cùng đổi màu theo case. Không cần tính height chính xác của từng nút để duy trì bất biến màu, nhưng cần bảo đảm black-height.
+In a red–black tree, a rotation usually pairs with case-based recoloring. Exact node heights are not needed to maintain color invariants, yet black-height must be preserved.
 
-### 7.2. Metadata không miễn phí
+### 7.2. Metadata Is Not Free
 
-Mỗi trường bổ sung có chi phí:
+Every extra field has a cost:
 
-- Thêm byte hoặc word vào mỗi node.
-- Tăng số lần đọc/ghi trong insert/delete/rotation.
-- Tăng độ phức tạp của validator.
-- Tạo thêm nguy cơ stale metadata nếu quên cập nhật ở một nhánh code.
+- Adds bytes or words to every node.
+- Increases reads/writes during insert/delete/rotation.
+- Increases validator complexity.
+- Adds risk of stale metadata if forgotten in one code branch.
 
-Metadata cần thiết để bảo đảm cân bằng hoặc phục vụ truy vấn; không nên thêm trường chỉ vì có thể.
+Metadata is warranted to guarantee balance or serve queries; do not add fields merely because you can.
 
-## 8. Thông tin phụ (augmentation): subtree_size, sum, min/max
+## 8. Augmentation: subtree_size, sum, min/max
 
-AVL và red-black tree đều có thể lưu metadata nghiệp vụ bổ sung tại mỗi nút. Cách này gọi là **augmented balanced search tree**.
+Both AVL and red–black trees can store extra domain metadata at each node. This is called an **augmented balanced search tree**.
 
-Một ví dụ là subtree_size:
+One example is subtree_size:
 
 \[
 size(v)=1+size(v.left)+size(v.right),
 \]
 
-với size(null)=0.
+with size(null)=0.
 
-Metadata này cho phép:
-- **rank(k):** số khóa nhỏ hơn k.
-- **select(i):** lấy khóa có thứ hạng i.
-- **count(low, high):** đếm số khóa trong khoảng bằng hiệu hai rank thích hợp.
+This metadata enables:
+- **rank(k):** number of keys smaller than k.
+- **select(i):** retrieve the i-th ranked key.
+- **count(low, high):** count keys in a range via the difference of two appropriate ranks.
 
-Cả AVL và red-black tree đều có thể duy trì subtree_size. Khả năng này **không phải đặc quyền của một loại cây**; điều quan trọng là biết cập nhật metadata sau chèn, xóa và quay.
+Both AVL and red–black trees can maintain subtree_size. This capability is **not exclusive to one tree type**; what matters is knowing how to update metadata after insertion, deletion, and rotation.
 
-### 8.1. Cập nhật subtree_size sau quay trái
+### 8.1. Updating subtree_size After Left Rotation
 
-Trước:
+Before:
 
 ~~~text
              x
@@ -331,7 +331,7 @@ Trước:
              B   C
 ~~~
 
-Sau quay trái:
+After left rotation:
 
 ~~~text
                y
@@ -341,86 +341,86 @@ Sau quay trái:
            A   B
 ~~~
 
-Sau khi nối lại:
+After relinking:
 - size(x) = 1 + size(A) + size(B).
 - size(y) = 1 + size(x) + size(C).
 
-Nên cập nhật size(x) trước rồi size(y), cùng lý do phụ thuộc cây con như height.
+Update size(x) first then size(y), for the same subtree dependency reason as height.
 
-### 8.2. Công thức tổng quát cho metadata có thể kết hợp
+### 8.2. General Formula for Combinable Metadata
 
-Nhiều metadata có dạng:
+Many augmented metadata fields take the form:
 
 \[
 M(v)=F(value(v),M(v.left),M(v.right)).
 \]
 
-Ví dụ:
-- subtree_size: cộng kích thước trái/phải và 1.
-- subtree_sum: cộng giá trị nút và tổng hai cây con.
-- subtree_min/max: lấy min/max của nút và hai cây con.
-- interval_max: lưu endpoint lớn nhất trong cây con để cắt tỉa truy vấn giao khoảng.
+Examples:
+- subtree_size: sum left/right sizes plus 1.
+- subtree_sum: sum node value and both subtree sums.
+- subtree_min/max: take min/max of node and both subtrees.
+- interval_max: store maximum endpoint in subtree to prune interval-intersection queries.
 
-Nếu F có thể tính từ dữ liệu nút và metadata của hai con trong O(1), ta có thể cập nhật cục bộ sau khi thay đổi liên kết. Cần cập nhật theo thứ tự từ con tới cha.
+If F can be computed from node data and both children's metadata in O(1), it can be updated locally after link changes. Updates must proceed from child to parent.
 
-### 8.3. So sánh khả năng augmentation
+### 8.3. Comparing Augmentation Support
 
-| Metadata phụ | AVL | Red-black tree | Công dụng |
+| Auxiliary metadata | AVL | Red–black tree | Use case |
 | --- | --- | --- | --- |
-| subtree_size | Có | Có | rank/select, đếm khoảng |
-| subtree_sum | Có | Có | Tổng theo khóa trong cây con |
-| subtree_min/max | Có | Có | Truy vấn cực trị trong cây con |
-| interval_max | Có | Có | Cắt tỉa truy vấn giao khoảng |
-| Parent pointer | Có thể có | Có thể có | Đi ngược lên tổ tiên, sửa liên kết |
+| subtree_size | Yes | Yes | rank/select, range count |
+| subtree_sum | Yes | Yes | Sum by key within subtree |
+| subtree_min/max | Yes | Yes | Subtree extremum queries |
+| interval_max | Yes | Yes | Pruning interval intersection queries |
+| Parent pointer | Optional | Optional | Walking up to ancestors, relinking |
 
-Bản thân augmentation không làm mất O(log n) của thao tác cơ bản nếu cập nhật mỗi metadata mất O(1) tại mỗi nút trên đường sửa và số nút/rotation cần xử lý vẫn bị chặn O(log n). Tuy nhiên, metadata phức tạp hoặc tính lại toàn bộ cây con có thể làm tăng chi phí.
+Augmentation itself does not break the O(log n) bound of basic operations provided updating each metadata field takes O(1) per node on the repair path and the number of nodes/rotations processed remains bounded by O(log n). However, complex metadata or scanning entire subtrees can raise the cost.
 
-## 9. So sánh bộ nhớ và bố trí node
+## 9. Comparing Memory and Node Layout
 
-Về mặt tiệm cận, cả AVL và red-black tree đều dùng O(n) bộ nhớ cho n nút. Khác biệt chủ yếu là **hằng số và metadata**.
+Asymptotically, both AVL and red–black trees use O(n) memory for n nodes. Differences lie mainly in **constants and metadata**.
 
-- AVL cần height hoặc BF. Height thường là số nguyên; BF chỉ cần một miền giá trị nhỏ về mặt logic.
-- Red-black cần một bit màu về mặt logic; implementation có thể đóng gói bit vào trường khác hoặc dùng enum/byte.
-- Cả hai có thể cần parent pointer, allocator overhead, key/value và liên kết trái/phải.
-- Nếu augmentation thêm subtree_size hoặc sum, chi phí đó thường lớn hơn khác biệt một trường height/color.
+- AVL needs height or BF. Height is usually an integer; BF only logically needs a small value range.
+- Red–black logically needs one color bit; implementations may pack that bit into another field or use an enum/byte.
+- Both may need a parent pointer, allocator overhead, key/value, and left/right links.
+- If augmentation adds subtree_size or sum, that cost usually outweighs the difference between a height and a color field.
 
-Không nên khẳng định red-black luôn tiết kiệm bộ nhớ hơn AVL chỉ vì màu có thể biểu diễn bằng một bit. Padding, alignment, cách cấp phát và cấu trúc node của ngôn ngữ có thể làm chênh lệch thực tế khác đi.
+Do not claim red–black always uses less memory than AVL just because color fits in one bit. Padding, alignment, allocator behavior, and language object layouts can change the actual footprint.
 
-## 10. So sánh theo workload
+## 10. Comparison by Workload
 
-| Workload | Lựa chọn đáng cân nhắc | Lý do |
+| Workload | Worth considering | Reason |
 | --- | --- | --- |
-| Tra cứu nhiều, cập nhật ít | AVL | Chiều cao thường chặt hơn, giảm số bước tìm worst-case |
-| Chèn/xóa thường xuyên, cần ordered map | Red-black tree | Cân bằng linh hoạt, update fix-up thường dùng ít phép quay |
-| Cần rank/select | AVL hoặc red-black có subtree_size | Cả hai có thể augment |
-| Cần range query theo khóa | AVL hoặc red-black | Cùng có inorder và chiều cao O(log n) |
-| Dữ liệu nhỏ, ít cập nhật | Sorted array/list có thể phù hợp | Dễ cài, cache locality tốt; cập nhật giữa O(n) |
-| Chỉ cần exact lookup | Hash map có thể phù hợp hơn | Lookup kỳ vọng O(1), không cần thứ tự |
-| Chỉ cần phần tử ưu tiên nhất | Heap | peek O(1), push/pop O(log n) |
+| Lookup-heavy, rare updates | AVL | Tighter height, fewer worst-case lookup steps |
+| Frequent inserts/deletes, general ordered map | Red–black tree | Flexible balance, update fixup typically uses few rotations |
+| Need rank/select | AVL or red–black with subtree_size | Both support augmentation |
+| Need key-range queries | AVL or red–black | Both offer inorder and O(log n) height |
+| Small data, rare updates | Sorted array/list may fit | Easy to implement, good cache locality; O(n) mid updates |
+| Only need exact lookup | Hash map may fit better | Expected O(1) lookup, no ordering needed |
+| Only need top-priority element | Heap | O(1) peek, O(log n) push/pop |
 
-### 10.1. Read-heavy không tự động có nghĩa AVL
+### 10.1. Read-Heavy Does Not Automatically Mean AVL
 
-AVL có cận chiều cao chặt hơn, nhưng benchmark thực tế còn chịu ảnh hưởng:
-- Cache miss khi đi qua các node cấp phát rời rạc.
-- Chi phí comparator hoặc key có kích thước lớn.
-- Số lượng branch misprediction.
-- Cách implementation lưu parent, height hoặc color.
-- Tỷ lệ cache hit và phân bố truy vấn.
+AVL has a tighter height bound, yet real benchmarks are also shaped by:
+- Cache misses when chasing heap-allocated nodes.
+- Expensive comparators or large keys.
+- Branch mispredictions.
+- How the implementation stores parent, height, or color.
+- Cache hit rates and query distributions.
 
-Nếu tra cứu chiếm 99% workload, AVL là ứng viên hợp lý để đo thử. Nhưng nếu implementation red-black có bố trí node tốt hơn, nó vẫn có thể cạnh tranh hoặc nhanh hơn trong thực tế.
+If lookups make up 99% of the workload, AVL is a sensible candidate to benchmark. Yet if a red–black implementation has better node layout, it can still compete or run faster in practice.
 
-### 10.2. Update-heavy không tự động có nghĩa red-black
+### 10.2. Update-Heavy Does Not Automatically Mean Red–Black
 
-Red-black thường cần ít phép quay hơn ở một số thao tác chuẩn, nhưng việc đổi màu, tìm successor, cấp phát và cập nhật metadata vẫn tốn chi phí. AVL có thể phù hợp nếu cây cần chiều cao chặt hoặc workload có đặc tính khác. Cần đo trên workload đại diện thay vì chọn theo một khẩu hiệu.
+Red–black often needs fewer rotations in standard operations, yet recoloring, finding successors, allocation, and updating metadata still cost time. AVL can still fit if tight height is needed or the workload has other traits. Benchmark on a representative workload instead of choosing by slogan.
 
-## 11. Ví dụ validator AVL và red-black bằng Python
+## 11. Python Validators for AVL and Red–Black
 
-Hai validator dưới đây minh họa cách kiểm tra bất biến cấu trúc. Chúng giả định:
-- Khóa duy nhất và so sánh bằng toán tử nhỏ hơn.
-- Node có key, left, right.
-- AVL node có thể có trường height, nhưng validator tự tính lại để phát hiện metadata sai.
-- Red-black node có trường color bằng "R" hoặc "B"; con rỗng None được xem là NIL đen.
-- Không có parent pointer trong ví dụ.
+The two validators below illustrate checking structural invariants. They assume:
+- Unique keys compared with the less-than operator.
+- Nodes have key, left, right.
+- AVL nodes may have a height field, yet the validator recomputes it to catch stale metadata.
+- Red–black nodes have a color field equal to "R" or "B"; empty child None is treated as black NIL.
+- No parent pointers in the example.
 
 ~~~python
 def validate_avl(root):
@@ -445,7 +445,7 @@ def validate_avl(root):
         if abs(left_h - right_h) > 1:
             return (False, height)
 
-        # Nếu node có metadata height, phải khớp giá trị tính lại.
+        # If node carries height metadata, it must match recomputed height.
         if hasattr(node, "height") and node.height != height:
             return (False, height)
 
@@ -455,7 +455,7 @@ def validate_avl(root):
     return ok
 ~~~
 
-Validator red-black:
+Red–black validator:
 
 ~~~python
 def validate_red_black(root):
@@ -467,7 +467,7 @@ def validate_red_black(root):
 
     def visit(node, lower, upper):
         if node is None:
-            # NIL được tính là đen.
+            # NIL counts as black.
             return (True, 1)
 
         if lower is not None and not (lower < node.key):
@@ -506,35 +506,35 @@ def validate_red_black(root):
     return ok
 ~~~
 
-Các validator trên tốn O(n) thời gian vì phải thăm mọi nút. Stack đệ quy O(h), có thể O(log n) nếu cây hợp lệ cân bằng. Với cây sai có thể rất sâu, validator đệ quy cũng có thể vượt giới hạn call stack; hệ thống cần xử lý input không tin cậy có thể dùng bản lặp.
+These validators take O(n) time because they visit every node. Recursion stack is O(h), which is O(log n) for valid balanced trees. For invalid trees that may be very deep, a recursive validator can overflow the call stack; systems handling untrusted inputs can use an iterative version.
 
-**Validator không thay thế thuật toán cân bằng.** Nó phát hiện cấu trúc vi phạm sau thao tác, còn insert/delete phải thực hiện đúng rotation/recolor để duy trì bất biến.
+**A validator does not replace the balancing algorithm.** It detects structural violations after operations, whereas insert/delete must apply proper rotations/recoloring to uphold the invariants.
 
-### 11.1. Vì sao validator phải kiểm tra cả BST order lẫn cân bằng?
+### 11.1. Why Must a Validator Check Both BST Order and Balance?
 
-Một cây có thể:
-- Đúng thứ tự BST nhưng vi phạm AVL balance.
-- Đúng thứ tự BST nhưng vi phạm red-black colors/black-height.
-- Có màu và black-height hợp lệ ở một phần cây nhưng khóa đặt sai cận tổ tiên.
+A tree can:
+- Have valid BST order yet violate AVL balance.
+- Have valid BST order yet violate red–black colors/black-height.
+- Have valid colors and black-height locally while placing keys outside ancestor bounds.
 
-Vì vậy:
-- AVL validator phải kiểm tra thứ tự toàn cục và |BF| <= 1 tại mọi nút.
-- Red-black validator phải kiểm tra thứ tự toàn cục, màu hợp lệ, gốc đen, không có đỏ-đỏ và black-height bằng nhau.
+Therefore:
+- An AVL validator must check global ordering and |BF| <= 1 at every node.
+- A red–black validator must check global ordering, valid colors, black root, no red–red pairs, and equal black-height.
 
-## 12. Thông tin phụ và tính nhất quán sau quay
+## 12. Augmented Metadata and Consistency After Rotation
 
-Khi thêm subtree_size, subtree_sum hoặc interval_max, mọi thao tác thay đổi liên kết phải cập nhật metadata.
+When adding subtree_size, subtree_sum, or interval_max, every link-changing operation must update metadata.
 
-Một phép quay trái tại x với gốc mới y:
-1. Chuyển B từ y.left sang x.right.
-2. Đưa x thành y.left.
-3. Cập nhật metadata của x.
-4. Cập nhật metadata của y.
-5. Cập nhật liên kết với parent cũ hoặc root toàn cây.
+A left rotation at x with new root y:
+1. Move B from y.left to x.right.
+2. Make x become y.left.
+3. Update metadata of x.
+4. Update metadata of y.
+5. Update link to old parent or tree-wide root.
 
-Nếu quên bước 3/4, thứ tự BST vẫn có thể đúng nhưng rank/select hoặc range pruning có thể trả sai.
+Skipping steps 3/4 may leave BST order valid while rank/select or range pruning returns wrong answers.
 
-### 12.1. Thứ tự cập nhật khi quay
+### 12.1. Update Order During Rotation
 
 ~~~text
 rotate_left(x):
@@ -544,136 +544,136 @@ rotate_left(x):
     y.left = x
     x.right = beta
 
-    update_metadata(x)  # nút cũ ở dưới
-    update_metadata(y)  # gốc mới ở trên
+    update_metadata(x)  # old lower node
+    update_metadata(y)  # new upper root
 
     return y
 ~~~
 
-Quay phải làm tương tự theo hướng đối xứng. Nếu có nhiều metadata, hàm update cần tính chúng theo dependency: metadata của node phụ thuộc con phải được cập nhật sau khi con đã đúng.
+Right rotation works symmetrically. If there are multiple metadata fields, the update function must evaluate them in dependency order: a node's metadata that depends on its children must be updated after the children are accurate.
 
-### 12.2. Metadata có thể thay đổi theo loại cây
+### 12.2. How Metadata Varies by Tree Type
 
-- AVL: height/BF thay đổi sau mỗi cập nhật hình dạng.
-- Red-black: màu có thể đổi trong fix-up; black-height là thuộc tính cần được bảo toàn.
-- Subtree_size: thay đổi khi số nút trong cây con thay đổi; phép quay không đổi tổng số nút vùng nhưng làm phân bố kích thước trái/phải của từng nút thay đổi.
-- Subtree_sum/min/max: giá trị vùng có thể không đổi khi quay nếu toàn bộ tập nút giữ nguyên, nhưng metadata tại từng node vẫn phải tính lại theo cây con mới.
+- AVL: height/BF change after every shape update.
+- Red–black: colors can change during fixup; black-height is the property to preserve.
+- Subtree_size: changes when node counts inside subtrees change; rotation does not change total nodes in the region, yet redistributes left/right subtree sizes of individual nodes.
+- Subtree_sum/min/max: regional values may be unchanged on rotation if the node set stays identical, yet per-node metadata must still be recomputed for the new subtrees.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Confusions
 
-1. **Cho rằng AVL và red-black có độ phức tạp khác bậc.** Cả hai đều O(log n) cho find/insert/delete trong worst-case.
-2. **Cho rằng AVL luôn nhanh hơn.** AVL có chiều cao chặt hơn, nhưng tốc độ thực tế phụ thuộc implementation và workload.
-3. **Cho rằng red-black không cần cân bằng.** Nó có bất biến màu/black-height để giới hạn chiều cao.
-4. **Nhầm black-height với height AVL.** Một đại lượng đếm nút đen trên đường tới NIL; đại lượng kia đo chiều cao cây con.
-5. **Cho rằng mọi lần chèn AVL cần O(log n) phép quay.** Đường cập nhật metadata là O(log n), nhưng insertion chuẩn cần tối đa hai phép quay đơn ở điểm mất cân bằng đầu tiên.
-6. **Cho rằng xóa AVL chỉ cần một phép quay.** Chiều cao có thể giảm qua nhiều tổ tiên; cần tái cân bằng nhiều mức.
-7. **Cho rằng red-black chỉ đổi màu, không quay.** Một số trường hợp insert/delete cần quay để khôi phục bất biến.
-8. **Coi số phép quay là toàn bộ chi phí update.** Tìm vị trí, nối node, cập nhật metadata và recoloring cũng tốn thời gian.
-9. **Nghĩ subtree_size là thuộc tính mặc định của AVL hoặc red-black.** Đây là augmentation phải tự duy trì.
-10. **Quên cập nhật metadata sau rotation.** BST order có thể đúng nhưng rank/select hoặc validator cấu trúc sai.
-11. **Chỉ kiểm tra quan hệ khóa với cha trực tiếp.** Cả AVL và red-black vẫn phải giữ BST order toàn cục.
-12. **Cho rằng màu đỏ/đen thay thế comparator.** Red-black vẫn là BST, nên mọi thao tác phải dùng cùng thứ tự khóa.
-13. **Khẳng định red-black luôn dùng ít bộ nhớ hơn.** Layout, padding và parent pointer có thể thay đổi kết quả thực tế.
-14. **Dùng cây cân bằng cho exact lookup mà không so sánh hash map.** Nếu không cần thứ tự, hash map có thể đơn giản và nhanh hơn theo kỳ vọng.
+1. **Thinking AVL and red–black have different asymptotic orders.** Both are O(log n) worst-case for find/insert/delete.
+2. **Thinking AVL is always faster.** AVL has tighter height, yet real speed depends on implementation and workload.
+3. **Thinking red–black does no balancing.** It uses color/black-height invariants to bound height.
+4. **Confusing black-height with AVL height.** One counts black nodes along paths to NIL; the other measures subtree height.
+5. **Thinking every AVL insertion needs O(log n) rotations.** The metadata update path is O(log n), yet standard insertion needs at most two single rotations at the first unbalanced point.
+6. **Thinking AVL deletion only ever needs one rotation.** Height can shrink across multiple ancestors, requiring multi-level rebalancing.
+7. **Thinking red–black only recolors and never rotates.** Certain insert/delete cases require rotations to restore invariants.
+8. **Treating rotation count as total update cost.** Searching, relinking, updating metadata, and recoloring all take time.
+9. **Assuming subtree_size is built into AVL or red–black by default.** It is an augmentation you must maintain explicitly.
+10. **Forgetting to update metadata after rotation.** BST order may remain valid while rank/select or structural validators fail.
+11. **Checking key ordering only against direct parents.** Both AVL and red–black must preserve global BST order.
+12. **Thinking red/black colors replace the comparator.** Red–black is still a BST, so all operations rely on the same key ordering.
+13. **Asserting red–black always uses less memory.** Layout, padding, and parent pointers can change actual memory usage.
+14. **Using a balanced tree for exact lookups without considering a hash map.** If ordering is unnecessary, a hash map can be simpler and faster in expectation.
 
-## 14. Chọn AVL hay red-black tree?
+## 14. Choosing AVL or Red–Black Tree
 
-Một quy trình lựa chọn thực tế:
+A practical selection process:
 
-1. **Xác định truy vấn:** có cần min/max, predecessor, successor, range, rank/select hay chỉ exact lookup?
-2. **Đo tỷ lệ đọc/ghi:** số lần find so với insert/delete.
-3. **Xác định yêu cầu worst-case:** độ trễ tìm kiếm có cần cây thấp chặt hơn không?
-4. **Chọn metadata:** cần height/BF, color, subtree_size hay augmentation khác?
-5. **Đánh giá implementation có sẵn:** thư viện đã được kiểm thử, hỗ trợ iterator, comparator, duplicate semantics và concurrency đến đâu?
-6. **Benchmark workload đại diện:** dùng phân bố khóa, tỷ lệ cập nhật và kích thước dữ liệu thực tế.
+1. **Identify required queries:** do you need min/max, predecessor, successor, range, rank/select, or only exact lookup?
+2. **Measure read/write ratio:** frequency of find vs. insert/delete.
+3. **Identify worst-case requirements:** does search latency need a tighter, shorter tree?
+4. **Choose metadata:** do you need height/BF, color, subtree_size, or other augmentations?
+5. **Evaluate existing implementations:** how well-tested is the library, and what is its support for iterators, comparators, duplicate semantics, and concurrency?
+6. **Benchmark representative workloads:** test with realistic key distributions, update rates, and data sizes.
 
-| Ưu tiên | Cân nhắc |
+| Priority | Consider |
 | --- | --- |
-| Tra cứu nhiều, muốn chiều cao chặt | AVL |
-| Cập nhật thường xuyên, cần ordered map tổng quát | Red-black tree |
-| Rank/select trên tập khóa động | AVL hoặc red-black có subtree_size |
-| Chỉ exact lookup, không cần thứ tự | Hash map |
-| Chỉ lấy min/max liên tục | Heap |
-| Dữ liệu ít thay đổi, range scan nhiều | Sorted array hoặc ordered index |
+| Read-heavy, want tight height | AVL |
+| Frequent updates, general ordered map | Red–black tree |
+| Rank/select on dynamic key set | AVL or red–black with subtree_size |
+| Exact lookup only, no ordering needed | Hash map |
+| Only repeated min/max extraction | Heap |
+| Rarely changing data, heavy range scans | Sorted array or ordered index |
 
-Nếu ngôn ngữ hoặc nền tảng đã cung cấp ordered map đáng tin cậy, thường nên dùng implementation chuẩn trước khi tự viết cây cân bằng. Tự triển khai AVL/red-black có nhiều trường hợp biên, đặc biệt khi xóa và cập nhật metadata.
+If your language or platform already supplies a battle-tested ordered map, prefer the standard implementation before writing your own balanced tree. Implementing AVL/red–black from scratch involves subtle edge cases, especially in deletion and metadata updates.
 
-## 15. Kiểm thử và benchmark
+## 15. Testing and Benchmarking
 
-Kiểm thử tính đúng đắn nên bao gồm:
+Correctness tests should cover:
 
-- Chèn khóa tăng dần, giảm dần và ngẫu nhiên.
-- Xóa nút lá, nút một con, nút hai con, gốc.
-- Chèn khóa trùng theo đúng chính sách.
-- Sau mỗi thao tác, kiểm tra inorder tăng nghiêm ngặt.
-- AVL: kiểm tra height metadata và |BF| <= 1 tại mọi nút.
-- Red-black: kiểm tra gốc đen, không đỏ-đỏ và black-height bằng nhau.
-- Nếu có subtree_size: kiểm tra size(v) = 1 + size(left) + size(right) tại mọi nút.
-- Nếu có parent pointer: kiểm tra liên kết cha/con hai chiều.
-- Nếu có iterator/range: so sánh với kết quả đã sắp từ mô hình tham chiếu.
+- Ascending, descending, and random key insertions.
+- Deleting leaf, one-child, two-child, and root nodes.
+- Inserting duplicate keys per the chosen policy.
+- Verifying strictly increasing inorder after every operation.
+- AVL: checking height metadata and |BF| <= 1 at every node.
+- Red–black: checking black root, no red–red pairs, and equal black-height.
+- If using subtree_size: checking size(v) = 1 + size(left) + size(right) at every node.
+- If using parent pointers: verifying bidirectional parent/child links.
+- If offering iterators/ranges: comparing against sorted output from a reference model.
 
-Benchmark nên đo riêng:
-- Find thành công và thất bại.
-- Insert khóa mới và cập nhật khóa đã có.
-- Delete khóa lá, một con, hai con.
-- Range query với ít/nhiều kết quả.
-- Bộ nhớ mỗi node và tổng bộ nhớ.
-- Độ trễ trung bình và percentile cao (p95/p99), không chỉ throughput trung bình.
+Benchmarks should separately measure:
+- Successful and unsuccessful finds.
+- Inserting new keys and updating existing keys.
+- Deleting leaf, one-child, and two-child nodes.
+- Range queries with few/many results.
+- Memory per node and total memory.
+- Mean latency and tail percentiles (p95/p99), not just average throughput.
 
-Không nên chỉ benchmark dãy khóa ngẫu nhiên. Hãy thử dãy tăng/giảm, workload đọc nặng, ghi nặng, khóa trùng hoặc comparator tốn chi phí. Cả AVL và red-black đều cần dữ liệu đại diện để lựa chọn hợp lý.
+Never benchmark only random key sequences. Test ascending/descending inputs, read-heavy workloads, write-heavy workloads, duplicate keys, and expensive comparators. Both AVL and red–black require representative data for a sound choice.
 
-## 16. Bài tập tự luyện và gợi ý
+## 16. Practice Exercises and Hints
 
-**Bài 1.** Nêu bất biến AVL và hai bất biến chính của red-black tree. Vì sao cả hai vẫn là BST?
+**Exercise 1.** State the AVL invariant and two core invariants of a red–black tree. Why are both still BSTs?
 
-*Gợi ý:* AVL yêu cầu chênh chiều cao hai cây con mỗi nút không quá 1. Red-black dùng màu và black-height. Cả hai đều giữ thứ tự khóa trái/nút/phải.
+*Hint:* AVL requires subtree heights at every node to differ by at most 1. Red–black uses color and black-height rules. Both preserve left/node/right key ordering.
 
-**Bài 2.** Vì sao AVL thường có chiều cao worst-case thấp hơn red-black tree?
+**Exercise 2.** Why does AVL typically have lower worst-case height than a red–black tree?
 
-*Gợi ý:* AVL ràng buộc |BF| <= 1 tại mọi nút; red-black cho phép cây con lệch hơn nhưng giới hạn chiều cao bằng quy tắc màu/black-height.
+*Hint:* AVL enforces |BF| <= 1 at every node; red–black allows more skewed subtrees while bounding height via color/black-height rules.
 
-**Bài 3.** Chèn một khóa làm AVL mất cân bằng dạng LR. Cần thực hiện những phép quay nào?
+**Exercise 3.** An insertion puts an AVL tree into an LR imbalance. Which rotations must be executed?
 
-*Gợi ý:* Quay trái tại con trái, sau đó quay phải tại nút mất cân bằng.
+*Hint:* Left-rotate at the left child, then right-rotate at the unbalanced node.
 
-**Bài 4.** Với red-black insertion chuẩn, khi cha và chú đều đỏ, thường xử lý ra sao? Có nhất thiết phải quay ngay không?
+**Exercise 4.** In standard red–black insertion, when both parent and uncle are red, how is it typically handled? Is an immediate rotation always required?
 
-*Gợi ý:* Đổi màu cha/chú thành đen và ông thành đỏ, rồi tiếp tục kiểm tra ở ông. Trường hợp này không cần quay ngay.
+*Hint:* Color parent/uncle black and grandparent red, then continue checking at the grandparent. No rotation is immediately required in this case.
 
-**Bài 5.** Vì sao xóa AVL có thể cần cân bằng lại nhiều tổ tiên trong khi chèn AVL chuẩn chỉ cần quay tại điểm mất cân bằng đầu tiên?
+**Exercise 5.** Why can AVL deletion require rebalancing multiple ancestors while standard AVL insertion only rotates at the first unbalanced point?
 
-*Gợi ý:* Xóa có thể làm chiều cao cây con giảm tiếp sau mỗi lần sửa, lan ảnh hưởng lên đường tới gốc; chèn sau lần sửa đầu tiên có thể khôi phục chiều cao vùng về trước khi chèn.
+*Hint:* Deletion can continue shrinking subtree height after each repair, propagating upward toward the root; insertion typically restores the region's height back to its pre-insertion level on the first fix.
 
-**Bài 6.** Red-black deletion chuẩn kiểu CLRS có thể cần tối đa bao nhiêu phép quay? Vì sao không nên đồng nhất số quay với tổng chi phí?
+**Exercise 6.** At most how many rotations can standard CLRS-style red–black deletion require? Why should rotation count not be equated with total cost?
 
-*Gợi ý:* Tối đa ba phép quay; còn có tìm nút, nối liên kết và đổi màu có thể lan O(log n).
+*Hint:* At most three rotations; searching for the node, relinking, and recoloring can still span O(log n).
 
-**Bài 7.** Cả AVL và red-black đều cần rank/select O(log n). Metadata nào cần bổ sung?
+**Exercise 7.** Both AVL and red–black need O(log n) rank/select. Which metadata must be added?
 
-*Gợi ý:* subtree_size tại mỗi nút, cập nhật sau insert/delete/rotation.
+*Hint:* subtree_size at every node, updated after insert/delete/rotation.
 
-**Bài 8.** Sau quay trái, vì sao phải cập nhật subtree_size của nút cũ x trước gốc mới y?
+**Exercise 8.** After a left rotation, why must the old node x's subtree_size be updated before the new root y's?
 
-*Gợi ý:* size(y) phụ thuộc size(x) sau khi x đã nhận cây con giữa B.
+*Hint:* size(y) depends on size(x) after x has received middle subtree B.
 
-**Bài 9.** Một red-black tree có BST order đúng nhưng có hai nút đỏ liên tiếp. Cấu trúc có hợp lệ không?
+**Exercise 9.** A red–black tree has valid BST order yet contains two consecutive red nodes. Is the structure valid?
 
-*Gợi ý:* Không. Nó vi phạm quy tắc không có cạnh đỏ–đỏ, dù thứ tự khóa vẫn đúng.
+*Hint:* No. It violates the no-red–red-edge rule, even though key order is valid.
 
-**Bài 10.** Một workload có 95% find, 3% insert, 2% delete. Có thể kết luận chắc chắn AVL nhanh hơn red-black không? Cần đo thêm gì?
+**Exercise 10.** A workload has 95% find, 3% insert, 2% delete. Can we conclude with certainty that AVL is faster than red–black? What else must be measured?
 
-*Gợi ý:* AVL là ứng viên hợp lý vì cây chặt hơn, nhưng chưa thể kết luận. Cần benchmark implementation, comparator, phân bố khóa, cache và độ trễ thực tế.
+*Hint:* AVL is a strong candidate because the tree is tighter, yet we cannot conclude outright. Implementation, comparator, key distribution, cache behavior, and actual latency must be benchmarked.
 
-## 17. Ghi nhớ trọng tâm
+## 17. Key Takeaways
 
-- **AVL và red-black tree đều là BST tự cân bằng**, giữ thứ tự inorder và bảo đảm find/insert/delete O(log n) worst-case.
-- **AVL cân bằng chặt hơn:** |BF| <= 1 tại mọi nút; chiều cao worst-case nhỏ hơn, thường phù hợp workload tra cứu nặng.
-- **Red-black cân bằng linh hoạt hơn:** dùng màu, không có hai nút đỏ liên tiếp và black-height đồng nhất; chiều cao vẫn O(log n), thường là lựa chọn tổng quát cho workload cập nhật.
-- AVL lưu height hoặc balance factor; red-black lưu màu. Parent pointer tùy implementation.
-- Chèn AVL chuẩn cần tối đa hai phép quay đơn; xóa AVL có thể tái cân bằng nhiều mức. Red-black chuẩn có tối đa hai phép quay khi chèn và tối đa ba khi xóa theo thuật toán kiểu CLRS, còn recoloring có thể O(log n).
-- Một phép quay cục bộ O(1), nhưng thao tác cập nhật tổng thể vẫn O(log n).
-- **subtree_size, subtree_sum, interval_max** là augmentation có thể dùng ở cả hai loại cây; phải cập nhật sau chèn, xóa và quay.
-- Không có loại cây luôn nhanh hơn: lựa chọn phụ thuộc tỷ lệ đọc/ghi, yêu cầu độ trễ, metadata, implementation và benchmark.
-- Nếu không cần thứ tự khóa, hash map có thể phù hợp hơn; nếu chỉ cần cực trị ưu tiên, heap có thể phù hợp hơn.
+- **Both AVL and red–black trees are self-balancing BSTs**, preserving inorder order and guaranteeing O(log n) worst-case find/insert/delete.
+- **AVL balances more tightly:** |BF| <= 1 at every node; smaller worst-case height, generally suited for lookup-heavy workloads.
+- **Red–black balances more flexibly:** uses colors, no two consecutive red nodes, and uniform black-height; height remains O(log n), often a strong general choice for update workloads.
+- AVL stores height or balance factor; red–black stores color. Parent pointers depend on implementation.
+- Standard AVL insertion needs at most two single rotations; AVL deletion can rebalance across multiple levels. Standard CLRS-style red–black uses at most two rotations on insertion and at most three on deletion, while recoloring can take O(log n).
+- A local rotation is O(1), yet overall update operations remain O(log n).
+- **subtree_size, subtree_sum, interval_max** are augmentations supported by both tree types; they must be updated after insert, delete, and rotation.
+- Neither tree is universally faster: the choice depends on read/write ratio, latency requirements, metadata, implementation, and benchmarks.
+- If key ordering is not needed, a hash map may fit better; if only priority extrema are needed, a heap may fit better.
 
-Cách so sánh đúng không phải hỏi “AVL hay đỏ–đen tốt hơn tuyệt đối?”, mà là **“workload cần tra cứu hay cập nhật nhiều hơn, cần metadata gì, và chi phí duy trì các bất biến đó ra sao?”** AVL đổi cập nhật phức tạp hơn để giữ chiều cao chặt; red-black cho phép hình dạng linh hoạt hơn để cân bằng thao tác. Cả hai đều có thể mở rộng bằng metadata phụ nếu ta duy trì nó đúng sau mọi thay đổi cấu trúc.
+The right comparison is not asking "is AVL or red–black absolutely better?", but rather **"does the workload lean toward lookups or updates, what metadata is needed, and what is the cost of maintaining those invariants?"** AVL trades more rigid updates for tight height; red–black allows more flexible shapes to balance operations. Both can be extended with auxiliary metadata as long as it is maintained properly after every structural change.

@@ -1,10 +1,10 @@
-# Đánh giá tối ưu bằng thời gian chạy và tính đúng của sản phẩm trong Apache Ant
+# Evaluating Optimizations by Execution Time and Output Correctness in Apache Ant
 
-## 1. Mục tiêu: build nhanh hơn nhưng sản phẩm vẫn đúng
+## 1. Goal: Faster Builds Without Compromising Output Correctness
 
-Trong một dự án sử dụng **Apache Ant**, tối ưu hiệu năng thường liên quan đến việc giảm thời gian biên dịch, kiểm thử, sao chép tài nguyên, đóng gói, sinh tài liệu hoặc triển khai. Tuy nhiên, một thay đổi làm lệnh `ant` kết thúc nhanh hơn **chưa đủ** để kết luận build được tối ưu thành công.
+In an **Apache Ant** project, performance optimization typically targets reducing the time spent compiling, testing, copying resources, packaging, generating documentation, or deploying. However, a change that makes the `ant` command finish sooner **is not enough** to conclude the build was successfully optimized.
 
-Ví dụ, trước khi tối ưu:
+For example, before optimization:
 
 ```text
 ant clean verify
@@ -12,7 +12,7 @@ BUILD SUCCESSFUL
 Total time: 2 minutes 15 seconds
 ```
 
-Sau khi tối ưu:
+After optimization:
 
 ```text
 ant clean verify
@@ -20,105 +20,105 @@ BUILD SUCCESSFUL
 Total time: 50 seconds
 ```
 
-Kết quả thứ hai trông tốt hơn, nhưng cần trả lời thêm: các lớp Java có được biên dịch đủ không? Bộ kiểm thử có thực sự chạy không? JAR được tạo có đúng nội dung và entry point không? Các file mới hoặc file đã thay đổi có được đưa vào artifact không? Một task có bị bỏ qua chỉ vì điều kiện `uptodate` hoặc timestamp tính sai không?
+The second outcome looks better, yet critical questions remain: were all Java classes compiled? Did the test suite actually run? Does the generated JAR have the expected contents and entry point? Were new or modified files included in the artifact? Was a task skipped solely because an `uptodate` condition or timestamp check was misconfigured?
 
-Đánh giá tối ưu đúng nghĩa luôn có **hai tiêu chí song hành**:
+Proper optimization evaluation always relies on **two parallel criteria**:
 
-1. **Hiệu năng:** cùng một khối lượng công việc, quá trình build sử dụng ít thời gian hoặc tài nguyên hơn với mức cải thiện lặp lại được.
-2. **Tính đúng của sản phẩm:** đầu ra và hành vi của ứng dụng vẫn đáp ứng các yêu cầu đã định, kể cả khi build từ trạng thái sạch, build tăng dần và chạy trong môi trường cần hỗ trợ.
+1. **Performance:** for the same workload, the build consumes less time or fewer resources with reproducible improvement.
+2. **Output correctness:** produced artifacts and application behavior continue to meet all specified requirements, including clean builds, incremental builds, and target runtime environments.
 
-Một tối ưu chỉ được chấp nhận khi đạt tiêu chí hiệu năng **và** không phá vỡ tiêu chí đúng đắn. Tính đúng cần được định nghĩa bằng phép kiểm tra cụ thể, thay vì chỉ nhìn vào dòng `BUILD SUCCESSFUL`.
+An optimization is acceptable only when it meets the performance goal **and** preserves correctness. Correctness must be verified with concrete checks rather than relying on `BUILD SUCCESSFUL` alone.
 
-## 2. Phân biệt điều cần đo và điều cần chứng minh
+## 2. Distinguishing What to Measure from What to Prove
 
-### 2.1. Chỉ số hiệu năng
+### 2.1. Performance Metrics
 
-| Chỉ số | Câu hỏi cần trả lời | Cách đo thực tế |
-| --- | --- | --- |
-| **Wall-clock time** (thời gian thực) | Từ khi bắt đầu đến khi Ant kết thúc mất bao lâu? | Đồng hồ bên ngoài quá trình: `time`, `Measure-Command`, `time.perf_counter()` |
-| Thời gian từng task/target | `javac`, `junit`, `copy` hay `jar` chiếm bao nhiêu thời gian? | Log theo task/target, profiler của Ant hoặc công cụ đo riêng |
-| CPU time | Build dùng CPU bao nhiêu, có chờ I/O hoặc mạng không? | `/usr/bin/time`, trình theo dõi tiến trình, profiler |
-| Bộ nhớ cao nhất | Thay đổi có gây tràn heap hoặc tăng peak RSS không? | OS process monitor, profiler, giám sát CI |
-| I/O và cache | Build có đọc/ghi nhiều dữ liệu hoặc tải lại dependency không? | Log task, số lượng file xử lý, công cụ giám sát đĩa/mạng |
-| Độ ổn định | Tối ưu có nhanh nhất quán hay chỉ nhanh trong một lần đo? | Nhiều lần chạy, median và mức phân tán |
+| Metric | Question to answer | How to measure in practice |
+|---|---|---|
+| **Wall-clock time** | How long does Ant take from start to finish? | External process timing: `time`, `Measure-Command`, `time.perf_counter()` |
+| Per-task/target duration | How much time do `javac`, `junit`, `copy`, or `jar` take? | Task/target logs, Ant profiler, or custom timing tools |
+| CPU time | How much CPU does the build use, and is it waiting on I/O or network? | `/usr/bin/time`, process monitors, profilers |
+| Peak memory | Does the change cause heap exhaustion or spike peak RSS? | OS process monitors, profilers, CI telemetry |
+| I/O and caching | Does the build read/write excessive data or re-download dependencies? | Task logs, processed file counts, disk/network monitors |
+| Stability | Is the speedup consistent or only a one-off fast run? | Multiple iterations, median, and spread |
 
-**Wall-clock time** thường là chỉ số đầu tiên nên đo vì phản ánh thời gian người phát triển hoặc CI thực sự chờ. Nhưng cùng một thời gian tổng không cho biết chỗ nào cần tối ưu. Nếu `<javac>` chiếm 80% thời gian, tối ưu bước `<zip>` chiếm 3% chỉ có thể đem lại lợi ích giới hạn.
+**Wall-clock time** is usually the first metric to track because it reflects how long developers or CI actually wait. Still, a single total number does not reveal where to optimize. If `<javac>` accounts for 80% of runtime, optimizing a `<zip>` step that takes 3% yields minimal overall gain.
 
-### 2.2. Các mức kiểm tra tính đúng
+### 2.2. Levels of Correctness Verification
 
-| Mức kiểm tra | Ví dụ trong dự án Ant | Lỗi có thể phát hiện |
-| --- | --- | --- |
-| Task hoàn tất | Ant trả exit code 0; không có lỗi biên dịch/đóng gói | Lỗi được task chủ động báo |
-| Kiểm thử tự động | Unit test, integration test, kiểm tra hợp đồng API | Sai logic, sai tương tác giữa module |
-| Kiểm tra cấu trúc artifact | Kiểm tra các entry trong JAR/WAR/ZIP, file manifest, cấu hình, dependency | Thiếu class, thiếu tài nguyên, sai đường dẫn |
-| Kiểm thử chạy artifact | `java -jar`, smoke test, khởi tạo ứng dụng trong môi trường thử | Artifact không thực thi được dù biên dịch thành công |
-| Kiểm tra cập nhật | Sửa một file nguồn rồi build không `clean`; xem class và artifact có đổi phù hợp | Cache sai, bỏ sót dependency, sản phẩm cũ |
-| So sánh byte/checksum | So sánh SHA-256 khi hợp đồng yêu cầu artifact tái lập được | Thay đổi byte không mong muốn, metadata động |
-| Kiểm tra triển khai | Chạy trong JDK/OS/container đích | Khác biệt môi trường, đường dẫn hoặc quyền truy cập |
+| Verification level | Example in an Ant project | Defects it can catch |
+|---|---|---|
+| Task completion | Ant exits 0; no compile or packaging errors | Errors explicitly raised by tasks |
+| Automated testing | Unit tests, integration tests, API contract checks | Logic bugs, broken interactions across modules |
+| Artifact structure inspection | Inspecting JAR/WAR/ZIP entries, manifests, configs, dependencies | Missing classes, missing resources, wrong paths |
+| Artifact execution check | `java -jar`, smoke tests, booting app in a test environment | Non-executable artifacts despite successful compilation |
+| Freshness check | Modify a source file and build without `clean`; verify class/artifact updates | Stale caches, missed dependencies, outdated artifacts |
+| Byte/checksum comparison | Comparing SHA-256 when contracts require reproducible artifacts | Unwanted byte drift, non-deterministic metadata |
+| Deployment check | Running on target JDK/OS/container | Environment, path, or permission mismatches |
 
-Không phải dự án nào cũng yêu cầu artifact có byte giống hệt trước và sau tối ưu. Nếu một thay đổi chủ đích làm JAR nhỏ hơn bằng cách bỏ file thừa, checksum đương nhiên khác. Lúc đó phải kiểm tra **nội dung và hành vi theo đặc tả**. Ngược lại, nếu yêu cầu là build tái lập, khác checksum của cùng đầu vào cần được giải thích, kể cả khi chương trình vẫn chạy đúng.
+Not every project requires byte-identical artifacts before and after optimization. If an optimization intentionally shrinks a JAR by dropping redundant files, the checksum will naturally change. In that case, verify **contents and behavior against specifications**. Conversely, if reproducible builds are required, checksum differences on identical inputs must be explained even if the application still runs properly.
 
-## 3. Xác định kịch bản đo trước khi thay đổi `build.xml`
+## 3. Defining Measurement Scenarios Before Modifying `build.xml`
 
-Ant điều phối các **target** và quan hệ phụ thuộc `depends`. Việc tối ưu một target có thể tác động khác nhau tùy loại build. Vì thế phải đo đúng loại công việc đang muốn cải thiện.
+Ant orchestrates **targets** and `depends` relationships. Optimizing a target can affect different build workflows differently, so measure the exact workload you intend to improve.
 
-| Kịch bản | Lệnh minh họa | Ý nghĩa |
-| --- | --- | --- |
-| **Clean build** | `ant clean verify` | Biên dịch, kiểm thử, đóng gói từ đầu; thường đại diện cho CI hoặc bản phát hành |
-| **Build không đổi nguồn** | `ant dist` lần thứ hai | Đo overhead và khả năng bỏ qua công việc không cần thiết |
-| **Incremental build** | Sửa một file rồi chạy `ant verify` | Đo tốc độ cập nhật và phát hiện phụ thuộc bị bỏ sót |
-| **Thay đổi ảnh hưởng nhiều module** | Sửa API dùng chung rồi chạy `ant verify` | Kiểm tra đường đi phụ thuộc và biên dịch lại cần thiết |
-| **Build có kiểm thử** | `ant test` hoặc `ant verify` | Đánh giá thời gian phản hồi khi cần phát hiện lỗi |
-| **Build đóng gói riêng** | `ant dist` | Đánh giá phần đóng gói và xử lý resource |
+| Scenario | Illustrative command | Purpose |
+|---|---|---|
+| **Clean build** | `ant clean verify` | Compiles, tests, and packages from scratch; typical of CI or release builds |
+| **No-change build** | Second run of `ant dist` | Measures overhead and ability to skip unnecessary work |
+| **Incremental build** | Edit one file, then run `ant verify` | Measures update speed and catches missed dependencies |
+| **Cross-module change** | Edit a shared API, then run `ant verify` | Checks dependency propagation and required recompilation |
+| **Test build** | `ant test` or `ant verify` | Evaluates feedback loop duration for catching regressions |
+| **Packaging-only build** | `ant dist` | Evaluates packaging and resource handling |
 
-Các tên `clean`, `test`, `dist` và `verify` chỉ là **quy ước thường dùng**, không phải những target mặc định mà mọi `build.xml` đều có. Hãy dùng target thực tế của dự án và giữ nguyên tập công việc khi so sánh.
+Target names like `clean`, `test`, `dist`, and `verify` are **common conventions**, not built-in targets present in every `build.xml`. Use your project's real targets and keep the exact same workload when comparing.
 
-Không so sánh thời gian của `ant clean verify` trước tối ưu với `ant dist` sau tối ưu: hai lệnh thực hiện khối lượng công việc khác nhau. Tương tự, kết quả build sau tối ưu chỉ có ích nếu cùng chạy kiểm thử như trước, trừ khi mục tiêu đã được xác định rõ là đo riêng công đoạn đóng gói.
+Never compare `ant clean verify` before optimization against `ant dist` afterward: the two commands execute different workloads. Likewise, post-optimization timings are only comparable if the same tests execute, unless the stated scope explicitly isolates the packaging stage.
 
-### 3.1. Phân biệt clean và incremental về tính đúng
+### 3.1. Distinguishing Clean vs. Incremental Correctness
 
-Tối ưu incremental build mang lại lợi ích lớn trong phát triển, nhưng dễ tạo lỗi **artifact cũ**:
+Optimizing incremental builds delivers large gains during development, yet easily introduces **stale-artifact** bugs:
 
-- Thay đổi `App.java` mà `App.class` không được biên dịch lại.
-- Sửa file cấu hình nhưng `<copy>` không đưa file mới vào thư mục đóng gói.
-- Sửa API trong module A nhưng module B phụ thuộc A không được biên dịch lại.
-- Đổi tham số compiler mà target vẫn được xem là “đã cập nhật” vì chỉ so sánh thời gian file.
-- Xóa file nguồn nhưng file `.class` cũ vẫn tồn tại trong thư mục đầu ra và bị đưa vào JAR.
+- Editing `App.java` without `App.class` being recompiled.
+- Editing a config file while `<copy>` fails to place the updated file into staging.
+- Editing an API in module A while dependent module B is not recompiled.
+- Changing compiler options while the target is still considered "up to date" because only file timestamps are compared.
+- Deleting a source file while its old `.class` file lingers in the output directory and enters the JAR.
 
-Vì vậy, một cải thiện thời gian incremental phải được thử trên **file mới, file sửa, file xóa và thay đổi phụ thuộc** nếu những trường hợp đó thuộc workflow thực tế. Clean build thành công không chứng minh incremental build luôn đúng.
+Therefore, any incremental speedup must be tested across **added files, modified files, deleted files, and dependency changes** whenever those occur in real workflows. A passing clean build never proves incremental builds are correct.
 
-## 4. Thiết lập baseline đáng tin cậy
+## 4. Establishing a Reliable Baseline
 
-**Baseline** là số liệu và sản phẩm từ phiên bản chưa tối ưu, dùng làm mốc đối chiếu. Lưu lại baseline trước khi sửa cấu hình; nếu không, rất khó chứng minh phần thời gian giảm đến từ thay đổi nào.
+A **baseline** captures timings and outputs from the unoptimized build as a reference point. Record the baseline before editing configurations; otherwise, it becomes difficult to prove which change produced which time savings.
 
-### 4.1. Cố định điều kiện thí nghiệm
+### 4.1. Holding Experimental Conditions Constant
 
-Ghi lại ít nhất:
+Record at least:
 
-- Revision mã nguồn (commit), dữ liệu đầu vào và phiên bản dependency.
-- Phiên bản Ant (`ant -version`), JDK/JVM (`java -version`), hệ điều hành và kiến trúc CPU.
-- Các biến cấu hình liên quan như `JAVA_HOME`, `ANT_OPTS`, `JAVA_TOOL_OPTIONS` và tham số build.
-- Số lõi CPU, giới hạn CPU/bộ nhớ trong container, tình trạng chạy song song trên máy.
-- Loại đĩa, trạng thái cache, truy cập mạng, repository Maven/Ivy hoặc thư mục dependency nội bộ.
-- Target chính xác, ví dụ `clean verify`, và liệu đầu vào có được tạo mới trước mỗi lượt hay không.
+- Source revision (commit), input datasets, and dependency versions.
+- Ant version (`ant -version`), JDK/JVM (`java -version`), OS, and CPU architecture.
+- Relevant environment/config settings such as `JAVA_HOME`, `ANT_OPTS`, `JAVA_TOOL_OPTIONS`, and build arguments.
+- CPU core count, container CPU/memory limits, and concurrent load on the machine.
+- Disk type, cache state, network access, and Maven/Ivy repository or local dependency directories.
+- Exact target invocation, e.g., `clean verify`, and whether inputs are reset before each run.
 
-Nên đo ở máy ít chịu nhiễu từ các tác vụ nặng khác. Với CI chia sẻ runner, thời gian có thể dao động do hàng đợi, máy chủ, mạng và tải của các job khác; vì vậy cần nhiều lần đo và báo mức phân tán.
+Measure on a machine with minimal background interference. On shared CI runners, timings vary due to queues, host contention, network traffic, and neighbor jobs; take multiple runs and report variance.
 
-### 4.2. Phân biệt warm-up và lượt đo
+### 4.2. Separating Warm-Up Runs from Measured Runs
 
-JVM, hệ điều hành và cache đĩa có thể khiến lần chạy đầu khác các lần sau. Có thể chạy một đến hai lượt **warm-up** rồi đo năm đến mười lượt riêng biệt. Mỗi lượt clean build phải thực sự xóa thư mục output cần dọn; mỗi lượt incremental phải bắt đầu từ cùng trạng thái artifact và áp dụng cùng kiểu thay đổi.
+JVM startup, OS caches, and disk buffers can make the first run behave differently from subsequent ones. You can run one or two **warm-up** runs followed by five to ten measured runs. Every clean-build run must genuinely delete the target output directories; every incremental run must start from the same artifact state and apply an identical change.
 
-Warm-up không phải lệnh luôn bắt buộc, nhưng phải thực hiện tương đương giữa baseline và phương án mới. Nếu thí nghiệm có mục tiêu đo **cold build** sau khi clone mới hoặc trong container hoàn toàn sạch, không được vô tình thay bằng kết quả cache nóng rồi tuyên bố đã tối ưu cold build.
+Warm-ups are not universally mandatory, but baseline and candidate variants must follow identical procedures. If an experiment specifically targets **cold-build** performance after a fresh checkout or inside a brand-new container, never substitute warm-cache results and claim cold-build gains.
 
-### 4.3. Tránh so sánh tuần tự gây thiên lệch
+### 4.3. Avoiding Sequential Comparison Bias
 
-Chạy toàn bộ baseline vào buổi sáng và toàn bộ phiên bản tối ưu vào lúc máy ít tải hơn có thể tạo kết luận sai. Khi khả thi, chuẩn bị hai checkout độc lập của cùng revision và đổi qua lại các lượt đo theo mẫu **A–B–B–A**, hoặc luân phiên A/B. Không được cho hai build dùng chung cùng thư mục `build/` hoặc cùng đầu ra khiến cache/công việc của lượt này thay đổi điều kiện của lượt kia.
+Running all baseline iterations in the morning and all optimized iterations later when the machine is idle can distort conclusions. When feasible, maintain two clean checkouts of the same revision and alternate measurements using an **A–B–B–A** or interleaved A/B pattern. Never let both builds share the same `build/` directory or outputs where one run's state alters the next run's work.
 
-Trong thực tế, thông số môi trường và đầu vào quan trọng hơn việc chọn đúng một mẫu sắp lượt. Cần ghi nhận chênh lệch có thể đến từ biến động môi trường.
+In practice, stable environmental parameters and inputs matter even more than run ordering. Document any potential variance caused by environment fluctuations.
 
-## 5. Đo thời gian tổng và phát hiện phần tốn thời gian
+## 5. Measuring Total Runtime and Locating Bottlenecks
 
-### 5.1. Đo bằng hệ điều hành
+### 5.1. Operating System Timing
 
 **Linux/macOS — shell built-in `time`:**
 
@@ -126,7 +126,7 @@ Trong thực tế, thông số môi trường và đầu vào quan trọng hơn 
 time ant -noinput clean verify
 ```
 
-Kết quả thường hiển thị `real` (wall-clock), `user` và `sys`. Cú pháp hiển thị phụ thuộc shell. Dùng `real` khi so sánh thời gian người dùng chờ. Đồng thời theo dõi exit code của `ant`, vì một build thất bại sớm có thể “nhanh” bất thường.
+Output typically includes `real` (wall-clock), `user`, and `sys`, though formatting varies by shell. Use `real` to compare user-facing wait time. Always verify Ant's exit code, since a build failing early can appear artificially "fast."
 
 **Windows PowerShell:**
 
@@ -140,39 +140,39 @@ $elapsed = Measure-Command {
 Write-Host ("Wall-clock: {0:N2} s" -f $elapsed.TotalSeconds)
 ```
 
-`Measure-Command` đo khoảng thời gian thực của toàn bộ khối lệnh. Nếu cần giữ log, hãy chuyển hướng đầu ra của Ant vào file ở ngoài thư mục bị `clean` xóa, rồi vẫn kiểm tra mã thoát.
+`Measure-Command` captures wall-clock elapsed time for the entire block. To preserve logs, redirect Ant output to a file outside directories wiped by `clean`, while still checking the exit code.
 
-### 5.2. Dùng profiler/log của Ant để định vị điểm nghẽn
+### 5.2. Using Ant Profilers/Loggers to Pinpoint Bottlenecks
 
-Ant có thể dùng logger dạng profile để xem thời gian thực thi task:
+Ant supports profiling loggers to inspect task execution times:
 
 ```bash
 ant -noinput -logger org.apache.tools.ant.listener.ProfileLogger clean verify
 ```
 
-Trong các bản Ant có `ProfileLogger`, log giúp nhận ra task nào tốn thời gian và cần xem xét trước, ví dụ `javac`, `junit`, `copy`, `jar` hoặc `exec`. Kiểm tra phiên bản Ant và logger hiện có nếu class logger không được tìm thấy. Số liệu từ profiler nên dùng để **xác định vị trí nghi vấn**, còn so sánh trước/sau vẫn nên dựa trên phép đo wall-clock nhất quán bên ngoài.
+In Ant builds that include `ProfileLogger`, logs help highlight which tasks consume the most time—such as `javac`, `junit`, `copy`, `jar`, or `exec`. Check your Ant version and available loggers if the class cannot be found. Use profiler figures to **identify suspects**, while keeping before/after comparisons grounded in consistent external wall-clock measurements.
 
-Một câu hỏi hữu ích: nếu `<javac>` chiếm 90 giây trong tổng 120 giây thì việc tối ưu một `<zip>` mất 4 giây khó giúp cải thiện lớn. Để ưu tiên công việc, trước hết hãy lập bảng thời gian các bước hoặc ít nhất các target chậm.
+A useful sanity check: if `<javac>` takes 90 seconds out of 120 seconds total, shaving time off a 4-second `<zip>` will have little impact. Build a timing breakdown of stages—or at least the slowest targets—before prioritizing work.
 
-### 5.3. Áp dụng giới hạn của Amdahl
+### 5.3. Applying Amdahl's Bound
 
-Nếu một phần công việc chiếm tỷ lệ `p` của tổng thời gian và có thể tăng tốc phần đó `s` lần, giới hạn tăng tốc lý thuyết toàn build (giả sử phần còn lại không đổi) là:
+If a portion accounting for fraction `p` of total time is sped up by factor `s`, the theoretical upper bound on overall build speedup (holding the rest constant) is:
 
 \[
 S=\frac{1}{(1-p)+\frac{p}{s}}
 \]
 
-Ví dụ, đóng gói chiếm 10% thời gian và có thể tăng tốc gấp đôi (`p=0,1`, `s=2`), tổng build chỉ nhanh khoảng:
+For example, if packaging accounts for 10% of build time and is made twice as fast (`p=0.1`, `s=2`), total build speedup is only around:
 
 \[
-S=\frac{1}{0,9+0,05}\approx1,053
+S=\frac{1}{0.9+0.05}\approx1.053
 \]
 
-Tức tổng thời gian giảm khoảng **5%**, không phải 50%. Đây là lý do ưu tiên task đang chiếm nhiều thời gian thực thay vì tối ưu theo cảm giác.
+That is roughly a **5%** total reduction, not 50%. This explains why you should prioritize tasks dominating actual runtime rather than optimizing by intuition.
 
-## 6. Ví dụ Ant tự chứa: xây baseline có kiểm thử và artifact
+## 6. Self-Contained Ant Example: Building a Baseline with Tests and Artifact Verification
 
-Ta tạo một dự án Java nhỏ để minh họa cách đo thời gian mà vẫn có bằng chứng về đầu ra. Cấu trúc:
+Let us create a small Java project demonstrating how to measure runtime while capturing evidence of output correctness. Structure:
 
 ```text
 ant-perf-demo/
@@ -219,9 +219,9 @@ public final class AppTest {
 }
 ```
 
-Kiểm thử minh họa dùng một chương trình Java thoát khác 0 khi sai, nên không cần cài thêm JUnit. Trong dự án thực tế, có thể thay bằng `<junit>` hoặc framework test hiện hành, miễn là lỗi test làm build thất bại.
+This illustrative check uses a plain Java main class exiting non-zero on failure so no external JUnit JAR is required. In production projects, replace it with `<junit>` or your active test framework, ensuring test failures fail the build.
 
-**`build.xml`** (yêu cầu Ant 1.10.2 trở lên cho thuộc tính `modificationtime` của `<jar>`):
+**`build.xml`** (requires Ant 1.10.2 or newer for `<jar>`'s `modificationtime` attribute):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -294,15 +294,15 @@ Kiểm thử minh họa dùng một chương trình Java thoát khác 0 khi sai,
 </project>
 ```
 
-Trong ví dụ:
+In this buildfile:
 
-- `clean` xóa đầu ra để đo full build.
-- `compile` và `compile-tests` biên dịch nguồn sản phẩm và mã kiểm thử trong hai thư mục riêng.
-- `test` dùng `failonerror="true"` để biến lỗi chức năng thành build thất bại.
-- `dist` tạo JAR với `Main-Class` cố định. Timestamp entry cố định giúp giảm sai khác metadata giữa các lần clean build trong cùng môi trường.
-- `verify` chạy cả kiểm thử lẫn đóng gói; tính SHA-256 như một bằng chứng cho artifact tạo ra.
+- `clean` deletes outputs to measure a full build.
+- `compile` and `compile-tests` compile production and test code into separate directories.
+- `test` uses `failonerror="true"` so functional failures abort the build.
+- `dist` packages the JAR with a pinned `Main-Class`. A fixed entry modification timestamp reduces metadata drift across clean builds in the same environment.
+- `verify` executes both testing and packaging, computing a SHA-256 checksum as artifact evidence.
 
-Chạy:
+Run:
 
 ```bash
 ant -noinput clean verify
@@ -310,15 +310,15 @@ java -jar build/dist/app.jar
 jar tf build/dist/app.jar
 ```
 
-Ứng dụng phải in `ANT-READY`. Danh sách entry JAR phải có `demo/App.class` và `META-INF/MANIFEST.MF`. Với cùng đầu vào và cùng toolchain, checksum sau các clean build có thể dùng để quan sát tính ổn định byte; nếu khác, cần kiểm tra manifest và metadata của archive trước khi suy ra nội dung chương trình thay đổi.
+The application must print `ANT-READY`. The JAR listing must contain `demo/App.class` and `META-INF/MANIFEST.MF`. With identical inputs and toolchain, checksums across clean builds help observe byte-level stability; if they differ, inspect archive manifests and metadata before assuming compiled contents changed.
 
-**Để đánh giá một tối ưu**, hãy giữ phiên bản trên làm baseline rồi tạo một thay đổi cụ thể trong `build.xml`, chẳng hạn giảm số resource không cần thiết được đưa vào JAR hoặc cải thiện điều kiện để `<copy>` chỉ cập nhật tệp thực sự thay đổi. Đo lại cùng `ant clean verify` và `ant verify`; kiểm tra test, danh sách entry và kết quả chạy JAR như baseline.
+**To evaluate an optimization**, keep the baseline above and apply one concrete edit to `build.xml`—such as excluding unnecessary resources from the JAR or tightening conditions so `<copy>` updates only changed files. Re-measure `ant clean verify` and `ant verify`, verifying tests, entry listings, and JAR execution just as in the baseline.
 
-## 7. Thu thập nhiều lượt đo tự động và lưu log
+## 7. Automating Repeated Runs and Saving Logs
 
-Thời gian từ một lần build đơn lẻ dễ bị nhiễu. Có thể dùng script Python dưới đây làm bộ đo chéo nền tảng, gọi đúng một lệnh Ant đã chọn nhiều lần và giữ log của từng lượt.
+Timing from a single run is noisy. You can use the Python script below as a cross-platform harness that executes the exact selected Ant command repeatedly and retains per-run logs.
 
-Lưu thành **`benchmark_ant.py`** bên cạnh `build.xml`:
+Save as **`benchmark_ant.py`** alongside `build.xml`:
 
 ```python
 from pathlib import Path
@@ -369,24 +369,24 @@ print(f"Max:    {max(times):.3f} s")
 print("Logs:   benchmark-logs/")
 ```
 
-Chạy:
+Run:
 
 ```bash
 python benchmark_ant.py
 ```
 
-Script đo một lượt warm-up, sau đó bảy lượt `ant clean verify` và in median/min/max. Mỗi lượt thất bại sẽ dừng việc đo để tránh tính một **thời gian lỗi** như một tối ưu thành công. Thư mục `benchmark-logs/` nằm ngoài `build/` nên không bị target `clean` trong ví dụ xóa.
+The script executes one warm-up run followed by seven `ant clean verify` runs and prints median/min/max. Any failed run halts benchmarking immediately so a **failed build duration** is never treated as a valid optimization. Because `benchmark-logs/` sits outside `build/`, the `clean` target does not delete it.
 
-**Lưu ý:** script được thiết kế cho *clean build*. Không thay `clean verify` bằng `verify` rồi cho rằng đã đo đúng incremental build: lượt đầu, thứ hai và thứ bảy khi đó có thể làm khối lượng khác nhau. Muốn benchmark incremental, mỗi lượt phải khôi phục một trạng thái artifact ban đầu tương đương, áp dụng cùng một thay đổi nguồn, sau đó mới bắt đầu đồng hồ.
+**Note:** this script is designed for *clean builds*. Do not replace `clean verify` with `verify` expecting valid incremental-build measurements: runs one, two, and seven would then perform different amounts of work. To benchmark incremental builds, each iteration must reset to an identical baseline artifact state, apply the same source modification, and only then start the timer.
 
-Nếu PowerShell hoặc shell là công cụ mặc định trong CI, có thể dùng chúng để lặp lệnh thay vì Python. Bất kể công cụ nào, cần ghi **lệnh đo, số lần chạy, phiên bản môi trường, dữ liệu đầu vào và kết quả thực tế**, không chỉ ghi một con số thời gian cuối cùng.
+If PowerShell or POSIX shell is preferred in CI, use those to loop the command instead of Python. Regardless of tooling, record **the exact command, run count, environment versions, inputs, and actual outcomes**, never just a single final timing number.
 
-## 8. Tính mức cải thiện và đọc kết quả
+## 8. Computing Improvement and Interpreting Results
 
-Giả sử cùng lệnh `ant clean verify` trên cùng môi trường cho các thời gian sau (số liệu minh họa):
+Suppose identical `ant clean verify` runs in the same environment yield these times (illustrative data):
 
-| Lượt | Baseline (giây) | Sau tối ưu (giây) |
-| ---: | ---: | ---: |
+| Run | Baseline (seconds) | Post-optimization (seconds) |
+|---:|---:|---:|
 | 1 | 123 | 96 |
 | 2 | 121 | 94 |
 | 3 | 122 | 95 |
@@ -394,61 +394,61 @@ Giả sử cùng lệnh `ant clean verify` trên cùng môi trường cho các t
 | 5 | 124 | 93 |
 | **Median** | **122** | **95** |
 
-Tính:
+Compute:
 
 \[
-\text{Tiết kiệm thời gian (\%)} =
-\frac{T_{\text{trước}}-T_{\text{sau}}}{T_{\text{trước}}}\times 100
+\text{Time saved (\%)} =
+\frac{T_{\text{before}}-T_{\text{after}}}{T_{\text{before}}}\times 100
 \]
 
 \[
-\text{Speedup}=\frac{T_{\text{trước}}}{T_{\text{sau}}}
+\text{Speedup}=\frac{T_{\text{before}}}{T_{\text{after}}}
 \]
 
-Với median ở bảng:
+Using the medians from the table:
 
 \[
-\frac{122-95}{122}\times100\approx22{,}1\%
+\frac{122-95}{122}\times100\approx22.1\%
 \qquad
-\text{Speedup}=\frac{122}{95}\approx1{,}28
+\text{Speedup}=\frac{122}{95}\approx1.28
 \]
 
-Có thể báo cáo: *Trong cùng kịch bản clean build, thời gian median giảm từ 122 giây xuống 95 giây, tương ứng giảm khoảng 22,1% và tăng tốc khoảng 1,28 lần.*
+You can report: *Under the same clean-build scenario, median build time decreased from 122 seconds to 95 seconds, an improvement of approximately 22.1% and a 1.28x speedup.*
 
-Đây là ví dụ về cách trình bày số liệu, **không phải kết quả đã chạy trên một dự án cụ thể**.
+This is an illustration of how to present numbers, **not actual results measured on a specific project**.
 
-Không nên khẳng định cải thiện đáng tin cậy khi mức chênh lệch nhỏ hơn dao động bình thường của môi trường. Xem xét thêm độ trải của số đo (min/max, khoảng tứ phân vị hoặc độ lệch chuẩn) và số lượt đo. Trong CI nhiều nhiễu, hãy ưu tiên báo xu hướng và chạy thêm các lượt xác nhận trước khi đặt ngưỡng hiệu năng bắt buộc.
+Never claim a reliable improvement when the difference is smaller than normal environmental noise. Inspect spread (min/max, interquartile range, or standard deviation) alongside sample count. In noisy CI environments, track trends across runs and collect confirmation runs before enforcing strict performance gates.
 
-## 9. Kiểm chứng sản phẩm trước và sau tối ưu
+## 9. Verifying Outputs Before and After Optimization
 
-### 9.1. Kiểm thử tự động phải giữ cùng phạm vi
+### 9.1. Automated Tests Must Maintain Coverage
 
-Trước khi tối ưu, ghi lại danh sách test chạy, kết quả, report và target tạo report. Sau tối ưu, dùng đúng phạm vi đó, có cùng dữ liệu test và mã thoát phản ánh thất bại.
+Before optimizing, record the executed test list, results, reports, and report-generating target. Afterward, run the exact same scope with identical test data and ensure exit codes reflect test failures.
 
-Nếu dùng task `<junit>`, hãy cấu hình để test lỗi làm build thất bại bằng cơ chế phù hợp (ví dụ kết hợp thuộc tính lưu kết quả lỗi và `<fail>`). Chỉ tạo report XML nhưng cho build kết thúc 0 khi có test hỏng không đủ để coi là kiểm chứng đạt.
+When using `<junit>`, configure failures to fail the build appropriately (for example, using a failure property paired with `<fail>`). Generating XML reports while allowing the build to exit 0 on failing tests does not qualify as passing verification.
 
-Một thay đổi “tối ưu” bằng cách bỏ test chậm có thể rút ngắn thời gian, nhưng chỉ là thay đổi **mức độ kiểm chứng**. Nếu dự án chủ đích tách unit test và integration test thành hai pipeline, hãy báo riêng thời gian từng pipeline và giữ quy tắc chấp nhận của từng loại.
+An "optimization" achieved by skipping slow tests only changes **verification scope**, not build efficiency. If a project intentionally splits unit and integration tests into separate pipelines, report timings separately for each pipeline and preserve each stage's acceptance gates.
 
-### 9.2. Kiểm tra artifact về nội dung và khả năng chạy
+### 9.2. Inspecting Artifact Contents and Executability
 
-Với JAR:
+For a JAR:
 
 ```bash
 jar tf build/dist/app.jar
 java -jar build/dist/app.jar
 ```
 
-Kiểm tra ít nhất:
+Verify at minimum:
 
-- Các class và resource cần thiết có mặt, đặt đúng đường dẫn.
-- Manifest có `Main-Class`, version và các thuộc tính thực sự cần cho runtime.
-- Tệp không mong muốn (log, tệp tạm, test fixture nhạy cảm) không bị đưa vào artifact.
-- Ứng dụng có thể khởi động và thực hiện một thao tác mẫu.
-- Kích thước artifact thay đổi có lý do, không phải vì mất tệp cần thiết.
+- Required classes and resources are present at their expected paths.
+- The manifest includes `Main-Class`, version metadata, and runtime attributes.
+- Unwanted files (logs, temp files, sensitive test fixtures) did not enter the artifact.
+- The application starts and performs a sample operation.
+- Any change in artifact size has a valid explanation rather than missing required files.
 
-Đối với WAR/EAR, có thể bổ sung kiểm tra cấu trúc `WEB-INF/`, `META-INF/`, thư viện đi kèm, cấu hình servlet/server và smoke test trên máy chủ mục tiêu. Với ZIP phân phối, kiểm tra script, đường dẫn và quyền thực thi.
+For WAR/EAR archives, inspect `WEB-INF/`, `META-INF/`, bundled libraries, servlet/server configuration, and run a smoke test on the target server. For distribution ZIPs, check scripts, directory layout, and executable permissions.
 
-### 9.3. So sánh checksum: khi nào áp dụng?
+### 9.3. Checksum Comparison: When Does It Apply?
 
 **Linux:**
 
@@ -462,73 +462,73 @@ sha256sum build/dist/app.jar
 Get-FileHash -Algorithm SHA256 build/dist/app.jar
 ```
 
-Nếu hợp đồng sản phẩm yêu cầu output byte-identical, lưu checksum baseline rồi so sánh sau tối ưu với **cùng mã nguồn, dependency, toolchain và timestamp**. Khi checksum khác, hãy điều tra manifest, thứ tự entry, timestamp, quyền, cấu hình nén và nội dung class/resource.
+If the product contract requires byte-identical outputs, store baseline checksums and compare post-optimization under **identical source, dependencies, toolchain, and timestamps**. Whenever checksums differ, inspect manifests, entry ordering, timestamps, file permissions, compression settings, and class/resource contents.
 
-Nếu tối ưu chủ đích tạo byte khác (ví dụ thay mức nén ZIP, loại tệp thừa), hash khác không tự động là lỗi; lúc đó dùng test chức năng, so sánh nội dung cần giữ, API và khả năng triển khai để đánh giá. Nên mô tả rõ ngoại lệ này trong báo cáo thay đổi.
+If an optimization intentionally changes bytes (e.g., adjusting ZIP compression levels or removing redundant files), a different hash is not automatically an error; evaluate via functional tests, required contents, API compatibility, and deployability, and document that exception clearly in the change report.
 
-### 9.4. Kiểm tra incremental bằng thay đổi có kiểm soát
+### 9.4. Verifying Incremental Builds with Controlled Edits
 
-Tạo một chuỗi thao tác có thể lặp lại:
+Follow a repeatable sequence:
 
-1. Chạy `ant clean verify` để có trạng thái artifact nền hợp lệ.
-2. Sửa một tệp nguồn cụ thể; ví dụ đổi nội dung thông báo hoặc một hành vi có test đi kèm.
-3. Chạy `ant verify` **không dùng `clean`**; xác nhận bytecode cần thiết được cập nhật và test phản ánh thay đổi.
-4. Thêm một resource mới và đảm bảo nó được đưa vào archive nếu bộ lọc của build có trách nhiệm làm việc đó.
-5. Xóa hoặc đổi tên resource/class; kiểm tra artifact cuối không còn tệp cũ.
-6. Thực hiện clean build cùng revision cuối và so sánh **hành vi/nội dung mong đợi** của sản phẩm incremental với sản phẩm từ clean build.
+1. Run `ant clean verify` to establish a valid baseline artifact state.
+2. Modify one specific source file—for instance, change a message string or behavior covered by a test.
+3. Run `ant verify` **without `clean`**; confirm the necessary bytecode updates and tests reflect the edit.
+4. Add a new resource and confirm it enters the archive if included by build filters.
+5. Delete or rename a resource/class; confirm the final artifact no longer contains the stale entry.
+6. Run a clean build on the final state and compare **expected behavior and contents** between the incremental build and the clean build.
 
-Đối với `<javac>`, Ant kiểm tra file nguồn và class theo thời gian sửa đổi để lựa chọn biên dịch tăng dần; cơ chế này không thay thế một hệ thống theo dõi đầy đủ mọi quan hệ phụ thuộc Java. Khi thay đổi public API, sinh mã hoặc loại bỏ class, cần chú ý khả năng class đã biên dịch cũ còn sót. Đó là lý do bài đo incremental luôn phải có bước kiểm tra output, không chỉ đo số giây.
+For `<javac>`, Ant compares modification timestamps between sources and class files to decide incremental compilation; this mechanism does not track every Java dependency edge. When changing public APIs, generating code, or removing classes, watch out for stale compiled classes remaining behind. That is why incremental benchmarks must always inspect outputs, not just elapsed seconds.
 
-### 9.5. Kiểm tra lỗi có được phát hiện
+### 9.5. Verifying That Failures Are Still Caught
 
-Một phép thử hữu ích là **cố ý gây lỗi trong nhánh thử nghiệm**:
+A useful sanity check is **temporarily introducing a deliberate failure in a test branch**:
 
-- Sửa giá trị trả về của `App.message()` thành chuỗi khác nhưng giữ điều kiện của `AppTest`.
-- Chạy `ant test` hoặc `ant verify`; build phải **thất bại**.
-- Khôi phục nguồn đúng rồi chạy lại; build phải thành công.
+- Change the return value of `App.message()` to another string while leaving `AppTest`'s assertion unchanged.
+- Run `ant test` or `ant verify`; the build must **fail**.
+- Restore the original source and re-run; the build must pass.
 
-Điều này giúp xác nhận test thực sự được thực thi và lỗi không bị cấu hình như `failonerror="false"` âm thầm bỏ qua. Chỉ dùng thay đổi cố ý trong một workspace/thử nghiệm có thể khôi phục; không đưa lỗi có chủ đích vào mã nguồn phát hành.
+This confirms tests actually ran and errors are not silently swallowed by settings such as `failonerror="false"`. Perform deliberate breakage only in a disposable/reversible workspace; never commit intentional defects.
 
-## 10. Những hướng tối ưu Ant và rủi ro cần đo cùng
+## 10. Ant Optimization Ideas and Associated Correctness Risks
 
-| Ý tưởng tối ưu | Lợi ích có thể có | Tính đúng cần kiểm chứng |
-| --- | --- | --- |
-| Hạn chế `<javac>` vào đúng `srcdir`, pattern, module cần thiết | Ít file biên dịch hơn | Không bỏ thiếu class; thay API được cập nhật |
-| Sử dụng build incremental và `<uptodate>` hợp lý | Bỏ qua công việc nếu đầu vào không đổi | Điều kiện phải bao quát **mọi** dependency thật, kể cả file cấu hình và đầu ra bị xóa |
-| Giảm lượng tệp `<copy>`/`<zip>` phải quét | Ít I/O và nén hơn | Không thiếu resource và không lưu tệp cũ |
-| Cache dependency với Ivy hoặc repository nội bộ | Giảm tải mạng và thời gian phân giải | Phiên bản và checksum dependency không thay đổi ngoài chủ đích |
-| Tách target có thể chạy độc lập | Giảm đường găng khi chạy song song | Không có ghi đồng thời vào cùng output, thứ tự tạo artifact vẫn hợp lệ |
-| Dùng `<parallel>` cho công việc thật sự độc lập | Tận dụng CPU/I/O | Tránh race condition, ghi file đồng thời, phụ thuộc ẩn |
-| Tinh chỉnh `ANT_OPTS`/JVM memory | Giảm GC, tránh thiếu heap | Không phát sinh khác biệt do compiler/runtime, không vượt giới hạn CI |
-| Thay đổi mức nén JAR/ZIP | Giảm CPU hoặc dung lượng | Artifact giải nén đúng; kiểm tra yêu cầu byte-identical nếu có |
-| Giảm số lần chạy test tốn kém có chọn lọc | Phản hồi nhanh hơn cho developer | Tách rõ pipeline nhanh và đầy đủ, giữ cổng kiểm thử cần thiết |
+| Optimization idea | Potential benefit | Correctness checks required |
+|---|---|---|
+| Restricting `<javac>` to exact `srcdir`, patterns, and modules | Fewer files compiled | Ensure no required classes are missed; API changes propagate |
+| Using incremental builds and `<uptodate>` appropriately | Skips work when inputs are unchanged | Conditions must cover **all** real dependencies, including configs and deleted outputs |
+| Narrowing `<copy>`/`<zip>` scan scopes | Less I/O and compression | No missing resources and no lingering stale files |
+| Caching dependencies with Ivy or an internal repository | Less network traffic and faster resolution | Dependency versions and checksums remain unchanged |
+| Splitting independent targets | Shortens critical path under parallel runs | No concurrent writes to shared outputs; artifact ordering remains valid |
+| Using `<parallel>` for truly independent tasks | Better CPU/I/O utilization | Avoid race conditions, concurrent file writes, and hidden dependencies |
+| Tuning `ANT_OPTS`/JVM memory | Fewer GC pauses, avoids OOM | No compiler/runtime behavioral drift; stays within CI memory limits |
+| Adjusting JAR/ZIP compression level | Saves CPU or archive size | Archives extract cleanly; check byte-identical requirements if applicable |
+| Selectively reducing expensive test runs | Faster developer feedback | Clearly separate fast vs. full pipelines; retain required test gates |
 
-Đối với `<parallel>`, Ant không tự biến một target graph thành lịch trình song song an toàn. Người viết `build.xml` phải thiết kế các nhánh độc lập. Nếu hai nhánh cùng ghi `build/classes`, cùng xóa thư mục tạm hoặc cùng tạo một JAR, thời gian có thể giảm ở lượt thử nhưng artifact trở nên không xác định.
+With `<parallel>`, Ant does not automatically convert a target graph into a safe parallel schedule. The `build.xml` author must enforce branch independence. If two branches concurrently write to `build/classes`, delete the same temp folder, or build the same JAR, trial runs may look fast while artifacts become non-deterministic.
 
-Nếu dùng `<uptodate>` hoặc thuộc tính điều kiện như `if`/`unless` để bỏ một bước, hãy so sánh cả **kịch bản thay đổi có liên quan**; không được chỉ đo trường hợp không có gì thay đổi. Một bước bị bỏ nhầm vẫn có thể khiến Ant báo thành công, dù sản phẩm là bản cũ.
+When using `<uptodate>` or conditional attributes like `if`/`unless` to skip a step, test **relevant input-change scenarios** too—never benchmark only the no-change case. A mistakenly skipped step can still cause Ant to report success while shipping stale outputs.
 
-## 11. Thiết kế tiêu chí chấp nhận tối ưu
+## 11. Defining Optimization Acceptance Criteria
 
-Đặt tiêu chí trước khi đo, không chọn ngưỡng sau khi đã thấy số liệu. Một bộ tiêu chí thực tế có thể gồm:
+Define criteria before measuring rather than picking thresholds after seeing the numbers. A practical criteria set may include:
 
-| Nhóm | Ví dụ tiêu chí | Kết quả cần lưu |
-| --- | --- | --- |
-| Hiệu năng clean build | Median giảm ít nhất 15% so với baseline trong cùng điều kiện | Các thời gian từng lượt, median và phiên bản môi trường |
-| Hiệu năng incremental | Thời gian của thay đổi một tệp giảm, không phát sinh rebuild thừa | Dấu vết file được biên dịch lại và thời gian |
-| Unit/integration tests | Tất cả test bắt buộc thành công, không giảm số lượng test ngoài chủ đích | Report kiểm thử và exit code |
-| Artifact | Đủ class/resource, manifest hợp lệ, ứng dụng khởi chạy được | Danh sách entry, smoke test |
-| Tính cập nhật | Sửa/thêm/xóa nguồn được phản ánh đúng sau build incremental | Kết quả tình huống thử |
-| Tính tái lập | Cùng đầu vào cho cùng checksum nếu đây là yêu cầu | SHA-256 baseline và tối ưu |
-| Tài nguyên | Peak memory không vượt giới hạn runner | Log hoặc thông số giám sát |
+| Category | Example criterion | Artifacts/records to retain |
+|---|---|---|
+| Clean build performance | Median drops by at least 15% vs. baseline under identical conditions | Per-run times, median, and environment versions |
+| Incremental performance | Single-file edit build time drops without redundant full rebuilds | Trace of recompiled files and duration |
+| Unit/integration tests | All mandatory tests pass with no unintended test-count drop | Test reports and exit codes |
+| Artifacts | Complete classes/resources, valid manifest, application boots cleanly | Entry listing, smoke test results |
+| Freshness | Source/resource edits, additions, and deletions propagate under incremental builds | Results of incremental test cases |
+| Reproducibility | Identical inputs yield identical checksums if required | Baseline and post-optimization SHA-256 |
+| Resources | Peak memory stays within runner limits | Monitoring logs or telemetry |
 
-Ngưỡng **15%** ở bảng chỉ là ví dụ minh họa, không phải chuẩn chung. Một dự án có build mất 30 phút có thể đánh giá mức giảm 8% là rất đáng kể; với build 2 giây, chênh lệch 0,1 giây có thể nằm trong nhiễu đo. Tiêu chí nên phản ánh thời gian thực tiết kiệm, mức biến động và chi phí duy trì cấu hình tối ưu.
+The **15%** threshold in the table is illustrative, not a universal standard. A 30-minute build may treat an 8% cut as huge; on a 2-second build, a 0.1-second difference may fall inside measurement noise. Criteria should reflect absolute time saved, variance, and the maintenance cost of the optimization.
 
-### Cổng chất lượng trong CI
+### Quality Gates in CI
 
-Một pipeline hợp lý có thể triển khai theo luồng:
+A sound pipeline can follow this flow:
 
 ```text
-Checkout cùng revision
+Checkout same revision
           |
           v
       ant clean
@@ -540,94 +540,94 @@ Checkout cùng revision
    Artifact validation      Test reports
           |
           v
-     Smoke test
+      Smoke test
           |
           v
-  Ghi thời gian, checksum,
-  phiên bản JDK / Ant
+  Record timings, checksums,
+  JDK / Ant versions
           |
           v
-  So sánh baseline / ngưỡng
+   Compare baseline / threshold
           |
           v
-     Chấp nhận hoặc điều tra
+      Accept or investigate
 ```
 
-Với CI chạy trên máy dùng chung, không nên biến một ngưỡng thời gian quá sát thành điều kiện fail tuyệt đối sau **một** lượt đo. Có thể lưu xu hướng nhiều build trên runner tương đương và chỉ cảnh báo khi hồi quy lặp lại. Các kiểm tra đúng đắn như test thất bại, thiếu artifact hoặc checksum sai trong quy trình yêu cầu byte-identical vẫn phải chặn phát hành theo chính sách dự án.
+On shared CI runners, avoid turning a tight timing threshold into a hard failure based on **a single** run. Track trends across multiple builds on comparable runners and alert on repeated regressions. Correctness checks—failing tests, missing artifacts, or mismatched checksums when byte-identity is required—must always block release per project policy.
 
-## 12. Mẫu báo cáo kết quả tối ưu
+## 12. Optimization Results Report Template
 
-Một bản báo cáo ngắn nhưng đủ cơ sở review nên có:
+A concise, reviewable summary should include:
 
-**Mục tiêu và thay đổi:** giảm thời gian thực hiện một target cụ thể; nêu khác biệt trong `build.xml`, tài nguyên đầu vào hoặc cách xử lý phụ thuộc.
+**Objective and changes:** reduce runtime of a specific target; summarize diffs in `build.xml`, input resources, or dependency handling.
 
-**Điều kiện đo:** revision, Ant/JDK, hệ điều hành, cấu hình máy/runner, lệnh, loại build (clean/incremental), số lần chạy, cách warm-up và trạng thái cache.
+**Measurement conditions:** revision, Ant/JDK versions, OS, runner/machine specs, exact command, build type (clean/incremental), iteration count, warm-up procedure, and cache state.
 
-**Số liệu:** từng thời gian trước/sau, median, mức dao động, tiết kiệm tuyệt đối bằng giây, phần trăm giảm và speedup.
+**Metrics:** individual before/after timings, medians, spread, absolute savings in seconds, percentage reduction, and speedup.
 
-**Chứng cứ tính đúng:** test report, mã thoát, smoke test, danh sách artifact; checksum nếu cần; kiểm tra thay đổi source/resource và kết quả clean so với incremental.
+**Correctness evidence:** test reports, exit codes, smoke tests, artifact contents; checksums if applicable; source/resource mutation checks and clean vs. incremental output parity.
 
-**Giới hạn:** những môi trường chưa đo, thay đổi chủ đích về byte đầu ra, phụ thuộc vào cache, mức nhiễu CI hoặc khối lượng dữ liệu chưa đại diện.
+**Limitations:** unmeasured environments, intentional output-byte changes, cache dependencies, CI noise levels, or non-representative dataset sizes.
 
-Ví dụ cách viết kết luận kỹ thuật:
+Example technical conclusion:
 
-> Với cùng revision và cùng lệnh `ant clean verify` trên runner cố định, median của năm lượt đo giảm từ 122 giây xuống 95 giây (giảm khoảng 22,1%). Tất cả kiểm thử bắt buộc đều thành công; JAR chứa đầy đủ class/resource và vượt qua smoke test. Kịch bản sửa một file nguồn, thêm và xóa resource cũng tạo đầu ra đúng trong incremental build. Phép đo này áp dụng cho môi trường JDK và Ant đã ghi trong báo cáo; chưa suy rộng sang runner khác.
+> On the same revision and running `ant clean verify` on a fixed runner, the median across five runs dropped from 122 seconds to 95 seconds (an ~22.1% reduction). All required tests passed; the JAR contains all expected classes and resources and passes the smoke test. Controlled source edit, resource addition, and resource deletion scenarios also produced correct outputs under incremental builds. These measurements apply to the JDK and Ant versions recorded in the report and are not extrapolated to other runners.
 
-Con số trong ví dụ là giả định. Trong một dự án thật, **không được tuyên bố test hoặc phép đo đã chạy nếu chưa có log/kết quả tương ứng**.
+The figures in this example are hypothetical. In real projects, **never claim tests or benchmarks were executed without the corresponding logs and results**.
 
-## 13. Những sai lầm khiến số liệu tối ưu mất ý nghĩa
+## 13. Mistakes That Invalidate Optimization Metrics
 
-### Chỉ so thời gian báo bởi Ant, không xác minh mã thoát
+### Comparing Ant-Reported Time Without Checking Exit Codes
 
-Một task thất bại sớm làm tổng thời gian ngắn đi. Hãy coi build thất bại là **lượt đo không hợp lệ** và giữ log để điều tra.
+A task failing early shortens total duration. Treat any failed build as an **invalid benchmark run** and inspect logs to fix the failure.
 
-### So sánh clean build với build có cache
+### Comparing a Clean Build Against a Cached Build
 
-Một bên xóa `build/`, bên kia dùng class cũ thì không cùng khối lượng. Đánh giá clean và incremental như hai kịch bản riêng.
+One side wipes `build/` while the other reuses compiled classes—the workloads are unequal. Evaluate clean and incremental builds as separate scenarios.
 
-### Chỉ kiểm tra JAR tồn tại
+### Checking Only That the JAR Exists
 
-Một `app.jar` vẫn có thể thiếu dependency, thiếu resource hoặc chứa class cũ. Cần test, kiểm tra danh sách entry và thực thi artifact.
+`app.jar` can still exist while missing dependencies, missing resources, or holding stale classes. Run tests, inspect JAR entries, and execute the artifact.
 
-### Coi checksum khác là luôn sai hoặc luôn không quan trọng
+### Treating Any Checksum Mismatch as Always Fatal or Always Harmless
 
-Checksum khác có thể do timestamp ZIP, manifest, thứ tự entry, compression hoặc nội dung thật sự. Ý nghĩa của sai khác tùy hợp đồng sản phẩm; cần nêu rõ yêu cầu byte-identical hay tương đương chức năng.
+Checksum changes can stem from ZIP timestamps, manifests, entry order, compression, or actual code/resource differences. Significance depends on product contracts; explicitly state whether byte-identity or functional equivalence is required.
 
-### Bỏ qua biến động máy và số lần chạy
+### Ignoring Machine Variance and Run Counts
 
-Một lần nhanh hơn vài phần trăm không chứng minh tối ưu. Lặp phép đo, dùng median và giữ số liệu phân tán để phân biệt cải thiện với nhiễu.
+A single run faster by a few percent proves nothing. Repeat runs, report the median, and preserve spread data to separate genuine gains from noise.
 
-### Tối ưu task nhanh trong khi bỏ qua đường găng
+### Optimizing Fast Tasks While Ignoring the Critical Path
 
-Nếu thời gian chủ yếu ở biên dịch hoặc integration test, giảm vài mili giây của target đóng gói ít ảnh hưởng đến thời gian phát hành. Dùng số liệu profiler và tỷ trọng các bước để chọn ưu tiên.
+If compilation or integration tests dominate runtime, shaving milliseconds off packaging has little effect on release turnaround. Use profiler data and stage shares to guide priorities.
 
-### Sửa điều kiện cập nhật nhưng không thử thêm/xóa file
+### Editing Freshness Conditions Without Testing Additions and Deletions
 
-Một biểu thức `<uptodate>` thiếu dependency có thể trông rất nhanh vì build không làm điều cần làm. Test thay đổi đầu vào và so với sản phẩm từ clean build.
+An `<uptodate>` check missing a dependency looks blazingly fast simply because the build skips work it ought to do. Always test input mutations and compare against clean-build outputs.
 
-## 14. Bài thực hành gợi ý
+## 14. Suggested Practice Exercises
 
-1. Tạo dự án ví dụ ở mục 6. Chạy `ant -noinput clean verify`, `java -jar build/dist/app.jar` và `jar tf build/dist/app.jar`; ghi nhận kết quả.
-2. Dùng script mục 7 đo bảy lần clean build và lưu median, min/max cùng log. Ghi phiên bản Ant/JDK và môi trường.
-3. Xác định một thay đổi trong xử lý resource hoặc bước đóng gói mà bạn dự kiến giúp giảm thời gian trên một tập dữ liệu lớn hơn. Ghi giả thuyết trước khi thay đổi.
-4. Đo lại bằng cùng lệnh, dữ liệu và cách chạy; tính tỷ lệ cải thiện. Nếu số đo dao động quá nhiều, báo giới hạn thay vì cố gắng kết luận.
-5. Chạy kiểm thử, smoke test, liệt kê class/resource; thử sửa/thêm/xóa file và kiểm tra sản phẩm incremental.
-6. Giới thiệu một lỗi có chủ đích trong lớp `App` để xác nhận target `test` thật sự phát hiện lỗi. Khôi phục mã và xác nhận build thành công.
-7. Viết một báo cáo ngắn chỉ rõ thay đổi, kết quả đo, bằng chứng tính đúng và phạm vi áp dụng.
+1. Create the sample project from Section 6. Run `ant -noinput clean verify`, `java -jar build/dist/app.jar`, and `jar tf build/dist/app.jar`; record the outputs.
+2. Use the script in Section 7 to measure seven clean builds and save the median, min/max, and logs. Record Ant/JDK versions and environment details.
+3. Identify one change in resource handling or packaging that you expect to speed up builds on a larger dataset. Write down your hypothesis before making edits.
+4. Re-measure using the exact same command, data, and execution procedure; calculate the improvement rate. If variance is excessive, report that limitation rather than forcing a conclusion.
+5. Run tests, smoke tests, and inspect class/resource listings; test modifying, adding, and deleting files and verify incremental outputs.
+6. Introduce a deliberate bug in `App` to confirm the `test` target catches failures. Restore the code and confirm the build passes.
+7. Write a concise report detailing the changes, measured numbers, correctness evidence, and applicability scope.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Với Apache Ant, đánh giá hiệu năng cần bắt đầu từ **một kịch bản build xác định**, đo thời gian **lặp lại được** và xác định task đang chiếm thời gian. Mọi thay đổi tối ưu phải vượt qua những phép kiểm tra **sản phẩm đúng** phù hợp: test, cấu trúc artifact, chạy thực tế, cập nhật incremental và checksum nếu cần.
+In Apache Ant, evaluating performance must start from **a clearly defined build scenario**, collect **repeatable timings**, and locate the tasks consuming the most time. Every optimization must pass appropriate **output correctness** checks: automated tests, artifact structure, execution checks, incremental freshness, and checksums when required.
 
-Một build nhanh hơn chỉ có giá trị khi nó vẫn tạo ra **đúng sản phẩm cần phát hành**. Thời gian đo cung cấp bằng chứng về tốc độ; kiểm thử và xác minh artifact cung cấp bằng chứng về tính đúng. Hai loại bằng chứng cần được báo cáo cùng nhau.
+A faster build has value only when it still produces **the exact product intended for release**. Timing measurements provide evidence of speed; tests and artifact verification provide evidence of correctness. Both forms of evidence must always be reported together.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Ant Manual — Running Apache Ant](https://ant.apache.org/manual/running.html): lệnh chạy, logger và các tham số Ant.
-- [Apache Ant Manual — Buildfile](https://ant.apache.org/manual/using.html): project, target và quan hệ phụ thuộc.
-- [Apache Ant Manual — Javac](https://ant.apache.org/manual/Tasks/javac.html): biên dịch và giới hạn của cơ chế kiểm tra cập nhật.
-- [Apache Ant Manual — JUnit](https://ant.apache.org/manual/Tasks/junit.html): chạy test và xử lý lỗi.
-- [Apache Ant Manual — Jar](https://ant.apache.org/manual/Tasks/jar.html): tạo artifact và manifest.
-- [Apache Ant Manual — UpToDate](https://ant.apache.org/manual/Tasks/uptodate.html): điều kiện xem đầu ra đã cập nhật.
-- [Apache Ant Manual — Parallel](https://ant.apache.org/manual/Tasks/parallel.html): thực thi tác vụ song song.
-- [Apache Ant Manual — Checksum](https://ant.apache.org/manual/Tasks/checksum.html): tạo và xác minh checksum artifact.
+- [Apache Ant Manual — Running Apache Ant](https://ant.apache.org/manual/running.html): command-line usage, loggers, and Ant options.
+- [Apache Ant Manual — Buildfile](https://ant.apache.org/manual/using.html): projects, targets, and dependency relationships.
+- [Apache Ant Manual — Javac](https://ant.apache.org/manual/Tasks/javac.html): compilation and limitations of up-to-date checks.
+- [Apache Ant Manual — JUnit](https://ant.apache.org/manual/Tasks/junit.html): test execution and failure handling.
+- [Apache Ant Manual — Jar](https://ant.apache.org/manual/Tasks/jar.html): artifact packaging and manifests.
+- [Apache Ant Manual — UpToDate](https://ant.apache.org/manual/Tasks/uptodate.html): conditions for determining whether outputs are current.
+- [Apache Ant Manual — Parallel](https://ant.apache.org/manual/Tasks/parallel.html): concurrent task execution.
+- [Apache Ant Manual — Checksum](https://ant.apache.org/manual/Tasks/checksum.html): generating and verifying artifact checksums.

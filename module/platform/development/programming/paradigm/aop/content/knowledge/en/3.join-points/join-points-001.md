@@ -1,17 +1,17 @@
-# Phân biệt vị trí gọi và vị trí thực thi phương thức trong AOP
+# Distinguishing Method Call Sites and Method Execution Sites in AOP
 
-Trong lập trình hướng khía cạnh (*Aspect-Oriented Programming*, AOP), **điểm can thiệp** (*join point*) là một vị trí hoặc sự kiện trong quá trình thực thi mà cơ chế AOP có thể gắn hành vi bổ sung. Hai loại điểm can thiệp liên quan đến phương thức rất dễ bị nhầm:
+In Aspect-Oriented Programming (AOP), a **join point** is a point or event during execution where an AOP mechanism can attach additional behavior. Two method-related join point kinds are very easy to confuse:
 
-- **Method call join point (điểm gọi phương thức):** gắn với **nơi một lời gọi được phát ra**, nhìn từ phía mã đang gọi (*caller*).
-- **Method execution join point (điểm thực thi phương thức):** gắn với **việc phương thức đích thực sự bắt đầu chạy**, nhìn từ phía phương thức được gọi (*callee*).
+- **Method call join point:** tied to **where a call is issued**, viewed from the calling code (*caller*).
+- **Method execution join point:** tied to **the target method actually starting to run**, viewed from the called method (*callee*).
 
-Chúng có liên hệ vì một lời gọi bình thường thường dẫn đến một lần thực thi phương thức, nhưng **không phải cùng một ranh giới**. Ranh giới khác nhau dẫn tới phạm vi pointcut, ngữ cảnh quan sát, thứ tự advice và những lời gọi được bao phủ khác nhau.
+They are related because a normal call usually leads to a method execution, but they are **not the same boundary**. Different boundaries lead to different pointcut scopes, observable contexts, advice ordering, and covered calls.
 
-> **Phạm vi bài:** Giải thích AOP nói chung, từ trực giác cơ bản đến những trường hợp nâng cao về đa hình, ngoại lệ, đệ quy và kỹ thuật weaving. Các tên `call` và `execution` bên dưới biểu diễn *loại join point*; cú pháp pointcut chính xác và tập join point được hỗ trợ phụ thuộc công cụ AOP.
+> **Article scope:** Explains AOP in general, from basic intuition to advanced cases involving polymorphism, exceptions, recursion, and weaving techniques. The names `call` and `execution` below denote *join point kinds*; the exact pointcut syntax and supported set of join points depend on the AOP tool.
 
-## 1. Trực giác qua một lời gọi đơn giản
+## 1. Intuition Through a Simple Call
 
-Giả sử có hai phương thức Java:
+Suppose we have two Java methods:
 
 ```java
 class InvoiceService {
@@ -22,65 +22,65 @@ class InvoiceService {
 
 class InvoiceController {
     void submit(InvoiceService service) {
-        service.issueInvoice(); // [A] Vị trí gọi
+        service.issueInvoice(); // [A] Call site
     }
 }
 ```
 
-Đoạn này là mã minh họa, **không phải chương trình độc lập có `main`**.
+This snippet is illustrative code, **not a standalone program with `main`**.
 
-- **[A]** nằm ở `InvoiceController.submit(...)`: đây là *call site*, nơi biểu thức `service.issueInvoice()` phát sinh yêu cầu gọi phương thức.
-- Khi việc chuyển điều khiển thành công, JVM bắt đầu chạy thân `InvoiceService.issueInvoice()`: đây là *execution entry*, ranh giới vào phương thức đích.
-- Khi phương thức kết thúc, luồng điều khiển quay về phía biểu thức gọi ở [A] (trừ trường hợp luồng thực thi bị kết thúc bất thường ở mức runtime).
+- **[A]** is in `InvoiceController.submit(...)`: this is the *call site*, where the expression `service.issueInvoice()` issues a method call request.
+- When control transfers successfully, the JVM begins executing the body of `InvoiceService.issueInvoice()`: this is the *execution entry*, the entry boundary into the target method.
+- When the method finishes, control returns to the calling expression at [A] (unless execution terminates abnormally at the runtime level).
 
-Nếu đặt advice ở phía **call**, ta đang quan tâm đến **một lần đi qua vị trí phát sinh lời gọi**. Nếu đặt advice ở phía **execution**, ta quan tâm đến **một lần phương thức đích được thực thi**.
+If we place advice on the **call** side, we care about **a single pass through the location that issues the call**. If we place advice on the **execution** side, we care about **a single execution of the target method**.
 
-### Hình dung luồng điều khiển
+### Visualizing Control Flow
 
 ```text
 CALLER: InvoiceController.submit()       CALLEE: InvoiceService.issueInvoice()
 ----------------------------------       ------------------------------------
-Trước biểu thức gọi
+Before the call expression
     |
     +-- [method CALL join point]
     |             |
     |             +------------------> [method EXECUTION join point]
     |                                     |
-    |                                     +--> thân issueInvoice()
+    |                                     +--> issueInvoice() body
     |                                     |
-    |             <------------------ rời execution (return/throw)
+    |             <------------------ exit execution (return/throw)
     |
-    +-- rời call (return/throw)
+    +-- exit call (return/throw)
     |
-Tiếp tục trong submit() hoặc xử lý lỗi
+Continue in submit() or handle error
 ```
 
-Sơ đồ diễn tả trường hợp lời gọi đồng bộ thông thường. Một **around advice tại call** có thể bao quanh cả bước chuyển tới phương thức đích; một **around advice tại execution** bao quanh phần thực thi đích. Các khối advice thực tế được chèn bằng cơ chế weaving/interception của công cụ nên không nhất thiết tương ứng với một frame Java có tên rõ ràng.
+The diagram depicts a normal synchronous call. An **around advice at call** can wrap the entire transition to the target method; an **around advice at execution** wraps the target execution itself. Actual advice blocks are inserted via the tool's weaving/interception mechanism, so they do not necessarily correspond to a clearly named Java stack frame.
 
-## 2. Bảng so sánh hai loại join point
+## 2. Comparison Table of the Two Join Point Kinds
 
-| Góc nhìn | Method call | Method execution |
+| Perspective | Method call | Method execution |
 | --- | --- | --- |
-| Vị trí logic | Biểu thức/vị trí phát sinh lệnh gọi trong caller | Ranh giới vào phần thực thi phương thức đích |
-| Bên sở hữu ngữ cảnh | Phía gọi; tại sao và ở đâu phát sinh lời gọi | Phía được gọi; phương thức nào thực sự chạy |
-| Số vị trí tĩnh | Cùng một phương thức đích có thể được gọi từ nhiều call site | Một thân phương thức có thể phục vụ nhiều caller |
-| Đa hình | Call site có thể khai báo qua interface/kiểu cha | Body thực thi phụ thuộc dispatch runtime |
-| Điều kiện chọn | Có thể quan tâm tới nguồn gọi hoặc chữ ký được gọi | Có thể quan tâm tới phương thức/loại thực thi |
-| Ngữ cảnh caller | Thường dễ liên hệ với vị trí gọi | Không mặc nhiên biết một caller tĩnh duy nhất |
-| Ngữ cảnh callee | Có thể quan sát đối tượng được gọi, tùy công cụ | Gắn trực tiếp với target đang thực thi |
-| Lời gọi nội bộ | Mỗi biểu thức gọi nội bộ có thể là call join point nếu công cụ weave được | Method execution có thể xảy ra dù lời gọi đến từ trong cùng đối tượng |
-| Chiến lược triển khai | Cần hỗ trợ quan sát/chèn ở call site | Cần hỗ trợ quan sát/chèn ở execution entry |
-| Dùng khi nào | Chính sách gắn với **nơi phát lời gọi** | Chính sách gắn với **mọi lần chạy của đích** |
-| Tính phổ quát | Không phải engine AOP nào cũng hỗ trợ | Cũng không phải engine nào bao phủ mọi execution |
+| Logical location | Expression/location issuing the call in the caller | Entry boundary into executing the target method |
+| Context owner | Calling side; why and where the call is issued | Called side; which method actually runs |
+| Number of static locations | The same target method can be called from multiple call sites | One method body can serve multiple callers |
+| Polymorphism | A call site may be declared through an interface/supertype | The executed body depends on runtime dispatch |
+| Selection criteria | Can target the call source or the invoked signature | Can target the executed method/type |
+| Caller context | Often easy to relate to the call location | Does not inherently know a single static caller |
+| Callee context | Can observe the called object, depending on the tool | Tied directly to the executing target |
+| Internal calls | Each internal call expression can be a call join point if the tool can weave it | Method execution can occur even when the call comes from within the same object |
+| Deployment strategy | Requires observation/insertion support at the call site | Requires observation/insertion support at execution entry |
+| When to use | Policy tied to **where the call is issued** | Policy tied to **every run of the target** |
+| Universality | Not every AOP engine supports it | Nor does every engine cover every execution |
 
-**Lưu ý quan trọng:** “Có call join point” không nhất thiết đồng nghĩa advice chỉ chạy một lần. Một call site nằm trong vòng lặp có thể phát sinh rất nhiều sự kiện gọi ở thời gian chạy. Tương tự, “có một thân phương thức” không có nghĩa nó chỉ có một sự kiện execution: mỗi lần thực thi là một sự kiện riêng.
+**Important note:** "Having a call join point" does not necessarily mean the advice runs only once. A call site inside a loop can emit many call events at runtime. Likewise, "having one method body" does not mean it has only one execution event: each execution is a separate event.
 
-## 3. Call site là gì, và vì sao nó thuộc phía caller?
+## 3. What Is a Call Site, and Why Does It Belong to the Caller Side?
 
-**Call site** là một vị trí trong mã mà chương trình thực hiện lời gọi. Ví dụ:
+A **call site** is a location in code where the program makes a call. For example:
 
 ```java
-// Hai vị trí gọi tĩnh khác nhau.
+// Two different static call sites.
 class Checkout {
     void confirm(Billing billing) {
         billing.charge("ORDER-1");     // call site #1
@@ -98,21 +98,21 @@ interface Billing {
 }
 ```
 
-Mã trên chỉ nhằm nhận diện vị trí gọi và **không biên dịch độc lập vì chưa có implementation/cấu hình chạy**.
+The code above is only meant to identify call sites and **does not compile standalone because there is no implementation/run configuration**.
 
-Hai biểu thức `billing.charge(...)` thuộc hai caller khác nhau. Nếu một chính sách AOP chọn **vị trí gọi từ `Checkout`**, nó có thể áp dụng ở call site #1 nhưng không áp dụng ở #2, **ngay cả khi hai lời gọi đi tới cùng một implementation**. Ngược lại, nếu chính sách chọn *mọi lần thực thi* `BillingImpl.charge(...)`, nó có thể quan sát cả hai lời gọi vì cùng phương thức đích đã chạy.
+The two `billing.charge(...)` expressions belong to two different callers. If an AOP policy selects **call sites from `Checkout`**, it can apply at call site #1 but not at #2, **even when both calls go to the same implementation**. Conversely, if the policy selects *every execution* of `BillingImpl.charge(...)`, it can observe both calls because the same target method ran.
 
-### Một call site, nhiều lượt gọi
+### One Call Site, Multiple Invocations
 
 ```java
 for (String id : orderIds) {
-    billing.charge(id); // Một vị trí tĩnh, nhiều sự kiện gọi động
+    billing.charge(id); // One static location, many dynamic call events
 }
 ```
 
-Pointcut theo call site có thể khớp vị trí này và advice thực thi mỗi lần chương trình đi qua nó. Đừng đánh đồng **số vị trí trong source** với **số lần advice được kích hoạt**.
+A call-site pointcut can match this location, and the advice executes every time the program passes through it. Do not equate **the number of locations in source** with **the number of times advice is triggered**.
 
-### Nhiều call site, một implementation
+### Multiple Call Sites, One Implementation
 
 ```text
 Checkout.confirm() ---- call #1 -----+
@@ -120,13 +120,13 @@ Checkout.confirm() ---- call #1 -----+
 BatchJob.bill() ------- call #2 -----+
 ```
 
-Hai call site tĩnh khác nhau có thể dẫn đến hai lần execution khác nhau của cùng phương thức. Nếu muốn chính sách gắn với *mọi đường đi vào một implementation*, execution thường là góc nhìn phù hợp hơn.
+Two different static call sites can lead to two separate executions of the same method. If you want a policy attached to *every entry path into an implementation*, execution is usually the better perspective.
 
-## 4. Execution là gì, và vì sao thuộc phía callee?
+## 4. What Is Execution, and Why Does It Belong to the Callee Side?
 
-**Method execution join point** đại diện cho lần thực thi một phương thức đích. Khi một lệnh gọi chọn được implementation cụ thể và đi vào thân phương thức đó, phương thức thực hiện công việc của nó. Advice tại execution được xem là gắn với ranh giới chạy của phương thức.
+A **method execution join point** represents an execution of a target method. When a call resolves to a specific implementation and enters that method's body, the method performs its work. Advice at execution is considered attached to the method's runtime boundary.
 
-Ví dụ:
+For example:
 
 ```java
 class BillingImpl implements Billing {
@@ -137,26 +137,26 @@ class BillingImpl implements Billing {
     }
 
     private void validate(String orderId) {
-        // Kiểm tra dữ liệu.
+        // Validate data.
     }
 
     private void debit(String orderId) {
-        // Cập nhật trạng thái thanh toán.
+        // Update payment status.
     }
 }
 ```
 
-Đây là **mã minh họa**, không phải tệp độc lập; giả định interface `Billing` đã tồn tại.
+This is **illustrative code**, not a standalone file; it assumes the `Billing` interface already exists.
 
-Nếu công cụ hỗ trợ execution join point của `charge` và lựa chọn đúng phương thức đó, advice có thể chạy khi `charge` được thực thi bất kể caller xuất phát từ `Checkout`, `BatchJob` hay lớp khác.
+If the tool supports the execution join point of `charge` and selects that exact method, the advice can run whenever `charge` is executed regardless of whether the caller comes from `Checkout`, `BatchJob`, or another class.
 
-Điều này đặc biệt hữu ích cho các concern gắn với **hợp đồng hành vi của phương thức**: đo thời gian thực thi một API, theo dõi tổng số lần xử lý, kiểm toán thao tác nghiệp vụ tại ranh giới thực thi, hoặc thực thi một guard trước khi thân phương thức chạy.
+This is especially useful for concerns tied to a **method's behavioral contract**: measuring execution time of an API, tracking total processing counts, auditing business operations at the execution boundary, or enforcing a guard before the method body runs.
 
-Tuy nhiên, nếu yêu cầu là “chỉ audit khi được gọi từ `Checkout`”, chỉ chọn execution của `charge` thường chưa đủ vì execution đó có thể được kích hoạt từ nhiều caller. Việc truy tìm caller qua stack là một kỹ thuật khác, có giới hạn riêng và không biến execution thành call site.
+However, if the requirement is "audit only when called from `Checkout`", merely selecting the execution of `charge` is usually not enough because that execution can be triggered by many callers. Tracing the caller via the stack is a different technique with its own limitations and does not turn an execution into a call site.
 
-## 5. Thứ tự when call và execution cùng được can thiệp
+## 5. Ordering When Both Call and Execution Are Advised
 
-Giả sử một cơ chế AOP đủ khả năng weave advice cho **cả** call site và execution entry của cùng một lời gọi đồng bộ. Nếu mỗi advice bao quanh và đều gọi tiếp đúng một lần, thứ tự khái niệm có thể là:
+Suppose an AOP mechanism can weave advice for **both** the call site and the execution entry of the same synchronous call. If each advice wraps and proceeds exactly once, the conceptual ordering can be:
 
 ```text
 call.before
@@ -166,7 +166,7 @@ call.before
 call.after-returning
 ```
 
-Khi target ném ngoại lệ:
+When the target throws an exception:
 
 ```text
 call.before
@@ -176,19 +176,19 @@ call.before
 call.after-throwing
 ```
 
-Với xử lý dạng `finally`, các bước dọn dẹp ở phía execution chạy khi rời execution và các bước tương ứng ở phía call chạy khi rời call. **Đây là một kịch bản minh họa theo nesting tự nhiên**, không phải cam kết một thứ tự chuẩn cho mọi hệ thống AOP. Nhiều aspect cùng khớp một join point còn có quy tắc precedence riêng.
+With `finally`-style handling, cleanup steps on the execution side run when leaving execution, and the corresponding steps on the call side run when leaving the call. **This is an illustrative scenario following natural nesting**, not a guaranteed standard order for every AOP system. Multiple aspects matching the same join point also have their own precedence rules.
 
-### Call advice có thể thấy điều execution advice không thấy?
+### Can Call Advice See Things Execution Advice Cannot?
 
-Trong một số mô hình weaving tại call site, advice bao quanh phần phát lời gọi nên có thể quan sát các lỗi xảy ra trước khi target thực sự được vào, chẳng hạn một lời gọi gặp đối tượng nhận `null`. Nhưng **chi tiết thời điểm đánh giá receiver, đối số và thời điểm bắt đầu join point phụ thuộc ngữ nghĩa ngôn ngữ cùng cơ chế weaving**; không thể khẳng định mọi công cụ sẽ bắt được cùng một lỗi ở cùng vị trí.
+In some call-site weaving models, advice wraps the call issuance, so it can observe errors occurring before the target is actually entered—for example, a call encountering a `null` receiver. However, **the exact timing of receiver evaluation, argument evaluation, and when the join point begins depends on language semantics and the weaving mechanism**; one cannot assert that every tool catches the exact same error at the exact same point.
 
-Nếu chưa vào được thân phương thức, **không có lần thực thi thân phương thức ấy** để execution advice quan sát. Do đó, không nên cho rằng một lỗi nhìn thấy ở caller luôn chứng minh target đã chạy.
+If the method body is never entered, **there is no execution of that method body** for execution advice to observe. Therefore, you should not assume an error visible at the caller always proves the target ran.
 
-## 6. Ví dụ Java 17+ chạy được: hai vị trí gọi, hai implementation
+## 6. Runnable Java 17+ Example: Two Call Sites, Two Implementations
 
-Ví dụ này cố tình đặt các dòng log ở **phía caller** và **đầu/cuối thân phương thức đích** để làm lộ hai ranh giới. Những dòng log có tiền tố `CALL`/`EXEC` là **mô phỏng thủ công vị trí quan sát**, không phải advice được tự động weave. Ví dụ dùng Java chuẩn, nên chạy độc lập mà không cần thư viện AOP.
+This example intentionally places log statements on the **caller side** and at the **start/end of the target method body** to expose the two boundaries. The log lines prefixed with `CALL`/`EXEC` are **manual simulations of observation points**, not automatically woven advice. The example uses standard Java, so it runs standalone without any AOP library.
 
-Lưu tệp **`CallVsExecutionDemo.java`** bằng UTF-8:
+Save the file **`CallVsExecutionDemo.java`** as UTF-8:
 
 ```java
 public class CallVsExecutionDemo {
@@ -226,7 +226,7 @@ public class CallVsExecutionDemo {
         }
     }
 
-    // Call site #1: phát lời gọi từ useInTitle().
+    // Call site #1: issues a call from useInTitle().
     static String useInTitle(Formatter formatter) {
         System.out.println("CALL before useInTitle");
         try {
@@ -238,8 +238,8 @@ public class CallVsExecutionDemo {
         }
     }
 
-    // Call site #2: duy nhất một biểu thức gọi, nhận nhiều
-    // implementation runtime khác nhau qua tham số Formatter.
+    // Call site #2: a single call expression receiving multiple
+    // different runtime implementations via the Formatter parameter.
     static String useInReport(Formatter formatter, String value) {
         System.out.println("CALL before useInReport");
         try {
@@ -271,14 +271,14 @@ public class CallVsExecutionDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 CallVsExecutionDemo.java
 java CallVsExecutionDemo
 ```
 
-**Đầu ra chính xác** (không tính những thông báo riêng của môi trường terminal):
+**Exact output** (excluding terminal-specific messages):
 
 ```text
 CALL before useInTitle
@@ -310,21 +310,21 @@ CALL finally useInReport
 HANDLED invalid text
 ```
 
-### Phân tích kết quả
+### Result Analysis
 
-**Lần 1 — `useInTitle(upper)`:** lời gọi xảy ra ở call site #1. Việc dispatch đưa chương trình tới implementation `UpperFormatter.format`. Dòng `EXEC enter` chạy sau `CALL before`.
+**Run 1 — `useInTitle(upper)`:** the call occurs at call site #1. Dispatch takes the program to the `UpperFormatter.format` implementation. `EXEC enter` runs after `CALL before`.
 
-**Lần 2 — `useInReport(upper, "beta")`:** call site #2 khác #1 nhưng lại dẫn tới cùng phương thức `UpperFormatter.format`. Đây là bằng chứng một execution target có thể nhận lời gọi từ nhiều vị trí.
+**Run 2 — `useInReport(upper, "beta")`:** call site #2 differs from #1 yet leads to the same `UpperFormatter.format` method. This demonstrates that one execution target can receive calls from multiple locations.
 
-**Lần 3 — `useInReport(bracket, "gamma")`:** vẫn ở call site #2, nhưng runtime target đổi thành `BracketFormatter.format`. Đây là bằng chứng một call site có thể đưa đến nhiều implementation tùy đối tượng tại thời điểm chạy.
+**Run 3 — `useInReport(bracket, "gamma")`:** still at call site #2, but the runtime target changes to `BracketFormatter.format`. This demonstrates that one call site can lead to multiple implementations depending on the object at runtime.
 
-**Lần 4 — `useInReport(upper, "fail")`:** target ném `IllegalArgumentException`. Execution chạy phần xử lý lỗi và `finally` trước khi caller nhận ngoại lệ rồi chạy phần `catch/finally` của mình. Kết quả không có dòng `EXEC return` hay `CALL return` cho lần này.
+**Run 4 — `useInReport(upper, "fail")`:** the target throws `IllegalArgumentException`. Execution runs its error handling and `finally` before the caller receives the exception and runs its own `catch/finally`. Consequently, there is no `EXEC return` or `CALL return` line for this run.
 
-**Giới hạn của ví dụ:** việc chèn thủ công `System.out.println(...)` không tạo ra join point AOP thật. Trong AOP, pointcut/advice nằm ngoài phương thức đích và được công cụ kết hợp vào vị trí phù hợp. Ví dụ làm rõ **ranh giới quan sát và thứ tự dòng điều khiển**, sau đó ta mới chọn đúng cơ chế can thiệp khi triển khai.
+**Limitation of the example:** manually inserting `System.out.println(...)` does not create real AOP join points. In AOP, pointcuts/advice reside outside the target method and are combined into appropriate locations by the tool. The example clarifies **observation boundaries and control-flow ordering**, after which we choose the right interception mechanism during implementation.
 
-## 7. Đa hình: chữ ký lời gọi và phương thức thực chạy không luôn trùng nhau
+## 7. Polymorphism: The Call Signature and the Executed Method Do Not Always Match
 
-Đây là một trong những khác biệt quan trọng nhất.
+This is one of the most important differences.
 
 ```java
 interface Notifier {
@@ -350,45 +350,45 @@ void dispatch(Notifier notifier) {
 }
 ```
 
-Mã là **minh họa ý tưởng** đặt trong một phạm vi phù hợp, không phải tệp Java độc lập.
+This code is a **conceptual illustration** placed in a suitable scope, not a standalone Java file.
 
-Ở caller, biểu thức `notifier.send("Hi")` được viết thông qua kiểu khai báo `Notifier`. Runtime quyết định implementation nào thực thi, dựa trên đối tượng thực tế. Vì vậy:
+On the caller side, the expression `notifier.send("Hi")` is written against the declared type `Notifier`. The runtime decides which implementation executes based on the actual object. Therefore:
 
-- Một **pointcut theo method call** có thể chọn lệnh gọi nhìn từ kiểu/interface `Notifier` hoặc thông tin call site mà cơ chế hỗ trợ.
-- Một **pointcut theo method execution** có thể chọn execution của `EmailNotifier.send` và loại trừ `ConsoleNotifier.send`, nếu cơ chế hỗ trợ nhận diện execution tương ứng.
-- Điều kiện khớp dựa trên **chữ ký khai báo tĩnh** và **loại đối tượng runtime** có thể cho kết quả khác nhau.
+- A **method-call pointcut** can select the call as seen from the `Notifier` type/interface or the call-site information supported by the mechanism.
+- A **method-execution pointcut** can select the execution of `EmailNotifier.send` and exclude `ConsoleNotifier.send`, if the mechanism supports identifying the corresponding execution.
+- Matching conditions based on **static declared signature** and **runtime object type** can yield different results.
 
-Đừng đồng nhất “method được nhắc trong source” với “implementation đã chạy”. Với **overriding**, dynamic dispatch có thể chọn override; với **overloading**, trình biên dịch lựa chọn overload dựa trên kiểu/đối số ở compile time, rồi quy tắc dispatch tương ứng được áp dụng. Khi viết pointcut, phải biết đang khớp *mẫu chữ ký nào* và cơ chế có xét runtime target hay không.
+Do not equate "the method mentioned in source" with "the implementation that ran". With **overriding**, dynamic dispatch can choose an override; with **overloading**, the compiler selects the overload based on compile-time types/arguments, and then the corresponding dispatch rules apply. When writing a pointcut, you must know *which signature pattern* is being matched and whether the mechanism considers the runtime target.
 
-### Phương thức được thừa kế và interface
+### Inherited Methods and Interfaces
 
-Trong thiết kế đối tượng, caller có thể biết một interface nhưng thân phương thức nằm ở class triển khai hoặc class cha. Nếu chỉ chọn execution theo một kiểu cụ thể, có thể bỏ lọt phương thức được kế thừa/override hoặc phương thức mặc định (*default method*) tùy cách công cụ ánh xạ chữ ký và bytecode. Đừng suy luận pointcut chỉ dựa vào tên hiển thị trong IDE; hãy kiểm thử những implementation và đường gọi thực tế.
+In object-oriented design, a caller may know an interface while the method body lives in an implementing class or superclass. Selecting execution only on a specific type may miss inherited/overridden methods or *default methods*, depending on how the tool maps signatures and bytecode. Do not infer pointcut behavior solely from names shown in an IDE; test the actual implementations and call paths.
 
-## 8. Phân biệt khi có nhiều caller, wrapper và chuỗi lời gọi
+## 8. Distinguishing When There Are Multiple Callers, Wrappers, and Call Chains
 
-Một luồng đồng bộ có thể gồm nhiều cấp:
+A synchronous flow can span multiple layers:
 
 ```text
 UI.submit()
-  -> Controller.placeOrder()    [call ở UI]
-       -> Service.reserve()     [call ở Controller]
-            -> Database.save()  [call ở Service]
+  -> Controller.placeOrder()    [call in UI]
+       -> Service.reserve()     [call in Controller]
+            -> Database.save()  [call in Service]
 ```
 
-Ở đây có ít nhất ba vị trí gọi khác nhau và ba lần execution có thể quan sát, tùy loại join point và phạm vi weaving. Một aspect chọn **call từ `Controller` vào `Service`** có ý nghĩa “chính sách tại ranh giới tầng caller này”. Một aspect chọn **execution của `Service.reserve`** có nghĩa “mỗi lần service này thực hiện nghiệp vụ”, bất kể ai gọi nó.
+Here there are at least three distinct call sites and three observable executions, depending on the join point kind and weaving scope. An aspect selecting **calls from `Controller` into `Service`** means "a policy at this caller layer boundary". An aspect selecting **execution of `Service.reserve`** means "every time this service performs the business operation", regardless of who calls it.
 
-Nếu thêm một client khác, chẳng hạn batch job gọi trực tiếp `Service.reserve`, pointcut dựa trên *call từ Controller* có thể bỏ qua lượt batch. Pointcut execution ở service có thể vẫn áp dụng. Chọn loại join point phải xuất phát từ **ý nghĩa chính sách** chứ không chỉ vì cú pháp biểu thức ngắn.
+If another client is added—for example, a batch job calling `Service.reserve` directly—a pointcut based on *calls from Controller* may miss the batch run. An execution pointcut on the service can still apply. Choosing the join point kind must stem from **policy semantics**, not merely from shorter expression syntax.
 
-### Call-side concern và execution-side concern
+### Call-Side Concerns vs. Execution-Side Concerns
 
-- **Call-side:** giám sát mọi lời gọi từ một thành phần sang một API ngoài, thu thập thống kê phụ thuộc, giới hạn hoạt động do một caller phát ra hoặc áp dụng policy ở boundary caller cụ thể.
-- **Execution-side:** đo tổng thời gian của một phương thức đích, audit mọi lần thực thi một hành vi, gắn dữ liệu trace cho một nhóm implementation, hoặc kiểm tra bất biến ở ranh giới method body.
+- **Call-side:** monitoring all calls from a component to an external API, collecting dependency statistics, throttling activity emitted by a caller, or applying a policy at a specific caller boundary.
+- **Execution-side:** measuring total duration of a target method, auditing every execution of a behavior, attaching trace data for a group of implementations, or checking invariants at the method body boundary.
 
-Đây là những ví dụ định hướng thiết kế, không khẳng định tất cả công cụ AOP đều hỗ trợ mọi tiêu chí pointcut tương ứng.
+These are design-guiding examples, not a claim that every AOP tool supports all corresponding pointcut criteria.
 
-## 9. Lời gọi nội bộ trong cùng đối tượng (*self-invocation*)
+## 9. Calls Within the Same Object (*Self-Invocation*)
 
-Giả sử:
+Suppose:
 
 ```java
 class PriceCalculator {
@@ -397,26 +397,26 @@ class PriceCalculator {
     }
 
     void normalize() {
-        // Công việc nội bộ.
+        // Internal work.
     }
 }
 ```
 
-Có một biểu thức gọi `normalize()` bên trong `calculate()`; việc vào thân `normalize()` là một sự kiện execution. Nếu một công cụ có khả năng **weave trực tiếp cả call site nội bộ và execution entry** trong bytecode, về nguyên tắc hai loại điểm can thiệp có thể được nhận diện.
+There is a call expression `normalize()` inside `calculate()`; entering the body of `normalize()` is an execution event. If a tool can **directly weave both the internal call site and the execution entry** in bytecode, in principle both join point kinds can be recognized.
 
-Nhưng nếu chương trình dùng **proxy đứng ngoài đối tượng**, lời gọi `calculate()` đi qua proxy không khiến `this.normalize()` trong target tự động quay ra proxy. Khi đó lời gọi nội bộ có thể **không bị interception**, dù `normalize()` vẫn thực thi bình thường.
+However, if the program uses a **proxy sitting outside the object**, a call to `calculate()` going through the proxy does not automatically make `this.normalize()` inside the target go back out through the proxy. In that case, the internal call may **not be intercepted**, even though `normalize()` still executes normally.
 
-Phải phân biệt:
+We must distinguish:
 
-1. **Bản chất join point:** mã nội bộ vẫn có một lời gọi và một execution.
-2. **Khả năng quan sát của công cụ:** proxy, weaving lúc biên dịch và weaving bytecode có phạm vi can thiệp khác nhau.
-3. **Đường đi runtime:** việc lời gọi thực sự đi qua lớp trung gian hay không quyết định advice của interceptor có chạy hay không.
+1. **Nature of the join point:** internal code still has a call and an execution.
+2. **Tool observability:** proxies, compile-time weaving, and bytecode weaving have different interception scopes.
+3. **Runtime path:** whether the call actually passes through the intermediary determines whether the interceptor's advice runs.
 
-Kết luận “self-invocation luôn bỏ qua AOP” là quá rộng. Nó đúng với những chiến lược can thiệp *phụ thuộc hoàn toàn vào đường gọi qua proxy*; không phải định luật cho mọi kỹ thuật AOP.
+Concluding that "self-invocation always bypasses AOP" is too broad. It is true for interception strategies that *rely entirely on calls passing through a proxy*; it is not a universal law for every AOP technique.
 
-## 10. Đệ quy và số lượng join point động
+## 10. Recursion and Dynamic Join Point Counts
 
-Với phương thức đệ quy:
+With a recursive method:
 
 ```java
 static int factorial(int n) {
@@ -424,91 +424,91 @@ static int factorial(int n) {
 }
 ```
 
-Có một **call site tự gọi** bên trong thân phương thức, nhưng khi chạy `factorial(4)`, chương trình vào thân `factorial` với `n = 4, 3, 2, 1`: bốn lần execution. Call site đệ quy bên trong phương thức chỉ được đánh giá ở các lượt `n = 4, 3, 2`, tức ba lần phát sinh lời gọi đệ quy; ngoài ra còn có lời gọi ban đầu từ nơi bắt đầu `factorial(4)`.
+There is one **self-calling call site** inside the method body, yet when running `factorial(4)`, the program enters the body of `factorial` with `n = 4, 3, 2, 1`: four executions. The recursive call site inside the method is evaluated only on turns `n = 4, 3, 2`, i.e., three recursive call issuances; in addition, there is the initial call from wherever `factorial(4)` started.
 
-Hai hệ quả:
+Two consequences:
 
-- Advice tại **execution** của `factorial` có thể được kích hoạt cho từng lượt vào thân nếu cơ chế bao phủ cả bốn lần.
-- Advice tại **call site đệ quy** có thể kích hoạt cho ba lượt tự gọi; lời gọi đầu tiên đến `factorial(4)` thuộc một call site khác.
+- Advice at the **execution** of `factorial` can trigger for each body entry if the mechanism covers all four runs.
+- Advice at the **recursive call site** can trigger for the three self-calls; the first call to `factorial(4)` belongs to a different call site.
 
-Nếu advice dùng around rồi **gọi tiếp nhiều lần**, lượng execution có thể tăng so với logic ban đầu. Nếu advice của một join point tự tạo lời gọi khớp chính pointcut, có nguy cơ reentrancy/đệ quy không chủ ý; cần giới hạn phạm vi và thiết kế guard.
+If an advice uses `around` and **proceeds multiple times**, the number of executions can increase relative to the original logic. If advice on a join point itself makes a call matching the same pointcut, there is a risk of unintended reentrancy/recursion; scope limits and guards are needed.
 
-### Lưu ý về số lượng
+### Note on Counts
 
-Không phải quy tắc “một call event bằng đúng một execution event” luôn đúng. Một advice ở call join point có thể chặn không gọi đích, thay kết quả hoặc thử lại theo chính sách; lỗi cũng có thể phát sinh trước khi vào thân phương thức. Tương tự, một execution join point có thể bắt nguồn từ reflection hoặc các cơ chế triệu gọi không có call site Java dạng thông thường mà source code của bạn dễ chỉ ra. **Số lần advice thực tế phải kiểm chứng theo ngữ nghĩa cơ chế đang dùng.**
+The rule "one call event equals exactly one execution event" does not always hold. Advice at a call join point may block calling the target, replace the result, or retry according to policy; errors can also occur before entering the method body. Similarly, an execution join point may originate from reflection or invocation mechanisms without a conventional Java call site that your source code readily points to. **Actual advice counts must be verified according to the semantics of the mechanism in use.**
 
-## 11. Nếu ngoại lệ xảy ra trước khi vào thân phương thức thì sao?
+## 11. What If an Exception Occurs Before Entering the Method Body?
 
-Khi đọc log, rất dễ suy luận nhầm “caller đã thực hiện lời gọi” thành “callee đã bắt đầu chạy”.
+When reading logs, it is easy to mistakenly infer "the caller made the call" as "the callee started running".
 
-Xét:
+Consider:
 
 ```java
 InvoiceService service = null;
 service.issueInvoice();
 ```
 
-Lệnh ở caller là một **biểu thức gọi** về mặt cú pháp, nhưng quá trình thực hiện sẽ ném `NullPointerException` vì receiver null, **không chạy thân `InvoiceService.issueInvoice()`**. Một cơ chế được weave tại call site có thể có điểm quan sát khác với cơ chế được weave tại execution entry; thứ tự evaluation và cách chèn advice quyết định điều gì quan sát được.
+The statement in the caller is syntactically a **call expression**, but execution will throw a `NullPointerException` because the receiver is null, **without running the body of `InvoiceService.issueInvoice()`**. A mechanism woven at the call site may have a different observation point than one woven at execution entry; evaluation order and advice insertion determine what gets observed.
 
-Một tình huống khác:
+Another situation:
 
 ```java
 service.issueInvoice(buildInvoiceData());
 ```
 
-Nếu `buildInvoiceData()` ném ngoại lệ trong quá trình đánh giá đối số, lời gọi đến `issueInvoice(...)` không hoàn tất bước chuẩn bị và thân của nó không bắt đầu chạy. Nếu cần theo dõi chính xác “đã thử gọi API” so với “API thật sự được vào”, phải định nghĩa rõ ranh giới đo lường và kiểm thử ngoại lệ xảy ra ở từng phía.
+If `buildInvoiceData()` throws an exception while evaluating arguments, the call to `issueInvoice(...)` does not finish preparing and its body does not start running. If you need to distinguish accurately between "attempted to call the API" and "the API was actually entered", you must clearly define the measurement boundary and test exceptions occurring on each side.
 
-Các trường hợp như lỗi truy cập class, linkage error, reflection hoặc native call cũng cần phân tích theo ngữ nghĩa của JVM và cơ chế AOP cụ thể; không coi tất cả lỗi quanh biểu thức gọi là ngoại lệ do thân target ném ra.
+Cases such as class access errors, linkage errors, reflection, or native calls also need to be analyzed according to JVM and specific AOP mechanism semantics; do not treat every error around a call expression as an exception thrown by the target body.
 
-## 12. Khi dùng proxy/interceptor, ta đang quan sát ranh giới nào?
+## 12. When Using a Proxy/Interceptor, Which Boundary Are We Observing?
 
-Một **runtime proxy** nhận lời gọi từ caller thay cho target, chạy logic bổ sung rồi chuyển tiếp. Nó thường quan sát **lời gọi đi qua proxy** và có thể thiết lập một ranh giới interception hữu ích. Tuy nhiên, không nên đồng nhất điều đó một cách tự động với *mọi method call join point ở mọi nơi* hoặc *mọi execution join point trong bytecode target*.
+A **runtime proxy** receives calls from callers on behalf of a target, runs additional logic, and then forwards the call. It typically observes **calls passing through the proxy** and can establish a useful interception boundary. However, that should not be automatically equated with *every method call join point everywhere* or *every execution join point in the target bytecode*.
 
 ```text
-caller -> proxy (interception) -> target.method()   [đi qua trung gian]
-caller -----------------------> target.method()   [đi thẳng]
-target.method() -> this.helper()                    [gọi nội bộ]
+caller -> proxy (interception) -> target.method()   [passes through intermediary]
+caller -----------------------> target.method()   [direct call]
+target.method() -> this.helper()                    [internal call]
 ```
 
-Chỉ đường đầu tiên chắc chắn đi qua chính proxy trong sơ đồ. Hai đường còn lại có thể bỏ qua interception ở proxy. Nếu muốn chọn các **call site tĩnh** từ caller cụ thể, proxy dùng chung trước target thường không tự phân biệt được chính xác từng vị trí source call. Nếu muốn mọi **execution** kể cả self-invocation, đôi khi cần kỹ thuật weaving khác.
+Only the first path definitely passes through the proxy itself in the diagram. The other two paths can bypass proxy interception. If you want to select **static call sites** from a specific caller, a shared proxy in front of the target generally cannot distinguish each individual source call site by itself. If you want every **execution** including self-invocation, a different weaving technique is sometimes required.
 
-Trong Java, `java.lang.reflect.Proxy` dựa trên interface và chuyển các lời gọi trên proxy tới `InvocationHandler`. Đây là cơ chế interceptor chuẩn để học về chain advice, nhưng **không phải bằng chứng rằng Java SE tự hỗ trợ đầy đủ pointcut `call`/`execution`**. Hai loại join point ấy thuộc mô hình AOP và chỉ hiện hữu như điểm có thể weave khi công cụ có cơ chế hỗ trợ tương ứng.
+In Java, `java.lang.reflect.Proxy` is interface-based and dispatches calls on the proxy to an `InvocationHandler`. This is a standard interceptor mechanism for learning about advice chains, but **it is not proof that Java SE natively supports full `call`/`execution` pointcuts**. Those two join point kinds belong to an AOP model and exist as weaveable points only when a tool provides corresponding support.
 
-## 13. Weaving ảnh hưởng đến việc quan sát call/execution
+## 13. How Weaving Affects Call/Execution Observation
 
-| Cơ chế | Góc nhìn thực tế | Khả năng/giới hạn cần lưu ý |
+| Mechanism | Practical perspective | Capabilities/limitations to note |
 | --- | --- | --- |
-| **Compile-time weaving** | Biến đổi chương trình khi biên dịch | Có thể can thiệp call site hoặc execution entry nếu công cụ hỗ trợ và mã cần weave nằm trong phạm vi build. |
-| **Post-compile weaving** | Biến đổi bytecode đã biên dịch | Cần bảo đảm artifact đúng đã được biến đổi; call site nằm ở caller có thể cần weave cả caller. |
-| **Load-time weaving** | Biến đổi class khi được JVM nạp | Class loader, thứ tự nạp và danh sách class được weave ảnh hưởng phạm vi can thiệp. |
-| **Runtime proxy/interception** | Quan sát lời gọi qua đối tượng trung gian | Không tự động phủ mọi call site hay lời gọi nội bộ. |
+| **Compile-time weaving** | Transforms the program during compilation | Can advise call sites or execution entries if the tool supports it and the code to weave is within the build scope. |
+| **Post-compile weaving** | Transforms already-compiled bytecode | Must ensure the right artifacts are transformed; call sites in callers may require weaving the callers as well. |
+| **Load-time weaving** | Transforms classes as they are loaded by the JVM | Class loaders, load order, and the list of woven classes affect interception scope. |
+| **Runtime proxy/interception** | Observes calls through an intermediary object | Does not automatically cover every call site or internal calls. |
 
-Điểm đặc biệt quan trọng là **mã sở hữu vị trí can thiệp**:
+A particularly important point is **which code owns the interception location**:
 
-- Muốn can thiệp **call site**, hệ thống có thể phải instrument/weave phần mã caller nơi chứa lệnh gọi.
-- Muốn can thiệp **execution entry**, hệ thống có thể cần instrument/weave class định nghĩa thân phương thức.
-- Nếu chỉ kiểm soát một bên (ví dụ thư viện caller hoặc target) thì tính khả thi của điểm can thiệp có thể rất khác nhau.
+- To advise a **call site**, the system may have to instrument/weave the caller code containing the call instruction.
+- To advise an **execution entry**, the system may need to instrument/weave the class defining the method body.
+- If you control only one side (e.g., caller or target library), the feasibility of the join point can differ greatly.
 
-Ví dụ, một ứng dụng không sở hữu bytecode của một số caller có thể gặp giới hạn khi muốn weave call site trong caller ấy. Mặt khác, instrument execution của một API do mình sở hữu có thể dễ quản lý hơn vì nó tập trung tại implementation. Đây là hệ quả về **vị trí cần chèn mã**, không phải cam kết rằng một kỹ thuật nhất định luôn hỗ trợ mọi loại pointcut.
+For instance, an application that does not own the bytecode of certain callers may face limitations when trying to weave call sites in those callers. On the other hand, instrumenting the execution of an API you own can be easier to manage because it is centralized at the implementation. This is a consequence of **where code needs to be inserted**, not a promise that a given technique always supports every kind of pointcut.
 
-## 14. Ngữ cảnh `this`, `target` và caller/callee
+## 14. `this`, `target`, and Caller/Callee Context
 
-Một số mô hình AOP cung cấp khả năng bind đối tượng *hiện tại* và *đối tượng đích* của join point. Tên như `this` và `target` có thể xuất hiện trong ngôn ngữ pointcut, nhưng ý nghĩa chính xác phụ thuộc loại join point và công cụ.
+Some AOP models provide ways to bind the *current* object and the *target* object of a join point. Names like `this` and `target` may appear in a pointcut language, though their exact meaning depends on the join point kind and the tool.
 
-Với mô hình call/execution định hướng đối tượng cổ điển:
+In the classic object-oriented call/execution model:
 
-- Tại **method call**, *caller-side this* có thể là đối tượng đang thực thi mã phát lời gọi (nếu call site nằm trong một phương thức instance); *target* là receiver mà lời gọi hướng đến.
-- Tại **method execution**, đối tượng đang thực thi thân method và receiver đích thường là cùng instance của callee trong lời gọi instance thông thường.
-- Với **phương thức static**, không có receiver instance theo nghĩa của lời gọi instance. Không mặc định `this`/`target` luôn tồn tại hay luôn mang đối tượng cùng kiểu.
-- Với **proxy**, những khái niệm đối tượng proxy, target thực và runtime receiver cần được kiểm tra theo API cụ thể; không áp đặt ánh xạ chung cho mọi công cụ.
+- At a **method call**, the *caller-side this* can be the object executing the code that issues the call (if the call site is inside an instance method); *target* is the receiver toward which the call is directed.
+- At a **method execution**, the object executing the method body and the target receiver are normally the same callee instance in a regular instance call.
+- For **static methods**, there is no receiver instance in the sense of an instance call. Do not assume `this`/`target` always exist or always hold objects of the same type.
+- With **proxies**, the concepts of proxy object, actual target, and runtime receiver must be checked against the specific API; do not impose a single universal mapping across all tools.
 
-Những khác biệt đó giải thích vì sao pointcut theo **caller type** thường cần vị trí call, còn pointcut theo **implementation type** thường tự nhiên hơn ở execution. Tuy vậy, nhiều hệ thống có thêm khả năng suy diễn/giới hạn theo ngữ cảnh runtime, nên đây là định hướng lựa chọn, không phải quy tắc bất biến.
+These differences explain why pointcuts based on **caller type** often need call sites, while pointcuts based on **implementation type** are often more natural at execution. Still, many systems offer additional ways to infer/constrain via runtime context, so this is a selection guideline rather than an immutable rule.
 
-## 15. Reflection, method handles và lời gọi gián tiếp
+## 15. Reflection, Method Handles, and Indirect Calls
 
-Một phương thức có thể được thực thi mà source code caller không chứa biểu thức trực tiếp `target.method()`.
+A method can execute without caller source code containing a direct `target.method()` expression.
 
-Ví dụ reflection:
+Reflection example:
 
 ```java
 java.lang.reflect.Method method =
@@ -516,15 +516,15 @@ java.lang.reflect.Method method =
 method.invoke(service);
 ```
 
-Đây là **đoạn minh họa đặt trong phạm vi có biến `service`, có thể ném checked exceptions**.
+This is an **illustrative snippet placed in a scope with a `service` variable, and it can throw checked exceptions**.
 
-Biểu thức Java trực tiếp được viết ở đây là `method.invoke(service)`. Bên trong cơ chế reflection, runtime có thể dẫn đến việc thân `InvoiceService.issueInvoice` thực sự chạy. Một cơ chế **execution weaving** trên thân `issueInvoice` có thể quan sát lần thực thi ấy. Một pointcut **call** tại biểu thức source `service.issueInvoice()` ban đầu thì không thể giả định đã khớp vì biểu thức đó không tồn tại tại vị trí reflection trên.
+The direct Java expression written here is `method.invoke(service)`. Inside the reflection mechanism, the runtime can cause the `InvoiceService.issueInvoice` body to actually run. An **execution weaving** mechanism on the body of `issueInvoice` can observe that execution. A **call** pointcut on the original `service.issueInvoice()` source expression cannot be assumed to match because that expression does not exist at the reflection site above.
 
-Các API như method handles, proxy hay callback có đường gọi riêng. Khi cần bảo đảm thu thập mọi lượt chạy của một implementation, hãy xác nhận execution weaving có bao phủ cả các cách triệu gọi gián tiếp đang dùng. Không suy luận rằng mọi lệnh `Method.invoke` đều được coi như một static call join point của phương thức đích theo cùng quy tắc.
+APIs such as method handles, proxies, or callbacks have their own call paths. When you must ensure collecting all runs of an implementation, verify that execution weaving covers the indirect invocation mechanisms in use. Do not infer that every `Method.invoke` call is treated like a static call join point of the target method under the same rules.
 
-## 16. Bất đồng bộ: return của lời gọi chưa chắc là kết thúc công việc
+## 16. Asynchronous Execution: Returning From a Call Does Not Necessarily Mean Work Is Done
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 java.util.concurrent.CompletableFuture<String> result =
@@ -533,94 +533,94 @@ java.util.concurrent.CompletableFuture<String> result =
         );
 ```
 
-Đây là **mã minh họa**, giả định có `expensiveCalculation()` trả về `String`.
+This is **illustrative code**, assuming `expensiveCalculation()` returns a `String`.
 
-Lời gọi `supplyAsync(...)` ở caller có thể trả về một `CompletableFuture` trước khi computation thực tế xong. Việc công việc chạy trên luồng khác là một execution khác, với call/execution boundary khác. Do đó:
+The `supplyAsync(...)` call on the caller side can return a `CompletableFuture` before the actual computation finishes. The work running on another thread is a different execution, with a different call/execution boundary. Therefore:
 
-- Đo thời gian quanh **call tới hàm khởi tạo tác vụ** thường đo thời gian **gửi/lên lịch**, không đo trọn thời gian xử lý bất đồng bộ.
-- Quan sát **execution của task** có thể đo thời gian chạy task, nếu cơ chế có thể can thiệp đúng execution ấy.
-- Muốn đo **end-to-end latency**, thường cần ghép ngữ cảnh giữa thời điểm nhận/gửi yêu cầu và thời điểm tác vụ hoàn tất.
-- Không mặc định `ThreadLocal` của caller tự truyền nguyên vẹn qua executor hoặc callback bất đồng bộ.
+- Timing around the **call to the task-launching API** usually measures **submission/scheduling time**, not the full asynchronous processing time.
+- Observing the **execution of the task** can measure task run time, if the mechanism can advise that exact execution.
+- To measure **end-to-end latency**, you usually need to correlate context between request receipt/submission and task completion.
+- Do not assume a caller's `ThreadLocal` automatically propagates intact across executors or asynchronous callbacks.
 
-Điều này cho thấy phân biệt call/execution không chỉ là hai vị trí code: nó giúp tránh đặt metric, timeout hoặc tracing ở **sai ranh giới thời gian**.
+This shows that distinguishing call/execution is not just about two code locations: it prevents placing metrics, timeouts, or tracing on the **wrong time boundary**.
 
-## 17. Lựa chọn pointcut phù hợp với yêu cầu thực tế
+## 17. Choosing the Right Pointcut for Real Requirements
 
-Hãy đặt câu hỏi về **đối tượng chịu trách nhiệm** và **phạm vi chính sách**.
+Ask about the **responsible party** and the **policy scope**.
 
-| Yêu cầu | Hướng phù hợp hơn | Vì sao |
+| Requirement | More suitable direction | Why |
 | --- | --- | --- |
-| “Ghi tất cả lời gọi do `Checkout` gửi tới API thanh toán” | Call join point tại caller tương ứng | Quan tâm đến nguồn phát lời gọi. |
-| “Đo mỗi lần `ChargeService.charge` thật sự thực thi” | Execution join point ở callee | Quan tâm đến mọi lượt chạy của target. |
-| “Theo dõi mỗi lần một module gọi thư viện bên ngoài” | Call join point nếu có thể weave caller | Nguồn lời gọi là yếu tố chính của policy. |
-| “Áp dụng audit cho mọi lần thực thi hàm phát hành dữ liệu” | Execution join point nếu hỗ trợ đầy đủ | Chính sách gắn với hành vi đích. |
-| “Chỉ đo thời gian queue một tác vụ async” | Call quanh API submit/schedule | Mục tiêu là độ trễ gửi tác vụ. |
-| “Đo thời gian xử lý thật của tác vụ async” | Execution của task hoặc quan sát completion | Mục tiêu là công việc hoàn tất. |
-| “Chặn mọi đường đi vào một operation, kể cả gọi nội bộ” | Xác minh execution weaving hoặc cơ chế bảo vệ ở chính target | Proxy ở một đầu vào có thể bỏ qua lời gọi nội bộ. |
+| "Log all calls sent by `Checkout` to the payment API" | Call join point at the corresponding caller | Cares about the origin issuing the call. |
+| "Measure every time `ChargeService.charge` actually executes" | Execution join point on the callee | Cares about every run of the target. |
+| "Track every time a module calls an external library" | Call join point if the caller can be woven | Call origin is the primary factor of the policy. |
+| "Apply auditing to every execution of the data-publishing function" | Execution join point if fully supported | Policy is tied to the target behavior. |
+| "Measure only how long it takes to enqueue an async task" | Call around the submit/schedule API | Goal is task submission latency. |
+| "Measure the actual processing time of an async task" | Task execution or completion observation | Goal is completed work. |
+| "Intercept every entry path into an operation, including internal calls" | Verify execution weaving or a guard mechanism on the target itself | A proxy at one entry point can miss internal calls. |
 
-Bảng chỉ ra **hướng lựa chọn ngữ nghĩa**, chưa đủ để kết luận có thể triển khai; công cụ cụ thể phải cung cấp điểm can thiệp và khả năng bind context cần thiết.
+The table indicates **semantic selection direction**, which is not enough by itself to conclude feasibility; the specific tool must provide the join points and required context binding.
 
-### Ba câu hỏi trước khi viết pointcut
+### Three Questions Before Writing a Pointcut
 
-1. **Chính sách thuộc phía nào?** Nơi caller quyết định gọi, hay hành vi callee phải thực hiện?
-2. **Cần bao phủ những đường đi nào?** Caller khác, reflection, lời gọi nội bộ, đa hình, callback, async?
-3. **Cơ chế can thiệp nằm ở đâu?** Có weave được caller không, có weave được implementation không, hay chỉ có proxy?
+1. **Which side does the policy belong to?** Where the caller decides to call, or the behavior the callee must perform?
+2. **Which paths need coverage?** Other callers, reflection, internal calls, polymorphism, callbacks, async?
+3. **Where does the interception mechanism live?** Can callers be woven, can implementations be woven, or is there only a proxy?
 
-Nếu không trả lời được ba câu này, một pointcut khớp đúng ở bản demo vẫn có thể bỏ lọt các trường hợp thực tế.
+Without answering these three questions, a pointcut that matches cleanly in a demo can still miss real-world cases.
 
-## 18. Kiểm thử để tránh nhầm hai loại điểm can thiệp
+## 18. Testing to Avoid Confusing the Two Join Point Kinds
 
-Một bộ kiểm thử AOP chất lượng phải có **ca khớp** và **ca không khớp**, cũng như phân biệt số sự kiện call/execution.
+A quality AOP test suite must include both **matching cases** and **non-matching cases**, as well as distinguish call/execution event counts.
 
-### Ma trận kiểm thử quan trọng
+### Key Test Matrix
 
-| Tình huống | Điều phải chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| Hai caller khác nhau cùng gọi một implementation | Call advice theo caller chỉ khớp nơi định nghĩa; execution advice ở đích có thể khớp cả hai. |
-| Một call site nhận hai implementation | Loại execution thực tế có thể khác nhau do dynamic dispatch. |
-| Caller gọi trực tiếp target hoặc đi qua proxy | Những đường bypass proxy có được bao phủ không? |
-| Phương thức tự gọi phương thức khác trên `this` | Hệ thống có hỗ trợ interception nội bộ hay execution weaving không? |
-| Target ném ngoại lệ | Advice return/throw/finally nằm đúng ranh giới, không đổi lỗi trái contract. |
-| Receiver null hoặc lỗi đánh giá đối số | Target đã vào thân chưa; call instrumentation đo được giai đoạn nào? |
-| Reflection/callback | Có execution được nhìn thấy dù không có direct source call tương ứng không? |
-| Nhiều luồng và async | Metric/context có theo đúng lần chạy không? |
-| Đệ quy | Advice áp dụng theo *mỗi sự kiện động*, không phải mỗi dòng source. |
-| Nhiều aspect cùng khớp | Thứ tự advice và precedence có xác định và được test không? |
+| Two different callers calling the same implementation | Caller-scoped call advice matches only the defined site; target execution advice can match both. |
+| One call site receiving two implementations | Actual execution types can differ due to dynamic dispatch. |
+| Caller calling target directly vs. through a proxy | Are proxy-bypassing paths covered? |
+| Method calling another method on `this` | Does the system support internal interception or execution weaving? |
+| Target throws an exception | Return/throw/finally advice stay on the right boundary and do not alter errors against contract. |
+| Null receiver or argument evaluation failure | Was the target body entered; which phase does call instrumentation measure? |
+| Reflection/callback | Is execution observed even without a corresponding direct source call? |
+| Multithreading and async | Do metrics/context follow the right run? |
+| Recursion | Advice applies per *dynamic event*, not per source line. |
+| Multiple aspects matching together | Are advice ordering and precedence deterministic and tested? |
 
-Có thể thêm **counter** cho call và execution advice rồi chạy các đường thử trên. Nhưng cần diễn giải counter đúng: một around advice có quyền bỏ qua hoặc gọi lại `proceed`, nên số lần quan sát có thể khác nhau một cách hợp lệ theo contract. Trong hệ thống quan sát thuần túy, nên bảo đảm advice không vô tình lặp thao tác.
+You can add **counters** for call and execution advice and run the test paths above. However, interpret counters accurately: an `around` advice may skip or re-invoke `proceed`, so observed counts can legitimately differ according to contract. In pure observation systems, ensure advice does not unintentionally repeat operations.
 
-### Kiểm tra hai chiều
+### Two-Way Verification
 
-- **False negative:** Những lượt gọi/thực thi cần được theo dõi nhưng không kích hoạt advice.
-- **False positive:** Những lượt gọi/thực thi không thuộc chính sách nhưng vẫn kích hoạt advice.
+- **False negative:** calls/executions that should be monitored but fail to trigger advice.
+- **False positive:** calls/executions outside the policy that still trigger advice.
 
-Test chỉ xác minh rằng “aspect có chạy” thường không phát hiện được hai lỗi này. Hãy kiểm tra cả tập điểm **được chọn** và **bị loại**.
+Tests that only verify "the aspect ran" often fail to catch these two bugs. Check both the **selected** set and the **excluded** set of points.
 
-## 19. Các lỗi tư duy thường gặp
+## 19. Common Conceptual Mistakes
 
-1. **“Một call site bằng một execution.”** Một vị trí gọi có thể được thực hiện nhiều lần; một lần lời gọi có thể không vào được thân đích; advice có thể chặn/retry tùy contract.
-2. **“Call và execution chỉ khác tên.”** Chúng thuộc hai phía của ranh giới chuyển điều khiển, vì vậy ngữ cảnh và tập can thiệp khác nhau.
-3. **“Chọn call của interface chính là chọn execution của implementation.”** Đa hình cho phép một call site dẫn đến nhiều implementation.
-4. **“Một implementation chỉ có một caller.”** Nhiều class và nhiều vị trí có thể gọi cùng một method.
-5. **“Self-invocation không tạo join point.”** Về mặt mô hình nó vẫn có call và execution; giới hạn nằm ở cơ chế interception đang dùng.
-6. **“Proxy tự động hỗ trợ mọi loại pointcut.”** Proxy nhìn thấy lời gọi qua nó; method-call weaving tại mọi call site và method-execution weaving là hai khả năng khác.
-7. **“Có stack trace caller nên execution cũng tương đương call.”** Stack có thể chịu ảnh hưởng reflection, tail behavior, inlining, async và hạ tầng runtime; truy dấu stack không thay đổi bản chất join point.
-8. **“Lời gọi trả về nghĩa là công việc async đã xong.”** API gửi tác vụ có thể return trước khi task thực sự hoàn tất.
-9. **“Mọi exception nhìn thấy ở call đều do target ném.”** Receiver null hoặc lỗi đánh giá đối số có thể khiến thân đích không hề được vào.
-10. **“Pointcut đúng khi build là đủ.”** Phải kiểm chứng đường gọi runtime, tập class thực sự được weave và thứ tự advice.
+1. **"One call site equals one execution."** One call site can execute many times; a call may fail to enter the target body; advice may block/retry depending on contract.
+2. **"Call and execution differ only in name."** They belong to two sides of the control-transfer boundary, so their context and interception sets differ.
+3. **"Selecting the call on an interface is the same as selecting the execution of the implementation."** Polymorphism allows one call site to lead to multiple implementations.
+4. **"One implementation has only one caller."** Multiple classes and multiple locations can call the same method.
+5. **"Self-invocation does not create join points."** Model-wise it still has a call and an execution; the limitation lies in the interception mechanism being used.
+6. **"Proxies automatically support every kind of pointcut."** A proxy sees calls passing through it; method-call weaving at every call site and method-execution weaving are two different capabilities.
+7. **"Having the caller stack trace makes execution equivalent to call."** The stack can be affected by reflection, tail behavior, inlining, async, and runtime infrastructure; stack inspection does not change join point nature.
+8. **"The call returning means the async work is done."** Task-submission APIs can return before the task actually completes.
+9. **"Every exception seen at a call was thrown by the target."** A null receiver or argument evaluation error can prevent the target body from ever being entered.
+10. **"A pointcut that looks right at build time is enough."** You must verify runtime call paths, the actual set of woven classes, and advice ordering.
 
-## 20. Bài tập củng cố
+## 20. Reinforcement Exercises
 
-1. **Đổi implementation:** Trong `CallVsExecutionDemo`, đổi đối số của `useInTitle` từ `upper` sang `bracket`. Call site nào giữ nguyên, execution target nào thay đổi?
-2. **Tạo caller mới:** Viết một hàm thứ ba gọi `Formatter.format`. Nếu chỉ chọn call site của `useInReport`, lời gọi mới có thuộc phạm vi không? Nếu chọn execution `UpperFormatter.format` thì sao?
-3. **Kiểm tra lời gọi nội bộ:** Thêm `UpperFormatter.normalize` và gọi nó bên trong `format`. Phân biệt sự tồn tại của join point với khả năng bắt được lời gọi ấy bằng proxy.
-4. **Thử ngoại lệ:** Dùng `useInReport(upper, "fail")` để liệt kê chính xác thứ tự các sự kiện ở hai ranh giới; giải thích vì sao không có “return”.
-5. **Phân tích đệ quy:** Với `factorial(4)`, đếm số lần vào execution và số lần đi qua call site đệ quy, chưa kể nơi gọi ban đầu.
-6. **Thiết kế metric:** Muốn đo thời gian thực thi công việc async thật sự, tại sao chỉ đo quanh lời gọi `supplyAsync(...)` là chưa đủ?
-7. **Thiết kế pointcut:** Hãy nêu một chính sách thực tế đòi hỏi ngữ cảnh caller và một chính sách khác chỉ cần biết callee; giải thích vì sao không nên dùng cùng một loại join point cho cả hai.
+1. **Swap implementation:** In `CallVsExecutionDemo`, change the argument to `useInTitle` from `upper` to `bracket`. Which call site stays the same, and which execution target changes?
+2. **Add a new caller:** Write a third function that calls `Formatter.format`. If you select only the call site in `useInReport`, is the new call in scope? What if you select execution of `UpperFormatter.format`?
+3. **Check internal call:** Add `UpperFormatter.normalize` and call it inside `format`. Distinguish the existence of the join point from the ability to intercept that call with a proxy.
+4. **Test exception:** Use `useInReport(upper, "fail")` to list the exact sequence of events at both boundaries; explain why there is no "return".
+5. **Analyze recursion:** For `factorial(4)`, count how many times execution enters the body and how many times execution passes through the recursive call site, excluding the initial call site.
+6. **Design metrics:** If you want to measure the actual execution time of async work, why is measuring only around the `supplyAsync(...)` call insufficient?
+7. **Design pointcuts:** Give one realistic policy that requires caller context and another that only needs to know the callee; explain why the same join point kind should not be used for both.
 
-**Tự kiểm tra:** Nếu hai caller gọi cùng một method, call join point có giống nhau không? Nếu một caller gọi qua interface và runtime chọn hai implementation, execution có giống nhau không? Một method có thể chạy qua reflection mà không có biểu thức gọi trực tiếp trong source không? Lỗi xảy ra trước method entry có được tính là execution của target không?
+**Self-check:** If two callers invoke the same method, is the call join point the same? If one caller invokes through an interface and runtime selects two implementations, is the execution the same? Can a method run via reflection without a direct call expression in source? Does an error occurring before method entry count as an execution of the target?
 
-## Kết luận
+## Conclusion
 
-**Method call** trả lời câu hỏi **“lời gọi xuất phát ở đâu?”**, còn **method execution** trả lời **“phương thức nào thực sự chạy?”**. Chúng nối tiếp nhau trong lời gọi đồng bộ đơn giản nhưng phân biệt rõ khi có nhiều caller, dynamic dispatch, lời gọi nội bộ, reflection, lỗi trước method entry và bất đồng bộ. Chọn loại join point theo mục tiêu chính sách, sau đó kiểm chứng giới hạn weaving/interception thực tế, sẽ giúp aspect tác động **đúng vị trí, đủ phạm vi và đúng ngữ nghĩa**.
+**Method call** answers **"where did the call originate?"**, while **method execution** answers **"which method actually ran?"**. They follow one another in a simple synchronous call, yet diverge clearly with multiple callers, dynamic dispatch, internal calls, reflection, pre-entry errors, and asynchronous execution. Choosing the join point kind according to policy intent—and then verifying real weaving/interception boundaries—helps an aspect take effect **at the right place, with sufficient scope, and with accurate semantics**.

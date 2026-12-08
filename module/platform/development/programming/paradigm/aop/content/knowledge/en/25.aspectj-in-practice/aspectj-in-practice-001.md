@@ -1,198 +1,198 @@
-# AspectJ như một ví dụ cụ thể của mô hình AOP có weaving
+# AspectJ as a Concrete Example of a Weaving-Based AOP Model
 
-## 1. Mục tiêu: nhìn thấy AOP hoạt động qua bytecode
+## 1. Goal: Seeing AOP Work Through Bytecode
 
-**Aspect-Oriented Programming (AOP)** là một cách tổ chức chương trình nhằm mô-đun hóa những *mối quan tâm cắt ngang* (*cross-cutting concerns*) như quan sát thời gian, truy vết, kiểm toán hoặc các chính sách kỹ thuật được áp dụng nhất quán ở nhiều điểm thực thi. Ý tưởng cốt lõi là mô tả **điểm nào cần can thiệp** và **hành vi gì cần thực thi** mà không phải rải cùng đoạn mã vào từng phương thức nghiệp vụ.
+**Aspect-Oriented Programming (AOP)** is a way of organizing programs to modularize *cross-cutting concerns* such as timing observation, tracing, auditing, or technical policies applied consistently across multiple execution points. The core idea is to describe **where to intervene** and **what behavior to execute** without scattering the same code snippet across every business method.
 
-**AspectJ** cung cấp một ví dụ cụ thể cho mô hình này bằng cơ chế **weaving**: kết hợp mã aspect với mã chương trình tại các join point phù hợp. Nhờ đó, một lời gọi nội bộ hay một method execution được lựa chọn có thể được can thiệp ngay trong bytecode, không phụ thuộc việc caller cầm một đối tượng wrapper cụ thể.
+**AspectJ** provides a concrete example of this model through the **weaving** mechanism: combining aspect code with program code at matching join points. As a result, an internal call or a selected method execution can be intercepted directly in bytecode, without depending on the caller holding a specific wrapper object.
 
-Bài này dùng AspectJ để hiểu **AOP từ cơ bản tới nâng cao**. Các khái niệm như *join point*, *pointcut*, *advice*, *aspect*, *composition* là kiến thức AOP chung; cú pháp `aspect`, `execution(...)`, `call(...)`, `declare precedence` và công cụ `ajc` là cách AspectJ hiện thực chúng.
+This lesson uses AspectJ to understand **AOP from basic to advanced**. Concepts such as *join point*, *pointcut*, *advice*, *aspect*, and *composition* are general AOP knowledge; the syntax `aspect`, `execution(...)`, `call(...)`, `declare precedence`, and the `ajc` tool are how AspectJ implements them.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích weaving là gì và phân biệt với việc gọi qua một proxy/decorator.
-2. Đọc được pointcut, advice và vòng đời thực thi của một aspect kiểu AspectJ.
-3. Biên dịch ví dụ Java 17+ kèm một file `.aj`, kiểm chứng thay đổi đầu ra trước/sau weaving.
-4. Phân biệt compile-time, post-compile và load-time weaving; nhận biết khi nào một join point bị/mất matching.
-5. Thiết kế pointcut chính xác, chọn thứ tự aspect, bảo toàn exception/return và kiểm thử weaving.
-6. Hiểu giới hạn về class loader, đồng thời, callback async, chi phí và quyền hạn khi áp dụng AOP.
+1. Explain what weaving is and distinguish it from calling through a proxy/decorator.
+2. Read pointcuts, advice, and the execution lifecycle of an AspectJ-style aspect.
+3. Compile a Java 17+ example along with a `.aj` file, and verify output changes before/after weaving.
+4. Distinguish compile-time, post-compile, and load-time weaving; recognize when a join point is matched or missed.
+5. Design accurate pointcuts, choose aspect ordering, preserve exceptions/returns, and test weaving.
+6. Understand limitations around class loaders, concurrency, async callbacks, overhead, and permissions when applying AOP.
 
-## 2. Mô hình khái niệm của AOP
+## 2. Conceptual Model of AOP
 
-### 2.1. Thuật ngữ cơ bản
+### 2.1. Basic Terminology
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Concern** | Một mối quan tâm cần thực thi | Đo thời gian thao tác xử lý |
-| **Cross-cutting concern** | Concern đi qua nhiều module | Tracing cho nhiều service |
-| **Join point** | Điểm có nghĩa trong quá trình thực thi | Method execution, method call, constructor execution |
-| **Pointcut** | Biểu thức chọn các join point | `execution(* demo..*(..))` |
-| **Advice** | Mã chạy trước/sau/xung quanh join point | Đếm số lần gọi, log lỗi |
-| **Aspect** | Mô-đun chứa pointcut, advice và cấu trúc liên quan | `LatencyAspect` |
-| **Weaver** | Thành phần phối hợp advice với các join point phù hợp | Bộ biên dịch/bytecode weaver |
-| **Target / advised code** | Mã gốc được tác động | `GreetingService.greet()` |
-| **Inter-type declaration** | Bổ sung member hoặc quan hệ kiểu theo cơ chế AspectJ | Thêm phương thức vào một class qua aspect |
+| **Concern** | A concern to be executed | Measuring the duration of a processing operation |
+| **Cross-cutting concern** | A concern spanning multiple modules | Tracing across multiple services |
+| **Join point** | A meaningful point during execution | Method execution, method call, constructor execution |
+| **Pointcut** | An expression selecting join points | `execution(* demo..*(..))` |
+| **Advice** | Code running before/after/around a join point | Counting invocations, logging errors |
+| **Aspect** | A module containing pointcuts, advice, and related constructs | `LatencyAspect` |
+| **Weaver** | The component combining advice with matching join points | Compiler/bytecode weaver |
+| **Target / advised code** | Original code being affected | `GreetingService.greet()` |
+| **Inter-type declaration** | Adding members or type relationships via AspectJ's mechanism | Adding a method to a class via an aspect |
 
-**Join point là sự kiện/địa điểm có nghĩa trong execution model**, còn **pointcut là điều kiện mô tả tập join point**. Không nên nhầm pointcut với một lời gọi phương thức cụ thể; pointcut có thể khớp rất nhiều điểm ở nhiều class.
+**A join point is a meaningful event/location in the execution model**, whereas **a pointcut is a condition describing a set of join points**. Do not confuse a pointcut with a specific method call; a pointcut can match very many points across many classes.
 
-**Advice** có thể quan sát hoặc điều chỉnh hành vi: advice kiểu `around` thậm chí có thể không cho logic gốc chạy, thực thi lại hoặc đổi giá trị trả về. Vì vậy AOP yêu cầu thiết kế hợp đồng và kiểm thử tương đương nghiêm túc, đặc biệt với thao tác có side effect.
+**Advice** can observe or alter behavior: `around` advice can even prevent the original logic from running, re-execute it, or change its return value. Therefore, AOP requires serious contract design and equivalent testing, especially for operations with side effects.
 
-### 2.2. Mô hình thay đổi khi có weaving
+### 2.2. Model of Change with Weaving
 
 ~~~text
-Mã nguồn nghiệp vụ    Mã nguồn aspect          Bộ công cụ weaving
-       |                    |                           |
-       +--------------------+-------------------------->|
-                                                       |
-                                             Bytecode đã được woven
-                                                       |
-                                                       v
-                      JVM chạy method đã chứa điểm thực thi advice
+Business source code   Aspect source code        Weaving tool
+       |                      |                       |
+       +----------------------+---------------------->|
+                                                      |
+                                              Woven bytecode
+                                                      |
+                                                      v
+                      JVM runs method containing advice execution point
 ~~~
 
-Khi method được weave, lời gọi Java thường đến method đó có thể kích hoạt advice mà caller không phải gọi qua một đối tượng `Proxy`. Đây là điểm khác biệt quan trọng so với một số cơ chế interception dựa hoàn toàn trên wrapper.
+When a method is woven, a regular Java call to that method can trigger advice without the caller having to invoke it through a `Proxy` object. This is an important difference compared to some interception mechanisms based entirely on wrappers.
 
-**Không nên hiểu weaving là hệ thống JVM tùy ý sửa mọi class đã chạy xong.** AspectJ xử lý bytecode tại giai đoạn biên dịch, sau biên dịch hoặc khi class được định nghĩa bởi class loader phù hợp. Load-time weaving diễn ra trước khi class đích được định nghĩa; nó không đồng nghĩa tùy ý thay đổi mọi class đã được load.
+**Weaving should not be understood as a JVM system arbitrarily modifying any already-running class.** AspectJ processes bytecode at compile time, post-compile time, or when a class is defined by an eligible class loader. Load-time weaving occurs before the target class is defined; it does not mean arbitrarily modifying every class already loaded.
 
-## 3. Weaving, proxy và decorator: giống và khác nhau
+## 3. Weaving, Proxy, and Decorator: Similarities and Differences
 
-| Khía cạnh | Proxy/decorator ở ranh giới lời gọi | Weaving kiểu AspectJ |
+| Aspect | Proxy/decorator at call boundaries | AspectJ-style weaving |
 | --- | --- | --- |
-| Cách can thiệp | Caller phải đi qua wrapper/proxy phù hợp | Bytecode tại join point được kết hợp advice |
-| Phạm vi | Thường dựa trên interface, đối tượng hoặc ranh giới đăng ký | Có thể chọn nhiều loại join point trong mô hình AspectJ |
-| Self-invocation | Lời gọi trực tiếp bên trong target thường không đi qua wrapper | `execution(...)` được weave tại method có thể áp dụng cả self-call |
-| Method call và method execution | Thường thiên về lời gọi qua proxy | Có hai loại join point riêng `call(...)` và `execution(...)` |
-| Constructor / field | Wrapper thường không bắt được trực tiếp | AspectJ có designator tương ứng, tùy khả năng và phạm vi weaving |
-| Tích hợp | Ít đụng build/class loader hơn | Cần compiler/weaver, cấu hình build/load phù hợp |
-| Độ minh bạch | Dễ thấy wrapper khi tạo đối tượng | Source nghiệp vụ có thể không thể hiện advice sẽ chạy |
+| Mechanism of intervention | Caller must go through an appropriate wrapper/proxy | Bytecode at the join point is combined with advice |
+| Scope | Usually based on interfaces, objects, or registration boundaries | Can select many kinds of join points in the AspectJ model |
+| Self-invocation | Direct calls inside the target usually do not pass through the wrapper | `execution(...)` woven into the method can apply to self-calls as well |
+| Method call vs. method execution | Usually leans toward calls through a proxy | Has two distinct join point kinds: `call(...)` and `execution(...)` |
+| Constructor / field | Wrappers usually cannot intercept directly | AspectJ has corresponding designators, depending on capability and weaving scope |
+| Integration | Touches build/class loader less | Requires compiler/weaver and appropriate build/load configuration |
+| Transparency | Wrapper is easily visible when creating objects | Business source may not show that advice will run |
 
-Ví dụ `service.internal()` gọi `this.process()` trên chính target: một proxy bên ngoài có thể không nhận thấy `process()`, nhưng **AspectJ execution join point** đã được weave ngay trong `process()` vẫn có thể chạy advice khi method đó được thực thi.
+For example, `service.internal()` calls `this.process()` on the target itself: an external proxy may not observe `process()`, whereas an **AspectJ execution join point** woven directly into `process()` can still run advice when that method is executed.
 
-Với **call pointcut**, code chứa *vị trí gọi* phải được weave; chỉ weave định nghĩa method đích mà không weave class của caller có thể không bắt được vị trí `call` mong muốn. Đây là khác biệt quan trọng khi quyết định phạm vi triển khai aspect.
+With a **call pointcut**, the code containing the *call site* must be woven; weaving only the target method definition without weaving the caller class may fail to catch the desired `call` location. This is an important distinction when deciding the deployment scope of an aspect.
 
-Sự lựa chọn giữa proxy và weaving không chỉ là “cái nào mạnh hơn”; cần đánh giá phạm vi join point, quyền kiểm soát mã đích, overhead, tính minh bạch, class loader và khả năng kiểm thử.
+The choice between proxy and weaving is not just about "which is more powerful"; one must evaluate join point scope, control over target code, overhead, transparency, class loaders, and testability.
 
-## 4. Ba thời điểm weaving
+## 4. Three Weaving Times
 
-### 4.1. Compile-time weaving (CTW)
+### 4.1. Compile-Time Weaving (CTW)
 
-**Compile-time weaving** kết hợp mã Java và aspect ngay khi biên dịch bằng `ajc`. Mã nguồn nghiệp vụ và aspect (hoặc aspect đã biên dịch) cùng tham gia công đoạn build. Output là các file `.class` đã được weave.
+**Compile-time weaving** combines Java code and aspects right at compilation using `ajc`. Business source code and aspects (or compiled aspects) participate together in the build step. The output consists of woven `.class` files.
 
 ~~~text
-.java + .aj --ajc--> woven .class --JVM--> advice + nghiệp vụ
+.java + .aj --ajc--> woven .class --JVM--> advice + business logic
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- Dễ tái lập ở build pipeline; kết quả weaving có thể được kiểm tra ngay khi build.
-- Có thể xử lý những cấu trúc aspect cần nhìn thấy khi compile, chẳng hạn một chương trình tham chiếu member được thêm bởi inter-type declaration.
-- Cần kiểm soát cấu hình compiler, phiên bản Java, artifact chứa aspect và các class nguồn tham gia.
-- Nếu một class không có trong tập đầu vào build phù hợp, nó có thể không được weave như dự kiến.
+- Easy to reproduce in a build pipeline; weaving results can be inspected right at build time.
+- Can handle aspect constructs that need to be visible at compile time, such as a program referencing a member added by an inter-type declaration.
+- Requires controlling compiler configuration, Java version, artifacts containing aspects, and participating source classes.
+- If a class is not in the appropriate build input set, it may not be woven as expected.
 
-### 4.2. Post-compile / binary weaving
+### 4.2. Post-Compile / Binary Weaving
 
-Với **post-compile weaving**, ứng dụng được biên dịch thành `.class` hoặc JAR trước, rồi một bước `ajc` khác áp aspect lên **bytecode có sẵn**.
+With **post-compile weaving**, the application is compiled into `.class` files or a JAR first, and then another `ajc` step applies aspects onto **existing bytecode**.
 
 ~~~text
 .java --javac--> .class/JAR --ajc -inpath + aspect--> woven .class/JAR
 ~~~
 
-Điều này phù hợp khi không muốn thay compiler của toàn bộ mã nguồn, hoặc cần can thiệp một thư viện mà có quyền xử lý artifact. Tuy nhiên phải bảo đảm đủ class path/aspect path, phạm vi `-inpath`, đồng thời tránh nhập lại chính output làm input của lượt weave tiếp theo. Cần chú ý license và khả năng tương thích bytecode đối với artifact bên thứ ba.
+This is suitable when you do not want to replace the compiler for the entire source tree, or need to intercept a library whose artifact you are permitted to process. However, you must ensure sufficient classpath/aspectpath, `-inpath` scope, and avoid feeding the output itself back as input for a subsequent weave pass. Attention must be paid to licensing and bytecode compatibility for third-party artifacts.
 
-**Điểm phân biệt:** CTW compile nguồn rồi weave; post-compile nhận bytecode đã biên dịch và weave. Cả hai tạo bytecode đã được thay đổi trước khi JVM bình thường load class đích.
+**Distinction:** CTW compiles source and then weaves; post-compile takes already-compiled bytecode and weaves. Both produce modified bytecode before the JVM normally loads the target class.
 
-### 4.3. Load-time weaving (LTW)
+### 4.3. Load-Time Weaving (LTW)
 
-Với **load-time weaving**, bộ weaver can thiệp lúc class loader chuẩn bị định nghĩa class trên JVM. Cách phổ biến là dùng Java agent `aspectjweaver.jar` cùng mô tả aspect/phạm vi trong `META-INF/aop.xml`.
+With **load-time weaving**, the weaver intervenes when the class loader is about to define a class on the JVM. The common approach is to use the Java agent `aspectjweaver.jar` along with aspect/scope declarations in `META-INF/aop.xml`.
 
 ~~~text
 JVM startup -javaagent:aspectjweaver.jar
                |
                v
-     class loader đọc .class gốc
+     class loader reads original .class
                |
                v
-       weaver áp aspect phù hợp
+       weaver applies matching aspect
                |
                v
-        JVM định nghĩa class đã weave
+        JVM defines woven class
 ~~~
 
-Một số giới hạn:
+Some limitations:
 
-- Weaver phải biết các aspect đủ sớm **trước lúc class đích được định nghĩa**; class đã load trước đó có thể bị bỏ qua.
-- Class loader chỉ có thể weave những class nó trực tiếp định nghĩa theo mô hình LTW; delegation tới parent loader có thể làm thay đổi phạm vi.
-- Class loader, module boundary, classpath, artifact chứa aspect và `aop.xml` đều ảnh hưởng tính khả dụng.
-- LTW làm phát sinh yêu cầu kiểm soát JVM startup/agent và kiểm thử môi trường runtime, không chỉ build.
-- Nếu một class cần biết member do aspect bổ sung ngay khi biên dịch code tham chiếu member ấy, chỉ đổi bytecode ở LTW có thể không đủ; cần sắp xếp compilation phù hợp.
+- The weaver must know about the aspects early enough **before the target class is defined**; classes loaded earlier may be skipped.
+- Under the LTW model, a class loader can only weave classes that it directly defines; delegation to a parent loader can alter the scope.
+- Class loaders, module boundaries, classpath, artifacts containing aspects, and `aop.xml` all affect availability.
+- LTW introduces the need to control JVM startup/agent flags and test the runtime environment, not just the build.
+- If a class needs to know about a member added by an aspect at compile time for code referencing that member, modifying bytecode only at LTW may not be sufficient; appropriate compilation ordering must be arranged.
 
-AspectJ mô tả ba giai đoạn chính này trong tài liệu phát triển. Đừng dùng “runtime weaving” để ngụ ý AspectJ mặc định sửa những class đã được định nghĩa và chạy sẵn mà không cơ chế reload/instrumentation chuyên biệt.
+AspectJ describes these three main stages in its development documentation. Do not use "runtime weaving" to imply that AspectJ by default modifies classes that have already been defined and are already running without a dedicated reload/instrumentation mechanism.
 
-## 5. Cú pháp cốt lõi: aspect, pointcut, advice
+## 5. Core Syntax: Aspect, Pointcut, Advice
 
-Một aspect mã nguồn kiểu AspectJ dùng từ khóa `aspect`, có thể chứa khai báo pointcut và advice. Ví dụ minh họa cú pháp:
+An AspectJ-style source aspect uses the `aspect` keyword and can contain pointcut and advice declarations. Example illustrating the syntax:
 
 ~~~java
-// Giả sử OrderService có public Receipt place(Order).
-// Đây là đoạn minh họa trong file .aj, KHÔNG độc lập để biên dịch.
+// Suppose OrderService has public Receipt place(Order).
+// This is an illustrative snippet in a .aj file, NOT standalone compilable.
 public aspect OrderObservation {
     pointcut placing():
         execution(* OrderService.place(..));
 
     before(): placing() {
-        System.out.println("đang bắt đầu đặt hàng");
+        System.out.println("starting order placement");
     }
 
     after() returning: placing() {
-        System.out.println("method trả về bình thường");
+        System.out.println("method returned normally");
     }
 
     after() throwing(Throwable problem): placing() {
-        System.out.println("method ném " + problem.getClass().getSimpleName());
+        System.out.println("method threw " + problem.getClass().getSimpleName());
     }
 }
 ~~~
 
-Những thành phần:
+Components:
 
-- `execution(* OrderService.place(..))` chọn **method execution** khớp mẫu kiểu trả về bất kỳ và bất kỳ danh sách tham số.
-- `before()` chạy trước join point.
-- `after() returning` chỉ chạy khi join point kết thúc bình thường.
-- `after() throwing(...)` chỉ chạy khi join point kết thúc bằng exception phù hợp.
-- `after()` không có điều kiện returning/throwing là dạng finally-like advice, chạy khi join point kết thúc theo cả hai đường.
+- `execution(* OrderService.place(..))` selects a **method execution** matching any return type and any parameter list.
+- `before()` runs before the join point.
+- `after() returning` runs only when the join point finishes normally.
+- `after() throwing(...)` runs only when the join point terminates with a matching exception.
+- `after()` without returning/throwing qualifiers is a finally-like advice, running when the join point exits along either path.
 
-Ví dụ ở trên minh họa cấu trúc. Khi cần đo thời gian hay bảo đảm cleanup, **around advice với `try/finally`** thường giúp gắn rõ mốc bắt đầu/kết thúc trong một policy. Với `after returning`, giá trị trả về có thể được bind để quan sát nếu khai báo pointcut/advice phù hợp.
+The example above illustrates the structure. When measuring timing or ensuring cleanup, **around advice with `try/finally`** usually helps attach clear start/end markers within a single policy. With `after returning`, the return value can be bound for observation if the pointcut/advice is declared appropriately.
 
-### 5.1. Các designator thông dụng
+### 5.1. Common Designators
 
-| Designator | Chọn theo | Lưu ý |
+| Designator | Selects by | Notes |
 | --- | --- | --- |
-| `execution(SignaturePattern)` | Thực thi method | Weave code của method được chọn |
-| `call(SignaturePattern)` | Điểm gọi method | Weave *caller code* chứa lời gọi |
-| `within(TypePattern)` | Vị trí mã nằm trong một kiểu | Bổ sung filter lexical |
-| `withincode(SignaturePattern)` | Join point nằm trong phần thân method/constructor phù hợp | Lọc lexical theo code chứa join point |
-| `this(TypeOrId)` | Đối tượng `this` tại join point | Ở một số join point có thể khác `target` |
-| `target(TypeOrId)` | Đối tượng đích được gọi | Cần hiểu instance thực tế |
-| `args(TypeOrId, ..)` | Đối số và có thể bind giá trị | Không đồng nghĩa lấy mọi object graph |
-| `@annotation(AnnotationTypeOrVar)` | Annotation liên quan join point | Chỉ áp nơi annotation được giữ và match theo quy tắc |
-| `cflow(Pointcut)` | Join point trong control flow của một pointcut | Có chi phí/semantics động, phải đo đạc |
-| `if(BooleanExpression)` | Điều kiện động | Tránh đưa nghiệp vụ nặng vào kiểm tra pointcut |
+| `execution(SignaturePattern)` | Method execution | Weaves the code of the selected method |
+| `call(SignaturePattern)` | Method call site | Weaves the *caller code* containing the call |
+| `within(TypePattern)` | Code location within a type | Adds a lexical filter |
+| `withincode(SignaturePattern)` | Join point inside the body of a matching method/constructor | Lexical filtering by the code enclosing the join point |
+| `this(TypeOrId)` | The `this` object at the join point | At some join points may differ from `target` |
+| `target(TypeOrId)` | The target object being invoked | Requires understanding the actual instance |
+| `args(TypeOrId, ..)` | Arguments and optional value binding | Does not equate to capturing an entire object graph |
+| `@annotation(AnnotationTypeOrVar)` | Annotation associated with the join point | Applies only where the annotation is retained and matches per rules |
+| `cflow(Pointcut)` | Join point in the control flow of a pointcut | Has dynamic cost/semantics; must be measured |
+| `if(BooleanExpression)` | Dynamic condition | Avoid putting heavy business logic into pointcut checks |
 
-Ví dụ pointcut kết hợp:
+Example of a combined pointcut:
 
 ~~~java
-// Giả sử tồn tại package demo.billing.
-// Minh họa cú pháp, không phải chương trình độc lập.
+// Suppose package demo.billing exists.
+// Syntax illustration, not a standalone program.
 pointcut measuredCalls():
     execution(public * demo.billing..*(..))
     && !within(demo.billing.observability..*);
 ~~~
 
-Biểu thức logic `&&`, `||`, `!` có thể kết hợp những điều kiện selection. Hãy đặt pointcut theo **contract của thao tác**, thay vì quét một tên method quá rộng rồi phải thêm vô số ngoại lệ. Với `@annotation`, ý nghĩa và retention của annotation cũng phải được kiểm chứng; không giả định mọi annotation đều xuất hiện ở runtime theo cách giống nhau.
+Logical operators `&&`, `||`, `!` can combine selection conditions. Base pointcuts on the **contract of the operation**, rather than scanning an overly broad method name and then adding countless exceptions. With `@annotation`, the meaning and retention of the annotation must also be verified; do not assume every annotation appears at runtime in the same way.
 
-### 5.2. `execution` khác `call` trong tự gọi
+### 5.2. How `execution` Differs from `call` in Self-Calls
 
-Giả sử:
+Suppose:
 
 ~~~java
 class Processor {
@@ -200,20 +200,20 @@ class Processor {
         second();
     }
     void second() {
-        // nghiệp vụ
+        // business logic
     }
 }
 ~~~
 
-Đoạn Java chỉ minh họa. Nếu `execution(void Processor.second())` đã được weave vào method `second`, advice chạy khi `second` thực thi, kể cả được gọi bằng `this.second()` trong `first`. Nếu dùng `call(void Processor.second())` thì vị trí gọi trong `first` phải được weave. Một điểm gọi trong class không được weave có thể không chịu advice này.
+The Java snippet is illustrative only. If `execution(void Processor.second())` is woven into the `second` method, the advice runs when `second` executes, even when invoked via `this.second()` inside `first`. If `call(void Processor.second())` is used, the call site in `first` must be woven. A call site in an unwoven class may not receive this advice.
 
-Nhờ hiểu hai join point khác nhau, ta tránh những kết luận sai kiểu “weaving bắt mọi lời gọi ở bất kỳ nơi nào” hoặc “self-call luôn bypass như proxy”.
+Understanding these two distinct join points prevents false conclusions like "weaving catches every call everywhere" or "self-calls always bypass like a proxy."
 
-## 6. Ví dụ hoàn chỉnh Java 17+: thêm advice mà không sửa business code
+## 6. Complete Java 17+ Example: Adding Advice Without Modifying Business Code
 
-Ví dụ sử dụng **compile-time weaving** để thấy cùng mã Java cho kết quả khác khi có file aspect. Ba file trong cùng một thư mục và đều thuộc default package để các lệnh biên dịch ngắn, độc lập.
+This example uses **compile-time weaving** to show the same Java code producing different output when an aspect file is included. All three files are in the same directory and in the default package so the compilation commands remain short and self-contained.
 
-### 6.1. Mã nghiệp vụ: `Greeter.java`
+### 6.1. Business Code: `Greeter.java`
 
 ~~~java
 public class Greeter {
@@ -227,9 +227,9 @@ public class Greeter {
 }
 ~~~
 
-Method chỉ quan tâm đến hợp đồng: từ chối tên rỗng và trả lời chào hợp lệ. Nó **không gọi aspect** và không chứa tracing.
+The method cares only about its contract: rejecting blank names and returning a valid greeting. It **does not call the aspect** and contains no tracing.
 
-### 6.2. Chương trình gọi: `Demo.java`
+### 6.2. Calling Program: `Demo.java`
 
 ~~~java
 public class Demo {
@@ -268,25 +268,25 @@ public aspect CallTrace {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `pointcut greeting(String name)` đặt tên tập join point và **bind** đối số `name` nhờ `args(name)`.
-- `execution(String Greeter.greet(String))` chọn method execution của `greet`, với return type `String` và một đối số `String`.
-- `around` nhận giá trị đã bind, chạy trước và sau logic gốc; `proceed(name)` tiếp tục tới join point/chuỗi advice bên trong với đối số đó.
-- Khi method ném `IllegalArgumentException`, `catch (RuntimeException)` log rồi **ném lại cùng exception**, không chuyển lỗi thành giá trị mặc định.
-- Nếu advice thêm một lời gọi `proceed()` thứ hai hoặc tự sửa `name`, nó sẽ thay semantics nghiệp vụ. Đoạn ví dụ cố ý gọi đúng một lần.
-- Chỉ có advice được thêm qua weaving; `Greeter.java` và `Demo.java` không phụ thuộc trực tiếp vào tên `CallTrace`.
+- `pointcut greeting(String name)` names a set of join points and **binds** the argument `name` via `args(name)`.
+- `execution(String Greeter.greet(String))` selects the method execution of `greet`, with return type `String` and one `String` parameter.
+- `around` receives the bound value and runs before and after the original logic; `proceed(name)` continues to the inner join point/advice chain with that argument.
+- When the method throws `IllegalArgumentException`, `catch (RuntimeException)` logs and then **rethrows the same exception**, without turning the error into a default value.
+- If the advice adds a second `proceed()` call or modifies `name` on its own, it will alter business semantics. The example intentionally calls it exactly once.
+- Only the advice is added via weaving; `Greeter.java` and `Demo.java` have no direct dependency on the name `CallTrace`.
 
-### 6.4. Chạy Java thường trước khi weave
+### 6.4. Running Plain Java Before Weaving
 
-Đặt file `Greeter.java` và `Demo.java` vào thư mục hiện tại, chạy:
+Place `Greeter.java` and `Demo.java` in the current directory and run:
 
 ~~~bash
 javac --release 17 Greeter.java Demo.java
 java Demo
 ~~~
 
-**Stdout không có aspect:**
+**Stdout without the aspect:**
 
 ~~~text
 domain: greet
@@ -294,16 +294,16 @@ main: Hello An
 main: rejected empty name
 ~~~
 
-Đây là phép kiểm chứng rằng code nghiệp vụ đứng độc lập, và chạy `java` với class chưa weave không tự kích hoạt file `.aj` chỉ nằm trên đĩa.
+This serves as verification that the business code stands independently, and running `java` with unwoven classes does not automatically activate a `.aj` file merely sitting on disk.
 
-### 6.5. Biên dịch/weave với `ajc`
+### 6.5. Compiling/Weaving with `ajc`
 
-Chuẩn bị hai artifact cùng phiên bản AspectJ:
+Prepare two artifacts of the same AspectJ version:
 
-- `aspectjtools.jar`: chứa compiler/weaver `org.aspectj.tools.ajc.Main`.
-- `aspectjrt.jar`: thư viện runtime mà class đã weave có thể cần tại khi chạy.
+- `aspectjtools.jar`: contains the compiler/weaver `org.aspectj.tools.ajc.Main`.
+- `aspectjrt.jar`: the runtime library that woven classes may require at execution time.
 
-Dùng một bản phát hành AspectJ hỗ trợ Java 17 và bộ JDK đang sử dụng. Ví dụ dưới đặt hai JAR trong thư mục `lib` với tên đã rút gọn thành `aspectjtools.jar` và `aspectjrt.jar`. Tạo thư mục `woven` và chạy trên **Windows PowerShell**:
+Use an AspectJ release that supports Java 17 and the JDK being used. The example below places both JARs in the `lib` directory with names shortened to `aspectjtools.jar` and `aspectjrt.jar`. Create a `woven` directory and run on **Windows PowerShell**:
 
 ~~~powershell
 New-Item -ItemType Directory -Force woven | Out-Null
@@ -311,7 +311,7 @@ java -cp "lib\aspectjtools.jar" org.aspectj.tools.ajc.Main -17 -classpath "lib\a
 java -cp "woven;lib\aspectjrt.jar" Demo
 ~~~
 
-Trên macOS/Linux, classpath lúc chạy dùng dấu `:`:
+On macOS/Linux, the runtime classpath uses `:` as the separator:
 
 ~~~bash
 mkdir -p woven
@@ -319,7 +319,7 @@ java -cp "lib/aspectjtools.jar" org.aspectj.tools.ajc.Main -17 -classpath "lib/a
 java -cp "woven:lib/aspectjrt.jar" Demo
 ~~~
 
-**Stdout khi đã weave:**
+**Stdout after weaving:**
 
 ~~~text
 trace: before
@@ -331,49 +331,49 @@ trace: error
 main: rejected empty name
 ~~~
 
-Không có lệnh gọi `CallTrace` trong `Demo`. Sự khác biệt đầu ra đến từ bytecode method `Greeter.greet` đã được `ajc` weave: mỗi lần thực thi method khớp pointcut kích hoạt advice. Lời gọi thành công đi qua `before -> proceed -> after`; lời gọi không hợp lệ đi qua `before -> proceed -> exception -> error` rồi caller bắt exception gốc.
+There is no call to `CallTrace` in `Demo`. The output difference comes from the bytecode of the `Greeter.greet` method woven by `ajc`: each method execution matching the pointcut triggers the advice. The successful call goes through `before -> proceed -> after`; the invalid call goes through `before -> proceed -> exception -> error`, and then the caller catches the original exception.
 
-**Cần lưu ý đường chạy:** output `woven` phải được đặt trước các thư mục/JAR chứa phiên bản `Greeter.class` chưa weave trên classpath. Nếu JVM load class gốc từ thư mục hiện tại trước, bạn có thể tưởng weaving “không hoạt động” dù bước compile đã thành công. Các ví dụ sử dụng classpath tường minh chỉ gồm `woven` và runtime.
+**Watch out for classpath order:** the `woven` output must be placed ahead of any directories/JARs containing the unwoven version of `Greeter.class` on the classpath. If the JVM loads the original class from the current directory first, you might think weaving "didn't work" even though compilation succeeded. The examples use an explicit classpath containing only `woven` and the runtime.
 
-## 7. Phân tích chính xác điều diễn ra trong ví dụ
+## 7. Analyzing Exactly What Happens in the Example
 
-### 7.1. Join point không phải là object proxy
+### 7.1. A Join Point Is Not a Proxy Object
 
-`new Greeter()` tạo đối tượng Java thông thường. Aspect advice không được đăng ký bằng `new Wrapper(greeter)` và `Demo` không gọi API reflection/proxy nào. Weaver đưa lời khuyên vào bytecode tương ứng với method execution.
+`new Greeter()` creates a regular Java object. Aspect advice is not registered via `new Wrapper(greeter)`, and `Demo` calls no reflection/proxy API. The weaver inserts the advice into the bytecode corresponding to method execution.
 
-Điều này giải thích vì sao các lời gọi hợp lệ tới method đã weave có thể được quan sát bất kể caller trực tiếp tạo object hay gọi nội bộ. Đừng suy ra mọi bytecode của mọi dependency đều được weave: phạm vi lớp đầu vào cho build hay lớp được load qua weaving loader vẫn quyết định.
+This explains why valid calls to a woven method can be observed regardless of whether the caller directly constructs the object or calls internally. Do not infer that the bytecode of every dependency is woven: the scope of classes fed into the build or loaded via a weaving loader still decides.
 
-### 7.2. Đường thành công và lỗi
+### 7.2. Success and Error Paths
 
-- Khi `greet("An")` chạy, advice in `trace: before`.
-- `proceed(name)` cho logic gốc chạy: in `domain: greet` và trả `Hello An`.
-- Advice in `trace: after` rồi trả lại chính giá trị đó.
-- `Demo` in kết quả.
-- Với `greet("   ")`, advice in `trace: before`, logic gốc ném `IllegalArgumentException` trước khi in dòng domain.
-- Advice in `trace: error` rồi ném lại lỗi; `Demo` bắt và in `main: rejected empty name`.
+- When `greet("An")` runs, the advice prints `trace: before`.
+- `proceed(name)` lets the original logic run: prints `domain: greet` and returns `Hello An`.
+- The advice prints `trace: after` and returns that exact value.
+- `Demo` prints the result.
+- With `greet("   ")`, the advice prints `trace: before`, and the original logic throws `IllegalArgumentException` before printing the domain line.
+- The advice prints `trace: error` and rethrows the error; `Demo` catches it and prints `main: rejected empty name`.
 
-Đối với advice production, bảo đảm lỗi từ emitter/tracing không vô tình thay đổi kết quả nghiệp vụ nếu telemetry chỉ có trách nhiệm quan sát. Ví dụ cố ý dùng `System.out.println` để minh họa; logging thật cần xử lý overload và data privacy.
+For production advice, ensure that errors from an emitter/tracing call do not accidentally change the business outcome if telemetry is only responsible for observation. The example deliberately uses `System.out.println` for illustration; real logging must handle overload and data privacy.
 
-### 7.3. Vì sao `proceed` cần hợp đồng?
+### 7.3. Why Does `proceed` Need a Contract?
 
-Advice `around` có thể:
+`around` advice can:
 
-- Không gọi `proceed`, ví dụ do cache hit, từ chối quyền hoặc circuit breaker.
-- Gọi một lần (quan sát đơn giản).
-- Gọi nhiều lần (retry nếu operation có thể retry và có idempotency).
-- Thay đối số hoặc kết quả (chỉ khi hợp đồng cho phép).
+- Not call `proceed`, for example due to a cache hit, permission denial, or circuit breaker.
+- Call it once (simple observation).
+- Call it multiple times (retry if the operation is retryable and idempotent).
+- Alter arguments or the result (only when the contract permits).
 
-Những khả năng này là **quyền năng**, không phải khuyến nghị mặc định. Việc dùng AspectJ không cấp quyền tự ý nuốt exception, chặn validation nghiệp vụ, thay đổi số tiền, đảo ngược side effect hoặc tạo success giả.
+These capabilities are **powers**, not default recommendations. Using AspectJ does not grant permission to arbitrarily swallow exceptions, bypass business validation, alter monetary amounts, reverse side effects, or fabricate fake successes.
 
-## 8. Annotation-style aspect và code-style aspect
+## 8. Annotation-Style Aspects and Code-Style Aspects
 
-AspectJ hỗ trợ **code style** qua file `.aj` (như `CallTrace.aj`) và **annotation style** qua class Java có annotation như `@Aspect`, `@Pointcut`, `@Before` và `@Around`. Hai cách biểu đạt có thể tham gia weaving nếu được cấu hình đúng.
+AspectJ supports **code style** via `.aj` files (such as `CallTrace.aj`) and **annotation style** via Java classes annotated with `@Aspect`, `@Pointcut`, `@Before`, and `@Around`. Both styles can participate in weaving if configured properly.
 
-Ví dụ annotation-style ngắn:
+Brief annotation-style example:
 
 ~~~java
-// Minh họa API AspectJ: cần dependency aspectjrt và cấu hình weaving.
-// Đây KHÔNG là file độc lập có thể chạy bằng javac một mình.
+// Illustrates the AspectJ API: requires the aspectjrt dependency and weaving configuration.
+// This is NOT a standalone file runnable with javac alone.
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Before;
 
@@ -386,15 +386,15 @@ public class BasicTrace {
 }
 ~~~
 
-**Viết class có `@Aspect` không tự làm weaving xảy ra khi chỉ chạy `javac` rồi `java`.** Vẫn cần compiler/weaver hoặc LTW phù hợp. Đây là khác biệt giữa **mô tả advice** và **kích hoạt interception**.
+**Writing a class with `@Aspect` does not cause weaving to happen automatically when merely running `javac` and then `java`.** An appropriate compiler/weaver or LTW is still required. This is the difference between **describing advice** and **activating interception**.
 
-Code-style `.aj` cung cấp cú pháp ngôn ngữ AspectJ trực tiếp, và có thể biểu đạt thêm nhiều cấu trúc như inter-type declaration. Annotation style hữu ích khi muốn khai báo aspect bằng Java syntax thông thường, nhưng các khả năng cú pháp không đồng nhất hoàn toàn; cần kiểm tra tính năng cụ thể trong tài liệu công cụ.
+Code-style `.aj` provides AspectJ language syntax directly and can express additional constructs such as inter-type declarations. Annotation style is useful when you want to declare aspects using regular Java syntax, though syntax capabilities are not completely identical; check specific features in the tool documentation.
 
-## 9. Post-compile weaving: khi mã Java đã biên dịch
+## 9. Post-Compile Weaving: When Java Code Is Already Compiled
 
-Nếu muốn giữ bước biên dịch Java bằng `javac`, có thể compile app trước rồi dùng `ajc` weave bytecode có sẵn.
+If you want to keep the Java compilation step using `javac`, you can compile the app first and then use `ajc` to weave the existing bytecode.
 
-Giả định `Greeter.java`, `Demo.java` và `CallTrace.aj` như ví dụ, đã có `lib/aspectjtools.jar` và `lib/aspectjrt.jar` cùng phiên bản. Lệnh mang tính mẫu trên Windows PowerShell:
+Assuming `Greeter.java`, `Demo.java`, and `CallTrace.aj` as in the example, with `lib/aspectjtools.jar` and `lib/aspectjrt.jar` of the same version. Sample commands on Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force plain, woven | Out-Null
@@ -403,15 +403,15 @@ java -cp "lib\aspectjtools.jar" org.aspectj.tools.ajc.Main -17 -classpath "lib\a
 java -cp "woven;lib\aspectjrt.jar" Demo
 ~~~
 
-`-inpath plain` là nơi `ajc` nhận **bytecode đầu vào** để weave. `CallTrace.aj` vẫn là nguồn AspectJ cần compile trong bước này. Trong dự án thực, phải phân biệt source path, classpath, aspectpath, inpath và output để không vô ý weave trùng hoặc bỏ sót class.
+`-inpath plain` is where `ajc` receives **input bytecode** to weave. `CallTrace.aj` is still AspectJ source that needs to be compiled in this step. In real projects, you must distinguish source path, classpath, aspectpath, inpath, and output so you do not inadvertently double-weave or miss classes.
 
-Để chắc chắn kết quả, so sánh hành vi với bản `plain`, bật báo cáo join point khi compile, và chỉ đóng gói artifact `woven` khi muốn chạy mã đã weave. Khi vừa có class nguyên bản vừa có bản woven trên classpath, thứ tự class loading có thể làm test sai.
+To be certain of the result, compare behavior against the `plain` build, enable join point reporting during compilation, and package only the `woven` artifact when running woven code. When both original and woven classes exist on the classpath, class-loading order can invalidate tests.
 
-## 10. Load-time weaving: cấu hình và giới hạn
+## 10. Load-Time Weaving: Configuration and Limitations
 
-Khi cần weave lúc class được định nghĩa, có thể dùng `aspectjweaver.jar` làm Java agent. Đây là **một lựa chọn khác với CTW**, không cần kết hợp cả hai lên cùng class chỉ để bài demo hoạt động.
+When weaving is needed at the time classes are defined, `aspectjweaver.jar` can be used as a Java agent. This is **an alternative to CTW**, and there is no need to combine both on the same classes just to make a demo work.
 
-Ví dụ `META-INF/aop.xml` tối giản:
+Minimal `META-INF/aop.xml` example:
 
 ~~~xml
 <aspectj>
@@ -424,67 +424,67 @@ Ví dụ `META-INF/aop.xml` tối giản:
 </aspectj>
 ~~~
 
-Đây là cấu hình minh họa cho bản aspect đã được **biên dịch và đặt trên classpath**. File `META-INF/aop.xml` cũng cần xuất hiện đúng trên classpath để LTW đọc được. `<include within="Greeter"/>` nhằm giới hạn class được weave; trong dự án có package, nên chọn pattern package/class thích hợp thay vì để phạm vi mặc định quá rộng.
+This is an illustrative configuration for an aspect that has already been **compiled and placed on the classpath**. The `META-INF/aop.xml` file must also appear properly on the classpath for LTW to read it. `<include within="Greeter"/>` restricts which classes are woven; in projects with packages, choose an appropriate package/class pattern instead of leaving the default scope overly broad.
 
-Một lệnh khởi động có hình thức:
+A startup command takes the form:
 
 ~~~powershell
 java -javaagent:lib\aspectjweaver.jar -cp "classes;lib\aspectjrt.jar;aspects" Demo
 ~~~
 
-Trong đó `classes` chứa class gốc, `aspects` chứa aspect đã biên dịch và `META-INF/aop.xml`, và `lib` chứa các JAR AspectJ tương thích. Chỉ lệnh trên không tự tạo những thư mục đó: phải build và đóng gói đúng các thành phần trước. **Không dùng output CTW đã weave lại trong ví dụ LTW này** nếu mục tiêu là kiểm chứng thuần LTW.
+Here `classes` contains the original classes, `aspects` contains the compiled aspect and `META-INF/aop.xml`, and `lib` contains compatible AspectJ JARs. The command alone does not create those directories: all components must be built and packaged properly beforehand. **Do not reuse CTW-woven output in this LTW example** if the goal is to verify pure LTW.
 
-Các vấn đề LTW cần biết:
+LTW considerations to know:
 
-1. JVM cần được khởi động với agent khi thích hợp, trước khi những class cần weave được định nghĩa.
-2. Phạm vi type được weave chịu ảnh hưởng class loader delegation và bộ lọc include/exclude.
-3. Aspect phải hiện diện với loader/weaver ở giai đoạn cần thiết, và version artifact phải tương thích.
-4. Một số môi trường ứng dụng dùng nhiều class loader, module, instrumentation hoặc các bytecode transformer khác; thứ tự và tính tương thích cần được kiểm chứng riêng.
-5. Bật LTW trên toàn bộ dependency mà không giới hạn có thể làm tăng chi phí startup và chọn cả join point ngoài ý định.
-6. “Agent chạy được” chưa chứng minh mọi pointcut đã match; phải kiểm tra weave info và test hành vi thực tế.
+1. The JVM must be started with the agent as appropriate, before the classes to be woven are defined.
+2. The scope of woven types is affected by class loader delegation and include/exclude filters.
+3. Aspects must be present to the loader/weaver at the required stage, and artifact versions must be compatible.
+4. Some application environments use multiple class loaders, modules, instrumentation, or other bytecode transformers; ordering and compatibility must be verified separately.
+5. Enabling LTW across all dependencies without restriction can increase startup overhead and match unintended join points.
+6. "The agent started" does not prove every pointcut matched; you must check weave info and test actual behavior.
 
-Khi triển khai, nên kiểm tra tài liệu phát triển của AspectJ tương ứng với phiên bản sử dụng, nhất là yêu cầu của JDK, class loader và mô hình đóng gói. **Phần demo CTW ở mục 6 là ví dụ độc lập chính**; cấu hình LTW trong mục này mô tả cơ chế và cần điều chỉnh cho hệ thống cụ thể.
+When deploying, consult the AspectJ development documentation matching your version, especially requirements for the JDK, class loaders, and packaging model. **The CTW demo in section 6 is the main self-contained example**; the LTW configuration in this section illustrates the mechanism and must be adapted for a specific system.
 
-## 11. Đi sâu hơn: binding, context và các loại advice
+## 11. Going Deeper: Binding, Context, and Advice Kinds
 
-### 11.1. Bind đối số và lấy metadata
+### 11.1. Binding Arguments and Retrieving Metadata
 
-Trong ví dụ, `args(name)` liên kết đối số method với tham số advice để sử dụng trong `proceed(name)`. AspectJ cũng cung cấp metadata của join point, chẳng hạn `thisJoinPointStaticPart`, hữu ích để lấy chữ ký tĩnh cho log/metric.
+In the example, `args(name)` binds the method argument to the advice parameter for use in `proceed(name)`. AspectJ also provides join point metadata, such as `thisJoinPointStaticPart`, which is useful for obtaining static signatures for logs/metrics.
 
-Minh họa:
+Illustration:
 
 ~~~java
-// Đoạn trong advice code-style, không phải chương trình độc lập:
+// Snippet inside code-style advice, not a standalone program:
 String signature = thisJoinPointStaticPart.getSignature().toShortString();
 ~~~
 
-Không tự động đưa `name`, `args` hoặc `toString()` của toàn object vào telemetry. Advice có thể nằm ở vị trí xem dữ liệu nhạy cảm, do đó cần allowlist, giới hạn dung lượng và context tin cậy. Đọc chữ ký tĩnh thường đủ để tạo nhãn operation; full stack trace và reflection sâu có thể đắt đỏ.
+Do not automatically push `name`, `args`, or `toString()` of entire objects into telemetry. Advice may sit at a spot that sees sensitive data, so allowlists, size limits, and trusted contexts are necessary. Reading the static signature is usually enough to generate an operation label; full stack traces and deep reflection can be expensive.
 
-### 11.2. Advice trước/sau và trường hợp lỗi
+### 11.2. Before/After Advice and Error Cases
 
-| Advice | Thời điểm | Gợi ý |
+| Advice | Timing | Guidance |
 | --- | --- | --- |
-| `before` | Trước join point | Kiểm tra điều kiện, đánh dấu bắt đầu |
-| `after returning` | Chỉ khi trả về bình thường | Ghi nhận kết quả thành công theo contract |
-| `after throwing` | Khi kết thúc bằng exception phù hợp | Ghi số lỗi, không tự nuốt lỗi |
-| `after` | Kết thúc bất kể đường bình thường/lỗi | Cleanup/tổng kết |
-| `around` | Bao trùm join point | Đo thời gian, kiểm soát `proceed`/retry/fallback khi được phép |
+| `before` | Before the join point | Check preconditions, mark start |
+| `after returning` | Only upon normal return | Record success outcome per contract |
+| `after throwing` | When terminating with a matching exception | Record error count, do not swallow errors |
+| `after` | Upon exit regardless of normal/error path | Cleanup/summary |
+| `around` | Wraps the join point | Measure duration, control `proceed`/retry/fallback when allowed |
 
-Nếu method trả một `Future` hoặc `CompletionStage` ngay lập tức, `after returning` ở method execution chỉ quan sát được **handle**, chưa chắc quan sát được kết quả cuối của phép tính. Đo operation bất đồng bộ cần instrumentation ở ranh giới completion/callback đúng, với logic kết thúc một lần và giữ nguyên semantics hủy/lỗi.
+If a method returns a `Future` or `CompletionStage` immediately, `after returning` on method execution observes only the **handle**, not necessarily the final result of the computation. Measuring an asynchronous operation requires instrumentation at the proper completion/callback boundary, with once-only completion logic that preserves cancellation/error semantics.
 
-### 11.3. Scope/lifecycle của aspect instance
+### 11.3. Aspect Instance Scope/Lifecycle
 
-Trong AOP nói chung, có thể có chính sách aspect instance dùng chung, theo đối tượng hoặc theo control flow. AspectJ có các cơ chế như `perthis`, `pertarget`, `percflow`, `pertypewithin` ở những ngữ cảnh phù hợp. Đừng giả định mỗi method invocation có một aspect object mới.
+In AOP in general, aspect instances can follow shared, per-object, or per-control-flow policies. AspectJ provides mechanisms such as `perthis`, `pertarget`, `percflow`, and `pertypewithin` in appropriate contexts. Do not assume each method invocation gets a fresh aspect object.
 
-State dạng field dùng chung trong singleton aspect phải thread-safe; principal, start time và request-local context không nên giữ trong field dùng chung nếu có nhiều luồng. `ThreadLocal` cũng không tự truyền sang executor khác và phải được khôi phục/xóa đúng lúc để tránh rò dữ liệu giữa request.
+Shared field state in a singleton aspect must be thread-safe; principals, start times, and request-local context should not be stored in shared fields when multiple threads are present. `ThreadLocal` also does not automatically propagate to another executor and must be restored/cleared on time to prevent data leaks between requests.
 
-## 12. Inter-type declaration: một khả năng nâng cao của weaving
+## 12. Inter-Type Declarations: An Advanced Weaving Capability
 
-Ngoài advice, AspectJ có **inter-type declarations (ITD)** cho phép giới thiệu member/quan hệ kiểu ở những class được chọn. Minh họa code-style:
+Beyond advice, AspectJ has **inter-type declarations (ITD)** allowing members or type relationships to be introduced into selected classes. Code-style illustration:
 
 ~~~java
-// Giả sử class Account tồn tại.
-// Đoạn .aj minh họa, cần class Account và ajc để biên dịch.
+// Suppose class Account exists.
+// Illustrative .aj snippet; requires class Account and ajc to compile.
 public aspect AccountTag {
     public String Account.describe() {
         return "account";
@@ -492,133 +492,133 @@ public aspect AccountTag {
 }
 ~~~
 
-Sau khi aspect được kết hợp bằng compiler/weaver theo điều kiện phù hợp, class được giới thiệu method có thể có hành vi mà mã nguồn `Account` ban đầu không khai báo. Đây là ví dụ rất rõ ràng rằng weaving có thể **tác động đến cấu trúc type**, chứ không chỉ chặn method call.
+After the aspect is combined by the compiler/weaver under appropriate conditions, the target class can gain behavior not originally declared in `Account`'s source code. This is a very clear example that weaving can **affect type structure**, not just intercept method calls.
 
-Tuy vậy, ITD làm tăng sự phụ thuộc ngầm: người đọc class gốc có thể không thấy member được thêm, IDE/compile pipeline phải hiểu nguồn aspect, và binary compatibility hoặc xung đột tên member phải được kiểm thử. Nếu code Java cần gọi `account.describe()` tại compile time, compiler phải nhìn thấy giới thiệu member đó ở bước phù hợp; chỉ để LTW chạy quá muộn không khiến `javac` thông thường chấp nhận member chưa tồn tại.
+However, ITDs increase implicit coupling: readers of the original class may not see the added member, the IDE/compile pipeline must understand the aspect source, and binary compatibility or member name collisions must be tested. If Java code needs to call `account.describe()` at compile time, the compiler must see that member introduction at the right step; letting LTW run too late will not make regular `javac` accept a member that does not yet exist.
 
-Không dùng ITD chỉ để “tiện thêm helper”; cân nhắc liệu một interface, adapter hay method trong chính domain model có diễn đạt hợp đồng rõ ràng hơn không.
+Do not use ITDs merely for "convenient helper addition"; consider whether an interface, adapter, or method in the domain model itself expresses the contract more clearly.
 
-## 13. Thứ tự nhiều aspect: composition và precedence
+## 13. Ordering Multiple Aspects: Composition and Precedence
 
-Một join point có thể match nhiều aspect, ví dụ tracing, metric và kiểm soát quyền. Thứ tự advice ảnh hưởng mạnh đến semantics:
+A single join point can match multiple aspects, such as tracing, metrics, and access control. Advice ordering strongly affects semantics:
 
 ~~~text
 Metrics -> Authorization -> Domain
-         deny: metrics thấy denial
+         deny: metrics sees denial
 
 Authorization -> Metrics -> Domain
-         deny: metrics bên trong không chạy
+         deny: inner metrics does not run
 ~~~
 
-Nếu cache được đặt **ngoài** aspect kiểm tra quyền và trả về khi cache hit, lời gọi có thể bypass quyền. Nếu retry nằm ngoài transaction, mỗi attempt có thể có transaction riêng; nếu retry nằm bên trong transaction, nhiều attempt có thể dùng chung trạng thái giao dịch không phù hợp.
+If caching is placed **outside** an authorization check aspect and returns on a cache hit, calls may bypass authorization. If retry sits outside a transaction, each attempt can get its own transaction; if retry sits inside a transaction, multiple attempts may inappropriately share transaction state.
 
-AspectJ có cách mô tả precedence giữa các aspect. Ví dụ cú pháp:
+AspectJ provides a way to describe precedence between aspects. Syntax example:
 
 ~~~java
-// Ví dụ khai báo trong một aspect .aj.
-// Các aspect trong ví dụ phải tồn tại; đoạn này không độc lập.
+// Example declaration in a .aj aspect.
+// Aspects in the example must exist; this snippet is not standalone.
 declare precedence: SecurityAspect, MonitoringAspect, *;
 ~~~
 
-Khai báo này cho ý tưởng ưu tiên `SecurityAspect` trước `MonitoringAspect` và các aspect còn lại; **thứ tự quanh một join point** phải được kiểm tra theo before/after/around của từng advice. Với aspect có ưu tiên cao hơn, phần advice trên đường vào có thể chạy sớm hơn, còn hành vi trên đường ra có thể diễn ra theo thứ tự đảo. Không suy luận bằng cách chỉ nhìn tên aspect; cần integration test thể hiện chuỗi thực thi.
+This declaration expresses giving priority to `SecurityAspect` before `MonitoringAspect` and the remaining aspects; **the order around a join point** must be checked according to the before/after/around semantics of each advice. For a higher-precedence aspect, the entry portion of advice may run earlier, while exit behavior may occur in reverse order. Do not reason purely by looking at aspect names; write integration tests demonstrating the execution chain.
 
-Nếu nhiều pointcut chồng lấn bất ngờ, một operation có thể bị ghi log hai lần hoặc bị retry nhiều tầng. Cần định nghĩa chính sách order công khai, tránh rely vào thứ tự load tình cờ và thiết kế pointcut đủ hẹp.
+If multiple pointcuts overlap unexpectedly, an operation may be logged twice or retried across multiple layers. Define an explicit ordering policy, avoid relying on accidental load order, and keep pointcuts sufficiently narrow.
 
-## 14. Hiệu năng và độ tin cậy của weaving
+## 14. Performance and Reliability of Weaving
 
-Weaving thêm bytecode vào những vị trí được chọn. Do đó overhead phụ thuộc **số join point thực sự bị chặn**, nội dung advice, biến động class loading và phần việc telemetry; không thể khẳng định weaving tự động có overhead bằng 0.
+Weaving adds bytecode at selected locations. Therefore overhead depends on the **number of join points actually intercepted**, advice contents, class-loading dynamics, and telemetry work; one cannot claim weaving automatically has zero overhead.
 
-Các bẫy thường gặp:
+Common pitfalls:
 
-- **Pointcut quá rộng:** `execution(* *(..))` không giới hạn có thể match các method không liên quan, thậm chí telemetry code tạo recursion. Giới hạn package, type, annotation hoặc method contract.
-- **Advice quá nặng:** serialize toàn bộ argument, log stack trace mọi lời gọi, truy vấn network đồng bộ ở hot path.
-- **Nhiều aspect chồng lấn:** cùng một lời gọi phát nhiều event, tạo hai transaction hoặc retry không mong muốn.
-- **State không an toàn đồng thời:** aspect singleton lưu `startNanos`/principal dưới field mutable chung.
-- **Giấu exception:** lời gọi nguyên bản ném lỗi nhưng advice trả fallback giả thành công, làm thay đổi hợp đồng nghiệp vụ.
-- **Sai classpath:** chạy bản class chưa weave hoặc đưa hai bản cùng tên lên classpath; kết quả khác build đã kiểm chứng.
-- **Sai loader/phạm vi LTW:** class đã load trước, nằm trong parent loader hoặc không match bộ lọc.
-- **Weave lại không kiểm soát:** pipeline dùng class đã weave làm input, gây cấu trúc không mong muốn hoặc sinh thông báo xung đột.
-- **Không theo dõi lỗi weaving:** deployment vẫn chạy nhưng quan sát/bảo vệ phụ thuộc advice không còn hoạt động.
+- **Overly broad pointcuts:** unconstrained `execution(* *(..))` can match unrelated methods, or even telemetry code, creating recursion. Restrict by package, type, annotation, or method contract.
+- **Heavy advice:** serializing all arguments, logging stack traces on every call, synchronous network queries on hot paths.
+- **Overlapping aspects:** the same call emits multiple events, creates two transactions, or causes unintended retries.
+- **Non-thread-safe state:** a singleton aspect stores `startNanos`/principal in a shared mutable field.
+- **Hiding exceptions:** the original call throws an error, but advice returns a fake success fallback, altering the business contract.
+- **Wrong classpath:** running unwoven classes or putting two versions of the same class name on the classpath; results differ from the verified build.
+- **Wrong loader/LTW scope:** class was already loaded earlier, resides in a parent loader, or fails to match filters.
+- **Uncontrolled re-weaving:** the pipeline feeds already-woven classes as input, causing unwanted structures or conflicting messages.
+- **Unmonitored weaving failures:** deployment still runs, but observation/protection depending on advice stops working.
 
-Một Aspect quan sát nên có cơ chế giảm log (sampling/quota), đo overhead, loại trừ chính package hạ tầng của nó khi cần và không thu thập dữ liệu nhạy cảm bằng reflection mặc định.
+An observation aspect should have log-reduction mechanisms (sampling/quota), measure overhead, exclude its own infrastructure packages when needed, and avoid collecting sensitive data via default reflection.
 
-## 15. Cách xác nhận aspect đã được weave
+## 15. How to Confirm an Aspect Has Been Woven
 
-Không nên kết luận thành công chỉ vì chạy `ajc` không báo lỗi. Một quy trình kiểm chứng tốt:
+Do not conclude success just because running `ajc` reported no errors. A sound verification process:
 
-1. **Đọc pointcut được chọn:** chữ ký có khớp kiểu trả về, visibility, static/instance, package, số tham số không?
-2. **Bật thông tin weaver:** dùng `-showWeaveInfo` khi build hoặc `-showWeaveInfo` trong tùy chọn weaver khi LTW.
-3. **Chạy đối chứng trước và sau weaving:** mã nghiệp vụ giống nhau, output có/không có advice đúng chỗ.
-4. **Test các đường đi:** success, exception, self-call, overload, method từ subclass, async completion và cache hit nếu policy liên quan.
-5. **Kiểm tra runtime classpath:** đúng class đã weave, đúng version runtime và đúng class loader.
-6. **Kiểm tra giới hạn:** method đích không được weave, caller chưa weave với `call`, class được load trước agent hoặc API nằm ngoài pattern.
-7. **Tập trung observable contract:** giá trị trả về, loại lỗi, số side effect, số lần proceed và trạng thái giao dịch phải đúng.
-8. **Theo dõi build/deployment:** thông tin weaving nên đủ để phát hiện khi nâng JDK, đổi package hoặc nâng dependency làm pointcut không còn match.
+1. **Read the selected pointcut:** does the signature match return type, visibility, static/instance, package, and parameter count?
+2. **Enable weaver info:** use `-showWeaveInfo` at build time or `-showWeaveInfo` in weaver options for LTW.
+3. **Run a control comparison before and after weaving:** identical business code, output with/without advice in the right places.
+4. **Test all paths:** success, exception, self-call, overloads, subclass methods, async completion, and cache hits if policies apply.
+5. **Check the runtime classpath:** right woven classes, right runtime version, and right class loader.
+6. **Check boundaries:** unwoven target method, unwoven caller with `call`, classes loaded before the agent, or APIs outside the pattern.
+7. **Focus on the observable contract:** return values, error types, side-effect counts, proceed counts, and transaction state must be right.
+8. **Monitor build/deployment:** weaving output should be clear enough to detect when JDK upgrades, package renames, or dependency updates stop a pointcut from matching.
 
-Một số tùy chọn có thể dùng trong môi trường phù hợp:
+Options usable in an appropriate environment:
 
 ~~~bash
-# Ví dụ thêm tùy chọn vào lệnh ajc ở mục 6:
-# -showWeaveInfo: hiện các join point được weave.
-# -Xlint: thêm cảnh báo cấu hình/weaving liên quan.
+# Example options added to the ajc command in section 6:
+# -showWeaveInfo: shows woven join points.
+# -Xlint: adds related configuration/weaving warnings.
 ~~~
 
-Đây là chú giải tùy chọn, không phải lệnh chạy độc lập. Kiểm tra chính xác syntax/version từ help `ajc -help` và tài liệu của bản AspectJ đang dùng.
+This is an option annotation, not a standalone runnable command. Verify exact syntax/version from `ajc -help` and the documentation of the AspectJ version in use.
 
-### 15.1. Bộ kiểm thử định hướng hành vi
+### 15.1. Behavior-Oriented Test Suite
 
-| Tình huống | Cần chứng minh |
+| Scenario | What Must Be Proven |
 | --- | --- |
-| Method hợp lệ với CTW | Advice chạy đúng một lần, kết quả không đổi |
-| Method ném exception | Advice ghi lỗi, caller nhận exception gốc |
-| Method không thuộc pointcut | Không bị chặn |
-| Method overload | Pattern chọn đúng overload cần quan sát |
-| Self-call | `execution` của method được weave vẫn chạy |
-| Caller chưa weave + `call` | Không suy luận sai rằng call site đã được chặn |
-| Hai advice cùng join point | Thứ tự/precedence đúng hợp đồng |
-| LTW thiếu aspect/aop.xml | Test phát hiện khi lớp không được weave |
-| Classloader khác | Phạm vi weaving được xác nhận theo topology loader |
-| Async trả handle | Không báo “business success” trước completion thật |
-| Retry hoặc cache hit | Không phát side effect trùng hoặc bypass policy |
-| Tải cao | Overhead, memory, telemetry loss được đo và giới hạn |
+| Valid method with CTW | Advice runs exactly once, result unchanged |
+| Method throws exception | Advice records error, caller receives original exception |
+| Method outside pointcut | Not intercepted |
+| Overloaded methods | Pattern selects only the intended overload to observe |
+| Self-call | Woven `execution` of the method still runs |
+| Unwoven caller + `call` | Do not falsely assume the call site was intercepted |
+| Two advice on same join point | Order/precedence matches contract |
+| LTW missing aspect/aop.xml | Test detects when classes are not woven |
+| Different classloader | Weaving scope verified per loader topology |
+| Async returning a handle | Do not report "business success" before actual completion |
+| Retry or cache hit | No duplicate side effects or policy bypass |
+| High load | Overhead, memory, and telemetry loss measured and bounded |
 
-## 16. Lỗi tư duy phổ biến
+## 16. Common Misconceptions
 
-**“Chỉ cần thêm file aspect là runtime tự chạy.”** Sai. Phải có compilation/weaving phù hợp; annotation hay file `.aj` chỉ biểu diễn chính sách, không thay thế bước tích hợp.
+**"Just adding an aspect file makes it run automatically at runtime."** False. Proper compilation/weaving is required; annotations or `.aj` files only express policy, not replace the integration step.
 
-**“Weaving là một proxy trong suốt.”** Sai về cơ chế. Weaving tác động bytecode ở join point, trong khi proxy thường chỉ intercept lời gọi đi qua đối tượng đại diện.
+**"Weaving is a transparent proxy."** Mechanistically false. Weaving modifies bytecode at join points, whereas proxies typically intercept only calls passing through a delegate object.
 
-**“`call` và `execution` như nhau.”** Sai. Call join point nằm ở vị trí gọi; execution ở thân method. Điều này ảnh hưởng cần weave class nào và phát hiện self-invocation.
+**"`call` and `execution` are the same."** False. Call join points sit at the call site; execution sits in the method body. This affects which classes need weaving and how self-invocation behaves.
 
-**“LTW thay mọi class đang chạy.”** Sai. LTW làm việc khi class được định nghĩa trong phạm vi class loader/weaver; class đã load trước có thể không được can thiệp.
+**"LTW replaces all running classes."** False. LTW works when classes are defined within the class loader/weaver scope; already-loaded classes may not be affected.
 
-**“Advice là kỹ thuật nên được phép đổi kết quả nghiệp vụ.”** Sai. Around advice có thể thay hành vi nhưng chỉ nên làm vậy nếu contract công khai cho phép. Ngay cả log cũng không được làm lộ thông tin hoặc gây lỗi mới che mất lỗi gốc.
+**"Advice is technical, so it is allowed to alter business results."** False. Around advice can alter behavior but should only do so if the public contract permits. Even logging must not leak information or raise new errors that mask the original error.
 
-**“Pointcut rộng giúp không bỏ sót gì.”** Không hẳn. Pointcut quá rộng dễ gây recursion, overhead, chặn sai domain semantics và khó bảo trì. Bao phủ đúng là một yêu cầu có test, không phải vấn đề số lượng join point tối đa.
+**"Broad pointcuts guarantee nothing is missed."** Not necessarily. Overly broad pointcuts risk recursion, overhead, wrong domain interception, and poor maintainability. Proper coverage is a testing requirement, not a matter of maximizing join point count.
 
-**“Sau khi method trả về là operation đã kết thúc.”** Với API bất đồng bộ, chỉ có handle được trả; hoàn tất vật lý và hoàn tất logic có thể đến về sau.
+**"Once the method returns, the operation is finished."** With async APIs, only a handle is returned; physical and logical completion may arrive later.
 
-**“Compiler báo thành công nghĩa là kết quả chắc đã weave đúng.”** Không đủ. Một pattern không khớp hoặc classpath sai có thể làm chương trình chạy thiếu advice; cần báo cáo weaver và kiểm thử đối chứng.
+**"Compiler success means weaving definitely matched correctly."** Insufficient. A mismatched pattern or wrong classpath can cause the program to run without advice; weaver reports and control tests are needed.
 
-## 17. Checklist kiến trúc AOP có weaving
+## 17. Weaving-Based AOP Architecture Checklist
 
-Trước khi đưa một aspect vào dự án, hãy ghi lại:
+Before introducing an aspect into a project, document:
 
-1. **Chính sách:** concern nào được mô-đun hóa? Hợp đồng của advice có được phép block, retry, mutate hay fallback không?
-2. **Join point:** `execution` hay `call`, constructor/field hay loại khác? Vì sao chọn loại ấy?
-3. **Pointcut scope:** chọn package, class, method, annotation và exclusion nào? Có method mới hoặc overload bị match sai không?
-4. **Weaving stage:** CTW, binary weaving hay LTW? Đầu vào/đầu ra và loader nào chịu trách nhiệm?
-5. **Dependencies:** phiên bản compiler/weaver/runtime có tương thích JDK và nhau không?
-6. **Advice contract:** `proceed` chạy bao nhiêu lần; exception, return, side effect và async completion được bảo toàn như thế nào?
-7. **State/thread-safety:** aspect instance có chia sẻ không, per-invocation state đặt ở đâu, context qua thread được phục hồi ra sao?
-8. **Composition:** nhiều aspect có thứ tự nào, có cache-hit bypass authorization hay double retry không?
-9. **Observability và bảo mật:** log/metric nào được phép, mức overhead và dữ liệu nhạy cảm được kiểm soát ra sao?
-10. **Validation:** có so sánh trước/sau weaving, showWeaveInfo, test self-call/exception/async và kiểm tra startup/classpath chưa?
+1. **Policy:** which concern is being modularized? Is the advice contract allowed to block, retry, mutate, or fall back?
+2. **Join point:** `execution` or `call`, constructor/field, or another kind? Why was that kind chosen?
+3. **Pointcut scope:** which packages, classes, methods, annotations, and exclusions are selected? Could new methods or overloads match by mistake?
+4. **Weaving stage:** CTW, binary weaving, or LTW? Which inputs/outputs and which loader is responsible?
+5. **Dependencies:** are compiler/weaver/runtime versions compatible with the JDK and each other?
+6. **Advice contract:** how many times does `proceed` run; how are exceptions, returns, side effects, and async completion preserved?
+7. **State/thread-safety:** is the aspect instance shared, where is per-invocation state stored, and how is context restored across threads?
+8. **Composition:** what is the ordering among multiple aspects, and could a cache hit bypass authorization or cause double retry?
+9. **Observability and security:** which logs/metrics are permitted, and how are overhead and sensitive data controlled?
+10. **Validation:** have before/after weaving comparisons, showWeaveInfo, self-call/exception/async tests, and startup/classpath checks been performed?
 
-### Tài liệu tham khảo
+### References
 
-- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/index.html) — thuật ngữ AOP, pointcut, advice, join point và các đặc trưng ngôn ngữ.
-- [AspectJ Development Guide: ajc](https://eclipse.dev/aspectj/doc/latest/devguide/ajc.html) — cách biên dịch, inpath, cảnh báo và tùy chọn weaver.
-- [AspectJ Development Guide: Load-Time Weaving](https://eclipse.dev/aspectj/doc/latest/devguide/ltw.html) — CTW, binary weaving, LTW, agent, class loader và cấu hình.
+- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/index.html) — AOP terminology, pointcuts, advice, join points, and language features.
+- [AspectJ Development Guide: ajc](https://eclipse.dev/aspectj/doc/latest/devguide/ajc.html) — compilation, inpath, warnings, and weaver options.
+- [AspectJ Development Guide: Load-Time Weaving](https://eclipse.dev/aspectj/doc/latest/devguide/ltw.html) — CTW, binary weaving, LTW, agent, class loaders, and configuration.
 
-**Ý chính cần giữ:** AspectJ minh họa rất rõ AOP có weaving vì khái niệm “chọn join point rồi kết hợp advice” được thể hiện thành bytecode thực thi, không chỉ là cách gói một object. Nắm được **các loại join point, thời điểm weaving, phạm vi class được weave, thứ tự advice và hợp đồng nghiệp vụ** mới là nền tảng để dùng AOP an toàn, hiệu quả và có thể kiểm chứng.
+**Key takeaway:** AspectJ clearly illustrates weaving-based AOP because the concept of "selecting join points and combining advice" manifests directly as executable bytecode, not merely wrapping an object. Mastering **join point kinds, weaving times, woven class scope, advice ordering, and business contracts** is the foundation for using AOP safely, effectively, and verifiably.

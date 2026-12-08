@@ -1,78 +1,78 @@
-# Rút ca sử dụng ra dịch vụ ứng dụng
+# Extracting Use Cases into Application Services
 
-Trong ứng dụng MVC, Controller tiếp nhận HTTP request, chuyển dữ liệu đầu vào thành lời gọi nghiệp vụ và chọn phản hồi. Khi ứng dụng còn nhỏ, một Controller có thể xử lý khá nhiều bước mà vẫn dễ hiểu. Nhưng khi nghiệp vụ phát triển, các method Controller thường bắt đầu truy vấn nhiều repository, kiểm tra điều kiện, thay đổi trạng thái, gọi dịch vụ ngoài, phát sự kiện và điều phối transaction. Lúc đó, Controller không còn chỉ là adapter HTTP mà đã trở thành nơi thực thi use case.
+In an MVC application, the Controller receives HTTP requests, translates input data into business calls, and chooses the response. When the application is small, a Controller can handle several steps while remaining easy to understand. However, as business logic grows, Controller methods often start querying multiple repositories, checking conditions, mutating state, calling external services, emitting events, and coordinating transactions. At that point, the Controller is no longer just an HTTP adapter and has become where use cases are executed.
 
-**Rút ca sử dụng ra dịch vụ ứng dụng** là cách chuyển phần điều phối nghiệp vụ của một hành động người dùng sang application service (dịch vụ ứng dụng). Controller vẫn chịu trách nhiệm nhận request, binding, validation ở ranh giới web và tạo response; application service chịu trách nhiệm thực hiện một use case; domain model bảo vệ quy tắc và bất biến của nghiệp vụ.
+**Extracting use cases into application services** is the practice of moving the business orchestration of a user action into an application service. The Controller remains responsible for receiving requests, binding, validation at the web boundary, and creating responses; the application service is responsible for executing a use case; the domain model protects business rules and invariants.
 
-Với ứng dụng **Model–View–Controller (MVC)**, cách tách này giúp cùng một use case có thể được gọi từ web page, REST API, tác vụ nền hoặc message consumer mà không phải sao chép quy trình nghiệp vụ vào nhiều adapter. Bài học này trình bày dấu hiệu cần refactor, cách xác định ranh giới use case, thiết kế input/output, quản lý transaction và kiểm thử dịch vụ ứng dụng.
+For **Model–View–Controller (MVC)** applications, this separation allows the same use case to be called from a web page, REST API, background job, or message consumer without copying business workflows into multiple adapters. This lesson covers signs indicating a need to refactor, how to define use case boundaries, input/output design, transaction management, and testing application services.
 
-## 1. Use case là gì?
+## 1. What Is a Use Case?
 
-Use case mô tả một mục tiêu mà actor muốn đạt được khi tương tác với hệ thống. Nó thường thể hiện một hành động có ý nghĩa nghiệp vụ, ví dụ:
+A use case describes a goal an actor wants to achieve when interacting with the system. It typically represents a business-meaningful action, for example:
 
-- Tạo đơn hàng.
-- Hủy đơn hàng.
-- Đăng ký tài khoản.
-- Phê duyệt yêu cầu hoàn tiền.
-- Đặt lại mật khẩu.
-- Tạo báo cáo doanh thu.
-- Xác nhận thanh toán.
+- Creating an order.
+- Cancelling an order.
+- Registering an account.
+- Approving a refund request.
+- Resetting a password.
+- Generating a revenue report.
+- Confirming a payment.
 
-Use case không nhất thiết tương ứng với một URL hoặc một method CRUD. Một endpoint có thể thực hiện một use case; ngược lại, nhiều endpoint có thể cùng gọi một use case. Ví dụ giao diện web và API mobile có thể cùng gọi hành vi tạo đơn hàng, dù request và response của chúng khác nhau.
+A use case does not necessarily correspond one-to-one with a URL or a CRUD method. One endpoint can execute a use case; conversely, multiple endpoints can invoke the same use case. For instance, a web UI and a mobile API can both invoke the order-creation behavior, even though their requests and responses differ.
 
-Ranh giới use case thường được nhận diện bằng:
+Use case boundaries are commonly identified by:
 
-- Mục tiêu nghiệp vụ mà actor muốn hoàn thành.
-- Dữ liệu đầu vào cần thiết để thực hiện mục tiêu.
-- Các quy tắc phải được kiểm tra.
-- Các trạng thái hoặc tác dụng phụ có thể xảy ra.
-- Kết quả hoặc lỗi mà bên gọi cần biết.
-- Ranh giới transaction hoặc bước xử lý có ý nghĩa.
+- The business goal the actor wants to accomplish.
+- The input data needed to accomplish the goal.
+- The rules that must be checked.
+- The states or side effects that may occur.
+- The result or errors the caller needs to know.
+- A meaningful transaction boundary or processing step.
 
-Một use case nên có tên thể hiện hành động nghiệp vụ, chẳng hạn CreateOrder, CancelOrder hoặc ApproveRefund. Tên này dễ hiểu hơn một service tổng quát chứa các method như process, handle hoặc executeAction.
+A use case should have a name expressing the business action, such as `CreateOrder`, `CancelOrder`, or `ApproveRefund`. Such names are clearer than a generic service containing methods like `process`, `handle`, or `executeAction`.
 
-## 2. Vai trò của Controller, Application Service và Domain Model
+## 2. Roles of Controller, Application Service, and Domain Model
 
-Ba thành phần phối hợp với nhau nhưng có trách nhiệm khác nhau.
+These three components collaborate while holding different responsibilities.
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Primary Responsibility | Example |
 |---|---|---|
-| Controller | HTTP routing, binding, validation đầu vào, chọn View/status/response | Nhận POST /orders |
-| Application Service | Điều phối use case, tải dữ liệu cần thiết, gọi domain, lưu kết quả, điều phối port | CreateOrderService |
-| Domain Model | Bảo vệ quy tắc, bất biến và chuyển trạng thái nghiệp vụ | Order.place(), Order.cancel() |
+| Controller | HTTP routing, binding, input validation, choosing View/status/response | Receive `POST /orders` |
+| Application Service | Orchestrate use case, load needed data, call domain, persist results, coordinate ports | `CreateOrderService` |
+| Domain Model | Protect rules, invariants, and business state transitions | `Order.place()`, `Order.cancel()` |
 
-Application service thường điều phối một kịch bản, nhưng không nên trở thành nơi chứa mọi quy tắc. Quy tắc gắn với một entity hoặc value object nên nằm trong chính domain object đó. Quy tắc nghiệp vụ không thuộc riêng một entity có thể nằm trong domain service hoặc policy phù hợp.
+An application service typically orchestrates a scenario, but should not become the place holding every rule. Rules tied to an entity or value object should live inside that domain object itself. Business rules that do not belong solely to one entity can live in an appropriate domain service or policy.
 
 ~~~mermaid
 flowchart TD
     R[HTTP Request] --> C[Controller]
-    C --> V[Bind và validate request]
+    C --> V[Bind and validate request]
     V --> A[Application Service / Use Case]
     A --> D[Domain Model]
-    A --> P[Repository và các Port]
+    A --> P[Repositories and Ports]
     P --> I[Infrastructure Adapters]
     D --> A
     I --> A
     A --> C
-    C --> O[View hoặc HTTP Response]
+    C --> O[View or HTTP Response]
 ~~~
 
-Controller biết HTTP. Application service biết use case. Domain model biết quy tắc nghiệp vụ. Infrastructure adapter biết chi tiết database, HTTP client, message broker hoặc file system.
+The Controller knows HTTP. The application service knows the use case. The domain model knows business rules. Infrastructure adapters know database, HTTP client, message broker, or file system details.
 
-## 3. Dấu hiệu nghiệp vụ đang nằm quá nhiều trong Controller
+## 3. Signs Too Much Business Logic Lives in the Controller
 
-Không phải mọi Controller có vài dòng điều kiện đều cần tách service. Nên xem xét refactor khi xuất hiện một hoặc nhiều dấu hiệu:
+Not every Controller with a few conditional lines needs a service extracted. Consider refactoring when one or more of these signs appear:
 
-- Method Controller có nhiều bước nghiệp vụ liên tiếp.
-- Controller gọi nhiều repository hoặc nhiều dịch vụ bên ngoài.
-- Một thao tác cần kiểm tra quyền sở hữu, trạng thái, hạn mức và điều kiện liên quan.
-- Logic tương tự xuất hiện ở Controller khác, API khác hoặc tác vụ nền.
-- Test Controller phải mock quá nhiều dependency để kiểm tra một hành động.
-- Transaction được mở ở tầng web hoặc có nhiều thao tác ghi dữ liệu.
-- Controller tự quyết định thứ tự lưu, phát sự kiện, gửi email và gọi thanh toán.
-- Một thay đổi nghiệp vụ buộc phải sửa nhiều endpoint.
+- A Controller method has many sequential business steps.
+- The Controller calls multiple repositories or multiple external services.
+- One operation needs to check ownership, status, limits, and related conditions.
+- Similar logic appears in another Controller, another API, or a background job.
+- Controller tests have to mock too many dependencies to verify a single action.
+- Transactions are opened at the web layer or there are multiple write operations.
+- The Controller decides the order of saving, emitting events, sending emails, and calling payment.
+- One business change forces edits across multiple endpoints.
 
-Ví dụ Controller bắt đầu phình to:
+Example of a Controller starting to bloat:
 
 ~~~java
 @PostMapping("/orders")
@@ -109,22 +109,22 @@ public String create(
 }
 ~~~
 
-Method này đang làm nhiều việc:
+This method is doing many things:
 
-1. Nhận và kiểm tra form.
-2. Xác định người dùng.
-3. Tải sản phẩm và kiểm tra khả năng bán.
-4. Tính tổng tiền.
-5. Tạo đơn hàng.
-6. Lưu đơn và giữ tồn kho.
-7. Gửi email.
-8. Chọn redirect.
+1. Receiving and validating the form.
+2. Identifying the user.
+3. Loading the product and checking sellability.
+4. Calculating the total amount.
+5. Creating the order.
+6. Saving the order and reserving inventory.
+7. Sending an email.
+8. Choosing the redirect.
 
-Một số bước là trách nhiệm HTTP; phần lớn còn lại thuộc use case hoặc domain. Khi cần tạo đơn từ REST API hoặc worker, nhóm sẽ phải sao chép logic này nếu không có dịch vụ ứng dụng.
+Some steps are HTTP responsibilities; most of the rest belong to the use case or domain. When order creation is needed from a REST API or worker, the team would have to duplicate this logic without an application service.
 
-## 4. Không tách service chỉ bằng cách chuyển nguyên method
+## 4. Do Not Extract a Service by Moving the Method As-Is
 
-Một refactor máy móc có thể chuyển toàn bộ code sang một class khác nhưng vẫn giữ nguyên cách trộn trách nhiệm:
+A mechanical refactor might move the entire code into another class while keeping the same mixed responsibilities:
 
 ~~~java
 public class OrderService {
@@ -133,19 +133,19 @@ public class OrderService {
             Principal principal,
             Model model
     ) {
-        // Binding, đọc Principal, thao tác repository,
-        // chọn tên View và redirect...
+        // Binding, reading Principal, operating repositories,
+        // choosing View name and redirect...
     }
 }
 ~~~
 
-Đây chưa phải application service có ranh giới tốt. Nó vẫn phụ thuộc vào Servlet/MVC API, View và kiểu form của giao diện.
+This is not yet an application service with a good boundary. It still depends on Servlet/MVC APIs, Views, and UI form types.
 
-Application service nên nhận dữ liệu ứng dụng độc lập với HTTP, chẳng hạn command hoặc input DTO. Nó trả kết quả nghiệp vụ hoặc application result, không trả tên template, redirect URL hay đối tượng HttpServletRequest.
+An application service should accept HTTP-independent application data, such as a command or input DTO. It returns a business result or application result, not a template name, redirect URL, or `HttpServletRequest` object.
 
-## 5. Thiết kế input cho use case
+## 5. Designing Use Case Inputs
 
-Một command thể hiện ý định của actor và chứa các dữ liệu cần thiết để thực hiện use case.
+A command expresses the actor's intent and carries the data needed to execute the use case.
 
 ~~~java
 public record CreateOrderCommand(
@@ -155,17 +155,17 @@ public record CreateOrderCommand(
 ) {}
 ~~~
 
-Command nên:
+A command should:
 
-- Chứa dữ liệu cần cho use case, không chứa toàn bộ request HTTP.
-- Có kiểu dữ liệu và đơn vị rõ ràng.
-- Không nhận các trường client không được phép quyết định như role, ownerId hoặc trạng thái nội bộ.
-- Không mang đối tượng framework như Model, BindingResult hoặc HttpServletRequest.
-- Được tạo ở adapter phù hợp sau khi xác thực và kiểm tra dữ liệu đầu vào.
+- Contain only the data needed for the use case, not the entire HTTP request.
+- Have clear data types and units.
+- Not accept fields the client is not allowed to decide, such as role, `ownerId`, or internal status.
+- Not carry framework objects like `Model`, `BindingResult`, or `HttpServletRequest`.
+- Be constructed in the appropriate adapter after authentication and input validation.
 
-Nếu danh tính người dùng cần lấy từ security context, Controller hoặc một adapter ứng dụng có thể chuyển principal đã xác thực thành actor ID. Không lấy customerId từ form nếu use case phải thao tác trên tài khoản hiện tại.
+If user identity must be obtained from the security context, the Controller or an application adapter can convert the authenticated principal into an actor ID. Do not take `customerId` from a form if the use case must operate on the current account.
 
-Ví dụ command không cho client chọn chủ sở hữu:
+Example command that does not let the client choose the owner:
 
 ~~~java
 public record CreateMyOrderCommand(
@@ -174,11 +174,11 @@ public record CreateMyOrderCommand(
 ) {}
 ~~~
 
-Application service nhận customer ID từ actor context đáng tin cậy hoặc một tham số actor được adapter cung cấp. Cách truyền actor nên nhất quán với chính sách bảo mật của ứng dụng.
+The application service receives the customer ID from a trusted actor context or an actor parameter supplied by the adapter. How the actor is passed should be consistent with the application's security policy.
 
-## 6. Thiết kế output của use case
+## 6. Designing Use Case Outputs
 
-Application service có thể trả về ID, một result object hoặc DTO phù hợp với nhu cầu của bên gọi.
+An application service can return an ID, a result object, or a DTO suited to the caller's needs.
 
 ~~~java
 public record CreateOrderResult(
@@ -188,19 +188,19 @@ public record CreateOrderResult(
 ) {}
 ~~~
 
-Không nên trả một entity JPA đang được quản lý nếu bên gọi chỉ cần một vài trường. Entity có thể chứa quan hệ lazy, trạng thái nội bộ và chi tiết persistence. Result object tạo hợp đồng ổn định hơn giữa application layer và adapter.
+Do not return a managed JPA entity if the caller only needs a few fields. An entity may contain lazy relationships, internal state, and persistence details. A result object provides a more stable contract between the application layer and adapters.
 
-Một use case có thể trả cùng application result cho nhiều adapter:
+One use case can return the same application result to multiple adapters:
 
-- Web Controller chuyển result thành View Model.
-- REST Controller chuyển result thành response DTO.
-- Message consumer ghi nhận kết quả hoặc phát event tiếp theo.
+- A Web Controller converts the result into a View Model.
+- A REST Controller converts the result into a response DTO.
+- A Message consumer logs the result or emits downstream events.
 
-Nếu hai client có nhu cầu trình bày khác nhau, mỗi adapter có thể ánh xạ cùng result sang representation riêng.
+If two clients have different presentation needs, each adapter can map the same result into its own representation.
 
-## 7. Rút use case tạo đơn hàng ra application service
+## 7. Extracting the Create Order Use Case into an Application Service
 
-Ví dụ service sau điều phối use case tạo đơn. Các quy tắc như sản phẩm có được bán và số lượng có hợp lệ không cần được đặt ở đúng domain/policy tương ứng; đoạn mã minh họa gọi domain method để thực hiện việc đó.
+The following service example orchestrates the create order use case. Rules such as whether a product is sellable and whether quantity is valid should live in the corresponding domain/policy; the snippet illustrates calling a domain method to do so.
 
 ~~~java
 @Service
@@ -252,11 +252,11 @@ public class CreateOrderService {
 }
 ~~~
 
-Đây là ví dụ minh họa cho việc gom điều phối vào một use case. Trong hệ thống thực tế, nếu Inventory là dịch vụ ngoài hoặc có transaction riêng, không nên giả định lời gọi reserve và lưu Order cùng rollback nguyên tử. Khi đó cần thiết kế trạng thái trung gian, idempotency, outbox hoặc Saga phù hợp.
+This is an illustrative example of consolidating orchestration into one use case. In a real system, if Inventory is an external service or has its own transaction, do not assume the reserve call and saving Order roll back atomically together. In that case, design intermediate states, idempotency, outbox, or an appropriate Saga.
 
-## 8. Controller sau khi refactor
+## 8. Controller After Refactoring
 
-Controller trở nên ngắn hơn và chỉ giữ trách nhiệm web:
+The Controller becomes shorter and keeps only web responsibilities:
 
 ~~~java
 @Controller
@@ -286,17 +286,17 @@ public class OrderController {
         );
         CreateOrderResult result = createOrderService.execute(command);
 
-        redirect.addFlashAttribute("notice", "Đã tạo đơn hàng.");
+        redirect.addFlashAttribute("notice", "The order has been created.");
         return "redirect:/orders/" + result.orderId();
     }
 }
 ~~~
 
-Controller không cần biết đơn hàng được lưu bằng JPA hay repository khác. Nó cũng không cần biết InventoryPort được triển khai bằng lời gọi nội bộ, HTTP hay message. Controller chỉ chuyển request thành command, gọi use case và chuyển result thành phản hồi web.
+The Controller does not need to know whether the order is persisted with JPA or another repository. Nor does it need to know whether `InventoryPort` is implemented via an internal call, HTTP, or messaging. The Controller only converts the request into a command, invokes the use case, and turns the result into a web response.
 
-## 9. Cùng use case có thể được gọi từ REST API
+## 9. The Same Use Case Can Be Called from a REST API
 
-Một REST Controller có thể dùng cùng application service:
+A REST Controller can use the same application service:
 
 ~~~java
 @RestController
@@ -332,16 +332,16 @@ public class OrderApiController {
 }
 ~~~
 
-Web Controller và REST Controller có thể có form, validation message và response khác nhau nhưng dùng chung use case. Nếu logic nghiệp vụ chỉ tồn tại trong application service, hai adapter không phải sao chép quy trình tạo đơn.
+The Web Controller and REST Controller can have different forms, validation messages, and responses while sharing the same use case. If business logic exists only in the application service, the two adapters do not have to duplicate the order creation process.
 
-## 10. Tách command use case và query service
+## 10. Separating Command Use Cases and Query Services
 
-Một số ứng dụng có thể tổ chức application layer theo hai nhóm:
+Some applications can organize the application layer into two groups:
 
-- **Command use case:** thực hiện hành động làm thay đổi trạng thái.
-- **Query service:** đọc và trả dữ liệu cho màn hình hoặc API.
+- **Command use case:** performs an action that changes state.
+- **Query service:** reads and returns data for a screen or API.
 
-Ví dụ:
+For example:
 
 ~~~java
 public interface CancelOrderUseCase {
@@ -354,71 +354,71 @@ public interface OrderQueries {
 }
 ~~~
 
-Command và query có yêu cầu khác nhau. Command cần bảo vệ bất biến, kiểm tra quyền và quản lý tác dụng phụ. Query thường tối ưu cho việc đọc, projection, phân trang và lọc.
+Commands and queries have different needs. Commands need to protect invariants, check permissions, and manage side effects. Queries are typically optimized for reading, projections, pagination, and filtering.
 
-Không bắt buộc phải áp dụng CQRS đầy đủ với hai database hoặc hai mô hình dữ liệu riêng. Tách command/query ở mức interface hoặc class là một cách tổ chức application code đơn giản; CQRS nâng cao là một quyết định kiến trúc rộng hơn.
+It is not mandatory to apply full CQRS with two databases or two separate data models. Separating command/query at the interface or class level is a simple way to organize application code; advanced CQRS is a broader architectural decision.
 
-## 11. Application Service khác Domain Service
+## 11. Application Service vs. Domain Service
 
-Hai loại service có mục tiêu khác nhau:
+The two types of services have different goals:
 
-| Loại | Vai trò | Ví dụ |
+| Type | Role | Example |
 |---|---|---|
-| Application Service | Điều phối use case và ranh giới giao tiếp | CreateOrderService |
-| Domain Service | Thực hiện quy tắc domain không thuộc tự nhiên về một entity/value object | PricingPolicy |
-| Infrastructure Service/Adapter | Tích hợp công nghệ hoặc hệ thống ngoài | SmtpEmailAdapter |
+| Application Service | Orchestrate use case and communication boundary | `CreateOrderService` |
+| Domain Service | Execute pure domain rules that do not naturally belong to one entity/value object | `PricingPolicy` |
+| Infrastructure Service/Adapter | Integrate technology or external systems | `SmtpEmailAdapter` |
 
-Application service thường:
+An application service typically:
 
-- Tải aggregate hoặc dữ liệu cần thiết.
-- Gọi hành vi trên domain object.
-- Điều phối repository, gateway hoặc port.
-- Quản lý transaction ở mức use case.
-- Trả application result.
+- Loads aggregates or required data.
+- Calls behavior on domain objects.
+- Coordinates repositories, gateways, or ports.
+- Manages transactions at the use case level.
+- Returns an application result.
 
-Domain service thường:
+A domain service typically:
 
-- Chứa quy tắc nghiệp vụ thuần túy.
-- Không phụ thuộc HTTP, database hoặc Spring.
-- Phối hợp các đối tượng domain khi quy tắc không thuộc riêng một đối tượng.
+- Contains pure business rules.
+- Does not depend on HTTP, databases, or Spring.
+- Coordinates domain objects when a rule does not belong solely to one object.
 
-Không nên đưa mọi method vào một class có tên Service. Hãy đặt trách nhiệm theo bản chất của hành vi.
+Avoid dumping every method into a class named `Service`. Place responsibilities according to the nature of the behavior.
 
-## 12. Transaction nên nằm ở đâu?
+## 12. Where Should Transactions Live?
 
-Application service thường là ranh giới phù hợp để khai báo transaction vì một use case có thể gồm nhiều thao tác repository cần commit hoặc rollback cùng nhau.
+The application service is usually the right boundary to declare transactions because a use case may consist of multiple repository operations that must commit or roll back together.
 
 ~~~java
 @Transactional
 public CreateOrderResult execute(CreateOrderCommand command) {
-    // Tải dữ liệu, gọi domain behavior và lưu aggregate.
+    // Load data, invoke domain behavior, and save aggregate.
 }
 ~~~
 
-Controller không nên mở transaction chỉ vì nó nhận request. View rendering cũng không nên giữ transaction mở để tải dữ liệu trong template.
+The Controller should not open a transaction just because it receives a request. View rendering should not hold a transaction open to load data inside templates either.
 
-Một số lưu ý:
+A few notes:
 
-- Transaction nên ngắn, gắn với một use case rõ.
-- Không giữ transaction mở trong khi chờ một API bên ngoài lâu nếu có thể tránh.
-- Transaction database cục bộ không bao trùm message broker hoặc dịch vụ thanh toán độc lập.
-- Với lỗi cần rollback, kiểm tra quy tắc rollback của framework và loại exception.
-- Với thao tác nhiều hệ thống, thiết kế state transition và hành động bù trừ thay vì giả định rollback phân tán.
+- Transactions should be short and tied to a clear use case.
+- Do not hold a transaction open while waiting on a slow external API if avoidable.
+- Local database transactions do not span message brokers or independent payment services.
+- For errors requiring rollback, check the framework's rollback rules and exception types.
+- For multi-system operations, design state transitions and compensating actions instead of assuming distributed rollback.
 
-Nếu application service gọi domain method và repository trong cùng transaction, domain vẫn không cần biết transaction framework. Annotation có thể đặt ở application layer hoặc được điều khiển qua decorator/interceptor tùy kiến trúc.
+If an application service calls domain methods and repositories within the same transaction, the domain still does not need to know the transaction framework. Annotations can sit at the application layer or be controlled via decorators/interceptors depending on the architecture.
 
-## 13. Không để application service phụ thuộc vào HTTP hoặc View
+## 13. Do Not Let Application Services Depend on HTTP or Views
 
-Application service không nên nhận:
+An application service should not accept:
 
-- HttpServletRequest hoặc HttpServletResponse.
-- Model, ModelMap hoặc ModelAndView.
-- BindingResult.
-- RedirectAttributes.
-- MultipartFile trực tiếp nếu đây chỉ là chi tiết của Servlet/web layer.
-- Tên template hoặc URL redirect.
+- `HttpServletRequest` or `HttpServletResponse`.
+- `Model`, `ModelMap`, or `ModelAndView`.
+- `BindingResult`.
+- `RedirectAttributes`.
+- `MultipartFile` directly if it is merely a Servlet/web-layer detail.
+- Template names or redirect URLs.
 
-Thay vào đó, adapter chuyển dữ liệu sang kiểu ứng dụng:
+Instead, the adapter converts data into application types:
 
 ~~~java
 public record UploadDocumentCommand(
@@ -429,13 +429,13 @@ public record UploadDocumentCommand(
 ) {}
 ~~~
 
-Trong trường hợp file lớn, không nên luôn đọc toàn bộ vào byte array. Có thể dùng một input port/stream abstraction phù hợp để tránh tiêu thụ bộ nhớ quá mức. Điểm quan trọng là application contract mô tả nội dung nghiệp vụ cần xử lý, không buộc use case phụ thuộc vào Servlet MultipartFile.
+For large files, avoid always reading everything into a byte array. An appropriate input port/stream abstraction can be used to avoid excessive memory consumption. The key point is that the application contract describes the business content to process, without forcing the use case to depend on Servlet `MultipartFile`.
 
-## 14. Đặt authorization ở đúng ranh giới
+## 14. Placing Authorization at the Right Boundary
 
-Controller có thể được bảo vệ bằng security filter hoặc method security, nhưng application service vẫn cần bảo đảm use case không bị gọi trái phép từ adapter khác.
+Controllers can be protected with security filters or method security, yet the application service still needs to ensure the use case cannot be invoked unlawfully from another adapter.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -452,52 +452,52 @@ public void cancel(CancelOrderCommand command) {
 }
 ~~~
 
-Ở đây quyền được kiểm tra trên đối tượng cụ thể. Việc người dùng có role CUSTOMER không tự động cho phép hủy mọi đơn. Nếu use case chỉ được gọi từ một ranh giới đã xác thực, actor ID vẫn phải đến từ security context đáng tin cậy, không nhận tùy tiện từ payload.
+Here, permission is checked on the specific object. A user having the `CUSTOMER` role does not automatically allow them to cancel every order. Even if the use case is only invoked from an authenticated boundary, the actor ID must still come from a trusted security context, not arbitrarily from the payload.
 
-Security filter bảo vệ endpoint; application/domain policy bảo vệ hành động nghiệp vụ. Hai lớp này bổ sung cho nhau.
+Security filters protect endpoints; application/domain policies protect business actions. These two layers complement each other.
 
-## 15. Xử lý lỗi ở application service và ánh xạ ở Controller
+## 15. Handling Errors in Application Services and Mapping in Controllers
 
-Application service nên biểu diễn lỗi theo ngữ nghĩa ứng dụng hoặc domain, chẳng hạn:
+Application services should express errors in application or domain semantics, such as:
 
-- OrderNotFoundException.
-- ProductUnavailableException.
-- OrderCannotBeCancelled.
-- CreditLimitExceeded.
-- DuplicateRequestException.
+- `OrderNotFoundException`.
+- `ProductUnavailableException`.
+- `OrderCannotBeCancelled`.
+- `CreditLimitExceeded`.
+- `DuplicateRequestException`.
 
-Controller hoặc global exception handler ánh xạ lỗi thành phản hồi web:
+The Controller or global exception handler maps errors into web responses:
 
-| Lỗi ứng dụng | HTML response có thể dùng | REST response có thể dùng |
+| Application Error | Possible HTML Response | Possible REST Response |
 |---|---|---|
-| Không tìm thấy đơn | Trang 404 | 404 Not Found |
-| Dữ liệu đầu vào không hợp lệ | Render lại form với lỗi | 400 Bad Request |
-| Không có quyền | Trang 403 hoặc 404 theo chính sách | 403 hoặc 404 |
-| Xung đột trạng thái | Trang thông báo xung đột | 409 Conflict |
-| Dependency tạm thời không sẵn sàng | Trang lỗi có mã hỗ trợ | 503 Service Unavailable |
+| Order not found | 404 page | 404 Not Found |
+| Invalid input data | Re-render form with errors | 400 Bad Request |
+| Unauthorized | 403 or 404 page per policy | 403 or 404 |
+| State conflict | Conflict notification page | 409 Conflict |
+| Dependency temporarily unavailable | Error page with support code | 503 Service Unavailable |
 
-Không nên để application service trả về chuỗi tên View hoặc mã HTTP. Các giá trị đó thuộc adapter web. Đồng thời, không trả exception message nội bộ hoặc stack trace cho người dùng.
+Do not let the application service return View name strings or HTTP status codes. Those values belong to the web adapter. At the same time, do not return internal exception messages or stack traces to users.
 
-## 16. Gửi email, phát sự kiện và tác dụng phụ
+## 16. Sending Emails, Emitting Events, and Side Effects
 
-Application service có thể điều phối các port cho tác dụng phụ, nhưng cần phân biệt tác dụng phụ có thể tham gia transaction cục bộ với tác dụng phụ ở hệ thống ngoài.
+An application service can coordinate ports for side effects, but needs to distinguish side effects that can participate in a local transaction from side effects in external systems.
 
-Ví dụ, nếu gửi email ngay trước khi transaction commit, email có thể được gửi nhưng dữ liệu đơn hàng sau đó rollback. Nếu gửi sau commit, tiến trình có thể dừng giữa commit và gửi email.
+For example, if an email is sent right before the transaction commits, the email may be sent while order data subsequently rolls back. If sent after commit, the process may crash between commit and sending the email.
 
-Các lựa chọn:
+Options:
 
-- Ghi event/outbox cùng transaction với thay đổi dữ liệu.
-- Worker đọc outbox và gửi email hoặc publish message.
-- Thiết kế consumer idempotent để xử lý message lặp.
-- Lưu trạng thái gửi và retry theo chính sách.
+- Write an event/outbox record in the same transaction as the data change.
+- Have a worker read the outbox and send emails or publish messages.
+- Design idempotent consumers to handle duplicate messages.
+- Track delivery status and retry according to policy.
 
-Không nên đặt logic SMTP hoặc chi tiết message broker vào Controller. Application service có thể phát một application event hoặc ghi outbox thông qua port; adapter infrastructure xử lý giao tiếp thực tế.
+Do not put SMTP logic or message broker details into Controllers. The application service can publish an application event or write to an outbox via a port; infrastructure adapters handle actual communication.
 
-## 17. Thiết kế application service nhỏ và tập trung
+## 17. Designing Small, Focused Application Services
 
-Một class service lớn với hàng chục method không tự động tốt hơn một Controller lớn. Mỗi use case nên có phạm vi rõ.
+A massive service class with dozens of methods is not automatically better than a large Controller. Each use case should have a clear scope.
 
-Ví dụ:
+Example:
 
 ~~~text
 ordering/
@@ -520,11 +520,11 @@ ordering/
     └── OrderApiController.java
 ~~~
 
-Không bắt buộc mỗi use case phải có một class riêng trong mọi dự án. Với nhóm use case nhỏ, có thể gom theo capability nếu trách nhiệm vẫn rõ và class không trở thành một service tổng hợp quá rộng. Hãy tối ưu khả năng hiểu và thay đổi, không chạy theo số lượng class.
+It is not mandatory for every use case to have its own class in every project. For groups of small use cases, grouping by capability is fine as long as responsibilities remain clear and the class does not become an overly broad catch-all service. Optimize for understandability and changeability rather than chasing a specific class count.
 
-## 18. Kiểm thử Application Service độc lập với MVC
+## 18. Testing Application Services Independently of MVC
 
-Khi use case được tách khỏi Controller, có thể kiểm tra hành vi ứng dụng mà không cần khởi động Spring MVC hoặc MockMvc.
+Once a use case is separated from the Controller, application behavior can be tested without starting Spring MVC or MockMvc.
 
 ~~~java
 @ExtendWith(MockitoExtension.class)
@@ -555,32 +555,32 @@ class CancelOrderServiceTest {
 }
 ~~~
 
-Test tập trung vào use case: tải đơn, kiểm tra quyền, gọi hành vi domain và lưu kết quả. Tên method và các dependency cần điều chỉnh theo implementation thật.
+The test focuses on the use case: load the order, check permissions, invoke domain behavior, and save the result. Method names and dependencies should be adjusted to match the actual implementation.
 
-Nên có các trường hợp:
+Cases should include:
 
-- Use case thành công.
-- Dữ liệu không tồn tại.
-- Actor không có quyền.
-- Trạng thái domain không cho phép hành động.
-- Dependency trả lỗi hoặc timeout.
-- Không lưu hoặc không phát event khi bước kiểm tra thất bại.
-- Kết quả và tác dụng phụ đúng theo hợp đồng.
+- Successful use case execution.
+- Missing data.
+- Unauthorized actor.
+- Domain state disallowing the action.
+- Dependency errors or timeouts.
+- Not saving or emitting events when checks fail.
+- Results and side effects matching the contract.
 
-Không mock domain object nếu mục tiêu là kiểm tra quy tắc của nó. Dùng domain object thật và mock các port bên ngoài khi phù hợp.
+Do not mock domain objects if the goal is to verify their rules. Use real domain objects and mock external ports when appropriate.
 
-## 19. Kiểm thử Controller sau khi tách use case
+## 19. Testing Controllers After Extracting Use Cases
 
-Controller test giờ chỉ cần xác minh HTTP adapter:
+Controller tests now only need to verify the HTTP adapter:
 
-- Route và HTTP method đúng.
-- Binding/validation hoạt động.
-- Command được tạo đúng từ form hoặc request DTO.
-- Use case được gọi.
-- Result được ánh xạ thành View, redirect hoặc JSON.
-- Lỗi được ánh xạ theo hợp đồng HTTP.
+- Route and HTTP method are correct.
+- Binding/validation works.
+- Command is constructed properly from the form or request DTO.
+- Use case is called.
+- Result is mapped into View, redirect, or JSON.
+- Errors are mapped according to the HTTP contract.
 
-Ví dụ:
+Example:
 
 ~~~java
 @WebMvcTest(OrderController.class)
@@ -613,109 +613,109 @@ class OrderControllerTest {
 }
 ~~~
 
-Test Controller không cần lặp lại mọi quy tắc tạo đơn đã được kiểm tra trong application/domain test. Nó tập trung vào mapping giữa HTTP và use case.
+Controller tests do not need to repeat every order-creation rule already tested in application/domain tests. They focus on mapping between HTTP and the use case.
 
-## 20. Kiểm thử tích hợp và transaction
+## 20. Integration and Transaction Testing
 
-Unit test service không chứng minh transaction manager, ORM mapping hoặc database constraint hoạt động đúng. Nên bổ sung integration test cho các hành vi phụ thuộc hạ tầng:
+Service unit tests do not prove that the transaction manager, ORM mapping, or database constraints work properly. Integration tests should be added for infrastructure-dependent behaviors:
 
-- Lưu aggregate và đọc lại từ database.
-- Rollback khi một bước persistence thất bại.
-- Unique constraint và optimistic locking.
-- Transactional event/outbox được ghi cùng dữ liệu.
-- Repository query lọc đúng actor hoặc tenant.
-- Adapter tích hợp chuyển lỗi và response theo hợp đồng.
+- Saving aggregates and reading them back from the database.
+- Rolling back when a persistence step fails.
+- Unique constraints and optimistic locking.
+- Transactional events/outbox written alongside data.
+- Repository queries filtering properly by actor or tenant.
+- Integration adapters translating errors and responses according to contract.
 
-Một test tích hợp có thể gọi application service thật với repository thật và database test. Không cần thông qua Controller nếu mục tiêu là kiểm tra transaction/use case.
+An integration test can invoke the real application service with real repositories and a test database. It does not need to go through the Controller if the goal is to test transactions/use cases.
 
-Với quy trình nhiều hệ thống, test cần xác minh trạng thái trung gian, retry và hành động bù trừ. Không thể chỉ assert rằng một method service đã được gọi.
+For multi-system workflows, tests must verify intermediate states, retries, and compensating actions. You cannot merely assert that a service method was called.
 
-## 21. Refactor từng bước mà không làm thay đổi hành vi
+## 21. Refactoring Step by Step Without Changing Behavior
 
-Không cần viết lại Controller và toàn bộ tầng nghiệp vụ cùng lúc. Có thể chuyển dần:
+You do not need to rewrite the Controller and the entire business layer at once. You can migrate gradually:
 
-1. Chọn một Controller method có use case rõ.
-2. Ghi lại hành vi hiện tại: input, điều kiện, thay đổi dữ liệu, event và response.
-3. Xác định bước nào là HTTP binding/validation, bước nào là nghiệp vụ.
-4. Tạo command/result không phụ thuộc framework web.
-5. Chuyển điều phối use case vào application service.
-6. Đưa quy tắc gắn với domain object vào domain model hoặc policy phù hợp.
-7. Giữ Controller làm adapter, chuyển form thành command và result thành response.
-8. Viết unit test cho use case và MVC test cho Controller.
-9. Thêm integration test cho persistence/transaction nếu hành vi phụ thuộc hạ tầng.
-10. Sau khi hành vi được xác minh, loại bỏ code cũ trùng lặp.
+1. Pick a Controller method with a clear use case.
+2. Record current behavior: inputs, conditions, data changes, events, and responses.
+3. Identify which steps are HTTP binding/validation and which are business logic.
+4. Create web-framework-independent command/result types.
+5. Move use case orchestration into an application service.
+6. Move rules tied to domain objects into the domain model or appropriate policy.
+7. Keep the Controller as an adapter converting forms to commands and results to responses.
+8. Write unit tests for the use case and MVC tests for the Controller.
+9. Add integration tests for persistence/transactions if behavior depends on infrastructure.
+10. Once behavior is verified, remove duplicate legacy code.
 
 ~~~mermaid
 flowchart TD
-    A[Controller chứa use case] --> B[Chọn hành vi và ghi nhận hợp đồng]
-    B --> C[Tạo Command và Result]
-    C --> D[Tạo Application Service]
-    D --> E[Chuyển orchestration sang service]
-    E --> F[Giữ Controller làm HTTP adapter]
+    A[Controller containing use case] --> B[Select behavior and record contract]
+    B --> C[Create Command and Result]
+    C --> D[Create Application Service]
+    D --> E[Move orchestration to service]
+    E --> F[Keep Controller as HTTP adapter]
     F --> G[Unit test use case]
-    G --> H[MVC test và integration test]
-    H --> I[Xóa logic cũ trùng lặp]
+    G --> H[MVC tests and integration tests]
+    H --> I[Remove duplicate legacy logic]
 ~~~
 
-Nếu có nhiều Controller cùng thực hiện một quy trình, hãy xác định một use case dùng chung và chuyển từng adapter sang gọi nó. Tránh thay đổi tất cả endpoint trong một lần nếu không cần thiết.
+If multiple Controllers execute the same workflow, define one shared use case and migrate each adapter to call it one by one. Avoid changing all endpoints at once unless necessary.
 
-## 22. Những sai lầm thường gặp khi rút use case ra service
+## 22. Common Mistakes When Extracting Use Cases into Services
 
-### Chuyển nguyên method Controller sang service
+### Moving the Controller Method As-Is to a Service
 
-Nếu service vẫn nhận Model, HttpServletRequest hoặc trả tên View, nó vẫn phụ thuộc MVC. Hãy tạo command/result ở application boundary.
+If the service still accepts `Model`, `HttpServletRequest`, or returns View names, it remains coupled to MVC. Create command/result types at the application boundary.
 
-### Đưa mọi quy tắc vào Application Service
+### Putting Every Rule into the Application Service
 
-Service trở thành một transaction script khổng lồ. Hãy để entity/value object bảo vệ bất biến và dùng domain service cho quy tắc phù hợp.
+The service becomes a giant transaction script. Let entities/value objects protect invariants and use domain services for appropriate rules.
 
-### Tạo một God Service
+### Creating a God Service
 
-Một OrderService có hàng chục method không liên quan khiến trách nhiệm khó hiểu. Nhóm theo use case hoặc capability.
+An `OrderService` with dozens of unrelated methods makes responsibilities hard to understand. Group by use case or capability.
 
-### Trả entity persistence ra Controller
+### Returning Persistence Entities to the Controller
 
-Điều này làm web layer phụ thuộc mapping và lifecycle ORM. Ưu tiên result DTO/View Model.
+This couples the web layer to ORM mapping and lifecycle. Prefer result DTOs / View Models.
 
-### Để Controller tự mở transaction
+### Letting the Controller Open Transactions
 
-Transaction nên theo use case và thường nằm ở application boundary.
+Transactions should align with use cases and usually sit at the application boundary.
 
-### Dùng command chứa toàn bộ form hoặc HTTP request
+### Using Commands That Contain the Entire Form or HTTP Request
 
-Command cần phản ánh input nghiệp vụ, không phải mọi trường giao diện. Không đưa trường nội bộ hoặc framework object vào command.
+Commands should reflect business inputs, not every UI field. Do not put internal fields or framework objects into commands.
 
-### Bỏ qua authorization vì endpoint đã được bảo vệ
+### Skipping Authorization Because the Endpoint Is Protected
 
-Use case có thể được gọi từ adapter khác. Kiểm tra quyền trên actor và tài nguyên ở application/domain boundary khi chính sách yêu cầu.
+The use case can be called from another adapter. Check permissions on the actor and resource at the application/domain boundary when policy requires.
 
-### Kiểm thử chỉ ở Controller
+### Testing Only at the Controller Level
 
-Controller test mock service không chứng minh quy tắc nghiệp vụ đúng. Cần test application service và domain độc lập.
+Controller tests mocking services do not prove business rules are correct. Application services and domain logic must be tested independently.
 
-### Dùng event để né việc thiết kế use case
+### Using Events to Avoid Designing the Use Case
 
-Phát event không tự làm cho nghiệp vụ rõ hơn. Xác định ai sở hữu trạng thái, ai điều phối và cách xử lý lỗi trước khi chọn giao tiếp bất đồng bộ.
+Emitting events does not automatically make business logic clearer. Determine who owns state, who orchestrates, and how errors are handled before choosing asynchronous communication.
 
-## 23. Checklist review dịch vụ ứng dụng
+## 23. Application Service Review Checklist
 
-- [ ] Mỗi use case có mục tiêu và ranh giới nghiệp vụ rõ.
-- [ ] Controller tập trung vào HTTP, binding, validation và response.
-- [ ] Application service không phụ thuộc Model, View, Servlet hoặc RedirectAttributes.
-- [ ] Command chỉ chứa input cần thiết cho use case.
-- [ ] Actor ID đến từ security context đáng tin cậy khi cần.
-- [ ] Application result không để lộ entity persistence hoặc chi tiết framework.
-- [ ] Quy tắc gắn với entity/value object nằm trong domain model.
-- [ ] Application service điều phối repository và port qua hợp đồng rõ.
-- [ ] Transaction gắn với use case và có failure policy phù hợp.
-- [ ] Lời gọi dịch vụ ngoài có timeout, idempotency và xử lý lỗi khi cần.
-- [ ] Tác dụng phụ như email/event có chiến lược nhất quán với commit.
-- [ ] Authorization được kiểm tra ở endpoint và trên đối tượng theo chính sách.
-- [ ] Có unit test cho use case thành công và thất bại.
-- [ ] Có MVC test cho binding, command mapping và response.
-- [ ] Có integration test cho persistence, transaction và adapter cần thiết.
-- [ ] Logic cũ trùng lặp đã được loại bỏ sau khi refactor.
+- [ ] Each use case has a clear business goal and boundary.
+- [ ] Controller focuses on HTTP, binding, validation, and responses.
+- [ ] Application service does not depend on `Model`, `View`, Servlet, or `RedirectAttributes`.
+- [ ] Command contains only inputs required by the use case.
+- [ ] Actor ID comes from a trusted security context when required.
+- [ ] Application result does not expose persistence entities or framework details.
+- [ ] Rules tied to entities/value objects live in the domain model.
+- [ ] Application service coordinates repositories and ports through clear contracts.
+- [ ] Transactions align with the use case and have appropriate failure policies.
+- [ ] External service calls have timeouts, idempotency, and error handling where needed.
+- [ ] Side effects such as emails/events have a strategy consistent with commit.
+- [ ] Authorization is checked at the endpoint and on objects per policy.
+- [ ] Unit tests exist for both successful and failing use cases.
+- [ ] MVC tests exist for binding, command mapping, and responses.
+- [ ] Integration tests exist for persistence, transactions, and required adapters.
+- [ ] Duplicate legacy logic has been removed after refactoring.
 
-## Kết luận
+## Conclusion
 
-Rút ca sử dụng ra dịch vụ ứng dụng giúp Controller trở lại đúng vai trò adapter HTTP. Controller nhận và xác thực dữ liệu đầu vào ở ranh giới web, chuyển thành command, gọi application service và ánh xạ kết quả thành View hoặc response. Application service điều phối một mục tiêu nghiệp vụ, quản lý ranh giới transaction và gọi các port cần thiết; domain model bảo vệ quy tắc và bất biến. Khi command/result không phụ thuộc MVC, cùng một use case có thể được tái sử dụng từ HTML Controller, REST API hoặc worker. Kết hợp unit test cho use case, MVC test cho adapter và integration test cho persistence giúp refactor từng bước mà vẫn giữ được hành vi của ứng dụng.
+Extracting use cases into application services restores the Controller to its proper role as an HTTP adapter. The Controller receives and validates input data at the web boundary, converts it into a command, invokes the application service, and maps the result into a View or response. The application service orchestrates a business goal, manages transaction boundaries, and calls necessary ports; the domain model protects rules and invariants. When commands/results are independent of MVC, the same use case can be reused from HTML Controllers, REST APIs, or workers. Combining unit tests for use cases, MVC tests for adapters, and integration tests for persistence enables step-by-step refactoring while preserving application behavior.

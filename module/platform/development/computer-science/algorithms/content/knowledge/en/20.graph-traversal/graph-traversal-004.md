@@ -1,33 +1,33 @@
-# DFS đệ quy và DFS dùng ngăn xếp
+# Recursive DFS and Stack-Based DFS
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Duyệt theo chiều sâu (Depth-First Search, DFS)** là thuật toán duyệt đồ thị bằng cách khám phá sâu một nhánh trước rồi **quay lui** khi nhánh ấy không còn đỉnh mới. Có hai cách triển khai thông dụng: dùng **ngăn xếp lời gọi của đệ quy** và dùng **ngăn xếp tường minh (explicit stack)**. Cả hai đều có thể duyệt đúng tập đỉnh có thể tới; tuy nhiên không phải mọi cách viết DFS dùng stack đều cho **cùng thứ tự vào/ra, cùng cây cha hoặc cùng thời điểm hoàn tất** với DFS đệ quy.
+**Depth-First Search (DFS)** is a graph traversal algorithm that explores deep along a branch first and **backtracks** when that branch has no new vertices left. There are two common implementations: using **recursion's call stack** and using an **explicit stack**. Both can visit the exact same set of reachable vertices; however, not every stack-based DFS produces the **same entry/exit order, parent tree, or finish times** as recursive DFS.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết DFS đệ quy trên danh sách kề và xác định `visited`, `parent`, `preorder`, `postorder`.
-2. Duyệt một nguồn hoặc tạo **rừng DFS** cho cả đồ thị, kể cả đỉnh cô lập và đồ thị có hướng.
-3. Viết DFS dùng **stack chỉ chứa đỉnh**, hiểu đánh dấu **khi push** so với **khi pop**.
-4. Nhận ra vì sao đảo thứ tự push hàng xóm chưa bảo đảm giống DFS đệ quy.
-5. Dùng **stack chứa frame (đỉnh, hàng xóm kế tiếp)** để mô phỏng chính xác trình tự đệ quy.
-6. Chứng minh tính đúng, tính dừng và giới hạn `O(V+E)` thời gian khi dùng danh sách kề.
-7. Ứng dụng DFS vào truy vết đường đi, phát hiện chu trình có hướng bằng ba màu, thứ tự topo của DAG và các thành phần.
-8. Chạy chương trình **Java 17+** hoàn chỉnh với kết quả kiểm chứng được.
+1. Write recursive DFS on an adjacency list and determine `visited`, `parent`, `preorder`, and `postorder`.
+2. Traverse from a single source or build a **DFS forest** for an entire graph, including isolated vertices and directed graphs.
+3. Write DFS using a **vertex-only stack**, understanding **mark-on-push** versus **mark-on-pop**.
+4. Recognize why merely reversing neighbor push order does not guarantee matching recursive DFS.
+5. Use a **frame stack (vertex, nextNeighbor)** to accurately simulate the recursive execution flow.
+6. Prove correctness, termination, and the `O(V+E)` time bound when using adjacency lists.
+7. Apply DFS to path reconstruction, three-color directed cycle detection, topological ordering of DAGs, and components.
+8. Run a complete **Java 17+** program with verifiable output.
 
 ---
 
-## 1. Bài toán duyệt đồ thị
+## 1. The Graph Traversal Problem
 
-Cho đồ thị `G=(V,E)`, với V là tập các đỉnh và E là tập các cạnh. Trong ví dụ, đánh số các đỉnh từ `0` đến `n−1` và biểu diễn đồ thị có hướng bằng **danh sách kề**:
+Given a graph `G=(V,E)`, where V is the set of vertices and E is the set of edges. In the examples, vertices are numbered `0` to `n−1` and a directed graph is represented by an **adjacency list**:
 
 ```text
-graph[v] = danh sách các đỉnh u có cạnh v -> u.
+graph[v] = list of vertices u having an edge v -> u.
 ```
 
-Nếu là đồ thị vô hướng, mỗi cạnh `{u,v}` cần được thêm vào **cả hai danh sách kề**, trừ khi cấu trúc nhập dữ liệu đã thực hiện việc đó.
+If the graph is undirected, each edge `{u,v}` must be added to **both adjacency lists**, unless the input construction already does so.
 
-Hãy xét đồ thị:
+Consider the graph:
 
 ```text
 0: [1, 2]
@@ -39,68 +39,68 @@ Hãy xét đồ thị:
 6: []
 ```
 
-Có bảy đỉnh. Từ 0 có thể tới `0,1,2,3,4` nhưng không tới 5 hoặc 6. Cạnh `4→1` tạo chu trình `1→2→4→1`. Phần `5→6` tạo một cây khám phá khác nếu muốn duyệt toàn bộ đồ thị.
+There are seven vertices. From 0 we can reach `0,1,2,3,4` but not 5 or 6. Edge `4→1` creates cycle `1→2→4→1`. Component `5→6` forms another search tree when traversing the entire graph.
 
-### 1.1. Mục tiêu của DFS là gì?
+### 1.1. What Is DFS Used For?
 
-DFS có thể được dùng cho nhiều yêu cầu khác nhau:
+DFS can serve several different requirements:
 
-- **Reachability:** từ đỉnh s đi tới những đỉnh nào?
-- **Duyệt toàn đồ thị:** liệt kê mọi đỉnh, không bỏ các phần không tới được từ s.
-- **Cây DFS:** ghi cạnh dùng để khám phá một đỉnh lần đầu.
-- **Preorder:** ghi đỉnh ngay lúc được bước vào/khám phá.
-- **Postorder:** ghi đỉnh khi đã xét hết các hàng xóm cần thiết và quay về cha.
-- **Chu trình:** phát hiện cạnh quay lại tổ tiên **đang hoạt động** trong DFS có hướng.
-- **Thuật toán đồ thị khác:** thứ tự topo, Tarjan/Kosaraju, cầu và đỉnh khớp trên mô hình phù hợp.
+- **Reachability:** which vertices are reachable from vertex s?
+- **Full-graph traversal:** list all vertices without missing parts unreachable from s.
+- **DFS tree:** record the edge used to discover a vertex for the first time.
+- **Preorder:** record a vertex right when it is entered/discovered.
+- **Postorder:** record a vertex once all needed neighbors are checked and execution returns to its parent.
+- **Cycles:** detect edges back to an **active** ancestor in directed DFS.
+- **Other graph algorithms:** topological sort, Tarjan/Kosaraju, bridges, and articulation points in appropriate models.
 
-Không phải mọi ứng dụng chỉ cần “đi qua mọi đỉnh”. Nếu cần chính xác **thời điểm hoàn tất**, cách cài DFS phải giữ đúng ngữ nghĩa **đi sâu, quay lui, tiếp tục duyệt hàng xóm còn lại**.
+Not every application only needs to "visit all vertices." If exact **finish times** are needed, the DFS implementation must preserve the exact **descend, backtrack, continue remaining neighbors** semantics.
 
-### 1.2. DFS và BFS
+### 1.2. DFS vs. BFS
 
-| Khía cạnh | DFS | BFS |
+| Aspect | DFS | BFS |
 | --- | --- | --- |
-| Chiến lược | Đi sâu một nhánh, quay lui | Duyệt theo các lớp khoảng cách |
-| Cấu trúc | Call stack hoặc explicit stack | Queue |
-| Đường đi tìm được | Một đường đi có thật, không nhất thiết ngắn nhất | Ít cạnh nhất trên đồ thị không trọng số |
-| Độ phức tạp với danh sách kề | `O(V+E)` | `O(V+E)` |
-| Ứng dụng tiêu biểu | Chu trình, topo, SCC, cây DFS | Độ dài đường ít cạnh nhất, lớp khoảng cách |
+| Strategy | Go deep down one branch, backtrack | Explore by distance layers |
+| Structure | Call stack or explicit stack | Queue |
+| Path found | An actual valid path, not necessarily shortest | Minimum edges on unweighted graphs |
+| Adjacency list complexity | `O(V+E)` | `O(V+E)` |
+| Typical applications | Cycles, topo, SCC, DFS tree | Minimum-edge path length, distance layers |
 
-Ví dụ cạnh `0→1`, `1→2`, `2→3`, `0→3`: DFS xét 1 trước có thể tới 3 theo **ba cạnh**, trong khi BFS tìm được đường `0→3` chỉ **một cạnh**. Đừng dùng parent của DFS như chứng chỉ đường đi ngắn nhất.
+For example, with edges `0→1`, `1→2`, `2→3`, `0→3`: DFS checking 1 first can reach 3 in **three edges**, whereas BFS finds path `0→3` in **one edge**. Never use DFS parents as a certificate of shortest path.
 
 ---
 
-## 2. visited, parent và thứ tự vào/ra
+## 2. `visited`, `parent`, and Entry/Exit Orders
 
-### 2.1. visited[]
+### 2.1. `visited[]`
 
-`visited[v]` cho biết v đã được đánh dấu theo chính sách duyệt đã chọn. Với **đệ quy**, ta đánh dấu ngay khi **bước vào lời gọi DFS(v)**. Điều đó chặn việc gọi lại một đỉnh trên chu trình:
+`visited[v]` indicates whether v has been marked under the chosen traversal policy. With **recursion**, we mark immediately upon **entering the `DFS(v)` call**. That stops re-invoking a vertex on a cycle:
 
 ```text
 DFS(v):
     visited[v] = true
-    for u trong graph[v]:
+    for u in graph[v]:
         if !visited[u]:
             DFS(u)
 ```
 
-Nếu đợi duyệt xong hàng xóm mới đánh dấu, chu trình `1→2→4→1` có thể gây đệ quy vô hạn.
+If we waited until after scanning neighbors to mark, cycle `1→2→4→1` would cause infinite recursion.
 
-### 2.2. parent[]
+### 2.2. `parent[]`
 
-`parent[u]=v` nghĩa là lần đầu u được khám phá qua cạnh `v→u`. Với gốc của một cây DFS, đặt `parent[root]=-1`.
+`parent[u]=v` means u was first discovered via edge `v→u`. For the root of a DFS tree, set `parent[root]=-1`.
 
-Parent không nhất thiết là **một đỉnh duy nhất có cạnh đi vào u**: đồ thị có thể có nhiều cạnh đi vào. Nó chỉ là một cạnh cây được chọn theo **thứ tự và thời điểm khám phá** của thuật toán. Đổi thứ tự hàng xóm hoặc thời điểm đánh dấu có thể đổi parent.
+`parent` is not necessarily **the unique vertex with an edge into u**: a graph can have many incoming edges. It is simply a tree edge chosen according to the algorithm's **order and discovery timing**. Changing neighbor order or marking timing can change `parent`.
 
-### 2.3. Preorder và postorder
+### 2.3. Preorder and Postorder
 
-Trong DFS đệ quy chuẩn:
+In standard recursive DFS:
 
 ```text
 DFS(v):
     visited[v] = true
     preorder.add(v)               // enter
 
-    for u trong graph[v]:
+    for u in graph[v]:
         if !visited[u]:
             parent[u] = v
             DFS(u)
@@ -108,10 +108,10 @@ DFS(v):
     postorder.add(v)              // exit
 ```
 
-- `preorder` ghi **lần đầu bước vào** một đỉnh.
-- `postorder` ghi khi **hoàn tất toàn bộ hàng xóm** của đỉnh.
+- `preorder` records the **first entry** into a vertex.
+- `postorder` records when **all neighbors** of the vertex are finished.
 
-Với đồ thị ở mục 1 và vòng duyệt tất cả gốc theo thứ tự tăng:
+With the graph from Section 1 and scanning all roots in ascending order:
 
 ```text
 Roots:      [0, 5]
@@ -120,32 +120,32 @@ Postorder:  [4, 2, 3, 1, 0, 6, 5]
 Parent:     [-1, 0, 1, 1, 2, -1, 5]
 ```
 
-Chú ý chu trình ở 1–2–4 **không gây lặp vô hạn**, vì khi xét cạnh `4→1`, 1 đã được đánh dấu.
+Notice the cycle at 1–2–4 **does not cause infinite looping**, because when inspecting edge `4→1`, 1 is already marked.
 
-### 2.4. Thứ tự không duy nhất nếu không cố định danh sách kề
+### 2.4. Order Is Not Unique Unless Adjacency Lists Are Fixed
 
-Hai danh sách `graph[0]=[1,2]` và `graph[0]=[2,1]` chứa cùng tập hàng xóm nhưng tạo **thứ tự vào đỉnh khác**. Do đó nếu yêu cầu đúng một chuỗi đầu ra, đề hoặc chương trình phải quy định rõ thứ tự xét các hàng xóm, chẳng hạn tăng dần theo id.
+The two lists `graph[0]=[1,2]` and `graph[0]=[2,1]` contain the same set of neighbors yet yield **different entry orders**. Therefore, if an exact output sequence is required, the specification or program must define the neighbor inspection order, such as ascending ID.
 
-Thứ tự phụ thuộc cả vào:
-- Danh sách kề được sắp hay giữ nguyên thứ tự nhập.
-- Dùng DFS đệ quy hay stack đỉnh.
-- Đánh dấu khi push hay khi pop.
-- Cách xử lý các đỉnh đã được xếp chờ nhưng chưa thực sự xử lý.
+Order also depends on:
+- Whether adjacency lists are sorted or kept in input order.
+- Whether recursive DFS or a vertex stack is used.
+- Whether marking happens on push or on pop.
+- How vertices already queued/stacked but not yet processed are handled.
 
 ---
 
-## 3. DFS đệ quy
+## 3. Recursive DFS
 
-DFS đệ quy là cách viết sát định nghĩa nhất: khi gặp đỉnh u chưa được duyệt trong danh sách kề của v, ta **gọi DFS(u) ngay** và chỉ quay về xét hàng xóm kế tiếp của v sau khi nhánh u hoàn tất.
+Recursive DFS aligns most directly with the definition: upon meeting an unvisited vertex u in v's adjacency list, we **call `DFS(u)` immediately** and only return to inspect v's next neighbor after u's branch finishes.
 
-### 3.1. Giả mã một nguồn
+### 3.1. Single-Source Pseudocode
 
 ```text
 recursiveDFS(v):
     visited[v] = true
     preorder.append(v)
 
-    for u theo thứ tự trong graph[v]:
+    for u in order in graph[v]:
         if !visited[u]:
             parent[u] = v
             recursiveDFS(u)
@@ -153,7 +153,7 @@ recursiveDFS(v):
     postorder.append(v)
 ```
 
-Muốn chỉ xét những đỉnh đi tới được từ s:
+To consider only vertices reachable from s:
 
 ```text
 visited = all false
@@ -161,11 +161,11 @@ parent = all -1
 recursiveDFS(s)
 ```
 
-Với đồ thị có V đỉnh, s phải nằm trong `[0,V)`.
+For a graph with V vertices, s must lie in `[0,V)`.
 
-### 3.2. Rừng DFS cho toàn đồ thị
+### 3.2. DFS Forest for the Whole Graph
 
-Muốn không bỏ đỉnh chưa tới được từ s:
+To avoid missing vertices unreachable from s:
 
 ```text
 for v = 0..V-1:
@@ -174,15 +174,15 @@ for v = 0..V-1:
         recursiveDFS(v)
 ```
 
-Mỗi lời gọi từ một gốc mới tạo một **cây** trong **rừng DFS (DFS forest)**.
+Each call from a new root creates a **tree** in the **DFS forest**.
 
-**Đồ thị vô hướng:** số gốc/cây của một rừng DFS toàn đồ thị bằng số **thành phần liên thông**.
+**Undirected graph:** the number of roots/trees in a full-graph DFS forest equals the number of **connected components**.
 
-**Đồ thị có hướng:** số cây theo vòng ngoài **không mặc định** bằng số SCC hay số thành phần liên thông yếu; có thể đổi khi thay thứ tự gốc. Muốn SCC, dùng thuật toán như Tarjan/Kosaraju; muốn liên thông yếu, xét đồ thị sau khi bỏ hướng cạnh.
+**Directed graph:** the number of trees from the outer loop **does not by default** equal the number of SCCs or weakly connected components; it can change with root ordering. For SCCs, use an algorithm like Tarjan/Kosaraju; for weak connectivity, evaluate the graph after ignoring edge directions.
 
-### 3.3. Cây DFS của ví dụ
+### 3.3. DFS Tree of the Example
 
-Từ thứ tự ở mục 2, các cạnh cây là:
+From the order in Section 2, the tree edges are:
 
 ```text
 0
@@ -195,59 +195,59 @@ Từ thứ tự ở mục 2, các cạnh cây là:
 └── 6
 ```
 
-Các cạnh `0→2`, `3→4` và `4→1` có thật trong đồ thị nhưng không phải cạnh cây theo lần duyệt này.
+Edges `0→2`, `3→4`, and `4→1` exist in the graph but are not tree edges in this traversal.
 
-### 3.4. Bất biến đệ quy
+### 3.4. Recursion Invariants
 
-Trong khi `recursiveDFS(v)` đang chạy:
+While `recursiveDFS(v)` is running:
 
-1. v được đánh dấu đúng một lần khi bước vào.
-2. Các lời gọi đang hoạt động tạo một đường cây từ gốc đến v.
-3. Mọi hàng xóm trước vị trí đang xét đã được kiểm tra; nếu cần đi sâu vào một hàng xóm chưa visited thì **nhánh ấy đã hoàn tất** trước khi duyệt hàng xóm kế tiếp.
-4. Sau khi kết thúc vòng lặp, mọi cạnh đi ra từ v đã được kiểm tra; mới lúc đó ghi postorder.
-5. Khi quay về lời gọi cha, chương trình tiếp tục ở **đúng vị trí sau hàng xóm vừa xử lý**.
+1. v is marked exactly once upon entry.
+2. Active calls form a tree path from the root to v.
+3. All neighbors before the current position have been inspected; if descending into an unvisited neighbor was needed, **that branch has completed** before inspecting the next neighbor.
+4. Once the loop ends, all outgoing edges from v have been inspected; only then is postorder recorded.
+5. When returning to the parent call, execution resumes at the **exact position right after the neighbor just processed**.
 
-Chính điểm thứ năm quyết định cách mô phỏng bằng stack tường minh.
+Point 5 dictates how to simulate recursion using an explicit stack.
 
 ---
 
-## 4. Tại sao cần DFS dùng ngăn xếp tường minh?
+## 4. Why Is Explicit-Stack DFS Needed?
 
-Trong Java, mỗi lời gọi đệ quy chiếm một **khung trên call stack**. Với đường một chiều rất sâu:
+In Java, each recursive call occupies a **frame on the call stack**. On a very deep one-way path:
 
 ```text
 0 -> 1 -> 2 -> ... -> 200000
 ```
 
-số khung lời gọi có thể tăng theo V. Kích thước stack mỗi thread hữu hạn; chương trình có thể gặp `StackOverflowError` dù thuật toán logic đúng và đồ thị không có chu trình.
+the number of call frames grows with V. Each thread's stack size is finite; the program can hit `StackOverflowError` even when the algorithm logic is correct and the graph is acyclic.
 
-Dùng `ArrayDeque` trên heap để tự quản lý công việc có thể tránh **giới hạn call stack của DFS đệ quy**, nhưng không loại bỏ nhu cầu bộ nhớ. Một stack tường minh cũng có thể cần `O(V)` phần tử và vẫn có thể làm heap cạn.
+Using `ArrayDeque` on the heap to manage work manually avoids the **call stack limit of recursive DFS**, though it does not eliminate memory requirements. An explicit stack can still need `O(V)` elements and can still exhaust the heap.
 
-### 4.1. Hai lựa chọn stack khác nhau
+### 4.1. Two Different Stack Choices
 
-**Stack chỉ chứa đỉnh:**
+**Vertex-only stack:**
 
 ```text
 stack: [vertex, vertex, ...]
 ```
 
-Thuận tiện nếu chỉ cần thăm các đỉnh reachable, lưu cây theo chính sách push, hoặc làm một công việc tại mỗi đỉnh.
+Convenient if you only need to visit reachable vertices, record a tree under a push policy, or run one action per vertex.
 
-**Stack chứa frame:**
+**Frame stack:**
 
 ```text
 stack: [Frame(vertex, nextNeighbor), ...]
 ```
 
-Cần khi muốn mô phỏng **trạng thái lời gọi đang tạm dừng**, giữ chính xác preorder, postorder, parent theo cùng thứ tự kề như đệ quy.
+Necessary when simulating **suspended call states**, preserving exact preorder, postorder, and parents under the same adjacency order as recursion.
 
-Việc đánh đồng hai cấu trúc này là một trong những nguyên nhân phổ biến khiến kết quả duyệt khác mong đợi.
+Conflating these two structures is a common reason traversal outputs differ from expectations.
 
 ---
 
-## 5. DFS dùng stack chỉ chứa đỉnh, đánh dấu khi push
+## 5. Vertex-Only Stack DFS, Mark-on-Push
 
-### 5.1. Giả mã
+### 5.1. Pseudocode
 
 ```text
 vertexStackDFS(s):
@@ -258,35 +258,35 @@ vertexStackDFS(s):
         v = stack.pop()
         popOrder.append(v)
 
-        for u theo thứ tự ngược của graph[v]:
+        for u in reverse order of graph[v]:
             if !visited[u]:
                 visited[u] = true
                 parent[u] = v
                 stack.push(u)
 ```
 
-Ta duyệt hàng xóm **ngược** để phần tử hàng xóm đầu trong `graph[v]` nằm **trên cùng stack**, được pop trước những hàng xóm khác của v:
+We iterate neighbors in **reverse** so the first neighbor in `graph[v]` ends up on **top of the stack**, popped before v's other neighbors:
 
 ```text
 graph[v] = [a, b, c]
 push(c), push(b), push(a)
-=> pop(a) trước b và c
+=> pop(a) before b and c
 ```
 
-Tuy nhiên đây chỉ là **đảo thứ tự cho các hàng xóm cùng một lượt**, chưa tái hiện chính xác cách đệ quy đi sâu rồi quay lại.
+However, this only **reverses the order among neighbors of a single expansion**; it does not faithfully reproduce how recursion descends and backtracks.
 
-### 5.2. Bất biến của mark-on-push
+### 5.2. Invariants of Mark-on-Push
 
-- Một đỉnh được đánh dấu **lúc đưa vào stack**, không phải lúc lấy ra.
-- Nếu `visited[u]` đã true, u đã được lên lịch hoặc đã xử lý, nên không push lần thứ hai.
-- Một đỉnh được pop đúng một lần, một danh sách kề được quét tối đa một lần.
-- Parent của u được xác định khi push u lần đầu.
+- A vertex is marked **when pushed onto the stack**, not when popped.
+- If `visited[u]` is already true, u is already scheduled or processed, so it is not pushed a second time.
+- Each vertex is popped once, and each adjacency list is scanned at most once.
+- u's parent is set when u is first pushed.
 
-**Nên gọi danh sách in tại pop là `popOrder` hoặc `processingOrder`.** Trong biến thể này, một đỉnh có thể đã được đánh dấu rất lâu trước khi được pop, nên `popOrder` không phải chính xác “thứ tự đánh dấu visited”.
+**Name the list printed on pop `popOrder` or `processingOrder`.** In this variant, a vertex may have been marked long before being popped, so `popOrder` is not strictly "the order in which `visited` was marked."
 
-### 5.3. Phản ví dụ quyết định
+### 5.3. Decisive Counterexample
 
-Dùng lại đồ thị:
+Reusing the graph:
 
 ```text
 0: [1,2]
@@ -298,50 +298,50 @@ Dùng lại đồ thị:
 6: []
 ```
 
-**Đệ quy** từ 0 xử lý:
+**Recursive** from 0 processes:
 
 ```text
-0 -> 1 -> 2 -> 4 -> quay lui -> 3
-preorder từ 0: [0,1,2,4,3]
+0 -> 1 -> 2 -> 4 -> backtrack -> 3
+preorder from 0: [0,1,2,4,3]
 ```
 
-**Stack đỉnh mark-on-push, đảo thứ tự đẩy**:
+**Mark-on-push vertex stack, reversed push order**:
 
 ```text
-Pop 0, push 2 rồi 1.
-Visited đã gồm 0,1,2; stack top trước = [1,2].
+Pop 0, push 2 then 1.
+Visited now contains 0,1,2; stack top-first = [1,2].
 
-Pop 1: 2 đã visited nên bỏ qua 2;
+Pop 1: 2 is already visited so skip 2;
        push 3; stack = [3,2].
 Pop 3: push 4; stack = [4,2].
-Pop 4: cạnh tới 1 đã visited.
-Pop 2: cạnh tới 4 đã visited.
+Pop 4: edge to 1 is already visited.
+Pop 2: edge to 4 is already visited.
 ```
 
-Thứ tự pop từ 0:
+Pop order from 0:
 
 ```text
 [0,1,3,4,2]
 ```
 
-Khác preorder đệ quy:
+Different from recursive preorder:
 
 ```text
 [0,1,2,4,3]
 ```
 
-Kết quả parent khác nhau:
+Different parent results:
 
 ```text
-Đệ quy:      parent[2] = 1, parent[4] = 2.
-Stack đỉnh:  parent[2] = 0, parent[4] = 3.
+Recursive:     parent[2] = 1, parent[4] = 2.
+Vertex stack:  parent[2] = 0, parent[4] = 3.
 ```
 
-**Cả hai vẫn đến được đúng tập đỉnh** từ 0, nhưng lịch khám phá và cây được sinh khác nhau. Nếu bài chỉ kiểm tra reachability, điều đó thường không ảnh hưởng. Nếu bài cần **đúng cây DFS, thời điểm vào/ra hoặc phân loại cạnh** theo đệ quy, phải dùng phiên bản frame.
+**Both still reach the exact same set of vertices** from 0, but the discovery schedule and generated tree differ. If the problem only checks reachability, this usually does not matter. If it needs the **exact DFS tree, entry/exit times, or edge classification** of recursion, you must use the frame version.
 
-### 5.4. Đánh dấu khi pop là gì?
+### 5.4. What Is Mark-on-Pop?
 
-Một cách viết khác đẩy nguồn vào stack nhưng **chưa đánh dấu ngay**:
+Another style pushes the source onto the stack without **marking it immediately**:
 
 ```text
 stack.push(s)
@@ -354,33 +354,33 @@ while !stack.empty():
     visited[v] = true
     process(v)
 
-    for u theo thứ tự ngược trong graph[v]:
+    for u in reverse order in graph[v]:
         if !visited[u]:
             stack.push(u)
 ```
 
-Ở đây một đỉnh **có thể bị push nhiều lần** trước khi được pop lần đầu (vì các nguồn khác nhau chưa thấy nó visited). Phải có `if visited[v] continue` sau pop để không mở rộng lại.
+Here, a vertex **can be pushed multiple times** before its first pop (because different sources do not yet see it as visited). You must include `if visited[v] continue` after popping so it is not expanded again.
 
-Nếu có nhiều cạnh tới cùng u, số mục stack đang chờ có thể lớn hơn V. Tuy nhiên, nếu mỗi đỉnh chỉ được **mở rộng một lần** và mỗi cạnh của đỉnh mở rộng chỉ được xét một lần, tổng số push được chặn bởi `O(V+E)`. Thời gian vẫn `O(V+E)` nhưng **bộ nhớ stack có thể đạt `O(V+E)`**, không còn chặn `O(V)` như mark-on-push.
+If multiple edges enter u, the number of pending stack entries can exceed V. Still, because each vertex is **expanded once** and each edge of an expanded vertex is checked once, total pushes are bounded by `O(V+E)`. Time remains `O(V+E)`, but **stack space can reach `O(V+E)`**, no longer bounded by `O(V)` as in mark-on-push.
 
-**Lưu ý parent:** nếu muốn parent tương ứng với lần khám phá thực sự trong phiên bản mark-on-pop, không nên gán cha tùy tiện ngay khi một bản sao được push: u có thể đã được đưa vào stack từ nhiều cạnh trước khi lần đầu được xử lý. Cần lưu cha cùng mục stack hoặc gán parent theo chính sách được chứng minh nhất quán.
+**Parent note:** if you want `parent` to reflect actual discovery in a mark-on-pop version, do not arbitrarily assign parent whenever a duplicate copy is pushed: u may have been pushed from multiple edges before being processed the first time. Either store the parent alongside the stack entry or assign parent under a proven consistent policy.
 
 ---
 
-## 6. Mô phỏng chính xác đệ quy: stack chứa frame
+## 6. Exact Simulation of Recursion: Frame Stack
 
-Trong lời gọi `DFS(v)`, khi đi sâu sang hàng xóm u, runtime giữ lại v cùng thông tin “đã duyệt tới hàng xóm nào”. Khi `DFS(u)` trả về, nó tiếp tục từ vị trí tiếp theo trong `graph[v]`.
+In `DFS(v)`, when descending into neighbor u, the runtime retains v along with "how far through `graph[v]` we have scanned." When `DFS(u)` returns, it resumes from the next position in `graph[v]`.
 
-Một phần tử stack chỉ chứa v không đủ lưu **vị trí tiếp tục** ấy. Ta dùng:
+A stack element holding only v cannot store that **resumption position**. We use:
 
 ```text
 Frame {
-    vertex        // Đỉnh có lời gọi đang hoạt động
-    nextNeighbor  // Chỉ số hàng xóm sẽ xét tiếp
+    vertex        // Vertex whose call is active
+    nextNeighbor  // Index of the next neighbor to check
 }
 ```
 
-### 6.1. Giả mã dùng frame
+### 6.1. Frame-Based Pseudocode
 
 ```text
 frameDFS(s):
@@ -406,68 +406,68 @@ frameDFS(s):
             stack.push(Frame(u, nextNeighbor=0))
 ```
 
-Trong mô phỏng này:
+In this simulation:
 
-- `peek()` lấy frame trên đỉnh **mà chưa xóa**.
-- Nếu còn hàng xóm, ta xét đúng **một** hàng xóm mỗi bước.
-- Nếu hàng xóm chưa thăm, push frame con ngay; frame cha vẫn nằm dưới, **chờ**.
-- Nếu hết hàng xóm, ghi `postorder` rồi pop frame — tương đương câu lệnh `return` của DFS đệ quy.
+- `peek()` inspects the top frame **without removing it**.
+- If neighbors remain, we examine **one** neighbor per step.
+- If the neighbor is unvisited, push a child frame immediately; the parent frame stays underneath, **waiting**.
+- If no neighbors remain, record `postorder` and pop the frame—equivalent to a `return` statement in recursive DFS.
 
-### 6.2. Bất biến của stack frame
+### 6.2. Frame Stack Invariants
 
-Ở mỗi thời điểm:
+At every moment:
 
-1. Các frame từ đáy lên trên cùng tương ứng với **các lời gọi đệ quy đang hoạt động** theo thứ tự cha–con.
-2. Mỗi frame đã ghi preorder và đánh dấu vertex **ngay khi được push**.
-3. `nextNeighbor` chính là hàng xóm kế tiếp mà lời gọi tương ứng phải xét.
-4. Frame cha **không** được duyệt tiếp khi frame con còn tồn tại ở trên.
-5. Khi frame bị pop, toàn bộ danh sách kề của nó đã xét xong và postorder được ghi.
+1. Frames from bottom to top correspond to **active recursive calls** in parent–child order.
+2. Each frame recorded preorder and marked its vertex **right when pushed**.
+3. `nextNeighbor` is the exact next neighbor that the corresponding call must inspect.
+4. A parent frame **does not** continue scanning while a child frame remains above it.
+5. When a frame is popped, its entire adjacency list has been checked and postorder is recorded.
 
-Do đó với **cùng thứ tự kề**, frame DFS cho đúng cùng **preorder, postorder và parent** như đệ quy.
+Therefore, with the **same adjacency order**, frame DFS yields the exact same **preorder, postorder, and parent** as recursion.
 
-### 6.3. Vết hoạt động ngắn
+### 6.3. Short Execution Trace
 
-Với `graph[0]=[1,2]`:
+With `graph[0]=[1,2]`:
 
 ```text
 push Frame(0,0) -> preorder 0
-Frame 0 xét 1, nextNeighbor trở thành 1
+Frame 0 inspects 1, nextNeighbor becomes 1
 push Frame(1,0) -> preorder 1
 
-Trong lúc Frame 1 còn hoạt động,
-Frame 0 KHÔNG xét 2.
+While Frame 1 is active,
+Frame 0 DOES NOT inspect 2.
 
-Chỉ khi nhánh của Frame 1 hoàn tất,
-Frame 0 mới xét tiếp hàng xóm số 2.
+Only after Frame 1's branch finishes
+does Frame 0 inspect neighbor 2.
 ```
 
-Điểm này là khác biệt cốt lõi với việc pop 0 và **push tất cả hàng xóm ngay lập tức**.
+This is the core difference from popping 0 and **pushing all neighbors immediately**.
 
-### 6.4. Cần frame khi nào?
+### 6.4. When Are Frames Needed?
 
-Nếu bạn cần:
+If you need:
 
-- Thứ tự hoàn tất chính xác.
-- Mảng `tin/tout` của DFS.
-- Cấu trúc cây DFS tương đương đệ quy.
-- Phát hiện cạnh tới một tổ tiên **đang hoạt động**.
-- Sắp xếp topo dựa trên postorder.
-- Chuyển thuật toán dùng recursion sâu sang vòng lặp mà không thay ngữ nghĩa.
+- Exact finish order.
+- DFS `tin/tout` arrays.
+- A DFS tree structure matching recursion.
+- Detection of edges to an **active** ancestor.
+- Topological sorting based on postorder.
+- Converting a deep recursive algorithm to iterative without changing semantics.
 
-thì stack frame là lựa chọn rõ ràng. Nếu chỉ cần thăm mọi đỉnh một lần và phát một giá trị ở mỗi đỉnh, stack đỉnh mark-on-push có thể đơn giản hơn.
+then a frame stack is the clear choice. If you only need to visit every vertex once and emit one value per vertex, a mark-on-push vertex stack can be simpler.
 
 ---
 
-## 7. Java 17+: ba cách triển khai chạy được
+## 7. Java 17+: Three Runnable Implementations
 
-Lưu chương trình dưới tên **`DfsRecursiveAndStackDemo.java`**. Chương trình thực hiện:
+Save the program as **`DfsRecursiveAndStackDemo.java`**. The program performs:
 
-- DFS **đệ quy** trên toàn đồ thị.
-- DFS dùng **stack đỉnh mark-on-push**; in thứ tự pop.
-- DFS dùng **stack frame**, mô phỏng chính xác đệ quy.
-- Phát hiện chu trình có hướng bằng **ba màu WHITE/GRAY/BLACK**.
-- Kiểm tra đồ thị có hướng, đồ thị DAG và đồ thị rỗng.
-- Giữ nguyên dữ liệu danh sách kề.
+- **Recursive** DFS on the entire graph.
+- **Mark-on-push vertex-stack** DFS; prints pop order.
+- **Frame-stack** DFS, exactly simulating recursion.
+- Directed cycle detection via **three colors WHITE/GRAY/BLACK**.
+- Tests on a cyclic directed graph, a DAG, and an empty graph.
+- Leaves adjacency list data unmodified.
 
 ```java
 import java.util.ArrayDeque;
@@ -761,14 +761,14 @@ public class DfsRecursiveAndStackDemo {
 }
 ```
 
-Biên dịch/chạy trên **JDK 17 trở lên**:
+Compile/run on **JDK 17 or newer**:
 
 ```bash
 javac DfsRecursiveAndStackDemo.java
 java DfsRecursiveAndStackDemo
 ```
 
-**Kết quả stdout chính xác** với các danh sách kề trong chương trình:
+**Exact stdout output** with the adjacency lists in the program:
 
 ```text
 Recursive roots: [0, 5]
@@ -787,134 +787,134 @@ DAG cycle exists: false
 Empty graph roots: []
 ```
 
-### 7.1. Giải thích chi tiết kết quả
+### 7.1. Detailed Explanation of Output
 
-**Đệ quy:** 0→1→2→4, kiểm tra `4→1` đã visited rồi quay về 2 và 1, tiếp tục hàng xóm 3; cuối cùng xét 2 của 0 (đã visited). Sau cây gốc 0, vòng ngoài bắt đầu 5 và khám phá 6. Vì vậy `roots=[0,5]`.
+**Recursive:** 0→1→2→4, checks `4→1` is already visited, returns to 2 and 1, continues to neighbor 3; finally inspects 0's neighbor 2 (already visited). After root 0's tree, the outer loop starts 5 and discovers 6. Hence `roots=[0,5]`.
 
-**Stack đỉnh:** pop 0, đưa 2 và 1 vào stack và đánh dấu cả hai. Khi pop 1, 2 đã visited, nên nhánh tiếp theo đi qua 3 rồi 4; 2 chỉ được pop về sau. Parent cũng khác vì 2 được khám phá từ 0 thay vì từ 1.
+**Vertex stack:** pops 0, pushes 2 and 1 and marks both. When popping 1, 2 is already visited, so the next branch goes through 3 then 4; 2 is popped later. Parents also differ because 2 was discovered from 0 instead of 1.
 
-**Stack frame:** sau khi đẩy Frame(1), Frame(0) chưa xử lý hàng xóm 2. Frame(1) đi sâu vào 2 và 4 trước khi quay lại 1 để xét 3. Vì vậy preorder, postorder và parent khớp hoàn toàn phiên bản đệ quy.
+**Frame stack:** after pushing `Frame(1)`, `Frame(0)` has not yet processed neighbor 2. `Frame(1)` goes deep into 2 and 4 before returning to 1 to check 3. Hence preorder, postorder, and parents match the recursive version identically.
 
-**Chu trình:** tại đường `1→2→4`, cạnh `4→1` trỏ tới đỉnh GRAY nên hàm phát hiện chu trình trả true. Trong DAG đối chiếu không có cạnh đến đỉnh đang GRAY, nên trả false.
+**Cycles:** along path `1→2→4`, edge `4→1` points to a GRAY vertex so the cycle detector returns true. In the reference DAG there is no edge to a GRAY vertex, so it returns false.
 
-### 7.2. Vì sao code cần validate?
+### 7.2. Why Does the Code Need `validate`?
 
-Với `int[][]`, một danh sách kề có thể là null hoặc chứa chỉ số u ngoài `[0,n)`. Khi ấy `visited[u]` sẽ đọc sai hoặc ném lỗi. `validate` chặn từ đầu; self-loop và cạnh lặp vẫn được phép và không phá các thuật toán duyệt.
+With `int[][]`, an adjacency list could be `null` or contain an index u outside `[0,n)`. Then `visited[u]` would read out of bounds or throw an exception. `validate` catches this upfront; self-loops and duplicate edges remain allowed and do not break traversal.
 
-Với đồ thị vô hướng, phải tự thêm cả `u→v` và `v→u` vào ma trận danh sách kề; chương trình không tự suy diễn rằng input đối xứng.
+For an undirected graph, both `u→v` and `v→u` must be added to the adjacency array; the program does not infer that input is symmetric.
 
-### 7.3. Lưu ý về record và tính bất biến
+### 7.3. Note on `record` and Immutability
 
-`DfsResult`, `StackResult` là `record` Java 17. Chúng đóng gói kết quả nhưng **không tự tạo bản sao sâu** của `List` hay `int[]`. Trong ví dụ, mỗi lần gọi sinh mảng/danh sách riêng và không sửa sau đó, nên kết quả chính xác. Nếu xây thư viện công cộng cần trả dữ liệu bất biến, có thể dùng `List.copyOf` và sao chép mảng ở ranh giới API.
+`DfsResult` and `StackResult` are Java 17 records. They bundle results but **do not automatically deep-copy** `List` or `int[]`. In the example, each call allocates its own arrays/lists and does not mutate them afterward, so results stay accurate. If building a public library that must return immutable data, use `List.copyOf` and copy arrays at the API boundary.
 
-### 7.4. Giới hạn thực tế của ví dụ
+### 7.4. Practical Limitations of the Example
 
-Cả ba phương thức duyệt và hàm phát hiện chu trình ở ví dụ đều dùng danh sách kề trong RAM. Bản `recursiveForest` và `hasDirectedCycle` dùng recursion nên vẫn có nguy cơ `StackOverflowError` trên đồ thị rất sâu. `frameStackForest` không dùng đệ quy cho phần duyệt, nhưng vẫn dùng heap để chứa các frame.
+All three traversal methods and the cycle detector in the example store the adjacency list in RAM. `recursiveForest` and `hasDirectedCycle` use recursion and thus still risk `StackOverflowError` on very deep graphs. `frameStackForest` avoids recursion for traversal, yet still uses the heap to hold frames.
 
-Không có giới hạn n cố định về mặt lý thuyết trong thuật toán `O(V+E)`; thực tế còn phụ thuộc bộ nhớ cho danh sách kề, visited, parent, output và stack.
-
----
-
-## 8. Chứng minh tính đúng
-
-### 8.1. Mọi đỉnh được khám phá từ một nguồn đều tới được
-
-Dùng quy nạp theo lần đánh dấu:
-
-- Nguồn s tự tới được từ s qua đường độ dài 0.
-- Mỗi đỉnh u khác s chỉ được khám phá từ một đỉnh v đã khám phá qua **cạnh có thật `v→u`**. Nếu s tới được v thì nối cạnh `v→u` tạo đường từ s tới u.
-
-Vì vậy mọi đỉnh được khám phá trong một lượt từ s thật sự **có đường đi từ s**.
-
-### 8.2. Mọi đỉnh tới được đều được khám phá
-
-Giả sử có đỉnh t tới được từ s nhưng chưa visited sau khi thuật toán kết thúc. Trên một đường đi từ s tới t, xét cạnh đầu tiên `v→u` có v đã thăm còn u chưa thăm.
-
-Khi xử lý v, thuật toán phải xét mọi cạnh trong `graph[v]`. Khi gặp u chưa visited, nó sẽ push/call DFS(u). Mâu thuẫn.
-
-Do đó mọi đỉnh tới được từ s đều được khám phá. Nếu lặp thêm các gốc chưa visited theo vòng ngoài, **mọi đỉnh toàn đồ thị** được đánh dấu.
-
-### 8.3. Vì sao không đi vô hạn trên chu trình?
-
-- Đệ quy: đánh dấu ngay trước khi duyệt hàng xóm, không gọi lại đỉnh đã visited.
-- Stack đỉnh mark-on-push: mỗi đỉnh push tối đa một lần.
-- Stack frame: mỗi đỉnh được tạo frame tối đa một lần; con trỏ hàng xóm của frame tăng từng bước và cuối cùng frame bị pop.
-
-Vì có hữu hạn đỉnh/cạnh, các thuật toán đều dừng.
-
-### 8.4. Tính đúng của cây parent
-
-Mỗi đỉnh không phải gốc nhận parent lúc **được đánh dấu lần đầu** từ một cạnh thật. Cha đã được khám phá trước con, nên chuỗi cha không thể tạo vòng và cuối cùng dẫn về một gốc. Vì mỗi đỉnh chỉ đánh dấu lần đầu một lần, nó có một cha duy nhất.
-
-Các phương pháp DFS khác nhau có thể chọn các cạnh cây khác nhau. **Tính đúng của rừng khám phá** không có nghĩa mọi phiên bản phải có cùng mảng parent.
-
-### 8.5. Bằng nhau giữa đệ quy và stack frame
-
-Xét mỗi lời gọi đệ quy như một frame `(v,nextNeighbor)`:
-
-- Bước gọi DFS(v) ↔ push Frame(v,0), đánh dấu và ghi preorder.
-- Bước xét cạnh kế tiếp ↔ đọc `graph[v][nextNeighbor]` rồi tăng `nextNeighbor`.
-- Bước gọi DFS(u) ↔ push frame u trong khi frame v vẫn chờ dưới.
-- Lệnh return ↔ ghi postorder rồi pop frame v.
-
-Vì từng thao tác có một sự kiện tương ứng và cùng cập nhật `visited/parent`, phiên bản frame **mô phỏng chính xác** thứ tự vào/ra của recursion.
+There is no fixed theoretical limit on `n` in the `O(V+E)` algorithm; in practice it depends on available memory for adjacency lists, `visited`, `parent`, output, and the stack.
 
 ---
 
-## 9. Thời gian O(V+E) và bộ nhớ
+## 8. Proof of Correctness
 
-Giả sử dùng danh sách kề, các thao tác truy cập `visited`, `push/pop` và thêm vào danh sách kết quả có chi phí `O(1)` khấu hao.
+### 8.1. Every Vertex Discovered from a Source Is Reachable
 
-- Mỗi đỉnh được **khám phá/mở rộng** tối đa một lần: tổng `O(V)`.
-- Khi mở rộng đỉnh v, ta duyệt hết `graph[v]` đúng một lần.
-- Tổng số mục kề trong đồ thị có hướng là E; trong vô hướng nếu lưu hai chiều là `2E`.
+By induction on marking order:
 
-Vậy:
+- Source s reaches itself via a 0-length path.
+- Every vertex u other than s is only discovered from an already-discovered vertex v via an **actual edge `v→u`**. If s reaches v, appending `v→u` forms a path from s to u.
+
+Thus every vertex discovered in a pass from s truly **has a path from s**.
+
+### 8.2. Every Reachable Vertex Is Discovered
+
+Suppose vertex t is reachable from s yet unvisited after the algorithm terminates. Along a path from s to t, take the first edge `v→u` where v is visited and u is unvisited.
+
+When processing v, the algorithm must inspect every edge in `graph[v]`. Upon seeing unvisited u, it pushes/calls `DFS(u)`. Contradiction.
+
+Hence every vertex reachable from s is discovered. If the outer loop restarts at remaining unvisited roots, **all vertices in the whole graph** are marked.
+
+### 8.3. Why No Infinite Looping on Cycles?
+
+- Recursive: marks right before scanning neighbors, never re-calls a visited vertex.
+- Vertex stack mark-on-push: each vertex is pushed at most once.
+- Frame stack: each vertex gets at most one frame; the frame's neighbor pointer advances step by step and eventually the frame pops.
+
+With finitely many vertices and edges, the algorithms always terminate.
+
+### 8.4. Correctness of the Parent Tree
+
+Each non-root vertex receives its parent at **first discovery** along an actual edge. The parent was discovered before the child, so parent chains cannot form cycles and eventually lead back to a root. Because each vertex is first-marked once, it has a unique parent.
+
+Different DFS approaches may choose different tree edges. **Correctness of the discovery forest** does not mean every variant must produce the same `parent` array.
+
+### 8.5. Equivalence Between Recursion and Frame Stack
+
+View each recursive call as a frame `(v,nextNeighbor)`:
+
+- Calling `DFS(v)` ↔ pushing `Frame(v,0)`, marking visited, and recording preorder.
+- Checking the next edge ↔ reading `graph[v][nextNeighbor]` and incrementing `nextNeighbor`.
+- Calling `DFS(u)` ↔ pushing frame u while frame v waits below.
+- Returning ↔ recording postorder and popping frame v.
+
+Because each action has a one-to-one correspondence and updates `visited/parent` identically, the frame version **faithfully simulates** recursion's entry/exit order.
+
+---
+
+## 9. `O(V+E)` Time and Space
+
+Assuming an adjacency list, operations on `visited`, `push/pop`, and appending to output lists take amortized `O(1)` time.
+
+- Each vertex is **discovered/expanded** at most once: `O(V)` total.
+- When expanding vertex v, we scan `graph[v]` completely once.
+- Total adjacency entries in a directed graph is E; in an undirected graph stored bidirectionally it is `2E`.
+
+Thus:
 
 \[
 \boxed{T(V,E)=O(V+E)}.
 \]
 
-| Cài đặt | Stack tối đa | visited và parent | Bộ nhớ phụ tổng quát |
+| Implementation | Max Stack | `visited` and `parent` | General Auxiliary Space |
 | --- | --- | --- | --- |
-| DFS đệ quy | `O(V)` call frames | `O(V)` | `O(V)` |
-| Stack đỉnh mark-on-push | `O(V)` phần tử | `O(V)` | `O(V)` |
-| Stack đỉnh mark-on-pop | Có thể `O(V+E)` mục đang chờ | `O(V)` | `O(V+E)` |
-| Stack frame | `O(V)` frame | `O(V)` | `O(V)` |
+| Recursive DFS | `O(V)` call frames | `O(V)` | `O(V)` |
+| Vertex stack mark-on-push | `O(V)` items | `O(V)` | `O(V)` |
+| Vertex stack mark-on-pop | Up to `O(V+E)` pending items | `O(V)` | `O(V+E)` |
+| Frame stack | `O(V)` frames | `O(V)` | `O(V)` |
 
-Các kết quả preorder/postorder/roots chứa tối đa V đỉnh, mỗi danh sách `O(V)`. Bộ nhớ biểu diễn đồ thị danh sách kề là `O(V+E)` và được tính **riêng** khi nói bộ nhớ phụ thuật toán.
+`preorder/postorder/roots` results contain at most V vertices, `O(V)` per list. Space for the adjacency-list graph representation is `O(V+E)` and is counted **separately** when discussing algorithm auxiliary space.
 
-### 9.1. Vì sao danh sách kề quan trọng?
+### 9.1. Why Is the Adjacency List Important?
 
-Nếu dùng **ma trận kề `V×V`** và mỗi lần mở rộng v phải quét tất cả V cột để tìm hàng xóm, tổng thời gian duyệt thường là `O(V²)`, kể cả đồ thị thưa.
+If using a **`V×V` adjacency matrix** and expanding v scans all V columns for neighbors, total traversal time is typically `O(V²)`, even for sparse graphs.
 
-Khi học độ phức tạp DFS, không chỉ nhớ công thức `O(V+E)` mà phải nêu **giả thiết về biểu diễn đồ thị**.
+When learning DFS complexity, do not just memorize `O(V+E)`; state the **graph representation assumption**.
 
-### 9.2. Đệ quy và stack khác nhau ở giới hạn runtime
+### 9.2. Recursion and Explicit Stack Differ in Runtime Limits
 
-Hai cách đều có thể dùng `O(V)` bộ nhớ, nhưng bản đệ quy có thể đụng giới hạn **thread call stack** trước khi heap cạn. Stack tường minh giảm rủi ro `StackOverflowError` do DFS, nhưng không bảo đảm heap đủ cho đồ thị khổng lồ.
+Both can use `O(V)` space, yet the recursive version can hit the **thread call stack** limit before heap memory runs out. An explicit stack reduces DFS `StackOverflowError` risk, though it does not guarantee enough heap for massive graphs.
 
 ---
 
-## 10. Phát hiện chu trình có hướng bằng ba màu
+## 10. Three-Color Directed Cycle Detection
 
-Duyệt đồ thị có hướng đôi khi cần biết một cạnh có quay về đỉnh **đang hoạt động** trong cùng nhánh DFS hay không. Boolean visited không phân biệt được “đã khám phá nhưng chưa xong” với “đã khám phá và hoàn tất”.
+Directed graph traversal sometimes needs to know whether an edge leads back to a vertex **currently active** on the same DFS branch. Boolean `visited` cannot distinguish "discovered but not finished" from "discovered and finished."
 
-Dùng ba trạng thái:
+Use three states:
 
-| Màu | Ý nghĩa |
+| Color | Meaning |
 | --- | --- |
-| WHITE (0) | Chưa khám phá |
-| GRAY (1) | Đã khám phá, chưa hoàn tất, đang nằm trên đường DFS hoạt động |
-| BLACK (2) | Đã hoàn tất mọi hàng xóm |
+| WHITE (0) | Undiscovered |
+| GRAY (1) | Discovered, not finished, currently on active DFS path |
+| BLACK (2) | Finished all neighbors |
 
-Giả mã:
+Pseudocode:
 
 ```text
 dfsCycle(v):
     color[v] = GRAY
 
-    for u trong graph[v]:
+    for u in graph[v]:
         if color[u] == GRAY:
             return true
         if color[u] == WHITE and dfsCycle(u):
@@ -924,11 +924,11 @@ dfsCycle(v):
     return false
 ```
 
-Một cạnh `v→u` tới **GRAY** tạo chu trình: u đang là tổ tiên hoạt động của v, nên tồn tại đường cây `u⇢v`; thêm cạnh `v→u` tạo vòng.
+An edge `v→u` to **GRAY** creates a cycle: u is an active ancestor of v, so there is a tree path `u⇢v`; adding edge `v→u` closes the loop.
 
-### 10.1. Cạnh tới BLACK không nhất thiết tạo chu trình
+### 10.1. An Edge to BLACK Does Not Necessarily Form a Cycle
 
-Xét DAG:
+Consider a DAG:
 
 ```text
 0: [1,2]
@@ -937,36 +937,36 @@ Xét DAG:
 3: []
 ```
 
-Sau khi hoàn tất `0→1→3`, đỉnh 3 đã BLACK. Khi duyệt nhánh 2 rồi xét `2→3`, cạnh tới BLACK này **không tạo chu trình**.
+After `0→1→3` finishes, vertex 3 is BLACK. When traversing branch 2 and checking `2→3`, this edge to BLACK **does not form a cycle**.
 
-Vì vậy `if (visited[u]) cycle=true` là **sai** trên đồ thị có hướng. Chỉ cạnh tới đỉnh còn đang GRAY mới là back edge chỉ báo chu trình của DFS.
+Hence `if (visited[u]) cycle=true` is **wrong** on directed graphs. Only an edge to a vertex still GRAY is a DFS back edge indicating a cycle.
 
-### 10.2. Phát hiện chu trình lặp không đệ quy
+### 10.2. Non-Recursive Cycle Detection
 
-Có thể dùng stack frame ở mục 6 và duy trì màu:
+You can use the frame stack from Section 6 and maintain colors:
 
-- Push frame mới → đặt vertex thành GRAY.
-- Từ frame đang hoạt động, gặp neighbor GRAY → có chu trình.
-- Gặp WHITE → tạo frame con.
-- Khi pop frame sau khi xét xong tất cả hàng xóm → đổi thành BLACK.
+- Push new frame → mark vertex GRAY.
+- From the active frame, seeing a GRAY neighbor → cycle found.
+- Seeing WHITE → create child frame.
+- When popping a frame after inspecting all neighbors → change to BLACK.
 
-Một stack đỉnh mark-on-push đơn giản **không phân biệt** đã khám phá với đã hoàn tất, nên không được coi mọi visited là GRAY.
+A simple mark-on-push vertex stack **does not distinguish** discovered from finished, so never treat all `visited` as GRAY.
 
-### 10.3. Đồ thị vô hướng khác
+### 10.3. Undirected Graphs Are Different
 
-Trên **đồ thị vô hướng đơn**, DFS có thể phát hiện chu trình khi gặp neighbor đã visited mà neighbor **khác parent[v]**. Cạnh đến parent chính là chiều ngược của cạnh cây đã đi qua.
+In a **simple undirected graph**, DFS can detect a cycle when encountering a visited neighbor that **differs from `parent[v]`**. The edge to `parent` is merely the reverse direction of the traversed tree edge.
 
-Với **đa đồ thị có cạnh song song**, hai cạnh nối u và v có thể tạo chu trình hai cạnh; nếu bỏ qua **tất cả** cạnh về parent, bạn có thể bỏ sót. Muốn chính xác, nên lưu **id cạnh** và chỉ bỏ qua đúng cạnh được dùng để đi vào v. Self-loop cũng là một chu trình theo quy ước thông thường.
+In a **multigraph with parallel edges**, two edges connecting u and v can form a two-edge cycle; skipping **all** edges to the parent misses it. To be exact, store **edge IDs** and skip only the exact edge used to enter v. A self-loop is also a cycle under standard conventions.
 
-Không dùng trực tiếp quy tắc parent dành cho vô hướng để phát hiện chu trình có hướng.
+Do not apply the undirected parent-skip rule directly to directed cycle detection.
 
 ---
 
-## 11. Dùng DFS để khôi phục đường đi
+## 11. Using DFS to Reconstruct a Path
 
-Nếu cần một đường đi từ s đến t, thực hiện DFS **bắt đầu ở s** và lưu parent khi khám phá đỉnh mới.
+If a path from s to t is needed, run DFS **starting at s** and store `parent` when discovering new vertices.
 
-Nếu t không được thăm, không có đường đi từ s theo hướng cạnh đã cho. Nếu t có visited, truy ngược:
+If t is unvisited, no directed path from s exists. If t is visited, trace backward:
 
 ```text
 path = []
@@ -979,27 +979,27 @@ while current != -1:
     current = parent[current]
 
 if current != s:
-    return "không có đường từ s đến t"
+    return "no path from s to t"
 
 reverse(path)
 return path
 ```
 
-Các cạnh `parent[u]→u` có thật nên chuỗi sau khi đảo là một đường đi hợp lệ.
+Every `parent[u]→u` edge is real, so the reversed sequence is a valid path.
 
-**Cạm bẫy của forest:** nếu dùng kết quả **duyệt toàn đồ thị**, t có thể đã visited do nằm trong một cây gốc khác s. Chỉ `visited[t]==true` chưa đủ chứng minh t tới được từ s. Phải kiểm tra chuỗi parent có dẫn về s hoặc chạy riêng DFS từ s.
+**Forest pitfall:** if using the output of a **full-graph traversal**, t might be visited because it belongs to a tree rooted at something other than s. `visited[t]==true` alone does not prove t is reachable from s. You must check that the parent chain leads back to s or run a separate DFS from s.
 
-### 11.1. DFS không cho đường đi ngắn nhất
+### 11.1. DFS Does Not Give Shortest Paths
 
-Trên đồ thị không trọng số, DFS parent có thể đi theo một đường dài hơn đường tốt nhất. Nếu mục tiêu là **ít cạnh nhất**, dùng BFS. Nếu đồ thị có trọng số không âm và cần tổng trọng số nhỏ nhất, cân nhắc Dijkstra; đây là một bài toán khác với chỉ duyệt reachable.
+On unweighted graphs, DFS parents may follow a longer path than optimal. If the goal is **minimum edges**, use BFS. If the graph has non-negative weights and minimum total weight is required, consider Dijkstra; that is a different problem from plain reachability traversal.
 
 ---
 
-## 12. Postorder và thứ tự topo của DAG
+## 12. Postorder and Topological Order of a DAG
 
-Trên **đồ thị có hướng không chu trình (DAG)**, lấy **đảo ngược postorder** của DFS chuẩn cho một thứ tự topo hợp lệ.
+On a **Directed Acyclic Graph (DAG)**, taking the **reverse of postorder** from standard DFS yields a valid topological order.
 
-Với DAG:
+Given the DAG:
 
 ```text
 0: [1,2]
@@ -1008,37 +1008,37 @@ Với DAG:
 3: []
 ```
 
-Nếu duyệt theo thứ tự ghi:
+Traversing in listed order:
 
 ```text
 Preorder:  [0,1,3,2]
 Postorder: [3,1,2,0]
-Đảo postorder: [0,2,1,3]
+Reversed postorder: [0,2,1,3]
 ```
 
-Thứ tự `[0,2,1,3]` hợp lệ vì trên mỗi cạnh `u→v`, u xuất hiện **trước** v.
+The order `[0,2,1,3]` is valid because for every edge `u→v`, u appears **before** v.
 
-### 12.1. Vì sao đảo postorder đúng?
+### 12.1. Why Is Reversed Postorder Valid?
 
-Trong DFS chuẩn trên DAG, nếu đang xét cạnh `u→v`:
-- Nếu v WHITE, ta hoàn tất nhánh v trước khi hoàn tất u.
-- Nếu v BLACK, v đã hoàn tất trước u.
-- Không thể có v GRAY, vì cạnh tới GRAY sẽ tạo chu trình.
+In standard DFS on a DAG, when inspecting edge `u→v`:
+- If v is WHITE, v's branch finishes before u finishes.
+- If v is BLACK, v already finished before u.
+- v cannot be GRAY, because an edge to GRAY would create a cycle.
 
-Vậy thời điểm hoàn tất của u luôn **sau** v. Đảo thứ tự hoàn tất đưa u trước v.
+Thus u's finish time is always **after** v's. Reversing finish order places u before v.
 
-**Không dùng phương pháp này khi đồ thị có chu trình**: topo order không tồn tại. Cũng không được dùng “đảo thứ tự pop stack đỉnh mark-on-push” thay postorder chuẩn, vì lịch xử lý ấy không có cùng ngữ nghĩa hoàn tất.
+**Do not use this method when the graph has cycles**: no topological order exists. Nor should you "reverse `popOrder` of a mark-on-push vertex stack" in place of standard postorder, because that processing schedule does not carry finish-time semantics.
 
 ---
 
-## 13. Thời điểm vào/ra và quan hệ tổ tiên
+## 13. Entry/Exit Times and Ancestor Relations
 
-Một số thuật toán DFS lưu:
+Some DFS algorithms store:
 
-- `tin[v]`: thời điểm khám phá v.
-- `tout[v]`: thời điểm hoàn tất v.
+- `tin[v]`: discovery time of v.
+- `tout[v]`: finish time of v.
 
-Ví dụ:
+Example:
 
 ```text
 timer = 0
@@ -1046,7 +1046,7 @@ DFS(v):
     visited[v] = true
     tin[v] = ++timer
 
-    for u trong graph[v]:
+    for u in graph[v]:
         if !visited[u]:
             parent[u] = v
             DFS(u)
@@ -1054,163 +1054,163 @@ DFS(v):
     tout[v] = ++timer
 ```
 
-Với đệ quy chuẩn, u là **tổ tiên nghiêm ngặt** của v trong cây DFS nếu và chỉ nếu:
+With standard recursion, u is a **strict ancestor** of v in the DFS tree if and only if:
 
 \[
 tin[u]<tin[v]<tout[v]<tout[u].
 \]
 
-Đối với tổ tiên không nghiêm ngặt (cho phép u=v), điều kiện cần sửa dấu tương ứng.
+For non-strict ancestors (allowing u=v), adjust the inequalities accordingly.
 
-Stack frame tái hiện chính xác thời điểm **push frame = enter** và **pop frame = exit**, nên giữ được tính chất ấy. Stack đỉnh mark-on-push không tự tái hiện chuỗi frame đang hoạt động vì có thể push nhiều hàng xóm trước khi xử lý nhánh đầu tiên.
+A frame stack reproduces exact **push frame = enter** and **pop frame = exit** timings, preserving this property. A mark-on-push vertex stack does not reproduce active frames since it may push multiple neighbors before processing the first branch.
 
-### 13.1. Phân loại cạnh trong DFS có hướng
+### 13.1. Edge Classification in Directed DFS
 
-Nếu có đầy đủ trạng thái ba màu và cây DFS chuẩn:
+With full three-color state and a standard DFS tree:
 
-- **Tree edge:** cạnh dùng để khám phá một đỉnh WHITE lần đầu.
-- **Back edge:** cạnh tới đỉnh GRAY là tổ tiên đang hoạt động.
-- **Forward edge:** cạnh không phải cạnh cây, tới một hậu duệ đã hoàn tất.
-- **Cross edge:** cạnh tới đỉnh đã hoàn tất không có quan hệ tổ tiên–hậu duệ như trên.
+- **Tree edge:** edge used to discover a WHITE vertex for the first time.
+- **Back edge:** edge to a GRAY active ancestor.
+- **Forward edge:** non-tree edge to an already-finished descendant.
+- **Cross edge:** edge to an already-finished vertex without the ancestor–descendant relation above.
 
-Không phân loại các cạnh này bằng một thứ tự `popOrder` được sinh từ một stack đỉnh đơn giản mà chưa chứng minh sự tương ứng với **thời điểm vào/ra của DFS chuẩn**.
+Do not classify these edges using a `popOrder` generated by a simple vertex stack without proving equivalence to **standard DFS entry/exit timings**.
 
 ---
 
-## 14. Các trường hợp biên
+## 14. Edge Cases
 
-| Trường hợp | Kết quả hoặc lưu ý |
+| Case | Result or Note |
 | --- | --- |
-| Đồ thị rỗng | Duyệt **forest** trả danh sách rỗng; duyệt từ nguồn phải từ chối nguồn |
-| Một đỉnh không cạnh | Preorder và postorder đều `[0]` |
-| Self-loop `0→0` | Duyệt một lần; directed cycle=true |
-| Hai cạnh cùng hướng `0→1` | Không khám phá 1 hai lần |
-| Cạnh vào một đỉnh từ nhiều nguồn | Parent phụ thuộc cách đánh dấu/lịch duyệt |
-| Đồ thị không liên thông | Cần vòng duyệt các gốc để thăm tất cả |
-| Đồ thị có hướng `1→0` | Từ 0 chưa chắc tới được 1 |
-| Đỉnh có neighbor ngoài `[0,n)` | Báo input không hợp lệ |
-| Danh sách kề null | Báo input không hợp lệ |
-| Đường sâu rất dài | Bản đệ quy có nguy cơ `StackOverflowError` |
-| Đổi thứ tự hàng xóm | Preorder, parent và postorder có thể đổi |
-| Đồ thị vô hướng đa cạnh | Phát hiện chu trình cần phân biệt từng cạnh |
+| Empty graph | **Forest** traversal returns empty lists; single-source traversal must reject source |
+| One vertex, no edges | Preorder and postorder are both `[0]` |
+| Self-loop `0→0` | Visited once; `directed cycle=true` |
+| Two same-direction edges `0→1` | Does not discover 1 twice |
+| Edges into a vertex from multiple sources | Parent depends on marking policy / traversal schedule |
+| Disconnected graph | Needs root loop to visit all vertices |
+| Directed graph `1→0` | From 0, 1 is not necessarily reachable |
+| Vertex has neighbor outside `[0,n)` | Report invalid input |
+| Null adjacency row | Report invalid input |
+| Very long deep path | Recursive version risks `StackOverflowError` |
+| Changing neighbor order | Preorder, parent, and postorder can change |
+| Undirected multigraph | Cycle detection needs per-edge identification |
 
-Với mảng `int[][]`, có thể có self-loop và các neighbor bị lặp. Ba phiên bản duyệt vẫn không bị vòng lặp vô hạn vì đánh dấu đúng thời điểm; riêng những thuật toán phân loại cạnh/chu trình có thể cần chính sách xử lý đa cạnh chi tiết.
-
----
-
-## 15. Kiểm thử tính đúng
-
-### 15.1. Thuộc tính của forest
-
-Với một đồ thị có V đỉnh hợp lệ, một kết quả duyệt **toàn bộ đồ thị** phải có:
-
-1. Đúng V phần tử trong preorder hoặc popOrder.
-2. Mỗi id đỉnh từ 0 tới V−1 xuất hiện **đúng một lần**.
-3. Mọi gốc có `parent[root]=-1`.
-4. Mỗi đỉnh không phải gốc có parent hợp lệ, và tồn tại cạnh thật `parent[v]→v`.
-5. Chuỗi parent dẫn về một gốc, không tạo chu trình.
-6. Với đệ quy và stack frame, postorder cũng chứa đúng V đỉnh, mỗi đỉnh một lần.
-7. Với cùng thứ tự hàng xóm, đệ quy và frame phải có **cùng roots, preorder, postorder, parent**.
-
-### 15.2. Kiểm thử đối chiếu
-
-Với n nhỏ (0 tới 10), sinh nhiều đồ thị có hướng ngẫu nhiên, có thể có self-loop, nhiều cạnh cùng đích, đồ thị rỗng và cạnh hội tụ:
-
-1. Chạy `recursiveForest`.
-2. Chạy `frameStackForest`.
-3. So sánh chính xác tất cả danh sách `roots/preorder/postorder` và mảng parent.
-4. Chạy `vertexStackForest`; chỉ kiểm tra tính bao phủ đỉnh và parent hợp lệ, **không đòi thứ tự giống đệ quy**.
-5. So kết quả phát hiện chu trình có hướng với một thuật toán độc lập như **Kahn** (xóa dần đỉnh indegree bằng 0): Kahn không thể loại hết đỉnh nếu có chu trình.
-
-Những kiểm thử này giúp phát hiện lỗi tăng `nextNeighbor` hoặc lỗi cập nhật visited trước/sau push.
-
-### 15.3. Kiểm thử thứ tự đầu ra
-
-Không nên hard-code preorder cho một đồ thị nếu **không cố định thứ tự danh sách kề**. Nếu một chương trình xử lý neighbor theo thứ tự nhập, input thay thứ tự các cạnh có thể dẫn đến preorder khác mà vẫn đúng.
-
-Trong chương trình Java của bài, danh sách kề có thứ tự cố định theo mảng được khai báo, vì vậy stdout đã trình bày là **xác định**.
+With `int[][]`, self-loops and repeated neighbors may appear. All three traversal versions avoid infinite loops by marking at the proper time; edge-classification or cycle algorithms may need detailed multigraph policies.
 
 ---
 
-## 16. Những lỗi thường gặp
+## 15. Testing Correctness
 
-1. Quên `visited[]` hoặc đánh dấu quá muộn, khiến chu trình tạo vòng gọi vô hạn.
-2. Không gọi DFS từ những đỉnh chưa visited khi mục tiêu là duyệt **toàn đồ thị**.
-3. Dùng stack đỉnh mark-on-push rồi đòi preorder/parent giống recursion trong mọi đồ thị.
-4. Quên **đảo thứ tự push** khi muốn ưu tiên hàng xóm đầu tiên được pop trước ở một nút.
-5. Tưởng đảo thứ tự push đã đủ mô phỏng đệ quy, bỏ qua trường hợp đỉnh được đánh dấu trước khi nhánh đầu xử lý.
-6. Gọi `popOrder` là thứ tự “khám phá lúc visited” dù đã mark ngay khi push.
-7. Mark-on-pop nhưng không kiểm tra visited sau pop, làm mở rộng một đỉnh nhiều lần.
-8. Gán parent khi push các bản sao mark-on-pop mà không xác định chính sách chọn bản sao hiệu lực.
-9. Stack frame không lưu `nextNeighbor`, khiến mỗi lần quay lại frame cha phải duyệt từ đầu.
-10. Tăng `nextNeighbor` sai vị trí, làm bỏ sót hoặc xét lặp hàng xóm.
-11. Quên ghi postorder **lúc frame hoàn tất**, không phải lúc vừa pop một đỉnh trong stack đơn giản.
-12. Dùng `visited` boolean để phát hiện chu trình có hướng, nhầm BLACK với GRAY.
-13. Dùng quy tắc neighbor khác parent của đồ thị vô hướng trên đồ thị có hướng.
-14. Quên rằng đa cạnh vô hướng cần nhận diện **id cạnh** để phát hiện chu trình chính xác.
-15. Trả parent path như đường đi **ngắn nhất** dù DFS không có bảo đảm đó.
-16. Dùng visited của forest làm bằng chứng reachable từ một nguồn s bất kỳ.
-17. Quên từ chối neighbor ngoài khoảng hoặc danh sách kề null.
-18. Dùng đệ quy trên chuỗi cực dài mà không cân nhắc giới hạn call stack.
-19. Nghĩ stack tường minh không thể hết bộ nhớ, dù nó vẫn tốn `O(V)` hoặc hơn.
-20. Gọi kết quả đảo popOrder là topo order mà không có chứng minh postorder chuẩn và tính DAG.
-21. Nhầm số cây DFS trong đồ thị có hướng với số SCC hoặc thành phần liên thông yếu.
-22. Nói `O(V+E)` mà quên rằng quét từng hàng của ma trận kề thường tốn `O(V²)`.
+### 15.1. Forest Properties
+
+For a valid graph with V vertices, a **full-graph** traversal result must satisfy:
+
+1. Exactly V elements in `preorder` or `popOrder`.
+2. Every vertex ID from 0 to V−1 appears **exactly once**.
+3. Every root has `parent[root]=-1`.
+4. Every non-root vertex has a valid parent, and an actual edge `parent[v]→v` exists.
+5. Parent chains lead back to a root without cycles.
+6. For recursion and frame stack, `postorder` also contains V vertices, once each.
+7. With the same neighbor order, recursion and frames must have **identical roots, preorder, postorder, and parent**.
+
+### 15.2. Cross-Checking Tests
+
+For small n (0 to 10), generate many random directed graphs, potentially with self-loops, multi-edges to the same target, empty graphs, and converging edges:
+
+1. Run `recursiveForest`.
+2. Run `frameStackForest`.
+3. Compare all `roots/preorder/postorder` lists and parent arrays for exact equality.
+4. Run `vertexStackForest`; check vertex coverage and valid parent edges, **without demanding recursive order**.
+5. Cross-check directed cycle detection against an independent algorithm such as **Kahn's algorithm** (repeatedly removing indegree-0 vertices): Kahn cannot remove all vertices if a cycle exists.
+
+These tests catch bugs in incrementing `nextNeighbor` or updating `visited` before/after push.
+
+### 15.3. Testing Output Order
+
+Do not hard-code a preorder for a graph unless **adjacency list order is fixed**. If a program processes neighbors in input order, permuting edges in the input produces a different yet still valid preorder.
+
+In the lesson's Java program, adjacency lists have fixed order matching the declared arrays, so the shown stdout is **deterministic**.
 
 ---
 
-## 17. Bài tập tự kiểm tra
+## 16. Common Pitfalls
 
-**Bài 1 — Vết đệ quy.** Với đồ thị ở mục 1, hãy tự tính roots, preorder, postorder và parent của DFS đệ quy khi duyệt gốc tăng dần.
+1. Forgetting `visited[]` or marking too late, letting cycles recurse infinitely.
+2. Not starting DFS from unvisited vertices when the goal is **full-graph** traversal.
+3. Using a mark-on-push vertex stack and expecting preorder/parents to match recursion on all graphs.
+4. Forgetting to **reverse push order** when wanting the first neighbor of a node popped first.
+5. Thinking reversing push order suffices to mimic recursion, overlooking vertices marked before the first branch runs.
+6. Calling `popOrder` "discovery order at visited time" even though marking happened at push.
+7. Mark-on-pop without checking `visited` after popping, expanding a vertex multiple times.
+8. Assigning `parent` when pushing duplicates in mark-on-pop without a policy for which copy takes effect.
+9. Frame stack not storing `nextNeighbor`, forcing parent frames to rescan from index 0 on every return.
+10. Incrementing `nextNeighbor` at the wrong place, skipping or repeating neighbors.
+11. Recording postorder **when a frame finishes**, not just upon popping a vertex in a simple stack.
+12. Using boolean `visited` to detect directed cycles, confusing BLACK with GRAY.
+13. Applying the undirected "neighbor != parent" rule to directed graphs.
+14. Forgetting that undirected multigraphs need **edge IDs** to detect cycles accurately.
+15. Returning a parent path as the **shortest** path when DFS gives no such guarantee.
+16. Treating forest `visited` as proof of reachability from an arbitrary source s.
+17. Forgetting to reject out-of-range neighbors or null adjacency rows.
+18. Using recursion on extremely long chains without considering call stack limits.
+19. Assuming an explicit stack cannot run out of memory, though it still takes `O(V)` or more.
+20. Calling reversed `popOrder` a topological order without standard postorder and DAG guarantees.
+21. Confusing the number of DFS trees in a directed graph with the number of SCCs or weak components.
+22. Stating `O(V+E)` while forgetting that scanning rows of an adjacency matrix typically takes `O(V²)`.
 
-**Bài 2 — Stack đỉnh.** Từ cùng đồ thị, dùng stack LIFO mark-on-push và push neighbor theo thứ tự ngược. Thứ tự pop toàn đồ thị là gì? Vì sao khác recursion?
+---
 
-**Bài 3 — Frame.** Để mô phỏng `DFS(v)` chính xác cần lưu gì trong frame? Khi nào phải ghi postorder?
+## 17. Self-Check Exercises
 
-**Bài 4 — Chu trình.** Với cạnh `1→2,2→4,4→1`, đỉnh nào đang GRAY khi xét cạnh `4→1`? Vì sao đây là chu trình?
+**Exercise 1 — Recursion Trace.** On the graph from Section 1, manually compute `roots`, `preorder`, `postorder`, and `parent` of recursive DFS when scanning roots ascending.
 
-**Bài 5 — DAG.** Cho `0→1,0→2,1→3,2→3`. Tính postorder đệ quy và đảo nó để lấy một topo order.
+**Exercise 2 — Vertex Stack.** From the same graph, use a LIFO mark-on-push stack pushing neighbors in reverse order. What is the full-graph pop order? Why does it differ from recursion?
 
-**Bài 6 — Rừng DFS.** Với đồ thị vô hướng gồm `0–1,1–2,3–4` và đỉnh 5 cô lập, có mấy cây DFS? Nếu các cạnh có hướng, kết luận này còn tự đúng không?
+**Exercise 3 — Frames.** To accurately simulate `DFS(v)`, what must be stored in a frame? When must `postorder` be recorded?
 
-**Bài 7 — Độ phức tạp.** Chứng minh DFS dùng danh sách kề có thời gian `O(V+E)`. Nếu đổi sang ma trận kề và quét mọi cột của mỗi đỉnh thì sao?
+**Exercise 4 — Cycles.** Given edges `1→2,2→4,4→1`, which vertex is GRAY when inspecting edge `4→1`? Why does this prove a cycle?
 
-**Bài 8 — Parent.** Với `parent=[-1,0,1,1,2,-1,5]`, khôi phục đường cây từ 0 đến 4. Có thể dùng forest này để nói 0 tới được 6 không?
+**Exercise 5 — DAG.** Given `0→1,0→2,1→3,2→3`, compute recursive postorder and reverse it to obtain a topological order.
 
-**Bài 9 — Stack overflow.** Với một đồ thị có một đường dài 200.000 đỉnh, bạn chọn recursion hay stack frame nếu cần postorder chuẩn? Vì sao?
+**Exercise 6 — DFS Forest.** For an undirected graph with `0–1,1–2,3–4` and isolated vertex 5, how many DFS trees are there? If the edges are directed, does that conclusion still hold automatically?
 
-**Bài 10 — Mark-on-pop.** Vì sao một đỉnh có thể bị push nhiều lần? Làm cách nào để mỗi đỉnh chỉ được mở rộng một lần?
+**Exercise 7 — Complexity.** Prove that adjacency-list DFS runs in `O(V+E)` time. What happens if we switch to an adjacency matrix and scan every column for each vertex?
 
-**Bài 11 — Cạnh trùng.** Trong đồ thị vô hướng có hai cạnh khác nhau nối cùng u và v, vì sao kiểm tra neighbor khác parent có thể bỏ sót chu trình hai cạnh?
+**Exercise 8 — Parent.** Given `parent=[-1,0,1,1,2,-1,5]`, reconstruct the tree path from 0 to 4. Can this forest tell us whether 0 reaches 6?
 
-**Bài 12 — Directed cycle.** Nếu gặp cạnh tới một đỉnh BLACK, có được kết luận chu trình không? Hãy nêu ví dụ.
+**Exercise 9 — Stack Overflow.** On a graph containing a 200,000-vertex path, would you choose recursion or a frame stack if standard postorder is needed? Why?
 
-**Bài 13 — Truy vết.** Một DFS từ nguồn s có parent cho đỉnh t. Các điều kiện nào cần kiểm tra trước khi tuyên bố tìm được đường s→t?
+**Exercise 10 — Mark-on-Pop.** Why can a vertex be pushed multiple times? How do you ensure each vertex is expanded only once?
 
-**Bài 14 — DFS frame.** Sau khi đọc một neighbor u ở `graph[v][nextNeighbor]`, tại sao phải tăng con trỏ của frame v **trước khi push frame u**?
+**Exercise 11 — Parallel Edges.** In an undirected graph with two distinct edges connecting the same u and v, why can checking `neighbor != parent` miss a two-edge cycle?
 
-**Bài 15 — Biên.** Một đồ thị có 0 đỉnh được truyền vào hàm duyệt forest. Hàm nên trả gì? Nếu được yêu cầu duyệt từ s=0, phải xử lý ra sao?
+**Exercise 12 — Directed Cycle.** If an edge points to a BLACK vertex, can you conclude there is a cycle? Give an example.
 
-### Đáp án gợi ý
+**Exercise 13 — Path Tracing.** A DFS from source s produced `parent` for vertex t. What conditions must be checked before claiming a path `s→t` was found?
+
+**Exercise 14 — DFS Frame.** After reading neighbor u at `graph[v][nextNeighbor]`, why must frame v's pointer be incremented **before pushing frame u**?
+
+**Exercise 15 — Boundary.** A 0-vertex graph is passed to a forest traversal function. What should it return? If asked to traverse from `s=0`, how should it be handled?
+
+### Suggested Answers
 
 1. Roots `[0,5]`; preorder `[0,1,2,4,3,5,6]`; postorder `[4,2,3,1,0,6,5]`; parent `[-1,0,1,1,2,-1,5]`.
-2. Pop order `[0,1,3,4,2,5,6]`. Đỉnh 2 đã được mark khi push từ 0, khiến 1 không đi sâu vào 2 như recursion.
-3. Lưu `vertex` và `nextNeighbor`. Ghi postorder và pop chỉ sau khi đã xét hết hàng xóm của frame ấy.
-4. Đỉnh 1 đang GRAY, trên chuỗi lời gọi hoạt động `1→2→4`; cạnh `4→1` khép một chu trình.
-5. Postorder `[3,1,2,0]`, đảo `[0,2,1,3]` là topo order hợp lệ.
-6. Ba cây: `{0,1,2}`, `{3,4}`, `{5}`. Với đồ thị có hướng, số cây DFS phụ thuộc thứ tự gốc, không mặc định bằng số thành phần liên thông yếu hoặc SCC.
-7. Mỗi đỉnh mở rộng một lần, mỗi mục kề xét một lần → `O(V+E)`. Với ma trận quét đủ V cột, `O(V²)`.
-8. Truy ngược 4→2→1→0, đảo thành `0→1→2→4`. Không thể kết luận 0 tới được 6 từ việc 6 visited vì 6 nằm trong cây gốc 5.
-9. Chọn stack frame để tránh call stack sâu và vẫn giữ đúng postorder/parent như recursion.
-10. Trước lần pop đầu, nhiều cạnh khác nhau có thể push cùng đỉnh chưa visited. Sau pop, kiểm tra và đánh dấu; mọi bản sao về sau bị bỏ.
-11. Khi gặp cạnh thứ hai tới parent, so theo id đỉnh vẫn thấy parent và bỏ qua, dù đó là cạnh khác với cạnh đã đi; cần id cạnh.
-12. Không. Trong DAG `0→1→3` và `0→2→3`, khi duyệt qua 2 cạnh `2→3` có thể tới BLACK mà không hình thành chu trình.
-13. Cần dùng parent/visited của lượt DFS **từ đúng nguồn s**, hoặc truy vết chứng minh chuỗi parent của t dẫn về s; mọi cạnh cha–con phải tồn tại.
-14. Vì sau khi con hoàn tất, frame v phải tiếp tục **hàng xóm kế tiếp**, không xử lý lại u và không đẩy con lần nữa.
-15. Forest trả danh sách/mảng rỗng. Duyệt từ nguồn 0 phải từ chối vì 0 không thuộc tập đỉnh.
+2. Pop order `[0,1,3,4,2,5,6]`. Vertex 2 was marked when pushed from 0, preventing 1 from descending into 2 as in recursion.
+3. Store `vertex` and `nextNeighbor`. Record `postorder` and pop only after all neighbors of that frame have been checked.
+4. Vertex 1 is GRAY, on the active call path `1→2→4`; edge `4→1` closes a cycle.
+5. Postorder `[3,1,2,0]`, reversed `[0,2,1,3]` is a valid topological order.
+6. Three trees: `{0,1,2}`, `{3,4}`, `{5}`. For directed graphs, the number of DFS trees depends on root ordering and does not by default equal weak components or SCCs.
+7. Each vertex is expanded once and each adjacency entry is checked once → `O(V+E)`. With a matrix scanning all V columns, `O(V²)`.
+8. Trace backward 4→2→1→0, reverse to `0→1→2→4`. You cannot conclude 0 reaches 6 from 6 being visited because 6 lies in the tree rooted at 5.
+9. Choose a frame stack to avoid deep call stacks while preserving exact recursive postorder and parents.
+10. Before the first pop, multiple edges may push the same unvisited vertex. After popping, check and mark; any later copies are skipped.
+11. When meeting the second edge to `parent`, comparing by vertex ID still matches `parent` and skips it even though it is a different edge; edge IDs are required.
+12. No. In DAG `0→1→3` and `0→2→3`, traversing via 2 sees edge `2→3` pointing to BLACK without forming a cycle.
+13. You must use `parent/visited` from a DFS starting at **the exact source s**, or verify that t's parent chain leads back to s; every parent–child edge must exist.
+14. Because after the child finishes, frame v must resume at the **next neighbor**, not re-process u or push the child again.
+15. Forest returns empty lists/arrays. Traversal from source 0 must be rejected because 0 is not in the vertex set.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-DFS có thời gian `O(V+E)` trên danh sách kề và bộ nhớ phụ `O(V)` đối với phiên bản đệ quy, stack đỉnh **mark-on-push** và stack frame. **Đệ quy** ngắn và biểu đạt chính xác tiến trình đi sâu rồi quay lui, nhưng có thể gây `StackOverflowError` trên một đường rất dài. **Stack chỉ chứa đỉnh** là cách lặp tiện lợi để duyệt reachable; nếu đánh dấu khi push, kể cả **đảo thứ tự push** vẫn không bảo đảm cùng preorder/parent với đệ quy. **Stack frame** lưu `(vertex,nextNeighbor)`, chỉ pop khi hết hàng xóm, vì vậy tái hiện đúng **preorder, postorder, parent và thời điểm enter/exit** của đệ quy. Luôn phân biệt duyệt **một nguồn** với **rừng toàn đồ thị**, đồ thị có hướng/vô hướng, và yêu cầu thật sự của bài toán: thăm đủ đỉnh, truy vết, phát hiện chu trình hay xử lý postorder.
+DFS runs in `O(V+E)` time on adjacency lists and uses `O(V)` auxiliary space for the recursive, **mark-on-push** vertex stack, and frame stack versions. **Recursion** is concise and expresses the descend-and-backtrack flow directly, yet risks `StackOverflowError` on very long paths. **Vertex-only stacks** are a convenient iterative option for reachability; when marking on push, even **reversing push order** does not guarantee matching recursive preorder/parents. **Frame stacks** store `(vertex,nextNeighbor)` and pop only after finishing all neighbors, faithfully reproducing recursive **preorder, postorder, parents, and enter/exit timings**. Always distinguish **single-source** traversal from a **full-graph forest**, directed versus undirected graphs, and the problem's true objective: visiting all vertices, path tracing, cycle detection, or postorder processing.

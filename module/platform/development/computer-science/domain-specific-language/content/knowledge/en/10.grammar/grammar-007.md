@@ -1,31 +1,31 @@
-# Đệ quy trái
+# Left Recursion
 
-## 1. Đệ quy trái là gì?
+## 1. What Is Left Recursion?
 
-Trong ngữ pháp hình thức của một ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL), một nonterminal được gọi là **đệ quy trái (left-recursive)** nếu nó có thể suy dẫn ra một chuỗi bắt đầu bằng chính nó.
+In the formal grammar of a Domain-Specific Language (DSL), a nonterminal is called **left-recursive** if it can derive a string starting with itself.
 
-Ký hiệu:
+Notation:
 
 \[
 A \Rightarrow^+ A\alpha
 \]
 
-Trong đó:
+Where:
 
-- \(A\) là nonterminal đang xét.
-- \(\Rightarrow^+\) nghĩa là thực hiện một hoặc nhiều bước suy dẫn.
-- \(\alpha\) là phần có thể rỗng hoặc không rỗng tùy dạng quy tắc.
+- \(A\) is the nonterminal under consideration.
+- \(\Rightarrow^+\) means performing one or more derivation steps.
+- \(\alpha\) is a part that may be empty or non-empty depending on the rule form.
 
-Trường hợp trực tiếp thường có dạng:
+The direct case typically has the form:
 
 ~~~text
 Expression -> Expression "+" Term
            | Term
 ~~~
 
-Vế phải của nhánh đầu tiên bắt đầu bằng Expression, chính là nonterminal ở vế trái. Đây là **đệ quy trái trực tiếp**.
+The right-hand side of the first branch starts with Expression, which is the nonterminal on the left-hand side. This is **direct left recursion**.
 
-Đệ quy trái cũng có thể xuất hiện gián tiếp qua một hoặc nhiều nonterminal khác:
+Left recursion can also occur indirectly through one or more other nonterminals:
 
 ~~~text
 A -> B "x"
@@ -33,33 +33,33 @@ B -> A "y"
   | "b"
 ~~~
 
-Từ A, ta có thể suy dẫn:
+From A, we can derive:
 
 ~~~text
 A => B "x"
   => A "y" "x"
 ~~~
 
-Chuỗi suy dẫn bắt đầu lại bằng A, vì vậy A có đệ quy trái gián tiếp. B cũng tham gia chu trình đệ quy này.
+The derived sequence starts with A again, so A has indirect left recursion. B also participates in this recursive cycle.
 
-Đệ quy trái là một đặc điểm của ngữ pháp, không tự động có nghĩa ngữ pháp sai hoặc mơ hồ. Nó chỉ trở thành vấn đề khi chiến lược phân tích cú pháp được sử dụng không xử lý được dạng đệ quy đó.
+Left recursion is a property of a grammar; it does not automatically mean the grammar is wrong or ambiguous. It only becomes an issue when the parsing strategy being used cannot handle that form of recursion.
 
-## 2. Vì sao đệ quy trái quan trọng khi xây parser?
+## 2. Why Does Left Recursion Matter When Building Parsers?
 
-Ảnh hưởng phụ thuộc vào loại parser.
+The impact depends on the type of parser.
 
-### 2.1 Recursive descent và parser LL
+### 2.1 Recursive Descent and LL Parsers
 
-Recursive descent thường triển khai mỗi nonterminal bằng một hàm. Hàm của nonterminal đọc token hiện tại rồi gọi các hàm tương ứng với cấu trúc ở vế phải.
+Recursive descent usually implements each nonterminal as a function. A nonterminal's function reads the current token and calls functions corresponding to constructs on the right-hand side.
 
-Với grammar:
+With the grammar:
 
 ~~~text
 Expression -> Expression "+" Term
            | Term
 ~~~
 
-Một hàm đơn giản có thể được viết như sau:
+A naive function might be written as follows:
 
 ~~~java
 Expression parseExpression() {
@@ -70,57 +70,57 @@ Expression parseExpression() {
 }
 ~~~
 
-Lời gọi parseExpression đầu tiên lập tức gọi lại chính nó mà chưa tiêu thụ token nào. Lời gọi tiếp theo lại làm tương tự. Parser có thể lặp vô hạn cho đến khi tràn stack.
+The first call to parseExpression immediately calls itself without consuming any token. The next call does the same. The parser can loop infinitely until the stack overflows.
 
-Đây là lý do grammar dùng cho recursive descent LL thường cần loại bỏ đệ quy trái hoặc được chuyển sang một dạng mà parser có thể xử lý.
+This is why grammars for LL recursive descent typically need left recursion eliminated or transformed into a form the parser can handle.
 
-### 2.2 Parser LR
+### 2.2 LR Parsers
 
-Parser LR phân tích từ dưới lên. Đệ quy trái thường là dạng tự nhiên và có thể hiệu quả cho các chuỗi toán hạng kết hợp trái.
+LR parsers parse bottom-up. Left recursion is usually natural and can be efficient for left-associative operand chains.
 
-Ví dụ:
+Example:
 
 ~~~text
 Expression -> Expression "+" Term
            | Term
 ~~~
 
-Grammar này thường được dùng trong parser LR để biểu diễn phép cộng kết hợp trái. Không cần loại bỏ đệ quy trái chỉ vì nhìn thấy nó; phải xét loại parser và mục tiêu của grammar.
+This grammar is commonly used in LR parsers to represent left-associative addition. Do not eliminate left recursion merely because you see it; consider the parser type and the grammar's goals.
 
-### 2.3 Parser generator và PEG
+### 2.3 Parser Generators and PEG
 
-Khả năng xử lý đệ quy trái khác nhau giữa các công cụ:
+Support for left recursion varies across tools:
 
-- Nhiều parser generator LL yêu cầu grammar không có đệ quy trái trong các quy tắc được phân tích theo kiểu top-down.
-- Một số công cụ hỗ trợ đệ quy trái trực tiếp bằng cách tự biến đổi grammar hoặc dùng thuật toán riêng.
-- ANTLR 4 hỗ trợ một số dạng đệ quy trái trực tiếp, đặc biệt hữu ích cho grammar biểu thức; không nên suy ra rằng mọi dạng đệ quy gián tiếp đều được hỗ trợ.
-- PEG parser kiểu recursive descent truyền thống có thể gặp đệ quy vô hạn; một số triển khai mở rộng hỗ trợ left recursion, nhưng hành vi phụ thuộc công cụ.
+- Many LL parser generators require grammars without left recursion in top-down parsed rules.
+- Some tools support direct left recursion by transforming the grammar automatically or using specialized algorithms.
+- ANTLR 4 supports certain forms of direct left recursion, which is especially useful for expression grammars; do not assume every form of indirect recursion is supported.
+- Traditional recursive-descent PEG parsers can enter infinite recursion; some extended implementations support left recursion, though behavior depends on the tool.
 
-Trước khi thay đổi grammar, hãy đọc tài liệu của parser generator và thử một grammar nhỏ. Đừng áp dụng quy tắc loại bỏ đệ quy trái một cách máy móc nếu công cụ đã hỗ trợ dạng đó và việc giữ grammar ban đầu giúp thể hiện ngữ nghĩa rõ hơn.
+Before changing a grammar, read the parser generator documentation and test a small grammar. Do not apply left-recursion elimination mechanically if the tool already supports that form and keeping the original grammar expresses semantics more clearly.
 
-## 3. Các dạng đệ quy trái
+## 3. Forms of Left Recursion
 
-### 3.1 Đệ quy trái trực tiếp
+### 3.1 Direct Left Recursion
 
-Một nonterminal gọi lại chính nó ngay ở đầu một nhánh:
+A nonterminal calls itself immediately at the start of a branch:
 
 ~~~text
 A -> A alpha
    | beta
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 List -> List "," Item
      | Item
 ~~~
 
-Nhánh List "," Item bắt đầu bằng List, nên List có đệ quy trái trực tiếp.
+The branch List "," Item starts with List, so List has direct left recursion.
 
-### 3.2 Đệ quy trái gián tiếp
+### 3.2 Indirect Left Recursion
 
-Một nonterminal quay lại chính nó thông qua các nonterminal khác:
+A nonterminal leads back to itself through other nonterminals:
 
 ~~~text
 A -> B "x"
@@ -129,7 +129,7 @@ C -> A "z"
   | "c"
 ~~~
 
-Ta có:
+We have:
 
 ~~~text
 A => B "x"
@@ -137,13 +137,13 @@ A => B "x"
   => A "z" "y" "x"
 ~~~
 
-A suy dẫn ra chuỗi bắt đầu bằng A, dù quy tắc của A không có A ngay đầu vế phải.
+A derives a string starting with A, even though A's own rules do not have A at the immediate beginning of any right-hand side.
 
-### 3.3 Đệ quy trái qua nonterminal nullable
+### 3.3 Left Recursion Through Nullable Nonterminals
 
-Một trường hợp khó nhận diện hơn xuất hiện khi ký hiệu đứng trước nonterminal đệ quy có thể sinh chuỗi rỗng.
+A subtler case occurs when a symbol preceding the recursive nonterminal can derive the empty string.
 
-Ví dụ:
+Example:
 
 ~~~text
 A -> B A "x"
@@ -153,70 +153,70 @@ B -> epsilon
    | "b"
 ~~~
 
-Vì B có thể sinh epsilon, ta có:
+Because B can derive epsilon, we have:
 
 ~~~text
 A => B A "x"
   => A "x"
 ~~~
 
-Do đó, A vẫn có đệ quy trái. Nếu chỉ nhìn ký hiệu đầu tiên của vế phải mà không xét khả năng nullable, ta có thể bỏ sót chu trình.
+Thus, A still has left recursion. Checking only the first symbol of each right-hand side without accounting for nullability can miss this cycle.
 
-Khi phân tích đệ quy trái, cần xét chuỗi nonterminal nullable ở đầu mỗi vế phải, không chỉ kiểm tra ký hiệu đầu tiên.
+When analyzing left recursion, inspect any leading sequence of nullable nonterminals on each right-hand side, not just the first symbol.
 
-### 3.4 Chu trình không tiêu thụ token
+### 3.4 Non-Progressing Cycles
 
-Ví dụ:
+Example:
 
 ~~~text
 A -> A
    | "x"
 ~~~
 
-Nhánh A -> A không tiêu thụ hay tạo thêm cấu trúc nào. Đây là một chu trình không tiến triển. Các chu trình như vậy cần được phát hiện riêng vì phép loại bỏ đệ quy trái tiêu chuẩn giả định nhánh đệ quy có phần hậu tố tạo tiến triển.
+The branch A -> A consumes no tokens and adds no structure. This is a non-progressing cycle. Such cycles must be detected separately because standard left-recursion elimination assumes the recursive branch has a suffix that makes progress.
 
-## 4. Đệ quy trái khác với kết hợp trái
+## 4. Left Recursion Differs from Left Associativity
 
-Hai khái niệm thường bị nhầm:
+These two concepts are often confused:
 
-- **Đệ quy trái** là thuộc tính của grammar: nonterminal có thể suy dẫn thành chuỗi bắt đầu bằng chính nó.
-- **Kết hợp trái (left associativity)** là quy tắc xác định cách nhóm các toán tử cùng mức ưu tiên trong biểu thức.
+- **Left recursion** is a property of a grammar: a nonterminal can derive a sequence starting with itself.
+- **Left associativity** is a rule determining how operators of the same precedence level are grouped in an expression.
 
-Ví dụ, phép trừ thường kết hợp trái:
+For example, subtraction is usually left-associative:
 
 ~~~text
 a - b - c
 ~~~
 
-được hiểu là:
+is interpreted as:
 
 ~~~text
 (a - b) - c
 ~~~
 
-Grammar:
+The grammar:
 
 ~~~text
 Expression -> Expression "-" Term
            | Term
 ~~~
 
-vừa có đệ quy trái vừa thể hiện cấu trúc phù hợp với kết hợp trái trong parser LR.
+is both left-recursive and expresses a structure suited to left associativity in an LR parser.
 
-Nếu loại bỏ đệ quy trái để dùng recursive descent, vẫn phải giữ kết hợp trái trong AST. Chuyển đổi grammar không được làm thay đổi ngữ nghĩa biểu thức.
+If left recursion is eliminated for recursive descent, left associativity must still be preserved in the AST. Transforming the grammar must not alter expression semantics.
 
-## 5. Loại bỏ đệ quy trái trực tiếp
+## 5. Eliminating Direct Left Recursion
 
-Xét dạng tổng quát:
+Consider the general form:
 
 ~~~text
 A -> A alpha
    | beta
 ~~~
 
-Trong đó beta là nhánh không bắt đầu bằng A, còn alpha là phần theo sau A ở nhánh đệ quy.
+Where beta is a branch not starting with A, and alpha is the part following A in the recursive branch.
 
-Ta có thể biến đổi thành:
+We can transform this into:
 
 ~~~text
 A  -> beta A'
@@ -224,28 +224,28 @@ A' -> alpha A'
     | epsilon
 ~~~
 
-A' là một nonterminal mới. Ý tưởng là:
+A' is a new nonterminal. The idea is:
 
-1. Phân tích phần cơ sở beta trước.
-2. Sau đó lặp lại phần mở rộng alpha không hoặc nhiều lần.
-3. Dừng khi không còn phần mở rộng.
+1. Parse the base part beta first.
+2. Then repeat the extension alpha zero or more times.
+3. Stop when no extensions remain.
 
-### 5.1 Ví dụ đơn giản
+### 5.1 Simple Example
 
-Grammar ban đầu:
+Initial grammar:
 
 ~~~text
 Expression -> Expression "+" Number
            | Number
 ~~~
 
-Đặt:
+Set:
 
 - A = Expression
 - alpha = "+" Number
 - beta = Number
 
-Sau khi loại bỏ đệ quy trái:
+After eliminating left recursion:
 
 ~~~text
 Expression  -> Number ExpressionTail
@@ -253,7 +253,7 @@ ExpressionTail -> "+" Number ExpressionTail
                | epsilon
 ~~~
 
-Parser recursive descent có thể triển khai:
+A recursive descent parser can implement this as:
 
 ~~~java
 Expression parseExpression() {
@@ -268,11 +268,11 @@ Expression parseExpression() {
 }
 ~~~
 
-Vòng lặp xử lý số lượng phép cộng bất kỳ mà không gọi lại parseExpression trước khi tiêu thụ token.
+The loop handles any number of additions without calling parseExpression before consuming a token.
 
-### 5.2 Có nhiều nhánh đệ quy và nhánh cơ sở
+### 5.2 Multiple Recursive and Base Branches
 
-Dạng tổng quát hơn:
+More general form:
 
 ~~~text
 A -> A alpha1
@@ -281,7 +281,7 @@ A -> A alpha1
    | beta2
 ~~~
 
-Biến đổi thành:
+Transforms into:
 
 ~~~text
 A  -> beta1 A'
@@ -292,18 +292,18 @@ A' -> alpha1 A'
     | epsilon
 ~~~
 
-Mỗi nhánh cơ sở có thể tiếp tục bằng không hoặc nhiều phần mở rộng. Các nhánh alpha phải được giữ đúng thứ tự hoặc lựa chọn theo quy tắc ưu tiên của grammar khi thứ tự có ý nghĩa.
+Each base branch can continue with zero or more extensions. The alpha branches must preserve their order or be chosen according to the grammar's precedence rules when order matters.
 
-### 5.3 Ví dụ với danh sách
+### 5.3 List Example
 
-Grammar ban đầu:
+Initial grammar:
 
 ~~~text
 Items -> Items "," Item
        | Item
 ~~~
 
-Grammar sau biến đổi:
+Transformed grammar:
 
 ~~~text
 Items -> Item ItemsTail
@@ -311,7 +311,7 @@ ItemsTail -> "," Item ItemsTail
            | epsilon
 ~~~
 
-Có thể viết parser:
+The parser can be written as:
 
 ~~~java
 List<Item> parseItems() {
@@ -326,26 +326,26 @@ List<Item> parseItems() {
 }
 ~~~
 
-Kết quả là một danh sách theo thứ tự xuất hiện trong nguồn. Nếu grammar cho phép danh sách rỗng, cần thêm nhánh cơ sở tương ứng và xác định rõ dấu phẩy cuối có được phép hay không.
+The result is a list in source order. If the grammar allows an empty list, add a corresponding base branch and specify clearly whether trailing commas are permitted.
 
-## 6. Giữ ngữ nghĩa khi loại bỏ đệ quy trái
+## 6. Preserving Semantics When Eliminating Left Recursion
 
-Biến đổi grammar chỉ bảo toàn ngôn ngữ được sinh ra trong những điều kiện phù hợp. Nó không tự động bảo toàn hình dạng parse tree hoặc cách thực thi semantic action.
+Grammar transformations preserve the generated language only under appropriate conditions. They do not automatically preserve parse tree shape or how semantic actions execute.
 
-Xét biểu thức:
+Consider the expression:
 
 ~~~text
 a - b - c
 ~~~
 
-Grammar đệ quy trái:
+Left-recursive grammar:
 
 ~~~text
 Expression -> Expression "-" Number
            | Number
 ~~~
 
-Parse tree thường phản ánh kết hợp trái:
+The parse tree naturally reflects left associativity:
 
 ~~~text
         -
@@ -355,7 +355,7 @@ Parse tree thường phản ánh kết hợp trái:
     a   b
 ~~~
 
-Sau khi biến đổi:
+After transformation:
 
 ~~~text
 Expression -> Number ExpressionTail
@@ -363,13 +363,13 @@ ExpressionTail -> "-" Number ExpressionTail
                | epsilon
 ~~~
 
-Parse tree của phần đuôi có dạng lặp hoặc đệ quy phải. Nếu xây AST theo cấu trúc cây đó một cách trực tiếp, ta có thể vô tình tạo kết hợp phải:
+The parse tree of the tail has an iterative or right-recursive shape. If an AST is built directly following that tree shape, we could accidentally produce right associativity:
 
 ~~~text
 a - (b - c)
 ~~~
 
-Để giữ kết hợp trái, parser cần **fold từ trái sang phải**: lấy toán hạng đầu làm kết quả, sau đó áp dụng từng toán tử với toán hạng tiếp theo.
+To preserve left associativity, the parser must **fold from left to right**: take the first operand as the result, then apply each operator with the next operand.
 
 ~~~java
 Expression parseExpression() {
@@ -384,15 +384,15 @@ Expression parseExpression() {
 }
 ~~~
 
-Với a - b - c, bước đầu tạo Subtract(a, b), bước tiếp theo tạo Subtract(Subtract(a, b), c). AST vẫn kết hợp trái.
+For a - b - c, the first step creates Subtract(a, b), and the next creates Subtract(Subtract(a, b), c). The AST remains left-associative.
 
-Đây là điểm quan trọng khi chuyển grammar cho recursive descent: cần kiểm tra cả tập chuỗi được chấp nhận lẫn cấu trúc AST và kết quả thực thi.
+This is a critical point when converting grammars for recursive descent: check both the accepted string set and the AST structure and evaluation results.
 
-## 7. Loại bỏ đệ quy trái gián tiếp
+## 7. Eliminating Indirect Left Recursion
 
-Đệ quy trái gián tiếp cần được xử lý bằng cách thay thế các nonterminal đứng trước để đưa chu trình về dạng trực tiếp.
+Indirect left recursion must be handled by substituting preceding nonterminals to reduce the cycle to a direct form.
 
-Xét grammar:
+Consider the grammar:
 
 ~~~text
 A -> B "a"
@@ -402,33 +402,33 @@ B -> A "b"
    | "d"
 ~~~
 
-Từ B -> A "b" và A -> B "a", ta có:
+From B -> A "b" and A -> B "a", we have:
 
 ~~~text
 B => A "b"
   => B "a" "b"
 ~~~
 
-B có đệ quy trái gián tiếp.
+B has indirect left recursion.
 
-### 7.1 Thay thế theo thứ tự nonterminal
+### 7.1 Substituting in Nonterminal Order
 
-Chọn thứ tự:
+Choose an ordering:
 
 ~~~text
 A1 = A
 A2 = B
 ~~~
 
-Xét A trước. Các nhánh của A không bắt đầu bằng A, nên chưa có đệ quy trái trực tiếp.
+Inspect A first. A's branches do not start with A, so there is no direct left recursion yet.
 
-Khi xét B, có nhánh:
+When inspecting B, there is the branch:
 
 ~~~text
 B -> A "b"
 ~~~
 
-Thay A bằng các vế phải của nó:
+Substitute A with its right-hand sides:
 
 ~~~text
 B -> B "a" "b"
@@ -436,16 +436,16 @@ B -> B "a" "b"
    | "d"
 ~~~
 
-Bây giờ đệ quy trái đã trở thành trực tiếp.
+Now the left recursion has become direct.
 
-### 7.2 Loại bỏ đệ quy trái trực tiếp
+### 7.2 Eliminating the Direct Left Recursion
 
-Đặt:
+Set:
 
-- Phần đệ quy alpha = "a" "b".
-- Các nhánh cơ sở là "c" "b" và "d".
+- Recursive part alpha = "a" "b".
+- Base branches are "c" "b" and "d".
 
-Biến đổi:
+Transform:
 
 ~~~text
 B -> "c" "b" B'
@@ -455,35 +455,35 @@ B' -> "a" "b" B'
     | epsilon
 ~~~
 
-Grammar mới không còn chu trình trái nói trên. Khi triển khai thuật toán tổng quát, cần xử lý mọi cặp nonterminal theo thứ tự và loại bỏ đệ quy trực tiếp sau mỗi bước thay thế.
+The new grammar no longer has the left cycle above. When implementing the general algorithm, process all nonterminal pairs in order and eliminate direct left recursion after each substitution step.
 
-### 7.3 Thuật toán tổng quát
+### 7.3 General Algorithm
 
-Cho các nonterminal theo thứ tự A1, A2, ..., An:
+Given nonterminals ordered A1, A2, ..., An:
 
 ~~~text
 for i = 1 .. n:
     for j = 1 .. i - 1:
-        thay mỗi production Ai -> Aj gamma
-        bằng các production Ai -> delta gamma
-        với từng production Aj -> delta
+        replace each production Ai -> Aj gamma
+        with productions Ai -> delta gamma
+        for each production Aj -> delta
 
-    loại bỏ đệ quy trái trực tiếp của Ai
+    eliminate direct left recursion of Ai
 ~~~
 
-Đây là mô tả khái quát của thuật toán chuẩn. Khi áp dụng cho grammar thực tế, cần xử lý cẩn thận epsilon production, production rỗng, chu trình không tiến triển và các nhánh không có cơ sở. Không nên triển khai phép thay thế văn bản đơn giản mà không phân tích cấu trúc production.
+This is a general outline of the standard algorithm. When applying it to real grammars, carefully handle epsilon productions, empty productions, non-progressing cycles, and branches lacking base cases. Do not implement naive text substitution without analyzing production structure.
 
-## 8. Nonterminal nullable và việc phát hiện đệ quy trái
+## 8. Nullable Nonterminals and Detecting Left Recursion
 
-Một nonterminal được gọi là **nullable** nếu nó có thể suy dẫn ra chuỗi rỗng:
+A nonterminal is called **nullable** if it can derive the empty string:
 
 \[
 A \Rightarrow^* \epsilon
 \]
 
-Khi kiểm tra đệ quy trái, cần đi qua các ký hiệu nullable ở đầu vế phải.
+When checking for left recursion, you must walk past nullable symbols at the start of right-hand sides.
 
-Ví dụ:
+Example:
 
 ~~~text
 Expression -> OptionalSign Expression "+" Term
@@ -493,23 +493,23 @@ OptionalSign -> epsilon
               | "+"
 ~~~
 
-Vì OptionalSign có thể rỗng, nhánh đầu tiên có thể bắt đầu hiệu dụng bằng Expression. Đây là một chu trình trái dù Expression không phải ký hiệu đầu tiên được viết trên vế phải.
+Because OptionalSign can be empty, the first branch can effectively begin with Expression. This is a left cycle even though Expression is not the first written symbol on the right-hand side.
 
-Một cách tư duy khi phân tích:
+An analytical way to think about it:
 
-1. Tính tập nullable cho các nonterminal.
-2. Với mỗi production, duyệt từ trái sang phải.
-3. Nếu gặp terminal, dừng vì chuỗi chắc chắn bắt đầu bằng terminal.
-4. Nếu gặp nonterminal, ghi nhận cạnh phụ thuộc; tiếp tục nếu nonterminal đó nullable.
-5. Phát hiện chu trình trong đồ thị phụ thuộc đầu production.
+1. Compute the nullable set for nonterminals.
+2. For each production, scan left to right.
+3. If a terminal is encountered, stop because the string definitely starts with a terminal.
+4. If a nonterminal is encountered, record a dependency edge; continue if that nonterminal is nullable.
+5. Detect cycles in this production-head dependency graph.
 
-Đồ thị này giúp phát hiện cả đệ quy trái gián tiếp và đệ quy qua các ký hiệu nullable. Một triển khai cụ thể có thể dùng DFS hoặc thuật toán tìm strongly connected components để nhận diện chu trình.
+This graph helps detect both indirect left recursion and recursion through nullable symbols. A concrete implementation can use DFS or a strongly connected components algorithm to identify cycles.
 
-## 9. Kết hợp đệ quy trái với precedence và associativity
+## 9. Combining Left Recursion with Precedence and Associativity
 
-Grammar biểu thức thường dùng đệ quy trái để biểu diễn phép toán kết hợp trái và phân tầng ưu tiên.
+Expression grammars often use left recursion to express left-associative operations and stratify precedence levels.
 
-Ví dụ:
+Example:
 
 ~~~text
 Expression -> Expression "+" Term
@@ -524,16 +524,16 @@ Factor -> "(" Expression ")"
         | NUMBER
 ~~~
 
-Trong grammar này:
+In this grammar:
 
-- * và / có ưu tiên cao hơn + và - vì chúng nằm ở tầng Term.
-- Các phép cộng, trừ ở cùng tầng kết hợp trái.
-- Các phép nhân, chia ở cùng tầng kết hợp trái.
-- Ngoặc cho phép thay đổi thứ tự nhóm.
+- * and / have higher precedence than + and - because they are at the Term level.
+- Additions and subtractions at the same level are left-associative.
+- Multiplications and divisions at the same level are left-associative.
+- Parentheses allow overriding the grouping order.
 
-### 9.1 Dạng phù hợp với recursive descent
+### 9.1 Form Suited for Recursive Descent
 
-Có thể viết lại bằng các phần lặp:
+It can be rewritten using repetition constructs:
 
 ~~~text
 Expression -> Term (("+" | "-") Term)*
@@ -570,54 +570,54 @@ Expression parseTerm() {
 }
 ~~~
 
-Vòng lặp ở tầng Expression tiêu thụ các phép cộng/trừ; vòng lặp ở tầng Term tiêu thụ phép nhân/chia. Cấu trúc hàm giữ đúng precedence và fold-left giữ đúng associativity.
+The loop at the Expression level consumes additions/subtractions; the loop at the Term level consumes multiplications/divisions. Function structure preserves precedence and fold-left preserves associativity.
 
-### 9.2 Phép toán kết hợp phải
+### 9.2 Right-Associative Operations
 
-Một số toán tử thường kết hợp phải, chẳng hạn phép lũy thừa trong nhiều ngôn ngữ:
+Some operators are usually right-associative, such as exponentiation in many languages:
 
 ~~~text
 a ^ b ^ c
 ~~~
 
-thường được hiểu là:
+is typically interpreted as:
 
 ~~~text
 a ^ (b ^ c)
 ~~~
 
-Grammar có thể biểu diễn bằng đệ quy phải:
+The grammar can express this using right recursion:
 
 ~~~text
 Power -> Unary "^" Power
        | Unary
 ~~~
 
-Không được áp dụng fold-left cho mọi chuỗi toán tử. Cách xây AST phải theo associativity mà DSL quy định.
+Do not apply fold-left to every operator chain. AST construction must follow the associativity specified by the DSL.
 
-### 9.3 Toán tử unary và precedence
+### 9.3 Unary Operators and Precedence
 
-Unary minus thường có grammar dạng:
+Unary minus typically has a grammar like:
 
 ~~~text
 Unary -> "-" Unary
        | Primary
 ~~~
 
-Nhưng quan hệ ưu tiên giữa unary minus và exponent cần được định nghĩa. Ví dụ -2^2 có thể được hiểu là -(2^2) hoặc (-2)^2 tùy ngôn ngữ. Grammar và test phải xác nhận cách hiểu được chọn.
+However, the precedence relationship between unary minus and exponentiation must be defined. For example, -2^2 can be interpreted as -(2^2) or (-2)^2 depending on the language. The grammar and tests must verify the chosen interpretation.
 
-## 10. Đệ quy trái và left factoring là hai phép biến đổi khác nhau
+## 10. Left Recursion and Left Factoring Are Different Transformations
 
-**Left factoring** xử lý các nhánh có chung tiền tố để parser có thể trì hoãn quyết định lựa chọn production.
+**Left factoring** handles branches that share a common prefix so the parser can defer choosing a production.
 
-Ví dụ:
+Example:
 
 ~~~text
 Statement -> "if" Expression "then" Statement
            | "if" Expression "then" Statement "else" Statement
 ~~~
 
-Hai nhánh cùng bắt đầu bằng một chuỗi. Có thể left-factor:
+Both branches begin with the same sequence. It can be left-factored:
 
 ~~~text
 Statement -> "if" Expression "then" Statement OptionalElse
@@ -625,28 +625,28 @@ OptionalElse -> "else" Statement
               | epsilon
 ~~~
 
-Phép biến đổi này giải quyết vấn đề chung tiền tố. Nó không phải là cách loại bỏ đệ quy trái.
+This transformation addresses shared prefixes. It is not a way to eliminate left recursion.
 
-Ngược lại, grammar:
+Conversely, the grammar:
 
 ~~~text
 Expression -> Expression "+" Term
            | Term
 ~~~
 
-cần loại bỏ đệ quy trái nếu parser top-down không hỗ trợ. Left factoring không giải quyết được lời gọi đệ quy trước khi tiêu thụ token.
+requires left-recursion elimination if a top-down parser does not support it. Left factoring cannot resolve a recursive call before consuming any token.
 
-Hai phép biến đổi có thể cùng cần thiết trong một grammar, nhưng phải xác định vấn đề cụ thể trước khi áp dụng.
+Both transformations may be needed in the same grammar, but you must identify the specific problem before applying either.
 
-## 11. Các cách khác để xử lý biểu thức
+## 11. Alternative Ways to Handle Expressions
 
-Không phải lúc nào cũng cần biến đổi grammar thành nhiều tầng nonterminal.
+It is not always necessary to transform a grammar into many nonterminal levels.
 
-### 11.1 Pratt parser
+### 11.1 Pratt Parser
 
-Pratt parser phân tích biểu thức bằng binding power hoặc precedence của toán tử. Parser đọc một biểu thức tiền tố rồi tiếp tục mở rộng nó bằng các toán tử hậu tố/infix theo mức ưu tiên.
+A Pratt parser parses expressions using operator binding power or precedence. The parser reads a prefix expression and continues extending it with postfix/infix operators according to precedence levels.
 
-Ý tưởng khái quát:
+General idea:
 
 ~~~text
 parseExpression(minBindingPower):
@@ -661,62 +661,62 @@ parseExpression(minBindingPower):
     return left
 ~~~
 
-Pratt parser hữu ích khi DSL có nhiều toán tử, precedence và associativity khác nhau. Nó không loại bỏ đệ quy trái bằng phép biến đổi grammar; thay vào đó, thuật toán parser xử lý trực tiếp cấu trúc biểu thức theo binding power.
+Pratt parsers are useful when a DSL has many operators with varying precedence and associativity. They do not eliminate left recursion via grammar transformation; instead, the parser algorithm directly handles expression structure by binding power.
 
-### 11.2 Precedence climbing
+### 11.2 Precedence Climbing
 
-Precedence climbing là một kỹ thuật tương tự, thường dùng một hàm parse expression với mức ưu tiên tối thiểu. Nó có thể đơn giản hơn khi chỉ cần xử lý các toán tử infix.
+Precedence climbing is a similar technique, usually using one expression-parsing function taking a minimum precedence level. It can be simpler when only infix operators need handling.
 
-### 11.3 Giữ đệ quy trái với parser hỗ trợ
+### 11.3 Keeping Left Recursion with Supporting Parsers
 
-Nếu parser generator hỗ trợ đệ quy trái trực tiếp và có cách xử lý precedence rõ ràng, giữ grammar đệ quy trái có thể làm grammar ngắn và gần với ngữ nghĩa toán học hơn.
+If the parser generator supports direct left recursion and handles precedence clearly, keeping a left-recursive grammar can keep the grammar shorter and closer to mathematical semantics.
 
-Lựa chọn này cần dựa trên giới hạn công cụ, khả năng debug, thông báo lỗi và cách nhóm muốn duy trì grammar.
+This choice should be based on tool limits, debuggability, error messages, and how the team wants to maintain the grammar.
 
-## 12. Các trường hợp cần cẩn thận khi biến đổi
+## 12. Cases Requiring Caution During Transformation
 
-### 12.1 Không có nhánh cơ sở
+### 12.1 Missing Base Branch
 
-Ví dụ:
+Example:
 
 ~~~text
 A -> A "x"
 ~~~
 
-Không có nhánh cơ sở để bắt đầu suy dẫn. Ngôn ngữ sinh ra không có chuỗi hữu hạn từ A. Không thể áp dụng công thức thông thường với một beta không tồn tại rồi giả định rằng đã có grammar hữu ích.
+There is no base branch to start a derivation. The generated language contains no finite strings from A. You cannot apply the standard formula with a nonexistent beta and assume you have a useful grammar.
 
-### 12.2 Nhánh đệ quy không tạo tiến triển
+### 12.2 Non-Progressing Recursive Branch
 
-Ví dụ:
+Example:
 
 ~~~text
 A -> A
    | "x"
 ~~~
 
-Nhánh A -> A không thêm ký hiệu nào. Cần loại bỏ production không tiến triển hoặc phân tích chu trình trước khi dùng phép biến đổi tiêu chuẩn.
+The branch A -> A adds no symbols. Remove non-progressing productions or analyze cycles before applying standard transformations.
 
-### 12.3 Nhánh cơ sở có thể rỗng
+### 12.3 Nullable Base Branch
 
-Nếu beta có thể sinh epsilon, việc biến đổi cần giữ đúng khả năng sinh chuỗi rỗng và tránh tạo chu trình mới. Không nên áp dụng công thức mà không kiểm tra nullable và tập chuỗi được sinh.
+If beta can derive epsilon, the transformation must preserve empty-string derivability and avoid introducing new cycles. Do not apply formulas without checking nullability and generated string sets.
 
-### 12.4 Semantic action gắn trực tiếp với production
+### 12.4 Semantic Actions Attached Directly to Productions
 
-Trong một số parser generator, production chứa semantic action. Khi thay đổi cấu trúc grammar, vị trí và thứ tự thực thi action có thể thay đổi.
+In some parser generators, productions contain semantic actions. When changing grammar structure, the position and execution order of actions can change.
 
-Hãy chuyển các action sang giai đoạn xây AST hoặc visitor nếu phù hợp, rồi kiểm tra AST sau biến đổi. Không giả định rằng grammar tương đương thì các action cũ sẽ tự động tạo cùng kết quả.
+Move actions into an AST construction or visitor stage if appropriate, and inspect the AST after transformation. Do not assume equivalent grammars will cause old actions to automatically produce the same results.
 
-### 12.5 Error recovery
+### 12.5 Error Recovery
 
-Grammar sau biến đổi có thể tạo parse tree khác và ảnh hưởng vị trí parser phát hiện lỗi. Cần kiểm tra cả thông báo lỗi với các input không hợp lệ, đặc biệt khi DSL hướng tới người dùng nghiệp vụ.
+A transformed grammar can produce a different parse tree and affect where the parser detects errors. Check error messages on invalid inputs as well, especially when the DSL targets business users.
 
-## 13. Kiểm thử grammar sau khi loại bỏ đệ quy trái
+## 13. Testing a Grammar After Eliminating Left Recursion
 
-Sau khi biến đổi, cần xác nhận grammar mới nhận đúng ngôn ngữ và giữ đúng ngữ nghĩa.
+After transforming, verify that the new grammar accepts the right language and preserves semantics.
 
-### 13.1 Kiểm thử đầu vào hợp lệ
+### 13.1 Testing Valid Inputs
 
-Với biểu thức số học:
+For arithmetic expressions:
 
 ~~~text
 1
@@ -726,15 +726,15 @@ Với biểu thức số học:
 (1 + 2) * 3
 ~~~
 
-Các trường hợp này kiểm tra:
+These cases test:
 
-- Nhánh cơ sở.
-- Một phần mở rộng.
-- Nhiều phần mở rộng.
-- Thứ tự ưu tiên.
-- Ngoặc lồng nhau.
+- Base branch.
+- Single extension.
+- Multiple extensions.
+- Precedence order.
+- Nested parentheses.
 
-### 13.2 Kiểm thử đầu vào không hợp lệ
+### 13.2 Testing Invalid Inputs
 
 ~~~text
 + 1
@@ -744,115 +744,115 @@ Các trường hợp này kiểm tra:
 1 2
 ~~~
 
-Parser cần từ chối đúng vị trí và cung cấp thông báo đủ rõ. Sau khi loại bỏ đệ quy trái, cần bảo đảm parser không rơi vào vòng lặp hoặc tiêu thụ token sai khi gặp input lỗi.
+The parser must reject at the right location and provide sufficiently clear messages. After eliminating left recursion, ensure the parser does not get stuck in a loop or misconsume tokens on erroneous input.
 
-### 13.3 Kiểm thử associativity
+### 13.3 Testing Associativity
 
-Đối với phép trừ:
+For subtraction:
 
 ~~~text
 10 - 3 - 2
 ~~~
 
-Kết quả kết hợp trái là 5:
+The left-associative result is 5:
 
 ~~~text
 (10 - 3) - 2 = 5
 ~~~
 
-Nếu kết hợp phải, kết quả là 9:
+If right-associative, the result is 9:
 
 ~~~text
 10 - (3 - 2) = 9
 ~~~
 
-Test này phát hiện lỗi fold AST sau khi grammar được chuyển sang dạng không đệ quy trái.
+This test catches AST folding bugs after converting a grammar to non-left-recursive form.
 
-### 13.4 Kiểm thử tương đương trước và sau biến đổi
+### 13.4 Equivalence Testing Before and After Transformation
 
-Nếu có parser cũ hoặc parser tham chiếu, có thể chạy cùng tập input và so sánh:
+If an old parser or reference parser exists, run the same input set and compare:
 
-- Input được chấp nhận hoặc từ chối.
-- AST chuẩn hóa.
-- Kết quả đánh giá.
-- Vị trí và loại lỗi trong các trường hợp quan trọng.
+- Inputs accepted or rejected.
+- Normalized AST.
+- Evaluation results.
+- Error locations and types in important cases.
 
-Không nhất thiết parse tree thô phải giống nhau vì cấu trúc grammar đã thay đổi. Hãy so sánh AST ngữ nghĩa hoặc kết quả theo hợp đồng DSL.
+Raw parse trees do not have to match identically because the grammar structure changed. Compare semantic ASTs or outcomes according to the DSL contract.
 
-## 14. Quy trình xử lý đệ quy trái
+## 14. Process for Handling Left Recursion
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Xác định parser:** biết parser là LL, recursive descent, LR, PEG hay công cụ có hỗ trợ riêng.
-2. **Phát hiện chu trình:** kiểm tra đệ quy trực tiếp, gián tiếp và qua nonterminal nullable.
-3. **Xác định mục tiêu:** quyết định giữ đệ quy trái hay biến đổi dựa trên parser.
-4. **Ghi nhận ngữ nghĩa:** xác định precedence, associativity và semantic action hiện tại.
-5. **Loại bỏ trực tiếp:** dùng công thức với nhánh cơ sở và phần mở rộng khi cần parser top-down.
-6. **Loại bỏ gián tiếp:** sắp thứ tự nonterminal, thay thế production và xử lý đệ quy trực tiếp phát sinh.
-7. **Xử lý nullable và chu trình đặc biệt:** kiểm tra epsilon, production không tiến triển và nhánh không có cơ sở.
-8. **Xây AST:** bảo toàn associativity và cấu trúc miền.
-9. **Kiểm thử:** dùng input hợp lệ, không hợp lệ, biên và các biểu thức có nhiều toán tử.
-10. **Đánh giá diagnostics:** xác nhận lỗi vẫn dễ hiểu sau biến đổi.
+1. **Identify the parser:** know whether it is LL, recursive descent, LR, PEG, or a tool with special support.
+2. **Detect cycles:** check for direct recursion, indirect recursion, and recursion through nullable nonterminals.
+3. **Determine the goal:** decide whether to keep left recursion or transform based on the parser.
+4. **Record semantics:** capture current precedence, associativity, and semantic actions.
+5. **Eliminate direct recursion:** apply the base-branch and extension formula when a top-down parser requires it.
+6. **Eliminate indirect recursion:** order nonterminals, substitute productions, and eliminate resulting direct recursion.
+7. **Handle nullable and special cycles:** inspect epsilons, non-progressing productions, and branches lacking base cases.
+8. **Build the AST:** preserve associativity and domain structure.
+9. **Test:** use valid, invalid, boundary inputs, and multi-operator expressions.
+10. **Evaluate diagnostics:** confirm errors remain understandable after transformation.
 
-Đừng bắt đầu bằng việc thay mọi production có tên xuất hiện ở đầu vế phải. Cần xác định chu trình suy dẫn thực sự và loại parser đang dùng.
+Do not start by replacing every production whose name appears at the start of a right-hand side. Identify actual derivation cycles and the parser being used first.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-### Cho rằng đệ quy trái luôn là grammar sai
+### Assuming Left Recursion Is Always a Grammar Error
 
-Đệ quy trái hợp lệ trong nhiều grammar và được parser LR xử lý tự nhiên.
+Left recursion is valid in many grammars and is handled naturally by LR parsers.
 
-**Cách khắc phục:** quyết định theo chiến lược parser và yêu cầu công cụ.
+**Fix:** decide based on parsing strategy and tool requirements.
 
-### Chỉ tìm đệ quy trái trực tiếp
+### Searching Only for Direct Left Recursion
 
-Đệ quy gián tiếp hoặc qua nonterminal nullable có thể bị bỏ sót.
+Indirect recursion or recursion via nullable nonterminals can be missed.
 
-**Cách khắc phục:** xét chu trình phụ thuộc và khả năng sinh epsilon ở đầu production.
+**Fix:** check dependency cycles and epsilon derivability at the start of productions.
 
-### Dùng left factoring để giải quyết đệ quy trái
+### Using Left Factoring to Solve Left Recursion
 
-Left factoring xử lý tiền tố chung, không xử lý lời gọi đệ quy trái.
+Left factoring addresses common prefixes, not left-recursive calls.
 
-**Cách khắc phục:** xác định đúng loại vấn đề trước khi biến đổi grammar.
+**Fix:** identify the right problem category before transforming the grammar.
 
-### Làm mất associativity sau biến đổi
+### Losing Associativity After Transformation
 
-Grammar mới có thể tạo parse tree đuôi đệ quy phải, khiến AST bị nhóm sai.
+The new grammar may produce a right-recursive tail parse tree, causing the AST to group incorrectly.
 
-**Cách khắc phục:** fold-left hoặc fold-right theo associativity được định nghĩa.
+**Fix:** fold-left or fold-right according to the defined associativity.
 
-### Không kiểm tra precedence
+### Failing to Check Precedence
 
-Các toán tử có thể bị nhóm sai sau khi gộp hoặc tách production.
+Operators may end up grouped improperly after merging or splitting productions.
 
-**Cách khắc phục:** phân tầng grammar hoặc dùng Pratt/precedence climbing, sau đó kiểm thử biểu thức hỗn hợp.
+**Fix:** stratify the grammar or use Pratt/precedence climbing, then test mixed expressions.
 
-### Áp dụng công thức khi không có nhánh cơ sở
+### Applying Formulas Without a Base Branch
 
-Grammar có thể không sinh được chuỗi hữu hạn hoặc có chu trình không tiến triển.
+The grammar may fail to generate finite strings or have non-progressing cycles.
 
-**Cách khắc phục:** phân tích production rỗng, nullable và tính khả sinh trước khi biến đổi.
+**Fix:** analyze empty productions, nullability, and generativity before transforming.
 
-### Giả định parser generator nào cũng hỗ trợ giống nhau
+### Assuming All Parser Generators Support the Same Features
 
-Mỗi công cụ có giới hạn riêng về direct recursion, indirect recursion và precedence.
+Each tool has its own limits on direct recursion, indirect recursion, and precedence.
 
-**Cách khắc phục:** xác minh tài liệu và thử nghiệm trên đúng phiên bản công cụ.
+**Fix:** verify documentation and test on the exact tool version.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Định nghĩa đệ quy trái bằng quan hệ suy dẫn.
-2. Phân biệt đệ quy trái trực tiếp và gián tiếp.
-3. Vì sao recursive descent có thể lặp vô hạn với grammar đệ quy trái?
-4. Vì sao parser LR thường xử lý đệ quy trái tự nhiên?
-5. Nonterminal nullable có thể tạo đệ quy trái như thế nào?
-6. Viết lại A -> A "+" Number | Number để loại bỏ đệ quy trái.
-7. Nêu các bước xử lý đệ quy trái gián tiếp.
-8. Phân biệt đệ quy trái với kết hợp trái.
-9. Vì sao cần fold-left khi parse phép trừ sau khi biến đổi grammar?
-10. Phân biệt loại bỏ đệ quy trái và left factoring.
-11. Pratt parser xử lý precedence mà không cần grammar biểu thức đệ quy trái như thế nào?
-12. Những kiểm thử nào cần chạy sau khi biến đổi grammar?
+1. Define left recursion using derivation relations.
+2. Distinguish direct and indirect left recursion.
+3. Why can recursive descent loop infinitely on a left-recursive grammar?
+4. Why do LR parsers usually handle left recursion naturally?
+5. How can a nullable nonterminal create left recursion?
+6. Rewrite A -> A "+" Number | Number to eliminate left recursion.
+7. State the steps to handle indirect left recursion.
+8. Distinguish left recursion from left associativity.
+9. Why is fold-left needed when parsing subtraction after transforming a grammar?
+10. Distinguish left-recursion elimination from left factoring.
+11. How does a Pratt parser handle precedence without requiring a left-recursive expression grammar?
+12. Which tests should be run after transforming a grammar?
 
-Khi làm việc với grammar DSL, hãy xem đệ quy trái như một đặc điểm cần được hiểu trong mối quan hệ với parser. Nếu cần chuyển grammar sang dạng top-down, hãy biến đổi có kiểm soát và bảo toàn AST, precedence, associativity cùng thông báo lỗi mà người dùng cần.
+When working with DSL grammars, treat left recursion as a characteristic to understand in relation to your parser. When converting a grammar to top-down form, transform carefully and preserve the AST, precedence, associativity, and error messages users need.

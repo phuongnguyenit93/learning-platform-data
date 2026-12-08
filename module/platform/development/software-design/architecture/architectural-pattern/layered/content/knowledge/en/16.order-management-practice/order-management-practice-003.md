@@ -1,16 +1,16 @@
-# Thực hành hệ thống đơn hàng
+# Order Management Practice
 
-## Triển khai luồng tạo đơn hàng từ API qua nghiệp vụ đến lưu trữ
+## Implementing the Order Creation Flow from API Through Business Logic to Storage
 
-Trong module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` — **Học tổ chức phần mềm theo kiến trúc phân tầng** — luồng tạo đơn hàng là ví dụ thực tế để thấy các tầng phối hợp mà vẫn giữ trách nhiệm riêng. API tiếp nhận yêu cầu và xác thực dữ liệu giao thức; tầng ứng dụng điều phối ca sử dụng; mô hình miền bảo vệ quy tắc nghiệp vụ; tầng truy cập dữ liệu chuyển mô hình sang cấu trúc lưu trữ.
+In the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module — **Learning to organize software using a layered architecture** — the order creation flow is a practical example showing how layers collaborate while preserving separate responsibilities. The API receives requests and validates protocol data; the application layer orchestrates the use case; the domain model protects business rules; and the data access layer translates the model into storage structures.
 
-Bài học đi theo một request `POST /api/orders` từ lúc client gửi danh sách sản phẩm đến khi đơn hàng được commit vào cơ sở dữ liệu và API trả `201 Created`. Ví dụ dùng Java và Spring Boot, Spring Data JPA cùng một cơ sở dữ liệu quan hệ. Các kiểu và tên package là minh họa; điểm quan trọng là ranh giới và thứ tự xử lý.
+This lesson follows a `POST /api/orders` request from the moment the client sends a list of products until the order is committed to the database and the API returns `201 Created`. Examples use Java and Spring Boot, Spring Data JPA, and a relational database. Types and package names are illustrative; what matters are the boundaries and processing order.
 
-## 1. Xác định hành vi và dữ liệu đầu vào
+## 1. Define behavior and input data
 
-Một yêu cầu tạo đơn hàng tối thiểu có danh sách sản phẩm và số lượng. Client không được tự quyết định giá cuối cùng hoặc trạng thái đơn. Giá phải được lấy từ nguồn dữ liệu đáng tin cậy của hệ thống, còn trạng thái ban đầu do nghiệp vụ quyết định.
+A minimal order creation request contains a list of products and quantities. The client must not decide the final price or order status itself. Prices must come from the system's trusted data source, while the initial status is determined by business rules.
 
-Ví dụ JSON:
+Example JSON:
 
 ```json
 {
@@ -21,18 +21,18 @@ Ví dụ JSON:
 }
 ```
 
-Danh tính khách hàng nên lấy từ principal đã được xác thực, thay vì tin một `customerId` tùy ý trong body. Request chỉ chứa dữ liệu mà client được phép đề xuất; server chịu trách nhiệm xác định giá, tên sản phẩm, định danh đơn và trạng thái.
+Customer identity should be taken from the authenticated principal rather than trusting an arbitrary `customerId` in the body. The request only contains data the client is allowed to propose; the server is responsible for determining prices, product names, order identifier, and status.
 
-Trước khi viết code, hãy xác định các điều kiện cơ bản:
+Before writing code, define the basic conditions:
 
-- Request phải có ít nhất một dòng hàng.
-- Mỗi dòng phải có `productId` hợp lệ và `quantity` lớn hơn 0.
-- Sản phẩm phải tồn tại và đang được phép bán.
-- Giá và thông tin mô tả được lấy từ nguồn dữ liệu phía server.
-- Đơn hàng lưu snapshot các thông tin cần thiết tại thời điểm đặt, chẳng hạn tên sản phẩm và đơn giá.
-- Tổng tiền và trạng thái được tạo theo quy tắc miền, không nhận trực tiếp từ client.
+- The request must have at least one order line.
+- Each line must have a valid `productId` and a `quantity` greater than 0.
+- Products must exist and currently be permitted for sale.
+- Prices and descriptive details are fetched from server-side data sources.
+- The order stores a snapshot of essential details at placement time, such as product name and unit price.
+- Total amount and status are produced by domain rules, not accepted directly from the client.
 
-## 2. Nhìn toàn bộ luồng trước khi đi vào từng tầng
+## 2. View the whole flow before diving into each layer
 
 ```text
 Client
@@ -40,15 +40,15 @@ Client
   | POST /api/orders + JSON
   v
 OrderController (Presentation)
-  |  deserialize, validate request, lấy customer từ principal
+  |  deserialize, validate request, get customer from principal
   |  Request DTO -> Command
   v
 PlaceOrderService (Application)
-  |  tải thông tin sản phẩm qua port
-  |  điều phối ca sử dụng và transaction
+  |  load product info via port
+  |  orchestrate use case and transaction
   v
 Order / OrderLine / Money (Domain)
-  |  kiểm tra bất biến, tạo trạng thái PLACED
+  |  check invariants, create PLACED status
   v
 OrderRepository (port)
   |
@@ -58,21 +58,21 @@ JpaOrderRepositoryAdapter (Data Access)
   v
 Spring Data JPA -> Database
   |
-  | transaction proxy commit sau khi handle() trả về
+  | transaction proxy commits after handle() returns
   v
-Controller nhận OrderId sau commit
+Controller receives OrderId after commit
   |
   v
 OrderController -> 201 Created + Location
 ```
 
-Sơ đồ thể hiện luồng gọi chính. Trong mã nguồn, application service phụ thuộc vào hợp đồng repository/port; adapter JPA triển khai hợp đồng đó. Vì vậy, application không cần biết bảng, câu SQL hoặc class JPA cụ thể.
+The diagram shows the primary call flow. In source code, the application service depends on repository/port contracts; the JPA adapter implements those contracts. Therefore, application does not need to know tables, SQL queries, or concrete JPA classes.
 
-## 3. Tầng trình bày: nhận request và chuyển thành command
+## 3. Presentation layer: receive requests and convert to commands
 
-### Request DTO và validation ở biên API
+### Request DTO and validation at the API boundary
 
-Request DTO phản ánh hợp đồng HTTP. Bean Validation kiểm tra cấu trúc và dữ liệu đầu vào cơ bản trước khi gọi use case:
+Request DTOs reflect the HTTP contract. Bean Validation checks basic structure and input data before calling the use case:
 
 ```java
 public record CreateOrderRequest(
@@ -85,11 +85,11 @@ public record CreateOrderItemRequest(
 ) {}
 ```
 
-`@NotEmpty` bảo đảm danh sách có phần tử; `@Valid` kích hoạt kiểm tra từng dòng; `@Positive` yêu cầu số lượng lớn hơn 0. Đây là kiểm tra dữ liệu ở ranh giới HTTP. Domain vẫn cần bảo vệ bất biến của mình vì có thể được gọi từ job, message consumer hoặc một use case khác không đi qua controller này.
+`@NotEmpty` ensures the list has elements; `@Valid` triggers validation on each line; `@Positive` requires quantity greater than 0. This is data validation at the HTTP boundary. Domain still needs to protect its invariants because it can be invoked by jobs, message consumers, or another use case bypassing this controller.
 
-### Controller chỉ làm nhiệm vụ giao tiếp
+### Controller handles communication only
 
-Controller chuyển request thành command và trả response HTTP. Nó không tự truy vấn JPA, tính giá hoặc sửa trạng thái đơn.
+The controller translates requests into commands and returns HTTP responses. It does not query JPA, calculate prices, or mutate order status itself.
 
 ```java
 @RestController
@@ -123,13 +123,13 @@ class OrderController {
 public record CreateOrderResponse(UUID orderId) {}
 ```
 
-`AuthenticatedCustomer` là kiểu principal của ứng dụng, được Spring Security cung cấp sau khi xác thực; tên và cách cấu hình cụ thể tùy dự án. Nếu API dùng một cơ chế xác thực khác, controller vẫn cần lấy định danh người dùng từ ngữ cảnh đã tin cậy. Không nên cho client gửi `customerId` rồi mặc nhiên xem đó là danh tính đã xác thực.
+`AuthenticatedCustomer` is an application principal type provided by Spring Security after authentication; exact names and configuration vary by project. If the API uses another authentication mechanism, the controller still needs to retrieve user identity from a trusted context. Do not let clients send `customerId` and assume it represents an authenticated identity.
 
-Controller trả `201 Created` sau khi lời gọi application service hoàn tất. `Location` chỉ tới tài nguyên đơn hàng vừa tạo. Nếu commit transaction thất bại, lời gọi qua Spring transaction proxy ném lỗi về controller và response thành công không được gửi.
+The controller returns `201 Created` after the application service call completes. `Location` points to the newly created order resource. If transaction commit fails, the call through the Spring transaction proxy throws an error back to the controller and no success response is sent.
 
-## 4. Tầng ứng dụng: điều phối ca sử dụng tạo đơn
+## 4. Application layer: orchestrate the order creation use case
 
-Tầng ứng dụng nhận command có ý nghĩa với use case. Command không phụ thuộc JSON, HTTP status hay JPA entity:
+The application layer receives a command meaningful to the use case. The command does not depend on JSON, HTTP status, or JPA entities:
 
 ```java
 public record PlaceOrderCommand(
@@ -140,16 +140,16 @@ public record PlaceOrderCommand(
 public record PlaceOrderItem(ProductId productId, int quantity) {}
 ```
 
-Application service chịu trách nhiệm điều phối:
+The application service is responsible for orchestration:
 
-1. Xác định tập sản phẩm cần dùng.
-2. Lấy thông tin sản phẩm đang được phép bán qua một port.
-3. Tạo các dòng đơn hàng với snapshot tên và đơn giá từ server.
-4. Gọi domain model để tạo đơn và kiểm tra bất biến.
-5. Yêu cầu repository lưu đơn.
-6. Trả về định danh của đơn hàng.
+1. Determine the set of products needed.
+2. Fetch details of products currently permitted for sale via a port.
+3. Build order lines with server-side name and unit price snapshots.
+4. Invoke the domain model to create the order and verify invariants.
+5. Ask the repository to save the order.
+6. Return the order identifier.
 
-Hợp đồng mà application cần có thể được khai báo như sau:
+Contracts required by application can be declared as follows:
 
 ```java
 public interface ProductCatalogPort {
@@ -167,7 +167,7 @@ public interface OrderRepository {
 }
 ```
 
-Ví dụ application service:
+Example application service:
 
 ```java
 @Service
@@ -217,15 +217,15 @@ class PlaceOrderService {
 }
 ```
 
-Đây là ví dụ cấu trúc; các kiểu định danh, ngoại lệ và adapter cần được định nghĩa trong ứng dụng thực tế. `ProductCatalogPort` trong ví dụ được giả định là truy cập dữ liệu nội bộ hoặc nguồn dữ liệu tham gia cùng ranh giới transaction. Nếu việc lấy giá gọi một dịch vụ từ xa, không nên mặc nhiên giữ transaction database mở trong lúc chờ mạng; hãy xác định hợp đồng báo giá/quote và thời điểm chốt giá riêng.
+This is a structural example; identifier types, exceptions, and adapters must be defined in a real application. `ProductCatalogPort` in the example is assumed to access internal data or a data source participating in the same transaction boundary. If fetching prices calls a remote service, avoid holding a database transaction open while waiting on the network; define a quote contract and price-lock timing separately.
 
-Application service điều phối, nhưng không tự đặt giá từ request và không tự sửa các trường nội bộ của `Order`. Nó yêu cầu domain tạo một đơn hợp lệ và repository lưu đơn đó.
+The application service orchestrates, but it does not set prices from the request and does not mutate internal fields of `Order` itself. It asks the domain to create a valid order and asks the repository to persist it.
 
-## 5. Tầng miền: bảo vệ bất biến của đơn hàng
+## 5. Domain layer: protect order invariants
 
-Domain model biểu diễn khái niệm nghiệp vụ và bảo vệ những điều kiện phải luôn đúng, bất kể lời gọi đến từ HTTP, job nền hay message consumer.
+The domain model represents business concepts and enforces conditions that must always hold, regardless of whether the call comes from HTTP, a background job, or a message consumer.
 
-Ví dụ một dòng hàng lưu snapshot thông tin tại thời điểm đặt:
+Example of an order line storing a snapshot of details at placement time:
 
 ```java
 public record OrderLine(
@@ -249,7 +249,7 @@ public record OrderLine(
 }
 ```
 
-Đơn hàng kiểm tra danh sách dòng hàng và khởi tạo trạng thái ban đầu:
+The order validates the order line list and initializes the starting status:
 
 ```java
 public class Order {
@@ -286,21 +286,21 @@ public class Order {
 }
 ```
 
-Đoạn mã đã lược bỏ getter và chi tiết tính tổng. Trong domain đầy đủ, tổng tiền có thể được tính từ `subtotal()` của các dòng bằng `Money` để giữ quy tắc làm tròn và đơn vị tiền nhất quán. Nếu một đơn chỉ được dùng một loại tiền, domain cần kiểm tra các dòng cùng currency trước khi cộng.
+Getters and total calculation details are omitted from the snippet. In a full domain, total amount can be calculated from each line's `subtotal()` using `Money` to keep rounding rules and currency units consistent. If an order may only use one currency, the domain must verify all lines share the same currency before summing.
 
-Các điểm cần giữ:
+Points to maintain:
 
-- Giá đơn vị được lấy từ catalog phía server, không lấy từ giá client gửi.
-- `OrderLine` giữ snapshot tên và giá để đơn cũ không thay đổi khi catalog cập nhật sản phẩm.
-- Số lượng phải dương và đơn phải có ít nhất một dòng.
-- Trạng thái ban đầu được tạo bởi domain, ví dụ `PLACED` hoặc `PENDING_PAYMENT` tùy chính sách.
-- Định danh đơn được tạo ở phía server.
+- Unit prices come from the server-side catalog, never from prices sent by the client.
+- `OrderLine` holds a snapshot of name and price so existing orders do not change when the catalog updates products.
+- Quantities must be positive and an order must have at least one line.
+- Initial status is created by the domain, such as `PLACED` or `PENDING_PAYMENT` depending on policy.
+- Order identifiers are generated server-side.
 
-Không phải mọi kiểm tra đều thuộc domain. Kiểm tra JSON có parse được UUID hay không thuộc presentation; kiểm tra sản phẩm có tồn tại/được bán có thể cần port của application; bất biến của đơn và dòng hàng thuộc domain.
+Not all checks belong in the domain. Checking whether JSON parses as a UUID belongs in presentation; checking whether a product exists or is sellable may require an application port; invariants of the order and order lines belong in the domain.
 
-## 6. Tầng truy cập dữ liệu: lưu aggregate qua repository adapter
+## 6. Data access layer: persist aggregates via a repository adapter
 
-Application chỉ biết hợp đồng `OrderRepository`. Adapter dữ liệu chuyển `Order` thành persistence entity và dùng Spring Data JPA để lưu:
+Application only knows the `OrderRepository` contract. The data adapter converts `Order` into a persistence entity and uses Spring Data JPA to save it:
 
 ```java
 @Repository
@@ -322,7 +322,7 @@ interface SpringDataOrderRepository
 }
 ```
 
-Persistence entity phản ánh schema và quan hệ ORM:
+The persistence entity reflects the schema and ORM relationships:
 
 ```java
 @Entity
@@ -348,51 +348,51 @@ class OrderEntity {
     protected OrderEntity() { }
 
     static OrderEntity fromDomain(Order order) {
-        // Ánh xạ id, customerId, status, placedAt và từng dòng hàng.
-        // Chi tiết chuyển đổi được lược bỏ.
+        // Map id, customerId, status, placedAt, and each order line.
+        // Conversion details omitted.
         return new OrderEntity();
     }
 }
 ```
 
-Đoạn entity minh họa cách ORM ánh xạ đơn và các dòng hàng; phương thức mapping được lược bỏ để tập trung vào ranh giới. Trong implementation thật, cần ánh xạ đầy đủ trường, cấu hình khóa ngoại, precision/scale của tiền và constraint phù hợp. Có thể dùng `@EmbeddedId`, `@Embeddable` hoặc mapping khác tùy schema.
+The entity snippet illustrates how an ORM maps an order and its lines; mapping methods are omitted to focus on boundaries. In a real implementation, all fields, foreign keys, money precision/scale, and appropriate constraints must be mapped and configured. `@EmbeddedId`, `@Embeddable`, or other mappings can be used depending on schema.
 
-Repository adapter là nơi xử lý chi tiết JPA. Không trả `OrderEntity`, `HibernateProxy` hoặc kiểu của driver database lên application/controller. Tách domain model khỏi persistence entity giúp thay schema hoặc ORM mà không buộc hợp đồng HTTP thay đổi.
+The repository adapter is where JPA details are handled. Never return `OrderEntity`, `HibernateProxy`, or database driver types up to application/controllers. Separating the domain model from persistence entities lets you change the schema or ORM without forcing HTTP contracts to change.
 
-## 7. Transaction: lúc nào đơn hàng thực sự được lưu?
+## 7. Transactions: when is the order actually saved?
 
-`@Transactional` thường đặt trên application service vì nó xác định phạm vi dữ liệu của ca sử dụng. Trong ví dụ, việc đọc sản phẩm nội bộ, tạo đơn và lưu aggregate tham gia cùng transaction database nếu chúng dùng cùng transaction manager và datasource.
+`@Transactional` is usually placed on the application service because it defines the data scope of the use case. In this example, reading internal products, creating the order, and saving the aggregate participate in the same database transaction if they share the same transaction manager and datasource.
 
-Trình tự cơ bản:
+Basic sequence:
 
-1. Spring transaction proxy mở transaction trước khi gọi thân `handle()`.
-2. Application service đọc dữ liệu cần thiết, tạo domain object và gọi repository.
-3. JPA có thể đưa entity vào persistence context; câu `save()` không nhất thiết đã phát toàn bộ SQL ngay tại dòng đó.
-4. Khi phương thức `handle()` kết thúc bình thường, transaction interceptor thực hiện commit trước khi trả quyền điều khiển về controller.
-5. Nếu flush/commit thành công, controller nhận `OrderId` và tạo response `201 Created`.
-6. Nếu lỗi xảy ra trước commit hoặc trong flush/commit, transaction rollback theo cấu hình và lỗi được chuyển lên tầng xử lý HTTP.
+1. Spring transaction proxy opens a transaction before invoking the body of `handle()`.
+2. Application service reads required data, builds domain objects, and calls the repository.
+3. JPA may place the entity in the persistence context; calling `save()` does not necessarily issue all SQL immediately on that line.
+4. When `handle()` finishes normally, the transaction interceptor commits before returning control to the controller.
+5. If flush/commit succeeds, the controller receives `OrderId` and builds the `201 Created` response.
+6. If an error occurs before commit or during flush/commit, the transaction rolls back per configuration and the error propagates to the HTTP error-handling layer.
 
-Với Spring mặc định, unchecked exception (`RuntimeException`) và `Error` làm transaction rollback; checked exception không tự động rollback trừ khi cấu hình `rollbackFor` hoặc quy tắc tương ứng. Nếu một ngoại lệ nghiệp vụ cần rollback, hãy dùng loại exception và cấu hình nhất quán, không chỉ giả định mọi exception đều có cùng hành vi.
+By Spring default, unchecked exceptions (`RuntimeException`) and `Error` trigger transaction rollback; checked exceptions do not automatically roll back unless configured with `rollbackFor` or an equivalent rule. If a business exception must trigger rollback, use a consistent exception type and configuration rather than assuming every exception behaves identically.
 
-`@Transactional` hoạt động qua proxy trong cách cấu hình Spring phổ biến. Lời gọi nội bộ cùng object (self-invocation) không đi qua proxy như lời gọi từ bean khác, nên annotation trên phương thức được gọi nội bộ có thể không tạo ranh giới transaction như mong đợi. Đặt ranh giới ở phương thức public của bean được gọi qua Spring proxy và kiểm tra propagation khi có transaction sẵn.
+`@Transactional` works via proxies in common Spring setups. Internal calls within the same object (self-invocation) do not go through the proxy like calls from another bean, so annotations on internally called methods may not create transaction boundaries as expected. Place boundaries on public methods of beans invoked through a Spring proxy and check propagation when a transaction already exists.
 
-Transaction database chỉ bảo vệ các thao tác tham gia cùng transaction manager/datasource. Nếu application service gọi Payment Service hoặc Inventory Service qua HTTP, transaction JPA hiện tại không thể rollback thay đổi đã commit ở dịch vụ kia. Khi quy trình tạo đơn cần giữ chỗ hoặc thanh toán ở dịch vụ ngoài, hãy thiết kế workflow có trạng thái trung gian, idempotency, outbox/saga và hành động bù trừ; không coi một annotation là distributed transaction.
+A database transaction only protects operations participating in the same transaction manager/datasource. If the application service calls a Payment Service or Inventory Service over HTTP, the current JPA transaction cannot roll back changes already committed in that other service. When order creation requires reserving stock or charging payment in an external service, design a workflow with intermediate statuses, idempotency, outbox/saga, and compensating actions; do not treat a single annotation as a distributed transaction.
 
-## 8. Xử lý lỗi và phản hồi API
+## 8. Error handling and API responses
 
-Mỗi tầng có thể phát hiện một loại lỗi khác nhau. API nên chuyển lỗi nội bộ thành phản hồi ổn định, không làm lộ SQL, tên bảng hoặc stack trace.
+Each layer can detect different kinds of errors. The API should translate internal errors into stable responses without exposing SQL, table names, or stack traces.
 
-| Tình huống | Nơi phát hiện thường gặp | Phản hồi API có thể dùng |
+| Situation | Typical detection point | Possible API response |
 | --- | --- | --- |
-| JSON sai định dạng hoặc thiếu trường | Deserialize/Bean Validation ở presentation | `400 Bad Request` |
-| Sản phẩm không tồn tại hoặc không được bán | Application khi gọi catalog port | `404 Not Found` hoặc `422 Unprocessable Content`, theo hợp đồng API |
-| Quy tắc nghiệp vụ không cho phép tạo đơn | Domain/application | `409 Conflict` hoặc `422`, tùy ngữ nghĩa lỗi |
-| Lỗi constraint hoặc lỗi lưu trữ | Adapter/database khi flush hoặc commit | `409` nếu là xung đột nghiệp vụ đã biết; nếu không, lỗi server phù hợp |
-| Database hoặc dependency tạm thời không sẵn sàng | Infrastructure | `503 Service Unavailable` khi phù hợp, có thể kèm hướng dẫn retry |
+| Malformed JSON or missing fields | Deserialization/Bean Validation in presentation | `400 Bad Request` |
+| Product does not exist or is not sellable | Application when calling catalog port | `404 Not Found` or `422 Unprocessable Content`, per API contract |
+| Business rule disallows order creation | Domain/application | `409 Conflict` or `422`, depending on error semantics |
+| Constraint error or storage failure | Adapter/database on flush or commit | `409` if a known business conflict; otherwise appropriate server error |
+| Database or dependency temporarily unavailable | Infrastructure | `503 Service Unavailable` when appropriate, optionally with retry guidance |
 
-`@RestControllerAdvice` có thể ánh xạ exception đã định nghĩa sang `ProblemDetail` hoặc response lỗi thống nhất. Việc ánh xạ cần dựa trên loại lỗi nghiệp vụ/kỹ thuật đã phân loại; không nên trả mọi lỗi thành `400` hoặc bắt `Exception` rồi che mất nguyên nhân.
+`@RestControllerAdvice` can map defined exceptions to `ProblemDetail` or a consistent error response. Mapping should be based on categorized business/technical error types; do not turn every error into `400` or catch `Exception` and mask the root cause.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ```java
 @RestControllerAdvice
@@ -401,64 +401,63 @@ class ApiExceptionHandler {
     ResponseEntity<ProblemDetail> productUnavailable(
             ProductNotAvailableException exception) {
         ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.UNPROCESSABLE_ENTITY);
-        problem.setTitle("Sản phẩm không khả dụng");
-        problem.setDetail("Một hoặc nhiều sản phẩm không thể được đặt.");
+        problem.setTitle("Product unavailable");
+        problem.setDetail("One or more products cannot be ordered.");
         return ResponseEntity.unprocessableEntity().body(problem);
     }
 }
 ```
 
-Thông báo trả về client không nên chứa thông tin nội bộ nhạy cảm. Log kỹ thuật có thể ghi correlation ID và nguyên nhân gốc để đội vận hành điều tra.
+Messages returned to clients should not contain sensitive internal details. Technical logs can record correlation IDs and root causes for operations teams to investigate.
 
-## 9. Các điểm nhất quán cần quyết định rõ
+## 9. Consistency points requiring explicit decisions
 
-### Giá tại thời điểm tạo đơn
+### Price at order creation time
 
-Đơn hàng thường lưu snapshot giá tại thời điểm đặt. Cần xác định chính xác thời điểm chốt giá và cách xử lý khi giá thay đổi đồng thời. Nếu giá đến từ cùng database, transaction và isolation quyết định snapshot mà truy vấn nhìn thấy; nếu cần bảo đảm giá báo trước còn hiệu lực, có thể dùng quote có thời hạn hoặc phiên bản giá. Không dùng giá client gửi làm nguồn sự thật.
+Orders typically store a snapshot of prices at placement time. You must define the exact price-lock moment and how to handle concurrent price changes. If prices come from the same database, transactions and isolation govern the snapshot seen by queries; if you need to guarantee a previously quoted price remains valid, use a time-bound quote or price version. Never use client-sent prices as the source of truth.
 
-### Trùng request khi client thử lại
+### Duplicate requests on client retry
 
-Client có thể gửi lại `POST /api/orders` vì timeout hoặc mất response dù server đã commit đơn. Nếu mỗi lần gửi tạo đơn mới, khách hàng có thể bị đặt trùng. Với API cần bảo vệ tình huống này, dùng idempotency key do client tạo cho một ý định đặt hàng; lưu key cùng kết quả trong database với unique constraint để hai request đồng thời không tạo hai đơn. Khi nhận lại key đã xử lý, trả kết quả của lần trước theo hợp đồng API.
+A client may resend `POST /api/orders` due to timeout or lost response even though the server already committed the order. If every submission creates a new order, the customer can end up with duplicate orders. For APIs needing protection against this scenario, use a client-generated idempotency key for a single placement intent; store the key with its result in the database under a unique constraint so two concurrent requests cannot create two orders. When receiving an already processed key again, return the prior result per the API contract.
 
-### Bất biến phải được bảo vệ ở nơi phù hợp
+### Invariants must be protected at the right place
 
-Domain kiểm tra các quy tắc trong một đối tượng; database constraint bảo vệ dữ liệu trước cạnh tranh và lỗi ở nhiều đường ghi. Ví dụ, khóa ngoại bảo vệ quan hệ khách hàng, `NOT NULL` bảo vệ trường bắt buộc, unique constraint bảo vệ mã đơn hoặc idempotency key. Không nên chỉ dùng câu `if` trong Java để bảo vệ một điều kiện duy nhất trên toàn hệ thống khi nhiều transaction có thể ghi đồng thời.
+The domain checks rules within an object; database constraints protect data against concurrency and bugs across multiple write paths. For example, foreign keys protect customer relationships, `NOT NULL` protects required fields, and unique constraints protect order codes or idempotency keys. Do not rely solely on a Java `if` statement to enforce a system-wide uniqueness condition when multiple transactions can write concurrently.
 
-## 10. Kiểm thử toàn bộ luồng tạo đơn
+## 10. Test the entire order creation flow
 
-Kiểm thử nên bao phủ từng ranh giới và một số luồng tích hợp:
+Testing should cover each boundary as well as several integrated flows:
 
-- **Controller test:** request hợp lệ tạo response `201`, có `Location`; request thiếu dòng hàng hoặc số lượng không hợp lệ nhận `400`; customer ID lấy từ principal đã xác thực.
-- **Domain unit test:** đơn rỗng bị từ chối; quantity không dương bị từ chối; tổng tiền và snapshot dòng hàng đúng; trạng thái ban đầu đúng.
-- **Application service test:** tải sản phẩm cần thiết; từ chối sản phẩm không khả dụng; không lấy giá từ client; gọi repository lưu đúng aggregate.
-- **Repository integration test:** lưu đơn cùng các dòng hàng, đọc lại giữ đúng định danh, trạng thái, thời điểm và giá snapshot.
-- **Transaction integration test:** lỗi trong quy trình khiến thay đổi database rollback; lỗi tại flush/commit không trả response thành công.
-- **Concurrency/idempotency test:** hai request cùng idempotency key không tạo hai đơn; constraint và xử lý xung đột hoạt động đúng.
+- **Controller tests:** valid requests produce `201` with `Location`; requests missing lines or with invalid quantities receive `400`; customer ID is taken from the authenticated principal.
+- **Domain unit tests:** empty orders are rejected; non-positive quantities are rejected; total amount and line snapshots are accurate; initial status is correct.
+- **Application service tests:** required products are loaded; unavailable products are rejected; prices are never taken from the client; repository is called to save the right aggregate.
+- **Repository integration tests:** saving an order with its lines and reading it back preserves identifiers, status, timestamp, and snapshot prices.
+- **Transaction integration tests:** an error in the flow rolls back database changes; errors at flush/commit do not return a success response.
+- **Concurrency/idempotency tests:** two requests with the same idempotency key do not create two orders; constraints and conflict handling work properly.
 
-Một số kiểm thử tích hợp cần chạy trên cùng loại database với môi trường triển khai vì hành vi constraint, locking, precision và transaction có thể khác database thay thế. Unit test domain không cần khởi động Spring hoặc database.
+Some integration tests should run against the same database type as deployment because constraint behavior, locking, precision, and transactions can differ in substitute databases. Domain unit tests do not need to start Spring or a database.
 
-## 11. Checklist review luồng tạo đơn
+## 11. Order creation flow review checklist
 
-Trước khi đưa endpoint vào sử dụng, hãy kiểm tra:
+Before putting the endpoint into use, verify:
 
-1. Controller chỉ xử lý HTTP, validation đầu vào và chuyển request thành command.
-2. Danh tính khách hàng đến từ ngữ cảnh xác thực, không tin giá hoặc customer ID do client tự khai báo.
-3. Application service điều phối đúng thứ tự và phụ thuộc vào port/hợp đồng.
-4. Domain model bảo vệ bất biến về dòng hàng, số lượng, tiền và trạng thái.
-5. Giá và thông tin sản phẩm được lấy từ nguồn đáng tin cậy, snapshot được lưu theo chính sách.
-6. Repository adapter chịu trách nhiệm mapping domain sang persistence entity và lưu aggregate.
-7. Transaction bao trùm đúng các thao tác database cần nhất quán; không giả định nó bao trùm dịch vụ từ xa.
-8. Commit hoàn tất trước khi controller trả response thành công.
-9. Lỗi được ánh xạ theo hợp đồng API và không làm lộ chi tiết nội bộ.
-10. Có chiến lược cho request trùng, lỗi đồng thời và kiểm thử trên database phù hợp.
+1. Controller only handles HTTP, input validation, and mapping requests to commands.
+2. Customer identity comes from the authenticated context; never trust client-claimed prices or customer IDs.
+3. Application service orchestrates in the right order and depends on ports/contracts.
+4. Domain model protects invariants for order lines, quantities, money, and status.
+5. Prices and product information come from trusted sources, with snapshots stored per policy.
+6. Repository adapter is responsible for mapping domain to persistence entities and saving aggregates.
+7. Transactions encompass the exact database operations needing consistency; do not assume they span remote services.
+8. Commit completes before the controller returns a success response.
+9. Errors are mapped per the API contract and do not leak internal details.
+10. Strategies exist for duplicate requests, concurrency errors, and testing against an appropriate database.
 
-## Tự kiểm tra
+## Self-check
 
-1. Vì sao controller không nên nhận đơn giá do client gửi rồi lưu trực tiếp vào đơn hàng?
-2. Request DTO và `PlaceOrderCommand` khác nhau ở mục đích nào?
-3. Những bất biến nào nên được `Order` hoặc `OrderLine` bảo vệ, và kiểm tra nào thuộc tầng presentation?
-4. Vì sao `repository.save()` chưa chắc đồng nghĩa dữ liệu đã commit vào database?
-5. Khi nào `@Transactional` rollback theo mặc định trong Spring và điều gì xảy ra với checked exception?
-6. Nếu tạo đơn cần gọi một dịch vụ tồn kho qua HTTP, vì sao transaction JPA không thể bảo đảm cả hai dịch vụ cùng rollback?
-7. Idempotency key giúp xử lý tình huống client gửi lại request sau timeout như thế nào?
-
+1. Why should a controller not accept unit prices sent by the client and save them directly to the order?
+2. How do request DTOs and `PlaceOrderCommand` differ in purpose?
+3. Which invariants should be protected by `Order` or `OrderLine`, and which checks belong in the presentation layer?
+4. Why does `repository.save()` not necessarily mean data has been committed to the database?
+5. When does `@Transactional` roll back by default in Spring, and what happens with checked exceptions?
+6. If creating an order requires calling an inventory service over HTTP, why can a JPA transaction not guarantee both services roll back together?
+7. How does an idempotency key help handle a client resending a request after a timeout?

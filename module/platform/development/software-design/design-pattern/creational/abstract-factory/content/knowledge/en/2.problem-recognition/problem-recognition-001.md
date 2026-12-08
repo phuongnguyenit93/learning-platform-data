@@ -1,71 +1,71 @@
-# Bài toán giao diện đa nền tảng với Button và Checkbox cùng phong cách
+# Cross-Platform UI Problem with Matching-Style Button and Checkbox
 
-> **Chương:** Nhận diện bài toán  
-> **Học phần:** Học về Abstract Factory trong Design Pattern — `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY`.  
-> **Trọng tâm:** Nhận ra nhu cầu tạo **một họ đối tượng liên quan và tương thích với nhau** khi giao diện phải chạy trên nhiều nền tảng.
+> **Chapter:** Problem Recognition  
+> **Module:** Learning Abstract Factory in Design Patterns — `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY`.  
+> **Focus:** Recognizing the need to create **a family of related and compatible objects** when a user interface must run on multiple platforms.
 
-## 1. Tình huống: một màn hình đăng nhập, nhiều nền tảng
+## 1. Scenario: one login screen, multiple platforms
 
-Giả sử nhóm phát triển một ứng dụng desktop chạy trên **Windows** và **macOS**. Màn hình đăng nhập có hai thành phần:
+Suppose a team is developing a desktop application that runs on **Windows** and **macOS**. The login screen has two components:
 
-- **Button**: nút **Đăng nhập** để người dùng gửi thông tin.
-- **Checkbox**: ô **Ghi nhớ đăng nhập** để người dùng bật hoặc tắt lựa chọn.
+- **Button**: a **Sign in** button for the user to submit their credentials.
+- **Checkbox**: a **Remember me** checkbox for the user to toggle their preference.
 
-Chức năng của hai thành phần về cơ bản không đổi giữa các hệ điều hành: Button nhận thao tác nhấn, Checkbox cho phép chọn hoặc bỏ chọn. Tuy nhiên, mỗi nền tảng có phong cách giao diện riêng: cách vẽ, kích thước, trạng thái hover/focus, khoảng cách, hiệu ứng và cách phản hồi tương tác có thể khác nhau.
+The functionality of both components remains essentially unchanged across operating systems: a Button receives click actions, and a Checkbox allows checking or unchecking. However, each platform has its own UI style: rendering, dimensions, hover/focus states, spacing, animations, and interaction feedback can differ.
 
-Yêu cầu của sản phẩm là:
+The product requirements are:
 
-| Nền tảng đang sử dụng | Button cần hiển thị | Checkbox cần hiển thị |
+| Active platform | Button to display | Checkbox to display |
 | --- | --- | --- |
 | Windows | `WindowsButton` | `WindowsCheckbox` |
 | macOS | `MacButton` | `MacCheckbox` |
 
-Các thành phần phải **cùng thuộc phong cách của nền tảng đã chọn**. Một màn hình có nút theo Windows nhưng ô chọn theo macOS trông thiếu nhất quán, dù cả hai thành phần vẫn hoạt động đúng khi đứng riêng lẻ.
+The components must **share the style of the selected platform**. A screen with a Windows-style button paired with a macOS-style checkbox looks inconsistent, even though both components still work properly in isolation.
 
-Đây là điểm làm bài toán khác việc tạo một Button thông thường: hệ thống cần chọn **cả một bộ thành phần có quan hệ với nhau**, không chỉ chọn một lớp để khởi tạo.
+This is what distinguishes the problem from creating a regular Button: the system needs to select **an entire set of related components**, not just a single class to instantiate.
 
-## 2. Điều kiện đúng của giao diện: tính nhất quán theo họ
+## 2. Correctness condition of the UI: family consistency
 
-Hãy xem `WindowsButton` và `WindowsCheckbox` là các sản phẩm thuộc **họ Windows**; `MacButton` và `MacCheckbox` thuộc **họ macOS**.
+Treat `WindowsButton` and `WindowsCheckbox` as products belonging to the **Windows family**; `MacButton` and `MacCheckbox` belong to the **macOS family**.
 
-| Tổ hợp thành phần trong cùng màn hình | Đánh giá | Lý do |
+| Component combination on the same screen | Assessment | Reason |
 | --- | --- | --- |
-| `WindowsButton` + `WindowsCheckbox` | Hợp lệ | Cùng họ Windows |
-| `MacButton` + `MacCheckbox` | Hợp lệ | Cùng họ macOS |
-| `WindowsButton` + `MacCheckbox` | Không hợp lệ | Trộn hai họ giao diện |
-| `MacButton` + `WindowsCheckbox` | Không hợp lệ | Trộn hai họ giao diện |
+| `WindowsButton` + `WindowsCheckbox` | Valid | Same Windows family |
+| `MacButton` + `MacCheckbox` | Valid | Same macOS family |
+| `WindowsButton` + `MacCheckbox` | Invalid | Mixes two UI families |
+| `MacButton` + `WindowsCheckbox` | Invalid | Mixes two UI families |
 
-Có thể diễn tả bất biến (*invariant*) của màn hình như sau:
+The screen's *invariant* can be expressed as follows:
 
 ~~~text
 family(button) == family(checkbox) == selectedPlatform
 ~~~
 
-Ở đây, `family(...)` là cách ký hiệu họ giao diện của thành phần, còn `selectedPlatform` là nền tảng mà ứng dụng đã quyết định sử dụng. Đây là **quy tắc thiết kế** để kiểm tra tính nhất quán, không bắt buộc là một phương thức thật trong mã nguồn.
+Here, `family(...)` denotes a component's UI family, and `selectedPlatform` is the platform the application has decided to use. This is a **design rule** for checking consistency, not necessarily an actual method in the source code.
 
-Quy tắc này cần được duy trì khi mở màn hình mới, thêm thành phần khác hoặc đổi nền tảng. Chỉ kiểm tra rằng “Button bấm được” và “Checkbox chọn được” là chưa đủ.
+This rule must be preserved when opening a new screen, adding another component, or switching platforms. Checking only that "the Button can be clicked" and "the Checkbox can be toggled" is not enough.
 
-### Hai chiều biến thể xuất hiện đồng thời
+### Two dimensions of variation appearing simultaneously
 
-Bài toán có **hai chiều** cần phân biệt:
+The problem has **two dimensions** to distinguish:
 
-1. **Loại sản phẩm**: Button, Checkbox; về sau có thể thêm TextField, Dropdown, RadioButton.
-2. **Họ sản phẩm**: Windows, macOS; về sau có thể thêm Linux.
+1. **Product type**: Button, Checkbox; later, TextField, Dropdown, and RadioButton may be added.
+2. **Product family**: Windows, macOS; later, Linux may be added.
 
-Mỗi họ cung cấp một phiên bản tương ứng của các loại sản phẩm:
+Each family provides a corresponding version of the product types:
 
 ~~~text
-                     Loại sản phẩm
+                     Product type
                  Button       Checkbox
-Họ Windows    WindowsButton  WindowsCheckbox
-Họ macOS      MacButton      MacCheckbox
+Windows family  WindowsButton  WindowsCheckbox
+macOS family    MacButton      MacCheckbox
 ~~~
 
-**Yêu cầu quan trọng:** khi chọn một hàng trong bảng (một họ), ứng dụng phải tạo các thành phần trong đúng hàng đó. Nếu logic chọn Button và Checkbox nằm rải rác, không có gì tự động bảo đảm điều này.
+**Key requirement:** when selecting a row in the table (one family), the application must create the components in that exact row. If the selection logic for Button and Checkbox is scattered, nothing automatically guarantees this.
 
-## 3. Cách làm ban đầu và lỗi dễ xảy ra
+## 3. Initial approach and common mistakes
 
-Một cách triển khai trực tiếp là kiểm tra nền tảng mỗi khi cần khởi tạo một thành phần:
+A straightforward implementation is to check the platform each time a component needs to be instantiated:
 
 ~~~java
 Button loginButton = (platform == Platform.WINDOWS)
@@ -77,9 +77,9 @@ Checkbox rememberMe = (platform == Platform.WINDOWS)
         : new MacCheckbox();
 ~~~
 
-Đoạn mã có thể đáp ứng hai nền tảng hiện tại, nhưng phần sử dụng giao diện đã phải biết tên những lớp cụ thể. Quan trọng hơn, mỗi thành phần được chọn **độc lập**. Khi giao diện lớn lên và các nhánh lựa chọn nằm ở những lớp khác nhau, rất dễ có một nhánh dùng cấu hình khác hoặc bị bỏ sót khi cập nhật.
+This snippet can handle the two current platforms, yet the UI-consuming code already has to know the names of the concrete classes. More importantly, each component is selected **independently**. As the UI grows and selection branches live in different classes, it is very easy for one branch to use a different configuration or be missed during an update.
 
-Ví dụ Java sau mô phỏng một lỗi như vậy. Để tập trung vào bài toán tạo đối tượng, phương thức `appearance()` đại diện cho kết quả hiển thị; đây chưa phải bộ điều khiển UI thực tế.
+The following Java example simulates such a bug. To focus on the object creation problem, the `appearance()` method represents the visual output; this is not a real UI control toolkit yet.
 
 ~~~java
 public class MixedUiDemo {
@@ -127,85 +127,85 @@ public class MixedUiDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 WindowsButton + MacCheckbox
 ~~~
 
-Ở ví dụ này, Button được chọn theo hệ điều hành, còn Checkbox được chọn theo một cấu hình giao diện đã lưu. **Cả hai phép khởi tạo đều hợp lệ về kiểu**, nhưng màn hình lại sai yêu cầu về phong cách. Trình biên dịch Java không tự biết rằng hai đối tượng phải thuộc cùng một họ.
+In this example, the Button is chosen by the operating system, while the Checkbox is chosen by a saved UI theme configuration. **Both instantiations are type-valid**, yet the screen violates the styling requirement. The Java compiler does not inherently know that the two objects must belong to the same family.
 
-Nếu hai nhánh cùng dùng biến `platform` thì lỗi trên chưa xuất hiện ngay. Tuy nhiên, mỗi màn hình vẫn phải lặp lại quy tắc chọn họ, và một lần sửa thiếu ở bất kỳ nơi nào có thể tạo ra lỗi tương tự. Đó mới là rủi ro thiết kế cần giải quyết.
+If both branches use the same `platform` variable, the bug above does not appear immediately. However, every screen still has to repeat the family selection rule, and a single incomplete edit anywhere can introduce the same kind of bug. That is the design risk that needs to be resolved.
 
-## 4. Vì sao vấn đề nghiêm trọng hơn khi ứng dụng phát triển?
+## 4. Why does the problem get worse as the application grows?
 
-Giả sử ứng dụng có thêm các màn hình Cài đặt, Hồ sơ và Thanh toán. Mỗi màn hình có Button, Checkbox và sau này là TextField. Nhóm phát triển còn nhận yêu cầu hỗ trợ Linux.
+Suppose the application adds Settings, Profile, and Checkout screens. Each screen has a Button, a Checkbox, and later a TextField. The team also receives a requirement to support Linux.
 
-Với cách khởi tạo trực tiếp, các thay đổi có thể lan tới nhiều vị trí:
+With direct instantiation, changes can spread across many locations:
 
-| Thay đổi trong yêu cầu | Điều phải xem lại nếu điều kiện tạo đối tượng nằm rải rác | Rủi ro |
+| Requirement change | What must be reviewed if object creation conditions are scattered | Risk |
 | --- | --- | --- |
-| Thêm Linux | Từng chỗ chọn Button, Checkbox, TextField | Chỗ này dùng Linux, chỗ khác rơi vào nhánh mặc định macOS |
-| Thêm Checkbox vào màn hình mới | Đoạn mã chọn biến thể Checkbox | Chọn khác họ với Button đã có |
-| Sửa cách chọn phong cách | Nhiều đoạn `if`/`switch` ở các màn hình | Quy tắc bị áp dụng không đồng đều |
-| Kiểm thử giao diện | Từng tổ hợp thành phần và nền tảng | Dễ bỏ sót tổ hợp trộn họ |
+| Add Linux | Every place selecting Button, Checkbox, TextField | One place uses Linux while another falls back to the default macOS branch |
+| Add Checkbox to a new screen | Code selecting the Checkbox variant | Selects a different family from the existing Button |
+| Change how style is selected | Multiple `if`/`switch` blocks across screens | Rules are applied inconsistently |
+| Test the UI | Every combination of component and platform | Easy to miss mixed-family combinations |
 
-Có ba dấu hiệu kỹ thuật đáng chú ý:
+There are three notable technical symptoms:
 
-**Mã sử dụng phụ thuộc vào các lớp cụ thể.** Màn hình đăng nhập biết trực tiếp `WindowsButton`, `MacButton`, `WindowsCheckbox` và `MacCheckbox`, dù công việc chính của màn hình chỉ là hiển thị và xử lý đăng nhập. Khi thêm một họ mới, mã sử dụng có thể phải sửa theo.
+**Client code depends on concrete classes.** The login screen directly knows `WindowsButton`, `MacButton`, `WindowsCheckbox`, and `MacCheckbox`, even though the screen's main job is simply displaying and handling login. When a new family is added, client code may have to change as well.
 
-**Quy tắc chọn họ bị lặp.** Mỗi nơi có thể tự viết một điều kiện chọn theo nền tảng. Số vị trí cần kiểm tra tăng khi số màn hình và loại thành phần tăng. Không có một điểm chịu trách nhiệm duy nhất về việc cung cấp bộ đối tượng cùng phong cách.
+**The family selection rule is duplicated.** Each place can write its own platform-selection conditional. The number of places to inspect grows as the number of screens and component types increases. There is no single point responsible for providing a matching-style set of objects.
 
-**Tính tương thích giữa các đối tượng không được biểu diễn rõ.** Kiểu `Button` cho biết nút có thể làm gì; kiểu `Checkbox` cho biết ô chọn có thể làm gì. Hai kiểu đó không tự nói rằng các phiên bản cụ thể được tạo cho cùng Windows hoặc cùng macOS.
+**Compatibility between objects is not explicitly expressed.** The `Button` type tells what a button can do; the `Checkbox` type tells what a checkbox can do. Those two types do not by themselves state that the concrete instances were created for the same Windows or the same macOS family.
 
-Vấn đề nằm ở **cách phối hợp việc tạo nhiều đối tượng liên quan**, chứ không phải ở thuật toán xử lý thao tác nhấn nút hay kiểm tra trạng thái Checkbox.
+The problem lies in **how the creation of multiple related objects is coordinated**, not in the algorithm for handling button clicks or checking Checkbox state.
 
-## 5. Xác định đúng yêu cầu trước khi chọn mẫu thiết kế
+## 5. Defining the right requirements before choosing a design pattern
 
-Trước khi chọn một giải pháp, hãy diễn đạt bài toán thành các yêu cầu có thể kiểm chứng.
+Before choosing a solution, express the problem as verifiable requirements.
 
-### Yêu cầu chức năng
+### Functional requirements
 
-- Ứng dụng chọn một nền tảng giao diện đang hoạt động, chẳng hạn Windows hoặc macOS.
-- Màn hình cần lấy được Button và Checkbox thông qua các giao diện sử dụng chung.
-- Các thành phần được tạo cho **cùng một màn hình** phải thuộc **cùng họ đã chọn**.
-- Khi bổ sung một họ Linux, ứng dụng phải có khả năng cung cấp `LinuxButton` và `LinuxCheckbox` cùng nhau.
+- The application selects an active UI platform, such as Windows or macOS.
+- Screens need to obtain a Button and a Checkbox through shared usage interfaces.
+- Components created for **the same screen** must belong to **the same selected family**.
+- When a Linux family is added, the application must be able to provide `LinuxButton` and `LinuxCheckbox` together.
 
-### Yêu cầu về thiết kế và bảo trì
+### Design and maintainability requirements
 
-- Mã nghiệp vụ của màn hình hạn chế phụ thuộc trực tiếp vào tên lớp của từng nền tảng.
-- Quy tắc chọn họ được tập trung để tránh mỗi nơi quyết định một cách khác nhau.
-- Có thể kiểm thử việc chọn bộ thành phần một cách độc lập với logic đăng nhập.
-- Khi mở rộng thêm loại sản phẩm như TextField, vị trí chịu trách nhiệm cung cấp sản phẩm cho mỗi họ phải được xác định rõ.
+- The business logic of screens avoids direct dependency on each platform's concrete class names.
+- The family selection rule is centralized so different places do not decide differently.
+- Selecting a component set can be tested independently from login logic.
+- When extending with a new product type such as TextField, the place responsible for supplying products for each family is clearly defined.
 
-### Một bộ kiểm thử chấp nhận tối thiểu
+### A minimal acceptance test suite
 
-| Đầu vào | Thành phần mong đợi | Kết luận |
+| Input | Expected components | Result |
 | --- | --- | --- |
-| Chọn Windows | `WindowsButton` và `WindowsCheckbox` | Đạt |
-| Chọn macOS | `MacButton` và `MacCheckbox` | Đạt |
-| Chọn Windows | `WindowsButton` và `MacCheckbox` | Không đạt |
-| Chọn macOS | `MacButton` và `WindowsCheckbox` | Không đạt |
-| Thêm Linux hợp lệ | `LinuxButton` và `LinuxCheckbox` | Đạt sau khi hỗ trợ họ Linux |
+| Select Windows | `WindowsButton` and `WindowsCheckbox` | Pass |
+| Select macOS | `MacButton` and `MacCheckbox` | Pass |
+| Select Windows | `WindowsButton` and `MacCheckbox` | Fail |
+| Select macOS | `MacButton` and `WindowsCheckbox` | Fail |
+| Add valid Linux | `LinuxButton` and `LinuxCheckbox` | Pass after supporting the Linux family |
 
-Kiểm thử giao diện thực tế còn cần xác minh chức năng, khả năng truy cập (*accessibility*), hiển thị khi focus/disabled và các quy ước riêng của hệ điều hành. Bảng trên cô lập đúng **yêu cầu tạo các đối tượng tương thích** mà bài học đang xem xét.
+Real UI testing also needs to verify functionality, *accessibility*, focus/disabled rendering, and OS-specific conventions. The table above isolates the exact **compatible object creation requirement** that this lesson examines.
 
-## 6. Nhu cầu dẫn tới Abstract Factory
+## 6. The need that leads to Abstract Factory
 
-Nhóm phát triển cần một đối tượng đóng vai trò **bộ tạo thành phần theo họ**. Thay vì để màn hình tự quyết định từng lớp, ứng dụng chọn một bộ tạo phù hợp với nền tảng, rồi yêu cầu bộ tạo ấy cung cấp các loại sản phẩm cần dùng.
+The development team needs an object that acts as a **family-based component creator**. Instead of letting the screen decide each class individually, the application selects a creator matching the platform and asks that creator to provide the needed product types.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng chọn nền tảng"] --> B{"Họ giao diện"}
-    B -->|Windows| W["Bộ tạo họ Windows"]
-    B -->|macOS| M["Bộ tạo họ macOS"]
+    A["Application selects platform"] --> B{"UI family"}
+    B -->|Windows| W["Windows family creator"]
+    B -->|macOS| M["macOS family creator"]
     W --> WB["WindowsButton"]
     W --> WC["WindowsCheckbox"]
     M --> MB["MacButton"]
     M --> MC["MacCheckbox"]
 ~~~
 
-Cả hai bộ tạo đều có thể tuân theo cùng một hợp đồng khởi tạo:
+Both creators can follow the same creation contract:
 
 ~~~java
 interface WidgetFactory {
@@ -214,71 +214,71 @@ interface WidgetFactory {
 }
 ~~~
 
-Khi đó, mã màn hình có thể diễn đạt nhu cầu theo các giao diện chung:
+Then, screen code can express its needs in terms of shared interfaces:
 
 ~~~java
-// selectFactory là bước chọn bộ tạo theo nền tảng, được minh họa ở mức ý tưởng.
+// selectFactory is the step that picks a creator by platform, illustrated conceptually.
 WidgetFactory factory = selectFactory(platform);
 
 Button loginButton = factory.createButton();
 Checkbox rememberMe = factory.createCheckbox();
 ~~~
 
-Đoạn mã này chỉ phác họa **ranh giới trách nhiệm cần có**, chưa phải cách triển khai đầy đủ. Điểm cần quan sát là màn hình không tự chọn `WindowsButton` hay `MacCheckbox`. Một bộ tạo cụ thể chịu trách nhiệm cung cấp các sản phẩm tương ứng với họ của nó.
+This snippet only outlines the **needed responsibility boundary**, not a complete implementation. The point to observe is that the screen does not select `WindowsButton` or `MacCheckbox` itself. A concrete creator is responsible for supplying the products corresponding to its family.
 
-Đây chính là nhu cầu mà mẫu thiết kế **Abstract Factory** trong nhóm *Creational Design Patterns* giải quyết: **cung cấp một giao diện để tạo các họ đối tượng có liên quan hoặc phụ thuộc lẫn nhau, mà mã sử dụng không cần phụ thuộc vào những lớp cụ thể**.
+This is precisely the need addressed by the **Abstract Factory** design pattern in the *Creational Design Patterns* group: **providing an interface for creating families of related or dependent objects without client code depending on their concrete classes**.
 
-Trong ví dụ:
+In the example:
 
-| Vai trò trong bài toán | Đối tượng tương ứng |
+| Role in the problem | Corresponding element |
 | --- | --- |
-| Sản phẩm trừu tượng | `Button`, `Checkbox` |
-| Các sản phẩm cụ thể | `WindowsButton`, `WindowsCheckbox`, `MacButton`, `MacCheckbox` |
-| Bộ tạo trừu tượng | `WidgetFactory` với `createButton()` và `createCheckbox()` |
-| Các bộ tạo cụ thể dự kiến | Bộ tạo Windows và bộ tạo macOS |
-| Mã sử dụng (*client*) | Màn hình đăng nhập, Cài đặt, Hồ sơ… |
+| Abstract products | `Button`, `Checkbox` |
+| Concrete products | `WindowsButton`, `WindowsCheckbox`, `MacButton`, `MacCheckbox` |
+| Abstract creator | `WidgetFactory` with `createButton()` and `createCheckbox()` |
+| Expected concrete creators | Windows creator and macOS creator |
+| Client code | Login screen, Settings, Profile… |
 
-Một quy ước quan trọng vẫn phải được giữ: **một màn hình dùng nhất quán cùng một bộ tạo đã chọn**. Abstract Factory tập trung việc tạo từng họ, nhưng nếu mã sử dụng cố tình lấy Button từ bộ tạo Windows và Checkbox từ bộ tạo macOS thì vẫn có thể phá vỡ quy tắc. Giải pháp phát huy tác dụng khi cách cấp phát và sử dụng bộ tạo cũng tuân theo kiến trúc đã chọn.
+One important convention must still be upheld: **a screen consistently uses the same selected creator**. Abstract Factory centralizes per-family creation, but if client code intentionally takes a Button from the Windows creator and a Checkbox from the macOS creator, it can still break the rule. The solution works effectively when how the creator is provisioned and used also follows the chosen architecture.
 
-## 7. Khi nào thực sự cần cách tiếp cận này?
+## 7. When is this approach actually needed?
 
-Không phải mọi giao diện có Button và Checkbox đều cần Abstract Factory. Hãy kiểm tra bản chất thay đổi:
+Not every UI with a Button and a Checkbox needs Abstract Factory. Check the nature of the variation:
 
-| Tình huống | Nhận định |
+| Situation | Assessment |
 | --- | --- |
-| Chỉ có một loại Button với vài màu thay đổi bằng thuộc tính | Thường chỉ cần cấu hình màu, style hoặc theme |
-| Chỉ cần chọn một trong nhiều loại Button, không có sản phẩm liên quan khác | Một cơ chế tạo một sản phẩm như Factory Method hoặc hàm tạo riêng có thể đủ |
-| Cần đồng thời Button, Checkbox, TextField với các phiên bản Windows/macOS tương thích | Dấu hiệu phù hợp với Abstract Factory |
-| Các thành phần được lựa chọn độc lập, không có ràng buộc dùng chung một họ | Chưa có lý do rõ ràng để tạo một bộ tạo theo họ |
-| Sắp thêm Linux và muốn các màn hình nhận nguyên bộ thành phần Linux | Nhu cầu quản lý họ sản phẩm càng rõ |
+| Only one Button type with a few colors changed via properties | Usually only color configuration, style, or theme is needed |
+| Only need to pick one of several Button types, with no other related products | A single-product creation mechanism like Factory Method or a dedicated constructor may suffice |
+| Need Button, Checkbox, and TextField simultaneously with compatible Windows/macOS versions | Sign that fits Abstract Factory |
+| Components are chosen independently, with no constraint to share one family | No clear reason yet to build a per-family creator |
+| About to add Linux and want screens to receive an entire Linux component set | The need to manage product families becomes even clearer |
 
-Đặc biệt, nếu sự khác biệt chỉ là **giao diện trực quan có thể điều khiển bằng một hệ thống theme**, dùng theme có thể đơn giản hơn. Abstract Factory có ý nghĩa khi mỗi nền tảng cần **những phiên bản đối tượng cụ thể** với cách khởi tạo hoặc hành vi riêng, và các phiên bản đó phải được dùng theo bộ.
+In particular, if the difference is only **visual appearance controllable via a theme system**, using a theme can be simpler. Abstract Factory makes sense when each platform requires **concrete object variants** with their own initialization or behavior, and those variants must be used as a matched set.
 
-Abstract Factory cũng có một đánh đổi: thêm **một họ mới** thường thuận lợi vì bổ sung một bộ tạo và các sản phẩm cùng họ; nhưng thêm **một loại sản phẩm mới** như `Slider` đòi hỏi cập nhật hợp đồng của bộ tạo và các bộ tạo cụ thể hiện có. Đây là điều cần cân nhắc trước khi quyết định nhóm các sản phẩm nào vào cùng một factory.
+Abstract Factory also comes with a trade-off: adding **a new family** is usually straightforward because you add one creator and its same-family products; however, adding **a new product type** such as `Slider` requires updating the creator contract and existing concrete creators. This is worth weighing before deciding which products to group into the same factory.
 
-## 8. Tự kiểm tra khả năng nhận diện bài toán
+## 8. Self-check on problem recognition
 
-**Tình huống A.** Một nhóm đã có màn hình Windows dùng `WindowsButton` và `WindowsCheckbox`. Nhóm thêm màn hình Hồ sơ, trong đó lập trình viên chọn Button theo hệ điều hành nhưng dùng cố định `MacCheckbox` vì sao chép mã từ tính năng cũ.
+**Scenario A.** A team already has a Windows screen using `WindowsButton` and `WindowsCheckbox`. The team adds a Profile screen, where the developer selects the Button by operating system but hardcodes `MacCheckbox` by copying code from an old feature.
 
-- Mỗi thành phần có thể hoạt động bình thường không? **Có.**
-- Màn hình có thỏa yêu cầu phong cách không? **Không**, vì hai sản phẩm khác họ.
-- Lỗi nằm chủ yếu ở thao tác Checkbox hay cơ chế chọn đối tượng? **Ở cơ chế chọn và phối hợp tạo đối tượng.**
+- Can each component work normally on its own? **Yes.**
+- Does the screen satisfy the styling requirement? **No**, because the two products belong to different families.
+- Is the bug mainly in Checkbox behavior or in the object selection mechanism? **In the object selection and coordinated creation mechanism.**
 
-**Tình huống B.** Ứng dụng bổ sung Linux với `LinuxButton` và `LinuxCheckbox`. Mã tạo đối tượng đang được viết trực tiếp trong 15 màn hình.
+**Scenario B.** The application adds Linux with `LinuxButton` and `LinuxCheckbox`. Object creation code is written directly across 15 screens.
 
-- Những đoạn mã nào có nguy cơ phải sửa? Các nơi quyết định tạo Button và Checkbox theo nền tảng.
-- Làm thế nào giảm nguy cơ bỏ sót? Tập trung lựa chọn **một bộ tạo cho họ Linux**, để mỗi màn hình yêu cầu các loại sản phẩm qua cùng hợp đồng.
+- Which pieces of code are at risk of needing edits? Every place that decides how to create Button and Checkbox by platform.
+- How can the risk of missing a place be reduced? Centralize selection of **one creator for the Linux family**, so each screen requests product types through the same contract.
 
-**Tình huống C.** Ứng dụng chỉ đổi từ theme sáng sang theme tối; Button và Checkbox vẫn dùng nguyên lớp và nguyên hành vi, chỉ thay màu sắc.
+**Scenario C.** The application only switches from a light theme to a dark theme; Button and Checkbox keep the exact same classes and behavior, changing only colors.
 
-- Có bắt buộc dùng Abstract Factory không? **Không.** Một hệ thống theme hoặc stylesheet có thể giải quyết trực tiếp và ít phức tạp hơn.
+- Is Abstract Factory required? **No.** A theme system or stylesheet can solve this directly with less complexity.
 
-### Câu hỏi ghi nhớ
+### Review questions
 
-1. Vì sao hai đối tượng đều đúng kiểu `Button` và `Checkbox` nhưng giao diện vẫn có thể sai?
-2. Hai chiều biến thể của bài toán là gì? Hãy tự vẽ ma trận khi thêm TextField và Linux.
-3. Khi thêm một nền tảng mới, vì sao các nhánh `if`/`switch` nằm rải rác làm tăng rủi ro?
-4. Phần nào của việc tạo đối tượng nên được chuyển ra khỏi màn hình đăng nhập?
-5. Điều gì khác nhau giữa “chọn một loại Button” và “chọn một họ Button + Checkbox tương thích”?
+1. Why can two objects both have valid `Button` and `Checkbox` types yet still produce an invalid UI?
+2. What are the two dimensions of variation in this problem? Draw the matrix yourself when adding TextField and Linux.
+3. When adding a new platform, why do scattered `if`/`switch` branches increase risk?
+4. Which part of object creation should be moved out of the login screen?
+5. What is the difference between "choosing one Button variant" and "choosing a compatible Button + Checkbox family"?
 
-Nếu có thể xác định rõ **họ sản phẩm**, **các loại sản phẩm trong mỗi họ** và **ràng buộc phải dùng chúng nhất quán**, bạn đã nhận diện được động lực cốt lõi của Abstract Factory trong bài toán giao diện đa nền tảng.
+If you can clearly identify the **product families**, the **product types within each family**, and the **constraint to use them consistently**, you have recognized the core motivation of Abstract Factory in the cross-platform UI problem.

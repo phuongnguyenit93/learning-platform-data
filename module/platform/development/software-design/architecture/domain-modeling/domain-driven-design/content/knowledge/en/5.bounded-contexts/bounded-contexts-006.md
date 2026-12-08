@@ -1,232 +1,232 @@
-# Nhận diện ngữ cảnh quá lớn, quá nhỏ hoặc bị chồng lấn trách nhiệm
+# Identifying Contexts That Are Too Large, Too Small, or Have Overlapping Responsibilities
 
-Trong Domain-Driven Design (DDD), Bounded Context là ranh giới mà bên trong đó một mô hình miền và ngôn ngữ nghiệp vụ có ý nghĩa nhất quán. Ranh giới này giúp đội ngũ biết mô hình nào đang được sử dụng, quy tắc nào áp dụng và ai chịu trách nhiệm thay đổi nó. Xác định ranh giới không đơn giản là chia hệ thống thành nhiều module hoặc microservice. Một bounded context có thể được triển khai bằng một module trong ứng dụng nguyên khối, một dịch vụ độc lập hoặc nhiều thành phần kỹ thuật; điều quan trọng trước hết là ranh giới mô hình và trách nhiệm nghiệp vụ.
+In Domain-Driven Design (DDD), a Bounded Context is the boundary within which a domain model and business language have consistent meaning. This boundary helps the team know which model is being used, which rules apply, and who is responsible for changing it. Defining boundaries is not simply dividing a system into modules or microservices. A bounded context can be implemented as a module in a monolithic application, an independent service, or multiple technical components; what matters first is the model boundary and business responsibility.
 
-Nếu một context bao gồm quá nhiều năng lực và mô hình khác nhau, nó có thể trở nên quá lớn. Nếu một năng lực bị chia thành quá nhiều context nhỏ, đội ngũ phải phối hợp qua nhiều hợp đồng cho những thay đổi vốn nên được xử lý cùng nhau. Một vấn đề khác xuất hiện khi hai context cùng quyết định hoặc cập nhật một phần nghiệp vụ, khiến quyền sở hữu bị chồng lấn. Những vấn đề này làm tăng chi phí thay đổi, gây hiểu nhầm và khiến hệ thống khó tiến hóa.
+If a context encompasses too many distinct capabilities and models, it can become too large. If one capability is split into too many small contexts, teams must coordinate across many contracts for changes that should have been handled together. Another issue arises when two contexts both decide or update the same business area, causing overlapping responsibilities. These issues increase the cost of change, cause misunderstandings, and make the system difficult to evolve.
 
-Bài học này trình bày các dấu hiệu để nhận diện ba tình huống trên, cách điều tra nguyên nhân và cách điều chỉnh ranh giới dựa trên mô hình, quy tắc, quyền sở hữu và luồng thay đổi thực tế.
+This lesson presents the signs to identify these three situations, how to investigate their causes, and how to adjust boundaries based on models, rules, ownership, and actual change flows.
 
-## 1. Bounded Context là ranh giới của một mô hình nhất quán
+## 1. Bounded Context Is the Boundary of a Consistent Model
 
-Một miền nghiệp vụ lớn thường chứa nhiều subdomain và nhiều góc nhìn. Cùng một khái niệm trong đời sống có thể được mô tả khác nhau tùy theo mục tiêu của bộ phận sử dụng. Ví dụ, Catalog quan tâm cách sản phẩm được mô tả và niêm yết; Inventory quan tâm số lượng có thể bán tại từng kho; Fulfillment quan tâm đơn vị hàng hóa cần lấy, đóng gói và giao.
+A large business domain typically contains multiple subdomains and perspectives. The same real-world concept may be described differently depending on the goals of the department using it. For example, Catalog cares about how a product is described and listed; Inventory cares about sellable quantity at each warehouse; Fulfillment cares about the unit of goods to pick, pack, and ship.
 
-Bounded Context xác định phạm vi mà một mô hình cụ thể có hiệu lực. Trong phạm vi đó:
+Bounded Context defines the scope within which a specific model is valid. Within that scope:
 
-- Thuật ngữ có ý nghĩa đủ rõ và nhất quán để chuyên gia nghiệp vụ cùng đội phát triển sử dụng.
-- Các quy tắc và hành vi liên quan được diễn đạt bằng một mô hình có chủ đích.
-- Có thể xác định trách nhiệm nghiệp vụ và quyền quyết định đối với dữ liệu, trạng thái và thay đổi.
-- Các phần bên ngoài tương tác thông qua hợp đồng hoặc cơ chế tích hợp đã xác định.
+- Terms have clear and consistent enough meaning for domain experts and the development team to use.
+- Related rules and behaviors are expressed with an intentional model.
+- Business responsibility and decision authority over data, state, and changes can be identified.
+- External parts interact through defined contracts or integration mechanisms.
 
-Bounded Context không đồng nghĩa với một entity, một bảng dữ liệu, một team, một repository mã nguồn hay một microservice. Những yếu tố đó có thể giúp triển khai hoặc quản lý ranh giới, nhưng không tự tạo ra ranh giới miền đúng.
+A Bounded Context is not synonymous with an entity, database table, team, source repository, or microservice. Those elements can help implement or manage boundaries, yet they do not by themselves create proper domain boundaries.
 
-Một context có thể chứa nhiều entity và nhiều use case nếu chúng cùng phục vụ một mô hình nhất quán. Ngược lại, một entity có tên quen thuộc như `Customer`, `Product` hoặc `Order` có thể có những mô hình khác nhau ở các context khác nhau. Không nên quyết định ranh giới chỉ bằng số lượng class hoặc số lượng bảng.
+One context can contain multiple entities and multiple use cases if they serve one consistent model. Conversely, a familiar entity name such as `Customer`, `Product`, or `Order` can have different models across different contexts. Boundaries should not be decided solely by counting classes or tables.
 
-## 2. Dấu hiệu một bounded context quá lớn
+## 2. Signs a Bounded Context Is Too Large
 
-Context quá lớn thường xuất hiện khi nhiều năng lực nghiệp vụ khác nhau bị đặt chung dưới một mô hình, dù chúng có thuật ngữ, quy tắc, vòng đời hoặc nhịp thay đổi khác nhau. Ban đầu, cách gom này có thể giúp nhóm triển khai nhanh. Khi hệ thống phát triển, chi phí phối hợp và tác động dây chuyền bắt đầu tăng.
+Overly large contexts usually appear when multiple distinct business capabilities are placed under a single model even though they have different terms, rules, lifecycles, or rates of change. Initially, grouping them this way may help a team move faster. As the system grows, coordination costs and ripple effects begin to climb.
 
-### 2.1. Một thuật ngữ mang nhiều ý nghĩa trong cùng context
+### 2.1. One Term Carries Multiple Meanings Within the Same Context
 
-Một dấu hiệu đáng chú ý là cùng một tên gọi phải phục vụ nhiều nhóm với các cách hiểu khác nhau. Chẳng hạn, `Product` trong một context vừa là nội dung hiển thị trên cửa hàng, vừa là đơn vị lưu kho, vừa là mặt hàng được định giá và vừa là đối tượng dùng để lập báo cáo doanh thu.
+A notable sign is the same name having to serve multiple groups with different understandings. For instance, `Product` in one context serves simultaneously as storefront display content, warehouse storage unit, priced item, and revenue reporting object.
 
-Khi đó, class `Product` thường tích lũy nhiều thuộc tính và phương thức không liên quan trực tiếp. Một thay đổi về mô tả sản phẩm có thể ảnh hưởng đến xử lý tồn kho; thay đổi quy tắc định giá có thể buộc nhóm kho phải cập nhật dù nghiệp vụ của họ không đổi.
+When that happens, the `Product` class tends to accumulate many unrelated attributes and methods. A change to product descriptions can impact inventory handling; changing pricing rules can force the warehouse team to update even though their business rules did not change.
 
-Hãy xem xét liệu các nhóm có đang dùng cùng một từ cho những khái niệm khác nhau hay không. Nếu mỗi nhóm cần một định nghĩa, vòng đời và quy tắc riêng, mô hình có thể đang vượt quá phạm vi nhất quán của nó.
+Examine whether groups are using the same word for different concepts. If each group needs its own definition, lifecycle, and rules, the model may be exceeding its scope of consistency.
 
-### 2.2. Nhiều nhóm có lý do thay đổi độc lập
+### 2.2. Multiple Teams Have Independent Reasons to Change
 
-Context lớn thường có nhiều nhóm hoặc nhiều bên liên quan thay đổi cùng một khu vực mã nguồn vì các mục tiêu khác nhau. Ví dụ:
+Large contexts often have multiple teams or stakeholders modifying the same area of code for different goals. For example:
 
-- Nhóm Catalog thay đổi thuộc tính mô tả, danh mục và nội dung niêm yết.
-- Nhóm Inventory thay đổi quy tắc giữ hàng, điều chỉnh tồn kho và kiểm kê.
-- Nhóm Pricing thay đổi chính sách giá, chiết khấu và thời hạn hiệu lực.
-- Nhóm Fulfillment thay đổi cách phân bổ hàng, đóng gói và xử lý lô giao.
+- The Catalog team changes descriptive attributes, categories, and listing content.
+- The Inventory team changes stock reservation rules, inventory adjustments, and cycle counts.
+- The Pricing team changes pricing policies, discounts, and validity periods.
+- The Fulfillment team changes stock allocation, packing, and shipment handling.
 
-Nếu mọi thay đổi đều đi qua một context và cùng tác động lên mô hình `Product`, việc phát hành và kiểm thử trở nên nặng nề. Đây là dấu hiệu của nhiều năng lực nghiệp vụ bị gom chung, đặc biệt khi các nhóm có thể mô tả rõ những lý do thay đổi độc lập.
+If every change goes through one context and touches the same `Product` model, releasing and testing become heavy. This is a sign that multiple business capabilities have been bundled together, especially when teams can clearly articulate independent reasons to change.
 
-### 2.3. Quy tắc và trạng thái trở nên khó hiểu
+### 2.3. Rules and States Become Hard to Understand
 
-Một context có thể trở nên quá lớn khi một đối tượng phải mang trạng thái phục vụ nhiều quy trình khác nhau. Ví dụ, một trường `status` của sản phẩm lần lượt chứa `DRAFT`, `PUBLISHED`, `OUT_OF_STOCK`, `RESERVED`, `DISCONTINUED`, `DAMAGED` và `ARCHIVED`. Các trạng thái này có thể thuộc các vòng đời khác nhau: nội dung niêm yết, tồn kho, phân bổ và vòng đời thương mại.
+A context can become too large when one object must carry states serving multiple workflows. For example, a product's `status` field ends up containing `DRAFT`, `PUBLISHED`, `OUT_OF_STOCK`, `RESERVED`, `DISCONTINUED`, `DAMAGED`, and `ARCHIVED`. These statuses may belong to different lifecycles: catalog listing, inventory, allocation, and commercial lifecycle.
 
-Nếu một chuyển trạng thái cần kiểm tra quy tắc của nhiều bộ phận, cần hỏi xem những quy tắc đó có thực sự thuộc cùng một mô hình và cùng một đơn vị nhất quán hay không. Không nên tạo một state machine khổng lồ chỉ để phản ánh tất cả quy trình của doanh nghiệp.
+If a state transition needs to check rules from multiple departments, ask whether those rules truly belong to the same model and consistency unit. Do not build a giant state machine just to reflect every workflow in the enterprise.
 
-### 2.4. Thay đổi nhỏ tạo ra phạm vi ảnh hưởng lớn
+### 2.4. Small Changes Create a Large Blast Radius
 
-Một thay đổi cục bộ thường đòi hỏi nhiều nhóm cùng sửa code, cập nhật dữ liệu, chạy kiểm thử và phối hợp phát hành. Những lỗi hồi quy xảy ra ở khu vực không liên quan trực tiếp cũng là tín hiệu cần điều tra.
+A local change routinely requires multiple teams to edit code, update data, run tests, and coordinate releases. Regression bugs occurring in seemingly unrelated areas are also a signal worth investigating.
 
-Tuy nhiên, phạm vi ảnh hưởng lớn không tự động chứng minh context sai. Một quy tắc xuyên suốt hoặc một hợp đồng dùng chung có thể hợp lý. Cần tìm nguyên nhân: sự phụ thuộc đó xuất phát từ quy tắc nghiệp vụ thực sự hay từ việc các mô hình khác nhau đang bị ghép vào nhau?
+However, a broad impact scope does not automatically prove the context is wrong. A cross-cutting rule or shared contract might be legitimate. Find the root cause: does that dependency stem from a real business rule, or from disparate models being fused together?
 
-### 2.5. Một mô hình cố gắng phục vụ nhiều mức độ chi tiết
+### 2.5. One Model Attempts to Serve Multiple Levels of Detail
 
-Mô hình dùng cho màn hình catalog có thể cần tên, hình ảnh, mô tả và thuộc tính tìm kiếm. Mô hình phục vụ kho cần SKU, kích thước, vị trí lưu trữ và số lượng. Mô hình tài chính cần mã hàng, giá vốn và cách ghi nhận doanh thu. Nếu một context cố cung cấp tất cả các góc nhìn này bằng cùng một mô hình, nó có thể đã trở thành một vùng chứa dữ liệu tổng hợp hơn là mô hình miền có ranh giới rõ.
+A model for catalog screens may need name, images, description, and search attributes. A model for warehouse operations needs SKU, dimensions, storage location, and quantity. A finance model needs item code, cost basis, and revenue recognition rules. If one context tries to serve all these views with the same model, it may have turned into a generic data bucket rather than a clearly bounded domain model.
 
-## 3. Dấu hiệu một bounded context quá nhỏ
+## 3. Signs a Bounded Context Is Too Small
 
-Chia nhỏ context có thể giúp tách mô hình và trách nhiệm. Nhưng nếu ranh giới được đặt quá chi li, hệ thống phải trả chi phí tích hợp và phối hợp cho những khái niệm vốn thay đổi cùng nhau.
+Breaking contexts down can help separate models and responsibilities. However, if boundaries are drawn too finely, the system pays integration and coordination costs for concepts that naturally change together.
 
-### 3.1. Các thao tác đơn giản phải đi qua nhiều context
+### 3.1. Simple Operations Must Traverse Many Contexts
 
-Một use case thông thường cần gọi tuần tự nhiều context chỉ để hoàn thành một quy tắc nghiệp vụ nhỏ. Ví dụ, khi tạo một dòng hàng trong đơn, hệ thống phải gọi một context để kiểm tra mã sản phẩm, một context để kiểm tra đơn vị tính, một context để kiểm tra giá hiển thị và một context khác để kiểm tra chính sách bán; các context này không có trách nhiệm nghiệp vụ độc lập rõ ràng.
+A routine use case requires calling multiple contexts sequentially just to complete a small business rule. For example, when adding an order line item, the system has to call one context to validate the product code, another to check the unit of measure, another to check display price, and another to check sales eligibility; none of these contexts has clear independent business responsibility.
 
-Giao tiếp qua ranh giới có chi phí: định nghĩa hợp đồng, xử lý lỗi, timeout, retry, quan sát hệ thống, tương thích phiên bản và nhất quán dữ liệu. Nếu nhiều lời gọi chỉ để ghép các mảnh của một mô hình duy nhất, ranh giới có thể quá nhỏ.
+Crossing boundaries carries costs: contract definition, error handling, timeouts, retries, observability, version compatibility, and data consistency. If many calls exist solely to assemble pieces of a single model, the boundaries may be too small.
 
-### 3.2. Nhiều context luôn phải thay đổi cùng nhau
+### 3.2. Multiple Contexts Always Have to Change Together
 
-Nếu một thay đổi nghiệp vụ nhỏ luôn yêu cầu cập nhật đồng thời nhiều context, schema, event và hợp đồng, hãy kiểm tra xem chúng có đang cùng thực hiện một năng lực nghiệp vụ hay không.
+If a small business change always requires updating multiple contexts, schemas, events, and contracts simultaneously, check whether they are collaborating on a single business capability.
 
-Ví dụ, ba context riêng biệt cùng sở hữu các bước của một quy tắc duy nhất về điều kiện đủ tư cách mua hàng. Mỗi lần chính sách thay đổi, cả ba phải phát hành đồng bộ. Nếu không có lý do về quyền sở hữu hoặc vòng đời để tách chúng, có thể hợp nhất thành một context với mô hình nhất quán hơn.
+For example, three separate contexts each own steps of a single rule about purchase eligibility. Every time the policy changes, all three must release in lockstep. If there is no ownership or lifecycle reason to separate them, they can be merged into one context with a more cohesive model.
 
-### 3.3. Ranh giới được tạo theo cấu trúc kỹ thuật
+### 3.3. Boundaries Are Drawn Along Technical Structures
 
-Chia `CustomerEntity`, `CustomerAddress`, `CustomerContact` và `CustomerPreference` thành các context riêng chỉ vì chúng là các bảng hoặc module khác nhau thường là dấu hiệu phân ranh giới theo cấu trúc dữ liệu. Nếu các phần đó cùng phục vụ một mô hình khách hàng trong cùng phạm vi nghiệp vụ và thay đổi cùng nhau, việc tách context không mang lại lợi ích rõ ràng.
+Splitting `CustomerEntity`, `CustomerAddress`, `CustomerContact`, and `CustomerPreference` into separate contexts just because they are different tables or modules is typically a sign of drawing boundaries by data structure. If those parts serve one customer model within the same business scope and change together, splitting contexts brings no clear benefit.
 
-Tương tự, tách mỗi CRUD endpoint hoặc mỗi entity thành một dịch vụ độc lập không phải là cách xác định bounded context. Ranh giới cần bắt nguồn từ năng lực, ngôn ngữ và quy tắc nghiệp vụ.
+Similarly, turning every CRUD endpoint or every entity into an independent service is not how bounded contexts are defined. Boundaries should stem from business capabilities, language, and rules.
 
-### 3.4. Nhiều context chỉ là lớp chuyển tiếp dữ liệu
+### 3.4. Many Contexts Are Just Data-Forwarding Layers
 
-Một context nhỏ có thể không có quy tắc, chính sách hoặc vòng đời riêng; nó chỉ nhận một yêu cầu, đổi tên vài trường rồi chuyển nguyên dữ liệu sang context khác. Nếu vai trò này không phải là một ACL, adapter hoặc thành phần tích hợp có chủ đích, hãy kiểm tra xem nó có thực sự cần tồn tại như một bounded context.
+A small context might have no rules, policies, or lifecycle of its own; it merely accepts a request, renames a few fields, and forwards the payload to another context. Unless this role is an intentional ACL, adapter, or integration component, examine whether it truly needs to exist as a bounded context.
 
-Không phải mọi thành phần chuyển đổi đều vô ích. Adapter và ACL có thể bảo vệ mô hình nội bộ trước hệ thống ngoài. Điểm cần xem xét là liệu thành phần đó có đại diện cho một mô hình và trách nhiệm nghiệp vụ độc lập hay chỉ là một ranh giới bị tạo ra không có lý do.
+Not every translation component is useless. Adapters and ACLs can protect internal models from external systems. The question to consider is whether the component represents an independent model and business responsibility or merely an unnecessary boundary.
 
-### 3.5. Chi phí vận hành vượt lợi ích độc lập
+### 3.5. Operational Costs Exceed the Benefits of Independence
 
-Quá nhiều context được triển khai thành các dịch vụ nhỏ có thể làm tăng số pipeline phát hành, cấu hình, dashboard, cảnh báo, secrets, quyền truy cập và quy trình xử lý sự cố. Nếu các context không cần khả năng triển khai hoặc mở rộng độc lập, việc tách thành nhiều dịch vụ có thể gây thêm chi phí mà không cải thiện mô hình nghiệp vụ.
+Too many contexts deployed as tiny services can multiply release pipelines, configurations, dashboards, alerts, secrets, access controls, and incident runbooks. If contexts do not need independent deployment or scaling, splitting into many services adds overhead without improving the business model.
 
-Có thể giữ các bounded context như module độc lập trong một modular monolith. Tính độc lập của mô hình không bắt buộc phải đi kèm triển khai phân tán.
+Bounded contexts can be kept as independent modules inside a modular monolith. Model independence does not require distributed deployment.
 
-## 4. Dấu hiệu trách nhiệm giữa các context bị chồng lấn
+## 4. Signs Responsibilities Between Contexts Overlap
 
-Chồng lấn trách nhiệm xảy ra khi nhiều context cùng cho rằng mình có quyền quyết định, thay đổi hoặc sở hữu cùng một phần nghiệp vụ. Đây là vấn đề về quyền sở hữu mô hình và chính sách, khác với việc hai context cùng lưu một bản sao dữ liệu để phục vụ nhu cầu đọc.
+Overlapping responsibilities occur when multiple contexts claim authority to decide, modify, or own the same piece of business logic. This is an issue of model and policy ownership, distinct from two contexts storing copies of data for read needs.
 
-### 4.1. Có nhiều nguồn quyết định cho cùng một sự thật
+### 4.1. Multiple Decision Sources for the Same Fact
 
-Ví dụ, Ordering và Payment đều có thể cập nhật trường `paymentStatus` của một đơn hàng. Ordering cho rằng trạng thái là `PAID` khi nhận phản hồi thành công; Payment cho rằng chỉ được chuyển sang `PAID` sau khi xử lý đối soát. Nếu cả hai có quyền quyết định, các giá trị có thể mâu thuẫn và không rõ bên nào là nguồn có thẩm quyền.
+For example, both Ordering and Payment can update an order's `paymentStatus` field. Ordering sets the status to `PAID` upon receiving a success response; Payment maintains it should only transition to `PAID` after settlement reconciliation. If both hold decision authority, values can conflict and it becomes unclear which side is the authoritative source.
 
-Hãy xác định context sở hữu vòng đời và quy tắc của sự thật đó. Context khác có thể giữ projection hoặc bản sao phục vụ truy vấn, nhưng cần biết dữ liệu đến từ đâu, cập nhật theo cơ chế nào và không tự ý trở thành nơi quyết định thay cho chủ sở hữu.
+Identify the context that owns the lifecycle and rules of that fact. Other contexts may hold projections or copies for querying, provided they know where data originates, how it updates, and do not arbitrarily act as decision-makers on the owner's behalf.
 
-### 4.2. Hai context thực thi cùng một quy tắc theo cách khác nhau
+### 4.2. Two Contexts Enforce the Same Rule Differently
 
-Giả sử Ordering và Promotion đều tự tính điều kiện áp dụng giảm giá. Một bên kiểm tra thời hạn và nhóm khách hàng; bên kia còn kiểm tra số lượng tối đa và khả năng kết hợp khuyến mãi. Hai nơi có thể đưa ra kết quả khác nhau cho cùng một đơn.
+Suppose Ordering and Promotion both calculate discount eligibility independently. One side checks validity dates and customer segment; the other also checks max quantity and promotion stacking rules. The two places can produce different outcomes for the same order.
 
-Nếu chính sách thuộc trách nhiệm của Promotion, Ordering nên sử dụng kết quả qua hợp đồng đã xác định thay vì tự sao chép toàn bộ quy tắc. Nếu chính sách thực sự gồm hai phần có chủ sở hữu riêng, cần tách rõ phần nào do mỗi context quyết định và cách kết hợp kết quả.
+If the policy belongs to Promotion's responsibility, Ordering should consume the result through a defined contract rather than duplicating all rules. If the policy genuinely consists of two parts with separate owners, clearly divide which part each context decides and how results are combined.
 
-### 4.3. Cùng một hành động có nhiều nơi thực hiện
+### 4.3. The Same Action Is Executed in Multiple Places
 
-Ví dụ, thao tác “hủy đơn” có thể được xử lý ở Ordering, Payment và Fulfillment. Việc cả ba cùng tham gia không có nghĩa là trách nhiệm bị chồng lấn. Vấn đề xuất hiện nếu mỗi context đều tự quyết định toàn bộ đơn đã bị hủy hay chưa, tự thay đổi trạng thái của các context khác hoặc tự phát sinh hoàn tiền và giải phóng hàng mà không có quy tắc phối hợp rõ.
+For instance, the "cancel order" action may be handled across Ordering, Payment, and Fulfillment. Having all three participate does not mean responsibilities overlap. The problem appears if every context independently decides whether the whole order is cancelled, modifies other contexts' states directly, or triggers refunds and stock releases without clear coordination rules.
 
-Hãy phân biệt:
+Distinguish:
 
-- Context nào nhận và quyết định yêu cầu hủy đơn?
-- Context nào quyết định giao dịch có thể void hoặc refund?
-- Context nào quyết định hàng đã giữ có thể được giải phóng?
-- Sự kiện nào thông báo kết quả cho các bên liên quan?
-- Nếu một bước thất bại, ai điều phối xử lý tiếp theo?
+- Which context receives and decides the order cancellation request?
+- Which context decides whether the transaction can be voided or refunded?
+- Which context decides whether reserved stock can be released?
+- Which event notifies interested parties of the outcome?
+- If one step fails, who orchestrates follow-up handling?
 
-Một quy trình có thể đi qua nhiều context, nhưng mỗi quyết định cần có chủ sở hữu rõ.
+A workflow can span multiple contexts, yet each decision must have a clear owner.
 
-### 4.4. Quyền sở hữu dữ liệu không rõ ràng
+### 4.4. Unclear Data Ownership
 
-Nếu nhiều nhóm cùng sửa trực tiếp một bảng hoặc một bản ghi mà không có quy tắc phân quyền, việc thay đổi schema và xử lý lỗi trở nên rủi ro. Mỗi context cần biết dữ liệu nào là nguồn có thẩm quyền của mình, dữ liệu nào chỉ là bản sao và dữ liệu nào được nhận từ context khác.
+If multiple teams directly edit the same table or record without authority rules, schema changes and bug resolution become risky. Each context must know which data is its authoritative source, which data is only a copy, and which data is received from another context.
 
-Một database vật lý có thể chứa dữ liệu của nhiều context trong giai đoạn triển khai ban đầu. Điều đó vẫn có thể chấp nhận được nếu quyền sở hữu logic, quyền ghi và hợp đồng giữa các context rõ ràng. Ngược lại, tách database riêng cũng không tự giải quyết được chồng lấn nếu hai bên vẫn cùng quyết định một quy tắc.
+One physical database can house data for multiple contexts during early deployment phases. That can remain acceptable if logical ownership, write permissions, and contracts between contexts are clear. Conversely, separating databases does not automatically resolve overlap if both sides still decide the same rule.
 
-## 5. So sánh ba tình huống
+## 5. Comparing the Three Situations
 
-| Tình huống | Dấu hiệu điển hình | Câu hỏi chẩn đoán | Hướng xử lý thường gặp |
+| Situation | Typical Signs | Diagnostic Question | Common Resolution |
 |---|---|---|---|
-| Context quá lớn | Nhiều ngôn ngữ, quy tắc, vòng đời và lý do thay đổi khác nhau trong một mô hình | Các phần có thực sự cần cùng một mô hình và cùng thay đổi nhất quán không? | Tách theo năng lực, mô hình và quyền sở hữu nghiệp vụ |
-| Context quá nhỏ | Nhiều lời gọi và hợp đồng cho một quy tắc; các context luôn thay đổi cùng nhau | Ranh giới này có bảo vệ một mô hình hoặc trách nhiệm độc lập không? | Hợp nhất các context có cùng mô hình và nhịp thay đổi |
-| Trách nhiệm chồng lấn | Nhiều nơi cùng ghi hoặc quyết định một sự thật; quy tắc bị sao chép | Ai có quyền quyết định và ai chỉ tiêu thụ kết quả? | Chỉ định chủ sở hữu, định nghĩa hợp đồng và chuyển đổi dữ liệu |
+| Context too large | Multiple languages, rules, lifecycles, and independent reasons to change inside one model | Do these parts truly need the same model and consistent updates together? | Split by business capability, model, and ownership |
+| Context too small | Many calls and contracts for a single rule; contexts always change together | Does this boundary protect an independent model or responsibility? | Merge contexts sharing the same model and rate of change |
+| Overlapping responsibilities | Multiple places write or decide the same fact; rules are duplicated | Who holds decision authority and who merely consumes results? | Designate an owner, define contracts, and translate data |
 
-Một context có thể vừa quá lớn vừa có vùng trách nhiệm chồng lấn. Một hệ thống cũng có thể có các context nhỏ nhưng hợp lý vì chúng thuộc những nhóm nghiệp vụ độc lập. Không nên áp dụng quy tắc kích thước cố định hoặc đếm số class, endpoint, bảng để kết luận.
+A context can be both too large and have overlapping responsibility zones. A system can also have small yet sensible contexts because they belong to independent business areas. Do not apply fixed size rules or count classes, endpoints, or tables to draw conclusions.
 
-## 6. Quy trình chẩn đoán ranh giới bounded context
+## 6. Process for Diagnosing Bounded Context Boundaries
 
-Khi nghi ngờ ranh giới hiện tại không phù hợp, hãy điều tra bằng bằng chứng từ nghiệp vụ, thay đổi và vận hành. Các bước dưới đây có thể thực hiện trong workshop hoặc qua một chuỗi buổi làm việc với các nhóm.
+When suspecting current boundaries are unsuitable, investigate using evidence from business domain, change history, and operations. The steps below can be run in a workshop or across a series of working sessions with teams.
 
-### Bước 1: Liệt kê năng lực và quy trình nghiệp vụ
+### Step 1: List Business Capabilities and Workflows
 
-Ghi lại những việc doanh nghiệp cần thực hiện, ai tham gia và kết quả nào cần được tạo ra. Ví dụ trong thương mại điện tử: quản lý catalog, định giá, đặt hàng, thu tiền, quản lý tồn kho, giao hàng và chăm sóc sau bán.
+Document what the business needs to accomplish, who participates, and what outcomes must be produced. For example in e-commerce: catalog management, pricing, ordering, payment collection, inventory management, shipping, and post-sales support.
 
-Phân biệt năng lực nghiệp vụ với màn hình, bảng dữ liệu hoặc endpoint. Một màn hình có thể phục vụ nhiều năng lực; một năng lực cũng có thể được thực hiện qua nhiều màn hình.
+Distinguish business capabilities from screens, database tables, or endpoints. One screen can serve multiple capabilities; one capability can be fulfilled across multiple screens.
 
-### Bước 2: Thu thập thuật ngữ và mô hình của từng nhóm
+### Step 2: Collect Each Team's Terms and Models
 
-Hỏi từng nhóm về khái niệm quan trọng, trạng thái, sự kiện, quy tắc và các ngoại lệ họ xử lý. Đặt cùng một thuật ngữ cạnh nhau để phát hiện sự khác biệt về ý nghĩa.
+Ask each team about key concepts, states, events, rules, and exceptions they handle. Place the same term side by side to spot differences in meaning.
 
-Nếu các nhóm có cách hiểu khác nhau, ghi nhận định nghĩa theo từng nhóm trước khi kết luận cần hợp nhất hay tách context. Đừng ép mọi người dùng chung một glossary khi mô hình chưa được làm rõ.
+If teams have different understandings, record definitions per team before concluding whether to merge or split contexts. Do not force everyone into a shared glossary before models are clarified.
 
-### Bước 3: Xác định invariant và ranh giới nhất quán
+### Step 3: Identify Invariants and Consistency Boundaries
 
-Invariant là điều kiện nghiệp vụ phải luôn được bảo vệ trong phạm vi một thao tác nhất quán. Hãy xác định ai chịu trách nhiệm bảo vệ điều kiện đó, dữ liệu nào cần được cập nhật cùng nhau và khi nào có thể chấp nhận nhất quán cuối cùng.
+An invariant is a business condition that must always be protected within the scope of a consistent operation. Determine who is responsible for protecting that condition, which data must be updated together, and when eventual consistency is acceptable.
 
-Nếu nhiều quy tắc cần được thực thi cùng nhau trong một transaction hoặc một ranh giới nhất quán, đó là một tín hiệu để xem xét thiết kế mô hình và aggregate bên trong context. Tuy nhiên, aggregate và bounded context là hai loại ranh giới khác nhau; không nên suy ra rằng mỗi aggregate cần một context riêng.
+If multiple rules must be enforced together within one transaction or consistency boundary, that is a signal to examine model and aggregate design inside a context. However, aggregate and bounded context are two different kinds of boundaries; do not infer that each aggregate needs its own context.
 
-### Bước 4: Theo dõi thay đổi và phụ thuộc
+### Step 4: Track Changes and Dependencies
 
-Chọn một số thay đổi nghiệp vụ gần đây và theo dõi những module, nhóm, hợp đồng và dữ liệu bị ảnh hưởng. Hỏi:
+Pick several recent business changes and trace the affected modules, teams, contracts, and data. Ask:
 
-- Những phần nào thường thay đổi cùng nhau?
-- Những phần nào có thể thay đổi độc lập?
-- Thay đổi nào phải phát hành đồng bộ và vì sao?
-- Có phụ thuộc nào chỉ tồn tại vì các nhóm đang dùng chung một mô hình kỹ thuật?
-- Có logic nào bị sao chép ở nhiều nơi?
+- Which parts usually change together?
+- Which parts can change independently?
+- Which changes had to be released in sync and why?
+- Are there dependencies that exist solely because teams share a technical model?
+- Is any logic duplicated across multiple places?
 
-Lịch sử thay đổi thường cung cấp bằng chứng tốt hơn sơ đồ kiến trúc chỉ phản ánh thiết kế dự kiến.
+Change history often provides better evidence than architecture diagrams showing only intended design.
 
-### Bước 5: Xác định quyền sở hữu và nguồn dữ liệu có thẩm quyền
+### Step 5: Identify Ownership and Authoritative Data Sources
 
-Với mỗi khái niệm và quy tắc quan trọng, ghi rõ context nào là chủ sở hữu, context nào tiêu thụ và nơi nào chỉ giữ bản sao. Xác định ai có quyền thay đổi trạng thái, ai phát ra sự kiện và ai chịu trách nhiệm khi dữ liệu không nhất quán.
+For each key concept and rule, note which context is the owner, which consumes, and which only holds copies. Determine who has authority to change state, who emits events, and who is accountable when data becomes inconsistent.
 
-Nếu hai nhóm đều cho rằng mình sở hữu cùng một quyết định, cần giải quyết trách nhiệm ở cấp nghiệp vụ trước khi chọn công nghệ tích hợp.
+If two teams both claim ownership over the same decision, resolve responsibility at the business level before choosing integration technology.
 
-### Bước 6: So sánh lợi ích và chi phí của việc tách hoặc hợp nhất
+### Step 6: Compare Costs and Benefits of Splitting or Merging
 
-Đánh giá cả chi phí bên trong và bên ngoài ranh giới:
+Evaluate both internal and external boundary costs:
 
-- Bên trong: độ phức tạp mô hình, số lượng quy tắc, mức độ phụ thuộc giữa các phần, khả năng hiểu và kiểm thử.
-- Bên ngoài: số hợp đồng, lời gọi mạng, xử lý lỗi, đồng bộ dữ liệu, điều phối transaction, phát hành và vận hành.
+- Internal: model complexity, number of rules, coupling between parts, understandability, and testability.
+- External: number of contracts, network calls, error handling, data synchronization, transaction coordination, release, and operations.
 
-Tách context có lợi khi giúp mô hình rõ hơn, quyền sở hữu độc lập hơn và giảm tác động thay đổi. Hợp nhất có lợi khi các phần thực sự cùng phục vụ một mô hình, cùng chịu một quy tắc và thường xuyên phải phối hợp như một đơn vị.
+Splitting contexts pays off when it clarifies models, increases ownership independence, and reduces change impact. Merging pays off when parts genuinely serve one model, follow the same rules, and frequently coordinate as one unit.
 
-### Bước 7: Đề xuất ranh giới và kiểm chứng bằng kịch bản
+### Step 7: Propose Boundaries and Validate with Scenarios
 
-Vẽ context map thể hiện các context, quan hệ và luồng thông tin. Sau đó kiểm tra bằng một số use case quan trọng, trường hợp lỗi và thay đổi dự kiến. Nếu ranh giới mới làm rõ quyền sở hữu và giảm phụ thuộc không cần thiết mà vẫn thể hiện được quy tắc, đó là một ứng viên tốt.
+Draw a context map showing contexts, relationships, and information flows. Then test with key use cases, failure cases, and anticipated changes. If the new boundaries clarify ownership and reduce unnecessary dependencies while still expressing rules cleanly, they are a strong candidate.
 
 ```mermaid
 flowchart TD
-    A[Thu thập năng lực, thuật ngữ và quy tắc] --> B[Phân tích mô hình và invariant]
-    B --> C[Theo dõi thay đổi và phụ thuộc]
-    C --> D[Xác định quyền sở hữu dữ liệu và quyết định]
-    D --> E{Mô hình có nhất quán?}
-    E -->|Nhiều mô hình bị gom chung| F[Xem xét tách context]
-    E -->|Các mảnh luôn thay đổi cùng nhau| G[Xem xét hợp nhất context]
-    E -->|Nhiều nơi cùng quyết định| H[Làm rõ quyền sở hữu và hợp đồng]
-    F --> I[Kiểm chứng bằng use case và lỗi]
+    A[Collect capabilities, terms, and rules] --> B[Analyze models and invariants]
+    B --> C[Track changes and dependencies]
+    C --> D[Identify data and decision ownership]
+    D --> E{Is the model consistent?}
+    E -->|Multiple models bundled together| F[Consider splitting context]
+    E -->|Pieces always change together| G[Consider merging contexts]
+    E -->|Multiple places make the same decision| H[Clarify ownership and contracts]
+    F --> I[Validate with use cases and failures]
     G --> I
     H --> I
-    I --> J[Cập nhật context map và kế hoạch chuyển đổi]
+    I --> J[Update context map and migration plan]
 ```
 
-## 7. Ví dụ: điều chỉnh ranh giới trong nền tảng thương mại điện tử
+## 7. Example: Adjusting Boundaries in an E-Commerce Platform
 
-Giả sử ban đầu hệ thống có một context tên `Commerce` với các chức năng catalog, pricing, inventory, ordering và fulfillment. Một mô hình `Product` được dùng chung cho mọi chức năng. Theo thời gian, class này chứa thông tin mô tả, giá, tồn kho, vị trí kho, trạng thái niêm yết và dữ liệu đóng gói.
+Suppose initially the system has a context named `Commerce` with catalog, pricing, inventory, ordering, and fulfillment features. A `Product` model is shared across all features. Over time, this class accumulates descriptions, prices, stock levels, bin locations, listing status, and packing data.
 
-### 7.1. Nhận diện context quá lớn
+### 7.1. Identifying an Overly Large Context
 
-Khi khảo sát, đội ngũ nhận thấy:
+Upon investigation, the team observes:
 
-- Catalog thay đổi mô tả, hình ảnh, danh mục và nội dung hiển thị.
-- Pricing thay đổi bảng giá, quy tắc chiết khấu và thời hạn áp dụng.
-- Inventory thay đổi số lượng khả dụng, giữ hàng và điều chỉnh tồn kho.
-- Ordering quản lý yêu cầu mua và trạng thái đơn.
-- Fulfillment quản lý phân bổ, lấy hàng, đóng gói và giao hàng.
+- Catalog changes descriptions, images, categories, and display content.
+- Pricing changes price lists, discount rules, and validity periods.
+- Inventory changes available quantities, reservations, and stock adjustments.
+- Ordering manages purchase requests and order statuses.
+- Fulfillment manages allocation, picking, packing, and shipping.
 
-Các năng lực có thuật ngữ và vòng đời riêng. Nhóm đề xuất tách thành các bounded context tương ứng. Đây là một giả thuyết cần kiểm chứng bằng quy tắc và trách nhiệm thực tế, không phải kết luận chỉ vì có năm nhóm chức năng.
+These capabilities have separate terms and lifecycles. The team proposes splitting into corresponding bounded contexts. This is a hypothesis to validate against real rules and responsibilities, not a conclusion drawn merely because there are five feature groups.
 
-### 7.2. Mô hình riêng theo context
+### 7.2. Separate Models per Context
 
-Catalog có thể mô hình hóa một sản phẩm được niêm yết với thông tin khách nhìn thấy:
+Catalog can model a listed product with customer-facing information:
 
 ```java
 package catalog;
@@ -241,7 +241,7 @@ record CatalogProduct(
 ) {}
 ```
 
-Inventory có thể mô hình hóa đơn vị lưu kho và số lượng tại một địa điểm:
+Inventory can model storage units and quantities at a location:
 
 ```java
 package inventory;
@@ -261,109 +261,109 @@ record StockPosition(
 }
 ```
 
-Hai mô hình có thể liên hệ thông qua mã SKU hoặc một hợp đồng sản phẩm được công bố. Catalog không cần biết chi tiết số lượng đang giữ ở từng kho để quản lý nội dung mô tả. Inventory cũng không cần mang toàn bộ mô tả tiếp thị để thực hiện việc giữ hàng.
+Both models can relate via an SKU code or a published product contract. Catalog does not need to know details of stock reserved at each warehouse to manage descriptive content. Inventory also does not need to carry full marketing descriptions to execute stock reservations.
 
-Pricing có thể sở hữu chính sách giá và thời hạn hiệu lực; Ordering sử dụng kết quả báo giá theo hợp đồng đã thống nhất. Fulfillment có thể nhận yêu cầu xử lý hàng dựa trên SKU, số lượng và địa điểm lấy hàng. Các context trao đổi thông tin cần thiết mà không phải dùng chung toàn bộ mô hình nội bộ.
+Pricing can own pricing policies and validity periods; Ordering uses quote results via an agreed contract. Fulfillment can receive fulfillment requests based on SKU, quantity, and pick location. Contexts exchange needed information without sharing entire internal models.
 
-### 7.3. Nhận diện context quá nhỏ
+### 7.3. Identifying Contexts That Are Too Small
 
-Trong lần thiết kế tiếp theo, nhóm lại chia `ProductDescription`, `ProductImage` và `ProductCategory` thành ba dịch vụ riêng. Mỗi lần cập nhật một sản phẩm phải gọi cả ba dịch vụ; các thay đổi nội dung luôn phải phát hành cùng nhau và không có quy tắc hay quyền sở hữu độc lập. Đây có thể là dấu hiệu chia quá nhỏ. Những khái niệm đó có thể được hợp nhất trở lại thành mô hình Catalog.
+In the next design iteration, the team splits `ProductDescription`, `ProductImage`, and `ProductCategory` into three separate services. Every product update must call all three services; content changes always have to be released together and lack independent rules or ownership. This may be a sign of over-splitting. Those concepts can be merged back into the Catalog model.
 
-Điều này không có nghĩa Catalog phải quản lý luôn tồn kho hoặc giá. Quyết định hợp nhất chỉ áp dụng cho các phần cùng thuộc một mô hình nội dung sản phẩm; những năng lực có quy tắc và vòng đời riêng vẫn có thể là context khác.
+This does not mean Catalog must also manage inventory or pricing. Merging applies only to parts belonging to the same product content model; capabilities with separate rules and lifecycles can remain separate contexts.
 
-### 7.4. Nhận diện trách nhiệm chồng lấn
+### 7.4. Identifying Overlapping Responsibilities
 
-Giả sử Ordering và Inventory đều cho phép cập nhật số lượng đã giữ. Ordering giảm số lượng khi khách đặt đơn; Inventory cũng giảm số lượng khi nhận thông báo từ kho. Nếu hai bên cùng cập nhật nguồn dữ liệu có thẩm quyền, số lượng có thể bị trừ hai lần hoặc không được hoàn lại khi đơn bị hủy.
+Suppose both Ordering and Inventory allow updating reserved stock quantities. Ordering decrements quantity when a customer places an order; Inventory also decrements quantity upon receiving a warehouse notification. If both sides update the authoritative data source, quantities can be deducted twice or fail to be restored when an order is cancelled.
 
-Đội ngũ cần xác định Inventory là nơi sở hữu số lượng tồn và quyết định giữ/giải phóng hàng. Ordering gửi yêu cầu giữ hàng và nhận kết quả qua hợp đồng. Ordering có thể lưu trạng thái xử lý của đơn để phục vụ use case, nhưng không tự quyết định số lượng tồn trong Inventory.
+The team must establish Inventory as the owner of stock quantities and reservation/release decisions. Ordering sends reservation requests and receives outcomes through a contract. Ordering can store order processing status for its use cases, but does not independently decide inventory levels inside Inventory.
 
-## 8. Điều chỉnh ranh giới: tách, hợp nhất và làm rõ quyền sở hữu
+## 8. Adjusting Boundaries: Splitting, Merging, and Clarifying Ownership
 
-Sau khi chẩn đoán, có ba hướng điều chỉnh chính. Không có hướng nào nên được thực hiện chỉ vì muốn tăng hoặc giảm số lượng dịch vụ.
+After diagnosis, there are three main adjustment directions. None should be taken solely out of a desire to increase or decrease service counts.
 
-### 8.1. Tách một context quá lớn
+### 8.1. Splitting an Overly Large Context
 
-Khi một context chứa nhiều mô hình có ý nghĩa khác nhau, có thể tách theo năng lực nghiệp vụ, ngôn ngữ, vòng đời hoặc quyền sở hữu. Cần xác định:
+When one context contains multiple models with distinct meanings, it can be split by business capability, language, lifecycle, or ownership. Determine:
 
-1. Mô hình và quy tắc nào sẽ thuộc context mới?
-2. Dữ liệu nào là nguồn có thẩm quyền và ai có quyền ghi?
-3. Các context sẽ trao đổi qua event, API hay cơ chế nào?
-4. Dữ liệu cũ sẽ được chuyển đổi hoặc đồng bộ ra sao?
-5. Những use case nào cần xử lý nhất quán và những use case nào chấp nhận nhất quán cuối cùng?
+1. Which models and rules will belong to the new context?
+2. Which data is authoritative and who holds write authority?
+3. Will contexts communicate via events, APIs, or another mechanism?
+4. How will legacy data be migrated or synchronized?
+5. Which use cases require immediate consistency and which accept eventual consistency?
 
-Tách ranh giới logic trước có thể giúp nhóm đánh giá mô hình mà chưa phải phân tán triển khai. Khi có nhu cầu độc lập về phát hành, mở rộng hoặc cô lập lỗi, có thể xem xét tách thành dịch vụ sau.
+Splitting logical boundaries first lets the team evaluate the model without immediately distributing deployment. When independent release, scaling, or fault isolation needs arise, service extraction can be considered later.
 
-### 8.2. Hợp nhất các context quá nhỏ
+### 8.2. Merging Contexts That Are Too Small
 
-Khi nhiều context cùng phục vụ một mô hình, thay đổi cùng nhau và không có trách nhiệm độc lập rõ ràng, có thể hợp nhất chúng. Việc hợp nhất giúp giảm số hợp đồng và luồng điều phối, nhưng cần giữ lại các module hoặc thành phần nội bộ nếu chúng vẫn giúp tổ chức code rõ ràng.
+When multiple contexts serve one model, change together, and lack clear independent responsibilities, they can be merged. Merging reduces contract count and orchestration flows, while keeping internal modules or components where they help organize code cleanly.
 
-Hợp nhất context không nhất thiết là gom mọi class vào một package. Có thể duy trì các module con bên trong một bounded context, miễn là thuật ngữ và quy tắc nhất quán, quyền sở hữu rõ và không tạo ra các mô hình cạnh tranh.
+Merging contexts does not mean dumping every class into one package. Sub-modules can be maintained inside a bounded context as long as terminology and rules stay consistent, ownership is clear, and competing models are avoided.
 
-### 8.3. Làm rõ quyền sở hữu khi trách nhiệm chồng lấn
+### 8.3. Clarifying Ownership When Responsibilities Overlap
 
-Không phải mọi chồng lấn đều cần tách hoặc hợp nhất context. Đôi khi chỉ cần xác định một context là chủ sở hữu quyết định, các context còn lại là bên yêu cầu hoặc tiêu thụ kết quả.
+Not every overlap requires splitting or merging contexts. Sometimes it suffices to designate one context as the decision owner while remaining contexts act as requesters or outcome consumers.
 
-Ví dụ, Payment sở hữu trạng thái giao dịch; Ordering sở hữu trạng thái đơn hàng. Payment có thể phát `PaymentCaptured`; Ordering tiêu thụ sự kiện đó để cập nhật trạng thái đơn theo quy tắc của mình. Hai context cùng lưu một thông tin về thanh toán ở hai dạng khác nhau để phục vụ truy vấn vẫn có thể hợp lý, miễn là quyền sở hữu và cơ chế cập nhật rõ ràng.
+For example, Payment owns transaction status; Ordering owns order status. Payment can emit `PaymentCaptured`; Ordering consumes that event to update order status per its own rules. Having both contexts store payment-related information in two forms for querying can still be sensible, provided ownership and update mechanisms are clear.
 
-### 8.4. Chuyển đổi dần thay vì thay đổi toàn bộ cùng lúc
+### 8.4. Migrating Incrementally Instead of Big-Bang Changes
 
-Với hệ thống đang vận hành, việc đổi ranh giới có thể ảnh hưởng dữ liệu, API, event và khách hàng tích hợp. Có thể chuyển đổi theo từng bước:
+In a running system, changing boundaries can impact data, APIs, events, and integrating clients. Migration can proceed step by step:
 
-- Xác định context đích và hợp đồng mới.
-- Tạo mô hình mới và adapter để đọc dữ liệu cũ khi cần.
-- Chuyển quyền ghi về một nơi có thẩm quyền.
-- Đồng bộ hoặc di chuyển dữ liệu có kiểm soát.
-- Chuyển từng consumer sang hợp đồng mới.
-- Đối chiếu kết quả và loại bỏ đường ghi cũ sau khi không còn consumer phụ thuộc.
+- Define target contexts and new contracts.
+- Build new models and adapters to read legacy data where needed.
+- Shift write authority to one authoritative place.
+- Synchronize or migrate data in a controlled manner.
+- Move consumers one by one onto the new contract.
+- Reconcile results and retire legacy write paths once no consumers depend on them.
 
-Trong quá trình chuyển đổi, tránh để hai context cùng ghi nguồn dữ liệu có thẩm quyền. Nếu cần chạy song song tạm thời, phải có quy tắc đồng bộ, đối soát và thời điểm kết thúc rõ ràng.
+During migration, avoid letting two contexts write to the same authoritative data source simultaneously. If temporary parallel running is required, establish clear sync rules, reconciliation, and a cutover end date.
 
-## 9. Những sai lầm khi thiết kế bounded context
+## 9. Mistakes in Bounded Context Design
 
-- **Chọn ranh giới theo số lượng class hoặc bảng:** cấu trúc kỹ thuật không phản ánh đầy đủ mô hình và trách nhiệm nghiệp vụ.
-- **Đồng nhất bounded context với microservice:** tạo thêm hạ tầng phân tán trước khi hiểu ranh giới làm tăng chi phí vận hành.
-- **Tách theo phòng ban một cách máy móc:** một phòng ban có thể làm việc trên nhiều context; một context cũng có thể cần nhiều vai trò phối hợp.
-- **Gộp mọi thứ quanh một entity trung tâm:** `Customer`, `Product` hoặc `Order` có thể mang ý nghĩa khác nhau trong các context.
-- **Dùng chung database như bằng chứng về mô hình chung:** các context vẫn có thể có mô hình riêng dù đang dùng một database vật lý.
-- **Tạo nhiều nguồn có thẩm quyền:** nhiều nơi cùng quyết định một trạng thái hoặc quy tắc sẽ gây mâu thuẫn và khó đối soát.
-- **Chia nhỏ chỉ để nhóm có quyền sở hữu riêng:** ranh giới cần phục vụ mô hình và năng lực nghiệp vụ; quyền tổ chức là một yếu tố nhưng không phải yếu tố duy nhất.
-- **Hợp nhất vì muốn giảm số dịch vụ:** nếu mô hình và vòng đời thực sự khác nhau, hợp nhất có thể làm context trở nên quá lớn.
-- **Bỏ qua chi phí tích hợp:** mỗi ranh giới phân tán kéo theo hợp đồng, lỗi mạng, retry, quan sát và xử lý nhất quán.
-- **Không xem lại ranh giới:** khi sản phẩm, tổ chức hoặc quy tắc thay đổi, context map và quyền sở hữu có thể cần điều chỉnh.
+- **Choosing boundaries by class or table count:** technical structures do not fully reflect business models and responsibilities.
+- **Equating bounded context with microservice:** adding distributed infrastructure before understanding boundaries increases operational cost.
+- **Splitting mechanically by department:** one department can work across multiple contexts; one context can require multiple roles to collaborate.
+- **Grouping everything around one central entity:** `Customer`, `Product`, or `Order` can carry different meanings across contexts.
+- **Using a shared database as proof of a shared model:** contexts can still have separate models even while sharing a physical database.
+- **Creating multiple authoritative sources:** multiple places deciding the same state or rule causes conflicts and reconciliation headaches.
+- **Splitting solely so teams have separate ownership:** boundaries must serve models and business capabilities; organizational authority is one factor, not the only factor.
+- **Merging just to reduce service count:** if models and lifecycles genuinely differ, merging can bloat the context.
+- **Ignoring integration costs:** every distributed boundary brings contracts, network failures, retries, observability, and consistency handling.
+- **Failing to revisit boundaries:** as products, organizations, or rules change, context maps and ownership may need adjustment.
 
-## 10. Checklist đánh giá ranh giới
+## 10. Boundary Evaluation Checklist
 
-Khi xem xét một bounded context, hãy dùng các câu hỏi sau để thu thập bằng chứng:
+When reviewing a bounded context, use these questions to gather evidence:
 
-- [ ] Thuật ngữ và mô hình bên trong context có ý nghĩa nhất quán không?
-- [ ] Có nhiều nhóm đang dùng cùng một từ cho các khái niệm hoặc quy tắc khác nhau không?
-- [ ] Các năng lực bên trong có lý do thay đổi và vòng đời độc lập không?
-- [ ] Một thay đổi nhỏ có thường xuyên buộc nhiều nhóm sửa và phát hành cùng nhau không?
-- [ ] Các use case có phải đi qua quá nhiều context cho một quy tắc đơn giản không?
-- [ ] Các context có thực sự có trách nhiệm và mô hình riêng không?
-- [ ] Có nhiều nơi cùng ghi hoặc quyết định một sự thật nghiệp vụ không?
-- [ ] Nguồn dữ liệu có thẩm quyền và quyền sở hữu đã được xác định chưa?
-- [ ] Hợp đồng tích hợp có diễn đạt rõ ý nghĩa của dữ liệu và sự kiện không?
-- [ ] Chi phí vận hành và tích hợp có tương xứng với lợi ích của ranh giới không?
-- [ ] Đã kiểm chứng ranh giới bằng use case bình thường, ngoại lệ và thay đổi dự kiến chưa?
+- [ ] Do terms and models inside the context have consistent meaning?
+- [ ] Are multiple teams using the same word for different concepts or rules?
+- [ ] Do internal capabilities have independent reasons to change and lifecycles?
+- [ ] Does a small change frequently force multiple teams to edit and release together?
+- [ ] Must use cases traverse too many contexts for a simple rule?
+- [ ] Do contexts genuinely have distinct responsibilities and models?
+- [ ] Do multiple places write or decide the same business fact?
+- [ ] Are authoritative data sources and ownership clearly defined?
+- [ ] Do integration contracts clearly express the meaning of data and events?
+- [ ] Are operational and integration costs proportional to the boundary's benefits?
+- [ ] Have boundaries been validated with normal use cases, exceptions, and anticipated changes?
 
-Không nên cộng điểm checklist để tự động quyết định tách hay hợp nhất. Hãy dùng câu trả lời làm bằng chứng cho cuộc thảo luận với chuyên gia nghiệp vụ và các nhóm sở hữu hệ thống.
+Do not sum checklist scores to automatically decide whether to split or merge. Use the answers as evidence for discussions with domain experts and system-owning teams.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Bounded Context là ranh giới của điều gì? Vì sao nó không đồng nghĩa với microservice?
-2. Những dấu hiệu nào cho thấy một context đang chứa nhiều mô hình nghiệp vụ khác nhau?
-3. Vì sao một trường `status` có thể là dấu hiệu của nhiều vòng đời bị gom chung?
-4. Khi nào nhiều lời gọi giữa các context cho thấy ranh giới có thể quá nhỏ?
-5. Phân biệt việc nhiều context cùng tham gia một quy trình với việc chồng lấn quyền quyết định như thế nào?
-6. Vì sao hai context có thể cùng lưu một bản sao dữ liệu mà vẫn không chồng lấn trách nhiệm?
-7. Làm thế nào để xác định nguồn dữ liệu có thẩm quyền cho một khái niệm?
-8. Aggregate và Bounded Context khác nhau ở phạm vi và mục đích như thế nào?
-9. Khi tách một context lớn, cần xử lý quyền ghi, dữ liệu và hợp đồng tích hợp ra sao?
-10. Khi nào nên hợp nhất các context nhỏ và khi nào nên giữ chúng độc lập?
+1. What is a Bounded Context the boundary of? Why is it not synonymous with a microservice?
+2. What signs indicate that a context contains multiple different business models?
+3. Why can a `status` field be a sign of multiple lifecycles bundled together?
+4. When do many cross-context calls indicate boundaries may be too small?
+5. How do you distinguish multiple contexts participating in one workflow from overlapping decision authority?
+6. Why can two contexts both store a copy of data without overlapping responsibilities?
+7. How do you identify the authoritative data source for a concept?
+8. How do Aggregate and Bounded Context differ in scope and purpose?
+9. When splitting a large context, how should write authority, data, and integration contracts be handled?
+10. When should small contexts be merged, and when should they remain independent?
 
-## Kết luận
+## Conclusion
 
-Bounded Context phù hợp khi nó bảo vệ được một mô hình và ngôn ngữ nhất quán, đồng thời làm rõ trách nhiệm nghiệp vụ. Context quá lớn thường chứa nhiều mô hình, vòng đời và lý do thay đổi độc lập. Context quá nhỏ thường tạo nhiều hợp đồng và phụ thuộc cho những phần vốn cần được thay đổi cùng nhau. Trách nhiệm chồng lấn xuất hiện khi nhiều nơi cùng quyết định hoặc ghi một sự thật mà không có quyền sở hữu rõ ràng.
+A Bounded Context works well when it protects a consistent model and language while clarifying business responsibilities. Overly large contexts usually contain multiple models, lifecycles, and independent reasons to change. Overly small contexts usually create many contracts and dependencies for parts that ought to change together. Overlapping responsibilities emerge when multiple places decide or write the same fact without clear ownership.
 
-Để điều chỉnh ranh giới, hãy bắt đầu từ năng lực nghiệp vụ, thuật ngữ, invariant, lịch sử thay đổi và quyền sở hữu dữ liệu. Sau đó kiểm chứng phương án tách, hợp nhất hoặc phân định trách nhiệm bằng các use case thực tế. Mục tiêu là tạo ra các mô hình có thể hiểu, thay đổi và tích hợp với nhau một cách có chủ đích; số lượng context hay dịch vụ tự nó không phải thước đo chất lượng.
+To adjust boundaries, start from business capabilities, terminology, invariants, change history, and data ownership. Then validate options to split, merge, or clarify responsibilities using real-world use cases. The goal is creating models that can be understood, evolved, and integrated intentionally; the count of contexts or services itself is not a measure of quality.

@@ -1,124 +1,124 @@
-# Chi phí theo số phần tử, độ lớn miền khóa và số bit của khóa
+# Costs by Element Count, Key Universe Size, and Key Bit Width
 
-Khi chọn cấu trúc dữ liệu cho **khóa số nguyên**, số phần tử đang lưu chưa đủ để dự đoán thời gian và bộ nhớ. Cần phân biệt ba đại lượng: **n** là số khóa thực tế, **U** là số giá trị có thể xuất hiện trong miền khóa, và **w** là số bit cần để biểu diễn một giá trị trong miền đó. Cùng một tập có n khóa nhưng nếu U thay đổi từ vài nghìn lên 2^64, một mảng trực tiếp có thể chuyển từ lựa chọn hợp lý thành không thể cấp phát.
+When selecting a data structure for **integer keys**, the number of stored elements alone is not enough to predict time and memory. We must distinguish three quantities: **n** is the actual number of keys, **U** is the number of values that can appear in the key universe, and **w** is the number of bits needed to represent a value in that universe. With the exact same set of n keys, changing U from a few thousand to 2^64 can turn a direct array from a reasonable choice into an impossible allocation.
 
-Bài thuộc chương **Khóa số nguyên** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời phân tích bất biến cùng chi phí thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này dùng n, U, w và độ rộng word W để so sánh direct addressing, bitset, sparse set, hash set, cây có thứ tự, counting sort, radix sort và các cấu trúc chuyên biệt cho integer universe. Mục tiêu là nhìn rõ chi phí nào phụ thuộc số phần tử, chi phí nào phụ thuộc toàn miền và chi phí nào phụ thuộc số bit của khóa.
+This lesson belongs to the **Integer Keys** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while analyzing invariants and time/space costs to select suitable structures. This lesson uses n, U, w, and machine word width W to compare direct addressing, bitsets, sparse sets, hash sets, ordered trees, counting sort, radix sort, and structures specialized for integer universes. The goal is to clearly see which costs depend on element count, which depend on the entire universe, and which depend on key bit width.
 
-## 1. Ba đại lượng n, U và w
+## 1. The Three Quantities n, U, and w
 
-Gọi S là tập khóa phân biệt đang được lưu:
+Let S be the set of distinct keys currently stored:
 
-- **n = |S|**: số khóa thực tế trong tập.
-- **U**: số giá trị khóa hợp lệ có thể xuất hiện.
-- **w**: số bit cần để mã hóa một giá trị trong miền.
+- **n = |S|**: the actual number of keys in the set.
+- **U**: the number of valid key values that can appear.
+- **w**: the number of bits required to encode a value in the universe.
 
-Nếu miền là các số nguyên liên tiếp [L,H], thì:
+If the universe consists of contiguous integers [L,H], then:
 
 \[
 U=H-L+1,\qquad w=\lceil\log_2 U\rceil.
 \]
 
-Nếu dùng toàn bộ miền không dấu w-bit, thì U = 2^w. Với U = 1, về mặt toán học không cần bit để phân biệt giá trị duy nhất; các cài đặt thường vẫn dùng ít nhất một bit hoặc một kiểu lưu trữ tối thiểu.
+If using the entire w-bit unsigned range, U = 2^w. When U = 1, mathematically zero bits are needed to distinguish the single value; implementations still typically use at least one bit or a minimal storage type.
 
-Ví dụ:
+Examples:
 
-| Miền khóa | U | w tối thiểu |
+| Key Universe | U | Minimum w |
 | --- | ---: | ---: |
 | 0..255 | 256 | 8 |
-| 0..65.535 | 65.536 | 16 |
-| 0..1.000.000.000 | 1.000.000.001 | 30 |
+| 0..65,535 | 65,536 | 16 |
+| 0..1,000,000,000 | 1,000,000,001 | 30 |
 | 0..2^64-1 | 2^64 | 64 |
 
-Với tập hợp không có phần tử trùng, n <= U. Nếu bài toán lưu đa tập (multiset), số bản ghi n có thể lớn hơn U vì một khóa được xuất hiện nhiều lần.
+For a set without duplicates, n <= U. If the problem stores a multiset, record count n can exceed U because a single key may appear multiple times.
 
-## 2. Vì sao không thể chỉ phân tích theo n?
+## 2. Why Can't We Analyze Solely by n?
 
-Một hash set thường cấp phát bucket theo số phần tử thực tế. Ngược lại, direct-address table cần một ô cho mọi khóa trong miền, kể cả khi hầu hết ô trống.
+A hash set typically allocates buckets proportional to the actual element count. Conversely, a direct-address table requires one slot for every key in the universe, even when most slots sit empty.
 
-Giả sử cả ba ứng dụng đều lưu n = 80.000 khóa:
+Suppose all three applications store n = 80,000 keys:
 
-| U | Tỷ lệ n/U | Nhận xét |
+| U | Ratio n/U | Notes |
 | ---: | ---: | --- |
-| 100.000 | 80% | Mảng trực tiếp có thể hợp lý |
-| 1.000.000.000 | 0,008% | Mảng trực tiếp rất lãng phí |
-| 2^64 | Gần 0 | Không thể cấp phát mảng theo miền |
+| 100,000 | 80% | A direct array can be reasonable |
+| 1,000,000,000 | 0.008% | A direct array is very wasteful |
+| 2^64 | Nearly 0 | Impossible to allocate a universe-sized array |
 
-Do đó, phát biểu “membership O(1)” chưa đủ để chọn cấu trúc. Cần hỏi thêm bộ nhớ có tỷ lệ với U hay n, chi phí khởi tạo là bao nhiêu, và có cần duyệt theo thứ tự hay không.
+Thus, saying "O(1) membership" is not enough to choose a structure. We also need to ask whether memory scales with U or n, what initialization costs, and whether ordered traversal is required.
 
-## 3. Độ rộng khóa và mô hình word-RAM
+## 3. Key Width and the Word-RAM Model
 
-Phân tích thuật toán thường dùng mô hình **word-RAM**: máy xử lý một từ máy gồm W bit trong O(1) thời gian. Nếu khóa có w <= W bit, các phép so sánh, cộng/trừ, dịch bit và truy cập chỉ số thường được xem là O(1).
+Algorithm analysis typically uses the **word-RAM** model: the machine processes a W-bit machine word in O(1) time. If a key has w <= W bits, comparisons, addition/subtraction, bit shifts, and indexed accesses are usually treated as O(1).
 
-Máy 64-bit thường được mô hình hóa với W = 64. Một khóa unsigned 32-bit hoặc 64-bit vừa trong một word.
+A 64-bit machine is commonly modeled with W = 64. An unsigned 32-bit or 64-bit key fits inside a single word.
 
-Nếu khóa rộng hơn một word, nó cần nhiều word để biểu diễn. Đặt:
+If a key is wider than one word, it needs multiple words to represent. Let:
 
 \[
 t=\left\lceil\frac{w}{W}\right\rceil.
 \]
 
-Khi đó, đọc hoặc hash toàn bộ khóa có thể cần O(t) thời gian; so sánh hai số nguyên lớn có thể cần O(t) trong worst case. Cộng, trừ và dịch số nguyên lớn cũng xử lý nhiều limb/word. Vì vậy, “hash O(1)” thường ngầm giả định khóa vừa một word hoặc chi phí đọc khóa được xem là hằng số.
+Then reading or hashing the entire key can take O(t) time; comparing two large integers can take O(t) in the worst case. Adding, subtracting, and shifting large integers also processes multiple limbs/words. Thus "O(1) hash" implicitly assumes keys fit in one word or key-reading cost is treated as constant.
 
-## 4. Word complexity và bit complexity
+## 4. Word Complexity and Bit Complexity
 
-Có hai cách đếm công việc:
+There are two ways to count work:
 
-- **Word complexity:** đếm số thao tác trên word W bit.
-- **Bit complexity:** đếm công việc theo tổng số bit của dữ liệu.
+- **Word complexity:** counts operations on W-bit words.
+- **Bit complexity:** counts work in terms of total bits of data.
 
-Nếu khóa 32-bit trên máy 64-bit, so sánh có thể là một thao tác word. Nếu khóa dài 10.000 bit, một phép so sánh hoặc hash phải đọc nhiều word. Hai thuật toán cùng thực hiện O(log n) phép so sánh có thể có chi phí khác nhau nếu một thuật toán so sánh khóa 32-bit còn thuật toán kia so sánh số nguyên lớn.
+For 32-bit keys on a 64-bit machine, a comparison can be a single word operation. For 10,000-bit keys, a comparison or hash must read many words. Two algorithms both performing O(log n) comparisons can have very different real costs if one compares 32-bit keys while the other compares big integers.
 
-Khi đề bài có số nguyên độ dài tùy ý, cần ghi rõ:
+When a problem involves arbitrary-length integers, clarify:
 
-1. w tối đa là bao nhiêu?
-2. W của mô hình máy là bao nhiêu?
-3. Phép hash và so sánh có được tính O(1) hay tính theo t = ceil(w/W)?
-4. Thuật toán có duyệt từng bit hoặc từng digit của khóa không?
+1. What is the maximum w?
+2. What is W in the machine model?
+3. Are hashing and comparison counted as O(1) or scaled by t = ceil(w/W)?
+4. Does the algorithm inspect keys bit by bit or digit by digit?
 
-## 5. Direct addressing: thao tác theo khóa, bộ nhớ theo U
+## 5. Direct Addressing: Operations by Key, Space by U
 
-Direct-address table dùng một mảng có U ô. Với khóa x trong miền [L,H], chỉ số trực tiếp là:
+A direct-address table uses an array of U slots. For key x in universe [L,H], the direct index is:
 
 \[
 slot(x)=x-L.
 \]
 
-Mỗi ô có thể lưu trạng thái có/không hoặc một giá trị gắn với khóa. Vì vị trí được tính trực tiếp từ khóa, contains, add và remove đều O(1) trong word-RAM.
+Each slot stores presence state or a value attached to the key. Because the position is computed directly from the key, `contains`, `add`, and `remove` are all O(1) in word-RAM.
 
-| Thao tác | Thời gian | Bộ nhớ |
+| Operation | Time | Space |
 | --- | --- | --- |
 | contains(x) | O(1) | O(U) |
 | add(x) | O(1) | O(U) |
 | remove(x) | O(1) | O(U) |
-| Quét toàn miền | O(U) | O(U) |
+| Scan entire universe | O(U) | O(U) |
 
-Nếu mỗi ô lưu một word W bit, bộ nhớ là O(U) words, tương đương O(UW) bits. Khởi tạo một mảng U ô cũng tốn O(U) thời gian. Vì vậy direct addressing phù hợp khi U đủ nhỏ hoặc phần lớn miền được sử dụng.
+If each slot holds one W-bit word, space is O(U) words, equivalent to O(UW) bits. Initializing a U-slot array also takes O(U) time. Therefore, direct addressing fits when U is small enough or most of the universe is used.
 
-## 6. Bitset: một bit cho mỗi khóa
+## 6. Bitset: One Bit per Key
 
-Nếu chỉ cần lưu membership, một bit cho mỗi khóa tiết kiệm hơn một word cho mỗi khóa:
+If only membership needs to be stored, one bit per key saves much more memory than one word per key:
 
 \[
 bit[slot(x)]\in\{0,1\}.
 \]
 
-Số byte dữ liệu thô cần thiết là:
+Raw data bytes required:
 
 \[
 \left\lceil\frac{U}{8}\right\rceil.
 \]
 
-Ví dụ U = 1.000.000.000 cần 125.000.000 byte, xấp xỉ 119,2 MiB, chưa tính metadata. Một mảng 64-bit với một ô cho mỗi khóa sẽ cần khoảng 8 GB.
+For example, U = 1,000,000,000 requires 125,000,000 bytes, roughly 119.2 MiB, excluding metadata. A 64-bit array with one slot per key would require roughly 8 GB.
 
-Với word có W bit, có thể xác định word index và bit offset, rồi bật/tắt/kiểm tra bằng OR, AND và mask. Mỗi thao tác trên một word là O(1). Quét toàn bitset cần O(U/W) lần đọc word; nếu xuất từng khóa đang bật, còn có chi phí O(n).
+With W-bit words, we compute a word index and bit offset, then set/clear/test via OR, AND, and masks. Each single-word operation is O(1). Scanning the entire bitset takes O(U/W) word reads; emitting every active key adds O(n) cost.
 
 ~~~python
 class IntegerBitSet:
     def __init__(self, min_key, max_key):
         if type(min_key) is not int or type(max_key) is not int:
-            raise TypeError("Miền khóa phải là số nguyên")
+            raise TypeError("Key bounds must be integers")
         if min_key > max_key:
-            raise ValueError("Miền khóa không hợp lệ")
+            raise ValueError("Invalid key universe")
 
         self.min_key = min_key
         self.universe_size = max_key - min_key + 1
@@ -126,10 +126,10 @@ class IntegerBitSet:
 
     def _position(self, key):
         if type(key) is not int:
-            raise TypeError("Khóa phải là số nguyên")
+            raise TypeError("Key must be an integer")
         slot = key - self.min_key
         if not 0 <= slot < self.universe_size:
-            raise ValueError("Khóa nằm ngoài miền")
+            raise ValueError("Key outside universe")
         return divmod(slot, 8)
 
     def add(self, key):
@@ -157,103 +157,103 @@ active.discard(107)
 assert not active.contains(107)
 ~~~
 
-Bitset chỉ lưu trạng thái membership. Nếu mỗi khóa cần một payload hoặc nhiều metadata, cần thêm mảng giá trị hoặc chọn cấu trúc khác.
+A bitset stores only membership state. If each key needs a payload or extra metadata, an auxiliary value array or another structure is needed.
 
-## 7. Sparse set: duyệt N phần tử nhưng vẫn cấp phát theo U
+## 7. Sparse Set: Iterating N Elements While Allocating by U
 
-Sparse set kết hợp hai mảng:
+A sparse set combines two arrays:
 
-- sparse có U ô, ánh xạ khóa về vị trí trong dense.
-- dense lưu N phần tử đang hoạt động ở đầu mảng.
+- `sparse` has U slots, mapping keys to positions in `dense`.
+- `dense` stores the N active elements at the front of the array.
 
-Membership kiểm tra vị trí sparse[x] có nằm trong [0,N) và dense tại vị trí đó có đúng bằng x hay không. Khi xóa, chuyển phần tử cuối dense vào chỗ trống rồi cập nhật ánh xạ ngược.
+Membership checks whether `sparse[x]` lies in [0,N) and `dense` at that position equals x. Deletion swaps the last element of `dense` into the vacated slot and updates the reverse mapping.
 
-| Thao tác | Thời gian |
+| Operation | Time |
 | --- | --- |
 | contains | O(1) |
 | add | O(1) |
-| remove bằng swap-with-last | O(1) |
-| Duyệt phần tử đang có | O(n) |
-| Khởi tạo sparse | O(U) |
+| remove via swap-with-last | O(1) |
+| Iterate present elements | O(n) |
+| Initialize sparse | O(U) |
 
-Bộ nhớ là O(U+n) words, vì sparse vẫn cần một ô cho mỗi giá trị trong miền. Sparse set phù hợp khi U vừa đủ nhỏ để cấp phát, N có thể nhỏ hơn U đáng kể và cần duyệt nhanh các phần tử đang hoạt động. Nếu U cực lớn, hash set thường tiết kiệm hơn.
+Memory is O(U+n) words, since `sparse` still requires one slot for every value in the universe. A sparse set fits when U is small enough to allocate, N can be significantly smaller than U, and fast iteration over active elements is needed. If U is huge, a hash set is usually more economical.
 
-## 8. Hash set: bộ nhớ theo n và thời gian kỳ vọng
+## 8. Hash Set: Space by n and Expected Time
 
-Hash set lưu các khóa thực sự có mặt trong bảng băm, không cần một ô cho mọi giá trị trong miền. Bộ nhớ thường là O(n), cộng phần trống để giữ load factor và metadata.
+A hash set stores only the keys actually present in a hash table, without reserving a slot for every value in the universe. Space is typically O(n), plus slack to maintain load factor and metadata.
 
-| Thao tác | Trung bình/kỳ vọng | Worst case |
+| Operation | Average/Expected | Worst Case |
 | --- | --- | --- |
 | Lookup | O(1) | O(n) |
 | Insert | O(1) | O(n) |
 | Delete | O(1) | O(n) |
-| Duyệt toàn bộ | O(n) | O(n) |
-| Bộ nhớ | O(n) | O(n) theo capacity |
+| Iterate all | O(n) | O(n) |
+| Space | O(n) | O(n) by capacity |
 
-Các cận O(1) là kỳ vọng khi hàm băm phân bố tốt và bảng được quản lý tải hợp lý; chúng không phải bảo đảm worst-case. Nếu khóa vừa một word, hash có thể được xem là O(1). Với khóa w-bit lớn hơn W, đọc toàn bộ khóa để hash có thể tốn O(ceil(w/W)).
+The O(1) bounds are expected when the hash function distributes well and table load is properly managed; they are not worst-case guarantees. If keys fit in one word, hashing can be treated as O(1). For w-bit keys larger than W, reading the full key to hash can take O(ceil(w/W)).
 
-Hash set phù hợp khi U rất lớn so với n, khóa có thể âm hoặc không nằm trong một khoảng liên tục, và thao tác chính là membership/add/remove.
+A hash set fits when U is very large compared to n, keys may be negative or non-contiguous, and the primary operations are membership/add/remove.
 
-## 9. Cây có thứ tự: chi phí theo n và so sánh khóa
+## 9. Ordered Trees: Cost by n and Key Comparisons
 
-Balanced BST như AVL hoặc Red-Black Tree duy trì thứ tự giữa các khóa. Nó hỗ trợ:
+A balanced BST such as an AVL or Red-Black Tree maintains ordering among keys. It supports:
 
-- Tìm, thêm, xóa trong O(log n) phép so sánh.
-- Min/max trong O(log n), hoặc O(1) nếu giữ con trỏ cực trị.
-- Predecessor/successor trong O(log n).
-- Range query trong O(log n + r), với r là số kết quả.
+- Search, insert, delete in O(log n) comparisons.
+- Min/max in O(log n), or O(1) if maintaining extremum pointers.
+- Predecessor/successor in O(log n).
+- Range query in O(log n + r), where r is the number of output keys.
 
-Nếu một phép so sánh khóa w-bit cần O(ceil(w/W)) word operations, chi phí tìm kiếm có thể là:
+If comparing w-bit keys requires O(ceil(w/W)) word operations, lookup cost can be:
 
 \[
 O\left(\log n\cdot\left\lceil\frac{w}{W}\right\rceil\right).
 \]
 
-Khi w <= W, biểu thức trở thành O(log n) theo word-RAM. Cây có thứ tự phù hợp khi cần predecessor, successor hoặc duyệt theo thứ tự; hash set không duy trì thứ tự khóa.
+When w <= W, this reduces to O(log n) in word-RAM. Ordered trees fit when predecessor, successor, or ordered traversal is required; hash sets do not maintain key order.
 
-## 10. Bảng so sánh cấu trúc membership
+## 10. Comparison Table of Membership Structures
 
-| Cấu trúc | Membership | Bộ nhớ | Phụ thuộc chính |
+| Structure | Membership | Space | Primary Dependency |
 | --- | --- | --- | --- |
-| Direct addressing | O(1) | O(U) words | Miền U |
-| Bitset | O(1) | O(U) bits | Miền U |
-| Sparse set | O(1) | O(U+n) words | Miền U và tập đang hoạt động |
-| Hash set | O(1) kỳ vọng | O(n) | Số khóa n và chất lượng hash |
-| Balanced BST | O(log n) | O(n) | Số khóa n và chi phí so sánh |
+| Direct addressing | O(1) | O(U) words | Universe U |
+| Bitset | O(1) | O(U) bits | Universe U |
+| Sparse set | O(1) | O(U+n) words | Universe U and active set |
+| Hash set | O(1) expected | O(n) | Key count n and hash quality |
+| Balanced BST | O(log n) | O(n) | Key count n and comparison cost |
 
-Không có cấu trúc thắng trong mọi trường hợp. Direct addressing và bitset có truy cập trực tiếp nhưng tốn theo U; hash set tiết kiệm theo n nhưng không có thứ tự; balanced BST chậm hơn về membership nhưng hỗ trợ truy vấn thứ tự.
+No single structure wins in every situation. Direct addressing and bitsets offer direct access but cost proportional to U; hash sets scale with n yet lack ordering; balanced BSTs are slower for membership yet support ordered queries.
 
-## 11. Counting sort: chi phí theo khoảng giá trị R
+## 11. Counting Sort: Cost by Value Range R
 
-Counting sort phù hợp khi khóa nằm trong khoảng hẹp [L,H]. Đặt:
+Counting sort fits when keys lie in a narrow range [L,H]. Let:
 
 \[
 R=H-L+1.
 \]
 
-Thuật toán tạo mảng đếm R ô, duyệt n phần tử để tăng bộ đếm tại slot x-L, rồi phát lại giá trị theo thứ tự.
+The algorithm allocates a count array of R slots, iterates over n elements to increment counts at slot `x-L`, and emits values in sorted order.
 
-- Thời gian: O(n+R).
-- Bộ nhớ phụ: O(R) nếu chỉ đếm; phiên bản stable có output riêng cần thêm O(n).
+- Time: O(n+R).
+- Auxiliary space: O(R) if counting only; a stable version with a separate output array needs an extra O(n).
 
-Nếu R = O(n), thuật toán có thể chạy tuyến tính theo n. Nếu n = 100.000 nhưng R = 10^9, việc tạo mảng đếm đã quá tốn kém.
+If R = O(n), the algorithm can run in linear time in n. If n = 100,000 yet R = 10^9, allocating the count array is already too expensive.
 
 ~~~python
 def counting_sort_integers(values, min_key, max_key):
     if type(min_key) is not int or type(max_key) is not int:
-        raise TypeError("Biên miền phải là số nguyên")
+        raise TypeError("Range bounds must be integers")
     if min_key > max_key:
-        raise ValueError("Miền khóa không hợp lệ")
+        raise ValueError("Invalid key universe")
 
     universe_size = max_key - min_key + 1
     counts = [0] * universe_size
 
     for value in values:
         if type(value) is not int:
-            raise TypeError("Giá trị phải là số nguyên")
+            raise TypeError("Values must be integers")
         slot = value - min_key
         if not 0 <= slot < universe_size:
-            raise ValueError("Có khóa nằm ngoài miền")
+            raise ValueError("Key outside range")
         counts[slot] += 1
 
     output = []
@@ -267,40 +267,40 @@ assert counting_sort_integers(values, 0, 9) == [3, 3, 4, 5, 7, 9]
 assert counting_sort_integers([-3, 2, 0, -3], -3, 2) == [-3, -3, 0, 2]
 ~~~
 
-Phiên bản trên sắp xếp số nguyên và không cần output stable theo payload. Nếu sắp xếp bản ghi có payload, dùng mảng prefix-sum và duyệt đầu vào ngược để tạo output ổn định.
+The version above sorts bare integers without needing stable payload ordering. When sorting records with payloads, use a prefix-sum array and iterate input in reverse to produce stable output.
 
-## 12. Radix sort: chi phí theo số bit w
+## 12. Radix Sort: Cost by Bit Width w
 
-Radix sort xử lý khóa theo từng nhóm bit thay vì so sánh toàn bộ khóa. Chọn mỗi digit có r bit, cơ số B = 2^r. Số lượt cần thiết:
+Radix sort processes keys digit by digit (bit groups) rather than comparing whole keys. Choose r bits per digit, base B = 2^r. Number of passes required:
 
 \[
 d=\left\lceil\frac{w}{r}\right\rceil.
 \]
 
-Nếu mỗi lượt dùng stable counting sort, thời gian là:
+If each pass uses stable counting sort, time is:
 
 \[
 O(d(n+B))=
 O\left(\left\lceil\frac{w}{r}\right\rceil(n+2^r)\right).
 \]
 
-Bộ nhớ phụ thường là O(n+B). Digit nhỏ làm số lượt tăng nhưng bucket ít; digit lớn giảm số lượt nhưng mảng đếm tăng theo hàm mũ. Ví dụ khóa 64-bit với r = 8 cần 8 lượt, mỗi lượt có 256 bucket.
+Auxiliary space is typically O(n+B). Small digits increase passes but use fewer buckets; large digits reduce passes yet grow the count array exponentially. For instance, 64-bit keys with r = 8 require 8 passes of 256 buckets each.
 
-Với số nguyên âm, một cách đơn giản là trừ giá trị nhỏ nhất khỏi mọi phần tử. Phép biến đổi x' = x - min(A) giữ nguyên thứ tự và tạo ra các số không âm; sau khi sắp xếp, cộng lại min(A).
+For negative integers, a simple approach subtracts the minimum element from every element. The transformation `x' = x - min(A)` preserves order and yields non-negative integers; after sorting, add `min(A)` back.
 
-## 13. Cài đặt LSD radix sort theo từng byte
+## 13. Implementing LSD Radix Sort Byte by Byte
 
-Ví dụ dưới đây xử lý số nguyên âm và dương bằng cách dịch theo giá trị nhỏ nhất. Mỗi lượt dùng counting sort ổn định trên một digit. Số bit cần xử lý phụ thuộc vào max(A)-min(A), không nhất thiết bằng độ rộng của kiểu số nguyên gốc.
+The example below handles negative and positive integers by shifting by the minimum value. Each pass applies stable counting sort on one digit. The number of bits processed depends on `max(A)-min(A)`, not necessarily the original integer type width.
 
 ~~~python
 def radix_sort_integers(values, bits_per_digit=8):
     if type(bits_per_digit) is not int or bits_per_digit <= 0:
-        raise ValueError("bits_per_digit phải là số nguyên dương")
+        raise ValueError("bits_per_digit must be a positive integer")
     if not values:
         return []
 
     if any(type(value) is not int for value in values):
-        raise TypeError("Mọi giá trị phải là số nguyên")
+        raise TypeError("All values must be integers")
 
     minimum = min(values)
     data = [value - minimum for value in values]
@@ -317,7 +317,7 @@ def radix_sort_integers(values, bits_per_digit=8):
             digit = (value >> shift) & mask
             counts[digit] += 1
 
-        # Prefix sum: counts[digit] là số phần tử <= digit.
+        # Prefix sum: counts[digit] is the number of elements <= digit.
         for digit in range(1, base):
             counts[digit] += counts[digit - 1]
 
@@ -337,125 +337,124 @@ values = [9, -4, 2, -10, 0, 2, 255, -1]
 assert radix_sort_integers(values) == sorted(values)
 ~~~
 
-Tính ổn định của từng lượt là thiết yếu với LSD radix sort: khi xử lý digit cao hơn, thứ tự đã sắp xếp theo digit thấp hơn phải được bảo toàn cho các phần tử có cùng digit hiện tại.
+Stability of each pass is essential for LSD radix sort: when processing a higher digit, the relative order established by lower digits must be preserved for elements sharing the current digit.
 
-Python hỗ trợ số nguyên độ dài tùy ý. Các phép dịch, trừ và bit_length trên số rất lớn có chi phí theo số limb; công thức O(d(n+B)) là số thao tác theo digit trong mô hình word-RAM, chưa tính chi phí nội bộ của big integer.
+Python supports arbitrary-precision integers. Shifting, subtracting, and `bit_length` on very large integers scale with limb count; the formula O(d(n+B)) counts digit-level operations in word-RAM, excluding internal big-integer overhead.
 
-## 14. Khi nào counting sort và radix sort phù hợp?
+## 14. When Are Counting Sort and Radix Sort Suitable?
 
-| Đặc điểm dữ liệu | Counting sort | Radix sort |
+| Data Characteristic | Counting Sort | Radix Sort |
 | --- | --- | --- |
-| Khoảng giá trị R nhỏ | Rất phù hợp | Có thể dùng |
-| U rất lớn so với n | Thường không phù hợp | Thường phù hợp nếu w vừa phải |
-| Khóa có độ rộng hữu hạn | Không phải yếu tố chính | Khai thác trực tiếp w |
-| Bộ nhớ phụ | O(R), hoặc O(R+n) stable | O(n+2^r) |
-| Số lượt | Một lần đếm và phát lại | ceil(w/r) lượt |
+| Small value range R | Very suitable | Can be used |
+| U huge compared to n | Usually unsuitable | Often suitable if w is moderate |
+| Fixed-width keys | Not the primary factor | Exploits w directly |
+| Auxiliary space | O(R), or O(R+n) stable | O(n+2^r) |
+| Number of passes | One count and emit pass | ceil(w/r) passes |
 
-Comparison sort là lựa chọn tổng quát khi khóa không có miền hữu hạn thuận lợi hoặc khi yêu cầu ổn định/độ phức tạp triển khai quan trọng hơn. Cận dưới Omega(n log n) của sorting theo so sánh không áp dụng trực tiếp cho counting/radix sort vì chúng khai thác miền giá trị và biểu diễn bit.
+Comparison sort is the general choice when keys lack a favorable finite range or when stability/implementation simplicity matters more. The Omega(n log n) lower bound of comparison-based sorting does not directly apply to counting/radix sort because they exploit value ranges and bit representations.
 
-## 15. Trie và cấu trúc khai thác độ rộng khóa
+## 15. Tries and Structures Exploiting Key Width
 
-Binary trie đọc lần lượt w bit của khóa. Tìm kiếm, thêm và xóa cơ bản có O(w) thời gian; trie không nén có thể cần O(nw) node trong trường hợp xấu.
+A binary trie reads the w bits of a key sequentially. Basic search, insertion, and deletion take O(w) time; an uncompressed trie can need O(nw) nodes in the worst case.
 
-Các cấu trúc chuyên biệt có thể cải thiện truy vấn theo thứ tự:
+Specialized structures can accelerate order queries:
 
-- **van Emde Boas tree:** với U = 2^w, hỗ trợ membership, predecessor và successor trong O(log w) thời gian, nhưng bản chuẩn dùng O(U) bộ nhớ.
-- **x-fast trie:** hash tiền tố ở từng độ sâu, tìm tiền tố dài nhất bằng binary search; predecessor/successor O(log w) kỳ vọng, bộ nhớ O(nw).
-- **y-fast trie:** chỉ đưa khoảng n/w đại diện vào x-fast trie và lưu khóa trong bucket nhỏ; predecessor/successor O(log w) kỳ vọng, bộ nhớ O(n) kỳ vọng.
+- **van Emde Boas tree:** with U = 2^w, supports membership, predecessor, and successor in O(log w) time, but the standard version uses O(U) space.
+- **x-fast trie:** hashes prefixes at each depth and finds the longest prefix via binary search; O(log w) expected predecessor/successor, O(nw) space.
+- **y-fast trie:** puts only roughly n/w representatives in an x-fast trie and keeps keys in small buckets; O(log w) expected predecessor/successor, O(n) expected space.
 
-Các cấu trúc này chỉ đáng cân nhắc khi predecessor/successor là thao tác quan trọng và miền khóa nguyên phù hợp. Balanced BST thường đơn giản hơn và có O(log n) cho các truy vấn thứ tự.
+These structures are only worth considering when predecessor/successor queries are critical and the integer key universe fits. Balanced BSTs are usually simpler and give O(log n) for ordered queries.
 
-## 16. Coordinate compression: biến miền lớn thành miền rank nhỏ
+## 16. Coordinate Compression: Turning a Large Universe into Small Ranks
 
-Nếu biết trước các khóa sẽ xuất hiện, có thể nén tọa độ:
+If the keys that will appear are known in advance, apply coordinate compression:
 
-1. Lấy các khóa phân biệt.
-2. Sắp xếp tăng dần.
-3. Gán khóa nhỏ nhất rank 0, khóa kế tiếp rank 1, ...
-4. Dùng rank làm chỉ số cho mảng, Fenwick tree hoặc segment tree.
+1. Collect the distinct keys.
+2. Sort in ascending order.
+3. Assign the smallest key rank 0, the next rank 1, ...
+4. Use ranks as indices into an array, Fenwick tree, or segment tree.
 
-Ví dụ:
+Example:
 
 ~~~text
-Khóa gốc:   [-1000000, 7, 500, 9000000000]
-Rank:       [0,        1, 2,   3]
+Original keys: [-1000000, 7, 500, 9000000000]
+Rank:          [0,        1, 2,   3]
 ~~~
 
-Nén tọa độ cần O(n log n) thời gian và O(n) bộ nhớ cho việc sắp xếp/lưu ánh xạ. Nó giữ thứ tự so sánh nhưng không giữ khoảng cách số học: hai khóa cách nhau 1 và hai khóa cách nhau hàng tỷ vẫn có thể trở thành hai rank liên tiếp. Nếu bài toán cần độ dài khoảng thật, phải giữ khóa gốc hoặc trọng số khoảng.
+Coordinate compression takes O(n log n) time and O(n) space to sort and store the mapping. It preserves comparison order, yet discards arithmetic distance: two keys differing by 1 and two keys differing by billions can both become adjacent ranks. If the problem needs true interval lengths, retain original keys or interval weights.
 
-## 17. Ví dụ chọn cấu trúc theo n, U và w
+## 17. Examples of Choosing Structures by n, U, and w
 
-Giả sử n = 100.000:
+Suppose n = 100,000:
 
-| Miền khóa | U | w xấp xỉ | Cấu trúc nên cân nhắc |
+| Key Universe | U | Approximate w | Structures to Consider |
 | --- | ---: | ---: | --- |
-| 0..200.000 | 200.001 | 18 bit | Bitset, sparse set, counting sort |
-| 0..1.000.000.000 | 1.000.000.001 | 30 bit | Hash set, radix sort; bitset nếu 119 MiB chấp nhận được |
-| 0..2^64-1 | 2^64 | 64 bit | Hash set, balanced BST, radix sort |
-| Số nguyên 4096-bit | Rất lớn | 4096 bit | Hash set/BST với chi phí hash/compare theo độ rộng; radix nhiều lượt |
+| 0..200,000 | 200,001 | 18 bits | Bitset, sparse set, counting sort |
+| 0..1,000,000,000 | 1,000,000,001 | 30 bits | Hash set, radix sort; bitset if 119 MiB is acceptable |
+| 0..2^64-1 | 2^64 | 64 bits | Hash set, balanced BST, radix sort |
+| 4096-bit integers | Huge | 4096 bits | Hash set/BST with width-scaled hash/compare; multi-pass radix |
 
-Với miền 30-bit, bitset cần khoảng 125 MB dữ liệu bit thô; mảng direct-address 64-bit cần khoảng 8 GB; counting sort có thể cần một tỷ bộ đếm. Hash set lưu theo n nên thường thực tế hơn nếu chỉ có 100.000 khóa.
+With a 30-bit universe, a bitset needs roughly 125 MB of raw bit data; a 64-bit direct-address array needs roughly 8 GB; counting sort could need one billion counters. A hash set scales with n and is therefore much more practical with only 100,000 keys.
 
-Các con số trên là ước lượng bậc độ lớn. Bộ nhớ thực tế còn phụ thuộc kiểu phần tử, capacity, allocator, cache và overhead của runtime.
+These numbers are order-of-magnitude estimates. Actual memory also depends on element types, capacity, allocator, cache, and runtime overhead.
 
-## 18. Lỗi thường gặp khi phân tích chi phí
+## 18. Common Mistakes in Cost Analysis
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Chỉ xét n, bỏ qua U | Chọn mảng trực tiếp quá lớn | Tính U và tỷ lệ n/U |
-| Đồng nhất U với w | Tính sai số bit hoặc bộ nhớ | U xấp xỉ 2^w; w là số bit |
-| Giả định mọi số nguyên có chi phí O(1) | Đánh giá thấp hash/compare big integer | Dùng t = ceil(w/W) |
-| Bỏ qua chi phí khởi tạo | Chỉ tính thao tác sau khi cấp phát | Tính O(U) khi tạo mảng trực tiếp |
-| Dùng counting sort với R quá lớn | Tốn bộ nhớ và thời gian O(R) | Cân nhắc radix sort hoặc comparison sort |
-| Chọn digit radix quá lớn | Mảng đếm 2^r tăng nhanh | Chọn r theo cache và bộ nhớ |
-| Dùng radix sort không stable ở từng lượt | Kết quả LSD có thể sai | Giữ thứ tự tương đối trong mỗi pass |
-| Dùng khóa âm làm chỉ số trực tiếp | Truy cập sai ô | Dùng offset x-L |
-| Nén tọa độ rồi quên ánh xạ ngược | Không khôi phục được khóa gốc | Lưu mảng khóa đã sắp xếp |
-| Coi hash set O(1) là worst-case | Ước lượng quá lạc quan | Ghi rõ expected và giả định hash |
-| Bỏ qua overhead và cache | Ước lượng bộ nhớ/thời gian thiếu thực tế | Benchmark trên workload thật |
+| Looking only at n, ignoring U | Picking an overly large direct array | Compute U and ratio n/U |
+| Equating U with w | Miscalculating bits or memory | U is roughly 2^w; w is bit count |
+| Assuming every integer has O(1) cost | Underestimating big-integer hash/compare | Use t = ceil(w/W) |
+| Ignoring initialization cost | Counting only post-allocation operations | Account for O(U) when creating direct arrays |
+| Using counting sort with huge R | Wastes O(R) space and time | Consider radix sort or comparison sort |
+| Choosing radix digit size too large | Count array 2^r grows rapidly | Choose r according to cache and memory |
+| Using an unstable radix pass | LSD results can be wrong | Preserve relative order within each pass |
+| Using negative keys directly as indices | Accesses wrong slots | Use offset `x-L` |
+| Compressing coordinates and forgetting reverse map | Cannot recover original keys | Keep the sorted key array |
+| Treating hash set O(1) as worst-case | Overly optimistic estimates | State expected and hash assumptions clearly |
+| Ignoring overhead and cache effects | Unrealistic memory/time predictions | Benchmark on realistic workloads |
 
-Ngoài ra, cần kiểm tra tràn số khi tính H-L+1, x-L hoặc kích thước cấp phát trong ngôn ngữ dùng số nguyên cố định. Phải xác thực miền khóa trước khi truy cập mảng.
+Additionally, check for overflow when computing `H-L+1`, `x-L`, or allocation sizes in languages with fixed-width integers. Validate key bounds before array access.
 
-## 19. Quy trình chọn cấu trúc theo workload
+## 19. Workflow for Choosing a Structure by Workload
 
-Khi gặp bài toán khóa số nguyên, hãy phân tích theo thứ tự:
+When facing an integer-key problem, analyze in order:
 
-1. **Đếm n:** có bao nhiêu khóa đang lưu?
-2. **Xác định miền:** khóa nằm trong [L,H] hay toàn bộ miền w-bit?
-3. **Tính U:** với miền liên tục, U = H-L+1.
-4. **Tính w:** w = ceil(log2 U); xác định khóa có vừa word W không.
-5. **Chọn membership:** direct addressing/bitset nếu U nhỏ; sparse set nếu cần duyệt dense; hash set nếu U lớn so với n.
-6. **Chọn truy vấn thứ tự:** balanced BST hoặc cấu trúc integer-specific nếu cần predecessor/successor.
-7. **Chọn thuật toán sắp xếp:** counting sort khi R nhỏ; radix sort khi w hữu hạn và miền rộng; comparison sort cho trường hợp tổng quát.
-8. **Tính bit cost:** nếu w > W, cộng chi phí đọc/hash/so sánh nhiều word.
-9. **Ước lượng bộ nhớ:** phân biệt words, bits, O(U), O(n) và overhead thực tế.
-10. **Benchmark:** đo dữ liệu thật, tỷ lệ n/U, phân bố khóa và tần suất thao tác.
+1. **Count n:** how many keys are stored?
+2. **Identify the universe:** do keys lie in [L,H] or the full w-bit universe?
+3. **Compute U:** for a contiguous universe, `U = H-L+1`.
+4. **Compute w:** `w = ceil(log2 U)`; determine whether keys fit in a machine word W.
+5. **Choose membership:** direct addressing/bitset if U is small; sparse set if dense iteration is needed; hash set if U is large relative to n.
+6. **Choose ordered queries:** balanced BST or integer-specific structure if predecessor/successor is needed.
+7. **Choose sorting algorithm:** counting sort when R is small; radix sort when w is finite and range is wide; comparison sort for general cases.
+8. **Include bit costs:** if w > W, add multi-word read/hash/compare costs.
+9. **Estimate memory:** distinguish words, bits, O(U), O(n), and practical overhead.
+10. **Benchmark:** measure real data, n/U ratio, key distribution, and operation frequencies.
 
-## 20. Câu hỏi tự kiểm tra và bài tập
+## 20. Self-Check Questions and Exercises
 
-1. n, U và w biểu diễn ba đại lượng nào?
-2. Vì sao hai tập có cùng n nhưng U khác nhau có thể cần cấu trúc khác nhau?
-3. Direct addressing có membership O(1) nhưng bộ nhớ O(U) vì sao?
-4. Bitset cần bao nhiêu byte để biểu diễn U trạng thái?
-5. Sparse set khác direct-address table ở cách duyệt phần tử đang có thế nào?
-6. Vì sao hash set có O(1) kỳ vọng nhưng O(n) worst case?
-7. Khi w lớn hơn W, hash và so sánh khóa có thể tốn O(ceil(w/W)) vì sao?
-8. Counting sort có thời gian O(n+R) phù hợp với miền nào?
-9. Radix sort với digit r bit cần bao nhiêu lượt?
-10. Vì sao mỗi lượt LSD radix sort phải stable?
-11. Predecessor khác membership như thế nào?
-12. Vì sao van Emde Boas tree có thể tốn O(U) bộ nhớ dù truy vấn O(log w)?
-13. Coordinate compression giữ tính chất nào và làm mất thông tin nào?
-14. Nếu n nhỏ nhưng U = 2^64, nên tránh cấu trúc nào?
-15. Vì sao một thuật toán ít word operations hơn vẫn có thể chậm hơn trong thực tế?
+1. What three quantities do n, U, and w represent?
+2. Why can two sets with the same n but different U require different structures?
+3. Why does direct addressing have O(1) membership yet O(U) space?
+4. How many bytes does a bitset need to represent U states?
+5. How does a sparse set differ from a direct-address table when iterating active elements?
+6. Why does a hash set have O(1) expected time yet O(n) worst case?
+7. When w exceeds W, why can hashing and comparing keys cost O(ceil(w/W))?
+8. For which universes is counting sort with O(n+R) time suitable?
+9. How many passes does radix sort with r-bit digits require?
+10. Why must every pass of LSD radix sort be stable?
+11. How does predecessor differ from membership?
+12. Why can a van Emde Boas tree take O(U) space despite O(log w) queries?
+13. Which property does coordinate compression preserve and which information does it lose?
+14. If n is small while U = 2^64, which structures should be avoided?
+15. Why can an algorithm with fewer word operations still be slower in practice?
 
-**Bài tập ngắn**
+**Short Exercises**
 
-- Một tập có 500 ID trong miền 0..999. Hãy xác định n, U, w và tính số byte bitset tối thiểu.
-- Một tập có 1.000 khóa trong miền [0,10^9). Giải thích vì sao direct-address table và counting sort không phù hợp.
-- Với khóa 64-bit và digit 8-bit, tính số lượt radix sort.
-- Với miền [-20,30], viết công thức offset để ánh xạ khóa sang chỉ số mảng.
-- Một hệ thống cần membership, predecessor và range query. So sánh hash set với balanced BST.
+- A set has 500 IDs in range 0..999. Determine n, U, w and compute minimum bitset bytes.
+- A set has 1,000 keys in [0,10^9). Explain why a direct-address table and counting sort are unsuitable.
+- With 64-bit keys and 8-bit digits, compute the number of radix sort passes.
+- For universe [-20,30], write the offset formula mapping keys to array indices.
+- A system needs membership, predecessor, and range queries. Compare a hash set with a balanced BST.
 
-**Ghi nhớ:** n đo số phần tử thực tế, U đo số khóa có thể có, w đo số bit của khóa và W là số bit một word máy. Direct addressing/bitset có thao tác O(1) nhưng bộ nhớ theo U; hash set có bộ nhớ theo n và thao tác O(1) kỳ vọng; counting sort phụ thuộc n+R; radix sort phụ thuộc số lượt theo w. Khi khóa lớn hơn một word, chi phí hash và so sánh còn phụ thuộc số word cần đọc. Hãy phân tích cả n, U, w, W và ngân sách bộ nhớ trước khi chọn cấu trúc.
-
+**Key Takeaways:** n measures actual elements, U measures possible keys, w measures key bit width, and W is machine word width. Direct addressing/bitsets give O(1) operations with space by U; hash sets give space by n and O(1) expected operations; counting sort depends on n+R; radix sort depends on passes by w. When keys exceed one word, hashing and comparison costs also depend on the number of words read. Always analyze n, U, w, W, and memory budget before choosing a structure.

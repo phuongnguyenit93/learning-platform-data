@@ -1,14 +1,14 @@
-# Kiểm thử HTTP header, mã hóa, cookie và redirect
+# Testing HTTP Headers, Encoding, Cookies, and Redirects
 
-Một ứng dụng Java triển khai lên **Apache Tomcat** có thể trả HTTP 200, vượt unit test, nhưng vẫn gặp lỗi khi dùng thật: tiếng Việt thành ký tự `�`, phiên đăng nhập mất sau HTTPS redirect, cookie thiếu `Secure`, trình duyệt chặn CORS, cache lưu nhầm dữ liệu cá nhân hoặc POST vô tình chạy lại sau redirect. Các lỗi này thường nằm ở **giao ước HTTP giữa client, proxy, Connector, Servlet và browser**, chứ không chỉ ở business method.
+A Java application deployed to **Apache Tomcat** can return HTTP 200 and pass unit tests yet fail in real use: Vietnamese text turns into `�`, login sessions vanish after an HTTPS redirect, cookies lack `Secure`, browsers block CORS, caches store private user data, or a POST unexpectedly replays after a redirect. These failures lie in the **HTTP contract across client, proxy, Connector, Servlet, and browser**, not inside business methods alone.
 
-Bài học thuộc chương **Kiểm thử** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, tập trung kiểm tra đường đi HTTP end-to-end khi Tomcat phục vụ Java Servlet/Jakarta web application: request và response headers, charset/byte encoding, content compression, cookie và session security, redirect semantics, proxy/TLS effects và các kiểm thử tự động có thể lặp lại. Các ví dụ dùng **Tomcat 11.x / Jakarta Servlet 6.1 / Java 17+**; giả định lab có WAR `shop.war` và base URL `http://127.0.0.1:8080/shop`, trừ khi ghi chú khác.
+This lesson belongs to the **Testing** chapter of the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module and focuses on end-to-end HTTP verification when Tomcat serves a Java Servlet/Jakarta web application: request and response headers, charset/byte encoding, content compression, cookies and session security, redirect semantics, proxy/TLS effects, and repeatable automated tests. Examples use **Tomcat 11.x / Jakarta Servlet 6.1 / Java 17+**; lab examples assume a `shop.war` artifact at base URL `http://127.0.0.1:8080/shop`, unless noted otherwise.
 
-**Nguyên tắc xuyên suốt:** đừng chỉ kiểm tra “có header” hoặc “status là 200”. Phải kiểm tra **giá trị, điều kiện xuất hiện, sự vắng mặt khi cần, trạng thái client nhận được, chuỗi redirect và hành vi của trình duyệt** tại đúng tầng HTTP.
+**Core principle:** Never check only "header exists" or "status is 200." Verify **exact values, conditions of presence, mandatory absence when required, client-received state, full redirect chains, and browser enforcement** at the appropriate HTTP layer.
 
-## 1. Kiểm thử tại những ranh giới nào?
+## 1. At Which Boundaries Should You Test?
 
-### 1.1. Sơ đồ đường đi của request
+### 1.1. Request Path Diagram
 
 ~~~mermaid
 flowchart LR
@@ -23,33 +23,33 @@ flowchart LR
     E --> B
 ~~~
 
-Đường này giải thích vì sao một header do Servlet đặt có thể bị proxy sửa/xóa, vì sao scheme `https` bên ngoài thành `http` trên backend, hoặc vì sao `Set-Cookie` đúng khi gọi Tomcat trực tiếp nhưng khác khi qua CDN.
+This path explains why a header set by a Servlet can be rewritten or stripped by a proxy, why external `https` becomes `http` at the backend, or why `Set-Cookie` looks right when hitting Tomcat directly yet breaks through a CDN.
 
-### 1.2. Ba cấp kiểm thử
+### 1.2. Three Testing Layers
 
-| Cấp | Gọi ở đâu? | Tìm lỗi gì? |
+| Layer | Where Called? | What Bugs It Catches |
 |---|---|---|
-| Unit/Servlet API | Filter/Servlet xử lý giả lập | Logic đặt header, chọn status, URL |
-| Integration qua socket HTTP | Tomcat đang chạy, client HTTP thật | Connector, parser, encoding, cookies, redirect |
-| End-to-end qua proxy/TLS/browser | Domain và topology giống production | TLS termination, CORS, SameSite, cookie store, cache, redirects |
+| Unit / Servlet API | Mocked Filter/Servlet processing | Header-setting logic, status selection, URL construction |
+| Integration over HTTP sockets | Running Tomcat with real HTTP client | Connector, parser, encoding, cookies, redirects |
+| End-to-end via proxy/TLS/browser | Production-like domains and topology | TLS termination, CORS, `SameSite`, cookie store, caching, redirects |
 
-Một `MockHttpServletResponse` giúp xác nhận code gọi `setHeader` nhưng **không chứng minh byte thực trên socket** hoặc proxy/CDN giữ nguyên header. Với vấn đề encoding/cookie/redirect, cần ít nhất một bộ test HTTP thật.
+A `MockHttpServletResponse` confirms code called `setHeader`, yet **never proves wire bytes** or that proxies/CDNs preserve the header. Encoding, cookie, and redirect tests require real HTTP verification.
 
-### 1.3. Lập hợp đồng HTTP kiểm thử trước
+### 1.3. Define the HTTP Contract First
 
-Ví dụ hợp đồng cho ứng dụng `/shop`:
+Sample contract for `/shop`:
 
-- `GET /api/products` trả JSON, `Content-Type: application/json`, bytes UTF-8.
-- `POST /api/orders` hợp lệ trả 201 (API) hoặc 303 tới trang kết quả (form UI), theo thiết kế.
-- `POST /login` trả session cookie chỉ qua HTTPS; cookie có `Secure`, `HttpOnly` và chính sách `SameSite`.
-- `GET /account` không được cache công khai và không trả nội dung khi thiếu phiên.
-- Redirect sau đăng nhập luôn tới đường dẫn nội bộ đã cho phép, không chuyển sang domain tùy ý.
-- HTTP→HTTPS redirect xảy ra ở đúng edge/Connector theo topology, không lặp vô hạn.
-- Browser CORS preflight chỉ cấp quyền cho origin được phép; không wildcard kèm credentials.
+- `GET /api/products` returns JSON with `Content-Type: application/json` and UTF-8 bytes.
+- Valid `POST /api/orders` returns 201 (API) or 303 to a confirmation page (form UI), by design.
+- `POST /login` sets the session cookie only over HTTPS, with `Secure`, `HttpOnly`, and configured `SameSite`.
+- `GET /account` forbids public caching and returns no private data without a valid session.
+- Post-login redirects target only allowlisted internal paths, never arbitrary external domains.
+- HTTP→HTTPS redirects happen at the intended edge/Connector layer without infinite loops.
+- Browser CORS preflight permits only allowlisted origins; never wildcard `*` with credentials.
 
-**Các tiêu chí trên là ví dụ hợp đồng**, không phải mặc định mọi Tomcat app đều phải dùng cùng một response code hoặc cookie name.
+**These criteria are contract examples**, not universal rules forcing every Tomcat app to share identical status codes or cookie names.
 
-### 1.4. Mỗi test phải biết nó quan sát cái gì
+### 1.4. Every Test Must Know What It Is Observing
 
 ~~~text
 run_id: http-contract-2026-11
@@ -65,13 +65,13 @@ proxy_tls_termination: enabled
 expected_contract_version: v3
 ~~~
 
-Khi lỗi chỉ xuất hiện ở production, những thông tin này giúp loại trừ biến nhiễu như cache, redirect rewriting, browser behavior và khác biệt bản Tomcat.
+When bugs appear only in production, these details isolate confounding factors like caching, redirect rewriting, browser differences, and Tomcat version drift.
 
-## 2. Các quy tắc nền tảng của HTTP headers
+## 2. Foundational Rules of HTTP Headers
 
-### 2.1. Request và response có vai trò khác nhau
+### 2.1. Requests and Responses Play Distinct Roles
 
-Ví dụ request:
+Example request:
 
 ~~~http
 GET /shop/api/products?q=caf%C3%A9 HTTP/1.1
@@ -83,7 +83,7 @@ Cookie: JSESSIONID=example-session-id
 
 ~~~
 
-Ví dụ response:
+Example response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -94,52 +94,52 @@ Vary: Accept-Encoding
 {"query":"café","items":[]}
 ~~~
 
-Đây là các message minh họa, không có nghĩa mọi response đều có `Vary` hoặc `Content-Length` như nhau. HTTP/2 dùng cơ chế framing và pseudo-headers; công cụ có thể **hiển thị** HTTP/2 headers khác biểu diễn HTTP/1.1 trên wire.
+These are illustrative messages; not every response carries `Vary` or `Content-Length`. HTTP/2 uses binary framing and pseudo-headers, so tools may **display** HTTP/2 headers differently from HTTP/1.1 wire syntax.
 
-### 2.2. Tên header không phân biệt hoa/thường
+### 2.2. Header Names Are Case-Insensitive
 
-`Content-Type`, `content-type` và `CONTENT-TYPE` là cùng một field name theo semantics HTTP. Test không nên fail chỉ vì proxy trả field name chữ thường.
+`Content-Type`, `content-type`, and `CONTENT-TYPE` represent the identical HTTP field name. Tests must not fail just because a proxy lowercases header names.
 
-Trong Jakarta Servlet:
+In Jakarta Servlet:
 
 ~~~java
 String contentType = request.getHeader("content-type");
 ~~~
 
-Với response client, dùng lookup case-insensitive theo API HTTP library, không tự tìm chuỗi `"Content-Type:"` bằng so khớp chữ hoa/thường trên raw log.
+In HTTP client tests, use your client library's case-insensitive lookup API instead of raw case-sensitive string matching like `"Content-Type:"` on text dumps.
 
-### 2.3. Header đơn trị và đa trị
+### 2.3. Single-Valued vs. Multi-Valued Headers
 
-Các response có thể chứa nhiều field lines cùng tên:
+Responses may emit multiple header lines with the same name:
 
 ~~~http
 Set-Cookie: JSESSIONID=abc; Path=/shop; HttpOnly; Secure
 Set-Cookie: theme=dark; Path=/shop; SameSite=Lax
 ~~~
 
-**Không nối nhiều `Set-Cookie` thành một string phân tách dấu phẩy rồi parse bằng `split(",")`.** Dấu phẩy có thể xuất hiện trong các giá trị hợp lệ khác (ví dụ `Expires`), và `Set-Cookie` có xử lý đặc biệt. Dùng HTTP client API lấy **danh sách** header values, hoặc bộ parser cookie phù hợp.
+**Never join multiple `Set-Cookie` headers with commas and parse them via `split(",")`.** Commas appear inside valid attributes such as `Expires`, and `Set-Cookie` has special folding exceptions. Always retrieve **lists** of header values via the HTTP client API or a dedicated cookie parser.
 
-Trong Servlet, `response.addHeader(name, value)` thêm giá trị; `response.setHeader(name, value)` thay giá trị hiện có theo API contract. Test phải phát hiện tình huống Filter ghi đè header app đặt trước đó.
+In Servlets, `response.addHeader(name, value)` appends a value, whereas `response.setHeader(name, value)` replaces existing values per the Servlet API. Tests should catch Filters accidentally overwriting headers set earlier by the application.
 
-### 2.4. Không phụ thuộc thứ tự header
+### 2.4. Do Not Depend on Header Ordering
 
-Headers không có thứ tự giao ước cố định. Proxy có thể thay thứ tự, tách/gộp một số fields hợp lệ, hoặc tự thêm `Date` và `Via`. Test nên xác nhận semantic values thay vì so sánh từng dòng raw theo vị trí.
+HTTP headers have no fixed wire order. Proxies may reorder headers, split or fold certain list-valued fields, or inject `Date` and `Via`. Assert semantic values rather than line-by-line positional text diffs.
 
-Ngoại lệ quan trọng: các field như `Set-Cookie` cần giữ riêng các giá trị, và một số list-valued fields có semantics riêng; không gộp tất cả theo một quy tắc tự viết.
+Important exception: fields like `Set-Cookie` must retain separate header entries, and certain list-valued fields have distinct semantics; do not write custom naive header-merging code.
 
-### 2.5. Header thuộc hop và header thuộc end-to-end
+### 2.5. Hop-by-Hop vs. End-to-End Headers
 
-`Connection`, `Keep-Alive`, `Transfer-Encoding` và các hop-by-hop headers khác có thể bị proxy xử lý/loại bỏ. Nếu thử qua HTTP/2, chúng còn có hạn chế riêng.
+`Connection`, `Keep-Alive`, `Transfer-Encoding`, and other hop-by-hop headers may be consumed or stripped by proxies, and carry special restrictions under HTTP/2.
 
-Không assert `Connection: keep-alive` phải có trong mọi response; với HTTP/2, điều đó có thể sai về giao thức. Kiểm thử theo protocol version thực tế, không áp cùng mẫu text HTTP/1.1 cho mọi đường truyền.
+Never assert that `Connection: keep-alive` appears in every response; under HTTP/2 that is protocol-invalid. Test against the real negotiated protocol rather than forcing HTTP/1.1 text templates onto every transport.
 
-### 2.6. Quy tắc không gửi dữ liệu nhạy cảm trong header test
+### 2.6. Never Expose Sensitive Data in Header Tests
 
-Không dùng token production hoặc `JSESSIONID` thật làm test fixture. Dùng tài khoản staging riêng, redact `Authorization`, `Cookie`, `Set-Cookie` trong report/log và không commit file cookie jar chứa session vào repository.
+Never use production tokens or real `JSESSIONID` values in test fixtures. Use dedicated staging accounts, redact `Authorization`, `Cookie`, and `Set-Cookie` in reports/logs, and never commit cookie jars holding active sessions to Git.
 
-## 3. Kiểm thử response headers bằng curl
+## 3. Inspecting Response Headers with `curl`
 
-### 3.1. Xem status và tất cả response headers
+### 3.1. Viewing Status and All Response Headers
 
 ~~~bash
 curl --silent --show-error \
@@ -148,9 +148,9 @@ curl --silent --show-error \
   http://127.0.0.1:8080/shop/api/products
 ~~~
 
-`--dump-header -` in headers ra stdout và `--output /dev/null` bỏ body. Lệnh phù hợp shell Unix; Windows PowerShell nên xác nhận đang gọi executable `curl.exe`, không dựa vào alias khác. Đọc cả final response nếu proxy trả nhiều tầng status như `100 Continue`.
+`--dump-header -` writes headers to stdout while `--output /dev/null` discards the body. This syntax suits Unix shells; on Windows PowerShell, ensure you invoke `curl.exe` explicitly rather than a shell alias. Inspect the final response headers when proxies emit interim statuses like `100 Continue`.
 
-### 3.2. Gửi request headers có kiểm soát
+### 3.2. Sending Controlled Request Headers
 
 ~~~bash
 curl --silent --show-error \
@@ -161,9 +161,9 @@ curl --silent --show-error \
   http://127.0.0.1:8080/shop/api/products
 ~~~
 
-Kiểm tra server có trả `Content-Type` đúng contract và xử lý locale nếu endpoint hỗ trợ localization. Gửi `Accept-Language: vi-VN` **không bảo đảm** application tự dịch nội dung sang tiếng Việt nếu app không có logic tương ứng.
+Verify that the server returns the contracted `Content-Type` and applies localization if supported. Sending `Accept-Language: vi-VN` **does not force** an app to translate output into Vietnamese if it lacks localization logic.
 
-### 3.3. Kiểm tra raw request/response khi cần
+### 3.3. Inspecting Raw Request/Response Traces When Needed
 
 ~~~bash
 curl --verbose \
@@ -171,34 +171,34 @@ curl --verbose \
   http://127.0.0.1:8080/shop/api/products
 ~~~
 
-`--verbose` hữu ích khi debug protocol, TLS, redirect và headers nhưng có thể lộ credentials/cookies. Chỉ chạy với test secrets, không chia sẻ log raw ra kênh công khai. Dùng `--trace` càng phải thận trọng vì có thể log body.
+`--verbose` helps debug protocol versions, TLS, redirects, and headers, yet can expose credentials or cookies. Run it only with test secrets and never paste raw traces into public channels. Be even more cautious with `--trace`, which dumps bodies as well.
 
-### 3.4. Không nhầm HEAD và GET
+### 3.4. Do Not Confuse `HEAD` with `GET`
 
 ~~~bash
 curl --head \
   http://127.0.0.1:8080/shop/api/products
 ~~~
 
-`--head` gửi HEAD request. Một Servlet có thể xử lý HEAD khác GET (hoặc Tomcat/Servlet API sinh HEAD qua `doGet` theo cơ chế framework). Vì thế **không dùng HEAD làm kết luận đầy đủ cho GET**. Khi muốn thấy headers của GET, dùng `--dump-header - --output /dev/null` mà không đổi method.
+`--head` sends a `HEAD` request. A Servlet or framework may handle `HEAD` differently from `GET` (or Tomcat/Servlet API may synthesize `HEAD` via `doGet`). **Never treat `HEAD` as complete proof of `GET` behavior.** To inspect `GET` headers cleanly, use `--dump-header - --output /dev/null` without changing the method.
 
-### 3.5. Assert bằng công cụ, không nhìn bằng mắt
+### 3.5. Assert Programmatically, Never by Eyeball
 
-Một kiểm thử nên kiểm tra:
+Automated checks should verify:
 
-- Status đúng với scenario.
-- `Content-Type` có MIME đúng và charset đúng khi contract yêu cầu.
-- Không có header xung đột/nhạy cảm.
-- `Cache-Control` đúng cho endpoint public/private.
-- `Set-Cookie` có đúng số dòng/thuộc tính.
-- `Location` đúng trong redirect.
-- Security headers chỉ xuất hiện trong điều kiện phù hợp (ví dụ HSTS qua HTTPS).
+- Status matches the scenario.
+- `Content-Type` has the expected MIME type and charset when required.
+- No conflicting or sensitive leaked headers.
+- `Cache-Control` matches public vs. private endpoint policies.
+- `Set-Cookie` has exact entries and security attributes.
+- `Location` is accurate on redirects.
+- Security headers appear only under right conditions (e.g., HSTS on HTTPS).
 
-Tránh test kiểu “file chứa chuỗi `200`” vì có thể khớp body/header khác.
+Avoid brittle assertions like "output contains `200`" that can match body content or timestamps.
 
-## 4. Content-Type, Accept, caching và negotiation
+## 4. `Content-Type`, `Accept`, Caching, and Negotiation
 
-### 4.1. MIME type khác charset
+### 4.1. MIME Type vs. Charset
 
 ~~~http
 Content-Type: text/html; charset=UTF-8
@@ -206,38 +206,38 @@ Content-Type: application/json
 Content-Type: application/octet-stream
 ~~~
 
-`Content-Type` mô tả **kiểu biểu diễn** của body. `charset`, khi áp dụng, mô tả cách decode các ký tự từ bytes. `Accept` mô tả các kiểu mà client muốn nhận; server có thể trả `406 Not Acceptable` theo content negotiation implementation, hoặc có lựa chọn khác phù hợp contract.
+`Content-Type` identifies the **representation media type**. `charset`, when applicable, specifies how characters map to bytes. `Accept` states what media types the client prefers; servers may return `406 Not Acceptable` or fall back per negotiation contract.
 
-JSON trao đổi qua HTTP theo chuẩn hiện hành sử dụng UTF-8 trong tình huống thông dụng; tham số `charset` cho `application/json` không có ý nghĩa chuẩn hóa giống MIME text. Hãy **kiểm tra bytes JSON hợp lệ và decoded string**, không chỉ bắt buộc literal `charset=UTF-8` trong mọi JSON response.
+Under current HTTP/JSON standards, `application/json` defaults to UTF-8 and the `charset` parameter is neither standard nor meaningful the way it is for `text/*`. **Verify valid UTF-8 JSON bytes and decoded strings** rather than requiring literal `charset=UTF-8` on every JSON header.
 
-### 4.2. Content-Language
+### 4.2. `Content-Language`
 
 ~~~http
 Content-Language: vi
 ~~~
 
-Field này mô tả ngôn ngữ của representation, **không phải byte encoding**. `Content-Language: vi` không có nghĩa server trả UTF-8, và `Accept-Language: vi-VN` không phải thuộc tính URL decoding.
+This header describes the human language of the representation, **not character encoding**. `Content-Language: vi` does not guarantee UTF-8 bytes, and `Accept-Language: vi-VN` does not affect URL decoding.
 
-### 4.3. Cache-Control và dữ liệu cá nhân
+### 4.3. `Cache-Control` and Private User Data
 
-Với trang có thông tin tài khoản/session:
+For account or session-specific pages:
 
 ~~~http
 Cache-Control: no-store
 ~~~
 
-`no-store` là policy phù hợp khi không muốn caches lưu representation. Các response công khai có thể dùng `public, max-age=...` cùng `ETag`/`Last-Modified`, nhưng phải xác minh content thực sự public và không phụ thuộc Cookie/Authorization.
+`no-store` prevents caches from storing the representation. Public responses may use `public, max-age=...` with `ETag`/`Last-Modified`, provided the content is genuinely public and independent of `Cookie`/`Authorization`.
 
-Test nên chứng minh:
+Tests should prove:
 
-- Nội dung cá nhân không bị cache chung và trả cho user khác.
-- `304 Not Modified` chỉ xuất hiện khi conditional request/validator phù hợp.
-- `Vary` bao gồm negotiation dimensions cần thiết nếu shared caches sử dụng chúng.
-- Response có `Set-Cookie` không bị shared-cache lưu theo cách gây lộ phiên.
+- Private content is never cached and served to another user.
+- `304 Not Modified` appears only when conditional validators match.
+- `Vary` lists required negotiation dimensions whenever shared caches rely on them.
+- Responses bearing `Set-Cookie` are never stored by shared caches in a way that leaks sessions.
 
-Không tự cho rằng mọi HTTP 200 đều cacheable hoặc mọi response có Cookie sẽ được cache an toàn.
+Never assume every HTTP 200 is safely cacheable or that every response with cookies is safe behind a CDN.
 
-### 4.4. Kiểm thử ETag và conditional GET
+### 4.4. Testing `ETag` and Conditional `GET`
 
 ~~~bash
 curl -i \
@@ -245,39 +245,39 @@ curl -i \
   http://127.0.0.1:8080/shop/api/products
 ~~~
 
-Đây là ETag giả định; endpoint phải hỗ trợ và trả ETag thích hợp. Nếu validator khớp, server có thể trả `304` mà không gửi representation body. Kiểm tra cache policy của cả 200 và 304 theo cùng contract.
+This ETag is illustrative; the endpoint must emit and validate real ETags. When validators match, the server may return `304` without a body. Check cache headers on both 200 and 304 responses under the same contract.
 
-### 4.5. Range và Content-Length
+### 4.5. Range Requests and `Content-Length`
 
-Với endpoint download:
+For download endpoints:
 
-- `Content-Length` khi có phải phù hợp số bytes của representation được truyền theo quy tắc HTTP; không so trực tiếp với số ký tự Java.
-- `Content-Range`/`206 Partial Content` phải hợp lệ cho byte ranges được hỗ trợ.
-- `Transfer-Encoding: chunked` ở HTTP/1.1 hoặc HTTP/2 framing có thể khiến response không có `Content-Length`.
-- Compression hoặc proxy buffering có thể làm representation length thay đổi.
+- When present, `Content-Length` must match the transmitted representation byte count per HTTP rules, never Java `String.length()`.
+- `Content-Range` and `206 Partial Content` must be accurate for supported byte ranges.
+- HTTP/1.1 `Transfer-Encoding: chunked` or HTTP/2 framing may omit `Content-Length`.
+- Compression or proxy buffering can alter transmitted lengths.
 
-Không hard-code bắt buộc `Content-Length` cho mọi động response.
+Do not assert a hardcoded `Content-Length` on arbitrary dynamic responses.
 
-## 5. Security headers: kiểm thử đúng điều kiện
+## 5. Security Headers: Test Under the Right Conditions
 
-### 5.1. Bộ headers thường gặp
+### 5.1. Common Security Headers
 
-| Header | Mục đích | Test quan trọng |
+| Header | Purpose | Key Test |
 |---|---|---|
-| `Strict-Transport-Security` | HSTS: yêu cầu browser dùng HTTPS cho host | Chỉ phục vụ trên HTTPS; max-age và scope đúng |
-| `X-Content-Type-Options: nosniff` | Hạn chế MIME sniffing | Có ở response cần chính sách này |
-| `Content-Security-Policy` | Kiểm soát nguồn script/style/frame và tài nguyên khác | Policy không quá rộng; không phá UI hợp lệ |
-| `X-Frame-Options` | Chống clickjacking theo chính sách legacy | `DENY`/`SAMEORIGIN` hoặc policy thay bằng CSP |
-| `Referrer-Policy` | Kiểm soát thông tin Referrer | Giá trị đúng và browser behavior |
-| `Permissions-Policy` | Điều khiển một số browser capabilities | Cú pháp và scope thích hợp |
-| `Cache-Control` | Tránh lưu response nhạy cảm | `no-store`/private logic |
-| `Access-Control-Allow-*` | CORS | Chỉ origin/method/headers được phép; preflight đúng |
+| `Strict-Transport-Security` | HSTS: tells browsers to enforce HTTPS | Served only over HTTPS; accurate `max-age` and scope |
+| `X-Content-Type-Options: nosniff` | Prevents MIME sniffing | Present on endpoints requiring policy |
+| `Content-Security-Policy` | Restricts script/style/frame/resource origins | Tight enough without breaking valid UI |
+| `X-Frame-Options` | Legacy clickjacking defense | `DENY`/`SAMEORIGIN` or equivalent CSP `frame-ancestors` |
+| `Referrer-Policy` | Controls `Referer` leakage | Matches policy and browser behavior |
+| `Permissions-Policy` | Restricts browser feature APIs | Valid syntax and scope |
+| `Cache-Control` | Prevents storing sensitive responses | `no-store` / `private` behavior |
+| `Access-Control-Allow-*` | CORS | Only allowed origins/methods/headers; accurate preflight |
 
-Không có một header checklist cố định đúng cho mọi application/API. Ví dụ CSP cho HTML khác JSON API, HSTS phải tính cả subdomains và HTTPS topology.
+No single header checklist fits every application or API. CSP for HTML differs from JSON APIs, and HSTS must account for subdomains and HTTPS topology.
 
-### 5.2. Tomcat HttpHeaderSecurityFilter
+### 5.2. Tomcat `HttpHeaderSecurityFilter`
 
-Tomcat 11 có `org.apache.catalina.filters.HttpHeaderSecurityFilter` để thêm HSTS, anti-clickjacking header và `nosniff`. Ví dụ cấu hình webapp:
+Tomcat 11 includes `org.apache.catalina.filters.HttpHeaderSecurityFilter` to add HSTS, anti-clickjacking headers, and `nosniff`. Sample webapp snippet:
 
 ~~~xml
 <filter>
@@ -299,23 +299,23 @@ Tomcat 11 có `org.apache.catalina.filters.HttpHeaderSecurityFilter` để thêm
 </filter-mapping>
 ~~~
 
-Đây là **trích đoạn `web.xml`**, không phải một file đầy đủ. Filter chỉ đặt HSTS khi request được nhận diện là **secure**. Nếu TLS terminate tại reverse proxy nhưng Tomcat không tin đúng scheme từ proxy, `HSTS` có thể thiếu dù public site là HTTPS; cần kiểm tra cả proxy và `RemoteIpValve`.
+This is a **`web.xml` excerpt**, not a complete descriptor. The filter adds HSTS only when the request is recognized as **secure**. If TLS terminates at a reverse proxy while Tomcat is not configured to trust the proxy scheme, `HSTS` may vanish even though the public site is HTTPS; test both proxy and `RemoteIpValve`.
 
-### 5.3. HSTS và thử nghiệm an toàn
+### 5.3. HSTS and Safe Testing
 
-Ví dụ:
+Example:
 
 ~~~http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ~~~
 
-Đây là chính sách mạnh. Trước khi bật trên domain thật, kiểm tra **mọi subdomain liên quan** đã hỗ trợ HTTPS ổn định. Không thêm `preload` hoặc `includeSubDomains` vào production chỉ để vượt một test, vì browser có thể ghi nhớ chính sách và gây gián đoạn lâu dài.
+This is a strong commitment. Before enabling it on a real domain, verify **every affected subdomain** supports stable HTTPS. Never enable `preload` or `includeSubDomains` in production just to satisfy a check, because browsers cache the policy long-term and can cause prolonged outages.
 
-Trong CI có thể assert header trên HTTPS staging và assert HSTS **không được thêm bởi filter** trên HTTP request không được đánh dấu secure, trừ khi edge tự thêm theo policy khác.
+In CI, assert HSTS on HTTPS staging and assert HSTS **is omitted by the filter** on requests not marked secure (unless the edge sets it separately).
 
-### 5.4. CORS và preflight
+### 5.4. CORS and Preflight
 
-Ví dụ browser SPA từ `https://ui.example.test` gọi API ở `https://api.example.test`:
+Suppose a browser SPA on `https://ui.example.test` calls an API at `https://api.example.test`:
 
 ~~~http
 OPTIONS /shop/api/orders HTTP/1.1
@@ -324,7 +324,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-request-id
 ~~~
 
-Response hợp lệ theo contract có thể chứa:
+A contract-compliant response may include:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -335,9 +335,9 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Đây là response minh họa của **CORS implementation**, không phải mặc định Tomcat. Nếu cho phép credentials, **không** dùng `Access-Control-Allow-Origin: *`; browser sẽ chặn vì policy CORS. `Vary: Origin` giúp caches phân biệt response khi origin cho phép thay đổi.
+This illustrates a **CORS implementation**, not Tomcat defaults. When allowing credentials, **never** return `Access-Control-Allow-Origin: *`; browsers block it by spec. `Vary: Origin` prevents caches from serving one origin's CORS response to another.
 
-### 5.5. Test CORS bằng curl chưa đủ
+### 5.5. Testing CORS with `curl` Alone Is Insufficient
 
 ~~~bash
 curl -i -X OPTIONS \
@@ -347,30 +347,30 @@ curl -i -X OPTIONS \
   https://api.example.test/shop/api/orders
 ~~~
 
-`curl` có thể đọc response dù browser sẽ chặn CORS. Vì vậy cần thêm browser test (Playwright/Selenium hoặc công cụ phù hợp) để xác minh **browser enforcement** và cookie credentials mode.
+`curl` displays responses even when a browser would block CORS. Add real browser tests (Playwright/Selenium or equivalent) to verify **browser enforcement** and credentials mode.
 
-### 5.6. Test các trường hợp CORS không được phép
+### 5.6. Negative CORS Scenarios to Test
 
-- Origin không nằm trong allowlist.
-- Request method không được phép.
-- Header không được phép.
-- Preflight với credentials và origin không hợp lệ.
-- Redirect giữa preflight hoặc giữa các origins.
-- Cache dùng response của Origin A cho Origin B.
+- Unlisted `Origin`.
+- Disallowed request method.
+- Disallowed request header.
+- Preflight with credentials and invalid origin.
+- Redirects during preflight or across origins.
+- Cache serving Origin A's response to Origin B.
 
-Không cần trả cùng status 403 cho mọi trường hợp; API CORS có thể phản hồi không có allow headers, khiến browser chặn. Chốt expected behavior theo policy.
+Disallowed requests need not all return 403; CORS implementations often omit allow headers so the browser blocks access. Define expected outcomes per policy.
 
-## 6. Đọc và ghi tiếng Việt: charset của response
+## 6. Reading and Writing Vietnamese: Response Charset
 
-### 6.1. Ký tự Java và bytes qua HTTP khác nhau
+### 6.1. Java Characters Differ from HTTP Wire Bytes
 
-Một Java `String` là chuỗi ký tự, còn HTTP truyền bytes. Nếu server encode thành UTF-8 nhưng client decode bằng ISO-8859-1, chữ `Đặng, cà phê, tiếng Việt` có thể hiện thành ký tự méo.
+A Java `String` holds characters, whereas HTTP transmits bytes. If the server encodes UTF-8 while the client decodes ISO-8859-1, `Đặng, cà phê, tiếng Việt` turns into garbled mojibake.
 
-Kiểm thử phải so sánh **decoded Unicode string** và/hoặc bytes UTF-8 thật, không chỉ xem tên file/Content-Type.
+Tests must compare **decoded Unicode strings** and/or exact UTF-8 byte sequences, never just filenames or `Content-Type` header presence.
 
-### 6.2. Cấu hình response trước khi lấy writer
+### 6.2. Configure Response Encoding Before Calling `getWriter`
 
-Ví dụ Servlet:
+Servlet example:
 
 ~~~java
 @Override
@@ -382,29 +382,29 @@ protected void doGet(HttpServletRequest req,
 }
 ~~~
 
-`setContentType` và `setCharacterEncoding` cần được đặt **trước `getWriter()` hoặc khi response chưa commit**. Sau khi đã lấy writer, thay character encoding có thể không còn tác dụng. Trên Jakarta Servlet 6.1, nếu không chọn charset, writer default thường theo chuẩn là ISO-8859-1 trong điều kiện chưa được cấu hình khác.
+Call `setContentType` and `setCharacterEncoding` **before `getWriter()` and before the response commits**. Changing encoding after obtaining the writer has no effect. Under Jakarta Servlet 6.1, if no charset is set, the writer defaults to ISO-8859-1 unless configured otherwise.
 
-### 6.3. Không trộn Writer và OutputStream
+### 6.3. Never Mix `Writer` and `OutputStream`
 
 ~~~java
-resp.getWriter();       // Dành cho text với charset
-resp.getOutputStream(); // Dành cho bytes
+resp.getWriter();       // For text with character encoding
+resp.getOutputStream(); // For raw bytes
 ~~~
 
-Trong cùng response, thường không được dùng cả hai trừ khi response reset hợp lệ. Nếu phục vụ file nhị phân, dùng output stream và `application/octet-stream` hoặc MIME chính xác, không biến bytes thành String rồi ghi lại bằng writer.
+Do not call both on the same response unless legally reset. For binary downloads, use `getOutputStream()` with `application/octet-stream` or the exact binary MIME type—never convert bytes to `String` and write through a writer.
 
-### 6.4. web.xml đặt default encoding
+### 6.4. Setting Default Encoding in `web.xml`
 
-Với Servlet webapp phù hợp:
+For Servlet webapps:
 
 ~~~xml
 <request-character-encoding>UTF-8</request-character-encoding>
 <response-character-encoding>UTF-8</response-character-encoding>
 ~~~
 
-Đây là **trích đoạn cấu hình trong `web-app`**, không phải file `web.xml` hoàn chỉnh. Default có ích nhưng vẫn cần kiểm thử các Servlet/filters đặt charset riêng và những body không phải text.
+This is a **fragment inside `<web-app>`**, not a full `web.xml`. Defaults help, yet still test Servlets/Filters that override charsets as well as non-text binary responses.
 
-### 6.5. Kiểm thử bằng curl
+### 6.5. Testing with `curl`
 
 ~~~bash
 curl --silent --show-error \
@@ -413,26 +413,27 @@ curl --silent --show-error \
   http://127.0.0.1:8080/shop/api/message
 ~~~
 
-Xem headers, decoded body theo UTF-8 và byte sequence thực. Ở Unix, có thể dùng `xxd` hoặc hex viewer tương đương; đừng dùng một terminal font thiếu glyph làm bằng chứng dữ liệu mã hóa sai.
+Inspect headers, UTF-8 decoded body, and exact raw bytes. On Unix, use `xxd` or a hex viewer; never blame server encoding on a terminal font missing Unicode glyphs.
 
-Một assertion tốt so response body với nguyên chuỗi `"Xin chào, cà phê sữa đá!"` theo UTF-8, gồm dấu thanh, không chỉ so substring ASCII `"Xin chao"`.
-## 7. Mã hóa request body, form và query string
+A solid assertion compares the full UTF-8 string `"Xin chào, cà phê sữa đá!"` including tone marks, not merely an ASCII substring like `"Xin chao"`.
 
-### 7.1. Phân biệt ba con đường dữ liệu
+## 7. Request Body, Form, and Query String Encoding
 
-| Thành phần | Ví dụ | Nơi quyết định cách decode |
+### 7.1. Distinguish Three Input Paths
+
+| Component | Example | What Governs Decoding |
 |---|---|---|
 | URI path | `/shop/products/caf%C3%A9` | Tomcat Connector URI decoding / routing |
 | Query string | `?q=caf%C3%A9` | `URIEncoding` / Connector query parameter handling |
-| Request body form | `q=caf%C3%A9` với `application/x-www-form-urlencoded` | `Content-Type;charset` hoặc request character encoding |
-| Request body JSON | `{"q":"café"}` | JSON parser/application theo UTF-8 |
-| Multipart | File + form fields | Multipart parser và từng part content type |
+| Form body | `q=caf%C3%A9` with `application/x-www-form-urlencoded` | `Content-Type` charset or request character encoding |
+| JSON body | `{"q":"café"}` | JSON parser / application reading UTF-8 |
+| Multipart | File + form fields | Multipart parser and per-part content types |
 
-**Đừng dùng một setting để giả định mọi nguồn đã được giải mã giống nhau.** Tomcat 11 HTTP Connector có `URIEncoding` mặc định UTF-8 và `useBodyEncodingForURI` mặc định `false`: encoding của body không mặc định quyết định query decoding.
+**Never assume one setting decodes every path identically.** Tomcat 11's HTTP Connector defaults `URIEncoding` to UTF-8 and `useBodyEncodingForURI` to `false`: body encoding does not automatically govern query string decoding.
 
-### 7.2. Đặt request character encoding đúng thời điểm
+### 7.2. Set Request Character Encoding Before Reading Parameters
 
-Ví dụ:
+Example:
 
 ~~~java
 @Override
@@ -447,11 +448,11 @@ protected void doPost(HttpServletRequest req,
 }
 ~~~
 
-Với form body, `setCharacterEncoding` cần thực thi **trước** `getParameter`/`getReader` nếu muốn ảnh hưởng việc parse request body theo Servlet semantics. Nếu một filter hoặc auth middleware đã đọc parameters trước, thay encoding sau đó có thể không cứu được nội dung bị decode sai.
+For form bodies, `setCharacterEncoding` must run **before** `getParameter` or `getReader` to affect parameter parsing per Servlet rules. If an earlier filter or auth middleware already read parameters, setting encoding afterward cannot undo corrupted decoding.
 
-Có thể đặt `SetCharacterEncodingFilter` trong Tomcat hoặc default request encoding trong webapp, nhưng vẫn phải test filter ordering và API behavior trên request thật.
+You can use Tomcat's `SetCharacterEncodingFilter` or webapp defaults, still testing filter ordering on live requests.
 
-### 7.3. Gửi form UTF-8 bằng curl
+### 7.3. Sending UTF-8 Forms with `curl`
 
 ~~~bash
 curl -i \
@@ -461,17 +462,17 @@ curl -i \
   http://127.0.0.1:8080/shop/api/form-echo
 ~~~
 
-Endpoint `/api/form-echo` là ví dụ giả định. `--data-urlencode` giúp mã hóa ký tự cần thiết cho form; so output với input Unicode nguyên vẹn.
+`/api/form-echo` is illustrative. `--data-urlencode` encodes form fields cleanly; compare output against the original Unicode string.
 
-Test thêm các chuỗi:
+Also test strings such as:
 
 - `"Tiếng Việt có dấu: Đỗ Thị Ánh"`.
-- `"A+B & C=D"`: dấu `+` trong form có semantics dấu cách nếu không encode.
-- `"100% đúng"`: ký tự `%` cần percent-encoding.
-- `"日本語/한국어/🙂"`: ký tự ngoài ASCII và surrogate pairs.
-- String rỗng, ký tự kết hợp (combining marks) và ký tự xuống dòng trong body khi contract cho phép.
+- `"A+B & C=D"`: literal `+` represents a space in form encoding unless `%2B`-encoded.
+- `"100% đúng"`: `%` requires percent-encoding.
+- `"日本語/한국어/🙂"`: non-ASCII scripts and surrogate pairs.
+- Empty strings, combining marks, and newlines where allowed by contract.
 
-### 7.4. Query string có dấu
+### 7.4. Accented Query Strings
 
 ~~~bash
 curl --get \
@@ -480,15 +481,15 @@ curl --get \
   http://127.0.0.1:8080/shop/api/search
 ~~~
 
-`curl --get --data-urlencode` đưa cặp parameter vào query string. So `request.getParameter("q")` với chuỗi mong đợi. Nếu mismatch, kiểm tra `URIEncoding` và double encoding từ upstream chứ không vội đổi `Content-Type` của GET.
+`curl --get --data-urlencode` appends encoded pairs to the query string. Compare `request.getParameter("q")` against the expected string. On mismatch, inspect `URIEncoding` and upstream double-encoding rather than changing GET `Content-Type`.
 
-### 7.5. Dấu cộng và %20 không đồng nhất trong mọi ngữ cảnh
+### 7.5. `+` and `%20` Differ Across Contexts
 
-Trong `application/x-www-form-urlencoded`, `+` thường biểu thị dấu cách và dấu cộng literal cần encode `%2B`. Trong URI path, dấu `+` không đương nhiên là space.
+In `application/x-www-form-urlencoded`, `+` denotes a space and a literal plus encodes as `%2B`. In URI paths, `+` is not automatically a space.
 
-Một lỗi phổ biến là áp dụng form URL decoding lên **toàn bộ đường dẫn**, làm sai resource key. Test tách query/form/path, đặc biệt khi key chứa `+`, `%2F` hoặc ký tự percent-encoded.
+A common bug is running form URL decoding over **the entire URI path**, corrupting resource keys. Test path, query, and form decoding separately, especially with keys containing `+`, `%2F`, or percent-encoded characters.
 
-### 7.6. Request JSON không phải form parameters
+### 7.6. JSON Requests Are Not Form Parameters
 
 ~~~bash
 curl -i \
@@ -498,52 +499,52 @@ curl -i \
   http://127.0.0.1:8080/shop/api/json-echo
 ~~~
 
-Với JSON, ứng dụng nên parse body bằng JSON library, không kỳ vọng `request.getParameter("name")` tự đọc nội dung JSON. Dữ liệu JSON trên wire cần được xử lý theo UTF-8; nếu chương trình tự đọc `InputStream` rồi tạo `new String(bytes)` không chỉ rõ charset, kết quả có thể phụ thuộc default JVM/logic.
+Parse JSON bodies using a JSON library rather than expecting `request.getParameter("name")` to read JSON. Handle wire JSON as UTF-8; reading `InputStream` bytes into `new String(bytes)` without specifying UTF-8 relies dangerously on platform defaults.
 
-### 7.7. Kiểm tra lỗi input encoding
+### 7.7. Testing Malformed Input Encodings
 
-Không chỉ test “happy path”; cân nhắc:
+Go beyond the happy path; test:
 
-- Byte sequences UTF-8 không hợp lệ.
-- Percent encoding không hợp lệ trong URI.
-- Trộn UTF-8 với legacy encoding không đúng contract.
-- Query double percent-encoded dẫn đến decode hai lần.
-- Request body khai charset không được hỗ trợ.
-- JSON/HTML bị encode hai lần ở view layer.
-- Emoji/Unicode vượt quy tắc ứng dụng (ví dụ DB collation/length).
+- Invalid UTF-8 byte sequences.
+- Malformed percent-encoding in URIs.
+- Mismatched legacy encodings violating contract.
+- Double percent-encoded queries decoded twice.
+- Unsupported charsets declared in `Content-Type`.
+- Double-encoded JSON or HTML in the view layer.
+- Emojis/Unicode hitting app/DB limits (collation or byte length).
 
-Status kỳ vọng có thể là 400 hoặc 415 tùy validation/application policy. Kiểm tra Tomcat và proxy phản hồi **an toàn, nhất quán**, không lộ stack trace, không trả 500 tùy tiện cho input do client sai.
+Expected statuses are typically 400 or 415 per validation policy. Verify Tomcat and proxies fail **safely and consistently** without stack traces or random 500s on invalid client input.
 
-## 8. URI, path và reverse proxy có thể thay cách decode
+## 8. URIs, Paths, and Reverse Proxies Alter Decoding
 
-### 8.1. Vì sao path là trường hợp đặc biệt?
+### 8.1. Why Paths Are Special
 
 ~~~http
 GET /shop/api/items/caf%C3%A9 HTTP/1.1
 Host: shop.example.test
 ~~~
 
-Tomcat phải parse URI, chọn Context, chọn Servlet mapping rồi framework có thể decode thêm path variable. Một ứng dụng có thể làm sai vì tự `URLDecoder.decode` lần nữa trên giá trị đã decode.
+Tomcat parses the URI, picks the Context, picks the Servlet mapping, and frameworks may further decode path variables. Apps frequently introduce bugs by calling `URLDecoder.decode` a second time on already-decoded values.
 
-Test cả URL đi **trực tiếp Tomcat** và qua proxy, vì upstream có thể normalize path khác.
+Test URLs both **directly against Tomcat** and through the proxy, as upstreams can normalize paths differently.
 
-### 8.2. Encoded slash, backslash và path traversal
+### 8.2. Encoded Slashes, Backslashes, and Path Traversal
 
-Các chuỗi như `%2F` hoặc `%5C` có thể bị Connector/proxy ứng xử khác nhau theo security policy và phiên bản. Một số configuration cho phép xử lý encoded solidus theo tùy chọn; không bật hỗ trợ thư giãn chỉ vì một bài test cũ kỳ vọng URL chứa slash được chấp nhận.
+Sequences like `%2F` or `%5C` are handled strictly by Connectors and proxies depending on security policies and versions. Some setups expose relaxed solidus options; never relax path-decoding rules solely because an old test expects raw slashes inside path segments.
 
-Kiểm tra:
+Verify:
 
-- Path chuẩn có ký tự UTF-8 hợp lệ.
-- Dấu chấm/`..` được normalize đúng và không vượt context.
-- Encoded separator không làm đi tới resource ngoài dự kiến.
-- Direct Tomcat và proxy không mâu thuẫn về decode/normalize.
-- Invalid escape hoặc control chars được từ chối an toàn.
+- Standard paths with valid UTF-8 characters.
+- Dot segments (`..`) normalize safely without escaping context.
+- Encoded separators cannot reach unintended resources.
+- Direct Tomcat and proxy do not disagree on decoding/normalization.
+- Invalid escapes or control characters are rejected safely.
 
-Chỉ chạy negative tests trên staging/lab và tránh log payload mang dữ liệu nhạy cảm.
+Run negative tests only in staging/lab and avoid logging sensitive payloads.
 
-### 8.3. URIEncoding không phải request body encoding
+### 8.3. `URIEncoding` Is Not Request Body Encoding
 
-Một Connector trong `server.xml` có thể dùng:
+A Connector in `server.xml` may specify:
 
 ~~~xml
 <Connector port="8080"
@@ -552,11 +553,11 @@ Một Connector trong `server.xml` có thể dùng:
            useBodyEncodingForURI="false" />
 ~~~
 
-Đây là **trích đoạn Connector**, không phải full `server.xml`. `URIEncoding=UTF-8` là giá trị mặc định của Tomcat 11; đặt tường minh để mô tả contract. `useBodyEncodingForURI=false` tách query decoding khỏi body encoding. Hãy kiểm thử sau thay config theo quy trình restart/rollout được hỗ trợ.
+**Connector snippet only**, not a full `server.xml`. `URIEncoding="UTF-8"` is the Tomcat 11 default; declaring it documents the contract. `useBodyEncodingForURI="false"` decouples query decoding from body encoding. Test config changes using your standard restart/rollout workflow.
 
-### 8.4. Host, scheme và port sau TLS termination
+### 8.4. Host, Scheme, and Port After TLS Termination
 
-Với public URL:
+For a public URL:
 
 ~~~text
 https://shop.example.test/shop/login
@@ -566,20 +567,20 @@ https://shop.example.test/shop/login
 http://tomcat-internal:8080/shop/login
 ~~~
 
-Ứng dụng có thể dựa vào `request.isSecure()`, `getScheme()`, `getServerName()`, `getServerPort()` để tạo redirects và cookie `Secure`. Nếu Tomcat nhận scheme `http` từ proxy nhưng host không cấu hình trusted proxy handling, redirect có thể quay về `http://...:8080`.
+Applications rely on `request.isSecure()`, `getScheme()`, `getServerName()`, and `getServerPort()` to construct redirects and `Secure` cookies. If Tomcat receives `http` from the proxy without trusted proxy handling, redirects can downgrade to `http://...:8080`.
 
-Test cả:
+Test:
 
 - Public HTTPS base URL.
-- Backend direct HTTP URL trong lab.
-- Redirect location sau login.
+- Direct lab HTTP backend URL.
+- Post-login redirect `Location`.
 - Cookie `Secure`/`SameSite`.
-- HSTS và security filters.
-- Client IP trong access logs nếu chính sách yêu cầu.
+- HSTS and security filters.
+- Client IP in access logs when required by policy.
 
-### 8.5. RemoteIpValve: chỉ tin proxy đã xác định
+### 8.5. `RemoteIpValve`: Trust Only Identified Proxies
 
-Tomcat `RemoteIpValve` xử lý `X-Forwarded-For`/`X-Forwarded-Proto` từ proxy trong phạm vi trust configuration.
+Tomcat's `RemoteIpValve` reads `X-Forwarded-For` and `X-Forwarded-Proto` within configured trust rules:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.RemoteIpValve"
@@ -588,13 +589,13 @@ Tomcat `RemoteIpValve` xử lý `X-Forwarded-For`/`X-Forwarded-Proto` từ proxy
        internalProxies="10.10.0.0/16" />
 ~~~
 
-`10.10.0.0/16` chỉ là CIDR ví dụ; phải thay bằng network proxy thật, không mặc định mọi private IP đều tin cậy. Proxy đầu vào phải loại bỏ các forwarded headers do client tự chèn trước khi ghi giá trị được chứng thực.
+`10.10.0.0/16` is an example CIDR; substitute your real proxy subnet and never trust all private IPs blindly. The ingress proxy must strip/overwrite client-supplied forwarded headers before sending trusted values.
 
-**Không kiểm thử chống header spoofing bằng cách nhắm hệ thống của người khác.** Trong staging, giả lập client gửi `X-Forwarded-Proto: https` trực tiếp vào backend và xác minh rằng nó **không được tin** nếu client không thuộc trusted proxy set.
+**Never test header spoofing against third-party systems.** In staging, simulate a client sending `X-Forwarded-Proto: https` directly to the backend and assert it **is ignored** when the peer is outside the trusted proxy set.
 
-## 9. Content-Encoding không phải character encoding
+## 9. `Content-Encoding` Is Not Character Encoding
 
-### 9.1. Phân biệt hai trục
+### 9.1. Distinguish the Two Axes
 
 ~~~http
 Content-Type: text/plain; charset=UTF-8
@@ -602,16 +603,16 @@ Content-Encoding: gzip
 Vary: Accept-Encoding
 ~~~
 
-- `charset=UTF-8`: biến **ký tự** thành bytes để biểu diễn text.
-- `Content-Encoding: gzip`: nén **representation bytes** để truyền/lưu.
-- `Accept-Encoding`: client thông báo các content codings có thể giải nén.
-- `Transfer-Encoding`: encoding chuyển giao ở tầng message framing HTTP/1.1, không phải gzip content coding giống trên.
+- `charset=UTF-8`: encodes **characters** into text bytes.
+- `Content-Encoding: gzip`: compresses **representation bytes** for transfer/storage.
+- `Accept-Encoding`: advertises content codings the client can decompress.
+- `Transfer-Encoding`: HTTP/1.1 message-framing transfer coding, distinct from `gzip` content coding above.
 
-Một response có thể vừa là UTF-8, vừa gzip. Chỉ kiểm tra `Content-Type` sẽ không phát hiện lỗi double compression hoặc thiếu `Vary`.
+A response can be both UTF-8 and gzipped. Checking only `Content-Type` misses double-compression bugs or missing `Vary` headers.
 
-### 9.2. Connector compression Tomcat
+### 9.2. Tomcat Connector Compression
 
-Tomcat HTTP Connector có tùy chọn `compression`; mặc định của Tomcat 11 HTTP Connector là `off`. Để thử nén trong staging:
+Tomcat's HTTP Connector supports `compression`, defaulting to `off` in Tomcat 11. To test compression in staging:
 
 ~~~xml
 <Connector port="8080"
@@ -621,9 +622,9 @@ Tomcat HTTP Connector có tùy chọn `compression`; mặc định của Tomcat 
            compressibleMimeType="text/plain,text/html,application/json" />
 ~~~
 
-Đây là snippet; file cấu hình thật phải chứa các phần Server/Service/Engine đầy đủ. Khi gzip được bật, response ngắn, MIME không nằm trong list, client không chấp nhận gzip, response đã được compress trước hoặc Servlet dùng sendfile có thể cho kết quả khác nhau.
+Snippet only; full configs require `Server`/`Service`/`Engine` elements. Even with gzip enabled, short responses, unlisted MIME types, clients omitting `Accept-Encoding: gzip`, pre-compressed responses, or `sendfile` paths produce uncompressed output.
 
-### 9.3. Kiểm tra response đã nén bằng curl
+### 9.3. Inspecting Compressed Responses with `curl`
 
 ~~~bash
 curl --silent --show-error \
@@ -634,9 +635,9 @@ curl --silent --show-error \
   http://127.0.0.1:8080/shop/api/large-text
 ~~~
 
-`--raw` tránh việc curl tự giải nén theo đường đi này; lưu dữ liệu binary vào file thay vì in terminal. Chỉ assert `Content-Encoding: gzip` khi payload, MIME và response size **đáp ứng cấu hình nén**.
+`--raw` keeps `curl` from auto-decompressing; save binary bytes to a file instead of printing to the terminal. Assert `Content-Encoding: gzip` only when payload, MIME type, and size **meet compression thresholds**.
 
-### 9.4. Kiểm tra client giải nén đúng
+### 9.4. Verifying Clean Client Decompression
 
 ~~~bash
 curl --silent --show-error \
@@ -645,98 +646,98 @@ curl --silent --show-error \
   http://127.0.0.1:8080/shop/api/large-text
 ~~~
 
-`--compressed` thông báo content encodings curl hỗ trợ và tự giải nén khi server nén. So **nội dung sau giải nén** với expected text, không chỉ so `Content-Length` của dữ liệu nén với độ dài UTF-8.
+`--compressed` advertises supported encodings and decompresses automatically. Compare **decompressed text** against expected text rather than comparing compressed `Content-Length` to UTF-8 string length.
 
-### 9.5. Các test quan trọng với compression
+### 9.5. Essential Compression Tests
 
-- `Accept-Encoding: gzip` và response đủ lớn → gzip khi policy cho phép.
-- Không gửi `Accept-Encoding` → không giả định gzip.
-- Text nhỏ dưới threshold → có thể không gzip.
-- Response 204/304 không có representation body như response 200 thông thường.
-- Proxy có thể nén ở edge dù Tomcat không nén.
-- `Vary: Accept-Encoding` phù hợp với caching.
-- Không double compress nếu app/framework đã đặt `Content-Encoding`.
-- Với nội dung chứa secret và attacker-controlled data phản hồi trong cùng compressed context, cân nhắc rủi ro side-channel (BREACH-like) và không bật nén mù.
+- `Accept-Encoding: gzip` on large eligible response → gzipped per policy.
+- No `Accept-Encoding` → never assume gzip.
+- Small payload below threshold → uncompressed.
+- `204`/`304` responses carry no representation body like `200`.
+- Edge proxies may compress even when Tomcat leaves compression off.
+- `Vary: Accept-Encoding` matches caching rules.
+- Never double-compress if the app/framework already set `Content-Encoding`.
+- Where responses mix secrets with attacker-controlled reflection, evaluate BREACH-style side channels before enabling compression blindly.
 
-## 10. Cookie: hiểu Set-Cookie và Cookie request
+## 10. Cookies: `Set-Cookie` Responses vs. `Cookie` Requests
 
-### 10.1. Set-Cookie ở response, Cookie ở request
+### 10.1. `Set-Cookie` in Response, `Cookie` in Request
 
-Server thiết lập:
+The server sets:
 
 ~~~http
 Set-Cookie: JSESSIONID=example-123; Path=/shop; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Client có thể gửi lại sau đó:
+The client later sends back:
 
 ~~~http
 Cookie: JSESSIONID=example-123
 ~~~
 
-**Request Cookie header thường chỉ chứa cặp name=value**, không gửi lại `Secure`, `HttpOnly`, `SameSite`, `Path`. Những thuộc tính đó là hướng dẫn **lưu và gửi cookie** của user agent, không phải chuỗi client phải echo.
+**The request `Cookie` header contains only `name=value` pairs**—never `Secure`, `HttpOnly`, `SameSite`, or `Path`. Those attributes instruct the user agent **how to store and send the cookie**, not strings echoed back to the server.
 
-Vì vậy test “request Cookie có chữ Secure” là sai loại assertion. Hãy đọc các `Set-Cookie` lines và kiểm tra cookie store/browser behavior.
+Asserting "request `Cookie` contains `Secure`" is therefore the wrong assertion. Inspect response `Set-Cookie` headers and verify cookie-jar/browser send behavior.
 
-### 10.2. Các thuộc tính cần test
+### 10.2. Attributes to Test
 
-| Thuộc tính | Ý nghĩa | Kiểm thử |
+| Attribute | Meaning | Test |
 |---|---|---|
-| `Secure` | Cookie chỉ gửi trên kênh bảo mật theo browser policy | Không gửi qua HTTP không bảo mật |
-| `HttpOnly` | Không đọc được qua `document.cookie` | Browser script không thấy cookie |
-| `SameSite=Strict` | Hạn chế cross-site rất chặt | Cross-site navigation/POST bị ảnh hưởng như policy |
-| `SameSite=Lax` | Cho phép một số top-level cross-site navigations an toàn | Cross-site subresource/unsafe request khác top-level GET |
-| `SameSite=None` | Cho phép dùng trong cross-site contexts | Kết hợp `Secure` để browser chấp nhận |
-| `Path` | Giới hạn đường dẫn cookie gửi tới | Đúng context path hoặc root theo yêu cầu |
-| `Domain` | Giới hạn host/domain scope | Không phát tán qua sibling subdomain trái policy |
-| `Max-Age` | Thời gian sống tính theo giây | Expiry, logout, session lifecycle |
-| `Expires` | Thời điểm hết hạn theo wall clock | Test đồng hồ/expiry và ưu tiên Max-Age khi cùng có |
-| `Partitioned` | Phân vùng cookie theo top-level site trong browser hỗ trợ | Tương thích CHIPS và `Secure` |
-| `__Host-` / `__Secure-` prefix | Browser áp đặt ràng buộc tên cookie | Đúng Secure/Path/no Domain đối với `__Host-` |
+| `Secure` | Sent only over secure channels per browser policy | Omitted on plaintext HTTP |
+| `HttpOnly` | Inaccessible to `document.cookie` | Browser script cannot read it |
+| `SameSite=Strict` | Blocks cross-site sending tightly | Cross-site navigation/POST restricted per policy |
+| `SameSite=Lax` | Permits certain safe top-level cross-site navigations | Cross-site subresources/unsafe calls differ from top-level GET |
+| `SameSite=None` | Permitted in cross-site contexts | Requires `Secure` for browser acceptance |
+| `Path` | Restricts URL path scope | Matches context path or root per design |
+| `Domain` | Restricts host/domain scope | Does not leak across sibling subdomains contrary to policy |
+| `Max-Age` | Lifetime in seconds | Expiry, logout, session lifecycle |
+| `Expires` | Wall-clock expiry timestamp | Clock/expiry checks and `Max-Age` precedence |
+| `Partitioned` | Partitions cookies by top-level site in supporting browsers | CHIPS compatibility and `Secure` |
+| `__Host-` / `__Secure-` prefixes | Browser-enforced naming constraints | `__Host-` enforces `Secure`, `Path=/`, no `Domain` |
 
-`HttpOnly` **không ngăn cookie được gửi cùng HTTP requests** và không thay thế CSRF protection. `SameSite` là một lớp phòng vệ, không bảo đảm chống mọi CSRF nếu ứng dụng có flows ngoại lệ hoặc lỗ hổng khác.
+`HttpOnly` **does not stop browsers from attaching cookies to HTTP requests** and does not replace CSRF defenses. `SameSite` is defense-in-depth, not a complete CSRF cure if exception flows or sibling-site vulnerabilities exist.
 
-### 10.3. Scope theo host và path
+### 10.3. Host and Path Scoping
 
-Cookie:
+A cookie:
 
 ~~~http
 Set-Cookie: theme=dark; Path=/shop; SameSite=Lax
 ~~~
 
-được gửi tới đường dẫn `/shop` và phạm vi path phù hợp của nó, nhưng thường **không** tới `/admin`. Với `Domain` không đặt, cookie thường host-only, hạn chế chia sẻ subdomain không cần thiết.
+is sent to `/shop` and subpaths, yet **not** to `/admin`. Omitting `Domain` normally scopes the cookie host-only, avoiding unnecessary subdomain exposure.
 
-Test session cookie sau khi WAR đổi context từ `/shop` sang `/`. Nhiều lỗi “login xong mất phiên” do browser lưu cookie với `Path` của deployment cũ hoặc có nhiều cookie cùng tên ở paths khác nhau.
+Retest session cookies whenever a WAR switches context from `/shop` to `/`. Many "logged out right after login" bugs stem from stale browser cookies holding an old `Path` or duplicate cookies across paths.
 
-### 10.4. Cookie name có prefix
+### 10.4. Cookie Name Prefixes
 
-Ví dụ cookie nhạy cảm nên cân nhắc:
+Sensitive cookies may consider prefixes:
 
 ~~~http
 Set-Cookie: __Host-session=opaque; Secure; HttpOnly; Path=/; SameSite=Lax
 ~~~
 
-Cookie tên `__Host-...` cần Secure, Path=/ và không có Domain theo ràng buộc prefix trong browser hỗ trợ. Điều đó khiến cookie scope **root của host**, không phải context riêng `/shop`. Nếu muốn nhiều ứng dụng cùng hostname nhưng session cookies khác nhau, cần thiết kế tên/scope, không tự dùng prefix mà bỏ qua tác động.
+`__Host-...` cookies require `Secure`, `Path=/`, and no `Domain` in supporting browsers. That scopes the cookie to the **host root**, not `/shop` alone. If multiple apps share a hostname with separate sessions, design names/scopes carefully instead of adding prefixes blindly.
 
-### 10.5. Không mặc định trình duyệt chấp nhận mọi Set-Cookie
+### 10.5. Never Assume Browsers Accept Every `Set-Cookie`
 
-Browser có thể bỏ cookie vì:
+Browsers drop cookies when:
 
-- `SameSite=None` mà thiếu `Secure`.
-- Cookie prefix bị vi phạm.
-- Domain không khớp host/public suffix.
-- Cookie vượt kích thước/quota hoặc thuộc tính không hợp lệ.
-- Cookie third-party bị chặn theo browser policy.
-- Redirect hoặc response đi qua domain khác.
-- Clock/time mismatch hoặc `Max-Age=0`.
+- `SameSite=None` lacks `Secure`.
+- Cookie prefix rules are violated.
+- `Domain` mismatches host or targets a public suffix.
+- Cookie exceeds size/quota limits or uses illegal characters.
+- Third-party cookie blocking applies.
+- Redirects or responses traverse another domain.
+- Clock skew or `Max-Age=0` expires it immediately.
 
-Vì vậy test phải có **hai lớp**: header đúng và browser thực sự **store/replay** cookie theo điều kiện cần.
+Tests therefore need **two checks**: valid `Set-Cookie` headers and proof that the browser actually **stores and replays** the cookie.
 
-## 11. Tạo cookie trong Jakarta Servlet và Tomcat
+## 11. Creating Cookies in Jakarta Servlet and Tomcat
 
-### 11.1. Ví dụ cookie ứng dụng
+### 11.1. Application Cookie Example
 
-Jakarta Servlet 6.1 hỗ trợ `Cookie.setAttribute(...)` cho các thuộc tính như `SameSite`:
+Jakarta Servlet 6.1 supports `Cookie.setAttribute(...)` for attributes like `SameSite`:
 
 ~~~java
 import jakarta.servlet.http.Cookie;
@@ -751,13 +752,13 @@ cookie.setAttribute("SameSite", "Lax");
 response.addCookie(cookie);
 ~~~
 
-Khi dùng trực tiếp HTTP lab `http://127.0.0.1`, browser có quy tắc special-case tùy vendor với localhost; **không lấy hành vi đó thay thế test HTTPS thật**. Cookie `Secure` cần được kiểm thử qua HTTPS staging domain.
+When using lab HTTP `http://127.0.0.1`, browsers apply vendor-specific localhost special cases; **never substitute localhost behavior for real HTTPS testing**. Test `Secure` cookies over a real HTTPS staging domain.
 
-Đối với cookie giá trị Unicode/JSON, dùng cách encode phù hợp với cookie syntax (ví dụ base64url hoặc format do app định nghĩa); đừng nhét object JSON raw có dấu/phân tách đặc biệt vào cookie rồi mong mọi browser xử lý giống nhau.
+For Unicode or JSON cookie values, encode safely for cookie syntax (e.g., base64url or an app format); never stuff raw JSON with quotes/semicolons into cookies expecting consistent browser parsing.
 
-### 11.2. Session cookie JSESSIONID không giống cookie tùy chọn
+### 11.2. `JSESSIONID` Differs from Custom Cookies
 
-`JSESSIONID` thường được container/session manager phát khi cần theo dõi phiên. Cấu hình session cookie có thể qua `web.xml`:
+`JSESSIONID` is managed by the container/session manager. Configure session cookies in `web.xml`:
 
 ~~~xml
 <session-config>
@@ -769,11 +770,11 @@ Khi dùng trực tiếp HTTP lab `http://127.0.0.1`, browser có quy tắc speci
 </session-config>
 ~~~
 
-Đây là trích đoạn, không phải full `web.xml`. Tham số `secure=true` trong app chạy HTTP lab có thể khiến trình duyệt không gửi session cookie, nên test đúng topology HTTPS; không tắt Secure trên production để “sửa” browser test.
+Excerpt only, not a complete `web.xml`. Setting `secure=true` in a plain HTTP lab stops browsers from sending `JSESSIONID`, so test under HTTPS; never disable `Secure` in production just to make an HTTP lab pass.
 
-### 11.3. CookieProcessor ở Tomcat 11
+### 11.3. `CookieProcessor` in Tomcat 11
 
-Trong Context configuration, Tomcat 11 sử dụng mặc định `org.apache.tomcat.util.http.Rfc6265CookieProcessor`. Có thể cấu hình SameSite mặc định:
+In Context config, Tomcat 11 defaults to `org.apache.tomcat.util.http.Rfc6265CookieProcessor`. You can configure default `SameSite`:
 
 ~~~xml
 <Context>
@@ -783,25 +784,25 @@ Trong Context configuration, Tomcat 11 sử dụng mặc định `org.apache.tom
 </Context>
 ~~~
 
-Đây là **Context XML minh họa**, cần đặt đúng nơi quản lý Context. `sameSiteCookies` hỗ trợ `unset` (mặc định), `none`, `lax`, `strict`. Mặc định `unset` nghĩa Tomcat không tự thêm SameSite cho mọi cookie qua processor, không có nghĩa browser không áp default policy của chính nó.
+**Illustrative Context XML** to place in the proper Context config location. `sameSiteCookies` supports `unset` (default), `none`, `lax`, and `strict`. `unset` means Tomcat omits `SameSite` unless set explicitly, while browsers still enforce their own defaults.
 
-`partitioned` có thể được cấu hình ở CookieProcessor theo tài liệu Tomcat, nhưng không nên bật rộng mà chưa kiểm thử browser support và yêu cầu third-party use cases.
+`partitioned` can also be configured on `CookieProcessor` per Tomcat docs, but do not enable it broadly without testing browser support and third-party needs.
 
-### 11.4. Không đặt cookie session ở nhiều tầng một cách mâu thuẫn
+### 11.4. Never Emit Conflicting Session Cookies Across Layers
 
-Nếu Tomcat SessionCookieConfig, framework authentication, response filter và reverse proxy cùng đặt `Set-Cookie` với tên `JSESSIONID` nhưng `Path/Domain` khác, browser có thể lưu nhiều cookie cùng tên. Lúc đó Servlet nhận giá trị nào còn phụ thuộc request ordering và parsing policy, dẫn tới session fixation/mất phiên hoặc logout không hết.
+If Tomcat `SessionCookieConfig`, an auth framework, a response filter, and a reverse proxy all emit `Set-Cookie: JSESSIONID` with differing `Path` or `Domain`, browsers store multiple cookies with the same name. Which one the Servlet sees then depends on request order and parsing, causing session fixation, random logouts, or incomplete logout.
 
-Kiểm tra **tất cả Set-Cookie headers** ở login/refresh/logout và route; truy xuất cookie jar để xem có trùng tên với khác scope không.
+Inspect **all `Set-Cookie` headers** across login, refresh, logout, and routes, and check the cookie jar for duplicate names across scopes.
 
-### 11.5. Tạo session chỉ khi cần
+### 11.5. Create Sessions Only When Needed
 
-Một endpoint stateless gọi `request.getSession()` có thể tạo phiên và phát `JSESSIONID` không mong muốn. Với API không cần phiên, dùng `getSession(false)` và test rằng request không tự tạo cookie/session state.
+A stateless endpoint calling `request.getSession()` creates a session and emits unwanted `JSESSIONID` cookies. For stateless APIs, use `getSession(false)` and assert no session cookie or server state is created.
 
-Khi logout, invalidation ở server và expiration cookie ở client phải cùng scope: đúng `Path`, `Domain` và tên. Set `Max-Age=0` cho một cookie khác Path có thể **không xóa** cookie cũ.
+On logout, server-side invalidation and client-side cookie expiration must match scope: exact `Path`, `Domain`, and name. Setting `Max-Age=0` on a mismatched `Path` **will not delete** the active cookie.
 
-## 12. Cookie jar bằng curl: kiểm tra lưu và gửi lại
+## 12. Cookie Jars with `curl`: Testing Storage and Replay
 
-### 12.1. Lưu session cookie
+### 12.1. Saving Session Cookies
 
 ~~~bash
 curl --silent --show-error \
@@ -814,9 +815,9 @@ curl --silent --show-error \
   https://shop.example.test/shop/login
 ~~~
 
-Đây là tài khoản/domain staging giả định. Cookie jar file chứa session token, cần permissions hạn chế và dọn sau lab. Không copy credential thật vào lệnh shell vì history/process list/log có thể lưu nó.
+This uses a fictional staging domain and account. Cookie jar files hold live session tokens, so restrict permissions and delete them after the lab. Never pass real credentials on CLI flags where shell history, process lists, or logs capture them.
 
-### 12.2. Gửi lại cookie và kiểm tra phiên
+### 12.2. Replaying Cookies and Checking the Session
 
 ~~~bash
 curl --silent --show-error \
@@ -826,66 +827,67 @@ curl --silent --show-error \
   https://shop.example.test/shop/account
 ~~~
 
-Cùng jar giúp lưu cookie mới (nếu có). Xác minh response là dữ liệu đúng của demo user, không được nhận session của user khác hoặc redirect về login ngoài dự kiến.
+Passing both `--cookie` and `--cookie-jar` updates any rotated cookies. Confirm the response belongs strictly to the demo user and never returns another user's state or unexpected login redirects.
 
-### 12.3. Kiểm tra HTTPS và HTTP riêng biệt
+### 12.3. Test HTTPS and HTTP Separately
 
-- Qua HTTPS, session `Secure` cookie được browser gửi khi đúng host/path/scope.
-- Qua HTTP công khai, browser **không được** gửi cookie Secure theo standard behavior.
-- Khi đi qua proxy TLS termination, Tomcat phải nhận scheme/secure info đúng để tạo redirects/security headers như contract.
+- Over HTTPS, `Secure` session cookies are sent for matching host/path/scope.
+- Over plain HTTP, browsers **must not** send `Secure` cookies.
+- Behind TLS-terminating proxies, Tomcat must know the real scheme to issue valid redirects and security headers.
 
-`curl` không tái hiện hoàn toàn SameSite, third-party cookie blocking hay browser cookie prefix enforcement. Đừng dùng curl một mình để khẳng định chính sách browser đã an toàn.
+`curl` does not fully emulate `SameSite`, third-party cookie blocking, or browser cookie prefixes. Never rely on `curl` alone to sign off on browser cookie policies.
 
-### 12.4. Xác minh logout
+### 12.4. Verifying Logout
 
-1. Login và lưu cookie.
-2. Truy cập protected endpoint thành công.
-3. Gửi logout theo đúng method + CSRF policy.
-4. Quan sát response `Set-Cookie` expire cookie phù hợp (nếu có).
-5. Gửi lại jar cũ để kiểm tra session server đã invalidated.
-6. Truy cập protected endpoint phải fail auth hoặc redirect login.
-7. Kiểm tra remember-me/refresh cookies riêng nếu ứng dụng có.
+1. Log in and save the cookie.
+2. Confirm access to a protected endpoint.
+3. Send logout using the required method and CSRF token.
+4. Observe `Set-Cookie` expiration headers if issued.
+5. Replay the saved pre-logout cookie jar to confirm server invalidation.
+6. Confirm protected endpoints reject access or redirect to login.
+7. Verify revocation of separate remember-me or refresh cookies if used.
 
-Không chỉ assert `Set-Cookie: JSESSIONID=; Max-Age=0` mà bỏ qua khả năng server vẫn chấp nhận session token cũ.
+Never stop at asserting `Set-Cookie: JSESSIONID=; Max-Age=0` while failing to check whether the server still accepts the old session token.
 
-## 13. SameSite, CORS và CSRF: ba lớp khác nhau
+## 13. `SameSite`, CORS, and CSRF: Three Distinct Layers
 
-### 13.1. SameSite quyết định cookie được gửi ở browser context nào
+### 13.1. `SameSite` Controls When Browsers Attach Cookies
 
-`SameSite=Strict` hạn chế nhiều cross-site navigations; `Lax` có thể cho cookie trong một số top-level navigations dùng safe methods; `None` cho phép cross-site trong điều kiện browser hỗ trợ và cookie có `Secure`.
+`SameSite=Strict` blocks cookies on cross-site navigations; `Lax` permits them on safe top-level navigations; `None` permits cross-site sending when `Secure` is set in supporting browsers.
 
-**Cross-origin không đồng nghĩa cross-site.** Hai subdomains có thể là cross-origin nhưng same-site theo schemeful site calculation. Cần thử đúng host/scheme của frontend/backend, không chỉ đổi port của localhost.
+**Cross-origin is not cross-site.** Two subdomains are cross-origin yet same-site under schemeful site rules. Test with realistic frontend/backend hostnames and schemes rather than just changing localhost ports.
 
-### 13.2. CORS quyết định JS ở origin khác có thể đọc response không
+### 13.2. CORS Controls Whether Cross-Origin JS Can Read Responses
 
-CORS là cơ chế browser kiểm soát cross-origin access; không bảo vệ API khỏi direct clients như curl. Một request không được phép đọc response vẫn có thể đã được gửi trong các trường hợp simple requests, nên CORS **không thay thế CSRF defense**.
+CORS restricts browser script access to responses; it does not block direct clients like `curl`. Since simple cross-origin requests can still be transmitted before the browser hides the response, **CORS never replaces CSRF protection**.
 
-### 13.3. CSRF cần kiểm tra ở endpoint thay đổi trạng thái
+### 13.3. Test CSRF on State-Changing Endpoints
 
-Với Cookie-based authentication:
+With cookie-based authentication:
 
-- POST/PUT/PATCH/DELETE phải có CSRF strategy phù hợp (token, Origin/Referer validation hoặc giải pháp framework).
-- SameSite là một lớp bổ sung, không phải biện pháp duy nhất cho mọi threat model.
-- CORS allow credentials phải giới hạn origin rõ ràng.
-- Không dùng GET để thay đổi trạng thái vì top-level navigation với Lax cookie có thể gửi phiên.
+- `POST`/`PUT`/`PATCH`/`DELETE` require explicit CSRF protection (tokens, `Origin`/`Referer` checks, or framework defenses).
+- `SameSite` is defense-in-depth, not a standalone barrier for every threat model.
+- CORS with credentials must strictly allowlist origins.
+- Never use `GET` for state changes, as `Lax` cookies accompany top-level navigations.
 
-### 13.4. Test matrix theo ngữ cảnh browser
+### 13.4. Browser Context Test Matrix
 
-| Trường hợp | Điều muốn xác minh |
+| Case | What to Verify |
 |---|---|
-| Same-origin HTTPS | Cookie được lưu/gửi như mong đợi |
-| Cross-origin cùng site | Cookie/CORS behavior theo credentials mode |
-| Cross-site top-level GET | Lax/Strict policy |
-| Cross-site POST từ form | Cookie/CSRF policy có chặn thao tác trái phép |
-| Cross-site XHR/fetch | CORS + SameSite + third-party policy |
-| Redirect qua domain khác | Không phát tán session cookie |
-| HTTP downgrade | Secure cookie không gửi qua HTTP |
-| Logout rồi back/refresh | Server không chấp nhận phiên cũ |
+| Same-origin HTTPS | Cookies stored and sent as expected |
+| Cross-origin, same-site | Cookie and CORS behavior under credentials mode |
+| Cross-site top-level GET | `Lax` vs. `Strict` policy |
+| Cross-site form POST | Cookie/CSRF rules block unauthorized mutations |
+| Cross-site XHR / `fetch` | CORS + `SameSite` + third-party policy |
+| Redirect across domains | Session cookie never leaks |
+| HTTP downgrade | `Secure` cookie withheld over HTTP |
+| Logout then Back/Refresh | Server rejects old session |
 
-Chạy các trường hợp browser-based với hai test origins thực và HTTPS hợp lệ, không suy từ `curl -H Origin`.
-## 14. Redirect: status, Location và HTTP method
+Execute browser cases across two real HTTPS test origins rather than extrapolating from `curl -H Origin`.
 
-### 14.1. Một redirect là một HTTP response riêng
+## 14. Redirects: Status, `Location`, and HTTP Method
+
+### 14.1. A Redirect Is Its Own HTTP Response
 
 ~~~http
 HTTP/1.1 302 Found
@@ -893,23 +895,23 @@ Location: /shop/login
 Cache-Control: no-store
 ~~~
 
-Client nhận một response có status `3xx` rồi **tạo request mới** tới `Location`. Nếu HTTP client tự follow, test có thể chỉ thấy response cuối cùng `200` và bỏ qua hop chuyển hướng không an toàn hoặc sai method.
+The client receives `3xx` and **issues a new request** to `Location`. If your client auto-follows redirects, tests see only the final `200`, missing unsafe intermediate hops or method switches.
 
-**Kiểm thử redirect nên bắt đầu bằng client tắt auto-follow** để assert status, `Location`, cookies và cache policy của từng hop.
+**Start redirect tests with auto-follow disabled** to assert each hop's status, `Location`, cookies, and cache headers.
 
-### 14.2. Bảng redirect codes
+### 14.2. Redirect Status Codes Table
 
-| Status | Ý nghĩa | Sau POST | Dùng khi |
+| Status | Meaning | After POST | When Used |
 |---|---|---|---|
-| `301 Moved Permanently` | Đích mới vĩnh viễn | Một số client đổi POST thành GET | Canonical URL migration |
-| `302 Found` | Đích mới tạm thời | Browser/client thường đổi POST thành GET | Web redirect truyền thống |
-| `303 See Other` | Đọc tài nguyên khác | Client dùng GET (trừ HEAD nuance) | Post/Redirect/Get |
-| `307 Temporary Redirect` | Chuyển tạm giữ method | Phải giữ method/body | Chuyển endpoint API tạm thời |
-| `308 Permanent Redirect` | Chuyển vĩnh viễn giữ method | Phải giữ method/body | API migration bảo toàn method |
+| `301 Moved Permanently` | Permanent new target | Many clients convert POST to GET | Canonical URL migration |
+| `302 Found` | Temporary target | Browsers/clients usually convert POST to GET | Traditional web redirects |
+| `303 See Other` | Fetch different resource | Client uses GET (with HEAD nuance) | Post/Redirect/Get |
+| `307 Temporary Redirect` | Temporary, preserve method | Must preserve method and body | Temporary API redirect |
+| `308 Permanent Redirect` | Permanent, preserve method | Must preserve method and body | Method-preserving API migration |
 
-`301`/`302` có hành vi lịch sử khiến POST đổi thành GET; không dùng chúng nếu nghiệp vụ đòi chắc chắn replay POST. `307`/`308` giữ method, nhưng phải đánh giá rủi ro gửi lại body, transaction và idempotency.
+`301`/`302` historically convert POST to GET; never use them if you need guaranteed POST replay. `307`/`308` preserve methods, requiring evaluation of body replay, transactions, and idempotency.
 
-### 14.3. Mẫu Post/Redirect/Get
+### 14.3. Post/Redirect/Get Pattern
 
 ~~~mermaid
 sequenceDiagram
@@ -921,9 +923,9 @@ sequenceDiagram
     T-->>B: 200 confirmation page
 ~~~
 
-PRG ngăn refresh trang kết quả vô tình gửi lại POST theo hành vi thường gặp, nhưng không thay thế idempotency key, unique constraint hoặc transaction cho các hành động quan trọng như thanh toán.
+PRG prevents browser page reloads from re-submitting POST forms under normal behavior, yet never replaces idempotency keys, unique constraints, or database transactions for critical actions like payments.
 
-### 14.4. sendRedirect của Jakarta Servlet 6.1
+### 14.4. `sendRedirect` in Jakarta Servlet 6.1
 
 ~~~java
 @Override
@@ -937,11 +939,11 @@ protected void doPost(HttpServletRequest req,
 }
 ~~~
 
-`createOrderAndReturnSafeId` là helper minh họa; `orderId` phải là ID do ứng dụng tạo và hợp lệ cho URL path segment. Overload `sendRedirect(String, int)` cho phép chỉ định 303 trên Servlet 6.1; `sendRedirect(String)` mặc định trả `302 Found`.
+`createOrderAndReturnSafeId` is an illustrative helper; `orderId` must be app-generated and safe for a URL path segment. Servlet 6.1 adds `sendRedirect(String, int)` to emit `303`, while `sendRedirect(String)` defaults to `302 Found`.
 
-`sendRedirect` commit response; không gọi sau khi response đã committed. Tùy `Location` tương đối và Connector config, Tomcat có thể chuyển thành absolute URL. Vì vậy test phải so **URL đích sau resolve**, không dựa vào format raw duy nhất.
+`sendRedirect` commits the response; never call it after commit. Depending on relative `Location` strings and Connector settings, Tomcat may resolve an absolute URL. Assert **the resolved target URL** rather than brittle raw header text.
 
-### 14.5. Relative URL, context path, absolute URL
+### 14.5. Relative URLs, Context Paths, and Absolute URLs
 
 ~~~text
 Public request:
@@ -954,9 +956,9 @@ Resolved target:
   https://shop.example.test/shop/checkout
 ~~~
 
-Khi deploy `ROOT.war` thay cho `shop.war`, context path đổi. Code hard-code `/shop` có thể trả redirect 404. Nếu reverse proxy nhận HTTPS mà Tomcat thấy HTTP và xây absolute `Location`, URL có thể bị downgrade hoặc chứa backend port 8080. Kiểm tra `request.getScheme()`/`isSecure()` và trusted proxy settings.
+Deploying `ROOT.war` instead of `shop.war` changes the context path; hardcoding `/shop` triggers 404 redirects. If a reverse proxy receives HTTPS while Tomcat sees HTTP and builds an absolute `Location`, URLs can downgrade to `http://` or leak backend port `8080`. Test `request.getScheme()`/`isSecure()` and trusted proxy settings.
 
-### 14.6. 201 + Location không phải 3xx
+### 14.6. `201` + `Location` Is Not a `3xx` Redirect
 
 ~~~http
 HTTP/1.1 201 Created
@@ -966,11 +968,11 @@ Content-Type: application/json
 {"id":"42"}
 ~~~
 
-`201 Created` dùng `Location` để chỉ resource mới nhưng client **không tự redirect** như status 3xx. Bài test tạo resource qua JSON API không nên ép response thành 303 chỉ vì có Location.
+`201 Created` uses `Location` to identify the newly created resource without triggering automatic client redirects. API tests must not confuse `Location` on 201 with a 303 redirect.
 
-## 15. Kiểm thử redirect bằng curl
+## 15. Testing Redirects with `curl`
 
-### 15.1. Không follow để xem hop đầu
+### 15.1. Inspecting the First Hop Without Following
 
 ~~~bash
 curl --silent --show-error \
@@ -979,9 +981,9 @@ curl --silent --show-error \
   http://127.0.0.1:8080/shop/old-route
 ~~~
 
-Assert status `301/302/303/307/308` đúng contract và `Location` hợp lệ. Khi test auth redirects, không in raw `Set-Cookie`/token vào log CI công khai.
+Assert expected `301/302/303/307/308` status and valid `Location`. Redact raw `Set-Cookie` and tokens from public CI logs on auth redirects.
 
-### 15.2. Follow có giới hạn
+### 15.2. Bounded Redirect Following
 
 ~~~bash
 curl --location --max-redirs 5 \
@@ -991,9 +993,9 @@ curl --location --max-redirs 5 \
   http://127.0.0.1:8080/shop/old-route
 ~~~
 
-Final `200` chưa đủ: kiểm tra số hops, cuối cùng đến đúng scheme/hostname/path, không redirect loop và không nhảy tới domain trái allowlist.
+A final `200` is insufficient: check hop count, final scheme/hostname/path, absence of loops, and that no hop jumped to an unlisted domain.
 
-### 15.3. POST và chuyện ép -X
+### 15.3. POST and Avoiding `-X` Overrides
 
 ~~~bash
 curl --silent --show-error \
@@ -1003,71 +1005,71 @@ curl --silent --show-error \
   http://127.0.0.1:8080/shop/forms/order
 ~~~
 
-`--data` mặc định dùng POST. **Không dùng `-X POST -L` rồi coi method sau redirect là hành vi mặc định của browser** vì ép method bằng CLI có thể làm kết quả khác. Kiểm thử method preservation bằng client có thể quan sát **request thứ hai**, không chỉ final status.
+`--data` uses POST by default. **Never combine `-X POST -L` and treat the post-redirect method as browser behavior**, because forcing `-X` overrides normal redirect method switching. Test method preservation with a client that observes the **second request**, not solely final status.
 
-### 15.4. Negative cases
+### 15.4. Negative Redirect Cases
 
-- Redirect loop A→B→A hoặc vượt `max-redirs`.
-- `Location` thiếu/bị lỗi/không được URI parser chấp nhận.
-- Redirect HTTP→HTTPS rồi lại HTTPS→HTTP.
-- Redirect về hostname hoặc port nội bộ.
-- POST→302 khi policy bắt buộc 303 hoặc 307.
-- Query/fragment bị bỏ, nhân đôi hoặc encode lại sai.
-- Redirect qua external domain kèm token/cookie.
-- Cookie mới bị đặt ở sai host/path trong chuỗi login.
-- Redirect về 404 vì context path thay đổi.
+- Redirect loops A→B→A or exceeding `max-redirs`.
+- Missing, malformed, or unparseable `Location`.
+- HTTP→HTTPS followed by HTTPS→HTTP loop.
+- Redirect exposing an internal hostname or port.
+- POST→302 where policy requires 303 or 307.
+- Dropped, duplicated, or doubly encoded query/fragments.
+- Redirect to an external domain carrying tokens or cookies.
+- Cookies placed on the wrong host/path mid-login.
+- Redirect to 404 after a context-path change.
 
-## 16. Chống open redirect và credential leakage
+## 16. Preventing Open Redirects and Credential Leakage
 
-### 16.1. Open redirect
+### 16.1. Open Redirects
 
-Một login endpoint nhận:
+A login endpoint accepting:
 
 ~~~text
 /login?next=/shop/account
 ~~~
 
-nên cho phép target nội bộ hợp lệ, không tin `next` tùy ý để gửi `Location: https://untrusted.example/...`. Nếu code cho phép external redirect không kiểm soát, domain uy tín có thể bị lợi dụng làm bước trung gian cho phishing và token leakage.
+must allow valid internal targets and never trust arbitrary `next` values to emit `Location: https://untrusted.example/...`. Unchecked external redirects turn a trusted domain into a phishing and token-leakage vector.
 
-### 16.2. Thiết kế xác minh target
+### 16.2. Designing Target Validation
 
-- Chỉ cho phép local paths phù hợp, normalize URI trước khi quyết định.
-- Reject network-path reference `//...` dù chuỗi bắt đầu với `/`.
-- Reject scheme lạ, userinfo, external hosts nếu không có allowlist rõ.
-- Tránh chèn access token/PII vào query khi redirect.
-- So khớp host theo parsed URI, không `startsWith("https://example.test")` vì hostname gần giống có thể đánh lừa kiểm tra.
-- Khi cần redirect tới external origin hợp lệ, dùng allowlist chính xác (scheme/host/port) và ghi audit.
-- Đảm bảo URL do proxy cung cấp không bị client spoof qua forwarded headers.
+- Allow only validated local paths after URI normalization.
+- Reject protocol-relative references (`//...`) even though they start with `/`.
+- Reject unexpected schemes, userinfo, and unlisted external hosts.
+- Never place access tokens or PII in redirect query parameters.
+- Match hosts via a parsed URI rather than `startsWith("https://example.test")`, which lookalike hostnames bypass.
+- When external redirects are legitimately required, check exact `(scheme, host, port)` allowlists and audit them.
+- Ensure proxy-supplied base URLs cannot be spoofed via forwarded headers.
 
-### 16.3. Test chống downgrade và rò credential
+### 16.3. Testing Against Downgrade and Credential Leakage
 
-Kiểm tra:
+Verify:
 
-- HTTPS login không redirect về HTTP.
-- `Secure` cookie không được gửi qua HTTP.
-- `Authorization` không được gửi sang external host trái policy.
-- `Location` không chứa session ID hoặc token.
-- `Referrer-Policy` phù hợp dữ liệu nhạy cảm.
-- Redirect target có thể được browser xử lý an toàn khi URL có percent-encoding và Unicode.
+- HTTPS logins never redirect to HTTP.
+- `Secure` cookies are never sent over HTTP.
+- `Authorization` is never forwarded to external hosts contrary to policy.
+- `Location` contains no session IDs or tokens.
+- `Referrer-Policy` protects sensitive URLs.
+- Redirect targets handle percent-encoding and Unicode safely in browsers.
 
-Không dùng tùy chọn như `curl --location-trusted` trên redirects không tin cậy: nó có thể mở rộng phạm vi gửi credentials ngoài ý định.
+Never pass `curl --location-trusted` on untrusted redirects, as it forwards credentials to redirected hosts.
 
-## 17. Servlet demo để kiểm thử HTTP contract
+## 17. Demo Servlet for Testing the HTTP Contract
 
-### 17.1. Các routes
+### 17.1. Routes
 
-Một webapp lab dùng `@WebServlet` phục vụ:
+A lab webapp using `@WebServlet` serving:
 
-- `GET /probe/text`: trả text UTF-8.
-- `GET /probe/header`: trả một header được đặt bởi app.
-- `GET /probe/cookie`: phát cookie thử.
-- `GET /probe/redirect`: trả 303.
-- `POST /probe/form`: đọc form UTF-8.
-- `GET /probe/query`: phản hồi query parameter.
+- `GET /probe/text`: UTF-8 text.
+- `GET /probe/header`: app-set header + JSON.
+- `GET /probe/cookie`: test cookie.
+- `GET /probe/redirect`: 303 redirect.
+- `POST /probe/form`: UTF-8 form echo.
+- `GET /probe/query`: query parameter echo.
 
-Không deploy những endpoints dạng echo/debug này trực tiếp ở production; dùng test account và không đưa secret/header auth vào response.
+Never deploy echo/debug endpoints to production; use test accounts and never echo auth headers or secrets.
 
-### 17.2. Jakarta Servlet 6.1 sample
+### 17.2. Jakarta Servlet 6.1 Sample
 
 ~~~java
 package com.example.testing;
@@ -1143,11 +1145,11 @@ public final class HttpContractProbeServlet extends HttpServlet {
 }
 ~~~
 
-Mẫu dùng Java 17+ (switch arrow syntax) và Jakarta Servlet 6.1. Cần deploy dưới Context có annotation scanning phù hợp; khi `shop.war` là context `/shop`, URL thật có prefix `/shop`.
+Uses Java 17+ switch arrow syntax and Jakarta Servlet 6.1. Deploy under a Context with annotation scanning enabled; when `shop.war` is mounted at `/shop`, URLs carry the `/shop` prefix.
 
-**Lưu ý an toàn:** `c.setSecure(req.isSecure())` trong probe chỉ để quan sát sự khác biệt khi gọi trực tiếp HTTP và qua HTTPS/proxy. Với auth cookie/session production, **Secure phải theo chính sách bảo mật**, không tự hạ xuống false chỉ vì proxy scheme bị cấu hình sai.
+**Safety note:** `c.setSecure(req.isSecure())` is used in this probe solely to observe differences between direct HTTP and HTTPS/proxied requests. In production auth/session cookies, **`Secure` must follow security policy** rather than dropping to false due to a misconfigured proxy scheme.
 
-### 17.3. Smoke tests
+### 17.3. Smoke Tests
 
 ~~~bash
 curl -i http://127.0.0.1:8080/shop/probe/text
@@ -1162,11 +1164,11 @@ curl -i --data-urlencode 'name=Nguyễn Minh' \
   http://127.0.0.1:8080/shop/probe/form
 ~~~
 
-`/probe/text` không tự tạo session cookie; không assert `JSESSIONID` có trên mọi response. Cookie probe trả `204` nên không yêu cầu body. Với HTTPS staging, test Secure flag và browser acceptance tách riêng.
+`/probe/text` does not create a session cookie; do not assert `JSESSIONID` on every response. `/probe/cookie` returns `204`, expecting no body. On HTTPS staging, test `Secure` flags and browser acceptance separately.
 
-## 18. Test HTTP thật bằng Java HttpClient và JUnit
+## 18. Real HTTP Tests with Java `HttpClient` and JUnit
 
-### 18.1. Client không tự follow
+### 18.1. Non-Following Client
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -1175,9 +1177,9 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ~~~
 
-`Redirect.NEVER` giúp assert status và `Location` ban đầu. Đây là HTTP socket test; khác với `MockHttpServletResponse` chỉ ghi nhận lệnh gọi trong bộ nhớ.
+`Redirect.NEVER` lets tests inspect initial status and `Location`. This tests real HTTP sockets rather than in-memory `MockHttpServletResponse` calls.
 
-### 18.2. Ví dụ JUnit 5 test class
+### 18.2. JUnit 5 Test Class Example
 
 ~~~java
 package com.example.testing;
@@ -1256,9 +1258,9 @@ class TomcatHttpContractIT {
 }
 ~~~
 
-**Điều kiện chạy:** Tomcat/WAR demo đã khởi động từ test fixture hoặc CI setup; file này không tự khởi tạo container. Các assertions trên `Set-Cookie` đơn giản để học; suite production nên dùng cookie parser xử lý case-insensitive attributes, quoted values và nhiều Set-Cookie lines.
+**Precondition:** The Tomcat/WAR demo is already started by a test fixture or CI step; this class does not boot the container itself. Its `Set-Cookie` assertions are simplified for teaching; production suites should use a cookie parser handling case-insensitive attributes, quoted values, and multiple `Set-Cookie` lines.
 
-### 18.3. Test POST form UTF-8 với Java client
+### 18.3. Testing UTF-8 Form POST with Java Client
 
 ~~~java
 String body = "name=Tr%E1%BA%A7n%20Nh%E1%BA%ADt%20Minh";
@@ -1279,27 +1281,28 @@ assertEquals(200, r.statusCode());
 assertEquals("Trần Nhật Minh", r.body());
 ~~~
 
-Dữ liệu form ở đây đã được percent-encoded. Với input động, dùng encoder dành cho form field chứ không áp dụng `URLEncoder` mù lên toàn bộ URI path.
+Form data here is pre-percent-encoded. For dynamic values, encode individual form field values rather than running `URLEncoder` blindly over a full URI path.
 
-### 18.4. Phạm vi Java HttpClient và browser khác nhau
+### 18.4. How Java `HttpClient` Differs from Browsers
 
-- Java HttpClient không có browser DOM để áp CSP.
-- `CookieManager` Java không tái hiện toàn bộ `SameSite`/third-party cookie rules của Chrome/Firefox.
-- HTTP client tự động follow redirects nếu cấu hình cho phép; cần tắt khi kiểm thử từng hop.
-- Browser có cache, HSTS, service workers và cookie policies có thể ảnh hưởng test.
-- Khi dùng HTTPS self-signed trong staging, cấp CA test vào trust store; **không disable TLS verification** để test “dễ qua”.
-## 19. Browser E2E cho cookie, CORS và security headers
+- Java `HttpClient` has no browser DOM to enforce CSP.
+- Java `CookieManager` does not replicate Chrome/Firefox `SameSite` or third-party cookie rules.
+- Clients may auto-follow redirects if configured; disable auto-follow to inspect each hop.
+- Browsers apply caches, HSTS, service workers, and cookie policies that alter test outcomes.
+- With self-signed HTTPS in staging, add the test CA to a trust store; **never disable TLS verification** to make tests pass easily.
 
-### 19.1. HTTP client chưa phải browser
+## 19. Browser E2E Tests for Cookies, CORS, and Security Headers
 
-`curl` và Java HttpClient xác minh byte/status/header tốt, nhưng không tự áp toàn bộ SameSite, cookie prefix, CORS, CSP, HSTS và third-party cookie policies như Chrome/Firefox/WebKit. Vì vậy cần một test suite browser trên staging HTTPS, dùng hai origins khác nhau khi kiểm tra cross-site.
+### 19.1. HTTP Clients Are Not Browsers
 
-### 19.2. Playwright-style test skeleton
+`curl` and Java `HttpClient` verify bytes, statuses, and headers well, yet do not enforce Chrome/Firefox/WebKit rules for `SameSite`, cookie prefixes, CORS, CSP, HSTS, or third-party cookies. Run a browser suite against HTTPS staging using two distinct origins when testing cross-site behavior.
+
+### 19.2. Playwright-Style Test Skeleton
 
 ~~~javascript
 test("session cookie security", async ({ page, context }) => {
   await page.goto("https://shop.example.test/shop/login");
-  await loginAsTestUser(page);  // Helper của test project.
+  await loginAsTestUser(page);  // Test project helper.
 
   const cookies = await context.cookies();
   const session = cookies.find(c => c.name === "JSESSIONID");
@@ -1314,88 +1317,88 @@ test("session cookie security", async ({ page, context }) => {
 });
 ~~~
 
-Giá trị `Lax` là contract lab minh họa; nếu ứng dụng chọn `Strict` hoặc cookie name khác, test phải theo policy thật. Test dùng browser context sạch và không log giá trị session ID.
+`Lax` is an illustrative lab contract; adapt assertions if the app enforces `Strict` or another cookie name. Run in a clean browser context without logging session ID values.
 
-### 19.3. Các scenario browser quan trọng
+### 19.3. Key Browser Scenarios
 
-1. Login HTTPS cùng origin và dùng lại phiên.
-2. Cross-origin, same-site fetch với `credentials: include`.
-3. Cross-site top-level GET/POST và SameSite behavior.
-4. Cross-site preflight được phép và bị từ chối.
-5. Thay hostname/subdomain để kiểm tra Domain/Path.
-6. JavaScript không thấy HttpOnly cookie.
-7. HTTP downgrade không mang Secure cookie.
-8. Sau logout, cookie cũ không đăng nhập được.
-9. CSP/`X-Frame-Options` ngăn nguồn hoặc frame không được phép.
-10. Không có redirect loop/HSTS downgrade.
+1. Same-origin HTTPS login and session reuse.
+2. Cross-origin, same-site `fetch` with `credentials: include`.
+3. Cross-site top-level GET/POST and `SameSite` enforcement.
+4. Allowed and rejected cross-site preflights.
+5. Switching hostnames/subdomains to verify `Domain`/`Path`.
+6. JavaScript cannot read `HttpOnly` cookies.
+7. Plain HTTP downgrades never send `Secure` cookies.
+8. Post-logout, old cookies cannot regain access.
+9. CSP/`X-Frame-Options` block unauthorized sources and framing.
+10. No redirect loops or HSTS downgrades.
 
-CORS chỉ điều khiển khả năng JavaScript đọc response theo browser policy; **không thay thế CSRF protection** của các POST/PUT/PATCH/DELETE dùng cookie-based auth.
+CORS governs only JavaScript response visibility per browser rules; **it never replaces CSRF defenses** on cookie-authenticated `POST`/`PUT`/`PATCH`/`DELETE` requests.
 
-## 20. Test matrix tối thiểu
+## 20. Minimal Test Matrix
 
 | ID | Scenario | Assertion |
 |---|---|---|
-| H01 | GET JSON | MIME/status/bytes UTF-8 đúng |
-| H02 | Header name đổi chữ hoa/thường | Lookup vẫn đúng |
-| H03 | Nhiều Set-Cookie | Giữ nguyên các field values riêng |
-| H04 | Private account response | Cache-Control không cho shared cache lộ dữ liệu |
-| H05 | ETag conditional | 304/validators đúng |
-| H06 | HTTPS page | HSTS, nosniff, CSP theo policy |
-| H07 | CORS allow origin | Preflight/methods/headers/credentials hợp lệ |
-| H08 | CORS deny origin | Không cấp quyền đọc response trái policy |
-| E01 | UTF-8 text tiếng Việt | Exact Unicode sau decode |
-| E02 | Form UTF-8 | Giá trị `getParameter` đúng |
-| E03 | Query UTF-8 | URIEncoding decode đúng |
-| E04 | Plus và percent | Không nhầm `+`, `%2B`, `%20` |
-| E05 | JSON UTF-8 | Không double decode |
-| E06 | Malformed encoding | 4xx/error policy, không leak trace |
-| E07 | Gzip eligible response | Content-Encoding/Vary/body đúng |
-| E08 | Payload nhỏ | Không bắt buộc gzip |
-| C01 | Login HTTPS | Secure/HttpOnly/SameSite |
-| C02 | Cookie scope | Domain/Path đúng |
-| C03 | HTTP | Secure cookie không gửi |
-| C04 | document.cookie | HttpOnly bị ẩn |
-| C05 | Cross-site request | SameSite/CSRF policy đúng |
+| H01 | GET JSON | MIME, status, and UTF-8 bytes match |
+| H02 | Varied header casing | Lookup still succeeds |
+| H03 | Multiple `Set-Cookie` headers | Distinct field values preserved |
+| H04 | Private account response | `Cache-Control` prevents shared-cache leakage |
+| H05 | Conditional `ETag` | 304 and validators match |
+| H06 | HTTPS page | HSTS, `nosniff`, CSP per policy |
+| H07 | CORS allowed origin | Preflight, methods, headers, credentials valid |
+| H08 | CORS denied origin | Does not grant cross-origin read access |
+| E01 | Vietnamese UTF-8 text | Exact decoded Unicode matches |
+| E02 | UTF-8 form | `getParameter` value matches |
+| E03 | UTF-8 query | `URIEncoding` decodes cleanly |
+| E04 | Plus and percent | `+`, `%2B`, `%20` handled distinctly |
+| E05 | UTF-8 JSON | No double decoding |
+| E06 | Malformed encoding | 4xx/error policy, no leaked stack trace |
+| E07 | Gzip-eligible response | `Content-Encoding`, `Vary`, decompressed body match |
+| E08 | Small payload | Not forced to gzip |
+| C01 | HTTPS login | `Secure`, `HttpOnly`, `SameSite` |
+| C02 | Cookie scope | `Domain` and `Path` match |
+| C03 | HTTP | `Secure` cookie withheld |
+| C04 | `document.cookie` | `HttpOnly` hidden |
+| C05 | Cross-site request | `SameSite` and CSRF rules enforced |
 | C06 | Logout | Server invalidates token/session |
-| C07 | Stateless endpoint | Không tạo session vô ý |
-| R01 | GET redirect | Đúng 3xx và Location |
-| R02 | POST PRG | 303 rồi GET |
-| R03 | POST 307/308 | Bảo toàn method/body |
-| R04 | HTTP→HTTPS | Không sai scheme/host/port |
-| R05 | Untrusted next | Chống open redirect |
-| R06 | Redirect loop | Client có max hops và timeout |
-| P01 | Direct vs proxy | HSTS/cookie/Location nhất quán theo contract |
-| P02 | Forged forwarded headers | Không tin client ngoài proxy trust set |
-| P03 | Browser vs curl | SameSite/CORS được browser thực thi |
-| P04 | Two users via CDN | Không trộn cache private responses |
+| C07 | Stateless endpoint | No unintended session created |
+| R01 | GET redirect | Expected 3xx and `Location` |
+| R02 | POST PRG | 303 followed by GET |
+| R03 | POST 307/308 | Method and body preserved |
+| R04 | HTTP→HTTPS | Accurate scheme, host, and port |
+| R05 | Untrusted `next` | Open redirect blocked |
+| R06 | Redirect loop | Bounded max hops and timeouts |
+| P01 | Direct vs. proxy | Consistent HSTS, cookies, `Location` per contract |
+| P02 | Forged forwarded headers | Untrusted clients ignored outside proxy trust set |
+| P03 | Browser vs. `curl` | `SameSite`/CORS enforced by browser |
+| P04 | Two users via CDN | Private responses never cross-cached |
 
-Tách positive và negative cases theo từng endpoint; không bắt một JSON API stateless phải phát cookie, cũng không khẳng định HTTP response luôn có `Content-Length`.
+Tailor positive and negative cases per endpoint; never require a stateless JSON API to emit cookies or assume every HTTP response carries `Content-Length`.
 
-## 21. Chạy cùng test trên những topology khác nhau
+## 21. Running Tests Across Different Topologies
 
-### 21.1. Gọi trực tiếp Tomcat
+### 21.1. Direct to Tomcat
 
 ~~~text
 HTTP client -> Tomcat Connector :8080 -> Servlet
 ~~~
 
-Phù hợp kiểm tra HTTP parser, URIEncoding, filter chain, response charset, status và cookies được phát. Đường này không chứng minh HTTPS public behavior khi production có TLS termination ở proxy.
+Best for testing HTTP parsing, `URIEncoding`, filter chains, response charsets, statuses, and emitted cookies. Does not prove public HTTPS behavior when TLS terminates at a proxy.
 
-### 21.2. Gọi qua reverse proxy/TLS
+### 21.2. Through Reverse Proxy / TLS
 
 ~~~text
 Browser HTTPS :443 -> Trusted Ingress/Proxy -> Tomcat HTTP :8080
 ~~~
 
-Kiểm tra `request.isSecure` theo scheme được xác minh, `Location` không lộ backend host/port, HSTS/Secure cookie đúng, không có redirect loop, CORS cache đúng và forwarded headers giả mạo từ untrusted client không điều khiển secure state.
+Verify `request.isSecure` under the verified scheme, `Location` hides backend host/port, HSTS/`Secure` cookies align, no redirect loops occur, CORS caches properly, and forged forwarded headers from untrusted clients are ignored.
 
-### 21.3. CDN và nhiều replicas
+### 21.3. CDNs and Multiple Replicas
 
-Nếu CDN trả cached body mà request không tới Tomcat, log Tomcat có thể không thấy lỗi. Dùng hai test accounts có cookies khác nhau để phát hiện cross-user cache leak. Với nhiều Tomcat instances, test session affinity/external store, cookie path/domain và login/logout xuyên rolling deployment.
+When a CDN serves cached bodies, requests never reach Tomcat and Tomcat logs stay silent. Test with two distinct test user cookies to catch cross-user cache leaks. Behind multiple Tomcat instances, test session affinity/external stores, cookie `Path`/`Domain`, and login/logout across rolling deploys.
 
-## 22. CI/CD: biến các tình huống thành hợp đồng tự động
+## 22. CI/CD: Turning Scenarios into Automated Contracts
 
-### 22.1. Pipeline tham khảo
+### 22.1. Reference Pipeline
 
 ~~~mermaid
 flowchart LR
@@ -1407,20 +1410,20 @@ flowchart LR
     E -->|No| G[Block and investigate]
 ~~~
 
-Một suite HTTP thực cần Tomcat instance đã được dựng bằng fixture/container hoặc staging test environment; không thể chỉ mock ServletRequest rồi kết luận encoding thực đã đúng.
+A real HTTP suite requires a running Tomcat instance via fixture, container, or staging environment; mocking `ServletRequest` alone never proves real wire encoding.
 
-### 22.2. Tính lặp lại và bảo vệ test data
+### 22.2. Repeatability and Protecting Test Data
 
-- Pin WAR build, Tomcat/JDK versions và test client/browser versions.
-- Test accounts, cookie jar và browser context cô lập theo run.
-- Có connect/request timeouts và redirect hop limits.
-- HTTPS sử dụng test CA hợp lệ; không disable TLS verification.
-- Có cả direct Connector lẫn proxy path.
-- Không log Cookie/Set-Cookie/Authorization values hoặc tokens trong query.
-- Không retry non-idempotent POST mà không có idempotency/retry design.
-- Dọn test account/session sau run theo retention policy.
+- Pin WAR build, Tomcat/JDK versions, and client/browser versions.
+- Isolate test accounts, cookie jars, and browser contexts per run.
+- Enforce connect/request timeouts and redirect hop caps.
+- Use valid test CAs for HTTPS; never disable TLS verification.
+- Cover both direct Connector and proxy paths.
+- Never log `Cookie`, `Set-Cookie`, `Authorization`, or query tokens.
+- Never retry non-idempotent POSTs without idempotency/retry design.
+- Clean up test accounts/sessions per retention policy.
 
-### 22.3. Báo cáo mẫu
+### 22.3. Sample Report
 
 ~~~text
 run_id=http-contract-testing-004
@@ -1435,120 +1438,120 @@ observed_scheme=http
 sensitive_header_values=REDACTED
 ~~~
 
-Số liệu chỉ minh họa. Report cần ghi test case/expected result/time và correlation ID đã bảo vệ để nhóm có thể tái hiện lỗi mà không phát tán credentials.
+Figures are illustrative. Reports should capture test IDs, expected vs. actual results, timestamps, and redacted correlation IDs so teams can reproduce defects without exposing credentials.
 
-## 23. Troubleshooting theo triệu chứng
+## 23. Symptom-Based Troubleshooting
 
-| Dấu hiệu | Giả thuyết | Xác minh |
+| Symptom | Hypothesis | Verification |
 |---|---|---|
-| Tiếng Việt thành `�` | Charset hoặc writer sai | Raw bytes, Content-Type |
-| Form sai dấu nhưng query đúng | Body encoding khác URIEncoding | `setCharacterEncoding` trước `getParameter` |
-| Query sai nhưng form đúng | Proxy/Connector decode | URIEncoding, request target |
-| Dấu `+` thành space | Form decoding | `%2B` vs literal plus |
-| JSON mojibake | Parser, database hoặc frontend decode | UTF-8 bytes end-to-end |
-| Gzip không có | Threshold/MIME/Accept-Encoding | Connector compression |
-| Gzip không giải được | Double compression hoặc bytes lỗi | `--raw` và `--compressed` |
-| HSTS thiếu trên HTTPS | Proxy scheme không được tin đúng | RemoteIpValve, edge headers |
-| Browser CORS fail, curl 200 | Origin, credentials, preflight | Browser DevTools |
-| Cookie bị browser bỏ | SameSite/Domain/Path/Secure/prefix | Cookie rejection reason |
-| Login không giữ phiên | Cookie scope hoặc sticky session | Browser storage + backend |
-| Logout vẫn vào được | Session chưa invalidated | Dùng lại token cũ |
-| Hai JSESSIONID | Path/Domain trùng tên | Cookie jar và Set-Cookie lines |
-| Redirect thành HTTP | Proxy scheme/port sai | Từng Location |
-| POST gửi lại | 307/308 hoặc retry | Method/body/idempotency |
-| Loop redirect | Rewrite proxy/Tomcat xung đột | Hop trace |
-| External Location | Open redirect hoặc Host spoof | Redirect target validation |
-| JUnit mock pass nhưng production sai | Proxy/CDN sửa response | HTTP direct và edge |
-| 304 trả dữ liệu của user khác | Cache key/Vary không hợp lệ | Hai user sessions |
-| Java client pass, browser fail | SameSite/CORS/CSP | Browser E2E suite |
+| Vietnamese turns into `�` | Wrong charset or writer timing | Raw bytes, `Content-Type` |
+| Form accents broken, query OK | Body encoding differs from `URIEncoding` | `setCharacterEncoding` before `getParameter` |
+| Query broken, form OK | Proxy/Connector URI decoding | `URIEncoding`, request target |
+| `+` turns into space | Form decoding applied to path | `%2B` vs. literal plus |
+| JSON mojibake | Parser, DB, or frontend decoding | End-to-end UTF-8 bytes |
+| Gzip missing | Threshold, MIME, or `Accept-Encoding` | Connector compression config |
+| Gzip fails to decompress | Double compression or corrupt bytes | `--raw` vs. `--compressed` |
+| HSTS missing over HTTPS | Proxy scheme untrusted | `RemoteIpValve`, edge headers |
+| Browser CORS fails, `curl` 200 | Origin, credentials, or preflight | Browser DevTools |
+| Browser drops cookie | `SameSite`/`Domain`/`Path`/`Secure`/prefix | Cookie rejection reason |
+| Session lost after login | Cookie scope or sticky routing | Browser storage + backend |
+| Still works after logout | Session not invalidated on server | Replay old token |
+| Duplicate `JSESSIONID` | Colliding names with different `Path`/`Domain` | Cookie jar and `Set-Cookie` lines |
+| Redirect downgrades to HTTP | Wrong proxy scheme/port | Inspect every `Location` |
+| POST replays unintentionally | `307`/`308` or retry | Method, body, idempotency |
+| Redirect loop | Conflicting proxy/Tomcat rewrites | Hop-by-hop trace |
+| External `Location` | Open redirect or `Host` spoofing | Redirect target validation |
+| JUnit mock passes, prod fails | Proxy/CDN alters response | Compare direct HTTP vs. edge |
+| `304` returns another user's data | Invalid cache key or `Vary` | Two user sessions |
+| Java client passes, browser fails | `SameSite`, CORS, or CSP | Browser E2E suite |
 
-### 23.1. Runbook chẩn đoán
+### 23.1. Diagnostic Runbook
 
-1. Ghi URL/method/status cùng headers đã redact.
-2. Phân biệt đường direct, proxy/CDN và browser.
-3. Với encoding, so raw body bytes và actual charset.
-4. Với cookie, kiểm tra Set-Cookie, store, send-back và server invalidation.
-5. Với redirect, tắt auto-follow; ghi từng status/Location/method.
-6. Với CORS, xem OPTIONS preflight, Origin và credentials mode.
-7. Xác minh version Tomcat/JDK/WAR/proxy và config mới thay.
-8. Sửa đúng tầng gây lỗi, viết regression case.
-9. Chạy lại cả positive/negative/browser tests.
-10. Không xem final 200 là bằng chứng đủ cho một redirect chain.
+1. Record URL, method, status, and redacted headers.
+2. Separate direct, proxy/CDN, and browser paths.
+3. For encoding, compare raw body bytes against effective charset.
+4. For cookies, check `Set-Cookie`, browser storage, replay, and server invalidation.
+5. For redirects, disable auto-follow and log every status, `Location`, and method.
+6. For CORS, inspect `OPTIONS` preflight, `Origin`, and credentials mode.
+7. Check Tomcat, JDK, WAR, and proxy versions plus recent config changes.
+8. Fix root cause at the responsible layer and add a regression test.
+9. Rerun positive, negative, and browser tests.
+10. Never treat a final `200` as proof a redirect chain is clean.
 
-## 24. Bài thực hành
+## 24. Practical Exercises
 
-### 24.1. Lab A: headers và UTF-8
+### 24.1. Lab A: Headers and UTF-8
 
-Triển khai Servlet probe ở Tomcat staging, gửi GET text tiếng Việt, query có dấu, form POST, JSON và ký tự `+`/`%`/emoji. So response bytes/headers qua curl và Java HttpClient, sau đó dùng gzip eligible response và so kết quả giải nén.
+Deploy the probe Servlet to Tomcat staging, send Vietnamese GET text, accented queries, form POSTs, JSON, and `+`/`%`/emoji inputs. Compare raw response bytes and headers via `curl` and Java `HttpClient`, then test a gzip-eligible response and verify decompressed output.
 
-**Đạt:** phát hiện được cả lỗi body charset và query/body decode bị nhầm.
+**Pass:** Catches both body charset bugs and query/body decoding mix-ups.
 
-### 24.2. Lab B: cookies/session
+### 24.2. Lab B: Cookies and Sessions
 
-Login HTTPS bằng test account; xem Set-Cookie attributes, browser acceptance và request Cookie; kiểm tra cross-site behavior và HttpOnly, logout rồi dùng lại cookie cũ để xác minh server-side invalidation.
+Log in over HTTPS with a test account; inspect `Set-Cookie` attributes, browser acceptance, and request `Cookie` headers; test cross-site behavior and `HttpOnly`, then log out and replay the old cookie to verify server-side invalidation.
 
-**Đạt:** phân biệt response cookie attributes với browser replay, không lộ token.
+**Pass:** Distinguishes response cookie attributes from browser replay without leaking tokens.
 
-### 24.3. Lab C: redirects/proxy
+### 24.3. Lab C: Redirects and Proxy
 
-Tạo endpoints trả 302, 303, 307 trong lab; test từng hop, POST method behavior, PRG, HTTP→HTTPS no loop, open redirect bị chặn và forwarded scheme chỉ tin proxy đã cấu hình.
+Create endpoints returning `302`, `303`, and `307` in the lab; verify per-hop behavior, POST method semantics, PRG, loop-free HTTP→HTTPS, blocked open redirects, and forwarded schemes trusted only from configured proxies.
 
-**Đạt:** phân biệt 303 với 307/308 và kiểm tra đúng Location origin.
+**Pass:** Distinguishes `303` from `307`/`308` and verifies `Location` origins.
 
-### 24.4. Lab D: CI browser
+### 24.4. Lab D: CI Browser Suite
 
-Chạy JUnit HttpClient với `Redirect.NEVER` và browser suite cho SameSite/CORS/HSTS. Dùng test CA, timeouts, account/context isolation, redaction; tạo một regression giả lập để CI block release.
+Run JUnit `HttpClient` tests with `Redirect.NEVER` alongside a browser suite checking `SameSite`, CORS, and HSTS. Use a test CA, timeouts, account/context isolation, and redaction; inject a deliberate regression to verify CI blocks the release.
 
-**Đạt:** report có run ID, artifacts tái hiện được và không chứa session secrets.
+**Pass:** Reports contain run IDs, reproducible artifacts, and zero session secrets.
 
-## 25. Checklist production
+## 25. Production Checklist
 
-1. Header lookup case-insensitive; multi-value Set-Cookie không gộp sai.
-2. MIME, charset và raw bytes được test theo route.
-3. Query/form/JSON/path có tests độc lập về encoding.
-4. Invalid bytes/percent escapes được từ chối có kiểm soát.
-5. Compression/Vary/decompression được xác minh trên eligible response.
-6. Private Cache-Control/ETag không lộ dữ liệu sang user khác.
-7. HSTS/nosniff/CSP/frame policy đúng HTTPS topology.
-8. CORS origin/method/credentials/preflight được browser kiểm tra.
-9. Session cookies có Secure/HttpOnly/SameSite/Path/Domain đúng.
-10. Cookie scope và invalidation được test sau logout.
-11. CSRF được bảo vệ độc lập với CORS/SameSite.
-12. 301/302/303/307/308 theo đúng method semantics.
-13. Location không chứa backend URL hoặc HTTPS downgrade.
-14. Redirect target chống open redirect và forged forwarded headers.
-15. Có max redirects, timeouts và từng-hop assertions.
-16. Đã test cả Tomcat direct và public proxy path.
-17. Java HttpClient/JUnit xác minh qua socket thật.
-18. Browser E2E xác minh SameSite/CORS/CSP.
-19. CI có positive/negative tests, account/session cleanup.
-20. Logs/test reports redact credentials, cookie/session IDs.
-21. Build/Tomcat/JDK/browser versions được ghi rõ.
-22. Có tiêu chí chặn rollout và rollback khi HTTP contract regression.
+1. Case-insensitive header lookups; multi-value `Set-Cookie` headers never merged naively.
+2. MIME types, charsets, and raw bytes tested per route.
+3. Query, form, JSON, and path encodings tested independently.
+4. Invalid bytes and malformed percent-escapes rejected cleanly.
+5. Compression, `Vary`, and decompression verified on eligible responses.
+6. Private `Cache-Control`/`ETag` never leak across users.
+7. HSTS, `nosniff`, CSP, and framing headers match HTTPS topology.
+8. CORS origin, method, credentials, and preflights tested in real browsers.
+9. Session cookies set accurate `Secure`, `HttpOnly`, `SameSite`, `Path`, and `Domain`.
+10. Cookie scoping and server-side invalidation verified after logout.
+11. CSRF protected independently of CORS and `SameSite`.
+12. `301`/`302`/`303`/`307`/`308` align with HTTP method semantics.
+13. `Location` never leaks backend URLs or downgrades HTTPS.
+14. Redirect targets block open redirects and forged forwarded headers.
+15. Max redirects, timeouts, and per-hop assertions configured.
+16. Both direct Tomcat and public proxy paths tested.
+17. Java `HttpClient`/JUnit tests verify over real TCP sockets.
+18. Browser E2E verifies `SameSite`, CORS, and CSP.
+19. CI includes positive/negative tests and account/session cleanup.
+20. Logs and test reports redact credentials, cookies, and session IDs.
+21. Build, Tomcat, JDK, and browser versions recorded explicitly.
+22. Rollout-blocking gates and rollback plans cover HTTP contract regressions.
 
-## 26. Tổng kết
+## 26. Summary
 
-Kiểm thử HTTP trên Apache Tomcat là kiểm tra **status, headers, body bytes và hành vi client** dọc từ Connector tới Servlet, proxy và browser. Với tiếng Việt, phân biệt body charset, query URIEncoding, form decoding và gzip content-encoding; không dựa riêng vào `Content-Type` để xác nhận dữ liệu đã đúng.
+HTTP testing on Apache Tomcat means verifying **status codes, headers, body bytes, and client behavior** from the Connector through Servlets, proxies, and browsers. For Vietnamese and international text, separate response body charset, query `URIEncoding`, form decoding, and `gzip` content coding rather than trusting `Content-Type` alone.
 
-Với session, kiểm tra `Set-Cookie` lẫn việc browser lưu/gửi cookie, `Secure`/`HttpOnly`/`SameSite`, scope và hiệu lực logout. Với redirect, xem từng hop và method: **303 dùng cho PRG, 307/308 giữ method/body**, và mọi `Location` phải được kiểm tra origin/trust/HTTPS scheme.
+For sessions, inspect both `Set-Cookie` and actual browser storage/replay, `Secure`/`HttpOnly`/`SameSite`, scope, and logout invalidation. For redirects, inspect every hop and HTTP method: **use `303` for PRG, `307`/`308` to preserve methods and bodies**, and validate every `Location` for trusted origin and HTTPS scheme.
 
-Bộ kiểm thử bền vững kết hợp **curl, Java HttpClient/JUnit, browser E2E và proxy/TLS staging**, có negative cases, timeouts và report redaction. Nó bắt được lỗi khó như mojibake, mất phiên, CORS, redirect loop và cache leak trước khi triển khai production.
+A durable test suite combines **`curl`, Java `HttpClient`/JUnit, browser E2E, and proxy/TLS staging** with negative cases, bounded timeouts, and redacted reports—catching mojibake, lost sessions, CORS blocks, redirect loops, and cache leaks before production.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 11 — HTTP Connector](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): URIEncoding, compression và header parsing.
-- [Apache Tomcat 11 — Cookie Processor](https://tomcat.apache.org/tomcat-11.0-doc/config/cookie-processor.html): Rfc6265CookieProcessor và SameSite.
-- [Apache Tomcat 11 — Container Provided Filters](https://tomcat.apache.org/tomcat-11.0-doc/config/filter.html): security/CORS filters.
-- [Apache Tomcat 11 — Valve Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html): RemoteIpValve và AccessLogValve.
-- [Jakarta Servlet Specification 6.1](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html): HTTP headers, encoding và redirects.
-- [Jakarta ServletResponse API](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/ServletResponse.html): character encoding và response writer.
-- [Jakarta HttpServletResponse API](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpServletResponse.html): sendRedirect.
+- [Apache Tomcat 11 — HTTP Connector](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): `URIEncoding`, compression, and header parsing.
+- [Apache Tomcat 11 — Cookie Processor](https://tomcat.apache.org/tomcat-11.0-doc/config/cookie-processor.html): `Rfc6265CookieProcessor` and `SameSite`.
+- [Apache Tomcat 11 — Container Provided Filters](https://tomcat.apache.org/tomcat-11.0-doc/config/filter.html): security and CORS filters.
+- [Apache Tomcat 11 — Valve Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/valve.html): `RemoteIpValve` and `AccessLogValve`.
+- [Jakarta Servlet Specification 6.1](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html): HTTP headers, encoding, and redirects.
+- [Jakarta ServletResponse API](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/ServletResponse.html): character encoding and response writer.
+- [Jakarta HttpServletResponse API](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpServletResponse.html): `sendRedirect`.
 - [Jakarta Cookie API](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/Cookie.html): cookie attributes.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): status, methods, redirects.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): caching và validators.
-- [RFC 6265 — Cookies](https://www.rfc-editor.org/rfc/rfc6265): Set-Cookie/Cookie rules.
-- [WHATWG Fetch Standard](https://fetch.spec.whatwg.org/): browser CORS và redirect semantics.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): status codes, methods, redirects.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): caching and validators.
+- [RFC 6265 — Cookies](https://www.rfc-editor.org/rfc/rfc6265): `Set-Cookie`/`Cookie` rules.
+- [WHATWG Fetch Standard](https://fetch.spec.whatwg.org/): browser CORS and redirect semantics.
 - [MDN — HTTP Redirections](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Redirections): redirect method differences.
 - [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie): browser cookie policies.
-- [curl — HTTP Cookies](https://everything.curl.dev/http/cookies/): cookie jar and testing.
-- [Java 21 HttpClient API](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client/redirect policy.
+- [curl — HTTP Cookies](https://everything.curl.dev/http/cookies/): cookie jars and testing.
+- [Java 21 HttpClient API](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client and redirect policies.

@@ -1,574 +1,574 @@
-# Phân biệt nguyên mẫu, sản phẩm khả dụng tối thiểu và phần tăng trưởng có thể sử dụng
+# Distinguishing Prototype, Minimum Viable Product (MVP), and Usable Increment
 
-Một nhóm đang xây nền tảng học trực tuyến và muốn kiểm tra xem người học có cần tính năng “tiếp tục bài học đang xem” hay không. Ba đề xuất được đưa ra:
+A team building an online learning platform wants to check whether learners need a "resume in-progress lesson" feature. Three proposals emerge:
 
-- Người thiết kế tạo màn hình có thể bấm thử để quan sát người học có tìm thấy nút “Học tiếp” không.
-- Người quản lý sản phẩm đề xuất mở một khóa học thật cho một nhóm nhỏ, đủ để kiểm tra người học có quay lại và hoàn tất bài không.
-- Nhóm phát triển hoàn thiện chức năng lưu tiến độ, tích hợp với hệ thống hiện có và đáp ứng tiêu chuẩn chất lượng trước khi có thể đưa vào sử dụng.
+- The designer creates clickable screens to observe whether learners spot the "Continue" button.
+- The product manager proposes opening one real course to a small cohort, just enough to see if learners return and finish lessons.
+- The engineering team finishes saving progress reliably, integrates it with the existing system, and satisfies quality standards before making it available.
 
-Ba đề xuất có liên hệ chặt chẽ nhưng **không có cùng mục đích**. Đề xuất đầu nghiêng về **nguyên mẫu (prototype)**, đề xuất thứ hai mô tả một phương án **sản phẩm khả dụng tối thiểu (minimum viable product – MVP)**, còn đề xuất thứ ba mô tả một **phần tăng trưởng có thể sử dụng (usable increment)**.
+The three proposals are closely related yet **serve different purposes**. The first leans toward a **prototype**, the second describes a **minimum viable product (MVP)** approach, and the third describes a **usable increment**.
 
-Hiểu đúng khác biệt giúp nhóm tránh hai sai lầm phổ biến: đầu tư quá nhiều trước khi biết người dùng có cần giải pháp, hoặc đưa một bản thử nghiệm chưa đạt chất lượng ra sử dụng chỉ để gọi nó là “MVP”.
+Understanding the difference prevents two common mistakes: investing heavily before knowing whether users need the solution, or pushing an unfinished, poor-quality trial to users just to label it an "MVP."
 
-Bài học nằm trong chương **Sản phẩm và giá trị** của module **AGILE_DEVELOPMENT**. Agile nhấn mạnh phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục. Vì thế, nguyên mẫu, MVP và phần tăng trưởng là những cách nhìn bổ sung để nhóm quyết định **cần học gì, cần chứng minh giá trị gì và có thể giao phần mềm nào**. Các thực hành user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc đều có thể hỗ trợ quyết định đó.
+This lesson sits in the **Product and Value** chapter of the **AGILE_DEVELOPMENT** module. Agile emphasizes early feedback, incremental product delivery, and continuous improvement. Prototypes, MVPs, and increments therefore act as complementary lenses helping teams decide **what to learn, what value to validate, and what software can be shipped**. Practices around user stories, backlogs, Scrum, Kanban, XP, and flow metrics all support those choices.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích mục đích, đối tượng, mức độ hoàn thiện và bằng chứng mà prototype, MVP và increment tạo ra.
-2. Phân biệt **khả năng thử ý tưởng**, **khả năng kiểm chứng giá trị** và **khả năng đưa phần mềm vào sử dụng**.
-3. Chọn hình thức phù hợp dựa trên rủi ro chưa được giải đáp và chi phí kiểm chứng.
-4. Viết một user story, tiêu chí chấp nhận và kế hoạch thu phản hồi cho một phần gia tăng nhỏ.
-5. Nhận diện các ngộ nhận như “MVP là sản phẩm nhiều lỗi”, “prototype luôn phải viết code” hoặc “increment chỉ tồn tại khi đã phát hành”.
+1. Explain the purpose, audience, fidelity/completeness, and evidence produced by a prototype, an MVP, and an increment.
+2. Distinguish **testing an idea**, **validating value**, and **putting software into use**.
+3. Pick the right form based on unanswered risks and validation cost.
+4. Write a user story, acceptance criteria, and feedback plan for a small incremental slice.
+5. Spot misconceptions such as "MVP means buggy software," "prototypes always require code," or "an increment only exists once released."
 
-## 1. Ba câu hỏi dẫn đến ba khái niệm
+## 1. Three Questions Leading to Three Concepts
 
-Một cách nhanh để phân biệt là bắt đầu từ **câu hỏi cần trả lời**:
+A fast way to separate them starts with **the question that needs answering**:
 
-| Khái niệm | Câu hỏi chính | Kết quả mong muốn |
+| Concept | Core question | Desired outcome |
 | --- | --- | --- |
-| **Nguyên mẫu (prototype)** | “Ý tưởng hoặc cách tương tác này có dễ hiểu, có khả thi hoặc có giải quyết đúng vấn đề như dự đoán không?” | Phát hiện sai giả định sớm, học về giải pháp trước khi đầu tư đầy đủ. |
-| **MVP (minimum viable product)** | “Một phiên bản nhỏ nhất đủ hữu ích và đáng tin cậy có tạo ra hành vi hoặc kết quả giá trị với người dùng mục tiêu không?” | Bằng chứng về giá trị, nhu cầu, hành vi hoặc tính khả thi của hướng sản phẩm trong bối cảnh thực. |
-| **Phần tăng trưởng có thể sử dụng (usable increment)** | “Phần chức năng mới đã được tích hợp, đáp ứng tiêu chuẩn hoàn tất và có thể sử dụng cùng sản phẩm hiện tại chưa?” | Một bước tiến sản phẩm đạt chất lượng, có thể kiểm tra hoặc phát hành tùy quyết định. |
+| **Prototype** | "Is this idea or interaction clear, feasible, or likely to address the problem as expected?" | Catch flawed assumptions early; learn about the solution before full investment. |
+| **MVP (minimum viable product)** | "Does a smallest useful, reliable version generate meaningful behavior or value outcomes with target users?" | Evidence of value, demand, behavior, or product direction viability in a real context. |
+| **Usable increment** | "Is the new capability integrated, meeting completion standards, and usable alongside the current product?" | A quality-compliant product step forward, ready to inspect or release as decided. |
 
-Không nên xếp ba khái niệm thành ba “cấp độ chất lượng” cứng nhắc. Một prototype có thể được thiết kế rất chỉn chu nhưng không xử lý dữ liệu thật. Một MVP có thể phục vụ số người dùng nhỏ nhưng phải đủ an toàn cho mục đích thử nghiệm. Một increment có thể được xây hoàn chỉnh về kỹ thuật nhưng chưa chứng minh giả thuyết kinh doanh nào.
+Avoid ranking these three into rigid "quality tiers." A prototype can look visually polished yet process no real data. An MVP may serve a small cohort yet must be safe enough for its test purpose. An increment can be technically complete while still having validated no business hypothesis.
 
-**Điểm mấu chốt:** Prototype và MVP thường nói về **mục đích học hỏi và kiểm chứng**, còn increment trong Scrum nhấn mạnh **trạng thái phần mềm đã hoàn tất, tích hợp và sẵn sàng sử dụng**.
+**Key point:** Prototypes and MVPs primarily concern **learning and validation goals**, whereas an Increment in Scrum emphasizes **the state of software being complete, integrated, and usable**.
 
-### Một bảng so sánh toàn diện
+### Comprehensive Comparison Table
 
-| Tiêu chí | Prototype | MVP | Usable increment |
+| Criterion | Prototype | MVP | Usable increment |
 | --- | --- | --- | --- |
-| Mục đích ưu tiên | Khám phá ý tưởng, thiết kế, thao tác hoặc tính khả thi. | Kiểm tra giả thuyết giá trị với người dùng thật, qua một sản phẩm hay hình thức cung cấp có thể sử dụng thực tế. | Tạo bước tiến sản phẩm đạt tiêu chuẩn hoàn tất. |
-| Câu hỏi trọng tâm | “Có nên và có thể làm như thế này không?” | “Người dùng có nhận giá trị đủ để dùng hoặc tiếp tục dùng không?” | “Phần này có hoàn thành đúng tiêu chuẩn và tích hợp được không?” |
-| Đối tượng thử | Người dùng đại diện, chuyên gia, thành viên nhóm; tùy giả thuyết. | Người dùng mục tiêu trong điều kiện đủ thực để quan sát hành vi có ý nghĩa. | Nhóm phát triển, bên liên quan và có thể cả người dùng khi được đưa vào sử dụng. |
-| Mức hoàn thiện | Biến thiên từ bản phác thảo đến mô hình chạy được. | Tối thiểu về **phạm vi**, đủ khả dụng và đáng tin cậy cho tình huống thử nghiệm. | Đáp ứng Definition of Done hay tiêu chuẩn hoàn tất tương ứng. |
-| Hệ thống và dữ liệu thật | Có thể mô phỏng; phải nói rõ giới hạn. | Thường cần trải nghiệm thật hoặc cơ chế cung cấp giá trị thật; có thể kèm thao tác thủ công có kiểm soát. | Phần thay đổi đã tích hợp và được kiểm tra theo chuẩn chất lượng sản phẩm. |
-| Cách lấy phản hồi | Quan sát tác vụ, phỏng vấn, thử tương tác, thử kỹ thuật. | Quan sát sử dụng, duy trì sử dụng, kết quả người dùng và tín hiệu nhu cầu. | Kiểm thử, kiểm tra khả dụng, vận hành; phản hồi thực tế nếu phát hành. |
-| Kết quả có thể là | Sửa thiết kế, đổi giả thuyết, bỏ ý tưởng, làm thử nghiệm khác. | Tiếp tục đầu tư, điều chỉnh định hướng, thay nhóm khách hàng mục tiêu hoặc dừng. | Tích lũy thành sản phẩm hoàn chỉnh hơn; có thể quyết định phát hành. |
-| Phát hành rộng | Không phải mục tiêu mặc định. | Không bắt buộc phát hành rộng; thường giới hạn để học. | Có thể phát hành, nhưng **không phải cứ Done là đã phát hành**. |
-| Sai lầm thường gặp | Hiểu bản minh họa là cam kết kỹ thuật đã sẵn sàng. | Gọi một tính năng lỗi hoặc chưa an toàn là “tối thiểu”. | Coi “code xong” là Increment khi chưa tích hợp hoặc chưa đạt DoD. |
+| Primary purpose | Explore ideas, design, interactions, or technical feasibility. | Validate value hypotheses with real users via a product or service form usable in practice. | Deliver a product step meeting completion standards. |
+| Central question | "Should and can we build it this way?" | "Do users receive enough value to use or keep using it?" | "Is this piece finished to standard and properly integrated?" |
+| Test audience | Representative users, experts, teammates—depending on hypothesis. | Target users under conditions real enough to observe meaningful behavior. | Development team, stakeholders, and possibly users when deployed. |
+| Completeness | Ranges from paper sketches to working technical models. | Minimum in **scope**, usable and trustworthy enough for the test scenario. | Satisfies Definition of Done or equivalent completion standards. |
+| Real systems & data | May be simulated; limits must be stated explicitly. | Usually requires real experience or real value delivery; may include controlled manual steps. | Integrated changes verified against product quality standards. |
+| Feedback methods | Task observation, interviews, interaction trials, technical checks. | Usage tracking, retention, user outcomes, demand signals. | Testing, usability checks, operational monitoring; live feedback if released. |
+| Possible outcomes | Revise design, change hypothesis, discard idea, run another test. | Continue investing, pivot direction, shift target audience, or stop. | Accumulates into a fuller product; candidate for release. |
+| Broad release | Not the default goal. | Broad release not required; often limited for learning. | Releasable, though **Done does not automatically mean released**. |
+| Common mistake | Mistaking a mockup for production-ready commitment. | Calling a broken or unsafe feature "minimum." | Treating "coding finished" as an Increment before integration or DoD. |
 
-Các cột trên mô tả **mục đích thường gặp**, không phải quy tắc cấm kết hợp. Một thử nghiệm MVP có thể bắt đầu bằng nguyên mẫu, hoặc được hiện thực hóa bằng một hay nhiều increment đáp ứng tiêu chuẩn hoàn tất.
+These columns reflect **typical purposes**, not prohibitions against combining them. An MVP test may start with a prototype, or be realized through one or more Increments meeting completion standards.
 
-## 2. Nguyên mẫu (prototype): làm rõ ý tưởng trước khi xây đầy đủ
+## 2. Prototype: Clarifying Ideas Before Building in Full
 
-**Nguyên mẫu** là một hiện vật giúp những người liên quan hình dung, tương tác hoặc kiểm tra một giả thuyết về giải pháp. Nó có thể là tranh phác tay, wireframe, màn hình tương tác, mô phỏng luồng nghiệp vụ, mô hình kỹ thuật hoặc bản code thí nghiệm.
+A **prototype** is an artifact helping participants visualize, interact with, or test a solution hypothesis. It can be a hand-drawn sketch, wireframe, clickable screen, business-flow simulation, technical model, or experimental code.
 
-Nguyên mẫu có hai lợi thế:
+Prototypes bring two major advantages:
 
-1. **Chi phí thay đổi thấp:** một bố cục có thể sửa sau vài phút thay vì phải cập nhật giao diện, API, cơ sở dữ liệu và bài kiểm thử production.
-2. **Làm rõ điều khó nói bằng lời:** người dùng có thể thử thao tác, chỉ ra họ kỳ vọng gì và nhóm có thể quan sát chỗ họ nhầm lẫn.
+1. **Low cost of change:** a layout can be revised in minutes rather than updating UI, APIs, databases, and production test suites.
+2. **Surfacing what is hard to explain verbally:** users can try interacting, show what they expect, and let the team observe where confusion occurs.
 
-### 2.1. Mức độ chi tiết của nguyên mẫu
+### 2.1. Levels of Prototype Fidelity
 
-| Hình thức | Ví dụ | Nên dùng khi |
+| Form | Example | When to use |
 | --- | --- | --- |
-| **Độ trung thực thấp (low fidelity)** | Sơ đồ luồng, bản vẽ giấy, wireframe đen trắng. | Chưa rõ luồng thao tác, khái niệm, nhãn hoặc thứ tự bước. |
-| **Độ trung thực trung bình** | Bộ màn hình liên kết có thể bấm; dữ liệu ví dụ rõ ràng. | Muốn kiểm tra điều hướng, nội dung thông báo và quy trình. |
-| **Độ trung thực cao (high fidelity)** | Bản mô phỏng gần giống sản phẩm, có chuyển trạng thái và nội dung thực tế hơn. | Muốn quan sát trải nghiệm cụ thể trước khi cam kết triển khai. |
-| **Nguyên mẫu kỹ thuật** | Một đoạn code thử tích hợp API, mô hình đồng bộ hoặc xử lý thuật toán. | Chưa biết giải pháp kỹ thuật có khả thi, đủ nhanh hoặc tương thích không. |
+| **Low fidelity** | Flow diagrams, paper sketches, grayscale wireframes. | Interaction flow, concepts, labels, or step order remain unclear. |
+| **Medium fidelity** | Linked clickable screens with clear example data. | Testing navigation, message clarity, and workflow steps. |
+| **High fidelity** | Realistic interactive simulation with state transitions and realistic content. | Observing detailed experience before committing to implementation. |
+| **Technical prototype** | Experimental code testing API integration, sync models, or algorithms. | Unclear whether technical solution is feasible, fast enough, or compatible. |
 
-*Độ trung thực* mô tả mức độ giống sản phẩm kỳ vọng, **không** nói trực tiếp về chất lượng sản xuất. Một bản mẫu nhìn rất thật vẫn có thể không có lưu trữ, xác thực, phân quyền, giám sát hoặc xử lý lỗi.
+*Fidelity* describes how closely it resembles the expected product, **not** production readiness. A very realistic mockup may still lack persistence, authentication, authorization, monitoring, or error handling.
 
-### 2.2. Cách tổ chức thử nguyên mẫu
+### 2.2. How to Run a Prototype Test
 
-Giả sử nhóm muốn thiết kế chức năng “tiếp tục học”. Họ có hai thiết kế: nút “Học tiếp” ở đầu trang chủ và mục “Tiếp tục” nằm trong danh sách khóa học.
+Suppose a team is designing "resume learning." They compare two layouts: a "Continue" card at the top of the home page vs. a "Continue from 12:35" button inside the course list.
 
-Nhóm mời một số người phù hợp với nhóm người học mục tiêu và giao nhiệm vụ:
+They invite several people matching the target learners and assign a task:
 
-> “Bạn đã xem dở một video hôm qua. Hãy mở lại đúng bài để học tiếp.”
+> "You watched part of a video yesterday. Open the exact lesson to pick up where you left off."
 
-Người quan sát ghi nhận:
+Observers note:
 
-- Người học có tìm ra cách bắt đầu tác vụ không?
-- Họ chọn mục nào trước, có bị hiểu nhầm nội dung nhãn không?
-- Họ có hiểu điều gì sẽ xảy ra khi bấm “Học tiếp” không?
-- Có điểm nào khiến họ cần hỗ trợ hoặc dừng lại?
+- Do learners figure out how to start the task?
+- Which item do they try first, and do they misread any labels?
+- Do they understand what clicking "Continue" will do?
+- Where do they hesitate or ask for help?
 
-Sau đó nhóm hỏi vì sao người học chọn như vậy, cải tiến bản mẫu rồi kiểm tra lại. Không nên ngay lập tức suy từ “ba trong năm người thích A” thành kết luận chắc chắn cho toàn bộ người dùng. Mẫu nhỏ rất hữu ích để **phát hiện vấn đề khả dụng**, nhưng thường không đủ để ước lượng chính xác mức độ phổ biến.
+Afterward, the team asks why learners chose as they did, refines the prototype, and tests again. Do not immediately jump from "three out of five preferred A" to a firm conclusion for all users. Small samples excel at **uncovering usability problems**, not estimating population-wide percentages accurately.
 
-### 2.3. Nguyên mẫu không nhất thiết phải phát hành và không phải một Increment
+### 2.3. Prototypes Do Not Need Release and Are Not Increments
 
-Prototype không cần đáp ứng mọi điều kiện để trở thành sản phẩm vận hành. Điều cần làm rõ là **những gì nó có và chưa có**. Nếu dữ liệu chỉ là giả lập, hãy nói rõ. Nếu bấm “Thanh toán” chỉ chuyển màn hình mà không thực hiện giao dịch, không trình bày nó như giao dịch thật.
+A prototype need not meet operational production standards. What matters is clarity about **what it includes and what it omits**. If data is mocked, say so. If clicking "Pay" merely changes screens without processing money, never present it as a live transaction.
 
-Nguyên mẫu có thể được bỏ sau khi đã học xong. Cũng có trường hợp một phần ý tưởng hoặc mã được tái sử dụng, nhưng chỉ nên đưa vào sản phẩm khi được đánh giá, tích hợp, kiểm thử và đáp ứng các yêu cầu chất lượng tương ứng.
+A prototype may be discarded once learning is complete. Occasionally parts of the idea or code are reused, but only after evaluation, integration, testing, and meeting applicable quality standards.
 
-**Phân biệt thêm:** *Proof of Concept (PoC)* thường tập trung vào câu hỏi **“một hướng kỹ thuật có làm được không?”**. PoC có thể là một dạng thử nghiệm hoặc nguyên mẫu kỹ thuật; trong khi nguyên mẫu giao diện tập trung vào cách người dùng hiểu và tương tác với giải pháp. Hai thuật ngữ có thể được các tổ chức dùng linh hoạt, nên cần xác định cụ thể giả thuyết đang thử.
+**Further distinction:** A *Proof of Concept (PoC)* typically focuses on **"can a technical approach work?"** A PoC may be an experiment or technical prototype, whereas UI prototypes examine how users understand and interact with a solution. Organizations use these terms flexibly, so always state the exact hypothesis under test.
 
-## 3. MVP: phiên bản tối thiểu đủ để học về giá trị thật
+## 3. MVP: The Minimum Version Enough to Learn About Real Value
 
-**MVP – Minimum Viable Product**, thường dịch là **sản phẩm khả dụng tối thiểu**, là một cách tiếp cận tạo ra phiên bản hoặc trải nghiệm nhỏ nhất **đủ để kiểm tra giả thuyết quan trọng về giá trị sản phẩm bằng hành vi hoặc phản hồi có ý nghĩa của người dùng mục tiêu**.
+**MVP — Minimum Viable Product** is an approach to creating the smallest version or experience **sufficient to test an important product value hypothesis through meaningful behavior or feedback from target users**.
 
-MVP là thuật ngữ phổ biến trong phát triển sản phẩm và Lean Startup, không phải một loại hiện vật bắt buộc được Scrum định nghĩa. Cách diễn đạt khác nhau giữa tổ chức, nhưng mục tiêu chung là **học đủ sớm để giảm nguy cơ xây sản phẩm không ai cần**.
+MVP is a widely used product development and Lean Startup concept, not a mandatory Scrum artifact. Wording varies across organizations, yet the shared aim is **learning early enough to lower the risk of building something nobody needs**.
 
-### 3.1. “Tối thiểu” là tối thiểu về phạm vi đầu tư
+### 3.1. "Minimum" Means Minimum Investment Scope
 
-Một MVP tốt thường loại bỏ các chức năng chưa phục vụ giả thuyết cần kiểm tra. Nó không nhất thiết phải có giao diện hoàn hảo, hàng chục tùy chỉnh hay giải quyết mọi trường hợp ngoại lệ của sản phẩm tương lai.
+A strong MVP strips out features not serving the hypothesis under test. It does not require polished visuals, dozens of settings, or handling every future product edge case.
 
-Tuy nhiên, “tối thiểu” không đồng nghĩa:
+However, "minimum" never means:
 
-- Bỏ qua bảo mật dữ liệu và quyền truy cập.
-- Chấp nhận mất dữ liệu hoặc thu tiền sai mà không kiểm soát.
-- Không nói rõ giới hạn của bản thử nghiệm.
-- Công bố số liệu thành công không thể kiểm chứng.
-- Đưa thử nghiệm gây rủi ro cho người dùng mà không cân nhắc biện pháp an toàn cần thiết.
+- Skipping data security and access permissions.
+- Accepting silent data loss or incorrect billing without controls.
+- Hiding the limitations of the trial version.
+- Publishing unverifiable success metrics.
+- Exposing users to harm without appropriate safeguards.
 
-**Viable** nên được hiểu trong **bối cảnh và đối tượng thử nghiệm**: sản phẩm đủ đáng tin cậy, đúng chức năng cốt lõi và an toàn để người dùng mục tiêu nhận giá trị thực trong phạm vi đã xác định.
+**Viable** must be understood within the **trial context and target audience**: reliable enough, accurate in core function, and safe enough for target users to receive real value within the defined scope.
 
-### 3.2. Một MVP cần giả thuyết có thể bác bỏ
+### 3.2. An MVP Needs a Falsifiable Hypothesis
 
-Ví dụ về giả thuyết chưa tốt:
+Example of a weak hypothesis:
 
-> “Nếu làm nền tảng học trực tuyến, người dùng sẽ thích.”
+> "If we build an online learning platform, users will like it."
 
-Không rõ “thích” được quan sát thế nào, dành cho ai và trong điều kiện nào.
+It leaves unclear how "like" is observed, for whom, and under what conditions.
 
-Ví dụ tốt hơn:
+A stronger example:
 
-> “Trong nhóm người mới học Java, khi được cung cấp một lộ trình gồm ba bài nhỏ với bài tập và chức năng tiếp tục học, một tỷ lệ người học đủ lớn sẽ hoàn tất bài thứ hai trong tuần đầu để nhóm có cơ sở tiếp tục đầu tư.”
+> "Among Java beginners given a three-mini-lesson track with exercises and resume progress, a large enough share will finish lesson two in week one to justify continuing investment."
 
-Cần đặt trước tiêu chí quyết định dựa trên bối cảnh thực tế, ví dụ:
+Define decision criteria upfront grounded in real context, for example:
 
-- **Nhóm người dùng mục tiêu**: người mới học Java đã đăng ký thử chương trình.
-- **Giá trị tối thiểu**: có thể bắt đầu, học, làm bài tập và tiếp tục tiến độ.
-- **Tín hiệu**: số người kích hoạt học tập, số người hoàn thành bài hai, phản hồi về khó khăn.
-- **Ngưỡng và thời gian**: do nhóm thống nhất dựa trên sản phẩm, mẫu dự kiến và chi phí thử nghiệm; không có một ngưỡng phần trăm “chuẩn MVP” cho mọi dự án.
-- **Quyết định**: mở rộng, điều chỉnh giải pháp hoặc dừng nếu giả thuyết không được ủng hộ.
+- **Target user group:** Java beginners enrolled in the pilot program.
+- **Minimum value:** ability to start, study, do exercises, and resume progress.
+- **Signals:** learning activation count, lesson-two completions, friction feedback.
+- **Thresholds and timeframe:** agreed by the team based on product context, expected sample, and experiment cost; there is no universal "standard MVP percentage" across projects.
+- **Decision:** expand, adjust the solution, or stop if the hypothesis is unsupported.
 
-MVP không tự trả lời mọi câu hỏi về thị trường. Nó giảm bất định **đối với giả thuyết đã chọn**.
+An MVP does not answer every question about a market. It reduces uncertainty **for the chosen hypothesis**.
 
-### 3.3. Những hình thức MVP thường gặp
+### 3.3. Common Forms of MVP
 
-| Hình thức | Cách hoạt động | Loại giả thuyết có thể học |
+| Form | How it works | Types of hypotheses tested |
 | --- | --- | --- |
-| **Một luồng sản phẩm thật giới hạn** | Mở một chức năng hoàn chỉnh cho một nhóm người dùng nhỏ. | Người dùng có sử dụng, hoàn tất tác vụ và quay lại không? |
-| **Concierge MVP** | Người trong nhóm thực hiện thủ công một phần dịch vụ, minh bạch với người dùng. | Nhu cầu có thật không; cách hỗ trợ nào đem lại giá trị? |
-| **Wizard of Oz MVP** | Trải nghiệm mặt trước trông như được tự động hóa nhưng xử lý phía sau có người thực hiện, với kiểm soát phù hợp. | Người dùng có cần kết quả của dịch vụ trước khi đầu tư tự động hóa không? |
-| **Thử nghiệm luồng đăng ký hoặc quan tâm** | Trình bày đề xuất giá trị và quan sát hành động quan tâm có thật; sản phẩm có thể chưa cung cấp đầy đủ. | Có tín hiệu ban đầu về nhu cầu hoặc thông điệp không? |
+| **Bounded live product flow** | Enable one complete capability for a small user group. | Will users adopt, complete tasks, and return? |
+| **Concierge MVP** | Team members manually deliver part of the service transparently. | Is the need real; what support creates value? |
+| **Wizard of Oz MVP** | Front-end looks automated while humans execute behind the scenes with safeguards. | Do users want the service outcome before automating? |
+| **Signup or interest flow test** | Present value proposition and observe real commitment actions; full product may not exist yet. | Is there initial signal of demand or messaging resonance? |
 
-Một trang đăng ký quan tâm thường chỉ cho **tín hiệu nhu cầu ban đầu**; nó chưa chứng minh người dùng sẽ hài lòng, sẵn sàng trả tiền hay sử dụng lâu dài. Vì vậy, có nhóm gọi đây là *thử nghiệm khói (smoke test)* hoặc thử nghiệm tiền MVP. Khi dùng nhãn “MVP”, cần mô tả rõ sản phẩm hay trải nghiệm nào đã thực sự được cung cấp.
+An interest signup page usually gives only an **early demand signal**; it does not prove users will be satisfied, pay, or stay long-term. Some teams therefore call it a *smoke test* or pre-MVP check. When using the "MVP" label, state explicitly what product or experience was actually delivered.
 
-Với Concierge hoặc Wizard of Oz, nhóm không nên tạo kỳ vọng sai về khả năng, quy mô, an toàn hoặc cách dữ liệu được xử lý. Phần thủ công phải có năng lực thực hiện, giới hạn số lượng và các biện pháp bảo vệ phù hợp.
+With Concierge or Wizard of Oz approaches, avoid creating false expectations about capacity, scale, safety, or data handling. Manual execution must have real capacity, volume caps, and proper protections.
 
-### 3.4. MVP có thể thay đổi hình dạng theo câu hỏi cần học
+### 3.4. An MVP Changes Shape According to the Learning Question
 
-Để kiểm tra xem người học có muốn nhận nhắc nhở theo lịch hay không, nhóm có thể gửi nhắc nhở thủ công theo lịch đã được người học đồng ý. Để kiểm tra liệu người học có hoàn tất bài khi có video và bài tập ngắn, nhóm cần một luồng học thật có nội dung và theo dõi tiến độ. Hai giả thuyết khác nhau dẫn tới hai MVP rất khác nhau.
+To test whether learners want scheduled reminders, a team can send manual reminders on an opted-in schedule. To test whether learners complete lessons when given short videos and exercises, the team needs a real learning flow with content and progress tracking. Two different hypotheses yield two very different MVPs.
 
-MVP tốt được xác định **bởi điều cần học**, không phải bởi một danh sách cố định gồm “đăng nhập + hai màn hình + một API”.
+A good MVP is shaped **by what needs to be learned**, not by a fixed checklist of "login + two screens + one API."
 
-## 4. Phần tăng trưởng có thể sử dụng (usable increment): một bước tiến sản phẩm đạt chất lượng
+## 4. Usable Increment: A Quality-Compliant Product Step
 
-**Increment** trong Scrum là một bước tiến cụ thể hướng tới **Product Goal**, bổ sung vào những increment trước đó, được kiểm tra để bảo đảm chúng phối hợp hoạt động. Increment phải **có thể sử dụng** (*usable*) và đáp ứng **Definition of Done (DoD)**.
+An **Increment** in Scrum is a concrete stepping stone toward the **Product Goal**, additive to prior Increments and thoroughly verified to ensure everything works together. An Increment must be **usable** and satisfy the **Definition of Done (DoD)**.
 
-Nếu một hạng mục chưa đáp ứng Definition of Done, nó chưa thể được coi là một phần của Increment theo nghĩa Scrum. **Nói “đã viết code xong” không đồng nghĩa với “đã hoàn tất một Increment”.**
+If an item does not meet the Definition of Done, it cannot yet be considered part of an Increment in Scrum. **Saying "coding is done" is not synonymous with "an Increment is complete."**
 
-### 4.1. Khả dụng và hoàn tất là điều kiện quan trọng
+### 4.1. Usability and Completeness Matter
 
-“Có thể sử dụng” không chỉ nói rằng giao diện mở được. Nó còn hàm ý phần gia tăng đã đáp ứng tiêu chuẩn chất lượng cần thiết và tương thích với sản phẩm hiện tại. Đối với một chức năng lưu tiến độ học, nhóm có thể cần:
+"Usable" means more than "the screen opens." It implies the increment meets required quality standards and works cohesively with the current product. For a progress-saving feature, the team may need:
 
-- Lưu và đọc tiến độ đúng trong phạm vi hỗ trợ.
-- Kiểm tra quyền truy cập: người học không xem hoặc sửa trái phép tiến độ người khác.
-- Xử lý trường hợp chưa có tiến độ hoặc kết nối bị gián đoạn theo thỏa thuận.
-- Kiểm thử hành vi quan trọng; có mức độ kiểm thử tự động phù hợp.
-- Tích hợp với tính năng hiện có và kiểm tra không làm hỏng hành vi trước.
-- Có thông tin cấu hình, theo dõi và xử lý lỗi phục vụ vận hành nếu cần.
-- Đáp ứng các điều kiện khác đã được tổ chức và Scrum Team đưa vào DoD.
+- Accurate saving and reading of progress within supported scope.
+- Access control checks: learners cannot view or alter someone else's progress.
+- Agreed handling for no prior progress or interrupted connections.
+- Key behaviors tested with suitable automated coverage.
+- Integration with existing features and regression checks.
+- Configuration, monitoring, and error handling needed for operations.
+- Compliance with other criteria placed into DoD by the organization and Scrum Team.
 
-**Definition of Done** là cam kết về chất lượng của Increment, không nên nhầm với **acceptance criteria** của một user story. Tiêu chí chấp nhận nói về hành vi cụ thể của story; DoD mô tả trạng thái chất lượng cần đạt của công việc khi được coi là hoàn tất.
+**Definition of Done** is a quality commitment for the Increment, distinct from a user story's **acceptance criteria**. Acceptance criteria describe specific story behavior; DoD defines the overall quality state required for work to be considered complete.
 
-### 4.2. Increment có thể được tạo ra nhiều lần trong một Sprint
+### 4.2. Multiple Increments Can Be Created Within One Sprint
 
-Scrum không yêu cầu nhóm chỉ có đúng một Increment vào cuối Sprint. Có thể tạo nhiều Increment trong một Sprint; mỗi Increment đã Done có thể được xem là một bước tiến có thể sử dụng. **Sprint Review không phải cổng bắt buộc để phát hành**: nhóm có thể phát hành sớm nếu đáp ứng điều kiện phát hành, hoặc giữ một Increment đã hoàn tất mà chưa phát hành vì quyết định kinh doanh hay vận hành.
+Scrum does not restrict a team to exactly one Increment at the end of a Sprint. Multiple Increments may be created within a Sprint; each Done Increment stands as a usable step forward. **Sprint Review is not a mandatory release gate**: teams can ship earlier when release conditions are met, or hold a finished Increment back for business or operational reasons.
 
-Vì vậy, phân biệt ba trạng thái:
+Therefore, distinguish three states:
 
-| Trạng thái | Có thể kết luận gì? | Chưa thể kết luận gì? |
+| State | What can be concluded? | What cannot yet be concluded? |
 | --- | --- | --- |
-| **Code được viết xong** | Có hiện thực kỹ thuật ban đầu. | Chưa đủ để nói đạt DoD hoặc có thể sử dụng. |
-| **Increment đáp ứng DoD** | Phần gia tăng đã tích hợp, đạt chuẩn hoàn tất và có thể sử dụng. | Chưa chắc đã được phát hành tới mọi người dùng. |
-| **Đã phát hành cho người dùng** | Có khả năng nhận phản hồi thực tế tùy phạm vi triển khai. | Chưa chắc tạo giá trị hoặc đạt mục tiêu kinh doanh. |
+| **Code written** | Initial technical implementation exists. | Not yet sufficient to claim DoD or usability. |
+| **Increment meets DoD** | Change is integrated, meets completion standards, and is usable. | Not necessarily released to all users yet. |
+| **Released to users** | Capable of yielding real-world feedback depending on rollout scope. | Does not guarantee value creation or business goal success. |
 
-Một bản build có thể đã hoàn tất nhưng chưa bật tính năng cho khách hàng. Việc sử dụng *feature flag* hoặc phát hành theo nhóm có thể giúp kiểm soát phân phối; các bước đó vẫn cần quy trình vận hành phù hợp.
+A build may be finished while the feature remains off for customers. *Feature flags* or staged rollouts help govern distribution while still requiring sound operational practices.
 
-### 4.3. Increment không nhất thiết là một “tính năng lớn”
+### 4.3. An Increment Need Not Be a "Big Feature"
 
-Một Increment có thể nhỏ: bổ sung khả năng lọc một trường hợp có giá trị, cải thiện một thao tác, sửa lỗi ảnh hưởng người dùng hoặc nâng cấp hệ thống để đáp ứng mục tiêu sản phẩm. Điều quan trọng là **bước tiến sản phẩm được tích hợp và đáp ứng DoD**, không phải số màn hình được thêm.
+An Increment can be small: adding a valuable filter case, improving an interaction, fixing a user-impacting bug, or upgrading systems to serve a product goal. What matters is **an integrated product step meeting DoD**, not screen count.
 
-Trong những phương pháp khác Scrum, nhóm có thể dùng cách gọi “phần tăng trưởng dùng được” theo nghĩa rộng. Khi thảo luận về **Increment của Scrum**, hãy giữ đúng ràng buộc về tính tích hợp, khả dụng và DoD.
+Outside Scrum, teams may use "usable increment" more loosely. When discussing **Scrum Increments**, preserve the requirements for integration, usability, and DoD.
 
-## 5. Ba khái niệm liên hệ với nhau ra sao?
+## 5. How Do the Three Concepts Relate?
 
-Chúng có thể xuất hiện trong cùng một hành trình phát triển, nhưng **không phải một quy trình ba bước bắt buộc**. Đôi khi nhóm không cần prototype vì vấn đề đã rõ. Đôi khi có nhiều nguyên mẫu trước khi thử MVP. Một MVP phần mềm có thể được giao thông qua nhiều Increment; cũng có Increment chỉ phục vụ cải tiến chất lượng, chưa nhằm kiểm tra một giả thuyết thị trường riêng.
+They may appear in the same journey, yet **they are not a mandatory three-step sequence**. Sometimes no prototype is needed because the problem is clear. Sometimes multiple prototypes precede an MVP. A software MVP may be delivered across multiple Increments; other Increments simply improve quality without testing a new market hypothesis.
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu hoặc giả thuyết chưa chắc chắn"] --> B{"Điều gì rủi ro nhất?"}
-    B -->|"Khả dụng, cách tương tác, giải pháp kỹ thuật"| C["Thử prototype hoặc PoC"]
-    B -->|"Nhu cầu, giá trị, hành vi sử dụng"| D["Thiết kế thử nghiệm MVP"]
-    B -->|"Làm phần sản phẩm đã hiểu rõ"| E["Xây Increment nhỏ theo DoD"]
-    C --> F["Học từ thử nghiệm"]
-    D --> G["Quan sát người dùng mục tiêu"]
-    E --> H["Kiểm tra Increment đã tích hợp và có thể sử dụng"]
-    F --> I{"Cần điều chỉnh?"}
+    A["Uncertain need or hypothesis"] --> B{"What is riskiest?"}
+    B -->|"Usability, interaction, technical feasibility"| C["Test prototype or PoC"]
+    B -->|"Demand, value, usage behavior"| D["Design MVP experiment"]
+    B -->|"Building well-understood product work"| E["Build small Increment per DoD"]
+    C --> F["Learn from trial"]
+    D --> G["Observe target users"]
+    E --> H["Verify integrated, usable Increment"]
+    F --> I{"Need adjustment?"}
     G --> I
-    H --> J["Quyết định có phát hành và thu phản hồi không"]
+    H --> J["Decide whether to release and gather feedback"]
     J --> I
-    I -->|"Có"| A
-    I -->|"Chưa"| K["Tiếp tục theo hướng tạo giá trị"]
+    I -->|"Yes"| A
+    I -->|"Not yet"| K["Proceed along value direction"]
 ~~~
 
-Trong sơ đồ, các nhánh có thể kết hợp. Ví dụ, đội ngũ thử prototype để chọn giao diện, sau đó phát triển MVP bằng hai Increment đã Done rồi mở cho một nhóm người học.
+Branches in the diagram can combine. For instance, a team tests prototypes to pick a UI, then builds an MVP across two Done Increments and opens it to a learner cohort.
 
-### Quan hệ chồng lấp cần nhớ
+### Overlapping Relationships to Remember
 
-1. **Prototype có thể dẫn tới MVP:** prototype làm rõ giao diện/giải pháp; MVP kiểm chứng giá trị với người dùng trong tình huống đủ thực.
-2. **MVP có thể bao gồm một hoặc nhiều Increment:** khi MVP là phần mềm vận hành, các phần được giao phải đạt chuẩn hoàn tất phù hợp; trong Scrum, đó là DoD.
-3. **Không phải mọi Increment đều là MVP:** sửa lỗi, tăng bảo mật hoặc bổ sung một phần của sản phẩm đã có vẫn là Increment, dù không phải lần thử nghiệm giá trị của một MVP mới.
-4. **Không phải mọi prototype đều trở thành mã sản phẩm:** đôi khi bản thử nghiệm chỉ phục vụ khám phá rồi được bỏ.
-5. **Cùng một phiên bản có thể phục vụ nhiều mục đích:** một phần sản phẩm đã Done được đưa cho nhóm người dùng đầu tiên vừa là Increment vừa là hiện thực của MVP, nếu nó được thiết kế để kiểm chứng giả thuyết giá trị cụ thể.
+1. **Prototypes can lead to MVPs:** prototypes clarify UI/solutions; MVPs validate value with users in real enough scenarios.
+2. **An MVP can consist of one or more Increments:** when an MVP is working software, delivered parts must satisfy suitable completion standards; in Scrum, that is DoD.
+3. **Not every Increment is an MVP:** bug fixes, security hardening, or extending an existing product are still Increments even when not testing a brand-new MVP value hypothesis.
+4. **Not every prototype becomes production code:** sometimes mockups serve discovery and are discarded.
+5. **One release can serve multiple roles:** a Done piece of product opened to early users is both an Increment and the realization of an MVP if designed to validate a specific value hypothesis.
 
-Do đó, câu hỏi đúng không phải “sản phẩm của chúng ta đang ở cấp 1, 2 hay 3?” mà là “chúng ta đang giảm bất định nào, và hiện vật đã đáp ứng tiêu chuẩn nào?”.
+Hence, the right question is not "are we at stage 1, 2, or 3?" but "which uncertainty are we reducing, and which standard does this artifact meet?"
 
-## 6. Ví dụ xuyên suốt: tính năng “Học tiếp” trên nền tảng học trực tuyến
+## 6. End-to-End Example: "Continue Learning" on an Online Platform
 
-Một nhóm thấy nhiều người bắt đầu bài học rồi dừng giữa video. Nhóm muốn tăng khả năng người học quay lại và hoàn thành bài.
+A team sees many learners start a lesson and stop mid-video. They want to raise the rate of learners returning and finishing lessons.
 
-### 6.1. Bước 1 — tìm hiểu vấn đề và giả thuyết
+### 6.1. Step 1 — Investigate the Problem and Hypothesis
 
-Tín hiệu ban đầu: người học dừng giữa chừng và tỷ lệ quay lại thấp. Từ dữ liệu đó **chưa thể khẳng định** nguyên nhân là họ khó tìm lại video; còn có thể do nội dung quá dài, lịch cá nhân hoặc chất lượng video.
+Initial signal: learners drop off mid-lesson and return rates are low. From that data alone, **we cannot confirm** the cause is trouble finding the video; it could also be overly long lessons, personal schedules, or video quality.
 
-Giả thuyết giải pháp:
+Solution hypothesis:
 
-> “Nếu người học tìm và mở lại đúng đoạn đã xem dễ dàng, nhiều người sẽ quay lại tiếp tục học hơn.”
+> "If learners can easily find and reopen the exact timestamp where they stopped, more will return to continue learning."
 
-Nhóm có thể phỏng vấn, xem hành trình sử dụng có sự đồng ý và thử một nguyên mẫu để biết giả thuyết về giao diện có hợp lý hay không.
+The team can interview users, inspect consented journeys, and test a prototype to check whether the UI hypothesis holds water.
 
-### 6.2. Bước 2 — prototype để kiểm tra tương tác
+### 6.2. Step 2 — Prototype to Test Interaction
 
-Người thiết kế tạo hai giao diện có thể bấm thử:
+The designer builds two clickable interfaces:
 
-- **A:** trang chủ hiển thị thẻ “Tiếp tục học” cùng ảnh bài và nút.
-- **B:** người học vào danh sách khóa học, mở bài rồi tìm nút “Tiếp tục từ 12:35”.
+- **A:** home page displays a "Continue learning" card with thumbnail and button.
+- **B:** learners open the course list, open the lesson, and find a "Continue from 12:35" button.
 
-Người tham gia thử thực hiện tác vụ: “Hôm qua bạn học dở. Hãy mở đúng chỗ để học tiếp.” Nhóm quan sát nơi người dùng tìm trước, số lần lạc hướng và cách họ hiểu nhãn.
+Test participants perform the task: "You stopped partway yesterday. Open the exact spot to resume." The team notes where users look first, wrong turns, and label comprehension.
 
-**Đầu ra:** quyết định chọn cách trình bày phù hợp và những điều cần kiểm tra thêm. Prototype không chứng minh rằng dữ liệu tiến độ sẽ được lưu chính xác trên hệ thống thật hoặc tính năng sẽ làm tăng tỷ lệ hoàn thành.
+**Output:** choice of clearer layout and open follow-up questions. The prototype does not prove progress data saves accurately in production or that completion rates will rise.
 
-### 6.3. Bước 3 — xác định MVP để kiểm chứng giá trị
+### 6.3. Step 3 — Define an MVP to Validate Value
 
-Nhóm chọn một nhóm nhỏ người học mới, với phạm vi:
+The team selects a small group of new learners, scoped to:
 
-- Một khóa học có video và bài tập thật.
-- Người học đăng nhập được, mở bài và lưu vị trí xem gần nhất trên cùng tài khoản trong phạm vi thiết bị hỗ trợ.
-- Trang chủ thể hiện rõ thao tác “Học tiếp”.
-- Các lỗi phổ biến và quyền truy cập được xử lý phù hợp.
-- Có cách thu dữ liệu hành vi, phản hồi và hỗ trợ người dùng.
+- One real course with video and exercises.
+- Learners log in, open lessons, and save last playback position on the same account across supported devices.
+- Home page clearly shows the "Continue learning" action.
+- Common errors and access permissions are properly handled.
+- Behavior tracking, feedback collection, and user support are in place.
 
-Chưa triển khai bảng xếp hạng, thuật toán gợi ý học bằng AI, gamification nhiều cấp hay tùy chỉnh giao diện sâu. Những phần đó không trực tiếp cần để kiểm chứng giả thuyết “tiếp tục học dễ dàng giúp người học quay lại”.
+Excluded for now: leaderboards, AI study recommendations, multi-tier gamification, and deep UI customization. None are needed directly to test "easy resumption increases returns."
 
-**Giả thuyết MVP:** Trong nhóm người học mục tiêu, một tỷ lệ đủ lớn sử dụng “Học tiếp” và tiếp tục học ở tuần kế tiếp để nhóm cân nhắc đầu tư mở rộng.
+**MVP hypothesis:** Within the target learner group, a large enough share uses "Continue learning" and resumes studying the following week to justify wider investment.
 
-Nhóm cần thống nhất trước cách tính chỉ số, mốc thời gian, số lượng người thử và tiêu chí quyết định phù hợp; không dùng một tỷ lệ tùy ý như chuẩn chung cho mọi MVP.
+Agree beforehand on metric formulas, timeframes, participant count, and decision rules; avoid treating an arbitrary percentage as a universal benchmark.
 
-### 6.4. Bước 4 — xây các Increment có thể sử dụng
+### 6.4. Step 4 — Build Usable Increments
 
-Thay vì mở một backlog gồm toàn bộ tính năng nền tảng, nhóm có thể chia việc thành các phần gia tăng đáp ứng DoD:
+Instead of opening a massive backlog of platform features, the team slices work into DoD-compliant Increments:
 
-| Increment dự kiến | Hành vi dùng được sau khi hoàn tất | Kiểm tra cần thực hiện |
+| Planned Increment | Usable behavior once done | Checks required |
 | --- | --- | --- |
-| **I1 – Lưu và khôi phục vị trí** | Người học đăng nhập, xem video, quay lại và tiếp tục từ vị trí đã lưu. | Kiểm thử lưu/đọc tiến độ, phân quyền, lỗi và tương thích với luồng học hiện có. |
-| **I2 – Lối vào “Học tiếp”** | Người học thấy bài đang xem dở và mở lại trực tiếp từ trang chủ. | Kiểm thử điều hướng, hiển thị trạng thái và các trường hợp không có tiến độ. |
-| **I3 – Phản hồi và theo dõi** | Nhóm có tín hiệu sử dụng phù hợp, người học nhận thông báo lỗi rõ ràng. | Kiểm tra dữ liệu đo không làm lộ thông tin nhạy cảm; tín hiệu đủ đáng tin cậy. |
+| **I1 – Save and restore position** | Logged-in learners watch video, return, and resume from saved position. | Test save/load progress, permissions, errors, and compatibility with existing player. |
+| **I2 – "Continue learning" entry** | Learners see in-progress lesson and open it directly from home. | Test navigation, status display, and no-progress edge cases. |
+| **I3 – Feedback and telemetry** | Team captures proper usage signals; learners see clear error messages. | Verify telemetry leaks no sensitive info and signals are reliable. |
 
-Mỗi Increment phải thực sự tích hợp với các phần đã hoàn tất và đạt DoD tương ứng; bảng trên chỉ minh họa một cách chia phạm vi, không bảo đảm từng phần đều tự động đạt điều kiện hoàn tất.
+Each Increment must truly integrate with prior work and satisfy DoD; the table illustrates scope slicing and does not automatically imply completion.
 
-Một MVP được thử với người dùng có thể được hình thành từ I1, I2, I3 cùng nội dung khóa học và điều kiện vận hành cần thiết. Nhóm cũng có thể cần kết hợp các phần thành một lần thử nghiệm nếu từng increment riêng chưa trả lời được giả thuyết giá trị.
+An MVP tested with users can combine I1, I2, I3 with real course content and operational readiness. Individual increments may need to be combined into one test if one increment alone cannot answer the value hypothesis.
 
-### 6.5. Bước 5 — học từ bằng chứng
+### 6.5. Step 5 — Learn from Evidence
 
-Giả sử sau giai đoạn thử, nhóm thấy nhiều người bấm “Học tiếp”, nhưng chỉ ít người hoàn thành bài thứ hai. Phản hồi phỏng vấn cho thấy nội dung bài quá dài. Kết luận có cơ sở là **đường quay lại học có thể đang được sử dụng**, nhưng mục tiêu hoàn thành học tập chưa đạt. Nhóm nên kiểm tra giả thuyết về độ dài nội dung trước khi đầu tư lớn vào các tính năng cá nhân hóa.
+Suppose after the trial, many users click "Continue learning," yet few finish lesson two. Interviews reveal lesson content is too long. A grounded conclusion is that **the resume path is being used**, yet the learning completion outcome was missed. The team should test content-length hypotheses before investing heavily in personalization.
 
-Nếu chỉ đo số lần bấm “Học tiếp”, nhóm có thể nhầm **mức độ sử dụng tính năng** với **giá trị sản phẩm**. Cần kết hợp chỉ số hành vi và kết quả học tập.
+If the team tracked only clicks on "Continue learning," it might mistake **feature usage** for **product value**. Pair behavioral metrics with actual learning outcomes.
 
-### 6.6. Sơ đồ tóm tắt hành trình
+### 6.6. Summary Journey Table
 
-| Câu hỏi | Hiện vật phù hợp | Quyết định rút ra |
+| Question | Appropriate artifact | Decision reached |
 | --- | --- | --- |
-| Người học có nhận ra nút “Học tiếp” không? | Prototype tương tác. | Chọn luồng và nhãn dễ hiểu hơn. |
-| Người học có quay lại học nhờ tính năng đó không? | MVP có trải nghiệm thật cho nhóm mục tiêu. | Tiếp tục đầu tư, đổi hướng hoặc dừng. |
-| Chức năng lưu tiến độ đã tích hợp và đạt DoD chưa? | Increment phần mềm. | Đủ điều kiện được coi là Done và cân nhắc phát hành. |
+| Do learners spot the "Continue" button? | Interactive prototype. | Pick clearer flow and labels. |
+| Do learners return to study thanks to it? | MVP with real experience for target cohort. | Continue investing, pivot, or stop. |
+| Is progress saving integrated and DoD-compliant? | Software Increment. | Qualifies as Done and eligible for release. |
 
-## 7. Chuyển giả thuyết thành user story và tiêu chí chấp nhận
+## 7. Turning Hypotheses into User Stories and Acceptance Criteria
 
-**User story** là công cụ trao đổi về giá trị cho một nhóm người dùng. Nó không tự động là prototype, MVP hay Increment; nhóm cần xác định story thuộc thử nghiệm hoặc phạm vi nào.
+A **user story** is a conversation tool about value for a user group. It is not automatically a prototype, MVP, or Increment; the team specifies which test or scope the story belongs to.
 
-Ví dụ:
+Example:
 
-> **Là** người học đang theo một khóa video, **tôi muốn** tiếp tục tại vị trí gần nhất đã xem, **để** không phải dò lại nội dung mỗi lần quay lại.
+> **As a** learner taking a video course, **I want** to resume at my most recently watched position, **so that** I do not have to scrub through the video every time I return.
 
-Cần làm rõ trước khi phát triển: “gần nhất” theo mốc nào, tình huống không có tiến độ, quyền truy cập, mất mạng và có nhiều thiết bị. Phạm vi MVP có thể giới hạn một số trường hợp; giới hạn đó phải minh bạch với người tham gia thử.
+Clarify before building: what "most recent" means, zero-progress cases, permissions, offline drops, and multiple devices. MVP scope may restrict certain scenarios; make those limits transparent to test participants.
 
-Một số **tiêu chí chấp nhận** minh họa:
+Illustrative **acceptance criteria**:
 
 ~~~gherkin
-Feature: Tiếp tục xem video đang học
+Feature: Resume watching in-progress video
 
-Scenario: Mở lại video có tiến độ đã lưu
-  Given người học đã đăng nhập và có quyền xem bài
-  And vị trí xem gần nhất đã được lưu thành công
-  When người học chọn "Học tiếp"
-  Then hệ thống mở đúng bài đang học
-  And video có thể tiếp tục tại vị trí đã lưu theo sai số được thỏa thuận
+Scenario: Reopen video with saved progress
+  Given the learner is logged in and entitled to view the lesson
+  And the latest playback position was saved successfully
+  When the learner selects "Continue learning"
+  Then the system opens the exact in-progress lesson
+  And the video resumes at the saved position within agreed tolerance
 
-Scenario: Chưa từng xem bài
-  Given người học có quyền xem bài nhưng chưa có tiến độ
-  When người học mở bài
-  Then video bắt đầu từ đầu
-  And không có thông báo sai rằng tiến độ đã được khôi phục
+Scenario: Never watched lesson before
+  Given the learner is entitled to the lesson with no saved progress
+  When the learner opens the lesson
+  Then the video starts from the beginning
+  And no false message claims progress was restored
 
-Scenario: Không có quyền truy cập
-  Given người học không có quyền xem bài
-  When người học cố mở đường dẫn tiếp tục bài đó
-  Then hệ thống từ chối truy cập theo chính sách
-  And không tiết lộ tiến độ của người học khác
+Scenario: Unauthorized access
+  Given the learner is not entitled to view the lesson
+  When the learner tries opening a resume link for that lesson
+  Then the system denies access per policy
+  And discloses no progress belonging to other learners
 ~~~
 
-Những tiêu chí trên mô tả hành vi; để trở thành Increment trong Scrum, phần triển khai còn phải đáp ứng **DoD** như tiêu chuẩn kiểm thử, tích hợp, khả năng vận hành và những điều kiện chất lượng đã thống nhất.
+These criteria describe behavior; to become a Scrum Increment, the implementation must also meet **DoD** such as test standards, integration, operability, and agreed quality conditions.
 
-### Một bảng kết nối ba lớp quyết định
+### Table Connecting Three Decision Layers
 
-| Lớp | Nhóm cần ghi lại | Ví dụ |
+| Layer | What the team records | Example |
 | --- | --- | --- |
-| **Giả thuyết sản phẩm/MVP** | Ai cần giá trị gì; tín hiệu nào cho thấy có giá trị. | Người học có quay lại và tiếp tục học trong tuần. |
-| **Story và acceptance criteria** | Hành vi cụ thể, trường hợp bình thường và lỗi. | Khôi phục đúng bài, đúng vị trí, đúng quyền truy cập. |
-| **Definition of Done/Increment** | Tiêu chuẩn chất lượng, tích hợp, bằng chứng hoàn tất. | Kiểm thử đạt, phần thay đổi tích hợp, vận hành và bảo vệ dữ liệu theo DoD. |
+| **Product / MVP hypothesis** | Who needs what value; what signals show value. | Learners return and keep studying during the week. |
+| **Story and acceptance criteria** | Concrete behavior, happy paths, and error cases. | Restore right lesson, right position, right permissions. |
+| **Definition of Done / Increment** | Quality standards, integration, completion evidence. | Tests pass, change integrated, ops and data protection meet DoD. |
 
-Ba lớp này bổ sung nhau; đo hành vi người dùng không thay thế việc bảo đảm phần mềm hoạt động đúng, và vượt qua kiểm thử không chứng minh sản phẩm có nhu cầu trên thị trường.
+These three layers complement each other; measuring user behavior never replaces verifying software correctness, and passing tests never proves market demand.
 
-## 8. Chọn hình thức theo rủi ro cần giảm
+## 8. Selecting the Right Form Based on Risk to Reduce
 
-Trước mỗi quyết định đầu tư, nhóm nên xác định **điều chưa biết có ảnh hưởng lớn nhất**.
+Before every investment decision, identify **the highest-impact unknown**.
 
-| Tình huống | Câu hỏi đang mở | Bước thử phù hợp trước tiên |
+| Situation | Open question | Best first step |
 | --- | --- | --- |
-| Người dùng không hiểu cách đặt lịch trong bản thiết kế. | Luồng tương tác có rõ không? | Prototype có thể bấm và thử tác vụ. |
-| Chưa biết kết nối với hệ thống thanh toán có đáp ứng yêu cầu kỹ thuật. | Tích hợp có khả thi không? | PoC/nguyên mẫu kỹ thuật với dữ liệu và ranh giới kiểm soát phù hợp. |
-| Chưa biết cửa hàng nhỏ có muốn trả tiền cho chức năng quản lý tồn kho. | Nhu cầu và giá trị trả tiền có đủ không? | MVP/dịch vụ giới hạn để kiểm tra hành vi, cam kết hoặc sử dụng thật. |
-| Người dùng đã cần tính năng lọc đơn hàng rõ ràng; nhóm đang bổ sung vào hệ thống. | Phần mới đã hoàn tất đúng chuẩn chưa? | Increment nhỏ, tích hợp và đạt DoD. |
-| Sản phẩm đã phát hành nhưng tỷ lệ hoàn thành tác vụ thấp. | Nguyên nhân thuộc thao tác, chất lượng hay giá trị? | Phân tích phản hồi trước, rồi chọn prototype/MVP experiment/increment cải tiến tương ứng. |
+| Users do not understand booking flow in mockups. | Is the interaction flow clear? | Clickable prototype and task testing. |
+| Unsure whether payment gateway integration meets technical needs. | Is integration feasible? | PoC / technical prototype with appropriate test data and controls. |
+| Unsure whether small shops will pay for inventory tracking. | Is demand and willingness to pay sufficient? | MVP / bounded service to observe real behavior, commitments, or usage. |
+| Users clearly need order filtering; team is adding it to the product. | Is the new part built to standard? | Small, integrated Increment meeting DoD. |
+| Product is live but task completion is low. | Is the cause usability, quality, or value? | Analyze feedback first, then pick prototype / MVP experiment / improvement Increment accordingly. |
 
-### Quy tắc thực hành theo bốn bước
+### Four-Step Practical Rule
 
-1. **Ghi một giả định duy nhất hoặc một nhóm giả định liên quan.** Ví dụ: “Người học không quay lại vì khó tìm vị trí cũ.”
-2. **Ước lượng hệ quả nếu sai.** Nếu sai, nhóm có lãng phí nhiều tuần hoặc gây rủi ro cho người dùng không?
-3. **Chọn thử nghiệm rẻ nhất đủ đáng tin cậy.** Prototype nếu chỉ cần quan sát điều hướng; phần mềm thật nếu phải kiểm chứng hành vi quay lại.
-4. **Đặt điều kiện chuyển bước.** Bằng chứng nào khiến nhóm đầu tư tiếp, thay đổi hoặc dừng?
+1. **Write down a single assumption or tightly linked set.** Example: "Learners do not return because they lose their place."
+2. **Estimate consequences if wrong.** If wrong, will the team waste weeks or put users at risk?
+3. **Pick the cheapest test that is trustworthy enough.** Prototype if only navigation needs checking; working software if return behavior must be observed.
+4. **Set transition conditions.** What evidence justifies investing more, changing course, or stopping?
 
-“Rẻ nhất” ở đây nghĩa là **chi phí kiểm chứng hợp lý so với độ tin cậy và rủi ro**, không phải luôn chọn phương án ít tiền nhất. Với thay đổi liên quan thanh toán, dữ liệu sức khỏe hay bảo mật, thử nghiệm không được bỏ các kiểm soát an toàn cần thiết.
+Here "cheapest" means **reasonable validation cost relative to reliability and risk**, not always the lowest dollar option. For changes touching payments, health data, or security, tests must never drop required safety controls.
 
-## 9. Phản hồi và chỉ số: mỗi hình thức đo điều khác nhau
+## 9. Feedback and Metrics: Each Form Measures Something Different
 
-Một thử nghiệm chỉ tạo ra giá trị học hỏi khi nhóm biết **mình đang đo gì** và **dùng kết quả cho quyết định nào**.
+An experiment produces learning value only when the team knows **what it measures** and **which decision depends on it**.
 
-### 9.1. Chỉ số phù hợp với prototype
+### 9.1. Metrics Suited to Prototypes
 
-Có thể quan sát:
+Useful observations:
 
-- Tỷ lệ người tham gia **hoàn tất đúng tác vụ được giao**.
-- Thời gian cần để tìm nút hoặc đi hết luồng, nếu nhiệm vụ và phương pháp đo nhất quán.
-- Số lần đi nhầm, cần nhờ người hướng dẫn hoặc hiểu sai thông báo.
-- Mô tả bằng lời về điều người dùng kỳ vọng và điều khiến họ bối rối.
-- Với PoC: tính khả thi kỹ thuật trong điều kiện thử được xác định.
+- Share of participants **completing assigned tasks accurately**.
+- Time to locate a button or complete a flow, when tasks and measurement are consistent.
+- Number of wrong turns, moderator assists, or misunderstood labels/messages.
+- Verbal explanations of what users expected and what confused them.
+- For PoCs: technical feasibility under defined test conditions.
 
-**Không nên kết luận:** “80% người thử hoàn tất tác vụ nên MVP chắc chắn thành công.” Thử nghiệm khả dụng ở quy mô nhỏ không chứng minh người dùng có động lực quay lại, trả tiền hay thay đổi thói quen.
+**Do not conclude:** "80% finished the prototype task, so the MVP will definitely succeed." Small usability tests do not prove users have motivation to return, pay, or change habits.
 
-### 9.2. Chỉ số phù hợp với MVP
+### 9.2. Metrics Suited to MVPs
 
-Chọn chỉ số gắn với giả thuyết sản phẩm:
+Pick metrics tied to the product hypothesis:
 
-- **Activation:** tỷ lệ người dùng thực hiện hành động cốt lõi đầu tiên.
-- **Retention:** tỷ lệ người tiếp tục quay lại và nhận giá trị sau một khoảng thời gian phù hợp.
-- **Task success:** tỷ lệ hoàn thành tác vụ trọng tâm trong môi trường sử dụng.
-- **Tín hiệu nhu cầu:** đăng ký thử, sử dụng lặp lại, giới thiệu hoặc cam kết trả phí khi phù hợp.
-- **Chất lượng trải nghiệm:** lỗi làm gián đoạn tác vụ, phản hồi hỗ trợ, khiếu nại.
+- **Activation:** share of users performing the first core action.
+- **Retention:** share continuing to return and receive value over an appropriate window.
+- **Task success:** rate of completing core tasks in live usage contexts.
+- **Demand signals:** trial signups, repeat usage, referrals, or paid commitments where applicable.
+- **Experience quality:** task-blocking errors, support contacts, complaints.
 
-Không có một chỉ số duy nhất dùng cho mọi MVP. Nếu giả thuyết là người dùng sẵn sàng trả phí, số lượt truy cập trang giới thiệu chưa đủ. Nếu giả thuyết là học viên học được kiến thức, lượt mở bài cũng chưa đủ thay cho kết quả học tập.
+No single metric fits every MVP. If the hypothesis is willingness to pay, landing page visits are insufficient. If the hypothesis is learning comprehension, lesson opens cannot substitute for learning outcomes.
 
-### 9.3. Chỉ số phù hợp với Increment và luồng phát triển
+### 9.3. Metrics Suited to Increments and Delivery Flow
 
-Có thể theo dõi:
+Trackable signals:
 
-- Tỷ lệ các mục **đạt DoD**, không chỉ code được đánh dấu xong.
-- Lỗi nghiêm trọng xuất hiện sau triển khai và thời gian khôi phục.
-- **Lead time** từ yêu cầu đến hoàn tất theo mốc nhóm quy ước.
-- **Cycle time** từ lúc bắt đầu xử lý đến khi Done.
-- **Throughput**: số mục hoàn tất theo đơn vị thời gian.
-- **WIP**: số mục đang làm dở và điểm nghẽn gây chờ đợi.
+- Share of items **meeting DoD**, not just marked code-complete.
+- Post-deployment severe defects and recovery time.
+- **Lead time** from request to completion per team conventions.
+- **Cycle time** from work start to Done.
+- **Throughput:** items finished per unit of time.
+- **WIP:** items in progress and wait bottlenecks.
 
-Các chỉ số luồng giúp nhóm phát hiện trở ngại giao hàng, nhưng **throughput tăng không chứng minh sản phẩm có ích**. Cần đọc cùng chất lượng và kết quả người dùng.
+Flow metrics expose delivery obstacles, yet **higher throughput does not prove the product is useful**. Read them alongside quality and user outcomes.
 
-### 9.4. Cẩn thận với bằng chứng yếu
+### 9.4. Beware of Weak Evidence
 
-Ví dụ, sau khi ra bản MVP, 30 trong 100 người học thử quay lại trong tuần. Con số 30% cần được đặt trong bối cảnh: người tham gia được chọn thế nào, hành vi quay lại được định nghĩa ra sao, tỷ lệ nền trước đó là bao nhiêu, mẫu đủ lớn cho quyết định nào, có nhóm so sánh hay không?
+For instance, after launching an MVP, 30 out of 100 pilot learners return within a week. That 30% figure needs context: how were participants recruited, how was return defined, what was the prior baseline, what decisions can that sample size support, and was there a comparison group?
 
-Phỏng vấn giúp hiểu *vì sao* người dùng hành động; dữ liệu hành vi giúp ước lượng *điều gì và bao nhiêu* đang xảy ra. Kết hợp hai nguồn thường đáng tin hơn khi chỉ nhìn một trong hai.
+Interviews explain *why* users act; behavioral data estimates *what and how much* happens. Combining both is usually more trustworthy than relying on either alone.
 
-Đừng dùng prototype đẹp làm bằng chứng sản phẩm có người mua, hoặc dùng một MVP nhiều người quan tâm làm bằng chứng phần mềm đã đạt DoD.
+Never use a pretty prototype as proof of paying customers, or an MVP with high interest as proof the software already meets DoD.
 
-## 10. Kết nối với Scrum, Kanban và XP
+## 10. Connecting to Scrum, Kanban, and XP
 
-### 10.1. Scrum: Increment là khái niệm có định nghĩa chính thức
+### 10.1. Scrum: Increment Has a Formal Definition
 
-Trong Scrum, **Product Backlog** sắp thứ tự công việc dựa trên giá trị, rủi ro và thông tin mới. **Sprint Goal** tạo mục tiêu ngắn hạn để nhóm tập trung, còn **Increment** là kết quả sản phẩm đạt DoD và có thể sử dụng. **Sprint Review** giúp kiểm tra kết quả và thảo luận điều chỉnh Product Backlog.
+In Scrum, the **Product Backlog** orders work by value, risk, and new information. The **Sprint Goal** provides short-term focus, while the **Increment** is a DoD-compliant, usable product outcome. **Sprint Review** inspects results and discusses Product Backlog adaptations.
 
-Prototype và MVP có thể là kỹ thuật nghiên cứu sản phẩm hỗ trợ Product Owner và Scrum Team, nhưng **không phải sự kiện hay hiện vật Scrum bắt buộc**. Một nhóm không cần hoàn tất “một prototype, rồi một MVP” trước mỗi Sprint.
+Prototypes and MVPs can serve as product discovery techniques supporting the Product Owner and Scrum Team, yet **neither is a mandatory Scrum event or artifact**. A team need not finish "one prototype, then one MVP" before every Sprint.
 
-Ví dụ, trong Sprint Planning, nhóm chọn một phần chức năng đã rõ và có thể giao. Trong Sprint, họ tạo Increment đạt DoD. Song song, Product Owner và các thành viên liên quan có thể tổ chức thử nghiệm nguyên mẫu cho một nhu cầu tương lai; kết quả giúp sắp xếp Product Backlog, nhưng prototype chưa Done theo chuẩn sản phẩm không nên tự động được tuyên bố là Increment.
+For example, in Sprint Planning the team selects clear, deliverable functionality. During the Sprint, they produce a Done Increment. In parallel, the Product Owner and relevant members may test prototypes for future needs; findings help reorder the Product Backlog, while an unintegrated prototype failing product standards must never be declared an Increment.
 
-### 10.2. Kanban: quan sát dòng công việc từ giả thuyết tới giá trị
+### 10.2. Kanban: Visualizing Work from Hypothesis to Value
 
-Kanban giúp nhóm trực quan hóa công việc, giới hạn WIP và quản lý luồng. Một nhóm có thể theo dõi các loại công việc như nghiên cứu, prototype, xây dựng, kiểm thử, phát hành và đánh giá phản hồi.
+Kanban helps visualize work, limit WIP, and manage flow. A team can track work types such as research, prototyping, building, testing, releasing, and feedback review.
 
-Điều này giúp nhận diện vấn đề:
+This reveals problems such as:
 
-- Rất nhiều prototype được tạo nhưng không ai tổng kết việc đã học.
-- MVP nằm chờ phê duyệt quá lâu nên giả thuyết thị trường đã thay đổi.
-- Nhiều story “đang làm” nhưng ít phần chức năng thực sự hoàn tất.
-- Phát hành nhiều nhưng phản hồi người dùng chưa quay lại backlog.
+- Many prototypes built with nobody synthesizing learnings.
+- MVPs stuck awaiting approval so long that market hypotheses go stale.
+- Many stories "in progress" with few capabilities actually finished.
+- Frequent releases whose user feedback never returns to the backlog.
 
-**Giới hạn WIP** và chính sách chuyển bước rõ giúp giảm tắc nghẽn. Không nên ép mọi loại thử nghiệm có cùng Definition of Done: bản prototype cần tiêu chí kết thúc thử nghiệm, trong khi Increment của sản phẩm cần DoD kỹ thuật tương ứng.
+**WIP limits** and explicit stage transition policies reduce bottlenecks. Do not force identical Definitions of Done onto every experiment type: prototypes need experiment-exit criteria, whereas product Increments require technical DoD.
 
-### 10.3. XP: chất lượng kỹ thuật giúp phần mềm nhỏ vẫn đáng tin
+### 10.3. XP: Engineering Quality Keeps Small Software Reliable
 
-XP nhấn mạnh phản hồi nhanh từ **test-driven development (TDD)**, tích hợp liên tục (CI), refactoring, lập trình cặp và thiết kế đơn giản trong bối cảnh phù hợp.
+XP emphasizes rapid feedback through **test-driven development (TDD)**, continuous integration (CI), refactoring, pair programming, and simple design where appropriate.
 
-Khi nhóm triển khai MVP thành phần mềm thật, các kỹ thuật này giúp mỗi thay đổi nhỏ không làm hỏng hệ thống hiện có. Nếu prototype có mục đích khám phá nhanh và sẽ bỏ, nhóm có thể chọn cách hiện thực nhẹ hơn; nhưng mã mang sang sản phẩm cần được rà soát lại, thử nghiệm và đưa về tiêu chuẩn chất lượng chung.
+When turning an MVP into real software, these practices help each small change avoid breaking existing systems. If a prototype exists strictly for rapid exploration and will be discarded, lighter implementation makes sense; any code carried into production must be reviewed, tested, and brought up to shared quality standards.
 
-**Thông điệp:** Nhóm có thể *học nhanh* ở prototype/MVP và *giao an toàn* qua các Increment. Hai mục tiêu hỗ trợ nhau khi kế hoạch và tiêu chuẩn được diễn đạt rõ.
+**Key takeaway:** Teams can *learn fast* through prototypes/MVPs and *deliver safely* through Increments. Both goals reinforce each other when plans and standards are clear.
 
-## 11. Những nhầm lẫn thường gặp và cách sửa
+## 11. Common Misconceptions and Fixes
 
-| Phát biểu dễ gây hiểu sai | Vì sao chưa đúng | Cách nói/điều chỉnh phù hợp |
+| Misleading statement | Why it is inaccurate | Better phrasing / adjustment |
 | --- | --- | --- |
-| “MVP càng ít tính năng càng tốt, lỗi cũng được.” | Số tính năng thấp không đủ tạo giá trị; lỗi hoặc rủi ro có thể làm dữ liệu thử nghiệm vô nghĩa. | MVP có **phạm vi tối thiểu đủ để kiểm tra giả thuyết**, đồng thời đáp ứng yêu cầu an toàn và khả dụng của tình huống sử dụng. |
-| “Prototype đã giống giao diện thật nên cho khách hàng dùng ngay.” | Bản mô phỏng có thể thiếu logic, dữ liệu, phân quyền hoặc xử lý lỗi. | Kiểm tra kỹ năng lực thực tế và hoàn thiện trước khi cung cấp như sản phẩm. |
-| “Một story đã code xong tức là có Increment.” | Có thể chưa tích hợp, kiểm thử hoặc đáp ứng DoD. | Chỉ coi là Increment khi nó hoàn tất theo DoD và dùng được cùng phần sản phẩm hiện có. |
-| “Increment chỉ được tạo ở cuối Sprint.” | Scrum cho phép nhiều Increment trong một Sprint. | Tạo các phần gia tăng Done thường xuyên; thời điểm phát hành là quyết định riêng. |
-| “MVP bắt buộc phải viết toàn bộ hệ thống tự động.” | Một phần giá trị có thể được cung cấp thủ công để học trước khi đầu tư tự động hóa. | Chọn cách thử phù hợp với giả thuyết, minh bạch và kiểm soát rủi ro. |
-| “Người dùng khen prototype nghĩa là MVP sẽ thành công.” | Ý kiến về bản mẫu không giống hành vi sử dụng trong thực tế. | Kiểm tra hành vi thật bằng MVP hoặc thử nghiệm giá trị phù hợp. |
-| “Tính năng đã Done thì chắc chắn có giá trị.” | Chất lượng kỹ thuật và nhu cầu thị trường là hai câu hỏi khác nhau. | Kết hợp DoD/Increment với phản hồi người dùng và chỉ số kết quả. |
-| “Mỗi sản phẩm chỉ có đúng một MVP từ lúc ra đời.” | Các giả thuyết mới xuất hiện khi sản phẩm và thị trường thay đổi. | Có thể dùng tư duy MVP cho thử nghiệm giá trị mới, nhưng phải đặt tên rõ để tránh nhầm với lần ra mắt đầu tiên. |
+| "MVP means fewest features possible, bugs are fine." | Few features alone do not create value; bugs or risks can invalidate trial data. | An MVP has the **minimum scope needed to test a hypothesis**, while meeting safety and usability needs for the scenario. |
+| "Prototype looks just like real UI, so ship it." | Mockups may lack logic, persistence, permissions, or error handling. | Verify real capabilities and complete production standards before offering as a product. |
+| "A story's code is done, so we have an Increment." | It may lack integration, testing, or DoD compliance. | Count it as an Increment only once it satisfies DoD and works with the existing product. |
+| "Increments are only created at Sprint end." | Scrum allows multiple Increments within a Sprint. | Create Done Increments frequently; release timing is a separate decision. |
+| "An MVP must automate the entire backend." | Value can be delivered manually to learn before automating. | Pick the test matching the hypothesis, transparently and with controlled risks. |
+| "Users praised the prototype, so the MVP will succeed." | Opinions about mockups differ from real usage behavior. | Validate real behavior with an MVP or appropriate value test. |
+| "A Done feature definitely has value." | Technical completeness and market need are two distinct questions. | Pair DoD/Increments with user feedback and outcome metrics. |
+| "Every product has only one MVP in its lifetime." | New hypotheses arise as products and markets evolve. | MVP thinking can validate new value bets, just name it clearly to avoid confusion with initial launch. |
 
-## 12. Đánh đổi, ranh giới và yêu cầu an toàn
+## 12. Trade-Offs, Boundaries, and Safety Requirements
 
-### Chất lượng không phải thứ nên bỏ vì “đang thử”
+### Quality Should Not Be Dropped Because "We're Testing"
 
-Một prototype nội bộ không đụng dữ liệu thật có thể được làm rất nhanh. Nhưng nếu thử nghiệm đụng dữ liệu cá nhân, thanh toán, sức khỏe hoặc thao tác không thể hoàn tác, nhóm phải áp dụng các biện pháp bảo vệ và yêu cầu liên quan. “Chỉ là MVP” không làm giảm nghĩa vụ đó.
+An internal prototype touching no real data can be built rapidly. Yet if an experiment touches personal data, payments, health records, or irreversible actions, safeguards and applicable compliance rules apply. "Just an MVP" never lowers those duties.
 
-Độ tin cậy của dữ liệu cũng quan trọng: nếu phần mềm thường xuyên lỗi trong quá trình thử, nhóm khó biết người dùng rời đi vì **không cần giá trị** hay vì **trải nghiệm hỏng**.
+Data reliability also matters: if test software breaks constantly, the team cannot tell whether users leave because **they do not want the value** or because **the experience is broken**.
 
-### Không nhầm phản hồi về khả dụng với phản hồi về giá trị
+### Do Not Confuse Usability Feedback with Value Feedback
 
-Một prototype giúp biết người dùng có **tìm thấy** nút “Học tiếp” không. MVP giúp kiểm tra họ có **thực sự quay lại học** không. Increment giúp nhóm biết chức năng “Học tiếp” đã **được xây và tích hợp đúng chuẩn** không. Các câu hỏi có thể liên quan, nhưng không thay thế nhau.
+A prototype shows whether users **find** the "Continue learning" button. An MVP tests whether they **actually return to study**. An Increment verifies the feature is **built and integrated to standard**. Questions relate, yet cannot substitute for one another.
 
-### Không kéo dài nghiên cứu vô tận
+### Do Not Drag Discovery Out Forever
 
-Prototype rất rẻ so với xây phần mềm đầy đủ, nhưng cũng có chi phí. Nếu nhóm liên tục vẽ bản mẫu mà không xác định giả thuyết hoặc bước tiếp theo, họ chỉ chuyển lãng phí sang giai đoạn khám phá.
+Prototypes cost far less than full engineering, yet still cost effort. Drawing endless mockups without hypotheses or next decisions merely shifts waste into discovery.
 
-Tương tự, nhóm không nên liên tục phát hành các phiên bản “MVP” nhỏ nhưng không thu dữ liệu hoặc không dùng dữ liệu để điều chỉnh. Mỗi thử nghiệm cần một câu hỏi và tiêu chí kết thúc rõ.
+Similarly, avoid releasing small "MVP" versions continuously without collecting data or using findings to adapt. Every experiment needs a clear question and exit criteria.
 
-### Không khóa cứng thứ tự phát triển
+### Do Not Lock In a Rigid Development Sequence
 
-Đối với tính năng bắt buộc, đã được làm rõ và có rủi ro thấp, nhóm có thể xây trực tiếp một Increment mà không cần nguyên mẫu hoặc MVP riêng. Với sản phẩm mới, nhóm có thể phải làm nhiều prototype và thử MVP trước khi đầu tư lớn. Hãy chọn **đường học hỏi đủ ngắn để giảm rủi ro đáng kể**.
+For mandatory, well-understood, low-risk capabilities, a team can build an Increment directly without separate prototypes or MVPs. For novel products, multiple prototypes and MVP experiments may precede major investment. Pick **the shortest learning path that meaningfully reduces risk**.
 
-## 13. Quy trình thực hành cho một ý tưởng mới
+## 13. Practical Workflow for a New Idea
 
-Dưới đây là một quy trình gợi ý. Đây không phải bộ nghi thức bắt buộc của Agile hay Scrum:
+Below is a suggested flow, not a mandatory Agile or Scrum ceremony set:
 
-| Bước | Câu hỏi ra quyết định | Hiện vật hoặc kết quả |
+| Step | Decision question | Artifact or outcome |
 | --- | --- | --- |
-| **1. Xác định kết quả** | Người dùng cần giải quyết vấn đề gì, dấu hiệu thành công là gì? | Phát biểu vấn đề, nhóm người dùng, mục tiêu đo được. |
-| **2. Xác định rủi ro lớn nhất** | Chưa rõ trải nghiệm, khả thi kỹ thuật, nhu cầu hay chất lượng triển khai? | Danh sách giả thuyết và mức bất định. |
-| **3. Chọn thử nghiệm** | Prototype, PoC, MVP hoặc Increment nào cung cấp bằng chứng đáng tin cậy với chi phí hợp lý? | Kế hoạch thử có đối tượng, phạm vi, tiêu chí dừng. |
-| **4. Chia nhỏ phạm vi** | Phần nào bắt buộc để kiểm chứng, phần nào có thể để sau? | User story, backlog đã sắp thứ tự. |
-| **5. Thực hiện và bảo đảm chất lượng** | Những tiêu chuẩn nào phải đạt trước khi người dùng thật sử dụng? | Prototype được mô tả đúng giới hạn, hoặc Increment đạt DoD. |
-| **6. Thu và đánh giá phản hồi** | Quan sát có xác nhận giả thuyết không; giới hạn dữ liệu là gì? | Dữ liệu định tính/định lượng, kết quả kiểm thử. |
-| **7. Quyết định tiếp theo** | Tiếp tục, điều chỉnh, mở rộng hay dừng? | Quyết định có căn cứ và thay đổi backlog. |
+| **1. Define outcome** | What user problem needs solving, and what signals success? | Problem statement, user segment, measurable target. |
+| **2. Identify top risk** | Is the uncertainty around UX, feasibility, demand, or build quality? | List of hypotheses and uncertainty levels. |
+| **3. Pick experiment** | Which prototype, PoC, MVP, or Increment gives reliable evidence at fair cost? | Test plan with audience, scope, and stop rules. |
+| **4. Slice scope** | What is mandatory to validate, and what can wait? | User stories, ordered backlog. |
+| **5. Execute & assure quality** | Which standards must pass before real users touch it? | Prototype with disclosed limits, or DoD-compliant Increment. |
+| **6. Collect & evaluate feedback** | Do observations support the hypothesis; what are data limits? | Qualitative/quantitative data, test results. |
+| **7. Decide next step** | Continue, adjust, expand, or stop? | Evidenced decision and backlog updates. |
 
-Nếu bước thứ ba dẫn tới một MVP phần mềm, bước thứ năm có thể gồm **nhiều Increment**. Nếu bước thứ ba là thử nguyên mẫu giao diện, nhóm có thể bỏ mã hoặc bản mẫu sau khi hoàn tất việc học.
+If step 3 points to a software MVP, step 5 may span **multiple Increments**. If step 3 is a UI prototype test, code or mockups may be discarded after learning.
 
-## 14. Bài tập tình huống
+## 14. Case Exercise
 
-Một công ty muốn phát triển ứng dụng giúp cửa hàng nhỏ quản lý hàng tồn. Người đề xuất đưa ra danh sách:
+A company wants to build an inventory app for small shops. Stakeholders propose:
 
-- Quét mã vạch để nhập xuất hàng.
-- Xem số lượng còn lại của từng mặt hàng.
-- Báo hàng sắp hết.
-- Dự báo nhu cầu bằng AI.
-- Tùy chỉnh hàng chục loại báo cáo.
-- Đồng bộ với năm hệ thống kế toán.
-- Phân quyền và lưu lịch sử điều chỉnh tồn kho.
-- Hỗ trợ dùng offline trên điện thoại.
+- Barcode scanning for stock in/out.
+- Viewing remaining quantities per item.
+- Low-stock alerts.
+- AI demand forecasting.
+- Dozens of custom reports.
+- Syncing with five accounting systems.
+- Role permissions and inventory adjustment history.
+- Offline mobile support.
 
-Công ty chưa biết **chủ cửa hàng có sẵn sàng sử dụng ứng dụng hằng ngày hay không**. Một số người còn lo nhân viên sẽ thao tác nhập xuất nhầm.
+The company does not yet know **whether shop owners will actually use the app daily**. Some also worry staff might scan in/out quantities mistakenly.
 
-Hãy thực hiện:
+Complete the following:
 
-1. **Viết hai giả thuyết khác nhau:** một giả thuyết về cách nhân viên thao tác và một giả thuyết về giá trị kinh doanh.
-2. **Chọn prototype:** mô tả bản mẫu ngắn nhất để kiểm tra quét mã và điều chỉnh số lượng; nêu người tham gia và tác vụ.
-3. **Đề xuất MVP:** chọn một cửa hàng hoặc nhóm cửa hàng phù hợp, một luồng có thể dùng thật, dữ liệu cần đo và những tính năng có thể trì hoãn.
-4. **Chia MVP thành Increment:** nêu hai hoặc ba phần có giá trị, kèm ví dụ DoD hoặc ràng buộc chất lượng.
-5. **Thiết kế kết luận:** bằng chứng nào khiến nhóm tiếp tục đầu tư, thay đổi giải pháp hoặc dừng?
-6. **Nhận diện rủi ro:** nếu dữ liệu tồn kho sai dẫn tới bán quá số lượng, nhóm cần kiểm soát gì trước khi thử với người dùng thật?
+1. **Write two distinct hypotheses:** one about how staff operate it and one about business value.
+2. **Choose a prototype:** describe the smallest mockup to test scanning and quantity adjustment; list participants and tasks.
+3. **Propose an MVP:** choose one shop or suitable group, one usable live flow, metrics to track, and features to defer.
+4. **Split the MVP into Increments:** define two or three valuable slices with example DoD or quality constraints.
+5. **Design conclusions:** what evidence would make the team invest further, change the solution, or stop?
+6. **Identify risks:** if wrong stock counts cause overselling, what controls are needed before real-user trials?
 
-### Hướng giải gợi ý
+### Suggested Solution Approach
 
-**Giả thuyết tương tác:** nhân viên có thể quét mã và xác nhận thay đổi số lượng mà ít sai sót hơn cách ghi tay hiện tại. Nhóm có thể thử nguyên mẫu màn hình quét/nhập với dữ liệu mẫu và quan sát người tham gia hoàn tất tác vụ.
+**Interaction hypothesis:** staff can scan barcodes and confirm stock changes with fewer errors than manual paper logs. The team tests a scan/entry screen prototype with sample data and observes participants completing tasks.
 
-**Giả thuyết giá trị:** chủ cửa hàng có thể kiểm tra tồn kho nhanh đủ để ra quyết định nhập hàng và duy trì thói quen cập nhật mỗi ngày. MVP giới hạn ở danh mục hàng của một cửa hàng, nhập xuất cơ bản và màn hình xem tồn. Dự báo AI, báo cáo nâng cao và nhiều tích hợp kế toán có thể đợi bằng chứng.
+**Value hypothesis:** shop owners can check stock fast enough to make restock decisions and sustain daily update habits. The MVP limits scope to one shop's item catalog, basic stock in/out, and a stock-view screen. AI forecasting, advanced reports, and multi-accounting integrations await evidence.
 
-**Increment minh họa:** (I1) danh mục hàng và xem tồn có phân quyền; (I2) ghi nhận nhập/xuất có xác nhận và lịch sử; (I3) cảnh báo hàng sắp hết. Mỗi phần phải đáp ứng DoD và kiểm thử dữ liệu, đặc biệt khi nhiều người thao tác cùng lúc. Tùy mục tiêu, nhóm có thể cần kết hợp các phần trước khi MVP đủ giá trị cho người dùng.
+**Illustrative Increments:** (I1) item catalog and permissioned stock view; (I2) confirmed stock in/out recording with history; (I3) low-stock alerts. Each slice satisfies DoD and data integrity tests, especially under concurrent staff edits. Depending on goals, slices may combine before the MVP yields value for users.
 
-**Phản hồi cần thu:** tỷ lệ giao dịch được ghi đúng, thời gian kiểm tra tồn, mức sử dụng lặp lại và phản ánh lỗi. Kết quả của prototype về thao tác không thay cho bằng chứng MVP về giá trị; hoàn tất các Increment cũng chưa đủ kết luận người dùng sẽ tiếp tục sử dụng.
+**Feedback to collect:** accurately recorded transaction rate, time to check stock, repeat daily usage, and error reports. Prototype results on usability do not replace MVP value evidence; finishing Increments alone does not prove users will keep using the app.
 
-## 15. Tự kiểm tra nhanh
+## 15. Quick Self-Check
 
-**Câu 1.** Nhóm dựng màn hình Figma có thể bấm thử, có dữ liệu mẫu nhưng không lưu thay đổi. Đây phù hợp nhất với khái niệm nào?
+**Q1.** A team builds clickable Figma screens with sample data that saves no changes. Which concept fits best?
 
-**Đáp án:** Prototype tương tác. Nó giúp kiểm tra luồng và cách hiểu, chưa phải bằng chứng một sản phẩm thật đã tích hợp hoặc đem lại giá trị sử dụng dài hạn.
+**Answer:** Interactive prototype. It tests flows and comprehension, not an integrated live product or long-term value.
 
-**Câu 2.** Một nhóm đưa bản phần mềm giới hạn cho 20 người dùng mục tiêu nhằm kiểm tra họ có tiếp tục dùng dịch vụ sau tuần đầu. Đây có phải MVP không?
+**Q2.** A team opens a limited software version to 20 target users to test whether they keep using the service after week one. Is this an MVP?
 
-**Đáp án:** Có thể là MVP nếu bản thử đủ hữu ích, an toàn trong phạm vi thử và gắn với giả thuyết, chỉ số, quyết định rõ ràng. Chỉ “20 người dùng” không đủ để xác định.
+**Answer:** It can be an MVP if it is useful enough, safe within test scope, and tied to a clear hypothesis, metrics, and decision rules. "20 users" alone does not define it.
 
-**Câu 3.** Lập trình viên hoàn thành chức năng nhưng chưa tích hợp, chưa qua kiểm thử cần thiết và chưa đạt DoD. Có Increment theo Scrum chưa?
+**Q3.** A developer finishes coding a feature, not yet integrated, lacking required tests and DoD. Is there a Scrum Increment?
 
-**Đáp án:** Chưa. Increment phải tích hợp, đáp ứng Definition of Done và có thể sử dụng.
+**Answer:** No. An Increment must be integrated, meet the Definition of Done, and be usable.
 
-**Câu 4.** Một Increment đã Done nhưng chưa phát hành rộng. Điều đó có mâu thuẫn với Scrum không?
+**Q4.** An Increment is Done but not broadly released yet. Does that contradict Scrum?
 
-**Đáp án:** Không. Increment đã có thể sử dụng; phát hành là quyết định riêng. Có thể tạo nhiều Increment trong Sprint.
+**Answer:** No. The Increment is usable; releasing is a separate choice. Multiple Increments can be created in a Sprint.
 
-**Câu 5.** Một MVP được thử nghiệm và người dùng quay lại sử dụng nhiều, nhưng phát hiện lỗi lộ dữ liệu cá nhân. Có được coi đó là thành công không?
+**Q5.** An MVP is tested and users return often, yet a personal data leak defect is discovered. Can this be considered a success?
 
-**Đáp án:** Không thể chỉ dựa vào tín hiệu sử dụng. Nhóm phải xử lý rủi ro và yêu cầu bảo vệ dữ liệu; mức độ chấp nhận được của sản phẩm thử nghiệm bao gồm chất lượng và an toàn.
+**Answer:** Usage signals alone cannot declare success. The team must resolve risks and data protection requirements; viability in trial products includes quality and safety.
 
-**Câu 6.** Một nhóm làm prototype, rồi MVP, rồi nhiều Increment. Đây có phải thứ tự bắt buộc cho mọi tính năng Agile không?
+**Q6.** A team does a prototype, then an MVP, then multiple Increments. Is this mandatory order for all Agile features?
 
-**Đáp án:** Không. Các hình thức được chọn dựa trên điều chưa biết và mục tiêu. MVP phần mềm thực tế còn có thể được tạo thành từ một hoặc nhiều Increment.
+**Answer:** No. Forms are selected based on unknowns and goals. A real-software MVP can itself be composed of one or more Increments.
 
-**Câu 7.** Vì sao số lượt nhấn nút trong MVP không đủ chứng minh tính năng giúp người học thành công?
+**Q7.** Why are button click counts in an MVP insufficient to prove the feature helps learners succeed?
 
-**Đáp án:** Nó chỉ cho thấy một hành vi sử dụng. Cần xem người học có đạt mục tiêu như tiếp tục học, hiểu bài hoặc hoàn thành khóa học không.
+**Answer:** They show only a usage interaction. Check whether learners achieve outcomes such as resuming study, grasping lessons, or finishing courses.
 
-## 16. Ghi nhớ trọng tâm
+## 16. Key Takeaways
 
-- **Prototype giúp khám phá giải pháp:** kiểm tra giao diện, trải nghiệm hoặc tính khả thi trước khi cam kết triển khai đầy đủ.
-- **MVP giúp kiểm chứng giá trị:** phiên bản hay trải nghiệm nhỏ nhất đủ để học về nhu cầu, hành vi và lợi ích thực với người dùng mục tiêu.
-- **Usable Increment giúp giao phần mềm đạt chuẩn:** phần tăng trưởng đã tích hợp, đáp ứng Definition of Done và có thể sử dụng; không bắt buộc đã phát hành.
-- **Ba khái niệm không phải ba giai đoạn cứng nhắc.** Chúng có thể chồng lấp hoặc được dùng độc lập theo giả thuyết và bối cảnh.
-- **Đo đúng loại bằng chứng:** prototype đo sự hiểu và khả dụng của ý tưởng; MVP đo giá trị trong tình huống dùng thật; Increment đo trạng thái hoàn tất, chất lượng và năng lực giao hàng.
-- **Phạm vi nhỏ không được đánh đổi bằng rủi ro không kiểm soát.** MVP và Increment vẫn cần những điều kiện đúng đắn, an toàn và vận hành cần thiết.
-- **User story, backlog, Scrum, Kanban và XP** giúp nhóm làm rõ giá trị, chọn phạm vi, đưa các phần tăng trưởng đạt chất lượng và học từ phản hồi.
+- **Prototypes explore solutions:** test UI, experience, or feasibility before committing to full implementation.
+- **MVPs validate value:** the smallest version or experience sufficient to learn about real needs, behavior, and benefits with target users.
+- **Usable Increments deliver compliant software:** integrated growth meeting Definition of Done and usable; not necessarily released yet.
+- **Three concepts are not three rigid phases.** They can overlap or apply independently based on hypotheses and context.
+- **Measure the right kind of evidence:** prototypes measure comprehension and usability; MVPs measure value in real usage; Increments measure completion status, quality, and delivery capability.
+- **Small scope never trades off uncontrolled risk.** MVPs and Increments still require accuracy, safety, and operational readiness.
+- **User stories, backlogs, Scrum, Kanban, and XP** help clarify value, slice scope, deliver quality increments, and learn from feedback.
 
-Khi hiểu rõ sự khác nhau, nhóm có thể dùng **prototype để hỏi sớm**, **MVP để học bằng kết quả thực tế** và **Increment để giao phần mềm có thể sử dụng một cách đáng tin cậy**. Sự kết hợp linh hoạt này giúp phát triển sản phẩm theo đúng tinh thần Agile: giảm bất định, giao tăng dần và điều chỉnh liên tục dựa trên phản hồi.
+Understanding the difference lets teams use **prototypes to ask early**, **MVPs to learn from real outcomes**, and **Increments to deliver usable software reliably**. Combining them flexibly embodies true Agile development: reducing uncertainty, delivering incrementally, and adapting continuously on feedback.

@@ -1,107 +1,107 @@
-# Metadata phát hành và thông tin cần cho dự án sử dụng thư viện
+# Release Metadata and Information Needed by Projects Consuming a Library
 
-Khi một nhóm phát hành thư viện Java, việc tải lên một tệp JAR là chưa đủ. Dự án sử dụng thư viện cần biết artifact đó thuộc về ai, có phiên bản nào, được build cho nền tảng Java nào, phụ thuộc vào những thư viện nào, dùng API ra sao, có tương thích với phiên bản trước không và lấy được tài liệu hoặc bằng chứng toàn vẹn ở đâu.
+When a team releases a Java library, uploading a JAR file alone is not enough. Projects consuming the library need to know who owns the artifact, what version it is, which Java platform it was built for, which libraries it depends on, how to use its API, whether it is compatible with previous versions, and where to obtain documentation or integrity evidence.
 
-Những thông tin này được gọi chung là **metadata phát hành**. Một phần metadata được lưu trong POM hoặc Gradle Module Metadata để công cụ build phân giải dependency. Phần khác được cung cấp qua tài liệu, release notes, checksum, chữ ký, SBOM và build provenance để người dùng tích hợp, đánh giá và xác minh thư viện.
+Collectively, this information is called **release metadata**. Part of the metadata is stored in a POM or Gradle Module Metadata so build tools can resolve dependencies. Another part is provided through documentation, release notes, checksums, signatures, SBOMs, and build provenance so users can integrate, evaluate, and verify the library.
 
-Metadata tốt giúp consumer sử dụng thư viện mà không cần biết chi tiết nội bộ của quy trình build. Nó cũng giúp công cụ build chọn đúng variant, giải quyết dependency bắc cầu, nhận biết yêu cầu tương thích và xác định nguồn gốc artifact. Nếu metadata thiếu hoặc sai, thư viện có thể tải được nhưng không biên dịch, không chạy, kéo theo dependency không cần thiết hoặc khó kiểm chứng khi triển khai.
+Good metadata enables consumers to use a library without needing to know the internal details of its build process. It also helps build tools select the right variant, resolve transitive dependencies, recognize compatibility requirements, and trace artifact origin. If metadata is missing or incorrect, the library might download successfully yet fail to compile, fail at runtime, pull in unnecessary dependencies, or be difficult to verify during deployment.
 
-## 1. Artifact phát hành và metadata phát hành
+## 1. Release Artifacts and Release Metadata
 
-Một bản phát hành thư viện thường gồm nhiều thành phần:
+A library release typically consists of multiple components:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Artifact chính | payment-client-2.4.0.jar | Bytecode và tài nguyên của thư viện |
-| POM | payment-client-2.4.0.pom | Metadata Maven và dependency |
-| Gradle Module Metadata | payment-client-2.4.0.module | Metadata variant và dependency phong phú cho Gradle |
-| Sources JAR | payment-client-2.4.0-sources.jar | Mã nguồn để đọc và debug |
-| Javadoc JAR | payment-client-2.4.0-javadoc.jar | Tài liệu API |
-| Checksum | .sha256, SHA256SUMS | Kiểm tra tính toàn vẹn |
-| Signature | .asc hoặc chữ ký theo hệ thống | Xác minh người/khóa ký |
-| Release notes | CHANGELOG.md hoặc trang release | Thay đổi, sửa lỗi và breaking changes |
-| SBOM | bom.json, bom.xml | Danh sách thành phần phần mềm |
-| Provenance | Attestation hoặc metadata build | Nguồn và quy trình tạo artifact |
+| Main artifact | payment-client-2.4.0.jar | Bytecode and resources of the library |
+| POM | payment-client-2.4.0.pom | Maven metadata and dependencies |
+| Gradle Module Metadata | payment-client-2.4.0.module | Rich variant and dependency metadata for Gradle |
+| Sources JAR | payment-client-2.4.0-sources.jar | Source code for reading and debugging |
+| Javadoc JAR | payment-client-2.4.0-javadoc.jar | API documentation |
+| Checksum | .sha256, SHA256SUMS | Integrity verification |
+| Signature | .asc or system-specific signature | Verification of signer/signing key |
+| Release notes | CHANGELOG.md or release page | Changes, bug fixes, and breaking changes |
+| SBOM | bom.json, bom.xml | Software Bill of Materials |
+| Provenance | Attestation or build metadata | Source and process that produced the artifact |
 
-Không phải mọi repository đều bắt buộc lưu tất cả các tệp trên. Tuy nhiên, artifact chính và metadata dependency cần thiết phải được publish đúng; tài liệu, checksum và thông tin nguồn gốc giúp consumer đánh giá và sử dụng release an toàn hơn.
+Not every repository requires storing all of the files above. However, the main artifact and required dependency metadata must be published accurately; documentation, checksums, and origin information help consumers evaluate and use the release more safely.
 
-## 2. Tọa độ định danh một thư viện
+## 2. Coordinates Identifying a Library
 
-Với Maven repository, một artifact thường được nhận diện bằng các tọa độ:
+In a Maven repository, an artifact is typically identified by the coordinates:
 
     groupId:artifactId:version
 
-Ví dụ:
+Example:
 
     com.example.billing:payment-client:2.4.0
 
-Các thành phần:
+Components:
 
-- **groupId:** namespace của tổ chức hoặc nhóm sở hữu artifact.
-- **artifactId:** tên module hoặc thư viện.
-- **version:** phiên bản phát hành.
-- **packaging/type:** loại artifact, thường là jar, pom hoặc war.
-- **classifier:** biến thể bổ sung, chẳng hạn sources, javadoc hoặc một nền tảng cụ thể.
+- **groupId:** namespace of the organization or team owning the artifact.
+- **artifactId:** name of the module or library.
+- **version:** release version.
+- **packaging/type:** artifact type, typically jar, pom, or war.
+- **classifier:** additional variant, such as sources, javadoc, or a specific platform.
 
-Trong Gradle, module bên ngoài thường được xác định bởi group, name và version. Repository có thể lưu metadata bổ sung để phân biệt variant.
+In Gradle, an external module is typically identified by group, name, and version. Repositories can store additional metadata to distinguish variants.
 
-Tọa độ cần ổn định và duy nhất trong phạm vi repository. Hai thư viện khác nhau không nên dùng cùng tọa độ nếu chúng không đại diện cho cùng một module và cùng quy tắc version.
+Coordinates should be stable and unique within a repository's scope. Two different libraries should not share the same coordinates unless they represent the same module and follow the same versioning rules.
 
-### Chọn groupId và artifactId
+### Choosing groupId and artifactId
 
-Một tổ chức có thể dùng namespace dựa trên domain sở hữu:
+An organization can use namespaces based on domains it owns:
 
     com.example.platform:logging-api
     com.example.platform:logging-core
     com.example.billing:payment-client
 
-Tên nên thể hiện vai trò và phạm vi của thư viện. Tránh tên quá chung như common, utils hoặc library nếu tổ chức có nhiều module; chúng gây khó tìm kiếm và dễ xung đột tọa độ.
+Names should reflect the library's role and scope. Avoid overly generic names such as common, utils, or library when the organization has many modules; they make searching harder and cause coordinate collisions.
 
-Với thư viện nội bộ, nên dùng group riêng và publish vào repository nội bộ. Không nên dựa vào một tọa độ nội bộ trùng với module công khai trên Maven Central.
+For internal libraries, use a dedicated group and publish to an internal repository. Do not rely on internal coordinates that collide with public modules on Maven Central.
 
-## 3. Version là thông tin hợp đồng
+## 3. Version Is Contract Information
 
-Version giúp consumer chọn một bản phát hành cụ thể và đánh giá mức độ thay đổi.
+Versions help consumers choose a specific release and assess the degree of change.
 
-Một cách phổ biến là Semantic Versioning:
+A common approach is Semantic Versioning:
 
     MAJOR.MINOR.PATCH
 
-Ví dụ:
+Example:
 
     2.4.0
 
-- **MAJOR:** thay đổi không tương thích API hoặc hành vi theo chính sách version của dự án.
-- **MINOR:** thêm chức năng tương thích ngược.
-- **PATCH:** sửa lỗi tương thích ngược.
+- **MAJOR:** changes incompatible with the API or behavior per the project's versioning policy.
+- **MINOR:** backward-compatible functionality additions.
+- **PATCH:** backward-compatible bug fixes.
 
-Semantic Versioning là quy ước cần được dự án áp dụng nhất quán. Công cụ build không tự chứng minh rằng một bản 2.5.0 thực sự tương thích ngược với 2.4.0. Nhóm phát hành phải kiểm tra API, hành vi và dependency trước khi chọn version.
+Semantic Versioning is a convention that the project must apply consistently. Build tools do not automatically prove that a 2.5.0 release is truly backward-compatible with 2.4.0. The release team must check APIs, behavior, and dependencies before choosing a version.
 
-### Release và SNAPSHOT
+### Release and SNAPSHOT
 
-Một version release như 2.4.0 nên đại diện cho một nội dung bất biến. Không publish lại artifact khác với cùng tọa độ release.
+A release version like 2.4.0 should represent immutable content. Do not republish a different artifact under the same release coordinates.
 
-Version phát triển có thể dùng:
+Development versions may use:
 
     2.5.0-SNAPSHOT
 
-Snapshot thường được cập nhật nhiều lần và metadata repository có thể trỏ tới bản timestamped mới. Đây là cơ chế dành cho phát triển tích cực, không phù hợp làm đầu vào bất biến cho một release production cần tái lập.
+Snapshots are often updated repeatedly, and repository metadata may point to new timestamped builds. This mechanism is intended for active development, not as an immutable input for a reproducible production release.
 
-### Pre-release version
+### Pre-release Versions
 
-Nhóm có thể dùng các hậu tố như:
+Teams can use suffixes such as:
 
     3.0.0-alpha.1
     3.0.0-beta.2
     3.0.0-rc.1
 
-Chúng biểu thị trạng thái chưa phát hành chính thức theo quy ước của dự án. Cần công bố rõ chính sách chọn version và mức độ ổn định để consumer không nhầm pre-release với bản production.
+They indicate an unofficial/pre-release status according to the project's conventions. Version selection policies and stability levels must be clearly communicated so consumers do not mistake pre-releases for production releases.
 
-## 4. POM cung cấp thông tin gì cho Maven consumer?
+## 4. What Information Does a POM Provide to Maven Consumers?
 
-POM là metadata trung tâm của Maven artifact. Khi consumer khai báo dependency, Maven đọc POM để biết thông tin artifact và dependency bắc cầu.
+The POM is the central metadata of a Maven artifact. When a consumer declares a dependency, Maven reads the POM to learn about artifact details and transitive dependencies.
 
-Ví dụ dependency:
+Dependency example:
 
     <dependency>
         <groupId>com.example.billing</groupId>
@@ -109,27 +109,27 @@ Ví dụ dependency:
         <version>2.4.0</version>
     </dependency>
 
-Consumer thường không phải tự liệt kê mọi dependency mà payment-client cần. Maven đọc POM được publish và xây dựng dependency graph.
+Consumers normally do not need to list every dependency that payment-client requires manually. Maven reads the published POM and constructs the dependency graph.
 
-POM có thể mô tả:
+A POM can describe:
 
-- groupId, artifactId, version và packaging.
-- tên, mô tả và URL dự án.
+- groupId, artifactId, version, and packaging.
+- project name, description, and URL.
 - license.
-- SCM và thông tin quản lý mã nguồn.
-- developer hoặc organization.
-- dependency và scope.
-- dependency optional.
-- dependencyManagement và BOM nếu POM được dùng làm parent hoặc platform.
-- plugin/configuration cho build khi POM đóng vai trò parent project.
+- SCM and source management details.
+- developers or organization.
+- dependencies and scopes.
+- optional dependencies.
+- dependencyManagement and BOM if the POM is used as a parent or platform.
+- plugins/configuration for builds when the POM serves as a parent project.
 
-Không phải mọi trường trong POM đều ảnh hưởng tới runtime resolution. Ví dụ name, description, licenses và SCM giúp người dùng hiểu và đánh giá dự án; dependencies và scopes trực tiếp ảnh hưởng dependency graph.
+Not all fields in a POM affect runtime resolution. For example, name, description, licenses, and SCM help users understand and evaluate the project; dependencies and scopes directly affect the dependency graph.
 
-## 5. Dependency metadata phải mô tả đúng runtime
+## 5. Dependency Metadata Must Describe Runtime Accurately
 
-Một thư viện cần khai báo dependency mà consumer thực sự cần để compile hoặc chạy.
+A library must declare the dependencies that consumers actually need to compile or run.
 
-Ví dụ POM:
+POM example:
 
     <dependencies>
         <dependency>
@@ -144,26 +144,26 @@ Ví dụ POM:
         </dependency>
     </dependencies>
 
-Khi consumer sử dụng payment-client, Maven có thể đưa các dependency này vào graph theo scope và quy tắc mediation.
+When a consumer uses payment-client, Maven can bring these dependencies into the graph according to scope and mediation rules.
 
-### Scope của dependency trong thư viện
+### Dependency Scopes in a Library
 
-| Scope | Ý nghĩa phổ biến đối với consumer |
+| Scope | Common Meaning for Consumers |
 | --- | --- |
-| compile | Dependency thông thường, có thể truyền tiếp và cần cho compile/runtime theo quy tắc Maven |
-| runtime | Cần khi chạy nhưng không dùng để compile mã nguồn chính của module hiện tại |
-| provided | Môi trường consumer được kỳ vọng cung cấp; không truyền tiếp như compile thông thường |
-| test | Chỉ dùng khi build/test chính thư viện, không phải dependency runtime của consumer |
+| compile | Regular dependency, transitive and needed for compile/runtime per Maven rules |
+| runtime | Needed at runtime but not used to compile the main source of the current module |
+| provided | Expected to be supplied by the consumer environment; not transitive like standard compile |
+| test | Used only when building/testing the library itself, not a runtime dependency for consumers |
 
-Ví dụ, JUnit chỉ dùng để kiểm thử payment-client nên khai báo scope test. Không nên để JUnit trở thành dependency compile của mọi ứng dụng sử dụng thư viện.
+For instance, JUnit is only used to test payment-client and should be declared with scope test. Do not let JUnit become a compile dependency for every application using the library.
 
-Một API công khai trong payment-client có thể tham chiếu một kiểu thuộc dependency khác. Nếu consumer cần kiểu đó để biên dịch mã gọi API, dependency cần được công bố với scope và cấu trúc phù hợp.
+A public API in payment-client might reference a type from another dependency. If consumers need that type to compile code calling the API, the dependency must be published with the appropriate scope and structure.
 
-### Optional dependency
+### Optional Dependencies
 
-Một dependency optional cho biết consumer không tự động nhận dependency đó như một dependency bắc cầu thông thường.
+An optional dependency indicates that consumers do not automatically receive that dependency as a normal transitive dependency.
 
-Ví dụ:
+Example:
 
     <dependency>
         <groupId>com.example</groupId>
@@ -172,15 +172,15 @@ Ví dụ:
         <optional>true</optional>
     </dependency>
 
-Optional phù hợp khi tính năng chỉ được dùng bởi một số consumer. Tài liệu phải nói rõ consumer muốn dùng tính năng đó cần khai báo dependency nào.
+Optional is suitable when a feature is used only by some consumers. Documentation must state clearly which dependencies a consumer needs to declare to use that feature.
 
-Không nên đánh dấu một dependency bắt buộc cho runtime là optional chỉ để làm dependency tree gọn hơn. Consumer có thể biên dịch được nhưng lỗi khi gọi chức năng tương ứng.
+Do not mark a dependency required at runtime as optional merely to make the dependency tree look smaller. Consumers may compile successfully yet fail when invoking the corresponding functionality.
 
-## 6. Phân biệt dependency của thư viện và dependencyManagement
+## 6. Distinguishing Library Dependencies from dependencyManagement
 
-POM phát hành một thư viện cần mô tả dependency mà thư viện thực sự sử dụng. Phần dependencyManagement có vai trò quản lý version/metadata cho dependency được khai báo ở nơi khác; nó không tự thêm tất cả dependency vào classpath của consumer.
+The published POM of a library must describe the dependencies the library actually uses. The dependencyManagement section manages versions/metadata for dependencies declared elsewhere; it does not automatically add every listed dependency to the consumer's classpath.
 
-Ví dụ:
+Example:
 
     <dependencyManagement>
         <dependencies>
@@ -194,143 +194,143 @@ Ví dụ:
         </dependencies>
     </dependencyManagement>
 
-Consumer thường nhận được quy tắc quản lý BOM khi sử dụng POM đó trong vai trò phù hợp, chẳng hạn kế thừa parent hoặc import BOM vào dependencyManagement của chính consumer.
+Consumers typically receive BOM management rules when using that POM in the appropriate role, such as inheriting from a parent or importing the BOM into the consumer's own dependencyManagement.
 
-Nếu phát hành một BOM, POM của BOM thường có packaging pom và phần dependencyManagement liệt kê version của một nhóm artifact. Consumer import BOM để đồng bộ version. BOM không có nghĩa mọi thư viện được liệt kê đều tự động trở thành dependency của consumer.
+If publishing a BOM, the BOM's POM typically has packaging pom and a dependencyManagement section listing versions of a group of artifacts. Consumers import the BOM to align versions. A BOM does not mean every listed library automatically becomes a consumer dependency.
 
-## 7. Gradle Module Metadata và POM
+## 7. Gradle Module Metadata and POM
 
-Gradle có thể tiêu thụ Maven POM và Gradle Module Metadata. Module Metadata thường có đuôi:
+Gradle can consume both Maven POMs and Gradle Module Metadata. Module Metadata usually has the extension:
 
     payment-client-2.4.0.module
 
-Metadata này có thể mô tả những thông tin phong phú hơn POM truyền thống, đặc biệt là:
+This metadata can describe richer information than a traditional POM, especially:
 
-- Nhiều variant của cùng module.
-- Thuộc tính variant như usage và target JVM.
-- Dependency theo từng variant.
-- Dependency constraints và rich version information.
-- Capabilities và quan hệ giữa variant.
+- Multiple variants of the same module.
+- Variant attributes such as usage and target JVM.
+- Per-variant dependencies.
+- Dependency constraints and rich version information.
+- Capabilities and relationships between variants.
 
-Một module Java library có thể cung cấp variant compile và runtime. Consumer chọn variant phù hợp với configuration và attribute của mình.
+A Java library module can provide compile and runtime variants. Consumers select the variant matching their configuration and attributes.
 
-POM vẫn rất quan trọng vì Maven và nhiều công cụ khác dùng nó. Khi Gradle publish một component qua maven-publish, Gradle có thể publish cả POM và Gradle Module Metadata nếu publication và repository hỗ trợ.
+The POM remains very important because Maven and many other tools use it. When Gradle publishes a component via maven-publish, Gradle can publish both POM and Gradle Module Metadata if the publication and repository support it.
 
-### Không nên chỉ dựa vào .module
+### Do Not Rely Solely on `.module`
 
-Không phải mọi consumer đều đọc Gradle Module Metadata. Maven consumer thường dựa vào POM. Vì vậy, metadata quan trọng cho dependency graph cần được biểu diễn tương thích trong POM ở mức có thể, hoặc được tài liệu hóa nếu hai định dạng không thể diễn đạt hoàn toàn giống nhau.
+Not all consumers read Gradle Module Metadata. Maven consumers typically rely on the POM. Therefore, metadata critical to the dependency graph should be compatibly represented in the POM where possible, or documented if the two formats cannot express everything identically.
 
-Nếu POM và .module mâu thuẫn, các công cụ có thể phân giải khác nhau. Hãy kiểm tra metadata được publish và thử bằng cả loại consumer mà thư viện cam kết hỗ trợ.
+If POM and `.module` conflict, tools may resolve differently. Inspect published metadata and test with all consumer types that the library commits to supporting.
 
-## 8. Variant và thuộc tính nền tảng
+## 8. Variants and Platform Attributes
 
-Một thư viện có thể cung cấp nhiều biến thể:
+A library may offer multiple variants:
 
-- API dành cho compile.
-- Artifact runtime.
-- Variant tương thích với một mức Java cụ thể.
-- Variant cho platform hoặc architecture khác nhau.
-- Variant chứa tài liệu hoặc metadata bổ sung.
+- Compile API.
+- Runtime artifact.
+- Variants compatible with a specific Java level.
+- Variants for different platforms or architectures.
+- Variants containing additional documentation or metadata.
 
-Gradle Module Metadata có thể mô tả các variant và thuộc tính giúp Gradle chọn đúng artifact. Ví dụ, một consumer yêu cầu JVM 17 có thể chọn variant tương thích với JVM 17 thay vì variant chỉ hỗ trợ JVM 21.
+Gradle Module Metadata can describe variants and attributes that help Gradle pick the right artifact. For example, a consumer requiring JVM 17 can choose a variant compatible with JVM 17 instead of one supporting only JVM 21.
 
-Khi publish bằng Java Library Plugin, Gradle có thể đưa thông tin target JVM vào variant metadata dựa trên cấu hình compile options/toolchain. Điều này giúp Gradle consumer đánh giá tính tương thích khi resolve.
+When publishing with the Java Library Plugin, Gradle can include target JVM information in variant metadata based on compile options/toolchain configuration. This allows Gradle consumers to assess compatibility during resolution.
 
-Maven POM truyền thống không có một trường chuẩn phổ quát tương đương cho mọi thuộc tính variant. Dự án Maven thường cần tài liệu hóa Java baseline và có thể dùng Maven Enforcer hoặc quy ước nội bộ để kiểm tra.
+Traditional Maven POMs lack a single universal standard field for every variant attribute. Maven projects typically document the Java baseline and may use Maven Enforcer or internal conventions for checks.
 
-### Công bố Java baseline
+### Publishing the Java Baseline
 
-Consumer cần biết thư viện yêu cầu Java tối thiểu nào. Ví dụ:
+Consumers need to know the minimum Java version the library requires. For example:
 
     Requires Java 17 or later.
 
-Thông tin này nên xuất hiện trong README, release notes và tài liệu phát hành. Nếu Gradle metadata có target JVM attribute, hãy bảo đảm nó phản ánh đúng bytecode thực tế.
+This information should appear in the README, release notes, and release documentation. If Gradle metadata carries a target JVM attribute, make sure it accurately reflects the actual bytecode.
 
-Không nên chỉ dựa vào phiên bản JDK trên máy phát hành. Một thư viện được build bằng JDK 21 vẫn có thể nhắm Java 17 nếu cấu hình compiler phù hợp; ngược lại, chỉ ghi Java 17 trong README không làm bytecode Java 21 chạy được trên Java 17.
+Do not rely solely on the JDK version installed on the release machine. A library built with JDK 21 can still target Java 17 if compiler options are configured properly; conversely, merely writing Java 17 in the README does not make Java 21 bytecode run on Java 17.
 
-## 9. Metadata mô tả API công khai
+## 9. Metadata Describing the Public API
 
-Consumer cần biết lớp, interface, method và kiểu dữ liệu nào là API được hỗ trợ. Một thư viện nên phân biệt:
+Consumers need to know which classes, interfaces, methods, and data types form the supported API. A library should distinguish:
 
-- API công khai và được cam kết ổn định.
-- API nội bộ, có thể thay đổi không báo trước.
-- Extension point hoặc SPI dành cho plugin.
-- API deprecated và thời điểm dự kiến loại bỏ.
-- Hành vi thread-safety, lifecycle và giới hạn sử dụng nếu liên quan.
+- Public API committed to remain stable.
+- Internal API, which may change without notice.
+- Extension points or SPIs for plugins.
+- Deprecated APIs and expected removal timelines.
+- Thread-safety behavior, lifecycle, and usage constraints where relevant.
 
-Javadoc giúp mô tả contract của public API. Sources JAR giúp consumer đọc implementation khi debug, nhưng implementation không tự trở thành hợp đồng tương thích.
+Javadoc helps describe the public API contract. Sources JARs allow consumers to read implementations while debugging, though implementations do not themselves become compatibility contracts.
 
-### Public API không chỉ là lớp public
+### Public API Is Not Just `public` Classes
 
-Một lớp public có thể vẫn là chi tiết nội bộ nếu dự án không cam kết hỗ trợ nó. Tài liệu cần chỉ rõ package hoặc module nào được xem là public API.
+A `public` class may still be an internal detail if the project does not commit to supporting it. Documentation must clarify which packages or modules are considered public API.
 
-Nếu dùng JPMS, module-info.java có thể khai báo exports cho package được công khai. Tuy nhiên, exports không thay thế tài liệu API hoặc chính sách version.
+If using JPMS, `module-info.java` can declare exports for public packages. However, exports do not replace API documentation or versioning policy.
 
-### Deprecated API
+### Deprecated APIs
 
-Khi thay thế API, nên:
+When replacing an API, you should:
 
-1. Đánh dấu API cũ deprecated.
-2. Chỉ ra API thay thế.
-3. Nêu thời điểm hoặc phiên bản dự kiến loại bỏ nếu có chính sách.
-4. Cung cấp ví dụ migration.
-5. Chỉ loại bỏ theo quy tắc major version hoặc chính sách tương thích đã công bố.
+1. Mark the old API deprecated.
+2. Indicate the replacement API.
+3. State the expected removal time or version if a policy exists.
+4. Provide migration examples.
+5. Remove it only in accordance with major version rules or published compatibility policies.
 
-Consumer cần thông tin này để nâng version có kế hoạch thay vì bị bất ngờ bởi breaking change.
+Consumers need this information to plan version upgrades rather than being surprised by breaking changes.
 
-## 10. Sources JAR và Javadoc JAR
+## 10. Sources JAR and Javadoc JAR
 
-Hai artifact bổ sung phổ biến:
+Two common supplementary artifacts:
 
     payment-client-2.4.0-sources.jar
     payment-client-2.4.0-javadoc.jar
 
-Sources JAR chứa mã nguồn tương ứng với bản phát hành. Nó giúp IDE hiển thị code khi debug hoặc điều hướng vào thư viện.
+The Sources JAR contains source code corresponding to the release. It allows IDEs to display code when debugging or navigating into the library.
 
-Javadoc JAR chứa tài liệu API đã tạo. IDE có thể gắn tài liệu vào dependency để hiển thị mô tả method, tham số và exception.
+The Javadoc JAR contains generated API documentation. IDEs can attach the documentation to the dependency to show method, parameter, and exception descriptions.
 
-Các artifact này không nên được xem là dependency runtime của ứng dụng. Chúng phục vụ phát triển và tài liệu.
+These artifacts should not be treated as runtime dependencies of an application. They serve development and documentation.
 
-### Maven source và Javadoc artifacts
+### Maven Source and Javadoc Artifacts
 
-Maven Source Plugin và Javadoc Plugin có thể gắn các classifier sources và javadoc vào quá trình package/deploy.
+The Maven Source Plugin and Javadoc Plugin can attach `sources` and `javadoc` classifiers during packaging/deployment.
 
-Ví dụ gọi:
+Example invocation:
 
     mvn source:jar javadoc:jar deploy
 
-Trong dự án thực tế, nên cấu hình phiên bản plugin và execution trong POM hoặc release profile để CI phát hành artifact nhất quán. Cần xác nhận Javadoc build thành công và artifact classifier được deploy.
+In real projects, configure plugin versions and executions in the POM or release profile so CI publishes artifacts consistently. Verify that the Javadoc build succeeds and classifier artifacts are deployed.
 
-### Gradle source và Javadoc artifacts
+### Gradle Source and Javadoc Artifacts
 
-Với Java plugin:
+With the Java plugin:
 
     java {
         withSourcesJar()
         withJavadocJar()
     }
 
-Gradle có thể tạo sourceJar và javadocJar để publish cùng component Java khi dùng maven-publish.
+Gradle can create `sourcesJar` and `javadocJar` to publish alongside the Java component when using maven-publish.
 
-Nếu thư viện không thể tạo Javadoc sạch vì warning hoặc lỗi doclint, nhóm cần quyết định chính sách xử lý rõ ràng. Không nên publish Javadoc rỗng hoặc không tương ứng với version artifact.
+If the library cannot generate clean Javadoc due to warnings or doclint errors, the team needs a clear policy on handling them. Do not publish empty Javadoc or Javadoc that does not correspond to the artifact version.
 
-## 11. Thông tin dự án và liên hệ
+## 11. Project and Contact Information
 
-Consumer cần biết ai duy trì thư viện, tìm mã nguồn ở đâu và báo lỗi ở đâu.
+Consumers need to know who maintains the library, where to find the source code, and where to report bugs.
 
-Các thông tin hữu ích:
+Useful details:
 
-- Tên và mô tả ngắn.
-- Website hoặc trang tài liệu.
-- SCM URL và tag tương ứng release.
-- Issue tracker hoặc trang hỗ trợ.
-- Organization/developer maintainer.
-- Kênh thông báo security advisory.
-- Chính sách hỗ trợ version.
+- Name and short description.
+- Website or documentation page.
+- SCM URL and tag corresponding to the release.
+- Issue tracker or support page.
+- Organization/developer maintainers.
+- Channel for reporting security advisories.
+- Version support policy.
 
-Maven POM hỗ trợ các trường như name, description, url, licenses, scm, developers và issueManagement.
+Maven POM supports fields such as name, description, url, licenses, scm, developers, and issueManagement.
 
-Ví dụ:
+Example:
 
     <name>Payment Client</name>
     <description>Java client for the Example payment API.</description>
@@ -352,43 +352,43 @@ Ví dụ:
         <url>https://github.com/example/payment-client/issues</url>
     </issueManagement>
 
-Thông tin này nên trỏ tới đúng repository, tag và trang hỗ trợ của release. Một SCM tag không tồn tại hoặc trỏ tới commit khác sẽ làm giảm khả năng truy nguyên.
+This information should point to the exact repository, tag, and support page for the release. A nonexistent SCM tag or one pointing to a different commit weakens traceability.
 
-## 12. License và quyền sử dụng
+## 12. License and Usage Rights
 
-Consumer cần biết điều kiện pháp lý để sử dụng, sửa đổi và phân phối thư viện.
+Consumers need to know the legal terms for using, modifying, and distributing the library.
 
-Metadata nên nêu:
+Metadata should specify:
 
-- License của chính thư viện.
-- Link tới văn bản license.
-- License của dependency quan trọng nếu được tổng hợp.
-- Notice hoặc attribution cần giữ khi phân phối.
-- Các giới hạn hoặc nghĩa vụ liên quan.
+- The license of the library itself.
+- A link to the license text.
+- Licenses of significant dependencies if bundled.
+- Notices or attributions that must be retained upon distribution.
+- Related restrictions or obligations.
 
-Trường licenses trong POM là metadata mô tả license; nó không thay thế việc đóng gói file LICENSE, NOTICE hoặc các thông báo bắt buộc trong artifact/repository.
+The `licenses` field in the POM is descriptive license metadata; it does not replace bundling the LICENSE, NOTICE, or mandatory notices inside the artifact/repository.
 
-Nếu thư viện dùng nhiều dependency với license khác nhau, nhóm phát hành cần quản lý license của toàn bộ dependency graph. Consumer có thể cần SBOM và license report để đánh giá chính sách nội bộ.
+If a library uses multiple dependencies with different licenses, the release team must manage licenses across the entire dependency graph. Consumers may require SBOMs and license reports to evaluate internal policies.
 
-Không nên ghi một license chung trong POM nếu nội dung source, binary và dependency thực tế không phù hợp với license đó.
+Do not list a generic license in the POM if the actual source, binaries, and dependencies do not comply with that license.
 
-## 13. Release notes và changelog
+## 13. Release Notes and Changelog
 
-Release notes là một trong những nguồn thông tin quan trọng nhất để consumer quyết định có nâng version hay không.
+Release notes are among the most important information sources for consumers deciding whether to upgrade versions.
 
-Một release note hữu ích thường nêu:
+Helpful release notes typically state:
 
-- Version và ngày phát hành.
-- Tính năng mới.
-- Sửa lỗi.
+- Version and release date.
+- New features.
+- Bug fixes.
 - Breaking changes.
-- API deprecated hoặc bị loại bỏ.
-- Thay đổi dependency hoặc Java baseline.
-- Thay đổi cấu hình mặc định.
-- Lỗ hổng bảo mật đã xử lý nếu có thể công bố.
-- Hướng dẫn migration và các lưu ý khi nâng cấp.
+- Deprecated or removed APIs.
+- Dependency or Java baseline changes.
+- Changes in default configuration.
+- Fixed security vulnerabilities where disclosable.
+- Migration instructions and upgrade considerations.
 
-Ví dụ:
+Example:
 
     ## 2.4.0
     - Added retry configuration for PaymentClient.
@@ -397,108 +397,108 @@ Ví dụ:
     - Updated the HTTP transport dependency.
     - Deprecated LegacyPaymentRequest; use PaymentRequest instead.
 
-Release notes nên phản ánh đúng artifact được publish. Nếu release 2.4.0 đã được phát hành, không sửa nội dung artifact cùng tọa độ để thêm thay đổi; hãy phát hành version mới hoặc cập nhật tài liệu release theo chính sách có audit.
+Release notes should reflect the exact published artifact. If release 2.4.0 has already been issued, do not alter artifact contents under the same coordinates to add changes; release a new version or update release documentation under an audited policy.
 
-### Migration guide
+### Migration Guide
 
-Với major release, migration guide nên chỉ rõ:
+For major releases, a migration guide should clearly specify:
 
-- API cũ và API mới.
-- Cách thay đổi cấu hình.
-- Dependency hoặc plugin version cần nâng.
-- Java baseline mới.
-- Hành vi mặc định thay đổi.
-- Những bước cần thực hiện trước khi deploy.
+- Old API and new API.
+- How to change configurations.
+- Dependency or plugin versions needing upgrades.
+- New Java baseline.
+- Changed default behaviors.
+- Steps required before deployment.
 
-Một migration guide tốt giảm chi phí tích hợp và giúp consumer nâng cấp có kiểm soát.
+A good migration guide lowers integration costs and enables consumers to upgrade in a controlled manner.
 
-## 14. Checksum và tính toàn vẹn artifact
+## 14. Checksums and Artifact Integrity
 
-Repository hoặc pipeline phát hành có thể cung cấp SHA-256 checksum cho từng artifact.
+The repository or release pipeline can provide SHA-256 checksums for each artifact.
 
-Ví dụ:
+Example:
 
     sha256sum payment-client-2.4.0.jar
 
-Hoặc trên Windows PowerShell:
+Or on Windows PowerShell:
 
     Get-FileHash -Algorithm SHA256 -LiteralPath '.\payment-client-2.4.0.jar'
 
-Consumer tải artifact có thể tính lại digest và so sánh với giá trị được công bố.
+Consumers downloading the artifact can recompute the digest and compare it with the published value.
 
-Checksum giúp phát hiện:
+Checksums help detect:
 
-- File bị hỏng trong quá trình truyền.
-- Artifact bị thay đổi sau khi publish.
-- Tải nhầm file hoặc nhầm version.
-- Khác biệt giữa artifact lưu trong CI và artifact trong repository.
+- Files corrupted during transfer.
+- Artifacts altered after publishing.
+- Downloading the wrong file or wrong version.
+- Discrepancies between artifacts stored in CI and those in the repository.
 
-Checksum không chứng minh ai đã phát hành artifact nếu kẻ tấn công có thể thay cả file lẫn checksum. Với yêu cầu xác thực nguồn, cần chữ ký số hoặc cơ chế attestation đáng tin cậy.
+Checksums do not prove who released the artifact if an attacker can replace both the file and the checksum. When origin authentication is required, digital signatures or trusted attestation mechanisms are needed.
 
-## 15. Chữ ký số và xác thực người phát hành
+## 15. Digital Signatures and Publisher Authentication
 
-Artifact có thể được ký bằng khóa riêng của tổ chức phát hành. Consumer dùng khóa công khai hoặc hệ thống trust đã được phân phối độc lập để xác minh chữ ký.
+Artifacts can be signed with the releasing organization's private key. Consumers use the public key or an independently distributed trust system to verify the signature.
 
-Với Maven, artifact có thể được ký theo OpenPGP và publish tệp signature, thường có đuôi .asc. Maven GPG Plugin là một cách phổ biến để tích hợp ký artifact vào quy trình release.
+With Maven, artifacts can be signed using OpenPGP and published alongside signature files, usually with the `.asc` extension. The Maven GPG Plugin is a common way to integrate artifact signing into the release workflow.
 
-Ví dụ lệnh kiểm tra chữ ký bằng GPG:
+Example GPG signature verification command:
 
     gpg --verify payment-client-2.4.0.jar.asc payment-client-2.4.0.jar
 
-Việc xác minh chỉ có ý nghĩa khi public key được xác nhận thuộc đúng tổ chức/maintainer. Không lấy khóa công khai từ cùng một nguồn không đáng tin rồi mặc nhiên tin chữ ký.
+Verification is only meaningful when the public key is confirmed to belong to the right organization/maintainer. Do not fetch a public key from the same untrusted source and blindly trust the signature.
 
-Không bao giờ publish private signing key cùng artifact hoặc ghi nó vào build log. Khóa riêng nên nằm trong secret store hoặc signing service được kiểm soát, và chỉ pipeline phát hành được cấp quyền sử dụng.
+Never publish the private signing key alongside artifacts or print it to build logs. Private keys should reside in a controlled secret store or signing service, accessible only to authorized release pipelines.
 
-## 16. SBOM cho consumer
+## 16. SBOM for Consumers
 
-Software Bill of Materials (SBOM) là danh mục các thành phần phần mềm trong một sản phẩm hoặc artifact.
+A Software Bill of Materials (SBOM) is an inventory of software components contained in a product or artifact.
 
-SBOM có thể cho biết:
+An SBOM can indicate:
 
-- Tên và version của component.
-- Package URL hoặc định danh component.
-- Supplier/producer.
-- License.
-- Quan hệ dependency.
-- Hash của component.
-- Thông tin nguồn hoặc external reference.
+- Component names and versions.
+- Package URLs or component identifiers.
+- Suppliers/producers.
+- Licenses.
+- Dependency relationships.
+- Component hashes.
+- Origin information or external references.
 
-Các định dạng phổ biến gồm CycloneDX và SPDX. SBOM giúp consumer kiểm tra dependency graph, license và tác động khi một thư viện có lỗ hổng bảo mật.
+Common formats include CycloneDX and SPDX. SBOMs help consumers inspect dependency graphs, licenses, and impact when a library has a security vulnerability.
 
-### SBOM cần gắn với artifact cụ thể
+### SBOM Must Tie to a Specific Artifact
 
-Một SBOM nên xác định rõ:
+An SBOM should clearly identify:
 
-- Artifact hoặc sản phẩm được mô tả.
-- Version và build ID.
-- Thời điểm tạo.
-- Công cụ tạo SBOM.
-- Phạm vi component được đưa vào.
-- Có bao gồm dependency runtime, test, build tool hay không.
+- The artifact or product described.
+- Version and build ID.
+- Creation timestamp.
+- SBOM generation tool.
+- Scope of included components.
+- Whether runtime, test, or build-tool dependencies are included.
 
-SBOM của source tree và SBOM của binary có thể khác nhau. Nếu consumer cần biết những thư viện thực sự được đóng gói vào runtime artifact, cần tạo SBOM từ đúng sản phẩm hoặc dependency graph tương ứng.
+An SBOM of a source tree and an SBOM of a binary may differ. If consumers need to know which libraries are actually packaged into the runtime artifact, generate the SBOM from the exact product or corresponding dependency graph.
 
-SBOM không thay thế dependency metadata của Maven/Gradle. Nó phục vụ inventory và phân tích; POM hoặc module metadata vẫn cần để build tool resolve dependency.
+An SBOM does not replace Maven/Gradle dependency metadata. It serves inventory and analysis; POM or module metadata is still needed for build tools to resolve dependencies.
 
-## 17. Build provenance và nguồn gốc artifact
+## 17. Build Provenance and Artifact Origin
 
-Provenance mô tả artifact được tạo từ đâu và bằng quy trình nào. Metadata có thể bao gồm:
+Provenance describes where an artifact came from and by what process it was produced. Metadata may include:
 
-- Source repository và commit SHA.
-- Tag hoặc release identifier.
+- Source repository and commit SHA.
+- Tag or release identifier.
 - Builder identity.
 - CI workflow/job.
-- Build tool và JDK version.
-- Tham số hoặc profile quan trọng.
+- Build tool and JDK versions.
+- Key parameters or profiles.
 - Dependency lock state.
-- Thời điểm build.
+- Build timestamp.
 - Artifact digest.
 
-Provenance giúp consumer hoặc hệ thống phát hành truy nguyên artifact tới source và pipeline đã tạo nó.
+Provenance helps consumers or release systems trace an artifact back to the source and pipeline that created it.
 
-Một file build-info.txt tự ghi trong JAR có thể hữu ích, nhưng không tự chứng minh thông tin đó là trung thực. Attestation được ký bởi builder đáng tin cậy có thể cung cấp bằng chứng mạnh hơn.
+A self-written `build-info.txt` file inside a JAR can be helpful, but does not independently prove that the information is truthful. Attestations signed by a trusted builder can provide stronger evidence.
 
-Khi phát hành thư viện quan trọng, có thể lưu:
+When releasing an important library, you might store:
 
     payment-client-2.4.0.jar
     payment-client-2.4.0.pom
@@ -511,13 +511,13 @@ Khi phát hành thư viện quan trọng, có thể lưu:
     provenance.json
     release-notes.md
 
-Danh sách thực tế tùy chính sách repository và nhu cầu consumer. Các file nên có tên/version nhất quán và được liên kết với cùng release.
+The actual list depends on repository policy and consumer needs. Files should share consistent names/versions and be linked to the same release.
 
-## 18. Publish metadata với Maven
+## 18. Publishing Metadata with Maven
 
-Maven dùng POM để mô tả artifact và dependency. Plugin maven-deploy-plugin thường thực hiện publish artifact và POM lên repository được cấu hình trong distributionManagement.
+Maven uses a POM to describe artifacts and dependencies. The `maven-deploy-plugin` typically publishes the artifact and POM to the repository configured in `distributionManagement`.
 
-Ví dụ POM thư viện:
+Example library POM:
 
     <project>
         <modelVersion>4.0.0</modelVersion>
@@ -551,11 +551,11 @@ Ví dụ POM thư viện:
         </dependencies>
     </project>
 
-Trong release thực tế, POM còn cần parent/version management, plugin version và thông tin repository phù hợp. Ví dụ trên chỉ thể hiện metadata chính để consumer hiểu artifact.
+In real releases, the POM also needs parent/version management, plugin versions, and appropriate repository details. The example above shows only the core metadata consumers need to understand the artifact.
 
 ### distributionManagement
 
-Repository publish có thể được cấu hình:
+Publish repositories can be configured as:
 
     <distributionManagement>
         <repository>
@@ -568,21 +568,21 @@ Repository publish có thể được cấu hình:
         </snapshotRepository>
     </distributionManagement>
 
-Thông tin xác thực tương ứng được đặt trong settings.xml với server id khớp repository id. Không đặt token hoặc password trong POM được commit.
+Corresponding credentials are placed in `settings.xml` with a server id matching the repository id. Do not store tokens or passwords inside committed POMs.
 
 ### Deploy
 
-Lệnh:
+The command:
 
     mvn deploy
 
-chạy lifecycle đến deploy và publish artifact/POM theo cấu hình plugin và distributionManagement. Nếu cần ký artifact, tạo sources/Javadoc hoặc SBOM, hãy cấu hình các bước đó trong release pipeline và xác nhận file được publish đúng.
+runs the lifecycle up to `deploy` and publishes artifacts/POM according to plugin configuration and `distributionManagement`. If signing artifacts, generating sources/Javadoc, or creating SBOMs is needed, configure those steps in the release pipeline and verify files are published properly.
 
-## 19. Publish metadata với Gradle maven-publish
+## 19. Publishing Metadata with Gradle `maven-publish`
 
-Gradle có plugin maven-publish để publish Java component và POM.
+Gradle provides the `maven-publish` plugin to publish Java components and POMs.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
     plugins {
         id 'java-library'
@@ -629,42 +629,42 @@ Ví dụ Groovy DSL:
         }
     }
 
-Đoạn cấu hình tạo publication từ Java component và thêm metadata POM. Sources/Javadoc JAR được tạo để publish cùng component.
+This configuration creates a publication from the Java component and adds POM metadata. Sources/Javadoc JARs are generated to be published with the component.
 
-Thông tin xác thực nên lấy từ Gradle properties hoặc secret environment được bảo vệ, không commit giá trị thật. Repository URL và credentials cần được cấu hình theo môi trường release.
+Credentials should be obtained from Gradle properties or protected secret environments rather than committing real values. Repository URLs and credentials must be configured per release environment.
 
 ### Gradle Module Metadata
 
-Khi publish component Gradle qua maven-publish, Gradle có thể publish file .module bên cạnh POM và artifact nếu metadata publication được bật và repository hỗ trợ lưu tệp đó.
+When publishing a Gradle component via `maven-publish`, Gradle can publish a `.module` file alongside the POM and artifacts if metadata publication is enabled and the repository supports storing that file.
 
-Gradle Module Metadata giữ thông tin variant và dependency phong phú hơn POM. Consumer Gradle có thể dùng metadata này để chọn variant phù hợp. Maven consumer tiếp tục dùng POM.
+Gradle Module Metadata retains richer variant and dependency information than POM. Gradle consumers can use this metadata to choose suitable variants. Maven consumers continue using the POM.
 
-Sau khi publish, hãy kiểm tra repository có các tệp dự kiến và metadata phản ánh đúng component. Không nên chỉ xác nhận task publish thành công rồi mặc định POM/.module đã đầy đủ.
+After publishing, inspect the repository to ensure expected files exist and metadata accurately reflects the component. Do not assume that merely because the publish task succeeded, the POM/`.module` files are complete.
 
-## 20. Kiểm tra metadata trước khi publish
+## 20. Checking Metadata Before Publishing
 
-Một release pipeline nên kiểm tra:
+A release pipeline should verify:
 
-- Group, artifact và version đúng với release.
-- Không dùng SNAPSHOT cho release chính thức nếu chính sách yêu cầu version bất biến.
-- POM có dependency và scope đúng.
-- Optional dependency được dùng đúng mục đích.
-- Java baseline và target JVM phản ánh đúng bytecode.
-- Public API và deprecated API được tài liệu hóa.
-- License, SCM, issue tracker và project URL đúng.
-- Sources/Javadoc artifact được tạo nếu chính sách yêu cầu.
-- Release notes khớp thay đổi thực tế.
-- Checksum và signature được tạo cho đúng artifact cuối.
-- SBOM/provenance gắn đúng build ID, commit và digest.
-- Không có credential hoặc dữ liệu nhạy cảm trong metadata.
+- Group, artifact, and version match the release.
+- SNAPSHOT is not used for an official release if policy requires immutable versions.
+- POM has correct dependencies and scopes.
+- Optional dependencies are used properly.
+- Java baseline and target JVM reflect actual bytecode.
+- Public API and deprecated APIs are documented.
+- License, SCM, issue tracker, and project URL are accurate.
+- Sources/Javadoc artifacts are generated if required by policy.
+- Release notes match actual changes.
+- Checksums and signatures are generated for the exact final artifact.
+- SBOM/provenance reference the correct build ID, commit, and digest.
+- No credentials or sensitive data appear in metadata.
 
-Kiểm tra metadata nên thực hiện trên artifact đã package hoặc staging repository, không chỉ trên source POM/build script.
+Metadata checks should run on packaged artifacts or a staging repository, not just on source POMs/build scripts.
 
-## 21. Thử sử dụng artifact như một consumer độc lập
+## 21. Testing Artifact Usage as an Independent Consumer
 
-Một cách kiểm tra hữu ích là tạo project consumer nhỏ, chỉ khai báo tọa độ đã publish và thử compile/test.
+A useful check is to create a small consumer project that declares only the published coordinates and attempts to compile/test.
 
-Ví dụ Maven consumer:
+Maven consumer example:
 
     <dependency>
         <groupId>com.example.billing</groupId>
@@ -672,113 +672,113 @@ Ví dụ Maven consumer:
         <version>2.4.0</version>
     </dependency>
 
-Ví dụ Gradle consumer:
+Gradle consumer example:
 
     dependencies {
         implementation 'com.example.billing:payment-client:2.4.0'
     }
 
-Project thử nghiệm nên dùng repository staging hoặc repository release thực tế theo quyền truy cập phù hợp. Kiểm tra:
+The test project should use the staging repository or actual release repository with appropriate access permissions. Verify:
 
-- Dependency được resolve từ đúng nguồn.
-- POM và Gradle metadata có thể đọc.
-- API public biên dịch được.
-- Dependency bắc cầu được đưa vào đúng configuration.
-- Runtime smoke test chạy được.
-- Javadoc và sources có thể tải nếu được publish.
-- Java baseline được đáp ứng.
+- Dependency resolves from the right source.
+- POM and Gradle metadata are readable.
+- Public API compiles.
+- Transitive dependencies land in the right configurations.
+- Runtime smoke tests pass.
+- Javadoc and sources can be downloaded if published.
+- Java baseline is met.
 
-Không nên chỉ chạy test bên trong chính project thư viện. Build nội bộ có thể nhìn thấy source set hoặc dependency mà consumer thực tế không có.
+Do not run tests solely inside the library project itself. The internal build might see source sets or dependencies that real consumers do not have.
 
-## 22. Kiểm tra POM và Gradle Module Metadata đã publish
+## 22. Inspecting Published POM and Gradle Module Metadata
 
-Với Maven, tải POM từ repository staging và kiểm tra:
+With Maven, download the POM from the staging repository and inspect:
 
     payment-client-2.4.0.pom
 
-Đối chiếu groupId, artifactId, version, dependency, scope, optional và thông tin dự án.
+Check groupId, artifactId, version, dependencies, scopes, optional flags, and project info.
 
-Với Gradle, kiểm tra:
+With Gradle, inspect:
 
     payment-client-2.4.0.module
 
-Đối chiếu variants, attributes, dependencies, constraints và artifact file names.
+Check variants, attributes, dependencies, constraints, and artifact file names.
 
-Có thể dùng dependency report của consumer:
+You can use the consumer's dependency report:
 
     mvn dependency:tree
 
-hoặc:
+or:
 
     ./gradlew dependencies --configuration runtimeClasspath
 
-Kết quả phải phù hợp với contract của thư viện. Nếu Maven và Gradle consumer nhận graph khác nhau, hãy xem metadata format và quy tắc resolution của từng công cụ.
+Results must align with the library's contract. If Maven and Gradle consumers receive different graphs, examine the metadata formats and resolution rules of each tool.
 
-## 23. Metadata và tính tương thích của API
+## 23. Metadata and API Compatibility
 
-Metadata version chỉ giúp consumer chọn release. Nó không tự chứng minh API tương thích.
+Version metadata only helps consumers choose a release. It does not by itself prove API compatibility.
 
-Một thư viện nên có quy trình kiểm tra:
+A library should have a verification process for:
 
-- API public được thêm/xóa/thay đổi.
-- Kiểu dữ liệu public thay đổi package hoặc chữ ký.
-- Phương thức thay đổi visibility hoặc exception.
-- Hành vi mặc định thay đổi.
-- Dependency public API thay đổi.
-- Java baseline tăng.
-- Module exports/requires thay đổi.
+- Public APIs added/removed/changed.
+- Public data types changing packages or signatures.
+- Methods changing visibility or thrown exceptions.
+- Default behavior changes.
+- Changes in dependencies exposed in the public API.
+- Java baseline increases.
+- Module exports/requires changes.
 
-Có thể dùng công cụ kiểm tra API binary compatibility trong CI. Kết quả nên được đối chiếu với version policy của dự án.
+API binary compatibility checkers can be used in CI. Results should be checked against the project's versioning policy.
 
-### Binary compatibility và source compatibility
+### Binary Compatibility vs. Source Compatibility
 
-Một thay đổi có thể biên dịch lại được nhưng phá binary compatibility với consumer đã biên dịch trước đó. Ví dụ đổi chữ ký method hoặc xóa method có thể làm consumer gặp NoSuchMethodError khi chạy.
+A change may still recompile from source yet break binary compatibility for previously compiled consumers. For instance, changing a method signature or removing a method can cause consumers to hit `NoSuchMethodError` at runtime.
 
-Release notes nên nêu breaking change và migration. Với thay đổi không tương thích, tăng major version theo chính sách Semantic Versioning của dự án.
+Release notes should document breaking changes and migration steps. For incompatible changes, bump the major version per the project's Semantic Versioning policy.
 
-### Dependency compatibility
+### Dependency Compatibility
 
-Ngay cả khi API của thư viện không đổi, nâng dependency bắc cầu có thể làm thay đổi classpath hoặc hành vi runtime. Metadata phát hành cần phản ánh dependency đúng; release pipeline nên test với các version được công bố.
+Even when the library's own API does not change, upgrading transitive dependencies can alter the classpath or runtime behavior. Release metadata must reflect accurate dependencies; the release pipeline should test with the published versions.
 
-## 24. Metadata bảo mật và dependency inventory
+## 24. Security Metadata and Dependency Inventory
 
-Consumer thường cần đánh giá thư viện trước khi cho phép sử dụng trong production. Metadata bảo mật hữu ích gồm:
+Consumers often need to evaluate a library before permitting its use in production. Helpful security metadata includes:
 
 - SBOM.
 - License inventory.
 - Dependency versions.
-- Security advisory hoặc link tới trang vulnerability.
+- Security advisories or links to vulnerability pages.
 - Release provenance.
-- Artifact checksum/signature.
-- Contact hoặc quy trình báo cáo lỗ hổng.
+- Artifact checksums/signatures.
+- Contact or process for reporting vulnerabilities.
 
-Không phải mọi lỗ hổng đều có thể mô tả đầy đủ trong POM. Có thể cung cấp trang security policy hoặc advisory riêng và liên kết từ tài liệu dự án.
+Not every vulnerability can be described fully inside a POM. A separate security policy or advisory page can be provided and linked from project documentation.
 
-Nếu phát hiện vulnerability trong dependency, nhóm phát hành nên cập nhật dependency, test lại, publish version mới và mô tả rõ ảnh hưởng trong release notes. Không sửa artifact release cũ dưới cùng tọa độ để thay dependency một cách âm thầm.
+If a vulnerability is discovered in a dependency, the release team should update the dependency, retest, publish a new version, and clearly describe the impact in release notes. Do not silently modify an old release artifact under the same coordinates to swap a dependency.
 
-## 25. Repository metadata và tính bất biến của release
+## 25. Repository Metadata and Release Immutability
 
-Một release version nên là bất biến:
+A release version should be immutable:
 
     com.example.billing:payment-client:2.4.0
 
-luôn trỏ tới cùng nội dung JAR và metadata trong repository release.
+always points to the exact same JAR contents and metadata in the release repository.
 
-Nếu publish lại cùng tọa độ với JAR hoặc POM khác:
+If the same coordinates are republished with a different JAR or POM:
 
-- Cache của consumer có thể giữ bản cũ.
-- Máy khác có thể tải bản mới.
-- Checksum và signature không còn khớp.
-- Dependency graph có thể thay đổi dù tọa độ không đổi.
-- Việc điều tra và tái lập build trở nên khó khăn.
+- Consumer caches may retain the old build.
+- Other machines may download the new build.
+- Checksums and signatures will no longer match.
+- Dependency graphs may change even though coordinates remain identical.
+- Investigation and build reproducibility become difficult.
 
-Repository manager nên bật chính sách ngăn redeploy/overwrite release. Nếu có lỗi trong artifact, phát hành version sửa lỗi mới như 2.4.1. Với snapshot, chính sách cập nhật có thể linh hoạt hơn nhưng cần hiểu metadata timestamp và cache.
+Repository managers should enforce policies preventing release redeployment/overwrites. If there is a bug in an artifact, release a new patch version such as `2.4.1`. For snapshots, update policies can be more flexible, provided timestamp metadata and caching are understood.
 
-## 26. Metadata của BOM và platform
+## 26. BOM and Platform Metadata
 
-Một BOM giúp consumer quản lý nhiều dependency version theo một bộ tương thích.
+A BOM helps consumers manage multiple dependency versions as a compatible set.
 
-Ví dụ Maven BOM:
+Maven BOM example:
 
     <project>
         <modelVersion>4.0.0</modelVersion>
@@ -802,7 +802,7 @@ Ví dụ Maven BOM:
         </dependencyManagement>
     </project>
 
-Consumer import BOM:
+Consumer imports the BOM:
 
     <dependencyManagement>
         <dependencies>
@@ -816,9 +816,9 @@ Consumer import BOM:
         </dependencies>
     </dependencyManagement>
 
-Sau đó consumer có thể khai báo các dependency được quản lý mà không cần lặp version.
+Consumers can then declare managed dependencies without repeating versions.
 
-Với Gradle, BOM có thể được sử dụng qua platform:
+With Gradle, a BOM can be used via `platform`:
 
     dependencies {
         implementation platform('com.example.platform:platform-bom:5.2.0')
@@ -826,47 +826,47 @@ Với Gradle, BOM có thể được sử dụng qua platform:
         implementation 'com.example.identity:identity-client'
     }
 
-BOM/platform là metadata quản lý version; nó không tự động thêm mọi artifact được quản lý vào classpath. Consumer vẫn khai báo các thư viện thực sự sử dụng.
+A BOM/platform is version-management metadata; it does not automatically add all managed artifacts to the classpath. Consumers still declare the libraries they actually use.
 
-## 27. Metadata cho nhiều biến thể artifact
+## 27. Metadata for Multiple Artifact Variants
 
-Một thư viện có thể publish nhiều classifier hoặc variant:
+A library may publish multiple classifiers or variants:
 
-- JAR chính.
+- Main JAR.
 - Sources.
 - Javadoc.
-- Native artifact cho nền tảng cụ thể.
-- Variant compile/runtime.
-- Artifact dành cho test fixtures.
+- Native artifacts for specific platforms.
+- Compile/runtime variants.
+- Artifacts for test fixtures.
 
-Classifier trong Maven thường phân biệt các artifact phụ có cùng tọa độ cơ bản. Gradle variant model cung cấp cách mô tả phong phú hơn, dựa trên attributes và capabilities.
+Classifiers in Maven commonly distinguish supplementary artifacts sharing the same base coordinates. The Gradle variant model provides a richer description based on attributes and capabilities.
 
-Consumer cần metadata để biết artifact nào phù hợp. Nếu publish nhiều file nhưng không có metadata/đặt tên rõ ràng, consumer có thể tải nhầm hoặc không biết cách sử dụng.
+Consumers need metadata to know which artifact is suitable. If multiple files are published without clear metadata/naming, consumers may download the wrong file or not know how to use it.
 
-Không nên dùng classifier như một cách thay thế tùy tiện cho version. Nếu artifact có API hoặc hành vi khác biệt đáng kể, hãy cân nhắc module/version riêng hoặc variant được mô tả rõ.
+Do not use classifiers as an arbitrary substitute for versions. If an artifact has significantly different APIs or behavior, consider separate modules/versions or clearly described variants.
 
-## 28. Thông tin phát hành cần có trong tài liệu người dùng
+## 28. Release Information Needed in User Documentation
 
-Ngoài metadata máy đọc được, trang tài liệu hoặc README release nên nêu:
+Beyond machine-readable metadata, the documentation page or release README should specify:
 
-1. Tọa độ Maven/Gradle.
-2. Repository cần thêm nếu không dùng Maven Central.
-3. Java baseline và toolchain yêu cầu.
-4. Ví dụ khai báo dependency.
-5. Các dependency hoặc module tùy chọn.
-6. Cách cấu hình authentication nếu repository riêng yêu cầu.
-7. API chính và ví dụ sử dụng.
-8. Release notes và migration guide.
-9. License và chính sách hỗ trợ.
-10. Link checksum, signature, SBOM và provenance nếu có.
+1. Maven/Gradle coordinates.
+2. Required repositories if not using Maven Central.
+3. Java baseline and toolchain requirements.
+4. Dependency declaration examples.
+5. Optional dependencies or modules.
+6. How to configure authentication if a private repository requires it.
+7. Main APIs and usage examples.
+8. Release notes and migration guides.
+9. License and support policy.
+10. Links to checksums, signatures, SBOM, and provenance if available.
 
-Ví dụ cho consumer:
+Example for consumers:
 
     dependencies {
         implementation 'com.example.billing:payment-client:2.4.0'
     }
 
-Nếu thư viện được publish lên repository riêng:
+If the library is published to a private repository:
 
     repositories {
         maven {
@@ -874,128 +874,128 @@ Nếu thư viện được publish lên repository riêng:
         }
     }
 
-Không đưa username/password thật vào ví dụ. Dùng secret hoặc credential mechanism phù hợp với công cụ build.
+Do not put real usernames/passwords into examples. Use secrets or credential mechanisms appropriate to the build tool.
 
-## 29. Quy trình phát hành thư viện có metadata đầy đủ
+## 29. Workflow for Releasing a Library with Complete Metadata
 
-Một release pipeline có thể tổ chức:
+A release pipeline can be organized as:
 
-    Chọn version và commit
+    Choose version and commit
              |
              v
     Compile + unit/integration tests
              |
              v
-    Kiểm tra API compatibility
+    Check API compatibility
              |
              v
-    Tạo JAR + POM/module metadata
+    Generate JAR + POM/module metadata
              |
              v
-    Tạo sources/Javadoc
+    Generate sources/Javadoc
              |
              v
-    Tạo SBOM và provenance
+    Generate SBOM and provenance
              |
              v
-    Tính checksum và ký artifact
+    Compute checksums and sign artifacts
              |
              v
-    Publish lên staging repository
+    Publish to staging repository
              |
              v
-    Kiểm tra metadata bằng consumer thử nghiệm
+    Verify metadata using test consumer
              |
              v
-    Promote/publish release bất biến
+    Promote/publish immutable release
              |
              v
-    Công bố release notes và tài liệu
+    Publish release notes and documentation
 
-Thứ tự cụ thể phụ thuộc repository manager và quy trình ký. Một số hệ thống ký sau khi publish lên staging; hệ thống khác ký trước khi upload. Điều quan trọng là chữ ký và checksum phải gắn với đúng bytes cuối cùng được phân phối.
+The exact ordering depends on the repository manager and signing process. Some systems sign after publishing to staging; others sign before uploading. What matters is that signatures and checksums correspond to the exact final bytes distributed.
 
-### Staging repository
+### Staging Repository
 
-Publish vào staging trước khi phát hành chính thức giúp kiểm tra:
+Publishing to staging before official release helps verify:
 
-- POM và Gradle Module Metadata.
+- POM and Gradle Module Metadata.
 - Dependency graph.
 - Sources/Javadoc.
-- Signature và checksum.
+- Signatures and checksums.
 - Consumer compatibility.
-- Artifact naming và version.
+- Artifact naming and versioning.
 
-Chỉ promote release khi các kiểm tra bắt buộc thành công. Nếu staging không được dùng, có thể kiểm tra trên repository thử nghiệm riêng trước khi publish release.
+Promote the release only when required checks pass. If staging is not used, test on a dedicated test repository before releasing.
 
-## 30. Checklist cho consumer khi nhận thư viện
+## 30. Checklist for Consumers Receiving a Library
 
-Consumer có thể đánh giá release bằng các câu hỏi:
+Consumers can evaluate a release with these questions:
 
-| Câu hỏi | Thông tin cần xem |
+| Question | Information to Inspect |
 | --- | --- |
-| Đây có đúng thư viện không? | Group, artifact/module name và version |
-| Release ổn định hay thử nghiệm? | Version, release channel và changelog |
-| Có tương thích Java hiện tại không? | Java baseline, target JVM/variant |
-| Dependency nào được kéo vào? | POM, Gradle Module Metadata, dependency report |
-| API nào được hỗ trợ? | Javadoc, public API docs, deprecation policy |
-| Có thể debug không? | Sources JAR và hướng dẫn |
-| License có phù hợp không? | POM license, LICENSE/NOTICE, SBOM |
-| Artifact có nguyên vẹn không? | SHA-256 checksum |
-| Nguồn phát hành có đáng tin không? | Signature, provenance và builder identity |
-| Nâng cấp có rủi ro gì? | Release notes, migration guide, compatibility report |
-| Báo lỗi ở đâu? | SCM, issue tracker và security contact |
+| Is this the right library? | Group, artifact/module name, and version |
+| Is the release stable or experimental? | Version, release channel, and changelog |
+| Is it compatible with current Java? | Java baseline, target JVM/variant |
+| Which dependencies are pulled in? | POM, Gradle Module Metadata, dependency report |
+| Which APIs are supported? | Javadoc, public API docs, deprecation policy |
+| Can it be debugged? | Sources JAR and guides |
+| Is the license suitable? | POM license, LICENSE/NOTICE, SBOM |
+| Is the artifact intact? | SHA-256 checksum |
+| Is the release source trustworthy? | Signature, provenance, and builder identity |
+| What are the upgrade risks? | Release notes, migration guide, compatibility report |
+| Where to report bugs? | SCM, issue tracker, and security contact |
 
-## 31. Những lỗi metadata thường gặp
+## 31. Common Metadata Errors
 
-### POM thiếu dependency runtime
+### POM Missing Runtime Dependencies
 
-Thư viện hoạt động trong project phát triển nhưng consumer gặp NoClassDefFoundError vì dependency cần lúc chạy không được công bố đúng scope.
+The library works in the development project, yet consumers hit `NoClassDefFoundError` because a dependency needed at runtime was not published with the right scope.
 
-### Đưa test dependency vào metadata runtime
+### Including Test Dependencies in Runtime Metadata
 
-Consumer nhận thêm JUnit, Mockito hoặc test utility không cần thiết. Kiểm tra scope test và configuration publish.
+Consumers receive JUnit, Mockito, or unnecessary test utilities. Check test scopes and publish configurations.
 
-### Ghi sai Java baseline
+### Stating the Wrong Java Baseline
 
-Metadata hoặc tài liệu ghi Java 11 nhưng bytecode/variant yêu cầu Java 17. Consumer có thể resolve thành công rồi lỗi khi compile hoặc chạy.
+Metadata or documentation says Java 11 while bytecode/variants require Java 17. Consumers may resolve successfully and then fail at compile or runtime.
 
-### POM và Gradle Module Metadata không nhất quán
+### Inconsistent POM and Gradle Module Metadata
 
-Maven và Gradle consumer nhận dependency graph hoặc variant khác nhau. Kiểm tra publication component và metadata được publish.
+Maven and Gradle consumers receive different dependency graphs or variants. Inspect the publication component and published metadata.
 
-### Version release bị ghi đè
+### Release Version Overwritten
 
-Hai consumer cùng khai báo một tọa độ nhưng tải bytes khác nhau. Bảo vệ repository khỏi redeploy và phát hành version mới khi cần.
+Two consumers declaring the same coordinates download different bytes. Protect the repository against redeployment and release a new version when needed.
 
-### Release notes thiếu breaking changes
+### Release Notes Missing Breaking Changes
 
-Consumer nâng version mà không biết API hoặc hành vi đã đổi. Ghi rõ migration và compatibility.
+Consumers upgrade versions unaware that APIs or behavior changed. Clearly document migrations and compatibility.
 
-### Sources/Javadoc không khớp binary
+### Sources/Javadoc Do Not Match Binary
 
-IDE hiển thị source khác với bytecode đang chạy. Publish source/Javadoc từ cùng commit và build record với artifact chính.
+IDEs display source code different from the running bytecode. Publish sources/Javadoc from the same commit and build record as the main artifact.
 
-### Checksum được tạo trước khi artifact hoàn tất
+### Checksum Generated Before Artifact Finalization
 
-Checksum không khớp file phân phối cuối. Tạo digest sau repackage/sign/finalization theo quy trình thống nhất.
+The checksum does not match the final distributed file. Compute digests after repackaging/signing/finalization in a unified process.
 
-### License hoặc provenance không chính xác
+### Inaccurate License or Provenance
 
-Consumer không thể đánh giá quyền sử dụng hoặc nguồn gốc. Tạo metadata từ đầu vào thực tế và review trước khi phát hành.
+Consumers cannot assess usage rights or origin. Generate metadata from actual inputs and review before release.
 
-## 32. Nguyên tắc thực hành
+## 32. Practical Principles
 
-- Dùng tọa độ và version ổn định, duy nhất.
-- Giữ release artifact bất biến; dùng version mới khi cần sửa.
-- Publish POM và/hoặc Gradle Module Metadata chính xác.
-- Mô tả đúng dependency, scope, optional và variant.
-- Công bố Java baseline và platform compatibility.
-- Phân biệt public API, implementation detail và deprecated API.
-- Cung cấp Javadoc, sources và release notes phù hợp.
-- Công bố license, SCM, issue tracker và kênh hỗ trợ.
-- Tạo checksum cho artifact cuối; dùng chữ ký/provenance khi cần xác thực nguồn.
-- Cung cấp SBOM và dependency evidence theo yêu cầu.
-- Kiểm tra metadata bằng một consumer độc lập trước khi release.
-- Giữ POM, .module, source, Javadoc và binary đồng bộ cùng commit/version.
+- Use stable, unique coordinates and versions.
+- Keep release artifacts immutable; use a new version when fixes are needed.
+- Publish accurate POM and/or Gradle Module Metadata.
+- Describe dependencies, scopes, optional flags, and variants accurately.
+- Declare Java baseline and platform compatibility.
+- Distinguish public API, implementation details, and deprecated APIs.
+- Provide appropriate Javadoc, sources, and release notes.
+- Publish license, SCM, issue tracker, and support channels.
+- Generate checksums for final artifacts; use signatures/provenance when origin verification is needed.
+- Provide SBOM and dependency evidence as required.
+- Verify metadata using an independent consumer before releasing.
+- Keep POM, `.module`, sources, Javadoc, and binary synchronized to the same commit/version.
 
-Metadata phát hành là hợp đồng giữa người tạo thư viện và dự án sử dụng thư viện. POM và Gradle Module Metadata giúp công cụ build resolve đúng artifact và dependency; version, Java baseline và API documentation giúp consumer đánh giá tương thích; release notes và migration guide giải thích thay đổi; checksum, signature, SBOM và provenance hỗ trợ xác minh tính toàn vẹn, inventory và nguồn gốc. Một release chỉ thực sự dễ sử dụng khi các thông tin này chính xác, nhất quán và gắn với đúng artifact được publish.
+Release metadata is the contract between the library author and projects consuming the library. POM and Gradle Module Metadata allow build tools to resolve the right artifacts and dependencies; versions, Java baseline, and API documentation help consumers assess compatibility; release notes and migration guides explain changes; checksums, signatures, SBOMs, and provenance support integrity verification, inventory, and origin tracking. A release is truly usable only when this information is accurate, consistent, and tied to the exact published artifact.

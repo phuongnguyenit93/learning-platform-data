@@ -1,48 +1,48 @@
-# Phân biệt phụ thuộc plugin với phụ thuộc của ứng dụng
+# Distinguishing Plugin Dependencies from Application Dependencies
 
-Một dự án Java thường khai báo cả plugin của công cụ build lẫn thư viện mà ứng dụng sử dụng. Hai loại thành phần này đều có thể được tải từ repository và đều có thể kéo theo những thư viện khác, nhưng chúng phục vụ hai môi trường và hai mục đích khác nhau.
+A Java project typically declares both build tool plugins and libraries used by the application. Both types of components can be downloaded from repositories and can pull in transitive libraries, but they serve two different environments and two different purposes.
 
-**Plugin dependency** cung cấp mã thực thi cho Gradle hoặc Maven để mở rộng quy trình build: tạo task, thêm goal, xử lý tài nguyên, biên dịch, kiểm thử, đóng gói hoặc phát hành. **Application dependency** cung cấp lớp và chức năng mà mã ứng dụng hoặc mã kiểm thử cần dùng khi biên dịch và chạy.
+**Plugin dependencies** provide executable code for Gradle or Maven to extend the build process: creating tasks, adding goals, processing resources, compiling, testing, packaging, or publishing. **Application dependencies** provide classes and functionality that application code or test code needs during compilation and execution.
 
-Phân biệt đúng hai nhóm giúp bạn khai báo dependency vào đúng classpath, tránh đưa công cụ build vào sản phẩm ứng dụng, hiểu vì sao một thư viện có thể được tải nhưng mã Java không nhìn thấy nó, và điều tra chính xác khi build trên máy cá nhân khác với CI.
+Distinguishing these two groups accurately helps you declare dependencies on the right classpath, avoid packaging build tools into the application product, understand why a library might be downloaded yet remain invisible to Java code, and diagnose discrepancies when local builds behave differently from CI.
 
-## 1. Hai nhóm dependency phục vụ hai môi trường khác nhau
+## 1. Two Dependency Groups Serve Two Different Environments
 
-Hãy hình dung một ứng dụng Spring Boot dùng Gradle. Ứng dụng có thể cần Spring Web để xử lý HTTP và JUnit để chạy test. Trong khi đó, Gradle cần Java plugin để hiểu source set, biên dịch mã Java và tạo JAR; dự án có thể cần Spring Boot Gradle plugin để tạo executable archive hoặc bổ sung task chạy ứng dụng.
+Imagine a Spring Boot application using Gradle. The application might need Spring Web to handle HTTP requests and JUnit to run tests. Meanwhile, Gradle needs the Java plugin to understand source sets, compile Java code, and build a JAR; the project might also need the Spring Boot Gradle plugin to create an executable archive or add application-running tasks.
 
-Các thành phần này tham gia ở những lớp khác nhau:
+These components operate at different layers:
 
 ```mermaid
 flowchart TD
-    BUILD["Gradle / Maven"] --> PLUGINS["Plugin và build logic"]
-    PLUGINS --> TASKS["Task / plugin goal"]
+    BUILD["Gradle / Maven"] --> PLUGINS["Plugins and build logic"]
+    PLUGINS --> TASKS["Tasks / plugin goals"]
     TASKS --> COMPILER["Compiler, test runner, packager"]
-    APP["Mã nguồn ứng dụng"] --> PROJECT_DEPS["Application dependencies"]
+    APP["Application source code"] --> PROJECT_DEPS["Application dependencies"]
     PROJECT_DEPS --> CLASSPATH["Compile / runtime / test classpath"]
     CLASSPATH --> COMPILER
     COMPILER --> ARTIFACT["JAR / WAR / artifact"]
-    PLUGINS -. "điều phối việc tạo artifact" .-> ARTIFACT
+    PLUGINS -. "orchestrates artifact creation" .-> ARTIFACT
 ```
 
-| Tiêu chí | Phụ thuộc plugin | Phụ thuộc ứng dụng |
+| Criterion | Plugin Dependency | Application Dependency |
 |---|---|---|
-| Mục đích | Mở rộng hoặc cấu hình công cụ build | Cung cấp API và chức năng cho ứng dụng hoặc test |
-| Được sử dụng bởi | Gradle/Maven và build logic | Mã nguồn ứng dụng, mã kiểm thử hoặc chương trình khi chạy |
-| Classpath chính | Plugin/buildscript classpath hoặc plugin classloader | Compile, runtime, test classpath của project |
-| Khai báo thường gặp trong Gradle | `plugins {}` hoặc build logic/plugin classpath | `dependencies { implementation ... }` và các configuration khác |
-| Khai báo thường gặp trong Maven | `build/plugins` hoặc `pluginManagement` | Phần tử `<dependencies>` cấp project |
-| Ví dụ | Java plugin, Spring Boot Gradle plugin, Maven Compiler Plugin | Spring Web, Jackson, JDBC driver, JUnit |
-| Có tự động được đóng gói vào JAR ứng dụng không? | Không | Tùy cấu hình đóng gói và loại dependency |
+| Purpose | Extends or configures the build tool | Provides APIs and functionality for the application or tests |
+| Used by | Gradle/Maven and build logic | Application source code, test code, or the running program |
+| Primary classpath | Plugin/buildscript classpath or plugin classloader | Project compile, runtime, and test classpaths |
+| Common Gradle declaration | `plugins {}` or build logic/plugin classpath | `dependencies { implementation ... }` and other configurations |
+| Common Maven declaration | `build/plugins` or `pluginManagement` | Project-level `<dependencies>` element |
+| Examples | Java plugin, Spring Boot Gradle plugin, Maven Compiler Plugin | Spring Web, Jackson, JDBC driver, JUnit |
+| Automatically packaged into application JAR? | No | Depends on packaging configuration and dependency type |
 
-Một plugin có thể cần thư viện riêng để hoạt động. Những thư viện đó là dependency của plugin và thuộc môi trường thực thi build. Chúng không tự động trở thành dependency của ứng dụng.
+A plugin may need its own libraries to function. Those libraries are plugin dependencies and belong to the build execution environment. They do not automatically become application dependencies.
 
-Ngược lại, ứng dụng có thể khai báo một thư viện để sử dụng API của nó. Việc khai báo đó không làm Gradle hoặc Maven có thêm task hay goal mới. Muốn mở rộng công cụ build, project phải áp dụng plugin hoặc cấu hình build logic tương ứng.
+Conversely, an application can declare a library to use its API. Declaring that library does not give Gradle or Maven any new tasks or goals. To extend the build tool, the project must apply the corresponding plugin or configure build logic.
 
-## 2. Gradle: plugin được phân giải và áp dụng như thế nào?
+## 2. Gradle: How Are Plugins Resolved and Applied?
 
-Gradle có một cơ chế khai báo plugin riêng. Với các plugin được hỗ trợ bởi Plugins DSL, phần `plugins {}` thường là cách khai báo rõ ràng và dễ quản lý nhất.
+Gradle has a dedicated plugin declaration mechanism. For plugins supported by the Plugins DSL, the `plugins {}` block is usually the clearest and easiest way to manage them.
 
-Ví dụ:
+Example:
 
 ```groovy
 plugins {
@@ -51,17 +51,17 @@ plugins {
 }
 ```
 
-Ở đây:
+Here:
 
-- `java` là plugin lõi do Gradle cung cấp.
-- `org.springframework.boot` là plugin bên ngoài có version được khai báo.
-- Gradle phân giải plugin theo cơ chế plugin resolution, tải implementation cần thiết rồi áp dụng plugin vào project.
+- `java` is a core plugin provided by Gradle.
+- `org.springframework.boot` is an external plugin with a declared version.
+- Gradle resolves the plugin via its plugin resolution mechanism, downloads the required implementation, and applies the plugin to the project.
 
-Khai báo plugin không giống khai báo thư viện trong `dependencies {}`. Plugin có thể bổ sung task, extension, configuration và convention cho project. Ví dụ, Java plugin tạo các task như `compileJava`, `test`, `jar` và các source set mặc định.
+Declaring a plugin is not the same as declaring a library in `dependencies {}`. A plugin can add tasks, extensions, configurations, and conventions to a project. For example, the Java plugin creates tasks such as `compileJava`, `test`, `jar`, and default source sets.
 
-### 2.1. Repository tìm plugin khác repository tìm dependency của project
+### 2.1. Plugin Repositories Differ from Project Dependency Repositories
 
-Gradle cho phép cấu hình nơi tìm plugin trong `pluginManagement` của settings script:
+Gradle allows configuring where to search for plugins inside `pluginManagement` in the settings script:
 
 ```groovy
 // settings.gradle
@@ -69,12 +69,12 @@ pluginManagement {
     repositories {
         gradlePluginPortal()
         mavenCentral()
-        // Có thể thêm repository plugin nội bộ nếu tổ chức yêu cầu.
+        // Add internal plugin repositories here if required by your organization.
     }
 }
 ```
 
-Trong khi đó, repository dùng để phân giải dependency của project thường được khai báo ở build script:
+Meanwhile, repositories used to resolve project dependencies are usually declared in the build script:
 
 ```groovy
 // build.gradle
@@ -83,21 +83,21 @@ repositories {
 }
 ```
 
-Hai nhóm repository có mục đích phân giải khác nhau. `pluginManagement.repositories` phục vụ plugin resolution; `repositories` trong project phục vụ dependency resolution của các configuration như `compileClasspath` và `runtimeClasspath`.
+These two repository groups serve different resolution purposes. `pluginManagement.repositories` serves plugin resolution; project `repositories` serves dependency resolution for configurations such as `compileClasspath` and `runtimeClasspath`.
 
-Không nên cho rằng một thư viện có thể được tải từ `mavenCentral()` ở project thì plugin tương ứng chắc chắn được tìm thấy trong cùng cấu hình. Hãy kiểm tra đúng khu vực repository khi gặp lỗi không tìm thấy plugin hoặc không tìm thấy application dependency.
+Do not assume that because a library can be downloaded from `mavenCentral()` in a project, the corresponding plugin will automatically be found under that same configuration. Check the appropriate repository section when encountering missing-plugin or missing-application-dependency errors.
 
-### 2.2. Plugin marker và implementation artifact
+### 2.2. Plugin Markers and Implementation Artifacts
 
-Khi sử dụng Plugins DSL, Gradle thường phân giải plugin thông qua tọa độ plugin marker gắn với plugin ID và version. Marker chỉ ra implementation artifact cần thiết để cung cấp plugin. Vì vậy, plugin ID trong `plugins {}` không nhất thiết trùng với group và artifact name của thư viện implementation.
+When using the Plugins DSL, Gradle typically resolves a plugin via a plugin marker coordinate tied to the plugin ID and version. The marker points to the implementation artifact needed to provide the plugin. Consequently, the plugin ID in `plugins {}` does not necessarily match the group and artifact name of the implementation library.
 
-Thông thường, người dùng chỉ cần khai báo plugin ID và version. Gradle xử lý bước tìm marker và implementation theo quy ước của plugin repository. Với plugin nội bộ hoặc plugin có cách phân phối đặc biệt, settings có thể cần cấu hình `pluginManagement` hoặc `resolutionStrategy` để ánh xạ plugin ID sang module implementation phù hợp.
+Usually, users only need to declare the plugin ID and version. Gradle handles locating the marker and implementation according to plugin repository conventions. For internal plugins or plugins with custom distribution layouts, settings may need `pluginManagement` or `resolutionStrategy` configuration to map the plugin ID to the appropriate implementation module.
 
-Điểm cần nhớ: plugin ID là định danh để áp dụng plugin; nó không phải một dependency mà bạn đặt vào `implementation` của ứng dụng.
+Key point: a plugin ID is an identifier for applying a plugin; it is not a dependency to place in your application's `implementation`.
 
-### 2.3. Plugin version catalog
+### 2.3. Plugin Version Catalogs
 
-Với dự án quản lý version bằng Gradle version catalog, plugin có thể được khai báo trong `gradle/libs.versions.toml`:
+For projects managing versions with a Gradle version catalog, plugins can be declared in `gradle/libs.versions.toml`:
 
 ```toml
 [versions]
@@ -107,7 +107,7 @@ spring-boot = "3.3.5"
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
 ```
 
-Build script sử dụng alias:
+The build script uses the alias:
 
 ```kotlin
 plugins {
@@ -116,13 +116,13 @@ plugins {
 }
 ```
 
-Catalog giúp quản lý version và alias tập trung. Nó không biến plugin thành application dependency; Gradle vẫn phân giải và áp dụng plugin theo Plugins DSL.
+A catalog centralizes versions and aliases. It does not turn a plugin into an application dependency; Gradle still resolves and applies the plugin via the Plugins DSL.
 
-## 3. Gradle: application dependency nằm trong project configurations
+## 3. Gradle: Application Dependencies Live in Project Configurations
 
-Application dependency được khai báo trong `dependencies {}` của project. Configuration xác định dependency có mặt ở giai đoạn nào và được tiêu thụ ra sao.
+Application dependencies are declared inside the project's `dependencies {}` block. Configurations determine which phase a dependency appears in and how it is consumed.
 
-Ví dụ:
+Example:
 
 ```groovy
 plugins {
@@ -146,49 +146,49 @@ tasks.named('test') {
 }
 ```
 
-Trong ví dụ, Spring Boot Gradle plugin là plugin build; `spring-boot-starter-web` là dependency của ứng dụng; JUnit là dependency phục vụ test. Các configuration phổ biến của Java plugin gồm:
+In this example, the Spring Boot Gradle plugin is a build plugin; `spring-boot-starter-web` is an application dependency; JUnit is a testing dependency. Common configurations from the Java plugin include:
 
-| Configuration | Vai trò |
+| Configuration | Role |
 |---|---|
-| `implementation` | Dependency dùng khi biên dịch và chạy mã chính; không được công khai như API dependency của Java library consumer. |
-| `api` | Dependency được công khai qua API của project dùng `java-library` và cần có trên compile classpath của consumer. |
-| `compileOnly` | Có trên compile classpath nhưng không được đưa vào runtime classpath thông qua configuration này. |
-| `runtimeOnly` | Chỉ cần khi chạy, không dùng để biên dịch mã chính. |
-| `testImplementation` | Dependency dùng để biên dịch test. |
-| `testRuntimeOnly` | Dependency chỉ cần khi chạy test. |
-| `annotationProcessor` | Annotation processor chạy trong quá trình biên dịch mã chính. |
-| `testAnnotationProcessor` | Annotation processor dùng khi biên dịch mã kiểm thử. |
+| `implementation` | Dependency used when compiling and running main code; not exposed as an API dependency to Java library consumers. |
+| `api` | Dependency exposed through the API of a project using `java-library` and required on consumers' compile classpaths. |
+| `compileOnly` | Present on the compile classpath but not added to the runtime classpath via this configuration. |
+| `runtimeOnly` | Needed only at runtime, not used to compile main code. |
+| `testImplementation` | Dependency used when compiling tests. |
+| `testRuntimeOnly` | Dependency needed only when running tests. |
+| `annotationProcessor` | Annotation processor executed during main code compilation. |
+| `testAnnotationProcessor` | Annotation processor used when compiling test code. |
 
-Các configuration này thuộc mô hình dependency của project. Chúng không phải nơi khai báo Gradle plugin.
+These configurations belong to the project's dependency model. They are not where Gradle plugins are declared.
 
-### 3.1. Dependency có mặt trên classpath nào?
+### 3.1. Which Classpath Does a Dependency Appear On?
 
-Build tool xây dựng các classpath khác nhau theo tác vụ:
+The build tool constructs different classpaths per task:
 
 ```text
 compileClasspath
-    → dependency cần để biên dịch mã chính
+    → dependencies needed to compile main code
 
 runtimeClasspath
-    → output mã chính và dependency cần khi chạy
+    → main code outputs and dependencies needed at runtime
 
 testCompileClasspath
-    → output mã chính cùng dependency cần để biên dịch test
+    → main code outputs plus dependencies needed to compile tests
 
 testRuntimeClasspath
-    → output mã chính, output test và dependency cần để chạy test
+    → main code outputs, test outputs, and dependencies needed to run tests
 ```
 
-Ví dụ, nếu một thư viện chỉ được khai báo bằng `runtimeOnly`, mã Java không thể mặc nhiên import lớp của thư viện đó trong lúc biên dịch. Thư viện chỉ được đưa vào runtime classpath theo configuration tương ứng.
+For example, if a library is declared only with `runtimeOnly`, Java source code cannot by default import classes from that library during compilation. The library is only placed on the runtime classpath per that configuration.
 
-Đây là lý do một dependency có thể tải thành công nhưng compiler vẫn báo `package ... does not exist`: dependency có thể được khai báo sai configuration, hoặc đang được khai báo ở một project khác.
+This is why a dependency can download successfully yet the compiler still reports `package ... does not exist`: the dependency may be declared in the wrong configuration, or declared in another project.
 
-### 3.2. Dependency bắc cầu của ứng dụng
+### 3.2. Transitive Application Dependencies
 
-Application dependency có thể kéo theo dependency bắc cầu (transitive dependency). Ví dụ:
+Application dependencies can pull in transitive dependencies. Example:
 
 ```text
-Ứng dụng
+Application
 └── spring-boot-starter-web
     ├── spring-web
     ├── spring-webmvc
@@ -196,15 +196,15 @@ Application dependency có thể kéo theo dependency bắc cầu (transitive de
         └── jackson-databind
 ```
 
-Khi khai báo starter, Gradle phân giải metadata để tìm các artifact mà starter cần. Những artifact này có thể tham gia compile hoặc runtime classpath tùy metadata và configuration.
+When declaring a starter, Gradle resolves metadata to find the artifacts the starter requires. Those artifacts can participate in the compile or runtime classpath depending on metadata and configuration.
 
-Plugin cũng có dependency bắc cầu riêng, nhưng chúng thuộc classpath của plugin. Không nên suy luận rằng dependency bắc cầu của plugin sẽ xuất hiện trên runtime classpath của ứng dụng.
+Plugins also have their own transitive dependencies, but those belong to the plugin classpath. Do not infer that a plugin's transitive dependencies will appear on the application's runtime classpath.
 
-## 4. Gradle: dependency của build script và plugin classpath
+## 4. Gradle: Build Script Dependencies and Plugin Classpath
 
-Gradle còn có cơ chế `buildscript {}` để khai báo dependency cho chính build script. Đây là cơ chế thường gặp trong các dự án cũ hoặc build logic đặc biệt.
+Gradle also has the `buildscript {}` mechanism for declaring dependencies for the build script itself. This mechanism is commonly seen in older projects or specialized build logic.
 
-Ví dụ:
+Example:
 
 ```groovy
 buildscript {
@@ -220,9 +220,9 @@ buildscript {
 apply plugin: 'org.springframework.boot'
 ```
 
-Dependency trong `buildscript.dependencies.classpath` được đưa vào classpath dùng để đánh giá build script và nạp plugin theo cách khai báo này. Nó không trở thành `implementation` của ứng dụng.
+Dependencies in `buildscript.dependencies.classpath` are placed on the classpath used to evaluate the build script and load plugins declared this way. They do not become the application's `implementation` dependencies.
 
-Với project mới, nên ưu tiên Plugins DSL khi plugin hỗ trợ:
+For new projects, prefer the Plugins DSL when the plugin supports it:
 
 ```groovy
 plugins {
@@ -230,21 +230,21 @@ plugins {
 }
 ```
 
-Không cần khai báo cùng một plugin bằng cả Plugins DSL và `buildscript {}` nếu không có lý do cụ thể. Việc trộn hai cách có thể làm cấu hình khó hiểu và gây ra vấn đề classpath hoặc version.
+Avoid declaring the same plugin with both the Plugins DSL and `buildscript {}` without a specific reason. Mixing both approaches makes configuration harder to follow and can cause classpath or version issues.
 
-### 4.1. Build logic dùng thư viện riêng
+### 4.1. Build Logic Using Its Own Libraries
 
-Build script hoặc plugin nội bộ có thể cần thư viện để thực hiện logic build. Ví dụ, một convention plugin nội bộ cần thư viện xử lý YAML để đọc cấu hình build. Dependency đó thuộc project build logic, không thuộc ứng dụng đang được build.
+Build scripts or internal plugins may need libraries to carry out build logic. For instance, an internal convention plugin might need a YAML library to read build configuration. That dependency belongs to the build-logic project, not to the application being built.
 
-Các cách tổ chức build logic có thể gồm:
+Ways to organize build logic include:
 
-- Plugin được viết trong `buildSrc`.
-- Included build dùng `includeBuild(...)` trong settings và cung cấp convention plugin.
-- Plugin được đóng gói và phân phối như một module riêng.
+- Plugins written inside `buildSrc`.
+- An included build using `includeBuild(...)` in settings that provides convention plugins.
+- A plugin packaged and distributed as a separate module.
 
-Trong `buildSrc` hoặc included build, dependency được khai báo trong build script của chính build logic. Khi plugin được áp dụng, mã plugin có thể sử dụng các thư viện đó trong môi trường thực thi plugin. Những thư viện này không tự động được đưa vào application classpath.
+In `buildSrc` or an included build, dependencies are declared in the build script of the build logic itself. When the plugin is applied, plugin code can use those libraries in the plugin execution environment. These libraries are not automatically added to the application classpath.
 
-Ví dụ cấu trúc khái niệm:
+Conceptual layout example:
 
 ```text
 repository/
@@ -260,15 +260,15 @@ repository/
             └── JavaConventionsPlugin.kt
 ```
 
-`build-logic/convention` là project xây dựng plugin. Dependency của project này phục vụ quá trình biên dịch và chạy plugin. `app` vẫn khai báo thư viện mà mã ứng dụng cần trong `app/build.gradle`.
+`build-logic/convention` is the project that builds the plugin. Its dependencies serve compiling and running the plugin. `app` still declares the libraries needed by application code in `app/build.gradle`.
 
-## 5. Maven: project dependencies và plugin dependencies
+## 5. Maven: Project Dependencies and Plugin Dependencies
 
-Maven cũng phân biệt dependency của project với dependency của plugin.
+Maven also separates project dependencies from plugin dependencies.
 
-### 5.1. Dependency của ứng dụng trong `dependencies`
+### 5.1. Application Dependencies in `dependencies`
 
-Trong `pom.xml`, dependency của project được khai báo ở phần tử `<dependencies>` cấp project:
+In `pom.xml`, project dependencies are declared in the project-level `<dependencies>` element:
 
 ```xml
 <dependencies>
@@ -287,24 +287,24 @@ Trong `pom.xml`, dependency của project được khai báo ở phần tử `<d
 </dependencies>
 ```
 
-Dependency đầu phục vụ mã ứng dụng. JUnit có scope `test`, nên phục vụ compile và runtime của test theo Maven dependency model, không phải dependency runtime production thông thường.
+The first dependency serves application code. JUnit has scope `test`, so it serves test compilation and execution under the Maven dependency model rather than normal production runtime.
 
-Một số scope Maven thường gặp:
+Common Maven scopes:
 
-| Scope | Mục đích khái quát |
+| Scope | General Purpose |
 |---|---|
-| `compile` | Scope mặc định; có mặt khi biên dịch, kiểm thử và chạy theo dependency model. |
-| `provided` | Cần khi biên dịch và kiểm thử nhưng môi trường chạy dự kiến cung cấp, ví dụ Servlet API trong một số kiểu triển khai. |
-| `runtime` | Không cần khi biên dịch mã chính nhưng cần khi chạy hoặc kiểm thử. |
-| `test` | Chỉ phục vụ biên dịch và chạy test. |
-| `system` | Dùng JAR từ đường dẫn cục bộ được khai báo; thường nên tránh vì làm giảm tính di động. |
-| `import` | Dùng trong dependency management để nhập BOM với packaging `pom`. |
+| `compile` | Default scope; available during compilation, testing, and runtime per the dependency model. |
+| `provided` | Needed at compile and test time, but expected to be supplied by the runtime environment (such as Servlet API in certain deployments). |
+| `runtime` | Not needed to compile main code, but needed when running or testing. |
+| `test` | Only for compiling and running tests. |
+| `system` | Uses a JAR from a declared local path; generally discouraged because it reduces portability. |
+| `import` | Used in dependency management to import a BOM with `pom` packaging. |
 
-Scope là quy tắc của dependency project. Nó không phải cách chỉ định dependency cho Maven plugin.
+Scope governs project dependencies. It is not a way to specify dependencies for a Maven plugin.
 
-### 5.2. Plugin trong `build/plugins`
+### 5.2. Plugins in `build/plugins`
 
-Plugin Maven được khai báo dưới `<build><plugins>`:
+Maven plugins are declared under `<build><plugins>`:
 
 ```xml
 <build>
@@ -321,13 +321,13 @@ Plugin Maven được khai báo dưới `<build><plugins>`:
 </build>
 ```
 
-Maven Compiler Plugin cung cấp goal biên dịch mã Java và được cấu hình để dùng release 21. Đây là plugin build, không phải thư viện mà lớp ứng dụng import.
+The Maven Compiler Plugin provides goals to compile Java code and is configured to target release 21. This is a build plugin, not a library imported by application classes.
 
-Việc khai báo plugin và version rõ ràng giúp build kiểm soát công cụ thực thi. Nếu không khai báo version, Maven có thể dựa vào version được quản lý hoặc cơ chế mặc định của môi trường và super POM; dự án nên quản lý version plugin có chủ đích để tránh khác biệt ngoài dự kiến.
+Declaring plugins and versions explicitly helps the build control its execution tools. If omitted, Maven may rely on managed versions or defaults from the environment and super POM; projects should manage plugin versions intentionally to avoid unexpected differences.
 
-### 5.3. Dependency riêng của plugin trong phần tử `<plugin><dependencies>`
+### 5.3. Plugin-Specific Dependencies Inside `<plugin><dependencies>`
 
-Một plugin có thể cần thư viện bổ sung để thực thi. Khi đó, dependency được khai báo bên trong chính phần tử `<plugin>`:
+A plugin may need additional libraries to execute. In that case, dependencies are declared directly inside the `<plugin>` element:
 
 ```xml
 <build>
@@ -349,11 +349,11 @@ Một plugin có thể cần thư viện bổ sung để thực thi. Khi đó, d
 </build>
 ```
 
-Các tọa độ `org.example.*` trong ví dụ là minh họa cho một plugin và thư viện giả định. `report-renderer` được thêm vào môi trường thực thi của `report-maven-plugin`, để plugin có thể dùng nó khi chạy goal. Nó không tự động trở thành dependency của mã ứng dụng.
+The `org.example.*` coordinates here are illustrative of a hypothetical plugin and library. `report-renderer` is added to the execution environment of `report-maven-plugin` so the plugin can use it when running its goals. It does not automatically become a dependency of application code.
 
-### 5.4. `pluginManagement` không giống `plugins`
+### 5.4. `pluginManagement` Is Not the Same as `plugins`
 
-Maven có thể quản lý version và cấu hình plugin tập trung trong `<pluginManagement>`:
+Maven can manage plugin versions and configurations centrally in `<pluginManagement>`:
 
 ```xml
 <build>
@@ -372,37 +372,37 @@ Maven có thể quản lý version và cấu hình plugin tập trung trong `<pl
 </build>
 ```
 
-`pluginManagement` cung cấp cấu hình mặc định cho plugin khi plugin được sử dụng trong project hoặc project con theo cơ chế kế thừa. Chỉ đặt plugin trong `pluginManagement` không đồng nghĩa với việc plugin đó luôn được thực thi. Phần `<plugins>` mới là nơi khai báo plugin được dùng trực tiếp trong build của project; một số plugin còn có binding mặc định theo packaging lifecycle.
+`pluginManagement` provides default configuration for plugins when used in the project or child projects via inheritance. Merely placing a plugin in `pluginManagement` does not mean that plugin will always run. `<plugins>` is where plugins directly used in the project's build are declared; some plugins also have default bindings from the packaging lifecycle.
 
-## 6. Plugin classpath và application classpath
+## 6. Plugin Classpath and Application Classpath
 
-Điểm phân biệt quan trọng nhất là **môi trường mà dependency được nạp vào**.
+The most important distinction is **the environment into which the dependency is loaded**.
 
-### 6.1. Plugin classpath
+### 6.1. Plugin Classpath
 
-Plugin classpath chứa mã plugin và các thư viện plugin cần để thực thi. Khi Gradle áp dụng plugin hoặc Maven gọi plugin goal, công cụ build nạp implementation cùng dependency phù hợp vào môi trường thực thi của plugin.
+The plugin classpath contains plugin code and the libraries the plugin needs to execute. When Gradle applies a plugin or Maven invokes a plugin goal, the build tool loads the implementation and its dependencies into the plugin's execution environment.
 
-Ví dụ, một plugin tạo báo cáo có thể dùng thư viện để đọc bytecode hoặc render HTML. Các thư viện đó cần thiết cho plugin hoạt động, dù ứng dụng không hề import chúng.
+For example, a report-generation plugin might use a library to read bytecode or render HTML. Those libraries are necessary for the plugin to work, even though the application never imports them.
 
-### 6.2. Application classpath
+### 6.2. Application Classpath
 
-Application classpath chứa các lớp và thư viện mà ứng dụng hoặc test cần dùng. Với Gradle, compile/runtime/test classpath được tạo từ dependency configurations và output của source set. Với Maven, classpath được xác định theo dependency model và scope tương ứng.
+The application classpath contains classes and libraries needed by the application or tests. In Gradle, compile/runtime/test classpaths are constructed from dependency configurations and source set outputs. In Maven, classpaths are determined by the dependency model and corresponding scopes.
 
-Ví dụ, nếu `OrderService.java` import `com.fasterxml.jackson.databind.ObjectMapper`, thư viện cung cấp lớp này phải có trên compile classpath của project. Chỉ thêm một plugin có sử dụng Jackson không làm lớp `ObjectMapper` xuất hiện trong compile classpath của ứng dụng.
+For example, if `OrderService.java` imports `com.fasterxml.jackson.databind.ObjectMapper`, a library providing that class must exist on the project's compile classpath. Adding a plugin that happens to use Jackson internally does not make `ObjectMapper` appear on the application's compile classpath.
 
-### 6.3. Một plugin có thể thao tác với dependency của ứng dụng
+### 6.3. A Plugin Can Interact with Application Dependencies
 
-Plugin có thể đọc project model, kiểm tra dependency, tạo source, thêm configuration hoặc điều chỉnh cách đóng gói. Điều đó không làm hai loại classpath trở thành một.
+Plugins can read the project model, inspect dependencies, generate sources, add configurations, or adjust packaging. That does not merge the two classpaths into one.
 
-Ví dụ, một plugin phân tích dependency có thể đọc dependency graph của ứng dụng để tạo báo cáo. Nó dùng API của Gradle hoặc Maven để truy vấn project, còn thư viện dùng nội bộ để tạo báo cáo thuộc plugin classpath. Plugin có thể ghi báo cáo ra `build/reports/`, nhưng thư viện xử lý báo cáo không tự động được đóng gói vào JAR ứng dụng.
+For example, a dependency analysis plugin can inspect the application's dependency graph to produce a report. It uses Gradle or Maven APIs to query the project, while the library it uses internally to generate the report belongs to the plugin classpath. The plugin might write the report to `build/reports/`, but the report-processing library is not automatically packaged into the application JAR.
 
-Một số plugin chủ động cấu hình dependency hoặc source set cho ứng dụng. Khi đó, dependency chỉ xuất hiện trong application classpath vì plugin đã thêm nó vào project configuration theo thiết kế. Hãy kiểm tra cấu hình và tài liệu plugin thay vì giả định mọi dependency của plugin đều được thêm vào project.
+Some plugins actively configure dependencies or source sets for the application. In that case, a dependency only appears on the application classpath because the plugin explicitly added it to a project configuration by design. Check the plugin's configuration and documentation rather than assuming all plugin dependencies are added to the project.
 
-## 7. Annotation processor không đồng nghĩa với build plugin
+## 7. Annotation Processors Are Not Build Plugins
 
-Annotation processor là một trường hợp dễ gây nhầm lẫn vì nó là mã thực thi trong quá trình biên dịch. Processor có thể đọc annotation, phân tích kiểu và sinh thêm mã Java. Tuy nhiên, nó không phải Gradle plugin hay Maven plugin.
+Annotation processors are an easy source of confusion because they execute code during compilation. A processor can read annotations, analyze types, and generate additional Java code. However, it is neither a Gradle plugin nor a Maven plugin.
 
-Trong Gradle, processor thường được khai báo ở configuration riêng:
+In Gradle, processors are typically declared in dedicated configurations:
 
 ```groovy
 dependencies {
@@ -414,7 +414,7 @@ dependencies {
 }
 ```
 
-Trong Maven, processor có thể được cấu hình qua `annotationProcessorPaths` của Maven Compiler Plugin:
+In Maven, processors can be configured via `annotationProcessorPaths` on the Maven Compiler Plugin:
 
 ```xml
 <plugin>
@@ -433,11 +433,11 @@ Trong Maven, processor có thể được cấu hình qua `annotationProcessorPa
 </plugin>
 ```
 
-Processor được nạp trong quá trình compile để xử lý annotation. Nó có classpath riêng theo cấu hình compiler. Không nên nhầm processor với plugin điều khiển toàn bộ build. Một thư viện annotation API đôi khi cần có mặt trên compile classpath, trong khi phần processor cần ở processor path; vai trò cụ thể tùy thư viện.
+Processors are loaded during compilation to process annotations. They have their own classpath per compiler configuration. Do not confuse an annotation processor with a plugin that orchestrates the overall build. An annotation API library sometimes needs to be on the compile classpath while the processor implementation belongs on the processor path; exact roles depend on the library.
 
-## 8. Dependency của plugin và dependency bắc cầu
+## 8. Plugin Dependencies and Transitive Dependencies
 
-Cả plugin lẫn application dependency đều có thể kéo theo dependency bắc cầu, nhưng các graph được phân giải trong phạm vi khác nhau.
+Both plugins and application dependencies can bring in transitive dependencies, but their graphs are resolved in separate scopes.
 
 ```text
 Build logic
@@ -451,22 +451,22 @@ Application project
     └── API library Z
 ```
 
-Nếu plugin P nâng version và đổi thư viện A, điều đó có thể ảnh hưởng đến việc thực thi build, nhưng không tự động đổi dependency graph của ứng dụng. Nếu application library X nâng version và đổi dependency Y, điều đó ảnh hưởng đến compile/runtime graph của project theo metadata và configuration.
+If plugin P upgrades its version and swaps library A, that may affect build execution, but it does not automatically alter the application's dependency graph. If application library X upgrades its version and changes dependency Y, that affects the project's compile/runtime graph according to metadata and configurations.
 
-Một số trường hợp có thể giao nhau:
+Some cases can overlap:
 
-- Plugin có thể phân tích dependency graph của project.
-- Plugin có thể thêm dependency vào một project configuration.
-- Plugin có thể tạo mã nguồn tham chiếu đến thư viện ứng dụng.
-- Plugin đóng gói có thể thay đổi cách dependency runtime được đưa vào archive.
+- A plugin can analyze the project's dependency graph.
+- A plugin can add dependencies to a project configuration.
+- A plugin can generate source code referencing application libraries.
+- A packaging plugin can alter how runtime dependencies are bundled into an archive.
 
-Những thay đổi đó là hành vi do plugin thực hiện theo cấu hình của nó. Chúng không phải quy tắc mặc định rằng plugin dependencies sẽ được đưa vào application artifact.
+Those changes are explicit behaviors performed by the plugin according to its configuration. They are not a default rule that plugin dependencies get bundled into the application artifact.
 
-## 9. Tác động đến artifact và lúc chạy ứng dụng
+## 9. Impact on Artifacts and Application Runtime
 
-Thông thường, JAR ứng dụng chứa bytecode và resource của project. Một JAR thư viện thông thường không tự đóng gói toàn bộ dependency bên ngoài. Với ứng dụng cần archive tự chạy, plugin đóng gói có thể tạo executable/fat JAR và đưa runtime dependencies vào archive theo quy tắc riêng.
+Normally, an application JAR contains the project's bytecode and resources. A standard library JAR does not automatically bundle all external dependencies. For applications requiring a self-contained runnable archive, a packaging plugin can produce an executable/fat JAR and include runtime dependencies in the archive according to specific rules.
 
-Ví dụ với Spring Boot Gradle plugin:
+Example with the Spring Boot Gradle plugin:
 
 ```groovy
 plugins {
@@ -479,17 +479,17 @@ dependencies {
 }
 ```
 
-Spring Boot plugin cung cấp logic build để tạo executable archive. Starter Web là application dependency; plugin sử dụng dependency model của project để xác định runtime libraries cần đóng gói theo định dạng executable JAR. Chính plugin là công cụ tạo archive, còn thư viện Spring Web là thành phần ứng dụng cần khi chạy.
+The Spring Boot plugin provides the build logic to produce an executable archive. Starter Web is an application dependency; the plugin uses the project's dependency model to identify the runtime libraries to package in the executable JAR format. The plugin is the tool creating the archive, while Spring Web is the component the application needs at runtime.
 
-Nếu loại bỏ plugin build khỏi cấu hình, mã nguồn ứng dụng vẫn có thể khai báo Spring Web, nhưng các task đặc thù do plugin cung cấp có thể không còn. Nếu loại bỏ application dependency, plugin vẫn có thể được phân giải và áp dụng, nhưng mã ứng dụng có thể không biên dịch hoặc chạy được vì thiếu API cần thiết.
+If the build plugin is removed from configuration, application code can still declare Spring Web, but the specialized tasks provided by the plugin may disappear. If the application dependency is removed, the plugin can still resolve and apply, but application code may fail to compile or run due to missing required APIs.
 
-## 10. Quản lý version và tính tái lập
+## 10. Version Management and Reproducibility
 
-Build có thể thay đổi khi version của plugin hoặc application dependency thay đổi. Vì thế, cả hai nhóm đều cần được quản lý có chủ đích.
+Builds can change when either plugin versions or application dependency versions change. Therefore, both groups must be managed deliberately.
 
-### 10.1. Khóa version plugin
+### 10.1. Pinning Plugin Versions
 
-Trong Gradle Plugins DSL:
+In the Gradle Plugins DSL:
 
 ```groovy
 plugins {
@@ -498,7 +498,7 @@ plugins {
 }
 ```
 
-Trong Maven:
+In Maven:
 
 ```xml
 <plugin>
@@ -508,37 +508,37 @@ Trong Maven:
 </plugin>
 ```
 
-Quản lý version plugin giúp kiểm soát logic build và giảm nguy cơ mỗi môi trường chọn một bản khác nhau.
+Managing plugin versions keeps build logic controlled and reduces the risk of different environments selecting different releases.
 
-### 10.2. Quản lý version application dependency
+### 10.2. Managing Application Dependency Versions
 
-Trong Gradle, có thể dùng version catalog, platform/BOM, dependency constraints hoặc dependency locking để quản lý phiên bản. Trong Maven, có thể dùng `<dependencyManagement>` hoặc BOM để quản lý version thống nhất giữa các module.
+In Gradle, you can use version catalogs, platforms/BOMs, dependency constraints, or dependency locking to manage versions. In Maven, you can use `<dependencyManagement>` or BOMs to keep versions consistent across modules.
 
-Dependency locking giúp ghi lại phiên bản được phân giải; nó không thay thế khai báo dependency. BOM hoặc dependency management giúp quản lý version; nó không tự động biến mọi dependency thành plugin.
+Dependency locking records resolved versions; it does not replace dependency declarations. BOMs or dependency management manage versions; they do not automatically convert dependencies into plugins.
 
-### 10.3. Wrapper và toolchain giải quyết những phần khác
+### 10.3. Wrappers and Toolchains Solve Different Parts
 
-Gradle Wrapper hoặc Maven Wrapper giúp thống nhất phiên bản build tool. Java toolchain hoặc Maven Toolchains giúp kiểm soát JDK được dùng cho công việc biên dịch hoặc thực thi. Chúng không thay thế quản lý version plugin và application dependency.
+The Gradle Wrapper or Maven Wrapper standardizes the build tool version. Java toolchains or Maven Toolchains control the JDK used for compilation or execution. They do not replace version management for plugins and application dependencies.
 
-Để build ổn định, cần xem các yếu tố này như những đầu vào riêng biệt: phiên bản công cụ build, plugin, dependency ứng dụng, JDK/toolchain, cấu hình và môi trường.
+For a stable build, treat these factors as distinct inputs: build tool version, plugins, application dependencies, JDK/toolchain, configuration, and environment.
 
-## 11. Chẩn đoán khi dependency được tải nhưng project vẫn lỗi
+## 11. Diagnosing When a Dependency Downloads Yet the Project Still Fails
 
-Một số lỗi thường gặp xuất phát từ việc khai báo đúng artifact nhưng sai nơi.
+Several common errors stem from declaring the right artifact in the wrong place.
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng kiểm tra |
+| Symptom | Likely Cause | What to Check |
 |---|---|---|
-| Gradle báo không tìm thấy plugin ID | Plugin repository, plugin version hoặc marker/implementation resolution sai | Kiểm tra `pluginManagement.repositories`, `plugins {}` và log plugin resolution. |
-| Maven không tìm thấy plugin hoặc goal | Plugin tọa độ/version/repository sai hoặc plugin chưa được khai báo phù hợp | Kiểm tra `<build><plugins>`, `pluginManagement` và log Maven. |
-| Compiler không tìm thấy class dù một plugin đã tải thư viện đó | Thư viện chỉ nằm trên plugin/buildscript classpath | Khai báo thư viện ở project dependency configuration hoặc Maven `<dependencies>` nếu mã ứng dụng cần dùng. |
-| Build script không tìm thấy lớp của thư viện | Dependency được khai báo trong project `implementation` thay vì build logic classpath | Đưa thư viện vào build logic hoặc plugin dependency đúng phạm vi. |
-| Ứng dụng chạy local nhưng thiếu class khi chạy artifact | Dependency không có trên runtime classpath hoặc packaging không đưa runtime dependency vào archive | Kiểm tra runtime dependency graph và cách đóng gói. |
-| Plugin chạy được nhưng test thiếu JUnit | JUnit không được khai báo trong test configurations/scope | Kiểm tra `testImplementation`, `testRuntimeOnly` hoặc Maven scope `test`. |
-| Nâng plugin làm build lỗi dù app dependencies không đổi | Plugin version thay đổi task, API build, classpath plugin hoặc yêu cầu Gradle/JDK | Đọc release notes và kiểm tra tương thích Gradle/JDK. |
+| Gradle reports plugin ID not found | Wrong plugin repository, plugin version, or marker/implementation resolution | Check `pluginManagement.repositories`, `plugins {}`, and plugin resolution logs. |
+| Maven cannot find plugin or goal | Wrong plugin coordinates/version/repository or plugin not declared properly | Check `<build><plugins>`, `pluginManagement`, and Maven logs. |
+| Compiler cannot find a class even though a plugin downloaded that library | The library is only on the plugin/buildscript classpath | Declare the library in a project dependency configuration or Maven `<dependencies>` if application code needs it. |
+| Build script cannot find a library class | Dependency was declared in project `implementation` instead of the build logic classpath | Move the library into build logic or plugin dependencies in the appropriate scope. |
+| App runs locally but misses classes when running the artifact | Dependency missing from runtime classpath or packaging excludes runtime dependencies | Check the runtime dependency graph and packaging rules. |
+| Plugins run but tests lack JUnit | JUnit not declared in test configurations/scopes | Check `testImplementation`, `testRuntimeOnly`, or Maven scope `test`. |
+| Upgrading a plugin breaks the build even though app dependencies did not change | New plugin version changed tasks, build APIs, plugin classpath, or Gradle/JDK requirements | Read release notes and verify Gradle/JDK compatibility. |
 
-### 11.1. Kiểm tra dependency của ứng dụng trong Gradle
+### 11.1. Inspecting Application Dependencies in Gradle
 
-Xem compile và runtime classpath:
+View compile and runtime classpaths:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
@@ -546,112 +546,112 @@ Xem compile và runtime classpath:
 ./gradlew dependencies --configuration testRuntimeClasspath
 ```
 
-Để biết lý do một dependency được chọn:
+To see why a dependency was selected:
 
 ```bash
 ./gradlew dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ```
 
-Các lệnh này xem dependency graph của project configuration. Chúng không phải cách tổng quát để xem toàn bộ plugin implementation classpath.
+These commands inspect the dependency graph of project configurations. They are not a general way to view the entire plugin implementation classpath.
 
-Với dependency được khai báo bằng cơ chế `buildscript {}`, có thể xem buildscript classpath bằng:
+For dependencies declared via `buildscript {}`, you can inspect the buildscript classpath with:
 
 ```bash
 ./gradlew buildEnvironment
 ```
 
-Đối với plugin khai báo bằng Plugins DSL, hãy kiểm tra `plugins {}`, `pluginManagement`, version catalog và log phân giải plugin. Không nên chỉ dựa vào `dependencies --configuration runtimeClasspath` để kết luận plugin có được phân giải hay không.
+For plugins declared via the Plugins DSL, inspect `plugins {}`, `pluginManagement`, version catalogs, and plugin resolution logs. Do not rely solely on `dependencies --configuration runtimeClasspath` to conclude whether a plugin resolved.
 
-### 11.2. Kiểm tra dependency và plugin trong Maven
+### 11.2. Inspecting Dependencies and Plugins in Maven
 
-Xem dependency graph của project:
+View the project's dependency graph:
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Xem POM hiệu lực, bao gồm cấu hình plugin được kế thừa:
+View the effective POM, including inherited plugin configurations:
 
 ```bash
 ./mvnw help:effective-pom
 ```
 
-Mô tả plugin và goal:
+Describe a plugin and its goals:
 
 ```bash
 ./mvnw help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin
 ```
 
-Để phân giải plugin và dependency của plugin, Maven Dependency Plugin cung cấp goal `resolve-plugins`:
+To resolve plugins and their dependencies, the Maven Dependency Plugin provides the `resolve-plugins` goal:
 
 ```bash
 ./mvnw dependency:resolve-plugins
 ```
 
-`dependency:tree` chủ yếu hiển thị dependency graph của project. Nó không thay thế việc xem plugin dependencies. Khi cần chi tiết quá trình phân giải, có thể chạy Maven với `-X` và đọc log liên quan đến plugin realm/class realm.
+`dependency:tree` primarily displays the project's dependency graph. It does not replace inspecting plugin dependencies. When resolution details are needed, run Maven with `-X` and read logs related to plugin realms/class realms.
 
-## 12. Một số hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-### “Plugin cũng chỉ là một thư viện ứng dụng”
+### "A plugin is just another application library"
 
-Không. Plugin được nạp bởi công cụ build để bổ sung logic build. Application dependency được đưa vào classpath của mã ứng dụng hoặc test theo scope/configuration. Cả hai có thể được tải dưới dạng JAR nhưng được dùng trong môi trường khác nhau.
+No. Plugins are loaded by the build tool to add build logic. Application dependencies are placed onto application or test classpaths according to scope/configuration. Both can be downloaded as JARs, but they run in different environments.
 
-### “Thêm plugin có sử dụng thư viện X thì ứng dụng có thể import X”
+### "Adding a plugin that uses library X lets the application import X"
 
-Không mặc nhiên. Thư viện X có thể chỉ tồn tại trên plugin classpath. Nếu mã ứng dụng cần import X, project phải khai báo dependency tương ứng trên compile classpath.
+Not by default. Library X may exist only on the plugin classpath. If application code needs to import X, the project must declare the corresponding dependency on its compile classpath.
 
-### “Thêm dependency vào `implementation` sẽ cài plugin đó”
+### "Adding a dependency to `implementation` installs that plugin"
 
-Không. `implementation` khai báo dependency của project. Muốn dùng plugin Gradle, hãy áp dụng nó bằng Plugins DSL hoặc cơ chế build logic phù hợp. Muốn dùng Maven plugin, khai báo plugin trong build configuration.
+No. `implementation` declares a project dependency. To use a Gradle plugin, apply it via the Plugins DSL or appropriate build logic. To use a Maven plugin, declare the plugin in build configuration.
 
-### “Plugin dependency sẽ được đóng gói cùng JAR ứng dụng”
+### "Plugin dependencies are packaged inside the application JAR"
 
-Thông thường không. Plugin chạy trong môi trường build. Application runtime dependency mới là nhóm mà task đóng gói ứng dụng xem xét theo cấu hình. Plugin có thể tạo archive đặc biệt hoặc thay đổi packaging, nhưng đó là hành vi được cấu hình rõ ràng.
+Normally no. Plugins run in the build environment. Application runtime dependencies are what packaging tasks consider according to configuration. A plugin can create special archives or modify packaging, but that is explicitly configured behavior.
 
-### “`pluginManagement` và `dependencyManagement` là cùng một thứ”
+### "`pluginManagement` and `dependencyManagement` are the same thing"
 
-Trong Gradle, `pluginManagement` điều khiển cách phân giải plugin. Trong Maven, `pluginManagement` quản lý cấu hình/version plugin, còn `dependencyManagement` quản lý version và metadata dependency của project. Cần xét đúng hệ build khi dùng những tên gọi này.
+In Gradle, `pluginManagement` controls how plugins are resolved. In Maven, `pluginManagement` manages plugin configuration/versions, whereas `dependencyManagement` manages project dependency versions and metadata. Always interpret these names in the context of the specific build system.
 
-### “Annotation processor là plugin build”
+### "Annotation processors are build plugins"
 
-Annotation processor chạy trong quá trình biên dịch và được cấu hình qua processor path. Nó không đồng nghĩa với plugin Gradle hoặc Maven, dù đều có thể thực thi mã trong quá trình build.
+Annotation processors run during compilation and are configured via processor paths. They are not equivalent to Gradle or Maven plugins, even though both can execute code during the build.
 
-## 13. Thực hành: đặt đúng loại dependency
+## 13. Practice: Placing Each Dependency Type Correctly
 
-Hãy dùng một project Java Gradle đơn giản và thực hiện các bước sau:
+Use a simple Java Gradle project and follow these steps:
 
-1. Áp dụng Java plugin bằng `plugins { id 'java' }`.
-2. Thêm một thư viện mà mã ứng dụng thật sự cần vào `implementation`.
-3. Thêm JUnit vào `testImplementation` và test launcher vào `testRuntimeOnly`.
-4. Chạy `./gradlew dependencies --configuration compileClasspath` và nhận diện thư viện ứng dụng.
-5. Chạy `./gradlew dependencies --configuration testRuntimeClasspath` để xem dependency phục vụ test.
-6. Thêm một plugin build phù hợp và quan sát task mới bằng `./gradlew tasks --all`.
-7. Chạy `./gradlew buildEnvironment` nếu project có buildscript classpath dependency; so sánh phạm vi với runtime classpath của ứng dụng.
-8. Chạy `./gradlew clean build` và xem plugin thực hiện những bước nào để tạo artifact.
+1. Apply the Java plugin using `plugins { id 'java' }`.
+2. Add a library genuinely needed by application code to `implementation`.
+3. Add JUnit to `testImplementation` and the test launcher to `testRuntimeOnly`.
+4. Run `./gradlew dependencies --configuration compileClasspath` and identify the application library.
+5. Run `./gradlew dependencies --configuration testRuntimeClasspath` to see test dependencies.
+6. Add a suitable build plugin and observe the newly added tasks using `./gradlew tasks --all`.
+7. Run `./gradlew buildEnvironment` if the project has buildscript classpath dependencies; compare its scope with the application runtime classpath.
+8. Run `./gradlew clean build` and observe which steps the plugin executes to produce the artifact.
 
-Nếu có project Maven, hãy thực hiện tương tự:
+If using a Maven project, do the same:
 
-1. Khai báo thư viện ứng dụng trong `<dependencies>`.
-2. Khai báo plugin trong `<build><plugins>` với version rõ ràng.
-3. Nếu plugin cần thư viện riêng, khai báo trong `<plugin><dependencies>`.
-4. Chạy `./mvnw dependency:tree` để xem dependency graph của project.
-5. Chạy `./mvnw help:effective-pom` để xem plugin configuration hiệu lực.
-6. Chạy `./mvnw dependency:resolve-plugins` để xem việc phân giải plugin và dependency của plugin.
-7. Chạy `./mvnw clean verify` để thực hiện quy trình build đến bước xác minh.
+1. Declare application libraries in `<dependencies>`.
+2. Declare plugins in `<build><plugins>` with explicit versions.
+3. If a plugin needs its own libraries, declare them in `<plugin><dependencies>`.
+4. Run `./mvnw dependency:tree` to inspect the project's dependency graph.
+5. Run `./mvnw help:effective-pom` to inspect effective plugin configuration.
+6. Run `./mvnw dependency:resolve-plugins` to inspect plugin and plugin-dependency resolution.
+7. Run `./mvnw clean verify` to execute the build workflow through verification.
 
-Sau khi thực hành, hãy tự trả lời:
+After practicing, answer for yourself:
 
-- Nếu plugin classpath có thư viện Jackson nhưng application compile classpath không có, lớp ứng dụng có import `ObjectMapper` được không?
-- Dependency được khai báo trong Gradle `implementation` có tự động tạo task mới không?
-- Trong Maven, dependency đặt trong `<plugin><dependencies>` được sử dụng bởi thành phần nào?
-- Vì sao plugin có thể tạo executable JAR mà các thư viện runtime của ứng dụng vẫn được quản lý bằng application dependencies?
-- Annotation processor khác plugin build ở điểm nào?
-- Khi gặp lỗi không tìm thấy plugin, nên kiểm tra repository và cấu hình nào trước?
+- If the plugin classpath contains Jackson but the application compile classpath does not, can an application class import `ObjectMapper`?
+- Does declaring a dependency in Gradle's `implementation` automatically create new tasks?
+- In Maven, which component uses dependencies placed inside `<plugin><dependencies>`?
+- Why can a plugin build an executable JAR while the application's runtime libraries are still managed as application dependencies?
+- How does an annotation processor differ from a build plugin?
+- When encountering a missing-plugin error, which repositories and configurations should you inspect first?
 
-## 14. Kết luận
+## 14. Conclusion
 
-Phụ thuộc plugin và phụ thuộc ứng dụng cùng là đầu vào của build nhưng phục vụ hai môi trường khác nhau. Plugin dependency cung cấp mã cho Gradle hoặc Maven để cấu hình và thực thi quy trình build. Application dependency cung cấp API và chức năng cho mã chính, mã kiểm thử hoặc ứng dụng lúc chạy.
+Plugin dependencies and application dependencies are both inputs to a build, yet they serve two distinct environments. Plugin dependencies supply code to Gradle or Maven to configure and execute the build process. Application dependencies supply APIs and functionality to main code, test code, or the running application.
 
-Trong Gradle, plugin thường được khai báo bằng `plugins {}` và được phân giải qua plugin management; application dependency nằm trong project configurations như `implementation`, `runtimeOnly` và `testImplementation`. Dependency của build script hoặc convention plugin thuộc build logic. Trong Maven, plugin được khai báo trong `build/plugins`, còn dependency của plugin có thể nằm bên trong `<plugin><dependencies>`; dependency ứng dụng nằm ở `<dependencies>` cấp project.
+In Gradle, plugins are typically declared via `plugins {}` and resolved via plugin management; application dependencies live in project configurations such as `implementation`, `runtimeOnly`, and `testImplementation`. Dependencies of build scripts or convention plugins belong to build logic. In Maven, plugins are declared in `build/plugins`, while plugin-specific dependencies can reside inside `<plugin><dependencies>`; application dependencies live in project-level `<dependencies>`.
 
-Khi cần tìm một thư viện, hãy xác định thành phần nào cần sử dụng nó: build tool, plugin, compiler/annotation processor, mã ứng dụng hay test. Sau đó khai báo dependency trong đúng classpath và kiểm tra bằng lệnh tương ứng. Cách phân biệt này giúp cấu hình rõ ràng, artifact gọn đúng mục đích và build dễ tái lập giữa local với CI.
+Whenever you need a library, identify which component actually uses it: the build tool, a plugin, the compiler/annotation processor, application code, or tests. Then declare the dependency on the right classpath and verify with the corresponding command. This separation keeps configuration clear, artifacts focused on their purpose, and builds reproducible between local machines and CI.

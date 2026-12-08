@@ -1,80 +1,80 @@
-# LMOVE và BLMOVE trong chuyển phần tử giữa danh sách Redis
+# LMOVE and BLMOVE for Moving Elements Between Redis Lists
 
-> **Chương:** List  
-> **Phạm vi:** Redis List, lệnh `LMOVE` và `BLMOVE` trên Redis Open Source; hướng đầu/cuối danh sách, chuyển phần tử có tính nguyên tử, thao tác chờ, mẫu hàng đợi xử lý, Redis Cluster và Java Jedis.
+> **Chapter:** List  
+> **Scope:** Redis List, `LMOVE` and `BLMOVE` commands on Redis Open Source; list head/tail directions, atomic element transfer, blocking operations, processing queue pattern, Redis Cluster, and Java Jedis.
 
-Một ứng dụng dùng Redis có thể đưa công việc vào List để các worker lấy ra xử lý. Nếu worker chỉ dùng `LPOP` hoặc `RPOP`, phần tử vừa lấy đã biến mất khỏi hàng đợi. Worker gặp lỗi ngay sau đó có thể khiến công việc không còn chỗ nào để tìm lại. Redis cung cấp `LMOVE` và `BLMOVE` để **lấy một phần tử ở đầu/cuối List nguồn rồi đẩy vào đầu/cuối List đích trong cùng một lệnh**. Khi chọn List đích làm danh sách đang xử lý, ứng dụng có thể theo dõi công việc đã nhận nhưng chưa xác nhận hoàn tất.
+An application using Redis can push jobs into a List for workers to pull and process. If workers only use `LPOP` or `RPOP`, the popped element immediately disappears from the queue. A worker failure right afterward can leave the job nowhere to be found. Redis provides `LMOVE` and `BLMOVE` to **pop an element from the head/tail of a source List and push it to the head/tail of a destination List in a single command**. By designating the destination List as a processing list, the application can track jobs that were claimed but not yet acknowledged as complete.
 
-Hai lệnh có cùng logic di chuyển phần tử; khác biệt quan trọng là khi List nguồn rỗng: `LMOVE` trả về ngay, còn `BLMOVE` có thể **chờ** cho đến khi có phần tử hoặc hết thời gian chờ. Hiểu rõ điều này giúp thiết kế worker ít polling, giảm rủi ro mất công việc giữa bước lấy và bước ghi sang danh sách xử lý.
+Both commands share the same move logic; the key difference occurs when the source List is empty: `LMOVE` returns immediately, whereas `BLMOVE` can **wait** until an element arrives or the timeout expires. Understanding this helps design workers with minimal polling and reduces the risk of losing work between popping and recording it in a processing list.
 
-Bài này tập trung vào **cơ chế List và vòng đời công việc**, nằm trong phạm vi học Redis như hệ thống khóa–giá trị với String, Hash, Set, Sorted Set, Streams, TTL, replication, clustering và Java client. Các hệ thống cần xác nhận message, retry và consumer group hoàn chỉnh có thể cân nhắc Redis Streams sau khi hiểu giới hạn của mẫu List.
+This lesson focuses on **List mechanics and job lifecycle**, within the scope of learning Redis as a key-value system covering String, Hash, Set, Sorted Set, Streams, TTL, replication, clustering, and Java clients. Systems needing full message acknowledgements, retries, and consumer groups can consider Redis Streams after understanding the limits of the List pattern.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc đúng cú pháp `LMOVE` và `BLMOVE` cùng bốn cách kết hợp `LEFT`/`RIGHT`.
-- Dự đoán thứ tự phần tử trong cả List nguồn và List đích.
-- Giải thích điều kiện trả phần tử, `nil`, timeout và hành vi blocking.
-- Phân biệt tính nguyên tử của một lần chuyển với bảo đảm xử lý công việc thành công.
-- Xây dựng mẫu ready → processing → acknowledge và chỉ ra cách phục hồi công việc kẹt.
-- Lựa chọn connection riêng cho blocking command, thiết kế Redis Cluster và giám sát độ trễ.
-- Thực hành bằng `redis-cli` và tích hợp với Java Jedis.
+- Read `LMOVE` and `BLMOVE` syntax accurately along with the four `LEFT`/`RIGHT` combinations.
+- Predict element ordering in both the source List and the destination List.
+- Explain conditions for returning an element, `nil`, timeouts, and blocking behavior.
+- Distinguish the atomicity of a single move from guaranteeing successful job processing.
+- Build the ready → processing → acknowledge pattern and outline stuck-job recovery.
+- Choose dedicated connections for blocking commands, design for Redis Cluster, and monitor latency.
+- Practice using `redis-cli` and integrate with Java Jedis.
 
-## 1. Redis List và hai đầu danh sách
+## 1. Redis List and the Two Ends of a List
 
-Redis List là dãy phần tử **có thứ tự**, mỗi phần tử là một chuỗi byte. Hai đầu của danh sách thường gọi là:
+A Redis List is an **ordered** sequence of elements, where each element is a byte string. The two ends of the list are typically called:
 
-- **LEFT / head:** đầu danh sách, gần vị trí chỉ số `0` khi dùng `LRANGE`.
-- **RIGHT / tail:** cuối danh sách, gần vị trí chỉ số `-1` khi dùng `LRANGE`.
+- **LEFT / head:** the start of the list, near index `0` when using `LRANGE`.
+- **RIGHT / tail:** the end of the list, near index `-1` when using `LRANGE`.
 
-Ví dụ:
+Example:
 
 ```redis
 RPUSH lab:list:006:demo A B C
 LRANGE lab:list:006:demo 0 -1
 ```
 
-Kết quả `LRANGE`:
+`LRANGE` output:
 
 ```text
 [A, B, C]
  LEFT   RIGHT
 ```
 
-Một số lệnh quan trọng:
+Some key commands:
 
-| Lệnh | Hiệu ứng | Ví dụ |
+| Command | Effect | Example |
 | --- | --- | --- |
-| `LPUSH key value` | Đẩy vào đầu List | `LPUSH list X` |
-| `RPUSH key value` | Đẩy vào cuối List | `RPUSH list X` |
-| `LPOP key` | Lấy và xóa một phần tử đầu List | `LPOP list` |
-| `RPOP key` | Lấy và xóa một phần tử cuối List | `RPOP list` |
-| `LLEN key` | Lấy độ dài List | `LLEN list` |
-| `LRANGE key start stop` | Đọc đoạn phần tử | `LRANGE list 0 9` |
-| `LMOVE src dst side side` | Chuyển một phần tử giữa List | `LMOVE src dst RIGHT LEFT` |
-| `BLMOVE src dst side side timeout` | Chuyển phần tử, có thể chờ nếu nguồn rỗng | `BLMOVE src dst RIGHT LEFT 5` |
+| `LPUSH key value` | Push to head of List | `LPUSH list X` |
+| `RPUSH key value` | Push to tail of List | `RPUSH list X` |
+| `LPOP key` | Pop and remove one element from head | `LPOP list` |
+| `RPOP key` | Pop and remove one element from tail | `RPOP list` |
+| `LLEN key` | Get List length | `LLEN list` |
+| `LRANGE key start stop` | Read a slice of elements | `LRANGE list 0 9` |
+| `LMOVE src dst side side` | Move one element between Lists | `LMOVE src dst RIGHT LEFT` |
+| `BLMOVE src dst side side timeout` | Move element, waiting if source empty | `BLMOVE src dst RIGHT LEFT 5` |
 
-Một Redis key chỉ có **một kiểu dữ liệu tại một thời điểm**. `LMOVE`/`BLMOVE` yêu cầu key nguồn và key đích đang tồn tại phải thuộc kiểu **List**, không thể dùng trực tiếp để di chuyển member giữa Set hoặc Sorted Set.
+A Redis key has **only one data type at a time**. `LMOVE`/`BLMOVE` require any existing source and destination keys to be of type **List**; they cannot move members directly between Sets or Sorted Sets.
 
-## 2. LMOVE: cú pháp và ngữ nghĩa
+## 2. LMOVE: Syntax and Semantics
 
-`LMOVE` được bổ sung trong Redis 6.2.
+`LMOVE` was introduced in Redis 6.2.
 
 ```redis
 LMOVE source destination LEFT|RIGHT LEFT|RIGHT
 ```
 
-Bốn tham số của lệnh là:
+The command's four arguments are:
 
-1. `source`: tên key chứa List nguồn.
-2. `destination`: tên key chứa List đích.
-3. `LEFT` hoặc `RIGHT` thứ nhất: **đầu lấy phần tử từ nguồn**.
-4. `LEFT` hoặc `RIGHT` thứ hai: **đầu thêm phần tử vào đích**.
+1. `source`: key name of the source List.
+2. `destination`: key name of the destination List.
+3. First `LEFT` or `RIGHT`: **end to pop from in source**.
+4. Second `LEFT` or `RIGHT`: **end to push into in destination**.
 
-Lệnh **loại một phần tử từ nguồn, thêm chính phần tử đó vào đích rồi trả phần tử vừa chuyển**. Đây là một thao tác Redis duy nhất. Nếu nguồn rỗng hoặc không tồn tại, `LMOVE` trả `nil` mà không tạo ra công việc di chuyển.
+The command **removes one element from source, inserts that same element into destination, and returns the moved element**. This is a single Redis operation. If source is empty or does not exist, `LMOVE` returns `nil` without moving anything.
 
-### 2.1. Bốn tổ hợp hướng
+### 2.1. Four direction combinations
 
-Giả sử trước mỗi ví dụ, hai List được khởi tạo độc lập:
+Assume before each example, the two Lists are initialized independently:
 
 ```text
 source:      [A, B, C]
@@ -82,16 +82,16 @@ destination: [X, Y]
               LEFT → RIGHT
 ```
 
-| Lệnh | Phần tử được chuyển | Source sau lệnh | Destination sau lệnh |
+| Command | Moved element | Source after | Destination after |
 | --- | --- | --- | --- |
 | `LMOVE source destination LEFT LEFT` | A | [B, C] | [A, X, Y] |
 | `LMOVE source destination LEFT RIGHT` | A | [B, C] | [X, Y, A] |
 | `LMOVE source destination RIGHT LEFT` | C | [A, B] | [C, X, Y] |
 | `LMOVE source destination RIGHT RIGHT` | C | [A, B] | [X, Y, C] |
 
-**Đọc từ trái sang phải:** hướng thứ nhất nói lấy ở đâu, hướng thứ hai nói chèn vào đâu. Lệnh `LMOVE source destination RIGHT LEFT` được dùng nhiều trong mẫu hàng đợi: lấy công việc cũ nhất từ đuôi ready queue và đẩy vào đầu processing queue, nếu producer bổ sung phần tử bằng `LPUSH`.
+**Read left to right:** the first direction says where to pop from, and the second says where to insert. `LMOVE source destination RIGHT LEFT` is widely used in queue patterns: take the oldest job from the tail of the ready queue and push it to the head of the processing queue, provided producers add items with `LPUSH`.
 
-Ví dụ có thể chạy:
+Runnable example:
 
 ```redis
 RPUSH lab:list:006:src A B C
@@ -101,11 +101,11 @@ LRANGE lab:list:006:src 0 -1
 LRANGE lab:list:006:dst 0 -1
 ```
 
-Kết quả lần chuyển là `C`. Source còn `[A, B]`, destination thành `[C, X, Y]`. Lưu ý trong ví dụ này producer dùng `RPUSH` để dựng dữ liệu mẫu; quy tắc “phần tử cũ nhất” phụ thuộc hướng producer ghi, không phụ thuộc tên List.
+The moved result is `C`. Source becomes `[A, B]`, and destination becomes `[C, X, Y]`. Note that in this example the producer used `RPUSH` to populate sample data; which element is "oldest" depends on the producer's insertion direction, not the List's name.
 
-### 2.2. Source và destination có thể là cùng key
+### 2.2. Source and destination can be the same key
 
-`LMOVE` cho phép `source` và `destination` trùng nhau. Khi ấy lệnh trở thành phép **xoay danh sách**:
+`LMOVE` allows `source` and `destination` to be the same key. The command then acts as a **list rotation**:
 
 ```redis
 RPUSH lab:list:006:rotate A B C
@@ -113,99 +113,99 @@ LMOVE lab:list:006:rotate lab:list:006:rotate RIGHT LEFT
 LRANGE lab:list:006:rotate 0 -1
 ```
 
-Kết quả:
+Result:
 
 ```text
-Giá trị trả: C
-List sau: [C, A, B]
+Returned value: C
+List after: [C, A, B]
 ```
 
-`RIGHT LEFT` xoay phần tử cuối về đầu; `LEFT RIGHT` xoay phần tử đầu về cuối. `LEFT LEFT` và `RIGHT RIGHT` về cơ bản giữ lại cùng thứ tự các phần tử, dù vẫn có thao tác trên List. Tính năng xoay có thể dùng cho một số thuật toán vòng, nhưng với hàng đợi công việc cần theo dõi trạng thái, phải dùng **hai key khác nhau** để tách ready và processing.
+`RIGHT LEFT` rotates the last element to the front; `LEFT RIGHT` rotates the first element to the back. `LEFT LEFT` and `RIGHT RIGHT` effectively preserve the same element order while still touching the List. Rotation can serve round-robin algorithms, but for state-tracked work queues you must use **two distinct keys** to separate ready and processing.
 
-### 2.3. Key không tồn tại, sai kiểu và List rỗng
+### 2.3. Missing keys, wrong types, and empty Lists
 
-| Trạng thái trước lệnh | Kết quả cần mong đợi |
+| State before command | Expected result |
 | --- | --- |
-| Key nguồn không tồn tại | `nil`; không chuyển phần tử |
-| Key nguồn tồn tại nhưng List rỗng về mặt logic | `nil`; Redis thường xóa key List khi phần tử cuối bị lấy ra |
-| Nguồn có phần tử, đích chưa tồn tại | Tạo List đích và thêm phần tử |
-| Nguồn có phần tử, đích đã là List | Chèn phần tử ở đầu đích được chọn |
-| Key nguồn hoặc đích đang tồn tại nhưng không phải List | Lỗi `WRONGTYPE` khi lệnh cần thao tác với kiểu không phù hợp |
+| Source key does not exist | `nil`; nothing moved |
+| Source key exists but logically empty | `nil`; Redis normally deletes List keys when the last element is removed |
+| Source has elements, destination missing | Creates destination List and inserts element |
+| Source has elements, destination is a List | Inserts element at chosen end of destination |
+| Source or destination exists and is not a List | `WRONGTYPE` error when command interacts with the mismatched type |
 
-Nếu thao tác làm nguồn hết phần tử, Redis không giữ một List rỗng như một key tồn tại thông thường; key nguồn sẽ biến mất. Kết quả `EXISTS source = 0` lúc đó không có nghĩa worker đã xóa toàn bộ dữ liệu nghiệp vụ khác.
+If the operation empties source, Redis does not keep an empty List as a normal existing key; the source key disappears. Seeing `EXISTS source = 0` afterward does not mean the worker deleted other business data.
 
-## 3. Tính nguyên tử của LMOVE: điều gì được bảo đảm?
+## 3. Atomicity of LMOVE: What Is Guaranteed?
 
-So sánh hai phương án chuyển một job ID.
+Compare two ways to move a job ID.
 
-**Phương án hai lệnh riêng:**
+**Two-command approach:**
 
 ```text
 RPOP ready                  -> job:101
 LPUSH processing job:101    -> OK
 ```
 
-Nếu worker bị ngắt giữa hai lệnh, phần tử đã rời khỏi `ready` nhưng chưa xuất hiện trong `processing`. Một quá trình khôi phục chỉ dựa vào hai List không tìm thấy ID đó.
+If the worker is interrupted between the two commands, the element has left `ready` but has not appeared in `processing`. A recovery process inspecting only those two Lists cannot find that ID.
 
-**Phương án một lệnh:**
+**Single-command approach:**
 
 ```redis
 LMOVE ready processing RIGHT LEFT
 ```
 
-Redis thực hiện việc lấy từ nguồn và thêm vào đích trong **một lệnh nguyên tử** trên một node. Client khác không quan sát được trạng thái trung gian “đã lấy khỏi ready nhưng chưa thêm vào processing” do chính lệnh này.
+Redis pops from source and inserts into destination in **one atomic command** on a single node. Other clients cannot observe an intermediate state of "popped from ready but not yet added to processing" from this command.
 
 ```mermaid
 sequenceDiagram
     participant Worker as Worker
     participant Redis as Redis
     Worker->>Redis: LMOVE ready processing RIGHT LEFT
-    Note over Redis: Lấy phần tử nguồn và thêm vào đích trong một lệnh
+    Note over Redis: Pop from source and push to destination in one command
     Redis-->>Worker: job:101
-    Worker->>Worker: Xử lý job:101
+    Worker->>Worker: Process job:101
 ```
 
-Phạm vi bảo đảm:
+Scope of guarantees:
 
-- **Có:** thao tác chuyển bên trong Redis nguyên tử; chỉ có một phần tử được chuyển mỗi lần thành công.
-- **Không tự có:** xác nhận công việc đã xử lý xong ở Java, transaction với PostgreSQL/HTTP/Kafka, retry đúng một lần hoặc lịch sử xử lý bền vững sau mọi sự cố.
-- **Không tự có:** bảo đảm dữ liệu đã đồng bộ bền vững trên đĩa hoặc replica ngay khi server trả phản hồi; điều này phụ thuộc persistence/replication.
+- **Yes:** the move inside Redis is atomic; only one element is moved per successful call.
+- **Not automatically provided:** Java job completion confirmation, transactions with PostgreSQL/HTTP/Kafka, exactly-once retries, or durable processing history across all failures.
+- **Not automatically provided:** guarantees that data is durably synced to disk or replicas the moment the server replies; that depends on persistence/replication.
 
-Vì vậy, `LMOVE` giúp giải quyết **khoảng mất job giữa pop và push**, nhưng không tự trở thành hệ thống hàng đợi đầy đủ tính năng.
+Thus `LMOVE` eliminates the **job-loss window between pop and push**, without turning itself into a full-featured queue system.
 
-## 4. BLMOVE: chờ khi nguồn không có phần tử
+## 4. BLMOVE: Waiting When Source Has No Elements
 
-`BLMOVE` cũng có từ Redis 6.2.
+`BLMOVE` is also available since Redis 6.2.
 
 ```redis
 BLMOVE source destination LEFT|RIGHT LEFT|RIGHT timeout
 ```
 
-Các tham số giống `LMOVE`, thêm `timeout` ở cuối, tính bằng **giây**:
+Arguments match `LMOVE`, adding `timeout` at the end in **seconds**:
 
-- Nguồn đang có phần tử: chuyển ngay một phần tử theo hướng yêu cầu và trả phần tử đó.
-- Nguồn rỗng: Redis giữ yêu cầu ở trạng thái **blocking**, chờ khi có phần tử mới hoặc hết timeout.
-- Hết timeout mà không có phần tử để chuyển: trả `nil`.
-- `timeout = 0`: có thể chờ **không giới hạn thời gian** cho đến khi có dữ liệu hoặc kết nối bị ngắt.
-- Redis hiện đại hỗ trợ timeout không nguyên, ví dụ `0.5` giây; vẫn phải kiểm tra phiên bản Redis/client khi sử dụng.
+- Source has elements: immediately moves one element in the specified directions and returns it.
+- Source is empty: Redis holds the request in a **blocking** state, waiting for a new element or timeout expiration.
+- Timeout expires with no element to move: returns `nil`.
+- `timeout = 0`: can wait **indefinitely** until data arrives or the connection drops.
+- Modern Redis supports non-integer timeouts, e.g., `0.5` seconds; verify Redis/client versions before using.
 
-Ví dụ thử chờ tối đa 5 giây:
+Example waiting up to 5 seconds:
 
 ```redis
 BLMOVE lab:list:006:ready lab:list:006:processing RIGHT LEFT 5
 ```
 
-Nếu ready đang rỗng, lệnh sẽ đợi. Từ terminal khác, gửi:
+If ready is empty, the command waits. From another terminal, send:
 
 ```redis
 LPUSH lab:list:006:ready job:101
 ```
 
-Khi Redis xử lý việc đẩy phần tử, worker đang chờ có thể được đánh thức và nhận `job:101`. Phần tử được chuyển sang processing trong cùng lệnh blocking vừa hoàn tất.
+When Redis processes the push, the waiting worker wakes up and receives `job:101`. The element is moved to processing within the same blocking command that just completed.
 
-### 4.1. Blocking giúp tránh polling liên tục
+### 4.1. Blocking avoids continuous polling
 
-Không có `BLMOVE`, ứng dụng có thể tự lặp:
+Without `BLMOVE`, an application might loop:
 
 ```text
 while running:
@@ -214,52 +214,52 @@ while running:
         sleep(100 ms)
 ```
 
-Cách này phải cân đối giữa độ trễ nhận job và nhiều lần gọi lệnh vô ích. Với `BLMOVE`:
+This approach trades off job pickup latency against wasteful command calls. With `BLMOVE`:
 
 ```text
 while running:
     id = BLMOVE ready processing RIGHT LEFT 5
     if id == nil:
-        continue / kiểm tra trạng thái dừng
+        continue / check stop flag
     process(id)
 ```
 
-Worker không cần gửi hàng chục lệnh mỗi giây chỉ để kiểm tra List còn rỗng hay không. Khi có job, Redis có thể đáp ứng sớm mà không cần đợi hết 5 giây.
+Workers do not need to send dozens of commands per second just to check whether the List is still empty. When a job arrives, Redis responds promptly without waiting the full 5 seconds.
 
-### 4.2. Không nhầm timeout chờ phần tử với timeout kết nối
+### 4.2. Do not confuse element wait timeout with connection timeout
 
-Một service có nhiều mức thời gian:
+A service has multiple timing layers:
 
-| Loại thời gian | Nó kiểm soát điều gì? |
+| Timeout type | What does it control? |
 | --- | --- |
-| `BLMOVE ... 5` | Redis chờ tối đa khoảng 5 giây để có phần tử |
-| Connect timeout Java | Giới hạn thời gian tạo TCP/TLS connection |
-| Socket/command read timeout Java | Giới hạn thời gian Java chờ phản hồi |
-| Deadline xử lý job | Giới hạn thời gian xử lý nghiệp vụ sau khi nhận job |
-| Lease/visibility timeout tự thiết kế | Giới hạn thời gian một job được coi là đang xử lý trước khi được xét khôi phục |
+| `BLMOVE ... 5` | Redis waits up to about 5 seconds for an element |
+| Java connect timeout | Limit on TCP/TLS connection establishment |
+| Java socket/command read timeout | Limit on how long Java waits for a reply |
+| Job processing deadline | Limit on business processing time after claiming a job |
+| Custom lease/visibility timeout | Limit on how long a job counts as in-flight before recovery evaluation |
 
-**Command timeout của client cần tương thích với blocking timeout.** Nếu Redis được phép chờ 30 giây nhưng thư viện Java tự timeout sau 2 giây, client có thể báo lỗi mạng/timeout dù server chỉ đang chờ dữ liệu hợp lệ. Có thể dùng timeout hữu hạn như 5–10 giây để worker định kỳ kiểm tra cờ shutdown; thời gian thực tế tùy ứng dụng.
+**Client command timeout must be compatible with blocking timeout.** If Redis is allowed to wait 30 seconds while the Java library times out after 2 seconds, the client may report network/timeout errors even though the server is simply waiting legitimately for data. You can use a finite timeout like 5–10 seconds so workers periodically check a shutdown flag; actual values depend on the application.
 
-`BLMOVE` trong ngữ cảnh giao dịch `MULTI`/`EXEC` không thể treo transaction chờ dữ liệu như một lời gọi bình thường; khi nguồn không có phần tử, các thao tác blocking trong transaction có hành vi không chờ. Không đặt `BLMOVE` vào transaction với kỳ vọng nó sẽ đợi job.
+`BLMOVE` inside a `MULTI`/`EXEC` transaction cannot suspend the transaction waiting for data like a normal call; when source has no elements, blocking operations inside transactions do not wait. Do not put `BLMOVE` inside a transaction expecting it to wait for a job.
 
-### 4.3. Blocking gắn với connection
+### 4.3. Blocking ties up a connection
 
-Một `BLMOVE` đang chờ **giữ trạng thái của connection đó**. Không dùng chung connection đang chờ cho API cần `GET`/`SET` độ trễ thấp nếu driver không đảm bảo điều phối phù hợp.
+A waiting `BLMOVE` **occupies that connection's state**. Do not share a waiting connection with low-latency `GET`/`SET` APIs unless the driver explicitly guarantees proper coordination.
 
-Trong ứng dụng Java, dành connection riêng hoặc nhóm connection riêng cho blocking consumers. Với Jedis đồng bộ, mỗi worker có thể mượn một connection, gọi `BLMOVE` với timeout hữu hạn rồi trả lại; pool phải đủ sức chứa cho số worker chờ đồng thời hoặc tách pool consumer khỏi pool phục vụ HTTP. Với client bất đồng bộ, đọc hướng dẫn riêng của driver về các lệnh blocking và cách tổ chức connection.
+In Java applications, dedicate connections or a separate connection pool for blocking consumers. With synchronous Jedis, each worker can borrow a connection, call `BLMOVE` with a finite timeout, and return it; the pool must accommodate all concurrently waiting workers or separate consumer pools from HTTP pools. With async clients, consult driver documentation regarding blocking commands and connection management.
 
-## 5. So sánh LMOVE, BLMOVE và lệnh cũ
+## 5. Comparing LMOVE, BLMOVE, and Legacy Commands
 
-| Lệnh | Khi nguồn rỗng | Cách chọn đầu lấy/chèn | Ghi chú |
+| Command | When source is empty | Pop/push end selection | Notes |
 | --- | --- | --- | --- |
-| `LPOP source` | Trả `nil` | Chỉ đầu trái của một List | Không ghi vào processing |
-| `RPOP source` | Trả `nil` | Chỉ đầu phải của một List | Không ghi vào processing |
-| `LMOVE source dest RIGHT LEFT` | Trả `nil` ngay | Chỉ định cả hai đầu | Chuyển nguyên tử |
-| `BLMOVE source dest RIGHT LEFT 5` | Chờ tối đa 5 giây | Chỉ định cả hai đầu | Chuyển nguyên tử khi có dữ liệu |
-| `RPOPLPUSH source dest` | Trả `nil` ngay | Mặc định phải → trái | Lệnh cũ; từ Redis 6.2 nên dùng `LMOVE RIGHT LEFT` |
-| `BRPOPLPUSH source dest 5` | Chờ tối đa 5 giây | Mặc định phải → trái | Lệnh cũ; từ Redis 6.2 nên dùng `BLMOVE RIGHT LEFT 5` |
+| `LPOP source` | Returns `nil` | Left end of one List only | Does not record into processing |
+| `RPOP source` | Returns `nil` | Right end of one List only | Does not record into processing |
+| `LMOVE source dest RIGHT LEFT` | Returns `nil` immediately | Specifies both ends | Atomic move |
+| `BLMOVE source dest RIGHT LEFT 5` | Waits up to 5 seconds | Specifies both ends | Atomic move when data arrives |
+| `RPOPLPUSH source dest` | Returns `nil` immediately | Fixed right → left | Legacy command; prefer `LMOVE RIGHT LEFT` since Redis 6.2 |
+| `BRPOPLPUSH source dest 5` | Waits up to 5 seconds | Fixed right → left | Legacy command; prefer `BLMOVE RIGHT LEFT 5` since Redis 6.2 |
 
-Tương đương thông dụng:
+Common equivalents:
 
 ```redis
 RPOPLPUSH source destination
@@ -269,30 +269,30 @@ BRPOPLPUSH source destination 5
 BLMOVE source destination RIGHT LEFT 5
 ```
 
-Với ứng dụng dùng phiên bản Redis cũ hơn 6.2, cần đối chiếu lệnh được server hỗ trợ. Không thay đổi cú pháp trong hệ thống sản xuất chỉ vì API mới hơn nếu driver/server hiện tại chưa hỗ trợ.
+For applications running Redis older than 6.2, verify supported server commands. Do not switch syntax in production solely for a newer API if the current server/driver does not support it yet.
 
-## 6. Mẫu hàng đợi xử lý: ready → processing → ack
+## 6. Processing Queue Pattern: ready → processing → ack
 
-Một ứng dụng đặt hàng cần xử lý job theo hàng đợi:
+An ordering application needs to process queued jobs:
 
 ```text
 Ready List:       [job:103, job:102, job:101]     (LEFT → RIGHT)
 Processing List:  []
 ```
 
-Producer dùng `LPUSH`: job mới đứng đầu List, job cũ nhất nằm ở cuối. Consumer dùng `BLMOVE ready processing RIGHT LEFT timeout` để lấy **job cũ nhất** và chuyển sang processing.
+Producers use `LPUSH`: newer jobs land at the head, while the oldest job sits at the tail. Consumers use `BLMOVE ready processing RIGHT LEFT timeout` to pick up the **oldest job** and move it into processing.
 
 ```mermaid
 flowchart LR
     P[Producer] -->|LPUSH job ID| R[(ready)]
     R -->|BLMOVE RIGHT LEFT| I[(processing)]
-    I -->|Đọc ID và xử lý| W[Worker]
-    W -->|Thành công: LREM ID| A[Đã xác nhận]
-    I -->|Quá hạn: kiểm tra và chuyển lại| C[Recovery worker]
-    C -->|Requeue có kiểm soát| R
+    I -->|Read ID and process| W[Worker]
+    W -->|Success: LREM ID| A[Acknowledged]
+    I -->|Expired: inspect and requeue| C[Recovery worker]
+    C -->|Controlled requeue| R
 ```
 
-Ví dụ trên Redis test:
+Example on a test Redis instance:
 
 ```redis
 LPUSH lab:list:006:ready job:101 job:102 job:103
@@ -302,103 +302,103 @@ LRANGE lab:list:006:ready 0 -1
 LRANGE lab:list:006:processing 0 -1
 ```
 
-Kỳ vọng:
+Expected:
 
-- Ready ban đầu: `[job:103, job:102, job:101]`.
-- `BLMOVE` lấy `job:101` từ đuôi nguồn và thêm vào đầu processing.
-- Ready còn: `[job:103, job:102]`.
-- Processing có: `[job:101]`.
+- Initial ready: `[job:103, job:102, job:101]`.
+- `BLMOVE` takes `job:101` from the tail of source and prepends it to processing.
+- Remaining ready: `[job:103, job:102]`.
+- Processing contains: `[job:101]`.
 
-Sau khi xử lý job thành công, worker xác nhận bằng cách xóa ID đó khỏi processing:
+After processing the job successfully, the worker acknowledges by deleting that ID from processing:
 
 ```redis
 LREM lab:list:006:processing 1 job:101
 ```
 
-`LREM key 1 value` xóa **một lần xuất hiện đầu tiên từ phía trái** của giá trị tương ứng. Trả `1` nếu tìm và xóa đúng một phần tử, trả `0` nếu không thấy. Cần tạo **job ID duy nhất**, tránh nhầm hai công việc khác nhau có cùng chuỗi. Payload của job có thể đặt ở Hash hoặc một kho lưu trữ khác rồi List chỉ chứa ID, giúp thao tác chuyển nhỏ và dễ kiểm tra.
+`LREM key 1 value` deletes **the first occurrence from the left** of the matching value. It returns `1` if one element was found and removed, `0` if not found. Generate **unique job IDs** to avoid confusing two separate jobs with identical strings. Job payloads can be stored in a Hash or another store while Lists hold only IDs, keeping moves small and inspection easy.
 
-### 6.1. Vì sao không xóa processing ngay khi vừa nhận job?
+### 6.1. Why not remove from processing right upon claiming a job?
 
-Nếu worker gọi `LREM` trước khi thực hiện việc nghiệp vụ rồi tiến trình chết, không còn record trong ready hay processing để biết job chưa xử lý xong. **Ack phải xuất hiện sau khi việc nghiệp vụ đạt trạng thái thành công theo định nghĩa**. Với thao tác đến dịch vụ ngoài Redis, còn phải thiết kế idempotency để nhận lại cùng một job không gây hiệu ứng hai lần.
+If a worker calls `LREM` before executing the business work and the process crashes, no record remains in either ready or processing to show the job did not finish. **Ack must occur after the business work reaches its defined success state**. For calls to services outside Redis, design idempotency so redelivering the same job does not apply side effects twice.
 
-### 6.2. Những trường hợp vẫn có thể xảy ra
+### 6.2. Failure scenarios that can still happen
 
-| Thời điểm sự cố | Trạng thái có thể còn lại | Cách xử lý |
+| Failure timing | Possible leftover state | How to handle |
 | --- | --- | --- |
-| Worker lỗi trước `BLMOVE` | Job vẫn ở ready | Consumer khác có thể nhận |
-| Worker lỗi sau khi `BLMOVE` thành công, trước xử lý | Job ở processing | Recovery quét/requeue sau ngưỡng |
-| Xử lý nghiệp vụ thành công, worker chết trước `LREM` | Job vẫn ở processing | Có thể xử lý lại; cần idempotency |
-| Worker timeout khi chờ phản hồi `BLMOVE` | Không chắc lệnh chuyển đã diễn ra hay chưa | Kiểm tra trạng thái; không tùy tiện gọi lại và coi là cùng job |
-| Recovery đưa job về ready khi worker cũ vẫn đang chạy | Hai worker có thể xử lý cùng ID | Cần lease, fencing token hoặc dedup ở nghiệp vụ |
-| Redis restart/failover, dữ liệu chưa bền vững | Có thể mất thay đổi theo cấu hình persistence/replication | Thiết kế RDB/AOF, backup và yêu cầu độ bền |
+| Worker fails before `BLMOVE` | Job stays in ready | Another consumer can claim it |
+| Worker fails after `BLMOVE` succeeds, before processing | Job is in processing | Recovery scans/requeues after threshold |
+| Business work succeeds, worker crashes before `LREM` | Job remains in processing | May be reprocessed; requires idempotency |
+| Worker times out waiting for `BLMOVE` reply | Uncertain whether move occurred | Check state; do not blindly retry assuming same job |
+| Recovery returns job to ready while old worker is still running | Two workers may process same ID | Needs lease, fencing token, or business dedup |
+| Redis restarts/failovers before data is durable | Changes may be lost depending on persistence/replication | Configure RDB/AOF, backups, and durability needs |
 
-**Mẫu List trên hướng đến at-least-once khi có recovery thích hợp; nó không cung cấp exactly-once.** Khi job có tác động không thể lặp lại như thanh toán, gửi email hoặc trừ kho, phải có idempotency key và trạng thái nghiệp vụ lưu bền đủ mạnh.
+**This List pattern aims for at-least-once when paired with proper recovery; it does not provide exactly-once.** When jobs perform non-repeatable side effects like payments, emails, or inventory deductions, use idempotency keys and durable business state.
 
-## 7. Recovery: phát hiện và chuyển lại công việc bị kẹt
+## 7. Recovery: Detecting and Requeuing Stuck Jobs
 
-`LMOVE`/`BLMOVE` chỉ bảo vệ bước chuyển **ready → processing**. Chúng không ghi nhận thời gian job bắt đầu xử lý và không tự thu hồi job nếu worker không ack.
+`LMOVE`/`BLMOVE` only protect the **ready → processing** transition. They do not record when a job started processing and do not automatically reclaim jobs if a worker fails to ack.
 
-Một cơ chế recovery thường cần:
+A recovery mechanism typically requires:
 
-1. **Định danh duy nhất:** job ID không bị tái sử dụng trong thời gian hệ thống còn có thể retry.
-2. **Metadata:** trạng thái, thời điểm claim, worker ID, số lần thử, có thể lưu trong Hash hoặc Sorted Set.
-3. **Lease hoặc deadline:** sau khoảng thời gian nhất định, job được đánh giá là nghi ngờ kẹt.
-4. **Phát hiện worker sống/chết:** heartbeat hoặc cập nhật tiến độ phù hợp, tránh requeue job chỉ vì tác vụ vốn chạy lâu.
-5. **Requeue có kiểm soát:** xóa khỏi processing rồi đẩy về ready, tốt nhất nguyên tử theo cơ chế script/Function có kiểm tra trạng thái.
-6. **Giới hạn retry và dead-letter:** không lặp vô hạn các job lỗi vĩnh viễn; ghi lý do và cho phép điều tra.
+1. **Unique identifiers:** job IDs are never reused while the system might still retry them.
+2. **Metadata:** status, claim timestamp, worker ID, attempt count, stored in a Hash or Sorted Set.
+3. **Lease or deadline:** after a defined duration, a job is flagged as suspected stuck.
+4. **Worker liveness checks:** heartbeats or progress updates where appropriate, avoiding requeuing long-running healthy tasks.
+5. **Controlled requeue:** remove from processing and push back to ready, ideally atomically via script/Function checking state.
+6. **Retry limits and dead-letter:** do not loop permanently failing jobs forever; record reasons and allow investigation.
 
-### 7.1. Vì sao hai lệnh requeue riêng cũng có rủi ro?
+### 7.1. Why two separate requeue commands are also risky
 
-Phương án đơn giản:
+Naive approach:
 
 ```redis
 LREM processing 1 job:101
 LPUSH ready job:101
 ```
 
-Nếu tiến trình recovery chết giữa hai lệnh, job lại biến mất khỏi cả hai List. Đây là đúng loại khoảng trống mà `LMOVE` ban đầu muốn tránh.
+If the recovery process crashes between the two commands, the job vanishes from both Lists. This is the exact gap `LMOVE` was meant to avoid.
 
-Với job ID đang nằm ở phía đầu/đuôi của processing, có thể dùng `LMOVE processing ready ...` để chuyển nguyên tử, **nhưng lệnh này không tìm theo một job ID bất kỳ ở giữa List**. Nếu cần chọn chính xác một job đã hết lease ở vị trí bất kỳ, có thể dùng Lua script/Function kết hợp đọc metadata, `LREM` đúng ID và `LPUSH` trong cùng một lần thực thi server; script phải kiểm tra số phần tử thực sự bị xóa và trạng thái lease trước khi thêm vào ready. Nếu job không có ở processing, **không** được đẩy lại vô điều kiện.
+If the job ID happens to sit at the head/tail of processing, `LMOVE processing ready ...` can move it atomically, **but `LMOVE` cannot pick an arbitrary job ID from the middle of a List**. To target a specific lease-expired job at an arbitrary position, use a Lua script/Function that checks metadata, runs `LREM` for the exact ID, and calls `LPUSH` in one server execution; the script must check how many elements were actually removed and verify lease state before adding back to ready. If the job is not in processing, **do not** push it back unconditionally.
 
-Ngay cả cơ chế requeue nguyên tử vẫn không ngăn worker cũ hoàn tất một tác dụng bên ngoài sau khi recovery coi nó là chết. Điều đó cần idempotency hoặc fencing ở tầng nghiệp vụ.
+Even atomic requeuing cannot stop an old worker from completing an external side effect after recovery declares it dead. That requires business-layer idempotency or fencing.
 
-### 7.2. Khi nào nên chuyển sang Redis Streams?
+### 7.2. When should you switch to Redis Streams?
 
-Redis Streams cung cấp consumer groups và các công cụ quản lý thông điệp đang chờ như `XREADGROUP`, `XACK`, `XPENDING` và `XAUTOCLAIM`. Nếu cần quản lý nhiều consumer, theo dõi pending, khôi phục sau crash, giữ lịch sử sự kiện và đo độ trễ, Streams có thể là cấu trúc phù hợp hơn việc tự ghép List + Hash + Sorted Set + script.
+Redis Streams provides consumer groups and tools for managing in-flight messages such as `XREADGROUP`, `XACK`, `XPENDING`, and `XAUTOCLAIM`. If you need to manage multiple consumers, inspect pending work, recover from crashes, preserve event history, and measure lag, Streams may fit better than assembling List + Hash + Sorted Set + scripts yourself.
 
-Tuy nhiên, dùng Streams cũng **không tự mang lại exactly-once** cho hệ thống bên ngoài Redis. Việc ghi nhận kết quả vào database, retry và idempotency vẫn là trách nhiệm thiết kế ứng dụng.
+However, using Streams still **does not automatically provide exactly-once** to external systems outside Redis. Writing database results, retries, and idempotency remain application design responsibilities.
 
-## 8. Thứ tự FIFO, LIFO và mức độ công bằng
+## 8. FIFO, LIFO Ordering, and Fairness
 
-Với List, thứ tự nhận job phụ thuộc **cặp hướng producer/consumer**:
+With Lists, job claim order depends on the **producer/consumer direction pair**:
 
-| Producer | Consumer | Thứ tự xử lý thông thường |
+| Producer | Consumer | Typical processing order |
 | --- | --- | --- |
-| `LPUSH ready id` | `LMOVE ready processing RIGHT LEFT` | FIFO: phần tử được push trước nằm ở đuôi và được lấy trước |
-| `RPUSH ready id` | `LMOVE ready processing LEFT RIGHT` | FIFO: phần tử được append trước nằm ở đầu và được lấy trước |
-| `LPUSH ready id` | `LMOVE ready processing LEFT LEFT` | LIFO: phần tử mới thường lấy trước |
-| `RPUSH ready id` | `LMOVE ready processing RIGHT RIGHT` | LIFO: phần tử mới thường lấy trước |
+| `LPUSH ready id` | `LMOVE ready processing RIGHT LEFT` | FIFO: earlier pushed items sit at the tail and are claimed first |
+| `RPUSH ready id` | `LMOVE ready processing LEFT RIGHT` | FIFO: earlier appended items sit at the head and are claimed first |
+| `LPUSH ready id` | `LMOVE ready processing LEFT LEFT` | LIFO: newer items are usually claimed first |
+| `RPUSH ready id` | `LMOVE ready processing RIGHT RIGHT` | LIFO: newer items are usually claimed first |
 
-Tính FIFO ở đây là thứ tự **claim** các phần tử trên một List. Khi có nhiều worker xử lý đồng thời, **thứ tự hoàn tất công việc có thể khác** thứ tự claim: job đơn giản bắt đầu sau có thể hoàn tất trước. Nếu nghiệp vụ yêu cầu hoàn tất đúng thứ tự, cần chiến lược phân vùng một worker cho từng luồng hoặc cơ chế sequencing/coordination, đổi lại giảm song song.
+FIFO here refers to **claim** order on a single List. When multiple workers process concurrently, **job completion order may differ** from claim order: a simpler job started later can finish sooner. If business logic demands strict completion order, partition one worker per stream or add sequencing/coordination, trading off parallelism.
 
-Không dùng một List đơn lẻ như bằng chứng duy nhất về thứ tự toàn cục khi producer ở nhiều node Redis hoặc khi có retry/requeue; job được đưa lại vào ready có thể thay đổi thứ tự xử lý thực tế.
+Do not treat a single List as sole proof of global ordering when producers talk to multiple Redis nodes or when retries/requeues occur; requeued jobs alter actual processing order.
 
-## 9. Redis Cluster: hai key của lệnh phải tương thích hash slot
+## 9. Redis Cluster: Both Keys Must Share a Hash Slot
 
-`LMOVE` và `BLMOVE` đều truy cập **hai Redis key**: nguồn và đích. Trong Redis Cluster chuẩn, lệnh nhiều key phải hoạt động với các key cùng **hash slot**. Nếu source và destination ở slot khác nhau, có thể nhận lỗi:
+`LMOVE` and `BLMOVE` both touch **two Redis keys**: source and destination. In standard Redis Cluster, multi-key commands must operate on keys in the same **hash slot**. If source and destination map to different slots, you receive an error:
 
 ```text
 CROSSSLOT Keys in request don't hash to the same slot
 ```
 
-Hai key có chung prefix không tự động cùng slot:
+Two keys sharing a prefix do not automatically share a slot:
 
 ```text
 jobs:ready
 jobs:processing
 ```
 
-Dùng hash tag của **đúng một hàng đợi logic**:
+Use a hash tag per **single logical queue**:
 
 ```text
 jobs:{email}:ready
@@ -408,67 +408,67 @@ jobs:{invoice}:ready
 jobs:{invoice}:processing
 ```
 
-Hai key có `{email}` cùng hash slot với nhau, nên có thể dùng:
+The two keys with `{email}` share a hash slot, enabling:
 
 ```redis
 BLMOVE jobs:{email}:ready jobs:{email}:processing RIGHT LEFT 5
 ```
 
-Còn các key của `{invoice}` có thể nằm ở slot khác để phân tán tải. Không đặt mọi queue dưới một hash tag chung `{all}` nếu việc đó tạo hot slot. Khi có nhiều tenant hoặc queue, chọn tag theo phạm vi nghiệp vụ cần di chuyển nguyên tử.
+Meanwhile, `{invoice}` keys can reside in another slot to distribute load. Do not put every queue under a shared `{all}` tag if doing so creates a hot slot. With multiple tenants or queues, choose tags scoped to the business unit that needs atomic moves.
 
-### 9.1. Cluster không giải quyết hot key tự động
+### 9.1. Cluster does not solve hot keys automatically
 
-Một List ready có lưu lượng rất cao vẫn thuộc **một Redis node** tại một thời điểm, dù cluster có hàng chục node. Cần quan sát lệnh/giây, CPU, memory và độ trễ của node đó. Khi thực sự cần phân tán, có thể tạo nhiều queue theo shard, tenant hoặc nhóm việc rồi điều phối consumer đọc các queue tương ứng. Điều này ảnh hưởng thứ tự toàn cục và logic recovery, nên cần đo và phân tích trước khi chia.
+A high-traffic ready List still lives on **one Redis node** at a time, even in a cluster of dozens of nodes. Monitor commands/sec, CPU, memory, and latency on that node. When distribution is truly needed, create multiple queues by shard, tenant, or job group and route consumers accordingly. This affects global ordering and recovery logic, so measure and analyze before splitting.
 
-Trong failover hoặc resharding, client có thể cần xử lý `MOVED`/`ASK`, kết nối lại và trường hợp kết quả `BLMOVE` không xác định do mất phản hồi. Dùng Redis client cluster-aware có hỗ trợ blocking command theo phiên bản triển khai; không suy ra mọi thư viện sẽ tự phục hồi trạng thái chờ.
+During failover or resharding, clients may need to handle `MOVED`/`ASK`, reconnect, and deal with indeterminate `BLMOVE` results due to lost replies. Use a cluster-aware Redis client that supports blocking commands in your deployed version; do not assume every library restores blocked waits automatically.
 
-## 10. TTL, kích thước List và vòng đời dữ liệu
+## 10. TTL, List Size, and Data Lifecycle
 
-TTL của Redis áp dụng lên **key chứa toàn bộ List**, không phải mặc định mỗi phần tử. Các điểm cần nhớ:
+Redis TTL applies to the **key holding the entire List**, not per element by default. Key points:
 
-- `LPUSH`, `RPUSH`, `LPOP`, `RPOP`, `LMOVE`, `BLMOVE` thay đổi phần tử trong List; các thao tác in-place thường **giữ TTL đang có** của key còn tồn tại.
-- Nếu List nguồn hết phần tử sau khi chuyển, key nguồn có thể biến mất. Lần tạo mới sau đó không tự khôi phục TTL cũ.
-- Nếu List đích chưa có, Redis tạo nó khi chuyển phần tử; **đừng giả định TTL của nguồn được sao chép sang đích**.
-- Khi một key chứa List hết hạn, **mọi phần tử còn lại** bị xóa theo vòng đời key. Đặt TTL trên ready/processing queue có thể làm mất job chưa được xử lý.
-- Không dùng `EXPIRE` trên queue chỉ để giới hạn số item nếu ứng dụng cần bảo đảm không mất job; hãy thiết kế retention và cơ chế xử lý backlog riêng.
+- `LPUSH`, `RPUSH`, `LPOP`, `RPOP`, `LMOVE`, `BLMOVE` modify elements inside a List; in-place updates normally **preserve the existing TTL** of an existing key.
+- If the source List empties after a move, the source key can disappear. Creating it again later does not restore the old TTL.
+- If the destination List does not exist yet, Redis creates it upon moving an element; **do not assume source's TTL is copied to destination**.
+- When a List key expires, **all remaining elements** are deleted with the key. Setting a TTL on ready/processing queues can discard unprocessed jobs.
+- Do not use `EXPIRE` on a queue just to limit item counts if the application must never drop jobs; design retention and backlog management explicitly.
 
-### 10.1. Nên giữ payload và ID ở đâu?
+### 10.1. Where should payloads and IDs live?
 
-Nếu mỗi phần tử List là JSON lớn, việc di chuyển và lưu trữ có thể tạo áp lực bộ nhớ, network khi trả về và thời gian giải mã. Một lựa chọn là:
+If each List element is a large JSON document, moving and storing them puts pressure on memory, response bandwidth, and decoding time. An alternative is:
 
 ```text
-jobs:{email}:ready       -> List các ID: job:101, job:102...
-jobs:{email}:processing  -> List các ID đã claim
+jobs:{email}:ready       -> List of IDs: job:101, job:102...
+jobs:{email}:processing  -> List of claimed IDs
 jobs:{email}:payload     -> Hash: job:101 → serialized payload
 jobs:{email}:attempts    -> Hash: job:101 → "2"
 ```
 
-Với mô hình này, cần quản lý vòng đời payload tách biệt: chỉ xóa payload khi job đã hoàn tất và không còn cần retry. Nếu payload hết TTL trước khi job được lấy từ processing, recovery có thể chỉ còn ID mà không có dữ liệu làm việc. **Không có bước di chuyển nào tự tạo TTL đồng bộ trên tất cả key liên quan**; ứng dụng hoặc script phải thiết kế rõ.
+In this model, manage payload lifecycle separately: only delete payloads once jobs are complete and retries are no longer needed. If a payload's TTL expires before the job is pulled from processing, recovery may find an ID with no work data. **No move operation automatically synchronizes TTL across related keys**; the application or script must design it explicitly.
 
-## 11. Độ phức tạp và ảnh hưởng hiệu năng
+## 11. Complexity and Performance Impact
 
-Theo tài liệu Redis, `LMOVE` và `BLMOVE` có **độ phức tạp O(1)** cho việc chuyển một phần tử theo cấu trúc List. Đây là chi phí xử lý lệnh khi có phần tử, không phải khẳng định mọi request sẽ hoàn tất trong vài microsecond.
+Per Redis documentation, `LMOVE` and `BLMOVE` have **O(1) time complexity** for moving one element within the List structure. That is the command processing cost when an element is present, not a promise that every request completes in microseconds.
 
-| Yếu tố | Tác động |
+| Factor | Impact |
 | --- | --- |
-| Số lượng phần tử đã có trong source/destination | Thao tác lấy/chèn ở hai đầu không phải duyệt toàn List |
-| Nguồn rỗng với `BLMOVE` | Có thể chờ đến timeout; thời gian thực tế không còn là chỉ chi phí thuật toán |
-| Kích thước mỗi phần tử | Dữ liệu được trả về qua mạng; payload lớn làm tốn băng thông và giải mã |
-| Nhiều worker blocking đồng thời | Mỗi worker có nhu cầu connection và trạng thái chờ trên server |
-| Mỗi job gọi Redis nhiều lần | Round-trip và connection pool có thể trở thành bottleneck |
-| Nhiều queue trên một node | CPU, memory, eviction, persistence và các lệnh khác ảnh hưởng p95/p99 |
-| `LRANGE processing 0 -1` trên List lớn | Có thể trả toàn bộ backlog, chi phí theo số phần tử |
-| Recovery quét toàn bộ List | Có thể tốn tài nguyên; danh sách lớn nên duyệt/giới hạn hợp lý |
+| Number of existing elements in source/destination | Head/tail pop and push do not scan the entire List |
+| Empty source with `BLMOVE` | Can wait up to timeout; wall-clock time is no longer just algorithmic cost |
+| Element size | Returned over the network; large payloads consume bandwidth and decoding time |
+| Many concurrently blocking workers | Each worker needs a connection and server-side waiting state |
+| Multiple Redis calls per job | Round-trips and connection pool contention can become bottlenecks |
+| Many queues on one node | CPU, memory, eviction, persistence, and other commands affect p95/p99 |
+| `LRANGE processing 0 -1` on a large List | Can return the whole backlog, scaling with element count |
+| Recovery scanning an entire List | Resource intensive; large lists should be scanned/bounded appropriately |
 
-Một List processing có hàng triệu job có thể khiến việc “đếm” bằng `LLEN` rẻ nhưng việc “liệt kê toàn bộ” bằng `LRANGE ... 0 -1` rất đắt. Cần phân biệt O(1) của `LMOVE` với O(N) của thao tác xử lý hàng loạt phần tử sau đó.
+A processing List with millions of jobs makes counting with `LLEN` cheap while listing all with `LRANGE ... 0 -1` is very expensive. Distinguish the O(1) cost of `LMOVE` from the O(N) cost of subsequent batch operations.
 
-### 11.1. Không tăng số worker vô hạn
+### 11.1. Do not scale worker count indefinitely
 
-Mỗi worker tăng độ đồng thời và có thể tăng thông lượng, nhưng cũng sử dụng connection, CPU, memory và tài nguyên downstream như database, HTTP API. Nếu Redis hoặc service xử lý dữ liệu đã bão hòa, thêm worker có thể làm tăng retry và độ trễ. Đo throughput thực, độ dài ready/processing, thời gian xử lý và số job quá hạn để xác định mức đồng thời phù hợp.
+Each worker increases concurrency and can raise throughput, but also consumes connections, CPU, memory, and downstream resources like databases or HTTP APIs. If Redis or downstream services are already saturated, adding workers can increase retries and latency. Measure actual throughput, ready/processing depths, processing duration, and expired-job counts to choose the right concurrency level.
 
-## 12. Java Jedis: nhận một job bằng BLMOVE rồi xác nhận
+## 12. Java Jedis: Claiming a Job with BLMOVE and Acknowledging
 
-Ví dụ sau dùng Jedis đồng bộ, với `JedisPool` được khởi tạo khi ứng dụng start. Phương thức và enum được minh họa cho các phiên bản Jedis hỗ trợ `BLMOVE`; hãy đối chiếu chữ ký API với phiên bản trong dự án.
+The following example uses synchronous Jedis, with `JedisPool` initialized at application startup. Methods and enums reflect Jedis versions supporting `BLMOVE`; verify API signatures against your project's version.
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -488,7 +488,7 @@ public final class QueueConsumer {
     public boolean consumeOne() {
         String jobId;
 
-        // Connection này có thể bị giữ ở trạng thái blocking tối đa 5 giây.
+        // This connection may remain blocked for up to 5 seconds.
         try (Jedis jedis = pool.getResource()) {
             jobId = jedis.blmove(
                 READY,
@@ -500,18 +500,18 @@ public final class QueueConsumer {
         }
 
         if (jobId == null) {
-            return false; // Không có phần tử trước khi hết timeout.
+            return false; // No element arrived before timeout.
         }
 
-        // Hàm nghiệp vụ cần xử lý lại cùng ID một cách an toàn.
+        // Business handler must handle duplicate execution of the same ID safely.
         processIdempotently(jobId);
 
-        // Chỉ ACK sau khi công việc đã thành công.
+        // ACK only after work has succeeded.
         try (Jedis jedis = pool.getResource()) {
             long removed = jedis.lrem(PROCESSING, 1L, jobId);
             if (removed != 1L) {
-                // Có thể đã được recovery/worker khác can thiệp;
-                // cần điều tra trước khi coi là đã ACK.
+                // Recovery or another worker may have intervened;
+                // investigate before treating as ACKed.
                 throw new IllegalStateException("Job not found in processing");
             }
         }
@@ -520,21 +520,21 @@ public final class QueueConsumer {
     }
 
     private void processIdempotently(String jobId) {
-        // Minh họa: thực tế gọi domain service có idempotency key = jobId.
+        // Illustrative: in production, call domain service with idempotency key = jobId.
         System.out.println("Process " + jobId);
     }
 }
 ```
 
-**Giới hạn của ví dụ:** `processIdempotently` chỉ là chỗ đặt logic nghiệp vụ; code không tạo metadata lease, không chạy recovery và không đảm bảo exactly-once. Nếu worker chết sau `BLMOVE` nhưng trước `LREM`, job ở processing chờ công việc khôi phục. Nếu lỗi xảy ra sau khi logic nghiệp vụ hoàn tất nhưng trước ack, một worker khác có thể xử lý lại cùng ID.
+**Limitations of this example:** `processIdempotently` is only a placeholder for business logic; the code does not create lease metadata, run recovery, or guarantee exactly-once. If the worker crashes after `BLMOVE` but before `LREM`, the job stays in processing awaiting recovery. If failure occurs after business logic completes but before ack, another worker may reprocess the same ID.
 
-### 12.1. Pool và timeout
+### 12.1. Pools and timeouts
 
-Với nhiều worker gọi `BLMOVE` trong một pool nhỏ, các connection có thể bị chiếm bởi blocking waits và khiến các endpoint HTTP phải chờ mượn connection. Tách pool dành cho worker hoặc dùng connection quản lý chuyên dụng khi cần. Timeout đọc của Jedis phải dài hơn khoảng chờ blocking cộng thêm biên dự phòng; điều chỉnh theo network và khả năng failover của môi trường.
+With many workers calling `BLMOVE` on a small pool, connections can all be tied up in blocking waits, stalling HTTP endpoints waiting to borrow connections. Separate worker pools or use dedicated managed connections when needed. Jedis read timeout must exceed the blocking wait interval plus a safety buffer; tune for your environment's network and failover characteristics.
 
-Không dùng `BLMOVE ... 0` rồi giả định worker có thể shutdown tức thời. Một blocking call vô hạn có thể cần đóng connection hoặc dùng timeout hữu hạn để kiểm tra tín hiệu dừng.
+Do not call `BLMOVE ... 0` assuming workers can shut down instantaneously. An infinite blocking call may require closing the connection or using a finite timeout to check stop signals.
 
-### 12.2. Producer Java đơn giản
+### 12.2. Simple Java producer
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -558,25 +558,25 @@ public final class QueueProducer {
 }
 ```
 
-Ứng dụng phải đảm bảo `jobId` là ID duy nhất của một công việc logic. Trong Java thật, kiểm tra tính duy nhất/idempotency phải được thiết kế tại nơi tạo job hoặc ở transaction/nguồn dữ liệu có thẩm quyền; `LPUSH` tự nó vẫn chấp nhận cùng một chuỗi nhiều lần.
+The application must ensure `jobId` uniquely identifies a logical unit of work. In production Java, uniqueness/idempotency checks must be designed at job creation or in an authoritative transaction/data store; `LPUSH` itself gladly accepts the same string multiple times.
 
-## 13. Quan sát và xử lý sự cố
+## 13. Observability and Troubleshooting
 
-Một queue có thể hoạt động bình thường dù List processing đôi khi có phần tử: đó là các job đang được nhận. Điều đáng quan tâm là **số job kẹt quá lâu**, không chỉ số lượng tuyệt đối.
+A queue can be completely healthy even while the processing List temporarily holds elements: those are jobs currently claimed. What matters is **how many jobs are stuck too long**, not raw counts alone.
 
-| Cần quan sát | Lệnh / nguồn số liệu | Ý nghĩa |
+| What to observe | Command / metric source | Meaning |
 | --- | --- | --- |
-| Số job sẵn sàng | `LLEN ready` | Backlog chờ claim |
-| Số job đang xử lý | `LLEN processing` | Cần kết hợp tuổi job; không phải mọi item đều bị kẹt |
-| Job đầu/cuối vài vị trí | `LRANGE key 0 9` hoặc `LRANGE key -10 -1` | Kiểm tra mẫu, tránh lấy toàn List |
-| Thời gian Redis thực thi lệnh | `INFO commandstats`, `SLOWLOG GET 10` | Không bao gồm thời gian blocking chờ như thời gian thực thi lệnh thường |
-| Số client đang chặn | `INFO clients` → `blocked_clients` | Tăng theo consumer sử dụng lệnh blocking; phải đối chiếu tải |
-| Socket và loại lệnh | `CLIENT LIST` | Kiểm tra client, trạng thái và các chỉ số buffer |
-| Memory List | `MEMORY USAGE key` | Có overhead và cơ chế lấy mẫu |
-| Độ trễ ứng dụng | Metric Java p50/p95/p99, lỗi và số lần retry | Tách wait-for-job khỏi thời gian xử lý job |
-| Trạng thái recovery | Metric số job quá lease, requeued, attempts, dead-letter | Redis List không cung cấp sẵn mọi thông tin này |
+| Ready jobs count | `LLEN ready` | Backlog awaiting claim |
+| In-flight jobs count | `LLEN processing` | Interpret alongside job age; not every item is stuck |
+| Sample first/last few positions | `LRANGE key 0 9` or `LRANGE key -10 -1` | Inspect samples without fetching whole List |
+| Redis command execution time | `INFO commandstats`, `SLOWLOG GET 10` | Does not count blocking wait time as active CPU execution |
+| Blocked client count | `INFO clients` → `blocked_clients` | Scales with blocking consumers; correlate with load |
+| Sockets and command types | `CLIENT LIST` | Inspect clients, flags, and buffer metrics |
+| List memory | `MEMORY USAGE key` | Includes overhead and sampling behavior |
+| Application latency | Java p50/p95/p99, errors, retry counts | Separate wait-for-job from job-processing time |
+| Recovery health | Metrics for lease-expired, requeued, attempts, dead-letter | Redis Lists do not provide these out of the box |
 
-Ví dụ truy vấn trên Redis test:
+Sample queries on test Redis:
 
 ```redis
 LLEN lab:list:006:ready
@@ -587,29 +587,29 @@ INFO commandstats
 SLOWLOG GET 10
 ```
 
-`SLOWLOG` chủ yếu ghi thời gian xử lý lệnh trên server, không bao gồm mạng; với lệnh blocking, thời gian chờ dữ liệu không nên bị hiểu là CPU đã bận xử lý trong toàn bộ khoảng chờ. Khi worker báo “BLMOVE 5 giây rất chậm”, phải phân biệt **queue đang rỗng và timeout đúng thiết kế** với **Redis xử lý chậm**.
+`SLOWLOG` mainly records server-side command execution time, excluding network; for blocking commands, time spent waiting for data should not be mistaken for CPU busy spinning the whole time. When workers report "5-second BLMOVE is slow", distinguish **an empty queue timing out as designed** from **Redis processing slowly**.
 
-### 13.1. Triệu chứng và hướng phân tích
+### 13.1. Symptoms and analysis
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra / hướng xử lý |
+| Symptom | Possible cause | Check / remediation |
 | --- | --- | --- |
-| `LMOVE` trả `nil` | Nguồn rỗng hoặc không tồn tại | `LLEN`, producer, tên key và thứ tự ghi |
-| `BLMOVE` trả `nil` sau 5 giây | Không có phần tử trong khoảng chờ | Kiểm tra tốc độ producer và shutdown behavior |
-| `WRONGTYPE` | Một key bị dùng làm String/Hash thay vì List | `TYPE source` / `TYPE destination`, quy ước namespace |
-| `CROSSSLOT` | Hai key khác slot trên Redis Cluster | Hash tag cùng đơn vị queue |
-| Java timeout trước timeout của `BLMOVE` | Driver/socket timeout cấu hình ngắn | Đồng bộ các timeout theo tầng |
-| Ready giảm, processing tăng mãi | Worker nhận nhưng không ACK, hoặc downstream lỗi | Lease, job age, lỗi xử lý và recovery |
-| Một job xử lý hai lần | Retry hoặc requeue trong khi worker cũ còn chạy | Idempotency/fencing/dedup |
-| Queue không mất job nhưng hệ thống vẫn không bền vững | Persistence/replication chưa đáp ứng yêu cầu | Kiểm tra AOF/RDB, failover và backup |
-| List có hàng triệu item, endpoint giám sát chậm | Dùng `LRANGE 0 -1` thay vì `LLEN`/lấy mẫu | Giới hạn phạm vi đọc |
+| `LMOVE` returns `nil` | Source empty or missing | `LLEN`, producer, key name, and insertion direction |
+| `BLMOVE` returns `nil` after 5s | No element arrived in wait window | Check producer rate and shutdown loop |
+| `WRONGTYPE` | A key holds String/Hash instead of List | `TYPE source` / `TYPE destination`, namespace conventions |
+| `CROSSSLOT` | Two keys in different Redis Cluster slots | Hash tag per queue unit |
+| Java times out before `BLMOVE` timeout | Driver/socket timeout configured too short | Align timeouts across layers |
+| Ready drops, processing grows unbounded | Workers claim without ACKing, or downstream errors | Leases, job ages, processing errors, and recovery |
+| Same job processed twice | Retries or requeue while old worker still running | Idempotency/fencing/dedup |
+| Queue keeps jobs yet state is still lost | Persistence/replication inadequate | Review AOF/RDB, failover, and backups |
+| Million-item List slows monitoring endpoint | Using `LRANGE 0 -1` instead of `LLEN`/sampling | Bound read range |
 
-## 14. Bài thực hành trên Redis riêng
+## 14. Hands-On Lab on an Isolated Redis Instance
 
-Thực hiện trên instance Redis test có hỗ trợ Redis 6.2+, không xóa dữ liệu ngoài prefix `lab:list:006:`. Mỗi đoạn có kỳ vọng rõ để có thể tự đối chiếu.
+Run on a test Redis 6.2+ instance, deleting nothing outside the `lab:list:006:` prefix. Each section states clear expectations to verify against.
 
-### 14.1. Quan sát bốn hướng LMOVE
+### 14.1. Observing the four LMOVE directions
 
-Khởi tạo List:
+Initialize Lists:
 
 ```redis
 RPUSH lab:list:006:from A B C
@@ -619,9 +619,9 @@ LRANGE lab:list:006:from 0 -1
 LRANGE lab:list:006:to 0 -1
 ```
 
-Kỳ vọng lấy `C`, nguồn `[A, B]`, đích `[C, X, Y]`.
+Expect `C`, source `[A, B]`, destination `[C, X, Y]`.
 
-Để thử một tổ hợp khác, **xóa đúng hai key thử nghiệm và tạo lại cùng dữ liệu**:
+To try another combination, **delete just the two test keys and recreate the same data**:
 
 ```redis
 UNLINK lab:list:006:from lab:list:006:to
@@ -632,21 +632,21 @@ LRANGE lab:list:006:from 0 -1
 LRANGE lab:list:006:to 0 -1
 ```
 
-Kỳ vọng lấy `A`, nguồn `[B, C]`, đích `[X, Y, A]`.
+Expect `A`, source `[B, C]`, destination `[X, Y, A]`.
 
-### 14.2. Thử BLMOVE không có nguồn
+### 14.2. Testing BLMOVE with a missing source
 
-Trên một Redis test, dùng key chưa tồn tại:
+On test Redis, use a non-existent key:
 
 ```redis
 BLMOVE lab:list:006:empty lab:list:006:processing RIGHT LEFT 3
 ```
 
-Lệnh có thể chờ khoảng 3 giây rồi trả `nil`. Không cần chạy `KEYS *` để xác nhận; dùng `EXISTS` hoặc `LLEN` trên đúng key.
+The command waits around 3 seconds and returns `nil`. Do not run `KEYS *` to confirm; use `EXISTS` or `LLEN` on the exact key.
 
-### 14.3. Thử thức dậy khi producer ghi dữ liệu
+### 14.3. Testing wakeup when a producer writes data
 
-Mở hai terminal cùng kết nối Redis test.
+Open two terminals connected to test Redis.
 
 **Terminal A:**
 
@@ -654,13 +654,13 @@ Mở hai terminal cùng kết nối Redis test.
 BLMOVE lab:list:006:wakeup lab:list:006:processing RIGHT LEFT 10
 ```
 
-**Terminal B** (gửi trong thời gian terminal A còn chờ):
+**Terminal B** (send while terminal A is still waiting):
 
 ```redis
 LPUSH lab:list:006:wakeup job:201
 ```
 
-Terminal A thường trả `job:201` ngay sau khi dữ liệu đến, không cần đợi hết 10 giây. Kiểm tra:
+Terminal A normally returns `job:201` immediately once data arrives, without waiting the full 10 seconds. Verify:
 
 ```redis
 LLEN lab:list:006:wakeup
@@ -668,9 +668,9 @@ LRANGE lab:list:006:processing 0 -1
 LREM lab:list:006:processing 1 job:201
 ```
 
-Nếu terminal B gửi quá muộn, terminal A đã hết timeout; chạy lại trong khoảng chờ để quan sát cơ chế blocking.
+If terminal B sends too late, terminal A has already timed out; rerun within the wait window to observe blocking wakeup.
 
-### 14.4. Mẫu nhận job và ACK
+### 14.4. Claim and ACK pattern
 
 ```redis
 LPUSH lab:list:006:ready job:301 job:302 job:303
@@ -680,9 +680,9 @@ LRANGE lab:list:006:processing 0 -1
 LREM lab:list:006:processing 1 job:301
 ```
 
-Kỳ vọng `job:301` được lấy trước vì producer dùng `LPUSH` và consumer lấy từ `RIGHT`. Lệnh `LREM` chỉ tượng trưng cho **ACK sau khi đã xử lý thành công**; đừng dùng nó trước bước nghiệp vụ thực tế.
+Expect `job:301` to be popped first because the producer used `LPUSH` and the consumer pops from `RIGHT`. `LREM` represents **ACK after successful processing**; never run it before the actual business step.
 
-### 14.5. Dọn bài thực hành
+### 14.5. Cleaning up the lab
 
 ```redis
 UNLINK lab:list:006:demo lab:list:006:src lab:list:006:dst
@@ -691,63 +691,63 @@ UNLINK lab:list:006:empty lab:list:006:processing lab:list:006:wakeup
 UNLINK lab:list:006:ready
 ```
 
-Chỉ dọn các key bạn vừa tạo và sở hữu trên instance test. Không dùng `FLUSHDB`, `FLUSHALL` hay xóa namespace khác.
+Delete only the keys you created and own on the test instance. Never run `FLUSHDB`, `FLUSHALL`, or delete other namespaces.
 
-## 15. Sai lầm thường gặp và cách tránh
+## 15. Common Pitfalls and How to Avoid Them
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Đảo nhầm `RIGHT LEFT` thành `LEFT RIGHT` | Thứ tự claim và vị trí processing khác dự kiến | Vẽ List trái→phải và kiểm thử mỗi hướng |
-| Dùng `RPOP` rồi `LPUSH` tách rời | Job có thể mất khỏi cả hai List khi crash | Dùng một `LMOVE` / `BLMOVE` |
-| Cho rằng chuyển vào processing đồng nghĩa xử lý hoàn tất | Không có ACK/recovery | Chỉ `LREM` sau xử lý thành công |
-| Dùng cùng một giá trị cho nhiều job | `LREM 1` có thể xác nhận nhầm | Job ID duy nhất, payload tách biệt |
-| Dùng `BLMOVE` trong pool HTTP quá nhỏ | Connection bị chiếm chờ; request khác đợi pool | Pool/connection consumer riêng |
-| Client read timeout ngắn hơn `BLMOVE timeout` | Timeout giả do cấu hình | Thống nhất thời hạn theo từng tầng |
-| Requeue bằng `LREM` rồi `LPUSH` riêng | Có khoảng mất job khi recovery chết | Script/Function nguyên tử có kiểm tra |
-| Không bảo vệ khỏi worker cũ chạy tiếp | Xử lý lặp sau requeue | Lease + idempotency/fencing |
-| Lưu cả payload lớn trong List | Tăng memory và kích thước phản hồi | Lưu ID, payload ở nơi có vòng đời phù hợp |
-| Cho ready/processing hết TTL không kiểm soát | Mất công việc chưa xử lý | Quản lý TTL/retention tách biệt |
-| Dùng hai key khác slot trong Cluster | `CROSSSLOT` | Hash tag theo hàng đợi |
-| Gọi `LRANGE processing 0 -1` liên tục | Đọc mọi job, tốn thời gian và bandwidth | `LLEN`, lấy mẫu có giới hạn, metadata lease |
-| Coi kết quả blocking timeout là Redis CPU chậm | Chẩn đoán sai | Đo riêng thời gian chờ job và thời gian xử lý |
+| Mixing up `RIGHT LEFT` and `LEFT RIGHT` | Claim order and processing placement differ from expected | Sketch the List left→right and test each direction |
+| Using separate `RPOP` then `LPUSH` | Job can be lost from both Lists on crash | Use a single `LMOVE` / `BLMOVE` |
+| Assuming moving to processing means completion | Missing ACK/recovery | Run `LREM` only after successful processing |
+| Reusing the same value across multiple jobs | `LREM 1` may ack the wrong job | Unique job IDs, separate payloads |
+| Calling `BLMOVE` on a tiny HTTP pool | Connections tied up waiting; other requests wait on pool | Dedicated consumer pool/connections |
+| Client read timeout shorter than `BLMOVE timeout` | Spurious timeouts from misconfiguration | Align timeouts across layers |
+| Requeuing via separate `LREM` then `LPUSH` | Job-loss gap if recovery crashes | Atomic conditional script/Function |
+| Not guarding against stale workers continuing | Duplicate execution after requeue | Leases + idempotency/fencing |
+| Storing huge payloads directly in Lists | High memory usage and large replies | Store IDs, keep payloads elsewhere with proper lifecycle |
+| Letting ready/processing expire via unchecked TTL | Unprocessed work lost | Separate TTL/retention management |
+| Using two keys in different Cluster slots | `CROSSSLOT` | Hash tag per queue |
+| Calling `LRANGE processing 0 -1` repeatedly | Scans every job, wastes time and bandwidth | `LLEN`, bounded sampling, lease metadata |
+| Mistaking blocking timeouts for high Redis CPU | Misdiagnosis | Measure job wait time separately from processing time |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** List nguồn `[A, B, C]` và đích `[X, Y]`. Sau `LMOVE source destination RIGHT LEFT`, hai danh sách và phản hồi là gì?
+**Question 1.** Source List `[A, B, C]` and destination `[X, Y]`. After `LMOVE source destination RIGHT LEFT`, what are the two lists and the reply?
 
-**Câu 2.** Khi nguồn rỗng, `LMOVE` khác `BLMOVE ... 5` như thế nào? `BLMOVE ... 0` có ý nghĩa gì?
+**Question 2.** When source is empty, how does `LMOVE` differ from `BLMOVE ... 5`? What does `BLMOVE ... 0` mean?
 
-**Câu 3.** Với producer dùng `LPUSH`, cần chọn hướng nào của `BLMOVE` để worker claim job theo FIFO?
+**Question 3.** With a producer using `LPUSH`, which directions should `BLMOVE` use so workers claim jobs in FIFO order?
 
-**Câu 4.** Vì sao `RPOP ready` rồi `LPUSH processing` riêng có thể làm mất job khi worker crash? `LMOVE` giải quyết được phần nào?
+**Question 4.** Why can separate `RPOP ready` and `LPUSH processing` lose a job on worker crash? What part does `LMOVE` solve?
 
-**Câu 5.** Worker nhận `job:101` từ `BLMOVE` rồi hoàn thành nghiệp vụ, nhưng crash trước `LREM processing 1 job:101`. Điều gì xảy ra nếu recovery requeue job đó?
+**Question 5.** A worker claims `job:101` via `BLMOVE` and completes the business work, but crashes before `LREM processing 1 job:101`. What happens if recovery requeues that job?
 
-**Câu 6.** `BLMOVE` có thể tự phát hiện job xử lý quá lâu và đưa lại ready không? Những thành phần bổ sung cần có?
+**Question 6.** Can `BLMOVE` automatically detect overdue processing jobs and return them to ready? What additional components are needed?
 
-**Câu 7.** Nếu hai key `jobs:ready` và `jobs:processing` nằm trên hai slot của Redis Cluster, vấn đề gì xảy ra? Cho một cách đổi tên key phù hợp.
+**Question 7.** If `jobs:ready` and `jobs:processing` land on two different Redis Cluster slots, what happens? Give an appropriate key renaming fix.
 
-**Câu 8.** Source List có TTL còn 30 giây, destination chưa tồn tại. Sau khi chuyển một phần tử, có được giả định destination tự nhận TTL 30 giây không?
+**Question 8.** Source List has 30 seconds of TTL left and destination does not exist yet. After moving one element, can you assume destination automatically inherits the 30-second TTL?
 
-**Câu 9.** Tại sao dùng `BLMOVE` timeout 10 giây nhưng đặt command read timeout của Java là 1 giây có thể làm worker liên tục báo lỗi?
+**Question 9.** Why can using a 10-second `BLMOVE` timeout while setting Java command read timeout to 1 second cause workers to fail repeatedly?
 
-**Câu 10.** Khi nào Redis Streams phù hợp hơn List + `BLMOVE`, và dùng Streams có tự bảo đảm exactly-once với database ngoài Redis không?
+**Question 10.** When are Redis Streams a better fit than List + `BLMOVE`, and does using Streams automatically guarantee exactly-once with an external database outside Redis?
 
-**Gợi ý trả lời:** (1) Trả `C`; nguồn `[A, B]` và đích `[C, X, Y]`. (2) `LMOVE` trả `nil` ngay; `BLMOVE` chờ đến 5 giây; timeout 0 có thể chờ vô hạn. (3) `RIGHT LEFT` để lấy phần tử cũ ở đuôi. (4) Crash giữa hai lệnh làm job biến mất; `LMOVE` chuyển nguyên tử. (5) Job có thể xử lý lại; phải có idempotency. (6) Không; cần metadata, lease, watchdog, requeue có kiểm tra. (7) `CROSSSLOT`; dùng `jobs:{email}:ready` và `jobs:{email}:processing`. (8) Không, TTL không tự sao chép giữa key. (9) Java timeout trước khi Redis hết thời gian chờ hợp lệ. (10) Streams có consumer groups, pending/ack/claim nhưng nghiệp vụ ngoài Redis vẫn cần idempotency.
+**Answer hints:** (1) Returns `C`; source `[A, B]` and destination `[C, X, Y]`. (2) `LMOVE` returns `nil` immediately; `BLMOVE` waits up to 5 seconds; timeout 0 can wait indefinitely. (3) `RIGHT LEFT` to pop the oldest element from the tail. (4) A crash between the two commands drops the job; `LMOVE` moves atomically. (5) The job may be processed again; idempotency is required. (6) No; requires metadata, leases, watchdog/reaper, and conditional requeue. (7) `CROSSSLOT`; use `jobs:{email}:ready` and `jobs:{email}:processing`. (8) No, TTL does not copy between keys automatically. (9) Java times out before Redis finishes a legitimate wait window. (10) Streams have consumer groups, pending/ack/claim, though external systems outside Redis still require idempotency.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis LMOVE — cú pháp, bốn hướng và độ phức tạp](https://redis.io/docs/latest/commands/lmove/)
-- [Redis BLMOVE — blocking, timeout và phản hồi](https://redis.io/docs/latest/commands/blmove/)
-- [Redis RPOPLPUSH — lệnh cũ và thay thế bằng LMOVE](https://redis.io/docs/latest/commands/rpoplpush/)
-- [Redis BRPOPLPUSH — lệnh cũ và thay thế bằng BLMOVE](https://redis.io/docs/latest/commands/brpoplpush/)
-- [Redis Lists — cấu trúc dữ liệu và mẫu hàng đợi](https://redis.io/docs/latest/develop/data-types/lists/)
-- [Redis reliable queue pattern — xử lý và khôi phục](https://redis.io/docs/latest/commands/rpoplpush/)
-- [Redis LREM — xác nhận bằng cách bỏ job khỏi processing](https://redis.io/docs/latest/commands/lrem/)
-- [Redis EXPIRE — TTL của key](https://redis.io/docs/latest/commands/expire/)
-- [Redis Streams và consumer groups](https://redis.io/docs/latest/develop/data-types/streams/)
-- [Redis XAUTOCLAIM — chuyển lại pending message trong Streams](https://redis.io/docs/latest/commands/xautoclaim/)
-- [Redis Cluster specification — hash slot và multi-key command](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
+- [Redis LMOVE — syntax, four directions, and complexity](https://redis.io/docs/latest/commands/lmove/)
+- [Redis BLMOVE — blocking, timeout, and replies](https://redis.io/docs/latest/commands/blmove/)
+- [Redis RPOPLPUSH — legacy command and replacement with LMOVE](https://redis.io/docs/latest/commands/rpoplpush/)
+- [Redis BRPOPLPUSH — legacy command and replacement with BLMOVE](https://redis.io/docs/latest/commands/brpoplpush/)
+- [Redis Lists — data structure and queue patterns](https://redis.io/docs/latest/develop/data-types/lists/)
+- [Redis reliable queue pattern — processing and recovery](https://redis.io/docs/latest/commands/rpoplpush/)
+- [Redis LREM — acknowledging by removing job from processing](https://redis.io/docs/latest/commands/lrem/)
+- [Redis EXPIRE — key TTL](https://redis.io/docs/latest/commands/expire/)
+- [Redis Streams and consumer groups](https://redis.io/docs/latest/develop/data-types/streams/)
+- [Redis XAUTOCLAIM — reclaiming pending messages in Streams](https://redis.io/docs/latest/commands/xautoclaim/)
+- [Redis Cluster specification — hash slots and multi-key commands](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
 - [Redis Jedis — Java client](https://redis.io/docs/latest/develop/clients/jedis/)
 
-**Ghi nhớ:** `LMOVE`/`BLMOVE` giúp chuyển **một phần tử nguyên tử giữa hai List**. Lợi ích của `BLMOVE` là đợi dữ liệu thay vì polling. Để xây dựng một hàng đợi nghiệp vụ đáng tin cậy, cần thêm ACK, phục hồi job kẹt, giới hạn retry, idempotency và chính sách lưu bền phù hợp; chỉ chọn List khi những trách nhiệm đó được thiết kế rõ ràng.
+**Key takeaway:** `LMOVE`/`BLMOVE` **atomically move a single element between two Lists**. `BLMOVE`'s advantage is waiting for data instead of polling. To build a reliable business queue, you still need ACKs, stuck-job recovery, retry limits, idempotency, and appropriate persistence policies; choose Lists only when those responsibilities are explicitly designed.

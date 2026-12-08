@@ -1,10 +1,10 @@
-# Tài liệu tự sinh
+# Documentation Generation
 
-## 1. Tài liệu tự sinh là gì?
+## 1. What is Documentation Generation?
 
-Tài liệu tự sinh (documentation generation) là quá trình tạo tài liệu từ mã nguồn, cấu trúc chương trình, schema, metadata hoặc mô hình ngữ nghĩa bằng công cụ tự động. Trong hệ sinh thái DSL (Domain-Specific Language), tài liệu tự sinh giúp biến các khai báo và quy tắc trong ngôn ngữ thành hướng dẫn, reference và mô tả có thể đọc được bởi developer, người vận hành hoặc chuyên gia nghiệp vụ.
+Documentation generation is the automated process of producing documentation from source code, program structures, schemas, metadata, or semantic models. In a Domain-Specific Language (DSL) ecosystem, documentation generation turns language declarations and rules into human-readable guides, references, and descriptions for developers, operators, or domain experts.
 
-Ví dụ, một DSL định nghĩa:
+For example, consider a DSL defining:
 
 ~~~text
 namespace sales;
@@ -16,81 +16,81 @@ type Order {
 }
 
 rule high-value-order {
-    description: "Yêu cầu kiểm tra thủ công với đơn hàng giá trị cao."
+    description: "Require manual review for high-value orders."
     when order.total > money(10000000, VND)
     then requireManualReview(order.id)
 }
 ~~~
 
-Một documentation generator có thể tạo:
+A documentation generator can produce:
 
-- Trang reference cho kiểu Order, gồm các field, kiểu dữ liệu và mô tả.
-- Trang giải thích rule high-value-order, điều kiện kích hoạt và hành động.
-- Danh sách function được dùng trong DSL.
-- Sơ đồ quan hệ giữa type, rule và module.
-- Ví dụ mã nguồn và liên kết tới vị trí khai báo.
+- A reference page for type `Order` listing fields, types, and descriptions.
+- A page explaining `high-value-order`, its trigger condition, and its action.
+- A catalog of functions available in the DSL.
+- Relationship diagrams linking types, rules, and modules.
+- Source code examples linked to their declaration locations.
 
-Tài liệu được sinh có thể ở dạng Markdown, HTML, JSON reference data hoặc định dạng phù hợp với hệ thống tài liệu của dự án. Điểm quan trọng là nội dung được tạo từ nguồn có cấu trúc, giúp giảm việc viết lại thông tin đã tồn tại trong DSL.
+Generated docs can be emitted as Markdown, HTML, JSON reference data, or formats matching the project's documentation stack. Crucially, the content is derived from structured sources, reducing duplication of facts already expressed in the DSL.
 
-Tài liệu tự sinh không có nghĩa mọi nội dung đều phải được tạo hoàn toàn bằng máy. Một hệ thống tốt thường kết hợp mô tả do con người viết với thông tin máy có thể trích xuất như tên, kiểu, chữ ký, quan hệ, ví dụ và vị trí nguồn.
+Documentation generation does not mean every word is machine-written. Strong systems combine human-authored prose with machine-extracted facts such as names, types, signatures, relationships, examples, and source positions.
 
-## 2. Vì sao DSL cần tài liệu tự sinh?
+## 2. Why Does a DSL Need Documentation Generation?
 
-DSL thường chứa các quy tắc nghiệp vụ, khai báo kiểu, function, module và cấu hình mà nhiều nhóm cùng sử dụng. Khi chương trình phát triển, việc duy trì tài liệu thủ công dễ dẫn đến chênh lệch giữa tài liệu và hành vi thực tế.
+DSLs capture business rules, type declarations, functions, modules, and configurations shared across teams. As programs evolve, maintaining docs manually causes documentation to drift out of sync with actual behavior.
 
-Tài liệu tự sinh mang lại các lợi ích:
+Documentation generation provides key benefits:
 
-1. **Giảm thông tin trùng lặp:** tên, kiểu, chữ ký và cấu trúc có thể được trích xuất trực tiếp từ source hoặc symbol index.
-2. **Giữ tài liệu đồng bộ:** thay đổi khai báo có thể làm tài liệu được tạo lại trong cùng pipeline.
-3. **Tăng khả năng khám phá:** người dùng có thể tìm type, function, rule và module theo cấu trúc.
-4. **Hỗ trợ onboarding:** người mới có thể xem API reference, ví dụ và quy ước của DSL.
-5. **Hỗ trợ vận hành:** tài liệu rule giúp hiểu điều kiện và hành động được cấu hình.
-6. **Tăng khả năng truy nguyên:** trang tài liệu có thể liên kết tới file và dòng nguồn.
-7. **Hỗ trợ kiểm tra thay đổi:** diff tài liệu có thể cho thấy API hoặc schema công khai đã thay đổi.
+1. **Less duplication:** names, types, signatures, and structure are extracted straight from source or symbol indexes.
+2. **Stays in sync:** declaration changes regenerate docs in the same build pipeline.
+3. **Improved discoverability:** users can browse types, functions, rules, and modules structurally.
+4. **Faster onboarding:** newcomers can inspect API references, examples, and DSL conventions.
+5. **Operational clarity:** rule documentation explains configured conditions and actions.
+6. **Traceability:** reference pages link back to exact source files and lines.
+7. **Change visibility:** documentation diffs highlight public API or schema shifts during reviews.
 
-Ví dụ, nếu function calculateTax đổi tham số từ Order sang Invoice, tài liệu API được sinh lại có thể thể hiện thay đổi chữ ký ngay trong pull request. Reviewer có thể nhận ra ảnh hưởng tới người dùng DSL trước khi phát hành.
+For instance, if `calculateTax` changes its parameter from `Order` to `Invoice`, regenerated API docs immediately reveal the signature change in the pull request, alerting reviewers to downstream impact prior to release.
 
-## 3. Các loại tài liệu có thể được tạo
+## 3. Types of Documentation That Can Be Generated
 
-Một DSL có thể tạo nhiều loại tài liệu khác nhau:
+A DSL can produce several documentation artifacts:
 
-| Loại tài liệu | Nội dung | Người đọc chính |
+| Documentation Type | Contents | Primary Audience |
 |---|---|---|
-| Language reference | Keyword, expression, grammar và semantics | Developer DSL |
-| API reference | Function, type, parameter, return type và error | Developer tích hợp |
-| Schema reference | Record, field, enum, constraint và default | Developer và data engineer |
-| Rule catalog | Rule, điều kiện, action, owner và mô tả | Analyst và operator |
-| Module reference | Namespace, import, export và dependency | Developer |
-| Configuration reference | Các trường cấu hình và giá trị hợp lệ | Người vận hành |
-| Example gallery | Chương trình mẫu theo use case | Người học DSL |
-| Architecture reference | Quan hệ giữa module, type và thành phần | Maintainer |
-| Change reference | Thay đổi API, schema và language version | Người nâng cấp |
+| Language reference | Keywords, expressions, grammar, and semantics | DSL developers |
+| API reference | Functions, types, parameters, return types, and errors | Integration developers |
+| Schema reference | Records, fields, enums, constraints, and defaults | Developers and data engineers |
+| Rule catalog | Rules, conditions, actions, owners, and descriptions | Analysts and operators |
+| Module reference | Namespaces, imports, exports, and dependencies | Developers |
+| Configuration reference | Config fields and valid values | Operators |
+| Example gallery | Sample programs organized by use case | DSL learners |
+| Architecture reference | Relationships among modules, types, and components | Maintainers |
+| Change reference | Changes across APIs, schemas, and language versions | Upgraders |
 
-Không nên tạo một trang duy nhất chứa mọi thông tin nếu người đọc có nhu cầu khác nhau. Có thể sinh nhiều trang liên kết từ cùng một document model.
+Avoid cramming everything onto a single page when readers have distinct needs. Generate multiple linked pages from one shared document model.
 
-## 4. Nguồn dữ liệu cho documentation generator
+## 4. Data Sources for a Documentation Generator
 
-Tài liệu có thể được tạo từ nhiều nguồn. Mỗi nguồn cung cấp một loại thông tin:
+Documentation can draw from several sources, each contributing specific facts:
 
-| Nguồn | Thông tin có thể trích xuất |
+| Source | Extractable Information |
 |---|---|
-| DSL source | Khai báo, comment, literal và cấu trúc |
-| AST/CST | Cây cú pháp, vị trí nguồn và quan hệ node |
-| Symbol index | Tên, kind, chữ ký, visibility và references |
-| Type system | Kiểu, constraint, overload và subtype |
-| Schema registry | Field, enum, default và validation rule |
-| Runtime registry | Function tích hợp, capability và hành vi |
-| Metadata | Owner, version, category, stability và lifecycle |
-| Example files | Chương trình mẫu và kết quả mong đợi |
-| Build configuration | Module, dependency và phiên bản |
+| DSL source | Declarations, comments, literals, and structure |
+| AST/CST | Syntax trees, source locations, and node relationships |
+| Symbol index | Names, kinds, signatures, visibility, and references |
+| Type system | Types, constraints, overloads, and subtypes |
+| Schema registry | Fields, enums, defaults, and validation rules |
+| Runtime registry | Built-in functions, capabilities, and behaviors |
+| Metadata | Owners, versions, categories, stability, and lifecycle |
+| Example files | Sample programs and expected results |
+| Build configuration | Modules, dependencies, and versions |
 
-Một nguồn sự thật nên được xác định cho từng loại thông tin. Ví dụ, chữ ký function nên lấy từ declaration hoặc symbol model, trong khi mô tả nghiệp vụ có thể lấy từ documentation comment. Nếu cùng một thông tin được sao chép vào nhiều file, cần quy định nguồn nào được ưu tiên khi có xung đột.
+Establish one source of truth for each kind of fact. For example, function signatures should come from declarations or the symbol model, while business explanations come from documentation comments. If identical facts appear in multiple places, specify precedence rules for conflicts.
 
-### 4.1. Source comments và documentation comments
+### 4.1. Source Comments vs. Documentation Comments
 
-Comment thông thường có thể chỉ dành cho người đọc source. Documentation comment là comment được gắn với declaration và được generator trích xuất.
+Ordinary comments serve readers viewing source files. Documentation comments attach to declarations and are extracted by the generator.
 
-Ví dụ:
+For example:
 
 ~~~text
 /**
@@ -106,11 +106,11 @@ function calculateTax(order: Order): Money {
 }
 ~~~
 
-Generator có thể gắn comment này với symbol calculateTax. Khi render API reference, nó tạo phần mô tả, tham số và kiểu trả về.
+The generator associates this comment with the `calculateTax` symbol, extracting the summary, parameters, and return description when rendering API references.
 
-### 4.2. Metadata có cấu trúc
+### 4.2. Structured Metadata
 
-Một số thông tin khó biểu diễn trong văn xuôi có thể được ghi bằng annotation hoặc metadata:
+Facts awkward to express in prose can be captured via annotations or metadata:
 
 ~~~text
 @category "Order Processing"
@@ -120,17 +120,17 @@ Một số thông tin khó biểu diễn trong văn xuôi có thể được ghi
 function calculateTax(order: Order): Money;
 ~~~
 
-Metadata giúp generator tạo bảng phân loại, nhãn phiên bản, trạng thái ổn định hoặc thông tin sở hữu. Cần định nghĩa schema cho annotation để tránh các giá trị tùy ý và không nhất quán.
+Metadata lets generators produce categorized indexes, version badges, stability tags, and ownership labels. Define a schema for annotations to prevent arbitrary, inconsistent values.
 
-### 4.3. Runtime registry
+### 4.3. Runtime Registries
 
-Nếu DSL cho phép gọi function tích hợp được đăng ký từ ứng dụng chủ, một phần API không nằm trong source DSL. Documentation generator có thể lấy chữ ký và mô tả từ function registry hoặc extension metadata.
+If a DSL calls host-registered built-in functions, part of the API lives outside DSL source files. The documentation generator can pull signatures and descriptions from the function registry or extension metadata.
 
-Không nên chỉ liệt kê function trong registry mà không xác định function đó có được export cho người dùng DSL hay không. Một runtime có thể chứa helper nội bộ không phải public API.
+Do not blindly list every function in the registry without checking whether it is exported to DSL users; runtimes often contain internal helpers not meant as public API.
 
-## 5. Pipeline tạo tài liệu
+## 5. Documentation Generation Pipeline
 
-Một documentation pipeline điển hình:
+A typical documentation pipeline:
 
 ~~~mermaid
 flowchart TD
@@ -145,35 +145,35 @@ flowchart TD
     I --> J["Validation and build checks"]
 ~~~
 
-Các bước chính:
+Core steps:
 
-1. **Thu thập đầu vào:** xác định source, module, schema, metadata và example.
-2. **Phân tích:** parse DSL và tạo AST hoặc CST.
-3. **Trích xuất symbol:** thu thập declaration, type, signature, visibility và source location.
-4. **Bổ sung ngữ nghĩa:** resolve import, type, reference và runtime function.
-5. **Tạo document model:** chuyển thông tin thành cấu trúc trung gian dành cho tài liệu.
-6. **Resolve links:** tạo liên kết tới type, function, module và source location.
-7. **Render:** dùng template để tạo Markdown, HTML hoặc dữ liệu có cấu trúc.
-8. **Validate:** kiểm tra liên kết, ví dụ, metadata và output.
-9. **Đóng gói artifact:** chuẩn bị tập file tài liệu cho bước sử dụng tiếp theo.
+1. **Collect inputs:** gather sources, modules, schemas, metadata, and examples.
+2. **Parse:** parse DSL code into an AST or CST.
+3. **Extract symbols:** gather declarations, types, signatures, visibility, and source spans.
+4. **Enrich semantics:** resolve imports, types, references, and runtime functions.
+5. **Build document model:** convert facts into an intermediate doc-centric structure.
+6. **Resolve links:** wire links to types, functions, modules, and source positions.
+7. **Render:** apply templates to emit Markdown, HTML, or structured data.
+8. **Validate:** verify links, examples, metadata, and generated outputs.
+9. **Package artifacts:** prepare output files for downstream consumption.
 
-Tách document model khỏi renderer giúp một nguồn dữ liệu có thể được xuất ra nhiều định dạng mà không phải viết lại logic trích xuất.
+Decoupling the document model from renderers lets one data model output multiple formats without duplicating extraction logic.
 
-## 6. Tạo document model
+## 6. Building the Document Model
 
-Document model là cấu trúc trung gian mô tả nội dung cần hiển thị. Nó có thể gồm:
+The document model is an intermediate structure representing content to display. It may include:
 
-- Document và section.
-- Heading, paragraph và list.
-- Code example.
-- API item hoặc schema item.
-- Table.
-- Link và cross-reference.
-- Warning, note và deprecation notice.
-- Source location.
-- Metadata cho navigation hoặc search.
+- Documents and sections.
+- Headings, paragraphs, and lists.
+- Code examples.
+- API or schema items.
+- Tables.
+- Links and cross-references.
+- Warnings, notes, and deprecation notices.
+- Source locations.
+- Metadata for navigation or search.
 
-Ví dụ model cho function:
+Example function model:
 
 ~~~text
 ApiDocument
@@ -194,60 +194,60 @@ ApiDocument
     line: 12
 ~~~
 
-Renderer có thể chuyển model này thành bảng Markdown, trang HTML có anchor hoặc JSON dùng cho search index.
+Renderers can turn this model into Markdown tables, anchored HTML pages, or JSON search indexes.
 
-Document model nên chứa dữ liệu đã resolve ở mức cần thiết. Ví dụ, parameter type Order có thể mang symbol reference tới trang Order thay vì chỉ lưu chuỗi "Order". Điều này giúp renderer tạo cross-link chính xác.
+The document model should hold resolved symbol data where needed—for example, parameter type `Order` can carry a symbol reference to the `Order` page rather than a plain `"Order"` string so renderers emit accurate cross-links.
 
-## 7. Trích xuất API reference
+## 7. Extracting API References
 
-API reference mô tả những thành phần mà người dùng DSL có thể gọi hoặc tham chiếu.
+API references document components that DSL users can invoke or reference.
 
-Với function, các thông tin thường gồm:
+For functions, details typically include:
 
-- Tên và qualified name.
-- Chữ ký đầy đủ.
-- Parameter và kiểu.
+- Name and qualified name.
+- Full signature.
+- Parameters and types.
 - Return type.
-- Overload.
-- Generic constraint nếu có.
+- Overloads.
+- Generic constraints if any.
 - Visibility.
-- Exception hoặc error có thể phát sinh.
-- Side effect hoặc capability cần thiết.
-- Mô tả, ví dụ và phiên bản xuất hiện.
+- Potential exceptions or errors.
+- Required side effects or capabilities.
+- Descriptions, examples, and introduction version.
 
-Ví dụ:
+For example:
 
 ~~~text
 function requireManualReview(orderId: OrderId): ReviewRequest
 ~~~
 
-Trang reference có thể hiển thị:
+A reference page might present:
 
-| Thành phần | Nội dung |
+| Item | Content |
 |---|---|
-| Function | requireManualReview |
-| Parameter | orderId: OrderId |
-| Return | ReviewRequest |
-| Capability | review:create |
-| Side effect | Tạo yêu cầu xét duyệt |
+| Function | `requireManualReview` |
+| Parameter | `orderId: OrderId` |
+| Return | `ReviewRequest` |
+| Capability | `review:create` |
+| Side effect | Creates a review request |
 | Stability | Stable |
 
-Với overload, generator nên tạo một mục tổng quan và liệt kê từng signature. Không nên gộp các overload vào một chữ ký giả định vì điều đó có thể che giấu khác biệt về kiểu và hành vi.
+For overloads, generate an overview entry listing each signature individually. Never collapse overloads into one synthetic signature, as that hides type and behavioral differences.
 
-## 8. Tạo tài liệu cho type và schema
+## 8. Generating Type and Schema Documentation
 
-Type reference mô tả record, class, enum, union, interface hoặc kiểu miền. Một trang type có thể chứa:
+Type references document records, classes, enums, unions, interfaces, or domain types. A type page may include:
 
-- Mô tả tổng quan.
-- Field hoặc property.
-- Kiểu của từng field.
-- Optionality và default.
-- Constraint hoặc validation rule.
-- Quan hệ kế thừa hoặc composition.
-- Ví dụ khởi tạo.
-- Liên kết tới type liên quan.
+- Overview description.
+- Fields or properties.
+- Field types.
+- Optionality and defaults.
+- Constraints or validation rules.
+- Inheritance or composition relationships.
+- Initialization examples.
+- Links to related types.
 
-Ví dụ:
+For example:
 
 ~~~text
 /**
@@ -267,111 +267,111 @@ type Order {
 }
 ~~~
 
-Tài liệu sinh ra có thể tạo bảng:
+Generated documentation can build a table:
 
-| Field | Type | Mô tả |
+| Field | Type | Description |
 |---|---|---|
-| id | OrderId | Định danh ổn định của đơn hàng |
-| total | Money | Tổng tiền theo currency của đơn |
-| status | OrderStatus | Trạng thái xử lý hiện tại |
+| `id` | `OrderId` | Stable order identifier |
+| `total` | `Money` | Total amount in the order currency |
+| `status` | `OrderStatus` | Current processing state |
 
-Nếu schema có constraint như total không âm, generator nên hiển thị constraint trong phần riêng. Không nên chỉ ghi kiểu Money nếu người dùng cần biết giới hạn giá trị.
+If a schema imposes constraints like non-negative totals, display them in a dedicated section rather than listing only `Money` when users need value bounds.
 
-## 9. Tạo rule catalog cho DSL nghiệp vụ
+## 9. Generating Rule Catalogs for Business DSLs
 
-Với DSL dạng rule hoặc policy, tài liệu tự sinh có thể là catalog phục vụ cả developer lẫn người vận hành.
+For rule or policy DSLs, generated docs act as a catalog serving both developers and operators.
 
-Một rule entry có thể gồm:
+A rule entry can cover:
 
-- Rule ID và tên hiển thị.
-- Mô tả nghiệp vụ.
-- Trigger hoặc điều kiện.
+- Rule ID and display name.
+- Business description.
+- Trigger or condition.
 - Action.
 - Input data.
-- Dependency.
-- Owner hoặc nhóm chịu trách nhiệm.
-- Priority hoặc execution order.
-- Trạng thái enabled/disabled.
-- Version và ngày hiệu lực nếu có.
+- Dependencies.
+- Owner or responsible team.
+- Priority or execution order.
+- Enabled/disabled status.
+- Version and effective dates if applicable.
 
-Ví dụ:
+For example:
 
 ~~~text
 @category "Fraud Prevention"
 @owner "Risk Operations"
 @since "3.0"
 rule high-value-order {
-    description: "Đưa đơn hàng có giá trị lớn vào quy trình kiểm tra."
+    description: "Route high-value orders into manual review."
     when order.total > money(10000000, VND)
     then requireManualReview(order.id)
 }
 ~~~
 
-Generator có thể tạo trang catalog:
+The generator can emit a catalog page:
 
-| Thuộc tính | Giá trị |
+| Property | Value |
 |---|---|
-| Rule | high-value-order |
+| Rule | `high-value-order` |
 | Category | Fraud Prevention |
 | Owner | Risk Operations |
 | Since | 3.0 |
-| Condition | order.total lớn hơn 10.000.000 VND |
-| Action | requireManualReview(order.id) |
+| Condition | `order.total` greater than 10,000,000 VND |
+| Action | `requireManualReview(order.id)` |
 
-Nếu condition được hiển thị dưới dạng câu tự nhiên, generator cần có bộ chuyển đổi có quy tắc. Không nên tự suy diễn diễn giải nghiệp vụ từ mọi biểu thức phức tạp nếu không thể bảo đảm đúng nghĩa. Trong trường hợp đó, dùng description do tác giả cung cấp và hiển thị source expression bên cạnh.
+If conditions are rendered as prose, use rule-based converters. Never guess business meanings from arbitrary complex expressions unless accuracy is guaranteed; instead, display the author's `description` alongside the raw source expression.
 
-## 10. Documentation comments và tag conventions
+## 10. Documentation Comments and Tag Conventions
 
-Một quy ước comment thống nhất giúp generator tạo tài liệu có chất lượng.
+Consistent comment conventions raise documentation quality.
 
-Các tag có thể dùng:
+Useful tags include:
 
-| Tag | Ý nghĩa |
+| Tag | Meaning |
 |---|---|
-| @param | Mô tả tham số |
-| @return | Mô tả giá trị trả về |
-| @throws | Lỗi có thể phát sinh |
-| @example | Ví dụ sử dụng |
-| @see | Liên kết tới symbol liên quan |
-| @since | Phiên bản xuất hiện |
-| @deprecated | Trạng thái lỗi thời và hướng thay thế |
-| @category | Nhóm tài liệu |
-| @owner | Nhóm chịu trách nhiệm |
-| @stability | Mức độ ổn định |
-| @requires | Capability hoặc dependency cần có |
+| `@param` | Parameter description |
+| `@return` | Return value description |
+| `@throws` | Potential errors raised |
+| `@example` | Usage example |
+| `@see` | Cross-reference to related symbols |
+| `@since` | Version introduced |
+| `@deprecated` | Deprecation status and replacement |
+| `@category` | Documentation group |
+| `@owner` | Owning team |
+| `@stability` | Stability level |
+| `@requires` | Required capabilities or dependencies |
 
-Đây là một convention minh họa; DSL có thể chọn tên tag khác. Điều quan trọng là tag phải được định nghĩa trong grammar hoặc metadata schema và được validate.
+These tags are illustrative; DSLs may choose other names, provided they are defined in the grammar or metadata schema and validated.
 
-### 10.1. Kiểm tra tính đầy đủ
+### 10.1. Completeness Checks
 
-Generator có thể phát cảnh báo nếu public function thiếu mô tả, parameter không có document hoặc type không có ví dụ. Đây là kiểm tra tài liệu, không phải thay thế kiểm tra cú pháp hay kiểu.
+Generators can warn when public functions lack descriptions, parameters go undocumented, or types lack examples. These are documentation checks, not substitutes for syntax or type checking.
 
-Chính sách có thể khác nhau theo visibility:
+Policies can vary by visibility:
 
-- Public API yêu cầu mô tả và ví dụ.
-- Internal helper chỉ cần mô tả ngắn.
-- Experimental API cần nhãn cảnh báo.
-- Deprecated API cần chỉ dẫn thay thế.
+- Public APIs require descriptions and examples.
+- Internal helpers need brief descriptions only.
+- Experimental APIs require warning badges.
+- Deprecated APIs require migration pointers.
 
-Không nên tự tạo mô tả giả như "This function does something" chỉ để lấp trường trống. Thiếu tài liệu nên được thể hiện rõ để tác giả bổ sung.
+Never auto-fill blank fields with filler text like `"This function does something"`. Missing docs should stay visibly flagged so authors fill them in.
 
-### 10.2. Markdown trong documentation comment
+### 10.2. Markdown in Documentation Comments
 
-Cho phép Markdown trong comment giúp tác giả viết danh sách, link và code block. Tuy nhiên, cần giới hạn hoặc sanitize HTML nhúng nếu output được render trên website.
+Supporting Markdown inside comments lets authors write lists, links, and code blocks. However, escape or sanitize embedded HTML when rendering onto public websites.
 
-Parser nên giữ source span của comment và biết comment gắn với declaration nào. Một comment nằm giữa hai declaration không nên tự động gắn vào cả hai nếu ngôn ngữ không định nghĩa như vậy.
+The parser should preserve comment source spans and bind each comment to the right declaration. A comment sitting between two declarations must not attach to both unless defined by language rules.
 
-## 11. Sinh ví dụ và code sample
+## 11. Generating Examples and Code Samples
 
-Ví dụ là phần quan trọng của tài liệu DSL. Generator có thể lấy example từ:
+Examples are vital to DSL documentation. Generators can gather examples from:
 
-- Code block trong documentation comment.
-- File example riêng.
-- Test fixture đã được xác nhận.
-- Snippet được trích xuất từ source.
-- Mẫu được tạo từ schema hoặc function signature.
+- Code blocks inside documentation comments.
+- Standalone example files.
+- Verified test fixtures.
+- Extracted source snippets.
+- Samples synthesized from schemas or function signatures.
 
-Ví dụ function:
+Function example:
 
 ~~~text
 /**
@@ -383,7 +383,7 @@ Ví dụ function:
 function calculateTax(order: Order): Money;
 ~~~
 
-Một example có thể mang metadata:
+An example can carry metadata:
 
 ~~~yaml
 id: calculate-tax-basic
@@ -393,34 +393,34 @@ languageVersion: 2
 expected: valid
 ~~~
 
-### 11.1. Kiểm tra ví dụ có thể chạy
+### 11.1. Verifying Runnable Examples
 
-Nếu example được quảng bá là runnable, pipeline có thể:
+When an example is marked runnable, the pipeline can:
 
-1. Parse example.
-2. Resolve dependency.
-3. Type-check hoặc validate.
-4. Chạy trong sandbox nếu cần.
-5. So sánh output với kết quả mong đợi.
+1. Parse the example.
+2. Resolve dependencies.
+3. Type-check or validate it.
+4. Run it in a sandbox if needed.
+5. Compare actual output with expected results.
 
-Không phải code block nào cũng là chương trình hoàn chỉnh. Có thể phân biệt snippet minh họa, snippet cần context và example chạy độc lập bằng metadata rõ ràng.
+Not every code block is a standalone program. Use explicit metadata to distinguish illustrative snippets, context-dependent snippets, and self-contained runnable examples.
 
-### 11.2. Không làm lộ dữ liệu thật
+### 11.2. Never Expose Real Data
 
-Example không nên lấy dữ liệu production có thông tin cá nhân hoặc bí mật. Dùng fixture tổng hợp, dữ liệu đã ẩn danh hoặc ví dụ giả lập. Generator không nên tự đưa giá trị từ database thật vào tài liệu.
+Examples must never use production data containing personal information or secrets. Use synthetic fixtures, anonymized data, or mock values. Never pull live database records into generated docs.
 
-## 12. Cross-reference và liên kết giữa các trang
+## 12. Cross-References and Inter-Page Links
 
-Tài liệu API hữu ích khi người đọc có thể đi từ một symbol tới các symbol liên quan.
+API documentation becomes far more useful when readers can jump from one symbol to related symbols.
 
-Ví dụ:
+For example:
 
-- Function calculateTax liên kết tới type Order.
-- Field total liên kết tới type Money.
-- Rule high-value-order liên kết tới function requireManualReview.
-- Module sales.tax liên kết tới các declaration được export.
+- Function `calculateTax` links to type `Order`.
+- Field `total` links to type `Money`.
+- Rule `high-value-order` links to function `requireManualReview`.
+- Module `sales.tax` links to its exported declarations.
 
-Một link model có thể chứa:
+A link model can store:
 
 ~~~text
 Link
@@ -429,40 +429,40 @@ Link
   anchor: field-total
 ~~~
 
-### 12.1. Resolve link
+### 12.1. Resolving Links
 
-Link resolver cần:
+A link resolver needs to:
 
-1. Tìm symbol đích theo identity.
-2. Xác định trang tài liệu được tạo cho symbol.
-3. Tạo đường dẫn tương đối hoặc URL theo output format.
-4. Tạo anchor ổn định.
-5. Xác định cách xử lý symbol không có trang riêng.
+1. Locate the target symbol by identity.
+2. Identify the generated doc page for that symbol.
+3. Compute the relative path or URL for the output format.
+4. Generate stable anchors.
+5. Handle symbols that do not have dedicated pages.
 
-Không nên tạo link chỉ bằng cách nối tên symbol vào file path nếu tên có ký tự đặc biệt hoặc nhiều symbol cùng tên.
+Avoid building links simply by concatenating symbol names into file paths, as special characters or colliding names will break them.
 
-### 12.2. Anchor ổn định
+### 12.2. Stable Anchors
 
-Anchor có thể dựa trên qualified name và symbol kind. Nếu chỉ dùng tên ngắn, hai overload hoặc hai module cùng tên có thể tạo anchor trùng nhau.
+Anchors can derive from qualified names and symbol kinds. Short names alone cause anchor collisions across overloads or modules.
 
-Khi symbol đổi tên, anchor có thể thay đổi. Nếu tài liệu được liên kết từ bên ngoài, có thể duy trì redirect hoặc alias anchor trong một khoảng thời gian.
+If a symbol is renamed, anchors may change. For externally linked docs, consider maintaining redirects or anchor aliases for a transition period.
 
-### 12.3. Liên kết tới source
+### 12.3. Links to Source
 
-Trang tài liệu có thể liên kết tới file nguồn trong repository hoặc editor. Cần tạo URL theo repository và revision cụ thể nếu muốn link luôn trỏ đúng phiên bản. Link tới nhánh thay đổi liên tục có thể dẫn tới source khác với tài liệu đã sinh.
+Doc pages can link to source files in repositories or editors. Tie URLs to specific commits or revisions so links always match the documented version rather than pointing at moving branches.
 
-## 13. Sinh sơ đồ và biểu đồ quan hệ
+## 13. Generating Diagrams and Relationship Charts
 
-Từ AST, symbol index hoặc dependency graph, generator có thể tạo sơ đồ:
+From the AST, symbol index, or dependency graph, generators can emit diagrams for:
 
-- Module dependency.
-- Type inheritance hoặc composition.
-- Function call graph.
-- Rule dependency.
-- Data flow giữa các bước workflow.
-- Quan hệ giữa schema và field.
+- Module dependencies.
+- Type inheritance or composition.
+- Function call graphs.
+- Rule dependencies.
+- Data flow across workflow steps.
+- Schema and field relationships.
 
-Ví dụ dependency:
+Dependency example:
 
 ~~~mermaid
 flowchart TD
@@ -472,26 +472,26 @@ flowchart TD
     B --> E["Money"]
 ~~~
 
-Sơ đồ giúp người đọc hiểu cấu trúc nhanh, nhưng cần kiểm soát kích thước. Với graph lớn, nên tạo nhiều sơ đồ theo module hoặc cung cấp trang tương tác có khả năng lọc.
+Diagrams clarify structure quickly, though size must be bounded. For large graphs, split diagrams per module or offer interactive filterable views.
 
-Graph generator cần tránh suy diễn quan hệ chỉ từ tên giống nhau. Cạnh trong sơ đồ nên dựa trên reference đã resolve hoặc dependency được xác định từ build model.
+Graph generators must not infer edges merely from matching names; base edges on resolved references or build-model dependencies.
 
-## 14. Output formats và template
+## 14. Output Formats and Templates
 
-Một document model có thể được render ra nhiều định dạng:
+One document model can render into multiple formats:
 
-| Output | Mục đích |
+| Output | Purpose |
 |---|---|
-| Markdown | Repository, code review và tài liệu dạng text |
-| HTML | Website tài liệu có navigation và search |
-| JSON | Search index, tooling và integration |
-| XML | Hệ thống tài liệu hoặc pipeline yêu cầu XML |
-| PDF | Tài liệu phát hành hoặc lưu trữ cố định |
-| Man page | Tài liệu command-line |
+| Markdown | Repositories, code reviews, and text-based docs |
+| HTML | Documentation websites with navigation and search |
+| JSON | Search indexes, tooling, and integrations |
+| XML | Doc systems or pipelines requiring XML |
+| PDF | Release packages or fixed archival snapshots |
+| Man pages | Command-line documentation |
 
-Renderer có thể dùng template cho page header, API section, type table, example block và footer metadata.
+Renderers can use templates for page headers, API sections, type tables, example blocks, and footers.
 
-Ví dụ cấu trúc Markdown:
+Example Markdown structure:
 
 ~~~text
 # calculateTax
@@ -513,20 +513,20 @@ Calculates tax for an order.
 Money representing the calculated tax.
 ~~~
 
-Template nên tách khỏi extraction logic. Nếu thay đổi giao diện website, không cần thay parser hoặc symbol model. Ngược lại, nếu grammar thay đổi, renderer không cần biết chi tiết cú pháp nếu document model vẫn giữ hợp đồng.
+Separate templates from extraction logic. Changing website styling should not touch parsers or symbol models, and grammar changes should not break renderers if the document model contract holds.
 
-## 15. Navigation, search và mục lục
+## 15. Navigation, Search, and Tables of Contents
 
-Với tài liệu lớn, generator nên tạo navigation:
+For large documentation sets, generators should build navigation:
 
-- Trang tổng quan module.
-- Danh sách type và function.
-- Rule catalog theo category.
-- Trang từng symbol.
-- Index theo chữ cái hoặc prefix.
-- Search index chứa tên, mô tả và metadata.
+- Module overview pages.
+- Type and function listings.
+- Rule catalogs grouped by category.
+- Per-symbol pages.
+- Alphabetical or prefix indexes.
+- Search indexes containing names, summaries, and metadata.
 
-Search index có thể lưu:
+A search index entry might store:
 
 ~~~json
 {
@@ -538,30 +538,30 @@ Search index có thể lưu:
 }
 ~~~
 
-Search nên phân biệt symbol kind và module để kết quả có ngữ cảnh. Khi cùng tên xuất hiện ở nhiều nơi, người dùng cần biết qualified name hoặc container.
+Search should distinguish symbol kinds and modules to provide context when identical names appear in multiple places.
 
-## 16. Source location và truy nguyên
+## 16. Source Locations and Traceability
 
-Tài liệu tự sinh có thể ghi vị trí khai báo:
+Generated docs can cite declaration sites:
 
 ~~~text
 Defined in: src/sales/tax.dsl, line 12
 ~~~
 
-Source location hữu ích cho:
+Source locations aid:
 
-- Mở source từ trang reference.
-- Điều tra lỗi hoặc hành vi rule.
-- Review thay đổi.
-- Truy nguyên tài liệu về revision cụ thể.
+- Jumping directly from docs to source.
+- Investigating rule behavior or bugs.
+- Reviewing changes.
+- Tracing documentation back to exact revisions.
 
-Nếu tài liệu được tạo từ source đã format hoặc từ AST, cần giữ source span qua pipeline. Nếu chỉ lưu tên symbol, có thể không xác định được vị trí chính xác khi có overload hoặc symbol trùng tên.
+If docs come from formatted source or ASTs, carry source spans through the pipeline. Storing only symbol names fails to pinpoint exact sites when overloads or duplicates exist.
 
-Khi sinh URL source, nên gắn commit hoặc revision ID. Với build local, có thể dùng đường dẫn tương đối thay vì đường dẫn tuyệt đối của máy.
+Use revision/commit IDs in remote source URLs, and use relative paths rather than local machine absolute paths in local builds.
 
-## 17. Versioning tài liệu
+## 17. Versioning Documentation
 
-Tài liệu nên chỉ rõ phiên bản DSL hoặc API mà nó mô tả. Một trang reference có thể hiển thị:
+Documentation must declare which DSL or API version it describes:
 
 ~~~text
 Language version: 2
@@ -569,303 +569,303 @@ Runtime API: 3.1
 Generated from revision: a1b2c3d
 ~~~
 
-Các version cần được phân biệt:
+Distinguish between:
 
-- Language version: cú pháp và ngữ nghĩa DSL.
-- Compiler version: phiên bản công cụ tạo artifact.
-- Runtime API version: function và type có sẵn khi chạy.
-- Schema version: cấu trúc dữ liệu được mô tả.
-- Documentation template version: layout và rendering.
+- Language version: DSL syntax and semantics.
+- Compiler version: version of the build tool.
+- Runtime API version: available functions and types at runtime.
+- Schema version: described data structures.
+- Documentation template version: layout and rendering version.
 
-Nếu chỉ ghi compiler version, người đọc có thể không biết tài liệu áp dụng cho runtime API nào.
+Citing only the compiler version leaves readers unsure which runtime API applies.
 
-### 17.1. Tài liệu theo nhiều phiên bản
+### 17.1. Multi-Version Documentation
 
-Khi hỗ trợ nhiều language version, có thể tạo một bộ tài liệu cho từng version hoặc một trang có bộ lọc version. Không nên trộn API của các version mà không đánh dấu, vì người dùng có thể sao chép ví dụ không chạy được trong project hiện tại.
+When supporting multiple language versions, publish separate doc sets per version or provide version filters. Never mix APIs from different versions unmarked, or users will copy samples incompatible with their projects.
 
-### 17.2. Deprecated và removed API
+### 17.2. Deprecated and Removed APIs
 
-Generator có thể hiển thị:
+Generators can surface:
 
-- Deprecated since.
-- Replacement.
-- Planned removal version nếu đã công bố.
-- Migration note.
+- Deprecated since version.
+- Replacement API.
+- Planned removal version if announced.
+- Migration notes.
 
-API đã bị loại bỏ không nên biến mất khỏi mọi tài liệu lịch sử nếu người dùng cần nâng cấp project cũ. Có thể giữ archive theo version.
+Removed APIs should remain accessible in versioned archives so users upgrading older projects can still look them up.
 
-## 18. Deterministic documentation generation
+## 18. Deterministic Documentation Generation
 
-Một documentation generator tốt nên tạo output ổn định khi source, metadata, configuration và tool version giống nhau.
+A good documentation generator produces stable outputs given identical sources, metadata, configurations, and tool versions.
 
-Tính xác định giúp:
+Determinism ensures:
 
-- Git diff chỉ thể hiện thay đổi có ý nghĩa.
-- Build tài liệu có thể tái lập.
-- Cache hoạt động đáng tin cậy.
-- Reviewer nhận ra API thay đổi.
-- Không tạo thay đổi ngẫu nhiên mỗi lần build.
+- Git diffs show only meaningful edits.
+- Documentation builds are reproducible.
+- Caching works reliably.
+- Reviewers immediately see public API changes.
+- Builds do not churn randomly.
 
-Các yếu tố có thể làm output không xác định:
+Sources of non-determinism include:
 
-- Duyệt map hoặc set không có thứ tự.
-- Timestamp hiện tại.
-- Đường dẫn tuyệt đối của máy build.
-- Thứ tự file phụ thuộc filesystem.
-- Locale hoặc timezone của môi trường.
-- Phiên bản template hoặc formatter không được khóa.
-- ID ngẫu nhiên trong anchor.
+- Unordered map or set iteration.
+- Current timestamps.
+- Host absolute paths.
+- Filesystem-dependent file ordering.
+- Environment locale or timezone.
+- Unpinned template or formatter versions.
+- Random anchor IDs.
 
-Nên:
+Best practices:
 
-1. Sắp xếp module và symbol theo quy tắc ổn định.
-2. Dùng qualified name hoặc stable ID cho anchor.
-3. Không chèn thời gian build trừ khi thực sự cần.
-4. Chuẩn hóa encoding và line ending.
-5. Khóa phiên bản renderer và template.
-6. Tránh đưa đường dẫn máy cục bộ vào output.
+1. Sort modules and symbols deterministically.
+2. Derive anchors from qualified names or stable IDs.
+3. Omit build timestamps unless genuinely needed.
+4. Normalize encodings and line endings.
+5. Pin renderer and template versions.
+6. Keep local machine paths out of output.
 
-## 19. Incremental generation và cache
+## 19. Incremental Generation and Caching
 
-Với workspace lớn, tạo lại toàn bộ tài liệu sau mỗi thay đổi có thể tốn thời gian. Incremental generation chỉ tạo lại những trang bị ảnh hưởng.
+In large workspaces, regenerating every page on every edit can be slow. Incremental generation rebuilds only affected pages.
 
-Ví dụ:
+For example:
 
-- Thay đổi comment của function calculateTax: cập nhật trang function và có thể trang module index.
-- Thay đổi public type Order: cập nhật trang Order, các trang tham chiếu chữ ký và search index liên quan.
-- Thay đổi template chung: có thể phải render lại mọi trang.
-- Thay đổi dependency graph: cập nhật module overview và sơ đồ liên quan.
+- Editing a doc comment on `calculateTax` updates the function page and possibly the module index.
+- Editing public type `Order` updates the `Order` page, referencing signatures, and related search index entries.
+- Editing shared templates usually requires re-rendering all pages.
+- Editing the dependency graph updates module overviews and dependency diagrams.
 
-Cache key có thể dựa trên:
+Cache keys can combine:
 
-- Hash nội dung declaration.
-- Hash documentation comment.
+- Content hash of the declaration.
+- Hash of the documentation comment.
 - Symbol model version.
-- Dependency hoặc link target version.
+- Dependency or link target versions.
 - Template version.
 - Renderer version.
-- Output format và configuration.
+- Output format and configuration.
 
-Không nên chỉ cache theo tên file. Một file có thể giữ nguyên tên nhưng thay đổi declaration hoặc comment. Ngược lại, một thay đổi không liên quan trong file không nhất thiết yêu cầu render lại mọi trang nếu document model hỗ trợ tách phần.
+Do not cache solely by filename: a file can keep its name while declarations change, and unrelated edits in one file need not re-render unaffected pages if the document model tracks granularity.
 
-### 19.1. Dependency của tài liệu
+### 19.1. Documentation Dependencies
 
-Trang function có thể phụ thuộc trang type được dùng trong signature. Nếu type đổi tên hoặc chuyển module, link và nội dung reference có thể phải cập nhật dù comment của function không đổi.
+A function page may depend on types used in its signature. If a type is renamed or moved across modules, referencing links and pages must update even if the function's own comment stayed untouched.
 
-Documentation dependency graph giúp xác định trang nào cần render lại khi symbol hoặc metadata thay đổi.
+A documentation dependency graph tracks which pages must re-render when symbols or metadata change.
 
-## 20. Validation tài liệu được sinh
+## 20. Validating Generated Documentation
 
-Tài liệu được tạo tự động vẫn cần kiểm tra cấu trúc và liên kết. Các kiểm tra có thể gồm:
+Generated documentation still requires structural and link checks:
 
-- Public symbol có đủ mô tả theo policy.
-- Tag như param và return khớp chữ ký.
-- Link nội bộ trỏ tới trang hoặc anchor tồn tại.
-- Không có anchor trùng.
-- Example được parse hoặc chạy nếu được đánh dấu runnable.
-- Source link trỏ tới file và revision hợp lệ.
-- Metadata version có mặt.
-- Output không chứa secret hoặc thông tin không được công bố.
-- Markdown/HTML hợp lệ theo renderer.
+- Public symbols carry required descriptions per policy.
+- Tags such as `@param` and `@return` match actual signatures.
+- Internal links resolve to existing pages and anchors.
+- No duplicate anchors exist.
+- Runnable examples parse and pass execution checks.
+- Source links point to valid files and revisions.
+- Version metadata is present.
+- Outputs contain no secrets or restricted data.
+- Emitted Markdown/HTML is valid per renderer rules.
 
-### 20.1. Broken link
+### 20.1. Broken Links
 
-Nếu function A liên kết tới type B nhưng B không có trang được tạo, link resolver cần có chính sách:
+If function A links to type B, which lacks a generated page, the link resolver needs an explicit policy:
 
-- Tạo trang B nếu symbol thuộc phạm vi public.
-- Liên kết tới trang module chứa B.
-- Hiển thị tên không link.
-- Phát diagnostic tài liệu để tác giả xử lý.
+- Generate a page for B if B is public.
+- Link to the module page containing B.
+- Render the name as unlinked text.
+- Emit a documentation diagnostic for authors to fix.
 
-Không nên âm thầm tạo URL giả rồi để người đọc gặp trang 404.
+Never silently emit broken URLs leading to 404 pages.
 
-### 20.2. Documentation coverage
+### 20.2. Documentation Coverage
 
-Có thể đo tỷ lệ public API có mô tả:
+Coverage can measure the share of documented public APIs:
 
 ~~~text
 documented public symbols / total public symbols
 ~~~
 
-Coverage chỉ là chỉ số hiện diện, không đánh giá chất lượng nội dung. Một mô tả có thể tồn tại nhưng không hữu ích. Nên dùng coverage như tín hiệu hỗ trợ, không phải thước đo duy nhất.
+Coverage measures presence only, not prose quality—a present comment can still be unhelpful. Treat coverage as a supporting signal, never the sole metric.
 
-### 20.3. Example validation
+### 20.3. Example Validation
 
-Nếu example được đánh dấu runnable, có thể chạy trong môi trường giới hạn và kiểm tra output. Nếu example chỉ minh họa một fragment, validator cần biết context hoặc fixture cần thiết.
+Run examples flagged as runnable inside constrained environments and assert outputs. For partial illustrative snippets, supply required context or fixtures to the validator.
 
-## 21. Bảo mật và kiểm soát nội dung
+## 21. Security and Content Control
 
-Documentation generator có thể xử lý comment, annotation và metadata do nhiều người viết. Nội dung đó không nên mặc nhiên được tin cậy khi render ra HTML hoặc website.
+Documentation generators ingest comments, annotations, and metadata authored by many contributors. Never implicitly trust that content when rendering HTML or websites.
 
-Các rủi ro:
+Risks include:
 
-- HTML hoặc script độc hại trong comment.
-- Link tới scheme nguy hiểm.
-- Secret vô tình được ghi trong example hoặc metadata.
-- Đường dẫn tuyệt đối làm lộ cấu trúc máy.
-- Source snippet chứa dữ liệu khách hàng.
-- Nội dung markdown gây lỗi hoặc làm hỏng navigation.
+- Malicious HTML or scripts embedded in comments.
+- Links pointing to unsafe URL schemes.
+- Secrets accidentally placed in examples or metadata.
+- Absolute paths leaking host filesystem layout.
+- Source snippets exposing customer data.
+- Malformed Markdown breaking site navigation.
 
-Biện pháp:
+Mitigations:
 
-1. Escape hoặc sanitize HTML theo policy.
-2. Chỉ cho phép URL scheme được hỗ trợ.
-3. Kiểm tra example và metadata trước khi render.
-4. Không đưa secret hoặc dữ liệu production vào tài liệu.
-5. Chuẩn hóa source path thành đường dẫn tương đối.
-6. Kiểm soát nội dung từ plugin hoặc extension.
-7. Giữ quyền truy cập phù hợp với tài liệu nội bộ và public.
+1. Escape or sanitize HTML per policy.
+2. Allow only approved URL schemes.
+3. Scan examples and metadata prior to rendering.
+4. Keep secrets and production data out of docs.
+5. Normalize source paths to relative paths.
+6. Restrict content supplied by plugins or extensions.
+7. Enforce access controls separating internal from public docs.
 
-Nếu documentation được tạo cho nhiều audience, có thể phân loại public, internal và restricted. Không nên xuất mọi symbol trong runtime registry ra tài liệu public.
+If documentation serves multiple audiences, classify items as public, internal, or restricted. Never dump internal runtime registry helpers into public docs.
 
-## 22. Tích hợp vào build và CI
+## 22. Build and CI Integration
 
-Documentation generation thường được tích hợp vào build pipeline như một bước có thể tái lập:
+Documentation generation integrates into build pipelines as a reproducible step:
 
-1. Resolve project configuration và dependency.
-2. Parse DSL source.
-3. Chạy semantic analysis cần thiết.
-4. Tạo document model.
-5. Render các định dạng đã chọn.
-6. Validate links, tags, examples và output.
-7. So sánh diff hoặc kiểm tra artifact có cập nhật.
-8. Lưu output như build artifact cho bước tiếp theo.
+1. Resolve project configuration and dependencies.
+2. Parse DSL sources.
+3. Run required semantic analysis.
+4. Construct the document model.
+5. Render chosen output formats.
+6. Validate links, tags, examples, and outputs.
+7. Check diffs or verify artifacts are up to date.
+8. Save output as build artifacts for downstream stages.
 
-Có thể có hai chế độ:
+Two common modes:
 
-- **Generate mode:** ghi tài liệu mới hoặc cập nhật output.
-- **Check mode:** tạo output trong vùng tạm và báo lỗi nếu khác tài liệu đã commit.
+- **Generate mode:** writes fresh docs or updates existing outputs.
+- **Check mode:** renders to a temporary location and fails if outputs diverge from committed docs.
 
-Check mode hữu ích để phát hiện tài liệu cũ so với source. Pipeline này chỉ tạo và xác nhận artifact; việc phân phối hoặc công bố tài liệu là một hoạt động riêng có thể do hệ thống phát hành quản lý.
+Check mode catches stale committed documentation. This pipeline builds and validates artifacts; publishing or hosting them is a separate release concern.
 
-### 22.1. Khi nào tài liệu nên được commit?
+### 22.1. When Should Generated Docs Be Committed?
 
-Có dự án commit Markdown/HTML được sinh để review cùng source. Dự án khác chỉ lưu artifact trong build output. Quyết định phụ thuộc vào:
+Some teams commit generated Markdown/HTML for code review alongside source code; others keep them purely as build artifacts. Consider:
 
-- Người dùng có cần đọc tài liệu ngay trong repository không?
-- Diff tài liệu có hữu ích trong code review không?
-- Output có ổn định và không quá lớn không?
-- Có thể tái tạo từ source và tool version đã khóa không?
-- Có yêu cầu lưu trữ theo release không?
+- Do readers browse docs directly inside the repository?
+- Are doc diffs helpful during code reviews?
+- Are outputs stable and reasonably sized?
+- Can docs be rebuilt deterministically from pinned source and tool versions?
+- Do release policies require archival copies?
 
-Nếu commit output, cần tránh sửa trực tiếp file sinh. Hãy sửa source comment, metadata, example hoặc template rồi tạo lại.
+If outputs are committed, never hand-edit generated files. Update source comments, metadata, examples, or templates and regenerate.
 
-## 23. Kiểm thử documentation generator
+## 23. Testing a Documentation Generator
 
-Generator cần được kiểm thử cả việc trích xuất thông tin lẫn kết quả render.
+Test both information extraction and rendered outputs.
 
-### 23.1. Extraction test
+### 23.1. Extraction Tests
 
-Tạo fixture DSL có function, type, enum, rule, overload và documentation comment. Xác nhận document model có đúng name, kind, signature, metadata và source location.
+Supply DSL fixtures with functions, types, enums, rules, overloads, and doc comments. Verify the document model holds exact names, kinds, signatures, metadata, and source spans.
 
-### 23.2. Golden-file test
+### 23.2. Golden-File Tests
 
-Sinh tài liệu và so sánh với file kết quả mong đợi. Khi template thay đổi có chủ đích, diff cho reviewer thấy thay đổi layout.
+Generate documentation and compare against golden baselines. Intentional template updates produce clear diffs for reviewers.
 
-### 23.3. Link validation test
+### 23.3. Link Validation Tests
 
-Tạo symbol reference giữa nhiều module và xác nhận link, anchor, relative path được tạo đúng. Thêm trường hợp symbol không được export hoặc trang đích không có.
+Create cross-module symbol references and assert generated links, anchors, and relative paths, including unexported symbols and missing target pages.
 
-### 23.4. Example test
+### 23.4. Example Tests
 
-Parse hoặc chạy example có metadata runnable. Xác nhận output và lỗi được trình bày theo chính sách.
+Parse or execute examples tagged runnable and verify outputs and error reporting follow policy.
 
-### 23.5. Determinism test
+### 23.5. Determinism Tests
 
-Chạy generator nhiều lần với cùng input và cấu hình. Output phải giống nhau theo quy tắc canonical đã chọn.
+Run the generator repeatedly on identical inputs and configs; assert byte-identical canonical outputs.
 
-### 23.6. Incremental test
+### 23.6. Incremental Tests
 
-Thay đổi một declaration hoặc comment và xác nhận đúng các trang phụ thuộc được tạo lại. Trang không liên quan không nên thay đổi nếu cache và dependency model cho phép.
+Edit one declaration or comment and verify only dependent pages regenerate while unrelated pages stay unchanged where caching permits.
 
-### 23.7. Security test
+### 23.7. Security Tests
 
-Thử comment có HTML, link scheme không được phép, metadata chứa đường dẫn bất thường và example có dữ liệu nhạy cảm giả lập. Xác nhận renderer escape hoặc từ chối theo policy.
+Test comments containing raw HTML, disallowed URL schemes, metadata with abnormal paths, and mock sensitive data in examples; assert sanitization or rejection per policy.
 
-## 24. Công cụ và hệ sinh thái
+## 24. Tools and Ecosystem
 
-Có nhiều công cụ có thể hỗ trợ các phần của documentation generation:
+Several tools can support parts of documentation generation:
 
-| Công cụ hoặc nhóm công cụ | Thường dùng cho |
+| Tool or Category | Typical Use |
 |---|---|
-| Javadoc | Tài liệu API Java từ declaration và doc comment |
-| Dokka | Tài liệu Kotlin và API reference |
-| Sphinx | Tài liệu dự án, extension và API từ nhiều nguồn |
-| Doxygen | Tài liệu API cho nhiều ngôn ngữ |
-| TypeDoc | Tài liệu API TypeScript |
-| rustdoc | Tài liệu crate và API Rust |
-| MkDocs | Website tài liệu từ Markdown |
-| Antora | Tài liệu kỹ thuật nhiều component/version |
-| Custom AST generator | Reference chuyên biệt cho DSL |
+| Javadoc | Java API docs from declarations and doc comments |
+| Dokka | Kotlin documentation and API references |
+| Sphinx | Project, extension, and multi-source API docs |
+| Doxygen | Multi-language API documentation |
+| TypeDoc | TypeScript API documentation |
+| rustdoc | Rust crate and API documentation |
+| MkDocs | Documentation websites from Markdown |
+| Antora | Multi-component, multi-version technical documentation |
+| Custom AST generator | Tailored references for a DSL |
 
-Một số công cụ tập trung trích xuất API; một số tập trung render website. Có thể kết hợp parser DSL riêng với một hệ thống site generator. Không nhất thiết phải tự viết cả parser, template engine và website navigation.
+Some tools focus on API extraction while others focus on rendering sites. You can pair a custom DSL parser with an established static site generator rather than building parsers, template engines, and site navigation from scratch.
 
-Khi chọn công cụ, cân nhắc khả năng hiểu grammar DSL, hỗ trợ versioning, cross-reference, theme, plugin, license, tích hợp CI và khả năng tạo output ổn định.
+When choosing tools, evaluate grammar support, versioning, cross-referencing, theming, plugins, licensing, CI integration, and deterministic output.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common Design Mistakes
 
-### Viết lại mọi thông tin thủ công
+### Rewriting Everything Manually
 
-Tên và chữ ký trong tài liệu dễ lệch khỏi source. Trích xuất cấu trúc từ AST hoặc symbol model, chỉ giữ phần diễn giải do con người viết.
+Names and signatures drift from source code. Extract structural facts from the AST or symbol model and keep human prose focused on explanation.
 
-### Sinh tài liệu chỉ từ regex
+### Generating Docs via Regex Only
 
-Regex khó hiểu overload, scope, import và nested syntax. Dùng parser hoặc symbol index cho thông tin cấu trúc.
+Regex struggles with overloads, scopes, imports, and nested syntax. Use the parser or symbol index for structural extraction.
 
-### Không có document model trung gian
+### Lacking an Intermediate Document Model
 
-Extraction logic bị trộn với template. Tạo document model để có thể render nhiều định dạng và kiểm thử độc lập.
+Mixing extraction logic directly into templates prevents multi-format output and independent testing. Separate extraction from rendering with a document model.
 
-### Không resolve cross-reference
+### Skipping Cross-Reference Resolution
 
-Trang có nhiều link hỏng hoặc chỉ hiển thị tên không có ngữ cảnh. Dùng symbol identity và link resolver.
+Pages end up with broken links or bare names lacking context. Use symbol identity and a link resolver.
 
-### Sinh mô tả nghiệp vụ không có căn cứ
+### Generating Unfounded Business Prose
 
-Generator suy diễn ý nghĩa từ tên rule hoặc biểu thức và tạo tài liệu sai. Dùng description do tác giả cung cấp; chỉ tự diễn giải các cấu trúc có quy tắc rõ.
+Inferring business intent solely from rule names or expressions produces misleading docs. Use author-written descriptions and generate prose only via strict deterministic rules.
 
-### Không kiểm tra example
+### Not Checking Examples
 
-Ví dụ cũ hoặc sai cú pháp làm người dùng mất thời gian. Gắn metadata runnable và kiểm tra trong môi trường phù hợp.
+Outdated or invalid syntax in examples wastes users' time. Tag runnable examples and verify them in CI.
 
-### Output không xác định
+### Non-Deterministic Output
 
-Thứ tự symbol, timestamp hoặc path máy làm diff thay đổi liên tục. Chuẩn hóa dữ liệu và khóa tool version.
+Unordered symbols, timestamps, or host paths create noisy diffs. Normalize ordering and pin tool versions.
 
-### Không version hóa tài liệu
+### Unversioned Documentation
 
-Người đọc dùng API của version khác với project. Gắn language, runtime và schema version vào trang.
+Readers confuse APIs across versions. Stamp language, runtime, and schema versions onto pages.
 
-### Xuất nhầm thông tin nội bộ
+### Leaking Internal Symbols
 
-Symbol private hoặc runtime helper bị công bố. Áp dụng visibility và audience policy trước khi render.
+Private symbols or internal runtime helpers appear in public docs. Apply visibility and audience filters prior to rendering.
 
-### Sửa trực tiếp output được sinh
+### Hand-Editing Generated Output
 
-Thay đổi bị ghi đè ở lần build sau. Sửa source comment, metadata, example hoặc template.
+Manual edits get wiped on the next build. Edit source comments, metadata, examples, or templates instead.
 
-## 26. Quy trình xây dựng tài liệu tự sinh cho DSL
+## 26. Process for Building a DSL Documentation Generator
 
-Khi triển khai documentation generator, có thể đi theo trình tự:
+Implementation can proceed in order:
 
-1. **Xác định audience và loại tài liệu.** Chọn API reference, schema, rule catalog, language guide hoặc nhiều loại.
-2. **Xác định nguồn sự thật.** Quy định thông tin nào đến từ source, AST, symbol index, registry hay metadata.
-3. **Thiết kế documentation comment.** Chuẩn hóa mô tả, parameter, return, example và lifecycle tags.
-4. **Tạo document model.** Tách extraction khỏi rendering.
-5. **Resolve symbol và liên kết.** Dùng identity ổn định, qualified name và source mapping.
-6. **Xây template và renderer.** Hỗ trợ Markdown, HTML hoặc output cần thiết.
-7. **Sinh navigation và search index.** Nhóm theo module, category, kind và version.
-8. **Kiểm tra nội dung máy đọc được.** Validate tags, links, anchors, examples và metadata.
-9. **Bảo đảm output xác định.** Khóa tool version, sắp xếp ổn định và chuẩn hóa file.
-10. **Tích hợp incremental build.** Dựa trên dependency graph để tạo lại phần bị ảnh hưởng.
-11. **Áp dụng security policy.** Sanitize nội dung và lọc thông tin theo audience.
-12. **Kiểm thử trong CI.** Golden files, link checks, runnable examples và determinism.
+1. **Identify audiences and doc types.** Choose API references, schemas, rule catalogs, language guides, or combinations.
+2. **Establish sources of truth.** Define what comes from source, AST, symbol index, registries, or metadata.
+3. **Design doc comment conventions.** Standardize descriptions, parameter, return, example, and lifecycle tags.
+4. **Build the document model.** Decouple extraction from rendering.
+5. **Resolve symbols and links.** Use stable identities, qualified names, and source mappings.
+6. **Build templates and renderers.** Support Markdown, HTML, or needed formats.
+7. **Generate navigation and search indexes.** Group by module, category, kind, and version.
+8. **Validate generated content.** Check tags, links, anchors, examples, and metadata.
+9. **Ensure determinism.** Pin tool versions, sort deterministically, and normalize files.
+10. **Integrate incremental builds.** Rebuild affected pages via dependency graphs.
+11. **Enforce security policies.** Sanitize content and filter by audience.
+12. **Test in CI.** Golden files, link checks, runnable examples, and determinism.
 
-Nên bắt đầu với API reference từ symbol model và documentation comments. Khi nhu cầu tăng, có thể thêm rule catalog, schema pages, graph và search mà không phải thay đổi nguồn extraction cốt lõi.
+Start with API references backed by the symbol model and doc comments. As needs grow, expand into rule catalogs, schema pages, diagrams, and search without rewriting core extraction.
 
-## 27. Ví dụ end-to-end: sinh API reference từ DSL
+## 27. End-to-End Example: Generating API Reference from DSL
 
-Giả sử source:
+Consider the source:
 
 ~~~text
 namespace sales.tax;
@@ -881,19 +881,19 @@ namespace sales.tax;
 function calculateTax(order: Order): Money;
 ~~~
 
-Pipeline có thể:
+The pipeline can:
 
-1. Parser tạo FunctionDeclaration.
-2. Symbol extractor tạo symbol sales.tax.calculateTax.
-3. Type resolver xác nhận Order và Money.
-4. Documentation parser gắn comment và tags với function.
-5. Example collector trích code sample.
-6. Link resolver liên kết Order và Money tới trang type.
-7. Document model lưu signature, description, parameter, return, example và source span.
-8. Markdown renderer tạo trang API.
-9. Validator kiểm tra example và link.
+1. Parse `FunctionDeclaration`.
+2. Extract symbol `sales.tax.calculateTax`.
+3. Resolve types `Order` and `Money`.
+4. Parse documentation comment and tags onto the function.
+5. Collect the code example.
+6. Resolve links from `Order` and `Money` to their type pages.
+7. Populate the document model with signature, summary, parameters, return info, example, and source span.
+8. Render the Markdown API page.
+9. Validate the example and links.
 
-Trang được tạo:
+Generated page:
 
 ~~~markdown
 # calculateTax
@@ -923,12 +923,12 @@ Tax amount in the order currency.
 **Source:** src/sales/tax.dsl
 ~~~
 
-Khi chữ ký hoặc comment thay đổi, generator tạo lại trang. Khi type Order đổi tên, link resolver cập nhật trang function và các trang phụ thuộc. Nhờ document model và dependency graph, việc cập nhật có thể được thực hiện mà không phải viết lại logic template.
+When the signature or comment changes, the generator updates the page. When type `Order` is renamed, the link resolver updates the function page and dependent pages. Because of the document model and dependency graph, updates happen automatically without rewriting template logic.
 
-## 28. Kết luận
+## 28. Conclusion
 
-Tài liệu tự sinh chuyển thông tin có cấu trúc từ DSL source, AST, symbol index, schema, runtime registry và metadata thành tài liệu có thể đọc, tìm kiếm và truy nguyên. Nó đặc biệt hữu ích cho API reference, schema reference, rule catalog, module documentation và example gallery.
+Documentation generation turns structured information from DSL sources, ASTs, symbol indexes, schemas, runtime registries, and metadata into readable, searchable, and traceable docs. It is especially effective for API references, schema references, rule catalogs, module documentation, and example galleries.
 
-Một kiến trúc bền vững tách quá trình trích xuất khỏi document model và renderer; dùng symbol identity để tạo cross-reference; giữ source location; quản lý version; và tạo output xác định. Documentation comments và metadata có cấu trúc cung cấp phần diễn giải do con người kiểm soát, trong khi parser và symbol model cung cấp thông tin kỹ thuật chính xác.
+A sustainable architecture separates extraction from the document model and renderers, builds cross-references via symbol identity, preserves source locations, tracks versions, and produces deterministic output. Doc comments and structured metadata supply human-controlled explanations, while the parser and symbol model supply accurate technical facts.
 
-Tài liệu tự sinh vẫn cần validation: kiểm tra tag, link, anchor, example, version và nội dung nhạy cảm. Khi được tích hợp vào build và CI với cache cùng incremental generation, tài liệu có thể theo sát thay đổi của DSL và trở thành một phần đáng tin cậy của quy trình phát triển.
+Generated docs still need validation—checking tags, links, anchors, examples, versions, and sensitive data. Integrated into builds and CI with caching and incremental generation, documentation stays aligned with DSL evolution and becomes a dependable part of the development workflow.

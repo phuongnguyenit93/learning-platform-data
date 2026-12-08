@@ -1,110 +1,110 @@
-# Console, Cloud Shell, CLI và OpenAPI
+# Console, Cloud Shell, CLI, and OpenAPI
 
-Trong Alibaba Cloud, cùng một tài nguyên có thể được quản lý bằng giao diện web, dòng lệnh hoặc lời gọi API. Việc hiểu **Console, Cloud Shell, Alibaba Cloud CLI và OpenAPI** giúp người học chọn đúng công cụ khi triển khai ứng dụng, quản lý VPC/ECS/OSS, tự động hóa hạ tầng, quan sát vận hành và kiểm soát chi phí. Bốn cách truy cập này có giao diện khác nhau nhưng đều phải tuân theo danh tính, quyền truy cập và phạm vi tài nguyên của Alibaba Cloud.
+In Alibaba Cloud, the same resource can be managed through a web interface, a command line, or API calls. Understanding **Console, Cloud Shell, Alibaba Cloud CLI, and OpenAPI** helps learners pick the right tool when deploying applications, managing VPC/ECS/OSS, automating infrastructure, observing operations, and controlling costs. These four access methods have different interfaces, yet all must adhere to Alibaba Cloud identities, access permissions, and resource scopes.
 
-Bài học thuộc chương **Tổng quan Alibaba Cloud** của module **CLOUD_PROVIDERS_ALIBABA**. Ví dụ xuyên suốt là **liệt kê các máy chủ ECS (Elastic Compute Service) trong một region**. Đây là thao tác đọc, phù hợp để làm quen trước khi tạo các tài nguyên có thể phát sinh chi phí.
+This lesson belongs to the **Alibaba Cloud Overview** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. The running example is **listing ECS (Elastic Compute Service) servers in a region**. This is a read-only operation, well suited for getting started before creating resources that may incur charges.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vai trò và sự khác biệt giữa Console, Cloud Shell, CLI và OpenAPI.
-2. Chọn công cụ theo tình huống: khám phá dịch vụ, xử lý sự cố, chạy lệnh lặp lại hoặc tích hợp vào ứng dụng.
-3. Thực hiện thao tác đọc thông tin ECS và hiểu sự phụ thuộc vào account, region và quyền RAM.
-4. Nhận diện cách xác thực an toàn bằng RAM, vai trò (role), thông tin xác thực tạm thời và chuỗi tìm kiếm credentials của SDK.
-5. Phân tích lỗi thường gặp, giới hạn API, phân trang, dấu vết kiểm toán và các yếu tố có thể phát sinh chi phí.
+1. Explain the roles and differences among Console, Cloud Shell, CLI, and OpenAPI.
+2. Select a tool based on the situation: exploring services, troubleshooting incidents, running repeatable commands, or integrating into an application.
+3. Perform read operations on ECS information and understand dependencies on account, region, and RAM permissions.
+4. Identify secure authentication approaches using RAM, roles, temporary credentials, and SDK credential resolution chains.
+5. Analyze common errors, API rate limits, pagination, audit trails, and factors that can incur costs.
 
-## 1. Bốn cách điều khiển cùng một nền tảng
+## 1. Four Ways to Control the Same Platform
 
-| Công cụ | Cách làm việc | Tình huống phù hợp | Điều cần chú ý |
+| Tool | How It Works | Suitable Scenarios | Things to Watch Out For |
 |---|---|---|---|
-| **Alibaba Cloud Console** | Giao diện web để xem và thao tác với tài nguyên | Khám phá dịch vụ, cấu hình lần đầu, kiểm tra trực quan | Chọn đúng tài khoản, region và kiểm tra thay đổi trước khi xác nhận |
-| **Cloud Shell** | Terminal trên trình duyệt, có sẵn nhiều công cụ cloud | Chạy nhanh các lệnh vận hành, học CLI mà không cần cài máy cục bộ | Phiên làm việc và tệp cục bộ có thể không tồn tại lâu; vẫn chịu ràng buộc quyền truy cập |
-| **Alibaba Cloud CLI** | Chương trình dòng lệnh, thường gọi OpenAPI thay người dùng | Script, kiểm tra hàng loạt, tác vụ vận hành có thể lặp lại | Cấu hình credentials, region, profile và xử lý lỗi của script |
-| **Alibaba Cloud OpenAPI** | Tập giao diện lập trình của từng dịch vụ, truy cập qua SDK hoặc HTTP đã ký | Tích hợp vào backend, hệ thống tự động hóa hoặc công cụ nội bộ | Chữ ký/xác thực, phiên bản API, endpoint, phân trang, giới hạn và retry |
+| **Alibaba Cloud Console** | Web interface to view and interact with resources | Exploring services, initial setup, visual inspection | Select the right account and region, and verify changes before confirming |
+| **Cloud Shell** | Browser-based terminal with cloud tools preinstalled | Running quick operational commands, learning CLI without local setup | Sessions and local files may not persist long; still subject to access permissions |
+| **Alibaba Cloud CLI** | Command-line program, typically invoking OpenAPI on the user's behalf | Scripts, batch checks, repeatable operational tasks | Configuring credentials, region, profiles, and script error handling |
+| **Alibaba Cloud OpenAPI** | Programming interfaces per service, accessed via SDKs or signed HTTP | Integrating into backends, automation systems, or internal tools | Signing/authentication, API versions, endpoints, pagination, rate limits, and retries |
 
-**Quan hệ giữa các công cụ:** Console cung cấp các biểu mẫu và màn hình quản trị; Cloud Shell là môi trường terminal có thể chạy CLI; CLI biến tham số dòng lệnh thành lời gọi API; SDK và chương trình của bạn cũng có thể gọi OpenAPI. Alibaba Cloud xác minh quyền truy cập ở phía dịch vụ trước khi trả kết quả. Vì vậy việc chuyển từ Console sang CLI không làm tăng quyền của người sử dụng.
+**Relationship among tools:** Console provides administrative forms and screens; Cloud Shell is a terminal environment capable of running the CLI; CLI translates command-line parameters into API calls; SDKs and your programs can also call OpenAPI. Alibaba Cloud verifies access permissions on the service side before returning results. Therefore, switching from Console to CLI does not elevate a user's privileges.
 
 ~~~mermaid
 flowchart LR
-    A["Người quản trị / ứng dụng"] --> B["Console"]
+    A["Administrator / Application"] --> B["Console"]
     A --> C["Cloud Shell"]
-    A --> D["CLI trên máy / CI"]
-    A --> E["SDK trong ứng dụng"]
+    A --> D["Local / CI CLI"]
+    A --> E["SDK in Application"]
     C --> F["Alibaba Cloud CLI"]
     D --> F
-    F --> G["OpenAPI của dịch vụ"]
+    F --> G["Service OpenAPI"]
     E --> G
     B --> G
-    G --> H{"Xác thực và kiểm tra quyền RAM"}
-    H -->|Được phép| I["ECS / VPC / OSS / RDS ..."]
-    H -->|Bị từ chối| J["Lỗi quyền truy cập"]
+    G --> H{"Authenticate & Check RAM Permissions"}
+    H -->|Allowed| I["ECS / VPC / OSS / RDS ..."]
+    H -->|Denied| J["Access Denied Error"]
 ~~~
 
-Sơ đồ thể hiện luồng khái niệm: Console có thể dùng các giao diện nội bộ bên cạnh OpenAPI công khai; người học không cần giả định mọi thao tác giao diện tạo ra đúng một lời gọi API.
+The diagram shows a conceptual flow: Console may use internal interfaces alongside public OpenAPI; learners should not assume every UI action maps to a single public API call.
 
-## 2. Các khái niệm chung phải xác định trước khi thao tác
+## 2. Common Concepts to Verify Before Operating
 
-**Alibaba Cloud account** là phạm vi sở hữu, thanh toán và quản trị tài nguyên. Đăng nhập thành công chỉ chứng minh danh tính; quyền thực hiện thao tác còn được quyết định bởi chính sách cho RAM user/role, các điều kiện của policy và cấu hình dịch vụ.
+**Alibaba Cloud account** is the boundary of resource ownership, billing, and administration. Logging in successfully only proves identity; permission to perform actions is determined by policies attached to RAM users/roles, policy conditions, and service configurations.
 
-**RAM (Resource Access Management)** quản lý danh tính và phân quyền. Với bài thực hành, người học nên sử dụng một danh tính có quyền đọc ECS thay vì tài khoản chủ (root account) có đặc quyền rộng. **STS (Security Token Service)** hỗ trợ phát hành credentials tạm thời khi ứng dụng hoặc nhân sự đảm nhận một role.
+**RAM (Resource Access Management)** manages identities and authorization. For lab exercises, learners should use an identity with ECS read permissions rather than a root/primary account with broad privileges. **STS (Security Token Service)** issues temporary credentials when an application or person assumes a role.
 
-**Region** là khu vực triển khai tài nguyên, chẳng hạn `ap-southeast-1` (Singapore). Danh sách ECS trong một region không tự động đại diện cho tất cả region. Trong nhiều dịch vụ, region và endpoint của lời gọi API cần tương thích.
+**Region** is the resource deployment area, such as `ap-southeast-1` (Singapore). The list of ECS instances in one region does not automatically represent all regions. In many services, the region and endpoint of an API call must match.
 
-**Resource ID** xác định tài nguyên cụ thể, ví dụ ID của một ECS instance. **RequestId** thường xuất hiện trong phản hồi API và có ích khi tra cứu sự cố với nhật ký hoặc bộ phận hỗ trợ.
+**Resource ID** identifies a specific resource, such as the ID of an ECS instance. **RequestId** commonly appears in API responses and is useful when looking up incidents in logs or contacting support.
 
-Một thao tác thành công thường đòi hỏi đồng thời ba điều kiện:
+A successful operation typically requires three conditions simultaneously:
 
-- **Đúng danh tính và quyền:** có quyền gọi hành động API tương ứng, chẳng hạn `ecs:DescribeInstances`.
-- **Đúng phạm vi:** đúng account, region, tài nguyên và endpoint.
-- **Đúng đầu vào:** tên API, tham số, phiên bản hoặc định dạng dữ liệu hợp lệ.
+- **Right identity and permissions:** having permission to invoke the corresponding API action, such as `ecs:DescribeInstances`.
+- **Right scope:** right account, region, resource, and endpoint.
+- **Right inputs:** valid API name, parameters, version, or data format.
 
-Trong thực tế, trường hợp “không thấy ECS” có thể đơn giản do đang xem nhầm region hoặc account. Không nên mặc định rằng tài nguyên đã biến mất.
+In practice, “not seeing any ECS instances” can simply result from looking at the wrong region or account. Do not assume the resource has vanished.
 
-## 3. Alibaba Cloud Console: quan sát và thao tác trực quan
+## 3. Alibaba Cloud Console: Visual Observation and Interaction
 
-Console là điểm bắt đầu phù hợp khi mới làm quen với Alibaba Cloud: người dùng đăng nhập, chọn dịch vụ, xem danh sách tài nguyên và dùng biểu mẫu để cấu hình. Ví dụ một quản trị viên muốn kiểm tra máy chủ:
+Console is a good starting point when getting familiar with Alibaba Cloud: users sign in, choose a service, inspect resource lists, and use forms to configure settings. For example, an administrator wants to inspect servers:
 
-1. Đăng nhập Alibaba Cloud Console bằng danh tính RAM được cấp quyền và bật MFA theo chính sách tổ chức.
-2. Mở dịch vụ **Elastic Compute Service (ECS)**.
-3. Kiểm tra account và chọn region cần quan sát, ví dụ Singapore (`ap-southeast-1`).
-4. Mở danh sách **Instances**, kiểm tra Instance ID, trạng thái, VPC, loại máy và thông tin liên quan.
-5. Nếu cần kiểm tra nguyên nhân máy không kết nối được, đối chiếu tiếp VPC, vSwitch, security group và giám sát; không vội thay đổi quy tắc truy cập.
+1. Sign in to the Alibaba Cloud Console using an authorized RAM identity with MFA enabled per organizational policy.
+2. Open the **Elastic Compute Service (ECS)** service.
+3. Check the account and select the region to observe, such as Singapore (`ap-southeast-1`).
+4. Open the **Instances** list and inspect Instance ID, status, VPC, instance type, and related details.
+5. If investigating why a machine is unreachable, cross-check VPC, vSwitch, security groups, and monitoring next; do not rush to alter access rules.
 
-Các đường dẫn menu và nút trên Console có thể thay đổi theo giao diện và dịch vụ. Cốt lõi của quy trình là xác định **dịch vụ → region → danh sách tài nguyên → chi tiết/hoạt động**.
+Menu paths and buttons in the Console may change across UI updates and services. The core workflow is identifying **service → region → resource list → details/actions**.
 
-Console giúp kiểm tra kết quả bằng mắt, nhưng thao tác lặp lại trên nhiều region hoặc nhiều account sẽ khó tái lập và khó kiểm toán nếu chỉ ghi nhớ các lần nhấp chuột. Vì thế cần biết dùng CLI và API cho các quy trình có thể lặp lại.
+Console allows visual verification, yet repeating operations across multiple regions or accounts is hard to reproduce and audit if you rely solely on remembering mouse clicks. That is why you need CLI and APIs for repeatable workflows.
 
-### Khi nào nên ưu tiên Console?
+### When Should Console Be Preferred?
 
-- Khám phá cấu hình của một dịch vụ chưa quen và đối chiếu các trường dữ liệu.
-- Xem biểu đồ CloudMonitor, hóa đơn, sự kiện hoặc trạng thái tài nguyên.
-- Thực hiện tác vụ ít lặp lại cần xác nhận trực quan.
+- Exploring an unfamiliar service's configuration and inspecting data fields.
+- Viewing CloudMonitor charts, bills, events, or resource states.
+- Performing infrequent tasks that benefit from visual confirmation.
 
-Với thay đổi có ảnh hưởng lớn như xóa ECS, chỉnh security group hay tạo instance tính phí, cần xem kỹ tác động, phạm vi region và kế hoạch khôi phục trước khi xác nhận.
+For high-impact changes such as deleting ECS instances, editing security groups, or creating billable instances, carefully review the impact, region scope, and recovery plan before confirming.
 
-## 4. Cloud Shell: terminal trong trình duyệt
+## 4. Cloud Shell: Terminal in the Browser
 
-**Alibaba Cloud Cloud Shell** cung cấp một môi trường dòng lệnh được mở từ Console. Thường có sẵn Alibaba Cloud CLI cùng các tiện ích hỗ trợ nên có thể thực hành nhanh mà không phải chuẩn bị máy tính cá nhân. Quyền thao tác trong Cloud Shell phụ thuộc vào cơ chế xác thực phiên và các quyền được cấp cho danh tính đang sử dụng.
+**Alibaba Cloud Cloud Shell** provides a command-line environment launched from the Console. It typically comes preinstalled with Alibaba Cloud CLI and helper utilities so you can practice quickly without preparing a local machine. Operational permissions in Cloud Shell depend on the session authentication mechanism and the permissions granted to the active identity.
 
-Quy trình minh họa:
+Illustrative workflow:
 
-1. Từ Alibaba Cloud Console, mở Cloud Shell và hoàn tất các bước khởi tạo phiên nếu hệ thống yêu cầu.
-2. Kiểm tra trạng thái CLI và quyền truy cập được cấp cho phiên.
-3. Thử các lệnh **chỉ đọc**:
+1. From the Alibaba Cloud Console, open Cloud Shell and complete session initialization steps if prompted.
+2. Check CLI status and granted permissions for the session.
+3. Try **read-only** commands:
 
 ~~~bash
-# Xem phiên bản CLI hiện có
+# View installed CLI version
 aliyun --version
 
-# Liệt kê các region mà API ECS trả về
+# List regions returned by the ECS API
 aliyun ecs DescribeRegions
 
-# Liệt kê tối đa 10 ECS instance trong region Singapore
+# List up to 10 ECS instances in the Singapore region
 aliyun ecs DescribeInstances --RegionId ap-southeast-1 --PageSize 10
 ~~~
 
-Phản hồi từ `DescribeInstances` thường có dạng JSON, gồm thông tin tổng số instance, danh sách instance và mã yêu cầu. Ví dụ rút gọn dưới đây chỉ minh họa cấu trúc, không phải kết quả của một tài khoản thực:
+The response from `DescribeInstances` is typically JSON containing total instance count, the instance list, and a request ID. The abbreviated example below only illustrates the structure, not the output of an actual account:
 
 ~~~json
 {
@@ -122,76 +122,76 @@ Phản hồi từ `DescribeInstances` thường có dạng JSON, gồm thông ti
 }
 ~~~
 
-Nếu kết quả không có instance, hãy đối chiếu region trên lệnh với region đang chọn trong Console. Nếu nhận lỗi quyền, kiểm tra RAM policy được gắn với danh tính sử dụng.
+If the result shows no instances, verify that the region in the command matches the region selected in the Console. If you receive a permission error, check the RAM policy attached to the identity in use.
 
-**Lưu ý về phiên Cloud Shell:** đây là môi trường phục vụ thao tác và thử nghiệm; không nên xem bộ nhớ cục bộ của phiên là nơi lưu script, backup hay secrets lâu dài. Nên lưu mã nguồn trong hệ thống quản lý phiên bản phù hợp, tránh đưa credentials vào lịch sử lệnh hoặc nội dung có thể chia sẻ.
+**Notes on Cloud Shell sessions:** this environment is meant for operations and experimentation; do not treat session local storage as a durable home for scripts, backups, or long-term secrets. Store source code in an appropriate version control system, and avoid putting credentials into command history or shareable content.
 
-## 5. Alibaba Cloud CLI: quản trị có thể lặp lại
+## 5. Alibaba Cloud CLI: Repeatable Administration
 
-Alibaba Cloud CLI, thường được gọi bằng lệnh `aliyun`, cho phép gọi API dịch vụ từ terminal trên máy cá nhân, máy quản trị hoặc môi trường chạy tác vụ. Khi làm việc ngoài Cloud Shell, cần cài CLI từ kênh chính thức và xác định cơ chế lấy credentials phù hợp.
+Alibaba Cloud CLI, typically invoked via the `aliyun` command, allows calling service APIs from a terminal on a personal machine, bastion host, or task runner. When working outside Cloud Shell, install the CLI from official channels and determine a suitable credential retrieval mechanism.
 
-Một cách cấu hình tương tác là:
+One interactive configuration method is:
 
 ~~~bash
-# Khởi tạo hoặc điều chỉnh cấu hình CLI trên máy đã cài aliyun
+# Initialize or adjust CLI configuration on a machine with aliyun installed
 aliyun configure
 
-# Kiểm tra API ECS bằng thao tác chỉ đọc
+# Test the ECS API with a read-only operation
 aliyun ecs DescribeInstances --RegionId ap-southeast-1 --PageSize 10
 ~~~
 
-Lệnh cấu hình có thể hỏi cơ chế xác thực, region mặc định, định dạng đầu ra và các thông số khác tùy phiên bản CLI. Với môi trường thực tế, ưu tiên **role và credentials tạm thời**, đồng thời tuân theo quy trình quản lý bí mật của tổ chức. Không lưu AccessKey trong repository, script có thể chia sẻ hoặc log.
+The configuration command may prompt for the authentication method, default region, output format, and other parameters depending on the CLI version. In real environments, prefer **roles and temporary credentials**, and follow your organization's secrets management procedures. Never store AccessKeys in repositories, shareable scripts, or logs.
 
-### Hiểu cú pháp của một lệnh API
+### Understanding an API Command's Syntax
 
-Trong ví dụ `aliyun ecs DescribeInstances --RegionId ap-southeast-1 --PageSize 10`:
+In the example `aliyun ecs DescribeInstances --RegionId ap-southeast-1 --PageSize 10`:
 
-| Thành phần | Ý nghĩa |
+| Part | Meaning |
 |---|---|
-| `aliyun` | Chương trình Alibaba Cloud CLI |
-| `ecs` | Dịch vụ Elastic Compute Service |
-| `DescribeInstances` | Tên hành động OpenAPI để truy vấn thông tin ECS instance |
-| `--RegionId ap-southeast-1` | Tham số chỉ region Singapore |
-| `--PageSize 10` | Đề nghị API trả về tối đa 10 bản ghi trên một trang, trong giới hạn dịch vụ |
+| `aliyun` | Alibaba Cloud CLI program |
+| `ecs` | Elastic Compute Service |
+| `DescribeInstances` | OpenAPI action name to query ECS instance details |
+| `--RegionId ap-southeast-1` | Parameter specifying the Singapore region |
+| `--PageSize 10` | Requests the API to return at most 10 records per page, within service limits |
 
-Lệnh trên là một ví dụ **read-only**. Không nên biến lệnh này thành công cụ kiểm kê đầy đủ nếu chưa xử lý phân trang. Khi số lượng instance lớn hơn số bản ghi trên trang, cần truyền `PageNumber` phù hợp, lặp qua các trang và kiểm tra tổng số trả về theo quy tắc API đang sử dụng.
+The command above is a **read-only** example. Do not turn it into a full inventory tool without handling pagination. When the number of instances exceeds the page size, pass the appropriate `PageNumber`, iterate through pages, and verify the total returned count according to the API's rules.
 
-### Profile, môi trường và script
+### Profiles, Environments, and Scripts
 
-CLI có cơ chế cấu hình để hỗ trợ nhiều ngữ cảnh làm việc. Một nhóm vận hành thường tách môi trường học tập, thử nghiệm và production để giảm khả năng thao tác nhầm. Trước khi chạy script hàng loạt, nên in ra hoặc xác nhận thông tin account, region và danh tính thực thi theo cơ chế mà môi trường hỗ trợ.
+The CLI supports configuration mechanisms for multiple working contexts. Operations teams typically separate learning, staging, and production environments to reduce the chance of operating on the wrong target. Before running batch scripts, print or verify the active account, region, and execution identity using mechanisms supported by the environment.
 
-Ví dụ script cần lấy toàn bộ ECS ở nhiều region phải:
+For example, a script gathering all ECS instances across multiple regions must:
 
-1. Xác định danh sách region thật sự cần kiểm kê.
-2. Gọi `DescribeInstances` riêng cho từng region.
-3. Xử lý mọi trang kết quả và lỗi API.
-4. Ghi lại region, Instance ID, thời gian thu thập và RequestId khi có.
-5. Thực hiện giới hạn tốc độ và retry có kiểm soát để tránh bị throttle.
+1. Determine the exact list of regions that actually need inventorying.
+2. Call `DescribeInstances` separately for each region.
+3. Handle all result pages and API errors.
+4. Record the region, Instance ID, collection timestamp, and RequestId when available.
+5. Implement rate limiting and controlled retries to avoid throttling.
 
-Với tác vụ triển khai hạ tầng phức tạp, script CLI có thể hữu ích nhưng cần quản lý trạng thái, quyền và khả năng khôi phục. Khi quy mô tăng, nên cân nhắc công cụ Infrastructure as Code phù hợp thay vì dựa vào chuỗi lệnh thủ công khó kiểm soát.
+For complex infrastructure provisioning tasks, CLI scripts can help, yet require managing state, permissions, and recovery. As scale grows, consider an appropriate Infrastructure as Code tool instead of relying on hard-to-control sequences of manual commands.
 
-## 6. OpenAPI: giao diện để chương trình tương tác với dịch vụ
+## 6. OpenAPI: Programmatic Interface to Services
 
-**OpenAPI** trong bối cảnh Alibaba Cloud là tập các giao diện lập trình do từng dịch vụ công bố. Tài liệu của mỗi API quy định tên thao tác, tham số bắt buộc, định dạng phản hồi, mã lỗi, quyền cần có, giới hạn và thông tin phiên bản API. Không nên mặc định mọi dịch vụ sử dụng cùng một giao thức hoặc cùng tên tham số.
+**OpenAPI** in the context of Alibaba Cloud is the set of programming interfaces published by each service. Each API's documentation defines the action name, required parameters, response format, error codes, required permissions, limits, and API version information. Do not assume every service uses the same protocol or parameter names.
 
-Ví dụ ECS có thao tác `DescribeInstances`. Ứng dụng gọi API này để xây dựng bảng kiểm kê máy chủ, thống kê trạng thái hoặc kiểm tra tài nguyên trước khi triển khai. Khi lập trình, nên ưu tiên **SDK chính thức** hoặc thư viện hỗ trợ chữ ký yêu cầu thay vì tự lắp chuỗi ký xác thực.
+For instance, ECS provides the `DescribeInstances` operation. Applications call this API to build server inventories, summarize states, or inspect resources before deployment. When coding, prefer **official SDKs** or request-signing libraries rather than assembling authentication signatures manually.
 
 ### OpenAPI Explorer
 
-**OpenAPI Explorer** là công cụ khám phá và thử lời gọi API theo tài liệu của Alibaba Cloud. Một quy trình an toàn:
+**OpenAPI Explorer** is a tool for exploring and testing API calls alongside Alibaba Cloud documentation. A safe workflow:
 
-1. Tìm dịch vụ ECS và thao tác `DescribeInstances`.
-2. Kiểm tra yêu cầu quyền, endpoint, region và tham số.
-3. Điền `RegionId = ap-southeast-1`, chọn tham số phân trang nhỏ.
-4. Gửi lời gọi chỉ đọc bằng danh tính được phép.
-5. Xem phản hồi, RequestId và mã lỗi (nếu có).
-6. Tham khảo mẫu SDK do công cụ cung cấp, sau đó điều chỉnh theo cơ chế xác thực của ứng dụng.
+1. Locate the ECS service and the `DescribeInstances` action.
+2. Check required permissions, endpoint, region, and parameters.
+3. Fill in `RegionId = ap-southeast-1` and choose a small pagination parameter.
+4. Send a read-only call using an authorized identity.
+5. Inspect the response, RequestId, and error codes (if any).
+6. Reference the SDK sample provided by the tool, then adapt it to your application's authentication mechanism.
 
-Một hành động trên Explorer vẫn gọi dịch vụ thật. Với API tạo, sửa hoặc xóa tài nguyên, cần đọc kỹ tác động và phí có thể phát sinh trước khi thực thi.
+An action in Explorer still invokes the live service. For APIs that create, modify, or delete resources, read the impact and potential charges carefully before executing.
 
-### Ví dụ: gọi ECS OpenAPI bằng Python SDK
+### Example: Calling ECS OpenAPI with the Python SDK
 
-Dưới đây là ví dụ minh họa cách dùng Alibaba Cloud SDK hiện đại. Mã này **không nhúng AccessKey**; credential provider sẽ lấy thông tin xác thực từ các nguồn đã được cấu hình hợp lệ, chẳng hạn môi trường hoặc role. Cần cài các thư viện SDK tương ứng trước khi chạy.
+Below is an illustrative example using the modern Alibaba Cloud SDK. This code **does not embed an AccessKey**; the credential provider retrieves credentials from validly configured sources such as environment variables or roles. Install the corresponding SDK packages before running.
 
 ~~~bash
 python -m pip install alibabacloud-credentials alibabacloud-tea-openapi alibabacloud-ecs20140526
@@ -205,10 +205,10 @@ from alibabacloud_ecs20140526 import models as ecs_models
 
 region_id = "ap-southeast-1"
 
-# Lấy credentials theo cấu hình của môi trường chạy.
+# Retrieve credentials according to the runtime environment configuration.
 credential = CredentialClient()
 
-# Endpoint ECS tương ứng với region dùng trong ví dụ.
+# ECS endpoint corresponding to the region used in the example.
 config = open_api_models.Config(credential=credential)
 config.endpoint = "ecs.ap-southeast-1.aliyuncs.com"
 
@@ -224,31 +224,31 @@ print("TotalCount:", response.body.total_count)
 print("RequestId:", response.body.request_id)
 ~~~
 
-Điểm cần hiểu trong đoạn mã:
+Key points to understand in the snippet:
 
-- `CredentialClient` phụ trách tìm nguồn xác thực theo cơ chế SDK hỗ trợ; tài khoản/role thực tế vẫn cần quyền ECS tương ứng.
-- `config.endpoint` chọn địa chỉ OpenAPI của ECS; `region_id` xác định region của dữ liệu cần đọc.
-- `DescribeInstancesRequest` biểu diễn tham số đã được định kiểu thay vì tự tạo chuỗi HTTP.
-- `response.body` chứa dữ liệu phản hồi của API; ứng dụng cần bổ sung xử lý ngoại lệ, phân trang, retry và log an toàn trước khi dùng production.
+- `CredentialClient` looks up authentication sources according to SDK-supported mechanisms; the underlying account/role still needs corresponding ECS permissions.
+- `config.endpoint` selects the ECS OpenAPI address; `region_id` specifies the region of the data to read.
+- `DescribeInstancesRequest` represents typed parameters instead of building raw HTTP strings manually.
+- `response.body` holds the API response payload; an application must add exception handling, pagination, retries, and safe logging before production use.
 
-Endpoint, tên package và khả năng của credentials provider cần được đối chiếu với tài liệu SDK/phiên bản thư viện mà dự án thực tế chọn. Khi chạy trên ECS, container hoặc chức năng serverless, ưu tiên cấp role thích hợp cho workload để tránh phát tán khóa truy cập lâu dài.
+Endpoints, package names, and credential provider capabilities must be cross-checked against the SDK/library version chosen by the actual project. When running on ECS, containers, or serverless functions, prefer assigning an appropriate role to the workload to avoid distributing long-lived access keys.
 
-### Vì sao SDK thường tốt hơn tự ký HTTP?
+### Why Are SDKs Usually Better Than Manual HTTP Signing?
 
-Các OpenAPI yêu cầu thông tin xác thực và quy tắc ký yêu cầu. SDK giúp quản lý những chi tiết dễ sai như chữ ký, mã hóa tham số, endpoint, lỗi và kiểu dữ liệu. Nếu bắt buộc gọi HTTP trực tiếp, lập trình viên phải tuân theo **chính xác giao thức ký và phiên bản API được công bố cho dịch vụ đó**, tuyệt đối không gửi AccessKey Secret như một tham số công khai.
+OpenAPIs require credentials and request-signing rules. SDKs handle error-prone details such as signatures, parameter encoding, endpoints, errors, and data types. If direct HTTP calls are unavoidable, developers must follow the **exact signing protocol and published API version for that service**, and never send an AccessKey Secret as a plaintext public parameter.
 
-## 7. Danh tính, RAM và thực hành bảo mật tối thiểu
+## 7. Identity, RAM, and Minimum Security Practices
 
-Dùng công cụ nào cũng cần phân biệt **authentication** (xác minh ai đang gọi) với **authorization** (người gọi có được thực hiện hành động đó hay không). Tương quan phổ biến:
+Regardless of the tool used, distinguish **authentication** (verifying who is calling) from **authorization** (whether the caller is allowed to perform that action). Common mapping:
 
-| Kênh truy cập | Cơ chế danh tính cần chú ý |
+| Access Channel | Identity Mechanism to Watch |
 |---|---|
-| Console | Phiên đăng nhập account hoặc RAM user, MFA và chính sách RAM liên quan |
-| Cloud Shell | Ngữ cảnh xác thực của phiên Cloud Shell và quyền thực tế được cấp |
-| CLI | Profile/cấu hình, credentials ngắn hạn hoặc cơ chế xác thực được hỗ trợ |
-| SDK/OpenAPI | Credential provider, RAM role/STS hoặc nguồn credentials được cấu hình cho workload |
+| Console | Account or RAM user login session, MFA, and associated RAM policies |
+| Cloud Shell | Authentication context of the Cloud Shell session and actual granted permissions |
+| CLI | Profiles/configuration, short-lived credentials, or supported auth mechanisms |
+| SDK/OpenAPI | Credential provider, RAM role/STS, or credential source configured for the workload |
 
-Một chính sách RAM tối thiểu dành cho bài tập **liệt kê ECS** có thể được thiết kế theo hướng sau (mẫu minh họa, cần kiểm tra chính sách phù hợp với tổ chức và API thực tế):
+A minimal RAM policy for the **list ECS instances** exercise can be designed along these lines (illustrative sample; verify policy alignment with your organization and actual APIs):
 
 ~~~json
 {
@@ -266,75 +266,75 @@ Một chính sách RAM tối thiểu dành cho bài tập **liệt kê ECS** có
 }
 ~~~
 
-Một số thao tác `Describe` hỗ trợ hoặc yêu cầu phạm vi tài nguyên rộng; với API khác cần kiểm tra khả năng giới hạn resource và điều kiện trong tài liệu quyền. Không nên sao chép ví dụ này thành chính sách quản trị toàn hệ thống mà chưa đánh giá nhu cầu thực tế.
+Some `Describe` operations support or require broad resource scopes; for other APIs, check resource restriction capabilities and conditions in the authorization documentation. Do not copy this example into a full-system administrative policy without assessing real needs.
 
-**Nguyên tắc áp dụng:**
+**Guiding principles:**
 
-- Ưu tiên **least privilege**: chỉ cấp các hành động, tài nguyên và điều kiện cần thiết cho bài thực hành.
-- Dùng **RAM role và STS** cho hệ thống chạy tự động nếu nền tảng triển khai hỗ trợ.
-- Bật MFA cho tài khoản quản trị; hạn chế dùng account chủ cho công việc hằng ngày.
-- Không đưa AccessKey, security token hoặc dữ liệu nhạy cảm vào Git, ảnh chụp màn hình, nhật ký, lỗi hiển thị hoặc vé hỗ trợ công khai.
-- Phân tách quyền giữa môi trường học tập, staging và production; rà soát và thu hồi thông tin xác thực khi không còn cần.
-- Kiểm tra lịch sử hành động qua **ActionTrail** và chỉ số hoạt động qua **CloudMonitor** khi có cấu hình/giấy phép phù hợp.
+- Prefer **least privilege**: grant only the actions, resources, and conditions required for the exercise.
+- Use **RAM roles and STS** for automated systems whenever the deployment platform supports them.
+- Enable MFA for administrative accounts; minimize using the root account for day-to-day work.
+- Never place AccessKeys, security tokens, or sensitive data into Git, screenshots, logs, displayed errors, or public support tickets.
+- Separate permissions among learning, staging, and production environments; review and revoke credentials when no longer needed.
+- Inspect action history via **ActionTrail** and operational metrics via **CloudMonitor** when appropriately configured/licensed.
 
-## 8. Từ lời gọi API đến vận hành có thể tin cậy
+## 8. From API Calls to Reliable Operations
 
-Lệnh chạy thành công một lần chưa đủ để đưa vào tác vụ định kỳ hoặc backend. Các yếu tố cần thiết gồm:
+A command succeeding once is not enough to put it into a scheduled job or backend. Necessary considerations include:
 
-| Vấn đề | Biểu hiện / nguyên nhân thường gặp | Hướng xử lý |
+| Issue | Common Symptoms / Causes | Resolution |
 |---|---|---|
-| Sai account hoặc region | Danh sách trống dù Console ở nơi khác có ECS | Đối chiếu account, region, endpoint và điều kiện lọc |
-| Không đủ quyền RAM | API trả lỗi về authorization/permission | Tra hành động API, policy, role và điều kiện áp dụng; chỉ bổ sung quyền cần thiết |
-| Credentials sai hoặc hết hạn | Lỗi xác thực/chữ ký/token | Kiểm tra nguồn credentials, thời hạn STS, đồng hồ hệ thống và cấu hình SDK/CLI |
-| Tham số không hợp lệ | Mã lỗi liên quan `InvalidParameter`, region hoặc định dạng | Đối chiếu tài liệu của đúng API và phiên bản đang gọi |
-| Thiếu phân trang | Chỉ thấy một phần tài nguyên | Sử dụng `PageNumber`/`PageSize` hoặc token phân trang theo quy định từng API |
-| Bị giới hạn tốc độ | Lỗi throttling khi gọi quá nhanh | Giảm tần suất, dùng exponential backoff và jitter; tuân thủ quota dịch vụ |
-| Timeout/lỗi tạm thời | Mạng hoặc dịch vụ không phản hồi đúng hạn | Đặt timeout, log RequestId, retry có giới hạn; phân biệt lỗi có thể retry |
-| Thực thi lệnh gây thay đổi | Tạo tài nguyên tính phí, thay đổi quyền hoặc xóa nhầm | Xác định môi trường, xem trước tác động, sử dụng cơ chế xác nhận và idempotency nếu API hỗ trợ |
+| Wrong account or region | Empty list even though ECS instances appear in Console elsewhere | Verify account, region, endpoint, and filter conditions |
+| Insufficient RAM permissions | API returns authorization/permission error | Look up the API action, policies, roles, and applicable conditions; add only needed permissions |
+| Wrong or expired credentials | Auth/signature/token errors | Check credential source, STS expiration, system clock, and SDK/CLI config |
+| Invalid parameters | Error codes related to `InvalidParameter`, region, or format | Cross-check documentation for the exact API and version being called |
+| Missing pagination | Only a subset of resources appears | Use `PageNumber`/`PageSize` or pagination tokens per API rules |
+| Rate limiting | Throttling errors when calling too rapidly | Reduce call frequency, use exponential backoff and jitter; respect service quotas |
+| Timeouts / transient errors | Network or service fails to respond in time | Set timeouts, log RequestId, use bounded retries; distinguish retryable errors |
+| Executing mutating commands | Creating billable resources, changing permissions, or accidental deletion | Confirm environment, preview impact, use confirmation mechanisms and idempotency if supported |
 
-**Đặc biệt với thao tác ghi:** một lần timeout không chứng minh yêu cầu trước đó thất bại. Không lặp vô điều kiện lệnh tạo hoặc xóa tài nguyên. Nên dùng client token/idempotency key khi API hỗ trợ hoặc kiểm tra trạng thái tài nguyên trước khi quyết định chạy lại.
+**Especially for write operations:** a timeout does not prove the previous request failed. Never blindly loop resource creation or deletion commands. Use a client token/idempotency key when supported by the API, or check resource state before deciding to rerun.
 
-**Theo dõi chi phí:** đọc danh sách ECS thường không tạo máy chủ mới, nhưng việc tạo ECS, lưu trữ, truyền dữ liệu, địa chỉ mạng, database hoặc bật dịch vụ khác có thể làm tăng chi phí. Khi xây dựng script hoặc ứng dụng, cần kiểm soát số lượng tài nguyên, region, vòng đời và ngân sách; kiểm tra các sản phẩm có thể phát sinh phí trước khi bật.
+**Cost awareness:** listing ECS instances does not create new servers, yet creating ECS instances, storage, data transfers, network addresses, databases, or enabling other services can increase costs. When writing scripts or applications, control resource counts, regions, lifecycles, and budgets; verify which products incur charges before enabling them.
 
-## 9. Thực hành tổng hợp: kiểm kê ECS qua bốn kênh
+## 9. Synthesis Lab: Inventorying ECS Across Four Channels
 
-**Bối cảnh:** một nhóm phát triển muốn xác định các ECS đang chạy trong region Singapore trước khi cấu hình hệ thống giám sát và tính chi phí hạ tầng. Nhóm chỉ có quyền đọc trên tài khoản lab.
+**Context:** A development team wants to identify running ECS instances in the Singapore region before configuring monitoring and calculating infrastructure costs. The team has read-only permissions on a lab account.
 
-**Bước A — Console.** Mở ECS, chọn Singapore, ghi lại số lượng instance và Instance ID quan sát được. Nếu chưa có instance, ghi nhận kết quả bằng 0; không cần tạo mới chỉ để thử bài tập.
+**Step A — Console.** Open ECS, select Singapore, and record the observed instance count and Instance IDs. If there are no instances, record 0; do not create new ones just to test the exercise.
 
-**Bước B — Cloud Shell.** Mở một phiên Cloud Shell và chạy:
+**Step B — Cloud Shell.** Open a Cloud Shell session and run:
 
 ~~~bash
 aliyun ecs DescribeInstances --RegionId ap-southeast-1 --PageSize 10 --PageNumber 1
 ~~~
 
-Kiểm tra `TotalCount`, trường `Instances.Instance` (nếu có) và `RequestId`. Nếu tổng số lớn hơn số bản ghi trả về, gọi trang tiếp theo rồi tổng hợp.
+Check `TotalCount`, the `Instances.Instance` field (if present), and `RequestId`. If the total exceeds the returned records, request the next page and aggregate.
 
-**Bước C — CLI trên máy cá nhân hoặc môi trường lab được cấp phép.** Dùng cấu hình credentials riêng cho lab và chạy cùng thao tác. Đối chiếu danh sách với Cloud Shell, chú ý rằng hai phiên có thể đang dùng **danh tính/account khác nhau** dù cùng region.
+**Step C — CLI on a local machine or authorized lab environment.** Use a dedicated lab credential profile and run the same operation. Compare the list with Cloud Shell, noting that the two sessions may be using **different identities/accounts** even within the same region.
 
-**Bước D — OpenAPI Explorer hoặc SDK.** Tìm `DescribeInstances`, gửi tham số tương đương và so sánh các Instance ID. Với SDK, đọc phản hồi và lưu dữ liệu cần thiết, tránh log bất kỳ credential nào.
+**Step D — OpenAPI Explorer or SDK.** Locate `DescribeInstances`, send equivalent parameters, and compare Instance IDs. With the SDK, parse the response and store only needed fields, avoiding logging any credentials.
 
-**Bảng quan sát đề xuất:**
+**Suggested observation table:**
 
-| Kênh | Account/role đã xác minh | Region | Tổng ECS | Kết quả |
+| Channel | Verified Account/Role | Region | Total ECS | Result |
 |---|---|---|---|---|
-| Console | Điền từ môi trường lab | `ap-southeast-1` | … | Pass / cần kiểm tra |
-| Cloud Shell | Điền từ phiên thực tế | `ap-southeast-1` | … | Pass / cần kiểm tra |
-| CLI | Điền từ profile/role | `ap-southeast-1` | … | Pass / cần kiểm tra |
-| OpenAPI | Điền từ danh tính SDK/Explorer | `ap-southeast-1` | … | Pass / cần kiểm tra |
+| Console | Fill from lab environment | `ap-southeast-1` | … | Pass / needs check |
+| Cloud Shell | Fill from actual session | `ap-southeast-1` | … | Pass / needs check |
+| CLI | Fill from profile/role | `ap-southeast-1` | … | Pass / needs check |
+| OpenAPI | Fill from SDK/Explorer identity | `ap-southeast-1` | … | Pass / needs check |
 
-**Tiêu chí hoàn thành:** người học xác định được lý do dữ liệu có thể khác nhau giữa các kênh, chỉ ra hành động RAM cần cho lệnh đọc, hiểu cách kiểm soát phân trang và có thể mô tả nơi tìm RequestId khi gặp lỗi.
+**Completion criteria:** learners identify why data might differ across channels, name the RAM actions required for read commands, understand how to control pagination, and describe where to find the RequestId when errors occur.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao đăng nhập được Console vẫn có thể gặp lỗi khi gọi `DescribeInstances`?
-2. Cloud Shell và CLI cài trên laptop khác nhau về môi trường chạy, lưu tệp và cách quản lý credentials như thế nào?
-3. Khi Console hiển thị 23 instance nhưng CLI chỉ trả về 10 bản ghi, nên kiểm tra điều gì?
-4. Trong backend chạy trên ECS hoặc nền tảng container, vì sao RAM role và STS thường phù hợp hơn việc nhúng AccessKey vào mã nguồn?
-5. Vì sao cần phân biệt thao tác OpenAPI chỉ đọc với thao tác tạo/xóa khi thiết kế retry?
+1. Why can someone who can log into the Console still receive an error when calling `DescribeInstances`?
+2. How do Cloud Shell and a locally installed CLI differ in runtime environment, file persistence, and credential management?
+3. When the Console shows 23 instances yet the CLI only returns 10 records, what should be checked?
+4. In a backend running on ECS or a container platform, why are RAM roles and STS usually better than embedding an AccessKey in source code?
+5. Why should read-only OpenAPI operations be distinguished from create/delete operations when designing retries?
 
-## 10. Kết nối với các chủ đề tiếp theo
+## 10. Connecting to Upcoming Topics
 
-Console giúp quan sát trạng thái ban đầu của **VPC, ECS, OSS và cơ sở dữ liệu**; Cloud Shell và CLI hỗ trợ thao tác vận hành có thể lặp lại; OpenAPI và SDK đưa các khả năng đó vào ứng dụng, hệ thống tự động hóa và luồng sự kiện. Khi chuyển sang container, serverless hoặc giám sát, nguyên tắc không đổi: **danh tính đúng, quyền tối thiểu, region rõ ràng, API đúng phiên bản và theo dõi được kết quả**.
+Console provides initial visibility into **VPC, ECS, OSS, and databases**; Cloud Shell and CLI support repeatable operational tasks; OpenAPI and SDKs embed those capabilities into applications, automation systems, and event flows. When moving to containers, serverless, or monitoring, the core principles stay the same: **right identity, least privilege, explicit region, right API version, and observable results**.
 
-Tài liệu tra cứu phù hợp khi triển khai thực tế gồm: hướng dẫn Alibaba Cloud Console/Cloud Shell, tài liệu Alibaba Cloud CLI, OpenAPI Explorer và API Reference của ECS, RAM/STS, các bộ SDK chính thức, ActionTrail và CloudMonitor. Hãy đối chiếu tham số, quyền, endpoint và giới hạn với phiên bản dịch vụ đang dùng trước khi đưa các ví dụ vào production.
+Suitable reference materials during real implementations include: Alibaba Cloud Console/Cloud Shell guides, Alibaba Cloud CLI docs, OpenAPI Explorer and ECS API Reference, RAM/STS docs, official SDKs, ActionTrail, and CloudMonitor. Cross-check parameters, permissions, endpoints, and limits against your active service versions before moving examples into production.

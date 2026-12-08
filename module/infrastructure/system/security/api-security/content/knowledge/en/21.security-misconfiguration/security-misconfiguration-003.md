@@ -1,89 +1,89 @@
-# CORS, TLS và security header
+# CORS, TLS, and security headers
 
-Một API có thể kiểm tra token và phân quyền đúng nhưng vẫn bị cấu hình sai ở lớp trình duyệt, kết nối hoặc HTTP response. CORS quá rộng có thể cho website không đáng tin đọc dữ liệu mà browser gửi kèm cookie; TLS yếu hoặc certificate không được xác minh có thể làm lộ hay sửa dữ liệu trên đường truyền; thiếu security header có thể khiến trang tài liệu API, trang đăng nhập hoặc giao diện quản trị dễ bị khai thác.
+An API may validate tokens and enforce authorization properly yet still be misconfigured at the browser, transport, or HTTP response layer. Overly broad CORS can let untrusted websites read data that the browser sends with cookies; weak TLS or unverified certificates can expose or tamper with data in transit; missing security headers can leave API documentation pages, login pages, or admin interfaces vulnerable to exploitation.
 
-Các cấu hình này thường nằm ở nhiều lớp: ứng dụng, Spring Security, reverse proxy, API gateway, ingress controller, load balancer và CDN. Nếu chỉ sửa controller nhưng gateway ghi đè header, hoặc gateway đã kết thúc TLS nhưng kết nối tới backend lại đi qua mạng không tin cậy, hệ thống vẫn có thể không đạt chính sách mong muốn.
+These configurations typically span multiple layers: the application, Spring Security, reverse proxy, API gateway, ingress controller, load balancer, and CDN. Fixing only the controller while the gateway overwrites headers, or terminating TLS at the gateway while sending traffic to the backend over an untrusted network, can still leave the system failing to meet its intended security policy.
 
-Trong module `SECURITY_API_SECURITY`, bảo mật API được thiết kế theo từng endpoint, đối tượng dữ liệu và luồng nghiệp vụ thay vì chỉ dựa vào đăng nhập hay HTTPS. CORS, TLS và security header cần được cấu hình theo loại client, độ nhạy cảm dữ liệu và trust boundary thực tế. Chúng bổ trợ cho authentication, authorization, CSRF protection và output filtering; không thay thế các kiểm soát đó.
+In the `SECURITY_API_SECURITY` module, API security is designed per endpoint, data object, and business flow rather than relying solely on login or HTTPS. CORS, TLS, and security headers must be configured according to client type, data sensitivity, and actual trust boundaries. They complement authentication, authorization, CSRF protection, and output filtering; they do not replace those controls.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích same-origin policy và vai trò thực sự của CORS trong browser.
-- Thiết kế allowlist origin chính xác, xử lý preflight, credential và cache an toàn.
-- Phân biệt CORS với authentication, authorization và CSRF protection.
-- Cấu hình TLS phiên bản, certificate, hostname verification và TLS termination phù hợp.
-- Hiểu HSTS, giới hạn của HSTS và cách triển khai `includeSubDomains` an toàn.
-- Chọn security header phù hợp cho JSON API, trang đăng nhập và tài liệu API.
-- Cấu hình CORS, Spring Security và reverse proxy mà không tạo đường bypass.
-- Kiểm thử header trên response thành công, lỗi, redirect và preflight; giám sát certificate và cấu hình TLS.
+- Explain the same-origin policy and the true role of CORS in browsers.
+- Design accurate origin allowlists and handle preflight, credentials, and caching safely.
+- Distinguish CORS from authentication, authorization, and CSRF protection.
+- Configure appropriate TLS versions, certificates, hostname verification, and TLS termination.
+- Understand HSTS, its limitations, and how to roll out `includeSubDomains` safely.
+- Select appropriate security headers for JSON APIs, login pages, and API documentation.
+- Configure CORS, Spring Security, and reverse proxies without introducing bypass paths.
+- Test headers on success, error, redirect, and preflight responses; monitor certificates and TLS configurations.
 
-## 1. Security misconfiguration ở lớp HTTP
+## 1. Security misconfiguration at the HTTP layer
 
-Security misconfiguration xảy ra khi một thành phần bảo mật được bật sai, thiếu cấu hình hoặc không nhất quán giữa các lớp. Ví dụ:
+Security misconfiguration occurs when a security component is misconfigured, missing, or inconsistent across layers. Examples:
 
-- CORS cho phép mọi origin và bật credential.
-- Ứng dụng phản chiếu bất kỳ giá trị `Origin` nào vào `Access-Control-Allow-Origin`.
-- Preflight trả lời mọi method và header mà không có policy cụ thể.
-- TLS còn cho phép protocol hoặc cipher suite lỗi thời.
-- Client không kiểm tra certificate hostname, hoặc service gọi downstream bỏ qua TLS verification.
-- HTTP không được chuyển sang HTTPS và cookie nhạy cảm thiếu `Secure`.
-- HSTS được cấu hình ở backend nhưng bị gateway xóa khỏi response.
-- Response JSON hoặc trang API docs thiếu header phù hợp.
-- Header an toàn chỉ xuất hiện ở response 200, nhưng biến mất ở 401, 403, 404 hoặc 500.
-- Gateway và ứng dụng cùng ghi một header với hai giá trị mâu thuẫn.
+- CORS allows every origin and enables credentials.
+- The application reflects any `Origin` value into `Access-Control-Allow-Origin`.
+- Preflight permits all methods and headers without a specific policy.
+- TLS still allows obsolete protocols or cipher suites.
+- Clients skip certificate hostname checks, or services calling downstream endpoints disable TLS verification.
+- HTTP is not redirected to HTTPS and sensitive cookies lack `Secure`.
+- HSTS is configured on the backend but stripped by the gateway.
+- JSON responses or API docs pages lack appropriate headers.
+- Security headers appear on 200 responses, but disappear on 401, 403, 404, or 500 responses.
+- The gateway and application both write the same header with conflicting values.
 
-Các lỗi này thường không nằm trong một endpoint duy nhất. Cần xác định response path từ client qua CDN/gateway tới ứng dụng và ngược lại, sau đó kiểm tra cấu hình ở nơi thực sự phát response.
+These bugs rarely reside in a single endpoint. Trace the response path from client through CDN/gateway to the application and back, then inspect the configuration where the response is actually emitted.
 
-## 2. Same-origin policy và CORS
+## 2. Same-origin policy and CORS
 
-### 2.1. Same-origin policy là gì?
+### 2.1. What is the same-origin policy?
 
-Browser áp dụng same-origin policy (SOP) để hạn chế một trang web đọc dữ liệu thuộc origin khác. Origin được xác định bởi bộ ba:
+Browsers enforce the same-origin policy (SOP) to restrict a web page from reading data belonging to another origin. An origin is defined by the tuple:
 
-- Scheme, ví dụ `https`.
-- Hostname, ví dụ `app.example.com`.
-- Port, ví dụ `443`.
+- Scheme, such as `https`.
+- Hostname, such as `app.example.com`.
+- Port, such as `443`.
 
-Do đó, `https://app.example.com` và `https://api.example.com` là hai origin khác nhau; `http://app.example.com` và `https://app.example.com` cũng khác origin. Hai URL cùng hostname nhưng khác port cũng là cross-origin.
+Thus, `https://app.example.com` and `https://api.example.com` are two different origins; `http://app.example.com` and `https://app.example.com` also have different origins. Two URLs with the same hostname but different ports are likewise cross-origin.
 
-CORS (Cross-Origin Resource Sharing) là cơ chế để server khai báo những origin nào được browser cho phép đọc response cross-origin. Server trả các HTTP response header như `Access-Control-Allow-Origin` để browser quyết định có chia sẻ response với JavaScript của trang gọi hay không.
+CORS (Cross-Origin Resource Sharing) is a mechanism for a server to declare which origins are permitted by browsers to read cross-origin responses. The server returns HTTP response headers such as `Access-Control-Allow-Origin` so the browser can decide whether to share the response with the calling page's JavaScript.
 
-### 2.2. CORS không phải authentication hoặc authorization
+### 2.2. CORS is not authentication or authorization
 
-CORS không xác minh danh tính người dùng, không cấp quyền truy cập resource và không chặn mọi request cross-origin. Nó chủ yếu điều khiển việc browser cho JavaScript đọc response.
+CORS does not verify user identity, grant access to resources, or block all cross-origin requests. It primarily controls whether the browser lets JavaScript read the response.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- `curl`, backend service, script ngoài browser và client tự viết không bị browser áp dụng CORS theo cách tương tự.
-- Request đơn giản cross-origin có thể vẫn được browser gửi; browser chỉ không cho JavaScript đọc response nếu CORS không cho phép.
-- CORS không ngăn attacker gọi trực tiếp API bằng token hoặc credential đã lấy được.
-- CORS không thay thế kiểm tra user, tenant, object hoặc property authorization.
-- Với authentication dựa trên cookie, CORS cũng không thay thế CSRF token và các biện pháp chống CSRF.
+- `curl`, backend services, non-browser scripts, and custom clients are not constrained by browser CORS in the same way.
+- Simple cross-origin requests can still be sent by the browser; the browser merely prevents JavaScript from reading the response if CORS disallows it.
+- CORS does not stop an attacker from calling the API directly using stolen tokens or credentials.
+- CORS does not replace user, tenant, object, or property authorization checks.
+- For cookie-based authentication, CORS also does not replace CSRF tokens and anti-CSRF controls.
 
-Ví dụ: website độc hại gửi một form cross-origin tới endpoint chuyển tiền. Request có thể được gửi dù website không đọc được response. Nếu browser tự đính kèm cookie phiên đăng nhập và server không có CSRF protection, thao tác vẫn có thể xảy ra. Vì vậy, cần bảo vệ endpoint thay đổi trạng thái bằng CSRF token, cookie policy, kiểm tra origin/referer phù hợp và authorization phía server.
+For example: a malicious website submits a cross-origin form to a money-transfer endpoint. The request can still be sent even if the website cannot read the response. If the browser automatically attaches the session cookie and the server lacks CSRF protection, the operation can still execute. Therefore, protect state-changing endpoints with CSRF tokens, cookie policies, appropriate origin/referer checks, and server-side authorization.
 
-### 2.3. Khi nào cần CORS?
+### 2.3. When is CORS needed?
 
-CORS chỉ cần thiết khi browser client ở origin khác cần gọi API và đọc response. Nếu frontend và API cùng origin qua reverse proxy, có thể không cần bật CORS. Với server-to-server integration, CORS không phải cơ chế kiểm soát truy cập.
+CORS is only needed when a browser client on a different origin must call the API and read responses. If the frontend and API share the same origin behind a reverse proxy, CORS may not need to be enabled at all. For server-to-server integrations, CORS is not an access-control mechanism.
 
-Hãy lập danh sách origin thực sự cần dùng, ví dụ:
+List the origins actually needed, for example:
 
-| Client | Origin | Nhu cầu |
+| Client | Origin | Need |
 |---|---|---|
-| Web application production | `https://app.example.com` | Đọc API bằng session cookie hoặc bearer token |
-| Admin portal | `https://admin.example.com` | Gọi API quản trị theo quyền riêng |
-| Local development | `http://localhost:3000` | Chỉ bật trong profile phát triển |
-| Partner backend | Không có browser origin | Dùng authentication và authorization server-to-server; không cần CORS |
+| Production web application | `https://app.example.com` | Reads API using session cookie or bearer token |
+| Admin portal | `https://admin.example.com` | Calls administrative API with dedicated permissions |
+| Local development | `http://localhost:3000` | Enabled only in the development profile |
+| Partner backend | No browser origin | Uses server-to-server authentication and authorization; no CORS needed |
 
-Không thêm origin staging, localhost hoặc domain đối tác vào production allowlist nếu không có nhu cầu rõ ràng. Môi trường development cần policy riêng, không dùng chung cấu hình permissive với production.
+Do not add staging origins, localhost, or partner domains to the production allowlist without a clear need. Development environments require a separate policy rather than sharing a permissive configuration with production.
 
-## 3. Thiết kế CORS allowlist an toàn
+## 3. Designing a secure CORS allowlist
 
-### 3.1. Chỉ cho phép origin cụ thể
+### 3.1. Allow only specific origins
 
-Với API có dữ liệu riêng tư hoặc dùng credential, hãy so sánh origin với allowlist đã cấu hình. Ví dụ:
+For APIs handling private data or using credentials, compare the origin against a configured allowlist. For example:
 
 ```text
 allowedOrigins = {
@@ -97,63 +97,63 @@ else:
     do not grant CORS access
 ```
 
-Origin là tuple scheme/host/port, không bao gồm path. So sánh chính xác theo origin đã parse và canonicalize; không dùng `contains`, regex rộng hoặc kiểm tra suffix thiếu ranh giới.
+An origin is a scheme/host/port tuple, excluding the path. Perform exact matching against parsed and canonicalized origins; do not use `contains`, broad regexes, or boundary-less suffix checks.
 
-Ví dụ các kiểm tra nguy hiểm:
+Examples of dangerous checks:
 
 ```java
 origin.contains("example.com")
 origin.endsWith("example.com")
 ```
 
-Chúng có thể chấp nhận `https://example.com.attacker.test` hoặc `https://notexample.com`. Nếu có nhu cầu cho subdomain, xác định chính xác những subdomain được phép hoặc kiểm tra hostname suffix có ranh giới dấu chấm sau khi chuẩn hóa, đồng thời giới hạn scheme và port.
+These can accept `https://example.com.attacker.test` or `https://notexample.com`. If subdomains must be supported, explicitly specify the allowed subdomains or validate the hostname suffix with a dot boundary after canonicalization, while also restricting scheme and port.
 
-### 3.2. Không phản chiếu Origin tùy ý
+### 3.2. Do not reflect arbitrary Origins
 
-Một lỗi phổ biến là đọc header `Origin` rồi trả nguyên giá trị vào `Access-Control-Allow-Origin` mà không kiểm tra. Khi đó mọi website có thể được browser cho phép đọc response.
+A common mistake is reading the `Origin` header and echoing it straight back into `Access-Control-Allow-Origin` without validation. That allows every website to be permitted by browsers to read responses.
 
-Không thực hiện kiểu:
+Do not do this:
 
 ```text
 Access-Control-Allow-Origin: <value received from request Origin>
 ```
 
-trừ khi giá trị đã được xác minh khớp allowlist. Nếu origin không được phép, không gửi header cấp quyền CORS cho origin đó. Không thay bằng `*` như một fallback.
+unless the value has been verified against an allowlist. If the origin is disallowed, omit the CORS grant headers for that origin. Do not fall back to `*`.
 
-Header `Origin` do browser tạo trong ngữ cảnh CORS nhưng có thể được client không phải browser tự gửi. Vì vậy, không dùng nó làm danh tính hoặc bằng chứng authorization.
+The `Origin` header is set by browsers in CORS contexts, but non-browser clients can send any value they want. Therefore, never treat it as an identity or proof of authorization.
 
-### 3.3. Cẩn trọng với origin `null`
+### 3.3. Be careful with the `null` origin
 
-Browser có thể gửi `Origin: null` trong một số ngữ cảnh như sandboxed iframe, tài liệu `file:` hoặc nguồn opaque. Không cho phép `null` một cách tổng quát để “hỗ trợ local file” vì nhiều ngữ cảnh không đáng tin có thể có origin này.
+Browsers can send `Origin: null` in certain contexts such as sandboxed iframes, `file:` documents, or opaque origins. Do not broadly allow `null` to “support local files” because many untrusted contexts produce this origin.
 
-Nếu một use case đặc biệt thật sự cần hỗ trợ, phải giới hạn trong môi trường và luồng riêng, không bật cho API production chứa dữ liệu nhạy cảm.
+If a special use case genuinely requires it, isolate it to its own environment and flow, and never enable it on production APIs containing sensitive data.
 
-### 3.4. Wildcard chỉ phù hợp với tài nguyên công khai không dùng credential
+### 3.4. Wildcards are only suitable for public resources without credentials
 
-Với API đọc dữ liệu công khai, không nhạy cảm và không dùng credential cross-origin, có thể cân nhắc:
+For APIs serving public, non-sensitive data without cross-origin credentials, you may consider:
 
 ```http
 Access-Control-Allow-Origin: *
 ```
 
-Browser không chấp nhận wildcard `Access-Control-Allow-Origin: *` khi request ở chế độ credentialed. Không kết hợp wildcard với `Access-Control-Allow-Credentials: true`.
+Browsers reject the wildcard `Access-Control-Allow-Origin: *` when a request is made in credentialed mode. Never combine a wildcard with `Access-Control-Allow-Credentials: true`.
 
-Không suy luận rằng endpoint công khai thì mọi method đều công khai. Endpoint ghi dữ liệu, endpoint có quota hoặc endpoint tạo chi phí vẫn cần authentication, authorization và business rules dù response đọc có thể dùng wildcard.
+Do not assume that a public read endpoint makes all methods public. Write endpoints, quota-bound endpoints, or cost-incurring endpoints still require authentication, authorization, and business rules even if read responses use a wildcard.
 
-## 4. Credentialed CORS và cookie
+## 4. Credentialed CORS and cookies
 
-### 4.1. Khi nào cần `Access-Control-Allow-Credentials`?
+### 4.1. When is `Access-Control-Allow-Credentials` needed?
 
-Khi browser fetch cross-origin ở chế độ cho phép credential, ví dụ gửi cookie phiên, server cần trả:
+When a browser performs a cross-origin fetch in credentialed mode, such as sending a session cookie, the server must return:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
 Access-Control-Allow-Credentials: true
 ```
 
-Giá trị hợp lệ của `Access-Control-Allow-Credentials` là chuỗi `true`. Origin phải là origin cụ thể được cho phép, không phải `*`.
+The valid value for `Access-Control-Allow-Credentials` is the string `true`. The origin must be a specific allowed origin, not `*`.
 
-Ví dụ phía browser:
+Browser-side example:
 
 ```javascript
 fetch("https://api.example.com/me", {
@@ -162,41 +162,41 @@ fetch("https://api.example.com/me", {
 });
 ```
 
-Server phải xác thực session và kiểm tra quyền như bình thường. CORS chỉ cho browser chia sẻ response với trang gọi; nó không biến origin được allow thành user đã đăng nhập.
+The server must still authenticate the session and enforce permissions as usual. CORS only permits the browser to share the response with the calling page; it does not turn an allowed origin into an authenticated user.
 
-### 4.2. CORS và cookie SameSite là hai lớp khác nhau
+### 4.2. CORS and cookie SameSite are two distinct layers
 
-Cookie có thể được gửi trong cross-site context hay không còn phụ thuộc `SameSite`, `Secure`, domain, path và chính sách browser. Ví dụ cookie `SameSite=None` cần `Secure`; cookie `SameSite=Lax` hoặc `Strict` có hành vi hạn chế hơn trong cross-site request.
+Whether cookies are sent in cross-site contexts also depends on `SameSite`, `Secure`, domain, path, and browser policies. For instance, `SameSite=None` cookies require `Secure`; `SameSite=Lax` or `Strict` cookies behave more restrictively in cross-site requests.
 
-Không xem `SameSite` là giải pháp CSRF tuyệt đối cho mọi kiến trúc. Cần xem xét subdomain cùng site, luồng điều hướng, browser compatibility và cách xác thực. Với cookie authentication, dùng CSRF token hoặc cơ chế chống CSRF phù hợp cho thao tác thay đổi trạng thái.
+Do not treat `SameSite` as an absolute CSRF solution for every architecture. Consider same-site subdomains, navigation flows, browser compatibility, and authentication methods. With cookie authentication, use CSRF tokens or appropriate anti-CSRF mechanisms for state-changing operations.
 
-Cookie session thường nên có:
+Session cookies should typically include:
 
 ```http
 Set-Cookie: SESSION=...; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Chỉ dùng `SameSite=None` khi thật sự cần gửi cookie trong cross-site context và đã có CSRF protection phù hợp. Hạn chế `Domain` để cookie không bị chia sẻ tới các subdomain không cần thiết.
+Use `SameSite=None` only when sending cookies in cross-site contexts is truly required and proper CSRF protection is in place. Limit `Domain` so cookies are not shared across unnecessary subdomains.
 
-### 4.3. Không dùng CORS để bảo vệ endpoint ghi dữ liệu
+### 4.3. Do not use CORS to protect write endpoints
 
-Với `POST`, `PUT`, `PATCH` hoặc `DELETE`, hãy thực hiện:
+For `POST`, `PUT`, `PATCH`, or `DELETE`, enforce:
 
-- Authentication và authorization ở server.
-- CSRF protection nếu credential tự động được browser gửi, đặc biệt cookie session.
-- Validation và kiểm tra business state.
-- Idempotency/rate limit khi thao tác tạo side effect hoặc chi phí.
-- Audit cho hành động nhạy cảm.
+- Server-side authentication and authorization.
+- CSRF protection if credentials are sent automatically by the browser, especially session cookies.
+- Input validation and business-state checks.
+- Idempotency/rate limiting when operations create side effects or costs.
+- Auditing for sensitive actions.
 
-Không dựa vào việc browser chặn response để cho rằng request không thể gây tác động. CORS sai cấu hình có thể làm lộ response; CSRF thiếu kiểm soát có thể cho request hợp lệ về mặt HTTP thực hiện thay mặt người dùng.
+Do not rely on the browser blocking responses to assume a request cannot cause impact. Misconfigured CORS can leak responses; missing CSRF controls can allow valid HTTP requests to execute on the user's behalf.
 
-## 5. Preflight request
+## 5. Preflight requests
 
-### 5.1. Preflight là gì?
+### 5.1. What is a preflight request?
 
-Trước một số cross-origin request, browser gửi preflight `OPTIONS` để hỏi server có cho phép origin, method và header dự kiến hay không.
+Before certain cross-origin requests, the browser sends an `OPTIONS` preflight request to ask the server whether the intended origin, method, and headers are allowed.
 
-Ví dụ:
+Example:
 
 ```http
 OPTIONS /api/orders HTTP/1.1
@@ -205,7 +205,7 @@ Access-Control-Request-Method: PATCH
 Access-Control-Request-Headers: authorization, content-type, x-request-id
 ```
 
-Server có thể trả:
+The server can respond with:
 
 ```http
 HTTP/1.1 204 No Content
@@ -216,230 +216,230 @@ Access-Control-Max-Age: 600
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-Browser dùng response này để quyết định có gửi request thực tế hay không. Preflight thường không mang cookie hoặc credential của request thực tế. Vì vậy, CORS handling phải được đặt đúng vị trí trong security filter chain để `OPTIONS` preflight có thể được xử lý mà không làm lộ hoặc mở quyền cho endpoint.
+The browser uses this response to decide whether to send the actual request. Preflight requests normally do not carry cookies or credentials from the actual request. Therefore, CORS handling must be positioned correctly in the security filter chain so `OPTIONS` preflight requests can be processed without exposing or granting access to endpoints.
 
-### 5.2. Chỉ cho phép method và header cần thiết
+### 5.2. Allow only required methods and headers
 
-Không mặc định cho mọi method như `GET, POST, PUT, PATCH, DELETE, OPTIONS, TRACE`. `TRACE` thường không cần cho API. Cho phép đúng method mà frontend thực sự sử dụng.
+Do not default to allowing all methods such as `GET, POST, PUT, PATCH, DELETE, OPTIONS, TRACE`. `TRACE` is rarely needed for APIs. Allow only the exact methods the frontend actually uses.
 
-Tương tự, `Access-Control-Allow-Headers` nên giới hạn header cần thiết như `Authorization`, `Content-Type`, `X-Request-ID` hoặc header versioning. Không cần cho mọi header chỉ để tránh phải cập nhật cấu hình.
+Similarly, `Access-Control-Allow-Headers` should restrict to needed headers such as `Authorization`, `Content-Type`, `X-Request-ID`, or versioning headers. Do not allow every header just to avoid updating configuration.
 
-`Access-Control-Expose-Headers` chỉ nên công khai những response header mà browser JavaScript cần đọc, ví dụ `X-Request-ID` hoặc `Content-Disposition` khi cần tên file. Không expose cookie, internal routing header hoặc metadata không dành cho client.
+`Access-Control-Expose-Headers` should only expose response headers that browser JavaScript needs to read, such as `X-Request-ID` or `Content-Disposition` when a filename is needed. Do not expose cookies, internal routing headers, or metadata not meant for clients.
 
-### 5.3. Cache preflight đúng cách
+### 5.3. Caching preflight responses properly
 
-`Access-Control-Max-Age` cho browser cache kết quả preflight trong thời gian nhất định. Giá trị dài làm giảm số lần OPTIONS nhưng cũng khiến thay đổi policy có thể chưa có hiệu lực ngay ở browser đã cache. Chọn thời hạn theo nhu cầu vận hành và khả năng thu hồi quyền.
+`Access-Control-Max-Age` tells the browser to cache the preflight result for a specified duration. Long durations reduce `OPTIONS` volume but delay policy updates from taking effect in browsers that already cached the result. Choose the lifetime based on operational needs and revocation responsiveness.
 
-Nếu response CORS thay đổi theo `Origin`, cần trả `Vary: Origin` để shared cache không dùng response của origin này cho origin khác. Nếu response preflight còn thay đổi theo `Access-Control-Request-Method` hoặc `Access-Control-Request-Headers`, thêm các header tương ứng vào `Vary` khi intermediary cache có thể lưu response đó.
+If CORS responses vary by `Origin`, return `Vary: Origin` so shared caches do not serve one origin's response to another origin. If preflight responses also vary by `Access-Control-Request-Method` or `Access-Control-Request-Headers`, include those headers in `Vary` when intermediary caches may store the response.
 
-Không cache response chứa dữ liệu cá nhân như tài nguyên công khai. CORS cache và HTTP response cache là hai vấn đề riêng; vẫn cần `Cache-Control` phù hợp cho dữ liệu nhạy cảm.
+Do not cache responses containing personal data as public resources. CORS caching and HTTP response caching are separate concerns; sensitive data still needs appropriate `Cache-Control`.
 
-### 5.4. Không cho phép mọi OPTIONS một cách mù quáng
+### 5.4. Do not blindly permit all OPTIONS requests
 
-Một số framework cần xử lý preflight trước authentication. Tuy nhiên, không nên biến mọi `OPTIONS` thành quyền truy cập endpoint hoặc vô hiệu hóa authorization. Chỉ xử lý CORS preflight theo origin/method/header policy; request thực tế vẫn phải đi qua authentication, authorization và validation.
+Some frameworks must process preflight requests before authentication. However, do not turn every `OPTIONS` request into endpoint access or disable authorization. Handle CORS preflight strictly according to the origin/method/header policy; the actual request must still pass through authentication, authorization, and validation.
 
-## 6. `Vary: Origin` và cache correctness
+## 6. `Vary: Origin` and cache correctness
 
-Khi server trả origin cụ thể dựa trên request, response cần:
+When a server returns a specific origin based on the request, the response requires:
 
 ```http
 Vary: Origin
 ```
 
-Nếu không, CDN hoặc reverse proxy có thể cache response chứa `Access-Control-Allow-Origin: https://app.example.com` rồi phục vụ cho request từ origin khác. Đây là lỗi cache policy có thể tạo hành vi CORS không nhất quán.
+Otherwise, a CDN or reverse proxy may cache a response containing `Access-Control-Allow-Origin: https://app.example.com` and serve it to a request from a different origin. This is a cache policy defect that can cause inconsistent CORS behavior.
 
-Với preflight response được cache theo method và request headers, cân nhắc:
+For preflight responses cached by method and request headers, consider:
 
 ```http
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-Đảm bảo gateway/CDN không xóa `Vary` hoặc gộp nhiều giá trị không đúng. Khi nhiều lớp cùng tạo CORS header, hãy chọn một nơi chịu trách nhiệm chính để tránh header trùng hoặc mâu thuẫn.
+Ensure gateways/CDNs do not strip `Vary` or merge multiple values incorrectly. When multiple layers generate CORS headers, designate one primary owner to avoid duplicate or conflicting headers.
 
-## 7. TLS: bảo vệ kết nối và xác minh server
+## 7. TLS: protecting connections and verifying servers
 
-### 7.1. TLS bảo vệ điều gì?
+### 7.1. What does TLS protect?
 
-TLS cung cấp mã hóa dữ liệu trên đường truyền, kiểm tra tính toàn vẹn và xác thực server dựa trên certificate. Với mutual TLS, client cũng trình certificate để server xác minh danh tính phía gọi.
+TLS provides encryption in transit, integrity verification, and server authentication via certificates. With mutual TLS, clients also present certificates so the server verifies the caller's identity.
 
-TLS không quyết định user có được đọc object nào, không ngăn BOLA/BFLA và không xác minh quyền nghiệp vụ. Một kết nối HTTPS hợp lệ vẫn có thể mang request trái phép hoặc dữ liệu quá mức.
+TLS does not decide which objects a user may read, does not prevent BOLA/BFLA, and does not verify business permissions. A valid HTTPS connection can still carry unauthorized requests or excessive data.
 
-### 7.2. Phiên bản TLS và cipher suite
+### 7.2. TLS versions and cipher suites
 
-Với hệ thống production hiện đại, ưu tiên TLS 1.3 và hỗ trợ TLS 1.2 khi cần tương thích. Tắt SSLv3, TLS 1.0 và TLS 1.1; loại bỏ cipher suite yếu, thuật toán trao đổi khóa lỗi thời và cấu hình downgrade không cần thiết.
+For modern production systems, prefer TLS 1.3 and support TLS 1.2 when compatibility is required. Disable SSLv3, TLS 1.0, and TLS 1.1; remove weak cipher suites, obsolete key-exchange algorithms, and unnecessary downgrade configurations.
 
-Ưu tiên cấu hình cipher suite do nền tảng TLS/server hiện đại quản lý thay vì tự tạo danh sách dài không được duy trì. Kiểm tra cả listener ở CDN, load balancer, ingress, gateway và application server; một lớp yếu có thể trở thành điểm vào thực tế.
+Prefer cipher suite profiles managed by modern TLS/server platforms rather than maintaining long custom lists manually. Check listeners at the CDN, load balancer, ingress, gateway, and application server; one weak layer can become the effective entry point.
 
-Không bật TLS 1.3 bằng cách sửa cấu hình ở một tầng rồi giả định toàn bộ đường đi đã an toàn. Hãy kiểm tra phiên bản TLS thương lượng thực tế từ client tới public edge và từ edge tới backend.
+Do not enable TLS 1.3 at a single tier and assume the entire path is secure. Verify the actual negotiated TLS version from client to public edge and from edge to backend.
 
-### 7.3. Certificate chain và hostname verification
+### 7.3. Certificate chains and hostname verification
 
-Server cần certificate:
+Servers need certificates that:
 
-- Được cấp bởi CA mà client dự kiến tin cậy.
-- Còn hiệu lực và có chain đầy đủ tới trust anchor phù hợp.
-- Có Subject Alternative Name (SAN) khớp hostname client truy cập.
-- Dùng key và thuật toán phù hợp với chính sách hiện hành.
-- Có private key được bảo vệ và quy trình gia hạn/rotate.
+- Are issued by a CA that clients expect to trust.
+- Are valid and include a complete chain to an appropriate trust anchor.
+- Have a Subject Alternative Name (SAN) matching the hostname clients connect to.
+- Use keys and algorithms compliant with current policy.
+- Have protected private keys and a renewal/rotation process.
 
-Client phải xác minh certificate chain và hostname. Không tắt hostname verification trong production để “sửa” lỗi certificate. Với service-to-service, certificate có thể được cấp bởi private CA hoặc workload identity system, nhưng client vẫn cần xác minh identity theo trust policy.
+Clients must verify both the certificate chain and hostname. Do not disable hostname verification in production to “fix” certificate errors. For service-to-service traffic, certificates may be issued by a private CA or workload identity system, but clients must still verify identity according to trust policy.
 
-Không chỉ kiểm tra ngày hết hạn. Cần theo dõi ngày hết hạn sắp tới, lỗi chain, SAN mismatch, key rotation và thay đổi CA. Wildcard certificate có phạm vi rộng; chỉ dùng khi quản lý domain/subdomain và private key tương ứng đủ chặt.
+Do not check only expiration dates. Monitor upcoming expirations, chain errors, SAN mismatches, key rotations, and CA changes. Wildcard certificates have broad scope; use them only when the corresponding domains/subdomains and private keys are tightly governed.
 
 ### 7.4. Client-side TLS verification
 
-Backend gọi API bên ngoài phải xác minh certificate của server đích. Không cấu hình trust-all, hostname verifier luôn trả true hoặc tắt certificate validation trong production. Với private CA, cài trust anchor đúng và giới hạn phạm vi trust thay vì tin mọi certificate tự ký.
+Backends calling external APIs must verify the target server's certificate. Do not configure trust-all managers, always-true hostname verifiers, or disable certificate validation in production. For private CAs, install the proper trust anchor and scope trust rather than trusting every self-signed certificate.
 
-Nếu service-to-service cần xác thực hai chiều, có thể dùng mTLS với workload certificate riêng. Điều này xác thực workload ở tầng kết nối; service vẫn phải kiểm tra scope, endpoint, object và tenant authorization.
+If service-to-service communication needs mutual authentication, use mTLS with dedicated workload certificates. This authenticates the workload at the transport layer; the service must still enforce scope, endpoint, object, and tenant authorization.
 
-## 8. TLS termination và trust boundary
+## 8. TLS termination and trust boundaries
 
-### 8.1. TLS kết thúc ở đâu?
+### 8.1. Where does TLS terminate?
 
-Trong nhiều hệ thống, TLS được kết thúc ở CDN, load balancer, ingress hoặc API gateway. Từ điểm đó tới application server có thể là HTTP hoặc TLS thứ hai.
+In many architectures, TLS terminates at a CDN, load balancer, ingress, or API gateway. From that point to the application server, traffic may use HTTP or a second TLS hop.
 
 ```mermaid
 flowchart LR
     C[Browser / API Client] -->|HTTPS + TLS| E[CDN / Load Balancer]
-    E -->|HTTPS hoặc HTTP trong mạng tin cậy| G[API Gateway / Ingress]
-    G -->|HTTPS hoặc HTTP theo trust boundary| A[Application]
+    E -->|HTTPS or HTTP within trusted network| G[API Gateway / Ingress]
+    G -->|HTTPS or HTTP per trust boundary| A[Application]
     A -->|TLS / mTLS| D[Internal Service]
 ```
 
-Việc dùng HTTP giữa hai thành phần chỉ có thể chấp nhận khi đường truyền nằm trong trust boundary được kiểm soát, có network isolation phù hợp và threat model cho phép. Nếu traffic đi qua mạng dùng chung, node khác tenant hoặc hạ tầng không tin cậy, cần TLS giữa các hop.
+Using HTTP between two components is acceptable only when the link lies within a controlled trust boundary with proper network isolation and is permitted by the threat model. If traffic traverses shared networks, multi-tenant nodes, or untrusted infrastructure, require TLS between hops.
 
-### 8.2. Forwarded headers phải đến từ proxy tin cậy
+### 8.2. Forwarded headers must come from trusted proxies
 
-Gateway có thể gửi `Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host` hoặc `X-Forwarded-For` để ứng dụng biết thông tin request gốc. Nếu backend tin các header này từ mọi client, attacker có thể giả mạo scheme/host/IP, ảnh hưởng redirect, secure-cookie, audit hoặc URL tạo ra trong response.
+Gateways may send `Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host`, or `X-Forwarded-For` so the application knows the original request attributes. If the backend trusts these headers from any client, attackers can spoof scheme/host/IP, affecting redirects, secure cookies, audits, or generated URLs in responses.
 
-Chỉ xử lý forwarded headers khi request đến từ proxy/load balancer được tin cậy. Proxy cần xóa header do client gửi rồi ghi giá trị đã xác minh; backend cần giới hạn trusted proxy list và không cho truy cập trực tiếp bypass proxy nếu thiết kế yêu cầu.
+Process forwarded headers only when requests arrive from trusted proxies or load balancers. Proxies should strip client-supplied headers and write verified values; the backend should restrict its trusted proxy list and block direct access that bypasses the proxy if required by the design.
 
-Không dùng `X-Forwarded-Proto: https` làm bằng chứng rằng client đã có kết nối HTTPS nếu header có thể do client tự gửi. TLS state phải được xác lập tại edge đáng tin cậy và truyền qua trust boundary được bảo vệ.
+Never use `X-Forwarded-Proto: https` as proof that the client connected over HTTPS if clients can supply that header directly. TLS state must be established at a trusted edge and conveyed across a protected trust boundary.
 
-### 8.3. Redirect HTTP sang HTTPS
+### 8.3. Redirecting HTTP to HTTPS
 
-Public endpoint nên chuyển request HTTP sang HTTPS tại edge hoặc listener phù hợp. Redirect không bảo vệ request nhạy cảm đã được gửi qua HTTP trước khi redirect xảy ra; do đó không gửi credential hoặc dữ liệu nhạy cảm qua HTTP rồi trông chờ server redirect.
+Public endpoints should redirect HTTP requests to HTTPS at the edge or appropriate listener. Redirects do not protect sensitive requests already sent over HTTP before the redirect happens; therefore, never send credentials or sensitive data over HTTP expecting a server redirect to protect them.
 
-Không tạo redirect URL từ `Host` header tùy ý. Dùng public hostname đã cấu hình hoặc forwarded host chỉ từ proxy tin cậy. Nếu có API endpoint không cần hỗ trợ HTTP, có thể từ chối kết nối HTTP thay vì redirect.
+Do not construct redirect URLs from an arbitrary `Host` header. Use a configured public hostname or a forwarded host strictly from a trusted proxy. If an API endpoint does not need to support HTTP at all, reject HTTP connections instead of redirecting.
 
 ## 9. HSTS (HTTP Strict Transport Security)
 
-### 9.1. HSTS hoạt động như thế nào?
+### 9.1. How does HSTS work?
 
-HSTS cho browser biết rằng domain chỉ nên được truy cập qua HTTPS trong một khoảng thời gian. Browser lưu policy và tự nâng cấp điều hướng HTTP sang HTTPS trước khi gửi request ở những lần truy cập tiếp theo.
+HSTS tells browsers that a domain should only be accessed over HTTPS for a specified duration. The browser stores the policy and automatically upgrades HTTP navigations to HTTPS before sending requests on subsequent visits.
 
-Ví dụ:
+Example:
 
 ```http
 Strict-Transport-Security: max-age=31536000
 ```
 
-HSTS chỉ được browser chấp nhận từ response HTTPS hợp lệ. Gửi header này qua HTTP không tạo policy tin cậy. HSTS không thay thế TLS certificate hợp lệ, không bảo vệ client không hỗ trợ HSTS và không tự áp dụng cho mọi HTTP client như `curl` hoặc ứng dụng mobile.
+HSTS is accepted by browsers only from valid HTTPS responses. Sending this header over HTTP does not establish a trusted policy. HSTS does not replace a valid TLS certificate, does not protect clients that do not support HSTS, and does not automatically apply to all HTTP clients such as `curl` or mobile applications.
 
-### 9.2. `includeSubDomains` và preload
+### 9.2. `includeSubDomains` and preload
 
-Có thể dùng:
+You can use:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-`includeSubDomains` áp dụng policy cho các subdomain. Chỉ bật khi mọi subdomain thuộc phạm vi đều hỗ trợ HTTPS ổn định, bao gồm hệ thống cũ, domain dùng cho dịch vụ phụ và môi trường được truy cập bởi browser. Nếu có một subdomain chỉ hỗ trợ HTTP, người dùng có thể không truy cập được sau khi policy được lưu.
+`includeSubDomains` applies the policy to subdomains. Enable it only when every subdomain in scope reliably supports HTTPS, including legacy systems, auxiliary service domains, and browser-accessible environments. If any subdomain only supports HTTP, users may lose access once the policy is cached.
 
-`preload` có thể đưa domain vào danh sách HSTS preload của browser. Đây là cam kết vận hành dài hạn và có quy trình thêm/gỡ riêng; không thêm chỉ để đạt checklist. Cần bảo đảm toàn bộ domain/subdomain phù hợp trước khi đăng ký.
+`preload` can place a domain into browser HSTS preload lists. This is a long-term operational commitment with its own submission and removal process; do not add it merely to satisfy a checklist. Ensure all covered domains/subdomains are ready before registering.
 
-### 9.3. Chọn max-age và triển khai theo giai đoạn
+### 9.3. Choosing max-age and rolling out in stages
 
-Khi triển khai lần đầu, có thể bắt đầu với thời hạn ngắn trên domain đã xác nhận HTTPS hoạt động, quan sát lỗi, rồi tăng dần. Với domain ổn định, thời hạn dài hơn giúp browser duy trì policy. Khi cần gỡ, browser vẫn giữ policy tới khi hết `max-age`, nên phải có kế hoạch chuyển đổi.
+When rolling out initially, start with a short duration on domains confirmed to serve HTTPS cleanly, monitor for issues, and then increase gradually. For stable domains, longer lifetimes keep the browser policy active. If removal is ever needed, browsers retain the policy until `max-age` expires, so plan transitions carefully.
 
-HSTS phù hợp nhất cho browser-facing domain. Với API chỉ được gọi bởi service hoặc client native, vẫn cần HTTPS và certificate validation; HSTS không phải cơ chế thay thế cho TLS policy ở các client đó.
+HSTS is most relevant for browser-facing domains. For APIs called only by services or native clients, HTTPS and certificate validation are still essential; HSTS is not a substitute for TLS policy in those clients.
 
-## 10. Security headers cho API và browser-facing endpoint
+## 10. Security headers for APIs and browser-facing endpoints
 
-Không phải mọi header đều có ý nghĩa cho mọi response. Cần phân biệt JSON API thuần, HTML login/admin, Swagger/OpenAPI UI và file download.
+Not every header makes sense on every response. Distinguish pure JSON APIs, HTML login/admin pages, Swagger/OpenAPI UIs, and file downloads.
 
 ### 10.1. `X-Content-Type-Options: nosniff`
 
-Header này yêu cầu browser không tự suy đoán MIME type theo nội dung khi xử lý một số loại tài nguyên. API nên trả `Content-Type` chính xác, ví dụ `application/json`, và có thể thêm:
+This header instructs browsers not to guess MIME types from content when handling certain resource types. APIs should return an accurate `Content-Type`, such as `application/json`, and may include:
 
 ```http
 X-Content-Type-Options: nosniff
 ```
 
-Điều này đặc biệt hữu ích khi endpoint trả nội dung có thể được browser diễn giải như script/style hoặc khi server phục vụ file. `nosniff` không thay thế việc kiểm tra nội dung upload/download và không biến HTML không tin cậy thành an toàn.
+This is particularly useful when endpoints return content that browsers might interpret as scripts/styles or when serving files. `nosniff` does not replace upload/download content validation and does not make untrusted HTML safe.
 
-### 10.2. `Cache-Control` cho dữ liệu nhạy cảm
+### 10.2. `Cache-Control` for sensitive data
 
-Response chứa profile, token, thông tin thanh toán hoặc dữ liệu tenant riêng nên có cache policy phù hợp. Ví dụ:
+Responses containing profiles, tokens, payment details, or private tenant data should carry an appropriate cache policy. For example:
 
 ```http
 Cache-Control: no-store
 ```
 
-`no-store` yêu cầu cache không lưu response. Với dữ liệu có thể cache riêng cho một người dùng trong một số trường hợp, policy có thể là `private` và thời hạn ngắn, nhưng cần đánh giá shared cache, browser cache và sensitivity. Không đặt `public` hoặc cache dài cho response cá nhân chỉ vì gateway cần hiệu năng.
+`no-store` instructs caches not to store the response. For data that may be cached privately for a single user in specific scenarios, `private` with a short lifetime may be used after evaluating shared caches, browser caches, and sensitivity. Never set `public` or long cache lifetimes on personal responses just for gateway performance.
 
-`Cache-Control` không thay thế authorization. Nếu CDN cache response riêng tư sai key hoặc bỏ qua cookie/Authorization, dữ liệu có thể rò rỉ giữa user hoặc tenant. Kiểm tra cả CDN cache key và cache bypass policy.
+`Cache-Control` does not replace authorization. If a CDN caches private responses under the wrong key or ignores cookies/`Authorization`, data can leak across users or tenants. Inspect both CDN cache keys and cache-bypass policies.
 
 ### 10.3. Content Security Policy (CSP)
 
-CSP chủ yếu áp dụng cho tài liệu HTML mà browser render, ví dụ:
+CSP primarily applies to HTML documents rendered by browsers, such as:
 
-- Trang đăng nhập hoặc quản trị.
-- Swagger UI/OpenAPI documentation UI.
-- Trang callback OAuth/OIDC.
-- Trang web frontend được phục vụ cùng domain API.
+- Login or administrative pages.
+- Swagger UI / OpenAPI documentation UIs.
+- OAuth/OIDC callback pages.
+- Frontend web pages served on the same domain as the API.
 
-Một CSP có thể bắt đầu với policy hạn chế như:
+A CSP can start with a restrictive policy such as:
 
 ```http
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ```
 
-Policy thực tế cần dựa trên script, style, image, font, connect và frame dependencies của ứng dụng. Dùng nonce hoặc hash cho inline script khi cần; tránh `unsafe-inline`/`unsafe-eval` nếu có thể. Có thể triển khai `Content-Security-Policy-Report-Only` để quan sát vi phạm trước khi enforce.
+Actual policies must reflect the application's script, style, image, font, connect, and frame dependencies. Use nonces or hashes for inline scripts when needed; avoid `unsafe-inline`/`unsafe-eval` wherever possible. `Content-Security-Policy-Report-Only` can be deployed first to observe violations before enforcing.
 
-JSON API thuần không cần một CSP phức tạp vì browser không render JSON như tài liệu HTML theo cách tương tự. Hãy áp CSP trên HTML/UI response; không sao chép một policy bất kỳ vào mọi endpoint mà không hiểu tác dụng.
+Pure JSON APIs do not need a complex CSP because browsers do not render JSON as HTML documents in the same way. Apply CSP to HTML/UI responses; do not blindly copy an arbitrary policy onto every endpoint without understanding its effect.
 
-### 10.4. `frame-ancestors` và `X-Frame-Options`
+### 10.4. `frame-ancestors` and `X-Frame-Options`
 
-Để ngăn trang HTML nhạy cảm bị nhúng trong frame nhằm thực hiện clickjacking, CSP có thể dùng:
+To prevent sensitive HTML pages from being embedded in frames for clickjacking, CSP can use:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Hoặc giới hạn parent cụ thể. `X-Frame-Options: DENY` là cơ chế cũ hơn và vẫn hữu ích cho browser tương thích, nhưng CSP `frame-ancestors` là lựa chọn hiện đại hơn. Hai header này có ý nghĩa với nội dung browser render như login/admin/docs, không phải lớp authorization cho JSON API.
+Or restrict to specific parent origins. `X-Frame-Options: DENY` is an older mechanism still useful for legacy browser compatibility, while CSP `frame-ancestors` is the modern choice. Both headers apply to browser-rendered content such as login/admin/docs pages, not as an authorization layer for JSON APIs.
 
-### 10.5. `Referrer-Policy` và `Permissions-Policy`
+### 10.5. `Referrer-Policy` and `Permissions-Policy`
 
-Với trang HTML, `Referrer-Policy: no-referrer` hoặc policy ít nghiêm hơn có thể hạn chế URL bị gửi trong `Referer` khi điều hướng. Chọn policy theo nhu cầu analytics và privacy; tránh để query string chứa secret bị truyền sang site khác.
+For HTML pages, `Referrer-Policy: no-referrer` or a less strict policy can limit URLs sent in `Referer` during navigation. Choose a policy aligned with analytics and privacy needs; avoid letting query strings containing secrets leak to external sites.
 
-`Permissions-Policy` giới hạn browser features như camera, microphone hoặc geolocation trong document. Nó phù hợp với UI, không thay thế quyền truy cập API ở server.
+`Permissions-Policy` restricts browser features such as camera, microphone, or geolocation within documents. It is intended for UIs and does not replace server-side API permissions.
 
-### 10.6. Loại bỏ header tiết lộ công nghệ
+### 10.6. Removing technology-disclosing headers
 
-Có thể tắt hoặc chuẩn hóa `Server`, `X-Powered-By` và header debug không cần thiết. Việc ẩn version header chỉ giảm một phần thông tin fingerprinting; bảo mật chính vẫn là cập nhật framework, dependency và cấu hình TLS đúng.
+You can disable or normalize `Server`, `X-Powered-By`, and unnecessary debug headers. Hiding version headers only marginally reduces fingerprinting; real security depends on keeping frameworks, dependencies, and TLS configurations updated and properly configured.
 
-Không xóa các header HTTP cần thiết cho semantics hoặc bảo mật như `WWW-Authenticate`, `Retry-After`, `Content-Type` hay `Vary` chỉ vì muốn response trông tối giản.
+Do not remove HTTP headers needed for semantics or security such as `WWW-Authenticate`, `Retry-After`, `Content-Type`, or `Vary` just to make responses look minimal.
 
-## 11. Cookie và response header liên quan
+## 11. Cookies and related response headers
 
-Nếu API dùng cookie session, cần xem xét:
+If the API uses session cookies, consider:
 
-| Thuộc tính | Mục đích | Lưu ý |
+| Attribute | Purpose | Notes |
 |---|---|---|
-| `Secure` | Chỉ gửi cookie qua HTTPS | Bật cho session cookie production |
-| `HttpOnly` | Ngăn JavaScript đọc cookie | Giảm rủi ro đánh cắp cookie qua XSS, không ngăn CSRF |
-| `SameSite` | Hạn chế cookie trong cross-site context | Chọn `Lax`, `Strict` hoặc `None` theo flow; `None` cần `Secure` |
-| `Path` | Giới hạn path gửi cookie | Không xem đây là ranh giới bảo mật mạnh |
-| `Domain` | Xác định host nhận cookie | Tránh chia sẻ cookie tới mọi subdomain nếu không cần |
+| `Secure` | Send cookie only over HTTPS | Enable for production session cookies |
+| `HttpOnly` | Prevent JavaScript from reading the cookie | Reduces cookie theft via XSS; does not prevent CSRF |
+| `SameSite` | Restrict cookies in cross-site contexts | Choose `Lax`, `Strict`, or `None` per flow; `None` requires `Secure` |
+| `Path` | Limit paths where the cookie is sent | Do not treat as a strong security boundary |
+| `Domain` | Specify hosts receiving the cookie | Avoid sharing cookies with all subdomains unnecessarily |
 
-Không trả session token trong JSON nếu kiến trúc đã chọn HttpOnly cookie. Ngược lại, nếu dùng bearer token do client chủ động gửi, cần bảo vệ nơi lưu token trong browser và không log token. CORS allowlist phải phản ánh đúng origin được phép đọc response, còn cookie policy và CSRF protection xử lý các rủi ro khác.
+Do not return session tokens in JSON if the architecture uses `HttpOnly` cookies. Conversely, if using client-supplied bearer tokens, protect token storage in the browser and never log tokens. The CORS allowlist must reflect the exact origins allowed to read responses, while cookie policies and CSRF protection handle the remaining risks.
 
-## 12. Cấu hình CORS và security headers trong Spring
+## 12. Configuring CORS and security headers in Spring
 
-### 12.1. CORS configuration rõ ràng
+### 12.1. Explicit CORS configuration
 
-Với Spring, cấu hình CORS tập trung theo origin, method, header và credential cần thiết. Ví dụ:
+In Spring, centralize CORS configuration by required origins, methods, headers, and credentials. Example:
 
 ```java
 @Configuration
@@ -469,11 +469,11 @@ class ApiCorsConfig {
 }
 ```
 
-Ví dụ dùng origin cố định cho production. Không bật `allowedOrigins("*")` cùng `allowCredentials(true)`. Nếu cần origin động, dùng allowlist và cơ chế so sánh origin đã chuẩn hóa; không phản chiếu mọi giá trị request.
+This example uses fixed origins for production. Never enable `allowedOrigins("*")` with `allowCredentials(true)`. If dynamic origins are needed, use an allowlist and normalized origin comparison; do not reflect arbitrary request values.
 
-### 12.2. Đặt CORS đúng vị trí trong Spring Security
+### 12.2. Positioning CORS properly in Spring Security
 
-Spring Security cần xử lý CORS trước các bước authentication có thể từ chối preflight, vì preflight thường không mang cookie. Ví dụ cấu hình:
+Spring Security must process CORS before authentication steps that might reject preflight requests, since preflight requests normally carry no cookies. Example configuration:
 
 ```java
 @Bean
@@ -489,13 +489,13 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-`cors()` bật tích hợp CORS trong filter chain; cấu hình authorization vẫn áp dụng cho request thực tế. Không `permitAll()` toàn bộ `/api/**` chỉ để preflight hoạt động. Hãy kiểm thử preflight `OPTIONS` riêng và xác nhận request `PATCH`/`POST` sau đó vẫn cần credential, scope và object authorization.
+`cors()` enables CORS integration inside the filter chain; authorization rules still apply to actual requests. Never `permitAll()` all of `/api/**` just to make preflight work. Test `OPTIONS` preflight separately and verify that subsequent `PATCH`/`POST` requests still require credentials, scopes, and object authorization.
 
-Nếu có nhiều `CorsConfigurationSource`, filter chain hoặc gateway policy, xác minh cấu hình nào thực sự được áp dụng cho từng route. Tránh cấu hình CORS đồng thời ở gateway và ứng dụng theo hai allowlist khác nhau.
+If multiple `CorsConfigurationSource` beans, filter chains, or gateway policies exist, verify which configuration actually applies to each route. Avoid configuring CORS simultaneously in both the gateway and the application with two different allowlists.
 
-### 12.3. Security headers trong Spring
+### 12.3. Security headers in Spring
 
-Spring Security hỗ trợ một số header mặc định và cho phép cấu hình bổ sung. Ví dụ định hướng:
+Spring Security provides several default headers and allows additional customization. Illustrative example:
 
 ```java
 http.headers(headers -> headers
@@ -507,137 +507,137 @@ http.headers(headers -> headers
 );
 ```
 
-Chỉ bật `includeSubDomains` sau khi xác minh toàn bộ subdomain thuộc phạm vi đều dùng HTTPS. HSTS thường được phát tại public edge; nếu gateway là nơi kết thúc TLS, cấu hình header tại đó và xác minh backend không ghi đè hoặc xóa header.
+Enable `includeSubDomains` only after verifying that every subdomain in scope uses HTTPS. HSTS is typically emitted at the public edge; if the gateway terminates TLS, configure the header there and verify the backend does not overwrite or remove it.
 
-Với HTML docs/admin, cấu hình CSP và frame policy riêng. Không giả định `X-Frame-Options` hoặc CSP mặc định của framework phù hợp với mọi UI; hãy kiểm thử Swagger UI, OAuth callback và trang được nhúng hợp lệ.
+For HTML docs/admin pages, configure dedicated CSP and frame policies. Do not assume framework default `X-Frame-Options` or CSP fits every UI; test Swagger UI, OAuth callbacks, and legitimately embedded pages.
 
-## 13. Cấu hình ở reverse proxy, gateway và ingress
+## 13. Configuration at reverse proxies, gateways, and ingress
 
-### 13.1. Chọn một nơi làm chủ từng policy
+### 13.1. Designate a single owner for each policy
 
-Một kiến trúc có thể áp dụng:
+An applicable architecture could assign:
 
-| Policy | Nơi thường phù hợp | Điều cần xác minh |
+| Policy | Typically appropriate location | What to verify |
 |---|---|---|
-| Public TLS certificate và protocol | CDN/load balancer/ingress | TLS version, chain, SAN, renewal và redirect |
-| TLS backend hop | Gateway/ingress và application listener | Mã hóa qua trust boundary, xác minh certificate nếu dùng TLS |
-| CORS | API gateway hoặc application security layer | Một nguồn policy nhất quán, preflight và error response |
-| HSTS | Public HTTPS edge | Header chỉ phát trên HTTPS, không bị backend xóa |
-| `nosniff`, cache policy | Gateway hoặc ứng dụng | Áp dụng cho cả response lỗi và thành công |
-| CSP/frame policy | Web server phục vụ HTML/docs | Không áp sai cho JSON API; không bị override |
-| Cookie attributes | Thành phần tạo `Set-Cookie` | Không mất `Secure`, `HttpOnly`, `SameSite` qua proxy |
+| Public TLS certificates and protocols | CDN/load balancer/ingress | TLS version, chain, SAN, renewal, and redirect |
+| Backend hop TLS | Gateway/ingress and application listener | Encryption across trust boundaries, certificate verification if TLS is used |
+| CORS | API gateway or application security layer | Single consistent policy source, preflight, and error responses |
+| HSTS | Public HTTPS edge | Header emitted only over HTTPS, not stripped by backend |
+| `nosniff`, cache policy | Gateway or application | Applied to both error and success responses |
+| CSP/frame policy | Web server serving HTML/docs | Not misapplied to JSON APIs; not overridden |
+| Cookie attributes | Component issuing `Set-Cookie` | `Secure`, `HttpOnly`, `SameSite` not lost through proxy |
 
-Không quan trọng policy được đặt ở gateway hay ứng dụng bằng mọi giá; quan trọng là có owner rõ, không có đường bypass và response cuối cùng đúng contract.
+Whether a policy lives at the gateway or application is less important than having a clear owner, no bypass paths, and final responses matching the contract.
 
-### 13.2. Không tạo duplicate hoặc mâu thuẫn header
+### 13.2. Avoid duplicate or conflicting headers
 
-Nếu gateway thêm `Access-Control-Allow-Origin` nhưng ứng dụng cũng thêm header khác, client có thể nhận nhiều giá trị không hợp lệ hoặc behavior không nhất quán. Tương tự, hai tầng có thể phát HSTS với `max-age` khác nhau hoặc một tầng xóa `Cache-Control`.
+If the gateway adds `Access-Control-Allow-Origin` while the application also adds a different one, clients may receive invalid multiple values or inconsistent behavior. Similarly, two layers might emit HSTS with different `max-age` values, or one layer might delete `Cache-Control`.
 
-Xác định một nguồn có thẩm quyền cho từng header/policy. Nếu cần gateway override, cấu hình xóa header cũ trước khi thêm header chuẩn. Kiểm thử response qua public endpoint, không chỉ gọi trực tiếp application port.
+Establish a single authoritative source per header/policy. If the gateway must override, configure it to strip the old header before adding the canonical one. Test responses through the public endpoint, not solely by hitting the application port directly.
 
-### 13.3. Bảo vệ direct origin
+### 13.3. Protect direct origin access
 
-Nếu public traffic phải đi qua CDN/gateway để áp TLS, WAF và CORS, origin server không nên có thể bị truy cập trực tiếp từ Internet. Dùng network ACL/security group, private listener hoặc xác thực gateway-to-origin phù hợp. Nếu origin vẫn có thể truy cập trực tiếp, kiểm tra các header và security policy có được áp dụng giống public path hay không.
+If public traffic must traverse a CDN/gateway for TLS, WAF, and CORS enforcement, the origin server should not be directly reachable from the Internet. Use network ACLs/security groups, private listeners, or proper gateway-to-origin authentication. If the origin remains directly reachable, verify that identical headers and security policies apply compared to the public path.
 
-## 14. Kiểm thử CORS, TLS và security headers
+## 14. Testing CORS, TLS, and security headers
 
-### 14.1. Kiểm thử CORS
+### 14.1. Testing CORS
 
-| Nhóm kiểm thử | Request | Kết quả mong đợi |
+| Test case | Request | Expected result |
 |---|---|---|
-| Allowed origin | Origin đúng allowlist | Trả đúng một `Access-Control-Allow-Origin` tương ứng |
-| Unknown origin | Origin ngoài allowlist | Không cấp quyền CORS; không phản chiếu origin |
-| Suffix spoofing | `https://example.com.attacker.test` | Bị từ chối |
-| Origin null | `Origin: null` | Bị từ chối trừ use case riêng đã phê duyệt |
-| Credentialed request | Origin hợp lệ và credentials mode `include` | Origin cụ thể, `Allow-Credentials: true`, cookie policy phù hợp |
-| Wildcard + credentials | Cấu hình `*` cùng credential | Cấu hình bị từ chối/review; không phát response sai |
-| Preflight | OPTIONS với method/header hợp lệ | Trả method/header đúng allowlist và không thực thi side effect |
-| Disallowed method | Preflight yêu cầu method không cho phép | Không cấp `Access-Control-Allow-Methods` cho method đó |
-| Disallowed header | Preflight yêu cầu header không cho phép | Không cấp quyền cho header đó |
-| Cache | Origin A rồi Origin B qua shared cache | `Vary: Origin` ngăn dùng nhầm response |
-| Actual request authorization | Preflight được phép nhưng thiếu token hoặc CSRF token | Request thực tế vẫn bị từ chối theo security policy |
-| Error response | API trả 401/403/500 từ origin hợp lệ | CORS behavior nhất quán nhưng không lộ chi tiết lỗi |
+| Allowed origin | Origin on allowlist | Returns exactly one matching `Access-Control-Allow-Origin` |
+| Unknown origin | Origin outside allowlist | Does not grant CORS; does not reflect origin |
+| Suffix spoofing | `https://example.com.attacker.test` | Rejected |
+| Null origin | `Origin: null` | Rejected unless an approved special use case |
+| Credentialed request | Valid origin and credentials mode `include` | Specific origin, `Allow-Credentials: true`, appropriate cookie policy |
+| Wildcard + credentials | Configuration with `*` and credentials | Configuration rejected/reviewed; no invalid response emitted |
+| Preflight | OPTIONS with valid method/header | Returns allowlisted methods/headers and executes no side effects |
+| Disallowed method | Preflight requesting disallowed method | Does not grant `Access-Control-Allow-Methods` for that method |
+| Disallowed header | Preflight requesting disallowed header | Does not grant access for that header |
+| Cache | Origin A then Origin B through shared cache | `Vary: Origin` prevents mis-serving cached response |
+| Actual request authorization | Preflight allowed but missing token or CSRF token | Actual request still rejected per security policy |
+| Error responses | API returns 401/403/500 to valid origin | Consistent CORS behavior without leaking error details |
 
-### 14.2. Kiểm thử TLS
+### 14.2. Testing TLS
 
-- Chỉ TLS 1.2/1.3 được thương lượng theo policy.
-- Certificate chain hợp lệ, SAN khớp hostname, certificate chưa hết hạn.
-- Certificate sai hostname, self-signed không được tin cậy hoặc chain thiếu phải bị từ chối.
-- HTTP không truyền credential trước khi redirect sang HTTPS.
-- Backend hop được mã hóa khi đi qua trust boundary cần bảo vệ.
-- Service client từ chối certificate không hợp lệ; không có trust-all fallback.
-- Certificate renewal/rotation diễn ra trước khi hết hạn và không gây outage.
-- Gateway và origin không chấp nhận direct path trái với kiến trúc.
+- Only TLS 1.2/1.3 can be negotiated per policy.
+- Certificate chain is valid, SAN matches hostname, and certificate is not expired.
+- Wrong-hostname certificates, untrusted self-signed certificates, or incomplete chains are rejected.
+- HTTP does not transmit credentials before redirecting to HTTPS.
+- Backend hops are encrypted when crossing protected trust boundaries.
+- Service clients reject invalid certificates; no trust-all fallback exists.
+- Certificate renewal/rotation completes before expiration without outage.
+- Gateways and origins reject direct paths that violate the architecture.
 
-### 14.3. Kiểm thử security headers
+### 14.3. Testing security headers
 
-Kiểm tra response cuối cùng của các loại route:
+Inspect final responses across route categories:
 
-- JSON thành công, JSON lỗi, 401, 403, 404, 429 và 500.
-- Redirect HTTP-to-HTTPS và redirect giữa các route.
-- Login/admin page, Swagger UI/OpenAPI docs và OAuth callback.
-- File download, upload error và response cacheable.
-- Health endpoint công khai và diagnostics endpoint được bảo vệ.
+- Success JSON, error JSON, 401, 403, 404, 429, and 500.
+- HTTP-to-HTTPS redirects and inter-route redirects.
+- Login/admin pages, Swagger UI/OpenAPI docs, and OAuth callbacks.
+- File downloads, upload errors, and cacheable responses.
+- Public health endpoints and protected diagnostics endpoints.
 
-Xác minh `Content-Type`, `X-Content-Type-Options`, `Cache-Control`, HSTS, CSP/frame policy, cookie attributes và các header CORS. Đảm bảo không có duplicate header, giá trị mâu thuẫn hoặc header debug bị lộ.
+Verify `Content-Type`, `X-Content-Type-Options`, `Cache-Control`, HSTS, CSP/frame policies, cookie attributes, and CORS headers. Ensure there are no duplicate headers, conflicting values, or leaked debug headers.
 
-Có thể dùng browser developer tools để kiểm tra preflight và console CORS error, nhưng cần automated integration test và kiểm tra TLS từ bên ngoài để xác minh cấu hình thực tế.
+Browser developer tools help inspect preflight requests and console CORS errors, but automated integration tests and external TLS checks are required to verify the real configuration.
 
-## 15. Logging, monitoring và vận hành
+## 15. Logging, monitoring, and operations
 
 ### 15.1. CORS telemetry
 
-Theo dõi:
+Monitor:
 
-- Origin bị từ chối theo route và client type.
-- Tỷ lệ preflight thành công/thất bại.
-- Method/header được yêu cầu nhưng không nằm trong allowlist.
-- CORS policy mismatch giữa gateway và application.
-- Response bị cache sai hoặc thiếu `Vary: Origin`.
+- Rejected origins by route and client type.
+- Preflight success/failure rates.
+- Requested methods/headers not on the allowlist.
+- CORS policy mismatches between gateway and application.
+- Miscached responses or missing `Vary: Origin`.
 
-Không log cookie, bearer token hoặc toàn bộ request headers chỉ để điều tra CORS. Có thể log origin đã chuẩn hóa, route template và policy decision nếu retention/access control phù hợp.
+Do not log cookies, bearer tokens, or full request headers just to investigate CORS. Normalized origins, route templates, and policy decisions may be logged under appropriate retention and access controls.
 
-### 15.2. TLS và certificate monitoring
+### 15.2. TLS and certificate monitoring
 
-Theo dõi certificate expiry, chain validation, SAN mismatch, handshake failure, TLS version/cipher distribution và backend TLS errors. Đặt cảnh báo trước ngày hết hạn đủ lâu để có thời gian gia hạn và xử lý DNS/CA issue.
+Monitor certificate expiration, chain validation, SAN mismatches, handshake failures, TLS version/cipher distributions, and backend TLS errors. Configure alerts far enough ahead of expiration to allow time for renewal and resolving DNS/CA issues.
 
-Kiểm tra cả public certificate lẫn certificate nội bộ/mTLS. Theo dõi thay đổi trust bundle và private CA. Không ghi private key hoặc nội dung secret vào log.
+Monitor both public certificates and internal/mTLS certificates. Track trust bundle and private CA changes. Never log private keys or secret contents.
 
-### 15.3. Quản lý thay đổi cấu hình
+### 15.3. Configuration change management
 
-Mỗi thay đổi CORS/TLS/header cần có owner, môi trường áp dụng, lý do và cách rollback. Không dùng wildcard tạm thời để chữa lỗi production mà không có thời hạn thu hồi. Cấu hình security header và CORS nên được version hóa cùng deployment; certificate renewal nên tự động và có cảnh báo.
+Every CORS/TLS/header change needs an owner, target environment, justification, and rollback plan. Never apply a temporary wildcard to fix a production issue without an expiration deadline. Security header and CORS configurations should be versioned with deployments; certificate renewals should be automated with alerting.
 
-Khi phát hiện cấu hình sai:
+When a misconfiguration is discovered:
 
-1. Xác định route, origin/client và response path bị ảnh hưởng.
-2. Thu hẹp allowlist hoặc sửa header tại lớp có thẩm quyền.
-3. Nếu credential/cookie hoặc dữ liệu bị lộ, đánh giá phạm vi và thu hồi session/token khi cần.
-4. Kiểm tra cache/CDN để tránh tiếp tục phục vụ response có policy cũ.
-5. Xác minh TLS/certificate và backend hop.
-6. Thêm regression test và theo dõi sau rollout.
+1. Identify affected routes, origins/clients, and response paths.
+2. Narrow the allowlist or fix headers at the authoritative layer.
+3. If credentials/cookies or data were exposed, assess scope and revoke sessions/tokens as needed.
+4. Check caches/CDNs to stop serving responses with the old policy.
+5. Verify TLS/certificates and backend hops.
+6. Add regression tests and monitor after rollout.
 
-## 16. Checklist trước khi phát hành
+## 16. Pre-release checklist
 
-- [ ] Chỉ bật CORS cho browser origin thực sự cần gọi API.
-- [ ] Origin được parse/canonicalize và so khớp allowlist chính xác; không phản chiếu tùy ý.
-- [ ] Không cho phép `Origin: null` hoặc wildcard một cách tổng quát.
-- [ ] `Access-Control-Allow-Origin: *` không được dùng cùng credentialed CORS.
-- [ ] Method, request header và exposed response header chỉ gồm những giá trị cần thiết.
-- [ ] Preflight được xử lý đúng vị trí; request thực tế vẫn qua authentication, authorization và CSRF protection.
-- [ ] Dynamic origin response có `Vary: Origin`; preflight cache có `Vary` phù hợp.
-- [ ] Cookie có `Secure`, `HttpOnly`, `SameSite`, `Domain` và `Path` theo threat model.
-- [ ] TLS 1.0/1.1 và protocol yếu bị tắt; TLS 1.2/1.3 được cấu hình theo policy.
-- [ ] Certificate chain và hostname/SAN được xác minh; private key được bảo vệ và certificate được rotate.
-- [ ] TLS termination và backend hop tuân theo trust boundary; forwarded headers chỉ tin từ proxy tin cậy.
-- [ ] Client không được yêu cầu gửi credential qua HTTP và không dựa vào redirect để bảo vệ dữ liệu; HSTS chỉ phát trên HTTPS.
-- [ ] `includeSubDomains`/preload chỉ bật sau khi toàn bộ domain trong phạm vi sẵn sàng.
-- [ ] `nosniff`, cache policy và header phù hợp được áp dụng cho response thành công/lỗi.
-- [ ] CSP/frame policy áp dụng cho HTML/docs/UI; không nhầm chúng là authorization cho JSON API.
-- [ ] Health/debug/actuator và direct origin được giới hạn đúng cách.
-- [ ] Không có duplicate hoặc mâu thuẫn header giữa gateway và ứng dụng.
-- [ ] Có test CORS allowed/denied, preflight, credentials, cache, TLS và mọi nhóm response.
-- [ ] Có monitoring origin bị từ chối, preflight failure, handshake error và certificate expiry.
+- [ ] Enable CORS only for browser origins that genuinely need to call the API.
+- [ ] Parse/canonicalize origins and match against an exact allowlist; never reflect arbitrarily.
+- [ ] Do not broadly allow `Origin: null` or wildcards.
+- [ ] Never use `Access-Control-Allow-Origin: *` alongside credentialed CORS.
+- [ ] Restrict methods, request headers, and exposed response headers to only required values.
+- [ ] Position preflight handling properly; actual requests still go through authentication, authorization, and CSRF protection.
+- [ ] Dynamic origin responses include `Vary: Origin`; preflight caches include appropriate `Vary` headers.
+- [ ] Cookies use `Secure`, `HttpOnly`, `SameSite`, `Domain`, and `Path` aligned with the threat model.
+- [ ] TLS 1.0/1.1 and weak protocols are disabled; TLS 1.2/1.3 are configured per policy.
+- [ ] Certificate chains and hostnames/SANs are verified; private keys are protected and certificates rotated.
+- [ ] TLS termination and backend hops follow trust boundaries; forwarded headers are trusted only from trusted proxies.
+- [ ] Clients are never required to send credentials over HTTP or rely on redirects to protect data; HSTS is emitted only over HTTPS.
+- [ ] `includeSubDomains`/preload are enabled only after all in-scope domains are ready.
+- [ ] `nosniff`, cache policies, and appropriate headers apply to both success and error responses.
+- [ ] CSP/frame policies apply to HTML/docs/UI; they are not mistaken for JSON API authorization.
+- [ ] Health/debug/actuator endpoints and direct origin access are properly restricted.
+- [ ] No duplicate or conflicting headers exist between the gateway and application.
+- [ ] Tests cover allowed/denied CORS, preflight, credentials, caching, TLS, and all response categories.
+- [ ] Monitoring tracks rejected origins, preflight failures, handshake errors, and certificate expiration.
 
-## Kết luận
+## Conclusion
 
-CORS quyết định browser có được đọc response cross-origin; TLS bảo vệ kết nối và xác minh peer; security headers hướng dẫn browser xử lý response an toàn hơn. Cần cấu hình từng lớp theo đúng vai trò: allowlist origin cụ thể, preflight có giới hạn, credential và CSRF được xử lý riêng, TLS/certificate được xác minh trên mọi trust boundary, HSTS được triển khai có kiểm soát và header phù hợp với JSON API hoặc HTML UI. Kiểm thử response cuối cùng qua gateway và giám sát cấu hình giúp tránh những sai lệch thường xuất hiện giữa ứng dụng và hạ tầng.
+CORS decides whether browsers may read cross-origin responses; TLS protects transport connections and authenticates peers; security headers guide browsers to handle responses more safely. Configure each layer according to its true role: exact origin allowlists, bounded preflight, separate credential and CSRF handling, verified TLS/certificates across all trust boundaries, controlled HSTS rollout, and headers tailored to JSON APIs or HTML UIs. Testing final responses through the gateway and monitoring configurations helps prevent mismatches that commonly arise between applications and infrastructure.

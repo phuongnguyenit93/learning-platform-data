@@ -1,34 +1,34 @@
-# Phân vùng, định dạng tệp và tối ưu truy vấn dữ liệu lớn
+# Partitioning, File Formats, and Big Data Query Optimization
 
-Một kho phân tích bán hàng lưu **8 TiB đơn hàng và clickstream** trên Alibaba Cloud. Mỗi sáng, bộ phận kinh doanh chỉ cần doanh thu theo vùng trong **bảy ngày gần nhất**, nhưng job lại đọc toàn bộ dữ liệu của nhiều năm, kéo dài hàng chục phút và tiêu tốn tài nguyên. Trên một hệ khác, dữ liệu đã chia theo ngày và ghi bằng **Parquet**, nhưng mỗi ngày có hàng trăm nghìn file cỡ vài kilobyte nên Spark/MaxCompute vẫn tốn thời gian liệt kê object, mở file và khởi tạo tác vụ. Cả hai đều cho thấy: **có phân vùng** và **chọn định dạng cột** chưa đủ để bảo đảm truy vấn nhanh.
+A sales analytics warehouse stores **8 TiB of orders and clickstream data** on Alibaba Cloud. Every morning, leadership only needs regional revenue for the **last seven days**, yet the job scans years of data, runs for dozens of minutes, and burns compute. On another system, data is already partitioned by day and stored as **Parquet**, yet each day contains hundreds of thousands of kilobyte-sized files, forcing Spark/MaxCompute to spend ages listing objects, opening files, and scheduling tiny tasks. Both cases illustrate one truth: **having partitions** and **picking a columnar format** are not enough to guarantee fast queries.
 
-Ba đòn bẩy cốt lõi trong xử lý dữ liệu lớn là:
+Three core levers drive big-data performance:
 
-1. **Partitioning:** tổ chức data thành những phần có thể **bỏ qua** khi query.
-2. **File/storage format:** ghi dữ liệu để engine **đọc đúng cột, block và row group**, tận dụng nén, statistics và predicate pushdown.
-3. **Query/physical layout optimization:** thiết kế SQL, JOIN, distribution, sort, file sizing, compaction, caching, concurrency và thống kê để **tối thiểu hóa I/O, shuffle và tail latency** trong phạm vi ngân sách.
+1. **Partitioning:** organizing data into slices that queries can **skip completely**.
+2. **File/storage formats:** structuring files so engines **read only needed columns, blocks, and row groups** using compression, statistics, and predicate pushdown.
+3. **Query/physical layout optimization:** tuning SQL, JOINs, distribution, sorting, file sizing, compaction, caching, concurrency, and statistics to **minimize I/O, shuffles, and tail latency** within budget.
 
-Bài thuộc chương **Nền tảng dữ liệu và phân tích** của module **CLOUD_PROVIDERS_ALIBABA**. Module hướng dẫn xây dựng/vận hành ứng dụng Alibaba Cloud từ tài khoản, RAM/VPC, ECS/OSS/RDS đến container, serverless, tích hợp sự kiện và dữ liệu; người học tập trung kiến trúc an toàn, có khả năng mở rộng, được giám sát và kiểm soát chi phí. Ví dụ xuyên suốt là pipeline **RDS/MySQL + OSS event logs → DataWorks/EMR Spark → OSS data lake / MaxCompute warehouse → dashboard BI**, với bảng `fact_orders` và `fact_events`.
+This lesson belongs to the **Data and Analytics Platforms** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. The module teaches building and operating Alibaba Cloud applications from accounts, RAM/VPC, and ECS/OSS/RDS to containers, serverless, and event/data integration, emphasizing secure, scalable, monitored, and cost-controlled architectures. The running example is the pipeline **RDS/MySQL + OSS event logs → DataWorks/EMR Spark → OSS data lake / MaxCompute warehouse → BI dashboards**, using `fact_orders` and `fact_events`.
 
-> **Phạm vi 29/11/2026:** tài liệu liên quan **MaxCompute**, **E-MapReduce (EMR)**, **Object Storage Service (OSS)**, **Data Lake Formation (DLF 2.0)** và các table formats **Parquet/ORC/Iceberg/Paimon**. Cú pháp/guarantee phụ thuộc engine, phiên bản, edition, region và table type. Không coi OSS data files giống MaxCompute internal storage; không áp các giới hạn MaxCompute cho Spark/OSS nói chung. Mọi bucket, project, dataset, giá, benchmark đều minh họa; các lệnh tạo/sửa bảng chỉ chạy trên môi trường **lab được phê duyệt**, không chạy trên production.
+> **Scope (29/11/2026):** covers **MaxCompute**, **E-MapReduce (EMR)**, **Object Storage Service (OSS)**, **Data Lake Formation (DLF 2.0)**, and formats **Parquet/ORC/Iceberg/Paimon**. Syntax and guarantees vary by engine, version, edition, region, and table type. Never equate OSS data files with MaxCompute internal storage, and never apply MaxCompute-specific limits to Spark/OSS generally. Buckets, projects, datasets, prices, and benchmarks are illustrative; run table creation/modification commands **strictly in approved lab environments**, never in production.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích partition pruning, column pruning, predicate pushdown, row-group/stripe skipping và scan bytes.
-2. So sánh partition theo ngày/giờ/tháng, theo region/tenant và multi-level partition theo workload.
-3. Xác định cardinality, partition skew, small partitions, metadata pressure và giới hạn **MaxCompute 2026**.
-4. Phân biệt các định dạng **CSV/JSON/Avro, Parquet, ORC** và table formats **Iceberg, Paimon**.
-5. Chọn nén **Snappy, ZSTD, GZIP** theo CPU/scan/compatibility và cấu hình thực tế.
-6. Nhận biết **small-file problem**, nhiều file quá lớn, compaction và tối ưu snapshot/manifest metadata.
-7. Thiết kế **MaxCompute partitioned table** và đường dữ liệu **OSS Hive-style** mà không lẫn dialect.
-8. Dùng `EXPLAIN`, Logview/engine UI và statistics để kiểm chứng pruning, join plan, shuffle/skew.
-9. Tối ưu JOIN, GROUP BY, filter pushdown, projection, table statistics và data skew.
-10. Tính toán **scan reduction, file count, job latency và TCO**, đồng thời bảo vệ security/governance và data correctness.
-11. Làm bài lab với dataset giả lập, có baseline và bằng chứng trước/sau, không làm thay đổi tài nguyên production.
+1. Explain partition pruning, column pruning, predicate pushdown, row-group/stripe skipping, and bytes scanned.
+2. Compare daily/hourly/monthly, regional/tenant, and multi-level partitioning across workloads.
+3. Evaluate cardinality, partition skew, small partitions, metadata pressure, and **MaxCompute 2026** limits.
+4. Distinguish **CSV/JSON/Avro, Parquet, ORC**, and **Iceberg/Paimon** table formats.
+5. Choose **Snappy, ZSTD, or GZIP** compression based on CPU, scan bytes, compatibility, and real configuration.
+6. Recognize the **small-file problem**, oversized files, compaction, and snapshot/manifest metadata tuning.
+7. Design **MaxCompute partitioned tables** and **OSS Hive-style layouts** without mixing SQL dialects.
+8. Use `EXPLAIN`, Logview/engine UIs, and statistics to verify pruning, join plans, and shuffles/skew.
+9. Optimize JOINs, GROUP BYs, filter pushdown, projections, table statistics, and data skew.
+10. Calculate **scan reduction, file counts, job latency, and TCO** while preserving security, governance, and data correctness.
+11. Complete labs using synthetic datasets with documented before/after baselines without altering production resources.
 
-## 2. Toàn cảnh hệ sinh thái Alibaba Cloud
+## 2. Alibaba Cloud Ecosystem Overview
 
 ~~~mermaid
 flowchart LR
@@ -39,7 +39,7 @@ flowchart LR
   CLEAN --> WH["MaxCompute: Internal partitioned tables"]
   LAKE --> DLF["DLF: Catalog, policies, metadata"]
   DLF --> EMR["EMR Spark SQL / engines"]
-  DLF --> MC["MaxCompute external tables (khi hỗ trợ)"]
+  DLF --> MC["MaxCompute external tables (when supported)"]
   WH --> BI["BI / Ad-hoc / Reports"]
   EMR --> BI
   MC --> BI
@@ -48,56 +48,56 @@ flowchart LR
   EMR --> MON
 ~~~
 
-### 2.1. Tầng lưu trữ và tầng compute
+### 2.1. Storage Layer vs. Compute Layer
 
-| Thành phần | Nhiệm vụ chính | Điểm tối ưu liên quan |
+| Component | Primary Role | Optimization Touchpoints |
 |---|---|---|
-| **OSS** | Object storage chứa file raw/curated, snapshots | Prefix layout, file/object count, requests, lifecycle |
-| **MaxCompute internal tables** | Kho dữ liệu phân tán với SQL/optimizer/storage nội bộ | Partition pruning, column pruning, SQL rewrite, statistics, resource |
-| **MaxCompute external tables** | Metadata ánh xạ tới file trong OSS/nguồn ngoài | Format + schema + partition paths, scan trên OSS |
-| **EMR Spark/Hive/Trino** | Compute đọc OSS/OSS-HDFS và data lake formats | Pushdown, shuffle, broadcast join, executors, compaction |
-| **DLF 2.0** | Catalog và quản lý metadata/table formats, tối ưu lake | Iceberg/Paimon catalog, compaction, snapshot expiry, permissions |
-| **DataWorks** | Orchestration, quality checks, lineage, development pipeline | Tham số ngày, scheduler, partition readiness, SLA |
-| **Hologres/SelectDB** | Serving/ad-hoc analytics và các truy vấn low-latency theo loại workload | Index, distribution, partition pruning và real-time materialization |
+| **OSS** | Object storage holding raw/curated files and snapshots | Prefix layouts, file/object counts, API requests, lifecycles |
+| **MaxCompute internal tables** | Distributed warehouse with managed SQL/optimizer/storage | Partition pruning, column pruning, SQL rewrites, statistics, quotas |
+| **MaxCompute external tables** | Metadata mapping OSS/external files | Format + schema + partition paths, OSS scan overhead |
+| **EMR Spark/Hive/Trino** | Compute querying OSS/OSS-HDFS and lake formats | Pushdown, shuffles, broadcast joins, executors, compaction |
+| **DLF 2.0** | Catalog, lakehouse format governance, lake optimization | Iceberg/Paimon catalogs, compaction, snapshot expiry, permissions |
+| **DataWorks** | Orchestration, quality checks, lineage, pipeline dev | Date parameters, schedules, partition readiness, SLAs |
+| **Hologres/SelectDB** | Serving/ad-hoc analytics and low-latency workloads | Indexes, distribution, partition pruning, real-time materialization |
 
-**Không có một cú pháp chung cho mọi dịch vụ.** MaxCompute SQL, Hive SQL, Spark SQL, Iceberg SQL và Hologres PostgreSQL-compatible SQL có khác biệt ở DDL, kiểu dữ liệu, partition transforms, optimizer hints và maintenance commands. Khi đưa ví dụ, bài luôn ghi **engine**.
+**There is no single SQL syntax across all services.** MaxCompute SQL, Hive SQL, Spark SQL, Iceberg SQL, and Hologres PostgreSQL-compatible SQL differ in DDL, types, partition transforms, optimizer hints, and maintenance commands. Examples here always state the **target engine**.
 
-### 2.2. Nội bộ MaxCompute khác data lake trên OSS
+### 2.2. MaxCompute Internals vs. Data Lakes on OSS
 
-**MaxCompute internal table** do MaxCompute quản lý layout và lưu trữ. Người dùng thao tác table/partition trong SQL; **không trực tiếp quản lý file Parquet trên OSS** cho bảng internal chỉ vì table có partition.
+**MaxCompute internal tables** store and organize data internally under MaxCompute management. Users operate via SQL tables/partitions—**never manage raw Parquet files on OSS directly** for internal tables merely because they are partitioned.
 
-**OSS external table** cho phép MaxCompute đọc file như Parquet, ORC, CSV, JSON nếu format, SerDe, schema, region và quyền phù hợp. Tài liệu OSS external table cập nhật 10/2026 có lưu ý **một file external tối đa 2 GB** trong phạm vi integration được mô tả, **bucket OSS và MaxCompute project cần cùng region**, dùng OSS **internal endpoint**/RAM role. Đây **không phải hạn mức file Parquet hoặc OSS chung cho mọi engine**.
+**OSS external tables** let MaxCompute read CSV, Parquet, ORC, JSON, or Avro when formats, SerDes, schemas, regions, and permissions match. External table docs updated October 2026 note a **2 GB max external file limit** under documented integration modes, require the **OSS bucket and MaxCompute project in the same Region**, and use OSS **internal endpoints**/RAM roles. That 2 GB limit is **not a general Parquet or OSS limit across other engines**.
 
-**Iceberg/Paimon** là **table format**: có metadata/snapshots/manifests/log/compaction và file data. Không đồng nhất “một thư mục chứa Parquet” với “một Iceberg table”: thiếu metadata và commit protocol thì không có snapshot isolation/evolution tương ứng.
+**Iceberg/Paimon** are **table formats** carrying metadata, snapshots, manifests, logs, and compaction alongside data files. Never equate "a directory full of Parquet files" with "an Iceberg table": without metadata and commit protocols, you lack snapshot isolation and schema evolution.
 
-## 3. Phân biệt ba loại cắt bỏ dữ liệu
+## 3. Distinguishing Three Types of Data Skipping
 
 ~~~mermaid
 flowchart TD
   Q["SELECT amount WHERE ds='20261129' AND amount>100"]
-  Q --> P["Partition pruning: chỉ ds=20261129"]
-  P --> COL["Column pruning: chỉ amount, các cột cần thiết"]
-  COL --> RG["Row-group/stripe/page skipping: dùng statistics"]
-  RG --> SCAN["Đọc blocks còn lại; giải nén và filter"]
+  Q --> P["Partition pruning: only ds=20261129"]
+  P --> COL["Column pruning: only amount and needed columns"]
+  COL --> RG["Row-group/stripe/page skipping: via statistics"]
+  RG --> SCAN["Read remaining blocks; decompress and filter"]
   SCAN --> AGG["Aggregate / output"]
 ~~~
 
-| Thuật ngữ | Đơn vị bị bỏ qua | Điều kiện |
+| Term | Unit Skipped | Condition |
 |---|---|---|
-| **Partition pruning** | Partition hoặc partition directory | Predicate có thể suy ra giá trị/range partition key |
-| **Column pruning / projection** | Cột dữ liệu không dùng | SQL chỉ chọn cột cần thiết; columnar engine/format hỗ trợ |
-| **Predicate pushdown** | Đẩy filter gần data source hoặc format reader | Expression hỗ trợ, optimizer và connector phù hợp |
-| **Row-group/stripe skipping** | Block/row group/stripe không thể chứa giá trị hợp lệ | Min/max statistics, bloom/index và sort layout tương thích |
-| **Partition/index pruning của table format** | File/manifests/data files không liên quan | Metadata và partition transforms của Iceberg/Paimon |
-| **Runtime/dynamic pruning** | Các partitions hoặc rows bị loại trong khi chạy JOIN | Optimizer feature và runtime filter hỗ trợ |
+| **Partition pruning** | Partitions or partition directories | Predicate narrows partition key values/ranges |
+| **Column pruning / projection** | Unused columns | SQL selects only required columns on columnar format/engine |
+| **Predicate pushdown** | Pushes filters down to source/reader | Supported expressions, optimizer, and connector |
+| **Row-group/stripe skipping** | Data blocks/row groups/stripes failing predicate bounds | Min/max statistics, bloom filters/indexes, compatible sort layout |
+| **Table-format manifest/index pruning** | Irrelevant manifests/data files | Iceberg/Paimon metadata and partition transforms |
+| **Runtime/dynamic pruning** | Partitions/rows pruned mid-JOIN | Supported optimizer feature and runtime filters |
 
-**Cắt bớt partition không tự bảo đảm cắt bớt bytes trong một partition.** Nếu 1 ngày vẫn có 200 GiB, query một khách hàng phải đọc nhiều file trừ khi **sort/clustering, index hoặc statistics** giúp giảm scan. Ngược lại, một bảng không partition theo customer có thể vẫn truy vấn nhanh nếu engine có index/cluster layout tốt.
+**Pruning partitions alone does not reduce bytes read inside a partition.** If one day holds 200 GiB, querying one customer still scans many files unless **sorting/clustering, indexes, or statistics** skip blocks inside files. Conversely, a table not partitioned by customer can still answer customer lookups fast with good clustering/indexes.
 
-## 4. Partitioning: chọn theo đường query, không theo mọi cột có thể nghĩ ra
+## 4. Partitioning: Design Around Query Paths, Not Every Column
 
-### 4.1. Cấu trúc Hive-style trên OSS
+### 4.1. Hive-Style Layout on OSS
 
-Một data lake phục vụ doanh thu theo ngày/region có thể có:
+A daily/regional revenue lake might look like:
 
 ~~~text
 oss://commerce-lake-curated/orders/
@@ -109,63 +109,63 @@ oss://commerce-lake-curated/orders/
   ds=20261129/region=SG/part-00001.parquet
 ~~~
 
-Đây là **sơ đồ path minh họa**, không phải bucket có thật. Partition values nằm trong prefix names, data files có schema riêng. Một catalog như DLF/Hive Metastore hoặc external table mapping cho phép optimizer biết **`ds`** và **`region`** thuộc partition nào. Chỉ đặt tên directory mà không đăng ký/đồng bộ metadata **không bảo đảm query engine đã prune**.
+This is an **illustrative path layout**, not a real bucket. Partition values live in prefix names while data files keep their own schema. A catalog (DLF/Hive Metastore) or external table mapping tells the optimizer which prefixes map to `ds` and `region`. Naming directories alone without registering/syncing metadata **does not guarantee engines prune partitions**.
 
-**Ưu điểm:** query doanh thu một ngày chỉ đọc tập con file và thuận tiện lifecycle. **Nhược điểm:** nếu có 100.000 tenant IDs × 365 ngày và mỗi cặp là một partition riêng, số partitions tăng tới **36,5 triệu**, metadata/listing/scheduling rất tốn kém hoặc vượt limits.
+**Pros:** single-day queries read a tiny file subset and lifecycle expiration is simple. **Cons:** 100,000 tenant IDs × 365 days as separate partitions produces **36.5 million** partitions, crippling metadata, listing, and task scheduling.
 
-### 4.2. Chọn grain (độ hạt) phù hợp
+### 4.2. Picking the Right Granularity
 
-| Grain | Khi hợp lý | Nguy cơ |
+| Grain | When Suitable | Risk |
 |---|---|---|
-| **Năm** | Dữ liệu lịch sử ít truy vấn, archive | Query 1 ngày vẫn đọc nhiều |
-| **Tháng** | Monthly reporting; mỗi tháng không quá lớn | Daily dashboards scan dư |
-| **Ngày** | Daily/weekly reporting, CDC batch ngày | Quá nhiều file nhỏ nếu lượng dữ liệu thấp |
-| **Giờ** | Logs/IoT massive ingestion, báo cáo thời gian gần thực | 24× partition/day, overhead metadata |
-| **Phút** | Chỉ một số workload quy mô rất lớn, đặc thù | Partition explosion, tiny files |
-| **Region + ngày** | Read thường lọc cả region và ngày | Nhân số partitions, skew giữa regions |
-| **Tenant + ngày** | Tenant rất ít/cân bằng và isolation rõ | Hot/long-tail tenant, hàng triệu partitions |
+| **Year** | Infrequently queried archives | Single-day queries still scan massive data |
+| **Month** | Monthly reports; modest monthly volume | Daily dashboards over-scan |
+| **Day** | Daily/weekly reports, daily CDC batches | Too many tiny files at low daily volume |
+| **Hour** | Massive log/IoT ingestion, near-real-time reports | 24× partition count per day, metadata overhead |
+| **Minute** | Only extreme-scale specialized streams | Partition explosion, tiny files |
+| **Region + Day** | Reads almost always filter both region and day | Multiplies partition count; regional skew |
+| **Tenant + Day** | Very few balanced tenants requiring isolation | Hot/long-tail tenants, millions of partitions |
 
-**Heuristic:** chọn partition key xuất hiện thường xuyên trong `WHERE` và có **granularity đủ lớn để mỗi partition chứa lượng dữ liệu hữu ích**. Đừng partition theo `order_id` hoặc `user_id` cardinality cực cao chỉ để một query point lookup chạy nhanh; giải pháp phù hợp có thể là Hologres/RDS/Tablestore hoặc lookup index, không phải tạo hàng tỷ partitions.
+**Heuristic:** choose partition keys appearing routinely in `WHERE` filters with **coarse enough granularity that every partition holds meaningful volume**. Never partition by ultra-high-cardinality `order_id` or `user_id` just for point lookups—use Hologres, RDS, Tablestore, or serving indexes instead of billions of partitions.
 
-### 4.3. Event time và ingestion time
+### 4.3. Event Time vs. Ingestion Time
 
-Hai timestamps cần phân biệt:
+Distinguish two timestamps:
 
-- **Event time:** thời điểm giao dịch/click thực sự xảy ra, có thể đến trễ (late-arriving events).
-- **Ingestion time:** thời điểm data đi vào lake/warehouse.
+- **Event time:** when the transaction/click actually happened (can arrive late).
+- **Ingestion time:** when data entered the lake/warehouse.
 
-Partition `ds` theo event time rất tốt cho báo cáo theo ngày nghiệp vụ, nhưng cần cơ chế **backfill/reprocess partitions cũ** khi dữ liệu đến muộn. Partition theo ingestion time dễ vận hành append nhưng query tháng của đơn hàng phải map sang event time và có thể đọc nhiều partitions khác.
+Partitioning `ds` by event time aligns cleanly with business reporting, yet requires **backfilling/reprocessing older partitions** when late data arrives. Partitioning by ingestion time simplifies append-only pipelines, yet monthly order queries must map back to event time and scan multiple ingestion partitions.
 
-**Quy tắc thực hành:** lưu **event_timestamp_utc**, **ingest_timestamp_utc**, **business_date** (timezone nghiệp vụ) và định nghĩa rõ `ds` đại diện cho cái gì. Không dùng `CURRENT_DATE` theo timezone worker để gán ngày cho mọi sự kiện nếu log đến từ nhiều múi giờ.
+**Practical rule:** store **`event_timestamp_utc`**, **`ingest_timestamp_utc`**, and **`business_date`** (business timezone) and document what `ds` means. Never use worker-local `CURRENT_DATE` to assign dates across multi-timezone logs.
 
-### 4.4. Partition skew và cardinality
+### 4.4. Partition Skew and Cardinality
 
-Nếu `region=VN` chứa 90% doanh thu và `region=SG` chỉ 2%, chia partition theo region không phân tải đều. Partition grain và file sizes cần dựa phân bố thực, không chỉ số lượng distinct. Với 5.000 merchants, long-tail merchants có thể chứa dưới 100 rows/partition khiến metadata overhead vượt data size.
+If `region=VN` generates 90% of revenue and `region=SG` generates 2%, partitioning by region splits data unevenly. Size partition grain by real distributions, not distinct counts alone. Across 5,000 merchants, long-tail merchants may hold under 100 rows/partition, making metadata larger than the data.
 
-### 4.5. Giới hạn MaxCompute 2026 (chỉ internal partitioned tables)
+### 4.5. MaxCompute 2026 Limits (Internal Partitioned Tables Only)
 
-Theo **MaxCompute Overview of partitioned tables**, cập nhật 26/03/2026:
+Per **MaxCompute Overview of partitioned tables**, updated March 26, 2026:
 
-| Giới hạn/khuyến nghị MaxCompute | Giá trị công bố |
+| MaxCompute Limit / Guidance | Published Value |
 |---|---:|
-| Partition levels/table | **Tối đa 6** |
-| Partitions/table | **Tối đa 60.000** |
-| Partitions được scan/query | **Tối đa 10.000** |
-| Rows/partition | **Khuyến nghị ít nhất 10.000**, không phải hard limit |
-| Partition key data types | Khác theo V1/V2; **STRING** là lựa chọn giảm ambiguity |
-| DATE/TIMESTAMP partition key trực tiếp | **Không hỗ trợ** theo cách định nghĩa partition column chuẩn; auto partition có transform thời gian |
+| Partition levels per table | **Max 6** |
+| Partitions per table | **Max 60,000** |
+| Partitions scanned per query | **Max 10,000** |
+| Rows per partition | **Recommended at least 10,000** (soft guidance) |
+| Partition key types | Varies by V1/V2; **`STRING`** minimizes ambiguity |
+| Direct `DATE`/`TIMESTAMP` partition key | **Unsupported** on standard partition definitions; auto-partitioning uses time transforms |
 
-Đây là giới hạn của **MaxCompute**, không phải hạn mức partitions của OSS, Spark, Hologres hoặc Iceberg. MaxCompute V2 hỗ trợ một số integer-like partition column types nhưng **lưu nội bộ dưới dạng STRING** theo mô hình được công bố; implicit cast có thể làm mất pruning hoặc so sánh sai. Với đơn giản, dùng `ds STRING` theo `yyyyMMdd` hoặc `yyyy-MM-dd` thống nhất trong schema.
+These limits apply specifically to **MaxCompute**, not OSS, Spark, Hologres, or Iceberg globally. MaxCompute V2 allows certain integer-like partition column types yet **stores them internally as STRING** per published semantics; implicit casts can break pruning or mis-order comparisons. For clarity, standardize on `ds STRING` formatted consistently as `yyyyMMdd` or `yyyy-MM-dd`.
 
-**Ví dụ giới hạn:** `ds` (365 ngày) × `region` (100 vùng) = **36.500 partitions**, dưới 60.000 nhưng rất nhiều. Thêm một chiều `channel` 5 giá trị tạo **182.500 partitions** về mặt kết hợp nếu đều tồn tại, vượt giới hạn. Phải tính số **actual partitions**, không chỉ đếm cấp phân vùng.
+**Limit math:** `ds` (365 days) × `region` (100 regions) = **36,500 partitions**—below 60,000, yet hefty. Adding a 5-value `channel` column expands combinations to **182,500 partitions**, breaching the limit if all combinations populate. Count **actual populated partitions**, not just partition levels.
 
-## 5. MaxCompute SQL: partition pruning có hiệu quả khi nào?
+## 5. MaxCompute SQL: When Does Partition Pruning Work?
 
-### 5.1. Tạo bảng minh họa trong dự án lab
+### 5.1. Creating an Illustrative Table in a Lab Project
 
 ~~~sql
--- MaxCompute SQL: Chỉ chạy trên project LAB được phê duyệt.
--- Phân vùng ds và region, tránh partition theo order_id.
+-- MaxCompute SQL: Run ONLY in an authorized LAB project.
+-- Partitioned by ds and region; avoids partitioning by order_id.
 CREATE TABLE IF NOT EXISTS fact_orders_lab
 (
   order_id       BIGINT,
@@ -181,12 +181,12 @@ PARTITIONED BY
 );
 ~~~
 
-DDL này **tạo tài nguyên**; trong học tập chỉ đọc hiểu nếu không có project lab. Với bảng có data thật, cần đánh giá ingestion, retention và schema evolution, không tự chạy `DROP PARTITION` hoặc `INSERT OVERWRITE`.
+This DDL **creates resources**; when studying without a lab project, read only. On real tables, evaluate ingestion, retention, and schema evolution—never casually run `DROP PARTITION` or `INSERT OVERWRITE`.
 
-### 5.2. Viết query trực tiếp trên partition columns
+### 5.2. Filtering Directly on Partition Columns
 
 ~~~sql
--- MaxCompute SQL: chỉ đọc, dùng tên bảng LAB ví dụ.
+-- MaxCompute SQL: read-only example using LAB table names.
 EXPLAIN
 SELECT region, SUM(amount) AS revenue
 FROM fact_orders_lab
@@ -196,38 +196,38 @@ WHERE ds BETWEEN '20261123' AND '20261129'
 GROUP BY region;
 ~~~
 
-Trong `EXPLAIN`/Logview, kiểm tra **Data source / partition predicates và số partitions được đọc**. Nếu bảng có 365 ngày × 20 regions nhưng query chỉ bảy ngày × hai regions, tối đa khoảng **14 partitions** tương ứng khi đủ combinations; không nên đọc toàn bộ **7.300 partitions**.
+In `EXPLAIN`/Logview, verify **Data source / partition predicates and partitions read**. Across 365 days × 20 regions (7,300 partitions), querying 7 days × 2 regions should touch at most **14 partitions**, never all 7,300.
 
-### 5.3. Các anti-pattern làm hỏng pruning
+### 5.3. Anti-Patterns That Break Pruning
 
 ~~~sql
--- BAD: đặt function trên partition column; optimizer không luôn suy ra range.
+-- BAD: wraps partition column in a function; optimizer may fail to infer range.
 SELECT order_id
 FROM fact_orders_lab
 WHERE SUBSTR(ds,1,6) = '202611';
 
--- BETTER: dựa trực tiếp vào khóa ds định dạng yyyyMMdd.
+-- BETTER: filter directly against normalized yyyyMMdd ds strings.
 SELECT order_id
 FROM fact_orders_lab
 WHERE ds BETWEEN '20261101' AND '20261130';
 
--- BAD: implicit numeric conversion có thể phá pruning/sai semantics.
+-- BAD: implicit numeric conversion can break pruning or semantics.
 SELECT order_id
 FROM fact_orders_lab
 WHERE ds = 20261129;
 
--- BETTER: đúng data type STRING.
+-- BETTER: match STRING datatype.
 SELECT order_id
 FROM fact_orders_lab
 WHERE ds = '20261129';
 ~~~
 
-**Không nói mọi built-in function đều luôn làm pruning thất bại**: MaxCompute cập nhật 2026 có hỗ trợ một số deterministic UDF và dynamic pruning; phải **đo `EXPLAIN`** chứ không chỉ phán đoán. Đặc biệt điều kiện **JOIN ON** với outer joins có thể prune một phía nhưng không phải cả hai; tài liệu `Evaluate partition pruning effectiveness` giải thích từng trường hợp LEFT/RIGHT/FULL OUTER JOIN.
+**Do not claim every built-in function always breaks pruning**: 2026 MaxCompute supports certain deterministic UDFs and dynamic pruning; always **verify with `EXPLAIN`** instead of guessing. In `JOIN ON` clauses, outer joins may prune one side while failing to prune the other; `Evaluate partition pruning effectiveness` details `LEFT`/`RIGHT`/`FULL OUTER JOIN` behavior.
 
-### 5.4. Cẩn trọng filter trong JOIN
+### 5.4. Watch Filters Inside JOINs
 
 ~~~sql
--- MaxCompute: lập hai nguồn đã filter trước khi join.
+-- MaxCompute: filter both inputs explicitly before joining.
 WITH orders_7d AS (
   SELECT order_id, customer_id, amount
   FROM fact_orders_lab
@@ -245,21 +245,21 @@ JOIN customers_vn c
 GROUP BY c.segment;
 ~~~
 
-Với các join engines, `CTE` có thể được **inline** thay vì materialize; không được suy ra cứ có CTE là scan được giảm. Quan trọng là filter nằm ở predicate optimizer có thể push xuống source/partition. Nếu là **LEFT JOIN**, đẩy điều kiện của right table sang WHERE có thể **biến LEFT JOIN thành INNER JOIN**; giữ nguyên semantics, so row counts sau rewrite.
+Query engines frequently **inline** CTEs rather than materializing them; writing a CTE does not guarantee scan reduction by itself. What matters is pushing predicates down to sources/partitions. Beware with **`LEFT JOIN`**: moving a right-table filter from `ON` to `WHERE` silently **converts `LEFT JOIN` into `INNER JOIN`**—keep row counts semantically identical when rewriting.
 
-### 5.5. Dynamic partition pruning
+### 5.5. Dynamic Partition Pruning
 
-Trong Spark/MaxCompute, **dynamic partition pruning (DPP)** có thể dùng keys từ dimension nhỏ để loại partitions của fact table trong lúc chạy. Không phải engine/version/plan nào cũng bật hay hiệu quả. Nếu SQL dùng subquery, nondeterministic UDF hoặc biểu thức phức tạp, kiểm tra physical plan trước/sau và số input splits thực tế.
+In Spark and MaxCompute, **dynamic partition pruning (DPP)** uses keys filtered from a small dimension to skip fact partitions at runtime. Support and effectiveness vary across engines, versions, and plans. With subqueries, nondeterministic UDFs, or complex expressions, compare physical plans and actual input splits before and after.
 
-**MaxCompute full scan safeguard:** có tham số `odps.sql.allow.fullscan` theo docs, nhưng đừng đổi project-wide setting để “chặn toàn bộ data scans” khi chưa đánh giá các ETL hợp lệ có scan lớn. Với lab nên ưu tiên **query filter + EXPLAIN + read-only project permissions**, không tùy tiện thay project settings.
+**MaxCompute full-scan safeguard:** `odps.sql.allow.fullscan` controls full-table scans per docs, yet never toggle project-wide settings casually without accounting for legitimate full-scan ETLs. In labs, rely on **query filters + `EXPLAIN` + read-only permissions** rather than tweaking project flags.
 
-## 6. Spark SQL và OSS lake: path pruning
+## 6. Spark SQL and OSS Lakes: Path Pruning
 
-Với Spark trên **EMR** có connector OSS phù hợp, layout Hive-style cho phép đọc chỉ ngày cần thiết:
+In Spark on **EMR** with a properly configured OSS connector, Hive-style directories let Spark read only target days:
 
 ~~~python
-# PySpark trên EMR LAB: đường dẫn minh họa, KHÔNG chạy nếu chưa có quyền/chi phí.
-# Endpoint, connector, credentials, OSS region phải được cấu hình đúng.
+# PySpark on EMR LAB: illustrative path; DO NOT run without permissions/budget.
+# Endpoint, connector, credentials, and OSS region must be configured properly.
 base = "oss://commerce-lake-curated/orders"
 df = spark.read.parquet(base)
 
@@ -271,89 +271,89 @@ one_week = (
 one_week.explain(mode="formatted")
 ~~~
 
-**Điều cần xác minh:** physical plan có partition filters, pushed filters và read schema chỉ còn cột cần. Nếu Spark không nhận partition keys vì đường dẫn không đúng Hive-style/metadata không có, nó có thể vẫn list/read nhiều prefixes. Với Iceberg/Paimon, nên đọc **bằng catalog table API** thay vì thao tác trực tiếp vào data files bỏ qua snapshots/metadata.
+**Verify in the physical plan:** PartitionFilters, PushedFilters, and ReadSchema listing only needed columns. If Spark fails to detect partition keys due to non-Hive paths or missing metadata, it still lists/scans excessive prefixes. For Iceberg/Paimon, always read **via the catalog table API** rather than targeting raw data file paths directly and bypassing snapshots/metadata.
 
-### 6.1. Khi partition key nằm trong đường dẫn nhưng predicate không nhận
+### 6.1. When Partition Keys Sit in Paths Yet Predicates Miss Them
 
-Ví dụ chương trình đọc trực tiếp một prefix `ds=20261129/region=VN` thay vì parent path có thể không suy ra partition columns nếu không cấu hình `basePath`. Kiểm tra schema của DataFrame, partition filters và dùng **đường dẫn/cấu hình phù hợp Spark version**.
+Reading `oss://.../ds=20261129/region=VN` directly instead of the parent path omits `ds` and `region` from the DataFrame schema unless `basePath` is specified. Check DataFrame schemas, partition filters, and Spark-version-appropriate path settings.
 
-### 6.2. CSV/JSON input và schema inference
+### 6.2. CSV/JSON Inputs and Schema Inference
 
-Các file JSON/CSV từ event stream thường có schema evolution và nhiều file nhỏ. Gọi `spark.read.json(...)` mà không schema có thể cần **đọc một phần/tất cả files để suy schema**, gây overhead. Trong production ETL, nên **định nghĩa schema rõ, validate/quarantine malformed records**, chỉ convert sang curated Parquet/ORC sau khi chất lượng dữ liệu đạt.
+JSON/CSV streams often suffer schema drift and tiny files. Calling `spark.read.json(...)` without a schema can trigger **reading part or all of the files just to infer types**, creating massive overhead. Production ETL should **enforce explicit schemas, validate/quarantine bad rows**, and convert to curated Parquet/ORC only after quality passes.
 
-## 7. Row-oriented vs columnar formats: vì sao Parquet/ORC được ưa dùng?
+## 7. Row-Oriented vs. Columnar Formats: Why Parquet/ORC Are Favored
 
-### 7.1. Row layout và column layout
+### 7.1. Row Layout vs. Column Layout
 
 ~~~mermaid
 flowchart TB
   IN["3 rows: id, region, amount, comment"]
-  IN --> ROW["Row-oriented: mỗi row chứa đủ fields"]
+  IN --> ROW["Row-oriented: each row stores all fields together"]
   IN --> COL["Columnar: id[] / region[] / amount[] / comment[]"]
-  ROW --> R["Đọc một row đầy đủ thuận tiện"]
+  ROW --> R["Convenient for reading a full single row"]
   COL --> Q["SELECT SUM(amount) WHERE region='VN'"]
-  Q --> OUT["Ít columns + compressed blocks hơn"]
+  Q --> OUT["Fewer columns + tighter compressed blocks"]
 ~~~
 
-| Định dạng | Kiểu chính | Ưu điểm | Hạn chế/điểm lưu ý |
+| Format | Category | Advantages | Limitations / Notes |
 |---|---|---|---|
-| **CSV/TSV** | Text rows | Dễ trao đổi, xem bằng mắt, tương thích rộng | Không có type schema chuẩn, quoting/escaping, scan text nhiều |
-| **JSON/JSONL** | Text rows/objects | Nested fields, logging/event flexibility | Lớn, parsing tốn CPU, schema drift |
-| **Avro** | Binary row-oriented với schema | Data exchange/stream, schema evolution | Analytics chỉ đọc vài cột có thể đọc dư |
-| **Parquet** | Columnar, row groups/pages | Column projection, encoding, compression, min/max stats | Không tối ưu cho cập nhật row đơn lẻ trực tiếp lên file |
-| **ORC** | Columnar, stripes/indexes | Hive-oriented workloads, compression, predicate pushdown | Tính tương thích qua engines cần thử |
-| **Iceberg** | **Table format** quản trị data files + snapshots | Schema/partition evolution, atomic metadata commits, snapshot reads | Metadata/manifest maintenance, catalog support |
-| **Paimon** | **Table format** hỗ trợ lake streaming/upsert | Streaming changelog, primary-key table, compaction | Bucket/merge/compaction tuning, engine compatibility |
+| **CSV/TSV** | Text rows | Easy exchange, human-readable, broad support | No native types, quoting/escaping pitfalls, heavy text scans |
+| **JSON/JSONL** | Text rows/objects | Nested fields, flexible event logging | Bloated size, CPU-heavy parsing, schema drift |
+| **Avro** | Row-oriented binary with schema | Streaming/exchange, schema evolution | Analytical queries reading few columns over-read |
+| **Parquet** | Columnar, row groups/pages | Column projection, encoding, compression, min/max stats | Poor fit for single-row in-place updates |
+| **ORC** | Columnar, stripes/indexes | Hive-oriented workloads, compression, predicate pushdown | Cross-engine compatibility must be tested |
+| **Iceberg** | **Table format** governing files + snapshots | Schema/partition evolution, atomic commits, snapshot reads | Metadata/manifest upkeep, catalog support |
+| **Paimon** | **Table format** for streaming/upserts | Streaming changelogs, primary-key tables, compaction | Bucket/merge/compaction tuning, engine compatibility |
 
-**Parquet/ORC là file format**, trong khi **Iceberg/Paimon** thường dùng Parquet/ORC/Avro hoặc data structures riêng bên dưới tùy mode. Không hỏi “chọn Parquet hay Iceberg?” như hai lựa chọn cùng tầng: có thể chọn **Iceberg table với Parquet data files**.
+**Parquet/ORC are file formats**, whereas **Iceberg/Paimon** manage table state atop Parquet/ORC/Avro files. Never frame "Parquet vs. Iceberg?" as mutually exclusive peers: you choose **an Iceberg table backed by Parquet data files**.
 
-### 7.2. Column pruning làm giảm bytes
+### 7.2. Column Pruning Reduces Bytes Read
 
-Một file Parquet chứa **40 cột**, query chỉ dùng `region`, `amount` và `ds`. Engine có thể tránh đọc các cột còn lại, nên scan bytes nhỏ hơn rất nhiều so với `SELECT *`. Tuy nhiên tỷ lệ không nhất thiết là `3/40`: các cột có kích thước/nén khác nhau và footer/index/partition metadata cũng phải đọc.
+In a **40-column** Parquet file, a query referencing only `region`, `amount`, and `ds` skips the remaining 37 columns, drastically cutting bytes scanned compared to `SELECT *`. Savings are not strictly `3/40` because column widths, compression ratios, footers, indexes, and partition metadata vary.
 
-### 7.3. Row groups/stripes và statistics
+### 7.3. Row Groups/Stripes and Statistics
 
-Parquet chia thành **row groups**, mỗi group chứa column chunks và page metadata; ORC dùng **stripes** cùng indexes/stats. Nếu file **sorted/clustering theo amount hoặc customer_id**, min/max của row group có thể loại bỏ nhiều blocks khi predicate selective.
+Parquet groups data into **row groups** containing column chunks and page metadata; ORC uses **stripes** with indexes/stats. When files are **sorted/clustered by `amount` or `customer_id`**, row-group min/max bounds let readers skip irrelevant blocks for selective predicates.
 
 ~~~text
-Parquet file (minh họa)
+Parquet file (illustrative)
   Footer + row group metadata
   Row group 1: customer_id [1..1000], amount [...]
   Row group 2: customer_id [1001..2000], amount [...]
   Row group 3: customer_id [2001..3000], amount [...]
 
 WHERE customer_id BETWEEN 1001 AND 1300
-  -> nếu statistics đáng tin & predicate được push xuống:
-     skip group 1 và 3, đọc group 2.
+  -> if stats are reliable & predicate pushes down:
+     skip groups 1 and 3; read only group 2.
 ~~~
 
-Min/max không giúp nhiều nếu mỗi row group chứa các customer IDs phân tán khắp toàn bộ domain. **Sort/cluster giúp data skipping**, nhưng cần chi phí shuffle/sort khi ghi. Bloom filters/dictionaries có thể tăng khả năng loại trừ ở một số readers; support khác nhau theo format/engine/version.
+Min/max skipping barely helps if every row group spans the entire domain of `customer_id`s. **Sorting/clustering enables data skipping** at the cost of shuffle/sort compute during writes. Bloom filters and dictionaries can improve pruning in supporting readers; check format/engine/version matrices.
 
-### 7.4. Compression codec: tốc độ vs kích thước
+### 7.4. Compression Codecs: Speed vs. Size
 
-| Codec | Nén/giải nén điển hình | Hướng dùng |
+| Codec | Typical Speed/Ratio | Guidance |
 |---|---|---|
-| **Snappy** | Thường nhanh, tỉ lệ nén trung bình | Interactive scans, Spark/Parquet phổ biến |
-| **ZSTD** | Tỉ lệ nén tốt hơn ở nhiều dataset, CPU phụ thuộc mức nén | Storage/scan bytes hạn chế, cần benchmark decode CPU |
-| **GZIP** | Nén tốt nhưng tính splittability phụ thuộc text/container/engine | Raw logs, interchange; không mặc định tối ưu distributed scan |
-| **ZLIB** | Có trong một số ORC configurations | Chọn khi engine support/CPU chấp nhận |
-| **Uncompressed** | Không tốn decode, network/storage lớn | Debug/test, rất hiếm là tối ưu TCO production |
+| **Snappy** | Fast encode/decode, moderate ratio | Interactive scans, common Spark/Parquet default |
+| **ZSTD** | Better compression on many datasets, tunable CPU | Storage/scan-constrained workloads; benchmark decode CPU |
+| **GZIP** | Tight compression; splittability depends on container/engine | Raw logs, interchange; rarely optimal for distributed scans |
+| **ZLIB** | Common in ORC configs | Pick when engine supports and CPU allows |
+| **Uncompressed** | Zero decode CPU, huge storage/network | Debugging/testing; rarely optimal for production TCO |
 
-**Đừng so chỉ kích thước file nén.** Tối ưu thực tế là tổng **CPU compress/decompress + network/storage I/O + scan time + money**. Parquet với ZSTD có thể nhỏ hơn nhưng query CPU-bound sẽ chậm hơn Snappy trong một số trường hợp.
+**Never compare compressed file sizes alone.** Optimize total **compress/decompress CPU + network/storage I/O + scan time + money**. ZSTD Parquet shrinks disk size yet can run slower than Snappy if queries become CPU-bound on decompression.
 
-### 7.5. Định dạng file không tự tạo partition pruning
+### 7.5. File Formats Alone Do Not Prune Partitions
 
-Một thư mục chứa Parquet nhưng **không partition** vẫn phải liệt kê/đọc các row groups có liên quan. Partitioned CSV vẫn có thể bỏ qua ngày khác dù cần parse text trong partitions đã chọn. **Partition prune** và **columnar prune** là hai lớp bổ sung cho nhau.
+An **unpartitioned** Parquet directory must still open/inspect row-group footers across files. Partitioned CSV still skips unrelated days despite slower text parsing inside matched partitions. **Partition pruning** and **columnar pruning** work as complementary layers.
 
-## 8. OSS external tables trong MaxCompute: đúng vùng, quyền và định dạng
+## 8. OSS External Tables in MaxCompute: Same Region, Permissions, and Formats
 
-Tài liệu **MaxCompute OSS external tables 29/10/2026** ghi nhận các format như **CSV/TSV, Parquet, ORC, JSON, Avro**; với Parquet hỗ trợ các codec được công bố như **ZSTD, SNAPPY, GZIP** trong integration cụ thể. OSS bucket và MaxCompute project cần cùng region, nên dùng endpoint OSS internal và cấp role đúng phạm vi.
+**MaxCompute OSS external table** docs updated October 29, 2026 cover **CSV/TSV, Parquet, ORC, JSON, and Avro**, noting Parquet support for **ZSTD, SNAPPY, and GZIP** in documented integrations. The OSS bucket and MaxCompute project must sit in the **same Region**, using OSS internal endpoints and scoped RAM roles.
 
-### 8.1. Ví dụ DDL external Parquet (môi trường lab)
+### 8.1. External Parquet DDL Example (Lab Environment)
 
 ~~~sql
--- MaxCompute SQL. DDL chỉ được chạy trên LAB được cấp quyền.
--- Format/location cần tuân thủ docs và cấu hình RAM role khi sử dụng.
+-- MaxCompute SQL. Run DDL ONLY in an authorized LAB.
+-- Format/location must follow docs and configured RAM roles.
 CREATE EXTERNAL TABLE IF NOT EXISTS ext_orders_parquet_lab
 (
   order_id BIGINT,
@@ -365,116 +365,116 @@ STORED AS PARQUET
 LOCATION 'oss://oss-ap-southeast-1-internal.aliyuncs.com/commerce-lake-lab/orders/';
 ~~~
 
-**Không có bucket hoặc endpoint thật được xác nhận**; ví dụ chủ yếu mô tả cú pháp, không bảo đảm tên endpoint/region được cấp cho bạn. Trong production **RAM role/STS** cho OSS external table cần cấu hình theo hướng dẫn hiện hành và scope prefix, không nhúng **AccessKey ID/Secret** trong `LOCATION` như các ví dụ legacy.
+**Bucket and endpoint names here are unverified placeholders** illustrating syntax, not guaranteed resources in your account. Production external tables configure **RAM roles/STS** scoped to exact prefixes per current docs—never embed **AccessKey IDs/Secrets** in `LOCATION` strings as legacy samples did.
 
-**External table chỉ chứa metadata ánh xạ.** Xóa một external table **không mặc nhiên xóa các OSS data files** theo tài liệu. Ngược lại, xóa object OSS có thể làm query external table lỗi dù metadata vẫn còn.
+**External tables store mapping metadata only.** Dropping an external table **does not delete OSS data files** per documentation. Conversely, deleting OSS objects breaks queries against the still-present metadata.
 
-### 8.2. External vs internal: lúc nào chuyển dữ liệu vào MaxCompute?
+### 8.2. External vs. Internal: When to Import into MaxCompute
 
-| Phương án | Lợi ích | Chi phí/rủi ro |
+| Option | Benefits | Costs / Risks |
 |---|---|---|
-| Query OSS in place bằng external table | Ít nhân bản dữ liệu, data lake dùng chung | Read/list requests, connector overhead, không tối ưu như internal ở một số workload |
-| Import vào MaxCompute internal table | Tận dụng storage/optimizer nội bộ và recurring SQL | Chi phí lưu trữ kép, ETL/refresh, lifecycle |
-| DLF Iceberg/Paimon managed lake | Snapshot/metadata/open table interoperability | Compaction/snapshot/manifest maintenance, support matrix |
-| Serving layer Hologres/SelectDB | Low-latency repeated query với indexes/projections | Data sync, serving storage và compute fees |
+| Query OSS in place via external table | Zero data duplication, shared data lake | Read/list requests, connector overhead, slower than internal on some workloads |
+| Import into MaxCompute internal table | Leverages internal storage/optimizer for recurring SQL | Dual storage costs, ETL/refresh pipelines, lifecycle |
+| DLF Iceberg/Paimon managed lake | Snapshots/metadata/open-table interoperability | Compaction/snapshot/manifest upkeep, support matrix |
+| Hologres/SelectDB serving layer | Low-latency repeated queries via indexes/projections | Data sync, serving storage, and compute fees |
 
-Nếu cùng một dashboard quét bộ 50 GiB **20 lần/ngày**, đầu tư vào internal warehouse/mart có thể giảm job latency so với việc mỗi lần lại đọc external OSS, nhưng phải đo thực tế. Nếu dữ liệu chỉ được dùng một lần mỗi quý, **compute in place** có thể hợp lý hơn copy và duy trì bảng thứ hai.
+If one dashboard scans a 50 GiB dataset **20 times daily**, importing into an internal warehouse/mart typically cuts latency vs. re-reading external OSS—verify by measuring. If data is queried once a quarter, **compute in place** beats duplicating and maintaining a second copy.
 
-## 9. Small-file problem: nhiều file nhỏ có thể làm query chậm hơn
+## 9. The Small-File Problem: Too Many Tiny Files Slow Down Queries
 
-### 9.1. Small files phát sinh từ đâu?
+### 9.1. Where Do Small Files Come From?
 
-- Ingestion micro-batches ghi file theo từng phút/partition.
-- Kafka/Flink sinks commit file theo checkpoint interval ngắn.
-- Spark dùng quá nhiều output tasks/partitions.
-- Có quá nhiều `ds×region×tenant` combinations; mỗi group có vài row.
-- CDC upserts tạo nhiều files/metadata changes.
-- Kết quả mỗi job ghi file mới mà không compact.
+- Micro-batch ingestion writing files every minute per partition.
+- Kafka/Flink sinks flushing files at short checkpoint intervals.
+- Spark writing with too many output tasks/partitions.
+- Over-granular `ds × region × tenant` combinations with only a few rows each.
+- Frequent CDC upserts generating fragmented files/metadata.
+- Every job run writing fresh files without compaction.
 
-**Ví dụ giả lập:** 1 TiB Parquet được lưu thành **1.048.576 file ~1 MiB** thay vì **4.096 file ~256 MiB**. Tổng bytes gần như nhau nhưng open/list/footer overhead, metadata processing, task scheduling và request count có thể tăng cực lớn.
+**Illustrative math:** storing 1 TiB of Parquet across **1,048,576 × ~1 MiB files** instead of **4,096 × ~256 MiB files** keeps byte volume identical while exploding object listings, file opens, footer reads, metadata parsing, task scheduling, and API request counts.
 
-### 9.2. Ứng dụng tính số file theo target size
+### 9.2. Calculating Target File Counts
 
 \[
 N_{\mathrm{files}}\approx \left\lceil \frac{S_{\mathrm{partition}}}{F_{\mathrm{target}}}\right\rceil
 \]
 
-Với một partition có 100 GiB và file mục tiêu 256 MiB:
+For a 100 GiB partition targeting 256 MiB per file:
 
 \[
 N\approx \frac{100\times1024}{256}=400\ \text{files}
 \]
 
-**256 MiB là điểm bắt đầu benchmark, không phải chuẩn bắt buộc toàn Alibaba Cloud.** Với Parquet/Spark/OSS thường thử **128–512 MiB/file** tùy engine và concurrency; một table nhỏ <128 MiB có thể nên chỉ có 1 file. **OSS Tables (Iceberg)** năm 2026 có **auto-compaction target mặc định 512 MB** theo tài liệu OSS Tables riêng, không áp đó thành default của mọi Spark hoặc MaxCompute internal tables.
+**256 MiB is a benchmarking starting point, not a universal Alibaba Cloud rule.** Spark/Parquet/OSS workloads often target **128–512 MiB/file** depending on engine and concurrency; a tiny <128 MiB table may belong in 1 file. **OSS Tables (Iceberg)** in 2026 default auto-compaction targets to **512 MB** per OSS Tables docs—do not assume that default applies to every Spark or MaxCompute internal table.
 
-### 9.3. Quá nhiều file lớn cũng có nhược điểm
+### 9.3. Oversized Files Also Hurt
 
-Một file cực lớn có thể:
+A single giant file can:
 
-- Giảm parallelism khi engine không split được đủ hiệu quả.
-- Tạo straggler task nếu data skew.
-- Gặp **limit external table** của MaxCompute cho 1 file.
-- Gây write retry lớn hơn vì phải rewrite nhiều bytes.
-- Không cân bằng task distribution theo partitions/row groups.
+- Starve parallelism if engines cannot split it effectively.
+- Create straggler tasks under data skew.
+- Hit **MaxCompute's per-file external table limit**.
+- Increase write retry penalties on failures.
+- Imbalance task distribution across partitions/row groups.
 
-Giải pháp là **file size phù hợp partition size + row group/stripe + engine split size**. Không hợp nhất tất cả dữ liệu trong 1 file duy nhất.
+Balance **file size against partition size, row-group/stripe size, and engine split granularity**. Never merge everything into one monolithic file.
 
-### 9.4. Target file size và row group size khác nhau
+### 9.4. Target File Size vs. Row-Group Size
 
-- **Target file size**: kích thước một OSS object/data file sau compact.
-- **Row group/stripe size**: chia block bên trong Parquet/ORC; ảnh hưởng parallelism/statistics.
-- **Spark shuffle partitions**: số logical partitions/task khi shuffle, không đồng nghĩa số output files luôn bằng giá trị đó trong mọi setup.
-- **Iceberg/Paimon buckets**: đơn vị phân phối data của table format, liên quan đến file writers/compaction.
+- **Target file size:** size of one compacted OSS object/data file.
+- **Row-group/stripe size:** internal block unit inside Parquet/ORC governing parallelism and statistics.
+- **Spark shuffle partitions:** logical shuffle tasks—does not automatically equal final output file count across all write layouts.
+- **Iceberg/Paimon buckets:** table-format data distribution units impacting writers and compaction.
 
-Thay đổi một tham số không bảo đảm file sizes phù hợp nếu **skew data** và dữ liệu nhỏ/partition quá mịn.
+Tuning one knob alone fails if **data skew** or overly fine partitioning persists.
 
-## 10. Compaction, sort, Z-order và maintenance table format
+## 10. Compaction, Sorting, Z-Order, and Table Format Maintenance
 
-### 10.1. Compaction không phải chỉ là ghép bytes
+### 10.1. Compaction Is More Than Concatenating Bytes
 
-Compaction **đọc data files nhỏ → rewrite thành file lớn hơn → commit metadata/snapshot mới**. Với Iceberg/Paimon, phải dùng **writer/maintenance API hỗ trợ transactional commit**. Tự tải files về, xóa object và upload file mới dưới cùng prefix có thể **phá snapshot, manifest, CDC và reader consistency**.
+Compaction **reads small data files → rewrites larger files → commits a new metadata snapshot**. For Iceberg/Paimon, always use **transactional maintenance APIs**. Downloading files manually, deleting OSS objects, and re-uploading under the same prefix **corrupts snapshots, manifests, CDC, and active readers**.
 
 ~~~mermaid
 flowchart LR
   BEFORE["1 partition: 2000 files × 1 MiB"] --> COMPACT["Maintenance job: rewrite + commit"]
-  COMPACT --> AFTER["Ví dụ: 8 files × 250 MiB"]
-  AFTER --> PRUNE["Ít file opens/tasks, có thể đọc nhanh hơn"]
+  COMPACT --> AFTER["Example: 8 files × 250 MiB"]
+  AFTER --> PRUNE["Fewer file opens/tasks, faster reads possible"]
   COMPACT --> SNAP["Snapshot/manifest history"]
-  SNAP --> CLEAN["Expire snapshots / orphan cleanup (theo retention)"]
+  SNAP --> CLEAN["Expire snapshots / orphan cleanup (per retention)"]
 ~~~
 
-**Compaction bản thân cũng tốn I/O, compute, object PUT/DELETE và có thể làm write amplification.** Chỉ chạy sau khi có **threshold/file count, cost estimate, engine support, backup/retention và concurrency checks**. Với Paimon trên DLF, docs 07/2026 mô tả **adaptive compaction**, snapshot cleanup, partition lifecycle và orphan file cleanup; phải cẩn thận với retention của streaming readers và time travel.
+**Compaction consumes I/O, compute, PUT/DELETE requests, and induces write amplification.** Trigger it based on **file count/size thresholds, cost estimates, engine support, backup/retention, and concurrency checks**. For Paimon on DLF, July 2026 docs describe **adaptive compaction**, snapshot expiration, partition lifecycles, and orphan file cleanup—configure retention carefully around streaming readers and time travel.
 
-### 10.2. Iceberg, Paimon, và không trộn maintenance commands
+### 10.2. Iceberg, Paimon, and Keeping Maintenance Commands Distinct
 
-| Table format | Quản trị | Điểm cần vận hành |
+| Table Format | Governance | Operational Concerns |
 |---|---|---|
-| **Iceberg** | Snapshots, manifests, partition specs, schema evolution, rewrite data files | Cần bảo vệ snapshots/branch, concurrent readers và orphan file cleanup |
-| **Paimon** | Changelog, primary-key buckets, compaction, snapshots | Bucket alignment, compaction backlog, snapshot retention |
-| **Hive external Parquet** | Partition metadata/file layout do operator/engine giữ | Không có snapshot transaction tự nhiên chỉ vì files Parquet |
-| **MaxCompute internal** | Storage internals của MaxCompute | Không thao tác Parquet object compaction như OSS table |
+| **Iceberg** | Snapshots, manifests, partition specs, schema evolution, file rewrites | Protect snapshots/branches, concurrent readers, and orphan cleanup |
+| **Paimon** | Changelogs, primary-key buckets, compaction, snapshots | Bucket sizing, compaction backlog, snapshot retention |
+| **Hive external Parquet** | Directory/partition metadata maintained by operator/engine | No native snapshot transactions from Parquet files alone |
+| **MaxCompute internal** | Managed internal storage layout | Never manually compact OSS objects like external lake tables |
 
-**OSS Tables Iceberg** có cơ chế auto-compaction và strategy **binpack/sort/Z-order** theo tính năng; không giả định DLF Paimon sử dụng giống một lệnh Iceberg `rewrite_data_files`. Dùng đúng version, API và catalog của table.
+**OSS Tables Iceberg** supports auto-compaction with **binpack/sort/Z-order** strategies; never assume DLF Paimon shares Iceberg's `rewrite_data_files` procedures verbatim. Match your exact table format, version, API, and catalog.
 
-### 10.3. Sorting / clustering / Z-order
+### 10.3. Sorting / Clustering / Z-Order
 
-- **Sort by customer_id:** row groups có min/max hẹp hơn cho point/range lookup, nhưng write có shuffle/sort cost.
-- **Cluster data:** gom các rows liên quan để giảm file scan cho query phổ biến.
-- **Z-order:** sắp xếp theo nhiều chiều trong engine/format có hỗ trợ để cải thiện data skipping, nhưng effectiveness tùy distribution và predicate.
-- **Bucket/hash distribution:** giảm skew/match join co-location khi engine planner hỗ trợ; không đồng nghĩa partitioning theo đường dẫn.
+- **Sort by `customer_id`:** tightens row-group min/max ranges for point/range lookups, adding write-time shuffle/sort cost.
+- **Cluster data:** groups related rows to cut file scans for common predicates.
+- **Z-order:** interleaves multi-dimensional sorting where supported to improve multi-column skipping, depending on distributions and filters.
+- **Bucket/hash distribution:** mitigates skew and supports co-located joins when planners match; distinct from directory partitioning.
 
-Không áp Z-order cho mọi data lake. Nếu workload là dashboard toàn bộ tháng không filter customer/region, sort có thể tốn compute mà ít cải thiện pruning.
+Never apply Z-order across an entire lake blindly. Full-month dashboards without customer/region filters pay write-sort costs for negligible pruning gains.
 
-## 11. Spark write tuning: số file được quyết định như thế nào?
+## 11. Spark Write Tuning: What Controls Output File Count?
 
-Khi ghi một DataFrame, số files thường phụ thuộc số Spark tasks/output partitions, số partition values, partitioner, format writer và policy `maxRecordsPerFile`. Không có định luật “DataFrame 100 partitions = đúng 100 files” trong mọi job nếu mỗi task ghi tới nhiều partition paths hoặc dữ liệu quá nhỏ.
+When writing a DataFrame, output file counts depend on Spark task/output partition counts, distinct partition keys, partitioners, format writers, and `maxRecordsPerFile`. There is no law saying "100 DataFrame partitions = 100 output files" if every task writes across multiple partition paths or handles tiny data.
 
-### 11.1. Minh họa phân vùng Spark trên EMR
+### 11.1. Spark Partitioning Example on EMR
 
 ~~~python
-# PySpark trên EMR LAB, không chạy lên bucket production.
-# spark, cleaned_df, connector OSS và quyền IAM được giả định đã có.
-# Tùy pipeline, áp dụng schema/quality validation trước khi ghi.
+# PySpark on EMR LAB; never run against production buckets.
+# Assumes spark, cleaned_df, OSS connector, and IAM permissions exist.
+# Enforce schema/quality validation prior to writing in pipelines.
 from pyspark.sql import functions as F
 
 curated = (
@@ -484,12 +484,12 @@ curated = (
     .filter(F.col("region").isin("VN", "SG"))
 )
 
-# Bước repartition giúp phân phối theo partition keys nhưng vẫn có skew.
-# Tham số 24 là ví dụ để benchmark; không phải mặc định tối ưu.
+# Repartition distributes by partition keys, though skew can still occur.
+# 24 is a benchmark starting point, not a universal optimum.
 balanced = curated.repartition(24, "ds", "region")
 
-# Chỉ ghi khi đích LAB là path mới/được phép tạo.
-# errorifexists để tránh overwrite dữ liệu hiện có.
+# Write only to a fresh, authorized LAB path.
+# errorifexists prevents overwriting existing data.
 (
     balanced.write
     .mode("errorifexists")
@@ -499,33 +499,33 @@ balanced = curated.repartition(24, "ds", "region")
 )
 ~~~
 
-**Cảnh báo quan trọng:** `repartition(24, "ds", "region")` hash theo **cặp partition keys**, nên **một ngày/region nóng có thể dồn vào một task**, gây file lớn/straggler. Trong production cần chọn partitioning theo workload, có thể bổ sung salting hoặc phân phối trong partition, đo output files và tránh tạo quá nhiều tasks. `coalesce(1)` để “có một file” là anti-pattern với dữ liệu lớn vì dồn vào một executor.
+**Critical warning:** `repartition(24, "ds", "region")` hashes by **the `(ds, region)` pair**, so a **hot day/region routes entirely to one task**, creating oversized files and stragglers. Production writes often add salting/random distribution within partitions, inspect output histograms, and avoid `coalesce(1)` (which bottlenecks everything onto one executor).
 
-### 11.2. `maxRecordsPerFile` không phải kích thước MiB
+### 11.2. `maxRecordsPerFile` Is Not Size in MiB
 
-Spark có option giới hạn số **records/file**, nhưng record width và compression ratio biến động. 1 triệu events chứa JSON payload lớn khác 1 triệu rows chỉ có 3 cột integer. Để giữ file sizes gần **128–512 MiB** khi thích hợp, cần:
+Spark limits **records per file**, yet record widths and compression ratios vary widely—1 million fat JSON payloads differ vastly from 1 million 3-column integer rows. To keep files around **128–512 MiB** where appropriate:
 
-- Đo **bytes/row sau nén** của từng dataset.
-- Kiểm tra file size distribution sau ghi.
-- Benchmark số tasks/shuffle partitions.
-- Chạy compaction có snapshot-safe procedure nếu table format hỗ trợ.
-- Phát hiện partition có 10 KiB dữ liệu: **không thể ép thành file 256 MiB** mà không thay grain hoặc tích lũy thêm dữ liệu.
+- Measure compressed **bytes per row** for each dataset.
+- Monitor post-write file size histograms.
+- Benchmark task and shuffle partition counts.
+- Run snapshot-safe compaction where supported by the table format.
+- Recognize partitions holding only 10 KiB: **no tuning can pack 10 KiB into a 256 MiB file** without coarsening grain or batching across periods.
 
 ### 11.3. Adaptive Query Execution (AQE)
 
-Spark AQE có thể gộp shuffle partitions nhỏ, xử lý skew joins và đổi join strategy dựa trên runtime statistics trong phiên bản được hỗ trợ. Không tự động tối ưu mọi file output hoặc loại bỏ hoàn toàn small files. Kiểm tra **AQE config, final physical plan và Spark UI**; một job có AQE bật vẫn có thể ghi hàng nghìn objects do partition fan-out.
+Spark AQE dynamically coalesces small shuffle partitions, handles skew joins, and switches join strategies using runtime stats in supported versions. It does not magically optimize all output file counts or eliminate small files completely. Inspect **AQE settings, final physical plans, and Spark UI**; AQE-enabled jobs can still emit thousands of files via partition fan-out.
 
-## 12. SQL rewrite: filter sớm, chỉ lấy cột cần và giảm shuffle
+## 12. SQL Rewrites: Filter Early, Project Needed Columns, Reduce Shuffles
 
-### 12.1. Tránh `SELECT *`
+### 12.1. Avoid `SELECT *`
 
 ~~~sql
--- BAD: trả toàn bộ payload lớn trong fact table.
+-- BAD: reads entire wide payload in the fact table.
 SELECT *
 FROM fact_events_lab
 WHERE ds = '20261129';
 
--- BETTER: chỉ đọc cột phục vụ báo cáo.
+-- BETTER: project only reporting columns.
 SELECT event_type, COUNT(*) AS total
 FROM fact_events_lab
 WHERE ds = '20261129'
@@ -533,12 +533,12 @@ WHERE ds = '20261129'
 GROUP BY event_type;
 ~~~
 
-**Column pruning** hiệu quả với MaxCompute storage nội bộ hoặc Parquet/ORC readers có hỗ trợ. Với JSON text lớn, parser vẫn có thể phải scan từng record để đọc field cần, nên chuyển raw data thành curated columnar giúp giảm I/O.
+**Column pruning** shines on MaxCompute internal storage and Parquet/ORC readers. On large raw JSON strings, parsers still scan full records to extract fields, making conversion to curated columnar formats high-leverage.
 
-### 12.2. Filter trước JOIN và tổng hợp khi hợp lệ
+### 12.2. Filter Before JOIN and Pre-Aggregate When Valid
 
 ~~~sql
--- Query báo cáo: chỉ lấy đơn paid trong ngày và khách hàng active.
+-- Reporting query: paid orders for the day joined with active customers.
 WITH paid_orders AS (
   SELECT customer_id, amount
   FROM fact_orders_lab
@@ -560,105 +560,105 @@ JOIN active_customers c
 GROUP BY c.segment;
 ~~~
 
-Đây là **cú pháp SQL minh họa** cho một engine hỗ trợ các bảng/kiểu này. `is_active` của dimension là boolean; cần đổi literal theo schema/MaxCompute type system thực. Tối ưu muốn kiểm tra ở plan: scan chỉ partition mục tiêu, projection ít cột, số input rows vào JOIN thấp.
+This SQL illustrates optimization structure for engines supporting booleans and these schemas; adjust literals to your engine/MaxCompute type system. Verify in `EXPLAIN`: only target partitions scanned, minimal columns projected, and low row counts entering the `JOIN`.
 
-**Pre-aggregation** có thể giảm dữ liệu shuffle nếu business semantics cho phép. Nhưng nếu aggregate orders theo customer trước rồi join vào một bảng dimension có **1:n rows/customer**, SUM có thể bị nhân đôi. Đừng “tối ưu” làm sai doanh thu.
+**Pre-aggregation** shrinks shuffle bytes when business rules permit. However, aggregating orders by customer before joining a dimension containing **1:n rows per customer** still multiplies `SUM`! Never let an "optimization" corrupt revenue.
 
-### 12.3. Đổi kiểu/DATE function trên filter
+### 12.3. Functions/Casts on Partition Filters
 
-Nếu table partition `ds STRING` dạng `yyyyMMdd`:
+Given `ds STRING` formatted as `yyyyMMdd`:
 
 ~~~sql
--- Dễ làm optimizer không dùng hiệu quả partition key:
+-- Likely inhibits effective partition pruning by the optimizer:
 SELECT SUM(amount)
 FROM fact_orders_lab
 WHERE TO_DATE(ds, 'yyyymmdd') >= DATE '2026-11-23';
 
--- Nên dùng filter trực tiếp trên ds đã được chuẩn hóa:
+-- Prefer direct predicates on normalized ds values:
 SELECT SUM(amount)
 FROM fact_orders_lab
 WHERE ds >= '20261123' AND ds <= '20261129';
 ~~~
 
-`TO_DATE`/`DATE` syntax trong ví dụ đầu là **minh họa rủi ro**, không phải portable SQL đã được xác nhận cho mọi MaxCompute/EMR versions. **Điểm cốt lõi** là predicate trên partition key phải đủ đơn giản/deterministic; kiểm tra `EXPLAIN` trước khi kết luận.
+The `TO_DATE`/`DATE` snippet illustrates the pruning pitfall rather than portable syntax across every MaxCompute/EMR release. **The core rule:** keep partition predicates simple and deterministic, and verify with `EXPLAIN`.
 
-### 12.4. JOIN order và broadcast
+### 12.4. JOIN Strategies and Broadcasts
 
-Với Spark SQL:
+In Spark SQL:
 
-- **Broadcast hash join** cho dimension nhỏ có thể tránh shuffle fact table.
-- **Sort-merge join** thích hợp khi hai bên lớn hoặc broadcast không đủ memory.
-- Dynamic filters/bloom filters giúp giảm rows đi qua joins trong một số engines.
-- Shuffle partitions quá ít làm mỗi task nặng; quá nhiều tạo scheduling overhead.
+- **Broadcast hash join** avoids shuffling the large fact table when dimensions are small.
+- **Sort-merge join** suits two large tables or dimensions exceeding broadcast memory.
+- Dynamic filters/bloom filters prune rows entering joins in supporting engines.
+- Too few shuffle partitions overload tasks; too many inflate scheduler overhead.
 
-**Không dùng broadcast hint cho dimension vài chục GiB** trừ khi đã xác minh tài nguyên; OOM ở executors làm job thất bại. Không tự gán một ngưỡng broadcast cố định cho tất cả EMR/Spark versions.
+**Never force broadcast hints on multi-tens-of-GiB dimensions** without verifying memory budgets, or executors OOM. Avoid assuming one hardcoded broadcast threshold fits all EMR/Spark versions.
 
-### 12.5. GROUP BY, DISTINCT và window functions
+### 12.5. GROUP BY, DISTINCT, and Window Functions
 
-- `COUNT(DISTINCT user_id)` trên hàng tỷ rows có thể shuffle lớn; cân nhắc pre-aggregate theo ngày/region hoặc approximate distinct **nếu business cho phép sai số**.
-- `ORDER BY` toàn cục có thể cần global sort, tăng shuffle/latency.
-- `ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY event_time)` có thể gây skew nếu một customer có hàng triệu events.
-- `JOIN` thiếu điều kiện gây Cartesian product và job cực đắt.
+- `COUNT(DISTINCT user_id)` across billions of rows triggers massive shuffles; consider daily/regional pre-aggregates or approximate distinct **only if business accepts bounded error**.
+- Global `ORDER BY` forces a single-partition/global sort, spiking shuffle and latency.
+- `ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY event_time)` skews badly if one customer generates millions of events.
+- Missing `JOIN` predicates trigger Cartesian products and huge bills.
 
-**Metric performance không được thay đổi chỉ số nghiệp vụ**. Nếu chuyển exact COUNT DISTINCT sang approximate thì cần công bố **error bound/algorithm và yêu cầu chấp nhận**; không thay âm thầm để giảm giá.
+**Performance tuning must never silently alter business metrics.** Switching exact `COUNT DISTINCT` to an approximation requires publishing **error bounds/algorithms and stakeholder approval**.
 
-## 13. Skew: tối ưu phân phối dữ liệu quan trọng không kém định dạng
+## 13. Skew: Data Distribution Matters as Much as File Format
 
-### 13.1. Ví dụ một key quá nóng
+### 13.1. Example of a Hot Key
 
-Một báo cáo `GROUP BY merchant_id` có 500 triệu events; merchant A chiếm 45% rows, 10.000 merchants khác chia 55%. Dù Spark có 200 tasks, nhóm của merchant A có thể làm **một reducer** chậm gấp nhiều lần còn tasks khác đã xong.
+A `GROUP BY merchant_id` report spans 500 million events; Merchant A generates 45% of rows while 10,000 other merchants split 55%. Across 200 Spark tasks, Merchant A stalls **one straggler reducer** long after the other 199 finish.
 
 ~~~mermaid
 flowchart TB
   SRC["500M rows"] --> SH["Shuffle by merchant_id"]
   SH --> A["Reducer A: 225M rows"]
-  SH --> O["Các reducers khác: chia 275M rows"]
-  A --> WAIT["Job chờ straggler"]
+  SH --> O["Other reducers: split 275M rows"]
+  A --> WAIT["Job waits on straggler"]
   O --> WAIT
   WAIT --> SOL["Pre-aggregate, salting/2-stage aggregation, AQE skew"]
 ~~~
 
-**Tách partition theo merchant_id trên storage** có thể còn làm nổ partition count. Nếu workload là hot merchant, vấn đề nằm ở **hash distribution/shuffle skew**, cần chiến lược khác.
+**Partitioning storage by `merchant_id`** only causes partition explosion. When hot merchants cause **shuffle skew**, solve it at the distribution/execution layer.
 
-### 13.2. Các cách xử lý skew
+### 13.2. Skew Mitigations
 
-1. Đo **per-task input bytes, processing time, spill, max/min row count** trong Spark UI hoặc Logview.
-2. Chuyển aggregate thành **hai tầng** khi phép tổng hợp có tính kết hợp (SUM/COUNT), xử lý hot key bằng salting nếu phù hợp.
-3. Dùng `broadcast` đối với bảng dimension nhỏ để giảm shuffle.
-4. Bật và kiểm tra **AQE skew join** theo version.
-5. Chia hot key thành **buckets** rồi gộp lần cuối, nếu nghiệp vụ có thể làm mà không nhân đôi số liệu.
-6. Đánh giá **distribution/clustering** của Hologres/SelectDB nếu serving queries theo hot key.
+1. Inspect **per-task input bytes, duration, spills, and max/min row counts** in Spark UI or Logview.
+2. Switch associative aggregations (`SUM`/`COUNT`) to **two-stage aggregation**, salting hot keys when safe.
+3. `broadcast` small dimension tables to eliminate fact shuffles.
+4. Enable and verify **AQE skew join** per engine version.
+5. Split hot keys into **buckets** before final aggregation, ensuring zero duplicate multiplication.
+6. Evaluate **distribution/clustering** in Hologres/SelectDB if serving hot-key queries directly.
 
-**Không áp salting một cách mù quáng cho `COUNT DISTINCT` hoặc transaction semantics**; phải bảo toàn correctness qua bước merge và bảo đảm không nhân duplicates.
+**Never apply salting blindly to `COUNT DISTINCT` or transactional ordering** without preserving mathematical equivalence across the merge stage.
 
-## 14. Query optimizer và statistics: tại sao cùng SQL có plan khác nhau?
+## 14. Query Optimizers and Statistics: Why Identical SQL Produces Different Plans
 
-MaxCompute là **cost-based optimizer (CBO)**. Nó dùng **metadata** như row counts, column statistics, cardinality và độ rộng chuỗi để ước lượng join order, data distribution và resource cost. Tài liệu 08/2026 mô tả **Analyze asynchronous collection** và **Freeride/synchronous statistics collection** theo engine/config.
+MaxCompute uses a **cost-based optimizer (CBO)** relying on **metadata**—row counts, column stats, cardinalities, and string lengths—to pick join orders, distributions, and resources. August 2026 docs describe **Analyze asynchronous collection** and **Freeride/synchronous statistics collection** per engine config.
 
-| Metadata | Tác dụng |
+| Metadata | Effect |
 |---|---|
-| Row count/table size | Ước lượng scan và chọn join strategy |
-| NDV (number of distinct values) | Ước lượng độ chọn lọc filter và join cardinality |
-| Min/max/histogram | Data skipping/selectivity khi hỗ trợ |
-| Column length/null fraction | Size estimate, memory và shuffle |
-| Partition/file stats | Dự toán partitions và file reads |
-| Runtime feedback | AQE/dynamic filters thay đổi plan khi chạy |
+| Row count/table size | Estimates scans and chooses join strategies |
+| NDV (number of distinct values) | Estimates filter selectivity and join cardinality |
+| Min/max/histograms | Enables data skipping/selectivity when supported |
+| Column length/null fraction | Estimates memory and shuffle sizes |
+| Partition/file stats | Plans partition and file reads |
+| Runtime feedback | AQE/dynamic filters adapt plans mid-flight |
 
-### 14.1. Sau backfill/compaction nên làm gì?
+### 14.1. What to Check After Backfills or Compaction
 
-Nếu một partition tăng từ 2 GiB lên 200 GiB mà stats vẫn cũ, optimizer có thể chọn broadcast hoặc parallelism không phù hợp. Cần:
+If a partition grows from 2 GiB to 200 GiB while stats remain stale, the optimizer may pick an unsafe broadcast or wrong parallelism. Steps:
 
-- Xem statistics freshness.
-- Thu thập statistics bằng **cơ chế chính thức của engine**, có quyền/chi phí hợp lệ.
-- So `EXPLAIN` trước/sau.
-- Benchmark trong time window đã duyệt.
-- Theo dõi metadata collection lag và cost.
+- Check statistics freshness.
+- Refresh stats using **official engine mechanisms** within authorized quotas/budgets.
+- Compare `EXPLAIN` before and after.
+- Benchmark inside approved maintenance windows.
+- Monitor metadata collection lag and compute cost.
 
-**Đừng chạy `ANALYZE TABLE` hoặc tác vụ stats/update trên production chỉ để kiểm tra trong bài học.** “Read-only explain” thường an toàn hơn, còn statistics collection có thể đọc dữ liệu quy mô lớn, tốn tài nguyên và thay optimizer behavior.
+**Do not run `ANALYZE TABLE` or stats-collection jobs on production just for classroom exploration.** Read-only `EXPLAIN` is safe; statistics collection scans large datasets, consumes compute, and shifts optimizer behavior.
 
-### 14.2. Giám sát plan regressions
+### 14.2. Monitoring Plan Regressions
 
-Lưu cùng một tập thông tin trước/sau mỗi thay đổi:
+Record identical metrics before and after every optimization:
 
 ~~~text
 Query fingerprint:
@@ -676,123 +676,123 @@ Resources and billed consumption:
 Date/owner/change ticket:
 ~~~
 
-Số lượng files giảm mà query latency tăng có thể xảy ra khi file size quá lớn làm giảm parallelism hoặc codec mới làm CPU bottleneck. **Đo nhiều biến**, không đánh giá từ một chỉ số.
+Fewer files can sometimes *increase* query latency if huge files curb parallelism or a heavier codec bottlenecks CPU. **Measure multiple dimensions** rather than optimizing a single number.
 
-## 15. Index, partition và materialized views: ba thứ không thay thế nhau
+## 15. Indexes, Partitions, and Materialized Views Do Not Replace Each Other
 
-| Cơ chế | Trường hợp tốt | Không làm được mặc định |
+| Mechanism | Strong For | Cannot Do by Default |
 |---|---|---|
-| Partition theo ngày | Query giới hạn ngày | Point lookup order_id trong ngày có hàng tỷ rows |
-| Sort/clustering theo customer | Row-group skipping, locality | Tìm record theo arbitrary column không được sort |
-| Secondary index/serving index | Truy vấn lặp lại trên dimension cụ thể | Đảm bảo giá thấp khi có nhiều indexes |
-| Materialized aggregate | Dashboard SUM/COUNT theo ngày/region | Trả chi tiết từng event nếu chỉ lưu aggregate |
-| Cache query result | Lặp query giống nhau, dữ liệu không đổi | Tự giải quyết invalidation/freshness |
-| Parquet/ORC columnar | Column projection, compression | Tự prune time partitions khi layout không hỗ trợ |
-| Iceberg/Paimon metadata | Snapshot, schema/partition evolution | Tự compact miễn phí, schema migration luôn thành công |
+| Daily partitioning | Date-bounded queries | Point lookup by `order_id` inside a billion-row day |
+| Sort/clustering by customer | Row-group skipping, locality | Fast lookups on arbitrary unsorted columns |
+| Secondary/serving indexes | Repeated lookups on specific dimensions | Remain cheap when dozens of indexes exist |
+| Materialized aggregates | Instant dashboard `SUM`/`COUNT` by day/region | Return individual raw events if only aggregates exist |
+| Query result caches | Repeated identical queries on unchanged data | Solve cache invalidation/freshness alone |
+| Parquet/ORC columnar | Column projection, compression | Automatically prune time partitions without layout/metadata |
+| Iceberg/Paimon metadata | Snapshots, schema/partition evolution | Compact for free or make all schema changes effortless |
 
-**Thử giảm dữ liệu phải đọc bằng partition và projection trước**, sau đó mới xem tăng compute. Đẩy compute từ 16 lên 64 workers có thể chỉ khiến 64 workers cùng quét dữ liệu không cần thiết.
+**Reduce bytes read via partitioning and projection first**, before scaling compute. Scaling from 16 to 64 workers simply pays 64 workers to scan the same unnecessary bytes.
 
-## 16. Table formats: Iceberg, Paimon và schema evolution
+## 16. Table Formats: Iceberg, Paimon, and Schema Evolution
 
-### 16.1. Iceberg metadata khác Hive paths
+### 16.1. Iceberg Metadata vs. Hive Paths
 
-**Apache Iceberg** lưu snapshot, manifests, data files và partition spec trong metadata. Partition có thể dùng **hidden transforms** như day(timestamp), bucket(id), truncate(string), tùy engine implementation. Query có thể prune dựa metadata dù directory name **không** chứa `ds=...` theo kiểu Hive.
+**Apache Iceberg** tracks snapshots, manifests, data files, and partition specs inside metadata. Partitioning can use **hidden transforms** like `day(timestamp)`, `bucket(id)`, or `truncate(string)` depending on engine support—allowing pruning via metadata even when directory paths lack Hive-style `ds=...` folders.
 
-**Đừng tự sửa hoặc xóa file ở OSS path đang được Iceberg table quản lý.** Snapshot có thể còn tham chiếu file cũ cho time-travel/readers; xóa ngoài commit protocol dẫn tới truy vấn lỗi hoặc dữ liệu thiếu.
+**Never manually modify or delete files under an Iceberg table's OSS path.** Active snapshots may reference older files for time travel or concurrent readers; out-of-band deletions break queries and lose data.
 
-### 16.2. Paimon cho streaming và upsert
+### 16.2. Paimon for Streaming and Upserts
 
-**Apache Paimon** thích hợp workflow stream/batch, primary-key tables, changelogs và compaction khi đúng engine/version. Table data format và bucket count ảnh hưởng write parallelism; quá nhiều buckets với ít data tạo **small files** và resource pressure, quá ít gây hotspot.
+**Apache Paimon** suits streaming/batch workflows, primary-key tables, changelogs, and compaction with compatible engines/versions. Bucket counts drive write parallelism: too many buckets for small data create **small files** and resource bloat, while too few create hotspots.
 
-DLF 2.0 năm 2026 hỗ trợ **automatic storage optimization** cho Paimon gồm compaction, snapshot expiration, partition lifecycle và orphan cleanup. Tài liệu DLF có cảnh báo **partitioning quá mịn** làm số active partitions lớn và tăng resource requests/CU-hours cho maintenance.
+In 2026, DLF 2.0 provides **automatic storage optimization** for Paimon covering compaction, snapshot expiration, partition lifecycles, and orphan cleanup. DLF docs warn that **over-granular partitioning** balloons active partition counts and maintenance CU-hours.
 
-### 16.3. Schema evolution là hợp đồng, không chỉ thay cột
+### 16.3. Schema Evolution Is a Contract, Not Just Altering Columns
 
-| Thay đổi | Khả năng compatibility | Kiểm tra |
+| Change | Compatibility | Checks |
 |---|---|---|
-| Thêm nullable column | Thường dễ hơn | Readers cũ, default/null semantics |
-| Rename column | Tùy table format field IDs/catalog | Older readers và batch jobs |
-| Widen INT→BIGINT | Có thể hỗ trợ | Cast, schema registry, decimal precision |
-| STRING→INT | Có thể fail khi có dữ liệu sai | Quarantine/backfill |
-| Drop column | Rủi ro với consumers và audit | Lineage, retention, rollback |
-| Partition spec evolution | Iceberg có support theo API | Query pruning, backfill và metadata |
-| Change timezone type | Rất nhạy | UTC/offset, week/day boundaries |
+| Add nullable column | Usually easiest | Older readers, default/null semantics |
+| Rename column | Depends on table-format field IDs/catalog | Older readers and batch jobs |
+| Widen `INT` → `BIGINT` | Often supported | Casts, schema registry, decimal precision |
+| `STRING` → `INT` | Can fail on dirty values | Quarantine/backfill |
+| Drop column | Risky for consumers and audits | Lineage, retention, rollback |
+| Partition spec evolution | Supported in Iceberg via APIs | Query pruning, backfills, metadata |
+| Change timezone type | Very sensitive | UTC/offsets, week/day boundaries |
 
-**Parquet metadata schema không tự giải quyết việc app cũ đọc cột mới**. Dùng data contract và versioning, kiểm thử batch/report trước khi đổi production.
+**Parquet file metadata alone does not protect older apps from new columns.** Enforce data contracts and versioning, testing batches and reports prior to production rollout.
 
-### 16.4. Snapshot retention và GDPR
+### 16.4. Snapshot Retention and GDPR
 
-Quản trị snapshots cần cân bằng:
+Snapshot retention balances competing needs:
 
-- **Giữ dài** để hỗ trợ time travel, replay, rollback khi data pipeline sai.
-- **Dọn snapshots cũ** để tránh storage/metadata costs tăng không giới hạn.
-- **Xóa PII** phải xét dữ liệu còn nằm trong snapshots/backup/object versions, không chỉ current table view.
-- **Streaming readers** có thể cần snapshots/checkpoints còn tồn tại; expire sớm làm recovery lỗi.
+- **Keep longer** for time travel, replay, and rollbacks after pipeline bugs.
+- **Expire older snapshots** to stop unbounded storage and metadata growth.
+- **PII erasure** must purge data inside historical snapshots, backups, and object versions—not just the latest table view.
+- **Streaming readers** require snapshots/checkpoints to stay alive until consumed; premature expiration breaks recovery.
 
-Không dùng orphan file cleanup khi chưa xác minh **minimum age, concurrent writers, active readers, backup/restore và retention policy**. Đây là thao tác destructive nếu chọn sai threshold.
+Never trigger orphan file cleanup without verifying **minimum age thresholds, concurrent writers, active readers, backups/restores, and retention policies**—wrong thresholds destroy live data.
 
-## 17. Ingestion, late data và chiến lược backfill
+## 17. Ingestion, Late Data, and Backfill Strategies
 
-### 17.1. Thiết kế các tầng data
+### 17.1. Layer Design
 
-| Lớp | Mục tiêu | Ví dụ định dạng |
+| Layer | Goal | Example Format |
 |---|---|---|
-| **Bronze/raw** | Giữ events gốc để replay, audit | JSON/Avro trên OSS, append-only |
-| **Silver/clean** | Schema sạch, timezone chuẩn, dedup | Parquet/ORC hoặc Paimon/Iceberg table |
-| **Gold/serving** | Metrics/aggregates cho BI/API | MaxCompute mart, Hologres/SelectDB |
+| **Bronze/raw** | Retain original events for replay and audit | Append-only JSON/Avro on OSS |
+| **Silver/clean** | Clean schemas, UTC timestamps, deduplication | Parquet/ORC or Paimon/Iceberg tables |
+| **Gold/serving** | Metrics/aggregates for BI/APIs | MaxCompute marts, Hologres/SelectDB |
 
-Một `fact_orders` có thể **partition theo business_date** ở Silver/Gold, trong khi Bronze giữ **ingestion_date** để truy vết arrival. Khi đến late events, hệ phải biết partition nào cần tính lại và khi nào dashboard coi partition “final”.
+`fact_orders` may **partition by `business_date`** in Silver/Gold while Bronze partitions by **`ingestion_date`** to audit arrivals. When late events arrive, pipelines must know which historical partitions to recompute and when dashboards mark a partition "final."
 
-### 17.2. Backfill có điều kiện
+### 17.2. Conditional Backfills
 
-Giả sử ngày 2026-11-28 bị thiếu 10% events do nguồn gửi muộn. Cần:
+Suppose 2026-11-28 missed 10% of events due to late source deliveries:
 
-1. Xác định **scope** từ watermarks/source offsets.
-2. Xây lại chỉ partition `ds=20261128` và các aggregates liên quan.
-3. Dedup theo **event_id/order_id và version**; tránh double count.
-4. Chạy phép so row count/business totals/hash trước/sau trên staging.
-5. Commit atomic snapshot hoặc dùng thao tác partition-specific được hỗ trợ; không `INSERT OVERWRITE` toàn table.
-6. Publish “partition ready” cho downstream DataWorks/job dependencies.
-7. Ghi audit manifest, rollback strategy và expiry của intermediate files.
+1. Bound the **scope** using watermarks and source offsets.
+2. Rebuild only `ds=20261128` and dependent aggregates.
+3. Deduplicate by **`event_id`/`order_id` and version** to avoid double counting.
+4. Compare before/after row counts, business totals, and hashes in staging.
+5. Commit atomic snapshots or supported single-partition overwrites—never `INSERT OVERWRITE` an entire unpartitioned table.
+6. Emit a "partition ready" signal to downstream DataWorks/job dependencies.
+7. Record audit manifests, rollback plans, and intermediate cleanup rules.
 
-**Cảnh báo:** với Hive-style data lake không có transaction manager, một overwrite có thể khiến readers thấy data chưa hoàn tất. Với Iceberg/Paimon, sử dụng **transactional table writes** và quản lý snapshot; không tự bảo đảm ACID cho toàn bộ workflow bao gồm BI và cache.
+**Warning:** on Hive-style lakes lacking transaction managers, direct overwrites expose partial files to concurrent readers. On Iceberg/Paimon, use **transactional table writes** and snapshot commits—recognizing they still do not wrap external BI caches in global ACID.
 
-### 17.3. DataWorks scheduling và partition readiness
+### 17.3. DataWorks Scheduling and Partition Readiness
 
-Job chạy 00:05 mỗi ngày không có nghĩa partition ngày trước đã đủ dữ liệu. Phải có **upstream success marker, watermark, quality gates và backfill orchestration**. Nếu downstream chỉ dựa vào `MAX(ds)`, nó có thể xem partition vừa tạo nhưng chưa ingest xong là dữ liệu hoàn chỉnh.
+A job scheduled at 00:05 does not prove yesterday's partition is complete. Require **upstream success markers, watermarks, quality gates, and backfill orchestration**. Downstream jobs checking only `MAX(ds)` can mistake a newly created, half-ingested partition for finished data.
 
-**Availability của partition là một data contract:** gồm version, row count, freshness timestamp, quality status và expected SLA; không chỉ là “OSS prefix tồn tại”.
+**Partition availability is a data contract:** it carries version, row count, freshness timestamp, quality status, and SLA—never just "an OSS prefix exists."
 
-### 17.4. RPO/RTO cho dữ liệu phân tích
+### 17.4. RPO/RTO for Analytical Pipelines
 
-**RPO (Recovery Point Objective)** của pipeline là lượng dữ liệu có thể mất hoặc phải phát lại tối đa nếu job/storage/metadata lỗi; **RTO (Recovery Time Objective)** là thời gian tối đa cần để khôi phục bảng/query phục vụ báo cáo. Với raw events còn trên OSS và Kafka/SMQ offsets đủ retention, một bảng Silver bị ghi sai có thể được dựng lại, nhưng **thời gian reprocess 8 TiB** có thể vượt RTO nếu chỉ có một cụm compute nhỏ. Cần giữ **source manifest, CDC offsets, table snapshots và mã pipeline versioned** trong retention được duyệt, kiểm chứng restore/replay trên lab. Replication/copy dữ liệu không tự thay thế backup hay bảo đảm snapshot đúng; khi có sự cố nên ưu tiên **snapshot rollback/restore được table format hỗ trợ** thay vì xóa object files trực tiếp.
+**RPO (Recovery Point Objective)** is the maximum acceptable data loss or replay gap when jobs/storage/metadata fail; **RTO (Recovery Time Objective)** is the maximum time to restore queryable reporting tables. With raw events on OSS and intact Kafka/SMQ offsets, corrupted Silver tables can rebuild—yet **reprocessing 8 TiB** on a tiny compute pool can breach RTO. Keep **source manifests, CDC offsets, table snapshots, and versioned pipeline code** within approved retention, and verify restores/replays in a lab. Storage replication does not substitute for backups or guarantee consistent snapshots; during incidents, prefer **table-format snapshot rollbacks** over manually deleting OSS objects.
 
-## 18. Data quality: query nhanh mà sai vẫn là thất bại
+## 18. Data Quality: Fast Wrong Answers Are Still Failures
 
-Đo kết quả trước và sau chuyển CSV→Parquet, repartition/compaction và SQL rewrite:
+Validate results before and after CSV→Parquet conversions, repartitioning, compaction, and SQL rewrites:
 
-| Kiểm tra | Ví dụ |
+| Check | Example |
 |---|---|
-| **Row count** | Count của từng `ds, region` giữ nguyên |
-| **PK uniqueness** | `COUNT(*)` và `COUNT(DISTINCT order_id)` hợp lệ theo semantics |
-| **Financial totals** | SUM amount theo loại tiền, tax và refunded states |
-| **Null/default handling** | Missing JSON field không biến thành 0 sai |
-| **Timestamp boundaries** | UTC midnight và timezone kinh doanh |
-| **Decimal precision** | DECIMAL(18,2) không biến thành float |
-| **Encoding** | Unicode/tiếng Việt và ký tự đặc biệt |
-| **Duplicates** | CDC retries không nhân đôi orders |
-| **Schema evolution** | New nullable columns không làm đọc bản cũ lỗi |
-| **Cross-engine semantics** | MaxCompute/Spark/Hologres SQL xử lý null/round khác nhau |
-| **Partition completeness** | Không sót late events hoặc ngày giao nhau |
-| **Security** | PII masked, quyền table/column/row được áp đúng |
+| **Row count** | Counts per `ds, region` remain identical |
+| **PK uniqueness** | `COUNT(*)` and `COUNT(DISTINCT order_id)` match semantics |
+| **Financial totals** | Monetary `SUM` reconciled by currency, tax, and refund state |
+| **Null/default handling** | Missing JSON fields do not silently turn into `0` |
+| **Timestamp boundaries** | UTC midnight vs. business timezone cutoffs |
+| **Decimal precision** | `DECIMAL(18,2)` never degraded to float |
+| **Encoding** | Unicode/Vietnamese diacritics and special characters intact |
+| **Duplicates** | CDC retries do not double-count orders |
+| **Schema evolution** | New nullable columns read cleanly alongside old files |
+| **Cross-engine semantics** | Check null/rounding behavior across MaxCompute/Spark/Hologres |
+| **Partition completeness** | No dropped late events or boundary gaps |
+| **Security** | PII masked; table/column/row policies verified |
 
-**Đừng so chỉ row counts**: cùng số rows vẫn có thể sai amount, status, customer_id hoặc currency. Với datasets cực lớn, dùng **per-partition aggregates, checksums, sampling và invariants** theo khung kiểm tra đã được duyệt; full scans tốn tài nguyên phải có ngân sách.
+**Never compare row counts alone**: identical counts can hide corrupted amounts, statuses, `customer_id`s, or currencies. On massive datasets, use **per-partition aggregates, checksums, sampling, and invariants** within budgeted scan limits.
 
-## 19. Sizing: tính thử scan reduction và file count
+## 19. Sizing: Calculating Scan Reduction and File Counts
 
-### 19.1. Bài toán 8 TiB dữ liệu
+### 19.1. The 8 TiB Problem
 
-Giả sử một bảng dữ liệu **8 TiB được phân bố đều** theo **365 ngày** và **4 regions** (số giả lập). Dashboard chỉ đọc **7 ngày ở 1 region**. Nếu partition pruning làm việc hoàn hảo:
+Assume **8 TiB** distributed **uniformly** across **365 days** and **4 regions** (synthetic). A dashboard reads **7 days in 1 region**. Under ideal partition pruning:
 
 \[
 f_{\mathrm{partitions}}=
@@ -800,7 +800,7 @@ f_{\mathrm{partitions}}=
 \approx0.004795
 \]
 
-Từ tổng 8 TiB, lượng dữ liệu logic nằm trong các partitions được chọn:
+Logical data inside the selected partitions out of 8 TiB:
 
 \[
 S_{\mathrm{partitioned}}\approx 8\times0.004795
@@ -808,21 +808,21 @@ S_{\mathrm{partitioned}}\approx 8\times0.004795
 \approx39.3\ \mathrm{GiB}
 \]
 
-**Không khẳng định “query billing giảm đúng 99,52%”**: đó là tỉ lệ phân hoạch logic dưới giả định **uniform**; optimizer vẫn có metadata scan, shuffle, joins, caching và billing theo tài nguyên/meter riêng. Nếu region VN chứa 70% data, phép tính theo một phần tư là sai.
+**Do not claim "query billing drops exactly 99.52%"**: that is a logical partition ratio assuming **uniform distribution**; engines still incur metadata reads, shuffles, joins, caching, and plan-specific billing meters. If `region=VN` holds 70% of rows, the one-quarter assumption breaks.
 
-### 19.2. File size planning
+### 19.2. File Size Planning
 
-Giả sử 39,3 GiB dữ liệu được chọn, target **256 MiB compressed/file**:
+For 39.3 GiB of selected data targeting **256 MiB compressed/file**:
 
 \[
 N_{\mathrm{files}}\approx\frac{39.3\times1024}{256}\approx157
 \]
 
-Nếu chọn file ~16 MiB thì cần khoảng **2.515 files**. Tuy nhiên một query có thể đọc **chỉ các cột cần thiết** từ Parquet và bỏ qua row groups; số bytes thực đọc còn tùy data layout. Không dựa vào file count duy nhất để suy ra latency.
+At ~16 MiB/file, you would get ~**2,515 files**. In Parquet, queries reading **only required columns** and skipping row groups read fewer bytes than total file size. Never infer latency solely from file count.
 
-### 19.3. Ước lượng cost theo usage
+### 19.3. Usage-Based Cost Estimation
 
-Đối với dữ liệu scan-based hoặc compute-based:
+For scan-based or compute-based systems:
 
 \[
 C_{\mathrm{job}}\approx
@@ -833,100 +833,100 @@ C_{\mathrm{network}}+
 C_{\mathrm{maintenance}}
 \]
 
-Nếu một hệ trả phí theo **CU-hours** hoặc slot-hours, lượng bytes giảm không nhất thiết giảm giá tuyến tính khi resource reservation vẫn giữ nguyên. Nếu đơn giá tính theo bytes processed, pruning có thể tác động trực tiếp hơn; **hãy đọc billing mode thật của MaxCompute/EMR/OSS/DLF**, không gộp tất cả thành một $/TiB scan.
+When paying for **reserved CU-hours** or slot-hours, reducing scanned bytes improves speed and concurrency yet may not cut fixed monthly bills linearly. When metered per bytes processed, pruning cuts bills directly—**always read the exact billing rules for MaxCompute, EMR, OSS, and DLF** instead of reducing everything to one `$/TiB` rule.
 
-## 20. Chi phí thực tế của các phương án
+## 20. Real Costs Across Options
 
-| Hạng mục | Khi bị tăng | Cách kiểm soát |
+| Cost Item | Climbs When | Control |
 |---|---|---|
-| **MaxCompute SQL compute** | Full scans, JOIN shuffle lớn, query retry | Partition/column pruning, CBO stats, query plan, quotas |
-| **EMR compute** | Executors chạy lâu, shuffle spill, large cluster idle | Autoscaling với limit, AQE, timeouts, right-size cluster |
-| **OSS storage** | Dữ liệu raw+curated trùng, snapshots cũ | Lifecycle, compression, data retention rõ |
-| **OSS API requests** | Millions of tiny files, repeated HEAD/GET/LIST | Compaction, target file size, caching |
-| **OSS traffic** | Cross-region/Internet data movement | Same-region architecture, nội bộ đúng endpoint |
-| **DLF metadata/maintenance** | Nhiều tables/partitions, compaction/cu-hours | Adaptive policies, compact thresholds, lifecycle |
-| **Indexes/materialized outputs** | GSI/search/index files, repeated copy | Index selection và cost attribution |
-| **DataWorks tasks** | Quá nhiều schedules/retries/backfills | Workflow dependencies, SLA và retry budget |
-| **SLS/ARMS/CloudMonitor** | Log volume/retention quá lớn | Sampling, structured logs, index/retention policies |
-| **Ops & incidents** | Failed jobs, late partitions, data corruption | Quality gates, lineage, automated rollback |
+| **MaxCompute SQL compute** | Full scans, large JOIN shuffles, query retries | Partition/column pruning, CBO stats, query plans, quotas |
+| **EMR compute** | Long-running executors, shuffle spills, idle large clusters | Bounded auto scaling, AQE, timeouts, right-sizing |
+| **OSS storage** | Duplicate raw+curated copies, stale snapshots | Lifecycles, compression, clear retention |
+| **OSS API requests** | Millions of tiny files, repeated HEAD/GET/LIST | Compaction, target file sizes, caching |
+| **OSS traffic** | Cross-region / Internet data transfer | Same-Region architecture, internal endpoints |
+| **DLF metadata/maintenance** | Excessive tables/partitions, compaction CU-hours | Adaptive policies, compaction thresholds, lifecycles |
+| **Indexes/materialized outputs** | GSI/search/index files, duplicate copies | Selective indexing and cost attribution |
+| **DataWorks tasks** | Excessive schedules, retries, backfills | Workflow dependencies, SLAs, retry budgets |
+| **SLS/ARMS/CloudMonitor** | Bloated log volumes/retention | Sampling, structured logs, index/retention caps |
+| **Ops & incidents** | Failed jobs, late partitions, corrupt data | Quality gates, lineage, automated rollbacks |
 
-### 20.1. FinOps guardrails
+### 20.1. FinOps Guardrails
 
-- Gắn resource tags: `owner`, `project`, `environment`, `cost-center`, `data-classification`.
-- Ghi **billed resource time/scan bytes/job ID** cùng business metric (ngày, số orders).
-- Xác định **max daily job cost, max concurrent backfills và allowed window**.
-- Cảnh báo partition scan count, unexpected fullscan, query duration, retries và billing spikes.
-- Không giữ EMR test cluster hoặc DLF compaction job chạy vô hạn.
-- Dọn object test, snapshots/backup và metadata **qua quy trình duyệt**, không dùng xóa hàng loạt prefix.
-- Bật dữ liệu chi phí theo account/region và kiểm tra OSS access fees/cross-region transfer riêng.
+- Apply resource tags: `owner`, `project`, `environment`, `cost-center`, `data-classification`.
+- Log **billed resource time/bytes scanned/job ID** alongside business metrics (date, order count).
+- Define **max daily job cost, max concurrent backfills, and allowed windows**.
+- Alert on partition scan counts, unexpected full scans, runtimes, retries, and billing spikes.
+- Never leave EMR test clusters or DLF compaction loops running unbounded.
+- Clean up test objects, snapshots/backups, and metadata **via approved workflows**—never bulk-delete prefixes blindly.
+- Track costs by account/Region, auditing OSS API fees and cross-region transfers separately.
 
-## 21. Bảo mật và quản trị dữ liệu
+## 21. Security and Data Governance
 
-### 21.1. Quyền trên nhiều tầng
+### 21.1. Multi-Layer Access Controls
 
-| Lớp | Nội dung kiểm soát |
+| Layer | What Is Controlled |
 |---|---|
-| **RAM/STS** | Người/ứng dụng nào được gọi API MaxCompute/OSS/DLF/EMR |
-| **MaxCompute projects/table permissions** | Query/read/write/DDL ở đúng table/partition |
-| **OSS bucket & prefix policy** | `GetObject`/`PutObject` theo prefix, encryption/KMS |
-| **DLF catalog governance** | Metadata/lineage/table policies, nếu edition hỗ trợ |
-| **EMR runtime role** | Cluster/node/job credentials, không nhúng AccessKey |
-| **Data masking / column access** | PII được mask/deny theo business role |
-| **Network** | VPC, internal OSS endpoint, cross-region egress policy |
-| **Audit** | ActionTrail/control plane, data access logs theo dịch vụ |
-| **Retention** | Lifecycle, snapshots, backups, privacy deletion |
+| **RAM/STS** | Who/what can invoke MaxCompute/OSS/DLF/EMR APIs |
+| **MaxCompute project/table permissions** | Query/read/write/DDL on specific tables and partitions |
+| **OSS bucket & prefix policies** | Prefix-scoped `GetObject`/`PutObject`, encryption/KMS |
+| **DLF catalog governance** | Metadata/lineage/table policies per edition support |
+| **EMR runtime roles** | Cluster/node/job credentials without hardcoded AccessKeys |
+| **Data masking / column access** | Masking/denying PII by business role |
+| **Networking** | VPC, internal OSS endpoints, cross-region egress rules |
+| **Auditing** | ActionTrail control-plane logs and service data-access logs |
+| **Retention** | Lifecycles, snapshots, backups, privacy erasure |
 
-**Một path giống `oss://.../orders` không thể là permission boundary duy nhất.** Tài liệu và IAM cần quy định chính xác principal, prefix và allowed actions. Không đưa long-lived AccessKey/Secret vào **SQL `LOCATION`, Spark config, Git, notebook logs**. Dùng RAM role + STS, KMS và network isolation phù hợp.
+**A path like `oss://.../orders` is not an access boundary by itself.** IAM must lock down exact principals, prefixes, and actions. Never put long-lived AccessKeys/Secrets into **SQL `LOCATION`, Spark configs, Git, or notebook logs**—use RAM roles + STS, KMS, and network isolation.
 
-### 21.2. Partitioning không thay row-level security
+### 21.2. Partitioning Does Not Replace Row-Level Security
 
-Nếu lưu `tenant_id` trong partition path, một user được quyền List/Get toàn bucket có thể đọc tenants khác dù query logic chỉ filter tenant của họ. **Partition pruning là tối ưu hiệu năng, không phải cơ chế authorization**. Áp table/column/row-level policies nếu sản phẩm hỗ trợ, đồng thời IAM/bucket prefix isolation ở data lake.
+Partitioning paths by `tenant_id` lets anyone with bucket-wide `List`/`Get` read other tenants even if SQL filters one tenant. **Partition pruning is a performance optimization, not an authorization control.** Enforce table/column/row policies where supported alongside IAM prefix isolation.
 
-### 21.3. Xóa partition và dữ liệu nhạy cảm
+### 21.3. Deleting Partitions and Sensitive Data
 
-Xóa `ds=20260101` khỏi metadata không luôn xóa OSS objects, snapshots, object versions, replicas hoặc backups. Data privacy deletion phải được kiểm tra ở **mọi bản sao**: raw, curated, snapshots, exports, BI cache và SLS. Không xóa table/partition production trong lab, kể cả muốn dọn data cũ; yêu cầu owner, retention policy và restore plan.
+Dropping `ds=20260101` from catalog metadata does not always purge underlying OSS objects, snapshots, object versions, replicas, or backups. Verify privacy erasures across **every copy**: raw, curated, snapshots, exports, BI caches, and SLS logs. Never drop production tables or partitions in a lab even to tidy up old data—require owner sign-off, retention policies, and restore plans.
 
-## 22. Observability và điều tra truy vấn chậm
+## 22. Observability and Slow-Query Diagnostics
 
-### 22.1. Dashboard gợi ý
+### 22.1. Recommended Dashboard Metrics
 
-| Metric | Vì sao quan trọng |
+| Metric | Why It Matters |
 |---|---|
-| **Selected partitions / total** | Phát hiện pruning không hoạt động |
-| **Input scan bytes / rows** | Chứng minh tiết kiệm I/O |
-| **Column read set** | Phát hiện `SELECT *` hoặc đọc payload thừa |
-| **File count / avg / p95 file size** | Phát hiện small-file/large-file skew |
-| **Object GET/HEAD/LIST count** | OSS request overhead |
-| **Task count / queue wait / max task time** | Parallelism và stragglers |
-| **Shuffle bytes / spill** | JOIN/GROUP BY tốn memory/network |
-| **CPU/Memory/GC/IO** | Giải nén, OOM, node saturation |
-| **Partition freshness/lag** | Late data và job dependencies |
-| **DLF compaction backlog/snapshot count** | Maintenance debt |
-| **Job p50/p95 duration và failures** | SLA của pipeline |
-| **Compute CU-hours / scan billed amount** | FinOps và cost regression |
+| **Selected partitions / total** | Spots broken partition pruning |
+| **Input scan bytes / rows** | Proves I/O savings |
+| **Projected column set** | Spots `SELECT *` or unused payload reads |
+| **File count / avg / p95 file size** | Spots small-file or oversized-file skew |
+| **Object GET/HEAD/LIST counts** | Measures OSS request overhead |
+| **Task count / queue wait / max task time** | Reveals parallelism and stragglers |
+| **Shuffle bytes / spill** | Pinpoints heavy JOIN/GROUP BY memory/network usage |
+| **CPU/Memory/GC/IO** | Spots decompression bottlenecks, OOMs, node saturation |
+| **Partition freshness/lag** | Tracks late data and job dependencies |
+| **DLF compaction backlog / snapshot count** | Measures maintenance debt |
+| **Job p50/p95 duration and failures** | Tracks pipeline SLAs |
+| **Compute CU-hours / billed scan bytes** | Tracks FinOps and cost regressions |
 
-### 22.2. Công cụ Alibaba Cloud
+### 22.2. Alibaba Cloud Tooling
 
-- **MaxCompute Logview / Explain:** nhìn stages, data source, partitions, resource consumption và slow operators.
-- **DataWorks task logs/scheduling:** biết dependency nào block pipeline và các partition “ready” hay chưa.
-- **EMR Spark UI / History Server:** quan sát executor/task skew, shuffle spill, job/SQL physical plans.
-- **OSS monitoring / request logs:** GET/LIST/HEAD, 4xx/5xx, bandwidth và request spikes.
-- **DLF Catalog/Storage Optimization:** compaction, snapshot lifecycle, CU-hours/resource usage.
-- **CloudMonitor/SLS/ARMS** theo integration: infra metrics, logs, traces và cảnh báo.
+- **MaxCompute Logview / Explain:** inspects stages, datasources, partitions, resource usage, and slow operators.
+- **DataWorks task logs/schedules:** identifies blocking dependencies and partition readiness.
+- **EMR Spark UI / History Server:** inspects executor/task skew, shuffle spills, and SQL physical plans.
+- **OSS monitoring / request logs:** tracks GET/LIST/HEAD counts, 4xx/5xx, bandwidth, and request spikes.
+- **DLF Catalog/Storage Optimization:** tracks compaction, snapshot lifecycles, and CU-hours.
+- **CloudMonitor/SLS/ARMS** (per integrations): infrastructure metrics, logs, traces, and alerts.
 
-### 22.3. Trình tự điều tra
+### 22.3. Investigation Flow
 
 ~~~mermaid
 flowchart TD
-  S["Query chậm hoặc đắt"] --> A{"Selected partitions hợp lý?"}
-  A -->|"Không"| P["Sửa WHERE / partition design"]
-  A -->|"Có"| B{"Quá nhiều files hoặc input bytes?"}
-  B -->|"Có"| F["Column pruning / format / compaction"]
-  B -->|"Không"| C{"Shuffle/spill/skew cao?"}
-  C -->|"Có"| J["Rewrite JOIN/GROUP BY / AQE / stats"]
-  C -->|"Không"| D{"CPU/network/queueing cao?"}
-  D -->|"Có"| R["Right-size resources / check OSS endpoints"]
-  D -->|"Không"| Q["Trace data quality / caches / external dependencies"]
+  S["Query slow or expensive"] --> A{"Reasonable selected partitions?"}
+  A -->|"No"| P["Fix WHERE / partition design"]
+  A -->|"Yes"| B{"Too many files or input bytes?"}
+  B -->|"Yes"| F["Column pruning / format / compaction"]
+  B -->|"No"| C{"High shuffle/spill/skew?"}
+  C -->|"Yes"| J["Rewrite JOIN/GROUP BY / AQE / stats"]
+  C -->|"No"| D{"High CPU/network/queueing?"}
+  D -->|"Yes"| R["Right-size resources / check OSS endpoints"]
+  D -->|"No"| Q["Trace data quality / caches / external dependencies"]
   P --> V["EXPLAIN + load-test + correctness verify"]
   F --> V
   J --> V
@@ -934,37 +934,37 @@ flowchart TD
   Q --> V
 ~~~
 
-**Một lần chạy chậm không đủ kết luận file format sai.** Cần so cùng data snapshot, partition count, query parameters, cluster size, concurrency, cache warm state và nguồn network.
+**One slow query run does not prove the file format is wrong.** Compare against identical data snapshots, partition counts, query parameters, cluster sizes, concurrency, cache warm state, and network paths.
 
-## 23. Lab 1 — Tính pruning và chọn partition key
+## 23. Lab 1 — Calculating Pruning and Picking Partition Keys
 
-**Mục tiêu:** hoàn thành thiết kế mà không tạo tài nguyên cloud.
+**Objective:** complete the design calculation without provisioning cloud resources.
 
-### 23.1. Bối cảnh
+### 23.1. Scenario
 
-Một nền tảng bán hàng có **8 TiB** events, retention 365 ngày, bốn vùng kinh doanh có load gần cân bằng. Dashboard thường lọc:
+An e-commerce platform holds **8 TiB** of events across 365 days of retention across four roughly balanced business regions. Dashboards routinely filter:
 
-- `ds`: 7 ngày gần nhất.
-- `region`: một trong bốn vùng.
-- `event_type`: 10% rows, ít chọn lọc khác nhau giữa vùng.
-- Group theo `product_category`.
+- `ds`: last 7 days.
+- `region`: one of the four regions.
+- `event_type`: 10% of rows, uniform selectivity across regions.
+- Grouped by `product_category`.
 
-**Yêu cầu:** dưới 50 GiB logic bytes sau partition pruning (không tính compression/statistics), không quá 60.000 partitions MaxCompute, metadata overhead chấp nhận được.
+**Requirements:** under 50 GiB logical bytes after partition pruning (ignoring compression/stats), under MaxCompute's 60,000-partition limit, and manageable metadata overhead.
 
-### 23.2. Thiết kế A/B/C
+### 23.2. Designs A/B/C
 
-| Phương án | Partition keys | Số partitions giả định | Đánh giá |
+| Option | Partition Keys | Assumed Partitions | Evaluation |
 |---|---|---:|---|
-| **A** | `ds` | 365 | Ít partitions, nhưng region vẫn đọc dư |
-| **B** | `ds,region` | 365×4 = 1.460 | Hợp lý khi query luôn lọc cả hai |
-| **C** | `ds,region,user_id` | 365×4×500.000 | Vượt giới hạn nghiêm trọng |
+| **A** | `ds` | 365 | Few partitions, yet scans all 4 regions unnecessarily |
+| **B** | `ds,region` | 365 × 4 = 1,460 | Well suited when queries consistently filter both |
+| **C** | `ds,region,user_id` | 365 × 4 × 500,000 | Severely exceeds partition limits |
 
-Với B, scan logic ~39,3 GiB nếu phân bố đều, thỏa ngưỡng giả định. Với A, đọc 7 ngày cả bốn regions khoảng **157 GiB**, chưa thỏa target. Dù `event_type` chỉ 10%, nó có thể được lọc bằng predicate pushdown/row group skipping nếu data layout giúp, **không nhất thiết tạo thêm cấp partition**.
+Option B yields ~39.3 GiB logical scan under uniform distribution, meeting the target. Option A scans 7 days across all 4 regions (~**157 GiB**), missing the cap. Even though `event_type` selects 10%, predicate pushdown and row-group skipping can filter it without adding another partition level.
 
-### 23.3. Thực hành EXPLAIN (chỉ đọc khi được cấp lab)
+### 23.3. Read-Only EXPLAIN Practice (When Lab Access Is Granted)
 
 ~~~sql
--- Chỉ sử dụng trong MaxCompute project được cấp quyền.
+-- Run ONLY in an authorized MaxCompute project.
 EXPLAIN
 SELECT region, product_category, COUNT(*) AS events
 FROM fact_events_lab
@@ -974,37 +974,37 @@ WHERE ds BETWEEN '20261123' AND '20261129'
 GROUP BY region, product_category;
 ~~~
 
-Ghi số **selected partitions**, operators, scan bytes estimated. Nếu `EXPLAIN` chỉ ra fullscan, kiểm tra schema, loại literal, filter pushdown và data catalog. Không thay đổi project setting, DDL hoặc chạy query fullscan ngoài ngân sách.
+Record **selected partitions**, operators, and estimated bytes scanned. If `EXPLAIN` shows a full scan, check schemas, literal types, filter pushdown, and data catalogs. Never alter project settings, DDL, or run out-of-budget full scans.
 
-## 24. Lab 2 — Chọn CSV, Parquet, ORC và sizing files
+## 24. Lab 2 — Selecting CSV, Parquet, ORC, and File Sizing
 
-### 24.1. Dataset giả lập
+### 24.1. Synthetic Dataset
 
-Một nguồn clickstream gửi **400 GiB/ngày** dữ liệu raw CSV, gồm **32 cột**. Query báo cáo dùng **5 cột**: `ds`, `region`, `event_type`, `product_id` và `amount`. Sau chuyển sang Parquet Snappy, dung lượng curated giả định **120 GiB/ngày** (số học tập; không phải tỷ lệ nén sản phẩm cam kết).
+A clickstream source emits **400 GiB/day** of raw CSV across **32 columns**. Reporting queries read **5 columns**: `ds`, `region`, `event_type`, `product_id`, and `amount`. After converting to Snappy Parquet, curated volume is assumed to be **120 GiB/day** (educational figure, not a promised compression ratio).
 
-| Phương án | Dung lượng/day | Files/day | Giả định |
+| Option | Volume/Day | Files/Day | Assumption |
 |---|---:|---:|---|
-| Raw CSV | 400 GiB | 409.600 | Mỗi file ~1 MiB |
-| Parquet Snappy, chưa compact | 120 GiB | 122.880 | Mỗi file ~1 MiB |
-| Parquet Snappy, compact 256 MiB | 120 GiB | ~480 | File mục tiêu 256 MiB |
-| ORC ZLIB, compact | Chưa đo | Chưa đo | Không được bịa compression ratio |
+| Raw CSV | 400 GiB | 409,600 | ~1 MiB per file |
+| Parquet Snappy, uncompacted | 120 GiB | 122,880 | ~1 MiB per file |
+| Parquet Snappy, 256 MiB compacted | 120 GiB | ~480 | Target 256 MiB per file |
+| ORC ZLIB, compacted | Unmeasured | Unmeasured | Never fabricate compression ratios |
 
-**Bài yêu cầu:** tính file count, nêu tác động OSS GET/LIST và file open overhead, giải thích vì sao Parquet có thể giảm scan bytes khi chỉ đọc 5 cột, và xác định thời điểm nên benchmark ORC/ZSTD.
+**Tasks:** compute file counts, explain OSS GET/LIST and file-open impacts, explain how Parquet cuts scan bytes when projecting 5 columns, and specify when to benchmark ORC/ZSTD.
 
-### 24.2. Kỳ vọng
+### 24.2. Expected Insights
 
-- Parquet columnar + nén làm giảm lưu trữ/column reads, nhưng **CPU decode** cần đo.
-- Compaction giảm file count từ hàng trăm nghìn xuống hàng trăm, nhưng có **compute và snapshot costs**.
-- Không giả định query 5/32 cột đọc chính xác 15,625% bytes; cột rộng hẹp khác nhau.
-- Nếu query dùng UDF parse toàn bộ JSON payload, column projection có thể ít lợi ích.
-- Khi dữ liệu được ghi liên tục, cần **scheduled/automatic compaction và watermark**, không compact trong lúc writer commit mà thiếu protocol.
+- Columnar Parquet + compression shrinks storage and column I/O, while **decode CPU** requires measurement.
+- Compaction drops file counts from hundreds of thousands to hundreds, incurring **compute and snapshot costs**.
+- Never assume reading 5/32 columns scans exactly 15.625% of bytes—column widths vary.
+- If queries use UDFs parsing full JSON blobs, column projection yields little benefit.
+- With continuous writes, schedule **automatic compaction with watermarks** rather than compacting files mid-commit without a protocol.
 
-## 25. Lab 3 — Tối ưu một truy vấn doanh thu
+## 25. Lab 3 — Optimizing a Revenue Query
 
-### 25.1. Query baseline có vấn đề
+### 25.1. Problematic Baseline Query
 
 ~~~sql
--- SQL minh họa, chỉ đọc bảng LAB.
+-- Illustrative SQL; read-only against LAB tables.
 SELECT *
 FROM fact_orders_lab o
 JOIN dim_customers_lab c
@@ -1012,18 +1012,17 @@ ON o.customer_id = c.customer_id
 WHERE o.ds = '20261129';
 ~~~
 
-Tình huống có vấn đề:
+Issues:
 
-- `SELECT *` đọc quá nhiều columns/payload.
-- Không filter partition `ds` của dimension nếu bảng dimension có snapshot theo ngày.
-- Join có thể tạo duplicate rows nếu dimension không unique theo `customer_id`.
-- Không aggregate theo mục tiêu dashboard, trả quá nhiều rows qua network.
+- `SELECT *` reads unnecessary columns/payloads.
+- Fails to prune dimension partition `ds` when dimension tables carry daily snapshots.
+- Join can multiply rows if dimension isn't unique on `customer_id`.
+- Returns raw unaggregated rows across the network instead of dashboard aggregates.
 
-### 25.2. Phiên bản tối ưu có kiểm soát
+### 25.2. Controlled Optimized Version
 
 ~~~sql
--- SQL cho mục đích học, giả định dim_customers_lab
--- có đúng 1 record/customer trong ds='20261129'.
+-- Educational SQL; assumes dim_customers_lab has exactly 1 row/customer in ds='20261129'.
 WITH today_orders AS (
   SELECT customer_id, amount
   FROM fact_orders_lab
@@ -1043,162 +1042,162 @@ JOIN today_customers c
 GROUP BY c.segment;
 ~~~
 
-### 25.3. Verification checklist
+### 25.3. Verification Checklist
 
-| Điểm kiểm chứng | Bằng chứng cần nộp |
+| Verification Item | Evidence to Submit |
 |---|---|
-| Partition prune ở cả hai bảng | `EXPLAIN` / Logview sources |
-| Chỉ đọc cột cần thiết | Projection/read schema |
-| Join key unique ở dimension | COUNT/NDV/unique invariant |
-| Row count và doanh thu đúng | Aggregates matched với baseline có semantics tương đương |
-| Ít scan/shuffle hơn | Input bytes và shuffle metrics |
-| p95 runtime thấp hơn | Nhiều lần chạy cùng setup |
-| Không tăng phí vì tuning jobs | Cost-per-run / resource usage |
-| Không xử lý sai refunds/duplicates | Business logic review |
+| Both tables pruned | `EXPLAIN` / Logview sources |
+| Only needed columns read | Projection/read schema |
+| Dimension join key unique | COUNT/NDV/uniqueness invariant |
+| Row counts and revenue accurate | Aggregates match semantically equivalent baseline |
+| Less scan/shuffle | Input bytes and shuffle metrics |
+| Lower p95 runtime | Multiple runs under identical setup |
+| Tuning did not inflate bills | Cost-per-run / resource usage |
+| Refunds/duplicates handled properly | Business logic review |
 
-**Lưu ý:** hai query nêu trên **không tương đương semantics** (query baseline trả rows thô, query thứ hai aggregate). Để đo *before/after optimization* một cách công bằng, phải xây một baseline **cùng SELECT/GROUP BY/filter business**, chỉ thay execution/layout; bảng trên là bước phân tích thiết kế, không thể lấy thời gian của hai SQL này đối chiếu trực tiếp để kết luận mức cải thiện.
+**Note:** the two SQL queries above are **not semantically equivalent** (the first returns raw rows, the second aggregates). To benchmark *before vs. after optimization* fairly, measure two queries with **identical `SELECT`/`GROUP BY`/business filters**, altering only physical layout or execution; the pair above illustrates design refactoring, not a valid apples-to-apples runtime comparison.
 
-## 26. Lab 4 — Tabletop sự cố dữ liệu chậm và backfill
+## 26. Lab 4 — Tabletop Incident: Late Data and Backfills
 
-### 26.1. Tình huống
+### 26.1. Scenario
 
-Pipeline DataWorks 00:05 chạy bảng `fact_orders` của ngày 28/11, nhưng source CDC có **late events đến 00:40**. Dashboard hoàn thành lúc 00:20, hiển thị doanh thu thiếu 3%. Một operator đề xuất chạy `INSERT OVERWRITE` tất cả dữ liệu fact và xóa thư mục OSS cũ.
+A DataWorks pipeline runs at 00:05 for November 28's `fact_orders`, yet source CDC delivers **late events until 00:40**. Dashboards finish at 00:20 missing 3% of revenue. An operator proposes running `INSERT OVERWRITE` across the entire fact table and deleting old OSS folders.
 
-**Yêu cầu:** nêu vì sao phương án nguy hiểm, xây quy trình có watermark, partition overwrite đúng scope, data verification và snapshot-safe commit.
+**Task:** explain why that proposal is dangerous, and design a workflow with watermarks, scoped partition overwrites, data verification, and snapshot-safe commits.
 
-### 26.2. Runbook đề xuất
+### 26.2. Recommended Runbook
 
-1. Xác định source offsets, affected events/orders, mốc UTC và partition bị ảnh hưởng.
-2. Đánh dấu downstream dataset **STALE** và thông báo BI owners.
-3. Quarantine dữ liệu lỗi, dedup theo business key.
-4. Chạy incremental rebuild/partition overwrite **trên lab hoặc theo change approval**.
-5. Nếu là Iceberg/Paimon, dùng atomic transaction và giữ snapshot đủ cho rollback.
-6. Kiểm tra order count, revenue, currency, refund amount theo partition.
-7. Đợi nguồn ổn định/watermark trước publish `READY`.
-8. Recompute affected gold aggregates, refresh materialized views/cache.
-9. Ghi lineage, job versions, input manifest và kết quả QA.
-10. Dọn snapshots/orphan files **sau retention window**, không xóa sớm.
+1. Identify source offsets, affected events/orders, UTC bounds, and impacted partitions.
+2. Flag downstream datasets **`STALE`** and notify BI owners.
+3. Quarantine invalid rows and deduplicate by business keys.
+4. Execute incremental rebuilds/partition overwrites **in a lab or via change approval**.
+5. On Iceberg/Paimon, commit atomically and keep snapshots for rollback.
+6. Verify order counts, revenue, currency, and refund totals per partition.
+7. Wait for source stability/watermarks before marking `READY`.
+8. Recompute affected Gold aggregates and refresh materialized views/caches.
+9. Log lineage, job versions, input manifests, and QA results.
+10. Clean up snapshots/orphan files **only after retention windows**, never early.
 
-### 26.3. Bài học
+### 26.3. Lesson Learned
 
-Phân vùng không chỉ giảm scan mà còn giúp **khoanh vùng sửa dữ liệu**. Tuy nhiên việc overwrite vẫn có thể ảnh hưởng transaction/snapshot và consumer; **đúng dữ liệu** phải luôn đứng trước **tối ưu tốc độ**.
+Partitioning does more than speed up scans—it **isolates blast radius for data repairs**. Even so, overwrites interact with transactions, snapshots, and readers; **data accuracy** always takes precedence over raw speed.
 
-## 27. Troubleshooting theo triệu chứng
+## 27. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra ưu tiên |
+| Symptom | Possible Cause | Priority Check |
 |---|---|---|
-| EXPLAIN vẫn scan toàn MaxCompute table | WHERE không dùng partition key, implicit cast, nondeterministic UDF | Query predicate, type, Logview |
-| Query dùng ds nhưng scan nhiều partitions | Outer JOIN/OR, metadata sai, predicate không pushdown | EXPLAIN từng source |
-| OSS external table đọc dữ liệu rất chậm | Nhiều tiny files, network/endpoint, schema parse | OSS object counts, path, connector |
-| Parquet chỉ vài cột nhưng scan lớn | SELECT *, UDF, không pushdown, nested fields | Physical plan/read schema |
-| ORC báo incompatible encoding | Engine/SerDe/codec không tương thích | Format/version matrix |
-| File compaction xong reader lỗi | Xóa files trước commit/snapshot retention sai | DLF snapshot/manifest history |
-| Iceberg snapshots tăng | Expire policy chưa có, streaming reader giữ lâu | Snapshot age, readers, retention |
-| Paimon compaction CU-hours tăng mạnh | Quá nhiều active partitions/buckets | DLF resource overview, table properties |
-| Hàng nghìn Spark tasks ngắn, job chậm | Small files, quá nhiều partitions/splits | Spark UI task duration, files count |
-| Một Spark task kéo dài bất thường | Hot key/skew, file size quá lớn | Shuffle metrics, data distribution |
-| JOIN OOM | Broadcast bảng lớn, stats sai | Query plan, memory, stats |
-| GROUP BY kết quả doanh thu tăng bất thường | JOIN nhân rows, dedup/keys sai | Unique constraints, aggregates |
-| Dashboard thiếu ngày mới nhất | Late events, partition not-ready | Watermark, DataWorks dependencies |
-| Ngày trước bị đếm đôi sau backfill | Retry/non-idempotent append | Event IDs, partition version |
-| Query nhanh nhưng bill không giảm | Billing reserved CU, cluster idle, extra compaction | Billing SKU/resource usage |
-| OSS có hàng triệu GET/HEAD | Small files hoặc repeated reads | OSS access logs, compaction |
-| Khách không có quyền đọc table dù thấy path | RAM/MaxCompute/DLF grants khác nhau | Role policy, table ACL |
-| Xóa partition nhưng OSS vẫn đầy | External table metadata vs physical objects | OSS lifecycle, snapshots, backup |
-| Data privacy delete không có hiệu lực hoàn toàn | Snapshots/versions/raw exports còn giữ | Retention manifest, compliance review |
-| Cross-region query bị chậm/đắt | Endpoint/public egress/routing | VPC, OSS region và network charges |
+| `EXPLAIN` still scans whole MaxCompute table | Filter lacks partition key, implicit cast, nondeterministic UDF | Query predicates, types, Logview |
+| Query filters `ds` yet scans many partitions | Outer JOIN/`OR`, bad metadata, unpushed predicate | `EXPLAIN` per source |
+| OSS external table reads very slowly | Tiny files, network/endpoint, schema parsing | OSS object counts, paths, connectors |
+| Parquet query reads few columns yet scans huge bytes | `SELECT *`, UDFs, unpushed filters, nested structs | Physical plan / read schema |
+| ORC reports incompatible encoding | Engine/SerDe/codec mismatch | Format/version matrix |
+| Readers fail right after compaction | Deleted files pre-commit or short snapshot retention | DLF snapshot/manifest history |
+| Iceberg snapshots pile up | Missing expiration policy, stuck streaming readers | Snapshot ages, active readers, retention |
+| Paimon compaction CU-hours spike | Too many active partitions/buckets | DLF resource overview, table properties |
+| Thousands of short Spark tasks, slow job | Small files, excessive partitions/splits | Spark UI task durations, file counts |
+| Single Spark task hangs abnormally | Hot key/skew, oversized file | Shuffle metrics, data distribution |
+| `JOIN` OOM | Broadcasted large table, stale stats | Query plan, memory, stats |
+| `GROUP BY` revenue spikes unexpectedly | Multiplied JOIN rows, bad dedup/keys | Uniqueness constraints, aggregates |
+| Dashboard missing latest day | Late events, partition not-ready | Watermarks, DataWorks dependencies |
+| Yesterday double-counted after backfill | Retry / non-idempotent append | Event IDs, partition versions |
+| Faster queries yet bill didn't drop | Reserved CU billing, idle clusters, extra compaction | Billing SKU / resource usage |
+| Millions of OSS GET/HEAD calls | Small files or repeated reads | OSS access logs, compaction |
+| User sees path yet table read denied | RAM/MaxCompute/DLF permission mismatch | Role policies, table ACLs |
+| Partition dropped yet OSS stays full | External metadata vs. physical objects | OSS lifecycles, snapshots, backups |
+| Privacy erasure incomplete | Old snapshots/versions/raw exports remain | Retention manifests, compliance audit |
+| Cross-region query slow/expensive | Wrong endpoint, public egress, routing | VPC, OSS Region, network charges |
 
-**Luồng điều tra chung:** (1) confirm cùng data snapshot và query semantics → (2) inspect partition selection → (3) inspect format/schema/columns/files → (4) inspect shuffles/skew/stats → (5) inspect runtime/network → (6) verify business results → (7) compare billed cost. Không bắt đầu bằng việc tăng worker count hoặc xóa files.
+**General investigation flow:** (1) confirm identical data snapshot and query semantics → (2) inspect partition pruning → (3) inspect formats/schemas/columns/files → (4) inspect shuffles/skew/stats → (5) inspect runtime/networking → (6) verify business totals → (7) compare billed costs. Never start by blindly adding workers or deleting files.
 
-## 28. Ngộ nhận thường gặp
+## 28. Common Misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 |---|---|
-| “Có partition ds là query nào cũng tự nhanh.” | Query phải filter ds và planner phải prune. |
-| “Partition theo user_id giúp tất cả queries nhanh.” | High cardinality có thể gây millions of partitions. |
-| “Partition nhiều cấp chắc luôn tốt hơn.” | Cross-product partitions, metadata và small files tăng. |
-| “MaxCompute giới hạn 60.000 partitions nghĩa OSS cũng chỉ được 60.000 prefixes.” | Đó là MaxCompute table limit, không phải OSS limit chung. |
-| “Parquet tự động prune partition paths.” | Đường path/catalog và predicate quyết định partition pruning. |
-| “Parquet nén tốt nên scan không cần column pruning.” | SELECT * vẫn có thể đọc mọi column chunks. |
-| “ORC luôn nhanh hơn Parquet.” | Phụ thuộc engine, codec, dataset, predicate và row groups. |
-| “ZSTD luôn tốt hơn Snappy.” | Storage savings có thể đổi bằng CPU decode/latency. |
-| “Mọi file Parquet đều phải 256 MiB.” | Chỉ benchmark heuristic, tùy size/parallelism/engine limits. |
-| “Coalesce(1) là cách tốt nhất xử lý small files.” | Dễ tạo bottleneck và file quá lớn. |
-| “Iceberg là loại file như Parquet.” | Iceberg là table format với snapshots/metadata, thường dùng Parquet data. |
-| “Xóa data file cũ ở OSS sẽ không ảnh hưởng Iceberg/Paimon.” | Có thể phá snapshot/reader consistency. |
-| “Compaction miễn phí và luôn tăng hiệu năng.” | Compaction tiêu tốn resource; nhiều trường hợp làm mất parallelism. |
-| “Spark AQE bật là hết skew.” | Cần kiểm tra query plan và hot keys/task distribution. |
-| “Stats lúc tạo bảng đủ dùng mãi.” | Backfill/late data làm planner estimates cũ. |
-| “JOIN đúng syntax chắc chắn đúng doanh thu.” | N:1 vs N:N join có thể nhân metrics. |
-| “EXPLAIN cho biết dữ liệu đã đúng.” | EXPLAIN chỉ cho plan, không kiểm chứng business correctness. |
-| “Query giảm 90% scan thì chắc giảm 90% hóa đơn.” | Billing có reserved compute, scheduler, networking, maintenance. |
-| “Một partition có path trên OSS nghĩa đã READY.” | Source có thể còn late events/watermark chưa đủ. |
-| “Drop external table đồng nghĩa xóa file OSS.” | Metadata và physical data lifecycle là hai lớp khác nhau. |
-| “Partition key là cơ chế phân quyền tenant.” | Cần IAM/table/column/row policies, không chỉ WHERE. |
-| “Xóa snapshot sau một giờ luôn an toàn.” | Streaming readers/rollback/compliance có thể cần lâu hơn. |
-| “Optimized query chỉ cần SQL chạy nhanh một lần.” | Cần đo p95, business correctness, cost và ổn định dưới tải. |
+| "Adding a `ds` partition makes every query fast automatically." | Queries must filter `ds` cleanly and planners must prune it. |
+| "Partitioning by `user_id` speeds up all queries." | High cardinality explodes into millions of tiny partitions. |
+| "More partition levels are always better." | Cartesian partition counts, metadata overhead, and small files multiply. |
+| "MaxCompute's 60,000-partition limit means OSS only allows 60,000 prefixes." | That is a MaxCompute table limit, not a general OSS limit. |
+| "Parquet automatically prunes partition paths." | Directory/catalog registration and predicates govern partition pruning. |
+| "Parquet compresses well so column pruning isn't needed." | `SELECT *` still reads all column chunks. |
+| "ORC is always faster than Parquet." | Depends on engine, codec, dataset, predicates, and row groups. |
+| "ZSTD is always better than Snappy." | Storage savings can trade off decode CPU and latency. |
+| "Every Parquet file must be exactly 256 MiB." | Just a benchmark heuristic; varies by size, parallelism, and engine limits. |
+| "`coalesce(1)` is the best fix for small files." | Creates single-executor bottlenecks and oversized files. |
+| "Iceberg is a file format like Parquet." | Iceberg is a table format with snapshots/metadata, commonly backed by Parquet files. |
+| "Deleting old OSS data files won't hurt Iceberg/Paimon." | Can break snapshot/reader consistency. |
+| "Compaction is free and always improves performance." | Compaction consumes resources and oversized files can curb parallelism. |
+| "Enabling Spark AQE eliminates all skew." | Still inspect query plans, hot keys, and task distributions. |
+| "Stats gathered at table creation stay valid forever." | Backfills and late data make planner estimates stale. |
+| "Valid JOIN syntax guarantees accurate revenue." | N:1 vs. N:N joins can multiply metrics. |
+| "`EXPLAIN` confirms data correctness." | `EXPLAIN` shows execution plans, not business correctness. |
+| "Cutting scan bytes by 90% cuts bills by 90%." | Bills also cover reserved compute, scheduling, networking, and maintenance. |
+| "An OSS path existing means the partition is READY." | Sources may still have pending late events or incomplete watermarks. |
+| "Dropping an external table deletes OSS files." | Metadata and physical object lifecycles are separate layers. |
+| "Partition keys provide tenant access security." | Enforce IAM/table/column/row policies, not `WHERE` filters alone. |
+| "Expiring snapshots after one hour is always safe." | Streaming readers, rollbacks, and compliance may require longer windows. |
+| "Query optimization only needs one fast run." | Measure p95, business accuracy, cost, and stability under load. |
 
-## 29. Câu hỏi tự đánh giá
+## 29. Self-Assessment Questions
 
-1. Partition pruning khác column pruning và predicate pushdown thế nào?
-2. Khi nào row-group/stripe statistics giúp bỏ qua blocks?
-3. Vì sao `SUBSTR(ds,1,6)` hoặc implicit type cast có thể làm MaxCompute scan dư?
-4. Làm sao xác nhận MaxCompute pruning thật sự hoạt động?
-5. MaxCompute có bao nhiêu partition levels/table, tổng partitions và partitions/query theo docs 2026?
-6. Vì sao partition theo `user_id` thường là anti-pattern trong kho log?
-7. Event time và ingestion time khác nhau như thế nào đối với late events?
-8. MaxCompute internal table và external OSS table khác nhau ở đâu?
-9. Vì sao Parquet/ORC phù hợp cho analytic scans chỉ dùng một số cột?
-10. CSV/JSON/Avro khác Parquet/ORC về schema, compression và query read patterns?
-11. Phân biệt Parquet file, Iceberg table và Paimon table.
-12. Vì sao file Parquet sorted theo customer_id có thể skip nhiều row groups hơn unsorted?
-13. Snappy và ZSTD trade-off giữa CPU và disk I/O thế nào?
-14. Nếu một partition có 100 GiB và target 256 MiB/file, cần khoảng bao nhiêu files?
-15. Vì sao 1 TiB dưới dạng một triệu files 1 MiB lại có thể chậm dù byte count tương đương?
-16. Vì sao `maxRecordsPerFile` không đặt chính xác số MiB/file?
-17. Tác dụng và rủi ro của `repartition` vs `coalesce(1)` khi ghi Spark output?
-18. Vì sao query `SELECT *` trên Parquet lãng phí scan?
-19. CBO statistics ảnh hưởng join order và resource allocation như thế nào?
-20. Tại sao COUNT DISTINCT hoặc global ORDER BY có thể shuffle lớn?
-21. Với một merchant chiếm 45% events, vì sao tăng cluster gấp đôi có thể không giảm straggler?
-22. AQE và skew join cần những loại metrics nào để xác nhận hiệu quả?
-23. Iceberg snapshot/manifest tại sao không được xóa trực tiếp như file tạm?
-24. DLF Paimon auto-compaction có các chi phí và retention risks nào?
-25. Tại sao retention snapshots phải xét streaming readers và privacy deletion?
-26. Theo mô hình 8 TiB/365 ngày/4 regions, truy vấn 7 ngày một region chứa bao nhiêu GiB logic?
-27. Nếu query chỉ đọc 5/32 cột, có được coi nó luôn scan đúng 15,625% data không?
-28. Vì sao MaxCompute external table phải kiểm tra cùng region/OSS internal endpoint?
-29. Khi nào nên import dữ liệu vào internal MaxCompute thay vì đọc OSS in place?
-30. Partition `ds=20261128` tồn tại nhưng CDC đến trễ, dashboard có tin được không?
-31. Làm sao backfill một partition mà không phá readers hoặc nhân đôi doanh thu?
-32. Vì sao tối ưu SQL có thể cho kết quả sai nếu JOIN dimension không unique?
-33. Một query chạy nhanh nhưng đọc dữ liệu tenant khác có phải thành công không?
-34. Liệt kê ít nhất sáu chi phí phụ trợ ngoài bytes scanned.
-35. Những bằng chứng nào cần có trong báo cáo trước/sau optimization?
+1. How does partition pruning differ from column pruning and predicate pushdown?
+2. When do row-group/stripe statistics allow skipping blocks?
+3. Why can `SUBSTR(ds,1,6)` or implicit type casts cause MaxCompute to over-scan?
+4. How do you confirm MaxCompute partition pruning actually kicked in?
+5. What are MaxCompute's 2026 limits on partition levels/table, total partitions/table, and partitions/query?
+6. Why is partitioning by `user_id` typically an anti-pattern in log warehouses?
+7. How do event time and ingestion time behave differently for late events?
+8. How do MaxCompute internal tables and external OSS tables differ?
+9. Why do Parquet/ORC excel on analytical scans reading a subset of columns?
+10. How do CSV/JSON/Avro compare with Parquet/ORC across schemas, compression, and read patterns?
+11. Distinguish a Parquet file, an Iceberg table, and a Paimon table.
+12. Why can a Parquet file sorted by `customer_id` skip more row groups than an unsorted one?
+13. How do Snappy and ZSTD trade off CPU vs. disk I/O?
+14. For a 100 GiB partition targeting 256 MiB/file, roughly how many files are produced?
+15. Why is 1 TiB split into one million 1 MiB files slow despite equal byte volume?
+16. Why doesn't `maxRecordsPerFile` guarantee an exact MiB file size?
+17. What are the effects and risks of `repartition` vs. `coalesce(1)` on Spark writes?
+18. Why does `SELECT *` waste I/O on Parquet?
+19. How do CBO statistics influence join order and resource allocation?
+20. Why do `COUNT DISTINCT` and global `ORDER BY` trigger heavy shuffles?
+21. When one merchant produces 45% of events, why doesn't doubling cluster size eliminate the straggler?
+22. Which metrics verify AQE and skew-join effectiveness?
+23. Why must Iceberg snapshots/manifests never be deleted like temporary files?
+24. What costs and retention risks accompany DLF Paimon auto-compaction?
+25. Why must snapshot retention consider streaming readers and privacy erasures?
+26. In the 8 TiB / 365 days / 4 regions model, how many logical GiB sit in 7 days for 1 region?
+27. If a query projects 5 of 32 columns, can you assume it scans exactly 15.625% of bytes?
+28. Why must MaxCompute external tables check same-Region alignment and OSS internal endpoints?
+29. When should you import data into internal MaxCompute tables rather than querying OSS in place?
+30. Partition `ds=20261128` exists while CDC lags behind—can dashboards trust the numbers?
+31. How do you backfill a partition without breaking readers or double-counting revenue?
+32. How can a query optimization produce wrong numbers if a joined dimension lacks uniqueness?
+33. Is a fast query that leaks another tenant's rows considered successful?
+34. List at least six auxiliary cost components beyond bytes scanned.
+35. What evidence belongs in a before/after optimization report?
 
-## 30. Tài liệu Alibaba Cloud chính thức
+## 30. Official Alibaba Cloud Documentation
 
-Các nguồn sau được đối chiếu tới **cuối 11/2026**. Trước triển khai, kiểm tra **version/region/edition/engine** và công thức billing/quota mới nhất của account. Các links tập trung vào nền tảng thực tế; định nghĩa Parquet, ORC, Iceberg và Paimon còn cần đối chiếu specification/engine release notes tương ứng khi triển khai.
+References checked through **late November 2026**. Before deployment, check current **versions, Regions, editions, engines**, and account billing/quota formulas. Links focus on platform mechanics; Parquet, ORC, Iceberg, and Paimon internals also require consulting their respective format/engine release notes.
 
-1. [MaxCompute — Partition](https://www.alibabacloud.com/help/en/maxcompute/user-guide/partition): partition pruning và cấu trúc đa cấp, cập nhật 09/2026.
-2. [MaxCompute — Overview of partitioned tables](https://www.alibabacloud.com/help/en/maxcompute/user-guide/partition-table-overview): mức 6 levels, 60.000 partitions/table, 10.000/query, khuyến nghị grain; 03/2026.
-3. [MaxCompute — Evaluate partition pruning effectiveness](https://www.alibabacloud.com/help/en/maxcompute/user-guide/check-whether-partition-pruning-is-effective): `EXPLAIN`, UDF, JOIN/outer JOIN, cập nhật 08/2026.
-4. [MaxCompute — Optimize computing costs](https://www.alibabacloud.com/help/en/maxcompute/user-guide/optimize-computing-costs): column/partition pruning, avoid fullscan, SQL costs.
-5. [MaxCompute — Optimize SQL statements](https://www.alibabacloud.com/help/en/maxcompute/user-guide/optimize-sql-statements): join, sort, mapper split, skew, 2026.
-6. [MaxCompute — Collect optimizer metadata](https://www.alibabacloud.com/help/en/maxcompute/collect-information-for-the-optimizer-of-maxcompute/): Analyze/Freeride và column statistics, 08/2026.
-7. [MaxCompute — Dynamic filters and partition pruning](https://www.alibabacloud.com/help/en/maxcompute/dynamic-filtering-1): DPP và runtime Bloom filter.
-8. [MaxCompute — Partition lifecycle](https://www.alibabacloud.com/help/en/maxcompute/user-guide/optimize-storage-costs): partition retention và storage governance.
-9. [MaxCompute — Automatic time partitions](https://www.alibabacloud.com/help/en/maxcompute/user-guide/automatic-partition-table-based-on-time-computing-function): auto partition với time transforms.
-10. [MaxCompute — Ingestion-time partitions](https://www.alibabacloud.com/help/en/maxcompute/user-guide/automatic-partition-table-based-on-data-writing-time): `_partitiontime`, ingestion time pruning.
-11. [MaxCompute — OSS external tables](https://www.alibabacloud.com/help/en/maxcompute/access-external-tables/): Parquet/ORC/CSV/Avro, IAM, partition paths, same region, file limit 2 GB; 10/2026.
-12. [MaxCompute — External tables overview](https://www.alibabacloud.com/help/en/maxcompute/overview-11): compute in place vs import internal tables; 09/2026.
-13. [MaxCompute — UNLOAD to OSS](https://www.alibabacloud.com/help/en/maxcompute/unload-export): xuất ORC/Parquet qua connector.
-14. [MaxCompute — LOAD from external storage](https://www.alibabacloud.com/help/en/maxcompute/load-1): import data và external file formats.
-15. [OSS — Table bucket data maintenance](https://www.alibabacloud.com/help/en/oss/user-guide/data-maintenance): Iceberg auto-compaction, mặc định 512 MB, binpack/sort/Z-order; 2026.
-16. [DLF 2.0 — Paimon automatic storage optimization](https://www.alibabacloud.com/help/en/dlf/dlf-2-0/user-guide/storage-optimization-usage-guide): compaction, snapshots, orphan file cleanup, active partitions và CU-hours; 07/2026.
-17. [DLF 2.0 — Manage Iceberg tables](https://www.alibabacloud.com/help/en/dlf/dlf-2-0/user-guide/manage-iceberg-tables): Iceberg REST Catalog và table metadata; 08/2026.
-18. [MaxCompute — Project-space operations](https://www.alibabacloud.com/help/en/maxcompute/project-space-operations): project settings và external format native reader flags; 2026.
-19. [ApsaraDB for SelectDB — Partition pruning](https://www.alibabacloud.com/help/en/selectdb/partition-pruning): range predicates, `EXPLAIN` và anti-patterns, 07/2026.
-20. [MaxCompute — Why 60.000 partition limit](https://www.alibabacloud.com/help/en/maxcompute/user-guide/reasons-for-and-usage-of-the-60-000-partition-limit-per-maxcompute-table): metadata overhead, skew và giải pháp, 06/2026.
+1. [MaxCompute — Partition](https://www.alibabacloud.com/help/en/maxcompute/user-guide/partition): partition pruning and multi-level structures; updated 09/2026.
+2. [MaxCompute — Overview of partitioned tables](https://www.alibabacloud.com/help/en/maxcompute/user-guide/partition-table-overview): 6 levels, 60,000 partitions/table, 10,000/query, grain guidance; 03/2026.
+3. [MaxCompute — Evaluate partition pruning effectiveness](https://www.alibabacloud.com/help/en/maxcompute/user-guide/check-whether-partition-pruning-is-effective): `EXPLAIN`, UDFs, JOIN/outer JOINs; updated 08/2026.
+4. [MaxCompute — Optimize computing costs](https://www.alibabacloud.com/help/en/maxcompute/user-guide/optimize-computing-costs): column/partition pruning, avoiding full scans, SQL costs.
+5. [MaxCompute — Optimize SQL statements](https://www.alibabacloud.com/help/en/maxcompute/user-guide/optimize-sql-statements): joins, sorting, mapper splits, skew; 2026.
+6. [MaxCompute — Collect optimizer metadata](https://www.alibabacloud.com/help/en/maxcompute/collect-information-for-the-optimizer-of-maxcompute/): Analyze/Freeride and column statistics; 08/2026.
+7. [MaxCompute — Dynamic filters and partition pruning](https://www.alibabacloud.com/help/en/maxcompute/dynamic-filtering-1): DPP and runtime Bloom filters.
+8. [MaxCompute — Partition lifecycle](https://www.alibabacloud.com/help/en/maxcompute/user-guide/optimize-storage-costs): partition retention and storage governance.
+9. [MaxCompute — Automatic time partitions](https://www.alibabacloud.com/help/en/maxcompute/user-guide/automatic-partition-table-based-on-time-computing-function): auto partitioning with time transforms.
+10. [MaxCompute — Ingestion-time partitions](https://www.alibabacloud.com/help/en/maxcompute/user-guide/automatic-partition-table-based-on-data-writing-time): `_partitiontime`, ingestion-time pruning.
+11. [MaxCompute — OSS external tables](https://www.alibabacloud.com/help/en/maxcompute/access-external-tables/): Parquet/ORC/CSV/Avro, IAM, partition paths, same Region, 2 GB file limit; 10/2026.
+12. [MaxCompute — External tables overview](https://www.alibabacloud.com/help/en/maxcompute/overview-11): compute in place vs. importing internal tables; 09/2026.
+13. [MaxCompute — UNLOAD to OSS](https://www.alibabacloud.com/help/en/maxcompute/unload-export): exporting ORC/Parquet via connectors.
+14. [MaxCompute — LOAD from external storage](https://www.alibabacloud.com/help/en/maxcompute/load-1): importing data and external file formats.
+15. [OSS — Table bucket data maintenance](https://www.alibabacloud.com/help/en/oss/user-guide/data-maintenance): Iceberg auto-compaction, 512 MB default, binpack/sort/Z-order; 2026.
+16. [DLF 2.0 — Paimon automatic storage optimization](https://www.alibabacloud.com/help/en/dlf/dlf-2-0/user-guide/storage-optimization-usage-guide): compaction, snapshots, orphan cleanup, active partitions, CU-hours; 07/2026.
+17. [DLF 2.0 — Manage Iceberg tables](https://www.alibabacloud.com/help/en/dlf/dlf-2-0/user-guide/manage-iceberg-tables): Iceberg REST Catalog and table metadata; 08/2026.
+18. [MaxCompute — Project-space operations](https://www.alibabacloud.com/help/en/maxcompute/project-space-operations): project settings and external native reader flags; 2026.
+19. [ApsaraDB for SelectDB — Partition pruning](https://www.alibabacloud.com/help/en/selectdb/partition-pruning): range predicates, `EXPLAIN`, anti-patterns; 07/2026.
+20. [MaxCompute — Why 60,000 partition limit](https://www.alibabacloud.com/help/en/maxcompute/user-guide/reasons-for-and-usage-of-the-60-000-partition-limit-per-maxcompute-table): metadata overhead, skew, solutions; 06/2026.
 
-**Kết luận:** tối ưu dữ liệu lớn không phải chỉ **“thêm CPU”** hoặc **“đổi CSV sang Parquet”**. Hãy bắt đầu bằng **truy vấn thật và data contract**, thiết kế partition key/grain phù hợp, dùng **columnar format và codec được engine hỗ trợ**, compact file bằng transactional table maintenance, xem `EXPLAIN`/physical plan để xác minh pruning, sửa **JOIN/shuffle/skew/statistics**, rồi đo lại **bytes/files/tasks/p95/business totals và chi phí**. Trên Alibaba Cloud, cần phân biệt rõ **MaxCompute internal SQL**, **OSS external data**, **EMR Spark** và **DLF Iceberg/Paimon**; chỉ chuyển thiết kế lên production sau khi kiểm thử tính đúng dữ liệu, IAM, retention, recovery và ngân sách.
+**Conclusion:** big-data optimization is not merely **"adding CPUs"** or **"converting CSV to Parquet."** Start from **real query patterns and data contracts**, design appropriate partition keys and granularity, choose **engine-supported columnar formats and codecs**, compact files via transactional table maintenance, inspect `EXPLAIN`/physical plans to confirm pruning, resolve **JOINs/shuffles/skew/statistics**, and re-measure **bytes/files/tasks/p95/business totals and costs**. On Alibaba Cloud, distinguish **MaxCompute internal SQL**, **OSS external data**, **EMR Spark**, and **DLF Iceberg/Paimon** clearly—promoting changes to production only after verifying data accuracy, IAM, retention, recovery, and budgets.

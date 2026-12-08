@@ -1,16 +1,16 @@
-# Đọc một dự án Gradle có sẵn theo thứ tự các tệp cấu hình
+# Reading an Existing Gradle Project by Following Configuration File Order
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi tiếp nhận một repository Gradle chưa quen, bạn cần xác định được: **dự án gồm những project/module nào, dùng bản Gradle và JDK nào, plugin và dependency được khai báo ở đâu, mỗi module có nhiệm vụ gì, task nào dùng để build/test/chạy, và những cấu hình nào có thể khác giữa máy cá nhân với CI**.
+When taking over an unfamiliar Gradle repository, you need to determine: **which projects/modules it comprises, which Gradle and JDK versions it uses, where plugins and dependencies are declared, what each module does, which tasks build/test/run it, and which settings may differ between a local machine and CI**.
 
-Bài này đưa ra **thứ tự đọc thực tế dành cho người học**. Đây không hoàn toàn là thứ tự Gradle thực thi từng script. Các ví dụ chính dùng **Kotlin DSL** (đuôi **.gradle.kts**); dự án dùng **Groovy DSL** (đuôi **.gradle**) có ý nghĩa tương tự nhưng cú pháp khác. Mục tiêu là **hiểu đúng một build hiện có** trước khi sửa hoặc nâng cấp.
+This lesson presents a **practical reading order for learners**. It is not strictly the order in which Gradle executes each script. The main examples use **Kotlin DSL** (`.gradle.kts` extension); projects using **Groovy DSL** (`.gradle` extension) express the same concepts with different syntax. The goal is to **accurately understand an existing build** before modifying or upgrading it.
 
-Sau bài học, bạn có thể dựng bản đồ root project, subproject và included build; lần theo cấu hình Java, plugin, dependency; nhận ra build logic dùng chung; và xác minh suy luận bằng lệnh Gradle phù hợp.
+After this lesson, you will be able to map out the root project, subprojects, and included builds; trace Java, plugin, and dependency configurations; spot shared build logic; and verify your conclusions with appropriate Gradle commands.
 
-## 1. Tổng quan: thứ tự nên đọc
+## 1. Overview: Recommended Reading Order
 
-Ví dụ cấu trúc dự án:
+Example project layout:
 
 ~~~text
 sample-repo/
@@ -31,45 +31,45 @@ sample-repo/
 ├── core/
 │   ├── build.gradle.kts
 │   └── src/main/java/...
-├── build-logic/                # Có thể có: quy ước build dùng chung
+├── build-logic/                # Optional: shared build conventions
 │   ├── settings.gradle.kts
 │   └── build.gradle.kts
-└── .github/workflows/          # Có thể có: CI
+└── .github/workflows/          # Optional: CI
 ~~~
 
-Đây chỉ là cây minh họa. Build đơn project, build nhiều module, composite build, Android hoặc Spring Boot có thể khác đáng kể.
+This is an illustrative tree only. Single-project builds, multi-module builds, composite builds, Android, or Spring Boot builds can differ considerably.
 
-| Thứ tự | File cần đọc | Câu hỏi cần trả lời |
+| Order | File to Read | Questions to Answer |
 | --- | --- | --- |
-| 0 | README và thư mục root | Đâu là gốc repository, đâu là gốc Gradle build? |
-| 1 | **gradlew**, **gradlew.bat**, **gradle/wrapper/gradle-wrapper.properties** | Dự án dự kiến dùng Gradle phiên bản nào? |
-| 2 | **settings.gradle(.kts)** | Root có tên gì, gồm project và included build nào? Kho plugin/dependency ở đâu? |
-| 3 | **gradle.properties** và cấu hình Java/daemon | Những tùy chọn môi trường nào ảnh hưởng build? |
-| 4 | **gradle/libs.versions.toml** và catalog khác | Version library và plugin được quản lý ở đâu? |
-| 5 | **build.gradle(.kts)** ở root | Có logic dùng chung, plugin, group/version hoặc task root nào? |
-| 6 | **build.gradle(.kts)** của từng project | Module nào chạy được, module nào là thư viện, quan hệ phụ thuộc là gì? |
-| 7 | **buildSrc/**, **build-logic/**, script **apply(from = ...)** | Logic Gradle nào bị tách khỏi build script chính? |
-| 8 | Lockfile, verification metadata, CI và init scripts | Build được khóa phiên bản, xác minh và chạy trên CI thế nào? |
-| 9 | Các lệnh **projects**, **tasks**, **dependencies**, **help** | Mô hình build thực tế có khớp với suy luận hay không? |
+| 0 | `README` and root directory | Where is the repository root, and where is the Gradle build root? |
+| 1 | **`gradlew`**, **`gradlew.bat`**, **`gradle/wrapper/gradle-wrapper.properties`** | Which Gradle version is the project expected to use? |
+| 2 | **`settings.gradle(.kts)`** | What is the root name, and which projects and included builds exist? Where are plugin/dependency repositories? |
+| 3 | **`gradle.properties`** and Java/daemon configs | Which environment options affect the build? |
+| 4 | **`gradle/libs.versions.toml`** and other catalogs | Where are library and plugin versions managed? |
+| 5 | Root **`build.gradle(.kts)`** | Is there shared logic, plugins, group/version, or root tasks? |
+| 6 | Each project's **`build.gradle(.kts)`** | Which module is runnable, which is a library, and what are the dependency relationships? |
+| 7 | **`buildSrc/`**, **`build-logic/`**, **`apply(from = ...)`** scripts | Which Gradle logic has been extracted out of the main build scripts? |
+| 8 | Lockfiles, verification metadata, CI, and init scripts | How are versions locked, verified, and built on CI? |
+| 9 | **`projects`**, **`tasks`**, **`dependencies`**, **`help`** commands | Does the actual build model match your deductions? |
 
-**Lưu ý an toàn và tính đúng đắn:** file Gradle là mã thực thi. Với repository chưa được tin cậy, nên **đọc tĩnh trước** khi chạy Wrapper hoặc một task bất kỳ. Lệnh **projects**, **help** hay **tasks** vẫn có thể kích hoạt plugin và logic cấu hình. Không tự sửa file hoặc chạy **build** để “thử” khi chưa biết tác động của build.
+**Safety and accuracy note:** Gradle files are executable code. With an untrusted repository, **read statically first** before running the Wrapper or any task. Commands like **`projects`**, **`help`**, or **`tasks`** still execute plugins and configuration logic. Do not edit files or run **`build`** just to "test it out" before understanding the build's side effects.
 
-## 2. Bước 0 — Tìm root build và phạm vi dự án
+## 2. Step 0 — Locate the Build Root and Project Scope
 
-Trước hết quan sát **settings.gradle(.kts)**, **build.gradle(.kts)**, script Wrapper và vị trí mã nguồn.
+First observe **`settings.gradle(.kts)`**, **`build.gradle(.kts)`**, Wrapper scripts, and where sources reside.
 
-- **Root build** thường là thư mục chứa settings và Wrapper.
-- **Root project** là project gốc của build; thường cùng thư mục với settings.
-- **Subproject** được khai báo bằng **include(...)** trong settings; ví dụ path **:app**, **:core**.
-- **Included build** được khai báo bằng **includeBuild(...)**; đó là một **build độc lập** được kết nối vào composite build, không phải subproject thông thường.
-- Một repository có thể chứa **nhiều build độc lập**; đừng đồng nhất root Git với mọi root Gradle.
-- Build chỉ một project có thể **không có settings.gradle(.kts)**; đây là trường hợp Gradle hỗ trợ.
+- **Root build** is usually the directory containing settings and the Wrapper.
+- **Root project** is the top-level project of the build; usually in the same directory as settings.
+- **Subproject** is declared via **`include(...)`** in settings; e.g., paths **`:app`**, **`:core`**.
+- **Included build** is declared via **`includeBuild(...)`**; it is an **independent build** wired into a composite build, not a regular subproject.
+- One repository can contain **multiple independent builds**; do not equate the Git root with every Gradle root.
+- A single-project build may **lack a `settings.gradle(.kts)`**; Gradle supports this.
 
-Không suy ra module chỉ từ tên folder. Settings có thể đổi ánh xạ project tới một thư mục vật lý khác bằng **project(":name").projectDir**. Nếu dự án chứa nhiều file settings, xác định script bạn đang dùng theo root mà lệnh Gradle/CI thực sự chọn.
+Do not deduce modules solely from folder names. Settings can remap a project to another physical directory via **`project(":name").projectDir`**. If a repository contains multiple settings files, identify the one matching the root actually targeted by Gradle/CI commands.
 
-## 3. Bước 1 — Đọc Gradle Wrapper để xác định công cụ chạy build
+## 3. Step 1 — Read the Gradle Wrapper to Identify the Build Tool Runner
 
-Bốn file thường gặp:
+The four standard files:
 
 ~~~text
 gradlew
@@ -78,7 +78,7 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ~~~
 
-Ví dụ trong **gradle/wrapper/gradle-wrapper.properties**:
+Example in **`gradle/wrapper/gradle-wrapper.properties`**:
 
 ~~~properties
 distributionBase=GRADLE_USER_HOME
@@ -90,33 +90,33 @@ zipStoreBase=GRADLE_USER_HOME
 zipStorePath=wrapper/dists
 ~~~
 
-**Cách đọc:**
+**How to read it:**
 
-- **distributionUrl** chỉ đến bản phân phối **Gradle 9.9.0** trong ví dụ; phiên bản thực tế phải lấy từ file của repository đang đọc. Không coi phiên bản minh họa là yêu cầu nâng cấp.
-- Hậu tố **-bin.zip** là phân phối cho chạy build; **-all.zip** còn có tài liệu và mã nguồn.
-- **distributionSha256Sum** (nếu khai báo) được dùng để kiểm tra checksum bản phân phối.
-- **GRADLE_USER_HOME**, các mục **distributionPath/zipStorePath** cho biết nơi cache phân phối.
-- Script **gradlew** (Linux/macOS) hoặc **gradlew.bat** (Windows) gọi Wrapper JAR, tải Gradle nếu cần rồi chạy đúng bản được cấu hình. Dự án có Wrapper thông thường không cần Gradle toàn cục.
+- **`distributionUrl`** points to the **Gradle 9.9.0** distribution in this example; take the real version from the repository you are inspecting. Do not treat the illustrative version here as an upgrade instruction.
+- **`-bin.zip`** is the distribution for running builds; **`-all.zip`** also includes documentation and sources.
+- **`distributionSha256Sum`** (if declared) verifies the distribution checksum.
+- **`GRADLE_USER_HOME`**, **`distributionPath`**, and **`zipStorePath`** tell you where distributions are cached.
+- **`gradlew`** (Linux/macOS) or **`gradlew.bat`** (Windows) invokes the Wrapper JAR, downloads Gradle if necessary, and runs the exact configured version. Projects with a Wrapper generally do not require a global Gradle installation.
 
-Đối với repository đáng tin cậy, sau khi đọc và hiểu cấu hình có thể xác minh:
+For trusted repositories, after reading and understanding the setup, you can verify:
 
 ~~~bash
-# Linux/macOS, tại root build
+# Linux/macOS, at the build root
 ./gradlew --version
 ~~~
 
 ~~~powershell
-# Windows PowerShell, tại root build
+# Windows PowerShell, at the build root
 .\gradlew.bat --version
 ~~~
 
-Lần đầu có thể cần mạng vì Wrapper tải phân phối. Lệnh **gradle --version** (không có Wrapper) chỉ phản ánh bản Gradle cài trên PATH, có thể khác phiên bản dự án. **Không tự chỉnh Wrapper** khi chưa hiểu yêu cầu tương thích của dự án và plugin.
+The first run may need network access to download the distribution. Plain **`gradle --version`** (without the Wrapper) only reflects whichever Gradle is on `PATH`, which may differ from the project's version. **Do not modify the Wrapper** before understanding project and plugin compatibility requirements.
 
-## 4. Bước 2 — Đọc settings.gradle(.kts): bản đồ cấu trúc build
+## 4. Step 2 — Read `settings.gradle(.kts)`: Map of the Build Structure
 
-Gradle đánh giá settings trong giai đoạn **initialization**, trước khi cấu hình các project. Với project nhiều module, đây là file giúp biết **cần đọc build.gradle nào tiếp theo**.
+Gradle evaluates settings during the **initialization** phase, before configuring projects. In multi-module projects, this file tells you **which `build.gradle` files to read next**.
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 // settings.gradle.kts
@@ -137,17 +137,17 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Đọc từng phần:
+Reading each part:
 
-1. **pluginManagement { repositories { ... } }**: nơi tìm plugin được yêu cầu qua plugins DSL. Block này có yêu cầu vị trí đặc biệt trong settings: phải đứng trước những khai báo thông thường.
-2. **rootProject.name**: tên root hiển thị trong báo cáo project.
-3. **include(":core", ":app")**: project path **:core** và **:app**. Dấu **:** thuộc cú pháp định danh Gradle, không phải đường dẫn package Java.
-4. **dependencyResolutionManagement { repositories { ... } }**: kho phân giải dependency của project. Chính sách **repositoriesMode** (nếu có) có thể buộc module không khai báo thêm repo.
-5. **includeBuild("build-logic")** (nếu có): một build độc lập phục vụ composite build hoặc convention plugins.
-6. **project(":core").projectDir = file("modules/core")** (nếu có): địa điểm file build **:core** nằm ở **modules/core**, không nhất thiết ở thư mục **core**.
-7. **versionCatalogs** (nếu có): xác định tên và nguồn catalog dùng chung.
+1. **`pluginManagement { repositories { ... } }`**: where to locate plugins requested via the `plugins` DSL. This block has a special placement rule in settings: it must appear before regular statements.
+2. **`rootProject.name`**: root name shown in project reports.
+3. **`include(":core", ":app")`**: project paths **`:core`** and **`:app`**. The **`:`** belongs to Gradle's identifier syntax, not Java package paths.
+4. **`dependencyResolutionManagement { repositories { ... } }`**: repositories for resolving project dependencies. A **`repositoriesMode`** policy (if set) may forbid modules from declaring extra repositories.
+5. **`includeBuild("build-logic")`** (if present): an independent build providing composite builds or convention plugins.
+6. **`project(":core").projectDir = file("modules/core")`** (if present): `:core`'s build files live in **`modules/core`**, not necessarily a `core` directory.
+7. **`versionCatalogs`** (if present): defines names and sources of shared catalogs.
 
-Cùng ý tưởng root và subproject bằng Groovy DSL:
+Same root and subproject concept in Groovy DSL:
 
 ~~~groovy
 // settings.gradle
@@ -155,32 +155,32 @@ rootProject.name = 'shop'
 include 'core', 'app'
 ~~~
 
-**Phân biệt repositories:**
+**Distinguishing repositories:**
 
-| Vị trí | Phạm vi chính |
+| Location | Primary Scope |
 | --- | --- |
-| **pluginManagement.repositories** trong settings | Phân giải plugin của plugins DSL |
-| **dependencyResolutionManagement.repositories** trong settings | Phân giải dependency của project |
-| **repositories** trong build script | Dependency của project đó, nếu chính sách settings cho phép |
-| **buildscript.repositories** | Dependency trên classpath script build kiểu buildscript |
-| Repository trong included build | Thuộc build độc lập đó, không mặc nhiên dùng chung với root build |
+| **`pluginManagement.repositories`** in settings | Resolving plugins for the `plugins` DSL |
+| **`dependencyResolutionManagement.repositories`** in settings | Resolving project dependencies |
+| **`repositories`** in a build script | That project's dependencies, if allowed by settings policy |
+| **`buildscript.repositories`** | Dependencies on the legacy `buildscript` classpath |
+| Repository in an included build | Belongs to that independent build; not automatically shared with the root build |
 
-Vì vậy nếu gặp lỗi tải plugin, cần kiểm tra **pluginManagement**; nếu gặp lỗi dependency ứng dụng, cần kiểm tra **dependencyResolutionManagement/repositories** và cách cấu hình dependency. Không mặc định mọi repository xử lý cả hai việc.
+Consequently, if a plugin fails to download, check **`pluginManagement`**; if an application dependency fails, check **`dependencyResolutionManagement`/`repositories`** and dependency declarations. Do not assume every repository serves both roles.
 
-Kết quả bước này là bản đồ đơn giản:
+Result of this step is a simple map:
 
 ~~~text
 Build: shop
 ├── Project :core
 └── Project :app
-Included builds: chưa có trong ví dụ
+Included builds: none in this example
 Plugin repositories: Gradle Plugin Portal, Maven Central
 Dependency repositories: Maven Central
 ~~~
 
-## 5. Bước 3 — Đọc gradle.properties và xác định JVM
+## 5. Step 3 — Read `gradle.properties` and Identify the JVM
 
-File **gradle.properties** chứa giá trị **key=value**. Ví dụ:
+**`gradle.properties`** holds **`key=value`** entries. Example:
 
 ~~~properties
 org.gradle.jvmargs=-Xmx1g -Dfile.encoding=UTF-8
@@ -188,34 +188,34 @@ org.gradle.parallel=true
 org.gradle.caching=true
 ~~~
 
-- **org.gradle.jvmargs**: cấu hình JVM cho Gradle daemon, không phải cấu hình JVM của ứng dụng mặc định.
-- **org.gradle.parallel**: cho phép thực thi song song các tác vụ giữa project trong tình huống phù hợp.
-- **org.gradle.caching**: bật build cache, nhưng không đảm bảo mọi task đều có cache.
-- **org.gradle.configuration-cache** nếu có: phục vụ tái sử dụng trạng thái cấu hình; khác build cache.
-- **org.gradle.java.home** nếu có: một trong các cơ chế lựa chọn JVM chạy Gradle.
-- Tên property riêng (ví dụ **deployEnv=dev**) chỉ có ý nghĩa khi script/plugin thực sự đọc nó. Cần tìm nơi sử dụng.
+- **`org.gradle.jvmargs`**: JVM flags for the Gradle daemon, not default JVM flags for your application.
+- **`org.gradle.parallel`**: enables parallel task execution across projects when eligible.
+- **`org.gradle.caching`**: enables the build cache, though it does not make every task cacheable.
+- **`org.gradle.configuration-cache`** if present: enables reusing configuration state; distinct from the build cache.
+- **`org.gradle.java.home`** if present: one mechanism for choosing the JVM that runs Gradle.
+- Custom property names (such as **`deployEnv=dev`**) matter only if a script or plugin explicitly reads them. Search for where they are used.
 
-**Nguồn giá trị có thể nằm ngoài Git**: file trong **GRADLE_USER_HOME**, tùy chọn dòng lệnh **-P** / **-D**, biến môi trường hoặc init script. Khi hai máy chạy khác kết quả, cần kiểm tra các nguồn này. Không ghi mật khẩu, token vào bài viết hay log chia sẻ.
+**Property values may also come from outside Git**: files in **`GRADLE_USER_HOME`**, CLI flags **`-P`** / **`-D`**, environment variables, or init scripts. When two machines produce different results, inspect these sources. Never put passwords or tokens into articles or shared logs.
 
-**Ba câu hỏi Java khác nhau:**
+**Three distinct Java questions:**
 
-| Câu hỏi | Nơi cần đọc |
+| Question | Where to Check |
 | --- | --- |
-| JVM **chạy Gradle** | JAVA_HOME, cấu hình Gradle JVM trong IDE, **org.gradle.java.home**, tiêu chí Daemon JVM và **./gradlew --version** |
-| JDK **biên dịch/chạy test** | **java.toolchain**, task JavaCompile/Test hoặc plugin liên quan |
-| Bytecode **tương thích Java nào** | **options.release**, **sourceCompatibility/targetCompatibility**, Kotlin jvmTarget hoặc cấu hình tương ứng |
+| Which JVM **runs Gradle** | `JAVA_HOME`, IDE Gradle JVM setting, **`org.gradle.java.home`**, Daemon JVM criteria, and **`./gradlew --version`** |
+| Which JDK **compiles/runs tests** | **`java.toolchain`**, `JavaCompile`/`Test` tasks, or relevant plugins |
+| Which Java version **the bytecode targets** | **`options.release`**, **`sourceCompatibility`/`targetCompatibility`**, Kotlin `jvmTarget`, or equivalent settings |
 
-Nếu có **gradle/gradle-daemon-jvm.properties**, hãy xem nó vì Gradle hiện đại có thể dùng tiêu chí JVM để chọn daemon. Không suy ra target Java chỉ từ đầu ra **java -version** trên máy.
+If **`gradle/gradle-daemon-jvm.properties`** exists, inspect it because modern Gradle can use JVM criteria to select the daemon. Do not infer the Java target solely from **`java -version`** on your machine.
 
-**Đừng nhầm ba nơi lưu trữ:**
+**Do not confuse three storage locations:**
 
-- **Project root/.gradle/**: metadata/cache cục bộ của build.
-- **~/.gradle/** (GRADLE_USER_HOME): cache dependency, phân phối Wrapper, init script và cấu hình người dùng.
-- **Project/module/build/**: đầu ra build, thường được sinh lại; không phải source cấu hình chính.
+- **`<Project root>/.gradle/`**: local build metadata/cache.
+- **`~/.gradle/`** (`GRADLE_USER_HOME`): dependency caches, Wrapper distributions, init scripts, and user settings.
+- **`<Project/module>/build/`**: build outputs, usually regenerated; not primary configuration source.
 
-## 6. Bước 4 — Tìm version catalog, lockfile và chính sách phiên bản
+## 6. Step 4 — Locate Version Catalogs, Lockfiles, and Version Policies
 
-Rất nhiều dự án để alias dependency/plugin trong **gradle/libs.versions.toml**. Ví dụ:
+Many projects keep dependency/plugin aliases in **`gradle/libs.versions.toml`**. Example:
 
 ~~~toml
 # gradle/libs.versions.toml
@@ -231,7 +231,7 @@ slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 spotless = { id = "com.diffplug.spotless", version = "6.25.0" }
 ~~~
 
-Khi module có:
+When a module has:
 
 ~~~kotlin
 dependencies {
@@ -240,69 +240,69 @@ dependencies {
 }
 ~~~
 
-hãy lần theo **alias → module coordinate → version.ref → phiên bản khai báo**. Phiên bản trong ví dụ chỉ nhằm giải thích cú pháp.
+trace **`alias → module coordinate → version.ref → declared version`**. Versions in this example illustrate syntax only.
 
-Các điểm cần hiểu:
+Key points:
 
-- Alias **slf4j-api** trong TOML thường được sinh thành accessor **libs.slf4j.api**.
-- Catalog **không tự thêm dependency**; module vẫn phải khai báo **implementation(...)** hoặc cấu hình phù hợp.
-- Version khai báo trong TOML **không nhất thiết là phiên bản được resolve cuối cùng** nếu có platform/BOM, constraints hoặc conflict resolution. Cần task **dependencies/dependencyInsight** để xem kết quả thực tế.
-- Plugin version có thể ở catalog, **pluginManagement**, block **plugins** hoặc convention plugin. Không kết luận chỉ từ một file.
-- Catalog không nhất thiết tên **libs**, cũng có thể được cấu hình từ TOML khác hoặc một build bên ngoài.
-- File **gradle.lockfile**/dependency lockfiles giúp khóa phiên bản được resolve; **gradle/verification-metadata.xml** phục vụ kiểm tra artifact/dependency. Cần đọc đúng vai trò, không xóa hoặc tự tạo lại khi chưa biết chính sách nhóm.
+- Alias **`slf4j-api`** in TOML typically generates the **`libs.slf4j.api`** accessor.
+- The catalog **does not add dependencies automatically**; a module must still declare **`implementation(...)`** or the appropriate configuration.
+- The version declared in TOML is **not necessarily the final resolved version** if platforms/BOMs, constraints, or conflict resolution apply. Use **`dependencies`/`dependencyInsight`** tasks to check the actual resolved result.
+- Plugin versions may live in the catalog, **`pluginManagement`**, the **`plugins`** block, or convention plugins. Do not conclude from a single file alone.
+- A catalog does not have to be named **`libs`**; it may also come from another TOML file or an external build.
+- **`gradle.lockfile`** / dependency lockfiles lock resolved versions; **`gradle/verification-metadata.xml`** supports artifact/dependency verification. Understand their roles before deleting or regenerating them without knowing team policy.
 
-## 7. Bước 5 — Đọc build.gradle(.kts) ở root
+## 7. Step 5 — Read `build.gradle(.kts)` at the Root
 
-Root build script có thể chứa plugin, group/version, repository, task chung, công bố artifact hoặc chính sách áp dụng cho project con. Với mỗi block, hỏi **nó tác động đến root, một module, tất cả project hay subprojects?**
+The root build script can contain plugins, group/version, repositories, shared tasks, artifact publishing, or policies applied to child projects. For each block, ask: **does it affect the root, a single module, all projects, or subprojects?**
 
-Ví dụ:
+Example:
 
 ~~~kotlin
-// build.gradle.kts ở root
+// build.gradle.kts at the root
 allprojects {
     group = "com.example"
     version = "1.0.0"
 }
 ~~~
 
-**allprojects** áp dụng trong build hiện tại, bao gồm root và subprojects; không tự động áp dụng cho một **included build** độc lập. **subprojects** thì áp dụng cho subprojects, không bao gồm root.
+**`allprojects`** applies within the current build, covering root and subprojects; it does not automatically apply to an independent **included build**. **`subprojects`** applies to subprojects, excluding the root.
 
-Đọc theo nhóm:
+Read by category:
 
-1. **plugins { ... }**: plugin được áp dụng; **apply false** (khi dùng hợp lệ cho plugin ngoài) khai báo plugin chưa áp dụng tại project hiện tại.
-2. **group**, **version**, **description**: metadata của artifact/project.
-3. **allprojects/subprojects** và các block điều kiện: quy ước và phạm vi kế thừa.
-4. **repositories**, **dependencies**, **configurations**: cơ chế phân giải và cấu hình dependency.
-5. **tasks.register**, **tasks.named**, **publishing**, **test**, **jar**: task tùy chỉnh và cách build.
-6. **apply(from = "...")** / **apply(plugin = "...")**: điểm chuyển tới script hay plugin khác.
+1. **`plugins { ... }`**: applied plugins; **`apply false`** (when used validly for external plugins) declares a plugin without applying it to the current project.
+2. **`group`**, **`version`**, **`description`**: project/artifact metadata.
+3. **`allprojects`/`subprojects`** and conditional blocks: conventions and inherited scopes.
+4. **`repositories`**, **`dependencies`**, **`configurations`**: resolution mechanisms and dependency setup.
+5. **`tasks.register`**, **`tasks.named`**, **`publishing`**, **`test`**, **`jar`**: custom tasks and build behavior.
+6. **`apply(from = "...")`** / **`apply(plugin = "...")`**: pointers to other scripts or plugins.
 
-Không phải root project nào cũng chứa mã Java. Một số repository dùng root chỉ để điều phối nhiều module; khi đó **./gradlew :app:build** thường diễn đạt đúng ý hơn là đoán root **build** sẽ tạo ứng dụng.
+Not every root project contains Java code. Some repositories use the root purely to coordinate multiple modules; in such cases, **`./gradlew :app:build`** is clearer than assuming root **`build`** builds the application.
 
-## 8. Bước 6 — Đọc build.gradle(.kts) của từng module
+## 8. Step 6 — Read Each Module's `build.gradle(.kts)`
 
-Theo danh sách **include(...)** trong settings, mở **đúng build script** của từng project. Với mỗi module, trả lời:
+Following the **`include(...)`** list in settings, open the **exact build script** for each project. For each module, answer:
 
-**Module thuộc loại nào?** Plugin **java**, **java-library**, **application**, **org.springframework.boot**, **war**, **maven-publish**, plugin Kotlin/Android hoặc convention plugin thường gợi ý chức năng, nhưng cần kiểm tra cấu hình thực tế.
+**What kind of module is it?** Plugins like **`java`**, **`java-library`**, **`application`**, **`org.springframework.boot`**, **`war`**, **`maven-publish`**, Kotlin/Android plugins, or convention plugins indicate purpose, though you should inspect the full configuration.
 
-**Module dùng Java nào?** Xem **java.toolchain**, **options.release**, source sets, Kotlin JVM target và cấu hình task.
+**Which Java version does it use?** Check **`java.toolchain`**, **`options.release`**, source sets, Kotlin JVM target, and task configurations.
 
-**Module phụ thuộc gì?** Một số cấu hình quen thuộc:
+**What does it depend on?** Familiar configurations include:
 
-| Cấu hình | Ý nghĩa thường gặp |
+| Configuration | Typical Meaning |
 | --- | --- |
-| **implementation(...)** | Dependency cho phần triển khai/compile-runtime của module |
-| **api(...)** | Dependency của Java library cần lộ trong API cho consumer |
-| **compileOnly(...)** | Cần khi compile, không mặc nhiên vào runtime |
-| **runtimeOnly(...)** | Dành cho runtime |
-| **testImplementation(...)** | Dependency dùng cho test |
-| **project(":core")** | Dependency đến project **:core** trong cùng build |
-| **platform(...)** | Nhập ràng buộc phiên bản từ platform/BOM |
+| **`implementation(...)`** | Dependency for the module's internal compile and runtime |
+| **`api(...)`** | Java library dependency exposed in the public API to consumers |
+| **`compileOnly(...)`** | Needed at compile time, not included at runtime by default |
+| **`runtimeOnly(...)`** | Needed at runtime only |
+| **`testImplementation(...)`** | Dependency used for tests |
+| **`project(":core")`** | Dependency on project **`:core`** within the same build |
+| **`platform(...)`** | Imports version constraints from a platform/BOM |
 
-**Module có task gì?** Các plugin cung cấp task tự động: **application** thường có **run**, **java** có **compileJava**, **test**, **jar**, còn plugin khác có task riêng. Đừng kết luận “không có task” chỉ vì script không chứa lệnh **tasks.register**.
+**Which tasks does the module have?** Plugins register tasks automatically: **`application`** typically adds **`run`**, **`java`** adds **`compileJava`**, **`test`**, **`jar`**, and other plugins add their own. Do not assume "no tasks exist" simply because the script has no **`tasks.register`** calls.
 
-### 8.1. Ví dụ hoàn chỉnh: lần theo một dự án Java hai module
+### 8.1. Complete Example: Tracing a Two-Module Java Project
 
-Giả sử repository có cấu trúc:
+Suppose the repository has this layout:
 
 ~~~text
 readable-build/
@@ -321,7 +321,7 @@ readable-build/
     └── src/main/java/com/example/app/Main.java
 ~~~
 
-**settings.gradle.kts**:
+**`settings.gradle.kts`**:
 
 ~~~kotlin
 rootProject.name = "readable-build"
@@ -334,7 +334,7 @@ dependencyResolutionManagement {
 }
 ~~~
 
-**build.gradle.kts** tại root:
+Root **`build.gradle.kts`**:
 
 ~~~kotlin
 allprojects {
@@ -343,7 +343,7 @@ allprojects {
 }
 ~~~
 
-**core/build.gradle.kts**:
+**`core/build.gradle.kts`**:
 
 ~~~kotlin
 plugins {
@@ -357,7 +357,7 @@ java {
 }
 ~~~
 
-**app/build.gradle.kts**:
+**`app/build.gradle.kts`**:
 
 ~~~kotlin
 plugins {
@@ -379,7 +379,7 @@ dependencies {
 }
 ~~~
 
-**core/src/main/java/com/example/core/Greeting.java**:
+**`core/src/main/java/com/example/core/Greeting.java`**:
 
 ~~~java
 package com.example.core;
@@ -394,7 +394,7 @@ public final class Greeting {
 }
 ~~~
 
-**app/src/main/java/com/example/app/Main.java**:
+**`app/src/main/java/com/example/app/Main.java`**:
 
 ~~~java
 package com.example.app;
@@ -408,17 +408,17 @@ public final class Main {
 }
 ~~~
 
-**Diễn giải theo đúng thứ tự đọc:**
+**Interpretation following the exact reading order:**
 
-1. **Wrapper** xác định Gradle version (xem nội dung file properties thực tế; ở cây minh họa chưa liệt kê số version).
-2. **settings.gradle.kts** khai báo root **readable-build**, hai project **:core** và **:app**, cùng Maven Central cho dependency nếu cần.
-3. Root **build.gradle.kts** gán metadata **group/version** cho các project.
-4. **:core** dùng plugin **java-library**, tạo thư viện Java; khai báo toolchain 17.
-5. **:app** dùng plugin **application**, main class là **com.example.app.Main**, dùng toolchain 17 và phụ thuộc **project(":core")**.
-6. Source Java **Main** gọi **Greeting.message()** từ **:core**, nên khai báo project dependency là có ý nghĩa.
-7. Lệnh **:app:run** sẽ cần các task cần thiết để chuẩn bị classpath, bao gồm phần của **:core**.
+1. **Wrapper** specifies the Gradle version (inspect the actual properties file; version omitted in the tree above).
+2. **`settings.gradle.kts`** declares root **`readable-build`**, two projects **`:core`** and **`:app`**, and Maven Central for dependencies if needed.
+3. Root **`build.gradle.kts`** assigns **`group`/`version`** metadata to all projects.
+4. **`:core`** applies **`java-library`** to produce a Java library and configures toolchain 17.
+5. **`:app`** applies **`application`**, sets main class to **`com.example.app.Main`**, uses toolchain 17, and depends on **`project(":core")`**.
+6. Java source **`Main`** calls **`Greeting.message()`** from **`:core`**, making the project dependency meaningful.
+7. Running **`:app:run`** will pull in tasks required to prepare its classpath, including outputs of **`:core`**.
 
-Với Wrapper hợp lệ và JDK 17 có sẵn (hoặc môi trường đã cấu hình toolchain resolution), trong root có thể chạy:
+With a valid Wrapper and JDK 17 available (or toolchain resolution configured), from the root you can run:
 
 ~~~bash
 # Linux/macOS
@@ -434,15 +434,15 @@ Với Wrapper hợp lệ và JDK 17 có sẵn (hoặc môi trường đã cấu 
 .\gradlew.bat :app:run
 ~~~
 
-**Stdout của ứng dụng** trong task **:app:run**:
+**Application `stdout`** from **`:app:run`**:
 
 ~~~text
 Hello, Gradle!
 ~~~
 
-Gradle còn có log task và thông báo build; ví dụ stdout chỉ trích dòng mà **Main** thực sự in ra. Các class Java này biên dịch được với Java 17+; ví dụ build đủ ý nghĩa để chạy khi có bộ Wrapper hợp lệ như cây thư mục, JDK/toolchain thích hợp và các file có nội dung đúng như trên. Ví dụ không dùng thư viện ngoài, nên Maven Central không phải điều kiện để compile phần mã Java minh họa.
+Gradle also prints task logs and build messages; the stdout snippet shows only the line printed by **`Main`**. These Java classes compile on Java 17+; the example is runnable when paired with valid Wrapper files, a matching JDK/toolchain, and the file contents above. No external libraries are used, so Maven Central access is not required to compile the sample Java code.
 
-Có thể biểu diễn dependency đã đọc được:
+The dependency relationship discovered can be drawn as:
 
 ~~~text
 :app ------> :core
@@ -451,11 +451,11 @@ application  java-library
 Main         Greeting
 ~~~
 
-Chiều mũi tên thể hiện **:app cần :core**. Không có căn cứ suy ra chiều phụ thuộc ngược lại.
+The arrow direction shows **`:app` needs `:core`**. Nothing implies a reverse dependency.
 
-### 8.2. Nếu script là Groovy DSL
+### 8.2. If the Scripts Use Groovy DSL
 
-Một số cấu hình cùng ý nghĩa có thể viết như sau:
+Equivalent configuration may look like this:
 
 ~~~groovy
 // app/build.gradle
@@ -470,19 +470,19 @@ dependencies {
 }
 ~~~
 
-Cú pháp **id("...")**, **project(":core")**, **mainClass.set(...)** trong Kotlin khác cú pháp chuỗi và gán property ở Groovy, nhưng cùng mô hình Gradle. Khi đọc dự án, ưu tiên hiểu **ý nghĩa API Gradle và plugin** hơn việc ghi nhớ một cách viết cố định.
+Syntax like **`id("...")`**, **`project(":core")`**, and **`mainClass.set(...)`** in Kotlin differs from Groovy string quotes and property assignment, yet represents the exact same Gradle model. When reading a project, focus on understanding **Gradle and plugin API semantics** rather than memorizing a single syntax form.
 
-## 9. Bước 7 — Lần theo logic build được tách ra
+## 9. Step 7 — Trace Extracted Build Logic
 
-File **build.gradle(.kts)** có thể rất ngắn vì logic đã chuyển sang plugin dùng chung. Khi thấy **id("company.java-conventions")** hoặc alias plugin nội bộ, tiếp tục tìm nơi định nghĩa plugin đó.
+A **`build.gradle(.kts)`** file can be very short because logic has been moved to shared plugins. When you see **`id("company.java-conventions")`** or an internal plugin alias, locate where that plugin is defined.
 
-### 9.1. buildSrc
+### 9.1. `buildSrc`
 
-Thư mục **buildSrc/** (nếu có) được Gradle dùng theo cơ chế build logic riêng, thường chứa mã Kotlin/Groovy/Java và plugin phục vụ build. Hãy đọc **buildSrc/build.gradle(.kts)**, sau đó các source của plugin trong **buildSrc/src/main/**. Cấu hình nằm ở đây có thể cung cấp task và convention cho tất cả module áp dụng.
+The **`buildSrc/`** directory (if present) is built automatically by Gradle using its dedicated build-logic mechanism, typically containing Kotlin/Groovy/Java plugin sources. Read **`buildSrc/build.gradle(.kts)`**, followed by plugin sources under **`buildSrc/src/main/`**. Code here can provide tasks and conventions to all modules applying them.
 
-### 9.2. Included build và convention plugins
+### 9.2. Included Builds and Convention Plugins
 
-Ví dụ settings:
+Example settings:
 
 ~~~kotlin
 pluginManagement {
@@ -493,7 +493,7 @@ rootProject.name = "shop"
 include(":app", ":core")
 ~~~
 
-**build-logic/** là một included build cung cấp plugin hoặc build logic; nó có **settings/build script và project của riêng nó**. Nếu **app/build.gradle.kts** chỉ có:
+**`build-logic/`** is an included build providing plugins or build logic; it has **its own settings/build scripts and projects**. If **`app/build.gradle.kts`** only contains:
 
 ~~~kotlin
 plugins {
@@ -501,61 +501,61 @@ plugins {
 }
 ~~~
 
-không thể kết luận bản Java, repositories, task test hoặc cấu hình publishing chỉ từ đoạn này. Cần tìm **company.java-application** trong **build-logic**, xem plugin đó áp dụng plugin nào và chỉnh thuộc tính nào. Không tự giả định plugin nội bộ giống plugin **application** mặc định.
+you cannot deduce the Java version, repositories, test tasks, or publishing settings from this snippet alone. Find **`company.java-application`** inside **`build-logic`**, inspect which plugins it applies, and see which properties it configures. Never assume an internal plugin behaves identically to the default **`application`** plugin.
 
-### 9.3. apply script và plugin bên ngoài
+### 9.3. Applied Scripts and External Plugins
 
-Khi gặp **apply(from = "gradle/common.gradle.kts")**, hãy đọc chính tệp được dẫn chiếu theo vị trí/đường dẫn mà Gradle resolve. Khi gặp plugin từ Gradle Plugin Portal hoặc Maven repository, có thể tra tài liệu plugin và xem phần cấu hình trong module; việc plugin có một ID không đủ để suy ra đầy đủ hành vi, nhất là plugin tùy biến theo phiên bản.
+When you encounter **`apply(from = "gradle/common.gradle.kts")`**, read the referenced file at the path Gradle resolves. For plugins from the Gradle Plugin Portal or Maven repositories, consult the plugin's documentation and inspect its module configuration; knowing a plugin ID alone is not enough to infer its full behavior, especially when behavior varies by version.
 
-**Nguyên tắc phân tích:** đọc nơi **plugin được áp dụng** và nơi **logic của plugin được định nghĩa**; đánh dấu đâu là cấu hình explicit, đâu là convention hay mặc định từ plugin.
+**Analysis principle:** read both where a **plugin is applied** and where the **plugin's logic is defined**; note what is explicit configuration versus convention or plugin defaults.
 
-## 10. Bước 8 — Đọc file ảnh hưởng khả năng tái lập và môi trường CI
+## 10. Step 8 — Read Files Affecting Reproducibility and CI Environments
 
-Sau khi dựng được build, mở các file bổ trợ **nếu repository có**:
+Once the core build is mapped, inspect supplementary files **if present in the repository**:
 
-- **gradle.lockfile** hoặc lockfile dependency: phiên bản dependency đã được khóa.
-- **gradle/verification-metadata.xml**: quy tắc xác minh artifact (checksum/chữ ký tùy thiết lập).
-- **gradle/gradle-daemon-jvm.properties**: tiêu chí JVM daemon khi dự án dùng cơ chế này.
-- **.github/workflows/*.yml**, **.gitlab-ci.yml**, **Jenkinsfile**: JDK, lệnh Wrapper, profile/flag và bước build/test trên CI.
-- **gradle.properties** ở module/build liên quan nếu cơ chế đang dùng đọc nó; kiểm tra nơi và phạm vi property thay vì áp dụng suy đoán.
-- **GRADLE_USER_HOME/init.gradle(.kts)** hoặc **init.d/** trên máy, và init script được chỉ định bằng **-I**: có thể thêm repository, listener hoặc chính sách. Đây thường là cấu hình **ngoài Git** nên cần phân biệt với nguồn đã commit.
-- Cấu hình publishing, signing, credentials: đánh dấu vị trí và nguồn biến; không sao chép giá trị bí mật.
+- **`gradle.lockfile`** or dependency lockfiles: locked dependency versions.
+- **`gradle/verification-metadata.xml`**: artifact verification rules (checksums/signatures depending on setup).
+- **`gradle/gradle-daemon-jvm.properties`**: daemon JVM criteria when used by the project.
+- **`.github/workflows/*.yml`**, **`.gitlab-ci.yml`**, **`Jenkinsfile`**: JDK versions, Wrapper commands, profiles/flags, and CI build/test steps.
+- **`gradle.properties`** in relevant modules/builds if read by active mechanisms; check the exact property scope instead of guessing.
+- **`GRADLE_USER_HOME/init.gradle(.kts)`** or **`init.d/`** on the machine, and init scripts passed via **`-I`**: can inject repositories, listeners, or policies. Since these usually live **outside Git**, distinguish them from committed sources.
+- Publishing, signing, and credentials setups: note their locations and variable sources without copying secret values.
 
-**Giữa CI và local**, kiểm tra có thật sự chạy cùng Wrapper, cùng JDK/toolchain, cùng tham số build, cùng repository/proxy và cùng credentials hay không. Không nên lý giải sự khác nhau chỉ bằng câu “Gradle lỗi cache” nếu chưa kiểm tra cấu hình.
+**Between CI and local**, check whether both truly run the same Wrapper, same JDK/toolchain, same build flags, same repositories/proxies, and same credentials. Do not blame differences on "Gradle cache bugs" before checking configuration.
 
-## 11. Bước 9 — Kiểm chứng bằng câu lệnh có mục đích
+## 11. Step 9 — Verify with Targeted Commands
 
-Sau khi hiểu và tin cậy build script, dùng Wrapper từ root. Các lệnh dưới đây không tự ý sửa source nhưng **có thể chạy logic cấu hình của Gradle và tải dependency**.
+Once you understand and trust the build scripts, run the Wrapper from the root. These commands do not modify sources, **but they do execute Gradle configuration logic and may download dependencies**.
 
-| Lệnh | Giúp trả lời điều gì? |
+| Command | What It Helps Answer |
 | --- | --- |
-| **./gradlew --version** | Gradle và JVM mà Wrapper sử dụng |
-| **./gradlew projects** | Danh sách project mà Gradle nhìn thấy |
-| **./gradlew tasks** | Các task phổ biến của project mặc định |
-| **./gradlew :app:tasks --all** | Các task của **:app**, kể cả task ít gặp |
-| **./gradlew :app:dependencies --configuration runtimeClasspath** | Dependency graph được resolve cho runtimeClasspath của **:app** |
-| **./gradlew :app:dependencyInsight --dependency core --configuration runtimeClasspath** | Tại sao dependency khớp tên **core** có mặt/được chọn trong configuration đó |
-| **./gradlew :app:properties** | Property hiệu lực của project; **cần thận trọng với dữ liệu nhạy cảm khi chia sẻ log** |
-| **./gradlew :app:run --dry-run** | Task graph dự kiến cho **:app:run** khi hỗ trợ, không thực hiện task action |
-| **./gradlew help** | Xác nhận build có thể đi qua cấu hình và chạy task help |
+| **`./gradlew --version`** | Gradle and JVM used by the Wrapper |
+| **`./gradlew projects`** | List of projects visible to Gradle |
+| **`./gradlew tasks`** | Common tasks of the default project |
+| **`./gradlew :app:tasks --all`** | Tasks of **`:app`**, including less common ones |
+| **`./gradlew :app:dependencies --configuration runtimeClasspath`** | Resolved dependency graph for **`:app`**'s `runtimeClasspath` |
+| **`./gradlew :app:dependencyInsight --dependency core --configuration runtimeClasspath`** | Why a dependency matching **`core`** is present/selected in that configuration |
+| **`./gradlew :app:properties`** | Effective properties of the project; **be cautious with sensitive data when sharing logs** |
+| **`./gradlew :app:run --dry-run`** | Planned task graph for **`:app:run`** when supported, without executing task actions |
+| **`./gradlew help`** | Confirms the build passes configuration and runs the `help` task |
 
-Trên Windows PowerShell, thay **./gradlew** bằng **.\gradlew.bat**. Khi báo cáo dependency, phải chọn **configuration tồn tại** trong project; **runtimeClasspath** quen thuộc với Java/application nhưng không phải mọi plugin đều tạo ra nó.
+On Windows PowerShell, replace **`./gradlew`** with **`.\gradlew.bat`**. When reporting dependencies, select a **configuration that actually exists** in the project; **`runtimeClasspath`** is standard for Java/application builds, though not every plugin creates it.
 
-**--dry-run không đồng nghĩa với sandbox**: Gradle vẫn thực hiện bước initialization/configuration; plugin và init script có thể có tác động ở các giai đoạn này. **--offline** có thể giúp tránh truy cập repository trong quá trình phân giải nhưng sẽ thất bại nếu bản Gradle/dependency cần dùng chưa có trong cache. Không dùng **--scan** bừa bãi khi dự án chứa thông tin cần giữ kín vì nó có thể gửi dữ liệu build ra dịch vụ bên ngoài.
+**`--dry-run` is not a sandbox**: Gradle still runs initialization and configuration, where plugins and init scripts can have side effects. **`--offline`** avoids network repository access during resolution, though it fails if required Gradle distributions or dependencies are missing from cache. Avoid running **`--scan`** carelessly on private projects because it can upload build data to an external service.
 
-### 11.1. Chứng minh một suy luận
+### 11.1. Proving a Deduction
 
-Ví dụ bạn nghi ngờ **:app** phụ thuộc **:core**:
+Suppose you suspect **`:app`** depends on **`:core`**:
 
-1. Trong **settings.gradle.kts**, xác nhận cả **:app** và **:core** được include.
-2. Trong **app/build.gradle.kts**, tìm **implementation(project(":core"))** hoặc logic tương đương.
-3. Nếu có convention plugin, kiểm tra nó có thay đổi dependency/configuration không.
-4. Chạy **./gradlew :app:dependencies --configuration runtimeClasspath** khi build đáng tin cậy.
-5. Tìm **project :core** trong báo cáo, đối chiếu kết quả. Nếu không thấy, xem đúng configuration, điều kiện áp dụng dependency và resolution rules thay vì tự phán đoán.
+1. In **`settings.gradle.kts`**, confirm both **`:app`** and **`:core`** are included.
+2. In **`app/build.gradle.kts`**, find **`implementation(project(":core"))`** or equivalent logic.
+3. If a convention plugin is used, check whether it modifies dependencies or configurations.
+4. Run **`./gradlew :app:dependencies --configuration runtimeClasspath`** on a trusted build.
+5. Locate **`project :core`** in the report and verify the finding. If missing, check the right configuration, conditional dependency logic, and resolution rules rather than guessing.
 
-### 11.2. Checklist phân tích nhanh một repository thật
+### 11.2. Quick Analysis Checklist for a Real Repository
 
-Ghi ra một ghi chú kỹ thuật ngắn sau khi đọc:
+Jot down a brief technical summary after reading:
 
 ~~~text
 ROOT BUILD           = ...
@@ -575,45 +575,45 @@ CI BUILD COMMAND     = ...
 UNRESOLVED QUESTIONS = ...
 ~~~
 
-Đây là **mẫu ghi chú phân tích**, không phải file bắt buộc của Gradle. Hãy điền bằng dữ liệu quan sát được; ghi **chưa xác minh** nếu không có đủ bằng chứng. Đừng tự suy đoán plugin, repository hoặc phiên bản bị ẩn sau cấu hình môi trường.
+This is an **analysis note template**, not a required Gradle file. Fill it with observed facts; mark items as **unverified** if evidence is insufficient. Never guess plugins, repositories, or versions hidden behind environment configuration.
 
-## 12. Lỗi đọc hiểu thường gặp
+## 12. Common Reading Misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách làm đúng |
+| Misconception | Why It Is Wrong | Correct Approach |
 | --- | --- | --- |
-| “Tên folder là tên Gradle module” | **include(...)** có thể khai báo project path khác, **projectDir** có thể ánh xạ chỗ khác | Đọc **settings** trước khi mở build script con |
-| “Có thư mục build-logic nghĩa là có subproject :build-logic” | **includeBuild** tạo included build độc lập | Phân biệt **include** và **includeBuild** |
-| “gradle --version là bản của repo” | Đó có thể là Gradle trên PATH | Đọc Wrapper và chạy **./gradlew --version** |
-| “Mọi dependency repo đều nằm trong build.gradle” | Có thể tập trung trong **settings** hoặc do convention/enterprise init script cung cấp | Kiểm tra settings, module và môi trường |
-| “Không thấy version dependency trong module nghĩa là không khóa version” | Version catalog, platform/BOM, constraints, lockfiles có thể quyết định version | Truy alias rồi xem graph được resolve |
-| “Không thấy task định nghĩa trong file nghĩa là task không tồn tại” | Plugin tạo task, hoặc đăng ký lazy | Xem plugins và dùng **tasks --all** |
-| “Mọi project đều dùng JDK trên PATH để compile” | Java Toolchains có thể chọn JDK khác | Xem toolchain, options.release và Gradle JVM |
-| “Root build.gradle áp dụng cho included build” | Included build có cấu hình/project độc lập | Đọc settings và build scripts của included build |
-| “Xóa .gradle/build sẽ giải thích source cấu hình” | Đó phần lớn là cache/output, không phải nguồn build | Bắt đầu từ settings, scripts, properties, catalog |
-| “Lệnh --dry-run hoàn toàn không thực thi mã” | Gradle vẫn chạy initialization/configuration | Chỉ chạy build đã được đánh giá đáng tin cậy |
-| “Mở một file build là đủ hiểu dự án” | Logic có thể nằm ở convention plugins, buildSrc và init scripts | Lần theo plugin, applied scripts và cấu hình môi trường |
+| "Folder name equals Gradle module name" | **`include(...)`** can declare different project paths, and **`projectDir`** can remap locations | Read **settings** before opening child build scripts |
+| "A `build-logic` folder means subproject `:build-logic`" | **`includeBuild`** creates an independent included build | Distinguish **`include`** from **`includeBuild`** |
+| "`gradle --version` shows the repo's Gradle version" | That may be a global Gradle on `PATH` | Inspect the Wrapper and run **`./gradlew --version`** |
+| "All dependency repos are inside `build.gradle`" | They can be centralized in **settings** or injected by convention/enterprise init scripts | Check settings, modules, and environment |
+| "No version next to a dependency means unpinned version" | Version catalogs, platforms/BOMs, constraints, and lockfiles may govern versions | Trace aliases and inspect the resolved graph |
+| "Task not written in script means task does not exist" | Plugins create tasks, or tasks are registered lazily | Inspect plugins and run **`tasks --all`** |
+| "Every project compiles with the JDK on `PATH`" | Java Toolchains can select a different JDK | Check toolchain, `options.release`, and Gradle JVM |
+| "Root `build.gradle` applies to included builds" | Included builds have independent configs and projects | Read the included build's own settings and build scripts |
+| "Deleting `.gradle`/`build` reveals configuration sources" | Those are mostly caches and outputs, not build source | Start from settings, scripts, properties, and catalogs |
+| "`--dry-run` executes zero code" | Gradle still runs initialization and configuration | Run only builds assessed as trustworthy |
+| "Reading one build file suffices to understand the project" | Logic may reside in convention plugins, `buildSrc`, and init scripts | Trace plugins, applied scripts, and environment config |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Tình huống A:** Settings ghi **include(":service")** nhưng không có thư mục **service/**. Bạn nên kiểm tra điều gì? — Tìm **project(":service").projectDir** hoặc logic ánh xạ project path; nếu không có, mới xem khả năng thiếu module/file. Không tạo folder ngẫu nhiên.
+**Scenario A:** Settings has **`include(":service")`** yet there is no **`service/`** directory. What should you inspect? — Look for **`project(":service").projectDir`** or path-mapping logic; only if absent should you consider a missing module or file. Do not create empty folders blindly.
 
-**Tình huống B:** **app/build.gradle.kts** chỉ có **plugins { id("company.application") }** mà vẫn xuất hiện task **run**. Vì sao? — Plugin nội bộ có thể áp dụng **application** và cấu hình task; tìm định nghĩa trong **buildSrc**, **build-logic** hoặc plugin artifact tương ứng.
+**Scenario B:** **`app/build.gradle.kts`** only has **`plugins { id("company.application") }`**, yet a **`run`** task exists. Why? — The internal plugin likely applies **`application`** and configures tasks; locate its definition in **`buildSrc`**, **`build-logic`**, or the corresponding plugin artifact.
 
-**Tình huống C:** Trong TOML khai báo **slf4j=2.0.16** nhưng báo cáo runtime dependency dùng bản khác. Có mâu thuẫn không? — Không nhất thiết: cần xem constraints/platform/conflict resolution và kết quả **dependencyInsight**.
+**Scenario C:** TOML declares **`slf4j=2.0.16`**, yet the runtime dependency report shows another version. Is that a contradiction? — Not necessarily: check constraints, platforms, conflict resolution, and **`dependencyInsight`** output.
 
-**Tình huống D:** CI chạy được, máy local báo lỗi JDK. Bạn kiểm tra theo thứ tự nào? — Bản Gradle ở Wrapper; JDK chạy Gradle và Gradle JVM; Java toolchain, **options.release**; cấu hình CI, env/gradle.properties ngoài repo và khả năng cung cấp JDK được yêu cầu.
+**Scenario D:** CI passes while your local machine reports a JDK error. In what order do you inspect? — Wrapper Gradle version; JVM running Gradle and Daemon JVM; Java toolchain and **`options.release`**; CI config, external env/`gradle.properties`, and availability of the requested JDK.
 
-**Tình huống E:** Root build không khai báo Java plugin, nhưng **:app:run** hoạt động. Có gì bất thường? — Không. **:app** áp dụng application plugin ở module hoặc qua convention plugin; root không nhất thiết là application.
+**Scenario E:** Root build does not apply the Java plugin, yet **`:app:run`** works. Is anything unusual? — No. **`:app`** applies the application plugin at the module level or through a convention plugin; the root does not have to be an application.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Gradle — Settings File Basics](https://docs.gradle.org/current/userguide/settings_file_basics.html): root, project path và include.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): file Wrapper và bản phân phối.
+- [Gradle — Settings File Basics](https://docs.gradle.org/current/userguide/settings_file_basics.html): root, project paths, and `include`.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): Wrapper files and distributions.
 - [Gradle — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html): initialization, configuration, execution.
-- [Gradle — Anatomy of a Gradle Build](https://docs.gradle.org/current/userguide/gradle_directories.html): vai trò các file/thư mục.
-- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): mô hình nhiều project.
-- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): alias library/plugin và TOML.
-- [Gradle — Organizing Build Logic](https://docs.gradle.org/current/userguide/organizing_build_logic.html): quy tắc và plugin dùng chung.
-- [Gradle — Initialization Scripts](https://docs.gradle.org/current/userguide/init_scripts.html): cấu hình ngoài repository.
+- [Gradle — Anatomy of a Gradle Build](https://docs.gradle.org/current/userguide/gradle_directories.html): roles of files and directories.
+- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): multi-project model.
+- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): library/plugin aliases and TOML.
+- [Gradle — Organizing Build Logic](https://docs.gradle.org/current/userguide/organizing_build_logic.html): conventions and shared plugins.
+- [Gradle — Initialization Scripts](https://docs.gradle.org/current/userguide/init_scripts.html): configuration outside the repository.
 
-**Thực hành cần nhớ:** đi từ **gốc + Wrapper → settings → properties/catalog → root build → từng module → shared build logic → lock/CI → đối chứng bằng task**. Mỗi kết luận nên chỉ ra **file hoặc lệnh** cung cấp bằng chứng; như vậy bạn sẽ hiểu dự án Gradle mới một cách có hệ thống mà không phải đoán từ tên thư mục hay phiên bản Gradle trên máy.
+**Practice habit to remember:** move from **root + Wrapper → settings → properties/catalog → root build → each module → shared build logic → locks/CI → verification via tasks**. Back every conclusion with the **exact file or command** providing evidence; that way you understand unfamiliar Gradle projects systematically rather than guessing from folder names or your machine's installed Gradle version.

@@ -1,72 +1,72 @@
-# ARMS và APM cho ứng dụng Java trên Alibaba Cloud
+# ARMS and APM for Java Applications on Alibaba Cloud
 
-## 1. Mục tiêu học tập và bối cảnh
+## 1. Learning Objectives and Context
 
-Trong mô-đun **CLOUD_PROVIDERS_ALIBABA**, người học tìm hiểu cách xây dựng, triển khai và vận hành ứng dụng trên Alibaba Cloud, từ ECS, VPC, OSS, cơ sở dữ liệu đến container, phân quyền, giám sát và kiểm soát chi phí. Bài này thuộc chương **Quan sát hệ thống**, tập trung vào **ARMS và APM cho ứng dụng Java**: cách thu thập tín hiệu về hiệu năng, nhận diện điểm nghẽn và xử lý sự cố trong ứng dụng Spring Boot chạy trên ECS hoặc Container Service for Kubernetes (ACK).
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners study how to build, deploy, and operate applications on Alibaba Cloud across ECS, VPC, OSS, databases, containers, permissions, monitoring, and cost control. This lesson belongs to the **System Observability** chapter and focuses on **ARMS and APM for Java applications**: how to collect performance signals, identify bottlenecks, and troubleshoot Spring Boot applications running on ECS or Container Service for Kubernetes (ACK).
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **Application Performance Monitoring (APM)** với việc chỉ theo dõi CPU/RAM hoặc xem log.
-2. Giải thích quan hệ giữa **Application Real-Time Monitoring Service (ARMS)**, **Application Monitoring**, **Managed Service for OpenTelemetry**, Prometheus và Simple Log Service (SLS).
-3. Kết nối ứng dụng Java/Spring Boot vào ARMS bằng Java agent thủ công hoặc tự động trong ACK.
-4. Đọc latency, throughput, error rate, JVM metrics, application topology và distributed trace.
-5. Xây dựng một quy trình từ cảnh báo đến tìm nguyên nhân, đồng thời lưu ý quyền truy cập, dữ liệu nhạy cảm, chi phí và tác động hiệu năng.
+1. Distinguish **Application Performance Monitoring (APM)** from merely watching CPU/RAM or reading logs.
+2. Explain the relationships among **Application Real-Time Monitoring Service (ARMS)**, **Application Monitoring**, **Managed Service for OpenTelemetry**, Prometheus, and Simple Log Service (SLS).
+3. Connect a Java/Spring Boot application to ARMS using a manual Java agent or automatic injection in ACK.
+4. Interpret latency, throughput, error rate, JVM metrics, application topology, and distributed traces.
+5. Build a workflow from alert to root cause while accounting for permissions, sensitive data, costs, and performance overhead.
 
-**Tình huống xuyên suốt:** hệ thống thương mại điện tử có `api-gateway`, `order-service`, `inventory-service` và cơ sở dữ liệu. Khách hàng phản ánh thao tác đặt hàng đôi khi mất hơn 2 giây. Hệ thống ECS/ACK vẫn báo CPU bình thường. Cần xác định lỗi nằm ở lớp HTTP, gọi dịch vụ tồn kho, truy vấn SQL, JVM hay mạng.
+**Running scenario:** an e-commerce system has `api-gateway`, `order-service`, `inventory-service`, and a database. Customers report that placing an order occasionally takes over 2 seconds. ECS/ACK still reports normal CPU. You need to pinpoint whether the bottleneck lies in the HTTP layer, the inventory service call, SQL queries, the JVM, or the network.
 
-## 2. APM là gì và tại sao Java cần APM?
+## 2. What Is APM and Why Does Java Need It?
 
-Theo dõi hạ tầng trả lời: *máy còn tài nguyên không?* APM trả lời: *giao dịch cụ thể chậm hoặc lỗi ở đâu, liên quan dịch vụ nào và ảnh hưởng người dùng ra sao?*
+Infrastructure monitoring answers: *does the machine still have resources?* APM answers: *where is a specific transaction slow or failing, which services are involved, and how are users affected?*
 
-| Tín hiệu | Ví dụ | Giá trị khi điều tra |
+| Signal | Example | Value during investigation |
 | --- | --- | --- |
-| Metrics | Số yêu cầu/giây, p95 latency, tỷ lệ lỗi, GC pause | Xác định **khi nào**, **mức độ** và **xu hướng** sự cố |
-| Traces | Một yêu cầu đi qua gateway → order → inventory → DB | Xác định **đường đi và công đoạn tốn thời gian** |
-| Logs | Exception, mã đơn hàng giả lập, ngữ cảnh nghiệp vụ | Giải thích **chi tiết lỗi**; cần gắn với trace ID nếu muốn tìm nhanh |
-| Profiling/JVM | Heap, GC, thread, CPU profile | Xác định nút thắt thực thi trong JVM, nếu tính năng và agent hỗ trợ |
+| Metrics | Requests/second, p95 latency, error rate, GC pauses | Establishes **when**, **severity**, and **trends** of an incident |
+| Traces | One request traversing gateway → order → inventory → DB | Pinpoints **the call path and time-consuming steps** |
+| Logs | Exceptions, synthetic order IDs, business context | Explains **error details**; link with `traceId` for fast lookup |
+| Profiling/JVM | Heap, GC, threads, CPU profiles | Identifies execution bottlenecks inside the JVM, if supported by edition/agent |
 
-Ba trụ cột quan sát phổ biến là **metrics, traces, logs**. Profiling bổ sung góc nhìn mã nguồn và runtime. Không có một tín hiệu nào đủ cho mọi sự cố: RAM thấp không loại trừ chậm I/O, một log lỗi không cho thấy dịch vụ phía trước đã chờ bao lâu, và một trace được lấy mẫu không thay thế đầy đủ số liệu tổng hợp.
+The three classic observability pillars are **metrics, traces, and logs**. Profiling adds code- and runtime-level visibility. No single signal suffices for every incident: low RAM does not rule out slow I/O, an error log does not show how long upstream waited, and sampled traces do not replace full aggregate counts.
 
-### 2.1. RED và JVM/USE
+### 2.1. RED and JVM/USE
 
-Với endpoint hoặc dịch vụ, bộ chỉ số **RED** thường hữu ích:
+For endpoints or services, the **RED** indicators are commonly useful:
 
-- **Rate:** lưu lượng, ví dụ số yêu cầu/giây (RPS/QPS).
-- **Errors:** số hoặc tỷ lệ yêu cầu thất bại, cần thống nhất cách định nghĩa thất bại (HTTP 5xx, exception, timeout, lỗi nghiệp vụ...).
-- **Duration:** thời gian xử lý yêu cầu, ưu tiên p95/p99 bên cạnh trung bình.
+- **Rate:** throughput, such as requests/second (RPS/QPS).
+- **Errors:** count or percentage of failed requests, with an agreed failure definition (HTTP 5xx, exceptions, timeouts, business errors, etc.).
+- **Duration:** request processing time, emphasizing p95/p99 alongside averages.
 
-Với tài nguyên, có thể xét **USE** (Utilization, Saturation, Errors) như CPU usage, thread pool bão hòa hoặc lỗi kết nối. Ở Java cần đặc biệt chú ý heap/non-heap, tỷ lệ và thời gian GC, số thread, pool kết nối JDBC, tình trạng deadlock hoặc timeout.
+For resources, apply **USE** (Utilization, Saturation, Errors) such as CPU usage, thread pool saturation, or connection errors. In Java specifically, watch heap/non-heap memory, GC frequency and pause time, thread counts, JDBC connection pools, deadlocks, and timeouts.
 
-Công thức minh họa, áp dụng cho một cửa sổ quan sát cố định:
+Illustrative formulas over a fixed observation window:
 
 ```text
 error_rate (%) = failed_requests / total_requests * 100
 availability (%) = successful_requests / total_requests * 100
 
-Ví dụ: 10.000 yêu cầu, 120 yêu cầu lỗi -> error_rate = 1,2%
+Example: 10,000 requests, 120 failed requests -> error_rate = 1.2%
 ```
 
-**Lưu ý:** p95 = 900 ms có nghĩa khoảng 95% quan sát có độ trễ không quá 900 ms trong tập dữ liệu đang xét; nó không có nghĩa 95% request đều mất đúng 900 ms. Đơn vị, cửa sổ thời gian và chính sách lấy mẫu phải thống nhất khi so sánh.
+**Note:** `p95 = 900 ms` means roughly 95% of observations had latency no greater than 900 ms in that dataset; it does not mean 95% of requests took exactly 900 ms. Units, time windows, and sampling policies must align when comparing numbers.
 
-## 3. ARMS trong hệ sinh thái Alibaba Cloud
+## 3. ARMS in the Alibaba Cloud Ecosystem
 
-**ARMS (Application Real-Time Monitoring Service)** là nền tảng quan sát ứng dụng của Alibaba Cloud. Trong đó:
+**ARMS (Application Real-Time Monitoring Service)** is Alibaba Cloud's application observability platform. Within it:
 
-| Thành phần | Vai trò chính | Khi nào chọn |
+| Component | Primary role | When to choose |
 | --- | --- | --- |
-| **ARMS Application Monitoring** | APM cho ứng dụng; agent thu thập topology, API, lỗi, giao dịch chậm, JVM và các khả năng phân tích tùy phiên bản | Java/Spring Boot, Dubbo, ứng dụng cần điều tra hiệu năng chuyên sâu |
-| **ARMS Managed Service for OpenTelemetry** | Tiếp nhận, tìm kiếm và phân tích distributed traces theo các giao thức/công cụ mở | Hệ đa ngôn ngữ, dùng OpenTelemetry SDK/Collector, chuẩn hóa trace |
-| **Managed Service for Prometheus** | Thu thập và truy vấn time-series metrics, gồm metrics hạ tầng/Kubernetes và ứng dụng | Dashboard/alert theo metrics toàn hệ thống |
-| **Simple Log Service (SLS)** | Thu thập, lưu trữ và truy vấn log | Lọc exception, audit và đối chiếu log với trace |
-| **Grafana/Alert Management** | Trực quan hóa và điều phối cảnh báo (tùy sản phẩm/thiết lập) | Theo dõi SLI/SLO và chuyển cảnh báo đến người xử lý |
+| **ARMS Application Monitoring** | Application APM; agents collect topology, APIs, errors, slow transactions, JVM, and version-dependent diagnostics | Java/Spring Boot, Dubbo, apps needing deep performance analysis |
+| **ARMS Managed Service for OpenTelemetry** | Ingests, searches, and analyzes distributed traces via open protocols/tooling | Polyglot stacks, OpenTelemetry SDK/Collector usage, trace standardization |
+| **Managed Service for Prometheus** | Collects and queries time-series metrics including infra/Kubernetes and apps | System-wide metric dashboards and alerts |
+| **Simple Log Service (SLS)** | Collects, stores, and queries logs | Filtering exceptions, auditing, and correlating logs with traces |
+| **Grafana/Alert Management** | Visualization and alert routing (per product/setup) | Tracking SLIs/SLOs and routing alerts to responders |
 
-Không đồng nhất *ARMS* với một tệp agent: ARMS là nền tảng/dịch vụ; **Java agent** là thành phần gắn vào JVM để thực hiện *instrumentation*. Cũng không đồng nhất SLS với tracing: log thường là các bản ghi sự kiện, còn trace biểu diễn quan hệ cha–con của các lần gọi.
+Do not equate *ARMS* with a single agent JAR: ARMS is the platform/service; the **Java agent** is the component attached to the JVM to perform *instrumentation*. Likewise, do not equate SLS with tracing: logs are event records, whereas traces capture parent–child relationships across calls.
 
-### 3.1. Luồng dữ liệu điển hình
+### 3.1. Typical Data Flow
 
 ```mermaid
 flowchart LR
-  U[Người dùng] --> G[API Gateway]
+  U[User] --> G[API Gateway]
   G --> O[order-service<br/>Spring Boot]
   O --> I[inventory-service]
   O --> DB[(RDS / MySQL)]
@@ -80,55 +80,55 @@ flowchart LR
   P[Prometheus / Cloud Monitoring] --> M[Metrics & Alerts]
 ```
 
-Các mũi tên nét đứt chỉ luồng thu thập/tương quan. Chúng **không** khẳng định ARMS tự thu mọi log hoặc mọi metrics của toàn hệ thống; cần bật và cấu hình nguồn dữ liệu tương ứng.
+Dashed arrows indicate collection/correlation flows. They **do not** imply ARMS automatically harvests every log or system metric; corresponding data sources must be enabled and configured.
 
-Một yêu cầu tạo đơn thường có một **trace ID** chung, các đoạn công việc là **span**: xử lý HTTP, gọi REST/RPC, truy vấn JDBC... Mỗi span có thời điểm bắt đầu, thời lượng, thuộc tính và quan hệ với span cha. Để thấy trace xuyên suốt, các dịch vụ tham gia cần được instrument và truyền trace context qua giao thức được hỗ trợ.
+An order-creation request typically shares a single **trace ID**, while each unit of work is a **span**: HTTP handling, REST/RPC calls, JDBC queries, and so on. Each span records start time, duration, attributes, and its parent relationship. For end-to-end traces, participating services must be instrumented and propagate trace context over supported protocols.
 
-### 3.2. Hai hướng triển khai
+### 3.2. Two Implementation Approaches
 
-**Hướng A – ARMS Java agent:** instrument tự động nhiều framework bằng cơ chế agent/bytecode, giảm yêu cầu sửa mã nguồn. Phù hợp khi hệ thống tập trung vào Java và muốn có thêm góc nhìn JVM, SQL, profiling theo mức hỗ trợ.
+**Approach A – ARMS Java agent:** automatically instruments supported frameworks via agent/bytecode injection with minimal code changes. Ideal for Java-centric stacks seeking JVM, SQL, and profiling visibility where supported.
 
-**Hướng B – OpenTelemetry:** chủ động instrument bằng SDK/Java agent/Collector và gửi dữ liệu đến dịch vụ tương thích. Phù hợp khi nhiều ngôn ngữ, cần chuẩn mở hoặc tự tạo span nghiệp vụ. ARMS cũng có thể tiếp nhận trace OpenTelemetry; lựa chọn tùy tính năng cần dùng và mô hình dữ liệu. Tránh bật hai bộ auto-instrumentation trên cùng một JVM khi chưa kiểm tra tương thích, vì có thể phát sinh span/metric trùng lặp và tăng overhead.
+**Approach B – OpenTelemetry:** instruments via SDK/Java agent/Collector and exports to a compatible backend. Ideal for polyglot architectures, open standards, or custom business spans. ARMS can also ingest OpenTelemetry traces; choose based on needed capabilities and data models. Avoid attaching two auto-instrumentation agents on the same JVM without verifying compatibility, as that can create duplicate spans/metrics and extra overhead.
 
-## 4. Chuẩn bị triển khai thực tế
+## 4. Preparing for Real Deployment
 
-Giả sử ứng dụng mẫu:
+Suppose our sample application is:
 
-- Java 17, Spring Boot 3, đóng gói `order-service.jar`.
-- Chạy trên ECS Linux hoặc pod trong ACK, gọi REST đến `inventory-service` và JDBC tới RDS MySQL.
-- Có quyền xem/cấu hình ARMS phù hợp, quyền cài agent lên nơi ứng dụng chạy, và đường mạng từ runtime đến điểm tiếp nhận dữ liệu theo **region**.
-- Có lưu lượng thử nghiệm để tạo request và một môi trường staging trước khi áp dụng production.
+- Java 17, Spring Boot 3, packaged as `order-service.jar`.
+- Running on ECS Linux or inside an ACK pod, calling `inventory-service` over REST and RDS MySQL via JDBC.
+- Proper permissions to view/configure ARMS, permissions to install agents where the app runs, and network connectivity from runtime to the **region**-specific ingestion endpoint.
+- Test traffic to exercise endpoints and a staging environment before production rollout.
 
-**Kiểm tra tương thích:** agent ARMS và JDK hỗ trợ thay đổi theo phiên bản; phải xem danh sách framework/JDK hiện hành, không mặc định mọi Spring Boot, Servlet container, JDBC driver đều được instrument giống nhau. Tài liệu Alibaba Cloud nêu Java 8/11/17/21 và các bản mới hơn với điều kiện phiên bản agent cụ thể; Java 7 đã hết hỗ trợ ở dòng agent mới. Với ví dụ, chọn Java 17 và agent phù hợp.
+**Compatibility check:** ARMS agents and supported JDKs evolve by version; consult the current framework/JDK compatibility matrix rather than assuming all Spring Boot, Servlet container, or JDBC driver versions are instrumented identically. Alibaba Cloud docs list Java 8/11/17/21 and newer versions depending on agent version; Java 7 is end-of-support on newer agent lines. For this example, pick Java 17 and a matching agent.
 
-**Ngưỡng bộ nhớ:** tài liệu hướng dẫn cài ARMS yêu cầu heap JVM tối thiểu khoảng 256 MB (trang dành cho ACK/ACS quy định `-Xmx` lớn hơn 256 MB). Khi chạy container, phải chừa thêm bộ nhớ cho metaspace, stack và overhead của agent; `-Xmx` không phải toàn bộ mức sử dụng RAM của pod.
+**Memory threshold:** ARMS installation guides require a minimum JVM heap of roughly 256 MB (the ACK/ACS page specifies `-Xmx` greater than 256 MB). Inside containers, reserve extra memory beyond `-Xmx` for metaspace, thread stacks, and agent overhead; `-Xmx` is not total pod RAM usage.
 
-**Quản lý bí mật:** ARMS `LicenseKey` là thông tin xác thực để agent báo cáo dữ liệu. Chỉ lấy từ kênh chính thức của tài khoản/region; không đưa key thật vào Markdown, Dockerfile, mã nguồn, ảnh chụp hoặc log. Với ECS, cấp qua hệ thống quản lý secret/cấu hình được kiểm soát; với ACK, ưu tiên cơ chế ủy quyền và injection chuẩn của cụm.
+**Secret management:** ARMS `LicenseKey` authenticates agent data reporting. Obtain it only through official account/region channels; never place real keys in Markdown, Dockerfiles, source code, screenshots, or logs. On ECS, inject via controlled secret/config management; on ACK, prefer cluster-standard authorization and injection mechanisms.
 
-## 5. Cách 1 – Cài Java agent thủ công trên ECS/VM
+## 5. Method 1 – Manual Java Agent Installation on ECS/VMs
 
-Đây là đường đi phù hợp với ứng dụng Spring Boot chạy bằng `java -jar` trên ECS, máy ảo hoặc môi trường không dùng tự động injection.
+This fits Spring Boot apps launched via `java -jar` on ECS, VMs, or environments without auto-injection.
 
-### 5.1. Tải agent đúng region và kiểm tra đường dẫn
+### 5.1. Download the Region-Specific Agent and Verify Paths
 
-Trong **ARMS Console → Integration Center → Java Application Monitor → Manual Installation**, chọn hướng dẫn/địa chỉ tải tương ứng region, sau đó tải gói `AliyunJavaAgent.zip`. Không dùng tùy tiện URL OSS khác region vì điểm truy cập và giấy phép có thể không khớp.
+In **ARMS Console → Integration Center → Java Application Monitor → Manual Installation**, pick your region's instructions/download URL and download `AliyunJavaAgent.zip`. Never reuse an arbitrary OSS URL from a different region, as endpoints and licenses may mismatch.
 
-Ví dụ, sau khi đã có gói ZIP tải từ giao diện:
+After downloading the ZIP package from the console:
 
 ```bash
-# Ví dụ trên ECS Linux; đã tải gói agent từ ARMS Console
+# Example on ECS Linux; agent package downloaded from ARMS Console
 sudo mkdir -p /opt/arms
 sudo unzip AliyunJavaAgent.zip -d /opt/arms
 test -f /opt/arms/AliyunJavaAgent/aliyun-java-agent.jar
 ```
 
-Đường dẫn trong ví dụ áp dụng cho các gói agent hiện hành có JAR `AliyunJavaAgent/aliyun-java-agent.jar`. Với agent cũ, tên thư mục/JAR có thể khác; luôn kiểm tra cấu trúc gói đã tải trước khi chạy.
+The path above applies to current packages containing `AliyunJavaAgent/aliyun-java-agent.jar`. Older agent versions may use different folder/JAR names; always inspect the extracted contents before launching.
 
-### 5.2. Khởi động Spring Boot với agent
+### 5.2. Starting Spring Boot with the Agent
 
 ```bash
-# Nạp LicenseKey từ nơi quản lý secret; không commit giá trị thật.
-# Biến ARMS_LICENSE_KEY cần được cấp bởi cơ chế triển khai.
+# Load LicenseKey from a secret store; never commit real values.
+# ARMS_LICENSE_KEY should be provisioned by the deployment mechanism.
 test -n "$ARMS_LICENSE_KEY" || { echo "Missing ARMS_LICENSE_KEY"; exit 1; }
 
 java \
@@ -138,45 +138,45 @@ java \
   -jar /opt/apps/order-service.jar
 ```
 
-Giải thích:
+Explanation:
 
-- `-javaagent:...`: nạp mã instrument cùng JVM trước khi chạy ứng dụng; đặt **trước** `-jar`.
-- `-Darms.licenseKey`: chứng thực agent; phải phù hợp tài khoản/region theo hướng dẫn trong console.
-- `-Darms.appName`: tên ứng dụng hiển thị trong ARMS; các instance cùng dịch vụ thường dùng chung tên này.
-- `-jar`: ứng dụng Spring Boot cần theo dõi.
+- `-javaagent:...`: loads instrumentation bytecode into the JVM before starting the app; must come **before** `-jar`.
+- `-Darms.licenseKey`: authenticates the agent; must match your account/region per console instructions.
+- `-Darms.appName`: application name displayed in ARMS; instances of the same service typically share this name.
+- `-jar`: the Spring Boot application to monitor.
 
-Ví dụ dùng biến môi trường để minh họa thay vì ghi cứng credential, nhưng **giá trị truyền qua JVM system property vẫn có thể lộ trong thông tin process/JVM hoặc công cụ chẩn đoán**. Hạn chế quyền truy cập máy và log, dùng cơ chế secret phù hợp trong thực tế. Nếu phiên bản agent hỗ trợ tệp cấu hình, cân nhắc tệp chỉ tài khoản vận hành được đọc; đừng coi tệp cấu hình là mã hóa bí mật.
+Using an environment variable avoids hardcoding credentials in the command line, yet **values passed via JVM system properties can still appear in process listings or diagnostic dumps**. Restrict host/log access and use proper secret mechanisms in production. If the agent version supports a config file, restrict file permissions to the service user; do not confuse config files with secret encryption.
 
-Nếu đã gắn agent mới nhưng không thấy dữ liệu, xác nhận tiến trình thực sự chứa `-javaagent`:
+If the agent was attached but no data appears, verify the running process actually includes `-javaagent`:
 
 ```bash
 ps -ef | grep '[j]ava'
 ```
 
-Lưu ý quá trình kiểm tra này có thể hiển thị JVM arguments; không chia sẻ nguyên văn kết quả chứa LicenseKey. Kiểm tra tiếp log khởi tạo agent, kết nối mạng và tình trạng dữ liệu trong ARMS Console.
+Note that this check can display JVM arguments; never share verbatim output containing `LicenseKey`. Next inspect agent startup logs, network connectivity, and data status in the ARMS Console.
 
-### 5.3. Xác minh hoạt động
+### 5.3. Verifying Operation
 
-1. Khởi động lại ứng dụng sau khi cấu hình agent.
-2. Gửi request thật hoặc lưu lượng thử vào endpoint của ứng dụng.
-3. Vào **Application Monitoring → Application List**, chọn `order-service`.
-4. Kiểm tra application overview có số request/thời gian phản hồi, mở một trace và nhìn thấy ít nhất span HTTP server.
-5. Nếu đã kết nối DB hoặc service phụ trợ và framework tương thích, kiểm tra thêm JDBC/HTTP client spans, dependencies, instance JVM metrics.
+1. Restart the application after configuring the agent.
+2. Send real requests or test traffic to application endpoints.
+3. Open **Application Monitoring → Application List** and select `order-service`.
+4. Verify the application overview shows request counts and response times, open a trace, and confirm at least the HTTP server span appears.
+5. If connected to a DB or downstream service with supported frameworks, inspect JDBC/HTTP client spans, dependencies, and instance JVM metrics.
 
-Tài liệu chính thức cho biết dữ liệu thường bắt đầu báo cáo sau khoảng một phút; thời gian thực tế phụ thuộc kết nối mạng và có lưu lượng hay không. Ứng dụng hiển thị trạng thái **No Data** khi không phát sinh traffic hoặc dữ liệu chưa đến được backend.
+Official docs note that data typically starts reporting after about one minute; actual timing depends on network connectivity and active traffic. Apps display **No Data** when no traffic occurs or data fails to reach the backend.
 
-## 6. Cách 2 – Tự động gắn agent khi chạy Java trên ACK/ACS
+## 6. Method 2 – Automatic Agent Injection for Java on ACK/ACS
 
-Với **Container Service for Kubernetes (ACK)** hoặc **Container Compute Service (ACS)**, Alibaba Cloud hướng dẫn cài thành phần **`ack-onepilot`** để tự động instrument pod có nhãn thích hợp. Đây là thành phần thay cho `arms-pilot` cũ; cần triển khai và cấp quyền theo loại cụm, không chỉ thêm nhãn là đủ.
+On **Container Service for Kubernetes (ACK)** or **Container Compute Service (ACS)**, Alibaba Cloud recommends installing **`ack-onepilot`** to automatically instrument Pods carrying matching labels. This replaces the legacy `arms-pilot`; deploy and authorize it per cluster type rather than merely adding labels.
 
-Quy trình:
+Workflow:
 
-1. Trong ACK Console, mở cluster → **Add-ons**, cài `ack-onepilot`.
-2. Cấu hình quyền của ARMS cho cluster theo hướng dẫn; với ACK managed cluster có thể kiểm tra secret `addon.arms.token` trong namespace `kube-system`. Không tự tạo token giả.
-3. Gắn nhãn vào **`spec.template.metadata.labels` của Deployment** để pod mới được inject.
-4. Apply cấu hình; chờ rollout và phát request để xác minh dữ liệu.
+1. In the ACK Console, open cluster → **Add-ons** and install `ack-onepilot`.
+2. Configure ARMS permissions for the cluster as documented; on ACK managed clusters, check secret `addon.arms.token` in namespace `kube-system`. Never fabricate fake tokens.
+3. Add labels under the Deployment's **`spec.template.metadata.labels`** so new Pods receive injection.
+4. Apply the manifest, wait for rollout, and send requests to verify telemetry.
 
-Ví dụ phần cấu hình Deployment (đổi image/namespace theo môi trường):
+Example Deployment snippet (adjust image/namespace per environment):
 
 ```yaml
 apiVersion: apps/v1
@@ -210,9 +210,9 @@ spec:
               memory: "1Gi"
 ```
 
-**Điểm dễ sai:** `armsPilotAutoEnable`, `armsPilotCreateAppName` và `aliyun.com/app-language` nằm ở **pod template labels**, không phải `metadata.labels` ở cấp Deployment. Nhãn ở sai vị trí có thể khiến ứng dụng chạy bình thường nhưng không có dữ liệu APM.
+**Common mistake:** `armsPilotAutoEnable`, `armsPilotCreateAppName`, and `aliyun.com/app-language` belong in **pod template labels**, not Deployment-level `metadata.labels`. Labels in the wrong block leave the app running normally without APM data.
 
-Kiểm tra cấu hình đã được rollout:
+Verify the rollout:
 
 ```bash
 kubectl -n shop-observability rollout status deployment/order-service
@@ -220,13 +220,13 @@ kubectl -n shop-observability get pods -l app=order-service
 kubectl -n shop-observability get deployment order-service -o yaml
 ```
 
-Ví dụ giả định namespace đã được tạo, quyền pull image đã được cấp, cluster có `ack-onepilot` đang hoạt động và image là ứng dụng Java phù hợp. `registry.example.com` là địa chỉ minh họa **không phải image có thể chạy trực tiếp**. Sau rollout, kiểm tra mô tả pod/log agent nếu có lỗi injection và vào ARMS Application List để xác nhận dữ liệu.
+This example assumes the namespace exists, image pull permissions are configured, `ack-onepilot` is active in the cluster, and the image runs a compatible Java app. `registry.example.com` is an illustrative placeholder, **not a runnable image**. After rollout, inspect Pod descriptions/agent logs if injection fails, and check ARMS Application List to confirm data arrives.
 
-Không nên đồng thời gắn `-javaagent` thủ công trong image và để `ack-onepilot` tự injection khi chưa có chủ đích: có thể khiến instrumentation lặp.
+Avoid combining a manual `-javaagent` flag inside the image with `ack-onepilot` auto-injection unintentionally, as double instrumentation can occur.
 
-## 7. Thử với một ứng dụng Spring Boot nhỏ
+## 7. Testing with a Small Spring Boot App
 
-Mục đích là tạo lưu lượng thành công, chậm và lỗi để học cách đọc biểu đồ. Mẫu dưới đây dùng Spring Boot Web 3.x trên Java 17; phần khởi tạo dự án và build được giả định đã có.
+The goal is to generate fast, slow, and failing traffic to learn how charts respond. The sample uses Spring Boot Web 3.x on Java 17; project setup and build are assumed ready.
 
 ```java
 package com.example.orders;
@@ -248,7 +248,7 @@ public class DemoController {
 
     @GetMapping("/slow")
     public String slow() throws InterruptedException {
-        Thread.sleep(800); // Chỉ mô phỏng độ trễ cho môi trường học tập
+        Thread.sleep(800); // Simulates latency for learning environments only
         return "slow-ok";
     }
 
@@ -260,7 +260,7 @@ public class DemoController {
 }
 ```
 
-Gọi thử từng nhóm request trên một môi trường không phục vụ người dùng thật:
+Exercise each group of endpoints in a non-production environment:
 
 ```bash
 for i in 1 2 3 4 5; do curl -s -o /dev/null -w '%{http_code} %{time_total}\n' http://localhost:8080/demo/fast; done
@@ -268,165 +268,164 @@ curl -s -o /dev/null -w '%{http_code} %{time_total}\n' http://localhost:8080/dem
 curl -s -o /dev/null -w '%{http_code} %{time_total}\n' http://localhost:8080/demo/error
 ```
 
-Trong ARMS, người học kỳ vọng thấy request đến `/demo/fast` nhanh hơn `/demo/slow` và có request thất bại tại `/demo/error`. Số liệu cụ thể phụ thuộc môi trường, warm-up, agent và thống kê backend. `Thread.sleep` chỉ phục vụ tạo ví dụ đo lường, không phải cách tổ chức xử lý công việc bất đồng bộ trong production.
+In ARMS, expect `/demo/fast` to be faster than `/demo/slow` and `/demo/error` to register failures. Exact values depend on environment, warm-up, agent, and backend aggregation. `Thread.sleep` serves only for measurement demos, never for handling asynchronous work in production.
 
-**Mở rộng thực tế:** cho `order-service` gọi `inventory-service` bằng REST client và gọi RDS MySQL qua JDBC. Khi cả hai service được instrument và context truyền đúng, trace có thể cho biết thời gian chờ REST hay SQL đang chiếm ưu thế.
+**Practical extension:** have `order-service` call `inventory-service` over a REST client and query RDS MySQL via JDBC. When both services are instrumented and context propagates properly, traces reveal whether REST calls or SQL queries dominate latency.
 
-## 8. Đọc dashboard và phân tích distributed trace
+## 8. Reading Dashboards and Analyzing Distributed Traces
 
-### 8.1. Bắt đầu từ biểu đồ tổng quan
+### 8.1. Starting from Overview Charts
 
-Vào **Application Monitoring → Application List → order-service** rồi xem:
+Open **Application Monitoring → Application List → order-service** and inspect:
 
-- **Response Time:** tăng đồng thời ở mọi API hay chỉ ở một endpoint?
-- **Requests/Throughput:** lỗi xuất hiện khi tải tăng hay ngay cả lúc lưu lượng thấp?
-- **Errors/Exceptions:** có cú tăng 5xx hoặc exception nào tương ứng không?
-- **Instances:** sự cố ở mọi instance hay chỉ một pod/ECS cụ thể?
-- **Dependencies/SQL:** một dịch vụ khác hoặc DB có độ trễ tăng?
-- **JVM metrics:** GC pause, heap, thread, CPU có biểu hiện bất thường?
+- **Response Time:** is latency rising across all APIs or only one endpoint?
+- **Requests/Throughput:** do errors occur during load spikes or even at low traffic?
+- **Errors/Exceptions:** is there a matching spike in 5xx responses or exceptions?
+- **Instances:** does the issue affect every instance or only one specific pod/ECS host?
+- **Dependencies/SQL:** is a downstream service or DB showing elevated latency?
+- **JVM metrics:** are GC pauses, heap, threads, or CPU behaving abnormally?
 
-Ví dụ: p95 tăng từ 200 ms lên 1,4 s trong khi RPS giữ nguyên và heap ổn định. Điều này hướng tới phụ thuộc hoặc truy vấn chậm hơn là suy ngay ra thiếu CPU; cần mở trace để kiểm tra giả thuyết.
+Example: p95 jumps from 200 ms to 1.4 s while RPS stays flat and heap is steady. This points toward a slow dependency or query rather than immediate CPU exhaustion; open traces to test the hypothesis.
 
-### 8.2. Đọc cây spans và waterfall
+### 8.2. Reading Span Trees and Waterfalls
 
-Minh họa một trace giả định của `POST /orders`:
-
-```text
-Trace ID: abc123...  |  Tổng thời gian: 1.280 ms
-api-gateway      POST /orders                    1.280 ms
-└─ order-service POST /orders                    1.210 ms
-   ├─ inventory-service POST /reserve              95 ms
-   ├─ JDBC SELECT inventory                        40 ms
-   └─ JDBC INSERT orders                          910 ms
-```
-
-Trong ví dụ, **JDBC INSERT ~910 ms** là nghi phạm ưu tiên. Các span có thể lồng nhau hoặc chạy song song, vì vậy **không cộng tất cả thời gian span để tính tổng latency**. Hãy đối chiếu timestamp bắt đầu/kết thúc, parent/child, thời gian chờ pool và tình trạng DB; 910 ms trên span JDBC không tự chứng minh câu SQL thực thi đủ 910 ms ở server DB, vì còn chi phí round-trip và lớp driver/instrumentation.
-
-Quy trình điều tra điển hình:
-
-1. Chọn thời gian trùng với khi xảy ra sự cố, lọc endpoint `POST /orders`.
-2. Xác định trace chậm/lỗi trong **Trace Explorer**.
-3. Mở waterfall, chọn span chiếm phần lớn critical path.
-4. Đối chiếu dependency, DB monitoring, thời gian connection pool, log có trace ID, biến động tài nguyên.
-5. Hình thành giả thuyết có thể kiểm chứng, ví dụ “INSERT chậm do lock wait”.
-6. Xác nhận qua số liệu DB/explain/lock logs rồi mới sửa query/index hoặc thay đổi pool.
-7. So sánh latency/error rate trước và sau khi triển khai sửa chữa ở cùng điều kiện tải.
-
-Khi span phía sau bị thiếu, cần hỏi liệu dịch vụ đó đã có agent chưa, giao thức truyền context có được instrument hay không, hoặc trace đã bị lấy mẫu ở đâu. Không suy rằng thành phần chưa instrument không tồn tại.
-
-### 8.3. JVM và profiling cho sự cố Java
-
-Một số dấu hiệu thường gặp:
-
-| Dấu hiệu | Giả thuyết cần kiểm tra | Cách kiểm chứng bổ sung |
-| --- | --- | --- |
-| Heap tăng dần, GC hoạt động dày đặc | Áp lực cấp phát hoặc giữ tham chiếu | Heap/GC time series, allocation/profile, heap dump trong điều kiện an toàn |
-| RPS giảm, số thread chờ tăng | Thread pool nghẽn hoặc blocking I/O | Thread view/dump, pool queue, dependency latency |
-| CPU tăng mạnh, network/DB bình thường | Mã tính toán hoặc vòng lặp tốn CPU | Continuous profiling/flamegraph nếu tính năng hỗ trợ |
-| SQL span chậm, RDS có lock wait | Lock hoặc thiếu index | RDS metrics, slow query log, EXPLAIN theo dữ liệu thực |
-| Chỉ một instance có lỗi | Cấu hình hoặc tài nguyên không đồng đều | So sánh instance/pod, release version, GC, network |
-
-Các tính năng như profiling liên tục, thread profiling hoặc chẩn đoán Arthas phụ thuộc edition, agent, JDK và quyền; phải xác minh trong console, không mặc định được bật trên mọi môi trường.
-
-## 9. Thiết kế cảnh báo từ APM
-
-Báo động có ích là báo động dựa trên **triệu chứng tác động tới người dùng**, có đủ ngữ cảnh và hướng xử lý. Với `order-service`, có thể bắt đầu bằng bộ quy tắc mẫu:
-
-| Chỉ số | Ngưỡng học tập minh họa | Hành động đầu tiên |
-| --- | --- | --- |
-| Error rate của `POST /orders` | `> 2%` liên tục 5 phút, chỉ đánh giá khi đủ lưu lượng | So sánh HTTP 5xx, exception và upstream dependency |
-| p95 latency của `POST /orders` | `> 1.000 ms` trong 5 phút | Mở slow traces cùng khoảng thời gian |
-| JVM heap/GC pause tăng bất thường | So với baseline của chính ứng dụng | Xác định instance bị ảnh hưởng, xem GC và profiling |
-| Số instance báo dữ liệu giảm | Ít hơn mức triển khai mong đợi | Kiểm tra health/rollout/agent/network trước khi kết luận ứng dụng down |
-
-Các ngưỡng trên là **ví dụ để học**, không phải SLO hay ngưỡng mặc định của Alibaba Cloud. Trong production, đặt mục tiêu theo đặc tính nghiệp vụ, độ nhạy với lỗi, traffic theo giờ, chính sách lấy mẫu và chi phí cảnh báo.
-
-Ví dụ khái niệm SLO:
+Illustrative hypothetical trace of `POST /orders`:
 
 ```text
-SLI = số yêu cầu tạo đơn thành công dưới 1 giây
-      / tổng số yêu cầu tạo đơn hợp lệ
-
-SLO thử nghiệm = SLI >= 99% trong 30 ngày
+Trace ID: abc123...  |  Total duration: 1,280 ms
+api-gateway      POST /orders                    1,280 ms
+└─ order-service POST /orders                    1,210 ms
+   ├─ inventory-service POST /reserve               95 ms
+   ├─ JDBC SELECT inventory                         40 ms
+   └─ JDBC INSERT orders                           910 ms
 ```
 
-SLO này định nghĩa thành công và ngưỡng latency theo nghiệp vụ; cần quyết định rõ có loại bỏ các trường hợp do client chủ động hủy hoặc yêu cầu không hợp lệ hay không. Thiết lập các chiều lọc ổn định như service, route, environment, region. Tránh nhúng user ID, order ID hoặc trace ID làm nhãn metric vì cardinality rất cao.
+In this example, **`JDBC INSERT ~910 ms`** is the prime suspect. Spans can nest or run in parallel, so **never sum all span durations to get total latency**. Inspect start/end timestamps, parent/child structure, pool wait times, and DB health; 910 ms on a JDBC span does not prove the SQL query ran for 910 ms on the DB server itself, because round-trip network and driver/instrumentation overhead are included.
 
-### 9.1. Runbook khi nhận cảnh báo
+Typical investigation workflow:
 
-1. **Xác định phạm vi:** môi trường, version, region, số instance và API có vấn đề.
-2. **Định lượng tác động:** request volume, p95/p99, error rate trong cùng khoảng thời gian.
-3. **Đi từ triệu chứng đến trace:** mở trace chậm, xem dependency và JVM.
-4. **Liên kết bằng chứng:** tra log theo trace ID (nếu đã cấu hình tương quan), xem RDS/ACK/ECS metrics.
-5. **Giảm tác động:** cân nhắc rollback bản phát hành gây lỗi, giảm tải hoặc xử lý dependency theo quy trình vận hành.
-6. **Đánh giá kết quả:** đối chiếu các SLI sau thay đổi, lập nguyên nhân gốc và hành động ngăn tái diễn.
+1. Select the time window matching the incident and filter endpoint `POST /orders`.
+2. Locate slow/failing traces in **Trace Explorer**.
+3. Open the waterfall and identify the span dominating the critical path.
+4. Correlate dependencies, DB monitoring, connection pool wait times, logs matching the trace ID, and resource changes.
+5. Form a testable hypothesis, e.g., "INSERT is slow due to lock waits."
+6. Confirm via DB metrics/`EXPLAIN`/lock logs before tuning queries, indexes, or pools.
+7. Compare latency and error rate before and after deploying the fix under comparable load.
 
-## 10. Vận hành an toàn, overhead và chi phí
+When downstream spans are missing, check whether that service has an agent installed, whether the propagation protocol is instrumented, or whether sampling dropped spans. Never assume an uninstrumented component does not exist.
 
-**Quyền và secrets.** Chỉ cấp quyền RAM cần thiết để đọc/thiết lập ARMS cho người và workload; dùng quyền riêng cho môi trường test/production. Giữ LicenseKey/token trong hệ thống secret, kiểm soát rotation, không commit vào Git. Cẩn thận với JVM system properties xuất hiện trong công cụ quan sát process hoặc các bản xuất chẩn đoán.
+### 8.3. JVM and Profiling for Java Incidents
 
-**Dữ liệu nhạy cảm.** Trace attributes, HTTP headers, URL query string, SQL bind parameters và log exception có thể chứa số điện thoại, email, access token hoặc nội dung đặt hàng. Xác định rõ chính sách mask/drop trước khi thu thập và truyền dữ liệu; chỉ giữ dữ liệu phục vụ chẩn đoán, áp dụng retention và quyền truy vấn phù hợp. Trong ví dụ `/orders/{id}`, chuẩn hóa route dạng `/orders/{id}` khi làm metric dimension, không biến mỗi ID thành một chuỗi thời gian riêng.
+Common patterns:
 
-**Hiệu năng.** Instrumentation có overhead về CPU, bộ nhớ, I/O và mạng. Đo baseline có/không có agent trong staging với lưu lượng đại diện; kiểm tra p95/p99, GC, memory RSS, startup time và mức tăng dữ liệu. Không tự áp dụng sampling = 100% trên hệ thống lưu lượng lớn; chính sách sampling, retention và mức phân tích chi tiết cần bám nhu cầu chẩn đoán.
-
-**Chi phí.** ARMS có thể tính phí theo lượng dữ liệu quan sát ghi vào; các thành phần khác nhau có cách tính riêng và chính sách free quota có thể thay đổi. Kiểm tra bảng giá hiện hành theo region/edition, thiết lập budget và theo dõi ingest volume. Sampling làm thay đổi số trace lưu, còn metrics tổng hợp có thể có đường thu riêng; không lấy số trace đã sample để tính trực tiếp toàn bộ RPS.
-
-**Region và mạng.** Kiểm tra agent và backend cùng vùng cấu hình cần thiết, điểm kết nối outbound từ ECS/VPC/pod, proxy/firewall và DNS. Với môi trường ngoài Alibaba Cloud, có thể cần public endpoint và thiết kế kết nối được bảo vệ; không suy rằng VPC endpoint của một region dùng được ở mọi nơi.
-
-## 11. Sự cố thường gặp và cách khoanh vùng
-
-| Hiện tượng | Nguyên nhân khả dĩ | Kiểm tra / xử lý |
+| Symptom | Hypothesis to test | Additional verification |
 | --- | --- | --- |
-| Không thấy ứng dụng trong ARMS | JVM không nạp agent, sai `LicenseKey`/region, không có traffic, chặn egress | Xác minh startup flags, log agent, endpoint, Application List |
-| Có app nhưng trạng thái **No Data** | Không có request hoặc telemetry bị gián đoạn | Tạo request kiểm thử, so thời gian, kết nối và log agent |
-| ACK có nhãn nhưng không tự inject | Nhãn nằm sai cấp, `ack-onepilot` chưa cài hoặc thiếu quyền | Kiểm tra `spec.template.metadata.labels`, addon, permission, rollout/pod |
-| Chỉ thấy HTTP root span | Framework/client chưa được hỗ trợ, service downstream thiếu instrumentation, mất trace context | Kiểm tra ma trận tương thích, HTTP/RPC headers và cả hai phía |
-| Nhiều span trùng lặp | Hai agent hoặc SDK cùng instrument một công đoạn | Rà soát `-javaagent`, `JAVA_TOOL_OPTIONS`, auto injection, OpenTelemetry auto-instrumentation |
-| JVM tăng CPU/RAM sau tích hợp | Agent overhead, sampling chi tiết, instrumentation nhiều | So baseline, xem phiên bản agent và chỉnh policy theo tài liệu |
-| Dữ liệu xuất hiện dưới tên app sai | `arms.appName`/nhãn ACK không nhất quán | Quy ước tên theo service và environment, tránh đổi tên tùy tiện |
+| Heap climbs steadily, frequent GC | Allocation pressure or retained references | Heap/GC time series, allocation profiles, safe heap dumps |
+| RPS drops, waiting threads climb | Thread pool saturation or blocking I/O | Thread views/dumps, pool queues, dependency latency |
+| CPU spikes while network/DB stay normal | Compute-heavy code or hot loops | Continuous profiling/flamegraphs if supported |
+| Slow SQL span, RDS shows lock waits | Locks or missing indexes | RDS metrics, slow query logs, `EXPLAIN` on real data |
+| Errors on a single instance only | Uneven configuration or resources | Compare instances/pods, release versions, GC, network |
 
-Có thể kiểm tra log agent trong thư mục giải nén (manual) hoặc vị trí log mà phương thức cài đặt ghi nhận. Tùy phiên bản/cách cài, đường dẫn khác nhau; sử dụng tài liệu “FAQs about ARMS agent installation” và log startup thay vì giả định đường dẫn cố định.
+Features like continuous profiling, thread profiling, or Arthas diagnostics depend on edition, agent, JDK, and permissions; verify availability in the console rather than assuming they are enabled everywhere.
 
-## 12. Bài thực hành có tiêu chí hoàn thành
+## 9. Designing Alerts from APM
 
-**Bài toán:** theo dõi một ứng dụng `order-service` Spring Boot trên ECS **hoặc** ACK, tái hiện request chậm và HTTP 500, rồi giải thích nguyên nhân trên ARMS.
+Useful alerts focus on **user-impacting symptoms**, carrying sufficient context and remediation steps. For `order-service`, start with sample rules like:
 
-**Dữ liệu đầu vào:** Java 17, một ứng dụng với ba endpoint demo ở mục 7, tài khoản Alibaba Cloud có ARMS và ít nhất một môi trường triển khai thử nghiệm. Không dùng credential production cho bài lab.
+| Indicator | Illustrative learning threshold | First action |
+| --- | --- | --- |
+| Error rate of `POST /orders` | `> 2%` continuously for 5 minutes, evaluated only with sufficient traffic | Compare HTTP 5xx, exceptions, and upstream dependencies |
+| p95 latency of `POST /orders` | `> 1,000 ms` for 5 minutes | Open slow traces in the same time window |
+| Abnormal JVM heap/GC pauses | Relative to the app's own baseline | Identify affected instances; inspect GC and profiling |
+| Reporting instance count drops | Fewer than expected deployed instances | Check health/rollouts/agents/network before declaring the app down |
 
-**Các bước:**
+These thresholds are **learning examples**, not Alibaba Cloud defaults or universal SLOs. In production, set targets based on business criticality, error sensitivity, hourly traffic patterns, sampling policies, and alert costs.
 
-1. Chọn ECS để cài agent thủ công hoặc ACK để dùng `ack-onepilot`; ghi rõ lý do lựa chọn và region.
-2. Xác minh JDK/agent tương thích, thiết lập quyền và mạng; triển khai ứng dụng, tạo traffic.
-3. Chụp/sao chép số liệu tổng quan: RPS, error rate, latency p95, số instance theo khoảng thời gian.
-4. Chạy lần lượt `/demo/fast`, `/demo/slow` và `/demo/error`; quan sát thay đổi ở biểu đồ và Trace Explorer.
-5. Với `/demo/slow`, xác định span HTTP và thời gian quan sát; với `/demo/error`, xác định trạng thái lỗi/exception được ghi nhận.
-6. Bổ sung một HTTP downstream hoặc JDBC nếu môi trường cho phép và chỉ ra span gây chậm lớn nhất.
-7. Đề xuất một cảnh báo phù hợp, nêu lý do chọn threshold và trình bày cách kiểm tra false positive.
-8. Viết báo cáo ngắn về chi phí telemetry và biện pháp bảo vệ dữ liệu nhạy cảm.
+Conceptual SLO example:
 
-**Tiêu chí đạt:** ARMS hiển thị ứng dụng và ít nhất một trace; người học phân biệt được request chậm với request lỗi; giải thích được vì sao span chậm là tín hiệu điều tra chứ chưa đủ chứng minh nguyên nhân gốc; nhận diện được ít nhất hai rủi ro vận hành (chẳng hạn LicenseKey lộ và ingest volume tăng).
+```text
+SLI = successful order creation requests under 1 second
+      / total eligible order creation requests
 
-**Câu hỏi tự kiểm tra:**
+Pilot SLO = SLI >= 99% over 30 days
+```
 
-1. Vì sao CPU trên ECS bình thường nhưng p95 của `POST /orders` vẫn có thể tăng cao?
-2. Trong ACK, khác biệt giữa `metadata.labels` của Deployment và `spec.template.metadata.labels` là gì?
-3. Nếu `order-service` có agent nhưng `inventory-service` chưa instrument, trace sẽ thiếu thông tin gì?
-4. Tại sao không nên lấy số lượng trace đã sampled làm tổng số request để tính error rate?
-5. Khi trace cho thấy span JDBC chậm, cần đối chiếu dữ liệu nào trước khi tối ưu SQL?
-6. Khi nào nên chọn ARMS Application Monitoring thay vì Managed Service for OpenTelemetry, và khi nào dùng kết hợp?
+This SLO defines success and latency in business terms; clearly decide whether client-cancelled or invalid requests are excluded. Standardize stable dimensions such as `service`, `route`, `environment`, and `region`. Avoid placing user IDs, order IDs, or trace IDs in metric labels due to extreme cardinality.
 
-## 13. Tài liệu tham khảo chính thức
+### 9.1. Alert Response Runbook
 
-Tài liệu sản phẩm và màn hình điều khiển có thể thay đổi theo thời điểm, region và phiên bản agent. Các đường dẫn sau dùng để kiểm tra thông số khi triển khai thực tế:
+1. **Determine scope:** environment, version, region, affected instances, and APIs.
+2. **Quantify impact:** request volume, p95/p99, and error rate over the same period.
+3. **Go from symptoms to traces:** open slow traces and inspect dependencies and JVM.
+4. **Correlate evidence:** search logs by trace ID (if correlation is enabled) and check RDS/ACK/ECS metrics.
+5. **Mitigate impact:** consider rolling back a bad release, shedding load, or handling failing dependencies per runbook.
+6. **Verify outcome:** compare SLIs after the change, document root cause, and record preventive actions.
 
-1. [Application Real-Time Monitoring Service – Tổng quan](https://www.alibabacloud.com/help/en/arms/product-overview/what-is-arms).
-2. [Application Monitoring – Giới thiệu APM](https://www.alibabacloud.com/help/en/arms/application-monitoring/product-overview/overview-9).
-3. [Cài đặt ARMS agent thủ công cho Java](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/manually-install-arms-agent-for-java-applications).
-4. [Cài agent Java trong ACK/ACS qua ack-onepilot](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/install-arms-agent-for-java-applications-deployed-in-ack-and-acs).
-5. [Danh sách JDK, framework và thành phần Java được hỗ trợ](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/developer-reference/java-components-and-frameworks-supported-by-arms).
-6. [Tích hợp OpenTelemetry với ARMS](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/use-opentelemetry-to-import-trace-data-from-java-applications).
-7. [So sánh Application Monitoring và Managed Service for OpenTelemetry](https://www.alibabacloud.com/help/en/arms/application-monitoring/product-overview/differences-between-arms-and-opentelemetry).
-8. [Câu hỏi thường gặp khi cài agent](https://www.alibabacloud.com/help/en/arms/application-monitoring/support/faqs-about-agent-integration).
+## 10. Safe Operations, Overhead, and Cost Control
 
-**Ghi nhớ khi làm dự án thật:** lựa chọn agent theo JDK/framework và môi trường triển khai; kiểm chứng dữ liệu bằng lưu lượng mẫu; điều tra sự cố dựa trên metrics → trace → dependency/log/JVM; đánh giá overhead, dữ liệu nhạy cảm và chi phí trước khi bật giám sát đại trà.
+**Permissions and secrets.** Grant only required RAM permissions to read/configure ARMS for users and workloads; separate permissions for test vs. production. Store `LicenseKey`/tokens in secret managers, rotate them, and never commit them to Git. Be mindful of JVM system properties showing up in process inspection tools or diagnostic exports.
 
+**Sensitive data.** Trace attributes, HTTP headers, URL query strings, SQL bind parameters, and exception logs can contain phone numbers, emails, access tokens, or order contents. Define masking/dropping policies before collecting and transmitting data; retain only diagnostic necessities with appropriate retention and read permissions. For `/orders/{id}`, normalize routes to `/orders/{id}` in metric dimensions rather than creating a series per ID.
+
+**Performance.** Instrumentation introduces CPU, memory, I/O, and network overhead. Benchmark baselines with and without the agent in staging under representative load; inspect p95/p99, GC, RSS memory, startup time, and telemetry volume. Never blindly enforce 100% sampling on high-traffic systems; align sampling, retention, and instrumentation depth with diagnostic requirements.
+
+**Cost.** ARMS may bill based on ingested observability data volume; different components use distinct pricing models and free quotas can change. Consult current regional/edition pricing, set budgets, and monitor ingest volume. Sampling changes stored traces while aggregate metrics may flow separately; never multiply sampled trace counts directly to compute total RPS.
+
+**Region and network.** Ensure agent and backend match the configured region, verifying outbound paths from ECS/VPC/pods, proxies/firewalls, and DNS. Environments outside Alibaba Cloud may need public endpoints and secured transport; never assume a VPC endpoint from one region works everywhere.
+
+## 11. Common Issues and Isolation Steps
+
+| Symptom | Possible cause | Check / remediation |
+| --- | --- | --- |
+| App missing from ARMS | JVM did not load agent, wrong `LicenseKey`/region, zero traffic, blocked egress | Check startup flags, agent logs, endpoints, Application List |
+| App exists but shows **No Data** | No incoming requests or interrupted telemetry | Send test requests; compare timestamps, connectivity, agent logs |
+| ACK labels added but no auto-injection | Labels on wrong block, `ack-onepilot` uninstalled, or missing permissions | Verify `spec.template.metadata.labels`, add-on, permissions, rollout/pods |
+| Only HTTP root span visible | Unsupported framework/client, uninstrumented downstream, lost trace context | Check compatibility matrix, HTTP/RPC headers, and both sides |
+| Duplicate spans | Two agents or SDKs instrumenting the same step | Audit `-javaagent`, `JAVA_TOOL_OPTIONS`, auto-injection, OTel auto-instrumentation |
+| JVM CPU/RAM jumps after integration | Agent overhead, heavy sampling, excessive instrumentation | Compare baseline, inspect agent version, tune policies per docs |
+| Data appears under wrong app name | Inconsistent `arms.appName` or ACK labels | Standardize naming by service and environment; avoid ad-hoc renames |
+
+Agent logs can be inspected inside the extracted directory (manual install) or at the log path documented by your installation method. Paths vary by version and install mode; consult "FAQs about ARMS agent installation" and startup logs rather than assuming a fixed path.
+
+## 12. Hands-On Lab with Completion Criteria
+
+**Task:** monitor a Spring Boot `order-service` on ECS **or** ACK, reproduce slow requests and HTTP 500s, and explain root causes in ARMS.
+
+**Inputs:** Java 17, an application with the three demo endpoints from Section 7, an Alibaba Cloud account with ARMS, and at least one test deployment environment. Never use production credentials for labs.
+
+**Steps:**
+
+1. Choose ECS for manual agent install or ACK for `ack-onepilot`; document your rationale and region.
+2. Verify JDK/agent compatibility, configure permissions and networking, deploy the app, and generate traffic.
+3. Capture overview figures: RPS, error rate, p95 latency, and instance count over a time window.
+4. Exercise `/demo/fast`, `/demo/slow`, and `/demo/error` in turn; observe changes in charts and Trace Explorer.
+5. For `/demo/slow`, identify the HTTP span and measured duration; for `/demo/error`, verify recorded error status/exception.
+6. Add an HTTP downstream call or JDBC query if your environment permits and identify the slowest span.
+7. Propose an alert, justify the threshold, and explain how to test for false positives.
+8. Write a brief report on telemetry costs and sensitive-data protections.
+
+**Acceptance criteria:** ARMS displays the app and at least one trace; the learner distinguishes slow requests from failing requests, explains why a slow span is an investigative clue rather than proof of root cause on its own, and identifies at least two operational risks (such as `LicenseKey` exposure and ingest volume growth).
+
+**Self-check questions:**
+
+1. Why can `POST /orders` p95 spike while ECS CPU looks normal?
+2. In ACK, what is the difference between a Deployment's `metadata.labels` and `spec.template.metadata.labels`?
+3. If `order-service` has the agent while `inventory-service` is uninstrumented, what information will traces lack?
+4. Why should you not use sampled trace counts as total requests to calculate error rates?
+5. When a trace shows a slow JDBC span, which additional data should you inspect before tuning SQL?
+6. When should you pick ARMS Application Monitoring vs. Managed Service for OpenTelemetry, and when should you combine them?
+
+## 13. Official References
+
+Product docs and console screens can change over time, by region, and by agent version. Use these links to check parameters during actual deployment:
+
+1. [Application Real-Time Monitoring Service – Overview](https://www.alibabacloud.com/help/en/arms/product-overview/what-is-arms).
+2. [Application Monitoring – APM Overview](https://www.alibabacloud.com/help/en/arms/application-monitoring/product-overview/overview-9).
+3. [Manually install the ARMS agent for Java applications](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/manually-install-arms-agent-for-java-applications).
+4. [Install the ARMS agent for Java applications in ACK and ACS via ack-onepilot](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/install-arms-agent-for-java-applications-deployed-in-ack-and-acs).
+5. [Java components and frameworks supported by ARMS](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/developer-reference/java-components-and-frameworks-supported-by-arms).
+6. [Use OpenTelemetry to import trace data from Java applications](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/use-opentelemetry-to-import-trace-data-from-java-applications).
+7. [Differences between Application Monitoring and Managed Service for OpenTelemetry](https://www.alibabacloud.com/help/en/arms/application-monitoring/product-overview/differences-between-arms-and-opentelemetry).
+8. [FAQs about ARMS agent installation](https://www.alibabacloud.com/help/en/arms/application-monitoring/support/faqs-about-agent-integration).
+
+**Takeaway for real projects:** choose an agent matching your JDK/frameworks and deployment platform; verify telemetry with sample traffic; investigate incidents following metrics → traces → dependencies/logs/JVM; and evaluate overhead, sensitive data, and costs before enabling monitoring broadly.

@@ -1,29 +1,29 @@
-# Preserve identity context qua proxy an toàn
+# Preserving identity context safely across proxies
 
-Reverse proxy, ingress và API gateway thường đứng trước ứng dụng để kết thúc TLS, định tuyến request, cân bằng tải hoặc áp dụng policy ở lớp edge. Sau khi proxy chuyển request tới backend, một số thông tin của kết nối ban đầu có thể đã thay đổi: địa chỉ peer mà backend nhìn thấy là địa chỉ proxy, scheme có thể chuyển từ HTTPS thành HTTP trên chặng nội bộ, hostname có thể được rewrite và path có thể bị thêm hoặc bỏ prefix.
+Reverse proxies, ingresses, and API gateways typically sit in front of applications to terminate TLS, route requests, balance load, or apply policies at the edge. After a proxy forwards a request to a backend, several properties of the original connection may have changed: the peer address seen by the backend is the proxy's address, the scheme may change from HTTPS to HTTP on the internal leg, the hostname may be rewritten, and the path may have prefixes added or stripped.
 
-Để ứng dụng tạo URL, ghi audit, áp dụng cookie và xử lý policy đúng, proxy thường truyền thêm identity/context metadata qua các HTTP header như `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto` hoặc `X-Forwarded-Host`. Các header này rất hữu ích nhưng cũng nguy hiểm: client có thể tự gửi header giả mạo, proxy có thể nối chuỗi sai, backend có thể tin nhầm một hop không đáng tin, hoặc identity của người dùng có thể bị biến thành một header tự khai báo.
+To help the application build URLs, write audit logs, set cookies, and evaluate policies correctly, proxies commonly pass original identity/context metadata via HTTP headers such as `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, or `X-Forwarded-Host`. These headers are useful yet dangerous: clients can forge headers themselves, proxies can chain values improperly, backends can mistakenly trust an untrusted hop, or user identity can be reduced to a self-declared header.
 
-**Preserve identity context qua proxy an toàn** nghĩa là giữ được ngữ cảnh cần thiết của request gốc trong suốt chuỗi proxy, đồng thời xác minh nguồn tạo ra từng thông tin. Backend chỉ được tin metadata do proxy thuộc trust boundary đã cấu hình cung cấp; danh tính người dùng và quyền truy cập vẫn phải được xác minh bằng credential hoặc cơ chế delegation có tính toàn vẹn.
+**Preserving identity context safely across proxies** means retaining the necessary context of the original request across the proxy chain while verifying the origin of each piece of metadata. Backends must trust metadata only from proxies within a configured trust boundary; user identity and access rights must still be verified via credentials or integrity-protected delegation mechanisms.
 
-## 1. Vì sao proxy làm thay đổi request context?
+## 1. Why do proxies alter request context?
 
-Giả sử client gọi API qua hai lớp proxy:
+Suppose a client calls an API through two proxy layers:
 
 ```text
 Client
   | HTTPS api.example.com
   v
 Edge Load Balancer
-  | HTTP hoặc mTLS nội bộ
+  | Internal HTTP or mTLS
   v
 API Gateway
-  | HTTP hoặc mTLS nội bộ
+  | Internal HTTP or mTLS
   v
 Spring Boot Service
 ```
 
-Ứng dụng có thể chỉ nhìn thấy:
+The application may see only:
 
 ```text
 remote address = 10.20.4.15 (gateway)
@@ -33,31 +33,31 @@ server port    = 8080
 request path   = /internal/orders/123
 ```
 
-Trong khi request bên ngoài ban đầu là:
+Whereas the original external request was:
 
 ```text
 https://api.example.com/api/v1/orders/123
 ```
 
-Nếu ứng dụng dùng trực tiếp thông tin socket hiện tại để tạo redirect, callback URL, link trong email hoặc cookie, kết quả có thể sai scheme/host. Nếu dùng `remoteAddr` làm client IP, log và rate limit sẽ ghi địa chỉ gateway thay vì địa chỉ client. Nếu backend tin header tùy ý để khôi phục user identity, attacker có thể tự đặt `X-User-Id` hoặc `X-Role`.
+If the application uses current socket properties directly to construct redirects, callback URLs, links in emails, or cookies, the scheme/host can be wrong. If it uses `remoteAddr` as the client IP, logs and rate limits record the gateway's address instead of the client's. If the backend trusts arbitrary headers to reconstruct user identity, attackers can self-supply `X-User-Id` or `X-Role`.
 
-Vì vậy, cần phân biệt ba loại thông tin:
+Therefore, distinguish three categories of information:
 
-| Loại context | Ví dụ | Nguồn đáng tin cậy cần có |
+| Context type | Examples | Trusted source required |
 |---|---|---|
-| Kết nối gốc | Client IP, scheme, host, port | Proxy đã xác minh kết nối gốc và ghi đè metadata đầu vào |
-| Định tuyến | Public path, upstream path, prefix | Gateway/ingress có cấu hình route rõ ràng |
-| Danh tính và quyền | User, service principal, tenant, scope | Token/session/certificate đã xác minh và policy của ứng dụng |
+| Original connection | Client IP, scheme, host, port | Proxy that verified the original connection and overwrote inbound metadata |
+| Routing | Public path, upstream path, prefix | Gateway/ingress with an explicit route configuration |
+| Identity and permissions | User, service principal, tenant, scopes | Verified token/session/certificate and application policy |
 
-Một header có tên `X-Forwarded-*` không tự trở nên đáng tin chỉ vì request đến từ private network. Phải xác minh peer proxy và quy tắc header trước khi sử dụng.
+A header named `X-Forwarded-*` does not become trustworthy simply because the request arrived from a private network. Verify the peer proxy and header rules before using it.
 
-## 2. Phân biệt client IP với user identity
+## 2. Distinguishing client IP from user identity
 
-Client IP là thông tin về điểm mạng mà proxy quan sát được. Nó không phải danh tính người dùng. Một IP có thể được dùng chung bởi nhiều người qua NAT, VPN, corporate proxy hoặc mobile carrier; một người dùng cũng có thể thay đổi IP trong cùng phiên.
+Client IP reflects the network endpoint observed by the proxy. It is not a user identity. One IP may be shared by many users behind NAT, VPNs, corporate proxies, or mobile carriers; conversely, a single user may change IPs within the same session.
 
-User identity thường được xác định từ session hoặc access token đã xác minh. Service identity được xác định từ mTLS, workload identity hoặc client credential. Không suy ra user từ IP và không suy ra quyền từ một header do client tự gửi.
+User identity is typically established from a verified session or access token. Service identity is established from mTLS, workload identity, or client credentials. Never infer a user from an IP and never derive permissions from a client-supplied header.
 
-Ví dụ các header sau không phải credential đáng tin nếu không có cơ chế bảo vệ nguồn gốc:
+For example, the following headers are not trustworthy credentials without origin-protection mechanisms:
 
 ```http
 X-User-Id: user-42
@@ -66,48 +66,48 @@ X-Tenant-Id: tenant-a
 X-Authenticated: true
 ```
 
-Nếu backend nhận trực tiếp các giá trị trên từ client, caller có thể thay đổi chúng để giả danh user khác hoặc tự cấp role. Nếu gateway xác thực user rồi chuyển context xuống backend, gateway phải xóa giá trị cùng tên do client gửi, tạo metadata mới từ identity đã xác minh và bảo vệ chặng gateway-to-backend. Backend cần xác minh gateway hoặc token đã ký trước khi sử dụng context.
+If the backend accepts these values directly from clients, callers can alter them to impersonate other users or grant themselves roles. If the gateway authenticates the user and passes context downstream, the gateway must strip matching client-sent headers, construct new metadata from the verified identity, and secure the gateway-to-backend leg. The backend must authenticate the gateway or a signed token before consuming the context.
 
-## 3. Các header forwarding thường gặp
+## 3. Common forwarding headers
 
-### `Forwarded` theo RFC 7239
+### `Forwarded` per RFC 7239
 
-`Forwarded` là header chuẩn hóa trong RFC 7239, có thể mang các tham số như:
+`Forwarded` is the standardized header defined in RFC 7239, carrying parameters such as:
 
-- `for`: địa chỉ client/proxy trước đó.
-- `by`: proxy thêm thông tin này.
-- `host`: host nhận ở phía trước proxy.
-- `proto`: scheme nhận ở phía trước proxy.
+- `for`: the previous client/proxy address.
+- `by`: the proxy adding the entry.
+- `host`: the host received in front of the proxy.
+- `proto`: the scheme received in front of the proxy.
 
-Ví dụ:
+Example:
 
 ```http
 Forwarded: for=198.51.100.24;proto=https;host=api.example.com
 ```
 
-Header có thể chứa nhiều phần tử, được phân tách bằng dấu phẩy, và giá trị có thể cần dấu ngoặc kép. IPv6, port và quoted-string khiến việc parse bằng cách tách chuỗi đơn giản rất dễ sai. Dùng parser tuân theo RFC thay vì tự xử lý bằng regex.
+The header can contain multiple comma-separated elements, and values may require quoting. IPv6 addresses, ports, and quoted strings make naive string splitting error-prone. Use an RFC-compliant parser instead of custom regex parsing.
 
-### Các header `X-Forwarded-*`
+### `X-Forwarded-*` headers
 
-Các header `X-Forwarded-*` là quy ước phổ biến trong hệ sinh thái proxy:
+`X-Forwarded-*` headers are widespread conventions across the proxy ecosystem:
 
-| Header | Ý nghĩa thường dùng |
+| Header | Common meaning |
 |---|---|
-| `X-Forwarded-For` | Danh sách địa chỉ IP trong chuỗi proxy |
-| `X-Forwarded-Proto` | Scheme client dùng khi kết nối tới proxy đầu tiên, thường `http` hoặc `https` |
-| `X-Forwarded-Host` | Host mà client gửi tới proxy phía trước |
-| `X-Forwarded-Port` | Port công khai mà client kết nối |
-| `X-Forwarded-Prefix` | Prefix public đã bị proxy loại bỏ hoặc rewrite |
+| `X-Forwarded-For` | List of IP addresses along the proxy chain |
+| `X-Forwarded-Proto` | Scheme used by the client when connecting to the first proxy, typically `http` or `https` |
+| `X-Forwarded-Host` | Host sent by the client to the front-facing proxy |
+| `X-Forwarded-Port` | Public port the client connected to |
+| `X-Forwarded-Prefix` | Public path prefix stripped or rewritten by the proxy |
 
-Đây là các header theo convention, không phải một bằng chứng xác thực tự thân. Tên, cách nối giá trị và thứ tự chuỗi có thể khác nhau giữa proxy. Tổ chức cần định nghĩa một contract thống nhất cho từng hop.
+These are convention-based headers, not self-authenticating proof. Names, concatenation rules, and chain ordering can vary between proxies. Organizations must define a uniform contract for each hop.
 
-### Header đặc thù của proxy
+### Proxy-specific headers
 
-Một số proxy dùng header riêng như `X-Real-IP`, `X-Original-URL`, `X-Rewrite-URL` hoặc `X-Forwarded-Client-Cert` (XFCC). Không nên tin header chỉ vì nó quen thuộc. Cần biết proxy nào tạo ra, proxy có xóa giá trị client gửi không, backend có thể bị truy cập trực tiếp không và giá trị có được ký/xác minh hay chỉ dựa vào mạng.
+Some proxies use proprietary headers such as `X-Real-IP`, `X-Original-URL`, `X-Rewrite-URL`, or `X-Forwarded-Client-Cert` (XFCC). Never trust a header merely because it looks familiar. Understand which proxy creates it, whether the proxy strips client-sent values, whether the backend is directly reachable, and whether the value is signed/verified or relies purely on network controls.
 
-## 4. Nguyên tắc quan trọng: xóa header không đáng tin ở trust boundary đầu tiên
+## 4. Key principle: strip untrusted headers at the first trust boundary
 
-Client có thể gửi bất kỳ header nào mà giao thức cho phép. Ví dụ attacker gọi trực tiếp:
+Clients can send any header allowed by the protocol. For example, an attacker calls directly:
 
 ```http
 GET /api/v1/profile HTTP/1.1
@@ -119,97 +119,97 @@ X-User-Id: admin
 X-Role: SUPER_ADMIN
 ```
 
-Nếu edge proxy giữ nguyên các header này và backend tin chúng, attacker có thể giả mạo IP, host, scheme hoặc user context.
+If the edge proxy leaves these headers intact and the backend trusts them, the attacker can spoof IPs, hosts, schemes, or user contexts.
 
-Tại proxy đầu tiên được tổ chức tin cậy, hãy:
+At the first proxy trusted by the organization:
 
-1. Xác định địa chỉ peer thực tế từ socket hoặc metadata do load balancer được tin cậy cung cấp.
-2. Xóa các forwarding header do client gửi vào nếu chúng chưa đến từ một proxy tin cậy đã được xác định.
-3. Tạo lại hoặc ghi đè header theo thông tin kết nối mà proxy thực sự quan sát được.
-4. Với nhiều hop, quy định rõ proxy nào được phép append và proxy nào phải preserve/normalize.
-5. Không cho client tự đặt header danh tính như `X-User-Id`, `X-Role`, `X-Tenant-Id` hoặc `X-Authenticated`.
-6. Chỉ chuyển context đã xác minh tới backend qua kết nối được bảo vệ và giới hạn nguồn truy cập.
+1. Determine the real peer address from the socket or metadata provided by a trusted load balancer.
+2. Strip client-supplied forwarding headers unless they arrive from an already verified trusted proxy.
+3. Regenerate or overwrite headers using the connection attributes the proxy actually observed.
+4. Across multiple hops, explicitly specify which proxy appends and which preserves/normalizes.
+5. Disallow clients from setting identity headers such as `X-User-Id`, `X-Role`, `X-Tenant-Id`, or `X-Authenticated`.
+6. Forward verified context to the backend only over a protected connection with restricted ingress sources.
 
-Không áp dụng mù quáng quy tắc “xóa mọi header có chữ `X-Forwarded`” ở mọi hop: proxy nội bộ cần chuyển metadata đã xác minh cho hop tiếp theo. Quy tắc đúng là xóa dữ liệu không đáng tin ở ranh giới đầu vào và chỉ preserve/append theo contract giữa các proxy thuộc trust chain.
+Do not blindly apply a rule to "strip all `X-Forwarded` headers" at every hop: internal proxies need to pass verified metadata to subsequent hops. The right rule is stripping untrusted input at the ingress boundary and preserving/appending strictly per contract across proxies in the trust chain.
 
-## 5. Đọc `X-Forwarded-For` đúng cách
+## 5. Reading `X-Forwarded-For` properly
 
-Một chuỗi ví dụ:
+An example chain:
 
 ```http
 X-Forwarded-For: 198.51.100.24, 203.0.113.10, 10.20.4.15
 ```
 
-Có thể biểu diễn client và các proxy theo một thứ tự, nhưng thứ tự và cách append phụ thuộc cấu hình. Một lỗi phổ biến là luôn lấy phần tử đầu tiên làm client IP. Nếu proxy không xóa header client gửi trước đó, attacker có thể đặt phần tử đầu tiên thành `127.0.0.1` hoặc một IP được allowlist.
+This can represent the client and proxies in order, though ordering and appending depend on configuration. A common mistake is always taking the first element as the client IP. If the proxy failed to strip a prior client-supplied header, an attacker can prepend `127.0.0.1` or an allowlisted IP as the first element.
 
-### Dựa vào peer thực tế và danh sách proxy tin cậy
+### Rely on the actual peer and trusted proxy list
 
-Backend phải biết peer socket hiện tại có thuộc proxy tin cậy không. Nếu request đến trực tiếp từ một địa chỉ không nằm trong danh sách trusted proxy, hãy bỏ qua forwarding header và dùng địa chỉ peer thực tế.
+The backend must know whether the current socket peer belongs to a trusted proxy. If a request arrives directly from an address not in the trusted proxy list, ignore forwarding headers and use the actual socket peer address.
 
-Khi chuỗi proxy được append đúng quy ước, có thể đi từ phía phải của danh sách về bên trái, bỏ qua các hop thuộc dải proxy tin cậy đã cấu hình, rồi xác định địa chỉ không tin cậy đầu tiên. Cách cụ thể phụ thuộc proxy chain và thuật toán của server/framework; không chỉ dựa vào số lượng phần tử hoặc chọn một vị trí cố định khi topology thay đổi.
+When the proxy chain is appended by convention, walk from right to left across the list, skipping hops in the configured trusted-proxy ranges, and stop at the first untrusted address. The exact algorithm depends on the proxy chain and server/framework implementation; never rely solely on hop counts or fixed indices when topology can change.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 X-Forwarded-For: client, public-proxy, internal-gateway
                                       ^ socket peer
 
-1. Xác minh socket peer là internal-gateway đáng tin cậy.
-2. Đi ngược chuỗi theo đúng quy ước append.
-3. Bỏ qua các proxy có địa chỉ nằm trong trusted-proxy configuration.
-4. Lấy hop đầu tiên không thuộc trust list làm địa chỉ client quan sát được.
+1. Verify the socket peer is a trusted internal-gateway.
+2. Walk backward according to the append convention.
+3. Skip proxies whose addresses fall inside the trusted-proxy configuration.
+4. Select the first hop outside the trust list as the observed client address.
 ```
 
-Nếu edge proxy luôn ghi đè `X-Forwarded-For` bằng peer IP mà nó quan sát được, rồi các proxy nội bộ append địa chỉ peer của mình, chuỗi sẽ dễ kiểm soát hơn. Hãy cấu hình và kiểm thử hành vi thực tế của từng proxy.
+If the edge proxy always overwrites `X-Forwarded-For` with its observed peer IP, and internal proxies append their observed peer IPs, the chain stays easier to reason about. Configure and test the actual behavior of every proxy.
 
-### Trusted proxy list phải cụ thể
+### Trusted proxy lists must be specific
 
-Không cấu hình tin cậy toàn bộ private ranges chỉ vì proxy chạy trong mạng nội bộ. Một workload bị chiếm quyền trong cùng VPC có thể gửi header giả mạo nếu backend tin mọi IP private. Chỉ đưa subnet hoặc identity của proxy thực sự vào trust list; giữ danh sách này đồng bộ với hạ tầng và kiểm thử khi autoscaling hoặc thay đổi network.
+Never configure trust for all private IP ranges merely because proxies run inside an internal network. A compromised workload in the same VPC can send forged headers if the backend trusts every private IP. Include only the exact subnets or identities of actual proxies in the trust list; keep this list synchronized with infrastructure and test during autoscaling or network changes.
 
-IPv6, IPv4-mapped IPv6, port, khoảng trắng và biểu diễn địa chỉ bất thường cũng cần được parser xử lý đúng. Không dùng chuỗi IP chưa chuẩn hóa làm khóa rate limit hoặc bằng chứng bảo mật.
+IPv6, IPv4-mapped IPv6, ports, whitespace, and unusual address formats must also be parsed accurately. Never use unnormalized IP strings as rate-limit keys or security evidence.
 
-## 6. Preserve scheme và host an toàn
+## 6. Preserving scheme and host safely
 
-Sau khi TLS kết thúc ở edge, chặng từ proxy tới backend có thể dùng HTTP nội bộ. Backend nhìn thấy scheme `http` dù client đã dùng HTTPS. `X-Forwarded-Proto: https` hoặc `Forwarded: proto=https` giúp ứng dụng khôi phục scheme gốc.
+Once TLS terminates at the edge, the proxy-to-backend leg may use internal HTTP. The backend sees scheme `http` even though the client used HTTPS. `X-Forwarded-Proto: https` or `Forwarded: proto=https` allows the application to recover the original scheme.
 
-Scheme và host ảnh hưởng tới:
+Scheme and host affect:
 
-- Redirect và URL tuyệt đối trong response.
-- Link xác minh email, callback OAuth/OIDC và webhook URL.
-- Cookie `Secure`, URL canonical và HSTS behavior.
-- CORS origin validation và absolute link trong tài liệu.
-- Audit/log hiển thị địa chỉ request.
+- Redirects and absolute URLs in responses.
+- Email verification links, OAuth/OIDC callbacks, and webhook URLs.
+- `Secure` cookies, canonical URLs, and HSTS behavior.
+- CORS origin validation and absolute links in documents.
+- Audit/log entries displaying request URLs.
 
-`X-Forwarded-Host` cũng có thể bị lợi dụng trong Host Header Injection nếu ứng dụng dùng nó để tạo link hoặc reset-password URL mà không xác minh host. Hãy cấu hình allowlist host công khai; không dùng host tùy ý từ request để tạo URL nhạy cảm.
+`X-Forwarded-Host` can also be abused for Host Header Injection if the application uses it to build links or password-reset URLs without validating the host. Configure an allowlist of public hosts; never use an arbitrary host from the request to construct sensitive URLs.
 
-### Quy tắc thực tế
+### Practical rules
 
-- Chỉ tin `proto` và `host` từ proxy đã xác minh.
-- Chỉ chấp nhận scheme dự kiến, thường `https` cho public API.
-- Kiểm tra host theo danh sách domain hợp lệ; không chấp nhận host lạ chỉ vì proxy forward.
-- Không tạo link reset password/OAuth callback từ host header chưa xác minh.
-- Cookie session cần cấu hình `Secure`, `HttpOnly` và `SameSite` phù hợp; forwarded proto không thay thế việc cấu hình cookie.
-- HSTS nên được phát hành ở ranh giới TLS công khai hoặc theo kiến trúc đã kiểm thử.
+- Trust `proto` and `host` only from verified proxies.
+- Accept only expected schemes, typically `https` for public APIs.
+- Validate the host against an allowlist of valid domains; never accept unknown hosts simply because a proxy forwarded them.
+- Never build password-reset or OAuth callback links from unverified host headers.
+- Session cookies must explicitly set `Secure`, `HttpOnly`, and `SameSite` appropriately; forwarded proto does not replace proper cookie configuration.
+- Emit HSTS at the public TLS boundary or according to a tested architecture.
 
-## 7. Preserve path và prefix khi gateway rewrite
+## 7. Preserving paths and prefixes when the gateway rewrites
 
-Gateway có thể expose `/public/api/orders/123` rồi bỏ prefix `/public` trước khi chuyển tới backend `/api/orders/123`. Một số hệ thống dùng `X-Forwarded-Prefix` hoặc `Forwarded` extension để cho ứng dụng biết public prefix.
+A gateway may expose `/public/api/orders/123` and strip the `/public` prefix before forwarding `/api/orders/123` to the backend. Some systems use `X-Forwarded-Prefix` or a `Forwarded` extension to inform the application of the public prefix.
 
-Path context ảnh hưởng tới:
+Path context affects:
 
-- URL tạo ra trong response và OpenAPI server URL.
-- Redirect login/logout và callback.
-- Cookie `Path`.
-- Route matching, authorization và audit.
-- Canonicalization và chống path traversal.
+- URLs generated in responses and OpenAPI server URLs.
+- Login/logout redirects and callbacks.
+- Cookie `Path` attributes.
+- Route matching, authorization, and auditing.
+- Canonicalization and path traversal defenses.
 
-Không tin `X-Original-URL`, `X-Rewrite-URL` hoặc `X-Forwarded-Prefix` do client gửi. Proxy phải xóa giá trị đầu vào và tạo giá trị mới theo route rule. Backend và gateway phải thống nhất path canonical mà authorization layer kiểm tra.
+Never trust `X-Original-URL`, `X-Rewrite-URL`, or `X-Forwarded-Prefix` sent by the client. The proxy must strip inbound values and generate fresh ones according to route rules. Backend and gateway must agree on the canonical path evaluated by the authorization layer.
 
-Đặc biệt chú ý encoded slash (`%2F`), dot segment (`..`), repeated slash, percent encoding kép và khác biệt chuẩn hóa giữa gateway với framework. Nếu gateway authorize `/users/123` nhưng backend giải mã hoặc chuẩn hóa thành `/users/admin`, có thể phát sinh authorization bypass. Nên canonicalize nhất quán, từ chối biểu diễn mơ hồ và kiểm thử cả hai lớp.
+Pay close attention to encoded slashes (`%2F`), dot segments (`..`), repeated slashes, double percent encoding, and normalization differences between the gateway and framework. If the gateway authorizes `/users/123` while the backend decodes or normalizes it to `/users/admin`, an authorization bypass can occur. Canonicalize consistently, reject ambiguous representations, and test both layers.
 
-## 8. Không truyền user identity bằng header tự khai báo
+## 8. Never pass user identity via self-declared headers
 
-Gateway có thể xác thực access token của người dùng rồi cần chuyển user context tới backend. Không nên chỉ thêm:
+A gateway may authenticate a user's access token and need to pass user context to the backend. Do not simply attach:
 
 ```http
 X-User-Id: user-42
@@ -217,128 +217,128 @@ X-Tenant-Id: tenant-a
 X-Role: ADMIN
 ```
 
-và giả định backend sẽ tin các giá trị này. Nếu backend bị truy cập trực tiếp, một service khác gọi tới hoặc header bị giả mạo, caller có thể nâng quyền.
+and assume the backend will trust them. If the backend can be reached directly, called by another service, or receive forged headers, callers can escalate privileges.
 
-Các lựa chọn an toàn hơn:
+Safer options:
 
-### Backend tự xác minh access token
+### Backend verifies the access token itself
 
-Gateway chuyển tiếp bearer token gốc khi kiến trúc cho phép và backend tự xác minh chữ ký/introspection, issuer, audience, thời hạn và scope. Token phải được phát hành cho resource server đích. Không chuyển tiếp token chỉ vì nó hợp lệ ở gateway; `aud` có thể chỉ dành cho gateway.
+The gateway forwards the original bearer token when architecture allows, and the backend independently verifies signature/introspection, issuer, audience, expiration, and scopes. The token must be issued for the target resource server. Never forward a token merely because it was valid at the gateway; `aud` might be restricted to the gateway alone.
 
-### Token exchange hoặc delegated token
+### Token exchange or delegated tokens
 
-Gateway hoặc backend đổi token đầu vào lấy token mới dành riêng cho downstream service. Token mới có audience, scope và thời hạn tối thiểu cần thiết, đồng thời thể hiện ngữ cảnh delegation theo authorization server. Đây là lựa chọn phù hợp khi mỗi service cần một trust boundary và quyền khác nhau.
+The gateway or backend exchanges the incoming token for a new token scoped specifically to the downstream service. The new token carries the minimal audience, scope, and lifetime required, and expresses delegation context via the authorization server. This fits scenarios where each service needs a distinct trust boundary and permission set.
 
-### Signed identity assertion
+### Signed identity assertions
 
-Trong một kiến trúc đã định nghĩa rõ, gateway có thể tạo assertion có chữ ký chứa subject, issuer, audience, thời hạn và các claim cần thiết. Backend phải xác minh chữ ký, issuer, audience, expiry và replay policy. Không dùng header JSON tự khai báo không có chữ ký làm identity assertion.
+In a well-defined architecture, the gateway can issue a signed assertion containing subject, issuer, audience, expiry, and necessary claims. The backend must verify signature, issuer, audience, expiry, and replay policy. Never use an unsigned self-declared JSON header as an identity assertion.
 
-Không tự phát minh giao thức identity header nếu có thể dùng OAuth/OIDC token hoặc cơ chế delegation đã được hỗ trợ. Cơ chế tùy chỉnh cần canonicalization, key management, rotation, replay protection và kiểm thử tương đương.
+Do not invent custom identity header protocols when standard OAuth/OIDC tokens or supported delegation mechanisms can be used. Custom mechanisms require canonicalization, key management, rotation, replay protection, and equivalent testing.
 
-## 9. Phân biệt service identity, user identity và actor
+## 9. Distinguishing service identity, user identity, and actor
 
-Trong request xuyên nhiều service, có thể có nhiều danh tính cùng lúc:
+In requests spanning multiple services, multiple identities may coexist:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Client/user subject | Người dùng khởi tạo hành động | `user-42` |
-| Calling service | Workload đang gọi backend | `orders-service` |
-| Gateway/proxy | Hạ tầng trung gian chuyển tiếp | `edge-gateway` |
-| Delegated actor | Người dùng mà service đang hành động thay mặt | `user-42` với delegation đã xác minh |
-| Resource owner/tenant | Chủ sở hữu dữ liệu đang truy cập | `tenant-a` |
+| Client/user subject | User initiating the action | `user-42` |
+| Calling service | Workload calling the backend | `orders-service` |
+| Gateway/proxy | Intermediary forwarding infrastructure | `edge-gateway` |
+| Delegated actor | User on whose behalf the service acts | `user-42` with verified delegation |
+| Resource owner/tenant | Owner of the accessed data | `tenant-a` |
 
-Backend cần biết service caller nào kết nối và, nếu nghiệp vụ yêu cầu, hành động đang được thực hiện thay mặt user nào. Một service có thể được quyền gọi endpoint nhưng không có quyền truy cập mọi tenant. User có thể được phép đọc object nhưng service caller lại không có scope cần thiết. Quyết định cuối cùng phải xét cả hai theo policy.
+The backend needs to know which calling service connected and, when business logic requires it, on whose behalf the action is executing. A service may be permitted to call an endpoint yet lack access to all tenants. A user may be allowed to read an object, yet the calling service lacks the required scope. The final decision must evaluate both per policy.
 
-Không gộp `sub`, `client_id`, `azp`, `act` hoặc tenant claim thành một trường `userId` chung mà không hiểu ngữ nghĩa token profile. Tên claim và ý nghĩa phụ thuộc authorization server/protocol; cần công bố contract và xác minh ở resource server.
+Never merge `sub`, `client_id`, `azp`, `act`, or tenant claims into a generic `userId` field without understanding the token profile's semantics. Claim names and meanings depend on the authorization server/protocol; publish a contract and verify it at the resource server.
 
-## 10. Bảo vệ client certificate context qua TLS termination
+## 10. Protecting client certificate context across TLS termination
 
-Một số kiến trúc kết thúc mTLS tại edge proxy rồi chuyển thông tin certificate của client tới backend bằng header như `X-Forwarded-Client-Cert`. Đây là dữ liệu nhạy cảm vì backend có thể dùng nó để nhận diện workload hoặc đối tác.
+Some architectures terminate mTLS at the edge proxy and forward client certificate details to the backend via headers like `X-Forwarded-Client-Cert`. This is sensitive data because the backend may rely on it to identify workloads or partners.
 
-Nếu dùng cơ chế này:
+If using this approach:
 
-1. Edge proxy phải thực sự xác minh client certificate trong TLS handshake theo CA, expiry, EKU và trust policy.
-2. Proxy phải xóa mọi XFCC/client-certificate header do client gửi trước khi tạo metadata mới.
-3. Proxy phải cấu hình rõ mức thông tin được forward, ví dụ subject/SAN/fingerprint, tránh gửi toàn bộ certificate hoặc thông tin không cần thiết.
-4. Backend chỉ nhận kết nối từ proxy được xác minh, tốt nhất có mTLS trên chặng proxy-to-backend.
-5. Backend chỉ tin XFCC từ peer proxy được phép và xác minh format/issuer context theo contract.
-6. Không xem header certificate là bằng chứng độc lập nếu bất kỳ caller nào cũng có thể kết nối trực tiếp backend.
+1. The edge proxy must actually verify the client certificate during the TLS handshake against CA, expiry, EKU, and trust policies.
+2. The proxy must strip any client-sent XFCC/client-certificate headers before generating fresh metadata.
+3. The proxy must explicitly configure the level of detail forwarded (e.g., subject/SAN/fingerprint), avoiding sending entire certificates or unneeded fields.
+4. The backend must accept connections only from verified proxies, ideally using mTLS on the proxy-to-backend leg.
+5. The backend must trust XFCC only from authorized peer proxies and validate format/issuer context per contract.
+6. Never treat certificate headers as standalone proof if any caller can connect directly to the backend.
 
-Nếu backend cần xác thực certificate độc lập, hãy triển khai mTLS end-to-end hoặc dùng workload identity. Forwarded certificate metadata không tương đương với backend tự thực hiện TLS client authentication.
+If the backend requires independent certificate authentication, implement end-to-end mTLS or use workload identity. Forwarded certificate metadata is not equivalent to the backend performing TLS client authentication itself.
 
-## 11. Hop-by-hop headers và chuẩn hóa header
+## 11. Hop-by-hop headers and header normalization
 
-Không phải header nào cũng được phép chuyển tiếp qua proxy. HTTP có các hop-by-hop header như `Connection`, `Keep-Alive`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer`, `Transfer-Encoding` và `Upgrade` (theo ngữ cảnh giao thức). Proxy phải xử lý đúng các header này thay vì chuyển tiếp nguyên trạng như end-to-end metadata.
+Not every header may be forwarded across proxies. HTTP defines hop-by-hop headers such as `Connection`, `Keep-Alive`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer`, `Transfer-Encoding`, and `Upgrade` (depending on protocol context). Proxies must process these headers properly rather than forwarding them verbatim as end-to-end metadata.
 
-Header `Connection` có thể liệt kê thêm header tùy chỉnh chỉ có ý nghĩa ở một hop; proxy cần loại bỏ cả những header được liệt kê đó trước khi forward. Nếu không, metadata hoặc control header dành riêng cho một hop có thể lọt sang backend.
+The `Connection` header can also list custom headers meaningful only to a single hop; the proxy must strip those nominated headers before forwarding. Otherwise, hop-specific metadata or control headers could leak into the backend.
 
-### Header duplicate và request smuggling
+### Duplicate headers and request smuggling
 
-Các proxy có thể diễn giải header trùng, tên header khác chữ hoa/thường, khoảng trắng hoặc xung đột `Content-Length`/`Transfer-Encoding` khác nhau. Sự không thống nhất giữa edge và backend có thể tạo request smuggling hoặc khiến hai lớp áp dụng policy trên hai request khác nhau.
+Proxies may interpret duplicate headers, header name casing, whitespace, or conflicting `Content-Length`/`Transfer-Encoding` differently. Disagreement between edge and backend can enable request smuggling or cause two layers to enforce policies on two different requests.
 
-Hãy:
+Measures:
 
-- Chuẩn hóa header ở edge theo HTTP parser được hỗ trợ.
-- Từ chối request có framing mơ hồ hoặc header quan trọng bị lặp không hợp lệ.
-- Không tự nối các giá trị header nhạy cảm theo cách không được contract quy định.
-- Giới hạn tổng kích thước và số lượng header.
-- Cập nhật proxy/server để xử lý đúng HTTP/1.1, HTTP/2 và chuyển đổi giao thức.
-- Kiểm thử behavior khi gateway chuyển HTTP/2 xuống HTTP/1.1 hoặc ngược lại.
+- Normalize headers at the edge using a supported HTTP parser.
+- Reject requests with ambiguous framing or invalid duplicate critical headers.
+- Never join sensitive header values arbitrarily outside the defined contract.
+- Cap total header bytes and header counts.
+- Keep proxies/servers updated to handle HTTP/1.1, HTTP/2, and protocol translation properly.
+- Test behavior when the gateway downgrades HTTP/2 to HTTP/1.1 or vice versa.
 
-Đối với identity/forwarding header, nên có một nguồn chuẩn duy nhất và một quy tắc duplicate rõ ràng. Nếu nhận nhiều giá trị không mong đợi, từ chối hoặc chuẩn hóa tại trust boundary; không để từng tầng tự chọn giá trị khác nhau.
+For identity/forwarding headers, enforce a single canonical source and an explicit duplicate rule. If unexpected multiple values arrive, reject or normalize at the trust boundary; never let each layer pick a different value.
 
-## 12. Không nhầm trace context với identity context
+## 12. Never confuse trace context with identity context
 
-`traceparent`, `tracestate`, `X-Request-Id` hoặc correlation ID giúp nối request qua nhiều service. Chúng không chứng minh ai đang gọi và không cấp quyền.
+`traceparent`, `tracestate`, `X-Request-Id`, or correlation IDs help stitch requests across services. They do not prove who is calling and grant zero permissions.
 
-Client có thể tự gửi trace ID hoặc request ID. Hệ thống có thể chấp nhận chúng sau khi validate định dạng/độ dài hoặc tạo ID mới tại edge. Không dùng trace ID làm session ID, authorization token hoặc khóa để truy cập log nhạy cảm.
+Clients may supply trace IDs or request IDs. The system can accept them after validating format/length or generate fresh IDs at the edge. Never use trace IDs as session IDs, authorization tokens, or keys to access sensitive logs.
 
-Khi chuyển tiếp trace context:
+When propagating trace context:
 
-- Tuân theo W3C Trace Context hoặc contract tracing đã chọn.
-- Giới hạn kích thước và loại bỏ giá trị malformed.
-- Không đưa user email, token hoặc dữ liệu cá nhân vào `tracestate`/baggage.
-- Có thể tạo trace mới hoặc đánh dấu context không tin cậy theo chính sách khi nhận từ internet.
-- Ghi identity đã xác minh vào log/tracing attributes riêng, không lấy từ trace header.
+- Follow W3C Trace Context or your chosen tracing contract.
+- Cap size and reject malformed values.
+- Never place user emails, tokens, or personal data in `tracestate`/baggage.
+- Optionally generate a fresh trace or mark context untrusted per policy when arriving from the Internet.
+- Record verified identities in separate log/tracing attributes, never extracted from trace headers.
 
-## 13. Cấu hình Spring Boot để xử lý forwarded headers
+## 13. Configuring Spring Boot to handle forwarded headers
 
-Spring Boot hỗ trợ các chiến lược xử lý forwarded headers qua `server.forward-headers-strategy`. Ví dụ:
+Spring Boot supports forwarded-header strategies via `server.forward-headers-strategy`. Example:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Các giá trị phổ biến gồm `none`, `native` và `framework`:
+Common values include `none`, `native`, and `framework`:
 
-- `none`: không bật cơ chế xử lý forwarded headers tự động.
-- `native`: dùng khả năng của web server/container, ví dụ Tomcat RemoteIpValve khi được cấu hình.
-- `framework`: dùng cơ chế xử lý forwarded headers của Spring Framework.
+- `none`: disables automatic forwarded-header handling.
+- `native`: uses the web server/container's native support, such as Tomcat's `RemoteIpValve` when configured.
+- `framework`: uses Spring Framework's forwarded-header processing.
 
-Chọn chiến lược phù hợp với proxy/container và xác minh behavior bằng integration test. Không bật đồng thời nhiều lớp xử lý mà không hiểu thứ tự, vì header có thể bị xử lý hai lần hoặc tạo kết quả khác dự kiến.
+Choose the strategy matching your proxy/container and verify behavior with integration tests. Avoid enabling multiple processing layers simultaneously without understanding ordering, as headers can be processed twice or produce unintended results.
 
-### Ranh giới tin cậy quan trọng hơn property
+### Trust boundaries matter more than properties
 
-Property trên không tự xác định proxy nào đáng tin trong mọi deployment. Nếu ứng dụng có thể được truy cập trực tiếp từ internet hoặc từ workload không tin cậy, attacker có thể gửi `X-Forwarded-For`, `X-Forwarded-Proto` hoặc `Forwarded` giả. Hãy:
+This property alone does not define which proxies are trusted across every deployment. If the application is reachable directly from the Internet or untrusted workloads, attackers can send fake `X-Forwarded-For`, `X-Forwarded-Proto`, or `Forwarded` headers. Therefore:
 
-- Chỉ expose backend qua proxy/gateway được quản lý; chặn direct access bằng network policy/firewall/security group.
-- Cấu hình proxy đầu tiên xóa header giả mạo và tạo lại giá trị tin cậy.
-- Cấu hình trusted proxy ranges/hops tại container nếu cơ chế native hỗ trợ.
-- Không dùng forwarded metadata để xác thực user hoặc cấp role.
-- Kiểm tra `request.getRemoteAddr()`, `getScheme()`, `isSecure()`, `getServerName()` và URL được tạo trong môi trường có proxy thật.
+- Expose backends only through managed proxies/gateways; block direct access with network policies/firewalls/security groups.
+- Configure the first proxy to strip forged headers and regenerate trusted values.
+- Configure trusted proxy ranges/hops at the container when native support allows.
+- Never use forwarded metadata to authenticate users or grant roles.
+- Verify `request.getRemoteAddr()`, `getScheme()`, `isSecure()`, `getServerName()`, and generated URLs behind a real proxy.
 
-Với Tomcat, `RemoteIpValve` có thể dùng `internalProxies`, `remoteIpHeader` và `protocolHeader`. Cần giới hạn `internalProxies` theo topology thực tế; không dùng pattern quá rộng. Chi tiết property phụ thuộc phiên bản Spring Boot/Tomcat và cần đối chiếu cấu hình đang dùng.
+With Tomcat, `RemoteIpValve` can use `internalProxies`, `remoteIpHeader`, and `protocolHeader`. Restrict `internalProxies` to actual topology; never use overly broad patterns. Exact property names depend on Spring Boot/Tomcat versions and should be checked against your active configuration.
 
-## 14. Ví dụ cấu hình gateway theo nguyên tắc
+## 14. Principle-based gateway configuration example
 
-Pseudo configuration sau mô tả logic cần có, không phải cú pháp dành cho một sản phẩm gateway cụ thể:
+The following pseudoconfiguration illustrates the required logic, not syntax for a specific gateway product:
 
 ```text
 on request from client:
     peer = socket.remoteAddress
 
-    # Không nhận forwarding context tự khai báo từ internet.
+    # Reject self-declared forwarding context from the Internet.
     remove request headers:
         Forwarded
         X-Forwarded-For
@@ -361,95 +361,95 @@ on request from client:
     connect to backend over protected network/mTLS
 ```
 
-Nếu có load balancer phía trước gateway, `peer` mà gateway nhìn thấy có thể là load balancer. Khi đó chỉ nhận context từ load balancer nếu gateway xác minh được nguồn kết nối và load balancer đã xóa/ghi đè header đầu vào. Trust chain phải được cấu hình rõ từ edge tới backend, không chỉ dựa vào tên header.
+If a load balancer sits in front of the gateway, the `peer` observed by the gateway may be the load balancer. In that case, accept context from the load balancer only if the gateway verifies the connection source and the load balancer stripped/overwrote inbound headers. The trust chain must be configured explicitly from edge to backend, never relying on header names alone.
 
-Gateway có thể chuyển token đã xác minh hoặc delegated token tới backend theo contract. Nếu chuyển identity context bằng header riêng, cần chữ ký hoặc một cơ chế bảo vệ tính toàn vẹn và backend phải xác minh nguồn trước khi sử dụng.
+The gateway can forward verified tokens or delegated tokens to the backend per contract. If passing identity context via dedicated headers, require signatures or an integrity-protection mechanism, and ensure the backend verifies the source before trusting it.
 
-## 15. Bảo vệ chặng proxy-to-backend
+## 15. Protecting the proxy-to-backend leg
 
-Ngay cả khi edge đã tạo header đúng, chặng tới backend vẫn cần được bảo vệ. Nếu bất kỳ workload nào trong mạng có thể gọi backend và tự đặt `X-User-Id`, `X-Forwarded-For` hoặc XFCC, trust boundary đã bị phá vỡ.
+Even when the edge constructs headers accurately, the leg to the backend still requires protection. If any workload on the network can call the backend directly and set `X-User-Id`, `X-Forwarded-For`, or XFCC, the trust boundary is broken.
 
-Các kiểm soát nên kết hợp:
+Combine these controls:
 
-- Network policy/firewall chỉ cho phép proxy/gateway cần thiết kết nối backend.
-- mTLS hoặc workload identity để backend xác minh caller là gateway/service được phép.
-- Backend xác minh token/audience/scope hoặc signed assertion nếu cần user context.
-- Gateway xóa header client-supplied và chuẩn hóa metadata trước khi forward.
-- Backend không có listener public/direct path bỏ qua gateway nếu policy dựa vào edge.
-- Mỗi service vẫn thực hiện authorization theo endpoint, object, tenant và nghiệp vụ.
+- Network policies/firewalls allowing only necessary proxies/gateways to reach the backend.
+- mTLS or workload identity so the backend verifies callers are permitted gateways/services.
+- Backend verification of token/audience/scopes or signed assertions when user context is needed.
+- Gateway stripping of client-supplied headers and metadata normalization prior to forwarding.
+- No public listeners or direct paths on the backend bypassing the gateway when policy relies on the edge.
+- Every service still enforcing endpoint, object, tenant, and business authorization.
 
-Không coi mTLS là thay thế authorization. Certificate của gateway chứng minh caller kỹ thuật; nó không tự chứng minh user cuối có quyền đọc một object cụ thể.
+Never mistake mTLS for authorization. A gateway certificate proves the technical caller; it does not prove an end user has permission to read a specific object.
 
-## 16. Ảnh hưởng tới cookie, redirect và URL sinh ra
+## 16. Impact on cookies, redirects, and generated URLs
 
-Ứng dụng có thể tạo absolute URL dựa trên scheme/host/path mà nó nhìn thấy. Nếu forwarded context sai, các lỗi có thể gồm:
+Applications often construct absolute URLs from observed scheme/host/path. Flawed forwarded context can cause:
 
-- Redirect từ HTTPS về HTTP, làm giảm bảo vệ hoặc tạo vòng redirect.
-- Link xác minh tài khoản/reset password trỏ tới domain attacker kiểm soát nếu host header bị tin.
-- OAuth/OIDC redirect URI hoặc callback không khớp allowlist.
-- Cookie thiếu `Secure` vì backend nghĩ request dùng HTTP.
-- Cookie có `Path` sai sau khi gateway rewrite prefix.
-- CORS hoặc origin validation dựa trên host/proto giả mạo.
+- Redirects downgrading from HTTPS to HTTP, weakening protections or causing redirect loops.
+- Account verification/password-reset links pointing to attacker-controlled domains if host headers are trusted.
+- OAuth/OIDC redirect URIs or callbacks failing allowlist checks.
+- Cookies missing `Secure` because the backend believes the request arrived over HTTP.
+- Cookies receiving incorrect `Path` values after gateway prefix rewrites.
+- CORS or origin validation relying on spoofed host/proto headers.
 
-Không dùng forwarded host để tự động mở rộng danh sách allowed origin hoặc callback. Cấu hình public base URL rõ ràng cho các luồng nhạy cảm. Với cookie, thiết lập thuộc tính bảo mật trực tiếp và kiểm thử qua HTTPS termination thật.
+Never use forwarded hosts to dynamically expand allowed origin or callback lists. Configure explicit public base URLs for sensitive flows. For cookies, set security attributes explicitly and test through real HTTPS termination.
 
-## 17. Kiểm thử preserve identity context
+## 17. Testing preserved identity context
 
-Kiểm thử cần chạy qua toàn bộ chuỗi proxy, không chỉ gọi controller bằng MockMvc. Các tình huống quan trọng:
+Tests must run across the entire proxy chain, not just MockMvc controller tests. Key scenarios:
 
-| Nhóm | Ca kiểm thử |
+| Category | Test case |
 |---|---|
-| Spoofing | Client gửi `X-Forwarded-For: 127.0.0.1`, `X-Role: ADMIN` hoặc `X-User-Id` giả |
-| Direct access | Gọi backend không qua gateway; forwarded headers phải bị bỏ qua hoặc kết nối bị chặn |
-| Proxy chain | Một, hai và nhiều hop; xác định đúng client IP theo trusted proxy list |
-| Untrusted peer | Request từ IP không thuộc trusted proxy nhưng có forwarding header |
-| Duplicate header | Lặp `Forwarded`, `X-Forwarded-For`, `Host` hoặc identity header |
-| Host/scheme | Host lạ, HTTPS termination, HTTP nội bộ, redirect và secure cookie |
-| Path rewrite | Prefix bị strip, encoded slash, dot segment và double encoding |
-| Credential forwarding | Authorization/cookie không bị gửi sang origin khác hoặc audience sai |
-| Client certificate | XFCC giả từ client bị xóa; chỉ certificate metadata từ proxy tin cậy được nhận |
-| Header parsing | IPv6, quoted string, comma chain, khoảng trắng và giá trị malformed |
-| HTTP protocol | HTTP/2-to-HTTP/1.1, hop-by-hop header và framing bất thường |
-| Trace context | Trace ID giả không tạo quyền; baggage không chứa secret |
-| Audit/rate limit | Client IP và actor được ghi đúng nguồn; không thể bypass limit bằng header giả |
+| Spoofing | Client sends forged `X-Forwarded-For: 127.0.0.1`, `X-Role: ADMIN`, or `X-User-Id` |
+| Direct access | Call backend bypassing gateway; forwarding headers must be ignored or connection blocked |
+| Proxy chain | Single, double, and multi-hop chains; resolve true client IP per trusted proxy list |
+| Untrusted peer | Request from non-trusted IP carrying forwarding headers |
+| Duplicate headers | Repeated `Forwarded`, `X-Forwarded-For`, `Host`, or identity headers |
+| Host/scheme | Unknown hosts, HTTPS termination, internal HTTP, redirects, and secure cookies |
+| Path rewrite | Stripped prefixes, encoded slashes, dot segments, and double encoding |
+| Credential forwarding | `Authorization`/cookies never sent to wrong origins or wrong audiences |
+| Client certificates | Client-sent fake XFCC stripped; only certificate metadata from trusted proxies accepted |
+| Header parsing | IPv6, quoted strings, comma chains, whitespace, and malformed values |
+| HTTP protocol | HTTP/2-to-HTTP/1.1, hop-by-hop headers, and anomalous framing |
+| Trace context | Forged trace IDs grant no permissions; baggage contains no secrets |
+| Audit/rate limit | Client IP and actor logged from accurate sources; limits cannot be bypassed via forged headers |
 
-Kiểm thử phải xác nhận cả giá trị ứng dụng nhìn thấy và quyết định authorization. Ví dụ, request spoof `X-Role: ADMIN` không được trả dữ liệu admin; request direct-to-backend không được tự tạo user context; host lạ không được xuất hiện trong reset link.
+Tests must verify both what the application observes and its authorization outcomes. For example, a request spoofing `X-Role: ADMIN` must not return admin data; direct-to-backend requests must not establish user context; unknown hosts must not appear in reset links.
 
-## 18. Giám sát và điều tra
+## 18. Monitoring and forensics
 
-Log có thể ghi các trường đã chuẩn hóa:
+Logs should record normalized fields:
 
-- Socket peer/proxy identity và nguồn forwarding context.
-- Client IP đã tính theo trusted proxy chain, kèm độ tin cậy/nguồn.
-- Scheme, host và public path đã được xác minh.
-- Caller service identity, user subject và tenant lấy từ credential đã xác minh.
-- Route template, method, status, policy decision và request/trace ID.
-- Số hop proxy hoặc trạng thái forwarding header malformed/duplicate.
+- Socket peer/proxy identity and source of forwarding context.
+- Resolved client IP along the trusted proxy chain, plus confidence/source.
+- Verified scheme, host, and public path.
+- Calling service identity, user subject, and tenant derived from verified credentials.
+- Route template, method, status, policy decision, and request/trace ID.
+- Proxy hop count or malformed/duplicate forwarding header flags.
 
-Không ghi raw access token, cookie, API key, private key hoặc toàn bộ XFCC nếu không cần. Không dùng IP/header chưa xác minh làm dữ liệu duy nhất để điều tra hoặc ra quyết định khóa tài khoản.
+Never log raw access tokens, cookies, API keys, private keys, or full XFCC payloads unnecessarily. Never rely on unverified IPs/headers as the sole basis for investigations or account lockouts.
 
-Nên cảnh báo khi backend nhận request từ peer ngoài trust list, có forwarding header bất thường, host ngoài allowlist, direct access bypass gateway, user context không khớp token hoặc số lượng request bị từ chối do malformed header tăng đột biến. Log phải phân biệt rõ `observed client IP` với `authenticated subject`.
+Alert when backends receive calls from peers outside the trust list, anomalous forwarding headers, hosts outside the allowlist, direct access bypassing the gateway, user contexts mismatching tokens, or spikes in rejections from malformed headers. Logs must clearly separate `observed client IP` from `authenticated subject`.
 
-## 19. Checklist preserve identity context qua proxy an toàn
+## 19. Checklist for preserving identity context safely across proxies
 
-- [ ] Xác định rõ trust boundary và danh sách proxy/gateway được phép tạo forwarding metadata.
-- [ ] Edge proxy xóa hoặc ghi đè forwarding header do client gửi vào.
-- [ ] Backend chỉ đọc forwarded metadata khi peer là proxy đã xác minh.
-- [ ] `X-Forwarded-For` được xử lý theo trust chain; không mặc định lấy phần tử đầu tiên.
-- [ ] Trusted proxy ranges/hops cụ thể, không tin toàn bộ private network.
-- [ ] Scheme và host được kiểm tra; không tạo URL nhạy cảm từ host tùy ý.
-- [ ] Path/prefix rewrite được chuẩn hóa nhất quán giữa gateway và authorization layer.
-- [ ] User identity không được tin từ `X-User-Id`, `X-Role` hoặc `X-Tenant-Id` tự khai báo.
-- [ ] Token được xác minh tại resource server hoặc được exchange thành token đúng audience/scope.
-- [ ] Service identity và user identity được phân biệt; delegation có tính toàn vẹn.
-- [ ] XFCC/client certificate header chỉ được tin từ proxy đã xác minh và đã xóa giá trị client gửi.
-- [ ] Hop-by-hop và duplicate headers được xử lý đúng; request framing mơ hồ bị từ chối.
-- [ ] Trace/correlation ID không được dùng làm credential hoặc authorization input.
-- [ ] Backend được bảo vệ khỏi direct access; proxy-to-backend dùng network control và mTLS/workload identity khi phù hợp.
-- [ ] Spring/container forwarded-header strategy được cấu hình một lần và kiểm thử theo topology thực tế.
-- [ ] Có test spoofing, multi-hop, IPv6, host injection, path rewrite và direct backend access.
-- [ ] Log phân biệt proxy peer, client IP quan sát được, service principal và user subject.
+- [ ] Clearly define trust boundaries and the list of proxies/gateways permitted to emit forwarding metadata.
+- [ ] Edge proxies strip or overwrite client-supplied forwarding headers.
+- [ ] Backends read forwarded metadata only when the peer is a verified proxy.
+- [ ] `X-Forwarded-For` is parsed along the trust chain; never blindly take the first element.
+- [ ] Trusted proxy ranges/hops are explicit, never trusting entire private networks.
+- [ ] Scheme and host are validated; never construct sensitive URLs from arbitrary hosts.
+- [ ] Path/prefix rewrites are normalized identically between gateway and authorization layer.
+- [ ] User identity is never trusted from self-declared `X-User-Id`, `X-Role`, or `X-Tenant-Id`.
+- [ ] Tokens are verified at the resource server or exchanged for tokens with matching audience/scopes.
+- [ ] Service identity and user identity are kept distinct; delegation carries integrity protection.
+- [ ] XFCC/client-certificate headers are trusted only from verified proxies that stripped client values.
+- [ ] Hop-by-hop and duplicate headers are handled properly; ambiguous request framing is rejected.
+- [ ] Trace/correlation IDs are never used as credentials or authorization inputs.
+- [ ] Backends are shielded from direct access; proxy-to-backend legs use network controls and mTLS/workload identity where appropriate.
+- [ ] Spring/container forwarded-header strategies are configured once and tested against actual topology.
+- [ ] Tests cover spoofing, multi-hop chains, IPv6, host injection, path rewrites, and direct backend access.
+- [ ] Logs distinguish proxy peers, observed client IPs, service principals, and user subjects.
 
-## Kết luận
+## Conclusion
 
-Proxy làm thay đổi địa chỉ peer, scheme, host và đôi khi cả path mà backend nhìn thấy. Forwarded headers giúp khôi phục context của request gốc, nhưng chỉ an toàn khi được tạo và chuyển tiếp qua một trust chain rõ ràng. Hãy xóa metadata do client tự khai báo tại edge, xác minh từng proxy, xử lý `X-Forwarded-For` theo danh sách trusted proxy, kiểm tra host/scheme/path và bảo vệ chặng proxy-to-backend. User identity phải đến từ token/session hoặc assertion có thể xác minh; client IP, trace ID và header tùy chỉnh không phải credential. Khi các lớp gateway, container và ứng dụng dùng cùng một contract và được kiểm thử xuyên suốt, hệ thống có thể giữ context chính xác mà không biến proxy thành đường giả mạo danh tính.
+Proxies alter the peer address, scheme, host, and sometimes the path seen by backends. Forwarded headers help restore original request context, yet remain safe only when created and propagated across an explicit trust chain. Strip self-declared metadata at the edge, authenticate each proxy, parse `X-Forwarded-For` via trusted proxy lists, validate hosts/schemes/paths, and secure the proxy-to-backend leg. User identity must derive from verifiable tokens, sessions, or assertions; client IPs, trace IDs, and custom headers are not credentials. When gateway, container, and application layers share one contract and undergo end-to-end testing, systems preserve context accurately without turning proxies into identity-spoofing vectors.

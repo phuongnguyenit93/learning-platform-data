@@ -1,147 +1,147 @@
-# Role assignment policy: chính sách gán vai trò
+# Role assignment policy
 
-## 1. Gán role là thay đổi quyền, không phải sửa hồ sơ thông thường
+## 1. Assigning a role is a permission change, not an ordinary profile edit
 
-Một nhân viên hỗ trợ có quyền cập nhật tài khoản người dùng. API dùng chung một DTO cho tên hiển thị, phòng ban và danh sách role. Nhân viên gửi thêm `roles = ["FINANCE_APPROVER"]` cho chính mình, sau đó duyệt các đề nghị mà trước đó họ không được phép duyệt.
+A support staff member has permission to update user accounts. The API uses a single DTO for display name, department, and role list. The staff member submits `roles = ["FINANCE_APPROVER"]` for themselves, then approves requests they were previously not allowed to approve.
 
-Lỗ hổng nằm ở việc coi gán role như một thao tác cập nhật dữ liệu thông thường. Khi một assignment có thể tạo quyền duyệt, chi trả hoặc quản trị, chính thao tác tạo assignment là một hành động nghiệp vụ nhạy cảm.
+The vulnerability lies in treating role assignment as a routine data update. When an assignment can grant approval, disbursement, or administrative permissions, creating that assignment is itself a sensitive business action.
 
-**Role assignment policy** quy định ai được yêu cầu, phê duyệt, kích hoạt, thay đổi hoặc thu hồi một vai trò cho chủ thể nào, trong phạm vi nào, với điều kiện và thời hạn nào.
+**Role assignment policy** governs who may request, approve, activate, modify, or revoke a role for which subject, in which scope, and under what conditions and validity period.
 
-Trong bảo vệ logic nghiệp vụ, chính sách này cần ngăn các đường như:
+In protecting business logic, this policy must block paths such as:
 
-- Tự cấp hoặc cấp chéo quyền đặc biệt để bỏ qua phê duyệt.
-- Gán role đúng tên nhưng mở rộng tenant, phòng ban, hạn mức hoặc thời hạn.
-- Cấp quyền gián tiếp qua group, role kế thừa hoặc chỉnh sửa định nghĩa role.
-- Dùng yêu cầu đã duyệt cho một assignment có nội dung khác.
-- Tạo tổ hợp quyền xung đột qua hai request đồng thời.
-- Thu hồi một assignment nhưng nhầm tưởng mọi quyền hiệu lực đã biến mất.
+- Self-granting or cross-granting special permissions to bypass approval.
+- Assigning the right role name while expanding tenant, department, limits, or duration.
+- Granting permissions indirectly via groups, role inheritance, or editing role definitions.
+- Reusing an approved request for an assignment with different contents.
+- Creating conflicting permission combinations through two concurrent requests.
+- Revoking an assignment while mistakenly assuming all effective permissions have disappeared.
 
-Một thiết kế đầy đủ phải kiểm soát cả lúc cấp quyền và lúc quyền đó được sử dụng. Gán đúng role không tự bảo đảm mọi hành động trên mọi đối tượng đều được phép.
+A complete design must enforce controls both when granting permissions and when those permissions are used. Assigning the right role does not guarantee that every action on every object is allowed.
 
-## 2. Phân biệt quyền sử dụng role và quyền quản trị assignment
+## 2. Distinguishing permission to use a role from permission to manage assignments
 
-### 2.1. Có role không đồng nghĩa được cấp role đó
+### 2.1. Holding a role does not imply permission to grant that role
 
-Người có `EXPENSE_APPROVER` được thực hiện một số hành động duyệt theo policy. Điều đó không tự cho phép họ gán `EXPENSE_APPROVER` cho người khác.
+A person with `EXPENSE_APPROVER` may perform certain approval actions under policy. That does not automatically allow them to assign `EXPENSE_APPROVER` to others.
 
-Ngược lại, một người được giao quản trị assignment có thể được phép cấp role duyệt trong phạm vi cụ thể mà bản thân họ không được dùng quyền duyệt. Đây là cách tách mặt quản trị quyền khỏi mặt thực hiện nghiệp vụ.
+Conversely, someone delegated assignment administration may be allowed to grant an approval role within a specific scope without being allowed to use approval permissions themselves. This separates permission administration from business execution.
 
-Không nên dùng quy tắc đơn giản “chỉ được cấp role mình đang có” làm toàn bộ chính sách. Nó có thể vừa chặn quản trị hợp lệ, vừa cho người giữ role nhạy cảm tùy tiện nhân rộng quyền của mình.
+Do not use the simplistic rule “may only grant roles one already holds” as the entire policy. It can both block legitimate administration and allow holders of sensitive roles to arbitrarily replicate their own privileges.
 
-| Khả năng | Câu hỏi cần trả lời |
+| Capability | Question to answer |
 |---|---|
-| Dùng quyền nghiệp vụ | Chủ thể có được duyệt hồ sơ này không? |
-| Yêu cầu role | Chủ thể có được gửi đề nghị cấp role này cho đối tượng đó không? |
-| Phê duyệt cấp role | Ai độc lập và có thẩm quyền chấp nhận assignment này? |
-| Kích hoạt assignment | Ai hoặc service nào được đưa đề nghị đã duyệt vào hiệu lực? |
-| Sửa/thu hồi | Ai được đổi phạm vi, gia hạn, đình chỉ hoặc thu hồi? |
-| Sửa định nghĩa role | Ai được thay các permission mà role mang theo? |
+| Exercise business permissions | May the subject approve this record? |
+| Request a role | May the subject submit an assignment request for this role on that target? |
+| Approve role grant | Who is independent and authorized to accept this assignment? |
+| Activate an assignment | Who or which service may put an approved request into effect? |
+| Edit/revoke | Who may change scope, extend, suspend, or revoke? |
+| Edit role definition | Who may change the permissions a role carries? |
 
-Các quyền trên không tự suy ra lẫn nhau.
+These permissions do not imply one another.
 
-### 2.2. Không suy quyền quản trị từ tên hoặc thứ bậc hiển thị
+### 2.2. Do not infer administrative authority from display names or titles
 
-Tên như `ADMIN`, `MANAGER`, `SENIOR_APPROVER` không phải bằng chứng rằng role này được gán mọi role khác. Cần cấu hình hoặc policy quản trị rõ ràng.
+Names like `ADMIN`, `MANAGER`, or `SENIOR_APPROVER` are not evidence that a role may assign every other role. Explicit administrative configuration or policy is required.
 
-Một role kế thừa permission nghiệp vụ cũng không mặc định kế thừa quyền gán role. Nếu hệ thống cho phép kế thừa quyền quản trị, phải mô tả và rà soát phần đó như một khả năng đặc quyền.
+A role inheriting business permissions also does not inherently inherit role-assignment permissions. If the system allows inheriting administrative permissions, that part must be documented and reviewed as a privileged capability.
 
-## 3. Định nghĩa một assignment có đủ ngữ nghĩa
+## 3. Defining an assignment with complete semantics
 
-Một assignment không nên chỉ là cặp `userId → roleName` nếu quyền phụ thuộc tenant, phạm vi và thời gian.
+An assignment should not be merely a `userId → roleName` pair if permissions depend on tenant, scope, and time.
 
-| Thành phần | Ý nghĩa minh họa |
+| Component | Illustrative meaning |
 |---|---|
-| Chủ thể nhận | Tài khoản người dùng, service identity hoặc nguồn kế thừa được hỗ trợ |
-| Tenant | Không gian tổ chức mà assignment có hiệu lực |
-| Role | Định danh ổn định và ngữ nghĩa role được áp dụng |
-| Phạm vi | Phòng ban, đơn vị, dự án hoặc nhóm tài nguyên được phép |
-| Ràng buộc | Hạn mức, loại tiền, loại hồ sơ hoặc điều kiện bổ sung |
-| Thời gian | Bắt đầu, kết thúc và các giới hạn gia hạn |
-| Nguồn | Gán trực tiếp, group, ủy quyền hoặc quy trình provisioning |
-| Căn cứ | Yêu cầu nghiệp vụ, quyết định duyệt và phiên bản policy liên quan |
-| Trạng thái | Đang xin, đã duyệt, có hiệu lực, bị đình chỉ, hết hạn hoặc thu hồi |
+| Recipient subject | User account, service identity, or supported inheritance source |
+| Tenant | Organizational space where the assignment is effective |
+| Role | Stable identifier and applied role semantics |
+| Scope | Permitted department, unit, project, or resource group |
+| Constraints | Amount limit, currency, record type, or additional conditions |
+| Time window | Start, end, and renewal bounds |
+| Source | Direct grant, group, delegation, or provisioning workflow |
+| Basis | Business request, approval decision, and relevant policy version |
+| State | Requested, approved, active, suspended, expired, or revoked |
 
-Không diễn giải một scope thiếu hoặc `null` thành toàn hệ thống trừ khi đó là hành vi được định nghĩa rõ và được cấp quyền tương ứng. Mặc định mở rộng phạm vi là một đường leo thang phổ biến.
+Do not interpret a missing or `null` scope as system-wide unless that is explicitly defined behavior and appropriately authorized. Implicitly widening scope is a common escalation path.
 
-### 3.1. Giữ các ràng buộc theo từng assignment
+### 3.1. Keep constraints bound per assignment
 
-Giả sử cùng một người có:
+Suppose the same person has:
 
 ```text
-Assignment A: APPROVER, phòng A, tối đa 10 triệu VND
-Assignment B: APPROVER, phòng B, tối đa 1 triệu VND
+Assignment A: APPROVER, department A, max 10 million VND
+Assignment B: APPROVER, department B, max 1 million VND
 ```
 
-Nếu ứng dụng gộp thành `departments = {A, B}` và `maxLimit = 10 triệu`, người đó có thể được duyệt 10 triệu ở phòng B, vượt nội dung đã cấp.
+If the application merges these into `departments = {A, B}` and `maxLimit = 10 million`, that person could approve 10 million in department B, exceeding what was granted.
 
-Cần giữ các điều kiện đi cùng nhau:
+Conditions must stay bound together:
 
 ```text
-(phòng A AND số tiền <= 10 triệu)
+(department A AND amount <= 10 million)
 OR
-(phòng B AND số tiền <= 1 triệu)
+(department B AND amount <= 1 million)
 ```
 
-Sau đó vẫn áp dụng các điều kiện bắt buộc chung như không tự duyệt. Không tách các thuộc tính của nhiều assignment rồi kết hợp lại thành một quyền rộng hơn từng assignment ban đầu.
+Then still apply shared mandatory conditions such as no self-approval. Never detach attributes from multiple assignments and recombine them into a broader permission than any individual assignment granted.
 
-### 3.2. Định danh role và ngữ nghĩa phiên bản
+### 3.2. Role identifier and version semantics
 
-Cần biết assignment theo định nghĩa role hiện hành hay ghim vào một phiên bản được duyệt:
+It must be clear whether an assignment follows the current role definition or pins an approved version:
 
-- Nếu theo định nghĩa hiện hành, sửa role có thể mở rộng quyền của toàn bộ người đang giữ role đó.
-- Nếu ghim phiên bản, việc chuyển sang định nghĩa mới cần luồng cập nhật rõ ràng; các điều kiện thu hồi hoặc hạn chế hiện hành cũng không được vô tình bỏ qua.
+- If it tracks the current definition, editing the role can expand permissions for everyone holding that role.
+- If it pins a version, moving to a new definition requires an explicit update flow; active revocations or current restrictions must also never be accidentally bypassed.
 
-Không có một lựa chọn đúng cho mọi hệ thống. Điều quan trọng là không để hai phần ứng dụng hiểu assignment theo hai cách khác nhau.
+No single choice fits every system. What matters is preventing two parts of the application from interpreting assignments in two different ways.
 
-## 4. Các điều kiện của chính sách gán role
+## 4. Conditions of a role assignment policy
 
-Một quyết định gán role mới thường cần:
+A new role-assignment decision typically requires:
 
 ```text
-người thực hiện đã được xác thực
-AND có quyền quản trị assignment cụ thể
-AND role thuộc danh mục được phép cấp
-AND đối tượng nhận đủ điều kiện trong đúng tenant
-AND scope và constraints nằm trong phạm vi quản trị
-AND thời hạn đáp ứng giới hạn
-AND không vi phạm xung đột nhiệm vụ
-AND có đủ phê duyệt theo mức rủi ro
-AND nội dung kích hoạt khớp nội dung đã duyệt
+actor is authenticated
+AND has specific assignment-management authority
+AND role belongs to the grantable catalog
+AND recipient is eligible in the exact tenant
+AND scope and constraints lie within administrative authority
+AND duration meets limits
+AND does not violate separation of duties
+AND has sufficient approvals per risk level
+AND activated content matches approved content
 ```
 
-### 4.1. Ai được cấp role nào cho ai?
+### 4.1. Who may grant which role to whom?
 
-Một ma trận minh họa:
+An illustrative matrix:
 
-| Chủ thể quản trị | Role có thể quản trị | Đối tượng/phạm vi | Điều kiện |
+| Administrative subject | Manageable roles | Target/scope | Conditions |
 |---|---|---|---|
-| Quản trị phòng ban | Role tác nghiệp được liệt kê | Thành viên hợp lệ của phòng được giao | Không vượt phạm vi phòng; giới hạn thời hạn |
-| Quản trị quyền cấp tenant | Role trong catalog của tenant | Chủ thể thuộc tenant | Role nhạy cảm cần quy trình duyệt độc lập |
-| Service provisioning | Những assignment được hợp đồng tích hợp cho phép | Chủ thể và nguồn dữ liệu đã xác minh | Không tự mở rộng catalog, scope hoặc thời hạn |
-| Người dùng tự phục vụ | Role rủi ro thấp được công bố | Chính mình theo điều kiện đã định | Không có nghĩa được tự kích hoạt role đặc quyền |
+| Department administrator | Listed operational roles | Valid members of assigned department | Must not exceed department scope; duration bounded |
+| Tenant-level permission admin | Roles in tenant catalog | Subjects belonging to tenant | Sensitive roles require independent approval workflow |
+| Provisioning service | Assignments permitted by integration contract | Verified subjects and data sources | Cannot self-expand catalog, scope, or duration |
+| Self-service user | Published low-risk roles | Self under defined conditions | Does not mean self-activating privileged roles |
 
-Đây là ví dụ chính sách, không phải đặc quyền mặc định của các chức danh trên.
+These are policy examples, not default privileges of the titles above.
 
-### 4.2. Điều kiện của người nhận
+### 4.2. Recipient eligibility
 
-Cần xét membership, loại chủ thể, trạng thái tài khoản và các điều kiện cần thiết của role. Một tài khoản tồn tại không có nghĩa được nhận mọi vai trò trong mọi tenant.
+Consider membership, subject type, account status, and role prerequisites. An existing account does not mean it may receive every role in every tenant.
 
-Nếu role dành cho người chịu trách nhiệm phê duyệt, không tự gán nó cho một service account rồi tính service đó như một người duyệt độc lập. Nếu có role cho tự động hóa, định nghĩa riêng khả năng và phạm vi của nó.
+If a role is meant for human approvers, do not assign it to a service account and treat that service as an independent human approver. If automation needs a role, define its capabilities and scope separately.
 
-Nếu chính sách xung đột áp dụng theo người, cần liên kết các tài khoản cùng danh tính. Kiểm tra từng account riêng có thể để một người giữ hai vai trò bị cấm qua hai tài khoản.
+If conflict policy applies per person, link accounts belonging to the same identity. Checking each account separately can let one person hold two forbidden roles across two accounts.
 
-### 4.3. Cấp đúng scope và hạn mức
+### 4.3. Granting accurate scope and limits
 
-Quản trị viên của phòng A không được gán role phòng B chỉ vì cả hai phòng cùng tenant. Mọi định danh trong scope phải tồn tại, thuộc phạm vi phù hợp và được quyền quản trị.
+An administrator of department A must not grant roles in department B merely because both departments are in the same tenant. Every identifier in scope must exist, belong to the appropriate scope, and fall under administrative authority.
 
-Nếu có hạn mức theo tiền tệ, phải giữ loại tiền cùng hạn mức. Không coi một con số không có đơn vị là hạn mức chung cho mọi loại tiền.
+If limits are currency-denominated, keep currency paired with the limit. Do not treat a unitless number as a universal limit across all currencies.
 
-Các scope động như “mọi phòng hiện tại và tương lai” có tác động khác danh sách phòng cụ thể. Nếu hỗ trợ, phải định nghĩa rõ và yêu cầu thẩm quyền tương ứng; không để wildcard xuất hiện như giá trị mặc định tiện lợi.
+Dynamic scopes like “all current and future departments” have different impact from an explicit department list. If supported, define them clearly and require corresponding authority; never allow wildcards as a convenient default.
 
-## 5. Vòng đời yêu cầu và kích hoạt assignment
+## 5. Assignment request and activation lifecycle
 
-Một quy trình có duyệt có thể dùng:
+An approval-gated workflow may use:
 
 ```mermaid
 stateDiagram-v2
@@ -155,39 +155,39 @@ stateDiagram-v2
     ACTIVE --> EXPIRED: reachExpiry
 ```
 
-Sơ đồ chỉ minh họa các trạng thái chính. Nếu có lịch bắt đầu trong tương lai hoặc đình chỉ tạm thời, cần thêm ngữ nghĩa phù hợp thay vì ép vào một cờ `enabled` mơ hồ.
+The diagram illustrates only the main states. If future start schedules or temporary suspensions exist, add appropriate semantics rather than overloading an ambiguous `enabled` flag.
 
-### 5.1. Phê duyệt một đặc tả xác định
+### 5.1. Approving a concrete specification
 
-Quyết định duyệt phải gắn với nội dung cụ thể:
+The approval decision must bind to specific contents:
 
 ```text
-tenant + chủ thể nhận + role và phiên bản liên quan
-+ scope + constraints + thời gian
-+ loại nguồn/ủy quyền nếu có
+tenant + recipient subject + role and related version
++ scope + constraints + time window
++ source/delegation type if applicable
 ```
 
-Có thể đóng băng đặc tả và tính digest phía server từ biểu diễn chuẩn hóa. Quyết định tham chiếu đúng đặc tả đó.
+The specification can be frozen and a server-side digest computed from a canonical representation. The decision references that exact specification.
 
-Không cho đổi người nhận, mở scope, bỏ `expiresAt` hoặc nâng hạn mức sau khi đã được duyệt mà vẫn dùng approval cũ. Chỉnh sửa làm thay đổi nội dung cần duyệt phải đi qua luồng sửa/duyệt lại theo policy.
+Do not allow changing the recipient, widening scope, removing `expiresAt`, or raising limits after approval while reusing the old approval. Edits altering approvable content must go through a re-edit/re-approval flow per policy.
 
-### 5.2. Đã duyệt chưa có nghĩa được kích hoạt vô điều kiện
+### 5.2. Approved does not mean unconditionally activatable
 
-Giữa phê duyệt và kích hoạt, người nhận có thể rời tenant, role có thể thay đổi hoặc xuất hiện xung đột với assignment khác.
+Between approval and activation, the recipient might leave the tenant, the role might change, or a conflict with another assignment might arise.
 
-Trong ví dụ của bài, kích hoạt phải kiểm tra lại điều kiện hiện hành bắt buộc và xác nhận định nghĩa role vẫn phù hợp với nội dung đã duyệt. Nếu không, dừng hoặc yêu cầu đánh giá lại theo quy tắc chuyển phiên bản.
+In this lesson's example, activation must re-check mandatory current conditions and confirm the role definition still matches the approved content. If not, stop or require re-evaluation according to version-transition rules.
 
-Nếu một hệ thống coi phê duyệt là ủy nhiệm kích hoạt có thời hạn, cần mô tả phạm vi và điều kiện bảo lưu của ủy nhiệm đó. Không ngầm coi mọi approval là quyền cấp role vĩnh viễn.
+If a system treats approval as a time-bounded activation delegation, document the scope and retention conditions of that delegation. Never implicitly treat every approval as a perpetual role-grant authorization.
 
-### 5.3. Tự yêu cầu khác với tự phê duyệt
+### 5.3. Self-requesting differs from self-approving
 
-Người dùng có thể được gửi đề nghị cấp quyền cho chính mình. Điều đó không tự cho phép họ chấp nhận đề nghị của mình.
+Users may be allowed to submit a request for access for themselves. That does not allow them to approve their own request.
 
-Với role nhạy cảm cần độc lập, kiểm tra danh tính người yêu cầu và người duyệt theo policy, kể cả tài khoản phụ hoặc ủy quyền. Service kích hoạt sau duyệt phải giữ được nguồn yêu cầu và quyết định, không ghi giả rằng service là bên duy nhất liên quan.
+For sensitive roles requiring independence, verify the requester and approver identities per policy, including secondary accounts or delegations. A service activating after approval must preserve the original requester and decision, rather than falsely recording the service as the sole actor involved.
 
-## 6. Thiết kế API và ranh giới đầu vào
+## 6. API design and input boundaries
 
-Một API yêu cầu gán role có thể nhận:
+A role assignment request API might accept:
 
 ```http
 POST /tenants/{tenantId}/role-assignment-requests
@@ -208,13 +208,13 @@ Content-Type: application/json
 }
 ```
 
-Body thể hiện điều được đề nghị, không phải nội dung máy chủ bắt buộc chấp nhận. Server xác minh tenant, chủ thể, role, scope, hạn mức và giới hạn thời gian; sau đó chốt đặc tả có phiên bản.
+The body expresses what is requested, not content the server must blindly accept. The server verifies tenant, subject, role, scope, limit, and duration bounds, then locks in a versioned specification.
 
-Nếu dùng khoảng thời gian tương đối, cần quy định mốc tính và chốt thời gian tương ứng trong đặc tả. Không tính lại một cách tùy tiện ở mỗi lần retry làm hạn cuối liên tục bị đẩy ra xa.
+If relative durations are used, specify the anchor timestamp and lock the resulting timestamps into the specification. Do not recompute them arbitrarily on each retry, pushing the deadline further and further out.
 
-### 6.1. Không dùng endpoint cập nhật người dùng để gán đặc quyền
+### 6.1. Do not use user-profile update endpoints to grant privileges
 
-Các trường như role, scope quản trị, trạng thái duyệt, người cấp và căn cứ ủy quyền cần được bảo vệ bằng hợp đồng lệnh riêng.
+Fields such as roles, administrative scopes, approval state, grantor, and delegation basis must be protected by dedicated command contracts.
 
 ```text
 updateUserProfile
@@ -225,93 +225,93 @@ extendRoleAssignment
 revokeRoleAssignment
 ```
 
-Tên hàm chỉ giúp biểu đạt ý định. Bảo vệ thực tế vẫn nằm ở policy phía server và việc không có đường ghi khác bỏ qua policy đó.
+Method names only express intent. Real protection still lies in server-side policies and the absence of alternative write paths bypassing those policies.
 
-### 6.2. Chỉnh assignment là một hành động quản trị mới
+### 6.2. Editing an assignment is a new administrative action
 
-Mở thêm phòng ban, tăng hạn mức, đổi người nhận, cho phép ủy quyền tiếp hoặc gia hạn đều có thể mở rộng quyền. Không cho sửa chúng bằng một permission chung như `assignment:write` mà không kiểm tra ý nghĩa thay đổi.
+Adding departments, raising limits, changing the recipient, allowing further delegation, or extending duration can all expand permissions. Do not allow editing them under a generic `assignment:write` permission without checking what the change means.
 
-Một lần sửa để giảm scope có thể có yêu cầu khác lần mở rộng scope, nhưng cả hai cần thẩm quyền và dấu vết đúng thiết kế. Không suy rằng mọi thay đổi field đều có cùng mức rủi ro.
+An edit that narrows scope may have different requirements from one that widens scope, yet both require authority and an audit trail as designed. Do not assume every field change carries the same risk level.
 
-### 6.3. Định danh từ client không phải bằng chứng quản trị
+### 6.3. Client-supplied identifiers are not administrative evidence
 
-`grantorId`, `approvedBy`, `status = ACTIVE` hoặc `policyVersion` client gửi không tự xác lập quyền. Máy chủ xác định người thực hiện từ ngữ cảnh đã xác thực, kiểm tra quyết định lưu phía server và nạp policy có thẩm quyền.
+Client-sent `grantorId`, `approvedBy`, `status = ACTIVE`, or `policyVersion` do not establish authority. The server determines the actor from authenticated context, checks server-stored decisions, and loads authoritative policies.
 
-Một header người dùng được service chuyển tiếp cũng phải có cơ chế xác minh nguồn và phạm vi. Không cho service có quyền rộng trở thành đường cấp role hộ mọi danh tính do request tùy ý khai.
+A user header forwarded by a service must also have source and scope verification. Do not allow a broadly privileged service to become a role-granting proxy for arbitrary client-asserted identities.
 
-## 7. Role kế thừa, group và các đường mở rộng quyền gián tiếp
+## 7. Inherited roles, groups, and indirect permission-expansion paths
 
-### 7.1. Gán group có thể tương đương gán role
+### 7.1. Group membership can be equivalent to role assignment
 
-Nếu group `finance-reviewers` mang role duyệt, thêm một người vào group là một hành động làm thay đổi quyền hiệu lực. Không thể chỉ bảo vệ API gán role trực tiếp rồi để API quản lý group mở rộng quyền không kiểm soát.
+If the `finance-reviewers` group carries an approval role, adding someone to that group changes effective permissions. You cannot protect only direct role-assignment APIs while leaving group-management APIs to expand permissions unchecked.
 
-Cần xét:
+Consider:
 
-- Ai được thêm/xóa thành viên group có đặc quyền.
-- Group nào được mang role nào.
-- Điều kiện eligibility và xung đột của thành viên hiện tại và thành viên mới.
-- Quyền kế thừa qua group lồng nhau nếu được hỗ trợ.
-- Phạm vi, thời hạn và nguồn provisioning của membership.
+- Who may add/remove members of privileged groups.
+- Which groups may carry which roles.
+- Eligibility and conflict conditions of current and new members.
+- Inherited permissions via nested groups if supported.
+- Scope, duration, and provisioning source of membership.
 
-Nếu gán role cho một group lớn, phải biết thay đổi sẽ cấp quyền cho những ai theo ngữ nghĩa hệ thống. Không coi group là một chủ thể đơn giản để bỏ qua kiểm tra các ảnh hưởng bắt buộc.
+When assigning a role to a large group, know who will gain permissions under system semantics. Do not treat a group as a simple subject to skip mandatory impact checks.
 
-### 7.2. Sửa định nghĩa role cũng là thay đổi quyền hiệu lực
+### 7.2. Editing role definitions also changes effective permissions
 
-Một quản trị viên không thể gán `PAYMENT_APPROVER` cho mình, nhưng có thể thêm permission duyệt vào role `REPORT_VIEWER` mà họ đang giữ. Nếu chỉ kiểm soát assignment, họ vẫn leo thang được.
+An administrator might be unable to assign `PAYMENT_APPROVER` to themselves, yet be able to add approval permission to `REPORT_VIEWER`, which they already hold. Controlling assignments alone still lets them escalate.
 
-Vì vậy, quản trị định nghĩa role, quyền gán role và quyền sửa membership cần được xem trong cùng mô hình đe dọa. Thay role hiện hành có thể ảnh hưởng tất cả người đang giữ, làm phát sinh quyền nhạy cảm hoặc xung đột nhiệm vụ mới.
+Therefore, role-definition management, role-assignment authority, and membership-editing authority must be evaluated within the same threat model. Modifying an active role can impact everyone holding it, introducing sensitive permissions or new duty conflicts.
 
-Quy trình thay đổi cần đánh giá tác động theo ngữ nghĩa phiên bản đã chọn. Không chỉ kiểm tra eligibility ở ngày đầu gán role rồi bỏ qua mọi thay đổi sau đó.
+The change workflow must assess impact under the chosen versioning semantics. Do not check eligibility only on the day the role is assigned and ignore all subsequent changes.
 
-### 7.3. Không dùng role hierarchy như đường vòng quản trị
+### 7.3. Do not use role hierarchy as an administrative bypass
 
-Nếu role A kế thừa B, thêm cạnh kế thừa có thể cấp toàn bộ quyền của B cho người giữ A. Cần kiểm soát người sửa quan hệ và kiểm tra các giới hạn liên quan.
+If role A inherits B, adding an inheritance edge can grant all of B's permissions to holders of A. Control who may edit relationships and verify associated bounds.
 
-Nếu cấu trúc được thiết kế là đồ thị không chu trình, phải chặn chu trình và xử lý dữ liệu hỏng đúng cách. Quan trọng hơn, kiểm tra quyền hiệu lực sau thay đổi, không chỉ xem tên role trực tiếp được ghi trên user.
+If the structure is designed as an acyclic graph, block cycles and handle corrupt data properly. More importantly, inspect effective permissions after changes rather than only checking direct role names recorded on the user.
 
-### 7.4. Ủy quyền tiếp phải có giới hạn
+### 7.4. Sub-delegation must be bounded
 
-Không mặc định một người nhận role được phép cấp hoặc ủy quyền tiếp role đó. Khả năng ủy quyền phải được cấp rõ.
+Do not assume a role recipient may grant or sub-delegate that role. Delegation capability must be granted explicitly.
 
-Nếu hỗ trợ chuỗi ủy quyền, quyền con không được vượt phạm vi, ràng buộc và thời hạn mà chuỗi cho phép. Cần định nghĩa thu hồi quyền cha ảnh hưởng quyền con ra sao; không để chuỗi tạo quyền tồn tại độc lập ngoài ý định ban đầu.
+If delegation chains are supported, child permissions must not exceed the scope, constraints, and duration allowed by the chain. Define how revoking a parent right affects child rights; never leave chains creating permissions that persist independently beyond original intent.
 
-Điều này khác với một quản trị viên được giao quyền cấp role bằng chính sách quản trị riêng. Hai nguồn thẩm quyền không nên bị trộn thành một cơ chế “có quyền là được truyền quyền”.
+This differs from an administrator authorized to grant roles under a separate administrative policy. Those two authority sources should not be conflated into a “having a permission lets you pass it on” mechanism.
 
-## 8. Phân tách nhiệm vụ trong việc gán role
+## 8. Separation of duties in role assignment
 
-### 8.1. Tổ hợp role bị cấm
+### 8.1. Forbidden role combinations
 
-Một chính sách có thể cấm cùng một người giữ đồng thời quyền sửa policy và quyền phê duyệt ngoại lệ của chính policy đó. Kiểm tra phải xét quyền hiệu lực, gồm gán trực tiếp, group, kế thừa và các nguồn được hỗ trợ.
+A policy might forbid the same person from simultaneously holding permission to edit a policy and permission to approve exceptions to that same policy. Checks must evaluate effective permissions—including direct grants, groups, inheritance, and supported sources.
 
-Nếu chỉ kiểm tra danh sách role trực tiếp của account đích, một người có thể nhận role xung đột qua account khác hoặc qua group.
+Checking only the target account's direct role list lets someone receive conflicting roles via another account or via a group.
 
-Phạm vi xung đột phải rõ: cùng tenant, cùng đơn vị hay toàn tổ chức. Không biến một quy tắc chỉ áp dụng trong một phạm vi thành lệnh cấm quá rộng, hoặc dùng việc đổi tenant để vượt một quy tắc vốn toàn cục.
+Conflict scope must be explicit: same tenant, same unit, or organization-wide. Do not turn a single-scope rule into an overly broad ban, nor allow switching tenants to bypass a global rule.
 
-### 8.2. Quy tắc gán role không thay thế maker–checker theo hồ sơ
+### 8.2. Assignment rules do not replace per-record maker–checker
 
-Một người có thể được giữ cả role lập và role duyệt để làm việc trên hồ sơ khác nhau. Hệ thống vẫn phải cấm họ tự duyệt hồ sơ của mình nếu đó là bất biến nghiệp vụ.
+A person may hold both creation and approval roles to work across different records. The system must still forbid them from self-approving their own record if that is a business invariant.
 
-Không cố mã hóa mọi quan hệ theo từng hồ sơ thành hàng nghìn role tĩnh. Gán role cung cấp khả năng nền; quyền theo đối tượng và trạng thái quyết định có được thực hiện một hành động cụ thể hay không.
+Do not try to encode every per-record relationship into thousands of static roles. Role assignment provides baseline capabilities; object-level permissions and state decide whether a specific action may proceed.
 
-### 8.3. Người quản trị không mặc định được tự cấp quyền nhạy cảm
+### 8.3. Administrators do not inherently self-grant sensitive permissions
 
-Nếu policy yêu cầu độc lập, quyền quản trị assignment cũng phải chịu điều kiện chống tự cấp hoặc tự duyệt yêu cầu của mình. Tài khoản quản trị và tài khoản tác nghiệp cùng người không tự tạo thành hai chủ thể độc lập.
+If policy requires independence, assignment-management authority must also be subject to anti-self-grant and anti-self-approval rules. An admin account and an operational account belonging to the same person do not constitute two independent subjects.
 
-Ngoại lệ, nếu có, phải được định nghĩa riêng với phạm vi và audit rõ ràng. Không dùng `force = true`, lỗi tải policy hoặc một service account chung để âm thầm bỏ qua điều kiện.
+Exceptions, if any, must be explicitly defined with clear scope and audit. Never use `force = true`, policy-loading errors, or a shared service account to silently bypass conditions.
 
-## 9. Transaction và minh họa kích hoạt bằng Java
+## 9. Transactions and Java activation illustration
 
-### 9.1. Bảo vệ quyết định tới lúc ghi assignment
+### 9.1. Protecting the decision until the assignment is written
 
-Một lỗi cạnh tranh có thể xảy ra khi hai transaction đều thấy người dùng chưa có role xung đột, rồi mỗi transaction cấp một role khác nhau. Hai hàng mới có thể không vi phạm ràng buộc duy nhất đơn giản nhưng tổng quyền sau commit lại bị cấm.
+A race condition can occur when two transactions both observe that the user has no conflicting role, and each grants a different role. Two new rows might violate no simple unique constraint, yet post-commit total permissions are forbidden.
 
-Cần cơ chế bảo vệ phạm vi quyền hiệu lực đang được kiểm tra, như khóa bản ghi điều phối theo danh tính/tenant, kiểm soát phiên bản hoặc thiết kế đồng bộ phù hợp. Các đường sửa group, role graph và policy liên quan cũng phải được xét trong giao thức đó.
+A mechanism is needed to protect the effective-permission scope being evaluated—such as locking a coordination record by identity/tenant, version control, or appropriate synchronization. Group, role-graph, and policy edit paths must also be accounted for in that protocol.
 
-Khóa một hàng assignment chưa tồn tại không tự giải quyết bất biến trên nhiều nguồn quyền. Transaction đọc thông thường cũng không tự bảo đảm không có thay đổi xen vào.
+Locking a nonexistent assignment row does not solve cross-source invariants. Ordinary read transactions also do not prevent interleaved changes.
 
-### 9.2. Ví dụ service xử lý kích hoạt mới
+### 9.2. Illustrative service handling new activation
 
-Mã sau minh họa các hợp đồng tích hợp, không phải ứng dụng hoàn chỉnh. Nhánh idempotency đã xác định đây là lệnh kích hoạt mới.
+The following code illustrates integration contracts, not a complete application. An idempotency branch has already determined this is a new activation command.
 
 ```java
 record ActivateAssignmentCommand(
@@ -359,183 +359,183 @@ AssignmentReceipt activate(
 }
 ```
 
-Các hợp đồng quan trọng:
+Key contracts:
 
-- `lockForActivation` nạp yêu cầu đúng tenant và giữ các bảo vệ cần thiết cho nguồn quyền/phiên bản theo giao thức của ứng dụng. Tên hàm không tự bảo đảm mọi bảng và hệ thống ngoài đều được khóa.
-- `requireActivationAuthority` không chỉ kiểm tra người gọi có role đích; nó xác minh quyền quản trị hoặc ủy nhiệm kích hoạt cụ thể.
-- `approvedSpec` là dữ liệu đã đóng băng phía server. Digest client chỉ được đối chiếu, không dùng làm nội dung có thẩm quyền.
-- `requireCurrentEligibility` kiểm tra membership, loại chủ thể, thời gian và các điều kiện hiện hành bắt buộc.
-- Scope và constraints được kiểm tra theo thẩm quyền cấp đã xác định; không mở rộng chúng khi ánh xạ DTO.
-- Kiểm tra xung đột dựa trên quyền hiệu lực và danh tính theo policy, không chỉ một bảng role trực tiếp.
-- Assignment, tiến trình yêu cầu, phiên bản quyền, audit thành công và outbox bắt buộc cùng transaction nếu muốn có tính nguyên tử như mô tả.
-- Lỗi ghi hoặc vi phạm điều kiện phải rollback theo hợp đồng transaction manager.
+- `lockForActivation` loads the request for the exact tenant and holds the protections needed for permission sources/versions under the application's protocol. The method name alone does not guarantee all tables and external systems are locked.
+- `requireActivationAuthority` checks not merely whether the caller holds the target role; it verifies specific administrative or activation-delegation authority.
+- `approvedSpec` is server-frozen data. The client digest is only matched against it, never used as authoritative content.
+- `requireCurrentEligibility` checks membership, subject type, time window, and mandatory current conditions.
+- Scope and constraints are checked against established grant authority; never widen them during DTO mapping.
+- Conflict checks rely on effective permissions and identity per policy, not solely a direct role table.
+- Assignment, request progress, authority version, successful audit, and outbox must share the same transaction to achieve the described atomicity.
+- Write failures or condition violations must roll back according to the transaction manager's contract.
 
-Nếu không thể xác lập một điều kiện phân quyền bắt buộc, không được cấp role mặc định. Lỗi dependency cần được phân biệt với từ chối chính sách nhưng cả hai đều không cho kích hoạt trái phép.
+If a mandatory authorization condition cannot be established, never grant the role by default. Dependency errors must be distinguished from policy denials, though neither permits unauthorized activation.
 
-### 9.3. Ràng buộc và gửi lại lệnh
+### 9.3. Constraints and command retries
 
-Có thể dùng ràng buộc duy nhất theo tenant và yêu cầu nguồn để ngăn một yêu cầu kích hoạt thành nhiều assignment trái ý định:
+A unique constraint per tenant and source request can prevent one request from activating into multiple unintended assignments:
 
 ```sql
 UNIQUE (tenant_id, source_assignment_request_id)
 ```
 
-Đây không phải ràng buộc đầy đủ cho mọi mô hình. Nó không tự kiểm tra xung đột role, scope hoặc khoảng thời gian chồng lấn.
+This is not a complete constraint for every model. It does not check role conflicts, scopes, or overlapping time windows.
 
-Khi mất response sau commit, gửi lại cùng lệnh cần trả kết quả theo hợp đồng, không tạo thêm assignment. Nhánh replay vẫn kiểm tra quyền nhận kết quả hiện tại và không chạy lại transition như một lệnh mới.
+When a response is lost after commit, resending the same command must return the result per contract without creating another assignment. The replay branch still checks current authority to read the result and does not re-run the transition as a new command.
 
-## 10. Thời hạn, gia hạn, thu hồi và quyền hiệu lực còn lại
+## 10. Duration, renewal, revocation, and remaining effective permissions
 
-### 10.1. Hết hạn phải được thực thi ở đường sử dụng
+### 10.1. Expiration must be enforced on the usage path
 
-Job nền có thể cập nhật trạng thái từ `ACTIVE` sang `EXPIRED` để phục vụ quản trị. Nhưng nếu job chạy trễ, quyền không được tiếp tục dùng chỉ vì cột trạng thái vẫn là `ACTIVE`.
+A background job can update state from `ACTIVE` to `EXPIRED` for administration. However, if the job runs late, permissions must not remain usable merely because the status column still says `ACTIVE`.
 
-Quyết định sử dụng assignment cần đối chiếu thời gian hiệu lực theo đồng hồ và giả định thời gian đã chọn. Không dùng thời gian client khai để kéo dài quyền.
+Assignment-usage decisions must compare validity windows against the chosen clock and timing assumptions. Never use client-reported time to extend permissions.
 
-### 10.2. Gia hạn là một lần mở rộng thẩm quyền
+### 10.2. Renewal is a new authority expansion
 
-Gia hạn cần kiểm tra lại ai được cho phép, người nhận còn đủ điều kiện không, scope/hạn mức có đổi không và có cần phê duyệt mới không.
+Renewal must re-verify who is authorized, whether the recipient remains eligible, whether scope/limits changed, and whether a new approval is needed.
 
-Không để mỗi lần refresh hoặc retry tự đặt lại thời hạn. Với quyền tạm thời, có thể cần giới hạn tổng thời gian và số lần gia hạn theo chính sách; nếu có, phải kiểm tra trên lịch sử phù hợp.
+Do not let every refresh or retry reset the expiration time. For temporary permissions, policy may limit total duration and renewal count; if so, check against appropriate history.
 
-### 10.3. Thu hồi assignment khác với thu hồi mọi quyền của chủ thể
+### 10.3. Revoking an assignment differs from revoking all of a subject's permissions
 
-Một người có role trực tiếp và qua group. Xóa assignment trực tiếp không làm nguồn group biến mất.
+Someone holds a role directly and via a group. Deleting the direct assignment does not eliminate the group source.
 
-Response và giao diện quản trị cần diễn đạt đúng: “assignment đã thu hồi” không nhất thiết là “người dùng không còn khả năng này”. Cần khả năng giải thích các nguồn quyền còn hiệu lực khi người quản trị có quyền xem.
+Responses and admin UIs must state this accurately: “assignment revoked” does not necessarily mean “the user no longer has this capability.” Provide explainability of remaining effective sources for authorized administrators.
 
-Nếu mục tiêu là chặn mọi hoạt động trong tenant, có thể cần cơ chế membership hoặc trạng thái chủ thể áp dụng lên tất cả nguồn theo policy. Không thực hiện việc đó bằng giả định rằng chỉ tồn tại một hàng role.
+If the goal is blocking all activity in a tenant, a membership or subject-status mechanism applying across all sources per policy may be needed. Do not attempt that by assuming only one role row exists.
 
-### 10.4. Token và cache phải phản ánh thay đổi
+### 10.4. Tokens and caches must reflect changes
 
-Thu hồi trong cơ sở dữ liệu nhưng cache hoặc token còn được tin vô hạn sẽ khiến assignment tiếp tục có tác dụng. Cần tăng phiên bản quyền, invalidation và kiểm tra độ mới theo mức cam kết của hành động.
+Revoking in the database while caches or tokens remain trusted indefinitely leaves the assignment effective. Advance authority versions, invalidate caches, and verify freshness according to the action's consistency guarantees.
 
-TTL và event bất đồng bộ không tự bảo đảm thu hồi tức thời. Nếu nghiệp vụ yêu cầu ngăn commit sau khi thu hồi đã commit, đường quản trị và đường thực thi cần giao thức nhất quán đủ mạnh.
+TTLs and async events do not by themselves guarantee immediate revocation. If business rules require blocking commits after a revocation commits, administrative and execution paths need a sufficiently strong consistency protocol.
 
-### 10.5. Quyết định lịch sử không biến mất
+### 10.5. Historical decisions do not disappear
 
-Người duyệt bị thu hồi role không làm một quyết định đã xảy ra tự biến thành chưa từng tồn tại. Các hành động chưa thực thi cần xử lý theo policy hiện hành; operation đã gửi ra ngoài cần đối soát hoặc bù trừ phù hợp.
+An approver losing a role does not make a past decision cease to exist. Unexecuted actions must follow current policy; externally dispatched operations require appropriate reconciliation or compensation.
 
-Không xóa lịch sử assignment/approval để che nguồn quyền đã dùng. Lưu các sự kiện thay đổi giúp giải thích ai đã có quyền gì tại thời điểm quyết định.
+Do not delete assignment/approval history to hide which permission source was used. Persisting change events explains who held what permissions at decision time.
 
-## 11. Policy thay đổi, provisioning và các đường đặc quyền
+## 11. Policy changes, provisioning, and privileged paths
 
-### 11.1. Mọi đường thay đổi quyền phải có cùng ngữ nghĩa
+### 11.1. All permission-change paths must share the same semantics
 
-Cổng quản trị, API nội bộ, import, đồng bộ danh tính và job sửa dữ liệu đều có thể thay quyền hiệu lực. Không bảo vệ một giao diện rồi mặc định các nguồn còn lại đáng tin tuyệt đối.
+Admin portals, internal APIs, imports, identity sync, and data-fix jobs can all alter effective permissions. Do not secure one UI while assuming all remaining sources are unconditionally trustworthy.
 
-Một nguồn provisioning cần hợp đồng rõ về tenant, loại chủ thể, role, scope và quyền sửa/thu hồi. Không nhận tên group bên ngoài rồi tự ánh xạ thành quyền quản trị toàn hệ thống mà không kiểm tra.
+A provisioning source needs an explicit contract for tenant, subject type, role, scope, and edit/revoke authority. Never ingest an external group name and blindly map it to system-wide administrative permissions.
 
-### 11.2. Thay policy trong khi yêu cầu đang chờ
+### 11.2. Policy changes while a request is pending
 
-Cần xác định yêu cầu cũ được xét theo policy nào, điều kiện nào phải kiểm tra hiện tại và thay đổi nào bắt buộc duyệt lại.
+Define which policy governs pending requests, which conditions require current checks, and which changes force re-approval.
 
-Ví dụ role được bổ sung quyền chi trả sau khi một yêu cầu gán role đã được duyệt. Không tự kích hoạt theo nội dung rộng hơn nếu approval chỉ bao phủ định nghĩa trước đó. Cần quy tắc phiên bản hoặc đánh giá lại rõ ràng.
+For instance, a role gains disbursement permission after an assignment request was approved. Do not auto-activate under the broader content if approval covered only the prior definition. Clear versioning or re-evaluation rules are required.
 
-Ghim policy cũ để giải thích lịch sử không đồng nghĩa cho phép bỏ qua một lệnh thu hồi hoặc điều kiện bảo vệ hiện hành.
+Pinning an old policy to explain history does not mean allowing it to bypass an active revocation or current protective guard.
 
-### 11.3. Khả năng quản trị role là một đường leo thang cần đánh giá
+### 11.3. Role administration is an escalation path to evaluate
 
-Một người có thể không trực tiếp duyệt được hồ sơ nhưng có thể cấp role cho đồng minh, sửa role đang giữ hoặc đổi membership để nhận quyền gián tiếp. Đánh giá rủi ro phải xét tổ hợp khả năng, không chỉ từng endpoint độc lập.
+Someone unable to directly approve records might grant roles to an ally, edit a role they hold, or change group membership to gain permissions indirectly. Risk assessments must evaluate capability combinations, not just individual endpoints in isolation.
 
-Với role rất nhạy cảm, có thể cần phê duyệt độc lập, thời hạn ngắn hoặc cơ chế kích hoạt theo nhu cầu. Các lựa chọn này cần được thiết kế theo rủi ro, không coi một nhãn `admin` là lý do miễn mọi điều kiện.
+For highly sensitive roles, independent approval, short duration, or on-demand activation may be needed. Choose these controls based on risk rather than treating an `admin` label as an exemption from all checks.
 
-### 11.4. Sửa trực tiếp cơ sở dữ liệu
+### 11.4. Direct database edits
 
-Policy ứng dụng không tự ngăn người có thể tùy ý sửa dữ liệu quyền bên dưới. Nếu đây là mối đe dọa cần bảo vệ, phải xét quyền ghi dữ liệu, công cụ vận hành, phân tách quản trị và dấu vết kiểm chứng tương ứng.
+Application policies do not automatically stop someone who can arbitrarily modify underlying permission data. If that is an in-scope threat, address write permissions, operational tooling, administrative separation, and corresponding audit trails.
 
-Một đường khẩn cấp cũng cần thẩm quyền, phạm vi và audit riêng. Không biến sự cố provisioning hoặc cache thành lý do cấp role rộng tạm thời mà không có điểm kết thúc được kiểm soát.
+An emergency path also needs its own authority, scope, and audit. Never turn a provisioning or cache incident into an excuse for broad temporary grants with no controlled end point.
 
-## 12. Audit và khả năng giải thích assignment
+## 12. Audit and assignment explainability
 
-Một bản ghi thay đổi nên cho biết:
+A change record should indicate:
 
-- Ai yêu cầu, ai phê duyệt, ai hoặc service nào kích hoạt.
-- Chủ thể nào nhận role, thuộc tenant nào.
-- Role/định nghĩa, scope, constraints và thời gian trước/sau.
-- Đặc tả và quyết định duyệt được dùng.
-- Nguồn trực tiếp, group, ủy quyền hay provisioning.
-- Phiên bản policy, quyền và request/correlation ID liên quan.
-- Lý do cấp, gia hạn, sửa hoặc thu hồi theo mức dữ liệu cần thiết.
+- Who requested, who approved, and who or which service activated.
+- Which subject received the role and in which tenant.
+- Role/definition, scope, constraints, and before/after time windows.
+- Specification and approval decision used.
+- Direct, group, delegation, or provisioning source.
+- Policy version, authority version, and related request/correlation IDs.
+- Reason for granting, renewing, editing, or revoking at the needed data granularity.
 
-Không chỉ lưu `user X updated`. Một người điều tra cần phân biệt đổi tên hiển thị với cấp quyền duyệt toàn tenant.
+Do not log merely `user X updated`. An investigator must distinguish changing a display name from granting tenant-wide approval authority.
 
-### 12.1. Giải thích nguồn quyền hiệu lực
+### 12.1. Explaining effective permission sources
 
-Khi chủ thể có một khả năng, hệ thống nên có cách truy ra assignment hoặc đường kế thừa tương ứng cho người quản trị được phép. Điều này giúp phát hiện role thừa, scope bị gộp sai và thu hồi không hết nguồn.
+When a subject has a capability, the system should let authorized administrators trace the corresponding assignment or inheritance path. This helps uncover excess roles, mis-merged scopes, and incomplete revocations.
 
-Thông tin đó cũng nhạy cảm. Không công khai toàn bộ cấu trúc role, group và người quản trị cho mọi người dùng chỉ để hỗ trợ debug.
+That information is also sensitive. Do not expose full role, group, and administrator structures to arbitrary users just to aid debugging.
 
-### 12.2. Ghi nhận từ chối
+### 12.2. Logging denials
 
-Các lần tự cấp role bị chặn, gán vượt scope, xung đột nhiệm vụ hoặc dùng đặc tả cũ cần được ghi nhận theo yêu cầu quan sát của hệ thống.
+Blocked self-grants, out-of-scope grants, duty conflicts, or stale-specification uses should be recorded according to system observability requirements.
 
-Nếu ghi audit từ chối trong transaction sẽ rollback, phải có cơ chế phù hợp để không mất dấu vết. Lỗi audit không được trở thành lý do cho phép cấp role.
+If logging denials inside a transaction would roll back, use an appropriate mechanism so traces are not lost. Audit failures must never become a reason to allow role grants.
 
-Không ghi token, secret hay dữ liệu cá nhân thừa vào log. Dùng tham chiếu và mã lý do đủ để chẩn đoán, giới hạn chi tiết response theo quyền người gọi.
+Do not log tokens, secrets, or unnecessary personal data. Use references and reason codes sufficient for diagnosis while limiting response details per caller permissions.
 
-### 12.3. Rà soát định kỳ dựa trên nhu cầu còn tồn tại
+### 12.3. Periodic reviews based on ongoing need
 
-Assignment dài hạn cần có chủ thể chịu trách nhiệm và cách xác nhận nhu cầu còn phù hợp theo chính sách tổ chức. Dọn role không dùng, kiểm tra nguồn kế thừa và xử lý nhân sự thay đổi giúp giảm quyền tích lũy.
+Long-lived assignments need an accountable owner and periodic confirmation of ongoing need per organizational policy. Cleaning unused roles, inspecting inheritance sources, and handling staff transfers curb accumulated privileges.
 
-Việc rà soát không thay thế kiểm tra realtime khi thực hiện hành động. Một quyền vừa bị thu hồi vẫn cần ngừng có tác dụng theo cam kết, không chờ kỳ rà soát tiếp theo.
+Reviews do not replace real-time checks when performing actions. A recently revoked permission must still stop taking effect per commitment rather than waiting for the next review cycle.
 
-## 13. Kiểm thử các đường gán role sai
+## 13. Testing flawed role-assignment paths
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Người giữ role nghiệp vụ tự gán role đó cho người khác nhưng không có quyền quản trị | Bị từ chối |
-| Người quản trị assignment được phép cấp role mà bản thân không được dùng | Luồng hợp lệ hoạt động theo policy quản trị |
-| Quản trị phòng A cấp scope phòng B hoặc wildcard | Không mở rộng ngoài phạm vi được phép |
-| Gán role cho chủ thể ngoài tenant hoặc membership không còn hiệu lực | Không kích hoạt trái điều kiện |
-| Người yêu cầu tự duyệt role nhạy cảm qua account khác cùng người | Không vượt điều kiện độc lập |
-| Body giả `approvedBy`, `status`, `grantorId` | Không thay thế dữ liệu có thẩm quyền |
-| Sửa scope, hạn mức hoặc thời hạn sau approval | Approval cũ không cấp quyền cho đặc tả mới |
-| Hai assignment khác scope/hạn mức | Không ghép thành quyền chéo rộng hơn từng assignment |
-| Role xung đột nhận gián tiếp qua group hoặc role kế thừa | Được xét trong quyền hiệu lực và bị chặn theo policy |
-| Hai transaction cùng cấp hai role xung đột | Không commit tổ hợp bị cấm do cùng đọc snapshot cũ |
-| Sửa định nghĩa role đã có người giữ | Đánh giá tác động và hiệu lực theo ngữ nghĩa phiên bản đã chọn |
-| Thêm người vào group có đặc quyền | Không là đường bỏ qua eligibility, scope hoặc phân tách nhiệm vụ |
-| Ủy quyền con vượt scope/thời hạn cha | Không được tạo ngoài giới hạn chuỗi cho phép |
-| Job hết hạn chạy chậm | Assignment không được dùng sau hạn chỉ vì status chưa đổi |
-| Thu hồi trực tiếp nhưng còn nguồn group | Hệ thống phản ánh đúng quyền còn lại, không báo sai đã mất hết quyền |
-| Mất response sau khi kích hoạt commit | Gửi lại không tạo assignment mới cho cùng ý định |
-| Cache hoặc token còn dữ liệu cũ sau thu hồi | Hành vi đúng cam kết độ mới, không tiếp tục cho phép vô hạn |
-| Import/provisioning thiếu nguồn hoặc xin role ngoài hợp đồng | Không fallback sang cấp role rộng hơn |
+| Business-role holder tries to assign that role to others without admin authority | Denied |
+| Assignment admin permitted to grant a role they cannot personally use | Valid flow works per administrative policy |
+| Department A admin grants department B scope or wildcard | Cannot expand beyond permitted scope |
+| Granting role to subject outside tenant or with inactive membership | Does not activate violating conditions |
+| Requester self-approves sensitive role via another account of same person | Does not bypass independence condition |
+| Forged body `approvedBy`, `status`, `grantorId` | Does not replace authoritative data |
+| Editing scope, limit, or duration after approval | Old approval does not authorize new specification |
+| Two assignments with different scopes/limits | Not merged into cross-permissions broader than each assignment |
+| Conflicting role received indirectly via group or inheritance | Included in effective permissions and blocked per policy |
+| Two transactions concurrently grant two conflicting roles | Cannot commit forbidden combination from reading stale snapshot |
+| Editing role definition already held by users | Impact and validity evaluated under chosen version semantics |
+| Adding user to privileged group | Cannot bypass eligibility, scope, or separation of duties |
+| Child delegation exceeds parent scope/duration | Cannot be created beyond allowed chain bounds |
+| Expiration job runs slowly | Assignment unusable after expiry even if status not yet updated |
+| Direct revocation while group source remains | System reflects remaining permissions accurately, does not falsely report all access gone |
+| Response lost after activation commit | Retry creates no new assignment for same intent |
+| Cache or token retains stale data after revocation | Matches committed freshness guarantee, does not allow indefinitely |
+| Import/provisioning missing source or requesting out-of-contract role | Does not fall back to granting a broader role |
 
-### 13.1. Kiểm tra dữ liệu và quyền thực tế
+### 13.1. Checking data and actual permissions
 
-Sau lệnh bị từ chối, xác nhận không có assignment có hiệu lực mới, không đổi nguồn quyền gián tiếp và không phát sự kiện làm hệ thống khác cấp quyền ngoài ý muốn.
+After a rejected command, confirm no new active assignment exists, no indirect permission source changed, and no event was emitted causing other systems to grant unintended permissions.
 
-Sau lệnh thành công, kiểm tra chủ thể, role, scope, constraints và thời gian đúng đặc tả; thử thực hiện một hành động trong scope và một hành động ngoài scope. Chỉ thấy một hàng assignment tồn tại chưa chứng minh ngữ nghĩa quyền đã đúng.
+After a successful command, verify subject, role, scope, constraints, and time window match the specification; attempt one action inside scope and one outside scope. Seeing a row in the assignment table does not prove permission semantics are right.
 
-### 13.2. Kiểm thử cạnh tranh và thời gian
+### 13.2. Concurrency and time testing
 
-Điều khiển lịch chạy để hai giao dịch cùng đọc chưa có xung đột rồi cùng xin cấp. Thử đồng thời role definition đổi, membership bị thu hồi hoặc yêu cầu bị hủy trong lúc kích hoạt.
+Control execution scheduling so two transactions both read no conflict and both request grants. Concurrently test role-definition edits, membership revocations, or request cancellations during activation.
 
-Dùng đồng hồ kiểm thử cho bắt đầu, hết hạn và gia hạn. Không chỉ chờ job chạy rồi kết luận thời hạn được bảo vệ.
+Use a test clock for start, expiration, and renewal. Do not just wait for a job to run and conclude durations are protected.
 
-Với khóa, transaction và constraint, cần kiểm thử phù hợp trên loại cơ sở dữ liệu triển khai. Với DTO và nguồn danh tính, cần kiểm thử qua ranh giới API thực sự được ứng dụng sử dụng.
+For locks, transactions, and constraints, test against the actual target database engine. For DTOs and identity sources, test across the actual API boundaries used by the application.
 
-### 13.3. Positive test để tránh chặn quá mức
+### 13.3. Positive tests to avoid over-blocking
 
-Cần có quản trị viên hợp lệ cấp đúng role/scope cho người đủ điều kiện, yêu cầu hợp lệ đi qua phê duyệt độc lập và thu hồi/gia hạn hợp lệ theo policy.
+Include valid administrators granting valid roles/scopes to eligible recipients, valid requests passing independent approval, and valid revocations/renewals per policy.
 
-Không viết test chỉ kiểm tra hệ thống trả lỗi. Một policy từ chối mọi assignment cũng không đáp ứng nghiệp vụ.
+Do not write tests that only check for error responses. A policy that rejects every assignment also fails business requirements.
 
-## 14. Tự rà soát chính sách gán role
+## 14. Self-reviewing a role assignment policy
 
-Trước khi triển khai hoặc mở rộng một loại role, hãy trả lời được:
+Before deploying or extending a role type, be able to answer:
 
-1. Ai được dùng role và ai được quản trị assignment của role đó?
-2. Chủ thể nào đủ điều kiện nhận, trong tenant và scope nào?
-3. Các constraints có được giữ theo từng assignment hay bị gộp thành quyền rộng hơn?
-4. Điều kiện về thời hạn, gia hạn, ủy quyền tiếp và thu hồi là gì?
-5. Role nhạy cảm cần ai phê duyệt và làm sao tránh tự cấp qua tài khoản phụ?
-6. Quyết định duyệt gắn với đặc tả nào, và thay đổi nào buộc duyệt lại?
-7. Group, role kế thừa, role definition và provisioning có tạo đường cấp quyền gián tiếp không được kiểm soát không?
-8. Transaction bảo vệ xung đột quyền hiệu lực trước các thay đổi đồng thời như thế nào?
-9. Thu hồi một assignment còn để lại nguồn quyền nào, và cache/token cập nhật ra sao?
-10. Có thể giải thích ai cấp quyền gì cho ai, vì sao và đến khi nào không?
+1. Who may use the role and who may administer its assignments?
+2. Which subjects are eligible, in which tenants and scopes?
+3. Are constraints preserved per assignment or merged into broader permissions?
+4. What are the rules for duration, renewal, sub-delegation, and revocation?
+5. Who must approve sensitive roles and how is self-granting via secondary accounts prevented?
+6. Which specification does an approval bind to, and which changes require re-approval?
+7. Do groups, role inheritance, role definitions, and provisioning create uncontrolled indirect grant paths?
+8. How do transactions protect effective-permission conflicts against concurrent changes?
+9. What permission sources remain after revoking one assignment, and how do caches/tokens update?
+10. Can you explain who granted what to whom, why, and until when?
 
-Một chính sách gán role tốt kiểm soát toàn bộ đường tạo và thay đổi quyền hiệu lực, thay vì chỉ bảo vệ một nút quản trị. Mỗi assignment phải có đúng chủ thể, phạm vi, ràng buộc và thời hạn, với thẩm quyền cấp được kiểm chứng và các bất biến nghiệp vụ vẫn được kiểm tra khi sử dụng.
+A sound role assignment policy controls every path that creates or alters effective permissions rather than protecting a single admin button. Every assignment must bind the right subject, scope, constraints, and validity window, with verified grant authority and business invariants still enforced at usage time.

@@ -1,46 +1,46 @@
-# Netty làm tầng truyền tải bên dưới thư viện cấp cao
+# Netty as the Transport Layer Beneath a High-Level Library
 
-Một thư viện mạng cấp cao thường muốn cung cấp cho ứng dụng các thao tác có ý nghĩa như `connect`, `sendRequest`, `subscribe`, `publish` hoặc `close`. Người dùng thư viện không nên phải tự tạo socket, ghép byte thành frame hay quản lý từng lần đọc dữ liệu. Netty có thể đảm nhiệm phần I/O bên dưới những API đó: mở kết nối, phân phối sự kiện, chuyển byte qua pipeline và quản lý tài nguyên mạng.
+A high-level networking library typically aims to provide applications with meaningful operations such as `connect`, `sendRequest`, `subscribe`, `publish`, or `close`. Users of the library should not have to manually create sockets, assemble bytes into frames, or manage individual data reads. Netty can take over the I/O underneath those APIs: opening connections, dispatching events, moving bytes through the pipeline, and managing network resources.
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, mục tiêu của lựa chọn tích hợp này là đặt Netty đúng vị trí trong kiến trúc. Netty cung cấp các primitive mạng có hiệu năng cao; thư viện cấp cao vẫn chịu trách nhiệm về giao thức, mô hình request/response, chính sách retry, xác thực ở cấp ứng dụng và API mà lập trình viên sử dụng. Ranh giới rõ ràng giúp thay đổi transport, kiểm thử giao thức và nâng cấp Netty mà ít ảnh hưởng đến người dùng thư viện.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, the goal of this integration choice is to place Netty in the right spot in the architecture. Netty provides high-performance networking primitives; the high-level library remains responsible for the protocol, request/response model, retry policies, application-level authentication, and the API developers use. A clear boundary makes it possible to swap transports, test protocols, and upgrade Netty with minimal impact on library users.
 
-## 1. Xác định ranh giới giữa Netty và thư viện
+## 1. Defining the Boundary Between Netty and the Library
 
-Hãy hình dung một thư viện RPC. Ứng dụng gọi `client.call(request)` và nhận về một kết quả bất đồng bộ. Bên dưới, thư viện mã hóa request thành frame, gửi frame qua TCP, nhận byte phản hồi, giải mã và ghép phản hồi với request đang chờ. Netty xử lý vòng đời kết nối và I/O; thư viện RPC xử lý ý nghĩa của thông điệp.
+Imagine an RPC library. The application calls `client.call(request)` and receives an asynchronous result. Underneath, the library encodes the request into a frame, sends the frame over TCP, receives response bytes, decodes them, and correlates the response with the pending request. Netty handles connection lifecycle and I/O; the RPC library handles message semantics.
 
-| Thành phần | Trách nhiệm chính | Ví dụ |
+| Component | Primary Responsibility | Example |
 |---|---|---|
-| Netty transport | I/O bất đồng bộ, `Channel`, `EventLoop`, pipeline, quản lý buffer và sự kiện kết nối | Bind cổng, connect tới máy chủ, đọc và ghi byte |
-| Adapter của thư viện | Chuyển API nội bộ thành thao tác Netty và chuyển sự kiện Netty về mô hình nội bộ | `connect`, `writeFrame`, thông báo channel đóng |
-| Protocol layer | Framing, encode/decode, phiên bản giao thức, correlation ID và ghép request/response | Đọc length prefix, tìm request đang chờ theo ID |
-| Application layer | Chính sách và hành vi mà người dùng thư viện quan sát được | Retry có điều kiện, timeout request, subscription, callback |
-| Ứng dụng sử dụng thư viện | Cấu hình và gọi API công khai | Khởi tạo client, gửi request, đóng client |
+| Netty transport | Asynchronous I/O, `Channel`, `EventLoop`, pipeline, buffer management, and connection events | Bind a port, connect to a server, read and write bytes |
+| Library adapter | Translate internal APIs into Netty operations and map Netty events to the internal model | `connect`, `writeFrame`, channel-closed notification |
+| Protocol layer | Framing, encode/decode, protocol versioning, correlation IDs, and request/response matching | Read length prefix, look up pending request by ID |
+| Application layer | Policies and behaviors observable by library users | Conditional retry, request timeout, subscriptions, callbacks |
+| Application using the library | Configure and invoke the public API | Initialize client, send request, close client |
 
-Không nên để một `ChannelHandler` quyết định nghiệp vụ như có nên retry một giao dịch hay request nào được xem là thành công. Ngược lại, tầng giao thức không nên tự tạo thread cho mỗi lần đọc socket. Những quyết định đó thuộc các lớp khác nhau và cần được nối với nhau qua một hợp đồng API có chủ đích.
+A `ChannelHandler` should not decide business logic such as whether to retry a transaction or which request counts as successful. Conversely, the protocol layer should not spawn its own thread for every socket read. Those decisions belong to different layers and should be connected through a deliberate API contract.
 
-Một ranh giới tốt thường có các đặc điểm sau:
+A well-defined boundary typically has the following characteristics:
 
-- API công khai mô tả thao tác nghiệp vụ hoặc thông điệp, không phơi bày `ChannelHandlerContext`, `ByteBuf` hay `EventLoop` nếu người dùng không cần chúng.
-- Adapter là nơi duy nhất biết chi tiết Netty như `Bootstrap`, `ChannelFuture`, `ChannelOption` và thứ tự handler.
-- Dữ liệu đi qua ranh giới có định dạng và quy tắc ownership rõ ràng. Bên nhận biết mình được mượn dữ liệu, nhận quyền sở hữu hay phải tạo bản sao.
-- Thư viện xác định rõ thread nào gọi callback, ai sở hữu `EventLoopGroup` và ai có trách nhiệm đóng tài nguyên.
+- The public API describes business or message operations and does not expose `ChannelHandlerContext`, `ByteBuf`, or `EventLoop` unless users need them.
+- The adapter is the only place that knows Netty details such as `Bootstrap`, `ChannelFuture`, `ChannelOption`, and handler ordering.
+- Data crossing the boundary has a clear format and ownership rules. The receiver knows whether it is borrowing data, taking ownership, or must make a copy.
+- The library clearly specifies which thread invokes callbacks, who owns the `EventLoopGroup`, and who is responsible for closing resources.
 
-## 2. Chọn kiểu tích hợp phù hợp
+## 2. Choosing the Right Integration Style
 
-Không phải thư viện nào cũng cần cùng một mức độ trừu tượng. Có thể chọn một trong các kiểu sau, tùy mục tiêu và phạm vi người dùng.
+Not every library needs the same level of abstraction. You can choose one of the following styles depending on goals and user scope.
 
-| Kiểu tích hợp | Khi phù hợp | Đánh đổi |
+| Integration Style | When Appropriate | Trade-offs |
 |---|---|---|
-| Dùng Netty trực tiếp trong toàn bộ thư viện | Thư viện nhỏ, nội bộ hoặc bản thân thư viện được thiết kế chuyên biệt quanh Netty | Triển khai đơn giản, ít lớp chuyển đổi; mã giao thức dễ phụ thuộc sâu vào Netty |
-| Adapter transport nội bộ | Phần lớn thư viện client/server cần API công khai ổn định | Tách biệt tốt giữa transport và giao thức; cần thiết kế hợp đồng và quản lý ownership cẩn thận |
-| SPI cho nhiều transport | Thư viện cần hỗ trợ nhiều môi trường hoặc transport khác nhau | Có thể thay Netty bằng transport khác; tăng độ phức tạp của SPI, kiểm thử và ma trận tương thích |
-| Nhận `EventLoopGroup` từ bên ngoài | Ứng dụng nhúng nhiều client/server và muốn dùng chung tài nguyên I/O | Giảm số thread và cho phép ứng dụng quản lý tài nguyên tập trung; hợp đồng lifecycle phải rất rõ |
+| Use Netty directly throughout the library | Small or internal libraries, or libraries designed specifically around Netty | Simple implementation, fewer translation layers; protocol code easily becomes deeply coupled to Netty |
+| Internal transport adapter | Most client/server libraries needing a stable public API | Clean separation between transport and protocol; requires careful contract design and ownership management |
+| SPI for multiple transports | Libraries needing to support multiple environments or different transports | Can replace Netty with another transport; increases SPI, testing, and compatibility matrix complexity |
+| Accept `EventLoopGroup` externally | Applications embedding multiple clients/servers that want to share I/O resources | Reduces thread count and lets applications manage resources centrally; lifecycle contract must be very clear |
 
-Với thư viện được phân phối cho nhiều ứng dụng, adapter nội bộ thường là điểm bắt đầu cân bằng. Chỉ nên tạo SPI công khai khi có nhu cầu thực tế về nhiều implementation. Một interface chỉ có một implementation và không có yêu cầu thay thế có thể làm tăng số lớp mà không đem lại lợi ích tương xứng.
+For libraries distributed across many applications, an internal adapter is usually a balanced starting point. Only create a public SPI when there is a real need for multiple implementations. An interface with only a single implementation and no replacement requirement can increase class count without commensurate benefit.
 
-### 2.1. Đặt một hợp đồng transport nhỏ
+### 2.1. Defining a Small Transport Contract
 
-Ví dụ sau minh họa hợp đồng nội bộ cho một thư viện trao đổi frame. Đây là API phác thảo; kiểu dữ liệu và phương thức thực tế cần khớp với mô hình bất đồng bộ của thư viện.
+The following example illustrates an internal contract for a frame-exchanging library. This is a sketch API; actual types and methods must match the library's asynchronous model.
 
 ```java
 public interface FrameTransport extends AutoCloseable {
@@ -59,27 +59,27 @@ public interface Connection {
 }
 ```
 
-`FrameTransport` không công khai lớp Netty. Protocol layer chỉ cần biết rằng nó có thể mở một kết nối, gửi frame và nhận frame. Implementation Netty chuyển các thao tác đó thành `Bootstrap.connect`, `Channel.writeAndFlush` và sự kiện inbound trong pipeline.
+`FrameTransport` does not expose Netty classes. The protocol layer only needs to know that it can open a connection, send frames, and receive frames. The Netty implementation translates those operations into `Bootstrap.connect`, `Channel.writeAndFlush`, and inbound events in the pipeline.
 
-Hợp đồng này cần được hoàn thiện theo nhu cầu thực tế: `Endpoint` phải biểu diễn host, port và cấu hình bảo mật; kết quả kết nối phải báo lỗi; callback phải có quy tắc thread; `send` phải quy định dữ liệu được sao chép hay chuyển ownership; `closeAsync` phải có hành vi xác định khi kết nối đã đóng. Nếu thư viện cần stream hoặc nhiều subscription, hãy chọn một mô hình luồng dữ liệu phù hợp thay vì thêm nhiều callback rời rạc.
+This contract needs to be refined for real-world requirements: `Endpoint` must represent host, port, and security configuration; the connect result must report errors; callbacks must have thread rules; `send` must specify whether data is copied or ownership is transferred; `closeAsync` must have deterministic behavior when the connection is already closed. If the library needs streams or multiple subscriptions, choose an appropriate data-stream model instead of adding scattered callbacks.
 
-### 2.2. Giữ chi tiết Netty ở adapter
+### 2.2. Keeping Netty Details in the Adapter
 
-Adapter thường chịu trách nhiệm:
+The adapter is typically responsible for:
 
-1. Tạo `Bootstrap` hoặc `ServerBootstrap` với `EventLoopGroup` và channel class phù hợp.
-2. Thiết lập `ChannelOption`, timeout, socket option và pipeline.
-3. Chuyển byte/frame của thư viện thành thông điệp outbound.
-4. Chuyển sự kiện inbound, exception, close và writability thành sự kiện của hợp đồng transport.
-5. Theo dõi các channel đang hoạt động và đóng chúng theo lifecycle của thư viện.
+1. Creating `Bootstrap` or `ServerBootstrap` with the appropriate `EventLoopGroup` and channel class.
+2. Configuring `ChannelOption`, timeouts, socket options, and the pipeline.
+3. Converting library bytes/frames into outbound messages.
+4. Translating inbound, exception, close, and writability events into transport contract events.
+5. Tracking active channels and closing them according to the library's lifecycle.
 
-Protocol layer không nên gọi `channel.pipeline().addLast(...)` ở nhiều vị trí khác nhau. Khi cấu hình pipeline tập trung trong adapter, thứ tự codec, TLS handler và handler nghiệp vụ dễ kiểm tra hơn.
+The protocol layer should not call `channel.pipeline().addLast(...)` in multiple scattered places. When pipeline configuration is centralized in the adapter, the ordering of codecs, TLS handlers, and business handlers is much easier to verify.
 
-## 3. Xây dựng pipeline TCP cho thư viện
+## 3. Building a TCP Pipeline for the Library
 
-TCP là luồng byte liên tục. Một lần `read` không tương ứng với một thông điệp: frame có thể đến thành nhiều lần đọc, hoặc nhiều frame có thể xuất hiện trong cùng một lần đọc. Vì vậy, thư viện phải xác định framing trước khi chuyển dữ liệu sang protocol layer.
+TCP is a continuous byte stream. A single `read` does not correspond to a single message: a frame may arrive across multiple reads, or multiple frames may appear in the same read. Therefore, the library must define framing before passing data to the protocol layer.
 
-Ví dụ, giao thức dùng một trường độ dài 4 byte ở đầu frame. Pipeline có decoder để tách frame và encoder để thêm trường độ dài khi gửi:
+For example, the protocol uses a 4-byte length field at the start of the frame. The pipeline has a decoder to split frames and an encoder to prepend the length field when sending:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -115,7 +115,7 @@ final class ApplicationFrameHandler
 
     @Override
     public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-        // Bản rút gọn: implementation thực tế chuyển cause về adapter trước khi đóng.
+        // Simplified version: a real implementation forwards cause to the adapter before closing.
         ctx.close();
     }
 }
@@ -134,7 +134,7 @@ final class TcpServerFactory {
                 @Override
                 protected void initChannel(SocketChannel channel) {
                     ChannelPipeline pipeline = channel.pipeline();
-                    // Giới hạn tổng frame tối đa khoảng 1 MiB payload + 4 byte header.
+                    // Limit total maximum frame to about 1 MiB payload + 4-byte header.
                     pipeline.addLast(new LengthFieldBasedFrameDecoder(
                         1_048_580, 0, 4, 0, 4));
                     pipeline.addLast(new LengthFieldPrepender(4));
@@ -147,86 +147,86 @@ final class TcpServerFactory {
 }
 ```
 
-Ở chiều gửi, adapter có thể tạo buffer từ frame của thư viện rồi ghi qua channel:
+On the sending side, the adapter can create a buffer from the library's frame and write it through the channel:
 
 ```java
 static ChannelFuture send(Channel channel, byte[] frame) {
     ByteBuf outbound = channel.alloc().buffer(frame.length);
-    outbound.writeBytes(frame); // Sao chép byte vào buffer do Netty cấp phát.
-    return channel.writeAndFlush(outbound); // Pipeline tiếp nhận ownership của buffer.
+    outbound.writeBytes(frame); // Copy bytes into a Netty-allocated buffer.
+    return channel.writeAndFlush(outbound); // The pipeline takes ownership of the buffer.
 }
 ```
 
-Caller cần theo dõi `ChannelFuture` để biết thao tác ghi thành công hay thất bại. Sau khi gọi `writeAndFlush`, không tiếp tục đọc hoặc release `outbound` như thể adapter vẫn sở hữu nó.
+The caller needs to monitor the `ChannelFuture` to know whether the write succeeded or failed. After calling `writeAndFlush`, do not continue reading or releasing `outbound` as if the adapter still owned it.
 
-Trong ví dụ, decoder loại bỏ trường độ dài trước khi chuyển frame đến handler. `LengthFieldPrepender` thêm trường độ dài khi ghi outbound. Thứ tự pipeline có ý nghĩa: inbound đi từ đầu pipeline về cuối, còn outbound đi theo chiều ngược lại. Vì vậy, khi gọi `writeAndFlush` từ cuối pipeline, thông điệp sẽ đi qua encoder trước khi đến transport.
+In the example, the decoder strips the length field before forwarding the frame to the handler. `LengthFieldPrepender` adds the length field on outbound writes. Pipeline ordering matters: inbound flows from the head of the pipeline toward the tail, while outbound flows in the opposite direction. Therefore, when calling `writeAndFlush` from the end of the pipeline, the message passes through the encoder before reaching the transport.
 
-`SimpleChannelInboundHandler` tự giải phóng thông điệp inbound sau khi `channelRead0` kết thúc. Ví dụ sao chép dữ liệu sang `byte[]` để callback có thể sử dụng dữ liệu sau thời điểm handler trả về. Cách này dễ hiểu và an toàn về ownership, đổi lại có chi phí cấp phát và sao chép. Với tải lớn, có thể thiết kế API dùng buffer hoặc slice có quản lý vòng đời, nhưng hợp đồng đó phải quy định rõ thời điểm dữ liệu hết hiệu lực và ai gọi `release()`.
+`SimpleChannelInboundHandler` automatically releases the inbound message after `channelRead0` finishes. The example copies the data into a `byte[]` so the callback can use the data after the handler returns. This approach is easy to understand and ownership-safe, at the cost of allocation and copying. For heavy loads, you can design an API using buffers or slices with managed lifecycles, but that contract must clearly state when the data becomes invalid and who calls `release()`.
 
-Ví dụ bind trả về `ChannelFuture` để caller quyết định cách theo dõi kết quả. Có thể dùng listener để xử lý bất đồng bộ; nếu gọi `sync()` trong chương trình demo, hãy gọi trên thread quản lý ứng dụng, không gọi trên EventLoop đang xử lý I/O.
+The bind example returns a `ChannelFuture` so the caller decides how to observe the result. A listener can be attached to handle it asynchronously; if calling `sync()` in a demo program, call it on an application management thread, not on an EventLoop processing I/O.
 
-## 4. Quản lý `ByteBuf` và reference counting qua ranh giới
+## 4. Managing `ByteBuf` and Reference Counting Across the Boundary
 
-`ByteBuf` có thể dùng bộ nhớ heap hoặc direct và được Netty quản lý bằng reference counting. Một handler nhận buffer có trách nhiệm hiểu rõ ai đang giữ tham chiếu và khi nào buffer được giải phóng. Lỗi ownership thường biểu hiện thành memory leak, `IllegalReferenceCountException` hoặc dữ liệu bị truy cập sau khi đã release.
+`ByteBuf` can use heap or direct memory and is managed by Netty using reference counting. A handler receiving a buffer is responsible for understanding who holds references and when the buffer is released. Ownership bugs commonly manifest as memory leaks, `IllegalReferenceCountException`, or data accessed after being released.
 
-Các quy tắc quan trọng:
+Key rules:
 
-- Với `SimpleChannelInboundHandler`, mặc định framework release message sau callback. Không giữ tham chiếu đến `ByteBuf` sau callback nếu chưa `retain()` hoặc sao chép dữ liệu.
-- Với `ChannelInboundHandlerAdapter`, handler thường phải tự release message mà nó tiêu thụ. Nếu chuyển message cho handler kế tiếp bằng `ctx.fireChannelRead(msg)`, ownership được chuyển tiếp; không release thêm ở handler hiện tại.
-- Khi cần giữ buffer sau callback, gọi `retain()` trước khi lưu hoặc chuyển sang tác vụ bất đồng bộ, rồi bảo đảm có đúng một lần `release()` cho mỗi tham chiếu được giữ thêm.
-- Khi ghi outbound, `write`/`writeAndFlush` chuyển quyền quản lý message cho pipeline. Không tiếp tục dùng hoặc release buffer như thể vẫn còn quyền sở hữu, trừ khi đã giữ thêm một tham chiếu theo đúng quy tắc.
-- Với decoder kế thừa `ByteToMessageDecoder`, framework quản lý buffer tích lũy đầu vào. Khi thêm một message đã tạo vào danh sách `out`, quyền sở hữu message đó được chuyển cho pipeline; không release nó ngay sau khi thêm.
+- With `SimpleChannelInboundHandler`, the framework releases the message after the callback by default. Do not keep a reference to the `ByteBuf` after the callback without calling `retain()` or copying the data.
+- With `ChannelInboundHandlerAdapter`, the handler must usually release messages it consumes. If forwarding the message to the next handler via `ctx.fireChannelRead(msg)`, ownership is transferred; do not release it again in the current handler.
+- When you need to keep a buffer after the callback, call `retain()` before storing it or passing it to an asynchronous task, and ensure exactly one `release()` occurs for each retained reference.
+- On outbound writes, `write`/`writeAndFlush` transfers message management to the pipeline. Do not continue using or releasing the buffer as if you still owned it, unless you retained an additional reference following the rules.
+- With decoders extending `ByteToMessageDecoder`, the framework manages the cumulative input buffer. When adding a created message to the `out` list, ownership of that message transfers to the pipeline; do not release it immediately after adding.
 
-Nếu thư viện muốn API công khai không phụ thuộc Netty, hãy chuyển dữ liệu qua kiểu trung lập như `byte[]` hoặc `ByteBuffer` với quy tắc sao chép rõ ràng. Nếu hiệu năng đòi hỏi đưa `ByteBuf` ra ngoài, cần tài liệu hóa chính xác ownership, lifetime, khả năng truy cập đồng thời và thao tác release. Không nên để người dùng tự đoán.
+If the library wants its public API to stay independent of Netty, transfer data via neutral types like `byte[]` or `ByteBuffer` with clear copying rules. If performance requires exposing `ByteBuf` externally, document ownership, lifetime, concurrent access rules, and release operations precisely. Users should never have to guess.
 
-## 5. Giữ EventLoop không bị chặn
+## 5. Keeping the EventLoop Unblocked
 
-Netty gắn mỗi channel với một `EventLoop`. EventLoop xử lý các sự kiện I/O và handler của những channel được gán cho nó. Mô hình này giảm nhu cầu tạo thread cho từng kết nối, nhưng cũng có nghĩa một handler chậm có thể làm trì hoãn nhiều channel cùng EventLoop.
+Netty binds each channel to an `EventLoop`. The EventLoop handles I/O events and handlers for the channels assigned to it. This model eliminates the need to create a thread per connection, but it also means a slow handler can delay many channels sharing the same EventLoop.
 
-Trong handler, tránh thực hiện các công việc có thể chờ lâu:
+Inside handlers, avoid work that may wait for a long time:
 
-- Truy vấn cơ sở dữ liệu đồng bộ hoặc gọi HTTP blocking.
-- Đọc/ghi file đồng bộ với kích thước lớn.
-- Chờ `Future.get()`, `CountDownLatch.await()` hoặc gọi `sync()` trên thao tác Netty.
-- Tính toán CPU nặng, nén hoặc giải mã tốn thời gian mà không có giới hạn.
-- Gọi callback của người dùng mà không có hợp đồng rõ ràng, khi callback có thể chạy blocking.
+- Synchronous database queries or blocking HTTP calls.
+- Large synchronous file reads/writes.
+- Waiting on `Future.get()`, `CountDownLatch.await()`, or calling `sync()` on Netty operations.
+- Heavy CPU computations, compression, or decryption without bounds.
+- Invoking user callbacks without a clear contract when the callback might run blocking code.
 
-Nếu một bước xử lý blocking là bắt buộc, chuyển nó sang executor có giới hạn hàng đợi và số thread. Sau khi xử lý xong, gửi kết quả về đúng channel bằng `channel.eventLoop().execute(...)` nếu cần thao tác gắn với channel. Executor không giới hạn có thể biến một nghẽn EventLoop thành nghẽn bộ nhớ do hàng đợi tăng vô hạn.
+If a blocking step is unavoidable, offload it to an executor with a bounded queue and thread count. After processing finishes, dispatch results back to the right channel via `channel.eventLoop().execute(...)` if channel-bound operations are needed. An unbounded executor can turn an EventLoop bottleneck into a memory exhaustion issue due to an unboundedly growing queue.
 
-Callback là một phần của API. Thư viện nên nói rõ callback chạy trên EventLoop hay executor riêng. Nếu callback được gọi trực tiếp từ handler, một ứng dụng vô tình thực hiện tác vụ blocking có thể làm dừng tiến độ I/O. Một lựa chọn an toàn hơn là cho phép cấu hình executor hoặc dispatch callback qua executor mặc định có giới hạn.
+Callbacks are part of the API. The library should clearly state whether callbacks run on the EventLoop or on a separate executor. If callbacks are invoked directly from a handler, an application accidentally performing blocking work can stall I/O progress. A safer option is to allow configuring an executor or dispatching callbacks through a bounded default executor.
 
-Chỉ đánh dấu handler `@Sharable` khi instance thực sự an toàn để dùng chung giữa nhiều pipeline: không có state riêng theo channel, hoặc state được đồng bộ và quản lý đúng cách. Nếu handler lưu request đang chờ, trạng thái xác thực hay bộ đếm riêng của kết nối, hãy tạo instance cho từng channel.
+Only annotate a handler with `@Sharable` when the instance is truly safe to share across multiple pipelines: it has no per-channel state, or its state is properly synchronized and managed. If a handler stores pending requests, authentication state, or per-connection counters, create a separate instance for each channel.
 
-## 6. Quản lý lifecycle và quyền sở hữu EventLoopGroup
+## 6. Managing EventLoopGroup Lifecycle and Ownership
 
-`EventLoopGroup` thường tồn tại lâu hơn một channel và có thể phục vụ nhiều kết nối. Thư viện phải xác định ai tạo, ai chia sẻ và ai đóng group.
+An `EventLoopGroup` typically outlives an individual channel and can serve many connections. The library must define who creates, who shares, and who shuts down the group.
 
-| Cách quản lý | Hành vi đúng |
+| Management Approach | Correct Behavior |
 |---|---|
-| Thư viện tự tạo group | Thư viện giữ quyền sở hữu, đóng channel của mình và gọi `shutdownGracefully()` khi client/server đóng |
-| Ứng dụng truyền group vào | Ứng dụng giữ quyền sở hữu; thư viện chỉ đóng channel và tài nguyên do chính nó tạo, không shutdown group dùng chung |
-| Nhiều client dùng chung group | Cần phối hợp lifecycle để đóng từng client mà không làm gián đoạn client còn hoạt động |
+| Library creates the group itself | The library retains ownership, closes its channels, and calls `shutdownGracefully()` when the client/server closes |
+| Application passes the group in | The application retains ownership; the library only closes channels and resources it created itself, and does not shut down the shared group |
+| Multiple clients share a group | Lifecycle must be coordinated so individual clients can close without disrupting still-active clients |
 
-Trình tự đóng thông thường là ngừng nhận kết nối mới, ngừng nhận công việc mới, đóng hoặc drain các channel đang hoạt động theo chính sách, chờ các thao tác cần hoàn tất trong giới hạn thời gian, rồi mới shutdown group do thư viện sở hữu. Việc chờ hoàn tất phải diễn ra trên thread quản lý, không phải EventLoop.
+The typical shutdown sequence is to stop accepting new connections, stop accepting new work, close or drain active channels according to policy, wait for necessary operations to complete within a time limit, and only then shut down library-owned groups. Waiting for completion must happen on a management thread, not on an EventLoop.
 
-Đối với thư viện cấp cao, nên cung cấp phương thức đóng bất đồng bộ hoặc một lifecycle API có thể chờ từ bên ngoài. Constructor không nên tự bind/connect rồi block cho đến khi thành công. Nếu đóng thư viện trong khi còn request đang chờ, phải có quy tắc rõ ràng: hoàn tất, hủy hay trả lỗi cho các request đó.
+For a high-level library, provide an asynchronous close method or a lifecycle API that can be awaited externally. Constructors should not bind/connect and block until completion. If closing the library while requests are still pending, there must be a clear rule: whether those requests are completed, canceled, or failed with an error.
 
-## 7. Chọn TCP, UDP và TLS theo giao thức
+## 7. Choosing TCP, UDP, and TLS Based on the Protocol
 
-Netty hỗ trợ nhiều loại channel, nhưng việc chọn transport phải xuất phát từ đặc tính giao thức và yêu cầu ứng dụng.
+Netty supports many channel types, but transport selection must be driven by protocol characteristics and application requirements.
 
-| Lựa chọn | Đặc tính | Khi nên dùng |
+| Choice | Characteristics | When to Use |
 |---|---|---|
-| TCP (`NioSocketChannel`) | Luồng byte tin cậy, có thứ tự; cần framing ở tầng ứng dụng | RPC, client/server thông thường, giao thức cần truyền đủ dữ liệu theo thứ tự |
-| UDP (`NioDatagramChannel`) | Datagram giữ ranh giới gói; không bảo đảm giao hàng, thứ tự hoặc loại bỏ trùng lặp | Discovery, telemetry hoặc giao thức thời gian thực tự xử lý mất gói và thứ tự |
-| TCP + TLS | Bảo mật luồng TCP qua mã hóa và xác thực peer | Giao tiếp qua mạng không tin cậy hoặc cần bảo vệ danh tính máy chủ |
-| Local channel | Giao tiếp channel trong cùng tiến trình, không đi qua socket mạng | Kết nối nội bộ hoặc kiểm thử tích hợp các thành phần Netty |
+| TCP (`NioSocketChannel`) | Reliable, ordered byte stream; requires framing at the application layer | RPC, standard client/server, protocols requiring complete, ordered data delivery |
+| UDP (`NioDatagramChannel`) | Datagram preserves packet boundaries; no delivery, ordering, or deduplication guarantees | Discovery, telemetry, or real-time protocols that handle packet loss and ordering themselves |
+| TCP + TLS | Secures TCP stream via encryption and peer authentication | Communication over untrusted networks or when server identity protection is needed |
+| Local channel | In-process channel communication without going through network sockets | Internal connections or integration testing of Netty components |
 
-Với TCP, không được giả định một lần đọc là một frame. Với UDP, mỗi datagram đã có ranh giới riêng nên không dùng length-field framing theo cách của luồng TCP; tuy nhiên vẫn phải giới hạn kích thước payload và thiết kế hành vi khi mất hoặc đảo thứ tự gói. Không nên chọn UDP chỉ vì nó có vẻ nhanh hơn TCP nếu giao thức chưa có cơ chế xử lý mất gói, retry, chống trùng lặp và bảo vệ khỏi datagram quá lớn.
+With TCP, never assume one read equals one frame. With UDP, each datagram already has its own boundary so length-field framing is not used the way TCP streams use it; however, you must still cap payload sizes and design behavior for lost or out-of-order packets. Do not choose UDP merely because it seems faster than TCP if the protocol lacks mechanisms for packet loss handling, retries, deduplication, and protection against oversized datagrams.
 
-### 7.1. Đưa TLS vào pipeline
+### 7.1. Adding TLS to the Pipeline
 
-Với TCP + TLS, `SslHandler` thường được đặt trước decoder/encoder của giao thức. Inbound dữ liệu đi qua TLS để giải mã rồi mới đến frame decoder; outbound frame được encode trước rồi đi qua TLS để mã hóa trước khi gửi xuống socket.
+With TCP + TLS, `SslHandler` is typically placed before protocol decoders/encoders. Inbound data passes through TLS for decryption before reaching the frame decoder; outbound frames are encoded first and then pass through TLS for encryption before being sent to the socket.
 
 ```java
 ChannelPipeline pipeline = channel.pipeline();
@@ -238,45 +238,45 @@ pipeline.addLast(new LengthFieldPrepender(4));
 pipeline.addLast(protocolHandler);
 ```
 
-Đây là thứ tự minh họa; cách tạo `SslHandler` và `SslContext` phải phù hợp với vai trò client/server và cấu hình chứng chỉ của ứng dụng. Client cần xác thực chuỗi chứng chỉ và tên máy chủ theo chính sách bảo mật. Không tắt kiểm tra chứng chỉ để khắc phục lỗi môi trường. Nếu giao thức dùng ALPN, cần thống nhất protocol được thương lượng trước khi chuyển dữ liệu ứng dụng. Thư viện cũng phải xử lý handshake thất bại hoặc timeout như một lỗi kết nối có thể quan sát được.
+This is an illustrative order; how `SslHandler` and `SslContext` are constructed must match the client/server role and the application's certificate configuration. Clients need to verify the certificate chain and hostname according to security policy. Do not disable certificate verification to work around environment issues. If the protocol uses ALPN, agree on the negotiated protocol before exchanging application data. The library must also handle handshake failures or timeouts as observable connection errors.
 
-### 7.2. Chọn transport native khi có lý do đo được
+### 7.2. Choosing Native Transports When There Is a Measurable Reason
 
-NIO là lựa chọn nền tảng rộng và thường phù hợp làm mặc định. Netty còn có transport native theo hệ điều hành, chẳng hạn epoll trên Linux hoặc kqueue trên BSD/macOS, tùy phiên bản và artifact được hỗ trợ. Native transport có thể cải thiện hiệu năng hoặc cung cấp socket option đặc thù, nhưng làm tăng ma trận đóng gói theo hệ điều hành, kiến trúc và môi trường triển khai.
+NIO is the broadly portable choice and usually works well as the default. Netty also provides OS-specific native transports, such as epoll on Linux or kqueue on BSD/macOS, depending on supported versions and artifacts. Native transports can improve performance or expose specific socket options, but they increase the packaging matrix across operating systems, architectures, and deployment environments.
 
-Chỉ nên bật native transport sau khi benchmark trên workload thực tế cho thấy lợi ích. Giữ NIO làm fallback khi thư viện cần chạy ở nhiều môi trường. Các artifact Netty phải dùng cùng phiên bản; nếu thêm classifier native, hãy kiểm tra đúng nền tảng và vẫn có đường fallback khi thư viện native không khả dụng.
+Only enable native transports after benchmarks on realistic workloads demonstrate a benefit. Keep NIO as a fallback when the library must run across multiple environments. Netty artifacts must use the same version; if adding a native classifier, verify the target platform and retain a fallback path when the native library is unavailable.
 
-## 8. Thiết kế backpressure và giới hạn hàng đợi
+## 8. Designing Backpressure and Queue Limits
 
-Một thư viện có thể nhận dữ liệu từ ứng dụng nhanh hơn tốc độ mạng hoặc tốc độ peer tiêu thụ. Nếu tiếp tục xếp mọi thông điệp vào hàng đợi, bộ nhớ có thể tăng vô hạn dù Netty vẫn hoạt động bình thường.
+A library may receive data from the application faster than the network or the peer can consume it. If it keeps queuing every message, memory can grow unboundedly even while Netty continues operating normally.
 
-Ở chiều outbound, theo dõi `channel.isWritable()` và sự kiện `channelWritabilityChanged`. Có thể cấu hình `WriteBufferWaterMark` với ngưỡng thấp/cao để Netty báo trạng thái channel không còn writable khi lượng dữ liệu chờ ghi vượt ngưỡng. Khi channel không writable, thư viện nên tạm dừng phát thêm dữ liệu, giới hạn hàng đợi theo kết nối và tiếp tục khi trạng thái được khôi phục.
+On the outbound side, monitor `channel.isWritable()` and the `channelWritabilityChanged` event. You can configure `WriteBufferWaterMark` with low/high thresholds so Netty marks the channel as non-writable when pending write bytes exceed the threshold. When a channel is not writable, the library should pause emitting more data, bound per-connection queues, and resume when writability is restored.
 
-Ở chiều inbound, thư viện có thể tắt `AUTO_READ` và chủ động gọi `read()` khi đã sẵn sàng xử lý thêm. Cách đọc thủ công cần có cơ chế resume chắc chắn ở mọi nhánh thành công và lỗi; nếu quên gọi đọc tiếp, channel có thể dừng vĩnh viễn. Dù dùng auto-read hay manual-read, decoder vẫn phải giới hạn frame tối đa và tầng ứng dụng phải giới hạn số message đang chờ xử lý.
+On the inbound side, the library can disable `AUTO_READ` and explicitly call `read()` when ready to process more. Manual reading requires a reliable resume mechanism on all success and error branches; forgetting to trigger the next read can stall the channel permanently. Whether using auto-read or manual-read, decoders must still cap maximum frame size and the application layer must cap the number of pending messages.
 
-Một chính sách backpressure hoàn chỉnh cần trả lời:
+A complete backpressure policy needs to answer:
 
-- Hàng đợi outbound tối đa bao nhiêu byte hoặc message cho mỗi channel?
-- Khi đầy hàng đợi, `send` bị từ chối, chờ, drop theo chính sách hay làm chậm producer?
-- Có giới hạn tổng trên toàn client/server để tránh nhiều channel cùng chiếm hết bộ nhớ không?
-- Khi peer chậm hoặc channel đóng, các promise đang chờ được hoàn tất bằng kết quả nào?
-- Khi callback xử lý inbound chậm, thư viện giảm tốc độ đọc như thế nào?
+- What is the maximum outbound queue size in bytes or messages per channel?
+- When the queue is full, does `send` reject, wait, drop by policy, or throttle the producer?
+- Is there a global limit across the entire client/server to prevent many channels together from exhausting memory?
+- When a peer is slow or a channel closes, with what result are pending promises completed?
+- When inbound processing callbacks are slow, how does the library slow down reads?
 
-Không coi `channel.isWritable()` là toàn bộ giải pháp. Đây là tín hiệu về buffer outbound của Netty; hàng đợi do thư viện tự tạo vẫn cần giới hạn và đo lường riêng. Với UDP, không có cơ chế flow control tương đương TCP cho ứng dụng; giao thức phải tự quy định tốc độ gửi, bỏ gói và phản hồi khi quá tải.
+Do not treat `channel.isWritable()` as the entire solution. It is a signal about Netty's outbound buffer; queues created by the library itself still need separate limits and measurement. With UDP, there is no TCP-equivalent flow control for applications; the protocol must govern send rates, packet dropping, and overload responses itself.
 
-## 9. Xử lý lỗi, timeout và reconnect
+## 9. Error Handling, Timeouts, and Reconnection
 
-Adapter nên chuyển các lỗi Netty thành mô hình lỗi nhất quán của thư viện. Ví dụ: lỗi DNS hoặc connect, TLS handshake thất bại, decode lỗi, write thất bại, peer đóng kết nối và timeout là những tình huống khác nhau. Không nên gộp tất cả thành một lỗi chung khiến ứng dụng không thể quyết định cách xử lý.
+The adapter should translate Netty errors into the library's consistent error model. For example, DNS or connect failures, TLS handshake failures, decode errors, write failures, peer disconnects, and timeouts are distinct situations. Do not collapse all of them into one generic error that prevents the application from deciding how to react.
 
-Timeout kết nối, timeout TLS handshake, idle timeout và timeout request có ý nghĩa khác nhau. Timeout request thường thuộc protocol/application layer vì nó gắn với request ID và phản hồi mong đợi; idle timeout hoặc connect timeout có thể cấu hình ở tầng transport. Khi một channel đóng, thư viện cần hoàn tất các request đang chờ trên channel đó, giải phóng state và phát sự kiện close đúng một lần.
+Connect timeouts, TLS handshake timeouts, idle timeouts, and request timeouts have different meanings. Request timeouts typically belong to the protocol/application layer because they are tied to request IDs and expected responses; idle timeouts or connect timeouts can be configured at the transport layer. When a channel closes, the library needs to complete pending requests on that channel, release state, and emit the close event exactly once.
 
-Reconnect là chính sách của thư viện cấp cao. Có thể dùng exponential backoff kèm jitter và giới hạn số lần thử, nhưng chỉ retry thao tác khi biết nó an toàn. Nếu kết nối bị ngắt sau khi request đã được gửi nhưng trước khi nhận phản hồi, client không biết server đã thực hiện request hay chưa. Retry một thao tác không idempotent có thể tạo tác động hai lần. Cần correlation ID, idempotency key hoặc quy tắc retry ở cấp giao thức nếu muốn giải quyết tình huống đó.
+Reconnection is a policy of the high-level library. Exponential backoff with jitter and retry limits can be used, but only retry operations when you know it is safe. If a connection drops after a request was sent but before a response was received, the client does not know whether the server executed the request. Retrying a non-idempotent operation can cause duplicate effects. Correlation IDs, idempotency keys, or protocol-level retry rules are needed to handle that case.
 
-## 10. Kiểm thử adapter và giao thức
+## 10. Testing the Adapter and Protocol
 
-`EmbeddedChannel` hữu ích để kiểm thử pipeline mà không cần mở socket thật. Có thể đưa byte vào inbound, đọc frame đã decode, ghi message outbound rồi kiểm tra byte được encode. Nó giúp phát hiện lỗi framing, thứ tự handler, xử lý dữ liệu từng phần và ownership trong pipeline.
+`EmbeddedChannel` is useful for testing pipelines without opening real sockets. You can feed inbound bytes, read decoded frames, write outbound messages, and inspect encoded bytes. It helps catch framing bugs, handler ordering issues, partial data handling, and ownership bugs in the pipeline.
 
-Ví dụ kiểm tra decoder:
+Example testing a decoder:
 
 ```java
 EmbeddedChannel channel = new EmbeddedChannel(
@@ -297,61 +297,61 @@ try {
 }
 ```
 
-Test cần giải phóng buffer mà test đã lấy ra khỏi channel. `finishAndReleaseAll()` giúp dọn message còn lại trong `EmbeddedChannel`; nó không thay thế việc release một buffer mà test đã đọc ra và giữ riêng.
+Tests must release buffers that the test itself read out of the channel. `finishAndReleaseAll()` cleans up messages remaining inside the `EmbeddedChannel`; it does not replace releasing a buffer that the test has already read out and kept separately.
 
-Tuy nhiên, `EmbeddedChannel` không mô phỏng đầy đủ kernel socket, phân mảnh TCP, DNS, firewall, mất gói UDP, TLS thực tế hay hành vi mạng dưới tải. Bộ kiểm thử nên có thêm:
+However, `EmbeddedChannel` does not fully simulate kernel sockets, TCP fragmentation, DNS, firewalls, UDP packet loss, real TLS, or network behavior under load. The test suite should also include:
 
-- Integration test với socket loopback để xác nhận bind/connect, đóng kết nối và trao đổi dữ liệu thực.
-- Test gửi frame bị chia thành nhiều lần ghi và nhiều frame gộp trong một lần ghi.
-- Test frame lỗi, frame vượt giới hạn, peer đóng giữa chừng và timeout.
-- Test TLS với chứng chỉ hợp lệ, chứng chỉ không tin cậy, sai hostname và handshake timeout.
-- Test tải để quan sát giới hạn hàng đợi, writability, backpressure và khả năng shutdown khi còn request.
-- Test UDP cho mất gói, datagram lớn và thứ tự gói nếu giao thức dựa vào các hành vi đó.
+- Integration tests with loopback sockets to verify bind/connect, connection closing, and real data exchange.
+- Tests sending frames split across multiple writes and multiple frames combined in a single write.
+- Tests for malformed frames, oversized frames, mid-stream peer disconnects, and timeouts.
+- TLS tests with valid certificates, untrusted certificates, hostname mismatches, and handshake timeouts.
+- Load tests to observe queue limits, writability, backpressure, and shutdown behavior with in-flight requests.
+- UDP tests for packet loss, large datagrams, and packet ordering if the protocol relies on those behaviors.
 
-## 11. Phụ thuộc và khả năng tương thích
+## 11. Dependencies and Compatibility
 
-Khi thư viện dùng nhiều module Netty, cần khóa chúng về cùng một phiên bản, tốt nhất bằng BOM hoặc cơ chế dependency management tương đương của build system. Trộn `netty-buffer`, `netty-transport`, `netty-codec` và `netty-handler` ở các phiên bản khác nhau có thể gây lỗi runtime khó chẩn đoán.
+When a library uses multiple Netty modules, lock them to the same version, preferably via a BOM or an equivalent dependency management mechanism in the build system. Mixing `netty-buffer`, `netty-transport`, `netty-codec`, and `netty-handler` at different versions can cause hard-to-diagnose runtime errors.
 
-Chỉ khai báo các module cần thiết cho implementation và tránh để lớp Netty lọt vào API công khai nếu thư viện muốn kiểm soát nâng cấp. Nếu buộc phải công khai kiểu Netty, người dùng sẽ phải quan tâm đến tương thích phiên bản và xung đột dependency của ứng dụng. Việc shading/relocation có thể giảm xung đột trong một số sản phẩm phân phối, nhưng làm phức tạp debug, service loading và tương thích native; chỉ thực hiện khi có lý do cụ thể.
+Declare only the modules required by the implementation and avoid leaking Netty classes into the public API if the library wants to control upgrades. If Netty types must be exposed publicly, users will have to care about version compatibility and application dependency conflicts. Shading/relocation can reduce conflicts in some distributed artifacts, but it complicates debugging, service loading, and native compatibility; only do it when there is a specific reason.
 
-Khi nâng cấp Netty, kiểm tra release note, thay đổi API, hành vi transport, dependency bắc cầu và các bản vá bảo mật. Nếu có native transport, kiểm thử cả đường native và fallback NIO trên các nền tảng được hỗ trợ.
+When upgrading Netty, review release notes, API changes, transport behavior changes, transitive dependencies, and security patches. If using native transports, test both native paths and the NIO fallback on supported platforms.
 
-## 12. Quan sát vận hành ở ranh giới transport
+## 12. Observability at the Transport Boundary
 
-Adapter là vị trí phù hợp để thu thập số liệu về kết nối và I/O mà không đưa chi tiết Netty vào API công khai. Những số liệu hữu ích gồm số channel đang hoạt động, connect failure, thời gian handshake, số byte đọc/ghi, kích thước frame, decode error, write failure, số channel không writable, độ dài hàng đợi ứng dụng và số lần reconnect.
+The adapter is a good place to collect connection and I/O metrics without leaking Netty details into the public API. Useful metrics include active channel count, connect failures, handshake duration, bytes read/written, frame sizes, decode errors, write failures, non-writable channel count, application queue length, and reconnect counts.
 
-Log nên tập trung vào chuyển trạng thái và lỗi có thể hành động. Tránh log toàn bộ payload vì payload có thể chứa dữ liệu nhạy cảm và log theo từng frame có thể làm giảm hiệu năng. Có thể gắn connection ID hoặc correlation ID để nối log transport với request ở protocol layer, nhưng không dùng địa chỉ hoặc token nhạy cảm làm nhãn metric có cardinality cao.
+Logs should focus on state transitions and actionable errors. Avoid logging full payloads because payloads may contain sensitive data and per-frame logging can degrade performance. You can attach a connection ID or correlation ID to link transport logs with protocol-layer requests, but do not use addresses or sensitive tokens as high-cardinality metric labels.
 
-Nếu độ trễ tăng nhưng CPU thấp, hãy kiểm tra callback blocking, hàng đợi executor và EventLoop bị chờ. Nếu bộ nhớ tăng, kiểm tra buffer chưa release, hàng đợi outbound/inbound không giới hạn và message được giữ lại sau callback. Nếu kết nối tăng nhưng không giảm, kiểm tra lifecycle, channel close và reconnect loop.
+If latency rises while CPU remains low, check blocking callbacks, executor queues, and blocked EventLoops. If memory grows, check unreleased buffers, unbounded outbound/inbound queues, and messages retained after callbacks. If connections grow without dropping, check lifecycle management, channel closing, and reconnect loops.
 
-## 13. Quy trình lựa chọn và tích hợp
+## 13. Selection and Integration Workflow
 
-Khi đưa Netty xuống dưới một thư viện cấp cao mới, có thể đi theo trình tự sau:
+When placing Netty underneath a new high-level library, you can follow this sequence:
 
-1. Xác định giao thức cần luồng TCP, datagram UDP hay TCP + TLS; ghi rõ framing và giới hạn kích thước message.
-2. Xác định API công khai của thư viện và phần nào thuộc transport, protocol, application.
-3. Chọn adapter nội bộ hay SPI dựa trên nhu cầu thay transport có thật.
-4. Chốt hợp đồng về thread callback, ownership buffer, lỗi, timeout, backpressure và lifecycle.
-5. Xây dựng pipeline tập trung trong adapter; kiểm tra chiều inbound/outbound và thứ tự TLS/codec.
-6. Quy định ai sở hữu `EventLoopGroup`, cách đóng channel và cách hoàn tất request đang chờ.
-7. Kiểm thử pipeline bằng `EmbeddedChannel`, sau đó kiểm thử socket, TLS, UDP và tải bằng integration test phù hợp.
-8. Đo hiệu năng trên workload thực tế trước khi chọn native transport hoặc tối ưu zero-copy.
+1. Determine whether the protocol needs TCP streams, UDP datagrams, or TCP + TLS; document framing and message size limits.
+2. Define the library's public API and which parts belong to transport, protocol, and application.
+3. Choose an internal adapter or an SPI based on whether there is a genuine need to swap transports.
+4. Finalize contracts for callback threads, buffer ownership, errors, timeouts, backpressure, and lifecycle.
+5. Build the pipeline centrally inside the adapter; verify inbound/outbound directions and TLS/codec ordering.
+6. Specify who owns `EventLoopGroup`, how channels are closed, and how pending requests are completed.
+7. Test the pipeline with `EmbeddedChannel`, then test real sockets, TLS, UDP, and load with appropriate integration tests.
+8. Measure performance on realistic workloads before choosing native transports or zero-copy optimizations.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Đưa `Channel` và `ByteBuf` vào API công khai mà không có lý do | Người dùng phụ thuộc Netty và phải hiểu ownership nội bộ | Dùng adapter với kiểu dữ liệu trung lập; chỉ mở rộng API khi cần hiệu năng hoặc khả năng tùy biến thực sự |
-| Xem một lần đọc TCP là một message | Frame bị cắt hoặc ghép sai | Dùng decoder có trạng thái và giới hạn frame |
-| Block trong handler | Nhiều channel cùng EventLoop bị chậm | Offload công việc blocking sang executor có giới hạn |
-| Giữ `ByteBuf` sau callback mà không retain | Use-after-release hoặc lỗi reference count | Copy dữ liệu hoặc thiết kế ownership rõ ràng |
-| Tạo hàng đợi vô hạn khi channel không writable | Bộ nhớ tăng cho đến khi tiến trình thiếu tài nguyên | Watermark, giới hạn queue và chính sách từ chối/điều tiết producer |
-| Shutdown group do ứng dụng truyền vào | Các client khác bị ngắt | Phân biệt rõ group do thư viện sở hữu và group được inject |
-| Retry mọi request khi kết nối lỗi | Có thể thực hiện giao dịch không idempotent nhiều lần | Quyết định retry ở protocol/application layer với semantics rõ ràng |
-| Chọn native transport trước khi đo | Tăng độ phức tạp đóng gói và vận hành | Bắt đầu với NIO, benchmark rồi mới bật native transport |
+| Exposing `Channel` and `ByteBuf` in the public API without reason | Users become coupled to Netty and must understand internal ownership | Use an adapter with neutral data types; only widen the API when real performance or customization needs justify it |
+| Treating one TCP read as one message | Frames get truncated or merged incorrectly | Use a stateful decoder and enforce frame limits |
+| Blocking inside a handler | Multiple channels on the same EventLoop stall | Offload blocking work to a bounded executor |
+| Holding onto `ByteBuf` after a callback without retaining | Use-after-release or reference count errors | Copy the data or design explicit ownership |
+| Creating unbounded queues when a channel is non-writable | Memory grows until the process runs out of resources | Use watermarks, queue bounds, and rejection/producer-throttling policies |
+| Shutting down an application-supplied group | Other clients get disconnected | Clearly distinguish library-owned groups from injected groups |
+| Retrying every request on connection failure | Non-idempotent transactions may execute multiple times | Decide retries at the protocol/application layer with clear semantics |
+| Choosing native transport before measuring | Increases packaging and operational complexity | Start with NIO, benchmark, and only then enable native transport |
 
-## 15. Tiêu chí hoàn thành một tích hợp tốt
+## 15. Criteria for a Solid Integration
 
-Một thư viện dùng Netty làm tầng truyền tải có chất lượng khi người dùng có thể sử dụng API cấp cao mà không phải quản lý chi tiết socket; protocol layer không phụ thuộc vào vòng đời buffer ngoài hợp đồng; handler không chặn EventLoop; hàng đợi có giới hạn; lỗi và timeout được chuyển thành trạng thái dễ hiểu; và lifecycle không đóng nhầm tài nguyên dùng chung.
+A library using Netty as its transport layer is high quality when users can use the high-level API without managing socket details; the protocol layer does not depend on buffer lifecycles outside the contract; handlers never block the EventLoop; queues are bounded; errors and timeouts are translated into clear states; and the lifecycle never accidentally closes shared resources.
 
-Khi xem xét một tích hợp, hãy thử trả lời được các câu hỏi: Ai tạo và đóng `EventLoopGroup`? Callback chạy trên thread nào? Frame được tách ở đâu? Ai sở hữu `ByteBuf` sau mỗi bước? Hàng đợi sẽ làm gì khi peer chậm? TLS handshake được xác thực và timeout ra sao? Request đang chờ được xử lý thế nào khi channel đóng? Có test nào xác nhận pipeline lẫn socket thực? Nếu các câu trả lời này nằm trong thiết kế và được kiểm chứng, Netty sẽ là một tầng truyền tải có thể thay thế và vận hành được, thay vì trở thành chi tiết triển khai lan khắp thư viện.
+When reviewing an integration, try answering these questions: Who creates and closes `EventLoopGroup`? On which thread do callbacks run? Where are frames split? Who owns `ByteBuf` after each step? What will queues do when a peer is slow? How are TLS handshakes verified and timed out? How are pending requests handled when a channel closes? Are there tests verifying both the pipeline and real sockets? If these answers are baked into the design and verified, Netty will serve as a replaceable, operable transport layer rather than an implementation detail leaking throughout the library.

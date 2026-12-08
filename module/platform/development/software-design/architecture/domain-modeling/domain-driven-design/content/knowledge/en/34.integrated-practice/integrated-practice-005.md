@@ -1,65 +1,65 @@
-# Triển khai ca sử dụng đặt hàng bằng Java với cổng repository
+# Implementing the Order Placement Use Case in Java with a Repository Port
 
-Ca sử dụng đặt hàng là một bài thực hành tốt để kết nối các khái niệm cốt lõi của Domain-Driven Design (DDD). Người mua gửi yêu cầu; ứng dụng lấy thông tin sản phẩm và giá; mô hình miền tạo một Order hợp lệ; repository lưu Aggregate; sau khi transaction commit, sự kiện OrderPlaced có thể được chuyển đến các context liên quan.
+The order placement use case is a great exercise for connecting the core concepts of Domain-Driven Design (DDD). A buyer submits a request; the application retrieves product details and pricing; the domain model constructs a valid Order; a repository persists the Aggregate; after the transaction commits, the `OrderPlaced` event can be forwarded to interested contexts.
 
-Bài thực hành này xây dựng luồng đó bằng Java theo kiến trúc phân lớp/hexagonal. Trọng tâm là Repository Port: domain định nghĩa hợp đồng lưu và khôi phục Aggregate, còn infrastructure cung cấp adapter dùng JPA. Application Service điều phối use case và phụ thuộc vào các port, không phụ thuộc vào bảng hoặc framework persistence.
+This practice implements that flow in Java using a layered/hexagonal architecture. The focus is on the Repository Port: the domain defines the contract for storing and restoring Aggregates, while infrastructure supplies a JPA-based adapter. The Application Service orchestrates the use case and depends on ports, never on database tables or persistence frameworks.
 
-Ví dụ sử dụng modular monolith với Sales và Catalog là hai module trong cùng ứng dụng. Catalog cung cấp snapshot sản phẩm qua một query port. Sales sở hữu Order Aggregate và repository của nó. Chính sách thuế, tồn kho, thanh toán và vận chuyển được giữ ngoài phạm vi cốt lõi để bài tập tập trung vào việc đặt hàng và lưu Aggregate. Khi áp dụng vào hệ thống thật, các chính sách này cần được bổ sung theo quy tắc đã xác nhận với chuyên gia nghiệp vụ.
+The example uses a modular monolith with Sales and Catalog as two modules within the same application. Catalog provides product snapshots via a query port. Sales owns the Order Aggregate and its repository. Tax, inventory, payment, and shipping policies are kept outside the core scope so the exercise stays focused on order placement and persisting the Aggregate. In a real system, these policies should be added according to rules confirmed with domain experts.
 
-## 1. Mục tiêu và phạm vi use case
+## 1. Use Case Goals and Scope
 
-Use case cần đạt hành vi sau:
+The use case must achieve the following behavior:
 
-1. Người mua gửi danh sách sản phẩm và số lượng muốn mua.
-2. Ứng dụng lấy snapshot thông tin bán của từng sản phẩm từ Catalog.
-3. Hệ thống từ chối nếu sản phẩm không tồn tại hoặc không được phép bán.
-4. Domain tạo Order với các dòng hàng hợp lệ và tổng tiền được tính từ snapshot giá.
-5. Order được lưu qua OrderRepository.
-6. Sự kiện OrderPlaced được ghi vào outbox trong cùng transaction với Order.
-7. Ứng dụng trả về OrderId và tổng tiền đã ghi nhận.
+1. The buyer submits a list of products and desired quantities.
+2. The application fetches selling-info snapshots for each product from Catalog.
+3. The system rejects the request if any product does not exist or is not allowed for sale.
+4. The domain creates an `Order` with valid lines and a total calculated from price snapshots.
+5. The `Order` is saved via `OrderRepository`.
+6. The `OrderPlaced` event is written to the outbox within the same transaction as `Order`.
+7. The application returns the `OrderId` and recorded total amount.
 
-Các giả định nghiệp vụ của ví dụ:
+Business assumptions for this example:
 
-- Một Order phải có ít nhất một dòng hàng.
-- Mỗi dòng có ProductId, tên sản phẩm tại thời điểm đặt, số lượng dương và đơn giá không âm.
-- Các dòng trong một Order phải dùng cùng loại tiền.
-- Đơn giá được chụp tại thời điểm đặt hàng; thay đổi giá Catalog sau đó không làm thay đổi Order đã tạo.
-- Order mới được tạo ở trạng thái PLACED.
-- Sales sở hữu Order và quyết định tạo Order.
-- Catalog sở hữu Product và chính sách sản phẩm có được phép bán hay không.
+- An `Order` must have at least one line item.
+- Each line has a `ProductId`, product name at placement time, positive quantity, and non-negative unit price.
+- All lines in an `Order` must use the same currency.
+- Unit price is snapshotted at order placement time; subsequent Catalog price changes do not alter created orders.
+- A new `Order` is created in the `PLACED` status.
+- Sales owns `Order` and decides order creation.
+- Catalog owns `Product` and the policy on whether a product may be sold.
 
-Đây là các giả định để triển khai bài học, không phải quy tắc đúng cho mọi hệ thống thương mại. Hãy xác nhận chúng trước khi dùng trong sản phẩm thật.
+These are assumptions to implement the lesson, not universal rules for every commerce system. Confirm them before using in a production product.
 
-## 2. Xác định ranh giới và trách nhiệm
+## 2. Defining Boundaries and Responsibilities
 
-DDD không bắt đầu bằng việc tạo một lớp Order. Ta cần biết ai sở hữu khái niệm và quyết định.
+DDD does not begin by creating an `Order` class. We need to know who owns each concept and decision.
 
-| Thành phần | Trách nhiệm | Owner |
+| Component | Responsibility | Owner |
 |---|---|---|
-| Product | Thông tin sản phẩm và khả năng bán | Catalog |
-| Product selling snapshot | Dữ liệu sản phẩm cần tại thời điểm đặt | Catalog công bố qua query port |
-| Order | Cam kết mua được ghi nhận | Sales |
-| OrderLine | Một dòng hàng thuộc Order | Sales Order Aggregate |
-| Money | Giá trị tiền và loại tiền | Sales domain |
-| OrderRepository | Lưu/khôi phục Order Aggregate | Sales domain |
-| OrderPlaced | Fact một Order đã được tạo | Sales domain |
-| Outbox | Lưu thông điệp cần phát sau commit | Sales infrastructure |
+| Product | Product details and sellability | Catalog |
+| Product selling snapshot | Product data needed at placement time | Published by Catalog via query port |
+| Order | Recorded purchase commitment | Sales |
+| OrderLine | A line item belonging to an Order | Sales Order Aggregate |
+| Money | Monetary amount and currency | Sales domain |
+| OrderRepository | Store/restore Order Aggregate | Sales domain |
+| OrderPlaced | Fact that an Order was created | Sales domain |
+| Outbox | Stores messages to publish after commit | Sales infrastructure |
 
 ~~~mermaid
 flowchart LR
-    Buyer[Người mua] --> Sales[Sales Context]
+    Buyer[Buyer] --> Sales[Sales Context]
     Sales -->|Product query port| Catalog[Catalog Context]
     Sales -->|OrderRepository port| SalesDB[(Sales database)]
     Sales -->|Outbox port| Outbox[(Outbox table)]
     Outbox --> Publisher[Outbox publisher]
-    Publisher --> Consumers[Context liên quan]
+    Publisher --> Consumers[Related contexts]
 ~~~
 
-Catalog không trả Product Aggregate để Sales sửa trực tiếp. Nó trả snapshot tối thiểu cần cho giao dịch. Sales không lưu trực tiếp vào bảng Catalog. Repository chỉ làm việc với Aggregate mà Sales sở hữu.
+Catalog does not return a `Product` Aggregate for Sales to edit directly. It returns the minimal snapshot needed for the transaction. Sales does not save directly to Catalog tables. The repository works only with the Aggregate owned by Sales.
 
-## 3. Cấu trúc package đề xuất
+## 3. Proposed Package Structure
 
-Một cấu trúc package theo module có thể như sau:
+A modular package structure can look like this:
 
 ~~~text
 com.example.shop
@@ -98,24 +98,24 @@ com.example.shop
             └── OutboxJpaEntity.java
 ~~~
 
-Hướng phụ thuộc:
+Dependency direction:
 
 ~~~text
 sales.application ------> sales.domain
 sales.infrastructure --> sales.application / sales.domain
-catalog.api -----------> contract được Sales sử dụng
+catalog.api -----------> contract used by Sales
 
 sales.domain -X-> JPA / Spring / database
 sales.application -X-> sales.infrastructure
 ~~~
 
-Domain định nghĩa port repository. Infrastructure implement port đó. Đây là Dependency Inversion: chính sách nghiệp vụ không phụ thuộc chi tiết lưu trữ.
+The domain defines the repository port. Infrastructure implements that port. This is Dependency Inversion: business policies do not depend on storage details.
 
-## 4. Thiết kế các Value Object
+## 4. Designing Value Objects
 
-### 4.1. OrderId, CustomerId và ProductId
+### 4.1. OrderId, CustomerId, and ProductId
 
-ID có kiểu riêng giúp tránh truyền nhầm một String hoặc UUID giữa các khái niệm.
+Dedicated ID types prevent passing a `String` or `UUID` for the wrong concept.
 
 ~~~java
 public record OrderId(UUID value) {
@@ -145,11 +145,11 @@ public record ProductId(String value) {
 }
 ~~~
 
-Các record này bất biến và so sánh theo giá trị. Nếu hệ thống có nhiều tenant, cần xác định ID duy nhất toàn cục hay chỉ duy nhất trong tenant; không nên để phạm vi định danh trở thành giả định ngầm.
+These records are immutable and compared by value. If the system is multi-tenant, determine whether IDs are globally unique or unique only per tenant; do not leave identifier scope as an implicit assumption.
 
 ### 4.2. Money
 
-Không dùng BigDecimal rời rạc ở mọi nơi nếu tiền là khái niệm có quy tắc. Money kết hợp amount với currency và bảo vệ phép cộng giữa các loại tiền.
+Do not scatter raw `BigDecimal` values everywhere when money is a rule-governed concept. `Money` pairs amount with currency and guards addition across currencies.
 
 ~~~java
 public record Money(BigDecimal amount, Currency currency) {
@@ -186,11 +186,11 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ~~~
 
-Ví dụ chưa áp dụng rounding vì chính sách làm tròn phụ thuộc loại tiền, thuế, chiết khấu và quy định kế toán. Hệ thống thật cần xác định scale và rounding mode ở một nơi có ownership rõ ràng.
+This example does not yet apply rounding because rounding policies depend on currency, tax, discounts, and accounting rules. A real system should define scale and rounding mode in one place with clear ownership.
 
 ### 4.3. OrderLine
 
-OrderLine là một thành phần thuộc Order Aggregate. Bài học dùng record bất biến để lưu snapshot sản phẩm và giá tại thời điểm đặt.
+`OrderLine` is a component of the Order Aggregate. This lesson uses an immutable record to store the product and price snapshot at placement time.
 
 ~~~java
 public record OrderLine(
@@ -218,11 +218,11 @@ public record OrderLine(
 }
 ~~~
 
-Snapshot giúp Order giữ lại thông tin giao dịch. Nếu Catalog đổi tên sản phẩm hoặc giá bán vào ngày hôm sau, hóa đơn và lịch sử Order vẫn có thể diễn giải đúng giao dịch ban đầu.
+Snapshots ensure `Order` retains transaction facts. If Catalog changes a product's name or price the next day, invoices and order history can still accurately reflect the original transaction.
 
-## 5. Thiết kế Domain Event
+## 5. Designing Domain Events
 
-OrderPlaced là một fact: Order đã được tạo trong Sales. Nó không phải command yêu cầu một module khác tạo Order.
+`OrderPlaced` is a fact: an Order was created in Sales. It is not a command telling another module to create an Order.
 
 ~~~java
 public interface DomainEvent {
@@ -247,11 +247,11 @@ public record OrderPlaced(
 }
 ~~~
 
-Event có ID riêng để hỗ trợ deduplication khi được đưa ra ngoài. Domain Event có thể chứa kiểu miền nội bộ; trước khi công bố cho context khác, integration layer nên chuyển đổi nó thành integration contract có version và payload phù hợp.
+Events have their own ID to support deduplication when sent externally. Domain Events can contain internal domain types; before publishing to other contexts, the integration layer should convert them into versioned integration contracts with suitable payloads.
 
-## 6. Xây dựng Order Aggregate Root
+## 6. Building the Order Aggregate Root
 
-Order là Aggregate Root vì nó bảo vệ invariant của toàn bộ đơn hàng. Bên ngoài không được thêm dòng hàng trực tiếp vào collection nội bộ hoặc tự sửa tổng tiền.
+`Order` is the Aggregate Root because it protects the invariants of the entire order. Outsiders must not add lines directly to an internal collection or modify the total directly.
 
 ~~~java
 public enum OrderStatus {
@@ -367,18 +367,18 @@ public final class Order {
 }
 ~~~
 
-Hai factory có hai mục đích khác nhau:
+The two factory methods serve two distinct purposes:
 
-- place tạo một Order mới từ hành vi nghiệp vụ và ghi nhận Domain Event.
-- reconstitute khôi phục Order đã tồn tại từ persistence, không phát lại event lịch sử.
+- `place` creates a new `Order` from business behavior and records a Domain Event.
+- `reconstitute` restores an existing `Order` from persistence without re-emitting historical events.
 
-Đây là điểm quan trọng khi dùng Repository. Đọc một Aggregate đã lưu không được tạo ra một event OrderPlaced mới.
+This is a critical point when using a Repository. Loading a saved Aggregate must not generate a new `OrderPlaced` event.
 
-Trong ứng dụng thực tế, có thể dùng một kiểu Result hoặc exception nghiệp vụ riêng thay vì IllegalArgumentException. Ví dụ giữ đơn rỗng là lỗi validation của command hay vi phạm invariant của domain cần được thống nhất trong thiết kế.
+In a real application, a dedicated Result type or domain exception can be used instead of `IllegalArgumentException`. For example, whether an empty order is a command validation error or a domain invariant violation should be agreed upon in the design.
 
-## 7. Repository Port thuộc về domain
+## 7. Domain-Owned Repository Port
 
-Repository là abstraction để lưu và truy xuất Aggregate Root. Nó không phải một bản sao tổng quát của Spring Data JpaRepository.
+A Repository is an abstraction for saving and retrieving Aggregate Roots. It is not a generic mirror of Spring Data's `JpaRepository`.
 
 ~~~java
 public interface OrderRepository {
@@ -387,24 +387,24 @@ public interface OrderRepository {
 }
 ~~~
 
-Hợp đồng này có ý nghĩa nghiệp vụ: Sales có thể lưu hoặc khôi phục Order. Nó không để lộ tên bảng, kiểu Entity JPA, query SQL hay công nghệ database.
+This contract carries business meaning: Sales can save or restore an `Order`. It leaks no table names, JPA Entity types, SQL queries, or database technologies.
 
-Một số nguyên tắc:
+Some principles:
 
-- Repository thường được định nghĩa cho Aggregate Root.
-- Không tạo repository riêng cho từng Value Object hoặc Entity con nếu chúng không có vòng đời độc lập.
-- Consumer không được sửa trực tiếp collection nội bộ của Aggregate.
-- Implementation của repository nằm ở infrastructure.
-- Interface nên thể hiện nhu cầu của domain/application, không sao chép toàn bộ API CRUD của ORM.
+- Repositories are generally defined per Aggregate Root.
+- Do not create separate repositories for Value Objects or child Entities that lack independent lifecycles.
+- Consumers cannot mutate internal collections of an Aggregate directly.
+- Repository implementations live in infrastructure.
+- Interfaces should express domain/application needs, not copy an ORM's entire CRUD API.
 
-## 8. Phân biệt Repository Port và Product Query Port
+## 8. Distinguishing Repository Port and Product Query Port
 
-Use case đặt hàng cần hai loại dữ liệu khác nhau:
+The order placement use case needs two different kinds of data:
 
-1. Lưu Order do Sales sở hữu.
-2. Đọc thông tin sản phẩm do Catalog sở hữu.
+1. Saving an `Order` owned by Sales.
+2. Reading product details owned by Catalog.
 
-OrderRepository là repository port của Aggregate Sales. ProductCatalog là một query port để ứng dụng Sales yêu cầu snapshot từ Catalog.
+`OrderRepository` is the repository port for the Sales Aggregate. `ProductCatalog` is a query port for the Sales application to request snapshots from Catalog.
 
 ~~~java
 public record ProductForSale(
@@ -420,13 +420,13 @@ public interface ProductCatalog {
 }
 ~~~
 
-Port này thuộc public API của Catalog hoặc application boundary do hai module thống nhất. Contract dùng kiểu dữ liệu trung lập, không import ProductId hay Money nội bộ của Sales. Khi nhận snapshot, Sales chuyển dữ liệu đó thành Value Object thuộc model của mình. Nó cũng không trả JPA Entity của Catalog.
+This port belongs to Catalog's public API or an application boundary agreed between both modules. The contract uses neutral types, without importing Sales's internal `ProductId` or `Money`. Upon receiving snapshots, Sales converts that data into Value Objects of its own model. Catalog also does not return Catalog JPA Entities.
 
-Nếu sản phẩm không tồn tại hoặc không được phép bán, Catalog có thể không trả về sản phẩm đó. Sales phải kiểm tra tập kết quả và từ chối yêu cầu nếu thiếu bất kỳ sản phẩm nào.
+If a product does not exist or is not allowed for sale, Catalog may omit it from the returned results. Sales must check the result set and reject the request if any product is missing.
 
-## 9. Định nghĩa command và kết quả use case
+## 9. Defining Command and Use Case Result
 
-Command biểu diễn yêu cầu của caller. Nó không phải domain entity.
+Commands represent the caller's request. They are not domain entities.
 
 ~~~java
 public record PlaceOrderItem(
@@ -467,16 +467,16 @@ public record PlaceOrderResult(
 }
 ~~~
 
-Command xác thực cấu trúc đầu vào cơ bản. Aggregate vẫn phải bảo vệ invariant của chính nó, vì không phải mọi caller đều đi qua cùng một HTTP controller.
+Commands validate basic input structure. Aggregates must still protect their own invariants, because not every caller enters through the same HTTP controller.
 
 ## 10. Outbox Port
 
-Nếu OrderPlaced phải được chuyển đến các context khác, chỉ lưu Order rồi publish event trực tiếp sẽ tạo ra một khoảng lỗi:
+If `OrderPlaced` must be delivered to other contexts, saving the `Order` and then directly publishing the event creates a failure gap:
 
-- Database commit thành công nhưng broker không nhận event.
-- Broker nhận event nhưng transaction lưu Order rollback.
+- Database commit succeeds, but the broker never receives the event.
+- Broker receives the event, but the Order-saving transaction rolls back.
 
-Transactional Outbox ghi Order và thông điệp cần phát trong cùng database transaction.
+Transactional Outbox records both the `Order` and messages to be emitted within the same database transaction.
 
 ~~~java
 public interface OutboxPort {
@@ -484,13 +484,13 @@ public interface OutboxPort {
 }
 ~~~
 
-Port này nằm ở application boundary của Sales. Adapter infrastructure sẽ chuyển Domain Event thành outbox record. Publisher đọc các record chưa gửi và chuyển thành integration event sau commit.
+This port sits at Sales's application boundary. An infrastructure adapter converts Domain Events into outbox records. A publisher reads unsent records and publishes them as integration events after commit.
 
-Không phải mọi ứng dụng đều cần outbox ngay từ phiên bản đầu. Nếu event chỉ dùng nội bộ trong cùng transaction và không có consumer bất đồng bộ, có thể bắt đầu đơn giản hơn. Khi cần đảm bảo giao thông điệp, outbox là một lựa chọn đáng cân nhắc.
+Not every application needs an outbox from version one. If events are only used in-process within the same transaction and have no asynchronous consumers, you can start simpler. When guaranteed message delivery is needed, an outbox is a strong option.
 
-## 11. Triển khai PlaceOrderHandler
+## 11. Implementing PlaceOrderHandler
 
-Application Service điều phối use case. Nó không tự tính toán lại invariant bên ngoài Aggregate và không biết Order được lưu bằng JPA hay JDBC.
+The Application Service orchestrates the use case. It does not recalculate invariants outside the Aggregate and does not know whether Orders are stored via JPA or JDBC.
 
 ~~~java
 public final class PlaceOrderHandler {
@@ -563,24 +563,24 @@ public final class PlaceOrderHandler {
 }
 ~~~
 
-Handler thực hiện đúng vai trò điều phối:
+The handler properly fulfills its orchestration role:
 
-1. Chuyển ID từ command thành Value Object.
-2. Lấy snapshot sản phẩm từ Catalog.
-3. Kiểm tra sản phẩm được phép bán.
-4. Tạo OrderLine từ snapshot.
-5. Gọi factory nghiệp vụ của Order.
-6. Lưu Aggregate qua repository port.
-7. Ghi Domain Event vào outbox port.
-8. Trả kết quả cho caller.
+1. Convert IDs from the command into Value Objects.
+2. Fetch product snapshots from Catalog.
+3. Verify products are allowed for sale.
+4. Build `OrderLine`s from snapshots.
+5. Invoke `Order`'s business factory.
+6. Persist the Aggregate via the repository port.
+7. Append Domain Events to the outbox port.
+8. Return the result to the caller.
 
-Nếu một sản phẩm không tồn tại, handler dừng trước khi tạo và lưu Order. Không nên tạo Order một phần rồi mới phát hiện thiếu sản phẩm.
+If a product does not exist, the handler stops before creating and saving `Order`. Never create a partial `Order` and discover missing products afterward.
 
-## 12. Đặt transaction ở application boundary
+## 12. Placing Transactions at the Application Boundary
 
-Order và outbox cần được ghi trong cùng transaction nếu hệ thống cam kết rằng mỗi Order được lưu thành công phải có thông điệp outbox tương ứng.
+`Order` and outbox should be written in the same transaction if the system guarantees that every successfully saved `Order` has a corresponding outbox message.
 
-Use case thuần Java ở trên không phụ thuộc Spring. Một adapter hoặc decorator có thể mở transaction:
+The pure-Java use case above does not depend on Spring. An adapter or decorator can open the transaction:
 
 ~~~java
 @Service
@@ -598,7 +598,7 @@ public class TransactionalPlaceOrder {
 }
 ~~~
 
-Lỗi sản phẩm không thể bán là một kết quả nghiệp vụ của use case. Ví dụ có thể biểu diễn bằng exception riêng để inbound adapter ánh xạ sang response phù hợp:
+An unsellable product is a business outcome of the use case. For instance, it can be represented by a dedicated exception so inbound adapters map it to an appropriate response:
 
 ~~~java
 public final class ProductNotAvailableException extends RuntimeException {
@@ -608,13 +608,13 @@ public final class ProductNotAvailableException extends RuntimeException {
 }
 ~~~
 
-Cả OrderRepository adapter và Outbox adapter phải tham gia cùng transaction manager/database transaction. Nếu chúng ghi vào hai database độc lập, annotation Transactional đơn giản không thể tự bảo đảm atomicity.
+Both `OrderRepository` adapter and Outbox adapter must participate in the same transaction manager/database transaction. If they write to two independent databases, a simple `@Transactional` annotation cannot guarantee atomicity on its own.
 
-Nếu ProductCatalog gọi qua mạng đến service bên ngoài, không nên giữ transaction database mở trong suốt network call. Có thể lấy quote/snapshot trước, sau đó mở transaction để tạo Order và outbox; hoặc dùng quy trình nghiệp vụ có trạng thái nếu giá/khả năng bán cần được giữ chỗ.
+If `ProductCatalog` calls an external service over the network, do not keep a database transaction open across the network call. Fetch the quote/snapshot first, then open the transaction to create `Order` and outbox; or use a stateful business workflow if prices/availability need to be held.
 
-## 13. Xây dựng persistence adapter bằng JPA
+## 13. Building the Persistence Adapter with JPA
 
-### 13.1. Spring Data repository là chi tiết infrastructure
+### 13.1. Spring Data Repository Is an Infrastructure Detail
 
 ~~~java
 public interface SpringDataOrderRepository
@@ -622,9 +622,9 @@ public interface SpringDataOrderRepository
 }
 ~~~
 
-Interface này không phải domain repository port. Nó chỉ là công cụ infrastructure để thao tác với entity persistence.
+This interface is not the domain repository port. It is strictly an infrastructure tool to manipulate persistence entities.
 
-### 13.2. Persistence Entity
+### 13.2. Persistence Entities
 
 ~~~java
 @Entity
@@ -746,9 +746,9 @@ public class OrderLineJpaEntity {
 }
 ~~~
 
-JPA Entity phục vụ mapping và persistence. Nó không được trả về từ OrderRepository port. Trong ứng dụng thật, cần cân nhắc cách ánh xạ enum, precision, index, constraint và versioning schema.
+JPA Entities serve mapping and persistence. They must never be returned from the `OrderRepository` port. In a real application, consider enum mapping, precision, indexes, constraints, and schema versioning.
 
-### 13.3. Mapper chuyển đổi hai mô hình
+### 13.3. Mapper Converting Between the Two Models
 
 ~~~java
 @Component
@@ -806,9 +806,9 @@ public class OrderMapper {
 }
 ~~~
 
-Mapper là nơi chuyển đổi giữa domain model và persistence model. Đừng đặt annotation JPA lên Aggregate chỉ để tiết kiệm một lớp mapping nếu điều đó khiến domain phụ thuộc framework hoặc buộc model phải chiều theo cấu trúc bảng.
+The mapper translates between the domain model and the persistence model. Do not put JPA annotations directly onto the Aggregate just to save one mapping layer if doing so couples the domain to a framework or forces the model to conform to table structures.
 
-### 13.4. Adapter thực thi Repository Port
+### 13.4. Adapter Implementing the Repository Port
 
 ~~~java
 @Repository
@@ -837,11 +837,11 @@ public class JpaOrderRepository implements OrderRepository {
 }
 ~~~
 
-Dependency direction được đảo ngược: application gọi OrderRepository, còn JpaOrderRepository thực hiện hợp đồng đó. Nếu sau này chuyển sang JDBC hoặc database khác, domain và use case không cần thay đổi chỉ vì công nghệ lưu trữ đổi.
+Dependency direction is inverted: application calls `OrderRepository`, and `JpaOrderRepository` implements that contract. If later migrating to JDBC or another database, the domain and use case do not need to change simply because storage technology changed.
 
-## 14. Lưu outbox trong cùng transaction
+## 14. Saving to the Outbox in the Same Transaction
 
-Outbox Entity là chi tiết infrastructure. Nó có thể chứa event ID, event type, schema version, payload JSON, occurred time, published time và retry metadata.
+The Outbox Entity is an infrastructure detail. It can contain event ID, event type, schema version, JSON payload, occurred timestamp, published timestamp, and retry metadata.
 
 ~~~java
 @Entity
@@ -873,17 +873,17 @@ public class OutboxJpaEntity {
     protected OutboxJpaEntity() {
     }
 
-    // Constructor và accessors được lược bỏ.
+    // Constructor and accessors omitted.
 }
 ~~~
 
-Adapter serialize từng Domain Event thành payload. Publisher chạy riêng, đọc record chưa publish, gửi message rồi đánh dấu published. Vì publisher có thể gửi lại khi gặp lỗi không rõ broker đã nhận hay chưa, consumer phải idempotent.
+The adapter serializes each Domain Event into a payload. A publisher runs separately, reads unpublished records, dispatches messages, and marks them published. Since the publisher may resend when encountering an error where broker receipt is uncertain, consumers must be idempotent.
 
-Không đánh dấu event đã publish trước khi broker xác nhận. Với hệ thống có throughput cao, cần batch, lock/claim strategy, retry backoff và dead-letter handling.
+Never mark an event published before broker acknowledgment. For high-throughput systems, batching, lock/claim strategies, retry backoff, and dead-letter handling are needed.
 
-## 15. Lắp ghép dependency trong composition root
+## 15. Wiring Dependencies in the Composition Root
 
-Composition root tạo các adapter và truyền chúng vào application handler. Spring có thể làm phần lắp ghép:
+The composition root instantiates adapters and passes them into application handlers. Spring can handle the wiring:
 
 ~~~java
 @Configuration
@@ -910,13 +910,13 @@ public class SalesConfiguration {
 }
 ~~~
 
-Spring tìm implementation của OrderRepository và OutboxPort trong infrastructure. Application không cần tự tạo JpaOrderRepository hoặc biết tên bean cụ thể.
+Spring discovers the implementations of `OrderRepository` and `OutboxPort` in infrastructure. Application does not instantiate `JpaOrderRepository` itself or know concrete bean names.
 
-Dùng Clock injection giúp test thời gian ổn định và tránh gọi trực tiếp Instant.now() ở mọi nơi trong domain/application.
+Injecting `Clock` enables deterministic time testing and avoids calling `Instant.now()` directly across domain/application code.
 
-## 16. Adapter HTTP gọi use case
+## 16. HTTP Adapter Invoking the Use Case
 
-Controller là inbound adapter. Nó chuyển HTTP request thành command, gọi use case và chuyển kết quả thành response.
+The controller is an inbound adapter. It converts HTTP requests into commands, invokes the use case, and transforms outcomes into responses.
 
 ~~~java
 @RestController
@@ -955,11 +955,11 @@ public class OrderController {
 }
 ~~~
 
-Trong ứng dụng thật, cần exception handler chuyển lỗi validation, sản phẩm không khả dụng và lỗi xung đột thành HTTP response phù hợp. Không trả stack trace hoặc chi tiết database cho client.
+In a real application, an exception handler should map validation errors, unavailable product errors, and conflicts to suitable HTTP responses. Never return stack traces or database details to the client.
 
-## 17. Kiểm thử Domain Model
+## 17. Testing the Domain Model
 
-Domain test nên nhanh, không khởi động Spring và không cần database.
+Domain tests should be fast, without starting Spring or requiring a database.
 
 ~~~java
 class OrderTest {
@@ -1036,11 +1036,11 @@ class OrderTest {
 }
 ~~~
 
-Các test này bảo vệ invariant và hành vi của Aggregate. So sánh BigDecimal bằng compareTo giúp tránh lỗi do scale khác nhau như 250000 và 250000.00.
+These tests protect Aggregate invariants and behaviors. Comparing `BigDecimal` with `compareTo` prevents failures caused by differing scales such as `250000` and `250000.00`.
 
-## 18. Kiểm thử Application Use Case bằng fake ports
+## 18. Testing the Application Use Case with Fake Ports
 
-Application test không cần JPA. Dùng fake để kiểm tra việc điều phối giữa ProductCatalog, OrderRepository và OutboxPort.
+Application tests do not need JPA. Use fakes to test orchestration across `ProductCatalog`, `OrderRepository`, and `OutboxPort`.
 
 ~~~java
 class PlaceOrderHandlerTest {
@@ -1107,9 +1107,9 @@ class PlaceOrderHandlerTest {
 }
 ~~~
 
-Fake repository lưu Aggregate vào collection trong bộ nhớ. RecordingOutbox ghi lại event được truyền vào. Các fake này không thay thế integration test, nhưng giúp kiểm tra application orchestration mà không cần boot toàn ứng dụng.
+The fake repository stores Aggregates in an in-memory collection. `RecordingOutbox` captures events passed to it. These fakes do not replace integration tests, yet they verify application orchestration without booting the entire application.
 
-Các fake tối thiểu có thể triển khai như sau:
+Minimal fakes can be implemented as follows:
 
 ~~~java
 final class InMemoryOrderRepository implements OrderRepository {
@@ -1144,23 +1144,23 @@ final class RecordingOutbox implements OutboxPort {
 }
 ~~~
 
-Trong test adapter JPA ở phần tiếp theo, TestOrders.validOrder() là một fixture tạo Order hợp lệ dùng chung cho test. Các import và cấu hình test được lược bỏ để tập trung vào hành vi.
+In the JPA adapter test in the next section, `TestOrders.validOrder()` is a shared test fixture creating a valid `Order`. Imports and test configurations are omitted to focus on behavior.
 
-## 19. Kiểm thử Persistence Adapter
+## 19. Testing the Persistence Adapter
 
-Repository adapter cần được kiểm tra với database thật hoặc database test tương thích. Mục tiêu là xác nhận mapping hai chiều không làm mất dữ liệu và Aggregate được khôi phục đúng.
+The repository adapter should be tested against a real database or compatible test database. The goal is to confirm bidirectional mapping loses no data and the Aggregate is properly reconstituted.
 
-Các trường hợp nên có:
+Cases to cover:
 
-- Save một Order có nhiều dòng hàng.
-- Đọc lại bằng OrderId.
-- Xác minh CustomerId, trạng thái, thời điểm và tổng tiền.
-- Xác minh ProductId, tên snapshot, số lượng và đơn giá từng dòng.
-- Xác minh domainEvents rỗng sau reconstitution.
-- Kiểm tra constraint và cascade theo đúng ownership.
-- Kiểm tra rollback nếu lưu Order hoặc outbox thất bại.
+- Save an `Order` with multiple line items.
+- Load back by `OrderId`.
+- Verify `CustomerId`, status, timestamp, and total amount.
+- Verify `ProductId`, snapshot name, quantity, and unit price of each line.
+- Verify `domainEvents` is empty after reconstitution.
+- Verify constraints and cascades match ownership.
+- Verify rollback if saving either `Order` or outbox fails.
 
-Ví dụ kiểm thử dạng integration:
+Integration test example:
 
 ~~~java
 @DataJpaTest
@@ -1193,11 +1193,11 @@ class JpaOrderRepositoryTest {
 }
 ~~~
 
-Test này minh họa mapper và Spring Data repository. Để kiểm tra adapter đầy đủ, nên gọi trực tiếp JpaOrderRepository và cấu hình transaction/database test tương ứng.
+This test demonstrates the mapper and Spring Data repository. To thoroughly test the adapter, invoke `JpaOrderRepository` directly and configure appropriate transaction/database tests.
 
-## 20. Kiểm tra dependency bằng Architecture Test
+## 20. Checking Dependencies with Architecture Tests
 
-Một test kiến trúc có thể bảo vệ nguyên tắc domain không phụ thuộc JPA hoặc Spring:
+An architecture test can enforce the principle that the domain does not depend on JPA or Spring:
 
 ~~~java
 @AnalyzeClasses(packages = "com.example.shop")
@@ -1221,9 +1221,9 @@ class SalesArchitectureTest {
 }
 ~~~
 
-Nếu một lập trình viên thêm annotation JPA vào Order hoặc inject JpaRepository vào handler, test kiến trúc sẽ phát hiện dependency bị đảo ngược.
+If a developer adds a JPA annotation to `Order` or injects a `JpaRepository` into a handler, the architecture test detects the inverted dependency.
 
-## 21. Luồng hoàn chỉnh từ request đến database
+## 21. Complete Flow from Request to Database
 
 ~~~mermaid
 sequenceDiagram
@@ -1251,106 +1251,105 @@ sequenceDiagram
     Controller-->>Client: 201 Created
 ~~~
 
-Trong triển khai thực tế, repository và outbox cùng tham gia một transaction. Publisher gửi event sau commit; consumer xử lý duplicate an toàn.
+In real implementations, repository and outbox participate in the same transaction. The publisher dispatches events after commit; consumers handle duplicates safely.
 
-## 22. Những sai lầm thường gặp khi triển khai Repository Port
+## 22. Common Mistakes When Implementing Repository Ports
 
-### Để domain phụ thuộc Spring Data
+### Letting the Domain Depend on Spring Data
 
-Nếu Order import JpaRepository hoặc annotation JPA, domain đang phụ thuộc persistence. Hãy giữ interface port ở phía domain và adapter ở infrastructure.
+If `Order` imports `JpaRepository` or JPA annotations, the domain depends on persistence. Keep the port interface on the domain side and the adapter in infrastructure.
 
-### Tạo GenericRepository cho mọi loại object
+### Creating a GenericRepository for Every Object Type
 
-Một generic CRUD repository thường làm mất ý nghĩa nghiệp vụ và khuyến khích lưu từng bảng thay vì lưu Aggregate Root. Thiết kế repository theo Aggregate cần được lưu và truy xuất.
+A generic CRUD repository often strips away business meaning and encourages saving table-by-table rather than saving Aggregate Roots. Design repositories around the Aggregates that need to be stored and retrieved.
 
-### Đặt repository implementation trong domain
+### Placing Repository Implementations in the Domain
 
-Domain chỉ nên định nghĩa hợp đồng cần thiết. SQL, JPA, mapping và connection thuộc infrastructure.
+The domain should only define the required contract. SQL, JPA, mapping, and connections belong to infrastructure.
 
-### Trả JPA Entity cho application
+### Returning JPA Entities to the Application
 
-Application sẽ phụ thuộc vào persistence model và có thể sửa dữ liệu mà không đi qua invariant của Aggregate. Repository nên trả domain Aggregate.
+The application becomes coupled to the persistence model and could modify data without passing through Aggregate invariants. Repositories should return domain Aggregates.
 
-### Lưu từng OrderLine qua repository riêng
+### Saving Each OrderLine Through a Separate Repository
 
-Nếu OrderLine không có lifecycle độc lập, lưu Aggregate Root cùng các thành phần của nó. Không để caller tự phối hợp nhiều repository để tạo một Order.
+If `OrderLine` has no independent lifecycle, save the Aggregate Root together with its components. Never let callers coordinate multiple repositories to assemble a single `Order`.
 
-### Tính tổng tiền ở controller
+### Calculating Totals in Controllers
 
-Controller chỉ chuyển request thành command. Tổng tiền phải được tính từ OrderLine trong domain để mọi entry point đều bảo vệ cùng invariant.
+Controllers only convert requests into commands. Totals must be computed from `OrderLine`s inside the domain so every entry point protects the same invariant.
 
-### Phát event trước khi transaction commit
+### Emitting Events Before Transaction Commit
 
-Consumer có thể nhận event cho một Order chưa được lưu. Dùng outbox hoặc cơ chế after-commit phù hợp.
+Consumers might receive an event for an `Order` that has not been persisted. Use an outbox or an appropriate after-commit mechanism.
 
-### Khôi phục Aggregate nhưng phát lại event tạo mới
+### Reconstituting an Aggregate While Re-Emitting Creation Events
 
-Reconstitution phải khôi phục trạng thái lịch sử và không phát OrderPlaced lần nữa.
+Reconstitution must restore historical state without emitting `OrderPlaced` again.
 
-### Đọc Catalog trực tiếp từ bảng của Catalog
+### Reading Catalog Directly from Catalog Tables
 
-Điều đó phá ownership giữa module. Dùng query port hoặc contract do Catalog công bố.
+That violates module ownership. Use a query port or contract published by Catalog.
 
-## 23. Các vấn đề cần nghĩ đến trước khi đưa vào production
+## 23. Production Considerations
 
-Bài thực hành tập trung vào luồng cơ bản. Hệ thống thật cần xem xét thêm:
+This practice focuses on the basic flow. Real systems must also consider:
 
-- **Idempotency:** Client retry POST do timeout có thể tạo hai Order. Dùng idempotency key và unique constraint phù hợp.
-- **Concurrency:** Nhiều request có thể cùng tiêu thụ một giới hạn tài nguyên. Cần transaction, optimistic/pessimistic locking hoặc constraint theo invariant.
-- **Price quote:** Giá có thể hết hạn giữa lúc đọc Catalog và lưu Order. Có thể cần quote ID, expiry hoặc xác nhận giá.
-- **Inventory:** Đặt Order không đồng nghĩa hàng đã được giữ. Reservation thuộc context và quy tắc riêng.
-- **Tax/discount:** Cần snapshot các thành phần thương mại đã chốt và chính sách làm tròn.
-- **Outbox delivery:** Publisher cần retry, monitoring, deduplication và xử lý message lỗi.
-- **Security:** CustomerId không nên được tin chỉ vì client gửi lên; cần xác định danh tính từ security context.
-- **Data retention:** Snapshot đơn hàng cần tuân thủ chính sách lưu trữ và quyền riêng tư.
-- **Observability:** Log và trace cần OrderId, correlation ID và tên use case.
+- **Idempotency:** A client retrying a POST due to a timeout can create two Orders. Use an idempotency key and suitable unique constraints.
+- **Concurrency:** Multiple requests may consume the same limited resource concurrently. Use transactions, optimistic/pessimistic locking, or constraints aligned with invariants.
+- **Price quotes:** Prices may expire between reading Catalog and saving the Order. You may need quote IDs, expirations, or price confirmation.
+- **Inventory:** Placing an Order does not mean stock is reserved. Reservations belong to a separate context and rule set.
+- **Tax/discount:** Snapshot finalized commercial terms and rounding policies.
+- **Outbox delivery:** Publishers need retries, monitoring, deduplication, and dead-letter handling.
+- **Security:** `CustomerId` should not be trusted solely because a client sends it; derive identity from the security context.
+- **Data retention:** Order snapshots must comply with retention and privacy policies.
+- **Observability:** Logs and traces need `OrderId`, correlation ID, and use case name.
 
-Không nên đưa tất cả cơ chế này vào bài toán ban đầu nếu chưa cần. Hãy bổ sung khi yêu cầu và rủi ro thực tế đã rõ.
+Do not add all of these mechanisms to the initial problem if they are not yet needed. Introduce them as actual requirements and risks become clear.
 
-## 24. Bài tập mở rộng
+## 24. Extension Exercises
 
-Hãy triển khai thêm các chức năng sau theo cùng ranh giới:
+Implement the following additional features using the same boundaries:
 
-1. Thêm địa chỉ giao hàng dạng snapshot vào Order.
-2. Thêm discount và lưu commercial terms tại thời điểm đặt.
-3. Thêm hành vi hủy đơn với invariant chỉ cho phép hủy ở trạng thái hợp lệ.
-4. Tạo Domain Event OrderCancelled.
-5. Thêm idempotency key để retry request không tạo Order trùng.
-6. Thêm optimistic locking nếu Order có thể được cập nhật đồng thời.
-7. Viết adapter JDBC thay cho JPA mà không sửa domain.
-8. Viết integration test xác nhận Order và Outbox rollback cùng nhau.
-9. Thêm consumer tạo FulfillmentOrder từ integration event.
-10. Xác định API contract giữa Sales và Fulfillment.
+1. Add a snapshotted shipping address to `Order`.
+2. Add discounts and store commercial terms at placement time.
+3. Add order cancellation behavior with an invariant allowing cancellation only in valid states.
+4. Create the `OrderCancelled` Domain Event.
+5. Add an idempotency key so retried requests do not create duplicate Orders.
+6. Add optimistic locking if `Order` can be updated concurrently.
+7. Write a JDBC adapter replacing JPA without modifying the domain.
+8. Write an integration test verifying `Order` and `Outbox` roll back together.
+9. Add a consumer creating a `FulfillmentOrder` from the integration event.
+10. Define the API contract between Sales and Fulfillment.
 
-Với mỗi thay đổi, hãy trả lời: Aggregate nào sở hữu quy tắc? Repository port có cần thay đổi không? Dữ liệu nào là snapshot? Transaction boundary nằm ở đâu? Test nào bảo vệ hành vi?
+For each change, answer: Which Aggregate owns the rule? Does the repository port need to change? Which data is snapshotted? Where is the transaction boundary? Which tests protect the behavior?
 
-## 25. Checklist hoàn thành ca sử dụng đặt hàng
+## 25. Order Placement Use Case Completion Checklist
 
-- [ ] Bounded Context Sales và ownership của Order đã rõ.
-- [ ] Order được mô hình hóa thành Aggregate Root.
-- [ ] OrderLine và Money có invariant phù hợp.
-- [ ] ID được biểu diễn bằng Value Object.
-- [ ] Giá và tên sản phẩm được snapshot theo chính sách.
-- [ ] Order tự tính tổng tiền từ các dòng hàng.
-- [ ] Repository Port được định nghĩa phía domain.
-- [ ] Application Handler phụ thuộc vào port, không phụ thuộc JPA.
-- [ ] Catalog được truy cập qua query contract.
-- [ ] JPA Entity được giữ trong infrastructure.
-- [ ] Mapper chuyển đổi persistence model và domain model.
-- [ ] Reconstitution không phát lại domain event.
-- [ ] Order và Outbox được ghi trong cùng transaction khi cần.
-- [ ] Controller chỉ chuyển đổi giao thức thành command.
-- [ ] Domain test bảo vệ invariant.
-- [ ] Application test dùng fake ports để kiểm tra orchestration.
-- [ ] Integration test xác nhận mapping và transaction.
-- [ ] Architecture test bảo vệ dependency direction.
-- [ ] Idempotency, concurrency và các chính sách production đã được đánh giá.
+- [ ] Sales Bounded Context and Order ownership are clear.
+- [ ] Order is modeled as an Aggregate Root.
+- [ ] `OrderLine` and `Money` enforce suitable invariants.
+- [ ] IDs are represented by Value Objects.
+- [ ] Product names and prices are snapshotted per policy.
+- [ ] Order computes its own total from line items.
+- [ ] Repository Port is defined in the domain layer.
+- [ ] Application Handler depends on ports, not on JPA.
+- [ ] Catalog is accessed via a query contract.
+- [ ] JPA Entities are confined to infrastructure.
+- [ ] Mapper translates between persistence model and domain model.
+- [ ] Reconstitution does not re-emit domain events.
+- [ ] Order and Outbox are written in the same transaction when needed.
+- [ ] Controller only converts protocol requests into commands.
+- [ ] Domain tests protect invariants.
+- [ ] Application tests use fake ports to verify orchestration.
+- [ ] Integration tests verify mapping and transactions.
+- [ ] Architecture tests protect dependency direction.
+- [ ] Idempotency, concurrency, and production policies have been evaluated.
 
-## Kết luận
+## Conclusion
 
-Ca sử dụng đặt hàng cho thấy Repository Port là ranh giới giữa mô hình nghiệp vụ và chi tiết lưu trữ. Order Aggregate bảo vệ invariant; Value Object làm rõ ý nghĩa của ID và tiền; Application Handler điều phối use case; OrderRepository định nghĩa hợp đồng lưu trữ; JpaOrderRepository và mapper hiện thực hợp đồng ở infrastructure.
+The order placement use case shows that the Repository Port forms the boundary between the business model and storage details. The Order Aggregate protects invariants; Value Objects clarify the meaning of IDs and money; the Application Handler orchestrates the use case; `OrderRepository` defines the persistence contract; `JpaOrderRepository` and its mapper implement the contract in infrastructure.
 
-Cách tổ chức này giúp đổi JPA sang JDBC hoặc thay database mà không phải viết lại quy tắc nghiệp vụ. Nó cũng giữ cho application không thao tác trực tiếp với bảng hoặc Entity persistence. Khi cần phát sự kiện, Outbox Port và transaction boundary giúp bảo đảm Order cùng thông điệp được ghi nhận nhất quán.
+This organization allows swapping JPA for JDBC or changing databases without rewriting business rules. It also keeps the application from interacting directly with database tables or persistence entities. When event emission is required, the Outbox Port and transaction boundary ensure both the `Order` and its messages are recorded consistently.
 
-Điểm quan trọng nhất không phải là số lượng lớp. Đó là mỗi quyết định có một owner rõ, invariant được bảo vệ tại Aggregate, và mọi chi tiết kỹ thuật đi qua hợp đồng phù hợp. Khi các ranh giới này rõ ràng, một ca sử dụng thực tế có thể được triển khai, kiểm thử và tiến hóa mà không làm domain model phụ thuộc vào công nghệ lưu trữ.
-
+The most important aspect is not the number of classes. It is that every decision has a clear owner, invariants are protected at the Aggregate, and every technical detail passes through an appropriate contract. When these boundaries are clear, a real-world use case can be implemented, tested, and evolved without coupling the domain model to storage technology.

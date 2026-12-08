@@ -1,46 +1,46 @@
-# Phân biệt MVC, mô hình ba tầng và REST
+# Distinguishing MVC, Three-Tier Architecture, and REST
 
-Khi thiết kế một ứng dụng web, các thuật ngữ **MVC**, **mô hình ba tầng** và **REST** thường xuất hiện cùng nhau. Chúng dễ bị xem như ba kiến trúc thay thế nhau, nhưng thực tế mô tả những khía cạnh khác nhau của hệ thống.
+When designing a web application, the terms **MVC**, **three-tier architecture**, and **REST** often appear together. They are easily mistaken for three mutually exclusive alternatives, yet in reality they describe different aspects of a system.
 
-- **MVC (Model–View–Controller)** là mẫu tổ chức phần trình bày và tương tác: tách trạng thái/mô hình, cách hiển thị và thành phần tiếp nhận điều khiển.
-- **Mô hình ba tầng (three-tier architecture)** là cách phân chia trách nhiệm lớn của ứng dụng thành tầng trình bày, tầng nghiệp vụ và tầng dữ liệu.
-- **REST (Representational State Transfer)** là phong cách kiến trúc cho hệ thống phân tán, tổ chức giao tiếp quanh tài nguyên và các ràng buộc của một giao diện thống nhất.
+- **MVC (Model–View–Controller)** is a pattern for organizing presentation and interaction: separating state/model, display rendering, and control handling.
+- **Three-tier architecture** is a way of dividing an application's major responsibilities into a presentation tier, a business tier, and a data access tier.
+- **REST (Representational State Transfer)** is an architectural style for distributed systems, organizing communication around resources and the constraints of a uniform interface.
 
-Một ứng dụng có thể dùng cả ba: MVC trong tầng trình bày, mô hình ba tầng để phân chia toàn hệ thống, và REST để cung cấp API cho trình duyệt hoặc ứng dụng di động. Muốn chọn đúng cách tổ chức, trước hết cần biết mỗi khái niệm giải quyết câu hỏi nào.
+An application can use all three: MVC in the presentation layer, three-tier architecture to structure the whole system, and REST to provide an API for browsers or mobile apps. To choose the right organization, you first need to know which question each concept answers.
 
-## 1. Ba khái niệm trả lời ba câu hỏi khác nhau
+## 1. Three Concepts Answering Three Different Questions
 
-Hãy xét một ứng dụng quản lý công việc. Người dùng mở danh sách công việc, tạo công việc mới và đánh dấu một công việc đã hoàn thành. Ứng dụng có giao diện HTML, API JSON và cơ sở dữ liệu.
+Consider a task management application. Users open a task list, create a new task, and mark a task completed. The application has an HTML UI, a JSON API, and a database.
 
-| Khái niệm | Câu hỏi chính | Trọng tâm | Ví dụ trong ứng dụng công việc |
+| Concept | Primary Question | Focus | Example in the Task Application |
 |---|---|---|---|
-| MVC | Ai tiếp nhận tương tác và ai quyết định cách trình bày? | Tách Model, View và Controller | `TaskController`, `TaskListView`, dữ liệu `Task` hoặc `TaskListViewModel` |
-| Ba tầng | Trách nhiệm ứng dụng được chia thành những phần lớn nào? | Presentation, Business, Data Access | Web layer, application/domain layer, repository/database layer |
-| REST | Các client và server giao tiếp qua hợp đồng nào? | Tài nguyên, biểu diễn, method, trạng thái và ràng buộc giao tiếp | `GET /api/tasks/42`, `PATCH /api/tasks/42` |
+| MVC | Who receives interactions and who decides how to present them? | Separating Model, View, and Controller | `TaskController`, `TaskListView`, `Task` or `TaskListViewModel` data |
+| Three-tier | Into which major parts are application responsibilities divided? | Presentation, Business, Data Access | Web layer, application/domain layer, repository/database layer |
+| REST | Over what contract do clients and servers communicate? | Resources, representations, methods, state, and communication constraints | `GET /api/tasks/42`, `PATCH /api/tasks/42` |
 
-Ba khái niệm không nằm trên cùng một trục. MVC tổ chức một phần của ứng dụng; ba tầng tổ chức các trách nhiệm xuyên suốt ứng dụng; REST định hình cách các thành phần độc lập giao tiếp qua mạng.
+The three concepts do not lie on the same axis. MVC structures one part of an application; three-tier structures responsibilities across the application; REST shapes how independent components communicate over the network.
 
-## 2. MVC: tách mô hình, cách hiển thị và điều khiển
+## 2. MVC: Separating Model, Display, and Control
 
-MVC phân tách ba vai trò trong luồng tương tác:
+MVC separates three roles in an interaction flow:
 
-- **Model:** biểu diễn trạng thái và quy tắc liên quan đến dữ liệu mà ứng dụng làm việc. Tùy thiết kế, Model có thể gồm domain model, application model, dữ liệu truy vấn hoặc view model. Model không đồng nghĩa với một bảng database.
-- **View:** trình bày thông tin cho người dùng hoặc client. Trong ứng dụng server-rendered, View thường là template HTML. Trong một số biến thể, View có thể là thành phần giao diện phía client.
-- **Controller:** tiếp nhận hành động hoặc request, chuyển dữ liệu đầu vào cho phần xử lý phù hợp và chọn kết quả trình bày.
+- **Model:** represents state and rules related to the data the application operates on. Depending on design, the Model may include domain models, application models, query data, or view models. The Model is not synonymous with a database table.
+- **View:** presents information to the user or client. In server-rendered applications, the View is typically an HTML template. In some variants, the View can be a client-side UI component.
+- **Controller:** receives actions or requests, passes input data to the appropriate handler, and selects the presentation result.
 
-Luồng cơ bản của một trang HTML:
+Basic flow of an HTML page:
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> V[View / Form]
+    U[User] --> V[View / Form]
     V -->|Request| C[Controller]
-    C -->|Gọi ca sử dụng| M[Model / Application]
-    M -->|Dữ liệu kết quả| C
+    C -->|Invoke use case| M[Model / Application]
+    M -->|Result data| C
     C -->|View data| V2[View render]
     V2 --> U
 ```
 
-Ví dụ với Spring MVC:
+Example with Spring MVC:
 
 ```java
 @Controller
@@ -60,17 +60,17 @@ public class TaskPageController {
 }
 ```
 
-Controller nhận request `GET /tasks`, lấy dữ liệu cần hiển thị và trả tên template `tasks/list`. View engine render HTML. `org.springframework.ui.Model` ở đây là vùng chứa thuộc tính dành cho View; nó không phải domain model và cũng không phải persistence entity.
+The Controller receives `GET /tasks`, fetches the data to display, and returns the template name `tasks/list`. The view engine renders HTML. Here `org.springframework.ui.Model` is an attribute container for the View; it is neither a domain model nor a persistence entity.
 
-MVC không yêu cầu mọi ứng dụng phải render HTML trên server. Một controller có thể trả JSON thay vì tên View. Spring `@RestController` vẫn dùng hạ tầng điều phối request của Spring MVC, nhưng response body được chuyển đổi bằng `HttpMessageConverter`.
+MVC does not require every application to render HTML on the server. A controller can return JSON instead of a View name. Spring's `@RestController` still uses Spring MVC's request-dispatching infrastructure, while the response body is converted via `HttpMessageConverter`.
 
-## 3. Mô hình ba tầng: chia trách nhiệm của toàn ứng dụng
+## 3. Three-Tier Architecture: Dividing Whole-Application Responsibilities
 
-Mô hình ba tầng thường chia ứng dụng thành:
+Three-tier architecture typically divides an application into:
 
-1. **Presentation tier:** nhận tương tác, kiểm tra dữ liệu giao tiếp và trình bày kết quả.
-2. **Business tier:** thực hiện use case, quy tắc nghiệp vụ và điều phối Model.
-3. **Data access tier:** truy cập, truy vấn và lưu trữ dữ liệu qua repository hoặc data access component.
+1. **Presentation tier:** receives interactions, validates transport-level input, and presents results.
+2. **Business tier:** executes use cases, business rules, and Model coordination.
+3. **Data access tier:** accesses, queries, and persists data through repositories or data access components.
 
 ```mermaid
 flowchart TD
@@ -97,7 +97,7 @@ flowchart TD
     C --> V
 ```
 
-Ví dụ cấu trúc package:
+Example package structure:
 
 ```text
 com.example.tasks
@@ -119,48 +119,48 @@ com.example.tasks
       SpringDataTaskRepository.java
 ```
 
-Đây là một cách bố trí minh họa. Dự án có thể tổ chức theo feature hoặc bounded context, nhưng vẫn giữ ranh giới trách nhiệm tương tự.
+This is an illustrative layout. Projects can organize by feature or bounded context while maintaining similar responsibility boundaries.
 
-Presentation không nên chứa quy tắc nghiệp vụ quan trọng; business tier không nên phụ thuộc trực tiếp vào Servlet API hoặc template engine; data access không nên quyết định thông điệp giao diện. Ranh giới rõ giúp thay đổi giao diện, database hoặc cách giao tiếp mà không buộc toàn bộ ứng dụng thay đổi theo.
+Presentation should not contain critical business rules; the business tier should not depend directly on the Servlet API or template engine; data access should not dictate UI messages. Clear boundaries allow changing the UI, database, or communication mechanism without forcing the entire application to change.
 
-### Layer và tier có thể được dùng với nghĩa khác nhau
+### Layer and Tier Can Be Used with Different Meanings
 
-Trong thực tế, hai từ *layer* và *tier* đôi khi được dùng thay thế trong tài liệu. Một phân biệt hữu ích là:
+In practice, the terms *layer* and *tier* are sometimes used interchangeably in documentation. A useful distinction is:
 
-- **Layer** thường chỉ ranh giới logic và trách nhiệm trong mã nguồn.
-- **Tier** theo nghĩa triển khai chặt chẽ chỉ một phần được triển khai hoặc vận hành riêng, có thể ở tiến trình hay máy chủ khác.
+- **Layer** usually refers to logical and responsibility boundaries inside source code.
+- **Tier**, in a strict deployment sense, refers to a part deployed or operated separately, potentially on a different process or server.
 
-Ví dụ, presentation, business và data access có thể là ba layer trong cùng một ứng dụng Spring Boot chạy một tiến trình. Chúng chưa nhất thiết là ba physical tier. Nếu web server, application server và database được triển khai riêng, ta có thể nói đến ba tier triển khai. Khi đọc tài liệu kiến trúc, cần xem tác giả đang nói về phân lớp logic hay topology triển khai.
+For instance, presentation, business, and data access can be three layers inside a single Spring Boot application running in one process. They are not necessarily three physical tiers. When the web server, application server, and database are deployed separately, we can speak of three deployment tiers. When reading architecture docs, check whether the author means logical layering or deployment topology.
 
-## 4. REST: phong cách kiến trúc cho giao tiếp qua mạng
+## 4. REST: An Architectural Style for Network Communication
 
-REST được Roy Fielding mô tả như một phong cách kiến trúc cho hệ thống phân tán. REST tập trung vào tài nguyên và cách client thao tác với biểu diễn của tài nguyên qua một giao diện thống nhất.
+REST was described by Roy Fielding as an architectural style for distributed systems. REST focuses on resources and how clients manipulate resource representations through a uniform interface.
 
-Ví dụ tài nguyên trong ứng dụng công việc:
+Example resources in a task application:
 
-- Collection công việc: `/api/tasks`
-- Một công việc: `/api/tasks/42`
-- Bình luận của công việc: `/api/tasks/42/comments`
+- Task collection: `/api/tasks`
+- A single task: `/api/tasks/42`
+- Task comments: `/api/tasks/42/comments`
 
-Client không cần biết server dùng bao nhiêu lớp Java, repository nào hay database gì. Client tương tác qua hợp đồng giao tiếp được công bố.
+Clients do not need to know how many Java classes, which repositories, or which database the server uses. Clients interact through a published communication contract.
 
-REST có các ràng buộc kiến trúc chính:
+REST defines key architectural constraints:
 
-1. **Client–server:** tách trách nhiệm giao diện client khỏi lưu trữ và xử lý phía server.
-2. **Stateless:** mỗi request mang đủ thông tin cần để server hiểu và xử lý; server không dựa vào trạng thái phiên giao tiếp ẩn để diễn giải request tiếp theo. Điều này không có nghĩa ứng dụng không lưu dữ liệu nghiệp vụ hoặc không có tài khoản người dùng.
-3. **Cacheable:** response chỉ rõ có thể cache hay không và trong phạm vi nào.
-4. **Uniform interface:** client và server giao tiếp qua một giao diện thống nhất, gồm định danh tài nguyên, thao tác qua representation, thông điệp tự mô tả và hypermedia làm phương tiện điều khiển trạng thái ứng dụng.
-5. **Layered system:** client không cần biết nó đang kết nối trực tiếp server gốc hay qua gateway, proxy hoặc tầng trung gian.
-6. **Code-on-demand (tùy chọn):** server có thể cung cấp code để client thực thi, chẳng hạn script; đây là ràng buộc tùy chọn.
+1. **Client–server:** separates client UI concerns from server-side storage and processing.
+2. **Stateless:** each request carries enough information for the server to understand and process it; the server does not rely on hidden session state to interpret subsequent requests. This does not mean the application stores no business data or has no user accounts.
+3. **Cacheable:** responses explicitly state whether they may be cached and within what scope.
+4. **Uniform interface:** client and server communicate via a uniform interface comprising resource identification, manipulation through representations, self-descriptive messages, and hypermedia as the engine of application state.
+5. **Layered system:** the client does not need to know whether it connects directly to the origin server or through gateways, proxies, or intermediary layers.
+6. **Code-on-demand (optional):** the server may supply executable code to the client, such as scripts; this constraint is optional.
 
-Một API dùng JSON qua HTTP thường được gọi là REST API, nhưng dùng JSON và HTTP chưa đủ để tự động thỏa mọi ràng buộc REST. Đặc biệt, hypermedia và giao diện thống nhất thường bị giản lược trong các API thực tế. Khi thiết kế, nên mô tả chính xác mức độ tuân thủ thay vì chỉ dựa vào tên gọi.
+An API using JSON over HTTP is commonly called a REST API, yet using JSON and HTTP alone does not automatically satisfy every REST constraint. In particular, hypermedia and uniform interface constraints are often simplified in real-world APIs. When designing, describe compliance accurately rather than relying solely on the label.
 
-REST là phong cách kiến trúc, không phải tên của một giao thức cụ thể. HTTP là cách triển khai phổ biến vì có sẵn method, status, header, cache và cơ chế định danh tài nguyên bằng URI. Một representation có thể cung cấp liên kết để client khám phá hành động tiếp theo thay vì phải tự ghép URL theo quy ước riêng:
+REST is an architectural style, not the name of a specific protocol. HTTP is a common implementation because it already provides methods, statuses, headers, caching, and URI-based resource identification. A representation can provide links so clients discover next actions instead of manually constructing URLs from private conventions:
 
 ```json
 {
   "id": 42,
-  "title": "Chuẩn bị báo cáo",
+  "title": "Prepare report",
   "status": "OPEN",
   "_links": {
     "self": { "href": "/api/tasks/42" },
@@ -170,30 +170,30 @@ REST là phong cách kiến trúc, không phải tên của một giao thức c�
 }
 ```
 
-Đây là ví dụ representation có liên kết theo hướng hypermedia; trường `method` là quy ước bổ sung của ví dụ, không phải một cấu trúc bắt buộc chung cho mọi định dạng. Khi trạng thái tài nguyên thay đổi, server có thể cung cấp tập liên kết phù hợp với hành động hiện được phép.
+This is an example representation with hypermedia-style links; the `method` field is an illustrative convention in this example, not a universal mandatory field across all formats. As resource state changes, the server can expose the set of links matching currently permitted actions.
 
-## 5. REST sử dụng HTTP method và resource representation
+## 5. REST Uses HTTP Methods and Resource Representations
 
-Một API theo phong cách REST thường đặt tên URL theo tài nguyên và dùng method để thể hiện loại thao tác.
+A REST-style API typically names URLs after resources and uses methods to express the type of operation.
 
-| Request | Ý nghĩa thường dùng | Ví dụ |
+| Request | Common Meaning | Example |
 |---|---|---|
-| `GET /api/tasks` | Đọc danh sách công việc | Trả collection hoặc trang kết quả |
-| `GET /api/tasks/42` | Đọc một công việc | Trả representation của task 42 |
-| `POST /api/tasks` | Tạo tài nguyên hoặc xử lý một command trên collection | Trả `201 Created` và `Location` khi tạo thành công |
-| `PUT /api/tasks/42` | Thay thế representation có thể chỉnh sửa của tài nguyên | Client gửi trạng thái biểu diễn đầy đủ theo hợp đồng |
-| `PATCH /api/tasks/42` | Cập nhật một phần tài nguyên | Chỉ gửi trường cần thay đổi theo patch semantics đã định nghĩa |
-| `DELETE /api/tasks/42` | Yêu cầu xóa tài nguyên | Trả status phù hợp với kết quả xóa |
+| `GET /api/tasks` | Read task list | Returns collection or paginated results |
+| `GET /api/tasks/42` | Read one task | Returns representation of task 42 |
+| `POST /api/tasks` | Create resource or process a collection command | Returns `201 Created` and `Location` on creation |
+| `PUT /api/tasks/42` | Replace an editable representation of the resource | Client sends full representation state per contract |
+| `PATCH /api/tasks/42` | Partially update the resource | Sends only changed fields per defined patch semantics |
+| `DELETE /api/tasks/42` | Request resource deletion | Returns status matching deletion outcome |
 
-Ví dụ response tạo mới:
+Example creation response:
 
 ```http
 POST /api/tasks
 Content-Type: application/json
 
 {
-  "title": "Chuẩn bị báo cáo",
-  "description": "Tổng hợp số liệu tháng"
+  "title": "Prepare report",
+  "description": "Summarize monthly metrics"
 }
 ```
 
@@ -204,32 +204,32 @@ Content-Type: application/json
 
 {
   "id": 42,
-  "title": "Chuẩn bị báo cáo",
-  "description": "Tổng hợp số liệu tháng",
+  "title": "Prepare report",
+  "description": "Summarize monthly metrics",
   "status": "OPEN"
 }
 ```
 
-Response là một representation của tài nguyên, không nhất thiết là bản sao entity database. Nó có thể bỏ trường nội bộ, đổi tên thuộc tính, tổng hợp dữ liệu hoặc bổ sung liên kết mà client được phép sử dụng.
+A response is a representation of the resource, not necessarily a copy of a database entity. It can omit internal fields, rename properties, aggregate data, or include links the client is allowed to follow.
 
-### Không đồng nhất REST với RPC
+### Do Not Conflate REST with RPC
 
-Một API kiểu RPC thường đặt tên endpoint theo hành động, ví dụ:
+An RPC-style API typically names endpoints after actions, for example:
 
 ```http
 POST /api/completeTask
 ```
 
-Thiết kế theo resource có thể biểu đạt thao tác cập nhật trạng thái bằng `PATCH /api/tasks/42` với representation phù hợp, hoặc dùng một resource trạng thái/hành động được mô hình hóa rõ. Trong thực tế, endpoint hành động như `/api/tasks/42/complete` vẫn có thể là lựa chọn thực dụng khi hành động có quy tắc riêng; điều quan trọng là hợp đồng và semantics được xác định rõ. Không nên chỉ đổi tên URL thành danh từ rồi kết luận API đã RESTful.
+Resource-oriented design can express status updates via `PATCH /api/tasks/42` with an appropriate representation, or use an explicitly modeled status/action sub-resource. In practice, an action endpoint like `/api/tasks/42/complete` can still be a pragmatic choice when an action carries dedicated rules; what matters is that the contract and semantics are explicitly defined. Do not merely rename URLs to nouns and declare the API RESTful.
 
-## 6. MVC và REST kết hợp trong cùng một ứng dụng
+## 6. Combining MVC and REST in the Same Application
 
-Spring MVC cho phép cùng một ứng dụng cung cấp trang HTML cho trình duyệt và API JSON cho SPA hoặc ứng dụng di động. Cả hai có thể dùng chung application service và domain model.
+Spring MVC enables the same application to serve HTML pages to browsers and JSON APIs to SPAs or mobile apps. Both can share the same application services and domain model.
 
 ```mermaid
 flowchart TD
-    H[Browser yêu cầu HTML] --> PC[TaskPageController]
-    J[Mobile / SPA yêu cầu JSON] --> AC[TaskApiController]
+    H[Browser requests HTML] --> PC[TaskPageController]
+    J[Mobile / SPA requests JSON] --> AC[TaskApiController]
     PC --> S[TaskQueryService / TaskCommandService]
     AC --> S
     S --> D[Domain Model]
@@ -245,7 +245,7 @@ flowchart TD
     DTO --> JSON[JSON representation]
 ```
 
-Ví dụ Controller cho HTML:
+Example HTML Controller:
 
 ```java
 @Controller
@@ -265,7 +265,7 @@ public class TaskPageController {
 }
 ```
 
-Ví dụ Controller cho REST API:
+Example REST API Controller:
 
 ```java
 @RestController
@@ -284,16 +284,16 @@ public class TaskApiController {
 }
 ```
 
-Hai Controller khác nhau ở cách tiếp nhận và biểu diễn response. Service có thể được dùng chung vì quy tắc nghiệp vụ không nên phụ thuộc vào việc client nhận HTML hay JSON.
+The two Controllers differ in how they receive input and present responses. The Service can be shared because business rules should not depend on whether the client receives HTML or JSON.
 
-## 7. `@Controller` và `@RestController` khác nhau ở kết quả trình bày
+## 7. `@Controller` and `@RestController` Differ in Presentation Output
 
-Trong Spring MVC:
+In Spring MVC:
 
-- `@Controller` thường trả tên View hoặc `ModelAndView`; framework dùng `ViewResolver` để tìm template và render response.
-- `@RestController` tương đương `@Controller` kết hợp `@ResponseBody` ở cấp lớp; giá trị trả về được ghi vào response body qua `HttpMessageConverter`.
+- `@Controller` typically returns a View name or `ModelAndView`; the framework uses `ViewResolver` to locate a template and render the response.
+- `@RestController` is equivalent to `@Controller` combined with `@ResponseBody` at the class level; the return value is written directly to the response body via `HttpMessageConverter`.
 
-Ví dụ:
+Example:
 
 ```java
 @Controller
@@ -316,45 +316,45 @@ class TaskApiController {
 }
 ```
 
-Cả hai vẫn đi qua `DispatcherServlet`, `HandlerMapping`, `HandlerAdapter` và các cơ chế xử lý tham số của Spring MVC. Khác biệt nằm ở cách framework diễn giải return value và tạo response.
+Both still flow through `DispatcherServlet`, `HandlerMapping`, `HandlerAdapter`, and Spring MVC argument-resolution mechanisms. The difference lies in how the framework interprets the return value and builds the response.
 
-REST không bắt buộc phải dùng Spring MVC. Có thể triển khai API REST bằng framework khác hoặc công nghệ khác. Ngược lại, Spring MVC có thể phục vụ trang HTML, API theo phong cách RPC hoặc endpoint nội bộ không nhằm tuân thủ REST đầy đủ.
+REST does not require Spring MVC. You can implement a REST API using other frameworks or technologies. Conversely, Spring MVC can serve HTML pages, RPC-style APIs, or internal endpoints not intended to be strictly RESTful.
 
-## 8. Ba tầng có thể chứa MVC ở đâu?
+## 8. Where Does MVC Fit Inside Three Tiers?
 
-Trong ứng dụng ba tầng, MVC thường nằm chủ yếu trong presentation tier:
+In a three-tier application, MVC usually sits primarily in the presentation tier:
 
-| Thành phần | Tầng thường thuộc về | Vai trò |
+| Component | Typical Tier/Layer | Role |
 |---|---|---|
-| HTML template / frontend view | Presentation | Hiển thị dữ liệu và nhận tương tác |
-| Spring MVC Controller | Presentation | Tiếp nhận HTTP request và chọn response |
-| Request DTO / Form object | Presentation boundary | Mô tả hợp đồng dữ liệu nhập |
-| Application Service | Business | Điều phối use case |
-| Domain Model | Business | Bảo vệ quy tắc và trạng thái nghiệp vụ |
-| Repository interface/implementation | Data access hoặc ranh giới domain tùy cách tổ chức | Đọc và ghi dữ liệu |
-| Database | Data tier | Lưu trữ bền vững |
+| HTML template / frontend view | Presentation | Displays data and receives interactions |
+| Spring MVC Controller | Presentation | Receives HTTP requests and selects responses |
+| Request DTO / Form object | Presentation boundary | Defines input data contract |
+| Application Service | Business | Coordinates use cases |
+| Domain Model | Business | Protects business rules and state |
+| Repository interface/implementation | Data access or domain boundary depending on organization | Reads and writes data |
+| Database | Data tier | Durable storage |
 
-Ranh giới cụ thể có thể khác theo kiến trúc. Ví dụ trong Hexagonal Architecture, repository interface có thể thuộc core/application domain, còn implementation nằm ở infrastructure. Bảng trên mô tả cách chia phổ biến trong ứng dụng ba tầng, không phải quy tắc đặt package bắt buộc.
+Specific boundaries vary by architecture. For example, in Hexagonal Architecture, the repository interface may live in the core/application domain while the implementation sits in infrastructure. The table above describes a common three-tier split, not a mandatory packaging rule.
 
-### Model trong MVC không đồng nghĩa với Business tier
+### Model in MVC Is Not Synonymous with the Business Tier
 
-Đây là một nhầm lẫn thường gặp. Từ “Model” trong MVC có phạm vi linh hoạt: có thể là dữ liệu mà View sử dụng, domain model, hoặc một tập hợp đối tượng phối hợp. Business tier lại là một vùng trách nhiệm lớn, thường bao gồm application service, domain model, policy và các thành phần nghiệp vụ khác.
+This is a frequent point of confusion. The word "Model" in MVC has flexible scope: it can be data consumed by the View, a domain model, or a set of collaborating objects. The Business tier is a broad area of responsibility, usually encompassing application services, domain models, policies, and other business components.
 
-Vì vậy, không nên suy luận rằng toàn bộ Business tier chỉ là một class `Model`, hoặc mọi đối tượng được đặt tên `Model` đều chứa quy tắc nghiệp vụ.
+Therefore, do not assume the entire Business tier is a single `Model` class, or that every object named `Model` contains business rules.
 
-### Controller không phải toàn bộ Business tier
+### Controller Is Not the Entire Business Tier
 
-Controller nên điều phối request và response ở ranh giới web. Nếu Controller tự tính phí, kiểm tra quy tắc chuyển trạng thái, truy vấn nhiều repository và gửi email, nó đang gánh trách nhiệm của Business tier. Hãy chuyển các use case vào Service/Model để chúng có thể được gọi từ HTML Controller, REST Controller, job nền hoặc message consumer.
+A Controller should coordinate requests and responses at the web boundary. If a Controller computes fees, checks state-transition rules, queries multiple repositories, and sends emails itself, it is taking over Business-tier responsibilities. Move use cases into Services/Models so they can be invoked from HTML Controllers, REST Controllers, background jobs, or message consumers.
 
-## 9. Phân biệt ba khái niệm qua cùng một hành động
+## 9. Distinguishing All Three Concepts Through the Same Action
 
-Giả sử người dùng muốn hoàn thành công việc số 42.
+Suppose a user wants to complete task 42.
 
-**Theo góc nhìn MVC:** Controller nhận thao tác, gọi use case và chọn trang chi tiết hoặc response để trình bày trạng thái mới.
+**From the MVC perspective:** The Controller receives the action, invokes the use case, and selects the detail page or response to present the updated state.
 
-**Theo góc nhìn ba tầng:** request đi vào presentation tier; business tier kiểm tra công việc có được phép hoàn thành hay không; data access tier lưu trạng thái mới.
+**From the three-tier perspective:** The request enters the presentation tier; the business tier checks whether the task is allowed to complete; the data access tier persists the new state.
 
-**Theo góc nhìn REST:** client gửi request theo hợp đồng tài nguyên, ví dụ:
+**From the REST perspective:** The client sends a request according to the resource contract, for example:
 
 ```http
 PATCH /api/tasks/42
@@ -363,47 +363,47 @@ Content-Type: application/merge-patch+json
 {"status":"COMPLETED"}
 ```
 
-Hoặc API có thể định nghĩa command riêng:
+Or the API can define an explicit command:
 
 ```http
 POST /api/tasks/42/complete
 ```
 
-Server kiểm tra quyền và quy tắc chuyển trạng thái trước khi cập nhật. Client không được phép bỏ qua quy tắc chỉ bằng cách gửi một giá trị trạng thái tùy ý.
+The server checks permissions and state-transition rules before updating. The client is not permitted to bypass rules simply by sending an arbitrary status value.
 
-Ba cách nhìn có thể mô tả cùng một request mà không mâu thuẫn: MVC nói về thành phần web; ba tầng nói về nơi trách nhiệm được thực hiện; REST nói về hợp đồng giao tiếp giữa client và server.
+All three perspectives can describe the exact same request without contradiction: MVC describes web components; three-tier describes where responsibilities execute; REST describes the communication contract between client and server.
 
-## 10. Các tổ hợp kiến trúc thường gặp
+## 10. Common Architectural Combinations
 
-| Tổ hợp | Ví dụ | Khi phù hợp |
+| Combination | Example | When Appropriate |
 |---|---|---|
-| MVC + ba tầng, không cung cấp REST API | Ứng dụng server-rendered dùng form và template | Hệ thống nội bộ hoặc website chủ yếu phục vụ HTML |
-| MVC + ba tầng + REST API | Spring Boot có HTML Controller và REST Controller dùng chung Service | Cần web, mobile hoặc tích hợp đối tác |
-| REST + ba tầng, không dùng MVC framework | API được xây dựng bằng handler/router đơn giản | Backend API không cần mẫu MVC cụ thể |
-| MVC trong presentation của hệ thống nhiều tầng | Web tier gọi application tier và data tier tách biệt | Hệ thống lớn cần mở rộng hoặc cô lập triển khai |
-| MVC ở frontend và REST ở backend | SPA có component/view/controller phía client gọi REST API | Giao diện tương tác phong phú và backend độc lập |
+| MVC + three-tier, no REST API | Server-rendered app using forms and templates | Internal tools or websites primarily serving HTML |
+| MVC + three-tier + REST API | Spring Boot with HTML Controllers and REST Controllers sharing Services | Need web, mobile, or partner integrations |
+| REST + three-tier, without an MVC framework | API built with simple handlers/routers | Backend API not needing a specific MVC pattern |
+| MVC in presentation of a multi-tier system | Web tier calling separate application tier and data tier | Large systems needing independent scaling or isolation |
+| Frontend MVC and backend REST | SPA with client-side components/views/controllers calling a REST API | Rich interactive UIs and independent backend |
 
-MVC không yêu cầu phải có ba tầng. Ba tầng không yêu cầu phải dùng MVC. REST cũng không yêu cầu mô hình ba tầng, dù nhiều hệ thống dùng chúng cùng nhau.
+MVC does not require three tiers. Three tiers do not require MVC. Nor does REST require three-tier architecture, even though many systems use them together.
 
-## 11. REST client–server không đồng nghĩa với triển khai ba tầng
+## 11. REST Client–Server Does Not Equal a Three-Tier Deployment
 
-Một client gọi REST API thường giao tiếp với server qua mạng. Điều đó không có nghĩa backend tự động là một kiến trúc ba tầng.
+A client calling a REST API typically communicates with a server over the network. That does not automatically make the backend a three-tier architecture.
 
-Ví dụ một REST server có thể là ứng dụng đơn khối với controller, service và repository trong cùng một tiến trình. Ngược lại, một hệ thống ba tầng có thể dùng giao thức khác REST giữa các tầng, chẳng hạn messaging, RPC hoặc giao thức database.
+For example, a REST server may be a monolith with controllers, services, and repositories in the same process. Conversely, a three-tier system may use protocols other than REST between tiers, such as messaging, RPC, or database protocols.
 
-Sự khác nhau:
+The differences:
 
-- REST mô tả ràng buộc của giao tiếp và cách tài nguyên được thao tác.
-- Ba tầng mô tả sự phân chia trách nhiệm và, trong nghĩa triển khai, các vùng chạy độc lập.
-- Client–server là một ràng buộc trong REST, không phải bằng chứng rằng server đã tách thành ba tier.
+- REST describes communication constraints and how resources are manipulated.
+- Three-tier describes the separation of responsibilities and, in the deployment sense, independently running zones.
+- Client–server is one constraint within REST, not proof that the server is split into three tiers.
 
-Không nên gọi một ứng dụng là microservices chỉ vì có REST endpoint. Microservices liên quan đến cách chia dịch vụ, quyền sở hữu dữ liệu, triển khai độc lập và vận hành; REST chỉ là một trong các giao thức giao tiếp có thể dùng giữa chúng.
+Do not call an application microservices merely because it exposes REST endpoints. Microservices concern service boundaries, data ownership, independent deployment, and operations; REST is just one possible communication style between them.
 
-## 12. Lựa chọn hợp đồng API và DTO phù hợp
+## 12. Choosing Suitable API Contracts and DTOs
 
-REST representation không nên là entity ORM được trả thẳng cho client. Entity có thể chứa quan hệ lazy, trường nội bộ, version lưu trữ hoặc dữ liệu không được công bố. DTO giúp định nghĩa representation độc lập với cấu trúc persistence.
+REST representations should not be ORM entities returned directly to clients. Entities can carry lazy relationships, internal fields, storage versions, or unpublished data. DTOs define representations independent of persistence structures.
 
-Ví dụ:
+Example:
 
 ```java
 public record TaskResponse(
@@ -414,7 +414,7 @@ public record TaskResponse(
 }
 ```
 
-Request DTO cũng nên mô tả dữ liệu client được phép gửi cho từng hành động:
+Request DTOs should also describe the data clients are allowed to send for each action:
 
 ```java
 public record CreateTaskRequest(
@@ -423,7 +423,7 @@ public record CreateTaskRequest(
 }
 ```
 
-Controller nhận DTO, xác thực dữ liệu ở ranh giới web rồi chuyển thành command/query cho Application Service. Service không nên phụ thuộc `HttpServletRequest`, `Model`, `ResponseEntity` hoặc annotation của Spring MVC.
+The Controller receives the DTO, validates data at the web boundary, and translates it into a command/query for the Application Service. Services should not depend on `HttpServletRequest`, `Model`, `ResponseEntity`, or Spring MVC annotations.
 
 ```java
 @PostMapping
@@ -442,64 +442,64 @@ public ResponseEntity<TaskResponse> create(
 }
 ```
 
-Ví dụ này kết hợp REST semantics (`201 Created`, `Location`), MVC Controller và business service trong kiến trúc ba tầng.
+This example combines REST semantics (`201 Created`, `Location`), an MVC Controller, and a business service in a three-tier architecture.
 
-## 13. Kiểm thử cũng phản ánh ba góc nhìn khác nhau
+## 13. Testing Reflects the Three Perspectives Too
 
-Mỗi khái niệm gợi ý một nhóm kiểm thử khác nhau:
+Each concept suggests a distinct set of tests:
 
-| Góc nhìn | Điều nên kiểm thử | Ví dụ |
+| Perspective | What to Test | Example |
 |---|---|---|
-| MVC | Mapping, binding, validation, chọn View hoặc response body | MockMvc xác nhận `GET /tasks` trả template đúng |
-| Ba tầng | Ranh giới trách nhiệm, use case, persistence và transaction | Unit test Service/Model; integration test Repository và database |
-| REST | Method, status, header, representation, cache và semantics request | Kiểm tra `POST` trả `201` và `Location`; `GET` không thay đổi dữ liệu |
+| MVC | Mapping, binding, validation, View selection, or response body | `MockMvc` verifies `GET /tasks` returns the expected template |
+| Three-tier | Responsibility boundaries, use cases, persistence, and transactions | Unit tests for Service/Model; integration tests for Repository and database |
+| REST | Methods, statuses, headers, representations, caching, and request semantics | Verify `POST` returns `201` and `Location`; `GET` does not mutate data |
 
-Một integration test có thể bao phủ cả ba góc nhìn. Ví dụ, MockMvc gửi `POST /api/tasks`, request đi qua REST Controller, Service và Repository, sau đó test kiểm tra response `201 Created` cùng bản ghi đã được lưu.
+A single integration test can cover all three perspectives. For example, `MockMvc` sends `POST /api/tasks`, the request passes through the REST Controller, Service, and Repository, and the test verifies both the `201 Created` response and the persisted record.
 
-Browser E2E test lại kiểm tra hành trình HTML thực tế. Nó không thay thế kiểm thử hợp đồng REST; nếu ứng dụng có mobile client hoặc đối tác tích hợp, API cần test riêng để bảo vệ contract.
+Browser E2E tests verify actual HTML journeys. They do not replace REST contract tests; if an application serves mobile clients or integration partners, the API needs dedicated tests to protect its contract.
 
-## 14. Những nhầm lẫn và lỗi thiết kế thường gặp
+## 14. Common Misconceptions and Design Mistakes
 
-| Nhầm lẫn hoặc lỗi | Vì sao không chính xác hoặc gây hại | Cách hiểu/cải thiện |
+| Misconception or Mistake | Why It Is Inaccurate or Harmful | Proper Understanding / Remedy |
 |---|---|---|
-| MVC, ba tầng và REST là ba lựa chọn loại trừ nhau | Chúng giải quyết các khía cạnh khác nhau | Có thể kết hợp cả ba trong một ứng dụng |
-| REST chỉ có nghĩa là JSON qua HTTP | Chưa thể hiện đầy đủ các ràng buộc REST | Xem resource, uniform interface, stateless, cache và hypermedia |
-| Mọi Spring MVC Controller đều phải trả View HTML | Spring MVC cũng hỗ trợ response body | Dùng `@RestController` khi trả representation cho API |
-| `Model` của Spring là domain model | `org.springframework.ui.Model` chỉ là model attributes cho View | Phân biệt View model với domain model |
-| Model trong MVC chính là Business tier | Model là khái niệm của mẫu MVC; business tier có nhiều thành phần | Tổ chức Service và domain logic theo trách nhiệm |
-| Controller được phép xử lý toàn bộ nghiệp vụ | Controller trở nên lớn và khó tái sử dụng | Chuyển use case vào Service/Model |
-| Ba tầng bắt buộc phải chạy trên ba máy chủ | Logical layer không đồng nghĩa physical tier | Phân biệt cấu trúc mã và topology triển khai |
-| REST API đồng nghĩa microservices | REST chỉ là phong cách giao tiếp | Microservices cần ranh giới dịch vụ và vận hành độc lập |
-| Trả thẳng entity ORM thành JSON | Có thể lộ trường, gây lazy loading hoặc vòng lặp | Dùng response DTO/representation |
-| Mọi thao tác phải dùng endpoint theo đúng một khuôn cứng | Domain và hợp đồng có thể có hành động riêng | Ưu tiên resource semantics, nhưng định nghĩa rõ command khi cần |
+| MVC, three-tier, and REST are mutually exclusive choices | They address different dimensions | All three can be combined in one application |
+| REST simply means JSON over HTTP | Misses full REST constraints | Consider resources, uniform interface, statelessness, caching, and hypermedia |
+| Every Spring MVC Controller must return an HTML View | Spring MVC also supports response bodies | Use `@RestController` when returning API representations |
+| Spring's `Model` is the domain model | `org.springframework.ui.Model` is only View attributes | Distinguish View model from domain model |
+| Model in MVC is the entire Business tier | Model is an MVC role; the business tier has many parts | Organize Services and domain logic by responsibility |
+| Controllers may handle all business logic | Controllers grow large and hard to reuse | Move use cases into Services/Models |
+| Three-tier requires running on three servers | Logical layers are not physical tiers | Distinguish code structure from deployment topology |
+| REST API equals microservices | REST is merely a communication style | Microservices require service boundaries and independent operations |
+| Returning ORM entities directly as JSON | Can leak fields, trigger lazy loading, or cause cycles | Use response DTOs/representations |
+| Every operation must force endpoints into one rigid template | Domains and contracts may have distinct actions | Prefer resource semantics, but define explicit commands when needed |
 
-## 15. Cách quyết định nên áp dụng khái niệm nào
+## 15. How to Decide Which Concept Applies
 
-Hãy bắt đầu từ nhu cầu cụ thể:
+Start from the concrete need:
 
-**Nếu câu hỏi là cách tổ chức xử lý giao diện:** dùng MVC hoặc một mẫu presentation phù hợp. Xác định ai nhận input, ai chuẩn bị dữ liệu và ai render output.
+**If the question is how to organize UI handling:** use MVC or an appropriate presentation pattern. Clarify who receives input, who prepares data, and who renders output.
 
-**Nếu câu hỏi là ranh giới trách nhiệm trong ứng dụng:** cân nhắc mô hình ba tầng hoặc một cách phân lớp khác. Đặt quy tắc nghiệp vụ ở nơi không phụ thuộc giao diện và lưu trữ.
+**If the question is responsibility boundaries inside the application:** consider three-tier architecture or another layered organization. Keep business rules independent of UI and storage.
 
-**Nếu câu hỏi là cách client và server giao tiếp:** thiết kế API theo REST khi resource-oriented interface phù hợp. Quy định method, URI, representation, status, cache, xác thực và semantics retry.
+**If the question is how clients and servers communicate:** design a REST-style API when a resource-oriented interface fits. Specify methods, URIs, representations, statuses, caching, authentication, and retry semantics.
 
-**Nếu có nhiều client:** có thể cung cấp REST API dùng chung Service; HTML Controller vẫn phục vụ website. Không cần nhân đôi quy tắc nghiệp vụ cho từng client.
+**If there are multiple clients:** expose a REST API sharing the same Services while HTML Controllers continue serving the website. Do not duplicate business rules per client.
 
-**Nếu hệ thống cần triển khai độc lập:** xem xét physical tier, service boundary, network latency, bảo mật giữa các vùng và chi phí vận hành. Không tách tiến trình chỉ để làm cho sơ đồ trông giống ba tầng.
+**If the system requires independent deployment:** evaluate physical tiers, service boundaries, network latency, inter-zone security, and operational cost. Do not split processes merely to make a diagram look three-tiered.
 
-## 16. Checklist thiết kế ứng dụng kết hợp MVC, ba tầng và REST
+## 16. Design Checklist for Combining MVC, Three-Tier, and REST
 
-Trước khi triển khai một chức năng, hãy tự hỏi:
+Before implementing a feature, ask:
 
-1. Request đến từ trang HTML, SPA, mobile client hay hệ thống tích hợp?
-2. Controller chịu trách nhiệm bind, xác thực dữ liệu và chọn response đã rõ chưa?
-3. Use case và quy tắc nghiệp vụ có nằm trong Service/Model thay vì Controller không?
-4. Repository có cô lập chi tiết lưu trữ khỏi presentation không?
-5. View model, request DTO và response DTO có được phân biệt khi cần không?
-6. Nếu là REST API, tài nguyên và HTTP method có semantics rõ ràng không?
-7. Response có status, header, representation và error contract phù hợp không?
-8. Client có cần cache, pagination, conditional request hoặc idempotency không?
-9. Các tầng là ranh giới logic hay được triển khai thành tier riêng? Lý do tách đã rõ chưa?
-10. Test có kiểm tra riêng MVC contract, business rules, persistence và API semantics không?
+1. Do requests come from HTML pages, an SPA, mobile clients, or integration systems?
+2. Are Controller responsibilities for binding, input validation, and response selection clear?
+3. Do use cases and business rules live in Services/Models rather than Controllers?
+4. Do Repositories isolate storage details from presentation?
+5. Are View models, request DTOs, and response DTOs separated where needed?
+6. For REST APIs, do resources and HTTP methods have clear semantics?
+7. Do responses have appropriate statuses, headers, representations, and error contracts?
+8. Do clients need caching, pagination, conditional requests, or idempotency?
+9. Are layers purely logical boundaries or deployed as separate tiers? Is the reason for splitting clear?
+10. Do tests independently verify MVC contracts, business rules, persistence, and API semantics?
 
-MVC, mô hình ba tầng và REST không phải ba tên gọi cho cùng một kiến trúc. MVC tổ chức cách ứng dụng tiếp nhận và trình bày tương tác; mô hình ba tầng chia trách nhiệm trình bày, nghiệp vụ và truy cập dữ liệu; REST định hình giao tiếp tài nguyên giữa các thành phần qua mạng. Khi phân biệt đúng ba góc nhìn, ta có thể kết hợp chúng có chủ đích: Controller thuộc presentation tier, Service và Model xử lý nghiệp vụ, Repository truy cập dữ liệu, còn REST API cung cấp representation ổn định cho các client. Kết quả là hệ thống dễ hiểu, dễ kiểm thử và thay đổi từng phần mà không làm rối các ranh giới trách nhiệm.
+MVC, three-tier architecture, and REST are not three names for the same architecture. MVC organizes how an application receives and presents interactions; three-tier architecture divides presentation, business, and data-access responsibilities; REST shapes resource-oriented communication across the network. By distinguishing these three perspectives, you can combine them intentionally: Controllers sit in the presentation tier, Services and Models handle business logic, Repositories access data, and REST APIs deliver stable representations to clients. The result is a system that is easier to understand, test, and evolve piece by piece without tangling responsibility boundaries.

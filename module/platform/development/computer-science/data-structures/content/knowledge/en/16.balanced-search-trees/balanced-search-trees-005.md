@@ -1,86 +1,86 @@
-# Xóa trong AVL và lan truyền thay đổi chiều cao
+# Deletion in AVL and Propagating Height Changes
 
-Trong cây tìm kiếm nhị phân thông thường, xóa một khóa có thể làm một nhánh thấp đi. Nếu cây vốn đang cân bằng, việc giảm chiều cao ở một phía có thể khiến tổ tiên mất cân bằng. Cây AVL phải xử lý thay đổi đó **từ vị trí xóa đi ngược lên gốc**, cập nhật chiều cao và xoay tại những nút cần thiết.
+In a plain binary search tree, deleting a key can make a branch shorter. If the tree was balanced, reducing height on one side can cause an ancestor to become unbalanced. An AVL tree must handle that change **from the deletion site walking back up to the root**, updating heights and rotating at nodes wherever needed.
 
-Điểm khó của xóa trong AVL là một phép xoay có thể **chưa kết thúc quá trình sửa cây**. Sau khi xoay, chiều cao của cây con đang xét đôi khi vẫn giảm so với trước khi xóa; tổ tiên tiếp theo có thể tiếp tục mất cân bằng. Vì thế, xóa AVL có thể cần nhiều lần tái cân bằng trên một đường từ lá lên gốc.
+The tricky part of AVL deletion is that a single rotation may **not finish repairing the tree**. After a rotation, the height of the subtree under consideration can still decrease compared to before the deletion; the next ancestor up may then become unbalanced as well. Therefore, AVL deletion may require multiple rebalancings along a single leaf-to-root path.
 
-Bài học thuộc chương **Cây tìm kiếm cân bằng** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; nhấn mạnh bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **xóa khóa trong AVL, cập nhật chiều cao, chọn phép xoay và lan truyền thay đổi chiều cao**.
+This lesson belongs to the **Balanced Search Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data-structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; emphasizing invariants, operations, and time/space complexity to select appropriate structures. This lesson focuses on **key deletion in AVL, height updates, rotation selection, and propagating height changes**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Mô tả hai bất biến của AVL: thứ tự BST và chênh lệch chiều cao hai cây con không quá 1.
-- Xóa nút lá, nút có một con và nút có hai con mà vẫn giữ thứ tự BST.
-- Cập nhật chiều cao và hệ số cân bằng từ nút bị ảnh hưởng lên gốc.
-- Chọn đúng xoay đơn LL/RR hoặc xoay kép LR/RL sau khi xóa.
-- Giải thích trường hợp đặc biệt khi **con nặng có hệ số cân bằng bằng 0**.
-- Phân tích vì sao xóa có thể gây tái cân bằng ở nhiều tổ tiên, trong khi chèn AVL thường chỉ cần sửa tại điểm mất cân bằng đầu tiên.
-- Cài đặt thao tác xóa AVL và kiểm tra bất biến sau mỗi phép xóa.
+- State the two AVL invariants: BST ordering and a height difference of at most 1 between subtrees.
+- Delete a leaf node, a one-child node, and a two-child node while preserving BST order.
+- Update heights and balance factors from the affected node up to the root.
+- Choose the correct single LL/RR or double LR/RL rotation after deletion.
+- Explain the special case where **the heavy child has a balance factor of 0**.
+- Analyze why deletion can trigger rebalancing at multiple ancestors, whereas AVL insertion typically only needs repair at the first unbalanced point.
+- Implement AVL deletion and verify invariants after each deletion.
 
-## 1. Nhắc lại bất biến của cây AVL
+## 1. Recap of AVL Tree Invariants
 
-**AVL** là cây tìm kiếm nhị phân tự cân bằng. Mỗi nút có khóa và tối đa hai cây con trái/phải.
+An **AVL** tree is a self-balancing binary search tree. Each node has a key and at most two subtrees, left and right.
 
-### 1.1. Bất biến thứ tự BST
+### 1.1. BST Ordering Invariant
 
-Với mỗi nút `x`:
+For every node `x`:
 
-- Mọi khóa trong cây con trái nhỏ hơn khóa của `x`.
-- Mọi khóa trong cây con phải lớn hơn khóa của `x`.
+- Every key in the left subtree is less than `x`'s key.
+- Every key in the right subtree is greater than `x`'s key.
 
-Bài này giả sử **khóa là duy nhất**. Nếu ứng dụng cho phép nhiều bản ghi cùng khóa, phải quy định cách xử lý như gộp số lượng, lưu danh sách giá trị hoặc dùng khóa phụ; không để các bản ghi trùng làm quy tắc thứ tự mơ hồ.
+This lesson assumes **unique keys**. If an application allows multiple records with the same key, you must specify how to handle them—such as storing a count, holding a list of values, or using a secondary key—rather than letting duplicates make the ordering rule ambiguous.
 
-### 1.2. Bất biến cân bằng AVL
+### 1.2. AVL Balance Invariant
 
-Định nghĩa chiều cao theo số **nút**:
+Define height by the number of **nodes**:
 
-- Cây rỗng có chiều cao `0`.
-- Nút lá có chiều cao `1`.
-- Nút có chiều cao `1 + max(height(left), height(right))`.
+- An empty tree has height `0`.
+- A leaf node has height `1`.
+- A node has height `1 + max(height(left), height(right))`.
 
-Hệ số cân bằng của nút `x`:
+Balance factor of node `x`:
 
 `BF(x) = height(x.left) - height(x.right)`.
 
-Nút hợp lệ AVL phải thỏa:
+A valid AVL node must satisfy:
 
 `BF(x) ∈ {-1, 0, +1}`.
 
-Nếu `BF(x)=+1`, cây con trái cao hơn một mức; nếu `BF(x)=-1`, cây con phải cao hơn một mức. Nếu hệ số là `+2` hoặc `-2`, nút đã mất cân bằng và cần tái cấu trúc.
+If `BF(x)=+1`, the left subtree is taller by one level; if `BF(x)=-1`, the right subtree is taller by one level. If the factor is `+2` or `-2`, the node has become unbalanced and needs restructuring.
 
-Quy ước này được dùng nhất quán trong bài và trong mã Python. Một số tài liệu dùng chiều cao cây rỗng `-1`, lá `0`; khi đó giá trị chiều cao lệch một đơn vị nhưng **hệ số cân bằng và quyết định xoay không đổi**.
+This convention is used consistently throughout the lesson and the Python code. Some references define empty-tree height as `-1` and leaf as `0`; height values then shift by one, while **balance factors and rotation decisions remain unchanged**.
 
-### 1.3. Vì sao chiều cao AVL là logarithm?
+### 1.3. Why Is AVL Height Logarithmic?
 
-Gọi `N(h)` là số nút ít nhất của một cây AVL cao `h` theo quy ước chiều cao ở trên. Để có chiều cao `h`, một cây con phải cao ít nhất `h-1`, cây con còn lại cao ít nhất `h-2`:
+Let `N(h)` be the minimum number of nodes in an AVL tree of height `h` under the height convention above. To achieve height `h`, one subtree must have height at least `h-1`, and the other at least `h-2`:
 
 `N(h) = 1 + N(h-1) + N(h-2)`.
 
-Với `N(0)=0`, `N(1)=1`, dãy này tăng theo Fibonacci, nên chiều cao cây AVL là `O(log n)`. Vì vậy đường từ vị trí xóa lên gốc có tối đa `O(log n)` tổ tiên.
+With `N(0)=0`, `N(1)=1`, this sequence grows like Fibonacci, so the AVL tree height is `O(log n)`. Hence the path from the deletion site up to the root has at most `O(log n)` ancestors.
 
-## 2. Xóa trong BST: cấu trúc nào bị thay đổi?
+## 2. Deletion in a BST: What Structure Changes?
 
-Trước khi nghĩ tới xoay AVL, cần xóa đúng theo quy tắc BST. Có ba trường hợp.
+Before thinking about AVL rotations, we must delete correctly according to BST rules. There are three cases.
 
-### 2.1. Trường hợp 1 — nút lá
+### 2.1. Case 1 — Leaf Node
 
-Nút không có con có thể được loại bỏ trực tiếp:
+A node with no children can be removed directly:
 
 ```text
-Trước:             Sau khi xóa 3:
+Before:            After deleting 3:
 
       5                  5
      / \                / \
     3   8              ∅   8
 ```
 
-Liên kết từ cha đến nút lá được đặt thành rỗng. Chiều cao của nhánh chứa nút đó có thể giảm một.
+The link from the parent to the leaf is set to empty. The height of the branch containing that node may decrease by one.
 
-### 2.2. Trường hợp 2 — nút có đúng một con
+### 2.2. Case 2 — Node with Exactly One Child
 
-Thay nút cần xóa bằng chính cây con không rỗng của nó:
+Replace the deleted node with its single non-empty subtree:
 
 ```text
-Trước:             Sau khi xóa 5:
+Before:            After deleting 5:
 
       8                  8
      /                  /
@@ -89,33 +89,33 @@ Trước:             Sau khi xóa 5:
   3
 ```
 
-Nút `3` được nối trực tiếp vào vị trí cũ của `5`. Không cần xoay chỉ vì thao tác thay liên kết này; nhưng chiều cao tại các tổ tiên vẫn phải được tính lại.
+Node `3` is linked directly into `5`'s old position. No rotation is needed purely for this link replacement, yet heights at ancestors must still be recomputed.
 
-### 2.3. Trường hợp 3 — nút có hai con
+### 2.3. Case 3 — Node with Two Children
 
-Không thể xóa nút giữa cây rồi để hai nhánh rời nhau. Ta thay khóa của nút bằng:
+You cannot remove an interior node and leave its two branches disconnected. We replace the node's key with:
 
-- **Kế nhiệm trung thứ tự** (*inorder successor*): nút nhỏ nhất của cây con phải; hoặc
-- **Tiền nhiệm trung thứ tự** (*inorder predecessor*): nút lớn nhất của cây con trái.
+- **Inorder successor**: the minimum node in the right subtree; or
+- **Inorder predecessor**: the maximum node in the left subtree.
 
-Sau đó xóa nút kế nhiệm/tiền nhiệm khỏi vị trí cũ. Nút thay thế ở vị trí cũ thường là nút lá hoặc chỉ có một con, nên việc xóa cuối cùng quay về trường hợp 1 hoặc 2.
+Then delete the successor/predecessor from its old position. Because that replacement node in its old position is a leaf or has at most one child, its removal reduces to Case 1 or Case 2.
 
-Ví dụ dùng kế nhiệm:
+Example using the successor:
 
 ```text
-Trước:
+Before:
              20
             /  \
           10    30
                /  \
               25   40
 
-Xóa khóa 20:
-  - successor là 25, nhỏ nhất trong cây con phải
-  - thay khóa 20 bằng 25
-  - xóa nút 25 ở vị trí cũ
+Delete key 20:
+  - successor is 25, smallest in the right subtree
+  - replace key 20 with 25
+  - delete node 25 at its old position
 
-Sau:
+After:
              25
             /  \
           10    30
@@ -123,71 +123,71 @@ Sau:
                    40
 ```
 
-**Điểm quan trọng với AVL:** đường cần cập nhật chiều cao bắt đầu tại **cha của nút kế nhiệm ở vị trí cũ**, rồi đi lên. Nếu kế nhiệm chính là con phải trực tiếp của nút bị xóa, điểm bắt đầu là nút kế nhiệm mới. Không được chỉ cập nhật nút gốc đã đổi khóa mà bỏ qua đường xóa ở cây con phải.
+**Crucial point for AVL:** the path needing height updates starts at **the parent of the successor at its old position**, then moves upward. If the successor was the direct right child of the deleted node, the starting point is the new successor node itself. You must not update only the root whose key changed while skipping the deletion path in the right subtree.
 
-## 3. Sau khi xóa, chiều cao lan truyền như thế nào?
+## 3. After Deletion, How Does Height Propagate?
 
-Khi một nút bị xóa hoặc được thay bằng cây con, chiều cao tại vị trí đó có thể giảm. Ta lần lượt xét cha, ông, rồi các tổ tiên.
+When a node is removed or replaced by a subtree, the height at that site can decrease. We check the parent, grandparent, and higher ancestors in turn.
 
-### 3.1. Quy tắc cập nhật chiều cao
+### 3.1. Height Update Rule
 
-Với nút `x`:
+For node `x`:
 
 `height(x) = 1 + max(height(x.left), height(x.right))`.
 
-Sau khi cây con trái/phải thay đổi, tính lại chiều cao `x`, rồi tính:
+After the left/right subtree changes, recompute `x`'s height, then compute:
 
 `BF(x) = height(x.left) - height(x.right)`.
 
-Có ba khả năng:
+There are three possibilities:
 
-1. `BF(x)` vẫn thuộc `{-1,0,+1}`: nút vẫn cân bằng.
-2. `BF(x)=+2`: cây con trái quá cao, cần xử lý xoay theo phía trái.
-3. `BF(x)=-2`: cây con phải quá cao, cần xử lý xoay theo phía phải.
+1. `BF(x)` remains in `{-1,0,+1}`: node stays balanced.
+2. `BF(x)=+2`: left subtree is too tall, needs left-side rotation handling.
+3. `BF(x)=-2`: right subtree is too tall, needs right-side rotation handling.
 
-Nếu chiều cao của cây con tại `x` **không đổi** so với trước khi xóa, tổ tiên phía trên không bị ảnh hưởng bởi chiều cao của nhánh này; có thể dừng lan truyền. Nếu chiều cao giảm, phải tiếp tục kiểm tra cha.
+If the height of the subtree at `x` is **unchanged** relative to before the deletion, ancestors above are unaffected by this branch's height; propagation can stop. If height decreased, you must continue checking the parent.
 
-### 3.2. Bảng thay đổi hệ số cân bằng khi một cây con thấp đi
+### 3.2. Table of Balance Factor Changes When One Subtree Shrinks
 
-Giả sử cây con trái giảm chiều cao đúng một:
+Suppose the left subtree decreases in height by exactly one:
 
-| `BF` trước đó | `BF` sau đó | Hệ quả |
+| Prior `BF` | New `BF` | Consequence |
 | ---: | ---: | --- |
-| `+1` | `0` | Chiều cao nút giảm một; tiếp tục lên cha |
-| `0` | `-1` | Chiều cao nút không đổi; có thể dừng |
-| `-1` | `-2` | Mất cân bằng; cần xoay |
+| `+1` | `0` | Node height decreases by one; continue up to parent |
+| `0` | `-1` | Node height unchanged; can stop |
+| `-1` | `-2` | Unbalanced; rotation needed |
 
-Nếu cây con phải giảm chiều cao đúng một, kết quả đối xứng:
+If the right subtree decreases in height by exactly one, the outcomes are symmetric:
 
-| `BF` trước đó | `BF` sau đó | Hệ quả |
+| Prior `BF` | New `BF` | Consequence |
 | ---: | ---: | --- |
-| `-1` | `0` | Chiều cao nút giảm một; tiếp tục lên cha |
-| `0` | `+1` | Chiều cao nút không đổi; có thể dừng |
-| `+1` | `+2` | Mất cân bằng; cần xoay |
+| `-1` | `0` | Node height decreases by one; continue up to parent |
+| `0` | `+1` | Node height unchanged; can stop |
+| `+1` | `+2` | Unbalanced; rotation needed |
 
-Các bảng này là cách nhìn hữu ích để hiểu tại sao **xóa một lá ở rất sâu vẫn có thể làm thay đổi trạng thái cân bằng ở gần gốc**.
+These tables are a helpful lens for understanding why **deleting a very deep leaf can still alter balance near the root**.
 
-### 3.3. Khi nào có thể dừng?
+### 3.3. When Can We Stop?
 
-Không phải cứ đã đi lên cha là phải đi đến tận gốc. Nếu sau cập nhật:
+Walking up to the parent does not always mean going all the way to the root. If after updating:
 
-- Chiều cao cây con của nút cha không giảm so với trước khi xóa, hoặc
-- Một phép xoay khôi phục chiều cao của nhánh về đúng mức cũ,
+- The parent's subtree height did not decrease relative to before deletion, or
+- A rotation restores the branch height to its exact prior value,
 
-thì các tổ tiên phía trên nhìn thấy cùng chiều cao như trước và không cần tái cân bằng vì thao tác này.
+then higher ancestors see the exact same height as before and need no rebalancing from this operation.
 
-Tuy vậy, một cài đặt đệ quy đơn giản có thể cứ quay về gốc, cập nhật và kiểm tra từng nút trên đường. Vì chiều cao AVL là `O(log n)`, cách này vẫn đạt `O(log n)` và thường dễ viết đúng hơn tối ưu dừng sớm.
+Nevertheless, a simple recursive implementation can walk all the way back to the root, updating and checking every node along the path. Because AVL height is `O(log n)`, this approach is still `O(log n)` and is often easier to write correctly than early-stopping optimizations.
 
-## 4. Bốn trường hợp tái cân bằng sau xóa
+## 4. Four Rebalancing Cases After Deletion
 
-Sau khi cập nhật chiều cao, một nút `x` chỉ có thể mất cân bằng với `BF=+2` hoặc `BF=-2` nếu trước đó cây con của nó chỉ giảm một mức. Hướng cân bằng của **con nặng** quyết định phép xoay.
+After updating height, a node `x` can only become unbalanced with `BF=+2` or `BF=-2` if its subtree previously dropped by one level. The balance direction of the **heavy child** determines the rotation.
 
-### 4.1. `BF(x)=+2`, con trái có `BF >= 0` — xoay phải (LL)
+### 4.1. `BF(x)=+2`, Left Child Has `BF >= 0` — Right Rotation (LL)
 
-Trường hợp này cây con trái cao hơn. Nếu con trái cân bằng hoặc nghiêng trái, xoay phải một lần:
+Here the left subtree is taller. If the left child is balanced or left-leaning, rotate right once:
 
 ```text
-Trước:                 Xoay phải tại x:
+Before:                Right-rotate at x:
 
           x                       y
          / \                     / \
@@ -196,20 +196,20 @@ Trước:                 Xoay phải tại x:
       A   B                       B   D
 ```
 
-Sau xoay:
+After rotation:
 
-- `y` trở thành gốc cây con.
-- `x` trở thành con phải của `y`.
-- Cây con `B` được chuyển thành con trái của `x`.
+- `y` becomes the subtree root.
+- `x` becomes the right child of `y`.
+- Subtree `B` moves to become the left child of `x`.
 
-Điều kiện `BF(y)=0` cũng thuộc nhánh xoay đơn này. Đây là trường hợp đặc biệt quan trọng của xóa AVL.
+The condition `BF(y)=0` also belongs to this single-rotation branch. This is a particularly important case in AVL deletion.
 
-### 4.2. `BF(x)=+2`, con trái có `BF < 0` — xoay kép trái–phải (LR)
+### 4.2. `BF(x)=+2`, Left Child Has `BF < 0` — Left–Right Double Rotation (LR)
 
-Nếu con trái nghiêng phải, xoay trái tại `y` trước, rồi xoay phải tại `x`:
+If the left child leans right, left-rotate at `y` first, then right-rotate at `x`:
 
 ```text
-Trước:                  Sau xoay trái-phải:
+Before:                 After left-right rotation:
 
           x                       z
          / \                     / \
@@ -220,14 +220,14 @@ Trước:                  Sau xoay trái-phải:
         B   C
 ```
 
-`z` trở thành gốc cây con; `y` và `x` trở thành hai con của `z`.
+`z` becomes the subtree root; `y` and `x` become the two children of `z`.
 
-### 4.3. `BF(x)=-2`, con phải có `BF <= 0` — xoay trái (RR)
+### 4.3. `BF(x)=-2`, Right Child Has `BF <= 0` — Left Rotation (RR)
 
-Đây là ảnh gương của trường hợp LL. Xoay trái một lần:
+This is the mirror image of the LL case. Left-rotate once:
 
 ```text
-Trước:                  Xoay trái tại x:
+Before:                 Left-rotate at x:
 
       x                         y
      / \                       / \
@@ -236,14 +236,14 @@ Trước:                  Xoay trái tại x:
       B   D                 A   B
 ```
 
-Nếu `BF(y)=0`, vẫn xoay trái đơn.
+If `BF(y)=0`, still use a single left rotation.
 
-### 4.4. `BF(x)=-2`, con phải có `BF > 0` — xoay kép phải–trái (RL)
+### 4.4. `BF(x)=-2`, Right Child Has `BF > 0` — Right–Left Double Rotation (RL)
 
-Nếu con phải nghiêng trái, xoay phải tại `y`, sau đó xoay trái tại `x`:
+If the right child leans left, right-rotate at `y`, then left-rotate at `x`:
 
 ```text
-Trước:                  Sau xoay phải-trái:
+Before:                 After right-left rotation:
 
       x                         z
      / \                       / \
@@ -254,25 +254,25 @@ Trước:                  Sau xoay phải-trái:
     B   C
 ```
 
-### 4.5. Bảng quyết định nhanh
+### 4.5. Quick Decision Table
 
-| Nút mất cân bằng | Hệ số cân bằng của con nặng | Phép xoay |
+| Unbalanced node | Balance factor of heavy child | Rotation |
 | --- | ---: | --- |
-| `BF(x)=+2` | `BF(x.left) >= 0` | Xoay phải (LL) |
-| `BF(x)=+2` | `BF(x.left) < 0` | Xoay trái tại con trái, rồi xoay phải (LR) |
-| `BF(x)=-2` | `BF(x.right) <= 0` | Xoay trái (RR) |
-| `BF(x)=-2` | `BF(x.right) > 0` | Xoay phải tại con phải, rồi xoay trái (RL) |
+| `BF(x)=+2` | `BF(x.left) >= 0` | Right rotation (LL) |
+| `BF(x)=+2` | `BF(x.left) < 0` | Left rotation at left child, then right rotation (LR) |
+| `BF(x)=-2` | `BF(x.right) <= 0` | Left rotation (RR) |
+| `BF(x)=-2` | `BF(x.right) > 0` | Right rotation at right child, then left rotation (RL) |
 
-Các điều kiện có dấu bằng là điểm khác biệt đáng nhớ: **khi con nặng có `BF=0`, dùng xoay đơn**, không dùng xoay kép.
+The conditions with equality are the memorable difference: **when the heavy child has `BF=0`, use a single rotation**, not a double rotation.
 
-## 5. Trường hợp đặc biệt: con nặng có hệ số cân bằng 0
+## 5. Special Case: Heavy Child Has Balance Factor 0
 
-Khi chèn AVL, nút mất cân bằng đầu tiên thường có con nặng nghiêng cùng phía hoặc ngược phía; trường hợp con nặng có `BF=0` không xuất hiện theo cách tương tự trong bước tái cân bằng đầu tiên của chèn. Khi xóa, tình huống này có thể xảy ra.
+During AVL insertion, the first unbalanced node typically has its heavy child leaning in the same or opposite direction; a heavy child with `BF=0` does not arise in the same way during insertion's first rebalancing step. During deletion, this situation can occur.
 
-Ví dụ:
+Example:
 
 ```text
-Trước khi xóa:
+Before deletion:
 
           4
          / \
@@ -280,7 +280,7 @@ Trước khi xóa:
            / \
           5   7
 
-Xóa nút 2:
+Delete node 2:
 
           4
            \
@@ -288,11 +288,11 @@ Xóa nút 2:
            / \
           5   7
 
-Tại 4: BF = 0 - 2 = -2
-Tại 6: BF = 1 - 1 = 0
+At 4: BF = 0 - 2 = -2
+At 6: BF = 1 - 1 = 0
 ```
 
-Ta phải **xoay trái tại 4**:
+We must **left-rotate at 4**:
 
 ```text
           6
@@ -302,16 +302,16 @@ Ta phải **xoay trái tại 4**:
           5
 ```
 
-Chiều cao trước khi xóa của cây con gốc `4` là 3. Sau xóa và xoay, chiều cao vẫn là 3. Do đó, nếu cây con này có cha ở phía trên, cha không thấy chiều cao giảm và có thể dừng lan truyền.
+Before deletion, the height of the subtree rooted at `4` was 3. After deletion and rotation, the height is still 3. Hence if this subtree has a parent above it, the parent sees no height decrease and propagation can stop.
 
-Nếu nhầm `BF(6)=0` thành trường hợp RL hoặc chọn xoay kép, ta tạo cấu trúc không cần thiết và có thể làm sai cập nhật chiều cao.
+Mistaking `BF(6)=0` for an RL case or picking a double rotation produces unnecessary restructuring and can corrupt height updates.
 
-## 6. Vì sao xóa có thể cần nhiều lần xoay?
+## 6. Why Can Deletion Require Multiple Rotations?
 
-Xét một nút `x` có cây con phải cao hơn cây con trái một mức trước khi xóa:
+Consider a node `x` whose right subtree is one level taller than its left subtree before deletion:
 
 ```text
-Trước:
+Before:
              x
             / \
          A(5)  y(6)
@@ -322,9 +322,9 @@ BF(x) = 5 - 6 = -1
 BF(y) = 4 - 5 = -1
 ```
 
-Giả sử thao tác xóa làm cây con `A` giảm từ chiều cao 5 xuống 4. Khi đó `BF(x)=-2`. Con phải `y` có `BF=-1`, nên xoay trái tại `x`.
+Suppose deletion shrinks subtree `A` from height 5 down to 4. Then `BF(x)=-2`. Right child `y` has `BF=-1`, so left-rotate at `x`.
 
-Sau xoay:
+After rotation:
 
 ```text
                y
@@ -333,38 +333,38 @@ Sau xoay:
             / \
           A(4) B(4)
 
-x có chiều cao 5; y có chiều cao 6
+x has height 5; y has height 6
 ```
 
-Trước khi xóa, cây con gốc `x` cao 7; sau xóa và xoay, nó cao 6. **Chiều cao vẫn giảm một mức**, nên cha của `x` có thể phải cập nhật và thậm chí xoay tiếp.
+Before deletion, the subtree rooted at `x` had height 7; after deletion and rotation, it has height 6. **Height still decreased by one level**, so the parent of `x` may have to update and possibly rotate as well.
 
-Nếu tình huống tương tự xảy ra ở nhiều tổ tiên, một lần xóa có thể tạo thành chuỗi tái cân bằng:
+If the same situation occurs at multiple ancestors, a single deletion can trigger a chain of rebalancings:
 
 ```text
-Xóa ở lá
+Delete at leaf
    |
    v
-Cập nhật cha, có thể xoay
+Update parent, possibly rotate
    |
    v
-Chiều cao cây con giảm?
+Subtree height decreased?
    |
-   +---- Có ---> cập nhật ông, có thể xoay
+   +---- Yes ---> update grandparent, possibly rotate
    |                    |
    |                    v
-   |              tiếp tục lên gốc
+   |              continue up to root
    |
-   +---- Không -> dừng
+   +---- No  ---> stop
 ```
 
-Đây là lý do xóa AVL có thể cần `O(log n)` phép xoay trong trường hợp xấu. Mỗi mức chỉ cần một phép xoay đơn hoặc một phép xoay kép, nhưng quá trình có thể đi qua `O(log n)` mức.
+This is why AVL deletion can require `O(log n)` rotations in the worst case. Each level needs at most one single rotation or one double rotation, yet the process may walk through `O(log n)` levels.
 
-## 7. Thuật toán xóa AVL
+## 7. AVL Deletion Algorithm
 
-Một cách cài đặt dễ kiểm soát là cho hàm đệ quy trả về:
+A clean implementation lets the recursive function return:
 
-- Gốc mới của cây con sau khi xóa.
-- Cờ `removed` cho biết khóa có thực sự tồn tại hay không.
+- The new root of the subtree after deletion.
+- A `removed` flag indicating whether the key actually existed.
 
 ### 7.1. Pseudocode
 
@@ -398,17 +398,17 @@ DELETE(node, key):
     return (node, true)
 ```
 
-Điểm cần chú ý:
+Key points to note:
 
-1. Nếu không tìm thấy khóa, không thay đổi cây và không cần cập nhật chiều cao.
-2. Nếu nút có một hoặc không có con, trả về cây con thay thế ngay.
-3. Nếu có hai con, thay nội dung bằng successor rồi xóa successor ở cây con phải.
-4. Sau khi một cây con thay đổi, cập nhật chiều cao và tái cân bằng nút hiện tại.
-5. Giá trị gốc mới của cây con phải được gán ngược vào liên kết của cha.
+1. If the key is not found, do not alter the tree and do not update heights.
+2. If the node has one or zero children, return the replacement subtree immediately.
+3. If it has two children, copy the successor's contents and then delete the successor in the right subtree.
+4. After a subtree changes, update height and rebalance the current node.
+5. The subtree's new root value must be assigned back into the parent's link.
 
-### 7.2. Cập nhật chiều cao và xoay đơn
+### 7.2. Updating Height and Single Rotation
 
-Xoay phải tại `y`:
+Right rotation at `y`:
 
 ```text
         y                 x
@@ -418,16 +418,16 @@ Xoay phải tại `y`:
     A   B                 B   C
 ```
 
-Sau khi đổi liên kết, phải cập nhật chiều cao của **nút cũ ở dưới trước**, rồi mới cập nhật nút mới ở trên:
+After changing links, you must update the height of **the old lower node first**, then the new upper node:
 
 1. `y.height = 1 + max(height(y.left), height(y.right))`
 2. `x.height = 1 + max(height(x.left), height(x.right))`
 
-Nếu cập nhật `x` trước khi `y` có chiều cao mới, `x` có thể sử dụng một giá trị chiều cao cũ của `y`.
+If `x` is updated before `y` has its new height, `x` may use a stale height value from `y`.
 
-Xoay trái làm tương tự theo hướng đối xứng.
+Left rotation works symmetrically.
 
-### 7.3. Hàm tái cân bằng
+### 7.3. Rebalance Function
 
 ```text
 REBALANCE(x):
@@ -447,11 +447,11 @@ REBALANCE(x):
     return x
 ```
 
-Điều kiện `<0` và `>0` ở con nặng tự động đưa `BF=0` vào nhánh xoay đơn. Đây là cách viết gọn và tránh nhầm trường hợp đặc biệt của xóa.
+The `<0` and `>0` conditions on the heavy child automatically route `BF=0` into the single-rotation branch. This is concise and avoids missing deletion's special case.
 
-## 8. Cài đặt Python đầy đủ
+## 8. Complete Python Implementation
 
-Ví dụ sau xây dựng AVL Map với khóa nguyên duy nhất và giá trị tùy ý. `delete` trả về `(root_mới, removed)` để người gọi biết khóa có được xóa hay không.
+The following example builds an AVL Map with unique integer keys and arbitrary values. `delete` returns `(new_root, removed)` so the caller knows whether the key was deleted.
 
 ```python
 from __future__ import annotations
@@ -491,8 +491,8 @@ def rotate_right(y: Node) -> Node:
     x.right = y
     y.left = middle
 
-    update_height(y)  # Nút cũ ở dưới trước.
-    update_height(x)  # Gốc mới ở trên sau.
+    update_height(y)  # Old lower node first.
+    update_height(x)  # New upper root second.
     return x
 
 
@@ -567,15 +567,15 @@ def delete(
     else:
         removed = True
 
-        # Không có con trái: thay nút bằng cây con phải.
+        # No left child: replace node with right subtree.
         if root.left is None:
             return root.right, True
 
-        # Không có con phải: thay nút bằng cây con trái.
+        # No right child: replace node with left subtree.
         if root.right is None:
             return root.left, True
 
-        # Có hai con: chép successor rồi xóa successor ở nhánh phải.
+        # Two children: copy successor then delete successor in right branch.
         successor = minimum(root.right)
         root.key = successor.key
         root.value = successor.value
@@ -584,7 +584,7 @@ def delete(
     if not removed:
         return root, False
 
-    # Một cây con đã thay đổi: cập nhật chiều cao và sửa cân bằng.
+    # A subtree changed: update height and fix balance.
     return rebalance(root), True
 
 
@@ -594,7 +594,7 @@ def inorder(root: Node | None) -> list[int]:
     return inorder(root.left) + [root.key] + inorder(root.right)
 
 
-# Tạo cây:
+# Build tree:
 #           4
 #          / \
 #         2   6
@@ -607,60 +607,60 @@ for key in [4, 2, 6, 5, 7]:
 assert inorder(root) == [2, 4, 5, 6, 7]
 assert height(root) == 3
 
-# Xóa lá 2: nút 4 thành BF=-2, nút 6 có BF=0.
+# Delete leaf 2: node 4 gets BF=-2, node 6 has BF=0.
 root, removed = delete(root, 2)
 assert removed
 assert inorder(root) == [4, 5, 6, 7]
 assert root is not None and root.key == 6
 assert height(root) == 3
 
-# Xóa nút có hai con ở trạng thái mới.
+# Delete node with two children in the new state.
 root, removed = delete(root, 6)
 assert removed
 assert inorder(root) == [4, 5, 7]
 
-# Xóa khóa không tồn tại không đổi nội dung.
+# Deleting a non-existent key does not change contents.
 before = inorder(root)
 root, removed = delete(root, 999)
 assert not removed
 assert inorder(root) == before
 ```
 
-### 8.1. Vì sao `delete` phải trả về gốc mới?
+### 8.1. Why Must `delete` Return the New Root?
 
-Sau xoay, gốc của cây con có thể thay đổi. Ví dụ xoay trái biến con phải thành gốc mới của cây con. Vì vậy hàm đệ quy không thể chỉ sửa một vài trường của nút cũ rồi bỏ qua giá trị trả về; cha phải nhận lại gốc mới:
+After rotation, a subtree's root can change. For instance, left rotation makes the right child the new subtree root. Hence the recursive function cannot merely mutate fields of the old node and ignore the return value; the parent must capture the new root:
 
 ```python
 root.left, removed = delete(root.left, key)
 ```
 
-và cuối cùng hàm ngoài cùng cũng phải gán:
+and finally the outermost call must also assign:
 
 ```python
 root, removed = delete(root, key)
 ```
 
-Nếu quên gán `root` mới ở cấp ngoài cùng, gốc cây có thể vẫn trỏ tới nút cũ và làm mất phần cây vừa xoay lên.
+If you forget to assign the new `root` at the outer level, the tree root may still point to the old node and lose the part rotated upward.
 
-### 8.2. Vì sao cập nhật chiều cao sau khi xóa?
+### 8.2. Why Update Height After Deletion?
 
-Chiều cao lưu trong từng nút là **metadata được duy trì**, không tự thay đổi khi liên kết bị sửa. Nếu dùng giá trị cũ để tính `BF`, thuật toán có thể chọn nhầm xoay hoặc bỏ sót nút mất cân bằng.
+Height stored in each node is **maintained metadata**—it does not update automatically when links change. Using stale values to compute `BF` can cause the algorithm to choose the wrong rotation or miss an unbalanced node.
 
-Mỗi phép xoay cũng phải cập nhật lại metadata của các nút liên quan. Cập nhật nút dưới trước, nút trên sau là thứ tự an toàn.
+Every rotation must also refresh the metadata of the involved nodes. Updating the lower node first and the upper node second is the safe order.
 
-## 9. Theo dõi lan truyền bằng ví dụ
+## 9. Tracing Propagation with an Example
 
-Xét thao tác xóa một lá ở cây con trái của `x`. Ta ghi chiều cao cây con trái/phải trước và sau:
+Consider deleting a leaf in the left subtree of `x`. We record left/right subtree heights before and after:
 
 ```text
-Trước:
+Before:
              x
             / \
          L(h) R(h+1)
 
 BF(x) = -1
 
-Sau khi xóa làm L giảm một:
+After deletion shrinks L by one:
              x
             / \
        L(h-1) R(h+1)
@@ -668,35 +668,35 @@ Sau khi xóa làm L giảm một:
 BF(x) = -2
 ```
 
-Nút `x` mất cân bằng phải nặng. Nếu cây con phải có `BF=-1`, xoay trái tại `x`; chiều cao cây con gốc mới giảm một so với trước thao tác xóa. Cha của `x` phải nhận thấy mức giảm ấy.
+Node `x` becomes right-heavy unbalanced. If the right subtree has `BF=-1`, left-rotate at `x`; the height of the newly rooted subtree decreases by one compared to before the deletion. The parent of `x` must notice that reduction.
 
-Nếu cha `p` ban đầu có cây con trái cao hơn cây con phải một mức, và nhánh vừa giảm là cây con trái, `BF(p)` có thể chuyển từ `+1` sang `+2`; khi đó `p` cũng cần xoay. Tình huống có thể lặp lên nhiều mức.
+If parent `p` originally had its left subtree taller than its right subtree by one level, and the shrinking branch is the left subtree, `BF(p)` can go from `+1` to `+2`; then `p` also needs rotation. This situation can repeat across multiple levels.
 
-### 9.1. So sánh ba kết quả sau khi cập nhật một tổ tiên
+### 9.1. Comparing Three Outcomes After Updating an Ancestor
 
-| Tình huống tại nút đang xét | Chiều cao cây con sau xử lý | Tiếp tục lên cha? |
+| Situation at current node | Subtree height after processing | Continue up to parent? |
 | --- | --- | --- |
-| Không mất cân bằng, chiều cao giữ nguyên | Không đổi | Không cần vì chiều cao |
-| Không mất cân bằng, chiều cao giảm một | Giảm một | Có |
-| Có mất cân bằng, xoay với con nặng `BF=0` | Thường giữ nguyên chiều cao trước khi xóa | Có thể dừng |
-| Có mất cân bằng, xoay với con nặng `BF=±1` hoặc xoay kép | Giảm một | Có |
+| Balanced, height unchanged | Unchanged | Not needed due to height |
+| Balanced, height decreased by one | Decreased by one | Yes |
+| Unbalanced, rotated with heavy child `BF=0` | Usually retains pre-deletion height | Can stop |
+| Unbalanced, rotated with heavy child `BF=±1` or double rotation | Decreased by one | Yes |
 
-Trong dòng cuối, dấu `±1` phải cùng hướng nặng của cây con: `+1` khi `BF(x)=+2`, `-1` khi `BF(x)=-2`. Nếu con nặng nghiêng ngược hướng, dùng xoay kép.
+In the last row, the `±1` sign must match the heavy direction of the subtree: `+1` when `BF(x)=+2`, `-1` when `BF(x)=-2`. If the heavy child leans the opposite way, use a double rotation.
 
-### 9.2. Tối ưu dừng sớm
+### 9.2. Early-Stopping Optimization
 
-Một thuật toán lặp có thể lưu chiều cao trước khi xóa của từng cây con hoặc dùng cờ `height_decreased`. Sau khi cập nhật/xoay:
+An iterative algorithm can record the pre-deletion height of each subtree or use a `height_decreased` flag. After updating/rotating:
 
-1. Tính chiều cao mới của cây con hiện tại.
-2. So với chiều cao trước thao tác xóa.
-3. Nếu bằng nhau, dừng.
-4. Nếu thấp hơn một, tiếp tục lên cha.
+1. Compute the new height of the current subtree.
+2. Compare against its pre-deletion height.
+3. If equal, stop.
+4. If lower by one, continue up to the parent.
 
-Phiên bản đệ quy ở mục 8 không dừng sớm; nó kiểm tra mọi tổ tiên trên đường tìm/xóa. Cả hai cách đều đúng nếu cập nhật metadata chính xác. Dừng sớm chỉ giảm công việc hằng số ở những mức không cần thiết, không thay đổi cận `O(log n)`.
+The recursive version in section 8 does not stop early; it checks every ancestor along the search/deletion path. Both approaches are correct if metadata updates are accurate. Early stopping only saves constant work at unnecessary levels without changing the `O(log n)` bound.
 
-## 10. Xóa successor và đường lan truyền chiều cao
+## 10. Deleting the Successor and the Height Propagation Path
 
-Khi xóa nút có hai con, điểm bắt đầu cập nhật có thể gây nhầm:
+When deleting a node with two children, the starting point for updates can be confusing:
 
 ```text
               40
@@ -708,62 +708,62 @@ Khi xóa nút có hai con, điểm bắt đầu cập nhật có thể gây nh�
                45
 ```
 
-Xóa `40`:
+Delete `40`:
 
-- Successor là `45`, nút nhỏ nhất ở cây con phải.
-- Chép khóa `45` vào nút gốc đang giữ `40`.
-- Xóa nút `45` tại vị trí cũ, tức con trái của `50`.
-- Bắt đầu cập nhật chiều cao từ `50`, sau đó đi qua `60`, rồi tới gốc mới mang khóa `45`.
+- Successor is `45`, the smallest node in the right subtree.
+- Copy key `45` into the root node holding `40`.
+- Delete node `45` at its old position, the left child of `50`.
+- Start updating height from `50`, then pass through `60`, and finally reach the new root carrying key `45`.
 
-Trong ví dụ này, cây ban đầu vẫn thỏa AVL: cây con gốc `20` cao 2, cây con gốc `60` cao 3. Sau khi xóa `45`, nút `50` giảm từ chiều cao 2 xuống 1; nút `60` giảm từ 3 xuống 2; gốc mới `45` có hai cây con cao 2 nên cân bằng. Đường cập nhật đi qua ba mức dù không cần xoay.
+In this example, the initial tree satisfies AVL: subtree rooted at `20` has height 2, subtree rooted at `60` has height 3. After deleting `45`, node `50` drops from height 2 to 1; node `60` drops from 3 to 2; the new root `45` has two subtrees of height 2 and is balanced. The update path passes through three levels even though no rotation is needed.
 
-Nếu `45` là con phải trực tiếp của nút bị xóa, đường cập nhật bắt đầu ngay ở nút kế nhiệm. Nếu dùng predecessor thì đường cập nhật nằm trong cây con trái.
+If `45` had been the direct right child of the deleted node, the update path starts right at the successor node. If the predecessor is used instead, the update path lies in the left subtree.
 
-**Không phải giá trị khóa mới làm cây mất cân bằng.** Sự thay đổi chiều cao xuất phát từ việc loại bỏ successor ở vị trí cũ. Việc chép khóa chỉ giữ bất biến thứ tự BST sau khi thay thế.
+**It is not the new key value that unbalances the tree.** The height change comes from removing the successor at its old location. Copying the key merely preserves the BST ordering invariant after replacement.
 
-## 11. Xóa và chèn AVL khác nhau ở đâu?
+## 11. How Do AVL Deletion and Insertion Differ?
 
-| Thuộc tính | Chèn AVL | Xóa AVL |
+| Property | AVL Insertion | AVL Deletion |
 | --- | --- | --- |
-| Điểm thay đổi ban đầu | Vị trí lá mới | Nút bị loại bỏ hoặc vị trí successor/predecessor |
-| Hướng cập nhật | Từ lá mới lên gốc | Từ vị trí nút bị xóa lên gốc |
-| Có thể cần xoay | Có | Có |
-| Số vị trí mất cân bằng phải xử lý | Sau phép xoay đầu tiên, chiều cao cây con thường trở về mức trước khi chèn; không cần tiếp tục vì chiều cao | Có thể tiếp tục sau xoay nếu chiều cao cây con vẫn giảm |
-| Số lần tái cân bằng | Tối đa một vị trí mất cân bằng (một xoay đơn hoặc kép) trong thuật toán AVL chuẩn | Có thể `O(log n)` vị trí trên đường lên gốc |
-| Thời gian | `O(log n)` | `O(log n)` |
+| Initial point of change | New leaf position | Removed node or successor/predecessor position |
+| Update direction | From new leaf up to root | From deleted node's site up to root |
+| May need rotations | Yes | Yes |
+| Number of unbalanced positions to fix | After the first rotation, subtree height usually returns to pre-insertion level; no need to continue due to height | May need to continue after rotation if subtree height still decreased |
+| Number of rebalancings | At most one unbalanced position (one single or double rotation) in standard AVL | Up to `O(log n)` positions along the path to the root |
+| Time | `O(log n)` | `O(log n)` |
 
-Điểm khác biệt không nằm ở công thức xoay, vì hai thao tác dùng cùng các phép xoay. Khác biệt là **chiều cao sau khi xoay có tiếp tục thay đổi hay không**.
+The difference does not lie in the rotation formulas, since both operations use the same rotations. The difference is **whether height continues to change after rotation**.
 
-## 12. Phân tích độ phức tạp
+## 12. Complexity Analysis
 
-Với AVL có `n` nút:
+For an AVL tree with `n` nodes:
 
-- Tìm khóa cần xóa đi theo một đường từ gốc xuống, tốn `O(log n)`.
-- Tìm successor/predecessor đi theo một đường trong cây con, tốn `O(log n)` trong trường hợp xấu.
-- Cập nhật chiều cao và balance factor tại mỗi tổ tiên tốn `O(1)`.
-- Số tổ tiên trên đường đi là `O(log n)`.
-- Mỗi tổ tiên thực hiện tối đa một xoay đơn hoặc một xoay kép; tổng số phép xoay là `O(log n)` trong trường hợp xấu.
+- Finding the key to delete follows one path from root downward, taking `O(log n)`.
+- Finding the successor/predecessor follows one path in a subtree, taking `O(log n)` in the worst case.
+- Updating height and balance factor at each ancestor takes `O(1)`.
+- Number of ancestors along the path is `O(log n)`.
+- Each ancestor performs at most one single or one double rotation; total rotations are `O(log n)` in the worst case.
 
-Vì vậy:
+Therefore:
 
-| Thao tác | Thời gian |
+| Operation | Time |
 | --- | --- |
-| Tìm khóa | `O(log n)` |
-| Tìm successor | `O(log n)` |
-| Xóa và tái cân bằng | `O(log n)` |
-| Một xoay đơn | `O(1)` |
-| Một xoay kép | `O(1)` (hai xoay đơn) |
-| Bộ nhớ stack đệ quy | `O(log n)` |
+| Search for key | `O(log n)` |
+| Find successor | `O(log n)` |
+| Delete and rebalance | `O(log n)` |
+| One single rotation | `O(1)` |
+| One double rotation | `O(1)` (two single rotations) |
+| Recursion stack memory | `O(log n)` |
 
-Một xoay đơn hoặc kép chỉ đổi một số liên kết cố định, nên chi phí riêng của nó là hằng số. Cận `O(log n)` của xóa đến từ **số mức có thể phải đi qua và tái cân bằng**, không phải từ một phép xoay riêng lẻ.
+A single or double rotation only changes a fixed number of links, so its individual cost is constant. The `O(log n)` bound for deletion comes from **the number of levels that may need to be traversed and rebalanced**, not from a single isolated rotation.
 
-## 13. Kiểm tra bất biến sau xóa
+## 13. Checking Invariants After Deletion
 
-Sau mỗi thao tác, cần kiểm tra đồng thời hai nhóm điều kiện:
+After each operation, two sets of conditions should be verified together:
 
-### 13.1. Thứ tự BST
+### 13.1. BST Order
 
-Một phép duyệt inorder phải trả khóa theo thứ tự tăng nghiêm ngặt nếu khóa duy nhất:
+An inorder traversal must return keys in strictly increasing order if keys are unique:
 
 ```python
 def is_strictly_sorted(values: list[int]) -> bool:
@@ -773,11 +773,11 @@ def is_strictly_sorted(values: list[int]) -> bool:
     )
 ```
 
-Nếu thứ tự sai, có thể thao tác thay successor/predecessor hoặc nối lại con sau xoay đã sai.
+If the order is wrong, either the successor/predecessor replacement or child reattachment after rotation was wrong.
 
-### 13.2. Chiều cao và cân bằng
+### 13.2. Height and Balance
 
-Có thể viết hàm kiểm tra đệ quy trả về chiều cao thật, đồng thời xác nhận metadata lưu trong nút:
+You can write a recursive check returning true height while validating stored node metadata:
 
 ```python
 def validate_avl(
@@ -809,76 +809,76 @@ def validate_avl(
 assert validate_avl(root)[0]
 ```
 
-Hàm kiểm tra này dùng để **xác minh toàn cây** nên tốn `O(n)` thời gian; không gọi nó bên trong mỗi bước xóa ở bản triển khai hiệu năng, nếu không chi phí xóa sẽ tăng lên `O(n)`.
+This check **verifies the whole tree**, so it costs `O(n)` time; do not call it inside every deletion in a performance implementation, or deletion cost will rise to `O(n)`.
 
-### 13.3. Bộ ca kiểm thử nên có
+### 13.3. Recommended Test Cases
 
-- Xóa cây rỗng.
-- Xóa khóa không tồn tại.
-- Xóa gốc là lá.
-- Xóa nút có một con trái hoặc một con phải.
-- Xóa nút có hai con, successor trực tiếp và successor nằm sâu hơn.
-- Mất cân bằng LL, LR, RR, RL.
-- Con nặng có `BF=0`.
-- Xóa liên tiếp nhiều khóa để tạo nhiều lần tái cân bằng.
-- Kiểm tra inorder, chiều cao metadata và hệ số cân bằng sau từng lần xóa.
+- Deleting from an empty tree.
+- Deleting a non-existent key.
+- Deleting the root when it is a leaf.
+- Deleting a node with one left child or one right child.
+- Deleting a node with two children, both direct successor and deeper successor.
+- LL, LR, RR, RL imbalances.
+- Heavy child with `BF=0`.
+- Deleting multiple keys consecutively to trigger multiple rebalancings.
+- Checking inorder, metadata height, and balance factor after each deletion.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Chỉ xóa theo BST, không cập nhật chiều cao | Metadata cũ khiến BF sai | Cập nhật từ vị trí xóa lên gốc |
-| Chỉ xoay tại nút đầu tiên mất cân bằng | Tổ tiên có thể tiếp tục mất cân bằng sau xóa | Tiếp tục nếu chiều cao cây con giảm |
-| Chọn xoay kép khi con nặng có `BF=0` | Xoay sai trường hợp đặc biệt | `BF=+2`: xoay phải nếu con trái `>=0`; `BF=-2`: xoay trái nếu con phải `<=0` |
-| Cập nhật chiều cao gốc mới trước nút cũ | Dùng chiều cao cũ của nút con | Cập nhật nút dưới trước, nút trên sau |
-| Thay khóa bằng successor nhưng không xóa successor cũ | Có hai nút cùng khóa | Chép successor rồi xóa tại vị trí cũ |
-| Chỉ cập nhật nút bị xóa, bỏ qua cha successor | Nhánh phải thay đổi nhưng metadata không đổi | Bắt đầu lan truyền từ cha của successor ở vị trí cũ |
-| Quên trả về gốc mới sau xoay | Cha giữ liên kết đến gốc cây con cũ | Gán lại kết quả đệ quy và gốc ngoài cùng |
-| Tăng/giảm height sai quy ước | BF và chiều cao lệch một mức | Chọn một quy ước và dùng nhất quán |
-| Cho phép khóa trùng nhưng không có quy tắc | BST và thao tác xóa không xác định rõ nút nào bị xóa | Định nghĩa semantics cho khóa trùng |
-| Kiểm tra chỉ thứ tự inorder | Cây có thể đúng BST nhưng mất cân bằng | Kiểm tra cả height và BF |
-| Chạy validator toàn cây trong mỗi lần xóa | Biến thao tác `O(log n)` thành `O(n)` | Dùng validator cho kiểm thử, không dùng trong đường chạy thường |
+| Deleting by BST only without updating heights | Stale metadata makes BF wrong | Update from deletion site up to root |
+| Rotating only at the first unbalanced node | Ancestors may remain unbalanced after deletion | Continue if subtree height decreased |
+| Choosing double rotation when heavy child has `BF=0` | Wrong rotation in special case | `BF=+2`: right-rotate if left child `>=0`; `BF=-2`: left-rotate if right child `<=0` |
+| Updating new root height before old node height | Uses stale child height | Update lower node first, upper node second |
+| Replacing key with successor without deleting old successor | Two nodes with the same key | Copy successor then delete at old location |
+| Updating only deleted node, skipping successor's parent | Right branch changed without metadata updates | Start propagation from old successor's parent |
+| Forgetting to return new root after rotation | Parent keeps link to old subtree root | Reassign recursive return and outer root |
+| Incrementing/decrementing height with wrong convention | BF and height off by one | Pick one convention and use consistently |
+| Allowing duplicates without a rule | BST and deletion unclear which node is removed | Define semantics for duplicate keys |
+| Checking only inorder order | Tree may be valid BST yet unbalanced | Check both height and BF |
+| Running full-tree validator on every deletion | Turns `O(log n)` operation into `O(n)` | Use validator in tests, not normal execution path |
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-**Bài 1 — Cập nhật BF.** Một nút có `BF=+1`. Nếu chiều cao cây con trái giảm một, BF mới là bao nhiêu? Chiều cao nút thay đổi thế nào? Nếu nút có `BF=0` trước đó thì sao?
+**Exercise 1 — Updating BF.** A node has `BF=+1`. If its left subtree height decreases by one, what is its new BF? How does the node's height change? What if the node previously had `BF=0`?
 
-**Bài 2 — Chọn xoay.** Nút `x` có `BF=+2`, con trái có `BF=-1`. Cần dùng phép xoay nào và thực hiện theo thứ tự nào?
+**Exercise 2 — Selecting rotation.** Node `x` has `BF=+2` and its left child has `BF=-1`. Which rotation is needed and in what order?
 
-**Bài 3 — Trường hợp đặc biệt.** Nút `x` có `BF=-2`, con phải có `BF=0`. Chọn phép xoay nào? Sau xoay, chiều cao cây con có thể giữ nguyên so với trước khi xóa không?
+**Exercise 3 — Special case.** Node `x` has `BF=-2` and its right child has `BF=0`. Which rotation do you pick? After rotation, can the subtree height stay the same as before deletion?
 
-**Bài 4 — Xóa hai con.** Trong BST, vì sao có thể thay nút hai con bằng successor? Successor được tìm ở đâu? Đường cập nhật chiều cao bắt đầu từ đâu?
+**Exercise 4 — Deleting two children.** In a BST, why can a two-child node be replaced by its successor? Where is the successor found? Where does the height-update path begin?
 
-**Bài 5 — Lan truyền.** Giải thích vì sao sau một phép xoay tại tổ tiên, chiều cao cây con vẫn có thể giảm một và làm nút phía trên mất cân bằng.
+**Exercise 5 — Propagation.** Explain why after a rotation at an ancestor, subtree height can still drop by one and unbalance a node higher up.
 
-**Bài 6 — Chèn so với xóa.** Vì sao AVL deletion có thể cần nhiều lần tái cân bằng trong khi AVL insertion chuẩn chỉ cần xử lý điểm mất cân bằng đầu tiên?
+**Exercise 6 — Insertion vs. deletion.** Why can AVL deletion require multiple rebalancings whereas standard AVL insertion only needs to handle the first unbalanced point?
 
-**Bài 7 — Mã giả.** Viết pseudocode cho `delete(node,key)` trả về gốc mới và cờ cho biết khóa có được tìm thấy. Nêu vị trí cập nhật chiều cao và gọi `rebalance`.
+**Exercise 7 — Pseudocode.** Write pseudocode for `delete(node,key)` returning the new root and a flag indicating whether the key was found. Show where height is updated and `rebalance` is called.
 
-**Bài 8 — Phân tích chi phí.** AVL có `n` nút. Nêu chi phí tìm khóa, tìm successor, cập nhật các tổ tiên, số lần xoay và bộ nhớ stack đệ quy trong trường hợp xấu.
+**Exercise 8 — Cost analysis.** An AVL tree has `n` nodes. State the worst-case costs for key lookup, successor lookup, updating ancestors, number of rotations, and recursion stack space.
 
-**Bài 9 — Tìm lỗi.** Một hàm xóa successor ở cây con phải nhưng chỉ cập nhật chiều cao của gốc đang giữ khóa thay thế. Tại sao cách này sai?
+**Exercise 9 — Bug hunt.** A function deletes a successor in the right subtree but only updates the height of the root holding the replacement key. Why is this wrong?
 
-**Bài 10 — Kiểm thử.** Đề xuất bộ kiểm thử bao gồm xóa lá, xóa nút một con, xóa nút hai con, bốn trường hợp xoay và trường hợp con nặng có BF bằng 0. Sau mỗi ca cần xác nhận những bất biến nào?
+**Exercise 10 — Testing.** Propose a test suite covering leaf deletion, one-child deletion, two-child deletion, all four rotation cases, and a heavy child with BF equal to 0. Which invariants should be asserted after each case?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. `BF` mới bằng `0`; chiều cao nút giảm một. Nếu BF cũ bằng `0`, BF mới là `-1` và chiều cao nút không đổi.
-2. Xoay kép LR: xoay trái tại con trái, rồi xoay phải tại `x`.
-3. Xoay trái đơn. Với con nặng BF bằng 0, chiều cao cây con sau xoay thường bằng chiều cao trước khi xóa, nên có thể dừng lan truyền.
-4. Successor là nút nhỏ nhất của cây con phải, nên mọi khóa còn lại vẫn giữ thứ tự BST khi thay khóa. Cập nhật bắt đầu tại cha successor ở vị trí cũ (hoặc successor nếu nó là con phải trực tiếp), rồi đi lên gốc.
-5. Xóa có thể làm nhánh thấp đi; xoay khôi phục cân bằng nhưng không nhất thiết khôi phục chiều cao cũ. Cha nhìn thấy cây con giảm nên phải cập nhật tiếp và có thể xoay.
-6. Sau chèn, phép xoay tại điểm mất cân bằng đầu tiên thường đưa chiều cao cây con về mức trước khi chèn. Sau xóa, chiều cao sau xoay có thể tiếp tục thấp hơn một, nên tổ tiên vẫn bị ảnh hưởng.
-7. Tìm theo BST; trường hợp 0/1 con trả cây con thay thế; trường hợp 2 con chép successor rồi xóa successor trong cây con phải; nếu đã xóa thì cập nhật height và rebalance khi quay lui.
-8. Tìm `O(log n)`, tìm successor `O(log n)`, đi lên tối đa `O(log n)` tổ tiên, tổng số xoay `O(log n)`, stack đệ quy `O(log n)`.
-9. Việc xóa successor làm thay đổi chiều cao dọc đường từ vị trí successor lên gốc cây con phải. Nếu không cập nhật cha của successor và các tổ tiên trung gian, BF có thể dùng metadata cũ và bỏ sót mất cân bằng.
-10. Kiểm tra inorder tăng nghiêm ngặt; mỗi nút có height đúng bằng `1+max`; mọi BF thuộc `{-1,0,+1}`; gốc trả về đúng; khóa đã xóa không còn; khóa còn lại tra được. Với case BF con nặng 0, xác nhận xoay đơn và chiều cao cây con không đổi so với trước xóa.
+1. New `BF` is `0`; node height decreases by one. If old BF was `0`, new BF is `-1` and node height is unchanged.
+2. Double LR rotation: left-rotate at left child, then right-rotate at `x`.
+3. Single left rotation. With a heavy child of BF 0, subtree height after rotation typically equals pre-deletion height, so propagation can stop.
+4. The successor is the smallest node in the right subtree, so all remaining keys preserve BST order upon replacement. Updates start at the old successor's parent (or the successor itself if it was the direct right child), then walk up to the root.
+5. Deletion can shorten a branch; rotation restores balance without necessarily restoring the old height. The parent sees a shrunken subtree and must update further and possibly rotate.
+6. After insertion, rotating at the first unbalanced point usually restores subtree height to its pre-insertion level. After deletion, post-rotation height may still be one lower, so higher ancestors remain affected.
+7. Search by BST; 0/1 child returns replacement subtree; 2 children copies successor then deletes successor in right subtree; if deleted, update height and rebalance while unwinding.
+8. Search `O(log n)`, successor lookup `O(log n)`, walking up at most `O(log n)` ancestors, total rotations `O(log n)`, recursion stack `O(log n)`.
+9. Deleting the successor changes heights along the path from the successor's location up to the right subtree's root. Without updating the successor's parent and intermediate ancestors, BF may use stale metadata and miss imbalances.
+10. Verify strictly increasing inorder; each node has height equal to `1+max`; every BF in `{-1,0,+1}`; returned root is correct; deleted key is gone; remaining keys are findable. For the BF-0 heavy-child case, verify single rotation and unchanged subtree height relative to pre-deletion.
 
 </details>
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-**Xóa trong AVL là xóa BST cộng với việc lan truyền thay đổi chiều cao lên gốc.** Sau khi xóa nút lá, nút một con hoặc successor/predecessor của nút hai con, phải cập nhật chiều cao tại từng tổ tiên và kiểm tra `BF`. Khi `BF=+2`, chọn xoay phải nếu con trái có BF không âm, nếu không thì xoay kép LR. Khi `BF=-2`, chọn xoay trái nếu con phải có BF không dương, nếu không thì xoay kép RL.
+**AVL deletion is BST deletion plus upward height-change propagation to the root.** After deleting a leaf, a one-child node, or the successor/predecessor of a two-child node, heights must be updated at every ancestor and `BF` checked. When `BF=+2`, choose right rotation if the left child has non-negative BF, otherwise LR double rotation. When `BF=-2`, choose left rotation if the right child has non-positive BF, otherwise RL double rotation.
 
-Trường hợp con nặng có `BF=0` là điểm đặc biệt của xóa: dùng **xoay đơn**, và chiều cao cây con sau xoay có thể trở về đúng mức trước khi xóa, cho phép dừng lan truyền. Ở các trường hợp khác, chiều cao có thể tiếp tục giảm sau xoay; vì vậy nhiều tổ tiên có thể cần tái cân bằng. Nhờ chiều cao AVL luôn `O(log n)`, tìm kiếm, xóa và tổng công việc cập nhật/xoay vẫn có cận `O(log n)`.
+A heavy child with `BF=0` is the special case of deletion: use a **single rotation**, and the subtree height after rotation may return to its exact pre-deletion level, allowing propagation to stop. In other cases, height can continue to decrease after rotation; thus multiple ancestors may require rebalancing. Because AVL height stays `O(log n)`, search, deletion, and total update/rotation work still have an `O(log n)` bound.

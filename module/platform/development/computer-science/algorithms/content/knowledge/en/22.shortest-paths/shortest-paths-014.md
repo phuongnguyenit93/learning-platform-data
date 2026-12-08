@@ -1,75 +1,75 @@
-# Kiểm soát tràn số, giá trị vô cực và sai số trọng số
+# Controlling Overflow, Infinity Values, and Weight Precision Errors
 
-Trong các thuật toán **đường đi ngắn nhất** (*shortest paths*), công thức chuyển trạng thái thường rất ngắn:
+In **shortest-path** algorithms, the state-transition formula is usually very short:
 
 ```text
 newDistance = dist[u] + weight(u, v)
 
-nếu newDistance < dist[v]:
+if newDistance < dist[v]:
     dist[v] = newDistance
 ```
 
-Nhưng chỉ một sai sót về **kiểu số**, **đại diện của “chưa tới được”**, **cộng vào giá trị vô cực**, **dấu của trọng số** hoặc **sai số số thực** cũng có thể khiến một thuật toán đúng về mặt ý tưởng trả lời sai. Đặc biệt, phép cộng bị tràn có thể biến khoảng cách dương rất lớn thành số âm; bộ giải khi đó “tìm thấy” một đường đi rẻ hơn không tồn tại.
+Yet a single flaw involving **numeric types**, **representing “unreachable”**, **adding to infinity**, **weight signs**, or **floating-point precision error** can cause a conceptually right algorithm to return wrong answers. In particular, an overflowing addition can turn a huge positive distance negative; the solver then “discovers” a cheaper path that does not exist.
 
-Bài này hướng dẫn cách thiết kế số học **an toàn và có hợp đồng rõ ràng** khi cài đặt Dijkstra, Bellman–Ford, Floyd–Warshall và các biến thể tìm đường tối ưu bằng **Java 17+**.
+This lesson teaches how to design **safe, contract-explicit** arithmetic when implementing Dijkstra, Bellman–Ford, Floyd–Warshall, and optimal-path variants in **Java 17+**.
 
-Nội dung chính:
+Main topics:
 
-1. Phân biệt **không tới được**, **khoảng cách bằng 0**, **khoảng cách rất lớn** và **không có giá trị nhỏ nhất hữu hạn do chu trình âm**.
-2. Hiểu tràn số nguyên ở `int`/`long` và vì sao “đổi tất cả thành long” chưa phải bảo đảm tuyệt đối.
-3. Chọn giữa **sentinel INF có chứng minh cận trên**, **boolean reachable + long**, **Math.addExact**, và **BigInteger**.
-4. Chỉ cộng hai khoảng cách khi hai trạng thái thực sự tới được; không nhầm `Long.MAX_VALUE` với một đường đi có trọng số hợp lệ bằng chính số ấy.
-5. Xử lý **trọng số âm, chu trình âm và số thực double** theo đúng giả thiết của thuật toán.
-6. Dùng chương trình Java hoàn chỉnh có **Dijkstra long, Dijkstra BigInteger, Bellman–Ford và Floyd–Warshall**, trường hợp biên, output xác định và các phép kiểm chứng cụ thể.
+1. Distinguish **unreachable**, **zero distance**, **huge distances**, and **no finite minimum due to negative cycles**.
+2. Understand integer overflow in `int`/`long` and why “just switch everything to `long`” is no absolute guarantee.
+3. Choose among **sentinel `INF` with proven upper bounds**, **`boolean reachable + long`**, **`Math.addExact`**, and **`BigInteger`**.
+4. Add two distances only when both states are truly reachable; never confuse `Long.MAX_VALUE` with a valid path whose weight happens to equal that number.
+5. Handle **negative weights, negative cycles, and `double` floating point** according to algorithm assumptions.
+6. Use a complete Java program featuring **`long` Dijkstra, `BigInteger` Dijkstra, Bellman–Ford, and Floyd–Warshall**, boundary cases, deterministic output, and concrete verification checks.
 
-**Thông điệp cốt lõi:** Tính đúng của thuật toán đồ thị phụ thuộc không chỉ vào việc duyệt đỉnh/cạnh, mà còn vào việc **biểu diễn giá trị và kiểm soát mọi phép tính so sánh, cộng, khởi tạo, phát hiện lỗi**.
+**Core message:** Graph algorithm correctness depends not only on how vertices and edges are traversed, but also on how **values are represented and how every comparison, addition, initialization, and error check is controlled**.
 
-## 1. Các giá trị “đặc biệt” phải phân biệt
+## 1. “Special” Values That Must Be Distinguished
 
-Với nguồn s, câu hỏi là đường đi ngắn nhất từ s tới v. Có ít nhất bốn trạng thái khác nhau:
+With source `s`, the question is the shortest path from `s` to `v`. There are at least four distinct states:
 
-| Trạng thái | Ý nghĩa | Cách hiển thị rõ ràng |
+| State | Meaning | Clear Representation |
 | --- | --- | --- |
-| **Tới được, khoảng cách hữu hạn** | Có đường đi hợp lệ, có giá trị nhỏ nhất hữu hạn | Một số nguyên/thập phân, kể cả 0 hoặc rất lớn |
-| **Không tới được** | Không có đường đi từ s tới v | `INF` hoặc `UNREACHABLE` |
-| **Không bị chặn dưới bởi giá trị hữu hạn** | Có chu trình tổng trọng số âm nằm trên một đường đi từ s tới v; đi thêm vòng làm chi phí giảm vô hạn | `-INF` hoặc `NEGATIVE_INFINITY` |
-| **Lỗi miền biểu diễn** | Giá trị toán học vượt khả năng lưu trữ của kiểu số, hoặc input không hợp lệ | Ngoại lệ/kiểu số lớn hơn, **không** báo “không tới được” |
+| **Reachable, finite distance** | Valid path exists with finite minimum value | An integer/decimal number, including 0 or huge values |
+| **Unreachable** | No path exists from `s` to `v` | `INF` or `UNREACHABLE` |
+| **Unbounded below by any finite value** | A negative-weight cycle lies on a route from `s` to `v`; extra loops decrease cost endlessly | `-INF` or `NEGATIVE_INFINITY` |
+| **Representation-domain error** | Mathematical value exceeds numeric type capacity, or invalid input | Exception / wider numeric type, **never** report “unreachable” |
 
-Ví dụ:
+Examples:
 
-- Có đường 0→1 trọng số **0**: dist[1]=0, **không phải** unreachable.
-- Không có đường từ 0 tới 2: dist[2]=INF theo nghĩa **trạng thái không tới được**, không phải một giá trị số hữu hạn.
-- Có cung 0→1 trọng số đúng bằng `Long.MAX_VALUE`: đỉnh 1 **tới được**, mặc dù khoảng cách trùng với sentinel phổ biến trong nhiều bản code.
-- Có đường tới một chu trình âm rồi từ chu trình đi tiếp tới v: không có khoảng cách ngắn nhất hữu hạn cho v; có thể làm chi phí nhỏ tùy ý bằng cách lặp chu trình.
-- Có tổng chi phí toán học là `Long.MAX_VALUE + 10`: cần **BigInteger** hoặc báo lỗi miền số, không được âm thầm chuyển thành số âm.
+- Edge `0→1` of weight **0**: `dist[1]=0`, **not** unreachable.
+- No path from 0 to 2: `dist[2]=INF` in the sense of **unreachable status**, not a finite numeric value.
+- Arc `0→1` of weight exactly `Long.MAX_VALUE`: vertex 1 is **reachable**, even though its distance coincides with a common sentinel in many codebases.
+- A path to a negative cycle and from the cycle onward to `v`: no finite shortest distance exists for `v`; cost can be made arbitrarily small by repeating the cycle.
+- Mathematical total cost `Long.MAX_VALUE + 10`: needs **`BigInteger`** or a numeric-domain error, never silent conversion to negative.
 
-**INF là khái niệm logic**, không nhất thiết là một số nguyên cụ thể. Việc chọn giá trị đại diện INF quyết định rất nhiều điều kiện biên của code.
+**`INF` is a logical concept**, not necessarily a specific integer. Choosing how `INF` is represented governs many boundary conditions in code.
 
-## 2. Tràn số nguyên trong Java
+## 2. Integer Overflow in Java
 
-Các giới hạn quan trọng:
+Important limits:
 
-| Kiểu | Số bit | Miền giá trị |
+| Type | Bits | Range |
 | --- | ---: | --- |
-| `int` | 32 | −2.147.483.648 đến 2.147.483.647 |
-| `long` | 64 | −9.223.372.036.854.775.808 đến 9.223.372.036.854.775.807 |
-| `BigInteger` | Độ dài động | Số nguyên có độ lớn phụ thuộc bộ nhớ, không giới hạn 64 bit |
+| `int` | 32 | −2,147,483,648 to 2,147,483,647 |
+| `long` | 64 | −9,223,372,036,854,775,808 to 9,223,372,036,854,775,807 |
+| `BigInteger` | Dynamic width | Integers limited only by memory, free of 64-bit bounds |
 
-Java sử dụng phép toán số nguyên hai bù với kết quả **wraparound** đối với phép cộng/trừ/nhân thông thường của `int` và `long`; nó **không tự ném ngoại lệ** khi tràn số trong các biểu thức này.
+Java uses two's complement integer arithmetic with **wraparound** on ordinary `+`, `-`, `*` for `int` and `long`; it **does not automatically throw** on overflow in those expressions.
 
-Ví dụ:
+Example:
 
 ```java
 int a = 2_000_000_000;
 int b = 2_000_000_000;
 
-System.out.println(a + b);          // -294967296 (đã tràn)
-System.out.println((long) a + b);   // 4000000000 (đúng)
+System.out.println(a + b);          // -294967296 (overflowed)
+System.out.println((long) a + b);   // 4000000000 (exact)
 ```
 
-Hai cạnh có trọng số 2 tỷ cho tổng 4 tỷ. Nếu lưu bằng int, kết quả âm khiến bước relax trong Dijkstra tưởng đường mới **ngắn hơn mọi đường dương**, một lỗi logic nghiêm trọng.
+Two edges weighing 2 billion each sum to 4 billion. Stored in `int`, the negative result tricks Dijkstra's relaxation into thinking the new path is **shorter than every positive path**—a severe logic bug.
 
-### 2.1. Đổi sang long trước phép cộng
+### 2.1. Cast to `long` Before Adding
 
 ```java
 int w1 = 2_000_000_000;
@@ -78,38 +78,38 @@ int w2 = 2_000_000_000;
 long correct = (long) w1 + w2;
 ```
 
-Nhưng:
+However:
 
 ```java
 long stillWrong = w1 + w2;
 ```
 
-ở dòng sau, `w1+w2` được tính **bằng int trước**, bị tràn rồi mới chuyển sang long. Ép kiểu hoặc dùng long **trước khi tính** mới tránh tràn trung gian.
+in the second snippet, `w1+w2` is evaluated **in `int` first**, overflows, and is then widened to `long`. Cast or use `long` **before computing** to prevent intermediate overflow.
 
-**Quy tắc:** Kiểu của biến nhận không tự quyết định kiểu của phép cộng đã hoàn thành trong vế phải.
+**Rule:** The target variable's type does not retroactively change the arithmetic type of an already evaluated right-hand expression.
 
-### 2.2. Long vẫn có thể tràn
+### 2.2. `long` Can Still Overflow
 
 ```java
 long nearMax = Long.MAX_VALUE - 3;
-long result = nearMax + 10; // wraparound, sai giá trị toán học
+long result = nearMax + 10; // wraparound, wrong mathematical value
 ```
 
-Không được suy luận rằng một bài n≤100.000 thì tổng đường đi chắc chắn nằm trong long; cần cả **cận trên của trọng số mỗi cạnh**. Nếu một đường đơn có tối đa n−1 cạnh, mỗi trọng số không âm ≤W, cận trên đơn giản của chi phí đường đơn là:
+Never deduce that `n≤100,000` guarantees path sums fit in `long`; you also need an **upper bound on each edge weight**. If a simple path has at most `n−1` edges, each nonnegative weight `≤W`, the simple upper bound on simple-path cost is:
 
 ```text
 (n - 1) * W
 ```
 
-Phép nhân kiểm tra cận cũng cần được thực hiện bằng kiểu không tràn, ví dụ BigInteger hoặc kiểm tra trước phép nhân. Nếu `(n−1)×W≤Long.MAX_VALUE` và thuật toán chỉ cộng những đoạn đường đơn không âm, long là lựa chọn hợp lý.
+The bound check multiplication itself must avoid overflow, using `BigInteger` or pre-multiplication checks. If `(n−1)×W≤Long.MAX_VALUE` and the algorithm only sums nonnegative simple-path segments, `long` is a sound choice.
 
-Trong đồ thị có **trọng số âm hoặc chu trình**, phân tích giới hạn có thể phức tạp hơn; không nên dùng cận “đường đơn không quá n−1 cạnh” để khẳng định mọi **giá trị trung gian** của một triển khai luôn vừa long khi chương trình vẫn có thể duyệt những walk không đơn.
+In graphs with **negative weights or cycles**, bounding becomes subtler; never use the “simple path has at most `n−1` edges” bound to claim all **intermediate values** of an implementation fit in `long` when the algorithm can still inspect non-simple walks.
 
-## 3. Ba cách thiết kế khoảng cách và INF
+## 3. Three Designs for Distances and `INF`
 
-### 3.1. Sentinel INF hữu hạn
+### 3.1. Finite `INF` Sentinel
 
-Nhiều chương trình dùng:
+Many programs use:
 
 ```java
 final long INF = Long.MAX_VALUE / 4;
@@ -118,34 +118,34 @@ Arrays.fill(dist, INF);
 dist[source] = 0;
 ```
 
-Ưu điểm: đơn giản, ít trạng thái, thuận tiện trong bài có cận trọng số rõ.
+Pros: simple, minimal state, convenient when weight bounds are known.
 
-Nhưng phải có hợp đồng:
+Yet a contract is required:
 
-> Mọi khoảng cách hữu hạn và mọi phép cộng trung gian cần xử lý đúng trong thuật toán đều được chứng minh **nhỏ hơn INF** và nằm trong miền kiểu số.
+> Every finite distance and every intermediate addition processed in the algorithm is proven **strictly less than `INF`** and within the numeric type's range.
 
-Nếu có đường thật chi phí bằng INF, biểu thức:
+If a real path costs `INF`, the expression:
 
 ```java
 if (candidate < dist[v]) { ... }
 ```
 
-không thể cập nhật dist[v] từ INF sang candidate=INF, nên sẽ **báo không tới được sai**.
+cannot update `dist[v]` from `INF` to `candidate=INF`, so it **falsely reports unreachable**.
 
-Dùng `Long.MAX_VALUE/4` chỉ để giảm nguy cơ cộng tràn **không tự chứng minh rằng mọi đường đi nhỏ hơn ngưỡng ấy**.
+Using `Long.MAX_VALUE/4` merely to reduce addition-overflow risk **does not by itself prove all paths stay below that threshold**.
 
-### 3.2. Dùng Long.MAX_VALUE làm INF
+### 3.2. Using `Long.MAX_VALUE` as `INF`
 
 ```java
 long INF = Long.MAX_VALUE;
 ```
 
-Rủi ro kép:
+Dual risks:
 
-1. Nếu khoảng cách thật **đúng bằng Long.MAX_VALUE**, không thể phân biệt với “không có đường”.
-2. Với `dist[u]=INF`, phép `dist[u]+w` khi w>0 sẽ tràn và có thể biến thành số âm.
+1. If a real distance **equals `Long.MAX_VALUE`**, it cannot be distinguished from “no path.”
+2. With `dist[u]=INF`, `dist[u]+w` when `w>0` overflows and can turn negative.
 
-Kiểm tra:
+Checking:
 
 ```java
 if (dist[u] == INF) {
@@ -153,13 +153,13 @@ if (dist[u] == INF) {
 }
 ```
 
-chặn được phép cộng từ một **đỉnh không tới được** theo hợp đồng sentinel, nhưng vẫn **không giải quyết** xung đột với một khoảng cách hữu hạn đúng bằng INF.
+prevents adding from an **unreachable vertex** under the sentinel contract, yet still **does not resolve** collisions with a finite distance equal to `INF`.
 
-Vì vậy, nếu dùng sentinel, phải nêu rõ **mọi khoảng cách hợp lệ nhỏ hơn INF**. Không có giả thiết ấy thì nên dùng một trạng thái tách biệt.
+Thus, if using a sentinel, explicitly require **all valid distances strictly less than `INF`**. Without that assumption, use a separate state.
 
-### 3.3. Tách trạng thái reachable khỏi số long
+### 3.3. Separating `reachable` State from `long`
 
-Đây là lựa chọn an toàn khi muốn **cho phép khoảng cách bằng Long.MAX_VALUE**:
+This is the safe choice when you want to **allow distances up to `Long.MAX_VALUE`**:
 
 ```java
 boolean[] reachable = new boolean[n];
@@ -174,33 +174,33 @@ if (!reachable[v] || candidate < dist[v]) {
 }
 ```
 
-Khi `reachable[v]=false`, giá trị số hiện có trong `dist[v]` **không có ý nghĩa** và không được so sánh như một khoảng cách thật. Khi true, dist[v] là một khoảng cách biểu diễn bằng long, kể cả Long.MAX_VALUE.
+When `reachable[v]=false`, the current number in `dist[v]` is **meaningless** and must never be compared as a real distance. When true, `dist[v]` is a `long`-representable distance, even `Long.MAX_VALUE`.
 
-**Chú ý:** Tách reachable giúp tránh **xung đột sentinel**, **không tự ngăn tràn phép cộng**. Khi tổng mới vượt long, vẫn cần Math.addExact, BigInteger hoặc một hợp đồng kiểm tra khác.
+**Note:** Separating `reachable` prevents **sentinel collisions**, **not addition overflow**. When a new sum exceeds `long`, `Math.addExact`, `BigInteger`, or another checking contract is still required.
 
-### 3.4. Dùng OptionalLong, null hoặc kiểu dữ liệu riêng
+### 3.4. Using `OptionalLong`, `null`, or Dedicated Types
 
-Nếu có ít trạng thái, có thể dùng `OptionalLong`, hoặc dùng `Long[]` và `null` cho unreachable. Trong đồ thị nhiều đỉnh, mảng primitive `boolean[] + long[]` thường tiết kiệm phân bổ đối tượng và dễ kiểm soát hơn.
+When states are few, `OptionalLong` or `Long[]` with `null` for unreachable works well. For graphs with many vertices, primitive arrays `boolean[] + long[]` usually save object allocations and are easier to control.
 
-Một kết quả chứa **reachable / finite / negativeInfinity** bằng các trường riêng giúp phân biệt rõ ba trạng thái toán học. Không nên gán cùng một số âm để đại diện đồng thời “không tới được”, “chu trình âm” và “cạnh âm”.
+A result holding **`reachable` / `finite` / `negativeInfinity`** in separate fields clearly separates the three mathematical states. Never overload a single negative number to mean “unreachable,” “negative cycle,” and “negative edge” simultaneously.
 
-## 4. Phép cộng chính xác và chính sách khi vượt long
+## 4. Exact Addition and Policies When Exceeding `long`
 
-Java cung cấp:
+Java provides:
 
 ```java
 long candidate = Math.addExact(dist[u], weight);
 ```
 
-Nếu phép cộng toán học không biểu diễn được trong long, `Math.addExact` ném `ArithmeticException` với thông điệp như `long overflow`.
+If the mathematical sum cannot fit in `long`, `Math.addExact` throws `ArithmeticException` with a message such as `long overflow`.
 
-Có ba chính sách thường gặp:
+Three common policies:
 
-1. **Fail fast:** Dừng và báo rằng bài toán vượt giới hạn biểu diễn đã chọn. Phù hợp khi input cần thỏa một hợp đồng số cụ thể, hoặc khi kết quả sai âm thầm là không thể chấp nhận.
-2. **BigInteger:** Lưu mọi giá trị khoảng cách bằng số nguyên có độ dài động. Phù hợp khi tổng chi phí có thể thực sự lớn hơn long và cần đáp án chính xác.
-3. **Chặn (saturate) có chứng minh:** Chỉ dùng khi bài toán định nghĩa ngưỡng cắt và chứng minh mọi giá trị ≥ngưỡng tương đương cho mục tiêu. Không được tùy tiện gộp một khoảng cách hữu hạn với trạng thái unreachable.
+1. **Fail fast:** Stop and report that the problem exceeds the chosen numeric representation. Suitable when inputs must satisfy a concrete numeric contract, or silent wrong answers are unacceptable.
+2. **`BigInteger`:** Store all distances as arbitrary-precision integers. Suitable when total costs can genuinely exceed `long` and exact answers are required.
+3. **Proven saturation (clamping):** Use only when the problem defines a cap and proves all values `≥ cap` are equivalent for the objective. Never arbitrarily merge a finite distance with the unreachable state.
 
-Ví dụ kiểm tra trước cộng hai số **không âm**:
+Example pre-addition check for two **nonnegative** numbers:
 
 ```java
 if (a > Long.MAX_VALUE - b) {
@@ -209,31 +209,31 @@ if (a > Long.MAX_VALUE - b) {
 long sum = a + b;
 ```
 
-Điều kiện này giả định `a,b≥0`. Với trọng số âm, cần kiểm tra cả cận dưới `Long.MIN_VALUE`; dùng `Math.addExact` đơn giản và ít sai hơn.
+This assumes `a,b≥0`. With negative weights, the lower bound `Long.MIN_VALUE` must also be checked; `Math.addExact` is simpler and less error-prone.
 
-### 4.1. Fail fast có nghĩa gì?
+### 4.1. What Does Fail-Fast Mean?
 
-Một bản Dijkstra dùng Math.addExact có thể ném ngoại lệ khi gặp **một đường đi ứng viên** quá lớn, dù vẫn tồn tại một đường đi ngắn nhất khác nhỏ hơn long. Vì chương trình chưa được thiết kế để bỏ qua ứng viên vượt miền hoặc dùng kiểu số lớn, fail-fast là một **chính sách có chủ ý**: nó không đưa ra một đáp án sai có vẻ hợp lệ.
+A `Math.addExact` Dijkstra implementation may throw when encountering **a huge candidate path**, even if another shortest path exists within `long`. Because the program is not designed to discard out-of-range candidates or use arbitrary precision, fail-fast is a **deliberate policy**: it refuses to return a plausible-looking wrong answer.
 
-Nếu yêu cầu “phải trả đáp án chính xác cho mọi input có trọng số nguyên lớn”, hãy sử dụng BigInteger (hoặc một cách biểu diễn được chứng minh đủ miền), thay vì ngầm cho rằng việc kết thúc với ngoại lệ là một lời giải đầy đủ.
+If the requirement is “return exact answers for any input with huge integer weights,” use `BigInteger` (or a representation proven to cover the range), rather than silently assuming throwing an exception constitutes a complete solution.
 
-### 4.2. Khi nào có thể bỏ qua đường ứng viên quá lớn?
+### 4.2. When Can an Oversized Candidate Path Be Skipped?
 
-Với Dijkstra có trọng số **không âm**, nếu đích đã có một khoảng cách hữu hạn trong long nhỏ hơn giá trị ứng viên vượt Long.MAX_VALUE, đường ứng viên ấy không thể cải thiện đích. Trong một triển khai được chứng minh riêng, có thể xử lý overflow như “ứng viên không cải thiện” khi **đã biết** đáp án đích hữu hạn đủ nhỏ.
+In **nonnegative-weight** Dijkstra, if the target already has a finite `long` distance smaller than a candidate exceeding `Long.MAX_VALUE`, that candidate cannot improve the target. In a separately proven implementation, overflow can be treated as a “non-improving candidate” when a finite target answer within `long` is **already known**.
 
-Tuy vậy, nếu một đỉnh chỉ có các đường đi vượt long mà bài đòi biểu diễn đường đi thực, im lặng bỏ ứng viên rồi báo unreachable là **sai**. Chính sách này phải thể hiện rõ việc **không biết** kết quả vì vượt miền; không được lẫn với không có đường.
+However, if a vertex only has paths exceeding `long` while the problem requires representing real paths, silently dropping candidates and reporting unreachable is **wrong**. The policy must explicitly signal **unknown** due to overflow—never confuse it with no path.
 
-## 5. Kiểm soát INF ở các thuật toán phổ biến
+## 5. Controlling `INF` Across Common Algorithms
 
 ### 5.1. Dijkstra
 
-Dijkstra yêu cầu các cạnh có **trọng số không âm** để việc chốt đỉnh có khoảng cách tạm thời nhỏ nhất là hợp lệ.
+Dijkstra requires **nonnegative** edge weights so settling the vertex with the smallest tentative distance is valid.
 
-Mẫu đúng khi dùng sentinel có cận:
+Proper pattern with a bounded sentinel:
 
 ```java
 if (dist[u] == INF) {
-    continue; // không cộng từ trạng thái unreachable
+    continue; // never add from unreachable state
 }
 
 long cand = Math.addExact(dist[u], weight);
@@ -242,7 +242,7 @@ if (cand < dist[v]) {
 }
 ```
 
-Mẫu dùng reachable + long:
+Pattern using `reachable + long`:
 
 ```java
 if (!reachable[u]) {
@@ -256,23 +256,23 @@ if (!reachable[v] || cand < dist[v]) {
 }
 ```
 
-Nếu dùng PriorityQueue của Java, **không so hai khoảng cách bằng phép trừ ép int**:
+With Java's `PriorityQueue`, **never compare two distances by subtracting and casting to `int`**:
 
 ```java
-// SAI: có thể tràn hoặc mất thứ tự.
+// WRONG: can overflow or invert ordering.
 (a, b) -> (int) (a.distance() - b.distance())
 
-// ĐÚNG: so sánh trực tiếp giá trị long.
+// RIGHT: compare long values directly.
 Comparator.comparingLong(State::distance)
 ```
 
-Comparator sai có thể lấy một đỉnh có khoảng cách rất lớn trước một đỉnh nhỏ, phá tính đúng của biến thể Dijkstra có mảng settled/finalized. Trường hợp dùng hàng đợi có bản ghi cũ (*stale entries*), cần kiểm tra bản ghi đang lấy có khớp khoảng cách hiện hành trước khi relax.
+A buggy comparator can pop a vertex with a huge distance before one with a small distance, breaking settled/finalized Dijkstra variants. When queues retain **stale entries**, verify the popped entry matches the current distance before relaxing.
 
-**Cung âm:** Không được sửa một Dijkstra sai số bằng cách tăng INF hay đổi int thành long; nếu có cung âm, giả thiết thuật toán đã sai. Chọn Bellman–Ford, Johnson hoặc một thuật toán hỗ trợ trọng số âm đúng mô hình.
+**Negative arcs:** Never try to fix an erroneous Dijkstra by raising `INF` or switching `int` to `long`; with negative arcs, the algorithm's assumption itself is violated. Choose Bellman–Ford, Johnson, or an algorithm supporting negative weights.
 
 ### 5.2. Bellman–Ford
 
-Bellman–Ford hỗ trợ trọng số âm và phát hiện **chu trình âm tới được từ nguồn**. Với sentinel:
+Bellman–Ford supports negative weights and detects **negative cycles reachable from the source**. With a sentinel:
 
 ```java
 for (Edge e : edges) {
@@ -288,32 +288,32 @@ for (Edge e : edges) {
 }
 ```
 
-**Lỗi nổi bật:** Bỏ điều kiện `dist[from] != INF`, rồi cộng INF với một cạnh trọng số âm, ví dụ INF−5. Số đó nhỏ hơn INF và khiến một đỉnh **không tới được** bị gán một khoảng cách hữu hạn giả.
+**Prominent bug:** Omitting `dist[from] != INF`, then adding `INF` to a negative-weight edge, e.g., `INF−5`. That number is smaller than `INF` and assigns a fake finite distance to an **unreachable** vertex.
 
-Sau tối đa n−1 lượt relax, có thể duyệt thêm một lượt để tìm cạnh vẫn còn giảm được khoảng cách từ một đỉnh tới được. Đây là dấu hiệu có một **chu trình âm tới được từ nguồn**. Các đỉnh đi tới được **từ những đỉnh bị ảnh hưởng** cũng có khoảng cách ngắn nhất không bị chặn dưới (−∞).
+After up to `n−1` relaxation passes, run one extra pass to find edges that can still lower distances from a reachable vertex. That indicates a **negative cycle reachable from the source**. Vertices reachable **from those affected vertices** also have shortest distances unbounded below (`−∞`).
 
-Không nên đánh dấu toàn bộ các đỉnh của đồ thị là −∞ chỉ vì có một chu trình âm ở đâu đó. Nếu chu trình âm **không tới được từ nguồn**, nó không ảnh hưởng đường đi đơn nguồn ấy. Nếu chu trình tới được nhưng không thể đi tiếp tới đích t, nó cũng không làm dist[s→t] trở thành −∞.
+Never mark all vertices in the graph `−∞` merely because a negative cycle exists somewhere. If a negative cycle is **unreachable from the source**, it does not affect that single-source query. If a cycle is reachable yet cannot reach target `t`, it does not make `dist[s→t]` equal `−∞`.
 
-**Math.addExact ở Bellman–Ford:** Trọng số có thể âm, phép cộng có thể tràn ở cả hai đầu miền long; fail-fast hoặc BigInteger đều là chính sách cần lựa chọn rõ.
+**`Math.addExact` in Bellman–Ford:** Since weights can be negative, addition can overflow at both ends of `long`; fail-fast or `BigInteger` must be chosen explicitly.
 
 ### 5.3. Floyd–Warshall
 
-Floyd–Warshall tính đường đi ngắn nhất giữa **mọi cặp đỉnh** bằng công thức:
+Floyd–Warshall computes **all-pairs** shortest paths using:
 
 ```text
 dist[i][j] =
     min(dist[i][j], dist[i][k] + dist[k][j])
 ```
 
-Điều kiện **bắt buộc** trước khi cộng:
+**Mandatory** guard before adding:
 
 ```text
-cặp (i,k) phải tới được
-VÀ
-cặp (k,j) phải tới được.
+pair (i,k) must be reachable
+AND
+pair (k,j) must be reachable.
 ```
 
-Mẫu với INF sentinel:
+Pattern with `INF` sentinel:
 
 ```java
 if (dist[i][k] != INF && dist[k][j] != INF) {
@@ -326,31 +326,31 @@ if (dist[i][k] != INF && dist[k][j] != INF) {
 }
 ```
 
-Trong đồ thị có trọng số âm, thiếu guard khiến `INF + (-7)` nhỏ hơn INF và tạo một đường đi **không có thật**. Khi trọng số dương lớn, `INF + w` còn có thể tràn số. Guard là điều kiện logic, **không chỉ là mẹo chống tràn**.
+In graphs with negative weights, omitting the guard lets `INF + (-7)` become smaller than `INF` and invents a **nonexistent** path. With large positive weights, `INF + w` overflows. The guard is a logical requirement, **not merely an overflow trick**.
 
-Floyd–Warshall có thể dùng `boolean[][] reachable` và `long[][] dist` để tránh va chạm sentinel, như chương trình Java phía dưới.
+Floyd–Warshall can use `boolean[][] reachable` and `long[][] dist` to avoid sentinel collisions, as shown in the Java program below.
 
-**Chu trình âm:** Nếu sau thuật toán tồn tại `dist[v][v] < 0`, đồ thị có chu trình âm. Nhưng điều đó **không có nghĩa mọi cặp (i,j) đều có khoảng cách −∞**. Một cặp (i,j) bị ảnh hưởng nếu tồn tại đỉnh k trên một chu trình âm sao cho `i tới được k` và `k tới được j`. Khi ấy có thể đi lặp chu trình âm để giảm chi phí tùy ý.
+**Negative cycles:** If `dist[v][v] < 0` afterward, the graph has a negative cycle. Yet that **does not mean every pair `(i,j)` has distance `−∞`**. A pair `(i,j)` is affected if there exists a vertex `k` on a negative cycle such that `i` reaches `k` and `k` reaches `j`. Then one can repeat the negative cycle to reduce cost arbitrarily.
 
-Nếu muốn trả khoảng cách chính xác của từng cặp trên đồ thị có chu trình âm, cần **đánh dấu riêng những cặp bị ảnh hưởng**; bảng dist cuối thông thường chưa phải đáp án hữu hạn đúng cho các cặp ấy.
+To return exact per-pair distances on graphs with negative cycles, **mark affected pairs separately**; the raw final `dist` table is not a valid finite answer for those pairs.
 
-## 6. Lưu ý về trọng số âm và chu trình âm
+## 6. Notes on Negative Weights and Negative Cycles
 
-| Thuật toán | Cạnh âm? | Chu trình âm? | Lưu ý số học |
+| Algorithm | Negative Edges? | Negative Cycles? | Arithmetic Notes |
 | --- | --- | --- | --- |
-| **BFS** | Chỉ dùng trực tiếp cho cạnh đồng trọng số, thường 1 | Không xét theo mô hình trọng số tùy ý | Khoảng cách theo số cạnh; đếm lớp có thể dùng int/long |
-| **0–1 BFS** | Chỉ trọng số **0 hoặc 1** | Không có cạnh âm | Chú ý phân biệt cạnh 0 và không có cạnh |
-| **Dijkstra** | **Không** trong giả thiết chuẩn | Không thể có chu trình âm nếu tất cả trọng số không âm | Trọng số và phép cộng phải vừa miền số |
-| **Bellman–Ford** | **Có** | Có thể phát hiện chu trình âm tới được và lan truyền ảnh hưởng | Guard unreachable, kiểm tra overflow ở hai hướng |
-| **Floyd–Warshall** | **Có** | Phát hiện bằng đường chéo âm; ảnh hưởng theo từng cặp | Guard hai vế trước cộng, không trộn INF với số |
+| **BFS** | Only directly for uniform edge weight, typically 1 | Not modeled under arbitrary weights | Edge-count distance; layer counts fit in `int`/`long` |
+| **0–1 BFS** | Only weights **0 or 1** | No negative edges | Distinguish weight-0 edge from absent edge |
+| **Dijkstra** | **No** under standard assumptions | Cannot exist if all weights nonnegative | Weights and sums must fit numeric range |
+| **Bellman–Ford** | **Yes** | Detects reachable negative cycles and propagates impact | Guard unreachable, check overflow in both directions |
+| **Floyd–Warshall** | **Yes** | Detects via negative diagonal; per-pair impact | Guard both halves before adding, never mix `INF` with numbers |
 
-**Đừng nhầm chu trình trọng số 0 với chu trình âm.** Chu trình tổng 0 có thể gây rất nhiều đường đi/đường đi bộ có cùng chi phí, nhưng không làm khoảng cách bị giảm xuống −∞. Dijkstra vẫn xử lý được các cạnh trọng số 0 nếu không có cạnh âm.
+**Do not confuse zero-weight cycles with negative cycles.** A cycle totaling 0 can create many paths/walks of equal cost, yet does not drive distances to `−∞`. Dijkstra still handles weight-0 edges when no negative edges exist.
 
-## 7. Sai số số thực với trọng số double
+## 7. Floating-Point Precision Errors with `double` Weights
 
-Trọng số không phải lúc nào cũng là số nguyên. Thời gian, độ dài, xác suất hoặc dữ liệu hình học có thể được biểu diễn bằng `double`. Kiểu double của Java thường theo IEEE 754 với 53 bit precision của phần significand, nên nhiều số thập phân hữu hạn như 0,1 **không biểu diễn chính xác bằng nhị phân**.
+Weights are not always integers. Time, length, probability, or geometric data can be represented with `double`. Java's `double` typically follows IEEE 754 with 53 bits of significand precision, so many finite decimal fractions like `0.1` **cannot be represented exactly in binary**.
 
-Ví dụ:
+Example:
 
 ```java
 double via = 0.1 + 0.2;
@@ -360,56 +360,56 @@ System.out.println(via);              // 0.30000000000000004
 System.out.println(via == direct);     // false
 ```
 
-Hai đường đi có chi phí **bằng nhau trong toán học thập phân** có thể bị xếp thứ tự khác nhau bởi double do làm tròn.
+Two paths with **mathematically equal decimal costs** can be ordered differently by `double` due to rounding.
 
-### 7.1. Khi nào double phù hợp?
+### 7.1. When Is `double` Appropriate?
 
-- Khi bài toán **cho phép sai số**, dữ liệu đầu vào vốn là số thực xấp xỉ, và cần số chữ số chính xác hữu hạn.
-- Khi phạm vi trọng số/tổng được kiểm soát, không xuất hiện NaN/Infinity không mong muốn.
-- Khi tính đúng được hiểu theo một **mô hình xấp xỉ** hoặc có ngưỡng sai số do đề bài định nghĩa.
+- When the problem **allows tolerance**, inputs are inherently approximate real numbers, and finite significant digits suffice.
+- When weight/sum magnitudes are controlled and unwanted `NaN`/`Infinity` cannot occur.
+- When correctness is defined under an **approximation model** or an error threshold specified by the problem.
 
-Không nên dùng double để tính **chính xác tuyệt đối** tổng tiền, số đếm, số nguyên rất lớn hoặc để phân biệt hai đường chỉ chênh nhau một đơn vị ở cỡ trên 2^53.
+Do not use `double` for **exact** currency totals, counts, huge integers, or distinguishing paths differing by one unit above `2^53`.
 
-Ví dụ số nguyên:
+Integer example:
 
 ```text
 9007199254740993 = 2^53 + 1
 
-Chuyển số ấy sang double:
-9007199254740992  (mất 1 đơn vị)
+Converting to double:
+9007199254740992  (lost 1 unit)
 ```
 
-Một giá trị double quanh mức đó có bước biểu diễn lớn hơn 1; hai tổng nguyên khác nhau có thể bị làm tròn thành cùng giá trị.
+Around that magnitude, `double` steps exceed 1; two distinct integer sums round to the exact same `double` value.
 
-### 7.2. Không dùng “EPS” tùy tiện trong PriorityQueue
+### 7.2. Never Use Arbitrary “EPS” Inside `PriorityQueue`
 
-Một mẹo so sánh xấp xỉ:
+An approximate comparison trick:
 
 ```text
-a gần b nếu:
+a is close to b if:
 abs(a-b) <= absTol + relTol * max(abs(a),abs(b))
 ```
 
-có thể hữu ích khi **đánh giá kết quả số học** với tolerance được xác định rõ. Tuy nhiên quan hệ “gần bằng” thường **không bắc cầu**:
+can be useful when **evaluating numerical results** under a well-defined tolerance. However, “approximately equal” is generally **not transitive**:
 
 ```text
 a ≈ b, b ≈ c
-không nhất thiết a ≈ c.
+does not imply a ≈ c.
 ```
 
-Comparator của PriorityQueue/TreeMap cần quan hệ thứ tự phù hợp với hợp đồng Java. **Không trả 0 trong comparator khi |a−b|≤EPS** một cách tùy tiện, vì có thể phá tính bắc cầu và làm sai các giả định của cấu trúc dữ liệu.
+Comparators for `PriorityQueue`/`TreeMap` must satisfy Java's ordering contract. **Never arbitrarily return 0 in a comparator when `|a−b|≤EPS`**, as it violates transitivity and corrupts data-structure invariants.
 
-Với PriorityQueue chứa khoảng cách double hữu hạn, dùng:
+For a `PriorityQueue` holding finite `double` distances, use:
 
 ```java
 Comparator.comparingDouble(State::distance)
 ```
 
-để có thứ tự xác định theo biểu diễn double, cùng quy tắc phụ phá hòa nếu cần. Nếu thuật toán/đề bài đòi so sánh chi phí toán học chính xác, **chỉ thay comparator vẫn chưa đủ**: phải chọn biểu diễn trọng số phù hợp (scaled integer, BigDecimal, rational, v.v.).
+for deterministic ordering on `double` representations, with secondary tie-breaking if needed. If the problem demands exact mathematical cost comparisons, **changing the comparator alone is never enough**: choose an exact weight representation (scaled integer, `BigDecimal`, rationals, etc.).
 
-### 7.3. Kiểm tra giá trị không hữu hạn
+### 7.3. Checking Non-Finite Values
 
-Java có:
+Java offers:
 
 ```java
 Double.isFinite(weight)
@@ -418,28 +418,28 @@ Double.POSITIVE_INFINITY
 Double.NEGATIVE_INFINITY
 ```
 
-Nếu chấp nhận trọng số double, nên **từ chối NaN**, kiểm tra `Double.isFinite(weight)` nếu input phải hữu hạn, và kiểm tra **tổng mới** vẫn hữu hạn sau phép cộng. Hai số finite rất lớn vẫn có thể cộng thành +Infinity.
+If accepting `double` weights, **reject `NaN`**, verify `Double.isFinite(weight)` if inputs must be finite, and check that **new sums** remain finite after addition. Two huge finite numbers can still add up to `+Infinity`.
 
-**NaN đặc biệt nguy hiểm:** So sánh `NaN < x`, `NaN > x` và `NaN == x` đều trả false, khiến các nhánh relax có thể không thực hiện dù trạng thái dữ liệu đã bị hỏng.
+**`NaN` is especially treacherous:** `NaN < x`, `NaN > x`, and `NaN == x` all evaluate to `false`, causing relaxation branches to silently skip even after data is corrupted.
 
-Với cạnh âm dưới dạng double, Dijkstra vẫn không hợp lệ theo giả thiết thuật toán; rủi ro này **độc lập** với sai số floating-point.
+With negative edges stored as `double`, Dijkstra remains invalid by algorithmic assumption; that hazard is **independent** of floating-point rounding.
 
-### 7.4. ±0.0 và phép so sánh
+### 7.4. `±0.0` and Comparisons
 
-double có `+0.0` và `-0.0`. Phép so sánh bằng `==` coi chúng bằng nhau, trong khi `Double.compare(-0.0,+0.0)` phân biệt thứ tự. Nếu ý nghĩa chi phí của ứng dụng coi chúng là cùng mức 0, có thể chuẩn hóa trọng số 0 khi đọc input. Không nên để quy tắc dấu của zero vô tình quyết định một thuật toán vốn mong chờ thứ tự toán học trên các số thực.
+`double` has `+0.0` and `-0.0`. `==` considers them equal, while `Double.compare(-0.0,+0.0)` distinguishes their ordering. If application cost semantics treat both as zero, normalize zero weights upon reading inputs. Never let zero's sign bit accidentally sway an algorithm expecting standard real-number ordering.
 
-## 8. Khi cần chính xác thập phân: BigDecimal và số nguyên tỉ lệ
+## 8. When Decimal Exactness Is Required: `BigDecimal` and Scaled Integers
 
-Nếu trọng số là tiền với đúng hai chữ số thập phân, một lựa chọn phổ biến là chuyển thành **số nguyên đơn vị nhỏ nhất**:
+If weights represent money with exactly two decimal places, a common option is scaling to **integer minor units**:
 
 ```text
-12.34 đơn vị -> 1234 đơn vị nhỏ nhất
-0.05 đơn vị  -> 5 đơn vị nhỏ nhất
+12.34 units -> 1234 minor units
+0.05 units  -> 5 minor units
 ```
 
-Khi đó thuật toán dùng `long` hoặc `BigInteger` chính xác, tránh cộng double. Tuy nhiên **phải chuyển đổi từ dữ liệu decimal một cách chính xác**, không tùy tiện nhân double rồi ép long nếu đầu vào có sai số.
+Then algorithms use exact `long` or `BigInteger`, avoiding `double` addition. However, **convert from decimal inputs accurately**, never multiplying a rounded `double` and casting to `long`.
 
-Trong Java:
+In Java:
 
 ```java
 BigDecimal a = new BigDecimal("0.1");
@@ -449,9 +449,9 @@ BigDecimal sum = a.add(b);
 System.out.println(sum.toPlainString()); // 0.3
 ```
 
-Dùng chuỗi decimal gốc cho `new BigDecimal("...")` giúp giữ ý nghĩa thập phân. `new BigDecimal(0.1)` sẽ biểu diễn **chính xác giá trị nhị phân của double 0.1**, vốn không đúng bằng 0.1 thập phân. `BigDecimal.valueOf(0.1)` thường phù hợp hơn constructor nhận double trực tiếp, nhưng khi có chuỗi input gốc, cách minh bạch nhất vẫn là parse từ chuỗi.
+Using the original decimal string for `new BigDecimal("...")` preserves exact decimal meaning. `new BigDecimal(0.1)` represents the **exact binary value of `double` 0.1**, which is not decimal 0.1. `BigDecimal.valueOf(0.1)` is generally preferable over the `double` constructor, yet when raw input strings exist, parsing from strings is clearest.
 
-### 8.1. equals khác compareTo của BigDecimal
+### 8.1. `equals` Differs from `compareTo` in `BigDecimal`
 
 ```java
 new BigDecimal("0.30")
@@ -461,59 +461,59 @@ new BigDecimal("0.30")
     .compareTo(new BigDecimal("0.3"))   // 0
 ```
 
-`equals` quan tâm cả **scale**; `compareTo` so giá trị số. Trong thuật toán đường đi, khi dùng BigDecimal để so chi phí, thường dùng `compareTo`. Nếu cần chuẩn hóa scale cho tiền, xác định rõ quy tắc làm tròn và scale trước khi đưa vào thuật toán.
+`equals` considers **scale** too; `compareTo` compares numeric value. In path algorithms using `BigDecimal` to compare costs, use `compareTo`. If normalizing scale for currency, define rounding and scale rules explicitly before running the algorithm.
 
-### 8.2. BigDecimal không tự giải quyết mọi vấn đề
+### 8.2. `BigDecimal` Does Not Solve Everything Automatically
 
-BigDecimal bảo toàn phép cộng chính xác của các số thập phân hữu hạn được nhập chính xác, nhưng nếu có phép chia, căn bậc hai hoặc hàm phi đại số, có thể cần **MathContext, precision và rounding mode**. Phép cộng/nhân nếu không chỉ định MathContext thường chính xác đối với giá trị decimal đã biểu diễn, nhưng bộ nhớ và thời gian có thể tăng.
+`BigDecimal` preserves exact addition of accurately entered finite decimals, yet if division, square roots, or transcendental functions enter, **`MathContext`, precision, and rounding modes** become necessary. Addition/multiplication without a `MathContext` is exact on represented decimals, though time and memory grow.
 
-Với dữ liệu khoảng cách hình học được tính từ căn bậc hai, việc chuyển một kết quả double **đã làm tròn** sang BigDecimal không thể khôi phục giá trị thực đã mất.
+For geometric distances computed via square roots, converting an **already rounded** `double` into `BigDecimal` cannot recover lost precision.
 
-**Bài học:** Chọn biểu diễn **ngay từ nguồn dữ liệu**, trước khi sai số hoặc tràn đã xảy ra.
+**Lesson:** Choose the representation **at the data source**, before precision loss or overflow happens.
 
-## 9. Thiết kế hợp đồng số học trước khi viết thuật toán
+## 9. Designing an Arithmetic Contract Before Coding
 
-Trước khi chọn int, long, double hay BigInteger, trả lời:
+Before choosing `int`, `long`, `double`, or `BigInteger`, answer:
 
-1. **Trọng số từng cạnh thuộc miền nào?** Có âm không? Bằng 0 được không? Là số nguyên hay decimal?
-2. **Đồ thị có bao nhiêu đỉnh/cạnh?** Số cạnh tối đa trên một đường đơn/tổng cần xét?
-3. **Input có thể không liên thông?** Phải có trạng thái unreachable riêng.
-4. **Có chu trình âm không?** Nếu có, cần phân biệt giá trị −∞ với unreachable.
-5. **Tổng trung gian có thể vượt long không?** Nếu có, cần BigInteger hoặc chính sách fail-fast đã công bố.
-6. **Cho phép sai số bao nhiêu?** Đáp án cần chính xác tuyệt đối hay so sánh theo tolerance?
-7. **Có cần phục hồi đường đi?** Nếu có, mảng parent phải tương ứng với những cập nhật khoảng cách thực sự hợp lệ.
-8. **Kết quả được in thế nào?** Phải phân biệt INF, -INF, finite và overflow, không gộp tất cả thành số âm.
-9. **Có phép cộng nào được tính trước khi kiểm tra reachability không?** Nếu có, sửa thứ tự.
-10. **Kiểu số của comparator/trung gian là gì?** Tránh trừ số lớn để so thứ tự và tránh cộng bằng int trước khi ép long.
+1. **What range do individual edge weights have?** Negative possible? Zero allowed? Integer or decimal?
+2. **How many vertices/edges?** Maximum edges on a simple path or evaluated sum?
+3. **Can the input be disconnected?** Must have a separate unreachable state.
+4. **Can negative cycles exist?** If so, distinguish `−∞` from unreachable.
+5. **Can intermediate sums exceed `long`?** If so, require `BigInteger` or a documented fail-fast policy.
+6. **What precision is required?** Exact answers or tolerance-based comparisons?
+7. **Is path reconstruction needed?** If so, `parent` must stay synchronized with valid distance updates.
+8. **How are outputs formatted?** Separate `INF`, `-INF`, finite, and overflow—never lump them into negative numbers.
+9. **Are any additions computed before checking reachability?** If so, fix the order.
+10. **What numeric types are used in comparators/intermediates?** Avoid subtracting large numbers to compare order or adding in `int` before widening to `long`.
 
-### Một hợp đồng ví dụ cho Dijkstra long
+### Sample Contract for `long` Dijkstra
 
-> Đồ thị có hướng với cạnh trọng số long không âm, n≥1. Đỉnh chưa tới được được lưu bằng boolean riêng. Mọi phép cộng khoảng cách dùng Math.addExact. Nếu một đường ứng viên vượt miền long, chương trình ném ArithmeticException và không khẳng định đã giải chính xác bài ấy. Muốn hỗ trợ tổng lớn hơn long, dùng bản Dijkstra BigInteger.
+> Directed graph with nonnegative `long` edge weights, `n≥1`. Unreachable vertices are tracked by a separate boolean. All distance additions use `Math.addExact`. If a candidate path exceeds `long` range, the program throws `ArithmeticException` and does not claim to have solved the instance. To support sums larger than `long`, use the `BigInteger` Dijkstra version.
 
-Đây là một hợp đồng **rõ ràng, kiểm tra được và không nhập nhằng**. Nó mạnh hơn việc viết `INF=1e18` mà không nêu giới hạn đầu vào.
+This is a **clear, testable, unambiguous** contract. It is far stronger than writing `INF=1e18` without stating input limits.
 
-## 10. Chương trình Java 17+ hoàn chỉnh
+## 10. Complete Java 17+ Program
 
-Chương trình minh họa bốn tình huống:
+The program demonstrates four scenarios:
 
-- **Dijkstra long không dùng INF sentinel:** Lưu `reachable[]` và `dist[]` riêng, cập nhật bằng `Math.addExact` và dùng `PriorityQueue` có comparator an toàn. Có thể biểu diễn chính xác một đường đi với chi phí `Long.MAX_VALUE`.
-- **Dijkstra BigInteger:** Dùng `BigInteger[]`, trong đó `null` nghĩa là unreachable. Tính chính xác các tổng lớn hơn miền long.
-- **Bellman–Ford long:** Hỗ trợ trọng số âm, phân biệt unreachable và các đỉnh có đường ngắn nhất **−∞** do chu trình âm tới được từ nguồn. Phát hiện cạnh còn relax được sau n−1 vòng và lan truyền ảnh hưởng theo cung đi ra.
-- **Floyd–Warshall long:** Sử dụng `reachable[i][j]` riêng, chỉ cộng hai khoảng cách đã tới được, có kiểm tra chu trình âm bằng đường chéo. Giá trị tại các cặp bị ảnh hưởng bởi chu trình âm không được coi là khoảng cách hữu hạn cuối cùng.
+- **`long` Dijkstra without an `INF` sentinel:** Stores `reachable[]` and `dist[]` separately, updates via `Math.addExact`, and uses a `PriorityQueue` with a safe comparator. Can accurately represent a path costing `Long.MAX_VALUE`.
+- **`BigInteger` Dijkstra:** Uses `BigInteger[]`, where `null` means unreachable. Accurately computes sums exceeding `long` range.
+- **`long` Bellman–Ford:** Supports negative weights, distinguishes unreachable from **`−∞`** vertices caused by reachable negative cycles. Detects edges still relaxable after `n−1` rounds and propagates impact along outgoing arcs.
+- **`long` Floyd–Warshall:** Uses separate `reachable[i][j]`, adds only reached distances, and checks negative cycles via the diagonal. Values at pairs affected by negative cycles must not be treated as final finite distances.
 
-Tất cả các bản long đều chọn chính sách **fail fast khi Math.addExact phát hiện tràn**. Với bài cần đáp án nguyên chính xác vượt long, bản BigInteger giải quyết trực tiếp cho trường hợp Dijkstra không âm.
+All `long` variants adopt a **fail-fast policy when `Math.addExact` detects overflow**. For problems needing exact integer answers beyond `long`, the `BigInteger` version directly solves the nonnegative Dijkstra case.
 
-### Định dạng input và kiểm tra
+### Input Format and Validation
 
-- Đỉnh đánh số 0..n−1. Hàm một nguồn yêu cầu n≥1 và source hợp lệ.
-- `Edge(from,to,weight)` biểu diễn một **cung có thật**, kể cả khi weight=0. Không dùng -1 làm sentinel vì **Bellman–Ford/Floyd–Warshall có thể có cạnh -1 hợp lệ**.
-- Danh sách cạnh có thể chứa cung song song hoặc self-loop; thuật toán hoạt động theo định nghĩa có hướng.
-- Dijkstra từ chối trọng số âm. Bellman–Ford và Floyd–Warshall chấp nhận trọng số long âm.
-- Trong Floyd–Warshall, nếu có nhiều cung u→v, lấy trọng số **nhỏ nhất** làm khoảng cách trực tiếp.
-- Kết quả Bellman–Ford có mảng `negativeInfinity[]` riêng; không dùng Long.MIN_VALUE làm sentinel vì đó cũng có thể là một giá trị hữu hạn.
-- Với n=0, Floyd–Warshall trả bảng rỗng và không có chu trình âm; thuật toán một nguồn từ chối vì không có source hợp lệ.
+- Vertices numbered `0..n−1`. Single-source functions require `n≥1` and valid `source`.
+- `Edge(from,to,weight)` represents a **real arc**, even when `weight=0`. Never use `-1` as a sentinel because **Bellman–Ford/Floyd–Warshall can have valid `-1` edges**.
+- Edge lists may contain parallel arcs or self-loops; algorithms operate per directed semantics.
+- Dijkstra rejects negative weights. Bellman–Ford and Floyd–Warshall accept negative `long` weights.
+- In Floyd–Warshall, with parallel arcs `u→v`, pick the **smallest** weight as the direct distance.
+- Bellman–Ford results carry a separate `negativeInfinity[]` array; never use `Long.MIN_VALUE` as a sentinel since it can also be a valid finite value.
+- For `n=0`, Floyd–Warshall returns an empty table with no negative cycle; single-source algorithms reject because no valid `source` exists.
 
-Lưu tệp **`ShortestPathNumericSafetyDemo.java`**:
+Save as **`ShortestPathNumericSafetyDemo.java`**:
 
 ```java
 import java.math.BigDecimal;
@@ -587,8 +587,8 @@ public class ShortestPathNumericSafetyDemo {
         return out;
     }
 
-    // Khong dung Long.MAX_VALUE lam INF.
-    // reached[v] phan biet 0/MAX_VALUE voi unreachable.
+    // Do not use Long.MAX_VALUE as INF.
+    // reached[v] distinguishes 0/MAX_VALUE from unreachable.
     static LongPaths dijkstraLong(
             int n, List<Edge> edges, int source) {
         checkSource(n, source);
@@ -615,7 +615,7 @@ public class ShortestPathNumericSafetyDemo {
             LongState state = pq.remove();
             int u = state.vertex();
 
-            // Bo qua ban ghi cu khi khoang cach da tot hon.
+            // Skip stale record when distance has improved.
             if (!reached[u]
                     || state.distance() != dist[u]) {
                 continue;
@@ -637,8 +637,8 @@ public class ShortestPathNumericSafetyDemo {
         return new LongPaths(reached, dist, parent);
     }
 
-    // Tra duong tu source toi target theo parent;
-    // [] neu khong toi duoc. Cha cua source la -1.
+    // Return path from source to target via parent;
+    // [] if unreachable. Source's parent is -1.
     static int[] reconstructPath(
             LongPaths paths, int target) {
         if (target < 0
@@ -695,7 +695,7 @@ public class ShortestPathNumericSafetyDemo {
             out.get(e.from()).add(e);
         }
 
-        // null = unreachable; khong xung dot mot so cu the.
+        // null = unreachable; never collides with any concrete number.
         BigInteger[] dist = new BigInteger[n];
         PriorityQueue<BigState> pq = new PriorityQueue<>(
                 (a, b) -> {
@@ -733,8 +733,8 @@ public class ShortestPathNumericSafetyDemo {
         return new BigPaths(dist);
     }
 
-    // Co the co canh am, nhung Math.addExact se
-    // nem ngoai le neu tong vuot pham vi long.
+    // Negative edges allowed, yet Math.addExact will
+    // throw if any sum exceeds long range.
     static BellmanResult bellmanFord(
             int n, List<Edge> edges, int source) {
         checkSource(n, source);
@@ -773,8 +773,8 @@ public class ShortestPathNumericSafetyDemo {
         boolean[] negativeInfinity = new boolean[n];
         ArrayDeque<Integer> q = new ArrayDeque<>();
 
-        // Canh con giam duoc sau n-1 luot:
-        // dich cua canh bi anh huong boi chu trinh am.
+        // Edges still decreasing after n-1 passes:
+        // edge destination is affected by negative cycle.
         for (Edge e : edges) {
             if (!reached[e.from()]) {
                 continue;
@@ -790,8 +790,8 @@ public class ShortestPathNumericSafetyDemo {
             }
         }
 
-        // Moi dinh di toi duoc tu chu trinh am
-        // cung co khoang cach khong bi chan duoi.
+        // All vertices reachable from a negative cycle
+        // also have distances unbounded below.
         while (!q.isEmpty()) {
             int u = q.removeFirst();
             for (Edge e : out.get(u)) {
@@ -807,8 +807,8 @@ public class ShortestPathNumericSafetyDemo {
                 reached, dist, negativeInfinity);
     }
 
-    // Khong dung gia tri so INF: reached[i][j]
-    // duoc luu doc lap voi dist[i][j].
+    // Do not use numeric INF sentinel: reached[i][j]
+    // is stored independently of dist[i][j].
     static FloydResult floydWarshall(
             int n, List<Edge> edges) {
         if (n < 0) {
@@ -1051,14 +1051,14 @@ public class ShortestPathNumericSafetyDemo {
 }
 ```
 
-Biên dịch với JDK 17 trở lên:
+Compile with JDK 17 or later:
 
 ```bash
 javac ShortestPathNumericSafetyDemo.java
 java ShortestPathNumericSafetyDemo
 ```
 
-**Stdout kỳ vọng chính xác:**
+**Exact expected stdout:**
 
 ```text
 int wrap: -294967296
@@ -1081,87 +1081,87 @@ Scale: equals=false, compareTo=0
 Double lost integer: 9007199254740992 vs 9007199254740993
 ```
 
-### 10.1. Đọc hiểu từng ca trong stdout
+### 10.1. Understanding Each Case in Stdout
 
-**int wrap / long exact:** 2 tỷ + 2 tỷ vượt miền int. Giá trị âm do wraparound là lỗi số học, không phải bằng chứng tồn tại cạnh âm.
+**int wrap / long exact:** 2 billion + 2 billion exceeds `int` range. The negative wraparound value is an arithmetic bug, not evidence of negative edges.
 
-**Dijkstra long:** Hai cung 2 tỷ nối nhau cho khoảng cách 4 tỷ tới đỉnh 2. Đường đi tốt nhất tới 3 đi qua 2 có chi phí 4.000.000.007; tới đỉnh 4 thêm cạnh trọng số 0 nên vẫn cùng chi phí. Đỉnh 5 không tới được.
+**Dijkstra long:** Two 2-billion arcs chained yield distance 4 billion to vertex 2. The best path to 3 goes through 2 costing 4,000,000,007; to vertex 4 adds a weight-0 edge so cost remains identical. Vertex 5 is unreachable.
 
-**Long.MAX_VALUE reachable:** Cung 0→1 có trọng số Long.MAX_VALUE, cung 1→2 trọng số 0. Cả đỉnh 1 và 2 đều **tới được**, và có khoảng cách đúng bằng Long.MAX_VALUE. Nếu dùng số ấy làm INF sentinel mà không có reachable riêng, thông tin này bị mất.
+**`Long.MAX_VALUE` reachable:** Arc `0→1` weighs `Long.MAX_VALUE`, arc `1→2` weighs 0. Both 1 and 2 are **reachable**, with exact distance `Long.MAX_VALUE`. Using that number as an `INF` sentinel without a separate `reachable` flag loses this information.
 
-**Zero edges:** Cạnh 0 trọng số 0 vẫn là cạnh thật. Đường ngắn nhất 0→1→2 có chi phí 0, không phải unreachable.
+**Zero edges:** Weight-0 edges are still real edges. Shortest path `0→1→2` costs 0, not unreachable.
 
-**Unreachable:** Đồ thị chỉ có cung 1→2; xuất phát từ 0 nên không tới được 1 hoặc 2. Kết quả khác hẳn một đường có khoảng cách 0.
+**Unreachable:** Graph has only arc `1→2`; starting at 0 cannot reach 1 or 2. This outcome differs completely from a cost-0 path.
 
-**BigInteger path:** Tổng `Long.MAX_VALUE+10=9223372036854775817` vượt long nhưng được BigInteger tính chính xác.
+**`BigInteger` path:** Sum `Long.MAX_VALUE+10=9223372036854775817` exceeds `long` yet is computed accurately by `BigInteger`.
 
-**Bellman–Ford:** Cạnh 1→2 trọng số −3 hợp lệ; đường 0→1→2 có chi phí 1, rồi tới 3 có chi phí 3. Dijkstra không được dùng cho mô hình có cạnh âm này.
+**Bellman–Ford:** Edge `1→2` of weight `−3` is valid; path `0→1→2` costs 1, continuing to 3 costs 3. Dijkstra must not be used for this negative-edge model.
 
-**Bellman–Ford negative cycle:** Có chu trình 1→2→1 với tổng −2, tới được từ 0. Từ chu trình đi tới 3, nên các đỉnh 1,2,3 có khoảng cách **−∞**. Đỉnh 4 hoàn toàn không tới được nên có trạng thái **INF**, không phải −INF. Nguồn 0 vẫn có khoảng cách 0 vì không có cung trở lại 0 từ chu trình âm.
+**Bellman–Ford negative cycle:** Cycle `1→2→1` totals `−2`, reachable from 0. From the cycle, 3 is reachable, so vertices 1, 2, 3 have distance **`−∞`**. Vertex 4 is completely unreachable so it has status **`INF`**, not `−INF`. Source 0 retains distance 0 because no arc leads back to 0 from the negative cycle.
 
-**Floyd row 0:** Các cạnh âm vẫn cho kết quả hữu hạn khi không có chu trình âm. Đường 0→1→2 có tổng 7−5=2, đường tiếp tới 3 có tổng 5. Chu trình 1→2→3→1 có chi phí 2, không âm.
+**Floyd row 0:** Negative edges still yield finite results when no negative cycle exists. Path `0→1→2` totals `7−5=2`, continuing to 3 totals 5. Cycle `1→2→3→1` costs 2, nonnegative.
 
-**Floyd negative cycle:** Hai cung 0→1 trọng số −2 và 1→0 trọng số 1 tạo chu trình tổng −1. Cờ phát hiện âm được bật; không nên coi các ô dist bị ảnh hưởng là khoảng cách hữu hạn cuối cùng.
+**Floyd negative cycle:** Two arcs `0→1` weight `−2` and `1→0` weight 1 form a cycle summing to `−1`. The negative-cycle flag is raised; affected `dist` cells must not be treated as final finite distances.
 
-**Overflow:** Long.MAX_VALUE−3 cộng thêm 10 vượt miền long; Math.addExact báo lỗi. Chương trình không đưa ra số âm giả.
+**Overflow:** `Long.MAX_VALUE−3` plus 10 exceeds `long` range; `Math.addExact` throws. The program produces no fake negative number.
 
-**Negative edge rejected:** Dijkstra từ chối cạnh âm ngay khi xác thực input, thay vì cố chạy rồi trả một kết quả không được bảo đảm.
+**Negative edge rejected:** Dijkstra rejects negative edges during input validation instead of trying to run and returning an unguaranteed result.
 
-**Double:** `0.1+0.2` không bằng 0.3 dưới biểu diễn double. BigDecimal tạo từ chuỗi giữ phép cộng thập phân đúng. Hai BigDecimal `0.30` và `0.3` bằng nhau về **giá trị số** nhưng `equals` vẫn false vì scale khác.
+**Double:** `0.1+0.2` does not equal `0.3` in `double` representation. `BigDecimal` built from strings preserves exact decimal addition. Two `BigDecimal`s `0.30` and `0.3` are equal in **numeric value**, yet `equals` returns `false` because their scales differ.
 
-**Double lost integer:** Số nguyên 2^53+1 chuyển sang double bị làm tròn thành 2^53, cho thấy không nên dùng double thay thế số nguyên long khi cần phân biệt từng đơn vị.
+**Double lost integer:** Integer `2^53+1` converted to `double` rounds to `2^53`, showing why `double` must not replace `long` integers when unit precision is required.
 
-### 10.2. Vì sao Dijkstra dùng parent nhưng Bellman–Ford không in đường đi?
+### 10.2. Why Does Dijkstra Use `parent` Yet Bellman–Ford Does Not Print Paths?
 
-Dijkstra với cạnh không âm, không có chu trình âm, có thể lưu `parent[v]=u` mỗi khi tìm được khoảng cách nhỏ hơn. Khi cập nhật strictly smaller, các liên kết parent của kết quả được hình thành từ các đường đi hợp lệ; với cấu trúc tìm kiếm đúng, có thể truy vết lại tới source.
+Dijkstra with nonnegative edges and no negative cycles can record `parent[v]=u` whenever a strictly smaller distance is found. On strictly smaller updates, resulting parent links come from valid paths; with a proper search structure, one can trace back to `source`.
 
-Với Bellman–Ford, nếu có chu trình âm ảnh hưởng tới đỉnh v, **không tồn tại một đường ngắn nhất hữu hạn để phục hồi**. Vì vậy ví dụ ưu tiên trả trạng thái `negativeInfinity` và không hứa có một parent path ngắn nhất cho v. Với các đỉnh hữu hạn không bị ảnh hưởng, có thể bổ sung truy vết parent theo quy tắc cập nhật của Bellman–Ford khi cần.
+In Bellman–Ford, if a negative cycle affects vertex `v`, **no finite shortest path exists to reconstruct**. Therefore the example prioritizes returning `negativeInfinity` status without promising a shortest `parent` path for `v`. For unaffected finite vertices, `parent` backtracking can be added under Bellman–Ford's update rule when needed.
 
-### 10.3. Floyd–Warshall với chu trình âm cần cẩn trọng hơn
+### 10.3. Floyd–Warshall with Negative Cycles Demands Extra Care
 
-Đoạn Java trả cờ `negativeCycle` toàn đồ thị. Khi cờ true, **không được in bảng như một ma trận khoảng cách ngắn nhất hữu hạn đúng cho mọi cặp**. Cần phân loại từng cặp (i,j) có thể tới chu trình âm rồi rời chu trình để tới j hay không. Những cặp đó phải được đánh dấu **−INF** ở lớp biểu diễn logic riêng.
+The Java snippet returns a global `negativeCycle` flag. When true, **never print the table as a valid all-pairs finite shortest-distance matrix**. Each pair `(i,j)` must be classified by whether it can reach a negative cycle and exit it to reach `j`. Those pairs must be marked **`−INF`** in a separate logical layer.
 
-Bản Floyd ở đây minh họa cách **chống tràn và chống sentinel sai**, đồng thời phát hiện có chu trình âm. Nó không tự triển khai lớp đánh dấu −INF cho từng cặp; đây là giới hạn được nói rõ, không phải một mặc định ngầm.
+This Floyd implementation illustrates **overflow protection and sentinel safety**, along with negative-cycle detection. It does not implement per-pair `−INF` marking itself; this is a stated boundary, not a hidden assumption.
 
-### 10.4. Nơi có thể xuất hiện overflow trước khi tìm nghiệm
+### 10.4. Where Can Overflow Occur Before Finding the Solution?
 
-Nếu trong quá trình Dijkstra thử một đường đi ứng viên quá lớn, Math.addExact có thể báo lỗi dù đường tối ưu của một đỉnh khác vẫn nằm trong long. Điều này **cố ý** theo chính sách fail-fast. Bản BigInteger được cung cấp khi đầu vào không cho phép ta chứng minh an toàn rằng mọi phép cộng cần thực hiện đều nằm trong long.
+If Dijkstra probes an overly large candidate path during execution, `Math.addExact` can throw even when another vertex's optimal path still fits in `long`. This is **intentional** under the fail-fast policy. The `BigInteger` version is provided when inputs cannot safely guarantee all evaluated sums fit in `long`.
 
-Nếu bài đòi tốc độ tối đa với trọng số nhỏ đã biết, dùng long kèm kiểm tra giới hạn đầu vào có thể nhanh hơn BigInteger; không cần chuyển toàn bộ chương trình sang BigInteger một cách máy móc.
+If a problem demands maximum speed with known small weights, using `long` with input-range checks can be faster than `BigInteger`; do not switch entire programs to `BigInteger` blindly.
 
-## 11. Kiểm thử overflow và INF có hệ thống
+## 11. Systematic Overflow and `INF` Testing
 
-### 11.1. Một đồ thị không có cạnh
+### 11.1. An Edgeless Graph
 
-Tạo n=3, source=0, edges rỗng. Kết quả:
+Create `n=3`, `source=0`, empty edges. Result:
 
 ```text
 [0, INF, INF]
 ```
 
-Nếu thuật toán trả 0 cho 1 hoặc 2, có thể đã nhầm giá trị mặc định của mảng số với khoảng cách thật.
+If an algorithm returns 0 for 1 or 2, it may have confused a numeric array's default value with an actual distance.
 
-### 11.2. Cạnh trọng số 0
+### 11.2. Zero-Weight Edges
 
 ```text
 0 --0--> 1 --0--> 2
 ```
 
-Kết quả [0,0,0]. Nếu code dùng điều kiện `weight>0` để nhận biết cạnh tồn tại, sẽ bỏ sai các cung 0.
+Result `[0,0,0]`. Code checking `weight>0` to detect edge existence will wrongly drop 0-arcs.
 
-### 11.3. Khoảng cách đúng bằng sentinel
+### 11.3. Distance Equal to Sentinel
 
-Tạo cung 0→1 trọng số Long.MAX_VALUE. Hệ thống chỉ dùng `dist[v]==Long.MAX_VALUE` để kiểm tra unreachable sẽ không phân biệt được hai trường hợp; thiết kế `reachable[]` giúp trả đúng.
+Create arc `0→1` of weight `Long.MAX_VALUE`. Systems checking only `dist[v]==Long.MAX_VALUE` for unreachable cannot tell the two cases apart; a `reachable[]` design answers accurately.
 
-### 11.4. Tổng vượt int nhưng chưa vượt long
+### 11.4. Sum Exceeding `int` Yet Within `long`
 
-Hai cạnh 2 tỷ liên tiếp. Kết quả 4 tỷ. Kiểm tra rằng toán hạng được chuyển thành long **trước cộng**.
+Two consecutive 2-billion edges. Result 4 billion. Verify operands widen to `long` **before addition**.
 
-### 11.5. Tổng vượt long
+### 11.5. Sum Exceeding `long`
 
-Cung 0→1 trọng số Long.MAX_VALUE−3; 1→2 trọng số 10. Chính sách long fail-fast phải báo ArithmeticException; bản BigInteger phải trả được giá trị nếu input được biểu diễn chính xác bằng BigInteger.
+Arc `0→1` weight `Long.MAX_VALUE−3`; `1→2` weight 10. The fail-fast `long` policy must throw `ArithmeticException`; the `BigInteger` version must return the exact value if inputs are represented in `BigInteger`.
 
-### 11.6. Cạnh âm không có chu trình âm
+### 11.6. Negative Edges Without Negative Cycles
 
 ```text
 0->1 = 4
@@ -1170,199 +1170,199 @@ Cung 0→1 trọng số Long.MAX_VALUE−3; 1→2 trọng số 10. Chính sách 
 2->3 = 2
 ```
 
-Bellman–Ford trả [0,4,1,3]. Dijkstra phải từ chối input vì có cạnh âm.
+Bellman–Ford returns `[0,4,1,3]`. Dijkstra must reject the input due to negative edges.
 
-### 11.7. Chu trình âm có thể và không thể tới được
+### 11.7. Reachable vs Unreachable Negative Cycles
 
-Nếu chu trình âm tới được từ s và từ chu trình tới được v, khoảng cách tới v là −∞. Nếu chu trình nằm trong một thành phần hoàn toàn không tới được từ s, nó không ảnh hưởng các khoảng cách từ s.
+If a negative cycle is reachable from `s` and `v` is reachable from the cycle, the distance to `v` is `−∞`. If a cycle sits in a component completely unreachable from `s`, it does not affect distances from `s`.
 
-Một ca cần phân biệt:
+Case to distinguish:
 
 ```text
-0 -> 1, trọng số 2
+0 -> 1, weight 2
 
-2 -> 3, trọng số -5
-3 -> 2, trọng số 1
+2 -> 3, weight -5
+3 -> 2, weight 1
 ```
 
-Từ s=0, chu trình âm giữa 2 và 3 **không tới được**. Dist[0]=0, dist[1]=2, dist[2]=INF, dist[3]=INF; không có đỉnh nào −INF trong bài toán một nguồn ấy.
+From `s=0`, the negative cycle between 2 and 3 is **unreachable**. `dist[0]=0`, `dist[1]=2`, `dist[2]=INF`, `dist[3]=INF`; no vertex is `−INF` in that single-source problem.
 
-### 11.8. Kiểm thử số thực và thứ tự comparator
+### 11.8. Testing Floating-Point and Comparator Ordering
 
-Kiểm tra `0.1+0.2` khác `0.3` dưới double. Kiểm tra thêm việc comparator phải sử dụng Long.compare/Double.compare, **không** trừ khoảng cách rồi ép int, và không dùng quan hệ EPS “gần bằng” làm comparator heap.
+Verify `0.1+0.2` differs from `0.3` in `double`. Also verify comparators use `Long.compare`/`Double.compare`, **never** subtract distances and cast to `int`, and never use approximate `EPS` equality as a heap comparator.
 
-### 11.9. So sánh với oracle chính xác
+### 11.9. Comparing Against Exact Oracles
 
-Với đồ thị nhỏ có trọng số nguyên, có thể dùng:
+For small graphs with integer weights, use:
 
-- **BigInteger Bellman–Ford** hoặc một brute force đường đi đơn trên đồ thị không có chu trình âm để làm oracle cho tổng lớn.
-- Với Dijkstra nonnegative và n nhỏ, so kết quả với Floyd–Warshall BigInteger hoặc một thuật toán chậm nhưng chính xác.
-- Với Floyd–Warshall có chu trình âm, kiểm tra phát hiện đường chéo âm và ảnh hưởng theo từng cặp, không chỉ đối chiếu vài ô bất kỳ.
+- **`BigInteger` Bellman–Ford** or brute-force simple paths on graphs without negative cycles as an oracle for large sums.
+- For nonnegative Dijkstra and small `n`, compare against `BigInteger` Floyd–Warshall or a slower exact algorithm.
+- For Floyd–Warshall with negative cycles, test negative-diagonal detection and per-pair impact, rather than checking just a few arbitrary cells.
 
-Nếu bản long báo ArithmeticException nhưng bản BigInteger có kết quả, đó là bằng chứng **giới hạn miền số**, không phải chứng minh thuật toán đồ thị sai.
+If the `long` version throws `ArithmeticException` while the `BigInteger` version returns a result, that demonstrates **numeric-domain limits**, not a graph-algorithm bug.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common Mistakes and Fixes
 
-1. **Dùng int để cộng nhiều trọng số lớn.** Chuyển sang long trước phép cộng hoặc dùng BigInteger.
-2. **Tưởng khai báo biến nhận long là đủ.** Vế phải có thể đã cộng bằng int và tràn trước khi gán.
-3. **Nói long không thể tràn.** Long vẫn có cận ±9,22×10^18.
-4. **Dùng Long.MAX_VALUE làm INF mà không có giới hạn giá trị đường thật.** Có thể bỏ mất đường có chi phí đúng bằng Long.MAX_VALUE.
-5. **Dùng Long.MAX_VALUE/4 mà không chứng minh khoảng cách nhỏ hơn INF.** Ngưỡng thấp hơn vẫn có thể va chạm đường hợp lệ.
-6. **Cộng INF với trọng số rồi mới kiểm tra unreachable.** Phải kiểm tra reachability trước cộng.
-7. **Dùng Math.min(INF, candidate) sau khi candidate đã tràn.** Một phép min không thể sửa phép cộng đã cho số sai.
-8. **Cho rằng Math.addExact tự chọn BigInteger.** Nó chỉ **ném ngoại lệ**, không tự nâng kiểu.
-9. **Bỏ qua ArithmeticException rồi in INF.** Overflow không đồng nghĩa không có đường.
-10. **Gộp reachable và negativeInfinity vào cùng một số sentinel âm.** Hai trạng thái có ý nghĩa khác nhau.
-11. **Đánh dấu −INF cho mọi đỉnh khi có chu trình âm ở đâu đó.** Chỉ những đỉnh ảnh hưởng bởi chu trình âm tới được mới có −∞.
-12. **Coi chu trình 0 là chu trình âm.** Chi phí không thể giảm vô hạn khi lặp một chu trình tổng 0.
-13. **Dùng Dijkstra trên cạnh âm.** Lỗi giả thiết thuật toán, không phải lỗi INF.
-14. **Cho rằng Dijkstra phải từ chối cạnh trọng số 0.** Cạnh 0 hợp lệ và thường gặp.
-15. **Dùng số −1 để biểu diễn “không có cạnh” khi bài cho phép cạnh trọng số −1.** Cần tách tồn tại cạnh ra khỏi trọng số.
-16. **Dùng Comparator trừ hai long và ép int.** Có thể tràn hoặc đổi sai thứ tự heap.
-17. **Không bỏ qua state cũ trong PriorityQueue của Dijkstra.** Có thể làm thừa việc; với một số biến thể có settled sai sẽ ảnh hưởng kết quả.
-18. **Lưu dist mặc định 0 nhưng quên reachable.** Đỉnh chưa tới được trông giống đỉnh có chi phí 0.
-19. **Không guard cả dist[i][k] và dist[k][j] trong Floyd–Warshall.** Tạo đường qua một cặp không tới được.
-20. **Không xử lý nhiều cung song song.** Floyd phải lấy giá nhỏ nhất; Dijkstra có thể giữ tất cả cung và relax bình thường.
-21. **Coi dist[v][v]<0 của Floyd là câu trả lời cho mọi cặp.** Phải phân loại cặp có thể đi qua chu trình âm.
-22. **Chuyển int sang double vì “double lớn hơn”.** Double mất tính chính xác đơn vị nguyên trên 2^53.
-23. **Dùng EPS trong Comparator của PriorityQueue.** Có thể phá tính bắc cầu/thuộc tính thứ tự.
-24. **Không từ chối NaN hoặc Infinity trong input double.** So sánh/relax không còn có ý nghĩa dự kiến.
-25. **Dùng BigDecimal(double) để mong lấy đúng số thập phân gốc.** Tạo từ chuỗi decimal sẽ rõ ràng hơn.
-26. **Dùng BigDecimal.equals cho so sánh giá trị chi phí mà không xét scale.** Dùng compareTo cho thứ tự số học.
-27. **Làm tròn từng cạnh trước khi cộng mà không có quy tắc.** Tổng của các số đã làm tròn có thể khác kết quả làm tròn cuối.
-28. **Cho rằng đổi biểu diễn sau phép cộng double khôi phục sai số.** Thông tin đã mất thì không tự trở lại.
-29. **Không xác định nguồn và đích hợp lệ.** Với n=0, không có source để chạy thuật toán một nguồn.
-30. **Không kiểm tra negative weight khi chạy Dijkstra.** Phải xác thực giả thiết trước khi thực thi.
-31. **Không tính giới hạn số cạnh trên một đường hợp lệ.** Khó chứng minh long đủ miền cho giá trị trung gian.
-32. **Không phân biệt lỗi overflow của phép cộng ứng viên với không có tour/đường.** Phải trả trạng thái/lỗi riêng.
-33. **Sử dụng tổng trọng số âm rồi chặn thành 0 vì chi phí “không thể âm”.** Bellman–Ford có đường hữu hạn âm hợp lệ.
-34. **Không giữ chính xác trọng số cung gốc khi đổi đơn vị.** Làm tròn/nhân double tùy tiện có thể thay đổi thứ tự tối ưu.
-35. **Tin một output trông hợp lý mà không thử sát ngưỡng số.** Cần test Long.MAX_VALUE, cộng vượt long, INF, cạnh 0, cạnh âm và số double sát nhau.
+1. **Using `int` to sum multiple large weights.** Widen to `long` before adding or use `BigInteger`.
+2. **Thinking declaring the target variable `long` suffices.** The right-hand side may have added in `int` and overflowed before assignment.
+3. **Claiming `long` cannot overflow.** `long` still has bounds around `±9.22×10^18`.
+4. **Using `Long.MAX_VALUE` as `INF` without bounding real path values.** Can misclassify a path costing exact `Long.MAX_VALUE`.
+5. **Using `Long.MAX_VALUE/4` without proving distances stay below `INF`.** Even a lower threshold can collide with valid paths.
+6. **Adding `INF` to a weight before checking unreachable.** Check reachability before adding.
+7. **Using `Math.min(INF, candidate)` after `candidate` already overflowed.** A `min` cannot repair an already corrupted addition.
+8. **Assuming `Math.addExact` falls back to `BigInteger`.** It only **throws an exception**; it does not auto-promote types.
+9. **Catching `ArithmeticException` and printing `INF`.** Overflow does not mean no path exists.
+10. **Folding `reachable` and `negativeInfinity` into one negative sentinel.** Those two states have distinct meanings.
+11. **Marking all vertices `−INF` when a negative cycle exists anywhere.** Only vertices affected by a reachable negative cycle are `−∞`.
+12. **Treating a 0-cycle as a negative cycle.** Cost cannot drop unboundedly by repeating a 0-sum cycle.
+13. **Using Dijkstra on negative edges.** Algorithmic assumption failure, not an `INF` bug.
+14. **Thinking Dijkstra must reject weight-0 edges.** 0-edges are valid and common.
+15. **Using `-1` to represent “no edge” when `-1`-weight edges are allowed.** Separate edge existence from weight.
+16. **Using a `Comparator` subtracting two `long`s and casting to `int`.** Can overflow or invert heap order.
+17. **Not skipping stale `State`s in Dijkstra's `PriorityQueue`.** Wastes work; in certain `settled` variants it corrupts results.
+18. **Storing default `dist` 0 yet forgetting `reachable`.** Unreachable vertices look like cost-0 vertices.
+19. **Not guarding both `dist[i][k]` and `dist[k][j]` in Floyd–Warshall.** Invents paths through unreachable segments.
+20. **Not handling parallel arcs.** Floyd must take minimum weight; Dijkstra can retain all arcs and relax normally.
+21. **Treating Floyd's `dist[v][v]<0` as the answer for all pairs.** Classify pairs able to traverse a negative cycle.
+22. **Converting `int` to `double` because “`double` is bigger.”** `double` loses unit integer precision above `2^53`.
+23. **Using `EPS` inside `PriorityQueue`'s `Comparator`.** Can break transitivity and ordering contracts.
+24. **Not rejecting `NaN` or `Infinity` in `double` inputs.** Comparisons/relaxations lose intended semantics.
+25. **Using `BigDecimal(double)` expecting exact original decimals.** Parsing from decimal strings is explicit.
+26. **Using `BigDecimal.equals` for cost comparisons regardless of scale.** Use `compareTo` for numeric ordering.
+27. **Rounding each edge before adding without a rule.** Sum of rounded numbers can differ from the rounded sum.
+28. **Thinking changing representation after `double` addition recovers precision.** Lost information does not return.
+29. **Not validating source and target bounds.** With `n=0`, no source exists for single-source algorithms.
+30. **Not checking negative weights when running Dijkstra.** Validate assumptions before execution.
+31. **Not bounding edge counts on valid paths.** Hard to prove `long` suffices for intermediate sums.
+32. **Confusing overflow on a candidate addition with no path existing.** Return an explicit status or error.
+33. **Taking negative total weights and clamping to 0 because cost “cannot be negative.”** Bellman–Ford validly has negative finite paths.
+34. **Not preserving exact original arc weights when converting units.** Arbitrary rounding/multiplying in `double` can alter optimality.
+35. **Trusting plausible-looking output without testing near numeric boundaries.** Test `Long.MAX_VALUE`, `long` overflow, `INF`, 0-edges, negative edges, and closely spaced `double`s.
 
-## 13. Bài tập tự luyện có đáp án
+## 13. Guided Self-Practice Exercises with Answers
 
-**Bài 1.** Với hai cạnh trọng số 2 tỷ, tổng là bao nhiêu và kiểu nào phù hợp?
+**Exercise 1.** With two edges each weighing 2 billion, what is the sum and which type fits?
 
-**Đáp án:** Tổng **4.000.000.000**, vượt int nhưng còn trong long. Phải chuyển một toán hạng sang long trước khi cộng.
+**Answer:** Total **4,000,000,000**, exceeding `int` yet fitting in `long`. Widen one operand to `long` before adding.
 
-**Bài 2.** Phát biểu điều kiện tối thiểu để dùng Long.MAX_VALUE/4 làm INF sentinel mà không sai.
+**Exercise 2.** State the minimum condition to use `Long.MAX_VALUE/4` as an `INF` sentinel safely.
 
-**Đáp án:** Mọi khoảng cách hữu hạn cần biểu diễn và phép tính ứng viên cần so sánh phải được chứng minh nằm dưới ngưỡng INF và không tràn kiểu số; các phép cộng chỉ thực hiện trên trạng thái tới được.
+**Answer:** Every finite distance to represent and every candidate computation to compare must be proven strictly below `INF` without numeric overflow; additions occur only on reachable states.
 
-**Bài 3.** Nếu có cung từ 0 tới 1 trọng số đúng bằng Long.MAX_VALUE, có được coi đỉnh 1 là không tới được khi dist[1]==Long.MAX_VALUE không?
+**Exercise 3.** Given an arc from 0 to 1 of weight exactly `Long.MAX_VALUE`, can vertex 1 be treated as unreachable because `dist[1]==Long.MAX_VALUE`?
 
-**Đáp án:** Không. Cung có thật, đường tồn tại. Phải có `reachable[1]=true` hoặc một biểu diễn khác không xung đột.
+**Answer:** No. The arc is real and the path exists. Maintain `reachable[1]=true` or another collision-free representation.
 
-**Bài 4.** `Math.addExact(Long.MAX_VALUE,1)` làm gì?
+**Exercise 4.** What does `Math.addExact(Long.MAX_VALUE,1)` do?
 
-**Đáp án:** Ném ArithmeticException thay vì trả kết quả âm do wraparound. Nó **không** tự động trả BigInteger.
+**Answer:** Throws `ArithmeticException` instead of returning a negative wraparound result. It **does not** automatically return a `BigInteger`.
 
-**Bài 5.** Nếu bài toán cần kết quả nguyên chính xác lớn hơn Long.MAX_VALUE, nên dùng gì?
+**Exercise 5.** If a problem requires exact integer results larger than `Long.MAX_VALUE`, what should be used?
 
-**Đáp án:** BigInteger hoặc một kiểu biểu diễn chính xác khác đủ miền. Không lấy một giá trị INF hữu hạn thay cho đáp án thật.
+**Answer:** `BigInteger` or another exact representation with sufficient range. Never use a finite `INF` value in place of the true answer.
 
-**Bài 6.** Có cạnh 0→1 trọng số 0 và không có cạnh từ 0 tới 2. Trạng thái ra sao?
+**Exercise 6.** Edge `0→1` has weight 0 and there is no edge from 0 to 2. What are the states?
 
-**Đáp án:** Dist[1]=0 và reachable[1]=true; đỉnh 2 là unreachable. Số 0 không dùng làm sentinel cho “không có đường”.
+**Answer:** `dist[1]=0` and `reachable[1]=true`; vertex 2 is unreachable. Zero is not a sentinel for “no path.”
 
-**Bài 7.** Bellman–Ford: Vì sao `INF+(-5)` gây lỗi nếu không guard?
+**Exercise 7.** Bellman–Ford: Why does `INF+(-5)` cause a bug if unguarded?
 
-**Đáp án:** Nó có thể tạo số nhỏ hơn INF, khiến đỉnh không tới được bị relax thành hữu hạn. Phải kiểm tra trạng thái nguồn cạnh tới được trước cộng.
+**Answer:** It can produce a number smaller than `INF`, falsely relaxing an unreachable vertex to finite. Check reachability of the edge tail before adding.
 
-**Bài 8.** Dijkstra có hợp lệ khi có một cạnh trọng số −1 không?
+**Exercise 8.** Is Dijkstra valid when an edge has weight `−1`?
 
-**Đáp án:** Không theo giả thiết thuật toán chuẩn. Đổi kiểu số hoặc tăng INF không giải quyết. Dùng Bellman–Ford hoặc thuật toán hỗ trợ cạnh âm.
+**Answer:** Not under standard algorithmic assumptions. Changing numeric types or raising `INF` does not fix it. Use Bellman–Ford or an algorithm supporting negative edges.
 
-**Bài 9.** Nếu nguồn tới được một chu trình âm, mọi đỉnh của graph đều có dist=−∞ không?
+**Exercise 9.** If the source can reach a negative cycle, does every vertex in the graph have `dist=−∞`?
 
-**Đáp án:** Không. Chỉ các đỉnh có thể đi tới được từ chu trình âm ấy (và chu trình âm tới được từ nguồn) mới có khoảng cách −∞. Các đỉnh không tới được vẫn INF.
+**Answer:** No. Only vertices reachable from that negative cycle (which itself is reachable from the source) have distance `−∞`. Unreachable vertices stay `INF`.
 
-**Bài 10.** Với cạnh 0→1=4, 0→2=5, 1→2=−3, 2→3=2, dist từ 0 tới 3 là bao nhiêu?
+**Exercise 10.** With edges `0→1=4`, `0→2=5`, `1→2=−3`, `2→3=2`, what is `dist` from 0 to 3?
 
-**Đáp án:** 0→1→2→3 có chi phí 4−3+2=**3**; không có chu trình âm trong mẫu này.
+**Answer:** `0→1→2→3` costs `4−3+2=3`; there is no negative cycle in this sample.
 
-**Bài 11.** Tại sao Floyd–Warshall phải kiểm tra cả hai trạng thái (i,k), (k,j)?
+**Exercise 11.** Why must Floyd–Warshall check both states `(i,k)` and `(k,j)`?
 
-**Đáp án:** Chỉ khi i tới k **và** k tới j mới có đường ghép i→k→j. Cộng với INF sẽ tạo đường giả hoặc tràn.
+**Answer:** Only when `i` reaches `k` **and** `k` reaches `j` does a combined path `i→k→j` exist. Adding `INF` creates bogus paths or overflows.
 
-**Bài 12.** Giá trị `0.1+0.2==0.3` trong double Java là true hay false?
+**Exercise 12.** Is `0.1+0.2==0.3` true or false in Java `double`?
 
-**Đáp án:** False; 0.1+0.2 thường được biểu diễn thành 0.30000000000000004.
+**Answer:** False; `0.1+0.2` typically evaluates to `0.30000000000000004`.
 
-**Bài 13.** Khi nào dùng BigDecimal thay cho double?
+**Exercise 13.** When should `BigDecimal` be used instead of `double`?
 
-**Đáp án:** Khi dữ liệu gốc là decimal hữu hạn (ví dụ tiền) và bài yêu cầu phép cộng/so sánh thập phân chính xác. Parse từ chuỗi hoặc dùng scaled integer với quy tắc chuyển đổi rõ.
+**Answer:** When source data are finite decimals (e.g., money) and exact decimal addition/comparison is required. Parse from strings or use scaled integers with explicit conversion rules.
 
-**Bài 14.** `new BigDecimal("0.30").equals(new BigDecimal("0.3"))` trả gì? `compareTo`?
+**Exercise 14.** What do `new BigDecimal("0.30").equals(new BigDecimal("0.3"))` and `compareTo` return?
 
-**Đáp án:** equals=false vì scale khác; compareTo=0 vì giá trị số bằng nhau.
+**Answer:** `equals=false` due to differing scale; `compareTo=0` because numeric values are equal.
 
-**Bài 15.** Có nên so hai khoảng cách trong PriorityQueue bằng `(int)(a-b)` không?
+**Exercise 15.** Should two distances in `PriorityQueue` be compared with `(int)(a-b)`?
 
-**Đáp án:** Không. Phép trừ có thể tràn long hoặc ép mất bit. Dùng Long.compare/Comparator.comparingLong và quy tắc phá hòa.
+**Answer:** No. Subtraction can overflow `long` or truncate bits. Use `Long.compare`/`Comparator.comparingLong` with tie-breaking rules.
 
-**Bài 16.** Tại sao EPS “gần bằng” không nên dùng trực tiếp làm comparator?
+**Exercise 16.** Why must approximate `EPS` equality not be used directly as a comparator?
 
-**Đáp án:** Quan hệ gần bằng có thể không bắc cầu, vi phạm hợp đồng thứ tự của comparator; heap/tree có thể hoạt động không phù hợp với dự định. Cần so sánh thứ tự ổn định và quy định sai số ở lớp đánh giá kết quả.
+**Answer:** Approximate equality may not be transitive, violating the comparator's ordering contract; heaps/trees may misbehave. Use a deterministic total ordering and apply tolerance checks at the result-evaluation layer.
 
-**Bài 17.** Nếu Bellman–Ford tìm thấy chu trình âm ở một thành phần không tới được từ nguồn, kết quả từ nguồn có phải −∞ không?
+**Exercise 17.** If Bellman–Ford finds a negative cycle in a component unreachable from the source, is the result from the source `−∞`?
 
-**Đáp án:** Không. Chu trình không tới được không thể ảnh hưởng đường xuất phát từ nguồn. Đỉnh trong thành phần ấy vẫn unreachable.
+**Answer:** No. An unreachable cycle cannot affect paths starting at the source. Vertices in that component remain unreachable.
 
-**Bài 18.** Floyd–Warshall phát hiện có chu trình âm. Có được đánh dấu mọi dist[i][j]=−∞ không?
+**Exercise 18.** Floyd–Warshall detects a negative cycle. Should all `dist[i][j]` be marked `−∞`?
 
-**Đáp án:** Không. Chỉ những cặp (i,j) có đường i→chu trình âm→j bị ảnh hưởng. Các cặp khác có thể có đường hữu hạn hoặc không tới được.
+**Answer:** No. Only pairs `(i,j)` with paths `i→negative cycle→j` are affected. Other pairs can still have finite paths or be unreachable.
 
-**Bài 19.** Vì sao một đường có tổng Long.MAX_VALUE−3+10 phải báo overflow trong bản long fail-fast?
+**Exercise 19.** Why must a path summing to `Long.MAX_VALUE−3+10` report overflow in the fail-fast `long` version?
 
-**Đáp án:** Tổng là Long.MAX_VALUE+7, vượt miền long; trả wraparound sẽ sai. Bản dùng Math.addExact phải ném ngoại lệ, còn bản BigInteger có thể trả chính xác.
+**Answer:** The sum is `Long.MAX_VALUE+7`, exceeding `long` bounds; returning a wraparound value would be wrong. The `Math.addExact` version must throw, while the `BigInteger` version can return the exact answer.
 
-**Bài 20.** Nếu thuật toán dùng Math.addExact nhưng ném ngoại lệ khi gặp đường ứng viên lớn, có thể coi nó đã tính xong đáp án nhỏ nhất chưa?
+**Exercise 20.** If an algorithm uses `Math.addExact` and throws on encountering a huge candidate path, can it be considered to have computed the minimum answer?
 
-**Đáp án:** Không. Ngoại lệ nghĩa là bản triển khai **từ chối giải trong miền số đã chọn**, không trả kết quả. Nếu đề đòi đáp án cho input ấy, cần bản đủ miền hoặc cách xử lý overflow đã chứng minh đúng.
+**Answer:** No. An exception means the implementation **declined to solve within the chosen numeric domain**, returning no result. If the problem requires answers on such inputs, use a wider-range version or proven overflow handling.
 
-**Bài 21.** Đồ thị có cung 0→1 trọng số 0, 1→2 trọng số 0, 0→2 trọng số 4. Đường ngắn nhất 0→2 là gì?
+**Exercise 21.** A graph has arcs `0→1` weight 0, `1→2` weight 0, `0→2` weight 4. What is the shortest path `0→2`?
 
-**Đáp án:** 0→1→2 với chi phí **0**. Mọi thuật toán đúng cho cạnh không âm phải cho phép cạnh trọng số 0.
+**Answer:** `0→1→2` costing **0**. Every correct algorithm for nonnegative edges must support weight-0 edges.
 
-**Bài 22.** Tại sao không nên lưu Long.MIN_VALUE làm ký hiệu −∞ nếu input hỗ trợ giá trị âm rất lớn?
+**Exercise 22.** Why avoid storing `Long.MIN_VALUE` as `−∞` if inputs support huge negative values?
 
-**Đáp án:** Long.MIN_VALUE cũng có thể là một khoảng cách hữu hạn hợp lệ. Tách cờ `negativeInfinity` khỏi giá trị số tránh nhập nhằng.
+**Answer:** `Long.MIN_VALUE` can also be a valid finite distance. Separating a `negativeInfinity` flag from numeric values prevents ambiguity.
 
-**Bài 23.** Double có thể biểu diễn chính xác mọi số nguyên long không?
+**Exercise 23.** Can `double` represent every `long` integer accurately?
 
-**Đáp án:** Không. Trên 2^53, các số nguyên liên tiếp không còn bảo đảm biểu diễn phân biệt; ví dụ 2^53+1 bị làm tròn thành 2^53.
+**Answer:** No. Above `2^53`, consecutive integers are no longer guaranteed distinct representations; for example, `2^53+1` rounds to `2^53`.
 
-**Bài 24.** Nêu một bộ kiểm thử tối thiểu cho tính an toàn số của shortest path.
+**Exercise 24.** State a minimal test suite for numeric safety in shortest paths.
 
-**Đáp án:** Cạnh 0, không có đường, tổng vượt int, đường đúng bằng INF sentinel, tổng vượt long, cạnh âm, chu trình âm tới được/không tới được, hai đường có chi phí double gần bằng nhau, và đường đi có nhiều cạnh song song.
+**Answer:** 0-edges, unreachable paths, sums exceeding `int`, paths equaling an `INF` sentinel, sums exceeding `long`, negative edges, reachable/unreachable negative cycles, two paths with closely spaced `double` costs, and paths with parallel edges.
 
-## 14. Bảng ghi nhớ nhanh
+## 14. Quick Reference Table
 
-| Tình huống | Cách làm đúng |
+| Situation | Proper Approach |
 | --- | --- |
-| Trọng số/tổng vừa int | int có thể dùng nếu chứng minh an toàn; long thường đơn giản hơn |
-| Tổng vượt int | Dùng long **trước phép cộng** |
-| Tổng có thể vượt long | BigInteger hoặc chính sách fail-fast có công bố |
-| Unreachable và khoảng cách có thể bằng Long.MAX_VALUE | `reachable[]` riêng hoặc kiểu Optional/null |
-| Dùng INF sentinel | Có chứng minh mọi khoảng cách hợp lệ **nhỏ hơn INF** |
-| Floyd có một vế không tới được | **Không thực hiện phép cộng** |
-| Dijkstra gặp cạnh âm | Từ chối hoặc chọn thuật toán khác |
-| Bellman–Ford gặp chu trình âm tới được | Đánh dấu các đỉnh ảnh hưởng là −∞ |
-| Floyd có chu trình âm | Đánh dấu các **cặp** đi qua chu trình âm, không gán mọi cặp −∞ |
-| Double có NaN/Infinity | Kiểm tra tính hữu hạn đầu vào và tổng |
-| Dữ liệu decimal yêu cầu exact | Scaled integer/BigDecimal từ chuỗi |
-| So sánh trong PriorityQueue | Long.compare / Double.compare / BigInteger.compareTo |
-| Cần kiểm thử | Các giá trị sát ngưỡng, 0, không tới được, chu trình âm và số thực |
+| Weights/sums fit in `int` | `int` may work if proven safe; `long` is usually simpler |
+| Sums exceed `int` | Widen to `long` **before adding** |
+| Sums may exceed `long` | `BigInteger` or documented fail-fast policy |
+| Unreachable and distance may equal `Long.MAX_VALUE` | Separate `reachable[]`, or `Optional`/null |
+| Using `INF` sentinel | Prove all valid distances are **strictly less than `INF`** |
+| Floyd has an unreachable half | **Do not perform addition** |
+| Dijkstra encounters negative edge | Reject or choose another algorithm |
+| Bellman–Ford finds reachable negative cycle | Mark affected vertices as `−∞` |
+| Floyd has negative cycle | Mark **pairs** passing through negative cycles, not every pair `−∞` |
+| `double` has `NaN`/`Infinity` | Validate finiteness of inputs and sums |
+| Decimal data requiring exactness | Scaled integers / `BigDecimal` from strings |
+| Comparing in `PriorityQueue` | `Long.compare` / `Double.compare` / `BigInteger.compareTo` |
+| Testing needed | Boundary values, 0, unreachable, negative cycles, and floating-point values |
 
-## Kết luận
+## Conclusion
 
-**Kiểm soát tràn số, giá trị vô cực và sai số trọng số** là một phần của **chứng minh tính đúng** của thuật toán đường đi ngắn nhất, không chỉ là chi tiết cú pháp Java.
+**Controlling overflow, infinity values, and weight precision errors** is part of the **correctness proof** of shortest-path algorithms, not merely Java syntax details.
 
-- **Tràn số:** Phép cộng int/long bình thường có thể wraparound. Dùng kiểu đủ miền, kiểm tra trước phép tính hoặc `Math.addExact`; chọn BigInteger nếu cần đáp án nguyên chính xác vượt long.
-- **Vô cực:** Không tới được là **trạng thái**, không phải một số hữu hạn bất kỳ. Nếu dùng INF sentinel thì cần chứng minh khoảng cách thật không bao giờ chạm ngưỡng; nếu không, dùng reachable riêng.
-- **Cạnh và chu trình âm:** Dijkstra yêu cầu trọng số không âm; Bellman–Ford và Floyd–Warshall có quy tắc riêng. Chu trình âm tới được và ảnh hưởng tới đích tạo khoảng cách **−∞**, khác hoàn toàn unreachable.
-- **Số thực:** Double có sai số và giới hạn độ chính xác nguyên; không dùng EPS tùy tiện trong comparator, không nhận NaN/Infinity ngoài hợp đồng. Khi yêu cầu chính xác decimal, dùng biểu diễn số phù hợp từ dữ liệu gốc.
-- **Kiểm thử:** Đừng chỉ chạy các số nhỏ. Hãy thử 0, ngưỡng int/long, đường đúng bằng INF, đường bị tràn, cạnh âm, chu trình âm, không có đường và các số double gần bằng nhau.
+- **Overflow:** Plain `int`/`long` addition wraps around. Use sufficiently wide types, pre-operation checks, or `Math.addExact`; pick `BigInteger` when exact integer answers beyond `long` are required.
+- **Infinity:** Unreachable is a **state**, not an arbitrary finite number. When using an `INF` sentinel, prove true distances never reach the threshold; otherwise use a separate `reachable` flag.
+- **Negative edges and cycles:** Dijkstra requires nonnegative weights; Bellman–Ford and Floyd–Warshall have explicit rules. A negative cycle reachable and leading to the target creates **`−∞`**, completely distinct from unreachable.
+- **Floating point:** `double` has rounding error and finite integer precision; never use arbitrary `EPS` in comparators or accept out-of-contract `NaN`/`Infinity`. When exact decimals are required, pick an exact representation at the source.
+- **Testing:** Never run only small numbers. Test 0, `int`/`long` limits, paths equaling `INF`, overflowing paths, negative edges, negative cycles, unreachable vertices, and closely spaced `double` values.
 
-Một thuật toán có công thức relax đúng nhưng **biểu diễn sai khoảng cách** vẫn có thể sai toàn bộ. Xác định miền giá trị và cách biểu diễn unreachable/overflow/−∞ **trước khi cài đặt** là bước then chốt để xây bộ giải shortest path đáng tin cậy.
+An algorithm with the right relaxation formula yet **wrong distance representation** can still fail completely. Defining value ranges and representations for unreachable, overflow, and `−∞` **before implementing** is the key step to building reliable shortest-path solvers.

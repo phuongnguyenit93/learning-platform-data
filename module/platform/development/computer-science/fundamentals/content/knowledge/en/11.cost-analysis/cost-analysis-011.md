@@ -1,232 +1,231 @@
-# Tính khả thi thực tế và ý nghĩa nhập môn của P, NP, NP-complete, NP-hard
+# Practical Feasibility and Introductory Meaning of P, NP, NP-complete, and NP-hard
 
-## 1. Từ “có lời giải” đến “có thể giải trong thời gian cho phép”
+## 1. From "Has a Solution" to "Solvable Within Allowed Time"
 
-Một hệ thống học tập cần xử lý các yêu cầu rất khác nhau:
+A learning platform needs to handle very different requests:
 
-- Tìm đường kết nối giữa hai máy chủ trong mạng.
-- Sắp xếp một triệu kết quả bài kiểm tra.
-- Phân công giảng viên vào phòng và ca học sao cho không trùng lịch.
-- Chọn một tập máy chủ tối thiểu vẫn đáp ứng mọi nhu cầu lưu trữ.
-- Tạo đề thi từ hàng nghìn câu hỏi với hàng chục ràng buộc về chủ đề, độ khó và thứ tự.
+- Finding a path connecting two servers in a network.
+- Sorting one million quiz scores.
+- Assigning instructors to rooms and time slots with no schedule conflicts.
+- Selecting a minimum set of servers that still meets all storage demands.
+- Generating an exam from thousands of questions subject to dozens of topic, difficulty, and ordering constraints.
 
-Nhiều bài toán trong số này đều có **thuật toán chính xác, luôn kết thúc** khi đầu vào hữu hạn. Nhưng chi phí thực thi có thể chênh lệch khổng lồ. Có bài xử lý hàng triệu đối tượng trong thời gian hợp lý, còn có bài với vài chục lựa chọn đã khiến thuật toán vét cạn phải thử quá nhiều trường hợp.
+Many of these problems have **exact algorithms that always terminate** on finite inputs. Yet execution costs can differ enormously. One problem handles millions of items within reasonable time, whereas another with just a few dozen choices forces a brute-force algorithm to test far too many cases.
 
-Trong khoa học máy tính, **phân tích chi phí** không chỉ hỏi “đoạn code này chạy bao nhiêu giây trên máy tôi?” mà còn hỏi:
+In computer science, **cost analysis** asks not only "how many seconds does this code take on my machine?" but also:
 
-> Khi kích thước đầu vào tăng, lượng thời gian, bộ nhớ và các tài nguyên cần thiết tăng như thế nào? Những bài toán nào có thuật toán được coi là hiệu quả trong lý thuyết, và những bài toán nào có cấu trúc khó mà ta cần nhận diện trước khi triển khai?
+> As input size grows, how do required time, memory, and resources grow? Which problems have algorithms considered efficient in theory, and which problems have hard structures we need to recognize before deploying?
 
-Bốn khái niệm **P, NP, NP-complete và NP-hard** cung cấp ngôn ngữ căn bản để trả lời phần thứ hai. Tuy nhiên, chúng **không phải** bốn nhãn hiệu năng tuyệt đối cho từng chương trình. Chúng mô tả những quan hệ toán học giữa **các bài toán** theo một mô hình tính toán và cách đo kích thước đầu vào.
+The four concepts **P, NP, NP-complete, and NP-hard** provide foundational language to answer the second part. However, they are **not** four absolute performance labels for individual programs. They describe mathematical relationships between **problems** under a computation model and an input-size measure.
 
-### 1.1. Hai câu hỏi phải tách riêng
+### 1.1. Two Questions That Must Be Kept Separate
 
-1. **Có tồn tại một thuật toán quyết định đúng và luôn kết thúc không?** Đây là câu hỏi về *tính quyết định được*.
-2. **Nếu có thuật toán, chi phí của nó tăng ra sao và có giải được trên dữ liệu thực tế không?** Đây là câu hỏi về *độ phức tạp và tính khả thi*.
+1. **Does a correct, always-terminating decision algorithm exist?** This is the question of *decidability*.
+2. **If an algorithm exists, how does its cost grow and is it solvable on real data?** This is the question of *complexity and feasibility*.
 
-Ví dụ, với một đồ thị hữu hạn có trọng số, bài toán tìm chu trình du lịch ngắn nhất có thể được giải bằng cách liệt kê tất cả những chu trình hợp lệ rồi chọn chu trình tốt nhất. Thuật toán ấy **chắc chắn kết thúc** với một đầu vào hữu hạn thích hợp, nhưng số phương án có thể tăng theo giai thừa.
+For example, on a finite weighted graph, finding the shortest traveling tour can be solved by enumerating all valid tours and picking the best one. That algorithm **definitely terminates** on any appropriate finite input, yet the number of candidates can grow factorially.
 
-Ngược lại, bài toán dừng tổng quát của chương trình tùy ý không có bộ quyết định luôn đúng và luôn dừng trên mọi đầu vào trong mô hình máy Turing. Không nên gọi SAT hay TSP là “không thể giải tổng quát” chỉ vì hiện chưa có thuật toán đa thức cho chúng; đây là **hai loại giới hạn khác nhau**.
+Conversely, the general halting problem for arbitrary programs has no decision procedure that is always right and always halts on every input in the Turing machine model. Do not call SAT or TSP "generally unsolvable" merely because no polynomial algorithm is currently known for them; those are **two different kinds of limitations**.
 
-### 1.2. Mục tiêu học tập
+### 1.2. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Diễn giải đúng kích thước đầu vào, thời gian đa thức, thời gian hàm mũ và chi phí bộ nhớ.
-2. Phân biệt phiên bản **quyết định**, **tìm kiếm** và **tối ưu** của cùng một họ bài toán.
-3. Hiểu P là gì, NP là gì và tại sao `P⊆NP`.
-4. Hiểu định nghĩa NP-hard, NP-complete, ý nghĩa và **chiều của phép quy giảm**.
-5. Nhận ra điều đã biết, điều **chưa được chứng minh** trong câu hỏi `P=?NP`.
-6. Lựa chọn kỹ thuật thực tế: thuật toán chính xác, quy hoạch động, khai thác cấu trúc, xấp xỉ, heuristic, tham số hóa và dùng bộ giải.
-7. Đánh giá tính khả thi trên CPU, RAM, đĩa, mạng và hệ thống thực thay vì dùng một nhãn độ phức tạp để kết luận vội vàng.
+1. Interpret input size, polynomial time, exponential time, and memory cost accurately.
+2. Distinguish **decision**, **search**, and **optimization** versions of the same problem family.
+3. Understand what P is, what NP is, and why `P⊆NP`.
+4. Understand the definitions of NP-hard and NP-complete, their meaning, and the **direction of reductions**.
+5. Recognize what is known vs. what **remains unproved** in the `P=?NP` question.
+6. Choose practical techniques: exact algorithms, dynamic programming, exploiting structure, approximation, heuristics, parameterization, and solvers.
+7. Assess feasibility on CPU, RAM, disk, network, and real systems instead of jumping to conclusions from a complexity label alone.
 
-## 2. Phát biểu bài toán đúng trước khi phân lớp độ phức tạp
+## 2. State the Problem Properly Before Classifying Complexity
 
-Các lớp P, NP, NP-complete được định nghĩa chuẩn cho **bài toán quyết định (decision problem)**: với mỗi đầu vào hợp lệ, chương trình phải trả lời **Có** hoặc **Không**.
+The classes P, NP, and NP-complete are defined standardly for **decision problems**: for each valid input, the program must answer **Yes** or **No**.
 
-Một câu hỏi thực tế thường có nhiều phiên bản:
+A real-world problem often has multiple variants:
 
-| Dạng bài toán | Ví dụ với lịch học | Kết quả |
+| Problem type | Scheduling example | Output |
 | --- | --- | --- |
-| **Quyết định** | Có cách xếp tất cả các lớp mà không trùng phòng/giảng viên không? | Có / Không |
-| **Tìm kiếm** | Nếu có, hãy đưa ra một cách xếp hợp lệ | Một lịch cụ thể hoặc kết luận không có |
-| **Tối ưu** | Hãy tìm lịch có tổng chi phí đổi phòng thấp nhất | Lịch tốt nhất và giá trị chi phí |
-| **Đếm** | Có bao nhiêu lịch hợp lệ? | Một số nguyên không âm |
+| **Decision** | Is there a way to schedule all classes with no room/instructor conflicts? | Yes / No |
+| **Search** | If so, produce a valid schedule | A concrete schedule or conclude none exists |
+| **Optimization** | Find a schedule with minimum total room-change cost | Best schedule and cost value |
+| **Counting** | How many valid schedules exist? | A nonnegative integer |
 
-Chúng liên hệ với nhau nhưng **không tự động cùng một định nghĩa lớp độ phức tạp**. Chẳng hạn P, NP được định nghĩa qua bài toán quyết định; bài toán đếm có các lớp như `#P` và không nên gắn nhãn NP chỉ vì kết quả cần tìm là một con số.
+They are related yet **do not automatically share the same complexity-class definition**. For instance, P and NP are defined over decision problems; counting problems have classes such as `#P` and should not be labeled NP just because the sought result is a number.
 
-### 2.1. Ví dụ chuyển tối ưu thành quyết định
+### 2.1. Example: Converting Optimization to Decision
 
-Bài toán **người du lịch (Traveling Salesperson Problem, TSP)** phiên bản tối ưu:
+**Traveling Salesperson Problem (TSP)**, optimization version:
 
-> Cho các thành phố và chi phí di chuyển giữa các cặp, hãy tìm chu trình ghé mỗi thành phố đúng một lần, quay về nơi xuất phát, có tổng chi phí nhỏ nhất.
+> Given cities and travel costs between pairs, find a tour visiting each city exact once and returning to the origin with minimum total cost.
 
-Phiên bản quyết định:
+Decision version:
 
-> Có tồn tại chu trình như vậy với tổng chi phí **không vượt ngưỡng B** không?
+> Does there exist such a tour with total cost **at most threshold B**?
 
-Phiên bản quyết định trả Có/Không và là đối tượng thích hợp để phát biểu tính NP-complete trong những cách mã hóa chuẩn. Phiên bản **tối ưu** thường được gọi là **NP-hard**, vì tìm được giá trị tối ưu cũng giúp trả lời những câu hỏi ngưỡng.
+The decision version answers Yes/No and is the proper object for stating NP-completeness under standard encodings. The **optimization** version is typically called **NP-hard**, because finding the optimal value also answers threshold questions.
 
-### 2.2. Đầu vào phải được mã hóa hữu hạn và rõ ràng
+### 2.2. Inputs Must Be Finitely and Clearly Encoded
 
-Trong mô hình chuẩn, dữ liệu được biểu diễn thành **chuỗi bit hữu hạn**. Nếu `x` là mã hóa một đầu vào, ký hiệu:
+In standard models, data is represented as a **finite bit string**. If `x` encodes an input, the notation:
 
 \[
 n=|x|
 \]
 
-thường chỉ **số bit của mã đầu vào**.
+usually denotes the **bit length of the input encoding**.
 
-Ví dụ, số nguyên dương `N` viết bằng hệ nhị phân cần:
+For example, positive integer `N` written in binary requires:
 
 \[
 \lfloor\log_2 N\rfloor+1
 \]
 
-bit. Số `N=2^{100}` có cách biểu diễn nhị phân chỉ 101 bit, nhưng một thuật toán thực hiện `N` bước sẽ phải thực hiện lượng công việc cực lớn.
+bits. `N=2^{100}` takes only 101 bits in binary, yet an algorithm running `N` steps performs an enormous amount of work.
 
-Nếu nói một thuật toán chạy `O(N)` mà `N` là **giá trị số được nhập**, không được mặc nhiên kết luận nó chạy **đa thức theo độ dài bit của đầu vào**. Đặc biệt, đây là mấu chốt của khái niệm *giả đa thức (pseudo-polynomial)*.
+If an algorithm runs in `O(N)` where `N` is an **input numeric value**, do not automatically conclude it runs in **polynomial time in input bit length**. Notably, this is the crux of *pseudo-polynomial* time.
 
-### 2.3. Điều kiện của bài toán có thể thay đổi độ khó
+### 2.3. Problem Constraints Can Change Difficulty
 
-Một bài toán lập lịch có thể đơn giản nếu chỉ cần tối đa số khoảng không chồng lấn, nhưng khó hơn khi thêm trọng số hoặc ràng buộc giảng viên, tài nguyên và thứ tự trước–sau.
+A scheduling problem can be simple when only maximizing non-overlapping intervals, yet become harder when adding weights or instructor, resource, and precedence constraints.
 
-Tương tự:
+Similarly:
 
-- **2-SAT** giải được trong thời gian đa thức.
-- **3-SAT** tổng quát là NP-complete.
-- Đường đi ngắn nhất trên đồ thị với trọng số phù hợp có thuật toán hiệu quả.
-- Chu trình Hamilton (đi qua mỗi đỉnh đúng một lần) ở phiên bản quyết định là NP-complete.
+- **2-SAT** is solvable in polynomial time.
+- General **3-SAT** is NP-complete.
+- Shortest path on a graph with suitable weights has efficient algorithms.
+- Hamiltonian cycle (visiting every vertex exact once) in decision form is NP-complete.
 
-Vì vậy phải xét **đúng phạm vi đầu vào, điều kiện và đầu ra** trước khi gán nhãn.
+Hence you must check the **exact input scope, constraints, and outputs** before assigning a label.
 
-## 3. Đo chi phí thuật toán theo kích thước đầu vào
+## 3. Measuring Algorithm Cost by Input Size
 
-Cho thuật toán `A` và kích thước đầu vào `n`, ta có thể quan tâm:
+Given algorithm `A` and input size `n`, we may examine:
 
-- `T_A(n)`: số bước tính toán trong mô hình, thường là trường hợp xấu nhất với các đầu vào kích thước `n`.
-- `S_A(n)`: số ô nhớ hoặc số bit bộ nhớ phụ cần dùng.
-- Chi phí thực tế như thao tác đọc/ghi đĩa, byte qua mạng, truy cập bộ nhớ, cấp phát, tiêu thụ năng lượng và độ trễ.
+- `T_A(n)`: number of computational steps in the model, typically worst case over inputs of size `n`.
+- `S_A(n)`: memory cells or bits of auxiliary space needed.
+- Real costs like disk reads/writes, network bytes, memory accesses, allocations, energy consumption, and latency.
 
-**Big-O** dùng để mô tả cận trên tiệm cận:
+**Big-O** describes an asymptotic upper bound:
 
 \[
 T(n)=O(f(n))
 \]
 
-nếu tồn tại các hằng số `c>0` và `n_0` sao cho `T(n)≤cf(n)` với mọi `n≥n_0`.
+if there exist constants `c>0` and `n_0` such that `T(n)≤cf(n)` for all `n≥n_0`.
 
-Tương tự:
+Similarly:
 
-- `Ω(f(n))` diễn đạt cận dưới tiệm cận.
-- `Θ(f(n))` diễn đạt cả cận trên và cận dưới cùng bậc.
+- `Ω(f(n))` expresses an asymptotic lower bound.
+- `Θ(f(n))` expresses both upper and lower bounds of the same order.
 
-Cần phân biệt **cận trên của một thuật toán** với **cận dưới của mọi thuật toán có thể giải bài toán**. Phát hiện một cách giải `O(2^n)` chỉ chứng minh ta có **một thuật toán dừng trong thời gian kiểu hàm mũ**; nó không chứng minh không thể có cách giải nhanh hơn.
+Distinguish an **upper bound of one algorithm** from a **lower bound of all algorithms solving the problem**. Finding an `O(2^n)` solution only proves we have **an algorithm halting in exponential-style time**; it does not prove no faster solution can exist.
 
-### 3.1. Những mức tăng trưởng thường gặp
+### 3.1. Common Growth Orders
 
-| Bậc thời gian minh họa | Mô tả | Ví dụ |
+| Illustrative time order | Description | Example |
 | --- | --- | --- |
-| `O(1)` | Hằng số theo `n` trong mô hình thích hợp | Đọc ô mảng theo chỉ số |
-| `O(\log n)` | Tăng chậm khi dữ liệu lớn hơn | Tìm kiếm nhị phân trên mảng đã sắp xếp |
-| `O(n)` | Tăng tuyến tính | Duyệt mọi phần tử một lần |
-| `O(n\log n)` | Gần tuyến tính | Mergesort, heapsort |
-| `O(n^2)` | Tăng bậc hai | So sánh mọi cặp trong tập |
-| `O(n^3)` | Tăng bậc ba | Floyd–Warshall cho đường đi ngắn nhất trong mô hình chuẩn |
-| `O(2^n)` | Tăng hàm mũ | Thử mọi tập con |
-| `O(n!)` | Tăng giai thừa | Thử mọi thứ tự của `n` phần tử |
+| `O(1)` | Constant in `n` in suitable model | Reading array cell by index |
+| `O(\log n)` | Grows slowly as data scales | Binary search on sorted array |
+| `O(n)` | Linear growth | Visiting every element once |
+| `O(n\log n)` | Near-linear | Mergesort, heapsort |
+| `O(n^2)` | Quadratic growth | Comparing all pairs in a set |
+| `O(n^3)` | Cubic growth | Floyd–Warshall shortest paths in standard model |
+| `O(2^n)` | Exponential growth | Trying all subsets |
+| `O(n!)` | Factorial growth | Trying all permutations of `n` elements |
 
-Các thuật toán còn có thể mang độ phức tạp `O(n^{100})`, `O(1.01^n)`, `O(n\sqrt n)` hoặc phụ thuộc nhiều tham số. **Đa thức không đồng nghĩa lúc nào cũng nhanh**, và **hàm mũ không đồng nghĩa mọi giá trị n đều không xử lý được**.
+Algorithms can also have complexities `O(n^{100})`, `O(1.01^n)`, `O(n\sqrt n)`, or depend on multiple parameters. **Polynomial does not mean always fast**, and **exponential does not mean no value of n can be handled**.
 
-### 3.2. Các số minh họa bùng nổ
+### 3.2. Numbers Illustrating Combinatorial Explosion
 
-
-| Kích thước `n` | `n^2` | `2^n` |
+| Size `n` | `n^2` | `2^n` |
 | ---: | ---: | ---: |
-| 10 | 100 | 1.024 |
-| 20 | 400 | 1.048.576 |
-| 30 | 900 | 1.073.741.824 |
-| 40 | 1.600 | 1.099.511.627.776 |
-| 50 | 2.500 | 1.125.899.906.842.624 |
-| 60 | 3.600 | 1.152.921.504.606.846.976 |
+| 10 | 100 | 1,024 |
+| 20 | 400 | 1,048,576 |
+| 30 | 900 | 1,073,741,824 |
+| 40 | 1,600 | 1,099,511,627,776 |
+| 50 | 2,500 | 1,125,899,906,842,624 |
+| 60 | 3,600 | 1,152,921,504,606,846,976 |
 
-Giả sử **mỗi trường hợp** được kiểm tra với một thao tác lý tưởng và phần cứng kiểm tra `10^8` trường hợp mỗi giây, duyệt `2^{60}` trường hợp vẫn cần khoảng **365 năm**. Đây chỉ là phép ước lượng theo tốc độ cố định, **không phải benchmark phần mềm thật**.
+Suppose **each candidate** is checked in one idealized operation and hardware checks `10^8` cases per second; scanning `2^{60}` cases still takes roughly **365 years**. This is only an estimate at a fixed rate, **not a real software benchmark**.
 
-Thực tế, chi phí tạo cấu hình, kiểm tra ràng buộc, truy cập bộ nhớ và lưu kết quả còn làm thời gian tăng. Chỉ cần `n` tăng thêm 1, số tập con `2^n` **nhân đôi**.
+In reality, building configurations, checking constraints, memory access, and storing outputs add further cost. Increasing `n` by just 1 **doubles** `2^n` subsets.
 
-### 3.3. Chi phí bộ nhớ cũng có thể là nút thắt
+### 3.3. Memory Cost Can Also Be the Bottleneck
 
-Một thuật toán dùng `O(n^2)` bộ nhớ để lưu ma trận các cặp của `n` đối tượng:
+An algorithm using `O(n^2)` memory to store a pairwise matrix of `n` objects:
 
 \[
-n=100\,000\Rightarrow n^2=10^{10}\text{ ô}.
+n=100\,000\Rightarrow n^2=10^{10}\text{ cells}.
 \]
 
-Nếu mỗi ô cần 8 byte, riêng dữ liệu thô đã khoảng **80 GB** (theo đơn vị thập phân), chưa tính overhead và các bản sao. Một thuật toán chạy trong thời gian đa thức vẫn có thể không khả thi vì RAM.
+If each cell needs 8 bytes, raw data alone is roughly **80 GB** (decimal), excluding overhead and copies. A polynomial-time algorithm can still be infeasible due to RAM.
 
-Vì vậy phải phân tích **cả thời gian, bộ nhớ và cấu trúc dữ liệu** chứ không chỉ một nhãn P hay NP.
+Thus you must analyze **time, memory, and data structures together**, not merely a P or NP label.
 
-## 4. “Thời gian đa thức” trong lý thuyết không giống “vài giây” trên máy thật
+## 4. Theoretical "Polynomial Time" Is Not "A Few Seconds" on Real Hardware
 
-Một thuật toán được gọi là **thời gian đa thức** khi có một hằng số `k≥0` và các hằng số khác sao cho thời gian chạy bị chặn bởi `O(n^k)` theo **độ dài mã đầu vào**.
+An algorithm is **polynomial time** if there exist a constant `k≥0` and other constants such that runtime is bounded by `O(n^k)` in **input encoding length**.
 
-Khái niệm này được dùng như tiêu chuẩn lý thuyết cho *tính giải được hiệu quả* bởi nó:
+This concept serves as the theoretical standard for *efficient solvability* because it:
 
-- Có tính ổn định tương đối khi chuyển giữa các mô hình tính toán hợp lý.
-- Thường ghép được nhiều bước đa thức thành một quy trình đa thức.
-- Phân biệt rõ với việc duyệt số tổ hợp tăng theo `2^n` hoặc `n!`.
+- Is relatively invariant when switching between reasonable computation models.
+- Composes multiple polynomial steps into a polynomial pipeline.
+- Clearly separates from enumerating combinations growing like `2^n` or `n!`.
 
-Nhưng từ định nghĩa không thể suy ra “mọi thuật toán đa thức đều chạy nhanh”:
+Yet from the definition you cannot infer "every polynomial algorithm runs fast":
 
 \[
 T(n)=n^{40}
 \]
 
-vẫn đa thức nhưng vô cùng lớn ngay khi `n` tăng vừa phải. Một thuật toán `O(1.001^n)` có thể tốt hơn `O(n^{40})` cho nhiều kích thước đầu vào ứng dụng mặc dù giới hạn tiệm cận về lâu dài khác nhau.
+is polynomial yet astronomically large even at modest `n`. An `O(1.001^n)` algorithm can beat `O(n^{40})` across many practical input sizes despite their different long-run asymptotics.
 
-### 4.1. Không được bỏ hằng số khi đánh giá thực tế
+### 4.1. Do Not Drop Constants in Practical Evaluation
 
-Một thuật toán có thời gian:
+An algorithm with time:
 
 \[
 T_1(n)=1000n
 \]
 
-và thuật toán khác:
+and another with:
 
 \[
 T_2(n)=n^2
 \]
 
-có thể đổi vị trí nhanh/chậm tùy `n`. Khi `n=100`, `T_1=100\,000` còn `T_2=10\,000`. Khi `n=10\,000`, `T_1=10^7` còn `T_2=10^8`.
+can swap faster/slower positions depending on `n`. When `n=100`, `T_1=100\,000` while `T_2=10\,000`. When `n=10\,000`, `T_1=10^7` while `T_2=10^8`.
 
-Big-O giúp mô tả **xu thế dài hạn**, nhưng chọn thuật toán triển khai còn đòi hỏi:
+Big-O describes **long-run trends**, yet choosing an implementation also requires:
 
-- Biết kích thước và phân bố đầu vào thực tế.
-- Ước lượng hằng số, chi phí thao tác, cache, I/O và cấp phát.
-- Đo thử trên máy và dữ liệu đại diện.
-- Xem xét bộ nhớ, độ trễ, giới hạn ngân sách và tải đồng thời.
+- Knowing actual input sizes and distributions.
+- Estimating constants, operation costs, caches, I/O, and allocations.
+- Benchmarking on representative hardware and data.
+- Accounting for memory, latency, budget limits, and concurrent load.
 
-### 4.2. “Đa thức” phải tính cả phép toán trên số lớn
+### 4.2. "Polynomial" Must Account for Large-Number Operations
 
-Một thuật toán dùng `O(n)` phép cộng trên các số nguyên có hàng triệu bit không nhất thiết chạy `O(n)` đơn vị thời gian máy thật. Chi phí số học phụ thuộc số bit của toán hạng. Trong mô hình phức tạp chuẩn, cần tính đến chi phí xử lý mã nhị phân, đặc biệt khi các giá trị số tăng mạnh trong quá trình tính.
+An algorithm performing `O(n)` additions on integers millions of bits long does not necessarily run in `O(n)` real machine time units. Arithmetic cost depends on operand bit count. In standard complexity models, binary encoding processing costs must be included, especially when numeric values grow rapidly during computation.
 
-Tương tự, một phép kiểm tra so sánh chuỗi có thể mất thời gian theo **độ dài chuỗi**, không luôn là `O(1)`.
+Likewise, comparing strings can take time proportional to **string length**, not always `O(1)`.
 
-## 5. P: những bài toán quyết định giải được trong thời gian đa thức
+## 5. P: Decision Problems Solvable in Polynomial Time
 
-**P** là tập các bài toán quyết định có **thuật toán xác định**, luôn kết thúc với đáp án đúng và chạy trong **thời gian đa thức** theo độ dài đầu vào trên mô hình máy Turing xác định.
+**P** is the class of decision problems having a **deterministic algorithm** that always terminates with the right answer and runs in **polynomial time** in input length on a deterministic Turing machine.
 
-Nói ngắn gọn:
+Briefly:
 
-> `P` mô tả những bài toán Có/Không có thể được giải tổng quát bởi một thuật toán thời gian đa thức.
+> `P` describes Yes/No problems solvable in general by a polynomial-time algorithm.
 
-### 5.1. Ví dụ kiểm tra đường đi trong đồ thị
+### 5.1. Example: Checking Graph Path Existence
 
-Cho đồ thị hữu hạn `G=(V,E)` và hai đỉnh `s,t`:
+Given a finite graph `G=(V,E)` and two vertices `s,t`:
 
-> Có đường đi từ `s` đến `t` hay không?
+> Does a path from `s` to `t` exist?
 
-Ta có thể duyệt đồ thị bằng **BFS** hoặc **DFS**. Với biểu diễn danh sách kề, thuật toán duyệt mỗi đỉnh/cạnh một số lần hữu hạn, thời gian `O(V+E)`, bộ nhớ `O(V)` cho dấu đã thăm và cấu trúc duyệt, không tính bộ nhớ lưu đồ thị.
+We can traverse the graph using **BFS** or **DFS**. With adjacency lists, the algorithm visits each vertex/edge a bounded number of times in `O(V+E)` time and `O(V)` memory for visited markers and traversal structures, excluding graph storage.
 
 ~~~python
 from collections import deque
@@ -234,7 +233,7 @@ from collections import deque
 def co_duong_di(adj: list[list[int]], s: int, t: int) -> bool:
     n = len(adj)
     if not (0 <= s < n and 0 <= t < n):
-        raise ValueError("Dinh khong hop le")
+        raise ValueError("Invalid vertex")
 
     seen = [False] * n
     seen[s] = True
@@ -247,7 +246,7 @@ def co_duong_di(adj: list[list[int]], s: int, t: int) -> bool:
 
         for v in adj[u]:
             if not (0 <= v < n):
-                raise ValueError("Canh co dinh ngoai mien")
+                raise ValueError("Edge has out-of-range vertex")
             if not seen[v]:
                 seen[v] = True
                 queue.append(v)
@@ -259,296 +258,296 @@ print(co_duong_di([[1], [2], [], []], 0, 2))  # True
 print(co_duong_di([[1], [2], [], []], 0, 3))  # False
 ~~~
 
-Hàm luôn trả Có hoặc Không cho đồ thị hữu hạn hợp lệ; đây là một bài toán thuộc P.
+The function always returns True or False for valid finite graphs; this is a problem in P.
 
-### 5.2. Một số bài toán thuộc P khác
+### 5.2. Other Problems in P
 
-- **Kiểm tra tính liên thông** của đồ thị hữu hạn.
-- **Tìm cây khung nhỏ nhất** hoặc phiên bản quyết định “có cây khung với tổng trọng số ≤ `B` không?” trên đồ thị có trọng số hữu hạn theo mã hóa chuẩn.
-- **Kiểm tra một đồ thị có hướng có chu trình không**.
-- **2-SAT** trên công thức CNF mỗi mệnh đề có tối đa hai literal.
-- **Kiểm tra số nguyên có phải số nguyên tố** theo thuật toán đa thức đã biết.
+- **Checking connectivity** of a finite graph.
+- **Finding a minimum spanning tree** or its decision version "is there a spanning tree with total weight ≤ `B`?" on finitely weighted graphs under standard encoding.
+- **Testing whether a directed graph contains a cycle**.
+- **2-SAT** on CNF formulas with at most two literals per clause.
+- **Primality testing** via known polynomial algorithms.
 
-Chúng khác nhau về cài đặt và độ phức tạp chi tiết, nhưng cùng có thuật toán thời gian đa thức.
+They differ in implementation and detailed complexity, yet share polynomial-time algorithms.
 
-### 5.3. Tại sao P chỉ có bài toán quyết định trong định nghĩa?
+### 5.3. Why Does P Contain Only Decision Problems by Definition?
 
-Một bài toán tìm kiếm hay tối ưu có thể có thuật toán đa thức, nhưng để áp dụng ngôn ngữ chuẩn `P`, ta thường xét **phiên bản quyết định** tương ứng.
+A search or optimization problem can have a polynomial algorithm, yet to use the formal language of `P`, we typically examine its corresponding **decision version**.
 
-Ví dụ “tìm MST” là một nhiệm vụ tối ưu; câu “có MST với tổng trọng số không vượt B không?” là nhiệm vụ quyết định. Việc tìm MST có thuật toán đa thức cũng dẫn đến bộ quyết định đa thức cho câu hỏi ngưỡng.
+For example, "find MST" is an optimization task; "is there an MST with total weight ≤ B?" is a decision task. Having a polynomial algorithm for MST also yields a polynomial decider for the threshold question.
 
-Trong lĩnh vực lý thuyết có các lớp dành cho **hàm**, **tìm kiếm** và **đếm**; không nên tự gán nhãn P cho mọi kiểu đầu ra mà không nói rõ quy ước.
+Complexity theory defines dedicated classes for **functions**, **search**, and **counting**; do not casually label every output type as P without stating conventions.
 
-## 6. NP: những trường hợp Có có thể được xác minh nhanh
+## 6. NP: Yes Instances Can Be Verified Quickly
 
-**NP** là tập các bài toán quyết định có thể **xác minh một chứng nhận cho đáp án Có trong thời gian đa thức**.
+**NP** is the class of decision problems where a **certificate for a Yes answer can be verified in polynomial time**.
 
-Có thể phát biểu bằng hai điều kiện:
+It can be stated with two conditions:
 
-1. Với mỗi đầu vào `x` có đáp án **Có**, tồn tại một **chứng nhận** `y` có độ dài bị chặn bởi một đa thức theo `|x|`.
-2. Có thuật toán xác định `V(x,y)` chạy thời gian đa thức theo kích thước phù hợp, chấp nhận **khi và chỉ khi** chứng nhận `y` thực sự chứng tỏ đầu vào `x` có đáp án Có.
+1. For every input `x` with a **Yes** answer, there exists a **certificate** `y` whose length is bounded by a polynomial in `|x|`.
+2. There is a deterministic algorithm `V(x,y)` running in polynomial time in the appropriate size, accepting **if and only if** certificate `y` genuinely proves input `x` has a Yes answer.
 
-Một định nghĩa tương đương là giải được trong thời gian đa thức bởi **máy Turing không xác định (nondeterministic Turing machine)**. Cách diễn đạt bằng chứng nhận thường gần với thực hành hơn.
+An equivalent definition is being solvable in polynomial time by a **nondeterministic Turing machine**. The certificate phrasing is usually closer to practice.
 
-### 6.1. Ví dụ kiểm tra một lịch phân công
+### 6.1. Example: Verifying a Shift Schedule
 
-Đầu vào gồm ca làm, nhân sự, ràng buộc ca, số lượng nhân viên cần có, giới hạn thời gian. Câu hỏi:
+Input comprises shifts, staff, shift constraints, required headcounts, and hour caps. Question:
 
-> Có một lịch phân công thỏa mọi ràng buộc không?
+> Does a schedule satisfying all constraints exist?
 
-Một **chứng nhận** là bảng phân công cụ thể. Ta kiểm tra:
+A **certificate** is a concrete assignment table. We verify:
 
-- Mỗi ca đủ người.
-- Không người nào được phân vào hai ca chồng lấn.
-- Giờ làm mỗi người không vượt ngưỡng.
-- Những nhân sự được phân đúng kỹ năng.
-- Những điều kiện bổ sung đều hợp lệ.
+- Each shift has enough staff.
+- Nobody is assigned to overlapping shifts.
+- Nobody's hours exceed the cap.
+- Assigned staff have required skills.
+- All extra conditions hold.
 
-Nếu bảng phân công có kích thước đa thức và những kiểm tra này chạy trong thời gian đa thức theo dữ liệu, phiên bản quyết định **thuộc NP**. Nhưng việc **tìm ra** bảng phân công thỏa các điều kiện có thể rất khó.
+If the assignment table has polynomial size and these checks run in polynomial time in the data, the decision version **belongs to NP**. Yet **finding** an assignment satisfying all conditions can be very hard.
 
-### 6.2. Ví dụ chu trình Hamilton
+### 6.2. Hamiltonian Cycle Example
 
-Cho đồ thị vô hướng hữu hạn. Câu hỏi:
+Given a finite undirected graph. Question:
 
-> Có chu trình đi qua mỗi đỉnh đúng một lần rồi trở về đỉnh xuất phát không?
+> Is there a cycle visiting every vertex exact once and returning to the start vertex?
 
-Một chứng nhận là danh sách thứ tự các đỉnh trong chu trình. Để xác minh, kiểm tra:
+A certificate is an ordered list of vertices in the cycle. To verify, check:
 
-1. Danh sách chứa mỗi đỉnh đúng một lần.
-2. Mỗi cặp liên tiếp nối nhau bằng cạnh.
-3. Đỉnh cuối nối về đỉnh đầu.
+1. The list contains each vertex exact once.
+2. Each consecutive pair is connected by an edge.
+3. The last vertex connects back to the first.
 
-Có thể kiểm tra trong thời gian đa thức. Việc xác minh một chu trình ứng viên **khác** với bài toán phải tự tìm một chu trình đúng.
+This can be verified in polynomial time. Verifying a candidate cycle **differs** from having to find a valid cycle yourself.
 
-### 6.3. Không phải mọi “kiểm tra nhanh” đều đủ để nói NP
+### 6.3. Not Every "Fast Check" Suffices for NP
 
-Định nghĩa đòi:
+The definition requires:
 
-- Đầu vào là một **bài toán quyết định**.
-- Độ dài chứng nhận **không vượt đa thức** theo độ dài đầu vào.
-- **Thuật toán xác minh** là đa thức trong mô hình được nêu.
-- Nếu đầu vào là Không, **không có chứng nhận nào** có thể khiến bộ xác minh chấp nhận.
+- Input is a **decision problem**.
+- Certificate length **does not exceed a polynomial** in input length.
+- The **verification algorithm** is polynomial in the stated model.
+- For No inputs, **no certificate** can make the verifier accept.
 
-Một lời chứng “có thể kiểm tra nhanh bằng người” nhưng không xác định được chi phí và kích thước mã hóa chưa đủ cho kết luận toán học.
+A proof that "a human can check quickly" without specifying encoding size and cost is insufficient for a mathematical conclusion.
 
-### 6.4. NP không có nghĩa “không đa thức”
+### 6.4. NP Does Not Mean "Non-Polynomial"
 
-Tên `NP` là viết tắt của **Nondeterministic Polynomial time**, **không phải** “Non-Polynomial”.
+`NP` stands for **Nondeterministic Polynomial time**, **not** "Non-Polynomial".
 
-Mọi bài toán trong P đều thuộc NP: nếu đã có thuật toán đa thức tự quyết định Có/Không thì bộ xác minh có thể chạy thuật toán ấy, thậm chí **không cần chứng nhận đặc biệt**.
+Every problem in P belongs to NP: if a polynomial algorithm already decides Yes/No directly, the verifier can simply run that algorithm, even **without needing a special certificate**.
 
 \[
 P\subseteq NP.
 \]
 
-Đây là quan hệ **đã chứng minh**, không phải giả thuyết.
+This inclusion is **proved**, not a conjecture.
 
-## 7. Câu hỏi P và NP: phần nào đã biết, phần nào chưa biết?
+## 7. P vs. NP: What Is Known, and What Is Unknown?
 
-Câu hỏi nổi tiếng:
+The famous question:
 
 \[
 P\stackrel{?}{=}NP.
 \]
 
-Nói bằng lời:
+In words:
 
-> Nếu một đáp án Có có thể được kiểm chứng nhanh, liệu có luôn tồn tại cách **tìm hoặc quyết định** sự tồn tại của đáp án ấy nhanh trong trường hợp tổng quát không?
+> If a Yes answer can be verified quickly, does there always exist a way to **find or decide** its existence quickly in the general case?
 
-Trong ngữ cảnh chuẩn, “nhanh” là **thời gian đa thức** theo độ dài mã đầu vào.
+In standard context, "quickly" means **polynomial time** in input encoding length.
 
-Tính đến phạm vi lý thuyết phổ biến hiện nay, **chưa có chứng minh được chấp nhận rằng `P=NP` hay `P≠NP`**. Do đó không thể khẳng định:
+Within current established theory, **there is no accepted proof that `P=NP` or `P≠NP`**. Therefore, you must not assert:
 
-- “Mọi bài toán NP đều chắc chắn không giải được trong đa thức.”
-- “SAT chắc chắn cần thời gian hàm mũ đối với mọi thuật toán.”
-- “Tất cả bài toán khó hiện nay đều không thể cải thiện về lý thuyết.”
+- "Every NP problem is definitely unsolvable in polynomial time."
+- "SAT definitely requires exponential time for every algorithm."
+- "All currently hard problems cannot be improved theoretically."
 
-Những câu trên mạnh hơn kiến thức đã chứng minh.
+Those claims go beyond proved knowledge.
 
-### 7.1. Nếu P = NP thì điều gì xảy ra?
+### 7.1. What Happens If P = NP?
 
-Nếu `P=NP`, mọi bài toán trong NP, bao gồm các bài toán NP-complete, đều có thuật toán quyết định thời gian đa thức. Đây là phát biểu **tồn tại thuật toán**, không hứa rằng thuật toán ấy có bậc nhỏ hay chạy ngay trong một giây.
+If `P=NP`, every problem in NP, including NP-complete problems, has a polynomial-time decision algorithm. This is an **existence statement**, not promising the algorithm has a small exponent or runs in one second.
 
-### 7.2. Nếu P khác NP thì điều gì xảy ra?
+### 7.2. What Happens If P ≠ NP?
 
-Nếu `P≠NP`, tồn tại bài toán trong NP **không thuộc P**. Đặc biệt không có bài toán NP-complete nào thuộc P.
+If `P≠NP`, there exist problems in NP **outside P**. Specifically, no NP-complete problem lies in P.
 
-Tuy nhiên, điều đó vẫn không có nghĩa các trường hợp thực tế cụ thể không thể giải nhanh, hoặc không thể có thuật toán xấp xỉ tốt, phương pháp tham số hóa hay solver hiệu quả trên những họ đầu vào nhất định.
+However, that still does not mean concrete practical instances cannot be solved fast, nor that good approximations, parameterized methods, or effective solvers on certain input families cannot exist.
 
-### 7.3. Điều đã biết chắc: P khác EXPTIME
+### 7.3. What Is Known for Sure: P Differs from EXPTIME
 
-Định lý phân cấp thời gian cho biết:
+The Time Hierarchy Theorem tells us:
 
 \[
 P\subsetneq EXPTIME,
 \]
 
-với `EXPTIME` gồm những bài toán quyết định giải được trong thời gian `2^{poly(n)}` trên máy Turing xác định.
+where `EXPTIME` consists of decision problems solvable in `2^{poly(n)}` time on a deterministic Turing machine.
 
-Vì vậy **đã biết tồn tại** bài toán quyết định được nhưng không có thuật toán đa thức. Điều này **không giải** được câu hỏi `P=?NP`, bởi ta chưa biết tất cả các bài toán ấy có nằm trong NP hay không.
+Thus **decidable problems are known to exist** that lack polynomial algorithms. This **does not settle** `P=?NP`, because we do not know whether all those problems lie inside NP.
 
-## 8. Quy giảm đa thức: chuyển độ khó từ bài toán A sang B
+## 8. Polynomial Reductions: Transferring Hardness from Problem A to B
 
-Để so sánh độ khó các bài toán, cần một công cụ ngoài việc đo thời gian thuật toán hiện có: **phép quy giảm (reduction)**.
+To compare problem difficulty, we need a tool beyond timing existing algorithms: **reduction**.
 
-Với hai bài toán quyết định `A` và `B`, một **quy giảm many-one thời gian đa thức** từ `A` sang `B` là hàm `f`:
+Given two decision problems `A` and `B`, a **polynomial-time many-one reduction** from `A` to `B` is a function `f`:
 
-1. `f(x)` được tính trong thời gian đa thức theo `|x|`.
-2. `x` có đáp án Có trong `A` **khi và chỉ khi** `f(x)` có đáp án Có trong `B`.
+1. `f(x)` is computable in polynomial time in `|x|`.
+2. `x` is a Yes instance of `A` **if and only if** `f(x)` is a Yes instance of `B`.
 
-Viết:
+Written:
 
 \[
 A\le_p B.
 \]
 
-Hình dung:
+Picture:
 
 ~~~text
-Đầu vào x của bài toán A
-           |
-           v
-Chuyển đổi đa thức f
-           |
-           v
-Đầu vào f(x) của bài toán B
-           |
-           v
-       Bộ giải B
-           |
-           v
-    Đáp án Có / Không
-           |
-           v
-    Suy ra đáp án A
+Input x of problem A
+          |
+          v
+Polynomial transform f
+          |
+          v
+Input f(x) of problem B
+          |
+          v
+      Solver for B
+          |
+          v
+    Yes / No answer
+          |
+          v
+  Deduce answer for A
 ~~~
 
-Nếu `B` có bộ quyết định đa thức thì `A` cũng có: chỉ cần tính `f(x)` rồi gọi bộ giải `B`.
+If `B` has a polynomial decider then `A` does too: just compute `f(x)` and invoke `B`'s solver.
 
-### 8.1. Hướng quy giảm rất quan trọng
+### 8.1. Direction of Reduction Matters Greatly
 
-Phát biểu `A≤ₚB` có nghĩa:
+`A≤ₚB` means:
 
-> Dùng cách giải `B` để giải `A`, sau một bước chuyển đổi không quá tốn kém.
+> Use a solver for `B` to solve `A`, after a cheap transformation step.
 
-Nó diễn đạt `B` **ít nhất khó bằng `A`** theo cách so sánh đang dùng, **không phải** `A` ít nhất khó bằng `B`.
+It expresses that `B` is **at least as hard as `A`** under this comparison, **not** that `A` is at least as hard as `B`.
 
-Vì thế muốn chứng minh bài toán mới `B` là NP-hard, hãy quy giảm một bài toán **đã biết NP-hard** `A` **sang `B`**:
+Hence, to prove a new problem `B` is NP-hard, reduce a **known NP-hard problem** `A` **to `B`**:
 
 \[
 A\le_p B.
 \]
 
-Nếu chỉ chứng minh `B≤ₚA`, bạn chưa chứng minh được `B` NP-hard.
+Proving only `B≤ₚA` does not prove `B` is NP-hard.
 
-### 8.2. Quy giảm cần giữ nguyên đúng/sai, không chỉ giống trực giác
+### 8.2. Reductions Must Preserve Yes/No, Not Just Intuition
 
-Một phép biến đổi hợp lệ phải chứng minh cả hai hướng:
+A valid transformation must prove both directions:
 
-- Nếu `x` là trường hợp Có của `A` thì `f(x)` là trường hợp Có của `B`.
-- Nếu `f(x)` là trường hợp Có của `B` thì `x` là trường hợp Có của `A`.
+- If `x` is a Yes instance of `A`, then `f(x)` is a Yes instance of `B`.
+- If `f(x)` is a Yes instance of `B`, then `x` is a Yes instance of `A`.
 
-Chỉ cho thấy “bài toán này trông khá giống bài toán kia” không đủ.
+Showing "this problem looks quite similar to that one" is not enough.
 
-Ngoài ra phải chỉ ra kích thước `f(x)` không tăng quá đa thức và phép chuyển đổi thực hiện trong thời gian đa thức. Một bước chuyển đổi vốn đã phải thử `2^n` trường hợp không phải quy giảm đa thức hữu ích cho định nghĩa NP-hard.
+You must also show `f(x)` grows at most polynomially and the transformation runs in polynomial time. A transformation that itself tests `2^n` cases is not a polynomial reduction usable for NP-hardness.
 
-## 9. NP-hard: khó ít nhất như mọi bài toán trong NP
+## 9. NP-hard: At Least as Hard as Every Problem in NP
 
-Một bài toán `B` được gọi là **NP-hard** nếu **mọi** bài toán quyết định trong NP đều có thể quy giảm thời gian đa thức về `B`, theo cách định nghĩa quy giảm phù hợp.
+A problem `B` is **NP-hard** if **every** decision problem in NP reduces in polynomial time to `B`, under the appropriate reduction definition.
 
-Hình dung: nếu xây được một thuật toán đa thức cho `B`, thì ta có thể dùng nó cùng phép quy giảm để giải đa thức **mọi bài toán trong NP**.
+Intuition: if you built a polynomial algorithm for `B`, you could combine it with reductions to solve **every problem in NP** in polynomial time.
 
-Cụm “hard” ở đây mang nghĩa **độ khó tương đối bằng quy giảm**, không khẳng định:
+Here "hard" means **relative hardness via reduction**, not claiming:
 
-- Bài toán `B` không có thuật toán nào luôn kết thúc.
-- Bài toán `B` chắc chắn không có thuật toán đa thức.
-- Mọi đầu vào thực tế của `B` đều mất nhiều thời gian.
-- `B` nhất thiết phải thuộc NP.
+- Problem `B` has no halting algorithm.
+- Problem `B` definitely has no polynomial algorithm.
+- Every practical input to `B` takes a long time.
+- `B` must belong to NP.
 
-### 9.1. NP-hard không nhất thiết thuộc NP
+### 9.1. NP-hard Need Not Belong to NP
 
-NP là lớp **bài toán quyết định** có chứng nhận cho đáp án Có kiểm tra được trong thời gian đa thức. Trong khi đó, **NP-hard** cũng được dùng cho:
+NP is a class of **decision problems** with polynomial-time verifiable Yes certificates. Meanwhile, **NP-hard** is also applied to:
 
-- Những bài toán **tối ưu**, như tìm hành trình TSP tối ưu.
-- Những bài toán **tìm kiếm**, tùy quy ước và kiểu quy giảm.
-- Những bài toán quyết định **không nằm trong NP**.
-- Thậm chí một số bài toán **không quyết định được**, khi xem chúng theo quan hệ độ khó thích hợp.
+- **Optimization** problems, like finding an optimal TSP tour.
+- **Search** problems, depending on conventions and reduction type.
+- Decision problems **outside NP**.
+- Even some **undecidable** problems, under appropriate hardness relations.
 
-Vì vậy không thể suy ra:
+Hence you cannot infer:
 
 \[
 NP\text{-hard}\Rightarrow NP.
 \]
 
-Và cũng không thể suy ra:
+Nor can you infer:
 
 \[
-NP\text{-hard}\Rightarrow\text{không quyết định được}.
+NP\text{-hard}\Rightarrow\text{undecidable}.
 \]
 
-Nhiều bài toán NP-hard trong ứng dụng **quyết định được** bằng một phép tìm kiếm hữu hạn, chỉ có thể tốn rất nhiều tài nguyên.
+Many NP-hard problems in practice are **decidable** by finite search, possibly costing huge resources.
 
-### 9.2. Một bài toán còn khó khi không phải bài toán quyết định
+### 9.2. A Problem Can Be Hard Even Without Being a Decision Problem
 
-Với bài toán tối ưu TSP, nếu có công cụ trả về hành trình tối ưu trong thời gian đa thức, ta có thể:
+For TSP optimization, if a tool returns the optimal tour in polynomial time, you can:
 
-1. Chạy công cụ để tìm giá trị tối ưu `OPT`.
-2. So sánh `OPT≤B`.
-3. Trả Có hoặc Không cho phiên bản quyết định TSP với ngưỡng `B`.
+1. Run the tool to find optimal value `OPT`.
+2. Check `OPT≤B`.
+3. Answer Yes or No for decision TSP with threshold `B`.
 
-Do phiên bản quyết định TSP tổng quát là NP-complete, phiên bản tối ưu có độ khó ít nhất như bài toán đó, nên được gọi là NP-hard.
+Since general decision TSP is NP-complete, the optimization version is at least as hard as that problem, and is therefore called NP-hard.
 
-**Lưu ý về ký hiệu:** quy giảm many-one chuẩn `A≤ₚB` định nghĩa giữa các bài toán quyết định. Khi `B` là bài toán tối ưu hoặc tìm kiếm, người ta có thể dùng phép quy giảm phù hợp cho nhiệm vụ hàm/tối ưu; nên nói rõ đang dùng kiểu quy giảm nào thay vì trộn các định nghĩa.
+**Notation note:** standard many-one reductions `A≤ₚB` are defined between decision problems. When `B` is optimization or search, an appropriate function/optimization reduction (such as Turing reduction) is used; state which reduction type is meant rather than mixing definitions.
 
-## 10. NP-complete: vừa thuộc NP, vừa NP-hard
+## 10. NP-complete: Both in NP and NP-hard
 
-Một bài toán quyết định `B` là **NP-complete** khi thỏa **cả hai**:
+A decision problem `B` is **NP-complete** when it satisfies **both**:
 
 \[
 B\in NP
 \]
 
-và
+and
 
 \[
-B\text{ là NP-hard}.
+B\text{ is NP-hard}.
 \]
 
-Nói cách khác, nó vừa có **chứng nhận Có kiểm tra được trong đa thức**, vừa có thể dùng để giải mọi bài toán NP sau một bước quy giảm đa thức.
+In other words, it both has **polynomially verifiable Yes certificates** and can solve every problem in NP after a polynomial reduction.
 
-### 10.1. Tại sao NP-complete quan trọng?
+### 10.1. Why Is NP-completeness Important?
 
-Một kết quả nền tảng cho biết **SAT** là NP-complete. Sau khi có một bài toán NP-complete gốc, ta có thể chứng minh nhiều bài toán khác NP-complete bằng chuỗi quy giảm.
+A foundational result shows **SAT** is NP-complete. Once a root NP-complete problem exists, many others can be proved NP-complete via chains of reductions.
 
-Ví dụ, trong những biến thể quyết định chuẩn, các bài toán sau là NP-complete:
+For example, in standard decision variants, the following are NP-complete:
 
-- SAT và 3-SAT.
-- Chu trình Hamilton trong đồ thị.
-- CLIQUE: có tập `k` đỉnh đôi một kề nhau không?
-- INDEPENDENT SET: có tập `k` đỉnh mà không cặp nào có cạnh nối không?
-- VERTEX COVER: có tập không quá `k` đỉnh phủ mọi cạnh không?
-- Subset Sum với số nguyên mã hóa nhị phân.
-- Phiên bản quyết định của TSP tổng quát.
+- SAT and 3-SAT.
+- Hamiltonian cycle in graphs.
+- CLIQUE: is there a set of `k` mutually adjacent vertices?
+- INDEPENDENT SET: is there a set of `k` vertices with no edges between any pair?
+- VERTEX COVER: is there a set of at most `k` vertices covering every edge?
+- Subset Sum with binary-encoded integers.
+- Decision version of general TSP.
 
-Các bài toán này khác bề ngoài, nhưng **liên kết bằng quy giảm**, cho thấy một thuật toán đa thức cho một bài toán NP-complete sẽ giải quyết toàn bộ câu hỏi `P=?NP` theo hướng `P=NP`.
+These problems look different on the surface, yet are **linked by reductions**, showing that a polynomial algorithm for any one NP-complete problem would resolve `P=?NP` in favor of `P=NP`.
 
-### 10.2. Quy trình chứng minh một bài toán mới NP-complete
+### 10.2. Procedure for Proving a New Problem Is NP-complete
 
-Giả sử muốn chứng minh bài toán mới `B` là NP-complete:
+Suppose you want to prove a new problem `B` is NP-complete:
 
-**Bước 1 — chứng minh `B∈NP`:** xây một chứng nhận Có có kích thước đa thức và chỉ rõ cách kiểm tra chứng nhận đó trong thời gian đa thức.
+**Step 1 — prove `B∈NP`:** construct a polynomial-size Yes certificate and show how to verify it in polynomial time.
 
-**Bước 2 — chứng minh NP-hard:** chọn bài toán `A` đã biết NP-complete, xây quy giảm đa thức `A≤ₚB` và chứng minh sự tương đương đáp án.
+**Step 2 — prove NP-hard:** pick a known NP-complete problem `A`, construct a polynomial reduction `A≤ₚB`, and prove answer equivalence.
 
-Khi hoàn thành cả hai mới được kết luận `B` là NP-complete.
+Only after completing both steps can you conclude `B` is NP-complete.
 
-Chỉ có thuật toán vét cạn chậm hoặc vài benchmark thất bại **không** đủ để chứng minh NP-complete. Chỉ chứng minh NP-hard cũng **chưa đủ**, vì `B` có thể không thuộc NP.
+Merely having a slow brute-force algorithm or failing benchmarks does **not** prove NP-completeness. Proving NP-hardness alone is also **not enough**, because `B` might not be in NP.
 
-### 10.3. Một ví dụ cụ thể về quy giảm: CLIQUE và Independent Set
+### 10.3. Concrete Reduction Example: CLIQUE and Independent Set
 
-Cho đồ thị đơn vô hướng `G=(V,E)`. **Đồ thị bù** \(\overline G\) có cùng tập đỉnh, và hai đỉnh phân biệt được nối cạnh trong \(\overline G\) **khi và chỉ khi** chúng không có cạnh trong `G`.
+Given a simple undirected graph `G=(V,E)`. Its **complement graph** \(\overline G\) has the same vertex set, and two distinct vertices share an edge in \(\overline G\) **if and only if** they share no edge in `G`.
 
-Với `k` bất kỳ:
+For any `k`:
 
 \[
 CLIQUE(G,k)
@@ -556,30 +555,30 @@ CLIQUE(G,k)
 INDEPENDENT\_SET(\overline G,k).
 \]
 
-**Chứng minh:**
+**Proof:**
 
-- Nếu `S` có `k` đỉnh đôi một kề trong `G`, thì không cặp nào của `S` kề trong đồ thị bù, nên `S` là tập độc lập trong \(\overline G\).
-- Nếu `S` là tập độc lập `k` đỉnh trong đồ thị bù, thì mọi cặp đỉnh khác nhau của `S` đều có cạnh trong `G`, nên `S` là clique trong `G`.
+- If `S` has `k` pairwise adjacent vertices in `G`, no pair in `S` is adjacent in the complement graph, so `S` is an independent set in \(\overline G\).
+- If `S` is a `k`-vertex independent set in the complement graph, every pair of distinct vertices in `S` has an edge in `G`, so `S` is a clique in `G`.
 
-Dựng đồ thị bù làm được trong thời gian đa thức theo kích thước mã hóa đồ thị. Vì vậy:
+Constructing the complement graph takes polynomial time in the graph encoding size. Hence:
 
 \[
 CLIQUE\le_p INDEPENDENT\_SET.
 \]
 
-Do CLIQUE đã biết NP-complete và Independent Set thuộc NP, quy giảm này là một cách chứng minh Independent Set NP-complete.
+Since CLIQUE is known NP-complete and Independent Set is in NP, this reduction is one way to prove Independent Set is NP-complete.
 
-**Điểm cốt lõi:** phép biến đổi là cụ thể, hiệu quả và giữ nguyên câu trả lời, không chỉ là nhận xét hai bài toán “giống nhau”.
+**Core point:** the transformation is concrete, efficient, and answer-preserving, not merely a remark that two problems "look alike".
 
-## 11. Sơ đồ mối quan hệ: đừng biến câu hỏi mở thành định lý
+## 11. Relationship Map: Do Not Turn an Open Question into a Theorem
 
-Cần hình dung hai khái niệm khác loại:
+Keep two different categories clear:
 
-- `P` và `NP` là **các lớp bài toán quyết định**.
-- “NP-hard” là **thuộc tính về độ khó dưới quy giảm**, có thể áp dụng rộng hơn NP.
-- `NP-complete` là **phần giao** của NP với các bài toán NP-hard.
+- `P` and `NP` are **classes of decision problems**.
+- "NP-hard" is a **hardness property under reductions**, applying beyond NP.
+- `NP-complete` is the **intersection** of NP and NP-hard problems.
 
-Ta biết chắc:
+We know for sure:
 
 \[
 P\subseteq NP,
@@ -589,76 +588,76 @@ P\subseteq NP,
 NP\text{-complete}=NP\cap NP\text{-hard}.
 \]
 
-### 11.1. Bảng tra để không hiểu nhầm
+### 11.1. Reference Table to Prevent Misunderstandings
 
-| Tên gọi | Định nghĩa nhập môn | Có nhất thiết là bài toán quyết định? | Điều cần nhớ |
+| Label | Introductory definition | Necessarily a decision problem? | What to remember |
 | --- | --- | --- | --- |
-| **P** | Quyết định được trong thời gian đa thức xác định | Có, theo định nghĩa chuẩn | Lớp bài toán có thuật toán tổng quát đa thức |
-| **NP** | Đáp án Có có chứng nhận ngắn, kiểm tra được trong đa thức | Có | Bao gồm P, không có nghĩa “chắc chắn chậm” |
-| **NP-hard** | Mọi bài toán NP quy giảm đa thức về nó | Không bắt buộc, tùy dạng nhiệm vụ | Không tự yêu cầu thuộc NP hay quyết định được |
-| **NP-complete** | Vừa NP vừa NP-hard | Có | Nếu một bài toán NP-complete thuộc P thì `P=NP` |
+| **P** | Decidable in deterministic polynomial time | Yes, by standard definition | Class of problems with general polynomial algorithms |
+| **NP** | Yes answers have short certificates verifiable in polynomial time | Yes | Includes P; does not mean "definitely slow" |
+| **NP-hard** | Every NP problem reduces in polynomial time to it | Not required, depends on task | Does not require being in NP or decidable |
+| **NP-complete** | Both NP and NP-hard | Yes | If any NP-complete problem is in P then `P=NP` |
 
-### 11.2. Không nên vẽ P và NP thành hai tập đã chứng minh rời nhau
+### 11.2. Do Not Draw P and NP-complete as Proved Disjoint Sets
 
-Nếu `P=NP`, các bài toán NP-complete cũng nằm trong P. Nếu `P≠NP`, mọi bài toán NP-complete đều nằm ngoài P.
+If `P=NP`, NP-complete problems also lie inside P. If `P≠NP`, every NP-complete problem lies outside P.
 
-Vì câu hỏi `P=?NP` chưa được giải quyết, một hình minh họa vẽ NP-complete hoàn toàn nằm ngoài P có thể tạo **ấn tượng sai rằng điều đó đã được chứng minh**.
+Because `P=?NP` is unsolved, an illustration showing NP-complete completely outside P can give the **false impression that this has already been proved**.
 
-Một minh họa chữ an toàn hơn:
+A safer text diagram:
 
 ~~~text
                   NP-hard
-        (không nhất thiết thuộc NP)
-                 /      \
-                /        \
-               v          v
-     NP-complete       Các bài toán NP-hard
-    (vừa NP vừa        nằm ngoài NP / hoặc
-      NP-hard)         các nhiệm vụ tối ưu
+       (not necessarily inside NP)
+                  /      \
+                 /        \
+                v          v
+      NP-complete       NP-hard problems
+     (both NP and       outside NP / or
+       NP-hard)         optimization tasks
 
-P luôn nằm trong NP.
-Chưa biết P có bằng NP hay không.
+P always lies inside NP.
+Whether P equals NP is unknown.
 ~~~
 
-### 11.3. Bài toán quyết định được nhưng không thuộc NP
+### 11.3. Decidable Problems Outside NP
 
-Không phải cứ quyết định được là thuộc NP. Ta biết có những lớp và những bài toán giải được với giới hạn tài nguyên lớn hơn, ví dụ:
+Being decidable does not automatically place a problem in NP. There are classes and problems solvable with larger resource bounds, for example:
 
 \[
 P\subseteq NP\subseteq PSPACE\subseteq EXPTIME.
 \]
 
-`PSPACE` là lớp bài toán quyết định dùng không gian đa thức; `EXPTIME` là lớp bài toán quyết định dùng thời gian hàm mũ `2^{poly(n)}`.
+`PSPACE` is the class of decision problems using polynomial space; `EXPTIME` is the class of decision problems using exponential time `2^{poly(n)}`.
 
-Định lý phân cấp thời gian chứng minh `P≠EXPTIME`. Nhưng quan hệ chính xác giữa một số lớp trung gian vẫn còn câu hỏi mở; không nên kết luận mọi dấu bao hàm đều là bao hàm chặt.
+The Time Hierarchy Theorem proves `P≠EXPTIME`. Yet exact relationships among several intermediate classes remain open; do not conclude every inclusion is strict.
 
-## 12. SAT và 3-SAT: có thể thử hết, nhưng chi phí có thể rất lớn
+## 12. SAT and 3-SAT: Exhaustive Search Works, Yet Costs Can Be Huge
 
-**SAT (Boolean Satisfiability Problem)** hỏi:
+**SAT (Boolean Satisfiability Problem)** asks:
 
-> Có cách gán Đúng/Sai cho các biến của một công thức logic hữu hạn để toàn bộ công thức đúng không?
+> Is there a True/False assignment to variables of a finite logic formula making the entire formula true?
 
-Ví dụ:
+Example:
 
 \[
 F=(a\lor b)\land(\neg a\lor c)\land(\neg b\lor\neg c).
 \]
 
-Gán `a=True`, `b=False`, `c=True` khiến tất cả mệnh đề thành phần đúng, nên `F` **thỏa được**.
+Assigning `a=True`, `b=False`, `c=True` satisfies every clause, so `F` is **satisfiable**.
 
-Với `n` biến Boolean, có `2^n` cách gán. Do số cách gán hữu hạn, SAT **quyết định được bằng vét cạn**. Một chứng nhận Có là một phép gán; kiểm tra giá trị công thức chạy trong thời gian đa thức theo kích thước công thức, nên `SAT∈NP`.
+With `n` Boolean variables, there are `2^n` assignments. Since assignments are finite, SAT is **decidable by brute force**. A Yes certificate is an assignment; evaluating the formula takes polynomial time in formula size, so `SAT∈NP`.
 
-Kết quả lý thuyết kinh điển khẳng định SAT là **NP-complete**.
+A classic theoretical theorem establishes SAT as **NP-complete**.
 
-### 12.1. Vét cạn bằng Python để minh họa tính quyết định được
+### 12.1. Python Brute-Force Illustration of Decidability
 
 ~~~python
 from itertools import product
 
 def sat_vet_can(so_bien: int, danh_gia) -> bool:
-    """danh_gia nhận tuple Boolean và trả True/False."""
+    """danh_gia takes a Boolean tuple and returns True/False."""
     if so_bien < 0:
-        raise ValueError("So bien phai khong am")
+        raise ValueError("Number of variables must be non-negative")
 
     for values in product((False, True), repeat=so_bien):
         if danh_gia(values):
@@ -673,112 +672,112 @@ def f(values):
 print(sat_vet_can(3, f))  # True
 ~~~
 
-Mã trên chỉ minh họa một cách duyệt toàn bộ; với `n` lớn, `2^n` phép gán có thể không khả thi. Nó không đại diện cho độ hiệu quả của các **SAT solver** hiện đại và không chứng minh SAT bắt buộc phải mất thời gian hàm mũ với mọi thuật toán.
+This code merely illustrates exhaustive search; for large `n`, `2^n` assignments may be infeasible. It does not represent the efficiency of modern **SAT solvers**, nor prove SAT must take exponential time for every algorithm.
 
-### 12.2. 2-SAT so với 3-SAT
+### 12.2. 2-SAT vs. 3-SAT
 
-Xét công thức ở dạng chuẩn hội CNF, tức phép **và** của nhiều mệnh đề, mỗi mệnh đề là phép **hoặc** của một số literal.
+Consider formulas in Conjunctive Normal Form (CNF), an **AND** of clauses where each clause is an **OR** of literals.
 
-- **2-SAT:** mỗi mệnh đề có **tối đa hai literal**; có thuật toán đa thức dựa trên đồ thị kéo theo và thành phần liên thông mạnh.
-- **3-SAT:** mỗi mệnh đề có **tối đa ba literal** trong định nghĩa thông dụng; bài toán tổng quát **NP-complete**.
+- **2-SAT:** each clause has **at most two literals**; has a polynomial algorithm using implication graphs and strongly connected components.
+- **3-SAT:** each clause has **at most three literals** in the usual definition; the general problem is **NP-complete**.
 
-Hai bài toán khác nhau bởi **điều kiện trên cấu trúc đầu vào**. Điều này cho thấy không nên chỉ nghe “dùng công thức Boolean” rồi kết luận độ khó.
+The two problems differ by **structural input constraints**. This shows you should not hear "uses Boolean formulas" and jump to a difficulty conclusion.
 
-### 12.3. SAT solver thực tế có thể xử lý nhiều trường hợp lớn
+### 12.3. Practical SAT Solvers Can Handle Many Large Cases
 
-Các SAT solver có thể tận dụng:
+SAT solvers exploit:
 
-- Đơn giản hóa công thức.
-- Lan truyền ràng buộc.
-- Heuristic chọn biến.
-- Học mệnh đề sau xung đột.
-- Khởi động lại chiến lược tìm kiếm.
-- Cấu trúc và tính đối xứng của dữ liệu.
+- Formula simplification.
+- Constraint propagation.
+- Variable-selection heuristics.
+- Conflict-driven clause learning.
+- Search restart strategies.
+- Data structure and symmetry.
 
-Một bộ giải có thể xử lý hiệu quả công thức rất lớn thuộc **những họ đầu vào thuận lợi**, dù SAT tổng quát là NP-complete. Ngược lại, một công thức nhỏ hơn nhưng có cấu trúc khó cũng có thể gây tốn tài nguyên.
+A solver can efficiently handle huge formulas belonging to **favorable input families**, even though general SAT is NP-complete. Conversely, a smaller formula with hard structure can still exhaust resources.
 
-**NP-complete không phải công thức dự đoán số giây chạy.** Nó cho biết mối liên hệ độ khó trong trường hợp tổng quát.
+**NP-completeness is not a runtime-in-seconds predictor.** It expresses relative hardness in the general case.
 
-## 13. TSP: phân biệt quyết định, tối ưu và chứng nhận
+## 13. TSP: Distinguishing Decision, Optimization, and Certificates
 
-Giả sử có `n` thành phố phân biệt và một đồ thị hoàn chỉnh có trọng số nguyên không âm đã mã hóa hữu hạn.
+Suppose there are `n` distinct cities and a complete graph with finitely encoded nonnegative integer weights.
 
-**Phiên bản quyết định TSP:**
+**TSP decision version:**
 
-> Có chu trình bắt đầu tại một thành phố, ghé mỗi thành phố còn lại đúng một lần, quay lại điểm đầu, có chi phí ≤`B` không?
+> Is there a tour starting at one city, visiting each remaining city exact once, and returning to the start with cost ≤`B`?
 
-Một chứng nhận là **thứ tự các thành phố** trong chu trình. Xác minh mỗi thành phố xuất hiện đúng một lần và cộng trọng số các cạnh là các bước đa thức theo đầu vào. Do đó phiên bản này thuộc NP; và trong mô hình tổng quát đã biết nó là NP-complete.
+A certificate is the **order of cities** in the tour. Verifying each city appears exact once and summing edge weights are polynomial steps in the input. Thus this version is in NP; and in the general model it is known NP-complete.
 
-**Phiên bản tối ưu TSP:**
+**TSP optimization version:**
 
-> Tìm chu trình có tổng chi phí thấp nhất.
+> Find a tour with minimum total cost.
 
-Nếu giải được tối ưu, so sánh với `B` sẽ giải được phiên bản quyết định; vì vậy nhiệm vụ tối ưu này NP-hard.
+If solved optimally, comparing against `B` solves the decision version; hence this optimization task is NP-hard.
 
-### 13.1. Cách vét cạn cơ bản
+### 13.1. Basic Brute Force
 
-Cố định một thành phố xuất phát để tránh đếm các phép quay vòng của cùng một hành trình. Thử mọi thứ tự của `n−1` thành phố còn lại.
+Fix a starting city to avoid counting cyclic rotations of the same tour. Try every ordering of the remaining `n−1` cities.
 
-Số thứ tự ứng viên:
+Number of candidate orderings:
 
 \[
 (n-1)!.
 \]
 
-Với `n=10`, có `9!=362\,880` ứng viên. Với `n=20`, có `19!` ứng viên, lớn hơn `10^{17}`.
+For `n=10`, there are `9!=362\,880` candidates. For `n=20`, there are `19!` candidates, over `10^{17}`.
 
-Nếu đường có hướng hoặc chiều đi có ý nghĩa, không được tự ý chia đôi số đường theo việc đảo ngược chu trình. Nếu đồ thị vô hướng đối xứng, chu trình và chu trình đảo ngược có cùng chi phí nhưng số thứ tự ứng viên vét cạn có thể trùng nhau theo định nghĩa nghiệm.
+If roads are directed or traversal direction matters, do not arbitrarily halve the path count by reversing tours. If the graph is undirected and symmetric, a tour and its reverse share the same cost, yet brute-force orderings may overlap depending on solution definitions.
 
-### 13.2. Một thuật toán chính xác tốt hơn vét cạn giai thừa
+### 13.2. An Exact Algorithm Better Than Factorial Brute Force
 
-Thuật toán quy hoạch động kiểu **Held–Karp** cho TSP có thời gian khoảng:
+The **Held–Karp** dynamic programming algorithm for TSP runs in roughly:
 
 \[
 O(n^2 2^n)
 \]
 
-và không gian khoảng:
+time and roughly:
 
 \[
 O(n2^n)
 \]
 
-trong mô hình thông dụng. Nó cải thiện đáng kể so với `n!`, nhưng vẫn tăng theo hàm mũ.
+space in standard models. It dramatically improves over `n!`, though it still grows exponentially.
 
-Đây là ví dụ quan trọng về **cải thiện thuật toán trong một lớp bài toán khó**: không cần có thuật toán đa thức mới có thể đạt tiến bộ lớn trong thực tế.
+This is an important example of **algorithmic improvement within a hard problem class**: you do not need a polynomial algorithm to achieve major practical progress.
 
-### 13.3. Chú ý khi dùng “TSP metric”
+### 13.3. Watch Out When Using "Metric TSP"
 
-Một biến thể **metric TSP** yêu cầu khoảng cách thỏa **bất đẳng thức tam giác**. Điều này mở ra các thuật toán xấp xỉ có bảo đảm trong những mô hình phù hợp.
+The **metric TSP** variant requires distances to satisfy the **triangle inequality**. This unlocks guaranteed approximation algorithms in suitable models.
 
-Không được lấy bảo đảm xấp xỉ của metric TSP rồi áp dụng cho mọi TSP có trọng số tùy ý; sự thay đổi **ràng buộc trên dữ liệu** làm thay đổi những định lý có thể dùng.
+Do not take metric TSP approximation guarantees and apply them to arbitrary-weight TSP; changing **data constraints** changes which theorems apply.
 
-## 14. Subset Sum: quyết định được, NP-complete, lại có quy hoạch động giả đa thức
+## 14. Subset Sum: Decidable, NP-complete, Yet Has Pseudo-Polynomial DP
 
-Bài toán **Subset Sum**:
+**Subset Sum** problem:
 
-> Cho `n` số nguyên và mục tiêu `T`, có thể chọn một **tập con các vị trí** sao cho tổng các số được chọn đúng bằng `T` không?
+> Given `n` integers and target `T`, can we pick a **subset of positions** whose chosen numbers sum to exact `T`?
 
-Với `n` phần tử, có đúng `2^n` tập con theo vị trí; duyệt tất cả sẽ luôn tìm được đáp án đúng, nên bài toán **quyết định được**.
+With `n` elements, there are exact `2^n` position subsets; testing all always finds the right answer, so the problem is **decidable**.
 
-Ở dạng tổng quát với số nguyên mã hóa nhị phân, phiên bản quyết định này là **NP-complete**. Một chứng nhận Có chỉ cần chỉ ra những vị trí được chọn; cộng các số và so với `T` là đa thức theo kích thước mã đầu vào.
+In general with binary-encoded integers, this decision version is **NP-complete**. A Yes certificate merely lists chosen indices; summing those numbers and comparing to `T` is polynomial in input encoding size.
 
-### 14.1. Giải chính xác bằng quy hoạch động khi số không âm
+### 14.1. Exact Dynamic Programming When Numbers Are Nonnegative
 
-Nếu **mọi số trong đầu vào đều không âm** và `T≥0`, ta có thể dùng mảng Boolean `dp[s]` cho `0≤s≤T`.
+If **all input numbers are nonnegative** and `T≥0`, we can use a Boolean array `dp[s]` for `0≤s≤T`.
 
-`dp[s]=True` nghĩa là có thể chọn tập con của các phần tử **đã xử lý** với tổng `s`.
+`dp[s]=True` means a subset of **already-processed** elements can sum to `s`.
 
 ~~~python
 def subset_sum_nonnegative(nums: list[int], target: int) -> bool:
     if target < 0 or any(x < 0 for x in nums):
-        raise ValueError("Yeu cau nums va target khong am")
+        raise ValueError("Require non-negative nums and target")
 
     dp = [False] * (target + 1)
-    dp[0] = True  # tập rỗng có tổng 0
+    dp[0] = True  # empty subset has sum 0
 
     for x in nums:
-        # Duyệt giảm để không dùng phần tử hiện tại quá một lần.
+        # Iterate downward to avoid using current element more than once.
         for s in range(target, x - 1, -1):
             dp[s] = dp[s] or dp[s - x]
 
@@ -789,189 +788,189 @@ print(subset_sum_nonnegative([3, 7, 11], 10))  # True
 print(subset_sum_nonnegative([3, 7, 11], 12))  # False
 ~~~
 
-Độ phức tạp về số lần cập nhật Boolean là:
+Complexity in Boolean updates is:
 
 \[
-O(nT)\text{ thời gian},\qquad O(T)\text{ bộ nhớ}.
+O(nT)\text{ time},\qquad O(T)\text{ space}.
 \]
 
-Nếu `T` nhỏ, đây có thể là một thuật toán rất thực dụng. Nhưng khi `T` biểu diễn bằng nhị phân, số bit để lưu `T` chỉ khoảng `\log_2 T`. Do đó `O(nT)` **không phải thời gian đa thức theo độ dài bit của toàn bộ đầu vào**.
+If `T` is small, this can be a very practical algorithm. Yet when `T` is represented in binary, bits for `T` are only about `\log_2 T`. Thus `O(nT)` is **not polynomial time in the bit length of the entire input**.
 
-Thuật toán được gọi là **giả đa thức (pseudo-polynomial)**.
+Such an algorithm is called **pseudo-polynomial**.
 
-### 14.2. Một ví dụ về chênh lệch giá trị và độ dài mã hóa
+### 14.2. Example of Divergence Between Value and Encoding Length
 
-- `T=1\,000`: mảng `dp` khoảng một nghìn phần tử, rất nhỏ.
-- `T=10^{12}`: mảng `dp` theo cách cài đặt trên cần trên một nghìn tỷ phần tử, không khả thi về bộ nhớ thông thường.
-- Nhưng `10^{12}` chỉ cần khoảng **40 bit** để biểu diễn dưới dạng số nguyên nhị phân.
+- `T=1\,000`: `dp` array has ~1,000 elements, very tiny.
+- `T=10^{12}`: `dp` array in the code above needs over one trillion elements, infeasible on normal RAM.
+- Yet `10^{12}` needs only about **40 bits** in binary integer representation.
 
-Vì vậy không thể nhìn công thức `O(nT)` rồi kết luận đa thức chỉ vì nó có dạng tích của hai tham số.
+Hence you cannot look at `O(nT)` and conclude polynomial merely because it looks like a product of two parameters.
 
-### 14.3. Dùng bitset và meet-in-the-middle khi thích hợp
+### 14.3. Using Bitsets and Meet-in-the-Middle When Suitable
 
-Với `T` vừa phải, có thể dùng **bitset** để biểu diễn những tổng có thể đạt và cập nhật theo phép dịch bit, khai thác khả năng xử lý nhiều bit trong một thao tác máy. Mô hình chi phí bit và kích thước bộ nhớ vẫn cần được tính đúng.
+For moderate `T`, **bitsets** can represent achievable sums and update via bit shifts, exploiting machine-word parallelism. Bit-level cost and memory sizes still must be accounted for properly.
 
-Một phương pháp khác cho `n` không quá lớn nhưng các giá trị số rất lớn là **meet-in-the-middle**:
+Another method when `n` is modest yet numeric values are huge is **meet-in-the-middle**:
 
-1. Chia dãy thành hai nửa.
-2. Tính các tổng tập con của từng nửa.
-3. Tìm hai tổng ghép lại thành `T`.
+1. Split the sequence into two halves.
+2. Compute subset sums of each half.
+3. Find two sums adding up to `T`.
 
-Số tổng ở mỗi nửa khoảng `2^{n/2}`, có thể giảm đáng kể không gian tìm kiếm so với `2^n` trong một số cách triển khai, đổi lại chi phí lưu và ghép các tổng. Cả hai phương pháp vẫn có giới hạn khi `n` rất lớn.
+Each half has about `2^{n/2}` sums, dramatically shrinking search space compared to `2^n` in some implementations, trading off storage and merging cost. Both methods remain limited when `n` is very large.
 
-### 14.4. Một thay đổi nhỏ ở yêu cầu có thể đổi bài toán
+### 14.4. A Small Requirement Change Can Alter the Problem
 
-Hàm trên xem **tập con rỗng là hợp lệ**, nên `T=0` trả Có ngay cả khi danh sách rỗng. Nếu nghiệp vụ yêu cầu **chọn ít nhất một phần tử**, trạng thái hoặc điều kiện phải thay đổi.
+The function above treats the **empty subset as valid**, so `T=0` returns Yes even on an empty list. If business rules require **picking at least one element**, states or conditions must change.
 
-Nếu cho phép **dùng một phần tử nhiều lần**, đó là phiên bản khác; nếu có số âm, DP chỉ số từ 0 tới `T` không còn bao phủ đúng miền tổng có thể đạt. Độ phức tạp luôn gắn với **bài toán đã phát biểu**, không phải tên ngắn “Subset Sum” đơn thuần.
+If **reusing an element multiple times** is allowed, that is a different variant; if negative numbers exist, DP indexed from 0 to `T` no longer covers the reachable sum range. Complexity always attaches to the **stated problem**, not merely the short label "Subset Sum".
 
-## 15. Bài toán khó không đồng nghĩa mọi trường hợp đều khó
+## 15. A Hard Problem Does Not Mean Every Instance Is Hard
 
-Một bài toán NP-complete cho **trường hợp tổng quát** có thể có những lớp đầu vào đặc biệt với thuật toán đa thức.
+A problem NP-complete in the **general case** can have special input classes with polynomial algorithms.
 
-Ví dụ:
+Examples:
 
-| Bài toán tổng quát | Trường hợp có cấu trúc đặc biệt |
+| General problem | Specially structured case |
 | --- | --- |
-| SAT | 2-SAT giải được đa thức |
-| TSP | Một số họ đồ thị/cấu trúc đường đi hoặc trường hợp kích thước nhỏ có giải thuật hiệu quả phù hợp |
-| Subset Sum | Mục tiêu `T` nhỏ có thể dùng DP giả đa thức |
-| Lập lịch nhiều ràng buộc | Bỏ bớt ràng buộc hoặc cố định số tài nguyên có thể cho cấu trúc giải riêng |
-| Set Cover | Một số họ tập có cấu trúc đặc biệt hoặc tham số nhỏ cho phép chiến lược tốt hơn |
-| Bài toán tối ưu trên đồ thị | Đồ thị cây, đường đi, hoặc đồ thị có tham số cấu trúc nhỏ thường khai thác được |
+| SAT | 2-SAT is polynomial |
+| TSP | Certain graph families / path structures or small sizes have efficient algorithms |
+| Subset Sum | Small target `T` allows pseudo-polynomial DP |
+| Multi-constraint scheduling | Dropping constraints or fixing resource counts can unlock specialized algorithms |
+| Set Cover | Special set families or small parameters enable better strategies |
+| Graph optimization | Trees, paths, or bounded-treewidth graphs can often be exploited |
 
-### 15.1. Ví dụ lịch không trọng số và có trọng số
+### 15.1. Example: Unweighted vs. Weighted Interval Scheduling
 
-Chọn **nhiều khoảng thời gian không chồng lấn nhất** có thuật toán tham lam: sắp hoạt động theo thời điểm kết thúc và chọn những hoạt động tương thích, với thời gian `O(n\log n)`.
+Selecting the **maximum number of non-overlapping intervals** has a greedy algorithm: sort activities by finish time and pick compatible ones, in `O(n\log n)` time.
 
-Nếu mỗi hoạt động có **trọng số** và mục tiêu là tổng trọng số tối đa, quy tắc “kết thúc sớm nhất” không còn tối ưu. Tuy vậy **weighted interval scheduling** vẫn có quy hoạch động đa thức, thường `O(n\log n)` nếu tìm tiền nhiệm tương thích bằng tìm kiếm nhị phân.
+If each activity has a **weight** and the goal is maximum total weight, "earliest finish time" is no longer optimal. Yet **weighted interval scheduling** still has polynomial dynamic programming, typically `O(n\log n)` when finding compatible predecessors via binary search.
 
-Điều này minh họa rằng **một thuật toán tham lam thất bại không đồng nghĩa bài toán đã thành NP-hard**. Phải tiếp tục phân tích cấu trúc để biết có quy hoạch động hiệu quả hay không.
+This illustrates that **a greedy algorithm failing does not mean the problem is NP-hard**. You must analyze structure further to see whether efficient DP exists.
 
-### 15.2. Độ khó tổng quát không phải nhãn cố định cho mọi dữ liệu
+### 15.2. General Hardness Is Not a Fixed Label for Every Dataset
 
-Có đầu vào thuận lợi khiến solver tìm ngay chứng nhận Có; có đầu vào đòi nhiều nhánh tìm kiếm. Một bài toán NP-complete có thể xử lý tốt với `n` lớn khi ràng buộc mạnh, nhưng có thể khó với `n` nhỏ hơn khi các nhánh phải cạnh tranh phức tạp.
+Some inputs let a solver find a Yes certificate immediately; others force extensive branching. An NP-complete problem can handle large `n` nicely when constraints are tight, yet struggle at smaller `n` when branches compete intricately.
 
-Vì vậy dự đoán tài nguyên cần dựa trên **kích thước, cấu trúc và phân bố dữ liệu**, bên cạnh phân loại độ phức tạp.
+Resource predictions should therefore rest on **data size, structure, and distribution**, alongside complexity classification.
 
-## 16. “Tìm lời giải” và “kiểm chứng lời giải” có những chi phí khác nhau
+## 16. "Finding a Solution" vs. "Verifying a Solution" Have Different Costs
 
-Một câu rất phổ biến là “NP là lớp bài toán giải khó nhưng kiểm tra dễ”. Câu này có giá trị trực giác, nhưng cần hiểu đúng:
+A popular saying is "NP is the class of problems hard to solve yet easy to check". This has intuitive value, yet must be understood properly:
 
-- **NP** chỉ yêu cầu **tồn tại chứng nhận ngắn có thể xác minh trong thời gian đa thức cho trường hợp Có**.
-- Nó **không chứng minh** rằng tìm chứng nhận bắt buộc chậm.
-- Nếu `P=NP`, các bài toán NP-complete cũng có thuật toán quyết định đa thức.
-- Phiên bản **tìm kiếm** có thể được phân tích thông qua những phép chuyển đổi thích hợp, nhưng không nên đồng nhất mọi bài toán tìm kiếm với bài toán quyết định.
+- **NP** only requires **the existence of a short certificate verifiable in polynomial time for Yes cases**.
+- It **does not prove** finding a certificate must be slow.
+- If `P=NP`, NP-complete problems also have polynomial decision algorithms.
+- **Search** versions can be analyzed via appropriate transformations, yet not every search problem should be equated with a decision problem.
 
-### 16.1. Ví dụ minh họa bằng một đề thi có ràng buộc
+### 16.1. Illustrative Example: Constrained Exam Assembly
 
-Một hệ thống có 200 câu hỏi và cần chọn 20 câu thỏa:
+A system has 200 questions and must pick 20 satisfying:
 
-- Đúng 5 câu về thuật toán.
-- Ít nhất 6 câu về mạng.
-- Đúng 4 câu độ khó cao.
-- Không chọn cùng lúc hai câu có nội dung trùng.
-- Tổng thời gian làm bài không quá 60 phút.
+- Exact 5 questions on algorithms.
+- At least 6 questions on networking.
+- Exact 4 high-difficulty questions.
+- No two overlapping-content questions picked together.
+- Total exam time at most 60 minutes.
 
-Một **bộ câu hỏi đã chọn** có thể kiểm tra nhanh theo số câu và số điều kiện. Nhưng **tìm** một bộ 20 câu thỏa mọi ràng buộc có thể khó, tùy cấu trúc và cách diễn giải ràng buộc.
+A **chosen question set** can be checked quickly by counting questions and conditions. Yet **finding** a 20-question set satisfying every constraint can be hard, depending on constraint structure and formulation.
 
-**Không thể** chỉ nhìn ví dụ này rồi tuyên bố bài toán “NP-complete” nếu chưa chứng minh một cách hình thức. Tuy nhiên nó cho thấy vì sao người thiết kế cần tách **kiểm chứng một ứng viên** khỏi **tìm ứng viên hợp lệ**.
+**You cannot** just look at this example and declare it "NP-complete" without a formal proof. Still, it shows why designers must separate **verifying a candidate** from **finding a valid candidate**.
 
-### 16.2. Chứng nhận Không có thể khó xác minh hơn
+### 16.2. No Certificates Can Be Harder to Verify
 
-Với SAT, một phép gán làm công thức đúng là chứng nhận Có ngắn. Nhưng “**không có phép gán nào làm công thức đúng**” không được chứng nhận đơn giản bằng cách đưa ra một phép gán thất bại; còn phải loại được mọi phép gán khác.
+For SAT, an assignment making the formula true is a short Yes certificate. Yet "**no assignment makes the formula true**" is not certified simply by showing one failing assignment; every other assignment must be ruled out as well.
 
-Điều này dẫn tới khái niệm **coNP**, lớp các bài toán mà **trường hợp Không của bài toán gốc** có thể có chứng nhận kiểm tra đa thức theo định nghĩa tương đương. Quan hệ `NP` và `coNP` là câu hỏi lý thuyết sâu hơn; không được tự suy rằng chúng đã được chứng minh khác nhau.
+This leads to **coNP**, the class of problems whose **No instances** have polynomially verifiable certificates under the corresponding definition. The relationship between `NP` and `coNP` is a deeper theoretical question; do not assume they have been proved distinct.
 
-Trong ứng dụng, một solver có thể đưa ra chứng cứ về tính **vô nghiệm** ở dạng có thể kiểm tra bằng một bộ kiểm tra chứng minh phù hợp, nhưng độ dài hoặc chi phí xây chứng cứ không được suy ra là luôn đa thức từ định nghĩa NP.
+In practice, a solver may emit an **unsatisfiability** proof checkable by a proof checker, yet certificate length or generation cost cannot be assumed polynomial from the definition of NP.
 
-## 17. Thuật toán chính xác: vẫn rất có giá trị trên bài toán NP-hard
+## 17. Exact Algorithms Remain Valuable on NP-hard Problems
 
-**Thuật toán chính xác (exact algorithm)** cố gắng trả đáp án tối ưu hoặc kết luận chính xác theo đặc tả, chứ không chỉ đưa ra một phương án tốt.
+An **exact algorithm** aims to return the optimal answer or exact conclusion per specification, rather than merely a good candidate.
 
-Với bài toán NP-hard, những cách tiếp cận thường gặp là:
+For NP-hard problems, common approaches include:
 
-- **Vét cạn (brute force):** thử tất cả ứng viên hợp lệ.
-- **Quay lui (backtracking):** xây ứng viên từng bước, quay lại khi vi phạm ràng buộc.
-- **Nhánh và cận (branch-and-bound):** bỏ các nhánh không còn khả năng cải thiện nghiệm tốt nhất.
-- **Quy hoạch động trên tập con:** chia bài toán thành các trạng thái con để tránh tính lại.
-- **Meet-in-the-middle:** chia không gian tìm kiếm thành những phần nhỏ rồi kết hợp.
-- **SAT/SMT/ILP/CP solvers:** mã hóa điều kiện để công cụ khai thác suy luận, cắt nhánh, học ràng buộc và các chiến lược tìm kiếm.
+- **Brute force:** test every valid candidate.
+- **Backtracking:** build candidates incrementally, undoing choices upon violating constraints.
+- **Branch-and-bound:** prune branches incapable of improving the best known solution.
+- **Dynamic programming over subsets:** share subproblem states to avoid recomputation.
+- **Meet-in-the-middle:** split the search space into halves and combine.
+- **SAT/SMT/ILP/CP solvers:** encode constraints so tools exploit propagation, pruning, clause learning, and search strategies.
 
-Các kỹ thuật này có thể giúp **rất nhiều trường hợp thực tế** chạy nhanh hơn vét cạn, dù thường không có bảo đảm thời gian đa thức cho **mọi đầu vào** của bài toán NP-complete.
+These techniques can run **far faster than brute force on many real cases**, even though they usually lack polynomial worst-case guarantees across **all inputs** of an NP-complete problem.
 
-### 17.1. Nhánh và cận: dùng giới hạn để bỏ trường hợp chắc chắn vô ích
+### 17.1. Branch-and-Bound: Using Bounds to Prune Futile Cases
 
-Giả sử cần tối thiểu hóa tổng chi phí. Trong quá trình xây một lời giải:
+Suppose minimizing total cost. While constructing a solution:
 
-- Ta đã biết một nghiệm hợp lệ có chi phí `U`: đây là **cận trên** cho giá trị tối ưu.
-- Với một nhánh đang xét, tính được `L` là **cận dưới** của chi phí mọi nghiệm có thể hoàn thành từ nhánh ấy.
+- We already know a valid solution of cost `U`: an **upper bound** on the optimum.
+- For a branch under consideration, compute `L`, a **lower bound** on the cost of any completion from that branch.
 
-Nếu:
+If:
 
 \[
 L\ge U,
 \]
 
-thì nhánh không thể tìm được nghiệm tốt hơn nghiệm hiện có. Có thể **cắt bỏ nhánh** mà vẫn giữ khả năng tìm được tối ưu.
+then the branch cannot yield a better solution than the incumbent. We can **prune the branch** while still preserving optimality.
 
-Điểm quyết định là `L` phải thật sự là **cận dưới hợp lệ** đối với mọi cách hoàn thành trong nhánh. Một con số “ước lượng khả năng” không có tính chất này có thể khiến ta cắt mất nghiệm tối ưu.
+The crucial point is that `L` must genuinely be a **valid lower bound** over all completions in the branch. A "plausible estimate" lacking that property can accidentally prune the optimal solution.
 
-### 17.2. Kết quả từ solver cần được phân biệt rõ
+### 17.2. Solver Statuses Must Be Clearly Distinguished
 
-| Trạng thái | Ý nghĩa cần làm rõ |
+| Status | Meaning to clarify |
 | --- | --- |
-| **OPTIMAL** | Có nghiệm tối ưu và căn cứ chứng minh tính tối ưu trong mô hình |
-| **FEASIBLE** | Có một nghiệm hợp lệ; chưa chắc tối ưu |
-| **INFEASIBLE** | Đã chứng minh không tồn tại nghiệm hợp lệ trong mô hình |
-| **TIME_LIMIT** | Hết hạn thời gian; có thể đã có nghiệm hoặc chưa |
-| **UNKNOWN** | Chưa đủ bằng chứng để kết luận theo yêu cầu |
-| **ERROR** | Mô hình, dữ liệu, tài nguyên hoặc công cụ gặp lỗi |
+| **OPTIMAL** | Optimal solution found with proof of optimality in the model |
+| **FEASIBLE** | A valid solution found; not necessarily optimal |
+| **INFEASIBLE** | Proved no valid solution exists in the model |
+| **TIME_LIMIT** | Time budget expired; a solution may or may not exist |
+| **UNKNOWN** | Insufficient evidence to conclude as requested |
+| **ERROR** | Model, data, resource, or tool encountered an error |
 
-Ví dụ, solver phân công lịch tìm được lịch đủ điều kiện sau 3 giây và hết hạn sau 30 giây. Nếu chưa chứng minh rằng không lịch nào tốt hơn, kết quả hợp lý là **có nghiệm** và **chưa chứng minh tối ưu**, không phải “lịch đã tối ưu”.
+For example, a scheduling solver finds a valid schedule after 3 seconds and times out at 30 seconds. Without proving no better schedule exists, the honest result is **feasible solution found** and **optimality unproved**, not "optimal schedule".
 
-### 17.3. Một nghiệm lớn không nói lên độ khó trường hợp xấu nhất
+### 17.3. One Large Solved Case Does Not Establish Worst-Case Difficulty
 
-Một solver có thể xử lý hàng triệu biến nhờ ràng buộc mạnh và cấu trúc thuận lợi; cũng có thể vật lộn với vài nghìn biến khi cần phân biệt những nhánh rất khó. Benchmark có ích cho vận hành, nhưng **không thay thế kết luận độ phức tạp**.
+A solver may handle millions of variables given tight constraints and favorable structure; it may also struggle on a few thousand variables when distinguishing hard branches. Benchmarks aid operations, yet **do not replace complexity conclusions**.
 
-Khi lựa chọn bộ giải, nên thử trên **phân bố dữ liệu thật**, đồng thời lưu những đầu vào đối kháng hoặc biên để tránh đánh giá quá lạc quan.
+When selecting solvers, test on **realistic data distributions**, while keeping adversarial or edge cases to avoid overly optimistic estimates.
 
-## 18. Thuật toán xấp xỉ và heuristic: đổi yêu cầu lấy tính khả thi
+## 18. Approximation Algorithms and Heuristics: Trading Requirements for Feasibility
 
-Khi tìm tối ưu chính xác quá tốn tài nguyên, có thể thay đổi mục tiêu:
+When exact optimization is too expensive, we can adjust the goal:
 
-> Thay vì bắt buộc tìm được nghiệm tối ưu, hãy tìm nghiệm hợp lệ có chất lượng được kiểm soát hoặc đủ tốt trong thời hạn.
+> Instead of requiring the exact optimum, find a valid solution with controlled quality or good enough within the time budget.
 
-### 18.1. Thuật toán xấp xỉ có bảo đảm
+### 18.1. Guaranteed Approximation Algorithms
 
-Với bài toán **tối thiểu hóa**, thuật toán có tỉ lệ xấp xỉ `\alpha≥1` nếu, theo định nghĩa phù hợp, trả nghiệm hợp lệ với chi phí:
+For a **minimization** problem, an algorithm has approximation ratio `\alpha≥1` if, under the proper definition, it returns a valid solution with cost:
 
 \[
 ALG\le\alpha\cdot OPT
 \]
 
-trên mọi đầu vào của lớp đang xét, với `OPT>0` và xử lý trường hợp `OPT=0` theo quy ước cụ thể.
+across all inputs in the considered class, for `OPT>0` (handling `OPT=0` by specific convention).
 
-Với bài toán **tối đa hóa**, một cách phát biểu thường gặp là:
+For **maximization**, a common statement is:
 
 \[
 ALG\ge\frac{OPT}{\alpha}.
 \]
 
-Bảo đảm về `\alpha` là **định lý theo giả định đã nêu**, không phải một kết quả benchmark trung bình.
+An `\alpha` guarantee is a **theorem under stated assumptions**, not an average benchmark result.
 
-### 18.2. Ví dụ: Set Cover
+### 18.2. Example: Set Cover
 
-Cho tập hữu hạn `U` gồm các yêu cầu cần phủ và họ tập con `S_1,\ldots,S_m`. Cần chọn **ít tập nhất** sao cho hợp của chúng bằng `U`.
+Given a finite universe `U` of requirements to cover and a family of subsets `S_1,\ldots,S_m`. Pick the **fewest sets** whose union equals `U`.
 
-Thuật toán tham lam phổ biến:
+Common greedy algorithm:
 
-1. Khởi đầu tất cả phần tử của `U` đều chưa được phủ.
-2. Chọn tập phủ **nhiều phần tử chưa được phủ nhất**.
-3. Đánh dấu các phần tử vừa được phủ.
-4. Lặp đến khi phủ hết.
+1. Start with all elements of `U` uncovered.
+2. Pick the set covering the **most uncovered elements**.
+3. Mark newly covered elements.
+4. Repeat until everything is covered.
 
-Tham lam có thể **không tối ưu**. Xét:
+Greedy can be **suboptimal**. Consider:
 
 \[
 U=\{1,2,3,4,5,6\},
@@ -983,9 +982,9 @@ B=\{1,2,5\},\qquad
 C=\{3,4,6\}.
 \]
 
-Tham lam chọn A trước vì phủ 4 phần tử, sau đó phải chọn cả B để phủ 5 và C để phủ 6: **3 tập**. Nhưng chọn B và C đã phủ đủ toàn bộ `U` chỉ với **2 tập**.
+Greedy picks A first since it covers 4 elements, then must pick both B (for 5) and C (for 6): **3 sets**. Yet picking B and C covers all of `U` with just **2 sets**.
 
-Dù vậy, với Set Cover không trọng số và giả định mọi phần tử đều có thể được phủ, tham lam có bảo đảm xấp xỉ:
+Even so, for unweighted Set Cover assuming all elements are coverable, greedy has the approximation guarantee:
 
 \[
 ALG\le H_{|U|}\cdot OPT,
@@ -994,82 +993,82 @@ H_m=\sum_{i=1}^{m}\frac{1}{i}
 \le 1+\ln m.
 \]
 
-**Đúng đắn ở đây là bảo đảm chất lượng**, không phải luôn tìm ra tối ưu.
+**Correctness here is the quality guarantee**, not always finding the exact optimum.
 
-### 18.3. Heuristic: giải pháp thực dụng nhưng có thể thiếu bảo đảm
+### 18.3. Heuristics: Pragmatic Solutions Possibly Lacking Guarantees
 
-Một **heuristic** là quy tắc tìm kiếm thực dụng, ví dụ:
+A **heuristic** is a practical search rule, such as:
 
-- Ưu tiên công việc có thời lượng ngắn.
-- Chọn biến ràng buộc nhất trước.
-- Luân phiên sửa cục bộ một lịch hiện có.
-- Chạy nhiều lần với điểm xuất phát ngẫu nhiên rồi chọn nghiệm tốt nhất.
+- Prioritizing short-duration tasks.
+- Choosing the most constrained variable first.
+- Iteratively making local edits to an existing schedule.
+- Running multiple random restarts and keeping the best result.
 
-Heuristic có thể rất hữu ích, nhưng **không mặc nhiên có tỉ lệ xấp xỉ đã chứng minh** cho tất cả đầu vào.
+Heuristics can be very useful, yet **do not inherently carry a proved approximation ratio** across all inputs.
 
-Nếu bộ giải trả về một lịch làm việc tốt trong 5 giây, điều đó hữu ích vận hành; tuy nhiên phải ghi rõ “lịch tốt nhất tìm được” chứ không tự nhận “lịch tối ưu” nếu không có căn cứ.
+If a solver returns a good schedule in 5 seconds, that is operationally helpful; however, report it as "best schedule found" rather than claiming "optimal schedule" without proof.
 
-### 18.4. Cận trên, cận dưới và khoảng cách tối ưu
+### 18.4. Upper Bounds, Lower Bounds, and Optimality Gap
 
-Với một bài toán **tối thiểu hóa**, giả sử tìm được nghiệm hợp lệ chi phí `U` và đã chứng minh rằng mọi nghiệm đều có chi phí ít nhất `L`, với `0<L≤U`. Khi đó:
+For a **minimization** problem, suppose a valid solution of cost `U` is found and every solution is proved to cost at least `L`, with `0<L≤U`. Then:
 
 \[
 L\le OPT\le U.
 \]
 
-Ta có thể báo khoảng cách tương đối kiểu:
+We can report a relative gap such as:
 
 \[
 gap=\frac{U-L}{U}
 \]
 
-hoặc một quy ước khác do solver định nghĩa. Cần ghi **công thức** để người đọc hiểu cách đo. Khi `L=U`, đã có bằng chứng nghiệm hiện tại tối ưu.
+or another solver-defined convention. State the **formula** so readers understand how it is measured. When `L=U`, the current solution is proved optimal.
 
-Đối với tối đa hóa, vai trò của cận trên và cận dưới được đảo ngược phù hợp.
+For maximization, the roles of upper and lower bounds reverse accordingly.
 
-## 19. Thuật toán tham số hóa: dữ liệu lớn nhưng tham số khó nhỏ
+## 19. Parameterized Algorithms: Large Data with Small Structural Parameters
 
-Kích thước đầu vào `n` không phải thước đo duy nhất. Một bài toán có thể chứa một tham số cấu trúc `k` nhỏ, chẳng hạn:
+Input size `n` is not the only metric. A problem may contain a small structural parameter `k`, such as:
 
-- Số cạnh cần xóa để sửa một đồ thị.
-- Số giảng viên đặc biệt.
-- Số xung đột tối đa được phép.
-- Kích thước lời giải mong muốn.
+- Number of edges to delete to repair a graph.
+- Number of special instructors.
+- Maximum allowed conflicts.
+- Desired solution size.
 
-**Fixed-parameter tractability (FPT)** xét thuật toán có thời gian:
+**Fixed-parameter tractability (FPT)** studies algorithms running in time:
 
 \[
 f(k)\cdot n^{O(1)},
 \]
 
-với `f` chỉ phụ thuộc `k`.
+where `f` depends only on `k`.
 
-Ví dụ `2^k n^2` có thể rất nhanh khi `k=10` dù `n` lớn, nhưng có thể không khả thi khi `k=100`.
+For example, `2^k n^2` can be very fast when `k=10` even if `n` is large, yet infeasible when `k=100`.
 
-### 19.1. Ví dụ Vertex Cover với tham số k
+### 19.1. Vertex Cover Parameterized by k
 
-**VERTEX COVER** hỏi: với đồ thị vô hướng hữu hạn `G=(V,E)`, có chọn được nhiều nhất `k` đỉnh sao cho **mọi cạnh có ít nhất một đầu mút được chọn** không?
+**VERTEX COVER** asks: given a finite undirected graph `G=(V,E)`, can we choose at most `k` vertices so that **every edge has at least one chosen endpoint**?
 
-Bài toán quyết định tổng quát là NP-complete. Nhưng có cách phân nhánh theo `k`:
+The general decision problem is NP-complete. Yet we can branch on `k`:
 
-1. Nếu không còn cạnh, trả Có.
-2. Nếu `k=0` mà còn cạnh, trả Không.
-3. Chọn một cạnh `(u,v)` chưa được phủ.
-4. Mọi vertex cover phải chọn **u hoặc v**, nên thử hai nhánh:
-   - Chọn `u` và bỏ các cạnh kề `u`.
-   - Hoặc chọn `v` và bỏ các cạnh kề `v`.
-5. Mỗi nhánh giảm `k` một đơn vị.
+1. If no edges remain, return Yes.
+2. If `k=0` while edges remain, return No.
+3. Pick an uncovered edge `(u,v)`.
+4. Every vertex cover must include **u or v**, so try two branches:
+   - Pick `u` and remove edges incident to `u`.
+   - Or pick `v` and remove edges incident to `v`.
+5. Each branch reduces `k` by one.
 
-Cây tìm kiếm có nhiều nhất khoảng `2^k` lá; mỗi nút cần cập nhật danh sách cạnh với chi phí đa thức. Đây là một ví dụ FPT cho tham số kích thước nghiệm.
+The search tree has at most roughly `2^k` leaves; each node updates the edge list in polynomial time. This is an FPT example in solution-size parameter `k`.
 
 ~~~python
 def vertex_cover_at_most_k(
     edges: list[tuple[int, int]], k: int
 ) -> bool:
     """
-    Đồ thị vô hướng đơn, không self-loop.
-    Trả Có nếu có vertex cover kích thước <= k.
-    Minh họa phân nhánh theo tham số k, không tối ưu.
+    Simple undirected graph, no self-loops.
+    Returns True if a vertex cover of size <= k exists.
+    Illustrates branching on parameter k, not optimized.
     """
     if k < 0:
         return False
@@ -1092,134 +1091,134 @@ print(vertex_cover_at_most_k([(0, 1), (1, 2)], 1))  # True
 print(vertex_cover_at_most_k([(0, 1), (2, 3)], 1))  # False
 ~~~
 
-**Chứng minh phân nhánh:** một cạnh `(u,v)` chỉ được phủ nếu một trong hai đầu mút thuộc tập chọn; vì vậy mọi nghiệm đều xuất hiện trong ít nhất một nhánh. Không nhánh nào tự bỏ mất tất cả nghiệm hợp lệ. Nhánh được kiểm tra giảm `k` nên kết thúc sau không quá `k` cấp sâu.
+**Branching proof:** an edge `(u,v)` is covered only if at least one endpoint is chosen; thus every valid solution appears in at least one branch. Neither branch discards all valid solutions. Checked branches decrease `k`, guaranteeing termination within `k` levels deep.
 
-### 19.2. FPT không chứng minh P = NP
+### 19.2. FPT Does Not Prove P = NP
 
-Một thuật toán `2^k n^2` chỉ hữu ích khi `k` nhỏ. Nếu `k` có thể tăng tuyến tính theo `n`, thời gian vẫn hàm mũ theo `n`.
+A `2^k n^2` algorithm helps only when `k` is small. If `k` can grow linearly with `n`, runtime remains exponential in `n`.
 
-FPT cung cấp một góc nhìn khác: có những bài toán tổng quát khó nhưng **dễ trên dữ liệu có tham số cấu trúc nhỏ**. Đây là công cụ quan trọng khi thiết kế giải pháp thực tế.
+FPT offers another lens: problems hard in general can be **tractable on data with small structural parameters**. This is a vital tool when designing practical solutions.
 
-## 20. Ngẫu nhiên hóa: thay đổi hiệu năng kỳ vọng, không tự giải P vs NP
+## 20. Randomization: Changes Expected Performance, Does Not Settle P vs. NP
 
-Một thuật toán có thể sử dụng lựa chọn ngẫu nhiên, chẳng hạn chọn pivot trong quicksort hoặc ngẫu nhiên thứ tự thử nhánh.
+An algorithm may use random choices, such as picking pivots in quicksort or randomizing branch order.
 
-Hai kiểu bảo đảm thường gặp:
+Two common guarantee types:
 
-- **Las Vegas:** kết quả khi thuật toán trả lời là đúng, nhưng thời gian chạy phụ thuộc ngẫu nhiên; cần phân tích rõ việc dừng và kỳ vọng.
-- **Monte Carlo:** có thời gian/budget được kiểm soát nhưng có thể chấp nhận một xác suất sai khác 0; phải chỉ rõ loại lỗi và cận xác suất.
+- **Las Vegas:** when the algorithm outputs an answer, it is exact, though runtime depends on randomness; termination and expectation must be analyzed.
+- **Monte Carlo:** runtime/budget is controlled yet a nonzero error probability is accepted; error type and probability bound must be specified.
 
-Ví dụ quicksort chọn pivot ngẫu nhiên có thời gian **kỳ vọng `O(n\log n)`** theo các giả định thông dụng, nhưng không bảo đảm thời gian `O(n\log n)` cho mọi chuỗi lựa chọn pivot có thể xảy ra.
+For example, random-pivot quicksort has **expected time `O(n\log n)`** under standard assumptions, yet does not guarantee `O(n\log n)` for every possible pivot sequence.
 
-### 20.1. Các phân loại không phải “hoặc P hoặc NP-hard”
+### 20.1. Classifications Are Not "Either P or NP-hard"
 
-Lý thuyết còn nghiên cứu các lớp xác suất và những dạng độ phức tạp khác. Nhưng việc một thuật toán **chạy tốt trung bình** hoặc **dùng ngẫu nhiên** không tự suy ra nó là thuật toán đa thức xác định cho mọi đầu vào của một bài toán NP-complete.
+Theory also studies probabilistic classes and other complexity forms. Yet an algorithm **running well on average** or **using randomness** does not make it a deterministic polynomial-time algorithm for all inputs of an NP-complete problem.
 
-Trong hệ thống thực, có thể dùng randomization để tránh một số đầu vào xấu hoặc đa dạng hóa tìm kiếm. Khi báo cáo, cần phân biệt:
+In real systems, randomization can dodge some bad inputs or diversify search. When reporting, distinguish:
 
-- Thời gian trường hợp xấu nhất.
-- Thời gian kỳ vọng trên **lựa chọn ngẫu nhiên của thuật toán**.
-- Thời gian trung bình trên **phân bố đầu vào**.
-- Xác suất tìm được nghiệm trong ngân sách.
-- Xác suất trả lời sai nếu thuật toán cho phép lỗi.
+- Worst-case runtime.
+- Expected runtime over **internal algorithm randomness**.
+- Average runtime over **input distribution**.
+- Probability of finding a solution within budget.
+- Probability of returning an error if errors are allowed.
 
-Một kết quả “trung bình 0,1 giây” không thay cho bảo đảm rằng **mọi request đều xong trước 1 giây**.
+A "0.1-second average" result does not replace a guarantee that **every request finishes within 1 second**.
 
-## 21. Tính khả thi thực tế không chỉ là thời gian CPU
+## 21. Practical Feasibility Is Not Just CPU Time
 
-Độ phức tạp là **một lớp bằng chứng** cho quyết định thiết kế. Khi triển khai hệ thống thật, còn nhiều yếu tố có thể chi phối chi phí.
+Complexity is **one layer of evidence** for design decisions. In real deployments, many other factors can dominate costs.
 
-### 21.1. Bộ nhớ và cách biểu diễn
+### 21.1. Memory and Representation
 
-Một bài toán trên đồ thị có `V` đỉnh và `E` cạnh:
+A graph problem with `V` vertices and `E` edges:
 
-- **Ma trận kề** cần `Θ(V^2)` ô, thuận tiện kiểm tra cạnh trực tiếp.
-- **Danh sách kề** cần khoảng `Θ(V+E)` mục trong mô hình thông dụng, hữu ích với đồ thị thưa.
+- **Adjacency matrix** needs `Θ(V^2)` cells, convenient for direct edge checks.
+- **Adjacency list** needs roughly `Θ(V+E)` entries in common models, helpful for sparse graphs.
 
-Với `V=100\,000`, một ma trận kề đầy đủ có tới `10^{10}` ô. Nếu dùng một byte cho mỗi ô, riêng dữ liệu thô khoảng **10 GB**; nếu dùng 8 byte, khoảng **80 GB**. Trong khi đó một đồ thị thưa có thể lưu gọn hơn nhiều bằng danh sách kề.
+With `V=100\,000`, a full adjacency matrix has `10^{10}` cells. At 1 byte per cell, raw data alone is ~**10 GB**; at 8 bytes, ~**80 GB**. Meanwhile, a sparse graph fits far more compactly in adjacency lists.
 
-Thuật toán `O(V+E)` cũng chỉ có ý nghĩa khi cách biểu diễn hỗ trợ duyệt hàng xóm hiệu quả.
+Even an `O(V+E)` algorithm is meaningful only when the representation supports efficient neighbor traversal.
 
-### 21.2. Đọc/ghi đĩa và mạng
+### 21.2. Disk/Network I/O
 
-Một API có thể dùng thuật toán gần tuyến tính nhưng vẫn chậm vì:
+An API may use a near-linear algorithm yet still be slow because of:
 
-- Phải tải lượng dữ liệu lớn qua mạng.
-- Lặp nhiều truy vấn cơ sở dữ liệu (*N+1 query*).
-- Đọc ngẫu nhiên từ ổ đĩa.
-- Chờ khóa giao dịch.
-- Cần đồng bộ nhiều dịch vụ.
+- Loading huge payloads over the network.
+- Repeating many database queries (*N+1 queries*).
+- Random disk reads.
+- Waiting on transaction locks.
+- Synchronizing multiple services.
 
-Một phép tối ưu như **gom truy vấn**, **đặt chỉ mục** hoặc **giảm dữ liệu truyền** có thể quan trọng hơn việc đổi thuật toán có cùng Big-O.
+Optimizations like **batching queries**, **adding indexes**, or **trimming transferred data** can matter more than swapping algorithms of the same Big-O.
 
-### 21.3. Tải đồng thời và đuôi độ trễ
+### 21.3. Concurrent Load and Tail Latency
 
-Nếu một request mất trung bình 20 ms trên máy thử nghiệm nhưng có đuôi độ trễ rất dài khi chạy đồng thời, hệ thống vẫn có thể không đáp ứng SLA.
+If a request averages 20 ms on a test box yet exhibits a huge tail under concurrency, the system may still violate SLAs.
 
-Các thước đo có thể gồm:
+Relevant metrics include:
 
-- **Latency:** độ trễ của từng request.
-- **Throughput:** số request hoàn thành mỗi giây.
-- **p95/p99:** các phân vị độ trễ.
-- **Memory footprint:** bộ nhớ sử dụng.
-- **CPU utilization:** mức sử dụng CPU.
-- **I/O, network, lock wait:** thời gian chờ tài nguyên.
+- **Latency:** delay per request.
+- **Throughput:** completed requests per second.
+- **p95/p99:** latency percentiles.
+- **Memory footprint:** memory usage.
+- **CPU utilization:** CPU usage level.
+- **I/O, network, lock wait:** resource wait times.
 
-Các con số này bổ sung cho phân tích tiệm cận; chúng **không phải** định nghĩa P, NP hay NP-complete.
+These numbers complement asymptotic analysis; they are **not** definitions of P, NP, or NP-complete.
 
-### 21.4. Tính toán phân tán không làm mất độ khó tổ hợp
+### 21.4. Distributed Computing Does Not Eliminate Combinatorial Hardness
 
-Chia `2^n` ứng viên ra `p` máy có thể giảm thời gian thực thi gần `p` lần trong một số điều kiện lý tưởng. Nhưng nếu `n` tăng thêm 10, số ứng viên tăng `2^{10}=1024` lần.
+Splitting `2^n` candidates across `p` machines can cut runtime by roughly `p`× under ideal conditions. Yet increasing `n` by 10 multiplies candidates by `2^{10}=1024`×.
 
-Song song hóa có thể rất hữu ích, nhưng không biến tự động một thuật toán hàm mũ thành thuật toán đa thức theo `n` khi số máy `p` bị chặn bởi một đa thức theo kích thước đầu vào.
+Parallelism can be very useful, yet does not turn an exponential algorithm into a polynomial one in `n` when machine count `p` is polynomially bounded in input size.
 
-Chi phí truyền dữ liệu, đồng bộ và giới hạn bộ nhớ trên từng nút còn khiến tốc độ tăng khi thêm máy không hoàn toàn tuyến tính.
+Data transfer, synchronization, and per-node memory limits also keep speedups from scaling strictly linearly with added machines.
 
-## 22. Cách đánh giá một thuật toán trong dự án thật
+## 22. Evaluating an Algorithm in Real Projects
 
-Không nên ra quyết định chỉ bằng nhãn “thuộc P” hoặc “NP-hard”. Một phương pháp đánh giá thực dụng gồm nhiều lớp.
+Do not decide purely from labels like "in P" or "NP-hard". A pragmatic evaluation has multiple layers.
 
-### 22.1. Xác định điều thật sự cần giải
+### 22.1. Identify What Actually Needs Solving
 
-- Có cần **đáp án tối ưu tuyệt đối** không?
-- Chỉ cần **một phương án hợp lệ**?
-- Có thể chấp nhận **xấp xỉ có bảo đảm**?
-- Có giới hạn **thời gian, RAM, chi phí dịch vụ hoặc năng lượng**?
-- Những ràng buộc nào là bắt buộc, ràng buộc nào có thể nới?
-- Có cần **chứng minh vô nghiệm**, hay chỉ cần không tìm thấy nghiệm trong thời hạn?
+- Is an **absolute optimal answer** needed?
+- Is **any valid solution** enough?
+- Is a **guaranteed approximation** acceptable?
+- What are the **time, RAM, service-cost, or energy** limits?
+- Which constraints are hard vs. relaxable?
+- Must we **prove infeasibility**, or just report none found within the time limit?
 
-Một hệ thống gợi ý lịch học có thể chấp nhận phương án đủ tốt; hệ thống kiểm tra số dư có thể cần bảo đảm tính đúng chứ không được dùng heuristic tùy ý.
+A course-schedule recommender may accept a good-enough option; a balance-checking system requires correctness guarantees rather than arbitrary heuristics.
 
-### 22.2. Ước lượng hình dáng dữ liệu
+### 22.2. Estimate Data Shape
 
-Thay vì chỉ biết “đầu vào có 10.000 bản ghi”, hãy xác định:
+Instead of merely knowing "input has 10,000 records", identify:
 
-- Số biến quyết định, số lựa chọn mỗi biến.
-- Số ràng buộc và mức độ liên kết giữa chúng.
-- Giá trị lớn nhất của tham số số học.
-- Mật độ cạnh của đồ thị.
-- Có lặp lại những truy vấn tương tự không?
-- Có cấu trúc đặc biệt như cây, khoảng thời gian, đồ thị thưa, ngưỡng nhỏ không?
+- Number of decision variables, choices per variable.
+- Number of constraints and coupling density between them.
+- Maximum magnitude of numeric parameters.
+- Graph edge density.
+- Repeated similar queries?
+- Special structures like trees, intervals, sparse graphs, or small thresholds?
 
-Những đặc trưng này có thể quyết định khả năng dùng DP, bộ giải hay thuật toán chuyên biệt.
+These traits can determine whether DP, a solver, or a specialized algorithm applies.
 
-### 22.3. Tạo mẫu chuẩn và theo dõi tăng trưởng
+### 22.3. Create Representative Benchmarks and Track Scaling
 
-Một benchmark có ích nên:
+A useful benchmark should:
 
-1. Cố định phiên bản thuật toán, ngôn ngữ, thư viện và máy chạy.
-2. Chọn các bộ dữ liệu đại diện, không chỉ trường hợp thuận lợi.
-3. Tăng kích thước đầu vào và theo dõi thời gian/bộ nhớ.
-4. Ghi giá trị trung vị và phân vị phù hợp, không chỉ một lần đo.
-5. So sánh với đường tăng trưởng dự kiến, chẳng hạn `n\log n` hoặc `2^n`.
-6. Xem rủi ro khi dữ liệu tăng vượt hiện tại vài lần.
-7. Ghi các trường hợp timeout, out-of-memory và thất bại chức năng **riêng biệt**.
+1. Fix versions of the algorithm, language, libraries, and hardware.
+2. Pick representative datasets, not just favorable cases.
+3. Scale input size and track time/memory.
+4. Record medians and appropriate percentiles, not one run.
+5. Compare against expected growth curves, e.g., `n\log n` or `2^n`.
+6. Check risks if data grows several times beyond current scale.
+7. Record timeouts, out-of-memory errors, and functional failures **separately**.
 
-Không nên suy ra bậc độ phức tạp chính thức từ một vài điểm benchmark. Dữ liệu thực nghiệm giúp lập **dự báo vận hành**, còn phân tích thuật toán cho **giải thích cấu trúc**.
+Do not deduce formal complexity order from a few benchmark points. Empirical data informs **operational forecasting**, while algorithm analysis provides **structural explanation**.
 
-### 22.4. Phân biệt “đã tìm” và “đã chứng minh”
+### 22.4. Distinguish "Found" from "Proved"
 
-Với bộ giải tối ưu, một kết quả hữu ích có thể gồm:
+For optimization solvers, a useful output structure might look like:
 
 ~~~text
 status: FEASIBLE
@@ -1229,232 +1228,229 @@ time_limit_seconds: 30
 optimality_proved: false
 ~~~
 
-Ví dụ này có nghĩa đã tìm thấy một phương án chi phí 124 và chứng minh không phương án nào có thể rẻ hơn 118, nhưng **chưa chứng minh** có tồn tại hay không phương án chi phí 118–123. Không nên báo chi phí 124 là tối ưu.
+This means a valid solution of cost 124 was found and no solution can cost under 118, yet it **has not proved** whether a solution of cost 118–123 exists. Do not report 124 as optimal.
 
-Một báo cáo có cấu trúc rõ ràng giúp phần mềm tích hợp và người dùng không nhầm tính **tìm được nghiệm** với **tối ưu** hoặc **vô nghiệm**.
+Structured reporting prevents integrating software and users from mistaking **feasible found** for **optimal** or **infeasible**.
 
-## 23. Những nhầm lẫn phổ biến về P, NP, NP-hard và tính khả thi
+## 23. Common Misconceptions About P, NP, NP-hard, and Feasibility
 
-| Nhận định sai hoặc thiếu chính xác | Điều cần hiểu lại |
+| Inaccurate or incomplete claim | Better understanding |
 | --- | --- |
-| “NP nghĩa là Not Polynomial.” | NP = *Nondeterministic Polynomial time*; `P⊆NP`. |
-| “Bài toán thuộc NP chắc chắn khó.” | NP chứa cả các bài toán thuộc P; chưa biết `P=?NP`. |
-| “NP-complete là không quyết định được.” | Bài toán NP-complete **quyết định được**, ví dụ duyệt hữu hạn các chứng nhận. |
-| “NP-hard luôn nằm trong NP.” | NP-hard có thể là bài toán tối ưu, ngoài NP hoặc thậm chí không quyết định được. |
-| “Một chương trình chạy `2^n` nên bài toán không thể có thuật toán đa thức.” | Đó chỉ là một thuật toán đã biết; chưa phải cận dưới cho mọi thuật toán. |
-| “Có chứng nhận Có kiểm tra nhanh thì tìm chứng nhận cũng nhanh.” | Đây chính là loại câu hỏi liên quan tới P so với NP; không thể tự suy ra. |
-| “Chưa tìm thấy nghiệm trong 30 giây nghĩa là không có nghiệm.” | Có thể do timeout; cần phân biệt `UNKNOWN` và `INFEASIBLE`. |
-| “Đầu vào hữu hạn nên vét cạn luôn khả thi.” | Hữu hạn không đồng nghĩa chi phí nằm trong ngân sách. |
-| “Một thuật toán đa thức luôn nhanh hơn mọi thuật toán hàm mũ.” | Với kích thước đầu vào cụ thể, hằng số và bậc đa thức lớn có thể đảo thứ tự nhanh/chậm. |
-| “Nếu có tham số `T` và thời gian `O(nT)` thì thuật toán đa thức.” | Nếu `T` được mã hóa nhị phân, đây có thể chỉ là **giả đa thức**. |
-| “NP-hard chứng minh bằng cách quy giảm bài toán mới về SAT.” | Muốn chứng minh bài mới NP-hard, cần quy giảm **SAT hoặc bài đã biết NP-hard sang bài mới**. |
-| “Chứng minh NP-hard là đủ để gọi NP-complete.” | Còn phải chứng minh bài toán quyết định **thuộc NP**. |
-| “Solver SAT xử lý nhanh một triệu biến thì SAT thuộc P.” | Một benchmark không chứng minh thời gian đa thức trong trường hợp xấu nhất trên mọi đầu vào. |
-| “Dùng nhiều máy sẽ tự loại bỏ độ phức tạp hàm mũ.” | Song song hóa chỉ chia công việc theo tài nguyên; không tự đổi lớp phức tạp. |
-| “Hệ thống có Big-O tốt thì chắc chắn đáp ứng SLA.” | Còn RAM, I/O, cache, mạng, đồng thời, dữ liệu xấu và chi phí cố định. |
-| “TSP tối ưu là NP-complete.” | Theo định nghĩa chuẩn, **phiên bản quyết định** là NP-complete; **nhiệm vụ tối ưu** được gọi NP-hard. |
+| "NP means Not Polynomial." | NP = *Nondeterministic Polynomial time*; `P⊆NP`. |
+| "Any NP problem is definitely hard." | NP includes all P problems; `P=?NP` is open. |
+| "NP-complete means undecidable." | NP-complete problems are **decidable**, e.g., via finite certificate search. |
+| "NP-hard is always inside NP." | NP-hard can be optimization, outside NP, or even undecidable. |
+| "A `2^n` program means the problem has no polynomial algorithm." | That is only one known algorithm; not a lower bound for all algorithms. |
+| "Fast Yes verification means fast certificate finding." | That touches P vs. NP itself; cannot be inferred. |
+| "No solution found in 30s means none exists." | Could be a timeout; distinguish `UNKNOWN` from `INFEASIBLE`. |
+| "Finite input means brute force is always feasible." | Finite does not mean within resource budgets. |
+| "A polynomial algorithm always beats every exponential one." | At concrete sizes, large constants and exponents can reverse speed rankings. |
+| "Parameter `T` and `O(nT)` time means polynomial." | If `T` is binary-encoded, this may be only **pseudo-polynomial**. |
+| "Prove NP-hard by reducing the new problem to SAT." | To prove new problem NP-hard, reduce **SAT or a known NP-hard problem to the new problem**. |
+| "Proving NP-hard suffices for NP-complete." | Must also prove the decision problem **belongs to NP**. |
+| "SAT solver solves a million-variable case fast so SAT is in P." | A benchmark does not prove worst-case polynomial time over all inputs. |
+| "Many machines eliminate exponential complexity." | Parallelism divides work across resources; it does not change complexity class. |
+| "Good Big-O guarantees meeting SLA." | RAM, I/O, cache, network, concurrency, bad inputs, and fixed costs still apply. |
+| "Optimization TSP is NP-complete." | Standardly, the **decision version** is NP-complete; the **optimization task** is NP-hard. |
 
-### 23.1. Một thuật toán chạy nhanh không phủ nhận độ khó tổng quát
+### 23.1. One Fast Run Does Not Refute General Hardness
 
-Giả sử bộ giải SAT trả lời một công thức 100.000 biến trong 0,2 giây. Kết quả này chứng minh **bộ giải hiệu quả trên công thức đó**, không chứng minh SAT thuộc P.
+Suppose a SAT solver answers a 100,000-variable formula in 0.2 seconds. This proves **the solver is effective on that formula**, not that SAT is in P.
 
-Tương tự, khi một chương trình xử lý 10 triệu phần tử trong vài giây, ta cần biết liệu nó:
+Similarly, when a program processes 10 million elements in seconds, check whether it:
 
-- Đã giải **đúng bài toán tổng quát** chưa?
-- Có bỏ qua những ràng buộc khó không?
-- Có trả kết quả tối ưu hay chỉ một phương án?
-- Dùng bộ dữ liệu đặc biệt dễ không?
-- Có xử lý trường hợp vô nghiệm đầy đủ không?
-- Đo thời gian chuẩn bị, truyền dữ liệu và kết quả hay chỉ thời gian lõi?
+- Solved the **exact general problem**?
+- Skipped hard constraints?
+- Returned optimal vs. merely feasible solutions?
+- Used a specially easy dataset?
+- Handled infeasible cases completely?
+- Timed setup, data transfer, and outputs vs. core compute only?
 
-Những câu hỏi này giúp tránh đưa ra tuyên bố vượt quá bằng chứng.
+These questions keep claims within the evidence.
 
-### 23.2. Chưa có phản ví dụ hoặc chưa thấy timeout cũng chưa phải chứng minh
+### 23.2. No Counterexample or Timeout Yet Is Not a Proof
 
-Một triệu lần chạy thành công giúp tăng độ tin cậy thực nghiệm. Nhưng để kết luận **tính đúng tổng quát**, cần một đặc tả và lập luận phù hợp; để kết luận **bậc độ phức tạp trường hợp xấu nhất**, cần phân tích số bước/không gian theo cách mã hóa đầu vào.
+One million successful runs boost empirical confidence. Yet to conclude **general correctness**, a specification and proof are needed; to conclude **worst-case complexity order**, step/space analysis in input encoding is needed.
 
-Kiểm thử và benchmark rất quan trọng, nhưng chúng trả lời **câu hỏi thực nghiệm**, không tự thay thế định lý về P, NP hoặc tính đúng đắn.
+Testing and benchmarking are vital, yet they answer **empirical questions**, not replacing theorems on P, NP, or correctness.
 
-## 24. Bài tập vận dụng có gợi ý và lời giải
+## 24. Applied Exercises with Hints and Solutions
 
-### Bài 1. Phân biệt P với NP
+### Exercise 1. Distinguishing P from NP
 
-**Đề:** Một bài toán quyết định có thuật toán luôn dừng và chạy `O(n^3)` theo độ dài đầu vào. Nó thuộc lớp nào?
+**Prompt:** A decision problem has an always-halting `O(n^3)` algorithm in input length. Which class does it belong to?
 
-**Lời giải:** Thuộc **P**, do thuật toán xác định chạy trong thời gian đa thức. Vì `P⊆NP`, nó cũng thuộc **NP**. Không nên gọi nó là “không thuộc NP” chỉ vì có thuật toán nhanh.
+**Solution:** It belongs to **P**, having a deterministic polynomial-time algorithm. Since `P⊆NP`, it also belongs to **NP**. Do not say it is "outside NP" just because it has a fast algorithm.
 
-### Bài 2. Kiểm tra chứng nhận
+### Exercise 2. Verifying Certificates
 
-**Đề:** Cho đồ thị `G` và số `k`. Câu hỏi “có `k` đỉnh đôi một kề nhau không?” thuộc NP vì sao?
+**Prompt:** Given graph `G` and number `k`. Why is "are there `k` pairwise adjacent vertices?" in NP?
 
-**Lời giải:** Một chứng nhận Có là danh sách `k` đỉnh. Ta kiểm tra danh sách có đúng `k` đỉnh phân biệt và có cạnh giữa mọi cặp đỉnh trong danh sách. Số cặp cần kiểm tra tối đa `k(k−1)/2`, và kiểm tra cạnh là đa thức với biểu diễn phù hợp. Vì vậy chứng nhận có kích thước đa thức và xác minh được trong đa thức, nên CLIQUE thuộc NP.
+**Solution:** A Yes certificate is a list of `k` vertices. Check that the list has exact `k` distinct vertices and an edge exists between every pair in the list. At most `k(k−1)/2` pairs are checked, and edge checks are polynomial under suitable representations. Hence certificates have polynomial size and polynomial verification, placing CLIQUE in NP.
 
-### Bài 3. Bài toán có thể giải nhưng quá tốn công
+### Exercise 3. Solvable Yet Too Costly
 
-**Đề:** Một bài toán có `2^{55}` phương án ứng viên. Nếu máy lý tưởng kiểm tra `10^8` phương án/giây, mất bao lâu để duyệt hết?
+**Prompt:** A problem has `2^{55}` candidate solutions. If an ideal machine checks `10^8` candidates/sec, how long to check all?
 
-**Lời giải:** Có `2^{55}=36\,028\,797\,018\,963\,968` phương án. Thời gian lý tưởng:
+**Solution:** There are `2^{55}=36\,028\,797\,018\,963\,968` candidates. Ideal time:
 
 \[
 \frac{2^{55}}{10^8}
-\approx 360\,287\,970\text{ giây}
-\approx 11{,}4\text{ năm}.
+\approx 360\,287\,970\text{ seconds}
+\approx 11.4\text{ years}.
 \]
 
-Đây là ước lượng cực kỳ lạc quan, chưa tính chi phí thật của một phép kiểm tra. Số trường hợp vẫn **hữu hạn**, nên không thể kết luận bài toán không quyết định được.
+This is an ultra-optimistic estimate omitting the real cost per check. Yet the case count is **finite**, so the problem cannot be called undecidable.
 
-### Bài 4. Hướng quy giảm
+### Exercise 4. Reduction Direction
 
-**Đề:** Đã biết `A` NP-complete, có quy giảm `A≤ₚB` và `B∈NP`. Kết luận gì?
+**Prompt:** Given `A` is NP-complete, reduction `A≤ₚB` holds, and `B∈NP`. What can we conclude?
 
-**Lời giải:** Do `A` NP-complete, mọi bài toán trong NP đều quy giảm về `A`. Ghép với `A≤ₚB` cho phép quy giảm mọi bài toán NP về `B`, nên `B` NP-hard. Kết hợp `B∈NP`, suy ra **`B` NP-complete**.
+**Solution:** Since `A` is NP-complete, every problem in NP reduces to `A`. Composing with `A≤ₚB` reduces every NP problem to `B`, making `B` NP-hard. Combined with `B∈NP`, conclude **`B` is NP-complete**.
 
-### Bài 5. Quy giảm ngược
+### Exercise 5. Reverse Reduction
 
-**Đề:** Đã biết `A` NP-complete và chỉ chứng minh được `B≤ₚA`. Có thể kết luận `B` NP-hard không?
+**Prompt:** Given `A` is NP-complete and only `B≤ₚA` is proved. Can we conclude `B` is NP-hard?
 
-**Lời giải:** **Không.** Điều đó chỉ cho thấy `B` có thể được giải bằng bộ giải `A` sau bước chuyển đổi. Để chứng minh `B` NP-hard, cần chứng minh một bài toán đã biết NP-hard **quy giảm về `B`**, không phải chiều ngược lại.
+**Solution:** **No.** That only shows `B` can be solved using `A`'s solver after transformation. To prove `B` is NP-hard, you must reduce a known NP-hard problem **to `B`**, not the reverse direction.
 
-### Bài 6. Quyết định và tối ưu trong TSP
+### Exercise 6. Decision vs. Optimization in TSP
 
-**Đề:** Phân biệt câu “có hành trình chi phí ≤100 không?” và câu “tìm hành trình chi phí nhỏ nhất”.
+**Prompt:** Distinguish "is there a tour of cost ≤100?" from "find the minimum-cost tour".
 
-**Lời giải:** Câu đầu là bài toán **quyết định** và phiên bản TSP tổng quát tương ứng là **NP-complete**. Câu sau là nhiệm vụ **tối ưu**, thường gọi **NP-hard**. Nếu có bộ giải tối ưu, có thể so chi phí tối ưu với 100 để trả lời câu hỏi đầu.
+**Solution:** The first is a **decision** problem and general decision TSP is **NP-complete**. The second is an **optimization** task, commonly called **NP-hard**. With an optimization solver, comparing optimal cost against 100 answers the first question.
 
-### Bài 7. Subset Sum và mã nhị phân
+### Exercise 7. Subset Sum and Binary Encoding
 
-**Đề:** Một chương trình Subset Sum chạy `O(nT)` và dùng `O(T)` bộ nhớ, với `T` là một số nguyên nhập bằng hệ nhị phân. Có phải thuật toán thời gian đa thức theo số bit đầu vào không?
+**Prompt:** A Subset Sum program runs in `O(nT)` time and `O(T)` memory, where `T` is a binary-encoded input integer. Is it polynomial time in input bit count?
 
-**Lời giải:** **Không nhất thiết.** `T` có thể rất lớn dù biểu diễn chỉ cần `O(\log T)` bit. `O(nT)` là một độ phức tạp **giả đa thức**; khi `T` nhỏ nó có thể hiệu quả, nhưng không thể suy ra là đa thức theo độ dài bit của đầu vào tổng quát.
+**Solution:** **Not necessarily.** `T` can be huge even when represented in `O(\log T)` bits. `O(nT)` is **pseudo-polynomial** complexity; when `T` is small it can be efficient, yet cannot be called polynomial in general input bit length.
 
-### Bài 8. Giới hạn bộ nhớ
+### Exercise 8. Memory Limits
 
-**Đề:** Một thuật toán dùng ma trận `100\,000\times100\,000`, mỗi ô 8 byte. Hãy ước lượng bộ nhớ dữ liệu thô.
+**Prompt:** An algorithm uses a `100\,000\times100\,000` matrix, 8 bytes per cell. Estimate raw data memory.
 
-**Lời giải:**
+**Solution:**
 
 \[
-100\,000^2\times8=80\,000\,000\,000\text{ byte}\approx80\text{ GB}.
+100\,000^2\times8=80\,000\,000\,000\text{ bytes}\approx80\text{ GB}.
 \]
 
-Chưa tính overhead, vùng đệm và bản sao. Dù thuật toán có thể có thời gian đa thức, thiết kế này có thể **không khả thi về RAM** trên máy mục tiêu.
+Excluding overhead, buffers, and copies. Even if polynomial in time, this design may be **RAM-infeasible** on target hardware.
 
-### Bài 9. Nhận xét về một solver nhanh
+### Exercise 9. Commenting on a Fast Solver
 
-**Đề:** Một SAT solver giải 100 bài thử dưới 1 giây mỗi bài. Có thể tuyên bố “SAT thuộc P” không?
+**Prompt:** A SAT solver solves 100 test instances under 1 second each. Can we claim "SAT is in P"?
 
-**Lời giải:** Không. Đây là **bằng chứng hiệu năng thực nghiệm trên 100 đầu vào**. Để chứng minh SAT thuộc P cần một thuật toán quyết định thời gian đa thức **cho mọi đầu vào** theo định nghĩa. Điều này, nếu được chứng minh, sẽ kéo theo `P=NP`.
+**Solution:** No. That is **empirical performance evidence on 100 inputs**. Proving SAT is in P requires a polynomial-time decision algorithm **for all inputs** by definition. If proved, that would imply `P=NP`.
 
-### Bài 10. Xấp xỉ khác tối ưu
+### Exercise 10. Approximation Differs from Optimal
 
-**Đề:** Một thuật toán tối thiểu hóa có bảo đảm `ALG≤2OPT`. Với `OPT=50`, biết chắc điều gì về `ALG` nếu luôn trả nghiệm hợp lệ?
+**Prompt:** A minimization algorithm guarantees `ALG≤2OPT`. For `OPT=50`, what is known for sure about `ALG` if it always returns valid solutions?
 
-**Lời giải:** Nghiệm hợp lệ không thể có chi phí nhỏ hơn `OPT` theo định nghĩa tối ưu; cùng bảo đảm ta có:
+**Solution:** A valid solution cannot cost less than `OPT` by definition of optimum; combined with the guarantee:
 
 \[
 50\le ALG\le100.
 \]
 
-Không thể kết luận `ALG=50` hay thuật toán luôn tìm tối ưu.
+You cannot conclude `ALG=50` or that the algorithm always finds the optimum.
 
-### Bài 11. Kích thước tham số
+### Exercise 11. Parameter Size
 
-**Đề:** Một thuật toán có thời gian `O(2^k n^2)`. Nếu `k=8` cố định, thời gian theo `n` thuộc loại nào? Nếu `k=n` thì sao?
+**Prompt:** An algorithm takes `O(2^k n^2)` time. If `k=8` is fixed, what kind of time in `n` is it? What if `k=n`?
 
-**Lời giải:** Với `k=8`, hệ số `2^8=256` cố định, nên tăng trưởng theo `n` là `O(n^2)`. Nếu `k=n`, thời gian là `O(2^n n^2)`, tăng theo hàm mũ. Thuật toán thuộc dạng **FPT theo tham số k**, không nhất thiết đa thức theo kích thước đầu vào khi `k` tăng cùng `n`.
+**Solution:** With `k=8`, `2^8=256` is constant, so growth in `n` is `O(n^2)`. If `k=n`, time is `O(2^n n^2)`, exponential. The algorithm is **FPT in parameter k**, not necessarily polynomial in input size when `k` scales with `n`.
 
-### Bài 12. Chứng nhận vô nghiệm
+### Exercise 12. Certifying Infeasibility
 
-**Đề:** Một bộ giải xếp lịch chạy 60 giây, chưa tìm được lịch nào và trả `TIME_LIMIT`. Phần mềm có thể hiển thị “không có lịch hợp lệ” không?
+**Prompt:** A scheduling solver runs 60 seconds, finds no schedule, and returns `TIME_LIMIT`. Can the software display "no valid schedule exists"?
 
-**Lời giải:** Không. Hết hạn thời gian chỉ cho biết **chưa tìm thấy** trong ngân sách. Nếu chưa có bằng chứng vô nghiệm, nên dùng `UNKNOWN` hoặc trạng thái `TIME_LIMIT` cùng mô tả thích hợp.
+**Solution:** No. Timing out only shows **none was found** within budget. Without an infeasibility proof, show `UNKNOWN` or `TIME_LIMIT` with an appropriate description.
 
-### Bài 13. Weighted interval scheduling
+### Exercise 13. Weighted Interval Scheduling
 
-**Đề:** Thuật toán tham lam “chọn hoạt động kết thúc sớm nhất” không tối ưu khi có trọng số. Có phải bài toán lập lịch khoảng có trọng số là NP-hard không?
+**Prompt:** The greedy rule "pick earliest-finishing activity" is suboptimal with weights. Is weighted interval scheduling NP-hard?
 
-**Lời giải:** Không thể suy ra như vậy. **Weighted interval scheduling** có quy hoạch động đa thức trên các khoảng đã được mô hình hóa, ví dụ `O(n\log n)` sau sắp xếp và tìm tiền nhiệm tương thích. Thất bại của **một lựa chọn tham lam** không chứng minh bài toán khó.
+**Solution:** That cannot be inferred. **Weighted interval scheduling** has polynomial dynamic programming on modeled intervals, e.g., `O(n\log n)` after sorting and binary-searching compatible predecessors. Failure of **one greedy choice** does not prove a problem hard.
 
-### Bài 14. Trường hợp đặc biệt và chứng minh tổng quát
+### Exercise 14. Special Cases vs. General Proofs
 
-**Đề:** Một bài toán NP-complete có thể được giải rất nhanh khi đầu vào là đồ thị cây. Điều này có mâu thuẫn với tính NP-complete không?
+**Prompt:** An NP-complete problem can be solved very quickly when input graphs are trees. Does this contradict NP-completeness?
 
-**Lời giải:** Không. Phân loại NP-complete áp dụng cho **toàn bộ miền đầu vào** của bài toán đã định nghĩa. Nếu giới hạn miền vào một họ có cấu trúc đặc biệt, ta đang xét **bài toán hẹp hơn**, có thể có thuật toán hiệu quả. Phải xét từng bài toán cụ thể để xác nhận thuật toán trên đồ thị cây.
+**Solution:** No. NP-completeness applies to the **entire input domain** of the defined problem. Restricting inputs to a specially structured family examines a **narrower problem**, which can have efficient algorithms. Each specific problem must be analyzed to confirm a tree algorithm.
 
-### Bài 15. Bài toán đếm
+### Exercise 15. Counting Problems
 
-**Đề:** Người dùng yêu cầu “đếm số lịch học hợp lệ”, thay vì chỉ hỏi có hay không một lịch hợp lệ. Có được mặc định nói bài toán đếm thuộc NP không?
+**Prompt:** Users ask to "count valid schedules" instead of asking whether a valid schedule exists. Can we automatically say the counting problem is in NP?
 
-**Lời giải:** Không. NP được định nghĩa chuẩn cho **bài toán quyết định**. Đếm số nghiệm có thể được phân tích bằng các lớp như `#P` trong ngữ cảnh phù hợp. Cần xác định lại loại đầu ra và kiểu thuật toán trước khi gán nhãn.
+**Solution:** No. NP is defined standardly for **decision problems**. Counting solutions is analyzed using classes like `#P` in appropriate contexts. Re-check output type and algorithm class before labeling.
 
-## 25. Checklist đánh giá tính khả thi trước khi triển khai
+## 25. Pre-Deployment Feasibility Checklist
 
-Khi gặp bài toán mới, có thể đi theo 15 bước ngắn sau:
+When encountering a new problem, follow these 15 short steps:
 
-1. **Đầu ra cần gì?** Có/Không, một nghiệm, nghiệm tối ưu hay số lượng nghiệm?
-2. **Miền đầu vào ra sao?** Hữu hạn, dữ liệu có trọng số, cho phép số âm, đồ thị có hướng?
-3. **Kích thước đo bằng gì?** Số bit, số đỉnh, số cạnh, số biến, giá trị số hay số ràng buộc?
-4. **Có thuật toán đa thức đã biết không?** BFS, DFS, sắp xếp, quy hoạch động cấu trúc, cây khung?
-5. **Nếu không, có biết bài toán thuộc NP không?** Chứng nhận Có là gì và kiểm tra trong bao lâu?
-6. **Có kết quả NP-hard/NP-complete đáng tin không?** Phải xét đúng phiên bản bài toán và chiều quy giảm.
-7. **Phát biểu “khó” là đã chứng minh hay chỉ chưa có thuật toán nhanh?** Đừng ngầm giải quyết `P=?NP`.
-8. **Có điều kiện đặc biệt để khai thác không?** Cây, khoảng, đồ thị thưa, ít ràng buộc khó, tham số nhỏ?
-9. **Có thuật toán giả đa thức không?** Giá trị `T` nhỏ hay lớn theo dữ liệu thật?
-10. **Cần lời giải chính xác hay đủ tốt?** Nếu đủ tốt, có bảo đảm xấp xỉ phù hợp không?
-11. **Có thể dùng solver hoặc nhánh-cận?** Cần cận, chứng nhận tối ưu hay chỉ nghiệm hợp lệ?
-12. **Đã xét bộ nhớ và I/O chưa?** Ma trận lớn có vượt RAM? Dữ liệu có qua mạng nhiều lần?
-13. **Đã benchmark với dữ liệu khó và dữ liệu thật chưa?** Cần xem cả đuôi độ trễ và timeout.
-14. **Kết quả được báo thế nào?** Phân biệt `FEASIBLE`, `OPTIMAL`, `INFEASIBLE`, `UNKNOWN`.
-15. **Điều gì sẽ xảy ra khi dữ liệu gấp 2–10 lần?** Có kế hoạch theo dõi và giới hạn tài nguyên?
+1. **What output is needed?** Yes/No, one solution, optimal solution, or solution count?
+2. **What is the input domain?** Finite, weighted, negative values allowed, directed graph?
+3. **How is size measured?** Bits, vertices, edges, variables, numeric values, or constraints?
+4. **Is a polynomial algorithm known?** BFS, DFS, sorting, structured DP, spanning trees?
+5. **If not, is the problem in NP?** What is a Yes certificate and how fast is verification?
+6. **Are there reliable NP-hard/NP-complete results?** Check exact problem version and reduction direction.
+7. **Is "hard" proved or merely lacking a known fast algorithm?** Never implicitly settle `P=?NP`.
+8. **Are there special conditions to exploit?** Trees, intervals, sparse graphs, few hard constraints, small parameters?
+9. **Is there a pseudo-polynomial algorithm?** Is `T` small or large on real data?
+10. **Is an exact answer needed or good enough?** If good enough, are approximation guarantees available?
+11. **Can a solver or branch-and-bound help?** Need bounds, optimality proof, or just feasibility?
+12. **Checked memory and I/O?** Will big matrices blow RAM? Will data cross the network repeatedly?
+13. **Benchmarked on hard and real data?** Inspect tail latency and timeouts too.
+14. **How are results reported?** Distinguish `FEASIBLE`, `OPTIMAL`, `INFEASIBLE`, `UNKNOWN`.
+15. **What happens at 2–10× data scale?** Have monitoring and resource caps ready?
 
-### 25.1. Sơ đồ chọn hướng giải
+### 25.1. Solution-Selection Flowchart
 
 ~~~text
-               Phát biểu bài toán rõ ràng
-                          |
-                          v
-              Xác định dạng đầu ra
-               /          |         \
-         Có/Không       Tìm kiếm    Tối ưu/Đếm
-              \           |         /
-               \          |        /
-                v         v       v
-               Phân tích kích thước đầu vào
-                          |
-                          v
-           Có thuật toán đa thức phù hợp?
-                   /                \
-                 Có                 Chưa biết/Không
-                 |                       |
-                 v                       v
-         Triển khai + đo          Xét cấu trúc đặc biệt
-         CPU, RAM, I/O             và tham số nhỏ
-                                         |
-                                         v
-                             Chọn đúng mục tiêu:
-                             - chính xác / solver
-                             - giả đa thức / FPT
-                             - xấp xỉ / heuristic
-                             - thay đổi ràng buộc
-                                         |
-                                         v
-                           Báo trạng thái và phạm vi
-                           bảo đảm một cách chính xác
+                 Clear problem statement
+                           |
+                           v
+                  Identify output type
+               /           |          \
+           Yes/No        Search     Optimize/Count
+               \           |          /
+                \          |         /
+                 v         v        v
+                 Analyze input size
+                           |
+                           v
+          Suitable polynomial algorithm exists?
+                    /               \
+                  Yes               Unknown/No
+                  |                     |
+                  v                     v
+          Implement + measure     Examine special structure
+          CPU, RAM, I/O            and small parameters
+                                        |
+                                        v
+                              Pick right objective:
+                              - exact / solver
+                              - pseudo-poly / FPT
+                              - approx / heuristic
+                              - revise constraints
+                                        |
+                                        v
+                           Report status and guarantee
+                               scope accurately
 ~~~
 
-Không được hiểu nhánh “Chưa biết/Không” là đã chứng minh không tồn tại thuật toán đa thức: phần lớn thời gian ta chỉ đang **chưa biết thuật toán phù hợp hoặc thiếu nguồn lực**, và phải giữ thái độ chính xác về mức độ chắc chắn.
+Do not read "Unknown/No" as proved nonexistence of a polynomial algorithm: most often we simply **do not yet know a suitable algorithm or lack resources**, and must stay precise about certainty levels.
 
-## 26. Tổng kết: lớp độ phức tạp là bản đồ, không phải đồng hồ bấm giờ
+## 26. Summary: Complexity Classes Are a Map, Not a Stopwatch
 
-Ba ý quan trọng nhất:
+Three key points:
 
-**Thứ nhất, `P` nói về các bài toán quyết định có thuật toán xác định thời gian đa thức; `NP` nói về những bài toán quyết định mà chứng nhận Có có thể kiểm tra trong thời gian đa thức.** Ta biết `P⊆NP`, nhưng chưa biết `P=NP` hay `P≠NP`.
+**First, `P` concerns decision problems with deterministic polynomial-time algorithms; `NP` concerns decision problems whose Yes certificates are verifiable in polynomial time.** We know `P⊆NP`, yet do not know whether `P=NP` or `P≠NP`.
 
-**Thứ hai, `NP-hard` là một khẳng định về độ khó tương đối qua quy giảm, còn `NP-complete` nghĩa là đồng thời NP-hard và thuộc NP.** Nhiệm vụ tối ưu có thể NP-hard mà không phải bài toán quyết định; một bài toán NP-complete vẫn **quyết định được** và có thể giải chính xác bằng thuật toán hữu hạn.
+**Second, `NP-hard` is a claim of relative hardness via reductions, while `NP-complete` means both NP-hard and in NP.** Optimization tasks can be NP-hard without being decision problems; an NP-complete problem remains **decidable** and exactly solvable by finite algorithms.
 
-**Thứ ba, “khả thi thực tế” phụ thuộc vào đặc tả, độ lớn và cấu trúc dữ liệu, thuật toán đã chọn, ngân sách CPU/RAM/I/O/mạng, cũng như mức độ bảo đảm cần thiết.** Bài toán thuộc P vẫn có thể quá đắt khi kích thước lớn; bài toán NP-complete vẫn có thể được solver giải nhanh trên nhiều trường hợp thực tế.
+**Third, "practical feasibility" depends on specifications, data size and structure, chosen algorithms, CPU/RAM/I/O/network budgets, and required guarantee levels.** A problem in P can still be too expensive at large scale; an NP-complete problem can still be solved quickly by solvers on many real-world instances.
 
-Khi thiết kế một hệ thống, hãy kết hợp **phân tích lý thuyết** với **các trường hợp biên, đo đạc và ràng buộc nghiệp vụ**, đồng thời báo cáo rõ bạn đã chứng minh tối ưu, đã tìm một nghiệm hợp lệ, hay chưa thể kết luận trong thời hạn hiện có. Hiểu đúng P, NP, NP-complete và NP-hard giúp người học lựa chọn giải thuật có cơ sở, tránh những tuyên bố vượt quá bằng chứng và phân bổ tài nguyên kỹ thuật hiệu quả hơn.
-
-
-
+When designing a system, combine **theoretical analysis** with **edge cases, measurements, and business constraints**, and clearly report whether you proved optimality, found a valid solution, or could not conclude within the current time limit. Properly understanding P, NP, NP-complete, and NP-hard helps learners choose algorithms on solid foundations, avoid claims beyond the evidence, and allocate engineering resources more effectively.

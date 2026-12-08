@@ -1,23 +1,23 @@
-# Tên miền, SAN và kiểm tra chứng chỉ máy chủ
+# Domain Names, SAN, and Server Certificate Verification
 
-Khi người dùng truy cập **https://api.example.com**, trình duyệt không chỉ cần thiết lập được một kết nối mã hóa với Apache Tomcat hoặc reverse proxy phía trước. Nó còn phải xác minh rằng **chứng chỉ máy chủ được trình ra thực sự hợp lệ cho tên api.example.com**.
+When a user visits **https://api.example.com**, the browser must do more than establish an encrypted connection to Apache Tomcat or a reverse proxy in front of it. It must also verify that **the presented server certificate is genuinely valid for the name api.example.com**.
 
-Tên miền trong URL, bản ghi DNS, **Server Name Indication (SNI)** trong TLS, trường **Subject Alternative Name (SAN)** của chứng chỉ và cấu hình Host/Connector trong Tomcat có liên quan chặt chẽ, nhưng chúng **không cùng một chức năng**. Hiểu sai một mắt xích có thể dẫn tới lỗi *hostname mismatch*, chứng chỉ của website khác, vòng lặp chuyển hướng HTTPS hoặc một kết nối được mã hóa nhưng chưa được xác thực đúng máy chủ.
+The domain name in the URL, DNS records, **Server Name Indication (SNI)** in TLS, the certificate's **Subject Alternative Name (SAN)** field, and Host/Connector configuration in Tomcat are closely linked, yet they **do not perform the same function**. Misunderstanding one link in this chain can cause *hostname mismatch* errors, certificates from another website being served, HTTPS redirect loops, or an encrypted connection that has not authenticated the right server.
 
-Bài này nằm trong chương **HTTPS và TLS** của module học kiến trúc, cấu hình và vận hành Apache Tomcat. Sau khi học, người đọc cần phân biệt được DNS/SNI/SAN, hiểu cách client xác minh danh tính máy chủ, biết cấu hình chứng chỉ cho nhiều tên miền và có thể tự chẩn đoán sự cố chứng chỉ khi triển khai WAR phía sau Tomcat, load balancer hoặc reverse proxy.
+This lesson belongs to the **HTTPS and TLS** chapter of the module covering Apache Tomcat architecture, configuration, and operations. After completing it, you should be able to distinguish DNS/SNI/SAN, understand how clients verify server identity, configure certificates for multiple domains, and troubleshoot certificate issues when deploying WARs behind Tomcat, load balancers, or reverse proxies.
 
-## 1. Bốn khái niệm không được đánh đồng
+## 1. Four Concepts Not to Conflate
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| Tên miền trong URL | Client muốn kết nối tới danh tính dịch vụ nào? | api.example.com |
-| DNS | Tên đó được phân giải tới địa chỉ mạng nào? | 192.0.2.10 |
-| TLS SNI | Client báo cho TLS server biết muốn truy cập tên nào trước khi nhận chứng chỉ? | api.example.com |
-| Certificate SAN | Chứng chỉ được CA xác nhận áp dụng cho các danh tính nào? | DNS:api.example.com |
+| Domain name in URL | Which service identity does the client intend to reach? | api.example.com |
+| DNS | Which network address does that name resolve to? | 192.0.2.10 |
+| TLS SNI | Which name does the client tell the TLS server it wants before receiving a certificate? | api.example.com |
+| Certificate SAN | Which identities did the CA certify this certificate for? | DNS:api.example.com |
 
-Trong hầu hết kết nối HTTPS, **reference hostname** để kiểm tra chứng chỉ lấy từ hostname của URL ban đầu (hoặc tên đích HTTPS mà ứng dụng thực sự yêu cầu), **không** lấy từ IP sau khi phân giải DNS.
+In nearly all HTTPS connections, the **reference hostname** used to verify the certificate comes from the original URL's hostname (or the target HTTPS name the application explicitly requests), **not** from the IP returned by DNS resolution.
 
-Ví dụ:
+Example:
 
 ~~~text
 URL:               https://api.example.com/orders
@@ -28,25 +28,25 @@ Certificate SAN:    DNS:api.example.com
 HTTP Host:          api.example.com
 ~~~
 
-Các giá trị này thường khớp về tên, nhưng giữ vai trò độc lập:
+These values often match by name, but retain independent roles:
 
-- DNS giúp tìm địa chỉ để mở TCP connection.
-- SNI giúp server chọn cấu hình TLS và chứng chỉ phù hợp.
-- SAN cung cấp danh tính mà chứng chỉ được cấp.
-- Host hoặc HTTP/2 **:authority** phục vụ định tuyến request ở tầng HTTP.
-- Client quyết định có **chấp nhận chứng chỉ cho hostname đang truy cập** hay không.
+- DNS locates the address to open a TCP connection.
+- SNI helps the server choose the matching TLS configuration and certificate.
+- SAN provides the identities for which the certificate was issued.
+- `Host` or HTTP/2 **:authority** routes the request at the HTTP layer.
+- The client decides whether to **accept the certificate for the accessed hostname**.
 
-**DNS trả về IP đúng không chứng minh chứng chỉ đúng.** Một IP có thể phục vụ nhiều website; cùng một website có thể dùng nhiều IP.
+**DNS returning the right IP does not prove the certificate is right.** One IP can serve many websites; a single website can span many IPs.
 
-## 2. Luồng một kết nối HTTPS từ tên miền đến Servlet
+## 2. Flow of an HTTPS Connection from Domain Name to Servlet
 
-Giả sử ứng dụng Orders chạy trong Tomcat dưới Context path **/orders**, client gọi:
+Suppose the Orders application runs in Tomcat under Context path **/orders**, and a client calls:
 
 ~~~text
 https://api.example.com/orders/api/items
 ~~~
 
-Luồng đơn giản hóa:
+Simplified flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -59,15 +59,15 @@ sequenceDiagram
     D-->>C: IP 192.0.2.10
     C->>T: TCP connection + TLS ClientHello (SNI api.example.com)
     T-->>C: Certificate chain + TLS handshake
-    C->>C: Kiểm tra chain, thời hạn, mục đích, SAN
-    C->>T: HTTP request với Host / :authority
-    T->>A: Định tuyến đến /orders
+    C->>C: Verify chain, validity, purpose, SAN
+    C->>T: HTTP request with Host / :authority
+    T->>A: Route to /orders
     A-->>C: HTTPS response
 ~~~
 
-Chi tiết handshake TLS 1.2/1.3 khác nhau; sơ đồ chỉ nêu thứ tự chức năng quan trọng.
+TLS 1.2 and 1.3 handshake details differ; the diagram only illustrates the key functional sequence.
 
-Đường đi có thể thay đổi khi có reverse proxy:
+The path changes when a reverse proxy sits in front:
 
 ~~~mermaid
 flowchart LR
@@ -77,20 +77,20 @@ flowchart LR
     Tomcat["Tomcat backend<br/>Connector + Context"]
 
     Client --> DNS
-    Client -->|"TLS, kiểm tra SAN của cert proxy"| Proxy
-    Proxy -->|"HTTP hoặc HTTPS backend"| Tomcat
+    Client -->|"TLS, verifies proxy cert SAN"| Proxy
+    Proxy -->|"HTTP or HTTPS backend"| Tomcat
 ~~~
 
-Trong trường hợp TLS kết thúc tại proxy, **chứng chỉ mà client phải kiểm tra là chứng chỉ của proxy**, không phải chứng chỉ của Tomcat backend. Nếu proxy thiết lập HTTPS thứ hai đến Tomcat, proxy lại đóng vai **TLS client** và phải xác thực chứng chỉ backend theo tên backend mà nó yêu cầu.
+When TLS terminates at the proxy, **the certificate the client must verify is the proxy's certificate**, not Tomcat's backend certificate. If the proxy opens a second HTTPS connection to Tomcat, the proxy acts as a **TLS client** and must validate the backend certificate against the backend name it requests.
 
-## 3. Subject Alternative Name (SAN) là gì?
+## 3. What Is Subject Alternative Name (SAN)?
 
-**Subject Alternative Name** là extension X.509 trong chứng chỉ. Nó có thể chứa nhiều danh tính, trong đó hai loại đặc biệt quan trọng với HTTPS:
+**Subject Alternative Name** is an X.509 extension inside a certificate. It can hold multiple identities, two of which are especially important for HTTPS:
 
-- **dNSName**: tên DNS, ví dụ api.example.com.
-- **iPAddress**: địa chỉ IP, ví dụ 192.0.2.10 hoặc địa chỉ IPv6.
+- **dNSName**: DNS name, e.g., `api.example.com`.
+- **iPAddress**: IP address, e.g., `192.0.2.10` or an IPv6 address.
 
-Ví dụ chứng chỉ:
+Certificate example:
 
 ~~~text
 Subject: CN=api.example.com
@@ -100,68 +100,68 @@ X509v3 Subject Alternative Name:
     DNS:admin.example.net
 ~~~
 
-Một chứng chỉ có thể hợp lệ cho **nhiều tên miền khác nhau** khi các tên đó được liệt kê hợp lệ trong SAN và chứng chỉ vượt qua những kiểm tra còn lại.
+A single certificate can be valid for **multiple different domains** when all those names are legitimately listed in the SAN and the certificate passes all other checks.
 
-### 3.1. CN và SAN không giống nhau
+### 3.1. CN and SAN Are Not the Same
 
-Trong các hệ thống cũ, trường **Common Name (CN)** trong Subject từng được dùng làm tên máy chủ. Tuy nhiên, xác minh hostname HTTPS hiện đại phải dựa vào danh tính thích hợp trong **SAN**; không nên dựa vào fallback từ CN.
+In older systems, the **Common Name (CN)** field in the Subject was once used as the server hostname. However, modern HTTPS hostname verification must rely on an appropriate identity in the **SAN**; do not rely on CN fallback.
 
-Ví dụ cấu hình có vấn đề:
+Problematic configuration example:
 
 ~~~text
 Subject: CN=api.example.com
-Subject Alternative Name: không có
+Subject Alternative Name: none
 ~~~
 
-Một số client legacy có thể chấp nhận CN trong điều kiện hạn chế, nhưng nhiều client hiện đại, chính sách PKI công cộng và công cụ kiểm tra yêu cầu SAN.
+Some legacy clients might accept CN under limited conditions, yet modern clients, public PKI policies, and verification tools require SAN.
 
-**Quy tắc triển khai:** đưa mọi tên DNS cần phục vụ vào SAN của chứng chỉ được phát hành, kể cả khi CN đã chứa một tên giống vậy.
+**Deployment rule:** include every DNS name to be served in the issued certificate's SAN, even if CN already holds one of those names.
 
-### 3.2. SAN có thể chứa nhiều kiểu tên khác
+### 3.2. SAN Can Hold Other Name Types
 
-X.509 cũng hỗ trợ các dạng tên khác như URI, email hoặc otherName. Với HTTPS thông thường, việc kiểm tra hostname sử dụng **dNSName** cho tên miền và **iPAddress** cho IP literal.
+X.509 also supports other name forms like URI, email, or `otherName`. For standard HTTPS, hostname verification uses **dNSName** for domain names and **iPAddress** for IP literals.
 
-Không mặc định xem một giá trị URI hoặc email trong SAN là sự thay thế cho dNSName. Quy tắc so khớp phụ thuộc vào loại reference identity và giao thức ứng dụng.
+Do not assume a URI or email entry in the SAN substitutes for `dNSName`. Matching rules depend on the reference identity type and application protocol.
 
-### 3.3. SAN thuộc về chứng chỉ được phát hành
+### 3.3. SAN Belongs to the Issued Certificate
 
-Khi tạo Certificate Signing Request (CSR), người quản trị có thể yêu cầu SAN. Nhưng **CA là bên quyết định nội dung của chứng chỉ cuối cùng** theo chính sách và quy trình xác minh tên miền.
+When generating a Certificate Signing Request (CSR), administrators can request SANs. However, **the CA decides the final certificate contents** based on policy and domain validation.
 
-Do đó:
+Therefore:
 
-1. Kiểm tra SAN trong CSR trước khi gửi.
-2. Kiểm tra SAN trong chứng chỉ thực tế CA trả về.
-3. Kiểm tra chứng chỉ thực tế TLS endpoint đang phục vụ.
+1. Check SANs in the CSR before submitting.
+2. Check SANs in the actual certificate returned by the CA.
+3. Check the certificate actually served by the live TLS endpoint.
 
-CSR đúng **không đảm bảo** server đang chạy đúng chứng chỉ mới.
+A correct CSR **does not guarantee** the server is serving the right new certificate.
 
-## 4. Quy tắc so khớp hostname với SAN
+## 4. Rules for Matching Hostnames Against SAN
 
-Ví dụ client truy cập **https://api.example.com**. Client cần tìm một danh tính DNS phù hợp trong SAN của leaf certificate.
+Suppose a client accesses **https://api.example.com**. The client searches for a matching DNS identity in the leaf certificate's SAN.
 
-### 4.1. Tên miền thông thường
+### 4.1. Standard Domain Names
 
 ~~~text
 URL:        https://api.example.com/
 SAN:        DNS:api.example.com
-Kết quả:    Phù hợp
+Result:     Match
 ~~~
 
-Tên DNS được so khớp theo quy tắc hostname tương ứng, thông thường không phân biệt chữ hoa/chữ thường của nhãn DNS.
+DNS names are matched according to standard hostname rules, normally case-insensitive across DNS labels.
 
-Ví dụ không phù hợp:
+Non-matching example:
 
 ~~~text
 URL:        https://api.example.com/
 SAN:        DNS:www.example.com
-Kết quả:    Không phù hợp
+Result:     Mismatch
 ~~~
 
-Chứng chỉ hợp lệ với **www.example.com** không tự động hợp lệ với **api.example.com** chỉ vì hai tên cùng thuộc example.com.
+A certificate valid for **www.example.com** is not automatically valid for **api.example.com** just because both belong to `example.com`.
 
-### 4.2. Đổi tên miền phụ không tự động được chấp nhận
+### 4.2. Changing Subdomains Is Not Automatically Accepted
 
-Các tên sau là những danh tính khác nhau:
+The following names are distinct identities:
 
 ~~~text
 example.com
@@ -171,105 +171,105 @@ internal.api.example.com
 example.net
 ~~~
 
-Nếu ứng dụng công khai đồng thời nhiều hostname, cần liệt kê từng tên trong SAN hoặc dùng wildcard phù hợp với chính sách chứng chỉ.
+If an application exposes multiple hostnames simultaneously, list each name in the SAN or use a wildcard matching certificate policy.
 
-Nếu server redirect từ **example.com** sang **www.example.com**, client cần xác thực kết nối HTTPS tới tên đầu tiên trước khi nhận được redirect. Không thể sử dụng redirect để "bỏ qua" lỗi chứng chỉ của tên gốc.
+If the server redirects **example.com** to **www.example.com**, the client must still verify the HTTPS connection to the first name before receiving the redirect. You cannot use a redirect to "skip" certificate errors on the original name.
 
-### 4.3. Port, path và query không nằm trong SAN DNS matching
+### 4.3. Port, Path, and Query Are Excluded from SAN DNS Matching
 
-Với URL:
+For the URL:
 
 ~~~text
 https://api.example.com:8443/orders?status=open
 ~~~
 
-Reference hostname vẫn là **api.example.com**. Port 8443, Context path /orders và query string không phải thành phần để so khớp DNS SAN.
+The reference hostname remains **api.example.com**. Port `8443`, Context path `/orders`, and the query string are not part of DNS SAN matching.
 
-Một chứng chỉ hợp lệ cho api.example.com có thể dùng ở cổng 443 hoặc 8443 nếu server được cấu hình đúng và chứng chỉ được client tin cậy.
+A certificate valid for `api.example.com` can be used on port 443 or 8443 as long as the server is configured properly and trusted by the client.
 
-### 4.4. Tên miền quốc tế (IDN)
+### 4.4. Internationalized Domain Names (IDN)
 
-Tên Unicode có thể cần chuyển sang dạng DNS ASCII tương thích **IDNA (A-label/punycode)** trước khi kiểm tra danh tính. Client và CA cần thực hiện canonicalization theo quy tắc áp dụng.
+Unicode names may need conversion to ASCII-compatible DNS **IDNA (A-label/punycode)** form before identity verification. Clients and CAs must apply canonicalization per applicable rules.
 
-Không so sánh một chuỗi Unicode hiển thị tùy ý với byte của chứng chỉ. Hãy dùng thư viện TLS/hostname verification tiêu chuẩn và kiểm tra tên A-label được cấp trong SAN khi điều tra lỗi IDN.
+Never compare an arbitrary rendered Unicode string byte-for-byte against certificate bytes. Use standard TLS/hostname verification libraries and inspect the issued A-label in the SAN when debugging IDN errors.
 
-## 5. Wildcard SAN: phạm vi và giới hạn
+## 5. Wildcard SAN: Scope and Limitations
 
-Một chứng chỉ có thể có:
+A certificate may contain:
 
 ~~~text
 Subject Alternative Name:
     DNS:*.example.com
 ~~~
 
-Theo quy tắc so khớp wildcard HTTPS thường được hỗ trợ, dấu * ở nhãn bên trái đại diện cho **một nhãn DNS**.
+Under commonly supported HTTPS wildcard matching rules, the `*` in the leftmost label represents **a single DNS label**.
 
-| Hostname client truy cập | SAN là DNS:*.example.com | Kết quả thường gặp |
+| Client Target Hostname | SAN is DNS:*.example.com | Typical Result |
 |---|---|---|
-| api.example.com | Khớp | Phù hợp |
-| www.example.com | Khớp | Phù hợp |
-| example.com | Không khớp | Thiếu tên gốc |
-| v1.api.example.com | Không khớp | Có hai nhãn bên trái |
-| api.example.net | Không khớp | Khác miền gốc |
+| api.example.com | Matches | Valid |
+| www.example.com | Matches | Valid |
+| example.com | Does not match | Missing apex domain |
+| v1.api.example.com | Does not match | Has two leftmost labels |
+| api.example.net | Does not match | Different base domain |
 
-Nếu muốn hỗ trợ cả apex domain và các subdomain một cấp, chứng chỉ có thể yêu cầu:
+To support both the apex domain and single-level subdomains, the certificate may need:
 
 ~~~text
 DNS:example.com
 DNS:*.example.com
 ~~~
 
-### 5.1. Không coi wildcard là quyền truy cập mọi miền
+### 5.1. Do Not Treat Wildcards as Blanket Domain Access
 
-Wildcard chỉ áp dụng cho phạm vi danh tính được phép và theo chính sách phát hành của CA. Các CA công cộng không cho phép tự do cấp wildcard ở public suffix, chẳng hạn toàn bộ một TLD.
+Wildcards apply only within permitted identity scopes and CA issuance policies. Public CAs forbid issuing unrestricted wildcards at public suffixes, such as an entire TLD.
 
-Hơn nữa, wildcard không thay thế DNS, SNI, HTTP routing hoặc kiểm soát quyền truy cập. Một chứng chỉ wildcard không tạo ra các virtual host hay endpoint tương ứng.
+Moreover, wildcards do not replace DNS, SNI, HTTP routing, or access control. A wildcard certificate does not create virtual hosts or endpoints.
 
-### 5.2. Rủi ro khi chia sẻ private key của wildcard
+### 5.2. Risk of Sharing a Wildcard Private Key
 
-Dùng cùng một wildcard certificate/private key cho nhiều dịch vụ giúp đơn giản hóa vận hành nhưng làm tăng **blast radius** khi private key bị lộ: nhiều hostname có thể bị ảnh hưởng.
+Using one wildcard certificate/private key across many services simplifies operations but widens the **blast radius** if the private key leaks: many hostnames are exposed.
 
-Nên cân nhắc:
+Consider:
 
-- Chỉ dùng wildcard nếu thực sự cần.
-- Giới hạn quyền truy cập private key.
-- Không sao chép private key đến quá nhiều máy không cần thiết.
-- Có chính sách rotate/revoke khi bị lộ.
-- Dùng chứng chỉ riêng cho những miền hoặc service có yêu cầu cô lập cao.
+- Using wildcards only when genuinely needed.
+- Restricting private key access permissions.
+- Avoiding copying the private key to more machines than necessary.
+- Maintaining rotation and revocation procedures if compromised.
+- Using dedicated certificates for domains or services needing strong isolation.
 
-## 6. Truy cập HTTPS bằng địa chỉ IP
+## 6. Accessing HTTPS by IP Address
 
-Khi URL chứa IP literal, client cần một danh tính IP phù hợp trong SAN loại **iPAddress**.
+When a URL contains an IP literal, the client expects a matching IP identity in a SAN of type **iPAddress**.
 
-Ví dụ:
+Example:
 
 ~~~text
 URL: https://192.0.2.10:8443/
 SAN: IP Address:192.0.2.10
-Kết quả: phù hợp về danh tính IP
+Result: matches IP identity
 ~~~
 
-Khác với:
+Contrast with:
 
 ~~~text
 URL: https://192.0.2.10:8443/
 SAN: DNS:api.example.com
-Kết quả: không phù hợp với IP literal
+Result: does not match IP literal
 ~~~
 
-Và:
+And:
 
 ~~~text
 URL: https://192.0.2.10:8443/
 SAN: DNS:192.0.2.10
-Kết quả: không phải IP SAN chuẩn cho IP literal
+Result: not a standard IP SAN for an IP literal
 ~~~
 
-Địa chỉ IP trong URL không được chuyển thành một tên miền qua reverse DNS để so khớp với DNS SAN theo cách tùy tiện. Nếu chứng chỉ dành cho api.example.com, hãy truy cập bằng **https://api.example.com** và điều chỉnh DNS/hosts/test routing thay vì bỏ kiểm tra hostname.
+An IP address in a URL is not converted to a domain name via reverse DNS to match a DNS SAN arbitrarily. If the certificate is for `api.example.com`, access it via **https://api.example.com** and adjust DNS/hosts/test routing instead of disabling hostname verification.
 
-### 6.1. Test tới IP cụ thể nhưng vẫn kiểm tra domain
+### 6.1. Testing a Specific IP While Preserving Domain Verification
 
-Khi cần kiểm thử một máy backend trước khi cập nhật DNS public, có thể dùng curl **--resolve**:
+When testing a backend machine before updating public DNS, use `curl` **--resolve**:
 
 ~~~bash
 curl --verbose \
@@ -277,95 +277,95 @@ curl --verbose \
   https://api.example.com:8443/health
 ~~~
 
-Cách này buộc kết nối đi đến IP được chỉ định nhưng **giữ hostname trong URL** cho TLS SNI, hostname verification và HTTP Host. Vì vậy có thể kiểm tra một TLS endpoint tại IP staging mà không cần tắt xác minh chứng chỉ.
+This forces the connection to the specified IP while **preserving the URL hostname** for TLS SNI, hostname verification, and HTTP `Host`. Thus you can test a staging IP's TLS endpoint without turning off certificate verification.
 
-Địa chỉ 192.0.2.10 thuộc dải dành cho tài liệu minh họa; phải thay bằng IP thử nghiệm thật trong môi trường của bạn.
+`192.0.2.10` is a documentation range address; replace it with an actual test IP in your environment.
 
-Đừng dùng tùy chọn bỏ xác minh chứng chỉ để coi bài kiểm tra là thành công.
+Never use flags that disable certificate verification just to mark a test as passing.
 
 ### 6.2. IPv6
 
-Với địa chỉ IPv6 literal trong URL, cú pháp URL có dấu ngoặc vuông quanh IP:
+For IPv6 literals in URLs, bracket the IP:
 
 ~~~text
 https://[2001:db8::10]:8443/
 ~~~
 
-Chứng chỉ phải có mục iPAddress tương ứng nếu client xác minh theo IP literal. Kiểm tra cả IPv4 và IPv6 khi cùng hostname có bản ghi A và AAAA; có trường hợp một tuyến hoặc một node phục vụ nhầm chứng chỉ.
+The certificate needs a matching `iPAddress` entry if clients verify against the IP literal. Test both IPv4 and IPv6 when a hostname has both A and AAAA records; one path or node can occasionally serve the wrong certificate.
 
-## 7. SNI giúp server chọn chứng chỉ, không thay thế kiểm tra SAN
+## 7. SNI Helps the Server Choose a Certificate, Not Replace SAN Verification
 
-**SNI (Server Name Indication)** là extension của TLS ClientHello. Nó cho phép client chỉ rõ tên host mong muốn trước khi server gửi chứng chỉ.
+**SNI (Server Name Indication)** is a TLS `ClientHello` extension allowing the client to indicate the desired hostname before the server sends its certificate.
 
-Điều này rất quan trọng khi nhiều tên miền chia sẻ một IP và cổng 443.
+This is essential when multiple domains share a single IP and port 443.
 
 ~~~mermaid
 flowchart TD
     OneIP["192.0.2.10:443"]
     CH1["ClientHello: SNI api.example.com"]
     CH2["ClientHello: SNI admin.example.net"]
-    C1["TLS certificate cho api.example.com"]
-    C2["TLS certificate cho admin.example.net"]
+    C1["TLS certificate for api.example.com"]
+    C2["TLS certificate for admin.example.net"]
 
     CH1 --> OneIP
     CH2 --> OneIP
-    OneIP -->|"Chọn cấu hình theo SNI"| C1
-    OneIP -->|"Chọn cấu hình theo SNI"| C2
+    OneIP -->|"Select config by SNI"| C1
+    OneIP -->|"Select config by SNI"| C2
 ~~~
 
-Các nhánh trong sơ đồ biểu diễn hai handshake độc lập, không phải một connection dùng hai chứng chỉ.
+The branches represent two independent handshakes, not one connection using two certificates.
 
-### 7.1. SNI và SAN có vai trò khác nhau
+### 7.1. SNI and SAN Have Distinct Roles
 
-- **SNI** là gợi ý tên máy chủ do client gửi đến TLS endpoint để chọn cấu hình.
-- **SAN** là danh tính được chứng chỉ khai báo.
-- **Hostname verification** là thao tác của client so khớp reference hostname với chứng chỉ được trình ra.
+- **SNI** is the hostname hint sent by the client to the TLS endpoint to select a configuration.
+- **SAN** is the identity declared inside the certificate.
+- **Hostname verification** is the client's step matching the reference hostname against the presented certificate.
 
-Server có thể chọn chứng chỉ dựa trên SNI, nhưng client vẫn phải từ chối chứng chỉ nếu không phù hợp với tên trong URL.
+The server may choose a certificate based on SNI, yet the client must still reject it if it does not match the URL hostname.
 
-### 7.2. Client không gửi SNI
+### 7.2. Clients That Omit SNI
 
-Một số client hoặc thư viện cũ có thể không gửi SNI. TLS endpoint khi ấy thường dùng **default certificate/default SSL host configuration**.
+Some older clients or libraries may not send SNI. The TLS endpoint then falls back to the **default certificate/default SSL host configuration**.
 
-Nếu default certificate không có SAN cho hostname mà client thực sự dùng, kết nối sẽ thất bại khi xác minh hostname.
+If the default certificate lacks a SAN for the hostname the client actually requested, hostname verification fails.
 
-Trong sản xuất:
+In production:
 
-- Có default certificate phù hợp với chính sách triển khai.
-- Không phụ thuộc vào client cũ không hỗ trợ SNI nếu hạ tầng nhiều tên miền bắt buộc SNI.
-- Kiểm tra tình huống có và không có SNI khi điều tra lỗi.
-- Không xem việc server vẫn hoàn tất TLS handshake là bằng chứng certificate validation đã pass.
+- Configure a default certificate aligned with deployment policy.
+- Do not rely on non-SNI legacy clients if a multi-domain setup requires SNI.
+- Test both with and without SNI when troubleshooting.
+- Never treat the server completing a TLS handshake as proof that certificate validation passed.
 
-## 8. Host của HTTP và SSLHostConfig của Tomcat khác nhau
+## 8. Tomcat HTTP Host vs. SSLHostConfig
 
-Tomcat có hai khái niệm dễ nhầm:
+Tomcat has two easily confused concepts:
 
-1. **SSLHostConfig** liên quan cấu hình TLS và việc chọn chứng chỉ theo SNI tại Connector.
-2. **Host** trong Engine/VirtualHost liên quan việc định tuyến request HTTP theo hostname.
+1. **SSLHostConfig** manages TLS settings and SNI-based certificate selection on a Connector.
+2. **Host** inside an Engine/VirtualHost routes HTTP requests by hostname.
 
-Ví dụ khái niệm:
+Conceptual flow:
 
 ~~~text
 TLS ClientHello SNI
        |
        v
-Connector / SSLHostConfig -> chọn certificate
+Connector / SSLHostConfig -> selects certificate
        |
        v
-Client xác minh certificate SAN
+Client verifies certificate SAN
        |
        v
-HTTP request Host hoặc HTTP/2 :authority
+HTTP request Host or HTTP/2 :authority
        |
        v
-Tomcat Engine / Host -> chọn web application Context
+Tomcat Engine / Host -> selects web application Context
 ~~~
 
-Không nên đặt tên host ở HTTP Host rồi kỳ vọng Tomcat tự tạo chứng chỉ với SAN tương ứng. Cũng không nên cho rằng cấu hình SSLHostConfig sẽ tự động khai báo web application hay Context path.
+Adding an HTTP `Host` name does not make Tomcat automatically generate a certificate with that SAN. Likewise, configuring an `SSLHostConfig` does not automatically deploy a web application or Context path.
 
-### 8.1. Ví dụ Connector có nhiều chứng chỉ
+### 8.1. Example Connector with Multiple Certificates
 
-Ví dụ minh họa cấu trúc trong **server.xml** cho Tomcat sử dụng JSSE/NIO:
+Illustrative **server.xml** structure for Tomcat using JSSE/NIO:
 
 ~~~xml
 <Connector
@@ -402,85 +402,85 @@ Ví dụ minh họa cấu trúc trong **server.xml** cho Tomcat sử dụng JSSE
 </Connector>
 ~~~
 
-Đây là **ví dụ cấu trúc**, không phải cấu hình production để copy nguyên văn. Phải thay các file keystore, alias/password nếu cần, TLS protocols/ciphers và chính sách secrets theo phiên bản Tomcat; tuyệt đối không để mật khẩu thực trong artifact công khai hoặc source control.
+This is a **structural example**, not a production config to copy verbatim. Replace keystore files, aliases/passwords as needed, TLS protocols/ciphers, and secret policies per your Tomcat version; never store real passwords in public artifacts or source control.
 
-Ba chứng chỉ tương ứng phải chứa SAN hợp lệ cho những hostname mà chúng phục vụ. Tên **hostName** của SSLHostConfig chỉ giúp Tomcat chọn cấu hình; nó **không thêm SAN vào chứng chỉ**.
+All three certificates must contain valid SANs for the hostnames they serve. The `SSLHostConfig` **hostName** attribute only tells Tomcat which config to pick; it **does not add a SAN to the certificate**.
 
-### 8.2. Kiểm tra cấu hình mặc định
+### 8.2. Checking Default Configuration
 
-Nếu client gửi SNI không phù hợp bất kỳ SSLHostConfig nào, Tomcat có thể sử dụng cấu hình mặc định theo quy tắc của Connector. Cần đảm bảo **defaultSSLHostConfigName** trỏ đúng cấu hình hiện có.
+If a client sends an SNI matching no `SSLHostConfig`, Tomcat falls back to the Connector's default config. Ensure **defaultSSLHostConfigName** points to a valid existing config.
 
-Việc sai default config thường chỉ lộ ra với client cũ, host chưa khai báo, một đường truy cập qua IP hoặc một tên alias mới.
+A misconfigured default often surfaces only with legacy clients, undeclared hosts, IP access, or a new alias.
 
-### 8.3. Không bỏ qua quyền truy cập keystore
+### 8.3. Do Not Overlook Keystore Permissions
 
-Keystore và private key cần:
+Keystores and private keys must:
 
-- Có thể đọc được bởi user chạy Tomcat.
-- Không được ghi/sửa tùy ý bởi tài khoản ứng dụng không liên quan.
-- Có backup/rotation an toàn.
-- Không lưu trong thư mục web có thể tải trực tiếp qua HTTP.
-- Được kiểm tra đúng alias, entry type và certificate chain.
+- Be readable by the user running Tomcat.
+- Not be writable/modifiable by unrelated application accounts.
+- Have secure backup and rotation procedures.
+- Never sit in a web directory directly downloadable over HTTP.
+- Be verified for the right alias, entry type, and certificate chain.
 
-Nếu muốn thay đổi chứng chỉ đang dùng, cần xác định cơ chế reload/restart hoặc API quản trị chứng chỉ phù hợp với phiên bản Tomcat; không giả định sửa file p12 trên đĩa sẽ khiến kết nối mới lập tức sử dụng chứng chỉ mới.
+When replacing an active certificate, identify the reload/restart mechanism or admin API supported by your Tomcat version; never assume overwriting a `.p12` file on disk immediately updates new connections.
 
-## 9. Chuỗi chứng chỉ (certificate chain) và CA trust
+## 9. Certificate Chain and CA Trust
 
-**Hostname matching chỉ là một phần của server certificate validation.**
+**Hostname matching is only part of server certificate validation.**
 
-Thông thường client cần xác minh:
+Clients normally verify:
 
-1. Chứng chỉ leaf có danh tính SAN phù hợp hostname.
-2. Chứng chỉ còn hiệu lực theo Not Before/Not After.
-3. Chuỗi chữ ký kết nối tới một trust anchor được client tin cậy.
-4. Các ràng buộc CA/basic constraints và key usage phù hợp.
-5. Mục đích sử dụng chứng chỉ phù hợp với TLS server authentication.
-6. Các chính sách thuật toán, revocation, Certificate Transparency hoặc điều kiện khác tùy client/môi trường.
+1. The leaf certificate has a SAN matching the hostname.
+2. The certificate is valid between `Not Before` and `Not After`.
+3. The signature chain reaches a trust anchor trusted by the client.
+4. CA/basic constraints and key usages are appropriate.
+5. Extended Key Usage permits TLS server authentication.
+6. Algorithm policies, revocation, Certificate Transparency, or other checks depending on client/environment.
 
-Một mô hình chain:
+Chain model:
 
 ~~~mermaid
 flowchart TD
-    Root["Root CA<br/>Trust anchor trong trust store"]
+    Root["Root CA<br/>Trust anchor in trust store"]
     Intermediate["Intermediate CA"]
     Leaf["Leaf server certificate<br/>SAN: api.example.com"]
-    Server["TLS endpoint Tomcat hoặc proxy"]
+    Server["Tomcat or proxy TLS endpoint"]
 
-    Root -->|"Ký và cấp quyền cấp tiếp"| Intermediate
-    Intermediate -->|"Ký"| Leaf
-    Leaf -->|"Được server trình trong TLS"| Server
+    Root -->|"Signs and authorizes further issuance"| Intermediate
+    Intermediate -->|"Signs"| Leaf
+    Leaf -->|"Presented by server in TLS"| Server
 ~~~
 
-Trong nhiều trường hợp server trình leaf và intermediate cần thiết; root CA có thể đã nằm sẵn trong trust store của client. Root thường không cần được gửi kèm từ server.
+In most cases the server presents the leaf and necessary intermediates; the root CA normally already resides in the client's trust store and need not be sent by the server.
 
-### 9.1. SAN đúng nhưng vẫn lỗi PKIX
+### 9.1. Valid SAN but PKIX Error Still Occurs
 
-Ví dụ chứng chỉ có SAN đúng nhưng CA gốc không có trong trust store của JVM, client Java có thể báo:
+If a certificate has the right SAN yet its root CA is missing from the JVM's trust store, a Java client may fail with:
 
 ~~~text
 javax.net.ssl.SSLHandshakeException:
     PKIX path building failed
 ~~~
 
-Đây là **lỗi trust path**, không phải lỗi so khớp hostname. Cần kiểm tra chain, CA tin cậy và truststore thực tế của client.
+This is a **trust path error**, not a hostname matching error. Inspect the chain, trusted CAs, and the client's actual truststore.
 
-### 9.2. CA trust khác DNS ownership
+### 9.2. CA Trust Differs from DNS Ownership
 
-CA cấp chứng chỉ sau quá trình xác minh quyền kiểm soát tên miền hoặc theo chính sách phát hành tương ứng. Client kiểm tra chứng chỉ và chuỗi tin cậy; bản ghi DNS hiện tại chỉ giúp tìm endpoint.
+A CA issues a certificate after verifying domain control or per issuance rules. Clients check the certificate and trust chain; current DNS records only locate the endpoint.
 
-Việc một người thay đổi được DNS hoặc chỉ kiểm soát một IP không tự làm chứng chỉ đang trình ra hợp lệ cho một hostname khác.
+Changing DNS or controlling an IP does not make a presented certificate valid for a different hostname.
 
-### 9.3. Certificate Transparency và revocation
+### 9.3. Certificate Transparency and Revocation
 
-Các trình duyệt và hệ thống PKI có thể áp dụng những cơ chế bổ sung như Certificate Transparency, OCSP hoặc CRL theo chính sách riêng.
+Browsers and PKI systems may enforce extra controls such as Certificate Transparency, OCSP, or CRL per policy.
 
-Khi chẩn đoán, cần phân biệt lỗi danh tính SAN, lỗi chain, lỗi thời hạn, lỗi chứng chỉ bị thu hồi và lỗi chính sách của client. Không thể kết luận tất cả lỗi chứng chỉ đều do SAN.
+When diagnosing failures, distinguish SAN identity errors, chain errors, expiration errors, revocation errors, and client policy errors. Never assume every certificate error stems from SAN.
 
-## 10. Tạo CSR có yêu cầu SAN
+## 10. Generating a CSR with SAN Requests
 
-Trong quy trình chứng chỉ công cộng, một hướng phổ biến là tạo private key, tạo **CSR** chứa SAN dự định và gửi CA phát hành.
+In public certificate workflows, a common flow is generating a private key, creating a **CSR** listing intended SANs, and submitting it to a CA.
 
-Ví dụ file **san.cnf**:
+Example **san.cnf** file:
 
 ~~~ini
 [ req ]
@@ -500,7 +500,7 @@ DNS.2 = orders.example.com
 DNS.3 = www.example.com
 ~~~
 
-Giả sử đã có private key được tạo và bảo vệ phù hợp:
+Assuming a private key has already been generated and secured:
 
 ~~~bash
 openssl req -new \
@@ -509,26 +509,26 @@ openssl req -new \
   -config san.cnf
 ~~~
 
-Kiểm tra CSR:
+Inspect the CSR:
 
 ~~~bash
 openssl req -in api.example.com.csr -noout -text
 ~~~
 
-Xem phần **Requested Extensions / Subject Alternative Name**.
+Check **Requested Extensions / Subject Alternative Name**.
 
-**Lưu ý quan trọng:** CSR chỉ là yêu cầu. CA có thể yêu cầu xác minh DNS/HTTP, thay đổi hoặc từ chối tên theo chính sách phát hành. Phải kiểm tra file chứng chỉ CA phát hành:
+**Important note:** a CSR is only a request. The CA may require DNS/HTTP validation, alter, or reject names per issuance policy. Always inspect the issued CA certificate:
 
 ~~~bash
 openssl x509 -in api.example.com.crt \
   -noout -subject -issuer -dates -ext subjectAltName
 ~~~
 
-Không bao giờ gửi private key cho CA hoặc đưa vào ticket/email. Chỉ chia sẻ CSR và các tài liệu xác minh theo quy trình.
+Never send the private key to the CA or paste it into tickets/emails. Only share the CSR and required validation artifacts.
 
-### 10.1. Chứng chỉ cho nhiều tên miền
+### 10.1. Multi-Domain Certificates
 
-Nếu dịch vụ có:
+If a service uses:
 
 ~~~text
 api.example.com
@@ -536,21 +536,21 @@ orders.example.com
 orders.example.net
 ~~~
 
-có thể yêu cầu một SAN certificate bao gồm các tên này, nếu CA chấp nhận và nhóm vận hành thực sự quản lý các tên đó.
+you can request one SAN certificate covering all three names if the CA permits it and your team controls those domains.
 
-Các tên miền khác nhau có thể nằm trong một chứng chỉ; chúng không bắt buộc dùng chung hậu tố miền. Đổi lại, việc luân chuyển hoặc thu hồi chứng chỉ có thể ảnh hưởng toàn bộ dịch vụ dùng chung private key.
+Different domains can coexist on one certificate without sharing a base suffix. Trade-off: rotating or revoking that certificate affects every service sharing its private key.
 
-### 10.2. Wildcard và xác minh quyền kiểm soát DNS
+### 10.2. Wildcards and DNS Ownership Validation
 
-Nhiều CA/ACME workflow sử dụng DNS-based validation cho wildcard. Cần xác định cách gia hạn tự động và quyền cập nhật DNS phù hợp.
+Many CA/ACME workflows require DNS-based validation for wildcards. Determine automated renewal methods and DNS update permissions carefully.
 
-Không mở quyền quản trị DNS toàn vùng cho mọi máy Tomcat chỉ để tiện gia hạn chứng chỉ. Ưu tiên quyền tối thiểu và cơ chế phát hành có kiểm soát.
+Never grant full DNS zone admin rights to every Tomcat server just to simplify renewals. Prefer least privilege and controlled issuance pipelines.
 
-## 11. Kiểm tra SAN trong keystore PKCS#12 hoặc JKS
+## 11. Inspecting SANs in PKCS#12 or JKS Keystores
 
-Tomcat thường dùng keystore như **PKCS#12** chứa private key và certificate chain.
+Tomcat often uses a keystore like **PKCS#12** holding the private key and certificate chain.
 
-Ví dụ liệt kê:
+Listing example:
 
 ~~~bash
 keytool -list -v \
@@ -558,21 +558,21 @@ keytool -list -v \
   -storetype PKCS12
 ~~~
 
-Lệnh có thể yêu cầu mật khẩu keystore. Khi đọc output, tìm:
+The command may prompt for the keystore password. In the output, check:
 
-- Entry type có phải PrivateKeyEntry không.
-- Alias mà cấu hình Connector thực sự tham chiếu.
-- Owner/Subject và Issuer.
-- Valid from/To.
-- SubjectAlternativeName extension.
+- Is the entry type `PrivateKeyEntry`?
+- Which alias does the Connector actually reference?
+- Owner/Subject and Issuer.
+- Valid from/to dates.
+- `SubjectAlternativeName` extension.
 - Certificate chain length.
-- ExtendedKeyUsage / KeyUsage khi cần.
+- `ExtendedKeyUsage` / `KeyUsage` as needed.
 
-Một alias chứa chứng chỉ hợp lệ chưa đủ nếu Connector đang trỏ sang alias khác hoặc keystore file khác.
+Having a valid certificate under one alias is not enough if the Connector points to a different alias or keystore file.
 
-### 11.1. Ví dụ self-signed certificate trong môi trường thử nghiệm
+### 11.1. Self-Signed Test Certificate Example
 
-Có thể dùng keytool tạo một chứng chỉ tự ký tạm với SAN để hiểu luồng:
+You can use `keytool` to create a temporary self-signed certificate with SANs to understand the flow:
 
 ~~~bash
 keytool -genkeypair \
@@ -586,17 +586,17 @@ keytool -genkeypair \
   -ext "SAN=dns:api.example.test,dns:orders.example.test"
 ~~~
 
-Lệnh sẽ hỏi thông tin/mật khẩu theo môi trường. Đây là **chứng chỉ thử nghiệm**, không được CA công cộng tin cậy. Để client xác minh nó trong test, cần cấu hình trust anchor một cách có kiểm soát hoặc sử dụng CA thử nghiệm, chứ không tắt certificate verification.
+The command prompts for details/passwords per your environment. This is a **test certificate**, not trusted by public CAs. For clients to verify it in tests, configure a controlled trust anchor or test CA rather than disabling verification.
 
-Dùng chứng chỉ công cộng hợp lệ và quản lý private key đúng chính sách cho production.
+Use valid public CA certificates and proper private key management in production.
 
-## 12. Kiểm tra chứng chỉ thực sự được server trình ra
+## 12. Verifying the Certificate Actually Served by the Server
 
-File chứng chỉ trên máy chủ không nhất thiết là chứng chỉ mà client nhìn thấy. Cần kiểm tra trực tiếp TLS endpoint đang phục vụ request.
+Certificate files on disk are not always what clients actually see. Test the live TLS endpoint directly.
 
-### 12.1. OpenSSL s_client với SNI và hostname verification
+### 12.1. OpenSSL s_client with SNI and Hostname Verification
 
-Ví dụ:
+Example:
 
 ~~~bash
 openssl s_client \
@@ -607,41 +607,41 @@ openssl s_client \
   -showcerts
 ~~~
 
-Ý nghĩa:
+Options:
 
-| Tham số | Mục đích |
+| Flag | Purpose |
 |---|---|
-| -connect | Địa chỉ IP hoặc tên và cổng cần mở kết nối |
-| -servername | Gửi SNI để server chọn chứng chỉ đúng |
-| -verify_hostname | Yêu cầu so khớp hostname |
-| -verify_return_error | Dừng/ghi nhận khi certificate verification lỗi |
-| -showcerts | Hiển thị các chứng chỉ server gửi |
+| `-connect` | Target IP or name and port to open connection to |
+| `-servername` | Sends SNI so the server picks the right certificate |
+| `-verify_hostname` | Enforces hostname matching |
+| `-verify_return_error` | Stops/fails if certificate verification errors occur |
+| `-showcerts` | Prints all certificates sent by the server |
 
-Kết quả cần được đánh giá theo phiên bản OpenSSL và trust store được dùng. Một ví dụ output có thể có:
+Interpret results based on your OpenSSL version and active trust store. Example passing snippet:
 
 ~~~text
 Verification: OK
 Verify return code: 0 (ok)
 ~~~
 
-Đây là dấu hiệu kiểm tra qua OpenSSL đạt yêu cầu trong bối cảnh thử nghiệm đó. Vẫn cần xem chứng chỉ thực tế, hostname, chain, chính sách trust và cấu hình của client sẽ sử dụng dịch vụ.
+This indicates OpenSSL checks passed in that test context. Still inspect the actual certificate, hostname, chain, trust policy, and behavior of real target clients.
 
-**Không dùng chỉ mỗi lệnh s_client thiếu -verify_hostname để kết luận SAN phù hợp.** Một số cách gọi s_client tập trung kiểm tra handshake nhưng không thực hiện đầy đủ hostname verification nếu không yêu cầu.
+**Never rely solely on `s_client` without `-verify_hostname` to conclude SAN matches.** Some `s_client` invocations test handshakes without enforcing full hostname verification unless explicitly requested.
 
-### 12.2. Xem SAN của leaf certificate qua OpenSSL
+### 12.2. Viewing Leaf Certificate SANs with OpenSSL
 
-Nếu đã có file leaf certificate:
+If you have the leaf certificate file:
 
 ~~~bash
 openssl x509 -in leaf.pem \
   -noout -subject -issuer -dates -ext subjectAltName
 ~~~
 
-Cần đọc đúng mục **X509v3 Subject Alternative Name**, không chỉ nhìn Subject CN.
+Read the **X509v3 Subject Alternative Name** section carefully, not just Subject CN.
 
-### 12.3. Kiểm tra không có SNI
+### 12.3. Testing Without SNI
 
-Để xác minh default certificate:
+To verify the default certificate:
 
 ~~~bash
 openssl s_client \
@@ -650,19 +650,19 @@ openssl s_client \
   -showcerts
 ~~~
 
-Tùy phiên bản OpenSSL, cách tắt SNI có thể khác; ví dụ sử dụng tùy chọn **-noservername** khi được hỗ trợ.
+Depending on your OpenSSL version, flags to suppress SNI may vary; use `-noservername` where supported.
 
-Không có SNI mà server trình chứng chỉ khác không nhất thiết là lỗi; đó có thể là default certificate được cấu hình. Vấn đề xuất hiện khi client cần một tên cụ thể nhưng lại nhận cert không hợp lệ cho tên đó.
+Receiving a different certificate without SNI is not necessarily an error—it is the configured default certificate. The issue arises when a client needs a specific name and receives a cert invalid for that name.
 
-### 12.4. Gọi curl để kiểm tra cả TLS và HTTP
+### 12.4. Using curl to Verify Both TLS and HTTP
 
 ~~~bash
 curl --verbose https://api.example.com/health
 ~~~
 
-curl có thể dùng CA bundle hoặc trust store khác trình duyệt/JVM. Hãy ghi lại curl version, TLS backend, chain và hostname khi so sánh kết quả giữa các môi trường.
+`curl` may use a different CA bundle or trust store than browsers or the JVM. Record curl version, TLS backend, chain, and hostname when comparing across environments.
 
-Nếu cần test IP cụ thể mà vẫn kiểm tra tên miền:
+To test a specific IP while preserving domain checks:
 
 ~~~bash
 curl --verbose \
@@ -670,13 +670,13 @@ curl --verbose \
   https://api.example.com/health
 ~~~
 
-Không dùng lựa chọn **--insecure/-k** làm tiêu chí thành công. Nó có thể che đúng lỗi mà bài kiểm tra cần phát hiện.
+Never use **--insecure/-k** as a passing criterion. It masks the exact errors the check is meant to catch.
 
-## 13. Cách Java client xác minh hostname
+## 13. How Java Clients Verify Hostnames
 
-Java có các API HTTPS tiêu chuẩn như **HttpsURLConnection** hoặc **java.net.http.HttpClient**. Khi dùng mặc định đúng cách, chúng thực hiện TLS server authentication và kiểm tra hostname theo quy tắc HTTPS.
+Java offers standard HTTPS APIs like **HttpsURLConnection** and **java.net.http.HttpClient**. Used properly with defaults, they perform TLS server authentication and HTTPS hostname verification.
 
-Ví dụ Java 11+:
+Java 11+ example:
 
 ~~~java
 import java.net.URI;
@@ -703,44 +703,44 @@ public class CheckHttps {
 }
 ~~~
 
-Nếu chứng chỉ không hợp lệ cho hostname, client nên thất bại thay vì chấp nhận response thông thường.
+If the certificate is invalid for the hostname, the client should fail rather than accept a response.
 
-### 13.1. Java truststore khác browser
+### 13.1. Java Truststores Differ from Browsers
 
-JVM có thể sử dụng truststore riêng, mặc định thường liên quan **cacerts** của Java runtime hoặc cấu hình trust store mà ứng dụng chỉ định.
+The JVM can use its own truststore, typically **cacerts** in the Java runtime or a custom truststore configured by the application.
 
-Do đó có thể xảy ra:
+Consequently:
 
-- Trình duyệt tin CA nhưng Java báo PKIX path building failed.
-- Java đã import CA nội bộ nhưng curl không tin.
-- Một JVM dùng truststore cũ còn JVM khác đã cập nhật.
-- Server thiếu intermediate certificate nhưng một client vẫn xây chain được nhờ cache hoặc cơ chế tải bổ sung.
+- Browsers trust the CA while Java fails with `PKIX path building failed`.
+- Java imported an internal CA while `curl` rejects it.
+- One JVM uses an older truststore while another is updated.
+- The server omitted an intermediate, yet a client still builds the chain via cache or extra downloads.
 
-**Đừng suy ra chứng chỉ sai SAN chỉ vì Java báo PKIX.** Phải đọc cause thực tế.
+**Do not conclude a certificate has a SAN error just because Java reports PKIX.** Read the actual cause.
 
-### 13.2. Tránh custom TrustManager hoặc HostnameVerifier chấp nhận tất cả
+### 13.2. Avoid Trust-All Custom TrustManagers or HostnameVerifiers
 
-Một giải pháp tạm thường được đề xuất là:
+Commonly suggested workarounds include:
 
-- TrustManager luôn trả kết quả "tin cậy".
-- HostnameVerifier luôn trả true.
-- Tắt certificate checking bằng flag riêng của thư viện.
+- A `TrustManager` that always trusts everything.
+- A `HostnameVerifier` that always returns `true`.
+- Disabling certificate checks via a library flag.
 
-Đây là cách **bỏ kiểm tra danh tính và trust**, làm HTTPS dễ bị tấn công trung gian. Không dùng trong production hoặc biến thành tiêu chí smoke test.
+These **strip identity and trust verification**, exposing HTTPS to man-in-the-middle attacks. Never use them in production or smoke tests.
 
-Hướng sửa đúng là cấp SAN phù hợp, phục vụ đúng certificate chain và cấu hình truststore của client theo chính sách.
+The proper fix is issuing a valid SAN, serving the complete certificate chain, and configuring the client truststore per policy.
 
-### 13.3. Thư viện raw TLS khác HTTPS API
+### 13.3. Raw TLS Libraries vs. HTTPS APIs
 
-Nếu ứng dụng dùng **SSLSocket** trực tiếp, cơ chế hostname verification có thể cần bật hoặc cấu hình theo API đang dùng, chẳng hạn endpoint identification algorithm kiểu **HTTPS**.
+If an application uses **SSLSocket** directly, hostname verification may need to be explicitly enabled via the API, such as setting endpoint identification algorithm to **HTTPS**.
 
-Không giả định chỉ vì TLS handshake thành công là đã kiểm tra hostname. Khi dùng thư viện HTTP chuẩn, ưu tiên để thư viện thực hiện validation thay vì tự viết so khớp tên bằng chuỗi.
+Never assume a successful TLS handshake implies hostname verification occurred. With standard HTTP libraries, let the library perform validation rather than hand-rolling string matching.
 
-## 14. Reverse proxy, CDN và load balancer
+## 14. Reverse Proxies, CDNs, and Load Balancers
 
-Nhiều hệ thống Tomcat production dùng Nginx, Apache httpd, HAProxy, CDN hoặc load balancer để kết thúc TLS.
+Many production Tomcat systems use Nginx, Apache httpd, HAProxy, a CDN, or a load balancer to terminate TLS.
 
-Khi đó cần xác định **từng chặng**:
+Identify **each hop**:
 
 ~~~text
 Client
@@ -750,157 +750,157 @@ Client
 TLS terminator / reverse proxy
   certificate SAN: api.example.com
      |
-     | HTTP hoặc HTTPS
+     | HTTP or HTTPS
      v
 Tomcat backend
-  HTTP Host: api.example.com hoặc giá trị được proxy cấu hình
+  HTTP Host: api.example.com or proxy-configured value
   Context: /orders
 ~~~
 
-### 14.1. Chứng chỉ frontend và backend khác nhau
+### 14.1. Frontend and Backend Certificates Differ
 
-Ở chặng client → proxy, client kiểm tra chứng chỉ của proxy cho api.example.com.
+On client → proxy, the client checks the proxy's certificate for `api.example.com`.
 
-Nếu proxy → Tomcat dùng HTTPS, proxy là TLS client mới. Nó có thể kết nối đến:
+If proxy → Tomcat uses HTTPS, the proxy is a new TLS client. It might connect to:
 
 ~~~text
 https://tomcat-01.internal.example:8443
 ~~~
 
-Khi ấy chứng chỉ backend cần hợp lệ cho tên backend theo chính sách xác minh proxy. Không nhất thiết phải cùng SAN api.example.com, **trừ khi proxy chủ ý sử dụng api.example.com làm reference hostname ở chặng backend**.
+Here the backend certificate must be valid for the backend name per proxy verification policy. It does not need the `api.example.com` SAN **unless the proxy intentionally uses `api.example.com` as the backend reference hostname**.
 
-### 14.2. SNI backend có thể khác SNI frontend
+### 14.2. Backend SNI Can Differ from Frontend SNI
 
-Một proxy có thể dùng frontend SNI là api.example.com nhưng backend SNI là tomcat-01.internal.example. Điều này hợp lệ nếu cấu hình certificate, trust và hostname verification ở từng chặng nhất quán.
+A proxy might use `api.example.com` as frontend SNI and `tomcat-01.internal.example` as backend SNI. That is valid provided certificates, trust, and hostname checks align on each hop.
 
-Sai sót thường gặp:
+Common mistakes:
 
-- Proxy kết nối theo IP và không gửi backend SNI.
-- Tomcat chọn default certificate khác với tên backend mà proxy mong đợi.
-- Proxy tắt backend certificate verification để kết nối cho được.
-- Backend certificate chứa DNS SAN của public domain nhưng proxy xác minh theo internal DNS name.
-- Certificate rotation chỉ cập nhật proxy, bỏ quên backend TLS.
+- Proxy connects by IP without sending backend SNI.
+- Tomcat serves a default certificate different from the backend name expected by the proxy.
+- Proxy disables backend certificate verification just to get connected.
+- Backend certificate contains the public domain DNS SAN while the proxy verifies against an internal DNS name.
+- Certificate rotation updates only the proxy, forgetting backend TLS.
 
-Giải pháp là xác định rõ reference name và SNI cho **từng** TLS connection, không tắt xác minh.
+The fix is defining clear reference names and SNIs for **every** TLS connection without disabling verification.
 
-### 14.3. HTTP Host và forwarded headers
+### 14.3. HTTP Host and Forwarded Headers
 
-HTTP Host hoặc HTTP/2 :authority phục vụ định tuyến và được sử dụng bởi một số framework để xây URL absolute, redirect hoặc cookie domain. Reverse proxy có thể truyền Host và các X-Forwarded-* headers đến Tomcat.
+HTTP `Host` or HTTP/2 `:authority` drives routing and is used by frameworks to build absolute URLs, redirects, or cookie domains. Reverse proxies forward `Host` and `X-Forwarded-*` headers to Tomcat.
 
-Không tin header forwarded tùy ý từ client Internet. Tomcat cần cấu hình trusted proxy, RemoteIpValve hoặc các thuộc tính Connector phù hợp để phản ánh đúng scheme/host mà không mở đường cho host-header injection.
+Never trust arbitrary forwarded headers from Internet clients. Configure Tomcat with trusted proxies, `RemoteIpValve`, or Connector attributes so scheme/host reflect reality without opening host-header injection.
 
-### 14.4. CNAME không làm thay đổi tên cần kiểm tra
+### 14.4. CNAME Does Not Change the Name Verified
 
-Nếu:
+If:
 
 ~~~text
 api.example.com CNAME frontend.vendor.example
 ~~~
 
-thì HTTPS client vẫn đang truy cập **api.example.com**. Thông thường nó kiểm tra certificate cho api.example.com, không thay reference hostname thành frontend.vendor.example chỉ vì kết quả DNS đi qua CNAME.
+the HTTPS client is still accessing **api.example.com**. Normally it verifies the certificate for `api.example.com`, without switching the reference hostname to `frontend.vendor.example` just because DNS traversed a CNAME.
 
-Đây là nguyên nhân phổ biến khi một tên alias mới trỏ đúng dịch vụ nhưng HTTPS vẫn báo hostname mismatch.
+This is a common reason a new alias routes to the right service yet HTTPS still fails with hostname mismatch.
 
-## 15. Các lỗi chứng chỉ thường gặp
+## 15. Common Certificate Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xác minh |
+| Symptom | Possible Cause | How to Verify |
 |---|---|---|
-| No subject alternative DNS name matching ... | Leaf SAN không có hostname đích | Xem SAN của certificate được server trình ra |
-| Certificate is not valid for requested host | Sai SAN, sai cert theo SNI | So URL host, SNI và leaf SAN |
-| PKIX path building failed | CA/trust chain không được chấp nhận | Kiểm tra server chain và client truststore |
-| Certificate expired / not yet valid | Hết hạn hoặc đồng hồ lệch | Kiểm tra NotBefore/NotAfter và thời gian hệ thống |
-| Wrong certificate only on one node | Node/LB target dùng keystore cũ | Test từng IP với --resolve |
-| Wrong cert only without SNI | Default SSLHostConfig khác cert mong muốn | Test với và không có SNI |
-| Works in browser, fails in Java | Truststore/chính sách CA khác nhau | Kiểm tra JVM version và truststore |
-| Works on IPv4, fails on IPv6 | AAAA record trỏ node khác | Test từng endpoint IPv4/IPv6 |
-| HTTPS redirect loop | Proxy/Tomcat không thống nhất scheme | Kiểm tra proxy forwarding và Connector config |
-| Cert đúng nhưng HTTP 404 | HTTP virtual Host/Context mapping sai | Kiểm tra Host header, Engine/Host và Context |
-| Handshake TLS thất bại trước certificate validation | Protocol/cipher/mTLS/ALPN không tương thích | Xem handshake trace và Connector settings |
-| Gia hạn cert nhưng vẫn thấy cert cũ | Proxy hoặc Tomcat chưa reload hoặc trỏ sai keystore | Xác minh leaf serial/fingerprint từ endpoint |
-| IP literal không được chấp nhận | Không có SAN loại iPAddress | Dùng DNS hostname hoặc cấp cert có IP SAN hợp lệ |
-| Wildcard không khớp nhiều cấp | *.example.com không bao phủ a.b.example.com | Cấp SAN cụ thể hoặc điều chỉnh naming |
+| `No subject alternative DNS name matching ...` | Leaf SAN lacks target hostname | Inspect SAN of the certificate presented by the server |
+| `Certificate is not valid for requested host` | Wrong SAN, wrong cert picked by SNI | Compare URL host, SNI, and leaf SAN |
+| `PKIX path building failed` | CA/trust chain rejected | Check server chain and client truststore |
+| `Certificate expired / not yet valid` | Expired or skewed clock | Check `NotBefore`/`NotAfter` and system time |
+| Wrong cert on only one node | Node/LB target has stale keystore | Test each IP with `--resolve` |
+| Wrong cert only without SNI | Default `SSLHostConfig` differs from expected cert | Test with and without SNI |
+| Works in browser, fails in Java | Different truststore/CA policies | Check JVM version and truststore |
+| Works on IPv4, fails on IPv6 | AAAA record points to another node | Test IPv4 and IPv6 endpoints individually |
+| HTTPS redirect loop | Proxy/Tomcat disagree on scheme | Check proxy forwarding and Connector config |
+| Valid cert yet HTTP 404 | HTTP virtual Host/Context mapping wrong | Check `Host` header, Engine/Host, and Context |
+| TLS handshake fails before cert validation | Incompatible protocol/cipher/mTLS/ALPN | Inspect handshake trace and Connector settings |
+| Renewed cert yet still serving old cert | Proxy or Tomcat not reloaded or wrong keystore | Verify live leaf serial/fingerprint from endpoint |
+| IP literal rejected | Missing `iPAddress` SAN | Use DNS hostname or issue cert with IP SAN |
+| Wildcard fails multi-level name | `*.example.com` does not cover `a.b.example.com` | Issue specific SAN or adjust naming |
 
-### 15.1. Phân biệt lỗi hostname với lỗi handshake
+### 15.1. Separating Hostname Errors from Handshake Errors
 
-Hostname mismatch xảy ra khi client đã nhận được chứng chỉ để đánh giá nhưng danh tính không phù hợp. Handshake error có thể phát sinh sớm hơn do không có phiên bản TLS/cipher chung, cấu hình client certificate hoặc lỗi khác.
+Hostname mismatch happens after the client receives a certificate to evaluate and its identity fails to match. Handshake errors occur earlier due to no common TLS version/cipher, client certificate issues, or similar faults.
 
-Không giải quyết một lỗi TLS protocol bằng cách thêm DNS SAN; tương tự, tăng ciphers không sửa certificate SAN sai.
+Do not try to fix a TLS protocol error by adding a DNS SAN; similarly, adding ciphers will not fix a wrong certificate SAN.
 
-### 15.2. Kiểm tra certificate đang phục vụ ở từng node
+### 15.2. Checking the Live Certificate on Every Node
 
-Khi load balancer có nhiều node, một số client có thể thất bại ngẫu nhiên nếu chỉ một node chưa được cập nhật.
+When a load balancer sits in front of multiple nodes, clients may fail intermittently if just one node was missed during updates.
 
-Quy trình:
+Procedure:
 
-1. Liệt kê các node/TLS endpoint dự kiến.
-2. Gọi từng IP bằng curl --resolve với hostname cần xác minh.
-3. Đọc leaf certificate subject, SAN, validity và serial/fingerprint.
-4. So với certificate release dự kiến.
-5. Kiểm tra cả IPv4 và IPv6 nếu có.
-6. Chỉ trả node vào load balancer khi cùng đáp ứng policy.
+1. List all expected backend nodes/TLS endpoints.
+2. Query each IP with `curl --resolve` using the target hostname.
+3. Inspect leaf subject, SAN, validity, and serial/fingerprint.
+4. Compare against the expected certificate release.
+5. Check both IPv4 and IPv6 if present.
+6. Return a node to the load balancer only once it complies with policy.
 
-## 16. Quy trình chuẩn khi thêm một hostname mới
+## 16. Standard Process for Adding a New Hostname
 
-Giả sử hệ thống đang phục vụ **orders.example.com** và muốn thêm **api.example.com**.
+Suppose the system already serves **orders.example.com** and wants to add **api.example.com**.
 
-Không chỉ tạo bản ghi DNS rồi kết luận đã hoàn tất. Các bước:
+Creating a DNS record alone is not enough. Steps:
 
-1. **Xác định TLS endpoint:** Tomcat trực tiếp hay reverse proxy/CDN?
-2. **Xác định danh tính:** api.example.com là hostname thực trong URL của client.
-3. **Kiểm tra chứng chỉ hiện có:** SAN đã chứa DNS:api.example.com chưa?
-4. **Nếu thiếu, yêu cầu/cấp lại chứng chỉ:** kiểm tra SAN trong CSR và chứng chỉ mới.
-5. **Cấu hình SNI/cert selection:** endpoint phải chọn chứng chỉ phù hợp cho api.example.com.
-6. **Cấu hình HTTP Host/virtual host/route:** request phải đến đúng Context.
-7. **Kiểm tra DNS:** A/AAAA/CNAME trỏ tới TLS endpoint dự định.
-8. **Kiểm tra trên từng node trước public cutover:** dùng curl --resolve.
-9. **Kiểm tra cả certificate chain và hostname:** curl/OpenSSL/Java client tương ứng.
-10. **Triển khai thay đổi DNS với quy trình rollback:** xem TTL/caching và trạng thái client.
-11. **Theo dõi sau deploy:** lỗi TLS, HTTP 404/502, redirect loop và certificate expiry.
-12. **Cập nhật giám sát gia hạn:** hostname mới nằm trong danh sách certificate monitoring.
+1. **Identify the TLS endpoint:** direct Tomcat or reverse proxy/CDN?
+2. **Identify the identity:** `api.example.com` is the real hostname in client URLs.
+3. **Inspect existing certificate:** does the SAN already include `DNS:api.example.com`?
+4. **If missing, request/reissue certificate:** verify SAN in CSR and new certificate.
+5. **Configure SNI/cert selection:** endpoint must select the matching certificate for `api.example.com`.
+6. **Configure HTTP Host/virtual host/route:** requests must reach the intended Context.
+7. **Check DNS:** A/AAAA/CNAME points to the intended TLS endpoint.
+8. **Test each node before public cutover:** use `curl --resolve`.
+9. **Verify both chain and hostname:** with `curl`/OpenSSL/Java client.
+10. **Roll out DNS changes with rollback plan:** account for TTL/caching and client state.
+11. **Monitor post-deploy:** TLS errors, HTTP 404/502, redirect loops, and certificate expiry.
+12. **Update renewal monitoring:** add the new hostname to certificate monitoring.
 
-### 16.1. Vì sao cần test trước DNS cutover?
+### 16.1. Why Test Before DNS Cutover?
 
-DNS TTL và caching khiến client có thể gặp cả node cũ lẫn node mới trong một khoảng thời gian. Một số client hoặc resolver còn có hành vi cache riêng.
+DNS TTL and caching mean clients can hit both old and new nodes during transition. Some clients or resolvers also cache aggressively.
 
-Nếu chỉ cập nhật certificate trên node mới, client vẫn trỏ đến node cũ có thể gặp lỗi SAN. Nên để các endpoint liên quan chấp nhận tên mới trước khi chuyển traffic, trừ khi kiến trúc dùng cơ chế phát hành riêng có kiểm soát.
+If you update the certificate only on new nodes, clients still hitting old nodes will get SAN errors. Ensure all relevant endpoints accept the new name before shifting traffic, unless a controlled phased rollout mechanism is in place.
 
-### 16.2. Các biến thể cần kiểm tra
+### 16.2. Variants to Verify
 
-Với cùng domain:
+For the same domain:
 
-- api.example.com trên cổng public 443.
-- api.example.com trên cổng staging nếu dùng certificate riêng.
-- www.example.com nếu ứng dụng có redirect.
-- IPv4 và IPv6.
-- Browser, curl và Java client nếu hệ thống hỗ trợ cả ba.
-- SNI đúng và default behavior khi không có SNI.
-- Cert ở CDN, proxy và Tomcat backend nếu có TLS nhiều chặng.
+- `api.example.com` on public port 443.
+- `api.example.com` on staging ports if separate certificates are used.
+- `www.example.com` if the app redirects.
+- Both IPv4 and IPv6.
+- Browsers, `curl`, and Java clients if all three are supported.
+- Valid SNI and default non-SNI behavior.
+- Certificates at CDN, proxy, and Tomcat backend in multi-hop TLS setups.
 
-## 17. Vận hành và gia hạn chứng chỉ production
+## 17. Production Certificate Operations and Renewal
 
-Chứng chỉ có thời hạn. SAN đúng hôm nay không bảo đảm cấu hình vẫn đúng sau một lần gia hạn hoặc đổi hostname.
+Certificates expire. A valid SAN today does not guarantee correctness after a renewal or hostname change.
 
-Các nguyên tắc:
+Principles:
 
-- Có danh sách hostname và nơi kết thúc TLS cho từng dịch vụ.
-- Giám sát thời hạn **chứng chỉ đang được endpoint phục vụ**, không chỉ file trên đĩa.
-- Giám sát tính hợp lệ của chain và hostname, không chỉ ngày hết hạn.
-- Tự động gia hạn khi có cơ chế ACME/PKI được tổ chức cho phép.
-- Kiểm tra chứng chỉ mới trước khi thay đổi traffic.
-- Có cơ chế deploy/reload keystore an toàn và kiểm thử sau reload.
-- Giữ private key an toàn, giới hạn quyền đọc/ghi và có kế hoạch rotation.
-- Khi thu hồi/rotate private key, xem xét toàn bộ các hostname chia sẻ cùng key.
-- Ghi nhận những thay đổi certificate serial/fingerprint theo release.
-- Không tắt validation để né lỗi trong thời gian chuyển đổi.
+- Maintain an inventory of hostnames and TLS termination points for every service.
+- Monitor the expiration of the **certificate actually served by the endpoint**, not just files on disk.
+- Monitor chain and hostname validity, not solely expiration dates.
+- Automate renewals where approved ACME/PKI mechanisms exist.
+- Verify new certificates before shifting traffic.
+- Deploy/reload keystores safely and verify after reload.
+- Protect private keys with strict read/write permissions and rotation schedules.
+- When revoking/rotating a private key, review all hostnames sharing that key.
+- Log certificate serial/fingerprint changes per release.
+- Never disable validation to mask errors during transitions.
 
-### 17.1. Kiểm tra sau gia hạn
+### 17.1. Post-Renewal Verification
 
 ~~~bash
 openssl x509 -in renewed-leaf.pem \
   -noout -subject -issuer -dates -ext subjectAltName
 ~~~
 
-Sau khi triển khai:
+After deployment:
 
 ~~~bash
 openssl s_client \
@@ -910,93 +910,92 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Kết quả cần được kiểm tra trên đúng endpoint public và các node liên quan. Một chứng chỉ mới trên file system không có giá trị nếu Connector hoặc proxy vẫn phục vụ phiên bản cũ.
+Verify against the actual public endpoint and associated nodes. A new certificate sitting on the filesystem means nothing if the Connector or proxy is still serving the old version.
 
-## 18. Bài thực hành: phát hiện lỗi SAN và chọn sai SNI
+## 18. Lab: Detecting SAN Errors and Wrong SNI Selection
 
-Giả sử trong môi trường test có:
+Suppose a test environment has:
 
 ~~~text
 api.example.test
 admin.example.test
-Cả hai trỏ tới cùng một IP / TLS endpoint
+Both pointing to the same IP / TLS endpoint
 ~~~
 
-Endpoint có hai chứng chỉ:
+The endpoint holds two certificates:
 
 ~~~text
 Certificate A SAN: DNS:api.example.test
 Certificate B SAN: DNS:admin.example.test
 ~~~
 
-### 18.1. Kiểm tra trường hợp đúng
+### 18.1. Test the Valid Case
 
-1. Cấu hình SNI api.example.test chọn Certificate A.
-2. Cấu hình SNI admin.example.test chọn Certificate B.
-3. Thiết lập trust test CA phù hợp ở client.
-4. Dùng OpenSSL hoặc curl kiểm tra cả hai hostname.
-5. Xác nhận certificate SAN và hostname verification pass.
+1. Configure SNI `api.example.test` to select Certificate A.
+2. Configure SNI `admin.example.test` to select Certificate B.
+3. Configure test CA trust on the client.
+4. Use OpenSSL or `curl` to test both hostnames.
+5. Confirm certificate SANs and hostname verification pass.
 
-### 18.2. Cố tình tạo lỗi
+### 18.2. Intentionally Induce an Error
 
-Trong môi trường cô lập, cấu hình SNI của api.example.test trỏ nhầm Certificate B.
+In an isolated test environment, misconfigure SNI `api.example.test` to point to Certificate B.
 
-Điều dự kiến:
+Expected outcome:
 
-- TLS endpoint có thể vẫn bắt tay TLS và trình Certificate B.
-- Client kiểm tra api.example.test so với DNS:admin.example.test.
-- Hostname verification **thất bại**.
-- Đổi lại cấu hình đúng, restart/reload phù hợp, kiểm tra lại và xác nhận pass.
+- The TLS endpoint may still complete the handshake setup and present Certificate B.
+- The client checks `api.example.test` against `DNS:admin.example.test`.
+- Hostname verification **fails**.
+- Restore the proper config, restart/reload appropriately, re-test, and confirm it passes.
 
-**Không** sửa bằng cách tắt xác minh hostname trên client.
+**Do not** "fix" this by disabling hostname verification on the client.
 
-### 18.3. Test DNS và IP
+### 18.3. Testing DNS and IP
 
-Dùng curl --resolve để buộc client tới IP test trong khi vẫn giữ hostname api.example.test. Sau đó thử URL theo IP literal; nếu certificate chỉ có DNS SAN, xác minh theo IP sẽ thất bại theo dự kiến.
+Use `curl --resolve` to force the client to the test IP while keeping hostname `api.example.test`. Then test the IP literal URL; if the certificate has only DNS SANs, IP verification will fail as expected.
 
-### 18.4. Câu hỏi sau thực hành
+### 18.4. Post-Lab Questions
 
-1. Vì sao hai domain chung IP vẫn dùng hai chứng chỉ?
-2. SNI xuất hiện trước hay sau khi server gửi certificate?
-3. DNS CNAME có thay thế reference hostname của URL không?
-4. Vì sao CN đúng nhưng thiếu SAN vẫn có thể thất bại?
-5. Wildcard *.example.com có bao phủ api.v1.example.com không?
-6. Vì sao browser tin cert nhưng JVM báo PKIX?
-7. Khi TLS kết thúc ở proxy, cert của Tomcat có được browser trực tiếp nhìn thấy không?
-8. Khi đổi keystore trên đĩa, làm sao xác nhận endpoint thực sự phục vụ cert mới?
+1. Why can two domains sharing one IP still use two separate certificates?
+2. Does SNI occur before or after the server sends its certificate?
+3. Does a DNS CNAME replace the URL's reference hostname?
+4. Why can a matching CN without a SAN still fail?
+5. Does wildcard `*.example.com` cover `api.v1.example.com`?
+6. Why might a browser trust a certificate while the JVM throws PKIX?
+7. When TLS terminates at a proxy, does the browser directly see Tomcat's certificate?
+8. After updating a keystore on disk, how do you verify the endpoint actually serves the new cert?
 
-## 19. Checklist trước khi phát hành HTTPS
+## 19. Pre-Release HTTPS Checklist
 
-- [ ] Mọi hostname public có trong SAN của chứng chỉ sẽ được trình cho client.
-- [ ] Wildcard được dùng đúng phạm vi và không bỏ quên apex domain.
-- [ ] Truy cập theo IP literal có IP SAN hợp lệ, hoặc client dùng FQDN.
-- [ ] DNS A/AAAA/CNAME dẫn đến đúng TLS endpoint.
-- [ ] SNI lựa chọn đúng SSLHostConfig và certificate.
-- [ ] Default certificate được thiết kế và kiểm tra cho client không có SNI.
-- [ ] HTTP Host/:authority và Context mapping định tuyến đúng webapp.
-- [ ] Certificate leaf còn hạn, có mục đích TLS server và thuật toán được phép.
-- [ ] Chain/intermediate được cấu hình để client xây đường tin cậy.
-- [ ] Private key/keystore được bảo vệ bằng quyền filesystem và secret management.
-- [ ] Kiểm tra không chỉ file certificate mà cả certificate thực sự đang phục vụ.
-- [ ] OpenSSL hostname verification hoặc HTTPS client chuẩn pass.
-- [ ] Curl test theo từng node/IP vẫn giữ hostname và SNI.
-- [ ] Java client sử dụng đúng truststore và không tắt HostnameVerifier.
-- [ ] TLS frontend/backend được kiểm tra tách biệt khi có reverse proxy.
-- [ ] Forwarded headers được kiểm soát và tránh redirect loop.
-- [ ] IPv4 và IPv6 đều được kiểm tra nếu cùng phục vụ domain.
-- [ ] Có kế hoạch gia hạn, giám sát expiry và rollback.
-- [ ] Không dùng --insecure hoặc trust-all như bằng chứng kiểm thử thành công.
+- [ ] Every public hostname appears in the SAN of the certificate presented to clients.
+- [ ] Wildcards are scoped accurately and apex domains are not forgotten.
+- [ ] IP-literal access has valid IP SANs, or clients use FQDNs.
+- [ ] DNS A/AAAA/CNAME records route to the intended TLS endpoint.
+- [ ] SNI selects the intended `SSLHostConfig` and certificate.
+- [ ] Default certificate is designed and tested for non-SNI clients.
+- [ ] HTTP `Host`/`:authority` and Context mappings route to the right webapp.
+- [ ] Leaf certificate is unexpired, authorized for TLS server auth, and uses allowed algorithms.
+- [ ] Chain/intermediates are configured so clients can build a trust path.
+- [ ] Private keys/keystores are protected by filesystem permissions and secret management.
+- [ ] Verified not just certificate files on disk, but the live served certificate.
+- [ ] OpenSSL hostname verification or standard HTTPS clients pass.
+- [ ] `curl` tests per node/IP preserve hostname and SNI.
+- [ ] Java clients use the right truststore and never disable `HostnameVerifier`.
+- [ ] Frontend and backend TLS verified separately when behind a reverse proxy.
+- [ ] Forwarded headers are controlled and redirect loops prevented.
+- [ ] Both IPv4 and IPv6 tested if both serve the domain.
+- [ ] Renewal plan, expiry monitoring, and rollback plan exist.
+- [ ] `--insecure` or trust-all managers are never used as test pass criteria.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Tên miền, SAN và kiểm tra chứng chỉ máy chủ** là ba phần của một quá trình xác thực danh tính HTTPS. Tên miền trong URL quyết định client muốn gặp máy chủ nào; DNS tìm địa chỉ; SNI giúp endpoint chọn chứng chỉ; SAN cho biết danh tính được chứng chỉ bao phủ; và client thực hiện hostname verification cùng các kiểm tra về chuỗi tin cậy, thời hạn, chính sách TLS.
+**Domain names, SAN, and server certificate verification** form three pillars of HTTPS identity authentication. The domain name in the URL defines which server the client wants to reach; DNS locates the address; SNI helps the endpoint choose a certificate; SAN declares the identities covered by the certificate; and the client performs hostname verification alongside trust-chain, validity, and TLS policy checks.
 
-Bốn điều cần nhớ nhất:
+Four key takeaways:
 
-1. **DNS đúng không đồng nghĩa certificate đúng.** CNAME hay IP không thay tên mà client cần xác thực.
-2. **SAN mới là nơi khai báo hostname cần được client chấp nhận;** không dựa vào CN hoặc hy vọng wildcard bao phủ mọi cấp.
-3. **SNI chọn certificate, không xác minh nó.** Nếu server trình nhầm cert, client vẫn phải từ chối.
-4. **Kiểm tra chứng chỉ theo từng chặng TLS và từng client thực tế.** Trình duyệt, curl, JVM, proxy và Tomcat backend có thể dùng trust store và reference hostname khác nhau.
+1. **Right DNS does not mean right certificate.** Neither CNAMEs nor IPs replace the hostname the client must verify.
+2. **SAN declares the hostnames clients accept;** do not rely on CN or assume wildcards cover arbitrary subdomain levels.
+3. **SNI selects the certificate; it does not verify it.** If the server serves the wrong cert, the client must reject it.
+4. **Verify certificates per TLS hop and per real client.** Browsers, `curl`, JVMs, proxies, and Tomcat backends may use different trust stores and reference hostnames.
 
-Với Tomcat production, cấu hình đúng SSLHostConfig/keystore, lựa chọn chứng chỉ theo SNI và kiểm thử từ bên ngoài bằng hostname verification là điều kiện cần để HTTPS **không chỉ mã hóa dữ liệu, mà còn kết nối tới đúng máy chủ được dự định**.
-
+For production Tomcat, proper `SSLHostConfig`/keystore configuration, SNI-based certificate selection, and external testing with hostname verification ensure HTTPS **not only encrypts traffic, but connects to the exact intended server**.

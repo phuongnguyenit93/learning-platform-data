@@ -1,33 +1,33 @@
-# State visibility — Khả năng quan sát và phạm vi hiển thị trạng thái nghiệp vụ
+# State Visibility
 
-## 1. State visibility là gì?
+## 1. What Is State Visibility?
 
-**State visibility** mô tả trạng thái nghiệp vụ nào có thể được quan sát, bởi chủ thể nào, qua biểu diễn nào và tại thời điểm nào. Nó liên quan đồng thời đến tính bí mật, tính đúng đắn và khả năng sử dụng quy trình.
+**State visibility** describes which business states can be observed, by which principals, through which representations, and at what points in time. It governs confidentiality, correctness, and workflow usability simultaneously.
 
-Trong chương **Domain State**, trạng thái không chỉ là chuỗi `status` trên màn hình. Nó còn gồm dữ liệu quyết định như phiên bản nội dung, quyền đang có hiệu lực, số tiền đang dành, bằng chứng phê duyệt và kết quả từ hệ thống ngoài.
+Within the **Domain State** chapter, state is not just a `status` string on a screen. It includes decision data such as content revisions, effective permissions, reserved amounts, approval evidence, and external system outcomes.
 
-Ba câu hỏi cần tách riêng:
+Three questions must be kept separate:
 
-| Trục quan sát | Câu hỏi | Ví dụ rủi ro |
-| --- | --- | --- |
-| Phạm vi được xem | Ai được biết đối tượng và thuộc tính nào? | Khách thấy ghi chú điều tra nội bộ hoặc trạng thái đơn của tenant khác |
-| Nguồn và tính nhất quán | Biểu diễn dựa trên trạng thái nào, có cùng một ảnh chụp không? | Một phần phản hồi trước commit, phần khác sau commit |
-| Độ mới và độ trễ | Trạng thái được phản ánh đến đâu, sau bao lâu? | Màn hình còn “được hủy” dù nguồn đã bắt đầu thực thi |
+| Visibility Axis | Question | Risk Example |
+|---|---|---|
+| Viewing scope | Who may know about which objects and attributes? | Customer sees internal investigation notes or another tenant's order state |
+| Source and consistency | Which state does the view reflect, and is it a single snapshot? | Part of a response reflects pre-commit data while another part reflects post-commit |
+| Freshness and lag | How up-to-date is the reflection, and after what delay? | Screen still shows "cancellable" after source already started execution |
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt trạng thái có thẩm quyền với hình chiếu dùng để đọc và hiển thị.
-- Thiết kế quyền xem theo đối tượng, thuộc tính và vai trò trong quy trình.
-- Công khai trạng thái đủ trung thực mà không lộ dữ liệu nội bộ ngoài chính sách.
-- Giải thích ảnh hưởng của commit, snapshot, replica, cache và xử lý bất đồng bộ.
-- Giữ các lệnh thay đổi an toàn dù thông tin người dùng đang nhìn đã cũ.
-- Thiết kế kiểm thử cho rò rỉ trạng thái, phản hồi trộn phiên bản và độ trễ hiển thị.
+- Distinguish authoritative state from read and display projections.
+- Design read access by object, attribute, and workflow role.
+- Expose truthful status without leaking internal data outside policy.
+- Explain the impact of commits, snapshots, replicas, caches, and asynchronous processing.
+- Keep state-changing commands safe even when what the user sees is stale.
+- Design tests for state leakage, mixed-version responses, and display lag.
 
-Ví dụ chính là đề nghị hoàn tiền giả định. Các trạng thái và quyền xem là lựa chọn cho bài học, không phải mô hình bắt buộc cho mọi sản phẩm.
+The main example is a hypothetical refund request. States and viewing rights are choices for this lesson, not mandatory models for every product.
 
-## 2. Ví dụ: một đề nghị có nhiều góc nhìn
+## 2. Example: One Request with Multiple Perspectives
 
-Giả sử đề nghị `R-807` thuộc tenant `T-01`, của khách hàng `C-25`. Miền hoàn tiền có các trạng thái nội bộ:
+Suppose refund request `R-807` belongs to tenant `T-01`, customer `C-25`. The refund domain uses these internal states:
 
 ```text
 SUBMITTED
@@ -40,100 +40,100 @@ REJECTED
 CANCELLED
 ```
 
-Trong mô hình, `SUCCEEDED` chỉ được ghi sau khi kết quả hoàn đủ điều kiện đã được xác minh. `OUTCOME_UNKNOWN` nghĩa là hệ thống chưa xác định được kết quả, không đồng nghĩa đã thất bại.
+In this model, `SUCCEEDED` is recorded only after eligible refund completion is verified. `OUTCOME_UNKNOWN` means the system has not yet determined the outcome; it does not mean failed.
 
-### 2.1. Trạng thái nội bộ và trạng thái công khai có thể khác nhau
+### 2.1. Internal State and Public State Can Differ
 
-| Trạng thái nội bộ | Biểu diễn cho khách trong ví dụ | Ý nghĩa công khai |
-| --- | --- | --- |
-| `SUBMITTED`, `REVIEW_REQUIRED` | `IN_REVIEW` | Đề nghị đang được xem xét |
-| `APPROVED`, `EXECUTING`, `OUTCOME_UNKNOWN` | `PROCESSING` | Chưa có kết luận hoàn tất để công bố |
-| `SUCCEEDED` | `COMPLETED` | Kết quả thành công đã được xác minh theo hợp đồng |
-| `REJECTED` | `NOT_APPROVED` | Đề nghị không được chấp nhận |
-| `CANCELLED` | `CANCELLED` | Đề nghị đã được hủy hợp lệ |
+| Internal State | Customer View in Example | Public Meaning |
+|---|---|---|
+| `SUBMITTED`, `REVIEW_REQUIRED` | `IN_REVIEW` | Request is currently under review |
+| `APPROVED`, `EXECUTING`, `OUTCOME_UNKNOWN` | `PROCESSING` | No final completion conclusion ready to announce yet |
+| `SUCCEEDED` | `COMPLETED` | Verified successful result per contract |
+| `REJECTED` | `NOT_APPROVED` | Request was not accepted |
+| `CANCELLED` | `CANCELLED` | Request was validly cancelled |
 
-Ánh xạ nhiều trạng thái về một nhãn giúp cung cấp thông tin đúng mục đích. Nó không cho phép nói “đã hoàn tất” khi mới phát lệnh, hoặc nói “thất bại” chỉ vì timeout.
+Mapping multiple internal states to one public label provides purpose-fit information. It does not permit saying "completed" immediately upon issuing a command, or "failed" merely on timeout.
 
-Nếu sản phẩm muốn công khai một số trạng thái chi tiết hơn, cần định nghĩa lại chính sách và ý nghĩa cho người nhận. Không mặc định mọi enum trong domain đều là một phần của API công khai.
+If a product wants to expose finer-grained states, redefine policy and consumer-facing semantics explicitly. Never assume every domain enum value belongs in the public API.
 
-### 2.2. Các actor không nhất thiết thấy cùng dữ liệu
+### 2.2. Different Actors Do Not Necessarily See the Same Data
 
-| Actor | Có thể cần xem | Không tự có quyền xem |
-| --- | --- | --- |
-| Khách sở hữu đề nghị | Trạng thái công khai, số tiền và thông tin tiến trình được phép | Ghi chú điều tra, bí mật tích hợp, hồ sơ khách khác |
-| Nhân viên hỗ trợ | Tiến trình và lý do đã được biên tập trong hồ sơ phụ trách | Toàn bộ chi tiết kiểm soát rủi ro hoặc mọi tenant |
-| Người xem xét được phân công | Dữ liệu cần cho quyết định trong phạm vi được cấp | Hồ sơ ngoài nhiệm vụ hoặc quyền sửa lịch sử |
-| Dịch vụ thực thi | Nội dung ý định, phiên bản và điều kiện để thực hiện | Tự chọn thêm dữ liệu khách hàng không cần thiết |
-| Người vận hành được cấp quyền | Chẩn đoán cần cho đối soát và phục hồi | Mặc định mọi dữ liệu nhạy cảm hoặc quyền bỏ kiểm soát |
+| Actor | May Need to See | Does Not Automatically Gain Access To |
+|---|---|---|
+| Requesting customer | Public status, amount, and allowed progress info | Investigation notes, integration secrets, other customers' records |
+| Support staff | Progress and redacted reasons for assigned cases | Full risk-control internals or all tenants |
+| Assigned reviewer | Data needed to decide within granted scope | Unassigned records or permission to alter history |
+| Executing service | Intent content, version, and execution conditions | Pulling unrelated customer data |
+| Authorized operator | Diagnostics needed for reconciliation and recovery | Blanket access to sensitive data or control bypasses |
 
-Quyền xem và quyền thay đổi cần được phân biệt. Một người được xem `APPROVED` không vì thế có quyền chuyển sang `SUCCEEDED`.
+Read permissions and mutation permissions must stay distinct. Someone allowed to view `APPROVED` does not automatically gain authority to transition to `SUCCEEDED`.
 
-### 2.3. Biết trạng thái có thể mang giá trị tấn công
+### 2.3. Knowing State Can Have Offensive Value
 
-Chi tiết như lý do bị chặn, người duyệt được phân công, thời điểm một bước kiểm soát kết thúc hoặc phiên bản cấu hình có thể giúp suy đoán cách vượt quy trình. Mặt khác, giấu quá nhiều khiến người dùng không biết có nên tiếp tục hay đã hoàn tất.
+Details such as block reasons, assigned reviewers, timing of control expiration, or configuration versions can help attackers infer how to bypass workflows. Conversely, hiding too much leaves users unsure whether to wait or retry.
 
-Cần chọn thông tin theo mục đích và rủi ro cụ thể. Không coi một trạng thái là bí mật tuyệt đối chỉ vì đã đổi tên nó; các thuộc tính phụ và hành vi của API vẫn có thể tiết lộ điều tương tự.
+Select exposed information based on purpose and concrete risk. Never assume a state is strictly secret merely because you renamed it; auxiliary attributes and API behavior can still reveal the same distinction.
 
-## 3. Phân biệt nguồn sự thật với hình chiếu trạng thái
+## 3. Distinguish Source of Truth from State Projections
 
-### 3.1. Nơi hiển thị không nhất thiết là nơi quyết định
+### 3.1. Where Data Is Displayed Is Not Necessarily Where Decisions Happen
 
 ```mermaid
 flowchart LR
-    CMD[Lệnh thay đổi] --> DOMAIN[Miền có thẩm quyền]
-    DOMAIN --> TX[Transaction dữ liệu và outbox]
-    TX --> EVENT[Sự kiện đã commit]
-    EVENT --> PROJECTOR[Bộ dựng hình chiếu]
-    PROJECTOR --> READ[Read model hoặc cache]
-    READ --> VIEW[View theo quyền người đọc]
-    DOMAIN --> DIRECT[Đọc nguồn khi hợp đồng yêu cầu]
+    CMD[Mutation command] --> DOMAIN[Authoritative domain]
+    DOMAIN --> TX[Data transaction and outbox]
+    TX --> EVENT[Committed events]
+    EVENT --> PROJECTOR[Projector]
+    PROJECTOR --> READ[Read model or cache]
+    READ --> VIEW[Role-scoped view]
+    DOMAIN --> DIRECT[Direct source read when contract requires]
     DIRECT --> VIEW
 ```
 
-Read model có thể tối ưu cho truy vấn và phản ánh chậm hơn nguồn ghi. Điều này là một đánh đổi thường gặp khi tách mô hình đọc/ghi; không bắt buộc dùng hai database hoặc Event Sourcing để có sự khác nhau giữa hai biểu diễn. [Nguồn: Microsoft — CQRS Pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/cqrs).
+Read models can be query-optimized and reflect writes later than the write source. This is a standard trade-off when separating read and write models; neither dual databases nor Event Sourcing is required for two representations to diverge. [Source: Microsoft — CQRS Pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/cqrs).
 
-Trong ví dụ, Refund Domain quyết định đề nghị còn được hủy hay không. Một bản sao để hiển thị tiến trình không tự có quyền mở bước hủy hoặc phát lại lệnh hoàn.
+In this example, the Refund Domain decides whether a request can still be cancelled. A progress-display copy has no authority to enable cancellation or replay refund commands.
 
-### 3.2. Độ trễ hiển thị không phải quyền dùng dữ liệu cũ để ghi
+### 3.2. Display Lag Is Not Permission to Mutate Using Stale Data
 
-Màn hình có thể còn `IN_REVIEW` trong khi nguồn đã `EXECUTING`. Nếu khách bấm hủy, phía máy chủ phải tải trạng thái có thẩm quyền và kiểm tra điều kiện hủy hiện hành.
+The UI may still show `IN_REVIEW` while the source already moved to `EXECUTING`. If the customer clicks cancel, the server must load authoritative state and verify current cancellation conditions.
 
-Không tin `currentState`, `canCancel` hoặc `isApproved` do client gửi lại. Chúng là dữ liệu đầu vào, không phải chứng nhận rằng thao tác còn hợp lệ.
+Never trust `currentState`, `canCancel`, or `isApproved` sent back by the client. They are untrusted inputs, not proof the action remains valid.
 
-Ngay cả một lần đọc trực tiếp nguồn vừa thành công cũng không khóa trạng thái cho request sau. Kiểm tra và thay đổi vẫn cần cơ chế nhất quán tại điểm ghi.
+Even a recent direct read from the source does not lock state for the next request. Checking and mutating still require consistency controls at the point of write.
 
-### 3.3. Các mục tiêu bảo vệ cần được mô tả riêng
+### 3.3. Protection Goals Must Be Stated Separately
 
 ```text
-Phạm vi đọc:
-  Chỉ chủ thể được phép nhận đối tượng và thuộc tính tương ứng.
+Read scope:
+  Only authorized principals receive matching objects and attributes.
 
-Tính trung thực:
-  Biểu diễn không khẳng định một kết quả chưa có căn cứ.
+Truthfulness:
+  Representations never assert unsubstantiated outcomes.
 
-Tính nhất quán:
-  Các dữ liệu cần cùng được hiểu phản ánh một ảnh chụp phù hợp hợp đồng.
+Consistency:
+  Data meant to be interpreted together reflects a contract-valid snapshot.
 
-Điều kiện ghi:
-  Lệnh thay đổi dùng dữ liệu có thẩm quyền và bảo vệ cạnh tranh,
-  bất kể view client đang giữ là phiên bản nào.
+Write conditions:
+  Mutation commands use authoritative data and concurrency protection,
+  regardless of which view version the client holds.
 ```
 
-Một nguồn đọc rất mới vẫn có thể lộ thuộc tính ngoài quyền. Một response đã lọc quyền đúng vẫn có thể nói sai rằng thanh toán đã xong. Không dùng một mục tiêu để thay thế việc kiểm tra mục tiêu khác.
+A completely fresh read source can still leak unauthorized properties. A properly permission-filtered response can still falsely report payment as completed. Never substitute one goal's verification for another's.
 
-## 4. Thiết kế view theo quyền đối tượng và thuộc tính
+## 4. Designing Views by Object and Property Permissions
 
-### 4.1. Được xem đối tượng chưa chắc được xem mọi field
+### 4.1. Access to an Object Does Not Mean Access to All Fields
 
-API cần kiểm tra cả quyền với `R-807` và tập thuộc tính được công khai cho actor hiện tại. Không serialize toàn bộ entity rồi trông chờ giao diện ẩn các trường nội bộ.
+APIs must enforce both access to `R-807` and the subset of attributes exposed to the current actor. Never serialize an entire entity hoping the UI will hide internal fields.
 
-OWASP API3 mô tả rủi ro khi một đối tượng bị trả ra hoặc bị sửa qua những thuộc tính mà người gọi không được phép truy cập. Cấu trúc response cần được chọn có chủ đích theo chức năng. [Nguồn: OWASP Broken Object Property Level Authorization](https://github.com/OWASP/API-Security/blob/master/editions/2023/en/0xa3-broken-object-property-level-authorization.md).
+OWASP API3 describes the risk when objects are exposed or modified via properties the caller is not authorized to access. Response structures should be purposefully shaped by function. [Source: OWASP Broken Object Property Level Authorization](https://github.com/OWASP/API-Security/blob/master/editions/2023/en/0xa3-broken-object-property-level-authorization.md).
 
-Trong ví dụ chỉ cho khách sở hữu đề nghị đọc view khách hàng. Nếu hỗ trợ đại diện hoặc tài khoản tổ chức, cần chính sách quan hệ riêng thay vì mở rộng bằng một cờ client tự khai.
+In the example, only the customer owning the request reads the customer view. If supporting delegates or organization accounts, define explicit relationship policies rather than expanding access via a client-asserted flag.
 
-### 4.2. Ví dụ Java: ánh xạ trạng thái vào DTO công khai
+### 4.2. Java Example: Mapping State to a Public DTO
 
-Đoạn mã chỉ minh họa kiểm tra phạm vi và tạo view. `VerifiedCustomer` được dựng từ ngữ cảnh đã xác thực; các định danh bắt buộc được giả định không rỗng. `RefundSnapshot` là phần trích dữ liệu cần cho việc ánh xạ, không phải request DTO để client tự tạo.
+This snippet illustrates only scope checking and view construction. `VerifiedCustomer` comes from authenticated context; required identifiers are assumed non-null. `RefundSnapshot` is the data slice needed for mapping, not a client-submitted request DTO.
 
 ```java
 import java.util.UUID;
@@ -181,67 +181,67 @@ final class RefundViews {
 }
 ```
 
-DTO này không có ghi chú rủi ro, raw response nhà cung cấp hoặc người duyệt nội bộ. Thêm field vào entity không tự làm field đó xuất hiện trong response này.
+This DTO excludes risk notes, raw provider responses, and internal reviewers. Adding a field to the domain entity will not automatically leak it into this response.
 
-Lớp truy vấn vẫn cần tải đúng đối tượng, kiểm tra quyền đủ mới theo chính sách và kiểm soát cache. Đoạn mapping không tự tạo một snapshot nhất quán hay bảo đảm read model đã bắt kịp.
+The query layer must still load the right object, enforce current permissions per policy, and control caching. The mapping helper alone neither creates a consistent snapshot nor guarantees the read model has caught up.
 
-### 4.3. Version, timestamp và cờ hành động cũng tiết lộ thông tin
+### 4.3. Versions, Timestamps, and Action Flags Also Reveal Information
 
-Nếu `SUBMITTED` và `REVIEW_REQUIRED` đều hiển thị `IN_REVIEW`, nhưng API trả raw `aggregateVersion` hoặc `updatedAt` mỗi lần chuyển nội bộ, client vẫn có thể nhận ra có hoạt động ẩn.
+If `SUBMITTED` and `REVIEW_REQUIRED` both display as `IN_REVIEW`, yet the API returns raw `aggregateVersion` or `updatedAt` on every internal transition, clients can still detect hidden activity.
 
-Trong ví dụ, `publicRevision` là phiên bản của biểu diễn công khai, chỉ đổi khi dữ liệu công khai được phép quan sát thay đổi. `sourceVersion` phục vụ thứ tự nội bộ được giữ riêng. Cần thiết kế projector và metadata theo quy ước đó; chỉ đổi tên một trường version không tạo được sự tách biệt.
+In the example, `publicRevision` is the public representation's version, changing only when publicly observable data changes. `sourceVersion` for internal ordering stays separate. Design projectors and metadata around that convention; renaming a version field alone does not achieve separation.
 
-`canCancel`, mã lỗi, ETag hoặc event ID cũng có thể làm lộ khác biệt. Nếu công khai chúng, phải đánh giá như dữ liệu nghiệp vụ. Khi dùng ETag, nó cần phù hợp biểu diễn được phép và không được dùng để trả thông tin cache trước khi kiểm tra quyền.
+`canCancel`, error codes, ETags, or event IDs can also leak differences. If exposed, evaluate them as business data. When using ETags, tie them to the authorized representation and never serve cached data before checking permissions.
 
-Không dùng `publicRevision` thay `rowVersion` để bảo vệ ghi trên aggregate: trạng thái nội bộ có thể đổi trong khi view công khai vẫn giống nhau. Lệnh ghi phải có kiểm tra trạng thái/phiên bản thích hợp của chính thao tác đó.
+Never use `publicRevision` instead of `rowVersion` to guard aggregate writes: internal state may change while the public view stays identical. Write commands must check state/version appropriate to the mutation itself.
 
-## 5. Trạng thái trước commit và sau commit
+## 5. Pre-Commit vs. Post-Commit State
 
-### 5.1. Nhìn thấy trong bộ nhớ chưa có nghĩa đã cam kết
+### 5.1. Visible in Memory Does Not Mean Committed
 
-Một phương thức có thể đặt `state = APPROVED` trên đối tượng rồi sau đó ghi database thất bại. Nếu đã gửi thông báo “đã duyệt” ra ngoài trước khi commit, người đọc có thể quan sát một trạng thái chưa từng trở thành quyết định thành công.
+A method may set `state = APPROVED` on an object and then fail writing to the database. Sending an external "approved" notification before commit lets readers observe a state that never became a successful decision.
 
-Trong mô hình này, trạng thái công bố là trạng thái đã được tiếp nhận bền vững theo hợp đồng. Những sự kiện làm các bên khác hành động cần xuất phát từ thay đổi đã commit hoặc cơ chế tương đương, chẳng hạn dữ liệu và outbox được lưu cùng transaction.
+In this model, published state is state durably accepted per contract. Events driving other parties to act must stem from committed changes or equivalent mechanisms, such as persisting data and outbox in the same transaction.
 
-| Mốc | Nguồn nghiệp vụ | Read model cho khách | Điều có thể công bố |
-| --- | --- | --- | --- |
-| T0 | Version 20, `SUBMITTED` | `IN_REVIEW`, public revision 5 | Đang xem xét |
-| T1 | Transaction đang đổi sang `APPROVED`, chưa commit | Vẫn revision 5 | Chưa khẳng định quyết định mới đã thành công |
-| T2 | Commit version 21, `APPROVED` | Có thể vẫn revision 5 | Kết quả tiếp nhận từ nguồn có thể là `PROCESSING`; view có thể đang trễ |
-| T3 | Version 21 | Projector áp dụng public revision 6 | `PROCESSING` |
-| T4 | Version 22, `SUCCEEDED` đã xác minh | Chưa chắc đã nhận event mới | Chỉ view đã phản ánh kết quả đó mới công bố `COMPLETED` |
+| Point | Business Source | Customer Read Model | What Can Be Published |
+|---|---|---|---|
+| T0 | Version 20, `SUBMITTED` | `IN_REVIEW`, public revision 5 | Under review |
+| T1 | Transaction changing to `APPROVED`, uncommitted | Still revision 5 | Do not assert new decision succeeded |
+| T2 | Committed version 21, `APPROVED` | May still be revision 5 | Direct source response can say `PROCESSING`; view may lag |
+| T3 | Version 21 | Projector applies public revision 6 | `PROCESSING` |
+| T4 | Version 22, verified `SUCCEEDED` | May not have received new event yet | Only a view reflecting that outcome announces `COMPLETED` |
 
-Không phải mọi API đều cần trả đồng bộ trạng thái mới nhất. Nhưng hợp đồng phải nói rõ nó đã chấp nhận điều gì và phần nào còn đang được xử lý.
+Not every API needs to return the latest state synchronously. However, the contract must state clearly what it has accepted and what remains in progress.
 
-### 5.2. Transaction không tự làm mọi lần đọc có cùng ảnh chụp
+### 5.2. Transactions Do Not Automatically Give Every Read the Same Snapshot
 
-Trong PostgreSQL ở mức Read Committed, một câu `SELECT` thông thường quan sát dữ liệu đã commit theo snapshot của câu lệnh; hai `SELECT` liên tiếp trong một transaction có thể thấy các trạng thái khác nhau nếu có transaction khác commit ở giữa. Transaction cũng nhìn thấy các cập nhật trước đó của chính nó. [Nguồn: PostgreSQL Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html).
+In PostgreSQL under Read Committed isolation, a normal `SELECT` observes committed data as of the statement's snapshot; two consecutive `SELECT` statements in one transaction can observe different states if another transaction commits in between. A transaction also sees its own prior updates. [Source: PostgreSQL Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html).
 
-Giả sử code đọc tổng đã hoàn là 0, một transaction khác hoàn tất và commit số tiền cùng trạng thái, rồi code đọc tiếp `SUCCEEDED`. Ghép hai kết quả có thể tạo response “thành công nhưng đã hoàn 0” dù không có trạng thái nguồn đã commit nào như vậy.
+Suppose code reads refunded total as 0, another transaction finishes and commits the amount and status, and the code then reads `SUCCEEDED`. Combining those two reads can produce "completed with 0 refunded" even though no committed source state ever looked like that.
 
-Cần chọn truy vấn, snapshot hoặc mức cô lập phù hợp nếu các field phải được hiểu cùng nhau. Chỉ gói nhiều truy vấn vào một phương thức có tên `getStatus` chưa tạo được tính nhất quán đó.
+Choose queries, single-snapshot reads, or isolation levels appropriately when fields must be interpreted together. Wrapping multiple queries inside one `getStatus` method does not create snapshot consistency on its own.
 
-### 5.3. Không để lỗi nội bộ vô tình công bố trạng thái tạm
+### 5.3. Never Let Internal Errors Leak Temporary State
 
-Thông báo lỗi, log trả cho client, trace debug hoặc payload của event cũng có thể mang dữ liệu trong transaction. Không trả nguyên entity đang sửa hoặc raw exception chỉ vì nhánh thành công đã dùng DTO an toàn.
+Error messages, logs returned to clients, debug traces, or event payloads can also carry mid-transaction data. Never return raw entities or raw exceptions merely because the happy path used a safe DTO.
 
-Thất bại trước commit phải được phản ánh đúng nghĩa. Mặt khác, mất kết nối sau commit có thể khiến client không biết kết quả; không vì client nhận lỗi mạng mà khẳng định nguồn đã rollback.
+Pre-commit failures must be reported accurately. Conversely, losing connection after commit leaves the client uncertain of the outcome; never claim the source rolled back simply because the client saw a network error.
 
-## 6. Trạng thái nhìn thấy không phải giấy phép thực hiện lệnh
+## 6. Observed State Is Not a License to Execute Commands
 
-### 6.1. Cờ hành động là thông tin gợi ý tại một thời điểm
+### 6.1. Action Flags Are Point-in-Time Hints
 
-API có thể trả `canCancel` để cải thiện trải nghiệm nếu chính sách công khai cho phép. Client vẫn phải coi đó là khả năng dự kiến theo view, không phải quyền giữ chỗ cho thao tác tương lai.
+An API can return `canCancel` to improve UX if public policy allows. Clients must still treat it as expected capability per that view, not a reserved right for future operations.
 
-Các tình huống phải được xử lý gồm nhiều tab, nhiều thiết bị, nhân viên cùng xử lý, job nền thay đổi trạng thái và quyền người dùng bị thu hồi.
+Scenarios to handle include multiple tabs, multiple devices, concurrent staff actions, background jobs advancing state, and revoked user permissions.
 
-Lệnh hủy cần tự kiểm tra actor, tenant, quan hệ đối tượng, trạng thái và dữ liệu liên quan ở phía máy chủ. Việc nút còn hiển thị không được làm bước kiểm tra này bị bỏ qua.
+Cancellation commands must verify actor, tenant, object relationships, state, and related data server-side. A still-visible UI button must never cause these checks to be skipped.
 
-### 6.2. Ví dụ điều kiện hủy ở điểm ghi
+### 6.2. Example Cancellation Conditions at Write Time
 
-Giả sử chính sách cho khách hủy khi nguồn còn `SUBMITTED` hoặc `REVIEW_REQUIRED`; hai trạng thái này đều được phép công khai là `IN_REVIEW`. Chưa có tiền dành để thực thi ở các trạng thái này trong mô hình.
+Suppose policy allows customers to cancel while source is `SUBMITTED` or `REVIEW_REQUIRED`; both map publicly to `IN_REVIEW`. No funds have been reserved for execution in these states in this model.
 
-Mảnh SQL minh họa sau nằm trong thao tác đã tải đối tượng và kiểm tra quyền cần thiết:
+The illustrative SQL below runs inside an operation that already loaded the object and verified required permissions:
 
 ```sql
 UPDATE refund_request
@@ -255,27 +255,27 @@ WHERE tenant_id = :trusted_tenant_id
   AND row_version = :loaded_row_version;
 ```
 
-`loaded_row_version` là phiên bản máy chủ vừa tải theo giao thức điều phối, không nhất thiết được công khai cho client. Khi dùng cách này, kiểm tra và lưu còn phải phối hợp với những đường ghi khác.
+`loaded_row_version` is the version just loaded by the server under orchestration protocol, not necessarily exposed to the client. When using this approach, checks and writes must also coordinate with all other write paths.
 
-Chỉ báo hủy thành công khi số dòng và commit đáp ứng hợp đồng. Nếu bước khác đã chuyển nguồn sang `EXECUTING`, không dùng `force=true` hoặc bỏ điều kiện để làm theo màn hình cũ.
+Report cancellation success only when row count and commit satisfy the contract. If another step already moved source to `EXECUTING`, never use `force=true` or drop conditions to honor the stale screen.
 
-Bằng chứng hủy và outbox liên quan cần được lưu nhất quán. Nếu chính sách cho hủy ở trạng thái đã dành tiền, phải bổ sung việc giải phóng ngân sách an toàn; câu SQL trên không đại diện cho trường hợp đó.
+Cancellation evidence and related outbox entries must persist consistently. If policy permits cancelling after funds are reserved, add safe budget release; the SQL above does not cover that case.
 
-### 6.3. Phiên bản nội dung và phiên bản hiển thị có mục đích khác nhau
+### 6.3. Content Version and Display Version Serve Different Purposes
 
-Khi người duyệt phải xác nhận đúng số tiền hoặc người hưởng đã xem, lệnh có thể gắn `expectedContentVersion` với nội dung trọng yếu được phép hiển thị. Máy chủ so sánh với nguồn trước khi quyết định.
+When reviewers must confirm the exact amount or payee they viewed, commands can attach `expectedContentVersion` tied to permitted material content. The server compares it against the source before deciding.
 
-Không tự thay version cũ bằng version mới rồi thử lại quyết định thay người dùng. Cũng không dùng public revision của một nhãn tiến trình để suy ra số tiền hoặc mọi điều kiện nội bộ vẫn giữ nguyên.
+Never silently swap an old version for the current version and retry the decision on the user's behalf. Likewise, never use a progress label's public revision to infer that amounts or internal conditions stayed unchanged.
 
-Một view mới từ nguồn không loại bỏ khoảng đua trước bước ghi. Ngăn quyết định sai vẫn cần tiền điều kiện và cập nhật nguyên tử hoặc cơ chế đồng bộ tương ứng.
+Even a fresh view from the source does not eliminate the race window before writing. Preventing bad decisions still requires preconditions and atomic updates or equivalent synchronization.
 
-## 7. Giúp người dùng quan sát thay đổi của chính mình
+## 7. Helping Users Observe Their Own Changes
 
-### 7.1. Sau lệnh ghi, đọc bản sao cũ không có nghĩa lệnh thất bại
+### 7.1. Reading a Stale Copy After a Write Does Not Mean Failure
 
-Khách vừa gửi yêu cầu thành công có thể được điều hướng về trang danh sách còn dữ liệu cũ. Nếu giao diện hiểu điều đó là “chưa gửi” rồi tạo yêu cầu mới, độ trễ đọc đã trở thành nguồn request trùng.
+A customer who just submitted a request may be redirected to a list page showing stale data. If the UI interprets that as "not submitted" and submits again, read lag becomes a source of duplicate requests.
 
-Một receipt có thể diễn đạt:
+A receipt can express:
 
 ```json
 {
@@ -286,38 +286,38 @@ Một receipt có thể diễn đạt:
 }
 ```
 
-`ACCEPTED` nói về việc tiếp nhận thao tác theo hợp đồng. `PROCESSING` không nói rằng tiền đã đến người nhận. Định danh operation giúp tra cứu hoặc retry cùng ý định mà không tạo một công việc mới tùy tiện.
+`ACCEPTED` refers to accepting the operation per contract. `PROCESSING` does not say funds reached the recipient. The operation identifier enables polling or retrying the same intent without spawning arbitrary duplicate jobs.
 
-### 7.2. Các lựa chọn để đọc sau ghi
+### 7.2. Options for Read-Your-Writes
 
-| Cách làm | Giá trị | Điều phải giữ |
-| --- | --- | --- |
-| Trả view được phép từ kết quả đã commit | Người gọi thấy ngay thay đổi vừa được chấp nhận | Không công khai entity hoặc trạng thái trước commit |
-| Đọc nguồn có thẩm quyền trong một khoảng/luồng được chọn | Giảm khoảng trống ngay sau thay đổi | Vẫn kiểm tra quyền và chi phí truy vấn |
-| Chờ read model đạt checkpoint cần thiết trong thời gian hữu hạn | Giữ mô hình đọc riêng mà hỗ trợ tiến trình đã biết | Checkpoint phải có nghĩa, timeout phải trung thực |
-| Hiển thị receipt và trạng thái đang đồng bộ | Người dùng biết hệ thống đã nhận nhưng view chưa bắt kịp | Không biến receipt thành kết quả nghiệp vụ cuối cùng |
+| Approach | Value | What Must Be Preserved |
+|---|---|---|
+| Return allowed view from committed result | Caller immediately sees accepted change | Never expose entity or pre-commit state |
+| Read authoritative source for selected window/flow | Reduces post-write gap | Still enforce permissions and manage query cost |
+| Wait finitely for read model to reach required checkpoint | Keeps separate read model while supporting known progress | Checkpoint must be meaningful; timeouts must be honest |
+| Display receipt and syncing state | User sees system accepted it while view catches up | Never turn receipt into final business outcome |
 
-Không cần áp dụng mọi phương án. Cần chọn theo yêu cầu độ mới, tải và khả năng của kiến trúc.
+Not every option is needed everywhere. Choose based on freshness requirements, load, and architecture capabilities.
 
-### 7.3. Token/checkpoint không được trở thành quyền đọc
+### 7.3. Tokens/Checkpoints Must Not Become Read Permissions
 
-Nếu trả một tham chiếu đọc-sau-ghi, cần ràng buộc nó với đúng nguồn, đối tượng và ngữ cảnh theo thiết kế. Nó không thay thế xác thực hoặc quyền truy cập.
+If returning a read-your-writes reference, bind it to the right source, object, and context per design. It never replaces authentication or authorization.
 
-Không tin một số version tương lai bất kỳ do client gửi rồi chờ vô hạn cho đến khi đạt. Cần kiểm tra phạm vi, giới hạn thời gian chờ và tài nguyên để cơ chế bảo đảm độ mới không trở thành nguồn gây quá tải.
+Never trust an arbitrary future version sent by clients and block indefinitely waiting to reach it. Bound scopes, wait durations, and resources so freshness guarantees cannot become a denial-of-service vector.
 
-Nếu việc công khai version nội bộ làm lộ hoạt động ngoài chính sách, có thể dùng tham chiếu opaque do máy chủ quản lý. Bản thân tham chiếu vẫn cần được kiểm soát khi tra cứu và không được coi như quyền truy cập ngầm.
+If exposing internal versions leaks disallowed activity, use server-managed opaque tokens. Tokens themselves still require access control on lookup and never act as implicit grants.
 
-### 7.4. Thời gian phục vụ không phải bằng chứng dữ liệu mới
+### 7.4. Serving Timestamps Do Not Prove Data Freshness
 
-`servedAt` có thể chỉ nói lúc response được trả. `projectedAt` có thể chỉ nói lúc worker xử lý một sự kiện cũ. Cả hai không tự chứng minh view đã bắt kịp nguồn.
+`servedAt` may only tell when the response left the server. `projectedAt` may only tell when a worker processed an old event. Neither proves the view caught up with the source.
 
-Nếu công khai metadata độ mới, phải mô tả nó đo điều gì: phiên bản nguồn đã áp dụng, mốc dữ liệu hoặc độ trễ được quan sát. Một timestamp có tên `updatedAt` nhưng không có semantics rõ có thể làm người dùng tin nhầm vào trạng thái.
+If exposing freshness metadata, state what it measures: applied source version, data watermark, or observed lag. A timestamp named `updatedAt` without clear semantics can mislead users about true state.
 
-## 8. Projector phải giữ đúng thứ tự và ý nghĩa của view
+## 8. Projectors Must Preserve Ordering and View Semantics
 
-### 8.1. Phân biệt phiên bản nguồn và phiên bản công khai
+### 8.1. Separate Source Version from Public Version
 
-Một bản ghi projection có thể lưu nội bộ:
+A projection record may store internally:
 
 ```text
 aggregateKey = (tenantId, requestId)
@@ -326,26 +326,26 @@ customerPublicRevision
 customerPublicPayload
 ```
 
-`lastAppliedSourceVersion` phục vụ xử lý sự kiện theo bảo đảm của nguồn. `customerPublicRevision` phục vụ biểu diễn được phép. Không tự gửi toàn bộ metadata nội bộ ra client.
+`lastAppliedSourceVersion` serves event ordering per source guarantees. `customerPublicRevision` serves the authorized public representation. Never blindly ship all internal metadata to clients.
 
-Nếu nguồn có phiên bản tăng theo từng aggregate, worker có thể dùng chúng để nhận diện trùng/cũ theo giao thức. Không lấy thời gian nhận event hoặc timestamp đơn thuần làm thứ tự tuyệt đối.
+If the source issues per-aggregate monotonic versions, workers can use them to detect duplicates or stale events per protocol. Never rely on event receipt time or raw timestamps as total ordering.
 
-### 8.2. Snapshot và delta cần xử lý khác nhau
+### 8.2. Snapshots and Deltas Require Different Handling
 
-Giả sử full snapshot version 22 đã được áp dụng rồi version 21 mới đến. Nếu hợp đồng snapshot đầy đủ và phiên bản nguồn cho phép, có thể bỏ snapshot cũ để tránh lùi view.
+Suppose full snapshot version 22 was applied and version 21 arrives later. Under a full-snapshot contract and source versioning, the stale snapshot can be ignored to avoid regressing the view.
 
-Với delta, bỏ một sự kiện ở giữa có thể làm mất thay đổi cần thiết. Cần phát hiện gap, lấy phần thiếu hoặc dựng lại từ snapshot/nguồn phù hợp; không mặc định “cứ lấy version lớn nhất” luôn đủ.
+With deltas, skipping an intermediate event can drop critical changes. Detect gaps, fetch missing events, or rebuild from appropriate snapshots/sources; never assume "just keep the highest version" always works.
 
-Việc lưu payload projection và version đã áp dụng cần nhất quán. Nếu ghi checkpoint trước rồi crash trước payload, worker có thể bỏ qua công việc chưa thực sự phản ánh lên view.
+Persisting projection payload and applied version must stay consistent. Updating the checkpoint first and crashing before saving the payload causes workers to skip work never reflected in the view.
 
-### 8.3. Trạng thái không luôn có một thứ hạng chỉ tăng
+### 8.3. States Do Not Always Follow a Monotonically Increasing Rank
 
-Một quy trình có thể hợp lệ quay lại xem xét hoặc mở lại sau quyết định mới. Nếu projector luôn chọn nhãn có thứ hạng cao nhất, nó có thể giữ `COMPLETED` hoặc `NOT_APPROVED` sai dù nguồn đã có bước chuyển hợp lệ mới.
+A workflow may validly return to review or reopen after a new decision. If a projector always keeps the highest-ranked label, it may cling to `COMPLETED` or `NOT_APPROVED` even after the source made a valid new transition.
 
-Thứ tự nguồn và máy trạng thái có thẩm quyền quyết định điều gì là mới, không phải vị trí enum. Khả năng sửa sai hoặc rút lại thông báo từ bên ngoài cũng cần được biểu diễn ở miền trước khi dựng view.
+Authoritative source order and the state machine decide what is newest, not enum position. Corrections or external retractions must also be modeled in the domain before building views.
 
-### 8.4. Projection không tự có quyền mở bước nghiệp vụ
+### 8.4. Projections Have No Authority to Trigger Business Steps
 
-Nhận một event để hiển thị không có nghĩa projector được cấp lại quyền hoàn, giải phóng ngân sách hoặc phát lệnh bên ngoài. Những việc đó thuộc luồng quyết định khác, với chống trùng và điều kiện riêng.
+Receiving an event for display does not grant the projector authority to issue refunds, release budgets, or send external commands. Those belong to distinct decision flows with their own deduplication and guards.
 
-Replay để dựng lại view phải không làm lặp tác dụng nghiệp vụ. Nếu một consumer vừa cập nhật màn hình vừa phát tiền, cần tách hoặc kiểm soát rõ các trách nhiệm trước khi hỗ trợ replay.
+Replaying events to rebuild views must never repeat business side effects. If a single consumer currently both updates screens and disburses money, separate or strictly guard those responsibilities before enabling replay.

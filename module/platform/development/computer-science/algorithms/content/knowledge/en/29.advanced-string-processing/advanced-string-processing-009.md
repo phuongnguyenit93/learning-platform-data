@@ -1,86 +1,86 @@
-# Thuật toán Manacher cho các đoạn đối xứng
+# Manacher's Algorithm for Palindromic Substrings
 
-**Đoạn đối xứng** (*palindromic substring*) là một đoạn liên tiếp của chuỗi đọc từ trái sang phải cũng giống như đọc từ phải sang trái. Ví dụ `"aba"`, `"abba"`, `"racecar"` đều đối xứng; `"abca"` không đối xứng vì hai ký tự ở giữa không khớp.
+A **palindromic substring** is a contiguous slice of a string that reads the same from left to right as from right to left. For example, `"aba"`, `"abba"`, and `"racecar"` are palindromes; `"abca"` is not a palindrome because its two inner characters mismatch.
 
-Nếu chỉ hỏi một đoạn cụ thể có đối xứng hay không, ta có thể dùng hai con trỏ đi từ hai đầu với thời gian O(độ dài đoạn). Nhưng khi cần **đoạn đối xứng dài nhất**, **đếm mọi đoạn đối xứng**, hoặc kiểm tra rất nhiều đoạn trên cùng một chuỗi, thử từng đoạn sẽ tốn thời gian. **Manacher** là thuật toán tính thông tin đối xứng quanh **mọi tâm** trong **O(n) thời gian**, với n là chiều dài chuỗi.
+If you only ask whether a single specific slice is a palindrome, two pointers moving inward from both ends take O(slice length) time. However, when you need the **longest palindromic substring**, **count all palindromic substrings**, or test many slices on the same string, testing each slice individually is slow. **Manacher's algorithm** computes palindrome radii around **every center** in **O(n) time**, where n is the string length.
 
-Thay vì dùng một cấu trúc chuỗi biến đổi với ký tự phân cách, bài học này chọn phiên bản **hai mảng bán kính**:
+Rather than constructing a transformed string with separator characters, this lesson adopts the **two-radius-arrays** version:
 
-- `odd[i]` (còn gọi `d1[i]`): số bán kính đối xứng **lẻ** tại tâm là ký tự i; **bao gồm chính ký tự tâm**.
-- `even[i]` (còn gọi `d2[i]`): số cặp đối xứng **chẵn** quanh khe ngay **trước** ký tự i.
+- `odd[i]` (also called `d1[i]`): the **odd** palindrome radius centered at character i, **including the center character itself**.
+- `even[i]` (also called `d2[i]`): the number of symmetric **even** pairs around the gap immediately **before** character i.
 
-Từ hai mảng này ta lấy được **đoạn đối xứng dài nhất**, **tổng số lần xuất hiện các đoạn đối xứng** và trả lời truy vấn **một đoạn [L,R) có đối xứng không?** trong O(1), sau bước tiền xử lý O(n).
+From these two arrays we obtain the **longest palindromic substring**, the **total number of palindromic substring occurrences**, and **O(1)** answers to **“is slice `[L,R)` a palindrome?”** after O(n) preprocessing.
 
-Bài học đi từ định nghĩa, cách mở rộng quanh tâm O(n²), cơ chế tái sử dụng kết quả qua **tâm phản chiếu** trong Manacher, các công thức ranh giới dễ lệch một đơn vị, chứng minh O(n), mã **Java 17+ chạy độc lập**, ví dụ đầu ra, Unicode/UTF-16, kiểm thử vét cạn và các câu hỏi tự luyện.
+This lesson progresses from definitions, O(n²) expand-around-center, reusing symmetry via the **mirror center** in Manacher, off-by-one boundary formulas, the O(n) proof, **standalone Java 17+** code, sample outputs, Unicode/UTF-16 considerations, brute-force verification, and practice questions.
 
-## 1. Định nghĩa đoạn đối xứng và bài toán cần giải
+## 1. Palindrome Definition and Problem Statement
 
-Cho chuỗi S có n đơn vị ký tự, chỉ số từ 0 tới n−1. Một đoạn `S[L,R)` dùng quy ước **nửa mở**: chứa các vị trí L,L+1,...,R−1 và có độ dài:
+Given a string S of n character units, indexed `0` to `n−1`. A slice `S[L,R)` uses **half-open** convention: it contains positions `L,L+1,...,R−1` and has length:
 
 \[
 len=R-L.
 \]
 
-Đoạn này là đối xứng khi:
+This slice is a palindrome if:
 
 \[
 \boxed{\forall k\in[0,\lfloor len/2\rfloor):
 S[L+k]=S[R-1-k].}
 \]
 
-Các ký tự ở hai đầu được so đối xứng quanh tâm. Nếu có một cặp khác nhau, đoạn không đối xứng.
+Characters at opposite ends are compared symmetrically around the center. If any pair differs, the slice is not a palindrome.
 
-Ví dụ với S=`"abacaba"`:
+Examples for `S="abacaba"`:
 
-- `S[0,7)="abacaba"`: đối xứng, dài 7.
-- `S[1,6)="bacab"`: đối xứng, dài 5.
-- `S[2,5)="aca"`: đối xứng, dài 3.
-- `S[0,4)="abac"`: không đối xứng.
-- `S[0,0)=""`: theo quy ước toán học, đoạn rỗng đối xứng; tuy nhiên khi **đếm các đoạn đối xứng xuất hiện**, thông thường chỉ đếm **đoạn không rỗng**.
+- `S[0,7)="abacaba"`: palindrome, length 7.
+- `S[1,6)="bacab"`: palindrome, length 5.
+- `S[2,5)="aca"`: palindrome, length 3.
+- `S[0,4)="abac"`: not a palindrome.
+- `S[0,0)=""`: by mathematical convention, the empty slice is a palindrome; however, when **counting palindromic occurrences**, we normally count only **nonempty** slices.
 
-Có ba nhiệm vụ thường bị gộp tên nhưng khác đầu ra:
+Three tasks are frequently conflated despite producing different outputs:
 
-1. **Longest palindromic substring:** tìm một đoạn đối xứng có độ dài lớn nhất. Nếu nhiều đoạn dài bằng nhau, ta có thể chọn đoạn bắt đầu **sớm nhất**.
-2. **Count palindromic substrings:** đếm **tất cả các vị trí xuất hiện** của đoạn đối xứng không rỗng, kể cả cùng nội dung ở nhiều vị trí.
-3. **Palindrome range query:** sau khi tiền xử lý S, kiểm tra một đoạn `[L,R)` cụ thể có đối xứng hay không.
+1. **Longest palindromic substring:** find a palindromic slice of maximum length. On ties, we can pick the one starting **earliest**.
+2. **Count palindromic substrings:** count **all occurrences** of nonempty palindromic slices, including identical contents at different positions.
+3. **Palindrome range query:** after preprocessing S, test whether a specific slice `[L,R)` is a palindrome.
 
-Manacher giải cả ba nhiệm vụ từ cùng hai mảng bán kính. Nó **không tự tính số đoạn đối xứng phân biệt về nội dung**: đếm số chuỗi con khác nhau cần thêm cơ chế loại trùng, ví dụ palindromic tree/eertree hay cấu trúc phù hợp.
+Manacher solves all three tasks from the same two radius arrays. It **does not directly compute the number of distinct palindromic contents**: counting distinct palindromic substrings requires deduplication mechanisms such as a palindromic tree (eertree) or other suitable structures.
 
-## 2. Hai kiểu tâm đối xứng: lẻ và chẵn
+## 2. Two Types of Palindrome Centers: Odd and Even
 
-Một đoạn đối xứng có thể có:
+A palindrome can have:
 
-- **Độ dài lẻ:** tâm là **một ký tự**. Ví dụ `"aba"`, tâm ở ký tự `b`.
-- **Độ dài chẵn:** tâm nằm ở **khe giữa hai ký tự**. Ví dụ `"abba"`, tâm ở khe giữa hai ký tự `b`.
+- **Odd length:** centered at **one character**. E.g., `"aba"`, centered at `'b'`.
+- **Even length:** centered at the **gap between two characters**. E.g., `"abba"`, centered at the gap between the two `'b'`s.
 
-Nếu chỉ kiểm tra tâm tại các ký tự, ta sẽ bỏ sót mọi đoạn đối xứng độ dài chẵn.
+Checking only character centers misses every even-length palindrome.
 
-### Bán kính lẻ odd[i]
+### Odd Radius odd[i]
 
-Định nghĩa `odd[i]` là **số mức bán kính** mà đối xứng vẫn đúng quanh ký tự i, **bao gồm bán kính 1 cho chính ký tự tâm**:
+Define `odd[i]` as the **maximum radius** of symmetry centered at character i, **including radius 1 for the center character itself**:
 
 \[
 \boxed{
 odd[i]=\max\{k\ge1\mid
-S[i-k+1,i+k)\text{ đối xứng}\}.
+S[i-k+1,i+k)\text{ is a palindrome}\}.
 }
 \]
 
-Vì một ký tự luôn đối xứng với chính nó, với mọi i hợp lệ:
+Because a single character is always a palindrome with itself, for every valid i:
 
 \[
 odd[i]\ge1.
 \]
 
-Từ `odd[i]=k`, đoạn đối xứng lẻ dài nhất ở tâm i có:
+Given `odd[i]=k`, the longest odd palindrome centered at i has:
 
 \[
 \boxed{L=i-k+1,\quad R=i+k,\quad len=2k-1}.
 \]
 
-Chú ý R là **đầu mút loại trừ**. Nếu muốn lưu hai đầu mút **bao gồm**, chúng là `i-k+1` và `i+k-1`.
+Note that R is the **exclusive endpoint**. If inclusive endpoints are desired, they are `i-k+1` and `i+k-1`.
 
-Ví dụ `"abacaba"` có tâm i=3 là `c`; đoạn đối xứng dài nhất là toàn bộ chuỗi với k=4:
+For example, `"abacaba"` has center `i=3` (`'c'`); the longest palindrome spans the entire string with `k=4`:
 
 ~~~text
 S:       a b a c a b a
@@ -94,26 +94,26 @@ R=3+4=7
 length=2*4-1=7
 ~~~
 
-### Bán kính chẵn even[i]
+### Even Radius even[i]
 
-Định nghĩa `even[i]` là **số cặp ký tự đối xứng** quanh khe **giữa i−1 và i**:
+Define `even[i]` as the **number of symmetric character pairs** around the gap **between `i−1` and `i`**:
 
 \[
 \boxed{
 even[i]=\max\{k\ge0\mid
-S[i-k,i+k)\text{ đối xứng}\}.
+S[i-k,i+k)\text{ is a palindrome}\}.
 }
 \]
 
-Nếu hai ký tự sát khe không bằng nhau, `even[i]=0`: **không có đoạn chẵn không rỗng** tại khe ấy.
+If the two characters flanking the gap differ, `even[i]=0`: **there is no nonempty even palindrome** at that gap.
 
-Từ `even[i]=k>0`, đoạn chẵn dài nhất có:
+Given `even[i]=k>0`, the longest even palindrome has:
 
 \[
 \boxed{L=i-k,\quad R=i+k,\quad len=2k}.
 \]
 
-Ví dụ với S=`"abba"`, khe giữa hai ký tự b là i=2:
+Example with `S="abba"`, the gap between the two `'b'`s is `i=2`:
 
 ~~~text
 S:       a b | b a
@@ -127,9 +127,9 @@ R=2+2=4
 length=4
 ~~~
 
-Cách đánh chỉ số `even[i]` tại khe **trước i** là một quy ước rất phổ biến. Nếu tài liệu khác đánh khe **sau i**, công thức truy vấn sẽ thay đổi. Không được trộn hai quy ước.
+Indexing `even[i]` at the gap **before i** is a very common convention. If another source indexes the gap **after i**, query formulas shift. Do not mix conventions.
 
-## 3. Ba ví dụ mảng bán kính đầy đủ
+## 3. Three Complete Radius-Array Examples
 
 ### S = "abacaba"
 
@@ -140,12 +140,12 @@ odd:     1 2 1 4 1 2 1
 even:    0 0 0 0 0 0 0
 ~~~
 
-Giải thích:
+Explanation:
 
-- Mọi tâm ký tự đều có đoạn dài 1 ⇒ odd tối thiểu 1.
-- Ở i=1, `"aba"` dài 3 ⇒ odd[1]=2.
-- Ở i=3, `"abacaba"` dài 7 ⇒ odd[3]=4.
-- Không có hai ký tự kề nhau nào bằng nhau ⇒ even toàn 0.
+- Every character center forms a length-1 slice ⇒ `odd` is at least 1.
+- At `i=1`, `"aba"` has length 3 ⇒ `odd[1]=2`.
+- At `i=3`, `"abacaba"` has length 7 ⇒ `odd[3]=4`.
+- No two adjacent characters match ⇒ `even` is all 0s.
 
 ### S = "abba"
 
@@ -156,7 +156,7 @@ odd:     1 1 1 1
 even:    0 0 2 0
 ~~~
 
-Tâm chẵn i=2 có hai cặp đối xứng: `b-b` và `a-a`, nên even[2]=2, đoạn dài nhất `"abba"` dài 4.
+Even center `i=2` has two symmetric pairs: `b-b` and `a-a`, so `even[2]=2` and the longest slice `"abba"` has length 4.
 
 ### S = "aaaa"
 
@@ -167,21 +167,21 @@ odd:     1 2 2 1
 even:    0 1 2 1
 ~~~
 
-Chuỗi này đặc biệt hữu ích để kiểm tra lỗi lệch chỉ số: **mọi đoạn liên tiếp không rỗng đều đối xứng**.
+This string is particularly effective for catching off-by-one errors: **every nonempty contiguous slice is a palindrome**.
 
-Với n=4, tổng số đoạn không rỗng là:
+For n=4, the total number of nonempty slices is:
 
 \[
 1+2+3+4=10.
 \]
 
-Manacher cũng phải đếm được đúng 10; điều này kiểm tra đồng thời cả odd lẫn even.
+Manacher must also count exactly 10; this simultaneously tests both `odd` and `even`.
 
-## 4. Cách đơn giản: mở rộng quanh từng tâm O(n²)
+## 4. Simple Approach: Expand Around Each Center in O(n²)
 
-Trước Manacher, nên hiểu cách **expand around center**.
+Before Manacher, understand **expand around center**.
 
-Đối với mỗi tâm lẻ i:
+For each odd center i:
 
 ~~~text
 left=i, right=i
@@ -191,7 +191,7 @@ while left>=0 and right<n and S[left]==S[right]:
     right++
 ~~~
 
-Đối với mỗi tâm chẵn là khe i:
+For each even center at gap i:
 
 ~~~text
 left=i-1, right=i
@@ -201,36 +201,36 @@ while left>=0 and right<n and S[left]==S[right]:
     right++
 ~~~
 
-Có n tâm lẻ và n−1 khe chẵn nội bộ. Trong trường hợp S gồm toàn ký tự giống nhau, mỗi tâm có thể mở rộng tới O(n) bước, tạo:
+There are n odd centers and `n−1` internal even gaps. When S consists of identical characters, each center can expand O(n) steps, giving:
 
 \[
-\boxed{O(n^2)\text{ thời gian xấu nhất}.}
+\boxed{O(n^2)\text{ worst-case time}.}
 \]
 
-Nếu chỉ cần biết có đoạn đối xứng hay không, mở rộng quanh tâm đủ cho dữ liệu nhỏ. Nếu cần số đoạn đối xứng và n lớn, cách này có thể tốn hàng tỷ lần so sánh.
+If only testing whether a palindrome exists on small data, expand-around-center is good enough. If counting all palindromes for large n, it can perform billions of comparisons.
 
-### Vấn đề của cách O(n²)
+### The Problem with O(n²)
 
-Xét chuỗi `"aaaaaaaaaa..."`. Khi xử lý tâm gần giữa, thuật toán lặp lại nhiều phép so sánh đã được chứng minh đối xứng khi xử lý một tâm trước đó. **Manacher tái sử dụng thông tin từ tâm phản chiếu** để tránh lặp lại các phép so sánh nằm trọn trong vùng đối xứng lớn nhất đã biết.
+Consider `"aaaaaaaaaa..."`. When processing centers near the middle, the algorithm repeats many comparisons already proven symmetric when processing an earlier center. **Manacher reuses information from the mirror center** to skip redundant comparisons lying completely inside the rightmost known palindrome.
 
-## 5. Ý tưởng Manacher: vùng đối xứng đang vươn xa nhất
+## 5. Manacher's Idea: The Rightmost Known Palindrome
 
-Ta duyệt các tâm từ trái sang phải, duy trì một đoạn đối xứng `[left,right]` với **hai đầu mút bao gồm**, là đoạn đã biết vươn xa nhất sang phải trong những đoạn được xét tới thời điểm hiện tại.
+Scan centers left to right while maintaining `[left,right]` with **both endpoints inclusive**—the palindrome reaching farthest to the right among those found so far.
 
-Trong thuật toán mảng odd:
+In the `odd` algorithm:
 
-- Nếu i nằm **ngoài** đoạn `[left,right]`, ta chưa có thông tin đối xứng hữu ích ở tâm i; bán kính lẻ khởi đầu là **1**.
-- Nếu i nằm **trong** đoạn, dùng **tâm phản chiếu** của i qua tâm đoạn `[left,right]`.
+- If i lies **outside** `[left,right]`, we have no useful symmetry info at center i; initial odd radius is **1**.
+- If i lies **inside**, use the **mirror center** of i across the center of `[left,right]`.
 
-Công thức tâm phản chiếu cho **odd**:
+Mirror formula for **odd**:
 
 \[
 \boxed{mirror=left+right-i}.
 \]
 
-Tương đương \(mirror=left+(right-i)\), cách viết này giảm nguy cơ cộng hai chỉ số lớn trước khi trừ.
+Equivalently \(mirror=left+(right-i)\), which reduces the chance of adding two large indices before subtracting.
 
-Vì `[left,right]` đối xứng, phần đối xứng quanh mirror **nằm hoàn toàn trong đoạn đã biết** có thể được phản chiếu sang tâm i. Vì vậy bán kính khởi đầu tại i là:
+Because `[left,right]` is palindromic, the symmetric portion around `mirror` **lying completely inside the known region** reflects identically to center i. Thus the initial radius at i is:
 
 \[
 \boxed{
@@ -238,41 +238,41 @@ k=\min(odd[mirror],\ right-i+1)
 }
 \]
 
-nếu i≤right. Phần `right-i+1` là mức bán kính tối đa của một đoạn lẻ tâm i **không đi vượt biên phải**.
+when `i≤right`. Here `right-i+1` is the largest odd radius around i **not exceeding the right boundary**.
 
-Nếu i>right, khởi đầu:
+If `i>right`, initialize:
 
 \[
 k=1.
 \]
 
-Sau đó chỉ so sánh các ký tự **ngay bên ngoài** bán kính k đã biết, bằng vòng `while`, và mở rộng nếu chúng bằng nhau.
+Then compare characters **just outside** the known radius k inside a `while` loop, expanding whenever they match.
 
-Khi tìm được bán kính `odd[i]=k`, đoạn tương ứng có:
+Once radius `odd[i]=k` is found, its interval has:
 
 \[
 newLeft=i-k+1,\qquad newRight=i+k-1.
 \]
 
-Nếu `newRight>right`, cập nhật vùng đang giữ.
+If `newRight>right`, update the tracked interval.
 
-### Ba tình huống với tâm phản chiếu
+### Three Cases for the Mirror Center
 
-Giả sử i ở trong vùng đối xứng `[left,right]` và mirror là tâm phản chiếu:
+Suppose i lies inside `[left,right]` and `mirror` is its reflection:
 
-1. **odd[mirror] hoàn toàn nằm trong vùng**: có thể sao chép bán kính tới i mà không so sánh lại.
-2. **odd[mirror] vượt qua biên trái của vùng**: tại i ta chỉ dám tin tới biên phải `right`; bán kính khởi đầu bị chặn bởi `right-i+1`.
-3. **odd[mirror] vừa chạm biên**: phần bên trong chắc chắn đối xứng, nhưng phần tiếp theo **chưa biết**; vòng `while` có thể mở rộng vượt khỏi vùng cũ.
+1. **`odd[mirror]` fits strictly inside `[left,right]`**: its radius can be copied to i without re-comparing.
+2. **`odd[mirror]` extends past the left edge `left`**: at i we can only trust up to the right edge `right`; initial radius is capped by `right-i+1`.
+3. **`odd[mirror]` touches the boundary exactly**: the inner portion is guaranteed symmetric, while what lies beyond is **unknown**; the `while` loop may expand past the old right boundary.
 
-Mục tiêu của `min` là **không suy ra tính đối xứng ở những vị trí chưa có chứng cứ**. Tái sử dụng thông tin quá xa có thể trả về bán kính lớn hơn thực tế.
+The `min` ensures we **never deduce symmetry at positions without proof**. Over-reusing mirror values beyond `right` can yield radii larger than reality.
 
-## 6. Manacher cho tâm lẻ: công thức không lệch một đơn vị
+## 6. Manacher for Odd Centers: Off-by-One-Free Formulas
 
-Thuật toán chuẩn:
+Standard algorithm:
 
 ~~~text
 odd = int[n] initialized to 0
-left=0, right=-1    // vùng đối xứng đã biết hiện rỗng
+left=0, right=-1    // known palindromic region is initially empty
 
 for i=0..n-1:
     if i>right:
@@ -292,39 +292,39 @@ for i=0..n-1:
         right=i+k-1
 ~~~
 
-**Giải thích cẩn thận điều kiện while:**
+**Careful explanation of the `while` condition:**
 
-Khi k=1, ký tự tâm `S[i]` đã được tính là đoạn đối xứng dài 1. Cặp cần kiểm đầu tiên là `S[i-1]` và `S[i+1]`. Vì vậy hai chỉ số so sánh là `i-k` và `i+k`, không phải `i-k+1` và `i+k-1`.
+When `k=1`, center character `S[i]` is already counted as a length-1 palindrome. The first pair to check is `S[i-1]` and `S[i+1]`. Therefore, the compared indices are `i-k` and `i+k`, not `i-k+1` and `i+k-1`.
 
-Khi đã mở rộng thành công, k tăng thêm 1. Đoạn có độ dài `2*k-1` và hai đầu `i-k+1`, `i+k-1`.
+Upon each successful expansion, k increments by 1. The interval has length `2*k-1` and endpoints `i-k+1` and `i+k-1`.
 
-Nếu dùng `k=0` làm bán kính lẻ khởi tạo mà vẫn giữ nguyên các công thức của bài này, sẽ dễ đếm thiếu chính ký tự tâm.
+Using `k=0` as the initial odd radius while keeping the rest of this lesson's formulas would undercount the center character itself.
 
-### Biên trái phải và vùng rỗng ban đầu
+### Boundary Values and Initial Empty Region
 
-Giá trị `right=-1` biểu thị chưa có vùng nào được ghi nhận. Mỗi i≥0 đều thỏa i>right ở thời điểm đầu tiên. Sau xử lý i=0, `odd[0]=1`, cập nhật `left=0,right=0`, đúng đoạn một ký tự.
+Setting `right=-1` indicates no region has been recorded yet. Every `i≥0` satisfies `i>right` on the first step. After processing `i=0`, `odd[0]=1`, updating `left=0,right=0`—the exact single-character slice.
 
-Với chuỗi rỗng n=0, vòng lặp không chạy; odd là mảng rỗng, không cố truy cập `S[0]`.
+For an empty string `n=0`, the loop does not execute; `odd` is empty and never attempts to read `S[0]`.
 
-## 7. Manacher cho tâm chẵn: khe trước i
+## 7. Manacher for Even Centers: Gap Before i
 
-Tâm chẵn nằm **giữa i−1 và i**, nên bán kính khởi đầu khi chưa có thông tin là **0** (chưa có cặp đối xứng nào).
+An even center lies **between `i−1` and `i`**, so the initial radius with no prior info is **0** (zero symmetric pairs yet).
 
-Công thức phản chiếu trong phiên bản chẵn phải dịch một vị trí so với odd:
+The reflection formula for even centers shifts by one compared to odd:
 
 \[
 \boxed{mirror=left+right-i+1}.
 \]
 
-Với i nằm trong vùng đã biết:
+When i lies within the known region:
 
 \[
 \boxed{k=\min(even[mirror],\ right-i+1)}.
 \]
 
-Nếu i>right thì k=0.
+If `i>right`, `k=0`.
 
-Vòng mở rộng:
+Expansion loop:
 
 ~~~text
 while i-k-1>=0 AND i+k<n
@@ -332,15 +332,15 @@ while i-k-1>=0 AND i+k<n
     k++
 ~~~
 
-Sau đó `even[i]=k` và đoạn chẵn lớn nhất tại khe i có biên **bao gồm**:
+Then `even[i]=k`, and the longest even palindrome at gap i has **inclusive** bounds:
 
 \[
 leftNew=i-k,\qquad rightNew=i+k-1.
 \]
 
-Cập nhật vùng khi `rightNew>right`.
+Update the tracked interval whenever `rightNew>right`.
 
-### Mã giả đầy đủ
+### Full Pseudocode
 
 ~~~text
 even = int[n] initialized to 0
@@ -364,27 +364,27 @@ for i=0..n-1:
         right=i+k-1
 ~~~
 
-Sự khác biệt đáng nhớ:
+Memorable differences:
 
-| Thành phần | Tâm lẻ odd | Tâm chẵn even |
+| Component | Odd center `odd` | Even center `even` |
 |---|---|---|
-| Tâm | Ký tự i | Khe trước i |
-| k ban đầu ngoài vùng | **1** | **0** |
+| Center | Character i | Gap before i |
+| Initial k outside region | **1** | **0** |
 | Mirror | `left+right-i` | `left+right-i+1` |
-| Cặp so sánh | `S[i-k]` và `S[i+k]` | `S[i-k-1]` và `S[i+k]` |
-| Biên trái của đoạn mới | `i-k+1` | `i-k` |
-| Biên phải (bao gồm) | `i+k-1` | `i+k-1` |
-| Độ dài lớn nhất | `2*k-1` | `2*k` |
+| Compared pair | `S[i-k]` and `S[i+k]` | `S[i-k-1]` and `S[i+k]` |
+| Left endpoint of new interval | `i-k+1` | `i-k` |
+| Right endpoint (inclusive) | `i+k-1` | `i+k-1` |
+| Maximum length | `2*k-1` | `2*k` |
 
-**Lỗi +1/−1 ở chẵn là lỗi kinh điển.** Hai mảng có nhiều công thức tương tự nhưng không giống hệt nhau, vì tâm lẻ là ký tự còn tâm chẵn là khe.
+**The +1/−1 mistake in the even pass is a classic bug.** Both arrays have similar-looking formulas that are not identical, because an odd center is a character while an even center is a gap.
 
-## 8. Mô phỏng kỹ hai trường hợp
+## 8. Detailed Walkthrough of Both Cases
 
-### Tâm lẻ với "abacaba"
+### Odd Centers on "abacaba"
 
-Tại i=0, odd[0]=1. Ở i=1, cặp S[0] và S[2] cùng là `a`, nên odd[1]=2 và vùng đã biết tiến tới [0,2]. Ở i=2, vị trí mirror trong vùng cho k=1, tránh so sánh lại phần đã chứng minh.
+At `i=0`, `odd[0]=1`. At `i=1`, `S[0]` and `S[2]` are both `'a'`, so `odd[1]=2` and the tracked region advances to `[0,2]`. At `i=2`, mirror gives `k=1`, avoiding re-comparing what is already proven.
 
-Tại i=3, mở rộng qua ba cặp:
+At `i=3`, expansion matches three pairs:
 
 ~~~text
 S[2] == S[4]   a == a
@@ -392,9 +392,9 @@ S[1] == S[5]   b == b
 S[0] == S[6]   a == a
 ~~~
 
-Do đã tính tâm với k=1, sau ba lần mở rộng thành công k=4, odd[3]=4 và đoạn vươn xa tới [0,6]. Các tâm tiếp theo nằm trong đoạn đối xứng lớn này; nhiều bán kính có thể được suy ra nhờ phản chiếu.
+Starting from `k=1`, three successful expansions yield `k=4`, `odd[3]=4`, and the interval extends to `[0,6]`. Subsequent centers fall inside this large palindrome, so their radii are deduced via reflection.
 
-Kết quả:
+Result:
 
 ~~~text
 odd = [1,2,1,4,1,2,1]
@@ -402,17 +402,17 @@ even = [0,0,0,0,0,0,0]
 longest = "abacaba", start=0, length=7
 ~~~
 
-### Tâm chẵn với "abba"
+### Even Centers on "abba"
 
-Ở khe i=2, ban đầu k=0. So sánh:
+At gap `i=2`, initially `k=0`. Comparisons:
 
 ~~~text
 i=2, k=0: S[1] == S[2]  => b == b
 i=2, k=1: S[0] == S[3]  => a == a
-i=2, k=2: vượt biên trái
+i=2, k=2: out of left bound
 ~~~
 
-Vậy even[2]=2, biểu diễn đoạn `S[0,4)="abba"` dài 4. Mọi odd[i]=1 vì không có đoạn lẻ dài hơn một ký tự trong ví dụ.
+Thus `even[2]=2`, representing `S[0,4)="abba"` of length 4. All `odd[i]=1` because no odd palindrome exceeds length 1 here.
 
 ~~~text
 odd = [1,1,1,1]
@@ -420,54 +420,54 @@ even = [0,0,2,0]
 longest = "abba", start=0, length=4
 ~~~
 
-### Trường hợp ký tự giống nhau
+### All-Identical Characters
 
-Với S=`"aaaa"`, giá trị:
+For `S="aaaa"`, values are:
 
 ~~~text
 odd  = [1,2,2,1]
 even = [0,1,2,1]
 ~~~
 
-Tâm lẻ ở i=1 và i=2 đều có đoạn dài 3, nhưng tâm chẵn ở i=2 có đoạn dài 4. Khi tìm đoạn dài nhất, **phải xét cả odd và even**; chỉ lấy odd sẽ trả sai là dài 3.
+Odd centers at `i=1` and `i=2` give length 3, while even center `i=2` gives length 4. When finding the longest palindrome, **both `odd` and `even` must be checked**; checking only `odd` would falsely return length 3.
 
-## 9. Chứng minh vì sao thuật toán chạy O(n)
+## 9. Proof That the Algorithm Runs in O(n)
 
-Một cách mở rộng quanh từng tâm tốn O(n²) trong trường hợp xấu nhất vì lặp lại so sánh các cặp trong vùng đối xứng đã biết. Manacher tránh việc này bằng ba nhận xét.
+Expanding around each center takes O(n²) worst-case time because pairs inside already-known palindromic regions are re-compared. Manacher avoids this via three observations.
 
-**Thứ nhất:** khi tâm i nằm trong `[left,right]`, phần đối xứng của mirror nằm trọn vùng có thể sao chép, không phải so sánh lại từ đầu. Công thức k=`min(radius[mirror],right-i+1)` xác định bán kính chắc chắn đúng.
+**First:** when center i lies in `[left,right]`, the portion of `mirror` inside the region can be copied without restarting comparisons from scratch. `k=min(radius[mirror],right-i+1)` gives a guaranteed-correct starting radius.
 
-**Thứ hai:** khi vòng `while` mở rộng **thành công** từ biên ngoài vùng đã biết, chỉ số biên phải `right` tăng. Trong mỗi lượt chạy riêng odd hoặc even, `right` chỉ có thể tăng từ -1 tới tối đa n−1, nên có **O(n)** lần mở rộng thành công vượt biên.
+**Second:** whenever the `while` loop expands **successfully** past the current known boundary, `right` increases strictly. Within either the odd or even pass, `right` only increases from `−1` to at most `n−1`, so there are **O(n)** successful boundary-advancing expansions.
 
-**Thứ ba:** mỗi tâm chỉ có một số hữu hạn lần kiểm tra thất bại khi hết khả năng mở rộng (sai ký tự hoặc chạm biên), nên tổng số kiểm tra thất bại là **O(n)**. Các thao tác tra mirror, lấy min, ghi bán kính và cập nhật biên là O(1) mỗi tâm.
+**Third:** each center incurs only a bounded number of failed checks when expansion terminates (character mismatch or boundary hit), giving **O(n)** failed checks overall. Mirror lookup, `min`, radius recording, and bound updates are O(1) per center.
 
-Vì vậy:
+Therefore:
 
 \[
 \boxed{\text{Odd Manacher}=O(n)}
 \]
 
-và:
+and:
 
 \[
 \boxed{\text{Even Manacher}=O(n).}
 \]
 
-Hai lượt cộng lại vẫn O(n), dùng hai mảng bán kính O(n) phần tử:
+Both passes together remain O(n), using two radius arrays of O(n) elements:
 
 \[
-\boxed{\text{Thời gian }O(n),\quad \text{bộ nhớ }O(n).}
+\boxed{O(n)\text{ time},\quad O(n)\text{ space}.}
 \]
 
-### Điều kiện để áp dụng lập luận
+### Condition for This Argument to Hold
 
-Lập luận cần đúng quy tắc **khởi tạo từ mirror rồi chỉ mở rộng ngoài phần đã biết**. Một phiên bản gọi `expand` từ bán kính 0 ở **mọi** tâm, dù vẫn đặt tên Manacher, không đạt bảo đảm O(n).
+The argument requires **initializing from `mirror` and expanding only outside the known region**. A variant that calls `expand` from radius 0 at **every** center—even if named Manacher—does not achieve O(n).
 
-Cũng không được chạy vòng lặp kiểm tra toàn đoạn `S[L,R)` cho mọi truy vấn và gọi đó là truy vấn O(1): O(1) chỉ đúng khi **đã có odd/even** và so sánh một bán kính phù hợp.
+Nor should you loop over the entire slice `S[L,R)` on every query and call that an O(1) query: O(1) holds only when **`odd`/`even` are already computed** and a single radius check is performed.
 
-## 10. Tìm đoạn đối xứng dài nhất trong O(n)
+## 10. Finding the Longest Palindrome in O(n)
 
-Với mỗi tâm i, ta có hai ứng viên:
+For each center i, there are two candidates:
 
 \[
 lenOdd_i=2\cdot odd[i]-1,
@@ -479,53 +479,53 @@ lenEven_i=2\cdot even[i],
 \quad startEven_i=i-even[i].
 \]
 
-So sánh ứng viên để giữ đoạn dài nhất. Nếu hai ứng viên dài bằng nhau, bài này chọn **vị trí bắt đầu nhỏ hơn** (leftmost tie-break) để kết quả xác định.
+Compare candidates to keep the longest slice. On ties in length, this lesson picks the **smaller starting position** (leftmost tie-break) so output is deterministic.
 
-Cách này thêm một lượt O(n), không làm thay đổi tổng thời gian.
+This adds one O(n) pass without changing overall time complexity.
 
-### Ví dụ nhiều nghiệm dài nhất
+### Example with Multiple Longest Solutions
 
-S=`"babad"` có:
+`S="babad"` has:
 
 ~~~text
 "bab" at [0,3)
 "aba" at [1,4)
 ~~~
 
-Cả hai đều dài 3. Nếu dùng tie-break chọn vị trí bắt đầu sớm nhất, kết quả là `"bab"` tại start 0.
+Both have length 3. With leftmost tie-breaking, the result is `"bab"` at start 0.
 
-Nếu chỉ dùng điều kiện `len>bestLen`, kết quả phụ thuộc thứ tự duyệt odd/even và thứ tự các tâm. Nếu đề yêu cầu chính xác **lời giải sớm nhất**, phải xử lý tie rõ ràng.
+Using only `len>bestLen` causes the output to depend on odd/even iteration order and center order. If a problem explicitly asks for the **earliest solution**, handle ties explicitly.
 
-### Chuỗi rỗng
+### Empty String
 
-Khi n=0, không có đoạn đối xứng **không rỗng**. Chương trình trả:
+When `n=0`, there is no **nonempty** palindrome. The program returns:
 
 ~~~text
 longest="", start=0, length=0
 totalOccurrences=0
 ~~~
 
-Đây là quy ước API, không phải tìm thấy một lần xuất hiện có độ dài dương.
+This is an API convention, not claiming a positive-length occurrence was found.
 
-### Không nhất thiết duy nhất
+### Not Necessarily Unique
 
-Một chuỗi có thể có nhiều đoạn đối xứng dài nhất bằng độ dài nhưng khác vị trí hoặc nội dung. Nếu đề chỉ yêu cầu “một đoạn dài nhất”, bất kỳ đoạn tối ưu nào đều đúng. Nếu đề cần **tất cả** các đoạn dài nhất, có thể thu thập mọi tâm có độ dài tối ưu trong một lượt sau khi biết bestLen.
+A string may have multiple longest palindromes of equal length at different positions or with different contents. If a problem asks for “a longest palindrome”, any optimal one is valid. If **all** longest palindromes are needed, collect every center achieving `bestLen` in a pass after `bestLen` is known.
 
-## 11. Đếm tất cả các đoạn đối xứng không rỗng
+## 11. Counting All Nonempty Palindromic Substrings
 
-Đối với tâm lẻ i với `odd[i]=k`, có đúng k đoạn đối xứng lẻ khác nhau ở tâm i, lần lượt có độ dài:
+For an odd center i with `odd[i]=k`, there are exactly k distinct odd palindromes centered at i, of lengths:
 
 \[
 1,3,5,\ldots,2k-1.
 \]
 
-Đối với tâm chẵn tại khe i với `even[i]=k`, có đúng k đoạn đối xứng chẵn khác nhau ở tâm đó, độ dài:
+For an even center at gap i with `even[i]=k`, there are exactly k distinct even palindromes centered there, of lengths:
 
 \[
 2,4,6,\ldots,2k.
 \]
 
-Vì **mỗi đoạn đối xứng không rỗng có đúng một tâm và một bán kính**, cộng các giá trị bán kính cho số lần xuất hiện:
+Because **every nonempty palindromic slice has a unique center and radius**, summing the radii counts all occurrences:
 
 \[
 \boxed{
@@ -534,9 +534,9 @@ total=\sum_{i=0}^{n-1}odd[i]
 }
 \]
 
-Đây là số **đoạn theo vị trí [L,R)**, không phải số **nội dung chuỗi phân biệt**.
+This is the count of **slices by position `[L,R)`**, not **distinct string contents**.
 
-### Ví dụ "aaaa"
+### Example "aaaa"
 
 ~~~text
 odd sum  = 1+2+2+1 = 6
@@ -544,73 +544,73 @@ even sum = 0+1+2+1 = 4
 total    = 10
 ~~~
 
-Thực tế `"aaaa"` có:
+Indeed `"aaaa"` has:
 
-- 4 đoạn dài 1;
-- 3 đoạn dài 2;
-- 2 đoạn dài 3;
-- 1 đoạn dài 4.
+- 4 slices of length 1;
+- 3 slices of length 2;
+- 2 slices of length 3;
+- 1 slice of length 4.
 
-Tổng = 4+3+2+1=10. Nhưng **nội dung khác nhau** chỉ là `"a"`, `"aa"`, `"aaa"`, `"aaaa"` — **4 nội dung**, không phải 10.
+Total = `4+3+2+1=10`. However, **distinct contents** are just `"a"`, `"aa"`, `"aaa"`, `"aaaa"` — **4 contents**, not 10.
 
-### Tại sao nên dùng long ở Java?
+### Why Use long in Java?
 
-Số đoạn con không rỗng của chuỗi dài n là:
+The number of nonempty substrings of a length-n string is:
 
 \[
 \frac{n(n+1)}2.
 \]
 
-Nếu mọi ký tự giống nhau, tất cả đều là đoạn đối xứng và total đạt cận trên này. Khi n khoảng 100.000, tổng vượt giới hạn `int` 32-bit; vì vậy mã dùng `long` cho tổng số lần xuất hiện, dù từng bán kính vẫn dùng `int`.
+If all characters are identical, every substring is a palindrome and `total` hits this upper bound. Around `n=100,000`, the sum exceeds 32-bit `int`; therefore, the code uses `long` for total occurrences, even though individual radii stay `int`.
 
-Với kiểu `String` của Java và n giới hạn bởi mảng, tổng này nằm trong miền `long`, nhưng thực tế bộ nhớ sẽ giới hạn n trước khi gần tới giới hạn kiểu.
+With Java `String` and array-bounded n, this sum fits easily in `long`, as memory will constrain n long before `long` overflows.
 
-## 12. Trả lời truy vấn đoạn [L,R) trong O(1)
+## 12. Answering Range Queries [L,R) in O(1)
 
-Giả sử đã tính xong odd và even. Với một truy vấn `S[L,R)`, đặt:
+Suppose `odd` and `even` are built. For a query `S[L,R)`, let:
 
 \[
 len=R-L.
 \]
 
-Nếu len=0 hoặc len=1, theo quy ước bài, đoạn đối xứng ngay lập tức.
+If `len=0` or `len=1`, by lesson convention the slice is immediately a palindrome.
 
-Nếu len lẻ:
+If `len` is odd:
 
 \[
 center=L+\lfloor len/2\rfloor.
 \]
 
-Đoạn có bán kính \((len+1)/2\). Vì vậy:
+The slice has radius \((len+1)/2\). Hence:
 
 \[
 \boxed{isPalindrome(L,R)
 \iff odd[center]\ge (len+1)/2}.
 \]
 
-Nếu len chẵn:
+If `len` is even:
 
 \[
 center=L+len/2
 \]
 
-là **chỉ số ký tự ngay sau khe tâm**; cần bán kính len/2:
+is the **character index immediately after the center gap**; required radius is `len/2`:
 
 \[
 \boxed{isPalindrome(L,R)
 \iff even[center]\ge len/2}.
 \]
 
-Ví dụ S=`"abacaba"`:
+Example `S="abacaba"`:
 
 ~~~text
 [0,7): "abacaba" -> true
 [1,6): "bacab"   -> true
 [0,4): "abac"    -> false
-[0,0): ""        -> true (quy ước truy vấn)
+[0,0): ""        -> true (query convention)
 ~~~
 
-Với S=`"abba"`:
+For `S="abba"`:
 
 ~~~text
 [0,4): "abba" -> true, even[2] = 2 >= 2
@@ -618,27 +618,27 @@ Với S=`"abba"`:
 [0,3): "abb"  -> false
 ~~~
 
-**Không trừ 1** khỏi `len/2` khi lấy tâm chẵn. Khe cần kiểm chính là giữa các ký tự `center-1` và `center`.
+**Do not subtract 1** from `len/2` when computing the even center. The gap to check lies directly between `center-1` and `center`.
 
-### Cần kiểm tra ranh giới truy vấn
+### Query Bounds Validation Required
 
-Hợp lệ khi `0<=L<=R<=n`. Nếu L âm, R lớn hơn n, hoặc L>R, đây là lỗi hợp đồng; chương trình ném `IllegalArgumentException`.
+Valid when `0<=L<=R<=n`. Negative L, R greater than n, or `L>R` violates the contract; the program throws `IllegalArgumentException`.
 
-Truy vấn O(1) là sau tiền xử lý, không kể chi phí đưa mảng từ storage vào bộ nhớ. Nếu chỉ có một truy vấn đơn lẻ, dùng hai con trỏ trực tiếp thường đơn giản hơn.
+Query time O(1) assumes preprocessing is done and arrays are in memory. For a single isolated query, two pointers directly on the string are usually simpler.
 
-## 13. Java 17+: triển khai Manacher đầy đủ
+## 13. Java 17+: Complete Manacher Implementation
 
-Chương trình **ManacherPalindromeDemo.java** sau thực hiện:
+The program **`ManacherPalindromeDemo.java`** performs:
 
-1. Tính `odd[]` và `even[]` bằng hai lượt Manacher O(n).
-2. Xác định đoạn dài nhất, có quy tắc **hòa thì chọn start nhỏ hơn**.
-3. Tính tổng số đoạn đối xứng **không rỗng** bằng `long`.
-4. Trả lời `isPalindrome(from,toExclusive)` O(1).
-5. Liệt kê các vị trí bắt đầu của **đoạn đối xứng có độ dài xác định** bằng `startsOfLength(length)`.
-6. Chạy ví dụ gồm chuỗi rỗng, tâm lẻ, tâm chẵn, ký tự lặp, nhiều đoạn cùng độ dài và Unicode theo **đơn vị UTF-16**.
-7. Kiểm tra độc lập từng đoạn trên các mẫu nhỏ bằng hai con trỏ để phát hiện lỗi thuật toán.
+1. Computes `odd[]` and `even[]` with two O(n) Manacher passes.
+2. Finds the longest palindrome with **smallest-start tie-breaking**.
+3. Computes total **nonempty** palindromic occurrences as `long`.
+4. Answers `isPalindrome(from,toExclusive)` in O(1).
+5. Lists starting positions of **palindromes of a given length** via `startsOfLength(length)`.
+6. Runs samples covering empty string, odd center, even center, repeated characters, tied lengths, and Unicode in **UTF-16 units**.
+7. Independently verifies every slice on small samples using two pointers to catch algorithmic bugs.
 
-**Mã chạy độc lập trên Java 17 trở lên:**
+**Standalone code for Java 17 or newer:**
 
 ~~~java
 import java.util.ArrayList;
@@ -897,14 +897,14 @@ public class ManacherPalindromeDemo {
 }
 ~~~
 
-**Lệnh biên dịch và chạy** (JDK 17 trở lên, mã nguồn UTF-8):
+**Compile and run command** (JDK 17 or newer, UTF-8 source encoding):
 
 ~~~bash
 javac -encoding UTF-8 ManacherPalindromeDemo.java
 java ManacherPalindromeDemo
 ~~~
 
-**Stdout dự kiến chính xác** với thứ tự và quy tắc tie-break của mã:
+**Exact expected stdout** under the code's iteration order and tie-breaking rules:
 
 ~~~text
 text="abacaba" -> longest="abacaba", start=0, length=7, total=12
@@ -943,126 +943,126 @@ ten a's total: 55
 Invalid range rejected: invalid substring range
 ~~~
 
-### Phân tích cách hoạt động của chương trình
+### Analysis of How the Program Works
 
-**`analyze`** chạy hai lượt Manacher độc lập. Lượt lẻ giữ vùng `[left,right]` và dùng `mirror=left+(right-i)`; lượt chẵn **reset left/right về 0/-1** rồi dùng `mirror=left+(right-i)+1`.
+**`analyze`** runs two independent Manacher passes. The odd pass tracks `[left,right]` with `mirror=left+(right-i)`; the even pass **resets `left/right` to `0/-1`** and uses `mirror=left+(right-i)+1`.
 
-**Cặp `while`** của hai lượt khác nhau: lẻ so `i-k` và `i+k`; chẵn so `i-k-1` và `i+k`. Chỉ cần sai dấu `-1` là `"abba"` hoặc `"aaaa"` sẽ ra bán kính sai.
+**The `while` pairs** differ between passes: odd compares `i-k` and `i+k`; even compares `i-k-1` and `i+k`. Getting `-1` wrong causes `"abba"` or `"aaaa"` to produce wrong radii.
 
-**`totalOccurrences`** dùng `long` và cộng bán kính tại từng tâm: một đoạn xuất hiện ở hai vị trí được tính **hai lần**.
+**`totalOccurrences`** uses `long` and sums radii at all centers: a palindrome occurring in two places is counted **twice**.
 
-**`longest`** lấy substring theo `longestStart,longestLength` sau khi xét cả hai kiểu tâm, với tie-break đầu trái nhỏ nhất.
+**`longest`** slices via `longestStart,longestLength` after checking both center types, with smallest-start tie-breaking.
 
-**`isPalindrome`** chỉ truy cập **một giá trị odd hoặc even**, nên O(1). Nó từ chối khoảng sai; riêng đoạn rỗng và đoạn một ký tự trả true.
+**`isPalindrome`** reads only **one `odd` or `even` value**, so it runs in O(1). It rejects invalid intervals, while empty and 1-character slices return `true`.
 
-**`startsOfLength`** quét mọi vị trí hợp lệ để liệt kê các đoạn đối xứng có đúng độ dài yêu cầu, dùng truy vấn O(1) tại mỗi vị trí. Thời gian O(n), bộ nhớ O(k) cho k vị trí kết quả. Với length≤0, mã trả danh sách rỗng vì chỉ liệt kê **các đoạn không rỗng**.
+**`startsOfLength`** scans every valid start position to list palindromes of an exact requested length using O(1) checks per position. Time is O(n), space is O(k) for k result positions. For `length≤0`, it returns an empty list because only **nonempty slices** are listed.
 
-**`verifyWithBrute`** là oracle độc lập, dùng hai con trỏ trực tiếp cho từng khoảng [from,end). Mã này chỉ nên chạy cho **chuỗi nhỏ**; nếu chạy trên văn bản lớn, kiểm hết mọi khoảng sẽ có chi phí O(n³), làm mất lợi ích tuyến tính của Manacher.
+**`verifyWithBrute`** is an independent oracle using direct two-pointer checks per `[from,end)`. It should run only on **small strings**; running on large texts checks every interval in O(n³), negating Manacher's linear speed.
 
-**API record và mảng:** record `Result` trong demo chứa `int[]` có thể truy cập qua accessor. Nếu xây API công khai yêu cầu **bất biến tuyệt đối**, cần tạo bản sao phòng vệ cho hai mảng khi xây/trả kết quả; demo không làm để tránh che khuất trọng tâm thuật toán.
+**Record API and arrays:** `Result` in the demo exposes `int[]` via accessors. For a public API demanding **strict immutability**, defensively clone both arrays on construction and access; the demo omits that to keep focus on the algorithm.
 
-## 14. Unicode và đơn vị chỉ số: lưu ý đặc biệt trong Java
+## 14. Unicode and Index Units: Special Notes in Java
 
-Mã Java dùng `String.length()` và `String.charAt(i)`, tức xét **đơn vị UTF-16** (*UTF-16 code unit*), không nhất thiết là một **Unicode code point** hay một ký tự hiển thị.
+The Java code uses `String.length()` and `String.charAt(i)`, meaning it inspects **UTF-16 code units**, not necessarily **Unicode code points** or displayed characters.
 
-Ví dụ `"a😀a"` có **3 Unicode code points** (`a`, emoji, `a`) nhưng **4 UTF-16 code units**, vì emoji ngoài BMP chiếm **hai đơn vị**. Nếu xét theo code point, chuỗi này đối xứng. Nhưng theo thứ tự code units:
+For example, `"a😀a"` has **3 Unicode code points** (`a`, emoji, `a`) yet **4 UTF-16 code units**, because the non-BMP emoji takes **two units**. By code points, this string is a palindrome. By code units:
 
 ~~~text
 a, high-surrogate, low-surrogate, a
 ~~~
 
-nó **không đối xứng**, vì hai đơn vị surrogate ở giữa không bằng nhau. Bởi vậy mã `charAt` minh họa trả **đoạn dài nhất "a"** theo UTF-16, không trả toàn bộ `"a😀a"`.
+it is **not a palindrome**, since the two middle surrogate units differ. Consequently, the `charAt`-based code returns **longest `"a"`** under UTF-16, rather than all of `"a😀a"`.
 
-Điều này là **khác biệt ngữ nghĩa**, không phải lỗi vòng lặp Manacher. Thậm chí một đoạn đối xứng theo code units có thể cắt giữa cặp surrogate và tạo một `String` không biểu diễn nguyên vẹn ký tự Unicode.
+This is a **semantic difference**, not a bug in Manacher's loop. In fact, a code-unit palindrome could even split a surrogate pair and produce a `String` not representing intact Unicode characters.
 
-### Muốn đếm theo Unicode code point
+### Counting by Unicode Code Points
 
-Chuyển chuỗi thành `int[] symbols=text.codePoints().toArray()`, rồi áp dụng **chính xác cùng công thức Manacher** nhưng so sánh `symbols[left]==symbols[right]`. Khi đó:
+Convert the string via `int[] symbols=text.codePoints().toArray()`, then apply **the exact same Manacher formulas** comparing `symbols[left]==symbols[right]`. Then:
 
-- n là số code points;
-- odd/even và start/length tính theo **code-point index**;
-- muốn lấy `substring` từ Java `String` gốc, cần ánh xạ vị trí code point sang offset UTF-16 (ví dụ `offsetByCodePoints` hoặc bảng prefix offsets).
+- n is the code point count;
+- `odd`/`even` and `start`/`length` use **code-point indices**;
+- to slice the original Java `String`, map code-point positions to UTF-16 offsets (e.g., via `offsetByCodePoints` or a prefix offset table).
 
-**Code point cũng chưa chắc là một ký tự mắt người thấy.** Một grapheme cluster có thể gồm chữ cái, dấu kết hợp hoặc chuỗi emoji với ZWJ. Nếu yêu cầu đối xứng theo **grapheme cluster**, phải phân đoạn thành những đơn vị grapheme trước khi chạy thuật toán.
+**Even a code point is not always one perceived character.** A grapheme cluster can combine a base letter, combining marks, or a ZWJ emoji sequence. If palindromicity over **grapheme clusters** is needed, segment into grapheme units before running the algorithm.
 
-### So sánh có chuẩn hóa
+### Normalized Comparisons
 
-Ký tự `é` trong dạng ghép sẵn có thể khác về code points so với `e` cộng dấu kết hợp; tiếng Việt cũng có các dạng mã hóa tương đương. Manacher chỉ kiểm tra **bằng nhau theo đơn vị dữ liệu được đưa vào**, không tự chuẩn hóa văn bản hoặc bỏ qua hoa/thường.
+Precomposed `é` differs in code points from `e` plus a combining acute accent; Vietnamese also has multiple equivalent encodings. Manacher checks **equality of the supplied input units**, without normalizing text or ignoring case.
 
-Nếu bài muốn coi các dạng Unicode tương đương là một, phải **chuẩn hóa nhất quán** trước khi tính bán kính. Nếu cần trả offset về văn bản gốc, phải bảo toàn **ánh xạ chỉ số** qua bước chuẩn hóa, bởi chiều dài có thể thay đổi.
+If equivalent Unicode representations should match, **normalize consistently** before computing radii. If offsets in the original text are required, preserve an **index mapping** across normalization, since lengths may change.
 
-## 15. Các trường hợp biên quan trọng
+## 15. Important Edge Cases
 
-| Trường hợp | Hành vi đúng |
+| Case | Correct behavior |
 |---|---|
-| S rỗng | odd/even rỗng, total=0, longest="" |
-| S dài 1 | odd=[1], even=[0], total=1 |
-| S gồm các ký tự khác nhau, không palindrome dài hơn 1 | odd toàn 1, even toàn 0 |
-| S="abba" | even[2]=2, longest="abba" |
-| S="aba" | odd[1]=2, longest="aba" |
-| S="aaaa" | odd=[1,2,2,1], even=[0,1,2,1], total=10 |
-| S="babad" | Có hai lời giải dài 3; chọn start nhỏ nhất => "bab" |
-| Mọi ký tự giống nhau | Mọi đoạn không rỗng đối xứng, total=n(n+1)/2 |
-| Độ dài chẵn | Tâm là khe **trước i**, không phải ký tự i |
-| Truy vấn [L,R) với L=R | true theo quy ước kiểm đoạn rỗng |
-| Truy vấn L<0 hoặc R>n hoặc L>R | Ném `IllegalArgumentException` |
-| `startsOfLength(0)` | Trả danh sách rỗng theo API liệt kê đoạn không rỗng |
-| Cần số nội dung palindrome khác nhau | Tổng odd+even **không phải** kết quả cần |
-| Unicode emoji | Chỉ số đang là UTF-16, không phải grapheme |
-| Cần xử lý chuỗi thay đổi liên tục | Manacher tĩnh phải tính lại; cần mô hình động khác |
-| Có rất nhiều truy vấn palindrome | Tiền xử lý O(n), mỗi truy vấn O(1) |
-| Chỉ có một truy vấn đoạn nhỏ | Hai con trỏ trực tiếp có thể đơn giản hơn |
+| Empty S | `odd`/`even` empty, `total=0`, `longest=""` |
+| Length-1 S | `odd=[1]`, `even=[0]`, `total=1` |
+| All-distinct characters, no palindrome > 1 | `odd` all 1s, `even` all 0s |
+| `S="abba"` | `even[2]=2`, `longest="abba"` |
+| `S="aba"` | `odd[1]=2`, `longest="aba"` |
+| `S="aaaa"` | `odd=[1,2,2,1]`, `even=[0,1,2,1]`, `total=10` |
+| `S="babad"` | Two length-3 solutions; smallest start picks `"bab"` |
+| All characters identical | Every nonempty slice is palindromic, `total=n(n+1)/2` |
+| Even length | Center is the gap **before i**, not character i |
+| Query `[L,R)` with `L=R` | `true` per empty-slice query convention |
+| Query `L<0` or `R>n` or `L>R` | Throws `IllegalArgumentException` |
+| `startsOfLength(0)` | Returns empty list per nonempty enumeration API |
+| Needing distinct palindromic contents | Sum of `odd+even` is **not** the desired answer |
+| Unicode emoji | Indices are UTF-16, not graphemes |
+| Handling continuously changing strings | Static Manacher must recompute; use a dynamic model |
+| Many palindrome queries | O(n) preprocessing, O(1) per query |
+| Single small-slice query | Direct two pointers may be simpler |
 
-### Vấn đề đếm chuỗi phân biệt
+### Distinct Palindrome Counting Issue
 
-S=`"aaaa"` có 10 đoạn đối xứng **theo vị trí**, nhưng chỉ có 4 **nội dung** đối xứng phân biệt. Nếu bài yêu cầu `distinct palindromic substrings`, không được dùng \(\sum odd+\sum even\).
+`S="aaaa"` has 10 palindromic slices **by position**, yet only 4 distinct palindromic **contents**. If a problem asks for `distinct palindromic substrings`, never use \(\sum odd+\sum even\).
 
-Một cấu trúc như **palindromic tree (eertree)** có thể hỗ trợ các bài đếm đoạn đối xứng phân biệt. Manacher mạnh ở **bán kính quanh mọi tâm**, kiểm tra đoạn và đếm số lần xuất hiện.
+A structure like a **palindromic tree (eertree)** supports counting distinct palindromic substrings. Manacher excels at **radii around all centers**, slice checks, and occurrence counting.
 
-### Manacher không phải công cụ cho mọi câu hỏi palindrome
+### Manacher Is Not the Tool for Every Palindrome Query
 
-Manacher được thiết kế cho **một chuỗi tĩnh**. Nếu mỗi truy vấn thay đổi ký tự ở vị trí bất kỳ rồi hỏi lại tính đối xứng, các mảng odd/even có thể bị ảnh hưởng trên phạm vi rộng; tính lại O(n) sau mỗi sửa không nhất thiết hiệu quả.
+Manacher is designed for **a static string**. If every query mutates an arbitrary character and re-queries palindromes, `odd`/`even` can change broadly; recomputing O(n) per edit is not necessarily efficient.
 
-Nếu cần truy vấn palindrome trên chuỗi động hoặc so sánh đoạn với nhiều bản cập nhật, có thể cân nhắc hashing hai chiều, segment tree lưu hash hoặc cấu trúc dữ liệu khác, với phân tích rủi ro va chạm và cập nhật riêng. Đây là một bài toán khác với Manacher tĩnh.
+For dynamic palindrome queries or slice comparisons with frequent updates, consider bidirectional rolling hashing, segment trees storing hashes, or specialized data structures, with appropriate collision and update analysis. That is a different problem from static Manacher.
 
-## 16. Những lỗi thường gặp khi cài Manacher
+## 16. Common Mistakes When Implementing Manacher
 
-1. **Chỉ xử lý tâm lẻ**, làm mất `"abba"`, `"noon"`, `"aabbaa"`.
-2. **Khởi tạo odd k=0** nhưng vẫn dùng công thức độ dài `2*k-1` của bán kính bao gồm tâm.
-3. **Khởi tạo even k=1**, mặc định hai ký tự quanh khe luôn khớp.
-4. **Dùng mirror odd cho even**, thiếu `+1` ở `left+right-i+1`.
-5. **Dùng cặp so sánh odd cho even**, so `i-k` thay vì `i-k-1`.
-6. **Sai điều kiện ranh giới**, truy cập `charAt(-1)` hoặc `charAt(n)`.
-7. **Không giới hạn bán kính từ mirror bởi biên phải**, sao chép palindrome vượt ngoài vùng đã được chứng minh.
-8. **Quên cập nhật vùng [left,right] khi mở rộng xa hơn**, mất tính chất tuyến tính hoặc sai bán kính sau.
-9. **Nhầm biên bao gồm với biên loại trừ**, làm độ dài bị lệch một đơn vị.
-10. **Không reset left/right giữa hai lượt odd/even**, dùng sai đoạn đối xứng của kiểu tâm trước.
-11. **Nhầm odd[i] với độ dài palindrome**, trong khi độ dài lẻ là `2*odd[i]-1`.
-12. **Nhầm even[i] với độ dài palindrome**, trong khi độ dài chẵn là `2*even[i]`.
-13. **Đếm số palindrome bằng `sum(2*odd-1)`**, trong khi số đoạn lẻ quanh tâm chỉ là `odd[i]`.
-14. **Quên cộng even vào tổng**, gây thiếu đoạn độ dài chẵn.
-15. **Dùng int cho tổng số đoạn** khi n lớn, có thể tràn 32-bit.
-16. **Không kiểm đoạn rỗng/truy vấn sai phạm vi**, dễ ném lỗi ngoài dự tính.
-17. **Không xử lý quy tắc tie-break**, khiến đáp án không đúng yêu cầu “đoạn sớm nhất”.
-18. **Coi mảng odd/even tính theo ký tự Unicode nhìn thấy**, trong khi Java charAt dùng code unit.
-19. **Chuẩn hóa chuỗi nhưng giữ chỉ số cũ**, trả substring sai.
-20. **Coi tổng bán kính là số palindrome phân biệt**, trong khi trùng nội dung ở hai vị trí được tính hai lần.
-21. **Tuyên bố O(n) nhưng mở rộng lại từ k=0 ở mỗi tâm**, thực tế trở thành O(n²).
-22. **Dùng substring trong mỗi bước mở rộng**, phát sinh chi phí sao chép/so sánh không cần thiết.
-23. **Chỉ test ví dụ đối xứng lẻ**, bỏ sót những lỗi đặc trưng của even.
-24. **Không thử chuỗi toàn một ký tự**, trường hợp dễ làm bộc lộ lỗi bán kính và đếm.
-25. **Không thử chuỗi rỗng hoặc một ký tự**, làm sai quy ước kết quả.
-26. **Không đối chiếu với oracle vét cạn độc lập**, khó phát hiện việc hai công thức sai nhưng cho một số ví dụ đúng.
-27. **Không kiểm mọi [L,R)**, chỉ kiểm đoạn dài nhất, nên lỗi truy vấn O(1) vẫn ẩn.
-28. **Trả về mảng bán kính rồi để người dùng sửa dữ liệu tùy ý**, phá tính đúng của các truy vấn về sau.
-29. **Áp dụng kết quả Manacher cũ sau khi thay đổi nội dung S**, khi bán kính không còn phản ánh chuỗi hiện tại.
-30. **Đếm đoạn rỗng như một lần xuất hiện khi tổng odd+even**, trong khi công thức này cố ý chỉ đếm đoạn không rỗng.
+1. **Handling only odd centers**, missing `"abba"`, `"noon"`, `"aabbaa"`.
+2. **Initializing odd `k=0`** while keeping the center-inclusive length formula `2*k-1`.
+3. **Initializing even `k=1`**, assuming two characters flanking every gap always match.
+4. **Using the odd mirror formula for even**, missing `+1` in `left+right-i+1`.
+5. **Using the odd comparison pair for even**, comparing `i-k` instead of `i-k-1`.
+6. **Wrong boundary conditions**, accessing `charAt(-1)` or `charAt(n)`.
+7. **Not capping the mirror radius by the right boundary**, copying symmetry beyond the proven region.
+8. **Forgetting to update `[left,right]` upon expanding further**, losing linearity or miscomputing later radii.
+9. **Confusing inclusive vs. exclusive endpoints**, causing off-by-one lengths.
+10. **Not resetting `left/right` between odd and even passes**, using stale bounds from the previous center type.
+11. **Confusing `odd[i]` with palindrome length**, whereas odd length is `2*odd[i]-1`.
+12. **Confusing `even[i]` with palindrome length**, whereas even length is `2*even[i]`.
+13. **Counting palindromes via `sum(2*odd-1)`**, whereas odd palindromes at a center count `odd[i]`.
+14. **Forgetting to add `even` into the total**, missing even-length palindromes.
+15. **Using `int` for total slices** when n is large, overflowing 32 bits.
+16. **Not checking empty/out-of-bounds queries**, throwing unexpected errors.
+17. **Ignoring tie-breaking rules**, failing “earliest slice” requirements.
+18. **Assuming `odd`/`even` index perceived Unicode characters**, while Java `charAt` uses code units.
+19. **Normalizing the string while keeping old indices**, slicing wrong substrings.
+20. **Treating total radius sum as distinct palindromes**, double-counting identical contents at separate positions.
+21. **Claiming O(n) while restarting expansion from `k=0` at every center**, actually O(n²).
+22. **Calling `substring` on every expansion step**, adding unnecessary copying/comparison overhead.
+23. **Testing only odd-palindrome examples**, missing even-pass bugs.
+24. **Skipping all-identical-character strings**, which readily expose radius and counting bugs.
+25. **Skipping empty or single-character strings**, breaking result conventions.
+26. **Not cross-checking against an independent brute-force oracle**, allowing two compensating bugs to pass small examples.
+27. **Checking only the longest palindrome instead of all `[L,R)`**, leaving O(1) query bugs hidden.
+28. **Returning mutable radius arrays and letting callers mutate them**, breaking later queries.
+29. **Reusing old Manacher arrays after editing S**, when radii no longer reflect the current string.
+30. **Counting the empty slice as an occurrence in `odd+even`**, whereas that formula intentionally counts nonempty slices only.
 
-## 17. Kiểm thử độc lập với thuật toán hai con trỏ
+## 17. Independent Testing with the Two-Pointer Algorithm
 
-Một cách QA tốt là viết oracle duyệt **mọi đoạn [L,R)** của một chuỗi nhỏ, kiểm trực tiếp hai đầu và đếm số đoạn đối xứng không rỗng. Cách làm này không sử dụng mirror, bán kính hay invariant của Manacher nên có khả năng phát hiện lỗi công thức.
+A solid QA approach writes an oracle testing **every `[L,R)`** of a small string, checking endpoints directly and counting nonempty palindromic slices. This avoids Manacher's mirrors, radii, and invariants, effectively catching formula errors.
 
-### Oracle kiểm palindrome
+### Palindrome Check Oracle
 
 ~~~text
 brutePalindrome(S,L,R):
@@ -1074,31 +1074,31 @@ brutePalindrome(S,L,R):
     return true
 ~~~
 
-### Oracle kiểm bán kính
+### Radius Check Oracle
 
-Với tâm lẻ i, thử k=1,2,... cho tới khi đoạn `[i-k+1,i+k)` không còn hợp lệ hoặc không đối xứng; bán kính lớn nhất là odd[i].
+For odd center i, test `k=1,2,...` until `[i-k+1,i+k)` is invalid or not palindromic; the largest valid k is `odd[i]`.
 
-Với tâm chẵn khe i, thử k=0,1,2,... cho tới khi đoạn `[i-k,i+k)` không hợp lệ hoặc không đối xứng; bán kính lớn nhất là even[i].
+For even center at gap i, test `k=0,1,2,...` until `[i-k,i+k)` is invalid or not palindromic; the largest valid k is `even[i]`.
 
-### Oracle kiểm tổng và đoạn dài nhất
+### Total Count and Longest Oracle
 
-Duyệt mọi cặp:
+Iterate all pairs:
 
 \[
 0\le L<R\le n.
 \]
 
-Nếu đoạn [L,R) đối xứng, tăng bộ đếm và cập nhật đoạn dài nhất; hòa thì chọn L nhỏ hơn. Kết quả phải khớp:
+If `[L,R)` is palindromic, increment counter and update the longest slice (preferring smaller L on ties). Results must match:
 
 \[
 \sum_i odd[i]+\sum_i even[i]
 \]
 
-và `longestStart/longestLength` của Manacher.
+and Manacher's `longestStart/longestLength`.
 
-### Bộ test tiêu biểu
+### Representative Test Suite
 
-| S | Longest (start, length) | Tổng số lần xuất hiện |
+| S | Longest (start, length) | Total occurrences |
 |---|---|---:|
 | `""` | `""` (0,0) | 0 |
 | `"a"` | `"a"` (0,1) | 1 |
@@ -1111,97 +1111,97 @@ và `longestStart/longestLength` của Manacher.
 | `"cbbd"` | `"bb"` (1,2) | 5 |
 | `"aabbaa"` | `"aabbaa"` (0,6) | 11 |
 
-Nên sinh hàng trăm chuỗi ngẫu nhiên ngắn trên bảng chữ cái nhỏ, kiểm:
+Generate hundreds of short random strings over small alphabets, verifying:
 
-- Mọi giá trị `odd[i]` và `even[i]` bằng bán kính oracle.
-- Tất cả truy vấn [L,R), **kể cả đoạn rỗng**, trả đúng boolean.
-- Tổng số đoạn và đoạn dài nhất bằng oracle.
-- Độ dài trả về không vượt n và khôi phục đúng chuỗi con theo phạm vi.
-- Các trường hợp `"a"*n` có tổng đúng `n*(n+1)/2`.
-- Unicode code units được so sánh nhất quán với hợp đồng đang áp dụng.
+- Every `odd[i]` and `even[i]` equals the oracle radius.
+- Every `[L,R)` query, **including empty slices**, returns the right boolean.
+- Total occurrences and longest slice match the oracle.
+- Returned length never exceeds n and recovers the exact substring over the range.
+- `"a"*n` cases have total equal to `n*(n+1)/2`.
+- Unicode code units compare consistently with the stated contract.
 
-Với chuỗi dài, không chạy oracle O(n³); chỉ dùng test mẫu và công thức tổng/cận. Chính thuật toán Manacher mới dành cho n lớn.
+For long strings, do not run the O(n³) oracle; use sample tests and closed-form sums/bounds. Manacher itself is what handles large n.
 
-## 18. Câu hỏi tự luyện
+## 18. Self-Practice Exercises
 
-**Bài 1 — Khái niệm.** Đoạn `"aba"` có tâm ở đâu?
+**Exercise 1 — Concept.** Where is the center of `"aba"`?
 
-*Đáp án:* Tâm lẻ ở ký tự `b`; nếu đánh chỉ số 0, tâm là i=1.
+*Answer:* Odd center at character `'b'`; if 0-indexed, center is `i=1`.
 
-**Bài 2 — Tâm chẵn.** Trong `"abba"`, tâm của đoạn dài 4 nằm ở đâu?
+**Exercise 2 — Even Center.** In `"abba"`, where is the center of the length-4 palindrome?
 
-*Đáp án:* Khe giữa hai ký tự `b`, tức khe ngay trước i=2.
+*Answer:* The gap between the two `'b'`s, i.e., the gap right before `i=2`.
 
-**Bài 3 — Bán kính lẻ.** Nếu odd[5]=4, độ dài đoạn lẻ lớn nhất ở tâm 5 bằng bao nhiêu?
+**Exercise 3 — Odd Radius.** If `odd[5]=4`, how long is the longest odd palindrome centered at 5?
 
-*Đáp án:* `2*4-1=7`.
+*Answer:* `2*4-1=7`.
 
-**Bài 4 — Bán kính chẵn.** Nếu even[5]=4, độ dài đoạn chẵn lớn nhất ở khe trước 5 bằng bao nhiêu?
+**Exercise 4 — Even Radius.** If `even[5]=4`, how long is the longest even palindrome centered at the gap before 5?
 
-*Đáp án:* `2*4=8`.
+*Answer:* `2*4=8`.
 
-**Bài 5 — Biên lẻ.** odd[5]=4 thì hai đầu nửa mở là gì?
+**Exercise 5 — Odd Bounds.** If `odd[5]=4`, what are the half-open endpoints?
 
-*Đáp án:* `[5-4+1,5+4)=[2,9)`.
+*Answer:* `[5-4+1,5+4)=[2,9)`.
 
-**Bài 6 — Biên chẵn.** even[5]=4 thì hai đầu nửa mở là gì?
+**Exercise 6 — Even Bounds.** If `even[5]=4`, what are the half-open endpoints?
 
-*Đáp án:* `[5-4,5+4)=[1,9)`.
+*Answer:* `[5-4,5+4)=[1,9)`.
 
-**Bài 7 — Mảng cho "abba".** odd và even bằng gì?
+**Exercise 7 — Arrays for "abba".** What are `odd` and `even`?
 
-*Đáp án:* odd=[1,1,1,1], even=[0,0,2,0].
+*Answer:* `odd=[1,1,1,1]`, `even=[0,0,2,0]`.
 
-**Bài 8 — Mảng cho "aaaa".** odd và even bằng gì?
+**Exercise 8 — Arrays for "aaaa".** What are `odd` and `even`?
 
-*Đáp án:* odd=[1,2,2,1], even=[0,1,2,1].
+*Answer:* `odd=[1,2,2,1]`, `even=[0,1,2,1]`.
 
-**Bài 9 — Tổng.** Với odd=[1,2,2,1], even=[0,1,2,1], có bao nhiêu lần xuất hiện đoạn đối xứng không rỗng?
+**Exercise 9 — Sum.** Given `odd=[1,2,2,1]`, `even=[0,1,2,1]`, how many nonempty palindrome occurrences are there?
 
-*Đáp án:* `6+4=10`.
+*Answer:* `6+4=10`.
 
-**Bài 10 — Phản chiếu odd.** Khi đang giữ [left,right] và xét tâm i bên trong, tâm đối xứng mirror là gì?
+**Exercise 10 — Odd Mirror.** While maintaining `[left,right]` and inspecting interior center i, what is the mirror center?
 
-*Đáp án:* `left+right-i`.
+*Answer:* `left+right-i`.
 
-**Bài 11 — Phản chiếu even.** Mirror cho tâm chẵn khe trước i là gì?
+**Exercise 11 — Even Mirror.** What is the mirror for the even center at the gap before i?
 
-*Đáp án:* `left+right-i+1`.
+*Answer:* `left+right-i+1`.
 
-**Bài 12 — Vì sao lấy min với right-i+1?**
+**Exercise 12 — Why take min with right-i+1?**
 
-*Đáp án:* Để chỉ sao chép phần đã được bảo đảm nằm trong vùng đối xứng cũ, không suy diễn vượt biên phải.
+*Answer:* To copy only the portion guaranteed to lie within the existing symmetric region, avoiding extrapolating past the right boundary.
 
-**Bài 13 — Truy vấn.** S=`"abba"`, hỏi [0,4) có đối xứng không. Kiểm mảng nào?
+**Exercise 13 — Query.** `S="abba"`, is `[0,4)` a palindrome? Which array entry is checked?
 
-*Đáp án:* even[2]>=2, đúng vì even[2]=2.
+*Answer:* `even[2]>=2`, true since `even[2]=2`.
 
-**Bài 14 — Truy vấn lẻ.** S=`"abacaba"`, hỏi [1,6) có đối xứng không?
+**Exercise 14 — Odd Query.** `S="abacaba"`, is `[1,6)` a palindrome?
 
-*Đáp án:* Có. Độ dài 5, tâm i=3, odd[3]=4≥3.
+*Answer:* Yes. Length 5, center `i=3`, `odd[3]=4≥3`.
 
-**Bài 15 — Longest tie.** Với `"babad"`, nếu cần đoạn dài nhất bắt đầu sớm nhất thì chọn gì?
+**Exercise 15 — Longest Tie.** For `"babad"`, if the earliest longest palindrome is required, which is chosen?
 
-*Đáp án:* `"bab"` bắt đầu ở 0; `"aba"` cũng dài 3 nhưng bắt đầu ở 1.
+*Answer:* `"bab"` starting at 0; `"aba"` also has length 3, yet starts at 1.
 
-**Bài 16 — Chỉ đếm palindrome phân biệt.** Tổng odd+even có phải số nội dung palindrome khác nhau?
+**Exercise 16 — Counting Only Distinct Palindromes.** Is `sum(odd+even)` the number of distinct palindromic contents?
 
-*Đáp án:* Không. Nó đếm **mọi lần xuất hiện theo vị trí**. Với `"aaaa"`, total=10 nhưng nội dung khác nhau chỉ 4.
+*Answer:* No. It counts **all positional occurrences**. For `"aaaa"`, `total=10`, yet distinct contents are only 4.
 
-**Bài 17 — Trường hợp rỗng.** Manacher trên chuỗi rỗng trả đoạn dài nhất và tổng số đoạn như thế nào?
+**Exercise 17 — Empty Case.** What do Manacher's longest palindrome and total occurrences return on an empty string?
 
-*Đáp án:* `longest=""`, length=0, total=0; truy vấn [0,0) true theo quy ước.
+*Answer:* `longest=""`, `length=0`, `total=0`; query `[0,0)` is `true` by convention.
 
-**Bài 18 — Unicode.** Vì sao `"a😀a"` không đối xứng theo mã Java dùng `charAt`, dù đối xứng theo Unicode code points?
+**Exercise 18 — Unicode.** Why is `"a😀a"` not a palindrome in Java code using `charAt`, despite being a palindrome by Unicode code points?
 
-*Đáp án:* Emoji chiếm **hai UTF-16 code units** theo thứ tự high/low surrogate, không đối xứng khi đảo thứ tự code units. Muốn theo code point, phải chạy trên `int[]` code points.
+*Answer:* The emoji occupies **two UTF-16 code units** in high/low surrogate order, which is not symmetric when reversed at the code-unit level. For code points, run on `int[]` code points.
 
-**Bài 19 — Độ phức tạp.** Vì sao mở rộng quanh tâm trực tiếp có thể O(n²), còn Manacher O(n)?
+**Exercise 19 — Complexity.** Why can direct expand-around-center take O(n²), whereas Manacher takes O(n)?
 
-*Đáp án:* Cách trực tiếp thử lại các cặp đã biết; Manacher phản chiếu bán kính trong vùng palindrome đã ghi và chỉ mở rộng ngoài biên, trong khi biên phải tăng O(n) lần.
+*Answer:* Direct expansion retests already-known pairs; Manacher reflects radii inside the tracked palindrome and expands only past the boundary, while `right` advances O(n) times.
 
-**Bài 20 — Tính động.** Sau khi sửa một ký tự trong S, có thể tin mảng odd/even cũ không?
+**Exercise 20 — Mutability.** After modifying one character in S, can the old `odd`/`even` arrays still be trusted?
 
-*Đáp án:* Không. Thay đổi ký tự có thể làm nhiều đoạn đối xứng biến mất/xuất hiện; cần tính lại hoặc dùng cấu trúc dữ liệu cho chuỗi động.
+*Answer:* No. Editing a character can invalidate or create many palindromes; you must recompute or use a dynamic-string data structure.
 
-**Tổng kết:** Manacher xử lý toàn bộ các tâm đối xứng bằng **hai mảng bán kính odd/even** trong **O(n) thời gian và O(n) bộ nhớ**. Với tâm lẻ, bán kính k cho đoạn `[i-k+1,i+k)` dài `2k-1`; với tâm chẵn là khe trước i, bán kính k cho `[i-k,i+k)` dài `2k`. Duy trì vùng đối xứng vươn xa nhất **[left,right]**, dùng **tâm phản chiếu** để khởi tạo bán kính rồi chỉ kiểm tra phần nằm ngoài vùng, tránh công việc lặp lại. Từ odd/even có thể tìm đoạn dài nhất trong O(n), **đếm mọi lần xuất hiện đoạn đối xứng bằng tổng bán kính** và trả lời truy vấn đoạn **[L,R)** trong **O(1)**. Khi cài Java, cần phân biệt tâm lẻ/chẵn, biên nửa mở, cận kiểu `long` cho tổng và **ngữ nghĩa chỉ số UTF-16**; nếu bài yêu cầu code point hoặc grapheme, phải đổi đơn vị dữ liệu trước khi áp dụng thuật toán.
+**Summary:** Manacher handles all palindrome centers via **two radius arrays `odd`/`even`** in **O(n) time and O(n) space**. For odd centers, radius k corresponds to `[i-k+1,i+k)` of length `2k-1`; for even centers at the gap before i, radius k corresponds to `[i-k,i+k)` of length `2k`. Tracking the rightmost palindrome **`[left,right]`** and using the **mirror center** initializes radii and restricts checks outside the boundary, eliminating redundant work. From `odd`/`even`, we find the longest palindrome in O(n), **count all palindrome occurrences by summing radii**, and answer **`[L,R)`** range queries in **O(1)**. In Java, pay attention to odd/even distinctions, half-open bounds, `long` sums, and **UTF-16 index semantics**; if code points or graphemes are required, convert units before running the algorithm.

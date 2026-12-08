@@ -1,29 +1,29 @@
-# Scroll cho xử lý dữ liệu hàng loạt và tiêu chí lựa chọn
+# Scroll for batch data processing and selection criteria
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Bài thuộc chương **Kết quả và phân trang** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Elasticsearch hỗ trợ tìm kiếm document, Query DSL, full-text relevance, aggregation và các API lấy kết quả theo trang. Khi cần đọc hàng trăm nghìn hoặc hàng triệu document để export, đồng bộ sang hệ thống khác, chạy batch hoặc xử lý dữ liệu nền, cách phân trang thông thường bằng `from`/`size` không còn phù hợp.
+This lesson belongs to the **Search Results and Pagination** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. Elasticsearch supports document search, Query DSL, full-text relevance, aggregations, and paginated result APIs. When you need to read hundreds of thousands or millions of documents for exports, syncing to another system, batch jobs, or background processing, regular `from`/`size` pagination is no longer suitable.
 
-**Scroll API** giữ một search context để đọc tiếp các batch của cùng một lần tìm kiếm. Nó phù hợp với quy trình xử lý dữ liệu hàng loạt cần duyệt một tập kết quả lớn theo từng lô. Tuy nhiên, scroll giữ tài nguyên trên cluster và không phải lựa chọn mặc định cho phân trang tương tác của người dùng.
+The **Scroll API** maintains a search context to read subsequent batches of the same search. It suits batch data processing workflows that need to traverse a large result set chunk by chunk. However, scroll holds resources on the cluster and is not the default choice for interactive user pagination.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích search context và cách Scroll API duy trì trạng thái giữa các batch.
-2. Khởi tạo scroll, lấy batch tiếp theo, dùng scroll ID mới nhất và giải phóng context.
-3. Chọn `size`, `scroll keep_alive` và sort phù hợp với workload.
-4. Dùng `_doc` sort cho việc duyệt dữ liệu không cần xếp hạng relevance.
-5. Chia một lần quét lớn thành nhiều slice để xử lý song song có kiểm soát.
-6. Thiết kế export có retry, idempotency, checkpoint và xử lý lỗi từng batch.
-7. Hiểu snapshot semantics: dữ liệu thay đổi sau khi scroll bắt đầu không tự xuất hiện trong cùng phiên.
-8. So sánh scroll với `from/size`, `search_after` + Point in Time (PIT), `_reindex` và Bulk API.
-9. Tích hợp scroll với Elasticsearch Java API Client và Spring Data Elasticsearch.
-10. Theo dõi search context, tránh giữ tài nguyên quá lâu và chọn công cụ đúng theo mục tiêu.
+1. Explain search contexts and how the Scroll API maintains state across batches.
+2. Initialize a scroll, fetch subsequent batches, use the latest scroll ID, and clear the context.
+3. Choose `size`, `scroll keep_alive`, and sort suited to the workload.
+4. Use `_doc` sort for scanning data without relevance ranking.
+5. Split a large scan into multiple slices for controlled parallel processing.
+6. Design exports with retries, idempotency, checkpoints, and per-batch error handling.
+7. Understand snapshot semantics: data changes after a scroll starts do not automatically appear in the same session.
+8. Compare scroll with `from/size`, `search_after` + Point in Time (PIT), `_reindex`, and the Bulk API.
+9. Integrate scroll with the Elasticsearch Java API Client and Spring Data Elasticsearch.
+10. Monitor search contexts, avoid holding resources too long, and pick the right tool for the goal.
 
-> **Nguyên tắc:** Scroll dành cho việc đọc tuần tự một tập dữ liệu lớn theo batch. Với phân trang sâu cho người dùng hoặc luồng tìm kiếm cần sort ổn định, ưu tiên `PIT + search_after`. Nếu chỉ chuyển dữ liệu từ một Elasticsearch index sang index khác, cân nhắc `_reindex` trước khi tự viết pipeline scroll + bulk.
+> **Principle:** Scroll is meant for reading a large dataset sequentially in batches. For user-facing deep pagination or search flows needing stable sorting, prefer `PIT + search_after`. When simply moving data from one Elasticsearch index to another, consider `_reindex` before writing a custom scroll + bulk pipeline.
 
-## 2. Vì sao không dùng from/size cho dữ liệu lớn?
+## 2. Why not use from/size for large datasets?
 
-Search API hỗ trợ phân trang bằng `from` và `size`:
+The Search API supports pagination via `from` and `size`:
 
 ~~~http
 GET /catalog-export/_search
@@ -36,67 +36,67 @@ GET /catalog-export/_search
 }
 ~~~
 
-Trang tiếp theo có thể dùng `from: 20`, `size: 20`. Cách này đơn giản với giao diện tìm kiếm, nhưng khi trang càng sâu, mỗi shard phải giữ và xử lý nhiều hit hơn để coordinator chọn đúng đoạn cần trả về.
+The next page can use `from: 20`, `size: 20`. This is simple for search UIs, but as pages go deeper, each shard must hold and process more hits so the coordinator can pick the exact slice to return.
 
-Ví dụ trang thứ 5.000 với 20 hit mỗi trang cần offset khoảng 99.980. Với nhiều shard và nhiều request đồng thời, chi phí bộ nhớ, CPU và sort có thể tăng đáng kể.
+For example, page 5,000 with 20 hits per page requires an offset around 99,980. Across many shards and concurrent requests, memory, CPU, and sorting costs can escalate considerably.
 
-Elasticsearch thường giới hạn tổng `from + size` bằng `index.max_result_window`, mặc định phổ biến là 10.000. Tăng giới hạn này chỉ để cho phép offset sâu thường khiến chi phí tăng mạnh và không giải quyết được bản chất của bài toán.
+Elasticsearch usually caps `from + size` via `index.max_result_window`, commonly defaulting to 10,000. Raising this limit merely to allow deep offsets drives up resource costs without solving the fundamental problem.
 
-### 2.1. Khi nào from/size vẫn phù hợp?
+### 2.1. When is from/size still suitable?
 
-- Phân trang nông: trang đầu và một số trang kế tiếp.
-- Người dùng cần nhảy tới trang cụ thể và tổng số trang có ý nghĩa.
-- Kết quả nhỏ, query đơn giản và latency nằm trong SLO.
-- Giao diện có giới hạn độ sâu phân trang.
+- Shallow pagination: the first page and several subsequent pages.
+- Users need to jump to specific pages and total page count is meaningful.
+- Small result sets, simple queries, and latency within SLO.
+- UIs with capped pagination depth.
 
-Không nên biến giới hạn kết quả sâu thành một con số rất lớn chỉ để một endpoint có thể tải toàn bộ dữ liệu. Với export hoặc batch, hãy chọn API đọc tuần tự phù hợp.
+Do not turn the deep result window into a massive number just so one endpoint can load all data. For exports or batches, pick an appropriate sequential read API.
 
-## 3. Scroll API và search context
+## 3. Scroll API and search context
 
-### 3.1. Search context là gì?
+### 3.1. What is a search context?
 
-Khi bắt đầu một search request có tham số `scroll`, Elasticsearch tạo search context cho các shard liên quan. Context này giữ trạng thái cần thiết để các request tiếp theo đọc những batch kế tiếp của cùng một lần tìm kiếm.
+When starting a search request with the `scroll` parameter, Elasticsearch creates a search context on the relevant shards. This context holds the state needed for subsequent requests to read consecutive batches of the same search.
 
-Có thể hình dung:
+Visualize it as:
 
 ~~~mermaid
 flowchart TD
-    START["Search ban đầu + scroll=1m"] --> CTX["Tạo search context trên shard"]
-    CTX --> B1["Trả batch 1 + scroll_id"]
+    START["Initial search + scroll=1m"] --> CTX["Create search context on shards"]
+    CTX --> B1["Return batch 1 + scroll_id"]
     B1 --> NEXT1["POST /_search/scroll"]
-    NEXT1 --> B2["Trả batch 2 + scroll_id mới"]
+    NEXT1 --> B2["Return batch 2 + new scroll_id"]
     B2 --> NEXT2["POST /_search/scroll"]
-    NEXT2 --> B3["Trả batch 3"]
-    B3 --> END["Không còn hit"]
+    NEXT2 --> B3["Return batch 3"]
+    B3 --> END["No hits left"]
     END --> CLEAR["Clear scroll context"]
 ~~~
 
-Scroll không chỉ là truyền offset lớn hơn qua mỗi request. Client dùng một scroll ID để yêu cầu Elasticsearch tiếp tục đọc trạng thái đã được giữ lại.
+Scroll is not simply passing larger offsets on every request. The client uses a scroll ID to tell Elasticsearch to keep reading from the preserved state.
 
 ### 3.2. Snapshot semantics
 
-Một scroll session duyệt dữ liệu theo trạng thái tìm kiếm tại thời điểm search context được tạo:
+A scroll session scans data according to the search state at the time the search context was created:
 
-- Document được thêm sau khi scroll bắt đầu thường không xuất hiện trong session đó.
-- Update sau thời điểm bắt đầu không làm session tự chuyển sang phiên bản mới; session có thể tiếp tục thấy trạng thái document theo snapshot cũ.
-- Document bị xóa sau khi bắt đầu vẫn có thể xuất hiện trong kết quả của session.
-- Muốn nhìn thấy thay đổi mới, hãy bắt đầu một search/scroll session khác.
+- Documents added after the scroll starts generally do not appear in that session.
+- Updates after start time do not automatically switch the session to the new version; the session may continue seeing the document state from the old snapshot.
+- Documents deleted after start time may still appear in the session's results.
+- To see newer changes, start another search/scroll session.
 
-Điều này hữu ích cho export cần một góc nhìn ổn định trong suốt quá trình đọc. Nhưng scroll không phải transaction database và không khóa writer. Nó cũng không tự đồng bộ những thay đổi phát sinh trong lúc batch đang chạy.
+This helps exports that need a stable view throughout reading. However, scroll is not a database transaction and does not lock writers. Nor does it automatically sync changes occurring while the batch job runs.
 
-### 3.3. Scroll ID là token tiếp tục, không phải checkpoint bền vững
+### 3.3. A scroll ID is a continuation token, not a durable checkpoint
 
-Scroll ID là giá trị opaque do Elasticsearch cấp. Client không nên giải mã, tự tạo hoặc suy luận vị trí từ nó.
+The scroll ID is an opaque value issued by Elasticsearch. Clients should not decode, fabricate, or infer position from it.
 
-Mỗi response scroll có thể trả một `_scroll_id` mới. Luôn dùng ID mới nhất cho request kế tiếp và cho thao tác clear. Không coi scroll ID là checkpoint có thể lưu lâu dài để khởi động lại job sau nhiều giờ/ngày hoặc sau khi cluster restart.
+Each scroll response may return a new `_scroll_id`. Always use the latest ID for the next request and for clearing. Do not treat a scroll ID as a long-term checkpoint to persist and restart jobs hours/days later or across cluster restarts.
 
-Nếu job cần phục hồi bền vững sau lỗi, hãy thiết kế checkpoint nghiệp vụ độc lập, chẳng hạn khóa sort ổn định và PIT + search_after, hoặc một chiến lược chia partition theo thời gian/ID. Với scroll, phương án đơn giản và an toàn thường là restart một partition có kiểm soát và ghi đích theo kiểu idempotent.
+If a job needs durable recovery after failures, design an independent business checkpoint—such as a stable sort key with PIT + `search_after`, or a partitioning strategy by time/ID. With scroll, the simple and safe approach is usually a controlled partition restart paired with idempotent writes at the destination.
 
-## 4. Khởi tạo scroll và đọc batch đầu tiên
+## 4. Initializing a scroll and reading the first batch
 
-### 4.1. Search request ban đầu
+### 4.1. Initial search request
 
-Ví dụ đọc toàn bộ document của index export theo batch 1.000:
+Example reading all documents in an export index in batches of 1,000:
 
 ~~~http
 POST /catalog-export/_search?scroll=2m
@@ -110,19 +110,19 @@ POST /catalog-export/_search?scroll=2m
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `scroll=2m` yêu cầu search context được giữ trong hai phút kể từ request; các request scroll tiếp theo có thể gia hạn thời gian giữ context.
-- `size: 1000` là số hit được yêu cầu cho mỗi batch search response, không phải tổng số document của cả job.
-- `sort: ["_doc"]` dùng thứ tự nội bộ của Lucene để duyệt nhanh khi không cần relevance ordering.
-- `track_total_hits: false` tránh đếm chính xác tổng hit nếu job chỉ cần đọc đến khi batch rỗng.
-- `match_all` lấy toàn bộ document; production thường thêm query/filter để giới hạn đúng tập dữ liệu cần export.
+- `scroll=2m` requests keeping the search context alive for two minutes from the request; subsequent scroll requests can extend the retention time.
+- `size: 1000` is the number of hits requested per batch search response, not the total documents for the whole job.
+- `sort: ["_doc"]` uses Lucene's internal order for fast scanning when relevance ordering is unnecessary.
+- `track_total_hits: false` skips counting exact total hits if the job just reads until an empty batch.
+- `match_all` retrieves all documents; production jobs usually add queries/filters to scope the exact dataset to export.
 
-Nếu cần xếp theo relevance, có thể dùng query scoring và sort mặc định theo score, nhưng việc này thường tốn công hơn. Với export không yêu cầu thứ tự nghiệp vụ, `_doc` là lựa chọn phù hợp.
+If relevance ordering is needed, query scoring and default score sorting can be used, though that typically costs more. For exports without business ordering requirements, `_doc` is a good choice.
 
-### 4.2. Response ban đầu
+### 4.2. Initial response
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -151,13 +151,13 @@ Response minh họa:
 }
 ~~~
 
-Scroll ID và các giá trị response trong ví dụ là minh họa. Số hit thực tế trong response tuân theo semantics của Search API và shard topology; không lấy số document của một ví dụ nhỏ làm quy tắc cho mọi cluster.
+The scroll ID and response values in the example are illustrative. Actual hit counts in responses follow Search API semantics and shard topology; do not extrapolate the document count of a small example as a rule for every cluster.
 
-Response có `timed_out: true` hoặc `_shards.failed > 0` cần được xử lý như batch không hoàn chỉnh theo chính sách job; không âm thầm đánh dấu partition đã export xong.
+Responses with `timed_out: true` or `_shards.failed > 0` must be treated as incomplete batches per job policy; do not silently mark a partition as exported.
 
-## 5. Lấy batch tiếp theo
+## 5. Fetching the next batch
 
-Dùng `_scroll_id` mới nhất trong response:
+Use the latest `_scroll_id` from the response:
 
 ~~~http
 POST /_search/scroll
@@ -167,19 +167,19 @@ POST /_search/scroll
 }
 ~~~
 
-Mỗi response trả về batch kế tiếp và có thể trả scroll ID mới. Quy trình:
+Each response returns the next batch and may return a new scroll ID. Workflow:
 
-1. Gửi search request ban đầu.
-2. Lưu `_scroll_id` hiện tại.
-3. Xử lý toàn bộ hit trong batch.
-4. Gửi request scroll tiếp theo với ID mới nhất.
-5. Cập nhật ID từ response mới.
-6. Lặp đến khi `hits.hits` rỗng.
-7. Clear scroll context trong `finally` hoặc khối cleanup tương đương.
+1. Send the initial search request.
+2. Save the current `_scroll_id`.
+3. Process all hits in the batch.
+4. Send the next scroll request with the latest ID.
+5. Update the ID from the new response.
+6. Repeat until `hits.hits` is empty.
+7. Clear the scroll context in `finally` or an equivalent cleanup block.
 
-**Không dừng chỉ vì batch có ít hit hơn `size`.** Phân bố shard và số document còn lại có thể khiến một batch ngắn hơn kích thước yêu cầu. Điều kiện kết thúc thông thường là response không còn hit.
+**Do not stop simply because a batch has fewer hits than `size`.** Shard distribution and remaining document counts can make a batch smaller than the requested size. The standard termination condition is a response with zero hits.
 
-### 5.1. Ví dụ chuỗi request
+### 5.1. Example request sequence
 
 ~~~text
 Initial search:
@@ -202,13 +202,13 @@ Clear:
   scroll_id=C
 ~~~
 
-Ví dụ minh họa ID thay đổi. Client phải lấy ID thật từ từng response, không tự tăng hoặc tái sử dụng ID cũ khi response đã cấp ID mới.
+This example illustrates rotating IDs. The client must take the real ID from each response, never incrementing or reusing an old ID when a response supplies a new one.
 
-## 6. Kết thúc và giải phóng scroll context
+## 6. Ending and releasing the scroll context
 
-Scroll context giữ tài nguyên trên data node. Khi job hoàn thành, bị hủy hoặc gặp lỗi, hãy giải phóng context càng sớm càng tốt.
+Scroll contexts hold resources on data nodes. When a job completes, is cancelled, or errors out, release the context as soon as possible.
 
-### 6.1. Clear một scroll context
+### 6.1. Clearing a scroll context
 
 ~~~http
 DELETE /_search/scroll
@@ -219,77 +219,77 @@ DELETE /_search/scroll
 }
 ~~~
 
-Có thể clear nhiều scroll ID trong một request theo API của phiên bản. Khi dùng slicing, mỗi slice có scroll ID riêng và cần được cleanup.
+Multiple scroll IDs can be cleared in a single request depending on the API version. When slicing, each slice has its own scroll ID and must be cleaned up.
 
-### 6.2. Không dựa vào timeout để thay cleanup
+### 6.2. Do not rely on timeouts instead of cleanup
 
-Nếu client không gửi request tiếp theo trong thời gian `scroll` đã đặt, context có thể hết hạn và Elasticsearch tự giải phóng nó. Tuy nhiên, không nên cố tình để hàng nghìn context tồn tại tới timeout:
+If a client does not send another request within the configured `scroll` duration, the context can expire and Elasticsearch frees it automatically. However, do not intentionally leave thousands of contexts sitting until timeout:
 
-- Tài nguyên giữ lại có thể làm tăng áp lực heap và file handles.
-- Segment cũ có thể phải được giữ lại khi context còn tham chiếu.
-- Quá nhiều context làm tăng chi phí quản lý search.
-- Job lỗi giữa chừng có thể để lại context cho tới khi hết hạn.
+- Retained resources can increase heap pressure and file handle usage.
+- Old segments may have to be retained while referenced by contexts.
+- Too many contexts increase search management overhead.
+- Mid-run job failures can leave contexts lingering until expiration.
 
-Hãy dùng `try/finally`, shutdown hook hoặc cơ chế cleanup của scheduler/worker.
+Use `try/finally`, shutdown hooks, or worker/scheduler cleanup mechanisms.
 
-### 6.3. Theo dõi open search contexts
+### 6.3. Monitoring open search contexts
 
-Có thể quan sát search context ở node:
+You can observe search contexts at the node level:
 
 ~~~http
 GET /_nodes/stats/indices/search
 ~~~
 
-Kiểm tra trường thống kê `indices.search.open_contexts` trên các node. Theo dõi trước, trong và sau batch job để phát hiện context bị giữ quá lâu. Tên/định dạng trường metrics có thể khác theo phiên bản; dùng Node Stats API phù hợp cluster đang chạy.
+Check the `indices.search.open_contexts` metric across nodes. Monitor before, during, and after batch jobs to spot contexts held too long. Metric field names/formats can vary by version; use the Node Stats API matching your running cluster.
 
-## 7. Chọn scroll keep_alive và batch size
+## 7. Choosing scroll keep_alive and batch size
 
-Hai tham số quan trọng là thời gian giữ context và số hit mỗi batch.
+Two critical parameters are context retention duration and hits per batch.
 
-### 7.1. Keep alive không phải tổng thời lượng job
+### 7.1. Keep alive is not total job duration
 
-`scroll=2m` không có nghĩa toàn bộ job phải kết thúc trong hai phút. Nó đặt thời gian context được giữ sau một request; mỗi lần client gửi scroll tiếp theo với thời gian mới, context được gia hạn tương ứng.
+`scroll=2m` does not mean the entire job must finish in two minutes. It sets how long the context is held after one request; each time the client sends the next scroll request with a new duration, the context is extended accordingly.
 
-Chọn keep alive đủ dài cho khoảng thời gian xử lý batch và gửi request tiếp theo:
+Pick a `keep_alive` long enough to process one batch and send the next request:
 
-- Nếu batch xử lý mất 5 giây, keep alive 1 phút có thể đủ.
-- Nếu batch ghi sang hệ thống đích mất 90 giây, keep alive 1 phút có thể khiến context hết hạn.
-- Nếu tăng keep alive lên quá dài, context có thể giữ tài nguyên không cần thiết khi worker bị treo.
+- If batch processing takes 5 seconds, a 1-minute keep alive may suffice.
+- If writing a batch to the target system takes 90 seconds, a 1-minute keep alive can cause context expiration.
+- Setting keep alive too long may hold resources unnecessarily when a worker hangs.
 
-Đo thời gian xử lý batch ở P95/P99 và thêm khoảng dự phòng hợp lý. Không chọn thời gian quá dài để che một pipeline bị nghẽn.
+Measure batch processing time at P95/P99 and add a reasonable buffer. Do not pick excessively long durations to mask a bottlenecked pipeline.
 
-### 7.2. Batch size quá nhỏ
+### 7.2. Batch size too small
 
-- Nhiều request round trip.
-- Tăng overhead HTTP và điều phối.
-- Throughput thấp nếu mỗi batch chỉ có ít document.
-- Thời gian job tăng do chi phí cố định lặp lại.
+- Many request round trips.
+- Increased HTTP and coordination overhead.
+- Low throughput when each batch holds few documents.
+- Longer job runtime due to repeated fixed overhead.
 
-### 7.3. Batch size quá lớn
+### 7.3. Batch size too large
 
-- Response payload lớn, tăng memory phía client.
-- Ghi sink có thể mất lâu, khiến scroll context hết hạn.
-- Tăng heap/network pressure và GC.
-- Retry một batch lớn có thể tốn kém.
-- Một document lớn hoặc mapping phức tạp làm batch xử lý lâu hơn dự kiến.
+- Large response payloads, increasing client memory usage.
+- Sink writes may take too long, causing scroll context expiration.
+- Increased heap/network pressure and GC.
+- Retrying a large batch can be expensive.
+- A single huge document or complex mapping makes batches take longer than expected.
 
-### 7.4. Cách chọn batch size
+### 7.4. How to choose batch size
 
-Bắt đầu với giá trị vừa phải (ví dụ 500–1.000 hit mỗi batch trong lab), đo:
+Start with a moderate value (e.g., 500–1,000 hits per batch in a lab) and measure:
 
-- Kích thước response theo byte.
-- Thời gian lấy batch.
-- Thời gian xử lý và ghi sink.
-- Heap/memory phía worker.
+- Response size in bytes.
+- Time to fetch a batch.
+- Time to process and write to the sink.
+- Worker heap/memory usage.
 - Network throughput.
-- Search latency của cluster đang phục vụ người dùng.
-- Bulk rejection và lỗi từ hệ thống đích.
+- Cluster search latency serving live users.
+- Bulk rejections and errors from the target system.
 
-Tăng hoặc giảm từng bước. Không có một batch size tối ưu cho mọi document: 1.000 document nhỏ có thể nhẹ hơn 100 document chứa payload lớn.
+Step up or down incrementally. No single batch size is optimal for every document: 1,000 tiny documents can be lighter than 100 documents carrying large payloads.
 
-## 8. Dùng _doc sort khi không cần xếp hạng
+## 8. Using _doc sort when ranking is unnecessary
 
-Scroll thường được dùng để duyệt toàn bộ dữ liệu, không phải để trả kết quả theo relevance. Khi không cần thứ tự theo score, chỉ định:
+Scroll is typically used to traverse all data, not to return results ordered by relevance. When score ordering is unnecessary, specify:
 
 ~~~http
 POST /catalog-export/_search?scroll=1m
@@ -302,23 +302,23 @@ POST /catalog-export/_search?scroll=1m
 }
 ~~~
 
-`_doc` là thứ tự nội bộ tối ưu cho việc quét theo scroll. Không coi đây là thứ tự nghiệp vụ ổn định giữa các lần chạy hoặc giữa các lần tái lập index.
+`_doc` is an internal order optimized for scroll scans. Do not treat it as a stable business order across runs or across index rebuilds.
 
-Nếu export cần thứ tự theo `created_at`, `event_id` hoặc một khóa nghiệp vụ, hãy xác định rõ sort và tie-breaker. Sort phức tạp có thể tốn thêm CPU và bộ nhớ; benchmark trước khi chạy trên index lớn.
+If the export requires ordering by `created_at`, `event_id`, or a business key, specify the sort and tie-breaker explicitly. Complex sorting can consume extra CPU and memory; benchmark before running on large indices.
 
-### 8.1. Không cần score thì tránh tính score
+### 8.1. Skip computing scores when scores are unneeded
 
-Với export, thường không cần xếp hạng relevance. Dùng `match_all` hoặc filter query trong filter context, kết hợp `_doc` sort. Nếu query phase chỉ lọc document, không cần tính BM25 cho một thứ tự mà sink không sử dụng.
+For exports, relevance ranking is usually unnecessary. Use `match_all` or filter queries in filter context, paired with `_doc` sort. If the query phase only filters documents, avoid computing BM25 for an order the sink ignores.
 
-### 8.2. Không dùng _doc làm checkpoint
+### 8.2. Do not use _doc as a checkpoint
 
-Thứ tự nội bộ có thể thay đổi khi segment merge, reindex hoặc thay đổi index. Nếu cần resume qua nhiều phiên độc lập, hãy dùng khóa nghiệp vụ có thứ tự và chiến lược checkpoint rõ ràng, không lưu vị trí `_doc` rồi kỳ vọng lần chạy sau tiếp tục đúng chỗ.
+Internal order can change during segment merges, reindexing, or index updates. If resuming across independent sessions is required, use an ordered business key and explicit checkpoint strategy—never persist `_doc` positions expecting subsequent runs to resume at the exact spot.
 
-## 9. Slicing: chia scroll thành nhiều luồng song song
+## 9. Slicing: splitting a scroll into parallel streams
 
-Với index rất lớn, có thể dùng sliced scroll để chia công việc thành các phần độc lập. Mỗi slice có một scroll context và scroll ID riêng.
+For very large indices, sliced scroll can split the work into independent partitions. Each slice has its own scroll context and scroll ID.
 
-### 9.1. Ví dụ slice 0 trong 4 slice
+### 9.1. Example: slice 0 of 4 slices
 
 ~~~http
 POST /catalog-export/_search?scroll=2m
@@ -335,89 +335,89 @@ POST /catalog-export/_search?scroll=2m
 }
 ~~~
 
-Các worker còn lại dùng `id` lần lượt 1, 2, 3 và cùng `max: 4`. Mỗi worker thực hiện vòng lặp scroll riêng, lưu scroll ID riêng và clear context riêng.
+The remaining workers use `id` 1, 2, and 3 respectively with the same `max: 4`. Each worker runs its own scroll loop, tracks its own scroll ID, and clears its own context.
 
-### 9.2. Lợi ích và chi phí
+### 9.2. Benefits and costs
 
-| Lợi ích | Chi phí/rủi ro |
+| Benefits | Costs / risks |
 |---|---|
-| Có thể đọc và xử lý nhiều partition song song | Nhiều search context hơn |
-| Tăng throughput khi cluster còn capacity | Tăng search/bulk load và network |
-| Một slice lỗi có thể retry riêng nếu sink idempotent | Phải quản lý trạng thái từng slice |
-| Có thể tận dụng nhiều shard/node | Slice có thể không cân bằng hoàn toàn |
+| Can read and process multiple partitions in parallel | More search contexts |
+| Increases throughput when the cluster has spare capacity | Increases search/bulk load and network traffic |
+| One failed slice can retry independently if sink is idempotent | Must manage per-slice state |
+| Can utilize multiple shards/nodes | Slices may not be perfectly balanced |
 
-### 9.3. Chọn số slice
+### 9.3. Choosing the slice count
 
-Bắt đầu gần với số primary shard hoặc số worker mà cluster có thể phục vụ, rồi benchmark. Tăng slice không đồng nghĩa throughput tăng tuyến tính. Quá nhiều slice có thể làm tăng context, CPU, queue, network và contention với search production.
+Start near the number of primary shards or the worker count the cluster can serve, then benchmark. Adding slices does not guarantee linear throughput gains. Too many slices can increase contexts, CPU, queues, network traffic, and contention with production searches.
 
-Không chạy nhiều job độc lập cùng quét toàn index nếu có thể chia một job thành các slice có kiểm soát.
+Do not run multiple independent jobs scanning the entire index concurrently when one job can be split into controlled slices.
 
-### 9.4. Tính độc lập của slice
+### 9.4. Slice independence
 
-Mỗi slice cần:
+Each slice requires:
 
-- Một initial search request có `slice.id` và `slice.max`.
-- Một scroll ID riêng.
-- Một worker chịu trách nhiệm xử lý batch và checkpoint.
-- Cleanup riêng khi hoàn thành hoặc thất bại.
+- An initial search request with `slice.id` and `slice.max`.
+- Its own scroll ID.
+- A worker responsible for batch processing and checkpointing.
+- Separate cleanup upon completion or failure.
 
-Không dùng scroll ID của slice 0 cho slice 1. Nếu một slice thất bại, không đánh dấu toàn job hoàn tất khi các slice khác vẫn đang chạy.
+Never pass slice 0's scroll ID to slice 1. If one slice fails, do not mark the overall job complete while other slices are still running or failed.
 
-## 10. Xử lý lỗi, retry và tính idempotent
+## 10. Error handling, retries, and idempotency
 
-Scroll thường là một phần của pipeline nhiều bước: đọc Elasticsearch, biến đổi document, ghi database/object storage/queue hoặc index khác. Độ tin cậy phụ thuộc cách xử lý batch.
+Scroll is usually part of a multi-step pipeline: reading Elasticsearch, transforming documents, and writing to a database, object storage, queue, or another index. Reliability depends on batch handling.
 
-### 10.1. Lỗi khi lấy batch
+### 10.1. Errors while fetching batches
 
-Các lỗi có thể gặp:
+Possible errors:
 
-- Scroll context hết hạn.
-- Node mất kết nối hoặc shard không khả dụng.
+- Scroll context expired.
+- Node disconnected or shard unavailable.
 - Request timeout.
-- Search response có shard failure.
-- Client dùng scroll ID cũ hoặc sai ID.
-- Cluster bị restart hoặc context bị giải phóng.
+- Search response contains shard failures.
+- Client used an old or invalid scroll ID.
+- Cluster restarted or context was cleared.
 
-Không retry vô hạn với cùng scroll ID. Khi context không còn, cần quyết định restart partition hoặc chuyển sang một cơ chế có checkpoint bền vững hơn.
+Do not retry indefinitely with the same scroll ID. Once a context is gone, decide whether to restart the partition or move to a mechanism with more durable checkpoints.
 
-### 10.2. Lỗi khi ghi sink
+### 10.2. Errors while writing to the sink
 
-Ví dụ worker đọc batch 500 document, ghi được 350 rồi lỗi. Nếu retry cả batch, 350 document đầu có thể được ghi lại.
+For example, a worker reads a batch of 500 documents, writes 350, and then fails. Retrying the entire batch may re-write the first 350 documents.
 
-Thiết kế sink idempotent:
+Design an idempotent sink:
 
-- Dùng Elasticsearch `_id` hoặc business key ổn định làm khóa.
-- Upsert theo version/sequence khi cần.
-- Dùng unique constraint ở database.
-- Lưu event ID để khử trùng lặp.
-- Ghi checkpoint chỉ sau khi batch được xử lý bền vững.
-- Nếu sink hỗ trợ transaction, ghi dữ liệu và checkpoint trong cùng ranh giới transaction phù hợp.
+- Use Elasticsearch `_id` or a stable business key as the key.
+- Upsert by version/sequence when needed.
+- Enforce unique constraints in databases.
+- Record event IDs for deduplication.
+- Commit checkpoints only after the batch is durably processed.
+- If the sink supports transactions, write data and checkpoint within the same transaction boundary.
 
-Scroll ID không cung cấp exactly-once delivery cho hệ thống đích. Thực tế nên thiết kế **at-least-once + idempotent sink**, hoặc một cơ chế checkpoint có thể khôi phục được.
+Scroll IDs do not provide exactly-once delivery to target systems. In practice, design **at-least-once + idempotent sink**, or a recoverable checkpoint mechanism.
 
-### 10.3. Không lưu scroll ID như checkpoint dài hạn
+### 10.3. Do not store scroll IDs as long-term checkpoints
 
-Scroll ID gắn với search context trên cluster. Nó có thể hết hạn, bị clear hoặc mất khi node/cluster gặp sự cố. Không lưu nó vào bảng job để hôm sau khởi động lại rồi giả định cursor vẫn còn hợp lệ.
+Scroll IDs are bound to cluster search contexts. They can expire, be cleared, or be lost during node/cluster incidents. Do not save them in a job table to restart the next day assuming the cursor remains valid.
 
-Checkpoint bền vững nên là:
+Durable checkpoints should be:
 
-- Partition key (tenant, ngày, dải ID).
-- Watermark nghiệp vụ.
-- Khóa sort ổn định.
-- PIT ID ngắn hạn nếu đang dùng PIT/search_after.
-- Số batch/partition đã commit ở sink.
+- Partition keys (tenant, date, ID range).
+- Business watermarks.
+- Stable sort keys.
+- Short-lived PIT IDs if using PIT/`search_after`.
+- Committed batch/partition numbers in the sink.
 
-Với scroll, khi context mất, restart partition và để sink idempotent xử lý lại dữ liệu đã ghi.
+With scroll, when a context is lost, restart the partition and let the idempotent sink reprocess previously written data.
 
-### 10.4. Xử lý shard failure và timeout
+### 10.4. Handling shard failures and timeouts
 
-Nếu response có `timed_out: true` hoặc `_shards.failed > 0`, không nên tự động coi batch là đầy đủ. Ghi log có correlation/job ID, shard failure reason, index, slice và batch number. Quyết định retry hoặc quarantine theo loại lỗi.
+If a response has `timed_out: true` or `_shards.failed > 0`, do not automatically treat the batch as complete. Log with correlation/job ID, shard failure reason, index, slice, and batch number. Decide whether to retry or quarantine based on error type.
 
-Không ghi toàn bộ document nhạy cảm vào log. Scroll ID cũng nên được xem là token vận hành cần hạn chế chia sẻ.
+Do not log full sensitive documents. Scroll IDs should also be treated as operational tokens with restricted sharing.
 
-## 11. Scroll và Bulk API trong pipeline export/import
+## 11. Scroll and Bulk API in export/import pipelines
 
-Scroll là cơ chế **đọc**. Bulk API là cơ chế **ghi nhiều thao tác**. Hai API thường được ghép thành pipeline:
+Scroll is a **read** mechanism. The Bulk API is a **multi-operation write** mechanism. Both APIs are commonly combined in pipelines:
 
 ~~~mermaid
 flowchart LR
@@ -430,22 +430,22 @@ flowchart LR
     CHECK --> SCROLL
 ~~~
 
-Ví dụ:
+Example:
 
-1. Scroll đọc 500–1.000 document.
-2. Worker validate và transform.
-3. Worker tạo Bulk request với `index`, `create`, `update` hoặc `delete` theo nghiệp vụ.
-4. Kiểm tra response từng item vì Bulk HTTP 200 vẫn có thể chứa item lỗi.
-5. Chỉ checkpoint batch sau khi sink xử lý thành công theo chính sách.
-6. Tiếp tục scroll batch kế tiếp.
+1. Scroll reads 500–1,000 documents.
+2. Worker validates and transforms.
+3. Worker builds a Bulk request with `index`, `create`, `update`, or `delete` per business rules.
+4. Check each item's response because Bulk HTTP 200 can still contain item errors.
+5. Checkpoint the batch only after the sink succeeds per policy.
+6. Continue scrolling the next batch.
 
-### 11.1. Bulk HTTP 200 không có nghĩa mọi item thành công
+### 11.1. Bulk HTTP 200 does not mean every item succeeded
 
-Response Bulk có trường `errors` và danh sách `items`. Phải kiểm tra status/error từng item. Phân loại lỗi tạm thời (429, một số lỗi 5xx) với lỗi dữ liệu/mapping không thể retry nguyên trạng.
+Bulk responses have an `errors` field and an `items` list. Inspect the status/error of every item. Separate transient errors (429, certain 5xx) from data/mapping errors that cannot succeed when retried as-is.
 
-### 11.2. Khi source và destination đều là Elasticsearch
+### 11.2. When both source and destination are Elasticsearch
 
-Nếu chỉ cần chuyển document từ một index sang index khác, xem xét `_reindex`:
+If you simply need to move documents from one index to another, consider `_reindex`:
 
 ~~~http
 POST /_reindex
@@ -459,42 +459,42 @@ POST /_reindex
 }
 ~~~
 
-`_reindex` là API server-side kết hợp đọc nguồn và ghi đích, có tùy chọn query, script, pipeline, slicing và throttling. Nó thường ít code điều phối hơn pipeline scroll + bulk tự xây dựng.
+`_reindex` is a server-side API combining source reading and destination writing, supporting queries, scripts, pipelines, slicing, and throttling. It typically requires less orchestration code than building a custom scroll + bulk pipeline.
 
-Tự viết scroll + bulk khi cần:
+Write custom scroll + bulk when you need to:
 
-- Ghi sang hệ thống không phải Elasticsearch.
-- Áp dụng logic nghiệp vụ/biến đổi phức tạp ở ứng dụng.
-- Ghi nhiều sink khác nhau.
-- Có quy trình kiểm soát, quarantine và checkpoint riêng.
-- Tích hợp với event bus hoặc database.
+- Write to non-Elasticsearch systems.
+- Apply complex application-level business logic or transformations.
+- Write to multiple different sinks.
+- Enforce custom controls, quarantine, and checkpoints.
+- Integrate with an event bus or database.
 
-## 12. So sánh các chiến lược phân trang và đọc dữ liệu
+## 12. Comparing pagination and data-reading strategies
 
-| Cơ chế | Trường hợp phù hợp | Ưu điểm | Hạn chế |
+| Mechanism | Suitable cases | Advantages | Limitations |
 |---|---|---|---|
-| `from/size` | Phân trang nông, nhảy trang | Đơn giản, phổ biến | Offset sâu tốn tài nguyên, bị giới hạn result window |
-| Scroll | Export/batch duyệt tập lớn | Đọc theo batch từ search context ổn định | Giữ context, cần cleanup, không phù hợp phân trang tương tác |
-| `search_after` | Phân trang sâu theo sort | Không cần offset lớn, cursor dựa trên sort values | Cần sort ổn định; không tự giữ snapshot |
-| `PIT + search_after` | Phân trang sâu cần snapshot nhất quán | Giữ góc nhìn dữ liệu ổn định và cursor theo sort | Cũng giữ context; cần đóng PIT và quản lý keep_alive |
-| `_reindex` | Chuyển index Elasticsearch sang index khác | Server-side, có filter/script/pipeline | Chỉ ghi vào Elasticsearch đích; không thay thế export tùy biến |
-| Bulk API | Ghi nhiều document | Throughput ghi tốt theo batch | Không phải API đọc/phân trang |
+| `from/size` | Shallow pagination, page jumping | Simple, widely supported | Deep offsets consume resources, capped by result window |
+| Scroll | Batch exporting/scanning large sets | Reads batches from a stable search context | Holds contexts, needs cleanup, unsuitable for interactive UI pagination |
+| `search_after` | Sorted deep pagination | No large offsets, cursor based on sort values | Needs stable sort; does not preserve a snapshot by itself |
+| `PIT + search_after` | Deep pagination needing a consistent snapshot | Keeps data view stable and sort-based cursor | Also holds context; must close PIT and manage `keep_alive` |
+| `_reindex` | Copying one Elasticsearch index to another | Server-side, supports filters/scripts/pipelines | Writes only to Elasticsearch destinations; does not replace custom exports |
+| Bulk API | Writing many documents | Good batch write throughput | Not a read/pagination API |
 
-### 12.1. Scroll vs PIT + search_after
+### 12.1. Scroll vs. PIT + search_after
 
-Scroll giữ một search context và dùng scroll ID để lấy batch kế tiếp. PIT + search_after giữ một snapshot bằng PIT, còn client gửi sort values của hit cuối để lấy trang kế tiếp.
+Scroll maintains a search context and uses scroll IDs to fetch subsequent batches. PIT + `search_after` holds a snapshot via PIT while the client sends the last hit's sort values to get the next page.
 
-Với giao diện cần phân trang sâu, PIT + search_after thường là lựa chọn được khuyến nghị hơn scroll. Với job đọc hàng loạt tuần tự, scroll vẫn hữu ích nếu kiểm soát số context, batch size và cleanup.
+For UIs requiring deep pagination, PIT + `search_after` is generally recommended over scroll. For sequential batch-reading jobs, scroll remains useful if contexts, batch size, and cleanup are properly controlled.
 
-### 12.2. Ví dụ PIT + search_after
+### 12.2. PIT + search_after example
 
-Mở PIT:
+Open PIT:
 
 ~~~http
 POST /catalog-export/_pit?keep_alive=1m
 ~~~
 
-Response trả về PIT ID. Dùng ID đó trong search:
+The response returns a PIT ID. Use that ID in searches:
 
 ~~~http
 POST /_search
@@ -514,7 +514,7 @@ POST /_search
 }
 ~~~
 
-Lấy mảng `sort` của hit cuối response và gửi nguyên các giá trị đó vào `search_after` của request kế tiếp:
+Take the `sort` array from the last hit of the response and send those exact values in `search_after` on the next request:
 
 ~~~http
 POST /_search
@@ -538,9 +538,9 @@ POST /_search
 }
 ~~~
 
-Các giá trị trong `search_after` là ví dụ; phải thay bằng mảng `sort` thật của hit cuối, giữ nguyên kiểu dữ liệu. Nếu response cung cấp PIT ID mới, dùng ID mới nhất cho request kế tiếp.
+The values in `search_after` are illustrative; replace them with the real `sort` array of the last hit while preserving data types. If the response supplies a new PIT ID, use the latest ID for the next request.
 
-Đóng PIT khi xong:
+Close PIT when finished:
 
 ~~~http
 DELETE /_pit
@@ -549,61 +549,61 @@ DELETE /_pit
 }
 ~~~
 
-PIT cũng giữ tài nguyên search context. Đặt keep_alive đủ cho khoảng cách giữa các trang, cập nhật PIT ID theo response và đóng khi hoàn tất.
+PIT also retains search context resources. Set `keep_alive` long enough for the interval between pages, update the PIT ID from responses, and close upon completion.
 
-## 13. Thiết kế export job đáng tin cậy
+## 13. Designing a reliable export job
 
-Một job export lớn nên có state rõ ràng thay vì chỉ là vòng lặp gọi scroll.
+A large export job should have explicit state rather than being just a loop calling scroll.
 
-### 13.1. State machine gợi ý
+### 13.1. Suggested state machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Created
     Created --> Running
     Running --> ProcessingBatch
-    ProcessingBatch --> Running: Sink commit thành công
-    ProcessingBatch --> RetryableFailure: Lỗi tạm thời
+    ProcessingBatch --> Running: Sink commit succeeded
+    ProcessingBatch --> RetryableFailure: Transient error
     RetryableFailure --> Running: Retry partition
-    ProcessingBatch --> Failed: Lỗi không thể phục hồi
-    Running --> Completed: Không còn hit, mọi slice đã xong
-    Failed --> Restarted: Restart partition có kiểm soát
+    ProcessingBatch --> Failed: Unrecoverable error
+    Running --> Completed: No hits left, all slices done
+    Failed --> Restarted: Controlled partition restart
     Restarted --> Running
     Completed --> [*]
 ~~~
 
-### 13.2. Metadata cần lưu
+### 13.2. Metadata to persist
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `job_id` | Định danh lần export |
-| `source_index`/alias | Ghi nhận nguồn dữ liệu |
-| `query_hash` hoặc query version | Biết chính xác điều kiện export |
-| `started_at` | Thời điểm bắt đầu |
-| `slice_id`, `slice_max` | Theo dõi partition song song |
-| `batch_number` | Quan sát tiến độ |
-| `read_count` | Số document đã đọc |
-| `write_success_count` | Số document sink ghi thành công |
-| `write_failure_count` | Số document lỗi |
-| `checkpoint` | Mốc nghiệp vụ đã commit |
+| `job_id` | Identifies the export run |
+| `source_index`/alias | Records data source |
+| `query_hash` or query version | Identifies exact export criteria |
+| `started_at` | Start timestamp |
+| `slice_id`, `slice_max` | Tracks parallel partitions |
+| `batch_number` | Tracks progress |
+| `read_count` | Number of documents read |
+| `write_success_count` | Number of documents written successfully to sink |
+| `write_failure_count` | Number of failed documents |
+| `checkpoint` | Committed business milestone |
 | `status` | Created/Running/Failed/Completed |
-| `error_summary` | Lỗi đã phân loại, không lưu payload nhạy cảm |
+| `error_summary` | Categorized error, without storing sensitive payloads |
 
-Không lưu scroll ID làm checkpoint phục hồi lâu dài. Có thể lưu tạm trong bộ nhớ worker hoặc secret-protected job runtime để tiếp tục session đang hoạt động; nếu session mất, restart theo partition/checkpoint bền vững.
+Do not store scroll IDs as long-term recovery checkpoints. You can hold them temporarily in worker memory or secret-protected job runtime state to continue an active session; if the session is lost, restart from durable partitions/checkpoints.
 
-### 13.3. Idempotency và version ordering
+### 13.3. Idempotency and version ordering
 
-Nếu nguồn có thể thay đổi trong lúc export, cần xác định mục tiêu:
+If the source can change during an export, clarify the objective:
 
-- Export snapshot tại thời điểm bắt đầu.
-- Export mọi thay đổi đến một watermark.
-- Đồng bộ liên tục từ source of truth.
+- Export a snapshot at start time.
+- Export all changes up to a watermark.
+- Continuously sync from a source of truth.
 
-Scroll chỉ cung cấp snapshot search context cho lần đọc. Nếu cần đồng bộ thay đổi phát sinh sau đó, kết hợp outbox/CDC/event log với watermark và xử lý create/update/delete. Không coi việc quét scroll một lần là cơ chế CDC.
+Scroll only provides a read-time snapshot search context. To sync changes arising afterward, combine outbox/CDC/event logs with watermarks and handle creates/updates/deletes. Do not treat a single scroll scan as a CDC mechanism.
 
-## 14. Tích hợp Java với Elasticsearch Java API Client
+## 14. Java integration with Elasticsearch Java API Client
 
-Ví dụ dưới đây dùng Java API Client. Tên builder/API có thể thay đổi theo phiên bản dependency; kiểm tra version của dự án trước khi sao chép.
+The example below uses the Java API Client. Builder/API names can change across dependency versions; verify your project version before copying.
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -664,23 +664,23 @@ public class CatalogScrollExporter {
 }
 ~~~
 
-Vòng lặp dùng cùng kiểu `List<Hit<ProductDocument>>` cho batch đầu và các batch tiếp theo, nên có thể xử lý liên tục cho đến khi response scroll rỗng. `scrollId` luôn được cập nhật từ response mới nhất và ID cuối cùng được clear trong `finally`.
+The loop uses the same `List<Hit<ProductDocument>>` type for the initial batch and subsequent batches, allowing continuous processing until the scroll response is empty. `scrollId` is always updated from the latest response and the final ID is cleared in `finally`.
 
-### 14.1. Quy tắc xử lý trong Java
+### 14.1. Java handling rules
 
-- Không để exception khi ghi sink làm mất cleanup scroll.
-- Xử lý response timeout và shard failures trước khi checkpoint.
-- Sink nên idempotent theo `hit.id()` hoặc business key.
-- Không lưu scroll ID vào database như token resume lâu dài.
-- Giới hạn số worker/slice và batch size bằng cấu hình.
-- Không log `_source` nhạy cảm hoặc scroll ID đầy đủ.
-- Dùng timeout và cancellation để dừng job có kiểm soát.
+- Never let exceptions while writing to the sink skip scroll cleanup.
+- Handle response timeouts and shard failures before checkpointing.
+- Sinks should be idempotent by `hit.id()` or business key.
+- Do not persist scroll IDs in a database as long-lived resume tokens.
+- Bound worker/slice counts and batch sizes via configuration.
+- Never log sensitive `_source` or full scroll IDs.
+- Use timeouts and cancellation for controlled job termination.
 
-## 15. Tích hợp Spring Data Elasticsearch
+## 15. Spring Data Elasticsearch integration
 
-Spring Data Elasticsearch cung cấp abstraction để đọc kết quả theo stream/scroll tùy phiên bản. Một số API trả về `SearchHitsIterator`, cần đóng iterator để giải phóng tài nguyên.
+Spring Data Elasticsearch provides abstractions to read results via streams/scroll depending on version. Some APIs return a `SearchHitsIterator`, which must be closed to release resources.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ~~~java
 Query query = Query.findAll();
@@ -703,140 +703,140 @@ try {
 }
 ~~~
 
-Tên API, cách cấu hình scroll time và hành vi iterator phụ thuộc phiên bản Spring Data Elasticsearch. Kiểm tra tài liệu đúng version; nếu cần slicing, scroll ID, metrics và cleanup chi tiết, Java API Client/REST API có thể cho quyền kiểm soát rõ hơn.
+API names, scroll time configuration, and iterator behavior depend on the Spring Data Elasticsearch version. Check documentation for your exact version; if slicing, scroll IDs, metrics, and granular cleanup are needed, the Java API Client/REST API may offer clearer control.
 
-Không giữ iterator mở trong request HTTP của người dùng. Hãy chạy trong background worker/job có timeout, cancellation và cleanup.
+Do not hold iterators open inside user HTTP requests. Run them in background workers/jobs with timeouts, cancellation, and cleanup.
 
-## 16. Bảo mật và vận hành
+## 16. Security and operations
 
-Scroll job có thể đọc lượng lớn dữ liệu, vì vậy cần giới hạn quyền và quan sát:
+Scroll jobs can read massive volumes of data, so access and observability must be restricted:
 
-- Cấp quyền đọc đúng index/alias cần export.
-- Xây dựng tenant/owner filter từ security context đã xác thực.
-- Không cho client tùy ý chọn index hoặc query để export toàn cluster.
-- Bảo vệ scroll ID và API key; không ghi chúng vào log công khai.
-- Giới hạn số job đồng thời, batch size, slice count và keep_alive.
-- Theo dõi open contexts, heap, file handles, disk, CPU và search latency.
-- Hủy job và clear context khi worker bị dừng.
-- Kiểm tra response timeout/shard failure trước khi đánh dấu batch hoàn tất.
-- Đặt retention cho file export và audit log theo chính sách dữ liệu.
+- Grant read permissions only on the exact indices/aliases to export.
+- Construct tenant/owner filters from the authenticated security context.
+- Never allow clients to arbitrarily pick indices or queries to export the entire cluster.
+- Protect scroll IDs and API keys; never write them to public logs.
+- Limit concurrent jobs, batch sizes, slice counts, and `keep_alive`.
+- Monitor open contexts, heap, file handles, disk, CPU, and search latency.
+- Cancel jobs and clear contexts when workers shut down.
+- Check response timeouts/shard failures before marking a batch complete.
+- Set retention policies on exported files and audit logs per data policy.
 
-### 16.1. Khi cluster đang chịu tải
+### 16.1. When the cluster is under load
 
-Nếu search latency tăng, CPU/heap cao hoặc search thread pool bị từ chối:
+If search latency rises, CPU/heap is high, or the search thread pool experiences rejections:
 
-1. Giảm batch size hoặc số slice.
-2. Giảm số job đồng thời.
-3. Tăng khoảng nghỉ/backpressure phía worker nếu sink hoặc cluster nghẽn.
-4. Chạy job ngoài giờ cao điểm nếu có thể.
-5. Tạm dừng job khi vượt SLO.
-6. Kiểm tra scroll context còn mở và clear context không còn cần thiết.
+1. Reduce batch size or slice count.
+2. Reduce concurrent jobs.
+3. Add worker-side pauses/backpressure if the sink or cluster is saturated.
+4. Schedule jobs off-peak if possible.
+5. Pause jobs when SLOs are breached.
+6. Inspect open scroll contexts and clear unneeded ones.
 
-Tăng keep_alive không giải quyết nghẽn CPU hoặc bulk rejection. Nó chỉ thay đổi thời gian context được giữ.
+Increasing `keep_alive` does not resolve CPU bottlenecks or bulk rejections. It only changes how long contexts are retained.
 
-## 17. Lỗi thường gặp và cách khắc phục
+## 17. Common errors and fixes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `from` lớn để export hàng triệu document | Tốn tài nguyên và vượt result window | Dùng scroll hoặc PIT + search_after |
-| Dùng scroll cho UI pagination | Giữ context giữa các thao tác người dùng | Dùng PIT + search_after |
-| Quên truyền scroll ID mới nhất | Request tiếp theo dùng cursor cũ hoặc thất bại | Cập nhật ID từ mọi response |
-| Dừng khi batch ít hơn `size` | Có thể bỏ sót batch cuối | Tiếp tục tới khi `hits` rỗng |
-| Không clear scroll | Context giữ tài nguyên tới khi hết hạn | Cleanup trong finally |
-| Chọn keep_alive quá ngắn | Context hết hạn khi sink xử lý chậm | Đo batch processing P95/P99 và đặt dự phòng |
-| Chọn keep_alive quá dài | Giữ context lâu khi worker chết | Chọn vừa đủ và clear chủ động |
-| Batch size quá lớn | Heap/GC/network pressure | Điều chỉnh theo payload và thời gian sink |
-| Quá nhiều slice | Tăng context và cạnh tranh CPU | Benchmark slice count có kiểm soát |
-| Dùng `_doc` sort như thứ tự nghiệp vụ | Kết quả không có thứ tự ổn định giữa các lần chạy | Dùng sort field và checkpoint nghiệp vụ |
-| Coi scroll ID là checkpoint bền vững | Không resume được sau context hết hạn | Dùng partition/checkpoint hoặc PIT + search_after |
-| Retry batch mà sink không idempotent | Ghi trùng hoặc ghi đè sai | Idempotency key, version và unique constraint |
-| Bỏ qua Bulk item errors | Đánh dấu batch thành công dù một số item lỗi | Kiểm tra từng item và phân loại retry |
-| Không kiểm tra shard failures | Export thiếu dữ liệu | Xử lý timeout/failure như batch chưa hoàn chỉnh |
-| Quét scroll rồi nghĩ đã đồng bộ dữ liệu mới | Bỏ lỡ update/delete phát sinh sau snapshot | Kết hợp CDC/outbox và watermark |
-| Để nhiều job cùng quét toàn index | Tăng tải không cần thiết | Slicing/partition và giới hạn concurrency |
+| Using large `from` to export millions of documents | Wastes resources and exceeds result window | Use scroll or PIT + `search_after` |
+| Using scroll for UI pagination | Holds contexts across user actions | Use PIT + `search_after` |
+| Forgetting to pass the latest scroll ID | Next request uses stale cursor or fails | Update ID from every response |
+| Stopping when batch has fewer hits than `size` | May skip the final batch | Continue until `hits` is empty |
+| Failing to clear scroll | Context holds resources until timeout | Cleanup in `finally` |
+| Choosing too short `keep_alive` | Context expires while sink processes slowly | Measure batch processing P95/P99 and add buffer |
+| Choosing too long `keep_alive` | Holds contexts long after worker crashes | Choose just enough and clear proactively |
+| Batch size too large | Heap/GC/network pressure | Tune to payload size and sink speed |
+| Too many slices | Increases contexts and CPU contention | Benchmark slice counts under control |
+| Treating `_doc` sort as business ordering | Results lack stable order across runs | Use sort fields and business checkpoints |
+| Treating scroll ID as a durable checkpoint | Cannot resume after context expires | Use partitions/checkpoints or PIT + `search_after` |
+| Retrying batch with non-idempotent sink | Duplicate writes or bad overwrites | Idempotency key, versions, unique constraints |
+| Ignoring Bulk item errors | Marks batch successful despite failed items | Inspect every item and classify retries |
+| Ignoring shard failures | Incomplete export data | Handle timeouts/failures as incomplete batches |
+| Assuming scroll syncs new data | Misses updates/deletes after snapshot | Combine CDC/outbox and watermarks |
+| Letting multiple jobs scan whole index simultaneously | Unnecessary load | Slicing/partitioning and concurrency limits |
 
-## 18. Tiêu chí lựa chọn API
+## 18. API selection criteria
 
-Dùng các câu hỏi sau để chọn cơ chế phù hợp:
+Use the following questions to pick the right mechanism:
 
-| Nhu cầu | Lựa chọn |
+| Requirement | Choice |
 |---|---|
-| UI pagination nông | `from/size` |
-| Người dùng phân trang sâu, cần snapshot nhất quán | PIT + `search_after` |
-| Đọc tuần tự hàng trăm nghìn hoặc hàng triệu document theo batch | Scroll |
-| Export có sort/checkpoint bền vững qua nhiều phiên | PIT + `search_after` với khóa sort ổn định hoặc partition theo khóa nghiệp vụ |
-| Chuyển Elasticsearch index sang index mới | `_reindex` |
-| Ghi hàng loạt vào Elasticsearch | Bulk API |
-| Đồng bộ thay đổi liên tục | Outbox/CDC/event log, không chỉ scroll |
-| Xếp hạng relevance | Query DSL và scoring; scroll không phải cơ chế ranking mới |
+| Shallow UI pagination | `from/size` |
+| Deep user pagination needing a consistent snapshot | PIT + `search_after` |
+| Sequential batch reading of hundreds of thousands or millions of documents | Scroll |
+| Export needing durable sorting/checkpointing across sessions | PIT + `search_after` with stable sort keys or partitioning by business key |
+| Moving an Elasticsearch index to a new index | `_reindex` |
+| Bulk writing into Elasticsearch | Bulk API |
+| Continuous change synchronization | Outbox/CDC/event logs, not scroll alone |
+| Relevance ranking | Query DSL and scoring; scroll is not a new ranking mechanism |
 
-### 18.1. Quy tắc quyết định
+### 18.1. Decision rules
 
-1. **UI pagination nông:** bắt đầu với `from/size`.
-2. **UI pagination sâu:** dùng PIT + `search_after`, có sort ổn định và tie-breaker.
-3. **Batch scan một snapshot:** dùng scroll nếu job có thể hoàn tất trong thời gian quản lý context và có cleanup.
-4. **Export cần resume bền vững:** dùng partition/checkpoint theo khóa nghiệp vụ; cân nhắc PIT + `search_after`.
-5. **Elasticsearch-to-Elasticsearch copy:** ưu tiên đánh giá `_reindex`.
-6. **Continuous sync:** dùng CDC/outbox và watermark; scroll chỉ phục vụ backfill snapshot.
-7. **Mọi trường hợp:** đo latency, memory, throughput, shard failures và tính đầy đủ dữ liệu trên workload đại diện.
+1. **Shallow UI pagination:** start with `from/size`.
+2. **Deep UI pagination:** use PIT + `search_after` with stable sorting and a tie-breaker.
+3. **Batch scanning one snapshot:** use scroll if the job can finish within managed context lifetimes and includes cleanup.
+4. **Exports needing durable resume:** partition/checkpoint by business keys; consider PIT + `search_after`.
+5. **Elasticsearch-to-Elasticsearch copying:** evaluate `_reindex` first.
+6. **Continuous sync:** use CDC/outbox and watermarks; scroll only handles initial snapshot backfill.
+7. **In all cases:** measure latency, memory, throughput, shard failures, and data completeness on representative workloads.
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-### Bài 1 — Viết vòng lặp scroll
+### Exercise 1 — Writing a scroll loop
 
-Tạo index có 5.000 document. Gửi search request đầu tiên với `scroll=1m`, `size=500`, `sort: ["_doc"]`. Viết client đọc đến khi batch rỗng, in số document từng batch và clear scroll trong finally.
+Create an index with 5,000 documents. Send an initial search request with `scroll=1m`, `size=500`, `sort: ["_doc"]`. Write a client reading until an empty batch, printing each batch's document count, and clearing the scroll in `finally`.
 
-### Bài 2 — Thử keep_alive
+### Exercise 2 — Testing keep_alive
 
-Chạy cùng một job với keep_alive 10 giây, 30 giây và 2 phút. Thêm thời gian xử lý giả lập giữa hai batch. Quan sát khi nào context hết hạn và giải thích vì sao keep_alive phải dựa trên thời gian xử lý batch.
+Run the same job with `keep_alive` of 10 seconds, 30 seconds, and 2 minutes. Add simulated processing time between batches. Observe when the context expires and explain why `keep_alive` must be based on batch processing time.
 
-### Bài 3 — Điều chỉnh batch size
+### Exercise 3 — Tuning batch size
 
-So sánh batch 100, 500, 1.000 và 5.000 document. Ghi payload byte, memory phía client, throughput, P95 thời gian xử lý batch và search latency của cluster.
+Compare batch sizes of 100, 500, 1,000, and 5,000 documents. Record payload bytes, client memory, throughput, P95 batch processing time, and cluster search latency.
 
-### Bài 4 — Slicing
+### Exercise 4 — Slicing
 
-Tạo index có nhiều primary shard. Chạy 4 slice với ID 0–3. Đối chiếu tổng ID duy nhất và document count với một lần scan không slicing. Quan sát mức tải khi tăng số slice.
+Create an index with multiple primary shards. Run 4 slices with IDs 0–3. Cross-check unique ID totals and document counts against a non-sliced scan. Observe load as slice counts increase.
 
-### Bài 5 — Xử lý lỗi sink
+### Exercise 5 — Handling sink errors
 
-Giả lập sink ghi được một phần batch rồi lỗi. Retry batch và chứng minh dữ liệu không bị trùng nhờ idempotency key/unique constraint. Chỉ commit checkpoint sau khi sink xử lý bền vững.
+Simulate a sink writing part of a batch and then failing. Retry the batch and prove data is not duplicated thanks to idempotency keys/unique constraints. Commit checkpoints only after durable sink processing.
 
-### Bài 6 — So sánh scroll và PIT + search_after
+### Exercise 6 — Comparing scroll and PIT + search_after
 
-Với cùng dataset và sort ổn định, đọc toàn bộ document bằng scroll và PIT + search_after. So sánh độ phức tạp client, resource lifetime, khả năng checkpoint và cách xử lý khi worker restart.
+On the same dataset and stable sort, read all documents with scroll and with PIT + `search_after`. Compare client complexity, resource lifetimes, checkpoint capability, and worker restart handling.
 
-### Bài 7 — Export sang index mới
+### Exercise 7 — Exporting to a new index
 
-Viết pipeline scroll + Bulk để transform document trước khi ghi sang index đích. Kiểm tra Bulk `errors` và từng item response. So sánh với `_reindex` có script/pipeline.
+Write a scroll + Bulk pipeline to transform documents before writing to a destination index. Check Bulk `errors` and per-item responses. Compare with `_reindex` using a script/pipeline.
 
-### Bài 8 — Thiết kế job production
+### Exercise 8 — Designing a production job
 
-Thiết kế job export theo tenant và ngày, có job ID, slice, batch number, retry, cancellation, metrics, audit và retention. Giải thích cách bảo đảm tenant filter được backend áp dụng.
+Design a per-tenant, per-date export job with job ID, slices, batch numbers, retries, cancellation, metrics, auditing, and retention. Explain how to guarantee tenant filters are enforced by the backend.
 
-### Bài 9 — Chọn API theo yêu cầu
+### Exercise 9 — Choosing an API by requirement
 
-Đưa ra lựa chọn và lý do cho các tình huống:
-- Người dùng xem trang 1–5.
-- Người dùng cần tới trang 2.000.
-- Data warehouse cần snapshot export 20 triệu document.
-- Rebuild index v2 từ index v1.
-- Đồng bộ mọi thay đổi trong ngày.
-- Ghi 100.000 document vào index.
+Provide choices and rationale for these scenarios:
+- Users viewing pages 1–5.
+- Users needing to reach page 2,000.
+- A data warehouse needing a snapshot export of 20 million documents.
+- Rebuilding index v2 from index v1.
+- Syncing all changes throughout the day.
+- Writing 100,000 documents into an index.
 
-## 20. Kiến thức cần ghi nhớ
+## 20. Key points to remember
 
-- **Scroll** duy trì search context để đọc tiếp kết quả theo batch; nó không phải offset pagination.
-- Scroll ID là token opaque; luôn dùng ID mới nhất và clear khi hoàn tất.
-- `scroll keep_alive` là thời gian context cần được giữ giữa các request, không phải tổng thời lượng job.
-- Tiếp tục đọc đến khi batch rỗng; không dừng chỉ vì batch ít hit hơn `size`.
-- `size` điều khiển batch; payload thực tế còn phụ thuộc số shard và kích thước document.
-- `_doc` sort phù hợp với scan không cần relevance hoặc thứ tự nghiệp vụ.
-- Sliced scroll tạo nhiều context độc lập; tăng slice phải đi kèm benchmark và giới hạn concurrency.
-- Scroll đọc snapshot tại thời điểm bắt đầu, không thay thế CDC/outbox để bắt thay đổi mới.
-- Scroll ID không phải checkpoint bền vững; dùng sink idempotent và checkpoint nghiệp vụ.
-- Bulk API là cơ chế ghi; phải kiểm tra lỗi từng item dù HTTP status là 200.
-- Với UI pagination sâu, ưu tiên PIT + `search_after`; với copy index, xem xét `_reindex`.
-- Luôn cleanup context, theo dõi open contexts và dừng/backpressure khi cluster vượt SLO.
+- **Scroll** maintains a search context to read results sequentially in batches; it is not offset pagination.
+- Scroll IDs are opaque tokens; always use the latest ID and clear upon completion.
+- `scroll keep_alive` is how long the context must be kept between requests, not total job duration.
+- Keep reading until an empty batch; do not stop merely because a batch has fewer hits than `size`.
+- `size` controls the batch; actual payload also depends on shard count and document size.
+- `_doc` sort fits scans that do not require relevance or business ordering.
+- Sliced scroll creates multiple independent contexts; increasing slices must accompany benchmarks and concurrency limits.
+- Scroll reads a snapshot at start time and does not replace CDC/outbox for capturing new changes.
+- Scroll IDs are not durable checkpoints; use idempotent sinks and business checkpoints.
+- The Bulk API is a write mechanism; inspect per-item errors even on HTTP 200.
+- For deep UI pagination, prefer PIT + `search_after`; for copying indices, consider `_reindex`.
+- Always clean up contexts, monitor open contexts, and stop/backpressure when the cluster breaches SLOs.
 
-Trong Elasticsearch, chọn đúng API phân trang phụ thuộc vào **mục tiêu đọc dữ liệu, tính nhất quán, khả năng resume và ngân sách tài nguyên**. Scroll rất hữu ích cho batch scan có kiểm soát; PIT + search_after phù hợp hơn cho phân trang sâu; `_reindex` dành cho chuyển index server-side; Bulk phục vụ ghi theo lô.
+In Elasticsearch, picking the right pagination API depends on **data-reading goal, consistency, resumability, and resource budget**. Scroll is very helpful for controlled batch scans; PIT + `search_after` is better suited to deep pagination; `_reindex` handles server-side index transfers; and Bulk serves batch writes.

@@ -1,124 +1,124 @@
-# Trừu tượng hóa suy đoán và thành phần chưa có nhu cầu thực
+# Speculative Generality and Components Without a Real Need
 
-Một lập trình viên có thể thêm `PaymentProviderFactory`, `AbstractPricingEngine`, nhiều interface chiến lược và một cơ chế đăng ký plugin dù sản phẩm hiện chỉ có **một** cách tính giá. Ý định thường tốt: “chuẩn bị để sau này mở rộng”. Nhưng nếu tương lai chưa được xác nhận, những lớp mới có thể khiến một thay đổi nhỏ phải đi qua nhiều tệp, nhiều hợp đồng và nhiều bước cấu hình mà không mang lại giá trị thực tế.
+A developer may add `PaymentProviderFactory`, `AbstractPricingEngine`, multiple strategy interfaces, and a plugin-registration mechanism even though the product currently has only **one** way to calculate prices. The intention is usually good: "prepare to extend later." Yet if that future remains unconfirmed, the new classes can force a small change through many files, contracts, and configuration steps without delivering real value.
 
-Mùi mã này thường được gọi là **Speculative Generality** — trừu tượng hóa hoặc tổng quát hóa dựa trên những tình huống **được dự đoán** thay vì nhu cầu có thật. Nó gần với các thành phần “để dành”: interface chỉ có một triển khai không mang ý nghĩa ranh giới, tham số không sử dụng, lớp con rỗng, hook chưa có người gọi hoặc cơ chế mở rộng chưa được dùng.
+This code smell is commonly called **Speculative Generality** — abstracting or generalizing based on **anticipated** scenarios rather than real needs. It goes hand in hand with "just in case" components: interfaces with a single implementation serving no boundary role, unused parameters, empty subclasses, uncalled hooks, or unused extension mechanisms.
 
-Bài học thuộc chương **Mùi mã** của **CODE_QUALITY_FUNDAMENTALS**. Theo mục tiêu module, mã chất lượng cần **đáng tin cậy, dễ hiểu và dễ thay đổi**. Ở đây, mục tiêu không phải loại bỏ mọi trừu tượng, mà là học cách nhận ra **chi phí của sự linh hoạt chưa cần thiết**, tìm bằng chứng cho một ranh giới có ích, và đơn giản hóa thiết kế mà không làm mất khả năng thay đổi khi nhu cầu thực sự xuất hiện.
+This lesson belongs to the **Code Smells** chapter of **CODE_QUALITY_FUNDAMENTALS**. Per module goals, quality code must be **reliable, understandable, and easy to change**. Here the objective is not eliminating every abstraction, but learning to recognize **the cost of unnecessary flexibility**, gather evidence for a useful boundary, and simplify designs without losing the ability to change when a real need arrives.
 
-## 1. Mùi mã không đồng nghĩa lỗi chắc chắn
+## 1. A Code Smell Does Not Mean a Certain Bug
 
-**Code smell** là một dấu hiệu trong cấu trúc mã khiến nhóm nên kiểm tra kỹ hơn. Nó **không tự chứng minh** chương trình tính sai, chạy chậm hoặc có lỗ hổng bảo mật.
+A **code smell** is a sign in code structure prompting the team to inspect closer. It **does not prove** the program calculates wrongly, runs slowly, or has a security vulnerability.
 
-Với trừu tượng hóa suy đoán, câu hỏi không phải “có interface hay không?” mà là:
+With speculative generality, the question is not "is there an interface or not?" but:
 
-> Thành phần trừu tượng này đang giúp giải quyết một nhu cầu **có thật và được kiểm chứng**, hay chỉ bắt nhóm bảo trì một khả năng chưa ai sử dụng?
+> Is this abstraction solving a **real, verified need**, or merely forcing maintainers to carry an unused possibility?
 
-Một interface có một triển khai vẫn có thể hợp lý nếu nó là ranh giới với I/O, là hợp đồng public ổn định, hỗ trợ dependency inversion, hoặc giúp cô lập hệ thống bên ngoài trong kiểm thử. Ngược lại, một hệ thống có ba cách triển khai khác nhau vẫn có thể bị trừu tượng hóa sai nếu chúng không cùng ngữ nghĩa hoặc buộc phải chia sẻ một interface quá rộng.
+An interface with one implementation can still be justified if it marks an I/O boundary, is a stable public contract, supports dependency inversion, or isolates external systems in tests. Conversely, a system with three implementations can still be over-abstracted wrongly if they lack shared semantics or are forced to share an overly broad interface.
 
-Những phán đoán sau là khác nhau:
+These assessments are distinct:
 
-- **Chương trình đang chạy đúng**: tính đúng đắn hiện tại có thể tốt.
-- **Thiết kế có mùi mã**: đang có chi phí đọc hiểu, thay đổi hoặc kiểm thử không tương xứng.
-- **Thiết kế phải refactor ngay**: chỉ kết luận khi lợi ích của thay đổi lớn hơn rủi ro và chi phí trong bối cảnh thực.
+- **The program runs correctly right now:** current correctness may be fine.
+- **The design has a code smell:** comprehension, modification, or testing costs are disproportionate.
+- **The design must be refactored immediately:** conclude this only when the change's benefit outweighs risk and cost in real context.
 
-Đừng biến một dấu hiệu kiến trúc thành luật “cấm interface”, “cấm kế thừa” hoặc “mọi lớp chỉ được tồn tại khi có hai triển khai”.
+Do not turn an architectural signal into laws like "ban interfaces", "ban inheritance", or "a class may exist only when there are two implementations".
 
-## 2. Vì sao lập trình viên thường tổng quát hóa quá sớm?
+## 2. Why Do Developers Frequently Over-Generalize Too Early?
 
-Một số nguyên nhân phổ biến:
+Several common reasons:
 
-1. **Dự đoán yêu cầu:** “sớm muộn cũng có nhiều nhà cung cấp”, “chắc chắn sẽ có thêm định dạng”.
-2. **Áp dụng mẫu thiết kế máy móc:** dùng Strategy, Abstract Factory, Template Method hoặc plugin registry vì đã học mẫu đó.
-3. **Hiểu quá rộng nguyên tắc Open/Closed:** cho rằng mọi đoạn mã phải mở rộng được bằng cách thêm class, không bao giờ được sửa class cũ.
-4. **Sợ trùng lặp từ đầu:** gộp hai tình huống chỉ giống nhau ở cú pháp thành một framework tổng quát.
-5. **Muốn dễ test bằng mọi giá:** tạo interface và mock cho cả hàm thuần vốn dễ kiểm thử trực tiếp.
-6. **Mang nguyên kiến trúc hệ thống lớn sang tác vụ nhỏ:** thêm nhiều tầng, đăng ký dependency injection và cấu hình cho một chức năng chưa cần chúng.
-7. **Quên dọn cấu trúc cũ:** tính năng thử nghiệm đã bị hủy nhưng interface, flag và nhánh tương thích vẫn còn.
+1. **Predicting requirements:** "sooner or later there will be multiple providers", "there will definitely be more formats".
+2. **Mechanical design-pattern application:** using Strategy, Abstract Factory, Template Method, or plugin registries simply because you learned the pattern.
+3. **Overbroad reading of Open/Closed:** assuming every piece of code must be extensible solely by adding classes without ever editing existing classes.
+4. **Early fear of duplication:** merging two scenarios that only look syntactically alike into one generic framework.
+5. **Testability at any cost:** creating interfaces and mocks even for pure functions easily tested directly.
+6. **Transplanting large-system architecture to small tasks:** adding layers, DI registrations, and configuration to a feature that does not need them yet.
+7. **Forgetting to clean up old structures:** an experiment was cancelled, yet its interface, flag, and compatibility branches remain.
 
-Những động cơ này có thể xuất phát từ mong muốn cải thiện chất lượng. Nhưng **ý định tạo khả năng mở rộng** không đủ để biện minh cho **chi phí duy trì khả năng mở rộng**.
+These motives can come from a desire to improve quality. Yet **good intentions about extensibility** do not justify **the ongoing cost of maintaining unused extensibility**.
 
-### 2.1. Phân biệt ba khái niệm dễ nhầm
+### 2.1. Distinguishing Related Concepts
 
-| Khái niệm | Mô tả | Ví dụ |
+| Concept | Description | Example |
 | --- | --- | --- |
-| **Abstraction có giá trị** | Che giấu một chi tiết biến động hoặc biểu diễn hợp đồng ổn định có người dùng thật | `ProductReader` tách nghiệp vụ khỏi database |
-| **Speculative Generality** | Chuẩn bị cho nhiều biến thể chưa có yêu cầu hoặc bằng chứng dùng đến | Factory chọn chính sách theo `channel` dù chỉ có một chính sách |
-| **Dead code** | Mã không còn được sử dụng trong phạm vi hệ thống đã xác minh | Một lớp thử nghiệm không được đăng ký hay gọi nữa |
-| **Premature optimization** | Đổi thiết kế nhằm tăng hiệu năng trước khi biết nút thắt và workload | Cache mọi giá trị dù không có đọc lặp |
-| **Overengineering** | Giải pháp có nhiều thành phần và cơ chế hơn nhu cầu biện minh | Dựng framework plugin cho một báo cáo đơn giản |
+| **Valuable abstraction** | Hides a volatile detail or expresses a stable contract with real consumers | `ProductReader` separating business logic from the database |
+| **Speculative Generality** | Prepares for variants lacking requirements or usage evidence | Factory picking policy by `channel` when only one policy exists |
+| **Dead code** | Code no longer used within verified system scope | An experimental class never registered or called anymore |
+| **Premature optimization** | Changes design for performance before knowing bottlenecks and workload | Caching every value despite no repeated reads |
+| **Overengineering** | Solution has more components and machinery than needs justify | Building a plugin framework for one simple report |
 
-Các hiện tượng có thể cùng xuất hiện, nhưng khác nguyên nhân và hướng xử lý. Một factory chưa cần có thể là speculative generality dù nó vẫn được gọi ở runtime. Một helper không dùng nữa có thể là dead code mà trước đây từng rất cần.
+These phenomena can appear together, yet differ in cause and response. An unneeded factory can be speculative generality even though it is invoked at runtime. An unused helper can be dead code that was once genuinely needed.
 
-## 3. Dấu hiệu nhận diện trong mã Java
+## 3. Recognition Signs in Java Code
 
-| Dấu hiệu | Ví dụ thường gặp | Câu hỏi cần đặt |
+| Sign | Common Example | Questions to Ask |
 | --- | --- | --- |
-| Interface chỉ có một implementation và một bên dùng | `IPriceCalculator` + `DefaultPriceCalculator` | Interface đang bảo vệ ranh giới nào hay chỉ chuyển tiếp? |
-| Abstract class có một lớp con | `AbstractOrderProcessor` → `StandardOrderProcessor` | Có hành vi chung thật cần kế thừa không? |
-| Tham số chưa sử dụng | `quote(order, channel, futureMode)` nhưng bỏ qua hai tham số | Ai cung cấp giá trị đó và khi nào nó có tác dụng? |
-| Hook chỉ có mặc định rỗng | `protected void beforeSave() {}` | Có yêu cầu biến thể hoặc người dùng hook chưa? |
-| Factory luôn trả cùng một loại | `PolicyFactory.create(...)` luôn tạo `DefaultPolicy` | Factory đang giải quyết nhu cầu tạo đối tượng thực nào? |
-| Cờ cho tính năng chưa tồn tại | `enableAdvancedRouting` không thay hành vi | Flag có lịch triển khai, chủ sở hữu và test không? |
-| Lớp cấu hình chứa trường “for future use” | `supportsMultiTenantMode` nhưng chưa có multi-tenant | Có hợp đồng hiện tại nào cần trường này? |
-| Framework tổng quát chỉ dùng một trường hợp | `RuleRegistry`, `HandlerProvider` cho một rule | Registry có giảm công sức thay đổi thực không? |
-| Wrapper chỉ gọi tiếp | `Facade` → `Manager` → `Service` → `Processor` | Mỗi tầng có trách nhiệm độc lập không? |
-| Type parameter không mang ý nghĩa | `BaseController<T, U, V>` chỉ dùng `T` | Generic có giúp đúng kiểu hoặc tái sử dụng thực không? |
-| Mã thử nghiệm vẫn đi kèm production | `LegacyExperimentalStrategy` không được chọn | Có đường gọi động hoặc tương thích nào phải giữ? |
+| Interface with one implementation and one consumer | `IPriceCalculator` + `DefaultPriceCalculator` | Which boundary is the interface guarding, or is it just forwarding? |
+| Abstract class with one subclass | `AbstractOrderProcessor` → `StandardOrderProcessor` | Is there real shared behavior requiring inheritance? |
+| Unused parameters | `quote(order, channel, futureMode)` ignoring two parameters | Who supplies those values and when do they take effect? |
+| Hook with only an empty default | `protected void beforeSave() {}` | Is there a required variant or actual hook user yet? |
+| Factory always returning the same type | `PolicyFactory.create(...)` always creates `DefaultPolicy` | Which real object-creation need is the factory solving? |
+| Flag for a non-existent feature | `enableAdvancedRouting` changes no behavior | Does the flag have a rollout schedule, owner, and tests? |
+| Config class with "for future use" fields | `supportsMultiTenantMode` without multi-tenancy | Does any current contract need this field? |
+| Generic framework used for one case | `RuleRegistry`, `HandlerProvider` for one rule | Does the registry reduce real editing effort? |
+| Forwarding-only wrappers | `Facade` → `Manager` → `Service` → `Processor` | Does each layer hold an independent responsibility? |
+| Meaningless type parameters | `BaseController<T, U, V>` only uses `T` | Does the generic add type safety or real reuse? |
+| Experimental code still bundled in production | `LegacyExperimentalStrategy` never selected | Are there dynamic call paths or compatibility constraints to keep? |
 
-**Không có dấu hiệu nào đủ để kết luận độc lập.** Trước khi xóa, cần xác minh vị trí sử dụng, hợp đồng công khai, đăng ký động, cấu hình và yêu cầu dự kiến đã được phê duyệt.
+**No single sign is enough to conclude on its own.** Before deleting, verify usage locations, public contracts, dynamic registrations, configuration, and approved upcoming requirements.
 
-### 3.1. Sự phức tạp không chỉ nằm ở số dòng
+### 3.1. Complexity Does Not Live Only in Line Count
 
-Một phương thức chỉ có một dòng:
+A one-line method:
 
 ~~~java
 return policyRegistry.resolve(context).apply(order, options);
 ~~~
 
-có thể trông đơn giản nhưng buộc người đọc tìm:
+can look simple yet forces readers to hunt down:
 
-- `context` được tạo ở đâu.
-- Registry đăng ký những chính sách nào.
-- Điều kiện chọn policy có phụ thuộc cấu hình không.
-- `options` có bao nhiêu cờ, cờ nào thực sự hoạt động.
-- Ngoại lệ, tác dụng phụ và state nằm ở implementation nào.
+- Where `context` is constructed.
+- Which policies are registered in the registry.
+- Whether policy selection depends on configuration.
+- How many flags `options` has, and which flags actually do anything.
+- Which implementation holds exceptions, side effects, and state.
 
-Điểm Cognitive Complexity của phương thức có thể thấp, nhưng **chi phí điều hướng** và **phạm vi kiến thức cần hiểu** vẫn lớn. Hạ điểm đo tại một file bằng cách đẩy logic qua nhiều tầng không mặc nhiên là cải thiện.
+The method's Cognitive Complexity score may be low, yet **navigation cost** and **the knowledge scope needed to understand it** remain high. Lowering a single file's metric by pushing logic across many layers is not automatically an improvement.
 
-## 4. Chi phí thật của sự linh hoạt chưa cần thiết
+## 4. The Real Cost of Unneeded Flexibility
 
-Một abstraction tạo ra **hợp đồng**. Khi đã xuất hiện, người bảo trì phải tự hỏi nó có bao nhiêu implementation, có được gọi động không, có phải giữ tương thích không và thay đổi ở đâu là đúng.
+An abstraction introduces a **contract**. Once present, maintainers must wonder how many implementations exist, whether it is invoked dynamically, whether compatibility must be kept, and where edits belong.
 
-| Loại chi phí | Biểu hiện |
+| Cost Category | Manifestation |
 | --- | --- |
-| **Đọc hiểu** | Phải lần theo nhiều tầng mới biết nghiệp vụ chạy thế nào |
-| **Thay đổi** | Sửa một quy tắc nhỏ có thể phải đổi interface, factory, registry và cấu hình |
-| **Kiểm thử** | Test phải dựng nhiều mock, cấu hình DI hoặc fake không cần thiết |
-| **Bảo trì hợp đồng** | Signature cũ phải giữ vì nhiều lớp đang implements, kể cả khi sai hướng |
-| **Phụ thuộc** | Tăng số type, package và chiều import cần hiểu |
-| **Nguy cơ cấu hình** | Registry sai tên, provider không được đăng ký hoặc thứ tự chọn mơ hồ |
-| **Review và onboarding** | Người mới không biết tầng nào là nơi sửa thật |
-| **Cơ hội bị bỏ lỡ** | Thời gian xây cơ chế giả định có thể dùng cho test, xử lý lỗi hoặc yêu cầu hiện tại |
+| **Comprehension** | Must trace many layers to see how business logic runs |
+| **Modification** | Fixing one small rule may require updating interface, factory, registry, and config |
+| **Testing** | Tests must construct unneeded mocks, DI configurations, or fakes |
+| **Contract maintenance** | Old signatures must stay because multiple classes implement them, even if headed the wrong way |
+| **Dependencies** | Increases number of types, packages, and import directions to understand |
+| **Configuration risk** | Misnamed registry keys, unregistered providers, or ambiguous selection order |
+| **Review and onboarding** | Newcomers cannot tell which layer is where real edits belong |
+| **Opportunity cost** | Time spent building speculative machinery could go toward tests, error handling, or real requirements |
 
-Nhưng bỏ abstraction cũng có chi phí nếu nhiều bên đang phụ thuộc vào hợp đồng. Cần đánh giá **chi phí tiếp tục duy trì** và **chi phí đơn giản hóa an toàn**, không xóa chỉ để giảm số class.
+Yet removing an abstraction also has a cost if multiple consumers depend on its contract. Weigh **ongoing maintenance cost** against **safe simplification cost**, rather than deleting merely to lower class count.
 
-## 5. Ví dụ xuyên suốt: hệ thống chỉ có một quy tắc giảm giá
+## 5. Walkthrough Example: A System with Only One Discount Rule
 
-Giả sử một hệ thống hiện có yêu cầu đã được xác nhận:
+Suppose a system currently has confirmed requirements:
 
-- Đơn hàng có mã `orderId` và tổng tiền `subtotalVnd` nguyên VND không âm.
-- Khách VIP được giảm **10%** nếu tổng tiền từ **500.000 VND** trở lên.
-- Khách không VIP không được giảm theo quy tắc này.
-- Phần giảm làm tròn xuống đến VND nguyên bằng chia số nguyên.
-- Số tiền phải trả bằng tổng tiền trừ số tiền giảm.
-- Chưa có yêu cầu chính sách theo kênh bán; sản phẩm hiện dùng **một** cách tính giá.
+- An order has `orderId` and non-negative integer VND `subtotalVnd`.
+- VIP customers get **10%** off when subtotal is **500,000 VND** or more.
+- Non-VIP customers get no discount under this rule.
+- Discount rounds down to whole VND via integer division.
+- Amount due equals subtotal minus discount.
+- There is no sales-channel policy requirement yet; the product currently uses **one** pricing rule.
 
-Đây là **đặc tả minh họa cho bài học**, không phải chính sách dùng chung của mọi dự án.
+This is an **illustrative specification for the lesson**, not a universal policy across projects.
 
-### 5.1. Mô hình dữ liệu đầu vào và đầu ra
+### 5.1. Input and Output Data Model
 
-Ví dụ dùng Java 17:
+Example using Java 17:
 
 ~~~java
 record PurchaseOrder(String orderId,
@@ -142,11 +142,11 @@ record PriceQuote(String orderId,
                   long amountDueVnd) {}
 ~~~
 
-Tên trường nêu rõ đơn vị VND. `PurchaseOrder` là record có trường bất biến; ví dụ không bàn đến nguồn dữ liệu vì bài học tập trung vào cấu trúc tính toán. Nếu có đa tiền tệ hoặc quy tắc làm tròn phức tạp, cần mô hình phù hợp hơn là một `long`.
+Field names explicitly indicate VND units. `PurchaseOrder` is a record with immutable fields; the example skips data sources to focus on computation structure. If multi-currency or complex rounding rules exist, a richer model than `long` is needed.
 
-### 5.2. Thiết kế suy đoán trước khi có biến thể
+### 5.2. Speculative Design Before Variants Exist
 
-Một lập trình viên dự kiến “sẽ có nhiều chính sách theo kênh bán”, nên thêm:
+Anticipating "there will be multiple policies per sales channel", a developer adds:
 
 ~~~java
 interface DiscountStrategy {
@@ -177,7 +177,7 @@ final class DefaultDiscountStrategyFactory
 
     @Override
     public DiscountStrategy forChannel(String channel) {
-        // Hiện chưa có chính sách theo channel.
+        // No channel-specific policy exists yet.
         return defaultStrategy;
     }
 }
@@ -205,19 +205,19 @@ final class PricingFacade {
 }
 ~~~
 
-Đây là **mã có thể vận hành theo một đường xử lý**, nhưng cấu trúc đang trả giá cho một tương lai chưa xuất hiện:
+This is **code that works along one execution path**, yet its structure pays for a future that has not arrived:
 
-- `channel` là tham số của API nhưng **không tác động đến kết quả**.
-- `DefaultDiscountStrategyFactory` luôn trả một implementation.
-- `DiscountStrategyFactory` chưa che giấu việc chọn biến thể thực tế nào.
-- Test cần dựng factory hoặc mock interface trước khi kiểm chứng phép tính đơn giản.
-- Người đọc có thể nhầm rằng **hai kênh được tính giá khác nhau** dù chưa hề có chính sách đó.
+- `channel` is an API parameter yet **has no effect on the outcome**.
+- `DefaultDiscountStrategyFactory` always returns one implementation.
+- `DiscountStrategyFactory` hides no real variant selection yet.
+- Tests must build a factory or mock interfaces before verifying a simple calculation.
+- Readers may mistakenly believe **two channels are priced differently** when no such policy exists.
 
-Thậm chí **sự tồn tại của tham số chưa dùng là rủi ro về hợp đồng**: caller có thể cho rằng truyền `"partner"` sẽ kích hoạt chính sách riêng. Hành vi thật lại giống `"web"`, và điều này có thể bị hiểu sai khi sản phẩm mở rộng.
+Even worse, **an unused parameter is a contract risk**: callers might assume passing `"partner"` activates a dedicated policy. Actual behavior matches `"web"`, creating misunderstandings when the product grows.
 
-Vì chưa có nhu cầu chọn policy theo kênh, một interface và một factory không tạo ra lợi ích tương xứng với chi phí tại thời điểm này.
+Because there is no requirement yet to pick policies by channel, an interface and factory do not currently deliver benefits matching their cost.
 
-### 5.3. Thiết kế đơn giản đáp ứng yêu cầu đang có
+### 5.3. Simple Design Meeting Current Requirements
 
 ~~~java
 import java.util.Objects;
@@ -243,18 +243,18 @@ final class PricingService {
 }
 ~~~
 
-So với thiết kế trước, cách này:
+Compared to the previous design, this approach:
 
-- Diễn đạt chính sách tại nơi người đọc dễ tìm.
-- Không nhận `channel` mà chưa có ý nghĩa.
-- Không cần registry hoặc factory cho một luật duy nhất.
-- Không làm logic tính giá phụ thuộc framework hay I/O.
-- Giữ khả năng viết unit test bằng dữ liệu thuần.
-- Cho phép thay đổi chính sách sau này bằng một quyết định mới dựa trên yêu cầu thật.
+- Expresses the policy right where readers expect to find it.
+- Does not accept `channel` before it has meaning.
+- Needs no registry or factory for a single rule.
+- Keeps pricing logic free of framework or I/O dependencies.
+- Retains the ability to write unit tests with plain data.
+- Allows future policy changes via a fresh decision grounded in real requirements.
 
-**Đơn giản không đồng nghĩa mọi thứ phải viết trong một hàm dài.** Nếu chính sách đã có nhiều điều kiện phức tạp, có thể tách thành hàm hoặc type có ý nghĩa nghiệp vụ hiện tại, chẳng hạn `VipDiscountPolicy`, nhưng chưa nhất thiết xây cả hệ thống plugin.
+**Simplicity does not mean cramming everything into one long function.** If a policy already has complex conditions, extract functions or types matching current domain concepts, such as `VipDiscountPolicy`, without immediately building a whole plugin system.
 
-### 5.4. Kiểm thử sau khi đơn giản hóa
+### 5.4. Testing After Simplification
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -309,22 +309,22 @@ class PricingServiceTest {
 }
 ~~~
 
-Những test này bảo vệ **hành vi được yêu cầu**, chứ không khóa test vào việc phải có factory nào hoặc một strategy được gọi bao nhiêu lần. Nếu refactor cấu trúc lần nữa, test vẫn hữu ích miễn hợp đồng nghiệp vụ không thay đổi.
+These tests guard **required behavior**, rather than locking tests to which factory must exist or how many times a strategy was called. If the structure is refactored again later, the tests remain useful as long as the business contract stays unchanged.
 
-Khi bỏ các tầng cũ trong ứng dụng thật, cần kiểm tra **public API, dependency injection, cấu hình serialization, reflection và nơi gọi qua module khác**. Ví dụ này chỉ minh họa lõi nghiệp vụ; không thể tự khẳng định mọi hệ thống thực đều có thể xóa interface mà không cần kế hoạch tương thích.
+When removing old layers in a real application, check **public APIs, dependency injection, serialization configs, reflection, and cross-module callers**. This example only illustrates domain core logic; never assume every real system can delete an interface without a compatibility plan.
 
-## 6. Khi biến thể thật xuất hiện thì sao?
+## 6. What Happens When Real Variants Arrive?
 
-Giả sử sau đó sản phẩm đã **phê duyệt** hai chính sách khác nhau:
+Suppose the product later **approves** two distinct policies:
 
-- **DIRECT:** dùng quy tắc VIP 10% từ 500.000 VND như trước.
-- **PARTNER:** giảm 5% cho đơn hàng được xử lý qua đối tác, không phụ thuộc cờ VIP.
+- **DIRECT:** uses the previous 10% VIP rule from 500,000 VND.
+- **PARTNER:** 5% discount for partner-processed orders, regardless of VIP flag.
 
-Đây là yêu cầu cụ thể để cân nhắc điểm biến thiên của thiết kế.
+This is a concrete requirement justifying revisiting design variation points.
 
-### 6.1. Có thể dùng một nhánh rõ ràng trước
+### 6.1. Start with Explicit Branching If Clear
 
-Nếu chỉ có hai trường hợp đơn giản, một `enum` và một `switch` tường minh có thể đủ:
+With just two simple cases, an `enum` and explicit `switch` can suffice:
 
 ~~~java
 enum SalesChannel {
@@ -350,22 +350,22 @@ final class DiscountRules {
 }
 ~~~
 
-Với Java 17, `switch expression` có cú pháp như trên. Điểm quan trọng là **nhánh PARTNER hiện có hành vi thật và có thể kiểm thử**. Nó không còn là một tham số “cho tương lai”.
+In Java 17, `switch expression` uses the syntax above. The key point is that **the PARTNER branch now has real, testable behavior**. It is no longer a parameter "for the future".
 
-Không nhất thiết dùng Strategy ngay khi có hai giá trị enum. Nếu mọi chính sách đơn giản, thay đổi cùng nhau và chỉ dùng ở một chỗ, cách trực tiếp có thể dễ hiểu hơn.
+Strategy is not mandatory the instant two enum values exist. If all policies are simple, change together, and appear in one place, direct branching can be easier to understand.
 
-### 6.2. Khi nào Strategy hoặc một hợp đồng riêng có giá trị?
+### 6.2. When Do Strategy or a Dedicated Contract Bring Value?
 
-Một abstraction như `DiscountPolicy` có thể phù hợp khi:
+An abstraction like `DiscountPolicy` fits when:
 
-- Các chính sách thực tế có **thuật toán hoặc phụ thuộc khác nhau**.
-- Nhiều use case cần chọn chính sách từ một danh sách được quản lý.
-- Từng chính sách được sở hữu, phát hành hoặc kiểm thử theo trách nhiệm độc lập.
-- Chính sách cần được thay ở runtime theo cấu hình đã xác thực.
-- Hợp đồng ổn định, còn các implementation thực sự đổi độc lập.
-- Việc bổ sung một chính sách mới đang khiến nhiều nơi sửa cùng một nhánh.
+- Real policies have **different algorithms or dependencies**.
+- Multiple use cases need to select policies from a managed list.
+- Each policy is owned, released, or tested under independent responsibility.
+- Policies must be swapped at runtime via validated configuration.
+- The contract is stable while implementations genuinely change independently.
+- Adding a new policy routinely forces editing the same branch in many places.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 interface DiscountPolicy {
@@ -389,38 +389,38 @@ final class PartnerDiscountPolicy implements DiscountPolicy {
 }
 ~~~
 
-Ở đây đã có **hai hành vi được xác định và sử dụng**. Nhưng việc chọn implementation vẫn cần một nguồn đáng tin, không được lấy enum hoặc quyền từ dữ liệu người dùng rồi bỏ qua kiểm tra hợp đồng. Không nên tự tạo một hệ thống đăng ký plugin phức tạp nếu việc chọn hai chính sách bằng `switch` là đủ.
+Here there are **two defined and actively used behaviors**. Yet choosing the implementation still needs a trusted source; do not take an enum or privilege straight from user input while skipping contract checks. Do not build a complex plugin registration system if selecting two policies via `switch` suffices.
 
-**Chốt ý:** trì hoãn abstraction không có nghĩa chống mở rộng. Nó có nghĩa **đợi đến khi xuất hiện điểm biến thiên thật để đặt ranh giới đúng chỗ**.
+**Key takeaway:** deferring abstraction does not mean resisting extension. It means **waiting until real variation appears so boundaries go in the right place**.
 
-## 7. YAGNI và các nguyên tắc thiết kế không mâu thuẫn đơn giản
+## 7. YAGNI and Design Principles Do Not Conflict with Simplicity
 
-**YAGNI — You Aren't Gonna Need It** khuyên không triển khai chức năng hoặc cơ chế chỉ vì dự đoán có thể dùng trong tương lai. Nguyên tắc này không khuyên bỏ yêu cầu đã được xác nhận, không viết test hay không chuẩn bị ranh giới cơ bản cho hệ thống đáng tin cậy.
+**YAGNI — You Aren't Gonna Need It** advises against implementing features or mechanisms solely on guesses about future use. It does not advise skipping confirmed requirements, skipping tests, or omitting basic boundaries for reliable systems.
 
-### 7.1. YAGNI không đồng nghĩa “cứ viết code bừa rồi sửa sau”
+### 7.1. YAGNI Does Not Mean "Write Sloppy Code and Fix Later"
 
-Ngay cả khi chỉ có một chính sách, nhóm vẫn cần:
+Even with only one policy, the team still needs:
 
-- Đầu vào và đầu ra có hợp đồng rõ.
-- Kiểm soát dữ liệu sai và trường hợp biên.
-- Cách chia trách nhiệm hợp lý.
-- Bằng chứng kiểm thử theo mức rủi ro.
-- Quản lý I/O, bảo mật, transaction và tác dụng phụ khi có.
-- Tên biểu đạt khái niệm nghiệp vụ.
+- Clear contracts for inputs and outputs.
+- Guards for invalid data and boundary cases.
+- Sensible responsibility division.
+- Risk-proportionate test evidence.
+- Management of I/O, security, transactions, and side effects where present.
+- Names expressing business concepts.
 
-YAGNI chủ yếu nói về **khả năng biến thể chưa cần thiết**, không phải chất lượng tối thiểu của hành vi hiện tại.
+YAGNI primarily addresses **unneeded variation machinery**, not baseline quality of current behavior.
 
-### 7.2. Open/Closed không có nghĩa “cấm sửa mã đang có”
+### 7.2. Open/Closed Does Not Mean "Never Edit Existing Code"
 
-Nguyên tắc Open/Closed thường được diễn đạt là thành phần nên có khả năng mở rộng mà hạn chế phải sửa những hợp đồng ổn định. Điều này có giá trị khi **điểm biến thiên đã rõ**.
+The Open/Closed Principle is generally stated as components being extensible while limiting edits to stable contracts. That brings value once **variation points are clear**.
 
-Nếu cố áp dụng thành “tuyệt đối không sửa lớp cũ”, nhóm có thể tạo nhiều abstraction và delegation chỉ để thêm hành vi chưa xuất hiện. Thực tế, một lớp được sửa có kiểm thử bảo vệ không tự là thiết kế tệ.
+Applying it rigidly as "never modify an existing class" leads teams to create layers of abstraction and delegation for unconfirmed behaviors. In practice, editing an existing class protected by tests is not automatically bad design.
 
-Hãy hỏi: **điều gì thay đổi thường xuyên và điều gì ổn định?** Sau khi có bằng chứng, đặt abstraction quanh ranh giới đó. Trước khi có, mã đơn giản và dễ sửa thường ít rủi ro hơn một framework dự đoán sai.
+Ask: **what changes frequently and what stays stable?** Once evidence exists, place abstractions around that boundary. Beforehand, simple, editable code is usually safer than a framework built on wrong guesses.
 
-### 7.3. Dependency inversion có thể cần dù chỉ một implementation
+### 7.3. Dependency Inversion Can Still Be Needed with One Implementation
 
-Ví dụ use case cần đọc dữ liệu từ database:
+Suppose a use case must read data from a database:
 
 ~~~java
 interface ProductReader {
@@ -434,63 +434,63 @@ final class PriceQuoteUseCase {
         this.products = products;
     }
 
-    // Tính toán không cần biết lớp JDBC hay HTTP cụ thể.
+    // Calculation needs no knowledge of specific JDBC or HTTP classes.
 }
 ~~~
 
-Dù hiện chỉ có `JdbcProductReader`, interface vẫn có thể tạo một **ranh giới I/O có ý nghĩa**: miền ứng dụng không phụ thuộc trực tiếp vào thư viện database, và test có thể dùng fake phù hợp.
+Even if `JdbcProductReader` is currently the sole implementation, the interface creates a **meaningful I/O boundary**: application logic avoids direct database-library dependencies, and tests can supply clean fakes.
 
-Không nên xóa interface chỉ vì “một implementation”, nếu xóa khiến lõi nghiệp vụ bị kéo vào cơ chế lưu trữ, tăng chi phí kiểm thử hoặc phá hợp đồng module. Điều quan trọng là **lý do tồn tại của ranh giới**, không phải đếm implementation.
+Do not delete an interface solely for having "one implementation" if deleting it drags storage mechanics into business logic, raises test cost, or breaks module contracts. What matters is **the reason the boundary exists**, not counting implementations.
 
-## 8. Trừu tượng hóa sai có thể tệ hơn một ít trùng lặp
+## 8. The Wrong Abstraction Can Be Worse Than a Little Duplication
 
-Khi hai đoạn mã mới xuất hiện, chúng có thể trông giống nhau nhưng mang ý nghĩa khác nhau.
+When two new pieces of code appear, they may look alike while carrying different meanings.
 
-Ví dụ:
+Examples:
 
-- Phí vận chuyển và phí xử lý thanh toán đều được tính bằng phần trăm trong một số trường hợp.
-- Hai endpoint cùng nhận một chuỗi ID nhưng một ID là SKU, ID kia là mã người dùng.
-- Hai rule cùng có ngưỡng 500.000 VND nhưng được thay theo hai quyết định nghiệp vụ riêng.
+- Shipping fees and payment processing fees are both calculated as percentages in some cases.
+- Two endpoints both accept a string ID, yet one is a SKU and the other is a user ID.
+- Two rules both use a 500,000 VND threshold, yet are changed by separate business decisions.
 
-Nếu gộp chúng vào `GenericThresholdRule<T>` chỉ vì cú pháp tương tự, nhóm có thể tạo một abstraction chung mà sau này phải thêm cờ `ignoreMinimum`, `useRoundingB`, `forPartner` và nhiều ngoại lệ. Mỗi biến thể kéo thêm sự phụ thuộc lẫn nhau.
+Merging them into `GenericThresholdRule<T>` purely on syntactic similarity can produce a shared abstraction that later sprouts flags like `ignoreMinimum`, `useRoundingB`, `forPartner`, and special cases. Every variant drags along mutual coupling.
 
-Một ít **trùng lặp biểu thức** đôi khi ít tốn kém hơn việc trộn hai **lý do thay đổi khác nhau**.
+A small amount of **expression duplication** is sometimes cheaper than mixing two **distinct reasons to change**.
 
-### 8.1. Dấu hiệu nên tách abstraction
+### 8.1. Signs You Should Extract an Abstraction
 
-- Nhiều đoạn mã **thể hiện cùng một quy tắc nghiệp vụ**, nếu đổi quy tắc phải đổi tất cả.
-- Các triển khai có **hợp đồng chung rõ và ổn định**.
-- Tách abstraction giúp bảo đảm bất biến ở một nơi.
-- Người sử dụng có thể hiểu tên abstraction mà không phải biết các ngoại lệ nội bộ.
-- Có bằng chứng về thay đổi lặp lại hoặc lỗi do cập nhật thiếu nơi.
+- Multiple snippets **express the same business rule**, so changing the rule requires updating all of them.
+- Implementations share a **clear, stable common contract**.
+- Extracting the abstraction enforces invariants in one place.
+- Callers understand the abstraction's name without knowing internal exceptions.
+- Evidence exists of repeated changes or missed-update bugs.
 
-### 8.2. Dấu hiệu nên giữ riêng
+### 8.2. Signs You Should Keep Them Separate
 
-- Chỉ giống cú pháp, khác chủ sở hữu hoặc lý do đổi.
-- Để gộp phải thêm nhiều flag điều khiển.
-- Hợp đồng chung ngày càng dùng kiểu tổng quát như `Object` hoặc `Map<String, Object>` vì các trường hợp quá khác.
-- Thêm biến thể mới thường yêu cầu sửa abstraction cũ và nhiều implementation.
-- Các trường hợp được kiểm thử theo nghiệp vụ khác nhau và hiếm thay đổi cùng.
+- Similar only in syntax, differing in owner or reason to change.
+- Merging requires adding multiple control flags.
+- The shared contract increasingly uses generic types like `Object` or `Map<String, Object>` because cases diverge too much.
+- Adding a new variant routinely forces editing the old abstraction and many implementations.
+- Cases are tested against different business domains and rarely change together.
 
-**Không có “luật ba lần” cứng** bắt buộc phải trích abstraction khi thấy trùng ba chỗ. Số lần lặp là một tín hiệu; **bản chất khái niệm và xu hướng thay đổi** quan trọng hơn.
+**There is no rigid "rule of three"** forcing abstraction once something repeats three times. Repetition count is a signal; **conceptual identity and change trends** matter more.
 
-## 9. Các thành phần “chưa có nhu cầu” thường xuất hiện ở đâu?
+## 9. Where Do "Unneeded" Components Commonly Appear?
 
-### 9.1. Tham số và cờ không dùng đến
+### 9.1. Unused Parameters and Flags
 
 ~~~java
 long calculateFee(long subtotalVnd,
                   boolean enableFuturePricing) {
-    // Cờ không tham gia tính toán.
+    // Flag does not participate in calculation.
     return subtotalVnd >= 500_000L ? 0L : 30_000L;
 }
 ~~~
 
-Caller có thể hiểu sai rằng cờ thay đổi cách tính. Trong phạm vi API nội bộ chưa phát hành, nên xóa tham số và cập nhật các nơi gọi. Nếu là public API, cần đánh giá tương thích và kế hoạch ngừng sử dụng, không tự ý đổi chữ ký.
+Callers may mistakenly believe the flag changes pricing behavior. For unpublished internal APIs, remove the parameter and update callers. For public APIs, assess compatibility and deprecation schedules rather than breaking signatures arbitrarily.
 
-Nếu cờ đại diện một tính năng đã được lên lịch rõ và có kiểm thử theo trạng thái, đây có thể là việc triển khai theo giai đoạn thay vì speculative generality. Cần ghi thời điểm bật và điều kiện dọn dẹp.
+If a flag represents an explicitly scheduled feature with state-based tests, that may be phased rollout rather than speculative generality. Document activation timing and cleanup criteria.
 
-### 9.2. Empty hook và lớp con rỗng
+### 9.2. Empty Hooks and Empty Subclasses
 
 ~~~java
 abstract class BaseBatchProcessor {
@@ -506,13 +506,13 @@ abstract class BaseBatchProcessor {
 }
 ~~~
 
-Mẫu Template Method có thể hợp lý khi có các bước thực sự được tùy biến. Nhưng nếu toàn bộ hệ thống chỉ có một lớp con, hai hook luôn rỗng và không có bên ngoài nào mở rộng, nó có thể làm người đọc phải lần theo một vòng đời tưởng tượng.
+The Template Method pattern makes sense when steps are genuinely customized. Yet if the entire system has one subclass, both hooks are empty, and no external consumer extends it, readers are forced to trace an imaginary lifecycle.
 
-Khi đơn giản hóa, nên giữ lại **các bước xử lý thật** trong một class tường minh. Đừng chỉ xóa hook mà không xem framework, subclass từ thư viện hoặc khả năng mở rộng công khai.
+When simplifying, keep **actual processing steps** in an explicit class. Do not delete hooks without checking frameworks, library subclassing, or public extension points.
 
-### 9.3. Repository và manager nhiều tầng
+### 9.3. Multi-Layered Repositories and Managers
 
-Một mô hình có thể là:
+A pattern might look like:
 
 ~~~text
 ReportController
@@ -523,150 +523,150 @@ ReportController
     → ReportRepository
 ~~~
 
-Tầng có thể có giá trị nếu mỗi nơi xử lý một trách nhiệm: xác thực, điều phối transaction, quy tắc nghiệp vụ, lưu dữ liệu. Nhưng nếu `Facade`, `Manager` và `Processor` chỉ chuyển cùng tham số cho nhau, nhóm cần hỏi có thể giảm tầng mà vẫn giữ ranh giới không.
+Layers add value when each handles a distinct responsibility: validation, transaction coordination, business rules, data persistence. Yet if `Facade`, `Manager`, and `Processor` merely pass the exact same arguments down the chain, ask whether layers can be trimmed while preserving boundaries.
 
-**Tên “Manager” hoặc “Service” không phải vấn đề tự thân.** Chi phí đến từ các lớp không có hợp đồng và lý do thay đổi độc lập.
+**Names like "Manager" or "Service" are not problems by themselves.** Cost comes from classes lacking independent contracts and reasons to change.
 
-### 9.4. Registry, plugin và “future provider”
+### 9.4. Registries, Plugins, and "Future Providers"
 
-Một hệ thống plugin thực có thể cần:
+A real plugin system typically needs:
 
-- Nhiều nhà cung cấp độc lập.
-- Khả năng cài/gỡ plugin mà không sửa lõi.
-- Versioning và tương thích hợp đồng.
-- Phân quyền, cấu hình và chính sách lỗi rõ.
-- Kiểm thử từng plugin và xử lý plugin lỗi.
+- Multiple independent providers.
+- Ability to install/remove plugins without modifying the core.
+- Versioning and contract compatibility.
+- Clear authorization, configuration, and failure policies.
+- Per-plugin testing and fault isolation.
 
-Nếu hiện chỉ có một luồng báo cáo và không có yêu cầu nạp provider động, registry có thể chỉ thêm lỗi cấu hình, bước khởi tạo và nơi tìm code.
+If there is currently one report flow with no dynamic provider loading requirement, a registry may merely add config errors, startup steps, and extra places to search.
 
-### 9.5. Generic framework cho một use case
+### 9.5. Generic Frameworks for One Use Case
 
-Một task nhập CSV đơn giản không nhất thiết cần `AbstractImporter<TInput, TState, TConfig, TOutput>` với nhiều lifecycle extension point. Trước tiên có thể triển khai một pipeline rõ trách nhiệm, tách parser, validation và writer nếu mỗi phần thực sự có hợp đồng cần bảo vệ.
+A simple CSV import task does not necessarily need `AbstractImporter<TInput, TState, TConfig, TOutput>` with multiple lifecycle extension points. Start with a responsibility-clear pipeline separating parser, validation, and writer if each genuinely has a contract to protect.
 
-Khi có thêm JSON, XML hoặc nguồn đọc mới, lúc đó người viết có **hai tình huống thật** để nhận diện phần chung và phần khác, thay vì phỏng đoán chúng sẽ giống nhau.
+When JSON, XML, or a new source arrives, you will have **two real cases** to discern shared parts from differences, rather than guessing what they might look like.
 
-## 10. Phân biệt “chưa cần” với khả năng mở rộng bắt buộc
+## 10. Distinguishing "Not Needed Yet" From Required Extensibility
 
-Có những bối cảnh cần chuẩn bị hợp đồng trước khi xuất hiện nhiều implementation trong cùng repository:
+Some contexts genuinely require preparing contracts before multiple implementations appear in the same repository:
 
-| Bối cảnh | Vì sao abstraction có thể cần ngay | Bằng chứng nên có |
+| Context | Why Abstraction May Be Needed Now | Evidence to Expect |
 | --- | --- | --- |
-| **Public SDK hoặc API mở rộng** | Người dùng ngoài có thể viết implementation không thấy trong mã nội bộ | Hợp đồng công khai, chính sách tương thích, tài liệu extension |
-| **Plugin do bên thứ ba cung cấp** | Thành phần được nạp hoặc triển khai độc lập | Quy trình đăng ký, phiên bản, kiểm thử tương thích |
-| **Ranh giới hạ tầng** | Nghiệp vụ cần độc lập khỏi DB, mạng, thời gian hoặc nguồn ID | Kiến trúc, test sử dụng fake, yêu cầu đổi hạ tầng |
-| **Feature rollout đã phê duyệt** | Hai hành vi phải tồn tại song song trong giai đoạn chuyển đổi | Kế hoạch rollout, flag, thời điểm xóa nhánh cũ |
-| **Nhiều tenant/chính sách thực** | Có khác biệt đã được xác nhận và phải giữ đúng quyền | Đặc tả, test từng biến thể, hợp đồng chọn chính sách |
-| **Tương thích dữ liệu lâu dài** | Cần giữ nhiều phiên bản schema hoặc event | Người tiêu thụ, lịch chuyển đổi, kế hoạch deprecate |
+| **Public SDK or extension API** | External users can write implementations absent from internal code | Public contracts, compatibility policy, extension docs |
+| **Third-party plugins** | Components loaded or deployed independently | Registration mechanism, versioning, compatibility tests |
+| **Infrastructure boundaries** | Domain must stay decoupled from DB, network, clock, or ID sources | Architecture, tests using fakes, swap requirements |
+| **Approved feature rollout** | Two behaviors must coexist during transition | Rollout plan, flags, old-branch removal date |
+| **Multiple real tenants/policies** | Confirmed differences requiring strict isolation | Specs, per-variant tests, policy-selection contracts |
+| **Long-term data compatibility** | Multiple schema or event versions must stay supported | Consumers, migration schedule, deprecation plan |
 
-Nếu chỉ có câu “biết đâu sau này cần” mà không có **người dùng, hợp đồng, lịch triển khai hoặc ràng buộc thực**, đó là lý do yếu.
+Saying only "maybe we'll need it later" without **users, contracts, rollout schedules, or real constraints** is weak justification.
 
-Đồng thời, **chưa thấy nơi gọi trong repository** không chứng minh không có người dùng. Public SDK, reflection, cấu hình DI, `ServiceLoader`, serialization, script bên ngoài và hệ thống đối tác có thể dùng thành phần qua đường không hiện trong tìm kiếm tĩnh.
+At the same time, **seeing zero callers in the repository** does not prove there are no users. Public SDKs, reflection, DI configs, `ServiceLoader`, serialization, external scripts, and partner integrations can use components through paths invisible to static search.
 
-## 11. Làm sao xác minh một thành phần thật sự không cần thiết?
+## 11. How to Verify a Component Is Genuinely Unneeded
 
-Trước khi xóa class, interface, tham số hoặc hook, kiểm tra theo cấp:
+Before deleting a class, interface, parameter, or hook, check in stages:
 
-1. **Tìm reference tĩnh:** nơi import, gọi method, implements, extends hoặc tạo đối tượng.
-2. **Xem điểm cấu hình và wiring:** DI container, bean name, `ServiceLoader`, registry và các file cấu hình theo hợp đồng hệ thống.
-3. **Kiểm tra hợp đồng public:** API dùng ngoài module, thư viện đã phát hành, serialization schema, interface extension.
-4. **Xem sử dụng runtime:** dữ liệu quan sát có đáng tin không, có đường chạy theo mùa, flag hoặc job ít hoạt động không?
-5. **Tra yêu cầu thật:** issue đã phê duyệt, chức năng được lên lịch, nghĩa vụ tương thích hoặc cam kết đối tác.
-6. **Xem test:** test có bảo vệ biến thể đang được sử dụng, hay chỉ test khả năng chưa có yêu cầu?
-7. **Ghi bằng chứng và giả thiết:** vì sao tin việc xóa hoặc gộp an toàn; phần nào chưa xác minh.
+1. **Find static references:** imports, method calls, `implements`, `extends`, and instantiations.
+2. **Check wiring and configuration:** DI containers, bean names, `ServiceLoader`, registries, and system configuration files.
+3. **Check public contracts:** APIs consumed outside the module, published libraries, serialization schemas, extension interfaces.
+4. **Check runtime usage:** is telemetry reliable, are there seasonal paths, flags, or infrequent jobs?
+5. **Check real requirements:** approved issues, scheduled features, compatibility duties, or partner commitments.
+6. **Check tests:** do tests guard an actively used variant, or only test speculative possibilities?
+7. **Record evidence and assumptions:** why deletion or merging is believed safe; what remains unverified.
 
-Một báo cáo “0 usages” từ IDE là **đầu mối**, không phải bằng chứng tuyệt đối. Với reflection và liên kết ngoài, cần phối hợp người sở hữu API và kiểm thử tích hợp.
+An IDE report of "0 usages" is a **clue**, not absolute proof. With reflection and external bindings, coordinate with API owners and run integration tests.
 
-### 11.1. Trường hợp có thể đơn giản hóa ngay
+### 11.1. Cases Safe to Simplify Immediately
 
-- Class nội bộ, không có liên kết động.
-- Không có người dùng hoặc hợp đồng công khai.
-- Không có yêu cầu biến thể đã cam kết.
-- Test hiện tại bảo vệ hành vi đơn giản có thể giữ nguyên.
-- Đổi cấu trúc nhỏ, dễ rollback và ít rủi ro.
+- Internal class with no dynamic bindings.
+- No external users or public contracts.
+- No committed variant requirements.
+- Existing tests protecting simple behavior can remain intact.
+- Small, easily reversible, low-risk structural change.
 
-### 11.2. Trường hợp cần lộ trình
+### 11.2. Cases Requiring a Migration Path
 
-- Public API hoặc plugin interface đã được phát hành.
-- Nhiều ứng dụng dùng chung một thư viện.
-- Dữ liệu đã được serialize theo type hoặc field cũ.
-- Feature flag đang chuyển đổi người dùng qua hai đường xử lý.
-- Có tiến trình nền/cấu hình runtime dùng một class ít được gọi.
+- Published public API or plugin interface.
+- Multiple applications sharing a library.
+- Data already serialized using old types or fields.
+- Feature flag transitioning users between two execution paths.
+- Background processes/runtime configs referencing a rarely called class.
 
-Với trường hợp này, có thể **đánh dấu deprecate**, đo sử dụng trong phạm vi được phép, hỗ trợ tương thích tạm và xóa ở phiên bản phù hợp. Một abstraction thừa trong thiết kế mới không có nghĩa có thể phá hợp đồng triển khai cũ ngay hôm nay.
+In such cases, **mark deprecated**, measure usage within permitted scope, support temporary compatibility, and remove in an appropriate release. An unnecessary abstraction in a clean-slate design does not justify breaking deployed contracts today.
 
-## 12. Refactor an toàn từ cấu trúc suy đoán sang thiết kế tối giản
+## 12. Safe Refactoring From Speculative Structure to Minimal Design
 
-### Bước 1 — Viết lại yêu cầu hiện tại
+### Step 1 — Restate Current Requirements
 
-Nêu rõ hệ thống đang hỗ trợ trường hợp nào, dữ liệu đầu vào, đầu ra, tác dụng phụ, lỗi và các biến thể đã được xác nhận. Ví dụ: “Hiện chỉ có một chính sách giá; `channel` không ảnh hưởng phép tính.”
+State clearly which cases the system currently supports, inputs, outputs, side effects, errors, and confirmed variants. Example: "Currently there is one pricing policy; `channel` does not affect calculation."
 
-Nếu có tranh luận về việc tương lai có thêm kênh, đưa điều đó vào **giả thiết cần xem lại**, không tự coi là chức năng hiện tại.
+If future channels remain debated, capture that under **assumptions to revisit**, rather than pretending it is a live feature.
 
-### Bước 2 — Vẽ luồng gọi và chiều phụ thuộc
+### Step 2 — Diagram Call Flow and Dependency Direction
 
 ~~~mermaid
 flowchart TD
     A[Caller] --> B[PricingFacade]
     B --> C[DiscountStrategyFactory]
     C --> D[DefaultDiscountStrategy]
-    D --> E[Quy tắc giảm giá hiện tại]
-    A -. Đơn giản hóa .-> F[PricingService]
+    D --> E[Current discount rule]
+    A -. Simplified .-> F[PricingService]
     F --> E
 ~~~
 
-Sơ đồ nêu **đường điều hướng để hiểu hành vi**. Hãy xác nhận mỗi tầng có trách nhiệm thật hay chỉ chuyển tiếp.
+The diagram highlights **navigation paths to understand behavior**. Confirm whether each layer holds a real responsibility or merely forwards calls.
 
-### Bước 3 — Bảo vệ hành vi trước khi xóa
+### Step 3 — Protect Behavior Before Deleting
 
-Viết hoặc củng cố test cho:
+Write or strengthen tests for:
 
-- Giá trị bình thường.
-- Điều kiện biên nghiệp vụ.
-- Dữ liệu không hợp lệ.
-- Ngoại lệ hoặc trạng thái lỗi.
-- Các tác dụng phụ quan trọng và thứ tự cần giữ.
-- Hợp đồng với caller nếu đang được dùng ngoài module.
+- Normal values.
+- Business boundary conditions.
+- Invalid inputs.
+- Exceptions or error states.
+- Key side effects and preserved ordering.
+- Caller contracts if used outside the module.
 
-Với thay đổi cấu trúc, dùng test trên hành vi quan sát được. Không để test bắt buộc lớp factory vẫn tồn tại nếu lớp ấy không phải hợp đồng công khai.
+For structural changes, write tests against observable behavior. Do not let tests require a factory class to exist unless that class is part of a public contract.
 
-### Bước 4 — Gộp từng tầng không có trách nhiệm độc lập
+### Step 4 — Collapse Layers Lacking Independent Responsibility
 
-Đưa quy tắc vào thành phần có tên rõ; bỏ interface, factory, hook và tham số chưa dùng nếu đã kiểm tra an toàn. Giữ các ranh giới I/O, bảo mật, transaction và phân quyền đang thật sự có ý nghĩa.
+Move rules into a clearly named component; drop unused interfaces, factories, hooks, and parameters once verified safe. Keep boundaries for I/O, security, transactions, and authorization that actually carry real meaning.
 
-Không cần chuyển cả hệ thống sang một kiến trúc khác trong cùng lần refactor. Mỗi bước nên nhỏ để dễ review.
+Do not overhaul the entire system's architecture in one refactoring pass. Keep each step small and reviewable.
 
-### Bước 5 — Chạy lại đúng loại kiểm thử
+### Step 5 — Re-Run the Right Test Suites
 
-- **Unit test:** hành vi miền bài toán không đổi.
-- **Integration/contract test:** wiring, API và adapter vẫn hoạt động.
-- **Test tương thích:** public API, định dạng dữ liệu và consumer quan trọng không bị phá.
-- **Performance test khi có căn cứ:** việc bỏ delegation thường không mang lợi ích tốc độ đáng kể; không cần tuyên bố tăng hiệu năng nếu chưa đo.
+- **Unit tests:** problem-domain behavior stays unchanged.
+- **Integration/contract tests:** wiring, APIs, and adapters still work.
+- **Compatibility tests:** public APIs, data formats, and key consumers remain unbroken.
+- **Performance tests where warranted:** removing delegation rarely yields major speed gains; do not claim speedups without measuring.
 
-### Bước 6 — Kiểm tra thành phần không còn được dùng
+### Step 6 — Check for Orphaned Wiring or Configurations
 
-Sau khi xóa một factory, xem còn cấu hình hoặc registration nào nhắc đến nó không. Với ứng dụng khởi tạo bằng DI, một thay đổi compile được vẫn có thể lỗi wiring lúc chạy.
+After deleting a factory, verify whether any configs or registrations still reference it. In DI-wired apps, a change that compiles cleanly can still fail wiring at startup.
 
-### Bước 7 — Ghi điều kiện khiến abstraction nên được xem lại
+### Step 7 — Document Conditions for Revisiting the Abstraction
 
-Ví dụ:
+Example:
 
-> “Dùng `PricingService` trực tiếp vì hiện chỉ có một chính sách giảm giá. Nếu có ít nhất hai chính sách được phê duyệt với vòng đời thay đổi độc lập, đánh giá tách `DiscountPolicy` tại ranh giới hiện tại; không triển khai registry cho tới khi có nhu cầu lựa chọn động.”
+> "Using `PricingService` directly because only one discount policy exists today. If at least two approved policies emerge with independent change lifecycles, evaluate extracting `DiscountPolicy` at the current boundary; do not introduce a registry until dynamic selection is needed."
 
-Mẫu này không biến “hai chính sách” thành ngưỡng khoa học bắt buộc. Nó ghi rõ **sự kiện cần xem lại thiết kế**, tránh phải tranh luận lại từ đầu sau vài tháng.
+This template does not turn "two policies" into a hard scientific law. It records **the trigger for revisiting design**, preventing repeating the same debate from scratch months later.
 
-## 13. Kiểm thử: tránh test khóa chặt một trừu tượng không còn cần
+## 13. Testing: Avoid Locking Tests to Unneeded Abstractions
 
-Một test yếu có thể kiểm tra:
+A fragile test might check:
 
 ~~~java
-// Ví dụ ý tưởng: kiểm tra chi tiết cấu trúc thay vì kết quả.
+// Conceptual example: testing structural details instead of outcomes.
 verify(factory).forChannel("web");
 verify(strategy).discountVnd(order);
 ~~~
 
-Các lời gọi trên có thể đúng trong thiết kế cũ, nhưng không chứng minh **số tiền phải trả** đúng. Khi gộp hai tầng, test sẽ thất bại dù hành vi người dùng không đổi.
+Those calls may hold in the old design yet prove nothing about **amount due**. Once two layers are merged, the test breaks even though user-facing behavior did not change.
 
-Thay vào đó, với lõi tính toán, ưu tiên:
+Instead, for pure calculation cores, prefer:
 
 ~~~java
 PriceQuote quote = new PricingService().quote(
@@ -676,226 +676,226 @@ assertEquals(50_000L, quote.discountVnd());
 assertEquals(450_000L, quote.amountDueVnd());
 ~~~
 
-Với một use case thực sự cần gọi hệ thống ngoài, có thể kiểm tra tương tác **khi đó là hợp đồng**: ví dụ ghi đúng một giao dịch hoặc không gửi thông báo khi tính giá thất bại.
+For a use case that genuinely calls external systems, verifying interactions makes sense **when that is the contract**: e.g., recording one transaction or skipping notifications if pricing fails.
 
-**Không phải mọi interaction test đều sai.** Vấn đề là bảo vệ **chi tiết triển khai không mang giá trị nghiệp vụ**, khiến nhóm ngại đơn giản hóa cấu trúc.
+**Not every interaction test is wrong.** The issue is locking down **implementation details carrying no business value**, making teams afraid to simplify structure.
 
-### 13.1. Test số lượng class không phải chỉ số chất lượng
+### 13.1. Class Count Is Not a Quality Metric
 
-Một hệ thống có một lớp `PricingService` và test tốt không tự kém hơn hệ thống có sáu lớp cùng nhiều mock. Ngược lại, một hệ thống chỉ một class nhưng trộn tính tiền, SQL, email và retry có thể khó bảo trì hơn thiết kế nhiều lớp có trách nhiệm rõ.
+A system with one well-tested `PricingService` is not inherently worse than one with six classes and many mocks. Conversely, a single class mixing pricing, SQL, emails, and retries can be harder to maintain than a multi-class design with clear responsibilities.
 
-Hãy đo và review theo **hành vi đúng, phạm vi thay đổi, độ rõ trách nhiệm và khả năng cô lập test**, không đếm lớp theo một hướng tuyệt đối.
+Measure and review by **correct behavior, change scope, clarity of responsibilities, and test isolation**, rather than counting classes in one absolute direction.
 
-## 14. Chọn mức trừu tượng dựa trên chi phí thay đổi thật
+## 14. Choosing Abstraction Level by Real Cost of Change
 
-Có thể hình dung hai phương án:
+Picture two options:
 
-- **Đơn giản hiện tại:** xây và hiểu nhanh, ít type và cấu hình; khi nhu cầu mới xuất hiện có thể phải refactor.
-- **Tổng quát trước:** tốn chi phí thiết kế và test ngay, có thể dễ mở rộng **nếu dự đoán chính xác**; nếu dự đoán sai phải trả chi phí thừa lâu dài.
+- **Simple today:** fast to build and understand, fewer types and configs; when new requirements arrive, refactoring may be needed.
+- **Generalized upfront:** higher design and test cost now, potentially easier to extend **if predictions prove right**; if predictions miss, pays unnecessary overhead long-term.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ~~~text
-Tổng chi phí kỳ vọng =
-    chi phí triển khai hiện tại
-  + chi phí đọc hiểu và bảo trì
-  + chi phí thay đổi khi yêu cầu thật xuất hiện
-  + chi phí sai sót và kiểm chứng
+Expected total cost =
+    current implementation cost
+  + comprehension and maintenance cost
+  + modification cost when real requirements arrive
+  + error and verification cost
 ~~~
 
-Mô hình này **không phải công thức tiền tệ chính xác**. Nó giúp nhận diện thứ đang bị bỏ qua khi chỉ hỏi “sau này thêm class có dễ không?”.
+This model is **not an exact monetary formula**. It highlights what gets overlooked when asking only "will adding a class later be easy?".
 
-| Câu hỏi | Thiết kế tối giản | Thiết kế tổng quát trước |
+| Question | Minimal Design | Pre-Generalized Design |
 | --- | --- | --- |
-| Hỗ trợ yêu cầu hiện tại | Thường trực tiếp | Có thể cần nhiều lớp để đi đến cùng kết quả |
-| Chi phí hiểu luồng chính | Thường thấp | Tăng nếu nhiều tầng chọn/đăng ký |
-| Khi biến thể chưa xuất hiện | Ít mã phải bảo trì | Phải duy trì cả hook/contract chưa dùng |
-| Khi biến thể xuất hiện đúng như dự đoán | Cần refactor để tách | Có thể tận dụng abstraction đã có |
-| Khi biến thể khác hẳn dự đoán | Thiết kế lại dựa trên nhu cầu thật | Có thể phải tháo bỏ abstraction sai |
-| Khả năng kiểm thử | Tốt nếu ranh giới và dữ liệu rõ | Tốt nếu abstraction phản ánh hợp đồng thật; có thể ngược lại nếu mock quá nhiều |
+| Supports current requirements | Usually direct | May require many classes to reach the same output |
+| Cost to understand main flow | Usually low | Rises with multiple selection/registration layers |
+| When variants do not materialize | Less code to maintain | Must maintain unused hooks/contracts |
+| When variants match predictions | Needs refactoring to extract | Can reuse existing extension points |
+| When variants differ sharply from guesses | Redesign based on real needs | May have to tear out the wrong abstraction first |
+| Testability | Good if boundaries and data are clear | Good if abstraction mirrors real contracts; worse if mocks dominate |
 
-Vì tương lai không chắc chắn, **trì hoãn quyết định đắt đỏ cho đến khi có thông tin tốt hơn** thường là một cách giảm rủi ro. Nhưng có những quyết định khó đảo ngược — như public API, dữ liệu đã triển khai hoặc cơ chế plugin cho đối tác — cần đầu tư thiết kế sớm dựa trên hợp đồng đã được cam kết.
+Because the future is uncertain, **deferring costly decisions until better information arrives** is often a risk-reduction strategy. Yet hard-to-reverse decisions — such as public APIs, deployed data schemas, or partner plugin hooks — warrant early design investment grounded in committed contracts.
 
-## 15. Bốn tình huống so sánh để tránh áp dụng YAGNI máy móc
+## 15. Four Comparison Scenarios to Avoid Mechanical YAGNI
 
-### 15.1. Service chỉ có một phép tính thuần
+### 15.1. Service with One Pure Calculation
 
-**Bối cảnh:** một báo cáo nội bộ tính điểm từ vài giá trị đầu vào, không có I/O trong phép tính, không có biến thể.
+**Context:** an internal report computes a score from a few inputs, no I/O inside the math, no variants.
 
-**Đánh giá:** xây interface, factory và registry chỉ để kiểm thử một hàm thuần thường không cần. Một class hoặc hàm có tên rõ và unit test là đủ.
+**Assessment:** building interfaces, factories, and registries just to test a pure function is usually unnecessary. One clearly named class or function and unit tests suffice.
 
-### 15.2. Một database implementation cho use case quan trọng
+### 15.2. One Database Implementation for a Core Use Case
 
-**Bối cảnh:** use case thanh toán cần đọc dữ liệu đơn hàng từ database, chạy trên hệ thống lâu dài. Hiện có một adapter JDBC.
+**Context:** checkout needs to read orders from a database in a long-lived system. One JDBC adapter exists today.
 
-**Đánh giá:** một `OrderRepository` hẹp tại ranh giới ứng dụng có thể rất có giá trị dù chỉ một implementation, vì nó cô lập I/O, giúp test quy tắc và giảm phụ thuộc vào chi tiết JDBC. Đây không nhất thiết là speculative generality.
+**Assessment:** a narrow `OrderRepository` at the application boundary can be highly valuable even with one implementation, because it isolates I/O, eases rule testing, and decouples from JDBC details. This is not necessarily speculative generality.
 
-### 15.3. Public API cung cấp điểm mở rộng cho bên thứ ba
+### 15.3. Public API Providing Third-Party Extension Points
 
-**Bối cảnh:** sản phẩm bán SDK, khách hàng có thể phát triển plugin độc lập; những plugin đó không nằm trong repository.
+**Context:** the product ships an SDK where customers write independent plugins outside your repository.
 
-**Đánh giá:** số implementation được tìm thấy nội bộ không phản ánh số người dùng thật. Cần giữ hợp đồng đã công bố, kiểm tra tương thích, versioning và quy trình deprecate. Không xóa chỉ vì IDE báo “one implementation”.
+**Assessment:** internal implementation count does not reflect real users. Preserve published contracts, compatibility checks, versioning, and deprecation workflows. Do not delete merely because the IDE says "one implementation".
 
-### 15.4. Tính năng đã được phê duyệt nhưng đang rollout theo giai đoạn
+### 15.4. Approved Feature Rolling Out in Phases
 
-**Bối cảnh:** ứng dụng phải giữ hai cách tính phí trong một thời gian chuyển đổi, có feature flag, test và lịch tắt nhánh cũ.
+**Context:** the app must support two fee calculations during a transition period, with feature flags, tests, and a scheduled retirement date for the old path.
 
-**Đánh giá:** cấu trúc hỗ trợ hai hành vi là nhu cầu thật ở thời điểm chuyển đổi, không phải suy đoán. Nhưng cần theo dõi **ngày xóa nhánh cũ**, tránh để hai đường vĩnh viễn tồn tại sau khi rollout kết thúc.
+**Assessment:** supporting two behaviors is a real transitional need, not speculation. Track **the removal date for the old branch** so both paths do not linger permanently after rollout finishes.
 
-## 16. Khi nào không nên refactor ngay?
+## 16. When Not to Refactor Immediately
 
-Một mùi mã có thể được xác nhận nhưng chưa phải ưu tiên cao nếu:
+A code smell may be confirmed yet still not top priority if:
 
-- Thành phần ít thay đổi, không nằm trên đường nghiệp vụ rủi ro và không gây khó test.
-- Refactor sẽ phá public API đang có người dùng.
-- Nhóm đang xử lý sự cố quan trọng; thay đổi cấu trúc lớn lúc đó tăng rủi ro.
-- Thiếu test hồi quy cần thiết để bảo vệ hành vi.
-- Không đủ dữ liệu về đường sử dụng động hoặc khả năng tương thích.
-- Chi phí đơn giản hóa lớn hơn lợi ích kỳ vọng trong giai đoạn đang xét.
+- The component rarely changes, sits off critical risk paths, and does not impede testing.
+- Refactoring would break a public API with active users.
+- The team is handling a critical incident; major structural edits add risk right now.
+- Regression tests needed to guard behavior are missing.
+- Data on dynamic usage or compatibility is insufficient.
+- Simplification cost exceeds expected benefit in the current phase.
 
-Trong trường hợp này, nên **ghi lại nợ thiết kế có điều kiện**:
+In such cases, **record conditional design debt**:
 
-- Mùi mã nằm ở đâu và gây chi phí nào.
-- Vì sao chưa sửa ngay.
-- Loại thay đổi nào có thể làm vấn đề trở nên cấp bách.
-- Test hoặc dữ liệu sử dụng nào cần có trước khi refactor.
-- Ai chịu trách nhiệm quyết định khi điều kiện thay đổi.
+- Where the smell lives and what cost it incurs.
+- Why it is not fixed immediately.
+- What kind of change would make it urgent.
+- What tests or usage data are needed prior to refactoring.
+- Who owns the decision when conditions shift.
 
-Đây là quản lý ưu tiên có trách nhiệm, không phải phủ nhận sự tồn tại của vấn đề.
+This is responsible prioritization, not denying the problem exists.
 
-## 17. Mẫu ghi quyết định giữ hoặc bỏ abstraction
+## 17. Template for Recording Decisions to Keep or Remove an Abstraction
 
-Có thể dùng một ghi chép ngắn:
+A short note can be used:
 
 ~~~markdown
-### DESIGN-010 — <tên abstraction hoặc cơ chế mở rộng>
+### DESIGN-010 — <name of abstraction or extension mechanism>
 
-Phạm vi:
-- Module / chức năng / hợp đồng liên quan:
+Scope:
+- Modules / features / contracts involved:
 
-Nhu cầu hiện tại:
-- Các trường hợp đang được sử dụng:
-- Người dùng hoặc hệ thống tiêu thụ hợp đồng:
-- Biến thể đã được xác nhận, không chỉ dự đoán:
+Current need:
+- Active use cases:
+- Users or systems consuming the contract:
+- Confirmed variants, not merely predicted ones:
 
-Giả thiết và bằng chứng:
-- Vì sao abstraction được tạo:
-- Nơi gọi tĩnh, cấu hình runtime và public API:
-- Test và tài liệu đang dựa vào nó:
+Assumptions and evidence:
+- Why the abstraction was created:
+- Static call sites, runtime config, and public APIs:
+- Tests and docs relying on it:
 
-Chi phí:
-- Số tầng, phụ thuộc và cấu hình thêm:
-- Khó khăn review, kiểm thử hoặc thay đổi:
-- Rủi ro nếu đơn giản hóa:
+Cost:
+- Extra layers, dependencies, and config:
+- Friction in review, testing, or modification:
+- Risk if simplified:
 
-Quyết định:
-- Giữ / đơn giản hóa / deprecate / cần điều tra thêm:
-- Hành vi và tương thích phải bảo vệ:
-- Người phê duyệt / người sở hữu:
+Decision:
+- Keep / simplify / deprecate / investigate further:
+- Behavior and compatibility to protect:
+- Approver / owner:
 
-Điều kiện xem lại:
-- Khi có biến thể nghiệp vụ cụ thể:
-- Khi API cũ không còn người dùng:
-- Khi cấu trúc gây lỗi hoặc chi phí thay đổi đo được:
+Revisit conditions:
+- When a specific business variant arrives:
+- When the old API has no remaining consumers:
+- When the structure causes measurable bugs or change cost:
 ~~~
 
-Mẫu này dành cho quyết định có ảnh hưởng lâu dài hoặc dễ gây tranh luận. Không phải mọi helper nhỏ đều cần tài liệu chính thức. Mục tiêu là **giữ lại lý do**, tránh việc người tiếp quản phục hồi một cấu trúc thừa vì tưởng nó đã được thiết kế cho yêu cầu có thật.
+This template is for decisions with lasting impact or likely debate. Not every small helper needs formal paperwork. The aim is **preserving rationale**, preventing future maintainers from resurrecting unnecessary machinery thinking it served a real requirement.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-**“Interface có một implementation luôn là mùi mã.”** Không. Ranh giới I/O, hợp đồng public, plugin và dependency inversion có thể biện minh cho interface ngay cả khi repository chỉ thấy một implementation.
+**"An interface with one implementation is always a code smell."** No. I/O boundaries, public contracts, plugins, and dependency inversion can justify an interface even when only one implementation sits in the repo.
 
-**“YAGNI nghĩa là không thiết kế trước bất kỳ điều gì.”** Không. Yêu cầu bảo mật, dữ liệu, khả năng kiểm thử, tương thích và ranh giới trách nhiệm hiện tại vẫn phải được thiết kế đúng.
+**"YAGNI means never designing anything ahead."** No. Current security, data, testability, compatibility, and responsibility boundaries still require proper design.
 
-**“Muốn tuân thủ SOLID phải dùng Strategy và Factory cho mọi nghiệp vụ.”** Không. Mẫu thiết kế là công cụ cho những vấn đề cụ thể; dùng thiếu nhu cầu có thể tăng phụ thuộc và chi phí đọc hiểu.
+**"Following SOLID requires Strategy and Factory for every business rule."** No. Design patterns are tools for specific problems; using them without need increases dependencies and reading cost.
 
-**“Cứ có hai chỗ giống nhau là cần một base class.”** Chưa chắc. Hai đoạn có thể giống cú pháp nhưng khác lý do thay đổi. Trừu tượng sai có thể tạo coupling nhiều hơn việc giữ riêng.
+**"Two similar places always need a base class."** Not necessarily. Two snippets can share syntax yet differ in reasons to change. Wrong abstractions create more coupling than keeping them separate.
 
-**“Sau này sẽ có nhiều loại nên thiết kế generic ngay sẽ tiết kiệm.”** Chưa có bằng chứng. Tương lai có thể khác dự đoán, và generic framework được tạo trước có thể làm việc mở rộng thật còn khó hơn.
+**"There will be many types later, so designing generics now saves time."** No evidence yet. The future may diverge from predictions, and pre-built generic frameworks can make real extensions harder.
 
-**“Cắt bỏ factory chắc sẽ tăng hiệu năng.”** Không có cơ sở nếu chưa đo. Lợi ích chính ở ví dụ này là đơn giản hóa trách nhiệm và kiểm thử; tốc độ runtime có thể không thay đổi đáng kể.
+**"Removing a factory will definitely speed up performance."** Unfounded without measurement. The main gain in this example is simplifying responsibilities and tests; runtime speed may barely change.
 
-**“Mọi lớp không có usages đều xóa an toàn.”** Không. Reflection, cấu hình DI, SPI, SDK public, serialization và bên dùng ngoài có thể không hiện trong tìm kiếm thông thường.
+**"Any class with zero usages is safe to delete."** No. Reflection, DI configuration, SPI, public SDKs, serialization, and external callers may not appear in ordinary search.
 
-**“Đã có abstraction rồi thì cứ giữ, không gây hại.”** Không hẳn. Nó tạo hợp đồng, cấu hình, test và gánh nặng bảo trì; khi không còn mục đích cần cân nhắc chi phí tiếp tục giữ.
+**"The abstraction already exists, so keeping it is harmless."** Not quite. It carries contracts, configuration, tests, and maintenance burden; when it serves no purpose, weigh the cost of keeping it.
 
-**“Test xanh là có thể bỏ mọi tầng mà không cần xem hợp đồng.”** Unit test không chứng minh wiring runtime, tích hợp bên ngoài và khả năng tương thích public đều đúng.
+**"Tests are green, so any layer can be removed without checking contracts."** Unit tests do not prove runtime wiring, external integrations, or public compatibility remain intact.
 
-**“Đơn giản hóa là gom hết vào một class.”** Sai. Bỏ cơ chế biến thể suy đoán không có nghĩa bỏ ranh giới database, transaction, phân quyền và quy tắc nghiệp vụ đang cần thiết.
+**"Simplifying means cramming everything into one class."** False. Dropping speculative variation machinery does not mean erasing necessary boundaries for databases, transactions, authorization, and business rules.
 
-**“Không sửa vì mùi mã chưa gây incident thì mã chắc đã tốt.”** Không. Chi phí đọc và thay đổi cũng ảnh hưởng chất lượng; nên theo dõi khi vùng mã bắt đầu thay đổi thường xuyên hoặc test trở nên khó dựng.
+**"Not fixing a smell hasn't caused an incident yet, so the code must be fine."** No. Reading and modification costs affect quality too; watch closely once the area changes frequently or tests become hard to set up.
 
-## 19. Bài tập vận dụng
+## 19. Applied Exercises
 
-### Tình huống A — Factory không bao giờ chọn loại khác
+### Scenario A — A Factory That Never Picks Another Type
 
-`InvoiceFormatterFactory.create("pdf")` hiện luôn trả `TextFormatter`; chỉ có một use case xuất văn bản, còn PDF chưa được phê duyệt. Test chủ yếu mock factory.
+`InvoiceFormatterFactory.create("pdf")` currently always returns `TextFormatter`; only a text export use case exists, and PDF is unapproved. Tests mostly mock the factory.
 
-**Câu hỏi:** dấu hiệu suy đoán ở đâu? Nên bắt đầu cải thiện thế nào?
+**Question:** where are the speculative signs? How should improvement begin?
 
-**Gợi ý:** tham số định dạng và factory tạo cảm giác đã có biến thể trong khi không có. Xác nhận nơi gọi/public API; viết test trên kết quả xuất văn bản; đơn giản hóa chữ ký và cấu trúc nội bộ nếu không cần giữ tương thích. Khi có yêu cầu PDF thật, thiết kế ranh giới trên hai hành vi đã biết.
+**Hint:** the format parameter and factory create the illusion of variants where none exist. Verify callers/public APIs; write tests on text output; simplify signature and internals if compatibility allows. When a real PDF requirement arrives, design the boundary from two known behaviors.
 
-### Tình huống B — Repository interface một implementation
+### Scenario B — Single-Implementation Repository Interface
 
-`OrderUseCase` phụ thuộc vào `OrderRepository`, triển khai thật là JDBC. Unit test dùng fake để kiểm tra chính sách đặt hàng; integration test xác minh mapping DB.
+`OrderUseCase` depends on `OrderRepository`, whose real implementation uses JDBC. Unit tests use fakes to test ordering policy; integration tests verify DB mappings.
 
-**Câu hỏi:** có nên xóa interface chỉ vì có một triển khai thật?
+**Question:** should the interface be deleted just because there is one real implementation?
 
-**Gợi ý:** không nhất thiết. Interface đang che chi tiết I/O và bảo vệ khả năng kiểm thử, một ranh giới có lợi ích hiện tại. Nên xem chất lượng hợp đồng và số trách nhiệm hơn là số implementation.
+**Hint:** not necessarily. The interface hides I/O details and protects testability — a boundary yielding real present benefit. Evaluate contract quality and responsibilities rather than implementation count.
 
-### Tình huống C — Hai hàm tương tự nhưng khác nghiệp vụ
+### Scenario C — Two Similar Functions from Different Domains
 
-Một hàm tính phí giao hàng và một hàm tính phí hủy đơn đều dùng phần trăm. Nhóm định gộp vào `GenericFeeCalculator` với nhiều boolean flag.
+One function calculates shipping fees and another calculates cancellation fees, both using percentages. The team plans to merge them into `GenericFeeCalculator` with several boolean flags.
 
-**Câu hỏi:** cần kiểm tra điều gì trước khi trích abstraction?
+**Question:** what must be checked before extracting the abstraction?
 
-**Gợi ý:** hai phí có cùng lý do thay đổi, cùng cách làm tròn, cùng điều kiện và chủ sở hữu nghiệp vụ không? Nếu khác, giữ riêng có thể tốt hơn. Chỉ gộp phần **thực sự chung về ý nghĩa**, không gộp vì công thức trông giống.
+**Hint:** do both fees share the same reason to change, rounding rules, conditions, and business owner? If not, keeping them separate may be better. Share only what **genuinely shares meaning**, not merely similar-looking formulas.
 
-### Tình huống D — Hook rỗng trong thư viện public
+### Scenario D — Empty Hook in a Public Library
 
-Một thư viện cho phép đối tác kế thừa `BaseImporter` và override `beforeImport`. Trong repository chỉ có một subclass và hook mặc định rỗng.
+A library lets partners extend `BaseImporter` and override `beforeImport`. Inside the repository there is only one subclass and an empty default hook.
 
-**Câu hỏi:** có đủ căn cứ xóa hook không?
+**Question:** is there enough basis to delete the hook?
 
-**Gợi ý:** chưa. Cần kiểm tra hợp đồng public, đối tác sử dụng, versioning và quy trình deprecate. Hook mặc định rỗng có thể là một phần API mở rộng đang dùng ngoài repository.
+**Hint:** not yet. Check public contracts, partner usage, versioning, and deprecation policies. An empty default hook may be part of a public extension API used outside the repository.
 
-### Tình huống E — Feature flag đã rollout xong
+### Scenario E — Feature Flag Finished Rolling Out
 
-Sáu tháng trước, nhóm thêm `newCheckoutEnabled` để chuyển dần người dùng. Hiện 100% traffic đã dùng đường mới, nhưng đường cũ vẫn được giữ vì “lỡ phải quay lại”.
+Six months ago, the team added `newCheckoutEnabled` to gradually migrate users. Today 100% of traffic uses the new path, yet the old path remains "just in case we need to roll back".
 
-**Câu hỏi:** đây có phải nhu cầu thực hay mùi mã đang hình thành?
+**Question:** is this a real need or an emerging code smell?
 
-**Gợi ý:** trong giai đoạn rollout, hai nhánh là nhu cầu thật. Sau khi hoàn tất, cần xác minh khả năng rollback, trạng thái dữ liệu và chính sách phát hành. Nếu không còn cần đường cũ, lên kế hoạch xóa có test và kiểm chứng; giữ vĩnh viễn một nhánh có thể làm chi phí thay đổi tăng.
+**Hint:** during rollout, both branches were a real need. Once complete, verify rollback feasibility, data state, and release policy. If the old path is no longer needed, plan test-backed removal; keeping a dead branch permanently raises change cost.
 
-### Tình huống F — Lớp đơn giản nhưng chứa nhiều phụ thuộc ngoại vi
+### Scenario F — Simple Class Loaded with External Dependencies
 
-Một lớp có phương thức tính phí nhưng trực tiếp gọi JDBC và HTTP. Nhóm định xóa hai interface adapter để “giảm số lớp” theo YAGNI.
+A class calculates fees while calling JDBC and HTTP directly. The team plans to delete two adapter interfaces to "cut down class count" under YAGNI.
 
-**Câu hỏi:** đó có phải cách giảm speculative generality phù hợp?
+**Question:** is that an appropriate way to reduce speculative generality?
 
-**Gợi ý:** có thể không. Ranh giới I/O giúp logic miền độc lập, kiểm thử dễ hơn và cô lập lỗi hệ thống ngoài. YAGNI không yêu cầu phá những abstraction đang giải quyết khó khăn hiện tại.
+**Hint:** probably not. I/O boundaries keep domain logic independent, simplify testing, and isolate external failures. YAGNI does not demand dismantling abstractions solving real current problems.
 
-### Tình huống G — Dự đoán được thị trường mới nhưng chưa có hợp đồng
+### Scenario G — Possible New Market Without a Contract Yet
 
-Nhóm sản phẩm nói “có thể” mở thị trường mới với chính sách thuế khác. Kỹ sư muốn viết ngay một tax engine plugin tổng quát trước khi có luật thuế, phạm vi và ngày phát hành.
+Product mentions "maybe" expanding into a new market with different tax rules. An engineer wants to build a generic plugin tax engine right now before tax laws, scope, and launch dates exist.
 
-**Câu hỏi:** lựa chọn ít rủi ro hơn là gì?
+**Question:** what is the lower-risk option?
 
-**Gợi ý:** giữ chính sách thuế hiện tại rõ và có test; ghi các giả thiết, giới hạn và điều kiện cần xem lại. Khi có yêu cầu thị trường mới, dùng hợp đồng cụ thể để xác định biến thể và ranh giới. Không dựng plugin theo một mô hình thuế chưa biết.
+**Hint:** keep current tax policy clear and tested; record assumptions, limits, and revisit triggers. When the new market requirement arrives, use concrete contracts to identify variants and boundaries. Do not build a plugin around an unknown tax model.
 
-## 20. Checklist khi review trừu tượng hóa suy đoán
+## 20. Checklist When Reviewing Speculative Generality
 
-- **Nhu cầu thật:** abstraction đang phục vụ trường hợp đã tồn tại hoặc đã cam kết nào?
-- **Người dùng:** ai gọi interface/hook/registry, kể cả người dùng ngoài repository?
-- **Biến thể:** hiện có những implementation và hành vi thực nào?
-- **Ý nghĩa:** hợp đồng chung phản ánh cùng khái niệm nghiệp vụ hay chỉ giống cú pháp?
-- **Chi phí:** người đọc phải đi qua bao nhiêu tầng để hiểu một hành vi?
-- **Ranh giới:** abstraction có bảo vệ I/O, public API, bảo mật hoặc phụ thuộc quan trọng không?
-- **Tham số và flag:** có tham số, nhánh hoặc hook không tác động đến yêu cầu hiện tại?
-- **Tính đúng:** có test đầu vào, kết quả và trường hợp biên trước khi refactor?
-- **Tương thích:** reflection, DI, serialization, SDK hoặc consumer ngoài có bị ảnh hưởng?
-- **Phương án nhỏ nhất:** bỏ một tầng chuyển tiếp có đủ cải thiện không, thay vì viết lại toàn bộ?
-- **Thay đổi tương lai:** có sự kiện hoặc dữ liệu rõ ràng để xem lại quyết định không?
-- **Kết quả:** sau đơn giản hóa, mã có dễ hiểu, dễ kiểm thử và dễ sửa hơn mà vẫn đúng hợp đồng không?
+- **Real need:** which existing or committed use case does the abstraction serve?
+- **Consumers:** who invokes the interface/hook/registry, including outside the repository?
+- **Variants:** which actual implementations and behaviors exist today?
+- **Meaning:** does the shared contract reflect one business concept or merely similar syntax?
+- **Cost:** how many layers must readers traverse to understand one behavior?
+- **Boundary:** does the abstraction protect I/O, public APIs, security, or key dependencies?
+- **Parameters and flags:** are there parameters, branches, or hooks having no effect on current requirements?
+- **Correctness:** are input, output, and boundary tests in place before refactoring?
+- **Compatibility:** could reflection, DI, serialization, SDKs, or external consumers break?
+- **Smallest step:** is removing a forwarding layer enough improvement instead of rewriting everything?
+- **Future change:** is there a clear event or data signal for revisiting the decision?
+- **Result:** after simplification, is code easier to understand, test, and edit while honoring contracts?
 
-**Trừu tượng hóa suy đoán** nhắc rằng khả năng mở rộng luôn có chi phí. Thiết kế tốt không phải thiết kế đoán được mọi biến thể, mà là thiết kế **đáp ứng rõ ràng nhu cầu hiện tại, bảo vệ những ranh giới đã có lý do tồn tại và đủ linh hoạt để thay đổi khi có bằng chứng mới**. Trong **CODE_QUALITY_FUNDAMENTALS**, loại bỏ cơ chế “để dành” không cần thiết giúp mã **đáng tin cậy hơn nhờ ít đường cấu hình sai, dễ hiểu hơn nhờ trách nhiệm trực tiếp và dễ thay đổi hơn vì không bị khóa vào giả định tương lai chưa được xác nhận**.
+**Speculative Generality** reminds us that extensibility always carries a cost. Good design does not predict every conceivable variant; it **clearly meets current needs, protects boundaries that already have a reason to exist, and stays flexible enough to evolve when new evidence arrives**. In **CODE_QUALITY_FUNDAMENTALS**, eliminating unnecessary "just in case" machinery makes code **more reliable via fewer misconfigurable paths, easier to understand via direct responsibilities, and easier to change by avoiding lock-in to unverified future guesses**.

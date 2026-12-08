@@ -1,245 +1,245 @@
-# Kiểm thử lỗi, diễn tập phục hồi và xác nhận các giả định vận hành
+# Fault Testing, Recovery Drills, and Validating Operational Assumptions
 
-Trong module `COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS`, người học kết nối hệ điều hành, mạng, lưu trữ và hệ phân tán để giải thích cách hệ thống tiếp tục cung cấp dịch vụ khi một thành phần gặp sự cố. Bài này thuộc chương **Chịu lỗi**, tập trung vào cách kiểm tra những cơ chế đó trong điều kiện có kiểm soát: chủ động tạo lỗi, quan sát phản ứng của hệ thống, diễn tập phục hồi và xác nhận các giả định mà thiết kế đang dựa vào.
+In the `COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS` module, learners connect operating systems, networking, storage, and distributed systems to explain how systems keep delivering service when components fail. This lesson belongs to the **Fault Tolerance** chapter and focuses on testing those mechanisms under controlled conditions: intentionally injecting faults, observing system responses, rehearsing recovery, and verifying the assumptions the design rests upon.
 
-Một kiến trúc có bản sao dự phòng, backup, timeout hay cơ chế failover chưa chắc đã chịu lỗi tốt. Bản sao có thể cùng nằm trong một miền lỗi; backup có thể không khôi phục được; timeout có thể khiến request bị gửi lại nhiều lần; failover có thể làm hai node cùng nghĩ mình là node chính. Chỉ khi kiểm thử cả lúc xảy ra lỗi và lúc phục hồi, nhóm vận hành mới biết các cơ chế có hoạt động như dự kiến hay không.
+An architecture having replicas, backups, timeouts, or failover does not automatically tolerate faults well. Replicas might share the same failure domain; backups might fail to restore; timeouts might duplicate requests; failover might leave two nodes both believing they are primary. Only by testing both during failure and during recovery can operations teams know whether mechanisms actually work as intended.
 
-## 1. Từ lỗi thành phần đến sự cố dịch vụ
+## 1. From component faults to service incidents
 
-Ba khái niệm thường được dùng khi phân tích độ tin cậy:
+Three concepts are commonly used in reliability analysis:
 
-- **Fault (lỗi/nguyên nhân lỗi):** nguyên nhân có thể làm hệ thống hoạt động sai, chẳng hạn ổ đĩa hỏng, tiến trình bị dừng, gói mạng bị mất hoặc cấu hình sai.
-- **Error (trạng thái sai):** trạng thái bên trong hệ thống lệch khỏi trạng thái đúng, ví dụ dữ liệu trong bộ nhớ không còn nhất quán hoặc một replica bị tụt lại.
-- **Failure (sự cố/biểu hiện thất bại):** dịch vụ không đáp ứng hành vi đã cam kết, chẳng hạn request timeout, dữ liệu không thể đọc hoặc kết quả sai được trả về.
+- **Fault:** an underlying cause capable of making a system misbehave, such as a failed disk, killed process, dropped network packet, or misconfiguration.
+- **Error:** an internal system state that deviated from correctness, such as inconsistent in-memory data or a lagging replica.
+- **Failure:** a service failing to deliver promised behavior, such as timed-out requests, unreadable data, or wrong outputs returned.
 
-Một fault không phải lúc nào cũng dẫn đến failure. Nếu một ổ đĩa trong RAID hỏng nhưng hệ thống vẫn đọc/ghi được từ các ổ còn lại, fault đã xảy ra nhưng dịch vụ có thể tiếp tục. Ngược lại, một lỗi nhỏ ở cấu hình DNS hoặc chứng chỉ có thể khiến nhiều thành phần khỏe mạnh không kết nối được với nhau và tạo ra failure diện rộng.
+A fault does not always lead to a failure. If one drive in a RAID array fails while the system keeps reading/writing from remaining drives, a fault occurred yet the service continues. Conversely, a minor DNS or certificate misconfiguration can prevent healthy components from connecting and trigger a widespread failure.
 
-**Khả năng chịu lỗi (fault tolerance)** là khả năng tiếp tục cung cấp dịch vụ ở mức chấp nhận được khi một số lỗi xảy ra. **Khả năng phục hồi (recoverability)** là khả năng đưa hệ thống và dữ liệu về trạng thái hoạt động đúng sau sự cố. Kiểm thử cần xác minh cả hai: hệ thống suy giảm ra sao trong lúc lỗi tồn tại và có trở lại trạng thái đúng sau khi lỗi được loại bỏ hay không.
+**Fault tolerance** is the ability to keep delivering service at an acceptable level when faults occur. **Recoverability** is the ability to return the system and its data to proper operating state after an incident. Testing must validate both: how the system degrades while faults persist and whether it returns to a correct state once faults are cleared.
 
-## 2. Xác định giả định cần kiểm chứng
+## 2. Identifying assumptions to verify
 
-Thiết kế hệ thống luôn dựa trên một số giả định. Ví dụ: một node có thể hỏng độc lập với node khác; mạng giữa hai vùng có thể bị gián đoạn; timeout đủ ngắn để phát hiện node không phản hồi; retry không tạo thêm giao dịch; backup có thể khôi phục trong thời gian mục tiêu.
+Every system design rests on assumptions: a node can fail independently of peers; networks between zones can sever; timeouts are short enough to detect unresponsive nodes; retries do not duplicate transactions; backups restore within target windows.
 
-Trước khi tạo lỗi, hãy chuyển mỗi giả định quan trọng thành một phát biểu có thể quan sát và kiểm tra:
+Before injecting faults, turn each critical assumption into an observable, testable statement:
 
-| Giả định | Cách kiểm chứng |
+| Assumption | Verification method |
 |---|---|
-| Một tiến trình có thể dừng mà dịch vụ vẫn hoạt động | Dừng một instance; kiểm tra lưu lượng được chuyển sang instance còn lại và request thành công |
-| Replica có thể tiếp quản khi node chính mất kết nối | Cô lập node chính; quan sát điều kiện bầu chọn, thời gian failover và quyền ghi |
-| Retry không tạo giao dịch trùng | Làm mất phản hồi sau khi server đã commit; cho client retry và kiểm tra chỉ có một kết quả nghiệp vụ |
-| Backup đủ để khôi phục | Khôi phục vào môi trường cô lập; kiểm tra dữ liệu, ứng dụng và thời gian hoàn tất |
-| Cảnh báo phát hiện sự cố kịp thời | Tạo lỗi đã định; đo thời gian từ lúc lỗi bắt đầu đến lúc cảnh báo được gửi và người trực nhận được |
-| Hệ thống phụ thuộc có thể chậm hoặc ngừng | Tạo độ trễ hoặc ngắt kết nối tới dependency; xác minh timeout, giới hạn retry và phản hồi suy giảm |
+| A process can stop while the service keeps running | Kill one instance; verify traffic shifts to surviving instances and requests succeed |
+| A replica can take over when the primary disconnects | Isolate the primary; observe election conditions, failover duration, and write authority |
+| Retries do not create duplicate transactions | Drop a response after the server commits; let the client retry and verify only one business effect occurs |
+| Backups suffice for restoration | Restore into an isolated environment; inspect data, application startup, and completion time |
+| Alerts detect incidents promptly | Inject a defined fault; measure elapsed time from fault start to alert delivery and on-call acknowledgment |
+| Dependent systems can slow down or stop | Inject latency or sever connections to a dependency; verify timeouts, retry bounds, and degraded responses |
 
-Giả định cần nêu rõ điều kiện áp dụng. “Có replica” chưa đủ; cần biết replica ở máy, rack, vùng hay tài khoản quản trị khác nhau. “Có backup hằng ngày” chưa đủ; cần biết dữ liệu nào được sao lưu, bản backup có nhất quán hay không và ai đã thử khôi phục lần gần nhất.
+Assumptions must specify operating conditions. "We have replicas" is not enough; verify whether replicas sit on separate hosts, racks, zones, or administrative accounts. "We run daily backups" is not enough; verify which data is backed up, whether snapshots are consistent, and who last tested restoration.
 
-## 3. Các loại lỗi nên kiểm thử
+## 3. Types of faults worth testing
 
-Không nên chỉ kiểm tra trường hợp một tiến trình bị kill. Hệ thống thực tế có thể gặp lỗi phần cứng, lỗi phần mềm, lỗi mạng, quá tải, dữ liệu sai và lỗi thao tác của con người.
+Do not test only killing a process. Real systems face hardware faults, software bugs, network faults, overload, bad data, and human operational errors.
 
-| Nhóm lỗi | Ví dụ tạo lỗi | Hành vi cần xác minh |
+| Fault category | Injection examples | Behaviors to verify |
 |---|---|---|
-| Tiến trình và node | Dừng tiến trình, reboot một máy, làm một container thoát | Supervisor khởi động lại; traffic được phân phối lại; không mất trạng thái đã commit |
-| Mạng | Mất gói, tăng latency, reset kết nối, partition giữa các node | Timeout có giới hạn; hệ thống không chờ vô hạn; cơ chế quorum/failover hoạt động đúng |
-| Tài nguyên | CPU bão hòa, hết bộ nhớ, hết file descriptor, disk gần đầy | Backpressure, giới hạn tài nguyên, cảnh báo và xử lý lỗi có kiểm soát |
-| Lưu trữ | Volume tạm thời không truy cập được, lỗi đọc/ghi, dung lượng cạn | Không xác nhận ghi thành công sai; dữ liệu phục hồi được; lỗi được quan sát |
-| Dependency | Database, cache, DNS, dịch vụ xác thực hoặc API bên ngoài không phản hồi | Timeout, circuit breaker, fallback và retry budget hoạt động đúng |
-| Dữ liệu và thông điệp | Message trùng, đến sai thứ tự, bị lỗi định dạng hoặc xử lý dở | Validate dữ liệu, idempotency, dead-letter handling và khả năng replay |
-| Cấu hình và chứng thư | Cấu hình sai, secret hết hạn, certificate không hợp lệ | Kiểm tra cấu hình trước triển khai; rollback; cảnh báo trước khi hết hạn |
-| Vận hành | Triển khai phiên bản lỗi, thao tác nhầm, xóa nhầm dữ liệu | Quy trình phê duyệt, rollback, khôi phục và phân quyền có hiệu lực |
+| Process and node | Kill process, reboot machine, terminate container | Supervisor restarts; traffic rebalances; no committed state lost |
+| Network | Packet loss, added latency, connection resets, node partitions | Bounded timeouts; no infinite waits; quorum/failover behaves properly |
+| Resources | CPU saturation, out-of-memory, file descriptor exhaustion, nearly full disk | Backpressure, resource caps, alerts, controlled error handling |
+| Storage | Temporarily unreachable volume, read/write errors, out of space | No false write confirmations; data recoverable; errors observable |
+| Dependencies | Unresponsive DB, cache, DNS, auth service, or external API | Timeouts, circuit breakers, fallbacks, and retry budgets work properly |
+| Data and messages | Duplicate messages, out-of-order arrival, malformed payloads, partial processing | Input validation, idempotency, dead-letter handling, and replay capability |
+| Config and certs | Misconfiguration, expired secrets, invalid certificates | Pre-deploy validation, rollback, pre-expiration alerts |
+| Operations | Bad release deployed, accidental command, accidental data deletion | Approval gates, rollbacks, restoration, and effective access controls |
 
-Phạm vi lỗi nên phản ánh các miền lỗi (failure domains) thực tế: tiến trình, máy, rack, vùng sẵn sàng, vùng địa lý, mạng, tài khoản cloud hoặc nhà cung cấp. Hai replica đặt ở hai máy khác nhau nhưng cùng một rack điện hoặc cùng một vùng có thể cùng hỏng bởi một sự cố chung.
+Fault scope should reflect real failure domains: process, host, rack, availability zone, region, network, cloud account, or provider. Two replicas on different hosts sharing the same power rack or zone can still fail together from a single shared outage.
 
-## 4. Thiết kế một thử nghiệm lỗi có kiểm soát
+## 4. Designing a controlled fault experiment
 
-Một thử nghiệm tốt bắt đầu từ giả thuyết và điều kiện thành công, không bắt đầu bằng việc chạy một công cụ gây lỗi ngẫu nhiên.
+Good experiments begin with a hypothesis and success criteria, not by running a random fault generator.
 
-### 4.1. Quy trình thực hiện
+### 4.1. Execution workflow
 
-1. **Chọn giả thuyết:** mô tả lỗi sẽ tạo ra và hành vi mong đợi. Ví dụ: “Khi một instance API dừng đột ngột, các request mới vẫn thành công qua instance còn lại trong vòng 30 giây; không có giao dịch đã xác nhận nào bị mất.”
-2. **Xác định phạm vi:** chọn môi trường, dịch vụ, node, tỷ lệ lưu lượng và khoảng thời gian. Chỉ định rõ thành phần nào có thể bị ảnh hưởng.
-3. **Ghi nhận trạng thái nền:** đo tỷ lệ thành công, latency, throughput, độ sâu hàng đợi, lỗi và trạng thái replica trước khi tiêm lỗi.
-4. **Đặt điều kiện dừng:** xác định ngưỡng lỗi, latency hoặc mất khả năng phục vụ khiến thử nghiệm phải dừng ngay.
-5. **Tạo một lỗi có chủ đích:** chỉ thay đổi một biến chính trong mỗi lần thử để dễ xác định nguyên nhân.
-6. **Quan sát phản ứng:** kiểm tra metric, log, trace, cảnh báo, trạng thái dữ liệu và hành vi phía client.
-7. **Khôi phục môi trường:** loại bỏ fault, xác nhận node hoặc dependency trở lại khỏe mạnh và dữ liệu đồng bộ.
-8. **Đối chiếu giả thuyết:** ghi lại điều đạt, điều không đạt, thời gian phát hiện, thời gian phục hồi và tác động đến người dùng.
-9. **Theo dõi hành động sửa chữa:** gắn người phụ trách và hạn hoàn thành cho các thay đổi cần thiết, rồi chạy lại thử nghiệm liên quan.
+1. **Form a hypothesis:** specify the injected fault and expected behavior. Example: "When one API instance stops abruptly, new requests continue succeeding via remaining instances within 30 seconds; zero committed transactions are lost."
+2. **Define blast radius:** specify environment, service, node, traffic percentage, and duration. State explicitly which components may be impacted.
+3. **Record baseline:** measure success rate, latency, throughput, queue depth, errors, and replica state prior to injection.
+4. **Set abort conditions:** define error rates, latency spikes, or availability drops that mandate immediate termination.
+5. **Inject one deliberate fault:** change one primary variable per run to simplify causal analysis.
+6. **Observe behavior:** inspect metrics, logs, traces, alerts, data state, and client behavior.
+7. **Restore environment:** remove the fault, confirm nodes/dependencies return to health, and verify data synchronization.
+8. **Evaluate hypothesis:** record passes, failures, detection time, recovery time, and user impact.
+9. **Track remediation:** assign owners and deadlines for fixes, then re-run relevant experiments.
 
-### 4.2. Chọn mức độ thử nghiệm
+### 4.2. Choosing testing scope
 
-Có thể bắt đầu từ thử nghiệm nhỏ và tăng dần mức độ:
+Start small and escalate progressively:
 
-- **Kiểm thử thành phần:** mô phỏng lỗi trong một hàm, module hoặc adapter bằng mock, fake dependency hay fault injection trong test.
-- **Kiểm thử tích hợp:** dừng một dịch vụ phụ thuộc, làm chậm database hoặc ngắt kết nối giữa hai thành phần trong môi trường thử nghiệm.
-- **Diễn tập hệ thống:** khôi phục backup, chuyển vùng, failover database hoặc phục hồi sau mất node theo runbook thực tế.
-- **Chaos engineering:** thực hiện thử nghiệm lỗi có giả thuyết trên hệ thống đang chạy để tìm ra hành vi bất ngờ. Chaos engineering đòi hỏi phạm vi, quyền kiểm soát, quan sát và khả năng dừng thử nghiệm rõ ràng; không đồng nghĩa với việc tạo lỗi tùy tiện.
+- **Component testing:** simulate faults inside functions, modules, or adapters via mocks, fakes, or test-level fault injection.
+- **Integration testing:** stop a dependency, slow down a database, or sever links between two components in staging/test environments.
+- **System drills:** restore backups, shift regions, fail over databases, or recover lost nodes using real runbooks.
+- **Chaos engineering:** run hypothesis-driven fault experiments on live systems to uncover unexpected behaviors. Chaos engineering demands explicit scope, control, observability, and abort switches; it never means breaking things recklessly.
 
-Chỉ tăng mức độ khi nhóm đã hiểu tác động ở mức trước. Thử nghiệm trên production cần có phạm vi giới hạn, người chịu trách nhiệm, theo dõi trực tiếp và cơ chế dừng/rollback đã được kiểm chứng. Không đưa một fault có khả năng làm mất dữ liệu không thể phục hồi vào môi trường thật chỉ để chứng minh hệ thống có backup.
+Escalate scope only after understanding impacts at the previous tier. Production experiments require tight blast radius, designated owners, live monitoring, and verified kill/rollback switches. Never inject a fault capable of irreversible data loss in production just to prove backups work.
 
-### 4.3. Một mẫu mô tả thử nghiệm
+### 4.3. Sample experiment card
 
 ```text
-Tên: API tiếp tục phục vụ khi một instance bị dừng
-Giả thuyết: Load balancer loại instance lỗi và request tiếp tục thành công.
-Phạm vi: Một instance trong môi trường staging; 10% tải thử nghiệm.
-Fault: Dừng tiến trình API trên instance đã chọn.
-Chỉ số: Tỷ lệ 2xx/5xx, p95 latency, số instance healthy, request retry.
-Điều kiện đạt: Tỷ lệ thành công trở lại ngưỡng mục tiêu trong 30 giây;
-              không mất giao dịch đã commit.
-Điều kiện dừng: Tỷ lệ lỗi vượt ngưỡng đã thống nhất hoặc ảnh hưởng ngoài phạm vi.
-Phục hồi: Khởi động lại instance, kiểm tra health và đồng bộ trạng thái.
-Kết quả: Ghi số liệu, sai lệch, nguyên nhân và hành động tiếp theo.
+Name: API continues serving when one instance stops
+Hypothesis: Load balancer pulls the failed instance and requests keep succeeding.
+Scope: One instance in staging; 10% synthetic load.
+Fault: Terminate the API process on the selected instance.
+Metrics: 2xx/5xx rates, p95 latency, healthy instance count, client retries.
+Pass criteria: Success rate returns to target within 30 seconds;
+               zero committed transactions lost.
+Abort criteria: Error rate exceeds agreed threshold or impact leaks outside scope.
+Recovery: Restart instance, verify health and state synchronization.
+Outcome: Record metrics, deviations, root causes, and follow-up actions.
 ```
 
-Các ngưỡng trong ví dụ là giá trị minh họa. Mỗi hệ thống phải chọn ngưỡng dựa trên SLO, mức tải và khả năng phục vụ thực tế.
+Thresholds above are illustrative. Each system must choose thresholds aligned with its SLOs, load profile, and real serving capacity.
 
-## 5. Diễn tập phục hồi theo kịch bản
+## 5. Scenario-based recovery drills
 
-Diễn tập phục hồi (recovery drill) kiểm tra khả năng thực hiện một quy trình khôi phục trong điều kiện gần với sự cố thật. Một runbook chỉ có giá trị khi người trực có thể làm theo, có quyền truy cập cần thiết và đạt kết quả trong thời gian mục tiêu.
+Recovery drills exercise executing a recovery workflow under near-real incident conditions. A runbook is only valuable if an on-call engineer can follow it, holds the required permissions, and meets target timelines.
 
-### 5.1. Phục hồi một tiến trình hoặc node
+### 5.1. Recovering a process or node
 
-Kịch bản: một tiến trình bị crash hoặc máy chủ không còn phản hồi.
+Scenario: a process crashes or a host becomes unresponsive.
 
-- Xác minh hệ thống phát hiện lỗi qua health check, heartbeat hoặc timeout.
-- Kiểm tra load balancer ngừng gửi request đến node lỗi.
-- Xác minh supervisor hoặc orchestration khởi động lại tiến trình theo chính sách.
-- Kiểm tra trạng thái cục bộ, file tạm, lock và tác vụ đang chạy dở.
-- Xác minh node trở lại chỉ sau khi health check thực sự đạt, không chỉ vì process đã tồn tại.
+- Verify monitoring detects the failure via health checks, heartbeats, or timeouts.
+- Confirm load balancers stop routing requests to the failed node.
+- Verify supervisors or orchestrators restart the process per policy.
+- Inspect local state, temp files, locks, and interrupted jobs.
+- Verify the node rejoins traffic only after passing real health checks, not merely because the process exists.
 
-### 5.2. Failover và phục hồi một vùng
+### 5.2. Regional failover and recovery
 
-Kịch bản: một node chính hoặc một vùng không còn truy cập được.
+Scenario: a primary node or entire region becomes unreachable.
 
-- Xác định điều kiện bầu chọn hoặc chuyển vai trò.
-- Xác minh chỉ một node được quyền ghi nếu hệ thống yêu cầu single-writer.
-- Đo thời gian phát hiện, bầu chọn, chuyển traffic và phục hồi replication.
-- Kiểm tra node cũ khi quay lại không ghi dữ liệu lỗi thời vào hệ thống.
-- Kiểm tra các dependency như DNS, secret, chứng thư, network route và quyền truy cập cũng sẵn sàng ở vùng dự phòng.
+- Verify election or role-transfer criteria.
+- Confirm only one node holds write authority if single-writer is required.
+- Measure detection, election, traffic shift, and replication restoration times.
+- Verify the returning old node cannot write stale data.
+- Verify supporting dependencies—DNS, secrets, certificates, network routes, and permissions—are also ready in the standby region.
 
-Failover chỉ thành công khi dịch vụ thực sự hoạt động và dữ liệu nhất quán theo cam kết. Một dashboard báo replica “healthy” không đủ nếu replica chưa có dữ liệu mới nhất hoặc không thể trở thành primary.
+Failover succeeds only when the service truly operates and data satisfies consistency commitments. A dashboard showing a replica "healthy" means little if it lacks recent data or cannot assume primary authority.
 
-### 5.3. Khôi phục backup
+### 5.3. Backup restoration
 
-Kịch bản: dữ liệu bị xóa, hỏng hoặc không thể truy cập và cần khôi phục từ backup.
+Scenario: data is deleted, corrupted, or inaccessible and must be restored from backup.
 
-1. Chọn một bản backup và xác định thời điểm dữ liệu của nó.
-2. Khôi phục vào môi trường cô lập hoặc tài nguyên đích được chỉ định.
-3. Khôi phục các log giao dịch hoặc incremental backup nếu quy trình yêu cầu.
-4. Kiểm tra checksum, số lượng bản ghi, quan hệ tham chiếu và các invariant nghiệp vụ.
-5. Khởi động ứng dụng trên dữ liệu đã khôi phục và chạy kiểm tra đọc/ghi đại diện.
-6. Ghi thời gian khôi phục, điểm dữ liệu mới nhất có thể phục hồi và các bước thủ công đã cần đến.
+1. Select a backup and confirm its data point in time.
+2. Restore into an isolated environment or designated target resource.
+3. Replay transaction logs or incremental backups if required by the workflow.
+4. Verify checksums, row counts, referential integrity, and business invariants.
+5. Start the application against restored data and run representative read/write checks.
+6. Record restoration duration, latest recoverable data point, and any manual steps needed.
 
-Backup chỉ được xem là đáng tin khi có thể khôi phục và dữ liệu sau khôi phục vượt qua kiểm tra. Một file backup tồn tại hoặc một job báo thành công chưa chứng minh quy trình phục hồi hoạt động.
+Backups are trustworthy only once restored and verified against integrity checks. Existing backup files or "job succeeded" notifications do not prove restoration works.
 
-### 5.4. Khôi phục sau lỗi dependency
+### 5.4. Recovering from dependency failures
 
-Kịch bản: database hoặc API bên ngoài ngừng phản hồi rồi hoạt động trở lại.
+Scenario: a database or external API stops responding and later recovers.
 
-- Xác minh request đang chờ bị giới hạn bởi timeout và deadline.
-- Kiểm tra circuit breaker mở khi lỗi vượt ngưỡng và chỉ cho phép probe khi dependency hồi phục.
-- Kiểm tra retry có backoff, jitter và giới hạn tổng số lần thử.
-- Xác minh hàng đợi không tích lũy vô hạn trong thời gian dependency ngừng.
-- Sau khi dependency hồi phục, kiểm tra backlog được xử lý với tốc độ có kiểm soát và không tạo bão retry.
+- Verify waiting requests are bounded by timeouts and deadlines.
+- Confirm circuit breakers open past thresholds and allow probes only during recovery windows.
+- Confirm retries apply backoff, jitter, and attempt caps.
+- Verify queues do not grow unbounded while the dependency is down.
+- Once the dependency recovers, check that backlogs drain at a controlled pace without triggering retry storms.
 
-## 6. Xác nhận RTO và RPO
+## 6. Validating RTO and RPO
 
-Hai mục tiêu thường dùng trong kế hoạch liên tục kinh doanh và phục hồi sau thảm họa là:
+Two common objectives in business continuity and disaster recovery planning:
 
-- **RTO (Recovery Time Objective):** khoảng thời gian gián đoạn tối đa mà tổ chức chấp nhận trước khi dịch vụ phải được phục hồi đến mức đã xác định.
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa có thể chấp nhận, thường biểu diễn bằng khoảng thời gian dữ liệu giữa thời điểm sự cố và điểm dữ liệu nhất quán mới nhất có thể phục hồi.
+- **RTO (Recovery Time Objective):** the maximum acceptable outage duration before the service must recover to a defined operational level.
+- **RPO (Recovery Point Objective):** the maximum acceptable data loss, usually expressed as the time gap between the incident and the latest recoverable consistent data point.
 
-Ví dụ, RTO là 2 giờ và RPO là 15 phút. Sau một sự cố, dịch vụ phải trở lại mức hoạt động chấp nhận được trong tối đa 2 giờ; dữ liệu được phục hồi có thể thiếu tối đa 15 phút thay đổi gần thời điểm sự cố, theo định nghĩa và phạm vi dữ liệu đã thống nhất.
+For example, an RTO of 2 hours and an RPO of 15 minutes. After an incident, the service must return to acceptable operation within 2 hours; recovered data may lack at most 15 minutes of changes preceding the incident, per agreed definitions and scope.
 
-RTO và RPO là mục tiêu cần đo bằng diễn tập, không phải chỉ số tự động được bảo đảm bởi việc mua thêm replica hoặc bật backup. Hãy đo các khoảng thời gian thực tế:
+RTO and RPO are targets to verify via drills, not guarantees bought automatically by adding replicas or enabling backups. Measure real intervals:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| Sự cố bắt đầu | Thời điểm dịch vụ hoặc dữ liệu bắt đầu không đáp ứng cam kết |
-| Phát hiện | Monitoring hoặc người dùng nhận ra sự cố |
-| Bắt đầu xử lý | Người trực nhận cảnh báo và thực hiện runbook |
-| Dịch vụ phục hồi | Request đại diện hoạt động lại trong ngưỡng mục tiêu |
-| Dữ liệu xác nhận | Kiểm tra dữ liệu hoàn tất và hệ thống có thể tiếp tục giao dịch an toàn |
+| Incident starts | Time when service or data stops meeting commitments |
+| Detected | Monitoring or users notice the incident |
+| Mitigation starts | On-call acknowledges alert and begins executing runbook |
+| Service restored | Representative requests succeed within target thresholds |
+| Data verified | Data integrity checks finish and safe transactions resume |
 
-Không nên dừng đồng hồ RTO ngay khi process khởi động hoặc node được đánh dấu healthy. Dịch vụ cần phục vụ được luồng công việc quan trọng. Tương tự, RPO cần dựa trên điểm dữ liệu nhất quán đã khôi phục, không chỉ thời điểm file backup được tạo.
+Do not stop the RTO clock the moment a process starts or a node reports healthy. The service must handle critical user workflows. Likewise, base RPO on the verified consistent restored data point, not merely when a backup file was created.
 
-## 7. Kiểm tra tính đúng đắn của dữ liệu khi phục hồi
+## 7. Verifying data correctness during recovery
 
-Một dịch vụ có thể hoạt động trở lại nhưng dữ liệu vẫn sai. Vì vậy, diễn tập cần kiểm tra các invariant nghiệp vụ và cách xử lý thao tác dở dang.
+A service may come back online with corrupted data. Therefore, drills must check business invariants and how partial operations behave.
 
-### 7.1. Retry và idempotency
+### 7.1. Retries and idempotency
 
-Giả sử client gửi yêu cầu tạo đơn hàng. Server ghi đơn thành công nhưng phản hồi bị mất trên mạng. Client không biết kết quả và gửi lại. Nếu server xử lý yêu cầu lần hai như giao dịch mới, có thể tạo hai đơn hàng.
+Suppose a client requests order creation. The server records the order successfully, but the response drops on the network. Unaware of the result, the client retries. Treating the second call as a brand-new transaction creates two orders.
 
-Một cách giảm rủi ro là dùng request ID hoặc idempotency key. Server lưu khóa cùng kết quả đã xử lý; khi nhận lại cùng khóa, server trả kết quả cũ thay vì thực hiện giao dịch lần nữa. Kiểm thử cần mô phỏng lỗi xảy ra sau commit nhưng trước khi client nhận response.
+Mitigate this with request IDs or idempotency keys. The server stores keys alongside outcomes; upon receiving the same key again, it returns the stored result instead of executing again. Tests should simulate faults occurring right after commit but before the client receives the response.
 
-### 7.2. Replay và xử lý thông điệp trùng
+### 7.2. Replay and duplicate message handling
 
-Sau khi khôi phục consumer hoặc message broker, một số message có thể được gửi lại. Consumer cần xác định cách xử lý duplicate, message đến sai thứ tự và message poison. Có thể dùng deduplication key, sequence number, transactional outbox/inbox hoặc thao tác idempotent tùy kiến trúc.
+After recovering consumers or message brokers, some messages may be redelivered. Consumers need defined handling for duplicates, out-of-order arrival, and poison messages—using deduplication keys, sequence numbers, transactional outbox/inbox, or idempotent operations depending on architecture.
 
-Diễn tập nên xác minh:
+Drills should verify:
 
-- Message đã commit có bị xử lý trùng gây tác dụng phụ không?
-- Message chưa commit có được phát lại không?
-- Message lỗi có bị giữ mãi trong queue và chặn các message khác không?
-- Khi replay, hệ thống có bảo toàn thứ tự cần thiết và không làm vượt năng lực dependency không?
+- Do already-committed messages trigger duplicate side effects when reprocessed?
+- Are uncommitted messages replayed properly?
+- Do poison messages stall queues forever, blocking healthy messages?
+- During replay, does the system preserve required ordering without overwhelming dependencies?
 
-### 7.3. Split brain và quyền ghi
+### 7.3. Split-brain and write authority
 
-Trong hệ thống có primary/replica, network partition có thể khiến hai node cùng nghĩ node kia đã hỏng. Nếu cả hai cùng nhận ghi, hệ thống có thể tạo hai lịch sử dữ liệu khác nhau. Cơ chế quorum, lease hoặc fencing token có thể giúp bảo đảm chỉ node có quyền hợp lệ mới được ghi.
+In primary/replica setups, network partitions can make two nodes each think the other died. If both accept writes, the system creates two diverging histories. Quorums, leases, or fencing tokens help guarantee only the authorized node can write.
 
-Khi diễn tập partition, cần kiểm tra node mất kết nối có thực sự bị ngăn ghi hay không. Khi node cũ quay lại, dữ liệu của nó phải được đối chiếu, đồng bộ hoặc loại bỏ theo quy trình rõ ràng. Không nên chỉ kiểm tra rằng node dự phòng đã được nâng cấp thành primary.
+During partition drills, verify whether the disconnected node is actually blocked from writing. When the old node returns, its data must be reconciled, synced, or discarded per explicit procedures. Never check only that the standby promoted to primary.
 
-## 8. Monitoring, log, trace và bằng chứng kiểm thử
+## 8. Monitoring, logs, traces, and test evidence
 
-Kiểm thử lỗi chỉ có giá trị khi nhóm có thể biết hệ thống đã làm gì. Cần kết hợp nhiều nguồn quan sát:
+Fault testing is valuable only when teams can observe what the system actually did. Combine multiple observability sources:
 
-- **Metrics:** availability, error rate, latency p50/p95/p99, throughput, queue depth, CPU, memory, disk, network, replica lag và tỷ lệ retry.
-- **Logs:** thời điểm fault bắt đầu, lỗi được phát hiện, hành động failover, kết quả từng bước runbook và lỗi trong quá trình phục hồi.
-- **Distributed traces:** request đi qua những dịch vụ nào, chờ ở đâu, timeout ở dependency nào và có retry bao nhiêu lần.
-- **Health checks:** phân biệt tiến trình còn sống (liveness) với khả năng nhận thêm công việc (readiness) và tình trạng dependency.
-- **Audit trail:** ai thực hiện thay đổi, công cụ nào tạo fault, phạm vi nào bị tác động và ai xác nhận kết thúc thử nghiệm.
+- **Metrics:** availability, error rate, p50/p95/p99 latency, throughput, queue depth, CPU, memory, disk, network, replica lag, and retry rate.
+- **Logs:** fault start times, error detection, failover actions, runbook step results, and errors during recovery.
+- **Distributed traces:** which services a request traversed, where it waited, which dependency timed out, and how many retries occurred.
+- **Health checks:** distinguishing process liveness from readiness to take new work and dependency state.
+- **Audit trail:** who made changes, which tool injected faults, what scope was impacted, and who verified test completion.
 
-Một số chỉ số nên đo trực tiếp trong mỗi thử nghiệm:
+Metrics to measure directly in every drill:
 
-| Chỉ số | Cách diễn giải |
+| Metric | Interpretation |
 |---|---|
-| Detection time | Thời gian từ lúc fault bắt đầu đến lúc hệ thống hoặc người trực phát hiện |
-| Failover time | Thời gian chuyển sang instance/node/vùng thay thế và phục vụ lại request |
-| Recovery time | Thời gian để dịch vụ và dữ liệu trở lại mức chấp nhận được |
-| Data loss window | Khoảng dữ liệu không thể phục hồi so với thời điểm sự cố |
-| Error budget consumed | Mức ảnh hưởng của thử nghiệm hoặc sự cố đến mục tiêu độ tin cậy |
-| Retry amplification | Số request hoặc tác vụ phát sinh thêm do retry so với tải ban đầu |
-| Queue drain time | Thời gian xử lý hết lượng công việc tồn sau khi dependency phục hồi |
+| Detection time | Elapsed time from fault start until systems or on-call detect it |
+| Failover time | Time to switch to alternate instance/node/region and resume serving |
+| Recovery time | Time for service and data to return to acceptable levels |
+| Data loss window | Unrecoverable data gap relative to incident timestamp |
+| Error budget consumed | Impact of the experiment or incident on reliability targets |
+| Retry amplification | Extra requests/tasks generated by retries relative to baseline load |
+| Queue drain time | Time to clear accumulated backlog after dependency recovery |
 
-Các con số phải được gắn với một định nghĩa thống nhất. Ví dụ, detection time có thể đo đến khi alert được tạo hoặc đến khi người trực xác nhận; hai cách đo không giống nhau. Ghi rõ định nghĩa giúp so sánh các lần diễn tập.
+Measurements must follow consistent definitions. For instance, detection time can stop when an alert fires or when an engineer acknowledges it—two very different numbers. Document definitions so drills remain comparable over time.
 
-## 9. Runbook và cải tiến sau diễn tập
+## 9. Runbooks and post-drill improvements
 
-Runbook cần đủ cụ thể để một người trực chưa tham gia thiết kế vẫn có thể xử lý. Mỗi bước nên nêu điều kiện bắt đầu, lệnh hoặc thao tác cần thực hiện, kết quả mong đợi, cách xác minh và cách quay lui khi bước đó thất bại.
+Runbooks must be detailed enough for an on-call engineer who did not design the system to execute. Every step should state entry conditions, exact commands or actions, expected output, verification checks, and rollback steps if that step fails.
 
-Sau mỗi lần diễn tập:
+After each drill:
 
-1. Ghi lại giả thuyết, phạm vi, fault, thời gian và phiên bản hệ thống.
-2. So sánh kết quả với điều kiện đạt và RTO/RPO đã cam kết.
-3. Xác định khoảng cách giữa hành vi thực tế và giả định thiết kế.
-4. Phân biệt lỗi kỹ thuật, thiếu quan sát, thiếu quyền truy cập và bước runbook chưa rõ.
-5. Tạo hành động cải tiến có người phụ trách và thời hạn.
-6. Cập nhật tài liệu, dashboard, cảnh báo và runbook.
-7. Chạy lại kịch bản sau khi sửa để xác nhận vấn đề đã được giải quyết.
+1. Record the hypothesis, scope, fault, timestamps, and system version.
+2. Compare outcomes against pass criteria and committed RTO/RPO.
+3. Identify gaps between actual behavior and design assumptions.
+4. Separate technical bugs, observability blind spots, missing permissions, and unclear runbook steps.
+5. Create remediation actions with owners and deadlines.
+6. Update documentation, dashboards, alerts, and runbooks.
+7. Re-run the scenario after fixes to confirm resolution.
 
-Không nên xem diễn tập thành công chỉ vì không có sự cố trong lúc chạy. Nếu fault được tiêm nhưng không tạo ra điều kiện mà giả thuyết yêu cầu, thử nghiệm không đủ bằng chứng. Nếu người vận hành phải dựa vào kiến thức cá nhân chưa được ghi lại, quy trình vẫn có rủi ro khi người đó không có mặt.
+Never declare a drill successful just because nothing crashed during the run. If the injected fault failed to reproduce the condition required by the hypothesis, the test lacks evidence. If operators relied on undocumented tribal knowledge, the process remains fragile whenever that individual is unavailable.
 
-## 10. Những điểm cần ghi nhớ
+## 10. Key takeaways
 
-- Fault là nguyên nhân, error là trạng thái sai và failure là biểu hiện dịch vụ không đáp ứng cam kết. Một fault có thể được cơ chế chịu lỗi hấp thụ mà không tạo ra failure.
-- Mỗi thử nghiệm nên bắt đầu từ giả thuyết có thể đo, phạm vi rõ, trạng thái nền, điều kiện dừng và quy trình phục hồi.
-- Kiểm thử cần bao phủ lỗi tiến trình, node, mạng, tài nguyên, lưu trữ, dependency, dữ liệu, cấu hình và thao tác vận hành.
-- Diễn tập phục hồi phải kiểm tra cả dịch vụ và dữ liệu. Backup chỉ đáng tin khi khôi phục được và vượt qua kiểm tra toàn vẹn.
-- RTO đo thời gian phục hồi dịch vụ; RPO mô tả mức mất dữ liệu có thể chấp nhận. Cả hai phải được xác nhận bằng kết quả thực tế.
-- Retry, replay và failover có thể tạo duplicate hoặc split brain; cần kiểm tra idempotency, quyền ghi và quy trình đồng bộ.
-- Metrics, logs, traces, health checks và audit trail cung cấp bằng chứng để đánh giá phản ứng của hệ thống.
-- Mỗi diễn tập cần tạo ra cải tiến cụ thể và được chạy lại sau khi sửa.
+- A fault is the cause, an error is an incorrect internal state, and a failure is the service failing its commitments. Fault-tolerant mechanisms can absorb faults before they become failures.
+- Every experiment should begin with a measurable hypothesis, clear blast radius, baseline metrics, abort conditions, and a recovery plan.
+- Testing should cover process, node, network, resource, storage, dependency, data, configuration, and operational faults.
+- Recovery drills must validate both service availability and data integrity. Backups are trustworthy only after successful restoration and integrity verification.
+- RTO measures service recovery time; RPO bounds acceptable data loss. Both must be verified with real measurements.
+- Retries, replays, and failovers can introduce duplicates or split-brain; test idempotency, write authority, and resynchronization procedures.
+- Metrics, logs, traces, health checks, and audit trails supply evidence to evaluate system responses.
+- Every drill should yield concrete improvements and be re-tested after fixes.
 
-Một hệ thống chịu lỗi tốt không chỉ có cơ chế dự phòng trên sơ đồ kiến trúc. Nhóm vận hành cần chứng minh bằng thử nghiệm rằng lỗi được phát hiện, tác động được giới hạn, dữ liệu được bảo vệ và dịch vụ được phục hồi trong thời gian đã cam kết.
+A truly fault-tolerant system does not merely display redundancy on an architecture diagram. Engineering and operations teams must prove through testing that faults are detected, impacts are contained, data is protected, and services recover within committed timelines.

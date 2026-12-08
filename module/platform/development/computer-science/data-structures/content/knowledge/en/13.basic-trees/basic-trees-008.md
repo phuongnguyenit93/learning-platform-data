@@ -1,108 +1,108 @@
-# Biểu diễn cây bằng liên kết cha–con
+# Representing Trees with Parent–Child Links
 
-> **Chương:** Cây cơ bản  
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Basic Trees  
+> **Course:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Một thư mục có thể chứa nhiều thư mục con; một mục lục có các chương, mỗi chương có các bài; một cây phân tích cú pháp có những biểu thức con. Điểm chung của các ví dụ là các đối tượng được tổ chức thành quan hệ **phân cấp**, trong đó mỗi đối tượng (ngoại trừ gốc) thuộc về đúng một đối tượng cha trực tiếp.
+A folder can contain multiple subfolders; a table of contents has chapters, each with lessons; a parse tree has subexpressions. What these examples share is that objects are organized into a **hierarchy**, where every object (except the root) belongs to exactly one direct parent object.
 
-**Cây có gốc** (*rooted tree*) mô hình hóa quan hệ này bằng **các nút** (*nodes*) và **các cạnh cha–con** (*parent–child edges*). Muốn cài đặt cây, ta phải quyết định lưu liên kết theo hướng nào: mỗi nút biết **cha**, mỗi nút biết danh sách **con**, hay lưu cả hai. Quyết định ấy ảnh hưởng tới tốc độ đi lên, đi xuống, duyệt toàn cây, chuyển một nhánh, bộ nhớ và độ khó duy trì bất biến.
+A **rooted tree** models this relationship using **nodes** and **parent–child edges**. To implement a tree, we must decide in which direction to store links: each node knows its **parent**, each node knows its list of **children**, or both. That choice affects the speed of moving up, moving down, full-tree traversal, moving a branch, memory usage, and the difficulty of preserving invariants.
 
-Bài học tập trung vào **biểu diễn cây bằng liên kết cha–con**, gồm cây nhiều nhánh và cây nhị phân; giới thiệu mảng cha (*parent array*), danh sách con, nút chứa tham chiếu, và kỹ thuật *first-child/next-sibling*. Mục tiêu của học phần `COMPUTER_SCIENCE_DATA_STRUCTURES` là hiểu bất biến và chi phí thao tác để lựa chọn cấu trúc, kết nối với mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị.
+This lesson focuses on **representing trees using parent–child links**, covering both multi-way and binary trees; it introduces parent arrays, children lists, pointer-based nodes, and the *first-child/next-sibling* technique. The goal of `COMPUTER_SCIENCE_DATA_STRUCTURES` is to understand invariants and operation costs to choose data structures, connecting across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs.
 
-## 1. Cây có gốc là gì?
+## 1. What Is a Rooted Tree?
 
-Một cây có gốc không rỗng gồm một tập hữu hạn các nút và một nút được chỉ định là **gốc** (*root*). Mỗi nút khác gốc có đúng **một cha trực tiếp**; từ gốc có thể đi theo các cạnh cha → con để tới mọi nút. Không có chu trình.
+A non-empty rooted tree consists of a finite set of nodes with one node designated as the **root**. Every non-root node has exactly **one direct parent**; from the root, following parent → child edges reaches every node. There are no cycles.
 
-Ví dụ:
+Example:
 
 ```text
-                    A              ← gốc (root)
+                    A              ← root
                   / | \
-                 B  C  D            ← con trực tiếp của A
+                 B  C  D            ← direct children of A
                 / \ |
-               E   F G              ← các nút lá
+               E   F G              ← leaf nodes
 
-Quan hệ cha → con:
+Parent → child relationships:
 A → B, A → C, A → D
 B → E, B → F
 C → G
 ```
 
-Trong cây minh họa:
+In the illustrated tree:
 
-- `A` là **gốc**: không có cha.
-- `B`, `C`, `D` là **con** của `A`; `A` là cha của cả ba.
-- `E` và `F` là **anh/chị/em cùng cha** (*siblings*) vì đều có cha `B`.
-- `E`, `F`, `G` và `D` là **lá** (*leaves*) vì không có con.
-- `A` là **tổ tiên** (*ancestor*) của `E`; `E` là **hậu duệ** (*descendant*) của `A`.
-- **Cây con tại `B`** (*subtree rooted at B*) gồm `B` và mọi hậu duệ của `B`, tức `\{B,E,F\}`.
+- `A` is the **root**: it has no parent.
+- `B`, `C`, `D` are **children** of `A`; `A` is the parent of all three.
+- `E` and `F` are **siblings** because both have parent `B`.
+- `E`, `F`, `G`, and `D` are **leaves** because they have no children.
+- `A` is an **ancestor** of `E`; `E` is a **descendant** of `A`.
+- The **subtree rooted at `B`** consists of `B` and all descendants of `B`, namely `\{B,E,F\}`.
 
-Các nhãn `A`, `B`, ... là **dữ liệu** của nút. Trong một cây tổng quát, hai nút khác nhau có thể mang cùng nhãn. Bất biến cây nói về **danh tính và liên kết nút**, không tự yêu cầu giá trị nhãn duy nhất.
+The labels `A`, `B`, ... are node **data**. In a general tree, two different nodes may share the same label. Tree invariants govern **node identity and links**, without automatically requiring unique label values.
 
-### 1.1. Những khái niệm thường dùng
+### 1.1. Common Terms
 
-| Thuật ngữ | Định nghĩa với cây có gốc |
+| Term | Definition in a rooted tree |
 |---|---|
-| Gốc (*root*) | Nút duy nhất không có cha |
-| Cha (*parent*) | Nút đứng ngay trước trên đường từ gốc tới nút hiện tại |
-| Con (*child*) | Nút nối trực tiếp từ một nút cha |
-| Anh/chị/em (*siblings*) | Những nút khác nhau cùng một cha |
-| Lá (*leaf*) | Nút không có con |
-| Nút trong (*internal node*) | Nút có ít nhất một con |
-| Bậc con của nút (*out-degree*) | Số con trực tiếp của nút |
-| Độ sâu (*depth*) | Số cạnh từ gốc đến nút; gốc có độ sâu 0 |
-| Chiều cao (*height*) | Số cạnh trên đường dài nhất từ nút tới một lá trong cây con của nó; lá có chiều cao 0 |
-| Cây con (*subtree*) | Nút được chọn và toàn bộ hậu duệ của nó |
-| Rừng (*forest*) | Tập các cây rời nhau; có thể có nhiều gốc |
+| Root | The unique node with no parent |
+| Parent | Node immediately preceding on the path from the root to the current node |
+| Child | Node directly linked from a parent node |
+| Siblings | Distinct nodes sharing the same parent |
+| Leaf | Node with no children |
+| Internal node | Node with at least one child |
+| Out-degree of a node | Number of direct children of the node |
+| Depth | Number of edges from root to node; root has depth 0 |
+| Height | Number of edges on the longest path from a node to a leaf in its subtree; a leaf has height 0 |
+| Subtree | Selected node together with all of its descendants |
+| Forest | Collection of disjoint trees; may have multiple roots |
 
-Ở ví dụ trên, `depth(E)=2`, `height(B)=1`, `height(A)=2`, và `out_degree(A)=3`.
+In the example above, `depth(E)=2`, `height(B)=1`, `height(A)=2`, and `out_degree(A)=3`.
 
-Có tài liệu đo chiều cao bằng **số nút** thay vì **số cạnh**. Bài này thống nhất đo theo số **cạnh**; khi ấy lá có chiều cao 0. Với **cây rỗng**, có thể chọn quy ước chiều cao `-1` để công thức đệ quy thuận tiện; phải nêu rõ quy ước trước khi dùng.
+Some sources measure height by **nodes** instead of **edges**. This lesson consistently measures in **edges**; leaves then have height 0. For an **empty tree**, height `-1` can be chosen by convention to make recursive formulas convenient; always state the convention before use.
 
-### 1.2. Cây có thứ tự và không có thứ tự
+### 1.2. Ordered vs. Unordered Trees
 
-Nếu danh sách con của `A` là `[B,C,D]`, đó là một **cây có thứ tự** (*ordered tree*): vị trí trái–phải của các con có ý nghĩa.
+If `A`'s children list is `[B,C,D]`, it is an **ordered tree**: left-to-right positions of children carry meaning.
 
 ```text
-children(A) = [B, C, D]    # thứ tự quan trọng
+children(A) = [B, C, D]    # order matters
 ```
 
-Nếu bài toán chỉ quan tâm tập các con và không quan tâm thứ tự, có thể xem đó là **cây không thứ tự** (*unordered tree*). Việc lựa chọn lưu con bằng `list`, mảng, tập hợp hay cấu trúc khác sẽ quyết định liệu thao tác “con thứ `i`” có được định nghĩa và hiệu quả hay không.
+If the problem cares only about the set of children and not their order, it can be treated as an **unordered tree**. Choosing to store children in a `list`, array, set, or other structure determines whether the "i-th child" operation is defined and efficient.
 
-Đừng tự suy rằng “cây nhị phân” luôn có tối đa hai **con bất kỳ** mà không phân biệt vị trí: trong **cây nhị phân**, có hai vị trí riêng biệt **con trái** và **con phải**, và một nút có thể chỉ có con phải mà không có con trái.
+Do not assume a "binary tree" merely has at most two **arbitrary** children without distinguishing positions: in a **binary tree**, there are two separate slots, **left child** and **right child**, and a node can have only a right child without a left child.
 
-## 2. Bất biến quan hệ cha–con
+## 2. Parent–Child Invariants
 
-Giả sử cây có `n≥1` nút, gốc `r`, mỗi nút `v` có trường `parent(v)` và một tập hoặc danh sách `children(v)`.
+Suppose a tree has `n≥1` nodes, root `r`, and each node `v` has a `parent(v)` field and a set or list `children(v)`.
 
-Các bất biến cốt lõi:
+Core invariants:
 
-1. **Gốc duy nhất:** `parent(r)=null`; không có nút nào khác trong cây có `parent=null`.
-2. **Mỗi nút không gốc có đúng một cha:** với mọi `v≠r`, `parent(v)` là một nút khác của chính cây.
-3. **Liên kết hai chiều nhất quán:** `u` xuất hiện trong `children(v)` khi và chỉ khi `parent(u)=v`.
-4. **Không có chu trình:** lần lượt đi qua `parent` từ bất kỳ nút nào cuối cùng phải tới `r`, không quay lại một nút cũ.
-5. **Có thể tới mọi nút từ gốc:** đi theo `children` từ `r` phải thăm được tất cả `n` nút đúng một lần.
-6. **Không trùng danh tính con trong cùng danh sách:** một nút vật lý không được ghi lặp hai lần như hai cạnh độc lập nếu đó là cây thông thường.
+1. **Unique root:** `parent(r)=null`; no other node in the tree has `parent=null`.
+2. **Every non-root node has one parent:** for every `v≠r`, `parent(v)` is another node in the same tree.
+3. **Consistent bidirectional links:** `u` appears in `children(v)` if and only if `parent(u)=v`.
+4. **No cycles:** repeatedly following `parent` from any node eventually reaches `r`, without revisiting any node.
+5. **All nodes reachable from root:** descending along `children` from `r` visits all `n` nodes exactly once.
+6. **No duplicate child identity in the same list:** one physical node must not be listed twice as two independent edges in a standard tree.
 
-Một hệ thống chỉ lưu hướng **cha → con** sẽ không kiểm trực tiếp được bất biến số 3 theo chiều ngược vì không có trường `parent`. Nhưng các điều kiện toán học “mỗi nút không gốc có đúng một cha”, không chu trình và liên thông từ gốc vẫn phải được bảo đảm theo biểu diễn đó.
+A system storing only **parent → child** links cannot directly check invariant 3 in the reverse direction since it lacks a `parent` field. Yet the mathematical requirements "every non-root node has one parent", acyclicity, and reachability from the root must still be maintained in that representation.
 
-### 2.1. Tính chất số cạnh `n-1`
+### 2.1. The `n-1` Edges Property
 
-Trong cây có gốc gồm `n≥1` nút, gốc có 0 cạnh đi vào và mỗi nút không gốc có đúng một cạnh đi từ cha đến nó. Vì vậy:
+In a rooted tree of `n≥1` nodes, the root has 0 incoming edges and every non-root node has one incoming edge from its parent. Thus:
 
 \[
 |E|=n-1.
 \]
 
-Ví dụ cây có bảy nút `A,B,C,D,E,F,G` thì có sáu cạnh cha–con.
+For example, a seven-node tree `A,B,C,D,E,F,G` has six parent–child edges.
 
-**Cảnh báo:** chỉ kiểm `|E|=n-1` **chưa đủ** để xác nhận dữ liệu là cây. Một cấu trúc có thể vừa chứa chu trình ở một thành phần, vừa có những nút không tới được từ gốc, nhưng tổng số cạnh vẫn là `n-1`. Phải kiểm tra cả **không chu trình và khả năng đi tới**.
+**Warning:** checking only `|E|=n-1` is **not enough** to confirm the data is a tree. A structure can contain a cycle in one component and nodes unreachable from the root while total edges still equal `n-1`. You must check both **acyclicity and reachability**.
 
-### 2.2. Ba trường hợp biên
+### 2.2. Three Boundary Cases
 
-**Cây rỗng** (nếu ADT cho phép): không có nút gốc, thường biểu diễn bằng `root=None` và `size=0`.
+**Empty tree** (if allowed by the ADT): has no root node, typically represented by `root=None` and `size=0`.
 
-**Cây chỉ một nút:**
+**Single-node tree:**
 
 ```text
      R
@@ -111,22 +111,22 @@ children(R) = []
 size = 1
 ```
 
-**Cây nhiều nút:** mọi nút khác gốc phải thuộc đúng một danh sách con và đi theo `parent` phải về gốc.
+**Multi-node tree:** every non-root node must belong to exactly one children list, and following `parent` must reach the root.
 
-Có thể có nhiều **rễ** khi biểu diễn một **rừng**; đó không phải cây đơn gốc theo hợp đồng đang xét. Nếu muốn gộp rừng thành một cây, có thể tạo một **gốc ảo** (*virtual root*) làm cha của tất cả gốc cũ; nhớ phân biệt gốc ảo với nút dữ liệu thật.
+Multiple roots can exist when representing a **forest**; that is not a single-rooted tree under our contract. If you want to combine a forest into one tree, you can create a **virtual root** acting as parent to all old roots; remember to distinguish the virtual root from real data nodes.
 
-## 3. Biểu diễn nút bằng trường `parent` và danh sách `children`
+## 3. Node Representation with `parent` Field and `children` List
 
-Với cây nhiều nhánh, cách biểu diễn trực quan là mỗi nút giữ:
+For multi-way trees, an intuitive representation stores on each node:
 
 ```text
 Node:
     value
-    parent            # tham chiếu nút cha hoặc null
-    children          # dãy tham chiếu các nút con
+    parent            # parent node reference or null
+    children          # sequence of child node references
 ```
 
-Ví dụ:
+Example:
 
 ```text
 A.parent = null       A.children = [B, C, D]
@@ -138,7 +138,7 @@ F.parent = B          F.children = []
 G.parent = C          G.children = []
 ```
 
-Sơ đồ các con đi xuống và cha đi lên:
+Diagram showing children downward and parent upward:
 
 ```text
                 parent ↑
@@ -148,28 +148,28 @@ Sơ đồ các con đi xuống và cha đi lên:
                            │
                  B.children ──▶ [E, F]
 
-Mỗi nút E, F đều trỏ parent về B.
+Each node E, F points parent back to B.
 ```
 
-### 3.1. Lợi thế của việc lưu cả hai hướng
+### 3.1. Benefits of Storing Both Directions
 
-- Từ nút tới **cha**: `O(1)` nếu có trường `parent`.
-- Từ nút tới **con thứ `i`**: `O(1)` nếu `children` là mảng/list và `i` hợp lệ.
-- Duyệt tất cả `k` con trực tiếp: `O(k)`.
-- Thêm một con mới ở cuối danh sách: thường `O(1)` **khấu hao** khi `children` là mảng động.
-- Từ một nút đi ngược về gốc: thời gian `O(depth(v))`.
+- From node to **parent**: `O(1)` when `parent` exists.
+- From node to **i-th child**: `O(1)` when `children` is an array/list and `i` is valid.
+- Iterate over all `k` direct children: `O(k)`.
+- Append a new child at the end of the list: usually `O(1)` **amortized** when `children` is a dynamic array.
+- Walk from a node back to the root: `O(depth(v))` time.
 
-Nhược điểm: cùng một cạnh được thể hiện bằng **hai liên kết logic** (cha chứa con, con chứa cha), nên mọi thay đổi phải sửa **đồng bộ hai phía**. Nếu bỏ quên một phía, cây trở nên không nhất quán.
+Drawback: the same edge is represented by **two logical links** (parent holds child, child holds parent), so every mutation must update **both sides in sync**. Forgetting one side leaves the tree inconsistent.
 
-### 3.2. Không nhất thiết cần `parent`
+### 3.2. `parent` Is Not Strictly Necessary
 
-Một cây chỉ lưu `children` vẫn đủ để đi **từ gốc xuống** và duyệt toàn bộ. Nhưng nếu chỉ có tham chiếu tới một nút `v` mà muốn tìm cha của nó, có thể phải tìm từ gốc qua nhiều nút: `O(n)` ở trường hợp xấu nhất.
+A tree storing only `children` still suffices to move **from root downward** and traverse everything. However, if you only hold a reference to a node `v` and need its parent, you may have to search from the root across many nodes: `O(n)` worst case.
 
-Trường `parent` là **chỉ mục phụ để đi ngược**. Nó đánh đổi thêm một tham chiếu/nút và yêu cầu cập nhật cẩn thận lấy khả năng đi lên nhanh.
+The `parent` field is a **secondary index for walking upward**. It trades one extra reference per node and careful update logic for fast upward traversal.
 
-### 3.3. Danh tính nút không đồng nghĩa giá trị nút
+### 3.3. Node Identity Is Not Node Value
 
-Giả sử có hai nút cùng `value="A"` nhưng là hai đối tượng khác nhau. Chúng có thể ở hai vị trí khác nhau trong cây.
+Suppose two nodes share `value="A"` yet are two distinct objects. They can sit at different positions in the tree.
 
 ```text
         root ("A")
@@ -177,13 +177,13 @@ Giả sử có hai nút cùng `value="A"` nhưng là hai đối tượng khác n
      child ("A")
 ```
 
-Kiểm tra “nút này là tổ tiên của nút kia?” phải dựa vào **danh tính tham chiếu** hoặc ID bất biến duy nhất, không chỉ dựa trên việc `node.value == "A"`. Nếu dùng Python, toán tử `is` là một cách so sánh danh tính đối tượng.
+Checking "is this node an ancestor of that node?" must rely on **reference identity** or a unique immutable ID, not merely `node.value == "A"`. In Python, the `is` operator checks object identity.
 
-## 4. Ví dụ Python: cấu trúc cây cha–con có các thao tác an toàn
+## 4. Python Example: Parent–Child Tree Structure with Safe Operations
 
-Đoạn mã dưới đây minh họa mô hình **cây nhiều nhánh có thứ tự**; mỗi nút có trường `parent` và danh sách `children`. Mã sử dụng Python 3.10 trở lên.
+The code below illustrates an **ordered multi-way tree** model; each node has a `parent` field and a `children` list. The code uses Python 3.10+.
 
-### 4.1. Khai báo nút và thêm lá mới
+### 4.1. Node Declaration and Adding a New Leaf
 
 ```python
 from __future__ import annotations
@@ -201,14 +201,14 @@ class TreeNode:
 
 
 def add_leaf(parent: TreeNode, value: str) -> TreeNode:
-    """Tạo nút mới chưa có cha, rồi thêm vào cuối danh sách con."""
+    """Create a parentless node and append it to parent's children list."""
     child = TreeNode(value=value, parent=parent)
     parent.children.append(child)
     return child
 
 
 def depth(node: TreeNode) -> int:
-    """Độ sâu đo bằng số cạnh từ gốc đến node."""
+    """Depth measured in edges from root to node."""
     result = 0
     current = node
     while current.parent is not None:
@@ -218,24 +218,24 @@ def depth(node: TreeNode) -> int:
 
 
 def root_of(node: TreeNode) -> TreeNode:
-    """Tìm gốc bằng cách đi qua các liên kết parent."""
+    """Find the root by following parent links."""
     current = node
     while current.parent is not None:
         current = current.parent
     return current
 ```
 
-Với thao tác `add_leaf`, nút con là một **đối tượng mới**, chưa xuất hiện trong cây; do đó không thể tạo chu trình hoặc khiến nút có hai cha bằng cách thêm lại cùng một đối tượng. Nếu thiết kế API nhận **một nút đã tồn tại**, cần kiểm tra thêm quyền sở hữu, trạng thái cha và khả năng tạo chu trình.
+In `add_leaf`, the child node is a **fresh object**, not yet present in the tree; therefore, it cannot form a cycle or give a node two parents by re-adding the same object. If an API accepts an **existing node**, it must also check ownership, parent status, and cycle risk.
 
-`@dataclass(eq=False)` giúp giữ so sánh danh tính mặc định của đối tượng thay vì coi hai nút mang cùng `value` là bằng nhau. `field(default_factory=list)` bảo đảm mỗi nút có **danh sách con riêng**, không chia sẻ một danh sách mặc định giữa nhiều nút.
+`@dataclass(eq=False)` preserves default object identity equality rather than treating two nodes with the same `value` as equal. `field(default_factory=list)` ensures every node gets its **own children list**, rather than sharing one mutable default list across nodes.
 
-### 4.2. Duyệt tiền tự, hậu tự và theo mức
+### 4.2. Preorder, Postorder, and Level-Order Traversals
 
-**Tiền tự** (*preorder*): xử lý nút trước, sau đó duyệt các cây con từ trái sang phải.
+**Preorder**: process the node first, then traverse subtrees left to right.
 
-**Hậu tự** (*postorder*): duyệt tất cả cây con trước, xử lý nút sau.
+**Postorder**: traverse all subtrees first, process the node afterward.
 
-**Theo mức** (*level-order* hoặc BFS trên cây): xử lý theo độ sâu tăng dần, giữ thứ tự trái–phải của các nút cùng mức.
+**Level-order** (or BFS on a tree): process by increasing depth, preserving left-to-right order at each level.
 
 ```python
 def preorder(root: TreeNode | None) -> list[str]:
@@ -249,7 +249,7 @@ def preorder(root: TreeNode | None) -> list[str]:
         node = stack.pop()
         result.append(node.value)
 
-        # Stack là LIFO: push ngược để con bên trái được lấy ra trước.
+        # LIFO stack: push reversed so the leftmost child pops first.
         stack.extend(reversed(node.children))
 
     return result
@@ -267,7 +267,7 @@ def postorder(root: TreeNode | None) -> list[str]:
         if expanded:
             result.append(node.value)
         else:
-            stack.append((node, True))  # xử lý sau các con
+            stack.append((node, True))  # process after children
             for child in reversed(node.children):
                 stack.append((child, False))
 
@@ -289,13 +289,13 @@ def level_order(root: TreeNode | None) -> list[str]:
     return result
 ```
 
-Các hàm trên **giả định biểu diễn đúng là cây** và không có chu trình hoặc nút chung nhiều cha. Nếu hai nhánh cùng trỏ tới một nút, nó có thể được xử lý nhiều lần; nếu có chu trình, phép duyệt có thể không kết thúc. Với một **đồ thị tổng quát**, cần quy tắc `visited` phù hợp; không được áp nguyên điều kiện duyệt cây cho đồ thị có chu trình.
+These functions **assume the representation is a valid tree** with no cycles or multi-parent shared nodes. If two branches point to the same node, it can be processed multiple times; if a cycle exists, traversal may never terminate. On a **general graph**, an appropriate `visited` rule is required; do not apply tree traversal assumptions unchanged to cyclic graphs.
 
-### 4.3. Kiểm tra bất biến trên vùng tới được từ gốc
+### 4.3. Validating Invariants on the Region Reachable from Root
 
 ```python
 def validate_tree(root: TreeNode | None) -> int:
-    """Trả số nút tới được nếu cấu trúc có gốc hợp lệ."""
+    """Return reachable node count if rooted structure is valid."""
     if root is None:
         return 0
 
@@ -315,11 +315,11 @@ def validate_tree(root: TreeNode | None) -> int:
     return len(seen)
 ```
 
-Đoạn kiểm tra phát hiện một số lỗi: trỏ lại nút đã gặp, cùng một nút xuất hiện trong nhiều danh sách con, và con không trỏ ngược về đúng cha.
+This check catches several errors: pointing back to a seen node, the same node appearing in multiple children lists, and a child failing to point back to its true parent.
 
-**Giới hạn quan trọng:** chỉ có thể kiểm tra những nút **tới được từ `root`**. Nếu chương trình còn giữ nút tách rời ngoài cây nhưng vẫn tính nó trong biến `size`, phải so `validate_tree(root)` với `size` và/hoặc tập nút được quản lý để phát hiện. Ngoài ra, `assert` trong Python có thể bị vô hiệu ở chế độ tối ưu, nên với dữ liệu không tin cậy hoặc API công khai cần kiểm tra và ném ngoại lệ chủ động thay vì chỉ dựa vào `assert`.
+**Important limitation:** it can inspect only nodes **reachable from `root`**. If the program retains detached nodes outside the tree yet includes them in a `size` counter, compare `validate_tree(root)` against `size` and/or the managed node set to detect discrepancies. Also, Python `assert` statements can be disabled under optimization flags, so for untrusted input or public APIs, validate and raise explicit exceptions instead of relying solely on `assert`.
 
-### 4.4. Ghép cây mẫu và chạy kiểm tra nhỏ
+### 4.4. Assembling the Sample Tree and Running Small Checks
 
 ```python
 #          A
@@ -344,20 +344,20 @@ assert preorder(a) == ["A", "B", "E", "F", "C", "G", "D"]
 assert postorder(a) == ["E", "F", "B", "G", "C", "D", "A"]
 assert level_order(a) == ["A", "B", "C", "D", "E", "F", "G"]
 
-# Gốc rỗng là một trạng thái hợp lệ nếu ADT cho phép.
+# Empty root is a valid state if the ADT allows it.
 assert validate_tree(None) == 0
 assert preorder(None) == []
 ```
 
-Ở ví dụ này, `children(A)=[B,C,D]` nên các hàm tiền tự, hậu tự và BFS giữ đúng **thứ tự con** đã chèn. Nếu dùng cấu trúc con không có thứ tự, không thể yêu cầu chính xác cùng chuỗi kết quả giữa mọi triển khai.
+In this example, `children(A)=[B,C,D]`, so preorder, postorder, and BFS preserve the **insertion child order**. If an unordered child container is used, you cannot require the exact same output sequence across every implementation.
 
-## 5. Tháo nhánh và chuyển cây con: tránh tạo chu trình
+## 5. Detaching Branches and Moving Subtrees: Avoiding Cycles
 
-Các thao tác cấu trúc trên cây khó hơn việc chỉ đọc liên kết. Một lần **chuyển cây con** (*reparent/move subtree*) có thể làm hỏng cả hai phía của liên kết hoặc tạo chu trình nếu gắn một nút làm con của chính hậu duệ của nó.
+Structural tree operations are harder than merely reading links. A **subtree move** (*reparent/move subtree*) can break both sides of a link or create a cycle if a node is attached under one of its own descendants.
 
-### 5.1. Tháo một cây con
+### 5.1. Detaching a Subtree
 
-Cho cây:
+Given tree:
 
 ```text
         A                     A
@@ -366,17 +366,17 @@ Cho cây:
           |
           G
 
-Sau tháo C khỏi A:
+After detaching C from A:
 - C.parent = None
-- A.children không còn C
-- C vẫn giữ con G
+- A.children no longer contains C
+- C still keeps child G
 ```
 
-Hành động **tháo liên kết giữa `C` và `A`** không đồng nghĩa phải xóa toàn bộ các nút của cây con `C` khỏi bộ nhớ. Nếu còn tham chiếu tới `C`, cấu trúc `C → G` có thể tiếp tục tồn tại như một cây riêng.
+**Detaching the link between `C` and `A`** does not imply deleting all nodes of subtree `C` from memory. If a reference to `C` remains, `C → G` can continue existing as its own tree.
 
 ```python
 def detach_subtree(node: TreeNode) -> TreeNode:
-    """Tách một nút không gốc và toàn bộ cây con khỏi cha cũ."""
+    """Detach a non-root node and its entire subtree from its old parent."""
     old_parent = node.parent
     if old_parent is None:
         raise ValueError("node is already a root")
@@ -386,16 +386,16 @@ def detach_subtree(node: TreeNode) -> TreeNode:
     return node
 ```
 
-Việc `list.remove(node)` tìm phần tử trong danh sách con của cha tốn `O(degree(old_parent))` ở trường hợp xấu nhất, và việc dồn các tham chiếu sau xóa trong list cũng có chi phí cùng bậc.
+Calling `list.remove(node)` searches the parent's children list, costing `O(degree(old_parent))` in the worst case, and shifting trailing references in the list has the same complexity order.
 
-Nếu ứng dụng chủ động **giải phóng mọi nút** của cây con vừa xóa, phải tính thêm công duyệt/giải phóng theo **số nút trong cây con**. Trong Python, khi còn tham chiếu ở nơi khác thì nút chưa nhất thiết được giải phóng.
+If the application actively **frees every node** in the removed subtree, account for traversal/deallocation work proportional to the **subtree's node count**. In Python, while references remain elsewhere, nodes are not necessarily freed.
 
-### 5.2. Chuyển cây con trong cùng một cây
+### 5.2. Moving a Subtree Within the Same Tree
 
-Giả sử muốn chuyển cây con gốc tại `F` từ `B` sang `C`:
+Suppose we want to move the subtree rooted at `F` from `B` to `C`:
 
 ```text
-Trước:                  Sau:
+Before:                  After:
 
         A                        A
       / | \                    / | \
@@ -404,16 +404,16 @@ Trước:                  Sau:
    E   F G                   E  G   F
 ```
 
-Hãy kiểm tra trước khi chỉnh sửa:
+Verify before mutating:
 
-1. `node` không phải gốc theo hợp đồng của hàm.
-2. `new_parent` thuộc **cùng cây** nếu hàm chỉ hỗ trợ chuyển nội bộ.
-3. `new_parent` **không nằm trong cây con của `node`**, nếu không sẽ tạo chu trình.
-4. Sau khi hợp lệ mới tháo liên kết với cha cũ và gắn vào cha mới.
+1. `node` is not the root under the function's contract.
+2. `new_parent` belongs to **the same tree** if the function only supports intra-tree moves.
+3. `new_parent` **does not lie inside `node`'s subtree**, otherwise a cycle is formed.
+4. Only after validation do we detach from the old parent and attach to the new parent.
 
 ```python
 def move_subtree(node: TreeNode, new_parent: TreeNode) -> None:
-    """Chuyển một cây con không gốc trong cùng cây."""
+    """Move a non-root subtree within the same tree."""
     old_parent = node.parent
     if old_parent is None:
         raise ValueError("cannot move the root with this API")
@@ -435,7 +435,7 @@ def move_subtree(node: TreeNode, new_parent: TreeNode) -> None:
     node.parent = new_parent
 
 
-# Sử dụng các nút A..G đã tạo ở ví dụ trước.
+# Using nodes A..G created in the earlier example.
 move_subtree(f, c)
 assert validate_tree(a) == 7
 assert b.children == [e]
@@ -446,7 +446,7 @@ assert preorder(a) == ["A", "B", "E", "C", "G", "F", "D"]
 assert postorder(a) == ["E", "B", "G", "F", "C", "D", "A"]
 assert level_order(a) == ["A", "B", "C", "D", "E", "G", "F"]
 
-# Không được chuyển C xuống dưới G, vì G là hậu duệ của C.
+# Cannot move C under G, since G is a descendant of C.
 try:
     move_subtree(c, g)
 except ValueError:
@@ -454,7 +454,7 @@ except ValueError:
 else:
     raise AssertionError("cycle must be rejected")
 
-# Tháo C ra thành một cây độc lập.
+# Detach C into an independent tree.
 detached_root = detach_subtree(c)
 assert detached_root is c
 assert c.parent is None
@@ -462,35 +462,35 @@ assert validate_tree(a) == 4
 assert validate_tree(c) == 3
 ```
 
-**Độ phức tạp của `move_subtree`** theo cách cài trên: đi lên để tìm gốc và kiểm tra tổ tiên mất `O(h)` với `h` là chiều cao cây; xóa khỏi danh sách con cha cũ tốn `O(degree(old_parent))`; thêm cuối danh sách con mới là `O(1)` khấu hao. Tổng được chặn bởi `O(h+degree(old_parent))` nếu chi phí nối/xóa mảng được tính theo số tham chiếu.
+**Complexity of `move_subtree`** as implemented above: walking upward to find roots and check ancestry takes `O(h)` where `h` is tree height; removing from the old parent's children list costs `O(degree(old_parent))`; appending to the new children list is `O(1)` amortized. Total cost is bounded by `O(h+degree(old_parent))` when array shifts/appends are counted by references.
 
-Phần mã minh họa **không lưu biến `size` toàn cây**. Nếu có lớp `Tree` quản lý số nút, thao tác chuyển **trong cùng cây** giữ nguyên `size`, còn tháo hẳn một cây con có `s` nút phải giảm `size` của cây cũ đi `s` và cập nhật chủ sở hữu tương ứng. Nếu có cơ chế giữ ID/nút trong một bảng băm phụ trợ, phải cập nhật bảng đó cùng lúc.
+The demo code **does not maintain a tree-wide `size` variable**. If a `Tree` wrapper class tracks node count, an **intra-tree** move keeps `size` unchanged, whereas detaching an `s`-node subtree must subtract `s` from the old tree's `size` and update ownership accordingly. If an auxiliary hash map tracks IDs/nodes, update that map simultaneously.
 
-### 5.3. Tại sao kiểm tra tổ tiên phải diễn ra trước khi nối?
+### 5.3. Why Must the Ancestor Check Happen Before Linking?
 
-Giả sử ta gắn `A` làm con của `G` khi `G` đã là hậu duệ của `A`:
+Suppose we attach `A` as a child of `G` while `G` is already a descendant of `A`:
 
 ```text
 A → C → G
 ↑       |
-└───────┘    (chu trình)
+└───────┘    (cycle)
 ```
 
-Khi đó, đi theo `parent` hoặc duyệt từ gốc có thể **không bao giờ kết thúc**. Một phép kiểm tra trước khi thay liên kết nên đi từ `new_parent` ngược lên theo `parent`: nếu gặp chính `node`, phải từ chối.
+Then following `parent` or traversing from the root may **never terminate**. A check before altering links should walk from `new_parent` upward along `parent`: if it encounters `node` itself, reject the move.
 
-Để giữ trạng thái hợp lệ khi có ngoại lệ hoặc nhiều tác nhân sửa cây, cần thiết kế thao tác có ranh giới giao dịch/đồng bộ; các dòng gán trong ví dụ tuần tự **không tự nguyên tử**. Với ứng dụng cần đảm bảo mạnh hơn, có thể phải khóa cây, chuẩn bị vùng lưu và có chiến lược rollback.
+To keep state valid across exceptions or concurrent writers, design operations with transactional/synchronization boundaries; the sequential assignments in the example are **not automatically atomic**. For applications needing stronger guarantees, lock the tree, stage allocations, and provide a rollback strategy.
 
-## 6. Biểu diễn cây bằng mảng cha (*parent array*)
+## 6. Representing Trees with a Parent Array
 
-Nếu các nút có ID nguyên liên tiếp `0..n-1`, ta có thể lưu một mảng:
+If nodes have consecutive integer IDs `0..n-1`, we can store an array:
 
 \[
-parent[i]=\text{ID cha trực tiếp của nút }i.
+parent[i]=\text{direct parent ID of node }i.
 \]
 
-Quy ước `parent[root]=-1` và `parent[i]` là chỉ số hợp lệ nếu `i` không phải gốc.
+By convention, `parent[root]=-1` and `parent[i]` is a valid index when `i` is not the root.
 
-Ví dụ cây:
+Tree example:
 
 ```text
          0
@@ -503,19 +503,19 @@ parent = [-1, 0, 0, 1, 1, 2]
 index:      0  1  2  3  4  5
 ```
 
-### 6.1. Ưu và nhược điểm
+### 6.1. Pros and Cons
 
-- Từ một nút biết **cha**: `O(1)` qua `parent[i]`.
-- Tìm đường từ nút về gốc: `O(depth(i))`.
-- Nếu **chỉ** có mảng cha, tìm tất cả con của nút `u` thường phải quét mọi phần tử `i` và lọc `parent[i]==u`: `O(n)`.
-- Bộ nhớ chỉ riêng liên kết cha: `Θ(n)` số nguyên hoặc ID.
-- Khi thay cha của nút `u` bằng một ID khác, phép gán mảng là `O(1)`, nhưng **đảm bảo không tạo chu trình** và duy trì các chỉ mục phụ có thể tốn thêm thời gian.
+- Know a node's **parent**: `O(1)` via `parent[i]`.
+- Find path from node to root: `O(depth(i))`.
+- With **only** a parent array, finding all children of node `u` usually requires scanning every element `i` and filtering `parent[i]==u`: `O(n)`.
+- Memory for parent links alone: `Θ(n)` integers or IDs.
+- Reassigning node `u`'s parent to another ID is an `O(1)` array write, yet **ensuring no cycle is created** and maintaining auxiliary indices can take additional time.
 
-Đây là biểu diễn đơn giản cho những thuật toán thường đi lên hoặc xử lý nút theo ID, nhưng không phù hợp nếu cần lặp lại hàng nghìn lần thao tác “liệt kê con của u” mà không có cấu trúc phụ trợ.
+This is a simple representation for algorithms that primarily walk upward or process nodes by ID, yet unsuitable if "list children of u" must be run thousands of times without an auxiliary index.
 
-### 6.2. Xây danh sách con từ mảng cha
+### 6.2. Building Children Lists from a Parent Array
 
-Có thể xây cấu trúc `children[u]` bằng cách quét mảng cha **một lượt**:
+We can construct `children[u]` by scanning the parent array in **a single pass**:
 
 ```python
 def children_from_parent(parent: list[int]) -> list[list[int]]:
@@ -537,11 +537,11 @@ children = children_from_parent(parents)
 assert children == [[1, 2], [3, 4], [5], [], [], []]
 ```
 
-Thời gian xây danh sách con là `O(n)` và bộ nhớ thêm `O(n)`, với giả định mỗi chỉ số hợp lệ. Tuy nhiên, hàm ngắn này **chưa xác minh mảng cha mô tả một cây hợp lệ**: chưa kiểm tra duy nhất một gốc, chưa phát hiện chu trình ở thành phần tách rời, và chưa xác minh tất cả nút tới được từ gốc.
+Time to build children lists is `O(n)` with `O(n)` extra space, assuming valid indices. However, this short function **does not verify that the parent array describes a valid tree**: it does not check for a unique root, does not detect cycles in disconnected components, and does not verify reachability of all nodes from the root.
 
-### 6.3. Kiểm chứng cấu trúc từ mảng cha
+### 6.3. Validating Structure from a Parent Array
 
-Một cách kiểm chứng mạnh hơn là dựng các nút, xác nhận chỉ có một gốc, liên kết cha–con rồi duyệt từ gốc:
+A stronger validation builds nodes, confirms a single root, connects parent–child links, and traverses from the root:
 
 ```python
 def tree_from_parent_index(parent_index: list[int]) -> TreeNode | None:
@@ -582,21 +582,21 @@ else:
     raise AssertionError("disconnected cycle must be rejected")
 ```
 
-Ở đầu vào không hợp lệ `[-1,0,3,2]`, có gốc duy nhất là 0 và tổng số cạnh được chỉ ra vẫn bằng 3 với 4 nút, nhưng 2 và 3 trỏ qua lại, tạo **một chu trình tách rời**. Bài học: **đúng số cạnh và một gốc chưa đủ**; cần kiểm khả năng tới được toàn bộ nút và không lặp danh tính.
+In invalid input `[-1,0,3,2]`, there is a single root 0 and the indicated edge count is still 3 for 4 nodes, yet 2 and 3 point to each other, forming **a disconnected cycle**. Lesson: **right edge count and one root are not enough**; verify reachability of all nodes and no duplicate identity.
 
-Đoạn code trên là minh họa cho dữ liệu đầu vào hữu hạn; trong một API xử lý dữ liệu không tin cậy, kiểm tra đầu vào, giới hạn kích thước và xử lý lỗi nên được bổ sung theo yêu cầu hệ thống.
+The code above illustrates finite inputs; in an API handling untrusted data, add input validation, size limits, and error handling per system requirements.
 
-## 7. Danh sách con theo ID: cây như một danh sách kề đặc biệt
+## 7. Children Lists by ID: Trees as Specialized Adjacency Lists
 
-Thay vì tạo một đối tượng cho mỗi nút, có thể lưu:
+Instead of allocating an object per node, you can store:
 
 ```text
-value[i]    = dữ liệu của nút i
-parent[i]   = ID cha của nút i
-children[i] = danh sách ID con trực tiếp của nút i
+value[i]    = data of node i
+parent[i]   = parent ID of node i
+children[i] = list of direct child IDs of node i
 ```
 
-Ví dụ:
+Example:
 
 ```text
 i     parent[i]    children[i]
@@ -608,29 +608,29 @@ i     parent[i]    children[i]
 5        2           []
 ```
 
-Biểu diễn này tương tự **danh sách kề** (*adjacency list*) trong đồ thị, nhưng có ràng buộc mạnh hơn: hướng cạnh là cha → con, có một gốc, không chu trình, mọi nút không gốc có đúng một cạnh đi vào.
+This representation resembles a graph **adjacency list**, yet carries stronger constraints: edges are oriented parent → child, there is one root, no cycles, and every non-root node has one incoming edge.
 
-### 7.1. Khi nào phù hợp?
+### 7.1. When Is This Suitable?
 
-- Nút đã có **ID nguyên** ổn định và dữ liệu muốn được lưu theo mảng.
-- Cần duyệt từ gốc xuống và tra cứu cha trong `O(1)`.
-- Muốn giảm overhead mỗi đối tượng và có khả năng đặt dữ liệu trong những vùng nhớ liên tiếp.
-- Thường tính thuật toán trên cây mà không cần mỗi nút là một đối tượng mang phương thức riêng.
+- Nodes already have stable **integer IDs** and data is best kept in arrays.
+- Need top-down traversal and `O(1)` parent lookup.
+- Want to reduce per-object overhead and potentially place data in contiguous memory regions.
+- Typically running tree algorithms without needing each node to be an object with methods.
 
-Đánh đổi: khi xóa nút, có thể cần đổi ID hoặc giữ lỗ trống; khi nén lại mảng, phải cập nhật mọi tham chiếu bằng ID liên quan. Không nên vừa đổi vị trí trong mảng vừa coi ID đó bất biến nếu API không quy định một tầng ánh xạ riêng.
+Trade-off: deleting nodes may require renumbering IDs or leaving empty holes; when compacting arrays, all related ID references must be updated. Never mutate array positions while treating those IDs as immutable unless the API specifies a separate mapping layer.
 
-### 7.2. Con có thứ tự hay không?
+### 7.2. Are Children Ordered or Unordered?
 
-Nếu `children[i]` là một danh sách/mảng, thứ tự con được giữ theo thứ tự chèn hoặc quy ước xây dựng. Nếu `children[i]` là một tập hợp, không có thứ tự anh/chị/em được bảo đảm. Nếu ứng dụng cần con theo khóa riêng (chẳng hạn tên thư mục), có thể cân nhắc map `name → child` cho từng nút; điều đó làm thay đổi bộ nhớ và chi phí tra cứu/thêm/xóa.
+If `children[i]` is a list/array, child order is preserved by insertion or construction order. If `children[i]` is a set, no sibling order is guaranteed. If an application needs children keyed specifically (e.g., folder names), consider a per-node `name → child` map; that alters memory and lookup/insert/delete costs.
 
-Cần phân biệt **cấu trúc cây** với cấu trúc **lưu danh sách con**. Chọn mảng, danh sách liên kết hay bảng băm ở mỗi nút không thay đổi định nghĩa cây nhưng thay đổi hiệu năng của thao tác trên các con.
+Distinguish the **tree structure** from the structure **storing a children list**. Choosing arrays, linked lists, or hash tables per node does not change the tree definition, yet changes child-operation performance.
 
-## 8. Biểu diễn *first-child/next-sibling*
+## 8. First-Child / Next-Sibling Representation
 
-Nếu số con của mỗi nút biến thiên rất lớn, một phương án khác là mỗi nút chỉ giữ:
+When child counts vary widely, another option is storing only two fields per node:
 
-- `first_child`: con đầu tiên của nó, hoặc `null` nếu không có con;
-- `next_sibling`: anh/chị/em ngay sau nó trong danh sách con của cùng cha, hoặc `null` nếu là con cuối.
+- `first_child`: its first child, or `null` if childless;
+- `next_sibling`: the sibling immediately following it under the same parent, or `null` if it is the last child.
 
 ```text
           A
@@ -651,58 +651,58 @@ F.next_sibling ────────▶ null
 D.first_child ─────────▶ G
 ```
 
-Đây là biểu diễn **con đầu–anh/chị/em kế tiếp**, còn gọi là *left-child/right-sibling* (LCRS). Một cây có thể có vô số nhánh theo lý thuyết về bậc nút, nhưng với cách mã hóa này mỗi nút chỉ cần **hai liên kết chính** để lưu hướng đi xuống và đi ngang theo anh/chị/em.
+This is the **first-child/next-sibling** representation, also called *left-child/right-sibling* (LCRS). A tree can branch arbitrarily in node degree, yet with this encoding each node needs only **two main links** to store downward and lateral sibling steps.
 
-### 8.1. Bất biến của LCRS
+### 8.1. LCRS Invariants
 
-Với cây có thứ tự:
+For an ordered tree:
 
-1. `first_child(u)` trỏ tới con đầu tiên của `u` hoặc `null`.
-2. Từ `first_child(u)`, lần theo `next_sibling` phải gặp **đúng các con trực tiếp** của `u`, mỗi con một lần, theo thứ tự.
-3. Con cuối có `next_sibling=null`; không có vòng trong chuỗi anh/chị/em.
-4. Gốc không có anh/chị/em nên thường `root.next_sibling=null`.
-5. Mọi nút không gốc xuất hiện trong **đúng một chuỗi con** của một cha.
-6. Nếu còn lưu `parent`, mỗi con trong chuỗi của `u` phải có `parent=u`.
+1. `first_child(u)` points to `u`'s first child or `null`.
+2. From `first_child(u)`, following `next_sibling` visits **exactly the direct children** of `u`, once each, in order.
+3. The last child has `next_sibling=null`; there are no loops in the sibling chain.
+4. The root has no siblings, so typically `root.next_sibling=null`.
+5. Every non-root node appears in **exactly one child chain** of one parent.
+6. If `parent` is also stored, every child in `u`'s chain must have `parent=u`.
 
-### 8.2. Tính chi phí
+### 8.2. Cost Analysis
 
-| Thao tác | LCRS không lưu thêm chỉ mục |
+| Operation | LCRS without extra indices |
 |---|---|
-| Lấy con đầu | `O(1)` qua `first_child` |
-| Lấy anh/chị/em kế tiếp | `O(1)` qua `next_sibling` |
-| Liệt kê `k` con | `O(k)` |
-| Lấy con thứ `i` | `O(i)` do đi dọc chuỗi anh/chị/em |
-| Tìm con cuối để thêm cuối | `O(k)` nếu không lưu con cuối |
-| Thêm con ở đầu | `O(1)` khi nút mới hợp lệ |
-| Tìm cha nếu không có `parent` | Có thể `O(n)` bằng cách tìm từ gốc |
-| Xóa một con đã biết nhưng không biết con trước | Có thể `O(k)` để tìm con đứng trước |
+| Get first child | `O(1)` via `first_child` |
+| Get next sibling | `O(1)` via `next_sibling` |
+| List all `k` children | `O(k)` |
+| Get i-th child | `O(i)` walking the sibling chain |
+| Find last child to append at end | `O(k)` without stored last child |
+| Prepend child at front | `O(1)` when new node is valid |
+| Find parent without `parent` field | Potentially `O(n)` searching from root |
+| Remove a known child without knowing previous sibling | Potentially `O(k)` to find preceding sibling |
 
-Nếu lưu thêm trường `last_child` tại mỗi cha hoặc `parent` tại mỗi nút, một số thao tác nhanh hơn nhưng tốn thêm tham chiếu và phải cập nhật các bất biến mới.
+Storing an extra `last_child` field per parent or `parent` per node speeds up certain operations at the cost of extra references and updating additional invariants.
 
-### 8.3. LCRS không biến cây tổng quát thành “cây nhị phân có ý nghĩa trái/phải”
+### 8.3. LCRS Does Not Turn a General Tree into a "Left/Right Binary Tree"
 
-Ta có thể **mã hóa** cây nhiều nhánh bằng hai liên kết nhìn giống `left` và `right` của cây nhị phân, nhưng ý nghĩa khác:
+We can **encode** a multi-way tree with two links that look like `left` and `right` of a binary tree, yet their semantics differ:
 
 ```text
-left  = con đầu tiên
-right = anh/chị/em kế tiếp
+left  = first child
+right = next sibling
 ```
 
-Vì thế **right của nút không phải con phải trực tiếp của nút ấy** theo nghĩa cây nhị phân gốc. Nếu duyệt LCRS bằng thuật toán duyệt nhị phân thông thường mà không giải mã quan hệ, có thể nhận sai quan hệ cha–con và thứ tự mong muốn.
+Thus a node's **`right` is not a direct right child of that node** in the original tree sense. Traversing LCRS with standard binary tree algorithms without decoding the relationship can yield wrong parent–child relations and unintended orders.
 
-## 9. Cây nhị phân: liên kết con trái, con phải và cha
+## 9. Binary Trees: Left Child, Right Child, and Parent Links
 
-Trong **cây nhị phân**, mỗi nút có hai vị trí liên kết:
+In a **binary tree**, each node has two link positions:
 
 ```text
 Node:
     value
     left
     right
-    parent (có thể không lưu)
+    parent (optional)
 ```
 
-Ví dụ:
+Example:
 
 ```text
            8
@@ -712,21 +712,21 @@ Ví dụ:
            6  14
 ```
 
-Nút 3 có **con phải** 6 mà không có con trái. Việc biểu diễn `left=None` và `right=6` giữ được thông tin vị trí; lưu `children=[6]` đơn thuần không nói rõ 6 thuộc bên trái hay bên phải nếu không có quy ước khác.
+Node 3 has **right child** 6 and no left child. Representing `left=None` and `right=6` preserves positional information; storing simply `children=[6]` would fail to tell whether 6 belongs on the left or right without another convention.
 
-### 9.1. Các bất biến khi lưu thêm `parent`
+### 9.1. Invariants When Storing `parent`
 
-Với mỗi nút `u`:
+For every node `u`:
 
-- Nếu `u.left=v` thì `v.parent=u`.
-- Nếu `u.right=v` thì `v.parent=u`.
-- Không được để `u.left is u.right` trỏ cùng một nút khác `None`.
-- Gốc có `parent=None`; mọi nút khác gốc có đúng một cha.
-- Không có chu trình và mọi nút được quản lý đều tới được từ gốc.
+- If `u.left=v` then `v.parent=u`.
+- If `u.right=v` then `v.parent=u`.
+- Never let `u.left is u.right` point to the same non-`None` node.
+- Root has `parent=None`; every non-root node has one parent.
+- No cycles, and all managed nodes are reachable from the root.
 
-**Cây nhị phân thường** không tự có tính chất **cây tìm kiếm nhị phân (BST)** như `key(left)<key(root)<key(right)`. Thứ tự khóa là một **bất biến bổ sung** của BST. Tương tự, cấu trúc binary heap có tính chất ưu tiên theo quan hệ cha–con nhưng không phải mọi cây nhị phân đều là heap.
+A **plain binary tree** does not automatically possess **binary search tree (BST)** properties like `key(left)<key(root)<key(right)`. Key order is an **additional invariant** of BSTs. Likewise, binary heaps have parent–child priority properties, yet not every binary tree is a heap.
 
-### 9.2. Mã Python ngắn cho cây nhị phân
+### 9.2. Short Python Code for a Binary Tree
 
 ```python
 from dataclasses import dataclass
@@ -755,34 +755,34 @@ assert left.right is leaf
 assert leaf.parent is left
 ```
 
-Đoạn mã tạo cây trực tiếp để minh họa liên kết; trong thư viện thực, nên dùng phương thức `set_left`/`set_right` có kiểm tra trước để tránh vô tình gán một nút đã có cha hoặc tạo chu trình.
+The snippet builds the tree directly to illustrate links; in a real library, use `set_left`/`set_right` methods with pre-checks to prevent accidentally assigning an already-parented node or creating a cycle.
 
-### 9.3. Khi nào nên dùng nút nhị phân thay vì danh sách con?
+### 9.3. When to Use Binary Nodes Instead of Children Lists?
 
-- Khi bài toán **quy định vị trí trái/phải**, ví dụ cây biểu thức nhị phân hoặc BST.
-- Khi số vị trí con cố định là hai và cần truy cập hai vị trí trong `O(1)`.
-- Khi cần một trong các bất biến bổ sung như thứ tự BST hoặc heap.
+- When the problem **specifies left/right positions**, such as binary expression trees or BSTs.
+- When child positions are fixed at two and `O(1)` access to both slots is needed.
+- When an extra invariant like BST ordering or heap property is required.
 
-Một danh sách con tổng quát cho phép bậc nút tùy ý. Một cây nhị phân cần bảo toàn **hai vai trò con cụ thể**, dù một vị trí đang rỗng.
+A general children list allows arbitrary node degrees. A binary tree preserves **two specific child roles**, even when one slot is empty.
 
-## 10. Quyền sở hữu và vòng tham chiếu trong bộ nhớ
+## 10. Ownership and Reference Cycles in Memory
 
-Khi lưu cả `parent` và `children`, về mặt cấu trúc đối tượng sẽ xuất hiện đường tham chiếu hai chiều:
+When storing both `parent` and `children`, bidirectional reference paths appear in the object graph:
 
 ```text
-parent.children chứa child
-child.parent trỏ ngược về parent
+parent.children holds child
+child.parent points back to parent
 ```
 
-Điều này **không phải chu trình của quan hệ cha → con** theo định nghĩa toán học: chu trình chỉ xuất hiện nếu đi **theo cạnh cha → con** lại quay về một nút cũ. Nhưng các tham chiếu đối tượng theo cả hai chiều vẫn tạo ra một **vòng tham chiếu** trong đồ thị đối tượng, có thể ảnh hưởng đến cách quản lý bộ nhớ của một số ngôn ngữ.
+This is **not a cycle in the parent → child relation** mathematically: a cycle only arises if following **parent → child edges** leads back to an earlier node. Yet bidirectional object references still form a **reference cycle** in the object graph, which can affect memory management in some languages.
 
 ### 10.1. Python
 
-Python có cơ chế quản lý bộ nhớ có thể thu gom nhiều chu trình tham chiếu khi không còn tham chiếu ngoài, nhưng không nên giả định rằng **tháo liên kết đồng nghĩa lập tức giải phóng toàn bộ cây con**. Nếu caller còn giữ một nút, các nút tới được từ đó vẫn có thể tồn tại.
+Python's memory manager can collect many reference cycles once no external references remain, yet never assume **detaching a link immediately frees the entire subtree**. If a caller still holds a node, nodes reachable from it can stay alive.
 
-### 10.2. C++: phân biệt sở hữu và tham chiếu ngược
+### 10.2. C++: Separating Ownership from Back-References
 
-Một thiết kế có thể cho **cha sở hữu con** qua `std::unique_ptr` và con lưu `Node* parent` **không sở hữu**. Điều này tránh vòng sở hữu giữa cha và con.
+One design lets **parents own children** via `std::unique_ptr` while children hold a **non-owning** `Node* parent`. This avoids mutual ownership cycles between parent and child.
 
 ```cpp
 #include <cassert>
@@ -793,7 +793,7 @@ Một thiết kế có thể cho **cha sở hữu con** qua `std::unique_ptr` v�
 
 struct Node {
     std::string value;
-    Node* parent = nullptr;  // tham chiếu ngược, không sở hữu
+    Node* parent = nullptr;  // back-reference, non-owning
     std::vector<std::unique_ptr<Node>> children;
 
     explicit Node(std::string v) : value(std::move(v)) {}
@@ -820,117 +820,117 @@ int main() {
 }
 ```
 
-Trong mô hình này, `std::vector<std::unique_ptr<Node>>` có thể cấp lại vùng chứa **các smart pointer**, nhưng bản thân các đối tượng `Node` mà `unique_ptr` sở hữu vẫn ở vị trí riêng; tham chiếu tới nút có thể tiếp tục hợp lệ **miễn là nút chưa bị xóa hoặc hủy**. Khi gỡ một `unique_ptr` sở hữu cây con, các con có thể bị hủy; mọi `Node*` ở bên ngoài trỏ vào phần bị hủy trở nên không hợp lệ.
+In this model, `std::vector<std::unique_ptr<Node>>` may reallocate the buffer of **smart pointers**, yet the heap-allocated `Node` objects owned by `unique_ptr` remain at their own addresses; references to nodes stay valid **as long as the nodes are not erased or destroyed**. Removing a `unique_ptr` owning a subtree can destroy its children; any external `Node*` pointing into the destroyed portion becomes invalid.
 
-**Không nên** dùng `shared_ptr` theo cả chiều cha→con và con→cha một cách không suy nghĩ: vòng sở hữu mạnh có thể giữ các đối tượng không được giải phóng khi không còn chủ sở hữu bên ngoài. Nếu thực sự cần sở hữu chia sẻ, một hướng thường phải dùng tham chiếu yếu như `weak_ptr` và hợp đồng vòng đời rõ ràng.
+**Avoid** using `shared_ptr` in both parent→child and child→parent directions carelessly: strong reference cycles can keep objects uncollected when no external owner remains. If shared ownership is truly needed, one direction usually uses a weak reference like `weak_ptr` with an explicit lifetime contract.
 
-## 11. Chi phí bộ nhớ của các cách biểu diễn
+## 11. Memory Cost of Representations
 
-Gọi `n` là số nút và `e=n-1` là số cạnh của một cây không rỗng. Các cách biểu diễn thường có tổng bộ nhớ **`Θ(n)`** theo số nút, nhưng hằng số rất khác nhau.
+Let `n` be node count and `e=n-1` be edge count of a non-empty tree. Representations typically use **`Θ(n)`** total memory in node count, yet constant factors vary widely.
 
-| Biểu diễn | Phần liên kết lưu trữ | Đánh đổi đáng chú ý |
+| Representation | Stored link portion | Notable trade-offs |
 |---|---|---|
-| **Chỉ mảng cha** | Một ID cha cho mỗi nút, khoảng `n` ID | Gọn, đi lên nhanh; tìm mọi con mất `O(n)` nếu không có chỉ mục |
-| **Danh sách con theo ID** | Một danh sách con/nút và tổng `n-1` ID con | Duyệt xuống tốt; muốn đi lên cần thêm parent |
-| **Nút có `parent` + `children`** | Một tham chiếu cha/nút, một danh sách con/nút và tổng `n-1` tham chiếu con | Hai chiều thuận tiện, overhead đối tượng/list |
-| **LCRS không parent** | Hai tham chiếu `first_child` và `next_sibling`/nút | Số trường liên kết cố định, con thứ `i` phải đi qua sibling |
-| **Nút nhị phân `left/right`** | Hai vị trí con/nút; tùy chọn một parent | Phù hợp đúng hai vị trí trái/phải |
-| **Mảng `k` vị trí con cố định** | `k` vị trí cho mỗi nút | Truy cập vị trí nhanh nhưng phí slot null nếu cây thưa |
+| **Parent array only** | One parent ID per node, ~`n` IDs | Compact, fast upward walk; finding all children takes `O(n)` without an index |
+| **Children lists by ID** | One children list/node and `n-1` child IDs total | Good downward traversal; walking up needs `parent` |
+| **Node with `parent` + `children`** | One parent ref/node, one children list/node, `n-1` child refs total | Convenient both ways, object/list overhead |
+| **LCRS without parent** | Two refs `first_child` and `next_sibling`/node | Fixed link fields, i-th child walks sibling chain |
+| **Binary node `left/right`** | Two child slots/node; optional parent | Fits exact left/right positions |
+| **Fixed `k`-ary child array** | `k` slots per node | Fast indexed slot access, wastes null slots on sparse trees |
 
-**Không được suy từ ký hiệu `Θ(n)` rằng các biểu diễn dùng cùng số byte.** Một tham chiếu, ID nguyên, đối tượng Python, vector rỗng, hoặc node cấp phát riêng có chi phí khác nhau tùy runtime và môi trường.
+**Do not infer from `Θ(n)` notation that representations use the same byte count.** References, integer IDs, Python objects, empty vectors, or separately allocated nodes carry very different costs across runtimes and environments.
 
-Nếu mỗi nút có nhiều metadata (nhãn, trọng số, dấu thăm, khoảng thời gian, chiều cao...), hãy tách **bộ nhớ dữ liệu** khỏi **bộ nhớ liên kết** khi so sánh.
+If each node holds rich metadata (labels, weights, visit flags, timestamps, heights...), separate **data memory** from **link memory** when comparing.
 
-### 11.1. Tính cục bộ bộ nhớ (*cache locality*)
+### 11.1. Cache Locality
 
-Mảng cha hoặc những mảng ID liên tiếp có thể thuận lợi cho việc quét toàn bộ cấu trúc. Cây các đối tượng cấp phát riêng có thể dẫn tới nhiều phép truy cập bộ nhớ rời rạc khi lần theo `parent` hoặc `children`.
+Parent arrays or contiguous ID arrays can favor full-structure scans. Trees of separately allocated objects can cause scattered memory accesses when chasing `parent` or `children`.
 
-Tuy nhiên, locality không chỉ phụ thuộc một từ “mảng” hay “con trỏ”; nó còn phụ thuộc cách cấp phát, kích thước nút, thứ tự duyệt và mức độ sử dụng dữ liệu. Một mảng con `children` lưu liên tiếp các **tham chiếu**, nhưng các **đối tượng con** vẫn có thể nằm rải rác trong bộ nhớ.
+However, locality does not depend solely on the words "array" or "pointer"; it also depends on allocator behavior, node size, traversal order, and data access patterns. A `children` array stores **references** contiguously, yet the **child objects** themselves can still live scattered across memory.
 
-## 12. Bảng độ phức tạp theo thao tác
+## 12. Complexity Table by Operation
 
-Giả định cây có `n` nút, chiều cao `h`, nút `u` có `k=degree(u)` con, và thao tác đọc/ghi một tham chiếu có chi phí hằng số. Mảng danh sách con dùng mảng động với append cuối `O(1)` khấu hao; không tính chi phí sao chép dữ liệu giá trị lớn.
+Assume a tree with `n` nodes, height `h`, node `u` having `k=degree(u)` children, and constant-time reference reads/writes. Children lists use dynamic arrays with `O(1)` amortized append; large value copy costs are excluded.
 
-| Thao tác | `parent + children list` | Chỉ mảng `parent[i]` | LCRS `first_child/next_sibling` |
+| Operation | `parent + children list` | `parent[i]` array only | LCRS `first_child/next_sibling` |
 |---|---|---|---|
-| Tìm cha của nút đã biết | `O(1)` | `O(1)` | `O(n)` xấu nhất nếu không thêm parent |
-| Lấy con đầu | `O(1)` nếu còn con | `O(n)` để quét | `O(1)` |
-| Liệt kê tất cả `k` con | `O(k)` | `O(n)` | `O(k)` |
-| Lấy con thứ `i` | `O(1)` nếu list và `i` hợp lệ | `O(n)` để quét/chọn | `O(i)` |
-| Thêm lá vào cuối danh sách con | `O(1)` khấu hao | `O(1)` nếu ID mới/chỗ chứa có sẵn | `O(k)` nếu phải tìm anh/chị/em cuối |
-| Tách một con đã biết khỏi cha | `O(k)` nếu `children` là list | Gán lại cha `O(1)` nhưng thành rừng/đổi root | `O(k)` nếu cần tìm sibling trước |
-| Đi từ nút về gốc | `O(depth)≤O(h)` | `O(depth)≤O(h)` | Có thể `O(n)` hoặc hơn nếu phải tìm cha từng bước |
-| Duyệt toàn cây | `O(n)` | `O(n)` sau khi xây `children`; nếu quét parent cho mỗi nút có thể `O(n²)` | `O(n)` |
-| Tìm nút theo nhãn không có chỉ mục | `O(n)` | `O(n)` | `O(n)` |
-| Bộ nhớ liên kết tổng | `O(n)` | `O(n)` | `O(n)` |
+| Find parent of known node | `O(1)` | `O(1)` | `O(n)` worst case without extra parent |
+| Get first child | `O(1)` if children exist | `O(n)` to scan | `O(1)` |
+| List all `k` children | `O(k)` | `O(n)` | `O(k)` |
+| Get i-th child | `O(1)` if list and `i` valid | `O(n)` to scan/pick | `O(i)` |
+| Append leaf at end of children | `O(1)` amortized | `O(1)` if new ID/slot available | `O(k)` if finding last sibling |
+| Detach known child from parent | `O(k)` if `children` is a list | Reassign parent `O(1)` yet creates forest/new root | `O(k)` if finding previous sibling |
+| Walk from node to root | `O(depth)≤O(h)` | `O(depth)≤O(h)` | Can be `O(n)` or worse if searching parent each step |
+| Traverse entire tree | `O(n)` | `O(n)` after building `children`; scanning parent per node can be `O(n²)` | `O(n)` |
+| Find node by label without index | `O(n)` | `O(n)` | `O(n)` |
+| Total link memory | `O(n)` | `O(n)` | `O(n)` |
 
-**Lưu ý cách đọc bảng:** “Tách con” trong mảng cha chỉ sửa `parent[i]` nhanh về mặt vật lý nhưng có thể tạo ra **hai gốc**, do đó không còn là một cây đơn gốc nếu không có hợp đồng mới. Nếu bài toán yêu cầu xóa và giải phóng toàn bộ cây con, còn phải duyệt qua các nút bị xóa hoặc cập nhật hệ thống quản lý dung lượng.
+**How to read this table:** "Detaching a child" in a parent array only edits `parent[i]` fast physically yet may produce **two roots**, leaving it no longer a single-rooted tree without a new contract. If the problem requires deleting and freeing the entire subtree, you must also traverse deleted nodes or update capacity tracking.
 
-### 12.1. DFS, BFS và bộ nhớ phụ
+### 12.1. DFS, BFS, and Auxiliary Space
 
-Trong một cây đúng với `n` nút:
+In a valid `n`-node tree:
 
-- **DFS đệ quy** duyệt từng nút/cạnh một lần: `O(n)` thời gian, call stack `O(h)`.
-- **DFS tường minh** dùng stack chứa những nút đang chờ: `O(n)` thời gian, stack có thể lên tới `O(n)` với cây tổng quát có nút rất nhiều con (ví dụ cây hình sao).
-- **DFS tường minh dùng frame giữ iterator của mỗi nút đang đi sâu** có thể chỉ cần `O(h)` frame, đổi lại code phức tạp hơn.
-- **BFS** dùng queue: `O(n)` thời gian và có thể cần `O(w)` bộ nhớ phụ, với `w` là độ rộng lớn nhất theo mức.
+- **Recursive DFS** visits each node/edge once: `O(n)` time, `O(h)` call stack.
+- **Explicit-stack DFS** pushing pending nodes: `O(n)` time, stack can grow to `O(n)` on general trees with high-degree nodes (e.g., star trees).
+- **Explicit-stack DFS holding frame iterators for each active path node** can need only `O(h)` frames, trading off slightly more complex code.
+- **BFS** using a queue: `O(n)` time and potentially `O(w)` auxiliary space, where `w` is maximum level width.
 
-Không được mặc định mọi DFS tường minh luôn dùng `O(h)` chỗ: dạng stack chứa **toàn bộ anh/chị/em chưa thăm** như hàm `preorder` ở trên có thể dùng `O(n)` ở cây có một nút với `n-1` con.
+Do not assume every explicit-stack DFS uses `O(h)` space: a stack pushing **all unvisited siblings** like `preorder` above can use `O(n)` on a node with `n-1` children.
 
-### 12.2. Khi có chỉ mục theo giá trị
+### 12.2. When Indexing by Value
 
-Nếu thường hỏi “tìm nút có ID `x`”, có thể bổ sung một bảng băm `id → node`. Việc tìm theo ID có thể đạt `O(1)` kỳ vọng dưới giả định băm phù hợp, nhưng cần:
+If frequently querying "find node with ID `x`", add an `id → node` hash map. ID lookup can reach `O(1)` expected time under good hashing assumptions, provided:
 
-- ID duy nhất và ổn định;
-- thêm/xóa nút phải cập nhật cả chỉ mục;
-- bộ nhớ tăng theo số nút;
-- không coi tìm theo ID là `O(1)` **xấu nhất** nếu chỉ mục là hash map thông thường.
+- IDs are unique and stable;
+- inserting/deleting nodes updates the index too;
+- memory grows with node count;
+- ID lookup is not claimed as `O(1)` **worst case** for a standard hash map.
 
-Đây là ví dụ dùng kết hợp **cây** và **bảng băm** để đạt các thao tác mà một trong hai cấu trúc riêng lẻ không thực hiện tối ưu.
+This illustrates combining a **tree** and a **hash table** to support operations neither handles optimally alone.
 
-## 13. Cây có gốc khác đồ thị tổng quát ở điểm nào?
+## 13. How Do Rooted Trees Differ from General Graphs?
 
-Một cây có gốc là một trường hợp đặc biệt của đồ thị: có đúng một đường đơn vô hướng từ gốc đến mỗi nút, và chọn hướng cha → con tạo quan hệ phân cấp rõ ràng.
+A rooted tree is a special graph: there is a unique undirected simple path from the root to every node, and choosing parent → child orientation creates a clear hierarchy.
 
-Ở đồ thị tổng quát, một đỉnh có thể có **nhiều cạnh đi vào**, tồn tại nhiều đường khác nhau từ một đỉnh đến đỉnh khác, và có chu trình. Chỉ giữ một `parent` cho mỗi đỉnh khi duyệt DFS/BFS là đang xây dựng **một cây duyệt** (*traversal tree*), không phải lưu mọi cạnh của đồ thị gốc.
+In a general graph, a vertex can have **multiple incoming edges**, multiple distinct paths between vertices, and cycles. Keeping only one `parent` per vertex during DFS/BFS constructs a **traversal tree**, rather than storing every edge of the original graph.
 
-Ví dụ:
+Example:
 
 ```text
-Đồ thị:
+Graph:
 A → B
 A → C
 B → D
 C → D
 
-D có hai đường từ A:
+D has two paths from A:
 A → B → D
 A → C → D
 ```
 
-Nếu buộc `D` có đúng một cha trong cây duyệt, phải chọn **B hoặc C**, không thể biểu diễn **cả hai cạnh tới D** bằng một cấu trúc cây đơn giản mà vẫn giữ bất biến đúng một cha.
+If forcing `D` to have a single parent in a traversal tree, you must pick **B or C**, and cannot represent **both edges into D** in a simple tree while keeping the single-parent invariant.
 
-Với đồ thị có chu trình, DFS/BFS thường dùng tập `visited` để tránh lặp; trong cây hợp lệ, ta có thể duyệt con không cần visited vì bất biến đã loại bỏ chu trình và chia sẻ nút.
+On cyclic graphs, DFS/BFS typically uses a `visited` set to avoid loops; on valid trees, you can traverse downward without `visited` because invariants exclude cycles and node sharing.
 
-## 14. Ứng dụng và lựa chọn biểu diễn
+## 14. Applications and Choosing a Representation
 
-### 14.1. Cây thư mục
+### 14.1. Directory Trees
 
-Một thư mục lưu danh sách mục con; mỗi mục biết thư mục cha giúp đi lên và tính đường dẫn. Nếu cần tra nhanh một tên con, có thể dùng `dict[name] → child` thay vì quét list.
+A directory stores a list of child items; each item knowing its parent directory helps walk upward and construct paths. For fast child lookup by name, use `dict[name] → child` instead of scanning a list.
 
-- Nếu tên trong cùng thư mục phải duy nhất, đó là **bất biến nghiệp vụ** bổ sung; không phải quy tắc của mọi cây.
-- Di chuyển thư mục phải ngăn việc chuyển một thư mục vào chính cây con của nó.
-- Đổi tên thư mục cần cập nhật chỉ mục tên nếu có.
+- Requiring unique names within a directory is an extra **domain invariant**, not a rule of all trees.
+- Moving a directory must prevent moving a directory into its own subtree.
+- Renaming a directory must update any name index.
 
-### 14.2. Cây DOM hoặc cấu trúc giao diện
+### 14.2. DOM Trees or UI Hierarchies
 
-Một nút giao diện có thể có nhiều thành phần con có **thứ tự**. Trường `parent` thuận tiện khi xử lý sự kiện từ nút con đi lên; danh sách `children` thuận tiện khi render từ gốc xuống.
+A UI node can have multiple **ordered** child components. A `parent` field helps bubble events upward from child nodes; a `children` list helps render top-down from the root.
 
-Phải xác định liệu một thành phần có thể thuộc nhiều cha hay không. Nếu framework cho phép một đối tượng được tái sử dụng ở nhiều vị trí bằng cơ chế đặc biệt, đó có thể là **mô hình khác** với cây nút vật lý một cha.
+Clarify whether a component can belong to multiple parents. If a framework lets an object be reused across positions via special mechanisms, that may follow a **different model** than a single-parent physical node tree.
 
-### 14.3. Cây biểu thức
+### 14.3. Expression Trees
 
-Biểu thức `(a+b)×c` có thể có:
+Expression `(a+b)×c` can look like:
 
 ```text
          ×
@@ -940,104 +940,104 @@ Biểu thức `(a+b)×c` có thể có:
      a   b
 ```
 
-Đây là cây nhị phân có vị trí trái/phải rõ. Duyệt hậu tự cho `a,b,+,c,×`, thuận tiện khi tính giá trị. Không phải cây biểu thức nào cũng có đúng hai con ở mọi nút: toán tử một ngôi, biến và hằng số có thể có bậc khác nhau.
+This is a binary tree with clear left/right positions. Postorder gives `a,b,+,c,×`, convenient for evaluation. Not every expression tree has two children at every node: unary operators, variables, and constants can have different degrees.
 
-### 14.4. Cây tìm kiếm và heap
+### 14.4. Search Trees and Heaps
 
-- **BST:** bổ sung bất biến thứ tự theo khóa trên các cây con trái/phải. Có thể lưu `left/right/parent`, cần thêm cơ chế cân bằng nếu muốn cận `O(log n)` xấu nhất cho tìm/chèn/xóa.
-- **Binary heap đầy đủ gần như hoàn chỉnh:** thường lưu **bằng mảng** thay vì đối tượng liên kết; với chỉ số gốc `0`, cha của `i>0` là `(i-1)//2`, con trái `2i+1`, con phải `2i+2` nếu còn trong mảng. Đây là ví dụ cây có thể được biểu diễn **ngầm bằng chỉ số**, không cần con trỏ cha–con.
-- **Cây tổng quát nhiều nhánh:** danh sách `children` hoặc LCRS thuận lợi hơn việc cưỡng ép hai vị trí trái/phải có ý nghĩa khác.
+- **BST:** adds a key-ordering invariant across left/right subtrees. Can store `left/right/parent`, requiring a balancing mechanism for `O(log n)` worst-case search/insert/delete bounds.
+- **Nearly full complete binary heap:** usually stored **in an array** instead of linked objects; with root at index `0`, parent of `i>0` is `(i-1)//2`, left child `2i+1`, right child `2i+2` if within bounds. This is an example of a tree represented **implicitly by indices**, needing no parent–child pointers.
+- **High-branching general trees:** `children` lists or LCRS work better than forcing two left/right slots with different semantics.
 
-### 14.5. Cây quyết định cấu trúc một tài liệu
+### 14.5. Document Structure Trees
 
-Một tài liệu có phần, mục, tiểu mục. Biểu diễn parent + children rất tự nhiên: đi lên để tính đường dẫn mục lục, đi xuống để xuất nội dung theo thứ tự. Nếu cần liên kết tham chiếu chéo giữa hai mục ở hai nhánh, những liên kết ấy là **cạnh phụ**, không nên trộn vào `children` rồi làm một nút có hai cha.
+A document has parts, sections, and subsections. Parent + children is very natural: walk up for breadcrumb paths, walk down to export content in order. If cross-references between sections in different branches are needed, treat them as **auxiliary edges** rather than mixing them into `children` and giving a node two parents.
 
-## 15. Lỗi thường gặp và cách tránh
+## 15. Common Errors and How to Avoid Them
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Error | Consequence | Prevention |
 |---|---|---|
-| Một nút xuất hiện trong hai danh sách con khác nhau | Nút có hai cha logic; không còn là cây | Kiểm tra quyền sở hữu và cha hiện tại trước khi gắn |
-| Quên sửa `child.parent` khi thêm/xóa | Hai chiều không nhất quán | Dùng API attach/detach chung |
-| Gắn một tổ tiên làm con của hậu duệ | Tạo chu trình, duyệt có thể không kết thúc | Đi từ cha mới lên gốc kiểm tra có gặp nút cần chuyển |
-| So sánh nút chỉ theo `value` | Hai nút có nhãn giống nhau bị nhầm thành một | Dùng danh tính đối tượng/ID bất biến |
-| Coi `root=None` như một nút thật | Truy cập thuộc tính của null | Xử lý trường hợp cây rỗng riêng |
-| Gọi mọi nút không có con là “nút trong” | Sai định nghĩa | Nút không có con là **lá** |
-| Nhầm `depth` và `height` | Tính sai số cạnh và giới hạn stack | Định nghĩa rõ: depth từ gốc; height tới lá xa nhất |
-| Kiểm chỉ `n-1` cạnh rồi kết luận là cây | Có thể có chu trình tách rời/thiếu reachability | Kiểm thêm gốc duy nhất, chu trình và tới được |
-| Chỉ lưu parent nhưng quên chi phí tìm con | Phải quét toàn mảng mỗi lần tìm con | Dựng `children` hoặc chỉ mục phụ nếu truy cập xuống thường xuyên |
-| Dùng LCRS mà đọc `next_sibling` như con phải | Mất ý nghĩa quan hệ cha–con | Duyệt chuỗi sibling để liệt kê các con của một cha |
-| Xóa nút mà không xét cây con của nó | Rò rỉ dữ liệu logic hoặc mất tham chiếu | Quy định rõ xóa nút, tháo cây con hay chuyển con lên cha |
-| Giữ con trỏ tới nút bị hủy | Truy cập bộ nhớ không hợp lệ trong ngôn ngữ quản lý thủ công | Thiết kế quyền sở hữu/vòng đời rõ |
-| Mặc định mọi DFS dùng `O(h)` bộ nhớ | Stack pending siblings có thể đạt `O(n)` | Phân tích biểu diễn stack cụ thể |
-| Xem cây có mọi nút nhiều nhất hai con là BST | BST còn đòi bất biến thứ tự khóa | Phân biệt cây nhị phân, BST và heap |
-| Cho rằng hai hướng tham chiếu là chu trình cây | Nhầm đối tượng tham chiếu với cạnh cha→con | Kiểm chu trình theo đúng hướng quan hệ đang mô hình hóa |
+| Same node appears in two different children lists | Node has two logical parents; no longer a tree | Check ownership and current parent before attaching |
+| Forgetting to update `child.parent` on add/remove | Bidirectional mismatch | Use shared attach/detach APIs |
+| Attaching an ancestor as a child of a descendant | Creates a cycle; traversals can hang | Walk from new parent up to root checking for moved node |
+| Comparing nodes by `value` only | Two nodes with same label get conflated | Use object identity or immutable IDs |
+| Treating `root=None` like a real node | Null attribute access crash | Handle empty tree case separately |
+| Calling childless nodes "internal nodes" | Wrong definition | Childless nodes are **leaves** |
+| Confusing `depth` and `height` | Wrong edge counts and stack bounds | Define clearly: depth from root; height to farthest leaf |
+| Checking only `n-1` edges to conclude a tree | Can miss disconnected cycles or unreachability | Also check unique root, acyclicity, and reachability |
+| Storing only parent while forgetting child-lookup cost | Full array scan per child query | Build `children` or secondary index if downward queries are frequent |
+| Using LCRS and reading `next_sibling` as right child | Loses parent–child meaning | Follow sibling chain to list children of one parent |
+| Deleting a node without accounting for its subtree | Logical leaks or dangling refs | Specify node deletion, subtree detachment, or child promotion |
+| Keeping pointers to destroyed nodes | Invalid memory access in manual-memory languages | Design clear ownership/lifetimes |
+| Assuming every DFS uses `O(h)` space | Pending-siblings stack can reach `O(n)` | Analyze the specific stack representation |
+| Assuming any tree with ≤2 children per node is a BST | BSTs also require key-order invariants | Distinguish binary trees, BSTs, and heaps |
+| Mistaking bidirectional object references for tree cycles | Confuses memory refs with parent→child edges | Check cycles along the modeled edge direction only |
 
-## 16. Câu hỏi tự luyện và gợi ý
+## 16. Practice Questions and Hints
 
-**Bài 1 — Xác định quan hệ.** Với cây `A` có các con `B,C,D`; `B` có `E,F`; `C` có `G`. Hãy cho biết cha của `G`, anh/chị/em của `C`, số nút lá, độ sâu của `F` và chiều cao của `A` theo số cạnh.
+**Exercise 1 — Identifying Relationships.** Given tree `A` with children `B,C,D`; `B` with `E,F`; `C` with `G`. State the parent of `G`, siblings of `C`, leaf count, depth of `F`, and height of `A` in edges.
 
-*Gợi ý:* `parent(G)=C`; anh/chị/em của C là B và D; lá là D,E,F,G (4 nút); depth(F)=2; height(A)=2.
+*Hint:* `parent(G)=C`; siblings of C are B and D; leaves are D,E,F,G (4 nodes); depth(F)=2; height(A)=2.
 
-**Bài 2 — Số cạnh.** Một cây có gốc chứa 150 nút. Nó có bao nhiêu cạnh cha–con? Vì sao số cạnh đó **chưa đủ** để xác nhận một dữ liệu đầu vào là cây?
+**Exercise 2 — Edge Count.** A rooted tree contains 150 nodes. How many parent–child edges does it have? Why is that edge count **not enough** to confirm input data is a tree?
 
-*Gợi ý:* `149` cạnh; vẫn cần tính liên thông từ gốc, không chu trình và cha duy nhất.
+*Hint:* `149` edges; you still need connectivity from root, acyclicity, and unique parents.
 
-**Bài 3 — Mảng cha.** Cho `parent=[-1,0,0,1,1,2]`. Viết `children[i]` của mỗi nút và nêu thứ tự duyệt tiền tự nếu con được xếp theo chỉ số tăng.
+**Exercise 3 — Parent Array.** Given `parent=[-1,0,0,1,1,2]`. Write `children[i]` for each node and give the preorder sequence if children are sorted by increasing index.
 
-*Gợi ý:* `children=[[1,2],[3,4],[5],[],[],[]]`; preorder `0,1,3,4,2,5`.
+*Hint:* `children=[[1,2],[3,4],[5],[],[],[]]`; preorder `0,1,3,4,2,5`.
 
-**Bài 4 — Dữ liệu sai.** Mảng cha `[-1,0,3,2]` có đúng một root và đúng `n-1` cạnh được chỉ ra. Vì sao vẫn không phải một cây có gốc hợp lệ?
+**Exercise 4 — Invalid Data.** Parent array `[-1,0,3,2]` indicates one root and `n-1` edges. Why is it still not a valid rooted tree?
 
-*Gợi ý:* Nút 2 và 3 tạo chu trình riêng; từ gốc 0 không tới được chúng.
+*Hint:* Nodes 2 and 3 form an isolated cycle; they are unreachable from root 0.
 
-**Bài 5 — Bất biến liên kết.** Một lập trình viên thêm nút `X` vào `B.children` nhưng không đặt `X.parent=B`. Bất biến nào bị phá? Một lượt duyệt xuống từ gốc có nhất thiết phát hiện ngay lỗi không?
+**Exercise 5 — Link Invariants.** A programmer appends `X` to `B.children` without setting `X.parent=B`. Which invariant is broken? Will a downward traversal from the root necessarily catch the bug immediately?
 
-*Gợi ý:* Bất biến hai chiều bị hỏng. Duyệt xuôi đơn thuần có thể vẫn thấy X; bộ kiểm tra đối chiếu cha–con sẽ phát hiện.
+*Hint:* Bidirectional link invariant is broken. A simple downward traversal may still see X; a parent–child consistency validator catches it.
 
-**Bài 6 — Ngăn chu trình.** Cho đường cha–con `A→C→G`. Vì sao không được đặt `G.children.append(A)`? Kiểm tra nào có thể thực hiện trước khi chuyển cây con?
+**Exercise 6 — Preventing Cycles.** Given parent–child path `A→C→G`. Why is `G.children.append(A)` forbidden? What check can be run before moving a subtree?
 
-*Gợi ý:* A là tổ tiên của G; đi từ cha mới G lên theo `parent` sẽ gặp A, nên phải từ chối.
+*Hint:* A is an ancestor of G; walking from new parent G up along `parent` hits A, so it must be rejected.
 
-**Bài 7 — Chi phí tìm con.** Vì sao mảng cha cho phép lấy cha của nút `i` trong `O(1)` nhưng muốn liệt kê toàn bộ con của `u` có thể tốn `O(n)`?
+**Exercise 7 — Child Lookup Cost.** Why does a parent array give `O(1)` parent lookup for node `i`, yet listing all children of `u` can take `O(n)`?
 
-*Gợi ý:* Mảng chỉ đánh chỉ số theo **nút con**, không lập chỉ mục ngược từ cha tới danh sách con; phải quét tìm các chỉ số có `parent[i]==u`.
+*Hint:* The array indexes by **child node**, with no reverse index from parent to children; you must scan for all indices where `parent[i]==u`.
 
-**Bài 8 — LCRS.** Một nút `A` có ba con theo thứ tự `B,C,D`. Trong LCRS, `A.first_child` và `B.next_sibling`, `C.next_sibling`, `D.next_sibling` trỏ tới đâu?
+**Exercise 8 — LCRS.** Node `A` has three children in order `B,C,D`. In LCRS, where do `A.first_child`, `B.next_sibling`, `C.next_sibling`, and `D.next_sibling` point?
 
-*Gợi ý:* Lần lượt là B, C, D và null.
+*Hint:* Respectively B, C, D, and null.
 
-**Bài 9 — Cây nhị phân.** Nút `P` chỉ có một con và con đó là **con phải** `Q`. Vì sao biểu diễn `children=[Q]` có thể không đủ nếu không có quy ước bổ sung?
+**Exercise 9 — Binary Trees.** Node `P` has only one child, **right child** `Q`. Why can representing `children=[Q]` be insufficient without extra convention?
 
-*Gợi ý:* Không còn biết Q là con trái hay con phải. Dùng hai trường `left/right` với vị trí rỗng rõ ràng.
+*Hint:* It loses whether Q is the left or right child. Use `left/right` fields with explicit empty slots.
 
-**Bài 10 — DFS và bộ nhớ.** Một cây hình sao có gốc và 10.000 lá. Với DFS dùng một stack push **tất cả** con rồi pop, stack có thể lớn bao nhiêu? Với DFS dùng frame giữ iterator trên nhánh hiện tại thì khác ra sao?
+**Exercise 10 — DFS and Memory.** A star tree has a root and 10,000 leaves. With DFS using a stack pushing **all** children then popping, how large can the stack grow? How does frame-based DFS storing an iterator on the active path differ?
 
-*Gợi ý:* Cách push toàn bộ con có thể dùng `Θ(n)` phần tử chờ. Cách giữ iterator theo khung lời gọi chỉ cần `O(h)` frame (ở đây `h=1`), nếu mỗi frame giữ tham chiếu tới danh sách con và chỉ số tiếp theo.
+*Hint:* Pushing all children can hold `Θ(n)` pending items. Keeping an iterator per call frame needs only `O(h)` frames (here `h=1`), if each frame stores a reference to the children list and next index.
 
-**Bài 11 — Tháo cây con.** Cây có 20 nút, một cây con gốc `X` có 7 nút. Sau khi tách X thành một cây riêng, số nút mỗi cây là bao nhiêu? Thay một liên kết cha–con đã đủ để cập nhật biến `size` của hai cây chưa?
+**Exercise 11 — Detaching a Subtree.** A 20-node tree has a 7-node subtree rooted at `X`. After detaching X into a separate tree, how many nodes does each tree have? Is changing one parent–child link enough to update the `size` fields of both trees?
 
-*Gợi ý:* Cây cũ còn 13 nút, cây tách có 7 nút. Phải cập nhật số đếm/chủ sở hữu và các chỉ mục phụ nếu có.
+*Hint:* The old tree has 13 nodes; the detached tree has 7 nodes. Counters/ownership and any auxiliary indices must also be updated.
 
-**Bài 12 — Phân biệt cây và đồ thị.** Trong đồ thị có `A→B`, `A→C`, `B→D`, `C→D`, tại sao một cấu trúc nút D chỉ có một trường `parent` không thể lưu toàn bộ các cạnh gốc như một cây?
+**Exercise 12 — Distinguishing Trees and Graphs.** In a graph with `A→B`, `A→C`, `B→D`, `C→D`, why can a node D with a single `parent` field not store all original edges as a tree?
 
-*Gợi ý:* D có hai cạnh đi vào. Cây duyệt có thể chọn một cha cho D nhưng không thể giữ đồng thời cả hai theo bất biến cây.
+*Hint:* D has two incoming edges. A traversal tree can choose one parent for D, yet cannot keep both simultaneously under tree invariants.
 
-**Bài 13 — Chọn biểu diễn.** Một hệ thống thư mục cần chuyển nhanh từ con lên cha và duyệt mọi mục con theo thứ tự tạo. Nên chọn liên kết nào? Nếu thêm yêu cầu tìm con theo tên trong thư mục đông, có thể thêm cấu trúc gì?
+**Exercise 13 — Choosing a Representation.** A directory system needs fast child-to-parent navigation and iteration over child items in creation order. Which links should you pick? If fast lookup by name in crowded folders is also added, what structure can you add?
 
-*Gợi ý:* Lưu `parent` cùng danh sách `children` có thứ tự; có thể bổ sung map `name→child` cho từng thư mục và duy trì nhất quán.
+*Hint:* Store `parent` alongside an ordered `children` list; a per-folder `name→child` map can be added and kept synchronized.
 
-**Bài 14 — Quyền sở hữu trong C++.** Vì sao thiết kế cha sở hữu con bằng `unique_ptr`, còn con trỏ ngược `parent` không sở hữu, thường an toàn hơn dùng `shared_ptr` mạnh theo cả hai hướng?
+**Exercise 14 — Ownership in C++.** Why is having parents own children via `unique_ptr`, while `parent` back-pointers are non-owning, generally safer than strong `shared_ptr` in both directions?
 
-*Gợi ý:* Tránh vòng sở hữu mạnh khiến bộ nhớ không được giải phóng. Cần bảo đảm vòng đời của `parent` và không dùng con trỏ sau khi nút bị hủy.
+*Hint:* Avoids strong ownership cycles that leak memory. You must ensure `parent` lifetimes and avoid dangling pointers after node destruction.
 
-**Bài 15 — Heap và liên kết tường minh.** Một binary heap hoàn chỉnh gần như đầy được lưu trong mảng với gốc ở chỉ số 0. Tính chỉ số cha và hai con của nút `i=5`. Vì sao không nhất thiết cần con trỏ?
+**Exercise 15 — Heaps and Explicit Links.** A complete binary heap is stored in an array with root at index 0. Compute the parent and child indices of node `i=5`. Why are pointers unnecessary?
 
-*Gợi ý:* Cha `(5-1)//2=2`; con trái 11, con phải 12 nếu còn trong mảng. Bất biến hình dạng heap cho phép suy liên kết qua chỉ số.
+*Hint:* Parent `(5-1)//2=2`; left child 11, right child 12 if within bounds. The heap shape invariant lets links be computed from indices.
 
-**Bài 16 — Bảng chi phí.** Một cây có `n` nút và mỗi nút có danh sách con dạng mảng động. Phân tích thời gian của `add_leaf`, `detach_subtree` và `move_subtree` theo `h` và bậc nút cha.
+**Exercise 16 — Cost Table.** A tree has `n` nodes and each node stores a dynamic-array children list. Analyze the time complexity of `add_leaf`, `detach_subtree`, and `move_subtree` in terms of `h` and parent degree.
 
-*Gợi ý:* Thêm lá cuối `O(1)` khấu hao; tháo một con khỏi list `O(k)`; chuyển cây con với kiểm tra tổ tiên và tìm/xóa trong list `O(h+k)`. Nếu giải phóng toàn bộ cây con, tính thêm số nút bị loại.
+*Hint:* Appending a leaf at the end is `O(1)` amortized; removing a child from a list is `O(k)`; moving a subtree with ancestor check and list removal is `O(h+k)`. If freeing the whole subtree, add the cost proportional to removed nodes.
 
 ---
 
-**Điểm cần nắm:** Biểu diễn cây bằng **liên kết cha–con** phải bảo đảm gốc duy nhất, mỗi nút không gốc có đúng một cha, mọi nút tới được từ gốc, không chu trình, và các liên kết `parent/children` nhất quán. Lưu **parent** giúp đi lên `O(1)`; lưu **children** giúp đi xuống và duyệt các cây con; lưu cả hai thuận tiện nhưng phải cập nhật đồng bộ. **Mảng cha** gọn cho ID liên tiếp, **danh sách con** hỗ trợ duyệt xuống, **LCRS** mã hóa cây nhiều nhánh bằng hai liên kết, còn **left/right** bảo toàn hai vị trí đặc biệt của cây nhị phân. Lựa chọn biểu diễn dựa trên thao tác cần dùng, độ sâu/bậc cây, chi phí bộ nhớ, quản lý vòng đời và khả năng bảo toàn bất biến.
+**Key takeaway:** Representing a tree with **parent–child links** must ensure a unique root, one parent per non-root node, reachability of all nodes from the root, acyclicity, and consistent `parent/children` links. Storing **parent** enables `O(1)` upward access; storing **children** enables descending and subtree traversal; storing both is convenient yet requires synchronized updates. A **parent array** is compact for contiguous IDs, **children lists** support downward traversal, **LCRS** encodes multi-way trees with two links, and **left/right** preserves the two distinct slots of binary trees. Choose a representation based on required operations, tree depth/degree, memory cost, lifetime management, and invariant preservation.

@@ -1,18 +1,18 @@
-# Factory: tạo đối tượng hoặc Aggregate ở trạng thái hợp lệ
+# Factory: Creating an Object or Aggregate in a Valid State
 
-Một entity hoặc aggregate thường không thể được tạo chỉ bằng cách gán vài thuộc tính. Ngay từ thời điểm xuất hiện, nó có thể phải thỏa nhiều điều kiện: định danh hợp lệ, các giá trị bắt buộc đã có, những thành phần liên quan được khởi tạo đúng cách, trạng thái ban đầu phù hợp và các bất biến nghiệp vụ không bị vi phạm. Nếu đối tượng được tạo ở trạng thái nửa hoàn chỉnh rồi được sửa dần bằng nhiều setter, mọi đoạn code sử dụng nó đều phải đoán xem hiện tại nó đã hợp lệ hay chưa.
+An entity or aggregate often cannot be created simply by assigning a few properties. From the moment it comes into existence, it may have to satisfy many conditions: a valid identity, required values already present, related components properly initialized, an appropriate initial state, and business invariants not being violated. If an object is created in a half-complete state and gradually fixed using multiple setters, every piece of code using it has to guess whether it is currently valid or not.
 
-Trong Domain-Driven Design (DDD), **Factory** cung cấp một cách tạo entity hoặc aggregate để che giấu chi tiết khởi tạo và bảo đảm đối tượng mới đáp ứng các quy tắc cần thiết. Factory đặc biệt hữu ích khi quá trình tạo có nhiều bước, cần phối hợp nhiều value object hoặc entity con, hay phải chọn cách khởi tạo theo ý nghĩa nghiệp vụ. Kết quả của factory phải là một đối tượng có trạng thái rõ ràng, đủ điều kiện tham gia vào mô hình miền.
+In Domain-Driven Design (DDD), a **Factory** provides a way to create an entity or aggregate that hides initialization details and ensures the new object meets the necessary rules. A factory is especially useful when the creation process involves multiple steps, needs to coordinate multiple value objects or child entities, or must choose an initialization approach based on business meaning. The result of a factory must be an object with a clear state, eligible to participate in the domain model.
 
-Bài này trình bày vai trò của Factory, cách chọn giữa static factory method và factory class, cách tạo aggregate cùng các thành phần bên trong, cách phân biệt tạo mới với khôi phục từ persistence, và cách kiểm thử để bảo đảm không có đối tượng nửa hợp lệ lọt vào mô hình.
+This lesson presents the role of a Factory, how to choose between a static factory method and a factory class, how to create an aggregate along with its internal components, how to distinguish new creation from reconstitution from persistence, and how to test to ensure no half-valid object slips into the model.
 
-Trong `DOMAIN_DRIVEN_DESIGN`, Factory gắn với tactical design cùng Entity, Value Object, Aggregate, Repository và Domain Event. Mục tiêu là giúp chuyên gia nghiệp vụ và đội phát triển diễn đạt rõ một đối tượng được tạo khi nào, với điều kiện nào và bắt đầu vòng đời ở trạng thái nào.
+In `DOMAIN_DRIVEN_DESIGN`, Factory belongs to tactical design alongside Entity, Value Object, Aggregate, Repository, and Domain Event. The goal is to help domain experts and the development team clearly express when an object is created, under what conditions, and in what state it begins its lifecycle.
 
-## 1. Vì sao cần Factory?
+## 1. Why is a Factory needed?
 
-### 1.1. Constructor đơn giản không phải lúc nào cũng đủ
+### 1.1. A simple constructor is not always enough
 
-Với một đối tượng nhỏ, constructor có thể là cách tốt nhất:
+For a small object, a constructor may be the best approach:
 
 ```java
 public record Quantity(int value) {
@@ -24,31 +24,31 @@ public record Quantity(int value) {
 }
 ```
 
-`Quantity` có một giá trị và một quy tắc rõ ràng. Người gọi biết chính xác cần cung cấp gì; constructor kiểm tra điều kiện ngay lập tức.
+`Quantity` has one value and one clear rule. The caller knows exactly what needs to be provided; the constructor validates the condition immediately.
 
-Nhưng việc tạo một `Order` có thể phức tạp hơn:
+However, creating an `Order` can be more complex:
 
-- Phải có khách hàng và ít nhất một dòng hàng.
-- Mỗi dòng hàng cần sản phẩm, số lượng và đơn giá hợp lệ.
-- Địa chỉ giao hàng phải phù hợp với chính sách giao nhận.
-- Các dòng hàng cần được chuyển thành những entity con thuộc quyền sở hữu của Order.
-- Tổng tiền hoặc dữ liệu snapshot cần được xác định theo chính sách.
-- Đơn phải bắt đầu ở trạng thái phù hợp với hành động nghiệp vụ.
-- Hệ thống có thể cần ghi nhận một domain event sau khi tạo thành công.
+- There must be a customer and at least one order line.
+- Each order line needs a valid product, quantity, and unit price.
+- The delivery address must comply with shipping policies.
+- Order lines need to be converted into child entities owned by the Order.
+- The total amount or snapshot data needs to be determined according to policy.
+- The order must start in a state matching the business action.
+- The system may need to record a domain event after successful creation.
 
-Nếu caller tự thực hiện tất cả các bước này, quy tắc khởi tạo dễ bị lặp ở nhiều use case. Một caller có thể quên kiểm tra danh sách rỗng, caller khác có thể đặt sai trạng thái ban đầu, và caller thứ ba có thể tạo một dòng hàng không hợp lệ.
+If the caller performs all these steps itself, initialization rules easily get duplicated across multiple use cases. One caller might forget to check for an empty list, another caller might set the wrong initial state, and a third caller might create an invalid order line.
 
-Factory gom trách nhiệm tạo đối tượng về một nơi có tên và ý nghĩa rõ ràng.
+A factory consolidates object creation responsibility into one place with a clear name and meaning.
 
-### 1.2. Factory bảo vệ trạng thái hợp lệ ngay từ lúc tạo
+### 1.2. Factory protects a valid state right from creation
 
-Một đối tượng hợp lệ cần thỏa các điều kiện cần thiết trước khi được trả về cho caller. Ví dụ, một đơn hàng được tạo ở trạng thái `PLACED` phải có khách hàng, ít nhất một dòng hàng và địa chỉ giao hàng hợp lệ. Không nên tạo một `Order` thiếu dòng hàng rồi hy vọng một service khác sẽ bổ sung sau.
+A valid object needs to satisfy the necessary conditions before being returned to the caller. For example, an order created in the `PLACED` state must have a customer, at least one order line, and a valid delivery address. You should not create an `Order` missing order lines and hope another service will add them later.
 
-Trạng thái hợp lệ không có nghĩa đối tượng phải hoàn tất mọi công việc trong vòng đời. Một đơn hàng có thể hợp lệ ở trạng thái `DRAFT` dù chưa thanh toán; một yêu cầu bảo hành có thể hợp lệ ở trạng thái `SUBMITTED` dù chưa được duyệt. Điều cần bảo đảm là trạng thái ban đầu phản ánh đúng một giai đoạn nghiệp vụ có ý nghĩa và mọi bất biến của giai đoạn đó đều đúng.
+A valid state does not mean the object has completed all work in its lifecycle. An order can be valid in the `DRAFT` state even without payment; a warranty claim can be valid in the `SUBMITTED` state even if not yet approved. What must be ensured is that the initial state accurately reflects a meaningful business stage and all invariants of that stage hold true.
 
-### 1.3. Factory che giấu cách tạo, không che giấu ý nghĩa nghiệp vụ
+### 1.3. Factory hides how to create, not the business meaning
 
-Caller nên nói rõ mình muốn tạo điều gì:
+Callers should clearly state what they want to create:
 
 ```java
 Order.createDraft(...);
@@ -57,27 +57,27 @@ WarrantyClaim.submit(...);
 Subscription.startTrial(...);
 ```
 
-Những tên này diễn tả ý định nghiệp vụ tốt hơn một constructor có nhiều tham số hoặc một chuỗi setter chung chung. Factory không nên chỉ là một lớp có phương thức `create()` mơ hồ nếu miền có nhiều cách tạo với điều kiện khác nhau.
+These names express business intent better than a constructor with many parameters or a generic chain of setters. A factory should not just be a class with an ambiguous `create()` method if the domain has multiple creation paths with different conditions.
 
-## 2. Factory nằm ở đâu trong mô hình DDD?
+## 2. Where does Factory sit in the DDD model?
 
-### 2.1. Factory và Entity
+### 2.1. Factory and Entity
 
-Entity có identity và vòng đời. Factory có thể tạo entity mới với định danh, thuộc tính bắt buộc và trạng thái ban đầu hợp lệ. Entity vẫn chịu trách nhiệm bảo vệ hành vi và bất biến trong suốt vòng đời sau đó.
+An entity has identity and a lifecycle. A factory can create a new entity with an identity, required attributes, and a valid initial state. The entity remains responsible for protecting behavior and invariants throughout its subsequent lifecycle.
 
-Ví dụ, `Customer.register(...)` có thể tạo khách hàng mới. Sau khi được tạo, các hành vi như `changeContactInformation(...)` hoặc `deactivate(...)` vẫn thuộc về entity `Customer` nếu chúng làm thay đổi trạng thái của chính khách hàng.
+For example, `Customer.register(...)` can create a new customer. After creation, behaviors such as `changeContactInformation(...)` or `deactivate(...)` still belong to the `Customer` entity if they mutate the customer's own state.
 
-### 2.2. Factory và Aggregate Root
+### 2.2. Factory and Aggregate Root
 
-Khi tạo aggregate, factory thường tạo aggregate root cùng các entity con và value object cần thiết. Caller nhận về root; các đối tượng bên trong được quản lý qua root theo quy tắc aggregate.
+When creating an aggregate, the factory typically creates the aggregate root along with the necessary child entities and value objects. The caller receives the root; internal objects are managed through the root according to aggregate rules.
 
-Ví dụ, `Order.place(...)` tạo `Order` và các `OrderLine`. Caller không cần tự tạo từng dòng rồi gắn chúng vào một root đang ở trạng thái thiếu thành phần. Aggregate root kiểm tra các bất biến liên quan đến toàn bộ đơn.
+For example, `Order.place(...)` creates `Order` and its `OrderLine` instances. The caller does not need to create each line manually and attach them to a root in an incomplete state. The aggregate root checks invariants related to the entire order.
 
-Factory có thể là một static method trên aggregate root, hoặc một factory class riêng nếu quy trình tạo đủ phức tạp. Dù cách nào, ranh giới aggregate vẫn do invariant và hành vi quyết định, không phải do vị trí đặt method factory.
+A factory can be a static method on the aggregate root, or a separate factory class if the creation process is complex enough. Either way, aggregate boundaries are still determined by invariants and behavior, not by where the factory method is placed.
 
-### 2.3. Factory và Value Object
+### 2.3. Factory and Value Object
 
-Value object thường có constructor hoặc static factory method đơn giản để xác thực và chuẩn hóa giá trị:
+A value object typically has a simple constructor or static factory method to validate and normalize values:
 
 ```java
 PhoneNumber.of("+84 912 345 678");
@@ -85,44 +85,44 @@ Money.of(new BigDecimal("125000"), Currency.getInstance("VND"));
 DateRange.between(start, end);
 ```
 
-Không nhất thiết tạo một factory class riêng cho mọi value object. Constructor công khai hoặc static factory method là đủ khi quy tắc nhỏ, không cần phối hợp nhiều dependency và không có nhiều cách tạo phức tạp.
+It is not necessary to create a separate factory class for every value object. A public constructor or static factory method is sufficient when the rules are small, do not require coordinating multiple dependencies, and do not have multiple complex creation paths.
 
-### 2.4. Factory và Repository
+### 2.4. Factory and Repository
 
-Factory tạo đối tượng mới trong miền. Repository cung cấp cách truy xuất và lưu aggregate đã được tạo hoặc thay đổi. Hai trách nhiệm không nên bị trộn lẫn.
+A factory creates new objects in the domain. A repository provides a way to retrieve and save aggregates that have been created or modified. These two responsibilities should not be mixed.
 
 ```text
 Application Service
       |
       v
-Factory / Aggregate Root  ---> tạo trạng thái miền hợp lệ
+Factory / Aggregate Root  ---> creates valid domain state
       |
       v
-Repository                ---> lưu aggregate
+Repository                ---> persists aggregate
       |
       v
 Persistence
 ```
 
-Factory không mặc nhiên phải lưu đối tượng. Một aggregate được tạo trong bộ nhớ chưa chắc đã được commit vào database. Việc lưu và transaction thuộc application/persistence flow.
+A factory does not inherently have to persist the object. An aggregate created in memory is not necessarily committed to the database yet. Persistence and transactions belong to the application/persistence flow.
 
-### 2.5. Factory và Domain Service
+### 2.5. Factory and Domain Service
 
-Factory tập trung vào việc tạo một đối tượng hoặc aggregate. Domain service biểu diễn một quy tắc nghiệp vụ không thuộc tự nhiên về một entity hoặc value object cụ thể.
+A factory focuses on creating an object or aggregate. A domain service represents a business rule that does not naturally belong to a specific entity or value object.
 
-Nếu một quyết định nghiệp vụ cần được tính trước khi tạo aggregate, domain service hoặc policy có thể cung cấp kết quả cho factory. Factory sau đó sử dụng kết quả đó để tạo đối tượng hợp lệ. Đừng biến factory thành nơi chứa mọi chính sách và quy trình chỉ vì nó đang được gọi ở đầu use case.
+If a business decision needs to be computed before creating the aggregate, a domain service or policy can provide the result to the factory. The factory then uses that result to create a valid object. Do not turn a factory into a container for all policies and workflows simply because it is called at the beginning of a use case.
 
-## 3. Những nguyên tắc của một Factory tốt
+## 3. Principles of a good Factory
 
-### 3.1. Trả về đối tượng hợp lệ
+### 3.1. Return a valid object
 
-Factory không nên trả về object có các field bắt buộc đang null, collection chưa khởi tạo hoặc trạng thái không rõ. Nếu dữ liệu đầu vào chưa đủ, factory nên từ chối tạo và trả lỗi có ý nghĩa.
+A factory should not return an object with required fields that are null, uninitialized collections, or an unclear state. If the input data is insufficient, the factory should reject creation and return a meaningful error.
 
-Ví dụ, nếu đơn hàng được tạo từ một danh sách dòng hàng, danh sách rỗng cần được xử lý ngay. Không nên tạo `Order` rồi để một phương thức `validateLater()` quyết định xem nó có thể sử dụng hay không.
+For example, if an order is created from a list of order lines, an empty list needs to be handled immediately. Do not create an `Order` and then let a `validateLater()` method decide whether it can be used.
 
-### 3.2. Đặt tên theo ý định nghiệp vụ
+### 3.2. Name according to business intent
 
-Nếu có nhiều cách tạo khác nhau, tên method nên diễn tả sự khác biệt:
+If there are multiple creation paths, method names should express the difference:
 
 ```java
 Order.createDraft(customerId);
@@ -130,31 +130,31 @@ Order.place(customerId, lines, destination);
 Order.createReplacementFor(originalOrderId, lines);
 ```
 
-Ba cách tạo có thể có các điều kiện, trạng thái ban đầu và nguồn dữ liệu khác nhau. Tên rõ giúp caller chọn đúng quy trình và giúp code dễ đọc.
+The three creation paths can have different conditions, initial states, and data sources. Clear names help callers choose the right process and make code easier to read.
 
-### 3.3. Bảo vệ invariant ở đúng nơi
+### 3.3. Protect invariants in the right place
 
-Factory có thể kiểm tra điều kiện ban đầu, nhưng invariant cần được bảo vệ suốt vòng đời vẫn phải nằm trong entity hoặc aggregate root. Ví dụ, factory xác nhận đơn mới có ít nhất một dòng hàng; sau đó `Order.addLine(...)` vẫn phải kiểm tra trạng thái đơn có cho phép thêm dòng hàng không.
+A factory can check initial conditions, but invariants that must be protected throughout the lifecycle must still reside in the entity or aggregate root. For instance, the factory verifies that a new order has at least one order line; afterwards, `Order.addLine(...)` must still check whether the order state allows adding lines.
 
-Đừng chỉ kiểm tra ở factory rồi công khai setter cho phép caller phá vỡ quy tắc sau khi tạo.
+Do not check only in the factory and then expose public setters that allow callers to break rules after creation.
 
-### 3.4. Không để lộ cấu trúc nội bộ
+### 3.4. Do not expose internal structure
 
-Caller nên cung cấp dữ liệu đầu vào có ý nghĩa, không cần biết thứ tự tạo từng entity con, cách sinh ID, cách khởi tạo collection hoặc cách thiết lập trạng thái nội bộ.
+Callers should provide meaningful input data without needing to know the order in which child entities are created, how IDs are generated, how collections are initialized, or how internal state is set up.
 
-Factory có thể tạo `OrderLineId`, chuẩn hóa danh sách, tính snapshot và khởi tạo domain event. Các chi tiết này không nên buộc caller biết.
+The factory can generate `OrderLineId`, normalize lists, compute snapshots, and initialize domain events. Callers should not be forced to know these details.
 
-### 3.5. Không làm thay trách nhiệm của Application Service
+### 3.5. Do not take over the Application Service's responsibility
 
-Application service thường điều phối use case: xác thực người gọi, lấy dữ liệu tham chiếu, gọi dịch vụ miền, tạo aggregate, lưu repository và quản lý transaction. Factory không nên tự điều phối toàn bộ quy trình nhiều bounded context, gửi email, gọi API thanh toán hoặc commit transaction.
+An application service typically orchestrates the use case: authenticating the caller, fetching reference data, calling domain services, creating aggregates, saving to the repository, and managing transactions. A factory should not orchestrate an entire workflow across multiple bounded contexts, send emails, call payment APIs, or commit transactions.
 
-Nếu factory cần thông tin từ bên ngoài, application service có thể lấy dữ liệu trước rồi truyền vào. Khi một quy tắc miền cần một abstraction, factory có thể phụ thuộc vào interface phù hợp, nhưng phải tránh biến việc tạo object thành chuỗi side effect khó kiểm soát.
+If a factory needs external information, the application service can fetch the data first and pass it in. When a domain rule requires an abstraction, the factory can depend on an appropriate interface, but you must avoid turning object creation into a chain of hard-to-control side effects.
 
-## 4. Static Factory Method hay Factory Class?
+## 4. Static Factory Method or Factory Class?
 
 ### 4.1. Static factory method
 
-Static factory method phù hợp khi quá trình tạo tương đối gọn, phụ thuộc ít và có thể diễn đạt tự nhiên trên chính kiểu được tạo.
+A static factory method is suitable when the creation process is relatively concise, has few dependencies, and can be expressed naturally on the created type itself.
 
 ```java
 public record Quantity(int value) {
@@ -170,7 +170,7 @@ public record Quantity(int value) {
 }
 ```
 
-Với entity:
+For an entity:
 
 ```java
 public final class Customer {
@@ -194,15 +194,15 @@ public final class Customer {
 }
 ```
 
-Constructor private giúp caller không thể tạo `Customer` bằng cách bỏ qua quy tắc khởi tạo. Static method đặt tên `register` diễn tả hành động nghiệp vụ.
+A private constructor prevents callers from creating `Customer` while bypassing initialization rules. The static method named `register` expresses the business action.
 
-**Ưu điểm:** ít class hơn, dễ tìm nơi tạo, caller sử dụng trực tiếp kiểu miền và có thể cung cấp nhiều cách tạo với tên riêng.
+**Pros:** fewer classes, easy to find where creation happens, callers use the domain type directly, and multiple creation paths with distinct names can be provided.
 
-**Giới hạn:** khó thay thế bằng implementation khác nếu cần dependency runtime; logic tạo phức tạp có thể làm entity chứa quá nhiều trách nhiệm; static method không thuận tiện khi cần dependency được inject.
+**Limitations:** hard to swap with another implementation if runtime dependencies are needed; complex creation logic can overload the entity with too many responsibilities; static methods are inconvenient when dependencies need to be injected.
 
-### 4.2. Factory class riêng
+### 4.2. Separate Factory class
 
-Factory class phù hợp khi quá trình tạo có nhiều bước, cần phối hợp nhiều thành phần hoặc phụ thuộc vào abstraction như ID generator, clock, policy hay calculator.
+A factory class is suitable when the creation process has multiple steps, needs to coordinate multiple components, or depends on abstractions such as an ID generator, clock, policy, or calculator.
 
 ```java
 public final class OrderFactory {
@@ -246,30 +246,30 @@ public final class OrderFactory {
 }
 ```
 
-Trong ví dụ, factory class tạo ID, chuyển input thành entity con, lấy thời điểm và gọi aggregate root để hoàn tất việc khởi tạo. `Order.place(...)` vẫn chịu trách nhiệm bảo vệ invariant của Order. Factory không thay thế root.
+In the example, the factory class generates IDs, converts inputs into child entities, obtains the timestamp, and calls the aggregate root to complete initialization. `Order.place(...)` remains responsible for protecting the Order's invariants. The factory does not replace the root.
 
-**Ưu điểm:** dependency có thể được inject, dễ thay generator/clock trong test, tách logic tạo phức tạp khỏi entity và có thể tái sử dụng trong nhiều use case.
+**Pros:** dependencies can be injected, easy to swap generators/clocks in tests, separates complex creation logic from the entity, and reusable across multiple use cases.
 
-**Giới hạn:** thêm class và abstraction; nếu factory chỉ chuyển tiếp một dòng `new`, nó có thể là sự phức tạp không cần thiết.
+**Limitations:** adds classes and abstractions; if the factory merely forwards a single `new` call, it may be unnecessary complexity.
 
-### 4.3. Chọn cách nào?
+### 4.3. Which one to choose?
 
-| Tình huống | Lựa chọn thường phù hợp |
+| Situation | Usually appropriate choice |
 |---|---|
-| Value object có một vài quy tắc xác thực | Constructor hoặc static factory method |
-| Entity có cách tạo đơn giản, không cần dependency | Static factory method trên entity |
-| Aggregate cần tạo các entity con và áp dụng invariant ban đầu | Static factory trên root hoặc factory class riêng |
-| Cần ID generator, clock, policy hoặc calculator có thể thay thế | Factory class có dependency được inject |
-| Có nhiều quy trình tạo khác nhau với ý nghĩa nghiệp vụ khác nhau | Nhiều named factory method hoặc factory class theo use case |
-| Quá trình tạo là một workflow qua nhiều bounded context | Application service/process manager điều phối, không nhồi toàn bộ vào factory |
+| Value object with a few validation rules | Constructor or static factory method |
+| Entity with simple creation, no dependencies needed | Static factory method on the entity |
+| Aggregate needing child entity creation and initial invariants applied | Static factory on root or separate factory class |
+| Needs replaceable ID generator, clock, policy, or calculator | Factory class with injected dependencies |
+| Multiple creation processes with different business meanings | Multiple named factory methods or factory classes per use case |
+| Creation process is a workflow across multiple bounded contexts | Application service/process manager orchestrates, do not cram everything into a factory |
 
-Không cần tạo interface `Factory` chung cho tất cả đối tượng. Hãy dùng abstraction khi có nhu cầu thay thế hoặc nhiều implementation thực sự, không chỉ để tuân theo một khuôn mẫu.
+You do not need to create a generic `Factory` interface for all objects. Use abstractions when there is a real need for substitution or multiple implementations, not just to follow a template.
 
-## 5. Ví dụ xuyên suốt: tạo Order Aggregate hợp lệ
+## 5. End-to-end example: creating a valid Order Aggregate
 
-Giả sử cửa hàng cho phép khách đặt đơn khi có ít nhất một dòng hàng, mỗi dòng có số lượng và đơn giá hợp lệ, khách hàng đã được xác định và địa chỉ giao hàng đã được cung cấp. Đơn mới được tạo ở trạng thái `PLACED` để bắt đầu quy trình giữ chỗ và thanh toán.
+Suppose a store allows customers to place an order when there is at least one order line, each line has a valid quantity and unit price, the customer is identified, and a delivery address is provided. The new order is created in the `PLACED` state to begin the reservation and payment process.
 
-### 5.1. Định nghĩa các kiểu giá trị đầu vào
+### 5.1. Defining input value types
 
 ```java
 public record OrderId(UUID value) {
@@ -305,9 +305,9 @@ public record Quantity(int value) {
 }
 ```
 
-Các value object này tự bảo vệ giá trị. Factory không cần lặp lại mọi validation cấp thấp, nhưng vẫn kiểm tra các điều kiện tổng hợp như danh sách dòng hàng không rỗng.
+These value objects protect their own values. The factory does not need to repeat every low-level validation, but it still checks aggregate-level conditions such as a non-empty order line list.
 
-### 5.2. Entity con thuộc Order
+### 5.2. Child entity belonging to Order
 
 ```java
 public final class OrderLine {
@@ -339,9 +339,9 @@ public final class OrderLine {
 }
 ```
 
-Trong thiết kế thực tế, `OrderLineId` có thể được tạo bên trong `OrderLine.create` hoặc do factory cấp. Chọn một nơi có trách nhiệm rõ ràng và tránh để caller bên ngoài aggregate tự quản lý vòng đời dòng hàng.
+In a real design, `OrderLineId` can be created inside `OrderLine.create` or provided by the factory. Choose one place with clear responsibility and avoid letting callers outside the aggregate manage the order line lifecycle directly.
 
-### 5.3. Aggregate root kiểm soát invariant
+### 5.3. Aggregate root controlling invariants
 
 ```java
 public final class Order {
@@ -395,9 +395,9 @@ public final class Order {
 }
 ```
 
-Đây là ví dụ rút gọn với `OrderLine` bất biến. Nếu entity con có hành vi thay đổi, root cần cung cấp các phương thức điều phối và không trả collection mutable. `List.copyOf` bảo vệ cấu trúc list; các phần tử cũng phải được thiết kế an toàn.
+This is a simplified example with an immutable `OrderLine`. If a child entity has mutating behavior, the root needs to provide coordinating methods and must not return a mutable collection. `List.copyOf` protects the list structure; the elements themselves must also be designed safely.
 
-### 5.4. Factory class tạo toàn bộ aggregate
+### 5.4. Factory class creating the entire aggregate
 
 ```java
 public final class OrderFactory {
@@ -438,9 +438,9 @@ public final class OrderFactory {
 }
 ```
 
-Ở đây, factory class điều phối việc tạo các thành phần và cung cấp ID/thời điểm. Aggregate root vẫn là nơi bảo vệ bất biến cuối cùng. Việc kiểm tra danh sách rỗng ở factory giúp báo lỗi sớm; kiểm tra lại trong root bảo vệ invariant ngay cả khi một caller khác gọi `Order.place` trực tiếp.
+Here, the factory class coordinates component creation and supplies the ID/timestamp. The aggregate root remains the final guardian of invariants. Checking for an empty list in the factory helps fail fast; checking again inside the root protects the invariant even if another caller invokes `Order.place` directly.
 
-### 5.5. Application service điều phối use case
+### 5.5. Application service orchestrating the use case
 
 ```java
 public final class PlaceOrderHandler {
@@ -468,13 +468,13 @@ public final class PlaceOrderHandler {
 }
 ```
 
-Application service chịu trách nhiệm use case và transaction ở lớp ứng dụng. Trong hệ thống thực tế, nó có thể cần xác minh quyền, lấy báo giá hoặc kiểm tra dữ liệu tham chiếu trước khi gọi factory. Những bước này không nhất thiết thuộc factory.
+The application service is responsible for the use case and transactions at the application layer. In a real system, it may need to verify permissions, fetch price quotes, or check reference data before calling the factory. These steps do not necessarily belong in the factory.
 
-## 6. Khi nào Factory cần phụ thuộc vào dịch vụ khác?
+## 6. When does a Factory need to depend on other services?
 
-### 6.1. ID Generator và Clock
+### 6.1. ID Generator and Clock
 
-Factory class có thể phụ thuộc vào abstraction để tạo ID hoặc lấy thời điểm:
+A factory class can depend on abstractions to generate IDs or obtain timestamps:
 
 ```java
 public interface OrderIdGenerator {
@@ -482,11 +482,11 @@ public interface OrderIdGenerator {
 }
 ```
 
-Điều này giúp test dùng ID cố định và thời gian cố định. Với ứng dụng nhỏ, gọi `UUID.randomUUID()` và `Instant.now()` trực tiếp có thể đủ; nhưng khi cần tính xác định, đồng bộ hoặc chính sách tạo ID riêng, abstraction có ích.
+This allows tests to use fixed IDs and fixed times. For small applications, calling `UUID.randomUUID()` and `Instant.now()` directly may suffice; however, when determinism, synchronization, or custom ID generation policies are needed, abstractions are helpful.
 
-### 6.2. Domain Policy hoặc Calculator
+### 6.2. Domain Policy or Calculator
 
-Nếu quy tắc khởi tạo cần tính toán phức tạp, factory có thể sử dụng policy hoặc calculator thuộc miền:
+If initialization rules require complex calculations, the factory can use a domain policy or calculator:
 
 ```text
 OrderFactory
@@ -495,25 +495,25 @@ OrderFactory
   └── InitialPricingPolicy
 ```
 
-Ví dụ, chính sách xác định đơn mới có được phép đặt cọc hay không có thể được áp dụng trước khi tạo aggregate. Tuy nhiên, cần phân biệt kết quả được tính từ dữ liệu đầu vào với dữ liệu cần truy vấn từ hệ thống khác.
+For example, a policy determining whether a new order is eligible for a deposit can be applied before creating the aggregate. However, distinguish between results computed from input data and data that must be queried from other systems.
 
-### 6.3. Không truy vấn repository tùy tiện trong Factory
+### 6.3. Do not arbitrarily query repositories inside a Factory
 
-Một factory thường không nên tự gọi nhiều repository để tải Customer, Product, Inventory, Pricing rồi tạo Order. Điều đó làm factory trở thành nơi điều phối use case và tạo ra phụ thuộc khó kiểm soát.
+A factory generally should not call multiple repositories to load Customer, Product, Inventory, and Pricing to create an Order. That turns the factory into a use-case orchestrator and introduces hard-to-control dependencies.
 
-Application service nên lấy dữ liệu cần thiết qua các cổng phù hợp, xác minh quyền và chính sách liên quan, rồi truyền dữ liệu hoặc kết quả đã xác nhận vào factory. Nếu việc tạo thực sự cần một domain service, hãy truyền abstraction có ý nghĩa miền và giới hạn trách nhiệm rõ ràng.
+The application service should retrieve the necessary data through appropriate ports, verify relevant permissions and policies, and then pass the validated data or results into the factory. If creation genuinely requires a domain service, pass an abstraction with domain meaning and clearly bound its responsibility.
 
-### 6.4. Không thực hiện side effect bên ngoài trong Factory
+### 6.4. Do not perform external side effects inside a Factory
 
-Factory không nên gửi email, gọi cổng thanh toán, publish message hoặc commit transaction. Những side effect này có thể thất bại sau khi object được tạo, làm trạng thái trong bộ nhớ và hệ thống bên ngoài không đồng bộ.
+A factory should not send emails, call payment gateways, publish messages, or commit transactions. These side effects can fail after the object is created, leaving the in-memory state and external systems out of sync.
 
-Factory có thể ghi nhận domain event trong aggregate hoặc trả về đối tượng chứa sự kiện cần xử lý. Application service/persistence flow sẽ lưu aggregate và outbox trong transaction phù hợp, sau đó mới phát thông điệp.
+A factory can record domain events in the aggregate or return an object containing events to be processed. The application service/persistence flow will save the aggregate and outbox within an appropriate transaction, and only then publish the messages.
 
-## 7. Factory cho nhiều cách tạo khác nhau
+## 7. Factory for multiple creation paths
 
-### 7.1. Tên method thể hiện trạng thái khởi đầu
+### 7.1. Method names express the initial state
 
-Một entity có thể được tạo qua nhiều quy trình hợp lệ:
+An entity can be created through multiple valid workflows:
 
 ```java
 Subscription.startTrial(customerId, planId, trialPeriod);
@@ -521,139 +521,139 @@ Subscription.activatePaid(customerId, planId, paymentReference);
 Subscription.migrateFromLegacy(legacySnapshot);
 ```
 
-Các phương thức này không chỉ khác nhau về dữ liệu đầu vào. Chúng có thể bắt đầu ở trạng thái khác nhau và chịu các điều kiện nghiệp vụ khác nhau.
+These methods do not merely differ in input data. They can start in different states and be subject to different business conditions.
 
-Không nên tạo một method `create(...)` với hàng loạt tham số nullable như `trialPeriod`, `paymentReference`, `legacySnapshot` rồi suy luận nhánh dựa trên field nào có giá trị. Named factory method giúp biểu đạt ý định và loại trừ các tổ hợp không hợp lệ.
+Do not create a single `create(...)` method with a bunch of nullable parameters like `trialPeriod`, `paymentReference`, and `legacySnapshot` and then infer branches based on which field has a value. Named factory methods help express intent and eliminate invalid combinations.
 
-### 7.2. Factory theo loại hoặc chính sách
+### 7.2. Factory by type or policy
 
-Nếu có nhiều biến thể tạo đối tượng, có thể dùng factory class riêng theo loại:
+If there are multiple variants for creating an object, separate factory classes can be used by type:
 
-- `TrialSubscriptionFactory` tạo subscription dùng thử.
-- `PaidSubscriptionFactory` tạo subscription đã thanh toán.
-- `ImportedCustomerFactory` chuyển dữ liệu import thành Customer miền.
+- `TrialSubscriptionFactory` creates a trial subscription.
+- `PaidSubscriptionFactory` creates a paid subscription.
+- `ImportedCustomerFactory` converts imported data into a domain Customer.
 
-Chỉ tách thành nhiều class khi mỗi class có trách nhiệm hoặc dependency thực sự khác nhau. Nếu chỉ khác một tham số, named method có thể đơn giản hơn.
+Only split into multiple classes when each class has genuinely different responsibilities or dependencies. If only a parameter differs, named methods may be simpler.
 
-### 7.3. Không dùng Factory để che giấu dữ liệu bắt buộc
+### 7.3. Do not use a Factory to hide required data
 
-Factory không nên âm thầm điền giá trị mặc định không có căn cứ nghiệp vụ. Nếu thiếu địa chỉ giao hàng, không nên tự tạo địa chỉ rỗng chỉ để constructor chạy được. Nếu trạng thái ban đầu không xác định, hãy làm rõ chính sách thay vì chọn `PENDING` như một giá trị tiện lợi.
+A factory should not silently fill in default values that lack business justification. If a delivery address is missing, do not fabricate an empty address just to let the constructor run. If the initial state is undetermined, clarify the policy instead of picking `PENDING` as a convenient placeholder.
 
-Giá trị mặc định chỉ nên được dùng khi nghiệp vụ xác định rõ ý nghĩa và phạm vi của nó.
+Default values should only be used when the business clearly defines their meaning and scope.
 
-## 8. Factory và Builder: khác nhau ở mục đích
+## 8. Factory and Builder: differing in purpose
 
-Builder giúp dựng một object có nhiều tham số hoặc cấu hình tùy chọn theo từng bước. Factory tập trung vào việc tạo đối tượng theo một ý định và quy tắc nghiệp vụ cụ thể.
+A Builder helps construct an object with many parameters or optional configurations step by step. A Factory focuses on creating an object according to a specific business intent and rules.
 
-| Tiêu chí | Factory | Builder |
+| Criterion | Factory | Builder |
 |---|---|---|
-| Mục đích | Tạo entity/aggregate hợp lệ theo quy trình nghiệp vụ | Dựng object có cấu hình nhiều bước hoặc nhiều tùy chọn |
-| Ngôn ngữ | `Order.place(...)`, `Subscription.startTrial(...)` | `Report.builder().title(...).format(...).build()` |
-| Trọng tâm | Ý định tạo, invariant và trạng thái ban đầu | Thu thập và tổ chức các tham số |
-| Kết quả | Thường là entity hoặc aggregate có vòng đời | Có thể là object miền, DTO, cấu hình hoặc tài liệu |
-| Validation | Phải bảo đảm quy tắc khởi tạo miền | `build()` cần kiểm tra để không trả object sai |
+| Purpose | Create a valid entity/aggregate according to a business workflow | Construct an object with multi-step or multi-option configuration |
+| Language | `Order.place(...)`, `Subscription.startTrial(...)` | `Report.builder().title(...).format(...).build()` |
+| Focus | Creation intent, invariants, and initial state | Collecting and organizing parameters |
+| Result | Usually an entity or aggregate with a lifecycle | Can be a domain object, DTO, configuration, or document |
+| Validation | Must guarantee domain initialization rules | `build()` must validate so it does not return an invalid object |
 
-Builder có thể được dùng bên trong factory để tổ chức dữ liệu đầu vào, nhưng không nên để caller tùy ý gọi setter trên builder rồi tạo một aggregate ở trạng thái không hợp lệ. Nếu builder được dùng cho miền, `build()` vẫn phải bảo vệ invariant hoặc chuyển việc tạo cuối cùng cho factory/root.
+A Builder can be used inside a factory to organize input data, but callers should not be allowed to arbitrarily call setters on a builder and produce an aggregate in an invalid state. If a builder is used for the domain, `build()` must still protect invariants or delegate final creation to a factory/root.
 
-## 9. Tạo mới khác với khôi phục từ Persistence
+## 9. Creation vs. Reconstitution from Persistence
 
 ### 9.1. Business creation
 
-Tạo mới theo nghiệp vụ là bắt đầu một vòng đời mới. Các quy tắc như điều kiện đăng ký, trạng thái ban đầu, quyền sở hữu, ID và sự kiện khởi tạo cần được áp dụng.
+Business creation starts a new lifecycle. Rules such as registration eligibility, initial state, ownership, ID generation, and creation events need to be applied.
 
-Ví dụ, `Order.place(...)` có thể yêu cầu khách hàng hợp lệ, ít nhất một dòng hàng và địa chỉ giao nhận.
+For example, `Order.place(...)` may require a valid customer, at least one order line, and a delivery address.
 
 ### 9.2. Reconstitution
 
-Khi repository tải aggregate đã tồn tại từ database, nó cần tái tạo object từ trạng thái đã lưu. Đây là **reconstitution** (khôi phục), không phải một hành động nghiệp vụ tạo mới.
+When a repository loads an existing aggregate from the database, it needs to reconstruct the object from the saved state. This is **reconstitution**, not a new business creation action.
 
-Nếu repository gọi lại `Order.place(...)` cho dữ liệu cũ, hệ thống có thể:
+If the repository calls `Order.place(...)` again for old data, the system might:
 
-- Tạo ID mới thay vì giữ ID đã lưu.
-- Gán lại trạng thái ban đầu, làm mất trạng thái hiện tại.
-- Phát lại sự kiện `OrderPlaced` dù đơn đã được đặt từ trước.
-- Áp dụng chính sách hiện tại lên dữ liệu được tạo theo chính sách cũ.
+- Generate a new ID instead of keeping the saved ID.
+- Reset the initial state, losing the current state.
+- Re-emit the `OrderPlaced` event even though the order was already placed earlier.
+- Apply current policies to data created under older policies.
 
-Vì vậy, đường khôi phục cần giữ nguyên identity, trạng thái và dữ liệu lịch sử đã lưu, đồng thời xử lý tương thích schema/version nếu cần.
+Therefore, the reconstitution path needs to preserve the saved identity, state, and historical data, while handling schema/version compatibility if needed.
 
-### 9.3. Tách đường tạo mới và khôi phục
+### 9.3. Separating creation and reconstitution paths
 
-Một cách thiết kế là dùng constructor/factory dành cho tạo mới và một cơ chế reconstitution riêng trong persistence adapter:
+One design approach is to use a constructor/factory dedicated to new creation and a separate reconstitution mechanism in the persistence adapter:
 
 ```text
 Business creation:
   OrderFactory.place(command)
-      -> kiểm tra quy tắc tạo mới
-      -> tạo ID và trạng thái ban đầu
-      -> ghi nhận event khởi tạo
+      -> check creation rules
+      -> generate ID and initial state
+      -> record creation event
 
 Reconstitution:
   OrderRepository.findById(id)
-      -> đọc record
-      -> mapper khôi phục ID, trạng thái và dữ liệu đã lưu
-      -> trả aggregate hiện có
+      -> read record
+      -> mapper restores saved ID, state, and data
+      -> return existing aggregate
 ```
 
-Không nên công khai một method `restore(...)` cho mọi caller nếu nó cho phép tạo aggregate tùy ý từ trạng thái không hợp lệ. Cơ chế này thường nên được giới hạn trong module persistence hoặc package phù hợp.
+Do not expose a public `restore(...)` method to all callers if it allows creating arbitrary aggregates from invalid states. This mechanism should typically be restricted to the persistence module or an appropriate package.
 
-### 9.4. ORM và constructor mặc định
+### 9.4. ORM and default constructors
 
-Một số ORM cần constructor mặc định hoặc cơ chế reflection để hydrate object. Đây là yêu cầu persistence, không phải lý do để cho phép application tạo entity miền thiếu dữ liệu.
+Some ORMs require a no-argument constructor or reflection mechanism to hydrate objects. This is a persistence requirement, not a reason to allow the application to create domain entities with missing data.
 
-Có thể dùng persistence model riêng, mapper hoặc constructor có phạm vi truy cập phù hợp để tách yêu cầu ORM khỏi API tạo mới của miền. Nếu dùng chung class cho domain và ORM, hãy bảo đảm caller bên ngoài vẫn không thể tạo object nửa hợp lệ.
+You can use a separate persistence model, a mapper, or a constructor with appropriate access visibility to separate ORM requirements from the domain's creation API. If sharing a class between domain and ORM, ensure external callers still cannot create half-valid objects.
 
-## 10. Factory và Domain Event
+## 10. Factory and Domain Event
 
-### 10.1. Ghi nhận sự kiện tạo mới
+### 10.1. Recording creation events
 
-Một hành động tạo có thể tạo ra domain event nếu nghiệp vụ quan tâm đến việc đó:
+A creation action can produce a domain event if the business cares about it:
 
 - `CustomerRegistered`
 - `OrderPlaced`
 - `SubscriptionStarted`
 - `WarrantyClaimSubmitted`
 
-Tên event phải phản ánh điều đã xảy ra. Nếu factory mới tạo bản nháp, sự kiện có thể là `OrderDraftCreated`; không nên phát `OrderPlaced` nếu đơn chưa thực sự được đặt theo định nghĩa nghiệp vụ.
+The event name must reflect what actually happened. If the factory only created a draft, the event could be `OrderDraftCreated`; do not emit `OrderPlaced` if the order has not actually been placed by business definition.
 
-### 10.2. Ghi event không đồng nghĩa publish ngay
+### 10.2. Recording an event does not mean publishing immediately
 
-Factory hoặc aggregate có thể ghi nhận event trong bộ nhớ. Application/persistence layer cần bảo đảm event được lưu và phát an toàn sau khi transaction commit, ví dụ bằng transactional outbox.
+A factory or aggregate can record events in memory. The application/persistence layer must ensure events are persisted and safely published after the transaction commits, for example via a transactional outbox.
 
 ```text
-Factory tạo Aggregate
+Factory creates Aggregate
         |
         v
-Aggregate ghi nhận Domain Event
+Aggregate records Domain Event
         |
         v
-Repository lưu Aggregate + Outbox trong transaction
+Repository saves Aggregate + Outbox in transaction
         |
         v
-Transaction commit
+Transaction commits
         |
         v
-Outbox publisher phát event
+Outbox publisher emits event
 ```
 
-Nếu publish trực tiếp trong factory trước khi lưu, consumer có thể nhận sự kiện cho một aggregate chưa được commit hoặc cuối cùng bị rollback. Factory không nên tự quản lý broker hay network.
+If published directly inside the factory before saving, consumers could receive an event for an aggregate that is not yet committed or ultimately gets rolled back. A factory should not manage message brokers or networks directly.
 
-### 10.3. Không tạo event chỉ vì constructor được gọi
+### 10.3. Do not emit an event just because a constructor is called
 
-Không phải mọi object construction đều là sự kiện nghiệp vụ. Tạo một value object `Money` hoặc khôi phục một aggregate từ database thường không tạo event. Event chỉ cần khi một điều có ý nghĩa trong miền đã xảy ra và các bên khác cần biết.
+Not every object construction is a business event. Creating a `Money` value object or reconstituting an aggregate from the database typically does not create an event. Events are only needed when something meaningful in the domain has occurred and other parties need to know.
 
-## 11. Xử lý lỗi khi tạo đối tượng
+## 11. Error handling during object creation
 
-### 11.1. Phân biệt input không hợp lệ và điều kiện nghiệp vụ không đạt
+### 11.1. Distinguish invalid input from unmet business conditions
 
-Một số lỗi là dữ liệu đầu vào sai định dạng, ví dụ số lượng bằng không hoặc ID bị thiếu. Một số trường hợp là quy tắc nghiệp vụ từ chối hành động, ví dụ khách hàng không được phép đặt đơn hoặc sản phẩm không còn được bán.
+Some errors are malformed input data, such as zero quantity or a missing ID. Other cases are business rules rejecting the action, such as a customer not being allowed to place an order or a product no longer being sold.
 
-Không nên dùng một exception chung cho mọi trường hợp. Tên lỗi nên giúp application service và caller hiểu có thể làm gì tiếp theo.
+Do not use a single generic exception for all cases. Error names should help the application service and caller understand what can be done next.
 
-### 11.2. Exception hay Result?
+### 11.2. Exception or Result?
 
-Với lỗi lập trình hoặc vi phạm điều kiện bất biến mà caller không nên bỏ qua, exception miền có thể phù hợp. Với các kết quả từ chối dự kiến trong luồng nghiệp vụ, có thể dùng `Result`, `Either` hoặc một kiểu kết quả có phân loại rõ.
+For programming errors or invariant violations that callers should not ignore, a domain exception may be appropriate. For expected rejections in a business flow, you can use `Result`, `Either`, or a clearly categorized result type.
 
-Ví dụ khái quát:
+Conceptual example:
 
 ```java
 public sealed interface CreateOrderResult {
@@ -662,19 +662,19 @@ public sealed interface CreateOrderResult {
 }
 ```
 
-Kiểu kết quả này phù hợp khi từ chối là một kết quả bình thường mà caller cần trình bày hoặc xử lý. Cách chọn phụ thuộc quy ước của codebase; điều quan trọng là không trả về một aggregate nửa hợp lệ để biểu diễn thất bại.
+This result type is suitable when rejection is a normal outcome that the caller needs to present or handle. The choice depends on codebase conventions; what matters is never returning a half-valid aggregate to represent failure.
 
-### 11.3. Không âm thầm tạo trạng thái mặc định sai
+### 11.3. Do not silently create a wrong default state
 
-Nếu thiếu một dữ kiện bắt buộc, factory nên từ chối tạo. Không dùng chuỗi rỗng, ID giả, ngày mặc định hoặc trạng thái `UNKNOWN` để lấp chỗ trống nếu nghiệp vụ không định nghĩa chúng.
+If a required piece of data is missing, the factory should reject creation. Do not use empty strings, dummy IDs, default dates, or an `UNKNOWN` status to fill gaps if the business does not define them.
 
-Giá trị `UNKNOWN` có thể hợp lệ nếu miền thực sự có trạng thái chưa biết, chẳng hạn kết quả thanh toán chưa xác định sau timeout. Nhưng đó phải là trạng thái có ý nghĩa và có quy trình tiếp theo, không phải cách né validation.
+An `UNKNOWN` value can be valid if the domain genuinely has an unknown state, such as an undetermined payment result after a timeout. However, that must be a meaningful state with a follow-up process, not a way to bypass validation.
 
-## 12. Kiểm thử Factory
+## 12. Testing a Factory
 
-Factory cần được kiểm thử ở cấp miền mà không cần phụ thuộc database nếu việc tạo không yêu cầu persistence.
+A factory should be tested at the domain level without database dependencies if creation does not require persistence.
 
-### 12.1. Kiểm thử tạo thành công
+### 12.1. Testing successful creation
 
 ```java
 @Test
@@ -701,9 +701,9 @@ void createsOrderWithValidInitialState() {
 }
 ```
 
-Kiểm thử xác nhận factory tạo đủ các thành phần và trạng thái ban đầu đúng. ID và thời gian được cố định giúp kết quả có thể lặp lại.
+The test verifies that the factory creates all components and the correct initial state. Fixed IDs and time make the results repeatable.
 
-### 12.2. Kiểm thử dữ liệu không hợp lệ
+### 12.2. Testing invalid data
 
 ```java
 @Test
@@ -719,113 +719,113 @@ void rejectsOrderWithoutLines() {
 }
 ```
 
-Không chỉ kiểm tra exception, hãy xác nhận không có repository write, event publish hoặc side effect bên ngoài nào đã xảy ra khi việc tạo bị từ chối.
+Do not just check that an exception is thrown; verify that no repository writes, event publishing, or external side effects occurred when creation was rejected.
 
-### 12.3. Kiểm thử invariant của aggregate
+### 12.3. Testing aggregate invariants
 
-Factory có thể tạo một aggregate hợp lệ, nhưng các hành vi sau đó vẫn cần được kiểm tra. Ví dụ, sau khi Order được xác nhận, hành vi thêm dòng hàng phải bị từ chối theo chính sách. Điều này xác nhận invariant được bảo vệ bởi aggregate root chứ không chỉ bởi factory.
+A factory can create a valid aggregate, but subsequent behaviors still need to be tested. For example, after an Order is confirmed, adding an order line must be rejected according to policy. This confirms that invariants are protected by the aggregate root rather than only by the factory.
 
-### 12.4. Kiểm thử reconstitution riêng
+### 12.4. Testing reconstitution separately
 
-Kiểm thử repository nên xác nhận tải lại aggregate giữ nguyên ID, trạng thái, snapshot và các dữ liệu lịch sử. Không được phát lại event tạo mới khi chỉ hydrate dữ liệu cũ.
+Repository tests should confirm that reloading an aggregate preserves its ID, state, snapshots, and historical data. Creation events must not be re-emitted when merely hydrating old data.
 
-## 13. Quy trình thiết kế Factory
+## 13. Factory design process
 
-Có thể thực hiện theo các bước sau:
+You can follow these steps:
 
 ```mermaid
 flowchart TD
-    A[Xác định ý định nghiệp vụ tạo đối tượng] --> B[Liệt kê dữ liệu bắt buộc và invariant ban đầu]
-    B --> C[Chọn entity/aggregate root sở hữu trạng thái]
-    C --> D[Xác định value object và entity con cần tạo]
-    D --> E{Quy trình tạo đơn giản?}
-    E -->|Có| F[Constructor hoặc static factory method]
-    E -->|Không| G[Factory class với dependency cần thiết]
-    F --> H[Trả về object hợp lệ]
+    A[Identify business intent for creating the object] --> B[List required data and initial invariants]
+    B --> C[Choose entity/aggregate root owning the state]
+    C --> D[Identify value objects and child entities to create]
+    D --> E{Simple creation process?}
+    E -->|Yes| F[Constructor or static factory method]
+    E -->|No| G[Factory class with necessary dependencies]
+    F --> H[Return valid object]
     G --> H
-    H --> I[Application service lưu qua Repository]
-    I --> J[Commit và phát event an toàn nếu cần]
-    H --> K[Kiểm thử trường hợp hợp lệ và bị từ chối]
+    H --> I[Application service persists via Repository]
+    I --> J[Commit and publish event safely if needed]
+    H --> K[Test valid and rejected cases]
 ```
 
-Trước khi triển khai, hãy trả lời:
+Before implementing, answer:
 
-1. Đối tượng được tạo vì hành động nghiệp vụ nào?
-2. Ai có quyền yêu cầu tạo?
-3. Dữ liệu nào bắt buộc và dữ liệu nào tùy chọn?
-4. Bất biến nào phải đúng ngay sau khi tạo?
-5. Trạng thái ban đầu có ý nghĩa gì?
-6. Có những cách tạo hợp lệ nào và chúng khác nhau ở đâu?
-7. Có cần tạo các entity con hoặc value object cùng lúc không?
-8. Factory có cần ID generator, clock hoặc domain policy không?
-9. Những dữ liệu nào application service phải lấy trước?
-10. Sự kiện nào thực sự đã xảy ra và khi nào được publish?
-11. Đường khôi phục từ persistence có được tách khỏi đường tạo mới không?
-12. Có thể kiểm thử factory mà không cần database hoặc hệ thống bên ngoài không?
+1. For which business action is the object created?
+2. Who has permission to request creation?
+3. Which data is required and which is optional?
+4. Which invariants must hold immediately after creation?
+5. What does the initial state mean?
+6. What are the valid creation paths and how do they differ?
+7. Do child entities or value objects need to be created at the same time?
+8. Does the factory need an ID generator, clock, or domain policy?
+9. What data must the application service fetch beforehand?
+10. What event actually occurred and when is it published?
+11. Is the reconstitution path from persistence separated from the creation path?
+12. Can the factory be tested without a database or external systems?
 
-## 14. Những sai lầm thường gặp
+## 14. Common mistakes
 
-**Tạo object rỗng rồi gọi nhiều setter.** Object có thể bị sử dụng khi chưa đủ dữ liệu. Dùng constructor hoặc factory yêu cầu dữ liệu bắt buộc ngay từ đầu.
+**Creating an empty object and calling multiple setters.** The object may be used before having enough data. Use a constructor or factory that requires mandatory data upfront.
 
-**Factory chỉ đổi tên constructor.** Nếu method không thêm ý nghĩa, validation hoặc che giấu logic tạo, có thể không cần factory riêng.
+**A factory that only renames a constructor.** If the method adds no meaning, validation, or hiding of creation logic, a separate factory might not be needed.
 
-**Một factory khổng lồ tạo mọi loại object.** Trách nhiệm tạo nên gắn với khái niệm hoặc quy trình cụ thể. Tách theo ý nghĩa miền, không gom mọi `create()` vào một lớp tiện ích.
+**One giant factory creating every kind of object.** Creation responsibility should be tied to a specific concept or process. Split by domain meaning, rather than lumping every `create()` into a utility class.
 
-**Factory điều phối toàn bộ workflow.** Gọi API, gửi email, commit transaction và publish message thuộc application/infrastructure flow. Factory tập trung tạo object hợp lệ.
+**A factory orchestrating the entire workflow.** Calling APIs, sending emails, committing transactions, and publishing messages belong to the application/infrastructure flow. The factory focuses on creating a valid object.
 
-**Factory bỏ qua invariant vì caller đã kiểm tra.** Không tin mọi caller đều tuân thủ. Aggregate root và value object phải tự bảo vệ quy tắc thuộc về chúng.
+**Factory skipping invariants because the caller already checked.** Do not trust every caller to comply. The aggregate root and value objects must protect the rules belonging to them.
 
-**Dùng cùng một method cho mọi trạng thái ban đầu.** Tham số nullable và cờ boolean làm các tổ hợp không hợp lệ dễ xuất hiện. Dùng named factory method thể hiện từng ý định.
+**Using the same method for all initial states.** Nullable parameters and boolean flags make invalid combinations easy to slip in. Use named factory methods that express each intent.
 
-**Dùng factory tạo lại object khi repository tải dữ liệu.** Reconstitution phải giữ ID, trạng thái và lịch sử hiện có; không chạy lại nghiệp vụ tạo mới.
+**Using a factory to recreate objects when the repository loads data.** Reconstitution must preserve existing ID, state, and history; do not re-run new creation business logic.
 
-**Phát domain event ngay trong factory.** Việc tạo event trong bộ nhớ khác với publish ra hệ thống. Hãy gắn việc phát với transaction/outbox.
+**Publishing domain events directly inside the factory.** Recording an event in memory is different from publishing it to the system. Tie publishing to a transaction/outbox.
 
-**Dùng Builder thay Factory mà không kiểm tra kết quả.** Builder có thể cho phép thiếu dữ liệu hoặc tổ hợp sai. `build()` vẫn phải xác thực hoặc ủy quyền cho aggregate root.
+**Using Builder instead of Factory without validating the result.** A builder can allow missing data or invalid combinations. `build()` must still validate or delegate to the aggregate root.
 
-**Tạo abstraction quá sớm.** Không cần interface hoặc factory class riêng khi một static method đơn giản đã đáp ứng nhu cầu.
+**Premature abstraction.** You do not need an interface or separate factory class when a simple static method already meets the need.
 
-## 15. Checklist Factory và vòng đời khởi tạo
+## 15. Factory and creation lifecycle checklist
 
-Trước khi xem factory là hoàn chỉnh, hãy kiểm tra:
+Before considering a factory complete, verify:
 
-- [ ] Tên factory diễn tả đúng ý định nghiệp vụ.
-- [ ] Dữ liệu bắt buộc được yêu cầu ngay khi tạo.
-- [ ] Value object kiểm tra giá trị của chính nó.
-- [ ] Aggregate root kiểm tra invariant liên quan đến toàn aggregate.
-- [ ] Entity con được tạo và gắn vào root theo đúng quyền sở hữu.
-- [ ] Trạng thái ban đầu có ý nghĩa nghiệp vụ rõ ràng.
-- [ ] Không có field bắt buộc null hoặc collection chưa khởi tạo.
-- [ ] Caller không thể bỏ qua factory để tạo object nửa hợp lệ.
-- [ ] Dependency như ID generator và clock được đưa vào có kiểm soát.
-- [ ] Factory không thực hiện side effect hoặc commit transaction.
-- [ ] Application service chịu trách nhiệm điều phối và lưu repository.
-- [ ] Tạo mới được phân biệt với reconstitution từ persistence.
-- [ ] Domain event chỉ được publish sau khi dữ liệu được commit an toàn.
-- [ ] Có kiểm thử tạo thành công, dữ liệu sai và invariant ban đầu.
+- [ ] The factory name accurately expresses business intent.
+- [ ] Required data is demanded right at creation time.
+- [ ] Value objects validate their own values.
+- [ ] Aggregate root validates invariants spanning the whole aggregate.
+- [ ] Child entities are created and attached to the root according to ownership.
+- [ ] Initial state has clear business meaning.
+- [ ] No required fields are null or collections uninitialized.
+- [ ] Callers cannot bypass the factory to create half-valid objects.
+- [ ] Dependencies like ID generator and clock are injected in a controlled manner.
+- [ ] Factory does not perform side effects or commit transactions.
+- [ ] Application service is responsible for orchestration and saving via the repository.
+- [ ] New creation is separated from reconstitution from persistence.
+- [ ] Domain events are only published after data is safely committed.
+- [ ] There are tests for successful creation, invalid data, and initial invariants.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Factory giải quyết vấn đề gì khi tạo một aggregate có nhiều entity con?
-2. Vì sao một đối tượng ở trạng thái `DRAFT` vẫn có thể là đối tượng hợp lệ?
-3. Khi nào static factory method phù hợp hơn factory class?
-4. Khi nào factory class có dependency được inject là lựa chọn hợp lý?
-5. Vì sao Factory không nên tự gọi nhiều repository và API bên ngoài để điều phối toàn bộ use case?
-6. Vì sao factory tạo mới không nên được dùng để khôi phục aggregate từ database?
-7. Việc aggregate ghi nhận domain event có đồng nghĩa event đã được publish không?
-8. Nếu một factory tạo Order không có dòng hàng nhưng caller dự định thêm sau, cần xem lại điều gì?
+1. What problem does a Factory solve when creating an aggregate with multiple child entities?
+2. Why can an object in the `DRAFT` state still be a valid object?
+3. When is a static factory method more appropriate than a factory class?
+4. When is a factory class with injected dependencies a reasonable choice?
+5. Why shouldn't a Factory call multiple repositories and external APIs to orchestrate an entire use case?
+6. Why shouldn't a creation factory be used to reconstitute an aggregate from the database?
+7. Does an aggregate recording a domain event mean the event has been published?
+8. If a factory creates an Order without order lines and the caller plans to add them later, what should be reviewed?
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-- Câu 1: Factory che giấu trình tự tạo, tạo các thành phần cần thiết và bảo đảm invariant ban đầu trước khi trả aggregate root.
-- Câu 2: `DRAFT` là một giai đoạn nghiệp vụ có ý nghĩa nếu các quy tắc của bản nháp được thỏa mãn. Hợp lệ không có nghĩa đã hoàn tất toàn bộ vòng đời.
-- Câu 3: Khi quy trình tạo gọn, ít dependency và có thể diễn đạt tự nhiên trên kiểu được tạo.
-- Câu 4: Khi cần ID generator, clock, policy hoặc logic phối hợp nhiều thành phần và muốn thay thế dependency trong kiểm thử.
-- Câu 5: Việc đó biến factory thành application service, làm trộn trách nhiệm tạo object với workflow, transaction và side effect.
-- Câu 6: Factory tạo mới có thể sinh ID, trạng thái và event mới; reconstitution phải giữ identity, trạng thái và lịch sử đã lưu.
-- Câu 7: Không. Ghi event trong aggregate là ghi nhận sự kiện miền; publish cần được phối hợp với persistence/transaction, thường qua outbox.
-- Câu 8: Xác định xem Order có thực sự có trạng thái hợp lệ không có dòng hàng hay không. Nếu đơn chỉ hợp lệ sau khi có ít nhất một dòng, factory phải yêu cầu dòng hàng ngay khi tạo. Nếu bản nháp rỗng là giai đoạn hợp lệ, cần mô hình hóa riêng ý nghĩa và quy tắc của nó.
+- Question 1: A factory hides the creation sequence, constructs the necessary components, and ensures initial invariants before returning the aggregate root.
+- Question 2: `DRAFT` is a meaningful business stage if draft rules are satisfied. Valid does not mean the entire lifecycle is complete.
+- Question 3: When the creation process is concise, has few dependencies, and can be expressed naturally on the created type.
+- Question 4: When an ID generator, clock, policy, or multi-component coordination logic is needed, and you want to swap dependencies in tests.
+- Question 5: Doing so turns the factory into an application service, mixing object creation responsibility with workflow, transactions, and side effects.
+- Question 6: A creation factory may generate new IDs, states, and events; reconstitution must preserve saved identity, state, and history.
+- Question 7: No. Recording an event in the aggregate registers the domain occurrence; publishing must be coordinated with persistence/transactions, typically via an outbox.
+- Question 8: Determine whether an Order actually has a valid state without order lines. If an order is only valid once it has at least one line, the factory must require order lines at creation time. If an empty draft is a valid stage, model its meaning and rules explicitly.
 
-## Kết luận
+## Conclusion
 
-Factory giúp tạo entity hoặc aggregate theo một ý định nghiệp vụ rõ ràng và trả về đối tượng đã thỏa các điều kiện khởi tạo. Với quy trình đơn giản, constructor hoặc static factory method thường đủ; với quy trình phức tạp và có dependency, factory class có thể phù hợp hơn. Aggregate root vẫn chịu trách nhiệm bảo vệ invariant trong suốt vòng đời, application service điều phối use case và repository lưu đối tượng. Tách tạo mới khỏi reconstitution và gắn việc publish domain event với transaction an toàn giúp vòng đời đối tượng rõ ràng, dễ kiểm thử và ít tạo ra trạng thái nửa hợp lệ.
+A Factory helps create entities or aggregates according to a clear business intent and returns an object that satisfies initialization conditions. For simple processes, a constructor or static factory method is usually enough; for complex processes with dependencies, a factory class may be more suitable. The aggregate root remains responsible for protecting invariants throughout the lifecycle, the application service orchestrates the use case, and the repository persists the object. Separating creation from reconstitution and tying domain event publishing to safe transactions makes the object lifecycle clear, testable, and far less likely to produce half-valid states.

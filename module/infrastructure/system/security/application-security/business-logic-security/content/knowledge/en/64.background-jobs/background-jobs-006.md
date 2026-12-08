@@ -1,155 +1,155 @@
-# Chuyển cấp xử lý khi tác vụ nền thất bại (Job failure escalation)
+# Job Failure Escalation
 
-Trong chương **Background Jobs** của module **Bảo mật logic nghiệp vụ**, bài học này tập trung vào cách hệ thống phát hiện một tác vụ nền không thể tiếp tục an toàn và chuyển việc xử lý đến đúng người hoặc cơ chế có thẩm quyền. Mục tiêu là giữ các quy tắc nghiệp vụ khi xử lý bất đồng bộ gặp lỗi, thay vì chỉ ghi một ngoại lệ rồi tiếp tục chạy.
+Within the **Background Jobs** chapter of the **Business Logic Security** module, this lesson focuses on how a system detects when a background job cannot safely continue and routes handling to the right authorized person or mechanism. The goal is to preserve business rules when asynchronous processing encounters errors, rather than simply logging an exception and moving on.
 
-Một tác vụ hoàn tiền có thể đã gửi tiền thành công nhưng chưa lưu được kết quả. Một tác vụ thu hồi quyền có thể liên tục lỗi trong khi người dùng vẫn còn quyền truy cập. Trong cả hai trường hợp, quyết định thử lại, dừng, đối soát hay chuyển cấp phải dựa trên tác động nghiệp vụ và bằng chứng hiện có.
+A refund job may have successfully transferred funds yet failed to save the outcome. A permission-revocation job may repeatedly fail while the user retains access. In both cases, decisions to retry, halt, reconcile, or escalate must rest on business impact and available evidence.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt retry, đưa vào hàng đợi lỗi, chuyển cấp xử lý và chuyển cho người vận hành.
-- Phân loại thất bại theo khả năng thử lại, mức độ chắc chắn về tác động và nguy cơ vi phạm bất biến.
-- Thiết kế trạng thái xử lý lỗi, người chịu trách nhiệm, thời hạn phản hồi và điều kiện đóng sự cố.
-- Ngăn retry hoặc thao tác khắc phục làm lặp giao dịch, bỏ qua phê duyệt hay thực thi với quyền đã mất hiệu lực.
-- Lưu trạng thái thất bại và yêu cầu chuyển cấp một cách bền vững, chống trùng và có thể kiểm toán.
-- Kiểm thử tình huống tác vụ bị kẹt, kết quả chưa rõ, worker cũ báo lỗi và cơ chế cảnh báo tự gặp lỗi.
+- Distinguish retries, routing to dead-letter queues, failure escalation, and operator handoff.
+- Classify failures by retryability, certainty of effects, and risk of violating invariants.
+- Design failure-handling states, owners, response deadlines, and incident-closure criteria.
+- Prevent retries or remediation actions from duplicating transactions, bypassing approvals, or running with revoked permissions.
+- Persist failure states and escalation requests durably, idempotently, and auditably.
+- Test stuck jobs, unknown outcomes, stale-worker failure reports, and failures in alerting itself.
 
-## 2. Chuyển cấp xử lý có ý nghĩa gì?
+## 2. What Does Failure Escalation Mean?
 
-**Job failure escalation** là quá trình nâng mức xử lý một thất bại khi cơ chế tự động hiện tại không đủ để tiếp tục an toàn hoặc không đáp ứng thời hạn nghiệp vụ. Việc chuyển cấp phải tạo ra một đối tượng xử lý có trạng thái, chủ sở hữu và bước tiếp theo rõ ràng.
+**Job failure escalation** is the process of raising the handling level of a failure when current automated mechanisms are insufficient to continue safely or cannot meet business deadlines. Escalation must create a tracked handling object with clear state, owner, and next steps.
 
-Ví dụ, một lần kết nối cơ sở dữ liệu lỗi có thể được retry có giới hạn. Nhưng nếu tác vụ thu hồi quyền sắp vượt thời hạn bảo vệ tài khoản, hệ thống phải chuyển cấp ngay cả khi vẫn còn lượt retry.
+For example, a database connection error may be retried within limits. Yet if an access-revocation job is about to breach an account-protection deadline, the system must escalate even if retry attempts remain.
 
-| Cơ chế | Câu hỏi nó giải quyết | Giới hạn |
+| Mechanism | Question It Addresses | Limitation |
 | --- | --- | --- |
-| Retry | Có thể thực hiện lại lần xử lý này một cách an toàn không? | Không tự giải quyết trạng thái kết quả chưa rõ hoặc lỗi nghiệp vụ vĩnh viễn |
-| Dead-letter queue, viết tắt DLQ | Đặt thông điệp không xử lý được ở đâu để không mất dấu? | Không tự bảo đảm có người nhận trách nhiệm hoặc xử lý trước hạn |
-| Cảnh báo | Ai cần biết có vấn đề? | Gửi thành công chưa đồng nghĩa có người tiếp nhận |
-| Chuyển cấp | Khi nào cần thay đổi mức ưu tiên, chủ sở hữu hoặc cách xử lý? | Cần chính sách, bằng chứng và máy trạng thái riêng |
-| Khắc phục | Hành động nào đưa nghiệp vụ về trạng thái hợp lệ? | Phải kiểm tra thẩm quyền, bất biến và chống lặp như một lệnh nghiệp vụ |
+| Retry | Can this execution attempt be safely repeated? | Does not resolve unknown-outcome states or permanent business errors |
+| Dead-letter queue (DLQ) | Where should unprocessable messages go so they are not lost? | Does not guarantee someone takes ownership or resolves before deadlines |
+| Alerting | Who needs to know there is an issue? | Successful delivery does not guarantee someone picked it up |
+| Escalation | When must priority, owner, or handling mode change? | Requires dedicated policies, evidence, and state machines |
+| Remediation | What action restores the business to a valid state? | Must check authority, invariants, and deduplication like a business command |
 
-Không được hiểu “escalation” ở đây là tự động nâng quyền cho worker. Tác vụ thất bại không phải lý do để bỏ qua phân quyền, giới hạn số tiền hoặc bước phê duyệt.
+"Escalation" here must never be interpreted as automatically elevating worker privileges. A failed job is not an excuse to bypass authorization, amount limits, or approval steps.
 
-## 3. Thất bại kỹ thuật và thất bại nghiệp vụ
+## 3. Technical Failures vs. Business Failures
 
-Một worker không ném ngoại lệ chưa chắc đã hoàn thành công việc đúng nghĩa. Ngược lại, một ngoại lệ sau khi tạo tác động bên ngoài không chứng minh tác động đó chưa xảy ra.
+A worker throwing no exceptions does not mean the business work actually completed. Conversely, an exception after creating an external effect does not prove that effect did not occur.
 
-Các ví dụ cần phân biệt:
+Examples to distinguish:
 
-- Gọi API hoàn tiền bị timeout: có thể chưa gửi được, cũng có thể bên nhận đã hoàn tiền nhưng phản hồi bị mất.
-- Tác vụ hết hạn đơn hàng chạy xong nhưng không giải phóng giữ chỗ: tiến trình thành công, bất biến giữa đơn hàng và tồn kho vẫn sai.
-- Tác vụ thu hồi quyền được broker xác nhận đã nhận: thông điệp đã được tiếp nhận, quyền chưa chắc đã bị thu hồi.
-- Worker dừng khi cập nhật nhiều phần: một số đối tượng đã thay đổi, các đối tượng còn lại chưa được xử lý.
-- Tác vụ bị từ chối do chủ thể mất quyền: đây có thể là kết quả bảo mật đúng, không phải lỗi tạm thời cần thử bằng tài khoản mạnh hơn.
+- Payment refund API call times out: it may never have been sent, or the receiver may have refunded while the response was lost.
+- Order-expiration job finishes without releasing inventory reservations: the process succeeded, yet the order-inventory invariant remains broken.
+- Permission-revocation job gets broker ACK: the message was accepted, yet permissions may not yet be revoked.
+- Worker stops mid-way through multi-part updates: some objects changed while remaining objects were not processed.
+- Job denied because the subject lost permissions: this can be the correct security outcome, not a transient error to retry with a stronger account.
 
-Vì vậy, trạng thái `SUCCEEDED` chỉ được đặt khi đã có bằng chứng đáp ứng điều kiện hoàn tất nghiệp vụ. Việc ghi log, gửi thông điệp hoặc trả HTTP thành công là bằng chứng cho từng bước kỹ thuật, không thể tự thay thế bằng chứng cuối cùng.
+Therefore, `SUCCEEDED` may only be set once evidence satisfies business completion criteria. Writing logs, emitting messages, or returning HTTP success are evidence for individual technical steps, not substitutes for final business proof.
 
-## 4. Các bất biến cần giữ khi chuyển cấp
+## 4. Invariants to Preserve During Escalation
 
-Trước khi chọn số lần retry hay kênh báo động, hãy xác định điều không được phép sai:
+Before choosing retry counts or alert channels, identify what must never go wrong:
 
-1. Một nghĩa vụ nghiệp vụ không tạo tác động trùng, kể cả sau retry, phát lại từ DLQ hoặc thao tác thủ công.
-2. Một tác vụ có kết quả chưa rõ không được đánh dấu “chắc chắn chưa thực hiện” chỉ vì hết thời gian chờ.
-3. Chuyển cấp không cấp thêm quyền thực thi và không tự miễn một điều kiện phê duyệt.
-4. Mọi lệnh khắc phục phải kiểm tra đối tượng, đơn vị, trạng thái hiện tại và thẩm quyền còn hiệu lực.
-5. Chỉ worker còn quyền sở hữu lần chạy hiện tại mới được ghi kết quả cho lần chạy đó.
-6. Một thất bại cần xử lý phải còn dấu vết bền vững cho tới khi được giải quyết hoặc kết thúc theo chính sách có thẩm quyền.
-7. Tiếp nhận cảnh báo không đồng nghĩa hoàn thành công việc; im lặng thông báo không đồng nghĩa giải quyết sự cố.
-8. Khôi phục hoặc bù trừ không xóa lịch sử tác động và không sửa bằng chứng để biến thất bại thành thành công.
+1. A business obligation never creates duplicate effects, even after retries, DLQ replays, or manual intervention.
+2. A job with an unknown outcome is never marked "definitely unexecuted" just because a timeout elapsed.
+3. Escalation grants no additional execution authority and never waives an approval condition.
+4. Every remediation command checks target object, unit/tenant, current state, and active authority.
+5. Only the worker owning the current run generation may record outcomes for that run.
+6. An actionable failure retains a durable trail until resolved or closed under an authoritative policy.
+7. Acknowledging an alert does not mean completing the work; muting notifications does not resolve the incident.
+8. Recovery or compensation never deletes effect history and never alters evidence to turn a failure into a success.
 
-Những bất biến này phải áp dụng cho cả API quản trị, worker, công cụ hỗ trợ và script khắc phục. Một nút “chạy lại với quyền quản trị” có thể phá vỡ toàn bộ thiết kế nếu đi ngoài các điều kiện đó.
+These invariants must apply across admin APIs, workers, support tools, and remediation scripts. A "rerun with admin privileges" button can break the entire design if it steps outside these conditions.
 
-## 5. Phân loại lỗi theo quyết định tiếp theo
+## 5. Classifying Failures by Next Decision
 
-Chỉ phân loại theo mã HTTP hoặc tên ngoại lệ là chưa đủ. Cần biết **tác động đã xảy ra đến đâu** và **lần chạy tiếp theo có an toàn không**.
+Classifying solely by HTTP status codes or exception names is insufficient. You must know **how far the effect got** and **whether the next run is safe**.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý ban đầu | Khi nào chuyển cấp? |
+| Error Class | Example | Initial Handling | When to Escalate? |
 | --- | --- | --- | --- |
-| Tạm thời, chứng minh chưa tạo tác động hoặc có cơ chế chống lặp phù hợp | Tranh chấp khóa, kết nối gián đoạn trước khi gửi lệnh | Retry có giới hạn và giãn cách | Vượt ngân sách retry, gần hạn nghiệp vụ hoặc xuất hiện trên diện rộng |
-| Dữ liệu hoặc điều kiện nghiệp vụ không hợp lệ | Đơn không đủ điều kiện hoàn tiền, tham số ngoài hạn mức | Dừng hoặc ghi kết quả bị từ chối theo mô hình nghiệp vụ | Cần người có trách nhiệm sửa dữ liệu, hoặc dấu hiệu tấn công |
-| Không đủ quyền hoặc phê duyệt không còn hợp lệ | Chủ thể đã bị thu hồi quyền trước lúc worker chạy | Chặn thực thi; không đổi sang tài khoản mạnh hơn | Có yêu cầu phục hồi hợp lệ hoặc nghi ngờ lạm dụng quyền |
-| Kết quả chưa rõ | Timeout sau khi gửi lệnh chuyển tiền | Đối soát bằng định danh nghiệp vụ trước quyết định tiếp theo | Không xác định được trạng thái trong thời hạn cho phép |
-| Thực hiện một phần | Đã cấp quyền ở một hệ thống nhưng chưa ghi nhận ở hệ thống khác | Cô lập phần còn lại, đối chiếu, tiếp tục hoặc bù trừ theo thiết kế | Nguy cơ bất biến sai hoặc cơ chế tự khôi phục không đủ |
-| Nghi vi phạm bất biến hoặc dấu hiệu bảo mật | Cùng giao dịch xuất hiện hai lần, sai đơn vị, thay người nhận trái phép | Chặn đường tác động liên quan nếu có chính sách; giữ bằng chứng | Chuyển cấp ngay theo mức ảnh hưởng, không chờ hết retry |
+| Transient, proven no effect or protected by deduplication | Lock contention, connection drop before dispatch | Bounded retry with backoff | Retry budget exhausted, approaching business deadline, or widespread occurrence |
+| Invalid data or business conditions | Order ineligible for refund, out-of-bounds parameter | Stop or record rejected outcome per business model | Responsible person needed to fix data, or signs of attack |
+| Insufficient permissions or invalid approval | Subject had permissions revoked before worker ran | Block execution; do not switch to stronger account | Valid restoration request exists or privilege abuse suspected |
+| Unknown outcome | Timeout after sending payout command | Reconcile via business identifier before next decision | Status cannot be determined within allowed timeframe |
+| Partial execution | Permission granted in one system, not recorded in another | Isolate remainder, reconcile, resume, or compensate per design | Risk of broken invariant or self-recovery insufficient |
+| Suspected invariant violation or security signal | Duplicate transaction, unit mismatch, unauthorized recipient change | Block related effect path if policy directs; preserve evidence | Escalate immediately by impact level; do not wait for retries to exhaust |
 
-Một lỗi `5xx` của dịch vụ đích không bảo đảm lệnh chưa được thực hiện. Một lỗi `4xx` cũng không nhất thiết là kết quả nghiệp vụ vĩnh viễn; có thể liên quan cấu hình, hạn mức hay trạng thái xác thực. Quyết định phải dựa trên hợp đồng thực thi và bằng chứng cụ thể của hệ thống.
+A target service `5xx` does not guarantee the command did not run. A `4xx` is not necessarily a permanent business outcome either; it can stem from configuration, quotas, or authentication state. Decisions must rely on execution contracts and system-specific evidence.
 
-Một từ chối nghiệp vụ hợp lệ cũng không nhất thiết mở sự cố vận hành. Ví dụ, nếu chính sách cho phép hủy tác vụ khi người yêu cầu mất quyền, hệ thống có thể ghi kết quả bị từ chối có kiểm toán. Nếu tác vụ là nghĩa vụ an ninh bắt buộc, cần mô hình thẩm quyền dịch vụ phù hợp thay vì phụ thuộc vào phiên người dùng đã hết hạn.
+A legitimate business denial does not always require opening an operations incident either. For example, if policy cancels jobs when the requester loses permissions, the system can record an audited rejection. If the task is a mandatory security obligation, use an appropriate scoped service-authority model rather than relying on an expired user session.
 
-## 6. Xác định ngưỡng theo ảnh hưởng và thời hạn
+## 6. Setting Thresholds by Impact and Deadlines
 
-Chính sách chuyển cấp nên kết hợp nhiều tín hiệu:
+Escalation policies should combine multiple signals:
 
-- Mức ảnh hưởng: số tiền, số đối tượng, phạm vi đơn vị và loại quyền bị tác động.
-- Mức chắc chắn: chưa tạo tác động, tác động đã xác nhận hay kết quả chưa rõ.
-- Tuổi của nghĩa vụ: thời gian từ lúc phải thực hiện, không chỉ từ lần retry gần nhất.
-- Ngân sách khôi phục: số lần chạy, tổng thời gian, chi phí và khả năng gây tải lên phụ thuộc.
-- Dấu hiệu bất biến sai: tác động trùng, trạng thái mâu thuẫn hoặc vượt giới hạn.
-- Khả năng lan rộng: lỗi đơn lẻ hay nhiều tác vụ cùng lỗi do một phụ thuộc chung.
+- Impact magnitude: monetary amount, object count, organizational scope, and affected permission types.
+- Certainty level: no effect created, effect confirmed, or outcome unknown.
+- Age of obligation: elapsed time since initial acceptance, not just since the last retry.
+- Recovery budget: attempt count, total duration, cost, and load imposed on dependencies.
+- Broken-invariant signals: duplicate effects, conflicting states, or breached limits.
+- Blast radius: isolated error versus correlated failures across a shared dependency.
 
-Ví dụ chính sách trong một hệ thống giả định:
+Example policy in a hypothetical system:
 
-| Tình huống | Điều kiện minh họa | Quyết định |
+| Scenario | Illustrative Condition | Decision |
 | --- | --- | --- |
-| Gửi thông báo thông thường | Lỗi tạm thời, còn đủ thời gian hữu ích | Retry có backoff và jitter trong ngân sách |
-| Thu hồi quyền truy cập | Thời gian còn lại không đủ cho chu kỳ retry tiếp theo | Chuyển cấp sớm, áp dụng biện pháp hạn chế đã được cho phép nếu có |
-| Hoàn tiền chưa rõ kết quả | Lệnh đã gửi nhưng chưa xác nhận tác động | Đối soát bằng khóa nghiệp vụ; không tạo một lệnh hoàn tiền mới tùy tiện |
-| Phát hiện giao dịch trùng | Có bằng chứng bất biến bị vi phạm | Chuyển cấp ngay; ngăn tác động tiếp theo theo chính sách |
-| Lỗi dịch vụ dùng chung trên nhiều tác vụ | Nhiều thất bại tương quan | Mở sự cố chung và liên kết các tác vụ, vẫn giữ trạng thái từng nghĩa vụ |
+| Routine notification delivery | Transient error, ample useful time remaining | Retry with backoff and jitter within budget |
+| Access revocation | Remaining time insufficient for another retry cycle | Escalate early; apply authorized interim containment if available |
+| Refund with unknown outcome | Command sent, effect unconfirmed | Reconcile using business key; never create a new refund command arbitrarily |
+| Duplicate transaction detected | Evidence of invariant violation | Escalate immediately; halt further effects per policy |
+| Shared service outage across jobs | Correlated failures | Open shared incident and link jobs while preserving each obligation's state |
 
-Các ngưỡng thời gian và số lần phải được chọn theo nghiệp vụ cụ thể. Không lấy “retry ba lần rồi gửi email” làm chính sách chung cho cả gửi báo cáo và thu hồi quyền truy cập.
+Timeouts and attempt thresholds must be tailored to each business domain. Never adopt "retry three times then send an email" as a blanket policy for both report generation and access revocation.
 
-Thời hạn gốc không được đặt lại mỗi lần retry, phát lại DLQ hoặc đổi worker. Nếu không, một nghĩa vụ có thể bị trì hoãn vô hạn mà không bao giờ chạm ngưỡng chuyển cấp.
+Original deadlines must never reset on retries, DLQ replays, or worker handoffs. Otherwise, an obligation could be delayed indefinitely without ever hitting escalation thresholds.
 
-## 7. Tách trạng thái tác vụ khỏi trạng thái xử lý sự cố
+## 7. Separate Job State from Incident Handling State
 
-### 7.1. Máy trạng thái tác vụ
+### 7.1. Job State Machine
 
-Một mô hình minh họa:
+An illustrative model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> READY
-    READY --> RUNNING: Worker nhận quyền sở hữu
-    RUNNING --> COMPLETED: Đủ bằng chứng hoàn tất
-    RUNNING --> RETRY_WAIT: Lỗi có thể thử lại an toàn
-    RETRY_WAIT --> READY: Đến lịch và còn ngân sách
-    RUNNING --> RECONCILE_PENDING: Kết quả chưa rõ
-    RUNNING --> ACTION_REQUIRED: Không thể tiếp tục tự động an toàn
-    RETRY_WAIT --> ACTION_REQUIRED: Hết ngân sách hoặc gần hạn
-    RECONCILE_PENDING --> COMPLETED: Xác nhận tác động đã hoàn tất
-    RECONCILE_PENDING --> RETRY_WAIT: Xác nhận có thể thử lại an toàn
-    RECONCILE_PENDING --> ACTION_REQUIRED: Cần quyết định có thẩm quyền
-    ACTION_REQUIRED --> READY: Lệnh khắc phục được cho phép
+    READY --> RUNNING: Worker acquires ownership
+    RUNNING --> COMPLETED: Sufficient completion evidence
+    RUNNING --> RETRY_WAIT: Safely retryable error
+    RETRY_WAIT --> READY: Due and budget remains
+    RUNNING --> RECONCILE_PENDING: Outcome unknown
+    RUNNING --> ACTION_REQUIRED: Cannot safely continue automatically
+    RETRY_WAIT --> ACTION_REQUIRED: Budget exhausted or nearing deadline
+    RECONCILE_PENDING --> COMPLETED: Confirmed effect completed
+    RECONCILE_PENDING --> RETRY_WAIT: Confirmed safely retryable
+    RECONCILE_PENDING --> ACTION_REQUIRED: Authoritative decision needed
+    ACTION_REQUIRED --> READY: Authorized remediation command
 ```
 
-Đây là mô hình tối thiểu, chưa liệt kê mọi trạng thái kết thúc. Hệ thống có thể bổ sung `REJECTED`, `CANCELLED` hoặc trạng thái bù trừ. Một yêu cầu hủy lịch chạy không được xóa nghĩa vụ đối soát tác động bên ngoài còn chưa rõ.
+This is a minimal model and does not list every terminal state. Systems may add `REJECTED`, `CANCELLED`, or compensating states. A request to cancel a schedule must never erase obligations to reconcile uncertain external effects.
 
-Tác vụ `ACTION_REQUIRED` phải ngừng được scheduler tự động nhận lại cho cùng đường thực thi. Nếu hàng đợi giao lại thông điệp cũ, worker vẫn phải kiểm tra trạng thái hiện tại trước khi làm việc.
+Tasks in `ACTION_REQUIRED` must stop being automatically picked up by schedulers on the same execution path. If the queue redelivers an old message, the worker must still check current state before acting.
 
-### 7.2. Máy trạng thái của hồ sơ chuyển cấp
+### 7.2. Escalation Case State Machine
 
-Một hồ sơ chuyển cấp có thể đi qua:
+An escalation case may progress through:
 
 ```text
 OPEN -> ACKNOWLEDGED -> INVESTIGATING -> RESOLVED
   |           |               |
-  +-----------+---------------+--> nâng mức hoặc đổi người phụ trách
+  +-----------+---------------+--> escalate tier or reassign owner
 ```
 
-`ACKNOWLEDGED` chỉ xác nhận đã có người nhận trách nhiệm. Nó không làm tác vụ thành `COMPLETED` và không tự dừng thời hạn xử lý tiếp theo.
+`ACKNOWLEDGED` only confirms someone took ownership. It does not turn the job into `COMPLETED` and does not pause subsequent SLA timers.
 
-`RESOLVED` phải gắn với một kết luận có bằng chứng: đã hoàn tất, đã từ chối đúng chính sách, đã bù trừ hợp lệ, hoặc đã chuyển sang nghĩa vụ theo dõi khác được chấp thuận rõ ràng. Nếu chỉ tạm im lặng thông báo trong lúc điều tra, hồ sơ vẫn chưa được giải quyết.
+`RESOLVED` must tie to an evidenced conclusion: completed, validly denied per policy, validly compensated, or explicitly transitioned to another approved tracking obligation. Merely silencing alerts during investigation does not resolve the case.
 
-Nhiều tác vụ có thể liên kết cùng một sự cố chung. Đóng sự cố chung không được tự động đánh dấu mọi tác vụ con thành công; mỗi tác vụ vẫn cần kết quả nghiệp vụ của riêng nó.
+Multiple jobs may link to one shared incident. Closing the shared incident must not automatically mark child jobs succeeded; each job still needs its own business outcome.
 
-## 8. Dữ liệu tối thiểu để xử lý thất bại
+## 8. Minimal Data Needed to Handle Failures
 
-Một bản ghi tác vụ cần giữ đủ thông tin để quyết định mà không suy diễn từ chuỗi log:
+A job record must hold enough context to make decisions without guessing from log strings:
 
 ```yaml
-# Ví dụ mô hình dữ liệu, không phải cấu hình sẵn của module.
+# Illustrative data model, not a pre-built module configuration.
 jobId: job-614
 operationId: refund-208
 tenantId: tenant-17
@@ -173,25 +173,25 @@ escalation:
   nextReviewAt: 2026-11-22T03:05:00Z
 ```
 
-`operationId` biểu diễn nghĩa vụ nghiệp vụ ổn định. `attemptId` biểu diễn một lần chạy. Phân biệt hai định danh này giúp truy vết nhiều lần thử mà không coi mỗi lần thử là một khoản hoàn tiền mới.
+`operationId` represents the stable business obligation. `attemptId` represents one execution run. Separating these two identifiers enables tracing multiple attempts without treating each attempt as a new refund.
 
-`executionGeneration` hoặc fencing token hỗ trợ từ chối báo cáo của worker đã mất quyền sở hữu. Nó chỉ có tác dụng nếu nơi cập nhật kiểm tra nó nguyên tử. Một trường số tăng dần nằm trong thông điệp nhưng không được kiểm tra không ngăn được worker cũ ghi đè kết quả.
+`executionGeneration` or a fencing token helps reject reports from workers that lost ownership. It works only when update targets validate it atomically. An incrementing field sitting in a message unchecked does not stop an old worker from overwriting results.
 
-Ngoài định danh và thời gian, hệ thống cần lưu nguồn thẩm quyền phù hợp với loại tác vụ. Tác vụ được ủy quyền bởi người dùng cần kiểm tra hiệu lực ủy quyền tại điểm thực thi theo chính sách. Tác vụ thực hiện nghĩa vụ hệ thống cần thẩm quyền dịch vụ được giới hạn rõ. Không sao chép token phiên người dùng vào hàng đợi rồi coi token đó là quyền hợp lệ vô thời hạn.
+Alongside identifiers and timestamps, store the authorization basis suited to the task type. User-delegated tasks require checking delegation validity at execution time per policy. Tasks fulfilling system obligations require tightly scoped service authority. Never copy user session tokens into queues and treat them as indefinitely valid rights.
 
-## 9. Ghi nhận thất bại và yêu cầu chuyển cấp một cách bền vững
+## 9. Durably Persisting Failures and Escalation Requests
 
-Một lỗi thiết kế phổ biến:
+A common design mistake:
 
 ```java
-// Ví dụ sai: có khoảng trống giữa cập nhật và thông báo.
+// Wrong example: gap between state update and notification.
 jobRepository.markActionRequired(jobId);
 notificationClient.sendAlert(jobId);
 ```
 
-Nếu tiến trình dừng sau câu đầu, tác vụ có thể không bao giờ được thông báo. Nếu gửi thông báo trước rồi không lưu được trạng thái, người vận hành có thể thấy một cảnh báo không khớp dữ liệu.
+If the process stops after the first line, the job may never be alerted. If the alert fires first and state fails to save, operators see an alert mismatched with stored data.
 
-Với trạng thái tác vụ và hồ sơ chuyển cấp cùng cơ sở dữ liệu, có thể dùng transaction kết hợp outbox. Mã giả sau chỉ minh họa giao thức; các repository, ràng buộc và nguồn thời gian phải được triển khai theo hệ quản trị thực tế.
+When job states and escalation cases share a database, use transactions paired with an outbox. The pseudocode below illustrates the protocol only; repositories, constraints, and clock sources must be implemented for your actual database.
 
 ```java
 FailureDecision recordFailure(TrustedWorker worker, FailureReport report) {
@@ -202,18 +202,18 @@ FailureDecision recordFailure(TrustedWorker worker, FailureReport report) {
         Job job = jobs.lockForUpdate(report.jobId());
         Instant now = databaseClock.currentInstant();
 
-        // Kiểm tra nguyên tử owner, generation, lease và trạng thái.
+        // Atomically verify owner, generation, lease, and state.
         job.requireCurrentExecution(
             worker.id(), report.attemptId(), report.generation(), now
         );
 
-        // Không dùng raw exception hoặc cờ retryable từ payload người dùng.
+        // Never use raw exceptions or retryable flags from user payloads.
         FailureDecision decision = policy.decide(job, evidence, now);
         failures.appendAttemptEvidence(job, evidence, now);
         job.applyFailureDecision(decision, now);
 
         if (decision.requiresEscalation()) {
-            // Một hồ sơ đang mở cho job và đợt xử lý hiện tại.
+            // At most one open case for the job and current handling cycle.
             EscalationCase incident = cases.openOrUpdate(job, decision, now);
             outbox.appendUnique(
                 incident.id(), incident.notificationRevision(),
@@ -227,168 +227,168 @@ FailureDecision recordFailure(TrustedWorker worker, FailureReport report) {
 }
 ```
 
-Các điều kiện cần làm rõ:
+Conditions to clarify:
 
-- Quyền sở hữu lần chạy bao gồm worker, `attemptId`, generation, lease chưa hết hạn và trạng thái cho phép báo cáo. Chỉ kiểm tra `jobId` là chưa đủ.
-- Luồng nhận việc lại, hết lease và hoàn tất tác vụ phải tuân cùng giao thức khóa hoặc cập nhật có điều kiện.
-- Ràng buộc duy nhất trong cơ sở dữ liệu phải ngăn hai hồ sơ đang mở cho cùng phạm vi đã chọn. Việc truy vấn “chưa có thì tạo” không đủ khi có nhiều transaction.
-- Khóa sự kiện thông báo phải phân biệt phiên bản hoặc bước chuyển cấp hợp lệ. Chống trùng không được vô tình chặn thông báo nâng mức tiếp theo.
-- Lỗi ghi outbox, hồ sơ hoặc audit trong transaction phải làm rollback thay đổi liên quan theo mô hình này.
-- Việc gửi thông báo diễn ra sau commit, qua bộ phát outbox có retry; không giữ transaction mở để gọi dịch vụ thông báo.
+- Run ownership includes worker, `attemptId`, generation, unexpired lease, and a state allowing failure reporting. Checking `jobId` alone is insufficient.
+- Reclaim, lease-expiration, and job-completion flows must obey the same locking or conditional-update protocol.
+- Database unique constraints must prevent two open cases for the same chosen scope. Checking "insert if absent" via queries fails under concurrent transactions.
+- Notification event keys must distinguish valid escalation tiers or revisions. Deduplication must not accidentally suppress the next escalation-tier alert.
+- Failures writing the outbox, case, or audit inside the transaction must roll back related changes under this model.
+- Sending notifications happens post-commit via a retrying outbox publisher; never hold transactions open to call notification services.
 
-Thông điệp outbox có thể được phát nhiều lần. Phía nhận cần xử lý chống trùng phù hợp, trong khi bản ghi trung tâm vẫn phản ánh chính xác hồ sơ đang mở, người phụ trách và lần cần xem xét tiếp theo.
+Outbox messages may be delivered multiple times. Receivers need proper deduplication while the central record accurately reflects the open case, assigned owner, and next review timestamp.
 
-Nếu báo cáo từ worker cũ bị từ chối, không vì thế mà kết luận tác động bên ngoài chưa xảy ra. Bằng chứng đó có thể cần được lưu qua một kênh kiểm toán riêng và dùng trong đối soát, nhưng không cho worker cũ tùy ý cập nhật kết quả tác vụ hiện tại.
+If a report from a stale worker is rejected, do not conclude from that rejection that no external effect occurred. That evidence may still need saving via a separate audit channel for reconciliation, without letting the stale worker arbitrarily overwrite current job outcomes.
 
-## 10. Phát hiện tác vụ không tự báo thất bại
+## 10. Detecting Jobs That Do Not Report Failures
 
-Không phải lỗi nào cũng đi qua hàm xử lý ngoại lệ. Worker có thể bị tắt, kẹt luồng hoặc không bao giờ nhận được thông điệp.
+Not every failure passes through an exception handler. Workers can be killed, deadlock threads, or never receive messages.
 
-Cần có cơ chế giám sát độc lập theo dõi:
+Independent monitoring is needed to detect:
 
-- Tác vụ đã nhận nhưng không tiến tới điều kiện hoàn tất trong thời gian phù hợp.
-- Lease hết hạn, lần chạy không còn chủ sở hữu hợp lệ hoặc nhịp cập nhật bị mất.
-- Tác vụ chờ quá lâu dù chưa có lần chạy nào thất bại.
-- Trạng thái `RECONCILE_PENDING` hoặc `ACTION_REQUIRED` không có người phụ trách hay đã quá hạn xem xét.
-- Outbox hoặc kênh thông báo tồn đọng, hồ sơ đã mở nhưng chưa được tiếp nhận.
-- Điều kiện nghiệp vụ cuối cùng chưa đạt dù worker vẫn gửi heartbeat.
+- Claimed jobs not progressing toward completion criteria in reasonable time.
+- Expired leases, orphaned runs lacking valid owners, or missed update heartbeats.
+- Jobs queued too long even without failed runs.
+- `RECONCILE_PENDING` or `ACTION_REQUIRED` states without an owner or past review deadlines.
+- Backlogged outboxes or notification channels, or open cases left unacknowledged.
+- Final business criteria unmet even while workers still send heartbeats.
 
-Heartbeat chỉ chứng minh tiến trình còn hoạt động ở một mức nào đó. Một worker có thể gửi heartbeat đều nhưng lặp vô hạn ở cùng một bước. Với tác vụ dài, cần theo dõi tiến độ có ý nghĩa, mốc hoàn thành hoặc thời gian tối đa của từng giai đoạn.
+Heartbeats prove only that a process is alive at some level. A worker can emit steady heartbeats while looping infinitely on the same step. For long jobs, monitor meaningful progress, milestones, or per-stage maximum durations.
 
-Watchdog cũng phải cập nhật trạng thái bằng giao thức nguyên tử. Khi watchdog định đánh dấu một lease đã hết hạn nhưng worker vừa hoàn tất, chỉ một chuyển trạng thái hợp lệ được thắng. Không để watchdog ghi đè `COMPLETED` bằng một thất bại dựa trên dữ liệu đọc cũ.
+Watchdogs must also update states via atomic protocols. When a watchdog tries to mark a lease expired right as the worker completes, only one valid transition may win. Never let a watchdog overwrite `COMPLETED` with a failure based on stale reads.
 
-Khả năng phát hiện phải có độ độc lập phù hợp. Nếu bộ phát cảnh báo dùng chính hàng đợi đang hỏng, cần một đường kiểm tra tồn đọng hoặc kênh dự phòng đã được thiết kế trước; không thể coi “đã gọi hàm gửi” là bằng chứng cảnh báo đã tới nơi.
+Detection needs appropriate independence. If the alert emitter uses the same broken queue, build backlog checks or pre-designed fallback channels; never equate "called send function" with "alert arrived."
 
-## 11. Xử lý khi kết quả bên ngoài chưa rõ
+## 11. Handling Uncertain External Outcomes
 
-Đây là trường hợp dễ biến xử lý lỗi thành sai phạm nghiệp vụ nhất.
+This is where error handling most easily turns into a business logic violation.
 
-Ví dụ:
+Example:
 
-1. Worker gửi hoàn tiền với khóa nghiệp vụ `refund-208`.
-2. Nhà cung cấp nhận và thực hiện hoàn tiền.
-3. Phản hồi bị mất, worker nhận timeout.
-4. Nếu hệ thống tạo `refund-209` rồi gửi lại như một lệnh mới, khách hàng có thể được hoàn hai lần.
+1. Worker sends a refund using business key `refund-208`.
+2. Provider receives and executes the refund.
+3. Response is lost; worker times out.
+4. If the system generates `refund-209` and sends it as a new command, the customer may be refunded twice.
 
-Cách xử lý an toàn phụ thuộc hợp đồng với phía nhận:
+Safe handling depends on the receiver's contract:
 
-- Giữ nguyên định danh nghĩa vụ và khóa idempotency cho cùng một tác động.
-- Truy vấn trạng thái hoặc đối soát bằng định danh ổn định nếu dịch vụ đích hỗ trợ.
-- Xác định thời gian lưu khóa và cam kết chống lặp của phía nhận; không giả định có hiệu lực vô hạn.
-- Không suy ra “chưa thực hiện” từ một kết quả chưa thấy nếu hệ thống đích có độ trễ hiển thị hoặc cửa sổ đối soát.
-- Chuyển cấp khi không thể xác định trạng thái đủ tin cậy trong thời gian cho phép.
+- Preserve the same obligation identifier and idempotency key for the same effect.
+- Query status or reconcile via stable identifiers if the target service supports it.
+- Verify the receiver's key retention period and deduplication guarantees; never assume infinite validity.
+- Never infer "not executed" from an absent result if the target system has visibility lag or settlement windows.
+- Escalate when status cannot be determined reliably within allowed timeframes.
 
-Transactional outbox bảo đảm ý định và sự kiện được lưu cùng transaction nội bộ. Nó không làm transaction nội bộ và tác động bên ngoài trở thành một commit nguyên tử, cũng không tự bảo đảm tác động bên ngoài chỉ xảy ra một lần.
+A transactional outbox ensures intent and events commit together in the local database. It does not turn the local transaction and external effect into one atomic commit, nor guarantee the external effect runs once.
 
-Khi phải bù trừ, hành động bù trừ là một nghiệp vụ mới với điều kiện và thẩm quyền riêng. Không xóa giao dịch cũ hoặc chỉnh trạng thái thành công bằng tay để làm mất dấu kết quả chưa rõ.
+When compensation is required, compensation is a new business operation with its own conditions and authority. Never delete old transactions or manually flip statuses to succeeded to erase unknown outcomes.
 
-## 12. Khắc phục thủ công vẫn là lệnh nghiệp vụ
+## 12. Manual Remediation Remains a Business Command
 
-Giao diện vận hành nên đưa ra hành động có ý nghĩa rõ ràng, chẳng hạn:
+Operational UIs should expose actions with explicit business semantics, such as:
 
-- Yêu cầu đối soát lại với cùng định danh nghĩa vụ.
-- Chạy lại một bước sau khi xác nhận điều kiện và cơ chế chống lặp.
-- Ghi nhận kết quả bên ngoài đã được xác minh bằng bằng chứng.
-- Thực hiện hành động bù trừ theo quy trình được phê duyệt.
-- Hủy phần chưa thực hiện nếu chính sách cho phép và đã xử lý phần tác động chưa rõ.
+- Request reconciliation under the same obligation identifier.
+- Rerun a step after verifying conditions and deduplication mechanisms.
+- Record an external outcome verified with evidence.
+- Execute a compensating action via an approved workflow.
+- Cancel unexecuted portions if policy permits and uncertain effects are resolved.
 
-Mỗi hành động cần kiểm tra:
+Every action must check:
 
-1. **Quyền theo đối tượng:** người vận hành được xử lý tác vụ thuộc đơn vị nào, loại nghĩa vụ nào và hạn mức nào?
-2. **Trạng thái và phiên bản:** tác vụ còn ở trạng thái cho phép không, hay đã được người khác xử lý?
-3. **Phê duyệt:** sửa giá, điều chỉnh tiền hoặc bỏ qua một điều kiện có cần người độc lập không?
-4. **Idempotency:** bấm hai lần hoặc gửi lại sau mất kết nối có tạo tác động thứ hai không?
-5. **Thời hạn:** hành động còn phù hợp với nghĩa vụ và điều kiện kinh doanh hiện tại không?
-6. **Bằng chứng:** lý do, người thao tác, người duyệt và kết quả xác minh có được lưu bền vững không?
+1. **Object-level permissions:** which organizational units, obligation types, and limits may this operator handle?
+2. **State and version:** is the job still in a permitted state, or did someone else already handle it?
+3. **Approval:** does changing prices, adjusting amounts, or bypassing a rule require an independent approver?
+4. **Idempotency:** does clicking twice or resending after a disconnect create a second effect?
+5. **Deadlines:** does the action still fit the obligation and current business conditions?
+6. **Evidence:** are the reason, operator, approver, and verification outcome durably persisted?
 
-Sửa payload rồi phát lại phải được xem xét như một lệnh mới hoặc một phiên bản thay đổi cần phê duyệt lại. Không giữ nguyên bằng chứng phê duyệt của lệnh cũ khi đã đổi số tiền, người nhận hoặc phạm vi đối tượng.
+Editing payloads and replaying must be treated as a new command or an amended version requiring re-approval. Never carry over old approval evidence after changing amounts, recipients, or object scope.
 
-Không nên cho phép một nút “đánh dấu thành công” không kèm tiêu chí bằng chứng. Nếu cần ghi nhận kết quả đã xác minh ngoài hệ thống, dùng một hành động riêng, có thẩm quyền, tham chiếu bằng chứng và ràng buộc chuyển trạng thái rõ ràng.
+Never allow a bare "mark as succeeded" button without evidence criteria. If recording an externally verified outcome is needed, use a dedicated authorized action referencing evidence with explicit state-transition constraints.
 
-## 13. Chống lạm dụng chính cơ chế chuyển cấp
+## 13. Preventing Abuse of Escalation Mechanisms
 
-### 13.1. Gây bão cảnh báo để che một thất bại quan trọng
+### 13.1. Alert Flooding to Mask a Critical Failure
 
-Kẻ lạm dụng có thể gửi nhiều yêu cầu khiến hệ thống tạo hàng nghìn tác vụ không hợp lệ. Nếu mỗi tác vụ đều phát cảnh báo khẩn, đội vận hành có thể bỏ sót tác vụ thu hồi quyền đang bị kẹt.
+An abuser can submit requests causing the system to spawn thousands of invalid jobs. If every job fires an urgent alert, operations teams can miss a stuck access-revocation job.
 
-Cần phân loại lỗi đầu vào, hạn chế tạo tác vụ không hợp lệ, áp dụng hạn mức theo nguồn phù hợp và gom các thất bại tương quan. Tuy nhiên, hạn chế tốc độ gửi thông báo không được xóa hồ sơ chưa xử lý hay che mất một vi phạm bất biến quan trọng.
+Classify input errors, curb creation of invalid jobs, apply source-based rate limits, and aggregate correlated failures. However, notification rate limiting must never drop unhandled cases or hide a major invariant violation.
 
-### 13.2. Dùng retry để vượt phê duyệt hoặc hạn mức
+### 13.2. Using Retries to Bypass Approvals or Limits
 
-Một lần thất bại không được làm đặt lại hạn mức đã tiêu thụ mà chưa biết tác động thật. Việc chuyển sang đội vận hành cũng không tự cấp quyền sửa số tiền, đổi người nhận hay bỏ qua bước duyệt.
+A failure must never reset consumed limits without knowing actual effects. Escalating to operations also grants no implicit permission to edit amounts, swap recipients, or skip approval steps.
 
-Ngân sách retry cần gắn với nghĩa vụ ổn định và khoảng thời gian thích hợp. Phát lại từ DLQ hoặc chuyển worker không được tạo một ngân sách vô hạn mới cho cùng nghĩa vụ.
+Retry budgets should bind to stable obligations and appropriate timeframes. DLQ replays or worker switches must not mint a fresh infinite budget for the same obligation.
 
-### 13.3. Dùng nội dung lỗi để điều khiển xử lý
+### 13.3. Controlling Handling via Error Content
 
-Tên tác vụ, ghi chú và một phần thông báo lỗi có thể chứa dữ liệu do người dùng kiểm soát. Không lấy chuỗi như “critical”, “retryable” hay “approved” từ các trường đó để quyết định mức độ, hành động hoặc quyền.
+Job names, notes, and portions of error messages may contain user-controlled data. Never parse strings like "critical," "retryable," or "approved" out of those fields to decide severity, actions, or permissions.
 
-Dùng mã lỗi có cấu trúc, bằng chứng từ adapter tin cậy và chính sách phía máy chủ. Hiển thị dữ liệu lỗi bằng cách mã hóa phù hợp với giao diện; không thực thi câu lệnh được nhúng trong log hoặc nội dung thông báo.
+Use structured error codes, evidence from trusted adapters, and server-side policies. Encode error text appropriately for UI display; never execute commands embedded in logs or alert bodies.
 
-### 13.4. Rò rỉ dữ liệu qua cảnh báo và màn hình xử lý
+### 13.4. Data Leakage Through Alerts and Handling Consoles
 
-Cảnh báo có thể chứa định danh an toàn, loại nghĩa vụ, thời hạn và đường dẫn đến hồ sơ có kiểm soát truy cập. Tránh đưa token, bí mật, thông tin thanh toán hoặc toàn bộ payload nhạy cảm vào một kênh có nhiều người xem.
+Alerts may carry safe identifiers, obligation types, deadlines, and links to access-controlled cases. Avoid putting tokens, secrets, payment details, or full sensitive payloads into channels viewed by broad audiences.
 
-Biết `caseId` hoặc `jobId` không đồng nghĩa có quyền đọc hồ sơ. API xem, tiếp nhận, khắc phục và đóng hồ sơ đều cần kiểm tra phạm vi đơn vị và đối tượng.
+Knowing `caseId` or `jobId` does not grant permission to read the case. APIs for viewing, claiming, remediating, and closing cases must all check unit and object scope.
 
-## 14. Tình huống xuyên suốt: hoàn tiền bị timeout
+## 14. Running Scenario: A Timed-Out Refund
 
-Giả sử tác vụ `job-614` xử lý nghĩa vụ hoàn tiền `refund-208` cho `tenant-17`.
+Suppose job `job-614` processes refund obligation `refund-208` for `tenant-17`.
 
-1. Worker nhận lần chạy với `attemptId` và generation hiện tại. Nó kiểm tra điều kiện nghiệp vụ, thẩm quyền và khóa chống lặp trước điểm tạo tác động.
-2. Worker gửi lệnh đến nhà cung cấp, sau đó gặp timeout. Adapter xác định yêu cầu có thể đã được nhận, nên phân loại `EXTERNAL_OUTCOME_UNKNOWN`.
-3. Hệ thống chuyển tác vụ sang `RECONCILE_PENDING`, lưu bằng chứng lần chạy và lịch đối soát. Nếu chính sách yêu cầu chuyển cấp ngay, hồ sơ và outbox được tạo cùng transaction.
-4. Tác vụ đối soát truy vấn bằng `refund-208`. Nếu nhà cung cấp chưa cung cấp trạng thái đủ chắc chắn, hệ thống vẫn giữ kết quả chưa rõ.
-5. Khi gần thời hạn hoặc vượt thời gian đối soát cho phép, hồ sơ được nâng mức và giao cho nhóm xử lý thanh toán. Việc nhận hồ sơ không tạo một lệnh hoàn tiền mới.
-6. Người vận hành xác minh giao dịch đã hoàn tất. Một lệnh ghi nhận có kiểm soát cập nhật kết quả tác vụ và lưu tham chiếu bằng chứng; không gửi tiền lần nữa.
-7. Chỉ sau khi điều kiện hoàn tất nghiệp vụ được xác nhận và các nghĩa vụ liên quan đã được xử lý, hồ sơ mới được giải quyết.
+1. Worker claims the run with the current `attemptId` and generation. It verifies business rules, authority, and deduplication locks before the effect point.
+2. Worker sends the command to the provider, then times out. The adapter determines the request may have arrived, classifying it `EXTERNAL_OUTCOME_UNKNOWN`.
+3. System moves the job to `RECONCILE_PENDING`, storing run evidence and a reconciliation schedule. If policy requires immediate escalation, the case and outbox commit in the same transaction.
+4. A reconciliation task queries using `refund-208`. If the provider does not yet expose sufficiently certain status, the system keeps the outcome unknown.
+5. Near the deadline or beyond allowed reconciliation time, the case escalates and routes to the payment operations team. Claiming the case does not create a new refund command.
+6. An operator verifies the transaction completed. A controlled recording command updates the job result and stores the evidence reference; no second payout is sent.
+7. Only once business completion conditions are confirmed and related obligations handled is the case resolved.
 
-Nếu bằng chứng đáng tin cậy cho thấy lệnh chưa từng tạo tác động và vẫn còn đủ điều kiện nghiệp vụ, hệ thống có thể cho phép retry theo hợp đồng chống lặp. Nếu phát hiện hoàn tiền trùng, cần chuyển sang quy trình xử lý vi phạm bất biến và bù trừ phù hợp, thay vì coi đối soát đã thành công rồi đóng hồ sơ ngay.
+If reliable evidence shows the command never created an effect and business conditions still hold, the system may allow retries per the deduplication contract. If duplicate refunds are detected, route into invariant-violation handling and appropriate compensation rather than treating reconciliation as succeeded and immediately closing the case.
 
-## 15. Kiểm thử các tình huống thất bại và tấn công logic
+## 15. Testing Failure Scenarios and Logic Attacks
 
-Kiểm thử phải quan sát trạng thái nghiệp vụ, số tác động, hạn mức, hồ sơ và sự kiện bền vững. Chỉ kiểm tra số thông báo hoặc số ngoại lệ không chứng minh được tính đúng.
+Tests must inspect business state, effect counts, limits, cases, and durable events. Checking alert counts or exception counts alone does not prove correctness.
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Result to Prove |
 | --- | --- |
-| Lỗi tạm thời còn ngân sách | Retry đúng chính sách, không tăng quyền và không đổi nghĩa vụ |
-| Lỗi nghiệp vụ không thể thử lại | Không lặp vô hạn; kết quả từ chối hoặc chuyển cấp đúng chính sách |
-| Gần hạn nhưng chưa hết lượt retry | Chuyển cấp theo thời hạn, không chỉ theo số lần |
-| Timeout sau khi bên nhận đã thực hiện | Không tạo tác động thứ hai; đi qua đối soát |
-| Kết quả truy vấn bên nhận còn trễ | Không kết luận chưa thực hiện chỉ từ việc chưa thấy kết quả |
-| Thông điệp được giao lại sau khi `ACTION_REQUIRED` | Không tự thực thi lại đường bị dừng |
-| Hai worker cùng báo thất bại | Một chuyển trạng thái hợp lệ, không tạo hồ sơ hoặc sự kiện trùng trái thiết kế |
-| Worker cũ báo lỗi sau khi đổi generation | Không ghi đè trạng thái mới; bằng chứng được xử lý theo kênh thích hợp |
-| Worker chết trước khi báo lỗi | Watchdog phát hiện nghĩa vụ kẹt và kích hoạt xử lý |
-| Heartbeat vẫn đều nhưng không có tiến độ | Phát hiện quá hạn nghiệp vụ hoặc quá hạn giai đoạn |
-| Watchdog cạnh tranh với hoàn tất tác vụ | Không ghi đè kết quả đã hoàn tất bằng dữ liệu cũ |
-| Ghi outbox thất bại | Transaction liên quan không commit một trạng thái chuyển cấp thiếu sự kiện |
-| Tiến trình chết sau commit, trước gửi cảnh báo | Bộ phát outbox vẫn có thể gửi lại từ dữ liệu bền vững |
-| Kênh thông báo hỏng hoặc không có người nhận | Hồ sơ còn mở, có theo dõi tồn đọng và bước chuyển tiếp |
-| Người vận hành tiếp nhận nhưng chưa xử lý | Không tự đóng hồ sơ hay đánh dấu tác vụ thành công |
-| Người thuộc đơn vị khác đoán `jobId` hoặc `caseId` | Không đọc hoặc sửa hồ sơ ngoài thẩm quyền |
-| Thao tác khắc phục được gửi hai lần | Một tác động, biên nhận nhất quán theo quyền đọc |
-| Phát lại DLQ sau khi đổi số tiền | Không dùng phê duyệt cũ cho payload đã thay đổi |
-| Đóng sự cố chung khi còn tác vụ con chưa rõ | Không làm mất nghĩa vụ đối soát của tác vụ con |
-| Nhiều tác vụ lỗi do dữ liệu do kẻ lạm dụng tạo | Không làm biến mất hoặc trì hoãn vô hạn cảnh báo quan trọng |
+| Transient error within budget | Retries per policy without escalating permissions or changing obligation |
+| Non-retryable business error | Does not loop infinitely; denies or escalates per policy |
+| Approaching deadline with retries remaining | Escalates by deadline, not purely by attempt count |
+| Timeout after receiver executed | Creates no second effect; routes through reconciliation |
+| Receiver query visibility lag | Does not conclude unexecuted solely from an absent lookup result |
+| Message redelivered after `ACTION_REQUIRED` | Does not automatically re-run stopped path |
+| Two workers concurrently report failure | One valid transition; no unintended duplicate cases or events |
+| Stale worker reports failure after generation bump | Does not overwrite newer state; evidence handled via proper channel |
+| Worker dies before reporting failure | Watchdog detects stuck obligation and triggers handling |
+| Heartbeats continue without progress | Detects business deadline or stage timeout |
+| Watchdog races job completion | Does not overwrite completed result with stale data |
+| Outbox write fails | Related transaction does not commit an escalation state missing its event |
+| Process crashes after commit, before alert send | Outbox publisher can still dispatch from durable data |
+| Notification channel broken or unacknowledged | Case stays open with backlog tracking and escalation path |
+| Operator acknowledges without resolving | Does not auto-close case or mark job succeeded |
+| User from another unit guesses `jobId` or `caseId` | Cannot read or modify out-of-authority cases |
+| Remediation action submitted twice | One effect; consistent receipt subject to read permissions |
+| DLQ replay after altering amount | Cannot reuse old approval for modified payload |
+| Closing parent incident with unknown child jobs | Does not drop child jobs' reconciliation obligations |
+| Flood of failing jobs from abusive data | Does not drop or indefinitely delay critical alerts |
 
-Với kiểm thử đồng thời, dùng điểm đồng bộ để tạo đúng thứ tự nhận lease, hết lease, đổi generation, báo lỗi và commit. Với thời hạn, dùng đồng hồ có thể điều khiển để kiểm tra trước mốc, đúng mốc và sau mốc. Không dựa vào những khoảng ngủ ngẫu nhiên để kết luận không có tranh chấp.
+For concurrency tests, use synchronization points to force exact orderings of lease acquisition, lease expiration, generation bumps, failure reports, and commits. For deadlines, use controllable clocks to test before, at, and after thresholds. Never rely on arbitrary sleeps to assume races do not exist.
 
-Với tích hợp bên ngoài, cần mô phỏng riêng trường hợp “đã tạo tác động nhưng mất phản hồi” và “chưa tạo tác động”. Nếu chỉ giả lập timeout chung chung rồi luôn cho retry thành công, kiểm thử sẽ bỏ qua rủi ro hoàn tiền trùng quan trọng nhất.
+For external integrations, separately simulate "effect created but response lost" and "no effect created." If tests only inject generic timeouts and always let retries succeed, they miss the single biggest duplicate-refund risk.
 
-## 16. Những quyết định cần chốt trước khi vận hành
+## 16. Decisions to Finalize Before Production
 
-Một thiết kế chuyển cấp đủ cụ thể cần trả lời được:
+A concrete escalation design must answer:
 
-1. Điều kiện hoàn tất nghiệp vụ của từng loại tác vụ là gì và bằng chứng nào xác nhận nó?
-2. Những lỗi nào có thể retry, những lỗi nào cần đối soát và những lỗi nào phải chuyển cấp ngay?
-3. Thời hạn gốc, ngân sách retry và ngưỡng ảnh hưởng được lưu và kiểm tra ở đâu?
-4. Ai sở hữu hồ sơ, ai thay thế khi không có người tiếp nhận và khi nào phải nâng mức?
-5. Cơ chế nào phát hiện tác vụ không chạy, worker chết hoặc có heartbeat nhưng không tiến bộ?
-6. Trạng thái thất bại, hồ sơ chuyển cấp và yêu cầu thông báo có được lưu bền vững nhất quán không?
-7. Cách nào ngăn worker cũ, thông điệp cũ và thao tác thủ công trùng tạo thêm tác động?
-8. Người khắc phục được làm gì với từng đối tượng, và hành động nào cần phê duyệt riêng?
-9. Điều kiện nào cho phép giải quyết hồ sơ mà vẫn giữ được các nghĩa vụ chưa hoàn tất?
-10. Khi chính cơ chế chuyển cấp gặp lỗi, hệ thống phát hiện và tiếp tục xử lý bằng đường nào?
+1. What are the business completion criteria for each job type, and what evidence confirms them?
+2. Which errors are retryable, which require reconciliation, and which require immediate escalation?
+3. Where are original deadlines, retry budgets, and impact thresholds stored and enforced?
+4. Who owns cases, who backs them up when unacknowledged, and when must tiers escalate?
+5. What detects stalled jobs, dead workers, or live heartbeats making no progress?
+6. Are failure states, escalation cases, and notification requests persisted atomically?
+7. How are stale workers, stale messages, and duplicate manual actions blocked from creating extra effects?
+8. What may remediators do on each object, and which actions require separate approval?
+9. What criteria allow resolving a case while preserving unfinished obligations?
+10. When the escalation mechanism itself fails, how does the system detect and continue handling it?
 
-Chuyển cấp xử lý giúp hệ thống giữ trách nhiệm với nghĩa vụ nghiệp vụ khi tự động hóa không còn đủ an toàn. Giá trị của nó nằm ở việc dừng đúng đường nguy hiểm, giữ đúng bằng chứng và đưa ra quyết định tiếp theo trong phạm vi thẩm quyền đã xác định.
+Failure escalation keeps the system accountable for business obligations when automation is no longer safe enough. Its value lies in halting dangerous paths accurately, preserving proper evidence, and driving next decisions within defined authority boundaries.

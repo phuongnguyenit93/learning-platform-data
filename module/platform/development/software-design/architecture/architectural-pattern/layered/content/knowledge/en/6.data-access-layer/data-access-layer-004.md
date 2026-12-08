@@ -1,46 +1,46 @@
-# Đóng gói truy vấn, thao tác lưu và chi tiết công nghệ lưu trữ
+# Encapsulating Queries, Persistence Operations, and Storage Technology Details
 
-*Chương: Tầng truy cập dữ liệu*
+*Chapter: Data Access Layer*
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, có mục tiêu **Học tổ chức phần mềm theo kiến trúc phân tầng**. Tầng truy cập dữ liệu chịu trách nhiệm giao tiếp với nơi lưu trữ như cơ sở dữ liệu quan hệ, kho tài liệu hoặc một dịch vụ lưu trữ bên ngoài. Nó đóng gói cách tìm, thêm, sửa, xóa và truy vấn dữ liệu để các tầng phía trên làm việc với hợp đồng có ý nghĩa thay vì phụ thuộc trực tiếp vào SQL, ORM hay chi tiết của nhà cung cấp.
+This lesson belongs to the module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, whose goal is **Learning Software Organization with Layered Architecture**. The data access layer is responsible for communicating with storage locations such as relational databases, document stores, or external data services. It encapsulates how data is searched, inserted, updated, deleted, and queried so that upper layers work with meaningful contracts rather than depending directly on SQL, ORMs, or vendor specifics.
 
-Khi một ứng dụng đặt hàng cần tìm đơn hàng theo mã, ca sử dụng nên diễn đạt nhu cầu là “tìm đơn hàng”, không cần biết dữ liệu nằm trong bảng nào, câu truy vấn dùng cú pháp gì hoặc kết nối được cấu hình ra sao. Tầng truy cập dữ liệu chuyển nhu cầu đó thành thao tác lưu trữ, đồng thời chuyển kết quả về dạng mà ứng dụng có thể sử dụng.
+When an ordering application needs to look up an order by ID, the use case should express the need as "find order", without needing to know which table holds the data, what syntax the query uses, or how the connection is configured. The data access layer translates that need into storage operations while converting results back into a form the application can use.
 
-## 1. Vai trò của tầng truy cập dữ liệu
+## 1. Role of the Data Access Layer
 
-Một ứng dụng thường có các trách nhiệm liên quan nhưng khác nhau:
+An application typically has related but distinct responsibilities:
 
-- Tầng trình bày nhận yêu cầu từ HTTP hoặc một kênh đầu vào khác, sau đó tạo phản hồi.
-- Tầng ứng dụng điều phối ca sử dụng, chẳng hạn tạo đơn hàng hoặc tra cứu lịch sử mua hàng.
-- Tầng nghiệp vụ biểu diễn khái niệm, trạng thái và quy tắc như điều kiện xác nhận đơn.
-- Tầng truy cập dữ liệu thực hiện truy vấn và thao tác lưu trữ theo hợp đồng mà ứng dụng cần.
+- The presentation layer receives requests from HTTP or another input channel, then produces responses.
+- The application layer orchestrates use cases, such as creating an order or looking up purchase history.
+- The business/domain layer expresses concepts, state, and rules such as order confirmation conditions.
+- The data access layer executes queries and persistence operations according to the contracts the application needs.
 
-Tầng truy cập dữ liệu giúp tách **điều ứng dụng muốn làm với dữ liệu** khỏi **cách dữ liệu được lưu và truy xuất**. Ví dụ, `OrderRepository` có thể cung cấp thao tác tìm đơn theo định danh và lưu đơn hàng. Implementation của hợp đồng đó có thể dùng Spring Data JPA, JDBC hoặc một cơ chế lưu trữ khác.
+The data access layer separates **what the application wants to do with data** from **how data is stored and retrieved**. For example, `OrderRepository` can provide operations to find an order by identifier and save an order. The implementation of that contract can use Spring Data JPA, JDBC, or another persistence mechanism.
 
-Một tầng dữ liệu được tổ chức tốt thường đảm nhiệm các việc sau:
+A well-organized data layer typically handles the following:
 
-1. Đóng gói câu truy vấn, mapping và thao tác đọc/ghi.
-2. Chuyển đổi giữa mô hình ứng dụng/nghiệp vụ và mô hình lưu trữ khi cần.
-3. Che giấu chi tiết công nghệ như API ORM, tên bảng, kiểu cột và cách kết nối.
-4. Xử lý các vấn đề liên quan đến lưu trữ như phân trang, khóa, truy vấn tối ưu và lỗi kỹ thuật.
-5. Cung cấp một ranh giới có thể kiểm thử độc lập.
+1. Encapsulating queries, mappings, and read/write operations.
+2. Converting between application/business models and storage models when needed.
+3. Hiding technical details such as ORM APIs, table names, column types, and connection setup.
+4. Handling storage-related concerns such as pagination, locking, query optimization, and technical errors.
+5. Providing an independently testable boundary.
 
-Đây là tầng logic trong cấu trúc phần mềm. Nó có thể chạy cùng tiến trình với controller, application service và mô hình nghiệp vụ trong một ứng dụng Spring Boot. Tách tầng truy cập dữ liệu không đồng nghĩa phải triển khai database hoặc repository thành một dịch vụ mạng riêng.
+This is a logical layer in software structure. It can run in the same process as controllers, application services, and business models in a Spring Boot application. Separating the data access layer does not mean deploying the database or repository as a separate network service.
 
-## 2. Đóng gói nhu cầu dữ liệu bằng Repository và DAO
+## 2. Encapsulating Data Needs with Repositories and DAOs
 
-Hai mẫu thường gặp là Repository và Data Access Object (DAO). Chúng có thể được dùng gần như đồng nghĩa trong một số dự án, nhưng trọng tâm thiết kế thường khác nhau:
+Two common patterns are Repository and Data Access Object (DAO). They may be used almost interchangeably in some projects, but their design focus typically differs:
 
-| Khía cạnh | Repository | DAO |
+| Aspect | Repository | DAO |
 |---|---|---|
-| Góc nhìn | Các đối tượng hoặc khái niệm nghiệp vụ mà ứng dụng cần | Thao tác truy cập một nguồn dữ liệu |
-| Hợp đồng | Ví dụ: tìm và lưu đơn hàng | Ví dụ: chạy truy vấn, đọc hoặc cập nhật bản ghi |
-| Mức trừu tượng | Thường gần với mô hình nghiệp vụ hoặc aggregate | Có thể gần với bảng, truy vấn hoặc cấu trúc lưu trữ |
-| Ví dụ tên | `OrderRepository` | `OrderDao`, `OrderJdbcDao` |
+| Perspective | Business objects or concepts needed by the application | Operations to access a data source |
+| Contract | E.g., finding and saving orders | E.g., running queries, reading or updating records |
+| Abstraction level | Usually close to the business model or aggregate | May be close to tables, queries, or storage structures |
+| Naming examples | `OrderRepository` | `OrderDao`, `OrderJdbcDao` |
 
-Repository thường diễn đạt nhu cầu của tầng ứng dụng bằng ngôn ngữ nghiệp vụ. DAO có thể tập trung hơn vào thao tác lưu trữ. Không có quy tắc bắt buộc mọi dự án phải dùng cả hai. Một DAO có thể là implementation phía dưới của repository, hoặc repository có thể trực tiếp đóng vai trò abstraction truy cập dữ liệu.
+A repository usually expresses the application layer's needs in business language. A DAO may focus more directly on storage operations. There is no mandatory rule that every project must use both. A DAO can serve as the underlying implementation of a repository, or a repository can act directly as the data access abstraction.
 
-Ví dụ, tầng ứng dụng cần một hợp đồng:
+For example, the application layer needs a contract:
 
 ```java
 public interface OrderRepository {
@@ -50,9 +50,9 @@ public interface OrderRepository {
 }
 ```
 
-Hợp đồng này nói rằng ứng dụng cần khả năng tìm và lưu đơn hàng. Nó không nói dữ liệu phải nằm trong bảng `orders`, phải sử dụng JPA hay phải gọi một stored procedure nào.
+This contract states that the application needs the ability to find and save orders. It does not state that data must live in an `orders` table, use JPA, or invoke a stored procedure.
 
-Tầng ứng dụng có thể phụ thuộc vào hợp đồng đó:
+The application layer can depend on that contract:
 
 ```java
 public class FindOrderService {
@@ -69,29 +69,29 @@ public class FindOrderService {
 }
 ```
 
-Implementation cụ thể được cung cấp ở phía hạ tầng. Với cách tổ chức này, service không phải khởi tạo `EntityManager`, viết SQL hoặc xử lý `ResultSet`.
+The concrete implementation is provided in infrastructure. With this organization, the service does not have to instantiate `EntityManager`, write SQL, or process a `ResultSet`.
 
-## 3. Hướng phụ thuộc và vị trí của hợp đồng
+## 3. Dependency Direction and Contract Placement
 
-Trong kiến trúc phân tầng đơn giản, repository có thể được khai báo ở tầng ứng dụng hoặc tầng nghiệp vụ tùy ngữ nghĩa và quy ước của dự án. Adapter truy cập dữ liệu triển khai hợp đồng đó. Khi áp dụng Dependency Inversion, chi tiết lưu trữ phụ thuộc vào abstraction mà ứng dụng cần, thay vì tầng ứng dụng phụ thuộc vào implementation của database.
+In a simple layered architecture, repositories can be declared in the application layer or the business layer depending on semantics and project conventions. The data access adapter implements that contract. When applying Dependency Inversion, storage details depend on the abstraction the application needs, rather than the application layer depending on database implementations.
 
 ```mermaid
 flowchart TD
-    A["Application Service"] --> B["OrderRepository<br/>Hợp đồng"]
-    C["JpaOrderRepositoryAdapter<br/>Adapter lưu trữ"] -.->|implements| B
+    A["Application Service"] --> B["OrderRepository<br/>Contract"]
+    C["JpaOrderRepositoryAdapter<br/>Persistence Adapter"] -.->|implements| B
     C --> D["Spring Data JPA"]
     D --> E[("Relational Database")]
 ```
 
-Mũi tên nét đứt biểu diễn quan hệ triển khai interface. Luồng thực thi đi từ application service qua hợp đồng đến adapter và database; hướng phụ thuộc mã nguồn có thể hướng vào abstraction. Hai góc nhìn này không nên bị nhầm lẫn.
+The dashed arrow represents interface implementation. Runtime execution flows from the application service through the contract to the adapter and database; source-code dependencies can point inward toward the abstraction. These two perspectives should not be confused.
 
-Trong Java, interface giúp tách nơi khai báo nhu cầu khỏi nơi cung cấp chi tiết. Tuy nhiên, chỉ tạo interface chưa đủ để có ranh giới tốt. Nếu interface công khai `JpaRepository`, `EntityManager`, `Pageable` ở mọi nơi hoặc trả về entity gắn chặt với ORM, chi tiết lưu trữ vẫn rò rỉ lên tầng trên.
+In Java, interfaces separate where a need is declared from where details are provided. However, simply creating an interface is not enough for a good boundary. If the interface exposes `JpaRepository`, `EntityManager`, `Pageable` everywhere, or returns entities tightly bound to the ORM, storage details still leak upward.
 
-Hợp đồng nên phản ánh những thao tác mà ca sử dụng thực sự cần. Không nhất thiết tạo một interface CRUD tổng quát với hàng chục phương thức nếu ứng dụng chỉ cần vài truy vấn có ý nghĩa. Một abstraction nhỏ và rõ thường dễ hiểu hơn một abstraction tổng quát nhưng buộc mọi caller biết quá nhiều khả năng lưu trữ.
+Contracts should reflect the operations use cases actually need. There is no need to build a generic CRUD interface with dozens of methods if the application only needs a few meaningful queries. A small, clear abstraction is usually easier to understand than a generic one that forces callers to know too many storage capabilities.
 
-## 4. Triển khai với Spring Data JPA
+## 4. Implementing with Spring Data JPA
 
-Spring Data JPA có thể tự tạo implementation cho các interface repository. Ví dụ, persistence model biểu diễn cấu trúc dữ liệu mà JPA ánh xạ:
+Spring Data JPA can automatically generate implementations for repository interfaces. For example, a persistence model represents the data structure mapped by JPA:
 
 ```java
 @Entity
@@ -112,11 +112,11 @@ public class OrderJpaEntity {
     protected OrderJpaEntity() {
     }
 
-    // Constructor, getter và các phương thức mapping được lược bớt.
+    // Constructors, getters, and mapping methods omitted.
 }
 ```
 
-Interface Spring Data có thể khai báo các truy vấn:
+The Spring Data interface can declare queries:
 
 ```java
 public interface SpringDataOrderRepository
@@ -137,9 +137,9 @@ public interface SpringDataOrderRepository
 }
 ```
 
-Spring Data có thể suy ra truy vấn từ tên phương thức hoặc thực thi truy vấn được khai báo bằng `@Query`. Truy vấn JPQL tham chiếu tên entity và thuộc tính Java; native query có thể dùng SQL theo hệ quản trị cụ thể. Chọn loại nào tùy độ phức tạp, khả năng tối ưu và mức phụ thuộc mà dự án chấp nhận.
+Spring Data can derive queries from method names or execute queries declared with `@Query`. JPQL queries reference entity names and Java properties; native queries can use database-specific SQL. Which type to choose depends on complexity, optimization needs, and the level of coupling the project accepts.
 
-Một adapter có thể chuyển giữa hợp đồng ứng dụng và Spring Data:
+An adapter can translate between the application contract and Spring Data:
 
 ```java
 @Repository
@@ -168,15 +168,15 @@ public class JpaOrderRepositoryAdapter implements OrderRepository {
 }
 ```
 
-Ví dụ giả định `OrderId`, `Order`, `OrderMapper` và `OrderJpaEntity` đã được định nghĩa trong dự án. Adapter chịu trách nhiệm gọi Spring Data và chuyển đổi mô hình. Tầng ứng dụng chỉ nhìn thấy `OrderRepository`.
+The example assumes `OrderId`, `Order`, `OrderMapper`, and `OrderJpaEntity` are already defined in the project. The adapter is responsible for calling Spring Data and converting models. The application layer only sees `OrderRepository`.
 
-Nếu dự án dùng trực tiếp JPA entity làm mô hình ứng dụng, mapper có thể không cần thiết. Điều đó giảm số lớp và chi phí chuyển đổi, nhưng cũng làm mô hình nghiệp vụ gắn với ORM hơn. Với miền phức tạp hoặc cần nhiều cách lưu trữ, tách persistence model có thể giúp thay đổi độc lập hơn. Hãy chọn theo nhu cầu thực tế thay vì tách lớp theo một công thức cố định.
+If a project uses JPA entities directly as application models, a mapper may be unnecessary. That reduces the number of classes and conversion overhead, but also binds the business model closer to the ORM. With complex domains or multiple storage mechanisms, separating the persistence model allows independent changes. Choose based on real needs rather than splitting layers by a fixed formula.
 
-## 5. Đóng gói truy vấn mà vẫn giữ rõ ý nghĩa
+## 5. Encapsulating Queries While Keeping Intent Clear
 
-Một repository không chỉ là nơi đặt mọi câu SQL. Nó cần cung cấp truy vấn có tên và kết quả phù hợp với nhu cầu của ca sử dụng.
+A repository is not just a dumping ground for every SQL statement. It needs to provide queries whose names and results match the needs of the use case.
 
-Ví dụ, một màn hình quản trị có thể cần danh sách đơn hàng đang chờ xử lý. Có thể khai báo truy vấn có phân trang:
+For example, an admin screen may need a list of pending orders. A paginated query can be declared:
 
 ```java
 public interface SpringDataOrderRepository
@@ -188,7 +188,7 @@ public interface SpringDataOrderRepository
 }
 ```
 
-Ở phía implementation, Spring Data trả về trang dữ liệu cùng các tham số phân trang và sắp xếp:
+On the implementation side, Spring Data returns a page of data given pagination and sorting parameters:
 
 ```java
 Page<OrderJpaEntity> page = repository.findByStatus(
@@ -197,9 +197,9 @@ Page<OrderJpaEntity> page = repository.findByStatus(
 );
 ```
 
-Ví dụ trên minh họa API của Spring Data. Nếu muốn tránh để kiểu `Page`, `Pageable` hoặc entity JPA đi ra khỏi tầng lưu trữ, adapter có thể chuyển kết quả thành kiểu trang và DTO riêng của ứng dụng. Cần giới hạn kích thước trang và chọn thứ tự ổn định để tránh tải quá nhiều dữ liệu hoặc khiến bản ghi thay đổi vị trí khó dự đoán giữa các trang.
+The snippet illustrates the Spring Data API. If you want to avoid letting `Page`, `Pageable`, or JPA entities escape the persistence layer, the adapter can convert the result into application-specific page types and DTOs. Limit page size and pick a deterministic sort order to avoid loading too much data or causing records to shift unpredictably between pages.
 
-Với truy vấn báo cáo hoặc danh sách chỉ cần một số cột, projection có thể tiết kiệm việc tải toàn bộ entity:
+For reporting queries or lists needing only a few columns, projections can avoid loading the entire entity:
 
 ```java
 public interface OrderSummary {
@@ -209,22 +209,22 @@ public interface OrderSummary {
 }
 ```
 
-Projection giúp lấy đúng dữ liệu mà màn hình cần. Nhưng DTO/projection của persistence không nhất thiết phải trở thành kiểu trả về công khai của API. Tầng trình bày vẫn chịu trách nhiệm định dạng response; application service có thể chuyển đổi hoặc phối hợp dữ liệu theo ca sử dụng.
+Projections fetch only the data the screen needs. However, a persistence DTO/projection does not automatically have to become the public API return type. The presentation layer remains responsible for formatting responses; the application service can transform or combine data according to the use case.
 
-Một số nguyên tắc khi thiết kế truy vấn:
+Several principles for designing queries:
 
-- Đặt tên theo ý nghĩa mà caller cần, chẳng hạn `findPendingOrdersForCustomer`, thay vì tên mơ hồ như `getData2`.
-- Chỉ trả các trường cần thiết cho tác vụ, nhất là với báo cáo hoặc danh sách lớn.
-- Chú ý số lượng truy vấn, N+1 query, chiến lược fetch và phân trang.
-- Dùng tham số truy vấn thay vì nối chuỗi từ dữ liệu đầu vào.
-- Giữ logic nghiệp vụ quan trọng trong mô hình hoặc dịch vụ nghiệp vụ; truy vấn có thể lọc dữ liệu nhưng không nên âm thầm thay thế toàn bộ quy tắc miền.
-- Xem xét index và execution plan khi truy vấn trở thành điểm nghẽn, dựa trên dữ liệu và workload thực tế.
+- Name queries after the meaning the caller needs, such as `findPendingOrdersForCustomer`, rather than vague names like `getData2`.
+- Return only the fields needed for the task, especially for reports or large lists.
+- Pay attention to query count, N+1 queries, fetch strategies, and pagination.
+- Use query parameters instead of concatenating strings from input data.
+- Keep important business logic in business models or domain services; queries can filter data, but should not silently replace all domain rules.
+- Inspect indexes and execution plans when a query becomes a bottleneck, based on actual data and workloads.
 
-Đóng gói truy vấn không có nghĩa che giấu hoàn toàn cách truy vấn hoạt động. Người bảo trì vẫn cần đọc được truy vấn, hiểu lý do chọn join/projection và đo được hiệu năng.
+Encapsulating queries does not mean hiding how queries work altogether. Maintainers still need to read the query, understand why joins/projections were chosen, and measure performance.
 
-## 6. JDBC và các công nghệ lưu trữ khác
+## 6. JDBC and Other Storage Technologies
 
-Tầng truy cập dữ liệu có thể dùng JDBC trực tiếp hoặc thông qua `JdbcTemplate`. Ví dụ với `NamedParameterJdbcTemplate`:
+The data access layer can use JDBC directly or via `JdbcTemplate`. Example with `NamedParameterJdbcTemplate`:
 
 ```java
 @Repository
@@ -261,31 +261,31 @@ public class OrderJdbcDao {
 }
 ```
 
-Các kiểu `OrderRow` và import được lược bớt để tập trung vào cách truy vấn. Tham số `:id` được bind riêng với giá trị đầu vào. Không nên ghép trực tiếp dữ liệu người dùng vào chuỗi SQL vì điều đó tạo nguy cơ SQL injection.
+`OrderRow` and imports are omitted to focus on the query pattern. The `:id` parameter is bound separately with the input value. Do not concatenate user data directly into SQL strings because that creates SQL injection risks.
 
-JDBC giúp kiểm soát câu SQL, mapping và cách đọc dữ liệu rõ ràng, nhưng người viết phải tự quản lý nhiều chi tiết hơn ORM. JPA giúp biểu diễn quan hệ đối tượng và hỗ trợ quản lý persistence context, nhưng cần hiểu lazy loading, flush, dirty checking và cách ORM sinh truy vấn. Không có công nghệ nào luôn tốt hơn; hãy chọn theo độ phức tạp của mô hình, yêu cầu hiệu năng, kỹ năng nhóm và khả năng vận hành.
+JDBC gives clear control over SQL statements, mappings, and how data is read, but the author must manage more details than with an ORM. JPA helps represent object relationships and supports persistence context management, but requires understanding lazy loading, flushing, dirty checking, and how the ORM generates queries. Neither technology is universally superior; choose based on model complexity, performance requirements, team skills, and operational needs.
 
-Nếu thay JPA bằng JDBC, phần adapter có thể cần viết lại câu truy vấn và mapping. Nếu hợp đồng ứng dụng được giữ ổn định, các ca sử dụng phía trên có cơ hội ít thay đổi hơn. Việc thay công nghệ không tự động miễn phí: kiểu dữ liệu, transaction, locking, phân trang, truy vấn đặc thù và hành vi nhất quán của từng hệ quản trị vẫn cần được kiểm tra.
+If JPA is replaced with JDBC, the adapter may need its queries and mappings rewritten. If the application contract stays stable, upper-layer use cases have a better chance of needing fewer changes. Switching technologies is never automatically free: data types, transactions, locking, pagination, engine-specific queries, and consistency behavior must still be verified.
 
-## 7. Mapping và ranh giới của mô hình lưu trữ
+## 7. Mapping and Storage Model Boundaries
 
-Dữ liệu trong database thường được tổ chức theo bảng, khóa ngoại, cột và quan hệ. Mô hình nghiệp vụ lại được tổ chức theo khái niệm và hành vi. Hai mô hình có thể trùng nhau trong ứng dụng đơn giản, nhưng không bắt buộc phải giống hệt.
+Data in a database is usually organized by tables, foreign keys, columns, and relationships. A business model is organized by concepts and behaviors. The two models can overlap in simple applications, but they do not have to be identical.
 
-Ví dụ, database có thể lưu:
+For example, a database might store:
 
-- Bảng `orders` chứa mã đơn, khách hàng, trạng thái và thời điểm tạo.
-- Bảng `order_lines` chứa từng sản phẩm, số lượng và đơn giá.
-- Bảng `customers` chứa thông tin khách hàng.
+- An `orders` table containing order ID, customer, status, and creation time.
+- An `order_lines` table containing each product, quantity, and unit price.
+- A `customers` table containing customer information.
 
-Mô hình nghiệp vụ có thể biểu diễn một `Order` cùng tập hợp `OrderLine`. Adapter hoặc mapper chuyển đổi giữa cấu trúc quan hệ và đối tượng nghiệp vụ. Mapping cần xử lý định danh, giá trị null, enum, tiền tệ, thời gian và quan hệ giữa các bản ghi một cách nhất quán.
+The business model may represent an `Order` together with a collection of `OrderLine` items. An adapter or mapper converts between the relational structure and business objects. Mapping must handle identifiers, null values, enums, money, timestamps, and relationships between records consistently.
 
-Không nên để mô hình nghiệp vụ phải biết tên cột hoặc cách join bảng. Ngược lại, adapter phải hiểu cách lưu trữ để khôi phục mô hình đúng. Nếu hai phía có cùng cấu trúc và việc chuyển đổi chỉ tạo thêm mã lặp, dùng chung mô hình có thể là lựa chọn hợp lý. Nếu schema thay đổi thường xuyên hoặc mô hình miền có quy tắc phức tạp, tách hai mô hình có thể đem lại ranh giới hữu ích.
+Do not force the business model to know column names or how tables are joined. Conversely, the adapter must understand the storage layout to reconstitute the model accurately. If both sides share the same structure and conversion only creates boilerplate, sharing a model may be reasonable. If the schema changes frequently or the domain model has complex rules, separating the two models provides a helpful boundary.
 
-## 8. Transaction, đồng thời và lỗi lưu trữ
+## 8. Transactions, Concurrency, and Storage Errors
 
-Một thao tác nghiệp vụ có thể cần nhiều câu lệnh lưu trữ cùng thành công hoặc cùng thất bại. Ví dụ, xác nhận đơn hàng có thể cập nhật trạng thái đơn, ghi nhận lịch sử và tạo bản ghi liên quan. Transaction giúp các thao tác đó được thực hiện như một đơn vị nhất quán.
+A business operation may require multiple storage statements to succeed or fail together. For example, confirming an order may update the order status, record history, and create related entries. A transaction ensures these operations execute as a consistent unit.
 
-Trong Spring, ranh giới transaction thường được đặt ở application service vì nó bao phủ toàn bộ ca sử dụng:
+In Spring, transaction boundaries are usually placed on the application service so they encompass the entire use case:
 
 ```java
 @Service
@@ -307,60 +307,59 @@ public class ConfirmOrderService {
 }
 ```
 
-Với JPA, khi entity được quản lý trong persistence context, thay đổi có thể được ghi xuống database khi flush hoặc commit; lời gọi `save` có thể vẫn hữu ích để thể hiện ý định của repository và duy trì cùng hợp đồng với implementation khác. Chi tiết chính xác phụ thuộc cách tải và quản lý entity của dự án.
+With JPA, when an entity is managed in a persistence context, changes may be written to the database upon flush or commit; calling `save` can still be useful to express repository intent and preserve the same contract across different implementations. Exact behavior depends on how the project loads and manages entities.
 
-Không nên mở transaction độc lập ở mọi phương thức DAO hoặc repository một cách tùy tiện. Nếu mỗi thao tác tự commit, một ca sử dụng gồm nhiều bước có thể bị chia thành các phần không còn nguyên tử. Cũng cần tránh giữ transaction mở trong lúc gọi dịch vụ mạng chậm hoặc chờ người dùng, vì điều đó có thể giữ khóa và kết nối lâu.
+Avoid opening independent transactions arbitrarily on every DAO or repository method. If each operation commits on its own, a multi-step use case can be broken into non-atomic pieces. Also avoid keeping a transaction open while calling slow network services or waiting on users, as that holds locks and connections longer.
 
-Khi nhiều yêu cầu đồng thời cập nhật cùng dữ liệu, cần có chiến lược nhất quán. JPA hỗ trợ optimistic locking bằng trường `@Version`:
+When concurrent requests update the same data, a consistency strategy is needed. JPA supports optimistic locking with a `@Version` field:
 
 ```java
 @Version
 private long version;
 ```
 
-Nếu hai transaction cùng đọc một phiên bản và cùng cập nhật, một transaction có thể bị từ chối khi phiên bản đã thay đổi. Ứng dụng cần quyết định có thử lại, báo xung đột hay yêu cầu người dùng tải dữ liệu mới. Optimistic locking hữu ích khi xung đột không quá thường xuyên; nó không thay thế mọi yêu cầu khóa hoặc thiết kế nhất quán.
+If two transactions read the same version and both update, one transaction may be rejected because the version has changed. The application must decide whether to retry, report a conflict, or ask the user to reload fresh data. Optimistic locking is helpful when conflicts are infrequent; it does not replace all locking or consistency design requirements.
 
-Ràng buộc database như primary key, foreign key và unique constraint vẫn quan trọng vì nhiều tiến trình có thể cùng ghi dữ liệu. Kiểm tra trong Java giúp phản hồi sớm, còn constraint ở database là lớp bảo vệ cuối cùng trước các ghi đồng thời hoặc đường ghi khác.
+Database constraints such as primary keys, foreign keys, and unique constraints remain important because multiple processes may write data concurrently. Checks in Java provide early feedback, while database constraints act as the final safeguard against concurrent writes or other write paths.
 
-Lỗi kỹ thuật từ driver, ORM hoặc database nên được xử lý ở ranh giới phù hợp và chuyển thành lỗi có ý nghĩa đối với ứng dụng khi có thể nhận diện chính xác. Không để tầng ứng dụng phải phụ thuộc vào mã SQL hoặc tên exception của một nhà cung cấp. Tầng trình bày sẽ quyết định cách chuyển lỗi ứng dụng thành HTTP response; repository không nên tự tạo response HTTP.
+Technical errors from drivers, ORMs, or databases should be handled at the appropriate boundary and translated into errors meaningful to the application whenever they can be accurately identified. Do not let the application layer depend on vendor-specific SQL codes or exception names. The presentation layer decides how to turn application errors into HTTP responses; repositories should not construct HTTP responses directly.
 
-## 9. Kiểm thử tầng truy cập dữ liệu
+## 9. Testing the Data Access Layer
 
-Tầng truy cập dữ liệu cần các bài kiểm thử xác nhận truy vấn, mapping và hành vi lưu trữ thực tế. Unit test application service có thể dùng fake repository để kiểm tra điều phối, nhưng không chứng minh câu SQL hoặc mapping JPA hoạt động đúng.
+The data access layer needs tests that verify real queries, mappings, and persistence behavior. Application service unit tests can use fake repositories to verify orchestration, but they do not prove SQL statements or JPA mappings work correctly.
 
-| Loại kiểm thử | Mục tiêu | Công cụ/cách làm thường gặp |
+| Test type | Goal | Common tools/approaches |
 |---|---|---|
-| Unit test tầng ứng dụng | Ca sử dụng gọi đúng hợp đồng và xử lý kết quả phù hợp | Fake hoặc mock repository |
-| Integration test JPA | Mapping, derived query, JPQL, quan hệ và transaction | `@DataJpaTest` |
-| Integration test JDBC | SQL, tham số, RowMapper và kiểu dữ liệu | Database kiểm thử và `JdbcTemplate` |
-| Kiểm thử tích hợp rộng | Luồng lưu/tải qua nhiều tầng | `@SpringBootTest` khi cần |
+| Application-layer unit test | Use case calls the contract properly and handles results appropriately | Fake or mock repository |
+| JPA integration test | Mappings, derived queries, JPQL, relationships, and transactions | `@DataJpaTest` |
+| JDBC integration test | SQL, parameters, RowMapper, and data types | Test database and `JdbcTemplate` |
+| Broad integration test | Load/save flows across multiple layers | `@SpringBootTest` when needed |
 
-Có thể kiểm thử repository bằng database kiểm thử như Testcontainers để gần với hệ quản trị production. H2 trong bộ nhớ có thể tiện và nhanh, nhưng không phải lúc nào cũng tái hiện chính xác cú pháp SQL, kiểu dữ liệu, collation, locking hoặc hành vi transaction của database thật. Chọn môi trường kiểm thử theo những đặc tính mà ứng dụng phụ thuộc.
+Repositories can be tested using a real test database such as Testcontainers to closely match the production engine. In-memory H2 can be convenient and fast, but it does not always replicate exact SQL syntax, data types, collation, locking, or transaction behavior of the real database. Choose the test environment based on the features your application relies on.
 
-Các trường hợp đáng kiểm tra gồm:
+Cases worth testing include:
 
-- Tìm thấy và không tìm thấy bản ghi.
-- Lưu mới, cập nhật và tải lại trạng thái.
-- Truy vấn có điều kiện, sắp xếp và phân trang.
-- Mapping quan hệ một-nhiều và dữ liệu null.
-- Unique constraint, foreign key và xung đột phiên bản.
-- Rollback khi một bước trong transaction thất bại.
+- Record found and not found.
+- Creating, updating, and reloading state.
+- Filtered, sorted, and paginated queries.
+- One-to-many relationship mapping and null values.
+- Unique constraints, foreign keys, and version conflicts.
+- Rollback when one step in a transaction fails.
 
-Kiểm thử truy vấn nên xác nhận cả dữ liệu trả về và số lượng truy vấn ở những luồng nhạy cảm hiệu năng. Không nên tối ưu chỉ dựa trên suy đoán; hãy đo bằng dữ liệu gần với thực tế.
+Query tests should verify both returned data and query counts on performance-sensitive flows. Avoid optimizing based solely on guesswork; measure with realistic data.
 
-## 10. Những dấu hiệu tầng truy cập dữ liệu đang bị thiết kế sai
+## 10. Signs of a Poorly Designed Data Access Layer
 
-Một số dấu hiệu thường gặp:
+Common warning signs:
 
-- Controller hoặc application service tự viết SQL, gọi `EntityManager` hay đọc `ResultSet` trực tiếp.
-- Tên exception, kiểu dữ liệu hoặc annotation của ORM xuất hiện xuyên suốt tầng nghiệp vụ.
-- Repository trở thành một lớp CRUD tổng quát quá lớn, không diễn đạt được nhu cầu cụ thể của ứng dụng.
-- Một truy vấn phức tạp bị giấu trong phương thức có tên mơ hồ, khiến người bảo trì không hiểu điều kiện lọc hoặc chi phí của nó.
-- Quy tắc nghiệp vụ quan trọng chỉ tồn tại trong một câu SQL hoặc trigger mà nhóm không tài liệu hóa và kiểm thử đầy đủ.
-- Transaction bị chia nhỏ không chủ đích hoặc kéo dài quá lâu.
-- Mock repository được dùng thay cho mọi integration test, khiến lỗi mapping và truy vấn không được phát hiện.
+- Controllers or application services write SQL directly, call `EntityManager`, or read `ResultSet`.
+- ORM exception names, data types, or annotations appear throughout the business layer.
+- A repository becomes a massive generic CRUD class that fails to express specific application needs.
+- A complex query is hidden behind a vague method name, leaving maintainers unaware of its filter conditions or cost.
+- Critical business rules live only in an undocumented, untested SQL statement or database trigger.
+- Transactions are unintentionally fragmented or held open too long.
+- Mock repositories replace all integration tests, allowing mapping and query bugs to go undetected.
 
-Đóng gói dữ liệu cũng không có nghĩa phải tạo interface và adapter cho mọi bảng. Với một ứng dụng nhỏ, Spring Data repository có thể đã đủ. Với hệ thống phức tạp, một adapter riêng có thể bảo vệ hợp đồng và chuyển đổi mô hình. Hãy tạo abstraction khi nó giúp giảm phụ thuộc, làm rõ truy vấn hoặc tạo điểm kiểm thử có ý nghĩa.
+Encapsulating data does not mean creating interfaces and adapters for every table. For a small application, a Spring Data repository may be enough. For a complex system, a dedicated adapter can protect contracts and convert models. Introduce abstractions when they reduce coupling, clarify queries, or create meaningful test boundaries.
 
-Khi thiết kế tầng truy cập dữ liệu, hãy bắt đầu từ các ca sử dụng: ứng dụng cần tìm và thay đổi dữ liệu nào, kết quả cần có hình dạng gì, những truy vấn nào cần tối ưu, và chi tiết lưu trữ nào nên được giữ bên trong adapter? Một ranh giới tốt cho phép nhóm thay đổi truy vấn hoặc công nghệ lưu trữ có kiểm soát, đồng thời giúp tầng ứng dụng tiếp tục diễn đạt nhu cầu bằng ngôn ngữ rõ ràng.
-
+When designing the data access layer, start from use cases: which data does the application need to find and modify, what shape should results take, which queries need optimization, and which storage details belong inside the adapter? A clear boundary lets the team change queries or storage technologies in a controlled way while keeping the application layer expressing its needs in clear language.

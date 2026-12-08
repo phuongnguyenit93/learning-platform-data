@@ -1,8 +1,8 @@
-# Gợi ý hoàn thành
+# Code Completion
 
-Trong một trình soạn thảo dành cho ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), **gợi ý hoàn thành (code completion)** là tính năng đề xuất những từ khóa, tên, biểu thức, giá trị hoặc đoạn mã phù hợp với vị trí con trỏ. Khi người dùng đang nhập, editor phân tích nội dung hiện tại và đưa ra danh sách lựa chọn có thể chèn vào tài liệu. Người dùng có thể chọn một gợi ý, tiếp tục gõ để lọc danh sách hoặc dùng phím điều hướng để chấp nhận mục phù hợp.
+In an editor for a Domain-Specific Language (DSL), **code completion** is the feature that suggests keywords, names, expressions, values, or code snippets suitable for the current cursor position. As the user types, the editor analyzes the current content and presents a list of options that can be inserted into the document. The user can pick a suggestion, keep typing to filter the list, or use navigation keys to accept a matching item.
 
-Ví dụ, một DSL mô tả chính sách giao hàng có thể có:
+For example, a DSL describing delivery policies might look like:
 
 ~~~text
 policy giao_hang {
@@ -10,156 +10,156 @@ policy giao_hang {
 }
 ~~~
 
-Khi con trỏ đứng sau dấu bằng, editor có thể gợi ý các giá trị hợp lệ của kiểu DeliveryArea như NOI_THANH và NGOAI_THANH. Nếu người dùng gõ dấu chấm sau một đối tượng đơn hàng, editor có thể gợi ý các thuộc tính của đối tượng đó, chẳng hạn tong_tien, trang_thai hoặc ngay_tao.
+When the cursor is after the equals sign, the editor can suggest valid values of type `DeliveryArea` such as `NOI_THANH` and `NGOAI_THANH`. If the user types a dot after an order object, the editor can suggest properties of that object, such as `tong_tien`, `trang_thai`, or `ngay_tao`.
 
-Gợi ý hoàn thành giúp người dùng khám phá cú pháp và mô hình miền ngay trong lúc viết. Nó giảm lỗi chính tả, tránh phải nhớ mọi tên thuộc tính và giúp người mới học DSL hiểu được những lựa chọn có thể dùng tại từng vị trí. Để hữu ích, danh sách gợi ý phải dựa trên ngữ cảnh cú pháp và ngữ nghĩa, có thứ tự hợp lý, chèn văn bản đúng phạm vi và cập nhật đủ nhanh để không làm gián đoạn thao tác nhập.
+Code completion helps users explore syntax and the domain model directly as they write. It reduces spelling errors, avoids having to memorize every property name, and helps newcomers learn what options are valid at each position. To be useful, suggestions must be driven by syntactic and semantic context, ordered sensibly, inserted over the right text range, and updated fast enough not to interrupt typing.
 
-## 1. Gợi ý hoàn thành trong DSL editor là gì?
+## 1. What Is Code Completion in a DSL Editor?
 
-Code completion là dịch vụ phân tích vị trí con trỏ và đề xuất những nội dung có thể xuất hiện tại vị trí đó. Nó thường được gọi là autocomplete hoặc IntelliSense, nhưng trong một editor hoàn chỉnh, tính năng này có thể bao gồm nhiều loại đề xuất khác nhau.
+Code completion is a service that analyzes the cursor position and proposes content that can validly appear there. It is commonly called autocomplete or IntelliSense, though in a full-featured editor it can encompass several kinds of suggestions.
 
-Một danh sách gợi ý có thể chứa:
+A completion list can include:
 
-- Từ khóa và toán tử được grammar cho phép.
-- Tên biến, thuộc tính, hàm, lớp, enum hoặc tài nguyên trong scope hiện tại.
-- Thành viên của một đối tượng sau phép truy cập thành viên.
-- Giá trị enum hoặc literal phù hợp với kiểu đang mong đợi.
-- Tên module, package hoặc symbol cần import.
-- Snippet tạo sẵn một cấu trúc DSL có nhiều dòng.
-- Tên trường hoặc giá trị phù hợp với một schema.
-- Các hành động như thêm import hoặc tạo khai báo còn thiếu.
+- Keywords and operators permitted by the grammar.
+- Variable, property, function, class, enum, or resource names in the current scope.
+- Members of an object following member access.
+- Enum values or literals matching the expected type.
+- Module, package, or symbol names requiring import.
+- Snippets inserting prebuilt multiline DSL constructs.
+- Field names or values matching a schema.
+- Actions such as adding an import or generating a missing declaration.
 
-### 1.1. Completion khác với gợi ý sửa lỗi
+### 1.1. Completion vs. Quick Fixes
 
-Completion đề xuất nội dung có thể được viết tiếp tại vị trí hiện tại. Quick fix đề xuất hành động sửa một vấn đề đã được phát hiện. Hai tính năng có thể dùng chung symbol index hoặc semantic model, nhưng mục đích khác nhau.
+Completion proposes content to write at the current position. Quick fixes propose actions to resolve an already detected problem. Both features may share a symbol index or semantic model, but their goals differ.
 
-Ví dụ, khi người dùng gõ một tên chưa tồn tại, completion có thể gợi ý các tên gần giống. Một quick fix có thể thay thế tên sai bằng tên đã chọn. Completion bổ sung nội dung; quick fix thay đổi nội dung để khắc phục chẩn đoán.
+For example, when a user types a nonexistent name, completion can suggest similarly spelled names while typing. A quick fix replaces an erroneous name with a chosen correction. Completion appends/inserts new content; a quick fix modifies content to address a diagnostic.
 
-### 1.2. Completion khác với tìm kiếm toàn văn
+### 1.2. Completion vs. Full-Text Search
 
-Tìm kiếm toàn văn trả về những chuỗi khớp trong tài liệu hoặc workspace. Completion lọc theo những gì có thể hợp lệ tại vị trí con trỏ. Nếu người dùng đang khai báo kiểu, editor nên ưu tiên các kiểu hợp lệ thay vì mọi chuỗi có tên giống nhau trong project.
+Full-text search returns matching strings anywhere in a document or workspace. Completion filters to what is valid at the cursor position. If the user is in a type annotation, the editor should prioritize valid types rather than every identifier or string with a similar spelling in the project.
 
-### 1.3. Completion khác với sinh mã
+### 1.3. Completion vs. Code Generation
 
-Sinh mã tạo artifact từ model hoặc template. Completion tạo một đề xuất tương tác ngay trong tài liệu đang chỉnh sửa. Một completion item có thể chèn snippet nhiều dòng, nhưng nó vẫn là lựa chọn cục bộ trong editor, không phải quy trình sinh toàn bộ project.
+Code generation produces artifacts from models or templates. Completion produces interactive suggestions inside the document being edited. A completion item may insert a multiline snippet, yet it remains a local editor selection rather than a project-wide generation pipeline.
 
-## 2. Mục tiêu của gợi ý hoàn thành
+## 2. Goals of Code Completion
 
-Một tính năng completion tốt cần phục vụ cả tốc độ nhập và khả năng hiểu ngôn ngữ.
+A good completion feature supports both typing speed and language comprehension.
 
-### 2.1. Giảm ghi nhớ cú pháp
+### 2.1. Reducing Syntax Memorization
 
-Người dùng không cần nhớ chính xác tên mọi keyword hoặc thứ tự tham số. Khi nhập một phần từ khóa, editor hiển thị những lựa chọn phù hợp để người dùng chọn.
+Users do not need to memorize every keyword spelling or parameter order. Typing part of a keyword surfaces matching options to choose from.
 
-### 2.2. Khám phá mô hình miền
+### 2.2. Exploring the Domain Model
 
-Completion có thể giới thiệu những thuộc tính, hành động và giá trị mà người dùng chưa biết. Khi viết một đối tượng, danh sách thành viên cho biết mô hình đang cung cấp những thao tác nào.
+Completion introduces properties, actions, and values the user may not yet know. Typing a dot on an object reveals what operations the model exposes.
 
-### 2.3. Giảm lỗi nhập liệu
+### 2.3. Reducing Input Errors
 
-Đề xuất tên đã được phân giải giúp tránh lỗi chính tả, sai chữ hoa/thường và tham chiếu đến symbol không tồn tại.
+Suggesting resolved names prevents typos, casing mistakes, and references to nonexistent symbols.
 
-### 2.4. Hướng dẫn theo ngữ cảnh
+### 2.4. Contextual Guidance
 
-Ở mỗi vị trí, editor chỉ nên đưa ra nhóm lựa chọn có ý nghĩa. Sau từ khóa khai báo, có thể gợi ý identifier; sau dấu hai chấm, có thể gợi ý kiểu; sau dấu bằng, có thể gợi ý biểu thức hoặc literal theo kiểu mong đợi.
+At each position, the editor should offer only meaningful candidates. After a declaration keyword, suggest an identifier; after a colon, suggest a type; after an equals sign, suggest expressions or literals matching the expected type.
 
-### 2.5. Tăng khả năng tiếp cận DSL
+### 2.5. Improving DSL Accessibility
 
-Người dùng chuyên môn miền có thể không quen với cú pháp lập trình. Completion giúp họ làm việc bằng các khái niệm nghiệp vụ quen thuộc và học cấu trúc DSL thông qua ví dụ nhỏ ngay tại vị trí cần thiết.
+Domain experts may be unfamiliar with programming syntax. Completion lets them work with familiar business concepts and learn DSL constructs through small contextual examples right where needed.
 
-### 2.6. Hỗ trợ mã chưa hoàn chỉnh
+### 2.6. Supporting Incomplete Code
 
-Trong lúc gõ, tài liệu thường ở trạng thái chưa hợp lệ. Completion cần hoạt động ngay cả khi thiếu dấu ngoặc, thiếu biểu thức hoặc đang nhập dở một từ khóa. Đây là yêu cầu quan trọng của editor tương tác.
+While typing, a document is usually in an invalid state. Completion must work even when brackets are missing, expressions are incomplete, or a keyword is only half-typed. This is an essential requirement for interactive editors.
 
-## 3. Phân loại gợi ý hoàn thành
+## 3. Types of Code Completion
 
-Các loại completion khác nhau cần nguồn dữ liệu và cách xếp hạng khác nhau.
+Different completion kinds require different data sources and ranking rules.
 
-| Loại gợi ý | Ví dụ | Nguồn thường dùng |
+| Completion Kind | Examples | Typical Source |
 |---|---|---|
-| Keyword completion | policy, workflow, task | Grammar và danh sách keyword |
-| Symbol completion | ten_bien, DonHang | Scope và symbol table |
-| Member completion | don_hang.tong_tien | Kiểu của receiver |
-| Type completion | Money, Duration, OrderId | Type registry |
-| Enum completion | NOI_THANH, NGOAI_THANH | Enum definition |
-| Function completion | round(), contains() | Function registry |
-| Named argument | timeout, retries | Chữ ký hàm hoặc task |
-| Path completion | modules/orders.dsl | Workspace và filesystem policy |
-| Snippet completion | khai báo policy hoàn chỉnh | Snippet catalog |
-| Import completion | module hoặc symbol cần import | Module index |
+| Keyword completion | `policy`, `workflow`, `task` | Grammar and keyword list |
+| Symbol completion | `ten_bien`, `DonHang` | Scope and symbol table |
+| Member completion | `don_hang.tong_tien` | Type of receiver |
+| Type completion | `Money`, `Duration`, `OrderId` | Type registry |
+| Enum completion | `NOI_THANH`, `NGOAI_THANH` | Enum definitions |
+| Function completion | `round()`, `contains()` | Function registry |
+| Named argument | `timeout`, `retries` | Function or task signature |
+| Path completion | `modules/orders.dsl` | Workspace and filesystem policy |
+| Snippet completion | Full `policy` declaration template | Snippet catalog |
+| Import completion | Modules or symbols to import | Module index |
 
-### 3.1. Keyword completion
+### 3.1. Keyword Completion
 
-Keyword completion đưa ra từ khóa hợp lệ tại vị trí hiện tại. Danh sách có thể phụ thuộc parser state. Ví dụ, ở cấp file có thể gợi ý service, policy hoặc workflow; bên trong một biểu thức có thể gợi ý toán tử hoặc literal Boolean.
+Keyword completion proposes valid keywords at the current position. The list can depend on parser state. For example, at file top level it may suggest `service`, `policy`, or `workflow`; inside an expression it may suggest operators or Boolean literals.
 
-### 3.2. Symbol completion
+### 3.2. Symbol Completion
 
-Symbol completion tìm biến, hàm, lớp, tài nguyên và khai báo trong scope hiện tại. Nó cần tôn trọng visibility, namespace, import và shadowing.
+Symbol completion finds variables, functions, classes, resources, and declarations visible in the current scope. It must respect visibility, namespaces, imports, and shadowing.
 
-### 3.3. Member completion
+### 3.3. Member Completion
 
-Sau dấu chấm, editor xác định kiểu của biểu thức bên trái rồi liệt kê thành viên có thể truy cập. Nếu receiver là Order, editor có thể gợi ý id, tong_tien và trang_thai.
+After a dot, the editor determines the type of the expression on the left and lists accessible members. If the receiver is `Order`, the editor can suggest `id`, `tong_tien`, and `trang_thai`.
 
-### 3.4. Type-directed completion
+### 3.4. Type-Directed Completion
 
-Nếu vị trí đang mong kiểu Money, completion có thể ưu tiên literal tiền tệ, biến có kiểu Money hoặc lời gọi hàm trả về Money. Type-directed completion hữu ích khi DSL có hệ thống kiểu phong phú.
+If the position expects type `Money`, completion can prioritize currency literals, variables of type `Money`, or function calls returning `Money`. Type-directed completion is especially helpful when the DSL has a rich type system.
 
-### 3.5. Snippet completion
+### 3.5. Snippet Completion
 
-Snippet là đoạn mẫu có placeholder hoặc tab stop. Ví dụ khi chọn snippet policy, editor chèn khung khai báo có sẵn và đưa con trỏ lần lượt đến tên policy, điều kiện và nội dung.
+A snippet is a template with placeholders or tab stops. For example, selecting a `policy` snippet inserts a prebuilt declaration skeleton and moves the cursor sequentially through the policy name, condition, and body.
 
-### 3.6. Contextual value completion
+### 3.6. Contextual Value Completion
 
-Một trường có thể lấy giá trị từ danh mục miền hoặc dữ liệu cấu hình. Ví dụ thuộc tính country có thể gợi ý mã quốc gia; thuộc tính status có thể gợi ý các trạng thái được khai báo trong schema.
+A field may draw values from a domain catalog or configuration data. For example, a `country` attribute can suggest country codes; a `status` attribute can suggest statuses declared in a schema.
 
-## 4. Ngữ cảnh tại vị trí con trỏ
+## 4. Context at the Cursor Position
 
-Completion phụ thuộc rất lớn vào thông tin editor thu thập được tại vị trí con trỏ.
+Completion relies heavily on the information the editor gathers at the cursor position.
 
-### 4.1. Cursor position
+### 4.1. Cursor Position
 
-Editor cần biết offset hoặc vị trí dòng/cột chính xác. Vị trí này xác định token hiện tại, biểu thức đang nhập và vùng văn bản sẽ được thay thế khi người dùng chấp nhận gợi ý.
+The editor needs an exact offset or line/column position. This determines the current token, the expression being typed, and the text range to replace when accepting a suggestion.
 
-### 4.2. Lexical context
+### 4.2. Lexical Context
 
-Lexer có thể cho biết con trỏ đang ở identifier, string literal, comment, number hay khoảng trắng. Nếu con trỏ ở trong comment, completion keyword thông thường có thể không phù hợp; nếu ở trong string, cần dùng quy tắc riêng cho nội dung chuỗi.
+The lexer indicates whether the cursor is inside an identifier, string literal, comment, number, or whitespace. If the cursor is inside a comment, normal keyword completion is usually inappropriate; inside a string, string-specific rules apply.
 
-### 4.3. Syntactic context
+### 4.3. Syntactic Context
 
-Parser hoặc parser state giúp xác định nonterminal hiện tại. Ví dụ editor có thể biết đang ở:
+The parser or parser state identifies the active nonterminal. For example, the editor may know the cursor is at:
 
-- Cấp khai báo module.
-- Bên trong một policy block.
-- Danh sách tham số.
-- Vị trí cần một identifier.
-- Vị trí cần một expression.
-- Phần khai báo kiểu hoặc annotation.
+- Module declaration level.
+- Inside a policy block.
+- Parameter list.
+- Position expecting an identifier.
+- Position expecting an expression.
+- Type declaration or annotation section.
 
-### 4.4. Semantic context
+### 4.4. Semantic Context
 
-Semantic model cung cấp symbol, type, scope, import và quan hệ đã phân giải. Nó giúp editor biết tên nào tồn tại, thành viên nào truy cập được và biểu thức nào phù hợp.
+The semantic model provides resolved symbols, types, scopes, imports, and relationships. It tells the editor which names exist, which members are accessible, and which expressions fit.
 
-### 4.5. Expected token và expected type
+### 4.5. Expected Tokens and Expected Types
 
-Parser có thể suy ra tập token có thể xuất hiện tiếp theo. Type checker hoặc expression analyzer có thể suy ra kiểu kết quả mong đợi. Hai thông tin này giúp lọc candidate trước khi xếp hạng.
+The parser can derive the set of tokens valid next. The type checker or expression analyzer can derive the expected result type. Both signals filter candidates before ranking.
 
-### 4.6. Prefix đang nhập
+### 4.6. Typed Prefix
 
-Editor thường xác định một prefix nằm trước con trỏ để lọc gợi ý. Ví dụ với NO, candidate NOI_THANH có thể khớp. Prefix có thể là identifier một phần, tên qualified hoặc một đoạn path.
+The editor usually identifies a prefix preceding the cursor to filter suggestions. For example, given `NO`, candidate `NOI_THANH` matches. A prefix may be a partial identifier, a qualified name, or a path segment.
 
-### 4.7. Selection và replacement range
+### 4.7. Selection and Replacement Range
 
-Người dùng có thể chọn sẵn một đoạn văn bản. Completion item cần xác định vùng thay thế chính xác để chấp nhận gợi ý không làm mất phần văn bản lân cận.
+The user may already have a text span selected. Each completion item must define an accurate replacement range so accepting a suggestion does not wipe out neighboring text.
 
-## 5. Dùng grammar để lọc gợi ý
+## 5. Using the Grammar to Filter Suggestions
 
-Grammar mô tả những cấu trúc cú pháp được phép. Completion có thể khai thác grammar để xác định loại token hoặc production phù hợp tại vị trí hiện tại.
+The grammar defines which syntactic constructs are allowed. Completion can inspect the grammar to identify valid tokens or productions at the current position.
 
-### 5.1. Expected token set
+### 5.1. Expected Token Set
 
-Với parser dự đoán, tập token mong đợi có thể được suy ra từ trạng thái parser, FIRST/FOLLOW hoặc thông tin parser state. Editor dùng tập đó để lọc keyword và dấu phân cách.
+With predictive parsers, the expected token set can be derived from parser state, FIRST/FOLLOW sets, or parser automaton transitions. The editor uses that set to filter keywords and punctuation.
 
-Ví dụ:
+For example:
 
 ~~~text
 policy giao_hang {
@@ -167,31 +167,31 @@ policy giao_hang {
 }
 ~~~
 
-Ở vị trí này, grammar có thể cho phép một khai báo thành viên, dấu đóng block hoặc một comment. Danh sách gợi ý nên phản ánh các lựa chọn đó.
+At this position, the grammar might allow a member declaration, closing block delimiter, or comment. The suggestion list should reflect those options.
 
-### 5.2. Completion trong danh sách
+### 5.2. Completion in Lists
 
-Sau dấu phẩy trong danh sách tham số, parser có thể tiếp tục mong một tham số khác. Trước dấu đóng ngoặc, danh sách có thể đã hoàn tất. Completion nên tránh gợi ý một tham số mới khi vị trí hiện tại đã là vị trí kết thúc hợp lệ, trừ khi người dùng chủ động yêu cầu.
+After a comma in a parameter list, the parser expects another parameter. Before a closing parenthesis, the list may already be complete. Completion should avoid pushing a new parameter when the position is already a valid termination point unless explicitly requested.
 
-### 5.3. Completion trong biểu thức
+### 5.3. Completion in Expressions
 
-Trong biểu thức, candidate phụ thuộc toán hạng đã có và vị trí toán tử. Sau một toán tử so sánh, editor có thể gợi ý biểu thức cùng kiểu tương thích; sau một biểu thức Boolean hoàn chỉnh, editor có thể gợi ý toán tử logic hoặc dấu kết thúc theo grammar.
+In an expression, candidates depend on existing operands and operator position. After a comparison operator, suggest type-compatible expressions; after a complete Boolean expression, suggest logical operators or grammar-valid terminators.
 
-### 5.4. Grammar và parser recovery
+### 5.4. Grammar and Parser Recovery
 
-Editor thường parse tài liệu chưa hoàn chỉnh bằng recovery. Completion không nên phụ thuộc vào việc toàn bộ AST hợp lệ. Nó có thể dùng parser state gần con trỏ, partial tree hoặc một completion parser riêng để xác định context.
+Editors routinely parse incomplete documents using recovery. Completion must not depend on the entire AST being valid. It can rely on parser states near the cursor, partial trees, or a dedicated completion parser to infer context.
 
-### 5.5. Không chỉ dựa vào từ khóa gần nhất
+### 5.5. Avoiding Reliance on Only the Nearest Keyword
 
-Chọn gợi ý chỉ dựa trên token ngay trước con trỏ dễ sai khi có biểu thức lồng nhau hoặc cú pháp multiline. Parser state và delimiter stack cung cấp ngữ cảnh đáng tin cậy hơn.
+Choosing suggestions based solely on the token immediately before the cursor fails on nested expressions and multiline syntax. Parser states and delimiter stacks provide much more reliable context.
 
-## 6. Completion dựa trên scope và symbol table
+## 6. Completion Based on Scope and Symbol Tables
 
-Scope xác định những symbol nào có thể được tham chiếu tại vị trí hiện tại.
+Scopes determine which symbols are accessible at the current position.
 
-### 6.1. Lexical scope
+### 6.1. Lexical Scope
 
-Trong scope lồng nhau, khai báo ở scope gần có thể che khuất khai báo ở scope ngoài. Completion nên ưu tiên symbol gần nhất theo quy tắc name resolution.
+In nested scopes, inner declarations can shadow outer declarations. Completion should prioritize closer symbols according to name resolution rules.
 
 ~~~text
 let trang_thai = "MOI_TAO"
@@ -202,79 +202,79 @@ workflow xu_ly {
 }
 ~~~
 
-Trong lời gọi log bên trong workflow, completion nên đưa ra biến trang_thai cục bộ trước biến cùng tên ở scope ngoài.
+In the `log` call inside the workflow, completion should list the local `trang_thai` before the outer variable of the same name.
 
 ### 6.2. Visibility
 
-Symbol private hoặc internal không nên được gợi ý từ module không có quyền truy cập. Public API có thể được đề xuất qua import hoặc namespace phù hợp.
+Private or internal symbols must not be suggested from modules lacking access. Public APIs can be suggested via appropriate imports or namespaces.
 
-### 6.3. Imports và namespaces
+### 6.3. Imports and Namespaces
 
-Completion có thể gợi ý symbol đã import, symbol trong namespace hiện tại hoặc symbol có thể được import. Nếu chọn symbol chưa import, editor có thể thêm import tự động như một phần của completion edit.
+Completion can suggest imported symbols, symbols in the current namespace, or importable symbols. Selecting an unimported symbol can automatically insert the import as part of the completion edit.
 
 ### 6.4. Shadowing
 
-Khi nhiều symbol cùng tên tồn tại, editor cần áp dụng đúng quy tắc phân giải. Có thể hiển thị thông tin phân biệt như module, loại symbol hoặc scope để người dùng chọn đúng.
+When multiple symbols share a name, the editor must follow exact resolution rules. Displaying distinguishing info like module, symbol kind, or scope helps users pick the right one.
 
-### 6.5. Workspace index
+### 6.5. Workspace Index
 
-Để gợi ý symbol từ file khác, language server có thể xây dựng index của project. Index cần được cập nhật khi file thay đổi và chỉ chứa symbol thuộc workspace hoặc dependency được phép.
+To suggest symbols from other files, the language server can maintain a project index. The index must update when files change and include only symbols belonging to the workspace or permitted dependencies.
 
-### 6.6. Symbol chưa được phân giải
+### 6.6. Unresolved Symbols
 
-Nếu tài liệu chưa hoàn chỉnh hoặc dependency chưa được tải, một số symbol có thể ở trạng thái unknown. Completion có thể đưa ra gợi ý hạn chế nhưng cần phân biệt candidate đã xác thực với candidate chỉ được suy đoán từ tên.
+If the document is incomplete or dependencies are not loaded, some symbols may remain unknown. Completion can offer limited suggestions while distinguishing verified candidates from name-based guesses.
 
-## 7. Completion dựa trên kiểu dữ liệu
+## 7. Type-Directed Completion
 
-Type-aware completion dùng hệ thống kiểu để đề xuất giá trị phù hợp.
+Type-aware completion uses the type system to suggest fitting values.
 
-### 7.1. Expected type
+### 7.1. Expected Type
 
-Khi gán giá trị cho thuộc tính:
+When assigning a value to a property:
 
 ~~~text
 base_fee: Money = <cursor>
 ~~~
 
-Editor biết biểu thức bên phải cần kiểu Money. Candidate có thể gồm biến kiểu Money, literal tiền tệ, constructor Money hoặc hàm trả về Money.
+The editor knows the right-hand expression expects type `Money`. Candidates can include `Money` variables, currency literals, `Money` constructors, or functions returning `Money`.
 
-### 7.2. Member access
+### 7.2. Member Access
 
-Với:
+Given:
 
 ~~~text
 don_hang.<cursor>
 ~~~
 
-Nếu don_hang có kiểu Order, completion liệt kê các thành viên public của Order. Nó có thể nhóm field, method và computed property.
+If `don_hang` has type `Order`, completion lists public members of `Order`. It can group fields, methods, and computed properties.
 
-### 7.3. Function arguments
+### 7.3. Function Arguments
 
-Khi nhập đối số, editor có thể dùng chữ ký hàm để gợi ý tham số tiếp theo, kiểu giá trị và tên tham số:
+When typing arguments, the editor can use the function signature to suggest the next parameter, value types, and parameter names:
 
 ~~~text
 round(value = <cursor>, scale = 2)
 ~~~
 
-Nếu value mong Decimal, completion ưu tiên biểu thức Decimal.
+If `value` expects `Decimal`, completion prioritizes `Decimal` expressions.
 
-### 7.4. Generic type
+### 7.4. Generic Types
 
-Với kiểu generic như List<Order>, completion trong dấu ngoặc nhọn hoặc vị trí type argument cần gợi ý các kiểu phù hợp với constraint của type parameter.
+For generic types such as `List<Order>`, completion inside angle brackets or type argument positions should suggest types satisfying the type parameter's constraints.
 
-### 7.5. Union và nullable type
+### 7.5. Union and Nullable Types
 
-Nếu expected type là một union, candidate có thể thuộc bất kỳ nhánh hợp lệ nào. Nếu kiểu nullable, editor có thể gợi ý null hoặc toán tử xử lý null khi DSL hỗ trợ.
+If the expected type is a union, candidates can match any valid branch. If nullable, the editor can suggest `null` or null-handling operators when supported by the DSL.
 
-### 7.6. Type inference chưa hoàn tất
+### 7.6. Incomplete Type Inference
 
-Trong lúc gõ, kiểu của biểu thức có thể chưa xác định. Completion nên có fallback dựa trên syntax và scope, rồi cập nhật khi semantic analysis hoàn tất. Không nên loại bỏ mọi gợi ý chỉ vì một phần biểu thức đang thiếu.
+While typing, an expression's type may not yet be resolved. Completion should fall back to syntax and scope, then refine once semantic analysis completes. Do not drop all suggestions just because part of an expression is missing.
 
-## 8. Completion cho các giá trị miền
+## 8. Completion for Domain Values
 
-DSL thường có vocabulary cụ thể của miền như trạng thái, loại giao dịch, vùng, đơn vị, quyền hoặc tên tài nguyên.
+DSLs often feature domain-specific vocabularies such as statuses, transaction types, regions, units, permissions, or resource names.
 
-### 8.1. Enum
+### 8.1. Enums
 
 ~~~text
 enum DeliveryArea {
@@ -287,47 +287,47 @@ policy giao_hang {
 }
 ~~~
 
-Completion có thể gợi ý hai giá trị enum đã khai báo. Khi người dùng nhập prefix NGO, candidate NGOAI_THANH được ưu tiên.
+Completion can suggest the two declared enum values. Once the user types prefix `NGO`, candidate `NGOAI_THANH` moves to the top.
 
-### 8.2. Literal có đơn vị
+### 8.2. Literals with Units
 
-Với kiểu Duration, editor có thể gợi ý literal theo đơn vị hợp lệ như milliseconds, seconds, minutes hoặc hours. Nếu kiểu yêu cầu Money<VND>, completion có thể đưa ví dụ literal có currency tương ứng.
+For a `Duration` type, the editor can suggest literals with valid units such as `milliseconds`, `seconds`, `minutes`, or `hours`. If the type requires `Money<VND>`, completion can provide literal examples with the matching currency.
 
-### 8.3. Registry và catalog
+### 8.3. Registries and Catalogs
 
-Một số giá trị đến từ registry bên ngoài như tên queue, cloud region, database schema hoặc loại thiết bị. Completion cần truy cập catalog qua một abstraction có cache và quyền rõ ràng.
+Some values originate from external registries like queue names, cloud regions, database schemas, or device types. Completion should access catalogs through an abstraction with caching and clear permissions.
 
-### 8.4. Giá trị động
+### 8.4. Dynamic Values
 
-Nếu danh sách giá trị thay đổi theo dữ liệu runtime, editor có thể gợi ý giá trị gần đây hoặc giá trị mẫu. Cần phân biệt dữ liệu mẫu với tập giá trị được bảo đảm hợp lệ.
+If value lists change based on runtime data, the editor can suggest recent values or sample values. Clearly distinguish sample data from guaranteed valid values.
 
-### 8.5. Filter theo điều kiện miền
+### 8.5. Filtering by Domain Conditions
 
-Một trạng thái có thể chỉ hợp lệ khi đối tượng ở một trạng thái trước đó. Completion có thể lọc theo trạng thái hiện tại nếu thông tin này có sẵn và đáng tin cậy. Nếu không, nên hiển thị candidate cùng điều kiện áp dụng thay vì giả định trạng thái.
+A status might only be valid when an entity is in a specific prior state. Completion can filter by current state if that information is available and reliable. Otherwise, display candidates along with their applicability conditions rather than guessing state.
 
-## 9. Ranking và sắp xếp candidate
+## 9. Ranking and Ordering Candidates
 
-Một vị trí có thể có hàng chục hoặc hàng nghìn candidate. Ranking quyết định mục nào xuất hiện ở đầu danh sách.
+A single position may have dozens or thousands of candidates. Ranking determines which items appear at the top of the list.
 
-### 9.1. Exact prefix match
+### 9.1. Exact Prefix Match
 
-Candidate bắt đầu bằng prefix thường được ưu tiên hơn candidate chỉ chứa chuỗi đó ở giữa tên. Exact match và case-sensitive match có thể được xếp cao hơn fuzzy match.
+Candidates starting with the prefix usually rank higher than candidates merely containing the substring in the middle. Exact matches and case-sensitive matches can rank above fuzzy matches.
 
-### 9.2. Context relevance
+### 9.2. Context Relevance
 
-Candidate đúng kiểu, đúng scope và đúng grammar cần được ưu tiên. Một hàm cùng tên nhưng không khả dụng tại vị trí hiện tại không nên đứng đầu chỉ vì tên khớp.
+Candidates matching the expected type, scope, and grammar must be prioritized. A function with a matching name that is invalid at the current position should not top the list simply due to name similarity.
 
-### 9.3. Recency và frequency
+### 9.3. Recency and Frequency
 
-Editor có thể cân nhắc symbol được dùng gần đây hoặc thường xuyên. Tuy nhiên, recency không nên vượt qua ràng buộc cú pháp, kiểu hoặc quyền truy cập.
+The editor may factor in recently or frequently used symbols. However, recency must never override syntactic, type, or access-control constraints.
 
 ### 9.4. Proximity
 
-Symbol trong scope gần có thể được ưu tiên hơn symbol từ module xa. Candidate cùng file hoặc cùng block thường dễ hiểu hơn candidate ở nơi khác.
+Symbols in closer scopes can outrank symbols from distant modules. Candidates in the same file or block are usually more relevant than those elsewhere.
 
-### 9.5. Relevance score
+### 9.5. Relevance Score
 
-Một hệ thống có thể tính điểm tổng hợp:
+A system might compute a composite score:
 
 ~~~text
 score =
@@ -338,51 +338,51 @@ score =
   + usage_frequency_weight
 ~~~
 
-Đây là mô hình khái niệm. Trọng số và cách kết hợp phải được hiệu chỉnh bằng hành vi thực tế, không nên coi công thức minh họa là chuẩn bắt buộc.
+This is a conceptual model. Weights and combination logic must be tuned empirically; do not treat this illustrative formula as a mandatory standard.
 
-### 9.6. Stable ordering
+### 9.6. Stable Ordering
 
-Nếu nhiều candidate có điểm tương đương, nên dùng tie-breaker ổn định như loại symbol, tên hoặc vị trí khai báo. Danh sách nhảy thứ tự liên tục khi người dùng gõ sẽ gây khó chọn.
+When multiple candidates tie in score, use a deterministic tie-breaker such as symbol kind, name, or declaration location. A list that jumps around unpredictably while typing is hard to select from.
 
-### 9.7. Không quá ưu tiên popularity
+### 9.7. Avoiding Over-Prioritizing Popularity
 
-Candidate phổ biến có thể không phù hợp với project hiện tại. Context và tính hợp lệ luôn quan trọng hơn số lần sử dụng toàn cục.
+Globally popular candidates may not fit the current project. Context and validity always outweigh global usage counts.
 
-## 10. Fuzzy matching và lọc theo prefix
+## 10. Fuzzy Matching and Prefix Filtering
 
-Người dùng có thể nhập thiếu ký tự, sai một chữ hoặc dùng kiểu chữ khác. Fuzzy matching giúp tìm candidate gần đúng.
+Users may omit characters, mistype a letter, or vary casing. Fuzzy matching helps locate near matches.
 
-### 10.1. Prefix matching
+### 10.1. Prefix Matching
 
-Nếu prefix là don, candidate DonHang hoặc don_hang có thể được tìm thấy tùy quy tắc case và naming convention.
+If the prefix is `don`, candidates `DonHang` or `don_hang` can match depending on casing and naming convention rules.
 
-### 10.2. Subsequence matching
+### 10.2. Subsequence Matching
 
-Subsequence matching cho phép các ký tự prefix xuất hiện theo đúng thứ tự nhưng không cần liền nhau. Ví dụ dHg có thể khớp DonHang. Cách này hữu ích khi tên dài nhưng có thể tạo nhiều kết quả bất ngờ.
+Subsequence matching allows prefix characters to appear in order without being contiguous. For example, `dHg` can match `DonHang`. This is handy for long names, though it can surface unexpected matches.
 
-### 10.3. Camel-case matching
+### 10.3. Camel-Case Matching
 
-Với tên camelCase hoặc PascalCase, editor có thể khớp chữ cái đầu của từng thành phần. Ví dụ dH có thể tìm DonHang.
+For camelCase or PascalCase names, the editor can match word initials. For example, `dH` matches `DonHang`.
 
-### 10.4. Typo tolerance
+### 10.4. Typo Tolerance
 
-Edit distance hoặc thuật toán gần đúng có thể gợi ý tên khi người dùng nhập sai một ký tự. Candidate typo nên được xếp sau các kết quả khớp chính xác.
+Edit distance or approximate matching can suggest names when a user mistypes a character. Typo-tolerant candidates should rank below exact matches.
 
-### 10.5. Case sensitivity
+### 10.5. Case Sensitivity
 
-DSL có thể phân biệt hoặc không phân biệt chữ hoa/thường. Completion phải tuân theo semantics của language, đồng thời có thể tìm kiếm không phân biệt case nếu việc đó chỉ ảnh hưởng đến lọc danh sách chứ không thay đổi tên được chèn.
+A DSL may be case-sensitive or case-insensitive. Completion must follow language semantics, though filtering can be case-insensitive as long as it only filters the list without altering the inserted symbol name.
 
-### 10.6. Giới hạn kết quả
+### 10.6. Bounding Results
 
-Fuzzy matching trên workspace lớn có thể tốn tài nguyên. Nên giới hạn candidate, dùng index và trì hoãn tìm kiếm rộng khi prefix còn quá ngắn.
+Fuzzy matching across a large workspace can be expensive. Limit candidate counts, use indexes, and defer broad searches when the prefix is very short.
 
-## 11. Snippet và placeholder
+## 11. Snippets and Placeholders
 
-Snippet giúp chèn cấu trúc nhiều phần với các vị trí cần người dùng điền.
+Snippets insert multi-part templates with fields for the user to fill in.
 
-### 11.1. Snippet khai báo
+### 11.1. Declaration Snippets
 
-Một snippet policy có thể chèn:
+A `policy` snippet might insert:
 
 ~~~text
 policy $1:ten_policy {
@@ -392,101 +392,101 @@ policy $1:ten_policy {
 }
 ~~~
 
-Ký hiệu tab stop ở trên minh họa ý tưởng; cú pháp thật phụ thuộc editor hoặc giao thức. Người dùng có thể nhảy từ tên policy sang area, base_fee rồi đến vị trí cuối.
+The tab-stop syntax above is illustrative; actual syntax depends on the editor or protocol. Users can jump from the policy name to `area`, `base_fee`, and finally the exit position.
 
-### 11.2. Placeholder và tab order
+### 11.2. Placeholders and Tab Order
 
-Placeholder nên có thứ tự hợp lý theo cách người dùng hoàn thành cấu trúc. Giá trị mặc định cần hợp lệ theo grammar và kiểu nếu có thể.
+Placeholders should follow a logical order matching how users complete the construct. Default values should be valid under the grammar and type system whenever possible.
 
-### 11.3. Snippet có nhiều dòng
+### 11.3. Multiline Snippets
 
-Snippet nhiều dòng cần indentation phù hợp với vị trí chèn. Nếu chèn trong block đã thụt lề, editor nên tính indentation cơ sở để không làm lệch cấu trúc.
+Multiline snippets must match the indentation of the insertion point. When inserted inside an indented block, the editor should apply base indentation so structure stays aligned.
 
-### 11.4. Snippet theo context
+### 11.4. Context-Aware Snippets
 
-Một snippet có thể khác nhau tùy loại model. Ví dụ task đồng bộ dữ liệu có thể cần timeout và retry; task tính toán có thể cần input/output type. Completion nên chỉ đưa snippet khi context phù hợp.
+A snippet can vary by model kind. For instance, a data-sync task might need `timeout` and `retry`, whereas a computation task needs input/output types. Completion should offer snippets only in matching contexts.
 
-### 11.5. Snippet và format-on-type
+### 11.5. Snippets and Format-on-Type
 
-Sau khi chèn snippet, formatter hoặc indentation engine có thể chuẩn hóa khoảng trắng. Cần bảo đảm tab stop vẫn trỏ đúng vị trí sau khi định dạng.
+After inserting a snippet, a formatter or indentation engine may normalize whitespace. Ensure tab stops still point to the right positions after formatting.
 
-## 12. Trigger và cách yêu cầu completion
+## 12. Triggers and Requesting Completion
 
-Completion có thể được gọi thủ công hoặc tự động.
+Completion can be invoked manually or automatically.
 
-### 12.1. Manual invocation
+### 12.1. Manual Invocation
 
-Người dùng nhấn tổ hợp phím completion để yêu cầu danh sách tại vị trí hiện tại. Manual invocation hữu ích khi editor không tự mở danh sách hoặc khi người dùng muốn xem mọi lựa chọn.
+The user presses a completion shortcut to request suggestions at the current position. Manual invocation is useful when the editor does not auto-open or when the user wants to view all options.
 
-### 12.2. Automatic trigger
+### 12.2. Automatic Triggers
 
-Editor có thể tự gọi completion sau khi nhập:
+The editor can auto-trigger completion after typing:
 
-- Một phần identifier.
-- Dấu chấm để truy cập member.
-- Dấu hai chấm sau khai báo kiểu.
-- Dấu mở ngoặc khi nhập tham số.
-- Một ký tự đặc biệt của DSL.
+- Part of an identifier.
+- A dot for member access.
+- A colon for a type annotation.
+- An opening parenthesis for arguments.
+- A DSL-specific special character.
 
-### 12.3. Trigger characters
+### 12.3. Trigger Characters
 
-Mỗi language server có thể khai báo trigger character. Khi người dùng gõ ký tự đó, client gửi yêu cầu completion. Không nên đăng ký mọi dấu câu làm trigger vì sẽ tạo quá nhiều request và popup gây nhiễu.
+A language server can declare trigger characters. When the user types one, the client sends a completion request. Avoid registering every punctuation mark as a trigger, as that creates noisy popups and excess requests.
 
-### 12.4. Retrigger
+### 12.4. Retriggering
 
-Khi danh sách đang mở, một số ký tự tiếp theo có thể khiến server tính lại candidate. Ví dụ người dùng nhập thêm prefix hoặc dấu chấm mở một truy cập thành viên mới.
+While the popup is open, subsequent characters can prompt the server to recompute candidates—for example, typing more of a prefix or typing a dot to start member access.
 
-### 12.5. Debounce
+### 12.5. Debouncing
 
-Debounce trì hoãn request trong một khoảng rất ngắn để gom các lần gõ liên tiếp. Khoảng chờ quá dài làm completion chậm; quá ngắn có thể tạo nhiều request dư thừa.
+Debouncing delays requests briefly to coalesce rapid keystrokes. Delays that are too long make completion feel sluggish; delays that are too short generate redundant requests.
 
-### 12.6. Tôn trọng lựa chọn người dùng
+### 12.6. Respecting User Preferences
 
-Một số người dùng không muốn popup tự mở liên tục. Editor nên cho phép cấu hình automatic completion, manual invocation và loại trigger.
+Some users dislike popups appearing constantly. The editor should allow configuring automatic completion, manual invocation, and trigger types.
 
-## 13. Chèn completion item vào tài liệu
+## 13. Inserting a Completion Item into the Document
 
-Candidate chỉ hữu ích khi được chèn đúng vị trí và đúng nội dung.
+Candidates are useful only when inserted at the right position with the right text.
 
-### 13.1. Insert text
+### 13.1. Insert Text
 
-Một completion item có thể chèn một chuỗi đơn giản như tên symbol hoặc keyword.
+A completion item can insert a simple string such as a symbol name or keyword.
 
-### 13.2. Text edit range
+### 13.2. Text Edit Range
 
-Nếu người dùng đã gõ một phần tên, item nên thay thế đúng prefix hiện tại. Ví dụ tài liệu chứa donH và item DonHang; editor thay vùng donH bằng DonHang thay vì nối thêm phần còn lại.
+If the user has already typed part of a name, the item should replace that prefix. For example, if the document has `donH` and the item is `DonHang`, the editor replaces `donH` with `DonHang` rather than appending the remainder.
 
-### 13.3. Insert và replace range
+### 13.3. Insert and Replace Ranges
 
-Một số giao thức cho phép chỉ định vùng insert khi tiếp tục gõ và vùng replace khi chấp nhận item. Điều này giúp xử lý trường hợp con trỏ nằm giữa identifier hoặc có suffix phía sau.
+Some protocols allow specifying both an insert range (when continuing to type) and a replace range (when accepting the item). This handles cases where the cursor is mid-identifier or followed by a suffix.
 
-### 13.4. Commit characters
+### 13.4. Commit Characters
 
-Commit character là ký tự khiến item đang chọn được chấp nhận và ký tự đó tiếp tục được chèn hoặc xử lý. Ví dụ dấu chấm có thể chấp nhận một tên biến rồi mở completion member tiếp theo. Cần tránh nuốt hoặc nhân đôi ký tự.
+A commit character accepts the currently selected item and inserts or processes that character as well. For instance, typing a dot can accept a variable name and immediately open member completion. Avoid swallowing or duplicating the commit character.
 
-### 13.5. Additional text edits
+### 13.5. Additional Text Edits
 
-Chọn một symbol có thể cần thêm import hoặc sửa namespace. Completion item có thể chứa các text edit bổ sung ở vị trí khác trong file. Những edit này cần tránh chồng lấn và được áp dụng như một thao tác nhất quán.
+Selecting a symbol may require adding an import or adjusting a namespace. A completion item can carry additional text edits elsewhere in the file. These edits must not overlap and must be applied atomically as one consistent operation.
 
-### 13.6. Không sửa ngoài phạm vi dự kiến
+### 13.6. Avoiding Edits Outside Expected Bounds
 
-Completion nên thay đúng đoạn prefix hoặc vùng được chỉ định. Việc xóa thêm whitespace, comment hoặc nội dung bên cạnh có thể làm mất dữ liệu người dùng.
+Completion should replace only the intended prefix or designated span. Deleting surrounding whitespace, comments, or adjacent tokens can corrupt user data.
 
-## 14. Thông tin hiển thị cho từng gợi ý
+## 14. Display Details for Each Suggestion
 
-Danh sách chỉ có tên đôi khi không đủ để phân biệt candidate.
+A list of bare names is sometimes insufficient to tell candidates apart.
 
 ### 14.1. Label
 
-Label là tên chính hiển thị trong danh sách, ví dụ tong_tien hoặc retry_count.
+The label is the primary name shown in the list, such as `tong_tien` or `retry_count`.
 
 ### 14.2. Kind
 
-Kind cho biết candidate là keyword, variable, function, class, enum member, property, module hoặc snippet. Icon hoặc nhóm hiển thị có thể dựa trên kind.
+Kind indicates whether the candidate is a keyword, variable, function, class, enum member, property, module, or snippet. Icons or grouping can reflect `kind`.
 
 ### 14.3. Detail
 
-Detail cung cấp thông tin ngắn như kiểu hoặc chữ ký:
+Detail provides short metadata such as type or signature:
 
 ~~~text
 tong_tien    Money<VND>
@@ -495,51 +495,51 @@ round        (value: Decimal, scale: Integer) -> Decimal
 
 ### 14.4. Documentation
 
-Documentation giải thích ý nghĩa, đơn vị, giá trị mặc định hoặc ví dụ sử dụng. Có thể tải tài liệu chi tiết khi người dùng chọn hoặc rê chuột lên candidate để tránh làm chậm danh sách ban đầu.
+Documentation explains purpose, units, defaults, or usage examples. Detailed documentation can be fetched lazily when the user highlights or hovers a candidate to keep the initial list fast.
 
-### 14.5. Sort text và filter text
+### 14.5. Sort Text and Filter Text
 
-Sort text cho phép engine sắp xếp candidate theo tiêu chí riêng; filter text cho phép một candidate khớp với nhiều dạng tìm kiếm. Hai trường này có thể khác label hiển thị.
+`sortText` lets the engine order candidates by custom criteria; `filterText` lets a candidate match multiple search forms. Both fields may differ from the display label.
 
-### 14.6. Deprecated và unavailable
+### 14.6. Deprecated and Unavailable Items
 
-Symbol deprecated có thể vẫn xuất hiện để hỗ trợ mã cũ, nhưng cần được đánh dấu và xếp thấp hơn lựa chọn hiện hành. Candidate không truy cập được không nên được trình bày như lựa chọn hợp lệ.
+Deprecated symbols may still appear to support legacy code, but should be visually marked and ranked below current alternatives. Inaccessible candidates should not be presented as valid choices.
 
-## 15. Tích hợp Language Server Protocol
+## 15. Language Server Protocol Integration
 
-Language Server Protocol (LSP) chuẩn hóa cách editor client trao đổi với language server. Completion là một trong những dịch vụ chính.
+The Language Server Protocol (LSP) standardizes communication between editor clients and language servers. Completion is one of its core services.
 
-### 15.1. Completion request
+### 15.1. Completion Request
 
-Client gửi yêu cầu completion kèm text document URI, vị trí con trỏ và thông tin context. Server trả danh sách completion items hoặc một CompletionList.
+The client sends a completion request with the text document URI, cursor position, and context info. The server returns a list of completion items or a `CompletionList`.
 
-### 15.2. Completion item
+### 15.2. Completion Item
 
-Một CompletionItem có thể chứa label, kind, detail, documentation, sortText, filterText, insertText, textEdit, additionalTextEdits, commitCharacters và command.
+A `CompletionItem` can include `label`, `kind`, `detail`, `documentation`, `sortText`, `filterText`, `insertText`, `textEdit`, `additionalTextEdits`, `commitCharacters`, and `command`.
 
-### 15.3. Snippet format
+### 15.3. Snippet Format
 
-LSP hỗ trợ định dạng snippet trong insertText khi client quảng bá capability tương ứng. Server cần kiểm tra client support trước khi trả snippet syntax.
+LSP supports snippet formatting in `insertText` when the client advertises snippet capability. The server must check client support before emitting snippet syntax.
 
-### 15.4. Resolve completion item
+### 15.4. Resolving Completion Items
 
-Server có thể trả danh sách gọn trước, rồi bổ sung documentation hoặc detail khi client gọi completionItem/resolve. Cách này giảm chi phí ban đầu với candidate lớn.
+The server can return a lightweight list first, then populate `documentation` or `detail` when the client calls `completionItem/resolve`. This reduces upfront cost when candidate sets are large.
 
-### 15.5. Incomplete result
+### 15.5. Incomplete Results
 
-CompletionList có thể đánh dấu isIncomplete để báo danh sách chưa đầy đủ và cần request lại khi prefix thay đổi. Điều này hữu ích khi symbol index lớn hoặc truy vấn từ xa.
+`CompletionList` can set `isIncomplete` to signal that the list is partial and must be re-queried as the prefix changes. This helps when symbol indexes are huge or backed by remote queries.
 
-### 15.6. Client capabilities
+### 15.6. Client Capabilities
 
-Server cần kiểm tra khả năng client hỗ trợ như snippet, markdown documentation, insert/replace edit và completion item tag. Không nên gửi tính năng mà client không hiểu.
+The server must inspect client capabilities such as snippet support, Markdown documentation, insert/replace edits, and completion item tags. Never send features the client does not understand.
 
-### 15.7. Synchronization và document version
+### 15.7. Synchronization and Document Versions
 
-Completion phải dựa trên nội dung tài liệu mới nhất mà server đã nhận. Nếu request cũ hoàn tất sau request mới, client hoặc server cần tránh hiển thị kết quả stale.
+Completion must reflect the latest document content received by the server. If an older request finishes after a newer one, client or server must avoid displaying stale results.
 
-## 16. Kiến trúc completion engine
+## 16. Completion Engine Architecture
 
-Một completion engine có thể được chia thành các bước độc lập để dễ mở rộng và kiểm thử.
+A completion engine can be split into independent stages for extensibility and testability.
 
 ~~~mermaid
 flowchart TD
@@ -553,280 +553,280 @@ flowchart TD
     H --> I[Return to editor]
 ~~~
 
-### 16.1. Document snapshot
+### 16.1. Document Snapshot
 
-Engine cần một snapshot nhất quán của tài liệu tại thời điểm request. Nếu document thay đổi trong lúc phân tích, kết quả phải gắn version để biết có còn áp dụng được hay không.
+The engine requires a consistent snapshot of the document at request time. If the document changes during analysis, results must be version-tagged so applicability can be checked.
 
-### 16.2. Context analyzer
+### 16.2. Context Analyzer
 
-Context analyzer xác định lexical, syntactic và semantic context tại cursor. Nó có thể dùng parser state, partial AST, symbol table và type inference.
+The context analyzer determines lexical, syntactic, and semantic context at the cursor. It can consult parser state, partial AST, symbol tables, and type inference.
 
-### 16.3. Candidate providers
+### 16.3. Candidate Providers
 
-Mỗi provider cung cấp một nhóm candidate: keyword provider, scope symbol provider, member provider, type provider, enum provider, snippet provider hoặc import provider.
+Each provider supplies one category of candidates: keyword provider, scope symbol provider, member provider, type provider, enum provider, snippet provider, or import provider.
 
-### 16.4. Filter và validate
+### 16.4. Filter and Validate
 
-Bộ lọc loại candidate không hợp lệ theo grammar, visibility, type hoặc quyền. Có thể áp dụng prefix matching và fuzzy matching ở bước này hoặc trong ranking.
+Filters eliminate candidates invalid under grammar, visibility, type, or permissions. Prefix and fuzzy matching can run at this stage or during ranking.
 
-### 16.5. Rank và deduplicate
+### 16.5. Rank and Deduplicate
 
-Các provider có thể trả cùng một symbol. Engine cần loại bản trùng và chọn thông tin hiển thị tốt nhất. Ranking kết hợp độ khớp, context và tính hữu ích.
+Multiple providers may return the same symbol. The engine must deduplicate entries and keep the best display metadata. Ranking combines match quality, context, and usefulness.
 
-### 16.6. Completion item builder
+### 16.6. Completion Item Builder
 
-Builder chuyển candidate nội bộ thành item theo editor API hoặc LSP. Nó xác định label, kind, documentation, insertion edit và commit characters.
+The builder converts internal candidates into editor API or LSP items, populating labels, kinds, documentation, insertion edits, and commit characters.
 
 ### 16.7. Cache
 
-Candidate hoặc symbol index có thể được cache. Cache cần invalidation khi file, dependency, import hoặc model thay đổi; cache cũ có thể gợi ý tên đã bị xóa hoặc kiểu đã đổi.
+Candidates or symbol indexes can be cached. Caches must be invalidated when files, dependencies, imports, or models change; stale caches can suggest deleted names or outdated types.
 
-## 17. Cập nhật tăng dần và hiệu năng
+## 17. Incremental Updates and Performance
 
-Completion thường được gọi nhiều lần trong lúc người dùng gõ, vì vậy độ trễ và chi phí tính toán có ảnh hưởng trực tiếp đến trải nghiệm.
+Completion is triggered frequently while the user types, so latency and compute cost directly shape the experience.
 
-### 17.1. Incremental parsing
+### 17.1. Incremental Parsing
 
-Thay vì parse lại toàn bộ project sau mỗi ký tự, editor có thể cập nhật cây cú pháp từ vùng thay đổi và tái sử dụng phần không bị ảnh hưởng. Completion cần truy cập được parse state đủ mới tại cursor.
+Rather than re-parsing the whole project on every keystroke, the editor can update the syntax tree around the edit and reuse unaffected subtrees. Completion needs up-to-date parse state at the cursor.
 
-### 17.2. Incremental semantic analysis
+### 17.2. Incremental Semantic Analysis
 
-Thay đổi một khai báo có thể ảnh hưởng scope hoặc type của những vùng phụ thuộc. Semantic engine nên tính lại phần bị ảnh hưởng và cập nhật symbol index.
+Editing a declaration can affect scopes or types in dependent regions. The semantic engine should recompute affected parts and update the symbol index.
 
-### 17.3. Cache theo document version
+### 17.3. Caching by Document Version
 
-Kết quả cache cần gắn document version hoặc dependency generation. Khi version thay đổi, không sử dụng kết quả không còn tương ứng với snapshot.
+Cached results must be keyed by document version or dependency generation. Once version changes, never serve results tied to an outdated snapshot.
 
-### 17.4. Giới hạn candidate
+### 17.4. Bounding Candidates
 
-Không cần gửi hàng chục nghìn candidate cho editor. Có thể giới hạn số mục, phân trang hoặc trả kết quả incomplete để tiếp tục truy vấn khi prefix dài hơn.
+There is no need to send tens of thousands of candidates to the editor. Cap item counts, paginate, or return `isIncomplete` so the client re-queries once the prefix grows.
 
-### 17.5. Tránh truy vấn đồng bộ chậm
+### 17.5. Avoiding Slow Synchronous Queries
 
-Completion không nên chờ mạng hoặc database lâu trên luồng UI. Dữ liệu từ xa cần cache, timeout và fallback. Nếu chưa có kết quả, server có thể trả candidate cục bộ rồi cập nhật sau nếu giao thức hỗ trợ.
+Completion must never block on slow network or database calls on the UI thread. Remote data needs caching, timeouts, and fallbacks. If remote results are unavailable, return local candidates first and update later if supported.
 
-### 17.6. Hủy request cũ
+### 17.6. Canceling Stale Requests
 
-Khi người dùng tiếp tục gõ, request trước có thể không còn cần thiết. Server nên hỗ trợ cancellation hoặc bỏ qua kết quả cũ để tránh tốn tài nguyên.
+As the user keeps typing, earlier requests become obsolete. The server should support cancellation or drop stale work to save resources.
 
-### 17.7. Đo độ trễ
+### 17.7. Measuring Latency
 
-Theo dõi thời gian từ request đến response, percentile latency, số candidate và cache hit rate. Một completion engine hữu ích cần phản hồi nhanh ở các thao tác phổ biến, kể cả khi workspace lớn.
+Track request-to-response latency, percentile latencies, candidate counts, and cache hit rates. A useful completion engine must respond rapidly on common interactions even in large workspaces.
 
-## 18. Xử lý tài liệu chưa hoàn chỉnh
+## 18. Handling Incomplete Documents
 
-Completion phải hoạt động trong lúc người dùng đang nhập, kể cả khi parser chưa thể tạo AST hoàn chỉnh.
+Completion must work while the user is actively typing, even when the parser cannot build a complete AST.
 
-### 18.1. Partial syntax tree
+### 18.1. Partial Syntax Trees
 
-Parser recovery có thể tạo node incomplete hoặc error node. Context analyzer sử dụng những node còn xác định được để tiếp tục cung cấp gợi ý.
+Parser recovery can produce incomplete or error nodes. The context analyzer uses still-identifiable nodes to keep providing suggestions.
 
-### 18.2. Cursor trong identifier
+### 18.2. Cursor Inside an Identifier
 
-Khi cursor nằm giữa một identifier, engine cần xác định prefix và suffix để tạo replacement range chính xác. Không nên mặc định cursor luôn ở cuối từ.
+When the cursor sits in the middle of an identifier, the engine must identify both prefix and suffix to construct an accurate replacement range. Do not assume the cursor is always at the end of a word.
 
-### 18.3. Cursor sau delimiter
+### 18.3. Cursor After a Delimiter
 
-Sau dấu chấm, dấu phẩy, dấu hai chấm hoặc dấu mở ngoặc, parser state có thể thay đổi. Trigger completion nên dựa trên loại delimiter và grammar tương ứng.
+After a dot, comma, colon, or opening bracket, parser state changes. Triggering completion should account for the delimiter kind and surrounding grammar.
 
-### 18.4. Cursor trong string
+### 18.4. Cursor Inside a String
 
-Trong string literal, gợi ý có thể gồm giá trị enum dạng chuỗi, đường dẫn hoặc key của một schema. Cần áp dụng escaping cho nội dung chèn và không gợi ý keyword bên ngoài chuỗi.
+Inside a string literal, suggestions can include string-valued enum options, paths, or schema keys. Apply proper escaping to inserted text and suppress outside language keywords.
 
-### 18.5. Cursor trong comment
+### 18.5. Cursor Inside a Comment
 
-Thông thường completion ngôn ngữ không hoạt động trong comment. Tuy nhiên, một số DSL hỗ trợ directive trong comment như TODO, suppression hoặc tài liệu tham chiếu; những trường hợp này cần provider riêng.
+Normally language completion is suppressed inside comments. However, some DSLs support comment directives such as TODOs, suppressions, or doc references; those require dedicated providers.
 
-### 18.6. Thiếu dấu ngoặc hoặc block chưa đóng
+### 18.6. Missing Brackets or Unclosed Blocks
 
-Parser có thể dùng recovery để xác định block gần nhất. Completion không nên mất toàn bộ context chỉ vì thiếu dấu đóng ở cuối file.
+Recovery enables the parser to determine the nearest enclosing block. Completion should not lose all context merely because a closing brace at the end of the file is missing.
 
-### 18.7. Incomplete semantic model
+### 18.7. Incomplete Semantic Models
 
-Khi một khai báo đang được nhập dở, symbol có thể chưa có type hoặc name đầy đủ. Engine nên đánh dấu độ tin cậy và tránh đưa ra đề xuất quá chắc chắn từ dữ liệu chưa hoàn tất.
+While a declaration is mid-edit, its symbol may lack a full type or name. The engine should track confidence and avoid making overly strict guesses from incomplete data.
 
-## 19. Import và completion từ nhiều file
+## 19. Imports and Multi-File Completion
 
-Trong DSL modular, symbol có thể được định nghĩa ở file hoặc package khác.
+In modular DSLs, symbols may be defined in other files or packages.
 
-### 19.1. Qualified name
+### 19.1. Qualified Names
 
-Người dùng có thể nhập namespace hoặc module rồi chọn symbol:
+Users may type a namespace or module and then pick a symbol:
 
 ~~~text
 use inventory.<cursor>
 ~~~
 
-Completion có thể liệt kê module hoặc symbol con theo namespace.
+Completion can list child modules or symbols under that namespace.
 
-### 19.2. Auto-import
+### 19.2. Auto-Import
 
-Nếu chọn một type chưa import, editor có thể chèn tên ngắn tại cursor và thêm import ở đầu file. Cần xử lý import trùng, alias, namespace collision và thứ tự import.
+When selecting an unimported type, the editor can insert the short name at the cursor and add an import at the top of the file. Handle duplicate imports, aliases, namespace collisions, and import ordering.
 
-### 19.3. Workspace symbol index
+### 19.3. Workspace Symbol Index
 
-Index cần lưu tên, kind, type, visibility, module, source location và metadata. Khi file được đổi tên hoặc xóa, index phải cập nhật để không đề xuất symbol cũ.
+The index should store name, kind, type, visibility, module, source location, and metadata. When files are renamed or deleted, update the index so deleted symbols are not suggested.
 
-### 19.4. Dependency packages
+### 19.4. Dependency Packages
 
-Completion có thể lấy symbol từ package dependency. Cần giới hạn theo phiên bản dependency và visibility công khai, không quét mọi class nội bộ của thư viện.
+Completion can surface symbols from package dependencies. Restrict to the resolved dependency version and public visibility rather than scanning internal library classes.
 
-### 19.5. Lazy loading
+### 19.5. Lazy Loading
 
-Với workspace lớn, có thể tải index theo module hoặc namespace khi người dùng bắt đầu nhập. Điều này giảm thời gian khởi động và bộ nhớ.
+In large workspaces, load indexes per module or namespace on demand as the user types. This reduces startup time and memory footprint.
 
-## 20. Completion cho hàm, tham số và biểu thức
+## 20. Completion for Functions, Parameters, and Expressions
 
-DSL có thể có hàm miền, built-in function và thao tác biểu thức.
+DSLs often feature domain functions, built-in functions, and expression operators.
 
-### 20.1. Function completion
+### 20.1. Function Completion
 
-Khi người dùng nhập tên hàm, completion có thể hiển thị chữ ký, kiểu trả về và mô tả.
+When typing a function name, completion can show its signature, return type, and description.
 
 ~~~text
 contains(collection: List<T>, value: T) -> Boolean
 round(value: Decimal, scale: Integer) -> Decimal
 ~~~
 
-### 20.2. Parameter name completion
+### 20.2. Parameter Name Completion
 
-Trong lời gọi có named arguments, editor có thể gợi ý những tham số chưa được cung cấp. Nếu tham số đã có, nó nên được loại khỏi danh sách trừ khi DSL cho phép lặp.
+In calls using named arguments, the editor can suggest parameters not yet supplied. Already supplied parameters should be excluded unless the DSL permits repeats.
 
-### 20.3. Parameter hints
+### 20.3. Parameter Hints
 
-Parameter hints hiển thị tên và kiểu tham số khi con trỏ ở trong lời gọi hàm. Đây là tính năng liên quan nhưng khác completion: nó giải thích vị trí đối số hiện tại thay vì đề xuất nội dung.
+Parameter hints show parameter names and types while the cursor is inside a call. This is related to but distinct from completion: it explains the current argument slot rather than proposing new text to insert.
 
-### 20.4. Overload resolution
+### 20.4. Overload Resolution
 
-Nếu hàm có nhiều overload, editor có thể dùng các đối số đã nhập để xác định overload phù hợp. Nếu chưa đủ thông tin, hiển thị các chữ ký có thể và xếp hạng theo mức tương thích.
+If a function is overloaded, the editor can inspect arguments already entered to determine matching overloads. When information is insufficient, display candidate signatures ranked by compatibility.
 
-### 20.5. Expected expression
+### 20.5. Expected Expressions
 
-Sau toán tử, completion có thể đề xuất biến, literal, function call hoặc ngoặc nhóm. Candidate cần tuân theo precedence và kiểu của biểu thức.
+After an operator, completion can propose variables, literals, function calls, or grouped parentheses. Candidates must respect operator precedence and expression types.
 
-### 20.6. Operator completion
+### 20.6. Operator Completion
 
-Một DSL có thể có toán tử miền như in, contains, matches hoặc within. Completion nên gợi ý toán tử dựa trên kiểu trái và grammar, tránh đưa toán tử không áp dụng được.
+A DSL may define domain operators such as `in`, `contains`, `matches`, or `within`. Completion should suggest operators valid for the left-hand type and grammar, avoiding inapplicable operators.
 
-## 21. Completion cho schema, path và tài nguyên ngoài
+## 21. Completion for Schemas, Paths, and External Resources
 
-Một số DSL tham chiếu đến file, schema hoặc tài nguyên do hệ thống bên ngoài quản lý.
+Some DSLs reference files, schemas, or externally managed resources.
 
-### 21.1. Path completion
+### 21.1. Path Completion
 
-Khi cursor ở vị trí path, editor có thể liệt kê thư mục và file trong phạm vi project được phép. Path nên được chuẩn hóa theo quy tắc của DSL và không tiết lộ thư mục ngoài workspace.
+When the cursor is at a path position, the editor can list permitted directories and files within the project scope. Paths should be normalized per DSL rules and must not expose directories outside the workspace.
 
-### 21.2. Schema key completion
+### 21.2. Schema Key Completion
 
-Trong cấu hình có schema, completion có thể gợi ý key hợp lệ, kiểu giá trị, trường bắt buộc và mô tả. Nếu schema có version, candidate phải tương ứng đúng version đang khai báo.
+In schema-backed configuration, completion can suggest valid keys, value types, required fields, and descriptions. If the schema is versioned, candidates must match the declared version.
 
-### 21.3. Resource catalog
+### 21.3. Resource Catalogs
 
-DSL hạ tầng có thể gợi ý resource type, region hoặc tên cluster từ catalog. Kết quả cần phản ánh quyền hiện tại và có timestamp/cache policy nếu dữ liệu thay đổi.
+Infrastructure DSLs can suggest resource types, regions, or cluster names from catalogs. Results must reflect current permissions and carry cache/timestamp policies when data changes.
 
-### 21.4. Database schema
+### 21.4. Database Schemas
 
-Trong DSL truy vấn, completion có thể gợi ý table, column và relation. Cần phân biệt schema đang chọn, alias, quyền truy cập và trạng thái metadata cache.
+In query DSLs, completion can suggest tables, columns, and relations. Track the active schema, aliases, access rights, and metadata cache freshness.
 
-### 21.5. Không thực thi truy vấn tùy tiện
+### 21.5. Never Execute Arbitrary Queries
 
-Completion không nên thực thi DSL hoặc query chưa tin cậy chỉ để lấy gợi ý. Nguồn dữ liệu cần có API đọc metadata giới hạn và quyền riêng.
+Completion must never execute untrusted DSL code or live queries just to gather suggestions. Data sources should expose read-only metadata APIs with dedicated permissions.
 
-## 22. Tích hợp formatter và các tính năng editor khác
+## 22. Integration with Formatters and Other Editor Features
 
-Completion thường hoạt động cùng hover, signature help, diagnostics, rename và formatting.
+Completion typically works alongside hover, signature help, diagnostics, rename, and formatting.
 
 ### 22.1. Hover
 
-Hover giải thích symbol dưới con trỏ. Completion documentation có thể tái sử dụng cùng nguồn mô tả để bảo đảm nội dung nhất quán.
+Hover explains the symbol under the cursor. Completion documentation can reuse the same description source to keep text consistent.
 
 ### 22.2. Diagnostics
 
-Completion có thể dùng kết quả semantic analysis để loại symbol không hợp lệ hoặc gợi ý tên gần giống. Tuy nhiên, completion cần vẫn hoạt động khi diagnostics đang cập nhật.
+Completion can use semantic analysis results to filter out invalid symbols or suggest close matches. Still, completion must continue working even while diagnostics are refreshing.
 
 ### 22.3. Rename
 
-Rename symbol đổi mọi tham chiếu đã được phân giải. Completion nên dùng cùng symbol identity để tránh đề xuất một tên đã đổi hoặc nhầm giữa hai symbol cùng label.
+Symbol rename updates all resolved references. Completion should share the same symbol identity so it never suggests an outdated name or confuses two symbols with the same label.
 
 ### 22.4. Formatting
 
-Formatter có thể chạy sau khi chèn snippet hoặc hoàn thành cấu trúc. Completion edit cần tương thích với quy tắc indentation và không làm formatter thay đổi nội dung ngoài ý muốn.
+A formatter may run after inserting a snippet or completing a construct. Completion edits must align with indentation rules so the formatter does not unexpectedly re-edit content.
 
-### 22.5. Signature help
+### 22.5. Signature Help
 
-Signature help hiển thị chữ ký hàm và tham số đang được nhập. Completion có thể đề xuất tên tham số; signature help giải thích vị trí và kiểu của tham số hiện tại.
+Signature help displays the function signature and active parameter while typing arguments. Completion can suggest parameter names; signature help explains the current parameter's slot and type.
 
-### 22.6. Code action
+### 22.6. Code Actions
 
-Một completion item có thể đi kèm command hoặc edit bổ sung, nhưng hành động thay đổi rộng nên được trình bày rõ. Không nên thực hiện thao tác có tác động lớn chỉ vì người dùng chọn một tên gợi ý.
+A completion item can include a command or additional edits, but broad changes should be clearly communicated. Never perform sweeping mutations solely because the user picked a suggested name.
 
-## 23. Trải nghiệm người dùng và khả năng tiếp cận
+## 23. User Experience and Accessibility
 
-Danh sách completion phải dễ đọc, dễ điều khiển và không che khuất nội dung đang nhập.
+The completion list must be legible, easy to control, and avoid obscuring text being typed.
 
-### 23.1. Hiển thị có phân nhóm
+### 23.1. Grouped Display
 
-Có thể nhóm keyword, variable, function, type và snippet. Nhóm giúp người dùng hiểu loại candidate, nhưng không nên tạo quá nhiều nhóm nhỏ khiến việc tìm kiếm khó hơn.
+Keywords, variables, functions, types, and snippets can be grouped. Grouping clarifies candidate roles, but avoid creating too many tiny groups that make scanning harder.
 
-### 23.2. Keyboard navigation
+### 23.2. Keyboard Navigation
 
-Người dùng cần di chuyển bằng phím lên/xuống, chấp nhận bằng Enter hoặc Tab theo cấu hình, đóng popup bằng Escape và tiếp tục gõ để lọc.
+Users need Up/Down navigation, Enter or Tab acceptance per configuration, Escape dismissal, and type-to-filter behavior.
 
-### 23.3. Không tự chèn quá sớm
+### 23.3. Avoiding Premature Insertion
 
-Tự động chấp nhận candidate đầu tiên khi người dùng gõ dấu phân cách có thể gây thay đổi bất ngờ. Commit character và auto-insert cần được thiết kế cẩn thận.
+Automatically accepting the top candidate when typing a delimiter can cause surprising edits. Commit characters and auto-insertion must be designed carefully.
 
-### 23.4. Mô tả dễ hiểu
+### 23.4. Clear Descriptions
 
-Label nên ngắn; detail nêu kiểu hoặc nguồn; documentation giải thích ý nghĩa. Tránh hiển thị stack trace hoặc tên class nội bộ của compiler trong popup.
+Labels should be concise; details should state type or origin; documentation should explain meaning. Avoid leaking stack traces or internal compiler class names in popups.
 
-### 23.5. Screen reader
+### 23.5. Screen Readers
 
-Candidate cần có tên và loại có thể đọc được bằng công nghệ hỗ trợ. Không nên chỉ dùng màu hoặc icon để phân biệt keyword với function.
+Candidates need names and kinds readable by assistive technology. Do not rely on color or icons alone to distinguish keywords from functions.
 
-### 23.6. Điều khiển kích thước và độ trễ
+### 23.6. Controlling Size and Latency
 
-Popup không nên chiếm quá nhiều màn hình. Cần giữ vị trí gần con trỏ, cập nhật nhanh và tránh nhấp nháy khi danh sách thay đổi.
+Popups should not dominate the screen. Keep placement near the cursor, update quickly, and avoid flickering when the list changes.
 
-### 23.7. Cấu hình cá nhân
+### 23.7. Personal Configuration
 
-Cho phép bật/tắt automatic completion, thay đổi trigger, giới hạn candidate hoặc chọn cách chấp nhận. Người dùng có kinh nghiệm có thể muốn ít popup hơn người mới học DSL.
+Allow toggling automatic completion, customizing triggers, capping candidate counts, and choosing commit behavior. Experienced users often want fewer automatic popups than DSL beginners.
 
-## 24. Bảo mật và quyền riêng tư
+## 24. Security and Privacy
 
-Completion có thể truy cập workspace, dependency và catalog bên ngoài. Nó cần tuân thủ cùng chính sách bảo mật như các tính năng phân tích khác.
+Completion may access workspaces, dependencies, and external catalogs. It must enforce the same security policies as other analysis features.
 
-### 24.1. Workspace boundaries
+### 24.1. Workspace Boundaries
 
-Index không nên đọc hoặc đề xuất file ngoài phạm vi project và quyền đã cấp. Path completion cần chặn path traversal và không tiết lộ vị trí nhạy cảm.
+Indexes must not read or suggest files outside project scope and granted permissions. Path completion must prevent path traversal and avoid revealing sensitive locations.
 
-### 24.2. Access control
+### 24.2. Access Control
 
-Không đề xuất symbol hoặc resource mà người dùng không có quyền nhìn thấy. Nếu quyền thay đổi, cache cần được invalidation.
+Do not suggest symbols or resources the user lacks permission to view. Invalidate caches whenever permissions change.
 
-### 24.3. Không gửi source tùy tiện ra ngoài
+### 24.3. Avoiding Arbitrary External Transmission of Source
 
-Completion request có thể chứa đoạn code đang viết. Nếu dùng dịch vụ từ xa, cần có chính sách rõ về dữ liệu gửi đi, lưu trữ và quyền truy cập. Tính năng cục bộ nên được ưu tiên khi đáp ứng yêu cầu.
+Completion requests may include in-progress code. When using remote services, establish clear policies on transmitted data, retention, and access control. Prefer local processing whenever sufficient.
 
-### 24.4. Không thực thi candidate
+### 24.4. Never Execute Candidates
 
-Việc tạo candidate nên dựa trên metadata và phân tích tĩnh. Không thực thi hàm hoặc script tùy ý từ project chỉ để lấy danh sách gợi ý.
+Candidate generation must rely on metadata and static analysis. Never execute arbitrary project functions or scripts just to build a suggestion list.
 
-### 24.5. Secret filtering
+### 24.5. Secret Filtering
 
-Không nên đề xuất hoặc hiển thị giá trị secret trong documentation hoặc completion detail. Nếu DSL tham chiếu secret store, có thể gợi ý tên secret được phép truy cập nhưng không tiết lộ nội dung.
+Never suggest or expose secret values in documentation or completion details. If the DSL references a secret store, you may suggest permitted secret names without revealing their contents.
 
-### 24.6. Audit và telemetry
+### 24.6. Auditing and Telemetry
 
-Nếu thu thập telemetry về candidate được chọn, cần giới hạn dữ liệu để không ghi nội dung nhạy cảm hoặc source code. Có thể thu số liệu tổng hợp về latency và loại candidate thay vì toàn bộ prefix.
+If collecting telemetry on selected candidates, restrict data so sensitive values or source code are never logged. Collect aggregate latency and candidate-kind metrics rather than raw prefixes.
 
-## 25. Kiểm thử gợi ý hoàn thành
+## 25. Testing Code Completion
 
-Completion cần được kiểm thử theo vị trí cursor, nội dung tài liệu, context semantic và hành vi chèn.
+Completion must be tested across cursor positions, document contents, semantic contexts, and insertion behavior.
 
-### 25.1. Test theo cursor marker
+### 25.1. Cursor-Marker Tests
 
-Fixture có thể dùng marker đặc biệt để chỉ vị trí yêu cầu completion:
+Test fixtures can use a special marker to denote where completion is requested:
 
 ~~~text
 policy giao_hang {
@@ -834,47 +834,47 @@ policy giao_hang {
 }
 ~~~
 
-Test runner loại marker khỏi nội dung, gửi request tại offset tương ứng và so sánh candidate mong đợi.
+The test runner strips the marker, sends a request at the corresponding offset, and compares returned candidates against expectations.
 
-### 25.2. Kiểm thử context cú pháp
+### 25.2. Syntactic Context Tests
 
-Kiểm tra cấp file, block, danh sách, biểu thức, string, comment và vị trí sau delimiter. Mỗi context cần tập candidate phù hợp.
+Test file level, blocks, lists, expressions, strings, comments, and post-delimiter positions. Each context must yield the appropriate candidate set.
 
-### 25.3. Kiểm thử scope và visibility
+### 25.3. Scope and Visibility Tests
 
-Tạo biến lồng nhau, symbol bị shadow, private member, import và module khác. Xác minh candidate được lọc theo đúng name resolution.
+Construct nested variables, shadowed symbols, private members, imports, and external modules. Verify candidates are filtered strictly by name resolution.
 
-### 25.4. Kiểm thử kiểu
+### 25.4. Type Tests
 
-Kiểm tra expected type, member access, overload, generic, nullable và biểu thức chưa đủ thông tin.
+Test expected types, member access, overloads, generics, nullables, and incomplete expressions.
 
-### 25.5. Kiểm thử prefix và ranking
+### 25.5. Prefix and Ranking Tests
 
-Kiểm tra exact match, case-insensitive match, camel-case, fuzzy match và tie-breaking. Danh sách cần ổn định khi input không đổi.
+Test exact matches, case-insensitive matches, camel-case, fuzzy matches, and tie-breaking. Ordering must remain deterministic for identical inputs.
 
-### 25.6. Kiểm thử insertion
+### 25.6. Insertion Tests
 
-Chấp nhận candidate và xác minh text edit, replacement range, commit character, additional import edit, snippet tab stop và indentation.
+Accept candidates and verify resulting text edits, replacement ranges, commit characters, additional import edits, snippet tab stops, and indentation.
 
-### 25.7. Kiểm thử tài liệu chưa hoàn chỉnh
+### 25.7. Incomplete Document Tests
 
-Thử thiếu dấu đóng, identifier đang gõ dở, expression lỗi và document rỗng. Completion cần tiếp tục cung cấp candidate hữu ích.
+Test missing closing delimiters, half-typed identifiers, broken expressions, and empty documents. Completion must continue offering useful candidates.
 
-### 25.8. Kiểm thử LSP capabilities
+### 25.8. LSP Capability Tests
 
-Kiểm tra client có hoặc không hỗ trợ snippet, markdown documentation, resolve và insert/replace edit. Server phải trả nội dung tương thích.
+Test clients with and without support for snippets, Markdown docs, `resolve`, and insert/replace edits. The server must return compatible payloads.
 
-### 25.9. Kiểm thử hiệu năng
+### 25.9. Performance Tests
 
-Đo latency ở workspace nhỏ và lớn, số symbol lớn, request liên tiếp và cancellation. Kiểm tra cache invalidation sau khi file hoặc dependency thay đổi.
+Measure latency on small and large workspaces, high symbol counts, rapid consecutive requests, and cancellation. Verify cache invalidation after file or dependency edits.
 
-### 25.10. Kiểm thử bảo mật
+### 25.10. Security Tests
 
-Kiểm tra path ngoài workspace, symbol không có quyền, secret, dữ liệu độc hại và template/helper có thể thực thi. Completion không được tiết lộ hoặc chạy nội dung ngoài phạm vi.
+Test paths outside the workspace, unauthorized symbols, secrets, untrusted metadata, and executable templates/helpers. Completion must never leak or run out-of-scope content.
 
-## 26. Ví dụ tổng hợp: completion cho DSL giao hàng
+## 26. Comprehensive Example: Completion for a Delivery DSL
 
-Giả sử mô hình miền khai báo:
+Suppose the domain model declares:
 
 ~~~text
 enum DeliveryArea {
@@ -897,7 +897,7 @@ enum OrderStatus {
 }
 ~~~
 
-Người dùng đang viết:
+The user is writing:
 
 ~~~text
 policy giao_hang {
@@ -906,146 +906,146 @@ policy giao_hang {
 }
 ~~~
 
-### 26.1. Gợi ý tại thuộc tính area
+### 26.1. Suggestions for the `area` Property
 
-Expected type là DeliveryArea. Completion provider truy vấn enum members và trả:
+The expected type is `DeliveryArea`. The completion provider queries enum members and returns:
 
-- NOI_THANH
-- NGOAI_THANH
+- `NOI_THANH`
+- `NGOAI_THANH`
 
-Candidate có kind enum member, detail cho biết enum nguồn và documentation mô tả phạm vi áp dụng nếu có.
+Candidates carry kind `enum member`, detail showing the owning enum, and documentation describing applicability if defined.
 
-### 26.2. Gợi ý sau don_hang.
+### 26.2. Suggestions After `don_hang.`
 
-Semantic analyzer xác định don_hang có kiểu DonHang. Member provider liệt kê id, tong_tien, ngay_tao và trang_thai theo visibility. Nếu người dùng đã nhập prefix tong, ranking đưa tong_tien lên đầu.
+The semantic analyzer determines `don_hang` has type `DonHang`. The member provider lists `id`, `tong_tien`, `ngay_tao`, and `trang_thai` according to visibility. Once the user types prefix `tong`, ranking moves `tong_tien` to the top.
 
-### 26.3. Gợi ý sau dấu so sánh
+### 26.3. Suggestions After a Comparison Operator
 
-Với biểu thức:
+In the expression:
 
 ~~~text
 when don_hang.tong_tien >= <cursor>
 ~~~
 
-Expected type là Money<VND>. Completion có thể gợi ý biến cùng kiểu, literal tiền tệ và hàm trả về Money<VND>. Giá trị Date hoặc OrderStatus bị loại.
+The expected type is `Money<VND>`. Completion can suggest variables of the same type, currency literals, and functions returning `Money<VND>`. Values of type `Date` or `OrderStatus` are filtered out.
 
-### 26.4. Gợi ý snippet
+### 26.4. Snippet Suggestions
 
-Khi người dùng nhập prefix pol ở cấp file, editor có thể đề xuất snippet policy gồm tên, điều kiện và block. Chọn snippet đưa con trỏ đến từng placeholder để người dùng hoàn thiện.
+When the user types prefix `pol` at file level, the editor can suggest a `policy` snippet containing name, condition, and block. Accepting the snippet steps the cursor through each placeholder to fill in.
 
-### 26.5. Auto-import
+### 26.5. Auto-Import
 
-Nếu type OrderStatus nằm trong module khác, completion có thể đề xuất symbol và thêm import tương ứng. Nếu nhiều module có type cùng tên, detail hiển thị module để người dùng phân biệt.
+If `OrderStatus` resides in another module, completion can propose the symbol and add the corresponding import. If multiple modules define a type with the same name, `detail` displays the module so the user can disambiguate.
 
-### 26.6. Tài liệu chưa hoàn chỉnh
+### 26.6. Incomplete Documents
 
-Nếu thiếu dấu đóng block ở cuối file, parser recovery vẫn giữ được context policy. Completion tiếp tục gợi ý thuộc tính và biểu thức thay vì coi toàn bộ tài liệu là không thể phân tích.
+If a closing block brace is missing at the end of the file, parser recovery preserves the `policy` context. Completion continues suggesting properties and expressions instead of treating the entire document as unparseable.
 
-## 27. Những sai lầm thường gặp
+## 27. Common Mistakes
 
-### 27.1. Gợi ý mọi symbol trong project
+### 27.1. Suggesting Every Symbol in the Project
 
-Danh sách quá rộng làm người dùng khó tìm và có thể đưa ra symbol không hợp lệ. Cần lọc theo grammar, scope, type và visibility.
+Overly broad lists make selection difficult and expose invalid symbols. Filter by grammar, scope, type, and visibility.
 
-### 27.2. Chỉ dùng keyword tĩnh
+### 27.2. Relying Only on Static Keywords
 
-Completion chỉ liệt kê từ khóa không thể hỗ trợ tên miền, member access, enum, import hoặc kiểu dữ liệu. DSL editor cần tận dụng semantic model.
+Completion that lists only keywords cannot assist with domain names, member access, enums, imports, or types. DSL editors must leverage the semantic model.
 
-### 27.3. Chỉ hoạt động khi file parse hoàn chỉnh
+### 27.3. Working Only When the File Parses Cleanly
 
-Người dùng thường gõ trong trạng thái lỗi tạm thời. Completion cần dựa trên partial parse và parser recovery.
+Users frequently type in temporarily broken states. Completion must build on partial parses and parser recovery.
 
-### 27.4. Ranking không ổn định
+### 27.4. Unstable Ranking
 
-Danh sách thay đổi thứ tự liên tục khiến người dùng dễ chọn nhầm. Cần tie-breaker ổn định và không để điểm popularity lấn át context.
+Lists that constantly shuffle order cause mis-selections. Use deterministic tie-breakers and prevent popularity scores from overriding context.
 
-### 27.5. Chèn sai replacement range
+### 27.5. Inserting Wrong Replacement Ranges
 
-Nếu chỉ nối chuỗi thay vì thay prefix đúng cách, editor có thể tạo identifier lặp hoặc làm mất suffix. Cần kiểm thử cursor ở giữa từ.
+Appending text instead of replacing the prefix properly causes duplicated identifiers or corrupted suffixes. Test cursors placed mid-word.
 
-### 27.6. Auto-import gây xung đột
+### 27.6. Auto-Import Creating Conflicts
 
-Thêm import mà không kiểm tra tên trùng hoặc alias có thể làm chương trình mơ hồ. Import edit cần được xác thực với symbol resolver.
+Adding imports without checking name collisions or aliases can introduce ambiguity. Import edits must be validated against the symbol resolver.
 
-### 27.7. Completion quá chậm
+### 27.7. Slow Completion
 
-Truy vấn mạng hoặc phân tích toàn project đồng bộ trong mỗi lần gõ làm editor đơ. Cần incremental analysis, cache, cancellation và giới hạn thời gian.
+Running network queries or synchronous full-project analysis on every keystroke freezes the editor. Use incremental analysis, caching, cancellation, and timeouts.
 
-### 27.8. Dùng dữ liệu stale
+### 27.8. Serving Stale Data
 
-Candidate từ symbol index cũ có thể trỏ đến symbol đã bị xóa hoặc đổi kiểu. Cache phải gắn version và được invalidation đúng.
+Candidates from an outdated symbol index can point to deleted symbols or old types. Version caches and invalidate accurately.
 
-### 27.9. Không tôn trọng capability của client
+### 27.9. Ignoring Client Capabilities
 
-Gửi snippet hoặc edit format mà client không hỗ trợ có thể chèn văn bản sai. Language server cần kiểm tra client capabilities.
+Sending snippets or edit formats unsupported by the client can insert broken text. Check client capabilities in the language server.
 
-### 27.10. Tiết lộ thông tin nhạy cảm
+### 27.10. Leaking Sensitive Information
 
-Gợi ý path, secret hoặc resource không có quyền có thể làm lộ thông tin. Completion phải tuân thủ workspace boundary và access control.
+Suggesting unauthorized paths, secrets, or restricted resources leaks sensitive data. Completion must enforce workspace boundaries and access control.
 
-## 28. Nguyên tắc thiết kế completion cho DSL
+## 28. Design Principles for DSL Completion
 
-Một completion engine tốt cần cân bằng độ chính xác, tốc độ và tính dễ hiểu.
+A strong completion engine balances accuracy, speed, and clarity.
 
-### 28.1. Context trước độ rộng danh sách
+### 28.1. Context Before List Breadth
 
-Ưu tiên ít candidate nhưng đúng vị trí. Grammar, scope, type và visibility nên được dùng trước khi ranking.
+Prefer fewer, contextually accurate candidates. Apply grammar, scope, type, and visibility filters before ranking.
 
-### 28.2. Dùng chung semantic model
+### 28.2. Share the Semantic Model
 
-Completion nên dùng cùng symbol identity, type system và name resolution với compiler để tránh đề xuất nội dung mà compiler không chấp nhận.
+Completion should share symbol identities, type systems, and name resolution with the compiler so it does not propose constructs the compiler rejects.
 
-### 28.3. Hỗ trợ partial document
+### 28.3. Support Partial Documents
 
-Parser recovery và incremental analysis giúp completion hoạt động khi tài liệu đang gõ dở.
+Parser recovery and incremental analysis keep completion functional while documents are half-typed.
 
-### 28.4. Chèn có thể dự đoán
+### 28.4. Predictable Insertion
 
-Mỗi item cần label rõ, kind phù hợp, insertion range chính xác và hành vi commit nhất quán.
+Every item needs a clear label, fitting kind, accurate insertion range, and consistent commit behavior.
 
-### 28.5. Tách provider
+### 28.5. Separate Providers
 
-Keyword, symbol, member, type, enum, snippet và import provider có thể phát triển độc lập nhưng dùng chung filter, ranking và item builder.
+Keyword, symbol, member, type, enum, snippet, and import providers can evolve independently while sharing filtering, ranking, and item building.
 
-### 28.6. Tối ưu theo tương tác
+### 28.6. Optimize for Interactivity
 
-Cache, debounce, cancellation, giới hạn candidate và resolve lười giúp giảm độ trễ. Kết quả phải gắn với document version.
+Caching, debouncing, cancellation, candidate caps, and lazy resolution cut latency. Tag results with document versions.
 
-### 28.7. Tôn trọng quyền và dữ liệu
+### 28.7. Respect Permissions and Data Policies
 
-Không gợi ý symbol ngoài phạm vi, không tiết lộ secret và không thực thi code tùy ý để tạo candidate.
+Never suggest out-of-scope symbols, expose secrets, or execute arbitrary code to compute candidates.
 
-### 28.8. Kiểm thử hành vi người dùng
+### 28.8. Test Real User Flows
 
-Test không chỉ kiểm tra candidate có xuất hiện mà còn kiểm tra thứ tự, insertion, snippet, import, cursor position và khả năng hoạt động trong tài liệu lỗi.
+Tests should check not only whether a candidate appears, but also ordering, insertion, snippets, imports, cursor placement, and resilience on broken documents.
 
-## 29. Thuật ngữ cần nhớ
+## 29. Key Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Code Completion | Đề xuất nội dung có thể nhập tiếp tại vị trí con trỏ |
-| Autocomplete | Tên thường dùng cho tính năng tự động hoàn thành |
-| IntelliSense | Nhóm tính năng hỗ trợ nhập mã theo ngữ cảnh |
-| Completion Item | Một candidate được hiển thị và có thể chấp nhận |
-| Prefix Matching | Lọc candidate bắt đầu bằng chuỗi đang nhập |
-| Fuzzy Matching | Tìm candidate gần đúng dù không khớp hoàn toàn |
-| Ranking | Xếp thứ tự candidate theo mức độ phù hợp |
-| Scope | Phạm vi quyết định symbol nào có thể truy cập |
-| Symbol Table | Cấu trúc lưu thông tin các symbol đã khai báo |
-| Expected Type | Kiểu mà biểu thức tại vị trí hiện tại cần đáp ứng |
-| Member Completion | Gợi ý thành viên sau phép truy cập đối tượng |
-| Snippet | Đoạn mã mẫu có placeholder hoặc tab stop |
-| Trigger Character | Ký tự làm editor tự yêu cầu completion |
-| Commit Character | Ký tự chấp nhận candidate và tiếp tục nhập |
-| Replacement Range | Vùng văn bản sẽ bị thay thế khi chấp nhận gợi ý |
-| Auto-import | Tự thêm import khi chọn symbol từ module khác |
-| Partial Parse Tree | Cây cú pháp một phần dùng khi tài liệu chưa hoàn chỉnh |
-| Incremental Parsing | Cập nhật kết quả parse theo vùng thay đổi |
-| Completion Provider | Thành phần cung cấp một nhóm candidate |
-| Completion Resolve | Bổ sung detail hoặc documentation cho candidate đã trả |
-| LSP | Giao thức trao đổi giữa editor và language server |
-| Client Capabilities | Những tính năng mà editor client hỗ trợ |
-| Cache Invalidation | Loại bỏ cache khi nguồn dữ liệu thay đổi |
-| Signature Help | Hiển thị chữ ký và tham số của lời gọi hàm |
+| Code Completion | Proposing content that can be entered next at the cursor position |
+| Autocomplete | Common name for automatic completion suggestions |
+| IntelliSense | Suite of context-aware code authoring assistance features |
+| Completion Item | A candidate shown to the user that can be accepted |
+| Prefix Matching | Filtering candidates starting with the typed string |
+| Fuzzy Matching | Finding approximate candidate matches without exact prefixing |
+| Ranking | Ordering candidates by relevance |
+| Scope | Region governing which symbols are accessible |
+| Symbol Table | Data structure storing declared symbol information |
+| Expected Type | Type an expression at the current position must satisfy |
+| Member Completion | Suggesting members following object member access |
+| Snippet | Template code block containing placeholders or tab stops |
+| Trigger Character | Character causing the editor to automatically request completion |
+| Commit Character | Character accepting a candidate and continuing input |
+| Replacement Range | Text span replaced when a suggestion is accepted |
+| Auto-import | Automatically inserting an import when picking an external symbol |
+| Partial Parse Tree | Incomplete syntax tree built when a document has syntax errors |
+| Incremental Parsing | Updating parse results limited to changed regions |
+| Completion Provider | Component supplying a category of candidates |
+| Completion Resolve | Lazily populating details or documentation for a returned candidate |
+| LSP | Protocol for communication between editors and language servers |
+| Client Capabilities | Features supported by the editor client |
+| Cache Invalidation | Discarding cached data when underlying inputs change |
+| Signature Help | Displaying function signatures and parameters during a call |
 
-Gợi ý hoàn thành là một phần thiết yếu của trải nghiệm viết DSL trong editor. Nó kết hợp parser context, scope, type information và dữ liệu miền để đề xuất những lựa chọn hợp lệ ngay tại vị trí con trỏ. Một completion engine hữu ích cần xếp hạng theo ngữ cảnh, chèn văn bản đúng phạm vi, hỗ trợ snippet và import, hoạt động trên tài liệu chưa hoàn chỉnh, đồng thời phản hồi nhanh và tôn trọng quyền truy cập. Khi dùng chung semantic model với compiler và được kiểm thử qua cả candidate lẫn thao tác chèn, completion giúp người dùng viết DSL nhanh hơn, ít lỗi hơn và hiểu rõ hơn những khả năng mà ngôn ngữ cung cấp.
+Code completion is an essential part of authoring a DSL in an editor. It combines parser context, scope, type information, and domain data to propose valid choices right at the cursor. A useful completion engine ranks by context, inserts over exact spans, supports snippets and imports, keeps working on incomplete documents, responds quickly, and enforces access rules. By sharing the semantic model with the compiler and testing both candidate generation and insertion behavior, completion helps users write DSLs faster, make fewer errors, and understand the language's full capabilities.

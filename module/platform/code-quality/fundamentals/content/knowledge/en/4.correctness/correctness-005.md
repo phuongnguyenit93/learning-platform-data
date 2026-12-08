@@ -1,12 +1,12 @@
-# Luồng điều khiển và các đường đi cần được xét
+# Control Flow and Paths That Must Be Examined
 
-Một phương thức có thể trả về kết quả đúng trong trường hợp phổ biến nhưng vẫn sai khi đầu vào trống, giá trị nằm sát ngưỡng, có ngoại lệ hoặc nhiều điều kiện xảy ra cùng lúc. Muốn đánh giá **tính đúng đắn (correctness)**, chúng ta cần xem chương trình thực sự đi qua những nhánh nào và kết quả có phù hợp với yêu cầu ở từng nhánh hay không.
+A method can return the right result for common cases yet still be wrong when input is empty, values sit near a threshold, exceptions occur, or multiple conditions hold simultaneously. To evaluate **correctness**, we must examine which branches the program actually takes and whether the outcome matches requirements on every path.
 
-Trong kiến thức nền tảng về chất lượng mã, **luồng điều khiển (control flow)** cho biết thứ tự thực thi các câu lệnh. Phân tích luồng điều khiển giúp phát hiện đường đi bị bỏ sót, điều kiện mâu thuẫn, nhánh không thể tới và trường hợp kết thúc bất thường. Đây là cơ sở để thiết kế kiểm thử có ý nghĩa, nhưng số đường đi đã kiểm thử không tự nó bảo đảm chương trình đúng.
+In code quality fundamentals, **control flow** describes the execution order of statements. Analyzing control flow uncovers missed paths, contradictory conditions, unreachable branches, and abnormal termination cases. It provides the foundation for designing meaningful tests, though the number of paths tested does not by itself guarantee the program is correct.
 
-## 1. Phân biệt điều kiện, nhánh và đường đi
+## 1. Distinguishing Conditions, Branches, and Paths
 
-Xét đoạn Java:
+Consider this Java snippet:
 
 ~~~java
 if (amount < 0) {
@@ -20,42 +20,42 @@ if (amount == 0) {
 return "POSITIVE";
 ~~~
 
-Các khái niệm cần tách bạch:
+Concepts to separate clearly:
 
-| Khái niệm | Ý nghĩa | Minh họa |
+| Concept | Meaning | Illustration |
 | --- | --- | --- |
-| **Điều kiện (condition)** | Biểu thức có kết quả true/false và ảnh hưởng quyết định thực thi. | amount < 0 |
-| **Nhánh (branch)** | Hướng thực thi sau một quyết định. | Nhánh true hoặc false của câu lệnh if. |
-| **Đường đi (path)** | Chuỗi bước/nhánh mà một lần chạy thực sự đi qua từ điểm bắt đầu đến điểm kết thúc quan sát. | amount = 0: bỏ qua ngoại lệ, trả về EMPTY. |
-| **Điểm kết thúc** | Nơi luồng hiện tại dừng hoặc chuyển quyền điều khiển ra ngoài. | return, throw; với vòng lặp có thể có break để ra khỏi vòng lặp. |
-| **Đường đi khả thi (feasible path)** | Có ít nhất một đầu vào/trạng thái hợp lệ khiến luồng chạy theo đường đó. | amount = -1 khiến nhánh throw được thực hiện. |
+| **Condition** | A boolean expression evaluating to true/false that affects execution decisions. | amount < 0 |
+| **Branch** | Execution direction taken after a decision. | The true or false branch of an if statement. |
+| **Path** | Sequence of steps/branches taken by an actual run from start to an observed exit point. | amount = 0: skips exception, returns EMPTY. |
+| **Exit point** | Where the current flow stops or transfers control outward. | return, throw; in loops, break can exit the loop. |
+| **Feasible path** | At least one valid input/state exists that causes execution to follow that path. | amount = -1 causes the throw branch to execute. |
 
-Ở ví dụ trên, ba nhóm đầu vào tương ứng ba đường đi chính: **âm** (ném ngoại lệ), **bằng 0** (trả EMPTY) và **dương** (trả POSITIVE).
+In the example above, three input groups correspond to three main paths: **negative** (throws exception), **zero** (returns EMPTY), and **positive** (returns POSITIVE).
 
-Không phải mọi tổ hợp nhánh tưởng tượng đều khả thi. Chẳng hạn, trong một lần chạy, **amount < 0** và **amount == 0** không thể đồng thời đúng với cùng giá trị amount. Khi vẽ hoặc đếm đường đi, cần xét tính khả thi thay vì nhân máy móc số nhánh.
+Not every imaginable branch combination is feasible. For instance, in a single run, **amount < 0** and **amount == 0** cannot both be true for the same `amount` value. When drawing or counting paths, check feasibility instead of mechanically multiplying branch counts.
 
-## 2. Vì sao chỉ kiểm tra “đường đi thành công” là chưa đủ?
+## 2. Why Testing Only the “Happy Path” Is Insufficient
 
-Giả sử người viết chỉ thử amount = 10 và nhận POSITIVE. Thử nghiệm ấy xác nhận một trường hợp, nhưng không nói gì về:
+Suppose an author tests only `amount = 10` and receives `POSITIVE`. That check confirms one case, yet says nothing about:
 
-- Giá trị **âm** có bị từ chối hay không.
-- Giá trị **0** có được phân loại chính xác hay không.
-- Lời gọi có **ném đúng loại ngoại lệ** khi dữ liệu không hợp lệ hay không.
-- Nếu sau này thêm một điều kiện ở đầu phương thức, đường đi cũ có bị chặn nhầm hay không.
+- Whether **negative** values are rejected.
+- Whether **0** is classified accurately.
+- Whether the call **throws the right exception type** for invalid data.
+- Whether adding a condition at the start of the method later accidentally blocks an existing path.
 
-**Tính đúng đắn** đòi hỏi so sánh hành vi thực tế với **đặc tả**: điều kiện hợp lệ, kết quả mong đợi, trạng thái được thay đổi và những trường hợp phải từ chối. Kiểm thử chạy qua được một nhánh nhưng không có khẳng định đúng về đầu ra vẫn có thể bỏ qua lỗi logic.
+**Correctness** requires comparing actual behavior against the **specification**: valid conditions, expected results, mutated state, and cases that must be rejected. A test that executes a branch without proper assertions on outputs can still miss logic defects.
 
-## 3. Ví dụ xuyên suốt: tính phí vận chuyển
+## 3. End-to-End Example: Shipping Fee Calculation
 
-Giả sử yêu cầu nghiệp vụ được chốt như sau:
+Suppose business requirements are finalized as follows:
 
-1. Tổng giá trị hàng (subtotalVnd) **không được âm**; âm thì báo lỗi.
-2. Nếu tổng giá trị hàng từ **500.000 VND** trở lên, **phí vận chuyển cơ bản** bằng 0; nếu thấp hơn, phí cơ bản là **30.000 VND**.
-3. Giao nhanh (express) cộng **20.000 VND**.
-4. Giao vùng xa (remoteArea) cộng **15.000 VND**.
-5. Phí cộng thêm vẫn được tính khi phí cơ bản bằng 0.
+1. Merchandise subtotal (`subtotalVnd`) **must not be negative**; negative values throw an error.
+2. If merchandise subtotal is **500,000 VND or more**, the **base shipping fee** is 0; if lower, the base fee is **30,000 VND**.
+3. Express delivery (`express`) adds **20,000 VND**.
+4. Remote area (`remoteArea`) adds **15,000 VND**.
+5. Surcharges still apply even when the base fee is 0.
 
-Một cách triển khai Java có thể đọc được từng quyết định:
+A Java implementation where every decision is easy to read:
 
 ~~~java
 public final class ShippingFeeCalculator {
@@ -90,64 +90,64 @@ public final class ShippingFeeCalculator {
 }
 ~~~
 
-Ví dụ dùng kiểu **int** để tập trung vào luồng điều khiển, với phí cố định nhỏ và đầu vào biểu diễn VND nguyên. Trong bài toán tiền tệ thực tế phải cân nhắc kiểu dữ liệu, giới hạn giá trị, làm tròn và cách lưu tiền theo yêu cầu hệ thống.
+The example uses **int** to focus on control flow, with small fixed fees and integer VND inputs. In real monetary problems, data types, value limits, rounding, and currency storage must be evaluated per system requirements.
 
-### Sơ đồ luồng điều khiển
+### Control-Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    A([Bắt đầu]) --> B{"subtotalVnd < 0?"}
-    B -- Có --> X["Ném IllegalArgumentException"]
-    B -- Không --> C{"subtotalVnd >= 500000?"}
-    C -- Có --> D["fee = 0"]
-    C -- Không --> E["fee = 30000"]
+    A([Start]) --> B{"subtotalVnd < 0?"}
+    B -- Yes --> X["Throw IllegalArgumentException"]
+    B -- No --> C{"subtotalVnd >= 500000?"}
+    C -- Yes --> D["fee = 0"]
+    C -- No --> E["fee = 30000"]
     D --> F{"express?"}
     E --> F
-    F -- Có --> G["fee += 20000"]
-    F -- Không --> H{"remoteArea?"}
+    F -- Yes --> G["fee += 20000"]
+    F -- No --> H{"remoteArea?"}
     G --> H
-    H -- Có --> I["fee += 15000"]
-    H -- Không --> J([return fee])
+    H -- Yes --> I["fee += 15000"]
+    H -- No --> J([return fee])
     I --> J
 ~~~
 
-Từ sơ đồ có thể thấy rõ hai loại kết thúc:
+From the diagram, two exit kinds are clear:
 
-- **Đầu vào âm:** dừng bằng ngoại lệ; không được tính phí.
-- **Đầu vào không âm:** lần lượt quyết định phí cơ bản, phí giao nhanh, phí vùng xa rồi trả về.
+- **Negative input:** terminates via exception; no fee is calculated.
+- **Non-negative input:** sequentially decides base fee, express fee, remote fee, and returns.
 
-### Ma trận đường đi
+### Path Matrix
 
-Với đầu vào không âm, ba quyết định độc lập về **ngưỡng phí cơ bản, giao nhanh và vùng xa** tạo thành **8 tổ hợp khả thi**. Nhóm đầu vào âm tạo thêm một đường đi kết thúc bằng ngoại lệ.
+For non-negative inputs, three independent decisions—**base-fee threshold, express, and remote area**—form **8 feasible combinations**. Negative inputs add one more path ending in an exception.
 
-| Trường hợp | subtotalVnd | express | remoteArea | Kết quả mong đợi |
+| Case | subtotalVnd | express | remoteArea | Expected Result |
 | --- | ---: | :---: | :---: | ---: |
-| C1 | 100.000 | false | false | 30.000 |
-| C2 | 100.000 | true | false | 50.000 |
-| C3 | 100.000 | false | true | 45.000 |
-| C4 | 100.000 | true | true | 65.000 |
-| C5 | 500.000 | false | false | 0 |
-| C6 | 500.000 | true | false | 20.000 |
-| C7 | 500.000 | false | true | 15.000 |
-| C8 | 500.000 | true | true | 35.000 |
-| C9 | -1 | Bất kỳ | Bất kỳ | IllegalArgumentException |
+| C1 | 100,000 | false | false | 30,000 |
+| C2 | 100,000 | true | false | 50,000 |
+| C3 | 100,000 | false | true | 45,000 |
+| C4 | 100,000 | true | true | 65,000 |
+| C5 | 500,000 | false | false | 0 |
+| C6 | 500,000 | true | false | 20,000 |
+| C7 | 500,000 | false | true | 15,000 |
+| C8 | 500,000 | true | true | 35,000 |
+| C9 | -1 | Any | Any | IllegalArgumentException |
 
-**Điểm dễ sai:** người triển khai có thể viết nhầm “đủ 500.000 VND thì phí cuối cùng bằng 0”, khiến phụ phí giao nhanh và vùng xa bị mất. Trong khi đó, yêu cầu chỉ miễn **phí cơ bản**. Muốn phát hiện lỗi này, cần kiểm thử các tổ hợp **C6–C8**, ngoài trường hợp miễn phí thông thường C5.
+**Error-prone point:** an implementer might mistakenly write “at 500,000 VND the final fee is 0,” wiping out express and remote surcharges. Yet the requirement only waives the **base fee**. To catch this bug, you must test combinations **C6–C8** in addition to the ordinary free-shipping case C5.
 
-### Kiểm tra ranh giới của điều kiện
+### Checking Condition Boundaries
 
-Ma trận trên phân biệt các nhánh, nhưng vẫn nên kiểm tra đúng **điểm chuyển nhánh**:
+The matrix separates branches, yet you should also test exact **branch-switching points**:
 
-- 499.999 VND: phí cơ bản còn 30.000.
-- 500.000 VND: phí cơ bản bằng 0.
-- 500.001 VND: phí cơ bản vẫn bằng 0.
-- -1 VND: bị từ chối; 0 VND: hợp lệ và có phí cơ bản 30.000.
+- 499,999 VND: base fee is still 30,000.
+- 500,000 VND: base fee is 0.
+- 500,001 VND: base fee remains 0.
+- -1 VND: rejected; 0 VND: valid with base fee 30,000.
 
-Lỗi dùng **>** thay cho **>=** chỉ xuất hiện ở đúng ngưỡng 500.000 VND. Đây là lý do phân tích luồng điều khiển phải kết hợp **phân lớp tương đương** với **kiểm thử giá trị biên**.
+Using **>** instead of **>=** appears only right at the 500,000 VND threshold. This is why control-flow analysis must combine **equivalence partitioning** with **boundary value testing**.
 
-## 4. Chuyển ma trận thành kiểm thử có khẳng định
+## 4. Turning the Matrix into Tests with Assertions
 
-Với JUnit 5, có thể kiểm tra các nhóm đường đi điển hình như sau:
+With JUnit 5, representative path groups can be tested as follows:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -181,13 +181,13 @@ class ShippingFeeCalculatorTest {
 }
 ~~~
 
-Đoạn kiểm thử minh họa những khẳng định quan trọng; để kiểm tra **đầy đủ 9 dòng ma trận**, cần thêm các ca tương ứng hoặc dùng kiểm thử tham số hóa. Không nên gọi bốn ca mẫu này là “đã kiểm tra hết mọi đường đi”.
+These tests illustrate key assertions; to check **all 9 rows of the matrix**, add the remaining cases or use parameterized tests. Do not call these four sample tests “full coverage of all paths.”
 
-Khi kiểm tra tính đúng đắn, cần xác minh cả **đầu ra** lẫn **tác động phụ** nếu có: dữ liệu được ghi, số lần gọi dịch vụ bên ngoài, trạng thái giao dịch, sự kiện phát đi và việc không thay đổi dữ liệu ở đường đi bị từ chối.
+When checking correctness, verify both **outputs** and **side effects** if any exist: persisted data, external service call counts, transaction state, emitted events, and absence of mutation on rejected paths.
 
-## 5. Các cấu trúc luồng điều khiển thường bị bỏ sót
+## 5. Control-Flow Structures Commonly Overlooked
 
-### 5.1. If/else, guard clause và return sớm
+### 5.1. If/Else, Guard Clauses, and Early Returns
 
 ~~~java
 String classify(int score) {
@@ -201,13 +201,13 @@ String classify(int score) {
 }
 ~~~
 
-Các đường đi cần xem gồm: score ngoài miền hợp lệ, score hợp lệ từ 80 trở lên, và score hợp lệ dưới 80. **Return sớm** giúp làm rõ điều kiện chặn, nhưng cũng dễ khiến người đọc quên rằng các câu lệnh phía sau sẽ **không chạy** trong nhánh đó.
+Paths to inspect include: score outside valid bounds, valid score 80 or above, and valid score below 80. **Early returns** clarify guard conditions, but can also make readers forget that subsequent statements **do not execute** in that branch.
 
-Một quy tắc quan trọng: không suy đoán đặc tả chỉ từ cấu trúc hiện có. Nếu yêu cầu nói score âm phải ném ngoại lệ thay vì trả INVALID, việc chạy đúng đường đi nhưng trả INVALID vẫn là lỗi.
+An important rule: do not infer the specification solely from the existing structure. If requirements say negative scores must throw an exception instead of returning INVALID, following the right path yet returning INVALID is still a bug.
 
-### 5.2. Điều kiện ghép và short-circuit
+### 5.2. Compound Conditions and Short-Circuiting
 
-Trong Java, **&&** và **||** đánh giá từ trái sang phải và có thể **không đánh giá toán hạng bên phải**.
+In Java, **&&** and **||** evaluate left to right and may **skip evaluating the right-hand operand**.
 
 ~~~java
 boolean canNotify(User user) {
@@ -217,46 +217,46 @@ boolean canNotify(User user) {
 }
 ~~~
 
-Cần xem tối thiểu các tình huống:
+Check at least these cases:
 
-| Trạng thái | Biểu thức nào được gọi? | Kết quả |
+| State | Which Expressions Run? | Result |
 | --- | --- | --- |
-| user = null | Không gọi phương thức nào trên user | false |
-| user tồn tại nhưng không active | Gọi isActive; bỏ qua hasNotificationConsent | false |
-| active nhưng chưa đồng ý | Gọi cả hai phương thức | false |
-| active và đã đồng ý | Gọi cả hai phương thức | true |
+| user = null | Calls no methods on user | false |
+| user exists but inactive | Calls isActive; skips hasNotificationConsent | false |
+| active without consent | Calls both methods | false |
+| active and consented | Calls both methods | true |
 
-Nếu chuyển thứ tự thành **user.isActive() && user != null**, đầu vào null sẽ gây **NullPointerException**. Vì vậy, tính đúng đắn không chỉ phụ thuộc vào kết quả Boolean dự kiến mà còn vào **thứ tự đánh giá** và các lệnh có thể gây lỗi hoặc tác động phụ.
+Reordering to **user.isActive() && user != null** causes a **NullPointerException** on null input. Thus correctness depends not only on expected boolean values, but also on **evaluation order** and statements that can fail or produce side effects.
 
-Đối với điều kiện ghép phức tạp, kiểm tra cả ảnh hưởng riêng của từng điều kiện. Ví dụ, chỉ thử “mọi điều kiện đều đúng” và “mọi điều kiện đều sai” sẽ không chứng minh rằng từng điều kiện thực sự hoạt động đúng.
+For complex compound conditions, verify the independent effect of each condition. For instance, testing only “all conditions true” and “all conditions false” does not prove each sub-condition actually influences the decision.
 
-### 5.3. Switch và các trường hợp chưa liệt kê
+### 5.3. Switch and Unlisted Cases
 
-Một luồng dùng **switch** có thể có nhiều nhánh theo trạng thái (NEW, PAID, CANCELLED...). Cần xác định:
+A **switch** flow may branch across states (NEW, PAID, CANCELLED...). Verify:
 
-- Tất cả trạng thái **hợp lệ** đã có cách xử lý chưa?
-- Trạng thái **không hỗ trợ** được từ chối hay bị hiểu nhầm thành trạng thái khác?
-- Giá trị **null** có thể xuất hiện không; nếu có, chương trình được yêu cầu xử lý ra sao?
-- Với **switch statement** dùng cú pháp case truyền thống, có vô tình rơi sang nhánh sau vì thiếu break không?
+- Are all **valid** states handled?
+- Are **unsupported** states rejected or mistakenly lumped into another state?
+- Can **null** appear; if so, how is the program required to handle it?
+- In traditional **switch statements**, can missing breaks cause accidental fall-through to the next branch?
 
-Java có nhiều dạng switch tùy phiên bản. Không phải switch nào cũng cần default; điều quan trọng là **xử lý đầy đủ miền đầu vào theo đặc tả**, đặc biệt khi enum hoặc trạng thái được mở rộng.
+Java offers several switch forms depending on version. Not every switch needs a default branch; what matters is **handling the full input domain per specification**, especially when enums or states expand.
 
-### 5.4. Vòng lặp
+### 5.4. Loops
 
-Vòng lặp có thể tạo ra số đường đi rất lớn, thậm chí vô hạn nếu không ràng buộc số lần lặp. Một bộ trường hợp tối thiểu hữu ích thường là:
+Loops can generate huge—or infinite—numbers of paths if iteration counts are unbounded. A useful minimum test set typically covers:
 
-| Đường đi cần xem | Câu hỏi |
+| Path to Inspect | Question |
 | --- | --- |
-| **0 lần lặp** | Danh sách rỗng có được xử lý đúng không? |
-| **1 lần lặp** | Một phần tử có tạo kết quả chính xác không? |
-| **Nhiều lần lặp** | Kết quả có được tích lũy đúng, không lặp/thất thoát dữ liệu? |
-| **Dừng sớm (break/return)** | Trường hợp tìm thấy kết quả giữa chừng có làm bỏ qua công việc bắt buộc không? |
-| **Bỏ qua lượt (continue)** | Phần tử không hợp lệ có bị loại đúng, không làm sai trạng thái? |
-| **Điều kiện biên/kết thúc** | Có lỗi lệch một đơn vị, không kết thúc, hoặc truy cập vượt chỉ số không? |
+| **0 iterations** | Is an empty list handled properly? |
+| **1 iteration** | Does a single element yield the exact result? |
+| **Multiple iterations** | Are results accumulated accurately without duplication or data loss? |
+| **Early exit (break/return)** | Does finding a result mid-loop skip required work? |
+| **Skipping an iteration (continue)** | Are invalid elements skipped cleanly without corrupting state? |
+| **Boundary/termination conditions** | Are there off-by-one bugs, non-termination, or out-of-bounds access? |
 
-Ví dụ đếm phần tử có giá trị dương: kiểm tra danh sách rỗng, một giá trị dương, một giá trị không dương, và danh sách trộn nhiều giá trị. Nếu bài toán có giới hạn số phần tử hoặc khả năng tràn số, cần bổ sung các trường hợp ấy theo đặc tả.
+For example, when counting positive elements: test an empty list, one positive element, one non-positive element, and a mixed multi-element list. If the problem has size limits or overflow risks, include those cases per specification.
 
-### 5.5. Ngoại lệ và nhánh dọn dẹp tài nguyên
+### 5.5. Exceptions and Resource Cleanup Branches
 
 ~~~java
 try (var stream = openInputStream()) {
@@ -266,54 +266,54 @@ try (var stream = openInputStream()) {
 }
 ~~~
 
-Cần phân biệt ít nhất: mở thành công và parse thành công; mở thất bại với IOException; lỗi đọc trong parse dưới dạng IOException; lỗi khác không được catch này xử lý. **try-with-resources** cũng tham gia đóng tài nguyên khi khối try kết thúc, kể cả lúc ném ngoại lệ; trong một số tình huống ngoại lệ khi đóng được ghi nhận là **suppressed exception**.
+Distinguish at least: open succeeds and parse succeeds; open fails with IOException; read error during parse as IOException; another error not caught by this catch block. **try-with-resources** also closes the resource when exiting the try block, including when exceptions are thrown; in some cases, exceptions during close are recorded as **suppressed exceptions**.
 
-Nếu **parse** có thể ném một ngoại lệ không thuộc IOException, nhánh catch trên không bắt ngoại lệ ấy. Việc có catch không có nghĩa mọi lỗi đều được phục hồi. Khi kiểm thử luồng ngoại lệ, xác minh **loại lỗi**, **hành vi phục hồi**, **tính toàn vẹn dữ liệu** và **tài nguyên được giải phóng**.
+If **parse** throws a non-IOException, that catch block does not catch it. Having a catch block does not mean every error is recovered. When testing exception flows, verify **exception type**, **recovery behavior**, **data integrity**, and **resource release**.
 
-### 5.6. Trạng thái và thứ tự sự kiện
+### 5.6. State and Event Ordering
 
-Đường đi thực tế có thể phụ thuộc không chỉ vào tham số của một lời gọi mà còn vào **trạng thái trước đó**:
+Actual execution paths can depend not only on one call's arguments, but also on **prior state**:
 
-- Gọi hoàn tiền khi đơn chưa thanh toán.
-- Gọi hoàn tiền lần thứ hai sau khi đã hoàn hết.
-- Hai yêu cầu cập nhật cùng bản ghi cùng lúc.
-- Một thao tác thành công nhưng ghi nhận kết quả phản hồi bị gián đoạn, rồi phía gọi thử lại.
+- Calling refund before an order is paid.
+- Calling refund a second time after a full refund.
+- Two requests updating the same record concurrently.
+- An operation succeeding while its response delivery is interrupted, followed by a caller retry.
 
-Đây là những tình huống cần kiểm tra trạng thái, thứ tự và tính bất biến, không chỉ đếm nhánh if trong một phương thức. Với hệ thống nhiều luồng hoặc nhiều dịch vụ, các lịch thực thi có thể thay đổi kết quả ngay cả khi đầu vào từng lời gọi giống nhau.
+These require testing state, ordering, and invariants—not just counting `if` branches in a single method. In multithreaded or multi-service systems, execution schedules can change outcomes even with identical per-call inputs.
 
-## 6. Coverage giúp quan sát điều gì, và giới hạn ở đâu?
+## 6. What Coverage Shows—and Where Its Limits Lie
 
-Các chỉ số thường gặp:
+Common metrics:
 
-| Chỉ số | Diễn giải | Điều không thể kết luận từ chỉ số |
+| Metric | Interpretation | What Cannot Be Concluded |
 | --- | --- | --- |
-| **Statement/line coverage** | Bao nhiêu câu lệnh hoặc dòng thực thi được chạy ít nhất một lần (theo cách công cụ đo). | Một dòng đã chạy không đồng nghĩa các kết quả đều đúng. |
-| **Branch coverage** | Bao nhiêu hướng của các quyết định đã được thực thi. | Chưa bảo đảm mọi tổ hợp nhánh được thử. |
-| **Condition coverage** | Các điều kiện con nhận true và false như thế nào (tùy công cụ/tiêu chí). | Chưa chắc từng điều kiện ảnh hưởng độc lập đến quyết định cuối. |
-| **Path coverage** | Bao nhiêu đường đi thực thi khác nhau đã được thử. | Có thể không khả thi để đạt toàn bộ do vòng lặp, dữ liệu hoặc số đường đi tăng rất nhanh. |
+| **Statement/line coverage** | How many executable statements or lines ran at least once (as measured by the tool). | An executed line does not mean outputs are right. |
+| **Branch coverage** | How many decision outcomes were executed. | Does not guarantee all branch combinations were tested. |
+| **Condition coverage** | How sub-conditions evaluated to true and false (tool/criterion dependent). | Does not prove each condition independently affected the final decision. |
+| **Path coverage** | How many distinct execution paths were tested. | Can be infeasible to exhaust due to loops, data, or combinatorial explosion. |
 
-Chẳng hạn, trong hàm tính phí, hai ca **(100.000, true, true)** và **(500.000, false, false)** đi qua cả true lẫn false của từng quyết định trong phần đầu vào hợp lệ. Tuy nhiên, hai ca đó **không đi qua sáu tổ hợp hợp lệ còn lại**. Thêm ca giá trị âm mới đi qua nhánh ngoại lệ của điều kiện đầu tiên.
+For instance, in the shipping fee function, the two cases **(100,000, true, true)** and **(500,000, false, false)** hit both true and false for every decision in the valid input portion. Yet those two cases **miss the six remaining valid combinations**. Only adding a negative input traverses the exception branch of the first condition.
 
-Điều đó minh họa: **branch coverage cao không đồng nghĩa path coverage cao**; và cả hai vẫn không chứng minh đúng đặc tả. Chỉ số là tín hiệu để phát hiện vùng chưa được thực thi, còn **assertion, dữ liệu kiểm thử, đặc tả và phân tích tác động** mới cho biết kiểm thử có ý nghĩa hay không.
+This illustrates: **high branch coverage does not imply high path coverage**; and neither proves conformance to the specification. Metrics are signals for finding unexecuted regions, whereas **assertions, test data, specifications, and impact analysis** determine whether tests are meaningful.
 
-Một số đường đi do tổ hợp nhánh tạo ra **không thể xảy ra**. Một số khác có thể xảy ra nhưng rất đắt để tạo môi trường. Vì thế, mục tiêu thực tế là lựa chọn tập kiểm thử **đại diện, kiểm chứng các bất biến cốt lõi, ưu tiên biên và nhánh rủi ro cao**, rồi dùng coverage làm bằng chứng bổ trợ.
+Some branch-combination paths are **impossible**. Others are possible yet very expensive to set up. Practically, choose a test set that is **representative, verifies core invariants, prioritizes boundaries and high-risk branches**, and uses coverage as supporting evidence.
 
-## 7. Quy trình phân tích các đường đi cần được xét
+## 7. Workflow for Analyzing Paths That Must Be Examined
 
-1. **Lấy yêu cầu làm chuẩn.** Ghi rõ miền đầu vào hợp lệ, đầu ra, ngoại lệ, thay đổi trạng thái và những điều luôn phải đúng.
-2. **Đánh dấu điểm rẽ.** Tìm if/else, switch, điều kiện ghép, return/throw, vòng lặp, break/continue, catch/finally và lời gọi có thể thất bại.
-3. **Vẽ hoặc mô tả luồng.** Với phương thức phức tạp, dùng sơ đồ luồng điều khiển để thấy nơi các nhánh tách và nhập; lưu ý đường đi có thể phụ thuộc trạng thái hoặc lời gọi khác.
-4. **Loại tổ hợp bất khả thi.** Xét ràng buộc dữ liệu và thứ tự đánh giá để tránh lập các ca kiểm thử không thể xảy ra.
-5. **Lập ma trận kiểm thử.** Chọn đường đi thường gặp, đầu vào không hợp lệ, điều kiện biên, tổ hợp nhánh quan trọng, ngoại lệ và trường hợp khôi phục.
-6. **Viết kết quả mong đợi trước khi chạy.** Dựa vào đặc tả để xác định giá trị trả về, ngoại lệ và trạng thái sau xử lý; tránh dùng chính thuật toán đang kiểm tra làm nguồn duy nhất cho kết quả mong đợi.
-7. **Chạy và đánh giá bằng chứng.** Kiểm tra assertion, xem coverage để phát hiện phần bỏ sót, rồi bổ sung ca khi thấy đường đi rủi ro chưa được kiểm chứng.
-8. **Xem lại khi thay đổi mã hoặc yêu cầu.** Thêm nhánh, thay ngưỡng, đổi thứ tự điều kiện hoặc đưa vào trạng thái mới đều có thể tạo đường đi cần kiểm tra thêm.
+1. **Take the requirement as the baseline.** Record valid input domains, outputs, exceptions, state mutations, and invariants.
+2. **Mark branch points.** Locate if/else, switch, compound conditions, return/throw, loops, break/continue, catch/finally, and calls that can fail.
+3. **Sketch or describe the flow.** For complex methods, use a control-flow diagram to see where branches split and merge; note paths depending on state or external calls.
+4. **Eliminate infeasible combinations.** Check data constraints and evaluation order to avoid writing impossible test cases.
+5. **Build a test matrix.** Include typical paths, invalid inputs, boundaries, important branch combinations, exceptions, and recovery cases.
+6. **Write expected outcomes before running.** Derive return values, exceptions, and post-state from the specification; avoid using the algorithm under test as the sole oracle.
+7. **Run and evaluate evidence.** Inspect assertions, check coverage for missed areas, and add cases when high-risk paths lack verification.
+8. **Re-examine when code or requirements change.** Adding branches, changing thresholds, reordering conditions, or introducing new states can create paths needing fresh checks.
 
-Không nhất thiết lập bảng mọi đường đi cho một hàm rất nhỏ và ít rủi ro. Với vùng mã liên quan thanh toán, quyền truy cập, dữ liệu quan trọng hoặc an toàn, việc ghi lại bất biến và ca lỗi giúp review và bảo trì đáng tin cậy hơn.
+You do not need a full path table for a tiny, low-risk helper. For code touching payments, access control, critical data, or safety, documenting invariants and failure cases makes reviews and maintenance far more reliable.
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-Check Exercise
 
-Xét phương thức:
+Consider this method:
 
 ~~~java
 static String decide(int stock, boolean priority) {
@@ -330,18 +330,18 @@ static String decide(int stock, boolean priority) {
 }
 ~~~
 
-**Câu hỏi 1:** Xác định các nhóm đầu vào tạo ra kết quả khác nhau.
+**Question 1:** Identify the input groups producing distinct outcomes.
 
-**Câu hỏi 2:** Nếu chỉ thử stock = 5, priority = true và stock = 0, priority = false, còn nhánh quan trọng nào chưa được xét?
+**Question 2:** If you test only `stock = 5, priority = true` and `stock = 0, priority = false`, which important branches remain unexamined?
 
-**Câu hỏi 3:** Vì sao cần thử cả stock = 2, priority = false và stock = 2, priority = true?
+**Question 3:** Why must you test both `stock = 2, priority = false` and `stock = 2, priority = true`?
 
-**Gợi ý đáp án:**
+**Answer hints:**
 
-- stock âm → ném ngoại lệ; stock bằng 0 → OUT_OF_STOCK; stock bằng 1 hoặc 2 và không ưu tiên → WAIT; stock dương còn lại → READY.
-- Thiếu đường đi ném ngoại lệ và đường đi WAIT; cũng cần kiểm tra ranh giới **2/3** của điều kiện stock < 3.
-- Với stock = 2, thay đổi priority làm kết quả đổi từ WAIT sang READY; hai ca giúp chứng minh điều kiện ưu tiên thực sự chi phối quyết định. Cần nhớ biểu thức !priority chỉ được đánh giá khi stock < 3 đúng.
+- Negative stock → throws exception; `stock == 0` → `OUT_OF_STOCK`; `stock` 1 or 2 without priority → `WAIT`; remaining positive stock → `READY`.
+- Missing the exception path and the `WAIT` path; also need to check the **2/3** boundary of `stock < 3`.
+- At `stock = 2`, changing `priority` flips the result from `WAIT` to `READY`; both cases prove the priority condition actually governs the decision. Remember `!priority` is evaluated only when `stock < 3` is true.
 
 ---
 
-**Ghi nhớ:** Xét luồng điều khiển là cách hỏi “chương trình có thể đi những đâu, và mỗi nơi cần đúng điều gì?”. Hãy bao phủ các trường hợp thành công, từ chối, giá trị biên, tổ hợp điều kiện, vòng lặp và ngoại lệ theo rủi ro của chức năng. Độ bao phủ mã hỗ trợ tìm chỗ thiếu kiểm tra, còn tính đúng đắn phải được xác nhận bằng **hành vi mong đợi theo đặc tả**.
+**Key takeaway:** Examining control flow means asking “where can the program go, and what must be true at each destination?”. Cover success, rejection, boundary values, condition combinations, loops, and exceptions proportional to the feature's risk. Code coverage helps spot missing checks, while correctness must be confirmed through **expected behavior against the specification**.

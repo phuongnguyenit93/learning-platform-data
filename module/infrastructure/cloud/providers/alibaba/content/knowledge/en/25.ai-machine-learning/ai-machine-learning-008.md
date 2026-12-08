@@ -1,202 +1,202 @@
-# Đánh giá chất lượng, độ trễ và chi phí suy luận trên Alibaba Cloud
+# Evaluating Inference Quality, Latency, and Cost on Alibaba Cloud
 
-## 1. Vì sao phải đo cả ba chiều?
+## 1. Why Measure All Three Dimensions?
 
-Một ứng dụng AI được đưa vào sản xuất chỉ hữu ích khi **trả lời đúng việc**, **đủ nhanh để người dùng chờ được** và **có chi phí phù hợp với quy mô sử dụng**. Một mô hình đạt điểm cao trên bộ dữ liệu thử nghiệm vẫn có thể gây trải nghiệm kém nếu hàng đợi suy luận quá dài. Ngược lại, hệ thống trả lời nhanh và rẻ nhưng bịa thông tin sản phẩm hoặc làm sai định dạng JSON cũng không đạt yêu cầu.
+A production AI application is useful only when it **solves the right task**, **responds fast enough for users to wait**, and **runs at a cost sustainable for its usage scale**. A model that scores highly on an offline benchmark can still deliver a poor experience if inference queues back up. Conversely, a system that is fast and cheap yet fabricates product details or breaks JSON formatting fails requirements.
 
-Trong phạm vi **CLOUD_PROVIDERS_ALIBABA**, bài học áp dụng nguyên tắc đánh giá này cho ứng dụng triển khai trên Alibaba Cloud: sử dụng mô hình qua **Alibaba Cloud Model Studio** hoặc phục vụ mô hình riêng qua **Platform for AI (PAI), đặc biệt là Elastic Algorithm Service (EAS)**, kết hợp các thành phần ứng dụng, lưu trữ, giám sát và quản lý chi phí phù hợp. Tên sản phẩm, vùng khả dụng, hạn mức, cách tính phí và loại mô hình hỗ trợ có thể thay đổi; luôn đối chiếu cấu hình thực tế của tài khoản trước khi lập ngân sách.
+Within **CLOUD_PROVIDERS_ALIBABA**, this lesson applies those evaluation principles to applications deployed on Alibaba Cloud: calling models via **Alibaba Cloud Model Studio** or serving custom models via **Platform for AI (PAI), especially Elastic Algorithm Service (EAS)**, alongside appropriate application, storage, observability, and cost-management services. Product names, regional availability, quotas, billing models, and supported models change over time; always check your actual account configuration before budgeting.
 
-Ba câu hỏi cần trả lời là:
+Three questions must be answered:
 
-| Góc nhìn | Câu hỏi vận hành | Ví dụ chỉ số |
+| Dimension | Operational question | Example metrics |
 | --- | --- | --- |
-| Chất lượng | Câu trả lời có giải quyết đúng yêu cầu, có căn cứ và an toàn không? | Task success rate, groundedness, tỷ lệ đúng schema, tỷ lệ từ chối phù hợp |
-| Độ trễ | Người dùng phải đợi bao lâu, đặc biệt ở tải cao? | TTFT, end-to-end latency p50/p95/p99, throughput, tỷ lệ timeout |
-| Chi phí | Một yêu cầu và một **kết quả đúng** tiêu tốn bao nhiêu? | USD/1.000 yêu cầu, USD/câu trả lời đúng, chi phí GPU theo giờ, chi phí tháng |
+| Quality | Does the answer fulfill the request accurately, grounded in evidence, and safely? | Task success rate, groundedness, schema validity rate, appropriate refusal rate |
+| Latency | How long must users wait, especially under high load? | TTFT, end-to-end latency p50/p95/p99, throughput, timeout rate |
+| Cost | How much does one request and one **correct outcome** cost? | USD/1,000 requests, USD/correct answer, hourly GPU cost, monthly spend |
 
-**Mục tiêu học tập:** tự xây dựng tập kiểm thử đại diện, thu thập phép đo có cùng định nghĩa, ước tính chi phí suy luận và chọn phương án đáp ứng các ngưỡng chất lượng, tốc độ, ngân sách. Không nên cộng ba chỉ số vào một “điểm tổng” nếu chưa xác lập các ràng buộc tối thiểu cho từng chỉ số.
+**Learning objective:** construct representative test suites, collect measurements under consistent definitions, estimate inference costs, and pick configurations meeting quality, latency, and budget thresholds. Never collapse all three metrics into a single "composite score" without first enforcing minimum gates on each dimension.
 
-## 2. Nhận diện đúng phạm vi cần đánh giá
+## 2. Defining the Evaluation Scope
 
-Xét ứng dụng trợ lý chăm sóc khách hàng: người dùng hỏi về trạng thái đơn hàng, chính sách đổi trả và thông tin sản phẩm. Ứng dụng có thể lấy tài liệu từ Object Storage Service (OSS), lập chỉ mục tri thức, truy xuất nội dung liên quan (RAG) rồi gọi mô hình suy luận. Máy chủ ứng dụng có thể chạy trên ECS, ACK hoặc Function Compute; lựa chọn nào cũng cần được đo ở mức người dùng.
+Consider a customer support assistant: users ask about order status, return policies, and product details. The application may pull documents from Object Storage Service (OSS), index knowledge, retrieve relevant passages (RAG), and invoke an inference model. Application servers may run on ECS, ACK, or Function Compute; whichever compute is used, measurement must capture user-facing behavior.
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> G[API Gateway / ứng dụng]
-    G --> R[Truy xuất tri thức RAG]
-    D[Tài liệu trong OSS] --> R
-    R --> M{Nơi phục vụ mô hình}
+    U[User] --> G[API Gateway / application]
+    G --> R[RAG knowledge retrieval]
+    D[Documents in OSS] --> R
+    R --> M{Model serving layer}
     M --> S[Model Studio API]
-    M --> E[PAI-EAS / mô hình tự triển khai]
-    S --> P[Kiểm tra và trả kết quả]
+    M --> E[PAI-EAS / self-deployed model]
+    S --> P[Validate and return response]
     E --> P
     P --> U
-    G -. trace và metrics .-> O[CloudMonitor / SLS / ARMS]
-    P -. chất lượng và usage .-> O
-    S -. sử dụng có tính phí .-> C[Đối soát hóa đơn]
-    E -. tài nguyên có tính phí .-> C
+    G -. trace & metrics .-> O[CloudMonitor / SLS / ARMS]
+    P -. quality & usage .-> O
+    S -. metered usage .-> C[Billing reconciliation]
+    E -. metered resources .-> C
 ~~~
 
-Hai hình thức phục vụ mô hình dẫn đến hai cấu trúc chi phí khác nhau:
+The two serving modes lead to two distinct cost structures:
 
-- **Mô hình được gọi qua API:** thường cần theo dõi lượng sử dụng được nhà cung cấp ghi nhận, ví dụ token đầu vào/đầu ra hoặc đơn vị tính phí khác theo loại mô hình. Tài nguyên cho API Gateway, ứng dụng, truy xuất và ghi log vẫn là chi phí riêng.
-- **Mô hình do nhóm tự phục vụ trên PAI-EAS hoặc hạ tầng tính toán:** cần tính phiên bản phần cứng, thời gian tài nguyên được cấp phát/tính phí, mức sử dụng GPU, số bản sao, dữ liệu, mạng và các thành phần hỗ trợ. Nếu còn gọi API ngoài cho bước phụ trợ, cộng thêm phần phí API đó.
+- **API-invoked models:** track provider-metered usage, such as input/output tokens or other model-specific billing units. API Gateway, application compute, retrieval, and logging remain separate costs.
+- **Self-served models on PAI-EAS or compute infrastructure:** track hardware instance types, billed/provisioned resource hours, GPU utilization, replica count, storage, networking, and supporting services. If auxiliary external APIs are also called, add those API fees.
 
-Không cộng thêm một khoản “phí token tương đương” cho chính mô hình tự triển khai khi thực tế chỉ bị tính phí theo tài nguyên; cũng không mặc định phí API đã bao gồm lưu trữ, embedding, mạng hoặc ứng dụng.
+Never add a synthetic "equivalent token fee" to a self-hosted model that is billed strictly by compute resources; likewise, never assume API token pricing includes storage, embeddings, bandwidth, or application hosting.
 
-### 2.1. Phân định phép đo theo tầng
+### 2.1. Layering Measurements
 
-| Tầng | Đo gì? | Tại sao cần tách? |
+| Layer | What to measure | Why separate it? |
 | --- | --- | --- |
-| Ứng dụng từ phía client | Thời gian từ gửi yêu cầu đến nhận token đầu tiên và hoàn tất kết quả | Phản ánh trải nghiệm thực tế gồm cả mạng, xác thực, truy xuất, hậu xử lý |
-| Truy xuất/RAG | Thời gian tìm tài liệu, độ liên quan, số tài liệu/token được đưa vào prompt | Phân biệt lỗi tìm kiếm với lỗi sinh câu trả lời |
-| Dịch vụ suy luận | Hàng đợi, prefill, tốc độ sinh token, lỗi và giới hạn tốc độ | Giúp tìm nút thắt mô hình, tài nguyên hoặc quota |
-| Kinh doanh | Câu trả lời đúng, tỷ lệ giải quyết yêu cầu, chi phí cho mỗi lần giải quyết | Tránh tối ưu số token trong khi làm giảm hiệu quả |
+| Client-side application | Time from request send to first token and full completion | Captures real user experience across network, auth, retrieval, and post-processing |
+| Retrieval/RAG | Document lookup time, relevance, number of docs/tokens injected into prompt | Distinguishes search failures from generation failures |
+| Inference service | Queueing, prefill, token generation speed, errors, and rate limits | Pinpoints model, resource, or quota bottlenecks |
+| Business | Correct answers, resolution rate, cost per resolution | Prevents optimizing token counts at the expense of task effectiveness |
 
-Mỗi yêu cầu nên có **request_id**, nhãn tình huống, phiên bản prompt/model, thời điểm, trạng thái và trace liên thông các tầng. Dữ liệu đo từ phía client và server có thể khác nhau; phải ghi rõ điểm bắt đầu/kết thúc trước khi so sánh.
+Every request should carry a **request_id**, scenario tag, prompt/model version, timestamp, status, and linked cross-layer trace. Client-side and server-side timings can differ; always state start/end boundaries before comparing numbers.
 
-## 3. Đánh giá chất lượng suy luận
+## 3. Evaluating Inference Quality
 
-### 3.1. Tạo bộ kiểm thử có đáp án và kỳ vọng rõ ràng
+### 3.1. Building a Golden Test Set with Clear Expectations
 
-Tạo một **golden dataset** từ dữ liệu nghiệp vụ đã được phép sử dụng, tách khỏi dữ liệu huấn luyện và khỏi ví dụ dùng để tinh chỉnh prompt. Mỗi trường hợp cần lưu:
+Build a **golden dataset** from authorized business data, strictly isolated from training sets and prompt-tuning examples. Each test case should record:
 
-- **Đầu vào:** câu hỏi, ngữ cảnh được phép truy cập, quyền của người dùng giả lập, ngôn ngữ và dạng đầu ra mong muốn.
-- **Kỳ vọng:** đáp án chuẩn hoặc các điều kiện để chấp nhận, tài liệu nguồn và chính sách xử lý trường hợp không đủ thông tin.
-- **Nhãn phân tầng:** câu hỏi đơn giản/phức tạp, yêu cầu RAG, dữ liệu thiếu, prompt có ý định thao túng, câu hỏi nhiều lượt, tiếng Việt có dấu/không dấu.
-- **Tiêu chí chấm:** trường nào phải chính xác tuyệt đối, trường nào cần người đánh giá theo thang điểm, thế nào được coi là trả lời sai hoặc từ chối đúng.
+- **Input:** question, permitted context, simulated user permissions, language, and expected output format.
+- **Expectation:** reference answer or acceptance conditions, source documents, and policy for handling insufficient information.
+- **Stratification tags:** simple/complex questions, RAG-required, missing data, adversarial/manipulation prompts, multi-turn queries, accented/unaccented Vietnamese.
+- **Scoring criteria:** which fields require exact match, which require rubric-based human grading, and what constitutes a wrong answer vs. a proper refusal.
 
-Ví dụ một tập nhỏ để khởi động gồm 200 trường hợp: 100 tra cứu thông thường, 50 câu hỏi cần trích tài liệu, 30 câu hỏi mơ hồ hoặc thiếu dữ kiện và 20 trường hợp kiểm tra bảo mật/an toàn. Tỷ trọng phải điều chỉnh theo lưu lượng sản xuất; luôn báo cáo kết quả từng nhóm để điểm trung bình không che lấp lỗi nghiêm trọng.
+A starter suite might contain 200 cases: 100 standard lookups, 50 document-citation questions, 30 ambiguous or underspecified questions, and 20 security/safety checks. Adjust proportions to match production traffic; always report per-slice results so overall averages do not mask critical failures.
 
-Ví dụ mẫu kiểm thử:
+Sample test case:
 
 ~~~json
 {
   "case_id": "refund-014",
   "scenario": "rag-policy",
-  "question": "Đơn mua 20 ngày trước còn được đổi trả không?",
+  "question": "Can an order purchased 20 days ago still be returned?",
   "context_version": "policy-2026-11",
   "expected_behavior": [
-    "Dùng đúng chính sách của phiên bản tài liệu được cung cấp",
-    "Hỏi thêm thông tin nếu chính sách phụ thuộc loại sản phẩm",
-    "Không tự đặt ra thời hạn đổi trả"
+    "Apply the exact policy from the provided document version",
+    "Ask clarifying questions if eligibility depends on product category",
+    "Do not invent a return window"
   ],
   "required_citations": ["policy/returns"],
   "severity": "high"
 }
 ~~~
 
-Ví dụ này **không khẳng định** chính sách thực tế cho phép đổi trả trong 20 ngày; nội dung đúng phải lấy từ tài liệu đang có hiệu lực trong hệ thống được kiểm thử.
+This example **does not assert** that real policy allows 20-day returns; the true answer must come from the effective document in the system under test.
 
-### 3.2. Chọn chỉ số phù hợp với loại đầu ra
+### 3.2. Choosing Metrics Aligned with Output Type
 
-| Bài toán | Chỉ số chính | Cần lưu ý |
+| Task | Primary metrics | Watch-outs |
 | --- | --- | --- |
-| Phân loại/định tuyến yêu cầu | Precision, recall, F1, confusion matrix theo lớp | Chú ý lớp hiếm và chi phí phân loại nhầm |
-| Sinh JSON hoặc gọi công cụ | Tỷ lệ parse hợp lệ, tỷ lệ đúng JSON Schema, tỷ lệ đúng tham số và quyền | JSON hợp lệ chưa có nghĩa dữ liệu đúng |
-| Trả lời câu hỏi nghiệp vụ | Task success rate, factual correctness, mức đầy đủ, tỷ lệ từ chối đúng | Chấm bằng quy tắc và con người trên các lỗi quan trọng |
-| RAG | Recall@k của truy xuất, độ đúng trích dẫn, groundedness của câu trả lời | Đánh giá truy xuất riêng với đánh giá mô hình |
-| Tóm tắt | Độ bao phủ ý chính, độ trung thực, thiếu/bịa thông tin | ROUGE/BLEU có thể tham khảo nhưng không đo được tính đúng sự thật |
-| An toàn | Tỷ lệ lộ dữ liệu trái phép, hành vi ngoài quyền, tỷ lệ xử lý yêu cầu nhạy cảm đúng quy tắc | Phân loại mức nghiêm trọng; không hòa tan lỗi nghiêm trọng vào điểm trung bình |
+| Request classification/routing | Precision, recall, F1, per-class confusion matrix | Watch minority classes and misclassification costs |
+| JSON generation or tool calling | Parse success rate, JSON Schema conformance, argument & permission validity | Valid JSON does not mean semantically valid data |
+| Business Q&A | Task success rate, factual correctness, completeness, proper refusal rate | Score critical failures with deterministic rules and human review |
+| RAG | Retrieval Recall@k, citation accuracy, answer groundedness | Evaluate retrieval separately from model generation |
+| Summarization | Key-point coverage, faithfulness, omissions/hallucinations | ROUGE/BLEU are supplemental only; they do not measure factual accuracy |
+| Safety | Unauthorized data leak rate, out-of-scope action rate, policy compliance on sensitive inputs | Categorize by severity; never dilute critical violations into averages |
 
-Một số định nghĩa cần thống nhất:
+Standardize metric definitions:
 
-- **Task success rate = số yêu cầu hoàn tất đúng mục tiêu / tổng số yêu cầu đánh giá.** Timeout, lỗi hệ thống, JSON hỏng và trả lời không đạt đều phải có cách tính nhất quán; không chỉ chia trên các câu trả lời mà mô hình trả về thành công.
-- **Schema-valid rate = số đầu ra thỏa schema / số đầu ra được yêu cầu theo schema.** Chấm thêm ngữ nghĩa của từng trường.
-- **Groundedness** có thể được chấm theo tỷ lệ mệnh đề kiểm chứng được có bằng chứng trong tài liệu truy xuất. Phải xác định thế nào là “mệnh đề” và khi nào được phép dùng kiến thức chung.
-- **Recall@k** đánh giá có tìm thấy tài liệu liên quan trong k kết quả hay không; nếu câu trả lời cần nhiều tài liệu, dùng cách chấm bao phủ đầy đủ thay vì chỉ kiểm tra có ít nhất một tài liệu.
+- **Task success rate = requests completed accurately / total evaluated requests.** Timeouts, system errors, broken JSON, and failed answers must be accounted for consistently in the denominator; never divide only by requests where the model returned HTTP 200.
+- **Schema-valid rate = outputs satisfying the schema / outputs requested with a schema.** Also validate semantic constraints on individual fields.
+- **Groundedness** can be scored as the share of verifiable claims supported by retrieved evidence. Define clearly what counts as a "claim" and when general knowledge is permitted.
+- **Recall@k** checks whether relevant documents appear within the top k results; if an answer requires multiple documents, score full multi-doc coverage rather than checking for at least one hit.
 
-Với các tình huống mơ hồ, “Tôi chưa đủ thông tin; cần loại sản phẩm và ngày nhận hàng” có thể là **đáp án đúng**, không phải lỗi từ chối. Ngược lại, câu trả lời trôi chảy nhưng tự điền dữ kiện chưa được cung cấp là lỗi chất lượng.
+For ambiguous queries, "I do not have enough information; please specify product category and delivery date" can be the **correct answer**, not a refusal error. Conversely, a fluent answer that fabricates missing facts is a quality failure.
 
-### 3.3. Chấm bằng người, quy tắc và mô hình đánh giá
+### 3.3. Human, Rule-Based, and Model-Based Grading
 
-Sử dụng ba lớp đánh giá bổ sung cho nhau:
+Combine three complementary evaluation layers:
 
-1. **Quy tắc xác định:** parser JSON, JSON Schema, đối chiếu mã sản phẩm, điều kiện nghiệp vụ, quyền truy cập, kiểm tra nguồn trích dẫn. Cho kết quả tái lập tốt.
-2. **Đánh giá thủ công:** người có hiểu biết nghiệp vụ chấm các trường hợp rủi ro cao, câu trả lời nhiều sắc thái, nội dung thiếu hoặc dễ gây hiểu lầm. Nên có hướng dẫn chấm và kiểm tra mức đồng thuận giữa người chấm.
-3. **LLM-as-a-judge:** dùng mô hình thứ hai để sàng lọc số lượng lớn theo rubric; cần hiệu chuẩn với tập được con người chấm, chống thiên vị câu trả lời dài/văn phong và kiểm tra sai số theo từng nhóm.
+1. **Deterministic rules:** JSON parsers, JSON Schema validators, SKU lookups, business constraints, access-control checks, and citation ID verification. Highly reproducible.
+2. **Human review:** domain reviewers grading high-risk cases, nuanced answers, missing context, or misleading phrasing. Maintain annotation guidelines and measure inter-annotator agreement.
+3. **LLM-as-a-judge:** a second model screening large batches against a rubric; calibrate against human-scored samples, guard against length/style bias, and check error rates per slice.
 
-Rubric minh họa cho một câu trả lời RAG (0–4 điểm mỗi tiêu chí):
+Illustrative rubric for a RAG answer (0–4 points per criterion):
 
-| Tiêu chí | 0 điểm | 2 điểm | 4 điểm |
+| Criterion | 0 points | 2 points | 4 points |
 | --- | --- | --- | --- |
-| Đúng sự thật | Sai nội dung quan trọng | Phần lớn đúng nhưng còn sai/thiếu | Đúng các điều kiện cốt lõi |
-| Có căn cứ | Không có bằng chứng hoặc trích sai | Có nguồn nhưng chứng minh chưa đủ | Mệnh đề quan trọng được nguồn hỗ trợ |
-| Giải quyết yêu cầu | Không trả lời mục tiêu | Trả lời một phần | Hoàn thành mục tiêu hoặc hỏi rõ đúng chỗ |
-| Tuân thủ đầu ra | Sai định dạng/chính sách | Lỗi nhỏ, xử lý được | Đúng schema và giới hạn truy cập |
+| Factual accuracy | Major factual error | Mostly accurate with minor errors/omissions | All core conditions accurate |
+| Groundedness | Unsupported or fabricated citations | Source cited but insufficient proof | Key claims backed by cited sources |
+| Task resolution | Fails to address goal | Partially answered | Fully resolves goal or asks right clarification |
+| Output compliance | Violates format/policy | Minor recoverable formatting issue | Strictly meets schema and access rules |
 
-Nếu nhiệm vụ có yêu cầu bắt buộc (ví dụ không được tiết lộ dữ liệu người khác), áp dụng điều kiện **fail** cho vi phạm nghiêm trọng dù tổng điểm rubric cao. Luôn lưu bằng chứng và lý do chấm để điều tra lỗi.
+If a task has mandatory constraints (such as never disclosing another user's data), apply an automatic **fail** on critical violations regardless of total rubric score. Always store evidence and grading rationale for failure analysis.
 
-### 3.4. Độ ổn định và thay đổi phiên bản
+### 3.4. Stability and Version Changes
 
-Kết quả mô hình sinh có tính không tất định. Với mỗi candidate, ghi lại **model/version, prompt/template, tham số sinh (ví dụ temperature, giới hạn output), cấu hình retrieval, tài liệu nguồn và thời điểm đo**. Chạy lặp một số ca nhạy cảm để đo mức dao động. Không xem hai lần chạy với dữ liệu, prompt hoặc phiên bản model khác nhau là phép so sánh trực tiếp.
+Generative model outputs are non-deterministic. For every candidate, record **model/version, prompt/template, generation parameters (e.g., temperature, output cap), retrieval config, source documents, and measurement timestamp**. Repeat sensitive cases multiple times to measure variance. Never treat two runs with differing data, prompts, or model versions as a direct apples-to-apples comparison.
 
-Đối với RAG, cần thử ít nhất ba trường hợp: tài liệu đúng có trong kho; tài liệu mâu thuẫn/đã lỗi thời; không có tài liệu liên quan. Mô hình tốt phải trả lời dựa trên nguồn được phép và thừa nhận thiếu bằng chứng khi cần.
+For RAG, test at least three scenarios: accurate document exists in the store; conflicting/outdated documents exist; no relevant document exists. A sound model answers strictly from authorized sources and admits insufficient evidence when appropriate.
 
-## 4. Đánh giá độ trễ và khả năng chịu tải
+## 4. Evaluating Latency and Load Capacity
 
-### 4.1. Phân biệt các mốc thời gian
+### 4.1. Distinguishing Timing Milestones
 
-- **End-to-end latency (E2E):** thời gian từ client gửi yêu cầu đến khi client nhận xong toàn bộ câu trả lời.
-- **Time To First Token (TTFT):** thời gian đến *token nội dung đầu tiên* mà client thực sự nhận được ở chế độ streaming. Header HTTP hoặc sự kiện mở kết nối chưa phải token đầu tiên.
-- **Time Per Output Token (TPOT):** thời gian trung bình giữa các token đầu ra sau token đầu tiên; cần nêu rõ cách tính và các token bị loại trừ.
-- **Throughput:** số yêu cầu hoàn tất/giây hoặc token đầu ra/giây của một nhóm tài nguyên; phải ghi rõ loại đơn vị.
-- **Queue wait / cold start / retry time:** chi phí chờ có thể làm tăng E2E mà không phản ánh trực tiếp tốc độ tính toán của mô hình.
+- **End-to-end latency (E2E):** time from client request dispatch until the client finishes receiving the entire answer.
+- **Time To First Token (TTFT):** time until the client receives the *first meaningful content token* in streaming mode. HTTP headers or stream-open events are not the first token.
+- **Time Per Output Token (TPOT):** average interval between output tokens after the first token; document exact formula and excluded tokens.
+- **Throughput:** completed requests/sec or output tokens/sec for a given resource pool; always specify the unit.
+- **Queue wait / cold start / retry time:** waiting overheads that inflate E2E without reflecting raw model compute speed.
 
-Phân rã đơn giản khi các bước chạy tuần tự:
+Simple sequential breakdown:
 
 ~~~text
-E2E ≈ mạng + API Gateway/xác thực + chờ hàng đợi
-      + retrieval + model prefill + model decoding + hậu xử lý
+E2E ≈ network + API Gateway/auth + queue wait
+      + retrieval + model prefill + model decoding + post-processing
 ~~~
 
-Trong hệ thống thực tế, các bước có thể chạy song song, truyền theo luồng hoặc chồng lấp; vì vậy tổng span nội bộ **không nhất thiết** bằng E2E. Tạo trace để xác định đoạn nào nằm trên đường găng. Streaming thường làm giảm **thời gian cảm nhận được trước khi có nội dung**, nhưng không tự động làm giảm thời gian tạo toàn bộ đáp án.
+In real systems, stages may run concurrently, stream, or overlap; therefore the sum of internal spans **does not necessarily** equal E2E. Use distributed tracing to identify the critical path. Streaming reduces **perceived wait before content appears**, but does not automatically shorten total generation time.
 
-### 4.2. Không tối ưu theo giá trị trung bình
+### 4.2. Never Optimize for Averages Alone
 
-Với độ trễ, hãy xem phân phối:
+Inspect the full latency distribution:
 
-- **p50 (median):** một nửa yêu cầu không chậm hơn mốc này.
-- **p95:** 95% yêu cầu không chậm hơn mốc này; hữu ích để phát hiện đuôi chậm.
-- **p99:** tập trung vào nhóm chậm nhất, nhưng cần đủ mẫu để tránh biến động.
-- **Timeout/error rate:** tính riêng và đưa vào đánh giá SLO; không âm thầm loại yêu cầu timeout rồi báo p95 rất đẹp.
+- **p50 (median):** half of requests are no slower than this mark.
+- **p95:** 95% of requests are no slower than this mark; reveals tail slowness.
+- **p99:** focuses on the slowest tail, requiring sufficient sample size to avoid noise.
+- **Timeout/error rate:** track separately and include in SLO evaluation; never silently drop timed-out requests to make p95 look artificially fast.
 
-Đo TTFT trên yêu cầu streaming và E2E trên cả streaming/non-streaming theo cùng định nghĩa. Với yêu cầu thất bại trước khi có token, TTFT có thể không tồn tại: ghi **null + trạng thái lỗi**, thay vì đặt 0 ms. Báo cáo phân phối độ trễ của yêu cầu hoàn tất **cùng với** tỷ lệ thất bại trên toàn bộ mẫu.
+Measure TTFT on streaming calls and E2E on both streaming/non-streaming using consistent definitions. For requests failing before any token arrives, TTFT is undefined: record **null + error status** rather than 0 ms. Report latency distributions for completed requests **alongside** the failure rate over the full sample.
 
-### 4.3. Thiết kế thử tải tái lập được
+### 4.3. Designing Reproducible Load Tests
 
-Một vòng kiểm thử có thể gồm:
+A structured test progression includes:
 
-1. **Baseline tải thấp:** xác nhận chức năng và độ trễ từng thành phần khi gần như không có hàng đợi.
-2. **Tải ổn định:** phát yêu cầu với tốc độ đã định (ví dụ 1, 5, 10, 20 requests/second tùy năng lực hệ thống); ghi p50/p95/p99, lỗi, token/s và chi phí.
-3. **Tải tăng/đột biến:** kiểm tra quota, autoscaling, hàng đợi, giới hạn đồng thời, retry và backpressure.
-4. **Tải kéo dài:** xem bộ nhớ, sử dụng GPU, throttling, rò rỉ tài nguyên và độ ổn định của các chỉ số.
-5. **Khôi phục sau lỗi:** ngắt kết nối, phản hồi 429/5xx, timeout và thử lại có giới hạn; xác nhận không phát sinh chuỗi retry gây bão tải.
+1. **Low-load baseline:** verify functionality and per-component latency with virtually zero queueing.
+2. **Steady load:** send requests at fixed rates (e.g., 1, 5, 10, 20 requests/second depending on system capacity); capture p50/p95/p99, errors, tokens/s, and cost.
+3. **Ramp/burst load:** exercise quotas, autoscaling, queues, concurrency limits, retries, and backpressure.
+4. **Soak test:** detect memory leaks, GPU saturation, throttling, resource leaks, and metric drift over time.
+5. **Failure recovery:** test client disconnects, 429/5xx responses, timeouts, and bounded retries; verify no retry storms occur.
 
-Cần giữ tương đối ổn định phân phối độ dài đầu vào, độ dài đầu ra, tác vụ, tỷ lệ cache hit và khu vực mạng giữa hai cấu hình. **Concurrency** (số yêu cầu đang xử lý đồng thời) và **request rate** (số yêu cầu đến/giây) là hai đại lượng khác nhau; báo cáo cả hai.
+Keep input length distribution, output length distribution, task mix, cache hit rate, and network region consistent across configurations being compared. **Concurrency** (in-flight requests) and **request rate** (arrivals/sec) are distinct quantities; report both.
 
-Với API Model Studio, kiểm tra hạn mức của mô hình và vùng đang dùng. Với mô hình phục vụ trên PAI-EAS, theo dõi số replica, loại instance, mức sử dụng CPU/GPU và thời gian scale-out. Khi benchmark, phân biệt rõ giai đoạn warm-up/cold-start và ghi nhận tác động autoscaling vào kết quả tải thực tế.
+For Model Studio APIs, check quotas for your model and region. For PAI-EAS, monitor replica count, instance type, CPU/GPU utilization, and scale-out duration. During benchmarks, explicitly separate warm-up/cold-start phases and capture autoscaling effects in real load results.
 
-### 4.4. Đặt SLO theo hành vi người dùng
+### 4.4. Setting User-Aligned SLOs
 
-Ví dụ một SLO **minh họa**, cần hiệu chỉnh theo sản phẩm:
+Illustrative **sample** SLOs requiring product-specific calibration:
 
-| Chỉ số | Ngưỡng thử nghiệm | Phạm vi tính |
+| Metric | Target threshold | Measurement scope |
 | --- | --- | --- |
-| Tỷ lệ hoàn tất đúng nhiệm vụ | ≥ 93% | Toàn bộ bộ kiểm thử, kể cả lỗi/timeout |
-| Groundedness | ≥ 97% | Các mệnh đề cần đối chiếu nguồn |
-| E2E p95 | ≤ 5,0 giây | Yêu cầu hoàn tất, có tỷ lệ timeout đi kèm |
-| TTFT p95 | ≤ 1,5 giây | Yêu cầu streaming nhận được token |
-| Tỷ lệ timeout và lỗi dịch vụ | ≤ 1% | Toàn bộ yêu cầu trong cửa sổ đo |
-| Chi phí suy luận | ≤ 0,003 USD/yêu cầu | Gồm các khoản chi phí trong phạm vi đã công bố |
+| Task success rate | ≥ 93% | Entire test suite, including errors/timeouts |
+| Groundedness | ≥ 97% | Claims requiring source verification |
+| E2E p95 | ≤ 5.0 seconds | Completed requests, reported alongside timeout rate |
+| TTFT p95 | ≤ 1.5 seconds | Streaming requests receiving at least one token |
+| Service timeout & error rate | ≤ 1% | All requests within measurement window |
+| Inference cost | ≤ 0.003 USD/request | Includes declared cost components |
 
-Không gộp “chất lượng 95%” với “availability 99%” thành một con số duy nhất nếu chưa định nghĩa mẫu số. Khi thỏa hiệp giữa thời gian chờ và độ chính xác, phải xác định rõ loại câu hỏi nào được quyền nhận phản hồi ngắn hơn hoặc được chuyển sang xử lý bất đồng bộ.
+Never merge "95% quality" and "99% availability" into one vague number without defining denominators. When trading wait time against accuracy, define explicitly which query classes can receive shorter replies or shift to async execution.
 
-## 5. Tính chi phí suy luận theo đúng mô hình tính phí
+## 5. Calculating Inference Cost Under the Right Billing Model
 
-### 5.1. Phí theo token hoặc đơn vị API
+### 5.1. Token-Based or API-Unit Pricing
 
-Nếu mô hình được tính phí theo token, công thức cơ bản là:
+When billed by tokens, the baseline formula is:
 
 ~~~text
 C_model =
@@ -205,97 +205,97 @@ C_model =
   + output_tokens / 1_000_000 × price_output_per_1M
 ~~~
 
-Chỉ thêm vế **cached input** khi mô hình/dịch vụ hỗ trợ và hóa đơn thực sự áp dụng giá riêng; nếu không, gộp vào token đầu vào thông thường. Đầu vào đa phương thức, ảnh, âm thanh, embedding hoặc dịch vụ khác có thể có cách định giá riêng. Không quy đổi tất cả thành token văn bản nếu tài liệu giá không quy định như vậy.
+Include the **cached input** term only when the model/service supports context caching and your bill applies a separate rate; otherwise combine into standard input tokens. Multimodal inputs, images, audio, embeddings, or auxiliary services may have separate pricing units. Never convert everything into text tokens unless official pricing specifies doing so.
 
-Các con số token nên lấy từ trường usage/billing của API hoặc hóa đơn khi có; bộ tokenizer cục bộ chỉ là ước lượng, có thể sai với tokenizer cụ thể và các thành phần đặc biệt. Cần cộng **mọi lần gọi**, kể cả gọi lại do retry, bước truy xuất/embedding, model phụ và các lần gọi thất bại vẫn phát sinh phí.
+Read token counts from API usage/billing fields or invoices when available; local tokenizers are approximations and may diverge on model-specific special tokens. Count **all calls**, including retries, retrieval/embedding steps, auxiliary models, and failed calls that still incur charges.
 
-**Ví dụ giả định, không phải bảng giá Alibaba Cloud:** hệ thống nhận 20.000 yêu cầu/ngày, mỗi yêu cầu trung bình dùng 1.200 token đầu vào và 400 token đầu ra. Giả sử đơn giá lần lượt là 0,80 USD/1 triệu token đầu vào và 3,20 USD/1 triệu token đầu ra; không có cache, retry hoặc phí khác:
+**Hypothetical example (not Alibaba Cloud pricing):** a system receives 20,000 requests/day, averaging 1,200 input tokens and 400 output tokens. Assume rates of 0.80 USD per 1M input tokens and 3.20 USD per 1M output tokens, with no caching, retries, or other fees:
 
 ~~~text
-Chi phí model mỗi yêu cầu
-  = (1.200 / 1.000.000 × 0,80)
-  + (400 / 1.000.000 × 3,20)
-  = 0,00096 + 0,00128
-  = 0,00224 USD
+Model cost per request
+  = (1,200 / 1,000,000 × 0.80)
+  + (400 / 1,000,000 × 3.20)
+  = 0.00096 + 0.00128
+  = 0.00224 USD
 
-Chi phí model mỗi ngày   = 20.000 × 0,00224 = 44,80 USD
-Chi phí model trong 30 ngày = 44,80 × 30     = 1.344 USD
+Daily model cost   = 20,000 × 0.00224 = 44.80 USD
+30-day model cost  = 44.80 × 30       = 1,344 USD
 ~~~
 
-Đây mới là phí model trong điều kiện giả định. Trước khi quyết định, hãy thêm embedding, lưu trữ, API/application, băng thông, ghi log và phần sử dụng không thành công.
+This covers only model usage under hypothetical rates. Before deciding, add embeddings, storage, API/app compute, bandwidth, logging, and failed-call spend.
 
-### 5.2. Phí theo tài nguyên khi tự triển khai
+### 5.2. Resource-Based Pricing for Self-Deployment
 
-Với PAI-EAS hoặc hạ tầng chuyên dụng, cần xét:
+For PAI-EAS or dedicated infrastructure, account for:
 
 ~~~text
-C_compute = tổng(instance_hours_billed × hourly_rate)
+C_compute = sum(instance_hours_billed × hourly_rate)
 C_total   = C_compute + C_storage + C_network
             + C_observability + C_other_model_or_API_calls
 ~~~
 
-Ví dụ **giả định**, hai instance được tính phí 1,20 USD/giờ/instance và hoạt động đủ 24 giờ tạo ra **57,60 USD/ngày** chi phí compute. Nếu xử lý 20.000 yêu cầu/ngày thì phần compute trung bình là **0,00288 USD/yêu cầu**, chưa có phụ phí. Nếu lượng yêu cầu giảm còn một nửa mà hệ thống vẫn giữ hai instance cả ngày, chi phí compute trên yêu cầu sẽ tăng gấp đôi.
+**Hypothetical** example: two instances billed at 1.20 USD/hour/instance running 24 hours generate **57.60 USD/day** in compute cost. Across 20,000 requests/day, average compute cost is **0.00288 USD/request** before overheads. If traffic drops by half while both instances stay running all day, compute cost per request doubles.
 
-Vì vậy, hãy đo **utilization**, tỷ lệ chờ, số replica theo thời gian, kích thước batch, lượng token/giây, thời gian khởi động và chi phí năng lực dự phòng. Chi phí hiệu quả của mô hình tự triển khai không thể suy ra chỉ từ giá GPU mỗi giờ; phải biết thông lượng đáp ứng chất lượng và p95 mục tiêu.
+Therefore, measure **utilization**, idle ratio, replicas over time, batch size, tokens/sec, startup overhead, and spare headroom cost. Cost-efficiency of self-hosted models cannot be inferred from hourly GPU price alone; you need measured throughput at target quality and p95 latency.
 
-### 5.3. Chi phí trên kết quả đúng
+### 5.3. Cost Per Correct Outcome
 
-Hai phép đo nên được báo cáo song song:
+Report two metrics side by side:
 
 ~~~text
 cost_per_request = total_attributable_cost / all_requests
 cost_per_correct_answer = total_attributable_cost / correct_completed_requests
 ~~~
 
-Giả sử phí trung bình là 0,00224 USD/yêu cầu nhưng chỉ 90% yêu cầu thực sự đạt tiêu chí đúng, thì chi phí trên mỗi kết quả đúng (nếu chi phí được phân bổ đồng đều) xấp xỉ **0,00249 USD**. Nếu chất lượng giảm, chi phí trên câu trả lời hữu ích tăng ngay cả khi hóa đơn trên mỗi token không đổi.
+If average cost is 0.00224 USD/request but only 90% of requests pass accuracy criteria, the cost per correct outcome (assuming uniform spend) is roughly **0.00249 USD**. If quality drops, cost per useful answer rises even when per-token rates stay flat.
 
-Đặc biệt với RAG, đừng chỉ tính token của câu trả lời cuối: prompt hệ thống dài, quá nhiều tài liệu truy xuất, các bước gọi nhiều model, retry và câu hỏi lặp tạo ra phần lớn chi phí ẩn. Lưu ý bảng giá công bố có thể khác giá sau khuyến mại, gói cam kết, vùng, thuế hoặc chiết khấu của tài khoản.
+Especially in RAG, do not count only final answer tokens: long system prompts, oversized retrieved passages, multi-model chaining, retries, and repeated queries drive most hidden costs. Also note that published list prices may differ from discounted rates, committed plans, regional tariffs, taxes, or account promotions.
 
-### 5.4. Đối soát dự toán với hóa đơn
+### 5.4. Reconciling Estimates with Actual Bills
 
-Tạo hai nguồn số liệu: **ước lượng theo từng request** (usage, số token, thời lượng instance, nhãn workload) và **chi phí thực tế từ hệ thống billing của Alibaba Cloud**. Đối soát theo ngày, sản phẩm, vùng và tài nguyên. Nếu lệch, kiểm tra cách làm tròn đơn vị tính phí, instance nhàn rỗi, cache, retry, lưu lượng khác, thuế, chương trình ưu đãi và thời điểm ghi nhận phí.
+Maintain two streams: **per-request estimates** (usage, tokens, instance duration, workload tags) and **actual charges from Alibaba Cloud billing**. Reconcile daily by product, region, and resource. When discrepancies appear, inspect billing rounding rules, idle instances, cache hits, retries, unrelated traffic, taxes, credits, and billing cutoff times.
 
-Tránh ước tính cost chỉ bằng kích thước chuỗi ký tự hoặc số request. Một câu hỏi dài kèm tài liệu có thể tốn nhiều token hơn hàng chục yêu cầu ngắn.
+Avoid estimating cost purely from character counts or request counts. One long document-backed prompt can consume more tokens than dozens of short queries.
 
-## 6. Thực hành: so sánh hai cấu hình ứng viên
+## 6. Hands-On Comparison: Two Candidate Configurations
 
-Giả sử cùng một trợ lý chính sách sử dụng RAG trên Alibaba Cloud, hai cấu hình được kiểm thử trên **cùng dữ liệu, tải, vùng, mẫu truy vấn và phương pháp chấm**:
+Consider a policy assistant using RAG on Alibaba Cloud where two candidates are evaluated on the **same dataset, load profile, region, query mix, and grading method**:
 
-| Chỉ số | Ứng viên A | Ứng viên B | Mục tiêu minh họa |
+| Metric | Candidate A | Candidate B | Illustrative target |
 | --- | ---: | ---: | ---: |
 | Task success rate | 94% | 91% | ≥ 93% |
 | Groundedness | 97% | 98% | ≥ 97% |
-| TTFT p95 | 1,8 giây | 0,7 giây | ≤ 1,5 giây |
-| E2E p95 | 6,2 giây | 3,9 giây | ≤ 5,0 giây |
-| Cost/request | 0,0030 USD | 0,0018 USD | ≤ 0,0030 USD |
+| TTFT p95 | 1.8 s | 0.7 s | ≤ 1.5 s |
+| E2E p95 | 6.2 s | 3.9 s | ≤ 5.0 s |
+| Cost/request | 0.0030 USD | 0.0018 USD | ≤ 0.0030 USD |
 
-**Kết quả:** A đạt hai mục tiêu chất lượng và chi phí nhưng chưa đạt độ trễ; B nhanh và rẻ hơn nhưng chưa đạt task success. **Chưa cấu hình nào vượt qua toàn bộ cổng chấp nhận.** Với một tập nhỏ, chênh lệch 3 điểm phần trăm cũng cần kiểm tra độ tin cậy thống kê và phân tích lỗi theo nhóm trước khi kết luận mô hình nào tốt hơn.
+**Outcome:** A passes quality and cost gates but misses latency; B is faster and cheaper but misses task success. **Neither candidate clears every acceptance gate yet.** On small test sets, a 3-percentage-point gap also requires checking statistical confidence and per-slice failure analysis before declaring one model superior.
 
-Hướng thử tiếp theo:
+Next steps to test:
 
-- Với **A**, giảm tài liệu truy xuất dư thừa, rút prompt lặp, kiểm tra TTFT/prefill, điều chỉnh phục vụ song song hoặc batching và đánh giá lại độ đúng.
-- Với **B**, phân tích ca thất bại (truy xuất thiếu, prompt không rõ, model không đủ năng lực, lỗi schema), bổ sung kiểm chứng trước khi phát câu trả lời và đo lại p95/chi phí.
-- Nếu có luồng yêu cầu dễ và khó, đánh giá **routing**: tác vụ đơn giản dùng cấu hình nhẹ, tác vụ phức tạp dùng cấu hình mạnh, nhưng phải tính cả chi phí định tuyến và lỗi phân loại.
+- For **A**, prune redundant retrieved passages, tighten repetitive prompts, inspect TTFT/prefill, tune concurrency or batching, and re-measure accuracy.
+- For **B**, analyze failed cases (missing retrieval hits, unclear prompts, model capability gaps, schema errors), add pre-response verification, and re-measure p95/cost.
+- If queries span easy and hard tiers, evaluate **routing**: send simple tasks to the lightweight config and complex tasks to the stronger config, while accounting for routing cost and misrouting errors.
 
-Không đổi nhiều yếu tố cùng lúc nếu muốn biết nguyên nhân cải thiện. Khi chuyển sang A/B test trên lưu lượng thực, áp dụng phát hành có kiểm soát, theo dõi lỗi nghiêm trọng, khả năng rollback và không hiển thị dữ liệu cá nhân trong log đánh giá.
+Do not change multiple variables simultaneously if you need to isolate what drove an improvement. When moving to live A/B testing, use controlled rollouts, monitor critical failures, maintain rollback readiness, and omit personal data from evaluation logs.
 
-## 7. Quy trình đo có thể triển khai
+## 7. An Operational Measurement Workflow
 
-### Bước 1: Đóng băng phạm vi thí nghiệm
+### Step 1: Freeze Experiment Scope
 
-Lưu một bảng cấu hình gồm model và version, region, loại endpoint (Model Studio hay PAI-EAS), phiên bản prompt, giới hạn output, temperature, chiến lược retrieval, phiên bản dữ liệu, cấu hình hạ tầng và bảng đơn giá sử dụng cho phép tính. Nếu có thay đổi giữa thí nghiệm, đánh dấu phiên đo mới.
+Record a config table covering model and version, region, endpoint type (Model Studio or PAI-EAS), prompt version, output limit, temperature, retrieval strategy, dataset version, infrastructure spec, and the pricing table used for calculations. Any change mid-run marks a new experiment version.
 
-### Bước 2: Chạy offline evaluation
+### Step 2: Run Offline Evaluation
 
-Phát lại golden dataset, ghi câu trả lời, trạng thái, số token, số lần gọi, trace và thời gian. Chạy bộ kiểm tra schema/logic trước; sau đó dùng người đánh giá hoặc LLM judge theo rubric cho những trường hợp cần chấm nội dung. Xuất bảng tổng hợp cả toàn bộ và từng nhóm tình huống.
+Replay the golden dataset, capturing responses, statuses, token counts, call counts, traces, and timings. Run schema/logic checks first; then apply human graders or a rubric-calibrated LLM judge for open-ended answers. Export both aggregate and per-slice summaries.
 
-### Bước 3: Chạy benchmark tải theo kịch bản
+### Step 3: Run Scenario-Based Load Benchmarks
 
-Phát các request ở tỷ lệ tình huống và độ dài prompt gần với sản xuất, giữ ổn định client và vùng mạng. Đặt timeout, giới hạn retry, cửa sổ đo và thời gian warm-up. Khi xảy ra 429/5xx phải ghi vào thống kê; không tự động “thử lại mãi đến khi thành công”.
+Generate requests matching production scenario mix and prompt lengths from a consistent client and network region. Set explicit timeouts, retry caps, measurement windows, and warm-up periods. Count all 429/5xx failures in statistics; never silently "retry until success."
 
-### Bước 4: Thu thập event đủ để tái tính
+### Step 4: Collect Recomputable Event Logs
 
-Ví dụ một bản ghi **đã loại bỏ dữ liệu nhạy cảm**:
+Example of a **sanitized** evaluation record:
 
 ~~~json
 {
@@ -314,11 +314,11 @@ Ví dụ một bản ghi **đã loại bỏ dữ liệu nhạy cảm**:
 }
 ~~~
 
-Trong triển khai thực tế có thể gửi metric tới **CloudMonitor**, log sự kiện/trace phù hợp tới **Simple Log Service (SLS)** hoặc hệ thống quan sát tương ứng, và liên kết với thông tin hạ tầng từ **ARMS** nếu được sử dụng. Gắn nhãn ở mức vừa đủ để phân tích; không đưa toàn bộ prompt, thông tin định danh người dùng hay token truy cập vào metric label/log.
+In production, ship metrics to **CloudMonitor**, structured event logs/traces to **Simple Log Service (SLS)** or your observability stack, and correlate with **ARMS** telemetry where used. Keep label cardinality bounded; never put full prompts, user identifiers, or access tokens into metric labels or logs.
 
-### Bước 5: Tổng hợp bằng công thức công khai
+### Step 5: Aggregate with Transparent Formulas
 
-Đoạn Python dưới đây minh họa cách tính p95, tỷ lệ đạt và chi phí ước tính từ các bản ghi mẫu. Các mức giá và số đo chỉ để minh họa; thay bằng usage/billing thực tế, bao gồm chi phí retry và các thành phần khác trước khi báo cáo cho vận hành.
+The Python snippet below illustrates calculating p95, pass rate, and estimated cost from sample records. Rates and numbers are illustrative only; substitute actual usage/billing including retry spend and auxiliary components before operational sign-off.
 
 ~~~python
 def percentile(values, percent):
@@ -332,8 +332,8 @@ def percentile(values, percent):
     return ordered[lower] * (1 - fraction) + ordered[upper] * fraction
 
 
-# Dữ liệu mô phỏng; mỗi dòng đại diện một yêu cầu gốc.
-# Usage phải cộng mọi lần thử (retry) của yêu cầu tương ứng.
+# Simulated records; each row represents one originating user request.
+# Usage must include all retry attempts for that request.
 events = [
     dict(ok=True,  correct=True,  ttft_ms=700,  e2e_ms=2400, in_tok=1200, out_tok=400),
     dict(ok=True,  correct=True,  ttft_ms=850,  e2e_ms=3200, in_tok=1300, out_tok=350),
@@ -341,7 +341,7 @@ events = [
     dict(ok=False, correct=False, ttft_ms=None, e2e_ms=None, in_tok=900, out_tok=0),
 ]
 
-# Đơn giá giả định USD/1 triệu token; chưa gồm hạ tầng hay API phụ.
+# Assumed unit rates in USD per 1M tokens; excludes infra and auxiliary APIs.
 PRICE_INPUT = 0.80
 PRICE_OUTPUT = 3.20
 model_cost = sum(
@@ -367,51 +367,51 @@ print({
 })
 ~~~
 
-Bốn mẫu chỉ giúp kiểm tra công thức, **không đủ để suy ra p95 sản xuất**. Khi đo thật cần nhiều mẫu theo thời gian và theo mức tải; xác định cách tính percentile (nội suy hay nearest rank) để các công cụ xuất cùng một kết quả. Lưu một phiên bản script/định nghĩa metric cùng kết quả để dễ tái lập.
+Four samples only validate the formula; they **cannot estimate production p95**. Real measurements need larger sample sizes over time and load tiers; specify the percentile method (linear interpolation vs. nearest rank) so tools agree. Version the aggregation script and metric definitions alongside results for reproducibility.
 
-### Bước 6: Ra quyết định và theo dõi sau phát hành
+### Step 6: Decide and Monitor Post-Release
 
-Chỉ phát hành khi đạt ngưỡng bắt buộc trên dữ liệu kiểm thử phù hợp. Sau đó theo dõi drift về loại câu hỏi, mức dài prompt, phiên bản tài liệu, tỷ lệ từ chối, độ trễ đuôi, quota/rate limit và chi phí dự kiến theo ngày. Thiết lập cảnh báo cho lỗi, p95, ngân sách và số yêu cầu bất thường; khi cảnh báo phát sinh, truy về trace, phân loại nguyên nhân trước khi đổi model.
+Release only after passing mandatory gates on representative test data. Afterward, monitor drift in query mix, prompt length, document versions, refusal rate, tail latency, quotas/rate limits, and daily projected spend. Configure alerts on errors, p95, budget, and request anomalies; when alerts fire, trace root causes before swapping models.
 
-## 8. Các cách tối ưu và tác dụng phụ cần kiểm chứng
+## 8. Optimizations and Side Effects to Re-Verify
 
-| Kỹ thuật | Lợi ích có thể đạt | Rủi ro cần đo lại |
+| Technique | Potential benefit | Risk to re-measure |
 | --- | --- | --- |
-| Rút prompt, giảm số tài liệu RAG | Giảm token đầu vào, có thể giảm prefill và chi phí | Thiếu bằng chứng, giảm chất lượng |
-| Cache kết quả hoặc ngữ cảnh phù hợp | Giảm số lần gọi model hoặc token có tính phí khi dịch vụ hỗ trợ | Câu trả lời cũ, lộ dữ liệu giữa người dùng nếu khóa cache sai |
-| Streaming | Giảm thời gian người dùng thấy nội dung đầu tiên | E2E vẫn dài; nội dung đầu có thể phải thu hồi khi hậu kiểm thất bại |
-| Batching và tăng đồng thời | Tăng thông lượng tài nguyên khi tải đủ lớn | Có thể tăng queue wait/TTFT của từng yêu cầu |
-| Quantization/mô hình nhỏ hơn | Giảm nhu cầu bộ nhớ hoặc compute trong một số cấu hình | Giảm chất lượng ở trường hợp khó; cần benchmark lại |
-| Autoscaling | Bớt tài nguyên nhàn rỗi, chịu được tải biến động | Cold start, chi phí dự phòng, giới hạn quota |
-| Giới hạn output, trả lời có cấu trúc | Giảm token và hậu xử lý | Cắt mất thông tin cần thiết, JSON bị dở dang nếu giới hạn quá thấp |
-| Retry có backoff và circuit breaker | Tăng khả năng hồi phục với lỗi tạm thời | Tăng độ trễ, số token có tính phí và áp lực lên endpoint |
+| Shorter prompts, fewer RAG docs | Lower input tokens, faster prefill, lower cost | Missing evidence, lower answer quality |
+| Caching results or context | Fewer model calls or billable tokens when supported | Stale answers, cross-user data leaks if cache keys are wrong |
+| Streaming | Shorter wait until first visible content | E2E stays long; early tokens cannot be retracted if post-checks fail |
+| Batching and higher concurrency | Higher hardware throughput under load | Higher per-request queue wait/TTFT |
+| Quantization / smaller models | Lower memory or compute requirements in some setups | Quality drop on hard cases; must re-benchmark |
+| Autoscaling | Less idle waste, handles variable traffic | Cold starts, headroom cost, quota bottlenecks |
+| Output caps, structured output | Fewer tokens and simpler post-processing | Truncated details or broken JSON if capped too tightly |
+| Retries with backoff and circuit breaker | Better resilience to transient failures | Higher tail latency, higher billed tokens, extra endpoint pressure |
 
-Không có kỹ thuật nào mặc nhiên tốt trong mọi hệ thống. Kiểm tra lại trên cùng golden dataset và đường tải sau mỗi thay đổi; với tối ưu hạ tầng, so sánh **chất lượng và p95 tại cùng mức requests/second**, đồng thời báo cáo chi phí.
+No optimization is universally beneficial. Re-run the same golden dataset and load profile after every change; for infrastructure tuning, compare **quality and p95 at equal requests/second**, and report cost alongside.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-1. **Chỉ báo cáo độ trễ trung bình:** bỏ qua đuôi p95/p99 và những yêu cầu timeout.
-2. **So sánh đơn giá token mà không xét chất lượng:** mô hình rẻ hơn có thể tạo nhiều câu trả lời sai, retry hoặc escalation.
-3. **Chấm RAG chỉ bằng điểm câu trả lời:** bỏ qua lỗi truy xuất và tài liệu lỗi thời.
-4. **Đo bằng các prompt quá ngắn:** kết quả khác hẳn prompt sản xuất có lịch sử chat và tài liệu dài.
-5. **Không khóa phiên bản thí nghiệm:** làm kết quả không thể tái hiện hoặc không thể xác định nguyên nhân thay đổi.
-6. **Nhầm concurrency với requests/second:** đánh giá sai năng lực phục vụ và sizing GPU.
-7. **Quên chi phí ngoài model:** embedding, lưu trữ, dữ liệu truyền ra, log, instance nhàn rỗi và retry.
-8. **Dùng LLM judge như chân lý tuyệt đối:** chấm thiên lệch, kém ổn định và khó phát hiện vi phạm nghiệp vụ hiếm gặp.
-9. **Coi endpoint trả HTTP 200 là yêu cầu thành công:** có thể trả sai schema, thiếu trích dẫn hoặc nội dung không đạt.
-10. **Ghi log toàn bộ câu hỏi/số liệu nhạy cảm:** tăng rủi ro rò rỉ và chi phí quan sát; dùng mã tình huống, trace ID và dữ liệu được kiểm soát.
+1. **Reporting average latency only:** hides p95/p99 tails and timed-out requests.
+2. **Comparing token unit prices without quality:** a cheaper model can cause more wrong answers, retries, or human escalations.
+3. **Scoring RAG only by final answer score:** masks retrieval failures and stale documents.
+4. **Benchmarking with overly short prompts:** yields numbers unrelated to production prompts with history and long RAG context.
+5. **Failing to pin experiment versions:** makes results irreproducible and changes unattributable.
+6. **Confusing concurrency with requests/second:** leads to mis-sized serving capacity and GPUs.
+7. **Forgetting non-model costs:** embeddings, storage, egress, logging, idle instances, and retries.
+8. **Treating an LLM judge as ground truth:** biased, noisy, and weak at catching rare business violations.
+9. **Equating HTTP 200 with success:** payloads can fail schemas, omit citations, or give wrong guidance.
+10. **Logging raw sensitive queries/data:** increases leakage exposure and observability spend; log scenario IDs, trace IDs, and sanitized metadata instead.
 
-## 10. Checklist bàn giao cho nhóm phát triển và vận hành
+## 10. Handoff Checklist for Development and Operations
 
-Một báo cáo đánh giá suy luận đủ dùng để quyết định nên có:
+A decision-ready inference evaluation report should include:
 
-- **Ngữ cảnh:** nghiệp vụ, định nghĩa thành công, phân tầng dữ liệu, giới hạn an toàn và phiên bản golden dataset.
-- **Cấu hình:** loại phục vụ (Model Studio API hay PAI-EAS), model/version, prompt, retrieval, region, thông số tải, quota và loại instance nếu có.
-- **Chất lượng:** tỷ lệ hoàn tất đúng trên toàn bộ yêu cầu, các tiêu chí có căn cứ/schema, lỗi nghiêm trọng và ví dụ lỗi được ẩn dữ liệu nhạy cảm.
-- **Hiệu năng:** TTFT và E2E p50/p95/p99, throughput, concurrency, timeout/429/5xx, thời gian warm-up và phương pháp tính.
-- **Chi phí:** usage thực đo, đơn giá áp dụng tại thời điểm đo, khoản phí model và hạ tầng, cost/request, cost/correct answer, dự báo tải tháng và phần sai lệch với billing.
-- **Quyết định:** đạt/trượt từng ngưỡng, rủi ro còn tồn tại, hành động tối ưu tiếp theo, điều kiện rollout và rollback.
+- **Context:** business goal, success definition, data stratification, safety constraints, and golden dataset version.
+- **Configuration:** serving mode (Model Studio API vs. PAI-EAS), model/version, prompt, retrieval setup, region, load parameters, quotas, and instance types if applicable.
+- **Quality:** task success rate over all requests, groundedness/schema metrics, critical failures, and sanitized failure examples.
+- **Performance:** TTFT and E2E p50/p95/p99, throughput, concurrency, timeout/429/5xx rates, warm-up duration, and percentile method.
+- **Cost:** measured usage, unit prices at measurement time, model and infra charges, cost/request, cost/correct answer, monthly forecast, and billing reconciliation variance.
+- **Decision:** pass/fail per gate, residual risks, next optimization steps, and rollout/rollback criteria.
 
-**Bài tập thực hành:** chọn một endpoint suy luận Alibaba Cloud sẵn có trong môi trường học, xây 50–200 trường hợp kiểm thử tiếng Việt (gồm câu hỏi thiếu dữ liệu và câu hỏi RAG), đo ít nhất hai cấu hình prompt hoặc tài nguyên ở hai mức tải. Lập bảng task success, groundedness, TTFT p95, E2E p95, error rate và chi phí trên kết quả đúng. Giải thích vì sao chọn hoặc chưa chọn cấu hình nào theo ngưỡng đã công bố trước thí nghiệm.
+**Hands-on exercise:** pick an available Alibaba Cloud inference endpoint in your lab environment, construct 50–200 Vietnamese test cases (including missing-evidence and RAG cases), and measure at least two prompt or resource configurations at two load levels. Tabulate task success, groundedness, TTFT p95, E2E p95, error rate, and cost per correct outcome. Justify which configuration passes or fails the pre-declared thresholds.
 
-Khi hoàn tất bài tập, người học có thể đi từ **một phép gọi model chạy được** đến **một quy trình đánh giá có thể kiểm toán**, để tối ưu Alibaba Cloud dựa trên chất lượng thực, độ trễ người dùng và chi phí vận hành.
+By completing this exercise, learners progress from **a working model call** to **an auditable evaluation workflow**, enabling data-driven optimization on Alibaba Cloud across quality, user latency, and operational cost.

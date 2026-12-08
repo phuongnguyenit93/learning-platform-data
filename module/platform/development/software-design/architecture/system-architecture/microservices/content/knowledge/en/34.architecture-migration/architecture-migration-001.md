@@ -1,129 +1,129 @@
-# Khảo sát kiến trúc, cơ sở dữ liệu và luồng thay đổi hiện tại
+# Assessing the Current Architecture, Databases, and Change Flow
 
-## 1. Vì sao phải khảo sát trước khi chuyển đổi kiến trúc?
+## 1. Why Assess Before Migrating an Architecture?
 
-Khi một hệ thống microservices đã vận hành nhiều năm, sơ đồ kiến trúc ban đầu thường không còn phản ánh đầy đủ thực tế. Một service có thể đã được tách thêm worker, một database có thể đang được nhiều ứng dụng truy cập, một API cũ vẫn được sử dụng bởi consumer không ai nhớ, và một luồng thay đổi tưởng như chỉ deploy một service thực chất cần phối hợp nhiều nhóm.
+When a microservices system has been operating for several years, the initial architecture diagram often no longer reflects reality. A service may have had an extra worker split out, a database may be accessed by multiple applications, an old API may still be used by a consumer nobody remembers, and a change flow that seems to deploy only one service may actually require coordination across multiple teams.
 
-Nếu bắt đầu chuyển đổi từ sơ đồ cũ hoặc giả định của một vài cá nhân, nhóm có thể:
-- Bỏ sót dependency và làm gián đoạn luồng nghiệp vụ.
-- Tách service nhưng vô tình chuyển dữ liệu đang được nhiều ứng dụng cùng ghi.
-- Chọn sai ranh giới transaction hoặc aggregate.
-- Tạo migration không tương thích với phiên bản ứng dụng đang chạy.
-- Đánh giá thấp thời gian đồng bộ, cutover và rollback.
-- Làm mất khả năng truy vết vì log, event và dữ liệu không có định danh thống nhất.
-- Đưa thêm nền tảng hoặc công nghệ mới trong khi nguyên nhân chính nằm ở ownership, quy trình release hoặc dữ liệu.
+If migration starts from an outdated diagram or the assumptions of a few individuals, the team may:
+- Miss dependencies and disrupt business workflows.
+- Split a service while accidentally moving data that multiple applications write to concurrently.
+- Choose the wrong transaction or aggregate boundaries.
+- Create migrations incompatible with running application versions.
+- Underestimate synchronization, cutover, and rollback time.
+- Lose traceability because logs, events, and data lack unified identifiers.
+- Introduce new platforms or technologies when the root cause lies in ownership, release processes, or data.
 
-**Khảo sát kiến trúc hiện trạng (current-state architecture assessment)** là hoạt động thu thập, đối chiếu và mô tả bằng chứng về cách hệ thống đang được xây dựng, kết nối, lưu trữ, triển khai và thay đổi. Kết quả phải cho biết **điều gì đang tồn tại, nó hoạt động ra sao, ai sở hữu, rủi ro ở đâu và mức độ tin cậy của từng kết luận**.
+**Current-state architecture assessment** is the activity of collecting, cross-checking, and documenting evidence about how a system is currently built, connected, stored, deployed, and changed. The results must show **what exists, how it works, who owns it, where the risks are, and the confidence level of each conclusion**.
 
-Bài này tập trung ba lát cắt liên kết:
-1. **Kiến trúc:** thành phần, ranh giới service, giao tiếp, phụ thuộc, runtime và hạ tầng.
-2. **Cơ sở dữ liệu:** nguồn dữ liệu, schema, ownership, truy cập, transaction, migration, replication và backup.
-3. **Luồng thay đổi:** từ yêu cầu tới code, kiểm thử, phát hành, migration, triển khai, quan sát và xử lý rollback.
+This lesson focuses on three interconnected dimensions:
+1. **Architecture:** components, service boundaries, communication, dependencies, runtime, and infrastructure.
+2. **Databases:** data sources, schemas, ownership, access, transactions, migrations, replication, and backups.
+3. **Change flow:** from requirements to code, testing, release, migration, deployment, observability, and rollback handling.
 
-Khảo sát hiện trạng là nền tảng cho quyết định chuyển đổi, không phải bước hợp thức hóa một thiết kế mục tiêu đã chọn sẵn. Nhóm cần ghi nhận cả những điểm kiến trúc đang hoạt động tốt, các ngoại lệ có chủ đích và những khoảng trống chưa đủ bằng chứng.
+Current-state assessment is the foundation for migration decisions, not a step to rubber-stamp a pre-selected target design. The team should record architectural aspects that are already working well, intentional exceptions, and gaps where evidence is still insufficient.
 
-## 2. Mục tiêu và câu hỏi cần trả lời
+## 2. Goals and Questions to Answer
 
-Một cuộc khảo sát đủ tốt phải giúp người ra quyết định trả lời được:
+A sufficiently thorough assessment must help decision-makers answer:
 
-- Hệ thống phục vụ những năng lực nghiệp vụ nào và luồng nào quan trọng nhất?
-- Có những ứng dụng, service, worker, job, gateway và tài nguyên nào đang chạy?
-- Mỗi thành phần do ai sở hữu về code, dữ liệu, vận hành và quyết định thay đổi?
-- Service giao tiếp bằng HTTP, gRPC, event, file hay truy cập trực tiếp database?
-- Ranh giới service có khớp ownership dữ liệu và năng lực nghiệp vụ không?
-- Database nào là nguồn sự thật cho từng loại dữ liệu? Có bảng nào bị nhiều service cùng đọc/ghi?
-- Một giao dịch nghiệp vụ đi qua những database, broker và external provider nào?
-- Thay đổi schema, API, event và cấu hình được phát hành theo thứ tự nào?
-- Có thể deploy độc lập, rollback độc lập và phục hồi dữ liệu tới mức nào?
-- Điểm nghẽn, rủi ro bảo mật, vận hành, hiệu năng và tổ chức nằm ở đâu?
-- Kết luận nào đã được xác minh, kết luận nào chỉ là giả thuyết?
+- What business capabilities does the system serve, and which flows are the most critical?
+- What applications, services, workers, jobs, gateways, and resources are currently running?
+- Who owns each component for code, data, operations, and change decisions?
+- Do services communicate via HTTP, gRPC, events, files, or direct database access?
+- Do service boundaries align with data ownership and business capabilities?
+- Which database is the source of truth for each type of data? Are any tables read/written by multiple services?
+- Which databases, brokers, and external providers does a business transaction pass through?
+- In what order are schema, API, event, and configuration changes released?
+- To what extent can components be independently deployed, independently rolled back, and data recovered?
+- Where do bottlenecks as well as security, operational, performance, and organizational risks lie?
+- Which conclusions have been verified, and which are merely hypotheses?
 
-Nên xác định rõ **phạm vi khảo sát** trước khi thu thập. Ví dụ, khảo sát toàn bộ nền tảng commerce có thể quá rộng; đợt đầu có thể giới hạn vào luồng checkout từ lúc người dùng xác nhận giỏ hàng đến lúc đơn được tạo, thanh toán và giữ tồn kho. Phạm vi cần ghi rõ hệ thống, môi trường, khoảng thời gian dữ liệu và những thành phần ngoài phạm vi.
+The **assessment scope** should be clearly defined before collecting data. For example, assessing an entire commerce platform may be too broad; the first phase might be limited to the checkout flow from the moment a user confirms the cart until the order is created, paid, and inventory is reserved. The scope must specify systems, environments, data time ranges, and out-of-scope components.
 
-## 3. Nguyên tắc khảo sát dựa trên bằng chứng
+## 3. Evidence-Based Assessment Principles
 
-### 3.1. Phân biệt kiến trúc được khai báo và kiến trúc đang chạy
+### 3.1. Distinguish Declared Architecture from Running Architecture
 
-Có ít nhất bốn loại bằng chứng:
+There are at least four types of evidence:
 
-| Loại bằng chứng | Ví dụ | Điều nó chứng minh |
+| Evidence type | Examples | What it proves |
 | --- | --- | --- |
-| Khai báo | README, C4 diagram, ADR, API spec | Thiết kế hoặc ý định được ghi lại |
-| Mã nguồn | Repository, dependency, SQL, config | Hành vi được triển khai trong code |
-| Runtime | Trace, network flow, Kubernetes, DB sessions | Những gì đang thực sự chạy trong thời điểm quan sát |
-| Vận hành | Pipeline, incident, change ticket, runbook | Cách hệ thống được thay đổi và xử lý trong thực tế |
+| Declared | README, C4 diagram, ADR, API spec | Documented design or intent |
+| Source code | Repository, dependencies, SQL, config | Behavior implemented in code |
+| Runtime | Traces, network flows, Kubernetes, DB sessions | What is actually running at the time of observation |
+| Operational | Pipelines, incidents, change tickets, runbooks | How the system is changed and handled in practice |
 
-Một sơ đồ nói order-service chỉ gọi inventory-service chưa đủ nếu trace cho thấy order-service còn query trực tiếp bảng inventory. Một file OpenAPI có thể cũ hơn endpoint production. Một pipeline có bước migration chưa chắc mọi lần deploy đều chạy theo cùng đường.
+A diagram stating that order-service only calls inventory-service is not enough if traces show order-service also directly queries the inventory table. An OpenAPI file may be older than the production endpoint. A pipeline containing a migration step does not guarantee every deployment follows the same path.
 
-Khi các nguồn khác nhau, ghi nhận discrepancy thay vì tự chọn nguồn thuận tiện. Cần nêu thời điểm quan sát, môi trường và cách xác minh.
+When sources differ, record the discrepancy instead of arbitrarily picking the convenient source. State the observation timestamp, environment, and verification method.
 
-### 3.2. Không suy luận từ tên gọi
+### 3.2. Do Not Infer from Names
 
-Tên `customer-service` không chứng minh service sở hữu dữ liệu khách hàng. Tên `shared-db` không chứng minh database được dùng chung đúng thiết kế. Một repository có thể chứa nhiều deployable unit; một deployment có thể chạy nhiều process hoặc sidecar.
+The name `customer-service` does not prove the service owns customer data. The name `shared-db` does not prove the database is shared by design. One repository can contain multiple deployable units; one deployment can run multiple processes or sidecars.
 
-Phải xác minh qua code, schema, query, deployment và người chịu trách nhiệm.
+Everything must be verified through code, schemas, queries, deployments, and accountable owners.
 
-### 3.3. Không biến khảo sát thành thiết kế lại
+### 3.3. Do Not Turn Assessment into Redesign
 
-Trong giai đoạn hiện trạng, mục tiêu là mô tả **đang có gì và vấn đề được chứng minh ở đâu**. Có thể ghi nhận phương án tiềm năng hoặc câu hỏi cần quyết định, nhưng không âm thầm thay kiến trúc, schema hay quy trình đang chạy. Việc thay đổi production trong lúc khảo sát có thể làm mất baseline và tăng rủi ro.
+During the current-state phase, the goal is to describe **what exists and where problems are proven**. Potential options or open decisions can be noted, but do not silently change running architecture, schemas, or processes. Modifying production during assessment can invalidate the baseline and increase risk.
 
-### 3.4. Ghi độ tin cậy và khoảng trống
+### 3.4. Record Confidence Levels and Gaps
 
-Mỗi kết luận nên có:
-- Bằng chứng và nguồn.
-- Môi trường/phạm vi quan sát.
-- Ngày hoặc commit/release được kiểm tra.
-- Người xác nhận nếu cần.
-- Mức độ tin cậy: đã xác minh, có bằng chứng một phần, giả thuyết, chưa biết.
-- Tác động nếu giả thuyết sai.
-- Bước tiếp theo để xác minh.
+Each conclusion should include:
+- Evidence and source.
+- Observed environment/scope.
+- Date or commit/release inspected.
+- Confirmer if applicable.
+- Confidence level: verified, partially evidenced, hypothesis, unknown.
+- Impact if the hypothesis is wrong.
+- Next steps to verify.
 
-Không dùng từ “chắc chắn” cho một kết luận chỉ dựa trên một lần grep code hoặc một cuộc phỏng vấn.
+Do not use the word "certain" for a conclusion based solely on a single code grep or a single interview.
 
-## 4. Xác định phạm vi nghiệp vụ và luồng quan trọng
+## 4. Define Business Scope and Critical Flows
 
-Bắt đầu từ **business capability** và hành trình người dùng thay vì chỉ liệt kê repository. Ví dụ một nền tảng thương mại điện tử có:
-- Tìm kiếm và xem sản phẩm.
-- Quản lý giá và khuyến mãi.
-- Giỏ hàng và checkout.
-- Đặt giữ tồn kho.
-- Thanh toán.
-- Xử lý đơn, giao hàng và hoàn tiền.
-- Thông báo.
-- Đối soát và báo cáo.
+Start from **business capabilities** and user journeys rather than merely listing repositories. For example, an e-commerce platform includes:
+- Product search and browsing.
+- Pricing and promotion management.
+- Cart and checkout.
+- Inventory reservation.
+- Payment.
+- Order processing, shipping, and refunds.
+- Notifications.
+- Reconciliation and reporting.
 
-Chọn các luồng đại diện theo mức độ quan trọng, tần suất và rủi ro. Một luồng checkout có thể bao gồm nhiều synchronous call và event bất đồng bộ; một luồng báo cáo có thể là batch job chạy hàng đêm. Khảo sát chỉ một API CRUD sẽ không phát hiện được coupling qua event, job hoặc dữ liệu dẫn xuất.
+Select representative flows by criticality, frequency, and risk. A checkout flow may involve multiple synchronous calls and asynchronous events; a reporting flow may be a nightly batch job. Assessing only a single CRUD API will miss coupling through events, jobs, or derived data.
 
-### 4.1. Xác định điểm bắt đầu và kết thúc
+### 4.1. Define Start and End Points
 
-Với từng luồng, ghi:
-- Actor hoặc hệ thống khởi phát.
-- Request/event đầu tiên.
-- Kết quả nghiệp vụ được coi là hoàn thành.
-- Các trạng thái trung gian.
-- Side effects như charge payment, reserve stock, send notification.
-- Điều kiện thất bại, retry và compensation.
-- SLI/SLO liên quan nếu đã có.
+For each flow, record:
+- Initiating actor or system.
+- First request/event.
+- Business outcome considered complete.
+- Intermediate states.
+- Side effects such as charging payment, reserving stock, or sending notifications.
+- Failure conditions, retries, and compensation.
+- Relevant SLI/SLOs if already defined.
 
-Ví dụ `POST /checkout` trả HTTP 202 chưa chắc đơn đã hoàn tất. Cần theo dõi tới trạng thái order được tạo, payment được xác nhận hoặc saga kết thúc theo định nghĩa nghiệp vụ.
+For instance, `POST /checkout` returning HTTP 202 does not mean the order is complete. It must be traced until the order is created, payment is confirmed, or the saga completes according to the business definition.
 
-### 4.2. Chọn luồng theo rủi ro
+### 4.2. Select Flows by Risk
 
-Ưu tiên khảo sát:
-- Luồng tạo/ghi dữ liệu quan trọng.
-- Luồng có thanh toán, quyền truy cập hoặc dữ liệu nhạy cảm.
-- Luồng có nhiều service và external provider.
-- Luồng thường xuyên xảy ra incident.
-- Luồng có deploy/migration phức tạp.
-- Luồng mà nhóm đang dự định tách hoặc thay thế.
+Prioritize assessing:
+- Flows that create/write critical data.
+- Flows involving payments, access permissions, or sensitive data.
+- Flows spanning many services and external providers.
+- Flows with frequent incidents.
+- Flows with complex deployments/migrations.
+- Flows the team plans to split or replace.
 
-Không nhất thiết khảo sát mọi edge case ngay trong đợt đầu. Hãy ghi phạm vi coverage để tránh người đọc hiểu nhầm một vài luồng đã đại diện toàn hệ thống.
+It is not necessary to assess every edge case in the first pass. Document coverage boundaries so readers do not mistake a few flows for the entire system.
 
-## 5. Kiểm kê thành phần kỹ thuật
+## 5. Technical Component Inventory
 
-Một inventory hữu ích bao gồm:
+A useful inventory includes:
 
-| Nhóm | Đối tượng cần tìm | Thông tin cần ghi |
+| Category | Objects to find | Information to record |
 | --- | --- | --- |
 | Entry point | Web/mobile API, gateway, ingress, webhook | Owner, route, auth, traffic, environment |
 | Service | HTTP/gRPC application, worker | Purpose, repository, runtime, team, deployment |
@@ -135,44 +135,44 @@ Một inventory hữu ích bao gồm:
 | Delivery | CI, CD, registry, GitOps | Build, test, release, migration, rollback |
 | Observability | Logs, metrics, traces, alerting | Coverage, retention, owner, dashboard |
 
-Mỗi đối tượng nên có định danh ổn định và trạng thái lifecycle. Ghi rõ môi trường: dev/test/staging/production, region, cluster, namespace. Tránh gộp mọi deployment của cùng service thành một record không thể phân biệt.
+Each object should have a stable identifier and lifecycle status. Specify the environment: dev/test/staging/production, region, cluster, namespace. Avoid collapsing all deployments of the same service into a single indistinguishable record.
 
-### 5.1. Tìm từ nhiều nguồn
+### 5.1. Discover from Multiple Sources
 
-- SCM/repository inventory và build files.
-- Dockerfile, Helm chart, Kubernetes manifest, Terraform/IaC.
-- CI/CD pipeline và release history.
-- API gateway routes, service mesh, DNS và network policy.
-- Database catalog, schema, grants, query logs.
+- SCM/repository inventory and build files.
+- Dockerfiles, Helm charts, Kubernetes manifests, Terraform/IaC.
+- CI/CD pipelines and release history.
+- API gateway routes, service mesh, DNS, and network policies.
+- Database catalogs, schemas, grants, query logs.
 - Broker topics, consumer groups, schema registry.
-- Observability dashboards, traces, alerts và incidents.
-- Team directory, on-call schedule, ownership catalog.
-- Phỏng vấn service owner, platform, DBA, SRE và product.
+- Observability dashboards, traces, alerts, and incidents.
+- Team directory, on-call schedules, ownership catalog.
+- Interviews with service owners, platform, DBA, SRE, and product.
 
-Không nên dùng một nguồn đơn lẻ làm toàn bộ inventory. Runtime inventory có thể thấy workload tạm thời nhưng thiếu business purpose; repository scan có thể thấy service đã retired.
+Do not use a single source for the entire inventory. Runtime inventory may show temporary workloads while missing business purpose; repository scans may show retired services.
 
-## 6. Vẽ bản đồ kiến trúc hiện trạng
+## 6. Map the Current-State Architecture
 
-Dùng nhiều mức trừu tượng thay vì một sơ đồ quá lớn.
+Use multiple levels of abstraction instead of one massive diagram.
 
-### 6.1. System context
+### 6.1. System Context
 
-Thể hiện:
-- Người dùng/actor.
-- Hệ thống đang khảo sát.
+Show:
+- Users/actors.
+- The system under assessment.
 - External systems/providers.
-- Các trust boundary quan trọng.
-- Luồng dữ liệu/hoạt động nghiệp vụ ở mức tổng quát.
+- Key trust boundaries.
+- High-level data/business activity flows.
 
-### 6.2. Container/component view
+### 6.2. Container/Component View
 
-Thể hiện application/service, worker, gateway, database, broker, cache và các đường giao tiếp. Ghi protocol, hướng gọi, sync/async và môi trường.
+Show applications/services, workers, gateways, databases, brokers, caches, and communication paths. Indicate protocol, call direction, sync/async, and environment.
 
-### 6.3. Deployment/runtime view
+### 6.3. Deployment/Runtime View
 
-Thể hiện cluster, region, namespace, replica, load balancer, database topology và shared infrastructure. Phân biệt logical component với deployment cụ thể.
+Show clusters, regions, namespaces, replicas, load balancers, database topology, and shared infrastructure. Distinguish logical components from concrete deployments.
 
-Ví dụ sơ đồ hiện trạng minh họa:
+Example illustrative current-state diagram:
 
 ~~~mermaid
 flowchart LR
@@ -188,68 +188,68 @@ flowchart LR
     N --> X[Email/SMS provider]
 ~~~
 
-Sơ đồ này chỉ là mẫu, không phải khẳng định về hệ thống thực. Khi khảo sát, mỗi mũi tên cần có bằng chứng: route config, code call, trace, event schema hoặc owner xác nhận.
+This diagram is only a template, not an assertion about a real system. During assessment, every arrow must have evidence: route config, code call, trace, event schema, or owner confirmation.
 
-### 6.4. Ghi rõ điểm không biết
+### 6.4. Explicitly Mark Unknowns
 
-Nếu chưa xác định được một kết nối, có thể vẽ nét đứt và ghi `unverified`. Không lấp khoảng trống bằng một mũi tên suy đoán chỉ để sơ đồ trông hoàn chỉnh.
+If a connection has not been verified, draw a dashed line and label it `unverified`. Do not fill gaps with speculative arrows just to make the diagram look complete.
 
-### 6.5. Định nghĩa notation thống nhất
+### 6.5. Define a Consistent Notation
 
-Ví dụ:
-- Mũi tên liền: synchronous call.
-- Mũi tên đứt: event/message.
-- Viền đôi: external provider.
-- Hình trụ: datastore.
-- Nhãn màu/legend: production, staging, shared platform.
-- Dấu hỏi: dependency chưa xác minh.
+For example:
+- Solid arrow: synchronous call.
+- Dashed arrow: event/message.
+- Double border: external provider.
+- Cylinder: datastore.
+- Color labels/legend: production, staging, shared platform.
+- Question mark: unverified dependency.
 
-Legend phải giải thích rõ; không dựa vào màu đơn lẻ vì tài liệu có thể được in hoặc xem ở chế độ không màu.
+The legend must be clear; do not rely solely on color because documentation may be printed or viewed in monochrome.
 
-## 7. Khảo sát ranh giới microservice và ownership
+## 7. Assess Microservice Boundaries and Ownership
 
-Ranh giới service hiện tại có thể dựa trên domain, team, lịch sử tách monolith hoặc giới hạn kỹ thuật. Cần xác minh bằng dữ liệu và hành vi.
+Current service boundaries may be based on domain, team, monolith-splitting history, or technical constraints. They must be verified against data and behavior.
 
-Với mỗi service, ghi:
-- Business capability và các use case chính.
-- Aggregate/entity nó sở hữu.
-- Bảng/database mà nó ghi.
-- API/event nó cung cấp và tiêu thụ.
-- Những service có quyền gọi hoặc truy vấn dữ liệu.
-- Team chịu trách nhiệm code, schema và production.
-- Điều kiện release và dependency bắt buộc.
-- Các chức năng có thể degrade khi dependency lỗi.
+For each service, record:
+- Business capabilities and main use cases.
+- Aggregates/entities it owns.
+- Tables/databases it writes to.
+- APIs/events it provides and consumes.
+- Services permitted to call or query its data.
+- Team responsible for code, schema, and production.
+- Release conditions and mandatory dependencies.
+- Features that can degrade when dependencies fail.
 
-### 7.1. Dấu hiệu ranh giới chưa rõ
+### 7.1. Signs of Unclear Boundaries
 
-- Nhiều service cùng ghi một bảng nghiệp vụ.
-- Service gọi trực tiếp database của service khác.
-- Một service chỉ là proxy không có ownership hoặc logic rõ.
-- Deploy một service buộc phải deploy nhiều consumer cùng lúc.
-- Một schema change yêu cầu chỉnh nhiều repository.
-- Logic nghiệp vụ được sao chép ở nhiều nơi và cho kết quả khác nhau.
-- Team không xác định được ai chịu trách nhiệm cuối cùng khi dữ liệu sai.
-- Shared library chứa domain logic thay đổi thường xuyên, tạo coupling release.
+- Multiple services write to the same business table.
+- A service directly accesses another service's database.
+- A service acts merely as a proxy without clear ownership or logic.
+- Deploying one service forces deploying multiple consumers simultaneously.
+- A schema change requires editing multiple repositories.
+- Business logic is duplicated across places and yields inconsistent results.
+- Teams cannot determine who bears final accountability when data is wrong.
+- A shared library contains frequently changing domain logic, creating release coupling.
 
-Đây là dấu hiệu cần điều tra, không phải kết luận tự động rằng service phải được gộp hoặc tách. Có thể tồn tại lý do hợp lệ như read model, migration tạm thời hoặc bounded context được chia sẻ theo hợp đồng.
+These are signals to investigate, not automatic conclusions that services must be merged or split. Valid reasons may exist, such as read models, temporary migrations, or contractually shared bounded contexts.
 
-### 7.2. Ma trận service–data ownership
+### 7.2. Service–Data Ownership Matrix
 
-| Service | Database/schema | Read | Write | Owner dữ liệu | Ghi chú |
+| Service | Database/schema | Read | Write | Data owner | Notes |
 | --- | --- | --- | --- | --- | --- |
-| order-service | orders | Có | Có | Order team | Nguồn sự thật đơn hàng |
-| checkout-service | orders | Có | Có? | Chưa rõ | Cần xác minh quyền ghi |
-| reporting-worker | orders replica | Có | Không | Order team | Read-only/reporting |
-| payment-service | payments | Có | Có | Payment team | Độc lập với order DB |
+| order-service | orders | Yes | Yes | Order team | Order source of truth |
+| checkout-service | orders | Yes | Yes? | Unclear | Need to verify write permissions |
+| reporting-worker | orders replica | Yes | No | Order team | Read-only/reporting |
+| payment-service | payments | Yes | Yes | Payment team | Independent of order DB |
 
-Các dòng trên chỉ là ví dụ minh họa. Khi khảo sát thật, cần kiểm tra DB grants, query logs, stored procedures, ORM mappings và code path. Bảng mapping này thường phát hiện coupling dữ liệu rõ hơn một sơ đồ service thuần túy.
+The rows above are illustrative examples only. In a real assessment, check DB grants, query logs, stored procedures, ORM mappings, and code paths. This mapping table often reveals data coupling more clearly than a pure service diagram.
 
-## 8. Khảo sát giao tiếp và dependency
+## 8. Assess Communication and Dependencies
 
-### 8.1. Synchronous communication
+### 8.1. Synchronous Communication
 
-Với HTTP/gRPC, ghi:
-- Caller và callee.
+For HTTP/gRPC, record:
+- Caller and callee.
 - API/operation.
 - AuthN/AuthZ.
 - Timeout/deadline.
@@ -257,219 +257,219 @@ Với HTTP/gRPC, ghi:
 - Payload/response size.
 - Traffic rate, p95/p99, error rate.
 - Version compatibility.
-- Criticality: bắt buộc hay tùy chọn.
+- Criticality: mandatory or optional.
 - Fallback/degraded behavior.
 
-Một call có thể nằm trong critical path checkout dù chỉ mất 20 ms ở baseline; nếu nó fail thì toàn giao dịch không hoàn tất. Cần phân biệt latency trung bình và tail latency, đồng thời xem retry amplification.
+A call may lie on the checkout critical path even if its baseline takes only 20 ms; if it fails, the entire transaction cannot complete. Distinguish average latency from tail latency, and examine retry amplification.
 
-### 8.2. Asynchronous communication
+### 8.2. Asynchronous Communication
 
-Với broker/event, ghi:
-- Producer và owner event.
-- Topic/queue, partition, retention.
-- Schema/version và compatibility policy.
-- Consumer group và owner.
+For brokers/events, record:
+- Producer and event owner.
+- Topic/queue, partitions, retention.
+- Schema/version and compatibility policy.
+- Consumer group and owner.
 - Delivery semantics, retry, DLQ.
-- Ordering scope và idempotency.
+- Ordering scope and idempotency.
 - Consumer lag, processing time, event age.
 - Replay/backfill process.
-- Data classification và retention.
+- Data classification and retention.
 
-Event được publish không đồng nghĩa consumer đã xử lý. Luồng nghiệp vụ có thể kết thúc sau một event chain; cần xác định điều kiện hoàn tất và khả năng đối soát.
+Publishing an event does not mean consumers have processed it. A business flow may conclude after an event chain; completion conditions and reconciliation capabilities must be identified.
 
-### 8.3. Hidden coupling
+### 8.3. Hidden Coupling
 
-Một số coupling không hiện rõ trong API graph:
-- Dùng chung database schema.
-- Dùng chung Redis key namespace.
-- Cùng ghi object storage prefix.
-- Cùng đọc một topic nhưng không có contract.
-- Dùng chung config table hoặc feature flag.
-- Dùng chung IAM role/secret.
-- Chia sẻ library có logic nghiệp vụ.
-- Dùng chung batch file hoặc SFTP.
-- Trigger nhau qua cron/job scheduler.
+Some coupling does not appear in the API graph:
+- Shared database schemas.
+- Shared Redis key namespaces.
+- Shared object storage prefixes for writes.
+- Consuming the same topic without a contract.
+- Shared config tables or feature flags.
+- Shared IAM roles/secrets.
+- Shared libraries containing business logic.
+- Shared batch files or SFTP.
+- Triggering each other via cron/job schedulers.
 
-Khảo sát phải bao gồm các đường này, vì tách API mà bỏ sót data/event/identity coupling sẽ không tạo được tính độc lập.
+The assessment must cover these paths, because decoupling APIs while missing data/event/identity coupling will not achieve independence.
 
-## 9. Khảo sát cơ sở dữ liệu: inventory trước, đánh giá sau
+## 9. Assess Databases: Inventory First, Evaluate Later
 
-Với mỗi database hoặc datastore, lập hồ sơ:
-- Engine và version.
+For each database or datastore, build a profile:
+- Engine and version.
 - Environment/region/cluster/instance.
-- Database/schema/table count và dung lượng.
-- Owner kỹ thuật và owner nghiệp vụ.
+- Database/schema/table count and storage size.
+- Technical owner and business owner.
 - Data classification, residency, retention.
-- Read/write client và service account.
-- Connection pool, max connection, workload.
+- Read/write clients and service accounts.
+- Connection pools, max connections, workload.
 - Backup, PITR, replication, failover.
-- Migration tool và schema version.
-- Encryption, key management và access audit.
-- Monitoring, slow query, lock/deadlock.
-- Restore/DR test và kết quả gần nhất.
+- Migration tool and schema version.
+- Encryption, key management, and access audit.
+- Monitoring, slow queries, locks/deadlocks.
+- Restore/DR test and most recent result.
 
-Đừng chỉ liệt kê database server. Một service có thể dùng nhiều schema, read replica, Redis, search index và object storage; một database cluster có thể chứa dữ liệu của nhiều bounded context.
+Do not just list database servers. One service may use multiple schemas, read replicas, Redis, search indices, and object storage; one database cluster may hold data from multiple bounded contexts.
 
-### 9.1. Phân loại datastore
+### 9.1. Datastore Classification
 
-| Loại | Mục đích thường gặp | Điều cần khảo sát |
+| Type | Common purpose | What to assess |
 | --- | --- | --- |
-| Relational DB | Transaction và quan hệ dữ liệu | Schema, FK, isolation, locks, migrations |
-| Document DB | Aggregate/document linh hoạt | Document ownership, indexes, consistency |
-| Key-value/cache | Cache, session, lookup | TTL, invalidation, persistence, key ownership |
-| Search engine | Full-text, filtering | Source data, indexing lag, reindex |
-| Message broker | Event/job | Retention, ordering, replay, consumer offsets |
-| Object storage | File, artifact, export | Access, lifecycle, versioning, backup |
-| Data warehouse | Analytics/report | ETL lineage, freshness, cross-domain access |
-| Vector store | Embedding/retrieval | Tenant filter, provenance, deletion, rebuild |
+| Relational DB | Transactions and relational data | Schema, FKs, isolation, locks, migrations |
+| Document DB | Flexible aggregates/documents | Document ownership, indexes, consistency |
+| Key-value/cache | Caching, sessions, lookups | TTL, invalidation, persistence, key ownership |
+| Search engine | Full-text, filtering | Source data, indexing lag, reindexing |
+| Message broker | Events/jobs | Retention, ordering, replay, consumer offsets |
+| Object storage | Files, artifacts, exports | Access, lifecycle, versioning, backup |
+| Data warehouse | Analytics/reporting | ETL lineage, freshness, cross-domain access |
+| Vector store | Embeddings/retrieval | Tenant filtering, provenance, deletion, rebuild |
 
-### 9.2. Phân biệt nguồn sự thật và bản sao dẫn xuất
+### 9.2. Distinguish Source of Truth from Derived Copies
 
-Với mỗi loại dữ liệu, ghi:
+For each data type, record:
 - System of record.
-- Read replica.
-- Cache.
-- Search projection.
-- Analytics copy.
-- Event log.
-- Export/backup.
+- Read replicas.
+- Caches.
+- Search projections.
+- Analytics copies.
+- Event logs.
+- Exports/backups.
 
-Một bản search index có thể là read model được tái tạo từ source; một file export có thể trở thành dữ liệu lưu trữ có nghĩa vụ retention. Không gán mọi bản sao là “cache có thể xóa” nếu có quy trình nghiệp vụ đang dựa vào nó.
+A search index may be a read model rebuilt from the source; an export file may become stored data with retention obligations. Do not label every copy a "deletable cache" if business processes depend on it.
 
-## 10. Đọc schema và quan hệ dữ liệu
+## 10. Reading Schemas and Data Relationships
 
-Khảo sát schema nhằm hiểu **mô hình nghiệp vụ được lưu như thế nào** và service nào có quyền thay đổi.
+Schema assessment aims to understand **how the business model is stored** and which services have the authority to modify it.
 
-### 10.1. Entity, key và quan hệ
+### 10.1. Entities, Keys, and Relationships
 
-Với từng bảng quan trọng, ghi:
-- Primary key và loại định danh.
-- Foreign keys và quan hệ.
+For each important table, record:
+- Primary key and identifier type.
+- Foreign keys and relationships.
 - Unique constraints.
 - Nullable/default/check constraints.
-- Index và partition.
+- Indexes and partitions.
 - Created/updated timestamps, version columns.
-- Soft-delete/status/lifecycle.
-- Tenant/customer scope nếu multi-tenant.
-- Data classification và retention.
+- Soft-delete/status/lifecycle columns.
+- Tenant/customer scope if multi-tenant.
+- Data classification and retention.
 
-Không nên chỉ lấy ERD tự động rồi kết luận. Cần đối chiếu schema với query thật và logic application. Một foreign key có thể không tồn tại dù code giả định quan hệ; một cột `status` có thể chứa nhiều giá trị không được tài liệu hóa.
+Do not draw conclusions solely from an auto-generated ERD. Cross-check the schema against actual queries and application logic. A foreign key may not exist even though code assumes the relationship; a `status` column may hold undocumented values.
 
-### 10.2. Composite key và ownership
+### 10.2. Composite Keys and Ownership
 
-Nếu dữ liệu multi-tenant, cần xác định tenant key có nằm trong PK/FK/index hay chỉ ở application layer. Nếu order của tenant A có thể tham chiếu customer tenant B do thiếu composite constraint, đó là rủi ro dữ liệu và authorization.
+If data is multi-tenant, determine whether the tenant key is included in PK/FK/indexes or enforced only at the application layer. If an order from tenant A can reference a customer from tenant B due to missing composite constraints, that is both a data integrity and authorization risk.
 
-### 10.3. Denormalization và dữ liệu lặp
+### 10.3. Denormalization and Duplicated Data
 
-Ghi nhận:
-- Field được copy từ service khác.
-- Snapshot dữ liệu tại thời điểm transaction.
-- Counter/materialized aggregate.
-- Search document.
-- Cache value.
-- Event payload chứa projection.
-- Quy trình đồng bộ và phát hiện drift.
+Record:
+- Fields copied from other services.
+- Data snapshots taken at transaction time.
+- Counters/materialized aggregates.
+- Search documents.
+- Cache values.
+- Event payloads containing projections.
+- Synchronization and drift-detection processes.
 
-Dữ liệu lặp không mặc định sai. Snapshot giá tại thời điểm đặt hàng là cần thiết để giữ lịch sử giao dịch; vấn đề là ai chịu trách nhiệm và quy tắc cập nhật/đối soát có rõ không.
+Duplicated data is not inherently wrong. A price snapshot at order placement is necessary to preserve transaction history; the question is who is responsible and whether update/reconciliation rules are clear.
 
-### 10.4. Constraints và integrity
+### 10.4. Constraints and Integrity
 
-Đánh giá xem tính toàn vẹn được enforce ở đâu:
+Evaluate where integrity is enforced:
 - Database constraints.
 - Application validation.
 - Domain event contracts.
 - Batch reconciliation.
 - Manual operations.
 
-Nếu mọi ràng buộc chỉ nằm ở application code nhưng nhiều service cùng ghi DB, khả năng dữ liệu sai tăng. Nếu constraints quá chặt làm migration online khó, cần ghi nhận trade-off và phương án triển khai, không tùy tiện bỏ constraint.
+If all constraints live only in application code while multiple services write to the DB, the risk of data corruption increases. If overly tight constraints complicate online migrations, document the trade-off and rollout plan rather than arbitrarily dropping constraints.
 
-## 11. Khảo sát query và workload
+## 11. Assess Queries and Workloads
 
-Schema đẹp chưa chứng minh database đáp ứng tải. Cần chọn các query trọng yếu theo business flow:
-- Query có traffic cao.
-- Query latency p95/p99 lớn.
-- Query có nhiều rows scanned hoặc sort.
-- Query chạy trong transaction dài.
-- Query thường xuyên timeout/lock.
-- Query báo cáo hoặc batch có thể gây noisy neighbor.
-- Query được gọi qua nhiều service.
+A clean schema does not prove the database can handle the load. Select critical queries by business flow:
+- High-traffic queries.
+- Queries with high p95/p99 latency.
+- Queries scanning or sorting many rows.
+- Queries running inside long transactions.
+- Queries frequently timing out or locking.
+- Reporting or batch queries that may cause noisy neighbor effects.
+- Queries invoked across multiple services.
 
-Thu thập:
-- Execution plan và index usage.
-- Rows estimated vs actual.
-- Buffer/cache hit và disk reads.
-- CPU, I/O, lock wait.
-- Connection pool active/idle/pending.
+Collect:
+- Execution plans and index usage.
+- Estimated vs. actual rows.
+- Buffer/cache hits and disk reads.
+- CPU, I/O, lock waits.
+- Active/idle/pending connection pool stats.
 - Transaction duration.
-- Deadlock/retry.
-- Query frequency và thời điểm peak.
-- Payload size và pagination.
+- Deadlocks/retries.
+- Query frequency and peak windows.
+- Payload size and pagination.
 
-Không chạy truy vấn khám phá nặng trên production mà chưa đánh giá tác động và quyền. Dùng read replica, snapshot hoặc query plan an toàn khi phù hợp. Nếu cần EXPLAIN ANALYZE có thực thi query, phải hiểu side effect và resource cost; không dùng trên câu lệnh ghi tùy tiện.
+Do not run heavy exploratory queries on production without assessing impact and permissions. Use read replicas, snapshots, or safe query plans where appropriate. If `EXPLAIN ANALYZE` executes the query, understand its side effects and resource costs; never run it arbitrarily on write statements.
 
-### 11.1. Phân biệt nguyên nhân chậm
+### 11.1. Distinguish Causes of Slowness
 
-| Triệu chứng | Hướng điều tra |
+| Symptom | Investigation direction |
 | --- | --- |
-| DB CPU cao | Query plan, scans, joins, concurrency, missing/unused index |
-| Connection pending tăng | Pool sizing, leak, transaction dài, DB connection cap |
-| Lock wait cao | Transaction overlap, hot row, DDL, lock ordering |
-| I/O latency cao | Storage, checkpoint, index bloat, large scans |
-| Query nhanh nhưng API chậm | Network, thread pool, serialization, downstream calls |
-| Replica lag tăng | Write rate, replication bandwidth, long transactions |
-| Storage tăng nhanh | Retention, indexes, duplicated data, audit/log volume |
+| High DB CPU | Query plans, scans, joins, concurrency, missing/unused indexes |
+| Rising pending connections | Pool sizing, leaks, long transactions, DB connection caps |
+| High lock waits | Transaction overlap, hot rows, DDL, lock ordering |
+| High I/O latency | Storage, checkpoints, index bloat, large scans |
+| Fast queries but slow API | Network, thread pools, serialization, downstream calls |
+| Rising replica lag | Write rate, replication bandwidth, long transactions |
+| Rapid storage growth | Retention, indexes, duplicated data, audit/log volume |
 
-Không điều chỉnh pool size hoặc thêm index chỉ dựa vào một panel. Cần liên kết trace/API và DB metrics để xác định bottleneck thực.
+Do not tune pool sizes or add indexes based on a single dashboard panel. Correlate API traces with DB metrics to identify the real bottleneck.
 
-## 12. Transaction boundary và tính nhất quán dữ liệu
+## 12. Transaction Boundaries and Data Consistency
 
-Một giao dịch nghiệp vụ có thể ghi vào nhiều bảng trong một database, hoặc đi qua nhiều service/database. Khảo sát cần ghi rõ:
-- Transaction bắt đầu/kết thúc ở đâu.
-- Isolation level và locking strategy.
-- Có optimistic/pessimistic concurrency không.
-- Idempotency key được dùng ở bước nào.
-- Outbox/inbox có tồn tại không.
-- Có distributed transaction/2PC không.
-- Saga/compensation được thiết kế ra sao.
-- Khi một bước thất bại, state nào đã commit và state nào chưa.
+A business transaction may write to multiple tables in one database, or span multiple services/databases. The assessment must explicitly record:
+- Where transactions start and end.
+- Isolation levels and locking strategies.
+- Whether optimistic/pessimistic concurrency is used.
+- At which steps idempotency keys are used.
+- Whether outbox/inbox patterns exist.
+- Whether distributed transactions/2PC are used.
+- How sagas/compensation are designed.
+- When a step fails, which state is committed and which is not.
 
-### 12.1. Ví dụ checkout
+### 12.1. Checkout Example
 
 ~~~text
 Client
   → checkout-service
-  → pricing-service: xác minh giá
-  → inventory-service: reserve hàng
+  → pricing-service: verify price
+  → inventory-service: reserve stock
   → payment-service: authorize
-  → order-service: tạo đơn
+  → order-service: create order
   → Kafka: OrderCreated
   → notification-worker
 ~~~
 
-Đây là flow minh họa. Khi khảo sát thật, phải xác định thứ tự thực tế, synchronous hay asynchronous, mỗi thao tác commit ở database nào và điều kiện hoàn tất.
+This is an illustrative flow. During an actual assessment, determine the real order, whether calls are synchronous or asynchronous, which database each operation commits to, and the completion conditions.
 
-Nếu inventory reserve thành công nhưng payment thất bại, hệ thống có release reservation không? Nếu payment authorize thành công nhưng order DB timeout, retry có thể charge lặp không? Nếu event gửi notification trùng, consumer có idempotent không? Đây là câu hỏi về transaction semantics và recovery, không thể trả lời bằng sơ đồ API đơn thuần.
+If inventory reservation succeeds but payment fails, does the system release the reservation? If payment authorization succeeds but the order DB times out, can retries double-charge? If notification events are delivered twice, are consumers idempotent? These are questions of transaction semantics and recovery that cannot be answered by an API diagram alone.
 
-### 12.2. Transactional outbox và event consistency
+### 12.2. Transactional Outbox and Event Consistency
 
-Nếu service commit DB rồi publish event riêng, có cửa sổ:
-- DB commit thành công nhưng publish thất bại.
-- Event publish thành công nhưng DB rollback.
-- Worker publish lại event gây duplicate.
+If a service commits to the DB and publishes an event separately, there is a vulnerability window:
+- DB commit succeeds but publishing fails.
+- Event publishing succeeds but DB rolls back.
+- Worker republishes the event causing duplicates.
 
-Outbox ghi event cùng transaction với business record, relay phát sau commit. Cần khảo sát outbox table, polling/CDC, retry, idempotency và event ordering. Không mặc định “Kafka exactly once” giải quyết transaction giữa database và mọi external side effect.
+An outbox writes the event in the same transaction as the business record, and a relay publishes it after commit. Assess the outbox table, polling/CDC, retries, idempotency, and event ordering. Do not assume "Kafka exactly-once" solves transactions across databases and all external side effects.
 
-## 13. Data ownership và truy cập chéo database
+## 13. Data Ownership and Cross-Database Access
 
-Trong microservices, mục tiêu thường là service sở hữu dữ liệu nghiệp vụ của mình. Hiện trạng có thể khác:
-- Nhiều service cùng query một schema.
-- Một service ghi bảng do service khác tạo.
-- Shared database chứa nhiều domain.
-- Stored procedure được gọi bởi nhiều ứng dụng.
-- Reporting service truy vấn trực tiếp OLTP.
-- Batch job cập nhật dữ liệu ngoài service owner.
+In microservices, the goal is usually for each service to own its business data. The current state may look different:
+- Multiple services query the same schema.
+- One service writes to tables created by another service.
+- A shared database holds multiple domains.
+- Stored procedures are called by multiple applications.
+- A reporting service queries OLTP directly.
+- Batch jobs update data outside the service owner.
 
-Lập ma trận **service × database/schema/table × operation**:
+Build a **service × database/schema/table × operation** matrix:
 - Read.
 - Insert.
 - Update.
@@ -478,86 +478,86 @@ Lập ma trận **service × database/schema/table × operation**:
 - Export/restore.
 - Admin access.
 
-Phân biệt quyền cấp database với hành vi thực tế. Một service account có quyền UPDATE toàn schema không chứng minh code đang dùng quyền đó, nhưng đó là blast radius nếu credential bị lộ. Query logs có thể cho thấy truy cập thực nhưng không nhất thiết nhận diện đầy đủ mọi code path.
+Distinguish database-granted permissions from actual runtime behavior. A service account having `UPDATE` privileges across an entire schema does not prove code uses that permission, but it represents the blast radius if credentials leak. Query logs show actual accesses but may not capture rarely executed code paths.
 
-### 13.1. Các dấu hiệu coupling dữ liệu
+### 13.1. Signs of Data Coupling
 
-- Service A cần biết cấu trúc bảng nội bộ của B.
-- B đổi column và phải deploy A ngay.
-- Hai service cùng sở hữu status field.
-- Một batch job cập nhật bảng của nhiều domain.
-- Một transaction nghiệp vụ dựa vào shared DB lock.
-- Nhiều ứng dụng dùng cùng stored procedure.
-- Không thể restore một domain mà không ảnh hưởng domain khác.
+- Service A needs to know Service B's internal table structure.
+- B changes a column and A must be deployed immediately.
+- Two services jointly own a status field.
+- One batch job updates tables across multiple domains.
+- A business transaction relies on a shared DB lock.
+- Multiple applications share the same stored procedure.
+- One domain cannot be restored without affecting another domain.
 
-Ghi rõ mức độ: đã xác minh, tần suất, luồng nghiệp vụ liên quan và tác động thay đổi. Không kết luận phải tách database chỉ vì có nhiều schema trong một instance; quyết định cần cân nhắc consistency, vận hành và chi phí.
+Record the level of certainty: verified, frequency, affected business flows, and change impact. Do not conclude a database must be split solely because multiple schemas share one instance; decisions must weigh consistency, operations, and cost.
 
-## 14. Migration và thay đổi schema hiện tại
+## 14. Current Migrations and Schema Changes
 
-Migration là nơi kiến trúc dữ liệu và quy trình release gặp nhau. Cần tìm:
-- Công cụ (Flyway, Liquibase, migration scripts tự viết).
-- Migration chạy khi build, deploy hay theo job riêng.
-- Ai có quyền DDL production.
-- Migration version được lưu ở đâu.
-- Có lock/serialization tránh hai pipeline cùng chạy?
-- Migration có thể chạy lặp an toàn không?
-- Có backup/PITR trước thay đổi phá hủy?
-- Có kiểm thử với dữ liệu gần thực tế?
-- Có phân biệt expand, backfill, cutover và contract?
-- Rollback code có tương thích schema mới không?
+Migrations are where data architecture and release processes meet. Identify:
+- Tools (Flyway, Liquibase, custom migration scripts).
+- Whether migrations run during build, deployment, or a separate job.
+- Who holds production DDL privileges.
+- Where migration versions are stored.
+- Whether locks/serialization prevent two pipelines from running concurrently.
+- Whether migrations are safely idempotent/repeatable.
+- Whether backups/PITR are taken before destructive changes.
+- Whether tests run against realistic data volumes.
+- Whether expand, backfill, cutover, and contract phases are separated.
+- Whether code rollbacks remain compatible with the new schema.
 
-### 14.1. Expand–migrate–contract
+### 14.1. Expand–Migrate–Contract
 
-Một quy trình tương thích khi old và new app cùng chạy:
-1. **Expand:** thêm cột/bảng/index theo hướng backward-compatible.
-2. Deploy code mới có thể đọc/ghi cả cấu trúc cũ và mới khi cần.
-3. **Migrate/backfill:** chuyển dữ liệu theo batch, đo tiến độ và kiểm tra.
-4. Chuyển reader/writer sang cấu trúc mới.
-5. Chờ mọi consumer cũ không còn truy cập.
-6. **Contract:** xóa cột/bảng cũ sau khi xác minh an toàn.
+A compatible process when old and new app versions run concurrently:
+1. **Expand:** add columns/tables/indexes in a backward-compatible way.
+2. Deploy new code capable of reading/writing both old and new structures as needed.
+3. **Migrate/backfill:** migrate data in batches, measure progress, and validate.
+4. Switch readers/writers to the new structure.
+5. Wait until all old consumers stop accessing the old structure.
+6. **Contract:** drop old columns/tables once verified safe.
 
-Không gộp drop column và deploy code mới vào cùng một release nếu instance cũ vẫn còn. Một migration đã commit có thể không đảo ngược được; rollback application không tự rollback dữ liệu.
+Do not combine dropping a column and deploying new code in the same release if old instances are still running. A committed migration may be irreversible; rolling back the application does not automatically roll back the data.
 
-### 14.2. Migration online và rủi ro lock
+### 14.2. Online Migrations and Lock Risks
 
-Khảo sát:
-- DDL có khóa bảng không.
-- Thời gian build index.
-- Table size và write rate.
-- Lock timeout/statement timeout.
+Assess:
+- Whether DDL locks tables.
+- Index build duration.
+- Table size and write rate.
+- Lock timeout/statement timeout settings.
 - Replication lag.
 - Disk headroom.
-- Backfill có throttling và checkpoint không.
-- Migration có thể resume sau crash không.
+- Whether backfills include throttling and checkpoints.
+- Whether migrations can resume after a crash.
 
-Môi trường staging với ít dữ liệu có thể chạy migration trong 2 giây, còn production với hàng tỷ rows có thể khóa hàng phút. Cần benchmark trên snapshot có kích thước đại diện và kiểm tra engine/version cụ thể.
+A staging environment with little data may finish a migration in 2 seconds, while production with billions of rows could lock for minutes. Benchmark on a representative-sized snapshot and check engine/version-specific behavior.
 
-## 15. Luồng thay đổi hiện tại từ yêu cầu đến production
+## 15. Current Change Flow from Request to Production
 
-Đừng chỉ đọc file CI. Hãy truy một thay đổi thật từ đầu tới cuối, ví dụ một API field được thêm vào:
-1. Yêu cầu nghiệp vụ/ticket được tạo.
-2. Owner và phạm vi service được xác định.
-3. ADR hoặc thiết kế được review nếu ảnh hưởng kiến trúc.
-4. Code/contract/schema được sửa ở repository.
-5. Pull request và reviewer phê duyệt.
-6. CI chạy lint, unit, integration, contract, security scan.
-7. Artifact được build, ký/định danh bằng digest.
-8. Migration được tạo và thực thi theo thứ tự.
-9. CD deploy staging và kiểm tra.
-10. Approval/release gate cho production.
+Do not just read CI files. Trace an actual change end-to-end, such as adding an API field:
+1. Business request/ticket is created.
+2. Owner and service scope are identified.
+3. ADR or design is reviewed if architecture is affected.
+4. Code/contract/schema is modified in the repository.
+5. Pull request and reviewer approvals.
+6. CI runs linting, unit, integration, contract, and security scans.
+7. Artifact is built and signed/identified by digest.
+8. Migration is generated and executed in order.
+9. CD deploys to staging and verifies.
+10. Production approval/release gate.
 11. Canary/rolling/blue-green rollout.
-12. Metrics/alerts theo dõi sau deploy.
-13. Rollback/roll forward nếu có lỗi.
-14. Change record, release note và tài liệu được cập nhật.
+12. Post-deploy metrics/alerts monitoring.
+13. Rollback/roll-forward if errors occur.
+14. Change record, release notes, and documentation are updated.
 
-Với mỗi bước, ghi **owner, hệ thống công cụ, input/output, gate, thời gian, lỗi thường gặp và bằng chứng**. So sánh quy trình trên giấy với một số lần release thật, bao gồm cả hotfix và emergency change.
+For each step, record **owner, tooling system, input/output, gates, duration, common failures, and evidence**. Compare the documented process against several real releases, including hotfixes and emergency changes.
 
-### 15.1. Ma trận change flow
+### 15.1. Change Flow Matrix
 
-| Giai đoạn | Đầu vào | Đầu ra | Người/nhóm chịu trách nhiệm | Bằng chứng |
+| Stage | Input | Output | Responsible person/team | Evidence |
 | --- | --- | --- | --- | --- |
 | Request | Business need/incident | Scope/priority | Product + service owner | Ticket |
-| Design | Scope, dependency | ADR/contract | Architect/service team | Design review |
+| Design | Scope, dependencies | ADR/contract | Architect/service team | Design review |
 | Implement | Source/schema/spec | Commit/PR | Developer | Git history |
 | Verify | Commit | Test/scan results | CI + reviewers | Pipeline run |
 | Build | Source + toolchain | Artifact digest | CI identity | Build provenance |
@@ -566,9 +566,9 @@ Với mỗi bước, ghi **owner, hệ thống công cụ, input/output, gate, t
 | Observe | Running workload | SLO/health result | On-call/SRE | Dashboard/alert |
 | Close | Outcome | Release record/notes | Service owner | Change record |
 
-### 15.2. Phân biệt code change, config change và data change
+### 15.2. Distinguish Code Changes, Config Changes, and Data Changes
 
-Một deployment có thể không đổi image nhưng thay feature flag, secret, route hoặc resource limit. Một migration có thể thay đổi dữ liệu dù code chưa deploy. Khảo sát phải ghi riêng:
+A deployment may keep the image unchanged while modifying feature flags, secrets, routes, or resource limits. A migration may alter data even before code is deployed. The assessment must separately track:
 - Code/artifact revision.
 - Configuration revision.
 - Database schema/data migration version.
@@ -576,80 +576,80 @@ Một deployment có thể không đổi image nhưng thay feature flag, secret,
 - Feature flag state.
 - Release approval and deployment time.
 
-Nếu chỉ lưu Git SHA của service, không thể tái dựng chính xác trạng thái toàn hệ thống tại thời điểm incident.
+Recording only the service's Git SHA makes it impossible to accurately reconstruct the full system state at the time of an incident.
 
-## 16. Phân tích lịch sử thay đổi và tần suất release
+## 16. Analyzing Change History and Release Frequency
 
-Dùng dữ liệu 3–6 tháng (hoặc khoảng phù hợp) để xem:
-- Deploy frequency theo service.
-- Lead time từ merge tới production.
+Use 3–6 months of data (or an appropriate window) to examine:
+- Deployment frequency per service.
+- Lead time from merge to production.
 - Change failure rate.
-- Time to restore sau deployment incident.
+- Time to restore after a deployment incident.
 - Hotfix/emergency change frequency.
-- Migration failures và rollback.
-- Số service cần phối hợp trong một release.
-- Thời gian chờ approval/manual step.
-- Release window và các freeze period.
-- Phân bố lỗi theo loại thay đổi.
+- Migration failures and rollbacks.
+- Number of services requiring coordination in a single release.
+- Wait time for approvals/manual steps.
+- Release windows and freeze periods.
+- Failure distribution by change type.
 
-Đây là nhóm chỉ số thường gắn với DORA/engineering effectiveness, nhưng không nên dùng để xếp hạng team khi thiếu ngữ cảnh. Một service có ít deploy có thể do domain ổn định hoặc quy trình quá nặng; cần xem lead time, risk và business context.
+These metrics are commonly associated with DORA/engineering effectiveness, but should not be used to rank teams without context. A service with few deploys may reflect a stable domain or an overly heavy process; examine lead time, risk, and business context.
 
-### 16.1. Tìm coupling trong release
+### 16.1. Finding Coupling in Releases
 
-Một thay đổi order-service có buộc payment-service và inventory-service deploy cùng lúc không? Nếu có, lý do là:
-- API contract breaking?
+Does a change in order-service force payment-service and inventory-service to deploy simultaneously? If so, is the reason:
+- Breaking API contract?
 - Shared database schema?
 - Event schema incompatibility?
 - Shared library?
-- Config flag được đổi đồng thời?
-- Một migration không backward-compatible?
+- Config flag changed simultaneously?
+- Non-backward-compatible migration?
 
-Ghi cụ thể dependency gây đồng bộ release. Không chỉ đếm số repository trong release train; cần xác định ràng buộc kỹ thuật nào khiến chúng phải đi cùng.
+Record the specific dependency causing synchronized releases. Do not merely count repositories in a release train; identify the technical constraint forcing them to move together.
 
-## 17. Khảo sát kiểm thử và release gates
+## 17. Assess Testing and Release Gates
 
-Kiểm tra các lớp:
-- Unit test và domain test.
-- Integration test với database/broker thật hoặc test container.
-- Contract test giữa producer/consumer.
-- End-to-end test luồng nghiệp vụ.
-- Performance/load test.
-- Security/dependency/container scan.
-- Migration test trên dữ liệu đại diện.
-- Smoke test sau deploy.
-- Canary analysis và SLO guardrail.
+Inspect test layers:
+- Unit tests and domain tests.
+- Integration tests against real databases/brokers or test containers.
+- Contract tests between producers/consumers.
+- End-to-end business flow tests.
+- Performance/load tests.
+- Security/dependency/container scans.
+- Migration tests on representative data.
+- Post-deploy smoke tests.
+- Canary analysis and SLO guardrails.
 
-Ghi test nào tự động, test nào manual, thời gian, flaky rate, môi trường và coverage. **Có test suite không đồng nghĩa đã kiểm thử đúng rủi ro.** Ví dụ unit test có thể không phát hiện thiếu tenant predicate hoặc consumer xử lý event trùng.
+Record which tests are automated, which are manual, execution time, flaky rates, environments, and coverage. **Having a test suite does not mean the right risks are tested.** For example, unit tests may miss a missing tenant predicate or duplicate event handling in a consumer.
 
-### 17.1. Release gate hiện tại
+### 17.1. Current Release Gates
 
-Một bảng có thể ghi:
-- Điều kiện bắt buộc.
-- Công cụ đánh giá.
-- Người có quyền bypass.
-- Audit của bypass.
-- Hành vi khi công cụ unavailable.
-- Tiêu chí rollback/roll forward.
+A table can record:
+- Mandatory condition.
+- Evaluation tool.
+- Authorized bypass approver.
+- Bypass audit trail.
+- Behavior when the tool is unavailable.
+- Rollback/roll-forward criteria.
 
-Nếu production release phụ thuộc một người duyệt duy nhất đang nghỉ phép, đó là rủi ro quy trình. Nếu security scan chỉ chạy ở main branch sau deploy, đó là khoảng trống bảo vệ cần ghi rõ.
+If a production release depends on a single approver who is on leave, that is a process risk. If security scans only run on the main branch after deployment, that is a protection gap that must be clearly documented.
 
-## 18. Quan sát và khả năng truy vết thay đổi
+## 18. Observability and Change Traceability
 
-Để liên kết thay đổi với tác động, khảo sát:
-- Trace có correlation qua gateway, service và broker không?
-- Metric có nhãn service, environment, version không?
-- Log có structured fields và request/job IDs không?
-- Release marker có xuất hiện trên dashboard?
-- Alert có gắn owner/runbook không?
-- Retention có đủ để phân tích sau sự cố?
-- Có phân biệt lỗi client, service và dependency?
-- Có business metrics cho kết quả nghiệp vụ không?
+To correlate changes with impact, assess:
+- Do traces correlate across gateways, services, and brokers?
+- Do metrics include service, environment, and version labels?
+- Do logs have structured fields and request/job IDs?
+- Do release markers appear on dashboards?
+- Are alerts linked to owners/runbooks?
+- Is retention sufficient for post-incident analysis?
+- Are client, service, and dependency errors distinguished?
+- Are there business metrics for business outcomes?
 
-Một service có log local nhưng không có central collection sẽ khó điều tra sự cố sau pod restart. Trace sampling có thể bỏ qua request hiếm nhưng nghiêm trọng; cần kết hợp metric, logs và audit.
+A service with local logs but no central collection will be difficult to investigate after pod restarts. Trace sampling may miss rare but severe requests; combine metrics, logs, and audits.
 
-### 18.1. Liên kết change record với runtime
+### 18.1. Linking Change Records to Runtime
 
-Một release record nên có:
+A release record should include:
 - Service ID.
 - Commit SHA.
 - Image digest.
@@ -659,153 +659,153 @@ Một release record nên có:
 - Deployment time.
 - Approver/automation identity.
 - Test/scan evidence.
-- Outcome và incident link nếu có.
+- Outcome and incident links if any.
 
-Không chỉ dựa vào image tag có thể ghi đè. Artifact digest và config revision giúp so sánh chính xác bản đang chạy.
+Do not rely solely on mutable image tags. Artifact digests and config revisions allow exact comparison of what is running.
 
-## 19. Khảo sát security và quyền truy cập
+## 19. Assess Security and Access Controls
 
-Các câu hỏi quan trọng:
-- Service identity và user identity được phân biệt ra sao?
-- Service account có quyền gì ở DB, broker, object storage?
-- Có credential dùng chung giữa nhiều service không?
-- Secret được lưu/rotate ở đâu?
-- Database có RLS/tenant isolation hay app-only guard?
-- Network egress có giới hạn không?
-- PII/payment/secrets có xuất hiện trong log hoặc event không?
-- Migration/admin account có quyền quá rộng?
-- Có audit access và privileged operation không?
-- Dependency/library và base image được quản lý thế nào?
+Key questions:
+- How are service identities and user identities distinguished?
+- What permissions do service accounts hold on DBs, brokers, and object storage?
+- Are credentials shared across multiple services?
+- Where are secrets stored and rotated?
+- Does the database enforce RLS/tenant isolation or rely on app-only guards?
+- Is network egress restricted?
+- Do PII, payment data, or secrets appear in logs or events?
+- Do migration/admin accounts have overly broad privileges?
+- Is access and privileged operation auditing enabled?
+- How are dependencies/libraries and base images managed?
 
-Khảo sát không yêu cầu copy secret hoặc dữ liệu cá nhân vào báo cáo. Chỉ ghi tham chiếu, loại quyền, phạm vi và phát hiện ở mức an toàn. Không xuất query result chứa PII khi không cần; dùng schema metadata hoặc dữ liệu đã khử nhạy cảm.
+An assessment does not require copying secrets or personal data into the report. Record only references, permission types, scopes, and findings at a safe abstraction level. Do not export query results containing PII unnecessarily; use schema metadata or sanitized data.
 
-### 19.1. Data lineage và luồng dữ liệu nhạy cảm
+### 19.1. Data Lineage and Sensitive Data Flows
 
-Vẽ đường đi của dữ liệu từ điểm nhập:
+Map the path of data from ingestion:
 - API/webhook/file.
-- Service xử lý.
-- Database và cache.
+- Processing service.
+- Databases and caches.
 - Event broker.
 - Search/analytics.
-- Export và third-party provider.
-- Log/trace/backup.
+- Exports and third-party providers.
+- Logs/traces/backups.
 
-Với dữ liệu nhạy cảm, ghi purpose, classification, retention, encryption, access owner, region và deletion path. Một field đã xóa khỏi database vẫn có thể còn trong event archive hoặc warehouse.
+For sensitive data, record purpose, classification, retention, encryption, access owner, region, and deletion path. A field deleted from the database may still persist in event archives or data warehouses.
 
-## 20. Đo hiệu năng và capacity baseline
+## 20. Measure Performance and Capacity Baselines
 
-Khảo sát kiến trúc không nên dừng ở topology. Cần baseline:
-- Request/second và business throughput.
-- p50/p95/p99 latency theo route.
-- Error/timeout/retry rate.
-- CPU, memory, GC, thread pool.
-- DB connection, query latency, lock, I/O.
-- Broker arrival/process rate, lag và event age.
-- Cache hit/miss/stale.
-- Network egress/latency và external quota.
-- Replica count, autoscaling behavior và resource requests/limits.
+An architecture assessment should not stop at topology. Establish baselines for:
+- Requests/second and business throughput.
+- p50/p95/p99 latency by route.
+- Error/timeout/retry rates.
+- CPU, memory, GC, thread pools.
+- DB connections, query latency, locks, I/O.
+- Broker arrival/processing rates, lag, and event age.
+- Cache hits/misses/staleness.
+- Network egress/latency and external quotas.
+- Replica counts, autoscaling behavior, and resource requests/limits.
 
-Ghi giờ cao điểm, traffic mix và điều kiện đo. Không so sánh p95 của hai môi trường có traffic mix hoặc dataset khác nhau rồi kết luận thay đổi kiến trúc làm nhanh hơn.
+Record peak hours, traffic mix, and measurement conditions. Do not compare p95 between two environments with different traffic mixes or datasets and conclude an architecture change made it faster.
 
-### 20.1. Capacity và noisy neighbor
+### 20.1. Capacity and Noisy Neighbors
 
-Với service dùng chung database/cluster, tìm tenant hoặc workload chiếm tài nguyên. Ghi:
-- Top query/workload.
-- Pool usage và max connections.
-- Queue depth theo consumer.
-- CPU/IO của node/database.
-- Quota/rate limit.
-- Khả năng mở rộng khi một dependency yếu.
+For services sharing databases/clusters, identify resource-hogging tenants or workloads. Record:
+- Top queries/workloads.
+- Pool usage and max connections.
+- Queue depth per consumer.
+- Node/database CPU and I/O.
+- Quotas/rate limits.
+- Scalability behavior when a dependency degrades.
 
-Một service có CPU thấp nhưng latency cao có thể đang chờ database hoặc network. Cần trace để xác định critical path.
+A service with low CPU but high latency may be waiting on the database or network. Traces are needed to identify the critical path.
 
-## 21. Phỏng vấn stakeholder và workshop khảo sát
+## 21. Stakeholder Interviews and Assessment Workshops
 
-Phỏng vấn cần bổ sung bằng chứng, không thay thế kiểm tra kỹ thuật.
+Interviews should supplement evidence, not replace technical inspection.
 
-### 21.1. Nhóm cần tham gia
+### 21.1. Groups to Include
 
-- Product/business owner: luồng nghiệp vụ, criticality, chấp nhận gián đoạn.
-- Service owner/developer: code, domain, API, event, data ownership.
-- DBA/data engineer: schema, query, migration, backup/restore.
+- Product/business owners: business flows, criticality, disruption tolerance.
+- Service owners/developers: code, domain, APIs, events, data ownership.
+- DBAs/data engineers: schemas, queries, migrations, backup/restore.
 - Platform/SRE: deployment, networking, observability, on-call, capacity.
 - Security/privacy: identity, data classification, compliance.
-- QA/test engineer: test coverage, môi trường, regression.
-- Support/operations: incident pattern, thao tác thủ công, pain points.
+- QA/test engineers: test coverage, environments, regression.
+- Support/operations: incident patterns, manual interventions, pain points.
 
-### 21.2. Câu hỏi phỏng vấn service owner
+### 21.2. Service Owner Interview Questions
 
-1. Service chịu trách nhiệm cho use case nào?
-2. Dữ liệu nào service sở hữu và ai khác được ghi?
-3. API/event nào là contract công khai?
-4. Dependency nào bắt buộc, dependency nào có fallback?
-5. Một request quan trọng đi qua những thành phần nào?
-6. Khi database hoặc broker lỗi, hành vi hiện tại ra sao?
-7. Thay đổi schema/API được phát hành như thế nào?
-8. Ai trực và runbook nào đang được sử dụng?
-9. Incident gần nhất là gì, nguyên nhân và bài học?
-10. Nếu cần rollback, điều gì không thể đảo ngược?
-11. Phần nào trong sơ đồ hiện tại không còn đúng?
-12. Kết luận nào có thể xác minh bằng trace, query hoặc pipeline?
+1. Which use cases is this service responsible for?
+2. Which data does the service own, and who else writes to it?
+3. Which APIs/events are public contracts?
+4. Which dependencies are mandatory, and which have fallbacks?
+5. Which components does a critical request traverse?
+6. When the database or broker fails, what is the current behavior?
+7. How are schema/API changes released?
+8. Who is on-call, and which runbooks are currently used?
+9. What was the most recent incident, its root cause, and lessons learned?
+10. If a rollback is needed, what cannot be reversed?
+11. Which parts of the current diagram are no longer accurate?
+12. Which conclusions can be verified via traces, queries, or pipelines?
 
-### 21.3. Cách ghi nhận workshop
+### 21.3. How to Record Workshop Findings
 
-Mỗi phát hiện gắn với:
-- Statement rõ ràng.
-- Người xác nhận/role.
-- Evidence link hoặc source.
-- Mức tin cậy.
-- Disagreement giữa các bên.
-- Follow-up owner và due date.
-- Phạm vi được xác nhận.
+Attach to each finding:
+- Clear statement.
+- Confirmer/role.
+- Evidence link or source.
+- Confidence level.
+- Disagreements between parties.
+- Follow-up owner and due date.
+- Verified scope.
 
-Nếu team A cho rằng service sở hữu bảng orders nhưng DBA nói checkout-service cũng update bảng, không chọn một bên làm “đúng” ngay. Ghi discrepancy và kiểm tra quyền/query history.
+If Team A claims their service owns the orders table while the DBA says checkout-service also updates it, do not immediately declare one side "right." Record the discrepancy and inspect permissions/query history.
 
-## 22. Đánh giá rủi ro và mức độ ảnh hưởng
+## 22. Assessing Risk and Impact
 
-Một phát hiện nên được phân loại theo **impact × likelihood × detectability** hoặc phương pháp risk scoring được tổ chức chấp thuận. Tránh gán điểm chính xác giả khi chưa có dữ liệu.
+Findings should be classified by **impact × likelihood × detectability** or an organization-approved risk-scoring method. Avoid assigning false precision scores when data is lacking.
 
-Ví dụ risk register:
+Example risk register:
 
-| Phát hiện | Tác động | Khả năng | Bằng chứng | Ưu tiên xử lý |
+| Finding | Impact | Likelihood | Evidence | Remediation priority |
 | --- | --- | --- | --- | --- |
-| Nhiều service ghi bảng orders | Sai dữ liệu, migration khó | Trung bình/cao tùy tần suất | DB grants + query logs | Cao |
-| Không có owner cho consumer | Incident kéo dài, contract break | Đang xảy ra/không rõ | Catalog thiếu owner | Cao |
-| Retry payment không idempotent | Charge trùng | Thấp/trung bình nhưng impact cao | Code + test gap | Rất cao |
-| Migration drop column cùng release | Downtime/rollback fail | Theo release | Pipeline + migration | Cao |
-| Dashboard không gắn version | Triage chậm | Cao khi incident | Dashboard labels | Vừa |
-| Read replica lag không đo | Dữ liệu cũ | Chưa rõ | Telemetry thiếu | Cần xác minh |
+| Multiple services write to orders table | Data corruption, hard migrations | Medium/high depending on frequency | DB grants + query logs | High |
+| No owner for consumer | Prolonged incidents, contract breaks | Ongoing/unclear | Catalog missing owner | High |
+| Non-idempotent payment retry | Duplicate charges | Low/medium but high impact | Code + test gap | Very high |
+| Migration drops column in same release | Downtime/rollback failure | Per release | Pipeline + migration | High |
+| Dashboard lacks version labels | Slow triage | High during incidents | Dashboard labels | Medium |
+| Read replica lag unmeasured | Stale data | Unclear | Missing telemetry | Needs verification |
 
-Các dòng chỉ minh họa. Đánh giá cần tách **rủi ro đã xảy ra**, **điểm yếu thiết kế**, **thiếu bằng chứng** và **đề xuất cải tiến**.
+These rows are illustrative. The assessment must separate **realized risks**, **design weaknesses**, **missing evidence**, and **improvement proposals**.
 
-### 22.1. Severity khác priority
+### 22.1. Severity vs. Priority
 
-Severity mô tả tác động khi sự cố xảy ra. Priority còn xét thời gian, chi phí, khả năng xử lý và dependency với chương trình chuyển đổi. Một thiếu sót tài liệu có thể có severity thấp nhưng priority cao nếu sắp diễn tập DR. Một kiến trúc shared DB có thể có impact lớn nhưng không thể tách ngay; cần roadmap theo giai đoạn.
+Severity describes the impact when an incident occurs. Priority also accounts for timing, cost, remediation capacity, and dependencies within the transformation program. A documentation gap may have low severity but high priority if a DR drill is approaching. A shared DB architecture may have high impact yet cannot be split immediately; it requires a phased roadmap.
 
-## 23. Deliverables của một đợt khảo sát
+## 23. Deliverables of an Assessment
 
-Một gói kết quả hữu ích thường gồm:
+A useful deliverable package typically includes:
 
-1. **Scope & assumptions:** hệ thống, môi trường, luồng và giới hạn khảo sát.
-2. **System inventory:** service, job, gateway, datastore, broker, external dependency.
-3. **Current-state diagrams:** context, container/component, deployment và data flow.
-4. **Service ownership matrix:** team, data owner, on-call, lifecycle.
-5. **API/event dependency map:** interface, consumer, version, contract.
-6. **Database inventory:** engine, schema, table, access, workload, backup.
-7. **Data ownership matrix:** read/write/DDL theo service và datastore.
-8. **Transaction and consistency map:** luồng commit, saga, outbox, idempotency.
-9. **Change/release flow:** từ PR tới production, migration, rollback.
-10. **Operational baseline:** SLO, metrics, capacity, incidents.
-11. **Risk and gap register:** phát hiện, evidence, impact, confidence, owner.
-12. **Open questions:** phần chưa xác minh và cách xử lý.
-13. **Decision log:** các quyết định khảo sát đã thống nhất, chưa thống nhất.
-14. **Transformation inputs:** các ràng buộc và điểm cần giải quyết trước khi chọn target architecture.
+1. **Scope & assumptions:** systems, environments, flows, and assessment boundaries.
+2. **System inventory:** services, jobs, gateways, datastores, brokers, external dependencies.
+3. **Current-state diagrams:** context, container/component, deployment, and data flow.
+4. **Service ownership matrix:** teams, data owners, on-call, lifecycle.
+5. **API/event dependency map:** interfaces, consumers, versions, contracts.
+6. **Database inventory:** engines, schemas, tables, access, workloads, backups.
+7. **Data ownership matrix:** read/write/DDL by service and datastore.
+8. **Transaction and consistency map:** commit flows, sagas, outbox, idempotency.
+9. **Change/release flow:** from PR to production, migration, rollback.
+10. **Operational baseline:** SLOs, metrics, capacity, incidents.
+11. **Risk and gap register:** findings, evidence, impact, confidence, owner.
+12. **Open questions:** unverified items and resolution plan.
+13. **Decision log:** agreed and unresolved assessment decisions.
+14. **Transformation inputs:** constraints and prerequisites to resolve before choosing a target architecture.
 
-Không nhất thiết tất cả phải là tài liệu riêng. Có thể dùng một portal hoặc repository có liên kết, miễn người đọc tìm được nguồn và biết dữ liệu cập nhật lúc nào.
+These do not all need to be separate documents. A linked portal or repository works well, provided readers can trace sources and see when data was last updated.
 
-## 24. Template hồ sơ service hiện trạng
+## 24. Current-State Service Profile Template
 
-Mẫu Markdown:
+Markdown template:
 
 ~~~markdown
 # Service: order-service
@@ -863,32 +863,32 @@ Mẫu Markdown:
 - Unknowns:
 ~~~
 
-Mẫu cần điều chỉnh theo chuẩn catalog của tổ chức. Không ghi password, token, private key, raw PII hoặc snapshot production vào tài liệu.
+Adapt the template to the organization's catalog standards. Never record passwords, tokens, private keys, raw PII, or production snapshots in documentation.
 
-## 25. Template khảo sát database
+## 25. Database Assessment Template
 
-| Trường | Nội dung cần điền |
+| Field | Content to fill |
 | --- | --- |
-| Database ID | Định danh ổn định |
+| Database ID | Stable identifier |
 | Engine/version | PostgreSQL, MySQL, MongoDB... |
-| Owner | Service/team chịu trách nhiệm dữ liệu |
-| Infra owner | Team quản lý engine/cluster |
-| Environment/region | Nơi triển khai |
-| Schema | Danh sách schema và version |
-| Tables/entities | Entity quan trọng và mô tả |
-| Clients | Service/job/user/role truy cập |
-| Read/write matrix | Operation theo client |
-| Transaction | Isolation, boundary, locking |
+| Owner | Service/team responsible for data |
+| Infra owner | Team managing engine/cluster |
+| Environment/region | Deployment location |
+| Schema | List of schemas and versions |
+| Tables/entities | Key entities and descriptions |
+| Clients | Accessing services/jobs/users/roles |
+| Read/write matrix | Operations by client |
+| Transaction | Isolation, boundaries, locking |
 | Workload | QPS, query latency, storage, connections |
-| Backup/replication | Snapshot, PITR, lag, retention |
+| Backup/replication | Snapshots, PITR, lag, retention |
 | Migration | Tool, order, compatibility, approval |
 | Security | Grants, encryption, audit, classification |
-| Recovery | RTO/RPO, restore test, owner |
-| Evidence | Query, config, dashboard, người xác nhận |
+| Recovery | RTO/RPO, restore tests, owner |
+| Evidence | Queries, configs, dashboards, confirmers |
 
-## 26. Template khảo sát luồng thay đổi
+## 26. Change Flow Assessment Template
 
-Với một thay đổi đại diện, ghi:
+For a representative change, record:
 
 ~~~text
 Change ID:
@@ -910,184 +910,184 @@ Evidence links:
 Unknowns / follow-up:
 ~~~
 
-Nên chọn ít nhất:
-- Một release thông thường.
-- Một thay đổi schema.
-- Một thay đổi API/event ảnh hưởng consumer.
-- Một hotfix hoặc emergency change.
-- Một lần rollback/incident nếu có.
+Select at least:
+- A routine release.
+- A schema change.
+- An API/event change affecting consumers.
+- A hotfix or emergency change.
+- A rollback/incident if available.
 
-Một quy trình chỉ khảo sát happy path sẽ bỏ qua những thao tác thủ công và ngoại lệ thường gây rủi ro nhất.
+A process assessing only the happy path misses the manual steps and exceptions that usually pose the greatest risk.
 
-## 27. Phương pháp thu thập bằng chứng theo từng bước
+## 27. Step-by-Step Evidence Collection Method
 
-**Bước 1 — Xác định phạm vi.** Chọn business flow, hệ thống, environment, thời gian và mục tiêu khảo sát. Thống nhất người tham gia và cách xử lý dữ liệu nhạy cảm.
+**Step 1 — Define scope.** Select business flows, systems, environments, timeframes, and assessment goals. Agree on participants and sensitive-data handling rules.
 
-**Bước 2 — Tạo inventory sơ bộ.** Thu thập repository, deployment, database, API, event, job và resource từ nguồn hiện có. Gắn nguồn và timestamp.
+**Step 2 — Build a preliminary inventory.** Gather repositories, deployments, databases, APIs, events, jobs, and resources from existing sources. Attach sources and timestamps.
 
-**Bước 3 — Phỏng vấn owner.** Xác nhận business capability, ownership, các ngoại lệ và điểm chưa rõ.
+**Step 3 — Interview owners.** Confirm business capabilities, ownership, exceptions, and unclear areas.
 
-**Bước 4 — Theo dõi luồng runtime.** Dùng trace, gateway, broker, query logs và network metadata để xác minh đường gọi và đường dữ liệu trong môi trường được phép.
+**Step 4 — Trace runtime flows.** Use traces, gateways, brokers, query logs, and network metadata to verify call paths and data paths in authorized environments.
 
-**Bước 5 — Khảo sát database.** Đọc schema, grants, query/workload, transaction, migration, replication và backup.
+**Step 5 — Assess databases.** Inspect schemas, grants, queries/workloads, transactions, migrations, replication, and backups.
 
-**Bước 6 — Truy vết thay đổi thật.** Chọn PR/release/migration đại diện và đi từ ticket tới production, bao gồm approval, gate, rollback.
+**Step 6 — Trace real changes.** Pick representative PRs/releases/migrations and follow them from ticket to production, including approvals, gates, and rollbacks.
 
-**Bước 7 — Đối chiếu nguồn.** So sánh diagram, code, runtime, pipeline và phỏng vấn; ghi discrepancy.
+**Step 7 — Cross-check sources.** Compare diagrams, code, runtime, pipelines, and interviews; record discrepancies.
 
-**Bước 8 — Đánh giá baseline và rủi ro.** Đo latency, error, capacity, coupling, data consistency và operational gaps.
+**Step 8 — Evaluate baselines and risks.** Measure latency, errors, capacity, coupling, data consistency, and operational gaps.
 
-**Bước 9 — Xác nhận phát hiện.** Review với owner để tránh hiểu sai; phân biệt sự thật, giả thuyết và quyết định.
+**Step 9 — Validate findings.** Review with owners to avoid misinterpretation; separate facts, hypotheses, and decisions.
 
-**Bước 10 — Bàn giao kết quả.** Cung cấp sơ đồ, inventory, ownership, database map, change flow, risk register và open questions có owner.
+**Step 10 — Hand over results.** Deliver diagrams, inventories, ownership matrices, database maps, change flows, risk registers, and open questions with owners.
 
-## 28. Các kỹ thuật khảo sát có thể sử dụng
+## 28. Assessment Techniques to Use
 
-### 28.1. Static analysis và repository inspection
+### 28.1. Static Analysis and Repository Inspection
 
-Tìm:
-- Build modules và deployable artifacts.
-- Dependency giữa modules.
+Look for:
+- Build modules and deployable artifacts.
+- Inter-module dependencies.
 - REST/gRPC clients, Feign, WebClient, RestTemplate.
-- Kafka producers/consumers, listener, queue.
+- Kafka producers/consumers, listeners, queues.
 - ORM entities, repositories, JDBC/SQL, stored procedures.
-- Migration scripts và schema version.
+- Migration scripts and schema versions.
 - Config keys, feature flags, secret references.
-- Dockerfile, Helm, Kubernetes, IaC.
-- Test classes, contract tests và CI workflow.
+- Dockerfiles, Helm, Kubernetes, IaC.
+- Test classes, contract tests, and CI workflows.
 
-Static scan giúp tìm candidate nhưng có thể bỏ lỡ dynamic routing, reflection, config injection, SQL sinh động và traffic từ service ngoài repository.
+Static scans help identify candidates but may miss dynamic routing, reflection, config injection, dynamically generated SQL, and traffic from services outside the repository.
 
-### 28.2. Runtime tracing
+### 28.2. Runtime Tracing
 
-Distributed trace giúp nhận diện call graph thực tế, critical path, retries, downstream latency. Khi dùng tracing:
-- Chọn cửa sổ và workload đại diện.
-- Kiểm tra sampling rate.
-- Bao gồm async context propagation.
-- Phân biệt span client/server và parent/child.
-- Không cộng duration lồng nhau một cách sai.
-- Bảo vệ trace attributes khỏi PII/secret.
+Distributed traces help reveal actual call graphs, critical paths, retries, and downstream latency. When using tracing:
+- Choose a representative window and workload.
+- Check sampling rates.
+- Include async context propagation.
+- Distinguish client/server and parent/child spans.
+- Do not sum nested durations incorrectly.
+- Protect trace attributes from PII/secrets.
 
-Trace cho biết request đã đi đâu, không nhất thiết bao phủ mọi đường ít dùng hoặc batch chạy ngoài cửa sổ khảo sát.
+Traces show where requests went, not necessarily every rarely used path or batch jobs running outside the observation window.
 
-### 28.3. Database metadata và query telemetry
+### 28.3. Database Metadata and Query Telemetry
 
-Có thể dùng:
+Can utilize:
 - System catalogs/information schema.
-- Grants/roles và ownership.
+- Grants/roles and ownership.
 - Migration history.
 - Query statistics.
 - Slow query logs.
 - Connection/lock metrics.
 - Replication status.
-- Backup catalog và restore records.
+- Backup catalogs and restore records.
 
-Quyền truy cập phải phù hợp; tránh chạy full table scans hoặc export dữ liệu production không cần thiết.
+Access privileges must be appropriate; avoid running full table scans or unnecessarily exporting production data.
 
-### 28.4. CI/CD và Git history
+### 28.4. CI/CD and Git History
 
-Đối chiếu:
-- Commit, PR, reviewer, branch policy.
-- Pipeline definitions và run history.
-- Artifact digest.
-- Deploy event và environment.
-- Migration execution.
-- Approval, exception và manual action.
-- Rollback/roll-forward record.
+Cross-check:
+- Commits, PRs, reviewers, branch policies.
+- Pipeline definitions and run histories.
+- Artifact digests.
+- Deploy events and environments.
+- Migration executions.
+- Approvals, exceptions, and manual actions.
+- Rollback/roll-forward records.
 
-Một file pipeline thể hiện khả năng được cấu hình; lịch sử run mới cho biết nó đã được thực thi ra sao.
+A pipeline file shows what is configured; run history shows how it was actually executed.
 
-## 29. Những sai lầm thường gặp khi khảo sát
+## 29. Common Mistakes During Assessment
 
-1. **Chỉ đọc tài liệu thiết kế:** bỏ qua runtime drift và thao tác thủ công.
-2. **Chỉ grep repository:** bỏ sót traffic từ external clients, job và config động.
-3. **Chỉ phỏng vấn một architect:** không thấy các ngoại lệ mà on-call/DBA xử lý hằng ngày.
-4. **Không ghi timestamp:** so sánh trace tuần này với diagram năm ngoái mà không nhận ra khác biệt.
-5. **Coi database server là data owner:** không biết service nào chịu trách nhiệm nghiệp vụ.
-6. **Chỉ liệt kê bảng:** bỏ qua query, grants, triggers, stored procedure và batch writer.
-7. **Không khảo sát event:** bỏ sót dependency bất đồng bộ và replay.
-8. **Chỉ xem pipeline happy path:** bỏ qua emergency release, migration và rollback.
-9. **Gộp tất cả lỗi thành technical debt:** không phân biệt rủi ro thực tế và cải tiến tùy chọn.
-10. **Vẽ sơ đồ quá chi tiết ngay đầu:** tốn thời gian nhưng không trả lời câu hỏi quyết định.
-11. **Tự động hóa inventory mà không xác nhận owner:** tạo danh sách đẹp nhưng sai trách nhiệm.
-12. **Đề xuất target architecture trước khi hiểu hiện trạng:** dẫn tới khảo sát thiên lệch theo giải pháp đã thích.
-13. **Ghi secret/PII vào evidence:** biến báo cáo khảo sát thành nguồn rò rỉ mới.
-14. **Không xác định điều gì chưa biết:** tạo cảm giác chắc chắn giả.
-15. **Không review phát hiện với các nhóm liên quan:** kết luận sai về ranh giới và quy trình.
+1. **Reading only design docs:** misses runtime drift and manual operations.
+2. **Only grepping repositories:** misses traffic from external clients, jobs, and dynamic config.
+3. **Interviewing only one architect:** misses exceptions that on-call engineers and DBAs handle daily.
+4. **Omitting timestamps:** comparing this week's trace against last year's diagram without noticing drift.
+5. **Treating the database server as the data owner:** failing to identify which service holds business accountability.
+6. **Only listing tables:** ignoring queries, grants, triggers, stored procedures, and batch writers.
+7. **Skipping events:** missing asynchronous dependencies and replay behavior.
+8. **Reviewing only happy-path pipelines:** missing emergency releases, migrations, and rollbacks.
+9. **Lumping all issues into technical debt:** failing to distinguish actual risks from optional improvements.
+10. **Drawing overly detailed diagrams upfront:** spending time without answering decision questions.
+11. **Automating inventory without verifying owners:** producing neat lists with wrong accountability.
+12. **Proposing target architecture before understanding current state:** biasing the assessment toward a favored solution.
+13. **Putting secrets/PII into evidence:** turning the assessment report into a new leak vector.
+14. **Not identifying unknowns:** creating a false sense of certainty.
+15. **Failing to review findings with relevant teams:** drawing wrong conclusions about boundaries and processes.
 
-## 30. Từ khảo sát hiện trạng tới quyết định chuyển đổi
+## 30. From Current-State Assessment to Transformation Decisions
 
-Sau khi có evidence, mới phân nhóm quyết định:
-- **Giữ nguyên:** cấu trúc đang hoạt động tốt, có owner và đáp ứng mục tiêu.
-- **Cải thiện tại chỗ:** thiếu observability, automation, tests hoặc guardrails.
-- **Tách ranh giới:** coupling dữ liệu/ownership gây khó release hoặc scale.
-- **Hợp nhất:** các thành phần phân tán giả tạo, cùng thay đổi và cùng sở hữu.
-- **Thay thế:** công nghệ/ứng dụng hết hỗ trợ hoặc không đáp ứng yêu cầu.
-- **Di trú dữ liệu:** cần thay schema, database engine hoặc ownership.
-- **Loại bỏ:** thành phần không còn consumer hoặc business value.
+Only after gathering evidence should decisions be categorized:
+- **Keep as-is:** structure works well, has clear ownership, and meets objectives.
+- **Improve in place:** lacking observability, automation, tests, or guardrails.
+- **Split boundaries:** data/ownership coupling impedes releases or scaling.
+- **Consolidate:** artificially fragmented components that change together and share ownership.
+- **Replace:** technology/application is end-of-life or fails requirements.
+- **Migrate data:** requires schema, database engine, or ownership changes.
+- **Decommission:** components with no remaining consumers or business value.
 
-Mỗi quyết định cần có:
-- Evidence hiện trạng.
-- Mục tiêu/constraint.
-- Lợi ích dự kiến.
-- Rủi ro và chi phí.
+Each decision needs:
+- Current-state evidence.
+- Objectives/constraints.
+- Expected benefits.
+- Risks and costs.
 - Dependency/migration sequence.
-- Owner và approval.
-- Success criteria và rollback/recovery plan.
+- Owner and approval.
+- Success criteria and rollback/recovery plan.
 
-Không phải mọi vấn đề đều cần microservice mới. Một shared database có thể được cải thiện bằng ownership, permissions, schema boundary và migration process trước khi tách physical database. Một service chậm có thể do query kém chứ không do kiến trúc monolith/microservices.
+Not every problem needs a new microservice. A shared database can be improved via ownership, permissions, schema boundaries, and migration processes before physically splitting databases. A slow service may stem from poor queries rather than monolith vs. microservices architecture.
 
-## 31. Ví dụ xuyên suốt: khảo sát hệ thống order hiện tại
+## 31. End-to-End Example: Assessing the Current Order System
 
-Giả sử một hệ thống có order-service, checkout-service, inventory-service, payment-service và notification-worker. Sơ đồ tài liệu nói mỗi service có database riêng. Qua khảo sát, nhóm tìm thấy:
-- order-service ghi bảng orders.
-- checkout-service cũng cập nhật cột `payment_status` trong orders.
-- reporting-worker query trực tiếp orders DB.
-- payment-service phát event PaymentAuthorized.
-- order-service nhận event nhưng không có idempotency key rõ ràng.
-- Migration của orders DB chạy khi pod order-service khởi động.
-- Pipeline checkout deploy trước migration nhưng không kiểm tra schema compatibility.
-- Dashboard chỉ gắn service name, không gắn image version.
-- Runbook payment escalation link tới lịch trực đã ngừng dùng.
+Suppose a system has order-service, checkout-service, inventory-service, payment-service, and notification-worker. Documentation diagrams claim each service has its own database. Through assessment, the team discovers:
+- order-service writes to the orders table.
+- checkout-service also updates the `payment_status` column in orders.
+- reporting-worker queries the orders DB directly.
+- payment-service publishes the PaymentAuthorized event.
+- order-service consumes the event without an explicit idempotency key.
+- Migrations for orders DB run when order-service pods start up.
+- Checkout pipeline deploys before migrations without checking schema compatibility.
+- Dashboards tag only service name, omitting image version.
+- The payment escalation runbook links to a retired on-call rotation.
 
-### 31.1. Những gì đã xác minh
+### 31.1. What Was Verified
 
-Ma trận read/write và query logs xác nhận hai writer cho bảng orders. Consumer code xác nhận event payment có retry. Pipeline và migration scripts xác nhận DDL được thực hiện trong startup path. Đây là bằng chứng hiện trạng, không chỉ là nhận định trong buổi phỏng vấn.
+The read/write matrix and query logs confirm two writers to the orders table. Consumer code confirms payment events have retries. Pipelines and migration scripts confirm DDL executes on the startup path. This is current-state evidence, not merely interview claims.
 
-### 31.2. Rủi ro và câu hỏi mở
+### 31.2. Risks and Open Questions
 
-- Ai là owner cuối cùng của `payment_status`?
-- Có transaction/locking ngăn race giữa checkout và order không?
-- Event duplicate có thể chuyển state sai không?
-- Khi pod restart nhiều replica, migration lock có hoạt động đúng?
-- Rollback code có tương thích schema vừa migrate?
-- Reporting query có ảnh hưởng latency giao dịch?
-- Ai trực payment-service sau khi lịch cũ ngừng?
+- Who is the ultimate owner of `payment_status`?
+- Is there transaction/locking logic preventing races between checkout and order?
+- Can duplicate events transition state incorrectly?
+- When multiple replicas restart, does the migration lock work properly?
+- Is code rollback compatible with the newly migrated schema?
+- Do reporting queries impact transaction latency?
+- Who is on-call for payment-service after the old rotation was retired?
 
-### 31.3. Đầu vào cho chuyển đổi
+### 31.3. Inputs for Transformation
 
-Nhóm có thể đề xuất:
-- Xác lập ownership state và API/event contract.
-- Thay đổi migration chạy theo pipeline/job được kiểm soát.
-- Thêm idempotency và consumer deduplication.
-- Tách reporting workload qua replica/read model nếu phù hợp.
-- Gắn version/digest vào dashboard và deployment record.
-- Khôi phục on-call/runbook link.
+The team may propose:
+- Establishing state ownership and API/event contracts.
+- Moving migrations to controlled pipelines/jobs.
+- Adding idempotency and consumer deduplication.
+- Separating reporting workloads via replicas/read models if appropriate.
+- Attaching versions/digests to dashboards and deployment records.
+- Restoring on-call/runbook links.
 
-Những đề xuất là hướng cần thiết kế và phê duyệt sau khảo sát. Không tự động áp dụng trong giai đoạn inventory.
+These proposals are directions to be designed and approved after the assessment. Do not automatically apply them during the inventory phase.
 
-## 32. Cách trình bày báo cáo cho lãnh đạo và nhóm kỹ thuật
+## 32. Presenting the Report to Leadership and Engineering Teams
 
-Một báo cáo hiện trạng nên có hai lớp:
+A current-state report should have two layers:
 
 **Executive view:**
-- Phạm vi và mục tiêu.
-- Số service/database/dependency đã xác định.
-- Các luồng nghiệp vụ quan trọng.
-- Rủi ro lớn nhất và ảnh hưởng kinh doanh.
-- Những điểm đang hoạt động tốt.
-- Các quyết định cần lãnh đạo/owner.
-- Mức tin cậy và phần chưa khảo sát.
+- Scope and objectives.
+- Number of identified services/databases/dependencies.
+- Critical business flows.
+- Top risks and business impact.
+- Aspects currently working well.
+- Decisions required from leadership/owners.
+- Confidence levels and unassessed areas.
 
 **Engineering appendix:**
 - C4 diagrams.
@@ -1095,85 +1095,85 @@ Một báo cáo hiện trạng nên có hai lớp:
 - API/event/dependency graph.
 - Schema/query/transaction findings.
 - CI/CD/change flow.
-- Runtime metrics, capacity và incident evidence.
+- Runtime metrics, capacity, and incident evidence.
 - Risk register, open questions, links.
 
-Không đưa hàng trăm dòng inventory vào executive summary. Mọi kết luận ngắn cần liên kết tới evidence chi tiết để nhóm kỹ thuật kiểm tra được.
+Do not dump hundreds of inventory rows into the executive summary. Every brief conclusion should link to detailed evidence so engineering teams can verify it.
 
-### 32.1. Cách diễn đạt phát hiện
+### 32.1. How to Phrase Findings
 
-Nên viết:
-> Trong 4 tuần quan sát production, checkout-service và order-service đều có quyền UPDATE bảng orders. Query logs ghi nhận hai service thực hiện cập nhật cột payment_status. Hiện chưa tìm thấy một ownership contract mô tả thứ tự ghi. Rủi ro là trạng thái có thể bị ghi đè khi event retry hoặc hai request chạy đồng thời. Cần xác nhận với Order và Checkout owners trước khi chọn migration path.
+Recommended phrasing:
+> Over 4 weeks of production observation, both checkout-service and order-service hold UPDATE privileges on the orders table. Query logs record both services updating the payment_status column. No ownership contract describing write ordering has been found. The risk is that status may be overwritten during event retries or concurrent requests. Confirmation from Order and Checkout owners is required before choosing a migration path.
 
-Tránh viết:
-> Database thiết kế sai và phải tách ngay.
+Avoid writing:
+> The database is badly designed and must be split immediately.
 
-Cách thứ nhất nêu phạm vi, bằng chứng, rủi ro và câu hỏi cần xác minh; cách thứ hai là kết luận/giải pháp chưa được chứng minh.
+The first states scope, evidence, risk, and verification questions; the second is an unproven conclusion/solution.
 
-## 33. Bài tập thực hành
+## 33. Practical Exercise
 
-Một nền tảng bán hàng có:
-- API gateway và năm microservices Java.
-- Một PostgreSQL cluster với ba schema.
-- Redis dùng chung.
-- Kafka có các topic order-created, payment-result và inventory-updated.
-- Hai batch job chạy ban đêm.
-- Một data warehouse nhận CDC.
-- CI/CD deploy từng service nhưng migration nằm trong startup code.
-- Các nhóm báo rằng có thể deploy độc lập, nhưng incident gần đây phải deploy đồng thời ba service.
+A retail platform has:
+- An API gateway and five Java microservices.
+- One PostgreSQL cluster with three schemas.
+- Shared Redis.
+- Kafka with topics order-created, payment-result, and inventory-updated.
+- Two nightly batch jobs.
+- One data warehouse receiving CDC.
+- CI/CD deploys each service, but migrations run in startup code.
+- Teams report they can deploy independently, yet a recent incident required deploying three services simultaneously.
 
-**Yêu cầu A — Xác định phạm vi:** chọn hai business flow quan trọng, ghi start/end, state transition và external side effects.
+**Task A — Define scope:** choose two critical business flows, documenting start/end, state transitions, and external side effects.
 
-**Yêu cầu B — Inventory:** tạo danh sách service, worker, API, event, database, cache, batch, external dependency và owner. Gắn source/evidence/time.
+**Task B — Inventory:** list services, workers, APIs, events, databases, caches, batches, external dependencies, and owners. Attach sources/evidence/timestamps.
 
-**Yêu cầu C — Kiến trúc:** vẽ context, container và runtime view. Phân biệt synchronous, asynchronous và direct database access. Đánh dấu dependency chưa xác minh.
+**Task C — Architecture:** draw context, container, and runtime views. Distinguish synchronous, asynchronous, and direct database access. Mark unverified dependencies.
 
-**Yêu cầu D — Data ownership:** lập matrix read/write/DDL theo service/schema/table. Tìm bảng được nhiều service cùng ghi và xác minh qua grants, code, query logs.
+**Task D — Data ownership:** build a read/write/DDL matrix by service/schema/table. Identify tables written by multiple services and verify via grants, code, and query logs.
 
-**Yêu cầu E — Database:** chọn các bảng quan trọng, đọc PK/FK/index/constraint, query workload, transaction boundary, backup, replication và migration path.
+**Task E — Databases:** pick key tables, inspect PK/FK/indexes/constraints, query workloads, transaction boundaries, backups, replication, and migration paths.
 
-**Yêu cầu F — Change flow:** truy vết một thay đổi API, một migration và một hotfix từ ticket tới production. Xác định bước nào khiến ba service phải release cùng lúc.
+**Task F — Change flow:** trace one API change, one migration, and one hotfix from ticket to production. Identify which step forced three services to release together.
 
-**Yêu cầu G — Rủi ro:** phân biệt finding đã xác minh, giả thuyết và khoảng trống. Xếp ưu tiên theo business impact, likelihood và effort.
+**Task G — Risks:** distinguish verified findings, hypotheses, and gaps. Prioritize by business impact, likelihood, and effort.
 
-**Yêu cầu H — Deliverable:** tạo current-state diagrams, service catalog extract, database map, change flow, risk register và open questions. Không triển khai thay đổi production.
+**Task H — Deliverables:** produce current-state diagrams, service catalog extract, database map, change flow, risk register, and open questions. Do not deploy production changes.
 
-Một kết quả tốt cho phép người chưa tham gia khảo sát hiểu hệ thống hiện tại, truy được bằng chứng và biết chính xác những điều cần xác minh trước khi quyết định chuyển đổi.
+A strong output enables someone who did not participate in the assessment to understand the current system, trace the evidence, and know exactly what must be verified before making transformation decisions.
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-1. Vì sao cần đối chiếu diagram, source code, runtime và change history?
-2. Service inventory khác dependency graph như thế nào?
-3. Một service có thể tồn tại trong nhiều deployment và một repository có thể chứa nhiều service ra sao?
-4. Vì sao tên service không chứng minh data ownership?
-5. Cần những bằng chứng nào để xác định service nào đang ghi một bảng?
-6. Tại sao database inventory cần bao gồm cache, broker, search và object storage?
-7. Làm sao phân biệt source of truth với read replica, cache và analytics projection?
-8. Khi nào schema change yêu cầu expand–migrate–contract?
-9. Tại sao migration chạy trong application startup có thể tạo rủi ro khi scale nhiều replica?
-10. Làm sao phát hiện hidden coupling không thể hiện trong API diagram?
-11. Tại sao trace không đủ để chứng minh dependency graph đầy đủ?
-12. Những thông tin nào cần truy vết từ ticket tới deployment?
-13. Làm sao phân biệt code, config, infrastructure và data change?
-14. Vì sao rollback application không đồng nghĩa rollback database?
-15. Những metric nào cần thu thập để tạo performance baseline?
-16. Làm sao ghi một discrepancy giữa lời phỏng vấn và runtime evidence?
-17. Tại sao cần confidence level và timestamp cho từng finding?
-18. Làm sao tránh việc target architecture làm thiên lệch khảo sát?
-19. Những tài liệu nào giúp incident responder nhanh chóng hiểu service?
-20. Khi nào nên giữ nguyên, cải thiện, tách, hợp nhất hoặc thay thế thành phần?
-21. Vì sao một release được mô tả là độc lập nhưng thực tế vẫn phải deploy nhiều service?
-22. Bằng chứng nào cho thấy backup có thể restore, không chỉ chạy thành công?
-23. Những thao tác nào trong production cần tránh khi đang khảo sát?
-24. Khi nào kết quả khảo sát đủ tin cậy để đưa ra quyết định chuyển đổi?
+1. Why is it necessary to cross-check diagrams, source code, runtime, and change history?
+2. How does a service inventory differ from a dependency graph?
+3. How can one service exist in multiple deployments, and one repository contain multiple services?
+4. Why does a service name not prove data ownership?
+5. What evidence is needed to determine which services are writing to a table?
+6. Why must a database inventory include caches, brokers, search indices, and object storage?
+7. How do you distinguish a source of truth from read replicas, caches, and analytics projections?
+8. When does a schema change require expand–migrate–contract?
+9. Why can running migrations during application startup create risks when scaling multiple replicas?
+10. How can hidden coupling not shown in API diagrams be discovered?
+11. Why are traces alone insufficient to prove a complete dependency graph?
+12. What information must be traced from ticket to deployment?
+13. How do you distinguish code, config, infrastructure, and data changes?
+14. Why does rolling back an application not equal rolling back the database?
+15. Which metrics must be collected to establish a performance baseline?
+16. How should a discrepancy between interview statements and runtime evidence be recorded?
+17. Why are confidence levels and timestamps required for each finding?
+18. How do you prevent a desired target architecture from biasing the assessment?
+19. Which artifacts help incident responders quickly understand a service?
+20. When should a component be kept as-is, improved, split, consolidated, or replaced?
+21. Why might a release described as independent still require deploying multiple services in practice?
+22. What evidence proves a backup can be restored, not just that it completed successfully?
+23. Which operations in production should be avoided during assessment?
+24. When are assessment results trustworthy enough to make transformation decisions?
 
-## 35. Ghi nhớ
+## 35. Key Takeaways
 
-- **Khảo sát hiện trạng bắt đầu từ bằng chứng**, không bắt đầu từ giả định rằng kiến trúc tài liệu phản ánh runtime.
-- **Kiến trúc, database và change flow phải được khảo sát cùng nhau** vì ranh giới service, ownership dữ liệu và khả năng phát hành phụ thuộc lẫn nhau.
-- **Data ownership cần được chứng minh bằng schema, grants, code, query và người chịu trách nhiệm**, không suy ra từ tên database hoặc repository.
-- **Dependency bao gồm API, event, database, cache, batch, file, IAM và external provider**; chỉ vẽ HTTP call sẽ bỏ sót coupling quan trọng.
-- **Transaction, idempotency, migration và rollback** quyết định khả năng thay đổi an toàn, nhất là khi nhiều service cùng tham gia một luồng nghiệp vụ.
-- **Change flow cần được truy vết qua release thật**, bao gồm approval, migration, config, deployment, observability và emergency path.
-- **Mỗi finding cần có nguồn, timestamp, phạm vi và confidence**; giả thuyết và phần chưa biết phải được ghi rõ.
-- **Khảo sát mô tả hệ thống đang có và rủi ro được chứng minh**; quyết định target architecture cần được đưa ra sau khi hiểu đầy đủ constraint và trade-off.
+- **Current-state assessment starts from evidence**, not from assuming documented architecture reflects runtime.
+- **Architecture, databases, and change flows must be assessed together** because service boundaries, data ownership, and release autonomy are interdependent.
+- **Data ownership must be proven via schemas, grants, code, queries, and accountable owners**, not inferred from database or repository names.
+- **Dependencies include APIs, events, databases, caches, batches, files, IAM, and external providers**; drawing only HTTP calls misses critical coupling.
+- **Transactions, idempotency, migrations, and rollbacks** determine the ability to change safely, especially when multiple services participate in a business flow.
+- **Change flows must be traced through real releases**, including approvals, migrations, configs, deployments, observability, and emergency paths.
+- **Every finding needs a source, timestamp, scope, and confidence level**; hypotheses and unknowns must be explicitly documented.
+- **Assessment describes the existing system and proven risks**; target architecture decisions should be made after fully understanding constraints and trade-offs.

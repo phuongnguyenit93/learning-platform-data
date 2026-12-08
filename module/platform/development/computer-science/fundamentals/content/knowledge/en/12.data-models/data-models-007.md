@@ -1,107 +1,107 @@
-# Quan hệ một một, một nhiều, nhiều nhiều và cách biểu diễn
+# One-to-One, One-to-Many, Many-to-Many Relationships and Representations
 
-Trong một nền tảng học tập, mỗi học viên có thể có **một hồ sơ mở rộng**, một khóa học có **nhiều bài học**, và mỗi học viên có thể đăng ký **nhiều khóa học** trong khi một khóa học cũng có nhiều học viên. Ba câu mô tả gần giống nhau nhưng dẫn đến ba thiết kế dữ liệu khác nhau. Nếu lưu sai, hệ thống có thể nhân đôi bản ghi, không xác định được dữ liệu thuộc về ai hoặc cho phép các liên kết không hợp lệ.
+In a learning platform, each learner can have **one extended profile**, a course has **many lessons**, and each learner can enroll in **many courses** while a course also has many learners. Three similar-sounding descriptions lead to three different data designs. If stored incorrectly, the system can duplicate records, fail to tell whose data is whose, or allow invalid links.
 
-Các kiểu quan hệ **một–một (1:1)**, **một–nhiều (1:N)** và **nhiều–nhiều (N:M)** giúp chuyển quy tắc nghiệp vụ thành mô hình cấu trúc. Đây là một phần cốt lõi của **mô hình dữ liệu**: kết nối tư duy tập hợp và quan hệ trong toán học với khóa, bảng, đồ thị, cấu trúc dữ liệu, truy vấn SQL, API và các thao tác thực tế trên cơ sở dữ liệu.
+**One-to-one (1:1)**, **one-to-many (1:N)**, and **many-to-many (N:M)** relationship types help translate business rules into structural models. This is a core part of **data modeling**: connecting mathematical sets and relations to keys, tables, graphs, data structures, SQL queries, APIs, and real database operations.
 
-Điều quan trọng là: **quan hệ mô tả quy tắc giữa thực thể, không chỉ hình dạng một bảng**. Trước khi chọn khóa ngoại hay bảng liên kết, cần hỏi rõ bao nhiêu đối tượng ở mỗi phía có thể hoặc bắt buộc liên hệ với nhau.
+Importantly: **relationships describe rules between entities, not merely the shape of one table**. Before picking a foreign key or junction table, ask clearly how many objects on each side may or must relate to one another.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **thực thể**, **định danh**, **thuộc tính** và **mối quan hệ** trong một mô hình dữ liệu.
-2. Xác định lực lượng quan hệ (*cardinality*) và tính bắt buộc/tùy chọn (*participation*), diễn đạt bằng `0..1`, `1..1`, `0..N` và `1..N`.
-3. Biểu diễn đúng quan hệ 1:1, 1:N và N:M bằng **khóa chính, khóa ngoại, UNIQUE, NOT NULL và bảng liên kết**.
-4. Phân biệt **cặp liên kết hợp lệ** với **mọi cặp ứng viên** trong tích Descartes; truy vấn đúng bằng `JOIN`.
-5. Thiết kế bảng liên kết có thuộc tính riêng, xử lý trùng lặp, lịch sử và tính toàn vẹn khi cập nhật đồng thời.
-6. Chọn cách biểu diễn phù hợp trong SQL, cấu trúc Python, JSON hoặc cơ sở dữ liệu tài liệu (*document database*).
-7. Phát hiện lỗi về chiều quan hệ, khóa ngoại, truy vấn nhân bản ghi, xóa dây chuyền và quy tắc thay đổi theo thời gian.
+1. Distinguish **entities**, **identifiers**, **attributes**, and **relationships** in a data model.
+2. Determine relationship cardinality and mandatory/optional **participation**, expressing them via `0..1`, `1..1`, `0..N`, and `1..N`.
+3. Represent 1:1, 1:N, and N:M relationships accurately using **primary keys, foreign keys, UNIQUE, NOT NULL, and junction tables**.
+4. Distinguish **valid linked pairs** from **all candidate pairs** in a Cartesian product; query accurately with `JOIN`.
+5. Design junction tables with their own attributes, handling duplicates, history, and integrity under concurrent updates.
+6. Choose appropriate representations in SQL, Python structures, JSON, or document databases.
+7. Detect bugs involving relationship direction, foreign keys, row multiplication in queries, cascading deletes, and rules that change over time.
 
-## 1. Bắt đầu từ thực thể, thuộc tính và định danh
+## 1. Start from Entities, Attributes, and Identifiers
 
-**Thực thể** (*entity*) là một đối tượng mà hệ thống cần quản lý thông tin riêng biệt. Trong ví dụ nền tảng học tập:
+An **entity** is an object whose information the system must manage independently. In the learning platform example:
 
-- `HocVien`: một người học có định danh riêng trong hệ thống.
-- `HoSoHocVien`: dữ liệu mở rộng của người học như phần giới thiệu và tùy chọn hiển thị.
-- `KhoaHoc`: một khóa học được phát hành.
-- `BaiHoc`: một đơn vị nội dung thuộc một khóa học.
-- `DangKy`: một lần liên kết học viên với khóa học theo quy tắc đăng ký.
+- `HocVien`: a learner with a distinct identity in the system.
+- `HoSoHocVien`: extended learner data such as bio and display preferences.
+- `KhoaHoc`: a published course.
+- `BaiHoc`: a unit of content belonging to a course.
+- `DangKy`: an instance linking a learner with a course under enrollment rules.
 
-**Thuộc tính** (*attribute*) mô tả một đặc điểm của thực thể, ví dụ `ten_hien_thi`, `tieu_de` hay `thu_tu`.
+An **attribute** describes a characteristic of an entity, such as `ten_hien_thi`, `tieu_de`, or `thu_tu`.
 
-**Định danh** (*identifier*) giúp phân biệt đối tượng với đối tượng khác. Chẳng hạn, `hoc_vien_id = 101` có thể được dùng để tra cứu đúng một học viên. Định danh không nhất thiết là tên người hoặc mã hiển thị, vì những giá trị đó có thể thay đổi hoặc trùng.
+An **identifier** distinguishes one object from another. For example, `hoc_vien_id = 101` can be used to look up one exact learner. An identifier does not have to be a person's name or a display code, since those values can change or collide.
 
-### 1.1. Phân biệt giá trị và liên kết
+### 1.1. Distinguishing Values from Links
 
-Một tên như `"Nhập môn khoa học máy tính"` là **giá trị thuộc tính**. Việc học viên `101` đăng ký khóa học `7` lại là **mối quan hệ giữa hai thực thể có định danh**.
+A title like `"Introduction to Computer Science"` is an **attribute value**. Learner `101` enrolling in course `7`, on the other hand, is a **relationship between two identified entities**.
 
 ```text
-Học viên:   id=101, ten="Lan"
-Khóa học:   id=7,   tieu_de="CS Fundamentals"
+Learner:   id=101, ten="Lan"
+Course:    id=7,   tieu_de="CS Fundamentals"
 
-Quan hệ đăng ký: (hoc_vien_id=101, khoa_hoc_id=7)
+Enrollment relationship: (hoc_vien_id=101, khoa_hoc_id=7)
 ```
 
-Nếu lưu tên khóa học trực tiếp vào bản ghi học viên thay vì liên kết tới định danh, việc đổi tên khóa học có thể đòi hỏi cập nhật nhiều bản sao; còn nếu hai khóa trùng tên thì khó biết học viên đăng ký khóa nào.
+If course titles are stored directly inside learner records instead of linking by identifier, renaming a course may require updating many copies; and if two courses share the same title, it is hard to tell which course the learner enrolled in.
 
-### 1.2. Mối quan hệ là một quy tắc của miền nghiệp vụ
+### 1.2. A Relationship Is a Domain Rule
 
-Trong toán học, quan hệ nhị phân `R` giữa hai tập `A` và `B` là một **tập con của tích Descartes**:
+In mathematics, a binary relation `R` between two sets `A` and `B` is a **subset of the Cartesian product**:
 
 $$
 R\subseteq A\times B.
 $$
 
-Tích Descartes gồm **mọi cặp có thể tạo từ hai miền**; quan hệ chỉ giữ những cặp **thực sự thỏa quy tắc**. Ví dụ, không phải mọi học viên đều đăng ký mọi khóa học, dù mỗi cặp `(học viên, khóa học)` đều là một ứng viên về mặt kiểu dữ liệu.
+The Cartesian product contains **every possible pair from the two domains**; the relation keeps only pairs that **actually satisfy the rule**. For example, not every learner enrolls in every course, even though every `(learner, course)` pair is type-valid as a candidate.
 
-Một mối quan hệ có thể được mô tả như **hành động**, **quyền**, **sở hữu**, **tham gia** hoặc **phụ thuộc**. Tên rõ ràng như «đăng ký», «chứa bài học», «có hồ sơ» tốt hơn một nhãn mơ hồ như «liên quan».
+A relationship can be described as an **action**, **permission**, **ownership**, **participation**, or **dependency**. Clear names like "enrolls in", "contains lesson", "has profile" are better than a vague label like "relates to".
 
-## 2. Lực lượng quan hệ và tính bắt buộc: đọc đúng cả hai chiều
+## 2. Cardinality and Participation: Read Both Directions Properly
 
-**Lực lượng quan hệ** (*cardinality/multiplicity*) cho biết **một thực thể ở phía này** có thể liên hệ tối đa với **bao nhiêu thực thể ở phía kia**. **Tính tham gia** (*participation/optionality*) cho biết có **bắt buộc** phải có ít nhất một liên kết hay không.
+**Cardinality (multiplicity)** states **how many entities on the other side** one entity on this side can relate to at most. **Participation (optionality)** states whether at least one link is **mandatory**.
 
-Hai khía cạnh này thường được biểu diễn bằng một cặp **số tối thiểu..số tối đa**:
+These two aspects are commonly expressed as a **min..max** pair:
 
-| Ký hiệu | Ý nghĩa cho một đối tượng |
+| Notation | Meaning for One Object |
 | --- | --- |
-| `0..1` | Không có hoặc có nhiều nhất một đối tượng liên quan |
-| `1..1` | Bắt buộc có đúng một đối tượng liên quan |
-| `0..N` | Có thể không có hoặc có nhiều đối tượng liên quan |
-| `1..N` | Bắt buộc có ít nhất một, có thể có nhiều |
+| `0..1` | Zero or at most one related object |
+| `1..1` | Mandatory, exactly one related object |
+| `0..N` | Zero or many related objects |
+| `1..N` | Mandatory at least one, possibly many |
 
-Một số ký pháp mô hình dữ liệu viết `*` thay vì `N` để chỉ số lượng tùy ý. Trong mô hình thực tế, số lượng luôn bị giới hạn bởi dữ liệu và tài nguyên ở một thời điểm, nhưng ký hiệu `N` diễn tả rằng mô hình **không quy định sẵn một cận nhỏ cố định**.
+Some data-modeling notations write `*` instead of `N` for an arbitrary count. In real models, counts are always bounded by data and resources at any instant, yet `N` expresses that the model **does not impose a small fixed upper bound**.
 
-### 2.1. Vì sao phải hỏi theo cả hai hướng?
+### 2.1. Why Must We Ask in Both Directions?
 
-Ví dụ «mỗi bài học thuộc một khóa học» chỉ mô tả hướng **Bài học → Khóa học**. Ta vẫn cần hỏi:
+For instance, "every lesson belongs to one course" describes only the **Lesson → Course** direction. We still must ask:
 
-> Một khóa học có thể có bao nhiêu bài học?
+> How many lessons can a course have?
 
-Nếu câu trả lời là «không có hoặc nhiều bài học», ta có:
+If the answer is "zero or many lessons", we have:
 
-- Mỗi `BaiHoc` thuộc **đúng một** `KhoaHoc` (`1..1`).
-- Mỗi `KhoaHoc` có **không hoặc nhiều** `BaiHoc` (`0..N`).
+- Each `BaiHoc` belongs to **exactly one** `KhoaHoc` (`1..1`).
+- Each `KhoaHoc` has **zero or many** `BaiHoc` (`0..N`).
 
-Đây là quan hệ **một–nhiều**, dù về chiều ngược lại ta mô tả là **nhiều–một (N:1)**.
+This is a **one-to-many** relationship, even though in the reverse direction it is described as **many-to-one (N:1)**.
 
-### 2.2. Một số phát biểu khác nhau dù đều gọi là 1:1
+### 2.2. Different Statements Even When Both Are Called 1:1
 
-Giữa học viên và hồ sơ mở rộng, có thể có quy tắc:
+Between learner and extended profile, the rule might be:
 
-- Mỗi học viên có `0..1` hồ sơ (hồ sơ là tùy chọn).
-- Mỗi hồ sơ phải thuộc `1..1` học viên.
+- Each learner has `0..1` profile (the profile is optional).
+- Each profile must belong to `1..1` learner.
 
-Đó là **1:1 tùy chọn ở phía học viên**, không phải «mỗi học viên bắt buộc đã có hồ sơ». Nếu nghiệp vụ yêu cầu **mọi học viên đều có hồ sơ**, phải bổ sung ràng buộc hoặc quy trình tạo dữ liệu tương ứng.
+That is **1:1 optional on the learner side**, not "every learner is required to already have a profile". If the business requires **every learner to have a profile**, corresponding constraints or creation workflows must be added.
 
-### 2.3. Sơ đồ tổng thể
+### 2.3. Overall Diagram
 
 ```mermaid
 erDiagram
-    HOC_VIEN ||--o| HO_SO_HOC_VIEN : co
-    KHOA_HOC ||--o{ BAI_HOC : chua
-    HOC_VIEN ||--o{ DANG_KY : thuc_hien
-    KHOA_HOC ||--o{ DANG_KY : nhan
+    HOC_VIEN ||--o| HO_SO_HOC_VIEN : has
+    KHOA_HOC ||--o{ BAI_HOC : contains
+    HOC_VIEN ||--o{ DANG_KY : makes
+    KHOA_HOC ||--o{ DANG_KY : receives
     HOC_VIEN {
         bigint id PK
         string ten_hien_thi
@@ -126,27 +126,27 @@ erDiagram
     }
 ```
 
-Trong sơ đồ chân quạ (*crow's-foot*) trên:
+In the crow's-foot diagram above:
 
-- `||` ở một đầu diễn tả **đúng một** thực thể tương ứng.
-- `o|` diễn tả **không hoặc một**.
-- `o{` diễn tả **không hoặc nhiều**.
+- `||` at an end denotes **exactly one** corresponding entity.
+- `o|` denotes **zero or one**.
+- `o{` denotes **zero or many**.
 
-Các quan hệ thể hiện **số lượng theo thiết kế hiện tại**, chưa tự động bao gồm toàn bộ điều kiện như «khóa học đã xuất bản», «đủ tuổi», «đã thanh toán» hoặc «không có lịch học trùng».
+The relationships express **cardinalities under the current design**, and do not automatically capture all conditions such as "course is published", "meets age requirement", "paid", or "no overlapping schedule".
 
-## 3. Quan hệ một–một (1:1): khóa ngoại phải là duy nhất
+## 3. One-to-One (1:1) Relationships: The Foreign Key Must Be Unique
 
-Quan hệ **một–một** nghĩa là một thực thể ở mỗi phía liên hệ với **tối đa một** thực thể ở phía còn lại. Để khẳng định «đúng một» hay «có thể không có», cần bổ sung quy định bắt buộc.
+A **one-to-one** relationship means an entity on each side relates to **at most one** entity on the other side. To state "exactly one" versus "may have none", add participation rules.
 
-### 3.1. Ví dụ: học viên và hồ sơ mở rộng
+### 3.1. Example: Learner and Extended Profile
 
-Quy tắc:
+Rules:
 
-1. Mỗi học viên có thể chưa tạo hồ sơ mở rộng.
-2. Mỗi học viên có **tối đa một** hồ sơ mở rộng.
-3. Mỗi hồ sơ phải thuộc **đúng một** học viên đang tồn tại.
+1. A learner may not have created an extended profile yet.
+2. Each learner has **at most one** extended profile.
+3. Each profile must belong to **exactly one** existing learner.
 
-Có thể dùng **khóa chính dùng chung** (*shared primary key*):
+A **shared primary key** can be used:
 
 ```sql
 CREATE TABLE hoc_vien (
@@ -163,18 +163,18 @@ CREATE TABLE ho_so_hoc_vien (
 );
 ```
 
-Ở bảng `ho_so_hoc_vien`:
+In the `ho_so_hoc_vien` table:
 
-- Cột `hoc_vien_id` là **khóa ngoại** (*foreign key*) nên phải tham chiếu học viên có thật.
-- Cột đó đồng thời là **khóa chính** (*primary key*) nên **duy nhất và không NULL**.
-- Vì không được có hai dòng hồ sơ có cùng `hoc_vien_id`, mỗi học viên có **tối đa một hồ sơ**.
-- Không có dòng hồ sơ cho một học viên vẫn hợp lệ, nên từ phía học viên quan hệ là `0..1`.
+- Column `hoc_vien_id` is a **foreign key**, so it must reference a real learner.
+- That same column is the **primary key**, so it is **unique and non-NULL**.
+- Because two profile rows cannot share the same `hoc_vien_id`, each learner has **at most one profile**.
+- Having no profile row for a learner is still valid, so from the learner's side the relationship is `0..1`.
 
-`ON DELETE CASCADE` được dùng ở đây chỉ như **một ví dụ chính sách**: xóa học viên sẽ xóa hồ sơ phụ thuộc. Với dữ liệu có yêu cầu lưu trữ, kiểm toán hoặc quyền riêng tư, có thể cần chính sách khác; không nên mặc định sử dụng xóa dây chuyền.
+`ON DELETE CASCADE` is used here solely as **an example policy**: deleting a learner deletes their dependent profile. For data with retention, auditing, or privacy requirements, a different policy may be needed; do not default to cascading deletes automatically.
 
-### 3.2. Vì sao chỉ dùng khóa ngoại chưa đủ cho 1:1?
+### 3.2. Why Is a Foreign Key Alone Insufficient for 1:1?
 
-Nếu bảng hồ sơ có cột `hoc_vien_id` chỉ là khóa ngoại nhưng **không có UNIQUE/PRIMARY KEY**, cơ sở dữ liệu có thể cho phép:
+If the profile table has `hoc_vien_id` only as a foreign key **without `UNIQUE`/`PRIMARY KEY`**, the database can allow:
 
 ```text
 ho_so_id | hoc_vien_id | gioi_thieu
@@ -183,41 +183,41 @@ ho_so_id | hoc_vien_id | gioi_thieu
 2         | 101         | ...
 ```
 
-Đây sẽ là **nhiều hồ sơ cho một học viên** về mặt dữ liệu, tức rơi vào cấu trúc 1:N, bất kể tài liệu nghiệp vụ gọi nó là «một–một».
+Data-wise, that becomes **multiple profiles for one learner**, falling into a 1:N structure regardless of whether business docs call it "one-to-one".
 
-Một cách khác là giữ khóa chính riêng cho hồ sơ và đặt `UNIQUE(hoc_vien_id)` cùng `NOT NULL`. Cả hai thiết kế đều có thể giữ tính duy nhất; chọn cách nào phụ thuộc vòng đời và định danh của hồ sơ.
+Another option is keeping a separate primary key for profiles and placing `UNIQUE(hoc_vien_id)` together with `NOT NULL`. Both designs enforce uniqueness; which one to choose depends on the profile's lifecycle and identity.
 
-### 3.3. Khi nào nên tách 1:1 thành hai bảng?
+### 3.3. When Should 1:1 Be Split Into Two Tables?
 
-Một số lý do thực tế:
+Several practical reasons:
 
-- Hồ sơ mở rộng **tùy chọn** và không phải lúc nào cũng được truy vấn.
-- Dữ liệu có **quyền truy cập hoặc quy tắc bảo vệ khác** với bản ghi chính.
-- Hai phần dữ liệu có **vòng đời, tần suất cập nhật hoặc kích thước khác nhau**.
-- Có nhu cầu tách nhóm thuộc tính rất lớn hoặc ít truy cập.
+- The extended profile is **optional** and not always queried.
+- The data has **different access permissions or protection rules** from the main record.
+- The two halves have **different lifecycles, update frequencies, or sizes**.
+- There is a need to separate very large or rarely accessed attributes.
 
-Nếu hai nhóm thuộc tính luôn xuất hiện cùng nhau, có cùng vòng đời, cùng quyền truy cập và không có lý do tách, việc đặt chúng **trong một bảng** có thể đơn giản hơn. **Không phải mọi mối quan hệ 1:1 đều bắt buộc phải tách thành hai bảng.**
+If two attribute groups always appear together, share the same lifecycle and access rights, and have no reason to split, placing them **in one table** can be simpler. **Not every 1:1 relationship must be split into two tables.**
 
-### 3.4. «Mỗi học viên bắt buộc có một hồ sơ» khó hơn «mỗi hồ sơ có một học viên»
+### 3.4. "Every Learner Must Have a Profile" Is Harder Than "Every Profile Has a Learner"
 
-Khóa ngoại ở bảng hồ sơ chỉ bảo đảm rằng **hồ sơ không mồ côi**. Nó **không tự bảo đảm** mọi học viên đều có hồ sơ: có thể tồn tại học viên chưa có hàng tương ứng.
+A foreign key in the profile table only guarantees **profiles are not orphaned**. It **does not guarantee** every learner has a profile: learners without a corresponding row can still exist.
 
-Nếu cả hai phía đều bắt buộc phải tồn tại, cần xem xét một trong các hướng:
+If existence on both sides is mandatory, consider one of these directions:
 
-- Gộp dữ liệu vào cùng một bảng nếu phù hợp.
-- Tạo hai bản ghi trong **giao dịch** và kiểm tra tính nhất quán theo quy trình.
-- Sử dụng các cơ chế ràng buộc bổ sung mà hệ quản trị hỗ trợ và thiết kế vòng đời phù hợp.
+- Merge the data into a single table if appropriate.
+- Create both records inside a **transaction** and check consistency per workflow.
+- Use additional constraint mechanisms supported by the DBMS alongside appropriate lifecycle design.
 
-Không nên tuyên bố chỉ với một `FOREIGN KEY` và một `UNIQUE` là đã ép được **tính bắt buộc tồn tại** ở cả hai phía.
+Never claim that a single `FOREIGN KEY` and `UNIQUE` alone enforce **mandatory existence** on both sides.
 
-## 4. Quan hệ một–nhiều (1:N): khóa ngoại ở phía nhiều
+## 4. One-to-Many (1:N) Relationships: Foreign Key on the Many Side
 
-Trong ví dụ nền tảng học tập:
+In the learning platform example:
 
-- Một `KhoaHoc` có thể có nhiều `BaiHoc`.
-- Một `BaiHoc` thuộc **một** `KhoaHoc` theo mô hình này.
+- One `KhoaHoc` can have many `BaiHoc`.
+- One `BaiHoc` belongs to **one** `KhoaHoc` in this model.
 
-Cách biểu diễn quan hệ trong cơ sở dữ liệu quan hệ thường là đặt **khóa ngoại trên bảng phía nhiều**:
+The standard relational representation places the **foreign key on the many-side table**:
 
 ```sql
 CREATE TABLE khoa_hoc (
@@ -236,38 +236,38 @@ CREATE TABLE bai_hoc (
 );
 ```
 
-Các ràng buộc có vai trò riêng:
+Each constraint has a specific role:
 
-| Ràng buộc | Điều được bảo đảm |
+| Constraint | What Is Guaranteed |
 | --- | --- |
-| `PRIMARY KEY (id)` ở `khoa_hoc` | Mỗi khóa học có định danh duy nhất |
-| `FOREIGN KEY (khoa_hoc_id)` | Mỗi bài học tham chiếu đến khóa học đang tồn tại, theo quy tắc toàn vẹn tham chiếu |
-| `NOT NULL` ở `khoa_hoc_id` | Không lưu bài học thiếu định danh khóa học |
-| `CHECK (thu_tu > 0)` | Số thứ tự bài học phải dương |
-| `UNIQUE (khoa_hoc_id, thu_tu)` | Trong một khóa học, không có hai bài học cùng số thứ tự |
+| `PRIMARY KEY (id)` on `khoa_hoc` | Every course has a unique identifier |
+| `FOREIGN KEY (khoa_hoc_id)` | Every lesson references an existing course per referential integrity rules |
+| `NOT NULL` on `khoa_hoc_id` | Cannot store a lesson missing a course identifier |
+| `CHECK (thu_tu > 0)` | Lesson order number must be positive |
+| `UNIQUE (khoa_hoc_id, thu_tu)` | Within one course, no two lessons share the same order number |
 
-Khóa ngoại cùng `NOT NULL` bảo đảm mỗi bài học thuộc **đúng một khóa học** theo mô hình. Nhưng **khóa học có thể chưa có bài học nào**. Nếu nghiệp vụ yêu cầu khóa học đã xuất bản phải có ít nhất một bài, cần quy tắc bổ sung liên quan đến **trạng thái xuất bản**.
+The foreign key together with `NOT NULL` ensures each lesson belongs to **exactly one course** in the model. Still, **a course may have zero lessons yet**. If business rules require published courses to have at least one lesson, an additional rule tied to **publication status** is needed.
 
-### 4.1. Bảng dữ liệu ví dụ
+### 4.1. Example Data Tables
 
 ```text
 khoa_hoc
 id | tieu_de
 ---+---------------------------------
-7  | Nhập môn khoa học máy tính
-8  | Cấu trúc dữ liệu
+7  | Introduction to Computer Science
+8  | Data Structures
 
 bai_hoc
 id | khoa_hoc_id | thu_tu | tieu_de
 ---+-------------+--------+------------------
-71 | 7           | 1      | Bit và byte
-72 | 7           | 2      | Thuật toán
-81 | 8           | 1      | Mảng và danh sách
+71 | 7           | 1      | Bits and bytes
+72 | 7           | 2      | Algorithms
+81 | 8           | 1      | Arrays and lists
 ```
 
-Khóa học 7 có hai bài, khóa học 8 có một bài. Mỗi bài chỉ chứa **một khóa ngoại `khoa_hoc_id`**, không cần lưu danh sách ID bài học nối bằng dấu phẩy trong bảng khóa học.
+Course 7 has two lessons; course 8 has one lesson. Each lesson holds only **one foreign key `khoa_hoc_id`**, with no need to store a comma-separated list of lesson IDs in the courses table.
 
-### 4.2. Truy vấn bài học của một khóa
+### 4.2. Querying a Course's Lessons
 
 ```sql
 SELECT b.id, b.thu_tu, b.tieu_de
@@ -276,26 +276,26 @@ WHERE b.khoa_hoc_id = 7
 ORDER BY b.thu_tu, b.id;
 ```
 
-`ORDER BY` tạo thứ tự rõ ràng cho kết quả. Trong SQL, không có `ORDER BY` thì không được giả định các hàng luôn trở về đúng thứ tự đã nhập.
+`ORDER BY` gives the result an explicit order. In SQL, without `ORDER BY`, never assume rows come back in insertion order.
 
-### 4.3. Nếu một bài học được dùng lại ở nhiều khóa học?
+### 4.3. What If One Lesson Is Reused Across Multiple Courses?
 
-Đó là **thay đổi quy tắc nghiệp vụ**. Nếu một nội dung bài học có thể được sử dụng trong nhiều khóa và một khóa chứa nhiều bài, quan hệ giữa **nội dung bài học** và **khóa học** trở thành **N:M**, cần một bảng liên kết có thể lưu thêm thứ tự bài trong từng khóa. Không nên cố giữ mô hình 1:N chỉ vì ban đầu đã có cột `khoa_hoc_id` trong bảng bài học.
+That is a **business rule change**. If one piece of lesson content can be used in multiple courses and a course contains many lessons, the relationship between **lesson content** and **course** becomes **N:M**, requiring a junction table that can also store lesson order per course. Do not force a 1:N model simply because a `khoa_hoc_id` column already existed in the lessons table.
 
-## 5. Quan hệ nhiều–nhiều (N:M): bảng liên kết là một thực thể quan trọng
+## 5. Many-to-Many (N:M) Relationships: The Junction Table Is an Important Entity
 
-Xét học viên và khóa học:
+Consider learners and courses:
 
-- Một học viên có thể đăng ký **nhiều khóa học**.
-- Một khóa học có thể được **nhiều học viên** đăng ký.
+- A learner can enroll in **many courses**.
+- A course can be enrolled in by **many learners**.
 
-Nếu cố lưu `khoa_hoc_ids = "7,8,12"` vào một trường của bảng học viên, hệ thống khó tạo ràng buộc khóa ngoại, khó truy vấn theo từng khóa và khó cập nhật an toàn. Nếu lưu `hoc_vien_ids` ở phía khóa học cũng gặp vấn đề tương tự.
+Trying to store `khoa_hoc_ids = "7,8,12"` in one column of the learners table makes foreign-key constraints hard to enforce, per-course queries awkward, and concurrent updates unsafe. Storing `hoc_vien_ids` on the courses side suffers the same problems.
 
-Trong cơ sở dữ liệu quan hệ, cách thông dụng là một **bảng liên kết** (*junction table / associative table*), ví dụ `dang_ky`.
+In relational databases, the standard approach is a **junction table (associative table)**, such as `dang_ky`.
 
-### 5.1. Bảng liên kết với khóa ghép
+### 5.1. Junction Table with a Composite Key
 
-Giả sử **mỗi cặp học viên–khóa học chỉ có tối đa một bản ghi đăng ký trong toàn bộ vòng đời**:
+Suppose **each learner–course pair has at most one enrollment record across its entire lifecycle**:
 
 ```sql
 CREATE TABLE dang_ky (
@@ -311,25 +311,25 @@ CREATE TABLE dang_ky (
 );
 ```
 
-Khóa chính `(hoc_vien_id, khoa_hoc_id)` bảo đảm **mỗi cặp chỉ xuất hiện một lần**. Hai khóa ngoại bảo đảm mỗi bản ghi `dang_ky` liên kết tới **một học viên và một khóa học có thật**. Các cột `trang_thai`, `ngay_dang_ky` mô tả **thuộc tính của chính mối quan hệ đăng ký**, không phải thuộc tính chung của mọi học viên hoặc mọi khóa học.
+The primary key `(hoc_vien_id, khoa_hoc_id)` ensures **each pair appears at most once**. The two foreign keys ensure every `dang_ky` record links **a real learner and a real course**. Columns `trang_thai` and `ngay_dang_ky` describe **attributes of the enrollment relationship itself**, not general attributes of every learner or every course.
 
-Trong thiết kế này:
+In this design:
 
-- `HocVien → DangKy` là **1:N**.
-- `KhoaHoc → DangKy` là **1:N**.
-- Nhìn xuyên qua `DangKy`, ta thấy `HocVien ↔ KhoaHoc` là **N:M**.
+- `HocVien → DangKy` is **1:N**.
+- `KhoaHoc → DangKy` is **1:N**.
+- Looking across `DangKy`, `HocVien ↔ KhoaHoc` is **N:M**.
 
-### 5.2. Từ toán học đến hàng dữ liệu
+### 5.2. From Math to Data Rows
 
-Cho:
+Given:
 
 ```text
-Học viên:  H = {101, 102}
-Khóa học: K = {7, 8, 9}
+Learners: H = {101, 102}
+Courses:  K = {7, 8, 9}
 
-H × K có 2 × 3 = 6 cặp ứng viên.
+H × K has 2 × 3 = 6 candidate pairs.
 
-Quan hệ đăng ký thực tế:
+Actual enrollment relation:
 R = {
     (101, 7),
     (101, 8),
@@ -337,7 +337,7 @@ R = {
 }
 ```
 
-Quan hệ `R` chỉ có **3 cặp**, là tập con của `H×K`. Nó có thể được lưu trong bảng:
+The relation `R` has only **3 pairs**, a subset of `H×K`. It can be stored in the table:
 
 | `hoc_vien_id` | `khoa_hoc_id` | `trang_thai` |
 | ---: | ---: | --- |
@@ -345,28 +345,28 @@ Quan hệ `R` chỉ có **3 cặp**, là tập con của `H×K`. Nó có thể �
 | 101 | 8 | COMPLETED |
 | 102 | 8 | ACTIVE |
 
-Từ bảng này:
+From this table:
 
-- Học viên 101 có **2** liên kết đăng ký.
-- Học viên 102 có **1** liên kết đăng ký.
-- Khóa học 8 có **2** học viên đăng ký.
-- Khóa học 9 hiện **không có** đăng ký nào.
+- Learner 101 has **2** enrollment links.
+- Learner 102 has **1** enrollment link.
+- Course 8 has **2** enrolled learners.
+- Course 9 currently has **zero** enrollments.
 
-Không thể suy ra học viên 102 đăng ký khóa 7, dù cặp `(102,7)` là một phần tử **hợp lệ về kiểu** trong tích Descartes.
+One cannot conclude learner 102 enrolled in course 7, even though the pair `(102,7)` is a **type-valid** element in the Cartesian product.
 
-### 5.3. Vì sao thuộc tính phải nằm trên bản ghi liên kết?
+### 5.3. Why Should Attributes Live on the Junction Record?
 
-Ngày đăng ký, trạng thái đăng ký, tiến độ học hay điểm kết quả phụ thuộc vào **cặp học viên–khóa học**. Ví dụ, học viên 101 có thể hoàn thành khóa 8 nhưng đang học khóa 7; không thể đặt một cột `trang_thai_khoa_hoc` duy nhất trong bảng học viên để biểu diễn cả hai.
+Enrollment date, enrollment status, learning progress, or final grade depend on **the learner–course pair**. For example, learner 101 may have completed course 8 while actively taking course 7; a single `trang_thai_khoa_hoc` column in the learners table cannot represent both.
 
-Tương tự, một khóa học có thể chứa cả học viên mới đăng ký và học viên đã hoàn thành. Đặt trạng thái đăng ký vào bảng khóa học sẽ làm mất thông tin thuộc từng cặp.
+Similarly, a course can contain both newly enrolled learners and completed learners. Putting enrollment status in the courses table loses per-pair information.
 
-**Quy tắc hữu ích:** nếu một thông tin thay đổi theo **mối quan hệ giữa hai đối tượng**, hãy cân nhắc lưu nó ở bản ghi liên kết.
+**Useful rule:** if a piece of information varies by **the relationship between two objects**, consider storing it on the junction record.
 
-## 6. Khóa ghép hay định danh riêng cho bảng liên kết?
+## 6. Composite Key or Dedicated Identifier for a Junction Table?
 
-Hai lựa chọn đều phổ biến:
+Both choices are common:
 
-**Cách A — Khóa ghép gồm hai khóa ngoại**
+**Option A — Composite key of the two foreign keys**
 
 ```text
 dang_ky(
@@ -378,9 +378,9 @@ dang_ky(
 PRIMARY KEY (hoc_vien_id, khoa_hoc_id)
 ```
 
-Ưu điểm: thể hiện trực tiếp quy tắc **một cặp có tối đa một bản ghi**; không cần thêm định danh nếu mỗi cặp chính là một thực thể duy nhất.
+Advantage: directly expresses the rule **at most one record per pair**; no extra identifier needed if each pair itself is a unique entity.
 
-**Cách B — Khóa chính riêng và ràng buộc duy nhất**
+**Option B — Surrogate primary key plus unique constraint**
 
 ```sql
 CREATE TABLE dang_ky_co_id (
@@ -395,13 +395,13 @@ CREATE TABLE dang_ky_co_id (
 );
 ```
 
-Ưu điểm: bản ghi đăng ký có **định danh riêng** để bảng khác tham chiếu, ví dụ hóa đơn hoặc sự kiện xử lý liên quan đến lần đăng ký đó. Tuy nhiên, **chỉ thêm cột `id` mà bỏ UNIQUE trên cặp** sẽ cho phép tạo nhiều bản ghi cùng học viên và khóa học, trái với quy tắc một cặp chỉ có một đăng ký.
+Advantage: the enrollment record has **its own identifier** for other tables to reference, such as invoices or processing events tied to that enrollment. However, **simply adding an `id` column while dropping `UNIQUE` on the pair** allows creating multiple records for the same learner and course, violating the one-enrollment-per-pair rule.
 
-### 6.1. Nếu cho phép đăng ký lại nhiều lần
+### 6.1. If Re-Enrolling Multiple Times Is Allowed
 
-Giả sử học viên có thể hủy khóa học rồi **đăng ký lại cùng khóa đó trong một đợt khác**. Khi ấy cặp `(hoc_vien_id, khoa_hoc_id)` **không còn là khóa duy nhất theo toàn bộ lịch sử**.
+Suppose a learner can cancel a course and later **re-enroll in the same course during another cohort/term**. Then the pair `(hoc_vien_id, khoa_hoc_id)` **is no longer a unique key across full history**.
 
-Một mô hình có thể lưu:
+A model might store:
 
 ```text
 dang_ky(
@@ -414,15 +414,15 @@ dang_ky(
 )
 ```
 
-và đặt ràng buộc duy nhất như `UNIQUE(hoc_vien_id, khoa_hoc_id, dot_hoc_id)` **nếu** quy tắc là mỗi học viên chỉ đăng ký một lần cho mỗi khóa ở mỗi đợt. Nếu muốn lưu **nhiều lần đăng ký, hủy, đăng ký lại trong cùng đợt**, lại cần định nghĩa sự kiện/lần đăng ký riêng và các quy tắc chống trùng khác.
+and place a unique constraint like `UNIQUE(hoc_vien_id, khoa_hoc_id, dot_hoc_id)` **if** the rule is one enrollment per learner per course per cohort. If **multiple enrollments, cancellations, and re-enrollments within the same cohort** must be kept, define separate enrollment events/attempts and different deduplication rules.
 
-**Không nên chọn khóa từ thói quen.** Khóa phải phản ánh điều mà nghiệp vụ coi là **duy nhất** tại một thời điểm hay trong toàn bộ lịch sử.
+**Do not choose keys out of habit.** Keys must reflect what the business considers **unique** at a point in time or across entire history.
 
-## 7. Từ lược đồ đến truy vấn: JOIN không giống CROSS JOIN
+## 7. From Schema to Queries: `JOIN` Differs from `CROSS JOIN`
 
-Một quan hệ N:M thường được truy vấn qua bảng liên kết.
+An N:M relationship is typically queried through the junction table.
 
-### 7.1. Lấy các khóa học của một học viên
+### 7.1. Fetching a Learner's Courses
 
 ```sql
 SELECT k.id, k.tieu_de, d.trang_thai
@@ -433,9 +433,9 @@ WHERE d.hoc_vien_id = 101
 ORDER BY k.id;
 ```
 
-Phép nối này đi từ **các bản ghi đăng ký thực tế**, không tự sinh ra mọi cặp học viên–khóa học.
+This join starts from **actual enrollment records**, rather than generating every learner–course pair.
 
-### 7.2. Lấy học viên trong một khóa học
+### 7.2. Fetching Learners in a Course
 
 ```sql
 SELECT h.id, h.ten_hien_thi, d.trang_thai
@@ -446,9 +446,9 @@ WHERE d.khoa_hoc_id = 8
 ORDER BY h.id;
 ```
 
-Đây vẫn là cùng một quan hệ N:M, nhưng truy vấn theo **hướng ngược lại**.
+This is the same N:M relationship queried in **the reverse direction**.
 
-### 7.3. Đếm đăng ký của từng khóa, kể cả khóa chưa có học viên
+### 7.3. Counting Enrollments per Course, Including Courses with Zero Learners
 
 ```sql
 SELECT
@@ -462,14 +462,14 @@ GROUP BY k.id, k.tieu_de
 ORDER BY k.id;
 ```
 
-`LEFT JOIN` giữ lại **khóa học không có bản ghi đăng ký**. Với những khóa như vậy, cột ở phía `d` nhận `NULL` trong hàng kết quả nối, nên:
+`LEFT JOIN` preserves **courses with no enrollment records**. For those courses, columns on the `d` side receive `NULL` in the joined result row, so:
 
-- `COUNT(d.hoc_vien_id)` đếm **0** vì bỏ qua `NULL`.
-- `COUNT(*)` sẽ đếm **1** hàng sau `LEFT JOIN` trong trường hợp không có liên kết, dẫn đến hiểu sai nếu dùng để báo «số lượt đăng ký».
+- `COUNT(d.hoc_vien_id)` counts **0** because it skips `NULL`.
+- `COUNT(*)` would count **1** row after `LEFT JOIN` when there is no link, leading to false reporting if used for "enrollment count".
 
-Đây là lỗi đặc biệt thường gặp khi chuyển từ mô hình 1:N sang truy vấn thống kê.
+This is an especially common bug when moving from 1:N modeling to statistical queries.
 
-### 7.4. Tại sao không dùng CROSS JOIN?
+### 7.4. Why Not Use `CROSS JOIN`?
 
 ```sql
 SELECT h.id, k.id
@@ -477,25 +477,25 @@ FROM hoc_vien AS h
 CROSS JOIN khoa_hoc AS k;
 ```
 
-Nếu có 10.000 học viên và 500 khóa học, truy vấn tạo **5.000.000 cặp hàng ứng viên**, trước bất kỳ phép lọc nào. Nó **không** có nghĩa hệ thống đã tồn tại năm triệu đăng ký.
+With 10,000 learners and 500 courses, this query generates **5,000,000 candidate row pairs** before any filtering. It **does not** mean five million enrollments exist in the system.
 
-`JOIN` theo khóa và điều kiện quan hệ trả các cặp thực sự liên quan theo bản ghi nguồn; `CROSS JOIN` không điều kiện liệt kê mọi cặp. Trong nhiều tác vụ, tránh tạo tích Descartes lớn sẽ giảm đáng kể công việc.
+`JOIN` on keys and relationship conditions returns pairs actually linked by source records; an unconditional `CROSS JOIN` enumerates every pair. In many tasks, avoiding a huge Cartesian product dramatically reduces work.
 
-## 8. Lực lượng quan hệ còn ảnh hưởng số hàng sau JOIN
+## 8. Cardinality Also Affects Row Counts After `JOIN`
 
-Khi nối các bảng, số hàng trong kết quả có thể lớn hơn nhiều so với số thực thể đang quan tâm.
+When joining tables, the result row count can be far larger than the number of entities of interest.
 
-### 8.1. Nhân bản ghi do hai quan hệ 1:N độc lập
+### 8.1. Row Multiplication from Two Independent 1:N Relationships
 
-Giả sử học viên 101 có:
+Suppose learner 101 has:
 
-- **3** bản ghi đăng ký.
-- **4** thông báo cá nhân.
+- **3** enrollment records.
+- **4** personal notifications.
 
-Nếu nối học viên với **cả hai bảng con** bằng `LEFT JOIN` trong cùng truy vấn, học viên đó có thể xuất hiện **3×4 = 12 hàng**, vì mỗi đăng ký được ghép với từng thông báo.
+If you join learners with **both child tables** via `LEFT JOIN` in the same query, that learner can appear in **3×4 = 12 rows**, because each enrollment is paired with every notification.
 
 ```sql
--- Minh họa rủi ro nhân số hàng, không phải truy vấn đếm đúng:
+-- Illustrates row-multiplication risk, not a correct counting query:
 SELECT h.id, d.khoa_hoc_id, t.id AS thong_bao_id
 FROM hoc_vien AS h
 LEFT JOIN dang_ky AS d
@@ -505,11 +505,11 @@ LEFT JOIN thong_bao AS t
 WHERE h.id = 101;
 ```
 
-Nếu sau đó dùng `COUNT(d.khoa_hoc_id)` trên kết quả này, mỗi đăng ký có thể bị đếm **4 lần**. Lỗi không nằm ở khóa ngoại; nó đến từ **hình dạng phép nối**.
+If `COUNT(d.khoa_hoc_id)` is then applied to this result, each enrollment can be counted **4 times**. The bug is not in the foreign keys; it comes from **the join shape**.
 
-### 8.2. Cách xử lý đúng khi muốn hai số đếm
+### 8.2. Correct Approach When Two Counts Are Needed
 
-Có thể **tổng hợp từng bảng con trước**, rồi nối các bảng tổng hợp về bản ghi học viên:
+**Aggregate each child table first**, then join the aggregated results to the learner record:
 
 ```sql
 SELECT
@@ -532,26 +532,26 @@ LEFT JOIN (
 WHERE h.id = 101;
 ```
 
-Truy vấn này giả định `thong_bao` là bảng thông báo có cột `hoc_vien_id`; nó là ví dụ bổ sung, không thuộc nhóm bảng DDL cơ bản ở phần trước. Bằng cách gom mỗi bảng về **một hàng trên mỗi học viên** trước khi nối, ta tránh tích số hàng con.
+This query assumes `thong_bao` is a notifications table with column `hoc_vien_id`; it is a supplementary example, not part of the basic DDL tables earlier. By reducing each table to **one row per learner** before joining, we avoid multiplying child rows.
 
-Một số tác vụ có thể dùng `COUNT(DISTINCT ...)`, nhưng không nên coi nó là cách sửa mọi truy vấn nhân hàng: cần hiểu **đang đếm thực thể duy nhất, lần phát sinh hay bản ghi quan hệ**.
+Some tasks can use `COUNT(DISTINCT ...)`, yet do not treat it as a universal fix for every row-multiplying query: understand **whether you are counting distinct entities, occurrences, or relationship records**.
 
-## 9. Toàn vẹn tham chiếu và tính bắt buộc
+## 9. Referential Integrity and Participation Rules
 
-Các ràng buộc trong cơ sở dữ liệu giúp đưa **một phần quy tắc nghiệp vụ** xuống tầng lưu trữ, thay vì chỉ tin vào code ứng dụng.
+Database constraints move **part of the business rules** down into the storage layer, rather than trusting application code alone.
 
-| Cơ chế | Vai trò | Không tự bảo đảm |
+| Mechanism | Role | Does Not Automatically Guarantee |
 | --- | --- | --- |
-| `PRIMARY KEY` | Định danh duy nhất, không NULL | Các liên kết nghiệp vụ đều đúng |
-| `FOREIGN KEY` | Giá trị tham chiếu tồn tại theo quan hệ khóa được chỉ định | Đối tượng được tham chiếu đang «hoạt động» hoặc được phép dùng |
-| `NOT NULL` | Cột bắt buộc có giá trị khác NULL | Giá trị đúng ý nghĩa miền nghiệp vụ |
-| `UNIQUE` | Chặn trùng khóa/cặp theo ngữ nghĩa của hệ quản trị | Mọi dữ liệu đã đầy đủ hoặc chuẩn hóa |
-| `CHECK` | Kiểm tra điều kiện trên một hàng, theo cú pháp và ngữ nghĩa hệ quản trị | Những điều kiện cần nhìn nhiều hàng/bảng |
-| Giao dịch (*transaction*) | Phối hợp nhiều đọc/ghi thành đơn vị theo thuộc tính ACID của hệ thống | Tự bảo đảm mọi quy tắc nếu không thiết kế đúng mức cô lập và ràng buộc |
+| `PRIMARY KEY` | Unique identifier, non-NULL | That all business links are valid |
+| `FOREIGN KEY` | Referenced value exists under the specified key relation | That the referenced object is "active" or permitted for use |
+| `NOT NULL` | Column must have a non-NULL value | That the value has valid domain meaning |
+| `UNIQUE` | Blocks duplicate keys/pairs per DBMS semantics | That all data is complete or normalized |
+| `CHECK` | Validates single-row conditions per DBMS syntax and semantics | Conditions requiring inspection of multiple rows/tables |
+| Transaction | Coordinates multiple reads/writes into a unit per system ACID properties | All rules if isolation levels and constraints are misdesigned |
 
-### 9.1. Khóa ngoại có thể NULL không?
+### 9.1. Can a Foreign Key Be `NULL`?
 
-Về nguyên tắc, **một khóa ngoại đơn có thể cho phép `NULL`** nếu cột không bị `NOT NULL` ràng buộc; khi ấy bản ghi có thể **chưa gắn đối tượng tham chiếu**. Ví dụ một nhiệm vụ có thể **chưa được giao** cho nhân viên nào:
+In principle, **a single-column foreign key can allow `NULL`** if the column has no `NOT NULL` constraint; the record can then **have no attached referenced object yet**. For instance, a task might **not yet be assigned** to anyone:
 
 ```sql
 CREATE TABLE nhiem_vu (
@@ -562,40 +562,40 @@ CREATE TABLE nhiem_vu (
 );
 ```
 
-Ví dụ chỉ minh họa quan hệ tùy chọn, vì trong miền ứng dụng thực nên đặt tên bảng/cột và miền tham chiếu cho đúng vai trò (ví dụ `nguoi_dung` thay vì `hoc_vien` nếu đây là người phụ trách nhiệm vụ).
+This example illustrates only an optional relationship; in a real application domain, name tables, columns, and reference targets according to their actual role (e.g., `nguoi_dung` instead of `hoc_vien` if this is a task assignee).
 
-Không nên lưu `0`, `-1` hoặc chuỗi rỗng như «không có» nếu định danh hợp lệ là khóa ngoại và hệ thống đã hỗ trợ `NULL`; ngoại lệ chỉ hợp lý khi có một hợp đồng biểu diễn rõ ràng.
+Do not store `0`, `-1`, or an empty string to mean "none" when a valid ID is a foreign key and the system supports `NULL`; exceptions make sense only with an explicit representation contract.
 
-### 9.2. Xóa bản ghi cha thì bản ghi con sẽ ra sao?
+### 9.2. When a Parent Record Is Deleted, What Happens to Child Records?
 
-Các chính sách thông dụng:
+Common policies:
 
-- **RESTRICT/NO ACTION:** không cho xóa nếu còn liên kết phụ thuộc, theo chi tiết kiểm tra của hệ quản trị.
-- **CASCADE:** xóa các bản ghi con phụ thuộc khi xóa bản ghi cha.
-- **SET NULL:** đặt khóa ngoại phía con thành `NULL`, chỉ khả thi nếu cột và quy tắc cho phép.
+- **`RESTRICT`/`NO ACTION`:** disallow deletion if dependent links remain, per DBMS checking details.
+- **`CASCADE`:** delete dependent child records when the parent record is deleted.
+- **`SET NULL`:** set child foreign keys to `NULL`, feasible only if columns and rules allow it.
 
-Ví dụ, xóa khóa học có thể cần **giữ lịch sử đăng ký và kết quả học tập** cho kiểm toán, nên xóa dây chuyền toàn bộ `dang_ky` là quyết định có rủi ro. Một lựa chọn khác là **ngừng xuất bản/đánh dấu ngừng hoạt động** và giữ lịch sử. Quy tắc xóa phải đi từ yêu cầu dữ liệu, không từ sự tiện lợi khi viết DDL.
+For example, deleting a course may still require **keeping enrollment history and academic results** for auditing, making cascading deletion of all `dang_ky` rows a risky decision. Another option is **unpublishing/marking inactive** while preserving history. Deletion rules must come from data requirements, not DDL convenience.
 
-### 9.3. Cạnh tranh đồng thời có thể tạo bản ghi trùng
+### 9.3. Concurrent Contention Can Create Duplicate Records
 
-Giả sử hai yêu cầu cùng kiểm tra «học viên 101 đã đăng ký khóa 7 chưa?»:
+Suppose two requests simultaneously check "has learner 101 enrolled in course 7 yet?":
 
 ```text
-Yêu cầu A: kiểm tra → chưa có
-Yêu cầu B: kiểm tra → chưa có
-Yêu cầu A: INSERT
-Yêu cầu B: INSERT
+Request A: check → none found
+Request B: check → none found
+Request A: INSERT
+Request B: INSERT
 ```
 
-Nếu chỉ kiểm tra bằng code rồi chèn mà **không có ràng buộc duy nhất**, cả hai bản ghi có thể được lưu. `PRIMARY KEY (hoc_vien_id, khoa_hoc_id)` hoặc ràng buộc `UNIQUE` phù hợp giúp cơ sở dữ liệu **từ chối chèn trùng**, kể cả khi có nhiều yêu cầu đồng thời.
+If code checks first and then inserts **without a unique constraint**, both records can be persisted. `PRIMARY KEY (hoc_vien_id, khoa_hoc_id)` or an appropriate `UNIQUE` constraint enables the database to **reject duplicate inserts**, even under concurrent requests.
 
-Ứng dụng vẫn phải quyết định cách xử lý xung đột: trả «đã đăng ký», retry có điều kiện hoặc dùng thao tác *upsert* phù hợp. **Đừng coi truy vấn kiểm tra tồn tại trước INSERT là bảo đảm chống trùng** trong hệ thống đồng thời.
+The application must still decide how to handle conflicts: return "already enrolled", retry conditionally, or use an appropriate *upsert* operation. **Never rely on an existence query before `INSERT` as a guarantee against duplicates** in concurrent systems.
 
-## 10. Biểu diễn trong chương trình: đối tượng, danh sách và bản đồ khóa
+## 10. In-Program Representations: Objects, Lists, and Key Maps
 
-Trong ứng dụng, ta có thể biểu diễn một quan hệ bằng đối tượng, danh sách hoặc cấu trúc ánh xạ. Nhưng **hình dạng đối tượng trong bộ nhớ không tự động tương đương ràng buộc cơ sở dữ liệu**.
+In an application, a relationship can be represented using objects, lists, or mapping structures. Yet **in-memory object shape does not automatically equal database constraints**.
 
-### 10.1. Bản ghi có tên trường
+### 10.1. Named-Field Records
 
 ```python
 from dataclasses import dataclass
@@ -625,13 +625,13 @@ khoa_hoc = KhoaHoc(id=7, tieu_de="CS Fundamentals")
 dang_ky = DangKy(101, 7, "ACTIVE")
 ```
 
-`DangKy` lưu **hai định danh** thay vì sao chép nguyên đối tượng học viên và khóa học vào mỗi bản ghi. Đây là một lựa chọn thiết kế có ích cho hệ thống lưu trữ có liên kết.
+`DangKy` stores **two identifiers** rather than copying full learner and course objects into every record. This is a useful design choice for linked storage systems.
 
-Tuy nhiên, `@dataclass(frozen=True)` và type hint **không tự kiểm tra** rằng `hoc_vien_id` đang tồn tại trong cơ sở dữ liệu hoặc `trang_thai` thuộc danh sách trạng thái cho phép. Muốn đảm bảo toàn vẹn, cần validation, giao dịch và ràng buộc tầng lưu trữ.
+However, `@dataclass(frozen=True)` and type hints **do not automatically check** that `hoc_vien_id` exists in the database or that `trang_thai` belongs to the allowed list. Ensuring integrity requires validation, transactions, and storage-layer constraints.
 
-### 10.2. Dùng từ điển để tra cứu N:M
+### 10.2. Using Dictionaries for N:M Lookups
 
-Nếu đã có các liên kết:
+Given existing links:
 
 ```python
 enrollments = [
@@ -640,12 +640,12 @@ enrollments = [
     (102, 8),
 ]
 
-# Học viên -> tập khóa học
+# Learner -> set of courses
 courses_by_student: dict[int, set[int]] = {}
 for student_id, course_id in enrollments:
     courses_by_student.setdefault(student_id, set()).add(course_id)
 
-# Khóa học -> tập học viên
+# Course -> set of learners
 students_by_course: dict[int, set[int]] = {}
 for student_id, course_id in enrollments:
     students_by_course.setdefault(course_id, set()).add(student_id)
@@ -654,55 +654,55 @@ print(courses_by_student[101])  # {7, 8}
 print(students_by_course[8])    # {101, 102}
 ```
 
-Hai cấu trúc chỉ là **hai chỉ mục trong bộ nhớ cho cùng tập liên kết**. Nếu cập nhật một chỉ mục mà quên cập nhật chỉ mục kia, dữ liệu chương trình sẽ **không nhất quán**. Trong hệ thống có dữ liệu bền vững, thường nên có **một nguồn sự thật** rồi xây các chỉ mục hoặc bản tổng hợp dựa trên nguồn đó.
+These two structures are merely **two in-memory indexes over the same link set**. Updating one index while forgetting to update the other makes program data **inconsistent**. In systems with persistent data, usually keep **one source of truth** and build indexes or projections from it.
 
-`set` tự loại bỏ cặp trùng theo thành phần được lưu và không bảo đảm thứ tự nghiệp vụ. Nếu cần thời điểm đăng ký, trạng thái hoặc nhiều lần đăng ký theo lịch sử, không thể thay bản ghi quan hệ bằng tập khóa học thuần mà không mất thông tin.
+`set` deduplicates pairs by stored components and guarantees no business order. If enrollment timestamp, status, or multiple historical enrollments are needed, a pure set of course IDs cannot replace the relationship record without losing information.
 
-### 10.3. Danh sách và quan hệ không cùng ngữ nghĩa
+### 10.3. Lists and Relations Do Not Share the Same Semantics
 
-Một danh sách có thể chứa **nhiều lần** cùng một giá trị và có **thứ tự**; quan hệ toán học là tập hợp các bộ nên không chứa bản sao trùng của cùng bộ. Bảng SQL lại có thể tạo ra **các hàng trùng** theo ngữ nghĩa đa tập (*bag semantics*) nếu không có ràng buộc hoặc `DISTINCT`.
+A list can hold **multiple occurrences** of the same value and has an **order**; a mathematical relation is a set of tuples and contains no duplicate copies of the same tuple. SQL tables, meanwhile, can produce **duplicate rows** under *bag semantics* unless constrained or deduplicated with `DISTINCT`.
 
-Vì vậy, khi chuyển giữa **list**, **set**, bảng SQL và quan hệ toán học, cần quy định:
+Therefore, when converting among **lists**, **sets**, SQL tables, and mathematical relations, specify:
 
-- Trùng lặp có ý nghĩa không?
-- Thứ tự có ý nghĩa không?
-- Một cặp có được lặp theo thời gian hay không?
-- Phải lưu những thuộc tính nào của liên kết?
+- Do duplicates carry meaning?
+- Does ordering carry meaning?
+- Can a pair repeat over time?
+- Which attributes of the link must be stored?
 
-## 11. Biểu diễn API bằng JSON: lồng đối tượng hay tham chiếu ID?
+## 11. JSON API Representations: Nested Objects or ID References?
 
-Một API có thể biểu diễn quan hệ theo nhiều cách. Chọn cách nào phụ thuộc **mẫu truy cập**, **quy mô** và **hợp đồng trao đổi dữ liệu**.
+An API can represent relationships in multiple ways. Choosing which depends on **access patterns**, **scale**, and **data-exchange contracts**.
 
-### 11.1. Một–một bằng đối tượng lồng
+### 11.1. One-to-One via Nested Object
 
 ```json
 {
   "id": 101,
   "tenHienThi": "Lan",
   "hoSo": {
-    "gioiThieu": "Đang học khoa học máy tính"
+    "gioiThieu": "Studying computer science"
   }
 }
 ```
 
-Đây là biểu diễn thuận tiện khi hiển thị học viên và hồ sơ cùng lúc. Nhưng nếu hồ sơ phải có quyền truy cập riêng, API có thể trả **đường dẫn hoặc định danh** thay vì lồng đầy đủ; việc có lồng hay không **không tự quyết định** mô hình 1:1 hay 1:N.
+This is a convenient representation when displaying learner and profile together. Yet if the profile requires separate access permissions, the API can return **a link or identifier** instead of nesting everything; whether to nest **does not determine** whether the underlying model is 1:1 or 1:N.
 
-### 11.2. Một–nhiều bằng danh sách con
+### 11.2. One-to-Many via Child List
 
 ```json
 {
   "id": 7,
   "tieuDe": "CS Fundamentals",
   "baiHoc": [
-    {"id": 71, "thuTu": 1, "tieuDe": "Bit và byte"},
-    {"id": 72, "thuTu": 2, "tieuDe": "Thuật toán"}
+    {"id": 71, "thuTu": 1, "tieuDe": "Bits and bytes"},
+    {"id": 72, "thuTu": 2, "tieuDe": "Algorithms"}
   ]
 }
 ```
 
-Đây là một **dạng biểu diễn phản hồi API** tiện để tải một khóa và các bài của nó. Nó không buộc cơ sở dữ liệu phải lưu toàn bộ bài học trong một cột hay tài liệu duy nhất.
+This is a convenient **API response representation** for loading a course and its lessons. It does not force the database to store all lessons inside a single column or single document.
 
-### 11.3. Nhiều–nhiều nên cân nhắc trả liên kết có thông tin
+### 11.3. Many-to-Many Should Consider Returning Informative Link Records
 
 ```json
 {
@@ -720,42 +720,42 @@ Một API có thể biểu diễn quan hệ theo nhiều cách. Chọn cách nà
 }
 ```
 
-Nếu chỉ trả `"khoaHocIds": [7, 8]`, dữ liệu vẫn có thể biểu diễn quan hệ **tập ID**, nhưng **mất trạng thái đăng ký**. Nếu cần nhiều thuộc tính, bản ghi liên kết rõ ràng thường dễ mở rộng hơn.
+Returning only `"khoaHocIds": [7, 8]` still represents an **ID-set** relationship, yet **loses enrollment status**. When multiple attributes are needed, explicit link records are much easier to extend.
 
-### 11.4. Tránh vòng lồng vô hạn
+### 11.4. Avoiding Infinite Nesting Loops
 
-Nếu đối tượng học viên chứa danh sách khóa học, mỗi khóa học lại chứa danh sách học viên, mỗi học viên lại chứa khóa học..., việc tuần tự hóa toàn bộ có thể tạo **đồ thị tham chiếu vòng** hoặc payload rất lớn.
+If a learner object contains a list of courses, each course contains a list of learners, each learner contains courses..., full serialization can create a **cyclic reference graph** or a huge payload.
 
-Một cách làm là quy định **độ sâu mở rộng**, dùng ID/URL tham chiếu cho những chiều chưa mở và phân trang cho danh sách lớn. Cần xác định rõ phản hồi có chứa **bản ghi đầy đủ** hay chỉ **một góc nhìn** của dữ liệu.
+One approach defines an **expansion depth**, uses IDs/URLs for unexpanded links, and paginates large lists. Clarify whether a response contains **a complete record** or only **a view** of the data.
 
-## 12. Cơ sở dữ liệu tài liệu và NoSQL: lồng hay tham chiếu?
+## 12. Document Databases and NoSQL: Embed or Reference?
 
-Các kiểu quan hệ 1:1, 1:N và N:M **không biến mất** khi dùng cơ sở dữ liệu tài liệu. Chỉ có cách **biểu diễn vật lý** và cơ chế đảm bảo nhất quán là khác.
+1:1, 1:N, and N:M relationship types **do not disappear** when using document databases. Only **physical representations** and consistency-enforcement mechanisms differ.
 
-| Tình huống | Lồng dữ liệu (*embed*) có thể hợp lý | Tham chiếu ID (*reference*) có thể hợp lý |
+| Situation | Embedding May Make Sense When | ID Referencing May Make Sense When |
 | --- | --- | --- |
-| Hồ sơ mở rộng 1:1 | Luôn đọc cùng học viên, vòng đời gần như chung | Quyền truy cập hoặc vòng đời khác, cần tách |
-| Danh sách bài học 1:N | Số mục nhỏ, có giới hạn và chủ yếu đọc cùng khóa | Nhiều bài, cập nhật độc lập, cần truy vấn/phân trang |
-| Đăng ký khóa học N:M | Góc nhìn đọc nhỏ, dữ liệu tổng hợp có thể tạo lại | Nhiều học viên/khóa, liên kết có trạng thái riêng |
+| 1:1 extended profile | Always read with learner, nearly identical lifecycle | Different permissions or lifecycle, needs separation |
+| 1:N lesson list | Small, bounded item count mostly read together with course | Many lessons, independent updates, needs querying/pagination |
+| N:M course enrollments | Small read view, derived summary that can be rebuilt | Many learners/courses, link carries its own state |
 
-Ví dụ một tài liệu khóa học lồng hai bài học giúp đọc nhanh toàn bộ nội dung nhỏ, nhưng nếu hàng chục nghìn học viên đều lồng bản sao **toàn bộ khóa học** vào hồ sơ của họ thì khi đổi tiêu đề khóa có thể phải cập nhật rất nhiều bản sao.
+For example, a course document embedding two lessons makes reading the small content fast, yet if tens of thousands of learners embed a copy of **the entire course** inside their profiles, renaming a course may force updating huge numbers of copies.
 
-**Phi chuẩn hóa** (*denormalization*) đôi khi được chọn để tối ưu đường đọc. Khi dùng nhiều bản sao, phải xác định:
+**Denormalization** is sometimes chosen to optimize read paths. When maintaining multiple copies, specify:
 
-- **Nguồn sự thật** (*source of truth*) của từng thuộc tính.
-- Cách cập nhật hoặc làm mới bản sao.
-- Khi nào chấp nhận dữ liệu **nhất quán cuối cùng** (*eventual consistency*) thay vì đồng bộ tức thì.
-- Cách xử lý lỗi ghi một phần, retry và trùng sự kiện.
+- **Source of truth** for each attribute.
+- How copies are updated or refreshed.
+- When **eventual consistency** is acceptable instead of immediate synchronization.
+- How partial write failures, retries, and duplicate events are handled.
 
-Không nên kết luận «NoSQL không có quan hệ» hoặc «lưu dạng JSON thì không cần ràng buộc»; quy tắc nghiệp vụ vẫn tồn tại và phải được hiện thực bằng cơ chế phù hợp.
+Never conclude "NoSQL has no relationships" or "storing as JSON needs no constraints"; business rules still exist and must be implemented using appropriate mechanisms.
 
-## 13. Quan hệ tự tham chiếu và quan hệ có vai trò
+## 13. Self-Referencing Relationships and Role-Bearing Relationships
 
-Các quan hệ không chỉ xuất hiện giữa **hai loại thực thể khác nhau**. Một loại thực thể cũng có thể liên hệ với **chính nó**.
+Relationships do not occur only between **two different entity types**. An entity type can also relate to **itself**.
 
-### 13.1. Một–nhiều tự tham chiếu
+### 13.1. Self-Referencing One-to-Many
 
-Ví dụ mỗi người có **tối đa một người quản lý trực tiếp**, còn một người quản lý có thể có nhiều người báo cáo:
+For example, each employee has **at most one direct manager**, while a manager can have many direct reports:
 
 ```sql
 CREATE TABLE nhan_vien (
@@ -768,13 +768,13 @@ CREATE TABLE nhan_vien (
 );
 ```
 
-`quan_ly_id` là khóa ngoại tham chiếu **cùng bảng**. Người không có quản lý trực tiếp có thể có giá trị `NULL`; mỗi nhân viên có tối đa một quản lý nhưng một quản lý có nhiều nhân viên.
+`quan_ly_id` is a foreign key referencing **the same table**. Someone with no direct manager can have `NULL`; each employee has at most one manager yet a manager has many employees.
 
-Ràng buộc `quan_ly_id <> id` chỉ chặn **tự quản lý trực tiếp**. Nó **không chặn chu trình dài hơn**, ví dụ `A` quản lý `B`, `B` quản lý `C` và `C` quản lý `A`. Nếu cấu trúc phải là cây hoặc rừng phân cấp không chu trình, cần cơ chế kiểm tra bổ sung.
+The constraint `quan_ly_id <> id` only blocks **direct self-management**. It **does not block longer cycles**, such as `A` manages `B`, `B` manages `C`, and `C` manages `A`. If the structure must be an acyclic tree or hierarchy, additional checking is required.
 
-### 13.2. Nhiều–nhiều tự tham chiếu
+### 13.2. Self-Referencing Many-to-Many
 
-Quan hệ «người dùng theo dõi người dùng khác» có thể là N:M tự tham chiếu:
+"User follows another user" can be a self-referencing N:M relationship:
 
 ```text
 theo_doi(
@@ -783,11 +783,11 @@ theo_doi(
 )
 ```
 
-Hai cột cùng tham chiếu bảng người dùng nhưng có **vai trò khác nhau**. Nếu quan hệ có hướng, `(A,B)` không đồng nghĩa `(B,A)`. Nếu quy định quan hệ **không có hướng** như «kết bạn hai chiều», có thể cần chuẩn hóa thứ tự cặp hoặc thêm quy trình bảo đảm tính đối xứng.
+Both columns reference the users table yet hold **different roles**. If the relationship is directed, `(A,B)` does not imply `(B,A)`. If an **undirected** relationship like "mutual friendship" is specified, you may need canonical pair ordering or workflows guaranteeing symmetry.
 
-### 13.3. Một mối quan hệ có nhiều vai trò
+### 13.3. A Relationship with Multiple Roles
 
-Một học viên có thể vừa là **người học**, vừa là **trợ giảng** trong các khóa khác nhau. Nếu mối quan hệ tham gia có vai trò, bảng liên kết có thể cần thêm cột `vai_tro`:
+A learner can be both a **student** and a **teaching assistant** in different courses. When participation carries a role, the junction table may need a `vai_tro` column:
 
 ```text
 tham_gia_khoa(
@@ -797,20 +797,20 @@ tham_gia_khoa(
 )
 ```
 
-Khóa duy nhất phụ thuộc quy tắc:
+The unique key depends on the rule:
 
-- Nếu mỗi người có **một vai trò duy nhất trong một khóa**, cặp `(nguoi_dung_id,khoa_hoc_id)` có thể duy nhất.
-- Nếu một người có thể có **nhiều vai trò trong cùng khóa**, có thể cần khóa bao gồm `vai_tro` hoặc tách bảng quyền/được phân công.
+- If each person holds **a single role per course**, the pair `(nguoi_dung_id,khoa_hoc_id)` can be unique.
+- If a person can hold **multiple roles in the same course**, the key may need to include `vai_tro` or separate role/assignment tables may be needed.
 
-Không có một đáp án khóa chính duy nhất đúng cho mọi miền nghiệp vụ.
+There is no single primary key answer right for all business domains.
 
-## 14. Thời gian và phạm vi có thể làm thay đổi loại quan hệ
+## 14. Time and Scope Can Change Relationship Types
 
-Một quan hệ có thể là 1:1 **tại mỗi thời điểm**, nhưng lịch sử lại chứa nhiều bản ghi liên kết theo thời gian.
+A relationship can be 1:1 **at any single instant**, while history holds many link records over time.
 
-### 14.1. Ví dụ nhân viên và vị trí làm việc
+### 14.1. Example: Employee and Job Position
 
-Quy tắc: «Tại một thời điểm, mỗi nhân viên có tối đa một vị trí chính; một vị trí chính có thể được nhiều người đảm nhiệm hay không tùy thiết kế». Nếu cần giữ lịch sử:
+Rule: "At any point in time, each employee holds at most one primary position; whether a primary position can be held by multiple people depends on design." If history must be kept:
 
 ```text
 phan_cong(
@@ -821,113 +821,113 @@ phan_cong(
 )
 ```
 
-Một nhân viên có thể có nhiều hàng `phan_cong` **qua các giai đoạn**, nhưng chỉ được có một hàng **đang hiệu lực** tại một thời điểm nếu đó là quy định. Chỉ đặt `UNIQUE(nhan_vien_id)` sẽ ngăn **mọi lịch sử thay đổi**, trái với yêu cầu.
+An employee can have multiple `phan_cong` rows **across periods**, yet at most one **currently active** row at a given time if that is the rule. Placing `UNIQUE(nhan_vien_id)` alone prevents **all historical changes**, violating the requirement.
 
-Muốn bảo đảm **không chồng lấp thời gian hiệu lực**, cần chiến lược ràng buộc thích hợp với cơ sở dữ liệu đang dùng, chẳng hạn ràng buộc theo khoảng thời gian, khóa/transaction hoặc quy trình kiểm tra an toàn trước cạnh tranh. `UNIQUE(nhan_vien_id, valid_from)` chỉ ngăn hai bản ghi bắt đầu cùng thời điểm, **không tự ngăn các khoảng chồng lấp**.
+To guarantee **non-overlapping effective intervals**, use a constraint strategy suited to the database—such as exclusion/range constraints, locks/transactions, or contention-safe check workflows. `UNIQUE(nhan_vien_id, valid_from)` only prevents two records starting at the exact same instant; it **does not prevent overlapping intervals**.
 
-### 14.2. Phạm vi theo tổ chức hoặc tenant
+### 14.2. Scoping by Organization or Tenant
 
-Trong ứng dụng đa tổ chức (*multi-tenant*), một mã lớp `"L01"` có thể duy nhất **trong một tổ chức**, nhưng không duy nhất **trong toàn hệ thống**.
+In a multi-tenant application, a class code `"L01"` may be unique **within one organization**, yet not unique **across the whole system**.
 
-Khi đó định danh nghiệp vụ có thể cần **khóa ghép với `tenant_id`**. Các khóa ngoại và kiểm tra quyền phải ngăn một bản ghi thuộc tổ chức A vô tình tham chiếu dữ liệu của tổ chức B.
+Then the business identifier may need a **composite key with `tenant_id`**. Foreign keys and permission checks must prevent a record belonging to organization A from accidentally referencing data of organization B.
 
-Ví dụ, chỉ biết hai hàng có cùng `khoa_hoc_id` chưa đủ để kết luận chúng được phép liên kết nếu định danh được tái sử dụng theo tổ chức. Thiết kế phải rõ **phạm vi duy nhất** của từng khóa.
+For instance, knowing two rows share `khoa_hoc_id` is insufficient to conclude they are allowed to link if identifiers are scoped per organization. Design must clarify **the uniqueness scope** of every key.
 
-### 14.3. Quan hệ bậc ba không phải luôn tách đúng thành ba quan hệ bậc hai
+### 14.3. Ternary Relationships Cannot Always Be Split Into Three Binary Relationships
 
-Một lịch học có thể phụ thuộc đồng thời vào **lớp học**, **phòng học** và **ca học**:
+A class schedule may depend simultaneously on **class section**, **room**, and **time slot**:
 
 ```text
 lich_hoc(lop_hoc_id, phong_id, ca_hoc_id)
 ```
 
-Nếu ràng buộc thực sự liên quan tới **bộ ba**, việc tách thành ba bảng cặp `(lớp,phòng)`, `(lớp,ca)`, `(phòng,ca)` có thể làm mất tính ràng buộc chung. Ghép lại các cặp đôi đôi khi tạo ra **những bộ ba chưa từng tồn tại** (*spurious tuples*).
+If the constraint genuinely involves **the triple**, splitting into three pair tables `(class,room)`, `(class,slot)`, `(room,slot)` can lose the joint constraint. Joining pairs back together can sometimes generate **triples that never existed** (*spurious tuples*).
 
-Vì vậy, các nhãn 1:1, 1:N, N:M rất hữu ích cho quan hệ **hai phía**, nhưng khi một sự kiện phụ thuộc vào nhiều thực thể cùng lúc, hãy mô hình hóa **thực thể liên kết nhiều ngôi** và các ràng buộc của nó.
+Thus, 1:1, 1:N, and N:M labels are very useful for **binary** relationships, yet when an event depends on multiple entities simultaneously, model an **n-ary associative entity** and its constraints.
 
-## 15. Quy trình thiết kế quan hệ từ yêu cầu nghiệp vụ
+## 15. Process for Designing Relationships from Business Requirements
 
-Một quy trình có thể thực hiện theo các bước:
+A process can follow these steps:
 
-### Bước 1 — Liệt kê thực thể và định danh
+### Step 1 — List Entities and Identifiers
 
-Chỉ ra học viên, khóa học, bài học, hồ sơ và các sự kiện cần lưu. Xác định mỗi đối tượng được phân biệt bằng khóa gì, trong phạm vi nào.
+Identify learners, courses, lessons, profiles, and events to store. Determine which key distinguishes each object and within what scope.
 
-### Bước 2 — Viết hai câu cho mỗi quan hệ
+### Step 2 — Write Two Sentences for Each Relationship
 
-Ví dụ:
+Example:
 
-1. «Một học viên có thể đăng ký bao nhiêu khóa học?»
-2. «Một khóa học có thể có bao nhiêu học viên đăng ký?»
+1. "How many courses can one learner enroll in?"
+2. "How many learners can enroll in one course?"
 
-Ghi cả **số tối thiểu** và **số tối đa**. Đừng chỉ gán nhãn N:M khi chưa xác định có cho phép không liên kết hay không.
+Record both **minimum** and **maximum** counts. Do not simply label N:M without checking whether zero links are allowed.
 
-### Bước 3 — Chọn nơi lưu liên kết
+### Step 3 — Choose Where Links Are Stored
 
-| Kiểu quan hệ | Biểu diễn quan hệ thường dùng |
+| Relationship Type | Common Representation |
 | --- | --- |
-| 1:1 | Khóa ngoại có `UNIQUE`, hoặc khóa chính dùng chung |
-| 1:N | Khóa ngoại ở bảng phía nhiều |
-| N:M | Bảng liên kết mang hai khóa ngoại, với khóa duy nhất phù hợp |
+| 1:1 | Unique foreign key, or shared primary key |
+| 1:N | Foreign key on the many-side table |
+| N:M | Junction table carrying two foreign keys, with an appropriate unique key |
 
-### Bước 4 — Gắn ràng buộc vào hợp đồng dữ liệu
+### Step 4 — Attach Constraints to the Data Contract
 
-Xác định `NOT NULL`, `UNIQUE`, `FOREIGN KEY`, `CHECK`, khóa ghép, chính sách xóa và phạm vi thời gian. Ghi rõ quy tắc nào **DB kiểm tra được**, quy tắc nào cần **giao dịch hoặc kiểm tra liên bảng**.
+Specify `NOT NULL`, `UNIQUE`, `FOREIGN KEY`, `CHECK`, composite keys, deletion policies, and time scopes. Document which rules **the DB can enforce** and which require **transactions or cross-table checks**.
 
-### Bước 5 — Xác định các đường đọc/ghi thực tế
+### Step 5 — Identify Real Read/Write Paths
 
-Ứng dụng thường hỏi gì? Danh sách bài học theo khóa, học viên theo khóa, trạng thái đăng ký, số lượt tham gia, lịch sử thay đổi? Các truy vấn này giúp quyết định **chỉ mục**, cấu trúc trả JSON và nhu cầu phân trang.
+What does the app frequently ask? Lessons per course, learners per course, enrollment status, participation counts, change history? These queries guide **indexes**, JSON response shapes, and pagination needs.
 
-### Bước 6 — Kiểm tra tình huống biên
+### Step 6 — Test Edge Cases
 
-- Học viên chưa có hồ sơ mở rộng.
-- Khóa học vừa được tạo nhưng chưa có bài học.
-- Một học viên đăng ký nhiều khóa.
-- Một khóa có nhiều học viên.
-- Hai yêu cầu đăng ký cùng lúc.
-- Hủy và đăng ký lại cùng khóa.
-- Xóa hoặc ngừng hoạt động một khóa đã có lịch sử.
+- Learner with no extended profile yet.
+- Newly created course with no lessons yet.
+- One learner enrolled in many courses.
+- One course with many learners.
+- Two concurrent enrollment requests.
+- Canceling and re-enrolling in the same course.
+- Deleting or retiring a course that already has history.
 
-### Bước 7 — Kiểm tra hiệu năng và tính nhất quán
+### Step 7 — Verify Performance and Consistency
 
-Thiết kế chỉ mục trên các cột khóa ngoại thường được truy vấn, nhất là ở bảng liên kết N:M. Cần nhớ: **khóa ngoại không mặc nhiên được tự tạo chỉ mục ở phía bảng con trên mọi hệ quản trị**. Thay vì đoán, hãy kiểm tra kế hoạch thực thi (*EXPLAIN*) và các chỉ mục hiện có.
+Design indexes on frequently queried foreign-key columns, especially in N:M junction tables. Remember: **foreign keys do not automatically get indexes created on the child table in every DBMS**. Instead of guessing, inspect execution plans (*EXPLAIN*) and existing indexes.
 
-Cuối cùng, xác định tính nhất quán khi nhiều yêu cầu cập nhật cùng lúc và cách dữ liệu được sao chép sang các màn hình, cache hoặc hệ thống phân tích.
+Finally, define consistency when multiple requests update concurrently and how data is propagated to views, caches, or analytics systems.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Vì sao không chính xác | Cách hiểu đúng |
+| Misconception | Why It Is Inaccurate | Correct Understanding |
 | --- | --- | --- |
-| «1:1 chỉ cần FOREIGN KEY» | Một khóa ngoại không duy nhất vẫn có thể lặp | Dùng `UNIQUE`/khóa chính dùng chung khi yêu cầu tối đa một |
-| «NOT NULL ở bảng hồ sơ bảo đảm mọi học viên có hồ sơ» | Nó chỉ bắt buộc mỗi **hồ sơ** có chủ sở hữu | Tính bắt buộc theo chiều ngược cần cơ chế khác |
-| «1:N phải lưu một danh sách ID trong cột cha» | Khó đảm bảo khóa ngoại và truy vấn từng phần tử | Thường đặt FK ở bảng con |
-| «N:M có thể lưu chuỗi ID phân tách dấu phẩy» | Không có toàn vẹn tham chiếu cho từng ID theo thiết kế quan hệ chuẩn | Dùng bảng liên kết |
-| «Bảng liên kết không có thuộc tính» | Trạng thái/ngày tham gia có thể thuộc chính quan hệ | Lưu thuộc tính tại bản ghi liên kết |
-| «Cứ thêm id tự tăng là hết bản ghi trùng» | Hai hàng khác ID vẫn có thể cùng một cặp FK | Thêm ràng buộc duy nhất phù hợp nghiệp vụ |
-| «Mọi cặp trong CROSS JOIN đều là liên kết có thật» | Tích Descartes là ứng viên, không phải quan hệ thực | Đọc từ bảng liên kết/JOIN |
-| «COUNT(*) sau LEFT JOIN luôn đếm số bản ghi con» | Cha không có con vẫn có một hàng kết quả nối | Dùng `COUNT(child.id)` theo mục tiêu |
-| «Hai JOIN 1:N độc lập không ảnh hưởng nhau» | Có thể tạo tích số lượng bản ghi con | Tổng hợp từng quan hệ trước khi nối |
-| «Mô hình N:M luôn có một khóa ghép cố định» | Lịch sử và nhiều lần tham gia thay đổi tính duy nhất | Thiết kế khóa theo vòng đời |
-| «CSDL tài liệu không có quan hệ» | Quan hệ nghiệp vụ vẫn tồn tại | Chọn lồng/tham chiếu và bảo đảm nhất quán |
-| «Khóa ngoại và giao dịch tự đảm bảo mọi nghiệp vụ» | Nhiều điều kiện phụ thuộc trạng thái, thời gian và cạnh tranh | Thiết kế quy trình và ràng buộc toàn diện |
+| "1:1 only needs a FOREIGN KEY" | A non-unique foreign key can still repeat | Use `UNIQUE` / shared primary key when at most one is required |
+| "`NOT NULL` on profiles guarantees every learner has a profile" | It only requires each **profile** to have an owner | Mandatory existence in the reverse direction needs another mechanism |
+| "1:N must store a list of IDs in the parent column" | Hard to enforce foreign keys and query per element | Usually place FK on the child table |
+| "N:M can store a comma-separated string of IDs" | No per-ID referential integrity in standard relational design | Use a junction table |
+| "Junction tables have no attributes" | Status/join date can belong to the relationship itself | Store attributes on the junction record |
+| "Just adding an auto-increment `id` stops duplicates" | Two rows with different IDs can still share the same FK pair | Add unique constraints matching business rules |
+| "Every pair in `CROSS JOIN` is a real link" | Cartesian product gives candidates, not real relations | Read from the junction table / `JOIN` |
+| "`COUNT(*)` after `LEFT JOIN` always counts child records" | Parents with no children still produce one joined row | Use `COUNT(child.id)` matching the goal |
+| "Two independent 1:N JOINs do not affect each other" | Can multiply child row counts | Aggregate each relationship before joining |
+| "N:M models always have one fixed composite key" | History and repeat participation change uniqueness | Design keys around the lifecycle |
+| "Document DBs have no relationships" | Business relationships still exist | Choose embedding/referencing and maintain consistency |
+| "Foreign keys and transactions guarantee all business rules" | Many conditions depend on state, time, and contention | Design holistic workflows and constraints |
 
-## 17. Bài tập thực hành có gợi ý
+## 17. Practice Exercises with Hints
 
-### Bài 1 — Phân loại ba quan hệ
+### Exercise 1 — Classify Three Relationships
 
-Một ứng dụng có:
+An application has:
 
-- Mỗi tài khoản có tối đa một bản thiết lập bảo mật mở rộng.
-- Một nhóm học tập có nhiều bài đăng, mỗi bài đăng thuộc một nhóm.
-- Một người dùng có thể tham gia nhiều nhóm, mỗi nhóm có nhiều người dùng.
+- Each account has at most one extended security settings record.
+- A study group has many posts; each post belongs to one group.
+- A user can join many groups; each group has many users.
 
-Hãy phân loại 1:1, 1:N, N:M và chọn nơi lưu khóa ngoại.
+Classify 1:1, 1:N, N:M and choose where to place foreign keys.
 
-**Đáp án gợi ý:** tài khoản–thiết lập là **1:1** (FK duy nhất hoặc PK dùng chung); nhóm–bài đăng là **1:N** (FK `nhom_id` ở bảng bài đăng); người dùng–nhóm là **N:M** (bảng `thanh_vien_nhom` có hai FK).
+**Suggested answer:** account–settings is **1:1** (unique FK or shared PK); group–posts is **1:N** (FK `nhom_id` on posts table); user–group is **N:M** (table `thanh_vien_nhom` with two FKs).
 
-### Bài 2 — Tìm thiếu sót trong DDL
+### Exercise 2 — Spot the Missing Piece in DDL
 
-Cho mô hình 1:1:
+Given a 1:1 model:
 
 ```sql
 CREATE TABLE ho_so (
@@ -937,33 +937,33 @@ CREATE TABLE ho_so (
 );
 ```
 
-Điều gì còn thiếu nếu mỗi học viên chỉ được có tối đa một hồ sơ? Hãy đề xuất thay đổi.
+What is missing if each learner may have at most one profile? Suggest a change.
 
-**Đáp án:** cần `UNIQUE(hoc_vien_id)` hoặc dùng `hoc_vien_id` làm khóa chính. `FOREIGN KEY` và `NOT NULL` không tự ngăn hai hồ sơ thuộc cùng học viên.
+**Answer:** `UNIQUE(hoc_vien_id)` is needed, or use `hoc_vien_id` as primary key. `FOREIGN KEY` and `NOT NULL` do not prevent two profiles belonging to the same learner.
 
-### Bài 3 — Đếm N:M
+### Exercise 3 — Counting N:M
 
-Cho `H={101,102,103}` và `K={7,8}`. Các cặp đăng ký là:
+Given `H={101,102,103}` and `K={7,8}`. Enrollment pairs are:
 
 ```text
 (101,7), (101,8), (103,8)
 ```
 
-Hỏi `|H×K|` bằng bao nhiêu; có bao nhiêu bản ghi đăng ký thực; khóa học 7 có bao nhiêu học viên?
+What is `|H×K|`; how many actual enrollment records exist; how many learners does course 7 have?
 
-**Đáp án:** tích Descartes có `3×2=6` cặp; quan hệ thực có **3** bản ghi; khóa học 7 có **1** học viên đăng ký.
+**Answer:** the Cartesian product has `3×2=6` pairs; the actual relation has **3** records; course 7 has **1** enrolled learner.
 
-### Bài 4 — Thuộc tính thuộc mối quan hệ nào?
+### Exercise 4 — Which Relationship Does the Attribute Belong To?
 
-Một người tham gia hai dự án với **hai vai trò khác nhau**: dự án A là thành viên, dự án B là trưởng nhóm. Nên đặt `vai_tro` trong bảng người hay bảng dự án?
+A person participates in two projects with **two different roles**: member in project A, lead in project B. Should `vai_tro` be placed in the person table or the project table?
 
-**Đáp án:** nếu vai trò phụ thuộc **cặp (người, dự án)**, nên lưu ở bảng liên kết `tham_gia_du_an` hoặc thực thể phân công phù hợp, không phải một trường vai trò toàn cục của người hay dự án.
+**Answer:** since the role depends on **the `(person, project)` pair**, store it in the junction table `tham_gia_du_an` or an appropriate assignment entity, not as a global role field on the person or project.
 
-### Bài 5 — Đếm đúng khi không có bản ghi con
+### Exercise 5 — Counting Correctly When Child Records Are Absent
 
-Viết SQL đếm số bài học của **mọi** khóa học, kể cả khóa chưa có bài nào. Vì sao dùng `COUNT(*)` trên `LEFT JOIN` có thể sai?
+Write SQL counting lessons for **every** course, including courses with no lessons yet. Why can using `COUNT(*)` on a `LEFT JOIN` be wrong?
 
-**Gợi ý:**
+**Hint:**
 
 ```sql
 SELECT k.id, COUNT(b.id) AS so_bai
@@ -972,29 +972,29 @@ LEFT JOIN bai_hoc AS b ON b.khoa_hoc_id = k.id
 GROUP BY k.id;
 ```
 
-Khóa không có bài vẫn có một hàng do `LEFT JOIN`, nhưng `b.id` là `NULL` ở hàng ấy nên `COUNT(b.id)=0`.
+Courses with no lessons still produce one row via `LEFT JOIN`, yet `b.id` is `NULL` in that row so `COUNT(b.id)=0`.
 
-### Bài 6 — Tính duy nhất theo lịch sử
+### Exercise 6 — Uniqueness Over History
 
-Một học viên có thể học lại cùng khóa trong những đợt khác nhau. Có nên dùng khóa chính `(hoc_vien_id, khoa_hoc_id)` cho toàn bộ bảng lịch sử không?
+A learner can retake the same course in different cohorts. Should `(hoc_vien_id, khoa_hoc_id)` be the primary key for the entire history table?
 
-**Đáp án:** không, nếu cần giữ nhiều lần đăng ký cùng cặp. Phải xác định «một lần đăng ký» được phân biệt bằng `dot_hoc_id`, `lan_dang_ky_id` hoặc quy tắc khác; thiết kế khóa phải phản ánh tính duy nhất thực tế.
+**Answer:** no, if multiple enrollments for the same pair must be retained. Define what distinguishes "one enrollment"—such as `dot_hoc_id`, `lan_dang_ky_id`, or another rule; key design must reflect real uniqueness.
 
-### Bài 7 — Lỗi nhân hàng do JOIN
+### Exercise 7 — Row-Multiplication Bug from `JOIN`
 
-Một học viên có 2 đăng ký và 3 thông báo. Truy vấn nối học viên với cả hai bảng con có thể tạo bao nhiêu hàng cho học viên đó? Nếu muốn đếm đúng số đăng ký và số thông báo, nên làm gì?
+A learner has 2 enrollments and 3 notifications. How many rows can joining learners with both child tables produce for that learner? To count enrollments and notifications accurately, what should be done?
 
-**Đáp án:** có thể tạo `2×3=6` hàng. Nên tổng hợp hai tập con **riêng biệt** rồi nối kết quả theo `hoc_vien_id`, hoặc dùng cách truy vấn khác giữ đúng ngữ nghĩa đếm.
+**Answer:** it can produce `2×3=6` rows. Aggregate the two child sets **separately** and then join the results by `hoc_vien_id`, or use another query form preserving exact counting semantics.
 
-### Bài 8 — Chọn biểu diễn JSON
+### Exercise 8 — Choosing a JSON Representation
 
-Một API trả học viên và các khóa đã đăng ký; mỗi đăng ký cần có `trangThai` và `ngayDangKy`. So sánh hai phương án:
+An API returns a learner and enrolled courses; each enrollment needs `trangThai` and `ngayDangKy`. Compare two options:
 
 ```json
 {"khoaHocIds": [7, 8]}
 ```
 
-và:
+and:
 
 ```json
 {
@@ -1005,35 +1005,35 @@ và:
 }
 ```
 
-**Gợi ý:** phương án đầu chỉ giữ tập ID; phương án sau còn biểu diễn **thuộc tính của từng liên kết**. Cần thống nhất định dạng thời gian, ý nghĩa trường và chính sách lộ thông tin qua API.
+**Hint:** the first option preserves only the ID set; the second also represents **attributes of each link**. Standardize time formats, field meanings, and API exposure policies.
 
-### Bài 9 — Quan hệ tự tham chiếu
+### Exercise 9 — Self-Referencing Relationship
 
-Nếu một nhân viên có tối đa một quản lý nhưng một quản lý có nhiều nhân viên, cần khóa ngoại đặt ở đâu? Ràng buộc `quan_ly_id <> id` có đủ chống mọi chu trình không?
+If an employee has at most one manager yet a manager has many employees, where should the foreign key be placed? Is `quan_ly_id <> id` enough to prevent all cycles?
 
-**Đáp án:** khóa ngoại `quan_ly_id` đặt trên chính bảng nhân viên, tham chiếu `nhan_vien.id`. Điều kiện không tự quản lý chỉ chặn chu trình độ dài 1; chu trình nhiều nhân viên cần kiểm soát khác.
+**Answer:** place foreign key `quan_ly_id` on the employees table itself, referencing `nhan_vien.id`. The non-self-management condition blocks only cycles of length 1; multi-employee cycles require other controls.
 
-### Bài 10 — Mô hình quan hệ theo thời gian
+### Exercise 10 — Temporal Relationship Model
 
-Một học viên có thể đăng ký cùng một khóa nhiều lần ở các đợt khác nhau. Hãy thiết kế các cột chính của bảng liên kết và nêu ràng buộc cần thiết nếu mỗi học viên chỉ có **một đăng ký trong từng đợt**.
+A learner can enroll in the same course multiple times across different cohorts. Design the main columns of the junction table and state the constraint needed if each learner has **one enrollment per cohort**.
 
-**Gợi ý:** các cột có thể là `hoc_vien_id`, `khoa_hoc_id`, `dot_hoc_id`, `trang_thai` và `ngay_dang_ky`. Ràng buộc duy nhất trên bộ ba `(hoc_vien_id,khoa_hoc_id,dot_hoc_id)` phù hợp theo giả định nêu trong đề; cần FK cho các ID và chính sách thay đổi trạng thái.
+**Hint:** columns could be `hoc_vien_id`, `khoa_hoc_id`, `dot_hoc_id`, `trang_thai`, and `ngay_dang_ky`. A unique constraint on the triple `(hoc_vien_id,khoa_hoc_id,dot_hoc_id)` fits the prompt's assumption; FKs for the IDs and status-transition policies are needed.
 
-## 18. Bảng kiểm khi hoàn thiện mô hình quan hệ
+## 18. Checklist When Finalizing a Relational Model
 
-1. **Thực thể:** đã xác định đúng đối tượng và định danh của từng loại chưa?
-2. **Chiều quan hệ:** đã hỏi số lượng liên kết theo **cả hai hướng** chưa?
-3. **Tính bắt buộc:** mỗi phía cho phép 0, 1 hay nhiều; có trạng thái tùy chọn không?
-4. **1:1:** có khóa ngoại duy nhất/khóa chính dùng chung; tính bắt buộc hai phía đã được xử lý chưa?
-5. **1:N:** khóa ngoại nằm ở bảng phía nhiều, đúng tên và đúng quy tắc NULL chưa?
-6. **N:M:** có bảng liên kết, khóa ngoại, khóa duy nhất và thuộc tính riêng của liên kết chưa?
-7. **Lịch sử:** cặp ID có thực sự duy nhất theo toàn vòng đời hay chỉ theo đợt/thời điểm?
-8. **Toàn vẹn:** có `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `NOT NULL`, `CHECK` phù hợp không?
-9. **Xóa và cập nhật:** đã quyết định `CASCADE`, từ chối xóa hoặc lưu lịch sử theo đúng nghiệp vụ chưa?
-10. **Truy vấn:** dùng `JOIN` theo quan hệ thực hay vô tình sinh tích Descartes; có rủi ro nhân bản ghi con khi đếm không?
-11. **Truy cập:** đã cân nhắc chỉ mục khóa ngoại, phân trang và kế hoạch thực thi chưa?
-12. **Đồng thời:** thao tác tạo liên kết có ràng buộc chống trùng ngay ở tầng dữ liệu không?
-13. **Biểu diễn API:** dùng ID, đối tượng lồng hay bản ghi liên kết; có tránh vòng lồng và payload quá lớn không?
-14. **Phạm vi:** khóa có duy nhất theo tenant, thời gian và ngữ cảnh nghiệp vụ không?
+1. **Entities:** are objects and identifiers of each type properly identified?
+2. **Relationship direction:** have link counts been asked in **both directions**?
+3. **Participation:** does each side allow 0, 1, or many; are there optional states?
+4. **1:1:** is there a unique foreign key / shared primary key; has two-sided mandatory participation been handled?
+5. **1:N:** is the foreign key on the many-side table, properly named, with the right `NULL` rules?
+6. **N:M:** is there a junction table, foreign keys, unique keys, and link-specific attributes?
+7. **History:** is the ID pair truly unique over the entire lifecycle or only per cohort/time?
+8. **Integrity:** are appropriate `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `NOT NULL`, and `CHECK` constraints in place?
+9. **Deletes and updates:** have `CASCADE`, restricted deletes, or history retention been decided per business rules?
+10. **Queries:** do queries use `JOIN` along real relationships rather than accidentally producing Cartesian products; is there child row-multiplication risk when counting?
+11. **Access paths:** have foreign-key indexes, pagination, and execution plans been considered?
+12. **Concurrency:** do link-creation operations have duplicate-prevention constraints right at the data layer?
+13. **API representation:** use IDs, nested objects, or link records; are nesting loops and oversized payloads avoided?
+14. **Scope:** are keys unique per tenant, time window, and business context?
 
-**Ghi nhớ:** 1:1, 1:N và N:M mô tả **số lượng liên kết được phép giữa các thực thể**, chứ không chỉ cách đặt cột. Trong mô hình quan hệ, **1:1** thường cần khóa ngoại duy nhất, **1:N** thường có khóa ngoại ở phía nhiều, còn **N:M** thường cần **bảng liên kết**. Muốn thiết kế đúng, phải kết hợp **lực lượng quan hệ, tính bắt buộc, định danh, toàn vẹn tham chiếu, thời gian và quy tắc nghiệp vụ**, rồi kiểm tra hình dạng truy vấn và cách dữ liệu được trao đổi qua chương trình, API hoặc hệ thống lưu trữ khác.
+**Takeaway:** 1:1, 1:N, and N:M describe **the permitted numbers of links between entities**, not merely where columns sit. In relational models, **1:1** typically needs a unique foreign key, **1:N** typically puts the foreign key on the many side, and **N:M** typically needs a **junction table**. Designing well requires combining **cardinality, participation, identity, referential integrity, time, and business rules**, then verifying query shapes and how data is exchanged across programs, APIs, or other storage systems.

@@ -1,46 +1,46 @@
-# Ranh giới gói mã cho Model, View và Controller
+# Package Boundaries for Model, View, and Controller
 
-MVC (Model–View–Controller) phân tách ứng dụng theo ba trách nhiệm: Model quản lý trạng thái và quy tắc nghiệp vụ, View trình bày dữ liệu, còn Controller tiếp nhận tương tác và điều phối xử lý. Cách phân chia này chỉ có giá trị lâu dài khi cấu trúc mã nguồn cũng thể hiện được các ranh giới đó. Nếu mọi lớp được đặt trong một gói chung, hoặc Controller, Model và View phụ thuộc vòng tròn vào nhau, việc tìm mã, thay đổi chức năng và kiểm thử sẽ ngày càng khó.
+MVC (Model–View–Controller) separates an application into three responsibilities: the Model manages state and business rules, the View presents data, and the Controller receives interactions and coordinates processing. This separation only holds long-term value when the source code structure also reflects those boundaries. If all classes are placed in a single shared package, or if Controller, Model, and View depend circularly on one another, finding code, changing features, and testing become increasingly difficult.
 
-Tổ chức package tốt giúp người đọc nhận ra một lớp thuộc trách nhiệm nào, giới hạn những phụ thuộc được phép và xác định nơi cần mở rộng khi thêm chức năng. Có hai cách tổ chức phổ biến: **theo tầng** (package by layer) và **theo chức năng** (package by feature). Cả hai đều có thể dùng MVC; lựa chọn phù hợp phụ thuộc quy mô ứng dụng, số lượng chức năng và cách nhóm phát triển làm việc.
+Good package organization helps readers recognize which responsibility a class belongs to, restricts allowed dependencies, and identifies where to extend when adding functionality. There are two common organization approaches: **package by layer** and **package by feature**. Both can be used with MVC; the right choice depends on application scale, number of features, and how development teams work.
 
-## 1. Package boundary là gì và vì sao quan trọng?
+## 1. What Is a Package Boundary and Why Does It Matter?
 
-Package boundary là ranh giới tổ chức mã nguồn, thường thể hiện qua tên package, phạm vi truy cập và các quy tắc phụ thuộc giữa những nhóm lớp. Một ranh giới tốt trả lời được ba câu hỏi:
+A package boundary is an organizational boundary in source code, typically expressed through package names, access visibility, and dependency rules between groups of classes. A good boundary answers three questions:
 
-- Lớp này chịu trách nhiệm cho phần nào của ứng dụng?
-- Những package nào được phép sử dụng lớp này?
-- Khi thay đổi một chức năng hoặc một chi tiết triển khai, phạm vi mã nguồn nào cần thay đổi theo?
+- Which part of the application is this class responsible for?
+- Which packages are allowed to use this class?
+- When changing a feature or an implementation detail, which scope of source code needs to change accordingly?
 
-Ví dụ, một ứng dụng quản lý đơn hàng có thể chứa `OrderController`, `Order`, `OrderRepository` và template `orders/detail.html`. Nếu tất cả được đặt trong cùng một package hoặc một thư mục không có quy ước, lập trình viên khó nhận ra lớp nào xử lý HTTP, lớp nào chứa quy tắc miền và lớp nào chỉ phục vụ hiển thị.
+For example, an order management application may contain `OrderController`, `Order`, `OrderRepository`, and the template `orders/detail.html`. If all are placed in the same package or in an unstandardized directory, developers struggle to tell which class handles HTTP, which contains domain rules, and which only serves display.
 
-Khi ranh giới rõ ràng:
+When boundaries are clear:
 
-- Controller không cần truy cập trực tiếp bảng dữ liệu hoặc câu SQL.
-- Model nghiệp vụ không phụ thuộc vào request, response hay template.
-- View nhận dữ liệu đã chuẩn bị để trình bày, không tự thực thi quy tắc nghiệp vụ.
-- Các chức năng có thể được phát triển và kiểm thử trong phạm vi dễ xác định.
-- Những thay đổi về giao diện hoặc lưu trữ ít lan sang phần còn lại.
+- The Controller does not need direct access to database tables or SQL queries.
+- The business Model does not depend on requests, responses, or templates.
+- The View receives prepared data for presentation and does not execute business rules itself.
+- Features can be developed and tested within an easily identifiable scope.
+- Changes to the UI or storage have minimal ripple effects on the rest of the system.
 
-Package không tự động tạo ra kiến trúc tốt. Chỉ đổi tên thư mục thành `model`, `view` và `controller` mà không kiểm soát phụ thuộc thì các lớp vẫn có thể gọi chéo tùy ý. Cấu trúc thư mục, quy tắc import, phạm vi truy cập và kiểm thử kiến trúc cần hỗ trợ lẫn nhau.
+Packages do not automatically create good architecture. Simply renaming directories to `model`, `view`, and `controller` without controlling dependencies still allows classes to call across arbitrarily. Directory structure, import rules, access modifiers, and architecture tests must reinforce one another.
 
-## 2. Xác định trách nhiệm trước khi chia package
+## 2. Defining Responsibilities Before Splitting Packages
 
-Trước khi chọn cách bố trí package, cần thống nhất những gì thuộc từng phần của MVC.
+Before choosing a package layout, agree on what belongs to each part of MVC.
 
-| Phần | Nội dung thường thuộc về | Nội dung không nên đặt ở đây |
+| Part | Content that typically belongs here | Content that should not be placed here |
 |---|---|---|
-| Model | Entity miền, value object, trạng thái và quy tắc nghiệp vụ; application service có thể được đặt trong package riêng để điều phối ca sử dụng | HTML, CSS, `HttpServletRequest`, tên template hoặc câu lệnh điều khiển giao diện |
-| View | Template, component, layout, tài nguyên giao diện và mã trình bày | Truy vấn cơ sở dữ liệu, quy tắc phân quyền hoặc quyết định nghiệp vụ quan trọng |
-| Controller | Route, ánh xạ request, kiểm tra đầu vào ở ranh giới, gọi ca sử dụng và chọn kiểu phản hồi | SQL, logic nghiệp vụ dài, thao tác DOM hoặc dựng giao diện chi tiết |
+| Model | Domain entities, value objects, state, and business rules; application services may live in a separate package to orchestrate use cases | HTML, CSS, `HttpServletRequest`, template names, or UI control statements |
+| View | Templates, components, layouts, UI resources, and presentation code | Database queries, authorization rules, or key business decisions |
+| Controller | Routes, request mapping, boundary input validation, calling use cases, and choosing response types | SQL, lengthy business logic, DOM manipulation, or detailed UI construction |
 
-Trong ứng dụng Java, không phải mọi thành phần của View đều là Java package. HTML template, CSS, JavaScript và ảnh thường nằm trong thư mục tài nguyên như `src/main/resources/templates` hoặc `src/main/resources/static`. Package Java phía trình bày có thể chứa presenter, View Model, formatter hoặc component server-side nếu framework sử dụng chúng.
+In a Java application, not every component of the View is a Java package. HTML templates, CSS, JavaScript, and images typically reside in resource directories such as `src/main/resources/templates` or `src/main/resources/static`. A presentation-side Java package may contain presenters, View Models, formatters, or server-side components if the framework uses them.
 
-Model cũng cần được hiểu theo ngữ cảnh. Model nghiệp vụ là phần mô tả miền ứng dụng. `org.springframework.ui.Model` trong Spring MVC chỉ là đối tượng chứa thuộc tính mà Controller đưa sang View; nó không phải toàn bộ Model nghiệp vụ. Các lớp ánh xạ cơ sở dữ liệu có thể nằm trong adapter persistence riêng, dù ứng dụng nhỏ có thể dùng chung entity và đối tượng miền khi điều đó không làm rò rỉ chi tiết hạ tầng.
+Model must also be understood in context. The business Model is the part that describes the application domain. `org.springframework.ui.Model` in Spring MVC is merely a container of attributes that the Controller passes to the View; it is not the entire business Model. Database mapping classes can live in a separate persistence adapter, although small applications may share entities and domain objects when doing so does not leak infrastructure details.
 
-## 3. Tổ chức theo tầng (Package by Layer)
+## 3. Package by Layer
 
-Với cách tổ chức theo tầng, các lớp có cùng trách nhiệm kỹ thuật được đặt chung package. Một cấu trúc Java điển hình:
+With package by layer, classes sharing the same technical responsibility are placed in the same package. A typical Java structure:
 
 ```text
 src/main/java/com/example/shop/
@@ -83,26 +83,26 @@ src/main/resources/
     └── js/
 ```
 
-Ở đây, `controller` chứa các Controller web, `model` chứa mô hình miền, `application` điều phối ca sử dụng, `repository` chứa hợp đồng truy cập dữ liệu và `persistence` chứa implementation cụ thể. `presentation` chứa dữ liệu hoặc mapper phục vụ View. Template và tài nguyên tĩnh được đặt trong `resources` vì chúng không phải Java package.
+Here, `controller` holds web Controllers, `model` holds the domain model, `application` orchestrates use cases, `repository` holds data access contracts, and `persistence` holds concrete implementations. `presentation` holds data or mappers serving the View. Templates and static resources are placed in `resources` because they are not Java packages.
 
-### 3.1. Ưu điểm
+### 3.1. Advantages
 
-- Dễ nhận biết các tầng kỹ thuật của hệ thống.
-- Phù hợp với ứng dụng nhỏ hoặc ứng dụng có ít chức năng và quy tắc nghiệp vụ tương đối đồng nhất.
-- Người mới dễ tìm một Controller, service, Model hoặc repository theo loại trách nhiệm.
-- Có thể áp dụng quy tắc phụ thuộc chung giữa các tầng.
+- Easy to recognize the technical layers of the system.
+- Suitable for small applications or applications with few features and relatively uniform business rules.
+- Newcomers can easily find a Controller, service, Model, or repository by responsibility type.
+- General dependency rules can be applied across layers.
 
-### 3.2. Hạn chế
+### 3.2. Limitations
 
-Khi số chức năng tăng, mỗi package tầng có thể trở thành một nơi tập trung rất nhiều lớp. Để hiểu chức năng đặt hàng, lập trình viên phải chuyển qua `controller`, `application`, `model`, `repository`, `persistence` và `presentation`. Các lớp của một chức năng bị phân tán ở nhiều vị trí.
+As the number of features grows, each layer package can become a hub holding a large number of classes. To understand the order placement feature, a developer must navigate across `controller`, `application`, `model`, `repository`, `persistence`, and `presentation`. Classes of a single feature are scattered across multiple locations.
 
-Một package `controller` cũng có thể chứa hàng chục Controller không liên quan. Nếu package tầng cho phép mọi lớp gọi mọi lớp khác trong cùng tầng, các phụ thuộc chéo giữa chức năng dễ phát triển mà khó nhận ra.
+A single `controller` package may also contain dozens of unrelated Controllers. If a layer package allows every class to call every other class in the same layer, cross-dependencies between features grow easily and become hard to spot.
 
-Vì vậy, tổ chức theo tầng thường phù hợp ở quy mô nhỏ đến vừa hoặc khi các nhóm chịu trách nhiệm theo tầng kỹ thuật. Khi hệ thống lớn dần, có thể chuyển sang tổ chức theo chức năng hoặc kết hợp hai cách.
+Therefore, package by layer is usually suitable at small to medium scale or when teams are structured around technical layers. As the system grows, it can transition to package by feature or combine both approaches.
 
-## 4. Tổ chức theo chức năng (Package by Feature)
+## 4. Package by Feature
 
-Với cách tổ chức theo chức năng, các lớp cùng phục vụ một khả năng nghiệp vụ được đặt gần nhau. Ví dụ:
+With package by feature, classes serving the same business capability are placed close together. For example:
 
 ```text
 src/main/java/com/example/shop/
@@ -130,27 +130,27 @@ src/main/resources/
     └── customers/
 ```
 
-Package `order` chứa những thành phần chính của chức năng đơn hàng; package `customer` chứa các thành phần của chức năng khách hàng. Một thay đổi trong luồng đặt hàng thường có thể được thực hiện bằng cách đọc các lớp trong cùng một khu vực mã nguồn.
+The `order` package contains the main components of the order feature; the `customer` package contains the components of the customer feature. A change in the order placement flow can usually be made by reading classes in the same source code area.
 
-### 4.1. Ưu điểm
+### 4.1. Advantages
 
-- Các lớp liên quan đến cùng một chức năng nằm gần nhau.
-- Dễ định vị phạm vi cần thay đổi khi thêm một use case.
-- Giảm việc phải di chuyển liên tục giữa nhiều package tầng.
-- Có thể giao quyền sở hữu theo nhóm chức năng hoặc miền nghiệp vụ.
-- Thuận lợi để tiến tới module hóa khi các chức năng cần triển khai hoặc kiểm thử độc lập hơn.
+- Classes related to the same feature sit close together.
+- Easy to locate the scope of change when adding a use case.
+- Reduces constant navigation across many layer packages.
+- Ownership can be assigned by feature team or business domain.
+- Facilitates modularization when features need to be deployed or tested more independently.
 
-### 4.2. Hạn chế
+### 4.2. Limitations
 
-Nếu không có quy ước nội bộ, package theo chức năng có thể trộn Controller, entity persistence, Model nghiệp vụ, View Model và logic trình bày. Tên package cho biết chức năng nhưng chưa chắc cho biết ranh giới phụ thuộc.
+Without internal conventions, a feature package can mix Controllers, persistence entities, business Models, View Models, and presentation logic. The package name indicates the feature, not necessarily the dependency boundaries.
 
-Ngoài ra, các package chức năng có thể gọi trực tiếp lẫn nhau quá nhiều. Ví dụ `order` truy cập sâu vào cấu trúc nội bộ của `customer`, còn `customer` lại phụ thuộc vào Controller của `order`. Điều này tạo ra phụ thuộc vòng và khiến hai chức năng khó thay đổi độc lập.
+Additionally, feature packages may directly call one another excessively. For example, `order` reaches deep into the internal structure of `customer`, while `customer` depends on `order`'s Controller. This creates circular dependencies and makes both features difficult to change independently.
 
-Để tránh vấn đề đó, mỗi feature cần có quy ước về thành phần công khai, thành phần nội bộ và hợp đồng được phép dùng từ feature khác.
+To avoid that issue, each feature needs conventions regarding public components, internal components, and contracts permitted for use by other features.
 
-## 5. Kết hợp tổ chức theo chức năng và theo tầng
+## 5. Combining Feature-Based and Layer-Based Organization
 
-Với ứng dụng MVC có nhiều chức năng, cách kết hợp thường cân bằng tốt giữa khả năng tìm kiếm và ranh giới trách nhiệm. Package cấp cao được chia theo chức năng; bên trong mỗi chức năng, các nhóm lớp được chia theo trách nhiệm.
+For MVC applications with many features, a hybrid approach often strikes a good balance between discoverability and responsibility boundaries. Top-level packages are divided by feature; inside each feature, groups of classes are divided by responsibility.
 
 ```text
 src/main/java/com/example/shop/
@@ -177,71 +177,71 @@ src/main/java/com/example/shop/
     └── error/
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `order.web` chứa Controller và kiểu dữ liệu phục vụ giao tiếp web.
-- `order.application` điều phối các ca sử dụng và truy vấn.
-- `order.domain` chứa quy tắc nghiệp vụ cùng hợp đồng repository thuộc miền.
-- `order.infrastructure` triển khai lưu trữ hoặc tích hợp kỹ thuật.
+- `order.web` contains the Controller and data types serving web communication.
+- `order.application` orchestrates use cases and queries.
+- `order.domain` contains business rules along with domain-owned repository contracts.
+- `order.infrastructure` implements storage or technical integrations.
 
-Tên package có thể khác tùy quy ước dự án. Có dự án dùng `controller` thay cho `web`, `model` thay cho `domain`, hoặc đặt hợp đồng repository trong `application.port`. Điều quan trọng là vai trò và chiều phụ thuộc được hiểu thống nhất.
+Package names can vary depending on project conventions. Some projects use `controller` instead of `web`, `model` instead of `domain`, or place repository contracts in `application.port`. What matters is that roles and dependency directions are uniformly understood.
 
-### 5.1. Khi nào nên dùng cấu trúc kết hợp?
+### 5.1. When to Use the Hybrid Structure?
 
-Cấu trúc kết hợp hữu ích khi:
+The hybrid structure is useful when:
 
-- Ứng dụng có nhiều chức năng nghiệp vụ độc lập.
-- Một chức năng có nhiều Controller, use case và quy tắc miền.
-- Các nhóm cần sở hữu chức năng từ giao diện đến nghiệp vụ và tích hợp.
-- Có nhu cầu kiểm soát phụ thuộc giữa web, domain và hạ tầng.
+- The application has many independent business features.
+- A feature has multiple Controllers, use cases, and domain rules.
+- Teams need to own features from UI through business logic and integration.
+- There is a need to control dependencies among web, domain, and infrastructure.
 
-Không cần tạo đủ bốn package con cho mọi feature. Một chức năng CRUD đơn giản có thể chỉ cần `web` và `application`; chỉ bổ sung `domain` hoặc `infrastructure` riêng khi trách nhiệm và mức độ phức tạp thực sự cần đến.
+It is unnecessary to create all four subpackages for every feature. A simple CRUD feature may only need `web` and `application`; only add separate `domain` or `infrastructure` packages when responsibility and complexity genuinely require them.
 
-## 6. Quy tắc phụ thuộc giữa các package
+## 6. Dependency Rules Between Packages
 
-Tên package chỉ mô tả vị trí. Quy tắc phụ thuộc xác định lớp nào được phép tham chiếu lớp nào. Một nguyên tắc hữu ích là chi tiết giao tiếp và hạ tầng phụ thuộc vào hợp đồng của ứng dụng hoặc miền; Model nghiệp vụ không phụ thuộc vào framework web hay giao diện.
+Package names only describe locations. Dependency rules determine which classes are allowed to reference which classes. A useful principle is that communication and infrastructure details depend on application or domain contracts; the business Model does not depend on the web framework or UI.
 
 ```mermaid
 flowchart TB
     W[Web / Controller] --> A[Application]
     A --> D[Domain Model]
     A --> P[Repository Port]
-    I[Persistence Adapter] -. triển khai .-> P
+    I[Persistence Adapter] -. implements .-> P
     I --> DB[(Database)]
     W --> V[View Model / Presenter]
     V --> T[View Template]
 ```
 
-Có thể diễn đạt quy tắc ở mức khái quát:
+The rules can be stated at a high level:
 
-| Package nguồn | Có thể phụ thuộc vào | Nên tránh phụ thuộc vào |
+| Source Package | May Depend On | Should Avoid Depending On |
 |---|---|---|
-| `web` / `controller` | Application service, command/query, request model, View Model và API của framework web | SQL, entity ORM nội bộ, quy tắc nghiệp vụ chi tiết |
-| `application` | Domain Model, hợp đồng repository/gateway và kiểu dữ liệu ứng dụng | Servlet API, template, CSS hoặc implementation JPA cụ thể |
-| `domain` / `model` | Các khái niệm miền và thư viện nền tảng cần thiết | Controller, View, HTTP, Spring MVC, cơ sở dữ liệu hoặc ORM cụ thể |
-| `infrastructure` / `persistence` | Hợp đồng cần triển khai và thư viện hạ tầng | Buộc Model nghiệp vụ phụ thuộc ngược vào implementation |
-| `view` / `presentation` | View Model, dữ liệu đã chuẩn bị và framework trình bày | Repository, câu SQL hoặc quy tắc nghiệp vụ có tác động dữ liệu |
+| `web` / `controller` | Application services, commands/queries, request models, View Models, and web framework APIs | SQL, internal ORM entities, detailed business rules |
+| `application` | Domain Model, repository/gateway contracts, and application data types | Servlet API, templates, CSS, or concrete JPA implementations |
+| `domain` / `model` | Domain concepts and required foundational libraries | Controllers, Views, HTTP, Spring MVC, databases, or specific ORMs |
+| `infrastructure` / `persistence` | Contracts to implement and infrastructure libraries | Forcing the business Model to depend back on the implementation |
+| `view` / `presentation` | View Models, prepared data, and presentation frameworks | Repositories, SQL queries, or business rules that mutate data |
 
-Trong một dự án MVC đơn giản, Controller có thể gọi service rồi đưa dữ liệu vào View trực tiếp. Khi ứng dụng lớn hơn, việc đặt application service và repository port rõ ràng giúp ngăn Controller trở thành nơi chứa nghiệp vụ hoặc truy vấn.
+In a simple MVC project, the Controller may call a service and pass data directly to the View. As the application grows larger, defining explicit application services and repository ports prevents the Controller from becoming a home for business logic or queries.
 
-### 6.1. Tránh phụ thuộc vòng
+### 6.1. Avoiding Circular Dependencies
 
-Ví dụ phụ thuộc không tốt:
+Example of an undesirable dependency:
 
 ```text
 order.controller -> customer.controller
 customer.controller -> order.controller
 ```
 
-Hai Controller gọi lẫn nhau khiến luồng điều phối khó hiểu và dễ tạo vòng lặp. Nếu chức năng đơn hàng cần thông tin khách hàng, nó nên gọi một hợp đồng ứng dụng như `CustomerQueryService` hoặc một use case phù hợp, thay vì gọi Controller của khách hàng.
+Two Controllers calling each other makes orchestration flow hard to follow and prone to loops. If the order feature needs customer information, it should call an application contract such as `CustomerQueryService` or an appropriate use case instead of calling the customer Controller.
 
-Tương tự, Model không nên import View Model chỉ để lấy một chuỗi hiển thị; View không nên gọi ngược Controller hoặc repository để tự tải dữ liệu. Hãy chuyển dữ liệu qua hợp đồng ở ranh giới thích hợp.
+Similarly, the Model should not import a View Model just to retrieve a display string; the View should not call back into a Controller or repository to load data on its own. Pass data through contracts at appropriate boundaries.
 
-### 6.2. Giữ API package nhỏ và có chủ đích
+### 6.2. Keeping Package APIs Small and Intentional
 
-Không nên để mọi lớp đều `public` nếu chúng chỉ phục vụ nội bộ một package. Trong Java, phạm vi package-private (không khai báo `public`) giúp giới hạn việc sử dụng từ package khác. Có thể công khai service interface hoặc kiểu dữ liệu cần thiết, giữ mapper và implementation ở phạm vi nội bộ khi không cần chia sẻ.
+Do not make every class `public` if it only serves internally within a package. In Java, package-private visibility (omitting `public`) helps restrict usage from other packages. Service interfaces or required data types can be made public, keeping mappers and implementations internal when sharing is unnecessary.
 
-Ví dụ:
+For example:
 
 ```java
 package com.example.shop.order.application;
@@ -253,34 +253,34 @@ public interface PlaceOrderUseCase {
 record PlaceOrderResult(String orderNumber) {}
 ```
 
-Ví dụ này minh họa phạm vi package trong Java; nếu `PlaceOrderResult` cần được Controller ở package khác sử dụng, kiểu đó phải có phạm vi truy cập phù hợp, hoặc được đặt trong một package contract công khai có chủ đích. Không nên mở rộng quyền truy cập chỉ để làm cho một import tùy tiện hoạt động.
+This example illustrates package visibility in Java; if `PlaceOrderResult` needs to be used by a Controller in another package, that type must have appropriate visibility or be placed in an intentional public contract package. Do not widen access modifiers merely to make an arbitrary import compile.
 
-## 7. Ví dụ luồng request theo cấu trúc package
+## 7. Example Request Flow Across Package Structure
 
-Giả sử người dùng gửi yêu cầu tạo đơn hàng. Với cấu trúc kết hợp theo feature và layer, luồng có thể diễn ra như sau:
+Suppose a user submits a request to create an order. With a hybrid feature-and-layer structure, the flow might proceed as follows:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant C as order.web.OrderController
     participant A as order.application.PlaceOrderUseCase
     participant D as order.domain.Order
     participant R as order.domain.OrderRepository
     participant I as order.infrastructure.JpaOrderRepository
     User->>C: POST /orders
-    C->>C: Bind và validate PlaceOrderForm
+    C->>C: Bind and validate PlaceOrderForm
     C->>A: execute(PlaceOrderCommand)
-    A->>D: Tạo Order và áp dụng quy tắc miền
+    A->>D: Create Order and apply domain rules
     A->>R: save(order)
-    R-->>A: Kết quả lưu
-    Note over R,I: Runtime adapter được cấu hình để triển khai repository port
+    R-->>A: Save result
+    Note over R,I: Runtime adapter configured to implement repository port
     A-->>C: PlaceOrderResult
-    C-->>User: Redirect hoặc response
+    C-->>User: Redirect or response
 ```
 
-Controller chỉ xử lý ranh giới HTTP và chuyển dữ liệu sang command. Application use case điều phối thao tác. Domain Model kiểm tra quy tắc và giữ trạng thái hợp lệ. Repository port mô tả nhu cầu lưu; adapter hạ tầng thực hiện bằng JPA hoặc JDBC. Kết quả quay lại Controller để chọn phản hồi.
+The Controller only handles the HTTP boundary and converts data into a command. The application use case orchestrates the operation. The Domain Model checks rules and maintains valid state. The repository port describes persistence needs; the infrastructure adapter executes them via JPA or JDBC. The result returns to the Controller to choose the response.
 
-Một ví dụ rút gọn về các package và lớp:
+An abridged example of the packages and classes:
 
 ```java
 // order/web/OrderController.java
@@ -335,15 +335,15 @@ package com.example.shop.order.infrastructure;
 
 @Repository
 class JpaOrderRepository implements OrderRepository {
-    // Cài đặt bằng Spring Data JPA hoặc EntityManager.
+    // Implemented with Spring Data JPA or EntityManager.
 }
 ```
 
-Các đoạn mã là phác thảo về vị trí và hợp đồng; một dự án chạy được cần định nghĩa đầy đủ command, result, form, entity, constructor injection, các import và cấu hình Spring để đăng ký implementation. Các kiểu trao đổi như `PlaceOrderCommand` và `PlaceOrderResult` phải có phạm vi truy cập phù hợp (thường là `public` trong file riêng hoặc nằm trong package contract công khai) nếu Controller và application use case ở package khác nhau. Ví dụ cho thấy Controller chỉ import hợp đồng use case, còn lớp infrastructure triển khai repository port. Controller không cần import `JpaOrderRepository`.
+These snippets outline locations and contracts; a runnable project must fully define the command, result, form, entity, constructor injection, imports, and Spring configuration to register the implementation. Exchange types such as `PlaceOrderCommand` and `PlaceOrderResult` must have appropriate visibility (typically `public` in their own files or in a public contract package) if the Controller and application use case are in different packages. The example shows that the Controller only imports the use case contract, while the infrastructure class implements the repository port. The Controller does not need to import `JpaOrderRepository`.
 
-## 8. Đặt View và tài nguyên giao diện ở đâu?
+## 8. Where to Place Views and UI Resources?
 
-Với ứng dụng server-rendered, template thường nằm ngoài `src/main/java`:
+For server-rendered applications, templates typically live outside `src/main/java`:
 
 ```text
 src/main/resources/
@@ -359,9 +359,9 @@ src/main/resources/
     └── js/
 ```
 
-Controller có thể trả về tên View logic `orders/detail`; framework sẽ tìm template tương ứng theo quy ước. View nhận các thuộc tính đã được Controller đưa vào model container hoặc View Model. Không nên đặt template HTML vào package domain hoặc để entity chứa tên file template.
+The Controller can return the logical View name `orders/detail`; the framework resolves the corresponding template by convention. The View receives attributes that the Controller placed into the model container or View Model. Do not place HTML templates into the domain package or have entities hold template file names.
 
-Nếu giao diện là SPA được xây dựng bằng một dự án frontend riêng, component và route của frontend thường được tổ chức theo feature tương tự:
+If the UI is an SPA built as a separate frontend project, frontend components and routes are often organized by feature similarly:
 
 ```text
 frontend/src/
@@ -381,34 +381,34 @@ frontend/src/
     └── utilities/
 ```
 
-Frontend component không phải Controller phía server. Nó quản lý tương tác và gọi API; Controller backend vẫn là nơi tiếp nhận HTTP request ở phía server. Cần đặt tên rõ để tránh nhầm lẫn giữa UI component, client-side controller và MVC Controller của backend.
+A frontend component is not a server-side Controller. It manages interactions and calls APIs; the backend Controller remains the entry point receiving HTTP requests on the server. Name them clearly to avoid confusing UI components, client-side controllers, and backend MVC Controllers.
 
-## 9. Đặt tên package và lớp nhất quán
+## 9. Consistent Package and Class Naming
 
-Tên package nên ngắn, dùng chữ thường và mô tả vai trò hoặc chức năng. Tên lớp dùng danh từ hoặc cụm danh từ thể hiện mục đích. Một số quy ước tham khảo:
+Package names should be short, lowercase, and describe the role or feature. Class names use nouns or noun phrases expressing purpose. Some reference conventions:
 
-| Loại thành phần | Tên ví dụ |
+| Component Type | Example Name |
 |---|---|
 | Controller | `OrderController`, `OrderApiController` |
 | Application service / use case | `PlaceOrderUseCase`, `OrderQueryService` |
-| Model nghiệp vụ | `Order`, `OrderLine`, `Money` |
+| Business Model | `Order`, `OrderLine`, `Money` |
 | Repository port | `OrderRepository` |
 | Persistence adapter | `JpaOrderRepository`, `JdbcOrderRepository` |
 | Request model | `PlaceOrderForm`, `CreateOrderRequest` |
 | View Model | `OrderDetailViewModel` |
 | Mapper | `OrderViewMapper`, `OrderPersistenceMapper` |
 
-Tránh các package chung chung như `utils`, `common`, `misc` chứa nhiều lớp không liên quan. Nếu có thành phần dùng chung, hãy nhóm theo năng lực cụ thể như `security`, `error`, `clock` hoặc `pagination`. Package `shared` nên nhỏ và chứa những hợp đồng thực sự dùng chung; không biến nó thành nơi đưa mọi lớp khó phân loại.
+Avoid generic packages like `utils`, `common`, `misc` containing unrelated classes. If there are shared components, group them by specific capability such as `security`, `error`, `clock`, or `pagination`. The `shared` package should be small and contain genuinely shared contracts; do not turn it into a place for any class that is hard to categorize.
 
-## 10. Kiểm soát ranh giới bằng công cụ và quy ước
+## 10. Enforcing Boundaries with Tools and Conventions
 
-### 10.1. Giới hạn phạm vi truy cập
+### 10.1. Restricting Access Visibility
 
-Trong Java, package-private giúp giữ lớp ở phạm vi package. Constructor, method và field cũng nên có mức truy cập tối thiểu cần thiết. Không nên công khai implementation persistence chỉ để Controller hoặc package khác có thể gọi trực tiếp.
+In Java, package-private keeps classes scoped to the package. Constructors, methods, and fields should also have the minimum necessary visibility. Do not make persistence implementations public just so Controllers or other packages can call them directly.
 
-### 10.2. Kiểm tra phụ thuộc kiến trúc
+### 10.2. Architecture Dependency Checks
 
-Có thể dùng ArchUnit hoặc quy tắc module của build tool để kiểm tra các ranh giới quan trọng. Ví dụ kiểm tra package domain không phụ thuộc vào Spring Web:
+ArchUnit or build tool module rules can be used to verify critical boundaries. For example, checking that the domain package does not depend on Spring Web:
 
 ```java
 @AnalyzeClasses(packages = "com.example.shop")
@@ -423,11 +423,11 @@ class ArchitectureRulesTest {
 }
 ```
 
-Quy tắc này chỉ là ví dụ minh họa; cần điều chỉnh package gốc và thư viện web theo dự án. Có thể bổ sung quy tắc để `web` không phụ thuộc vào `infrastructure`, hoặc để các feature chỉ truy cập API công khai của feature khác.
+This rule is an illustrative example; adjust the root package and web libraries to match the project. Additional rules can ensure `web` does not depend on `infrastructure`, or that features only access public APIs of other features.
 
-### 10.3. Tổ chức test theo cấu trúc sản phẩm
+### 10.3. Organizing Tests to Match Production Structure
 
-Test nên phản ánh phạm vi trách nhiệm mà nó xác minh. Có thể giữ package test song song với mã nguồn:
+Tests should reflect the scope of responsibility they verify. Test packages can mirror the source code:
 
 ```text
 src/test/java/com/example/shop/
@@ -440,52 +440,52 @@ src/test/java/com/example/shop/
     └── ...
 ```
 
-Unit test cho domain không cần dựng Spring context hoặc cơ sở dữ liệu. Test Controller có thể mock use case và kiểm tra route, validation, status hoặc redirect. Test repository adapter cần cơ sở dữ liệu kiểm thử để xác minh mapping và truy vấn. Cách đặt test gần package tương ứng giúp người đọc tìm được bằng chứng kiểm tra cho từng ranh giới.
+Domain unit tests do not need a Spring context or database. Controller tests can mock the use case and check routes, validation, status, or redirects. Repository adapter tests need a test database to verify mapping and queries. Placing tests close to their corresponding packages helps readers locate verification evidence for each boundary.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-**Chỉ chia ba package `model`, `view`, `controller` rồi dừng lại.** Cấu trúc này có thể đủ cho ví dụ nhỏ, nhưng trong ứng dụng lớn mỗi package dễ trở thành nơi chứa hàng trăm lớp. Hãy nhóm thêm theo feature hoặc theo miền khi cần.
+**Splitting into only three packages `model`, `view`, `controller` and stopping there.** This structure may suffice for small examples, but in large applications each package easily becomes a container for hundreds of classes. Group further by feature or domain when needed.
 
-**Đưa mọi lớp dữ liệu vào `model`.** Entity miền, entity ORM, request DTO và View Model có mục đích khác nhau. Nếu đặt tất cả vào một package mà không phân biệt, Controller và View dễ dùng nhầm kiểu dữ liệu nội bộ.
+**Putting every data class into `model`.** Domain entities, ORM entities, request DTOs, and View Models serve different purposes. Placing them all in one package without distinction makes it easy for Controllers and Views to misuse internal data types.
 
-**Đặt template vào Java package.** HTML, CSS và JavaScript thường là tài nguyên hoặc thuộc dự án frontend. Giữ chúng ở vị trí mà framework và công cụ build mong đợi; Java package có thể chứa presenter hoặc View Model.
+**Placing templates into Java packages.** HTML, CSS, and JavaScript are normally resources or part of a frontend project. Keep them where the framework and build tools expect them; Java packages can hold presenters or View Models.
 
-**Cho Controller truy cập thẳng persistence.** Việc Controller import `JdbcTemplate`, `EntityManager` hoặc adapter JPA khiến tầng giao tiếp phụ thuộc công nghệ lưu trữ. Hãy gọi application service hoặc query service qua hợp đồng.
+**Letting the Controller access persistence directly.** Having the Controller import `JdbcTemplate`, `EntityManager`, or a JPA adapter couples the communication layer to storage technology. Call application services or query services through contracts instead.
 
-**Để feature gọi Controller của feature khác.** Controller là adapter giao thức, không phải API nội bộ giữa các chức năng. Hãy gọi use case hoặc service công khai của feature đích.
+**Letting a feature call another feature's Controller.** A Controller is a protocol adapter, not an internal API between features. Call the target feature's public use case or service.
 
-**Tạo package `shared` quá lớn.** Thành phần không có chỗ đặt không có nghĩa là nó thực sự dùng chung. Hãy đặt lớp gần nơi sở hữu trách nhiệm và chỉ đưa ra `shared` khi có nhiều bên sử dụng cùng một khái niệm ổn định.
+**Creating an oversized `shared` package.** A component without an obvious place does not automatically mean it is truly shared. Place classes near where responsibility is owned and only move them to `shared` when multiple parties use the same stable concept.
 
-**Tạo quá nhiều package rỗng hoặc tầng trung gian.** Mỗi package nên thể hiện một ranh giới có ý nghĩa. Không cần tạo `service`, `manager`, `helper`, `adapter` cho một chức năng chỉ có một lớp đơn giản nếu điều đó không giúp kiểm soát phụ thuộc hoặc tìm mã.
+**Creating too many empty packages or intermediate layers.** Every package should represent a meaningful boundary. Do not create `service`, `manager`, `helper`, `adapter` for a feature with only one simple class if it does not help control dependencies or find code.
 
-**Không kiểm tra phụ thuộc sau khi cấu trúc đã hình thành.** Quy ước ban đầu dễ bị phá vỡ khi tính năng mới được thêm. Có thể dùng review checklist, package-private và architecture test để giữ ranh giới theo thời gian.
+**Not checking dependencies after the structure is established.** Initial conventions are easily broken as new features are added. Review checklists, package-private visibility, and architecture tests can preserve boundaries over time.
 
-## 12. Chọn cấu trúc package theo quy mô
+## 12. Choosing a Package Structure by Scale
 
-| Bối cảnh | Cấu trúc nên cân nhắc | Lý do |
+| Context | Structure to Consider | Reason |
 |---|---|---|
-| Bài tập hoặc ứng dụng CRUD nhỏ | Theo tầng đơn giản | Ít lớp, dễ hiểu và dễ bắt đầu |
-| Ứng dụng vừa, có nhiều chức năng riêng | Theo feature | Tập trung các lớp liên quan và giới hạn phạm vi thay đổi |
-| Ứng dụng lớn, nghiệp vụ phức tạp | Feature kết hợp layer nội bộ | Vừa thể hiện miền nghiệp vụ, vừa kiểm soát phụ thuộc kỹ thuật |
-| Nhiều nhóm phát triển hoặc nhiều module triển khai độc lập | Feature/module boundary rõ và API nội bộ có kiểm soát | Giảm phụ thuộc chéo và hỗ trợ quyền sở hữu |
+| Exercise or small CRUD application | Simple layer-based | Few classes, easy to understand and get started |
+| Medium app with multiple distinct features | Feature-based | Keeps related classes together and limits scope of change |
+| Large app, complex business logic | Feature combined with internal layers | Expresses the business domain while controlling technical dependencies |
+| Multiple development teams or independently deployable modules | Clear feature/module boundaries and controlled internal APIs | Reduces cross-dependencies and supports ownership |
 
-Không có một cấu trúc package duy nhất phù hợp mọi ứng dụng. Có thể bắt đầu với cấu trúc đơn giản, sau đó tách package khi số lượng lớp, tần suất thay đổi hoặc số lượng phụ thuộc khiến việc tìm và kiểm soát mã trở nên khó khăn. Tránh tạo kiến trúc phức tạp chỉ vì dự đoán một khả năng thay đổi chưa có nhu cầu thực tế.
+There is no single package structure suitable for every application. You can start with a simple structure and split packages when class count, change frequency, or dependency volume makes finding and controlling code difficult. Avoid building complex architectures solely in anticipation of a hypothetical change with no real need yet.
 
-## 13. Checklist rà soát package boundary
+## 13. Package Boundary Review Checklist
 
-Khi review cấu trúc mã nguồn MVC, hãy kiểm tra:
+When reviewing an MVC source code structure, check:
 
-1. Package thể hiện rõ chức năng hoặc trách nhiệm của các lớp bên trong chưa?
-2. Model nghiệp vụ có phụ thuộc vào Controller, View, HTTP hoặc framework persistence không?
-3. Controller có gọi application service/use case thay vì truy cập SQL hoặc repository implementation trực tiếp không?
-4. View có nhận dữ liệu trình bày phù hợp và tránh gọi trực tiếp tầng lưu trữ không?
-5. Template, CSS, JavaScript và tài nguyên giao diện có nằm ở đúng vị trí của framework/build không?
-6. Các feature có gọi nhau qua hợp đồng công khai thay vì truy cập sâu vào package nội bộ không?
-7. Có phụ thuộc vòng giữa Controller, Model, View hoặc giữa các feature không?
-8. Các lớp nội bộ có được giới hạn phạm vi truy cập phù hợp không?
-9. Có architecture test hoặc quy ước review để phát hiện vi phạm phụ thuộc không?
-10. Cấu trúc hiện tại có tương xứng với quy mô và độ phức tạp thực tế không?
+1. Do packages clearly express the feature or responsibility of the classes inside?
+2. Does the business Model avoid depending on Controllers, Views, HTTP, or persistence frameworks?
+3. Does the Controller call application services/use cases instead of directly accessing SQL or repository implementations?
+4. Does the View receive appropriate presentation data and avoid calling the storage layer directly?
+5. Are templates, CSS, JavaScript, and UI resources in the locations expected by the framework/build?
+6. Do features call one another through public contracts instead of reaching deep into internal packages?
+7. Are there any circular dependencies among Controller, Model, View, or across features?
+8. Are internal classes restricted to appropriate access visibility?
+9. Are there architecture tests or review conventions to detect dependency violations?
+10. Is the current structure proportional to the actual scale and complexity?
 
-## Kết luận
+## Conclusion
 
-Ranh giới package giúp cấu trúc mã nguồn phản ánh trách nhiệm của MVC và giới hạn phụ thuộc giữa các phần. Tổ chức theo tầng giúp tìm lớp theo vai trò kỹ thuật; tổ chức theo feature giữ các thành phần của cùng chức năng gần nhau; kết hợp feature với các tầng nội bộ thường phù hợp khi ứng dụng có nhiều nghiệp vụ và cần kiểm soát kiến trúc chặt hơn. Dù chọn cách nào, Model nghiệp vụ cần độc lập với giao diện và hạ tầng, Controller nên điều phối qua hợp đồng ứng dụng, còn View chỉ trình bày dữ liệu đã chuẩn bị. Quy tắc phụ thuộc, phạm vi truy cập và kiểm thử kiến trúc mới là những yếu tố giữ cho ranh giới package có hiệu lực theo thời gian.
+Package boundaries help source code structure reflect MVC responsibilities and constrain dependencies between parts. Organizing by layer makes it easy to find classes by technical role; organizing by feature keeps components of the same capability close together; combining features with internal layers is often suitable when an application has rich business logic and needs stricter architectural control. Whichever approach is chosen, the business Model must remain independent of UI and infrastructure, the Controller should coordinate through application contracts, and the View should only present prepared data. Dependency rules, access visibility, and architecture tests are what keep package boundaries effective over time.

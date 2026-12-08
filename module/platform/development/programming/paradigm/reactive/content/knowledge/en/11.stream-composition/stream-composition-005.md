@@ -1,22 +1,22 @@
-# switchMap: chuyển sang nguồn mới và hủy nguồn trước
+# switchMap: Switching to a New Source and Cancelling the Previous One
 
-Trong một pipeline reactive, mỗi phần tử của luồng đầu vào có thể khởi tạo một luồng con bất đồng bộ. Khi phần tử đầu vào mới xuất hiện, đôi khi kết quả của luồng con cũ không còn phù hợp nữa. `switchMap` giải quyết trường hợp này bằng cách chuyển sang Publisher con mới nhất và gửi tín hiệu hủy tới Publisher con trước đó. Các phần tử đến từ luồng con cũ sau khi đã chuyển đổi sẽ không còn được chuyển tiếp như kết quả hiện hành.
+In a reactive pipeline, each element of the input stream can initiate an asynchronous inner stream. When a new input element arrives, sometimes the results of the old inner stream are no longer relevant. `switchMap` solves this case by switching to the latest inner Publisher and sending a cancellation signal to the previous inner Publisher. Elements arriving from the old inner stream after switching are no longer forwarded as current results.
 
-Bài học thuộc chương **Ghép luồng** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy theo các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trong Project Reactor, `switchMap` đặc biệt hữu ích khi đầu vào mới làm cho công việc đang chạy trở nên lỗi thời, chẳng hạn tìm kiếm gợi ý theo từng lần người dùng nhập.
+This lesson belongs to the **Stream Composition** chapter of the **REACTIVE_PROGRAMMING** module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice `Mono`, `Flux`, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. In Project Reactor, `switchMap` is especially useful when new input makes the running work obsolete, such as search suggestions as a user types.
 
-## Cách switchMap chuyển đổi giữa các Publisher con
+## How switchMap switches between inner Publishers
 
-`switchMap` nhận một hàm biến đổi mỗi phần tử upstream thành một Publisher. Khi nhận phần tử đầu tiên, toán tử gọi hàm biến đổi và đăng ký vào Publisher con tương ứng. Khi upstream phát phần tử tiếp theo, `switchMap` hủy subscription của Publisher con hiện tại rồi đăng ký Publisher con mới.
+`switchMap` takes a function that transforms each upstream element into a Publisher. Upon receiving the first element, the operator invokes the transform function and subscribes to the corresponding inner Publisher. When upstream emits the next element, `switchMap` cancels the subscription of the current inner Publisher and subscribes to the new inner Publisher.
 
-Ví dụ, luồng truy vấn tìm kiếm có thể phát lần lượt các từ khóa `ja`, `jav`, `java`. Mỗi từ khóa tạo ra một yêu cầu tìm kiếm bất đồng bộ:
+For example, a search query stream might emit the keywords `ja`, `jav`, `java` sequentially. Each keyword creates an asynchronous search request:
 
 ~~~mermaid
 sequenceDiagram
-    participant Q as Luồng truy vấn
+    participant Q as Query stream
     participant S as switchMap
-    participant A as Tìm kiếm "ja"
-    participant B as Tìm kiếm "jav"
-    participant C as Tìm kiếm "java"
+    participant A as Search "ja"
+    participant B as Search "jav"
+    participant C as Search "java"
     Q->>S: "ja"
     S->>A: subscribe
     Q->>S: "jav"
@@ -25,26 +25,26 @@ sequenceDiagram
     Q->>S: "java"
     S--xB: cancel
     S->>C: subscribe
-    C-->>S: Kết quả "java"
-    S-->>Q: Chuyển kết quả mới nhất
+    C-->>S: Results for "java"
+    S-->>Q: Forward latest results
 ~~~
 
-Sau khi chuyển sang tìm kiếm `jav`, kết quả của yêu cầu `ja` không còn là kết quả được chọn. Khi `java` xuất hiện, yêu cầu `jav` cũng bị hủy. Subscriber downstream chỉ nhận kết quả từ Publisher con hiện hành, theo thứ tự tín hiệu mà toán tử xử lý.
+After switching to the search for `jav`, the results of the `ja` request are no longer selected. When `java` appears, the `jav` request is also cancelled. The downstream Subscriber receives results only from the active inner Publisher, in the signal order processed by the operator.
 
-Ví dụ đơn giản với Reactor:
+Simple Reactor example:
 
 ~~~java
 Flux<SearchResult> results = queries
     .switchMap(query -> searchService.search(query));
 ~~~
 
-Nếu `searchService.search` trả về `Mono<SearchResult>`, `switchMap` vẫn dùng được; mỗi Publisher con chỉ phát tối đa một kết quả. Nếu nó trả về `Flux<SearchResult>`, toán tử chuyển tiếp các kết quả của luồng con đang hiện hành cho đến khi có truy vấn mới hoặc luồng con kết thúc.
+If `searchService.search` returns `Mono<SearchResult>`, `switchMap` still works; each inner Publisher emits at most one result. If it returns `Flux<SearchResult>`, the operator forwards results of the currently active inner stream until a new query arrives or the inner stream finishes.
 
-## Tình huống điển hình: tìm kiếm gợi ý khi người dùng nhập
+## Typical scenario: typeahead search suggestions
 
-Trong giao diện tìm kiếm, người dùng có thể nhập nhanh nhiều ký tự. Mỗi lần thay đổi truy vấn tạo một sự kiện mới, nhưng ứng dụng thường chỉ cần kết quả cho truy vấn mới nhất. Nếu dùng `flatMap`, nhiều yêu cầu có thể chạy đồng thời và phản hồi chậm của truy vấn cũ có thể đến sau phản hồi mới.
+In a search UI, users can type many characters rapidly. Every query change produces a new event, yet the application typically only needs results for the latest query. If `flatMap` were used, multiple requests could run concurrently and a slow response from an older query could arrive after a newer response.
 
-`switchMap` kết hợp với `debounce` và `distinctUntilChanged` tạo thành một pipeline phù hợp:
+`switchMap` combined with `debounce` and `distinctUntilChanged` forms a suitable pipeline:
 
 ~~~java
 Flux<SearchResult> suggestions = queryChanges
@@ -55,58 +55,58 @@ Flux<SearchResult> suggestions = queryChanges
     .switchMap(query -> searchService.search(query));
 ~~~
 
-Các toán tử trước `switchMap` giảm số lần khởi chạy công việc:
+The operators before `switchMap` reduce the number of times work is launched:
 
-- `map(String::trim)` chuẩn hóa khoảng trắng đầu và cuối.
-- `filter` bỏ truy vấn rỗng.
-- `debounce` chỉ phát truy vấn sau một khoảng yên lặng, giúp tránh gọi dịch vụ cho từng phím được nhấn liên tiếp.
-- `distinctUntilChanged` bỏ truy vấn giống hệt truy vấn ngay trước đó.
-- `switchMap` chuyển sang yêu cầu tìm kiếm mới nhất và hủy yêu cầu cũ.
+- `map(String::trim)` normalizes leading and trailing whitespace.
+- `filter` discards empty queries.
+- `debounce` emits a query only after a quiet period, avoiding service calls for consecutive keystrokes.
+- `distinctUntilChanged` discards queries identical to the immediately preceding one.
+- `switchMap` switches to the latest search request and cancels the old request.
 
-`debounce` và `switchMap` giải quyết hai vấn đề khác nhau. `debounce` quyết định khi nào một truy vấn đủ ổn định để được phát. `switchMap` quyết định Publisher con nào còn được quan sát khi có truy vấn mới. Dùng `switchMap` không tự tạo khoảng chờ; nếu mọi thay đổi đầu vào đều cần khởi chạy công việc ngay, có thể bỏ `debounce`.
+`debounce` and `switchMap` solve two different problems. `debounce` decides when a query is stable enough to be emitted. `switchMap` decides which inner Publisher remains observed when a new query arrives. Using `switchMap` does not create a waiting delay on its own; if every input change must launch work immediately, `debounce` can be omitted.
 
-Một phương thức dịch vụ được dùng trong pipeline nên trả về Publisher lazy, nghĩa là lời gọi I/O thực sự chỉ bắt đầu khi Publisher được subscribe. Nếu phương thức thực hiện blocking I/O ngay khi được gọi, việc đặt nó trong lambda của `switchMap` không tự chuyển thao tác đó sang thread phù hợp. Hãy chuyển adapter blocking thành `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` tại ranh giới tích hợp.
+A service method used in a pipeline should return a lazy Publisher, meaning the actual I/O call starts only when the Publisher is subscribed. If the method performs blocking I/O immediately upon being called, placing it inside the `switchMap` lambda does not automatically move that operation to an appropriate thread. Wrap blocking adapters with `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` at the integration boundary.
 
-## switchMap khác flatMap và concatMap như thế nào?
+## How does switchMap differ from flatMap and concatMap?
 
-Ba toán tử đều biến đổi phần tử upstream thành Publisher con, nhưng chính sách ghép luồng khác nhau:
+All three operators transform upstream elements into inner Publishers, yet their stream composition policies differ:
 
-| Toán tử | Khi phần tử upstream mới đến | Kết quả downstream |
+| Operator | When a new upstream element arrives | Downstream results |
 |---|---|---|
-| `flatMap` | Có thể đăng ký nhiều Publisher con đồng thời | Nhận kết quả từ các Publisher con theo thời điểm chúng phát; thứ tự giữa các luồng con không được bảo toàn |
-| `concatMap` | Chờ Publisher con hiện tại hoàn tất rồi mới đăng ký Publisher con kế tiếp | Giữ thứ tự theo phần tử upstream |
-| `switchMap` | Hủy Publisher con hiện tại và chuyển sang Publisher con mới | Chỉ tiếp tục nhận kết quả từ Publisher con mới nhất |
+| `flatMap` | Can subscribe to multiple inner Publishers concurrently | Receives results from inner Publishers as they emit; order across inner streams is not preserved |
+| `concatMap` | Waits for the current inner Publisher to complete before subscribing to the next inner Publisher | Preserves order by upstream element |
+| `switchMap` | Cancels the current inner Publisher and switches to the new inner Publisher | Continues receiving results only from the latest inner Publisher |
 
-Chọn toán tử dựa trên ý nghĩa của công việc:
+Choose the operator based on the semantics of the work:
 
-- Dùng `flatMap` khi cần xử lý nhiều yêu cầu độc lập đồng thời và chấp nhận kết quả về không theo thứ tự đầu vào.
-- Dùng `concatMap` khi mọi công việc phải được thực hiện theo thứ tự và không được bỏ qua phần tử trước.
-- Dùng `switchMap` khi đầu vào mới khiến kết quả của công việc trước trở nên lỗi thời.
+- Use `flatMap` when multiple independent requests must be processed concurrently and out-of-order results are acceptable.
+- Use `concatMap` when all work must execute in order and earlier elements must not be skipped.
+- Use `switchMap` when new input renders the result of earlier work obsolete.
 
-Ví dụ, tìm kiếm gợi ý thường phù hợp với `switchMap`, còn ghi nhận tuần tự các giao dịch thường cần `concatMap` hoặc một cơ chế xử lý bền vững phù hợp. Không nên thay `concatMap` bằng `switchMap` chỉ để giảm độ trễ nếu mỗi lệnh đều phải được thực hiện.
+For example, typeahead search usually fits `switchMap`, whereas sequential transaction recording typically requires `concatMap` or a suitable durable processing mechanism. Do not replace `concatMap` with `switchMap` merely to reduce latency if every command must be executed.
 
-## Hủy subscription có ý nghĩa gì?
+## What does cancelling a subscription mean?
 
-Khi `switchMap` chuyển sang Publisher con mới, nó gửi tín hiệu `cancel` qua subscription của Publisher con cũ. Đây là một phần của hợp đồng Reactive Streams: Subscriber có thể hủy việc tiêu thụ để báo rằng nó không còn quan tâm đến các tín hiệu tiếp theo.
+When `switchMap` switches to a new inner Publisher, it sends a `cancel` signal via the old inner Publisher's subscription. This is part of the Reactive Streams contract: a Subscriber can cancel consumption to signal that it is no longer interested in subsequent signals.
 
-Hủy subscription có thể giúp tiết kiệm tài nguyên:
+Cancelling a subscription can help save resources:
 
-- Một HTTP client reactive có thể hủy request đang chờ hoặc đóng kết nối theo khả năng của implementation.
-- Một Publisher dựa trên timer có thể dừng lịch phát.
-- Một pipeline đọc dữ liệu có thể đóng tài nguyên khi nhận biết cancellation.
-- Một tác vụ được thiết kế hợp tác có thể kiểm tra trạng thái hủy và dừng tính toán.
+- A reactive HTTP client may cancel pending requests or close connections depending on the implementation's capabilities.
+- A timer-based Publisher can stop its emission schedule.
+- A data-reading pipeline can close resources upon observing cancellation.
+- A cooperatively designed task can check cancellation status and halt computation.
 
-Tuy nhiên, `cancel` là tín hiệu yêu cầu dừng, không phải bảo đảm mọi công việc bên dưới đã bị dừng tức thì. Một API blocking hoặc thư viện bên ngoài có thể không hỗ trợ hủy. Nếu side effect đã được gửi tới hệ thống khác, cancellation cũng không tự hoàn tác side effect đó.
+However, `cancel` is a request signal to stop, not a guarantee that all underlying work stops instantaneously. A blocking API or external library may not support cancellation. If a side effect has already been sent to another system, cancellation does not automatically undo that side effect either.
 
-Ví dụ, nếu một yêu cầu thanh toán đã được gửi đến ngân hàng, việc Subscriber hủy Publisher không có nghĩa giao dịch đã bị rollback. Tương tự, `switchMap` không phải cơ chế hủy giao dịch cơ sở dữ liệu hay bảo đảm một lệnh cũ chưa được thực hiện.
+For instance, if a payment request has already been sent to a bank, cancelling the Publisher from the Subscriber does not mean the transaction has been rolled back. Similarly, `switchMap` is not a database transaction cancellation mechanism nor a guarantee that an older command has not been executed.
 
-Do đó, chỉ dùng `switchMap` cho công việc mà kết quả cũ có thể bỏ qua và thao tác có thể chịu được việc bị hủy hoặc tiếp tục chạy ngoài ý muốn. Với side effect quan trọng, cần thiết kế idempotency key, cơ chế xác nhận, trạng thái giao dịch và khả năng đối soát riêng.
+Therefore, only use `switchMap` for work whose old results can be discarded and whose operations can tolerate being cancelled or unexpectedly continuing to run. For critical side effects, design dedicated idempotency keys, confirmation mechanisms, transaction states, and reconciliation capabilities.
 
-## Xử lý lỗi bên trong Publisher con
+## Handling errors inside an inner Publisher
 
-Một Publisher con có thể kết thúc bằng `onError`. Vị trí đặt toán tử xử lý lỗi ảnh hưởng đến việc luồng đầu vào có tiếp tục xử lý các phần tử sau đó hay không.
+An inner Publisher can terminate with `onError`. Where the error-handling operator is placed determines whether the input stream continues processing subsequent elements.
 
-Nếu xử lý lỗi bên trong lambda của `switchMap`, lỗi của một yêu cầu có thể được chuyển thành kết quả thay thế hoặc luồng rỗng, trong khi luồng truy vấn bên ngoài vẫn tiếp tục:
+If errors are handled inside the `switchMap` lambda, an error from one request can be turned into a replacement result or an empty stream while the outer query stream continues:
 
 ~~~java
 Flux<SearchResult> suggestions = queryChanges
@@ -120,9 +120,9 @@ Flux<SearchResult> suggestions = queryChanges
     );
 ~~~
 
-Ở đây, lỗi `SearchUnavailableException` của một lần tìm kiếm được xử lý trong Publisher con. `switchMap` có thể tiếp tục nhận truy vấn tiếp theo từ `queryChanges`.
+Here, a `SearchUnavailableException` from one search is handled inside the inner Publisher. `switchMap` can continue receiving subsequent queries from `queryChanges`.
 
-Nếu đặt `onErrorResume` sau `switchMap`, lỗi đã thoát khỏi Publisher con và trở thành lỗi của pipeline ghép:
+If `onErrorResume` is placed after `switchMap`, the error has escaped the inner Publisher and becomes an error of the composed pipeline:
 
 ~~~java
 Flux<SearchResult> suggestions = queryChanges
@@ -130,19 +130,19 @@ Flux<SearchResult> suggestions = queryChanges
     .onErrorResume(error -> fallbackSearchResults());
 ~~~
 
-Trong trường hợp này, lỗi có thể kết thúc luồng truy vấn gốc và chuyển toàn bộ pipeline sang Publisher dự phòng. Cách xử lý phù hợp hay không tùy vào yêu cầu: một lần tìm kiếm thất bại có nên ảnh hưởng đến các truy vấn tiếp theo hay không.
+In this case, the error can terminate the original query stream and switch the entire pipeline to a fallback Publisher. Whether this is appropriate depends on requirements: should one failed search affect subsequent queries or not?
 
-Không nên mặc định chuyển mọi lỗi thành `Flux.empty()` nếu giao diện cần phân biệt “không tìm thấy kết quả” với “dịch vụ tìm kiếm gặp sự cố”. Khi hai trạng thái có ý nghĩa khác nhau, hãy phát một kiểu kết quả miền tường minh, chẳng hạn `SearchState.Success`, `SearchState.Empty` và `SearchState.Failed`.
+Do not default to converting all errors into `Flux.empty()` if the UI needs to distinguish "no results found" from "search service encountered an error". When those two states carry different meanings, emit an explicit domain result type, such as `SearchState.Success`, `SearchState.Empty`, and `SearchState.Failed`.
 
-## Hành vi khi luồng ngoài kết thúc
+## Behavior when the outer stream ends
 
-Khi Publisher ngoài phát phần tử mới, Publisher con hiện tại bị hủy và Publisher con mới được đăng ký. Nếu Publisher ngoài hoàn tất bình thường, `switchMap` vẫn cho Publisher con hiện hành cơ hội phát nốt và hoàn tất; sau khi luồng con đó hoàn tất, pipeline ghép mới hoàn tất. Nếu Publisher ngoài kết thúc bằng lỗi, pipeline kết thúc bằng lỗi và Publisher con đang hoạt động bị hủy.
+When the outer Publisher emits a new element, the current inner Publisher is cancelled and the new inner Publisher is subscribed. If the outer Publisher completes normally, `switchMap` still gives the currently active inner Publisher a chance to finish emitting and complete; once that inner stream completes, the composed pipeline completes. If the outer Publisher terminates with an error, the pipeline terminates with an error and the active inner Publisher is cancelled.
 
-Hành vi này quan trọng khi nguồn ngoài là một luồng sự kiện sống lâu, chẳng hạn truy vấn giao diện hoặc luồng thay đổi cấu hình. Khi nguồn ngoài hoàn tất, kết quả cuối của Publisher con đang hoạt động vẫn có thể được phát trước khi pipeline hoàn tất.
+This behavior matters when the outer source is a long-lived event stream, such as UI queries or a configuration change stream. When the outer source completes, the final results of the active inner Publisher can still be emitted before the pipeline completes.
 
-## Kiểm thử việc chuyển nguồn và hủy nguồn cũ
+## Testing source switching and cancellation of the old source
 
-Có thể dùng `TestPublisher` để kiểm soát từng Publisher con và kiểm tra rằng subscription cũ bị hủy khi đầu vào mới xuất hiện:
+You can use `TestPublisher` to control each inner Publisher and verify that the old subscription is cancelled when new input arrives:
 
 ~~~java
 TestPublisher<String> queries = TestPublisher.create();
@@ -168,16 +168,16 @@ StepVerifier.create(results)
     .verify();
 ~~~
 
-Kiểm thử xác nhận các điểm sau:
+The test verifies the following points:
 
-1. Truy vấn đầu tiên đăng ký vào `firstSearch`.
-2. Kết quả `1` từ Publisher con đầu tiên được chuyển tiếp khi nó còn hiện hành.
-3. Truy vấn mới khiến `switchMap` hủy `firstSearch` và đăng ký `secondSearch`.
-4. Kết quả `2` từ Publisher con mới được chuyển tiếp.
+1. The first query subscribes to `firstSearch`.
+2. Result `1` from the first inner Publisher is forwarded while it is active.
+3. The new query causes `switchMap` to cancel `firstSearch` and subscribe to `secondSearch`.
+4. Result `2` from the new inner Publisher is forwarded.
 
-`assertCancelled()` kiểm tra Publisher con cũ đã nhận tín hiệu hủy. Đây là kiểm tra quan trọng vì chỉ xác nhận kết quả cuối cùng chưa đủ chứng minh công việc cũ đã được yêu cầu dừng.
+`assertCancelled()` verifies that the old inner Publisher received the cancel signal. This is an important check because verifying only the final result is not enough to prove the old work was requested to stop.
 
-Một kiểm thử khác có thể xác nhận lỗi bên trong Publisher con không làm dừng luồng truy vấn khi lỗi đã được xử lý tại đúng vị trí:
+Another test can verify that an error inside an inner Publisher does not stop the query stream when the error is handled at the right spot:
 
 ~~~java
 Flux<String> queries = Flux.just("first", "second");
@@ -195,31 +195,31 @@ StepVerifier.create(results)
     .verifyComplete();
 ~~~
 
-Publisher con của truy vấn đầu tiên phát lỗi nhưng xử lý lỗi thành luồng rỗng. Truy vấn thứ hai vẫn được xử lý và phát kết quả. Nếu bỏ `onErrorResume` bên trong, lỗi có thể kết thúc pipeline ghép trước khi truy vấn thứ hai được xử lý.
+The inner Publisher for the first query emits an error, yet handles it into an empty stream. The second query is still processed and emits its result. Without the inner `onErrorResume`, the error could terminate the composed pipeline before the second query is processed.
 
-## Những trường hợp không nên dùng switchMap
+## Cases where switchMap should not be used
 
-`switchMap` rất hữu ích khi công việc mới thay thế công việc cũ, nhưng không phù hợp với mọi luồng bất đồng bộ.
+`switchMap` is very useful when new work supersedes old work, but it does not fit every asynchronous flow.
 
-| Nhu cầu | Lựa chọn thường phù hợp hơn | Lý do |
+| Need | Usually better choice | Reason |
 |---|---|---|
-| Phải xử lý mọi lệnh theo thứ tự | `concatMap` | Chờ từng Publisher con hoàn tất |
-| Muốn chạy nhiều yêu cầu độc lập đồng thời | `flatMap` | Cho phép nhiều Publisher con hoạt động |
-| Cần kết quả từ truy vấn mới nhất | `switchMap` | Hủy subscription cũ khi có truy vấn mới |
-| Cần hủy tác vụ nhưng vẫn bảo đảm side effect được đối soát | Thiết kế cancellation và giao dịch riêng | Hủy reactive không rollback side effect |
-| Nguồn blocking không hỗ trợ interruption/cancel | Adapter có giới hạn concurrency và chính sách tài nguyên riêng | Tín hiệu hủy không bảo đảm dừng lời gọi blocking |
+| Every command must be processed in order | `concatMap` | Waits for each inner Publisher to complete |
+| Run multiple independent requests concurrently | `flatMap` | Allows multiple inner Publishers to stay active |
+| Need results from the latest query | `switchMap` | Cancels old subscription when a new query arrives |
+| Need to cancel tasks while still reconciling side effects | Dedicated cancellation and transaction design | Reactive cancellation does not roll back side effects |
+| Blocking source that does not support interruption/cancel | Adapter with concurrency limit and dedicated resource policy | Cancel signal does not guarantee stopping blocking calls |
 
-Một lỗi thiết kế thường gặp là dùng `switchMap` cho chuỗi lệnh ghi dữ liệu vì muốn chỉ giữ công việc cuối cùng. Nếu các lệnh trước đã tạo side effect hoặc bắt buộc phải được lưu, chuyển sang lệnh mới không làm cho các lệnh cũ biến mất khỏi hệ thống. Hãy chọn toán tử theo hợp đồng nghiệp vụ của dữ liệu.
+A common design mistake is using `switchMap` for a sequence of data-writing commands because you only want to keep the final work. If previous commands have already produced side effects or are required to be persisted, switching to a new command does not erase old commands from the system. Choose the operator according to the business contract of the data.
 
-## Nguyên tắc áp dụng
+## Principles of application
 
-Trước khi dùng `switchMap`, hãy xác định:
+Before using `switchMap`, determine:
 
-1. Một phần tử đầu vào mới có làm cho kết quả của Publisher con cũ trở nên lỗi thời không?
-2. Publisher con có hỗ trợ cancellation và giải phóng tài nguyên khi bị hủy không?
-3. Nếu công việc cũ đã tạo side effect, ứng dụng có cách xử lý hoặc đối soát không?
-4. Lỗi của một Publisher con có nên ảnh hưởng đến luồng đầu vào và các lần xử lý tiếp theo không?
-5. Có cần `debounce` để giảm số Publisher con được khởi chạy hay không?
-6. Kiểm thử có xác nhận được cả kết quả mới nhất lẫn tín hiệu hủy của Publisher con cũ không?
+1. Does a new input element make the result of the old inner Publisher obsolete?
+2. Does the inner Publisher support cancellation and release resources when cancelled?
+3. If old work has already produced side effects, does the application have a way to handle or reconcile them?
+4. Should an error from one inner Publisher affect the input stream and subsequent processing?
+5. Is `debounce` needed to reduce the number of inner Publishers launched?
+6. Do tests verify both the latest result and the cancellation signal on the old inner Publisher?
 
-`switchMap` thể hiện chính sách “chỉ quan tâm đến nguồn con mới nhất”. Nó rất phù hợp với tìm kiếm tương tác, tải chi tiết theo lựa chọn hiện tại hoặc cập nhật dữ liệu phụ thuộc vào trạng thái mới. Khi hiểu rõ cancellation, lỗi và side effect, ta có thể dùng toán tử này để giữ cho pipeline reactive phản ánh đúng trạng thái mà người dùng đang quan tâm.
+`switchMap` expresses the policy of "only caring about the latest inner source." It fits interactive search, loading details for the current selection, or updating data dependent on new state. By understanding cancellation, errors, and side effects clearly, you can use this operator to keep reactive pipelines reflecting the state the user actually cares about.

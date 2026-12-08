@@ -1,60 +1,60 @@
-# Kiểm kê phiên bản Gradle, JDK, plugin và API build đang dùng
+# Inventorying Gradle, JDK, Plugin, and Build API Versions in Use
 
-## 1. Tại sao phải kiểm kê trước khi nâng cấp?
+## 1. Why Inventory Before Upgrading?
 
-Nâng Gradle không chỉ là đổi số phiên bản trong `gradle-wrapper.properties`. Một build Java có thể đồng thời sử dụng nhiều phiên bản Java, nhiều plugin ở những nguồn khai báo khác nhau, build logic trong `buildSrc`/included builds và các Gradle APIs đã deprecated hoặc bị gỡ bỏ ở phiên bản đích. Nếu không xác định được **đang dùng gì và dùng ở đâu**, việc nâng cấp có thể tạo lỗi khó truy vết: Gradle Daemon không khởi động, plugin không tương thích, task compile chọn sai JDK, tests chạy trên JVM khác hoặc một API cũ chỉ hỏng khi CI chạy task ít dùng.
+Upgrading Gradle is not just changing a version number in `gradle-wrapper.properties`. A Java build can simultaneously use multiple Java versions, multiple plugins from different declaration sources, build logic in `buildSrc`/included builds, and Gradle APIs that are deprecated or removed in the target version. Without knowing **what is used and where**, an upgrade can produce hard-to-trace failures: the Gradle Daemon fails to start, a plugin is incompatible, a compile task picks the wrong JDK, tests run on a different JVM, or a legacy API only breaks when CI executes a rarely used task.
 
-Bài thuộc **Build Tool Gradle → Nâng cấp và di chuyển**, tập trung vào **kiểm kê trạng thái hiện tại**, chưa vội sửa build. Mục đích tạo baseline có thể lặp lại cho quyết định migration.
+This lesson belongs to **Build Tool Gradle → Upgrades and Migration**, focusing on **inventorying the current state** before rushing to edit the build. The goal is to establish a repeatable baseline for migration decisions.
 
-Bạn sẽ làm được:
+You will be able to:
 
-1. Xác định **Gradle distribution thực sự** qua Wrapper, đối chiếu `./gradlew --version` với bản Gradle global.
-2. Phân biệt **Gradle Client JVM**, **Gradle Daemon JVM**, **Java toolchain compiler/launcher**, Java bytecode target (`--release`) và JVM IDE/CI.
-3. Tìm nguồn khai báo **plugin IDs, requested versions, implementation versions** trong `plugins {}`, `pluginManagement {}`, version catalogs, `buildscript {}`, `buildSrc`, convention plugins và included builds.
-4. Phân biệt Gradle **core plugins** với external plugins; phân biệt plugin versions với dependency versions.
-5. Kiểm kê **build APIs** trong Groovy/Kotlin DSL, Java/Kotlin binary plugins, task types, properties, dependency configuration, scripts và init scripts.
-6. Dùng `--warning-mode=all`, `help`, `tasks`, `projects`, `dependencies`, `dependencyInsight`, `buildEnvironment` và `javaToolchains` đúng phạm vi.
-7. Tạo một dự án Java 17+ chạy được, dùng Gradle Groovy DSL và JUnit, rồi lập bảng kiểm kê có **bằng chứng và mức độ tin cậy**.
-8. Phân loại blocker/rủi ro, xây dựng compatibility matrix và kế hoạch nâng theo từng lớp mà không thay mọi thứ một lượt.
+1. Identify the **actual Gradle distribution** via the Wrapper, comparing `./gradlew --version` against a global Gradle installation.
+2. Distinguish **Gradle Client JVM**, **Gradle Daemon JVM**, **Java toolchain compiler/launcher**, Java bytecode target (`--release`), and IDE/CI JVMs.
+3. Locate declaration sources for **plugin IDs, requested versions, and implementation versions** across `plugins {}`, `pluginManagement {}`, version catalogs, `buildscript {}`, `buildSrc`, convention plugins, and included builds.
+4. Distinguish Gradle **core plugins** from external plugins; distinguish plugin versions from dependency versions.
+5. Inventory **build APIs** in Groovy/Kotlin DSL, Java/Kotlin binary plugins, task types, properties, dependency configurations, scripts, and init scripts.
+6. Use `--warning-mode=all`, `help`, `tasks`, `projects`, `dependencies`, `dependencyInsight`, `buildEnvironment`, and `javaToolchains` within their proper scope.
+7. Create a runnable Java 17+ project using Gradle Groovy DSL and JUnit, then compile an inventory table with **evidence and confidence levels**.
+8. Classify blockers/risks, build a compatibility matrix, and plan layered upgrades instead of changing everything at once.
 
-**Nguyên tắc:** kiểm kê nên bắt đầu từ **các file trong repository**, sau đó xác nhận bằng **Wrapper và runtime thực tế**. Không xem kết quả một lệnh như “toàn bộ sự thật”. Nếu chỉ mới đọc file, gọi là `declared/requested`; nếu đã quan sát runtime/resolution, gọi là `observed/resolved`.
+**Principle:** an inventory should start from **the files in the repository**, then confirm via **the Wrapper and actual runtime**. Never treat the output of a single command as “the whole truth.” If you have only read files, label it `declared/requested`; if you have observed runtime/resolution, label it `observed/resolved`.
 
-## 2. Một build Gradle có nhiều loại “phiên bản”
+## 2. A Gradle Build Has Many Kinds of “Versions”
 
-| Thành phần | Nghĩa | Nguồn thường gặp | Cách kiểm kê |
+| Component | Meaning | Common Sources | How to Inventory |
 | --- | --- | --- | --- |
-| **Gradle Wrapper distribution** | Gradle release điều hành build. | `gradle/wrapper/gradle-wrapper.properties`: `distributionUrl`, `distributionSha256Sum`. | Đọc file + `./gradlew --version`. |
-| **Wrapper launcher** | Scripts và JAR tải/chạy distribution. | `gradlew`, `gradlew.bat`, `gradle-wrapper.jar`. | Review Git diff; xác thực JAR/checksum chính thức. |
-| **Gradle Client JVM** | JVM khởi chạy lệnh/Wrapper và kết nối Daemon. | `JAVA_HOME`, PATH, IDE/Tooling API. | `java -version` trong shell là gợi ý, không đủ với IDE. |
-| **Gradle Daemon JVM** | JVM thực thi build logic/Gradle. | Daemon JVM criteria, `org.gradle.java.home`, Tooling API, môi trường. | `./gradlew --version` + config Daemon và logs khi cần. |
-| **Java compiler toolchain** | JDK chứa javac cho `compileJava`. | `java.toolchain`, per-task `javaCompiler`. | `javaToolchains`, compiler selection và build scripts. |
-| **Test JVM launcher** | JVM chạy unit/integration tests. | Java toolchain, `Test.javaLauncher`, custom test tasks. | Inspect Test task config/CI, không suy từ Gradle JVM. |
-| **Target bytecode/API** | Java version được compile target. | `options.release`, `sourceCompatibility`, `targetCompatibility`. | Script + compile metadata/classfile khi cần. |
-| **Core plugins** | Plugin đi kèm bản Gradle distribution. | `id 'java'`, `id 'application'`. | Plugin ID + Gradle release; không có external version riêng. |
-| **External plugins** | Gradle plugin từ Portal/private repo/included build. | `plugins {}`, aliases, `pluginManagement`, `buildscript`. | Ghi ID, requested version, resolution source và implementation. |
-| **Libraries / BOMs** | App/test dependencies; không đồng nghĩa Gradle plugins. | `dependencies {}`, catalogs, constraints. | `dependencies`, `dependencyInsight`. |
-| **Build API / DSL** | Gradle APIs được build scripts/plugins gọi. | Script code, plugin source, buildSrc/convention build. | Static search + Gradle deprecations + targeted test. |
+| **Gradle Wrapper distribution** | The Gradle release driving the build. | `gradle/wrapper/gradle-wrapper.properties`: `distributionUrl`, `distributionSha256Sum`. | Read file + `./gradlew --version`. |
+| **Wrapper launcher** | Scripts and JAR that download/run the distribution. | `gradlew`, `gradlew.bat`, `gradle-wrapper.jar`. | Review Git diff; verify official JAR/checksum. |
+| **Gradle Client JVM** | JVM launching the command/Wrapper and connecting to the Daemon. | `JAVA_HOME`, PATH, IDE/Tooling API. | `java -version` in shell is a hint, insufficient for IDE. |
+| **Gradle Daemon JVM** | JVM executing build logic/Gradle. | Daemon JVM criteria, `org.gradle.java.home`, Tooling API, environment. | `./gradlew --version` + Daemon config and logs as needed. |
+| **Java compiler toolchain** | JDK containing `javac` for `compileJava`. | `java.toolchain`, per-task `javaCompiler`. | `javaToolchains`, compiler selection, and build scripts. |
+| **Test JVM launcher** | JVM running unit/integration tests. | Java toolchain, `Test.javaLauncher`, custom test tasks. | Inspect Test task config/CI; do not infer from Gradle JVM. |
+| **Target bytecode/API** | Java version targeted by compilation. | `options.release`, `sourceCompatibility`, `targetCompatibility`. | Script + compile metadata/classfile when needed. |
+| **Core plugins** | Plugins bundled with the Gradle distribution. | `id 'java'`, `id 'application'`. | Plugin ID + Gradle release; no separate external version. |
+| **External plugins** | Gradle plugins from Portal/private repo/included build. | `plugins {}`, aliases, `pluginManagement`, `buildscript`. | Record ID, requested version, resolution source, and implementation. |
+| **Libraries / BOMs** | App/test dependencies; not synonymous with Gradle plugins. | `dependencies {}`, catalogs, constraints. | `dependencies`, `dependencyInsight`. |
+| **Build API / DSL** | Gradle APIs called by build scripts/plugins. | Script code, plugin source, `buildSrc`/convention build. | Static search + Gradle deprecations + targeted tests. |
 
-**Không có một biến `JAVA_VERSION` hay `gradleVersion` duy nhất mô tả được toàn bộ ma trận này.** Đặc biệt một build có thể chạy Gradle Daemon trên JDK 21, compile Java 17 và test trên JDK 17 hoặc 21 tùy thiết lập.
+**No single `JAVA_VERSION` or `gradleVersion` variable describes this entire matrix.** Specifically, a build can run the Gradle Daemon on JDK 21, compile Java 17, and test on JDK 17 or 21 depending on configuration.
 
-## 3. Thứ tự kiểm kê trước khi chạy build logic
+## 3. Inventory Order Before Running Build Logic
 
-Một repository chưa được review có thể chứa Wrapper JAR hoặc build script độc hại. **Đừng bắt đầu bằng cách chạy `./gradlew` từ nguồn không tin cậy trên máy có secrets**.
+An unreviewed repository may contain a malicious Wrapper JAR or build script. **Do not start by running `./gradlew` from an untrusted source on a machine holding secrets.**
 
-Trình tự:
+Sequence:
 
-1. **Kiểm tra Git/source files trước:** `gradlew`, `gradle-wrapper.jar`, `gradle-wrapper.properties`, settings/build scripts, init scripts, included builds và plugins.
-2. **Xác thực Wrapper:** xác nhận `distributionUrl` pin đúng Gradle ZIP, `distributionSha256Sum` từ nguồn chính thức, Wrapper JAR checksum/signature nếu repository mới hoặc JAR đổi.
-3. **Chỉ khi trust boundary phù hợp**, chạy các lệnh quan sát `--version`, `help`, `javaToolchains` và task reports.
-4. **Đọc warnings và actual resolved state**, so với declarations.
-5. **Ghi inventory baseline** gắn với Git commit, môi trường, câu lệnh, Gradle/JDK versions và thời gian kiểm kê; không âm thầm update files.
-6. **Sau khi baseline đủ**, mới chọn target Gradle/JDK/plugin versions theo compatibility matrix và migration guides.
+1. **Inspect Git/source files first:** `gradlew`, `gradle-wrapper.jar`, `gradle-wrapper.properties`, settings/build scripts, init scripts, included builds, and plugins.
+2. **Verify the Wrapper:** confirm `distributionUrl` pins the right Gradle ZIP, `distributionSha256Sum` from an official source, and Wrapper JAR checksum/signature if the repository is new or the JAR changed.
+3. **Only when the trust boundary is appropriate**, run observation commands `--version`, `help`, `javaToolchains`, and task reports.
+4. **Read warnings and actual resolved state**, comparing them against declarations.
+5. **Record the inventory baseline** tied to the Git commit, environment, commands, Gradle/JDK versions, and inventory timestamp; do not silently modify files.
+6. **Only after the baseline is sufficient**, select target Gradle/JDK/plugin versions according to the compatibility matrix and migration guides.
 
-**Lưu ý:** Gradle `help`, `projects`, `tasks` không phải read-only theo nghĩa security sandbox: chúng vẫn có thể execute settings/build scripts và apply plugins trong configuration phase. Dùng trên source đã tin cậy hoặc isolated runner.
+**Note:** Gradle `help`, `projects`, and `tasks` are not read-only in a security sandbox sense: they can still execute settings/build scripts and apply plugins during the configuration phase. Run them on trusted source or an isolated runner.
 
-## 4. Kiểm kê Gradle Wrapper chính xác
+## 4. Inventorying the Gradle Wrapper Accurately
 
-### 4.1. Các file quan trọng
+### 4.1. Key Files
 
 ```text
 repo/
@@ -64,13 +64,13 @@ repo/
 │   ├── wrapper/
 │   │   ├── gradle-wrapper.jar
 │   │   └── gradle-wrapper.properties
-│   └── gradle-daemon-jvm.properties   (nếu có)
-├── settings.gradle hoặc settings.gradle.kts
-├── build.gradle hoặc build.gradle.kts
-└── gradle.properties                   (nếu có)
+│   └── gradle-daemon-jvm.properties   (if present)
+├── settings.gradle or settings.gradle.kts
+├── build.gradle or build.gradle.kts
+└── gradle.properties                   (if present)
 ```
 
-File `gradle/wrapper/gradle-wrapper.properties` ví dụ:
+Example `gradle/wrapper/gradle-wrapper.properties` file:
 
 ```properties
 distributionBase=GRADLE_USER_HOME
@@ -80,11 +80,11 @@ zipStoreBase=GRADLE_USER_HOME
 zipStorePath=wrapper/dists
 ```
 
-Ở đây **9.9.0** là Gradle **declared distribution version**, không phải Java version. Dạng `-bin.zip` khác `-all.zip`. Với Gradle 9.x, giá trị version trong `distributionUrl` của released distribution có định dạng đầy đủ `X.Y.Z`.
+Here **9.9.0** is the Gradle **declared distribution version**, not the Java version. The `-bin.zip` variant differs from `-all.zip`. With Gradle 9.x, the version value in `distributionUrl` for a released distribution uses the full `X.Y.Z` format.
 
-Trên các project đã tăng cường supply-chain controls, cần có `distributionSha256Sum` với SHA-256 chính thức cho **đúng ZIP**. Đừng chép một hash ví dụ tùy tiện. Kiểm tra riêng `gradle-wrapper.jar` vì Wrapper ZIP checksum **không tự kiểm tra JAR launcher**. Xem https://gradle.org/release-checksums/ .
+On projects with hardened supply-chain controls, `distributionSha256Sum` should be present with the official SHA-256 for the **exact ZIP**. Do not copy an arbitrary example hash. Verify `gradle-wrapper.jar` separately because the Wrapper ZIP checksum **does not verify the launcher JAR itself**. See https://gradle.org/release-checksums/ .
 
-### 4.2. Lệnh xem version thực tế
+### 4.2. Commands to Inspect the Actual Version
 
 Linux/macOS:
 
@@ -98,45 +98,45 @@ Windows PowerShell:
 .\gradlew.bat --version
 ```
 
-Để xem bản Gradle được cài hệ thống (nếu có):
+To inspect the system-installed Gradle (if any):
 
 ```bash
 gradle --version
 ```
 
-Hai lệnh **có thể khác version**. Trong repository, ưu tiên Wrapper đã được xác minh; không suy ra CI dùng bản global chỉ vì shell của developer có Gradle khác.
+These two commands **can report different versions**. Inside a repository, prefer the verified Wrapper; do not assume CI uses the global installation just because a developer's shell has a different Gradle version.
 
-Báo cáo cần ghi:
+The report should record:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `Gradle distribution declared` | Release trong Wrapper properties. |
-| `Gradle observed` | Release từ Wrapper `--version`. |
-| `Wrapper type` | `bin` hay `all`, host/mirror/HTTPS. |
-| `Wrapper checksum status` | Có pinned SHA? JAR được xác minh chưa? |
-| `Global Gradle` | Bản global nếu có; chỉ để phân biệt, không phải baseline build. |
-| `CI/IDE wrapper usage` | Gradle distribution CI/IDE thật sự dùng là Wrapper hay override. |
+| `Gradle distribution declared` | Release in Wrapper properties. |
+| `Gradle observed` | Release from Wrapper `--version`. |
+| `Wrapper type` | `bin` or `all`, host/mirror/HTTPS. |
+| `Wrapper checksum status` | Is SHA pinned? Has the JAR been verified? |
+| `Global Gradle` | Global installation if present; for differentiation only, not the build baseline. |
+| `CI/IDE wrapper usage` | Whether CI/IDE actually uses the Wrapper or overrides the Gradle distribution. |
 
-### 4.3. Khi declared và observed không khớp
+### 4.3. When Declared and Observed Do Not Match
 
-Kiểm tra người chạy có thật sự gọi `./gradlew` từ đúng root, có dùng wrapper ở included build/subproject khác, Gradle distribution URL có bị tùy chỉnh/mirror, IDE có override Gradle distribution, CI action có pin version riêng không. Trong Gradle 9.x, `gradle --version` chỉ là bản **global**, không làm Wrapper thay đổi.
+Check whether the user actually invoked `./gradlew` from the right root, whether another wrapper exists in an included build/subproject, whether the Gradle distribution URL was customized/mirrored, whether the IDE overrides the Gradle distribution, or whether a CI action pins its own version. In Gradle 9.x, `gradle --version` is only the **global** installation and does not change the Wrapper.
 
-**Không sửa `distributionUrl` khi đang kiểm kê**. Ghi lại hiện trạng và tạo PR nâng riêng sau khi đánh giá compatibility.
+**Do not edit `distributionUrl` while inventorying.** Record the current state and create a separate upgrade PR after evaluating compatibility.
 
-## 5. Kiểm kê JDK: đừng gộp Client, Daemon, Compiler, Test
+## 5. Inventorying the JDK: Do Not Conflate Client, Daemon, Compiler, and Test
 
-### 5.1. Bốn câu hỏi phải trả lời riêng
+### 5.1. Four Questions That Must Be Answered Separately
 
-1. **JVM shell/client:** `java -version` in Java gì? `JAVA_HOME` trỏ đến đâu?
-2. **JVM chạy Gradle Daemon:** phiên bản Java thực thi settings/build scripts/plugins là gì? Nó có bị override bởi `org.gradle.java.home`, IDE/Tooling API hoặc Daemon JVM criteria không?
-3. **JDK compiler toolchain:** `compileJava` và `compileTestJava` dùng compiler nào?
-4. **JVM chạy tests/app:** `Test.javaLauncher`, `JavaExec.javaLauncher` hoặc application/runtime environment có dùng cùng JDK không?
+1. **Shell/client JVM:** What Java version does `java -version` print? Where does `JAVA_HOME` point?
+2. **JVM running the Gradle Daemon:** Which Java version executes settings/build scripts/plugins? Is it overridden by `org.gradle.java.home`, IDE/Tooling API, or Daemon JVM criteria?
+3. **JDK compiler toolchain:** Which compiler do `compileJava` and `compileTestJava` use?
+4. **JVM running tests/app:** Do `Test.javaLauncher`, `JavaExec.javaLauncher`, or the application/runtime environment use the same JDK?
 
-**Gradle 9.x yêu cầu JVM 17 trở lên để chạy Gradle Daemon**. Client launcher/Wrapper có thể có yêu cầu khác theo version; dùng compatibility matrix chính thức: https://docs.gradle.org/current/userguide/compatibility.html .
+**Gradle 9.x requires JVM 17 or higher to run the Gradle Daemon.** Client launcher/Wrapper requirements may differ by version; consult the official compatibility matrix: https://docs.gradle.org/current/userguide/compatibility.html .
 
-Một dự án cố ý compile/test Java 11 vẫn có thể chạy build logic trên Gradle 9.9/JDK 21 nếu toolchain và Gradle/JDK compatibility được hỗ trợ. Java 11 **target** không đồng nghĩa Gradle Daemon có thể chạy trên JDK 11.
+A project intentionally compiling/testing Java 11 can still run build logic on Gradle 9.9/JDK 21 if the toolchain and Gradle/JDK compatibility are supported. A Java 11 **target** does not mean the Gradle Daemon can run on JDK 11.
 
-### 5.2. Shell và Gradle Daemon
+### 5.2. Shell and Gradle Daemon
 
 Linux/macOS:
 
@@ -156,17 +156,17 @@ Write-Output ("JAVA_HOME=" + $env:JAVA_HOME)
 .\gradlew.bat --version
 ```
 
-`java -version`/`javac -version` kiểm tra tools từ **shell PATH/JAVA_HOME**, không bảo đảm compileJava hoặc Gradle Daemon dùng chính binaries đó. `--version` cho biết Gradle release và thông tin JVM theo Gradle version (một số bản tách launcher/daemon JVM).
+`java -version`/`javac -version` inspect tools from **shell PATH/JAVA_HOME**, without guaranteeing that `compileJava` or the Gradle Daemon uses those exact binaries. `--version` shows the Gradle release and JVM info depending on the Gradle version (some releases separate launcher and daemon JVMs).
 
-**Cảnh giác:** `JAVA_HOME` có thể khác compiler toolchain. Một IDE có **Gradle JVM** riêng; CI có `org.gradle.java.home` hoặc wrapper/toolchain config khác, khiến local PASS và CI FAIL dù project source giống nhau.
+**Watch out:** `JAVA_HOME` can differ from the compiler toolchain. An IDE may have its own **Gradle JVM**; CI may have a different `org.gradle.java.home` or wrapper/toolchain config, causing local PASS and CI FAIL even with identical project source.
 
-### 5.3. Daemon JVM criteria được ưu tiên
+### 5.3. Daemon JVM Criteria Take Precedence
 
-Kiểm tra file `gradle/gradle-daemon-jvm.properties` nếu tồn tại. Trong Gradle hỗ trợ Daemon JVM criteria, tệp này do task `updateDaemonJvm` sinh và có thể chứa `toolchainVersion`/vendor/download URLs.
+Check `gradle/gradle-daemon-jvm.properties` if it exists. In Gradle versions supporting Daemon JVM criteria, this file is generated by the `updateDaemonJvm` task and may contain `toolchainVersion`/vendor/download URLs.
 
-**Thứ tự quan trọng:** Daemon JVM criteria (nếu được cấu hình) **ưu tiên hơn `JAVA_HOME` và `org.gradle.java.home`** theo Gradle docs. Nếu không có criteria, Gradle có thể dùng `org.gradle.java.home` hoặc environment/Tooling API. Đừng nhìn JAVA_HOME rồi kết luận Daemon JVM chắc chắn giống shell.
+**Precedence matters:** Daemon JVM criteria (if configured) **take precedence over `JAVA_HOME` and `org.gradle.java.home`** according to Gradle docs. Without criteria, Gradle may use `org.gradle.java.home` or the environment/Tooling API. Never look at `JAVA_HOME` and conclude the Daemon JVM is guaranteed to match the shell.
 
-Bản ghi inventory:
+Inventory record:
 
 ```text
 Gradle Daemon JVM criteria file: present/absent
@@ -176,11 +176,11 @@ IDE Gradle JVM: <observed IDE configuration>
 Actual Gradle JVM: <Gradle --version / diagnostics>
 ```
 
-Dòng có `<...>` là **mẫu cần điền bằng chứng thật**, không phải kết quả công cụ đã chạy.
+Lines with `<...>` are **templates to be filled with real evidence**, not output from an already-executed tool.
 
-### 5.4. Toolchain/compiler/bytecode target
+### 5.4. Toolchain/Compiler/Bytecode Target
 
-Ví dụ trong `build.gradle`:
+Example in `build.gradle`:
 
 ```groovy
 java {
@@ -194,30 +194,30 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-- `java.toolchain` yêu cầu **compiler/launcher JDK 17** theo toolchain selection.
-- `options.release = 17` yêu cầu compiler phát bytecode/API tương thích Java 17; nó **không tự chọn hoặc tải compiler JDK**.
-- `sourceCompatibility`/`targetCompatibility` khác `--release`: chúng không luôn ngăn compile gọi API mới hơn target khi compiler mới.
-- Per-task override `javaCompiler` hoặc `javaLauncher` có thể khác project default, vì thế phải kiểm từng important task, không chỉ java extension.
+- `java.toolchain` requests a **JDK 17 compiler/launcher** via toolchain selection.
+- `options.release = 17` instructs the compiler to emit Java 17-compatible bytecode/API; it **does not select or download a compiler JDK by itself**.
+- `sourceCompatibility`/`targetCompatibility` differ from `--release`: they do not always prevent compilation from calling APIs newer than the target when using a newer compiler.
+- Per-task overrides of `javaCompiler` or `javaLauncher` can differ from the project default, so inspect each important task rather than only the `java` extension.
 
-Để xem toolchains được Gradle phát hiện:
+To inspect toolchains detected by Gradle:
 
 ```bash
 ./gradlew -q javaToolchains
 ```
 
-`javaToolchains` liệt kê **các JDK/JRE được phát hiện** và metadata, không tự chứng minh `compileJava` thực tế đã chọn JDK nào. Trên build Java plugin mặc định, task có sẵn. Kiểm tiếp `JavaCompile.javaCompiler`, `Test.javaLauncher`, `JavaExec.javaLauncher` tại DSL hoặc diagnostics phù hợp.
+`javaToolchains` lists **detected JDKs/JREs** and metadata; it does not by itself prove which JDK `compileJava` actually selected. On default Java-plugin builds, this task is available. Inspect `JavaCompile.javaCompiler`, `Test.javaLauncher`, and `JavaExec.javaLauncher` in the DSL or appropriate diagnostics.
 
-Toolchain auto-provisioning (nếu được cấu hình với resolver) có thể tải JDK. Ghi **requested version/vendor** và **selected installation** riêng; không nhầm một JDK được liệt kê là JDK chắc chắn được dùng.
+Toolchain auto-provisioning (if configured with a resolver) can download JDKs. Record **requested version/vendor** and **selected installation** separately; do not mistake a listed JDK for the JDK guaranteed to be used.
 
-### 5.5. Từ class file biết được gì?
+### 5.5. What Can Be Learned from Class Files?
 
-`javap -verbose` có thể hiển thị class file **major version**; Java 17 dùng major **61**. Điều đó cho biết target bytecode, **không chỉ đích danh javac/JDK vendor đã compile**. Với project multi-release hoặc tasks khác nhau, cần kiểm tra đúng artifact/task.
+`javap -verbose` can display the class file **major version**; Java 17 uses major **61**. That indicates the target bytecode, **not the specific javac/JDK vendor that compiled it**. For multi-release projects or different tasks, inspect the corresponding artifact/task.
 
-Không đưa một major version quan sát ở module A để kết luận module B hay test JVM cũng giống nhau.
+Do not observe a major version in module A and conclude module B or the test JVM is the same.
 
-## 6. Kiểm kê plugin IDs/versions từ mọi nguồn khai báo
+## 6. Inventorying Plugin IDs/Versions Across All Declaration Sources
 
-### 6.1. Phân biệt hai loại plugin
+### 6.1. Distinguish Two Types of Plugins
 
 **Core Gradle plugin:**
 
@@ -228,7 +228,7 @@ plugins {
 }
 ```
 
-`java` và `application` là Gradle core plugins, không khai báo external plugin version riêng như plugin Portal. Plugin behavior đến từ Gradle release. Một core plugin có thể được áp gián tiếp: `application` cũng áp Java plugin.
+`java` and `application` are Gradle core plugins; they do not declare a separate external plugin version like Portal plugins. Plugin behavior comes from the Gradle release. A core plugin can be applied indirectly: `application` also applies the Java plugin.
 
 **External plugin:**
 
@@ -238,24 +238,24 @@ plugins {
 }
 ```
 
-Block này **minh họa cú pháp**, dùng plugin ID và version giả; **không phải một build script runnable khi plugin không tồn tại**. Phải ghi rõ **plugin ID**, **requested version**, nơi resolve (Plugin Portal/private repo/included build), Gradle compatibility và actual implementation artifact/version.
+This block **illustrates syntax**, using a fictional plugin ID and version; it is **not a runnable build script when the plugin does not exist**. You must record the **plugin ID**, **requested version**, resolution source (Plugin Portal/private repo/included build), Gradle compatibility, and actual implementation artifact/version.
 
-### 6.2. Nguồn 1: plugins block ở từng project/settings
+### 6.2. Source 1: `plugins` Block in Each Project/Settings
 
-Đọc `settings.gradle(.kts)`, `build.gradle(.kts)` của root và **mọi subproject**. Một plugin có thể chỉ áp ở `:android`, `:api` hoặc `:build-logic`. Tìm:
+Read `settings.gradle(.kts)` and `build.gradle(.kts)` of the root and **every subproject**. A plugin may only be applied in `:android`, `:api`, or `:build-logic`. Look for:
 
 - `plugins { id '...' version '...' }`.
 - `plugins { alias(libs.plugins.someAlias) }`.
-- `apply false` trên root: plugin version được khai báo/resolve policy nhưng **không có nghĩa plugin đã apply vào root**.
-- `apply plugin: '...'`: plugin legacy application, có thể lấy implementation từ một buildscript classpath/configuration khác.
-- Script plugins `apply from: '...'`: có thể chứa thêm `apply plugin`, task APIs hoặc plugin-dependent logic.
-- Settings plugins và init scripts áp dụng trước project configuration.
+- `apply false` at the root: the plugin version is declared/resolved as policy, but **it does not mean the plugin is applied to the root**.
+- `apply plugin: '...'`: legacy plugin application, which may pull its implementation from a separate `buildscript` classpath/configuration.
+- Script plugins `apply from: '...'`: may contain additional `apply plugin`, task APIs, or plugin-dependent logic.
+- Settings plugins and init scripts applied prior to project configuration.
 
-**Không có một lệnh Gradle core duy nhất có thể in chính xác mọi requested/selected ID+version của mọi plugin từ mọi nguồn.** Cần kiểm static declarations, resolution policies và runtime evidence.
+**No single core Gradle command prints every requested/selected ID+version for every plugin from every source.** You must inspect static declarations, resolution policies, and runtime evidence.
 
-### 6.3. Nguồn 2: settings.pluginManagement
+### 6.3. Source 2: `settings.pluginManagement`
 
-Trong `settings.gradle`, block `pluginManagement` có thể đặt:
+In `settings.gradle`, the `pluginManagement` block may define:
 
 ```groovy
 pluginManagement {
@@ -271,20 +271,20 @@ pluginManagement {
 rootProject.name = 'sample'
 ```
 
-Đây là **ví dụ minh họa** plugin external giả. Khi project áp plugin ID tương ứng mà không chỉ định version, `pluginManagement.plugins` cung cấp version default.
+This is an **illustrative example** with a fictional external plugin. When a project applies the corresponding plugin ID without specifying a version, `pluginManagement.plugins` supplies the default version.
 
-Ngoài ra kiểm:
+Also inspect:
 
-- `pluginManagement.resolutionStrategy.eachPlugin`: có thể thay plugin request, map ID → module coordinates hoặc version.
-- `pluginManagement.includeBuild('build-logic')`: plugin có thể do included plugin build cung cấp, không tải từ Portal.
-- `pluginManagement.repositories`: private plugin repository có thể thay nơi cung cấp artifact.
-- Settings `plugins {}` có thể áp Settings plugin, khác Project plugin.
+- `pluginManagement.resolutionStrategy.eachPlugin`: can alter the plugin request, mapping ID → module coordinates or version.
+- `pluginManagement.includeBuild('build-logic')`: plugins may be supplied by an included plugin build rather than downloaded from the Portal.
+- `pluginManagement.repositories`: a private plugin repository can change where artifacts come from.
+- Settings `plugins {}` can apply a Settings plugin, which differs from a Project plugin.
 
-Kết quả inventory nên lưu **declared request** và **effective resolution policy**, không chỉ một dòng `id '...'`.
+The inventory result should store both **declared request** and **effective resolution policy**, not just a single `id '...'` line.
 
-### 6.4. Nguồn 3: version catalog
+### 6.4. Source 3: Version Catalog
 
-Ví dụ `gradle/libs.versions.toml`:
+Example `gradle/libs.versions.toml`:
 
 ```toml
 [versions]
@@ -297,7 +297,7 @@ quality = { id = "org.example.code-quality", version.ref = "quality" }
 commons-lang3 = { module = "org.apache.commons:commons-lang3", version = "3.17.0" }
 ```
 
-Đây là **mẫu minh họa**, không phải dependency/plugin benchmark runnable vì plugin external giả. Trong Gradle Groovy DSL, code sử dụng:
+This is an **illustrative sample**, not a runnable dependency/plugin benchmark because the external plugin is fictional. In Gradle Groovy DSL, code uses:
 
 ```groovy
 plugins {
@@ -305,13 +305,13 @@ plugins {
 }
 ```
 
-Version nằm tại `[versions].quality` chứ không hiện ở `build.gradle`. Nhiều version catalogs có thể được import trong `dependencyResolutionManagement { versionCatalogs { ... } }`; không mặc định chỉ có file `libs.versions.toml`.
+The version resides at `[versions].quality` rather than appearing in `build.gradle`. Multiple version catalogs can be imported in `dependencyResolutionManagement { versionCatalogs { ... } }`; do not assume only `libs.versions.toml` exists.
 
-**Phân biệt:** alias plugin `libs.plugins.quality` và alias library `libs.commons.lang3` đại diện những loại tọa độ khác nhau. Catalog **tập trung requested versions**, không tự cho biết actual plugin implementation module/compatibility hoặc resolved library versions khi có constraints.
+**Distinction:** plugin alias `libs.plugins.quality` and library alias `libs.commons.lang3` represent different coordinate types. A catalog **centralizes requested versions**; it does not by itself tell you the actual plugin implementation module/compatibility or resolved library versions when constraints exist.
 
-### 6.5. Nguồn 4: legacy buildscript classpath và apply plugin
+### 6.5. Source 4: Legacy `buildscript` Classpath and `apply plugin`
 
-Một số build cũ:
+Some older builds:
 
 ```groovy
 buildscript {
@@ -326,27 +326,27 @@ buildscript {
 apply plugin: 'org.example.code-quality'
 ```
 
-Đây là **mã minh họa** với tọa độ giả, không phải code có thể build nếu repository thiếu plugin. Version được xác định qua `classpath` dependency, không nhất thiết xuất hiện ở `apply plugin`.
+This is **illustrative code** with fictional coordinates, not buildable if the repository lacks the plugin. The version is determined via the `classpath` dependency and does not necessarily appear on `apply plugin`.
 
-Dùng:
+Use:
 
 ```bash
 ./gradlew buildEnvironment
 ```
 
-`buildEnvironment` hiển thị **buildscript dependencies/classpath** của project theo command target, không bảo đảm liệt kê tất cả plugins từ `plugins {}`, included builds hay Settings plugins.
+`buildEnvironment` displays the **buildscript dependencies/classpath** of the project targeted by the command; it is not guaranteed to list all plugins from `plugins {}`, included builds, or Settings plugins.
 
-Ví dụ cho subproject:
+Example for a subproject:
 
 ```bash
 ./gradlew :app:buildEnvironment
 ```
 
-Nếu root `buildEnvironment` báo “No dependencies” vẫn có thể có core plugins hoặc plugins DSL; đó **không phải bằng chứng build không có plugins**.
+If root `buildEnvironment` reports “No dependencies,” there can still be core plugins or `plugins` DSL declarations; it is **not proof that the build has no plugins**.
 
-### 6.6. Nguồn 5: convention plugins, buildSrc, included builds
+### 6.6. Source 5: Convention Plugins, `buildSrc`, Included Builds
 
-Kiểm:
+Inspect:
 
 ```text
 repo/
@@ -361,109 +361,109 @@ repo/
 └── subprojects/...
 ```
 
-- `buildSrc` là build logic project đặc biệt có dependencies/plugins/Gradle APIs của riêng nó.
-- `includeBuild('build-logic')` cho composite builds; `pluginManagement.includeBuild` giúp resolve convention/binary plugins từ một build độc lập.
-- **Precompiled script plugins** (`*.gradle` hoặc `*.gradle.kts` trong source folders của build logic) có thể apply plugins bên trong.
-- **Binary plugins** `Plugin<Project>`/`Plugin<Settings>` dùng Gradle API, Kotlin/Groovy/Java/JVM target và external dependencies riêng; cần inventory như một software component.
-- Project version của plugin build (`version='...'`) không tự là Gradle release; cần ghi độc lập.
+- `buildSrc` is a special build-logic project with its own dependencies, plugins, and Gradle APIs.
+- `includeBuild('build-logic')` enables composite builds; `pluginManagement.includeBuild` resolves convention/binary plugins from an independent build.
+- **Precompiled script plugins** (`*.gradle` or `*.gradle.kts` in build-logic source folders) can apply plugins internally.
+- **Binary plugins** `Plugin<Project>`/`Plugin<Settings>` use Gradle APIs, their own Kotlin/Groovy/Java/JVM target, and external dependencies; inventory them as a software component.
+- The plugin build's project version (`version='...'`) is not itself the Gradle release; record it independently.
 
-Nếu consumer dùng `includeBuild`, chạy một lần `./gradlew projects` ở root không đủ để kết luận bạn đã audit hết các included builds. Đọc files trong mỗi build boundary và đánh dấu ownership.
+If the consumer uses `includeBuild`, running `./gradlew projects` once at the root is not enough to conclude you have audited all included builds. Read files within each build boundary and mark ownership.
 
-### 6.7. Nguồn 6: CI, init scripts và IDE
+### 6.7. Source 6: CI, Init Scripts, and IDE
 
-Plugin/version có thể được thêm bằng:
+Plugins/versions can be injected via:
 
-- CI jobs gọi `--init-script` hoặc môi trường `GRADLE_USER_HOME/init.d`.
-- Gradle Enterprise/Develocity integration, build scans hoặc security plugins injected từ runner.
-- Android Gradle Plugin qua root convention/version catalog, pluginManagement.
-- IDE Gradle sync với init scripts/Tooling API configuration.
-- Project `gradle.properties` hoặc environment variables quyết định plugin versions/dynamic settings.
+- CI jobs passing `--init-script` or `GRADLE_USER_HOME/init.d`.
+- Gradle Enterprise/Develocity integration, build scans, or security plugins injected by the runner.
+- Android Gradle Plugin via root convention/version catalog or `pluginManagement`.
+- IDE Gradle sync via init scripts/Tooling API configuration.
+- Project `gradle.properties` or environment variables controlling plugin versions/dynamic settings.
 
-**Không in nguyên credentials trong gradle.properties/CI variables vào inventory.** Chỉ ghi tên config key hoặc trạng thái tồn tại, redact user home/repository tokens/private URLs theo policy.
+**Do not copy raw credentials from `gradle.properties`/CI variables into the inventory.** Record only config key names or presence status, redacting user home paths, repository tokens, and private URLs per policy.
 
-## 7. Phân biệt plugin ID, requested version, applied plugin và implementation
+## 7. Distinguishing Plugin ID, Requested Version, Applied Plugin, and Implementation
 
-Một inventory chuẩn nên ghi ít nhất:
+A standard inventory should record at least:
 
-| Thuộc tính | Ví dụ ý nghĩa |
+| Attribute | Example Meaning |
 | --- | --- |
-| Plugin ID | `application` hoặc `org.example.code-quality`. |
-| Loại | Core, external Portal, private repo, buildSrc/precompiled convention, included build. |
-| Scope | Settings/Project hoặc plugin được load từ init script. |
-| Declared/requested version | `1.2.3`, alias/catalog ref, default pluginManagement, hoặc core/no version. |
+| Plugin ID | `application` or `org.example.code-quality`. |
+| Type | Core, external Portal, private repo, `buildSrc`/precompiled convention, included build. |
+| Scope | Settings/Project, or plugin loaded from an init script. |
+| Declared/requested version | `1.2.3`, catalog alias/ref, `pluginManagement` default, or core/no version. |
 | Applied where? | Root, `:app`, `:lib`, included build; `apply false` ≠ applied. |
-| Resolved implementation | JAR/module/version or included plugin source; có bằng chứng gì? |
-| Compatibility | Vendor docs/matrix với target Gradle/JDK/Kotlin/Groovy/AGP nếu relevant. |
-| Evidence | File:line, command/log/repository metadata, commit. |
-| Confidence | Declared only, resolved, runtime-confirmed, chưa xác minh. |
+| Resolved implementation | JAR/module/version or included plugin source; what evidence exists? |
+| Compatibility | Vendor docs/matrix against target Gradle/JDK/Kotlin/Groovy/AGP if relevant. |
+| Evidence | `file:line`, command/log/repository metadata, commit. |
+| Confidence | Declared only, resolved, runtime-confirmed, unverified. |
 
-**Không đồng nhất `Plugin ID` với Maven group:name hoặc Gradle plugin implementation class.** Plugin Portal có thể dùng **plugin marker artifact** để dẫn từ ID/version sang implementation module có coordinates khác. Vì thế ngoài plugin request cần xem resolution policy/implementation artifact khi migration nhạy cảm.
+**Do not equate `Plugin ID` with Maven `group:name` or the Gradle plugin implementation class.** The Plugin Portal can use a **plugin marker artifact** to redirect from ID/version to an implementation module with different coordinates. Therefore, beyond the plugin request, inspect resolution policy/implementation artifacts when migrations are sensitive.
 
-**Core plugins:** thường ghi “Gradle core; version follows Gradle distribution”, không bịa một plugin artifact version riêng.
+**Core plugins:** typically record “Gradle core; version follows Gradle distribution,” without inventing a separate plugin artifact version.
 
-## 8. Kiểm kê Build API được dùng, không chỉ thư viện
+## 8. Inventorying Build APIs Used, Not Just Libraries
 
-### 8.1. API có thể nằm ở đâu?
+### 8.1. Where Can APIs Live?
 
 - Project DSL: `build.gradle`, `build.gradle.kts`.
 - Settings DSL: `settings.gradle`, `settings.gradle.kts`.
-- Script plugins được `apply from`.
+- Script plugins applied via `apply from`.
 - `buildSrc`, `build-logic`, precompiled script plugins.
 - Binary plugin code: `org.gradle.api.Plugin`, `Project`, `Task`, `DefaultTask`, `Provider`, `Property`, `TaskProvider`.
-- Code tạo/consume configurations, artifact transforms, custom repository rules.
-- Init scripts do CI/IDE áp dụng.
-- Plugin source của vendor nằm **ngoài repository**: chỉ biết bằng release notes, dependency graph, diagnostics khi plugin chạy.
+- Code creating/consuming configurations, artifact transforms, custom repository rules.
+- Init scripts applied by CI/IDE.
+- Vendor plugin source **outside the repository**: known only through release notes, dependency graphs, and diagnostics when the plugin runs.
 
-Một API có thể **biên dịch được ở bản Gradle hiện tại nhưng đã deprecated**, và có thể bị xóa ở major release tương lai. Một API khác tuy không deprecated nhưng vẫn khiến build chậm hoặc không compatible Configuration Cache.
+An API may **compile on the current Gradle release yet already be deprecated**, and be removed in a future major release. Another API may not be deprecated yet still slow down builds or break Configuration Cache compatibility.
 
-### 8.2. Nhóm kiểm kê ưu tiên
+### 8.2. Priority Inventory Categories
 
-| Nhóm | Dấu hiệu trong code | Vì sao cần xem |
+| Category | Code Signals | Why Inspect |
 | --- | --- | --- |
-| Task configuration | `tasks.create`, `tasks.all`, `tasks.register`, `tasks.named`. | Eager realization ảnh hưởng performance; chuyển sang lazy APIs khi đúng ngữ cảnh. |
-| Lifecycle | `afterEvaluate`, taskGraph listeners, `gradle.projectsEvaluated`. | Compatibility, ordering và Configuration Cache risks; không tự coi mọi call là deprecated. |
-| Dependency configurations | Legacy `compile`, `testCompile`, `runtime`; modern `implementation`, `testImplementation`. | Các configurations cũ có thể bị removed; cần theo migration guide/version. |
-| Deprecated Gradle APIs | `org.gradle.util`, `org.gradle.internal`, removed properties/methods. | Internal APIs không ổn định; vendor plugin cũng có thể dùng. |
+| Task configuration | `tasks.create`, `tasks.all`, `tasks.register`, `tasks.named`. | Eager realization affects performance; move to lazy APIs where appropriate. |
+| Lifecycle | `afterEvaluate`, `taskGraph` listeners, `gradle.projectsEvaluated`. | Compatibility, ordering, and Configuration Cache risks; do not automatically assume every call is deprecated. |
+| Dependency configurations | Legacy `compile`, `testCompile`, `runtime`; modern `implementation`, `testImplementation`. | Legacy configurations may be removed; follow the version-specific migration guide. |
+| Deprecated Gradle APIs | `org.gradle.util`, `org.gradle.internal`, removed properties/methods. | Unstable internal APIs; vendor plugins may also use them. |
 | Task inputs/outputs | `@Input`, `@OutputFile`, `@TaskAction`, `@Internal`. | Validation, build cache correctness, Configuration Cache. |
-| Lazy properties | `Property<T>`, `Provider<T>`, `RegularFileProperty`, `DirectoryProperty`. | Avoid eager evaluation và hidden state. |
+| Lazy properties | `Property<T>`, `Provider<T>`, `RegularFileProperty`, `DirectoryProperty`. | Avoid eager evaluation and hidden state. |
 | Java compiler/tests | `options.release`, `javaCompiler`, `javaLauncher`, `useJUnitPlatform()`. | JDK/bytecode compatibility, test runtime. |
 | Plugin development | `java-gradle-plugin`, `gradleApi()`, `gradlePlugin { }`, `validatePlugins`. | Plugin compiled against Gradle API and public task contract. |
 | Repository/resolution | `pluginManagement`, `dependencyResolutionManagement`, `resolutionStrategy`, constraints. | Build/plugin graph and security/reproducibility. |
-| DSL languages | Groovy DSL, Kotlin DSL, Gradle-embedded Groovy/Kotlin, custom plugin Java/Kotlin. | Embedded-language upgrade can break build scripts/plugins. |
+| DSL languages | Groovy DSL, Kotlin DSL, Gradle-embedded Groovy/Kotlin, custom Java/Kotlin plugins. | Embedded-language upgrades can break build scripts/plugins. |
 
-Một tìm kiếm chữ `org.gradle.internal` chỉ là **red flag**, không tự chứng minh lỗi. Một plugin bên thứ ba có thể dùng internal APIs mà source không nằm trong repo, nên cần plugin compatibility reports và build tests.
+A literal search for `org.gradle.internal` is only a **red flag**, not proof of an error by itself. A third-party plugin may use internal APIs whose source is not in the repo, so plugin compatibility reports and build tests are required.
 
-### 8.3. Tìm trong files đã được Git theo dõi
+### 8.3. Searching Git-Tracked Files
 
-Nếu team đồng ý đọc repository và có Git, chạy command **chỉ tìm/đọc**, không thay đổi source:
+If the team agrees to inspect the repository and Git is available, run **read/search-only** commands without modifying source:
 
 ```bash
 git ls-files -- '*.gradle' '*.gradle.kts' '*.toml' 'gradle.properties'
 git grep -n -E 'pluginManagement|includeBuild|buildscript|apply plugin:|afterEvaluate|tasks.create|org.gradle.internal|org.gradle.util' -- '*.gradle' '*.gradle.kts' '*.toml'
 ```
 
-`git ls-files` chỉ liệt kê **tracked** files. Một file chưa tracked/được CI generate hoặc init script nằm ngoài repo sẽ không xuất hiện. Git grep pattern là **triage**, không phải static analyzer/parser hiểu được Gradle DSL hoặc multiline rules. Không đọc/upload secret values chỉ để “scan triệt để”.
+`git ls-files` lists only **tracked** files. Untracked/CI-generated files or init scripts outside the repo will not appear. `git grep` patterns are for **triage**, not a static analyzer/parser that understands Gradle DSL or multiline rules. Do not read/upload secret values just to “scan thoroughly.”
 
-Nếu không có Git hoặc Windows shell có quoting khác, dùng editor “Find in Files” với cùng từ khóa và scope được phép. Đối với Kotlin DSL, còn cần tìm `tasks.register<...>`, `id("...")`, `alias(libs.plugins...)`, source imports.
+If Git is unavailable or Windows shell quoting differs, use your editor's “Find in Files” with the same keywords and authorized scope. For Kotlin DSL, also search for `tasks.register<...>`, `id("...")`, `alias(libs.plugins...)`, and source imports.
 
-### 8.4. --warning-mode=all để biết deprecations thực tế
+### 8.4. `--warning-mode=all` to Surface Actual Deprecations
 
-Sau khi Wrapper được tin cậy:
+Once the Wrapper is trusted:
 
 ```bash
 ./gradlew help --warning-mode=all --console=plain
 ./gradlew build --warning-mode=all --console=plain
 ```
 
-- `help` cho warnings ở settings/project configuration hoặc plugin apply path.
-- `build` kích hoạt compile/test/package; có thể phát hiện API deprecated chỉ được gọi trong task actions.
-- Nhiều CI-specific tasks như publish/codegen/integrationTest **không nằm trong `build`**; cần chạy targeted tasks phù hợp trên môi trường được kiểm soát.
-- `--warning-mode=all` hiện full deprecation messages, giúp tìm origin và migration link.
-- `--warning-mode=fail` còn **fail build khi có warnings**, phù hợp làm quality gate **sau** khi baseline đã sạch, không nên bật ban đầu rồi coi mọi lỗi là Gradle migration blocker giống nhau.
+- `help` surfaces warnings in settings/project configuration or plugin application paths.
+- `build` triggers compile/test/package; it can catch deprecated APIs called only inside task actions.
+- Many CI-specific tasks such as publish/codegen/integrationTest **are not part of `build`**; run appropriate targeted tasks in a controlled environment.
+- `--warning-mode=all` prints full deprecation messages, helping locate origins and migration links.
+- `--warning-mode=fail` **fails the build when warnings occur**, suited as a quality gate **after** the baseline is clean—do not enable it initially and treat every failure as the same Gradle migration blocker.
 
-Không nhầm compiler warnings của Java, Kotlin, plugin logs với **Gradle deprecation warnings**; phân loại theo nguồn. Một số plugin APIs chỉ break ở major version mới mà không có deprecation trước trong release đang chạy, nên vẫn cần đọc plugin compatibility matrix.
+Do not confuse Java/Kotlin compiler warnings or plugin logs with **Gradle deprecation warnings**; classify them by source. Some plugin APIs break in a new major version without prior deprecation in the running release, so still consult plugin compatibility matrices.
 
-### 8.5. Task discovery và dry run
+### 8.5. Task Discovery and Dry Run
 
 ```bash
 ./gradlew projects
@@ -472,16 +472,16 @@ Không nhầm compiler warnings của Java, Kotlin, plugin logs với **Gradle d
 ./gradlew build --dry-run
 ```
 
-Giới hạn:
+Limitations:
 
-- `projects` cho project hierarchy của main build; không chứng minh đã inventory đầy đủ included builds.
-- `tasks --all` cho tên/tasks được Gradle nhìn thấy, không phải list của plugin versions.
-- `help --task test` mô tả task, useful để hiểu task type/commands.
-- `--dry-run` mô phỏng execution của task graph **không chạy task actions**, nhưng vẫn có initialization/configuration. Không thể dùng để chứng minh tests, compilation hoặc published artifacts tương thích.
+- `projects` shows the project hierarchy of the main build; it does not prove all included builds were inventoried.
+- `tasks --all` lists visible task names, not plugin versions.
+- `help --task test` describes a task, useful for understanding task types/options.
+- `--dry-run` simulates task graph execution **without running task actions**, though initialization/configuration still runs. It cannot prove tests, compilation, or published artifacts are compatible.
 
-## 9. Inventory dependencies có khác inventory plugins không?
+## 9. Is Dependency Inventory Different from Plugin Inventory?
 
-Gradle `dependencies` và `dependencyInsight` chủ yếu mô tả **project configurations và module selections**:
+Gradle `dependencies` and `dependencyInsight` primarily describe **project configurations and module selections**:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
@@ -492,29 +492,29 @@ Gradle `dependencies` và `dependencyInsight` chủ yếu mô tả **project con
   --configuration runtimeClasspath
 ```
 
-Các configuration names trên áp cho **Java plugin/project** trong lab. Dự án Android/Kotlin/custom plugin có configurations khác; dùng `./gradlew dependencies` để nhận diện tên hợp lệ trước.
+The configuration names above apply to the **Java plugin/project** in the lab. Android/Kotlin/custom plugin projects have different configurations; run `./gradlew dependencies` to identify valid names first.
 
-**Lưu ý:**
+**Notes:**
 
-- `dependencies` hiển thị graph và có thể resolve metadata; không nhất thiết tải mọi binary JAR nếu không cần.
-- `dependencyInsight` giải thích selected version và lý do (constraints/BOM/conflicts), không tìm plugin IDs một cách tự động.
-- `buildEnvironment` hiển thị buildscript classpath, nhưng **không phải toàn bộ plugin ID/version inventory**.
-- Một library `org.junit.jupiter:junit-jupiter` **không phải Gradle plugin**.
-- **Version catalog** xác định declarations, còn `dependencyInsight` cho actual selected version của một module trong configuration.
+- `dependencies` displays the graph and may resolve metadata; it does not necessarily download every binary JAR if unneeded.
+- `dependencyInsight` explains the selected version and reasons (constraints/BOM/conflicts); it does not automatically discover plugin IDs.
+- `buildEnvironment` displays the buildscript classpath, **not the complete plugin ID/version inventory**.
+- A library `org.junit.jupiter:junit-jupiter` **is not a Gradle plugin**.
+- A **version catalog** defines declarations, while `dependencyInsight` shows the actual selected version of a module in a configuration.
 
-Nếu inventory cần **cả buildscript/plugin classpath và app dependencies**, nên có các cột/sections riêng. Không đặt tất cả dưới một nhãn “Gradle dependencies” rồi đánh mất khác biệt.
+If an inventory needs **both buildscript/plugin classpaths and app dependencies**, use separate columns/sections. Do not lump everything under one “Gradle dependencies” label and lose the distinction.
 
-## 10. Lab thực hành Java 17+ — một baseline có thể kiểm kê
+## 10. Hands-On Java 17+ Lab — An Inventoriable Baseline
 
-Lab này là **một single-project Gradle Groovy DSL**. Nó cố tình chỉ dùng core `application` plugin để không phụ thuộc vào một third-party Gradle plugin cụ thể; dùng một external **Java library** Commons Lang và JUnit để minh họa sự khác biệt plugin vs dependency.
+This lab is **a single-project Gradle Groovy DSL build**. It intentionally uses only the core `application` plugin to avoid depending on a specific third-party Gradle plugin, while using an external **Java library** (Commons Lang) and JUnit to illustrate plugins vs dependencies.
 
-Mục tiêu: chạy ứng dụng, hai JUnit tests, ghi các phiên bản `declared`, `observed`, JDK toolchain và build APIs.
+Goal: run the application and two JUnit tests, then record `declared`, `observed` versions, JDK toolchain, and build APIs.
 
-### 10.1. Chuẩn bị
+### 10.1. Preparation
 
-Cần JDK **17+** cho Gradle 9.x/JDK 17 toolchain, một Gradle Wrapper 9.9.0 **đã được tạo và xác minh** (hoặc pinned Gradle version tương thích của team), network/trusted Maven Central nếu dependencies chưa cache.
+Requires JDK **17+** for Gradle 9.x/JDK 17 toolchain, a **generated and verified** Gradle Wrapper 9.9.0 (or your team's pinned compatible Gradle version), and network/trusted Maven Central access if dependencies are not cached.
 
-Cấu trúc:
+Structure:
 
 ```text
 gradle-inventory-lab/
@@ -530,15 +530,15 @@ gradle-inventory-lab/
     └── test/java/example/InventoryAppTest.java
 ```
 
-Wrapper files phải được tạo từ `gradle wrapper` hoặc `gradle init` bằng installation trusted. Chỉ viết `build.gradle` không tự sinh `gradlew` hay JAR.
+Wrapper files must be generated via `gradle wrapper` or `gradle init` using a trusted installation. Writing only `build.gradle` does not generate `gradlew` or the JAR.
 
-### 10.2. settings.gradle
+### 10.2. `settings.gradle`
 
 ```groovy
 rootProject.name = 'gradle-inventory-lab'
 ```
 
-### 10.3. build.gradle đầy đủ
+### 10.3. Complete `build.gradle`
 
 ```groovy
 plugins {
@@ -579,18 +579,18 @@ tasks.named('test', Test) {
 }
 ```
 
-**Kiểm kê ngay từ code:**
+**Immediate inventory from the code:**
 
-- Plugin ID `application` là **core plugin**. Nó cũng áp `java` gián tiếp, không có `version '...'` external.
-- `version='1.0.0'` là **project version**, không phải Gradle version hay plugin version.
-- External Java library `commons-lang3:3.17.0` là **application dependency**, không phải Gradle plugin.
-- JUnit BOM `5.11.4` alignment cho JUnit modules, khác Gradle release và target Java 17.
-- `java.toolchain=17` yêu cầu Java compiler/test tools theo toolchain; `options.release=17` thiết lập target Java 17 API/bytecode.
-- `tasks.withType(...).configureEach` và `tasks.named` là **lazy/task configuration APIs** đáng ghi vào build API inventory.
-- `useJUnitPlatform()` kích hoạt JUnit Jupiter support cho test task.
-- Không áp plugin external chỉ để làm inventory, tránh tạo dependency/plugin resolution không cần thiết trong baseline.
+- Plugin ID `application` is a **core plugin**. It also applies `java` indirectly, with no external `version '...'`.
+- `version='1.0.0'` is the **project version**, not the Gradle version or plugin version.
+- External Java library `commons-lang3:3.17.0` is an **application dependency**, not a Gradle plugin.
+- JUnit BOM `5.11.4` aligns JUnit modules, separate from the Gradle release and target Java 17.
+- `java.toolchain=17` requests Java compiler/test tools via toolchain; `options.release=17` sets the Java 17 API/bytecode target.
+- `tasks.withType(...).configureEach` and `tasks.named` are **lazy/task configuration APIs** worth noting in the build API inventory.
+- `useJUnitPlatform()` enables JUnit Jupiter support for the `test` task.
+- Avoid applying external plugins just to perform an inventory, preventing unnecessary dependency/plugin resolution in the baseline.
 
-### 10.4. src/main/java/example/InventoryApp.java
+### 10.4. `src/main/java/example/InventoryApp.java`
 
 ```java
 package example;
@@ -615,9 +615,9 @@ public final class InventoryApp {
 }
 ```
 
-`StringUtils.capitalize("hello")` trả `Hello`. Dự án Java yêu cầu external Commons Lang artifact khi compile; Gradle plugin `application` cung cấp task `run`.
+`StringUtils.capitalize("hello")` returns `Hello`. The Java project requires the external Commons Lang artifact at compile time; Gradle's `application` plugin provides the `run` task.
 
-### 10.5. src/test/java/example/InventoryAppTest.java
+### 10.5. `src/test/java/example/InventoryAppTest.java`
 
 ```java
 package example;
@@ -643,9 +643,9 @@ class InventoryAppTest {
 }
 ```
 
-Có **2 JUnit Jupiter test methods**. Test source không sử dụng trực tiếp Gradle API; Gradle Test task chịu trách nhiệm compile/run tests bằng toolchain/launcher tương ứng.
+There are **2 JUnit Jupiter test methods**. Test source does not directly use Gradle APIs; the Gradle `Test` task compiles and runs tests using the corresponding toolchain/launcher.
 
-### 10.6. Lệnh thực hành
+### 10.6. Practice Commands
 
 Linux/macOS:
 
@@ -667,21 +667,21 @@ Windows PowerShell:
 .\gradlew.bat -q run --args="Team"
 ```
 
-**Stdout riêng của Java main khi không truyền args:**
+**Java main stdout without arguments:**
 
 ```text
 Inventory: Hello, Gradle!
 ```
 
-**Stdout riêng khi truyền Team:**
+**Stdout when passing Team:**
 
 ```text
 Inventory: Hello, Team!
 ```
 
-Đây là stdout **của Java application**, không phải toàn bộ Gradle console transcript. Build logs, deprecation warnings, JDK vendor/toolchain paths có thể khác giữa các máy; **không bịa chính xác các dòng `./gradlew --version`**. Nếu môi trường tương thích và dependencies resolve thành công, hai JUnit tests **dự kiến PASS**; chỉ nói đã chạy thành công khi có báo cáo thực tế từ máy người học.
+This is stdout **from the Java application**, not the full Gradle console transcript. Build logs, deprecation warnings, and JDK vendor/toolchain paths can vary across machines; **do not fabricate exact `./gradlew --version` lines**. If the environment is compatible and dependencies resolve, the two JUnit tests **are expected to PASS**; state that they ran successfully only after observing actual output on the learner's machine.
 
-### 10.7. Inspect dependency graph trong lab
+### 10.7. Inspecting the Dependency Graph in the Lab
 
 ```bash
 ./gradlew dependencies \
@@ -697,199 +697,199 @@ Inventory: Hello, Team!
 ./gradlew buildEnvironment --console=plain
 ```
 
-`buildEnvironment` có thể rất ít/nil dependencies vì lab dùng **core application plugin** và không khai báo legacy `buildscript.classpath`. Điều đó **không** có nghĩa `commons-lang3` hay JUnit không tồn tại: chúng thuộc project runtime/test configurations, không thuộc buildscript classpath.
+`buildEnvironment` may show very few or no dependencies because the lab uses the **core `application` plugin** and declares no legacy `buildscript.classpath`. That does **not** mean `commons-lang3` or JUnit does not exist: they belong to project runtime/test configurations, not the buildscript classpath.
 
-### 10.8. Tạo một inventory record từ lab
+### 10.8. Creating an Inventory Record from the Lab
 
-| Mục | Requested/declared | Observed/evidence cần điền | Rủi ro |
+| Item | Requested/Declared | Observed/Evidence to Fill In | Risk |
 | --- | --- | --- | --- |
-| Gradle | Wrapper `9.9.0` nếu đã tạo đúng. | `./gradlew --version`, properties path/commit. | Wrapper không đúng version trên IDE/CI. |
-| Gradle JVM | Java >= 17 theo Gradle 9.9 requirements. | Output version, Daemon criteria/JAVA_HOME/IDE. | Daemon JDK quá cũ/khác CI. |
-| Java toolchain | `17`. | `javaToolchains` + selected compiler evidence. | JDK 17 không cài/không provision được. |
-| Bytecode target | `--release 17`. | JavaCompile options/class major=61 khi kiểm. | Chạy app trên JVM <17. |
-| Plugin | `application`, core. | build.gradle + Gradle core behavior. | Gradle major API changes. |
-| App library | `commons-lang3:3.17.0`. | `runtimeClasspath` / dependencyInsight. | Dependency conflicts/CVE. |
+| Gradle | Wrapper `9.9.0` if generated properly. | `./gradlew --version`, properties path/commit. | Wrong Wrapper version on IDE/CI. |
+| Gradle JVM | Java >= 17 per Gradle 9.9 requirements. | Version output, Daemon criteria/`JAVA_HOME`/IDE. | Daemon JDK too old or differs from CI. |
+| Java toolchain | `17`. | `javaToolchains` + selected compiler evidence. | JDK 17 missing/unprovisionable. |
+| Bytecode target | `--release 17`. | `JavaCompile` options/class major=61 when checked. | Running app on JVM <17. |
+| Plugin | `application`, core. | `build.gradle` + Gradle core behavior. | Gradle major API changes. |
+| App library | `commons-lang3:3.17.0`. | `runtimeClasspath` / `dependencyInsight`. | Dependency conflicts/CVE. |
 | Tests | JUnit BOM `5.11.4`, Jupiter, launcher. | `testRuntimeClasspath`, test reports. | Test engine/version mismatch. |
-| Build API | `tasks.named`, `configureEach`, `java.toolchain`. | build.gradle path/line + warning-mode output. | Incompatibilities khi nâng Gradle. |
+| Build API | `tasks.named`, `configureEach`, `java.toolchain`. | `build.gradle` path/line + warning-mode output. | Incompatibilities on Gradle upgrade. |
 
-**Đây là mẫu requested inventory**, không phải runtime results đã quan sát trên máy của người học. Điền `Observed` từ commands thật khi thực hành.
+**This is a requested inventory template**, not runtime results already observed on the learner's machine. Fill in `Observed` from real commands during practice.
 
-## 11. Mẫu kiểm kê cho dự án thật
+## 11. Inventory Template for a Real Project
 
-### 11.1. Bảng thành phần
+### 11.1. Component Table
 
 | ID | Layer | Scope | Declared | Observed/Resolved | Evidence | Owner | Compatibility | Action |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| G-01 | Gradle Wrapper | root | `9.9.0-bin` | từ Wrapper `--version` | `gradle-wrapper.properties`, checksum | Build team | Gradle/JDK matrix | Keep/upgrade. |
-| J-01 | Gradle Daemon JDK | CI/local | criteria/Java home | JVM thực tế | `--version`, CI config | Platform | Gradle Daemon >=17 | Align if needed. |
+| G-01 | Gradle Wrapper | root | `9.9.0-bin` | from Wrapper `--version` | `gradle-wrapper.properties`, checksum | Build team | Gradle/JDK matrix | Keep/upgrade. |
+| J-01 | Gradle Daemon JDK | CI/local | criteria/Java home | actual JVM | `--version`, CI config | Platform | Gradle Daemon >=17 | Align if needed. |
 | J-02 | JavaCompile toolchain | `:app` | 17 | selected JDK | toolchain DSL+metadata | App team | Target 17 | Validate. |
 | P-01 | Plugin | `:app` | ID + requested version | artifact/implementation | script/catalog/plugin portal | Build team | plugin release notes | Check. |
-| P-02 | Internal convention | `build-logic` | source/project version | applied where | settings includeBuild + plugin sources | Platform | Gradle API compatibility | Test. |
-| A-01 | Gradle API | `buildSrc` | task creation, Provider APIs | warnings + source | file:line / --warning-mode=all | Build team | deprecation/removal | Refactor. |
+| P-02 | Internal convention | `build-logic` | source/project version | applied where | settings `includeBuild` + plugin sources | Platform | Gradle API compatibility | Test. |
+| A-01 | Gradle API | `buildSrc` | task creation, Provider APIs | warnings + source | `file:line` / `--warning-mode=all` | Build team | deprecation/removal | Refactor. |
 
-Đây là **schema**, các IDs/versions minh họa không phải discovered facts. Trong công ty nên lưu inventory trong tài liệu version-controlled và link đến exact source/PR, hạn chế hostnames/usernames/credentials.
+This is a **schema**; illustrative IDs/versions are not discovered facts. In production teams, store the inventory in a version-controlled document linking to exact sources/PRs while excluding hostnames, usernames, and credentials.
 
-### 11.2. Các trường bằng chứng quan trọng
+### 11.2. Critical Evidence Fields
 
-- **Repository + commit SHA**: bảo đảm sau này biết đang kiểm kê phiên bản source nào.
-- **Build boundary**: root build, từng included build, buildSrc, settings plugin và init/CI injected.
-- **Scope**: project nào áp plugin; `apply false` hay applied thực.
-- **Declared vs effective**: version từ script/catalog vs artifact/daemon/compiler thực tế.
-- **Source line/command**: file:line, `--version`, `dependencyInsight`, deprecation warning.
-- **Target version/risks**: plugin supports target Gradle/JDK? SDK/AGP/Kotlin compiler phù hợp?
+- **Repository + commit SHA**: ensures later readers know which source revision was inventoried.
+- **Build boundary**: root build, each included build, `buildSrc`, settings plugins, and init/CI-injected scripts.
+- **Scope**: which project applies the plugin; `apply false` vs actually applied.
+- **Declared vs effective**: version from script/catalog vs actual artifact/daemon/compiler.
+- **Source line/command**: `file:line`, `--version`, `dependencyInsight`, deprecation warning.
+- **Target version/risks**: does the plugin support the target Gradle/JDK? Do SDK/AGP/Kotlin compiler versions align?
 - **Confidence**: observed, inferred from declaration, unknown.
-- **Owner and next action**: chịu trách nhiệm cập nhật plugin/build logic/test.
-- **Privacy**: không đưa raw repository tokens/CI secrets/private file contents vào báo cáo chung.
+- **Owner and next action**: responsible for updating the plugin/build logic/tests.
+- **Privacy**: do not include raw repository tokens, CI secrets, or private file contents in shared reports.
 
-Nếu không biết requested plugin version đến từ đâu, **đừng điền 1.2.3 theo phỏng đoán**. Đánh dấu unknown, truy vết `pluginManagement`, catalog và dependency resolution rules.
+If you do not know where a requested plugin version comes from, **do not guess `1.2.3`**. Mark it unknown and trace `pluginManagement`, catalogs, and dependency resolution rules.
 
-## 12. Tạo compatibility matrix trước khi chọn phiên bản đích
+## 12. Building a Compatibility Matrix Before Choosing a Target Version
 
-Một migration plan hiệu quả nên đánh giá các quan hệ:
+An effective migration plan evaluates these relationships:
 
-| Quan hệ | Vì sao phải kiểm |
+| Relationship | Why Check |
 | --- | --- |
-| Gradle target ↔ Gradle Daemon JVM | Gradle 9.x cần Daemon JVM 17+, một số Java releases mới chỉ được support từ Gradle minor cụ thể. |
-| Gradle target ↔ Java toolchain | Compiler/launcher support khác với daemon support; Java version rất mới có thể chưa support đầy đủ. |
+| Gradle target ↔ Gradle Daemon JVM | Gradle 9.x requires Daemon JVM 17+; newer Java releases are supported only from specific Gradle minors. |
+| Gradle target ↔ Java toolchain | Compiler/launcher support differs from daemon support; a brand-new Java version may not yet be fully supported. |
 | Gradle target ↔ Gradle core APIs | Deprecated/removed DSL/configuration/task APIs, embedded Groovy/Kotlin changes. |
-| Gradle target ↔ external plugin version | Plugin có thể gọi Gradle internal APIs hoặc dùng plugin markers/transform APIs không còn phù hợp. |
-| Plugin version ↔ Kotlin/AGP/Android SDK | Vendor compatibility matrix riêng; Gradle compatibility chưa đủ. |
+| Gradle target ↔ external plugin version | A plugin may call Gradle internal APIs or use plugin markers/transform APIs that no longer work. |
+| Plugin version ↔ Kotlin/AGP/Android SDK | Separate vendor compatibility matrices; Gradle compatibility alone is insufficient. |
 | Gradle/Java toolchain ↔ test frameworks | JUnit engine, TestKit, Test task launcher, bytecode target. |
-| Compiler target ↔ production runtime | `--release 17` không chạy được trên JVM 11; CI deployment target cần khớp. |
-| IDE/CI/Wrapper ↔ developers | IDE Gradle sync JDK và CI runtime có thể khác local shell. |
+| Compiler target ↔ production runtime | `--release 17` will not run on JVM 11; CI deployment targets must match. |
+| IDE/CI/Wrapper ↔ developers | IDE Gradle sync JDK and CI runtime may differ from local shells. |
 
-Ví dụ **không suy diễn**: biết Gradle 9.9 hỗ trợ Daemon JVM 17+ **không đủ** để khẳng định plugin external version 1.2.3 hỗ trợ Gradle 9.9. Cần nhà phát hành plugin release notes/compatibility table và build tests.
+An example **non-inference**: knowing Gradle 9.9 supports Daemon JVM 17+ **is not enough** to claim external plugin version `1.2.3` supports Gradle 9.9. You need the plugin publisher's release notes/compatibility table and build tests.
 
-### 12.1. Source of truth
+### 12.1. Source of Truth
 
-Ưu tiên:
+Prioritize:
 
-1. Gradle official **Compatibility Matrix** cho Gradle/JDK/embedded languages.
-2. Gradle official **Upgrade Guide** cho breaking changes và deprecations.
-3. Plugin vendor release notes/Gradle Plugin Portal metadata + actual tested compatibility.
-4. CI/IDE configuration thực tế và TestKit/regression tests.
+1. Official Gradle **Compatibility Matrix** for Gradle/JDK/embedded languages.
+2. Official Gradle **Upgrade Guide** for breaking changes and deprecations.
+3. Plugin vendor release notes / Gradle Plugin Portal metadata + actual tested compatibility.
+4. Actual CI/IDE configurations and TestKit/regression tests.
 5. Source declarations + resolution logs.
 
-Không dùng một bảng “Java 17 tương thích mọi Gradle 9.x” để bỏ qua từng Gradle release/JDK minor specifics. Cũng không nâng Java language target chỉ vì Gradle Daemon phải lên 17.
+Do not use a blanket “Java 17 is compatible with all Gradle 9.x” claim to skip individual Gradle release/JDK minor specifics. Also do not raise the Java language target solely because the Gradle Daemon must move to 17.
 
-## 13. Từ inventory thành upgrade plan có kiểm soát
+## 13. Turning Inventory into a Controlled Upgrade Plan
 
-**Pha 1 — Baseline:** giữ nguyên Wrapper/plugins/JDK, chạy `help`, `build`, `test`, `--warning-mode=all`, key CI tasks và lưu logs.
+**Phase 1 — Baseline:** keep Wrapper/plugins/JDK unchanged; run `help`, `build`, `test`, `--warning-mode=all`, and key CI tasks, saving logs.
 
-**Pha 2 — Plugin compatibility:** với plugins bị deprecations/internal API, xác định target plugin release và các dependent plugins; không cố nâng Gradle rồi mới cập nhật plugin đã biết không tương thích.
+**Phase 2 — Plugin compatibility:** for plugins hitting deprecations/internal APIs, identify target plugin releases and dependent plugins; do not upgrade Gradle first and only later update a plugin already known to be incompatible.
 
-**Pha 3 — Gradle Wrapper:** nâng Gradle theo một PR riêng, kèm Wrapper scripts/JAR/properties + official ZIP SHA; review migration guide và `./gradlew --version`.
+**Phase 3 — Gradle Wrapper:** upgrade Gradle in a dedicated PR, including Wrapper scripts/JAR/properties + official ZIP SHA; review the migration guide and `./gradlew --version`.
 
-**Pha 4 — JVM/toolchains:** giữ app target tương thích deployment, đổi Daemon JVM nếu Gradle yêu cầu, điều chỉnh project toolchains có chủ đích, test CI/IDE.
+**Phase 4 — JVM/toolchains:** keep app target compatible with deployment, switch Daemon JVM if Gradle requires it, adjust project toolchains intentionally, and test CI/IDE.
 
-**Pha 5 — Build APIs:** chuyển APIs deprecated/removed sang alternatives theo Gradle docs; tránh vừa đổi plugin conventions vừa chuyển DSL Java sang Kotlin trong cùng PR nếu không cần.
+**Phase 5 — Build APIs:** migrate deprecated/removed APIs to alternatives per Gradle docs; avoid changing plugin conventions and converting Java/Groovy DSL to Kotlin DSL in the same PR unless necessary.
 
-**Pha 6 — Validation:** compile, test, packaging, codegen, integrationTest/publishing, configuration cache, build cache, TestKit và matrix theo nhiệm vụ.
+**Phase 6 — Validation:** compile, test, packaging, codegen, `integrationTest`/publishing, configuration cache, build cache, TestKit, and relevant matrices.
 
-**Pha 7 — Lock baseline:** commit documented inventory matrix, Wrapper/checksum, plugin version catalogs và dependency/verification lockfiles theo policy; cập nhật runbooks.
+**Phase 7 — Lock baseline:** commit the documented inventory matrix, Wrapper/checksum, plugin version catalogs, and dependency/verification lockfiles per policy; update runbooks.
 
-Chỉ tuyên bố migration hoàn tất khi **runtime versions, plugin declarations/resolution, build APIs và CI jobs** đều đã được kiểm lại.
+Declare migration complete only after **runtime versions, plugin declarations/resolution, build APIs, and CI jobs** have all been re-verified.
 
-## 14. Những lỗi thường gặp khi kiểm kê
+## 14. Common Mistakes When Inventorying
 
-| Triệu chứng | Nguyên nhân phổ biến | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `gradle --version` khác `./gradlew --version` | Global installation và project Wrapper khác. | Ghi cả hai, dùng Wrapper làm baseline. |
-| `java -version` là 21 nhưng Gradle dùng 17 | Daemon criteria hoặc `org.gradle.java.home`, IDE setting. | Kiểm Daemon JVM config/output. |
-| `javaToolchains` thấy 3 JDK | Lệnh liệt kê available installations. | Xác định selected compiler/launcher của task. |
-| Gradle 9.x fail trước configuration trên JDK 11 | Gradle Daemon cần JVM 17+. | Chạy trên supported JDK, giữ toolchain target riêng. |
-| Đọc `options.release=11` và kết luận Daemon là 11 | Target bytecode khác runtime Gradle. | Kiểm --version/Daemon separately. |
-| Plugin không có version trong build.gradle | Version đến từ pluginManagement/catalog, core plugin hoặc included build. | Truy vết all sources. |
-| Root `apply false` bị tính là root applied plugin | Declaration không đồng nghĩa apply. | Phân biệt requested/available và applied. |
-| `buildEnvironment` báo không có dependencies | Chỉ phản ánh buildscript classpath. | Kiểm plugins DSL riêng và project configurations. |
-| `dependencies` bị dùng để tìm plugin IDs | Đây chủ yếu là dependency graph report. | Truy vết plugin declarations/markers/build logic. |
-| Core `application` bị ghi version 1.0.0 | 1.0.0 là project version. | Core plugin follows Gradle release. |
-| Test chỉ chạy `help` nên không thấy warning ở custom task | Task action chưa chạy. | Chạy targeted workflow/CI tasks. |
-| `--dry-run` PASS nhưng compile/test thật fail | Dry-run không execute actions. | Chạy thực trên môi trường an toàn. |
-| grep không thấy plugin version | Multiline/alias/dynamic resolution/init script/untracked files. | Tìm scoped files và resolve policy; không suy đoán. |
-| Source tìm thấy `org.gradle.internal` | API nội bộ, có thể không ổn định. | Xem source/release notes và migrate public API khi có thể. |
-| Plugin bên thứ ba dùng internal API mà repo không thấy | Plugin source nằm trong artifact. | Kiểm vendor release notes/build tests/deprecation logs. |
-| CI khác local | Wrapper override, Daemon JVM/IDE JDK, toolchain/mirror/CI flags. | So inventory theo environment. |
-| Không có thông tin compiler JDK chính xác | Chỉ nhìn JAVA_HOME/javaToolchains. | Kiểm JavaCompile.javaCompiler và toolchain selection. |
-| Inventory chụp cả passwords từ gradle.properties | Đọc/ghi raw secrets vào báo cáo. | Redact paths/tokens/credentials, chỉ ghi key/status. |
-| Một “plugin version” khác Maven artifact version | Plugin marker mapping dẫn tới implementation artifact. | Ghi cả ID/requested version và implementation/resolution. |
+| `gradle --version` differs from `./gradlew --version` | Global installation differs from project Wrapper. | Record both; use Wrapper as the baseline. |
+| `java -version` is 21 but Gradle uses 17 | Daemon criteria, `org.gradle.java.home`, or IDE setting. | Inspect Daemon JVM config/output. |
+| `javaToolchains` lists 3 JDKs | Command lists available installations. | Identify the selected compiler/launcher of the task. |
+| Gradle 9.x fails before configuration on JDK 11 | Gradle Daemon requires JVM 17+. | Run on a supported JDK; keep toolchain target separate. |
+| Reading `options.release=11` and concluding Daemon is 11 | Target bytecode differs from Gradle runtime. | Inspect `--version`/Daemon separately. |
+| Plugin has no version in `build.gradle` | Version comes from `pluginManagement`/catalog, core plugin, or included build. | Trace all sources. |
+| Root `apply false` counted as root-applied plugin | Declaration does not mean applied. | Distinguish requested/available from applied. |
+| `buildEnvironment` reports no dependencies | Reflects only buildscript classpath. | Inspect `plugins` DSL and project configurations separately. |
+| `dependencies` used to find plugin IDs | Primarily a dependency graph report. | Trace plugin declarations/markers/build logic. |
+| Core `application` recorded as version 1.0.0 | 1.0.0 is the project version. | Core plugins follow the Gradle release. |
+| Tests only ran `help` so custom task warnings were missed | Task actions never executed. | Run targeted workflow/CI tasks. |
+| `--dry-run` PASSES but real compile/test fails | Dry-run does not execute actions. | Run for real in a safe environment. |
+| `grep` misses a plugin version | Multiline/alias/dynamic resolution/init script/untracked files. | Search scoped files and resolution policy; do not guess. |
+| Source search finds `org.gradle.internal` | Internal API, potentially unstable. | Check source/release notes and migrate to public API where possible. |
+| Third-party plugin uses internal API not visible in repo | Plugin source resides inside the artifact. | Check vendor release notes, build tests, and deprecation logs. |
+| CI differs from local | Wrapper override, Daemon JVM/IDE JDK, toolchain/mirror/CI flags. | Compare inventory per environment. |
+| Missing exact compiler JDK info | Looking only at `JAVA_HOME`/`javaToolchains`. | Inspect `JavaCompile.javaCompiler` and toolchain selection. |
+| Inventory captures passwords from `gradle.properties` | Reading/writing raw secrets into reports. | Redact paths/tokens/credentials; record only key/status. |
+| A “plugin version” differs from the Maven artifact version | Plugin marker mapping points to implementation artifact. | Record both ID/requested version and implementation/resolution. |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài 1 — Gradle version:** một terminal báo global Gradle 8.x nhưng Wrapper properties pin 9.9.0. Khi CI gọi `./gradlew`, version nào là baseline? **Wrapper 9.9.0**, cần xác nhận qua `./gradlew --version`.
+**Exercise 1 — Gradle version:** a terminal prints global Gradle 8.x, while Wrapper properties pin 9.9.0. When CI invokes `./gradlew`, which version is the baseline? **Wrapper 9.9.0**, confirmed via `./gradlew --version`.
 
-**Bài 2 — JVM:** `java -version` báo 21, `gradle-daemon-jvm.properties` yêu cầu 17. Có được ghi “Gradle Daemon=21” chỉ từ shell không? **Không**, phải xem Daemon criteria và actual JVM.
+**Exercise 2 — JVM:** `java -version` prints 21, while `gradle-daemon-jvm.properties` requests 17. Can you record “Gradle Daemon=21” solely from the shell? **No**, inspect Daemon criteria and actual JVM.
 
-**Bài 3 — Compiler:** `java.toolchain.languageVersion=17` nhưng `options.release=11`. Sự khác nhau? **JDK 17 compiler, Java 11 bytecode/API target** (nếu Gradle/JDK supports).
+**Exercise 3 — Compiler:** `java.toolchain.languageVersion=17` while `options.release=11`. What is the difference? **JDK 17 compiler targeting Java 11 bytecode/API** (if supported by Gradle/JDK).
 
-**Bài 4 — JVM vs classfile:** một class có major version 61. Nó chứng minh Java target 17, nhưng có chứng minh đã dùng Java 17 compiler vendor cụ thể không? **Không**.
+**Exercise 4 — JVM vs classfile:** a class has major version 61. It proves a Java 17 target, but does it prove a specific Java 17 compiler vendor was used? **No**.
 
-**Bài 5 — Core plugin:** `plugins { id 'application' }`. Cần ghi external version của application plugin không? **Không**, core plugin bundled with Gradle.
+**Exercise 5 — Core plugin:** `plugins { id 'application' }`. Should you record an external version for `application`? **No**, it is a core plugin bundled with Gradle.
 
-**Bài 6 — Plugin alias:** `plugins { alias(libs.plugins.quality) }`. Version ở đâu? **Version catalog hoặc imported catalog definition**.
+**Exercise 6 — Plugin alias:** `plugins { alias(libs.plugins.quality) }`. Where is the version? **In the version catalog or an imported catalog definition**.
 
-**Bài 7 — apply false:** Root có `id 'org.example.code-quality' version '1.2.3' apply false`. Có chứng minh plugin applied vào root không? **Không**.
+**Exercise 7 — `apply false`:** Root has `id 'org.example.code-quality' version '1.2.3' apply false`. Does that prove the plugin is applied to the root? **No**.
 
-**Bài 8 — buildEnvironment:** Report trống nhưng repo dùng `plugins { id 'application' }`. Có mâu thuẫn không? **Không**; buildscript classpath khác plugins DSL/core plugins.
+**Exercise 8 — `buildEnvironment`:** The report is empty even though the repo uses `plugins { id 'application' }`. Is that a contradiction? **No**; the buildscript classpath differs from `plugins` DSL/core plugins.
 
-**Bài 9 — Legacy plugin:** `apply plugin: 'org.example.code-quality'` không có version. Tìm tiếp ở đâu? **buildscript classpath/pluginManagement/init/convention context**.
+**Exercise 9 — Legacy plugin:** `apply plugin: 'org.example.code-quality'` has no version. Where else do you look? **`buildscript` classpath, `pluginManagement`, init scripts, or convention context**.
 
-**Bài 10 — Included build:** Settings có `pluginManagement { includeBuild('build-logic') }`. Điều gì cần kiểm kê thêm? **Gradle/plugin version, compiler target và build APIs của build-logic**.
+**Exercise 10 — Included build:** Settings has `pluginManagement { includeBuild('build-logic') }`. What else must be inventoried? **Gradle/plugin versions, compiler target, and build APIs of `build-logic`**.
 
-**Bài 11 — Deprecated API:** `--warning-mode=all help` không có warnings. Có đủ kết luận không deprecated APIs nào trong custom task actions không? **Không**; chạy relevant tasks.
+**Exercise 11 — Deprecated API:** `--warning-mode=all help` shows no warnings. Is that enough to conclude no deprecated APIs exist in custom task actions? **No**; run the relevant tasks.
 
-**Bài 12 — Eager API:** `tasks.create` có thể gây eager configuration. Có luôn là lỗi compile/deprecated không? **Không mặc định**; đánh giá task avoidance và version cụ thể.
+**Exercise 12 — Eager API:** `tasks.create` can cause eager configuration. Is it always a compile/deprecation error? **Not by default**; evaluate task configuration avoidance and the specific version.
 
-**Bài 13 — Internal API:** code import `org.gradle.internal.X`. Điều gì cần làm? **Xác định public alternative, plugin origin và target Gradle compatibility**.
+**Exercise 13 — Internal API:** code imports `org.gradle.internal.X`. What must be done? **Identify a public alternative, plugin origin, and target Gradle compatibility**.
 
-**Bài 14 — Dependency graph:** muốn biết vì sao `commons-lang3` resolved version 3.17.0, dùng gì? **dependencyInsight** trên đúng configuration.
+**Exercise 14 — Dependency graph:** to know why `commons-lang3` resolved to version 3.17.0, what do you use? **`dependencyInsight`** on the appropriate configuration.
 
-**Bài 15 — Test engine:** JUnit API có version từ BOM nhưng `test` không chạy. Có thể do đâu? **Junit Platform/engine/runtime classpath/test task config**, không nhất thiết Gradle Wrapper version.
+**Exercise 15 — Test engine:** JUnit API has a version from the BOM, yet `test` does not run. Where might the issue lie? **JUnit Platform/engine/runtime classpath or test task config**, not necessarily the Gradle Wrapper version.
 
-**Bài 16 — CI:** local uses Wrapper/JDK 21, CI overrides Gradle JVM to 17. Trong inventory ghi gì? **Hai environments có bằng chứng khác nhau**.
+**Exercise 16 — CI:** local uses Wrapper/JDK 21, CI overrides Gradle JVM to 17. What do you record in the inventory? **Two environments with separate evidence**.
 
-**Bài 17 — Plugin marker:** plugin ID khác implementation module name. Có bug không? **Không nhất thiết**, marker artifact có thể map ID/version tới implementation coordinates khác.
+**Exercise 17 — Plugin marker:** plugin ID differs from the implementation module name. Is that a bug? **Not necessarily**; a marker artifact can map ID/version to different implementation coordinates.
 
-**Bài 18 — --dry-run:** `./gradlew build --dry-run` PASS có chứng minh tests PASS không? **Không**, task actions không chạy.
+**Exercise 18 — `--dry-run`:** does `./gradlew build --dry-run` PASS prove tests PASS? **No**, task actions do not execute.
 
-**Bài 19 — Security:** Có nên chạy `./gradlew help` trên repo chưa kiểm Wrapper với CI secrets để chỉ kiểm kê không? **Không**, build logic có thể execute code.
+**Exercise 19 — Security:** should you run `./gradlew help` on a repo with an unverified Wrapper and CI secrets just to inventory it? **No**, build logic can execute arbitrary code.
 
-**Bài 20 — Migration:** trước khi đổi Wrapper, cần tối thiểu những bằng chứng gì? **Current Gradle/JDK/IDE/CI versions, plugin IDs/versions/origins, build APIs/deprecations, baseline test/CI outputs và target compatibility matrix**.
+**Exercise 20 — Migration:** before changing the Wrapper, what minimum evidence is needed? **Current Gradle/JDK/IDE/CI versions, plugin IDs/versions/origins, build APIs/deprecations, baseline test/CI outputs, and the target compatibility matrix**.
 
-### Tự kiểm tra nhanh
+### Quick Self-Check
 
-1. **Gradle release nằm ở đâu?** Wrapper `distributionUrl`.
-2. **Lệnh version chuẩn?** `./gradlew --version`.
-3. **Global Gradle luôn bằng Wrapper?** Không.
-4. **Gradle 9.x Daemon cần Java tối thiểu?** 17.
-5. **JAVA_HOME chứng minh compiler JDK?** Không.
-6. **Gradle Daemon criteria ưu tiên JAVA_HOME?** Có khi được cấu hình.
-7. **Liệt kê detected JDKs?** `javaToolchains`.
-8. **Detected toolchains đồng nghĩa selected compiler?** Không.
-9. **`options.release` chọn JDK binary?** Không.
-10. **Core application plugin có external version?** Không.
-11. **Version catalog lưu aliases gì?** Libraries/plugins/versions/bundles.
-12. **apply false nghĩa applied?** Không.
-13. **buildEnvironment liệt kê mọi plugins DSL?** Không.
-14. **dependencies là plugin inventory tool hoàn chỉnh?** Không.
-15. **plugin marker có thể khác implementation module?** Có.
-16. **help chạy task actions?** Không phải mọi task action.
-17. **--dry-run xác minh test results?** Không.
-18. **--warning-mode=all dùng làm gì?** Show deprecation warnings.
-19. **org.gradle.internal ổn định public API?** Không.
-20. **Migration phải validate CI/IDE?** Có.
+1. **Where is the Gradle release specified?** Wrapper `distributionUrl`.
+2. **Standard version command?** `./gradlew --version`.
+3. **Does global Gradle always match the Wrapper?** No.
+4. **Minimum Java required for Gradle 9.x Daemon?** 17.
+5. **Does `JAVA_HOME` prove the compiler JDK?** No.
+6. **Do Gradle Daemon criteria take precedence over `JAVA_HOME`?** Yes, when configured.
+7. **Command to list detected JDKs?** `javaToolchains`.
+8. **Do detected toolchains equal the selected compiler?** No.
+9. **Does `options.release` pick the JDK binary?** No.
+10. **Does the core `application` plugin have an external version?** No.
+11. **What aliases do version catalogs store?** Libraries, plugins, versions, bundles.
+12. **Does `apply false` mean applied?** No.
+13. **Does `buildEnvironment` list all `plugins` DSL plugins?** No.
+14. **Is `dependencies` a complete plugin inventory tool?** No.
+15. **Can a plugin marker differ from the implementation module?** Yes.
+16. **Does `help` run all task actions?** Not all task actions.
+17. **Does `--dry-run` verify test results?** No.
+18. **What is `--warning-mode=all` used for?** Showing deprecation warnings.
+19. **Is `org.gradle.internal` a stable public API?** No.
+20. **Must a migration validate CI/IDE?** Yes.
 
-## 16. Tài liệu chính thức để đối chiếu
+## 16. Official References
 
-- **Gradle Wrapper:** nguồn distribution version, scripts/JAR, checksum, cách upgrade: https://docs.gradle.org/current/userguide/gradle_wrapper.html
-- **Gradle Compatibility Matrix:** Gradle JVM, Java toolchains và hỗ trợ Gradle releases: https://docs.gradle.org/current/userguide/compatibility.html
+- **Gradle Wrapper:** distribution version source, scripts/JAR, checksums, how to upgrade: https://docs.gradle.org/current/userguide/gradle_wrapper.html
+- **Gradle Compatibility Matrix:** Gradle JVM, Java toolchains, and Gradle release support: https://docs.gradle.org/current/userguide/compatibility.html
 - **Gradle Daemon:** client vs daemon, criteria, `org.gradle.java.home`, `updateDaemonJvm`: https://docs.gradle.org/current/userguide/gradle_daemon.html
 - **Gradle Toolchains:** toolchain compiler/launcher, `javaToolchains`, `--release`: https://docs.gradle.org/current/userguide/toolchains.html
-- **Gradle Build Environment:** gradle.properties, JAVA_HOME, configuration precedence: https://docs.gradle.org/current/userguide/build_environment.html
+- **Gradle Build Environment:** `gradle.properties`, `JAVA_HOME`, configuration precedence: https://docs.gradle.org/current/userguide/build_environment.html
 - **Gradle Plugin Management:** core/external IDs, plugin marker artifacts, repositories: https://docs.gradle.org/current/userguide/plugins_intermediate.html
-- **Gradle Version Catalogs:** aliases, declared versions và imported catalogs: https://docs.gradle.org/current/userguide/version_catalogs.html
-- **Gradle Multi-Project:** project hierarchy/boundary: https://docs.gradle.org/current/userguide/multi_project_builds.html
-- **Gradle Composite Builds:** included builds và plugin development builds: https://docs.gradle.org/current/userguide/composite_builds.html
+- **Gradle Version Catalogs:** aliases, declared versions, and imported catalogs: https://docs.gradle.org/current/userguide/version_catalogs.html
+- **Gradle Multi-Project:** project hierarchy/boundaries: https://docs.gradle.org/current/userguide/multi_project_builds.html
+- **Gradle Composite Builds:** included builds and plugin development builds: https://docs.gradle.org/current/userguide/composite_builds.html
 - **Gradle Viewing Dependencies:** `dependencies`, `dependencyInsight`: https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html
 - **Gradle Command-Line Interface:** `--warning-mode=all`, `--dry-run`, task reports: https://docs.gradle.org/current/userguide/command_line_interface.html
 - **Gradle 9 Upgrade Guide:** Gradle API removals/deprecations, migration steps: https://docs.gradle.org/current/userguide/upgrading_major_version_9.html
@@ -897,4 +897,4 @@ Chỉ tuyên bố migration hoàn tất khi **runtime versions, plugin declarati
 - **Gradle Plugin Development:** task API/validation and Java plugin development: https://docs.gradle.org/current/userguide/javaGradle_plugin.html
 - **Java 17 class-file major versions:** Java Virtual Machine Specification: https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html
 
-**Kết luận:** Để nâng cấp Gradle an toàn, hãy **kiểm kê bản Wrapper thật**, **tách Gradle Daemon JVM khỏi Java compiler/test toolchains và bytecode target**, **truy vết plugin ID/version qua settings, catalogs, legacy classpaths và included builds**, rồi **kiểm kê Gradle build APIs và deprecation warnings theo các tasks được chạy thật**. Ghi requested/declared và observed/resolved riêng, gắn bằng chứng vào một compatibility matrix, giữ nguyên baseline và chỉ chọn target upgrade sau khi hiểu mọi dependency/build-logic boundary.
+**Conclusion:** To upgrade Gradle safely, **inventory the actual Wrapper**, **separate the Gradle Daemon JVM from Java compiler/test toolchains and bytecode targets**, **trace plugin IDs/versions across settings, catalogs, legacy classpaths, and included builds**, and **inventory Gradle build APIs and deprecation warnings across actually executed tasks**. Record requested/declared and observed/resolved separately, tie evidence to a compatibility matrix, preserve the baseline, and choose the upgrade target only after understanding every dependency and build-logic boundary.

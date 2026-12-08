@@ -1,56 +1,56 @@
-# Kiểm thử Trusted Types
+# Testing Trusted Types
 
-> **Chương:** Trusted Types  
-> **Chủ đề:** Kiểm thử Trusted Types  
-> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly. Thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Trusted Types  
+> **Topic:** Testing Trusted Types  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyzing security boundaries between the browser, origin, cookies, and web applications to understand Same-Origin Policy, CORS, and isolation mechanisms. Practicing XSS, CSRF, and clickjacking defenses using CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Trusted Types bảo vệ các DOM injection sink như `innerHTML` bằng cách nào.
-2. Phân biệt `TrustedHTML`, `TrustedScript` và `TrustedScriptURL`.
-3. Kiểm tra policy được tạo, được CSP cho phép và xử lý dữ liệu không tin cậy đúng cách.
-4. Triển khai theo từng giai đoạn: kiểm kê sink, Report-Only, sửa code và enforce.
-5. Phát hiện default policy quá rộng, policy bypass, policy trùng tên và thư viện bên thứ ba chưa tương thích.
-6. Kiểm chứng hành vi trong browser và đọc CSP violation report để đánh giá kết quả triển khai.
+1. Explain how Trusted Types protects DOM injection sinks such as `innerHTML`.
+2. Distinguish `TrustedHTML`, `TrustedScript`, and `TrustedScriptURL`.
+3. Verify that policies are created, permitted by CSP, and handle untrusted data properly.
+4. Roll out in stages: sink inventory, Report-Only, code fixes, and enforcement.
+5. Detect overly broad default policies, policy bypasses, duplicate policy names, and incompatible third-party libraries.
+6. Verify behavior in the browser and read CSP violation reports to assess deployment outcomes.
 
-## 1. Trusted Types giải quyết vấn đề gì?
+## 1. What Problem Does Trusted Types Solve?
 
-Nhiều lỗ hổng DOM-based XSS xuất hiện khi JavaScript đưa chuỗi không tin cậy vào một API có thể được browser phân tích thành HTML, JavaScript hoặc URL script. Ví dụ:
+Many DOM-based XSS vulnerabilities arise when JavaScript passes an untrusted string into an API that the browser can parse as HTML, JavaScript, or a script URL. Example:
 
 ```js
 const value = new URLSearchParams(location.search).get('message') || '';
 document.querySelector('#result').innerHTML = value;
 ```
 
-Nếu `value` chứa markup hoặc event handler, `innerHTML` có thể tạo DOM ngoài ý muốn. Việc kiểm tra chuỗi bằng vài biểu thức chính quy không đủ để bảo đảm an toàn cho mọi cấu trúc HTML.
+If `value` contains markup or event handlers, `innerHTML` can create unintended DOM nodes. Validating strings with a few regular expressions is insufficient to guarantee safety across all HTML constructs.
 
-**Trusted Types** là một cơ chế của browser giúp kiểm soát những sink nhạy cảm này. Khi ứng dụng bật CSP directive:
+**Trusted Types** is a browser mechanism that helps control these sensitive sinks. When an application enables the CSP directive:
 
 ```http
 Content-Security-Policy: require-trusted-types-for 'script'
 ```
 
-Các sink được hỗ trợ sẽ yêu cầu giá trị có kiểu Trusted Types tương ứng thay vì chấp nhận chuỗi tùy ý. Ứng dụng phải tạo giá trị qua một `TrustedTypePolicy` có tên rõ ràng và xử lý dữ liệu trước khi chuyển nó vào sink.
+Supported sinks require values of the corresponding Trusted Types type rather than accepting arbitrary strings. The application must produce values through a clearly named `TrustedTypePolicy` and process the data before passing it into the sink.
 
-Trusted Types tạo một ranh giới kiểm soát trong code: nơi nào tạo HTML/script/URL script phải đi qua policy được ứng dụng cho phép. Cơ chế này giúp phát hiện và hạn chế việc vô tình đưa chuỗi không tin cậy vào sink nguy hiểm.
+Trusted Types establishes a control boundary in code: any place creating HTML/scripts/script URLs must pass through a policy permitted by the application. This mechanism helps detect and limit accidental placement of untrusted strings into dangerous sinks.
 
-**Trusted Types không tự sanitize dữ liệu.** Policy do ứng dụng viết quyết định nội dung được chấp nhận. Nếu policy trả nguyên chuỗi không tin cậy, ứng dụng vẫn có thể có XSS dù sink nhận một đối tượng `TrustedHTML`.
+**Trusted Types does not sanitize data on its own.** Policies written by the application decide which content is accepted. If a policy returns an untrusted string verbatim, the application can still have XSS even though the sink receives a `TrustedHTML` object.
 
-## 2. Ba kiểu dữ liệu Trusted Types
+## 2. Three Trusted Types Data Types
 
-| Kiểu | Dùng cho | Ví dụ sink tiêu biểu |
+| Type | Used For | Typical Sink Examples |
 |---|---|---|
-| `TrustedHTML` | Markup HTML đã được policy xử lý | `innerHTML`, `outerHTML`, `insertAdjacentHTML` |
-| `TrustedScript` | Script được tạo có kiểm soát | Một số sink nhận script như `eval` hoặc script text |
-| `TrustedScriptURL` | URL dùng để tải script | `HTMLScriptElement.src` |
+| `TrustedHTML` | HTML markup processed by a policy | `innerHTML`, `outerHTML`, `insertAdjacentHTML` |
+| `TrustedScript` | Script generated under control | Certain script-accepting sinks such as `eval` or script text |
+| `TrustedScriptURL` | URL used to load scripts | `HTMLScriptElement.src` |
 
-Đây là các kiểu khác nhau, không thể thay thế tùy ý cho nhau. Một giá trị `TrustedHTML` không phải là `TrustedScriptURL`; policy cho HTML không nên được dùng để cấp quyền tải script.
+These are distinct types and cannot be substituted arbitrarily for one another. A `TrustedHTML` value is not a `TrustedScriptURL`; an HTML policy should not be used to authorize script loading.
 
 ### 2.1. TrustedHTML
 
-`TrustedHTML` biểu diễn HTML mà ứng dụng đã đưa qua policy:
+`TrustedHTML` represents HTML that the application has passed through a policy:
 
 ```js
 const htmlPolicy = trustedTypes.createPolicy('app-html', {
@@ -62,9 +62,9 @@ const htmlPolicy = trustedTypes.createPolicy('app-html', {
 target.innerHTML = htmlPolicy.createHTML(untrustedMarkup);
 ```
 
-`sanitizeWithApprovedLibrary` ở đây đại diện cho một sanitizer HTML đã được lựa chọn, cấu hình allowlist và kiểm thử. Trusted Types không cung cấp sẵn hàm sanitize HTML và không tự loại bỏ thẻ hoặc thuộc tính nguy hiểm.
+`sanitizeWithApprovedLibrary` here represents an HTML sanitizer that has been selected, configured with an allowlist, and tested. Trusted Types does not provide a built-in HTML sanitization function and does not automatically strip dangerous tags or attributes.
 
-Nếu ứng dụng chỉ cần hiển thị văn bản, không cần tạo HTML. Dùng `textContent` sẽ đơn giản hơn:
+If the application only needs to display plain text, there is no need to create HTML. Using `textContent` is simpler:
 
 ```js
 target.textContent = untrustedText;
@@ -72,7 +72,7 @@ target.textContent = untrustedText;
 
 ### 2.2. TrustedScriptURL
 
-`TrustedScriptURL` dành cho URL được dùng để tải script. Policy nên giới hạn chính xác nguồn script:
+`TrustedScriptURL` is for URLs used to load scripts. Policies should strictly limit script sources:
 
 ```js
 const allowedScriptPaths = new Set(['/assets/app.js']);
@@ -82,7 +82,7 @@ const scriptUrlPolicy = trustedTypes.createPolicy('app-script-url', {
     const url = new URL(input, location.origin);
     if (url.origin !== location.origin ||
         !allowedScriptPaths.has(url.pathname)) {
-      throw new TypeError('Script URL không được cho phép');
+      throw new TypeError('Script URL is not allowed');
     }
     return url.href;
   },
@@ -93,17 +93,17 @@ script.src = scriptUrlPolicy.createScriptURL('/assets/app.js');
 document.head.append(script);
 ```
 
-Không tạo policy trả lại URL bất kỳ do người dùng cung cấp. `TrustedScriptURL` là một quyết định tin cậy về nguồn mã sẽ được tải; hãy dùng allowlist hẹp và CSP `script-src` làm lớp kiểm soát bổ sung.
+Do not create a policy that returns arbitrary user-supplied URLs. `TrustedScriptURL` is a trust decision regarding which code source will be loaded; use a narrow allowlist and CSP `script-src` as an additional control layer.
 
 ### 2.3. TrustedScript
 
-`TrustedScript` dành cho một số sink nhận JavaScript dưới dạng chuỗi. Trong ứng dụng thông thường, nên tránh tạo mã JavaScript từ dữ liệu động và loại bỏ các API như `eval()` hoặc `Function()` nếu không có yêu cầu thiết kế rất rõ.
+`TrustedScript` is for certain sinks that accept JavaScript as a string. In typical applications, avoid generating JavaScript code from dynamic data and eliminate APIs such as `eval()` or `Function()` unless there is a very explicit design requirement.
 
-Trusted Types không biến việc thực thi code động thành một thực hành an toàn. Nếu bắt buộc dùng, policy phải chỉ tạo script từ logic cố định do ứng dụng kiểm soát; không chuyển input người dùng thành script đáng tin cậy.
+Trusted Types does not turn dynamic code execution into a safe practice. If strictly required, the policy must generate scripts only from fixed logic controlled by the application; never convert user input into trusted scripts.
 
-## 3. Policy là ranh giới tin cậy của ứng dụng
+## 3. Policies Are the Application's Trust Boundary
 
-Policy được tạo qua `trustedTypes.createPolicy(name, rules)`:
+Policies are created via `trustedTypes.createPolicy(name, rules)`:
 
 ```js
 const policy = trustedTypes.createPolicy('app-html', {
@@ -116,22 +116,22 @@ const policy = trustedTypes.createPolicy('app-html', {
 });
 ```
 
-Các hàm `createHTML`, `createScript` và `createScriptURL` là nơi ứng dụng xác định cách chuyển dữ liệu đầu vào thành giá trị Trusted Types. Không phải policy nào cũng cần cả ba hàm; chỉ định nghĩa những loại ứng dụng thực sự dùng.
+`createHTML`, `createScript`, and `createScriptURL` are where the application defines how input data is converted into Trusted Types values. Not every policy needs all three functions; define only the types the application actually uses.
 
-Một policy tốt cần:
+A good policy should:
 
-- Có tên mô tả mục đích, ví dụ `app-html` hoặc `app-script-url`.
-- Chỉ tạo kiểu mà policy sở hữu; không dùng một policy tổng quát cho mọi sink.
-- Xử lý dữ liệu bằng sanitizer hoặc allowlist phù hợp với loại dữ liệu.
-- Từ chối đầu vào không hợp lệ thay vì tự đoán ý định.
-- Có unit test và browser test cho các trường hợp hợp lệ/không hợp lệ.
-- Hạn chế số nơi trong code được phép gọi `createPolicy`.
+- Have a name describing its purpose, such as `app-html` or `app-script-url`.
+- Create only the types it owns; avoid using one generic policy for all sinks.
+- Process data using a sanitizer or allowlist appropriate to the data type.
+- Reject invalid input rather than guessing intent.
+- Have unit tests and browser tests for valid/invalid cases.
+- Limit how many places in the codebase are allowed to call `createPolicy`.
 
-Mặc định, browser không cho tạo nhiều policy trùng tên trong cùng document. Nếu CSP chủ động cho phép từ khóa `'allow-duplicates'` trong directive `trusted-types`, giới hạn này có thể được nới lỏng; tránh bật ngoại lệ đó nếu không có nhu cầu tương thích cụ thể. Kiểm thử nên xác minh policy name chỉ được khởi tạo tại module dự kiến và không bị thư viện khác chiếm trước.
+By default, browsers disallow creating multiple policies with the same name in the same document. If CSP explicitly permits the `'allow-duplicates'` keyword in the `trusted-types` directive, that restriction can be relaxed; avoid enabling that exception unless there is a specific compatibility need. Testing should verify that policy names are initialized only in the intended module and are not claimed first by another library.
 
-### 3.1. Trusted Types không phải sanitizer
+### 3.1. Trusted Types Is Not a Sanitizer
 
-Đoạn sau vẫn nguy hiểm:
+The following remains dangerous:
 
 ```js
 const unsafePolicy = trustedTypes.createPolicy('unsafe-html', {
@@ -143,36 +143,21 @@ const unsafePolicy = trustedTypes.createPolicy('unsafe-html', {
 target.innerHTML = unsafePolicy.createHTML(untrustedInput);
 ```
 
-Sink không còn nhận chuỗi thô, nhưng policy đã cấp nhãn tin cậy cho nội dung không được làm sạch. Đây là lỗi thiết kế policy. Trong review, cần đọc implementation của từng policy, không chỉ tìm xem ứng dụng có gọi `createPolicy` hay không.
+The sink no longer receives a raw string, yet the policy granted a trusted label to uncleaned content. This is a policy design flaw. During reviews, read the implementation of every policy rather than merely checking whether the application calls `createPolicy`.
 
-### 3.2. Tách policy theo mục đích
+### 3.2. Separating Policies by Purpose
 
-Không nên có một policy `default` hoặc `app` làm mọi việc:
+Do not have a `default` or `app` policy that handles everything:
 
-- Policy HTML có thể sanitize rich text theo allowlist phần tử và thuộc tính.
-- Policy URL script chỉ chấp nhận đường dẫn asset cố định.
-- Policy script, nếu thực sự cần, chỉ tạo code cố định do ứng dụng sở hữu.
+- An HTML policy can sanitize rich text against an element and attribute allowlist.
+- A script URL policy accepts only fixed asset paths.
+- A script policy, if truly needed, produces only fixed application-owned code.
 
-Tách policy giúp reviewer biết vì sao một giá trị được tin cậy và giảm khả năng một hàm tiện ích rộng cấp quyền quá mức.
+Separating policies helps reviewers understand why a value is trusted and reduces the risk of a broad utility function over-granting privilege.
 
-## 4. CSP điều khiển Trusted Types
+## 4. CSP Controls Trusted Types
 
-Hai CSP directive quan trọng:
-
-```http
-Content-Security-Policy:
-  require-trusted-types-for 'script';
-  trusted-types app-html app-script-url;
-```
-
-- `require-trusted-types-for 'script'` bật kiểm tra Trusted Types cho các injection sink được browser hỗ trợ.
-- `trusted-types app-html app-script-url` giới hạn tên policy được phép tạo trong document.
-
-Nếu không khai báo `trusted-types`, chính sách không giới hạn tên policy bởi directive này. Trong production, nên liệt kê chính xác policy name cần thiết. Có thể dùng `trusted-types 'none'` khi muốn cấm tạo policy, nhưng khi đó ứng dụng không thể tạo các giá trị Trusted Types qua policy.
-
-### 4.1. Enforce và Report-Only
-
-**Enforce** chặn việc đưa chuỗi không phải Trusted Types vào sink được bảo vệ:
+Two important CSP directives:
 
 ```http
 Content-Security-Policy:
@@ -180,7 +165,22 @@ Content-Security-Policy:
   trusted-types app-html app-script-url;
 ```
 
-**Report-Only** ghi nhận vi phạm nhưng không chặn thao tác:
+- `require-trusted-types-for 'script'` enables Trusted Types checks for browser-supported injection sinks.
+- `trusted-types app-html app-script-url` restricts which policy names are permitted to be created in the document.
+
+If `trusted-types` is not declared, policy names are not restricted by this directive. In production, list the exact required policy names. `trusted-types 'none'` can be used when forbidding policy creation, though the application then cannot create Trusted Types values via policies.
+
+### 4.1. Enforce and Report-Only
+
+**Enforce** blocks passing non-Trusted-Types strings into protected sinks:
+
+```http
+Content-Security-Policy:
+  require-trusted-types-for 'script';
+  trusted-types app-html app-script-url;
+```
+
+**Report-Only** logs violations without blocking operations:
 
 ```http
 Content-Security-Policy-Report-Only:
@@ -189,13 +189,13 @@ Content-Security-Policy-Report-Only:
   report-uri /csp-report;
 ```
 
-Report-Only phù hợp để kiểm kê sink và tìm code path chưa được migrate trước khi bật enforcement. Nó không phải chế độ bảo vệ cuối cùng: request và thao tác DOM vi phạm vẫn có thể tiếp tục.
+Report-Only is suitable for inventorying sinks and finding unmigrated code paths before enabling enforcement. It is not the final protection mode: violating requests and DOM operations can still proceed.
 
-### 4.2. Default policy
+### 4.2. Default Policy
 
-Một policy tên `default` có hành vi đặc biệt: khi code truyền chuỗi thường vào một sink được bảo vệ, browser có thể gọi default policy để chuyển chuỗi đó thành Trusted Types. Nếu dùng policy này, tên `default` cũng phải được CSP cho phép trong directive `trusted-types`. Cơ chế này hữu ích trong một số giai đoạn migrate, nhưng cũng có thể che giấu những call site chưa được sửa.
+A policy named `default` has special behavior: when code passes a plain string to a protected sink, the browser can invoke the default policy to convert that string into Trusted Types. If this policy is used, the name `default` must also be allowed by CSP in the `trusted-types` directive. This mechanism helps during certain migration stages, yet can also mask unfixed call sites.
 
-Tránh default policy kiểu:
+Avoid default policies like:
 
 ```js
 trustedTypes.createPolicy('default', {
@@ -205,120 +205,120 @@ trustedTypes.createPolicy('default', {
 });
 ```
 
-Policy trên biến mọi chuỗi thành HTML được tin cậy mà không xử lý gì. Nó làm mất mục tiêu của Trusted Types. Nếu cần default policy tạm thời, policy phải áp dụng xử lý an toàn, ghi nhận call site và có kế hoạch loại bỏ sau migration.
+The policy above turns every string into trusted HTML without any processing. It defeats the purpose of Trusted Types. If a temporary default policy is needed, it must apply safe processing, log call sites, and have a post-migration removal plan.
 
-### 4.3. CSP cần được gửi từ server
+### 4.3. CSP Should Be Sent from the Server
 
-Trong production, phát CSP dưới dạng HTTP response header để áp dụng nhất quán cho document. Không dựa vào một thẻ meta được chèn muộn trong HTML để thay thế header cho toàn bộ policy. Khi có nhiều CSP policy cùng áp dụng, browser kết hợp chúng theo hướng giới hạn hơn; thêm một policy không nới lỏng policy đang có.
+In production, serve CSP as an HTTP response header so it applies consistently to the document. Do not rely on a late-inserted meta tag in HTML to substitute for the full policy header. When multiple CSP policies apply simultaneously, browsers combine them in the more restrictive direction; adding a policy does not loosen an existing one.
 
-## 5. Quy trình kiểm thử Trusted Types
+## 5. Trusted Types Testing Workflow
 
-Kiểm thử nên diễn ra theo từng giai đoạn. Mục tiêu là tìm đủ sink và policy chưa phù hợp trước khi bật enforcement rộng.
+Testing should proceed in stages. The goal is to find all sinks and unsuitable policies before enabling broad enforcement.
 
-### Bước 1 — Kiểm kê injection sink
+### Step 1 — Inventory Injection Sinks
 
-Tìm trong source code và dependency các API có thể đưa dữ liệu vào parser hoặc script:
+Search source code and dependencies for APIs that can feed data into parsers or scripts:
 
 - HTML: `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`.
-- Fragment/parser: `Range.createContextualFragment`, `DOMParser.parseFromString` với MIME type HTML ở browser hỗ trợ.
-- Script: `eval`, `Function` và các sink nhận script string.
-- Script URL: `HTMLScriptElement.src` và các API tải script động.
-- Framework wrapper hoặc helper có thể gọi những API trên ở bên trong.
+- Fragment/parser: `Range.createContextualFragment`, `DOMParser.parseFromString` with an HTML MIME type in supporting browsers.
+- Script: `eval`, `Function`, and sinks accepting script strings.
+- Script URL: `HTMLScriptElement.src` and dynamic script-loading APIs.
+- Framework wrappers or helpers that may call those APIs internally.
 
-Danh sách sink được bảo vệ phụ thuộc browser và phiên bản. Dùng tài liệu tương thích của browser mục tiêu và quan sát violation thực tế; không coi danh sách trên là toàn bộ API có thể liên quan.
+The list of protected sinks depends on browser and version. Consult compatibility documentation for target browsers and observe actual violations; do not treat the list above as exhaustive of every relevant API.
 
-### Bước 2 — Ghi nhận luồng dữ liệu
+### Step 2 — Document Data Flows
 
-Với mỗi sink, ghi:
+For each sink, note:
 
-1. Dữ liệu đến từ URL, form, API, database hay thư viện bên thứ ba?
-2. Call site nào tạo hoặc thay đổi dữ liệu?
-3. Có thể dùng `textContent` hoặc DOM API an toàn hơn không?
-4. Nếu cần HTML, sanitizer nào xử lý và allowlist gồm những gì?
-5. Policy nào được phép tạo Trusted Types và policy đó có test không?
+1. Does the data come from URLs, forms, APIs, databases, or third-party libraries?
+2. Which call sites create or transform the data?
+3. Can `textContent` or safer DOM APIs be used instead?
+4. If HTML is needed, which sanitizer processes it and what is in the allowlist?
+5. Which policy is permitted to create Trusted Types, and is that policy tested?
 
-Ưu tiên xóa sink không cần thiết trước khi viết policy. Ví dụ nội dung chỉ cần hiển thị văn bản thì thay `innerHTML` bằng `textContent`, không cần tạo `TrustedHTML`.
+Prioritize deleting unnecessary sinks before writing policies. For instance, if content only needs plain-text display, replace `innerHTML` with `textContent` without creating `TrustedHTML`.
 
-### Bước 3 — Chạy Report-Only
+### Step 3 — Run Report-Only
 
-Triển khai header Report-Only trên môi trường test hoặc một nhóm traffic có kiểm soát. Dùng DevTools Console và CSP reports để tìm:
+Deploy the Report-Only header in a test environment or to a controlled slice of traffic. Use DevTools Console and CSP reports to locate:
 
-- Sink đang nhận chuỗi thô.
-- Route hoặc thao tác UI kích hoạt sink.
-- Thư viện bên thứ ba tạo HTML động.
-- Policy name không nằm trong allowlist.
-- Code path hiếm gặp chỉ chạy trong trang quản trị, editor hoặc luồng đăng nhập.
+- Sinks receiving raw strings.
+- Routes or UI actions triggering sinks.
+- Third-party libraries dynamically generating HTML.
+- Policy names absent from the allowlist.
+- Rare code paths that run only in admin pages, editors, or login flows.
 
-Ghi nhận route, loại sink, call stack nếu browser cung cấp và phiên bản ứng dụng. Không đưa nguyên nội dung nhạy cảm hoặc dữ liệu người dùng vào log report.
+Record the route, sink type, call stack if provided by the browser, and application version. Do not include raw sensitive content or user data in report logs.
 
-### Bước 4 — Sửa code và tạo policy tối thiểu
+### Step 4 — Fix Code and Create Minimal Policies
 
-Với từng vi phạm:
+For each violation:
 
-- Dùng `textContent` nếu mục tiêu là hiển thị text.
-- Với rich text, dùng sanitizer được duy trì và cấu hình allowlist tối thiểu.
-- Tạo policy theo đúng mục đích, không dùng policy trả nguyên input.
-- Với script URL, allowlist origin/path cụ thể; không nhận URL tùy ý.
-- Cập nhật hoặc thay dependency đang gọi sink không an toàn.
-- Thêm test cho đầu vào hợp lệ, input độc hại, input sai định dạng và trường hợp rỗng.
+- Use `textContent` if the goal is displaying text.
+- For rich text, use a maintained sanitizer configured with a minimal allowlist.
+- Create purpose-specific policies; never use policies that return input verbatim.
+- For script URLs, allowlist specific origins/paths; never accept arbitrary URLs.
+- Update or replace dependencies calling unsafe sinks.
+- Add tests for valid inputs, malicious inputs, malformed inputs, and empty cases.
 
-### Bước 5 — Enforce trên môi trường staging
+### Step 5 — Enforce in Staging
 
-Bật `require-trusted-types-for 'script'` cùng danh sách policy name chính xác. Chạy regression trên toàn bộ route và workflow. Một assignment chuỗi thô vào sink phải bị chặn và phát sinh lỗi/report; assignment bằng đối tượng Trusted Types do policy hợp lệ tạo ra phải hoạt động.
+Enable `require-trusted-types-for 'script'` alongside the exact policy name list. Run regression across all routes and workflows. Assigning a raw string to a sink must be blocked and produce an error/report; assigning Trusted Types objects created by a valid policy must succeed.
 
-Chỉ chuyển sang production sau khi các luồng quan trọng đã được kiểm thử và vi phạm còn lại đã được giải quyết hoặc có quyết định xử lý rõ ràng.
+Promote to production only after critical flows have been tested and remaining violations have been resolved or explicitly dispositioned.
 
-## 6. Các phép thử cần có
+## 6. Required Tests
 
-| Phép thử | Kết quả mong đợi khi enforce |
+| Test Case | Expected Result Under Enforcement |
 |---|---|
-| Gán chuỗi thường vào `innerHTML` | Browser từ chối, thường phát sinh TypeError và CSP violation |
-| Gán `TrustedHTML` từ policy được phép | Sink chấp nhận giá trị |
-| Tạo policy name không nằm trong CSP `trusted-types` | Browser từ chối tạo policy |
-| Tạo policy trùng tên lần thứ hai | Browser từ chối theo mặc định; chỉ cho phép nếu CSP chủ động bật `'allow-duplicates'` |
-| Policy sanitize đầu vào chứa markup không cho phép | Kết quả chỉ còn nội dung theo allowlist |
-| Policy trả nguyên input không tin cậy | Test bảo mật phải thất bại vì policy không an toàn, dù sink chấp nhận |
-| Gán `TrustedHTML` vào sink cần `TrustedScriptURL` | Không được chấp nhận như kiểu tương ứng |
-| Dùng script URL ngoài allowlist | Policy từ chối trước khi gán vào `script.src` |
-| Thư viện bên thứ ba gán chuỗi thô vào sink | Vi phạm được phát hiện; cần sửa, cấu hình hoặc thay thư viện |
-| Browser không hỗ trợ Trusted Types | Feature detection nhận biết; CSP directive có thể không được thực thi bởi browser đó |
+| Assigning a plain string to `innerHTML` | Browser rejects, typically throwing a TypeError and CSP violation |
+| Assigning `TrustedHTML` from an allowed policy | Sink accepts the value |
+| Creating a policy name not in CSP `trusted-types` | Browser rejects policy creation |
+| Creating a duplicate policy name a second time | Browser rejects by default; allowed only if CSP explicitly enables `'allow-duplicates'` |
+| Policy sanitizing input containing disallowed markup | Output contains only allowlisted content |
+| Policy returning untrusted input verbatim | Security test must fail because the policy is unsafe, even if the sink accepts it |
+| Assigning `TrustedHTML` to a sink requiring `TrustedScriptURL` | Not accepted as the corresponding type |
+| Using a script URL outside the allowlist | Policy rejects before assignment to `script.src` |
+| Third-party library assigning raw strings to a sink | Violation detected; library must be fixed, configured, or replaced |
+| Browser without Trusted Types support | Feature detection recognizes it; CSP directive may not be enforced by that browser |
 
-Không chỉ test trường hợp chặn. Cũng phải xác minh nội dung hợp lệ vẫn hoạt động, rich text đúng allowlist vẫn hiển thị và workflow không bị lỗi do enforcement.
+Do not test only rejection cases. Also verify that legitimate content still works, rich text matching the allowlist still renders, and workflows do not break under enforcement.
 
-## 7. Đọc CSP violation và chẩn đoán
+## 7. Reading CSP Violations and Diagnosing
 
-Khi một sink bị chặn, Console thường cho biết Trusted Types requirement hoặc policy violation. CSP report có thể cung cấp loại directive, document URI, blocked URI và vị trí vi phạm tùy browser.
+When a sink is blocked, the Console typically reports a Trusted Types requirement or policy violation. CSP reports can provide the directive type, document URI, blocked URI, and violation location depending on the browser.
 
-Khi chẩn đoán:
+When diagnosing:
 
-1. Xác định document và route phát sinh violation.
-2. Tìm call stack hoặc source location trong DevTools.
-3. Xác định sink thực tế; không chỉ sửa dòng cuối nếu dữ liệu được tạo sai từ trước.
-4. Kiểm tra policy name có được CSP cho phép không.
-5. Đọc policy implementation: có sanitizer/allowlist không, hay chỉ trả input?
-6. Kiểm tra dependency hoặc framework wrapper có gọi sink gián tiếp không.
-7. Xác nhận violation có đến từ code production, extension hoặc browser tooling trong môi trường test không.
+1. Identify the document and route generating the violation.
+2. Locate the call stack or source location in DevTools.
+3. Identify the actual sink; do not just patch the last line if data was malformed upstream.
+4. Check whether the policy name is allowed by CSP.
+5. Read the policy implementation: does it have a sanitizer/allowlist, or does it merely return input?
+6. Check whether dependencies or framework wrappers call the sink indirectly.
+7. Confirm whether the violation came from production code, an extension, or browser tooling in the test environment.
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Direction |
 |---|---|---|
-| innerHTML ném TypeError | Gán chuỗi thường khi enforcement bật | Tìm call site, chuyển sang textContent hoặc policy HTML phù hợp |
-| createPolicy bị từ chối | Tên policy không được CSP allowlist hoặc policy cùng tên đã tồn tại | Kiểm tra directive trusted-types và chỗ khởi tạo policy |
-| Report-Only có violation nhưng giao diện vẫn chạy | Report-Only ghi nhận mà không chặn | Sửa các sink rồi bật enforcement ở staging |
-| Enforce làm hỏng editor/rich text | Dependency tạo HTML bằng chuỗi thô | Nâng cấp/cấu hình dependency và tích hợp sanitizer/policy |
-| Không có violation dù code có sink nguy hiểm | Chưa bật directive, browser không hỗ trợ hoặc đường code chưa chạy | Xác minh response header, browser support và test workflow |
-| TrustedHTML vẫn chứa payload nguy hiểm | Policy cấp nhãn mà không sanitize | Sửa policy; Trusted Types không tự làm sạch HTML |
-| Default policy khiến app vẫn nhận chuỗi | Default policy tự chuyển chuỗi tại sink | Gỡ policy rộng, ghi nhận call site và migrate tường minh |
+| innerHTML throws TypeError | Assigning a plain string while enforcement is on | Find call site; switch to textContent or an appropriate HTML policy |
+| createPolicy rejected | Policy name not allowlisted by CSP or policy with same name already exists | Check trusted-types directive and policy initialization sites |
+| Report-Only logs violations but UI works | Report-Only logs without blocking | Fix sinks, then enable enforcement in staging |
+| Enforcement breaks editor/rich text | Dependency builds HTML via raw strings | Upgrade/configure dependency and integrate sanitizer/policy |
+| No violations despite dangerous sinks in code | Directive not enabled, browser lacks support, or code path never executed | Verify response headers, browser support, and test workflows |
+| TrustedHTML still contains dangerous payload | Policy grants label without sanitizing | Fix policy; Trusted Types does not clean HTML automatically |
+| Default policy lets app keep accepting strings | Default policy converts strings implicitly at sinks | Remove broad policy, log call sites, and migrate explicitly |
 
-## 8. Thực hành: lab Trusted Types với Node.js
+## 8. Practice: Trusted Types Lab with Node.js
 
-Lab này tạo một trang local có hai chế độ:
+This lab creates a local page with two modes:
 
-- `mode=report`: CSP Report-Only ghi nhận việc gán chuỗi thô vào `innerHTML` nhưng vẫn cho phép thao tác.
-- `mode=enforce`: CSP bắt buộc Trusted Types và chặn việc gán chuỗi thô.
+- `mode=report`: CSP Report-Only records assigning raw strings to `innerHTML` while still allowing the operation.
+- `mode=enforce`: CSP enforces Trusted Types and blocks assigning raw strings.
 
-Trang có một policy `app-text` chỉ chuyển input thành HTML-escaped text. Vì policy chỉ cho phép hiển thị văn bản, nó không cố giữ markup rich text.
+The page includes an `app-text` policy that simply converts input into HTML-escaped text. Because this policy is only for displaying text, it does not attempt to preserve rich-text markup.
 
-### Bước 1 — Tạo file `trusted-types-lab.cjs`
+### Step 1 — Create `trusted-types-lab.cjs`
 
 ```js
 const http = require('node:http');
@@ -345,12 +345,12 @@ function page(mode, nonce) {
     "  const safeValue = textPolicy ? textPolicy.createHTML(input.value)",
     "    : escapeHtml(input.value);",
     "  output.innerHTML = safeValue;",
-    "  status.textContent = 'Đã render qua policy app-text';",
+    "  status.textContent = 'Rendered via app-text policy';",
     "});",
     "document.querySelector('#raw').addEventListener('click', () => {",
     "  try {",
     "    output.innerHTML = input.value;",
-    "    status.textContent = 'Raw assignment đã chạy; xem Console/Report';",
+    "    status.textContent = 'Raw assignment executed; check Console/Report';",
     "  } catch (error) {",
     "    status.textContent = error.name + ': ' + error.message;",
     "  }",
@@ -362,14 +362,14 @@ function page(mode, nonce) {
 
   return [
     '<!doctype html>',
-    '<html lang="vi"><head><meta charset="utf-8">',
+    '<html lang="en"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     '<title>Trusted Types lab</title></head><body>',
-    '<h1>Kiểm thử Trusted Types</h1>',
+    '<h1>Testing Trusted Types</h1>',
     '<p id="mode"></p><p id="support"></p>',
     '<label>Input <textarea id="input"><b>canary</b></textarea></label>',
-    '<p><button id="safe" type="button">Render qua policy an toàn</button>',
-    '<button id="raw" type="button">Thử raw innerHTML</button></p>',
+    '<p><button id="safe" type="button">Render via safe policy</button>',
+    '<button id="raw" type="button">Try raw innerHTML</button></p>',
     '<p id="status"></p><div id="output"></div>',
     '<script nonce="' + nonce + '">' + script + '</script>',
     '</body></html>'
@@ -422,37 +422,37 @@ http.createServer((req, res) => {
 });
 ```
 
-Chạy:
+Run:
 
 ```sh
 node trusted-types-lab.cjs
 ```
 
-Mở trang bằng browser có hỗ trợ Trusted Types, bật DevTools → Console và Network. Lab dùng nonce mới cho mỗi response và không tải script từ nguồn bên ngoài.
+Open the page in a browser that supports Trusted Types, and open DevTools → Console and Network. The lab uses a fresh nonce on each response and loads no scripts from external origins.
 
-### Bước 2 — Kiểm tra Report-Only
+### Step 2 — Check Report-Only
 
-Mở `http://localhost:3000/?mode=report`.
+Open `http://localhost:3000/?mode=report`.
 
-1. Nhập `Hello <b>Trusted Types</b>` vào textarea.
-2. Nhấn **Render qua policy an toàn**. Nội dung phải hiển thị như text; thẻ b không trở thành element.
-3. Nhấn **Thử raw innerHTML**. Ở chế độ Report-Only, thao tác có thể vẫn chạy, nhưng browser ghi nhận violation trong Console và gửi report tới `/csp-report`.
-4. Quan sát terminal có log report nhận được. Report-Only không chặn sink, nên không coi việc giao diện vẫn chạy là test pass cho enforcement.
+1. Enter `Hello <b>Trusted Types</b>` into the textarea.
+2. Click **Render via safe policy**. The content must display as text; the `b` tag must not become an element.
+3. Click **Try raw innerHTML**. In Report-Only mode, the operation can still execute, but the browser logs a violation in the Console and sends a report to `/csp-report`.
+4. Observe the terminal logging the received report. Report-Only does not block sinks, so do not treat the UI continuing to work as a passing enforcement test.
 
-### Bước 3 — Kiểm tra Enforce
+### Step 3 — Check Enforce
 
-Mở `http://localhost:3000/?mode=enforce`.
+Open `http://localhost:3000/?mode=enforce`.
 
-1. Nhấn **Render qua policy an toàn**. Policy `app-text` trả về nội dung đã HTML-escape dưới dạng `TrustedHTML`; sink chấp nhận.
-2. Nhấn **Thử raw innerHTML**. Browser hỗ trợ Trusted Types phải từ chối chuỗi thường tại sink; trạng thái hiển thị lỗi TypeError hoặc lỗi tương ứng.
-3. Mở Console và xác minh thông báo Trusted Types/CSP.
-4. Thử nhập chuỗi chứa `<img src=x onerror=...>`; policy text phải hiển thị nguyên văn và không tạo phần tử ảnh.
+1. Click **Render via safe policy**. The `app-text` policy returns HTML-escaped content as `TrustedHTML`; the sink accepts it.
+2. Click **Try raw innerHTML**. A browser supporting Trusted Types must reject plain strings at the sink; the status displays a TypeError or corresponding error.
+3. Open Console and verify the Trusted Types/CSP message.
+4. Try entering a string containing `<img src=x onerror=...>`; the text policy must display it literally and not create an image element.
 
-Kết quả mong đợi là policy được CSP cho phép hoạt động, còn assignment chuỗi thô bị chặn. Nếu browser không hỗ trợ Trusted Types, trang sẽ báo API unavailable; không dùng browser đó để kết luận enforcement đã hoạt động.
+The expected outcome is that the CSP-permitted policy works while raw string assignment is blocked. If the browser does not support Trusted Types, the page reports API unavailable; do not use that browser to conclude enforcement is working.
 
-### Bước 4 — Thử policy name không được phép
+### Step 4 — Try a Disallowed Policy Name
 
-Trong DevTools Console ở trang enforce, thử tạo policy khác:
+In DevTools Console on the enforce page, try creating another policy:
 
 ```js
 trustedTypes.createPolicy('unlisted-policy', {
@@ -460,23 +460,23 @@ trustedTypes.createPolicy('unlisted-policy', {
 });
 ```
 
-CSP `trusted-types app-text` không cho tạo policy `unlisted-policy`; browser phải từ chối. Phép thử này xác minh allowlist policy name đang có hiệu lực.
+CSP `trusted-types app-text` disallows creating the `unlisted-policy` policy; the browser must reject it. This test verifies the policy name allowlist is in effect.
 
-Không thêm policy không an toàn vào trang production để “thử cho chạy”. Chỉ thực hiện trong lab local.
+Do not add unsafe policies to production pages just to "make things run." Perform this only in a local lab.
 
-### Bước 5 — Đánh giá policy và sink
+### Step 5 — Evaluate the Policy and Sink
 
-Mở source lab và trả lời:
+Open the lab source and answer:
 
-- Vì sao `app-text` escape input trước khi trả về `TrustedHTML`?
-- Vì sao policy này chỉ phù hợp với nội dung text và không phải sanitizer cho rich text?
-- Nếu cần cho phép một số thẻ định dạng, cần thêm bước sanitizer allowlist nào?
-- Vì sao raw assignment có thể chạy trong Report-Only nhưng bị chặn trong Enforce?
-- Nếu bỏ directive `trusted-types app-text`, policy name nào có thể được tạo?
+- Why does `app-text` escape input before returning `TrustedHTML`?
+- Why is this policy suitable only for text content and not a sanitizer for rich text?
+- If certain formatting tags needed to be allowed, what allowlist sanitizer step would need to be added?
+- Why can raw assignment run in Report-Only yet get blocked in Enforce?
+- If the `trusted-types app-text` directive were omitted, which policy names could be created?
 
-## 9. Kiểm thử policy cho rich text và script URL
+## 9. Testing Policies for Rich Text and Script URLs
 
-Lab trên chỉ render text. Với ứng dụng rich text, cần dùng sanitizer đã được duy trì và cấu hình rõ các thẻ/attribute được phép. Ví dụ kiến trúc:
+The lab above only renders text. For rich-text applications, use a maintained sanitizer with an explicit configuration of permitted tags/attributes. Architectural example:
 
 ```js
 const richTextPolicy = trustedTypes.createPolicy('app-rich-text', {
@@ -492,88 +492,88 @@ const richTextPolicy = trustedTypes.createPolicy('app-rich-text', {
 container.innerHTML = richTextPolicy.createHTML(untrustedRichText);
 ```
 
-Đây là ví dụ tích hợp; cần cấu hình phiên bản DOMPurify hỗ trợ Trusted Types phù hợp với cách ứng dụng dùng policy, đồng thời kiểm tra URL trong thuộc tính href và các trường hợp namespace/parser. Không tự viết sanitizer bằng regex.
+This is an integration example; configure a version of DOMPurify supporting Trusted Types appropriately for how the application uses policies, while also validating URLs in `href` attributes and namespace/parser edge cases. Never write a custom regex-based sanitizer.
 
-Đối với script URL, test cả:
+For script URLs, test all of the following:
 
-- Đường dẫn asset được allowlist.
-- URL cùng host nhưng path không nằm trong allowlist.
-- URL ngoài origin.
-- Scheme không phải HTTP(S).
-- URL có userinfo hoặc hostname giả mạo.
-- Redirect phía server có thể dẫn tới nguồn script khác.
+- Allowlisted asset paths.
+- Same-host URLs whose paths are outside the allowlist.
+- Cross-origin URLs.
+- Non-HTTP(S) schemes.
+- URLs with userinfo or spoofed hostnames.
+- Server-side redirects that could lead to a different script source.
 
-TrustedScriptURL policy và CSP `script-src` cần cùng giới hạn nguồn tải script. Không cấp TrustedScriptURL cho URL chỉ vì hostname có chứa tên domain tin cậy.
+The TrustedScriptURL policy and CSP `script-src` should jointly constrain script-loading sources. Never grant TrustedScriptURL to a URL merely because its hostname contains a trusted domain name.
 
-## 10. Tương thích browser và rollout production
+## 10. Browser Compatibility and Production Rollout
 
-Trusted Types được hỗ trợ không đồng đều giữa browser và phiên bản. Trước khi triển khai:
+Trusted Types is supported unevenly across browsers and versions. Before deploying:
 
-1. Xác định browser/version trong ma trận hỗ trợ sản phẩm.
-2. Feature-detect `window.trustedTypes` trong code cần tương thích.
-3. Kiểm thử CSP enforcement trên từng browser mục tiêu.
-4. Giữ output encoding, sanitizer và DOM API an toàn làm biện pháp nền tảng; đừng dựa duy nhất vào Trusted Types.
-5. Kiểm tra extension, embedded webview và môi trường kiosk nếu sản phẩm hỗ trợ.
+1. Identify browsers/versions in the product support matrix.
+2. Feature-detect `window.trustedTypes` in code needing compatibility.
+3. Test CSP enforcement on each target browser.
+4. Keep output encoding, sanitizers, and safe DOM APIs as baseline defenses; never rely solely on Trusted Types.
+5. Check extensions, embedded webviews, and kiosk environments if supported by the product.
 
-Rollout thực tế:
+Practical rollout:
 
-- Bắt đầu bằng inventory và Report-Only.
-- Nhóm violation theo route, sink và thư viện.
-- Loại bỏ sink không cần thiết; thay bằng textContent/DOM API an toàn.
-- Tạo policy có tên và phạm vi nhỏ; thêm unit/browser test.
-- Bật enforce trên staging và chạy workflow quan trọng.
-- Theo dõi report sau khi phát hành; không thu thập dữ liệu người dùng nhạy cảm trong report.
-- Khi policy thay đổi, kiểm thử cả luồng cũ và luồng mới trước khi rollout tiếp.
+- Start with inventory and Report-Only.
+- Group violations by route, sink, and library.
+- Eliminate unnecessary sinks; replace with textContent/safe DOM APIs.
+- Create named, narrow-scoped policies; add unit/browser tests.
+- Enable enforce on staging and run critical workflows.
+- Monitor reports post-release; never collect sensitive user data in reports.
+- When policies change, test both legacy and new flows before rolling out further.
 
-## 11. Checklist kiểm thử Trusted Types
+## 11. Trusted Types Testing Checklist
 
-- [ ] Đã kiểm kê các injection sink và call site.
-- [ ] Đã xác định browser/version hỗ trợ trong môi trường triển khai.
-- [ ] Đã chạy CSP Report-Only và phân loại violation.
-- [ ] Sink chỉ dùng hiển thị text đã chuyển sang textContent khi phù hợp.
-- [ ] Policy HTML dùng sanitizer/allowlist đã được kiểm thử.
-- [ ] Policy ScriptURL chỉ cho phép asset cụ thể.
-- [ ] Không có policy trả nguyên input không tin cậy.
-- [ ] Policy name được giới hạn bằng CSP trusted-types.
-- [ ] Không dùng default policy rộng để che sink chưa migrate.
-- [ ] Enforce chặn assignment chuỗi thô tại sink được bảo vệ.
-- [ ] TrustedHTML/TrustedScriptURL đúng kiểu và đúng mục đích.
-- [ ] Thư viện bên thứ ba đã được kiểm tra dưới enforcement.
-- [ ] CSP report được tiếp nhận mà không ghi dữ liệu nhạy cảm.
-- [ ] Có regression test cho input hợp lệ, input xấu và policy bị từ chối.
+- [ ] Injection sinks and call sites have been inventoried.
+- [ ] Supported browsers/versions in the deployment environment have been identified.
+- [ ] CSP Report-Only has been run and violations classified.
+- [ ] Sinks used only for displaying text have been moved to textContent where appropriate.
+- [ ] HTML policies use a tested sanitizer/allowlist.
+- [ ] ScriptURL policies permit only specific assets.
+- [ ] No policy returns untrusted input verbatim.
+- [ ] Policy names are restricted via CSP trusted-types.
+- [ ] Broad default policies are not used to mask unmigrated sinks.
+- [ ] Enforcement blocks raw string assignment at protected sinks.
+- [ ] TrustedHTML/TrustedScriptURL have the right types and purposes.
+- [ ] Third-party libraries have been tested under enforcement.
+- [ ] CSP reports are ingested without logging sensitive data.
+- [ ] Regression tests cover valid inputs, malicious inputs, and rejected policies.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1.** Trusted Types có tự động sanitize HTML không?  
-**Trả lời:** Không. Trusted Types yêu cầu sink nhận giá trị được tạo qua policy; policy phải tự dùng sanitizer hoặc logic allowlist an toàn.
+**1.** Does Trusted Types automatically sanitize HTML?  
+**Answer:** No. Trusted Types requires sinks to accept values created via a policy; the policy itself must use a sanitizer or safe allowlist logic.
 
-**2.** `require-trusted-types-for 'script'` làm gì?  
-**Trả lời:** Bật kiểm tra Trusted Types cho các injection sink được browser hỗ trợ, từ chối chuỗi thường khi enforcement có hiệu lực.
+**2.** What does `require-trusted-types-for 'script'` do?  
+**Answer:** Enables Trusted Types checking for browser-supported injection sinks, rejecting plain strings when enforcement is active.
 
-**3.** Directive `trusted-types app-html app-script-url` kiểm soát điều gì?  
-**Trả lời:** Giới hạn tên policy mà document được phép tạo.
+**3.** What does the directive `trusted-types app-html app-script-url` control?  
+**Answer:** Restricts the policy names that the document is allowed to create.
 
-**4.** Vì sao `TrustedHTML` không thể thay cho `TrustedScriptURL`?  
-**Trả lời:** Đây là các kiểu đại diện cho mục đích tin cậy khác nhau: HTML markup và URL tải script.
+**4.** Why can `TrustedHTML` not substitute for `TrustedScriptURL`?  
+**Answer:** They are distinct types representing different trust purposes: HTML markup versus script-loading URLs.
 
-**5.** Vì sao policy trả nguyên input là nguy hiểm?  
-**Trả lời:** Nó cấp nhãn TrustedHTML cho dữ liệu không được xử lý; sink chấp nhận nhưng XSS vẫn có thể xảy ra.
+**5.** Why is a policy returning input verbatim dangerous?  
+**Answer:** It assigns a TrustedHTML label to unprocessed data; the sink accepts it, yet XSS can still occur.
 
-**6.** Report-Only có chặn assignment chuỗi thô không?  
-**Trả lời:** Không. Nó ghi nhận violation để quan sát và sửa trước khi enforce.
+**6.** Does Report-Only block raw string assignments?  
+**Answer:** No. It records violations to observe and fix before enforcing.
 
-**7.** Vì sao default policy có thể gây khó khăn khi migration?  
-**Trả lời:** Browser tự gọi policy này khi chuỗi thường đi vào sink, khiến call site chưa được sửa có thể tiếp tục chạy và bị che khuất.
+**7.** Why can a default policy cause difficulties during migration?  
+**Answer:** The browser automatically invokes this policy when plain strings enter sinks, allowing unfixed call sites to keep running and remain obscured.
 
-**8.** Khi nào nên dùng `textContent` thay vì tạo `TrustedHTML`?  
-**Trả lời:** Khi chỉ cần hiển thị văn bản. textContent không yêu cầu HTML parser xử lý chuỗi.
+**8.** When should `textContent` be used instead of creating `TrustedHTML`?  
+**Answer:** When only plain text needs to be displayed. textContent does not invoke the HTML parser on the string.
 
-**9.** CSP `script-src` còn cần thiết khi đã bật Trusted Types không?  
-**Trả lời:** Có. Trusted Types kiểm soát việc tạo giá trị đưa vào sink; CSP script-src giới hạn nguồn script được tải/thực thi.
+**9.** Is CSP `script-src` still necessary when Trusted Types is enabled?  
+**Answer:** Yes. Trusted Types controls the creation of values entering sinks; CSP script-src restricts which script sources may be loaded/executed.
 
-**10.** Nếu browser không hỗ trợ Trusted Types thì sao?  
-**Trả lời:** Cơ chế này có thể không được thực thi. Ứng dụng vẫn phải dùng output encoding, sanitizer phù hợp và DOM API an toàn trên mọi browser được hỗ trợ.
+**10.** What happens if a browser does not support Trusted Types?  
+**Answer:** This mechanism may not be enforced. The application must still use output encoding, appropriate sanitizers, and safe DOM APIs across all supported browsers.
 
-## Tổng kết
+## Summary
 
-Kiểm thử Trusted Types cần xác minh cả **sink, policy và CSP**. Trước tiên kiểm kê sink, chạy Report-Only để tìm code path, thay các thao tác chỉ hiển thị text bằng `textContent`, rồi tạo policy nhỏ có sanitizer hoặc allowlist phù hợp. Enforce `require-trusted-types-for 'script'` cùng danh sách policy name chính xác và xác minh chuỗi thô bị chặn trong browser mục tiêu. Trusted Types không tự làm sạch dữ liệu; chất lượng bảo vệ phụ thuộc vào policy và các lớp output encoding, sanitizer, CSP được ứng dụng triển khai.
+Testing Trusted Types requires verifying **sinks, policies, and CSP** together. First inventory sinks, run Report-Only to discover code paths, replace text-only display operations with `textContent`, and then create small policies with an appropriate sanitizer or allowlist. Enforce `require-trusted-types-for 'script'` alongside the exact list of policy names and verify that raw strings are blocked in target browsers. Trusted Types does not clean data on its own; protection quality depends on policies and the output encoding, sanitizer, and CSP layers deployed by the application.

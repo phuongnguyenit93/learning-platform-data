@@ -1,23 +1,23 @@
-# Phụ thuộc sâu vào chi tiết của đối tượng khác
+# Deep Coupling to Another Object's Internal Details
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Mùi mã** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu một dấu hiệu thường gặp khi thiết kế mã hướng đối tượng: **một thành phần phải đi qua nhiều đối tượng trung gian hoặc biết quá nhiều chi tiết nội bộ của thành phần khác chỉ để hoàn thành nhiệm vụ của mình**.
+In the **Code Smells** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we examine a common symptom in object-oriented code design: **a component must navigate through multiple intermediate objects or know too many internal details of another component just to complete its own task**.
 
-Mục tiêu chung của module là **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Phụ thuộc quá sâu có thể khiến một thay đổi nhỏ ở mô hình dữ liệu lan đến nhiều nơi, làm tăng nguy cơ sai nghiệp vụ và khiến việc kiểm thử phải dựng những đồ thị đối tượng lớn không cần thiết.
+The module's overarching goal is **understanding the properties that determine whether source code is reliable, understandable, and easy to change**. Overly deep coupling can cause a small data-model change to ripple across many places, raise business-bug risks, and force tests to construct unnecessarily large object graphs.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện **chuỗi lời gọi/truy cập nhiều tầng** (*message chain*), **feature envy** và sự biết quá nhiều về nội bộ của đối tượng khác (*inappropriate intimacy*) như những **tín hiệu cần phân tích**.
-- Giải thích vì sao mức phụ thuộc quan trọng hơn độ dài biểu thức trên một dòng.
-- Phân biệt dữ liệu mà bên gọi **thực sự cần theo hợp đồng** với cấu trúc lưu trữ hoặc tổ chức nội bộ mà bên gọi **không nên biết**.
-- Thiết kế lại một ví dụ Java 17 từ chuỗi truy cập khách hàng–địa chỉ–vùng–bảng giá sang hợp đồng tính phí có trách nhiệm rõ ràng.
-- Viết kiểm thử JUnit 5 giữ nguyên hành vi và xác minh điểm biên khi refactor.
-- Biết lúc nào việc truy cập nhiều tầng là hợp lý, và khi nào việc thêm nhiều lớp chuyển tiếp chỉ che giấu mùi mã thay vì giải quyết nguyên nhân.
+- Recognize **multi-level call/access chains** (*message chain*), **feature envy**, and knowing too much about another object's internals (*inappropriate intimacy*) as **signals to analyze**.
+- Explain why dependency depth matters more than expression length on a single line.
+- Distinguish data the caller **genuinely needs by contract** from internal storage or organizational structure the caller **should not know**.
+- Redesign a Java 17 example from a customer–address–region–rate-card chain into a fee-calculation contract with clear responsibilities.
+- Write JUnit 5 tests that preserve behavior and verify boundary cases during refactoring.
+- Know when multi-level access is reasonable, and when adding forwarding methods merely masks the smell rather than fixing the root cause.
 
-## 2. “Phụ thuộc sâu” nghĩa là gì?
+## 2. What Does "Deep Coupling" Mean?
 
-Xét một biểu thức như:
+Consider an expression like:
 
 ```java
 long fee = order.customer().profile()
@@ -25,118 +25,118 @@ long fee = order.customer().profile()
         .standardFeeVnd();
 ```
 
-Để lấy phí vận chuyển, mã tính tổng đơn hàng phải biết lần lượt:
+To obtain a shipping fee, order-totaling code must know step by step that:
 
-1. Đơn hàng chứa một khách hàng.
-2. Khách hàng chứa hồ sơ.
-3. Hồ sơ chứa địa chỉ mặc định.
-4. Địa chỉ chứa vùng.
-5. Vùng chứa bảng phí.
-6. Bảng phí có trường phí chuẩn.
+1. An order holds a customer.
+2. A customer holds a profile.
+3. A profile holds a default address.
+4. An address holds a region.
+5. A region holds a rate card.
+6. A rate card has a standard fee field.
 
-Đây là một **chuỗi truy cập nhiều tầng**. Nếu ngày mai nhóm thay địa chỉ mặc định bằng địa chỉ giao được chọn cho từng đơn, chuyển thông tin vùng sang dịch vụ khác hoặc tách bảng phí theo chiến dịch, mã tính tổng có thể phải sửa dù mục tiêu của nó vẫn chỉ là **cộng tiền hàng với phí giao hàng**.
+This is a **multi-level access chain**. If tomorrow the team replaces the default address with a delivery address chosen per order, moves region info to another service, or separates rate cards by campaign, the totaling code may break even though its job is still merely **adding item subtotal and shipping fee**.
 
-Điểm nguy hiểm không nằm ở số dấu chấm đơn thuần. Vấn đề là bên gọi đang **lập trình theo cấu trúc bên trong của các đối tượng khác**, thay vì dựa trên một năng lực hoặc dữ liệu đầu vào có ý nghĩa ổn định.
+The danger does not lie in dot count alone. The problem is that the caller is **programming against the internal structure of other objects**, rather than relying on a capability or input data with stable meaning.
 
-### Ba mùi mã thường xuất hiện cùng nhau
+### Three Smells That Frequently Appear Together
 
-| Mùi mã | Dấu hiệu | Câu hỏi cần hỏi |
+| Code Smell | Sign | Question to Ask |
 | --- | --- | --- |
-| **Message chain** | `a.getB().getC().getD()` hoặc chuỗi accessor tương tự | Vì sao bên gọi phải biết toàn bộ đường đi đó? |
-| **Feature envy** | Một phương thức liên tục đọc dữ liệu của đối tượng khác để quyết định hành vi | Trách nhiệm có đang nằm sai nơi, gần dữ liệu hoặc chính sách cần dùng hơn không? |
-| **Inappropriate intimacy** | Hai lớp biết nhiều trường, quy tắc, kiểu nội bộ hoặc trạng thái riêng của nhau | Chi tiết nào nên được đóng gói sau hợp đồng rõ ràng? |
+| **Message chain** | `a.getB().getC().getD()` or similar accessor chains | Why must the caller know that entire navigation path? |
+| **Feature envy** | A method repeatedly reads another object's data to decide behavior | Is the responsibility in the wrong place, closer to the data or policy it uses? |
+| **Inappropriate intimacy** | Two classes know many of each other's fields, rules, internal types, or private state | Which details should be encapsulated behind a clear contract? |
 
-Ba dấu hiệu có thể cùng xuất hiện, nhưng **không hoàn toàn đồng nghĩa**. Một chuỗi getter dài có thể phục vụ công việc ánh xạ dữ liệu hợp lệ, trong khi một lớp chỉ gọi một getter vẫn có thể phụ thuộc sai tầng nếu getter trả về đối tượng persistence mà tầng nghiệp vụ không nên thấy.
+All three signs may appear together, yet **they are not completely synonymous**. A long getter chain may serve valid data mapping, while a class calling a single getter can still depend on the wrong layer if that getter returns a persistence entity that business logic should never see.
 
-## 3. Hậu quả thực tế: vì sao khó bảo trì?
+## 3. Practical Consequences: Why Is It Hard to Maintain?
 
-### 3.1. Thay đổi cấu trúc lan rộng
+### 3.1. Structural Changes Ripple Widely
 
-Nếu nhiều service đều tự đi qua `customer.profile.address.region`, việc đổi mô hình khách hàng có thể khiến nhiều nơi phải sửa. Khi cùng một chính sách được tính ở nhiều nơi, một số chỗ có thể được cập nhật còn số khác vẫn dùng quy tắc cũ.
+If multiple services each traverse `customer.profile.address.region`, changing the customer model forces edits in many places. When the same policy is calculated in multiple spots, some get updated while others keep using the old rule.
 
-**Số nơi cần sửa là một tín hiệu**, không phải bằng chứng tuyệt đối. Một thay đổi nghiệp vụ thực sự có thể hợp lý khi tác động đến nhiều hợp đồng. Nhưng nếu chỉ đổi cách lưu thông tin vùng mà logic tính tổng cũng phải sửa, cần xem lại ranh giới.
+**Number of places touched is a signal**, not absolute proof. A real business change can legitimately impact multiple contracts. Yet if merely changing how region info is stored forces totaling logic to change, revisit the boundaries.
 
-### 3.2. Quy tắc nghiệp vụ bị phân tán
+### 3.2. Business Rules Become Scattered
 
-Ví dụ controller, màn hình xem trước và quy trình tạo đơn đều đọc `region.rateCard.standardFeeVnd` rồi tự áp dụng giảm giá. Khi chính sách miễn phí vận chuyển xuất hiện, ba nơi có thể tính ra ba kết quả khác nhau.
+For instance, controller, preview screen, and order-creation flow all read `region.rateCard.standardFeeVnd` and apply discounts themselves. When a free-shipping policy arrives, three places can compute three different results.
 
-Một nơi tập trung **ý nghĩa “phí áp dụng cho yêu cầu này”** thường dễ kiểm thử và thay đổi hơn việc để mọi caller tự suy ra từ dữ liệu thô.
+One place owning **the meaning of "fee applicable to this request"** is usually easier to test and change than letting every caller derive it from raw data.
 
-### 3.3. Tăng giả định ngầm và xử lý `null`
+### 3.3. More Implicit Assumptions and `null` Handling
 
-Mỗi chặng có thể vắng mặt: khách chưa có hồ sơ, địa chỉ chưa xác nhận hoặc vùng chưa được cấu hình. Việc thêm `if (x != null)` rải rác khiến mỗi caller tự định nghĩa ý nghĩa của trạng thái thiếu dữ liệu.
+Every link in the chain might be absent: customer lacks a profile, address is unconfirmed, or region is unconfigured. Scattering `if (x != null)` checks makes each caller define what missing data means on its own.
 
-Đoạn mã như:
+Code like:
 
 ```java
 if (order.customer() == null
         || order.customer().profile() == null
         || order.customer().profile().defaultAddress() == null) {
-    return 0; // Không chắc "không có địa chỉ" nghĩa là miễn phí.
+    return 0; // Unclear whether "no address" means free shipping.
 }
 ```
 
-còn có nguy cơ **giấu lỗi dữ liệu thành kết quả nghiệp vụ hợp lệ**. Không thể tự mặc định “thiếu địa chỉ thì phí bằng 0” nếu chính sách chưa nói vậy.
+also risks **turning a data error into a valid business outcome**. You cannot assume "missing address means zero fee" unless the policy actually states that.
 
-### 3.4. Kiểm thử khó và dễ bám vào triển khai
+### 3.4. Hard, Implementation-Coupled Testing
 
-Để test phép cộng đơn giản, nhóm có thể phải dựng `Customer`, `Profile`, `Address`, `Region` và `RateCard` chỉ để đưa vào một số phí. Test bắt đầu phụ thuộc các constructor và cấu trúc có thể đổi khi refactor, dù hành vi người dùng chưa đổi.
+To test simple addition, the team might have to build `Customer`, `Profile`, `Address`, `Region`, and `RateCard` just to feed in one fee number. Tests start depending on constructors and structures that change during refactoring even when user-facing behavior stays unchanged.
 
-Nếu test chỉ cần kiểm tra “dịch vụ cộng đúng phí do chính sách cung cấp”, một hợp đồng tính phí có thể thay thế cho việc dựng toàn bộ đồ thị bên trong.
+If a test only needs to verify "the service adds the fee supplied by policy", a fee-calculation contract replaces constructing the entire internal object graph.
 
-### 3.5. Ranh giới sở hữu dữ liệu bị mờ
+### 3.5. Blurred Data Ownership Boundaries
 
-Nguy cơ còn cao hơn nếu getter trả về đối tượng mutable:
+The risk grows when getters return mutable objects:
 
 ```java
 order.customer().profile().getSettings().put("shippingFee", "0");
 ```
 
-Giờ một thành phần bên ngoài có thể **thay trạng thái** của hồ sơ khách hàng mà không qua kiểm tra bất biến. Đây không chỉ là mùi mã về phụ thuộc mà còn liên quan **đóng gói trạng thái và quyền sở hữu dữ liệu**.
+Now an external component can **mutate the state** of a customer profile without invariant checks. This is not merely a coupling smell; it also touches **state encapsulation and data ownership**.
 
-## 4. Nguyên tắc hỗ trợ: Law of Demeter và “tell, don't ask”
+## 4. Supporting Principles: Law of Demeter and "Tell, Don't Ask"
 
-**Law of Demeter** thường được diễn giải theo tinh thần: một phương thức nên chủ yếu tương tác với các đối tượng mà nó **trực tiếp biết hoặc có trách nhiệm làm việc cùng**, hạn chế lần theo một chuỗi đối tượng để truy cập nội bộ của các đối tượng xa hơn.
+**Law of Demeter** is generally interpreted in spirit as: a method should primarily interact with objects it **directly knows or is responsible for working with**, limiting traversal down chains of objects to reach internals of distant ones.
 
-Diễn giải này là **heuristic thiết kế**, không phải luật cú pháp: Java không cấm gọi nhiều dấu chấm, và không phải mọi chuỗi truy cập đều có hại.
+This interpretation is a **design heuristic**, not a syntactic law: Java does not forbid multiple dots, and not every access chain is harmful.
 
-**“Tell, don't ask”** nhắc rằng thay vì thường xuyên kéo trạng thái của đối tượng khác ra rồi tự quyết định cách xử lý, hãy cân nhắc gửi cho **đối tượng hoặc dịch vụ có trách nhiệm** một yêu cầu hành vi.
+**"Tell, don't ask"** reminds us that instead of frequently pulling state out of another object and deciding how to handle it yourself, consider sending a behavior request to **the responsible object or service**.
 
-Ví dụ khác biệt:
+Example difference:
 
 ```java
-// Bên gọi tự tìm trạng thái bên trong và quyết định.
+// Caller digs out internal state and decides itself.
 if (wallet.getAccount().getBalanceVnd() >= amountVnd) {
     wallet.getAccount().setBalanceVnd(
             wallet.getAccount().getBalanceVnd() - amountVnd);
 }
 
-// Ý tưởng đúng hướng: đặt phép thay đổi ở ranh giới có trách nhiệm.
+// Right direction: place the mutation at a responsible boundary.
 wallet.debit(amountVnd);
 ```
 
-Đoạn thứ hai **chỉ là phác họa API**, không phải định nghĩa đầy đủ của `Wallet`. Một `debit` đúng còn phải bảo vệ số dư không âm, xử lý đồng thời và lưu dữ liệu bền vững khi cần. Di chuyển phép trừ vào một phương thức không tự giải quyết mọi vấn đề.
+The second snippet is **only an API sketch**, not a full definition of `Wallet`. A proper `debit` must also protect non-negative balances, handle concurrency, and persist state when needed. Moving subtraction into a method does not solve everything by itself.
 
-**Lựa chọn vị trí hành vi phụ thuộc vào trách nhiệm:** phép thay đổi số dư có thể thuộc aggregate ví; chính sách giá phụ thuộc chiến dịch có thể thuộc một **domain service/strategy** riêng, không nhất thiết nằm trong đối tượng khách hàng chỉ vì dữ liệu khách hàng được đọc.
+**Where behavior belongs depends on responsibility:** mutating a balance may belong to a wallet aggregate; campaign-dependent pricing policies may belong to a separate **domain service/strategy**, not necessarily inside the customer object just because customer data is read.
 
-## 5. Ví dụ Java 17: tính phí giao hàng với một chuỗi phụ thuộc sâu
+## 5. Java 17 Example: Computing Shipping Fees with a Deep Chain
 
-Giả sử ứng dụng báo giá thanh toán có yêu cầu đơn giản:
+Suppose a checkout-quoting application has simple requirements:
 
-- Tổng tiền hàng là số nguyên VND, không âm.
-- Đơn có **địa chỉ giao hàng được chọn cho lần thanh toán này**.
-- Phí chuẩn theo khu vực: `AREA-A` là **20.000 VND**, `AREA-B` là **40.000 VND**.
-- Không tự mặc định phí bằng 0 khi thiếu khu vực; khu vực không được hỗ trợ phải báo lỗi.
-- Tổng thanh toán bằng tiền hàng cộng phí vận chuyển; phép cộng tràn `long` phải bị phát hiện.
+- Item subtotal is a non-negative integer in VND.
+- The order has a **delivery address selected for this checkout**.
+- Standard regional fees: `AREA-A` is **20,000 VND**, `AREA-B` is **40,000 VND**.
+- Do not default to 0 when region is missing; unsupported regions must throw an error.
+- Total payable equals subtotal plus shipping fee; `long` addition overflow must be detected.
 
-Ta dùng mã khu vực mang tính minh họa, **không phải mã địa lý chính thức**. Ví dụ chưa xét VAT, voucher, miễn phí vận chuyển, đặt chỗ hay lưu đơn vào database.
+We use illustrative area codes, **not official geographic codes**. The example omits VAT, vouchers, free shipping, reservations, and database persistence.
 
-### 5.1. Phiên bản có mùi mã
+### 5.1. Version with the Code Smell
 
-Các kiểu dữ liệu sau chỉ phục vụ việc minh họa cấu trúc sâu:
+The following types exist solely to illustrate a deep structure:
 
 ```java
-// Mô hình giả định trước khi cải tiến (Java 17).
+// Hypothetical model before improvement (Java 17).
 record RateCard(long standardFeeVnd) {}
 record Region(String code, RateCard rateCard) {}
 record DeliveryAddress(Region region) {}
@@ -154,37 +154,37 @@ final class CheckoutServiceBefore {
 }
 ```
 
-**Điểm bất ổn:**
+**Pain points:**
 
-1. Dịch vụ thanh toán biết **sáu bước tổ chức dữ liệu** chỉ để lấy một mức phí.
-2. Nó dùng **địa chỉ mặc định** của khách hàng thay vì địa chỉ được chọn riêng cho đơn, có thể tạo lỗi nghiệp vụ dù tính cộng vẫn đúng.
-3. `RateCard` được nhúng vào `Region` làm giả định rằng vùng địa lý luôn sở hữu chính sách phí. Nếu phí do nhà vận chuyển, phương thức giao hoặc chiến dịch quyết định, các caller cũng bị tác động.
-4. Các `record` minh họa chưa xác thực đầu vào; `null` và phí âm có thể lọt vào rồi gây lỗi muộn hoặc sai kết quả.
-5. Việc nhiều caller tự lấy `rateCard.standardFeeVnd` có thể làm lặp chính sách và khiến thay đổi lan rộng.
+1. Checkout service knows **six levels of data organization** just to get one fee.
+2. It uses the customer's **default address** instead of the address selected specifically for this order, potentially causing a business bug even when addition works.
+3. Embedding `RateCard` inside `Region` assumes geographic regions always own fee policies. If fees depend on carrier, delivery speed, or campaign, callers are impacted too.
+4. Illustrative `record`s lack input validation; `null` and negative fees can enter and fail late or produce wrong results.
+5. Multiple callers fetching `rateCard.standardFeeVnd` themselves can duplicate policy and widen change impact.
 
-**Không nên chỉ đếm dấu chấm rồi kết luận thiết kế sai.** Những lập luận quan trọng ở đây là **trách nhiệm thanh toán**, **nguồn của chính sách phí** và **mô hình địa chỉ được dùng khi chốt đơn**.
+**Do not just count dots and conclude the design is wrong.** The crucial arguments here are **checkout responsibility**, **source of fee policy**, and **the address model used when finalizing an order**.
 
-## 6. Thiết kế lại: dữ liệu đầu vào có ý nghĩa và hợp đồng tính phí
+## 6. Redesign: Meaningful Inputs and a Fee-Calculation Contract
 
-Một cách refactor là tách ba trách nhiệm:
+One refactoring separates three responsibilities:
 
-1. **`CheckoutRequest`:** diễn đạt dữ liệu đã được chọn cho lần báo giá, không buộc dịch vụ lần theo hồ sơ khách.
-2. **`ShippingFeePolicy`:** chịu trách nhiệm xác định phí từ thông tin yêu cầu, che giấu bảng giá và cách tra cứu.
-3. **`CheckoutService`:** điều phối báo giá, kiểm tra bất biến kết quả từ chính sách và cộng tổng.
+1. **`CheckoutRequest`:** expresses data already selected for this quote, without forcing the service to walk customer profiles.
+2. **`ShippingFeePolicy`:** owns determining the fee from request data, hiding rate tables and lookup mechanics.
+3. **`CheckoutService`:** orchestrates quoting, validates invariants on policy output, and adds totals.
 
 ```mermaid
 flowchart LR
-    C["Caller: chọn địa chỉ giao"] --> R["CheckoutRequest: dữ liệu đầu vào ổn định"]
-    R --> S["CheckoutService: cộng tổng và bảo vệ kết quả"]
-    S --> P["ShippingFeePolicy: hợp đồng tính phí"]
-    I["RegionalShippingFeePolicy: bảng giá theo khu vực"] --> P
-    B["Composition root: chọn hiện thực"] --> I
+    C["Caller: selects delivery address"] --> R["CheckoutRequest: stable input data"]
+    R --> S["CheckoutService: sums total and guards result"]
+    S --> P["ShippingFeePolicy: fee calculation contract"]
+    I["RegionalShippingFeePolicy: area fee table"] --> P
+    B["Composition root: chooses implementation"] --> I
     B --> S
 ```
 
-Sơ đồ mô tả phụ thuộc vào hợp đồng và cách lắp ghép. `CheckoutService` có thể **gọi** đối tượng `RegionalShippingFeePolicy` tại runtime qua interface `ShippingFeePolicy` nhưng không cần biết lớp hiện thực hoặc truy cập `Map` bảng giá của nó.
+The diagram shows contract dependencies and assembly. `CheckoutService` can **call** `RegionalShippingFeePolicy` at runtime through the `ShippingFeePolicy` interface without knowing the concrete class or accessing its `Map` rate table.
 
-### 6.1. Giá trị đầu vào theo nghiệp vụ
+### 6.1. Business-Aligned Input Values
 
 ```java
 // Destination.java
@@ -217,18 +217,18 @@ public record CheckoutRequest(
 }
 ```
 
-`Destination` là giá trị đại diện cho **điểm giao đã được chọn**. Ví dụ dùng `areaCode` vì đó là thông tin đầu vào nghiệp vụ mà chính sách hiện tại cần; nếu sau này phí dựa vào tọa độ hoặc địa chỉ đầy đủ, hợp đồng phải được xem lại một cách minh bạch.
+`Destination` represents the **selected delivery destination**. The example uses `areaCode` because that is the business input the current policy needs; if fees later depend on coordinates or full addresses, the contract must be revisited transparently.
 
-Chỉ đưa trường vào yêu cầu vì nó **cần thiết**, không sao chép nguyên cả đồ thị `CustomerProfile` vào `CheckoutRequest` “để dùng cho tương lai”.
+Only place fields in the request because they are **needed**, rather than copying the entire `CustomerProfile` graph into `CheckoutRequest` "for future use".
 
-### 6.2. Hợp đồng và hiện thực chính sách
+### 6.2. Policy Contract and Implementation
 
 ```java
 // ShippingFeePolicy.java
 @FunctionalInterface
 public interface ShippingFeePolicy {
-    // Với yêu cầu hợp lệ, trả phí vận chuyển không âm, đơn vị VND.
-    // Không lưu đơn hoặc gây tác dụng phụ bên ngoài.
+    // For a valid request, returns non-negative shipping fee in VND.
+    // Does not persist orders or cause external side effects.
     long feeVnd(CheckoutRequest request);
 }
 ```
@@ -258,11 +258,11 @@ public final class RegionalShippingFeePolicy
 }
 ```
 
-Ở đây, **chính sách phí** vẫn phải đọc `request.destination().areaCode()`. Đó không nhất thiết là mùi mã: `CheckoutRequest` và `Destination` là **những giá trị đầu vào đã công bố**, còn chính sách được thiết kế chính để đọc chúng. Khác với phiên bản cũ, nó không phải đi qua hồ sơ khách, địa chỉ mặc định, vùng rồi bảng giá nội bộ của một đối tượng khác.
+Here, **the fee policy** still reads `request.destination().areaCode()`. That is not necessarily a smell: `CheckoutRequest` and `Destination` are **published input values**, and the policy is specifically designed to read them. Unlike the old version, it does not navigate customer profile, default address, region, and another object's internal rate table.
 
-**Hợp đồng là phần cần ổn định tương đối; chi tiết như map, database hoặc hệ thống định giá có thể thay đổi.** Nếu bảng giá cần cập nhật động, hiện thực có thể nhận cấu hình hoặc phụ thuộc vào một port khác. Tuy nhiên, không nên tự thêm truy cập mạng mà không cập nhật hợp đồng về lỗi, độ trễ và thời điểm tính.
+**The contract is what should remain relatively stable; details like maps, databases, or pricing engines can change.** If rate tables need dynamic updates, implementations can accept config or depend on another port. However, do not introduce network calls without updating the contract regarding errors, latency, and calculation timing.
 
-### 6.3. Dịch vụ thanh toán chỉ điều phối báo giá
+### 6.3. Checkout Service Only Orchestrates Quoting
 
 ```java
 // CheckoutQuote.java
@@ -296,11 +296,11 @@ public final class CheckoutService {
 }
 ```
 
-`CheckoutService` **không biết** phí đến từ khu vực, hội viên, nhà vận chuyển hay chương trình khuyến mãi. Nó chỉ phụ thuộc vào năng lực “tính phí cho yêu cầu hợp lệ”. Nếu hiện thực vi phạm bất biến phí không âm, service từ chối kết quả; `Math.addExact` phát hiện tràn số thay vì âm thầm làm sai tổng tiền.
+`CheckoutService` **does not know** whether the fee comes from region, membership, carrier, or promotion. It depends solely on the capability "compute fee for a valid request". If an implementation violates the non-negative fee invariant, the service rejects the result; `Math.addExact` catches overflow instead of silently miscalculating totals.
 
-Các phương thức trên **chưa thực hiện transaction hoặc ghi thanh toán**; tên `quote` thể hiện đây là tính báo giá, không phải thu tiền.
+These methods **do not perform transactions or capture payments**; the name `quote` shows this calculates a quote, not a charge.
 
-### 6.4. Lắp ghép ở một nơi có trách nhiệm
+### 6.4. Wiring in One Responsible Place
 
 ```java
 // ShopApplication.java
@@ -319,17 +319,17 @@ public final class ShopApplication {
 }
 ```
 
-Ứng dụng tạo hiện thực cụ thể tại **composition root**, còn mã tính tổng chỉ làm việc với hợp đồng. Việc này có ý nghĩa khi có ranh giới biến động thật; một dự án rất nhỏ, một chính sách duy nhất và không có nhu cầu thay thế vẫn có thể dùng một lớp đơn giản thay vì tạo nhiều interface.
+The application wires concrete implementations at the **composition root**, while totaling code works only against the contract. This makes sense when a real axis of variation exists; a tiny project with a single policy and no substitution need can still use a simple class rather than creating multiple interfaces.
 
-## 7. Kiểm thử hồi quy: bảo vệ hành vi, không bảo vệ chuỗi getter
+## 7. Regression Testing: Protect Behavior, Not Getter Chains
 
-Một refactor đúng phải phân biệt:
+A proper refactoring must distinguish:
 
-- **Hành vi cần giữ:** thành tiền bằng tổng tiền hàng cộng phí theo chính sách đã xác nhận, không nhận phí âm, xử lý lỗi và dữ liệu biên.
-- **Chi tiết có thể đổi:** cách tra cứu phí, nơi lưu bảng giá, có bao nhiêu lớp dữ liệu trung gian.
-- **Hành vi cần sửa có chủ đích:** nếu phiên bản cũ lấy **địa chỉ mặc định** nhưng yêu cầu là **địa chỉ giao được chọn**, đó là sửa lỗi nghiệp vụ, không phải refactor thuần túy.
+- **Behavior to preserve:** total equals item subtotal plus fee under confirmed policy, rejecting negative fees, error handling, and boundary inputs.
+- **Details free to change:** fee lookup mechanics, where rate tables live, how many intermediate data classes exist.
+- **Behavior needing intentional fixing:** if the old version read **default address** when the requirement is **selected delivery address**, that is a business bug fix, not pure refactoring.
 
-Ví dụ kiểm thử JUnit 5 cho hiện thực mới, giả sử các lớp nằm trong cùng package hoặc được import phù hợp:
+JUnit 5 test example for the new implementation, assuming classes sit in the same package or are properly imported:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -403,13 +403,13 @@ class CheckoutServiceTest {
 }
 ```
 
-Test dùng fake ở trên xác nhận **`CheckoutService` sử dụng kết quả của hợp đồng tính phí**, không cần dựng sáu cấp đối tượng. Nhưng fake **không chứng minh** `RegionalShippingFeePolicy` hoặc adapter production khác áp dụng đúng bảng giá — cần kiểm tra riêng các hiện thực và cấu hình lắp ghép.
+The fake test above confirms **`CheckoutService` uses the fee contract's result**, without building six object layers. Yet a fake **does not prove** `RegionalShippingFeePolicy` or another production adapter applies the right rate table — test implementations and composition wiring separately.
 
-Nếu sửa từ mô hình cũ sang mô hình mới, hãy bảo vệ những hành vi **đã được yêu cầu**. Đừng giữ một assertion “luôn dùng địa chỉ mặc định” chỉ để nói rằng refactor không đổi kết quả, khi đó vốn là lỗi trái hợp đồng.
+When migrating from the old model to the new model, protect **required** behaviors. Do not preserve an assertion saying "always use default address" just to claim refactoring preserved everything when that was a contract violation.
 
-## 8. Không sửa mùi mã bằng cách chỉ thêm phương thức chuyển tiếp
+## 8. Do Not Fix the Smell Merely by Adding Forwarding Methods
 
-Một biện pháp đôi khi được đề xuất là thay:
+One measure sometimes suggested is replacing:
 
 ```java
 long fee = order.customer().profile()
@@ -417,168 +417,168 @@ long fee = order.customer().profile()
         .rateCard().standardFeeVnd();
 ```
 
-bằng:
+with:
 
 ```java
 long fee = order.standardShippingFeeVnd();
 ```
 
-Cách thứ hai **chỉ cải thiện thiết kế nếu** `Order` thực sự có trách nhiệm bảo đảm ý nghĩa của “phí vận chuyển chuẩn cho đơn này”. Nếu phương thức mới chỉ ẩn nguyên chuỗi getter, vẫn dùng sai địa chỉ mặc định và để bảng phí sống bên trong `Region`, vấn đề nghiệp vụ chưa được giải quyết.
+The second form **improves design only if** `Order` is genuinely responsible for guaranteeing the meaning of "standard shipping fee for this order". If the new method merely hides the exact same getter chain, still reads the wrong default address, and leaves rate tables inside `Region`, the business problem remains unsolved.
 
-Các phương thức **ủy quyền (delegation)** vẫn có giá trị khi chúng tạo một hợp đồng bền vững và bảo vệ bất biến:
+**Delegation** methods still have value when they form a durable contract and guard invariants:
 
-- `order.totalVnd()` có thể hợp lý nếu `Order` sở hữu cách xác định tổng sau khi phí đã được chốt.
-- `customer.canUseLoyaltyBenefit(...)` có thể hợp lý nếu đó thực sự là hành vi của chính sách hội viên mà đối tượng/aggregate sở hữu.
-- `shippingFeePolicy.feeVnd(request)` phù hợp khi phí phụ thuộc các chính sách có thể thay đổi độc lập với hồ sơ khách.
+- `order.totalVnd()` can make sense if `Order` owns computing the total after fees are finalized.
+- `customer.canUseLoyaltyBenefit(...)` can make sense if that is truly loyalty-policy behavior owned by that object/aggregate.
+- `shippingFeePolicy.feeVnd(request)` fits when fees depend on policies changing independently of customer profiles.
 
-Ngược lại, thêm hàng loạt `getProfile()`, `getRegion()` và `getRateCard()` dưới tên khác chỉ làm **dài đường truyền dữ liệu** mà không rõ thêm trách nhiệm nào.
+Conversely, adding piles of `getProfile()`, `getRegion()`, and `getRateCard()` wrappers under different names only **lengthens data plumbing** without clarifying responsibilities.
 
-## 9. Những trường hợp truy cập nhiều tầng có thể hợp lý
+## 9. When Multi-Level Access Can Be Reasonable
 
-Một nguyên tắc hữu ích không nên trở thành lệnh cấm máy móc.
+A helpful heuristic should not become a mechanical ban.
 
-| Tình huống | Vì sao có thể chấp nhận | Điều vẫn cần kiểm tra |
+| Situation | Why It May Be Acceptable | What Still Needs Checking |
 | --- | --- | --- |
-| **Ánh xạ DTO tại ranh giới API** | Adapter cần đọc cấu trúc JSON/DTO để chuyển thành kiểu nội bộ | Chỉ adapter biết cấu trúc ngoài; xử lý trường thiếu và lỗi rõ |
-| **Truy vấn dữ liệu hoặc phép biến đổi thuần** | Đầu vào là cây dữ liệu/record bất biến được thiết kế để đọc | Getter thuộc hợp đồng ổn định; không làm lộ cấu trúc mutable |
-| **Builder/DSL fluent** | `builder.withA(...).withB(...).build()` được thiết kế như một chuỗi trên giao diện công khai | Không nhầm chuỗi fluent với việc đào sâu qua đối tượng sở hữu khác nhau |
-| **Test fixture** | Dựng dữ liệu lồng nhau để xác minh serialization hoặc định dạng đầu ra | Test không khóa chi tiết bên trong khi không cần thiết |
-| **Parser của cấu trúc phân cấp** | Công việc thực sự là duyệt cây AST, XML hoặc JSON | Có chiến lược với nút thiếu, vòng (nếu có) và độ sâu dữ liệu |
-| **Đường truy cập được công bố là hợp đồng** | Một SDK cam kết một mô hình object graph đọc được | Theo dõi tương thích khi SDK đổi và tránh mutate ngoài hợp đồng |
+| **DTO mapping at API boundary** | Adapter needs to read JSON/DTO structure to convert to internal types | Only the adapter knows external layout; handle missing fields and errors clearly |
+| **Data querying or pure transformation** | Input is an immutable data tree/record designed for reading | Getters belong to a stable contract; do not expose mutable structures |
+| **Fluent Builder/DSL** | `builder.withA(...).withB(...).build()` is designed as a public chained interface | Do not confuse fluent chaining with digging through distinct owning objects |
+| **Test fixtures** | Building nested test data to verify serialization or output layout | Tests do not lock internal details unnecessarily |
+| **Hierarchical structure parsers** | The actual task is traversing an AST, XML, or JSON tree | Strategy for missing nodes, cycles (if any), and depth |
+| **Published object-graph contract** | An SDK commits to a readable object-graph model | Track compatibility on SDK upgrades and avoid out-of-contract mutation |
 
-Ví dụ `response.customer().address().city()` trong một **adapter chuyển DTO bên ngoài sang `DeliveryAddress` nội bộ** có thể là công việc chính của adapter. Chuyển toàn bộ logic đó vào một domain service chỉ để giảm dấu chấm lại có thể làm rò rỉ cấu trúc API bên ngoài vào lõi nghiệp vụ.
+For example, `response.customer().address().city()` inside an **adapter converting an external DTO to an internal `DeliveryAddress`** may be the adapter's primary job. Moving all of that into a domain service just to reduce dots could leak external API layout into the domain core.
 
-### Dấu chấm không phải thước đo coupling
+### Dot Count Is Not a Coupling Metric
 
-`Math.max(a, b)`, `builder.withName("A").withCount(2).build()` hay `stream.filter(...).map(...).toList()` có nhiều phép gọi theo cú pháp khác nhau nhưng không nhất thiết tạo **phụ thuộc sâu vào nội bộ một đối tượng khác**.
+`Math.max(a, b)`, `builder.withName("A").withCount(2).build()`, or `stream.filter(...).map(...).toList()` have multiple syntactic calls yet do not necessarily create **deep coupling to another object's internals**.
 
-Ngược lại, một dòng `repository.getRawEntity()` chỉ có một dấu chấm vẫn có thể là rò rỉ nếu nó đưa một `JpaEntity` đặc thù lưu trữ vào public API của phần nghiệp vụ.
+Conversely, a single-dot call `repository.getRawEntity()` can still be a leak if it exposes a storage-specific `JpaEntity` into the public API of business logic.
 
-**Hãy xem loại phụ thuộc và trách nhiệm, không chấm điểm theo độ dài chuỗi gọi.**
+**Examine dependency type and responsibilities, not call-chain dot count.**
 
-## 10. Những hướng xử lý khác tùy nguyên nhân
+## 10. Different Fixes Depending on Root Cause
 
-Không có một phép refactor luôn đúng cho mọi chuỗi getter. Chọn cách thay đổi theo **lý do phát sinh mùi mã**:
+There is no single refactoring right for every getter chain. Choose changes according to **why the smell arose**:
 
-| Nguyên nhân chính | Hướng xử lý có thể phù hợp | Điều cần thận trọng |
+| Primary Cause | Potentially Appropriate Fix | Caution |
 | --- | --- | --- |
-| Một đối tượng tự xử lý quy tắc dựa trên bất biến nó sở hữu | **Move Method / Encapsulate Behavior**: đưa hành vi về đúng aggregate/value object | Không nhét chính sách ngoài phạm vi vào entity chỉ vì nó có dữ liệu |
-| Nhiều caller cùng diễn giải một chính sách biến đổi | Tạo **domain service, strategy hoặc policy port** với hợp đồng rõ | Không tạo interface chỉ vì có một phép tính rất nhỏ |
-| Caller cần dữ liệu đầu vào, nhưng đang đi qua cây hồ sơ | Cung cấp **request/value object** thể hiện dữ liệu cần thiết | Đừng nhân bản toàn bộ dữ liệu nội bộ vào request |
-| Truy cập trực tiếp collection hoặc trạng thái có thể sửa | Đóng gói thao tác thay đổi; trả snapshot/kiểu giá trị phù hợp | `unmodifiableView` vẫn có thể phản ánh thay đổi qua nguồn mutable |
-| Adapter đi theo cấu trúc payload ngoài hệ thống | Giữ việc ánh xạ tại **boundary adapter** | Không để DTO ngoài rò rỉ vào domain/application |
-| Quá nhiều đối tượng trung gian vô nghĩa | Đơn giản hóa mô hình hoặc gom các giá trị thực sự thuộc cùng khái niệm | Không bỏ đi ranh giới cần cho độc lập nghiệp vụ |
-| Chuỗi truy cập chỉ tồn tại trong test | Dùng builder/factory fixture hoặc kiểm thử qua API công khai | Không biến test helper thành một API công khai mới không cần thiết |
+| One object handles rules based on invariants it owns | **Move Method / Encapsulate Behavior**: put behavior in the rightful aggregate/value object | Do not stuff out-of-scope policies into an entity just because it holds data |
+| Multiple callers interpret a changing policy | Create a **domain service, strategy, or policy port** with a clear contract | Do not create an interface just for one tiny calculation |
+| Caller needs input data, yet traverses a profile tree | Supply a **request/value object** expressing needed inputs | Do not copy all internal data into the request |
+| Direct access to mutable collections or state | Encapsulate mutation operations; return snapshots/value types | `unmodifiableView` can still reflect mutations from a mutable source |
+| Adapter follows external payload structure | Keep mapping at the **boundary adapter** | Do not let external DTOs leak into domain/application layers |
+| Too many pointless intermediate objects | Simplify the model or group values sharing a real concept | Do not remove boundaries needed for business independence |
+| Access chain exists only in tests | Use fixture builders/factories or test through public APIs | Do not turn test helpers into an unnecessary new public API |
 
-Nên luôn so sánh **chi phí thay đổi trước/sau** và **tính đúng đắn nghiệp vụ**. Một thiết kế có nhiều kiểu hơn nhưng ranh giới rõ hơn có thể dễ bảo trì; ngược lại, một phép tính nhỏ đơn giản hóa quá mức thành nhiều tầng delegate có thể khiến code khó theo dõi.
+Always compare **before/after cost of change** and **business correctness**. A design with more types yet clearer boundaries can be easier to maintain; conversely, a small calculation over-split into multiple delegation layers can make code harder to follow.
 
-## 11. Phát hiện mùi mã trong code review
+## 11. Spotting This Smell in Code Review
 
-Một quy trình thực tế có thể thực hiện theo các bước:
+A practical process can follow these steps:
 
-1. **Khoanh vùng chuỗi phụ thuộc:** bên gọi đang sử dụng đối tượng nào, đi qua các lớp nào, có đụng trạng thái mutable không?
-2. **Gọi tên nhiệm vụ của bên gọi:** đang báo giá, xác thực, ánh xạ DTO hay điều phối một luồng nghiệp vụ?
-3. **Tìm lý do thay đổi độc lập:** nếu cấu trúc profile, chính sách phí hoặc ORM đổi, bên gọi có bắt buộc phải sửa không?
-4. **Xác định chủ sở hữu hành vi:** một value object, aggregate, service chính sách hay adapter nào có đủ thông tin và trách nhiệm để thực hiện?
-5. **Kiểm tra hợp đồng còn thiếu:** input, output, lỗi, trường hợp dữ liệu chưa có, đơn vị tiền và tác dụng phụ được xác định chưa?
-6. **Viết hoặc củng cố kiểm thử hành vi:** trường hợp thường, trường hợp biên, lỗi và tính nhất quán quan trọng.
-7. **Thay đổi từng bước:** đưa logic về đúng ranh giới, cập nhật caller và xóa nhánh truy cập sâu cũ khi đã có bằng chứng.
-8. **Đo lại ảnh hưởng:** còn bao nhiêu nơi cần biết bảng giá, cấu trúc bên trong hoặc loại dữ liệu lưu trữ?
+1. **Isolate the dependency chain:** which objects does the caller touch, which classes does it traverse, and does it touch mutable state?
+2. **Name the caller's job:** is it quoting, validating, mapping a DTO, or orchestrating a business flow?
+3. **Find independent reasons to change:** if profile layout, fee policy, or ORM changes, must the caller change too?
+4. **Identify the behavior owner:** which value object, aggregate, policy service, or adapter has sufficient info and responsibility to execute it?
+5. **Check missing contracts:** are inputs, outputs, errors, missing-data cases, currency units, and side effects defined?
+6. **Write or strengthen behavioral tests:** normal, boundary, error, and key consistency cases.
+7. **Change incrementally:** move logic to the right boundary, update callers, and remove old deep access paths with evidence.
+8. **Re-measure impact:** how many places still need to know rate tables, internal structures, or storage types?
 
-Để tránh kiểm tra hình thức, thay vì nhận xét:
+To avoid superficial checks, instead of commenting:
 
-> “Dòng này có sáu dấu chấm, sai Law of Demeter.”
+> "This line has six dots, violates Law of Demeter."
 
-hãy nhận xét:
+comment:
 
-> “`CheckoutService` đang phụ thuộc cấu trúc hồ sơ khách và bảng phí nằm trong `Region`. Nếu nguồn phí hoặc địa chỉ được chọn đổi, dịch vụ tính tổng sẽ phải sửa. Ta có thể chuyển việc tính phí thành một hợp đồng nhận địa chỉ giao của đơn và giữ phần tra bảng giá ở một chính sách riêng không?”
+> "`CheckoutService` depends on the customer profile structure and rate table inside `Region`. If the fee source or selected address changes, the totaling service will need edits. Can we extract fee calculation into a contract taking the order's destination and keep rate-table lookup in a separate policy?"
 
-Nhận xét thứ hai nêu **lý do thay đổi, rủi ro và hướng giải quyết**, hữu ích hơn một quy tắc chỉ dựa trên cú pháp.
+The second comment states **reason to change, risk, and solution direction**, which is more helpful than a syntax-only rule.
 
-## 12. Công cụ tự động có thể giúp đến đâu?
+## 12. How Far Can Automated Tools Help?
 
-Static analysis hoặc linter có thể phát hiện một số **chuỗi lời gọi dài**, biến được truy cập quá nhiều hoặc phương thức dùng nhiều thông tin từ lớp khác. Các công cụ phân tích kiến trúc có thể chỉ ra phụ thuộc sai chiều giữa package/module.
+Static analysis or linters can flag some **long call chains**, heavily accessed variables, or methods using many members from another class. Architecture-analysis tools can point out wrong-direction dependencies across packages/modules.
 
-Tuy nhiên:
+However:
 
-- Công cụ thường **không biết** một chuỗi truy cập là ánh xạ DTO hợp lệ hay đang làm lộ một bất biến nghiệp vụ.
-- Một số phụ thuộc có thể xuất hiện qua reflection, cấu hình hoặc DTO sinh tự động.
-- Các mức ngưỡng như “tối đa ba dấu chấm” có thể tạo cảnh báo giả và bỏ sót các phụ thuộc có hại chỉ với một lời gọi.
-- Không có cảnh báo **không chứng minh** mã dễ bảo trì hoặc ranh giới đã đúng.
+- Tools usually **cannot tell** whether a chain is valid DTO mapping or exposing a business invariant.
+- Some dependencies arise via reflection, configuration, or generated DTOs.
+- Thresholds like "maximum three dots" produce false positives while missing harmful coupling hidden behind a single call.
+- Zero warnings **do not prove** code is maintainable or boundaries are right.
 
-Sử dụng cảnh báo như **điểm bắt đầu để review**. Nếu một quy tắc thực sự phản ánh kiến trúc đã chấp thuận, có thể bổ sung kiểm tra package dependency hoặc contract test để ngăn tái diễn. Không nên dập tắt cảnh báo bằng cách đổi tên hoặc giấu lời gọi mà không xử lý nguyên nhân.
+Use warnings as **starting points for review**. If a rule reflects an agreed architectural constraint, add package-dependency checks or contract tests to prevent regressions. Do not silence warnings by renaming or hiding calls without addressing the cause.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài tập 1 — tìm đúng nguyên nhân
+### Exercise 1 — Finding the Right Cause
 
-Một use case chứa:
+A use case contains:
 
 ```java
 boolean eligible = order.customer().membership()
         .benefits().returnPolicy().allowsReturn();
 ```
 
-Hãy trả lời: Use case có cần biết cây `membership -> benefits -> returnPolicy` không? Quy tắc trả hàng thuộc hồ sơ hội viên, thuộc đơn hàng hay một chính sách bên ngoài? Dữ liệu nào còn thiếu (ngày giao, ngày yêu cầu, tình trạng hàng) trước khi có thể thiết kế một API đúng?
+Answer: Does the use case need to know the tree `membership -> benefits -> returnPolicy`? Does the return rule belong to the membership profile, the order, or an external policy? What data is missing (delivery date, request date, item condition) before a proper API can be designed?
 
-**Gợi ý:** Không nên tự động chuyển toàn bộ chuỗi thành `customer.allowsReturn()` nếu quyết định cần cả dữ liệu đơn hàng. Cần làm rõ trách nhiệm và hợp đồng trước khi chọn domain service hoặc phương thức của aggregate.
+**Hint:** Do not automatically collapse the whole chain into `customer.allowsReturn()` if the decision also requires order data. Clarify responsibility and contract before picking a domain service or aggregate method.
 
-### Bài tập 2 — phân biệt mùi mã với công việc hợp lệ
+### Exercise 2 — Distinguishing a Smell From Valid Work
 
-Một adapter HTTP ánh xạ:
+An HTTP adapter maps:
 
 ```java
 String city = response.getCustomer()
         .getShippingAddress().getCity();
 ```
 
-Trong khi một domain service cũng dùng đúng chuỗi trên để quyết định phí. Trường hợp nào đáng nghi hơn và vì sao?
+While a domain service also uses that exact chain to decide fees. Which case is more suspicious and why?
 
-**Gợi ý:** Adapter có nhiệm vụ hiểu định dạng phản hồi bên ngoài; domain service nên nhận dữ liệu/vùng đã chuẩn hóa hoặc hỏi một chính sách phù hợp, không phụ thuộc cấu trúc DTO ngoài.
+**Hint:** The adapter's job is understanding external response format; the domain service should receive normalized data/region or query a suitable policy, without depending on external DTO structure.
 
-### Bài tập 3 — đánh giá refactor
+### Exercise 3 — Evaluating a Refactoring
 
-Nhóm đổi `a.getB().getC().calculate()` thành `a.calculate()` nhưng phương thức mới vẫn gọi nguyên chuỗi cũ. Hỏi: đã giảm coupling thực sự chưa? Điều kiện nào khiến phương thức chuyển tiếp vẫn là cải tiến?
+A team replaces `a.getB().getC().calculate()` with `a.calculate()`, yet the new method still calls the exact old chain inside. Question: has real coupling dropped? Under what condition is a forwarding method still an improvement?
 
-**Gợi ý:** Chưa chắc. Nếu `a.calculate()` là một hợp đồng ổn định được `a` sở hữu và bên dùng không phải thay theo cấu trúc bên dưới, cải tiến có thể có thật. Nếu hành vi thuộc trách nhiệm khác hoặc tiếp tục dùng sai dữ liệu, mùi mã vẫn còn.
+**Hint:** Not necessarily. If `a.calculate()` is a stable contract owned by `a` and callers no longer break when underlying structure changes, improvement can be real. If behavior belongs to another owner or still reads wrong data, the smell remains.
 
-### Bài tập 4 — đưa kiểm thử về đúng hợp đồng
+### Exercise 4 — Aligning Tests with the Right Contract
 
-Trước refactor, test của `CheckoutService` dựng sáu cấp record, gán `standardFeeVnd = 20_000` và kiểm tra tổng. Sau refactor, test dùng `ShippingFeePolicy` fake trả `20_000`. Test mới chứng minh điều gì, và thiếu điều gì?
+Before refactoring, `CheckoutService` tests built six record levels, set `standardFeeVnd = 20_000`, and checked the total. After refactoring, tests use a fake `ShippingFeePolicy` returning `20_000`. What does the new test prove, and what does it miss?
 
-**Gợi ý:** Test mới chứng minh service **cộng đúng kết quả của hợp đồng** và có thể kiểm tra xử lý phí âm/tràn số. Nó **không** chứng minh hiện thực policy sản xuất tính đúng phí cho từng vùng hay composition root chọn đúng hiện thực; cần test riêng các phần ấy.
+**Hint:** The new test proves the service **adds the contract result properly** and can verify negative-fee/overflow handling. It **does not** prove the production policy computes right fees per region or that the composition root wires the right implementation; test those separately.
 
-## 14. Những ngộ nhận cần tránh
+## 14. Misconceptions to Avoid
 
-**“Cứ có chuỗi dài là sai.”** Sai. Truy cập DTO, duyệt cây dữ liệu hoặc fluent API có thể hợp lý; xem hợp đồng và ranh giới.
+**"Any long chain is wrong."** False. DTO access, data-tree traversal, or fluent APIs can be sensible; inspect contracts and boundaries.
 
-**“Thêm getter cấp cao là hết mùi mã.”** Chưa chắc. Nếu getter chỉ ẩn cấu trúc sai và không tạo hành vi có trách nhiệm, độ phức tạp vẫn ở đó.
+**"Adding a top-level getter eliminates the smell."** Not necessarily. If the getter merely hides a wrong structure without creating responsible behavior, the complexity stays.
 
-**“Mọi hành vi phải nằm trong đối tượng giữ dữ liệu.”** Không. Nhiều chính sách phụ thuộc đa nguồn hoặc thay đổi độc lập nên thuộc domain service/strategy.
+**"All behavior must live in the object holding the data."** No. Many policies depend on multiple sources or change independently and belong in a domain service/strategy.
 
-**“Đóng gói càng sâu càng tốt.”** Quá nhiều lớp trung gian có thể tăng chi phí đọc hiểu. Chỉ thêm ranh giới khi có ý nghĩa nghiệp vụ hoặc trách nhiệm kỹ thuật.
+**"Deeper encapsulation is always better."** Too many intermediate layers increase comprehension cost. Add boundaries only where business meaning or technical responsibility exists.
 
-**“Không còn import lớp nội bộ thì chắc chắn không còn phụ thuộc.”** Không. Reflection, config string hoặc DTO có thể vẫn tạo ràng buộc ngầm; cần review cả hành vi thực tế.
+**"No imports of internal classes means zero coupling."** No. Reflection, config strings, or DTOs can still create implicit constraints; review actual behavior too.
 
-**“Refactor đẹp là đủ, không cần test.”** Không. Có thể thay đổi ngầm dữ liệu được chọn, đơn vị tiền, lỗi hoặc thứ tự tác dụng phụ; cần bảo vệ hợp đồng đã xác nhận.
+**"Clean-looking refactoring is enough; no need for tests."** No. You can subtly alter selected data, currency units, errors, or side-effect order; protect confirmed contracts.
 
-**“Mùi mã luôn là bug.”** Mùi mã là **tín hiệu rủi ro và chi phí thay đổi**, không tự chứng minh đang có lỗi. Có trường hợp giữ nguyên là hợp lý vì chi phí refactor lớn hơn lợi ích.
+**"A code smell is always a bug."** A code smell is a **signal of risk and change cost**, not self-proof of an existing bug. Leaving it as is can be justified when refactoring cost outweighs benefit.
 
-## 15. Checklist ngắn trước khi quyết định sửa
+## 15. Short Checklist Before Deciding to Fix
 
-Khi gặp `a.b().c().d()`, hãy hỏi:
+When encountering `a.b().c().d()`, ask:
 
-1. **Bên gọi đang cần kết quả gì?** Hành vi hay dữ liệu nào thực sự thuộc hợp đồng?
-2. **Các đối tượng trung gian là nội bộ hay public value/DTO được thiết kế để đọc?**
-3. **Nếu một tầng trung gian thay đổi, bao nhiêu bên gọi phải sửa?** Có đang lặp chính sách?
-4. **Có đang bỏ qua bất biến, quyền sở hữu hoặc dữ liệu được chọn cho một giao dịch cụ thể không?**
-5. **Ai nên sở hữu hành vi?** Aggregate, policy, application service hay adapter?
-6. **API mới có làm rõ ngữ nghĩa, lỗi và tác dụng phụ không?** Hay chỉ đổi tên chuỗi getter?
-7. **Cần test điều gì trước và sau refactor?** Giá trị biên, dữ liệu thiếu, tính đúng đắn và các điểm tích hợp?
-8. **Đánh đổi có phù hợp không?** Refactor có thực sự giảm phụ thuộc sai và giúp mã dễ thay đổi không?
+1. **What result does the caller actually need?** Which behavior or data truly belongs to its contract?
+2. **Are intermediate objects internal or public values/DTOs designed to be read?**
+3. **If an intermediate layer changes, how many callers must change?** Is a policy being duplicated?
+4. **Is it bypassing invariants, ownership, or data selected for a specific transaction?**
+5. **Who should own the behavior?** Aggregate, policy, application service, or adapter?
+6. **Does the new API clarify semantics, errors, and side effects?** Or just rename a getter chain?
+7. **What must be tested before and after refactoring?** Boundary values, missing data, correctness, and integration points?
+8. **Is the trade-off worthwhile?** Does refactoring genuinely reduce wrong coupling and make code easier to change?
 
-Một câu trả lời tốt không chỉ là “giảm được năm dấu chấm xuống một dấu chấm”, mà là **giảm số quyết định nội bộ mà người dùng thành phần phải hiểu và giảm rủi ro khi một chính sách thay đổi**.
+A good outcome is not merely "shrinking five dots down to one dot", but **reducing how many internal decisions component users must understand and lowering risk when a policy changes**.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-**Phụ thuộc sâu vào chi tiết của đối tượng khác** là mùi mã khi một thành phần phải hiểu quá nhiều cấu trúc hoặc quy tắc bên trong của đối tượng khác để thực hiện trách nhiệm của mình. Chuỗi getter chỉ là **dấu hiệu trực quan**; nguyên nhân thật thường nằm ở **ranh giới trách nhiệm, hợp đồng dữ liệu và chiều phụ thuộc**. Hãy xác định hành vi cần bảo vệ, đưa chính sách hoặc bất biến về đúng nơi sở hữu, dùng giá trị đầu vào có ý nghĩa và kiểm thử các trường hợp biên. Đồng thời, tránh áp dụng Law of Demeter máy móc với DTO, parser hoặc fluent API. Khi giảm sự biết quá nhiều **đúng chỗ**, mã trở nên **dễ hiểu, đáng tin cậy và an toàn hơn khi thay đổi**.
+**Deep coupling to another object's details** is a code smell when a component must understand too much of another object's internal structure or rules to fulfill its own duty. Getter chains are only **visual signals**; the real cause usually lies in **responsibility boundaries, data contracts, and dependency direction**. Identify behavior to protect, move policies or invariants to their rightful owners, supply meaningful inputs, and test boundary cases. At the same time, avoid applying the Law of Demeter mechanically to DTOs, parsers, or fluent APIs. When reducing excessive knowledge **in the right places**, code becomes **easier to understand, more reliable, and safer to change**.

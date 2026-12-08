@@ -1,10 +1,10 @@
-# Cấu hình bản phân phối và phiên bản trong `gradle-wrapper.properties`
+# Configuring Distribution and Version in `gradle-wrapper.properties`
 
-## 1. Mục tiêu và vai trò của tệp
+## 1. Purpose and Role of the File
 
-`gradle/wrapper/gradle-wrapper.properties` quyết định **Gradle Wrapper tải bản phân phối Gradle nào, từ đâu, xác minh thế nào và lưu ở đâu**. Nhờ đó, mỗi thành viên và máy CI có thể chạy cùng phiên bản Gradle đã chốt cho dự án, kể cả khi chưa cài Gradle toàn cục.
+`gradle/wrapper/gradle-wrapper.properties` determines **which Gradle distribution the Gradle Wrapper downloads, from where, how it verifies it, and where it stores it**. This enables every team member and CI machine to run the exact Gradle version pinned for the project, even without a global Gradle installation.
 
-Một dự án có Wrapper thường có cấu trúc:
+A project with a Wrapper typically has this structure:
 
 ~~~text
 project/
@@ -14,22 +14,22 @@ project/
 │   └── wrapper/
 │       ├── gradle-wrapper.jar
 │       └── gradle-wrapper.properties
-├── settings.gradle.kts  (hoặc settings.gradle)
-└── build.gradle.kts     (hoặc build.gradle)
+├── settings.gradle.kts  (or settings.gradle)
+└── build.gradle.kts     (or build.gradle)
 ~~~
 
-- `gradlew` (Linux/macOS) và `gradlew.bat` (Windows) là lệnh khởi động.
-- `gradle-wrapper.jar` là chương trình bootstrap: đọc tệp properties, tải/giải nén bản phân phối khi cần và khởi chạy Gradle.
-- `gradle-wrapper.properties` cấu hình bản phân phối chạy khi gọi Wrapper. Đây **không phải** `gradle.properties` (nơi thường đặt các tùy chọn Gradle, JVM, proxy hoặc thuộc tính build).
-- `build.gradle(.kts)` quy định cách build; phiên bản plugin và Java toolchain được cấu hình ở nơi thích hợp khác, không tự thay đổi khi đổi `distributionUrl`.
+- `gradlew` (Linux/macOS) and `gradlew.bat` (Windows) are the launcher commands.
+- `gradle-wrapper.jar` is the bootstrap program: it reads the properties file, downloads/extracts the distribution when needed, and launches Gradle.
+- `gradle-wrapper.properties` configures the distribution launched when invoking the Wrapper. This is **not** `gradle.properties` (where Gradle, JVM, proxy options, or build properties are usually placed).
+- `build.gradle(.kts)` defines how to build; plugin versions and the Java toolchain are configured in their respective places and do not automatically change when `distributionUrl` changes.
 
-Luồng thực thi: `./gradlew build` → Wrapper đọc `distributionUrl` → tìm bản phân phối trong cache → tải và kiểm tra nếu chưa có → khởi chạy đúng Gradle → Gradle thực hiện task `build`. Vì vậy, lệnh nên dùng trong dự án là `./gradlew ...` hoặc `.\gradlew.bat ...`, thay cho `gradle ...` cài toàn cục.
+Execution flow: `./gradlew build` → Wrapper reads `distributionUrl` → checks cache for distribution → downloads and verifies if missing → launches the exact Gradle → Gradle executes the `build` task. Therefore, project commands should use `./gradlew ...` or `.\gradlew.bat ...` instead of globally installed `gradle ...`.
 
-## 2. Cấu hình mẫu hoàn chỉnh
+## 2. Complete Sample Configuration
 
-Ví dụ dùng **Gradle 9.6.1** và bản phân phối `bin`. Phiên bản này là **ví dụ có checksum cụ thể để dễ kiểm tra**, không phải yêu cầu mọi dự án phải nâng cấp lên 9.6.1; hãy chọn phiên bản đã được kiểm tra tương thích với Java, plugin và hệ thống build của dự án.
+Example using **Gradle 9.6.1** and the `bin` distribution. This version is an **example with a concrete checksum for easy verification**, not a requirement for every project to upgrade to 9.6.1; select a version verified to be compatible with your project's Java, plugins, and build setup.
 
-Tệp `gradle/wrapper/gradle-wrapper.properties`:
+File `gradle/wrapper/gradle-wrapper.properties`:
 
 ~~~properties
 distributionBase=GRADLE_USER_HOME
@@ -42,43 +42,43 @@ zipStoreBase=GRADLE_USER_HOME
 zipStorePath=wrapper/dists
 ~~~
 
-Diễn giải:
+Explanation:
 
-| Khóa | Vai trò |
+| Key | Role |
 | --- | --- |
-| `distributionUrl` | URL của **tệp ZIP bản phân phối Gradle**. Tên `gradle-9.6.1-bin.zip` chốt cả phiên bản `9.6.1` lẫn loại `bin`. Đây là khóa chính khi chọn phiên bản. |
-| `distributionSha256Sum` | SHA-256 của **chính tệp ZIP** được chỉ định trong `distributionUrl`; Wrapper từ chối bản tải mới nếu hash không khớp. Giá trị mẫu trên khớp checksum công bố cho `gradle-9.6.1-bin.zip`. |
-| `distributionBase`, `distributionPath` | Nơi lưu **bản Gradle đã giải nén**: gốc và đường dẫn tương đối. |
-| `zipStoreBase`, `zipStorePath` | Nơi lưu **tệp ZIP đã tải**: gốc và đường dẫn tương đối. |
-| `networkTimeout` | Thời gian timeout cho hoạt động mạng của Wrapper, tính bằng **mili giây**; `10000` = 10 giây. |
-| `validateDistributionUrl` | Điều khiển bước **kiểm tra URL khi task `wrapper` tạo/cập nhật cấu hình**; không thay thế kiểm tra checksum tệp tải về. |
+| `distributionUrl` | URL of the **Gradle distribution ZIP file**. The name `gradle-9.6.1-bin.zip` pins both version `9.6.1` and type `bin`. This is the primary key for selecting the version. |
+| `distributionSha256Sum` | SHA-256 of the **exact ZIP file** specified in `distributionUrl`; the Wrapper rejects new downloads if the hash does not match. The sample value above matches the published checksum for `gradle-9.6.1-bin.zip`. |
+| `distributionBase`, `distributionPath` | Where the **extracted Gradle distribution** is stored: base directory and relative path. |
+| `zipStoreBase`, `zipStorePath` | Where the **downloaded ZIP file** is stored: base directory and relative path. |
+| `networkTimeout` | Timeout for Wrapper network operations, in **milliseconds**; `10000` = 10 seconds. |
+| `validateDistributionUrl` | Controls the **URL validation step when the `wrapper` task creates/updates configuration**; does not replace verifying the downloaded file's checksum. |
 
-`GRADLE_USER_HOME` là thư mục dữ liệu Gradle của người dùng (thường `~/.gradle` trên Linux/macOS hoặc `%USERPROFILE%\.gradle` trên Windows), có thể đổi bằng biến môi trường `GRADLE_USER_HOME`. Giá trị gốc khác có thể dùng là `PROJECT`, đặt dữ liệu theo thư mục dự án; mặc định dùng `GRADLE_USER_HOME` giúp các build chia sẻ cache bản phân phối. `wrapper/dists` là đường dẫn **tương đối** với gốc đã chọn; Wrapper tự quản lý các thư mục con theo phiên bản và URL.
+`GRADLE_USER_HOME` is the user's Gradle data directory (typically `~/.gradle` on Linux/macOS or `%USERPROFILE%\.gradle` on Windows), overridable via the `GRADLE_USER_HOME` environment variable. Another possible base value is `PROJECT`, storing data inside the project directory; defaulting to `GRADLE_USER_HOME` allows builds to share cached distributions. `wrapper/dists` is a path **relative** to the chosen base; the Wrapper automatically manages subdirectories by version and URL.
 
-Trong file Java `.properties` được Gradle tạo ra, `https\://` là cách biểu diễn URL có ký tự `:` được escape. Không dùng dấu nháy bao URL, không gõ nhầm thành đường dẫn tới trang HTML hoặc tới JAR. Nên để task `wrapper` sinh/cập nhật tệp để tránh lỗi cú pháp.
+In Java `.properties` files generated by Gradle, `https\://` represents a URL with the `:` character escaped. Do not wrap the URL in quotes, and do not mistakenly point to an HTML page or a JAR. Let the `wrapper` task generate or update the file to avoid syntax errors.
 
-## 3. Chọn loại bản phân phối: `-bin` hay `-all`
+## 3. Choosing Distribution Type: `-bin` or `-all`
 
-| Loại | Nội dung và khi nào dùng |
+| Type | Contents and when to use |
 | --- | --- |
-| `gradle-X.Y.Z-bin.zip` | Chứa runtime Gradle để chạy build; tải nhỏ hơn, thường là lựa chọn phù hợp cho dev và CI. |
-| `gradle-X.Y.Z-all.zip` | Chứa runtime kèm mã nguồn và tài liệu của Gradle; hữu ích khi cần nguồn/tài liệu trong IDE, nhưng tải và cache lớn hơn. |
+| `gradle-X.Y.Z-bin.zip` | Contains the Gradle runtime to run builds; smaller download, usually the right choice for development and CI. |
+| `gradle-X.Y.Z-all.zip` | Contains the runtime plus Gradle source code and documentation; helpful when IDE source/docs lookup is needed, though larger to download and cache. |
 
-Ví dụ hai URL hợp lệ cùng phiên bản:
+Example of two valid URLs for the same version:
 
 ~~~properties
-# Chọn một trong hai dòng distributionUrl sau:
+# Choose one of the two distributionUrl lines below:
 distributionUrl=https\://services.gradle.org/distributions/gradle-9.6.1-bin.zip
 # distributionUrl=https\://services.gradle.org/distributions/gradle-9.6.1-all.zip
 ~~~
 
-Nếu đổi `bin` thành `all`, **phải thay `distributionSha256Sum` bằng checksum của tệp `-all.zip`**. Hai ZIP khác nội dung nên không thể dùng chung checksum. Với Gradle 9.x, chuỗi phiên bản trong `gradle-wrapper.properties` cần đầy đủ dạng `X.Y.Z`; tránh tự ghi URL kiểu `gradle-9-bin.zip` hoặc `gradle-9.6-bin.zip`.
+If changing from `bin` to `all`, **you must replace `distributionSha256Sum` with the checksum of `-all.zip`**. The two ZIPs have different contents and cannot share a checksum. With Gradle 9.x, the version string in `gradle-wrapper.properties` should use the full `X.Y.Z` form; avoid writing URLs like `gradle-9-bin.zip` or `gradle-9.6-bin.zip`.
 
-## 4. Thay đổi phiên bản bằng task `wrapper`
+## 4. Changing Version via the `wrapper` Task
 
-**Cách ưu tiên:** chạy task `wrapper`, commit các thay đổi Wrapper, rồi xác minh bằng chính Wrapper. Chọn một phiên bản cụ thể, kiểm tra [ma trận tương thích của Gradle](https://docs.gradle.org/current/userguide/compatibility.html) và ghi nhớ rằng nâng Gradle có thể buộc nâng plugin/AGP/JDK riêng biệt.
+**Preferred approach:** run the `wrapper` task, commit the Wrapper changes, and verify using the Wrapper itself. Choose a specific version, check the [Gradle compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html), and remember that upgrading Gradle may separately require upgrading plugins, AGP, or the JDK.
 
-Trong thư mục gốc của dự án **đã có Wrapper**, ví dụ chọn phiên bản và checksum khớp với cấu hình mẫu trên:
+In the root directory of a project **that already has a Wrapper**, example selecting the version and checksum matching the sample config above:
 
 ~~~bash
 # Linux/macOS
@@ -96,33 +96,33 @@ Trong thư mục gốc của dự án **đã có Wrapper**, ví dụ chọn phi�
 .\gradlew.bat help
 ~~~
 
-Lệnh `wrapper` lần đầu cập nhật thông tin bản phân phối; lần thứ hai, sau khi khởi động bằng phiên bản mới, giúp đồng bộ cả script và `gradle-wrapper.jar` với Gradle mới khi cần. Với Wrapper hiện đại, một số thuộc tính cũ được giữ lại khi sinh lại file, nhưng `distributionUrl` sẽ được tạo lại; **luôn kiểm tra diff** và các tùy chọn sau khi chạy. Nếu chưa có `gradlew`/`gradlew.bat`, trên máy đã cài Gradle phải chạy `gradle wrapper --gradle-version 9.6.1 --distribution-type bin` để tạo bộ Wrapper trước.
+The first `wrapper` run updates the distribution configuration; the second run, after launching with the new version, synchronizes the scripts and `gradle-wrapper.jar` with the new Gradle when needed. With modern Wrappers, some existing properties are preserved upon regeneration, while `distributionUrl` is regenerated; **always inspect the diff** and options afterward. If `gradlew`/`gradlew.bat` do not exist yet, run `gradle wrapper --gradle-version 9.6.1 --distribution-type bin` on a machine with Gradle installed to generate the Wrapper first.
 
-`--gradle-version` nhận phiên bản đích; `--distribution-type` chọn `bin` hoặc `all`; `--gradle-distribution-sha256-sum` cung cấp checksum tương ứng. Có thể dùng `--gradle-distribution-url` khi tổ chức cần mirror riêng; lúc đó URL do bạn cung cấp xác định cả phiên bản và loại phân phối. Tùy Gradle phiên bản đang chạy, một số option mới có thể chưa được hỗ trợ; khi ấy hãy đọc hướng dẫn đúng phiên bản hiện tại và nâng từng bước.
+`--gradle-version` takes the target version; `--distribution-type` chooses `bin` or `all`; `--gradle-distribution-sha256-sum` provides the matching checksum. You can use `--gradle-distribution-url` when an organization requires a custom mirror; in that case, the URL you supply determines both the version and distribution type. Depending on the currently running Gradle version, newer options may not yet be supported; if so, consult the docs for your current version and upgrade in steps.
 
-Lệnh `./gradlew --version` phải thể hiện `Gradle 9.6.1` trong thông tin phiên bản; các dòng JVM, hệ điều hành, thời gian build có thể khác nhau nên không nên so sánh nguyên văn toàn bộ output. Lệnh `./gradlew help` xác nhận Wrapper khởi chạy được Gradle trong dự án; tiếp theo chạy task build/test mà dự án thực sự có.
+`./gradlew --version` should show `Gradle 9.6.1` in its version output; JVM, OS, and build time lines will vary, so do not compare the entire output verbatim. `./gradlew help` confirms the Wrapper can launch Gradle in the project; next, run actual build/test tasks that the project defines.
 
-**Có thể sửa tay `distributionUrl`**, nhưng cách này chỉ đổi bản Gradle sẽ tải, **không tự nâng** JAR và script Wrapper. Nếu sửa tay, phải kiểm tra đồng thời checksum, chạy lại task `wrapper` vào thời điểm thích hợp và xem diff. Trong repo, commit đủ bốn thành phần `gradlew`, `gradlew.bat`, `gradle-wrapper.jar`, `gradle-wrapper.properties` để developer/CI nhận đúng môi trường.
+**You can edit `distributionUrl` manually**, though doing so only changes which Gradle distribution is downloaded and **does not automatically upgrade** the Wrapper JAR and scripts. If you edit it manually, update the checksum at the same time, re-run the `wrapper` task at an appropriate point, and review the diff. In the repo, commit all four components—`gradlew`, `gradlew.bat`, `gradle-wrapper.jar`, `gradle-wrapper.properties`—so developers and CI get the right environment.
 
-## 5. Pin phiên bản và checksum để build lặp lại được
+## 5. Pinning Versions and Checksums for Reproducible Builds
 
-Việc đặt URL phiên bản cụ thể giúp các máy dùng cùng bản Gradle. Với CI và dự án nhóm, nên:
+Setting a specific version URL ensures all machines use the same Gradle release. For CI and team projects, you should:
 
-1. Dùng **phiên bản đầy đủ** trong `distributionUrl`, tránh giá trị động hoặc đường dẫn không được kiểm soát.
-2. Dùng **HTTPS** đến nguồn tin cậy; nếu qua mirror nội bộ, kiểm soát nguồn và tính toàn vẹn của ZIP.
-3. Lấy SHA-256 từ nguồn phát hành độc lập, chẳng hạn [Gradle release checksums](https://gradle.org/release-checksums/), và ghi vào `distributionSha256Sum`. Ví dụ ở mục 2 sử dụng checksum `bin` chính thức của 9.6.1.
-4. Khi đổi phiên bản hoặc `bin`/`all`, cập nhật URL **và checksum cùng một thay đổi**. Không bỏ hash chỉ để tránh lỗi.
-5. Kiểm tra `gradle-wrapper.jar` khi nâng cấp; JAR chạy trước build nên nên đối chiếu checksum được Gradle công bố hoặc dùng công cụ kiểm tra Wrapper trong CI.
+1. Use the **full version** in `distributionUrl`, avoiding dynamic values or uncontrolled paths.
+2. Use **HTTPS** to a trusted source; if using an internal mirror, control the source and integrity of the ZIP.
+3. Obtain the SHA-256 from an independent release source, such as [Gradle release checksums](https://gradle.org/release-checksums/), and record it in `distributionSha256Sum`. The example in section 2 uses the official 9.6.1 `bin` checksum.
+4. When changing versions or `bin`/`all`, update the URL **and checksum in the same change**. Never remove the hash just to bypass an error.
+5. Verify `gradle-wrapper.jar` during upgrades; because the JAR executes before the build, verify it against Gradle's published checksums or use a Wrapper validation tool in CI.
 
-Lưu ý: cơ chế `distributionSha256Sum` kiểm tra tệp ZIP **khi Wrapper tải bản phân phối chưa có trong cache**; không coi việc chạy thành công từ một bản đã cache là bằng chứng ZIP tải mới đã được kiểm tra. Khi cần xác nhận quy trình tải sạch, dùng môi trường CI sạch hoặc `GRADLE_USER_HOME` tạm mới.
+Note: `distributionSha256Sum` verifies the ZIP file **when the Wrapper downloads a distribution not yet in cache**; a successful run from a cached copy is not proof that a newly downloaded ZIP was checked. To verify a clean download flow, use a clean CI environment or a fresh temporary `GRADLE_USER_HOME`.
 
-Tách rõ hai đối tượng kiểm tra: `distributionSha256Sum` kiểm tra **ZIP Gradle**; checksum `gradle-wrapper.jar` là việc kiểm tra **mã bootstrap JAR** và không được cấu hình bởi cùng khóa đó.
+Keep the two verification targets distinct: `distributionSha256Sum` checks the **Gradle ZIP**; verifying `gradle-wrapper.jar` checks the **bootstrap JAR code** and is not configured by that same property.
 
-## 6. Tùy chỉnh đường dẫn, timeout và mạng
+## 6. Customizing Paths, Timeouts, and Networking
 
-Giữ các đường dẫn mặc định thường đơn giản nhất. Khi cần điều chỉnh, nhớ cặp `distributionBase`/`distributionPath` dành cho bản đã giải nén, còn `zipStoreBase`/`zipStorePath` dành cho ZIP tải về. Tùy chọn này chỉ ảnh hưởng nơi Wrapper cất bản phân phối; chúng **không** chọn thư mục chứa dependency cache thông thường hay output `build/`.
+Keeping the default paths is usually simplest. When adjustments are needed, remember `distributionBase`/`distributionPath` apply to the extracted distribution, while `zipStoreBase`/`zipStorePath` apply to the downloaded ZIP. These options only affect where the Wrapper stores distributions; they do **not** configure the regular dependency cache directory or `build/` outputs.
 
-Khi mạng chậm, có thể đặt:
+On slow networks, you can configure:
 
 ~~~properties
 networkTimeout=30000
@@ -130,49 +130,49 @@ retries=3
 retryBackOffMs=1000
 ~~~
 
-Ở đây timeout là 30 giây, Wrapper thử tải lại tối đa số lần cấu hình và khoảng chờ ban đầu là 1 giây, rồi tăng dần. `retries` và `retryBackOffMs` là các tùy chọn của Wrapper ở những phiên bản Gradle hỗ trợ chúng; kiểm tra phiên bản/JAR hiện có nếu thuộc tính không có tác dụng. Không tăng timeout vô hạn để che lỗi DNS, proxy hoặc quyền truy cập.
+Here the timeout is 30 seconds, and the Wrapper retries up to the configured count with an initial backoff of 1 second, increasing on subsequent attempts. `retries` and `retryBackOffMs` are Wrapper options in Gradle versions that support them; check your current version/JAR if properties appear to have no effect. Do not set an indefinitely large timeout to mask DNS, proxy, or access errors.
 
-Nếu doanh nghiệp dùng proxy, cấu hình các **system properties liên quan proxy** trong `gradle.properties` của người dùng/qua tham số JVM thích hợp; không thêm khóa proxy không được Gradle Wrapper nhận biết vào `gradle-wrapper.properties`. Nếu mirror cần xác thực, giữ token/mật khẩu ngoài tệp Wrapper đã commit, dùng cơ chế xác thực qua system properties do Gradle hỗ trợ, chỉ dùng HTTPS và tránh đưa bí mật lên URL trong Git.
+If your organization uses a proxy, configure the **proxy-related system properties** in the user's `gradle.properties` or via appropriate JVM arguments; do not add proxy keys unrecognized by the Gradle Wrapper into `gradle-wrapper.properties`. If an internal mirror requires authentication, keep tokens/passwords out of committed Wrapper files, use Gradle-supported authentication mechanisms via system properties, use HTTPS only, and avoid putting secrets into URLs in Git.
 
-## 7. Chọn version phù hợp và nghiệm thu
+## 7. Choosing a Suitable Version and Reviewing Changes
 
-Một checklist thiết thực cho PR thay đổi Wrapper:
+A practical PR checklist for Wrapper changes:
 
-- [ ] `distributionUrl` trỏ đúng ZIP, đúng phiên bản và `bin`/`all` đã chọn; URL không trả 404.
-- [ ] `distributionSha256Sum` đúng 64 ký tự hex, lấy từ nguồn tin cậy, khớp chính xác tệp ZIP.
-- [ ] `./gradlew --version` (hoặc `.\gradlew.bat --version`) hiển thị phiên bản đã chốt; Wrapper tải thành công nếu máy chưa có cache.
-- [ ] `./gradlew help` chạy được; thực hiện build/test chính của dự án và kiểm tra tương thích JDK, Android Gradle Plugin hoặc plugin khác nếu có.
-- [ ] Diff chỉ chứa thay đổi Wrapper mong muốn; script/JAR được đồng bộ nếu đã nâng.
-- [ ] CI chạy bằng lệnh Wrapper và repo lưu đầy đủ các tệp Wrapper.
+- [ ] `distributionUrl` points to the right ZIP, version, and `bin`/`all` type; URL does not return 404.
+- [ ] `distributionSha256Sum` is a valid 64-character hex string from a trusted source matching the exact ZIP file.
+- [ ] `./gradlew --version` (or `.\gradlew.bat --version`) prints the pinned version; the Wrapper downloads successfully on a machine without cache.
+- [ ] `./gradlew help` works; main project builds/tests run and compatibility with JDK, Android Gradle Plugin, or other plugins is verified.
+- [ ] Diff contains only intended Wrapper changes; scripts/JAR are synchronized if upgraded.
+- [ ] CI runs via the Wrapper command and the repo retains all Wrapper files.
 
-`gradle --version` chỉ cho biết bản Gradle **cài trên máy**; nó có thể khác bản mà `./gradlew --version` thực sự dùng. Chính thông tin từ Wrapper mới là bằng chứng phiên bản của dự án.
+`gradle --version` only shows the Gradle **installed locally on the machine**; it can differ from what `./gradlew --version` actually uses. Output from the Wrapper is the authoritative proof of the project's version.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `404`, không tải được ZIP | Sai chính tả hoặc phiên bản trong `distributionUrl` không tồn tại | Đối chiếu URL phát hành chính thức, dùng phiên bản đầy đủ, kiểm tra truy cập từ CI. |
-| `Checksum verification failed` | SHA-256 không khớp URL, đã đổi `bin`/`all` mà quên đổi hash, hoặc ZIP bị sai/hỏng | Xác nhận URL và checksum từ nguồn chính thức; kiểm tra nguồn tải/mirror trước khi thử lại. Không tắt xác minh để bỏ qua lỗi. |
-| Timeout, DNS, proxy, `401/403` | Mạng/proxy/firewall hoặc quyền truy cập mirror | Kiểm tra URL, cấu hình proxy và xác thực hợp lệ; điều chỉnh `networkTimeout` khi thật sự cần. |
-| `Could not find or load main class org.gradle.wrapper.GradleWrapperMain` | Thiếu/hỏng `gradle-wrapper.jar` hoặc chạy bộ script không đồng bộ | Khôi phục JAR đáng tin cậy từ Git hoặc tái tạo Wrapper từ môi trường tin cậy rồi kiểm tra checksum. |
-| `./gradlew`: permission denied | Script chưa có quyền execute trên Linux/macOS | Khôi phục quyền execute cho `gradlew` và lưu bit này trong Git. |
-| Lệnh `gradle --version` khác `./gradlew --version` | Gradle toàn cục khác bản Wrapper đã pin | Dùng `./gradlew` cho thao tác dự án; không lấy bản toàn cục làm chuẩn. |
-| Nâng Gradle xong build/plugin lỗi | Phiên bản Gradle mới không tương thích JDK, plugin, AGP hoặc Gradle DSL | Kiểm tra compatibility/release notes, nâng plugin/JDK theo hướng dẫn hoặc chọn phiên bản Gradle tương thích. |
-| Đã sửa `distributionUrl` nhưng script/JAR vẫn cũ | Thay thủ công chỉ đổi URL phân phối | Chạy task `wrapper` lần nữa để đồng bộ và kiểm tra diff; giữ checksum đúng. |
-| Thêm khóa timeout/retry nhưng không thấy hiệu lực | Wrapper JAR quá cũ hoặc khóa viết sai | Xác nhận tài liệu theo phiên bản Wrapper hiện có, nâng Wrapper đúng cách. |
+| `404`, cannot download ZIP | Typo or nonexistent version in `distributionUrl` | Check official release URLs, use the full version, verify access from CI. |
+| `Checksum verification failed` | SHA-256 mismatches URL, `bin`/`all` changed without updating hash, or ZIP corrupted | Verify URL and checksum from official source; inspect download source/mirror before retrying. Never disable verification to skip the error. |
+| Timeout, DNS, proxy, `401/403` | Network/proxy/firewall or mirror access permissions | Check URL, proxy configuration, and valid authentication; adjust `networkTimeout` only when truly needed. |
+| `Could not find or load main class org.gradle.wrapper.GradleWrapperMain` | Missing/corrupted `gradle-wrapper.jar` or out-of-sync script set | Restore a trusted JAR from Git or regenerate Wrapper from a trusted environment and verify checksum. |
+| `./gradlew`: permission denied | Script lacks execute permission on Linux/macOS | Restore execute permission on `gradlew` and commit the mode bit in Git. |
+| `gradle --version` differs from `./gradlew --version` | Global Gradle differs from pinned Wrapper version | Use `./gradlew` for project work; do not treat the global install as authoritative. |
+| Build/plugin fails after Gradle upgrade | New Gradle version is incompatible with JDK, plugins, AGP, or Gradle DSL | Check compatibility/release notes, upgrade plugins/JDK per guidance, or pick a compatible Gradle version. |
+| Edited `distributionUrl` but scripts/JAR stayed old | Manual edit only changed the distribution URL | Run the `wrapper` task again to synchronize and inspect the diff; keep a valid checksum. |
+| Added timeout/retry keys but they seem ignored | Wrapper JAR too old or key misspelled | Verify docs for your current Wrapper version and upgrade the Wrapper properly. |
 
-## 9. Tự kiểm tra hiểu bài
+## 9. Self-Check Questions
 
-1. Nếu muốn mọi thành viên dùng một phiên bản Gradle cố định, cần sửa khóa nào? **`distributionUrl`** là nguồn quyết định; đồng bộ checksum và Wrapper files đi kèm.
-2. Đổi từ `gradle-9.6.1-bin.zip` sang `gradle-9.6.1-all.zip` nhưng giữ nguyên SHA-256 có ổn không? **Không**; hai ZIP khác nhau nên checksum cũng khác.
-3. Vì sao `gradle --version` không đủ để kiểm tra cấu hình dự án? Vì lệnh đó có thể gọi bản toàn cục; dùng **`./gradlew --version`** hoặc **`.\gradlew.bat --version`**.
-4. `distributionSha256Sum` có xác minh JAR bootstrap không? **Không**; nó xác minh ZIP khi tải. Cần kiểm tra `gradle-wrapper.jar` riêng.
-5. Lưu cache bản phân phối vào đâu theo mẫu? **Gradle User Home**, dưới `wrapper/dists`; không phải thư mục output `build/` của dự án.
+1. To make every team member use a fixed Gradle version, which key must be updated? **`distributionUrl`** is the authoritative setting; keep checksum and accompanying Wrapper files in sync.
+2. Is it okay to switch from `gradle-9.6.1-bin.zip` to `gradle-9.6.1-all.zip` while keeping the same SHA-256? **No**; the two ZIPs differ, so their checksums also differ.
+3. Why is `gradle --version` insufficient to check project configuration? Because it can invoke a global install; use **`./gradlew --version`** or **`.\gradlew.bat --version`**.
+4. Does `distributionSha256Sum` verify the bootstrap JAR? **No**; it verifies the ZIP upon download. `gradle-wrapper.jar` must be checked separately.
+5. Where are cached distributions stored according to the sample? **Gradle User Home**, under `wrapper/dists`; not in the project's `build/` output directory.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-- [Gradle Wrapper — cấu hình URL, phiên bản, task wrapper, checksum, cache và mạng](https://docs.gradle.org/current/userguide/gradle_wrapper.html).
-- [Gradle Wrapper basics — cấu trúc bốn tệp và cách chạy](https://docs.gradle.org/current/userguide/gradle_wrapper_basics.html).
-- [Gradle release checksums — SHA-256 ZIP và Wrapper JAR](https://gradle.org/release-checksums/).
-- [Gradle compatibility matrix — Java và phiên bản Gradle](https://docs.gradle.org/current/userguide/compatibility.html).
-- [Gradle security best practices — xác minh bản phân phối và JAR](https://docs.gradle.org/current/userguide/best_practices_security.html).
+- [Gradle Wrapper — configuring URL, version, wrapper task, checksum, cache, and networking](https://docs.gradle.org/current/userguide/gradle_wrapper.html).
+- [Gradle Wrapper basics — four-file structure and running commands](https://docs.gradle.org/current/userguide/gradle_wrapper_basics.html).
+- [Gradle release checksums — ZIP and Wrapper JAR SHA-256](https://gradle.org/release-checksums/).
+- [Gradle compatibility matrix — Java and Gradle versions](https://docs.gradle.org/current/userguide/compatibility.html).
+- [Gradle security best practices — verifying distributions and JARs](https://docs.gradle.org/current/userguide/best_practices_security.html).

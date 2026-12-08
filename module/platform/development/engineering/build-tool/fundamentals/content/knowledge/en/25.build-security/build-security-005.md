@@ -1,30 +1,30 @@
-# Kiểm soát quyền truy cập kho và bảo vệ thông tin xác thực
+# Controlling Repository Access and Protecting Authentication Credentials
 
-Build tool cần truy cập repository để tải dependency, plugin và đôi khi để xuất bản artifact. Repository có thể công khai hoặc nội bộ, chứa thư viện release, snapshot, package thử nghiệm hay artifact chỉ dành cho một nhóm dự án. Khi repository yêu cầu xác thực, build phải cung cấp thông tin truy cập phù hợp.
+Build tools need to access repositories to download dependencies, plugins, and sometimes to publish artifacts. Repositories can be public or internal, hosting release libraries, snapshots, experimental packages, or artifacts restricted to a specific project team. When a repository requires authentication, the build must supply appropriate credentials.
 
-Nếu quyền truy cập được cấp quá rộng hoặc credential được lưu sai chỗ, một build có thể trở thành đường dẫn làm lộ token, password hay quyền publish của tổ chức. Người có quyền đọc dependency không nhất thiết cần quyền publish; job chạy từ pull request bên ngoài cũng không nên nhận credential phát hành. Vì vậy, kiểm soát repository cần kết hợp **phân quyền tối thiểu**, **lưu trữ credential an toàn**, **truyền credential đúng lúc**, **bảo vệ log** và **xác minh nguồn artifact**.
+If access permissions are granted too broadly or credentials are stored in the wrong place, a build can become a channel that leaks organizational tokens, passwords, or publish rights. Users who only need to read dependencies do not necessarily need publish permissions; jobs running from external pull requests should not receive release credentials either. Therefore, repository access control must combine **least privilege**, **secure credential storage**, **just-in-time credential injection**, **log protection**, and **artifact source verification**.
 
-Bài học này tập trung vào repository Maven/Gradle, cấu hình xác thực trong máy developer và CI, cách giới hạn quyền đọc/ghi, vòng đời token, bảo vệ thông tin nhạy cảm và các lỗi thường gặp khi build truy cập repository.
+This lesson focuses on Maven/Gradle repositories, authentication setups on developer machines and in CI, limiting read/write permissions, token lifecycles, protecting sensitive information, and common issues when builds access repositories.
 
-## 1. Repository có những quyền truy cập nào?
+## 1. What Access Permissions Does a Repository Have?
 
-Một repository package thường hỗ trợ một số hành động khác nhau:
+A package repository typically supports several distinct actions:
 
-| Quyền | Ý nghĩa | Ví dụ người/tiến trình cần quyền |
+| Permission | Meaning | Examples of Users/Processes Needing It |
 |---|---|---|
-| Read/browse | Xem metadata và tải artifact | Developer, CI build, ứng dụng consumer |
-| Publish/write | Upload package và metadata mới | CI release, maintainer được ủy quyền |
-| Overwrite/delete | Thay thế hoặc xóa package đã lưu | Repository administrator hoặc release manager trong quy trình đặc biệt |
-| Admin/configure | Tạo repository, chỉnh policy, user và permission | Repository administrator |
-| Promote | Chuyển package giữa staging/release hoặc thay đổi trạng thái phê duyệt | Release automation/authorized maintainer |
+| Read/browse | View metadata and download artifacts | Developers, CI builds, consumer applications |
+| Publish/write | Upload new packages and metadata | Release CI, authorized maintainers |
+| Overwrite/delete | Replace or delete stored packages | Repository administrators or release managers in special procedures |
+| Admin/configure | Create repositories, edit policies, users, and permissions | Repository administrators |
+| Promote | Move packages between staging/release or change approval status | Release automation/authorized maintainers |
 
-Không phải repository nào cũng có đúng các tên quyền này. Nexus, Artifactory, GitHub Packages, GitLab Package Registry và dịch vụ khác có mô hình role/permission riêng. Khi thiết kế pipeline, hãy ánh xạ nhu cầu thực tế sang quyền mà nền tảng cung cấp.
+Not every repository uses these exact permission names. Nexus, Artifactory, GitHub Packages, GitLab Package Registry, and other services have their own role/permission models. When designing pipelines, map actual requirements onto the permissions provided by your platform.
 
-### 1.1. Tách quyền đọc và quyền ghi
+### 1.1. Separate Read and Write Permissions
 
-Phần lớn developer và job kiểm thử chỉ cần đọc dependency. Chỉ job phát hành đáng tin cậy mới cần quyền ghi artifact release.
+Most developers and validation jobs only need to read dependencies. Only trusted release jobs need write permission for release artifacts.
 
-Ví dụ phân quyền:
+Example privilege separation:
 
 ```text
 Developer laptop
@@ -47,61 +47,61 @@ Repository administrator
   └── Manage users, roles and repository policy
 ```
 
-Tách quyền giúp giới hạn thiệt hại nếu một job, developer machine hoặc dependency bị xâm nhập. Một token chỉ có quyền đọc không thể được dùng để thay đổi package release nếu repository thực thi permission đúng.
+Separating permissions limits damage if a job, developer machine, or dependency is compromised. A read-only token cannot be used to alter release packages if the repository properly enforces permissions.
 
-### 1.2. Quyền truy cập phải gắn với repository cụ thể
+### 1.2. Access Permissions Must Bind to Specific Repositories
 
-Tránh cấp quyền rộng như “mọi repository, mọi package, mọi thao tác” nếu chỉ cần tải một nhóm thư viện. Có thể tạo role cho:
+Avoid granting broad permissions like "all repositories, all packages, all operations" when only a subset of libraries is needed. Roles can be scoped for:
 
-- Nhóm repository release.
-- Nhóm repository snapshot.
-- Package của một team hoặc product.
-- Một môi trường publish thử nghiệm.
-- Một repository proxy/cache dùng để tải dependency.
+- Release repository groups.
+- Snapshot repository groups.
+- A team's or product's packages.
+- A staging/test publishing environment.
+- A proxy/cache repository used for downloading dependencies.
 
-Quyền càng cụ thể, việc audit và thu hồi càng dễ. Hãy xem xét cả quyền kế thừa từ group, project hoặc organization; một token có thể nhận quyền rộng hơn quyền được gán trực tiếp.
+The more specific the permissions, the easier auditing and revocation become. Also account for permissions inherited from groups, projects, or organizations; a token might inherit broader rights than those directly assigned.
 
-## 2. Phân biệt credential đọc dependency và credential publish
+## 2. Distinguishing Dependency Read Credentials from Publish Credentials
 
-Một build thường có hai luồng truy cập khác nhau:
+A build typically has two distinct access flows:
 
-1. **Dependency resolution:** Gradle/Maven gửi request tới repository để đọc metadata và tải JAR/POM/module metadata.
-2. **Publication:** build upload JAR/WAR, POM, Gradle Module Metadata, checksum hoặc file đính kèm lên repository đích.
+1. **Dependency resolution:** Gradle/Maven sends requests to repositories to read metadata and download JARs/POMs/module metadata.
+2. **Publication:** the build uploads JARs/WARs, POMs, Gradle Module Metadata, checksums, or attached files to a target repository.
 
-Hai luồng có thể dùng URL và credential khác nhau. Không nên dùng một token có quyền admin chỉ để tải một dependency private.
+The two flows can use different URLs and credentials. Never use an admin token merely to download a private dependency.
 
-Ví dụ:
+Example:
 
-| Hoạt động | Repository | Credential phù hợp |
+| Operation | Repository | Appropriate Credential |
 |---|---|---|
-| Tải thư viện nội bộ | `internal-maven-read` | Read-only token |
-| Tải plugin nội bộ | `internal-plugin-proxy` | Read-only token riêng hoặc quyền đọc được giới hạn |
-| Publish snapshot | `team-snapshots` | Token ghi snapshot |
-| Publish release | `company-releases` | Token release chỉ cấp cho job release |
-| Xóa hoặc sửa repository | Repository admin | Tài khoản quản trị riêng, không dùng trong build thường ngày |
+| Download internal libraries | `internal-maven-read` | Read-only token |
+| Download internal plugins | `internal-plugin-proxy` | Separate read-only token or scoped read access |
+| Publish snapshots | `team-snapshots` | Snapshot write token |
+| Publish releases | `company-releases` | Release token issued only to release jobs |
+| Delete or modify repositories | Repository admin | Dedicated admin account, never used in routine builds |
 
-Một số tổ chức dùng cùng một endpoint cho read và write nhưng vẫn có thể cấp token khác nhau. Quyền được kiểm tra ở phía server, không chỉ dựa vào URL trong build script.
+Some organizations use the same endpoint for reads and writes while still issuing distinct tokens. Permissions are enforced server-side, not solely based on URLs in build scripts.
 
-## 3. Credential là gì và cần bảo vệ những loại nào?
+## 3. What Are Credentials and Which Types Must Be Protected?
 
-Credential là dữ liệu chứng minh danh tính hoặc quyền truy cập. Trong quy trình build, chúng có thể gồm:
+Credentials are data proving identity or authorization. In build workflows, they can include:
 
-- Username và password.
-- Access token hoặc personal access token.
-- Deploy token/service account token.
-- API key.
-- SSH private key.
-- Client certificate và private key.
-- Credential cho cloud identity hoặc workload identity.
-- Credential để ký artifact, image hoặc provenance.
+- Usernames and passwords.
+- Access tokens or personal access tokens.
+- Deploy tokens/service account tokens.
+- API keys.
+- SSH private keys.
+- Client certificates and private keys.
+- Credentials for cloud identities or workload identities.
+- Credentials for signing artifacts, images, or provenance.
 
-Các giá trị này không nên được coi là cấu hình thông thường. Nếu bị lộ, người khác có thể tải package nội bộ, publish package giả, xóa artifact, truy cập registry hoặc sử dụng quyền của service account.
+These values must not be treated as ordinary configuration. If exposed, unauthorized parties can download internal packages, publish spoofed packages, delete artifacts, access registries, or abuse service account privileges.
 
-### 3.1. Không đặt credential trong source code
+### 3.1. Do Not Place Credentials in Source Code
 
-Không viết trực tiếp password/token trong `build.gradle`, `build.gradle.kts`, `pom.xml`, `settings.gradle`, `gradle.properties` đã commit hoặc script khởi chạy được lưu trong repository.
+Never write passwords/tokens directly inside `build.gradle`, `build.gradle.kts`, `pom.xml`, `settings.gradle`, committed `gradle.properties`, or startup scripts stored in the repository.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```groovy
 repositories {
@@ -115,33 +115,33 @@ repositories {
 }
 ```
 
-Ngay cả khi repository private, mọi người có quyền đọc source hoặc lịch sử Git có thể lấy credential. Xóa token khỏi commit mới không xóa nó khỏi Git history, fork, clone hoặc log đã lưu.
+Even in a private repository, anyone with read access to source or Git history can retrieve the credential. Removing the token in a new commit does not remove it from Git history, forks, clones, or archived logs.
 
-Hãy lưu tên biến/property trong build script và cấp giá trị thật từ môi trường an toàn khi build.
+Store only variable/property names in build scripts and supply actual values from a secure environment at build time.
 
-### 3.2. Không đưa credential vào URL
+### 3.2. Do Not Put Credentials in URLs
 
-Tránh URL như:
+Avoid URLs such as:
 
 ```text
 https://user:password@repo.example.com/maven/releases
 ```
 
-Credential có thể xuất hiện trong log, exception, process metadata, proxy log hoặc cấu hình được chia sẻ. Hãy dùng cơ chế authentication riêng của Maven/Gradle hoặc credential helper của nền tảng.
+Credentials can appear in logs, exceptions, process metadata, proxy logs, or shared configurations. Use Maven/Gradle's native authentication mechanisms or the platform's credential helper.
 
-### 3.3. Không truyền secret qua command line nếu có lựa chọn tốt hơn
+### 3.3. Do Not Pass Secrets via Command Line If Better Options Exist
 
-Đối số command line có thể bị ghi lại trong shell history, process listing hoặc log CI. Tránh:
+Command-line arguments can be captured in shell history, process listings, or CI logs. Avoid:
 
 ```bash
 mvn deploy -Drepo.password=secret-token-value
 ```
 
-Ưu tiên secret store của CI, environment variable được bảo vệ hoặc file settings được tạo trong workspace tạm với quyền file phù hợp. Cơ chế cụ thể phụ thuộc runner và nền tảng.
+Prefer the CI secret store, protected environment variables, or a settings file generated in a temporary workspace with appropriate file permissions. Specific mechanisms depend on the runner and platform.
 
-## 4. Maven: khai báo repository đọc dependency
+## 4. Maven: Declaring Dependency Read Repositories
 
-Maven có thể khai báo repository trong `pom.xml`:
+Maven can declare repositories in `pom.xml`:
 
 ```xml
 <repositories>
@@ -152,20 +152,20 @@ Maven có thể khai báo repository trong `pom.xml`:
 </repositories>
 ```
 
-`id` định danh repository trong cấu hình Maven. `url` là endpoint truy cập. Đoạn trên chỉ khai báo nguồn đọc dependency, chưa cung cấp credential và chưa khai báo nơi publish.
+`id` identifies the repository in Maven's configuration. `url` is the access endpoint. The snippet above only declares a dependency read source; it supplies no credentials and declares no publish target.
 
-Với plugin, có thể có `<pluginRepositories>` riêng. Nếu repository manager cung cấp một group/virtual repository gom Maven Central và các kho nội bộ, thường nên dùng endpoint được tổ chức quản lý để áp dụng proxy, audit và policy tập trung.
+For plugins, there may be a separate `<pluginRepositories>` block. If the repository manager provides a group/virtual repository combining Maven Central and internal repos, prefer the organization-managed endpoint to apply centralized proxying, auditing, and policies.
 
-## 5. Maven: lưu credential trong `settings.xml`
+## 5. Maven: Storing Credentials in `settings.xml`
 
-Maven dùng `settings.xml` để chứa cấu hình theo người dùng hoặc môi trường, thường ở:
+Maven uses `settings.xml` for user- or environment-specific configuration, usually located at:
 
 ```text
 Linux/macOS: ~/.m2/settings.xml
 Windows:     %USERPROFILE%\.m2\settings.xml
 ```
 
-Ví dụ repository có `id` là `company-internal`:
+Example for a repository whose `id` is `company-internal`:
 
 ```xml
 <settings>
@@ -179,13 +179,13 @@ Ví dụ repository có `id` là `company-internal`:
 </settings>
 ```
 
-Maven ghép `id` của `<server>` với `id` của repository được truy cập. Vì vậy, hai giá trị cần khớp chính xác. Environment variable là placeholder; cần cấp chúng từ môi trường đã bảo vệ.
+Maven matches `<server>`'s `id` against the `id` of the accessed repository. Thus, the two values must match exactly. Environment variables act as placeholders; supply them from a protected environment.
 
-Không commit file `settings.xml` cá nhân nếu nó chứa credential. Nếu CI cần settings file riêng, tạo file từ secret store trong job và bảo đảm không upload nó như artifact.
+Do not commit personal `settings.xml` files if they contain credentials. If CI needs a custom settings file, generate it from the secret store inside the job and ensure it is never uploaded as an artifact.
 
-### 5.1. Credential cho deploy repository
+### 5.1. Credentials for Deploy Repositories
 
-Trong `pom.xml`, khai báo đích publish:
+In `pom.xml`, declare publish targets:
 
 ```xml
 <distributionManagement>
@@ -200,7 +200,7 @@ Trong `pom.xml`, khai báo đích publish:
 </distributionManagement>
 ```
 
-Trong `settings.xml`, cấu hình credential tương ứng:
+In `settings.xml`, configure matching credentials:
 
 ```xml
 <settings>
@@ -219,11 +219,11 @@ Trong `settings.xml`, cấu hình credential tương ứng:
 </settings>
 ```
 
-Việc tách hai server id cho phép cấp token và permission khác nhau. Job snapshot không cần dùng token release nếu chỉ upload snapshot.
+Separating the two server IDs allows issuing distinct tokens and permissions. Snapshot jobs do not need a release token when uploading only snapshots.
 
-### 5.2. Mirror và credential
+### 5.2. Mirrors and Credentials
 
-Maven có thể cấu hình mirror trong `settings.xml` để chuyển request repository qua một endpoint khác:
+Maven can configure mirrors in `settings.xml` to route repository requests through another endpoint:
 
 ```xml
 <mirrors>
@@ -235,31 +235,31 @@ Maven có thể cấu hình mirror trong `settings.xml` để chuyển request r
 </mirrors>
 ```
 
-Nếu mirror yêu cầu authentication, credential thường được khai báo trong `<servers>` với `id` của mirror. Khi điều tra lỗi 401/403, hãy kiểm tra repository thực tế sau khi áp dụng mirror và server id tương ứng, không chỉ nhìn `id` trong POM.
+If the mirror requires authentication, credentials are usually declared under `<servers>` with the mirror's `id`. When troubleshooting 401/403 errors, inspect the effective repository after mirror resolution and the corresponding server ID, not just the `id` in the POM.
 
-`mirrorOf` quá rộng có thể chuyển cả request plugin/dependency qua một endpoint không hỗ trợ loại artifact đó. Cần cấu hình mirror phù hợp với chính sách repository của tổ chức.
+An overly broad `mirrorOf` can route plugin/dependency requests through an endpoint that does not support that artifact type. Configure mirrors to align with the organization's repository policies.
 
-## 6. Maven: mã hóa password và giới hạn của nó
+## 6. Maven: Password Encryption and Its Limitations
 
-Maven hỗ trợ cơ chế mã hóa password trong `settings.xml` thông qua `settings-security.xml` và các lệnh `mvn --encrypt-master-password`/`mvn --encrypt-password` ở những phiên bản hỗ trợ.
+Maven supports password encryption in `settings.xml` via `settings-security.xml` and commands such as `mvn --encrypt-master-password`/`mvn --encrypt-password` in supported versions.
 
-Mục tiêu của cơ chế này là tránh lưu password dạng văn bản rõ trong file settings. Tuy nhiên, mã hóa password của Maven không thay thế secret manager hoặc kiểm soát quyền truy cập filesystem. Người có quyền đọc cả file mã hóa và master password tương ứng có thể giải mã hoặc sử dụng credential theo môi trường đó.
+The goal of this mechanism is to avoid storing plaintext passwords in settings files. However, Maven password encryption does not replace a secret manager or filesystem access controls. Anyone able to read both the encrypted file and the corresponding master password can decrypt or use the credentials in that environment.
 
-Các nguyên tắc:
+Principles:
 
-- Giữ `settings-security.xml` và master password an toàn.
-- Không commit file settings/security cá nhân vào source repository.
-- Bảo vệ quyền đọc file trên máy developer và runner.
-- Không coi password đã mã hóa trong Maven settings là an toàn nếu cả hai file được lưu trong cùng một nơi công khai.
-- Với CI, ưu tiên cấp credential từ secret store và tạo settings tạm trong job.
+- Keep `settings-security.xml` and the master password secure.
+- Never commit personal settings/security files to the source repository.
+- Protect file read permissions on developer machines and runners.
+- Do not treat encrypted passwords in Maven settings as safe if both files are stored in the same public location.
+- In CI, prefer injecting credentials from a secret store and generating temporary settings inside the job.
 
-Nếu dùng cơ chế password encryption, hãy theo tài liệu đúng phiên bản Maven đang chạy; định dạng và quy trình có thể khác giữa các major version.
+If using password encryption, follow documentation for the exact Maven version running; formats and workflows can differ across major versions.
 
-## 7. Gradle: khai báo credential mà không ghi secret vào build script
+## 7. Gradle: Declaring Credentials Without Putting Secrets in Build Scripts
 
-Gradle cho phép đọc project property hoặc environment variable để cấu hình repository.
+Gradle can read project properties or environment variables to configure repositories.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ```groovy
 repositories {
@@ -276,7 +276,7 @@ repositories {
 }
 ```
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ```kotlin
 repositories {
@@ -293,18 +293,18 @@ repositories {
 }
 ```
 
-Các tên property/environment variable là ví dụ. Khi dùng private repository, credential phải được cấp trước khi Gradle gửi request. Không đặt giá trị thật trong build script.
+These property/environment variable names are examples. When using private repositories, credentials must be supplied before Gradle sends requests. Never put real values in build scripts.
 
-### 7.1. Gradle project properties
+### 7.1. Gradle Project Properties
 
-Gradle có thể nhận project property từ nhiều nguồn, ví dụ:
+Gradle can receive project properties from multiple sources, for example:
 
-- `gradle.properties` trong Gradle User Home.
-- `gradle.properties` của project.
+- `gradle.properties` in Gradle User Home.
+- Project-level `gradle.properties`.
 - Command line `-P`.
-- Environment variable theo quy ước `ORG_GRADLE_PROJECT_<propertyName>`.
+- Environment variables following the `ORG_GRADLE_PROJECT_<propertyName>` convention.
 
-Với secret cá nhân, file trong Gradle User Home thường phù hợp hơn file project được commit:
+For personal secrets, a file in Gradle User Home is generally more appropriate than a committed project file:
 
 ```properties
 # ~/.gradle/gradle.properties
@@ -312,35 +312,35 @@ repoUser=developer-read-user
 repoPassword=token-value-from-secret-store
 ```
 
-File này chỉ là ví dụ vị trí; bảo vệ quyền đọc file của user OS và không đồng bộ nó lên repository. Trong CI, có thể đặt environment variable:
+This file is an example location; protect OS user file permissions and never sync it to the repository. In CI, environment variables can be set:
 
 ```text
 ORG_GRADLE_PROJECT_repoUser
 ORG_GRADLE_PROJECT_repoPassword
 ```
 
-Giá trị thật cần được cấu hình như secret trong CI platform. Không in chúng ra log.
+Actual values must be configured as secrets in the CI platform. Never print them to logs.
 
-### 7.2. Không commit secret trong `gradle.properties`
+### 7.2. Do Not Commit Secrets in `gradle.properties`
 
-Một project có thể có `gradle.properties` để chứa cấu hình không nhạy cảm như memory setting hoặc build option. Nếu file chứa password/token, nó không còn phù hợp để commit.
+A project may have a `gradle.properties` file for non-sensitive settings such as memory options or build flags. Once a file contains passwords/tokens, it is no longer suitable to commit.
 
-Nên:
+You should:
 
-- Đặt credential trong `~/.gradle/gradle.properties` hoặc secret injection của CI.
-- Dùng property name trong build script, không ghi giá trị thật.
-- Đảm bảo file cá nhân không bị thêm vào Git.
-- Nếu project cần một file local riêng, thêm quy tắc ignore phù hợp và kiểm tra Git tracking.
-- Không đưa Gradle User Home vào artifact hoặc log chia sẻ.
+- Put credentials in `~/.gradle/gradle.properties` or CI secret injection.
+- Use property names in build scripts, never real values.
+- Ensure personal files are never added to Git.
+- If a project uses a separate local file, add appropriate ignore rules and verify Git tracking.
+- Never include Gradle User Home in shared artifacts or logs.
 
-## 8. Gradle: tách repository đọc dependency và repository publish
+## 8. Gradle: Separating Dependency Read Repositories and Publish Repositories
 
-Gradle dùng hai khu vực cấu hình khác nhau:
+Gradle uses two distinct configuration blocks:
 
-- `repositories { ... }` để phân giải dependency.
-- `publishing.repositories { ... }` để xác định nơi publish publication.
+- `repositories { ... }` to resolve dependencies.
+- `publishing.repositories { ... }` to define where publications are uploaded.
 
-Ví dụ repository đọc:
+Read repository example:
 
 ```kotlin
 repositories {
@@ -356,7 +356,7 @@ repositories {
 }
 ```
 
-Ví dụ repository publish:
+Publish repository example:
 
 ```kotlin
 publishing {
@@ -373,24 +373,24 @@ publishing {
 }
 ```
 
-Việc dùng property khác nhau giúp cấp quyền đọc và ghi riêng. Job build/test chỉ cần read credential; job release mới nhận publish credential.
+Using separate properties allows granting read and write permissions separately. Build/test jobs need only read credentials; only release jobs receive publish credentials.
 
-## 9. Giới hạn repository nguồn để giảm rủi ro dependency confusion
+## 9. Restricting Source Repositories to Reduce Dependency Confusion Risks
 
-Nếu Gradle/Maven tìm dependency trong nhiều repository không được kiểm soát, một package có cùng tọa độ hoặc tên gần giống có thể được lấy từ nguồn không mong muốn.
+If Gradle/Maven searches dependencies across multiple uncontrolled repositories, a package with the same coordinates or a look-alike name may be fetched from an unintended source.
 
-Các biện pháp:
+Measures:
 
-- Dùng repository manager nội bộ làm proxy cho nguồn công khai khi tổ chức có chính sách đó.
-- Giới hạn group/module được phép lấy từ từng repository.
-- Không thêm repository tùy tiện trong từng subproject.
-- Kiểm soát repository declaration ở `settings.gradle` hoặc build convention phù hợp.
-- Kiểm tra tọa độ dependency, version và nguồn được phân giải.
-- Bảo vệ quyền publish package nội bộ để người ngoài không thể chiếm namespace.
+- Use an internal repository manager to proxy public sources when organizational policy dictates.
+- Restrict which groups/modules may be fetched from each repository.
+- Do not arbitrarily add repositories inside individual subprojects.
+- Govern repository declarations in `settings.gradle` or appropriate build conventions.
+- Check dependency coordinates, versions, and resolved origins.
+- Protect publish rights for internal packages so outsiders cannot claim the namespace.
 
-### 9.1. Gradle content filtering
+### 9.1. Gradle Content Filtering
 
-Gradle cho phép giới hạn nội dung mà một repository có thể cung cấp:
+Gradle allows restricting the content a repository can provide:
 
 ```kotlin
 repositories {
@@ -411,13 +411,13 @@ repositories {
 }
 ```
 
-Ví dụ này cho phép repository nội bộ cung cấp các group được chỉ định và loại group nội bộ khỏi Maven Central. Regex phải được điều chỉnh theo namespace thật.
+This example lets the internal repository serve the specified groups and excludes the internal group from Maven Central. Regexes must be tailored to real namespaces.
 
-Content filter giúp giới hạn nguồn phân giải; nó không thay thế authentication, checksum verification hoặc dependency locking.
+Content filters restrict resolution sources; they do not replace authentication, checksum verification, or dependency locking.
 
-### 9.2. Repository mode tập trung
+### 9.2. Centralized Repository Mode
 
-Với multi-project build, có thể quản lý repository dependency ở `settings.gradle`:
+In multi-project builds, dependency repositories can be managed in `settings.gradle`:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -432,28 +432,28 @@ dependencyResolutionManagement {
 }
 ```
 
-Chế độ này ngăn project tự thêm repository ngoài cấu hình tập trung theo chính sách đã chọn. Điều đó giúp reviewer biết dependency có thể đến từ đâu.
+This mode prevents projects from adding repositories outside the centralized configuration per chosen policy. It helps reviewers know where dependencies can come from.
 
-## 10. TLS và xác minh máy chủ repository
+## 10. TLS and Verifying Repository Servers
 
-Credential chỉ được bảo vệ khi truyền qua kênh phù hợp. Repository private nên dùng HTTPS với certificate hợp lệ.
+Credentials are only protected when transmitted over an appropriate channel. Private repositories should use HTTPS with valid certificates.
 
-Không nên:
+Do not:
 
-- Dùng HTTP không mã hóa để gửi password/token qua mạng.
-- Tắt certificate validation để “sửa nhanh” lỗi TLS.
-- Tin certificate tùy tiện hoặc thêm CA không rõ nguồn vào truststore.
-- Ghi token trong URL hoặc query string.
+- Use unencrypted HTTP to send passwords/tokens over the network.
+- Disable certificate validation as a "quick fix" for TLS errors.
+- Trust arbitrary certificates or add unknown CAs to truststores.
+- Put tokens in URLs or query strings.
 
-Nếu repository dùng CA nội bộ, cấu hình truststore theo quy trình IT/security của tổ chức. Không vô hiệu hóa TLS verification bằng một workaround chung trong build script.
+If a repository uses an internal CA, configure the truststore following the organization's IT/security process. Never disable TLS verification via a blanket workaround in build scripts.
 
-Lỗi TLS có thể do certificate hết hạn, hostname không khớp, CA chưa được tin cậy, proxy TLS inspection hoặc JDK truststore khác nhau. Thu thập lỗi cụ thể và sửa trust chain ở môi trường được quản lý.
+TLS errors can stem from expired certificates, hostname mismatches, untrusted CAs, TLS inspection proxies, or differing JDK truststores. Capture the exact error and fix the trust chain in a managed environment.
 
-## 11. CI: cấp credential đúng job và đúng thời điểm
+## 11. CI: Supplying Credentials to the Right Job at the Right Time
 
-CI platform thường có secret store hoặc masked variables. Credential nên được cấp cho đúng job cần sử dụng, với scope và thời hạn phù hợp.
+CI platforms usually provide secret stores or masked variables. Credentials should be supplied only to the jobs that need them, with appropriate scopes and lifetimes.
 
-Một pipeline có thể tách:
+A pipeline can be separated:
 
 ```text
 Pull request job
@@ -470,180 +470,180 @@ Release job after approval
   - publish/promote release
 ```
 
-### 11.1. Không cấp secret cho pull request từ fork
+### 11.1. Never Provide Secrets to Pull Requests from Forks
 
-Code trong pull request có thể thay đổi build script, plugin, test hoặc task. Nếu job chạy code không đáng tin cậy có quyền đọc secret, code đó có thể in hoặc gửi secret ra ngoài.
+Code in a pull request can modify build scripts, plugins, tests, or tasks. If a job running untrusted code has read access to secrets, that code can print or exfiltrate them.
 
-Đặc biệt nguy hiểm khi workflow:
+This is especially dangerous when a workflow:
 
-- Chạy build script do contributor thay đổi.
-- Cho phép task/plugin thực thi shell command tùy ý.
-- Cấp token có quyền publish/admin.
-- Upload log hoặc artifact chứa file cấu hình credential.
+- Runs build scripts modified by contributors.
+- Allows tasks/plugins to execute arbitrary shell commands.
+- Grants tokens with publish/admin permissions.
+- Uploads logs or artifacts containing credential config files.
 
-Với pull request từ fork, dùng job không có secret hoặc chỉ có credential đọc công khai được phép. Chỉ cấp write credential trong job phát hành chạy từ branch/tag/revision được tin cậy và sau các approval cần thiết.
+For pull requests from forks, use jobs without secrets or with only permitted public read credentials. Grant write credentials only in release jobs running from trusted branches/tags/revisions and after required approvals.
 
-### 11.2. Scope theo job, environment và branch
+### 11.2. Scoping by Job, Environment, and Branch
 
-Nếu CI hỗ trợ environment protection, branch restriction hoặc deployment approval, hãy dùng chúng để giới hạn khi nào release credential được cấp.
+If CI supports environment protection, branch restrictions, or deployment approvals, use them to restrict when release credentials are issued.
 
-Ví dụ policy:
+Example policy:
 
-- Token đọc dependency có thể cấp cho job build nội bộ.
-- Token snapshot chỉ cấp cho job publish snapshot từ branch được phép.
-- Token release chỉ cấp cho job tag/release đã được review.
-- Token admin không cấp cho pipeline build thông thường.
+- Dependency read tokens can be granted to internal build jobs.
+- Snapshot tokens are granted only to snapshot publish jobs from permitted branches.
+- Release tokens are granted only to reviewed tag/release jobs.
+- Admin tokens are never granted to ordinary build pipelines.
 
-Không nên lưu credential ở biến global nếu nền tảng cho phép giới hạn theo environment/job.
+Avoid storing credentials in global variables if the platform allows scoping by environment/job.
 
-### 11.3. Ưu tiên short-lived token hoặc workload identity
+### 11.3. Prefer Short-Lived Tokens or Workload Identity
 
-Nếu nền tảng hỗ trợ, dùng token ngắn hạn được cấp cho job hoặc workload identity thay vì personal access token tồn tại lâu. Token ngắn hạn giảm khoảng thời gian bị khai thác nếu log hoặc runner bị lộ.
+When supported by the platform, use short-lived job-scoped tokens or workload identity instead of long-lived personal access tokens. Short-lived tokens shrink the exploitation window if logs or runners are exposed.
 
-Nếu buộc phải dùng token dài hạn:
+If a long-lived token must be used:
 
-- Chọn scope tối thiểu.
-- Gắn token với service account chuyên dụng.
-- Đặt expiry và lịch rotation.
-- Không dùng chung token giữa nhiều pipeline không liên quan.
-- Có quy trình thu hồi khẩn cấp.
+- Choose minimal scope.
+- Tie the token to a dedicated service account.
+- Set an expiration and rotation schedule.
+- Do not share tokens across unrelated pipelines.
+- Maintain an emergency revocation procedure.
 
-## 12. Bảo vệ log, build scan và artifact CI
+## 12. Protecting CI Logs, Build Scans, and Artifacts
 
-Một credential không nằm trong source vẫn có thể bị lộ qua log hoặc file output.
+A credential omitted from source code can still leak via logs or output files.
 
-Các nguồn rò rỉ thường gặp:
+Common leak vectors:
 
-- `--debug`/`-X` in request header hoặc URL.
-- Script dùng `set -x` hoặc PowerShell verbose hiển thị biến môi trường.
-- Build task in toàn bộ repository configuration.
-- Exception chứa URL có userinfo.
-- File `settings.xml` hoặc `gradle.properties` được upload nhầm.
-- Build Scan thu thập environment variable hoặc build property.
-- Docker layer lưu file credential đã xóa ở layer sau.
+- `--debug`/`-X` printing request headers or URLs.
+- Scripts using `set -x` or PowerShell verbose output displaying environment variables.
+- Build tasks printing entire repository configurations.
+- Exceptions containing URLs with userinfo.
+- `settings.xml` or `gradle.properties` files uploaded by mistake.
+- Build Scans capturing environment variables or build properties.
+- Docker layers retaining credential files deleted in a subsequent layer.
 
-### 12.1. Masking không phải ranh giới bảo mật tuyệt đối
+### 12.1. Masking Is Not an Absolute Security Boundary
 
-CI masking giúp ẩn một số giá trị đã đăng ký trong log. Tuy nhiên, masking có thể thất bại khi secret được encode, chia nhỏ, biến đổi hoặc in theo định dạng khác. Không nên dựa vào masking để cho phép code không đáng tin cậy tiếp cận secret.
+CI masking helps hide registered values in logs. However, masking can fail if a secret is encoded, split, transformed, or printed in another format. Never rely on masking to allow untrusted code access to secrets.
 
-Nguyên tắc tốt nhất là không cấp secret cho job không cần nó, đồng thời tránh in environment hoặc config đầy đủ.
+The best principle is not providing secrets to jobs that do not need them, while avoiding printing full environments or configs.
 
-### 12.2. Kiểm tra file được upload
+### 12.2. Inspect Uploaded Files
 
-Trước khi upload diagnostics/artifact, xác nhận không chứa:
+Before uploading diagnostics/artifacts, confirm they do not contain:
 
-- `settings.xml` có credential.
-- `gradle.properties` cá nhân.
-- `.env` hoặc file token.
-- SSH private key/client certificate.
-- Docker config hoặc registry auth file.
-- Log đã in secret.
+- `settings.xml` with credentials.
+- Personal `gradle.properties`.
+- `.env` or token files.
+- SSH private keys/client certificates.
+- Docker configs or registry auth files.
+- Logs that printed secrets.
 
-Chỉ upload file cần cho bước sau. Dùng allowlist file thay vì upload toàn bộ workspace nếu không cần thiết.
+Upload only files needed by downstream steps. Use a file allowlist rather than uploading the entire workspace unnecessarily.
 
-## 13. Rotation, expiry và thu hồi credential
+## 13. Credential Rotation, Expiration, and Revocation
 
-Credential cần có vòng đời quản lý rõ ràng:
+Credentials require a clear management lifecycle:
 
-1. Tạo token/service account cho mục đích cụ thể.
-2. Gán scope và permission tối thiểu.
-3. Lưu vào secret manager hoặc kho credential được bảo vệ.
-4. Cấp cho đúng user/job vào đúng thời điểm.
-5. Theo dõi lần sử dụng và audit log nếu nền tảng hỗ trợ.
-6. Rotate theo lịch hoặc khi có dấu hiệu lộ.
-7. Thu hồi token cũ sau khi chuyển sang token mới.
-8. Kiểm tra pipeline đã dùng credential mới và không còn phụ thuộc token cũ.
+1. Create a token/service account for a specific purpose.
+2. Assign minimal scope and permissions.
+3. Store in a secret manager or protected credential store.
+4. Provide to the right user/job at the right time.
+5. Monitor usage and audit logs if supported by the platform.
+6. Rotate on schedule or upon signs of exposure.
+7. Revoke the old token after migrating to the new token.
+8. Verify pipelines use the new credential and no longer rely on the old token.
 
-Nếu nghi ngờ token đã lộ:
+If token exposure is suspected:
 
-- Thu hồi hoặc disable token ngay theo quy trình của repository/identity provider.
-- Tạo credential mới với scope tối thiểu.
-- Kiểm tra audit log để tìm thao tác bất thường.
-- Kiểm tra package bị publish/thay đổi/xóa.
-- Kiểm tra Git history, CI log, artifact và file cấu hình đã lưu.
-- Làm sạch hoặc thay thế artifact bị ảnh hưởng theo release policy.
-- Cập nhật secret store và pipeline.
+- Revoke or disable the token immediately via the repository/identity provider process.
+- Create a replacement credential with minimal scope.
+- Inspect audit logs for abnormal operations.
+- Check for unauthorized published/modified/deleted packages.
+- Check Git history, CI logs, artifacts, and archived config files.
+- Clean up or replace affected artifacts per release policy.
+- Update secret stores and pipelines.
 
-Xóa chuỗi token khỏi file hiện tại không đủ nếu token vẫn còn hiệu lực hoặc đã xuất hiện trong lịch sử/log. Phải thu hồi token ở phía cấp phát.
+Removing a token string from current files is not enough if the token remains active or exists in history/logs. The token must be revoked at the issuing provider.
 
-## 14. Service account và danh tính máy
+## 14. Service Accounts and Machine Identities
 
-Không nên dùng tài khoản cá nhân của developer cho pipeline publish. Dùng service account hoặc workload identity dành cho CI giúp:
+Do not use personal developer accounts for publishing pipelines. Using service accounts or workload identities dedicated to CI helps:
 
-- Tách hành động của con người và automation.
-- Gán quyền theo một pipeline/repository cụ thể.
-- Audit ai/job nào đã publish.
-- Rotate/disable credential mà không ảnh hưởng tài khoản cá nhân.
-- Giới hạn quyền theo branch, environment hoặc release workflow.
+- Separate human actions from automation.
+- Assign permissions to a specific pipeline/repository.
+- Audit which identity/job performed a publish.
+- Rotate/disable credentials without disrupting personal accounts.
+- Restrict permissions by branch, environment, or release workflow.
 
-Tên service account nên mô tả mục đích, ví dụ `ci-order-service-read` hoặc `release-order-service-publish`. Tránh một tài khoản `admin-build` có quyền quản trị toàn bộ repository cho mọi dự án.
+Service account names should describe their purpose, such as `ci-order-service-read` or `release-order-service-publish`. Avoid a single `admin-build` account holding administrative permissions across all repositories for every project.
 
-Nếu dùng cloud workload identity/OIDC, ưu tiên federation với CI provider để cấp token tạm thời theo job claim thay vì lưu cloud secret dài hạn trong CI variables.
+If using cloud workload identity/OIDC, prefer federation with the CI provider to issue ephemeral tokens scoped by job claims instead of storing long-lived cloud secrets in CI variables.
 
-## 15. Dependency verification và bảo vệ nguồn package
+## 15. Dependency Verification and Package Source Protection
 
-Authentication xác định ai được truy cập repository. Nó không tự chứng minh artifact tải về là artifact đúng hoặc không bị thay đổi.
+Authentication verifies who may access a repository. It does not prove a downloaded artifact is the right artifact or has not been altered.
 
-Có thể bổ sung:
+You can add:
 
-- Dependency locking để kiểm soát version được chọn.
-- Dependency verification/checksum để xác nhận nội dung artifact.
-- Signature verification khi hệ sinh thái/package hỗ trợ.
-- Repository allowlist/content filter.
-- SBOM và vulnerability scan.
-- Quy trình review khi thêm repository hoặc dependency mới.
-- Chính sách release version bất biến.
+- Dependency locking to control selected versions.
+- Dependency verification/checksums to confirm artifact contents.
+- Signature verification where supported by the ecosystem/package.
+- Repository allowlists/content filters.
+- SBOMs and vulnerability scans.
+- Review workflows when adding new repositories or dependencies.
+- Immutable release version policies.
 
-Với Gradle, dependency verification có thể được cấu hình bằng verification metadata và checksum/signature theo policy của dự án. Với Maven, có thể dùng checksum/signature, repository policy và plugin/công cụ kiểm tra phù hợp.
+With Gradle, dependency verification can be configured with verification metadata and checksums/signatures per project policy. With Maven, use checksums/signatures, repository policies, and appropriate verification plugins/tools.
 
-Không nên xem token read-only là đủ để bảo đảm supply chain. Một repository bị cấu hình sai hoặc dependency giả có thể được tải bằng quyền read hợp lệ.
+Do not treat a read-only token as sufficient supply-chain protection. A misconfigured repository or spoofed dependency can still be downloaded using valid read credentials.
 
-## 16. Không dùng `mavenLocal()` hoặc repository cá nhân làm nguồn release mặc định
+## 16. Do Not Use `mavenLocal()` or Personal Repositories as Default Release Sources
 
-Maven local repository và Gradle `mavenLocal()` hữu ích trong phát triển local, nhưng chúng tạo ra trạng thái riêng theo máy. Một developer có thể vô tình dùng JAR tự cài cũ hoặc khác nội dung với artifact remote cùng tọa độ.
+Maven local repository and Gradle `mavenLocal()` are handy in local development, but introduce machine-specific state. A developer can accidentally use an outdated locally installed JAR or one whose contents differ from the remote artifact at the same coordinates.
 
-Đối với CI/release:
+For CI/releases:
 
-- Dùng repository được quản lý tập trung.
-- Không phụ thuộc artifact chỉ tồn tại trong local repository của một người.
-- Tránh cho `mavenLocal()` đứng trước repository release trong build production nếu không có lý do rõ ràng.
-- Kiểm tra nguồn và checksum của dependency quan trọng.
-- Dùng version bất biến cho release.
+- Use centrally managed repositories.
+- Do not depend on artifacts existing only in one person's local repository.
+- Avoid placing `mavenLocal()` before release repositories in production builds unless there is an explicit reason.
+- Verify origins and checksums of critical dependencies.
+- Use immutable versions for releases.
 
-Nếu cần thử nghiệm thư viện local, hãy dùng project consumer và repository tạm được tạo riêng cho test thay vì làm nguồn dependency chung của pipeline release.
+To test a local library, use a consumer project and a temporary repository created specifically for testing rather than using it as a shared dependency source for release pipelines.
 
-## 17. Lỗi xác thực và cách chẩn đoán
+## 17. Authentication Errors and Troubleshooting
 
-| Lỗi | Nguyên nhân có thể | Hướng xử lý |
+| Error | Possible Cause | Remediation |
 |---|---|---|
-| HTTP 401 Unauthorized | Credential thiếu, sai, hết hạn hoặc server id không khớp | Kiểm tra tên biến, Maven server id/Gradle property và token expiry |
-| HTTP 403 Forbidden | Danh tính hợp lệ nhưng không có quyền thao tác | Kiểm tra role, repository scope và read/write permission |
-| HTTP 404 khi tải private package | URL sai, package không tồn tại hoặc server che thông tin truy cập | Kiểm tra tọa độ, repository path và quyền read |
-| Maven deploy báo authentication failure | `distributionManagement.id` không khớp `<server><id>` | So khớp id trong POM/settings và credential được cấp |
-| Gradle không gửi credential | Property/environment variable không được đọc hoặc repository dùng sai credentials type | Kiểm tra property name và cấu hình repository |
-| TLS handshake/certificate error | CA/hostname/certificate/JDK truststore không phù hợp | Kiểm tra certificate chain và truststore; không tắt validation |
-| Developer tải được, CI không tải được | CI thiếu secret, mirror hoặc quyền network | So sánh repository URL, server identity và network policy |
-| Chỉ publish fail | Token chỉ có read permission hoặc sai release repository | Dùng publish token đúng scope và kiểm tra server policy |
-| Credential bị lộ trong log | Debug/trace hoặc script in config | Thu hồi token, redaction log và sửa cách truyền secret |
-| Dependency đến từ repository ngoài dự kiến | Repository order/filter/mirror chưa được kiểm soát | Kiểm tra dependency graph và content filtering |
-| Token bị từ chối sau rotation | Pipeline còn dùng secret cũ hoặc secret chưa cập nhật ở environment | Kiểm tra scope/expiry và cập nhật đúng secret binding |
+| HTTP 401 Unauthorized | Missing, wrong, expired credential, or mismatched server ID | Check variable names, Maven server ID/Gradle properties, and token expiration |
+| HTTP 403 Forbidden | Valid identity lacks permission for the operation | Check roles, repository scope, and read/write permissions |
+| HTTP 404 when downloading private package | Wrong URL, package does not exist, or server hides access info | Check coordinates, repository path, and read permissions |
+| Maven deploy reports authentication failure | `distributionManagement.id` does not match `<server><id>` | Match IDs across POM/settings and verify provided credentials |
+| Gradle does not send credentials | Property/environment variable not read or repository uses wrong credentials type | Check property names and repository configuration |
+| TLS handshake/certificate error | Mismatched CA/hostname/certificate/JDK truststore | Check certificate chain and truststore; do not disable validation |
+| Developer can download, CI cannot | CI missing secret, mirror, or network access | Compare repository URLs, server identity, and network policy |
+| Only publish fails | Token only has read permission or wrong release repository | Use publish token with proper scope and check server policies |
+| Credential leaked in logs | Debug/trace output or script printing config | Revoke token, redact logs, and fix secret injection |
+| Dependency comes from unexpected repository | Repository order/filter/mirror uncontrolled | Inspect dependency graph and content filtering |
+| Token rejected after rotation | Pipeline still uses old secret or environment secret not updated | Check scope/expiry and update the exact secret binding |
 
-### 17.1. Chẩn đoán mà không in secret
+### 17.1. Diagnosing Without Printing Secrets
 
-Có thể kiểm tra:
+You can check:
 
-- Biến môi trường có tồn tại hay không, chỉ in trạng thái set/unset.
-- Maven server id có khớp repository/mirror id không.
-- Gradle property name có được nhận không, không in value.
-- Token còn hạn và có scope cần thiết không, qua giao diện/audit log của provider.
-- URL repository và path có đúng không.
-- Job chạy trong branch/environment được phép không.
+- Whether environment variables exist, printing only set/unset status.
+- Whether the Maven server ID matches the repository/mirror ID.
+- Whether Gradle property names are recognized, without printing values.
+- Whether the token is unexpired and has needed scopes via the provider's UI/audit logs.
+- Whether the repository URL and path are accurate.
+- Whether the job runs in an authorized branch/environment.
 
-Không dùng `env`, `printenv`, `set`, `Get-ChildItem Env:` hoặc dump toàn bộ Gradle/Maven settings trong log CI nếu chúng có thể chứa secret.
+Never run `env`, `printenv`, `set`, `Get-ChildItem Env:`, or dump full Gradle/Maven settings in CI logs if they may contain secrets.
 
-## 18. Ví dụ pipeline an toàn ở mức khái niệm
+## 18. Conceptual Example of a Secure Pipeline
 
-Một pipeline Java có thể được tổ chức:
+A Java pipeline can be structured as:
 
 ```text
 Pull request
@@ -672,65 +672,65 @@ Approved release
   +--> Record audit evidence
 ```
 
-Tách job build và job publish giúp giảm thời gian mà write credential tồn tại. Job publish không cần chạy lại toàn bộ source code nếu có thể nhận artifact đã được build và kiểm tra từ job trước.
+Separating build jobs and publish jobs shrinks the window in which write credentials exist. The publish job does not need to re-run all source code if it can receive the already built and verified artifact from the preceding job.
 
-### 18.1. CI nên tránh truyền secret cho step không cần
+### 18.1. CI Should Avoid Passing Secrets to Steps That Do Not Need Them
 
-Nếu CI hỗ trợ khai báo secret theo step, chỉ gắn secret vào bước truy cập repository. Các bước compile/test thuần túy không cần credential publish thì không nên nhận nó.
+If CI supports per-step secret declarations, bind secrets only to the step accessing the repository. Pure compile/test steps that do not need publish credentials should not receive them.
 
-Với workflow nhiều job, secret scope theo environment/release approval thường tốt hơn một biến global luôn có mặt trong mọi job.
+In multi-job workflows, scoping secrets by environment/release approval is generally better than global variables present in every job.
 
-## 19. Checklist thiết kế quyền repository
+## 19. Repository Permission Design Checklist
 
-Khi tạo một repository hoặc service account cho dự án, hãy trả lời:
+When creating a repository or service account for a project, answer:
 
-1. Build cần đọc những group/package nào?
-2. Artifact được publish vào repository nào?
-3. Ai cần quyền read?
-4. Job nào cần quyền write?
-5. Có cần tách snapshot và release không?
-6. Có cho phép overwrite/delete không?
-7. Token có scope theo repository/package không?
-8. Token có expiry/rotation không?
-9. Job từ fork có thể nhận secret không?
-10. Repository có TLS và audit log không?
-11. Có content filter/mirror policy không?
-12. Có dependency verification/checksum/signature không?
-13. Credential có thể xuất hiện trong log hoặc artifact CI không?
-14. Có quy trình thu hồi khi nghi ngờ lộ không?
+1. Which groups/packages does the build need to read?
+2. Which repository are artifacts published to?
+3. Who needs read permissions?
+4. Which jobs need write permissions?
+5. Do snapshots and releases need separation?
+6. Is overwrite/delete permitted?
+7. Is the token scoped by repository/package?
+8. Does the token have expiration/rotation?
+9. Can jobs from forks receive secrets?
+10. Does the repository enforce TLS and audit logging?
+11. Are content filters/mirror policies configured?
+12. Are dependency verification/checksums/signatures enabled?
+13. Could credentials appear in CI logs or artifacts?
+14. Is there a revocation process upon suspected exposure?
 
-Quyền truy cập cần được review định kỳ. Khi project đổi owner, pipeline bị xóa hoặc service account không còn sử dụng, hãy thu hồi credential và role liên quan.
+Access permissions should be reviewed periodically. When a project changes owners, a pipeline is deleted, or a service account is retired, revoke associated credentials and roles.
 
-## 20. Quy trình xử lý khi credential bị lộ
+## 20. Incident Procedure When a Credential Is Exposed
 
-Nếu phát hiện token/password trong Git, log hoặc artifact:
+If a token/password is discovered in Git, logs, or artifacts:
 
-1. Xác định loại credential và hệ thống cấp phát.
-2. Thu hồi/disable credential ở repository hoặc identity provider.
-3. Kiểm tra audit log trong khoảng thời gian credential có thể đã bị lộ.
-4. Tạo credential thay thế với scope tối thiểu và thời hạn phù hợp.
-5. Cập nhật secret store, CI environment và cấu hình developer cần thiết.
-6. Xác nhận pipeline dùng credential mới mà không in giá trị.
-7. Xóa hoặc hạn chế quyền truy cập log/artifact chứa secret theo policy.
-8. Xử lý Git history/fork/cache nếu cần, nhưng không xem việc rewrite history là thay thế thu hồi credential.
-9. Kiểm tra package/release có bị publish hoặc thay đổi trái phép không.
-10. Ghi lại sự cố và biện pháp ngăn tái diễn.
+1. Identify the credential type and issuing system.
+2. Revoke/disable the credential at the repository or identity provider.
+3. Inspect audit logs during the window when the credential may have been exposed.
+4. Create a replacement credential with minimal scope and appropriate lifetime.
+5. Update secret stores, CI environments, and necessary developer configs.
+6. Confirm pipelines use the new credential without printing its value.
+7. Delete or restrict access to logs/artifacts containing the secret per policy.
+8. Address Git history/forks/caches if needed, without treating history rewriting as a substitute for revoking the credential.
+9. Check whether packages/releases were published or modified without authorization.
+10. Document the incident and preventive controls.
 
-Thứ tự ưu tiên là vô hiệu hóa credential đã lộ và kiểm tra hành vi sử dụng. Xóa chuỗi trong source sau đó chỉ làm sạch một bản sao; token cũ vẫn có thể bị dùng cho đến khi bị thu hồi.
+The top priority is disabling the exposed credential and auditing usage. Removing the string from source later only cleans up one copy; the old token can still be abused until revoked.
 
-## 21. Nguyên tắc cần ghi nhớ
+## 21. Principles to Remember
 
-- Tách quyền read, publish, delete và admin; chỉ cấp quyền tối thiểu cho từng user/job.
-- Không đặt password/token trong source code, URL, command line hoặc file được commit.
-- Maven dùng `settings.xml` và `<server><id>` khớp repository/mirror hoặc `distributionManagement` id.
-- Gradle đọc credential từ project property/environment variable/secret provider; không hard-code giá trị.
-- Dùng credential riêng cho dependency read và artifact publish.
-- Pull request từ fork không được nhận publish credential; chỉ job release đáng tin cậy mới có write token.
-- Ưu tiên service account, short-lived token hoặc workload identity hơn credential cá nhân dài hạn.
-- Dùng HTTPS và truststore hợp lệ; không tắt TLS validation để vượt lỗi.
-- Bảo vệ log, Build Scan, settings file và CI artifacts; masking không thay thế việc không cấp secret.
-- Rotate và thu hồi credential theo vòng đời; khi nghi lộ, revoke trước rồi mới dọn source/log.
-- Giới hạn repository nguồn bằng mirror/content filter và kiểm tra dependency verification.
-- Kiểm tra POM/Gradle metadata, dependency graph và audit log khi có vấn đề truy cập.
+- Separate read, publish, delete, and admin permissions; grant least privilege to each user/job.
+- Never place passwords/tokens in source code, URLs, command lines, or committed files.
+- Maven uses `settings.xml` and `<server><id>` matching repository/mirror or `distributionManagement` IDs.
+- Gradle reads credentials from project properties/environment variables/secret providers; never hard-code values.
+- Use separate credentials for dependency reading and artifact publishing.
+- Pull requests from forks must never receive publish credentials; only trusted release jobs hold write tokens.
+- Prefer service accounts, short-lived tokens, or workload identities over long-lived personal credentials.
+- Use HTTPS and valid truststores; never disable TLS validation to bypass errors.
+- Protect logs, Build Scans, settings files, and CI artifacts; masking does not replace withholding secrets.
+- Rotate and revoke credentials per lifecycle; when exposure is suspected, revoke first and clean source/logs afterward.
+- Restrict repository sources via mirrors/content filters and enforce dependency verification.
+- Inspect POM/Gradle metadata, dependency graphs, and audit logs when access issues occur.
 
-Kiểm soát repository an toàn bắt đầu từ việc biết chính xác build cần đọc gì, job nào cần ghi gì và credential nào đủ cho hành động đó. Khi quyền được giới hạn theo repository và job, secret được cấp từ nơi bảo vệ, log không làm lộ dữ liệu và token có vòng đời rõ ràng, build có thể truy cập package nội bộ mà không biến pipeline thành nơi lưu trữ hoặc phát tán credential.
+Secure repository control starts with knowing exactly what a build must read, which job must write, and which credentials suffice for those actions. When permissions are scoped by repository and job, secrets are injected from protected stores, logs do not leak data, and tokens follow a clear lifecycle, builds can access internal packages without turning pipelines into credential storage or distribution vectors.

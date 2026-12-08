@@ -1,452 +1,452 @@
-# Đơn giản hóa bằng cách giảm công việc không cần thiết
+# Simplifying by Minimizing Unnecessary Work
 
-Một nhóm phát triển phần mềm có thể làm việc chăm chỉ, hoàn tất nhiều tính năng đúng hạn và vẫn tạo ra ít giá trị. Chẳng hạn, nhóm xây một trang quản trị với hàng chục biểu đồ trong khi người vận hành chỉ cần biết đơn hàng nào đang chậm xử lý. Số lượng công việc hoàn thành lớn, nhưng phần lớn kết quả không giúp người dùng ra quyết định tốt hơn.
+A software development team can work hard, finish many features on schedule, and still create little value. For instance, the team builds an admin page with dozens of charts when operators only need to see which orders are running late. Volume of completed work is high, yet most output fails to help users make better decisions.
 
-Nguyên tắc thứ mười trong mười hai nguyên tắc của Agile Manifesto đặt ra một câu hỏi ngược lại với thói quen “làm được càng nhiều càng tốt”:
+The tenth among the twelve principles of the Agile Manifesto asks the opposite of the habit "do as much as possible":
 
-> **Sự đơn giản — nghệ thuật tối đa hóa lượng công việc không cần làm — là điều thiết yếu.**
+> **Simplicity—the art of maximizing the amount of work not done—is essential.**
 
-Tinh thần này không phải là lười biếng, giao sản phẩm sơ sài hay bỏ qua kỹ thuật quan trọng. Đó là **chủ động xác định điều không cần xây, không cần duy trì hoặc chưa cần thực hiện**, để dành thời gian và năng lực cho kết quả thực sự quan trọng.
+This spirit is not laziness, shipping sloppy products, or skipping vital engineering. It means **proactively identifying what does not need to be built, maintained, or done yet**, saving time and capacity for outcomes that genuinely matter.
 
-Bài học thuộc chương **Nguyên tắc Agile** của module **AGILE_DEVELOPMENT**. Trong bối cảnh phát triển phần mềm thích ứng qua phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục, đơn giản hóa là một cách giảm thời gian từ ý tưởng tới phản hồi. Các thực hành user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc sẽ giúp biến nguyên tắc này thành quyết định cụ thể.
+This lesson belongs to the **Agile Principles** chapter of the **AGILE_DEVELOPMENT** module. Within adaptive software development via early feedback, incremental delivery, and continuous improvement, simplification shortens the path from idea to feedback. Practices like user stories, backlogs, Scrum, Kanban, XP, and workflow metrics turn this principle into concrete decisions.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích chính xác “tối đa hóa công việc không cần làm” và phân biệt nó với cắt giảm chất lượng.
-- Nhận diện những công việc không tạo giá trị hoặc chưa có đủ bằng chứng để thực hiện.
-- Dùng mục tiêu sản phẩm, user story, backlog và phản hồi để quyết định **làm gì, chưa làm gì, không làm gì**.
-- Vận dụng chia nhỏ công việc theo giá trị, giới hạn WIP, thiết kế đơn giản và refactoring.
-- Đánh giá kết quả đơn giản hóa bằng các chỉ số về người dùng, chất lượng và luồng công việc.
+- Explain accurately what "maximizing the amount of work not done" means and distinguish it from cutting quality.
+- Identify work that adds no value or lacks enough evidence to justify building.
+- Use product goals, user stories, backlogs, and feedback to decide **what to do, what not to do yet, and what not to do at all**.
+- Apply slicing by value, WIP limits, simple design, and refactoring.
+- Evaluate simplification outcomes using user, quality, and workflow metrics.
 
-## 1. “Đơn giản” trong Agile thực sự có nghĩa gì?
+## 1. What Does "Simplicity" Mean in Agile?
 
-Trong Agile, **đơn giản** trước hết là giảm sự phức tạp và nỗ lực *không cần thiết để đạt mục tiêu*, cả ở sản phẩm lẫn cách làm việc. Đơn giản không nhất thiết đồng nghĩa với giao diện ít nút, hệ thống ít dòng code hoặc số lượng người tham gia ít hơn.
+In Agile, **simplicity** first means reducing complexity and effort *unnecessary to achieve the goal*, in both product and way of working. Simple does not necessarily mean fewer buttons on screen, fewer lines of code, or fewer team members.
 
-Hãy so sánh hai cách giải quyết nhu cầu “người quản lý cần biết đơn hàng nào sắp trễ”:
+Compare two ways to solve "managers need to know which orders are about to be late":
 
-| Phương án | Công việc nhóm dự kiến làm | Mức phù hợp với nhu cầu ban đầu |
+| Option | Planned Team Effort | Fit With Initial Need |
 | --- | --- | --- |
-| A: Xây bộ phân tích toàn diện | Kho dữ liệu mới, bộ lọc đa chiều, 20 biểu đồ, xuất nhiều định dạng, cấu hình cá nhân hóa. | Có thể hữu ích về sau, nhưng nhiều tính năng chưa có bằng chứng cần thiết. |
-| B: Hiển thị danh sách đơn sắp trễ | Quy tắc xác định trễ, danh sách ưu tiên, đường dẫn tới đơn hàng; kiểm tra với người vận hành. | Có khả năng kiểm chứng nhu cầu cốt lõi nhanh hơn với phạm vi hẹp hơn. |
+| A: Build comprehensive analytics suite | New data warehouse, multi-dimensional filters, 20 charts, multi-format exports, custom layouts. | Potentially helpful later, yet many features lack proven need. |
+| B: Display list of at-risk late orders | Lateness rules, prioritized list, direct link to order; verify with operators. | Validates the core need faster with narrower scope. |
 
-Không thể kết luận B luôn tốt hơn A. Nếu nhóm phụ trách điều hành đa quốc gia cần phân tích xu hướng phục vụ quyết định lớn, phương án A có thể phù hợp. **Điều cần hỏi là: “Bài toán hiện tại có thật sự cần từng phần việc này không?”**
+You cannot declare B always superior to A. If a multinational ops team truly requires trend analytics for major decisions, Option A may fit. **The real question is: "Does the current problem genuinely require each piece of this work?"**
 
-### Ba kiểu công việc cần phân biệt
+### Three Categories of Work to Distinguish
 
-1. **Công việc cần làm ngay:** tạo giá trị trực tiếp cho mục tiêu hiện tại, kiểm soát rủi ro cần thiết hoặc tạo khả năng triển khai an toàn.
-2. **Công việc có thể trì hoãn:** có giá trị tiềm năng nhưng chưa có bằng chứng, chưa cấp bách hoặc còn phụ thuộc vào điều cần học trước.
-3. **Công việc có thể bỏ:** trùng lặp, không phục vụ mục tiêu, phức tạp hơn mức cần thiết hoặc đã được thay thế bằng cách giải quyết đơn giản hơn.
+1. **Work needed now:** creates direct value for the current goal, mitigates essential risk, or enables safe deployment.
+2. **Work that can be deferred:** holds potential value, yet lacks evidence, lacks urgency, or depends on learning something first.
+3. **Work that can be dropped:** duplicate, misaligned with goals, more complex than necessary, or superseded by a simpler solution.
 
-Chữ **“chưa”** rất quan trọng: trì hoãn quyết định khi chưa có bằng chứng có thể là lựa chọn tốt, miễn là nhóm xác định cách kiểm chứng và thời điểm xem lại.
+The word **"yet"** matters greatly: deferring a decision when evidence is thin can be wise, provided the team defines how to test it and when to revisit.
 
-### Đơn giản hóa không đồng nghĩa cắt bỏ điều kiện hoàn thành
+### Simplification Never Means Cutting Completion Standards
 
-Một bản phát hành nhỏ vẫn phải đáp ứng các yêu cầu cần thiết về tính đúng đắn, bảo mật, quyền riêng tư, khả năng truy cập, vận hành và quy định có liên quan. Bỏ kiểm thử, bỏ xử lý lỗi quan trọng hoặc giấu khiếm khuyết để “giao nhanh” tạo ra công việc sửa chữa về sau.
+Even a small release must meet required standards for correctness, security, privacy, accessibility, operations, and applicable regulations. Skipping tests, ignoring critical error paths, or hiding flaws to "ship fast" creates rework later.
 
-Có thể nhớ bằng công thức tư duy:
+A useful mental formula:
 
-> **Phạm vi tối thiểu cần thiết + chất lượng đủ để sử dụng an toàn + khả năng kiểm chứng kết quả = một phần gia tăng có ý nghĩa.**
+> **Minimum necessary scope + quality sufficient for safe use + verifiable outcomes = a meaningful increment.**
 
-Đây là nguyên tắc suy nghĩ, không phải công thức tính định lượng.
+This is a guiding mindset, not a quantitative formula.
 
-## 2. Vì sao làm ít việc hơn có thể mang lại nhiều giá trị hơn?
+## 2. Why Doing Less Work Can Deliver More Value
 
-Năng lực của một nhóm luôn hữu hạn: thời gian phát triển, năng lực xem xét code, kiểm thử, hạ tầng và sự chú ý của người liên quan đều có giới hạn. Mỗi việc được thêm vào tiêu tốn nguồn lực và tạo cơ hội bỏ lỡ việc khác.
+Team capacity is always finite: engineering hours, code review bandwidth, testing, infrastructure, and stakeholder attention all have limits. Every added task consumes resources and displaces something else.
 
-### 2.1. Giảm thời gian tới phản hồi
+### 2.1. Shortening Time to Feedback
 
-Một tính năng lớn mất nhiều tuần thường kéo dài thời gian nhóm chờ để biết giải pháp có đúng không. Nếu chia thành phần nhỏ có thể sử dụng và kiểm chứng sớm, nhóm sẽ nhận thông tin để sửa hướng trước khi đầu tư sâu.
+A large feature taking many weeks stretches how long the team waits to learn if its solution works. Slicing into small usable parts verifiable early brings insight to course-correct before heavy investment.
 
-Ví dụ, trước khi xây bộ gợi ý khóa học dùng mô hình phức tạp, nhóm có thể thử danh sách gợi ý dựa trên chủ đề người học chọn. Nếu người dùng không sử dụng gợi ý vì họ khó tìm nơi xem đề xuất, việc đầu tư thuật toán trước khi hiểu hành vi có thể bị lãng phí.
+For example, before building an elaborate course-recommendation engine, a team can trial a curated list based on topics learners choose. If learners ignore recommendations because they cannot even spot the section, building a complex algorithm beforehand would have been wasted.
 
-### 2.2. Giảm chi phí sở hữu dài hạn
+### 2.2. Lowering Long-Term Ownership Cost
 
-Mỗi tính năng thêm vào thường mang theo công việc sau khi phát hành:
+Every added feature brings ongoing post-release work:
 
-- Cần kiểm thử khi hệ thống thay đổi.
-- Có thể phát sinh lỗi và yêu cầu hỗ trợ.
-- Cần giám sát, cập nhật, xử lý bảo mật và tương thích.
-- Tăng số nhánh xử lý khiến người dùng và người bảo trì khó hiểu hơn.
+- Must be regression-tested whenever the system changes.
+- Can introduce bugs and support tickets.
+- Requires monitoring, updates, security patching, and compatibility checks.
+- Adds code branches that make the product harder to understand and maintain.
 
-Vì vậy, **không xây một tính năng chưa cần** tiết kiệm cả công xây dựng lẫn công duy trì. Tuy nhiên, không nên vì sợ bảo trì mà loại bỏ khả năng thiết yếu đã được xác nhận.
+Thus, **not building an unneeded feature** saves both build effort and lifelong maintenance cost. Still, never strip essential validated capabilities purely out of fear of maintenance.
 
-### 2.3. Giảm số việc đang làm dở
+### 2.3. Reducing Unfinished Work in Progress
 
-Khi nhóm mở quá nhiều công việc cùng lúc, mỗi công việc có thể phải chờ thiết kế, review, kiểm thử hoặc tích hợp. Thời gian hoàn thành kéo dài mặc dù mọi người đều “bận”. Hạn chế công việc đang thực hiện (*work in progress*, WIP) giúp nhóm tập trung hoàn tất một số ít phần có giá trị trước khi nhận thêm.
+When a team opens too many items at once, each waits in queues for design, review, testing, or integration. Completion times stretch even while everyone looks "busy." Limiting *work in progress* (WIP) focuses the team on finishing a few valuable items before starting more.
 
-### 2.4. Dành thời gian cho việc quan trọng nhưng ít hiện diện trên màn hình
+### 2.4. Making Room for Important Behind-the-Scenes Work
 
-Một backlog đầy tính năng có thể che lấp những công việc nền tảng như sửa lỗi gây mất dữ liệu, cải thiện thời gian khôi phục sự cố hoặc giảm thời gian triển khai. Đơn giản hóa giúp nhóm có không gian thực hiện **đúng việc cần thiết**, bao gồm việc chất lượng kỹ thuật có thể không hiện rõ như tính năng mới.
+A feature-packed backlog easily crowds out vital foundational tasks like fixing data-loss bugs, speeding up incident recovery, or shortening deployment times. Simplifying frees capacity to do the **right essential work**, including technical quality invisible on screen.
 
-## 3. Chu trình nhận diện và giảm công việc không cần thiết
+## 3. Loop for Identifying and Reducing Unnecessary Work
 
-Một nhóm không thể biết ngay từ đầu toàn bộ công việc nào “không cần”. Quyết định tốt thường hình thành qua các vòng học ngắn:
+A team cannot know upfront every piece of work that is "unnecessary." Sound decisions emerge through short learning loops:
 
 ~~~mermaid
 flowchart TD
-    A["Xác định mục tiêu và kết quả mong đợi"] --> B["Liệt kê giả định, nhu cầu và ràng buộc"]
-    B --> C{"Phần việc này cần ngay?"}
-    C -->|"Có bằng chứng hoặc bắt buộc"| D["Chọn lát cắt nhỏ nhất có thể kiểm chứng"]
-    C -->|"Chưa rõ"| E["Thu thập thêm bằng chứng với chi phí phù hợp"]
-    C -->|"Không tạo giá trị"| F["Bỏ khỏi phạm vi dự kiến"]
-    D --> G["Xây dựng, kiểm thử và giao phần gia tăng"]
+    A["Define goal and expected outcome"] --> B["List assumptions, needs, and constraints"]
+    B --> C{"Is this piece needed right now?"}
+    C -->|"Proven or mandatory"| D["Pick smallest verifiable slice"]
+    C -->|"Unclear"| E["Gather more evidence at proportional cost"]
+    C -->|"Adds no value"| F["Drop from planned scope"]
+    D --> G["Build, test, and deliver increment"]
     E --> B
-    G --> H["Quan sát người dùng, kỹ thuật và luồng công việc"]
-    H --> I{"Giả định có được xác nhận?"}
-    I -->|"Có"| J["Quyết định mở rộng khi cần"]
-    I -->|"Không"| K["Điều chỉnh, thay thế hoặc dừng"]
+    G --> H["Observe users, engineering, and workflow"]
+    H --> I{"Was assumption confirmed?"}
+    I -->|"Yes"| J["Expand deliberately when needed"]
+    I -->|"No"| K["Adjust, replace, or stop"]
     J --> A
     K --> A
 ~~~
 
-Ở đây, **cắt giảm phạm vi** là một quyết định có chủ đích, dựa trên mục tiêu hoặc bằng chứng. Nhóm vẫn cần quay lại quan sát kết quả: có thể công việc tưởng như không cần thực ra lại quyết định trải nghiệm của người dùng.
+Here, **trimming scope** is an intentional decision grounded in goals or evidence. Teams must still watch outcomes: sometimes work dismissed as unnecessary turns out crucial to user experience.
 
-### Câu hỏi trước khi thêm một mục vào backlog
+### Questions Before Adding an Item to the Backlog
 
-- **Ai cần kết quả này?** Người dùng, bộ phận vận hành hay một yêu cầu bắt buộc cụ thể?
-- **Vấn đề hiện tại là gì?** Có quan sát hay dữ liệu nào xác nhận?
-- **Giá trị mong đợi là gì?** Người dùng sẽ làm được điều gì tốt hơn?
-- **Điều gì xảy ra nếu không làm trong giai đoạn này?** Mất giá trị, tăng rủi ro hay không có tác động rõ?
-- **Có cách nhỏ hơn để đạt cùng kết quả không?** Có thể thay thao tác thủ công được kiểm soát bằng một chức năng tự động phức tạp trong giai đoạn đầu không?
-- **Làm sao biết đã đủ?** Điều kiện chấp nhận và cách nhận phản hồi là gì?
+- **Who needs this result?** End users, operations, or a specific mandatory requirement?
+- **What is the current problem?** What observation or data confirms it exists?
+- **What value is expected?** What will users do better?
+- **What happens if we skip it this cycle?** Lost value, added risk, or negligible impact?
+- **Is there a smaller path to the same outcome?** Can a controlled manual workflow replace complex automation initially?
+- **How will we know enough is done?** What are acceptance conditions and feedback signals?
 
-Những câu hỏi này không thay thế việc xác định ưu tiên có trách nhiệm. Chúng làm rõ cơ sở để người có trách nhiệm sản phẩm và nhóm kỹ thuật cùng quyết định.
+These questions do not replace accountable prioritization. They clarify the evidence base so product owners and engineers decide together.
 
-## 4. Xác định giá trị trước khi chọn giải pháp
+## 4. Clarify Value Before Picking Solutions
 
-Tình huống điển hình: một bên liên quan đề nghị **“thêm chức năng xuất Excel có 15 bộ lọc”**. Nếu nhóm bắt đầu bằng việc ước lượng đủ 15 bộ lọc, họ đã mặc nhiên chấp nhận giải pháp được đề xuất.
+Typical situation: a stakeholder requests **"add Excel export with 15 filters."** If the team starts estimating all 15 filters, they implicitly commit to the proposed solution.
 
-Thay vào đó, có thể hỏi:
+Instead, ask:
 
-- Người dùng cần làm quyết định nào sau khi xuất dữ liệu?
-- Họ đang thao tác trên dữ liệu nào, tần suất ra sao?
-- Một bảng tóm tắt trên màn hình hoặc một tệp xuất với ba cột quan trọng có đủ không?
-- Có yêu cầu bắt buộc nào về định dạng, phân quyền hay lưu vết không?
+- What decision do users make after exporting the data?
+- Which data do they interact with, and how often?
+- Would an on-screen summary table or a three-column export suffice?
+- Are there mandatory rules around format, permissions, or audit trails?
 
-**Nhu cầu (problem/outcome)** là điều cần giải quyết. **Giải pháp (solution)** là một giả thuyết về cách đáp ứng nhu cầu. Phân biệt hai tầng này mở ra khả năng giảm lượng việc cần làm.
+**Need (problem/outcome)** is what must be solved. **Solution** is one hypothesis for meeting it. Separating the two opens opportunities to reduce total work.
 
-### Dùng user story để gắn phạm vi với mục tiêu
+### Using User Stories to Anchor Scope to Purpose
 
-Ví dụ:
+Example:
 
-> Là người phụ trách hỗ trợ học viên, tôi muốn xem danh sách người chưa hoàn thành bài học đến hạn, để chủ động nhắc đúng người cần hỗ trợ.
+> As a student-support coordinator, I want to view a list of learners with overdue lessons so I can proactively follow up with the right people.
 
-Story thể hiện người hưởng lợi và kết quả, chưa khóa nhóm vào việc phải xây thêm một công cụ báo cáo tổng quát. Sau trao đổi, nhóm có thể chọn phiên bản đầu tiên chỉ gồm danh sách học viên trễ hạn, bộ lọc theo khóa học và thao tác liên hệ.
+The story expresses beneficiary and outcome without locking the team into building a universal reporting engine. After discussion, the first version might hold just overdue learners, a course filter, and a contact link.
 
-**Tiêu chí chấp nhận có thể kiểm chứng:**
+**Verifiable acceptance criteria:**
 
 ~~~gherkin
-Feature: Xem học viên chưa hoàn thành bài đến hạn
+Feature: View learners with overdue lessons
 
-Scenario: Liệt kê học viên cần hỗ trợ
-  Given người phụ trách có quyền xem một khóa học
-  And khóa học có bài học đã quá hạn
-  When người phụ trách mở danh sách chưa hoàn thành
-  Then hệ thống hiển thị học viên thuộc khóa học đó chưa hoàn thành bài đến hạn
-  And mỗi dòng thể hiện tên học viên, bài học và hạn hoàn thành
+Scenario: List learners needing support
+  Given the coordinator has access to a course
+  And the course has lessons past their due date
+  When the coordinator opens the overdue list
+  Then the system displays learners in that course who have not completed overdue lessons
+  And each row shows learner name, lesson, and due date
 
-Scenario: Không có học viên quá hạn
-  Given tất cả học viên của khóa học đã hoàn thành bài đúng hạn
-  When người phụ trách mở danh sách chưa hoàn thành
-  Then hệ thống hiển thị trạng thái không có học viên quá hạn
+Scenario: No overdue learners
+  Given all learners in the course completed lessons on time
+  When the coordinator opens the overdue list
+  Then the system shows a state indicating no overdue learners
 ~~~
 
-Bộ lọc nâng cao, biểu đồ dự báo rủi ro và báo cáo tổng hợp đa khóa học có thể **để trong backlog chờ thêm bằng chứng**. Nếu phản hồi cho thấy danh sách cơ bản chưa đủ để hỗ trợ học viên, nhóm sẽ bổ sung đúng phần còn thiếu.
+Advanced filters, risk-prediction charts, and cross-course rollups can **wait in the backlog for further evidence**. If feedback shows the basic list falls short, the team adds only what is missing.
 
-## 5. Những kỹ thuật đơn giản hóa thường dùng
+## 5. Common Simplification Techniques
 
-### 5.1. Chia nhỏ theo giá trị có thể kiểm chứng
+### 5.1. Slice Small by Verifiable Value
 
-“Chia nhỏ” không chỉ là phân tách nhiệm vụ kỹ thuật như tạo API, viết giao diện, dựng cơ sở dữ liệu. Nếu mỗi phần đơn lẻ không đem lại khả năng sử dụng, nhóm vẫn phải chờ tích hợp toàn bộ mới có phản hồi từ người dùng.
+"Breaking work down" does not mean only splitting technical chores like building APIs, UI, and databases. If no individual piece is usable, the team still waits for full integration before getting user feedback.
 
-Nên ưu tiên **lát cắt dọc (vertical slice)** có đủ phần cần thiết từ giao diện đến xử lý và lưu trữ để tạo ra một hành vi hoàn chỉnh, dù phạm vi nhỏ.
+Prefer a **vertical slice** containing just enough UI, logic, and storage to perform one complete behavior, however narrow in scope.
 
-Ví dụ với tính năng đặt lịch:
+Scheduling-feature example:
 
-| Cách phân chia | Kết quả sau một phần | Khả năng kiểm chứng |
+| Splitting Approach | Output After One Piece | Verifiability |
 | --- | --- | --- |
-| Theo lớp kỹ thuật: toàn bộ database, rồi toàn bộ API, rồi toàn bộ UI | Các thành phần còn rời nhau. | Chủ yếu kiểm tra kỹ thuật từng lớp. |
-| Theo lát cắt giá trị: xem giờ trống → đặt một lịch → nhận xác nhận | Mỗi lần có thêm một hành vi người dùng khả dụng. | Có thể đánh giá luồng đặt lịch sớm hơn. |
+| By technical layer: entire DB, then all APIs, then full UI | Components remain disconnected. | Mostly layer-level technical checks. |
+| By value slice: view open slots → book one slot → receive confirmation | Each piece adds usable user behavior. | Booking flow can be evaluated much sooner. |
 
-Không phải thành phần kỹ thuật nào cũng cần giao riêng cho người dùng. Có thể có công việc nền tảng cần thiết; vấn đề là lập kế hoạch sao cho giá trị được kiểm chứng thường xuyên, tránh tích lũy quá nhiều thứ chưa tích hợp.
+Not every technical piece ships standalone to users; foundational work can be necessary. The key is planning so value gets verified frequently without piling up unintegrated work.
 
-### 5.2. Tránh xây trước khả năng chưa có nhu cầu
+### 5.2. Avoid Building Unneeded Capabilities Early
 
-Trong thiết kế phần mềm, nguyên tắc **YAGNI** (*You Aren't Gonna Need It*, tạm hiểu “đừng xây điều chưa thực sự cần”) nhắc nhóm tránh đầu tư vào khả năng chỉ *có thể* được dùng trong tương lai.
+In software design, **YAGNI** (*You Aren't Gonna Need It*) reminds teams not to invest in capabilities that *might* only be needed someday.
 
-Ví dụ: hệ thống hiện chỉ xử lý một loại giảm giá theo phần trăm. Chưa có bằng chứng cần mười quy tắc kết hợp, thứ tự ưu tiên phức tạp hoặc ngôn ngữ cấu hình riêng. Một thiết kế giải quyết tốt yêu cầu hiện tại, có kiểm thử rõ, có thể dễ mở rộng khi cần hơn là xây sẵn bộ máy quy tắc tổng quát chưa được dùng.
+Example: the system currently uses one percentage-discount rule. There is no evidence needing ten stacked rules, complex precedence engines, or a custom configuration DSL. Clean code solving current needs with solid tests is far easier to extend later than an unused generic rules engine.
 
-Nhưng YAGNI không phải lý do bỏ thiết kế cơ bản. Nếu nhu cầu bảo mật, tính nhất quán dữ liệu, tải thực tế hoặc yêu cầu pháp lý đã biết, chúng là nhu cầu **hiện tại**, không phải “có thể sau này”.
+Yet YAGNI is no excuse to skip core engineering. Known security, data consistency, real traffic load, or regulatory rules are **present** needs—not "maybe later."
 
-### 5.3. Giữ backlog gọn và có thể thay đổi
+### 5.3. Keep the Backlog Lean and Adaptable
 
-Backlog không phải danh sách cam kết xây mọi ý tưởng từng được nêu. Nó là công cụ làm rõ, sắp thứ tự và quản lý các lựa chọn sản phẩm.
+A backlog is not a promise to build every idea ever mentioned. It is a tool to refine, order, and manage product choices.
 
-Khi xem lại backlog, nhóm có thể:
+When grooming a backlog, teams can:
 
-1. Loại hoặc lưu trữ mục trùng lặp, không còn phù hợp.
-2. Gộp các yêu cầu thể hiện cùng một vấn đề.
-3. Phân tách mục quá lớn thành phần có giá trị độc lập.
-4. Trì hoãn việc phân tích chi tiết các mục chưa gần thời điểm thực hiện.
-5. Làm rõ phụ thuộc và yêu cầu bắt buộc đối với những mục ưu tiên cao.
-6. Dừng hướng giải pháp không còn được bằng chứng ủng hộ.
+1. Remove or archive duplicates and obsolete items.
+2. Merge requests describing the same underlying problem.
+3. Split oversized items into independently valuable slices.
+4. Defer detailed refinement for distant items.
+5. Clarify dependencies and mandatory constraints on high-priority items.
+6. Stop solution paths no longer backed by evidence.
 
-**Làm rõ theo nhu cầu gần (just-in-time refinement)** giúp tránh đầu tư nhiều giờ mô tả và ước lượng một tính năng có thể bị loại khi mục tiêu thay đổi. Tuy nhiên, yêu cầu có rủi ro cao hoặc phụ thuộc lớn vẫn cần được nghiên cứu đủ sớm.
+**Just-in-time refinement** prevents spending hours specifying and estimating features later dropped when goals shift. Still, high-risk items or major external dependencies warrant earlier analysis.
 
-### 5.4. Giới hạn WIP và hoàn tất trước khi bắt đầu thêm
+### 5.4. Limit WIP and Finish Before Starting More
 
-Giả sử một nhóm có tám công việc “Đang phát triển”, năm công việc “Chờ review” và chỉ một công việc hoàn tất. Thêm hai story mới làm số thẻ đang chạy tăng, nhưng chưa tạo thêm giá trị cho người dùng.
+Suppose a team has eight items "In Progress," five "Awaiting Review," and only one finished. Pulling two more stories raises active card counts without delivering any more value to users.
 
-Kanban giúp nhóm nhìn thấy các hàng chờ. Một thử nghiệm hợp lý có thể là: **không kéo thêm việc mới khi cột review đạt giới hạn đã thỏa thuận; người có năng lực phù hợp hỗ trợ xử lý các mục đang chờ**.
+Kanban exposes such queues. A sensible experiment: **pull no new work when the review column hits its agreed limit; teammates with matching skills help clear waiting items**.
 
-Giới hạn WIP phải phù hợp thực tế nhóm, không phải con số áp dụng giống nhau ở mọi nơi. Nếu giới hạn khiến công việc có rủi ro hoặc khẩn cấp bị xử lý chậm bất hợp lý, nhóm cần có chính sách xử lý ngoại lệ minh bạch.
+WIP limits must fit team reality rather than copying fixed numbers everywhere. If limits unreasonably delay urgent or risky work, define transparent expediting policies.
 
-### 5.5. Giảm thủ tục và bàn giao không tạo giá trị
+### 5.5. Cut Low-Value Bureaucracy and Handoffs
 
-Mỗi lần chuyển giao, chờ phê duyệt hoặc nhập lại dữ liệu có thể làm kéo dài lead time. Nên xem xét:
+Every handoff, approval wait, or double data entry lengthens lead time. Ask:
 
-- Có thể đưa người cần quyết định vào cuộc trao đổi sớm thay vì gửi qua nhiều cấp không?
-- Có hai hệ thống đang yêu cầu nhập cùng một thông tin không?
-- Báo cáo nào có người sử dụng và hành động cụ thể sau khi đọc?
-- Buổi họp nào có thể rút ngắn hoặc thay bằng cập nhật bất đồng bộ?
+- Can decision-makers join discussions early instead of routing through layers?
+- Do two systems force re-entering identical information?
+- Which reports actually drive concrete action after reading?
+- Which meetings can shrink or move to async updates?
 
-Không xóa các điểm kiểm soát cần cho bảo mật, tài chính, quản trị thay đổi hoặc tuân thủ. Đơn giản hóa quy trình là **giữ kiểm soát có ích bằng cách làm ít gây trì hoãn hơn**.
+Do not remove controls required for security, finance, change governance, or compliance. Process simplification means **preserving useful controls while causing less delay**.
 
-### 5.6. Duy trì code đơn giản bằng kiểm thử và refactoring
+### 5.6. Keep Code Simple via Testing and Refactoring
 
-Trong XP, **simple design** và **refactoring** giúp thiết kế đáp ứng đúng yêu cầu hiện tại mà vẫn có khả năng thay đổi. Tích hợp liên tục, kiểm thử tự động phù hợp và review code là cơ chế tạo phản hồi nhanh, tránh chất lượng suy giảm sau mỗi lần sửa.
+In XP, **simple design** and **refactoring** keep architecture fit for current needs while remaining changeable. Continuous integration, fitting automated tests, and code reviews provide rapid feedback so quality does not erode across edits.
 
-Ví dụ, hai chức năng có xử lý gần giống nhau xuất hiện. Nhóm chưa nhất thiết phải tạo một framework khổng lồ để “phòng khả năng có 20 chức năng tương tự”. Có thể giữ giải pháp rõ ràng, bổ sung kiểm thử hành vi và trích xuất thành phần dùng chung khi sự trùng lặp đã đủ rõ.
+Suppose two features share similar logic. Avoid prematurely building a giant framework "in case we ever have 20 similar features." Keep the code clear, guard behavior with tests, and extract shared components once duplication proves meaningful.
 
-**Đơn giản hóa thiết kế** không đồng nghĩa với “ít lớp nhất” hoặc “ít dòng code nhất”. Một hàm dài khó hiểu có thể có ít dòng code hơn nhiều hàm nhỏ nhưng khó thay đổi hơn. Thước đo hữu ích là tính đúng đắn, khả năng hiểu, mức độ rủi ro và chi phí thay đổi.
+**Design simplicity** does not equal "fewest classes" or "fewest lines." One dense, tangled function may have fewer lines than several small ones yet be much harder to modify. Judge by correctness, readability, risk, and cost of change.
 
-## 6. Tình huống thực tế: nền tảng học trực tuyến cần tăng tỉ lệ hoàn thành
+## 6. Real-World Scenario: E-Learning Platform Raising Completion Rates
 
-Một nhóm phát triển nền tảng học tập nhận mục tiêu: **giúp nhiều người học hoàn thành khóa học đã đăng ký hơn**. Trong cuộc họp, các ý tưởng được đưa ra gồm:
+A learning-platform team gets a goal: **help more enrolled learners finish their courses**. In a brainstorming session, ideas include:
 
-1. Tạo hệ thống điểm thưởng.
-2. Làm bảng xếp hạng người học.
-3. Gửi email nhắc học.
-4. Xây bộ đề xuất bài tiếp theo bằng AI.
-5. Tạo bảng theo dõi tiến độ theo khóa học.
-6. Cho phép học viên mở lại bài tại vị trí đang xem.
-7. Xây giao diện quản trị tùy biến cho mọi vai trò.
+1. Build a points reward system.
+2. Build a learner leaderboard.
+3. Send study reminder emails.
+4. Build an AI next-lesson recommender.
+5. Build a per-course progress tracker.
+6. Let learners resume a video right where they stopped.
+7. Build a customizable admin dashboard for every role.
 
-Nếu triển khai tất cả cùng lúc, nhóm sẽ tiêu tốn nhiều tháng mà vẫn chưa biết ý tưởng nào giải quyết đúng nguyên nhân bỏ dở.
+Building everything at once would burn months before learning which ideas actually fix drop-offs.
 
-### Bước 1 — Tìm hiểu trở ngại thực tế
+### Step 1 — Investigate Real Friction
 
-Nhóm xem dữ liệu sản phẩm và phỏng vấn một nhóm người học. Giả sử trong tình huống minh họa:
+The team reviews product data and interviews learners. In this illustrative scenario:
 
-- Nhiều người thoát giữa video và phải dò lại vị trí khi quay lại.
-- Một số người không biết mình đã hoàn thành được bao nhiêu phần.
-- Chưa có bằng chứng đáng tin cậy rằng bảng xếp hạng sẽ giúp họ tiếp tục học.
+- Many users exit mid-video and struggle to scrub back to where they left off.
+- Some do not know how much of a course they have completed.
+- No reliable evidence suggests a leaderboard would keep them studying.
 
-Nhóm không coi đây là sự thật áp dụng cho mọi nền tảng; dữ liệu chỉ dẫn tới **giả thuyết ưu tiên kiểm chứng** trong sản phẩm cụ thể.
+The team does not generalize this to all platforms; the data simply points to **hypotheses worth testing first** in their specific product.
 
-### Bước 2 — Lọc phạm vi theo vấn đề và mức độ cấp thiết
+### Step 2 — Filter Scope by Problem and Urgency
 
-| Ý tưởng | Quyết định ban đầu | Lý do |
+| Idea | Initial Decision | Rationale |
 | --- | --- | --- |
-| Tiếp tục xem video tại vị trí đã lưu | **Làm trước** | Có tín hiệu thực tế về trở ngại; thử nghiệm tương đối trực tiếp. |
-| Thanh tiến độ khóa học rõ ràng | **Làm ở lát cắt kế tiếp nếu cần** | Phù hợp vấn đề quan sát nhưng vẫn cần kiểm chứng giá trị. |
-| Email nhắc học | **Thử với nhóm phù hợp** | Có tiềm năng, cần xem sự đồng ý nhận thông báo và khả năng gây phiền. |
-| Điểm thưởng, bảng xếp hạng | **Chưa làm** | Chưa rõ có giải quyết nguyên nhân bỏ dở không; có thể gây động lực sai. |
-| Gợi ý bằng AI | **Chưa làm** | Phạm vi và chi phí lớn, chưa có bằng chứng là điểm nghẽn chính. |
-| Quản trị tùy biến toàn diện | **Không thuộc phạm vi mục tiêu hiện tại** | Chưa trực tiếp hỗ trợ việc hoàn thành khóa học. |
+| Resume video at saved position | **Do first** | Direct evidence of friction; relatively straightforward experiment. |
+| Clear course progress bar | **Next slice if needed** | Fits observed issue, still requires value validation. |
+| Study reminder emails | **Trial with suitable cohort** | Promising, needs consent and annoyance checks. |
+| Points and leaderboard | **Not now** | Unclear link to drop-off causes; risks perverse incentives. |
+| AI recommendations | **Not now** | High scope and cost without proof it is the main bottleneck. |
+| Full customizable admin UI | **Out of current goal scope** | Does not directly drive learner course completion. |
 
-Quyết định “chưa làm” ở đây **không phải bác bỏ vĩnh viễn**. Nếu sau đó dữ liệu chỉ ra vấn đề mới, nhóm có thể xem xét lại.
+Deciding "not now" is **not permanent rejection**. If later data points to a new problem, revisit it.
 
-### Bước 3 — Giao phần nhỏ nhưng hoàn chỉnh
+### Step 3 — Deliver a Small Complete Slice
 
-Nhóm viết một user story:
+The team writes a user story:
 
-> Là người học, tôi muốn tiếp tục video từ vị trí gần nhất đã xem, để không phải mất thời gian tìm lại nội dung khi quay lại.
+> As a learner, I want to resume a video from my last watched position so I don't waste time searching when returning.
 
-Lát cắt đầu tiên có thể hỗ trợ một thiết bị, trạng thái đã đăng nhập và trường hợp có kết nối mạng. Các điều kiện về quyền truy cập, dữ liệu tiến độ và trải nghiệm khi không có tiến độ lưu phải được xác định rõ. Khả năng đồng bộ nhiều thiết bị có thể làm sau nếu phản hồi cho thấy nhu cầu đủ lớn.
+The first slice might support one device, logged-in users, and online connections. Access permissions, progress persistence, and missing-history behavior must be clear. Cross-device syncing can follow if feedback shows strong demand.
 
-### Bước 4 — Quan sát kết quả
+### Step 4 — Observe Outcomes
 
-Thay vì báo cáo “đã hoàn thành một tính năng”, nhóm theo dõi:
+Rather than reporting "one feature shipped," track:
 
-- Tỉ lệ người quay lại video và tiếp tục học.
-- Tỉ lệ hoàn thành bài/khóa học trong nhóm được trải nghiệm.
-- Sự cố lưu tiến độ và phản ánh người dùng.
-- Cycle time của lát cắt và lượng việc phát sinh sau khi phát hành.
+- Rate of learners returning to videos and continuing study.
+- Lesson/course completion rate in the trial cohort.
+- Progress-saving bugs and user feedback.
+- Slice cycle time and post-release follow-up work.
 
-Nếu tỉ lệ quay lại tốt hơn nhưng tỉ lệ hoàn thành không cải thiện, nhóm cần điều tra thêm về độ khó nội dung, lịch học hoặc chất lượng trải nghiệm. **Đơn giản hóa giúp thử nhanh hơn; phản hồi mới quyết định có nên tiếp tục mở rộng hay không.**
+If return rates rise while completion stays flat, investigate content difficulty, pacing, or UX quality. **Simplification speeds up the test; feedback decides whether to expand.**
 
-### Điều gì được “không làm” trong ví dụ?
+### What Got "Not Done" in This Example?
 
-Nhóm tạm thời **không xây** hệ thống điểm, bảng xếp hạng, thuật toán AI và giao diện quản trị phức tạp; cũng **không phân tích chi tiết** toàn bộ các tính năng này. Năng lực được tiết kiệm có thể dành cho xác minh giả thuyết, sửa lỗi và cải thiện trải nghiệm có tác động trực tiếp.
+The team temporarily **skipped building** points, leaderboards, AI engines, and complex admin screens—and **skipped specifying** them in detail. Saved capacity went straight into validating hypotheses, fixing defects, and improving high-impact UX.
 
-Đây là ví dụ minh họa cách ra quyết định; số liệu cụ thể của một tổ chức cần được thu thập thực tế trước khi kết luận.
+This illustrates decision-making; real organizational figures must be measured in practice before drawing conclusions.
 
-## 7. Scrum, Kanban và XP hiện thực hóa nguyên tắc này như thế nào?
+## 7. How Scrum, Kanban, and XP Operationalize This Principle
 
-Agile là hệ giá trị và nguyên tắc; các phương pháp cung cấp những thực hành khác nhau. Không phương pháp nào tự động tạo ra sự đơn giản nếu nhóm vẫn xem số lượng đầu việc hoặc nghi thức là mục tiêu cuối cùng.
+Agile is a value-and-principle system; methods provide distinct practices. No method produces simplicity automatically if teams treat task counts or rituals as the end goal.
 
-| Cách thực hành | Cơ chế giúp giảm công việc không cần thiết | Cạm bẫy cần tránh |
+| Practice | Mechanism Reducing Unnecessary Work | Pitfall to Avoid |
 | --- | --- | --- |
-| **Scrum** | Product Goal và Sprint Goal định hướng giá trị; Product Backlog được sắp thứ tự; Sprint Review tạo phản hồi để điều chỉnh hướng đi. | Nhồi Sprint với càng nhiều story càng tốt dù không phục vụ mục tiêu; coi mọi yêu cầu mới đều phải thêm ngay. |
-| **Kanban** | Trực quan hóa dòng công việc, giới hạn WIP, nhìn nút thắt và đo thời gian hoàn tất. | Chỉ dịch chuyển thẻ để tăng throughput mà không quan tâm chất lượng hoặc giá trị mỗi mục. |
-| **XP** | Simple design, TDD, refactoring, CI và phản hồi kỹ thuật thường xuyên giúp tránh thiết kế thừa và giảm chi phí thay đổi. | Hiểu “simple design” thành bỏ kiểm thử hoặc trì hoãn sửa cấu trúc code cần thiết. |
+| **Scrum** | Product Goal and Sprint Goal align value; ordered Product Backlog; Sprint Review gathers feedback to pivot. | Stuffing Sprints with unrelated stories; injecting every new ask immediately. |
+| **Kanban** | Visualizes workflow, limits WIP, spots bottlenecks, measures completion times. | Moving cards faster to inflate throughput while ignoring quality or item value. |
+| **XP** | Simple design, TDD, refactoring, CI, and frequent technical feedback avoid over-design and cut change cost. | Misreading "simple design" as skipping tests or deferring needed cleanup. |
 
-### Trong Scrum: bảo vệ mục tiêu khỏi phạm vi thừa
+### In Scrum: Protect the Goal From Excess Scope
 
-Ở **Sprint Planning**, Scrum Team làm rõ Sprint Goal, rồi Developers lựa chọn công việc phù hợp để hướng tới mục tiêu đó. Một yêu cầu mới xuất hiện giữa Sprint không đương nhiên phải được thêm vào. Những bên chịu trách nhiệm có thể trao đổi về tác động và điều chỉnh Sprint Backlog trong khi giữ định hướng Sprint Goal.
+At **Sprint Planning**, the Scrum Team clarifies the Sprint Goal, then Developers select fitting work. A mid-Sprint request does not automatically enter the Sprint. Accountable roles discuss impact and adjust the Sprint Backlog while safeguarding the Sprint Goal.
 
-Ở **Sprint Review**, nhóm xem phần gia tăng đã tạo ra và phản hồi của các bên liên quan. Đây là cơ hội quyết định một ý tưởng từng được ưu tiên nay không còn cần thiết. Ở **Sprint Retrospective**, nhóm cũng có thể nhận diện thủ tục, chuyển giao hoặc cuộc họp gây lãng phí.
+At **Sprint Review**, the team inspects the Increment and stakeholder feedback—a chance to realize a once-prioritized idea is no longer needed. At **Sprint Retrospective**, the team spots wasteful procedures, handoffs, or meetings.
 
-### Trong Kanban: bớt khởi động, tăng hoàn tất
+### In Kanban: Start Less, Finish More
 
-Một bảng Kanban minh bạch giúp nhóm thấy hàng đợi, công việc đang dở và các bước bị nghẽn. Khi review code là nút thắt, giải pháp có thể là hỗ trợ review trước khi kéo thêm việc mới, chứ không phải bổ sung hàng loạt story vào “Đang phát triển”.
+A transparent Kanban board highlights queues, unfinished inventory, and stalled steps. When code review bottlenecks flow, swarming on reviews beats pushing more stories into "In Development."
 
-Các chính sách luồng như giới hạn WIP, điều kiện kéo việc và cách xử lý việc khẩn cần được nhóm thống nhất, công khai và cải tiến khi có dữ liệu mới.
+Flow policies like WIP limits, pull criteria, and expediting rules should be agreed openly and refined as data arrives.
 
-### Trong XP: chỉ xây cấu trúc đủ dùng ở hiện tại
+### In XP: Build Only Structure Needed Today
 
-XP khuyến khích thiết kế đủ đơn giản để đáp ứng yêu cầu và thay đổi khi có bằng chứng mới. TDD tạo các ví dụ hành vi có thể chạy; CI sớm cho biết thay đổi có phá vỡ chức năng cũ không; refactoring giảm độ phức tạp tích tụ. Nhờ đó, nhóm có thể tránh cả hai cực đoan: **thiết kế trước cho mọi khả năng tưởng tượng** và **viết code khó sửa chỉ để giao sớm**.
+XP promotes design simple enough for current requirements yet open to change on fresh evidence. TDD supplies executable behavioral examples; CI catches breaks early; refactoring checks accumulating complexity. Thus teams avoid both extremes: **over-designing for imagined futures** and **shipping brittle code just to move fast**.
 
-## 8. Đo lường để biết việc đơn giản hóa có hiệu quả
+## 8. Measuring Whether Simplification Works
 
-Không nên đo sự đơn giản bằng số ticket bị xóa, số dòng code ít hơn hoặc số cuộc họp bị hủy. Một quyết định cắt phạm vi chỉ có ý nghĩa nếu **giá trị cần thiết vẫn được cung cấp và chất lượng được duy trì**.
+Never measure simplicity by deleted tickets, fewer code lines, or canceled meetings. Trimming scope helps only if **needed value is still delivered and quality holds**.
 
-### 8.1. Đo kết quả sản phẩm
+### 8.1. Measure Product Outcomes
 
-Tùy mục tiêu, nhóm có thể theo dõi:
+Depending on goals, track:
 
-- **Tỉ lệ hoàn tất tác vụ:** bao nhiêu người thực hiện được hành động mục tiêu, ví dụ hoàn tất đặt lịch hoặc tiếp tục bài học.
-- **Thời gian đạt mục tiêu:** từ lúc bắt đầu đến khi người dùng hoàn thành tác vụ.
-- **Mức độ sử dụng tính năng:** những chức năng được xây có đang giải quyết nhu cầu thật không.
-- **Phản hồi định tính:** người dùng gặp trở ngại nào, điều gì chưa đáp ứng nhu cầu.
+- **Task completion rate:** how many users complete target actions, e.g., finishing booking or resuming a lesson.
+- **Time to goal:** from starting until the user completes the task.
+- **Feature adoption:** whether built capabilities solve real demand.
+- **Qualitative feedback:** where users hit friction and what falls short.
 
-Một tính năng ít được sử dụng không tự động là “vô ích”: chức năng khôi phục dữ liệu hoặc điều khiển sự cố có thể rất quan trọng dù hiếm sử dụng. Cần xét **mục đích và rủi ro**, không chỉ tần suất truy cập.
+Rarely used features are not automatically "useless": disaster recovery or incident tools can be vital despite low usage frequency. Weigh **purpose and risk**, not click counts alone.
 
-### 8.2. Đo dòng công việc
+### 8.2. Measure Workflow
 
-| Chỉ số | Cách diễn giải | Dấu hiệu cần tìm hiểu |
+| Metric | Interpretation | Diagnostic Questions |
 | --- | --- | --- |
-| **Lead time** | Thời gian từ khi ghi nhận yêu cầu tới khi hoàn tất, theo mốc thống nhất của nhóm. | Công việc đang chờ ưu tiên, quyết định, phụ thuộc hay phê duyệt quá lâu? |
-| **Cycle time** | Thời gian từ khi bắt đầu thực hiện tới khi hoàn tất. | Mục có quá lớn, có nhiều lần bàn giao hoặc bị tắc ở bước nào? |
-| **Throughput** | Số mục hoàn tất trong một khoảng thời gian. | Mức tăng có do các mục nhỏ hơn hay do bỏ sót tiêu chuẩn hoàn tất? |
-| **WIP** | Số mục đã bắt đầu nhưng chưa hoàn thành. | Nhóm có khởi động nhiều việc hơn khả năng xử lý không? |
-| **Work item age** | Thời gian đã trôi qua của một mục vẫn đang mở. | Có mục nào đang già đi và có nguy cơ kéo dài bất thường không? |
+| **Lead time** | Time from request intake to completion per agreed boundaries. | Is work stalling in prioritization, decisions, dependencies, or approvals? |
+| **Cycle time** | Time from active work start to completion. | Are items oversized, handed off repeatedly, or stuck at a step? |
+| **Throughput** | Items completed in a period. | Did gains come from smaller slices or dropped quality standards? |
+| **WIP** | Items started but unfinished. | Is the team starting more work than it can finish? |
+| **Work item age** | Elapsed time for items still open. | Are any items aging unusually long? |
 
-Các thước đo này cho biết **năng lực giao hàng và dòng chảy**, nhưng không trực tiếp chứng minh giá trị với người dùng. Nếu cycle time giảm trong khi số lỗi production tăng, nhóm cần xem lại việc đánh đổi chất lượng.
+These metrics show **delivery capability and flow**, not user value directly. If cycle time drops while production bugs rise, re-examine quality trade-offs.
 
-### 8.3. Đo chất lượng và năng lực thay đổi
+### 8.3. Measure Quality and Changeability
 
-- Số lỗi ảnh hưởng người dùng sau phát hành; mức nghiêm trọng và xu hướng.
-- Thời gian khôi phục khi có sự cố, nếu phù hợp với sản phẩm.
-- Thời gian từ phát hiện vấn đề đến khi có phần cải tiến được kiểm chứng.
-- Lượng công việc sửa lại do hiểu sai yêu cầu.
-- Phản hồi của nhóm về việc thay đổi tính năng có khó hơn theo thời gian không.
+- Post-release defects affecting users; severity and trends.
+- Incident recovery time, where relevant.
+- Time from problem discovery to verified improvement.
+- Rework caused by misunderstood requirements.
+- Team feedback on whether modifying features gets harder over time.
 
-**Ví dụ diễn giải thận trọng:** Sau khi chia một tính năng thành ba lát cắt nhỏ, median cycle time giảm từ 12 ngày xuống 5 ngày; tỷ lệ lỗi nghiêm trọng giữ ổn định. Đây là tín hiệu tích cực, nhưng chưa đủ chứng minh rằng chia nhỏ là nguyên nhân duy nhất. Cần xem kích thước mục, sự thay đổi nhân sự, thời gian quan sát và các điều kiện liên quan.
+**Cautious interpretation example:** After splitting one feature into three small slices, median cycle time drops from 12 days to 5 while severe defects stay flat. That is encouraging, yet insufficient proof that slicing alone caused the drop—check item size, staffing changes, observation window, and related conditions.
 
-## 9. Những giới hạn và đánh đổi cần nhận diện
+## 9. Limits and Trade-Offs to Watch
 
-### 9.1. “Đơn giản nhất” phải xét toàn bộ chi phí
+### 9.1. "Simplest" Must Consider Full Lifecycle Cost
 
-Một đoạn code ngắn có thể khó hiểu, khó kiểm thử và gây lỗi về sau. Một bước phê duyệt có thể làm tăng thời gian nhưng giúp tránh rủi ro an toàn lớn. Hãy xem **chi phí vòng đời**, không chỉ công sức viết tính năng ban đầu.
+Very terse code can be cryptic, hard to test, and bug-prone. An approval step adds time yet prevents severe safety failures. Evaluate **lifecycle cost**, not just initial coding effort.
 
-### 9.2. Không đánh đổi bảo mật, dữ liệu và quyền truy cập
+### 9.2. Never Trade Away Security, Data Integrity, and Access Control
 
-Công việc liên quan mã hóa, kiểm soát truy cập, dữ liệu cá nhân, sao lưu, giám sát hoặc khả năng phục hồi có thể không tạo ra chức năng người dùng thấy ngay, nhưng vẫn là điều kiện thiết yếu để phát hành an toàn.
+Encryption, authorization, privacy, backups, monitoring, or resilience may produce no flashy UI, yet remain essential for safe release.
 
-Một MVP (*minimum viable product*) không phải bản thử nghiệm vô trách nhiệm. “Tối thiểu” chỉ nên áp dụng cho **phạm vi cần kiểm chứng**, không phải cắt bỏ yêu cầu chất lượng hay nghĩa vụ bắt buộc.
+An MVP (*minimum viable product*) is not an irresponsible prototype. "Minimum" applies only to **validated feature scope**, never to cutting quality or mandatory obligations.
 
-### 9.3. Không trì hoãn mọi quyết định kiến trúc
+### 9.3. Do Not Defer Every Architectural Decision
 
-Một số quyết định như quy tắc bảo vệ dữ liệu, giới hạn hiệu năng đã biết, giao tiếp với hệ thống bên ngoài hoặc khả năng khôi phục sự cố cần được giải quyết từ sớm vì thay đổi sau rất tốn kém. Đơn giản hóa yêu cầu nhóm **nhận diện được rủi ro thực tế** để chọn mức đầu tư phù hợp.
+Decisions around data protection, known scale limits, external contracts, or incident recovery often belong early because changing them later is expensive. Simplifying requires **recognizing real risks** to invest proportionally.
 
-### 9.4. Không biến “không làm” thành cách né tránh phản hồi
+### 9.4. Never Use "Not Doing It" to Dodge Feedback
 
-Nếu người dùng liên tục phản ánh lỗi nghiêm trọng, việc gắn nhãn “không nằm trong phạm vi” không làm lỗi biến mất. Nhóm cần đánh giá tác động, mức khẩn cấp và trách nhiệm hỗ trợ; khi cần, điều chỉnh ưu tiên ngay cả khi phải trì hoãn tính năng khác.
+If users consistently report a severe flaw, labeling it "out of scope" will not fix it. Assess impact, urgency, and support obligations; reprioritize when warranted even if another feature waits.
 
-### 9.5. Không xem mọi công việc chưa tạo giá trị tức thì là lãng phí
+### 9.5. Never Dismiss Non-Feature Work as Waste
 
-Học kỹ năng, thử nghiệm công nghệ, đào tạo người mới, chuẩn hóa kiến thức hoặc giảm nợ kỹ thuật có thể tạo giá trị gián tiếp và dài hạn. Câu hỏi cần đặt là **mục đích, mức đầu tư và cách kiểm chứng lợi ích**, không phải “việc này có lên giao diện ngay không?”.
+Skill growth, technical spikes, onboarding, knowledge sharing, or tech-debt payoff yield indirect, long-term value. Ask about **purpose, investment size, and how benefits will be verified**, not "does it show up on screen immediately?"
 
-## 10. Một quy trình áp dụng trong nhóm
+## 10. A Practical Team Workflow
 
-Có thể dùng chu trình sáu bước dưới đây cho một mục backlog hoặc kế hoạch Sprint. Đây là gợi ý thực hành, không phải một nghi thức bắt buộc mới:
+The six-step loop below fits a backlog item or Sprint plan. It is a practical suggestion, not a mandatory new ritual:
 
-| Bước | Câu hỏi nhóm cần trả lời | Kết quả mong đợi |
+| Step | Question the Team Must Answer | Expected Output |
 | --- | --- | --- |
-| **1. Xác định mục tiêu** | Người dùng hay tổ chức cần kết quả gì? | Một phát biểu mục tiêu có thể đánh giá. |
-| **2. Làm rõ vấn đề** | Quan sát nào cho thấy vấn đề đang tồn tại? | Giả định, bằng chứng và giới hạn hiểu biết được ghi nhận. |
-| **3. Chọn việc cần thiết** | Việc nào bắt buộc, việc nào có thể trì hoãn hoặc bỏ? | Phạm vi nhỏ gắn với mục tiêu; backlog được cập nhật. |
-| **4. Chia nhỏ để kiểm chứng** | Lát cắt nhỏ nhất có thể sử dụng và đo kết quả là gì? | User story, tiêu chí chấp nhận, tiêu chuẩn chất lượng. |
-| **5. Giao và quan sát** | Người dùng có đạt kết quả? Phần mềm có vận hành an toàn? | Phản hồi từ sản phẩm, kỹ thuật và dòng công việc. |
-| **6. Điều chỉnh hoặc dừng** | Nên mở rộng, sửa, giữ nguyên hay bỏ hướng giải pháp? | Quyết định có căn cứ cho vòng tiếp theo. |
+| **1. Define goal** | What outcome does the user or organization need? | An evaluable goal statement. |
+| **2. Clarify problem** | What observations prove the problem exists? | Recorded assumptions, evidence, and knowledge limits. |
+| **3. Select essential work** | What is mandatory, deferrable, or droppable? | Narrow scope tied to goal; updated backlog. |
+| **4. Slice to verify** | What is the smallest usable, measurable slice? | User story, acceptance criteria, quality bar. |
+| **5. Deliver and observe** | Did users reach the outcome? Does software run safely? | Product, engineering, and workflow feedback. |
+| **6. Adjust or stop** | Expand, fix, keep, or drop this solution path? | Evidence-based next decision. |
 
-### Ví dụ một buổi trao đổi ngắn trước khi triển khai
+### Example of a Quick Pre-Build Conversation
 
-Một nhóm chuẩn bị xây chức năng “lọc danh sách đơn hàng theo 12 tiêu chí”. Thay vì bắt đầu với tất cả bộ lọc, họ cùng người vận hành xem năm trường hợp thực tế. Kết quả cho thấy người vận hành thường chỉ tìm theo trạng thái, ngày và mã đơn. Nhóm chọn ba bộ lọc đó cho bản đầu tiên, giữ các tiêu chí còn lại trong backlog và đánh giá hành vi sau khi phát hành.
+A team prepares to build "filter order list by 12 criteria." Before coding all 12, they review five real cases with operators and discover operators mostly search by status, date, and order ID. They ship those three filters first, leave the rest in the backlog, and observe real usage post-release.
 
-**Điểm tạo giá trị không nằm ở việc số lượng bộ lọc giảm từ 12 xuống 3.** Điểm tạo giá trị là nhóm kiểm chứng được ba bộ lọc có giúp giải quyết tác vụ mục tiêu không, đồng thời tránh đầu tư sớm vào chín khả năng chưa rõ giá trị.
+**Value did not come from shrinking 12 filters to 3.** Value came from validating whether three filters solve the core job while avoiding premature investment in nine unproven options.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercise
 
-Một nhóm đang xây ứng dụng đặt lịch khám. Chủ sở hữu sản phẩm đặt mục tiêu **giảm số người bỏ dở trước khi xác nhận lịch**. Backlog hiện có các mục:
+A team is building a medical appointment booking app. The product owner sets the goal: **reduce users abandoning booking before confirmation**. Current backlog items:
 
-- A. Đặt lịch khám cho một chuyên khoa, xem giờ còn trống và xác nhận.
-- B. Thêm mười kiểu giao diện cá nhân hóa lịch.
-- C. Hiển thị thông báo rõ khi khung giờ vừa được người khác đặt.
-- D. Tạo hệ thống gợi ý bác sĩ bằng AI với nhiều tham số.
-- E. Bảo vệ dữ liệu bệnh nhân và kiểm soát quyền truy cập theo yêu cầu áp dụng.
-- F. Thêm bộ lọc theo chuyên khoa, ngày và địa điểm.
-- G. Xây trang quản trị báo cáo tùy biến với hơn ba mươi biểu đồ.
-- H. Kiểm thử luồng đặt lịch và xử lý lỗi khi mạng gián đoạn.
+- A. Book an appointment for one specialty, view open slots, and confirm.
+- B. Add ten customizable calendar themes.
+- C. Show a clear message when a slot was just claimed by someone else.
+- D. Build a multi-parameter AI doctor-recommendation engine.
+- E. Protect patient data and enforce access control per applicable requirements.
+- F. Add filters by specialty, date, and clinic location.
+- G. Build a custom admin reporting suite with over thirty charts.
+- H. Test the booking flow and handle network interruptions.
 
-**Yêu cầu thực hành:**
+**Tasks:**
 
-1. Phân loại từng mục thành *cần làm sớm*, *cần thêm bằng chứng*, *có thể trì hoãn* hoặc *bắt buộc theo ràng buộc*. Nêu giả định đã sử dụng.
-2. Đề xuất lát cắt đầu tiên để người dùng có thể đặt được một lịch hợp lệ. Chỉ rõ các điều kiện chất lượng không được bỏ.
-3. Nêu hai câu hỏi cần hỏi người dùng hoặc nhân viên tiếp nhận trước khi xây tính năng gợi ý bằng AI.
-4. Chọn một chỉ số giá trị sản phẩm và hai chỉ số dòng công việc để kiểm tra hiệu quả của quyết định giảm phạm vi.
-5. Nếu trong quá trình thử nghiệm người dùng liên tục không tìm được bác sĩ phù hợp, bạn sẽ thay đổi kế hoạch như thế nào?
+1. Classify each item as *do early*, *needs more evidence*, *can defer*, or *mandatory constraint*. State your assumptions.
+2. Propose the first slice allowing users to complete a valid booking. Name non-negotiable quality conditions.
+3. State two questions to ask users or reception staff before building AI recommendations.
+4. Pick one product-value metric and two workflow metrics to evaluate the scope-reduction decision.
+5. If pilot users repeatedly struggle to find a suitable doctor, how would you adapt the plan?
 
-### Gợi ý hướng giải
+### Suggested Direction
 
-**A, C, E, H** có liên quan trực tiếp đến việc hoàn tất một lượt đặt lịch đúng và an toàn. **F** có thể cần ở mức đủ giúp người dùng chọn nơi khám, nhưng số lượng và cách tổ chức bộ lọc nên được kiểm chứng với người dùng. **B, D, G** chưa cho thấy đóng góp trực tiếp vào vấn đề bỏ dở nên có thể trì hoãn hoặc cần thêm bằng chứng. Mức độ cần thiết của từng mục vẫn phụ thuộc yêu cầu cụ thể, chẳng hạn quy định bảo vệ dữ liệu và cách tổ chức hoạt động của cơ sở y tế.
+**A, C, E, H** directly enable completing a valid booking safely. **F** may be needed enough to help users pick a clinic, though filter count and layout warrant validation with users. **B, D, G** show no direct impact on drop-off causes yet and can be deferred or await evidence. Exact necessity still depends on applicable privacy rules and clinic operations.
 
-Lát cắt đầu tiên có thể là chọn chuyên khoa, xem giờ còn trống, chọn một giờ, xác nhận và nhận kết quả rõ ràng. Khi giờ đã bị đặt, người dùng cần biết và chọn giờ khác; quyền truy cập và dữ liệu cá nhân cần được xử lý đúng; lỗi mạng không được dẫn đến việc đặt trùng một cách âm thầm.
+The first slice can cover selecting a specialty, viewing open slots, choosing one slot, confirming, and seeing a clear outcome. If a slot gets claimed, users see why and pick another; privacy and authorization are enforced; network errors must never silently double-book.
 
-Nhóm có thể đo **tỉ lệ đặt lịch hoàn tất** để phản ánh mục tiêu sản phẩm, cùng **cycle time** và **WIP** để theo dõi khả năng giao hàng. Nếu người dùng không tìm được bác sĩ phù hợp, cần điều tra nguyên nhân rồi cân nhắc cải tiến tìm kiếm hoặc khả năng lọc trước khi đầu tư ngay vào hệ thống gợi ý phức tạp.
+Track **booking completion rate** for product goals alongside **cycle time** and **WIP** for delivery flow. If users struggle to locate doctors, investigate causes and test improved search/filtering before committing to heavy AI recommendations.
 
-## 12. Tự kiểm tra hiểu biết
+## 12. Self-Check
 
-**Câu 1.** Một nhóm bỏ toàn bộ kiểm thử tự động để hoàn thành story nhanh hơn. Đây có phải là “tối đa hóa công việc không cần làm” không?
+**Q1.** A team drops all automated tests to finish stories faster. Is that "maximizing work not done"?
 
-**Đáp án:** Không. Kiểm thử phù hợp là cơ chế giúp giảm rủi ro và giữ năng lực thay đổi. Bỏ kiểm thử có thể tạo ra lỗi và công việc sửa lại lớn hơn.
+**Answer:** No. Appropriate testing controls risk and preserves changeability. Skipping tests creates bugs and larger rework later.
 
-**Câu 2.** Một tính năng chưa có bằng chứng về giá trị thì có phải xóa vĩnh viễn khỏi backlog không?
+**Q2.** Must an unproven feature be permanently deleted from the backlog?
 
-**Đáp án:** Không nhất thiết. Nhóm có thể trì hoãn, thu thêm phản hồi hoặc thử một phần nhỏ. Nếu mục tiêu thay đổi hoặc bằng chứng cho thấy tính năng không còn cần thiết, có thể loại bỏ.
+**Answer:** Not necessarily. Teams can defer it, gather more feedback, or test a tiny piece. Drop it once goals shift or evidence shows no need.
 
-**Câu 3.** Tại sao chia nhỏ theo lát cắt người dùng thường giúp đơn giản hóa hiệu quả hơn chỉ chia theo lớp kỹ thuật?
+**Q3.** Why does slicing by user flows usually simplify better than splitting by technical layers?
 
-**Đáp án:** Lát cắt có hành vi dùng được giúp kiểm chứng giả thuyết sớm. Nhóm có thể dừng hoặc đổi hướng trước khi đầu tư vào toàn bộ các thành phần chưa có giá trị được xác nhận.
+**Answer:** Usable behavioral slices validate hypotheses early, letting the team pivot or stop before investing across all layers for unproven value.
 
-**Câu 4.** Nhóm giảm WIP, cycle time tốt hơn nhưng người dùng không nhận được cải thiện. Có thể coi là thành công không?
+**Q4.** A team lowers WIP and improves cycle time, yet users see no improvement. Is that success?
 
-**Đáp án:** Dòng công việc có tín hiệu cải thiện nhưng kết quả sản phẩm chưa đạt. Cần xem lại ưu tiên, giả thuyết về giá trị và cách chọn công việc.
+**Answer:** Workflow improved, yet product outcomes missed the mark. Revisit prioritization, value hypotheses, and item selection.
 
-**Câu 5.** Vì sao không nên đo mức độ đơn giản bằng số dòng code đã xóa?
+**Q5.** Why avoid measuring simplicity by deleted lines of code?
 
-**Đáp án:** Ít dòng code có thể kém rõ ràng hoặc khó duy trì hơn. Cần xét khả năng sử dụng, tính đúng đắn, chất lượng, tốc độ nhận phản hồi và chi phí thay đổi.
+**Answer:** Fewer lines can be harder to read or maintain. Consider usability, correctness, quality, feedback speed, and cost of change.
 
-## 13. Ghi nhớ cốt lõi
+## 13. Core Takeaways
 
-- **Đơn giản hóa là chọn đúng việc cần làm và can đảm chưa làm phần không cần thiết.** Đây là một quyết định về giá trị, không phải chỉ là giảm số lượng đầu việc.
-- **Hiểu vấn đề trước khi cam kết giải pháp.** User story và trao đổi với người dùng giúp nhóm nhận diện mục tiêu thực.
-- **Giao phần gia tăng nhỏ, đủ chất lượng và có thể kiểm chứng.** Phản hồi sớm cho phép dừng những hướng không còn đáng đầu tư.
-- **Backlog gọn, giới hạn WIP và giảm bàn giao thừa** giúp nhóm tập trung hoàn tất công việc tạo giá trị.
-- **Scrum, Kanban và XP** đưa nguyên tắc vào nhịp lập kế hoạch, quản lý dòng chảy và thiết kế kỹ thuật.
-- **Không hy sinh tính đúng đắn, bảo mật, tuân thủ hoặc khả năng bảo trì** để tạo vẻ ngoài “đơn giản”.
-- **Đo kết quả người dùng cùng chất lượng và dòng công việc.** Làm ít hơn chỉ có ý nghĩa khi nhóm học nhanh hơn hoặc đem lại giá trị phù hợp hơn.
+- **Simplification means choosing the right work and having the courage to skip unneeded parts.** It is a value decision, not merely shrinking task lists.
+- **Understand the problem before committing to a solution.** User stories and user dialogue reveal real goals.
+- **Deliver small, quality, verifiable increments.** Early feedback allows stopping low-value paths sooner.
+- **Lean backlogs, WIP limits, and fewer handoffs** keep teams focused on finishing valuable work.
+- **Scrum, Kanban, and XP** embed simplicity into planning cadence, flow control, and engineering design.
+- **Never sacrifice correctness, security, compliance, or maintainability** for superficial "simplicity."
+- **Measure user outcomes alongside quality and workflow.** Doing less succeeds only when the team learns faster or delivers better value.
 
-Một nhóm Agile trưởng thành không chứng minh hiệu quả bằng số lượng tính năng được xây. Nhóm liên tục đặt câu hỏi **“Điều gì thực sự cần để giải quyết vấn đề này?”**, thử phạm vi nhỏ nhất có giá trị, học từ phản hồi và dành nguồn lực cho những thay đổi quan trọng. Đó là nghệ thuật giảm công việc không cần thiết để phát triển phần mềm thích ứng và cải tiến liên tục.
+A mature Agile team does not prove effectiveness by counting built features. It keeps asking **"What is truly needed to solve this problem?"**, trials the smallest valuable scope, learns from feedback, and saves energy for high-impact changes. That is the art of minimizing unnecessary work for adaptive software development and continuous improvement.

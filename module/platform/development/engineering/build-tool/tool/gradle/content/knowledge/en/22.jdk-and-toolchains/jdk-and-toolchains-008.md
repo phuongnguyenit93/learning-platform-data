@@ -1,8 +1,8 @@
-# Chẩn đoán unsupported class version và tổ hợp Gradle, JDK không tương thích
+# Diagnosing Unsupported Class Versions and Incompatible Gradle/JDK Combinations
 
-## 1. Vấn đề: build Java thất bại dù mã nguồn không đổi
+## 1. The Problem: Java Builds Fail Even Though Source Code Has Not Changed
 
-Một dự án dùng Gradle và Java có thể chạy tốt trên laptop của một người, nhưng lỗi ngay khi CI hoặc IDE đổi JDK. Thông điệp thường thấy:
+A Gradle + Java project may run fine on one developer's laptop, yet fail immediately when CI or an IDE switches JDKs. A common error message:
 
 ~~~text
 java.lang.UnsupportedClassVersionError:
@@ -11,46 +11,46 @@ java.lang.UnsupportedClassVersionError:
 only recognizes class file versions up to 61.0
 ~~~
 
-Hoặc lỗi khác, nhìn giống nhưng xảy ra **trước khi Java application chạy**:
+Or another error that looks similar but happens **before the Java application ever runs**:
 
 ~~~text
 Unsupported class file major version 65
 ~~~
 
-Hai thông điệp **không nhất thiết cùng nguyên nhân**. Trường hợp đầu thường là **JVM đang nạp một class file được biên dịch cho Java mới hơn JVM hiện có**. Trường hợp thứ hai có thể đến từ **Gradle/Groovy/ASM/Kotlin DSL hoặc một plugin đọc class file** trong lúc cấu hình build, ngay cả khi ứng dụng Java chưa được chạy.
+These two messages **do not necessarily share the same cause**. The first is typically **a JVM trying to load a class file compiled for a newer Java than the running JVM**. The second often comes from **Gradle/Groovy/ASM/Kotlin DSL or a plugin parsing class files** during build configuration, even before the Java application is executed.
 
-Bài học này nằm trong nhóm **JDK và toolchain** của Gradle. Mục tiêu là chẩn đoán **đúng tầng** và sửa **đúng tổ hợp phiên bản**, thay vì thay đổi ngẫu nhiên `JAVA_HOME`, `sourceCompatibility` hoặc xóa Gradle cache.
+This lesson belongs to Gradle's **JDK and toolchains** module. The goal is to diagnose **the right layer** and fix **the right version combination**, rather than blindly tweaking `JAVA_HOME`, `sourceCompatibility`, or wiping Gradle caches.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Đọc class-file major/minor version và chuyển sang Java version tương ứng.
-- Phân biệt **JVM chạy Gradle**, **JDK toolchain biên dịch**, **JVM chạy test/JavaExec**, **JVM dùng chạy artifact bên ngoài Gradle**, và **JDK của IDE/CI**.
-- Tra compatibility matrix của **đúng Gradle Wrapper version**, nhất là khi dùng Java 17/21/25/26.
-- Phân biệt `UnsupportedClassVersionError`, `Unsupported class file major version`, `No matching variant`, `invalid source release`, `release version not supported` và `No matching toolchains found`.
-- Dùng `./gradlew --version`, `java -version`, `javac -version`, `javaToolchains`, `javap -verbose`, `--stacktrace` và `--info` để khoanh vùng.
-- Cấu hình Java toolchain, `options.release`, Java launcher cho tasks, Gradle daemon JVM và IntelliJ/CI đúng.
-- Chạy một project Gradle Kotlin DSL **Java 17** tự đầy đủ, in class-file major version thật của chính nó.
-- Tạo một lỗi tương thích có chủ đích với JDK 21 compiler + Java 17 runtime, rồi sửa bằng `--release 17` hoặc đổi đúng runtime.
-- Viết checklist cho team để ngăn lỗi tái phát khi đổi máy, nâng Gradle, JDK hoặc plugin.
+- Read class-file major/minor versions and map them to the corresponding Java version.
+- Distinguish **the JVM running Gradle**, **the compiler JDK toolchain**, **the test/JavaExec JVM**, **the JVM running artifacts outside Gradle**, and **IDE/CI JDKs**.
+- Consult the compatibility matrix of **the exact Gradle Wrapper version**, especially with Java 17/21/25/26.
+- Distinguish `UnsupportedClassVersionError`, `Unsupported class file major version`, `No matching variant`, `invalid source release`, `release version not supported`, and `No matching toolchains found`.
+- Use `./gradlew --version`, `java -version`, `javac -version`, `javaToolchains`, `javap -verbose`, `--stacktrace`, and `--info` to isolate the cause.
+- Configure Java toolchains, `options.release`, task Java launchers, Gradle daemon JVM, and IntelliJ/CI cleanly.
+- Run a self-contained **Java 17** Gradle Kotlin DSL project that prints its own real class-file major version.
+- Intentionally reproduce a compatibility failure with a JDK 21 compiler + Java 17 runtime, then fix it using `--release 17` or switching to the right runtime.
+- Write a team checklist to prevent regressions when switching machines or upgrading Gradle, JDKs, or plugins.
 
-**Ý tưởng xuyên suốt:** “Dự án sử dụng Java 17” có thể nói tới **source syntax**, **bytecode target**, **toolchain compiler**, **runtime ứng dụng**, hoặc **JVM chạy Gradle**. Phải chỉ rõ đang nói đến tầng nào.
+**Guiding idea:** “The project uses Java 17” can mean **source syntax**, **bytecode target**, **compiler toolchain**, **application runtime**, or **the JVM running Gradle**. Always clarify which layer you are referring to.
 
-## 2. Đọc đúng “class file version 65.0”
+## 2. Reading “class file version 65.0” Properly
 
-### 2.1. Java source khác Java class file
+### 2.1. Java Source Differs from Java Class Files
 
-`.java` là mã nguồn Java. `javac` biên dịch nó thành `.class` có định dạng nhị phân của JVM. Mỗi class file mang:
+`.java` is Java source code. `javac` compiles it into `.class` files using the JVM binary format. Each class file carries:
 
 1. Magic header `0xCAFEBABE`.
 2. `minor_version`.
 3. `major_version`.
-4. Constant pool và các cấu trúc mô tả class, methods, fields, attributes.
+4. Constant pool and structures describing classes, methods, fields, and attributes.
 
-Một JVM chỉ nạp những class files có version được nó hỗ trợ. Java 17 thường tạo **major 61**; Java 21 thường tạo **major 65**. Nếu dùng **Java 17 runtime** để nạp class **major 65**, JVM không biết định dạng mới và ném `UnsupportedClassVersionError`.
+A JVM only loads class files up to the version it supports. Java 17 normally emits **major 61**; Java 21 normally emits **major 65**. If a **Java 17 runtime** tries to load a **major 65** class, the JVM does not recognize the newer format and throws `UnsupportedClassVersionError`.
 
-### 2.2. Bảng tra class-file major version
+### 2.2. Class-File Major Version Lookup Table
 
-| Java release | Major version của class file thông thường |
+| Java release | Typical class-file major version |
 | --- | ---: |
 | Java 8 | 52 |
 | Java 9 | 53 |
@@ -73,59 +73,59 @@ Một JVM chỉ nạp những class files có version được nó hỗ trợ. J
 | Java 26 | 70 |
 | Java 27 | 71 |
 
-Từ Java 5 trở đi trong bảng này, có thể nhận diện nhanh bằng quy tắc `major = Java release + 44`. Đây là **mẹo giải mã**, không phải cách để “hạ version” bằng tay.
+From Java 5 onward in this table, you can decode quickly using `major = Java release + 44`. This is a **decoding shortcut**, not a way to “downgrade” versions manually.
 
-Nguồn gốc định dạng: [JVM Specification — Chapter 4, The class File Format](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html). Với release mới hơn, hãy tra bản JVM specification phù hợp thay vì đoán.
+Format specification: [JVM Specification — Chapter 4, The class File Format](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html). For newer releases, consult the matching JVM specification rather than guessing.
 
-### 2.3. Đọc câu thông báo lỗi
+### 2.3. Reading the Error Message
 
-Ví dụ:
+Example:
 
 ~~~text
 class file version 65.0
 runtime only recognizes class file versions up to 61.0
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- **65.0**: class thực tế đang được tải được biên dịch thành định dạng Java 21 thông thường.
-- **61.0**: JVM hiện tại chỉ hỗ trợ class files tối đa tới Java 17.
-- Root cause: **runtime thấp hơn bytecode target** của class đang được tải.
-- Hướng sửa: **dùng Java 21+ runtime tương thích** nếu môi trường cho phép, **hoặc build lại class với target Java 17** và chỉ dùng APIs sẵn có trên Java 17. Nếu class đến từ dependency ngoài, cần version dependency hỗ trợ Java 17 thay vì cố chỉnh main source.
+- **65.0**: the class being loaded was compiled in standard Java 21 format.
+- **61.0**: the current JVM supports class files only up to Java 17.
+- Root cause: **the runtime is older than the bytecode target** of the class being loaded.
+- Fix direction: **use a compatible Java 21+ runtime** if the environment allows, **or rebuild the class targeting Java 17** using only Java 17-available APIs. If the class comes from an external dependency, choose a dependency version supporting Java 17 instead of hacking main source.
 
-Đừng chỉ thấy “65” rồi sửa ngẫu nhiên `gradle-wrapper.properties`: JVM có thể đang chạy **application**, không phải Gradle.
+Do not see “65” and blindly edit `gradle-wrapper.properties`: the failing JVM may be running **the application**, not Gradle.
 
-### 2.4. Minor version và preview feature
+### 2.4. Minor Version and Preview Features
 
-Thông thường class file có `minor_version=0`. Với preview features trong nhiều Java releases, compiler có thể tạo minor `65535`. Một class Java 17 preview có thể được nạp bởi Java 17 **khi được bật preview phù hợp**, nhưng không đơn giản được chấp nhận bởi Java 21 chỉ vì 21 mới hơn.
+Normal class files have `minor_version=0`. With preview features across Java releases, the compiler can emit minor `65535`. A Java 17 preview class can be loaded by Java 17 **when preview is enabled appropriately**, yet will not automatically be accepted by Java 21 merely because 21 is newer.
 
-Vì vậy thông báo lỗi liên quan preview cần được phân loại riêng. `--enable-preview` không phải “thuốc” chung cho class major 65 chạy trên Java 17: **Java 17 không hỗ trợ định dạng class của Java 21**.
+Therefore, preview-related errors must be categorized separately. `--enable-preview` is not a universal fix for running major 65 classes on Java 17: **Java 17 does not support Java 21's class format**.
 
-## 3. Năm JVM/JDK có thể cùng xuất hiện trong một build
+## 3. Five JVMs/JDKs That Can Coexist in One Build
 
-Bảng dưới đây ngăn nhầm lẫn giữa **tầng chạy** và **tầng sản xuất bytecode**.
+The table below prevents confusing the **execution layer** with the **bytecode-producing layer**.
 
-| Tầng | Nó làm gì? | Ví dụ kiểm tra / điều khiển |
+| Layer | What does it do? | How to inspect / control |
 | --- | --- | --- |
-| **Gradle JVM** | Chạy Gradle daemon, Groovy/Kotlin DSL, plugin code và nhiều build tasks | `./gradlew --version`, Gradle JVM của IDE, daemon criteria/`org.gradle.java.home` |
-| **Java compiler toolchain** | `javac` biên dịch Java source thành `.class` | `java.toolchain`, `javaToolchains`, `JavaCompile.javaCompiler` |
-| **Bytecode target** | Đặt class-file major và mức Java API được phép sử dụng | `JavaCompile.options.release` |
-| **Task runtime JVM** | Chạy `Test`, `JavaExec`, `application:run`, tools thực thi | `javaLauncher`, task toolchain, test configuration |
-| **Production/runtime JVM** | Chạy JAR/distribution/container sau khi Gradle đã xong | `java -version` trong container/server, Docker image/JRE |
+| **Gradle JVM** | Runs the Gradle daemon, Groovy/Kotlin DSL, plugin code, and build tasks | `./gradlew --version`, IDE Gradle JVM, daemon criteria/`org.gradle.java.home` |
+| **Java compiler toolchain** | `javac` compiles Java sources into `.class` | `java.toolchain`, `javaToolchains`, `JavaCompile.javaCompiler` |
+| **Bytecode target** | Sets class-file major version and permitted Java APIs | `JavaCompile.options.release` |
+| **Task runtime JVM** | Runs `Test`, `JavaExec`, `application:run`, and tool processes | `javaLauncher`, task toolchain, test configuration |
+| **Production/runtime JVM** | Runs the JAR/distribution/container after Gradle finishes | `java -version` inside the container/server, Docker image/JRE |
 
-**Cùng một máy có thể có nhiều JDK**. Ví dụ:
+**A single machine can have multiple JDKs**. Example:
 
 ~~~text
-Gradle 8.4 daemon: chạy bằng Java 17
+Gradle 8.4 daemon: runs on Java 17
 Java toolchain compiler: JDK 21
-javac target: Java 17 (thông qua --release 17)
+javac target: Java 17 (via --release 17)
 Gradle Test launcher: Java 17
 Production container: Java 17
 ~~~
 
-Đây có thể là **một thiết kế hợp lệ**, nếu Gradle version/plugin hỗ trợ tổ hợp đó và source không dùng API vượt release 17. Cũng có thể build sai nếu bạn chạy Gradle 8.4 **trên** Java 21 — Gradle 8.4 đã hỗ trợ **toolchain Java 21** nhưng chỉ từ **Gradle 8.5** mới có hỗ trợ chính thức để **chạy Gradle trên Java 21**.
+This can be a **valid design** when the Gradle version/plugins support the combination and sources avoid post-17 APIs. Conversely, the build fails if you run Gradle 8.4 **on** Java 21 — Gradle 8.4 added **Java 21 toolchain** support, while official support for **running Gradle on Java 21** started in **Gradle 8.5**.
 
-Điểm then chốt: đặt:
+Key point: declaring:
 
 ~~~kotlin
 java {
@@ -135,15 +135,15 @@ java {
 }
 ~~~
 
-**không chuyển JVM chạy Gradle daemon sang Java 17**. Nó chỉ mô tả toolchain dùng bởi các tasks JVM có hỗ trợ Java toolchains.
+**does not switch the JVM running the Gradle daemon to Java 17**. It only describes the toolchain used by Java-toolchain-aware tasks.
 
-## 4. Bảng tương thích Gradle và Java: đọc hai cột khác nhau
+## 4. Gradle & Java Compatibility Matrix: Read Two Separate Columns
 
-Gradle công bố [Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) với các cột **Support for toolchains** và **Support for running Gradle**. Hai cột có thể **khác số phiên bản tối thiểu**.
+Gradle publishes a [Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) with columns for **Support for toolchains** and **Support for running Gradle**. Those two columns can have **different minimum Gradle versions**.
 
-Những mốc có ích khi chẩn đoán:
+Useful diagnostic milestones:
 
-| Java | Class major | Gradle đầu tiên hỗ trợ Java đó làm toolchain | Gradle đầu tiên hỗ trợ chạy Gradle trên JVM đó |
+| Java | Class major | First Gradle supporting it as a toolchain | First Gradle supporting running Gradle on this JVM |
 | --- | ---: | --- | --- |
 | Java 17 | 61 | **7.3** | **7.3** |
 | Java 18 | 62 | 7.5 | 7.5 |
@@ -157,59 +157,59 @@ Những mốc có ích khi chẩn đoán:
 | Java 26 | 70 | 9.4.0 | 9.4.0 |
 | Java 27 | 71 | 9.8.0 | 9.8.0 |
 
-Bảng tóm tắt từ [Gradle 9.9 Compatibility Matrix](https://docs.gradle.org/9.9.0/userguide/compatibility.html). Đây là **mốc hỗ trợ chính thức đã được công bố**, không phải bảo đảm mọi plugin bên thứ ba đều tương thích, và không phải khẳng định “bản mới hơn sẽ hỗ trợ mọi JDK trong tương lai”.
+Summary from the [Gradle 9.9 Compatibility Matrix](https://docs.gradle.org/9.9.0/userguide/compatibility.html). These are **officially published support milestones**, not a guarantee that every third-party plugin is compatible or that future releases automatically support every future JDK.
 
-### 4.1. Đặc biệt: Gradle 9 yêu cầu JDK tối thiểu 17 để chạy
+### 4.1. Special Note: Gradle 9 Requires at Least JDK 17 to Run
 
-Dòng Gradle 9.x yêu cầu **Java 17 trở lên để chạy chính Gradle**, trong giới hạn tối đa mà release đó đã hỗ trợ. Không thể dùng Java 8 hoặc Java 11 để chạy Gradle 9 chỉ vì project cần **target Java 8** hoặc Java 11.
+Gradle 9.x requires **Java 17 or higher to run Gradle itself**, up to the maximum version supported by that release. You cannot use Java 8 or Java 11 to run Gradle 9 just because the project targets **Java 8** or Java 11 bytecode.
 
-Hướng đúng khi project vẫn phải tạo bytecode Java 8/11:
+Right approach when a project still needs Java 8/11 bytecode:
 
-- Chạy Gradle 9 bằng một **Gradle JVM được hỗ trợ**, ví dụ Java 17.
-- Dùng Java toolchain phù hợp với task biên dịch, hoặc compiler mới hơn kết hợp `options.release.set(8)`/`set(11)`.
-- Test ứng dụng trên Java runtime mục tiêu.
-- Kiểm tra phiên bản Gradle, plugin và Java compiler hỗ trợ cụ thể cho cross-compilation.
+- Run Gradle 9 on a **supported Gradle JVM**, such as Java 17.
+- Use a matching Java toolchain for compilation, or a newer compiler combined with `options.release.set(8)`/`set(11)`.
+- Test the application on the target Java runtime.
+- Verify the specific Gradle, plugin, and compiler support for cross-compilation.
 
-### 4.2. Phân biệt “minimum Gradle support” với “chọn bản phù hợp”
+### 4.2. Distinguish “Minimum Gradle Support” from “Right Version Choice”
 
-Ví dụ chọn **Gradle 7.3 + Java 17** có thể đáp ứng một phép kiểm tra cơ bản, nhưng một plugin hiện đại khác có thể yêu cầu Gradle 8/9. Ngược lại, build cũ có plugin chỉ tương thích Gradle 7 có thể hỏng khi nâng thẳng Gradle 9.
+For example, choosing **Gradle 7.3 + Java 17** might pass a basic smoke check, yet modern plugins might require Gradle 8/9. Conversely, an older build with plugins compatible only with Gradle 7 can break if jumped straight to Gradle 9.
 
-Do đó phải kiểm tra đồng thời:
+Therefore, verify simultaneously:
 
 1. **Gradle Wrapper version**.
-2. **JVM chạy Gradle**.
+2. **JVM running Gradle**.
 3. **Java toolchain/bytecode target**.
-4. **Plugin versions** (Android Gradle Plugin, Kotlin, Groovy, Spring Boot, bytecode processing plugins...).
-5. **Runtime Java cuối** của ứng dụng.
-6. **Metadata variants/JVM target** của dependencies.
+4. **Plugin versions** (Android Gradle Plugin, Kotlin, Groovy, Spring Boot, bytecode processors...).
+5. **Final Java runtime** of the application.
+6. **Metadata variants/JVM targets** of dependencies.
 
-Sửa tương thích không phải lúc nào cũng là “nâng mọi thứ lên latest”.
+Fixing compatibility is not always “upgrade everything to latest”.
 
-## 5. Nhận diện nhanh triệu chứng theo tầng
+## 5. Quick Symptom Identification by Layer
 
-| Thông điệp / triệu chứng | Thường xảy ra ở đâu? | Điều cần kiểm tra đầu tiên |
+| Message / symptom | Where does it typically happen? | What to check first |
 | --- | --- | --- |
-| `java.lang.UnsupportedClassVersionError`, class 65.0 vs runtime 61.0 | JVM **load** class | JDK runtime đang thực thi; class/JAR nào là thủ phạm |
-| `Unsupported class file major version 65` trong `org.codehaus.groovy`, `groovyjarjarasm.asm` hoặc Gradle script compilation | Gradle/Groovy/ASM phân tích class | Gradle Wrapper + JVM chạy Gradle + plugin/build logic |
-| `Could not open cp_settings generic class cache` cùng major version | Gradle configuration/script cache (thường lỗi phụ theo) | Root `--stacktrace`, class major, Gradle/JVM compatibility |
-| `invalid source release: 21` | `javac` không hiểu yêu cầu source Java 21 | Compiler thật là JDK mấy? |
-| `error: release version 21 not supported` | `javac --release 21` chạy bởi JDK quá cũ | `javac -version` hoặc selected toolchain |
-| `No matching toolchains found for ... languageVersion=17` | Gradle không tìm được JDK 17 phù hợp | `javaToolchains`; detection/provisioning và vendor |
-| `No matching variant of project :lib was found`, JVM target mismatch | Dependency **variant selection** | Producer JVM target, consumer requested JVM target |
-| `NoSuchMethodError` hoặc `NoClassDefFoundError` | Runtime linking/classpath | Dependency versions, classpath, runtime; không nhất thiết Java major mismatch |
-| `Unsupported Java. Your build is currently configured to use Java ... and Gradle ...` | IDE/Gradle integration | IDE Gradle JVM và Wrapper version |
-| `java.lang.IllegalAccessError`, `InaccessibleObjectException` | Java module access / encapsulation | Plugin/library access to JDK internals, `--add-opens` chỉ khi có căn cứ |
-| `Could not determine java version from ...` | Gradle rất cũ gặp Java mới | Gradle version hỗ trợ JVM đó hay chưa |
+| `java.lang.UnsupportedClassVersionError`, class 65.0 vs. runtime 61.0 | JVM **loading** a class | Active runtime JDK; which class/JAR is the culprit |
+| `Unsupported class file major version 65` in `org.codehaus.groovy`, `groovyjarjarasm.asm`, or Gradle script compilation | Gradle/Groovy/ASM analyzing classes | Gradle Wrapper + JVM running Gradle + plugins/build logic |
+| `Could not open cp_settings generic class cache` alongside major version | Gradle configuration/script cache (often a secondary error) | Root `--stacktrace`, class major version, Gradle/JVM compatibility |
+| `invalid source release: 21` | `javac` does not understand Java 21 source level | What JDK is the real compiler? |
+| `error: release version 21 not supported` | `javac --release 21` executed by an older JDK | `javac -version` or selected toolchain |
+| `No matching toolchains found for ... languageVersion=17` | Gradle cannot locate a matching JDK 17 | `javaToolchains`; detection/provisioning and vendor |
+| `No matching variant of project :lib was found`, JVM target mismatch | Dependency **variant selection** | Producer JVM target vs. consumer requested JVM target |
+| `NoSuchMethodError` or `NoClassDefFoundError` | Runtime linking/classpath | Dependency versions, classpath, runtime; not always a Java major mismatch |
+| `Unsupported Java. Your build is currently configured to use Java ... and Gradle ...` | IDE/Gradle integration | IDE Gradle JVM and Wrapper version |
+| `java.lang.IllegalAccessError`, `InaccessibleObjectException` | Java module access / encapsulation | Plugin/library accessing JDK internals; `--add-opens` only when justified |
+| `Could not determine java version from ...` | Very old Gradle encountering newer Java | Whether that Gradle version supports that JVM |
 
-**Quy tắc chẩn đoán:** Ghi lại **exception class đầy đủ** và **5–15 dòng stacktrace quan trọng**, đừng chỉ tìm một chuỗi `unsupported`.
+**Diagnostic rule:** Capture the **full exception class** and **5–15 key stacktrace lines**; do not grep only for the word `unsupported`.
 
-## 6. Checklist 10 phút trước khi chỉnh build script
+## 6. 10-Minute Checklist Before Editing Build Scripts
 
-Bắt đầu bằng các lệnh *không thay đổi build scripts*.
+Start with commands *that do not modify build scripts*.
 
-### 6.1. Gradle Wrapper và Gradle JVM
+### 6.1. Gradle Wrapper and Gradle JVM
 
-Trên macOS/Linux:
+On macOS/Linux:
 
 ~~~bash
 ./gradlew --version
@@ -223,18 +223,18 @@ gradlew.bat --version
 gradlew.bat --status
 ~~~
 
-Nếu project **không có Wrapper**, dùng `gradle --version` của bản cài sẵn để kiểm tra; không tưởng tượng `./gradlew` tồn tại.
+If the project **has no Wrapper**, use an installed `gradle --version` to check; never assume `./gradlew` exists.
 
-Đọc output:
+Inspect output:
 
-- `Gradle <version>`: **bản Gradle đang chạy**.
-- `Launcher JVM` và `Daemon JVM` ở các Gradle mới (hoặc `JVM` ở bản cũ): JDK dùng để chạy Gradle.
-- `Java home`/vendor/version nếu có: đường JDK tương ứng.
-- Gradle daemon còn hoạt động không và daemon nào được reuse.
+- `Gradle <version>`: **the Gradle version running**.
+- `Launcher JVM` and `Daemon JVM` in newer Gradle (or `JVM` in older versions): JDK used to run Gradle.
+- `Java home`/vendor/version if shown: corresponding JDK path.
+- Whether any Gradle daemon is alive and which daemon is reused.
 
-`--version` là cách kiểm tra nền, nhưng khi cần biết daemon thực sự đã chọn gì, kết hợp output `--info`, daemon criteria, IDE Gradle JVM settings và log task.
+`--version` is a baseline check; to see what the daemon actually picked, combine `--info` output, daemon criteria, IDE Gradle JVM settings, and task logs.
 
-### 6.2. Java và javac trong shell
+### 6.2. `java` and `javac` in the Shell
 
 macOS/Linux:
 
@@ -268,51 +268,51 @@ where javac
 echo %JAVA_HOME%
 ~~~
 
-Các lệnh này cho biết Java/Javac mà **shell** tìm thấy. **Không tự chứng minh** đó là JVM của Gradle daemon hay compiler toolchain được task lựa chọn.
+These show the `java`/`javac` found by **the shell**. They **do not prove** that is the Gradle daemon's JVM or the compiler toolchain chosen by a task.
 
-### 6.3. Kiểm tra JDK toolchains Gradle nhìn thấy
+### 6.3. Check JDK Toolchains Visible to Gradle
 
 ~~~bash
 ./gradlew -q javaToolchains
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~bat
 gradlew.bat -q javaToolchains
 ~~~
 
-Task báo cáo JDK/JRE được Gradle phát hiện, version, vendor, location và nguồn phát hiện. Không có JDK thích hợp trong report là manh mối cho lỗi thiếu toolchain.
+The task reports JDKs/JREs detected by Gradle, including version, vendor, location, and discovery source. Absence of a required JDK from this report points directly to a missing-toolchain failure.
 
-Nếu task report không có trong một Gradle quá cũ hoặc build không thể configuration thành công, cần xử lý lỗi runtime Gradle trước hoặc dùng `./gradlew tasks --all` để xem tasks thực tế.
+If `javaToolchains` is missing in a very old Gradle version or the build cannot even configure, fix the Gradle runtime failure first or run `./gradlew tasks --all` to inspect available tasks.
 
-### 6.4. Lấy stacktrace có đủ bối cảnh
+### 6.4. Capture a Stacktrace with Full Context
 
 ~~~bash
 ./gradlew help --stacktrace --info
 ./gradlew compileJava --stacktrace --info
 ~~~
 
-Nếu `help` đã fail, lỗi có thể nằm ở **Gradle startup/configuration, buildscript/plugin**, chưa tới Java compiler. Nếu `help` pass nhưng `compileJava` fail, tập trung vào JavaCompile task, source/release/toolchain và compile classpath.
+If `help` fails, the bug is likely in **Gradle startup/configuration, buildscript, or plugins**, before the Java compiler even runs. If `help` passes while `compileJava` fails, focus on the `JavaCompile` task, source/release/toolchain, and compile classpath.
 
-Với project multi-project:
+In multi-project builds:
 
 ~~~bash
 ./gradlew :app:compileJava --stacktrace --info
 ./gradlew :app:run --stacktrace --info
 ~~~
 
-Không chạy mọi task nặng một cách ngẫu nhiên. Xác định **task đầu tiên thực sự fail**, exception đầu tiên trong `Caused by` và class được nêu trong message.
+Do not run heavy tasks randomly. Identify the **first task that genuinely failed**, the first exception in `Caused by`, and the exact class named in the message.
 
-### 6.5. Đối chiếu với Wrapper file
+### 6.5. Check Against the Wrapper File
 
-Nhìn `gradle/wrapper/gradle-wrapper.properties` và key `distributionUrl` để biết bản Gradle dự kiến. Nếu shell gọi `gradle` thay vì `./gradlew`, rất có thể đang dùng bản Gradle khác.
+Inspect `gradle/wrapper/gradle-wrapper.properties` and the `distributionUrl` key to confirm the intended Gradle version. If the shell invokes `gradle` instead of `./gradlew`, it may be using a completely different Gradle version.
 
-Trong hướng dẫn debug, không sửa tự động `distributionUrl` bằng một chuỗi “latest” mà chưa kiểm tra plugin compatibility và checksum. Nên upgrade Wrapper có chủ đích, test và commit version rõ ràng.
+When debugging, never blindly set `distributionUrl` to “latest” without verifying plugin compatibility and checksums. Upgrade the Wrapper deliberately, test it, and commit the explicit version.
 
-## 7. JVM chạy Gradle khác compiler toolchain: ví dụ quan trọng
+## 7. JVM Running Gradle Differs from Compiler Toolchain: Crucial Examples
 
-### 7.1. Java toolchain
+### 7.1. Java Toolchain
 
 Kotlin DSL (`build.gradle.kts`):
 
@@ -342,11 +342,11 @@ java {
 }
 ~~~
 
-Điều này yêu cầu Java tasks có hỗ trợ toolchain dùng **JDK 17** thích hợp. Nó **không khởi động lại Gradle bằng JDK 17** và không ép mọi custom plugin/tool tự dùng Java 17.
+This requests toolchain-aware Java tasks to use an appropriate **JDK 17**. It **does not restart Gradle on JDK 17** and does not force every custom plugin/tool onto Java 17.
 
-### 7.2. Lựa chọn task launcher độc lập
+### 7.2. Selecting Task Launchers Independently
 
-Một task JavaExec chạy JDK 17 rõ ràng:
+A `JavaExec` task explicitly running on JDK 17:
 
 ~~~kotlin
 tasks.register<JavaExec>("runOn17") {
@@ -358,9 +358,9 @@ tasks.register<JavaExec>("runOn17") {
 }
 ~~~
 
-Đoạn này là **snippet minh họa**, yêu cầu plugin Java tạo `sourceSets["main"]` và project thật có `demo.App`. Dùng toolchain launcher để nói rõ JDK chạy task; không nhầm với JVM chạy daemon.
+This is an **illustrative snippet**, requiring the Java plugin to create `sourceSets["main"]` and an actual project with `demo.App`. Use a toolchain launcher to explicitly set the task's JDK; do not confuse it with the daemon JVM.
 
-Một Test task tùy chỉnh:
+A customized `Test` task:
 
 ~~~kotlin
 tasks.withType<Test>().configureEach {
@@ -370,38 +370,38 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-Nếu code test được compile thành Java 21 class files nhưng chạy bằng JDK 17, task sẽ gặp `UnsupportedClassVersionError`. Chọn Java 17 launcher **không tự làm bytecode thấp xuống**.
+If test code was compiled into Java 21 class files yet launched on JDK 17, the task will throw `UnsupportedClassVersionError`. Picking a Java 17 launcher **does not downgrade bytecode**.
 
-### 7.3. JDK chạy Gradle cần tương thích với Gradle release
+### 7.3. The JDK Running Gradle Must Be Compatible with the Gradle Release
 
-Với Gradle 8.4 + JDK 21:
+For Gradle 8.4 + JDK 21:
 
-- **Không** dùng Java 21 để chạy Gradle 8.4 vì hỗ trợ chính thức cho Java 21 runtime bắt đầu từ Gradle 8.5.
-- Có thể chạy Gradle 8.4 trên một JVM được nó hỗ trợ (ví dụ Java 17) và dùng Java 21 **toolchain** để compile/test dự án, vì hỗ trợ toolchain Java 21 bắt đầu từ 8.4.
-- Hoặc nâng Gradle lên 8.5+ phù hợp plugins để chạy Gradle bằng Java 21.
+- **Do not** run Gradle 8.4 on Java 21, because official support for Java 21 as the Gradle runtime began in Gradle 8.5.
+- You can run Gradle 8.4 on a supported JVM (such as Java 17) and use a Java 21 **toolchain** to compile/test the project, because Java 21 toolchain support started in 8.4.
+- Or upgrade Gradle to 8.5+ (matching plugins) to run Gradle on Java 21.
 
-Với Gradle 9 + Java 11:
+For Gradle 9 + Java 11:
 
-- Gradle 9 yêu cầu JVM chạy **tối thiểu Java 17**.
-- Không thể “chữa” bằng cách đặt `sourceCompatibility=11` vì sourceCompatibility chỉ điều khiển compiler target.
-- Dùng Gradle JVM được hỗ trợ, rồi `options.release.set(11)` nếu ứng dụng cần chạy Java 11.
+- Gradle 9 requires a **minimum Java 17** runtime JVM.
+- You cannot “fix” that by setting `sourceCompatibility=11`, because `sourceCompatibility` only controls the compiler target.
+- Use a supported Gradle JVM, then set `options.release.set(11)` if the application must run on Java 11.
 
-### 7.4. Gradle daemon JVM, JAVA_HOME và IDE
+### 7.4. Gradle Daemon JVM, `JAVA_HOME`, and IDEs
 
-Có nhiều nơi chọn JVM chạy Gradle:
+Multiple places control the JVM running Gradle:
 
-- `JAVA_HOME`/`PATH` của shell và Wrapper bootstrap.
-- `org.gradle.java.home` trong `gradle.properties` (khi được dùng).
-- **Daemon JVM criteria** trong một số Gradle mới, được quản lý qua `updateDaemonJvm` và file `gradle/gradle-daemon-jvm.properties`; những tiêu chí này có thể được ưu tiên so với `JAVA_HOME`/`org.gradle.java.home`.
-- Gradle JVM/Gradle JDK do IntelliJ IDEA, Android Studio hoặc Eclipse cấu hình.
-- IDE/tooling launcher có thể dùng môi trường riêng so với terminal.
-- CI setup-java/container image và env scope của từng build step.
+- `JAVA_HOME`/`PATH` of the shell and Wrapper bootstrap.
+- `org.gradle.java.home` in `gradle.properties` (when set).
+- **Daemon JVM criteria** in newer Gradle versions, managed via `updateDaemonJvm` and `gradle/gradle-daemon-jvm.properties`; these criteria can take precedence over `JAVA_HOME`/`org.gradle.java.home`.
+- Gradle JVM/Gradle JDK configured by IntelliJ IDEA, Android Studio, or Eclipse.
+- IDE/tooling launchers may use a different environment from the terminal.
+- CI `setup-java`/container images and env scopes per build step.
 
-Vì thế `echo "$JAVA_HOME"` và `./gradlew --version` có thể chỉ về những JDK khác nhau. Khi sửa, kiểm tra **đường JDK thực sự được daemon sử dụng**, không chỉ biến môi trường của shell.
+Therefore, `echo "$JAVA_HOME"` and `./gradlew --version` can point to different JDKs. When fixing, inspect **the actual JDK path used by the daemon**, not just the shell's environment variable.
 
-### 7.5. Khi đổi JDK mà daemon vẫn dùng Java cũ
+### 7.5. When Changing JDKs Leaves the Daemon on an Old Java
 
-Có thể dừng các daemons do đúng Wrapper quản lý rồi chạy lại:
+You can stop daemons managed by that Wrapper and re-run:
 
 ~~~bash
 ./gradlew --stop
@@ -415,13 +415,13 @@ gradlew.bat --stop
 gradlew.bat --version
 ~~~
 
-`--stop` không đổi cấu hình JDK; nó chỉ dừng daemons để lần chạy sau lựa chọn lại theo cấu hình hiện tại. Nếu Gradle không thể khởi động đủ để thực thi `--stop`, dừng daemon bằng cơ chế quản trị tiến trình có kiểm soát hoặc sửa JVM configuration trước.
+`--stop` does not change JDK settings; it stops daemons so the next invocation re-evaluates the current configuration. If Gradle cannot even start far enough to execute `--stop`, terminate the daemon via controlled process management or fix the JVM configuration first.
 
-**Không xóa toàn bộ `~/.gradle` hoặc Gradle cache làm bước đầu tiên.** Caches không thay đổi được định dạng class 65 thành class 61; việc xóa cache làm mất dữ liệu và tăng thời gian resolution mà chưa giải quyết root cause.
+**Do not wipe all of `~/.gradle` or Gradle caches as a first step.** Caches cannot transform class 65 into class 61; deleting caches discards data and slows resolution without fixing the root cause.
 
-## 8. `--release`, `sourceCompatibility` và `targetCompatibility`
+## 8. `--release`, `sourceCompatibility`, and `targetCompatibility`
 
-### 8.1. Tại sao chỉ đổi targetCompatibility có thể chưa đủ?
+### 8.1. Why Changing Only `targetCompatibility` Can Be Insufficient
 
 ~~~kotlin
 java {
@@ -430,11 +430,11 @@ java {
 }
 ~~~
 
-Đây là các tùy chọn hữu ích với một số build cũ, nhưng **không chỉ định chắc compiler JDK** nào được dùng để build. Quan trọng hơn, đặt target thấp trong khi dùng compiler JDK mới hơn **không tự chặn** việc vô tình gọi một API chỉ tồn tại ở JDK mới.
+These options work for some legacy builds, yet **do not pin which compiler JDK** runs the build. More importantly, setting a lower target while compiling with a newer JDK **does not automatically block** accidentally calling an API exclusive to the newer JDK.
 
-Ví dụ bạn compile trên JDK 21 với `-source 17 -target 17` nhưng code tham chiếu API standard library được thêm sau 17. Classfile có major 61, nhưng runtime Java 17 có thể gặp `NoSuchMethodError` vì API không tồn tại.
+For example, compiling on JDK 21 with `-source 17 -target 17` allows code to reference standard library APIs added after 17. The class file gets major 61, yet a Java 17 runtime can throw `NoSuchMethodError` because the API does not exist.
 
-### 8.2. `options.release` mạnh hơn để cross-compile
+### 8.2. `options.release` Is Stronger for Cross-Compilation
 
 Kotlin DSL:
 
@@ -454,15 +454,15 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-`--release 17` yêu cầu javac:
+`--release 17` instructs `javac` to:
 
-1. Chấp nhận ngôn ngữ Java tới release 17.
-2. Tạo class file major 61.
-3. Giới hạn **Java platform APIs** mà compiler cho phép theo Java 17 (trong phạm vi javac hỗ trợ).
+1. Accept Java language syntax up to release 17.
+2. Emit major 61 class files.
+3. Restrict **Java platform APIs** permitted by the compiler to Java 17 (within what `javac` supports).
 
-Nó **không** tự xác minh mọi third-party dependency hỗ trợ Java 17, cũng không ép JVM **chạy Gradle** hoặc **chạy production** là Java 17.
+It **does not** automatically verify that every third-party dependency supports Java 17, nor does it force the JVM **running Gradle** or **running production** to be Java 17.
 
-### 8.3. Kết hợp toolchain và --release
+### 8.3. Combining Toolchains and `--release`
 
 ~~~kotlin
 plugins {
@@ -480,13 +480,13 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Với Gradle version có thể dùng Java 21 toolchain, đây là một cấu hình hợp lệ: **javac JDK 21** tạo bytecode và Java platform API tương thích **Java 17**. Nếu project phải build trên máy chỉ có JDK 17, chọn toolchain 17 đơn giản hơn.
+With a Gradle version supporting Java 21 toolchains, this is valid: **JDK 21 `javac`** emits **Java 17**-compatible bytecode and Java platform APIs. If the project must build on machines having only JDK 17, selecting toolchain 17 directly is simpler.
 
-**Không thể** dùng javac 17 để `--release 21`: javac 17 không hỗ trợ target tương lai. Lỗi `release version 21 not supported` yêu cầu sửa **compiler JDK**, không chỉ đổi runtime Java.
+**You cannot** pass `--release 21` to `javac` 17: `javac` 17 does not support future targets. The error `release version 21 not supported` requires fixing the **compiler JDK**, not merely swapping the Java runtime.
 
-### 8.4. Nếu phải hỗ trợ Java 8/11
+### 8.4. When Java 8/11 Support Is Required
 
-Dùng Gradle/JDK runtime thỏa compatibility matrix của Gradle release, rồi cấu hình compiler target riêng:
+Run Gradle on a JDK satisfying the Gradle release's compatibility matrix, then configure the compiler target separately:
 
 ~~~kotlin
 java {
@@ -500,15 +500,15 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Đây là **snippet minh họa** cho ứng dụng Java có source/API tương thích Java 11. Cần chạy test trên **Java 11 runtime thực tế** nếu sản phẩm phải hỗ trợ Java 11. Compiler Java 17 với `--release 11` chưa bảo đảm external dependency cũng tương thích Java 11.
+This is an **illustrative snippet** for a Java app whose sources/APIs are Java 11-compatible. Run tests on a **real Java 11 runtime** if the product must support Java 11. A Java 17 compiler with `--release 11` does not guarantee external dependencies are also Java 11-compatible.
 
-## 9. Project thực hành hoàn chỉnh Java 17
+## 9. Complete Runnable Java 17 Practice Project
 
-Phần này có **một Java program runnable** và build script Kotlin DSL. Không cần Maven Central hoặc external modules, nên bạn có thể thực hành bằng Gradle đã cài và JDK 17.
+This section includes **a runnable Java program** and Kotlin DSL build script. It needs no Maven Central or external modules, so you can practice with an installed Gradle and JDK 17.
 
-Chương trình sẽ tự mở file `App.class` của chính nó, đọc magic/minor/major, rồi in ra thông tin. Khi dùng javac Java 17 hoặc `--release 17`, kết quả xác định là `major=61`, `minor=0`.
+The program reads its own `App.class` file, parses magic/minor/major, and prints the values. When compiled with Java 17 `javac` or `--release 17`, the deterministic result is `major=61`, `minor=0`.
 
-### 9.1. Cấu trúc thư mục
+### 9.1. Directory Structure
 
 ~~~text
 class-version-lab/
@@ -521,15 +521,15 @@ class-version-lab/
                 └── App.java
 ~~~
 
-Nếu chưa có Wrapper, lệnh `./gradlew` chưa tồn tại. Trong ví dụ dưới, dùng `gradle` của bản đã cài; có thể tạo Wrapper sau khi xác định version phù hợp. Chạy Gradle bằng JDK được release đó hỗ trợ.
+If there is no Wrapper yet, `./gradlew` does not exist. In the commands below, `gradle` from an installed version is used; you can generate a Wrapper once a compatible version is chosen. Run Gradle on a JDK supported by that release.
 
-### 9.2. settings.gradle.kts
+### 9.2. `settings.gradle.kts`
 
 ~~~kotlin
 rootProject.name = "class-version-lab"
 ~~~
 
-### 9.3. build.gradle.kts đầy đủ
+### 9.3. Complete `build.gradle.kts`
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -553,16 +553,16 @@ application {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- Plugin `application` áp dụng Java support, tạo `compileJava` và `run`.
-- `java.toolchain` yêu cầu JDK 17.
-- `options.release.set(17)` yêu cầu bytecode Java 17 (major 61) và kiểm soát Java APIs.
-- `mainClass.set("demo.App")` trùng package/class của source Java.
-- Không có `repositories` hay dependencies bên ngoài; lỗi resolve Maven Central sẽ không đến từ code chính của project này.
-- `run` do Application plugin thiết lập với runtime Java toolchain phù hợp; nếu có custom task đổi Java launcher, hãy kiểm tra override đó.
+- The `application` plugin applies Java support and creates `compileJava` and `run`.
+- `java.toolchain` requests JDK 17.
+- `options.release.set(17)` enforces Java 17 bytecode (major 61) and constrains Java APIs.
+- `mainClass.set("demo.App")` matches the Java source's package and class.
+- There are no `repositories` or external dependencies; Maven Central resolution errors cannot come from this project's code.
+- `run` is configured by the Application plugin with the matching Java toolchain runtime; if a custom task changes the Java launcher, inspect that override.
 
-### 9.4. src/main/java/demo/App.java đầy đủ
+### 9.4. Complete `src/main/java/demo/App.java`
 
 ~~~java
 package demo;
@@ -601,15 +601,15 @@ public final class App {
 }
 ~~~
 
-Code dùng API `DataInputStream` đọc header `CAFEBABE + minor + major` của chính classfile. Không dùng thư viện ngoài. `Runtime.version().feature()` là API Java có thể dùng trên Java 17.
+The code uses `DataInputStream` to read the `CAFEBABE + minor + major` header of its own class file without external libraries. `Runtime.version().feature()` is available on Java 17.
 
-### 9.5. Chạy Gradle Application
+### 9.5. Running the Gradle Application
 
 ~~~bash
 gradle --quiet run
 ~~~
 
-Khi toolchain 17 đã sẵn, Gradle version hỗ trợ, source và build script đúng như trên, **stdout của Java program**:
+With toolchain 17 available, a supporting Gradle version, and the exact source and build script above, **the Java program's stdout** is:
 
 ~~~text
 runtime.feature=17
@@ -618,16 +618,16 @@ class.minor=0
 message=Hello from Java 17
 ~~~
 
-Giải thích từng dòng:
+Line-by-line explanation:
 
-- `runtime.feature=17`: JVM của **task run** là Java 17.
-- `class.major=61`: compiler đã tạo bytecode Java 17.
-- `class.minor=0`: không compile class với preview marker.
-- `message=...`: ứng dụng chạy thành công.
+- `runtime.feature=17`: the JVM of **the `run` task** is Java 17.
+- `class.major=61`: the compiler generated Java 17 bytecode.
+- `class.minor=0`: the class was not compiled with a preview marker.
+- `message=...`: the application ran successfully.
 
-**Chú ý:** Nếu bạn chạy code bằng một launcher Java 21 bên ngoài Gradle, dòng runtime.feature sẽ là 21 dù class.major vẫn 61. Đây là hành vi đúng: **runtime mới hơn có thể chạy class file cũ hơn** trong giới hạn compatibility của nó.
+**Note:** If you run the code using an external Java 21 launcher outside Gradle, `runtime.feature` will print 21 even though `class.major` stays 61. This is expected behavior: **a newer runtime can execute older class files** within its compatibility guarantees.
 
-### 9.6. Dùng Gradle Wrapper (nếu đã có)
+### 9.6. Using the Gradle Wrapper (If Present)
 
 macOS/Linux:
 
@@ -645,24 +645,24 @@ gradlew.bat -q javaToolchains
 gradlew.bat --quiet run
 ~~~
 
-Nếu có lỗi chạy Gradle trước `compileJava`, ưu tiên sửa JVM chạy Gradle/Wrapper/plugin thay vì sửa source `App.java`.
+If Gradle fails before `compileJava`, fix the JVM running Gradle/Wrapper/plugins first rather than editing `App.java`.
 
-### 9.7. Đọc bytecode bằng javap
+### 9.7. Reading Bytecode with `javap`
 
-Sau khi đã chạy `gradle classes`:
+After running `gradle classes`:
 
 ~~~bash
 javap -verbose -classpath build/classes/java/main demo.App
 ~~~
 
-Tìm các dòng:
+Look for the lines:
 
 ~~~text
 minor version: 0
 major version: 61
 ~~~
 
-Toàn bộ output `javap -verbose` dài và khác theo JDK, nên hai dòng trên là **trích đoạn cần kiểm tra**. Trên Windows có thể lọc bằng:
+The full `javap -verbose` output is long and varies by JDK, so those two lines are **the excerpt to check**. On Windows Command Prompt, filter with:
 
 ~~~bat
 javap -verbose -classpath build\classes\java\main demo.App | findstr /C:"major version" /C:"minor version"
@@ -675,9 +675,9 @@ javap -verbose -classpath build\classes\java\main demo.App |
     Select-String "major version", "minor version"
 ~~~
 
-Lệnh `javap` của JDK mới có thể đọc định dạng class mới hơn JDK cũ. Nếu chính `javap` báo không hiểu class version, dùng `javap` từ JDK phù hợp để kiểm tra hoặc đọc header bằng một công cụ binary an toàn.
+`javap` from a newer JDK can inspect older class formats, while older `javap` fails on newer class versions. If `javap` itself fails to parse the class version, run `javap` from a matching JDK or inspect the header with a safe binary tool.
 
-### 9.8. Biên dịch/chạy riêng bằng javac/java
+### 9.8. Compiling and Running Standalone with `javac`/`java`
 
 macOS/Linux:
 
@@ -695,7 +695,7 @@ javac --release 17 -d out src\main\java\demo\App.java
 java -cp out demo.App
 ~~~
 
-**Nếu cả `javac` và `java` thực sự là JDK 17**, stdout giống mục 9.5:
+**When both `javac` and `java` are genuinely JDK 17**, stdout matches section 9.5:
 
 ~~~text
 runtime.feature=17
@@ -704,37 +704,37 @@ class.minor=0
 message=Hello from Java 17
 ~~~
 
-`javac` ở đây chạy **không qua Gradle**: nó chứng minh Java source hợp lệ và target đúng, nhưng không chứng minh Gradle toolchain/daemon đã chọn đúng. Nếu `java` trong PATH thực ra là Java 21, nó sẽ in runtime.feature=21; phải kiểm tra `java -version` và đường executable thực tế trước khi so sánh.
+Here `javac` runs **outside Gradle**: it proves the Java source is valid and the target is right, without proving Gradle's toolchain/daemon chose correctly. If `java` on `PATH` is actually Java 21, it will print `runtime.feature=21`; check `java -version` and the actual executable path before comparing.
 
-## 10. Tạo lỗi unsupported class version có chủ đích
+## 10. Intentionally Reproducing an Unsupported Class Version Error
 
-Thí nghiệm này cần **hai JDK được cài đặt**: JDK 21 để compile và Java 17 runtime để chạy. Đừng làm trên project production; sử dụng project mẫu ở mục 9.
+This experiment requires **two installed JDKs**: JDK 21 to compile and a Java 17 runtime to execute. Do not run it on a production project; use the sample project from section 9.
 
-### 10.1. Biên dịch bằng javac 21 cho Java 21
+### 10.1. Compiling with `javac` 21 for Java 21
 
-Ví dụ Linux/macOS với paths thay bằng **đường thật của máy**:
+Linux/macOS example replacing paths with **real paths on your machine**:
 
 ~~~bash
 /path/to/jdk21/bin/javac --release 21 -d out21 src/main/java/demo/App.java
 /path/to/jdk21/bin/javap -verbose -classpath out21 demo.App
 ~~~
 
-Trong `javap` tìm:
+In `javap`, find:
 
 ~~~text
 minor version: 0
 major version: 65
 ~~~
 
-Nếu bạn dùng JDK 21 compiler mặc định mà không chỉ định `--release`, class cũng thường có major 65, nhưng dùng `--release 21` sẽ minh bạch hơn.
+If you invoke JDK 21's compiler without `--release`, the class will also normally get major 65, though passing `--release 21` makes it explicit.
 
-### 10.2. Chạy class Java 21 bằng Java 17 runtime
+### 10.2. Running the Java 21 Class on a Java 17 Runtime
 
 ~~~bash
 /path/to/jdk17/bin/java -cp out21 demo.App
 ~~~
 
-Kết quả là **lỗi** `java.lang.UnsupportedClassVersionError`. Một dạng message điển hình:
+The result is an **`UnsupportedClassVersionError`**. A typical message looks like:
 
 ~~~text
 Error: LinkageError occurred while loading main class demo.App
@@ -744,15 +744,15 @@ Error: LinkageError occurred while loading main class demo.App
     up to 61.0
 ~~~
 
-Đây là **trích đoạn đại diện**, không cam kết toàn bộ stdout/stderr giống y hệt trên mọi vendor/JDK update. Điều không đổi là **bytecode 65.0 vượt khả năng runtime 61.0**.
+This is a **representative excerpt**, not a promise of identical stdout/stderr across all vendors/JDK updates. What stays constant is **bytecode 65.0 exceeding runtime limit 61.0**.
 
-### 10.3. Cách sửa A: chạy bằng Java 21
+### 10.3. Fix A: Run on Java 21
 
 ~~~bash
 /path/to/jdk21/bin/java -cp out21 demo.App
 ~~~
 
-Java program chạy được và có output:
+The Java program runs and outputs:
 
 ~~~text
 runtime.feature=21
@@ -761,11 +761,11 @@ class.minor=0
 message=Hello from Java 17
 ~~~
 
-Dòng message chỉ là chuỗi cố định trong source; tên “Hello from Java 17” không phản ánh runtime hay class version. Thí nghiệm cố tình giữ dòng ấy để bạn thấy **text do lập trình viên in ra không thể dùng thay `Runtime.version()`/`javap`**.
+The message line is just a hardcoded string literal in source; the text “Hello from Java 17” does not reflect the actual runtime or class version. The experiment deliberately keeps that line to prove **developer-printed text cannot replace `Runtime.version()`/`javap`**.
 
-### 10.4. Cách sửa B: giữ runtime Java 17, compile lại với --release 17
+### 10.4. Fix B: Keep Runtime Java 17, Recompile with `--release 17`
 
-Dùng **javac JDK 21** để target Java 17:
+Use **JDK 21 `javac`** targeting Java 17:
 
 ~~~bash
 /path/to/jdk21/bin/javac --release 17 -d out17 src/main/java/demo/App.java
@@ -781,33 +781,33 @@ class.minor=0
 message=Hello from Java 17
 ~~~
 
-Lưu ý `--release 17` bảo đảm mã Java chỉ dùng những **Java platform APIs** trong Java 17, nhưng không ép third-party dependencies có cùng target bytecode. Nếu bạn vẫn dùng một JAR bên ngoài có class.major=65, JVM Java 17 vẫn có thể lỗi khi nạp class đó.
+Note that `--release 17` ensures Java source uses only **Java 17 platform APIs**, but does not force third-party dependencies to match that bytecode target. If an external JAR still contains `class.major=65`, the Java 17 JVM will fail when loading that class.
 
-### 10.5. Windows PowerShell tương đương
+### 10.5. Windows PowerShell Equivalent
 
-Giả sử bạn có các executable JDK 21/JDK 17 tại paths thực tế, PowerShell gọi bằng call operator `&`:
+Assuming real JDK 21/JDK 17 paths exist on disk, PowerShell invokes them with the call operator `&`:
 
 ~~~powershell
 & "C:\Java\jdk-21\bin\javac.exe" --release 21 -d out21 src\main\java\demo\App.java
 & "C:\Java\jdk-17\bin\java.exe" -cp out21 demo.App
 ~~~
 
-`C:\Java\jdk-21` và `C:\Java\jdk-17` ở trên là **ví dụ đường cài đặt**, hãy thay bằng đường thật. Chạy lệnh thứ hai sẽ thất bại như mục 10.2 nếu compiler tạo major 65 và runtime chỉ hỗ trợ 61.
+`C:\Java\jdk-21` and `C:\Java\jdk-17` above are **example installation paths**; replace them with real paths. Running the second command fails as in section 10.2 because the compiler emitted major 65 while the runtime supports up to 61.
 
-Sửa bằng cách biên dịch lại:
+Fix by recompiling:
 
 ~~~powershell
 & "C:\Java\jdk-21\bin\javac.exe" --release 17 -d out17 src\main\java\demo\App.java
 & "C:\Java\jdk-17\bin\java.exe" -cp out17 demo.App
 ~~~
 
-Stdout giống mục 10.4. Không cần sửa `PATH` toàn máy chỉ để thử; gọi executable bằng absolute path làm thí nghiệm dễ lặp lại hơn.
+Stdout matches section 10.4. There is no need to modify the machine-wide `PATH` just to test; calling executables by absolute path keeps the experiment reproducible.
 
-## 11. Lỗi Gradle 8.4 + Java 21: phân biệt toolchain với Gradle runtime
+## 11. Gradle 8.4 + Java 21 Error: Distinguishing Toolchains from the Gradle Runtime
 
-Đây là một ca điển hình dễ sửa sai.
+This is a classic trap that is easy to mis-fix.
 
-### 11.1. Tổ hợp A: không phù hợp với JVM chạy Gradle
+### 11.1. Combination A: Incompatible with the JVM Running Gradle
 
 ~~~text
 Gradle Wrapper: 8.4
@@ -815,42 +815,42 @@ Gradle daemon JVM: Java 21
 Project Java toolchain: Java 21
 ~~~
 
-Gradle 8.4 đã hỗ trợ dùng **Java 21 làm toolchain**, nhưng chưa hỗ trợ **chạy Gradle trên Java 21** một cách chính thức. Build có thể fail ở script/plugin parsing trước khi biên dịch `src/main/java`.
+Gradle 8.4 already supports **Java 21 as a toolchain**, but does not officially support **running Gradle on Java 21**. The build can fail during script/plugin parsing before `src/main/java` is ever compiled.
 
-**Sửa hướng 1:** Nâng Gradle Wrapper lên **ít nhất Gradle 8.5**, đồng thời kiểm tra plugin versions và build logic.
+**Fix option 1:** Upgrade the Gradle Wrapper to **at least Gradle 8.5**, while verifying plugin versions and build logic.
 
-**Sửa hướng 2:** Giữ Gradle 8.4 nhưng chạy daemon trên JDK được hỗ trợ (ví dụ Java 17); vẫn dùng JDK 21 như compiler toolchain nếu cần.
+**Fix option 2:** Keep Gradle 8.4, but run the daemon on a supported JDK (such as Java 17), while still using JDK 21 as the compiler toolchain if needed.
 
-### 11.2. Tổ hợp B: có thể hợp lệ
+### 11.2. Combination B: Can Be Valid
 
 ~~~text
 Gradle Wrapper: 8.4
 Gradle daemon JVM: Java 17
 Java toolchain compiler: JDK 21
-Java bytecode target: 17 nếu options.release=17
+Java bytecode target: 17 if options.release=17
 Application runtime: Java 17
 ~~~
 
-Yêu cầu là plugin/task tương thích và Java sources/dependencies hỗ trợ target 17. Gradle 8.4 có thể sử dụng JDK 21 toolchain để compile, nhưng **JavaCompile --release 17** bảo vệ Java platform APIs và bytecode target.
+Requirements are compatible plugins/tasks and Java 17-compatible sources/dependencies. Gradle 8.4 can use a JDK 21 toolchain to compile, while **`JavaCompile --release 17`** protects Java platform APIs and the bytecode target.
 
-Nếu chỉ cấu hình `languageVersion=21` mà **không có `options.release=17`**, compiler thường tạo bytecode 65 → khi chạy bằng Java 17 có thể xuất hiện `UnsupportedClassVersionError`. Thấy build compile thành công **không chứng minh** app có thể chạy Java 17.
+If you configure `languageVersion=21` **without `options.release=17`**, the compiler typically emits major 65 bytecode → running on Java 17 triggers `UnsupportedClassVersionError`. Seeing a successful build **does not prove** the app runs on Java 17.
 
-### 11.3. Nâng Wrapper khác thay Java launcher
+### 11.3. Upgrading the Wrapper Differs from Changing the Java Launcher
 
-- Đổi Wrapper để một Gradle version hỗ trợ **JVM chạy Gradle**.
-- Đổi toolchain để chọn **JDK compiler/test/JavaExec**.
-- Đổi `options.release` để chọn **bytecode/API level**.
-- Đổi runtime Docker image/JRE để chọn **JVM chạy artifact cuối**.
+- Change the Wrapper so a Gradle version supports **the JVM running Gradle**.
+- Change the toolchain to select **the compiler/test/JavaExec JDK**.
+- Change `options.release` to select **the bytecode/API level**.
+- Change the runtime Docker image/JRE to select **the JVM running the final artifact**.
 
-Không thay cả bốn nếu chỉ một tầng sai. Một lần thay đổi nhỏ, chạy lại đúng task fail và ghi rõ version trước/sau giúp tránh tạo thêm lỗi plugin.
+Do not change all four when only one layer is broken. Make one small change at a time, re-run the failing task, and record before/after versions to avoid introducing new plugin errors.
 
-## 12. Khi `Unsupported class file major version 65` đến từ Gradle/Groovy/ASM
+## 12. When `Unsupported class file major version 65` Comes from Gradle/Groovy/ASM
 
-Thông báo **không có tên exception `UnsupportedClassVersionError`** có thể được ném bởi **thư viện phân tích bytecode** như ASM được Gradle/Groovy/plugin sử dụng, thường trong pha **configuration**.
+A message **without `UnsupportedClassVersionError`** can be thrown by a **bytecode analysis library** such as ASM used by Gradle/Groovy/plugins, typically during the **configuration** phase.
 
-### 12.1. Dấu hiệu
+### 12.1. Signs
 
-Stacktrace có thể chứa:
+The stacktrace may contain:
 
 ~~~text
 org.codehaus.groovy.control.MultipleCompilationErrorsException
@@ -858,45 +858,45 @@ groovyjarjarasm.asm.ClassReader
 Unsupported class file major version 65
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 Could not open cp_settings generic class cache for settings file
 Unsupported class file major version 65
 ~~~
 
-**Không suy ra tuyệt đối:** Tên package khác đi tùy Gradle/Groovy/ASM/plugin version. Quan trọng là lỗi xảy ra **ở đâu** và class nào đang được thư viện đọc.
+**Do not rely rigidly on package names:** exact package names vary across Gradle/Groovy/ASM/plugin versions. What matters is **where** the failure happens and which class the library is trying to read.
 
-### 12.2. Vì sao đổi targetCompatibility không giải quyết?
+### 12.2. Why Changing `targetCompatibility` Does Not Fix It
 
-Nếu Gradle/Groovy đã fail **khi parse `settings.gradle`/`build.gradle`**, JavaCompile task **chưa chạy**. `targetCompatibility = 17` chỉ tác động compiler Java application, không thay đổi class files của JDK đang chạy Gradle, compiled plugin classes hay khả năng parser của Gradle phiên bản cũ.
+If Gradle/Groovy already failed **while parsing `settings.gradle`/`build.gradle`**, `JavaCompile` **has not even run**. `targetCompatibility = 17` only affects the Java application compiler; it does not change the class files of the JDK running Gradle, compiled plugin classes, or an older Gradle version's parser capabilities.
 
-Phải kiểm tra:
+Check:
 
-1. Gradle Wrapper version đang dùng.
-2. JVM của Gradle daemon và IDE.
-3. Plugins/buildscript dependencies đã được compile cho Java nào.
-4. Nếu stacktrace chỉ vào plugin class, plugin đó có yêu cầu JVM cao hơn runtime Gradle không?
-5. Các bundled Groovy/ASM/Kotlin libraries của Gradle version có hỗ trợ class version đó không?
-6. Cấu hình Daemon JVM, `JAVA_HOME` và versions bị IDE ghi đè.
+1. The active Gradle Wrapper version.
+2. The JVM of the Gradle daemon and IDE.
+3. Which Java version plugins/buildscript dependencies were compiled for.
+4. If the stacktrace points to a plugin class, does that plugin require a newer JVM than Gradle's runtime?
+5. Do the Groovy/ASM/Kotlin libraries bundled with that Gradle version support that class version?
+6. Daemon JVM config, `JAVA_HOME`, and versions overridden by the IDE.
 
-### 12.3. Hướng sửa cụ thể
+### 12.3. Concrete Fixes
 
-- Nếu **Gradle version không hỗ trợ JDK hiện tại**, chạy Gradle bằng một JDK được hỗ trợ hoặc nâng Wrapper sau khi test plugin compatibility.
-- Nếu **plugin class được compile Java 21** nhưng daemon chạy Java 17, dùng plugin build cho Java 17, nâng Gradle JVM lên Java 21 **và** dùng bản Gradle hỗ trợ nó, hoặc build lại plugin target17 nếu source/API cho phép.
-- Nếu **ASM/Groovy quá cũ** không đọc Java 21 class files, nâng thành phần/plugin/Gradle phù hợp; đổi JavaCompile của app không đủ.
-- Nếu lỗi là do **init script / ~/.gradle/init.d plugin**, kiểm tra stacktrace nêu đường script. Không mặc định mã nguồn app có vấn đề.
-- Nếu IDE chạy Gradle bằng JDK khác terminal, sửa **Gradle JVM setting** ở IDE và thử lại.
+- If **the Gradle version does not support the current JDK**, run Gradle on a supported JDK or upgrade the Wrapper after testing plugin compatibility.
+- If **a plugin class was compiled for Java 21** while the daemon runs Java 17, use a Java 17-targeted plugin release, upgrade the Gradle JVM to Java 21 **on a Gradle version that supports it**, or rebuild the plugin targeting 17 if sources/APIs permit.
+- If **ASM/Groovy is too old** to parse Java 21 class files, upgrade the corresponding component/plugin/Gradle; changing app `JavaCompile` settings is not enough.
+- If the error originates from an **init script / `~/.gradle/init.d` plugin**, check the script path in the stacktrace. Do not blame the app's source code prematurely.
+- If the IDE runs Gradle on a different JDK from the terminal, fix the **Gradle JVM setting** in the IDE and retry.
 
-**Không nên** tải một JAR ASM mới rồi tự chèn vào Gradle distribution để “vá” nếu chưa hiểu binary compatibility; Gradle có hệ phụ thuộc nội bộ, thay lung tung có thể gây xung đột nghiêm trọng.
+**Do not** download a newer ASM JAR and drop it into the Gradle distribution to “patch” it without understanding binary compatibility; Gradle manages tight internal dependencies, and ad-hoc swaps can cause severe conflicts.
 
-## 13. Plugin bytecode và custom Gradle tasks
+## 13. Plugin Bytecode and Custom Gradle Tasks
 
-### 13.1. Plugin chạy trên JVM Gradle
+### 13.1. Plugins Run on the Gradle JVM
 
-Một binary Gradle plugin có class files riêng. Ví dụ plugin được compile target Java 21 (**major 65**) trong khi daemon Gradle chạy Java 17 (**hỗ trợ 61**).
+A binary Gradle plugin ships its own class files. For example, a plugin compiled for Java 21 (**major 65**) while the Gradle daemon runs Java 17 (**supports up to 61**).
 
-Ngay cả khi project khai báo:
+Even if the project declares:
 
 ~~~kotlin
 java {
@@ -906,41 +906,41 @@ java {
 }
 ~~~
 
-plugin vẫn không được nạp nếu daemon JVM Java 17 không hỗ trợ bytecode của plugin. Toolchain của **project Java tasks** không “biên dịch lại” plugin binary ở runtime.
+the plugin still cannot load if the Java 17 daemon JVM cannot read the plugin's bytecode. The **project Java tasks' toolchain** does not “recompile” plugin binaries at runtime.
 
-Hướng sửa:
+Fix directions:
 
-- Chọn plugin version target Java 17 hoặc build lại plugin với target tương thích.
-- Hoặc nâng Gradle JVM và Wrapper lên một **tổ hợp được hỗ trợ** bởi cả Gradle và plugin.
-- Kiểm tra các convention plugins trong `buildSrc`/included builds, init scripts, annotation/bytecode enhancement plugins.
-- Đọc stacktrace để tìm **class của plugin** đang được load/scan.
+- Choose a plugin version targeting Java 17 or rebuild the plugin for a compatible target.
+- Or upgrade the Gradle JVM and Wrapper to a **combination supported** by both Gradle and the plugin.
+- Inspect convention plugins in `buildSrc`/included builds, init scripts, and annotation/bytecode enhancement plugins.
+- Read the stacktrace to identify **which plugin class** was being loaded/scanned.
 
-### 13.2. buildSrc và included builds
+### 13.2. `buildSrc` and Included Builds
 
-`buildSrc` và các included builds chứa build logic được compile/running theo mô hình Gradle riêng. Mã chúng có thể dùng JDK/compiler/toolchain khác với `src/main/java`. Nếu class của build logic có major 65 mà Gradle runtime là Java 17, lỗi có thể xảy ra **trước compileJava của ứng dụng**.
+`buildSrc` and included builds contain build logic compiled and executed under Gradle's own build model. Their code can use a different JDK/compiler/toolchain than `src/main/java`. If build-logic classes are major 65 while Gradle's runtime is Java 17, failure occurs **before the application's `compileJava`**.
 
-Đừng chỉ kiểm tra `build/classes/java/main`; còn có các artifacts của plugins/build logic. Dùng `--stacktrace` xác định source của class và phiên bản producer.
+Do not check only `build/classes/java/main`; also inspect plugin/build-logic artifacts. Use `--stacktrace` to find the originating class and its producer version.
 
-### 13.3. Plugin Android/Kotlin/Spring Boot cần ma trận riêng
+### 13.3. Android/Kotlin/Spring Boot Plugins Need Their Own Matrices
 
-Một tổ hợp được Gradle hỗ trợ **không đồng nghĩa** Android Gradle Plugin hoặc Kotlin compiler plugin đã hỗ trợ nó. Với Android:
+A combination supported by Gradle **does not automatically mean** the Android Gradle Plugin or Kotlin compiler plugin supports it. For Android:
 
-- Kiểm tra **AGP version ↔ Gradle version ↔ Gradle JDK** theo tài liệu Android chính thức.
-- Phân biệt Java/Kotlin bytecode target và Android desugaring/minSdk.
-- Không tự nâng Gradle 9 nếu AGP của project chỉ được kiểm chứng với một Gradle 8.x cụ thể.
-- Cần kiểm tra IDE embedded JDK và Gradle JDK setting.
+- Verify **AGP version ↔ Gradle version ↔ Gradle JDK** against official Android docs.
+- Separate Java/Kotlin bytecode targets from Android desugaring/`minSdk`.
+- Do not blindly jump to Gradle 9 if your project's AGP is only validated on a specific Gradle 8.x release.
+- Check the IDE's embedded JDK and Gradle JDK settings.
 
-Với Kotlin:
+For Kotlin:
 
-- `kotlinOptions.jvmTarget` hoặc `compilerOptions.jvmTarget` điều khiển **Kotlin bytecode**, khác `JavaCompile.options.release`.
-- Nếu Java target17 nhưng Kotlin target21, những class Kotlin có thể major65 dù Java files là61; Gradle có thể kiểm tra target consistency nhưng không phải mọi build/plugin đều giống nhau.
-- Cần cấu hình Kotlin JVM toolchain và compiler target tương thích theo **Kotlin Gradle Plugin version**.
+- `kotlinOptions.jvmTarget` or `compilerOptions.jvmTarget` controls **Kotlin bytecode**, distinct from `JavaCompile.options.release`.
+- If Java targets 17 while Kotlin targets 21, Kotlin classes can be major 65 even though Java classes are 61; Gradle may validate target consistency, though behavior varies across builds/plugins.
+- Align the Kotlin JVM toolchain and compiler target per your **Kotlin Gradle Plugin version**.
 
-## 14. `No matching variant` vì JVM target không tương thích
+## 14. `No matching variant` Due to Incompatible JVM Targets
 
-Đây là lỗi **dependency resolution** trước khi JVM cố nạp class, không phải chính `UnsupportedClassVersionError`.
+This is a **dependency resolution** failure before any JVM attempts to load classes, distinct from `UnsupportedClassVersionError` itself.
 
-Giả sử:
+Suppose:
 
 ~~~text
 Consumer :app compileClasspath:
@@ -952,9 +952,9 @@ Producer :library apiElements:
     org.gradle.usage = java-api
 ~~~
 
-Consumer đang yêu cầu thư viện tương thích **Java 17**, trong khi producer chỉ công bố variant **Java 21**. Gradle có thể từ chối với `No matching variant of project :library` và mô tả JVM target không phù hợp.
+The consumer requests a **Java 17**-compatible library, while the producer only publishes a **Java 21** variant. Gradle rejects the match with `No matching variant of project :library` detailing the JVM target mismatch.
 
-Các lệnh để đọc đúng mô hình:
+Commands to inspect the exact model:
 
 ~~~bash
 ./gradlew :library:outgoingVariants --variant apiElements
@@ -962,20 +962,20 @@ Các lệnh để đọc đúng mô hình:
 ./gradlew :app:dependencyInsight --dependency library --configuration compileClasspath
 ~~~
 
-Phân tích:
+Diagnose:
 
-- `:library` đang compile target Java 21 hay toolchain release bao nhiêu?
-- `:app` yêu cầu Java 17 do toolchain/targetCompatibility?
-- Có một producer variant tương thích Java 17 được công bố không?
-- Tại sao `:app` lại cần API từ thư viện Java 21 nếu production JDK chỉ 17?
+- Is `:library` compiling for Java 21 or another toolchain release?
+- Does `:app` require Java 17 because of toolchain/`targetCompatibility`?
+- Does the producer publish any Java 17-compatible variant?
+- Why would `:app` depend on a Java 21 library if production's JDK is 17?
 
-**Sửa đúng:** build library target Java 17 nếu source/API cho phép, hoặc nâng runtime và consumer target lên Java 21 khi yêu cầu sản phẩm cho phép. Không sửa giả `org.gradle.jvm.version` của variant thành17 trong khi JAR thực tế chứa class major65: điều này chỉ che chẩn đoán và sẽ tạo runtime failure.
+**Proper fix:** build the library targeting Java 17 if sources/APIs permit, or raise the runtime and consumer target to Java 21 if product requirements allow. Never spoof `org.gradle.jvm.version` on a variant to 17 while the JAR still contains major 65 classes: that only hides the diagnostic and guarantees a runtime crash.
 
-## 15. Runtime của test và application có thể khác Gradle daemon
+## 15. Test and Application Runtimes Can Differ from the Gradle Daemon
 
-### 15.1. Gradle chạy trên Java 21, test cần Java 17
+### 15.1. Gradle Runs on Java 21, Tests Require Java 17
 
-Một project có thể chạy Gradle daemon trên Java 21 nhưng test trên Java 17 bằng toolchain.
+A project can run the Gradle daemon on Java 21 while testing on Java 17 via a toolchain.
 
 ~~~kotlin
 tasks.withType<Test>().configureEach {
@@ -985,135 +985,135 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-Nếu `compileTestJava` tạo class.major65 (do không cấu hình release hoặc compile toolchain sai), `test` trên Java17 sẽ fail, dù `./gradlew --version` cho thấy daemon Java21 chạy tốt.
+If `compileTestJava` emits `class.major=65` (due to missing `options.release` or wrong compile toolchain), `test` on Java 17 fails even though `./gradlew --version` shows the Java 21 daemon running happily.
 
-Cách sửa: kiểm tra **toolchain của JavaCompile và Test riêng**, target bytecode/test dependencies, không chỉ nhìn daemon JVM.
+Fix: inspect **toolchains for `JavaCompile` and `Test` separately**, plus bytecode targets and test dependencies, rather than looking only at the daemon JVM.
 
-### 15.2. `run` thành công nhưng production Java17 thất bại
+### 15.2. `run` Succeeds Locally While Production Java 17 Fails
 
-Giả sử local `./gradlew run` dùng Java21, còn Docker image chứa Java17. App class.major65 vẫn chạy local nhưng lỗi production.
+Suppose local `./gradlew run` uses Java 21 while the Docker image ships Java 17. An app with `class.major=65` runs locally yet crashes in production.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 java -version
 javap -verbose -classpath build/classes/java/main demo.App
 ~~~
 
-Ở **container** chạy:
+Inside the **container**, run:
 
 ~~~bash
 java -version
 ~~~
 
-Với executable Java17 trong container, class.major65 là root cause. Chọn target17 bằng `options.release` và kiểm tra toàn bộ dependencies, hoặc nâng production runtime khi thích hợp.
+With a Java 17 executable in the container, `class.major=65` is the root cause. Target 17 via `options.release` and audit all dependencies, or upgrade the production runtime when appropriate.
 
-**Không coi `java -version` ở laptop là bằng chứng runtime JDK của container**. Dockerfile base image, Kubernetes runtime image hoặc cloud deployment runtime mới là nơi quan trọng.
+**Do not treat laptop `java -version` as proof of the container's runtime JDK**. The Dockerfile base image, Kubernetes runtime image, or cloud deployment runtime is what counts.
 
-### 15.3. Build task khác dùng JVM riêng
+### 15.3. Other Build Tasks Using Separate JVMs
 
-Các task codegen, checkstyle, PMD, annotation processors hoặc custom JavaExec có thể dùng Java launcher khác compiler. Một plugin có thể tự fork JVM mà **không dùng Gradle Java toolchain mặc định**. Khi stacktrace từ công cụ cụ thể, đọc task inputs/configuration của công cụ và phiên bản nó hỗ trợ.
+Codegen, Checkstyle, PMD, annotation processors, or custom `JavaExec` tasks may use a different Java launcher than the compiler. A plugin can fork a JVM **without honoring Gradle's default Java toolchain**. When a stacktrace comes from a specific tool, check that tool's task inputs/configuration and supported versions.
 
-## 16. Đọc class version bên trong JAR thật
+## 16. Inspecting Class Versions Inside a Real JAR
 
-### 16.1. Liệt kê artifacts
+### 16.1. Listing Artifacts
 
 ~~~bash
 jar --list --file build/libs/app.jar
 ~~~
 
-Điều này **chỉ liệt kê entries**; không cho biết major version. Trong multi-project hoặc build khác, JAR file có thể tên khác `app.jar`; dùng đường output thật của task `jar`.
+This **only lists entries**; it does not report major versions. In multi-project or customized builds, the JAR may not be named `app.jar`; use the actual output path of the `jar` task.
 
-### 16.2. Dùng javap với JAR
+### 16.2. Using `javap` Against a JAR
 
 ~~~bash
 javap -verbose -classpath libs/some-library.jar package.name.SomeClass
 ~~~
 
-Thay đường JAR và fully qualified class name thật. Tìm:
+Substitute the real JAR path and fully qualified class name. Look for:
 
 ~~~text
 minor version: 0
 major version: 65
 ~~~
 
-Nếu dùng `javap` cũ không đọc được class version mới, chạy `javap` của JDK tương thích. Để kiểm tra từng class trong multi-release JAR, phải quan tâm `META-INF/versions/` và lựa chọn runtime version, không chỉ nhìn class ở root.
+If an older `javap` cannot read the newer class version, run `javap` from a compatible JDK. When inspecting classes inside a multi-release JAR, pay attention to `META-INF/versions/` and runtime version selection rather than checking only root classes.
 
-### 16.3. Thư viện bên ngoài có thể mới hơn source của bạn
+### 16.3. External Libraries Can Be Newer Than Your Own Source
 
-Ví dụ `src/main/java` của app được compile `--release 17` → major61; một dependency JAR chứa class.major65 vẫn có thể gây lỗi khi JVM Java17 nạp class đó.
+Even if your app's `src/main/java` is compiled with `--release 17` → major 61, a dependency JAR containing `class.major=65` will still crash when the Java 17 JVM loads that class.
 
-Cách xử lý:
+How to handle:
 
-1. Dùng `dependencies --configuration runtimeClasspath` hoặc `dependencyInsight` tìm module/version thực tế.
-2. Xác định **class nào** trong exception thuộc JAR nào.
-3. Đọc class major bằng javap.
-4. Chọn version dependency có **Java17 baseline** hoặc nâng runtime target nếu hợp đồng cho phép.
-5. Kiểm tra lại transitive dependencies và runtime variant.
-6. Test trên chính Java17 runtime, không chỉ compile source.
+1. Run `dependencies --configuration runtimeClasspath` or `dependencyInsight` to locate the actual module/version.
+2. Identify **which class** in the exception belongs to which JAR.
+3. Read its class major version with `javap`.
+4. Pick a dependency version with a **Java 17 baseline**, or upgrade the runtime target if the contract permits.
+5. Re-check transitive dependencies and runtime variants.
+6. Test on the actual Java 17 runtime, not merely compile sources.
 
-Đừng “hạ” classfile bằng cách sửa 2 byte của header từ65 xuống61. Bytecode/constant pool/API mới có thể không được JVM cũ hiểu; làm vậy chỉ biến một lỗi rõ ràng thành lỗi khó đoán.
+Never “downgrade” a class file by hex-editing the 2 header bytes from 65 to 61. Format changes, opcodes, constant pool entries, and APIs may be incompatible with the older JVM; tampering turns a clear error into unpredictable failures.
 
-## 17. Preview features: lỗi tương thích dù cùng Java major
+## 17. Preview Features: Compatibility Errors Despite Matching Java Major
 
-Preview-enabled classfile (ví dụ major61, minor65535) có thể yêu cầu Java17 **và** bật preview để chạy. Nó không tự chạy trên Java21 dù runtime mới hơn.
+A preview-enabled class file (e.g., major 61, minor 65535) requires Java 17 **with preview enabled** to run. It does not automatically run on Java 21 just because the runtime is newer.
 
-Ví dụ minh họa cho Java17 compiler (khi mã thực sự dùng preview syntax):
+Illustrative example for the Java 17 compiler (when source actually uses preview syntax):
 
 ~~~bash
 javac --enable-preview --release 17 -d out17 src/main/java/demo/PreviewExample.java
 java --enable-preview -cp out17 demo.PreviewExample
 ~~~
 
-`PreviewExample.java` là **tên giả trong ví dụ lệnh**, không thuộc project runnable ở mục 9. Đừng copy lệnh này nếu chưa có source dùng preview features. Để chẩn đoán, dùng `javap -verbose` xem minor; nếu `65535`, kiểm tra Java release cụ thể và `--enable-preview`.
+`PreviewExample.java` is a **hypothetical filename in a command example**, not part of the runnable section 9 project. Do not copy this command unless you have source code using preview features. To diagnose, run `javap -verbose` and check minor; if `65535`, verify the exact Java release and `--enable-preview`.
 
-Chỉ thêm flag preview khi project chủ đích dùng preview API/language feature và Java runtime/compiler cùng release. Không dùng `--enable-preview` để chữa Java21 bytecode trên Java17.
+Only pass preview flags when the project intentionally uses a preview API/language feature and compiler and runtime share the exact same release. Never use `--enable-preview` to try to run Java 21 bytecode on Java 17.
 
-## 18. Quy trình xử lý theo decision tree
+## 18. Decision-Tree Troubleshooting Workflow
 
 ~~~text
-Lệnh Gradle bị lỗi
+Gradle command fails
        |
        v
-Chạy ./gradlew --version / đọc Gradle JVM và Wrapper
+Run ./gradlew --version / check Gradle JVM and Wrapper
        |
-       +--> Gradle không start/configure được?
+       +--> Gradle fails to start/configure?
        |       |
-       |       +--> So JVM chạy Gradle với Compatibility Matrix
-       |       +--> Xem plugin/buildSrc/Groovy/ASM trong stacktrace
-       |       +--> Đổi đúng Gradle JVM hoặc nâng Wrapper/plugin
+       |       +--> Compare Gradle JVM with Compatibility Matrix
+       |       +--> Check plugin/buildSrc/Groovy/ASM in stacktrace
+       |       +--> Fix Gradle JVM or upgrade Wrapper/plugins
        |
-       +--> compileJava fail?
+       +--> compileJava fails?
        |       |
        |       +--> javac -version / javaToolchains
-       |       +--> Xem --release/source/target
-       |       +--> Xem dependency compiled class versions
+       |       +--> Check --release/source/target
+       |       +--> Check compiled class versions of dependencies
        |
-       +--> dependency resolution fail?
+       +--> dependency resolution fails?
        |       |
-       |       +--> No matching variant -> xem JVM target attributes
-       |       +--> Dependency không có class compatible -> chọn version khác
+       |       +--> No matching variant -> check JVM target attributes
+       |       +--> Dependency has no compatible class -> pick another version
        |
-       +--> test/run/deploy fail?
+       +--> test/run/deploy fails?
                |
-               +--> Xác định Java runtime của task/container
-               +--> javap -verbose class bị lỗi
-               +--> So major với runtime maximum
-               +--> Recompile đúng release hoặc đổi runtime phù hợp
+               +--> Identify Java runtime of task/container
+               +--> javap -verbose on failing class
+               +--> Compare major against runtime maximum
+               +--> Recompile to proper release or change runtime appropriately
 ~~~
 
-### 18.1. Ưu tiên sửa đúng điểm
+### 18.1. Fix the Right Layer First
 
-1. **Lỗi ở Gradle startup:** sửa JVM chạy Gradle hoặc version Wrapper/plugin, chưa đụng Java source target.
-2. **Lỗi ở JavaCompile:** sửa compiler toolchain/release/API compatibility.
-3. **Lỗi ở project dependency matching:** sửa producer/consumer JVM variants, đừng giả attributes.
-4. **Lỗi ở Test/JavaExec:** sửa task runtime Java launcher, test class bytecode/dependencies.
-5. **Lỗi ở production:** xác nhận JRE thật và mọi classfiles của artifact/runtime dependencies.
-6. **Lỗi ở external plugin:** plugin baseline JDK và binary compatibility với Gradle daemon.
+1. **Failure at Gradle startup:** fix the JVM running Gradle or the Wrapper/plugin version; leave Java source targets untouched.
+2. **Failure at `JavaCompile`:** fix the compiler toolchain/release/API compatibility.
+3. **Failure at project dependency matching:** fix producer/consumer JVM variants; never spoof attributes.
+4. **Failure at `Test`/`JavaExec`:** fix the task's runtime Java launcher, test class bytecode, or test dependencies.
+5. **Failure in production:** verify the real JRE and every class file in the artifact/runtime dependencies.
+6. **Failure in an external plugin:** verify the plugin's baseline JDK and binary compatibility with the Gradle daemon.
 
-## 19. Checklist theo môi trường
+## 19. Environment-Specific Checklists
 
-### 19.1. Terminal trên macOS/Linux
+### 19.1. Terminal on macOS/Linux
 
 ~~~bash
 ./gradlew --version
@@ -1126,7 +1126,7 @@ echo "$JAVA_HOME"
 ./gradlew help --stacktrace
 ~~~
 
-Nếu có custom `org.gradle.java.home` hoặc Daemon JVM criteria, kiểm tra chúng thay vì giả định `JAVA_HOME` quyết định tất cả.
+If custom `org.gradle.java.home` or Daemon JVM criteria exist, inspect them rather than assuming `JAVA_HOME` decides everything.
 
 ### 19.2. Windows PowerShell
 
@@ -1143,171 +1143,171 @@ $env:JAVA_HOME
 .\gradlew.bat help --stacktrace
 ~~~
 
-`where.exe` là tiện ích Windows liệt kê executables trong PATH; `Get-Command` phản ánh resolution của PowerShell. Khác nhau có thể do alias/function/launcher khác.
+`where.exe` is the Windows utility listing executables on `PATH`; `Get-Command` reflects PowerShell command resolution. Differences can arise from aliases, functions, or launchers.
 
 ### 19.3. IntelliJ IDEA / Android Studio
 
-1. Xem **Gradle JVM / Gradle JDK** trong Settings.
-2. Đối chiếu **Project SDK** và **language level** (chúng không tự là Gradle daemon JDK).
-3. Đối chiếu Gradle Wrapper distribution trong project.
-4. Đọc thông điệp lỗi trong Gradle Tool Window cùng `--stacktrace`.
-5. Với Android, đối chiếu riêng AGP–Gradle–JDK và Java/Kotlin compile target.
-6. Khi IDE khác terminal, so đầu ra `Gradle --version` từ hai môi trường trước khi sửa source.
+1. Check **Gradle JVM / Gradle JDK** in Settings.
+2. Compare **Project SDK** and **language level** (they are not automatically the Gradle daemon JDK).
+3. Check the project's Gradle Wrapper distribution.
+4. Read the error in the Gradle Tool Window with `--stacktrace`.
+5. For Android, separately verify the AGP–Gradle–JDK matrix and Java/Kotlin compile targets.
+6. When the IDE differs from the terminal, compare `Gradle --version` output across both environments before editing source code.
 
 ### 19.4. CI/CD
 
-1. In `./gradlew --version` và `java -version` ngay đầu job.
-2. Pin JDK setup và Gradle Wrapper.
-3. Kiểm tra Gradle daemon JVM criteria / `org.gradle.java.home`.
-4. Kiểm tra compiler/toolchain thực tế bằng `javaToolchains` hoặc task info.
-5. Chạy test trên đúng runtime target (17, 21...), không chỉ trên JDK mới nhất.
-6. Nếu deploy container, kiểm tra `java -version` **bên trong container**.
-7. Khi build artifact dùng native image/shading/bytecode transforms, kiểm tra classfile **sau** transformation.
-8. Không nâng plugin/Gradle/JDK cùng lúc nếu chưa có compatibility plan.
+1. Print `./gradlew --version` and `java -version` at the start of the job.
+2. Pin the JDK setup and Gradle Wrapper.
+3. Inspect Gradle daemon JVM criteria / `org.gradle.java.home`.
+4. Verify the actual compiler/toolchain via `javaToolchains` or task info.
+5. Run tests on the exact target runtimes (17, 21...), not solely on the newest JDK.
+6. When deploying containers, check `java -version` **inside the container**.
+7. When artifacts undergo native image/shading/bytecode transforms, inspect class files **after** transformation.
+8. Do not upgrade plugins, Gradle, and JDKs simultaneously without a compatibility plan.
 
-## 20. Những lỗi thường gặp và cách sửa
+## 20. Common Mistakes and Fixes
 
-### Lỗi 1: “Gradle chạy bằng Java 17 vì tôi đặt toolchain 17”
+### Mistake 1: “Gradle runs on Java 17 because I set toolchain 17”
 
-**Sai.** Java toolchain chỉ chọn công cụ cho tasks hỗ trợ; Gradle daemon có JVM riêng. Kiểm tra `./gradlew --version`.
+**False.** Java toolchains only select tools for toolchain-aware tasks; the Gradle daemon has its own JVM. Check `./gradlew --version`.
 
-### Lỗi 2: “JDK 21 có thể chạy Gradle 8.4 vì toolchain 21 được hỗ trợ”
+### Mistake 2: “JDK 21 can run Gradle 8.4 because toolchain 21 is supported”
 
-Không đúng. Gradle 8.4 hỗ trợ **toolchain 21**, nhưng chạy Gradle trên Java21 có hỗ trợ chính thức từ **8.5**.
+Incorrect. Gradle 8.4 supports **toolchain 21**, whereas running Gradle on Java 21 gained official support in **8.5**.
 
-### Lỗi 3: “Đổi targetCompatibility của app sẽ chữa Groovy parser”
+### Mistake 3: “Changing the app's `targetCompatibility` will fix the Groovy parser”
 
-Không nếu Gradle fail khi parse buildscript. Xem JVM chạy Gradle, Groovy/ASM/plugin versions.
+Not if Gradle fails while parsing the build script. Check the JVM running Gradle and Groovy/ASM/plugin versions.
 
-### Lỗi 4: “Major 65 có nghĩa Java 17”
+### Mistake 4: “Major 65 means Java 17”
 
-Sai; Java17 là **61**, Java21 là **65**. Đọc bảng mapping.
+False; Java 17 is **61**, Java 21 is **65**. Consult the mapping table.
 
-### Lỗi 5: “Runtime Java21 load class Java17 thì báo lỗi vì major khác”
+### Mistake 5: “A Java 21 runtime throws an error loading a Java 17 class because the majors differ”
 
-Thông thường **không**: JVM mới hỗ trợ classfiles các releases cũ. Khả năng tương thích **không đối xứng**: Java17 không load Java21 class, nhưng Java21 thường load Java17 class hợp lệ. Vẫn có thể có API/module/security issues khác.
+Usually **false**: newer JVMs support class files from older releases. Compatibility is **asymmetric**: Java 17 cannot load Java 21 classes, while Java 21 normally loads valid Java 17 classes. API/module/security issues can still occur separately.
 
-### Lỗi 6: “Dùng --enable-preview để đọc mọi class mới”
+### Mistake 6: “Use `--enable-preview` to read any newer class”
 
-Sai. Preview flag không khiến JVM Java17 hiểu bytecode Java21. Với preview, release compiler/runtime phải phù hợp.
+False. The preview flag does not make a Java 17 JVM understand Java 21 bytecode. With preview, compiler and runtime releases must match.
 
-### Lỗi 7: “Pin sourceCompatibility là đã pin compiler JDK”
+### Mistake 7: “Pinning `sourceCompatibility` pins the compiler JDK”
 
-Sai. Cần `java.toolchain` hoặc task `javaCompiler`. `sourceCompatibility` chỉ nói mức ngôn ngữ.
+False. You need `java.toolchain` or task `javaCompiler`. `sourceCompatibility` only sets the language syntax level.
 
-### Lỗi 8: “Pin targetCompatibility đủ để không dùng API mới”
+### Mistake 8: “Pinning `targetCompatibility` prevents using newer APIs”
 
-Sai. Nếu javac mới compile với `-source`/`-target` cũ mà không `--release`, có thể vẫn cho tham chiếu API JDK mới. Dùng `options.release`.
+False. Compiling with a newer `javac` and older `-source`/`-target` without `--release` still exposes newer JDK APIs. Use `options.release`.
 
-### Lỗi 9: “javac 17 có thể --release 21”
+### Mistake 9: “`javac` 17 can compile with `--release 21`”
 
-Không thể. Compiler cũ không hỗ trợ release tương lai. Dùng JDK21 compiler.
+Impossible. An older compiler does not support future releases. Use a JDK 21 compiler.
 
-### Lỗi 10: “Đã compile app --release 17 thì mọi JAR chạy Java17”
+### Mistake 10: “Compiling the app with `--release 17` makes all JARs run on Java 17”
 
-Không. Third-party dependencies vẫn có thể chứa class major65. Kiểm tra JAR gây lỗi.
+False. Third-party dependencies can still ship major 65 classes. Inspect the offending JAR.
 
-### Lỗi 11: “Chỉ cần cập nhật JAVA_HOME là IDE/daemon đổi ngay”
+### Mistake 11: “Updating `JAVA_HOME` immediately updates the IDE/daemon”
 
-Không chắc. IDE Gradle JDK, daemon criteria hoặc `org.gradle.java.home` có thể override. Xem Gradle JVM thực tế, rồi dừng daemon nếu cần.
+Not guaranteed. IDE Gradle JDK, daemon criteria, or `org.gradle.java.home` can override it. Check the actual Gradle JVM, then stop the daemon if needed.
 
-### Lỗi 12: “Cứ xóa ~/.gradle là hết unsupported class”
+### Mistake 12: “Deleting `~/.gradle` fixes unsupported class errors”
 
-Không có căn cứ. Xóa cache không biến class bytecode mới thành cũ. Chỉ xóa cache có chọn lọc khi xác định cache corruption, và sao lưu/đánh giá tác động.
+Baseless. Clearing caches does not turn newer bytecode into older bytecode. Delete caches selectively only after proving cache corruption, and evaluate the impact first.
 
-### Lỗi 13: “No matching variant = UnsupportedClassVersionError”
+### Mistake 13: “`No matching variant` = `UnsupportedClassVersionError`”
 
-Không. No matching variant có thể xảy ra ở dependency selection **trước khi load class**; nó dựa trên attributes/metadata.
+False. `No matching variant` occurs during dependency selection **before loading any class**; it is driven by variant attributes/metadata.
 
-### Lỗi 14: “Chạy ./gradlew run pass nghĩa production chắc chắn pass”
+### Mistake 14: “`./gradlew run` passing means production will definitely pass”
 
-Không nếu `run` và container dùng JVM khác. Kiểm tra JVM target/runtime production.
+Not if `run` and the container use different JVMs. Verify the target/runtime JVM in production.
 
-### Lỗi 15: “Plugin compile Java21 nhưng Gradle daemon Java17, toolchain17 chữa được”
+### Mistake 15: “A plugin was compiled for Java 21 while the Gradle daemon runs Java 17; `toolchain=17` fixes it”
 
-Không. Plugin chạy trên Gradle JVM; cần plugin version có bytecode tương thích hoặc Gradle runtime JDK phù hợp.
+False. Plugins run on the Gradle JVM; you need a plugin version with compatible bytecode or a compatible Gradle runtime JDK.
 
-### Lỗi 16: “Mọi UnsupportedClassVersionError đều do class main của app”
+### Mistake 16: “Every `UnsupportedClassVersionError` comes from the app's main class”
 
-Không. Có thể class từ dependency, plugin, buildSrc, test class hoặc Java agent. Đọc **tên class trong exception** và task/stacktrace.
+False. The class can belong to a dependency, plugin, `buildSrc`, test class, or Java agent. Read **the class name in the exception** and the task/stacktrace.
 
-### Lỗi 17: “Java 17 và Java 21 test cùng kết quả vì source giống nhau”
+### Mistake 17: “Java 17 and Java 21 tests give the same result because the source is identical”
 
-Không tự đảm bảo nếu target APIs/dependencies/runtime khác. Test thực sự trên runtime thấp nhất mà sản phẩm cam kết.
+Not guaranteed if target APIs/dependencies/runtimes differ. Run real tests on the lowest runtime the product commits to support.
 
-### Lỗi 18: “Thấy Unsupported class file major version trong Kotlin/Groovy thì bắt buộc nâng JDK”
+### Mistake 18: “Seeing `Unsupported class file major version` in Kotlin/Groovy means you must upgrade the JDK”
 
-Không nhất thiết. Parser/ASM có thể **quá cũ** để đọc class mới, dù JVM hiện tại có thể hiểu. Cần xét Gradle/plugin compatibility, không chỉ JDK.
+Not necessarily. The parser/ASM itself might be **too old** to parse newer classes even if the current JVM understands them. Check Gradle/plugin compatibility, not just the JDK.
 
-### Lỗi 19: “Tôi tự sửa header CAFEBABE major=61 sẽ dùng được JAR Java21 trên Java17”
+### Mistake 19: “Hex-editing the CAFEBABE header to `major=61` lets a Java 21 JAR run on Java 17”
 
-Nguy hiểm và không hợp lệ. Định dạng, opcodes, constant pool, APIs có thể không tương thích; phải rebuild/cross-compile bằng toolchain/release thích hợp hoặc thay dependency.
+Dangerous and invalid. Formats, opcodes, constant pool entries, and APIs can be incompatible; rebuild/cross-compile with a valid toolchain/release or swap the dependency.
 
-### Lỗi 20: “Gradle 9 có thể chạy Java11 vì project target11”
+### Mistake 20: “Gradle 9 can run on Java 11 because the project targets 11”
 
-Không. Gradle9 yêu cầu JVM chạy từ Java17. Project vẫn có thể target Java11 bằng compiler phù hợp và `--release 11`, sau đó test trên Java11.
+False. Gradle 9 requires at least Java 17 to run. The project can still target Java 11 via a suitable compiler and `--release 11`, then test on Java 11.
 
-## 21. Bài tập thực hành có đáp án
+## 21. Practice Exercises with Answers
 
-### Bài 1. Giải mã class major
+### Exercise 1. Decoding Class Major Version
 
-Class trong dependency có `major version: 65`. Production Java17 chạy được không?
+A dependency class has `major version: 65`. Can Java 17 in production run it?
 
-**Đáp án:** Không, Java17 tối đa hiểu major61. Cần dependency bản target17 hoặc runtime Java21+ phù hợp.
+**Answer:** No; Java 17 supports at most major 61. You need a dependency version targeting 17 or a compatible Java 21+ runtime.
 
-### Bài 2. Hai phiên bản trong lỗi
+### Exercise 2. Two Versions in One Error
 
 ~~~text
 class file version 61.0, runtime recognizes up to 55.0
 ~~~
 
-**Đáp án:** Class được compile Java17 (61), runtime là Java11 (55). Hạ bytecode target và API về11 (khi source/libs cho phép) hoặc nâng runtime lên Java17 tương thích.
+**Answer:** The class was compiled for Java 17 (61), while the runtime is Java 11 (55). Lower the bytecode target and APIs to 11 (if sources/libs allow) or upgrade the runtime to a compatible Java 17.
 
-### Bài 3. Gradle8.4 và Java21
+### Exercise 3. Gradle 8.4 and Java 21
 
-Có thể chạy **Gradle8.4 daemon** trên Java21 không? Có thể dùng **toolchain21** không?
+Can you run the **Gradle 8.4 daemon** on Java 21? Can you use **toolchain 21**?
 
-**Đáp án:** Chạy Gradle8.4 trên Java21 **chưa được hỗ trợ chính thức**; Java21 toolchain **được hỗ trợ** từ Gradle8.4. Có thể chạy daemon trên Java17 và compile bằng JDK21 toolchain, hoặc nâng Gradle>=8.5 nếu muốn daemon Java21.
+**Answer:** Running Gradle 8.4 on Java 21 is **not officially supported**; Java 21 toolchains **are supported** from Gradle 8.4. Run the daemon on Java 17 and compile with a JDK 21 toolchain, or upgrade to Gradle >= 8.5 for a Java 21 daemon.
 
-### Bài 4. Gradle9, target Java11
+### Exercise 4. Gradle 9, Target Java 11
 
-Project cần deploy trên Java11 và dùng Gradle9. Gradle daemon cần Java mấy?
+A project must deploy on Java 11 and uses Gradle 9. What Java version does the Gradle daemon need?
 
-**Đáp án:** Từ Java17 đến mức tối đa Gradle release hỗ trợ. Compiler có thể dùng `options.release.set(11)`; test/deploy phải dùng Java11 runtime.
+**Answer:** From Java 17 up to the maximum version supported by that Gradle release. The compiler can use `options.release.set(11)`; tests/deployment must use a Java 11 runtime.
 
-### Bài 5. Phân loại stacktrace
+### Exercise 5. Classifying a Stacktrace
 
-Lỗi chứa `groovyjarjarasm.asm.ClassReader` trước `compileJava` cùng `Unsupported class file major version 65`.
+An error contains `groovyjarjarasm.asm.ClassReader` before `compileJava` alongside `Unsupported class file major version 65`.
 
-**Đáp án:** Nghi vấn parser/ASM của Gradle/Groovy/plugin quá cũ hoặc Gradle chạy JVM không hợp lệ; trước hết kiểm tra Wrapper/Gradle JVM và plugin. Không sửa `App.java` trước khi xác định root cause.
+**Answer:** Suspect an outdated Gradle/Groovy/plugin parser/ASM or an unsupported Gradle JVM; inspect the Wrapper/Gradle JVM and plugins first. Do not edit `App.java` before identifying the root cause.
 
-### Bài 6. java -version khác Gradle JVM
+### Exercise 6. `java -version` Differs from Gradle JVM
 
-Terminal in Java21, nhưng `./gradlew --version` cho thấy Daemon JVM Java17.
+Terminal prints Java 21, while `./gradlew --version` shows Daemon JVM Java 17.
 
-**Đáp án:** Có lựa chọn JVM riêng cho Gradle; kiểm tra `org.gradle.java.home`, daemon criteria và IDE settings. Không kết luận lệnh `java` trong shell đang chạy daemon.
+**Answer:** Gradle has a separate JVM selection; check `org.gradle.java.home`, daemon criteria, and IDE settings. Do not assume the shell's `java` command runs the daemon.
 
-### Bài 7. Chỉ dùng targetCompatibility=17 khi javac21
+### Exercise 7. Using Only `targetCompatibility=17` with `javac` 21
 
-App có tham chiếu API chỉ có ở JDK21 nhưng class major61. Vì sao Java17 runtime vẫn có thể fail?
+The app references an API introduced in JDK 21, yet the class major is 61. Why can the Java 17 runtime still fail?
 
-**Đáp án:** `-target 17` có thể tạo bytecode61 mà không chặn JDK21 APIs. Dùng `--release 17` hoặc API compatibility tests; không chỉ nhìn major.
+**Answer:** `-target 17` emits bytecode 61 without blocking JDK 21 APIs. Use `--release 17` or API compatibility tests; never check only the major version.
 
-### Bài 8. javac17 và --release21
+### Exercise 8. `javac` 17 and `--release 21`
 
 ~~~bash
 javac --release 21 -d out src/main/java/demo/App.java
 ~~~
 
-Nếu `javac -version` là17, kết quả?
+If `javac -version` is 17, what happens?
 
-**Đáp án:** Compiler báo `release version 21 not supported` hoặc thông điệp tương tự; cần javac21, không phải nâng Java runtime của app một cách vô cớ.
+**Answer:** The compiler fails with `release version 21 not supported` or a similar error; you need `javac` 21, not an arbitrary runtime bump on the app.
 
-### Bài 9. Gradle toolchain17, run17
+### Exercise 9. Gradle Toolchain 17, Run 17
 
-Dự án lab không có override, source `App.java` được compile `options.release=17`. Stdout của `gradle --quiet run`?
+In the lab project with no overrides, `App.java` is compiled with `options.release=17`. What is the stdout of `gradle --quiet run`?
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 runtime.feature=17
@@ -1316,82 +1316,82 @@ class.minor=0
 message=Hello from Java 17
 ~~~
 
-### Bài 10. JDK21 compiler tạo target17
+### Exercise 10. JDK 21 Compiler Targeting 17
 
-Dùng `javac21 --release 17`, rồi Java17 runtime chạy class. Class major mấy?
+Run `javac21 --release 17`, then run the class on a Java 17 runtime. What is the class major?
 
-**Đáp án:** Major61, minor0 nếu không preview; mã được phép sử dụng Java17 platform APIs. Phải kiểm tra external libraries riêng.
+**Answer:** Major 61, minor 0 if non-preview; the code may use Java 17 platform APIs. External libraries must be checked separately.
 
-### Bài 11. Multi-project producer/consumer
+### Exercise 11. Multi-Project Producer/Consumer
 
-Library công bố `org.gradle.jvm.version=21`, app yêu cầu17. Gradle báo `No matching variant`. Có nên sửa producer attribute thành17 nhưng giữ JAR major65?
+A library publishes `org.gradle.jvm.version=21` while the app requests 17. Gradle reports `No matching variant`. Should you spoof the producer attribute to 17 while keeping a major 65 JAR?
 
-**Đáp án:** Không. Phải compile library thực sự target17 hoặc nâng runtime/consumer target theo hợp đồng, không quảng cáo sai bytecode.
+**Answer:** No. Truly compile the library targeting 17 or raise the runtime/consumer target per contract rather than misadvertising bytecode.
 
-### Bài 12. Test Java17 trong daemon Java21
+### Exercise 12. Java 17 Tests Inside a Java 21 Daemon
 
-Gradle chạy bằng Java21, Test launcher là Java17, test class major65. Lỗi ở tầng nào?
+Gradle runs on Java 21, the Test launcher is Java 17, and test classes are major 65. Which layer fails?
 
-**Đáp án:** Test execution JVM nạp class quá mới. Sửa compiler target/test toolchain hoặc nâng test launcher nếu mục tiêu cho phép. Daemon Java21 không cứu được JVM fork Java17.
+**Answer:** The test execution JVM loading overly new classes. Fix the compiler target/test toolchain or upgrade the test launcher if goals allow. A Java 21 daemon cannot rescue a forked Java 17 JVM.
 
-### Bài 13. Lỗi trong plugin
+### Exercise 13. Plugin Failure
 
-Build failure nêu một class của plugin có major65, daemon Java17. `java.toolchain=17` ở application project có tác dụng gì?
+A build failure cites a plugin class with major 65 while the daemon runs Java 17. What effect does `java.toolchain=17` on the application project have?
 
-**Đáp án:** Không sửa plugin binary. Cần plugin version target17, rebuild plugin đúng target, hoặc dùng Gradle daemon Java21 trên Gradle hỗ trợ.
+**Answer:** It does not fix plugin binaries. Pick a plugin version targeting 17, rebuild the plugin for a compatible target, or run the Gradle daemon on Java 21 with a supporting Gradle version.
 
-### Bài 14. Container khác local
+### Exercise 14. Container Differs from Local
 
-Local `gradle run` chạy Java21 thành công, Docker image chỉ Java17. Cần kiểm tra điều gì?
+Local `gradle run` succeeds on Java 21, while the Docker image has only Java 17. What must you inspect?
 
-**Đáp án:** Bytecode target của app và **mọi runtime dependencies**; nếu major65, compile/resolve version tương thích Java17 hoặc nâng image Java21 theo yêu cầu.
+**Answer:** Bytecode targets of the app and **all runtime dependencies**; if major 65 appears, compile/resolve Java 17-compatible versions or upgrade the image to Java 21 per requirements.
 
-### Bài 15. Preview
+### Exercise 15. Preview
 
-Class major61/minor65535 được compile với preview Java17. Có nên chạy nó trực tiếp trên Java21 với `--enable-preview`?
+A class with major 61/minor 65535 was compiled with Java 17 preview. Should you run it directly on Java 21 with `--enable-preview`?
 
-**Đáp án:** Không dựa vào giả định đó. Preview class của một release bị ràng buộc release tương ứng; cần Java17 với preview enabled khi hợp lệ hoặc compile lại không dùng preview.
+**Answer:** Do not rely on that assumption. A preview class of one release is bound to that exact release; use Java 17 with preview enabled if appropriate, or recompile without preview features.
 
-### Bài 16. Chẩn đoán tập trung
+### Exercise 16. Focused Diagnosis
 
-Một build không chạy được `./gradlew help`. Bạn chọn thao tác đầu tiên?
+A build cannot even run `./gradlew help`. What is your first step?
 
-**Đáp án:** Kiểm tra Wrapper/JDK bằng `./gradlew --version`, Java runtime thực tế, stacktrace và plugins/build scripts. Vì `help` chưa chạy, chưa có bằng chứng lỗi do JavaCompile.
+**Answer:** Check the Wrapper/JDK via `./gradlew --version`, the actual Java runtime, the stacktrace, and plugins/build scripts. Since `help` did not run, there is no evidence of a `JavaCompile` issue yet.
 
-## 22. Checklist trước khi merge thay đổi Gradle/JDK
+## 22. Pre-Merge Checklist for Gradle/JDK Changes
 
-| Kiểm tra | Tiêu chí đạt |
+| Check | Passing criteria |
 | --- | --- |
-| Gradle Wrapper | Version được pin trong `distributionUrl`; Gradle/JDK compatibility được tra theo release |
-| Gradle daemon | JVM nằm trong vùng version được hỗ trợ của Gradle đó |
-| Build plugins | Plugin versions tương thích cả Gradle và Gradle JVM |
-| Java compiler | Toolchain/compiler JDK được chỉ định rõ |
-| Bytecode | `options.release` hoặc policy target hợp lệ, major đúng |
-| Java API | Compiler không dùng API vượt minimum supported runtime |
-| External modules | Dependency class major không vượt runtime mục tiêu |
-| JVM tests | Test chạy ít nhất trên JVM cũ nhất mà app cam kết hỗ trợ |
-| Runtime app | `run`, scripts và container dùng JDK dự kiến |
-| IDE | Gradle JVM setting không xung đột Wrapper/toolchains |
-| CI | In Gradle JVM, `java -version` và `javaToolchains` khi debug |
-| Android/Kotlin | Ma trận AGP/Kotlin plugin/Gradle/JDK được xác minh riêng |
-| Variants | `org.gradle.jvm.version` producer phù hợp consumer target |
-| Preview | Preview flags và release version nhất quán khi có dùng |
-| Caches/daemon | Chỉ reset daemon/cache có kiểm soát sau khi tìm nguyên nhân |
-| Regressions | Compile, test, run và artifact deployment pass trên target |
+| Gradle Wrapper | Version pinned in `distributionUrl`; Gradle/JDK compatibility verified for that release |
+| Gradle daemon | JVM falls within the supported version range for that Gradle release |
+| Build plugins | Plugin versions are compatible with both Gradle and the Gradle JVM |
+| Java compiler | Compiler toolchain/JDK is explicitly specified |
+| Bytecode | Valid `options.release` or target policy, verified major version |
+| Java APIs | Compiler does not use APIs newer than the minimum supported runtime |
+| External modules | Dependency class major versions do not exceed the target runtime |
+| JVM tests | Tests run on at least the oldest JVM the app commits to support |
+| App runtime | `run`, launch scripts, and containers use the expected JDK |
+| IDE | Gradle JVM setting does not conflict with the Wrapper/toolchains |
+| CI | Logs Gradle JVM, `java -version`, and `javaToolchains` when debugging |
+| Android/Kotlin | AGP/Kotlin plugin/Gradle/JDK matrix verified independently |
+| Variants | Producer `org.gradle.jvm.version` matches consumer target |
+| Preview | Preview flags and release versions match consistently if used |
+| Caches/daemon | Daemon/caches reset selectively only after identifying root cause |
+| Regressions | Compile, test, run, and artifact deployment pass on target |
 
-**Kết luận:** `UnsupportedClassVersionError` là tín hiệu **JVM không nạp được class với phiên bản bytecode cao hơn khả năng của nó**. Còn `Unsupported class file major version` trong Gradle/Groovy/ASM có thể là vấn đề **Gradle JVM/plugin parser**. Muốn sửa đúng, luôn kiểm tra **cả** Gradle Wrapper, JVM chạy Gradle, compiler toolchain, bytecode target (`--release`), runtime test/application và JVM trong deployment. **Không dùng một cài đặt Java duy nhất để suy ra năm tầng đều đã đúng.**
+**Conclusion:** `UnsupportedClassVersionError` signals that **a JVM cannot load a class whose bytecode version exceeds its capabilities**. Meanwhile, `Unsupported class file major version` inside Gradle/Groovy/ASM often points to a **Gradle JVM/plugin parser** issue. To fix it cleanly, inspect **all** of the Gradle Wrapper, the JVM running Gradle, the compiler toolchain, the bytecode target (`--release`), test/application runtimes, and the deployment JVM. **Never use a single Java setting to assume all five layers are right.**
 
-## 23. Tài liệu tham khảo chính thức
+## 23. Official References
 
-- [Gradle Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — xem cột toolchain và cột running Gradle riêng, và tối thiểu JVM của release.
-- [Gradle 9.9 Compatibility Matrix](https://docs.gradle.org/9.9.0/userguide/compatibility.html) — bản tham chiếu cho các mốc trong bảng bài học.
-- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html) — `java.toolchain`, `options.release`, JVM launcher, phát hiện/provisioning.
-- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html) — JVM chạy daemon và vòng đời daemon.
-- [Gradle — Configuring the Gradle Daemon JVM](https://docs.gradle.org/current/userguide/gradle_daemon.html#sec:configuring_daemon_jvm) — Daemon JVM criteria và file `gradle-daemon-jvm.properties`.
-- [Gradle — The Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — JavaCompile, Test, Java toolchain và configurations.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html) — chọn version Gradle dự án.
-- [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html) — kiểm tra Java runtime dependency graph.
-- [Gradle — Variant Selection](https://docs.gradle.org/current/userguide/variant_aware_resolution.html) — JVM attributes và `No matching variant`.
-- [Oracle JVM Specification, Chapter 4](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html) — classfile header, major/minor version, preview constraints.
-- [Oracle javac Documentation](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html) — `--release`, source/target và version support.
-- [Oracle javap Documentation](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javap.html) — `-verbose` và đọc major/minor classfile.
+- [Gradle Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — check the toolchain column and running-Gradle column separately, plus each release's minimum JVM.
+- [Gradle 9.9 Compatibility Matrix](https://docs.gradle.org/9.9.0/userguide/compatibility.html) — reference used for the milestones in this lesson's table.
+- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html) — `java.toolchain`, `options.release`, JVM launchers, discovery/provisioning.
+- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html) — the JVM running the daemon and daemon lifecycle.
+- [Gradle — Configuring the Gradle Daemon JVM](https://docs.gradle.org/current/userguide/gradle_daemon.html#sec:configuring_daemon_jvm) — Daemon JVM criteria and `gradle-daemon-jvm.properties`.
+- [Gradle — The Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — `JavaCompile`, `Test`, Java toolchains, and configurations.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html) — choosing the project's Gradle version.
+- [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html) — inspecting the Java runtime dependency graph.
+- [Gradle — Variant Selection](https://docs.gradle.org/current/userguide/variant_aware_resolution.html) — JVM attributes and `No matching variant`.
+- [Oracle JVM Specification, Chapter 4](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html) — classfile header, major/minor versions, preview constraints.
+- [Oracle javac Documentation](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html) — `--release`, source/target, and version support.
+- [Oracle javap Documentation](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javap.html) — `-verbose` and reading classfile major/minor versions.

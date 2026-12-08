@@ -1,190 +1,190 @@
-# Bài toán phần tử nhỏ thứ k và quy ước đánh số
+# The k-th Smallest Element Problem and Numbering Conventions
 
-**Bài toán phần tử nhỏ thứ k** (k-th smallest element, còn gọi là *k-th order statistic*) yêu cầu tìm giá trị đứng ở vị trí thứ `k` nếu các phần tử được xếp theo thứ tự không giảm. Ta thường cần **giá trị** đó, không nhất thiết phải sắp xếp toàn bộ dãy hoặc trả lại một bản dãy có thứ tự.
+**The k-th smallest element problem** (also called the *k-th order statistic*) asks for the value at position `k` if the elements are arranged in non-decreasing order. We usually want that **value**, without necessarily sorting the entire sequence or returning a sorted copy.
 
-Điều dễ nhầm nhất không phải phép so sánh, mà là **quy ước đánh số**: trong lời đề bài, “nhỏ thứ `k`” thường đếm từ **1**; trong mảng Java, chỉ số đếm từ **0**. Ngoài ra phải xác định **phần tử trùng nhau có được tính nhiều lần hay chỉ tính giá trị phân biệt**.
+The easiest thing to confuse is not the comparison itself, but the **numbering convention**: in problem statements, "k-th smallest" usually counts from **1**; in Java arrays, indices count from **0**. In addition, one must clarify **whether duplicate elements are counted multiple times or only distinct values are counted**.
 
-Ví dụ với dãy chưa sắp:
+Example with an unsorted sequence:
 
 ```text
-Đầu vào:           [7, 2, 7, 4, 2, 9]
-Sau khi xếp tăng:  [2, 2, 4, 7, 7, 9]
-Thứ hạng (1-based): 1  2  3  4  5  6
-Chỉ số   (0-based): 0  1  2  3  4  5
+Input:             [7, 2, 7, 4, 2, 9]
+After sorting asc: [2, 2, 4, 7, 7, 9]
+Rank   (1-based):   1  2  3  4  5  6
+Index  (0-based):   0  1  2  3  4  5
 ```
 
-Nếu **tính từng lần xuất hiện**, phần tử nhỏ thứ `3` là `4`, nhỏ thứ `2` là `2` và nhỏ thứ `5` là `7`. Nếu bài toán hỏi **giá trị phân biệt nhỏ thứ `2`**, kết quả lại là `4`, vì những giá trị khác nhau theo thứ tự là `[2,4,7,9]`.
+If **counting every occurrence**, the `3`-rd smallest element is `4`, the `2`-nd smallest is `2`, and the `5`-th smallest is `7`. If the problem asks for the **`2`-nd smallest distinct value**, the result is `4`, because the distinct values in order are `[2,4,7,9]`.
 
-Hai cách hiểu này **không tương đương**, đặc biệt khi đầu vào chứa nhiều phần tử trùng. Phải quyết định rõ ngay từ hợp đồng bài toán trước khi chọn thuật toán.
+These two interpretations are **not equivalent**, especially when the input contains many duplicates. One must decide clearly in the problem contract before choosing an algorithm.
 
-## 1. Định nghĩa chính xác và quy ước đánh số
+## 1. Exact Definition and Numbering Conventions
 
-Cho mảng `a` có `n` phần tử, `n>0`. Xét một hoán vị `b` của các phần tử trong `a`, đã được sắp theo thứ tự không giảm:
+Given an array `a` of `n` elements, `n>0`. Consider a permutation `b` of the elements in `a`, sorted in non-decreasing order:
 
 ```text
 b[0] <= b[1] <= ... <= b[n - 1]
 ```
 
-Trong quy ước **thứ hạng bắt đầu từ 1**, phần tử nhỏ thứ `k` là:
+Under the **1-based rank** convention, the `k`-th smallest element is:
 
 ```text
-kthSmallest(a, k) = b[k - 1], với 1 <= k <= n.
+kthSmallest(a, k) = b[k - 1], with 1 <= k <= n.
 ```
 
-Đây là phép **chọn** (selection), không phải bản thân phép sắp xếp. Một thuật toán chọn có thể chỉ tìm đúng một giá trị và để phần còn lại chưa được sắp đầy đủ.
+This is **selection**, not sorting itself. A selection algorithm may find just one value and leave the rest not fully sorted.
 
-### Bảng chuyển quy ước
+### Convention Conversion Table
 
-| Ý nghĩa | Thứ hạng k (1-based) | Chỉ số trong mảng đã sắp (0-based) |
+| Meaning | Rank k (1-based) | Index in sorted array (0-based) |
 |---|---:|---:|
-| Phần tử nhỏ nhất | `1` | `0` |
-| Phần tử nhỏ thứ hai | `2` | `1` |
-| Phần tử nhỏ thứ ba | `3` | `2` |
-| Phần tử nhỏ nhất cuối cùng (lớn nhất) | `n` | `n - 1` |
-| Phần tử lớn nhất | `1` tính từ phía lớn | `n - 1` |
-| Phần tử lớn thứ hai | `2` tính từ phía lớn | `n - 2` |
-| Phần tử lớn thứ k | `k` tính từ phía lớn | `n - k` |
+| Smallest element | `1` | `0` |
+| Second smallest element | `2` | `1` |
+| Third smallest element | `3` | `2` |
+| Last smallest element (largest) | `n` | `n - 1` |
+| Largest element | `1` from the large end | `n - 1` |
+| Second largest element | `2` from the large end | `n - 2` |
+| k-th largest element | `k` from the large end | `n - k` |
 
-Tóm lại:
+In summary:
 
-- **Nhỏ thứ `k`, thứ hạng 1-based:** vị trí chỉ số `k - 1`.
-- **Lớn thứ `k`, thứ hạng 1-based:** vị trí chỉ số `n - k` trong mảng sắp **tăng dần**.
-- Nếu API nhận trực tiếp **chỉ số mục tiêu `targetIndex` từ 0**, không được trừ `1` thêm lần nữa.
-- Thứ hạng hợp lệ cho cách đếm có lặp là `1 <= k <= n`. `k=0`, `k>n` hoặc mảng rỗng đều **không có đáp án** theo hợp đồng này.
+- **k-th smallest, 1-based rank:** index position `k - 1`.
+- **k-th largest, 1-based rank:** index position `n - k` in an array sorted **ascending**.
+- If an API directly accepts a **0-based target index `targetIndex`**, do not subtract `1` again.
+- Valid ranks for counting with duplicates are `1 <= k <= n`. `k=0`, `k>n`, or an empty array **have no answer** under this contract.
 
-Nếu đề dùng “**k-th element**”, “**index k**” hay cung cấp giá trị `k` từ API khác, phải đọc rõ nó chỉ **thứ hạng** hay **chỉ số mảng**. Hai biến thường được đặt tên khác nhau trong mã, ví dụ `rank` (1-based) và `targetIndex` (0-based), để giảm lỗi lệch một.
+If a problem uses "**k-th element**", "**index k**", or passes `k` from another API, read carefully whether it means **rank** or **array index**. Two variables are often named differently in code, such as `rank` (1-based) and `targetIndex` (0-based), to reduce off-by-one bugs.
 
-### Dữ liệu trùng: thứ hạng có lặp hay phân biệt?
+### Duplicate Data: Rank with Duplicates or Distinct?
 
-Xét `[7,2,7,4,2,9]`:
+Consider `[7,2,7,4,2,9]`:
 
-| k | Nhỏ thứ k **tính từng lần xuất hiện** | Nhỏ thứ k **theo giá trị phân biệt** |
+| k | k-th smallest **counting occurrences** | k-th smallest **by distinct value** |
 |---:|---:|---:|
 | 1 | 2 | 2 |
 | 2 | 2 | 4 |
 | 3 | 4 | 7 |
 | 4 | 7 | 9 |
-| 5 | 7 | Không tồn tại |
-| 6 | 9 | Không tồn tại |
+| 5 | 7 | Does not exist |
+| 6 | 9 | Does not exist |
 
-Trong định nghĩa **order statistic thông thường**, phần tử trùng vẫn chiếm **những thứ hạng riêng**. Một giá trị `7` xuất hiện hai lần nên chiếm hai vị trí trong mảng sắp. Bài “giá trị phân biệt nhỏ thứ `k`” là bài toán khác: cần loại ảnh hưởng của bản sao trước hoặc trong khi chọn.
+In the **standard order statistic** definition, duplicate elements still occupy **separate ranks**. A value `7` appearing twice occupies two positions in the sorted array. The "`k`-th smallest distinct value" problem is a different problem: duplicates' effects must be removed before or during selection.
 
-**Thứ hạng giá trị** và **vị trí phần tử cụ thể** cũng khác nhau: khi nhiều phần tử bằng nhau, không có một **chỉ số gốc duy nhất** được suy ra chỉ từ giá trị nhỏ thứ `k`. Nếu đề yêu cầu trả **vị trí trong mảng đầu vào**, phải quy định cách phá hòa, chẳng hạn ưu tiên chỉ số xuất hiện sớm nhất, và bảo toàn thông tin chỉ số gốc.
+**Value rank** and **specific element position** also differ: when multiple elements are equal, there is no single **original index** uniquely determined from the `k`-th smallest value alone. If the problem requires returning a **position in the input array**, a tie-breaking rule must be specified, such as preferring the earliest index, and original index information must be preserved.
 
-## 2. Phần tử nhỏ thứ k khác gì với các bài toán gần giống?
+## 2. How Is k-th Smallest Different from Similar Problems?
 
-- **Tìm giá trị nhỏ thứ k:** chỉ trả một giá trị `v` đứng ở thứ hạng `k` khi tính cả bản sao.
-- **Tìm k phần tử nhỏ nhất:** trả một *tập đa phần tử* gồm `k` phần tử (có thể chưa sắp); nếu có nhiều phần tử bằng ở ranh giới, phải quy định cách chọn các phần tử cụ thể khi cần chỉ số.
-- **Tìm giá trị nhỏ thứ k phân biệt:** thứ hạng tính sau khi gom những giá trị bằng nhau thành một.
-- **Tìm phần tử lớn thứ k:** đếm từ cuối danh sách sắp tăng; chuyển `k` sang chỉ số `n-k`.
-- **Tìm trung vị (median):** một hoặc hai thứ hạng trung tâm. Với `n` lẻ, trung vị theo thứ tự là nhỏ thứ `(n+1)/2`. Với `n` chẵn, định nghĩa trung vị có thể chọn **trung vị dưới**, **trung vị trên** hoặc trung bình của hai giá trị trung tâm; cần biết đề yêu cầu cách nào.
-- **Tìm phân vị (percentile/quantile):** có nhiều chuẩn nội suy và cách chọn thứ hạng; không mặc định mọi công thức phân vị tương đương với một thứ hạng nguyên.
+- **Find the k-th smallest value:** returns only a single value `v` at rank `k` counting all copies.
+- **Find the k smallest elements:** returns a *multiset* of `k` elements (possibly unsorted); if there are multiple equal elements at the boundary, how specific elements are chosen must be specified when indices are needed.
+- **Find the k-th smallest distinct value:** rank counted after collapsing equal values into one.
+- **Find the k-th largest element:** count from the end of the ascending sorted list; convert `k` to index `n-k`.
+- **Find the median:** one or two central ranks. For odd `n`, the order median is the `(n+1)/2`-th smallest. For even `n`, the median definition may choose the **lower median**, **upper median**, or the average of the two central values; know which one the problem requires.
+- **Find percentiles/quantiles:** there are multiple interpolation standards and rank-selection conventions; do not assume every quantile formula corresponds to a single integer rank.
 
-Nếu chỉ cần giá trị thứ `k`, **sắp xếp toàn bộ dãy có thể làm nhiều việc hơn cần thiết**. Đây là động cơ dùng các thuật toán chọn chuyên dụng như Quickselect.
+If only the `k`-th value is needed, **sorting the entire sequence may do more work than necessary**. This motivates using dedicated selection algorithms such as Quickselect.
 
-## 3. Giải pháp dễ hiểu nhất: sắp xếp rồi lấy vị trí
+## 3. Simplest Solution: Sort Then Index
 
-Cách trực tiếp:
+Direct approach:
 
-1. Sắp xếp một bản sao `b` của mảng theo thứ tự không giảm.
-2. Đảm bảo `1 <= k <= n`.
-3. Trả `b[k-1]`.
+1. Sort a copy `b` of the array in non-decreasing order.
+2. Ensure `1 <= k <= n`.
+3. Return `b[k-1]`.
 
-Nếu cần lớn thứ `k`, trả `b[n-k]`. Nếu cần giá trị phân biệt nhỏ thứ `k`, duyệt mảng đã sắp và chỉ tăng bộ đếm khi gặp giá trị khác giá trị trước.
+If the `k`-th largest is needed, return `b[n-k]`. If the `k`-th smallest distinct value is needed, scan the sorted array and increment a counter only when encountering a value different from the previous one.
 
-**Ưu điểm:** ngắn gọn, dễ kiểm chứng, phù hợp khi cần thêm các thứ hạng khác hoặc vốn đã phải sắp cả dữ liệu. **Nhược điểm:** thường tốn `O(n log n)` thời gian với sắp xếp so sánh; nếu sao chép mảng để giữ nguyên đầu vào thì cần `O(n)` bộ nhớ phụ. Sau khi có mảng đã sắp, một truy vấn thứ hạng cụ thể chỉ cần `O(1)` để đọc giá trị.
+**Pros:** concise, easy to verify, suitable when other ranks are also needed or the entire data must already be sorted. **Cons:** usually takes `O(n log n)` time with comparison sort; if copying the array to preserve the input, it needs `O(n)` auxiliary space. Once the sorted array exists, querying a specific rank takes only `O(1)` to read the value.
 
-Chú ý: sắp xếp **ngay trên mảng đầu vào** làm thay đổi thứ tự của nó. Nếu hợp đồng yêu cầu mảng gốc giữ nguyên, hãy sao chép trước khi sắp; không nên âm thầm sửa dữ liệu mà mã gọi còn cần.
+Note: sorting **directly on the input array** mutates its order. If the contract requires keeping the original array intact, copy it before sorting; do not silently modify data that the caller still needs.
 
-## 4. Quickselect: chỉ xử lý phía có thể chứa thứ hạng k
+## 4. Quickselect: Process Only the Side That Can Contain Rank k
 
-**Quickselect** có chung bước **phân hoạch (partition)** với Quicksort, nhưng khác ở chỗ: sau một lần phân hoạch, nó chỉ tiếp tục xử lý **một phía chứa chỉ số mục tiêu**, không đệ quy sắp cả hai phía.
+**Quickselect** shares the **partition** step with Quicksort, but differs in that: after one partition, it continues processing **only the side containing the target index**, rather than recursing to sort both sides.
 
-Đặt `targetIndex=k-1` (theo chỉ số từ `0`). Chọn một giá trị chốt `pivot` trong đoạn chưa xử lý và chia đoạn thành:
+Set `targetIndex=k-1` (0-based). Choose a `pivot` value in the unprocessed segment and split the segment into:
 
-- Các phần tử `< pivot`.
-- Các phần tử `== pivot`.
-- Các phần tử `> pivot`.
+- Elements `< pivot`.
+- Elements `== pivot`.
+- Elements `> pivot`.
 
-Với **phân hoạch ba vùng**, giả sử sau phân hoạch ta được:
+With **three-way partitioning**, suppose after partitioning we obtain:
 
 ```text
 [lo, lt)      [lt, gt]          (gt, hi]
   < pivot      == pivot          > pivot
 
-targetIndex < lt          → chỉ tìm phía trái
-lt <= targetIndex <= gt   → đáp án bằng pivot
-targetIndex > gt          → chỉ tìm phía phải
+targetIndex < lt          → search left side only
+lt <= targetIndex <= gt   → answer equals pivot
+targetIndex > gt          → search right side only
 ```
 
-Do các vùng được phân theo **giá trị**, mọi phần tử bên trái đều nhỏ hơn mọi phần tử ở vùng bằng chốt, và vùng bằng chốt nhỏ hơn mọi phần tử bên phải. Những thứ hạng thuộc vùng bằng chốt đều có giá trị `pivot`. Nếu mục tiêu thuộc bên trái hoặc bên phải, phía kia **không thể chứa giá trị của thứ hạng cần tìm**, nên có thể bỏ hẳn.
+Because the regions are partitioned by **value**, every element on the left is smaller than every element in the equal-to-pivot region, and the equal region is smaller than every element on the right. Any rank belonging to the equal region has value `pivot`. If the target lies on the left or right, the other side **cannot contain the value of the sought rank**, so it can be discarded completely.
 
-### Ví dụ phân hoạch có nhiều bản sao
+### Partition Example with Many Duplicates
 
-Cho `a=[7,2,7,4,2,9]` và `k=3`, tức `targetIndex=2`. Nếu chọn `pivot=7`, một phân hoạch ba vùng hợp lệ có thể là:
+Given `a=[7,2,7,4,2,9]` and `k=3`, meaning `targetIndex=2`. If `pivot=7` is chosen, a valid three-way partition can be:
 
 ```text
 [2, 4, 2] | [7, 7] | [9]
   < 7     |  = 7   | > 7
-vị trí:     0 1 2     3 4    5
+indices:    0 1 2     3 4    5
 
-targetIndex = 2 nằm ở vùng < 7.
-Chỉ tiếp tục chọn trong các vị trí [0, 2].
+targetIndex = 2 lies in the < 7 region.
+Continue selecting only within indices [0, 2].
 ```
 
-Lần phân hoạch tiếp theo trên `[2,4,2]` sẽ xác định nhỏ thứ ba là `4`. **Không cần hoàn thành việc sắp cả mảng**. Mảng sau Quickselect có thể không được sắp toàn bộ, nhưng giá trị trả về vẫn đúng.
+The next partition on `[2,4,2]` determines the third smallest is `4`. **There is no need to finish sorting the whole array.** The array after Quickselect might not be completely sorted, yet the returned value is still correct.
 
-**Vì sao chọn phân hoạch ba vùng?** Với rất nhiều bản sao bằng chốt, mọi vị trí ở vùng `== pivot` được giải quyết ngay. Bản phân hoạch hai vùng vẫn có thể đúng, nhưng phải xử lý chỉ số và các bản sao cẩn thận để tránh làm việc dư thừa hoặc suy thoái trên dữ liệu trùng.
+**Why choose three-way partitioning?** With very many copies equal to the pivot, all positions in the `== pivot` region are resolved immediately. Two-way partitioning can still be correct, but indices and duplicates must be handled carefully to avoid redundant work or degradation on duplicate data.
 
-### Bất biến của giai đoạn phân hoạch
+### Invariant of the Partition Phase
 
-Trong đoạn đang xử lý `[lo,hi]`, giữ các chỉ số `lt`, `i`, `gt` để luôn có:
+Within the active range `[lo,hi]`, maintain indices `lt`, `i`, `gt` so that always:
 
 ```text
 [lo,lt)      [lt,i)          [i,gt]          (gt,hi]
- < pivot     == pivot        chưa xét        > pivot
+ < pivot     == pivot        unexamined      > pivot
 ```
 
-- Khi `a[i]<pivot`: đổi `a[i]` với `a[lt]`, tăng `lt` và `i`.
-- Khi `a[i]==pivot`: tăng `i`.
-- Khi `a[i]>pivot`: đổi `a[i]` với `a[gt]`, giảm `gt` nhưng **chưa tăng `i`** vì phần tử đổi từ cuối sang chưa được phân loại.
+- When `a[i]<pivot`: swap `a[i]` with `a[lt]`, increment `lt` and `i`.
+- When `a[i]==pivot`: increment `i`.
+- When `a[i]>pivot`: swap `a[i]` with `a[gt]`, decrement `gt` but **do not increment `i`** because the element swapped from the end has not been classified yet.
 
-Mỗi bước giảm số phần tử trong vùng chưa xét, nên phân hoạch kết thúc. Mọi phép đổi chỉ thao tác trong đoạn hiện tại và bảo toàn số lần xuất hiện của từng giá trị.
+Each step reduces the number of elements in the unexamined region, so partitioning terminates. Every swap operates only within the current range and preserves the multiplicity of every value.
 
-### Độ phức tạp của Quickselect
+### Complexity of Quickselect
 
-Nếu sau mỗi phân hoạch, phần còn lại chứa đáp án có kích thước tối đa một tỷ lệ cố định của đoạn trước, số thao tác có dạng:
+If after each partition, the remaining part containing the answer has size at most a fixed fraction of the previous range, the operation count has the form:
 
 ```text
-T(n) = T(c*n) + O(n), với một hằng số c < 1,
-nên T(n) = O(n).
+T(n) = T(c*n) + O(n), for some constant c < 1,
+so T(n) = O(n).
 ```
 
-Nếu các lần phân hoạch liên tiếp chỉ loại được rất ít phần tử, ta có thể gặp:
+If consecutive partitions eliminate very few elements, we can encounter:
 
 ```text
 T(n) = T(n-1) + O(n) = O(n^2).
 ```
 
-Chọn chốt bằng **trung vị của ba mẫu** thường cải thiện hành vi trên nhiều đầu vào, nhưng **không bảo đảm `O(n)` trường hợp xấu nhất**. Với chốt chọn ngẫu nhiên độc lập và đều trong đoạn hiện tại, Quickselect có **thời gian kỳ vọng `O(n)`**, song trường hợp xấu nhất vẫn có thể `O(n²)`. Một chiến lược chọn chốt xác định như **median of medians (BFPRT)** có thể đạt `O(n)` xấu nhất với các giả thiết chuẩn của mô hình so sánh, đổi lại cài đặt phức tạp và hệ số thực thi có thể lớn.
+Choosing the pivot via **median of three** often improves behavior on many inputs, but **does not guarantee `O(n)` worst-case**. With an independently and uniformly randomly chosen pivot in the current range, Quickselect has **`O(n)` expected time**, though worst-case can still be `O(n²)`. A deterministic pivot strategy like **median of medians (BFPRT)** can achieve `O(n)` worst-case under standard comparison-model assumptions, at the cost of more complex implementation and potentially larger runtime constants.
 
-Bản Quickselect bên dưới dùng vòng lặp và trung vị ba mẫu để tập trung vào cơ chế chọn thứ hạng. Vì thuật toán phân hoạch tại chỗ và không đệ quy, **bộ nhớ phụ của lõi Quickselect là `O(1)`**. Tuy nhiên, bản API giữ nguyên mảng đầu vào sẽ sao chép `n` phần tử trước, nên tổng bộ nhớ phụ thành **`O(n)`**.
+The Quickselect below uses iteration and median-of-three to focus on the rank-selection mechanism. Because the algorithm partitions in-place and is non-recursive, **the auxiliary space of the Quickselect core is `O(1)`**. However, the API version that preserves the input array copies `n` elements first, making total auxiliary space **`O(n)`**.
 
-## 5. Java 17+: một chương trình chạy được với bốn cách chọn
+## 5. Java 17+: A Runnable Program with Four Selection Approaches
 
-Chương trình minh họa rõ hai quy ước: đối số `rank` luôn là **thứ hạng bắt đầu từ 1**; còn `targetIndex` bên trong Quickselect là **chỉ số bắt đầu từ 0**.
+The program clearly illustrates both conventions: the `rank` argument is always **1-based rank**, whereas `targetIndex` inside Quickselect is **0-based index**.
 
-Chương trình có các hàm:
+The program includes these methods:
 
-- `kthSmallest(a,rank)`: trả giá trị nhỏ thứ `rank`, **tính cả bản sao** và **không thay đổi mảng đầu vào**.
-- `kthSmallestInPlace(a,rank)`: cùng đáp án nhưng **cho phép thay đổi thứ tự phần tử** trong mảng được truyền vào, dùng Quickselect phân hoạch ba vùng.
-- `kthLargest(a,rank)`: trả lớn thứ `rank`, tính cả bản sao, thông qua đổi `rank`.
-- `kthDistinctSmallest(a,rank)`: trả giá trị **phân biệt** nhỏ thứ `rank` sau khi sắp bản sao và bỏ qua giá trị trùng.
-- `kthSmallestHeap(a,rank)`: dùng **max-heap có đúng tối đa `rank` phần tử** làm lời giải thay thế, thuận lợi khi `rank` nhỏ và dữ liệu được đọc tuần tự.
+- `kthSmallest(a,rank)`: returns the `rank`-th smallest value, **counting duplicates** and **not modifying the input array**.
+- `kthSmallestInPlace(a,rank)`: same answer, but **allows reordering elements** in the passed array, using three-way partitioned Quickselect.
+- `kthLargest(a,rank)`: returns the `rank`-th largest, counting duplicates, by converting `rank`.
+- `kthDistinctSmallest(a,rank)`: returns the `rank`-th smallest **distinct** value after sorting a copy and skipping duplicates.
+- `kthSmallestHeap(a,rank)`: uses a **max-heap of at most `rank` elements** as an alternative solution, convenient when `rank` is small and data is read sequentially.
 
-Với các hàm có thứ hạng theo từng lần xuất hiện, mảng rỗng, `rank<1` hoặc `rank>n` được báo bằng `IllegalArgumentException`. Với phiên bản phân biệt, `rank` vượt số **giá trị khác nhau** cũng không hợp lệ.
+For functions using occurrence-based rank, an empty array, `rank<1`, or `rank>n` is reported with `IllegalArgumentException`. For the distinct version, `rank` exceeding the number of **distinct values** is also invalid.
 
-Lưu tệp dưới tên **`KthSmallestDemo.java`**:
+Save the file as **`KthSmallestDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -206,16 +206,16 @@ public final class KthSmallestDemo {
         }
     }
 
-    // Xếp thứ hạng 1-based, tính mọi bản sao.
-    // Không thay đổi mảng đầu vào.
+    // 1-based rank, counting all duplicates.
+    // Does not modify the input array.
     public static int kthSmallest(int[] a, int rank) {
         requireRank(a, rank);
         int[] copy = Arrays.copyOf(a, a.length);
         return kthSmallestInPlace(copy, rank);
     }
 
-    // Lõi Quickselect: 1-based rank -> 0-based targetIndex.
-    // Mảng a có thể bị hoán đổi thứ tự; KHÔNG nhất thiết được sắp.
+    // Quickselect core: 1-based rank -> 0-based targetIndex.
+    // Array a may be reordered; NOT guaranteed to be sorted.
     public static int kthSmallestInPlace(int[] a, int rank) {
         requireRank(a, rank);
 
@@ -233,7 +233,7 @@ public final class KthSmallestDemo {
 
             // [lo,lt) < pivot
             // [lt,i) == pivot
-            // [i,gt] chưa xét
+            // [i,gt] unexamined
             // (gt,hi] > pivot
             while (i <= gt) {
                 if (a[i] < pivot) {
@@ -243,7 +243,7 @@ public final class KthSmallestDemo {
                 } else if (a[i] > pivot) {
                     swap(a, i, gt);
                     gt--;
-                    // Chưa tăng i: a[i] mới chưa được phân loại.
+                    // Do not increment i: new a[i] is not classified yet.
                 } else {
                     i++;
                 }
@@ -254,7 +254,7 @@ public final class KthSmallestDemo {
             } else if (targetIndex > gt) {
                 lo = gt + 1;
             } else {
-                return a[targetIndex]; // Bằng pivot.
+                return a[targetIndex]; // Equals pivot.
             }
         }
 
@@ -280,14 +280,14 @@ public final class KthSmallestDemo {
         a[j] = tmp;
     }
 
-    // Lớn thứ rank (1-based), tính cả bản sao.
+    // rank-th largest (1-based), counting duplicates.
     public static int kthLargest(int[] a, int rank) {
         requireRank(a, rank);
         return kthSmallest(a, a.length - rank + 1);
     }
 
-    // Nhỏ thứ rank trong các GIÁ TRỊ PHÂN BIỆT.
-    // Không thay đổi mảng đầu vào.
+    // rank-th smallest among DISTINCT VALUES.
+    // Does not modify the input array.
     public static int kthDistinctSmallest(int[] a, int rank) {
         if (a == null) {
             throw new IllegalArgumentException("array must not be null");
@@ -313,8 +313,8 @@ public final class KthSmallestDemo {
         );
     }
 
-    // Max-heap giữ rank phần tử nhỏ nhất đã thấy.
-    // Mỗi bản sao vẫn được tính một lần xuất hiện.
+    // Max-heap keeping the rank smallest elements seen so far.
+    // Each duplicate is still counted as one occurrence.
     public static int kthSmallestHeap(int[] a, int rank) {
         requireRank(a, rank);
         PriorityQueue<Integer> heap =
@@ -363,14 +363,14 @@ public final class KthSmallestDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac KthSmallestDemo.java
 java KthSmallestDemo
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 Sorted: [2, 2, 4, 7, 7, 9]
@@ -388,154 +388,154 @@ Negative rank 4: 8
 Singleton: 42
 ```
 
-### Giải thích kết quả
+### Explaining the Output
 
-- Thứ hạng `1` và `2` đều là `2` vì **hai bản sao của giá trị `2` chiếm hai vị trí đầu**. Thứ hạng `3` là `4`; thứ hạng `5` là `7`.
-- Lớn thứ `2` là `7`: trong dãy tăng, đó là chỉ số `n - 2 = 4`. Việc đếm từ phía lớn không xóa bản sao.
-- Phân biệt nhỏ thứ `2` là `4` vì `[2,4,7,9]` mới là các giá trị được đếm.
-- Heap và Quickselect trả cùng giá trị `4` cho nhỏ thứ `3`, dù cách tổ chức dữ liệu khác nhau.
-- `kthSmallest` sao chép dữ liệu nên mảng `data` sau các truy vấn vẫn ở thứ tự ban đầu. `kthSmallestInPlace` được gọi trên `work`, có thể thay đổi thứ tự trong `work` nhưng không làm thay đổi `data`.
-- Số âm được so sánh theo thứ tự số bình thường. Một phần tử duy nhất có thứ hạng hợp lệ duy nhất là `1`.
+- Ranks `1` and `2` are both `2` because **two copies of `2` occupy the first two positions**. Rank `3` is `4`; rank `5` is `7`.
+- The `2`-nd largest is `7`: in the ascending sequence, that is index `n - 2 = 4`. Counting from the large end does not remove duplicates.
+- The `2`-nd smallest distinct value is `4` because `[2,4,7,9]` are the values being counted.
+- Heap and Quickselect return the same value `4` for `3`-rd smallest, despite organizing data differently.
+- `kthSmallest` copies the data so `data` remains in its original order after queries. `kthSmallestInPlace` is called on `work`, which may change the order in `work` without altering `data`.
+- Negative numbers are compared by normal numerical order. A single element has only one valid rank, `1`.
 
-**Lưu ý về Java:** mã dùng so sánh `<`, `>` và `==` đối với `int`, không dùng phép trừ hai số để quyết định thứ tự nên tránh lỗi **tràn `int` khi tính `a-b`**. Nếu chọn kiểu dữ liệu hoặc comparator khác, cần áp dụng quan hệ thứ tự nhất quán và tránh so sánh bằng phép trừ có thể tràn.
+**Java note:** the code uses `<`, `>`, and `==` comparisons on `int`, not subtraction between two numbers to determine order, thereby avoiding **`int` overflow when computing `a-b`**. If choosing a different data type or comparator, apply a consistent ordering relation and avoid comparisons using subtraction that could overflow.
 
-## 6. Vì sao Quickselect và heap cho đúng thứ hạng?
+## 6. Why Do Quickselect and Heap Return the Right Rank?
 
-### Bất biến chọn của Quickselect
+### Selection Invariant of Quickselect
 
-Giả sử đang tìm chỉ số `targetIndex` trong một dãy đã bị phân hoạch qua nhiều vòng. Ở đầu vòng lặp, những vùng đã bỏ được bảo đảm **không thể chứa phần tử đứng tại thứ hạng mục tiêu** của toàn bộ đa tập ban đầu.
+Suppose we are searching for index `targetIndex` in a sequence partitioned across multiple rounds. At the start of the loop, the discarded regions are guaranteed **not to contain the element at the target rank** of the original multiset.
 
-Sau một lần chia ba vùng `<pivot`, `==pivot`, `>pivot`:
+After one three-way split `<pivot`, `==pivot`, `>pivot`:
 
-1. Mọi giá trị trong vùng trái không lớn hơn bất kỳ giá trị nào ở vùng giữa/phải.
-2. Vùng giữa gồm đúng các giá trị `pivot`; mọi vị trí có chỉ số từ `lt` tới `gt` có **giá trị thứ hạng bằng `pivot`**.
-3. Vùng phải có giá trị lớn hơn chốt; nếu mục tiêu ở vùng trái, vùng phải không thể chứa đáp án và ngược lại.
+1. Every value in the left region is no larger than any value in the middle/right regions.
+2. The middle region consists solely of `pivot` values; every position with index from `lt` to `gt` has **rank value equal to `pivot`**.
+3. The right region has values greater than the pivot; if the target is in the left region, the right region cannot contain the answer, and vice versa.
 
-Vì mọi thao tác chỉ **hoán đổi phần tử**, đa tập giá trị không đổi. Sau mỗi bước, thuật toán hoặc trả đúng chốt nếu `targetIndex` nằm ở vùng bằng nhau, hoặc giới hạn miền cần xử lý vào đúng một phía chứa thứ hạng mục tiêu. Kích thước miền giảm bởi vì chốt xuất hiện trong đoạn hiện tại và tạo một vùng bằng nhau không rỗng. Vì vậy thuật toán kết thúc và trả đúng giá trị bậc `k`.
+Because every operation only **swaps elements**, the multiset of values does not change. After each step, the algorithm either returns the pivot directly if `targetIndex` lies in the equal region, or restricts the active range to the single side containing the target rank. The range size shrinks because the pivot appears in the current segment and forms a non-empty equal region. Therefore, the algorithm terminates and returns the exact `k`-th value.
 
-Đặc biệt, Quickselect **không bảo đảm thứ tự giữa các phần tử còn lại**, và việc mảng có phần tử ở vị trí `k-1` đã đúng sau chọn **không có nghĩa toàn bộ mảng đã sắp xếp**.
+In particular, Quickselect **does not guarantee order among the remaining elements**, and having the element at position `k-1` in place after selection **does not mean the whole array is sorted**.
 
-### Bất biến của max-heap kích thước k
+### Invariant of the Size-k Max-Heap
 
-Sau khi xem `t` phần tử đầu tiên, heap chứa một đa tập gồm **`min(t,k)` giá trị nhỏ nhất đã thấy**, tính cả các lần xuất hiện. Nếu có ít hơn `k` phần tử, đưa tất cả vào. Khi heap đã có `k` phần tử, **đỉnh heap là giá trị lớn nhất trong `k` giá trị nhỏ nhất đã giữ**.
+After viewing the first `t` elements, the heap holds a multiset of the **`min(t,k)` smallest values seen so far**, counting occurrences. While there are fewer than `k` elements, insert all of them. Once the heap has `k` elements, **the heap top is the largest among the `k` smallest values kept**.
 
-Nếu phần tử mới `x` nhỏ hơn đỉnh, loại đỉnh rồi chèn `x`: ta đã thay một ứng viên lớn bằng ứng viên nhỏ hơn. Nếu `x>=đỉnh`, phần tử mới không thể cải thiện tập `k` giá trị nhỏ nhất; có thể bỏ qua nó. Với giá trị bằng nhau ở ranh giới, giữ bản sao nào không ảnh hưởng **giá trị** phần tử thứ `k`, miễn là số bản sao trong heap được tính đúng.
+If a new element `x` is smaller than the top, remove the top and insert `x`: we replaced a larger candidate with a smaller one. If `x>=top`, the new element cannot improve the set of `k` smallest values; it can be skipped. For equal values at the boundary, which copy is kept does not affect the **value** of the `k`-th element, as long as the count of copies in the heap is accurate.
 
-Sau khi đọc hết `n` phần tử (`n>=k`), đỉnh heap chính là giá trị nhỏ thứ `k`. Phương pháp này hữu ích nếu dữ liệu đến theo **luồng**, vì không cần lưu toàn bộ mảng: chỉ cần heap chứa tối đa `k` phần tử.
+After reading all `n` elements (`n>=k`), the heap top is the `k`-th smallest value. This method is useful if data arrives as a **stream**, since storing the entire array is unnecessary: only a heap of at most `k` elements is needed.
 
-## 7. So sánh các phương án theo giới hạn tài nguyên
+## 7. Comparing Approaches by Resource Constraints
 
-Giả sử `n` phần tử, `1<=k<=n`; so sánh `int` tốn `O(1)`.
+Assume `n` elements, `1<=k<=n`; comparing `int` takes `O(1)`.
 
-| Phương pháp | Thời gian | Bộ nhớ phụ | Khi nào hữu ích |
+| Approach | Time | Auxiliary space | When useful |
 |---|---|---|---|
-| Sắp một bản sao, đọc `[k-1]` | `O(n log n)` thông thường | `O(n)` cho bản sao; còn chi phí của thuật toán sắp | Đơn giản, nhiều truy vấn thứ hạng, cần toàn bộ dãy có thứ tự |
-| Quickselect phân hoạch tại chỗ | Thường `O(n)` khi chia đủ cân đối; **xấu nhất `O(n²)`** | `O(1)` với bản lặp | Chỉ cần một thứ hạng; chấp nhận thay thứ tự mảng |
-| Quickselect trên bản sao | Giống Quickselect lõi | `O(n)` vì sao chép | Chỉ cần một thứ hạng nhưng phải giữ nguyên mảng gốc |
-| Quickselect chốt ngẫu nhiên | **Kỳ vọng `O(n)`**, xấu nhất `O(n²)` | `O(1)` ngoài nguồn sinh số ngẫu nhiên với bản lặp | Giảm phụ thuộc vào mẫu đầu vào; vẫn cần hiểu bảo đảm kỳ vọng |
-| Median of medians (BFPRT) | **`O(n)` xấu nhất** khi triển khai đúng | Phụ thuộc triển khai | Cần bảo đảm tuyến tính chặt chẽ |
-| Max-heap kích thước `k` | `O(n log k)` với `k>=2`, `O(n)` với `k=1` | `O(k)` | `k` nhỏ, dữ liệu đến tuần tự hoặc khó lưu cả mảng |
-| Đếm tần suất trong miền giá trị nhỏ | `O(n+U)` với miền giá trị `U` có thể cấp phát | `O(U)` | Khóa nguyên nằm trong miền nhỏ, biết giới hạn |
+| Sort a copy, read `[k-1]` | Typically `O(n log n)` | `O(n)` for copy; plus sorting algorithm cost | Simple, many rank queries, whole sorted sequence needed |
+| In-place partitioned Quickselect | Usually `O(n)` with balanced splits; **worst-case `O(n²)`** | `O(1)` for iterative version | Only one rank needed; mutating array order acceptable |
+| Quickselect on a copy | Same as Quickselect core | `O(n)` due to copying | Only one rank needed but original array must stay intact |
+| Randomized-pivot Quickselect | **Expected `O(n)`**, worst-case `O(n²)` | `O(1)` besides RNG source for iterative version | Reduces dependence on input pattern; still understand expected guarantee |
+| Median of medians (BFPRT) | **Worst-case `O(n)`** when implemented properly | Implementation-dependent | Strict linear guarantee needed |
+| Size-`k` max-heap | `O(n log k)` for `k>=2`, `O(n)` for `k=1` | `O(k)` | Small `k`, sequential data, or hard to store entire array |
+| Frequency counting in small value range | `O(n+U)` for allocatable value range `U` | `O(U)` | Integer keys in a small range with known bounds |
 
-Các bảng độ phức tạp cần đọc theo **đúng hợp đồng**: `k` nhỏ thứ theo số lần xuất hiện, không phải thứ `k` trong các giá trị phân biệt. Nếu cần phân biệt, phải tính thêm công việc xác định giá trị nào đã xuất hiện.
+Complexity tables should be read under the **exact contract**: `k`-th smallest by occurrence count, not `k`-th among distinct values. If distinct values are needed, the work to identify which values have appeared must be accounted for.
 
-### Lưu ý về độ phức tạp heap
+### Note on Heap Complexity
 
-Với max-heap có không quá `k` phần tử, mỗi thao tác chèn/xóa mất `O(log k)` khi `k>=2`; sau `n` phần tử, tổng chi phí là `O(n log k)` theo cách viết thông dụng. Với `k=1`, thuật toán chỉ giữ giá trị nhỏ nhất, nên dùng `O(n)` thời gian và `O(1)` bộ nhớ. **Không viết `O(n log 1)=O(0)`**: công việc đọc dữ liệu vẫn phải diễn ra.
+With a max-heap of at most `k` elements, each insert/remove operation takes `O(log k)` when `k>=2`; after `n` elements, the total cost is `O(n log k)` in standard notation. When `k=1`, the algorithm only keeps the minimum value, so it uses `O(n)` time and `O(1)` space. **Do not write `O(n log 1)=O(0)`**: reading the data still must happen.
 
-Nếu cần **lớn thứ `k` trong luồng**, dùng **min-heap kích thước `k`** và giữ `k` phần tử lớn nhất; đỉnh là lớn thứ `k`. Đừng dùng nhầm max-heap khi đổi hướng thứ hạng.
+If the **`k`-th largest in a stream** is needed, use a **size-`k` min-heap** and keep the `k` largest elements; the top is the `k`-th largest. Do not mistakenly use a max-heap when reversing the rank direction.
 
-### Một lựa chọn nữa: tìm nhị phân trên miền giá trị
+### Another Option: Binary Search on the Value Range
 
-Nếu biết miền giá trị số nguyên `[minValue,maxValue]`, có thể định nghĩa hàm `countLessOrEqual(x)` đếm số phần tử `<=x`. Hàm đếm này **không giảm** khi `x` tăng. Giá trị nhỏ thứ `k` là số nguyên nhỏ nhất `x` sao cho `countLessOrEqual(x)>=k`.
+If an integer value range `[minValue,maxValue]` is known, one can define `countLessOrEqual(x)` counting elements `<=x`. This counting function is **non-decreasing** as `x` increases. The `k`-th smallest value is the smallest integer `x` such that `countLessOrEqual(x)>=k`.
 
-Đây là **tìm kiếm nhị phân trên đáp án**, với khoảng `O(log R)` phép kiểm tra cho độ rộng miền `R` và mỗi lần đếm thường tốn `O(n)`; tổng thời gian khoảng `O(n log R)`, bộ nhớ phụ có thể `O(1)`. Cần tính trung điểm bằng kiểu đủ lớn để tránh tràn số. Phương án này thường chỉ đáng cân nhắc khi phép đếm nhanh hơn nhờ cấu trúc bài toán hoặc miền giá trị đặc biệt, không phải tự động tốt hơn Quickselect.
+This is **binary search on the answer**, taking about `O(log R)` checks for range width `R`, with each count typically taking `O(n)`; total time is about `O(n log R)`, and auxiliary space can be `O(1)`. Compute the midpoint using a wide-enough type to avoid overflow. This option is usually worth considering only when counting is faster due to problem structure or a special value range, not automatically better than Quickselect.
 
-## 8. Cách xác định đáp án khi có nhiều giá trị bằng nhau
+## 8. Determining the Answer When Many Values Are Equal
 
-Với `b` là mảng đã sắp, nếu `v=b[k-1]` thì có thể mô tả thứ hạng bằng hai số:
+With `b` as the sorted array, if `v=b[k-1]`, the rank can be described using two counts:
 
-- `L`: số phần tử **nhỏ hơn** `v`.
-- `E`: số phần tử **bằng** `v`.
+- `L`: number of elements **strictly less than** `v`.
+- `E`: number of elements **equal to** `v`.
 
-Khi đó `v` là giá trị nhỏ thứ `k` **khi và chỉ khi**:
+Then `v` is the `k`-th smallest value **if and only if**:
 
 ```text
 L < k <= L + E.
 ```
 
-Ví dụ, dãy `[2,2,4,7,7,9]` với `v=7` có `L=3` và `E=2`, nên `7` chiếm các thứ hạng `4` và `5`. Công thức này là một cách kiểm tra đáp án hiệu quả **mà không cần định nghĩa chính xác bản sao nào của `7` là “thứ tư” hoặc “thứ năm”**.
+For example, the sequence `[2,2,4,7,7,9]` with `v=7` has `L=3` and `E=2`, so `7` occupies ranks `4` and `5`. This formula is an effective way to verify the answer **without needing to define precisely which copy of `7` is "fourth" or "fifth"**.
 
-Khi bài toán dùng **distinct rank**, số lần xuất hiện `E` không còn quyết định số thứ hạng mà `v` chiếm: mọi bản sao của `v` chỉ tạo ra **một giá trị phân biệt**. Vì thế không thể đổi từ bài rank có lặp sang bài rank phân biệt chỉ bằng một phép sửa `k-1` hay `n-k`; cần thay cách đếm.
+When the problem uses **distinct rank**, the multiplicity `E` no longer determines how many ranks `v` occupies: all copies of `v` yield **one distinct value**. Thus one cannot switch from duplicate-counting rank to distinct rank merely by adjusting `k-1` or `n-k`; the counting method must change.
 
-### Quy ước phần tử bằng nhau và chỉ số gốc
+### Equal Elements and Original Indices
 
-Nếu đề chỉ trả **giá trị**, trả `7` cho thứ hạng `4` hoặc `5` là đầy đủ. Nếu đề yêu cầu trả **đúng một bản ghi cụ thể** có khóa `7`, việc phá hòa phải được nêu rõ, ví dụ theo cặp khóa `(value, originalIndex)`. Khi đó thứ tự so sánh không chỉ theo `value` nữa; vị trí của bản ghi sau khi chọn được xác định bởi cả khóa và chỉ số gốc.
+If the problem only returns the **value**, returning `7` for rank `4` or `5` is complete. If the problem requires returning **a specific record** with key `7`, tie-breaking must be stated explicitly, for example by the composite key `(value, originalIndex)`. In that case, comparison order is no longer by `value` alone; the record's position after selection is determined by both the key and the original index.
 
-Không suy diễn rằng Quickselect là **stable selection**: các lần `swap` có thể đảo thứ tự tương đối giữa những bản ghi có khóa bằng nhau. Tính ổn định không cần thiết nếu mục tiêu chỉ là giá trị nhỏ thứ `k`, nhưng có thể cần thiết khi trả danh sách các bản ghi có thứ tự.
+Do not assume Quickselect is **stable selection**: `swap` operations can invert the relative order among records with equal keys. Stability is unnecessary if the goal is only the `k`-th smallest value, but may be required when returning an ordered list of records.
 
-## 9. Các trường hợp biên và lỗi thường gặp
+## 9. Edge Cases and Common Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nhầm `k` 1-based thành chỉ số mảng | Trả nhỏ thứ `k+1` hoặc vượt cuối mảng | Đặt `targetIndex=k-1` đúng **một lần** |
-| Dùng `n-k+1` như chỉ số 0-based của lớn thứ `k` | Lệch một đơn vị | Chỉ số từ 0 của lớn thứ `k` là `n-k` |
-| Gọi “nhỏ thứ k phân biệt” nhưng đếm cả bản sao | Sai khi trùng giá trị | Loại/đếm giá trị phân biệt theo hợp đồng |
-| Quên kiểm tra `k<1`, `k>n`, hoặc mảng rỗng | Truy cập sai chỉ số hoặc trả kết quả vô nghĩa | Kiểm tra điều kiện đầu vào trước chọn |
-| Chọn một chốt rồi đệ quy **cả hai** phía | Thực hiện Quicksort, làm thừa việc | Quickselect chỉ xử lý phía chứa `targetIndex` |
-| Đổi phần tử `>pivot` rồi tăng ngay `i` | Bỏ qua phần tử chưa phân loại mới chuyển sang | Giảm `gt`, kiểm tra lại vị trí `i` |
-| Trả `a[k-1]` sau khi phân hoạch một lần bất kỳ | Chưa chắc mục tiêu thuộc vùng bằng chốt | Chỉ trả nếu `lt<=targetIndex<=gt` |
-| Tin rằng Quickselect luôn `O(n)` | Đánh giá thiếu trường hợp phân hoạch cực lệch | Phân biệt kỳ vọng/trường hợp thường và trường hợp xấu |
-| Trả mảng sau Quickselect như thể đã sắp | Những phần tử khác có thể chưa đúng thứ tự | Chỉ cam kết giá trị được chọn, không cam kết sắp cả mảng |
-| Sửa trực tiếp mảng đầu vào khi người gọi cần giữ nguyên | Làm mất thứ tự gốc | Tạo bản sao hoặc làm rõ phương thức `InPlace` |
-| Dùng heap sai chiều | Trả lớn thứ `k` thay vì nhỏ thứ `k` | Nhỏ thứ `k`: max-heap giữ `k` nhỏ nhất |
-| Dùng `a-b` làm comparator với số nguyên lớn | Có thể tràn `int`, sai thứ tự | Dùng `Integer.compare(a,b)` hoặc toán tử so sánh trực tiếp |
-| Chỉ thử dữ liệu gồm các giá trị khác nhau | Không thấy lỗi xử lý bản sao | Kiểm thử mảng toàn bằng nhau và nhiều bản sao |
-| Nhầm “giá trị thứ k” với “k giá trị đầu” | Đầu ra sai hình dạng | Xác nhận cần một giá trị hay một bộ sưu tập |
+| Confusing 1-based `k` with an array index | Returns `(k+1)`-th smallest or goes past array end | Set `targetIndex=k-1` exactly **once** |
+| Using `n-k+1` as 0-based index of `k`-th largest | Off by one | 0-based index of `k`-th largest is `n-k` |
+| Calling it "k-th smallest distinct" while counting duplicates | Wrong when values repeat | Deduplicate/count distinct values per contract |
+| Forgetting to check `k<1`, `k>n`, or empty array | Invalid index access or meaningless result | Validate input preconditions before selecting |
+| Choosing a pivot and recursing on **both** sides | Performs Quicksort, doing extra work | Quickselect only processes the side containing `targetIndex` |
+| Swapping element `>pivot` and immediately incrementing `i` | Skips the newly swapped unclassified element | Decrement `gt`, recheck position `i` |
+| Returning `a[k-1]` after any single partition | Target is not guaranteed to be in the equal region | Return only if `lt<=targetIndex<=gt` |
+| Believing Quickselect is always `O(n)` | Underestimates extremely skewed partitions | Distinguish expected/typical case from worst case |
+| Returning the array after Quickselect as if sorted | Other elements may still be out of order | Guarantee only the selected value, not a full sort |
+| Mutating the input array directly when caller needs it intact | Destroys original order | Make a copy or make the `InPlace` method explicit |
+| Using the heap in the wrong direction | Returns `k`-th largest instead of `k`-th smallest | `k`-th smallest: max-heap holding `k` smallest |
+| Using `a-b` as a comparator with large integers | Can overflow `int`, wrong order | Use `Integer.compare(a,b)` or direct comparison operators |
+| Testing only distinct-value inputs | Misses bugs in duplicate handling | Test all-equal arrays and heavy duplicates |
+| Confusing "k-th value" with "first k values" | Wrong output shape | Confirm whether a single value or a collection is needed |
 
-### Kiểm thử đối chứng
+### Cross-Check Testing
 
-Với các mảng nhỏ, cách kiểm tra đáng tin là:
+For small arrays, a reliable verification approach is:
 
-1. Sao chép mảng ban đầu.
-2. Sắp bản sao bằng một thư viện phù hợp.
-3. Với mọi `k` hợp lệ từ `1` đến `n`, so sánh `kthSmallest(a,k)` với `sorted[k-1]`.
-4. So sánh `kthLargest(a,k)` với `sorted[n-k]`.
-5. Với bản phân biệt, đi qua mảng đã sắp và chỉ giữ một lần cho mỗi giá trị.
-6. Nếu dùng bản `InPlace`, kiểm tra mảng sau đó vẫn chứa **cùng đa tập giá trị**, ngay cả khi thứ tự khác.
+1. Copy the original array.
+2. Sort the copy using a suitable library function.
+3. For every valid `k` from `1` to `n`, compare `kthSmallest(a,k)` with `sorted[k-1]`.
+4. Compare `kthLargest(a,k)` with `sorted[n-k]`.
+5. For the distinct version, scan the sorted array and keep each value once.
+6. If using the `InPlace` version, verify the array afterward still contains **the same multiset of values**, even if the order differs.
 
-Thử các trường hợp: mảng rỗng; mảng một phần tử; toàn bộ phần tử bằng nhau; đã tăng dần; giảm dần; nhiều số âm; `Integer.MIN_VALUE` và `Integer.MAX_VALUE`; `k=1`; `k=n`; `k` nằm đúng giữa một vùng nhiều bản sao; và giá trị `k` không hợp lệ.
+Test cases to include: empty array; single-element array; all elements equal; already ascending; descending; many negative numbers; `Integer.MIN_VALUE` and `Integer.MAX_VALUE`; `k=1`; `k=n`; `k` right in the middle of a large duplicate block; and invalid `k` values.
 
-**Kiểm thử ngẫu nhiên** giúp phát hiện lỗi trong cài đặt, nhưng **chứng minh bất biến của phân hoạch và điều kiện thứ hạng** là cơ sở để tin thuật toán đúng cho mọi đầu vào hợp lệ.
+**Random testing** helps uncover implementation bugs, while **proving the partition invariant and rank condition** is the basis for trusting the algorithm on all valid inputs.
 
-## 10. Bài luyện tập
+## 10. Practice Exercises
 
-**Bài 1 — Đổi hệ chỉ số.** Mảng dài `n=12`. Nếu đề yêu cầu nhỏ thứ `k=4`, chỉ số mục tiêu của Quickselect là bao nhiêu? Nếu yêu cầu lớn thứ `k=4`, chỉ số trong mảng đã sắp tăng là bao nhiêu?
+**Exercise 1 — Index System Conversion.** An array has length `n=12`. If the problem asks for the `k=4`-th smallest, what is Quickselect's target index? If it asks for the `k=4`-th largest, what is its index in the ascending sorted array?
 
-*Đáp án:* nhỏ thứ tư có chỉ số `3`; lớn thứ tư có chỉ số `12-4=8`.
+*Answer:* 4th smallest has index `3`; 4th largest has index `12-4=8`.
 
-**Bài 2 — Có lặp và phân biệt.** Cho `[5,1,5,2,2,8,2]`. Tìm nhỏ thứ `4` tính cả bản sao, và giá trị phân biệt nhỏ thứ `3`.
+**Exercise 2 — Duplicates and Distinct.** Given `[5,1,5,2,2,8,2]`. Find the `4`-th smallest counting duplicates, and the `3`-rd smallest distinct value.
 
-*Đáp án:* sắp tăng được `[1,2,2,2,5,5,8]`, nên nhỏ thứ `4` là `2`. Các giá trị phân biệt là `[1,2,5,8]`, nên nhỏ thứ `3` phân biệt là `5`.
+*Answer:* sorting ascending gives `[1,2,2,2,5,5,8]`, so the `4`-th smallest is `2`. The distinct values are `[1,2,5,8]`, so the `3`-rd smallest distinct value is `5`.
 
-**Bài 3 — Tính điều kiện thứ hạng.** Với dãy `[3,3,3,6,8,8,10]`, xác định `L` và `E` cho `v=8`. Những thứ hạng nào có giá trị bằng `8`?
+**Exercise 3 — Rank Condition Calculation.** For `[3,3,3,6,8,8,10]`, determine `L` and `E` for `v=8`. Which ranks have value `8`?
 
-*Đáp án:* `L=4`, `E=2`, nên `8` chiếm thứ hạng `5` và `6` vì `4<k<=6`.
+*Answer:* `L=4`, `E=2`, so `8` occupies ranks `5` and `6` because `4<k<=6`.
 
-**Bài 4 — Chọn cách làm.** Có `n=5.000.000` số nguyên đọc tuần tự, cần biết nhỏ thứ `10` và RAM hạn chế. Phương pháp nào thường phù hợp giữa sắp toàn bộ, Quickselect trên bản sao và max-heap kích thước `10`?
+**Exercise 4 — Choosing an Approach.** Given `n=5,000,000` integers read sequentially, needing the `10`-th smallest with limited RAM. Which method is typically suitable among full sorting, Quickselect on a copy, and a size-`10` max-heap?
 
-*Gợi ý:* max-heap chứa tối đa `10` phần tử có bộ nhớ `O(10)` và quét một lần; Quickselect hoặc sắp bản sao thường cần giữ nhiều dữ liệu hơn. Cần kiểm tra yêu cầu có cho phép đọc tuần tự không và dữ liệu có được lưu để truy cập ngẫu nhiên không.
+*Hint:* a max-heap holding at most `10` elements uses `O(10)` space and one pass; Quickselect or sorting a copy usually needs to retain much more data. Check whether requirements permit sequential reading and whether data is stored for random access.
 
-**Bài 5 — Chứng minh Quickselect.** Tại sao sau phân hoạch ba vùng, nếu `targetIndex` nằm trong `[lt,gt]` thì trả `pivot` là đúng dù các phần tử ở hai phía chưa được sắp?
+**Exercise 5 — Proving Quickselect.** Why is returning `pivot` after three-way partitioning correct when `targetIndex` lies in `[lt,gt]`, even though elements on both sides are not yet sorted?
 
-*Gợi ý:* mọi phần tử bên trái nhỏ hơn chốt, mọi phần tử ở giữa bằng chốt, mọi phần tử bên phải lớn hơn chốt; như vậy tất cả vị trí thuộc vùng bằng chốt có cùng giá trị thứ hạng chính xác.
+*Hint:* every element on the left is smaller than the pivot, every element in the middle equals the pivot, and every element on the right is larger than the pivot; hence all positions in the equal-to-pivot region have the exact same rank value.
 
-**Bài 6 — Bảo đảm thời gian.** Nêu khác biệt giữa Quickselect chọn chốt bằng trung vị ba mẫu, Quickselect chọn chốt ngẫu nhiên, và phiên bản chọn chốt median-of-medians về độ phức tạp.
+**Exercise 6 — Time Guarantees.** State the differences in complexity among Quickselect with median-of-three pivot, Quickselect with random pivot, and the median-of-medians pivot version.
 
-*Gợi ý:* trung vị ba mẫu vẫn có thể `O(n²)` xấu nhất; chọn chốt ngẫu nhiên độc lập cho `O(n)` kỳ vọng nhưng xấu nhất vẫn `O(n²)`; median-of-medians có thể đạt `O(n)` xấu nhất khi triển khai đúng.
+*Hint:* median-of-three can still be `O(n²)` worst-case; independent random pivot gives `O(n)` expected time but still `O(n²)` worst-case; median-of-medians can achieve `O(n)` worst-case when implemented properly.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Phần tử nhỏ thứ `k` thường là giá trị ở chỉ số `k-1` của dãy đã sắp tăng, tính cả bản sao.** Với **lớn thứ `k`**, chỉ số là `n-k`. Hãy làm rõ ngay **thứ hạng 1-based hay chỉ số 0-based**, **có đếm bản sao không**, **cần giá trị hay chỉ số gốc**, và **có được sửa mảng đầu vào không**.
+**The `k`-th smallest element is usually the value at index `k-1` of the ascending sorted sequence, counting duplicates.** For the **`k`-th largest**, the index is `n-k`. Clarify immediately **1-based rank vs. 0-based index**, **whether duplicates are counted**, **whether the value or original index is needed**, and **whether mutating the input array is allowed**.
 
-Nếu chỉ cần một thứ hạng, **Quickselect** có thể tránh sắp toàn bộ và thường xử lý hiệu quả nhờ chỉ tiếp tục ở phía chứa đáp án; cần nhớ chặn xấu nhất phụ thuộc chiến lược chọn chốt. Nếu `k` nhỏ hoặc dữ liệu đến theo luồng, **max-heap kích thước `k`** là phương án hữu ích. Nếu cần rất nhiều thứ hạng hoặc toàn bộ thứ tự, **sắp xếp** có thể đơn giản và thích hợp hơn.
+If only one rank is needed, **Quickselect** avoids a full sort and usually works efficiently by continuing only on the side containing the answer; remember that the worst-case bound depends on the pivot selection strategy. If `k` is small or data arrives as a stream, a **size-`k` max-heap** is a useful option. If many ranks or the full order are needed, **sorting** can be simpler and more appropriate.

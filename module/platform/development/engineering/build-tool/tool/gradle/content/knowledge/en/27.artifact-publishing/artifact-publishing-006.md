@@ -1,79 +1,79 @@
-# Tách repository snapshot, release và thông tin xác thực khi xuất bản artifact bằng Gradle
+# Separating Snapshot, Release Repositories, and Credentials When Publishing Artifacts with Gradle
 
-## 1. Bài toán: cùng một thư viện nhưng không được xuất bản bừa vào cùng một kho
+## 1. Problem: the same library must not be published indiscriminately to the same repository
 
-Trong quá trình phát triển Java, nhóm có thể tạo nhiều bản build của một thư viện. Ví dụ:
+During Java development, a team can produce multiple builds of a library. For example:
 
-- `com.example.training:greeting-api:1.4.0-SNAPSHOT`: bản đang phát triển, còn có thể được publish lại.
-- `com.example.training:greeting-api:1.4.0`: bản release chính thức, nên có tính bất biến, có tag/phê duyệt và được tiêu thụ ổn định.
-- `com.example.training:greeting-api:1.4.0-rc1`: bản release candidate; có phải snapshot hay release theo chính sách của tổ chức là một quyết định cần xác định rõ.
+- `com.example.training:greeting-api:1.4.0-SNAPSHOT`: an in-development build that may still be republished.
+- `com.example.training:greeting-api:1.4.0`: an official release, which should be immutable, tagged/approved, and consumed stably.
+- `com.example.training:greeting-api:1.4.0-rc1`: a release candidate; whether it counts as a snapshot or release under the organization's policy is a decision that must be defined explicitly.
 
-Nếu cùng dùng một Maven repository, cùng credentials và cùng lệnh `publish` mà không có chính sách, rất dễ xảy ra:
+If the same Maven repository, the same credentials, and the same `publish` command are used without policy, it is easy for the following to happen:
 
-1. Một commit thử nghiệm ghi `-SNAPSHOT` vào kho release.
-2. Một release chính thức bị publish lại/ghi đè do account quá nhiều quyền.
-3. CI của nhánh feature có quyền ghi vào kho release production.
-4. Username/token nằm trong `build.gradle.kts` hoặc được in ở logs.
-5. Gradle task `publish` ghi vào **mọi repository được khai báo**, không chỉ repository mà developer tưởng là phù hợp.
-6. Consumer đọc snapshot như release và gặp sự khác biệt bytes do snapshot là bản thay đổi.
-7. Đội ngũ nhầm `repositories { }` để **tải dependencies** với `publishing.repositories { }` để **đẩy artifacts**.
-8. Credentials bị thiếu hoặc sai nhưng bị xử lý bằng cách tắt HTTPS/authentication, làm giảm bảo mật chuỗi cung ứng.
+1. An experimental commit writes `-SNAPSHOT` into the release repository.
+2. An official release is republished/overwritten because an account has excessive permissions.
+3. CI for a feature branch has write access to the production release repository.
+4. Usernames/tokens live in `build.gradle.kts` or are printed in logs.
+5. Gradle's `publish` task writes to **all declared repositories**, not just the one the developer thought was appropriate.
+6. Consumers read a snapshot as a release and hit byte discrepancies because snapshots change.
+7. Teams confuse `repositories { }` for **downloading dependencies** with `publishing.repositories { }` for **pushing artifacts**.
+8. Missing or wrong credentials are "fixed" by disabling HTTPS/authentication, weakening supply-chain security.
 
-Cách thiết kế tốt là **tách ba quyết định**:
+Good design **separates three decisions**:
 
-- **Artifact identity:** `groupId:artifactId:version` và metadata nào được xuất bản?
-- **Publish destination:** với version đang có, chỉ cho phép một snapshot/release endpoint nào nhận artifact?
-- **Authentication/authorization:** tài khoản/token nào được dùng, có đúng quyền, thời hạn và bảo vệ bí mật không?
+- **Artifact identity:** what are `groupId:artifactId:version` and which metadata are published?
+- **Publish destination:** for the current version, which single snapshot/release endpoint is allowed to receive the artifact?
+- **Authentication/authorization:** which account/token is used, does it have the right scope, expiration, and secret protection?
 
-Bài này dùng Gradle **`maven-publish`** cho Java 17. Bạn sẽ có một demo **publish thật vào hai Maven repositories dạng thư mục trên máy** mà không cần tài khoản; sau đó cùng logic được chuyển sang remote Nexus/Artifactory/GitHub Packages hoặc repository tương thích bằng **Gradle properties/CI secrets**.
+This lesson uses Gradle **`maven-publish`** for Java 17. You will get a demo that **actually publishes to two directory-based Maven repositories on disk** without needing any account; then the same logic transfers to remote Nexus/Artifactory/GitHub Packages or compatible repositories using **Gradle properties/CI secrets**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu semantics của `-SNAPSHOT` và release Maven.
-- Tạo `MavenPublication` từ `components["java"]` và chọn repository theo version.
-- Dùng **một Maven repository definition được định tuyến động** để lệnh `publish` không vô tình gửi cả hai kho.
-- Tách credentials theo **repository name**, dùng `PasswordCredentials` với property lookup tự động.
-- Ánh xạ CI secrets vào `ORG_GRADLE_PROJECT_*` thay vì commit mật khẩu.
-- Kiểm chứng artifact, POM, Gradle Module Metadata, metadata checksums và tọa độ GAV.
-- Phân biệt quyền publish, quyền resolve, credential type, HTTPS và release authorization.
-- Xử lý lỗi 401/403/404, invalid version, snapshot policy, checksum mismatch, duplicate release, metadata không đầy đủ.
-- Thiết lập pipeline có gate cho snapshot và release và cơ chế rollback/an toàn.
+- Understand the semantics of `-SNAPSHOT` and Maven releases.
+- Create a `MavenPublication` from `components["java"]` and select the repository by version.
+- Use **one dynamically routed Maven repository definition** so `publish` never accidentally pushes to both repositories.
+- Separate credentials by **repository name**, using `PasswordCredentials` with automatic property lookup.
+- Map CI secrets into `ORG_GRADLE_PROJECT_*` instead of committing passwords.
+- Verify artifacts, POM, Gradle Module Metadata, metadata checksums, and GAV coordinates.
+- Distinguish publish permissions, resolve permissions, credential types, HTTPS, and release authorization.
+- Handle 401/403/404 errors, invalid versions, snapshot policies, checksum mismatches, duplicate releases, and incomplete metadata.
+- Set up pipelines with gates for snapshots and releases plus rollback/safety mechanisms.
 
-**Quy tắc quan trọng nhất:** chọn URL đúng **chưa đủ**. Repository manager phải có policy snapshots/releases và quyền ghi riêng; CI phải kiểm tra branch/tag, artifacts, tests và approval trước khi publish.
+**Most important rule:** picking the right URL **is not enough**. The repository manager must enforce snapshot/release policies and separate write permissions; CI must verify branches/tags, artifacts, tests, and approvals before publishing.
 
-## 2. Các khái niệm trước khi viết Gradle script
+## 2. Concepts before writing Gradle scripts
 
-### 2.1. Snapshot và release có ý nghĩa gì?
+### 2.1. What do snapshot and release mean?
 
-Trong Maven ecosystem, phiên bản `1.4.0-SNAPSHOT` diễn đạt **bản đang thay đổi**. Nhiều repository managers lưu mỗi deployment snapshot dưới timestamp/build number trong metadata, nhưng **cách đặt tên vật lý phụ thuộc server**. Developer thường request bằng logical version `1.4.0-SNAPSHOT`, còn Maven metadata giúp tìm nội dung hiện hành.
+In the Maven ecosystem, version `1.4.0-SNAPSHOT` expresses a **changing build**. Many repository managers store each snapshot deployment with a timestamp/build number in metadata, though **physical file naming depends on the server**. Developers typically request the logical version `1.4.0-SNAPSHOT`, and Maven metadata locates the current contents.
 
-Phiên bản `1.4.0` thường là release: sau khi phát hành, bytes/POM/signature **không nên thay đổi**. Đó là chính sách về tính bất biến, chứ **Gradle không tự bảo đảm server không cho ghi đè**.
+Version `1.4.0` is normally a release: once published, its bytes/POM/signature **should not change**. That is an immutability policy; **Gradle alone does not guarantee the server forbids overwrites**.
 
-| Thuộc tính | Snapshot | Release |
+| Property | Snapshot | Release |
 | --- | --- | --- |
-| Ví dụ | `1.4.0-SNAPSHOT` | `1.4.0` |
-| Mục đích | Dev, tích hợp, thử nghiệm | Công bố ổn định |
-| Có thể đổi bytes theo thời gian? | Thường có theo chính sách snapshot | Nên cấm |
-| Lưu ở đâu? | Maven snapshots repository | Maven releases repository |
-| Consumer cache | Cần xét changing metadata/cache policy | Có thể được xem như immutable |
-| Quyền publish | CI/dev account phạm vi hạn chế | Release-only service account/approval |
-| Nguồn version | Branch/build metadata có kiểm soát | Tag/version chính thức |
-| Điều kiện trước publish | Tests + snapshot validation | Tests + tag + signing + approval + release checks |
+| Example | `1.4.0-SNAPSHOT` | `1.4.0` |
+| Purpose | Dev, integration, testing | Stable publication |
+| Can bytes change over time? | Usually yes under snapshot policy | Should be forbidden |
+| Where stored? | Maven snapshots repository | Maven releases repository |
+| Consumer cache | Must consider changing metadata/cache policy | Can be treated as immutable |
+| Publish permissions | Scoped CI/dev account | Release-only service account/approval |
+| Version source | Controlled branch/build metadata | Official tag/version |
+| Pre-publish gate | Tests + snapshot validation | Tests + tag + signing + approval + release checks |
 
-**Không suy từ mọi hậu tố pre-release**: `1.4.0-rc1` hoặc `1.4.0-beta2` **không tự động được coi là Maven SNAPSHOT**. Trong bài này, quy tắc là **hậu tố chính xác `-SNAPSHOT`**; những version khác đi vào nhánh release. Tổ chức nào có kênh staging/RC riêng phải thêm chính sách phân loại đó thay vì dùng `endsWith("SNAPSHOT")` rồi hy vọng mọi bản pre-release đều đúng kho.
+**Do not generalize from every pre-release suffix**: `1.4.0-rc1` or `1.4.0-beta2` **is not automatically treated as a Maven SNAPSHOT**. In this lesson, the rule is **the exact suffix `-SNAPSHOT`**; all other versions take the release branch. Organizations with a dedicated staging/RC channel must add that classification rule rather than checking `endsWith("SNAPSHOT")` and hoping every pre-release lands in the right repo.
 
-### 2.2. Ba loại repository trong Gradle
+### 2.2. Three types of repositories in Gradle
 
-| Block / lệnh | Chức năng | Ghi chú |
+| Block / command | Function | Notes |
 | --- | --- | --- |
-| `pluginManagement.repositories` trong settings | **Tải Gradle plugins** | Không phải kho nhận Maven publication |
-| `repositories` hoặc `dependencyResolutionManagement.repositories` | **Tải project dependencies** | Ví dụ `mavenCentral()`, private Maven proxy |
-| `publishing.repositories` | **Đẩy publications** | Chính nơi `publish` đưa JAR/POM/metadata lên |
-| `publishToMavenLocal` | Xuất bản vào Maven local cache | Không chứng minh remote authentication/upload |
-| `publish` | Aggregate publish tasks | Chạy các tasks cho **mọi publication × configured repository** |
-| `publish...To...Repository` | Publish một publication tới một repository | Tên phụ thuộc publication/repository names |
+| `pluginManagement.repositories` in settings | **Download Gradle plugins** | Not a repository receiving Maven publications |
+| `repositories` or `dependencyResolutionManagement.repositories` | **Download project dependencies** | E.g., `mavenCentral()`, private Maven proxy |
+| `publishing.repositories` | **Push publications** | Where `publish` sends JAR/POM/metadata |
+| `publishToMavenLocal` | Publish to Maven local cache | Does not prove remote authentication/upload |
+| `publish` | Aggregate publish tasks | Runs tasks for **every publication x configured repository** |
+| `publish...To...Repository` | Publish one publication to one repository | Name depends on publication/repository names |
 
-Ví dụ cấu hình tiêu thụ:
+Consumption configuration example:
 
 ```kotlin
 repositories {
@@ -81,7 +81,7 @@ repositories {
 }
 ```
 
-Ví dụ cấu hình xuất bản:
+Publication configuration example:
 
 ```kotlin
 publishing {
@@ -94,27 +94,27 @@ publishing {
 }
 ```
 
-URL `example.invalid` là **địa chỉ tài liệu, không phải server có thật**. Đây là ví dụ phân biệt blocks, **chưa có credentials và publication**, không thể dùng để upload thật.
+The `example.invalid` URL is **a documentation address, not a real server**. This example distinguishes blocks, **lacks credentials and a publication**, and cannot perform a real upload.
 
-**Đừng sửa lỗi publish 401 bằng cách thêm `mavenCentral()` vào `repositories`**: repository resolution và publishing là hai chiều độc lập. Chúng có thể dùng cùng endpoint tổ chức nhưng có cấu hình/quyền khác nhau.
+**Do not "fix" a 401 publish error by adding `mavenCentral()` to `repositories`**: repository resolution and publishing are two independent directions. They may use the same organizational server yet have different configurations and permissions.
 
-### 2.3. Publication không phải chỉ một file JAR
+### 2.3. A publication is not just a single JAR file
 
-Một `MavenPublication` từ Java component có thể công bố:
+A `MavenPublication` from a Java component can publish:
 
 - Binary JAR.
-- Sources JAR/Javadoc JAR nếu đã bật trong `java { }`.
-- Maven POM, nêu GAV và dependency metadata.
-- Gradle Module Metadata `.module`, mô tả variants/attributes phù hợp.
-- Checksum sidecars nếu được repository/plugin hỗ trợ, và signatures nếu cấu hình `signing`.
+- Sources JAR/Javadoc JAR if enabled in `java { }`.
+- Maven POM, stating GAV and dependency metadata.
+- Gradle Module Metadata `.module`, describing relevant variants/attributes.
+- Checksum sidecars if supported by the repository/plugin, and signatures if `signing` is configured.
 
-Do đó nếu chỉ copy một `build/libs/*.jar` lên kho thủ công, consumer có thể **thiếu metadata hoặc transitive dependencies**. `maven-publish` hiểu các publications/artifacts/metadata và tạo tasks liên quan.
+Therefore, manually copying a `build/libs/*.jar` to a repository can leave consumers **missing metadata or transitive dependencies**. `maven-publish` understands publications/artifacts/metadata and generates the associated tasks.
 
-## 3. Chọn chiến lược tách kho
+## 3. Choosing a repository separation strategy
 
-Có hai cách thường gặp.
+There are two common approaches.
 
-### 3.1. Một repository trong `publishing`, URL thay theo version
+### 3.1. One repository in `publishing`, URL switched by version
 
 ```kotlin
 publishing {
@@ -134,16 +134,16 @@ publishing {
 }
 ```
 
-Đây là **mẫu định tuyến URL** theo tài liệu Gradle, chưa đủ credentials/production release policy. Ưu điểm:
+This is a **URL routing pattern** per Gradle documentation, not yet including credentials or production release policy. Advantages:
 
-- Chỉ có **một** configured repository cho build hiện tại.
-- Lệnh `publish` không vô tình gọi cả hai remote repositories.
-- Task name ổn định nếu repository name cố định.
-- Code dễ kiểm tra vì lựa chọn dựa vào `project.version`.
+- Only **one** repository is configured for the current build.
+- `publish` cannot accidentally hit both remote repositories.
+- The task name stays stable if the repository name is fixed.
+- Logic is easy to test since selection is driven by `project.version`.
 
-Nhược điểm: nếu cùng tên repository `deployment` và cùng credentials, một tài khoản có thể bị cấp quyền quá rộng. Chúng ta sẽ cải tiến bằng **tên repository được chọn cũng thay theo loại version**, nên Gradle nạp credentials snapshot/release tách biệt.
+Disadvantage: with a single repository name `deployment` and a single set of credentials, one account might be granted overly broad permissions. We will improve this by **having the selected repository name also vary by version kind**, so Gradle loads separate snapshot/release credentials.
 
-### 3.2. Hai repositories được khai báo đồng thời
+### 3.2. Two repositories declared simultaneously
 
 ```kotlin
 publishing {
@@ -160,13 +160,13 @@ publishing {
 }
 ```
 
-**CẢNH BÁO:** nếu gọi `./gradlew publish` với hai repositories này, Gradle sẽ tạo tasks cho **cả hai** và aggregate `publish` có thể chạy chúng. Nó **không tự loại release task chỉ vì version có `-SNAPSHOT`**. Server có thể từ chối một đích, nhưng để task gửi dữ liệu sai endpoint không phải thiết kế tốt.
+**WARNING:** if you run `./gradlew publish` with both repositories declared, Gradle generates tasks for **both** and aggregate `publish` may run them. It **does not automatically exclude the release task just because the version has `-SNAPSHOT`**. The server may reject one target, but letting tasks send data to the wrong endpoint is poor design.
 
-Nếu buộc phải khai báo cả hai, hãy dùng **task cụ thể** (ví dụ `publishMavenJavaPublicationToSnapshotsRepository`) hoặc `PublishToMavenRepository.onlyIf(...)` có policy rõ ràng, đồng thời áp server-side restrictions. Tuy nhiên với đa số library dùng một đích theo version, **khai báo một repository được chọn** đơn giản và an toàn hơn.
+If you must declare both, use the **specific task** (e.g., `publishMavenJavaPublicationToSnapshotsRepository`) or `PublishToMavenRepository.onlyIf(...)` with a clear policy, while also enforcing server-side restrictions. However, for most libraries targeting one destination per version, **declaring a single selected repository** is simpler and safer.
 
-## 4. Thiết kế demo: một thư viện, hai kho Maven cục bộ, không mật khẩu
+## 4. Demo design: one library, two local Maven repositories, no passwords
 
-Demo dùng **Gradle Kotlin DSL + Java 17**, đặt tên project là `publishing-lab`. Public artifact ID cố ý khác project name để làm rõ **Maven coordinates không nhất thiết trùng tên JAR local**.
+The demo uses **Gradle Kotlin DSL + Java 17**, naming the project `publishing-lab`. The public artifact ID intentionally differs from the project name to emphasize that **Maven coordinates do not have to match the local JAR name**.
 
 ```text
 publishing-lab/
@@ -179,18 +179,18 @@ publishing-lab/
 ├── gradle/wrapper/
 │   ├── gradle-wrapper.jar
 │   └── gradle-wrapper.properties
-├── .demo-repo/                  (Gradle tạo khi publish)
+├── .demo-repo/                  (created by Gradle when publishing)
 │   ├── snapshots/
 │   └── releases/
-└── consumer/                    (một Gradle build độc lập để thử tiêu thụ)
+└── consumer/                    (an independent Gradle build to test consumption)
     ├── settings.gradle.kts
     ├── build.gradle.kts
     └── src/main/java/demo/consumer/Client.java
 ```
 
-**Không** commit `.demo-repo/` vào Git. Đây là Maven repository trên filesystem dành cho thí nghiệm; nó không có server-side quyền truy cập/immutability và không mô phỏng bảo mật Nexus/Artifactory. Ta chọn đặt ngoài `build/` để chạy `clean` không làm mất snapshot đã publish ở bước trước.
+**Do not** commit `.demo-repo/` to Git. This is a filesystem Maven repository for experimentation; it has no server-side access control or immutability and does not simulate Nexus/Artifactory security. We place it outside `build/` so running `clean` does not erase the snapshot published in an earlier step.
 
-Yêu cầu: một Gradle Wrapper tương thích JDK 17, JDK 17 được Gradle nhận diện, môi trường cho phép ghi file, và không có yêu cầu tải third-party library. `java-library` và `maven-publish` là **Gradle core plugins** nên demo có thể vận hành offline sau khi Wrapper/Gradle distribution đã được chuẩn bị.
+Requirements: a JDK 17-compatible Gradle Wrapper, JDK 17 recognized by Gradle, a writable environment, and no external library downloads required. `java-library` and `maven-publish` are **Gradle core plugins**, so the demo can operate offline once the Wrapper/Gradle distribution is ready.
 
 ### 4.1. File `settings.gradle.kts`
 
@@ -198,7 +198,7 @@ Yêu cầu: một Gradle Wrapper tương thích JDK 17, JDK 17 được Gradle n
 rootProject.name = "publishing-lab"
 ```
 
-`rootProject.name` xác định project name và default local JAR file name, nhưng `MavenPublication.artifactId` có thể được đặt khác. Đây là một build riêng, **không include `consumer`** vì ta muốn thử consumer giống người dùng bên ngoài thật sự.
+`rootProject.name` sets the project name and default local JAR filename, while `MavenPublication.artifactId` can be set differently. This is an isolated build, **excluding `consumer`** because we want to test a consumer just like a real external user.
 
 ### 4.2. File `.gitignore`
 
@@ -210,7 +210,7 @@ consumer/.gradle/
 consumer/build/
 ```
 
-Không copy toàn bộ local repository, `.gradle` caches hoặc secrets vào Git. Các file Gradle Wrapper **nên được commit** theo policy, không bị `.gitignore` bỏ qua.
+Do not copy the entire local repository, `.gradle` caches, or secrets into Git. Gradle Wrapper files **should be committed** per policy, not ignored by `.gitignore`.
 
 ### 4.3. File `src/main/java/demo/publish/Greeting.java`
 
@@ -231,26 +231,26 @@ public final class Greeting {
 }
 ```
 
-`main` chỉ là entry point tự kiểm tra trong bài học; người tiêu thụ sẽ gọi `Greeting.message()` như API thư viện. Code không phụ thuộc ngoài JDK, nên việc publish/resolve Maven metadata dễ quan sát.
+`main` is merely a self-check entry point in the lesson; consumers call `Greeting.message()` as a library API. The code has no dependencies outside the JDK, making Maven publishing/resolution metadata easy to observe.
 
-Biên dịch/chạy trực tiếp bằng Java 17 khi cần:
+Compile/run directly with Java 17 when needed:
 
 ```bash
 javac --release 17 -d build/manual-classes src/main/java/demo/publish/Greeting.java
 java -cp build/manual-classes demo.publish.Greeting
 ```
 
-**Stdout chính xác của chương trình**:
+**Exact stdout of the program**:
 
 ```text
 Hello from published library
 ```
 
-Các lệnh này có thể được dùng riêng để kiểm tra code Java; chúng **không tạo publication**, POM hoặc Maven repository. Trên Windows PowerShell, các đường dẫn cũng có thể dùng `\`, ví dụ `build\manual-classes`.
+These commands can be run independently to verify Java code; they **do not create a publication**, POM, or Maven repository. On Windows PowerShell, paths can also use `\`, such as `build\manual-classes`.
 
-## 5. Toàn bộ `build.gradle.kts`: tự chọn snapshot/release và local/remote
+## 5. Complete `build.gradle.kts`: auto-selecting snapshot/release and local/remote
 
-Đây là cấu hình trung tâm của bài, **có thể chạy ngay ở chế độ local mặc định**. Khi muốn publish tới remote, chỉ thay bằng Gradle properties/CI secrets có thật, **không chỉnh logic snapshot/release**.
+This is the central configuration of the lesson, **runnable immediately in default local mode**. When ready to publish remotely, simply supply real Gradle properties/CI secrets **without changing the snapshot/release logic**.
 
 ```kotlin
 import org.gradle.api.credentials.PasswordCredentials
@@ -263,7 +263,7 @@ plugins {
 
 group = "com.example.training"
 
-// Version có thể được CI cấp bằng -PartifactVersion=...
+// Version can be provided by CI via -PartifactVersion=...
 val artifactVersion = providers.gradleProperty("artifactVersion")
     .orElse("1.0.0-SNAPSHOT")
     .get()
@@ -279,11 +279,11 @@ java {
     withSourcesJar()
 }
 
-// Hậu tố -SNAPSHOT là quy tắc phân loại của demo.
+// The -SNAPSHOT suffix is the demo's classification rule.
 val isSnapshot = artifactVersion.endsWith("-SNAPSHOT")
 
-// local: file:// repositories trong thư mục .demo-repo
-// remote: HTTPS repository từ Gradle properties
+// local: file:// repositories inside the .demo-repo folder
+// remote: HTTPS repository from Gradle properties
 val publishTarget = providers.gradleProperty("publishTarget")
     .orElse("local")
     .get()
@@ -291,10 +291,10 @@ require(publishTarget == "local" || publishTarget == "remote") {
     "publishTarget must be local or remote"
 }
 
-// Repository name còn là prefix của Gradle credentials.
+// Repository name is also the prefix for Gradle credentials.
 val destinationName = if (isSnapshot) "snapshots" else "releases"
 
-// Ở mỗi invocation chỉ cấu hình MỘT destination URI.
+// On each invocation only ONE destination URI is configured.
 val destinationUrl = if (publishTarget == "remote") {
     val urlProperty = if (isSnapshot) {
         "snapshotRepoUrl"
@@ -311,7 +311,7 @@ val destinationUrl = if (publishTarget == "remote") {
     layout.projectDirectory.dir(directory).asFile.toURI()
 }
 
-// Không cho gửi credentials qua HTTP plain text.
+// Disallow sending credentials over plain-text HTTP.
 require(publishTarget != "remote" || destinationUrl.scheme == "https") {
     "Remote publication requires an HTTPS URL"
 }
@@ -323,7 +323,7 @@ publishing {
             artifactId = "greeting-api"
             version = artifactVersion
 
-            // Gồm binary JAR + metadata Java variants.
+            // Includes binary JAR + Java variants metadata.
             from(components["java"])
 
             pom {
@@ -338,7 +338,7 @@ publishing {
             name = destinationName
             url = destinationUrl
 
-            // Không yêu cầu credentials khi publish vào file://.
+            // No credentials required when publishing to file://.
             if (publishTarget == "remote") {
                 credentials(PasswordCredentials::class)
             }
@@ -346,7 +346,7 @@ publishing {
     }
 }
 
-// Task xem kế hoạch: KHÔNG in URL hoặc credentials.
+// Plan inspection task: DO NOT print URL or credentials.
 tasks.register("showPublishPlan") {
     group = "publishing"
     description = "Prints selected publication mode and repository name"
@@ -360,38 +360,38 @@ tasks.register("showPublishPlan") {
 }
 ```
 
-### 5.1. Tại sao configuration này tránh publish nhầm?
+### 5.1. Why does this configuration prevent mis-publishing?
 
-- `artifactVersion` được đọc một lần rồi gán cho `project.version` và `MavenPublication.version`.
-- `endsWith("-SNAPSHOT")` là **một quy tắc duy nhất** cho cả URL lẫn credential prefix.
-- `publishTarget` chỉ nhận `local` hoặc `remote`. Nhập sai, build dừng thay vì tự đoán.
-- Với `local`, Gradle chọn một thư mục `.demo-repo/snapshots` hoặc `.demo-repo/releases` và **không cấu hình authentication**.
-- Với `remote`, Gradle yêu cầu đúng một property URL: `snapshotRepoUrl` hoặc `releaseRepoUrl`.
-- Với `remote`, chỉ nhận URL có scheme `https`, ngăn vô tình gửi mật khẩu qua HTTP.
-- `name` của repository là `snapshots` hoặc `releases`, nên Gradle tự tra các credentials **khác nhau**.
-- **Chỉ một `maven { ... }` được tạo** tại invocation hiện tại. Vì vậy `publish` không có một second repository task phải tự skip.
-- `showPublishPlan` không tiết lộ username/password hoặc full URL (URL đôi khi có query token).
-- Sản phẩm chính được publish từ `components["java"]`, giúp POM/Gradle Module Metadata có semantics của Java component.
-- `withSourcesJar()` thêm sources artifact; không cần tự zip `src/main/java` rồi upload bằng tay.
+- `artifactVersion` is read once and assigned to both `project.version` and `MavenPublication.version`.
+- `endsWith("-SNAPSHOT")` is **one single rule** governing both the URL and credential prefix.
+- `publishTarget` accepts only `local` or `remote`. Any invalid input stops the build instead of guessing.
+- With `local`, Gradle picks either `.demo-repo/snapshots` or `.demo-repo/releases` and **configures no authentication**.
+- With `remote`, Gradle requires exactly one URL property: `snapshotRepoUrl` or `releaseRepoUrl`.
+- With `remote`, only URLs with scheme `https` are accepted, preventing accidental plaintext password transmission over HTTP.
+- The repository `name` is `snapshots` or `releases`, so Gradle looks up **distinct** credentials automatically.
+- **Only one `maven { ... }` entry is created** on the current invocation. Therefore `publish` has no second repository task that it would have to skip.
+- `showPublishPlan` never reveals usernames/passwords or full URLs (URLs sometimes carry query tokens).
+- The primary product is published from `components["java"]`, giving the POM/Gradle Module Metadata proper Java component semantics.
+- `withSourcesJar()` adds the sources artifact; there is no need to manually zip `src/main/java` and upload it.
 
-### 5.2. Vì sao file local repo nằm ngoài `build/`?
+### 5.2. Why is the local file repo outside `build/`?
 
-Nếu local demo dùng `layout.buildDirectory.dir("repos/snapshots")`, mỗi lần chạy `clean` có thể xóa toàn bộ artifact đã publish trong thư mục đó. Với `.demo-repo/`, bạn có thể publish snapshot, chạy `clean`, publish release rồi so sánh hai kho mà không bị mất kho trước.
+If the local demo used `layout.buildDirectory.dir("repos/snapshots")`, running `clean` would delete every artifact published in that directory. With `.demo-repo/`, you can publish a snapshot, run `clean`, publish a release, and compare the two repositories without losing the previous one.
 
-**Đây chỉ là lựa chọn cho lab.** Với production, Maven repository manager quản lý lưu trữ, retention, access control, HTTPS, immutable releases và audit logs. Không biến thư mục `.demo-repo/` thành repository dùng chung trong tổ chức bằng cách commit Git hay mount trên shared file server thiếu bảo vệ.
+**This is strictly a lab choice.** In production, a Maven repository manager handles storage, retention, access control, HTTPS, immutable releases, and audit logs. Do not turn `.demo-repo/` into an organization-wide shared repository by committing it to Git or mounting it on an unprotected shared file server.
 
-### 5.3. ArtifactId khác tên project
+### 5.3. ArtifactId differs from project name
 
-Project name là `publishing-lab`, nhưng Maven publication đặt `artifactId="greeting-api"`. Do đó:
+The project name is `publishing-lab`, yet the Maven publication sets `artifactId="greeting-api"`. Consequently:
 
-- JAR trước publish thường ở `build/libs/publishing-lab-1.0.0-SNAPSHOT.jar`.
-- Maven coordinates là `com.example.training:greeting-api:1.0.0-SNAPSHOT`.
-- Maven repository folder path dùng group path `com/example/training/greeting-api/...`.
-- File binary được publish có thể được đổi tên theo Maven artifact ID, ví dụ `greeting-api-1.0.0.jar` cho release.
+- The pre-publish JAR is typically at `build/libs/publishing-lab-1.0.0-SNAPSHOT.jar`.
+- The Maven coordinates are `com.example.training:greeting-api:1.0.0-SNAPSHOT`.
+- The Maven repository folder path uses the group path `com/example/training/greeting-api/...`.
+- The published binary file is renamed to match the Maven artifact ID, such as `greeting-api-1.0.0.jar` for a release.
 
-**Không suy GAV chỉ từ tên file trong `build/libs/`.** Hãy xem chính `MavenPublication`, POM và repository tree.
+**Do not infer GAV solely from filenames in `build/libs/`.** Inspect `MavenPublication`, the POM, and the repository tree itself.
 
-## 6. Chạy demo snapshot: bản phát triển đi vào kho snapshots
+## 6. Running the snapshot demo: development build goes into the snapshots repo
 
 Linux/macOS:
 
@@ -409,9 +409,9 @@ Windows PowerShell:
 .\gradlew.bat clean publish
 ```
 
-Vì không truyền `artifactVersion`, cấu hình mặc định là `1.0.0-SNAPSHOT`, `publishTarget=local`.
+Because `artifactVersion` is not passed, the configuration defaults to `1.0.0-SNAPSHOT` and `publishTarget=local`.
 
-Stdout **chỉ của task `showPublishPlan`** được thiết kế gồm:
+Intended stdout **solely from the `showPublishPlan` task**:
 
 ```text
 ARTIFACT_VERSION=1.0.0-SNAPSHOT
@@ -421,17 +421,17 @@ REPOSITORY_NAME=snapshots
 MAVEN_GAV=com.example.training:greeting-api:1.0.0-SNAPSHOT
 ```
 
-Đây **không phải toàn bộ Gradle console output**: Gradle còn có task headings, build result, warnings/caching messages.
+This is **not the entire Gradle console output**: Gradle also prints task headings, build result, and warnings/caching messages.
 
-Sau `publish`, kiểm tra:
+After `publish`, inspect:
 
 ```text
 .demo-repo/snapshots/com/example/training/greeting-api/1.0.0-SNAPSHOT/
 ```
 
-Thư mục này nên chứa các artifacts/metadata của snapshot publication theo Maven format. Tên file thực tế có thể là logical `-SNAPSHOT` hoặc timestamped snapshot tùy metadata/publishing implementation; **không cố định một tên file timestamp giả**. Dùng `find`/`Get-ChildItem` để xem entry thật.
+This directory should contain the snapshot publication's artifacts/metadata in Maven format. Actual filenames may use logical `-SNAPSHOT` or timestamped snapshot naming depending on metadata/publishing implementation; **do not hardcode a fake timestamped filename**. Use `find`/`Get-ChildItem` to inspect actual entries.
 
-Xem đường chính:
+View main paths:
 
 ```bash
 find .demo-repo/snapshots -type f
@@ -444,11 +444,11 @@ Get-ChildItem .demo-repo\snapshots -Recurse -File |
     Select-Object FullName
 ```
 
-Lệnh `publish` tạo Maven artifact/POM/metadata, **không tự chạy unit tests như một gate bắt buộc**. Với ứng dụng thật, CI nên chạy `check` trước rồi mới cho publish.
+The `publish` command builds the Maven artifact/POM/metadata, and **does not automatically run unit tests as a mandatory gate**. For real applications, CI should run `check` first before allowing `publish`.
 
-### 6.1. Các task được sinh bởi `maven-publish`
+### 6.1. Tasks generated by `maven-publish`
 
-Với publication name `mavenJava` và selected repository name `snapshots`, Gradle sinh task kiểu:
+With publication name `mavenJava` and selected repository name `snapshots`, Gradle generates tasks such as:
 
 ```text
 generatePomFileForMavenJavaPublication
@@ -458,20 +458,20 @@ publish
 publishToMavenLocal
 ```
 
-Một vài task phụ thuộc và tên artifact-specific có thể thay đổi theo plugin/Gradle version. Dùng:
+Some dependent tasks and artifact-specific names may vary by plugin/Gradle version. Use:
 
 ```bash
 ./gradlew tasks --all
 ./gradlew publish --dry-run
 ```
 
-để xác nhận trong build hiện tại.
+to verify in the current build.
 
-**`--dry-run` chỉ hiển thị task graph**, không upload được artifact hoặc xác minh username/password của remote. Nếu cần biết publication task đúng URL, xem `showPublishPlan` và cấu hình/properties đã được phê duyệt; không log secrets hoặc URL có token.
+**`--dry-run` only displays the task graph**; it does not upload artifacts or verify remote usernames/passwords. To confirm the publication task targets the right URL, inspect `showPublishPlan` and approved configuration/properties; never log secrets or tokenized URLs.
 
-## 7. Chạy demo release: cùng publication nhưng đích khác
+## 7. Running the release demo: same publication, different destination
 
-Với cùng build, không sửa file để đổi URL. Chỉ đưa version release:
+Using the same build, do not edit any file to change the URL. Simply pass a release version:
 
 ```bash
 ./gradlew showPublishPlan -PartifactVersion=1.0.0
@@ -485,7 +485,7 @@ PowerShell:
 .\gradlew.bat clean publish -PartifactVersion=1.0.0
 ```
 
-Stdout thiết kế của `showPublishPlan`:
+Intended stdout of `showPublishPlan`:
 
 ```text
 ARTIFACT_VERSION=1.0.0
@@ -495,26 +495,26 @@ REPOSITORY_NAME=releases
 MAVEN_GAV=com.example.training:greeting-api:1.0.0
 ```
 
-Artifact release sẽ được đưa về:
+The release artifact is written to:
 
 ```text
 .demo-repo/releases/com/example/training/greeting-api/1.0.0/
 ```
 
-Snapshot ở `.demo-repo/snapshots` **vẫn tồn tại** dù chạy `clean`, vì hai kho thử nghiệm nằm ngoài `build/`.
+The snapshot in `.demo-repo/snapshots` **still exists** even though `clean` ran, because both test repositories sit outside `build/`.
 
-**Đây là cơ chế chuyển routing, không phải “release promotion”.** Bản release đã được build lại theo version `1.0.0`; bytecode/artifact bytes có thể khác snapshot nếu manifest/version metadata hoặc build inputs đổi. Với pipeline đòi promotion của *exact same bytes*, phải sử dụng khả năng promote/stage/release của repository manager hoặc quy trình lưu artifact đã được chứng thực; không mặc định rebuild từ cùng commit luôn tạo bytes giống nhau nếu chưa kiểm chứng reproducibility.
+**This is a routing switch, not "release promotion".** The release was rebuilt under version `1.0.0`; bytecode/artifact bytes may differ from the snapshot if manifest/version metadata or build inputs changed. For pipelines requiring promotion of the *exact same bytes*, use a repository manager's promote/stage/release capability or a verified artifact storage workflow; do not assume rebuilding from the same commit always produces identical bytes without verifying reproducibility.
 
-### 7.1. Kiểm tra file đã publish, không chỉ task status
+### 7.1. Inspect published files, not just task status
 
-Trên Unix:
+On Unix:
 
 ```bash
 find .demo-repo -type f
 jar tf build/libs/publishing-lab-1.0.0.jar
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-ChildItem .demo-repo -Recurse -File |
@@ -522,19 +522,19 @@ Get-ChildItem .demo-repo -Recurse -File |
 jar tf build\libs\publishing-lab-1.0.0.jar
 ```
 
-Mong đợi:
+Expected:
 
-- `.jar` chứa `demo/publish/Greeting.class`.
-- `-sources.jar` chứa `demo/publish/Greeting.java`.
-- Maven POM nêu `groupId=com.example.training`, `artifactId=greeting-api`, `version=1.0.0`.
-- Gradle Module Metadata mô tả Java variants nếu được publish theo cấu hình hiện tại.
-- File checksums nếu publisher/repository hỗ trợ hoặc được Gradle tạo theo Maven publishing.
+- `.jar` contains `demo/publish/Greeting.class`.
+- `-sources.jar` contains `demo/publish/Greeting.java`.
+- Maven POM states `groupId=com.example.training`, `artifactId=greeting-api`, `version=1.0.0`.
+- Gradle Module Metadata describes Java variants if published under the current configuration.
+- Checksum files if supported by the publisher/repository or generated by Gradle Maven publishing.
 
-**Không khẳng định mọi kho luôn dùng cùng tên sidecar files**. Repository manager có thể sinh metadata riêng, rewrite snapshot filenames hoặc có cấu hình signing/staging đặc thù.
+**Do not assert that every repository uses identical sidecar filenames.** Repository managers may generate their own metadata, rewrite snapshot filenames, or apply specific signing/staging configurations.
 
-## 8. Consumer độc lập: chứng minh snapshot/release đọc từ đúng kho
+## 8. Independent consumer: proving snapshot/release resolve from the right repository
 
-Một publisher chạy `publish` thành công chưa chứng minh consumer ngoài repo tìm thấy module đúng GAV. Ta tạo **một Gradle build khác** dưới thư mục `consumer/`, không đưa nó vào `include(...)` của root publisher.
+A publisher succeeding at `publish` does not prove an external consumer can resolve the module with the right GAV. We create **a separate Gradle build** under `consumer/`, without adding it to the root publisher's `include(...)`.
 
 ### 8.1. `consumer/settings.gradle.kts`
 
@@ -579,9 +579,9 @@ application {
 }
 ```
 
-**Quan trọng:** `mavenContent { releasesOnly()/snapshotsOnly() }` là bộ lọc **trên consumer repository resolution**, không phải luật chặn publisher upload nhầm. Bộ lọc nói cho Gradle biết đích nào có loại version nào; nó **không cấp quyền**, **không kiểm tra server release immutability**, và không làm `publishing.repositories` tự chọn đích.
+**Important:** `mavenContent { releasesOnly()/snapshotsOnly() }` is a filter **on consumer repository resolution**, not a rule blocking the publisher from uploading to the wrong place. The filter tells Gradle which target holds which kind of version; it **does not grant permissions**, **does not enforce server release immutability**, and does not make `publishing.repositories` choose a target.
 
-Các relative paths trong file trên tính từ **`consumer/` project directory**. Nó truy cập hai file repositories do lab publisher tạo trước đó. Với repository doanh nghiệp, phải thay bằng HTTPS URLs do tổ chức phê duyệt và cấu hình read credentials riêng (thường ít quyền hơn credentials publish).
+The relative paths in the file above are relative to the **`consumer/` project directory**. They access the two file repositories created earlier by the lab publisher. For enterprise repositories, replace them with organization-approved HTTPS URLs and configure separate read credentials (typically with fewer privileges than publish credentials).
 
 ### 8.3. `consumer/src/main/java/demo/consumer/Client.java`
 
@@ -600,9 +600,9 @@ public final class Client {
 }
 ```
 
-### 8.4. Chạy consumer trên snapshot
+### 8.4. Running the consumer on the snapshot
 
-Từ root `publishing-lab/`, sau khi đã publish snapshot:
+From root `publishing-lab/`, after publishing the snapshot:
 
 ```bash
 ./gradlew -p consumer clean run
@@ -614,31 +614,31 @@ PowerShell:
 .\gradlew.bat -p consumer clean run
 ```
 
-Stdout của `Client.main`:
+Stdout of `Client.main`:
 
 ```text
 Hello from published library
 ```
 
-Nếu bạn đã chạy chỉ phiên bản release mà chưa publish snapshot, consumer sẽ fail ở `1.0.0-SNAPSHOT` — đó là tình huống đúng vì dependency chưa tồn tại ở snapshots repository.
+If you only ran the release version without publishing the snapshot first, the consumer will fail on `1.0.0-SNAPSHOT` — which is expected because the dependency does not yet exist in the snapshots repository.
 
-### 8.5. Chuyển sang release
+### 8.5. Switching to the release
 
-Trong **consumer/build.gradle.kts**, thay dòng dependency bằng:
+In **`consumer/build.gradle.kts`**, replace the dependency line with:
 
 ```kotlin
 implementation("com.example.training:greeting-api:1.0.0")
 ```
 
-Sau đó:
+Then:
 
 ```bash
 ./gradlew -p consumer clean run
 ```
 
-Consumer sẽ tìm `1.0.0` ở releases repo, dự kiến in cùng stdout nếu source API không đổi. Việc stdout giống nhau **không** có nghĩa two publications giống hệt bytes; muốn xác định dùng POM, selected dependency report và SHA-256.
+The consumer will find `1.0.0` in the releases repo and is expected to print the same stdout if the source API has not changed. Identical stdout does **not** mean the two publications have identical bytes; verify using the POM, selected dependency report, and SHA-256.
 
-Kiểm tra graph:
+Inspect the graph:
 
 ```bash
 ./gradlew -p consumer dependencies --configuration runtimeClasspath
@@ -646,29 +646,29 @@ Kiểm tra graph:
     --configuration runtimeClasspath
 ```
 
-PowerShell có thể viết lệnh cuối trên **một dòng**; dấu `\` nối dòng trong Bash không dùng nguyên xi trong PowerShell.
+PowerShell can write the last command on **one line**; Bash's `\` line continuation does not work identically in PowerShell.
 
-## 9. Chuyển từ local file repositories sang remote HTTP(S)
+## 9. Moving from local file repositories to remote HTTP(S)
 
-Code publisher phần 5 **đã hỗ trợ** `-PpublishTarget=remote`. Khi chọn remote, URL được đọc từ một trong hai Gradle properties:
+The publisher code in section 5 **already supports** `-PpublishTarget=remote`. When remote is selected, the URL is read from one of two Gradle properties:
 
-| Loại version | Property URL phải có | Repository name | Credentials mà Gradle tra |
+| Version type | Required URL property | Repository name | Credentials looked up by Gradle |
 | --- | --- | --- | --- |
 | `-SNAPSHOT` | `snapshotRepoUrl` | `snapshots` | `snapshotsUsername` / `snapshotsPassword` |
-| Không có `-SNAPSHOT` | `releaseRepoUrl` | `releases` | `releasesUsername` / `releasesPassword` |
+| Without `-SNAPSHOT` | `releaseRepoUrl` | `releases` | `releasesUsername` / `releasesPassword` |
 
-**Không khai báo cùng credentials cho cả hai kho.** Mỗi đích nên có service account/token riêng với quyền nhỏ nhất, đặc biệt release upload cần được hạn chế hơn snapshots.
+**Do not use the same credentials for both repositories.** Each destination should have a separate service account/token with least privilege, and release uploads in particular must be more strictly restricted than snapshots.
 
-Một ví dụ **chỉ về URL**, dùng domain tài liệu không tồn tại:
+A **URL-only** example using a non-existent documentation domain:
 
 ```properties
 snapshotRepoUrl=https://repo.example.invalid/repository/maven-snapshots/
 releaseRepoUrl=https://repo.example.invalid/repository/maven-releases/
 ```
 
-Bạn có thể đặt **hai URL không bí mật** trong project `gradle.properties` nếu tổ chức cho phép, sau khi thay bằng URL thật. Không đặt username/password vào cùng file được commit. Domain `example.invalid` là nơi điền thông tin trong ví dụ, **không có máy chủ triển khai thực tế**.
+You can put **those two non-secret URLs** in the project's `gradle.properties` if allowed by your organization, after replacing them with real URLs. Never put usernames/passwords in a committed file. The `example.invalid` domain is a placeholder for documentation and **has no live server**.
 
-### 9.1. Lệnh xuất bản remote chỉ khi đã có endpoint và credentials thật
+### 9.1. Remote publish commands only when real endpoints and credentials exist
 
 Snapshot:
 
@@ -690,25 +690,25 @@ Release:
     -PartifactVersion=1.4.0
 ```
 
-**Các lệnh trên là mẫu production chỉ sau khi đã cấp quyền và cấu hình môi trường.** Với `example.invalid`, chúng không thể upload thành công. `check publish` có ý nghĩa chạy cả hai lifecycle tasks **trong cùng invocation**, nhưng task ordering trong graph không nên được suy thành release gate nghiêm ngặt chỉ từ thứ tự tên lệnh. Pipeline nên tách **job/stage kiểm thử pass trước, stage publish sau**; hoặc định nghĩa explicit task dependency/gating có kiểm chứng.
+**These commands are production patterns only after permissions and environment setup are complete.** With `example.invalid`, they cannot upload successfully. `check publish` runs both lifecycle tasks **in the same invocation**, yet task ordering in the graph should not be treated as a strict release gate merely from command-line argument order. Pipelines should separate **a passing test job/stage first, followed by a publish stage**, or define verified explicit task dependencies/gates.
 
-Khi dùng PowerShell, chạy mỗi Gradle command trên một dòng không có Bash `\`; đặt Gradle flags sau task cũng được.
+When using PowerShell, run each Gradle command on a single line without Bash `\`; placing Gradle flags after the tasks is also valid.
 
-### 9.2. Chuyện gì xảy ra nếu thiếu URL?
+### 9.2. What happens if the URL is missing?
 
-Vì script dùng:
+Because the script uses:
 
 ```kotlin
 providers.gradleProperty(urlProperty).get()
 ```
 
-nên khi `publishTarget=remote` mà thiếu `snapshotRepoUrl` hoặc `releaseRepoUrl`, build **fail sớm trong configuration**. Đó là cơ chế **fail closed** được chủ đích; đừng dùng fallback remote URL đoán bừa hoặc tự trỏ vào public repository nào khác.
+when `publishTarget=remote` is set without `snapshotRepoUrl` or `releaseRepoUrl`, the build **fails early during configuration**. This is an intentional **fail-closed** mechanism; never fall back to a guessed remote URL or default to a public repository.
 
-Ở chế độ local, script không cần hai URL này, không cần username/password và vẫn publish được trong sandbox. Với release thật, có thể thêm policy kiểm tra hostname/allowed path để tránh bị hướng sang máy chủ ngoài tổ chức, ngoài việc kiểm scheme `https`.
+In `local` mode, the script does not need either URL, requires no username/password, and still publishes in the sandbox. For real releases, you can also add policy checks on allowed hostnames/paths in addition to enforcing the `https` scheme, preventing redirection to servers outside the organization.
 
-## 10. Credentials: lấy từ đâu mà không ghi vào source?
+## 10. Credentials: where to obtain them without writing them into source
 
-Trong build script:
+In the build script:
 
 ```kotlin
 maven {
@@ -717,29 +717,29 @@ maven {
 }
 ```
 
-Nếu repository name là `snapshots`, Gradle tự tìm **Gradle properties**:
+When the repository name is `snapshots`, Gradle automatically looks up the **Gradle properties**:
 
 - `snapshotsUsername`
 - `snapshotsPassword`
 
-Nếu repository name là `releases`:
+When the repository name is `releases`:
 
 - `releasesUsername`
 - `releasesPassword`
 
-Đó là cơ chế `credentials(PasswordCredentials::class)` và lookup tự động của Gradle. **Tên phải khớp chính xác về chữ hoa/chữ thường**; `snapshotUsername` (thiếu `s`) không giống `snapshotsUsername`. Với demo, credentials chỉ được cấu hình khi `publishTarget == "remote"`.
+This relies on Gradle's `credentials(PasswordCredentials::class)` mechanism and automatic property lookup. **Names must match exact case**; `snapshotUsername` (missing `s`) is not the same as `snapshotsUsername`. In the demo, credentials are configured only when `publishTarget == "remote"`.
 
-### 10.1. Các nguồn Gradle property thường dùng
+### 10.1. Common Gradle property sources
 
-Gradle có thể đọc project properties qua:
+Gradle can read project properties from:
 
-- User-home `~/.gradle/gradle.properties` (**không** commit vào project).
-- Project `gradle.properties` (chỉ đặt giá trị không bí mật, trừ khi repository private/ignored có policy đặc biệt).
-- CLI `-Pkey=value` (không khuyến nghị cho secrets vì có thể lộ trong process list, shell history, CI logs).
-- Environment variables có prefix `ORG_GRADLE_PROJECT_`.
-- Các cơ chế Gradle property được CI/IDE cấu hình theo phiên bản/platform.
+- User-home `~/.gradle/gradle.properties` (**never** commit to the project).
+- Project `gradle.properties` (place only non-secret values, unless a private/ignored repo has special policies).
+- CLI `-Pkey=value` (not recommended for secrets as it can leak in process lists, shell history, and CI logs).
+- Environment variables prefixed with `ORG_GRADLE_PROJECT_`.
+- Platform/CI-configured Gradle property mechanisms depending on version/platform.
 
-Ví dụ tên environment variables tương ứng:
+Example corresponding environment variable names:
 
 ```text
 ORG_GRADLE_PROJECT_snapshotsUsername
@@ -748,11 +748,11 @@ ORG_GRADLE_PROJECT_releasesUsername
 ORG_GRADLE_PROJECT_releasesPassword
 ```
 
-Đây là **tên biến**, không phải secret values. Tổ chức cần dùng secret manager/CI secrets để tiêm giá trị vào environment khi **đúng publish job** chạy.
+These are **variable names**, not secret values. Organizations should use a secret manager/CI secrets to inject values into the environment only when **the appropriate publish job** runs.
 
-### 10.2. Shell pattern với secrets đã có sẵn trong CI
+### 10.2. Shell pattern with secrets already provided in CI
 
-Ví dụ Bash trong một job mà secret manager **đã** đặt sẵn hai biến `CI_SNAPSHOT_USER` và `CI_SNAPSHOT_TOKEN`:
+Bash example in a job where a secret manager **already** provides `CI_SNAPSHOT_USER` and `CI_SNAPSHOT_TOKEN`:
 
 ```bash
 export ORG_GRADLE_PROJECT_snapshotsUsername="$CI_SNAPSHOT_USER"
@@ -762,13 +762,13 @@ export ORG_GRADLE_PROJECT_snapshotsPassword="$CI_SNAPSHOT_TOKEN"
   -PartifactVersion=1.4.0-SNAPSHOT
 ```
 
-Không đưa giá trị token trực tiếp vào script, không bật `set -x` trên đoạn có secrets và không `echo` env variables. Job release nên dùng **hai secret variables khác** ánh xạ vào `ORG_GRADLE_PROJECT_releasesUsername` và `ORG_GRADLE_PROJECT_releasesPassword`, không reuse snapshot credentials.
+Do not hardcode token values in the script, do not enable `set -x` over sections handling secrets, and do not `echo` env variables. The release job should use **two distinct secret variables** mapped to `ORG_GRADLE_PROJECT_releasesUsername` and `ORG_GRADLE_PROJECT_releasesPassword`, never reusing snapshot credentials.
 
-**Không mặc định mỗi server dùng username/password người dùng thật.** Nhiều Nexus/Artifactory deployments hỗ trợ scoped tokens; có thể dùng username robot + token làm password. GitHub Packages có cơ chế token/permissions riêng. Chỉ dùng scheme server yêu cầu.
+**Do not assume every server uses a real human username/password.** Many Nexus/Artifactory deployments support scoped tokens; you can use a robot username + token as the password. GitHub Packages has its own token/permissions model. Use only the scheme required by the server.
 
-### 10.3. Tại sao không dùng `System.getenv("PASSWORD")!!` trực tiếp?
+### 10.3. Why not use `System.getenv("PASSWORD")!!` directly?
 
-Mẫu anti-pattern:
+Anti-pattern sample:
 
 ```kotlin
 credentials {
@@ -777,27 +777,27 @@ credentials {
 }
 ```
 
-Đây là **mẫu sai để nhận diện**, không chứa một secret thật. Cách này để lộ thông tin, không tái sử dụng được trên CI và khó rotate.
+This is a **deliberate bad pattern for recognition**, containing no real secret. It exposes secrets, is non-reusable in CI, and is hard to rotate.
 
-Cũng tránh ép:
+Also avoid forcing:
 
 ```kotlin
 val token = System.getenv("REPO_PASSWORD")!!
 ```
 
-ở top-level cho **mọi invocation**: ngay cả `help`, `tasks` hay `test` đều có thể fail nếu developer không có token. Dùng `PasswordCredentials::class` để Gradle chỉ yêu cầu credentials khi repository thật sự được dùng bởi một task cần authentication; cơ chế này được tài liệu Gradle nêu rõ.
+at the top level for **every invocation**: even `help`, `tasks`, or `test` would fail if a developer lacks the token. Use `PasswordCredentials::class` so Gradle only requires credentials when a task actually uses the repository needing authentication; this mechanism is documented in the Gradle manual.
 
-**Giới hạn:** nếu script vẫn gọi `providers.gradleProperty("releaseRepoUrl").get()` lúc configuration, nó có thể yêu cầu URL dù chưa publish. Đó là vấn đề riêng của endpoint config, không phải cơ chế trì hoãn credential requirement.
+**Caveat:** if the script still calls `providers.gradleProperty("releaseRepoUrl").get()` at configuration time, it can require the URL even when not publishing. That is a separate endpoint configuration concern, not the lazy credential lookup mechanism.
 
-### 10.4. HTTP Basic và HTTP header token
+### 10.4. HTTP Basic vs. HTTP header token
 
-`PasswordCredentials` phù hợp nhiều Maven repository servers, nhưng một số host yêu cầu header token hoặc scheme khác. Gradle có:
+`PasswordCredentials` suits many Maven repository servers, while some hosts require a header token or another scheme. Gradle offers:
 
 - `PasswordCredentials`: user/password.
-- `HttpHeaderCredentials`: tên/value header, ví dụ bearer token theo server.
-- `AwsCredentials`: access/secret/session token cho S3-compatible repository path theo API.
+- `HttpHeaderCredentials`: header name/value, such as a bearer token depending on the server.
+- `AwsCredentials`: access/secret/session tokens for S3-compatible repository paths per API.
 
-Ví dụ **mẫu cơ chế** để dùng header auth, **không dán thêm vào publisher demo đồng thời với PasswordCredentials**:
+**Mechanism example** for header auth—**do not paste alongside `PasswordCredentials` in the demo publisher**:
 
 ```kotlin
 import org.gradle.api.credentials.HttpHeaderCredentials
@@ -817,27 +817,27 @@ publishing {
 }
 ```
 
-Nếu dùng `privateHeaderRepo`, Gradle có thể tra `privateHeaderRepoAuthHeaderName` và `privateHeaderRepoAuthHeaderValue`. Header name/value phải theo tài liệu host; **đừng giả định mọi server chấp nhận `Authorization: Bearer ...` hoặc cùng tên header**. Đây là **phương án thay thế** cần publication và URL thật, không phải toàn bộ runnable build.
+With `privateHeaderRepo`, Gradle looks up `privateHeaderRepoAuthHeaderName` and `privateHeaderRepoAuthHeaderValue`. Header name/value must follow the host's documentation; **do not assume every server accepts `Authorization: Bearer ...` or the same header name**. This is an **alternative pattern** requiring a real publication and URL, not a complete runnable build.
 
-### 10.5. HTTPS là nền tảng, nhưng chưa đủ
+### 10.5. HTTPS is foundational, yet not sufficient
 
-HTTPS bảo vệ transport khi certificate validation đúng; nó không chứng minh artifact được publish là an toàn. Ngoài HTTPS cần:
+HTTPS protects transport when certificate validation is correct; it does not prove the published artifact itself is safe. Beyond HTTPS, you need:
 
-- Repository host allowlist và TLS certificate chain hợp lệ.
-- Service accounts/tokens với scopes thích hợp và thời gian sống ngắn khi có thể.
-- Rights read vs deploy riêng; snapshot account không được deploy release.
-- Secret masking/log retention trong CI, không ghi token vào artifact metadata.
-- Revocation/rotation và audit logs.
-- Branch/tag protection và publish approvals.
-- Checksum/signature/provenance của release artifacts.
+- Repository host allowlist and valid TLS certificate chain.
+- Service accounts/tokens with narrow scopes and short lifetimes where possible.
+- Separate read vs. deploy rights; snapshot accounts must not deploy releases.
+- Secret masking/log retention in CI, never writing tokens into artifact metadata.
+- Revocation/rotation and audit logs.
+- Branch/tag protection and publish approvals.
+- Checksums/signatures/provenance for release artifacts.
 
-Đừng dùng `allowInsecureProtocol=true` để bypass lỗi kết nối HTTPS hoặc chứng chỉ. Nếu internal CA chưa được trust, hãy cấu hình trust store/certificate chain hợp lệ theo policy.
+Never use `allowInsecureProtocol=true` to bypass HTTPS or certificate errors. If an internal CA is untrusted, configure a valid trust store/certificate chain according to policy.
 
-## 11. Tách quyền snapshot/release trong CI
+## 11. Separating snapshot and release permissions in CI
 
 ### 11.1. Snapshot pipeline
 
-Một snapshot pipeline có thể chạy trên nhánh phát triển được cho phép:
+A snapshot pipeline may run on authorized development branches:
 
 ```text
 Feature/main commit
@@ -846,51 +846,51 @@ Feature/main commit
        |
  Build/test/quality checks
        |
- Security/dependency checks theo policy
+ Security/dependency checks per policy
        |
- Tính version -SNAPSHOT được cho phép
+ Compute allowed -SNAPSHOT version
        |
- Chọn snapshot URL và snapshot service account
+ Select snapshot URL and snapshot service account
        |
- publish (chỉ 1 selected repository)
+ publish (only 1 selected repository)
        |
- Check artifact/POM/metadata + lưu build trace
+ Verify artifact/POM/metadata + save build trace
 ```
 
-Không nên cấp release credentials cho job feature branch vì credential theft có thể xảy ra qua script/plugin/dependency độc hại trong build.
+Do not grant release credentials to feature branch jobs, as credential theft can occur via malicious scripts, plugins, or dependencies during a build.
 
 ### 11.2. Release pipeline
 
-Release nên là một job/stage riêng:
+Releases should be a separate job/stage:
 
 ```text
 Protected tag v1.4.0 + approval
        |
- Checkout đúng commit/tag, clean workspace
+ Checkout exact commit/tag, clean workspace
        |
  Verify Wrapper/JDK/dependencies
        |
  Full tests, quality, security/license checks
        |
- Kiểm version không chứa -SNAPSHOT
+ Verify version does not contain -SNAPSHOT
        |
- Chọn releases endpoint + release-only credentials
+ Select releases endpoint + release-only credentials
        |
- Ký artifacts và xuất provenance theo policy
+ Sign artifacts and emit provenance per policy
        |
- publish / stage / promote theo repository manager
+ publish / stage / promote per repository manager
        |
  Verify published GAV, POM, checksum, signature
        |
- Ghi release audit trail
+ Record release audit trail
 ```
 
-**Không có tính năng nào trong `maven-publish` tự xác nhận Git tag là hợp lệ**. Đó là trách nhiệm của CI/release policy.
+**Nothing in `maven-publish` automatically validates that a Git tag is legitimate.** That is the responsibility of CI and release policy.
 
-### 11.3. Một ví dụ khung CI (minh họa)
+### 11.3. An illustrative CI skeleton
 
 ```yaml
-# Stage snapshot: chỉ chạy ở branch được phép.
+# Snapshot stage: runs only on permitted branches.
 steps:
   - name: Verify and test
     run: ./gradlew clean check
@@ -904,50 +904,50 @@ steps:
         -PartifactVersion=1.4.0-SNAPSHOT
 ```
 
-**Đây là snippet dùng cú pháp GitHub Actions secrets, chưa phải workflow hoàn chỉnh**: cần trigger, permissions, branch restriction, checkout, setup JDK, Wrapper integrity, caches, approved URLs và secret definitions của tổ chức. Không copy nguyên vào CI rồi cho rằng release đã được bảo vệ.
+**This snippet uses GitHub Actions secrets syntax and is not a complete workflow**: it needs triggers, permissions, branch restrictions, checkout, JDK setup, Wrapper integrity, caches, approved URLs, and organizational secret definitions. Do not copy it verbatim into CI and assume releases are protected.
 
-Ví dụ release stage tương tự nhưng dùng `releasesUsername`/`releasesPassword` và stable version từ protected tag. Chỉ job release mới có quyền đọc hai release secrets. Dùng account snapshot để deploy release là vi phạm nguyên tắc least privilege.
+A release stage looks similar but uses `releasesUsername`/`releasesPassword` and a stable version from a protected tag. Only the release job should have access to those two release secrets. Using a snapshot account to deploy releases violates the principle of least privilege.
 
-### 11.4. Vì sao release nên tách job chứ không chỉ đổi version?
+### 11.4. Why should releases be a separate job rather than just changing the version?
 
-Mặc dù script đã route bằng `-SNAPSHOT`, chính sách release có nhiều bước **khác snapshot**:
+Even though the script routes via `-SNAPSHOT`, release policy differs from snapshots in many steps:
 
-- Release artifacts phải immutable, cần ký/checksum và retention phù hợp.
-- Build từ đúng protected tag; không nhận version tùy ý của untrusted pull request.
-- Cần POM license/SCM/developer metadata nếu repository yêu cầu.
-- Có quyền deploy/stage/release khác snapshot.
-- Có thể cần xác minh artifacts chính là những bytes đã test.
-- Có rollback hoặc deprecate release, không âm thầm overwrite version đã phát hành.
+- Release artifacts must be immutable and require appropriate signing/checksums and retention.
+- Built from an exact protected tag; never accept arbitrary versions from untrusted pull requests.
+- Requires POM license/SCM/developer metadata if demanded by the repository.
+- Has different deploy/stage/release permissions from snapshots.
+- May require verifying the artifacts are the exact tested bytes.
+- Needs rollback or deprecation procedures instead of silently overwriting a published version.
 
-**Tách repository là một lớp kiểm soát kỹ thuật, không thay release governance.**
+**Repository separation is a technical control, not a substitute for release governance.**
 
-## 12. Tác vụ publish cụ thể và bẫy aggregate `publish`
+## 12. Specific publish tasks and the aggregate `publish` trap
 
-### 12.1. Task name từ publication và repository name
+### 12.1. Task names from publication and repository names
 
-Trong demo:
+In the demo:
 
 - Publication name: `mavenJava`.
-- Repository name snapshot: `snapshots`.
-- Repository name release: `releases`.
+- Snapshot repository name: `snapshots`.
+- Release repository name: `releases`.
 
-Với snapshot, Gradle tạo:
+For a snapshot, Gradle creates:
 
 ```text
 publishMavenJavaPublicationToSnapshotsRepository
 ```
 
-Với release:
+For a release:
 
 ```text
 publishMavenJavaPublicationToReleasesRepository
 ```
 
-Trong mỗi build invocation, chỉ một trong hai được tạo vì `destinationName` phụ thuộc version. Dùng `./gradlew tasks --all` để xác nhận chính xác. Lệnh `./gradlew publish` sẽ chạy những publication-to-repository tasks hiện có trong invocation đó.
+In each build invocation, only one of the two is created because `destinationName` depends on the version. Run `./gradlew tasks --all` to confirm accurately. `./gradlew publish` runs whichever publication-to-repository tasks exist in that invocation.
 
-### 12.2. Nếu một build buộc có hai repositories đồng thời
+### 12.2. If a build must declare both repositories simultaneously
 
-Gradle hỗ trợ `PublishToMavenRepository.onlyIf(...)`. Ví dụ **chỉ minh họa predicate**:
+Gradle supports `PublishToMavenRepository.onlyIf(...)`. **Predicate illustration only**:
 
 ```kotlin
 import org.gradle.api.publish.maven.tasks.PublishToMavenRepository
@@ -961,25 +961,25 @@ tasks.withType<PublishToMavenRepository>().configureEach {
 }
 ```
 
-**Đoạn này không thay thế cấu hình hai repository URLs**, và không chứng minh credentials sẽ chỉ được yêu cầu ở repository task được skip trong mọi Gradle/plugin version. Nếu bạn dùng aggregate `publish` và cả hai repos có credentials, Gradle có thể kiểm credential requirements từ task graph trước execution. Vì vậy **một selected repo per invocation** là cách đơn giản hơn khi mục tiêu là tránh sai đích và chỉ cần một bộ credentials.
+**This does not replace configuring the two repository URLs**, nor does it guarantee credentials will be demanded only for the unskipped repository task across all Gradle/plugin versions. If you run aggregate `publish` and both repos configure credentials, Gradle may evaluate credential requirements from the task graph before execution. Thus **one selected repo per invocation** is simpler when the goal is avoiding wrong destinations and needing only one credential set.
 
-Dù có `onlyIf`, repository manager vẫn cần reject snapshot ở releases repository và reject release ở snapshots repository. Đừng coi client-side task predicate là một security boundary.
+Even with `onlyIf`, the repository manager must still reject snapshots in the releases repository and reject releases in the snapshots repository. Do not treat a client-side task predicate as a security boundary.
 
-### 12.3. `publishToMavenLocal` không phải bước deployment
+### 12.3. `publishToMavenLocal` is not a deployment step
 
-`./gradlew publishToMavenLocal` xuất bản vào local Maven repository, thường `~/.m2/repository`. Nó:
+`./gradlew publishToMavenLocal` publishes to the local Maven repository, usually `~/.m2/repository`. It:
 
-- Không sử dụng `publishing.repositories` remote target để upload.
-- Không đòi remote deployment credentials.
-- Không kiểm tra network, TLS, HTTP authentication và quyền write.
-- Không thay pipeline snapshot/release.
-- Có thể ghi đè module local và gây khác biệt khi consumer ưu tiên `mavenLocal()`.
+- Does not use `publishing.repositories` remote targets for upload.
+- Does not require remote deployment credentials.
+- Does not test network, TLS, HTTP authentication, or write permissions.
+- Does not replace the snapshot/release pipeline.
+- Can overwrite local modules and cause discrepancies when consumers prioritize `mavenLocal()`.
 
-Trong bài demo, **nên dùng selected file-based repository qua `publish`** để xác minh routing snapshot/release, hơn là dùng `publishToMavenLocal` rồi nghĩ đã kiểm remote repository selection.
+In the demo, **use the selected file-based repository via `publish`** to verify snapshot/release routing, rather than running `publishToMavenLocal` and assuming remote repository selection was tested.
 
-## 13. Consumer repository filter và supply chain
+## 13. Consumer repository filters and the supply chain
 
-Một hệ thống khác tải dependency của bạn cần **cấu hình tiêu thụ**:
+Another system downloading your dependency needs **consumption configuration**:
 
 ```kotlin
 repositories {
@@ -999,23 +999,23 @@ repositories {
 }
 ```
 
-Đây là **consumer-side model**, dùng URLs ví dụ không có thật. Chức năng:
+This is a **consumer-side model** using non-existent example URLs. Functionality:
 
-- Khi cần release, Gradle ưu tiên repository được phép chứa release.
-- Khi cần snapshot, Gradle xem repository khai báo `snapshotsOnly()`.
-- Giảm truy vấn nhầm repository, tăng tính rõ ràng và có thể giảm rò rỉ thông tin dependency.
-- Không tự định nghĩa credentials cho publish.
-- Không bảo đảm một repository manager không lưu sai loại version nếu server policy sai.
+- When needing a release, Gradle prefers repositories allowed to contain releases.
+- When needing a snapshot, Gradle checks repositories declaring `snapshotsOnly()`.
+- Reduces querying the wrong repository, increases clarity, and can reduce dependency-name leakage.
+- Does not define publish credentials.
+- Does not prevent a repository manager from holding the wrong version type if server policy is misconfigured.
 
-Với các private group nội bộ, cân nhắc `content { includeGroup("com.example.training") }` hoặc `exclusiveContent` để tránh dependency confusion/repository shadowing. `exclusiveContent` có semantics toàn bộ repository handler và có giới hạn khi dùng trong `pluginManagement`; chỉ áp sau khi hiểu transitive dependencies và Gradle settings của tổ chức.
+For internal private groups, consider `content { includeGroup("com.example.training") }` or `exclusiveContent` to prevent dependency confusion/repository shadowing. `exclusiveContent` has whole-repository-handler semantics and limitations in `pluginManagement`; apply it only after understanding transitive dependencies and organizational Gradle settings.
 
-**Cẩn thận với repo order:** Gradle có thể chọn module từ repository đầu tiên có metadata phù hợp; không nên để Maven Central hoặc mavenLocal shadow private group một cách ngẫu nhiên. Dùng content filters và quản lý namespace theo policy.
+**Watch repository ordering:** Gradle can select a module from the first repository with matching metadata; do not let Maven Central or `mavenLocal` shadow a private group accidentally. Use content filters and govern namespaces by policy.
 
-### 13.1. Tại sao snapshot consumer có thể không thấy bytes mới ngay?
+### 13.1. Why might a snapshot consumer not see new bytes immediately?
 
-Snapshot logical version thay đổi theo thời gian; Gradle có cơ chế cache cho **changing modules**/metadata. Cùng `1.4.0-SNAPSHOT` có thể được publish lại nhưng consumer vẫn dùng cached resolution trong một khoảng thời gian tùy chính sách. Điều đó không có nghĩa publisher đã đẩy sai URL.
+A logical snapshot version changes over time; Gradle caches **changing modules**/metadata. The same `1.4.0-SNAPSHOT` can be republished while a consumer still uses cached resolution for a policy-defined interval. That does not mean the publisher pushed to the wrong URL.
 
-Khi điều tra:
+When investigating:
 
 ```bash
 ./gradlew dependencyInsight --dependency greeting-api \
@@ -1023,138 +1023,138 @@ Khi điều tra:
 ./gradlew --refresh-dependencies run
 ```
 
-`--refresh-dependencies` yêu cầu Gradle kiểm tra lại resolution metadata/artifacts theo quy tắc; **không** chứng minh artifact nguồn an toàn và không buộc tải lại mọi file khi checksum/cache cho thấy không đổi. Với release reproducibility, tránh phụ thuộc snapshot mutable trong production.
+`--refresh-dependencies` asks Gradle to re-check resolution metadata/artifacts per policy; it **does not** prove the source artifact is safe and does not force re-downloading every file when checksums/caches show no change. For release reproducibility, avoid depending on mutable snapshots in production.
 
-## 14. Publishing metadata, checksum và chữ ký
+## 14. Publishing metadata, checksums, and signatures
 
-### 14.1. POM và Gradle Module Metadata
+### 14.1. POM and Gradle Module Metadata
 
-Với `MavenPublication.from(components["java"])`:
+With `MavenPublication.from(components["java"])`:
 
-- POM mang GAV, dependencies theo Java variant mapping, project information.
-- Gradle Module Metadata có thể ghi variants/attributes, API/runtime distinctions.
-- Sources/Javadoc artifacts bổ sung cần bật trong Java plugin.
-- Publication version phải nhất quán với project/Git tag/repository policy.
+- The POM carries GAV, dependencies per Java variant mapping, and project details.
+- Gradle Module Metadata can record variants/attributes and API/runtime distinctions.
+- Additional sources/Javadoc artifacts must be enabled in the Java plugin.
+- Publication version must align with project/Git tag/repository policy.
 
-Kiểm thử từ **external consumer** quan trọng vì project dependency `project(":module")` có thể resolve được trong cùng build ngay cả khi publication thiếu metadata hoặc artifact. Demo consumer ở phần 8 kiểm tra đúng repository Maven file layout.
+Testing from an **external consumer** matters because a project dependency `project(":module")` can resolve within the same build even when the publication lacks metadata or artifacts. The consumer demo in section 8 specifically tests the Maven file repository layout.
 
-Gradle tạo các tasks như `generatePomFileForMavenJavaPublication` và `generateMetadataFileForMavenJavaPublication`. Bạn có thể xem file dưới `build/publications/mavenJava/` sau khi task chạy. Đừng tự sửa generated POM bên trong `build/` rồi mong lần publish tiếp dùng nó.
+Gradle generates tasks such as `generatePomFileForMavenJavaPublication` and `generateMetadataFileForMavenJavaPublication`. You can inspect files under `build/publications/mavenJava/` after those tasks run. Never hand-edit the generated POM inside `build/` expecting the next publish to use it.
 
-### 14.2. Checksums và dependency verification
+### 14.2. Checksums and dependency verification
 
-Maven publish có thể tạo checksums như SHA-256/SHA-512; remote repository cũng có thể kiểm/ghi sidecars. Nhưng một checksum do cùng nguồn không đáng tin phát hành chưa tự xác minh publisher identity.
+Maven publish can create checksums such as SHA-256/SHA-512; remote repositories can also verify/write sidecars. Yet a checksum issued by the same untrusted source does not establish publisher identity.
 
-Ở consumer, Gradle **Dependency Verification** dùng `gradle/verification-metadata.xml` và checksum/PGP fingerprints được review để kiểm soát bytes đã chấp thuận. Nó khác cơ chế publish URL routing và khác **dependency locking** (pin selected versions). Khi release cần provenance mạnh, thêm signing/attestation theo security policy.
+On the consumer side, Gradle **Dependency Verification** uses `gradle/verification-metadata.xml` and reviewed checksums/PGP fingerprints to control accepted bytes. This differs from publish URL routing and from **dependency locking** (pinning selected versions). When releases need strong provenance, add signing/attestation per security policy.
 
-### 14.3. Signing cho release
+### 14.3. Signing releases
 
-Gradle có core `signing` plugin; ví dụ một publishing build có thể sign `publishing.publications["mavenJava"]` với private key được cấp từ secret manager. **Không commit PGP private keys hoặc passphrase** và không sao chép khóa từ máy cá nhân vào CI logs.
+Gradle provides the core `signing` plugin; for example, a publishing build can sign `publishing.publications["mavenJava"]` with a private key supplied from a secret manager. **Never commit PGP private keys or passphrases**, and never copy personal keys into CI logs.
 
-Có thể có release policy:
+A release policy may define:
 
-- Snapshot: signing optional/hoặc mandatory tùy tổ chức.
-- Release: signing mandatory, public key fingerprint được công bố/xác minh.
-- Snapshot/release đều dùng HTTPS và controlled credentials.
-- Artifact repository có immutable release policy và checksums validation.
-- CI lưu source commit, build provenance, JDK/Wrapper/plugin versions.
+- Snapshot: signing optional or mandatory per organization.
+- Release: signing mandatory, public key fingerprint published/verified.
+- Both snapshot/release use HTTPS and controlled credentials.
+- Artifact repository enforces immutable release policy and checksum validation.
+- CI records source commit, build provenance, and JDK/Wrapper/plugin versions.
 
-Maven Central có release/deployment workflow riêng, và theo tài liệu Gradle hiện hành không dùng legacy Maven Deploy Plugin/OSSRH endpoint cũ. **Đừng giả định chỉ thêm `maven-publish` với URL Maven Central là có thể xuất bản trực tiếp vào Maven Central hiện đại.** Bài demo nhắm generic Maven-compatible repositories như Nexus/Artifactory, không thay thế quy trình portal chuyên dụng.
+Maven Central has its own release/deployment workflow, and per current Gradle documentation does not use the legacy Maven Deploy Plugin/old OSSRH endpoint. **Do not assume simply adding `maven-publish` with a Maven Central URL can publish directly to modern Maven Central.** The demo targets generic Maven-compatible repositories like Nexus/Artifactory and does not replace a dedicated portal workflow.
 
-## 15. Lỗi thường gặp và cách phân biệt
+## 15. Common errors and how to distinguish them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Snapshot xuất hiện ở releases repo | Version routing sai hoặc khai báo cả hai repository rồi gọi aggregate `publish` | Kiểm `-SNAPSHOT`, URL, task graph; cấu hình một selected repo và server policy |
-| Release xuất hiện ở snapshots repo | Dùng default `artifactVersion=...-SNAPSHOT` khi định release | Truyền stable version từ protected tag, kiểm `showPublishPlan` |
-| `1.4.0-rc1` vào releases | Quy tắc chỉ xét `-SNAPSHOT` | Xây chính sách staging/RC riêng nếu cần, không coi là lỗi Gradle |
-| `401 Unauthorized` | Thiếu/sai username/token hoặc auth scheme | Kiểm repo name → property names, token validity, server challenge |
-| `403 Forbidden` | Account đăng nhập được nhưng thiếu quyền deploy/overwrite | Kiểm role/scope, release immutability, project policy |
-| `404 Not Found` khi upload | URL sai, repository path chưa tồn tại, reverse proxy hoặc server che quyền | Xác minh endpoint với admin; không disable TLS |
-| `Could not get property snapshotRepoUrl` | Chưa cấp URL remote cho snapshot | Cấp Gradle property đúng tên, URL HTTPS |
-| Gradle báo missing `snapshotsUsername` | Đặt nhầm `snapshotUsername` hoặc secret chưa injection | Dùng `ORG_GRADLE_PROJECT_snapshotsUsername`/`snapshotsPassword` |
-| Có username/password nhưng request fail | Server cần bearer/header auth hoặc token chưa đủ scope | Đọc docs host, dùng `HttpHeaderCredentials` khi đúng |
-| `publish` chạy hai remote tasks | Hai `maven { }` được cấu hình đồng thời | Dùng một selected repo hoặc explicit task/predicate |
-| `publishToMavenLocal` pass nhưng remote fail | Local publishing không test HTTPS/auth | Chạy đúng remote task với credentials và approved URL |
-| `generatePomFile...` pass nhưng upload fail | POM generation và remote network/deploy là các giai đoạn khác | Kiểm repository permissions, network, URL, server logs |
-| `Publication ... not found` | Không tạo `MavenPublication` hoặc sai tên `mavenJava` | Xem `publishing.publications`, tasks --all |
-| `Cannot publish multiple publications with same coordinates` | GAV trùng giữa publications hoặc modules | Gán group/artifactId/version duy nhất theo policy |
-| Artifact upload nhưng POM sai | Không publish từ Java component đúng hoặc tùy chỉnh POM sai | `from(components["java"])` và consumer test |
-| Thư viện resolve nội bộ nhưng external consumer fail | Project dependency che metadata publication thiếu | Publish vào sandbox Maven file repo rồi resolve từ build độc lập |
-| New snapshot không thấy ở consumer | Cache changing modules hoặc snapshot metadata chưa cập nhật | Kiểm server metadata, `--refresh-dependencies` theo policy |
-| Release GAV đã tồn tại bị từ chối | Server immutable release policy hoạt động đúng | Tạo version mới, không overwrite release cũ |
-| Source JAR không có trong kho | Quên `withSourcesJar()` hoặc configuration publication không gồm variant | Bật Java sources JAR, kiểm metadata/artifact tree |
-| `java.lang.UnsupportedClassVersionError` khi consumer chạy | Compiler target Java mới hơn consumer runtime | Dùng Java toolchain/`--release` phù hợp, test runtime tối thiểu |
-| `Unsupported protocol HTTP` / TLS problem | URL insecure hoặc certificate trust lỗi | Sửa HTTPS/trust chain, không bật insecure fallback |
-| Build fail ngay khi chạy `help` ở remote mode | URL property `.get()` tại configuration bị thiếu | Cấp URL trước hoặc dùng local mode để xem project; credentials vẫn yêu cầu theo task |
-| CI logs lộ token | Debug logging, `-Psecret=...`, shell tracing hoặc in URL query token | Rotate token, tắt tracing, mask/review logs |
-| CI fail nhưng laptop pass | Khác Wrapper/JDK/secrets/repository endpoint/certificate | Pin environment, dùng protected CI secret injection |
-| `.demo-repo` bị xóa sau clean | Đặt file repository trong `build/` hoặc cleanup tùy chỉnh | Để lab repo ngoài `build/` và `.gitignore` |
-| Maven Central upload fail | Không dùng workflow/plugin Portal phù hợp hiện hành | Dùng publishing flow được Maven Central/Gradle docs hiện thời hỗ trợ |
-| Client `repositories { mavenContent ... }` không chặn publisher | MavenContent là resolution filter | Dùng publish routing và server-side staging/release policies |
+| Snapshot appears in releases repo | Wrong version routing or both repositories declared and aggregate `publish` ran | Check `-SNAPSHOT`, URLs, task graph; configure one selected repo + server policy |
+| Release appears in snapshots repo | Default `artifactVersion=...-SNAPSHOT` used when intending a release | Pass stable version from protected tag, check `showPublishPlan` |
+| `1.4.0-rc1` goes to releases | Rule checks only `-SNAPSHOT` | Build separate staging/RC policy if needed; not a Gradle bug |
+| `401 Unauthorized` | Missing/wrong username/token or auth scheme | Check repo name -> property names, token validity, server challenge |
+| `403 Forbidden` | Account authenticated but lacks deploy/overwrite permission | Check role/scope, release immutability, project policy |
+| `404 Not Found` on upload | Wrong URL, non-existent repo path, reverse proxy, or server masks permissions | Verify endpoint with admin; do not disable TLS |
+| `Could not get property snapshotRepoUrl` | Remote snapshot URL not supplied | Supply properly named Gradle property with HTTPS URL |
+| Gradle reports missing `snapshotsUsername` | Typo `snapshotUsername` or secret not injected | Use `ORG_GRADLE_PROJECT_snapshotsUsername`/`snapshotsPassword` |
+| Username/password present yet request fails | Server requires bearer/header auth or token lacks scope | Read host docs, use `HttpHeaderCredentials` when appropriate |
+| `publish` runs two remote tasks | Both `maven { }` configured at once | Use one selected repo or explicit task/predicate |
+| `publishToMavenLocal` passes yet remote fails | Local publishing does not test HTTPS/auth | Run proper remote task with credentials and approved URL |
+| `generatePomFile...` passes yet upload fails | POM generation and remote network/deploy are separate stages | Check repo permissions, network, URL, server logs |
+| `Publication ... not found` | `MavenPublication` not created or `mavenJava` misspelled | Inspect `publishing.publications`, `tasks --all` |
+| `Cannot publish multiple publications with same coordinates` | Duplicate GAV across publications or modules | Assign unique `group`/`artifactId`/`version` per policy |
+| Artifact uploaded yet POM wrong | Not published from Java component or wrong POM customization | Use `from(components["java"])` and consumer test |
+| Library resolves internally yet external consumer fails | Project dependency masked missing publication metadata | Publish to sandbox Maven file repo and resolve from standalone build |
+| New snapshot unseen by consumer | Changing module cache or stale snapshot metadata | Check server metadata, `--refresh-dependencies` per policy |
+| Existing release GAV rejected | Server immutable release policy working properly | Create a new version, do not overwrite old release |
+| Source JAR missing from repo | Forgot `withSourcesJar()` or publication config lacks variant | Enable Java sources JAR, inspect metadata/artifact tree |
+| `java.lang.UnsupportedClassVersionError` in consumer | Compiler target newer than consumer runtime | Use proper Java toolchain/`--release`, test minimum runtime |
+| `Unsupported protocol HTTP` / TLS error | Insecure URL or certificate trust failure | Fix HTTPS/trust chain, do not enable insecure fallback |
+| Build fails immediately on `help` in remote mode | URL property `.get()` evaluated at configuration time missing | Supply URL first or use local mode for project inspection; credentials remain task-scoped |
+| CI logs leak token | Debug logging, `-Psecret=...`, shell tracing, or printing URL query token | Rotate token, turn off tracing, mask/review logs |
+| CI fails yet laptop passes | Different Wrapper/JDK/secrets/repo endpoint/certificates | Pin environment, use protected CI secret injection |
+| `.demo-repo` deleted after `clean` | File repository placed under `build/` or custom cleanup | Keep lab repo outside `build/` and in `.gitignore` |
+| Maven Central upload fails | Not using current supported Portal workflow/plugin | Use flow supported by current Maven Central/Gradle docs |
+| Client `repositories { mavenContent ... }` doesn't block publisher | `MavenContent` is a resolution filter | Use publish routing and server-side staging/release policies |
 
-### 15.1. 401 và 403 không phải cùng lỗi
+### 15.1. 401 and 403 are not the same error
 
-**401** thường báo thiếu/không hợp lệ auth; **403** thường báo quyền không cho thao tác. Nhưng repository managers/proxies có thể trả mã khác hoặc cố tình che resources. Đừng suy nguyên nhân chỉ từ HTTP status: cần biết URI, method, user scope, repository type (hosted/proxy/group), server logs và token policy.
+**401** usually signals missing/invalid authentication; **403** usually signals insufficient permissions for the operation. However, repository managers/proxies may return different codes or intentionally mask resources. Do not guess the cause from HTTP status alone: check URI, method, user scope, repository type (hosted/proxy/group), server logs, and token policy.
 
-### 15.2. Không tự khắc phục lỗi bằng cách nới quyền release account
+### 15.2. Do not fix errors by broadening release account permissions
 
-Nếu snapshot publish fail vào release repository, đó có thể là **dấu hiệu route sai**; cấp thêm quyền để “fix” sẽ làm xấu bảo mật. Hãy kiểm `showPublishPlan`, `project.version`, `publishing.repositories`, generated task names, CI secrets và server policy trước.
+If a snapshot publish fails against the releases repository, that may be a **symptom of wrong routing**; granting extra permissions to "fix" it degrades security. Check `showPublishPlan`, `project.version`, `publishing.repositories`, generated task names, CI secrets, and server policy first.
 
-## 16. Quy trình điều tra có hệ thống
+## 16. Systematic troubleshooting procedure
 
-**Bước 1 — xác nhận version và lựa chọn kho, không in secrets:**
+**Step 1 — confirm version and repository selection without printing secrets:**
 
 ```bash
 ./gradlew showPublishPlan -PartifactVersion=1.4.0-SNAPSHOT
 ./gradlew showPublishPlan -PartifactVersion=1.4.0
 ```
 
-Kiểm `VERSION_KIND` và `REPOSITORY_NAME`.
+Check `VERSION_KIND` and `REPOSITORY_NAME`.
 
-**Bước 2 — xác nhận task graph:**
+**Step 2 — confirm the task graph:**
 
 ```bash
 ./gradlew tasks --all
 ./gradlew publish --dry-run
 ```
 
-Ở demo với một selected repository, chỉ nên có một publish-to-repository target cho mỗi publication trong invocation.
+In the demo with one selected repository, there should be only one publish-to-repository target per publication in an invocation.
 
-**Bước 3 — kiểm Java artifact, POM, metadata:**
+**Step 3 — inspect Java artifact, POM, and metadata:**
 
 ```bash
 ./gradlew clean jar generatePomFileForMavenJavaPublication
 jar tf build/libs/publishing-lab-1.0.0-SNAPSHOT.jar
 ```
 
-Lệnh `jar tf` ở đây **giả định snapshot version mặc định**. Nếu đã truyền `-PartifactVersion=1.0.0`, tên file sẽ khác. Đọc `build/publications/mavenJava/pom-default.xml` nếu task đã tạo thành công.
+The `jar tf` command here **assumes the default snapshot version**. If `-PartifactVersion=1.0.0` was passed, the filename differs. Read `build/publications/mavenJava/pom-default.xml` once the task succeeds.
 
-**Bước 4 — publish vào file-based repository trước:**
+**Step 4 — publish to the file-based repository first:**
 
 ```bash
 ./gradlew publish -PpublishTarget=local \
   -PartifactVersion=1.0.0-SNAPSHOT
 ```
 
-Kiểm thư mục snapshots và POM thật. Nếu local publish fail, khắc phục build/publication trước khi đổ lỗi HTTP authentication.
+Inspect the snapshots directory and actual POM. If local publishing fails, fix the build/publication before blaming HTTP authentication.
 
-**Bước 5 — chuyển đúng remote endpoint và quyền:**
+**Step 5 — verify the real remote endpoint and permissions:**
 
-- Kiểm URL thật là HTTPS và repository type **hosted** nhận deployments, không phải proxy-only.
-- Xác nhận snapshot/release URL tương ứng với version suffix.
-- Kiểm đúng tên credential properties và secrets injection.
-- Xác định token nào có deployment permission, scope group/path/version nào.
-- Không in token/full URL/query parameters; dùng repository manager logs hoặc redacted stacktrace.
+- Confirm the real URL is HTTPS and the repository type is **hosted** (accepting deployments), not proxy-only.
+- Confirm snapshot/release URL matches the version suffix.
+- Verify exact credential property names and secret injection.
+- Identify which token has deployment permission and which group/path/version scope it covers.
+- Never print tokens, full URLs, or query parameters; use repository manager logs or redacted stack traces.
 
-**Bước 6 — xác minh server-side policy:** release immutable, snapshots retention, authentication, allowed groups, deploy paths, audit events, no overwrite release. Việc server chặn nhầm upload nên được xem là guardrail có ích.
+**Step 6 — verify server-side policy:** immutable releases, snapshot retention, authentication, allowed groups, deploy paths, audit events, no release overwrites. A server blocking an accidental upload should be viewed as a helpful guardrail.
 
-**Bước 7 — thử external consumer:** resolve GAV từ repository thật (read-only creds), xem dependency graph và metadata, chạy smoke test trên JDK target, không chỉ kiểm task `publish` trả code 0.
+**Step 7 — test an external consumer:** resolve the GAV from the real repository (with read-only creds), inspect the dependency graph and metadata, and run a smoke test on the target JDK rather than only checking that `publish` exited with code 0.
 
-**Bước 8 — đóng bằng chứng:** ghi commit SHA, tag, Gradle Wrapper, toolchain, GAV, repository name, artifact SHA-256, result/checksums và CI job ID — nhưng **không ghi secrets**.
+**Step 8 — record evidence:** commit SHA, tag, Gradle Wrapper, toolchain, GAV, repository name, artifact SHA-256, results/checksums, and CI job ID — **never secrets**.
 
-## 17. Multi-project, convention plugin và centralized policy
+## 17. Multi-project, convention plugins, and centralized policy
 
-Trong monorepo:
+In a monorepo:
 
 ```text
 root/
@@ -1166,164 +1166,164 @@ root/
     └── ...
 ```
 
-Một số modules nên publish, một số không:
+Some modules should publish, others should not:
 
-- `:api` và `:client` là public/internal Java libraries cần Maven publications.
-- `:integration-tests` là test-only module, không nên có publication.
-- `:docs` hoặc `:tools` có thể tạo ZIPs nhưng không phải Maven component.
-- Root aggregator không nhất thiết có Java component để publish.
+- `:api` and `:client` are public/internal Java libraries needing Maven publications.
+- `:integration-tests` is a test-only module and should not have a publication.
+- `:docs` or `:tools` might build ZIPs rather than Maven components.
+- The root aggregator does not necessarily have a Java component to publish.
 
-**Đừng áp dụng `maven-publish`/credentials khắp `subprojects { ... }` rồi để mọi module có đường upload production.** Tạo convention plugin theo `company.publish-java-library`, chỉ áp vào modules thực sự được publish. Nó có thể:
+**Do not apply `maven-publish`/credentials across `subprojects { ... }` giving every module a production upload path.** Create a convention plugin like `company.publish-java-library` and apply it only to modules meant to be published. It can:
 
-1. Áp Java library/Maven publish plugins.
-2. Đặt groupId/artifactId conventions rõ ràng.
-3. Cấp metadata POM (license, SCM, developers) theo yêu cầu.
-4. Chọn snapshot/release destination từ version + policy.
-5. Tạo sources/Javadoc artifacts đúng scope.
-6. Nối signing/release verification tasks khi cần.
-7. Enforce HTTPS, endpoint allowlist và restriction không publish version `unspecified`.
-8. Không đọc secrets ở root build nếu task publish không được gọi.
+1. Apply Java library/Maven publish plugins.
+2. Enforce clear `groupId`/`artifactId` conventions.
+3. Supply POM metadata (license, SCM, developers) as required.
+4. Choose snapshot/release destination from version + policy.
+5. Produce sources/Javadoc artifacts in the right scope.
+6. Wire signing/release verification tasks when needed.
+7. Enforce HTTPS, an endpoint allowlist, and disallow publishing `unspecified` versions.
+8. Avoid reading secrets in the root build when publish tasks are not invoked.
 
-Mỗi module phải có **unique Maven coordinates**. Khi version giống nhau nhưng artifactId trùng nhau, hai modules có thể đè hoặc bị repository manager từ chối; không phải lỗi Gradle có thể “fix” bằng tăng retry count.
+Each module must have **unique Maven coordinates**. When two modules share the same version and `artifactId`, they can overwrite each other or be rejected by the repository manager; that is not a Gradle bug you can "fix" by increasing retry counts.
 
-### 17.1. Version catalog không bảo vệ release endpoints
+### 17.1. Version catalogs do not protect release endpoints
 
-`libs.versions.toml` giúp pin dependency/plugin versions, nhưng **không tự chọn publication destination hoặc cấp credentials**. `settings.pluginManagement.repositories` là nguồn tải build plugins, còn Maven publish destination vẫn nằm trong `publishing.repositories`. Phân tách hai chức năng này để secrets không vô tình bị đưa vào plugin repository resolution.
+`libs.versions.toml` pins dependency/plugin versions, but **does not choose publication destinations or supply credentials**. `settings.pluginManagement.repositories` is where build plugins are downloaded, whereas Maven publish destinations remain in `publishing.repositories`. Keep these two separate so secrets are never accidentally sent to plugin repository resolution.
 
-### 17.2. Phân biệt deploy modules và deploy Gradle plugins
+### 17.2. Distinguishing module deployment from Gradle plugin deployment
 
-Nếu xuất bản Gradle plugin lên **Gradle Plugin Portal**, cơ chế `com.gradle.plugin-publish` có policies/credentials khác generic Maven repository. Bài này dạy **Maven-compatible module publication**; không lấy snapshot routing của Nexus rồi copy sang Plugin Portal. Khi publish plugin vào internal Maven repository qua marker/implementation artifacts, cần bảo đảm đủ publications và metadata plugin theo `java-gradle-plugin`/Gradle docs.
+If publishing a Gradle plugin to the **Gradle Plugin Portal**, `com.gradle.plugin-publish` has different policies and credentials from a generic Maven repository. This lesson teaches **Maven-compatible module publication**; do not copy Nexus snapshot routing directly to Plugin Portal. When publishing a plugin to an internal Maven repository via marker/implementation artifacts, ensure all publications and plugin metadata satisfy `java-gradle-plugin`/Gradle docs.
 
-## 18. Bảo vệ quy trình publish: từ demo tới production
+## 18. Protecting the publishing pipeline: from demo to production
 
-### 18.1. Release phải bất biến
+### 18.1. Releases must be immutable
 
-Một release version `1.4.0` nên được publish **một lần**. Nếu phát hiện bug sau release, tạo `1.4.1` hoặc deprecate/revoke qua quy trình chính thức. Không overwrite `1.4.0` bởi vì:
+A release version `1.4.0` should be published **once**. If a bug is discovered after release, create `1.4.1` or deprecate/revoke via formal process. Never overwrite `1.4.0` because:
 
-- Consumer caches có thể giữ phiên bản bytes cũ.
-- Dependency verification đã pin checksum sẽ phát hiện thay đổi.
-- Software bill of materials/attestations và chữ ký mất ý nghĩa nếu bytes đổi.
-- Downstream builds dùng cùng version nhưng ra kết quả khác nhau.
-- Audit trail không còn gắn chắc artifact với source commit.
+- Consumer caches may retain the old bytes.
+- Dependency verification pinning checksums will detect the alteration.
+- Software bills of materials/attestations and signatures lose meaning if bytes change.
+- Downstream builds using the same version produce different results.
+- The audit trail can no longer reliably tie the artifact to a source commit.
 
-**Server-side immutability** quan trọng hơn client-side `onlyIf` bởi credential bị lộ hoặc người dùng công cụ khác vẫn có thể gửi HTTP request.
+**Server-side immutability** matters more than client-side `onlyIf`, because leaked credentials or another HTTP client could still send requests.
 
-### 18.2. Snapshots cũng cần accountability
+### 18.2. Snapshots also need accountability
 
-Snapshot mutable không đồng nghĩa vô hạn và vô trách nhiệm:
+Mutable snapshots do not mean unlimited or unaccountable:
 
-- CI log commit/branch/build ID đã sinh artifact.
-- Chỉ job được phép mới publish; không dùng deploy account của release.
-- Có retention và cleanup rõ.
-- Có version/tag đủ mô tả branch khi nhiều branches song song.
-- Consumer snapshot có caching policy thích hợp; tránh pin mutable snapshot cho production.
-- Các dependencies nội bộ không vô tình được shadow bởi external repository.
+- CI logs the commit/branch/build ID that produced the artifact.
+- Only authorized jobs publish; never use the release deploy account.
+- Clear retention and cleanup policies exist.
+- Versions/tags clearly identify branches when multiple branches run in parallel.
+- Snapshot consumers apply suitable caching policies; avoid pinning mutable snapshots in production.
+- Internal dependencies are not accidentally shadowed by external repositories.
 
-Khi cần build dev thật sự immutable, cân nhắc **unique prerelease version theo commit/build number** thay vì publish đè `-SNAPSHOT` mãi. Khi dùng kiểu version khác `-SNAPSHOT`, điều chỉnh routing policy trước; không suy Gradle tự biết đó là snapshot.
+When dev builds truly need immutability, consider **unique pre-release versions per commit/build number** instead of repeatedly overwriting `-SNAPSHOT`. When using a version pattern other than `-SNAPSHOT`, update routing policy first; do not assume Gradle knows it is a snapshot.
 
 ### 18.3. Secret hygiene
 
-- **Không commit** tokens/passwords/private signing keys vào Git.
-- **Không** truyền secrets thẳng trong `-P...=secret` nếu CI/shell history có thể ghi lại.
-- **Không** bật `set -x`/verbose HTTP logging trong job có secrets.
-- Dùng masking/retention policy cho logs.
-- Tách read token và publish token; snapshot publish token và release publish token.
-- Token càng ngắn hạn/càng ít scope càng tốt; rotation/revocation có playbook.
-- Review mọi build plugins/scripts vì chúng chạy trong Gradle build process và có thể đọc environment.
-- HTTPS + validated TLS/CA, không tắt certificate verification.
-- Signing secrets chỉ được cấp ở release job, không tự gắn vào pull request từ fork.
-- Đảm bảo protected branches/tags và CI workflows không bị untrusted contributor sửa để leak secret.
+- **Never commit** tokens/passwords/private signing keys to Git.
+- **Never** pass secrets inline via `-P...=secret` where CI/shell history can record them.
+- **Never** enable `set -x`/verbose HTTP logging in jobs holding secrets.
+- Apply masking and retention policies to logs.
+- Separate read tokens from publish tokens, and snapshot publish tokens from release publish tokens.
+- Keep tokens short-lived and minimally scoped; maintain a rotation/revocation playbook.
+- Audit all build plugins/scripts because they run inside the Gradle build process and can read the environment.
+- Use HTTPS + validated TLS/CA; never disable certificate verification.
+- Signing secrets are injected only in release jobs, never attached to pull requests from forks.
+- Ensure protected branches/tags and CI workflows cannot be modified by untrusted contributors to leak secrets.
 
 ### 18.4. Build reproducibility
 
-Pin Gradle Wrapper, Java toolchains, dependency versions và kiểm tra checksums/PGP khi phù hợp. Release build nên có thể tái lập hoặc ít nhất có provenance đủ điều tra. Cùng tag không bảo đảm cùng bytes nếu generated files hoặc tool versions thay đổi. Tốt nhất lưu checksums trước/sau upload và verify artifact lấy lại từ repository.
+Pin the Gradle Wrapper, Java toolchains, and dependency versions, and verify checksums/PGP when appropriate. Release builds should be reproducible, or at minimum carry sufficient provenance for investigation. The same tag does not guarantee identical bytes if generated files or tool versions change. Best practice is saving checksums before/after upload and verifying the artifact fetched back from the repository.
 
-## 19. Các tình huống quyết định thường gặp
+## 19. Common decision scenarios
 
-| Tình huống | Lựa chọn |
+| Scenario | Choice |
 | --- | --- |
-| Developer muốn thử Maven publication nhưng không có account | Demo file repositories `.demo-repo/snapshots`/`releases` |
-| CI branch `main` muốn publish bản chưa phát hành | `x.y.z-SNAPSHOT` vào snapshot repo, snapshot-only account |
-| Protected tag `v1.4.0` đã duyệt | `1.4.0` vào releases repo, release-only account, signing/checks |
-| `1.4.0-rc1` cần không vào releases | Mở kênh staging/RC hoặc sửa routing policy; không dựa chỉ `-SNAPSHOT` |
-| Nhiều repos được cấu hình và gọi `publish` | Cẩn thận: aggregate gửi tới mọi repo; chuyển một selected repo hoặc gate tasks |
-| Server dùng username + token | `PasswordCredentials`, token như password theo docs server |
-| Server dùng HTTP header bearer token | `HttpHeaderCredentials` với property prefix/HttpHeaderAuthentication |
-| Secret chưa được cấp trong CI | Fail sớm khi publish, không fallback anonymous/insecure |
-| Release GAV bị server từ chối vì đã tồn tại | Giữ immutability, tạo version mới hoặc làm release recovery có audit |
-| Consumer cần cả snapshot và release | `mavenContent { snapshotsOnly() / releasesOnly() }` ở **consumer repositories** |
-| User muốn xuất bản vào Maven local | `publishToMavenLocal`, không phải deploy remote |
-| Internal repo là proxy/cache chỉ đọc | Không publish vào proxy/group URL không chấp nhận deploy; dùng hosted deployment endpoint |
-| Test pass nhưng Maven consumer báo missing dependency | Kiểm published POM/`.module` và external consumer build, không chỉ JAR |
+| Developer wants to test Maven publishing without an account | Demo file repositories `.demo-repo/snapshots`/`releases` |
+| CI `main` branch wants to publish unreleased builds | `x.y.z-SNAPSHOT` to snapshots repo, snapshot-only account |
+| Approved protected tag `v1.4.0` | `1.4.0` to releases repo, release-only account, signing/checks |
+| `1.4.0-rc1` must not enter releases | Add staging/RC channel or update routing policy; do not rely solely on `-SNAPSHOT` |
+| Multiple repos configured and `publish` called | Caution: aggregate sends to all repos; switch to one selected repo or gate tasks |
+| Server uses username + token | `PasswordCredentials`, token as password per server docs |
+| Server uses HTTP header bearer token | `HttpHeaderCredentials` with property prefix/`HttpHeaderAuthentication` |
+| Secret missing in CI | Fail early during publish, never fall back to anonymous/insecure |
+| Release GAV rejected by server as existing | Preserve immutability; create a new version or perform audited release recovery |
+| Consumer needs both snapshots and releases | `mavenContent { snapshotsOnly() / releasesOnly() }` in **consumer repositories** |
+| User wants to publish to Maven local | `publishToMavenLocal`, not remote deploy |
+| Internal repo is a read-only proxy/cache | Do not publish to a proxy/group URL that rejects deploys; use a hosted deployment endpoint |
+| Tests pass yet Maven consumer reports missing dependency | Inspect published POM/`.module` and external consumer build, not just the JAR |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. **`1.4.0-SNAPSHOT` thường đi vào kho nào?** Snapshot Maven repository, theo routing policy.
-2. **`1.4.0` thường đi vào kho nào?** Releases repository, nơi artifact nên immutable.
-3. **`1.4.0-rc1` có tự là SNAPSHOT?** Không. Hậu tố `-SNAPSHOT` mới là quy tắc demo, cần staging riêng nếu muốn.
-4. **`repositories { mavenCentral() }` có quyết định nơi `publish` upload không?** Không; publish dùng `publishing.repositories`.
-5. **Khai báo hai repos trong `publishing.repositories` rồi chạy `publish` có tự chọn đúng một không?** Không. Aggregate có tasks cho cả hai.
-6. **Nếu repository name là `snapshots`, Gradle tra credentials nào?** `snapshotsUsername` và `snapshotsPassword`.
-7. **Tên `snapshotUsername` có tự thay `snapshotsUsername` không?** Không, names/case phải khớp.
-8. **Tại sao dùng `ORG_GRADLE_PROJECT_*` trong CI?** Để cấp Gradle properties từ environment/secret manager mà không commit giá trị.
-9. **Một token có quyền cả snapshot và release có rủi ro gì?** Compromise job snapshot có thể deploy release; nguyên tắc least privilege bị phá.
-10. **`publishToMavenLocal` có kiểm thử username/password remote không?** Không.
-11. **Dùng `mavenContent { snapshotsOnly() }` ở consumer có chặn upload release không?** Không, nó lọc dependency resolution.
-12. **Nếu build local pass nhưng remote báo 403, sửa bằng cách thêm Maven Central?** Không. Kiểm server permissions/role/hosted endpoint.
-13. **Vì sao JAR đã build không đủ để Maven consumers resolve đúng?** Cần publication metadata POM/Gradle Module Metadata, deps và GAV.
-14. **`version="1.4.0"` có bảo đảm release được xây từ protected Git tag không?** Không; CI/release policy phải kiểm tag/source.
-15. **Snapshot mới publish mà consumer vẫn nhận bản cũ, điều gì có thể xảy ra?** Changing module cache/metadata TTL của consumer.
-16. **Có nên chạy `--refresh-dependencies` để sửa checksum mismatch rồi chấp nhận artifact mới?** Không. Phải xác minh nguồn và bytes.
-17. **Làm sao tránh xóa local test repository khi chạy `clean`?** Đặt demo repository ngoài `build/` hoặc không clean thư mục đó.
-18. **Nếu release repository đã có `1.4.0` và từ chối overwrite, đây là lỗi hay bảo vệ?** Thường là guardrail đúng để giữ immutability.
-19. **Tại sao HTTPS không đủ để chứng minh một artifact đúng publisher?** TLS chỉ bảo vệ transport/endpoint; cần provenance, checksum/signature, code review.
-20. **Vì sao nên kiểm bằng external consumer?** Nó phát hiện publication thiếu metadata/GAV/dependency dù producer build/project dependency vẫn ổn.
+1. **Which repository does `1.4.0-SNAPSHOT` typically go to?** The Maven snapshots repository, per routing policy.
+2. **Which repository does `1.4.0` typically go to?** The releases repository, where artifacts should be immutable.
+3. **Is `1.4.0-rc1` automatically a SNAPSHOT?** No. Only the `-SNAPSHOT` suffix matches the demo rule; a separate staging lane is needed if desired.
+4. **Does `repositories { mavenCentral() }` determine where `publish` uploads?** No; `publish` uses `publishing.repositories`.
+5. **If two repos are declared in `publishing.repositories`, does running `publish` pick just one automatically?** No. The aggregate creates tasks for both.
+6. **If the repository name is `snapshots`, which credentials does Gradle look up?** `snapshotsUsername` and `snapshotsPassword`.
+7. **Does `snapshotUsername` automatically substitute for `snapshotsUsername`?** No, names and case must match.
+8. **Why use `ORG_GRADLE_PROJECT_*` in CI?** To pass Gradle properties from the environment/secret manager without committing values.
+9. **What is the risk of one token having both snapshot and release permissions?** A compromised snapshot job can deploy a release; least privilege is violated.
+10. **Does `publishToMavenLocal` test remote username/password?** No.
+11. **Does `mavenContent { snapshotsOnly() }` in a consumer block uploading a release?** No, it filters dependency resolution.
+12. **If a local build passes yet remote reports 403, fix by adding Maven Central?** No. Check server permissions/roles/hosted endpoint.
+13. **Why is a built JAR not enough for Maven consumers to resolve properly?** Publication metadata—POM/Gradle Module Metadata, dependencies, and GAV—is required.
+14. **Does `version="1.4.0"` guarantee the release was built from a protected Git tag?** No; CI/release policy must enforce tag/source checks.
+15. **If a new snapshot was published yet the consumer still gets the old build, what might be happening?** The consumer's changing-module cache or metadata TTL.
+16. **Should you run `--refresh-dependencies` to fix a checksum mismatch and accept the new artifact?** No. Verify the source and bytes.
+17. **How do you prevent `clean` from deleting the local test repository?** Place the demo repository outside `build/` or avoid cleaning that folder.
+18. **If the releases repository already has `1.4.0` and rejects overwrites, is that a bug or protection?** Usually an intended guardrail to preserve immutability.
+19. **Why is HTTPS insufficient to prove an artifact came from the right publisher?** TLS only protects transport/endpoint; provenance, checksums/signatures, and code review are also needed.
+20. **Why test with an external consumer?** It catches publications missing metadata/GAV/dependencies even when the producer build and project dependencies look fine.
 
-## 21. Checklist trước khi bật publish thật
+## 21. Pre-enablement checklist for real publishing
 
-- [ ] Maven coordinates `groupId:artifactId:version` đã kiểm chứng, version không còn `unspecified`.
-- [ ] Phân loại snapshot qua `-SNAPSHOT` hoặc policy khác được xác định rõ.
-- [ ] Chỉ một selected repository theo version cho mỗi publish invocation, hoặc có gate hai repos được kiểm chứng.
-- [ ] Snapshot và release có endpoint hosted phù hợp, URL **HTTPS** và allowlist.
-- [ ] Account/token snapshots và releases tách biệt, permissions tối thiểu.
-- [ ] Credentials được cấp qua CI secrets/Gradle user properties, không commit vào source.
-- [ ] Tên repository và property prefix khớp chính xác; biết `ORG_GRADLE_PROJECT_*`.
-- [ ] Không in token, basic auth header hoặc URL có secrets trong logs.
-- [ ] Release chỉ chạy từ protected tag/branch với approval và tests thành công.
-- [ ] Snapshot không có quyền overwrite release, server chặn sai version type.
-- [ ] Release immutability được enforce ở repository manager, không chỉ Gradle script.
-- [ ] Publication dùng `from(components["java"])` và đúng sources/Javadoc artifacts khi cần.
-- [ ] POM/Gradle Module Metadata/dependencies được kiểm bằng external consumer.
-- [ ] `publishToMavenLocal` không bị nhầm là production deployment.
-- [ ] Consumer repositories dùng Maven snapshot/release filters theo chính sách.
-- [ ] Build Wrapper/JDK/dependencies và generated outputs có provenance/checksum.
-- [ ] Release signing/attestation nếu repository/organization yêu cầu.
-- [ ] Có audit logs, release ID, Git commit, artifact checksums, rollback/revocation procedure.
-- [ ] CI jobs không nhận secrets khi chạy untrusted PR/fork code.
-- [ ] Có quy trình 401/403/repository permission/metadata resolution và key rotation.
+- [ ] Maven coordinates `groupId:artifactId:version` are verified, and version is not `unspecified`.
+- [ ] Snapshot classification via `-SNAPSHOT` or another policy is clearly defined.
+- [ ] Only one selected repository per version per publish invocation, or a verified two-repo gate is in place.
+- [ ] Snapshot and release have proper hosted endpoints with **HTTPS** URLs and allowlists.
+- [ ] Snapshot and release accounts/tokens are separated with least-privilege permissions.
+- [ ] Credentials come from CI secrets/Gradle user properties, never committed to source.
+- [ ] Repository name and property prefixes match exactly; `ORG_GRADLE_PROJECT_*` is understood.
+- [ ] Tokens, basic auth headers, or URLs containing secrets are never printed to logs.
+- [ ] Releases run only from protected tags/branches with approvals and passing tests.
+- [ ] Snapshots lack permission to overwrite releases; server rejects mismatched version types.
+- [ ] Release immutability is enforced at the repository manager, not only in the Gradle script.
+- [ ] Publication uses `from(components["java"])` and appropriate sources/Javadoc artifacts when needed.
+- [ ] POM/Gradle Module Metadata/dependencies are verified by an external consumer.
+- [ ] `publishToMavenLocal` is not mistaken for a production deployment.
+- [ ] Consumer repositories apply Maven snapshot/release filters per policy.
+- [ ] Build Wrapper/JDK/dependencies and generated outputs have provenance/checksums.
+- [ ] Release signing/attestation is enabled if required by the repository/organization.
+- [ ] Audit logs, release ID, Git commit, artifact checksums, and rollback/revocation procedures exist.
+- [ ] CI jobs do not receive secrets when running untrusted PR/fork code.
+- [ ] Procedures exist for 401/403 errors, repository permissions, metadata resolution, and key rotation.
 
-## 22. Ghi nhớ
+## 22. Key takeaways
 
-- **Snapshot** dùng version kết thúc `-SNAPSHOT`, thường được lưu ở snapshots repo và có semantics mutable.
-- **Release** là version ổn định, nên publish đúng một lần vào releases repo với server-side immutability.
-- **`publishing.repositories` chọn nơi upload**, khác `repositories` dùng để tải libraries và `pluginManagement.repositories` dùng để tải build plugins.
-- **`publish` aggregate tất cả configured repository tasks**. Muốn chỉ một đích, cấu hình **một repository được chọn theo version**.
-- **Repository name là credential identity** khi dùng `credentials(PasswordCredentials::class)`: `snapshotsUsername/Password` và `releasesUsername/Password` có thể được tiêm riêng.
-- **`ORG_GRADLE_PROJECT_*` là cách truyền Gradle properties từ CI environment**, không phải lý do để in secret ra console.
-- **`mavenContent { snapshotsOnly()/releasesOnly() }` chỉ lọc consumer resolution**, không kiểm soát việc publish.
-- **`MavenPublication.from(components["java"])` xuất bản Java artifact kèm POM/variants**, khác chỉ copy JAR vào một thư mục.
-- **`publishToMavenLocal` không xác minh remote auth hoặc quyền**, chỉ là local Maven repository.
-- **CI và repository server cần bảo vệ cuối cùng**: protected tags, tests, HTTPS, least privilege, release immutability, checksums và audit trail.
+- **Snapshots** use versions ending in `-SNAPSHOT`, are normally stored in a snapshots repo, and have mutable semantics.
+- **Releases** are stable versions and should be published once to a releases repo with server-side immutability.
+- **`publishing.repositories` selects the upload target**, distinct from `repositories` (downloading libraries) and `pluginManagement.repositories` (downloading build plugins).
+- **`publish` aggregates all configured repository tasks.** To target only one destination, configure **one repository selected by version**.
+- **Repository name serves as credential identity** when using `credentials(PasswordCredentials::class)`: `snapshotsUsername/Password` and `releasesUsername/Password` can be injected separately.
+- **`ORG_GRADLE_PROJECT_*` passes Gradle properties from the CI environment**, never as an excuse to print secrets to console.
+- **`mavenContent { snapshotsOnly()/releasesOnly() }` only filters consumer resolution**, not publishing.
+- **`MavenPublication.from(components["java"])` publishes the Java artifact with POM/variants**, unlike merely copying a JAR to a folder.
+- **`publishToMavenLocal` does not verify remote auth or permissions**; it is strictly the local Maven repository.
+- **CI and the repository server provide the final safeguards**: protected tags, tests, HTTPS, least privilege, release immutability, checksums, and audit trails.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): `MavenPublication`, `publishing.repositories`, snapshot/release URL routing, generated tasks và `publishToMavenLocal`.
-- [Gradle — Publishing Setup](https://docs.gradle.org/current/userguide/publishing_setup.html): publications, metadata, repository, task mapping và checksums.
-- [Gradle — Supported Repository Protocols](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): `PasswordCredentials`, tự đọc Gradle properties theo repository name, conditional credentials, HTTP/header authentication.
-- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): secrets, authentication, TLS và repository security.
-- [Gradle — Customizing Publishing](https://docs.gradle.org/current/userguide/publishing_customization.html): `PublishToMavenRepository.onlyIf` cho publishing có điều kiện.
-- [Gradle — Filtering Repository Content](https://docs.gradle.org/current/userguide/filtering_repository_content.html): `mavenContent { snapshotsOnly() / releasesOnly() }` trong consumer repositories.
-- [Gradle — Declaring Dependency Versions](https://docs.gradle.org/current/userguide/dependency_versions.html): `-SNAPSHOT` là changing module và caching implications.
-- [Gradle — Maven Publication DSL](https://docs.gradle.org/current/dsl/org.gradle.api.publish.maven.MavenPublication.html): groupId/artifactId/version và publication APIs.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksum và signature checks ở phía consumer.
-- [Gradle — Publishing to Maven Central](https://docs.gradle.org/current/userguide/publishing_maven.html#publishing_maven:publishing_maven_central): giới hạn/flow xuất bản Maven Central hiện hành, không nhầm legacy OSSRH với generic Maven deployment.
+- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): `MavenPublication`, `publishing.repositories`, snapshot/release URL routing, generated tasks, and `publishToMavenLocal`.
+- [Gradle — Publishing Setup](https://docs.gradle.org/current/userguide/publishing_setup.html): publications, metadata, repositories, task mapping, and checksums.
+- [Gradle — Supported Repository Protocols](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): `PasswordCredentials`, automatic Gradle property lookup by repository name, conditional credentials, HTTP/header authentication.
+- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): secrets, authentication, TLS, and repository security.
+- [Gradle — Customizing Publishing](https://docs.gradle.org/current/userguide/publishing_customization.html): `PublishToMavenRepository.onlyIf` for conditional publishing.
+- [Gradle — Filtering Repository Content](https://docs.gradle.org/current/userguide/filtering_repository_content.html): `mavenContent { snapshotsOnly() / releasesOnly() }` in consumer repositories.
+- [Gradle — Declaring Dependency Versions](https://docs.gradle.org/current/userguide/dependency_versions.html): `-SNAPSHOT` as a changing module and caching implications.
+- [Gradle — Maven Publication DSL](https://docs.gradle.org/current/dsl/org.gradle.api.publish.maven.MavenPublication.html): `groupId`/`artifactId`/`version` and publication APIs.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): consumer-side checksum and signature checks.
+- [Gradle — Publishing to Maven Central](https://docs.gradle.org/current/userguide/publishing_maven.html#publishing_maven:publishing_maven_central): current Maven Central publishing limitations/flow, avoiding confusion between legacy OSSRH and generic Maven deployment.

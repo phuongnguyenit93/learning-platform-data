@@ -1,84 +1,84 @@
-# Kiểm tra ranh giới bằng các luồng nghiệp vụ xuyên ngữ cảnh
+# Validating Boundaries with Cross-Context Business Flows
 
-Một Bounded Context được xem là có ranh giới tốt khi mô hình bên trong nó có thể giữ được ý nghĩa và trách nhiệm rõ ràng trong khi vẫn phối hợp được với các context khác để hoàn thành nghiệp vụ. Vì vậy, chỉ nhìn vào package, database schema hoặc danh sách service chưa đủ để biết ranh giới đã hợp lý hay chưa. Cách kiểm chứng thực tế hơn là chạy những **luồng nghiệp vụ xuyên ngữ cảnh** (*cross context business flows*) qua mô hình.
+A Bounded Context is considered to have good boundaries when the model inside it maintains clear meaning and responsibilities while collaborating effectively with other contexts to accomplish business goals. Therefore, inspecting packages, database schemas, or service lists alone is not enough to know whether boundaries are sensible. A more practical validation method is running **cross-context business flows** through the model.
 
-Một luồng nghiệp vụ xuyên ngữ cảnh bắt đầu từ một mục tiêu mà người dùng hoặc doanh nghiệp thực sự quan tâm, sau đó đi qua các quyết định, trạng thái và thông điệp thuộc nhiều Bounded Context. Ví dụ, “khách đặt hàng và nhận hàng” có thể liên quan đến Sales, Payment, Inventory và Fulfillment. Mỗi context nên chịu trách nhiệm cho phần quyết định của mình, còn luồng tổng thể phải có cách phối hợp rõ ràng.
+A cross-context business flow begins with a goal that users or the business genuinely care about, then traverses decisions, states, and messages belonging to multiple Bounded Contexts. For example, "customer places an order and receives delivery" may involve Sales, Payment, Inventory, and Fulfillment. Each context should own its part of the decision-making, while the overall flow must have an explicit coordination mechanism.
 
-Trong Domain Driven Design, cách kiểm tra này nối strategic design với tactical design. Strategic design giúp ta xác định context và quan hệ giữa chúng; luồng nghiệp vụ cho thấy các ranh giới đó hoạt động thế nào khi có yêu cầu thật. Nếu một luồng đơn giản buộc nhiều context cùng sửa một đối tượng, chia sẻ nhiều bảng hoặc cùng quyết định một quy tắc, đó là tín hiệu cần xem lại boundary. Ngược lại, nếu mỗi context có một trách nhiệm rõ, giao tiếp qua hợp đồng ổn định và thay đổi nội bộ ít lan sang nơi khác, boundary có cơ sở tốt hơn.
+In Domain-Driven Design, this validation connects strategic design with tactical design. Strategic design helps define contexts and relationships among them; business flows demonstrate how those boundaries behave under real requests. If a simple flow forces multiple contexts to edit one object, share many tables, or jointly decide a single rule, that is a signal to revisit the boundary. Conversely, if each context has clear responsibility, communicates over stable contracts, and rarely leaks internal changes elsewhere, the boundary rests on solid ground.
 
-## 1. Vì sao phải kiểm tra bằng luồng nghiệp vụ?
+## 1. Why Validate Using Business Flows?
 
-Một context có thể trông rất đẹp trên sơ đồ nhưng vẫn có ranh giới sai. Chẳng hạn, kiến trúc có các service `order-service`, `payment-service` và `shipping-service`, nhưng cả ba cùng đọc bảng `orders`, cùng sửa `order.status` và cùng chứa quy tắc “khi nào đơn được xác nhận”. Nhìn vào tên service, ta có vẻ đã tách context. Nhìn vào luồng nghiệp vụ, ta thấy quyền quyết định vẫn bị chia sẻ.
+A context can look neat on a diagram yet still have flawed boundaries. For instance, an architecture may have `order-service`, `payment-service`, and `shipping-service`, yet all three read the `orders` table, update `order.status`, and contain the rule for "when an order is confirmed". Looking at service names, we appear to have separated contexts. Looking at the business flow, decision authority is still shared.
 
-Luồng nghiệp vụ giúp phát hiện những vấn đề mà cấu trúc kỹ thuật khó cho thấy:
+Business flows uncover problems that technical structure makes hard to see:
 
-| Dấu hiệu trong luồng | Câu hỏi về boundary |
+| Signal in Flow | Boundary Question |
 |---|---|
-| Một quy tắc bị thực hiện ở nhiều context | Context nào thực sự sở hữu quyết định? |
-| Một context phải gọi quá nhiều context khác để hoàn thành hành vi cơ bản | Ranh giới có đang chia một năng lực gắn kết thành quá nhiều phần không? |
-| Nhiều context cùng sửa một dữ liệu | Ai là owner của dữ liệu và quyết định? |
-| Một thay đổi nghiệp vụ kéo theo sửa nhiều model nội bộ | Hợp đồng giữa context có quá chặt không? |
-| Context nhận trực tiếp kiểu domain của context khác | Mô hình có đang bị rò qua boundary không? |
-| Một luồng luôn cần giao dịch phân tán | Có đang đặt transaction boundary sai không? |
-| Tên sự kiện có nghĩa khác nhau ở hai phía | Ubiquitous Language giữa các context đã được chuyển đổi rõ chưa? |
-| Một failure ở context A làm context B không thể hoạt động dù không cần dữ liệu mới | Dependency có thực sự cần đồng bộ không? |
+| One rule is enforced across multiple contexts | Which context truly owns the decision? |
+| One context must call too many other contexts for a basic action | Are boundaries splitting one cohesive capability into too many pieces? |
+| Multiple contexts modify the same data | Who is the owner of the data and decision? |
+| One business change forces edits to multiple internal models | Are inter-context contracts too tightly coupled? |
+| A context directly receives domain types from another context | Is a model leaking across the boundary? |
+| A flow always requires distributed transactions | Is the transaction boundary placed wrongly? |
+| Event names mean different things on both sides | Has Ubiquitous Language between contexts been translated clearly? |
+| A failure in context A prevents context B from operating even without needing new data | Does the dependency truly need to be synchronous? |
 
-Điểm quan trọng là kiểm tra **hành vi**, không chỉ kiểm tra topology. Một hệ thống có thể có ít service nhưng boundary rõ; cũng có thể có nhiều service nhưng domain model bị trộn lẫn.
+The key point is testing **behavior**, not just checking topology. A system can have few services yet clear boundaries; it can also have many services with entangled domain models.
 
-## 2. Bắt đầu từ một business flow hoàn chỉnh
+## 2. Start from a Complete Business Flow
 
-Hãy chọn một luồng có giá trị nghiệp vụ rõ ràng. Đừng bắt đầu bằng endpoint hoặc class. Một flow tốt có:
+Pick a flow with clear business value. Do not start with endpoints or classes. A good flow has:
 
-- **Trigger:** điều gì khởi động luồng, chẳng hạn khách gửi yêu cầu đặt hàng.
-- **Business goal:** kết quả doanh nghiệp muốn đạt được.
-- **Actors:** người dùng, nhân viên hoặc hệ thống liên quan.
-- **Business decisions:** các quyết định có quy tắc domain.
-- **State changes:** trạng thái có ý nghĩa trong từng context.
-- **Cross context messages:** command, event hoặc query đi qua boundary.
-- **Failure paths:** những cách luồng có thể bị từ chối, trì hoãn hoặc thất bại.
-- **Completion criteria:** điều kiện để nói rằng mục tiêu nghiệp vụ đã đạt được.
+- **Trigger:** what initiates the flow, such as a customer submitting an order request.
+- **Business goal:** the outcome the business wants to achieve.
+- **Actors:** users, staff, or systems involved.
+- **Business decisions:** decisions governed by domain rules.
+- **State changes:** meaningful states within each context.
+- **Cross-context messages:** commands, events, or queries crossing boundaries.
+- **Failure paths:** ways the flow can be rejected, delayed, or fail.
+- **Completion criteria:** conditions for stating the business goal has been met.
 
-Ví dụ với thương mại điện tử:
+E-commerce example:
 
-> Khách gửi yêu cầu đặt một Order. Sales kiểm tra và chấp nhận đơn nếu các điều kiện bán hàng hợp lệ. Payment xử lý khoản tiền cần thu. Inventory giữ hoặc xác nhận số lượng có thể bán. Fulfillment tiếp nhận yêu cầu thực hiện khi đủ điều kiện. Cuối cùng hệ thống thông báo trạng thái phù hợp cho khách.
+> A customer submits a request to place an Order. Sales checks and accepts the order if sales conditions are valid. Payment processes the amount to collect. Inventory reserves or confirms sellable quantities. Fulfillment accepts the fulfillment request when eligible. Finally, the system notifies the customer of the appropriate status.
 
-Đây là một flow đủ lớn để kiểm tra boundary vì không có một context nào nên sở hữu toàn bộ các quyết định trên.
+This flow is large enough to test boundaries because no single context should own all of the decisions above.
 
-### Flow không phải là một transaction
+### A Flow Is Not a Single Transaction
 
-Một business flow có thể kéo dài nhiều transaction và nhiều context. Đừng mặc định rằng toàn bộ flow phải được bọc trong một transaction database duy nhất. Trong DDD, mỗi context có thể có transaction boundary riêng; các context phối hợp bằng command, event hoặc cơ chế khác.
+A business flow can span multiple transactions and multiple contexts. Do not assume the entire flow must be wrapped in one single database transaction. In DDD, each context can have its own transaction boundary; contexts coordinate using commands, events, or other mechanisms.
 
-Ví dụ, Sales có thể commit việc tạo Order trước khi Payment hoàn tất. Payment sau đó phát `PaymentAuthorized` hoặc `PaymentFailed`. Sales cập nhật trạng thái dựa trên thông tin nhận được. Đây là một business flow liên tục nhưng không phải một transaction ACID xuyên toàn bộ hệ thống.
+For example, Sales can commit Order creation before Payment completes. Payment subsequently emits `PaymentAuthorized` or `PaymentFailed`. Sales updates status based on received info. This is one continuous business flow, yet not one system-wide ACID transaction.
 
-## 3. Vẽ flow theo context trước khi nhìn vào code
+## 3. Sketch the Flow by Context Before Looking at Code
 
-Một cách hữu ích là viết flow thành các bước nghiệp vụ và gắn mỗi bước với context sở hữu nó.
+A useful technique is writing out the flow as business steps and attaching each step to its owning context.
 
-| Bước | Hành vi nghiệp vụ | Context sở hữu | Kết quả giao tiếp |
+| Step | Business Behavior | Owning Context | Communication Outcome |
 |---|---|---|---|
-| 1 | Tiếp nhận yêu cầu mua | Sales | Order được tạo ở trạng thái phù hợp |
-| 2 | Kiểm tra chính sách bán | Sales | Order được chấp nhận hoặc từ chối |
-| 3 | Yêu cầu thu tiền | Payment | Payment được tạo |
-| 4 | Xác nhận tiền đã được thu/ủy quyền | Payment | `PaymentAuthorized` hoặc `PaymentFailed` |
-| 5 | Giữ số lượng cần giao | Inventory | `StockReserved` hoặc `StockUnavailable` |
-| 6 | Tạo yêu cầu thực hiện | Fulfillment | `FulfillmentRequested` |
-| 7 | Chuẩn bị và giao | Fulfillment | Trạng thái giao hàng được cập nhật |
+| 1 | Receive purchase request | Sales | Order created in appropriate state |
+| 2 | Validate sales policies | Sales | Order accepted or rejected |
+| 3 | Request payment collection | Payment | Payment created |
+| 4 | Confirm funds collected/authorized | Payment | `PaymentAuthorized` or `PaymentFailed` |
+| 5 | Reserve quantities needed for shipment | Inventory | `StockReserved` or `StockUnavailable` |
+| 6 | Create fulfillment request | Fulfillment | `FulfillmentRequested` |
+| 7 | Prepare and deliver | Fulfillment | Delivery status updated |
 
-Sau khi có bảng này, mới đối chiếu với implementation. Nếu bước 3 yêu cầu Payment gọi vào private class của Sales để thay đổi `Order`, đó là một tín hiệu boundary có vấn đề. Nếu Payment chỉ nhận một command hoặc dữ liệu hợp đồng rõ và phát event kết quả, ownership rõ hơn.
+Once this table exists, compare it against the implementation. If step 3 requires Payment to call into a private class of Sales to mutate `Order`, that is a sign of a boundary problem. If Payment simply receives a command or clear contract data and emits an outcome event, ownership is clearer.
 
-## 4. Một flow xuyên context nên có một owner cho mỗi quyết định
+## 4. A Cross-Context Flow Should Have One Owner per Decision
 
-Một trong những tiêu chí mạnh nhất để kiểm tra boundary là **decision ownership**.
+One of the strongest criteria for testing boundaries is **decision ownership**.
 
-Giả sử có quy tắc:
+Suppose there is a rule:
 
-> “Một Order chỉ được xác nhận khi giá cuối cùng hợp lệ, các điều kiện bán được đáp ứng và doanh nghiệp chấp nhận việc bán cho khách này.”
+> "An Order is confirmed only when the final price is valid, sales conditions are met, and the business accepts selling to this customer."
 
-Nếu Sales là context chịu trách nhiệm bán hàng, Sales nên sở hữu quyết định “Order có được chấp nhận hay không”. Payment có thể quyết định “Payment có được authorize hay không”. Inventory có thể quyết định “stock có thể reserve hay không”. Fulfillment quyết định “yêu cầu thực hiện có thể được nhận vào quy trình giao hàng hay không”.
+If Sales is the context responsible for selling, Sales should own the decision "whether the Order is accepted". Payment can decide "whether Payment can be authorized". Inventory can decide "whether stock can be reserved". Fulfillment decides "whether the fulfillment request can enter the delivery workflow".
 
-Các context có thể phụ thuộc kết quả của nhau, nhưng không nên cùng sửa một quyết định thuộc domain của context khác.
+Contexts can depend on each other's outcomes, yet they should not simultaneously modify a decision belonging to another context's domain.
 
-Một flow có thể biểu diễn như sau:
+A flow can be depicted as follows:
 
 ```text
 Customer
@@ -102,29 +102,29 @@ Customer
                          Shipment flow
 ```
 
-Sơ đồ này chỉ là một mô hình khái niệm. Một hệ thống thật có thể dùng event broker, command trực tiếp hoặc orchestration. Điều cần kiểm tra là mỗi mũi tên có ý nghĩa nghiệp vụ và owner rõ ràng.
+This diagram is only a conceptual model. A real system might use an event broker, direct commands, or orchestration. What to verify is that every arrow has clear business meaning and ownership.
 
-## 5. Phân biệt command, event và dữ liệu tham chiếu
+## 5. Distinguishing Commands, Events, and Reference Data
 
-Khi kiểm tra boundary, hãy hỏi mỗi thông điệp đang nói điều gì.
+When checking boundaries, ask what each message is saying.
 
-**Command** yêu cầu một context thực hiện hành vi. Ví dụ `ReserveStock` có ý nghĩa “hãy thử giữ hàng”. Context nhận command có quyền chấp nhận hoặc từ chối.
+**Command** asks a context to perform an action. For example, `ReserveStock` means "please try to reserve stock". The context receiving the command has the authority to accept or reject it.
 
-**Event** thông báo một sự việc đã xảy ra. Ví dụ `StockReserved` có nghĩa Inventory đã xác nhận việc giữ hàng. Context khác có thể phản ứng nhưng không được coi event như lời yêu cầu sửa dữ liệu nội bộ của Inventory.
+**Event** announces a fact that has already happened. For example, `StockReserved` means Inventory has confirmed the stock reservation. Other contexts can react, yet they must not treat the event as a request to modify Inventory's internal data.
 
-**Reference data** là dữ liệu mà context cần để ra quyết định nhưng không sở hữu. Ví dụ Payment có thể cần `orderId`, `amount` và currency để tạo Payment. Nó không cần nhận toàn bộ đối tượng `Order` của Sales.
+**Reference data** is data a context needs to make a decision without owning it. For example, Payment may need `orderId`, `amount`, and currency to create a Payment. It does not need to receive the entire `Order` object from Sales.
 
-Một boundary thường rõ hơn khi thông điệp truyền **ý nghĩa nghiệp vụ cần thiết** thay vì truyền cả object graph nội bộ.
+A boundary is usually clearer when messages carry **required business meaning** instead of passing internal object graphs.
 
-Ví dụ không tốt:
+Bad example:
 
 ```java
 paymentService.createPayment(order);
 ```
 
-Nếu `order` là aggregate của Sales và Payment bắt đầu dựa vào hàng chục field của nó, mô hình Sales đang rò sang Payment.
+If `order` is Sales's aggregate and Payment starts relying on dozens of its fields, Sales's model is leaking into Payment.
 
-Một cách rõ hơn có thể là:
+A clearer approach might be:
 
 ```java
 paymentService.requestPayment(
@@ -132,114 +132,114 @@ paymentService.requestPayment(
 );
 ```
 
-Ở đây `PaymentRequest` là contract của Payment. Payment có thể thay đổi mô hình nội bộ mà không buộc Sales biết chi tiết implementation.
+Here `PaymentRequest` is Payment's contract. Payment can change its internal model without forcing Sales to know implementation details.
 
-## 6. Kiểm tra bằng happy path trước
+## 6. Test the Happy Path First
 
-Hãy chạy flow thành công từ đầu đến cuối. Mỗi bước nên trả lời được bốn câu hỏi:
+Run the successful flow from start to finish. Each step should answer four questions:
 
-1. Context nào đang quyết định?
-2. Context đó sở hữu dữ liệu nào để quyết định?
-3. Nó gửi thông tin gì ra ngoài boundary?
-4. Context nhận có thể xử lý mà không biết chi tiết nội bộ của context gửi không?
+1. Which context is making the decision?
+2. Which data does that context own to make the decision?
+3. What information does it send across the boundary?
+4. Can the receiving context process it without knowing the sending context's internal details?
 
-Ví dụ:
+Example:
 
 ```text
 PlaceOrder
-  -> Sales tạo Order
-  -> Sales phát OrderAccepted
-  -> Payment tạo Payment
-  -> Payment phát PaymentAuthorized
-  -> Inventory nhận ReserveStock
-  -> Inventory phát StockReserved
-  -> Fulfillment nhận FulfillmentRequested
-  -> Fulfillment bắt đầu chuẩn bị hàng
+  -> Sales creates Order
+  -> Sales emits OrderAccepted
+  -> Payment creates Payment
+  -> Payment emits PaymentAuthorized
+  -> Inventory receives ReserveStock
+  -> Inventory emits StockReserved
+  -> Fulfillment receives FulfillmentRequested
+  -> Fulfillment starts preparing goods
 ```
 
-Nếu flow này chỉ hoạt động khi Payment trực tiếp gọi `Order.markPaid()` hoặc Fulfillment truy cập bảng `orders`, hãy dừng lại và kiểm tra boundary. Có thể đó là một lựa chọn kỹ thuật hợp lệ trong một modular monolith, nhưng nếu các context thật sự sở hữu mô hình riêng thì quyền truy cập trực tiếp cần được xem xét.
+If this flow only works when Payment directly calls `Order.markPaid()` or Fulfillment queries the `orders` table, pause and examine the boundary. That might be a valid technical trade-off in a modular monolith, yet if contexts genuinely own separate models, direct access needs scrutiny.
 
-## 7. Failure path mới là bài kiểm tra mạnh hơn
+## 7. Failure Paths Are an Even Stronger Test
 
-Một boundary có thể trông ổn trên happy path nhưng lộ ra vấn đề khi có lỗi. Hãy chủ động chạy các trường hợp:
+A boundary can look fine on the happy path yet reveal problems when errors occur. Actively walk through cases such as:
 
-| Tình huống | Câu hỏi cần kiểm tra |
+| Scenario | Question to Verify |
 |---|---|
-| Payment bị từ chối | Sales context sở hữu quyết định trạng thái Order thế nào? |
-| Stock không đủ | Có hoàn tác Payment không, và context nào điều phối? |
-| Fulfillment không nhận yêu cầu | Sales có cần biết chi tiết lỗi vận hành không? |
-| Event bị giao lại | Consumer có idempotent không? |
-| Event đến muộn | Context có dựa vào thứ tự message một cách không an toàn không? |
-| Payment thành công nhưng response bị mất | Có thể truy vấn hoặc xử lý lại mà không thu tiền hai lần không? |
-| Một context tạm thời không khả dụng | Flow có thể chờ, retry hoặc chuyển sang trạng thái chờ không? |
+| Payment declined | How does Sales context own the Order status decision? |
+| Insufficient stock | Should Payment be reversed, and which context orchestrates? |
+| Fulfillment rejects request | Does Sales need to know operational error details? |
+| Event redelivered | Is the consumer idempotent? |
+| Event arrives late | Is the context unsafely relying on message ordering? |
+| Payment succeeds but response is lost | Can it be queried or retried without double-charging? |
+| One context is temporarily unavailable | Can the flow wait, retry, or transition to a pending state? |
 
-Ví dụ, nếu Payment authorize thành công nhưng Inventory báo hết hàng, không nên giả định có một `rollback()` xuyên tất cả database. Thay vào đó, domain cần có chính sách bù trừ rõ ràng: Sales có thể chuyển Order sang trạng thái chờ xử lý hoặc hủy; Payment có thể tạo refund hoặc void authorization tùy mô hình thanh toán; Inventory giữ nguyên quyền quyết định về stock.
+For example, if Payment authorizes successfully yet Inventory reports out of stock, do not assume a database `rollback()` spans everything. Instead, the domain needs an explicit compensation policy: Sales can move Order to a pending or cancelled state; Payment can create a refund or void authorization depending on the payment model; Inventory retains authority over stock decisions.
 
-Đây là lúc boundary được kiểm tra bằng **business policy**, không chỉ bằng cơ chế retry.
+This is where boundaries are tested by **business policy**, not merely by retry mechanisms.
 
-## 8. Kiểm tra consistency boundary
+## 8. Checking Consistency Boundaries
 
-Hỏi xem mỗi bất biến (*invariant*) cần nhất quán ở đâu.
+Ask where each *invariant* must stay consistent.
 
-Ví dụ:
+For example:
 
-> “Một Order không thể chứa dòng hàng có số lượng nhỏ hơn 1.”
+> "An Order cannot contain a line item with quantity less than 1."
 
-Đây là invariant của Order trong Sales và nên được bảo vệ trong aggregate hoặc domain model của Sales.
+This is an invariant of `Order` in Sales and should be protected inside Sales's aggregate or domain model.
 
-Một quy tắc khác:
+Another rule:
 
-> “Không được reserve nhiều stock hơn số lượng có thể bán.”
+> "Do not reserve more stock than sellable quantity."
 
-Đây là invariant của Inventory. Sales không nên tự đọc số lượng rồi quyết định rằng stock đủ, vì giữa thời điểm đọc và reserve có thể có thay đổi. Sales gửi yêu cầu; Inventory quyết định.
+This is an invariant of Inventory. Sales should not read the quantity itself and decide that stock is sufficient, because changes can happen between reading and reserving. Sales sends a request; Inventory decides.
 
-Một flow tốt thường có dạng:
+A sound flow usually takes the form:
 
 ```text
-Sales: quyết định Order hợp lệ
+Sales: decides Order is valid
         |
         | request
         v
-Inventory: quyết định Stock có thể reserve
+Inventory: decides Stock can be reserved
         |
         | result event
         v
-Sales: cập nhật tiến trình Order theo policy của Sales
+Sales: updates Order progress per Sales policy
 ```
 
-Nếu Sales phải copy toàn bộ invariant của Inventory để tự xác nhận trước, có nguy cơ duplication rule. Sales có thể thực hiện các kiểm tra trải nghiệm hoặc pre-check hữu ích, nhưng quyết định cuối cùng về invariant Inventory vẫn thuộc Inventory.
+If Sales has to copy all of Inventory's invariants to pre-validate on its own, there is a risk of rule duplication. Sales can run helpful UX checks or pre-checks, yet the final decision on Inventory invariants belongs to Inventory.
 
-## 9. Kiểm tra ownership của dữ liệu
+## 9. Checking Data Ownership
 
-Mỗi flow nên giúp xác định ai sở hữu dữ liệu. Một dữ liệu có thể được sao chép giữa context để đọc nhanh, nhưng bản sao không biến thành nguồn quyết định.
+Every flow should help clarify who owns data. Data can be replicated across contexts for fast reads, yet copies never become the decision authority.
 
-Ví dụ, Sales có thể lưu `customerDisplayName` trong Order để giữ lịch sử hiển thị. Customer hoặc Identity Context vẫn có thể sở hữu danh tính chính. Fulfillment có thể lưu địa chỉ giao hàng đã chốt tại thời điểm Order được xác nhận. Việc sao chép snapshot là hợp lý nếu domain cần nó.
+For example, Sales can store `customerDisplayName` in Order to preserve display history. Customer or Identity Context can still own the primary identity. Fulfillment can store the shipping address finalized when the Order was confirmed. Copying snapshots is reasonable when the domain needs it.
 
-Dấu hiệu đáng xem lại:
+Signs worth reviewing:
 
-- Hai context cùng cập nhật một thuộc tính và không có owner rõ.
-- Một context phải mở database của context khác để biết trạng thái mới nhất.
-- Một context dùng foreign key trực tiếp vào bảng thuộc context khác như một phần invariant nội bộ.
-- Thay đổi schema nội bộ của một context buộc context khác phải sửa code dù contract nghiệp vụ không thay đổi.
+- Two contexts update the same attribute without a clear owner.
+- One context must open another context's database to find the latest state.
+- One context places a foreign key directly onto a table belonging to another context as part of an internal invariant.
+- Internal schema changes in one context force another context to change code even though the business contract did not change.
 
-Hãy hỏi: **“Nếu hai context không còn chia sẻ database vào ngày mai, quy tắc nào sẽ mất?”** Nếu câu trả lời là một business rule quan trọng, boundary hiện tại có thể đang phụ thuộc vào storage thay vì domain.
+Ask: **"If these two contexts stopped sharing a database tomorrow, which rule would break?"** If the answer is an important business rule, current boundaries may depend on storage rather than the domain.
 
-## 10. Kiểm tra ngôn ngữ giữa các context
+## 10. Checking Language Across Contexts
 
-Cross context flow cũng là cách kiểm tra Ubiquitous Language. Một từ có thể được chuyển thành thuật ngữ khác ở boundary.
+Cross-context flows also test Ubiquitous Language. A word may be translated into another term at the boundary.
 
-Ví dụ:
+Example:
 
-| Sales | Inventory | Ý nghĩa |
+| Sales | Inventory | Meaning |
 |---|---|---|
-| OrderLine | StockItem | Sales nói về dòng hàng trong đơn; Inventory nói về đơn vị tồn kho |
-| quantity | reservableQuantity | Hai context quan tâm những khía cạnh khác nhau |
-| OrderAccepted | ReservationRequest | Một bên là sự kiện nghiệp vụ, một bên là yêu cầu hành vi |
-| Customer | AccountHolder / Recipient | Tên có thể khác theo trách nhiệm domain |
+| OrderLine | StockItem | Sales talks about an order line; Inventory talks about a stock unit |
+| quantity | reservableQuantity | The two contexts care about different aspects |
+| OrderAccepted | ReservationRequest | One is a business event, the other is an action request |
+| Customer | AccountHolder / Recipient | Names can differ by domain responsibility |
 
-Không cần ép mọi context dùng cùng một class hoặc cùng một tên. Điều quan trọng là mapping ở boundary phải rõ.
+There is no need to force every context to use the same class or name. What matters is that mapping at the boundary is clear.
 
-Một Anti-Corruption Layer (ACL) có thể chuyển đổi mô hình:
+An Anti-Corruption Layer (ACL) can translate models:
 
 ```java
 class InventoryOrderTranslator {
@@ -254,103 +254,103 @@ class InventoryOrderTranslator {
 }
 ```
 
-Đoạn code không có ý nghĩa là mọi event phải được map bằng class riêng. Ý chính là transformation nằm ở boundary, nơi quyết định cách một context hiểu thông tin của context kia.
+This snippet does not mean every event must be mapped with a separate class. The core point is that transformation sits at the boundary, deciding how one context understands information from another.
 
-## 11. Dùng flow để kiểm tra kích thước của Bounded Context
+## 11. Using Flows to Check Bounded Context Size
 
-Một context quá lớn thường bộc lộ qua flow có quá nhiều trách nhiệm khác nhau.
+An overly large context often exposes itself through flows carrying too many disparate responsibilities.
 
-Ví dụ một `OrderContext` vừa:
+For example, an `OrderContext` that simultaneously:
 
-- quyết định giá bán,
-- giữ stock,
-- authorize payment,
-- lập kế hoạch giao hàng,
-- quản lý quan hệ với carrier.
+- decides selling prices,
+- reserves stock,
+- authorizes payments,
+- plans delivery routes,
+- manages carrier relationships.
 
-Nếu một thay đổi về carrier buộc domain model của Order thay đổi, hoặc một quy tắc stock phải nằm trong aggregate Order, context có thể đang bao phủ nhiều mô hình khác nhau.
+If a carrier change forces the Order domain model to change, or a stock rule must live inside the Order aggregate, the context may be covering too many different models.
 
-Ngược lại, context quá nhỏ có thể tạo flow như:
+Conversely, overly small contexts can produce flows like:
 
 ```text
 Order -> OrderLine -> Price -> Discount -> Tax -> Customer -> Address
 ```
 
-với hàng chục network call chỉ để hoàn thành một hành vi nghiệp vụ. Khi đó, việc chia boundary có thể đã đi quá xa. Các khái niệm cùng thay đổi, cùng một nhóm sở hữu và cùng một transaction boundary có thể là dấu hiệu nên hợp nhất hoặc tái tổ chức.
+with dozens of network calls just to complete one business action. When that happens, boundary splitting may have gone too far. Concepts that change together, share an owning team, and share a transaction boundary may be signals to merge or reorganize.
 
-### Heuristic hữu ích
+### Useful Heuristics
 
-Đừng hỏi “có bao nhiêu class trong context?”. Hãy hỏi:
+Do not ask "how many classes are in the context?". Ask:
 
-- Bao nhiêu quyết định domain khác nhau?
-- Bao nhiêu lý do thay đổi độc lập?
-- Bao nhiêu thuật ngữ có nghĩa khác nhau?
-- Bao nhiêu giao tiếp bắt buộc giữa các phần?
-- Một thay đổi nghiệp vụ đi qua bao nhiêu boundary?
+- How many distinct domain decisions?
+- How many independent reasons to change?
+- How many terms carry different meanings?
+- How much mandatory communication occurs between parts?
+- How many boundaries does one business change cross?
 
-Các con số này không phải ngưỡng cứng. Chúng chỉ giúp đặt câu hỏi khi flow cho thấy coupling bất thường.
+These numbers are not hard thresholds. They simply prompt questions when flows show unusual coupling.
 
-## 12. Kiểm tra bằng các biến thể của cùng một flow
+## 12. Testing Variations of the Same Flow
 
-Một flow tốt nên được kiểm tra theo ma trận tình huống thay vì chỉ một happy path.
+A good flow should be tested against a matrix of scenarios rather than just one happy path.
 
-| Flow case | Sales | Payment | Inventory | Fulfillment | Điều cần xác minh |
+| Flow Case | Sales | Payment | Inventory | Fulfillment | What to Verify |
 |---|---|---|---|---|---|
-| Thành công | Accepted | Authorized | Reserved | Started | Flow hoàn tất |
-| Payment fail | Accepted | Failed | Chưa reserve | Chưa start | Policy hủy/chờ rõ |
-| Stock fail | Accepted | Authorized | Unavailable | Chưa start | Compensation rõ |
-| Fulfillment delay | Accepted | Authorized | Reserved | Pending | Không làm mất Order |
-| Duplicate event | Đã xử lý | Đã xử lý | Đã reserve | Chưa start | Consumer idempotent |
-| Event đến muộn | State mới | State mới | State mới | State cũ | Có version/guard phù hợp |
+| Success | Accepted | Authorized | Reserved | Started | Flow completes |
+| Payment fail | Accepted | Failed | Not reserved | Not started | Clear cancel/pending policy |
+| Stock fail | Accepted | Authorized | Unavailable | Not started | Clear compensation |
+| Fulfillment delay | Accepted | Authorized | Reserved | Pending | Order is not lost |
+| Duplicate event | Processed | Processed | Reserved | Not started | Idempotent consumer |
+| Late event | Newer state | Newer state | Newer state | Older state | Proper version/guard exists |
 
-Nếu mỗi case đòi hỏi các context truy cập trực tiếp database của nhau, boundary có thể đang quá chặt. Nếu tất cả case đều có thể biểu diễn bằng các contract rõ và state machine của từng context, boundary có cơ sở tốt hơn.
+If each case requires contexts to directly access each other's databases, boundaries may be too tight. If every case can be expressed using clear contracts and each context's state machine, boundaries rest on firmer ground.
 
-## 13. Kiểm tra flow bằng acceptance test
+## 13. Validating Flows with Acceptance Tests
 
-Một acceptance test xuyên context nên mô tả **kết quả nghiệp vụ**, không khóa chặt implementation.
+A cross-context acceptance test should describe **business outcomes**, without locking down implementation details.
 
-Ví dụ:
+Example:
 
 ```gherkin
-Feature: Đặt hàng có thanh toán và giữ hàng
+Feature: Ordering with payment and stock reservation
 
-  Scenario: Đơn được chấp nhận khi thanh toán và tồn kho đều thành công
-    Given khách hàng có thể mua SKU "A-100"
-    And SKU "A-100" có thể bán 3 đơn vị
-    When khách đặt 2 đơn vị SKU "A-100"
-    And thanh toán được authorize thành công
-    And tồn kho xác nhận giữ 2 đơn vị
-    Then Order được xem là sẵn sàng để Fulfillment xử lý
-    And 2 đơn vị được giữ cho Order
+  Scenario: Order is accepted when both payment and inventory succeed
+    Given the customer can purchase SKU "A-100"
+    And SKU "A-100" has 3 sellable units
+    When the customer orders 2 units of SKU "A-100"
+    And payment is authorized successfully
+    And inventory confirms reserving 2 units
+    Then the Order is considered ready for Fulfillment processing
+    And 2 units are reserved for the Order
 ```
 
-Test này có thể được thực hiện bằng message broker thật, contract test hoặc test harness trong modular monolith. Cách chạy là quyết định kỹ thuật; tiêu chí thành công nên giữ ở mức nghiệp vụ.
+This test can run against a real message broker, contract tests, or a test harness in a modular monolith. Execution mechanics are a technical choice; success criteria should remain at the business level.
 
-Một test tốt cũng có thể kiểm tra ownership gián tiếp. Ví dụ, nếu thay đổi thuật toán reserve của Inventory mà acceptance test của Sales không cần sửa contract, boundary đang có tính ổn định tốt hơn.
+A good test can also indirectly check ownership. For example, if changing Inventory's reservation algorithm leaves Sales's acceptance tests untouched without contract edits, boundaries exhibit stronger stability.
 
-## 14. Phân biệt contract test với end-to-end test
+## 14. Distinguishing Contract Tests from End-to-End Tests
 
-Cross context flow không có nghĩa mọi thứ đều phải kiểm thử bằng một end-to-end test chậm.
+Cross-context flows do not mean everything must be tested via a slow end-to-end test.
 
-**Unit test** kiểm tra invariant và rule bên trong từng context.
+**Unit tests** check invariants and rules inside each context.
 
-**Component test** kiểm tra context với adapter, database hoặc message handler của chính nó.
+**Component tests** check a context with its own adapters, database, or message handlers.
 
-**Contract test** kiểm tra hai bên thống nhất về schema, semantics và hành vi tối thiểu của giao tiếp.
+**Contract tests** verify both sides agree on schema, semantics, and minimal interaction behavior.
 
-**Integration test** kiểm tra việc kết nối với broker, database hoặc hệ thống thật.
+**Integration tests** verify connectivity with brokers, databases, or real external systems.
 
-**End-to-end business flow test** kiểm tra một hành trình nghiệp vụ quan trọng từ đầu đến cuối.
+**End-to-end business flow tests** validate a critical business journey from start to finish.
 
-Một chiến lược hợp lý là giữ nhiều kiểm thử gần boundary của từng context và một số ít flow xuyên hệ thống cho những hành trình có giá trị cao. Mục tiêu là bảo vệ semantics của flow mà không biến mọi thay đổi nội bộ thành một bài test toàn hệ thống.
+A sensible strategy keeps most tests close to each context's boundary and uses a few cross-system flow tests for high-value journeys. The aim is protecting flow semantics without turning every internal change into a whole-system test.
 
-## 15. Kiểm tra versioning và khả năng thay đổi độc lập
+## 15. Testing Versioning and Independent Changeability
 
-Một boundary tốt cho phép context thay đổi implementation mà không buộc context khác sửa theo. Hãy lấy một flow đang chạy và mô phỏng thay đổi.
+A good boundary lets a context change its implementation without forcing other contexts to change. Take a running flow and simulate a change.
 
-Ví dụ Payment muốn thêm phương thức `wallet`. Nếu contract giữa Sales và Payment chỉ nói “yêu cầu thu `amount` cho `orderId`” và Payment tự quản lý phương thức thanh toán, Sales có thể không cần thay đổi.
+For example, Payment wants to add a `wallet` payment method. If the contract between Sales and Payment simply says "request collecting `amount` for `orderId`" and Payment manages payment methods internally, Sales may not need any changes.
 
-Ngược lại, nếu Sales phải truyền:
+Conversely, if Sales has to pass:
 
 ```json
 {
@@ -360,24 +360,24 @@ Ngược lại, nếu Sales phải truyền:
 }
 ```
 
-thì implementation detail của Payment đã rò sang Sales.
+then Payment's implementation details have leaked into Sales.
 
-Khi kiểm tra flow, hãy thử thay đổi:
+When testing flows, try changing:
 
-- tên class nội bộ,
-- database schema,
-- payment provider,
-- thuật toán tính phí,
-- cách lưu trạng thái,
-- cách xử lý retry.
+- internal class names,
+- database schemas,
+- payment providers,
+- fee calculation algorithms,
+- state persistence mechanisms,
+- retry handling.
 
-Nếu contract nghiệp vụ vẫn giữ nguyên, context kia không nên phải biết chi tiết thay đổi.
+If the business contract stays unchanged, the other context should not need to know about internal changes.
 
-## 16. Kiểm tra asynchronous flow và eventual consistency
+## 16. Testing Asynchronous Flows and Eventual Consistency
 
-Nhiều Bounded Context giao tiếp bất đồng bộ. Khi đó flow không còn là chuỗi gọi hàm tuyến tính.
+Many Bounded Contexts communicate asynchronously. The flow is then no longer a linear chain of function calls.
 
-Ví dụ:
+Example:
 
 ```text
 Sales
@@ -393,24 +393,24 @@ Message Broker
                 +---- StockReserved
 ```
 
-Hãy kiểm tra các trường hợp:
+Check cases such as:
 
-- message bị giao lại,
-- message bị giao sai thứ tự,
-- consumer xử lý chậm,
-- producer phát message nhưng database commit thất bại,
-- consumer commit database nhưng acknowledgement message thất bại,
-- một context tạm thời không hoạt động.
+- message redelivery,
+- out-of-order delivery,
+- slow consumer processing,
+- producer emits message while database commit fails,
+- consumer commits database while message acknowledgement fails,
+- one context temporarily unavailable.
 
-Các tình huống này không nhất thiết chứng minh boundary sai. Chúng kiểm tra xem boundary có được thiết kế với consistency model phù hợp hay chưa.
+These scenarios do not necessarily prove boundaries are wrong. They test whether boundaries are designed with an appropriate consistency model.
 
-Nếu domain yêu cầu “không thể phát hành hàng trước khi thanh toán chắc chắn thành công”, flow phải biểu diễn rõ trạng thái chờ và điều kiện chuyển trạng thái. Không nên che giấu yêu cầu đó bằng một retry vô hạn.
+If the domain requires "goods cannot be released before payment is definitively confirmed", the flow must explicitly model pending states and transition conditions. Do not hide that requirement behind infinite retries.
 
-## 17. Orchestration và choreography qua cùng một flow
+## 17. Orchestration and Choreography Over the Same Flow
 
-Hai context có thể phối hợp theo nhiều cách.
+Two contexts can coordinate in different ways.
 
-Trong **orchestration**, một process manager hoặc application service điều phối:
+In **orchestration**, a process manager or application service coordinates:
 
 ```text
 Order Process Manager
@@ -420,7 +420,7 @@ Order Process Manager
    +--> Request Fulfillment
 ```
 
-Trong **choreography**, mỗi context phản ứng với event:
+In **choreography**, each context reacts to events:
 
 ```text
 OrderAccepted
@@ -431,20 +431,20 @@ PaymentAuthorized + StockReserved
    --> Fulfillment
 ```
 
-Cả hai đều có thể phù hợp. Khi kiểm tra boundary, đừng tập trung vào tên pattern; hãy xem process manager có bắt đầu chứa business rule thuộc các context khác không, hoặc choreography có tạo ra một mạng event khó hiểu khiến không ai biết owner của quyết định không.
+Both can be appropriate. When validating boundaries, do not fixate on pattern names; examine whether the process manager starts absorbing business rules belonging to other contexts, or whether choreography creates a confusing web of events where nobody knows who owns decisions.
 
-Một orchestration tốt điều phối tiến trình nhưng để domain decision ở context sở hữu. Một choreography tốt giữ event có ý nghĩa và consumer rõ trách nhiệm.
+Good orchestration coordinates progress while keeping domain decisions inside owning contexts. Good choreography keeps events meaningful and consumer responsibilities clear.
 
-## 18. Một ví dụ đầy đủ: Order đến Fulfillment
+## 18. Complete Example: Order to Fulfillment
 
-Giả sử hệ thống có bốn Bounded Context:
+Suppose the system has four Bounded Contexts:
 
-| Context | Trách nhiệm chính | Không nên quyết định thay |
+| Context | Primary Responsibility | Should Not Decide on Another's Behalf |
 |---|---|---|
-| Sales | Chính sách bán và vòng đời Order | Quy tắc reserve stock |
-| Payment | Thu, authorize, refund tiền | Order có hợp lệ về bán hàng không |
-| Inventory | Tồn kho và reservation | Có nên chấp nhận giao dịch bán không |
-| Fulfillment | Chuẩn bị và giao hàng | Số lượng stock có thể reserve |
+| Sales | Sales policy and Order lifecycle | Stock reservation rules |
+| Payment | Collect, authorize, refund funds | Whether Order is valid for sale |
+| Inventory | Inventory and reservations | Whether to accept a sales transaction |
+| Fulfillment | Prepare and deliver goods | Reservable stock quantity |
 
 Flow:
 
@@ -469,143 +469,143 @@ sequenceDiagram
     F-->>C: Shipment progress
 ```
 
-Hãy thử ba câu hỏi.
+Let us test three questions.
 
-**Ai sở hữu `Order.status`?** Sales. Payment và Inventory phát kết quả của chính mình; Sales quyết định cách các kết quả đó ảnh hưởng đến vòng đời Order.
+**Who owns `Order.status`?** Sales. Payment and Inventory emit their own outcomes; Sales decides how those outcomes affect the Order lifecycle.
 
-**Ai sở hữu `StockReservation`?** Inventory. Sales có thể biết reservation đã thành công, nhưng không nên tự quản lý invariant bên trong reservation.
+**Who owns `StockReservation`?** Inventory. Sales can know whether reservation succeeded, yet it should not manage invariants inside the reservation itself.
 
-**Ai sở hữu `FulfillmentOrder`?** Fulfillment. Sales gửi thông tin cần thiết; Fulfillment chuyển nó thành mô hình riêng.
+**Who owns `FulfillmentOrder`?** Fulfillment. Sales sends necessary information; Fulfillment translates it into its own model.
 
-Nếu implementation đúng với ownership này, các context có thể thay đổi nội bộ tương đối độc lập.
+If implementation aligns with this ownership, contexts can change internals relatively independently.
 
-### Trường hợp Payment thất bại
+### Case: Payment Fails
 
-Payment phát `PaymentFailed`. Sales nhận event và áp dụng policy. Sales có thể chuyển Order sang `PaymentFailed`, cho phép khách thử lại hoặc hủy Order. Inventory chưa được yêu cầu reserve nếu flow thiết kế theo thứ tự này.
+Payment emits `PaymentFailed`. Sales receives the event and applies policy. Sales can move the Order to `PaymentFailed`, allow the customer to retry, or cancel the Order. Inventory has not been asked to reserve stock if the flow is ordered this way.
 
-### Trường hợp Stock thất bại sau khi Payment thành công
+### Case: Stock Fails After Payment Succeeds
 
-Sales nhận `StockUnavailable`. Tùy domain, Sales có thể hủy Order và yêu cầu Payment void/refund. Payment quyết định cách xử lý khoản tiền theo policy của Payment. Inventory không cần biết chi tiết hoàn tiền.
+Sales receives `StockUnavailable`. Depending on the domain, Sales can cancel the Order and ask Payment to void/refund. Payment decides how to process the funds under Payment policies. Inventory does not need to know refund details.
 
-Điểm đáng chú ý là “hủy Order” và “refund Payment” là hai quyết định ở hai context. Flow có thể điều phối chúng mà không biến chúng thành một transaction chung.
+Notably, "cancel Order" and "refund Payment" are two decisions in two contexts. The flow can coordinate them without turning them into a single shared transaction.
 
-## 19. Dấu hiệu boundary cần được tách, hợp nhất hoặc làm rõ
+## 19. Signs Boundaries Need Splitting, Merging, or Clarification
 
-Sau khi chạy nhiều flow, hãy phân loại kết quả.
+After running multiple flows, classify the findings.
 
-### Nên xem xét tách
+### Consider Splitting
 
-- Hai nhóm thuật ngữ khác nhau nhưng đang dùng chung model.
-- Một phần có lifecycle và release cadence riêng.
-- Một context chứa nhiều lý do thay đổi độc lập.
-- Một flow liên tục phải tránh truy cập trực tiếp vào nội bộ của một phần khác.
-- Một nhóm nghiệp vụ có owner rõ và có thể xác định contract ổn định.
+- Two different term groups share the same model.
+- One part has its own lifecycle and release cadence.
+- One context contains multiple independent reasons to change.
+- A flow constantly has to work around direct access to another part's internals.
+- A business area has a clear owner and can define a stable contract.
 
-### Nên xem xét hợp nhất
+### Consider Merging
 
-- Hai context luôn thay đổi cùng nhau.
-- Hầu hết flow phải đi qua lại giữa chúng để hoàn thành một quyết định đơn giản.
-- Chúng dùng cùng một model và cùng một ngôn ngữ với rất ít khác biệt.
-- Việc tách tạo ra network call nhưng không tạo ra autonomy nghiệp vụ.
+- Two contexts always change together.
+- Most flows bounce back and forth between them to complete a simple decision.
+- They share the same model and language with very little difference.
+- Separation creates network calls without creating business autonomy.
 
-### Nên làm rõ boundary trước khi tách hoặc hợp nhất
+### Clarify Boundaries Before Splitting or Merging
 
-- Không rõ context nào sở hữu quyết định.
-- Cùng một thuật ngữ được dùng nhưng chưa thống nhất nghĩa.
-- Dữ liệu được sao chép nhưng không biết bản nào là source of truth.
-- Failure policy chưa được xác định.
-- Chưa biết flow nào thực sự quan trọng với doanh nghiệp.
+- Unclear which context owns a decision.
+- Same term is used without agreed meaning.
+- Data is replicated without knowing which copy is source of truth.
+- Failure policies are not yet defined.
+- Unclear which flows actually matter to the business.
 
-DDD không yêu cầu ranh giới phải hoàn hảo ngay lần đầu. Boundary là một giả thuyết kiến trúc có thể được kiểm chứng và điều chỉnh bằng hiểu biết domain.
+DDD does not demand boundaries be perfect on the first try. A boundary is an architectural hypothesis that can be validated and refined with domain insight.
 
-## 20. Quy trình thực hành từ discovery đến code
+## 20. Practical Workflow from Discovery to Code
 
-Có thể dùng quy trình sau cho một flow mới.
+The following workflow can be used for a new flow.
 
-**Bước 1: Chọn business goal.** Viết một câu như “Khách đặt hàng thành công và đơn được đưa vào thực hiện”.
+**Step 1: Pick a business goal.** Write a sentence like "Customer successfully places an order and the order enters fulfillment."
 
-**Bước 2: Liệt kê business steps.** Viết các quyết định và kết quả bằng ngôn ngữ của chuyên gia nghiệp vụ.
+**Step 2: List business steps.** Write decisions and outcomes in the language of domain experts.
 
-**Bước 3: Gắn context.** Mỗi step cần có owner. Nếu một step có hai owner, hãy hỏi vì sao.
+**Step 3: Assign contexts.** Each step needs an owner. If a step has two owners, ask why.
 
-**Bước 4: Xác định contract.** Với mỗi boundary, ghi rõ command, event hoặc query; dữ liệu tối thiểu cần truyền và semantics.
+**Step 4: Define contracts.** For each boundary, specify commands, events, or queries; minimum data to pass; and semantics.
 
-**Bước 5: Kiểm tra invariant.** Xác định mỗi rule thuộc context nào và nơi nào bảo vệ rule đó.
+**Step 5: Check invariants.** Identify which context each rule belongs to and where that rule is enforced.
 
-**Bước 6: Chạy failure paths.** Payment fail, stock fail, timeout, duplicate message, message đến muộn, consumer unavailable.
+**Step 6: Walk failure paths.** Payment fail, stock fail, timeout, duplicate message, late message, consumer unavailable.
 
-**Bước 7: Kiểm tra thay đổi.** Thử một thay đổi nội bộ ở từng context và xem context còn lại có phải sửa không.
+**Step 7: Test changes.** Try an internal change in each context and see whether remaining contexts must be edited.
 
-**Bước 8: Chọn mức test.** Bảo vệ rule bằng unit/component test, contract bằng contract test và những business journey quan trọng bằng flow test.
+**Step 8: Choose test levels.** Protect rules with unit/component tests, contracts with contract tests, and critical business journeys with flow tests.
 
-**Bước 9: Ghi lại quyết định.** Context Map, contract và ownership nên đủ rõ để một thành viên mới hiểu flow mà không cần đọc toàn bộ code.
+**Step 9: Document decisions.** Context Map, contracts, and ownership should be clear enough for a new member to understand the flow without reading all code.
 
-## 21. Checklist kiểm tra một cross context flow
+## 21. Checklist for Validating a Cross-Context Flow
 
-Trước khi kết luận boundary tốt, hãy hỏi:
+Before concluding boundaries are sound, ask:
 
-- [ ] Flow bắt đầu từ một mục tiêu nghiệp vụ cụ thể.
-- [ ] Mỗi business decision có một owner rõ ràng.
-- [ ] Mỗi context bảo vệ invariant thuộc trách nhiệm của mình.
-- [ ] Dữ liệu được sở hữu bởi một context xác định.
-- [ ] Context không cần truy cập trực tiếp model nội bộ của context khác.
-- [ ] Contract truyền ý nghĩa nghiệp vụ cần thiết thay vì object graph nội bộ.
-- [ ] Command và event được phân biệt rõ.
-- [ ] Có mapping khi cùng một khái niệm được hiểu khác nhau ở hai context.
-- [ ] Happy path hoạt động xuyên flow.
-- [ ] Failure paths có policy rõ.
-- [ ] Duplicate và out-of-order message được xem xét nếu dùng asynchronous messaging.
-- [ ] Eventual consistency được phản ánh trong trạng thái nghiệp vụ.
-- [ ] Thay đổi implementation nội bộ không buộc context khác sửa nếu contract không đổi.
-- [ ] Có test bảo vệ contract và ít nhất những business flow quan trọng.
-- [ ] Ranh giới được đánh giá theo domain thay vì theo số lượng class, bảng hoặc service.
+- [ ] Does the flow start from a specific business goal?
+- [ ] Does every business decision have a clear owner?
+- [ ] Does each context protect the invariants under its responsibility?
+- [ ] Is data owned by an explicit context?
+- [ ] Do contexts avoid directly accessing internal models of other contexts?
+- [ ] Do contracts convey necessary business meaning instead of internal object graphs?
+- [ ] Are commands and events clearly distinguished?
+- [ ] Does mapping exist when the same concept is understood differently in two contexts?
+- [ ] Does the happy path work end-to-end across the flow?
+- [ ] Do failure paths have explicit policies?
+- [ ] Are duplicate and out-of-order messages considered if using asynchronous messaging?
+- [ ] Is eventual consistency reflected in business states?
+- [ ] Can internal implementation changes avoid forcing other contexts to change if contracts hold?
+- [ ] Do tests protect contracts and at least critical business flows?
+- [ ] Are boundaries evaluated by domain rather than class, table, or service counts?
 
-Nếu nhiều ô còn trống, chưa nên vội kết luận rằng cần thêm microservice. Trước hết hãy làm rõ domain, ownership và contract.
+If many boxes remain unchecked, do not rush to conclude more microservices are needed. First clarify domain, ownership, and contracts.
 
-## 22. Những anti pattern thường gặp
+## 22. Common Anti-Patterns
 
-**Kiểm tra boundary bằng sơ đồ service.** Hai box nối bằng mũi tên không cho biết ai sở hữu quyết định. Hãy chạy một business flow thật.
+**Validating boundaries with service diagrams.** Two boxes connected by arrows do not reveal who owns decisions. Run a real business flow.
 
-**Dùng database chung như integration contract.** Việc đọc bảng của context khác tạo coupling vào schema và làm mất quyền sở hữu dữ liệu.
+**Using a shared database as an integration contract.** Reading another context's tables creates schema coupling and erodes data ownership.
 
-**Truyền aggregate qua boundary.** Aggregate là mô hình nội bộ của context. Contract nên mang dữ liệu và ý nghĩa mà phía nhận cần.
+**Passing aggregates across boundaries.** Aggregates are internal context models. Contracts should carry the data and meaning the receiver needs.
 
-**Để một context quyết định thay context khác.** Ví dụ Sales tự tính xem stock đủ rồi gọi một API “confirm” chỉ để lưu kết quả. Inventory vẫn phải là nơi quyết định reservation.
+**Letting one context decide on another's behalf.** For example, Sales calculates whether stock is sufficient and calls a "confirm" API just to save the result. Inventory must still own the reservation decision.
 
-**Chỉ test happy path.** Boundary thường lộ vấn đề ở timeout, duplicate, compensation và eventual consistency.
+**Testing only the happy path.** Boundaries usually expose flaws around timeouts, duplicates, compensation, and eventual consistency.
 
-**Dùng event như remote setter.** Event `OrderUpdated` rồi bắt context khác sao chép mọi field của Order có thể biến event thành một cơ chế đồng bộ mô hình. Hãy xác định event mô tả sự kiện nghiệp vụ nào và consumer cần thông tin gì.
+**Using events as remote setters.** Emitting `OrderUpdated` and making another context copy every Order field turns events into model replication. Identify which business event the event describes and what info consumers need.
 
-**Tách context theo đội hoặc endpoint một cách máy móc.** Team boundary có thể cung cấp manh mối nhưng domain model mới là cơ sở để quyết định Bounded Context.
+**Splitting contexts mechanically by team or endpoint.** Team boundaries can offer clues, yet the domain model remains the basis for deciding Bounded Contexts.
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-Check Exercise
 
-Một nền tảng giao đồ ăn có các context: Ordering, Payment, Restaurant, Delivery. Flow chính là “khách đặt món và nhận hàng”.
+A food delivery platform has contexts: Ordering, Payment, Restaurant, Delivery. The main flow is "customer orders food and receives delivery".
 
-Hãy lập bảng gồm các cột `Step`, `Decision`, `Owner`, `Message`, `Failure` cho các bước:
+Create a table with columns `Step`, `Decision`, `Owner`, `Message`, `Failure` for these steps:
 
-1. Khách gửi Order.
-2. Ordering kiểm tra món và giá.
-3. Payment authorize tiền.
-4. Restaurant chấp nhận hoặc từ chối đơn.
-5. Delivery nhận yêu cầu giao.
-6. Restaurant báo món đã sẵn sàng.
-7. Delivery hoàn thành giao hàng.
+1. Customer submits Order.
+2. Ordering validates dishes and prices.
+3. Payment authorizes funds.
+4. Restaurant accepts or rejects the order.
+5. Delivery receives delivery request.
+6. Restaurant reports food is ready.
+7. Delivery completes delivery.
 
-Sau đó trả lời:
+Then answer:
 
-1. `Order.status` nên thuộc context nào?
-2. Restaurant có nên cập nhật trực tiếp trạng thái Payment không?
-3. Nếu Restaurant từ chối sau khi Payment đã authorize, context nào quyết định refund hoặc void?
-4. Delivery có cần toàn bộ `Order` hay chỉ cần một contract về delivery request?
-5. Nếu Delivery không hoạt động trong 10 phút, flow nên biểu diễn trạng thái nào?
-6. Nếu event `FoodReady` bị giao hai lần, context nào cần idempotency?
-7. Nếu đổi nhà cung cấp payment, context nào nên phải sửa?
+1. Which context should own `Order.status`?
+2. Should Restaurant directly update Payment status?
+3. If Restaurant rejects after Payment authorized, which context decides refund or void?
+4. Does Delivery need the entire `Order` or just a delivery request contract?
+5. If Delivery is unavailable for 10 minutes, what state should the flow represent?
+6. If the `FoodReady` event is delivered twice, which context needs idempotency?
+7. If switching payment providers, which context should have to change?
 
-Gợi ý trả lời: Ordering nên sở hữu vòng đời Order; Payment sở hữu authorization/refund; Restaurant sở hữu quyết định chấp nhận và trạng thái chuẩn bị món; Delivery sở hữu delivery work. Ordering có thể điều phối kết quả nhưng không nên thay các context quyết định domain của chúng. Contract giữa các context nên đủ nhỏ để thay đổi implementation bên trong mà không làm lan truyền coupling.
+Suggested answers: Ordering should own the Order lifecycle; Payment owns authorization/refund; Restaurant owns acceptance decisions and food preparation status; Delivery owns delivery work. Ordering can coordinate outcomes without making domain decisions on other contexts' behalf. Contracts between contexts should stay small enough that internal implementation changes do not propagate coupling.
 
-## Kết luận
+## Conclusion
 
-Kiểm tra Bounded Context bằng luồng nghiệp vụ xuyên ngữ cảnh là cách biến một boundary từ giả thuyết trên sơ đồ thành một thiết kế có thể quan sát. Hãy bắt đầu từ mục tiêu nghiệp vụ, đi qua từng quyết định, xác định owner, dữ liệu, contract và failure policy. Sau đó chạy cùng flow với những biến thể thành công, thất bại, retry và thay đổi.
+Validating Bounded Contexts with cross-context business flows turns a boundary from a diagram hypothesis into an observable design. Start from a business goal, trace each decision, identify owners, data, contracts, and failure policies. Then walk the same flow through variations of success, failure, retries, and changes.
 
-Một boundary có giá trị khi mỗi context có mô hình và trách nhiệm đủ rõ để tự bảo vệ domain của mình, đồng thời có hợp đồng đủ rõ để các context phối hợp. Business flow cho thấy chính xác nơi hai yêu cầu đó gặp nhau. Khi flow liên tục phá vỡ ownership, buộc chia sẻ model hoặc kéo theo thay đổi không liên quan, hãy xem đó là bằng chứng để điều chỉnh boundary.
+A boundary has value when each context has a clear enough model and responsibility to protect its own domain, while having clear enough contracts for contexts to collaborate. Business flows show exactly where those two demands meet. When flows repeatedly break ownership, force model sharing, or trigger unrelated edits, treat that as evidence to adjust boundaries.

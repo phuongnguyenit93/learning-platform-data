@@ -1,28 +1,28 @@
-# Xây dữ liệu mẫu đại diện cho văn bản, thời gian và trường thiếu
+# Building Representative Sample Data for Text, Time, and Missing Fields
 
-Kiểm thử Elasticsearch chỉ đáng tin cậy khi tập dữ liệu phản ánh được những trường hợp ứng dụng sẽ gặp trong thực tế. Một vài document giống hệt nhau, có đủ mọi field và chỉ chứa chuỗi đơn giản thường không phát hiện được lỗi analyzer, sai lệch múi giờ, truy vấn ở ranh giới thời gian hoặc cách Elasticsearch xử lý giá trị bị thiếu.
+Elasticsearch testing is only reliable when the dataset reflects the cases the application will encounter in production. A few identical documents with every field populated and only simple strings often fail to catch analyzer bugs, timezone mismatches, queries at time boundaries, or how Elasticsearch handles missing values.
 
-Bài học này thuộc chương **Kiểm thử** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Ta sẽ xây dựng một bộ fixture nhỏ nhưng có chủ đích, gồm văn bản tiếng Việt và tiếng Anh, thời điểm có offset khác nhau, các mốc biên và những trạng thái field khác nhau: có giá trị, không có field, null, chuỗi rỗng và mảng rỗng. Sau đó, ta dùng chính bộ dữ liệu đó để kiểm tra mapping, full-text search, range query và exists.
+This lesson belongs to the **Testing** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. We will build a small but intentional fixture set containing Vietnamese and English text, timestamps with different offsets, boundary points, and different field states: present with a value, absent field, null, empty string, and empty array. Afterward, we will use that same dataset to test mappings, full-text search, range queries, and `exists`.
 
-## 1. Thiết kế fixture theo hành vi cần kiểm tra
+## 1. Designing fixtures around the behaviors to verify
 
-Fixture là dữ liệu được chuẩn bị có kiểm soát để test có thể chạy lặp lại và cho kết quả dự đoán được. Trước khi tạo document, hãy liệt kê hành vi mà test cần chứng minh.
+A fixture is controlled, prepared data so that tests can run repeatably and produce predictable results. Before creating documents, list the behaviors that tests need to prove.
 
-| Nhóm dữ liệu | Trường hợp cần có | Lỗi có thể phát hiện |
+| Data group | Cases to include | Bugs that can be caught |
 |---|---|---|
-| Văn bản | Chữ hoa/thường, dấu tiếng Việt, dấu câu, từ lặp, cụm từ | Analyzer hoặc truy vấn full-text không đúng |
-| Thời gian | UTC, offset khác UTC, đầu khoảng, cuối khoảng, thiếu ngày | Sai múi giờ, sai format hoặc sai điều kiện biên |
-| Field tùy chọn | Có giá trị, không khai báo, null, chuỗi rỗng | Nhầm lẫn giữa field thiếu và field có giá trị rỗng |
-| Mảng | Có phần tử và mảng rỗng | Hiểu sai hành vi index của mảng |
-| Giá trị số | Có giá trị và không khai báo | Mapping sai kiểu hoặc bộ lọc exists sai |
+| Text | Uppercase/lowercase, Vietnamese diacritics, punctuation, repeated words, phrases | Incorrect analyzer or full-text query |
+| Time | UTC, non-UTC offset, interval start, interval end, missing date | Wrong timezone, wrong format, or wrong boundary condition |
+| Optional field | Has value, undeclared, null, empty string | Confusing a missing field with an empty-valued field |
+| Array | Non-empty elements and empty array | Misunderstanding array indexing behavior |
+| Numeric value | Has value and undeclared | Wrong type mapping or wrong `exists` filter |
 
-Một fixture tốt có số lượng document vừa đủ để mỗi document đại diện cho một hoặc nhiều tình huống có chủ đích. Không nên tạo hàng trăm bản ghi ngẫu nhiên nếu mục tiêu chỉ là kiểm tra một ranh giới thời gian hoặc một trường hợp null. Dữ liệu quá lớn làm test khó đọc và khiến nguyên nhân thất bại khó xác định.
+A good fixture has just enough documents so that each document represents one or more intentional scenarios. Avoid generating hundreds of random records if the goal is merely to test a time boundary or a null case. Oversized datasets make tests harder to read and make the root cause of failures harder to pinpoint.
 
-Hãy dùng ID cố định, nội dung có ý nghĩa và thời điểm tuyệt đối. Tránh sinh ngày bằng thời gian hiện tại, chuỗi ngẫu nhiên hoặc số tăng theo lần chạy nếu test không cần những yếu tố đó.
+Use fixed IDs, meaningful content, and absolute timestamps. Avoid generating dates from the current time, random strings, or per-run incrementing numbers unless the test specifically requires those factors.
 
-## 2. Khai báo mapping rõ ràng
+## 2. Declaring an explicit mapping
 
-Ví dụ dùng một index tên `testing-fixtures`. Mapping khai báo kiểu cho từng field để kết quả test không phụ thuộc vào dynamic mapping của document đầu tiên được gửi lên.
+The example uses an index named `testing-fixtures`. The mapping declares types for every field so test results do not depend on dynamic mapping inferred from the first document indexed.
 
 ```json
 PUT /testing-fixtures
@@ -70,23 +70,23 @@ PUT /testing-fixtures
 }
 ```
 
-Các field được chọn theo mục tiêu kiểm thử:
+The fields are chosen based on testing goals:
 
-- `title` là `text` để kiểm tra full-text search. Multi-field `title.raw` là `keyword`, cho phép kiểm tra so khớp chính xác trên toàn bộ tiêu đề.
-- `body` là `text`, dùng cho tìm kiếm nội dung và cụm từ.
-- `category` và `tags` là `keyword`, phù hợp với `term`, filter và aggregation.
-- `published_at` là `date`, nhận chuỗi ngày giờ chuẩn ISO hoặc epoch milliseconds.
-- `rating` là số nguyên để kiểm tra mapping số và trường hợp thiếu giá trị.
-- `optional_note` là `keyword` để có thể phân biệt chuỗi rỗng với field không được index.
-- `note_state` là field phụ dành cho fixture, ghi rõ trạng thái mong muốn của `optional_note`.
+- `title` is `text` to test full-text search. The multi-field `title.raw` is `keyword`, allowing exact-match verification across the entire title.
+- `body` is `text`, used for content and phrase searches.
+- `category` and `tags` are `keyword`, suitable for `term`, filters, and aggregations.
+- `published_at` is `date`, accepting standard ISO date-time strings or epoch milliseconds.
+- `rating` is an integer to test numeric mapping and missing-value cases.
+- `optional_note` is `keyword` so that an empty string can be distinguished from an unindexed field.
+- `note_state` is an auxiliary fixture field explicitly recording the expected state of `optional_note`.
 
-`dynamic: strict` khiến Elasticsearch từ chối document có field ngoài mapping. Cách này hữu ích cho fixture có cấu trúc cố định vì lỗi đánh máy tên field được phát hiện ngay khi nạp dữ liệu. Với ứng dụng cần dynamic mapping, hãy kiểm thử chính sách đó ở một bộ test riêng.
+`dynamic: strict` causes Elasticsearch to reject documents containing fields outside the mapping. This is useful for fixtures with a fixed structure because typos in field names are caught immediately when loading data. For applications requiring dynamic mapping, test that policy in a separate test suite.
 
-Mapping không khai báo `null_value` cho `optional_note`. Vì vậy, giá trị null không được thay bằng một term giả khi index. Phần sau sẽ dùng cấu hình này để quan sát hành vi mặc định của `exists`.
+The mapping does not declare `null_value` for `optional_note`. Therefore, null values are not replaced with a synthetic term during indexing. A later section uses this configuration to observe the default behavior of `exists`.
 
-## 3. Tạo tập dữ liệu mẫu
+## 3. Creating the sample dataset
 
-Bộ dữ liệu dưới đây có sáu document. Mỗi document được đặt ID cố định và đại diện cho một hoặc nhiều trường hợp có chủ đích.
+The dataset below has six documents. Each document is assigned a fixed ID and represents one or more intentional scenarios.
 
 ```json
 POST /testing-fixtures/_bulk?refresh=wait_for
@@ -104,31 +104,31 @@ POST /testing-fixtures/_bulk?refresh=wait_for
 {"title":"Lặp từ khóa search","body":"Search search search; punctuation: search, SEARCH!","category":"text","published_at":"2025-01-10T00:00:00Z","rating":2,"tags":["text"],"optional_note":"Nội dung mẫu","note_state":"value"}
 ```
 
-Lệnh Bulk API dùng hai dòng cho mỗi document: dòng đầu mô tả action và ID, dòng sau là nội dung document. Mỗi dòng phải là một JSON object riêng và request phải kết thúc bằng newline. Tham số `refresh=wait_for` yêu cầu đợi refresh để dữ liệu có thể được tìm kiếm ngay sau khi bulk hoàn tất.
+The Bulk API command uses two lines per document: the first line describes the action and ID, and the second line is the document payload. Each line must be a separate JSON object, and the request must end with a newline. The `refresh=wait_for` parameter waits for a refresh so the data is immediately searchable after the bulk request completes.
 
-Hai document đầu tiên có thời điểm biểu diễn cùng một instant:
+The first two documents have timestamps representing the exact same instant:
 
 - `doc-001`: `2025-01-10T09:30:00Z`.
 - `doc-002`: `2025-01-10T16:30:00+07:00`.
 
-Elasticsearch chuẩn hóa hai giá trị này thành cùng một thời điểm khi lập chỉ mục kiểu date. Đây là cặp dữ liệu hữu ích để phát hiện lỗi chuyển đổi múi giờ trong ứng dụng.
+Elasticsearch normalizes these two values to the same point in time when indexing a date field. This is a useful pair for detecting timezone conversion bugs in the application.
 
-Các document khác tạo những ranh giới dễ kiểm tra:
+Other documents establish clear boundaries for verification:
 
-- `doc-004` nằm trước khoảng ngày 10/01/2025.
-- `doc-006` nằm đúng đầu ngày 10/01/2025.
-- `doc-003` nằm đúng đầu ngày 11/01/2025.
-- `doc-005` không có `published_at` và cũng không có `rating`.
+- `doc-004` falls before the 2025-01-10 range.
+- `doc-006` falls right at the start of 2025-01-10.
+- `doc-003` falls right at the start of 2025-01-11.
+- `doc-005` has neither `published_at` nor `rating`.
 
-Nếu chạy lại fixture trên index đang tồn tại, action `index` sẽ ghi đè document có cùng ID nhưng không tự xóa document cũ đã bị loại khỏi bộ fixture. Trong test, nên xóa và tạo lại index trước khi nạp dữ liệu hoặc dùng một index riêng cho từng test run.
+If you re-run the fixture against an existing index, the `index` action overwrites documents with the same ID but does not automatically delete old documents removed from the fixture set. In tests, delete and recreate the index before loading data, or use a dedicated index per test run.
 
-Sau khi nạp, hãy kiểm tra response Bulk API có `errors: false`. Nếu `errors` là `true`, duyệt từng phần tử trong `items` để tìm document thất bại; HTTP response thành công không có nghĩa mọi thao tác trong bulk đều thành công.
+After loading, verify that the Bulk API response has `errors: false`. If `errors` is `true`, iterate through each element in `items` to find the failed document; a successful HTTP response does not mean every operation in the bulk request succeeded.
 
-## 4. Kiểm thử nội dung văn bản
+## 4. Testing text content
 
-Field `text` được phân tích thành token bởi analyzer. Vì vậy, truy vấn `match` kiểm tra khả năng tìm theo token sau phân tích, còn `match_phrase` kiểm tra thứ tự các token trong cụm từ.
+A `text` field is broken into tokens by an analyzer. Therefore, a `match` query tests searching by analyzed tokens, while `match_phrase` tests token ordering within a phrase.
 
-Tìm nội dung liên quan đến cụm từ tiếng Việt:
+Search for content related to a Vietnamese phrase:
 
 ```json
 POST /testing-fixtures/_search
@@ -142,7 +142,7 @@ POST /testing-fixtures/_search
 }
 ```
 
-Với fixture hiện tại, `doc-001` chứa nguyên cụm từ trong body. Test có thể xác nhận ID này nằm trong tập kết quả. Khi cần kiểm tra analyzer cụ thể, hãy xem token được tạo ra bằng Analyze API:
+With the current fixture, `doc-001` contains the exact phrase in `body`. The test can assert that this ID is in the result set. When you need to inspect a specific analyzer, view the generated tokens using the Analyze API:
 
 ```json
 POST /testing-fixtures/_analyze
@@ -152,9 +152,9 @@ POST /testing-fixtures/_analyze
 }
 ```
 
-Kết quả Analyze API cho biết văn bản được tách token như thế nào theo analyzer gắn với field. Điều này giúp phân biệt lỗi do dữ liệu đầu vào, mapping hay truy vấn.
+The Analyze API output shows how text is tokenized by the analyzer attached to the field. This helps distinguish issues caused by input data, mapping, or the query.
 
-Để kiểm tra từ lặp, chữ hoa và dấu câu, dùng `doc-006`:
+To test repeated words, letter casing, and punctuation, use `doc-006`:
 
 ```json
 POST /testing-fixtures/_search
@@ -168,9 +168,9 @@ POST /testing-fixtures/_search
 }
 ```
 
-Analyzer mặc định thường chuẩn hóa chữ hoa/thường và tách dấu câu. Tuy nhiên, không nên giả định analyzer mặc định sẽ bỏ dấu tiếng Việt, thực hiện stemming hoặc xử lý từ ghép theo ngôn ngữ. Nếu ứng dụng dùng custom analyzer, synonym hoặc bộ tách từ riêng, fixture phải có các ví dụ kiểm tra đúng quy tắc đó.
+The default analyzer typically normalizes casing and strips punctuation. However, do not assume the default analyzer removes Vietnamese diacritics, performs stemming, or handles language-specific compound words. If the application uses a custom analyzer, synonyms, or a dedicated tokenizer, the fixture must include examples testing those exact rules.
 
-Để kiểm tra tìm kiếm chính xác toàn bộ tiêu đề, truy vấn multi-field keyword:
+To test exact matching on the full title, query the keyword multi-field:
 
 ```json
 POST /testing-fixtures/_search
@@ -183,15 +183,15 @@ POST /testing-fixtures/_search
 }
 ```
 
-Không dùng `term` trên field `text` cho tìm kiếm ngôn ngữ tự nhiên thông thường. `term` so khớp term đã index, còn `match` phân tích văn bản truy vấn theo analyzer của field.
+Do not use `term` on a `text` field for ordinary natural-language search. `term` matches indexed terms literally, whereas `match` analyzes the query text using the field's analyzer.
 
-Trong assertion, nên kiểm tra tập ID hoặc thứ tự theo một tiêu chí đã khai báo. Không nên khóa test vào một giá trị `_score` cụ thể: điểm BM25 phụ thuộc thống kê của tập document, cấu hình shard và corpus. Nếu đang kiểm tra relevance, hãy thiết kế tập dữ liệu cố định, xác nhận document cần thiết xuất hiện và chỉ kiểm tra thứ tự khi thứ tự đó là yêu cầu của bài test.
+In assertions, verify the set of IDs or ordering according to a declared criterion. Do not lock tests to a specific `_score` value: BM25 scores depend on dataset statistics, shard configuration, and the corpus. If testing relevance, design a fixed dataset, confirm the required documents appear, and only assert ordering when ordering is a requirement of the test.
 
-## 5. Kiểm thử khoảng thời gian và múi giờ
+## 5. Testing time ranges and timezones
 
-Với field `date`, Elasticsearch lưu thời gian theo giá trị số nội bộ và diễn giải chuỗi đầu vào theo format của mapping. Chuỗi ISO 8601 có `Z` biểu thị UTC; chuỗi có offset như `+07:00` biểu thị thời gian địa phương kèm độ lệch so với UTC.
+For `date` fields, Elasticsearch stores time as an internal numeric value and interprets input strings according to the mapping format. An ISO 8601 string with `Z` denotes UTC; a string with an offset like `+07:00` denotes local time along with its offset from UTC.
 
-Để lấy các document thuộc ngày 10/01/2025 theo UTC, dùng khoảng nửa mở: lấy từ đầu ngày và loại trừ đầu ngày tiếp theo.
+To retrieve documents belonging to 2025-01-10 in UTC, use a half-open interval: include the start of the day and exclude the start of the next day.
 
 ```json
 POST /testing-fixtures/_search
@@ -208,9 +208,9 @@ POST /testing-fixtures/_search
 }
 ```
 
-Kết quả dự kiến gồm `doc-001`, `doc-002` và `doc-006`. Cách viết `gte` kết hợp `lt` biểu diễn khoảng `[start, end)`, tránh việc một document đúng đầu ngày tiếp theo xuất hiện trong cả hai khoảng ngày liền nhau.
+Expected results include `doc-001`, `doc-002`, and `doc-006`. Combining `gte` with `lt` expresses the `[start, end)` interval, preventing a document right at the start of the next day from appearing in two adjacent daily ranges.
 
-Để kiểm tra hai chuỗi có offset khác nhau nhưng cùng instant, truy vấn một phút quanh thời điểm 09:30 UTC:
+To verify two strings with different offsets representing the same instant, query a one-minute window around 09:30 UTC:
 
 ```json
 POST /testing-fixtures/_search
@@ -226,32 +226,32 @@ POST /testing-fixtures/_search
 }
 ```
 
-Kết quả dự kiến gồm `doc-001` và `doc-002`. Nếu ứng dụng tự chuyển đổi giờ trước khi gửi query, test này giúp phát hiện trường hợp cộng hoặc trừ offset hai lần.
+Expected results include `doc-001` and `doc-002`. If the application manually shifts hours before sending the query, this test helps catch double-offset addition or subtraction bugs.
 
-Một số nguyên tắc khi xây fixture thời gian:
+Principles when building time fixtures:
 
-- Dùng ISO 8601 có `Z` hoặc offset rõ ràng thay cho chuỗi ngày giờ không có múi giờ.
-- Cố định instant trong test; không tạo dữ liệu dựa trên `now` nếu không kiểm thử hành vi thời gian thực.
-- Kiểm tra cả giá trị đúng tại `gte` và đúng tại `lt` để phát hiện lỗi bao gồm nhầm ranh giới.
-- Dùng cùng một quy ước múi giờ cho dữ liệu và query, thường là UTC.
-- Nếu cần độ chính xác nano giây, khai báo và kiểm tra field `date_nanos`; field `date` thông thường có độ chính xác milliseconds.
+- Use ISO 8601 with `Z` or an explicit offset instead of date-time strings without a timezone.
+- Fix instants in tests; do not generate data based on `now` unless specifically testing real-time behavior.
+- Test values right at `gte` and right at `lt` to catch off-by-one boundary inclusion bugs.
+- Use a consistent timezone convention for both data and queries, usually UTC.
+- If nanosecond precision is needed, declare and test a `date_nanos` field; standard `date` fields have millisecond precision.
 
-Các query sử dụng date math như `now-7d` có thể thay đổi kết quả theo thời điểm chạy. Với test cần lặp lại, hãy tính khoảng thời gian từ một `Clock` cố định trong ứng dụng rồi truyền các mốc tuyệt đối vào query. Nếu mục tiêu là kiểm thử chính date math của Elasticsearch, hãy giới hạn assertion quanh một mốc thời gian có thể kiểm soát và tránh phụ thuộc vào thời điểm chạy tùy ý.
+Queries using date math such as `now-7d` can change results depending on when they run. For repeatable tests, compute time bounds from a fixed `Clock` in the application and pass absolute timestamps into the query. If the goal is to test Elasticsearch's date math itself, anchor assertions around a controllable time reference and avoid depending on arbitrary execution times.
 
-## 6. Phân biệt field có giá trị, thiếu, null và rỗng
+## 6. Distinguishing valued, missing, null, and empty fields
 
-Bốn trạng thái thường bị nhầm lẫn trong dữ liệu JSON:
+Four states are commonly confused in JSON data:
 
-| Document | optional_note trong _source | note_state | Ý nghĩa |
+| Document | `optional_note` in `_source` | `note_state` | Meaning |
 |---|---|---|---|
-| doc-001 | "Đã kiểm duyệt" | value | Có giá trị |
-| doc-002 | Không có field | absent | Field bị bỏ qua |
-| doc-003 | null | null | Field được khai báo với giá trị null |
-| doc-004 | Chuỗi rỗng | empty | Chuỗi rỗng |
-| doc-005 | "Chờ duyệt" | value | Có giá trị, nhưng thiếu ngày và rating |
-| doc-006 | "Nội dung mẫu" | value | Có giá trị |
+| doc-001 | "Đã kiểm duyệt" | value | Has value |
+| doc-002 | Field omitted | absent | Field omitted |
+| doc-003 | null | null | Field declared with null value |
+| doc-004 | Empty string | empty | Empty string |
+| doc-005 | "Chờ duyệt" | value | Has value, but missing date and rating |
+| doc-006 | "Nội dung mẫu" | value | Has value |
 
-Với mapping `keyword` hiện tại và không khai báo `null_value`, `exists` tìm những document có giá trị được index cho field:
+With the current `keyword` mapping and no `null_value` declared, `exists` finds documents that have an indexed value for the field:
 
 ```json
 POST /testing-fixtures/_search
@@ -265,9 +265,9 @@ POST /testing-fixtures/_search
 }
 ```
 
-Kết quả dự kiến gồm `doc-001`, `doc-004`, `doc-005` và `doc-006`. Chuỗi rỗng `""` vẫn là một giá trị của field `keyword`, vì vậy `doc-004` được tính là tồn tại. `null` và field bị bỏ qua không tạo giá trị được index nên không xuất hiện trong kết quả.
+Expected results include `doc-001`, `doc-004`, `doc-005`, and `doc-006`. An empty string `""` is still a value for a `keyword` field, so `doc-004` counts as existing. `null` and omitted fields produce no indexed value, so they do not appear in the results.
 
-Truy vấn các document không có giá trị được index cho `optional_note`:
+Query documents that have no indexed value for `optional_note`:
 
 ```json
 POST /testing-fixtures/_search
@@ -287,9 +287,9 @@ POST /testing-fixtures/_search
 }
 ```
 
-Kết quả dự kiến gồm `doc-002` và `doc-003`. Hai document này có trạng thái khác nhau trong `_source`, nhưng `exists` không phân biệt được field không khai báo với field có giá trị `null`. Muốn phân biệt hai trạng thái đó, hãy đọc `_source` hoặc lưu thêm field trạng thái như `note_state` trong fixture.
+Expected results include `doc-002` and `doc-003`. These two documents have different states in `_source`, yet `exists` does not distinguish an undeclared field from a field with value `null`. To distinguish those two states, inspect `_source` or store an auxiliary state field such as `note_state` in the fixture.
 
-Có thể kiểm tra các trạng thái fixture bằng truy vấn `term` trên field phụ:
+You can inspect fixture states with a `term` query on the auxiliary field:
 
 ```json
 POST /testing-fixtures/_search
@@ -302,22 +302,22 @@ POST /testing-fixtures/_search
 }
 ```
 
-`note_state` chỉ là metadata giúp test diễn đạt tình huống. Trong dữ liệu nghiệp vụ thật, chỉ thêm field tương tự nếu ứng dụng có nhu cầu lưu trạng thái này.
+`note_state` is only metadata to help tests express scenarios. In real business data, only add a similar field if the application actually needs to store that state.
 
-### Một số trường hợp đặc biệt của exists
+### Special cases of `exists`
 
-Hành vi của `exists` phụ thuộc vào mapping và việc giá trị có được index hay không:
+The behavior of `exists` depends on the mapping and whether a value gets indexed:
 
-- Field không xuất hiện trong document: không có giá trị để `exists` tìm.
-- Giá trị `null`: mặc định không tạo term để tìm.
-- Mảng rỗng `[]`: không có phần tử để index nên được xem như không có giá trị.
-- Chuỗi rỗng trên field `keyword`: là một giá trị được index và được xem là tồn tại.
-- Field có `null_value`: giá trị null được thay bằng giá trị cấu hình khi index, vì vậy `exists` có thể trả về true.
-- Giá trị bị bỏ qua do `ignore_above` hoặc `ignore_malformed`: có thể không được index và không được `exists` tìm thấy.
+- Field absent from the document: no value for `exists` to find.
+- `null` value: by default produces no term to search.
+- Empty array `[]`: no elements to index, so it is treated as having no value.
+- Empty string on a `keyword` field: is an indexed value and is considered existing.
+- Field with `null_value`: null values are replaced with the configured value at index time, so `exists` may return true.
+- Value ignored due to `ignore_above` or `ignore_malformed`: may not be indexed and not found by `exists`.
 
-Đối với field `text`, analyzer quyết định token nào được tạo ra; nội dung không sinh token có thể không được tìm bằng `match` như kỳ vọng. Tuy nhiên, việc giá trị có token hay không và việc `exists` xem field có hiện diện là hai câu hỏi khác nhau. Hãy kiểm tra cả Analyze API và `exists` trên đúng mapping của ứng dụng, thay vì suy ra một kết quả từ kết quả kia.
+For a `text` field, the analyzer determines which tokens are generated; content that produces no tokens may not be found by `match` as expected. However, whether a value produces tokens and whether `exists` considers the field present are two different questions. Verify both the Analyze API and `exists` against the application's actual mapping rather than inferring one result from the other.
 
-Nếu cần kiểm tra `null_value`, có thể tạo một index riêng với mapping:
+If you need to test `null_value`, create a separate index with the mapping:
 
 ```json
 {
@@ -330,11 +330,11 @@ Nếu cần kiểm tra `null_value`, có thể tạo một index riêng với ma
 }
 ```
 
-Với mapping này, document có `optional_note: null` được index bằng sentinel `__NULL__`, trong khi `_source` vẫn giữ giá trị null. Hãy dành index riêng cho test này để không thay đổi ngữ nghĩa của fixture cơ sở. Sentinel phải là giá trị được quy ước rõ và không được trùng với dữ liệu nghiệp vụ hợp lệ.
+With this mapping, a document with `optional_note: null` is indexed using the `__NULL__` sentinel, while `_source` retains the null value. Dedicate a separate index to this test so you do not alter the semantics of the base fixture. The sentinel must be a clearly agreed value that cannot collide with valid business data.
 
-## 7. Kiểm tra field ngày và số bị thiếu
+## 7. Checking missing date and numeric fields
 
-`doc-005` cố ý không có `published_at` và `rating`. Có thể dùng `exists` để xác nhận hai field này không được index:
+`doc-005` intentionally omits `published_at` and `rating`. You can use `exists` to confirm these two fields are not indexed:
 
 ```json
 POST /testing-fixtures/_search
@@ -350,13 +350,13 @@ POST /testing-fixtures/_search
 }
 ```
 
-Kết quả dự kiến là `doc-005`. Có thể tạo một test tương tự cho `rating`. Trường hợp này hữu ích khi ứng dụng dùng field tùy chọn và cần phân biệt document chưa có dữ liệu với document có giá trị mặc định như `0`.
+The expected result is `doc-005`. A similar test can be written for `rating`. This case is useful when the application uses optional fields and must distinguish a document lacking data from a document with a default value such as `0`.
 
-Không nên tự động thay field thiếu bằng `0`, chuỗi rỗng hoặc một ngày mặc định trong bước chuẩn bị fixture. Việc thay thế như vậy làm mất tình huống cần kiểm tra và có thể khiến test bỏ qua lỗi serialization của ứng dụng.
+Do not automatically replace missing fields with `0`, an empty string, or a default date during fixture preparation. Doing so eliminates the scenario under test and can cause tests to miss application serialization bugs.
 
-## 8. Nạp fixture trong test Spring
+## 8. Loading fixtures in Spring tests
 
-Nếu mục tiêu là kiểm tra mapping và cách Spring Data serialize object, có thể dùng `ElasticsearchOperations` để tạo index, lưu fixture và refresh index:
+If the goal is to test mapping and how Spring Data serializes objects, you can use `ElasticsearchOperations` to create the index, save fixtures, and refresh the index:
 
 ```java
 @BeforeEach
@@ -373,75 +373,74 @@ void loadFixtures() {
 }
 ```
 
-Cách này phù hợp để kiểm tra đường đi của dữ liệu qua Spring Data. Tuy nhiên, nếu test cần so sánh chính xác field không khai báo với field được khai báo là `null`, hãy kiểm tra `_source` thực tế sau khi ghi. Cách serializer xử lý thuộc tính null có thể phụ thuộc vào cấu hình mapping converter và model của ứng dụng.
+This approach suits verifying the data path through Spring Data. However, if a test needs to compare an undeclared field against a field explicitly set to `null`, inspect the actual `_source` after writing. How the serializer handles null properties can depend on the mapping converter configuration and the application's model.
 
-Đối với test cần kiểm soát chính xác cấu trúc JSON nguồn, có thể nạp các dòng NDJSON đã định nghĩa bằng Bulk API như phần trước. Khi đó, test đang kiểm tra hành vi của Elasticsearch trên document được gửi trực tiếp. Hai cách có mục tiêu khác nhau và có thể cùng tồn tại trong bộ integration test.
+For tests requiring exact control over the source JSON structure, you can load the defined NDJSON lines via the Bulk API as shown earlier. In that case, the test verifies Elasticsearch's behavior on directly submitted documents. Both approaches serve different purposes and can coexist in an integration test suite.
 
-Sau khi nạp dữ liệu, refresh index trước truy vấn tìm kiếm nếu test không dùng `refresh=wait_for`. Elasticsearch là hệ thống near-real-time; thao tác ghi thành công chưa đảm bảo document lập tức xuất hiện trong kết quả search.
+After loading data, refresh the index before search queries if the test does not use `refresh=wait_for`. Elasticsearch is a near-real-time system; a successful write does not guarantee the document immediately appears in search results.
 
-## 9. Viết assertion có ý nghĩa
+## 9. Writing meaningful assertions
 
-Một fixture chỉ hữu ích khi test có kỳ vọng rõ ràng. Với bộ dữ liệu ở trên, có thể lập ma trận kết quả như sau:
+A fixture is only useful when the test has clear expectations. With the dataset above, you can build a result matrix like this:
 
-| Điều kiện kiểm thử | ID dự kiến |
+| Test condition | Expected IDs |
 |---|---|
-| category = testing | doc-001, doc-003 |
-| Ngày UTC thuộc [2025-01-10, 2025-01-11) | doc-001, doc-002, doc-006 |
-| Instant thuộc [09:30Z, 09:31Z) ngày 10/01/2025 | doc-001, doc-002 |
-| optional_note tồn tại | doc-001, doc-004, doc-005, doc-006 |
-| optional_note không tồn tại theo exists | doc-002, doc-003 |
-| published_at không tồn tại | doc-005 |
-| note_state = empty | doc-004 |
-| note_state = null | doc-003 |
-| note_state = absent | doc-002 |
+| `category = testing` | doc-001, doc-003 |
+| UTC date in `[2025-01-10, 2025-01-11)` | doc-001, doc-002, doc-006 |
+| Instant in `[09:30Z, 09:31Z)` on 2025-01-10 | doc-001, doc-002 |
+| `optional_note` exists | doc-001, doc-004, doc-005, doc-006 |
+| `optional_note` does not exist according to `exists` | doc-002, doc-003 |
+| `published_at` does not exist | doc-005 |
+| `note_state = empty` | doc-004 |
+| `note_state = null` | doc-003 |
+| `note_state = absent` | doc-002 |
 
-Khi viết assertion trong Java, nên chuyển kết quả thành tập ID nếu thứ tự không phải yêu cầu của test. Nếu đang kiểm tra sorting, hãy khai báo sort rõ ràng và thêm tiêu chí phụ để xử lý các giá trị bằng nhau. Đừng để test phụ thuộc vào thứ tự mặc định của Elasticsearch.
+When writing assertions in Java, convert results into a set of IDs if ordering is not a requirement of the test. If testing sorting, declare an explicit sort and add a tie-breaker criterion to handle equal values. Do not let tests rely on Elasticsearch's default ordering.
 
-Với date range, luôn có ít nhất một document nằm đúng đầu khoảng và một document nằm đúng cuối khoảng. Với field thiếu, luôn có document chứa giá trị, document không khai báo field và document khai báo null. Với full-text search, tạo dữ liệu đủ phân biệt để test chứng minh analyzer và query đang hoạt động đúng.
+For date ranges, always include at least one document at the exact start of the interval and one at the exact end boundary. For missing fields, always include a document with a value, a document omitting the field, and a document declaring `null`. For full-text search, create sufficiently distinct data so tests prove the analyzer and query work as intended.
 
-## 10. Giữ fixture ổn định qua các lần chạy
+## 10. Keeping fixtures stable across runs
 
-Một bộ fixture đáng tin cậy cần có quy trình khởi tạo và dọn dẹp nhất quán:
+A reliable fixture set needs a consistent initialization and cleanup workflow:
 
-1. Tạo index với mapping cố định trước khi nạp document.
-2. Dùng ID và giá trị thời gian cố định để kết quả có thể dự đoán.
-3. Xóa index cũ hoặc tạo index có tên riêng cho test run.
-4. Kiểm tra `errors` trong phản hồi Bulk API.
-5. Refresh index trước các truy vấn cần thấy dữ liệu vừa ghi.
-6. Không để test phụ thuộc vào thứ tự chạy hoặc dữ liệu của test khác.
-7. Khi thay đổi fixture, cập nhật cả ma trận ID và kỳ vọng tương ứng.
+1. Create the index with a fixed mapping before loading documents.
+2. Use fixed IDs and timestamp values so results are predictable.
+3. Delete the old index or create a uniquely named index per test run.
+4. Check `errors` in the Bulk API response.
+5. Refresh the index before queries that need to see newly written data.
+6. Do not let tests depend on execution order or data from other tests.
+7. When modifying fixtures, update the ID matrix and corresponding expectations as well.
 
-Nếu chạy song song, không dùng chung một index cố định cho các test có thao tác xóa và nạp lại dữ liệu. Mỗi test class hoặc test run nên có index riêng, hoặc nhóm test dùng chung fixture phải có cơ chế quản lý vòng đời và tránh ghi đè lẫn nhau.
+When running tests in parallel, do not share a fixed index among tests that delete and reload data. Each test class or test run should use its own index, or tests sharing a fixture must manage its lifecycle and prevent overwriting each other.
 
-Không dùng thời gian thực, dữ liệu ngẫu nhiên hoặc thứ tự kết quả mặc định trong assertion nếu mục tiêu không phải kiểm thử các yếu tố đó. Khi cần dữ liệu sinh tự động, hãy cố định seed của bộ sinh và ghi lại quy tắc tạo dữ liệu để có thể tái tạo khi test thất bại.
+Do not use real-time clocks, random data, or default result ordering in assertions unless the goal is specifically to test those factors. When generated data is needed, fix the generator's seed and document the generation rules so failures can be reproduced.
 
-## 11. Những lỗi thường gặp khi xây dữ liệu mẫu
+## 11. Common mistakes when building sample data
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Truy vấn term không tìm thấy văn bản | Dùng term trên field text hoặc giá trị keyword khác chữ hoa/thường | Dùng match cho full-text hoặc keyword cho so khớp chính xác |
-| Document lệch ngày một khoảng giờ | Chuỗi ngày không có offset hoặc ứng dụng chuyển đổi timezone sai | Dùng ISO 8601 có Z/offset và query theo UTC |
-| Test range bỏ sót document tại ranh giới | Dùng lte cho hai khoảng liền kề hoặc chọn sai mốc cuối | Ưu tiên khoảng nửa mở gte/lt |
-| exists trả về kết quả khác dự kiến | null_value, ignore_above, ignore_malformed hoặc kiểu field làm thay đổi khả năng index | Kiểm tra mapping và document _source |
-| Không phân biệt được null với field thiếu | Cả hai đều không tạo giá trị index theo mapping mặc định | Kiểm tra _source hoặc dùng field trạng thái riêng |
-| Bulk response có lỗi dù HTTP thành công | Một hoặc nhiều item bị mapping hoặc validation từ chối | Kiểm tra errors và chi tiết từng item |
-| Test chạy lần đầu qua, lần sau sai kết quả | Index còn document cũ hoặc fixture không được dọn | Xóa/tạo lại index và dùng ID cố định |
-| Test full-text phụ thuộc điểm _score | Corpus, shard hoặc cấu hình relevance thay đổi | Assertion theo ID và hành vi; chỉ kiểm tra thứ tự khi cần |
+| `term` query fails to find text | Using `term` on a `text` field or mismatched keyword casing | Use `match` for full-text or `keyword` for exact matching |
+| Documents shifted by several hours | Date strings missing offset or wrong timezone conversion in app | Use ISO 8601 with `Z`/offset and query in UTC |
+| Range test misses boundary documents | Using `lte` for adjacent ranges or wrong end bound | Prefer half-open intervals with `gte`/`lt` |
+| `exists` returns unexpected results | `null_value`, `ignore_above`, `ignore_malformed`, or field type alters indexability | Inspect mapping and document `_source` |
+| Cannot distinguish `null` from missing field | Neither produces an indexed value under default mapping | Inspect `_source` or use a dedicated state field |
+| Bulk response has errors despite HTTP success | One or more items rejected by mapping or validation | Check `errors` and per-item details |
+| Test passes on first run, fails on subsequent runs | Old documents remain in index or fixture not cleaned up | Delete/recreate index and use fixed IDs |
+| Full-text test depends on `_score` values | Corpus, shard, or relevance settings change | Assert by ID and behavior; check ordering only when required |
 
-Khi test thất bại, hãy kiểm tra theo thứ tự: mapping thực tế, document trong _source, token từ Analyze API, phản hồi Bulk API và query DSL được gửi đi. Các bước này giúp xác định lỗi nằm ở dữ liệu, quá trình index hay cách truy vấn.
+When a test fails, inspect in this order: actual mapping, document in `_source`, tokens from Analyze API, Bulk API response, and the sent query DSL. These steps help pinpoint whether the bug lies in the data, indexing process, or query.
 
-## 12. Quy trình thực hành
+## 12. Practical workflow
 
-Có thể tự xây một bộ fixture kiểm thử theo trình tự sau:
+You can build a test fixture suite following this sequence:
 
-1. Viết danh sách tình huống cần kiểm tra cho văn bản, thời gian và field tùy chọn.
-2. Khai báo mapping tường minh, đặc biệt là text, keyword, date và kiểu số.
-3. Tạo document có ID cố định, gồm dữ liệu bình thường và các trường hợp biên.
-4. Nạp fixture bằng Bulk API hoặc ElasticsearchOperations tùy đường đi dữ liệu cần kiểm tra.
-5. Xác nhận số document và phản hồi nạp dữ liệu.
-6. Viết query cho full-text, term, range và exists.
-7. So sánh tập ID trả về với ma trận kỳ vọng.
-8. Chạy lại test sau khi xóa/tạo index để xác nhận kết quả không phụ thuộc trạng thái cũ.
+1. Write down the list of scenarios to verify for text, time, and optional fields.
+2. Declare an explicit mapping, especially for `text`, `keyword`, `date`, and numeric types.
+3. Create documents with fixed IDs, covering normal data and boundary cases.
+4. Load fixtures via Bulk API or `ElasticsearchOperations` depending on the data path under test.
+5. Verify the document count and ingestion response.
+6. Write queries for full-text, `term`, `range`, and `exists`.
+7. Compare returned ID sets against the expected matrix.
+8. Re-run the tests after deleting and recreating the index to confirm results do not depend on stale state.
 
-Bộ dữ liệu mẫu cần làm rõ những khác biệt mà ứng dụng phải xử lý: token văn bản được phân tích ra sao, hai timestamp có offset khác nhau có cùng instant hay không, khoảng thời gian có bao gồm đúng các mốc biên không, và field null có khác field bị bỏ qua trong _source hay không. Khi mỗi tình huống có document đại diện và assertion cụ thể, integration test sẽ dễ đọc, ổn định và có khả năng phát hiện lỗi thực tế hơn.
-
+Sample datasets must clarify the distinctions the application has to handle: how text tokens are analyzed, whether two timestamps with different offsets represent the same instant, whether time ranges include the exact boundary points, and whether a `null` field differs from an omitted field in `_source`. When every scenario has a representative document and concrete assertions, integration tests become easier to read, more stable, and better at catching real bugs.

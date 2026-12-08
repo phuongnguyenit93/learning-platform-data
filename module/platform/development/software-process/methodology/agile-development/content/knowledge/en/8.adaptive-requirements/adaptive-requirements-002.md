@@ -1,441 +1,441 @@
-# Mô tả nhu cầu bằng ngôn ngữ người dùng và bối cảnh nghiệp vụ
+# Describing Needs Using User Language and Business Context
 
-## 1. Vì sao mô tả nhu cầu đúng lại quan trọng trong Agile?
+## 1. Why Describing Needs Properly Matters in Agile
 
-Trong phát triển phần mềm, một yêu cầu thường đến dưới dạng giải pháp đã được đề xuất: “Thêm một nút”, “Tạo một API”, “Đổi bảng dữ liệu”, “Xây màn hình quản lý”. Những mô tả này có thể giúp đội kỹ thuật hình dung việc cần thực hiện, nhưng chưa chắc cho biết **ai gặp vấn đề, vấn đề xuất hiện khi nào và người dùng cần đạt kết quả gì**.
+In software development, requirements often arrive as pre-proposed solutions: “Add a button,” “Create an API,” “Change the data table,” “Build a management screen.” These descriptions help the technical team picture what to build, yet rarely state **who has the problem, when it occurs, and what outcome the user needs to achieve**.
 
-Ví dụ, một người quản lý nền tảng học trực tuyến nói: “Hãy thêm nút Đăng ký khóa học ở trang chi tiết”. Nhóm có thể hoàn thành đúng yêu cầu đó mà học viên vẫn không thể bắt đầu học: người chưa đăng nhập không biết bước tiếp theo, khóa đã đóng vẫn nhận đăng ký, hoặc nút báo thành công dù hệ thống chưa lưu quyền học.
+For example, an online learning platform manager says: “Add an Enroll button on the course detail page.” The team might fulfill that exact request while learners still cannot start studying: logged-out visitors do not know the next step, closed courses still accept enrollments, or the button reports success even though learning access was never saved.
 
-Hãy diễn đạt lại từ góc nhìn người dùng:
+Reframe it from the user’s perspective:
 
-> “Khi đã chọn được một khóa miễn phí đang nhận học viên, tôi muốn đăng ký và biết chắc mình có thể bắt đầu học ngay, không phải liên hệ bộ phận hỗ trợ.”
+> “Once I have chosen a free course that is accepting learners, I want to enroll and know for sure I can start learning right away without contacting support.”
 
-Câu này cho thấy **bối cảnh** (đã tìm được khóa miễn phí đang mở), **mong muốn** (đăng ký), **kết quả** (bắt đầu học được) và một **nỗi lo thực tế** (không rõ đăng ký đã thành công hay chưa). Nhóm vẫn cần hỏi thêm để hiểu quy tắc đăng ký và cách đo thành công, nhưng đã có cơ sở tốt hơn để lựa chọn giải pháp.
+This statement reveals the **context** (found an open free course), **desire** (enroll), **outcome** (able to start learning), and a **practical concern** (uncertainty over whether enrollment succeeded). The team still needs to ask more questions to understand enrollment rules and how success is measured, but now has a much better foundation for choosing a solution.
 
-Trong Agile, yêu cầu là điều **có thể được làm rõ và thích ứng khi có thông tin mới**. Viết bằng ngôn ngữ người dùng và bối cảnh nghiệp vụ giúp nhóm:
+In Agile, requirements are something that **can be clarified and adapted as new information arrives**. Writing in user language and business context helps the team:
 
-- Nhận ra khác biệt giữa **nhu cầu** với **giải pháp đề xuất**.
-- Đặt đúng câu hỏi khi thông tin còn thiếu, thay vì tự suy đoán quy tắc.
-- Trao đổi trên một cách hiểu chung giữa người dùng, Product Owner, thiết kế, lập trình, kiểm thử và vận hành.
-- Chia nhỏ phạm vi thành các lát giá trị có thể kiểm chứng, cập nhật Product Backlog theo phản hồi sớm.
-- Đánh giá kết quả người dùng nhận được, ngoài việc xác nhận “đã viết xong tính năng”.
+- Recognize the difference between a **need** and a **proposed solution**.
+- Ask the right questions when information is missing, instead of guessing rules.
+- Communicate around a shared understanding across users, Product Owner, design, development, testing, and operations.
+- Split scope into small, verifiable value slices and update the Product Backlog on early feedback.
+- Evaluate the outcome users receive, beyond confirming “the feature has been coded.”
 
-> Tư tưởng cốt lõi: **Mô tả điều người dùng cần đạt trong một hoàn cảnh cụ thể trước khi chốt cách hệ thống sẽ làm.** Sau đó, dùng ví dụ nghiệp vụ và tiêu chí chấp nhận để biến nhu cầu thành công việc đủ rõ cho delivery.
+> Core idea: **Describe what the user needs to accomplish in a specific situation before locking in how the system will do it.** Then use business examples and acceptance criteria to turn the need into work clear enough for delivery.
 
-## 2. Sáu thành phần của một mô tả nhu cầu có thể hành động
+## 2. Six Elements of an Actionable Need Description
 
-Một mô tả hữu ích không nhất thiết dài. Tuy nhiên, nhóm cần hiểu sáu thành phần sau thông qua story, cuộc trao đổi, tài liệu liên quan hoặc ví dụ cụ thể.
+A useful description does not have to be long. However, the team needs to understand these six elements through the story, conversations, related artifacts, or concrete examples.
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ: đăng ký khóa học |
+| Element | Questions to Answer | Example: Course Enrollment |
 | --- | --- | --- |
-| **Người hưởng lợi** | Ai cần kết quả? Họ có vai trò và quyền hạn gì? | Học viên có tài khoản, đang muốn bắt đầu khóa miễn phí |
-| **Bối cảnh và tác nhân kích hoạt** | Khi nào nhu cầu xuất hiện? Người đó đang làm gì? | Đang xem trang chi tiết của khóa còn nhận học viên |
-| **Khó khăn hiện tại** | Họ chưa làm được điều gì hoặc gặp trở ngại nào? | Phải nhờ hỗ trợ xác nhận đăng ký hoặc không biết mình đã có quyền học |
-| **Kết quả mong muốn** | Khi thành công, người đó có thể làm gì khác đi? | Tự đăng ký và mở được bài học đầu tiên |
-| **Quy tắc, ràng buộc** | Điều kiện nào phải đúng, không được vi phạm? | Chỉ học viên hợp lệ; không tạo đăng ký trùng; không cấp quyền cho khóa đã đóng |
-| **Bằng chứng và cách kiểm chứng** | Vì sao tin đây là nhu cầu? Dấu hiệu nào cho thấy đã giải quyết được? | Phản hồi từ học viên, lượt liên hệ hỗ trợ, tỷ lệ đăng ký và truy cập bài đầu thành công |
+| **Beneficiary** | Who needs the outcome? What role and permissions do they have? | A learner with an account who wants to start a free course |
+| **Context and trigger** | When does the need arise? What is the person doing? | Viewing the detail page of a course still accepting learners |
+| **Current pain point** | What are they unable to do or what obstacle do they hit? | Having to ask support to confirm enrollment or not knowing if access was granted |
+| **Desired outcome** | When successful, what can that person do differently? | Self-enroll and open the first lesson |
+| **Rules and constraints** | What conditions must hold true and never be violated? | Valid learners only; no duplicate enrollments; no access granted to closed courses |
+| **Evidence and verification** | Why believe this is a real need? What signals show it is solved? | Learner feedback, support contact volume, enrollment and first-lesson access rates |
 
-**Vai trò không đồng nghĩa một con người cố định.** Một người có thể vừa là học viên vừa là giảng viên; hệ thống cần xét vai trò trong **ngữ cảnh hành động**. Tương tự, một người mua khóa cho nhân viên và người trực tiếp học có thể có mục tiêu khác nhau, nên không nên gộp nhu cầu của họ vào một câu chung chung “người dùng muốn quản lý khóa”.
+**A role does not equal a fixed person.** One individual can be both a learner and an instructor; the system must evaluate the role in the **context of the action**. Likewise, someone buying a course for employees and the person actually studying may have different goals, so their needs should not be lumped into a generic “user wants to manage courses.”
 
-**Đừng biến mọi thành phần thành một biểu mẫu bắt buộc.** User story có thể rất ngắn nếu cả nhóm đã chia sẻ đủ bối cảnh; tình huống phức tạp cần thêm sơ đồ quy trình, glossary, tiêu chí chấp nhận hoặc ví dụ để tránh hiểu sai.
+**Do not turn every element into a mandatory form.** A user story can stay very short if the team already shares enough context; complex situations need process diagrams, a glossary, acceptance criteria, or examples to prevent misunderstandings.
 
-### Phân biệt sự kiện, giả thuyết và quyết định
+### Separating Facts, Hypotheses, and Decisions
 
-Giả sử có báo cáo: “Chỉ 40% người nhấn Đăng ký tiếp tục mở bài đầu”. Đây là **tín hiệu**; nó chưa tự nói vì sao phần còn lại không học. Những nhận định sau cần được phân biệt:
+Suppose a report says: “Only 40% of people who click Enroll proceed to open the first lesson.” That is a **signal**; on its own it does not explain why the rest did not study. The following statements must be kept distinct:
 
-- **Sự kiện đã đo:** trong nhóm và khoảng thời gian được xác định, 40% người đã nhấn Đăng ký có mở bài đầu.
-- **Giả thuyết cần kiểm tra:** nhiều người không nhận ra bước tiếp theo hoặc gặp lỗi cấp quyền.
-- **Đề xuất giải pháp:** tự động chuyển đến bài đầu sau khi đăng ký thành công.
-- **Quyết định:** nhóm có thể thử chuyển hướng tự động trong phạm vi nhỏ sau khi kiểm tra phản hồi, tính khả thi và ràng buộc.
+- **Measured fact:** Within the defined group and timeframe, 40% of those who clicked Enroll opened the first lesson.
+- **Hypothesis to test:** Many users miss the next step or hit a permission error.
+- **Proposed solution:** Automatically redirect to the first lesson upon successful enrollment.
+- **Decision:** The team may test auto-redirect on a small scope after checking feedback, feasibility, and constraints.
 
-Nếu nhóm xem đề xuất là “yêu cầu bắt buộc” trước khi xác nhận vấn đề, khả năng thích ứng sẽ giảm. **Ngôn ngữ người dùng** giúp giữ trọng tâm vào kết quả, còn **bằng chứng** giúp lựa chọn phương án.
+If the team treats the proposal as a “mandatory requirement” before confirming the problem, adaptability drops. **User language** keeps focus on the outcome, while **evidence** guides option selection.
 
-## 3. Lắng nghe người dùng trong bối cảnh nghiệp vụ thật
+## 3. Listening to Users in Real Business Context
 
-Người dùng đôi khi nói về một nút bấm, đôi khi nói về một công việc đang làm, đôi khi chỉ mô tả triệu chứng: “Tôi cứ phải kiểm tra lại”, “Không biết đơn đã được chấp nhận chưa”, “Mất nhiều bước”. Nhóm cần tìm hiểu **hành động thật và điều kiện xảy ra**, không chỉ hỏi “Bạn muốn thêm chức năng gì?”.
+Users sometimes talk about a button, sometimes about a task they are doing, and sometimes merely describe symptoms: “I keep having to double-check,” “I don’t know if the form went through,” “Too many steps.” The team needs to investigate **actual actions and triggering conditions**, not merely ask “What feature do you want added?”
 
-### 3.1. Những câu hỏi khám phá có ích
+### 3.1. Useful Discovery Questions
 
-Khi gặp một đề xuất “Cần trang quản lý đăng ký”, có thể hỏi:
+When encountering a proposal like “We need an enrollment management page,” ask:
 
-1. **Lần gần nhất** anh/chị gặp vấn đề này là khi nào? Lúc đó đang cố hoàn thành công việc gì?
-2. Điều gì báo hiệu phải thực hiện công việc đó? Dữ liệu hoặc thông tin nào đã có sẵn?
-3. Hiện anh/chị thực hiện những bước nào, dùng công cụ gì, trao đổi với ai?
-4. Bước nào thường mất thời gian, gây nhầm lẫn hoặc phải làm lại? Có thể xem một tình huống thực tế không?
-5. Khi có ngoại lệ (học viên đã đăng ký, khóa đã đóng, mạng yếu), quy trình hiện tại xử lý thế nào?
-6. Ai có quyền phê duyệt, hủy hoặc thay đổi đăng ký? Ai chịu hậu quả nếu xử lý sai?
-7. Nếu vấn đề được giải quyết tốt, điều gì sẽ thay đổi đáng kể với anh/chị hoặc tổ chức?
-8. Có điều kiện nào bắt buộc từ chính sách, bảo mật, dữ liệu hoặc vận hành không?
+1. **When was the most recent time** you ran into this problem? What task were you trying to complete?
+2. What triggers that task? What data or information is already available?
+3. What steps do you currently take, using what tools, talking to whom?
+4. Which step usually takes the most time, causes confusion, or requires rework? Can we walk through a real case?
+5. When exceptions occur (learner already enrolled, course closed, weak network), how does the current process handle them?
+6. Who has authority to approve, cancel, or modify an enrollment? Who bears the consequences if handled wrong?
+7. If this problem is solved well, what will meaningfully change for you or the organization?
+8. Are there mandatory conditions from policy, security, data, or operations?
 
-Nên ưu tiên câu hỏi về **trải nghiệm đã xảy ra**, quan sát thao tác hoặc dữ liệu từ hệ thống; câu trả lời cho câu giả định “Nếu có nút này, anh/chị có dùng không?” dễ tạo kỳ vọng nhưng chưa chắc phản ánh hành vi thực tế.
+Prioritize questions about **past experiences**, task observation, or system data; answers to hypothetical questions like “If we had this button, would you use it?” create expectations easily yet rarely reflect real behavior.
 
-### 3.2. Phân biệt các nguồn nhu cầu
+### 3.2. Distinguishing Sources of Needs
 
-| Nguồn | Ví dụ | Điểm cần kiểm tra |
+| Source | Example | Points to Verify |
 | --- | --- | --- |
-| **Người dùng trực tiếp** | Học viên muốn biết trạng thái đăng ký | Nhu cầu xuất hiện ở bước nào, tần suất và hệ quả thực tế |
-| **Người sử dụng nghiệp vụ nội bộ** | Nhân viên hỗ trợ cần xác định vì sao một đăng ký thất bại | Quyền truy cập, dữ liệu được xem, tác động đến thời gian hỗ trợ |
-| **Stakeholder kinh doanh** | Muốn tăng số học viên bắt đầu học | Outcome cần đạt, giả thuyết giải pháp và cách đo tác động |
-| **Nhóm vận hành/kỹ thuật** | Muốn giảm lỗi khi xử lý đăng ký đồng thời | Rủi ro hệ thống, độ tin cậy, yêu cầu phục hồi |
-| **Quy định/chính sách** | Không được tiết lộ thông tin học viên khác | Phạm vi áp dụng, tiêu chuẩn bắt buộc, cách kiểm chứng |
+| **Direct end users** | Learner wants to know enrollment status | Where in the flow the need arises, frequency, and real impact |
+| **Internal business users** | Support staff need to identify why an enrollment failed | Permissions, visible data, impact on support handling time |
+| **Business stakeholders** | Want to increase the number of learners starting courses | Target outcome, solution hypotheses, and how impact is measured |
+| **Operations/technical teams** | Want to reduce errors under concurrent enrollments | System risks, reliability, recovery requirements |
+| **Regulations/policies** | Must not expose other learners’ information | Scope of applicability, mandatory standards, verification methods |
 
-Một stakeholder có thể đề xuất phương án hợp lý, nhưng **người ra quyết định không nhất thiết là người trực tiếp sử dụng**. Vì vậy, hãy kiểm chứng tác động với cả người thụ hưởng và người chịu ràng buộc.
+A stakeholder may propose a reasonable approach, but **the decision maker is not necessarily the direct user**. Therefore, verify impact with both beneficiaries and those bound by constraints.
 
-### 3.3. Dùng job story khi vai trò chưa nói hết bối cảnh
+### 3.3. Using Job Stories When Roles Do Not Capture Full Context
 
-Mẫu user story thông dụng nhấn mạnh vai trò; trong một số tình huống, mô tả theo hoàn cảnh và động lực giúp rõ hơn:
+The standard user story template emphasizes role; in some cases, framing by situation and motivation adds clarity:
 
-> “Khi vừa hoàn tất bài học và chuẩn bị rời ứng dụng, tôi muốn biết phần học tiếp theo mất khoảng bao lâu, để quyết định học tiếp ngay hay lưu lại cho lần sau.”
+> “When I have just finished a lesson and am about to leave the app, I want to know roughly how long the next part takes, so I can decide whether to keep studying now or save it for later.”
 
-Đây là ví dụ **job story**: khi [tình huống], tôi muốn [động lực/hành động], để [kết quả]. Nó hữu ích khi cùng một vai trò có nhu cầu khác nhau ở các thời điểm khác nhau. Không cần ép tất cả nhu cầu phải có cả user story lẫn job story; chọn cấu trúc làm rõ vấn đề tốt nhất.
+This is an example of a **job story**: when [situation], I want [motivation/action], so I can [outcome]. It helps when the same role has different needs at different moments. There is no need to force both a user story and a job story for every need; pick the structure that clarifies the problem best.
 
-## 4. Dùng ngôn ngữ nghiệp vụ nhất quán
+## 4. Using Consistent Domain Language
 
-Một yêu cầu có thể hiểu sai ngay cả khi mọi người đều nói tiếng Việt. Ví dụ, trong nền tảng học, “đăng ký” có thể nghĩa là tạo tài khoản, ghi danh vào khóa, đặt chỗ trong lớp, hoặc thanh toán mua khóa. Nếu một bên gọi “đơn đăng ký” là yêu cầu chờ duyệt nhưng bên khác hiểu là quyền học đã có hiệu lực, nhóm có thể xây hệ thống cấp quyền sai.
+A requirement can be misunderstood even when everyone speaks the same native language. For instance, in a learning platform, “register” could mean creating an account, enrolling in a course, reserving a seat in a live class, or paying for a course. If one side treats “registration” as a pending request while another treats it as active learning access, the team can build broken authorization logic.
 
-**Ngôn ngữ nghiệp vụ dùng chung (shared domain language)** là tập thuật ngữ, quy tắc và ví dụ mà người am hiểu nghiệp vụ và nhóm phát triển thống nhất khi trao đổi. Trong các cách tiếp cận như Domain-Driven Design, khái niệm *ubiquitous language* nhấn mạnh sử dụng nhất quán ngôn ngữ trong phạm vi một mô hình nghiệp vụ. Với Agile, mục đích thực tế là giảm số lần phải giải thích lại và tránh quyết định kỹ thuật dựa trên từ ngữ mơ hồ.
+**Shared domain language** is the set of terms, rules, and examples that domain experts and the development team agree on during discussions. In approaches like Domain-Driven Design, *ubiquitous language* emphasizes consistent language use within a domain model. In Agile, the practical goal is reducing repeated re-explanations and avoiding technical decisions built on ambiguous words.
 
-### Glossary minh họa cho nghiệp vụ học trực tuyến
+### Illustrative Glossary for Online Learning
 
-| Thuật ngữ | Định nghĩa để thảo luận | Điểm dễ nhầm cần làm rõ |
+| Term | Working Definition for Discussion | Easy-to-Confuse Points to Clarify |
 | --- | --- | --- |
-| **Tài khoản học viên** | Danh tính dùng để đăng nhập và lưu thông tin người học | Tạo tài khoản khác với ghi danh vào khóa |
-| **Khóa học** | Chương trình học có nội dung và chính sách truy cập | Khác một lớp học tổ chức theo lịch cố định |
-| **Ghi danh/đăng ký khóa** | Hành động tạo quan hệ học viên – khóa theo quy tắc | Đã yêu cầu, đang chờ duyệt hay đã có hiệu lực? |
-| **Quyền truy cập** | Khả năng mở nội dung được phép học | Không mặc nhiên đồng nghĩa đã thanh toán |
-| **Khóa đang mở đăng ký** | Khóa cho phép tạo đăng ký mới ở thời điểm xét | Khác trạng thái khóa đang xuất bản hoặc đang diễn ra |
-| **Đăng ký trùng** | Nhiều bản ghi hiệu lực không hợp lệ cho cùng học viên và khóa | Cần quy tắc rõ về đăng ký lại sau khi hủy |
-| **Hoàn thành bài học** | Trạng thái đạt điều kiện hoàn thành được thống nhất | Khác “đã mở”, “đã xem” hoặc “đã đánh dấu xong” |
-| **Hủy đăng ký** | Chấm dứt quan hệ đăng ký theo chính sách | Cần xác định tác động đến lịch sử, tiến độ và hoàn tiền |
+| **Learner account** | Identity used to log in and store learner profile data | Creating an account differs from enrolling in a course |
+| **Course** | Learning program with content and access policies | Differs from a scheduled live class cohort |
+| **Course enrollment** | Action creating a learner–course relationship per rules | Requested, pending approval, or already active? |
+| **Access permission** | Ability to open authorized learning content | Does not automatically mean payment succeeded |
+| **Open for enrollment** | Course allowing new enrollments at the evaluated time | Differs from published or currently running status |
+| **Duplicate enrollment** | Multiple invalid active records for the same learner and course | Needs clear rules on re-enrolling after cancellation |
+| **Lesson completion** | Status meeting agreed completion criteria | Differs from “opened,” “viewed,” or “marked done” |
+| **Cancel enrollment** | Terminating an enrollment relationship per policy | Must define impact on history, progress, and refunds |
 
-Các định nghĩa trên chỉ là **ví dụ minh họa**, không mặc định là quy tắc của một nền tảng cụ thể. Tổ chức có thể dùng thuật ngữ khác; điều quan trọng là định nghĩa được xác nhận với người am hiểu nghiệp vụ.
+These definitions are **illustrative examples**, not default rules for any specific platform. Organizations may use different terms; what matters is confirming definitions with domain experts.
 
-Nếu cùng một từ có nghĩa khác nhau giữa bộ phận đào tạo và thanh toán, nên nêu rõ **ngữ cảnh áp dụng**, thay vì cố tạo một định nghĩa dùng cho mọi nơi. Ví dụ “hoàn tất” trong nội dung học có thể khác “hoàn tất” trong giao dịch thanh toán.
+If the same word means different things between training and billing teams, state the **applicable context** rather than forcing a single universal definition. For example, “completed” in learning content may differ from “completed” in a payment transaction.
 
-### Diễn tả quy tắc nghiệp vụ bằng câu có thể kiểm tra
+### Expressing Business Rules as Testable Statements
 
-**Mơ hồ:** “Học viên chỉ được đăng ký khóa phù hợp.”
+**Vague:** “Learners may only enroll in eligible courses.”
 
-**Rõ hơn:** “Học viên đã đăng nhập có thể ghi danh một lần vào khóa miễn phí còn mở đăng ký. Hệ thống từ chối ghi danh mới khi khóa đã đóng hoặc học viên không đủ điều kiện theo chính sách đã công bố.”
+**Clearer:** “A logged-in learner can enroll once in a free course that is open for enrollment. The system rejects new enrollments when the course is closed or the learner does not meet published prerequisites.”
 
-Nhưng câu thứ hai vẫn còn câu hỏi: “đủ điều kiện” theo tiêu chí gì? Nếu yêu cầu trước tiên phải hoàn tất một khóa nhập môn, nhóm cần thêm ví dụ:
+Even the second statement leaves a question: what criteria define “meet prerequisites”? If completing an introductory course is required first, the team needs an example:
 
-> “Khóa Nâng cao yêu cầu người học hoàn tất khóa Nhập môn. Trạng thái chỉ ‘đã mở bài cuối’ chưa đáp ứng điều kiện.”
+> “The Advanced course requires the learner to complete the Intro course. Merely having ‘opened the last lesson’ does not satisfy the condition.”
 
-Nhóm không nên tự đặt chính sách thay cho người có thẩm quyền. Câu hỏi chưa có đáp án cần được ghi rõ và xác nhận trước khi triển khai hành vi phụ thuộc vào nó.
+The team should not invent policies on behalf of authorized owners. Unanswered questions must be recorded and confirmed before implementing behavior that depends on them.
 
-## 5. User story: diễn đạt nhu cầu để trao đổi, không phải bản đặc tả đầy đủ
+## 5. User Stories: Expressing Needs for Conversation, Not Full Specifications
 
-Mẫu phổ biến:
+Common template:
 
-> **Là** [vai trò/người hưởng lợi], **tôi muốn** [khả năng hoặc kết quả] **để** [lợi ích/mục đích].
+> **As a** [role/beneficiary], **I want** [capability or outcome] **so that** [benefit/purpose].
 
-Ví dụ:
+Example:
 
-> “Là học viên đã chọn một khóa miễn phí còn mở, tôi muốn ghi danh vào khóa để có thể bắt đầu học nội dung được phép truy cập.”
+> “As a learner who has selected an open free course, I want to enroll in the course so that I can begin studying authorized content.”
 
-Câu này là **điểm khởi đầu cho cuộc trao đổi**, chưa đủ chỉ dẫn triển khai. Người viết và người làm cần thống nhất ý nghĩa của “ghi danh”, các điều kiện và phản hồi thành công/thất bại.
+This sentence is a **starting point for conversation**, not complete implementation instructions. Writers and builders still need to agree on what “enroll” means, its conditions, and success/failure feedback.
 
-Một khung hữu ích là **3C**:
+A useful framework is the **3 Cs**:
 
-1. **Card:** mô tả ngắn, dễ nhớ về nhu cầu và lợi ích.
-2. **Conversation:** trao đổi với người dùng/người hiểu nghiệp vụ để làm rõ bối cảnh, ngoại lệ và quy tắc.
-3. **Confirmation:** xác định tiêu chí chấp nhận bằng những hành vi có thể quan sát, kiểm thử.
+1. **Card:** a short, memorable description of the need and benefit.
+2. **Conversation:** discussion with users/domain experts to clarify context, exceptions, and rules.
+3. **Confirmation:** defining acceptance criteria through observable, testable behaviors.
 
-### Từ câu kỹ thuật đến câu mô tả giá trị
+### From Technical Tasks to Value Statements
 
-| Câu ban đầu | Điều đang thiếu | Cách diễn đạt gợi ý |
+| Initial Statement | What Is Missing? | Suggested Reframing |
 | --- | --- | --- |
-| “Tạo bảng enrollments và endpoint POST /enroll.” | Ai cần, tình huống nào và kết quả gì? | “Là học viên hợp lệ, tôi muốn ghi danh khóa đang mở để có thể vào học.” |
-| “Thêm bộ lọc trạng thái đơn hàng.” | Ai tra cứu, gặp khó khăn gì? | “Là nhân viên hỗ trợ, khi có khách hỏi về đơn, tôi muốn tìm các đơn đang chờ xác nhận để trả lời chính xác.” |
-| “Làm dashboard tiến độ.” | Quyết định nào phụ thuộc dữ liệu? | “Là giảng viên phụ trách lớp, tôi muốn biết học viên nào chưa bắt đầu bài được giao để hỗ trợ đúng lúc.” |
-| “Gửi nhiều thông báo hơn.” | Người dùng cần thông tin gì, khi nào? | “Là học viên có buổi học sắp diễn ra, tôi muốn được nhắc trước giờ học theo kênh đã chọn để không bỏ lỡ.” |
-| “Tối ưu truy vấn SQL.” | Ai chịu ảnh hưởng và giới hạn chất lượng nào? | “Khi xem danh sách khóa, học viên cần nhận phản hồi trong ngưỡng hiệu năng đã thống nhất để không bị gián đoạn tra cứu.” |
+| “Create enrollments table and POST /enroll endpoint.” | Who needs it, in what situation, and for what outcome? | “As an eligible learner, I want to enroll in an open course so that I can access the lessons.” |
+| “Add order status filter.” | Who searches, facing what difficulty? | “As a support agent handling customer inquiries, I want to find orders pending confirmation so that I can answer accurately.” |
+| “Build progress dashboard.” | What decision depends on the data? | “As a class instructor, I want to see which learners have not started assigned lessons so that I can support them in time.” |
+| “Send more notifications.” | What information does the user need, and when? | “As a learner with an upcoming live session, I want a reminder via my chosen channel beforehand so that I do not miss it.” |
+| “Optimize SQL query.” | Who is affected and by what quality threshold? | “When browsing the course catalog, learners need responses within the agreed performance threshold so browsing is not disrupted.” |
 
-Các câu viết lại là **đề xuất để bắt đầu xác nhận nhu cầu**, không phải minh chứng rằng vấn đề đó đã tồn tại. Đừng thêm một “lợi ích” không có bằng chứng chỉ để làm câu story nghe có vẻ hoàn chỉnh.
+These rewrites are **proposals to start validating the need**, not proof that the problem already exists. Do not tack on an unverified “benefit” just to make a story sentence sound complete.
 
-### Khi nào cần mô tả khác user story?
+### When Descriptions Other Than User Stories Are Needed
 
-Không phải mọi yêu cầu đều là nhu cầu tương tác trực tiếp. Việc vá lỗ hổng bảo mật, đảm bảo khả năng phục hồi dữ liệu hoặc thực hiện thay đổi bắt buộc theo quy định cũng là công việc có giá trị, dù rất khó viết tự nhiên theo mẫu “Là người dùng, tôi muốn…”.
+Not every requirement is a direct interactive user need. Patching security vulnerabilities, ensuring data recoverability, or fulfilling mandatory regulatory changes is valuable work even when it feels unnatural in the “As a user, I want…” format.
 
-Với các yêu cầu đó, ghi rõ **rủi ro cần kiểm soát**, hệ thống liên quan, điều kiện chấp nhận và lý do nghiệp vụ; không cần gắn một vai trò người dùng giả tạo. Agile khuyến khích giao tiếp và kiểm chứng, không bắt buộc mọi hạng mục đều có cùng một kiểu câu.
+For such requirements, state the **risk to control**, affected systems, acceptance conditions, and business rationale; there is no need to invent an artificial user persona. Agile encourages communication and verification, not forcing every item into one sentence pattern.
 
-## 6. Bối cảnh nghiệp vụ không nằm trọn trong một câu story
+## 6. Business Context Does Not Fit in One Story Sentence
 
-Ngôn ngữ người dùng hữu ích nhất khi đi cùng **luồng hành động, quy tắc và ngoại lệ**. Hãy mô tả một hành trình tối thiểu:
+User language works best alongside **action flows, rules, and exceptions**. Sketch a minimal journey:
 
 ~~~text
-Người học tìm khóa → Xem điều kiện → Chọn đăng ký → Hệ thống xác nhận
-                                                ↓
-                                       Truy cập bài học đầu
+Learner finds course → Views conditions → Selects enroll → System confirms
+                                                                ↓
+                                                      Opens first lesson
 ~~~
 
-Với hành trình đó, nhóm có thể hỏi:
+With that journey, the team can ask:
 
-- Học viên đã đăng nhập chưa? Nếu chưa, sau khi đăng nhập có quay lại khóa vừa chọn không?
-- Khóa còn cho phép đăng ký không? Trạng thái cập nhật khi nào?
-- Học viên đã có đăng ký hiệu lực chưa? Điều gì xảy ra nếu bấm lại nhiều lần?
-- Khóa miễn phí khác khóa trả phí như thế nào? Có tình huống cần chờ duyệt không?
-- Khi hệ thống lỗi, người dùng thấy thông báo nào, trạng thái lưu trữ thực tế ra sao?
-- Quyền truy cập được cấp ngay hay cần bước xác nhận khác?
-- Tác động đến thông tin cá nhân, lịch sử đăng ký và bộ phận hỗ trợ là gì?
+- Is the learner logged in? If not, after logging in do they return to the selected course?
+- Is the course still accepting enrollments? When does its status update?
+- Does the learner already have an active enrollment? What happens if they click multiple times?
+- How do free courses differ from paid ones? Are there approval-pending cases?
+- When the system errors, what message does the user see, and what is the actual stored state?
+- Is access granted immediately or after another confirmation step?
+- What is the impact on personal data, enrollment history, and support operations?
 
-### Bốn loại tình huống nên trao đổi
+### Four Scenario Types to Discuss
 
-| Loại | Ví dụ | Mục đích |
+| Type | Example | Purpose |
 | --- | --- | --- |
-| **Luồng chính** | Học viên hợp lệ đăng ký thành công khóa miễn phí đang mở | Xác nhận kết quả cốt lõi |
-| **Biến thể hợp lệ** | Học viên đã ghi danh mở lại khóa học | Hiểu khác biệt hành vi và trạng thái |
-| **Ngoại lệ nghiệp vụ** | Khóa đã đóng, học viên chưa đáp ứng điều kiện tiên quyết | Tránh cấp quyền hoặc ghi dữ liệu sai |
-| **Lỗi kỹ thuật và khôi phục** | Người dùng bấm lại khi mạng chậm hoặc yêu cầu gửi trùng | Giữ hệ thống nhất quán và thông báo phù hợp |
+| **Main flow** | Eligible learner successfully enrolls in an open free course | Confirm core outcome |
+| **Valid variation** | Already-enrolled learner reopens the course | Understand behavioral and state differences |
+| **Business exception** | Course is closed, learner lacks prerequisites | Prevent improper access or corrupted data |
+| **Technical error and recovery** | User clicks again on a slow network or sends duplicate request | Keep system consistent and notify appropriately |
 
-Hãy ưu tiên những trường hợp có ảnh hưởng lớn đến **kết quả và rủi ro**. Không nên cố liệt kê mọi trường hợp tưởng tượng trước khi có bằng chứng; đồng thời, các ngoại lệ liên quan phân quyền, tiền, dữ liệu và toàn vẹn nghiệp vụ cần được xem xét sớm.
+Prioritize scenarios with major impact on **outcomes and risks**. Avoid trying to enumerate every imaginable case before evidence exists; at the same time, exceptions affecting authorization, money, data, and business integrity need early review.
 
-### Quy tắc và quyết định nằm ở đâu?
+### Where Do Rules and Decisions Live?
 
-Một số chi tiết là **quy tắc nghiệp vụ**: học viên đủ điều kiện được ghi danh khi khóa đang mở; trạng thái khóa có ý nghĩa gì. Một số là **lựa chọn thiết kế**: thông báo bằng toast hay trang xác nhận; gọi API theo kiểu nào. Hãy giữ hai loại rõ ràng:
+Some details are **business rules**: eligible learners can enroll when the course is open; what course statuses mean. Others are **design choices**: toast vs. confirmation page; how the API is invoked. Keep the two clearly separated:
 
-| Quy tắc/kết quả nghiệp vụ | Lựa chọn giải pháp có thể thay đổi |
+| Business Rule / Outcome | Changeable Solution Choice |
 | --- | --- |
-| Học viên biết đăng ký đã thành công và mở được bài đầu | Hiện hộp thoại, chuyển hướng hoặc nút “Vào học” |
-| Không cấp quyền học khi đăng ký không hợp lệ | Kiểm tra phân quyền trong service nào, cache ra sao |
-| Không tồn tại hai đăng ký hiệu lực trùng nhau theo quy tắc | Dùng khóa duy nhất, transaction hoặc cơ chế idempotency thích hợp |
-| Nhân viên hỗ trợ có thể xác định trạng thái đúng của đăng ký | Dùng bảng quản trị, truy vấn báo cáo hoặc công cụ nội bộ |
+| Learner knows enrollment succeeded and can open the first lesson | Show modal, redirect, or “Go to lesson” button |
+| No learning access granted for invalid enrollment | Which service enforces authorization, how caching works |
+| No two duplicate active enrollments exist per rules | Unique key, transaction, or appropriate idempotency mechanism |
+| Support staff can determine accurate enrollment status | Admin table, report query, or internal tool |
 
-Lựa chọn kỹ thuật cần được đánh giá cùng nhóm triển khai và ràng buộc hệ thống. Nhưng cách mô tả nhu cầu nên không khóa cứng vào một triển khai khi chưa có lý do chính đáng.
+Technical choices must be evaluated with the implementation team and system constraints. However, the need description should avoid locking into one implementation without sound reason.
 
-## 7. Viết tiêu chí chấp nhận từ góc nhìn hành vi
+## 7. Writing Acceptance Criteria from a Behavioral Perspective
 
-**Acceptance criteria** giúp cả nhóm biết khi nào một story đáp ứng đúng hành vi mong muốn. Chúng không thay thế toàn bộ chiến lược kiểm thử hoặc Definition of Done; chúng trả lời chủ yếu **story này cần làm đúng những gì trong các tình huống quan trọng**.
+**Acceptance criteria** help the team know when a story delivers the right expected behavior. They do not replace the full testing strategy or Definition of Done; they primarily answer **what this story must get right in key scenarios**.
 
-Có thể viết bằng câu ngắn, bảng ví dụ hoặc Gherkin (Given–When–Then). Gherkin hữu ích khi người dùng, người hiểu nghiệp vụ, lập trình viên và kiểm thử cùng thảo luận ví dụ cụ thể.
+They can be written as short sentences, example tables, or Gherkin (Given–When–Then). Gherkin is helpful when users, domain experts, developers, and testers discuss concrete examples together.
 
-### Ví dụ: ghi danh khóa học miễn phí
+### Example: Enrolling in a Free Course
 
 ~~~gherkin
-Feature: Ghi danh vào khóa học miễn phí
+Feature: Free course enrollment
 
-  Scenario: Học viên hợp lệ ghi danh thành công
-    Given học viên đã đăng nhập
-    And khóa học là khóa miễn phí đang mở đăng ký
-    And học viên chưa có đăng ký hiệu lực cho khóa đó
-    When học viên xác nhận ghi danh
-    Then hệ thống ghi nhận đúng một đăng ký hiệu lực
-    And học viên nhận được xác nhận thành công
-    And học viên được truy cập nội dung học được phép
+  Scenario: Eligible learner enrolls successfully
+    Given the learner is logged in
+    And the course is a free course open for enrollment
+    And the learner has no active enrollment for that course
+    When the learner confirms enrollment
+    Then the system records exactly one active enrollment
+    And the learner receives success confirmation
+    And the learner can access authorized learning content
 
-  Scenario: Học viên gửi lại yêu cầu ghi danh
-    Given học viên đã có đăng ký hiệu lực cho khóa học
-    When học viên gửi lại yêu cầu ghi danh
-    Then hệ thống không tạo thêm đăng ký hiệu lực trùng
-    And học viên nhận được thông tin trạng thái phù hợp
+  Scenario: Learner resubmits enrollment request
+    Given the learner already has an active enrollment for the course
+    When the learner submits the enrollment request again
+    Then the system does not create a duplicate active enrollment
+    And the learner receives appropriate status information
 
-  Scenario: Khóa học đã đóng đăng ký
-    Given khóa học không còn nhận đăng ký mới
-    When học viên gửi yêu cầu ghi danh
-    Then hệ thống từ chối tạo đăng ký hiệu lực mới
-    And hiển thị lý do phù hợp với người học
+  Scenario: Course has closed enrollment
+    Given the course is no longer accepting new enrollments
+    When the learner submits an enrollment request
+    Then the system rejects creating a new active enrollment
+    And displays an appropriate reason to the learner
 
-  Scenario: Người dùng không có quyền ghi danh thay học viên khác
-    Given người dùng không có quyền hành động thay học viên khác
-    When người dùng gửi yêu cầu ghi danh cho tài khoản học viên khác
-    Then hệ thống từ chối yêu cầu
-    And không thay đổi quyền học của tài khoản đó
+  Scenario: User lacks permission to enroll on behalf of another learner
+    Given the user is not authorized to act on behalf of another learner
+    When the user submits an enrollment request for another learner account
+    Then the system rejects the request
+    And does not alter learning access for that account
 ~~~
 
-Các tình huống trên là minh họa cho **một chính sách giả định**; nếu nghiệp vụ thật yêu cầu chờ duyệt hoặc đăng ký hộ, tiêu chí phải thay đổi theo chính sách đã xác nhận. Chỉ vô hiệu hóa nút ở giao diện chưa đủ để ngăn yêu cầu trái phép; quyền truy cập và toàn vẹn dữ liệu phải được bảo vệ ở các thành phần có thẩm quyền.
+These scenarios illustrate **one hypothetical policy**; if the real business requires pending approval or proxy enrollment, criteria must match confirmed policy. Simply disabling a UI button is not enough to block unauthorized requests; access rights and data integrity must be enforced by authoritative components.
 
-### Tiêu chí tốt có những đặc điểm nào?
+### Characteristics of Good Criteria
 
-1. **Quan sát và kiểm chứng được:** nêu đầu vào, hành động và kết quả có thể xác nhận.
-2. **Dùng khái niệm nghiệp vụ rõ ràng:** “đăng ký hiệu lực”, “khóa đang mở”, “có quyền truy cập” cần được định nghĩa.
-3. **Bao phủ luồng chính và ngoại lệ có rủi ro:** không chỉ thử trường hợp thành công.
-4. **Ít áp đặt cấu trúc kỹ thuật:** không yêu cầu tên bảng, lớp hay framework nếu chúng không phải yêu cầu bên ngoài.
-5. **Đủ nhỏ và có giới hạn phạm vi:** nhóm biết biến thể nào sẽ làm sau.
+1. **Observable and verifiable:** state inputs, action, and confirmable outcome.
+2. **Use clear domain concepts:** “active enrollment,” “open course,” “access permission” must be defined.
+3. **Cover main flow and risky exceptions:** do not test only the happy path.
+4. **Minimize imposed technical structure:** avoid mandating table names, classes, or frameworks unless externally required.
+5. **Small enough and scope-bounded:** the team knows which variations come later.
 
-**Mơ hồ:** “Hệ thống xử lý nhanh và chính xác.”
+**Vague:** “The system processes fast and accurately.”
 
-**Có thể kiểm chứng hơn:** “Với điều kiện thử nghiệm và mức tải đã thống nhất, thao tác xác nhận đăng ký phải phản hồi trong ngưỡng hiệu năng được nhóm sản phẩm và kỹ thuật phê duyệt; nếu xử lý chưa hoàn tất, trạng thái hiển thị không được khẳng định sai rằng quyền học đã được cấp.”
+**More verifiable:** “Under agreed test conditions and load levels, enrollment confirmation must respond within the performance threshold approved by product and engineering; if processing is incomplete, displayed status must not falsely claim learning access has been granted.”
 
-Ngưỡng cụ thể cần lấy từ yêu cầu dịch vụ, dữ liệu đo hoặc thỏa thuận có trách nhiệm. Không tự đặt một con số tùy ý rồi coi là quy chuẩn chung.
+Specific thresholds must come from service requirements, baseline measurements, or accountable agreements. Never invent an arbitrary number and treat it as a universal standard.
 
-## 8. Chia nhu cầu lớn thành lát có giá trị và kiểm chứng được
+## 8. Splitting Large Needs into Valuable, Verifiable Slices
 
-Một yêu cầu như “quản lý toàn bộ việc học của học viên” quá lớn để bàn giao sớm. Nếu chỉ tách thành “xây database”, “viết backend”, “dựng frontend”, từng phần chưa đem lại hành vi sử dụng hoàn chỉnh.
+A requirement like “manage all learner study activities” is too big to deliver early. Splitting it only into “build database,” “write backend,” “build frontend” leaves each piece without complete usable behavior.
 
-Thay vào đó, áp dụng **story mapping**: mô tả hành trình chính và chọn đường đi tối thiểu có ích.
+Instead, apply **story mapping**: map the main journey and pick the smallest useful path.
 
 ~~~mermaid
 flowchart LR
-    A["Khám phá khóa"] --> B["Xem điều kiện"]
-    B --> C["Ghi danh"]
-    C --> D["Bắt đầu học"]
-    D --> E["Quay lại học"]
-    C --> F{"Đăng ký hợp lệ?"}
-    F -->|"Có"| D
-    F -->|"Không"| G["Thông báo và hướng xử lý"]
+    A["Discover course"] --> B["View conditions"]
+    B --> C["Enroll"]
+    C --> D["Start learning"]
+    D --> E["Return to study"]
+    C --> F{"Valid enrollment?"}
+    F -->|"Yes"| D
+    F -->|"No"| G["Message and next steps"]
 ~~~
 
-Ví dụ chia lát:
+Example slicing:
 
-| Lát | Nhu cầu người dùng có thể kiểm chứng | Phạm vi chưa đưa vào |
+| Slice | Verifiable User Need | Scope Excluded for Now |
 | --- | --- | --- |
-| **1. Ghi danh khóa miễn phí** | Học viên hợp lệ tự ghi danh và mở được bài đầu | Thanh toán, mã giảm giá, danh sách chờ |
-| **2. Xem các khóa của tôi** | Học viên quay lại và thấy khóa đã ghi danh | Phân tích tiến độ nâng cao |
-| **3. Hủy ghi danh theo chính sách** | Học viên đủ điều kiện chủ động ngừng tham gia và hiểu hệ quả | Hoàn tiền cho khóa trả phí |
-| **4. Đăng ký khóa có phí** | Học viên thanh toán hợp lệ rồi có quyền học | Nhiều phương thức và chính sách giá phức tạp |
+| **1. Free course enrollment** | Eligible learner self-enrolls and opens the first lesson | Payments, promo codes, waitlists |
+| **2. View my courses** | Learner returns and sees enrolled courses | Advanced progress analytics |
+| **3. Policy-based unenrollment** | Eligible learner leaves voluntarily and understands consequences | Refunds for paid courses |
+| **4. Paid course enrollment** | Learner completes valid payment and gains access | Multiple payment methods and complex pricing |
 
-Các lát này là **ứng viên**, không phải trình tự bắt buộc. Nếu dữ liệu cho thấy khó khăn lớn nhất xảy ra ở việc tìm khóa, nhóm có thể ưu tiên cải thiện khám phá trước. Story mô tả nhu cầu là cơ sở để **thương lượng phạm vi**, không phải cam kết giữ nguyên kế hoạch bất kể phản hồi.
+These slices are **candidates**, not a rigid sequence. If data shows the biggest hurdle is finding courses, the team may prioritize improving discovery first. A story describing a need is a basis for **negotiating scope**, not a vow to stick to a plan regardless of feedback.
 
-Một story hữu ích thường đáp ứng gợi ý **INVEST**: Independent (hạn chế phụ thuộc), Negotiable (có thể trao đổi), Valuable (có giá trị), Estimable (đủ rõ để ước lượng), Small (đủ nhỏ), Testable (có thể kiểm chứng). Đây là công cụ gợi ý, không phải điều kiện tuyệt đối; các phụ thuộc kỹ thuật thực tế cần được thể hiện minh bạch.
+A useful story often aligns with **INVEST** guidance: Independent (minimizing dependencies), Negotiable (open to discussion), Valuable (delivers value), Estimable (clear enough to size), Small (compact), Testable (verifiable). This is a guide, not an absolute prerequisite; real technical dependencies must still be made transparent.
 
-## 9. Từ ngôn ngữ nghiệp vụ đến phối hợp kỹ thuật và backlog
+## 9. From Domain Language to Technical Collaboration and Backlog
 
-Agile nhấn mạnh hợp tác liên tục: người hiểu nghiệp vụ cần tham gia giải thích **vì sao**, đội phát triển cần làm rõ **cái gì có thể thực hiện và rủi ro nào**, người kiểm thử giúp chuyển những câu chưa rõ thành ví dụ có thể kiểm chứng.
+Agile emphasizes continuous collaboration: domain experts explain **why**, builders clarify **what is feasible and what risks exist**, and testers help turn vague statements into verifiable examples.
 
-### Một buổi làm rõ story hiệu quả
+### An Effective Story Clarification Session
 
-Trước khi bắt đầu, Product Owner hoặc người sở hữu nhu cầu chuẩn bị câu chuyện người dùng, mục tiêu và thông tin đã có. Buổi trao đổi có thể đi theo trình tự:
+Before starting, the Product Owner or need owner prepares the story, goal, and known information. The discussion can follow this flow:
 
-1. **Đặt bối cảnh:** Ai đang cần kết quả, khi nào và vì sao?
-2. **Nêu ví dụ cụ thể:** Một trường hợp thành công, một biến thể, một ngoại lệ.
-3. **Làm rõ thuật ngữ:** Những từ có thể hiểu khác nhau được định nghĩa và ghi lại.
-4. **Xác định ranh giới:** Điều kiện bắt buộc, dữ liệu liên quan, cách xử lý quyền và lỗi.
-5. **Chọn lát nhỏ nhất:** Phạm vi nào đủ để người dùng thực hiện một hành vi có ý nghĩa?
-6. **Thống nhất tiêu chí chấp nhận:** Cách quan sát kết quả, cả trường hợp không thành công.
-7. **Ghi câu hỏi mở:** Ai xác nhận chính sách, thời điểm nào và điều gì sẽ xảy ra nếu chưa có câu trả lời?
+1. **Set context:** Who needs the outcome, when, and why?
+2. **Give concrete examples:** One success case, one variation, one exception.
+3. **Clarify terms:** Words open to different interpretations are defined and recorded.
+4. **Define boundaries:** Mandatory conditions, related data, authorization and error handling.
+5. **Choose the smallest slice:** What scope suffices for a meaningful user action?
+6. **Agree on acceptance criteria:** How outcomes are observed, including failures.
+7. **Capture open questions:** Who confirms policy, by when, and what happens if no answer exists yet?
 
-Kỹ thuật **example mapping** có thể dùng các nhóm thông tin: story, quy tắc, ví dụ và câu hỏi chưa rõ. Ví dụ với “hủy ghi danh”:
+**Example mapping** organizes information into story, rules, examples, and open questions. Example for “cancel enrollment”:
 
-| Nhóm | Nội dung thảo luận |
+| Category | Discussion Notes |
 | --- | --- |
-| Story | Học viên muốn hủy ghi danh khi không tiếp tục học |
-| Quy tắc | Chỉ được tự hủy khi trạng thái và chính sách khóa cho phép |
-| Ví dụ | Chưa học bài nào; đã hoàn thành một phần; khóa đã kết thúc |
-| Câu hỏi mở | Tiến độ có được giữ lại nếu ghi danh lại? Có hoàn phí không? |
+| Story | Learner wants to cancel enrollment when not continuing the course |
+| Rules | Self-cancellation allowed only when course status and policy permit |
+| Examples | No lessons started; partially completed; course already ended |
+| Open questions | Is progress retained upon re-enrollment? Is a refund issued? |
 
-Không cần giải quyết mọi câu hỏi trong một cuộc họp, nhưng không được **giả vờ đã rõ** những quy tắc có thể gây hậu quả. Nhóm có thể tách lát đầu chỉ hỗ trợ trường hợp đủ rõ, đồng thời nhờ người có thẩm quyền xác nhận các ngoại lệ trước khi phát triển tiếp.
+Not every question needs resolution in one meeting, but the team must never **pretend rules are clear** when ambiguity carries real consequences. The team can split an initial slice covering only clear cases while asking authorized owners to confirm exceptions before further development.
 
-### Definition of Ready và Definition of Done
+### Definition of Ready and Definition of Done
 
-Một nhóm có thể đặt **chính sách sẵn sàng để bắt đầu**: hiểu kết quả, có tiêu chí chấp nhận chính, biết rủi ro quan trọng và phạm vi hợp lý. Chính sách này giúp phối hợp, nhưng **Definition of Ready không phải thành phần bắt buộc của Scrum** và không nên trở thành cổng giấy tờ làm ngừng mọi trao đổi.
+A team may set a **readiness policy to start**: understood outcome, core acceptance criteria, known key risks, and reasonable scope. This policy aids alignment, yet **Definition of Ready is not a mandatory Scrum element** and should not become a paperwork gate that halts collaboration.
 
-**Definition of Done (DoD)** nói về mức chất lượng bắt buộc để một increment được xem là hoàn tất. Acceptance criteria của story giải thích hành vi nghiệp vụ riêng của story; DoD bao gồm các yêu cầu chung như kiểm thử, review, tích hợp, bảo mật hoặc vận hành phù hợp. Một story thỏa tiêu chí giao diện nhưng chưa đảm bảo phân quyền chưa thể được xem là increment hoàn chỉnh.
+**Definition of Done (DoD)** defines the required quality bar for an increment to be considered complete. Story acceptance criteria explain story-specific business behavior; DoD covers shared requirements such as testing, review, integration, security, or appropriate operations. A story meeting UI criteria without proper authorization checks is not a complete increment.
 
-### Scrum, Kanban và XP hỗ trợ ra sao?
+### How Scrum, Kanban, and XP Support This
 
-| Cách làm | Liên hệ với mô tả nhu cầu |
+| Approach | Connection to Describing Needs |
 | --- | --- |
-| **Scrum** | Product Owner làm rõ và sắp xếp Product Backlog; Scrum Team kiểm tra kết quả, nhận phản hồi qua Sprint Review và thích ứng kế hoạch. Refinement giúp story tiến tới mức hiểu biết đủ để chọn vào Sprint. |
-| **Kanban** | Minh bạch những hạng mục còn thiếu thông tin, công việc bị chặn và chính sách luồng; giới hạn WIP để ưu tiên hoàn tất thay vì mở nhiều story mơ hồ. |
-| **XP** | Trao đổi thường xuyên với người hiểu nhu cầu; kiểm thử, tích hợp liên tục và refactoring giúp thay đổi giải pháp theo phản hồi mà vẫn duy trì chất lượng. |
+| **Scrum** | Product Owner clarifies and orders the Product Backlog; Scrum Team inspects outcomes, gathers feedback via Sprint Review, and adapts the plan. Refinement brings stories to sufficient understanding for Sprint selection. |
+| **Kanban** | Makes items missing information, blocked work, and flow policies transparent; limits WIP to favor finishing work over starting many vague stories. |
+| **XP** | Frequent collaboration with domain experts; testing, continuous integration, and refactoring enable adapting solutions to feedback while preserving quality. |
 
-Các phương pháp này khác nhau về nhịp phối hợp, nhưng cùng hưởng lợi từ **cách nói rõ giá trị, bối cảnh và hành vi cần kiểm chứng**.
+These methods differ in coordination cadence, yet all benefit from **clearly articulating value, context, and verifiable behavior**.
 
-## 10. Ví dụ xuyên suốt: yêu cầu “thêm thông báo” được làm rõ thế nào?
+## 10. End-to-End Example: How a “Add Notification” Request Gets Clarified
 
-### 10.1. Đề xuất ban đầu
+### 10.1. Initial Proposal
 
-Nhân viên hỗ trợ báo: “Học viên cứ hỏi tại sao chưa thấy khóa đã đăng ký, nên cần gửi thêm email xác nhận.” Đó là một tín hiệu có ích, nhưng chưa đủ kết luận email là giải pháp tốt nhất.
+Support reports: “Learners keep asking why they don’t see their enrolled course, so we need to send confirmation emails.” That is a useful signal, not sufficient proof that email is the best solution.
 
-Nhóm cùng hỗ trợ và Product Owner xem một số tình huống thực tế. Họ phát hiện có ít nhất ba trường hợp khác nhau:
+The team, support, and Product Owner examine real cases. They discover at least three distinct situations:
 
-1. Học viên đã ghi danh thành công nhưng không biết mở khóa tại đâu.
-2. Học viên chưa hoàn tất bước thanh toán nên chưa có quyền học.
-3. Học viên gặp lỗi tạm thời, giao diện hiển thị thông báo dễ gây hiểu nhầm.
+1. Learner enrolled successfully but does not know where to open the course.
+2. Learner did not complete payment, so learning access was never granted.
+3. Learner hit a transient error while the UI displayed a misleading message.
 
-Đây là **các tình huống giả định để minh họa cách phân tích**. Ở sản phẩm thật, nhóm cần kiểm tra tần suất và bằng chứng từng trường hợp, tránh kết luận từ một số cuộc gọi riêng lẻ.
+These are **hypothetical scenarios illustrating analysis**. In a real product, the team must check frequency and evidence per case rather than concluding from a few isolated calls.
 
-### 10.2. Viết lại ba nhu cầu thay vì một giải pháp
+### 10.2. Rewriting Three Needs Instead of One Solution
 
-| Bối cảnh | Nhu cầu bằng ngôn ngữ người dùng | Kết quả cần kiểm chứng |
+| Context | Need in User Language | Outcome to Verify |
 | --- | --- | --- |
-| Đã ghi danh thành công | “Tôi muốn biết ngay mình đã có quyền học và mở khóa ở đâu.” | Xem được trạng thái hiệu lực và vào được khóa |
-| Thanh toán chưa xác nhận | “Tôi muốn biết giao dịch đang ở trạng thái nào và cần làm gì tiếp.” | Không nhầm trạng thái chờ với hoàn tất; không bị thu tiền/cấp quyền sai |
-| Hệ thống lỗi | “Tôi muốn nhận thông báo đúng tình trạng thay vì thấy đăng ký thành công giả.” | Thông điệp phù hợp dữ liệu thật và có hướng xử lý |
+| Enrolled successfully | “I want to immediately see that I have learning access and where to open the course.” | Active status is visible and course opens |
+| Unconfirmed payment | “I want to know what status my transaction is in and what to do next.” | Pending is not confused with completed; no wrong charge or access |
+| System error | “I want accurate status feedback instead of seeing a fake enrollment success.” | Message matches real data and provides next steps |
 
-Thay vì mặc định ba nhu cầu đều cần email, nhóm có thể kiểm chứng giao diện trạng thái trước; email là một **phương án bổ sung** nếu người dùng thật sự cần thông tin ngoài ứng dụng.
+Rather than assuming all three needs require email, the team can test the status UI first; email remains an **optional addition** if users genuinely need off-app updates.
 
-### 10.3. Chọn lát và tiêu chí chấp nhận
+### 10.3. Selecting a Slice and Acceptance Criteria
 
-Một lát có thể là: **sau khi học viên ghi danh thành công, trang khóa thể hiện rõ trạng thái đã ghi danh và đường dẫn vào học**. Nếu thanh toán có trạng thái chờ, hệ thống không báo “đã đăng ký” khi quyền học chưa hiệu lực.
+One slice could be: **once a learner enrolls successfully, the course page clearly shows enrolled status and a direct link into the lessons**. If payment is pending, the system does not say “enrolled” while access is inactive.
 
-Điều kiện chấp nhận gồm:
+Acceptance conditions include:
 
-- Trạng thái trình bày nhất quán với dữ liệu nguồn tại thời điểm hiển thị, có xử lý khi chưa cập nhật.
-- Học viên không thấy thông tin đăng ký của người khác.
-- Khi quyền học chưa được cấp, hệ thống không hiển thị thông điệp khẳng định đã có quyền.
-- Khi có lỗi tạm thời, người dùng biết cần thử lại hoặc liên hệ hỗ trợ theo kênh phù hợp.
+- Displayed status is consistent with the source of truth at display time, handling unrefreshed states.
+- Learners cannot view another person’s enrollment information.
+- When learning access is not granted, the system does not display a message claiming access exists.
+- When a transient error occurs, users know to retry or contact support through the right channel.
 
-### 10.4. Kiểm chứng giá trị sau bàn giao
+### 10.4. Validating Value After Delivery
 
-Nhóm có thể đo tỷ lệ học viên đã ghi danh **mở được bài đầu**, thời gian từ ghi danh đến lần mở đầu tiên và tỷ lệ liên hệ hỗ trợ chỉ để hỏi trạng thái. Đồng thời theo dõi lỗi cấp quyền, lỗi trạng thái và phản hồi định tính. Việc số cuộc gọi giảm sau phát hành là tín hiệu tích cực nhưng chưa tự chứng minh quan hệ nhân quả: có thể còn thay đổi lưu lượng truy cập, chiến dịch hỗ trợ hoặc mùa học.
+The team can measure the rate of enrolled learners **opening the first lesson**, time from enrollment to first open, and rate of support contacts asking about status. They also monitor authorization errors, status mismatches, and qualitative feedback. A drop in calls post-release is encouraging, though not automatic proof of causality: traffic shifts, support campaigns, or academic terms could also play a role.
 
-Nếu học viên vẫn không tìm thấy khóa dù trạng thái đã rõ, nhóm điều chỉnh backlog để cải thiện điều hướng. Nếu nhiều trường hợp phát sinh do xác nhận thanh toán chậm, nhóm ưu tiên làm rõ luồng giao dịch. **Nhu cầu được diễn đạt tốt giúp thay đổi giải pháp mà vẫn giữ mục tiêu người dùng.**
+If learners still cannot find the course despite clear status, the team adjusts the backlog to improve navigation. If many cases stem from slow payment confirmation, the team prioritizes clarifying the transaction flow. **Well-expressed needs allow changing the solution while preserving the user goal.**
 
-## 11. Các phản mẫu thường gặp khi mô tả yêu cầu
+## 11. Common Anti-Patterns When Describing Needs
 
-| Phản mẫu | Hệ quả | Cách cải thiện |
+| Anti-Pattern | Consequence | Improvement |
 | --- | --- | --- |
-| “Người dùng muốn hệ thống hiện đại, dễ dùng.” | Không xác định được hành vi cần cải thiện | Nêu tình huống, bước đang vướng và kết quả có thể quan sát |
-| User story chỉ thay “Tạo API X” thành “Là người dùng, tôi muốn API X” | Vẫn là task kỹ thuật ngụy trang | Hỏi ai hưởng lợi từ API, công việc nào trở nên khả thi |
-| Chỉ phỏng vấn người yêu cầu tính năng | Có thể bỏ qua nhu cầu của người sử dụng thực tế | Quan sát các nhóm chịu ảnh hưởng và kiểm tra bằng chứng |
-| Dùng từ mơ hồ như “đã đăng ký”, “hoàn tất”, “được duyệt” | Các bên xây và kiểm thử những trạng thái khác nhau | Thống nhất glossary và ví dụ phân biệt trạng thái |
-| Viết story quá lớn như “Quản lý học viên” | Không biết ranh giới và khó nhận phản hồi sớm | Tách theo hành trình hoặc biến thể có giá trị hoàn chỉnh |
-| Chỉ mô tả luồng thành công | Bỏ sót quyền truy cập, retry và ngoại lệ nghiệp vụ | Bổ sung các ví dụ quan trọng và tiêu chí chấp nhận |
-| Đưa toàn bộ thiết kế UI/database vào tiêu chí nghiệp vụ | Hạn chế khả năng tìm giải pháp tốt hơn | Tách kết quả bắt buộc khỏi phương án triển khai |
-| Không ghi câu hỏi chưa rõ | Nhóm tự suy chính sách; dễ tạo dữ liệu sai | Ghi câu hỏi, người có thẩm quyền và mốc xác nhận |
-| Coi story đã viết là hợp đồng bất biến | Không thích ứng dù có phản hồi mới | Xem story là đơn vị đối thoại và sắp xếp lại backlog khi cần |
-| Dùng số lượng story đã đóng làm bằng chứng giá trị | Có nhiều output nhưng người dùng vẫn gặp vấn đề | Đo outcome và xem xét nguyên nhân sau mỗi lần bàn giao |
+| “Users want a modern, easy-to-use system.” | Fails to identify any behavior to improve | State situation, friction step, and observable outcome |
+| User story merely changes “Build API X” to “As a user, I want API X” | Still a disguised technical task | Ask who benefits from the API and what task becomes possible |
+| Interviewing only the person who requested the feature | Risks missing the needs of actual end users | Observe affected groups and verify evidence |
+| Using vague terms like “registered,” “completed,” “approved” | Teams build and test different states | Agree on glossary and state-distinguishing examples |
+| Writing huge stories like “Manage learners” | Unclear boundaries and delayed feedback | Split by journey or complete valuable variations |
+| Describing only the happy path | Misses access control, retries, and business exceptions | Add key examples and acceptance criteria |
+| Putting full UI/database design into business criteria | Restricts finding better solutions | Separate required outcomes from implementation options |
+| Not recording open questions | Team guesses policies; easy to corrupt data | Log questions, decision owners, and confirmation milestones |
+| Treating a written story as an immutable contract | Fails to adapt despite new feedback | Treat stories as conversation units and reorder backlog as needed |
+| Counting closed stories as proof of value | High output while users still struggle | Measure outcomes and review root causes after each delivery |
 
-## 12. Bài thực hành: chuyển yêu cầu từ ngôn ngữ giải pháp sang nhu cầu
+## 12. Practice Exercise: Converting a Solution-Framed Request into a Need
 
-**Bối cảnh:** Một nền tảng học lập trình có nhiều người học đã mua khóa nhưng liên hệ hỗ trợ để hỏi “Tôi đã học đến đâu?”. Người quản lý đề xuất: “Xây dashboard tiến độ với biểu đồ tròn, thêm ba endpoint và gửi thông báo hàng ngày”.
+**Context:** A coding platform has many paying learners contacting support to ask “How far have I progressed?” A manager proposes: “Build a progress dashboard with pie charts, add three endpoints, and send daily notifications.”
 
-Hãy thực hiện các bước:
+Complete these steps:
 
-1. Viết lại **vấn đề của người học** bằng một hoặc hai câu, chỉ rõ bối cảnh.
-2. Đặt **năm câu hỏi khám phá** để phân biệt người học muốn xem vị trí đang học, số phần đã hoàn thành hay kết quả đánh giá.
-3. Viết một **user story** hoặc **job story** theo kết quả người dùng mong muốn.
-4. Đề xuất **ba tiêu chí chấp nhận**: luồng chính, một ngoại lệ và một điều kiện quyền truy cập.
-5. Chia thành **lát đầu** đủ nhỏ để học viên dùng được; nêu những ý tưởng sẽ để sau.
-6. Chọn **tín hiệu kiểm chứng** rằng giải pháp hữu ích, không chỉ xác nhận dashboard đã xuất hiện.
+1. Rewrite the **learner’s problem** in one or two sentences, specifying the context.
+2. Ask **five discovery questions** to distinguish whether learners want to see their current position, completed count, or assessment scores.
+3. Write a **user story** or **job story** centered on the desired user outcome.
+4. Propose **three acceptance criteria**: main flow, an exception, and an access-control condition.
+5. Define an **initial slice** small enough for learners to use; list ideas deferred for later.
+6. Choose **verification signals** that show the solution is useful, not merely that a dashboard exists.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-**Vấn đề giả định:** Khi quay lại một khóa đang học, học viên khó xác định bài tiếp theo cần mở. Họ phải dò lại danh sách bài hoặc hỏi hỗ trợ, làm gián đoạn quá trình học.
+**Hypothetical problem:** When returning to an in-progress course, learners struggle to locate the next lesson to open. They have to scan the lesson list or ask support, interrupting their learning.
 
-**Câu hỏi khám phá:** Lần gần nhất học viên gặp vấn đề là khi nào? Họ có thể tự mở lại khóa không? Họ tìm bài theo thứ tự, theo tên hay theo trạng thái? Có trường hợp học ở nhiều thiết bị không? Thông tin “đang học”, “đã xem” và “hoàn thành” được hiểu thế nào?
+**Discovery questions:** When did learners last encounter this issue? Can they reopen the course on their own? Do they search lessons by order, title, or status? Are there multi-device learning cases? What do “in progress,” “viewed,” and “completed” mean?
 
 **Story:**
 
-> “Là học viên đang học dở một khóa, khi quay lại sau vài ngày, tôi muốn biết bài tiếp theo phù hợp để có thể tiếp tục ngay từ vị trí trước đó.”
+> “As a learner partway through a course, when returning after several days, I want to see the right next lesson so that I can resume right from where I left off.”
 
-**Tiêu chí chấp nhận ví dụ:**
+**Example acceptance criteria:**
 
-- Với học viên có quyền học và tiến độ hợp lệ, trang khóa hiển thị hành động tiếp tục đúng bài theo quy tắc đã thống nhất.
-- Với học viên chưa bắt đầu, hệ thống chỉ dẫn rõ cách mở bài đầu tiên; không tạo tiến độ giả.
-- Một người không có quyền không thể xem thông tin tiến độ của học viên khác, kể cả khi dùng liên kết trực tiếp.
+- For a learner with access and valid progress, the course page displays a resume action pointing to the right lesson per agreed rules.
+- For a learner who has not started, the system clearly points to the first lesson without creating fake progress.
+- An unauthorized user cannot view another learner’s progress data, even via direct links.
 
-**Lát đầu:** hiển thị “Tiếp tục học” từ trang khóa và điều hướng đúng bài. Biểu đồ tròn, bảng xếp hạng và thông báo hàng ngày chỉ được ưu tiên nếu có nhu cầu đã kiểm chứng. Cần kiểm tra quy tắc chọn bài tiếp theo khi học viên được phép học không theo thứ tự.
+**First slice:** Display “Continue learning” on the course page and navigate to the right lesson. Pie charts, leaderboards, and daily notifications are prioritized only if backed by validated need. Verify next-lesson selection rules when learners are allowed to study out of order.
 
-**Tín hiệu kết quả:** tỷ lệ học viên quay lại mở được bài tiếp theo, thời gian tìm bài và số liên hệ hỗ trợ về vị trí học; đồng thời quan sát lỗi tiến độ. Nếu người dùng vẫn lạc trong nội dung, cần tiếp tục phỏng vấn và xem lại mô hình điều hướng thay vì mặc định thêm biểu đồ.
+**Outcome signals:** Rate of returning learners opening the next lesson, time to locate the lesson, and support contacts about study position; simultaneously monitor progress bugs. If users remain lost in content, continue interviewing and revisit navigation instead of adding charts by default.
 
-Không có một lời giải duy nhất. Chất lượng bài làm nằm ở việc **làm rõ nhu cầu và bối cảnh, nêu đúng bất định, xác định hành vi có thể kiểm chứng và cho phép điều chỉnh giải pháp**.
+There is no single right answer. Work quality lies in **clarifying need and context, surfacing uncertainties, defining verifiable behavior, and leaving room to adapt the solution**.
 
-## 13. Checklist trước khi đưa yêu cầu vào thực hiện
+## 13. Checklist Before Moving a Requirement into Implementation
 
-- [ ] Người hưởng lợi và người chịu ảnh hưởng đã được xác định rõ?
-- [ ] Mô tả có **bối cảnh kích hoạt, khó khăn hiện tại và kết quả mong muốn**?
-- [ ] Đã phân biệt **sự kiện có bằng chứng, giả thuyết và đề xuất giải pháp**?
-- [ ] Người dùng/người am hiểu nghiệp vụ có cơ hội giải thích tình huống thật?
-- [ ] Các từ dễ hiểu khác nhau đã có **định nghĩa và ví dụ nghiệp vụ**?
-- [ ] Đã mô tả luồng chính, biến thể và ngoại lệ có rủi ro quan trọng?
-- [ ] **User story/job story** diễn đạt giá trị mà không khóa cứng một công nghệ tùy ý?
-- [ ] **Tiêu chí chấp nhận** đủ cụ thể để người sản phẩm, phát triển và kiểm thử cùng xác nhận?
-- [ ] Yêu cầu chất lượng, phân quyền và dữ liệu quan trọng đã được nêu rõ?
-- [ ] Những câu hỏi chưa có đáp án đã được giao người xác nhận và theo dõi?
-- [ ] Phạm vi đã được chia thành **lát hoàn chỉnh có thể sử dụng hoặc kiểm chứng**?
-- [ ] Nhóm biết **đo outcome** sau bàn giao và cập nhật backlog theo phản hồi?
+- [ ] Are beneficiaries and affected parties clearly identified?
+- [ ] Does the description include **triggering context, current pain point, and desired outcome**?
+- [ ] Are **evidenced facts, hypotheses, and proposed solutions** distinguished?
+- [ ] Have users/domain experts had a chance to explain real situations?
+- [ ] Do ambiguous terms have **definitions and business examples**?
+- [ ] Are the main flow, variations, and high-risk exceptions described?
+- [ ] Does the **user story/job story** express value without arbitrarily locking in technology?
+- [ ] Are **acceptance criteria** concrete enough for product, engineering, and testing to verify together?
+- [ ] Are key quality, authorization, and data requirements stated?
+- [ ] Are unanswered questions assigned to an owner and tracked?
+- [ ] Is scope split into **complete slices that can be used or verified**?
+- [ ] Does the team know how to **measure outcomes** post-delivery and update the backlog from feedback?
 
-**Ghi nhớ:** Một yêu cầu tốt không được đánh giá bằng độ dài bản đặc tả hay số lượng ticket. Nó giúp nhóm **hiểu đúng con người, công việc và quy tắc trong bối cảnh thật**, chuyển hiểu biết đó thành hành vi có thể kiểm chứng và điều chỉnh giải pháp khi học được điều mới. Đó là nền tảng để user story, backlog, Scrum, Kanban và các thực hành kỹ thuật XP hỗ trợ **phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục**.
+**Takeaway:** A good requirement is not judged by specification length or ticket count. It helps the team **accurately understand people, tasks, and rules in real context**, turn that understanding into verifiable behavior, and adjust the solution when new insights emerge. That is how user stories, backlogs, Scrum, Kanban, and XP engineering practices support **early feedback, incremental delivery, and continuous improvement**.

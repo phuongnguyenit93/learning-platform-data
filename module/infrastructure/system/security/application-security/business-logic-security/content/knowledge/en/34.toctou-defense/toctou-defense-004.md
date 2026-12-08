@@ -1,143 +1,143 @@
 # Price recheck
 
-## 1. Kiểm tra lại giá phải bảo vệ được thời điểm chốt giá
+## 1. Price recheck must protect the price-locking point
 
-Một người mua xem giỏ hàng với tổng 195.000 đồng rồi bấm đặt hàng. Trong lúc đó, giá sản phẩm thay đổi, mã giảm giá hết lượt hoặc một request khác sửa giỏ hàng. Nếu backend dùng tổng tiền cũ của client, đơn có thể bị bán sai giá. Nếu backend lấy giá mới rồi tự thu số tiền cao hơn, tác dụng lại không còn khớp mức người mua đã xác nhận.
+A buyer views a cart totaling 195,000 VND and clicks Place Order. Meanwhile, a product's price changes, a promo code runs out of uses, or another request modifies the cart. If the backend uses the client's stale total, the order may be sold at the wrong price. If the backend pulls the new price and automatically charges a higher amount, the effect no longer matches what the buyer confirmed.
 
-**Price recheck** là việc xác minh giá và các thành phần tính tiền bằng dữ liệu tin cậy tại một điểm quyết định được xác định rõ, rồi ràng buộc kết quả với đơn hàng và lệnh thanh toán. Đây là một biện pháp phòng vệ TOCTOU: điều đúng khi hiển thị hoặc tạo báo giá chưa chắc còn đúng khi sử dụng để tạo tác dụng nghiệp vụ.
+**Price recheck** is verifying prices and pricing components using trusted data at a clearly defined decision point, then binding the result to the order and payment command. This is a TOCTOU defense: what was true when displayed or quoted is not guaranteed to remain true when used to produce business effects.
 
-Mục tiêu không chỉ là gọi lại hàm `calculateTotal()`. Cần bảo đảm:
+The goal is not merely calling `calculateTotal()` again. You must ensure:
 
-- Giá được áp dụng có căn cứ từ phía server và đúng chính sách bán hàng.
-- Đúng sản phẩm, biến thể, số lượng, quyền hưởng giá, tiền tệ và điều kiện giao dịch được kiểm tra.
-- Việc so sánh, tiêu thụ quyền ưu đãi và chốt đơn không để lại một khoảng trống cạnh tranh mới.
-- Đơn và lệnh thanh toán sử dụng cùng kết quả đã chốt, không tự đọc lại giá thay đổi ở bước sau.
-- Retry không tạo thêm đơn hoặc thêm khoản thu cho cùng ý định mua hàng.
+- Applied prices originate from server-side authority and match sales policy.
+- Exact products, variants, quantities, price entitlements, currency, and transaction conditions are verified.
+- Comparing, consuming promotional rights, and finalizing the order do not leave a new concurrency gap.
+- The order and payment command use the same finalized result rather than re-reading changed prices in a later step.
+- Retries do not create extra orders or extra charges for the same purchase intent.
 
-OWASP khuyến nghị kiểm tra chi tiết giỏ hàng và tính lại tổng phía server từ dữ liệu tin cậy trước khi tạo đơn. [OWASP: Secure Integration of Third-Party Payment Gateways](https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Payment_Gateway_Integration_Cheat_Sheet.html)
+OWASP recommends validating cart details and recalculating totals server-side from trusted data before creating an order. [OWASP: Secure Integration of Third-Party Payment Gateways](https://cheatsheetseries.owasp.org/cheatsheets/Third_Party_Payment_Gateway_Integration_Cheat_Sheet.html)
 
-Các tên trạng thái, bảng và chính sách trong bài là mô hình minh họa. Những số tiền dùng đồng trong ví dụ, không phải một quy ước cho mọi tiền tệ hoặc mọi gateway.
+State names, tables, and policies in this lesson are illustrative models. Amounts use VND in examples, not a convention for all currencies or all gateways.
 
-## 2. Một ví dụ về khoảng trống giữa hiển thị và sử dụng giá
+## 2. An example of the gap between price display and use
 
-Giả sử giỏ hàng chứa hai sản phẩm cùng loại:
+Suppose a cart contains two items of the same product:
 
 ```text
-Đơn giá tại thời điểm xem:        100.000 đồng
-Số lượng:                                2
-Tạm tính:                         200.000 đồng
-Giảm giá:                          20.000 đồng
-Phí giao hàng:                     15.000 đồng
-Tổng được hiển thị:                195.000 đồng
+Unit price at view time:         100,000 VND
+Quantity:                              2
+Subtotal:                        200,000 VND
+Discount:                         20,000 VND
+Shipping fee:                     15,000 VND
+Displayed total:                 195,000 VND
 ```
 
-Một lịch xen kẽ:
+An interleaved schedule:
 
-| Thời điểm | Checkout A | Thay đổi B |
+| Time | Checkout A | Change B |
 |---|---|---|
-| T1 | Nhận báo giá Q17: tổng 195.000 | |
-| T2 | Người mua xác nhận Q17 | |
-| T3 | | Đơn giá trong bảng giá đổi thành 110.000 |
-| T4 | Tạo đơn từ dữ liệu chưa được ràng buộc | |
-| T5 | Gửi lệnh thanh toán | |
+| T1 | Receives quote Q17: total 195,000 | |
+| T2 | Buyer confirms Q17 | |
+| T3 | | Unit price in price list changes to 110,000 |
+| T4 | Creates order from unbound data | |
+| T5 | Sends payment command | |
 
-Theo chính sách tính lại giá tại lúc nhận đơn, tổng hiện tại sẽ là 215.000 đồng nếu các thành phần khác giữ nguyên. Backend phải nhận diện sự khác biệt và yêu cầu xác nhận theo hợp đồng sản phẩm; không coi 195.000 client gửi là giá có thẩm quyền, cũng không âm thầm thay bằng 215.000 rồi tiếp tục thu tiền.
+Under a policy that reprices at order acceptance, the current total would be 215,000 VND if other components stay the same. The backend must detect the discrepancy and request confirmation per product contract; it must neither treat the client-sent 195,000 as authoritative nor silently replace it with 215,000 and proceed to collect payment.
 
-Theo một chính sách khác, Q17 có thể là báo giá được cam kết giữ đến một thời hạn nhất định. Nếu Q17 còn hiệu lực, đúng phạm vi và đủ các điều kiện đi kèm, việc chấp nhận 195.000 có thể hoàn toàn đúng dù bảng giá đã đổi. Vì vậy, “luôn lấy giá mới nhất” không phải định nghĩa đầy đủ của an toàn.
+Under a different policy, Q17 might be a guaranteed quote held until a specified deadline. If Q17 is still valid, within scope, and meets accompanying conditions, accepting 195,000 can be completely valid even though the price list changed. Thus, “always take the latest price” is not a complete definition of safety.
 
-Nguy cơ còn xuất hiện khi tổng cuối không đổi. Ví dụ, một request thay sản phẩm bằng biến thể khác nhưng tổng vẫn là 195.000. Chỉ so sánh một con số không chứng minh người mua đã xác nhận đúng nội dung đơn hoặc có quyền mua biến thể mới với mức giá đó.
+Risk also arises when the final total does not change. For instance, another request swaps a product for a different variant whose total is still 195,000. Comparing a single number alone does not prove the buyer confirmed the exact order contents or is entitled to buy the new variant at that price.
 
-## 3. Chọn chính sách giá trước khi triển khai recheck
+## 3. Choose the pricing policy before implementing recheck
 
-### 3.1. Tính lại tại thời điểm chấp nhận đơn
+### 3.1. Recalculating at order acceptance time
 
-Với chính sách minh họa `REPRICE_AT_ORDER_ACCEPTANCE`, giá giỏ hàng trước đó là dữ liệu để trình bày và xác nhận, còn server đánh giá lại tại điểm chốt đơn. Nếu các điều kiện quan trọng khác mức đã xác nhận, server trả một báo giá mới và chưa tạo tác dụng thanh toán.
+Under the illustrative `REPRICE_AT_ORDER_ACCEPTANCE` policy, earlier cart prices are data for presentation and confirmation, while the server re-evaluates at the order finalization point. If material conditions differ from what was confirmed, the server returns a new quote and does not yet create a payment effect.
 
-Luồng điển hình:
+Typical flow:
 
 ```text
-xem giỏ -> nhận báo giá Q17 -> xác nhận Q17
-    -> recheck thấy cần thay đổi
-    -> trả báo giá Q18, chưa tạo đơn thanh toán
-    -> người mua xác nhận Q18 bằng lệnh mới
-    -> recheck và chốt đơn nếu điều kiện còn hợp lệ
+view cart -> receive quote Q17 -> confirm Q17
+    -> recheck finds changes needed
+    -> return new quote Q18, no payment order created yet
+    -> buyer confirms Q18 with a new command
+    -> recheck and finalize order if conditions remain valid
 ```
 
-Không để client bật một cờ `acceptAnyPrice=true` để bỏ qua bước cần thiết. Nếu sản phẩm có chế độ chấp nhận trong một giới hạn giá đã được người dùng cấp trước, giới hạn, phạm vi và hiệu lực phải là một phần của ý định được server quản lý.
+Do not let the client pass an `acceptAnyPrice=true` flag to skip necessary confirmation. If the product supports auto-accepting within a user-preauthorized price tolerance, the limit, scope, and validity must be part of a server-managed intent.
 
-### 3.2. Giữ báo giá đến thời hạn đã định
+### 3.2. Honoring a quote until a defined deadline
 
-Với `HONOR_VALID_QUOTE`, một báo giá bất biến có thể chốt mức giá được quyền sử dụng đến thời hạn hoặc điều kiện xác định. Price recheck lúc này xác minh tính hợp lệ của báo giá: chủ thể/tenant, giỏ và phiên bản nội dung, tiền tệ, thời hạn, điều kiện ưu đãi, khả năng bị thu hồi theo chính sách và trạng thái đã sử dụng.
+Under `HONOR_VALID_QUOTE`, an immutable quote can lock the entitled price until a specified deadline or condition. Price recheck then verifies quote validity: subject/tenant, cart and content version, currency, expiration, promotional eligibility, policy-based revocability, and used status.
 
-Không tự so sánh với bảng giá mới rồi bác mọi báo giá cũ nếu chính sách đã hứa giữ giá. Ngược lại, một dòng cache tổng tiền không tự trở thành một cam kết giữ giá. Server cần phân biệt báo giá ước tính với báo giá có hiệu lực chấp nhận đơn.
+Do not blindly compare against the new price list and reject every old quote if policy promised to hold the price. Conversely, a cached total row does not automatically become a price-hold commitment. The server must distinguish estimated quotes from quotes valid for order acceptance.
 
-### 3.3. Không trộn hai chính sách ở các tầng
+### 3.3. Do not mix the two policies across layers
 
-| Tình huống | Cách xử lý cần được xác định |
+| Situation | Handling to define |
 |---|---|
-| Bảng giá đổi sau khi có quote | Tính lại hoặc giữ quote theo đúng loại chính sách |
-| Quote hết hạn trước điểm chốt | Tạo quote mới hoặc từ chối theo hợp đồng, không tự sửa thời hạn |
-| Coupon có số lượt giới hạn | Quote đã đặt chỗ lượt dùng hay chỉ nêu điều kiện để xét lại? |
-| Người mua mất quyền hưởng giá nhóm | Quote có còn được giữ hay quyền đó phải tồn tại đến lúc chốt? |
-| Giá mới thấp hơn | Có tự áp dụng giảm giá trong phạm vi đã được cấp hay cần xác nhận lại? |
-| Phí giao hàng hoặc địa chỉ thay đổi | Phải đánh giá lại các dữ kiện ảnh hưởng giao dịch |
-| Đơn đã được chốt, thanh toán đang chờ | Dùng giá đã chốt hoặc quy trình sửa đơn riêng, không tùy ý reprice |
+| Price list changes after quote | Recalculate or honor quote according to exact policy type |
+| Quote expires before finalization | Issue new quote or reject per contract, never alter expiration silently |
+| Coupon has limited uses | Did the quote reserve a use or only state conditions to recheck? |
+| Buyer loses group pricing privilege | Is the quote still honored or must privilege exist at finalization? |
+| New price is lower | Auto-apply savings within granted scope or require reconfirmation? |
+| Shipping fee or address changes | Must re-evaluate facts affecting the transaction |
+| Order already finalized, payment pending | Use finalized price or separate order-amendment workflow, do not reprice arbitrarily |
 
-Chính sách do server lựa chọn theo loại giao dịch, không lấy từ tham số không được kiểm chứng của client. Giao diện, order service và payment worker phải hiểu cùng một điểm chốt, tránh frontend nói giữ giá trong khi worker lại tự đọc bảng giá mới.
+Policy is selected by the server based on transaction type, not taken from unverified client parameters. UI, order service, and payment worker must share the same finalization point—avoiding a frontend promising price lock while a worker reads the new price list.
 
-## 4. Viết bất biến về giá và nguồn dữ liệu
+## 4. Writing pricing invariants and data sources
 
-### 4.1. Các bất biến cần giữ
+### 4.1. Invariants to preserve
 
-Một thiết kế checkout có thể dùng các bất biến sau:
+A checkout design may uphold these invariants:
 
-1. Giá áp dụng là kết quả từ nguồn tin cậy theo chính sách, không phải tổng do client tự khai.
-2. Quote được xác nhận gắn đúng người mua hoặc phạm vi được cấp, tenant, phiên bản giỏ và dữ liệu quan trọng của giao dịch.
-3. Tổng chốt bằng tổng các thành phần sau khi áp dụng cùng quy tắc tính và làm tròn.
-4. Quyền sử dụng ưu đãi hữu hạn không được tiêu thụ hoặc đặt chỗ vượt giới hạn.
-5. Một checkout attempt không tạo nhiều đơn logic do retry hoặc thay idempotency key.
-6. Payment attempt lấy số tiền, tiền tệ và order reference từ đơn đã chốt.
-7. Một kết quả thanh toán chỉ hoàn tất đúng đơn và payment attempt phù hợp, có xử lý lặp và đối soát.
+1. Applied prices come from authoritative sources per policy, not client-declared totals.
+2. Confirmed quotes bind to the exact buyer or granted scope, tenant, cart version, and material transaction data.
+3. Finalized total equals the sum of components after applying identical calculation and rounding rules.
+4. Finite promotional entitlements are neither consumed nor reserved beyond limits.
+5. One checkout attempt does not create multiple logical orders via retries or swapping idempotency keys.
+6. Payment attempts take amount, currency, and order reference from the finalized order.
+7. A payment result completes only the matching order and payment attempt, with deduplication and reconciliation.
 
-Nếu cần giữ chỗ tồn kho, đó là bất biến liên quan nhưng khác với giá. Price recheck đúng không chứng minh còn hàng; kiểm tra tồn kho đúng cũng không chứng minh giá đúng. Điểm chốt cần phối hợp các reservation bắt buộc theo hợp đồng.
+If inventory reservation is required, that is a related invariant distinct from pricing. A passing price recheck does not prove stock availability; a passing stock check does not prove correct pricing. The finalization point must coordinate required reservations per contract.
 
-### 4.2. Những dữ kiện phải được xem xét
+### 4.2. Facts that must be examined
 
-| Dữ kiện | Nguồn có thẩm quyền và ràng buộc |
+| Fact | Authoritative source and constraint |
 |---|---|
-| SKU, biến thể, tùy chọn và số lượng | Giỏ do server quản lý hoặc đầu vào đã được kiểm tra, có phiên bản |
-| Đơn giá, bảng giá và nhóm giá | Nguồn định giá đúng tenant, thị trường, khách hàng và điều kiện |
-| Quyền hưởng giá nội bộ/đối tác | Quan hệ hoặc policy tin cậy, không nhận role tự khai |
-| Coupon và quy tắc kết hợp | Chính sách phía server, trạng thái sử dụng và reservation khi cần |
-| Địa chỉ, phương thức giao và phụ phí | Nội dung đã được chuẩn hóa, phiên bản và dịch vụ phí được tin cậy |
-| Thuế và các khoản tính thêm | Bộ quy tắc/dịch vụ phù hợp với giao dịch, có căn cứ và phiên bản cần thiết |
-| Tiền tệ, tỷ giá nếu có | Quy ước đơn vị rõ ràng, quote tỷ giá và thời hạn tương ứng |
-| Merchant/payment account | Cấu hình server đúng tenant và tuyến thanh toán được cấp |
+| SKU, variant, options, and quantity | Server-managed cart or validated input, versioned |
+| Unit price, price list, and price group | Pricing source matching tenant, market, customer, and conditions |
+| Internal/partner pricing eligibility | Trusted relationship or policy, never accept self-declared roles |
+| Coupons and stacking rules | Server-side policy, usage state, and reservations when needed |
+| Address, delivery method, and surcharges | Normalized content, versions, and trusted fee service |
+| Taxes and additional charges | Transaction-appropriate rule set/service, with needed basis and versions |
+| Currency and exchange rates if any | Explicit unit conventions, rate quotes, and corresponding expirations |
+| Merchant/payment account | Server config matching tenant and authorized payment route |
 
-Không chỉ bỏ qua `total` của client rồi tin `unitPrice`, `discountPercent` hoặc `customerTier` trong cùng request. Client có thể gửi các giá trị đó để đối chiếu hiển thị, nhưng server phải tự xác định hoặc xác minh theo cơ chế có thẩm quyền.
+Do not merely ignore client `total` while trusting `unitPrice`, `discountPercent`, or `customerTier` in the same request. The client may send those values for display comparison, but the server must derive or verify them via authoritative mechanisms.
 
-### 4.3. Tính tiền theo một quy tắc xác định
+### 4.3. Computing amounts under a deterministic rule
 
-Công thức khái quát có thể là:
+A general formula may be:
 
 ```text
-subtotal       = tổng thành tiền từng dòng
-discountTotal  = tổng giảm giá được chấp nhận theo quy tắc
+subtotal       = sum of line amounts
+discountTotal  = sum of policy-accepted discounts
 grandTotal     = subtotal - discountTotal
                  + shippingTotal + taxTotal + feeTotal
 ```
 
-Hệ thống thực tế phải định nghĩa thứ tự áp dụng và phạm vi giảm giá: theo dòng, toàn giỏ, phí giao hàng hoặc thành phần khác. Không thay đổi thứ tự tùy tầng hoặc dùng một cách làm tròn ở quote rồi một cách khác khi tạo payment.
+Real systems must define discount application order and scope: per line, whole cart, shipping fee, or other components. Do not vary order across layers or use one rounding mode in quotes and another when creating payments.
 
-Dùng biểu diễn tiền chính xác: số nguyên trong đơn vị quy định hoặc kiểu decimal với scale và quy tắc làm tròn rõ. Không coi mọi tiền tệ đều có hai chữ số thập phân. Nếu dùng Java `long`, cần kiểm tra giới hạn và tràn số khi nhân đơn giá với số lượng, cộng dòng hoặc trừ giảm giá; các phép toán như `Math.multiplyExact` có thể giúp phát hiện tràn thay vì âm thầm tạo số sai.
+Use exact monetary representations: integers in minor units or decimal types with explicit scale and rounding rules. Do not assume all currencies have two decimal places. If using Java `long`, check bounds and overflow when multiplying unit price by quantity, summing lines, or subtracting discounts; operations like `Math.multiplyExact` help catch overflow instead of silently producing wrong numbers.
 
-Số lượng phải đúng kiểu và giới hạn. Đơn giá âm, số lượng âm, phần trăm vượt miền hoặc giảm giá tạo tổng trái chính sách phải bị xử lý theo quy tắc, không sửa bằng `max(total, 0)` rồi coi đơn miễn phí là hợp lệ. Giá bằng 0 chỉ được phép khi có căn cứ nghiệp vụ rõ ràng.
+Quantities must have proper types and bounds. Negative unit prices, negative quantities, out-of-range percentages, or discounts creating policy-violating totals must be handled per rule—not patched with `max(total, 0)` and treated as valid free orders. Zero price is allowed only with clear business basis.
 
-## 5. Thiết kế quote gắn với nội dung được xác nhận
+## 5. Designing quotes bound to confirmed content
 
-### 5.1. Quote là một đối tượng nghiệp vụ
+### 5.1. Quote as a business object
 
-Một quote minh họa cho giỏ hàng ở trên:
+An illustrative quote for the cart above:
 
 ```json
 {
@@ -174,20 +174,20 @@ Một quote minh họa cho giỏ hàng ở trên:
 }
 ```
 
-Đây là dữ liệu giả lập; các khoản bằng 0 là giá trị của ví dụ, không phải khẳng định về thuế hoặc phí áp dụng cho loại giao dịch ngoài đời. Có thể cần thêm phân bổ giảm giá theo dòng để đối chiếu, hoàn tiền và xử lý từng phần.
+This is synthetic data; zero amounts are example values, not assertions about taxes or fees applicable to real-world transactions. Per-line discount allocations may be needed for reconciliation, refunds, and partial processing.
 
-Quote phải bất biến hoặc có version tăng đúng khi thay nội dung. Nếu dùng fingerprint của ý định mua, nó cần bao phủ các trường quan trọng như dòng hàng, số lượng, lựa chọn giao, tiền tệ và phạm vi người mua. Chỉ hash `grandTotal` không xác định được ý định đó.
+A quote must be immutable or increment its version properly when content changes. If using a purchase-intent fingerprint, it must cover material fields such as line items, quantities, delivery selections, currency, and buyer scope. Hashing only `grandTotal` does not identify that intent.
 
-### 5.2. Chữ ký không thay thế hiệu lực nghiệp vụ
+### 5.2. Signatures do not replace business validity
 
-Một quote có chữ ký hoặc MAC có thể giúp phát hiện payload bị sửa, nhưng không tự xác nhận người đang dùng có quyền, quote còn hiệu lực, chưa bị thu hồi hoặc chưa được tiêu thụ. Quote cũng cần được kiểm tra với đúng phạm vi tenant và khách hàng theo chính sách.
+A signed or MAC-protected quote helps detect payload tampering, but does not confirm the presenter is authorized, the quote is unexpired, unrevoked, or unconsumed. The quote must also be verified against the exact tenant and customer scope per policy.
 
-Nếu quote dùng một lần, việc kiểm tra chưa dùng và đánh dấu đã dùng phải được phối hợp nguyên tử với tạo đơn. Hai request cùng xác minh một chữ ký hợp lệ vẫn có thể tạo hai đơn nếu không có trạng thái hoặc ràng buộc chống lặp phù hợp.
+If a quote is single-use, checking unused status and marking used must coordinate atomically with order creation. Two requests verifying the same valid signature can still create two orders without appropriate state or deduplication constraints.
 
-### 5.3. Xác nhận lại khi dữ liệu quan trọng thay đổi
+### 5.3. Reconfirming when material data changes
 
-Thông báo phù hợp khi Q17 không còn được chấp nhận có thể là: “Giá hoặc điều kiện đơn hàng đã thay đổi. Tổng mới là 215.000 đồng; cần xác nhận lại.” Phản hồi nên có quote mới và breakdown để người mua hiểu điều gì thay đổi, còn backend chưa tạo lệnh thu tiền cho mức mới.
+An appropriate message when Q17 is no longer acceptable could be: “Order price or terms have changed. New total is 215,000 VND; reconfirmation required.” The response should include the new quote and breakdown so the buyer understands what changed, while the backend has not created a charge command for the new amount.
 
-Số tiền, tiền tệ và các dữ liệu quan trọng phải được gắn với bước xác nhận tương ứng. OWASP nhấn mạnh việc người dùng nhận biết nội dung giao dịch và bảo vệ dữ liệu giao dịch khỏi bị thay sau authorization. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html)
+Amount, currency, and material data must be bound to the corresponding confirmation step. OWASP emphasizes user awareness of transaction contents and protecting transaction data from alteration after authorization. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html)
 
-Trong mô hình minh họa, một thay đổi cần xác nhận tạo quote/lệnh xác nhận mới. Không cho client gửi `confirmed=true` cùng bất kỳ total nào để biến nội dung tự khai thành một quote đã được server chấp nhận.
+In this illustrative model, a change requiring confirmation produces a new quote/confirmation command. Never let the client send `confirmed=true` with an arbitrary total to turn self-declared content into a server-accepted quote.

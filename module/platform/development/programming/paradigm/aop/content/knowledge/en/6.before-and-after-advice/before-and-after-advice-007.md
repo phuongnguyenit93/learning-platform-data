@@ -1,47 +1,47 @@
-# Ngoại lệ phát sinh từ advice và ảnh hưởng tới lời gọi gốc trong AOP
+# Exceptions Originating from Advice and Their Impact on the Original Call in AOP
 
-## 1. Hiểu đúng vấn đề
+## 1. Understanding the problem properly
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP)**, một **aspect** tập trung một mối quan tâm xuyên suốt, chẳng hạn kiểm toán, ghi log, kiểm soát quyền, theo dõi thời gian hoặc giám sát lỗi. Một **pointcut** chọn các **join point** mà công cụ AOP hỗ trợ; **advice** chứa hành vi được thực thi tại các điểm đã chọn thông qua cơ chế weaving hoặc interception.
+In **Aspect-Oriented Programming (AOP)**, an **aspect** centralizes a cross-cutting concern such as auditing, logging, access control, timing, or error monitoring. A **pointcut** selects **join points** supported by the AOP tool; **advice** contains behavior executed at selected points via weaving or interception.
 
-Advice không nằm ngoài chương trình theo nghĩa “không thể gây lỗi”. **Advice cũng là mã chạy thật**, có thể tạo đối tượng, gọi API, truy cập bộ nhớ, làm I/O và **ném ngoại lệ**. Ngoại lệ từ advice có thể làm thay đổi điều mà mã gọi ban đầu nhận được, kể cả khi thân phương thức nghiệp vụ không hề có lỗi.
+Advice is not outside the program in the sense of "incapable of failing." **Advice is real executable code**: it can allocate objects, call APIs, access memory, perform I/O, and **throw exceptions**. An exception from advice can change what the original calling code receives, even when the business method body itself had no error.
 
-Hãy phân biệt ba nguồn thất bại:
+Distinguish three sources of failure:
 
-1. **Thất bại của mã nghiệp vụ gốc:** phương thức được gọi ném lỗi khi đang xử lý dữ liệu.
-2. **Thất bại trong advice:** mã trước/sau/bao quanh join point ném lỗi khi ghi log, kiểm toán, xác thực, dọn dẹp hoặc biến đổi kết quả.
-3. **Thất bại của cơ chế can thiệp:** cấu hình weaving, bộ chặn, phản xạ hoặc các thành phần trung gian gây lỗi. Nguồn này cần phân tích riêng, không mặc định là lỗi nghiệp vụ.
+1. **Failure of the original business code:** the called method throws an error while processing data.
+2. **Failure inside advice:** pre/post/surrounding code at the join point throws an error while logging, auditing, validating, cleaning up, or transforming results.
+3. **Failure of the interception mechanism:** weaving configuration, interceptors, reflection, or intermediate components fail. This source requires separate analysis rather than assuming it is a business error.
 
-Tùy **thời điểm** và **thứ tự** advice, một lỗi có thể:
+Depending on advice **timing** and **ordering**, an error can:
 
-- Làm phần nghiệp vụ **không được chạy**.
-- Phát sinh **sau khi nghiệp vụ đã thực hiện thành công**, khiến caller vẫn nhận ngoại lệ.
-- **Che khuất** ngoại lệ nghiệp vụ gốc.
-- Được bao thành ngoại lệ mới có **cause** để lưu vết nguồn.
-- Bị advice quanh thao tác **bắt rồi chuyển thành kết quả khác**, nếu hợp đồng và cơ chế cho phép.
-- Tạo lỗi mới ở tầng dọn dẹp hoặc tầng advice ngoài cùng.
+- Prevent business logic from **running at all**.
+- Occur **after business logic already succeeded**, causing the caller to still receive an exception.
+- **Mask** the original business exception.
+- Be wrapped in a new exception with a **cause** to preserve origin.
+- Be caught by an around advice and **turned into another result**, if the contract and mechanism allow.
+- Create a new error in a cleanup layer or outermost advice layer.
 
-Trọng tâm không chỉ là câu hỏi “advice có thể ném lỗi không?”, mà còn là: **lỗi xuất hiện ở ranh giới nào, phần gốc có chạy hay chưa, caller nhận gì, và làm sao không làm mất thông tin quan trọng?**
+The focus is not just "can advice throw an error?", but also: **at which boundary does the error arise, did the original body run yet, what does the caller receive, and how do we avoid losing critical information?**
 
-## 2. Cần biết các vai trò trước khi lần theo ngoại lệ
+## 2. Roles to know before tracing exceptions
 
-| Thành phần | Vai trò | Liên hệ đến lỗi |
+| Component | Role | Relation to errors |
 | --- | --- | --- |
-| **Caller** | Gọi thao tác và quan sát kết quả/ngoại lệ | Hợp đồng caller có thể bị advice thay đổi |
-| **Join point** | Điểm có thể can thiệp trong mô hình thực thi | Xác định ranh giới nào được quan sát |
-| **Pointcut** | Chọn các join point cần advice | Chọn sai điểm có thể khiến lỗi lan tới nơi ngoài dự kiến |
-| **Before advice** | Chạy trước phần được chọn | Có thể ngăn phần gốc chạy nếu ném lỗi |
-| **After returning advice** | Chạy sau một phần thực thi hoàn tất bình thường | Lỗi của advice có thể biến một lần thành công thành thất bại bên ngoài |
-| **After throwing advice** | Chạy trên đường kết thúc bằng ngoại lệ phù hợp | Có thể log lỗi gốc, nhưng cũng có thể ném lỗi riêng |
-| **After/finally advice** | Chạy lúc kết thúc theo ngữ nghĩa công cụ | Lỗi khi dọn dẹp có thể che lỗi trước đó |
-| **Around advice** | Bao quanh và kiểm soát việc tiếp tục | Có thể chuyển tiếp, bắt, thay thế hoặc bỏ qua kết quả/lỗi nếu được phép |
-| **Weaving/interception** | Kết hợp advice với mã cần can thiệp | Quyết định đường gọi nào thực sự đi qua advice |
+| **Caller** | Calls operation and observes result/exception | Caller contract can be altered by advice |
+| **Join point** | Interceptable point in execution model | Determines which boundary is observed |
+| **Pointcut** | Selects join points needing advice | Wrong selection can propagate errors unexpectedly |
+| **Before advice** | Runs before selected part | Can prevent original body from running if it throws |
+| **After returning advice** | Runs after execution completes normally | Advice error can turn an internal success into an external failure |
+| **After throwing advice** | Runs on matching exceptional exit path | Can log original error, yet can also throw its own error |
+| **After/finally advice** | Runs at completion per tool semantics | Cleanup error can mask prior error |
+| **Around advice** | Surrounds and controls continuation | Can forward, catch, replace, or skip result/error if allowed |
+| **Weaving/interception** | Combines advice with target code | Determines which call paths actually traverse advice |
 
-**Một nguyên tắc cốt lõi:** ngoại lệ được nhìn thấy ở một ranh giới chưa chắc là ngoại lệ được tạo ra bởi chính phần nghiệp vụ của ranh giới ấy. Advice phía trong có thể đã thay thế nó trước khi chuyển lên tầng ngoài.
+**A core principle:** an exception observed at a boundary is not necessarily an exception created by the business logic of that boundary itself. An inner advice may have replaced it before passing it outward.
 
-## 3. Lỗi ở before advice: phần nghiệp vụ có thể chưa từng bắt đầu
+## 3. Error in before advice: business logic may never have started
 
-Xét một thao tác `withdraw()` có kiểm tra chính sách trước khi xử lý:
+Consider a `withdraw()` operation with a policy check before processing:
 
 ```text
 Caller
@@ -49,13 +49,13 @@ Caller
   v
 Before advice
   |
-  +-- kiểm tra thành công --> business withdraw() --> kết quả
+  +-- check succeeds --> business withdraw() --> result
   |
-  +-- ném lỗi -----------> caller nhận lỗi
-                            business withdraw() không chạy
+  +-- throws error ----> caller receives error
+                         business withdraw() does not run
 ```
 
-Ví dụ mã giả AOP, **không phải cú pháp Java độc lập**:
+AOP pseudocode example (**not standalone Java syntax**):
 
 ```text
 before selectedWithdrawal(context):
@@ -63,24 +63,24 @@ before selectedWithdrawal(context):
         throw AccessDenied("permission required")
 ```
 
-Nếu before advice thực sự ở trên đường chuyển tiếp đến phần nghiệp vụ, nó có thể ném lỗi và chặn bước tiếp theo. Hậu quả:
+If before advice sits on the forwarding path to business logic, it can throw an error and block the next step. Consequences:
 
-- Thân nghiệp vụ có thể **không chạy**, nên không được suy rằng đã có một giao dịch rút tiền.
-- Caller có thể nhận ngoại lệ phát sinh từ chính sách, không phải từ `withdraw()`.
-- Một advice khác nằm **bên ngoài** có thể quan sát lỗi đó; advice ở **bên trong** chưa được bắt đầu có thể không chạy.
-- Điều kiện retry của caller cần nhận biết đây là lỗi chính sách, không coi mọi lỗi đều đáng thử lại.
+- The business body may **not run**, so you must not infer a withdrawal transaction occurred.
+- The caller may receive an exception raised by the policy, not from `withdraw()`.
+- Another advice sitting **outside** can observe that error; advices **inside** that have not started may not run.
+- Caller retry conditions must recognize this as a policy error, rather than treating every error as retryable.
 
-Không phải mọi cơ chế AOP đều cho một before advice cùng quyền kiểm soát như around advice. Nhưng trong các mô hình cho phép trước-advice ném ngoại lệ qua ranh giới join point, đó là một cơ chế ngăn tiếp tục tự nhiên.
+Not every AOP mechanism grants before advice the same control as around advice. However, in models permitting before advice to throw across the join point boundary, it is a natural mechanism for preventing continuation.
 
-### 3.1. Khi before advice ném lỗi có phải luôn là sai?
+### 3.1. Is it always wrong when before advice throws?
 
-Không. **Kiểm soát quyền hoặc bảo vệ điều kiện tiền đề** có thể chủ động ném ngoại lệ để từ chối thao tác. Đây là hành vi có chủ ý nếu được mô tả trong hợp đồng.
+No. **Access control or precondition guards** may intentionally throw an exception to reject an operation. This is intentional behavior if documented in the contract.
 
-Ngược lại, một before advice chỉ dùng để **ghi log kỹ thuật** nhưng lại ném lỗi vì hệ thống log tạm thời không hoạt động có thể làm dừng nghiệp vụ dù không phải mục tiêu thiết kế. Có nên coi log là bắt buộc hay không phải được quyết định rõ: audit pháp lý bắt buộc khác telemetry tùy chọn.
+Conversely, a before advice meant purely for **technical logging** that throws because the log system is temporarily down can halt business operations despite that never being the design goal. Whether logging is mandatory must be decided explicitly: legally required auditing differs from optional telemetry.
 
-### 3.2. Kiểm tra “nghiệp vụ chưa chạy” bằng cách nào?
+### 3.2. How to verify "business did not run"?
 
-Trong kiểm thử, dùng counter hoặc một target giả có thể ghi lại số lần được gọi. Với case từ chối hợp lệ, thường mong muốn:
+In tests, use a counter or fake target recording invocation count. For a valid rejection case, you generally expect:
 
 ```text
 beforeEntered = 1
@@ -88,11 +88,11 @@ businessEntered = 0
 callerReceived = AccessDenied
 ```
 
-Đây là một kịch bản giả định. Nếu nhiều advice nằm lồng nhau, cần định nghĩa những counter nào được đo để tránh nhầm một advice chưa chạy với tất cả advice đều chưa chạy.
+This is a hypothetical scenario. If multiple advices are nested, define which counters are measured so you do not confuse one advice not running with all advices not running.
 
-## 4. Lỗi ở after returning advice: thành công bên trong, thất bại bên ngoài
+## 4. Error in after-returning advice: success inside, failure outside
 
-Giả sử phần gốc đã ghi đơn hàng và trả `"ORDER-123"`. Sau đó, after returning advice ném lỗi khi ghi metric:
+Suppose the original body saved an order and returned `"ORDER-123"`. Then after-returning advice throws an error while recording a metric:
 
 ```text
 Caller
@@ -100,39 +100,39 @@ Caller
   v
 BusinessOperation
   |
-  +-- lưu đơn thành công
+  +-- saves order successfully
   |
-  +-- return "ORDER-123"
+  +-- returns "ORDER-123"
   |
   v
 After returning advice
   |
-  +-- metrics client ném MetricFailure
+  +-- metrics client throws MetricFailure
   |
   v
-Caller nhận MetricFailure, không nhận "ORDER-123"
+Caller receives MetricFailure, not "ORDER-123"
 ```
 
-**Đây là một trong những tình huống nguy hiểm nhất khi xử lý ngoại lệ từ advice.** Caller có thể nhận lỗi dù phần nghiệp vụ đã có tác dụng phụ và hoàn tất. Nếu caller retry vô điều kiện, một thao tác không idempotent có nguy cơ được thực hiện lần nữa.
+**This is one of the most dangerous scenarios when handling exceptions from advice.** The caller can receive an error even though the business operation produced side effects and completed. If the caller retries unconditionally, a non-idempotent operation risks executing a second time.
 
-Ví dụ:
+Examples:
 
-- Ghi đơn hàng xong rồi lỗi khi ghi metric.
-- Gửi email thành công rồi lỗi lúc log sự kiện.
-- Hoàn tất chuyển trạng thái rồi lỗi lúc ghi audit ngoài giao dịch.
-- Gửi yêu cầu tới hệ thống ngoài được chấp nhận, sau đó advice ném lỗi.
+- Order saved, then metric recording fails.
+- Email sent successfully, then event logging fails.
+- State transition completed, then out-of-transaction audit write fails.
+- Request to external system accepted, then advice throws an error.
 
-Không được suy ra “caller nhận ngoại lệ” đồng nghĩa “nghiệp vụ chưa thực thi” hoặc “mọi tác dụng phụ đã rollback”. **Ngoại lệ không tự bảo đảm giao dịch được hoàn tác.**
+Never infer "caller received an exception" means "business did not execute" or "all side effects rolled back." **An exception does not automatically guarantee transaction rollback.**
 
-### 4.1. Có phải mọi after returning advice luôn chạy trên mọi kết quả?
+### 4.1. Does every after-returning advice always run on every result?
 
-Không. Nó chỉ chạy trên **đường hoàn tất bình thường mà nó được thiết kế để quan sát**, với các điều kiện kiểu giá trị trả về nếu công cụ có cơ chế bind/lọc tương ứng. Nếu một advice bên trong đã chuyển kết quả thành lỗi, after returning ở tầng ngoài có thể không chạy; sau đó có thể phát sinh luồng after throwing ở tầng phù hợp.
+No. It only runs on the **normal completion path it is designed to observe**, subject to return-value type conditions if the tool supports corresponding binding/filtering. If an inner advice already turned the result into an error, outer after-returning may not run; an after-throwing flow may then trigger at the appropriate layer.
 
-Trong ví dụ bài này, cụm “after returning” dùng theo nghĩa tổng quát; vị trí chính xác và tương tác với các advice khác phụ thuộc hệ thống AOP.
+In this article's examples, "after returning" is used in the general sense; exact placement and interaction with other advices depend on the AOP system.
 
-## 5. Lỗi ở after throwing advice: mất dấu ngoại lệ gốc
+## 5. Error in after-throwing advice: losing track of the original exception
 
-Một after throwing advice thường dùng để ghi nhận sự cố:
+An after-throwing advice is typically used to record incidents:
 
 ```text
 BusinessOperation -> throw OriginalFailure
@@ -140,41 +140,41 @@ BusinessOperation -> throw OriginalFailure
                          v
                     After throwing advice
                          |
-                         +-- ghi nhận được --> rethrow OriginalFailure
+                         +-- recorded ok ----------> rethrow OriginalFailure
                          |
-                         +-- tự ném AuditFailure
+                         +-- itself throws AuditFailure
                                            |
                                            v
-                                  Caller thấy AuditFailure
-                                  (nếu không giữ OriginalFailure)
+                                  Caller sees AuditFailure
+                                  (if OriginalFailure not preserved)
 ```
 
-Nếu advice kết thúc bình thường, mô hình after throwing thường để ngoại lệ gốc **tiếp tục lan truyền** theo ngữ nghĩa công cụ. Nhưng nếu chính advice lại ném một lỗi mới, lỗi được quan sát ở ranh giới ngoài có thể khác.
+If the advice completes normally, the after-throwing model usually lets the original exception **continue propagating** per tool semantics. However, if the advice itself throws a new error, the error observed at the outer boundary may differ.
 
-Đoạn mã giả:
+Pseudocode:
 
 ```text
 afterThrowing operation(error):
-    auditSystem.record(error)  // thao tác này có thể ném AuditFailure
+    auditSystem.record(error)  // this operation can throw AuditFailure
 ```
 
-Khi `auditSystem.record` thất bại, ta có **hai vấn đề**: lỗi nghiệp vụ `OriginalFailure` và lỗi của hệ thống kiểm toán `AuditFailure`. Nếu không thiết kế cách lưu nguyên nhân, caller hoặc hệ thống quan sát chỉ thấy lỗi sau.
+When `auditSystem.record` fails, we have **two problems**: the business error `OriginalFailure` and the audit system error `AuditFailure`. Without a design for preserving causes, the caller or observability system sees only the latter.
 
-### 5.1. After throwing không đồng nghĩa “được quyền nuốt lỗi”
+### 5.1. After-throwing does not mean "authorized to swallow errors"
 
-Trong nhiều mô hình AOP, after throwing advice có chức năng **quan sát** nhánh thất bại; nó không tự biến lỗi thành một return thành công. Muốn chủ động bắt rồi chuyển lỗi thành kết quả dự phòng, thường cần một **around advice** hoặc tầng xử lý lỗi có quyền điều khiển quá trình tiếp tục.
+In many AOP models, after-throwing advice serves to **observe** the failure branch; it does not turn an error into a successful return. Intentionally catching and converting an error into a fallback result typically requires an **around advice** or an error-handling layer authorized to control continuation.
 
-Không nên giả định chỉ cần viết `return` bên trong thân của một advice sau lỗi thì phương thức gốc sẽ đổi thành công. Cách xử lý phụ thuộc loại advice và hợp đồng ngôn ngữ công cụ.
+Do not assume simply writing `return` inside an error-advice body turns the original method into a success. Handling depends on the advice type and tool contract.
 
-### 5.2. Lỗi nào cần ưu tiên?
+### 5.2. Which error takes priority?
 
-Nếu đây là telemetry **không bắt buộc**, có thể muốn giữ `OriginalFailure` làm lỗi chính và ghi `AuditFailure` là lỗi phụ trợ. Nếu audit **bắt buộc** đến mức không có nhật ký thì toàn bộ thao tác phải thất bại, kết quả chính sách có thể khác. Cần thiết kế trước, không để một lỗi ngẫu nhiên trong advice tự quyết định thứ tự ưu tiên.
+If this is **optional telemetry**, you may want to keep `OriginalFailure` as the primary error and record `AuditFailure` as a secondary error. If auditing is **mandatory** such that without a log the entire operation must fail, the policy outcome may differ. Design upfront rather than letting an incidental error in advice dictate priority.
 
-## 6. Lỗi trong after/finally advice: chuyện “mới” có thể che chuyện “cũ”
+## 6. Error in after/finally advice: the "new" can mask the "old"
 
-Một after/finally advice thường nhằm dọn dẹp hoặc ghi nhận khi phần được quan sát kết thúc. Nhưng **finally không có nghĩa là được phép ném ngoại lệ không kiểm soát**.
+An after/finally advice generally aims to clean up or record when the observed part completes. Yet **`finally` does not grant license to throw unchecked, uncontrolled errors**.
 
-Ví dụ Java thông thường:
+Ordinary Java example:
 
 ```java
 static void example() {
@@ -186,33 +186,33 @@ static void example() {
 }
 ```
 
-Đây là **đoạn mã minh họa**, không phải chương trình độc lập. Nếu chạy, caller nhận `IllegalStateException("cleanup")`; ngoại lệ `IllegalArgumentException("original")` bị che khuất trừ khi được lưu lại ở nơi khác.
+This is an **illustrative snippet**, not a standalone program. If run, the caller receives `IllegalStateException("cleanup")`; `IllegalArgumentException("original")` is masked unless saved elsewhere.
 
-Điều tương tự có thể xảy ra khi một advice sau kết thúc ném ngoại lệ trong quá trình nhả tài nguyên, gửi log hoặc cập nhật trạng thái.
+The same can happen when post-completion advice throws an exception while releasing resources, shipping logs, or updating state.
 
-Bảng tình huống:
+Scenario table:
 
-| Phần nghiệp vụ | Advice kết thúc | Kết quả quan sát có thể xảy ra |
+| Business part | Completion advice | Possible observed outcome |
 | --- | --- | --- |
-| Return thành công | Không lỗi | Caller nhận kết quả thành công |
-| Return thành công | Ném `CleanupFailure` | Caller nhận lỗi từ advice |
-| Ném `OriginalFailure` | Không lỗi | Caller nhận lỗi gốc |
-| Ném `OriginalFailure` | Ném `CleanupFailure` | Lỗi cuối có thể che lỗi gốc |
-| Không bắt đầu vì before lỗi | Advice ngoài có finally | Advice ngoài có thể chạy khi unwinding |
+| Returns normally | No error | Caller receives successful result |
+| Returns normally | Throws `CleanupFailure` | Caller receives error from advice |
+| Throws `OriginalFailure` | No error | Caller receives original error |
+| Throws `OriginalFailure` | Throws `CleanupFailure` | Last error can mask original error |
+| Did not start because before failed | Outer advice has finally | Outer advice may run during unwinding |
 
-**Lưu ý:** “after/finally advice” trong một công cụ AOP và khối `finally` trong Java có thể khác về **ranh giới** mà chúng bao quanh. Vì thế hàng cuối phụ thuộc vào advice nào đã được kích hoạt và thuộc lớp bao nào. Không có lời hứa chung rằng mọi after advice đều chạy nếu một before advice khác đã ngăn tiến tới điểm cần can thiệp.
+**Note:** "after/finally advice" in an AOP tool and Java's `finally` block can differ in the **boundaries** they surround. Therefore, the last row depends on which advice already triggered and which wrapping layer it belongs to. There is no general promise that every after advice runs if another before advice already prevented reaching the interception point.
 
-### 6.1. Cleanup cũng có thể có tác dụng phụ
+### 6.1. Cleanup can also have side effects
 
-Một advice nhả khóa có thể ném lỗi do cơ sở hạ tầng. Nếu cleanup buộc phải hoàn tất để duy trì bất biến hệ thống, không thể chỉ “bỏ qua ngoại lệ để giữ log đẹp”. Cần phân loại lỗi nghiêm trọng và xây hợp đồng phục hồi phù hợp.
+A lock-releasing advice can throw due to infrastructure issues. If cleanup must complete to maintain system invariants, you cannot simply "ignore exceptions to keep logs clean." Classify severe errors and build an appropriate recovery contract.
 
-Điểm chung vẫn là **bảo toàn thông tin nguyên nhân** và không đưa quyết định fail-open/fail-closed vào một `catch` tùy tiện.
+The common thread remains **preserving causal information** and not burying fail-open/fail-closed decisions inside an arbitrary `catch`.
 
-## 7. Around advice có thể thay đổi toàn bộ đường đi của ngoại lệ
+## 7. Around advice can alter the entire exception path
 
-Around advice có quyền điều khiển việc chuyển tiếp tới phần được chọn theo ngữ nghĩa công cụ: gọi tiếp (`proceed`), bắt lỗi, thay đổi giá trị trả về hoặc không chuyển tiếp.
+Around advice controls forwarding to the selected part per tool semantics: continuing (`proceed`), catching errors, altering return values, or skipping forwarding.
 
-Mã giả trung lập công cụ:
+Tool-neutral pseudocode:
 
 ```text
 around selectedOperation(context):
@@ -228,13 +228,13 @@ around selectedOperation(context):
         finalWork(context)
 ```
 
-Đây là **mã giả AOP**, không phải Java độc lập. Trong mã trên, `catch` bao gồm cả `afterSuccessWork`; nếu after-success tự ném lỗi thì `catch` cũng bắt lỗi đó. Việc gọi `afterFailureWork` vì vậy **không tự chứng minh lỗi bắt được phát sinh từ phần nghiệp vụ gốc**.
+This is **AOP pseudocode**, not standalone Java. In the code above, `catch` also covers `afterSuccessWork`; if after-success itself throws, `catch` catches that error too. Invoking `afterFailureWork` therefore **does not prove the caught error originated from the original business logic**.
 
-Đây là một bẫy quan trọng khi lập trình around advice.
+This is an important trap when programming around advice.
 
-### 7.1. Cần phân biệt nguồn lỗi theo ranh giới
+### 7.1. Distinguish error sources by boundary
 
-Nếu chính sách yêu cầu `afterFailureWork` chỉ chạy khi **phần được tiếp tục** thất bại, mã giả phải chia phạm vi `try/catch`:
+If policy requires `afterFailureWork` to run only when the **continued part** fails, pseudocode must split the `try/catch` scope:
 
 ```text
 around selectedOperation(context):
@@ -249,11 +249,11 @@ around selectedOperation(context):
     return result
 ```
 
-Đoạn thứ hai cho phép phân biệt lỗi `proceed` với lỗi từ `afterSuccessWork`. Dĩ nhiên `proceed` có thể bao gồm **advice ở lớp bên trong**, chứ không nhất thiết chỉ phần thân nghiệp vụ gốc. Muốn phân biệt sâu hơn cần quan sát đúng ranh giới.
+The second version distinguishes `proceed` errors from errors in `afterSuccessWork`. Of course, `proceed` may include **inner-layer advices**, not necessarily just the original business body. Finer attribution requires observing the right boundary.
 
-### 7.2. Nuốt lỗi để trả fallback chỉ khi hợp đồng cho phép
+### 7.2. Swallowing errors to return a fallback only when permitted by contract
 
-Mã giả:
+Pseudocode:
 
 ```text
 around queryOperation(context):
@@ -263,15 +263,15 @@ around queryOperation(context):
         return cachedFallback
 ```
 
-Đây có thể là chiến lược hợp lệ cho một phép đọc có fallback rõ ràng. Nhưng với thanh toán, cập nhật dữ liệu hoặc cấp quyền, chuyển mọi ngoại lệ thành `success` có thể đánh lừa caller và phá hợp đồng nghiệp vụ.
+This can be a valid strategy for a read operation with an explicit fallback. For payments, data updates, or permission grants, however, converting exceptions into `success` can mislead the caller and break business contracts.
 
-Các câu hỏi phải được trả lời: lỗi nào có thể phục hồi, kết quả fallback có đúng kiểu/ý nghĩa, tác dụng phụ đã xảy ra chưa và caller có cần biết sự cố không?
+Questions that must be answered: which errors are recoverable, does the fallback match the expected type/meaning, have side effects already occurred, and does the caller need to know about the incident?
 
-## 8. Ví dụ Java 17 chạy được: sáu đường đi của ngoại lệ
+## 8. Runnable Java 17 example: six exception paths
 
-Java thuần không có một cú pháp aspect tích hợp. Để quan sát chắc chắn tác động của các lỗi advice, ví dụ dùng **bộ chặn viết tay** với các hàm mang vai trò before/after-returning/after-throwing/finally. Nó minh họa **luồng điều khiển**, không phải hiện thực của một ngôn ngữ AOP cụ thể và không có pointcut/weaving tự động.
+Plain Java has no built-in aspect syntax. To observe the effects of advice errors deterministically, the example uses a **hand-written interceptor** with functions serving before/after-returning/after-throwing/finally roles. It illustrates **control flow**, not an implementation of a specific AOP language, and has no automatic pointcuts or weaving.
 
-Tạo tệp `AdviceExceptionDemo.java`:
+Create file `AdviceExceptionDemo.java`:
 
 ```java
 public class AdviceExceptionDemo {
@@ -360,14 +360,14 @@ public class AdviceExceptionDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac AdviceExceptionDemo.java
 java AdviceExceptionDemo
 ```
 
-Đầu ra mong đợi:
+Expected output:
 
 ```text
 case:ok
@@ -406,45 +406,45 @@ finally:cleanup-fail
 caller:error:IllegalStateException:cleanup failed
 ```
 
-### 8.1. Tại sao sáu ca có kết quả khác nhau?
+### 8.1. Why do the six cases produce different outcomes?
 
-| Ca | Mã nghiệp vụ có chạy? | Nguồn lỗi (nếu có) | Caller nhận |
+| Case | Did business code run? | Error source (if any) | Caller receives |
 | --- | --- | --- | --- |
-| `ok` | Có | Không | Kết quả `OK:ok` |
-| `before-fail` | **Không** | Before advice | `SecurityException` |
-| `business-fail` | Có | Nghiệp vụ | `IllegalArgumentException` |
-| `after-return-fail` | Có và đã trả kết quả nội bộ | After-returning advice | `IllegalStateException` |
-| `audit-fail` | Có và đã ném lỗi gốc | After-throwing advice | `IllegalStateException` thay lỗi gốc |
-| `cleanup-fail` | Có và đã trả kết quả nội bộ | Finally advice | `IllegalStateException` |
+| `ok` | Yes | None | Result `OK:ok` |
+| `before-fail` | **No** | Before advice | `SecurityException` |
+| `business-fail` | Yes | Business logic | `IllegalArgumentException` |
+| `after-return-fail` | Yes, and returned internally | After-returning advice | `IllegalStateException` |
+| `audit-fail` | Yes, and threw original error | After-throwing advice | `IllegalStateException` replacing original error |
+| `cleanup-fail` | Yes, and returned internally | Finally advice | `IllegalStateException` |
 
-Chú ý `finally:before-fail`: trong ví dụ, **toàn bộ hàm `intercepted` được bọc bởi một khối `finally` của Java**, kể cả before. Không được suy từ đó rằng mọi after/finally advice của mọi engine AOP đều chạy khi một before advice khác ném lỗi; mỗi loại advice có ranh giới riêng.
+Notice `finally:before-fail`: in the example, **the entire `intercepted` function is wrapped by one Java `finally` block**, including `before`. Do not infer from this that every after/finally advice in every AOP engine runs when another before advice throws; each advice type has its own boundary.
 
-Tương tự, `afterThrowing` ở mã này chỉ bắt ngoại lệ từ `target.process`, không bắt ngoại lệ của `afterReturning`. Đây là **thiết kế rõ ranh giới nhằm minh họa nguồn lỗi**; cách phân lớp của engine AOP thực sẽ tùy mô hình và thứ tự precedence.
+Similarly, `afterThrowing` in this code catches only exceptions from `target.process`, not exceptions from `afterReturning`. This is a **clear boundary design to illustrate error sources**; layering in a real AOP engine depends on its model and precedence order.
 
-### 8.2. Vì sao `audit-fail` làm mất lỗi gốc?
+### 8.2. Why did `audit-fail` lose the original error?
 
-Trong `afterThrowing`, ta cố tình ném `new IllegalStateException("audit failed")` mà **không giữ liên hệ** đến `original`. Sau đó `throw original` trong `intercepted` không chạy được vì advice đã ném trước.
+In `afterThrowing`, we deliberately threw `new IllegalStateException("audit failed")` without **preserving a link** to `original`. Then `throw original` inside `intercepted` could not execute because the advice threw first.
 
-Ở hệ thống thật, mất liên hệ tới `IllegalArgumentException("business failed")` khiến điều tra sự cố khó hơn. Không nên xây handling production theo mẫu mất dấu này; nó là **phản ví dụ để kiểm chứng tác hại**.
+In a real system, losing the link to `IllegalArgumentException("business failed")` makes incident investigation harder. Never build production handling on this trace-losing pattern; it is a **counter-example to demonstrate the harm**.
 
-### 8.3. Điều gì không được suy từ ví dụ?
+### 8.3. What should not be inferred from the example?
 
-Không nên khẳng định mọi before/after/around advice dùng đúng thứ tự hoặc cú pháp như các hàm Java trên. Ví dụ chỉ minh họa **khối điều khiển tương đương** và cách Java truyền ngoại lệ qua `try/catch/finally`. Nếu cần hành vi chính xác của một công cụ AOP, phải kiểm tra loại join point, cú pháp advice, ưu tiên, quy tắc checked exceptions và phạm vi weaving của chính công cụ đó.
+Do not claim every before/after/around advice uses the exact order or syntax of the Java functions above. The example solely illustrates **equivalent control blocks** and how Java propagates exceptions through `try/catch/finally`. To know the exact behavior of an AOP tool, check that tool's join point kinds, advice syntax, precedence, checked exception rules, and weaving scope.
 
-## 9. Phân biệt “throw”, “rethrow”, “wrap”, “suppress” và “swallow”
+## 9. Distinguishing "throw", "rethrow", "wrap", "suppress", and "swallow"
 
-Khi advice gặp ngoại lệ, có nhiều cách xử lý. Tên các cách này nên dùng chính xác:
+When advice encounters an exception, there are several ways to handle it. Use these names accurately:
 
-| Cách | Hành vi | Rủi ro/ý nghĩa |
+| Approach | Behavior | Risk / meaning |
 | --- | --- | --- |
-| **Throw new** | Tạo lỗi mới từ advice | Caller có thể thấy lỗi advice thay vì lỗi gốc |
-| **Rethrow original** | Ném lại cùng đối tượng ngoại lệ gốc | Giữ kiểu và cause gốc, không nhất thiết giữ được mọi ngữ cảnh |
-| **Wrap with cause** | Tạo ngoại lệ mới có `cause` là ngoại lệ gốc | Đổi hợp đồng lỗi nhưng vẫn liên kết nguyên nhân |
-| **Add suppressed** | Gắn lỗi thứ cấp với lỗi chính | Giữ thứ tự ưu tiên nguyên nhân và thông tin lỗi phụ |
-| **Swallow** | Bắt lỗi rồi bỏ qua | Có thể chuyển lỗi thành thành công giả hoặc làm mất dấu sự cố |
-| **Return fallback** | Biến lỗi thành kết quả dự phòng | Chỉ đúng nếu hợp đồng và tính an toàn cho phép |
+| **Throw new** | Creates a new error from advice | Caller may see advice error instead of original error |
+| **Rethrow original** | Rethrows the same original exception object | Preserves original type and cause; does not necessarily preserve all context |
+| **Wrap with cause** | Creates new exception whose `cause` is the original exception | Changes error contract while still linking root cause |
+| **Add suppressed** | Attaches secondary error to primary error | Preserves root-cause priority and secondary error info |
+| **Swallow** | Catches error and ignores it | Can turn an error into false success or erase incident traces |
+| **Return fallback** | Turns error into fallback result | Valid only if contract and safety allow |
 
-Ví dụ Java độc lập trong phạm vi một phương thức:
+Standalone Java snippet within a method scope:
 
 ```java
 try {
@@ -454,18 +454,18 @@ try {
 }
 ```
 
-Đây là **đoạn minh họa**, giả sử có phương thức `runOriginal()`. Caller nhận `IllegalStateException`, nhưng `getCause()` trỏ tới lỗi gốc. Việc wrap là chủ động thay đổi kiểu ngoại lệ, nên phải có lý do rõ.
+This is an **illustrative snippet**, assuming a `runOriginal()` method exists. The caller receives `IllegalStateException`, while `getCause()` points to the original error. Wrapping intentionally changes the exception type, so it requires a clear reason.
 
-**Một phân biệt kỹ thuật:** `Throwable.addSuppressed(secondary)` **không** thay đổi cause của lỗi chính và **không** tự ném lại lỗi; nó chỉ bổ sung dữ liệu chẩn đoán. Ta vẫn cần ném lại lỗi chính nếu đó là hợp đồng mong muốn.
+**A technical distinction:** `Throwable.addSuppressed(secondary)` **does not** change the primary error's cause and **does not** rethrow automatically; it only attaches diagnostic data. You still must rethrow the primary error if that is the desired contract.
 
-## 10. Giữ lỗi gốc khi công việc quan sát thất bại
+## 10. Preserving the original error when observation work fails
 
-Khi nghiệp vụ đã thất bại mà advice ghi log/audit phụ trợ cũng thất bại, thường có hai mục tiêu:
+When business logic already failed and auxiliary logging/auditing advice also fails, there are usually two goals:
 
-1. Không để lỗi phụ trợ **che nguyên nhân gốc**.
-2. Không làm mất thông tin rằng hệ thống phụ trợ cũng bị lỗi.
+1. Do not let the auxiliary error **mask the root cause**.
+2. Do not lose the fact that the auxiliary system also failed.
 
-Một chiến lược tổng quát:
+A general strategy:
 
 ```text
 try:
@@ -478,9 +478,9 @@ catch original:
     throw original
 ```
 
-Đây là **mã giả**, cần điều chỉnh theo chính sách và công cụ.
+This is **pseudocode**, to be adapted to policies and tools.
 
-Trong Java, có thể minh họa bằng hàm sau (đoạn phụ trợ, không phải chương trình độc lập):
+In Java, this can be illustrated with the following function (auxiliary snippet, not a standalone program):
 
 ```java
 static void callPreservingPrimary() {
@@ -497,25 +497,25 @@ static void callPreservingPrimary() {
 }
 ```
 
-Caller nhận `IllegalArgumentException`; `getSuppressed()` có `IllegalStateException` từ audit. Việc ghi suppressed là quyết định thiết kế: không được coi mọi lỗi phụ trợ đều có thể tiếp tục an toàn, nhất là khi chính sách bảo mật hoặc kiểm toán bắt buộc yêu cầu từ chối hoạt động.
+The caller receives `IllegalArgumentException`; `getSuppressed()` contains `IllegalStateException` from auditing. Recording suppressed exceptions is a design decision: do not treat every auxiliary failure as safe to proceed with, especially when security or mandatory compliance auditing requires rejecting the activity.
 
-### 10.1. Không dùng một catch quá rộng cho mọi tình huống
+### 10.1. Do not use overly broad catches for every situation
 
-Bắt `Throwable` một cách tùy tiện có thể bao gồm các lỗi nghiêm trọng không nên chuyển thành một kết quả bình thường; bắt `Exception` quá rộng có thể nuốt những loại lỗi mà hệ thống chưa có chiến lược phục hồi.
+Catching `Throwable` indiscriminately can include critical errors that must never be turned into normal results; catching `Exception` too broadly can swallow error types for which the system lacks a recovery strategy.
 
-Phải chọn kiểu ngoại lệ tương thích với hợp đồng nghiệp vụ và nền tảng. Đừng dùng `catch` trống chỉ để "giữ cho hệ thống chạy tiếp": nó làm mất dấu sự cố và có thể vi phạm yêu cầu vận hành.
+Choose exception types compatible with the business contract and platform. Never use an empty `catch` merely to "keep the system running": it erases incident traces and can violate operational requirements.
 
-### 10.2. Cẩn thận khi tự thêm suppressed
+### 10.2. Be careful when adding suppressed exceptions manually
 
-Không được tự suppress một ngoại lệ vào chính nó; trong Java, `addSuppressed` không cho phép self-suppression. Cần kiểm tra quan hệ các đối tượng lỗi và không lặp gắn cùng một lỗi không cần thiết.
+Never suppress an exception onto itself; in Java, `addSuppressed` forbids self-suppression. Check relationships between error objects and avoid attaching the same error repeatedly.
 
-Trong nhiều trường hợp, chuẩn `try-with-resources` đã hỗ trợ suppressed cho lỗi khi đóng tài nguyên: không cần viết lại cơ chế thủ công trừ khi có ràng buộc thực sự khác.
+In many cases, standard `try-with-resources` already supports suppressed exceptions for resource-closing failures: do not reimplement the mechanism manually unless you have genuinely different constraints.
 
-## 11. Ví dụ Java 17 về primary và suppressed exceptions
+## 11. Java 17 example on primary and suppressed exceptions
 
-Ví dụ độc lập dưới đây minh họa cách **Java tự giữ lỗi chính** khi một `AutoCloseable.close()` cũng thất bại. Đây không phải một aspect tự động; cơ chế này hữu ích để hiểu cách quản lý lỗi từ cleanup do advice hoặc nghiệp vụ điều phối.
+The standalone example below illustrates how **Java automatically preserves the primary error** when `AutoCloseable.close()` also fails. This is not an automatic aspect; the mechanism is useful for understanding how to manage cleanup errors coordinated by advice or business code.
 
-Tạo `SuppressedExceptionDemo.java`:
+Create `SuppressedExceptionDemo.java`:
 
 ```java
 public class SuppressedExceptionDemo {
@@ -546,14 +546,14 @@ public class SuppressedExceptionDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac SuppressedExceptionDemo.java
 java SuppressedExceptionDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 business:run
@@ -562,15 +562,15 @@ caller:primary:IllegalArgumentException:business failed
 caller:suppressed:IllegalStateException:close failed
 ```
 
-Khi có lỗi trong thân `try`, cơ chế `try-with-resources` của Java **giữ ngoại lệ chính** và gắn lỗi đóng tài nguyên vào suppressed. Một `finally` thủ công ném lỗi mới không tự động làm điều này.
+When an error occurs inside the `try` body, Java's `try-with-resources` mechanism **preserves the primary exception** and attaches the resource-closing error as suppressed. A manual `finally` throwing a new error does not do this automatically.
 
-**Bài học dành cho aspect:** nếu advice thực hiện cleanup có khả năng thất bại, hãy chủ động thiết kế chính sách xác định **lỗi nào là chính**, **lỗi nào là phụ** và **caller cần nhìn thấy gì**. Không nên suy rằng mọi engine AOP tự quản lý suppressed như `try-with-resources`.
+**Lesson for aspects:** if advice performs cleanup that can fail, proactively design a policy specifying **which error is primary**, **which error is secondary**, and **what the caller should see**. Do not assume every AOP engine automatically manages suppressed exceptions like `try-with-resources`.
 
-## 12. Ngoại lệ checked và unchecked khi advice can thiệp
+## 12. Checked and unchecked exceptions when advice intervenes
 
-Java phân biệt **checked exceptions** (thường phải khai báo hoặc xử lý) và **unchecked exceptions** (`RuntimeException` cùng các lớp con; `Error` là nhánh unchecked khác). Điều này ảnh hưởng đến điều gì một advice được phép ném qua join point.
+Java distinguishes **checked exceptions** (normally must be declared or handled) and **unchecked exceptions** (`RuntimeException` and subclasses; `Error` is another unchecked branch). This affects what an advice is permitted to throw across a join point.
 
-Ví dụ:
+Example:
 
 ```java
 interface Lookup {
@@ -578,24 +578,24 @@ interface Lookup {
 }
 ```
 
-Nếu chữ ký `find` không khai báo một checked exception như `java.io.IOException`, việc chèn một advice ném checked exception ấy qua cùng ranh giới **có thể không hợp lệ hoặc bị biến đổi/bọc** tùy ngôn ngữ AOP, công cụ weaving, proxy và hợp đồng của phương thức.
+If `find`'s signature does not declare a checked exception such as `java.io.IOException`, injecting an advice that throws that checked exception across the same boundary **may be invalid or transformed/wrapped** depending on the AOP language, weaving tool, proxy, and method contract.
 
-Một số ngôn ngữ AOP có quy tắc kiểm tra **checked exceptions của advice** tương thích với chữ ký join point. Một số cơ chế proxy dùng reflection có thể có quy tắc riêng về việc bọc checked exception không khai báo. Vì vậy **không có quy tắc chung** rằng mọi advice đều ném được mọi loại checked exception mà caller sẽ nhìn thấy nguyên dạng.
+Some AOP languages enforce rules checking that **advice's checked exceptions** are compatible with the join point signature. Some reflection-based proxy mechanisms have specific rules wrapping undeclared checked exceptions. Thus **there is no general rule** that any advice can throw any checked exception and have the caller see it in its original form.
 
-Các khuyến nghị:
+Recommendations:
 
-- Không để một advice chỉ phục vụ telemetry bất ngờ đưa thêm checked exception vào API đã công bố.
-- Khi cần wrap lỗi thành unchecked, giữ `cause` nếu phù hợp và mô tả thay đổi hợp đồng.
-- Khi advice kiểm soát nghiệp vụ có quyền từ chối thao tác, dùng loại lỗi ổn định, được caller hiểu rõ.
-- Kiểm thử dưới đúng cơ chế weaving/interception, không chỉ với Java helper mô phỏng.
+- Do not let telemetry-only advice unexpectedly introduce checked exceptions into a published API.
+- When wrapping errors into unchecked exceptions, preserve `cause` where appropriate and document the contract change.
+- When business-control advice is authorized to reject operations, use a stable error type understood by the caller.
+- Test under the actual weaving/interception mechanism, not only with simulated Java helpers.
 
-### 12.1. Vì sao `Error` cần đối xử riêng?
+### 12.1. Why does `Error` need separate treatment?
 
-Các lỗi cấp môi trường như thiếu bộ nhớ hoặc lỗi liên kết không phải ngoại lệ nghiệp vụ bình thường. Đừng áp dụng một `catch(Throwable)` để âm thầm biến mọi thứ thành thành công. Cách xử lý phải tôn trọng tình trạng còn hoạt động được của tiến trình và hợp đồng nền tảng.
+Environment-level errors such as out-of-memory or linkage errors are not normal business exceptions. Do not apply `catch(Throwable)` to silently turn everything into success. Handling must respect process viability and platform contracts.
 
-## 13. Nhiều aspect và thứ tự ưu tiên: ai thấy lỗi của ai?
+## 13. Multiple aspects and precedence: who sees whose error?
 
-Khi nhiều advice áp dụng tại cùng join point, nên hình dung các **lớp bao quanh**:
+When multiple advices apply at the same join point, visualize **surrounding layers**:
 
 ```text
 Caller
@@ -610,41 +610,41 @@ InnerMetrics.around
 BusinessOperation
    |
    v
-InnerMetrics kết thúc
+InnerMetrics finishes
    |
    v
-OuterAudit kết thúc
+OuterAudit finishes
    |
    v
 Caller
 ```
 
-Trong một cấu hình có thứ tự này:
+In a configuration with this order:
 
 ```text
 OuterAudit(InnerMetrics(BusinessOperation))
 ```
 
-Nếu `InnerMetrics` ném `MetricFailure` sau khi nghiệp vụ trả kết quả, `OuterAudit` có thể nhìn thấy `MetricFailure` như một lỗi của phần `proceed` mà nó bao quanh, **dù thân nghiệp vụ đã thành công**.
+If `InnerMetrics` throws `MetricFailure` after business logic returns a result, `OuterAudit` can observe `MetricFailure` as an error of the `proceed` it wraps, **even though the business body succeeded**.
 
-Ngược lại, nếu `OuterAudit` ném lỗi sau khi lớp bên trong trả về, một advice nằm hoàn toàn bên trong không thể tự quan sát sự kiện xảy ra về sau ở lớp ngoài.
+Conversely, if `OuterAudit` throws an error after the inner layer returns, an advice sitting completely inside cannot automatically observe an event occurring later in the outer layer.
 
-Từ đó:
+From this:
 
-1. Một after throwing advice ở **ranh giới ngoài** có thể nhìn thấy lỗi advice ở lớp trong, tùy thứ tự thực tế.
-2. Không nên kết luận “đã thấy after throwing ⇒ nghiệp vụ gốc thất bại”.
-3. Thứ tự advice có thể ảnh hưởng lỗi được nhìn thấy và liệu phần gốc có được chạy không.
-4. Phải xác minh quy tắc ưu tiên riêng của công cụ; thứ tự khai báo trong file không luôn là thứ tự có hiệu lực.
+1. An after-throwing advice at an **outer boundary** can observe advice errors from an inner layer, depending on actual ordering.
+2. Do not conclude "after-throwing fired ⇒ original business failed."
+3. Advice ordering can affect which error is observed and whether the original body even runs.
+4. Verify the tool's specific precedence rules; declaration order in a file is not always the effective order.
 
-### 13.1. Trường hợp hai advice cùng ném lỗi
+### 13.1. When two advices both throw errors
 
-Giả sử business ném `B`, advice trong ném `I`, advice ngoài ném `O`. Nếu mỗi lớp thay ngoại lệ đang được lan truyền bằng ngoại lệ của mình, caller cuối cùng có thể chỉ thấy `O`. Nhưng nếu các lớp giữ `cause` hoặc suppressed, chuỗi lỗi có thể chứa `B` và `I`.
+Suppose business throws `B`, inner advice throws `I`, and outer advice throws `O`. If each layer replaces the propagating exception with its own, the caller may ultimately see only `O`. However, if layers preserve `cause` or suppressed exceptions, the error chain can retain `B` and `I`.
 
-Đừng cố suy diễn một thứ tự cố định cho mọi loại advice; hãy vẽ chuỗi quanh điểm được chọn và kiểm thử từng đường thoát.
+Do not guess a fixed order for all advice types; sketch the chain around the selected point and test each exit path.
 
-## 14. Retry và lỗi advice: nguy cơ lặp side effect
+## 14. Retries and advice errors: risk of duplicating side effects
 
-Một around advice có thể thử lại `proceed` khi có lỗi:
+An around advice might retry `proceed` on error:
 
 ```text
 around operation:
@@ -654,118 +654,118 @@ around operation:
         return proceed()
 ```
 
-Đây là mã giả; cơ chế cụ thể phải cho phép gọi lại `proceed`.
+This is pseudocode; the concrete mechanism must allow calling `proceed` again.
 
-Nhưng nếu lỗi đầu tiên **xuất hiện sau khi business đã hoàn tất** — ví dụ từ metrics after-returning của một advice ở bên trong — retry ở lớp ngoài có thể gọi lại **toàn bộ chuỗi**, bao gồm nghiệp vụ đã có tác dụng phụ.
+However, if the first error **occurs after business completed**—for instance, from after-returning metrics of an inner advice—retrying at an outer layer can re-invoke **the entire chain**, including business logic that already had side effects.
 
-Ví dụ chuyển tiền:
+Money transfer example:
 
 ```text
-Lần 1: transfer thành công -> advice ghi metric lỗi
-Retry quanh chuỗi
-Lần 2: transfer được thực hiện lần nữa
+Attempt 1: transfer succeeds -> advice fails recording metric
+Retry around chain
+Attempt 2: transfer executes a second time
 ```
 
-Đây là mối nguy lớn: **lỗi kỹ thuật của advice không chứng minh thao tác nghiệp vụ an toàn để thử lại**.
+This is a major hazard: **a technical error in advice does not prove the business operation is safe to retry**.
 
-Cần có:
+You need:
 
-- Phân loại lỗi theo **nguồn** và **giai đoạn**.
-- Ràng buộc retry chỉ với thao tác được xác định có thể thử lại.
-- Idempotency key và cơ chế chống lặp khi có side effect.
-- Giới hạn số lần thử và chính sách backoff nếu cần.
-- Kiểm thử “business thành công nhưng advice lỗi” chứ không chỉ “business ném lỗi”.
+- Error classification by **source** and **phase**.
+- Restricting retries strictly to operations confirmed safe to retry.
+- Idempotency keys and deduplication mechanisms when side effects exist.
+- Attempt limits and backoff policies as needed.
+- Tests for "business succeeded yet advice failed," not only "business threw error."
 
-## 15. Giao dịch và tính nguyên tử: lỗi advice không đồng nghĩa rollback
+## 15. Transactions and atomicity: advice errors do not equal rollback
 
-Lỗi xảy ra trong advice có thể đi qua ranh giới giao dịch, nhưng tác động phụ thuộc vào cách ứng dụng quản lý giao dịch:
+Errors occurring in advice can cross transaction boundaries, yet their impact depends on how the application manages transactions:
 
-- Advice lỗi **trước** khi bắt đầu công việc: phần nghiệp vụ chưa chạy.
-- Advice lỗi **trong** một giao dịch đang mở: có thể khiến giao dịch bị đánh dấu thất bại nếu cơ chế giao dịch và xử lý lỗi quy định vậy.
-- Advice lỗi **sau khi commit** hoặc sau khi hệ thống ngoài đã xác nhận: dữ liệu có thể đã tồn tại, bất chấp caller nhận ngoại lệ.
-- Advice ghi audit ở **kho dữ liệu riêng** có thể không tham gia cùng giao dịch với dữ liệu nghiệp vụ.
+- Advice fails **before** work starts: business logic has not run.
+- Advice fails **inside** an open transaction: may cause the transaction to be marked failed if the transaction mechanism and error handling dictate so.
+- Advice fails **after commit** or after external systems confirmed: data may already persist, regardless of the caller receiving an exception.
+- Advice writing audits to a **separate data store** may not participate in the same transaction as business data.
 
-Không có bảo đảm AOP chung rằng một advice ném `RuntimeException` sẽ tự hoàn tác mọi thay đổi, nhất là đối với I/O mạng, email, hàng đợi hoặc hệ thống phân tán.
+There is no universal AOP guarantee that throwing `RuntimeException` from advice automatically undoes every change, especially for network I/O, emails, queues, or distributed systems.
 
-Nếu đòi hỏi nhất quán giữa nghiệp vụ và audit, cần thiết kế ranh giới giao dịch, outbox hoặc một cơ chế phối hợp đáng tin thay vì dựa vào việc ném exception.
+If consistency between business logic and auditing is required, design transaction boundaries, outbox patterns, or reliable coordination rather than relying on throwing an exception.
 
-## 16. Đường gọi đồng bộ và bất đồng bộ có ranh giới lỗi khác nhau
+## 16. Synchronous and asynchronous call paths have different error boundaries
 
-Với hàm đồng bộ, advice có thể ném lỗi trước khi phương thức trả về và caller bắt trực tiếp tại lời gọi.
+For synchronous functions, advice can throw an error before the method returns and the caller catches it directly at the call site.
 
-Nhưng với hàm trả future hoặc handle:
+For functions returning a future or handle:
 
 ```text
-Caller -> startTask() -> Future được trả về
+Caller -> startTask() -> Future returned
                          |
-                         +-- công việc thực chạy về sau
+                         +-- actual work runs later
                              -> Future success / failure
 ```
 
-Các tình huống khác nhau:
+Different scenarios:
 
-1. **Before advice ném lỗi đồng bộ:** `startTask()` có thể không trả future.
-2. **After returning advice ném lỗi:** phương thức gốc có thể đã tạo/lên lịch công việc rồi, nhưng caller không nhận được future như mong đợi.
-3. **Công việc bất đồng bộ thất bại về sau:** lỗi có thể được lưu trong trạng thái future/completion, không thoát trực tiếp ở method return.
-4. **Advice hoặc callback gắn vào completion ném lỗi:** trạng thái của stage phụ thuộc cách callback được nối vào pipeline và hợp đồng thư viện.
+1. **Before advice throws synchronously:** `startTask()` may not return a future.
+2. **After-returning advice throws:** the original method may already have created/scheduled the work, yet the caller does not receive the future as expected.
+3. **Async work fails later:** the error may be stored in the future/completion state, not exiting directly at method return.
+4. **Advice or callback attached to completion throws:** the stage's status depends on how the callback connects to the pipeline and library contracts.
 
-Không được mặc định một after throwing advice trên **method execution của phương thức tạo future** sẽ nhìn thấy mọi lỗi xảy ra về sau trong tác vụ. Cần chọn ranh giới hoàn tất phù hợp và xử lý truyền ngữ cảnh qua luồng/tác vụ.
+Do not assume an after-throwing advice on **method execution of the future-creating method** will see errors occurring later in the task. Pick an appropriate completion boundary and handle context propagation across threads/tasks.
 
-### 16.1. Lỗi ở callback quan sát
+### 16.1. Errors inside observation callbacks
 
-Một callback dùng để ghi log lỗi của future có thể tự ném lỗi. Theo API bất đồng bộ cụ thể, nó có thể khiến **một completion stage mới** thất bại hoặc được xử lý theo quy tắc callback. Điều quan trọng là không lẫn lỗi callback với lỗi tác vụ ban đầu.
+A callback logging future failures can itself throw an error. Depending on the specific async API, it may cause **a new completion stage** to fail or follow callback rules. The key is not mixing callback errors with the original task's error.
 
-Khi kiểm thử, giữ riêng định danh `taskId`, lỗi tác vụ và lỗi hệ thống quan sát. Chỉ kết luận kết quả khi đã xác định stage nào caller thực sự chờ/nhận.
+When testing, keep `taskId`, task errors, and observability errors separate. Draw conclusions only after checking which stage the caller actually awaits/receives.
 
-## 17. Thiết kế hợp đồng exception của aspect
+## 17. Designing an aspect's exception contract
 
-Một aspect được dùng ở nhiều chỗ nên có chính sách lỗi thành văn thay vì để logic phụ trợ tự xử lý theo thói quen.
+An aspect reused in many places should have a written error policy rather than letting auxiliary logic improvise ad hoc.
 
-### 17.1. Ma trận chính sách gợi ý
+### 17.1. Suggested policy matrix
 
-| Mối quan tâm | Nếu advice lỗi | Định hướng kiểm thử |
+| Concern | If advice fails | Testing focus |
 | --- | --- | --- |
-| Metrics tùy chọn | Có thể ghi nhận lỗi thứ cấp và giữ lỗi/kết quả nghiệp vụ | Metrics hỏng không đổi hợp đồng |
-| Logging chẩn đoán | Hạn chế tác động, không log dữ liệu nhạy cảm | Logger lỗi hoặc đầy đĩa |
-| Audit bắt buộc | Theo chính sách fail-closed/fail-open đã xác định | Từ chối đúng ranh giới, không che lỗi |
-| Kiểm tra quyền | Chủ động từ chối khi điều kiện không đạt | Target không chạy |
-| Cleanup tài nguyên | Không làm mất nguyên nhân gốc nếu đã có | Primary/suppressed/cause |
-| Retry | Chỉ retry lỗi được phân loại và thao tác an toàn | Business đã thành công nhưng advice sau lỗi |
-| Dịch ngoại lệ | Chuyển đổi có chủ đích, giữ cause | Caller nhận đúng kiểu thông báo |
+| Optional metrics | Can record secondary error and preserve business error/result | Broken metrics do not alter contract |
+| Diagnostic logging | Limit impact; never log sensitive data | Logger fails or disk full |
+| Mandatory auditing | Follow defined fail-closed/fail-open policy | Reject at right boundary without masking errors |
+| Access control | Proactively reject when conditions fail | Target does not run |
+| Resource cleanup | Do not lose root cause if one already exists | Primary/suppressed/cause |
+| Retry | Retry only classified errors and safe operations | Business succeeded yet post-advice failed |
+| Exception translation | Intentional conversion preserving cause | Caller receives exact expected type |
 
-Bảng không phải một tập quy tắc bắt buộc cho mọi hệ thống. Ví dụ, dữ liệu audit bắt buộc có thể có yêu cầu không được mất bản ghi; bỏ qua lỗi audit lúc đó là vi phạm chính sách.
+The table is not a mandatory rule set for every system. For instance, mandatory audit data may prohibit dropping records; ignoring audit failures would violate policy there.
 
-### 17.2. Hợp đồng cho caller nên nói gì?
+### 17.2. What should the caller's contract state?
 
-Tài liệu API hoặc thiết kế hệ thống nên làm rõ:
+API documentation or system design should clarify:
 
-- Những lỗi từ điều kiện nghiệp vụ và những lỗi từ cơ sở hạ tầng có thể xảy ra.
-- Khi nhận lỗi, tác dụng phụ đã xảy ra hay chưa và cách kiểm tra trạng thái.
-- Caller có được retry không, và nếu có, dùng idempotency key nào.
-- Lỗi gốc được giữ bằng `cause`, suppressed, error code hay trace ID như thế nào.
-- Trường hợp nào advice có thể chủ động từ chối thao tác.
+- Which errors can come from business conditions versus infrastructure.
+- Upon receiving an error, whether side effects may have occurred and how to check state.
+- Whether the caller may retry, and if so, which idempotency key to use.
+- How the original error is preserved via `cause`, suppressed exceptions, error codes, or trace IDs.
+- Under which conditions advice can proactively reject the operation.
 
-Nếu caller không thể phân biệt “chưa chạy” với “đã chạy nhưng post-processing lỗi”, hệ thống rất dễ có hành vi thử lại nguy hiểm.
+If the caller cannot distinguish "never ran" from "already ran yet post-processing failed," the system easily suffers dangerous retry behavior.
 
-## 18. Ghi nhận ngoại lệ an toàn và hữu ích
+## 18. Recording exceptions safely and usefully
 
-Một aspect ghi lỗi nên thu thập đủ dữ liệu để truy vết mà không tạo lỗi phụ không cần thiết.
+An error-recording aspect should gather enough data for tracing without causing unnecessary secondary errors.
 
-Thông tin thường hữu ích:
+Information usually helpful:
 
-- Loại join point và chữ ký của điểm được chọn.
-- Một correlation ID phù hợp với yêu cầu/tác vụ.
-- Giai đoạn lỗi: before, business/proceed, after returning, after throwing, finally.
-- Kiểu ngoại lệ, thông điệp đã loại thông tin nhạy cảm.
-- Cause và suppressed nếu phù hợp.
-- Tình trạng tác dụng phụ khi hệ thống có thể xác nhận.
-- Thời gian và định danh lần gọi.
+- Join point kind and signature of the selected point.
+- A correlation ID matching the request/task.
+- Error phase: before, business/proceed, after returning, after throwing, finally.
+- Exception type and message stripped of sensitive data.
+- Cause and suppressed exceptions where appropriate.
+- Side-effect status when the system can confirm it.
+- Timestamp and invocation identifier.
 
-Không nên `toString()` toàn bộ tham số/đối tượng trong một advice xử lý lỗi: phương thức `toString()` cũng có thể ném ngoại lệ, lộ thông tin nhạy cảm hoặc gây thêm I/O. Ngay cả thao tác ghi log cũng cần mức phòng thủ phù hợp với tầm quan trọng của hệ thống.
+Do not call `toString()` on all parameters/objects in an error-handling advice: `toString()` itself can throw exceptions, leak sensitive data, or trigger extra I/O. Even logging requires defensiveness commensurate with system criticality.
 
-### 18.1. Không làm lỗi ghi log đệ quy qua pointcut
+### 18.1. Do not cause recursive logging errors through pointcuts
 
-Nếu advice xử lý lỗi bằng cách gọi một logger mà chính logger cũng khớp pointcut đang áp dụng, chuỗi sau có thể xảy ra:
+If error-handling advice calls a logger that itself matches the active pointcut, the following chain can occur:
 
 ```text
 business fails
@@ -775,39 +775,39 @@ business fails
                -> error advice / logger...
 ```
 
-Cần xác định phạm vi pointcut và biện pháp tránh tái nhập. Biện pháp không nên là một cờ global bất cẩn, vì nó có thể vô hiệu hóa advice của những invocation khác đang chạy đồng thời.
+Define pointcut scope and reentrancy prevention. The safeguard must not be a careless global flag, as it could disable advice for other invocations running concurrently.
 
-## 19. Cách kiểm thử tác động exception của advice
+## 19. How to test exception impact of advice
 
-Đừng chỉ kiểm thử “advice có chạy” hoặc “caller nhận exception”. Cần kiểm tra **đúng nguồn**, **đúng số lần chạy nghiệp vụ**, **đúng thứ tự** và **đúng thông tin nguyên nhân**.
+Do not test only "did advice run" or "did caller receive an exception." Verify **right source**, **right business execution count**, **right order**, and **right causal info**.
 
-| Trường hợp | Business chạy? | Điều caller cần nhận theo hợp đồng |
+| Case | Does business run? | What caller must receive per contract |
 | --- | --- | --- |
-| Before bình thường, business thành công | Một lần | Kết quả nghiệp vụ |
-| Before ném lỗi chủ động | Không | Lỗi từ chối đúng loại |
-| Before logging lỗi ngoài ý muốn | Tùy chính sách | Không mất thông tin và không phá hợp đồng vô cớ |
-| Business ném lỗi | Một lần | Lỗi gốc hoặc lỗi có cause gốc |
-| After returning ném lỗi | Business đã chạy | Phân biệt lỗi hậu xử lý với thất bại nghiệp vụ |
-| After throwing ném lỗi mới | Business đã lỗi | Cause/suppressed được bảo toàn nếu chính sách yêu cầu |
-| Finally ném lỗi sau thành công | Business đã chạy | Nhận biết cleanup là nguồn lỗi |
-| Finally ném lỗi khi business cũng lỗi | Business đã lỗi | Giữ lỗi chính và lỗi phụ |
-| Hai aspect cùng khớp | Tùy chuỗi advice | Thứ tự và đối tượng lỗi rõ ràng |
-| Around nuốt lỗi | Business có thể đã lỗi | Chỉ chấp nhận fallback hợp đồng |
-| Around retry | Có thể nhiều lần | Không lặp side effect ngoài ý định |
-| Tác vụ bất đồng bộ lỗi sau return | Công việc chạy về sau | Đúng completion boundary |
+| Normal before, business succeeds | Once | Business result |
+| Before intentionally throws | No | Rejection error of right type |
+| Unintended logging error in before | Per policy | No lost info and no arbitrary contract breakage |
+| Business throws | Once | Original error or error with original cause |
+| After-returning throws | Business already ran | Distinguish post-processing error from business failure |
+| After-throwing throws new error | Business already failed | Cause/suppressed preserved if policy requires |
+| Finally throws after success | Business already ran | Identify cleanup as error source |
+| Finally throws when business also failed | Business already failed | Preserve primary error and secondary error |
+| Two aspects both match | Per advice chain | Clear ordering and error object |
+| Around swallows error | Business may have failed | Accept only contracted fallbacks |
+| Around retries | Potentially multiple times | No unintended duplicate side effects |
+| Async task fails after return | Work runs later | Exact completion boundary |
 
-### 19.1. Kiểm thử số lần chạy nghiệp vụ
+### 19.1. Testing business execution count
 
-Dùng counter hoặc target giả để xác nhận:
+Use a counter or fake target to verify:
 
-- Before advice từ chối: **0 lần**.
-- After-returning advice ném lỗi: **1 lần** trước khi caller nhận lỗi.
-- Advice retry: xác nhận số lần `proceed`/thực thi gốc đúng với chính sách.
-- Advice chain bị chặn bên ngoài: advice trong có thể chưa chạy, dù pointcut kỹ thuật của nó phù hợp.
+- Before advice rejects: **0 times**.
+- After-returning advice throws: **1 time** before caller receives the error.
+- Retry advice: confirm `proceed`/original execution count matches policy.
+- Advice chain blocked externally: inner advice may not have run, even though its technical pointcut matched.
 
-### 19.2. Kiểm thử primary/cause/suppressed
+### 19.2. Testing primary/cause/suppressed
 
-Không chỉ so sánh message. Hãy kiểm tra:
+Do not compare only messages. Inspect:
 
 ```java
 error.getClass()
@@ -815,108 +815,108 @@ error.getCause()
 error.getSuppressed()
 ```
 
-Đây là **ba lời gọi minh họa**, không phải đoạn Java độc lập. Với những trường hợp cần bảo toàn lỗi gốc, hãy dùng `assertSame`/so sánh identity hoặc kiểm tra đúng cause chain phù hợp, thay vì chỉ tìm một chuỗi văn bản trong log.
+These are **three illustrative calls**, not a standalone Java snippet. For cases requiring preservation of the original error, use `assertSame`/identity checks or verify the exact cause chain, rather than only searching for a text string in logs.
 
-### 19.3. Kiểm thử đường không được can thiệp
+### 19.3. Testing unintervened paths
 
-Nếu một aspect chỉ nên áp dụng cho `PaymentService.pay()`, cần có ca âm tính để xác minh nó **không** áp dụng cho helper, logger, method nội bộ hoặc thành phần không thuộc chính sách. Chọn quá rộng có thể làm một lỗi advice lan tới hệ thống không liên quan.
+If an aspect should apply only to `PaymentService.pay()`, include negative cases verifying it does **not** apply to helpers, loggers, internal methods, or components outside the policy. Overly broad matching can let an advice error propagate to unrelated subsystems.
 
-### 19.4. Kiểm thử nhiều luồng
+### 19.4. Testing multiple threads
 
-Nếu advice lưu đối tượng `currentError` trong biến dùng chung, hai invocation đồng thời có thể ghi đè nhau. Nên bảo đảm lỗi, correlation ID và thời điểm xử lý gắn với **đúng invocation**, không bị chia sẻ ngoài ý định.
+If advice stores `currentError` in a shared variable, two concurrent invocations can overwrite each other. Ensure errors, correlation IDs, and processing timestamps stay bound to **the exact invocation**, never unintentionally shared.
 
-## 20. Những hiểu nhầm cần tránh
+## 20. Misconceptions to avoid
 
-**“Advice chỉ chạy bổ sung nên không thể ảnh hưởng kết quả.”** Sai. Một exception từ advice có thể là exception cuối cùng mà caller thấy.
+**"Advice runs additionally so it cannot affect the outcome."** False. An exception from advice can be the final exception the caller sees.
 
-**“Business trả thành công thì caller luôn nhận thành công.”** Sai khi có after-returning/finally advice ném lỗi hoặc around advice thay đổi kết quả.
+**"If business returns normally, the caller always receives success."** False when after-returning/finally advice throws or around advice alters the result.
 
-**“Caller nhận exception nghĩa là business đã rollback.”** Không tự động. Tác dụng phụ, giao dịch và I/O bên ngoài có ranh giới riêng.
+**"Caller receiving an exception means business rolled back."** Not automatically. Side effects, transactions, and external I/O have their own boundaries.
 
-**“After throwing advice chắc chắn nhìn thấy mọi lỗi trong ứng dụng.”** Không. Nó chỉ áp dụng tại các join point và ranh giới đã chọn, theo loại lỗi/kiểu advice và khả năng công cụ.
+**"After-throwing advice definitely sees every error in the application."** No. It applies only at selected join points and boundaries, per error type/advice type and tool capabilities.
 
-**“Ngoại lệ thấy ở after throwing chắc chắn từ business.”** Không. Một advice ở lớp trong có thể là nguồn lỗi.
+**"An exception seen in after-throwing definitely came from business logic."** No. An inner-layer advice may be the error source.
 
-**“Dùng finally sẽ tự giữ ngoại lệ gốc.”** Không với `finally` thường nếu cleanup ném lỗi; `try-with-resources` có cơ chế suppressed riêng.
+**"Using `finally` automatically preserves the original exception."** Not with ordinary `finally` if cleanup throws; `try-with-resources` has its own suppressed mechanism.
 
-**“Bắt mọi lỗi trong around rồi return null là an toàn.”** Không. Có thể phá hợp đồng kiểu trả về, che sự cố và đánh lừa caller.
+**"Catching all errors in around and returning null is safe."** No. It can break return type contracts, hide incidents, and mislead the caller.
 
-**“Retry khi có lỗi nào cũng đúng.”** Không. Lỗi từ advice hậu xử lý có thể xảy ra sau khi nghiệp vụ đã thành công.
+**"Retrying on any error is always fine."** No. Post-processing advice errors can happen after business logic already succeeded.
 
-**“Checked exception từ advice luôn đi qua caller như unchecked exception.”** Không thể giả định. Java và công cụ AOP có các giới hạn/hợp đồng riêng.
+**"Checked exceptions from advice always pass to the caller like unchecked exceptions."** Cannot be assumed. Java and AOP tools impose their own limits/contracts.
 
-**“Một ca thành công đủ chứng minh xử lý lỗi đúng.”** Không. Cần kiểm thử đường before fail, business fail, post-processing fail, cleanup fail và kết hợp nhiều aspect.
+**"One success case suffices to prove error handling is right."** No. Test before-fail, business-fail, post-processing-fail, cleanup-fail, and multi-aspect combinations.
 
-## 21. Bài tập luyện phân tích luồng ngoại lệ
+## 21. Exercises for analyzing exception flows
 
-### Bài 1 — Before ném lỗi
+### Exercise 1 — Before throws error
 
-`before` kiểm tra quyền ném `AccessDenied`; business chưa được gọi. Caller bắt được gì và bộ đếm thực thi business là bao nhiêu?
+`before` checks permissions and throws `AccessDenied`; business has not been called. What does the caller catch and what is the business execution count?
 
-**Gợi ý đáp án:** caller nhận lỗi từ before (hoặc lỗi đã được lớp advice ngoài chuyển đổi theo hợp đồng); business được gọi **0 lần** nếu lỗi chặn trước khi chuyển tiếp.
+**Suggested answer:** caller receives the error from before (or an error converted by an outer advice per contract); business is invoked **0 times** if the error blocks before forwarding.
 
-### Bài 2 — After returning ném lỗi
+### Exercise 2 — After-returning throws error
 
-`placeOrder` đã ghi đơn thành công, nhưng after returning ném `MetricsFailure`. Caller nên làm gì trước khi retry?
+`placeOrder` saved the order successfully, yet after-returning throws `MetricsFailure`. What should the caller do before retrying?
 
-**Gợi ý đáp án:** xác minh trạng thái đơn và yêu cầu idempotency. Không nên giả định chưa có đơn chỉ vì caller nhận lỗi. Thiết kế error model nên phân biệt lỗi hậu xử lý.
+**Suggested answer:** verify order status and require idempotency. Do not assume no order exists merely because the caller received an error. Error model design should distinguish post-processing errors.
 
-### Bài 3 — Hai ngoại lệ liên tiếp
+### Exercise 3 — Two consecutive exceptions
 
-Business ném `IllegalArgumentException("B")`; after throwing advice ném `IllegalStateException("A")` mà không có cause. Caller thấy gì?
+Business throws `IllegalArgumentException("B")`; after-throwing advice throws `IllegalStateException("A")` with no cause. What does the caller see?
 
-**Gợi ý đáp án:** ở chuỗi giả định lỗi advice được đẩy ra ranh giới ngoài, caller thấy `IllegalStateException("A")`; lỗi B có thể bị che khuất. Nếu dùng `new IllegalStateException("A", original)`, caller có thể truy vết B qua `getCause()`.
+**Suggested answer:** in a chain assuming advice errors propagate outward, the caller sees `IllegalStateException("A")`; error B may be masked. Using `new IllegalStateException("A", original)` allows the caller to trace B via `getCause()`.
 
-### Bài 4 — Finally che lỗi
+### Exercise 4 — `finally` masks error
 
-Một `finally` ném `CleanupError` trong lúc đang lan truyền `OriginalError`. Nếu không dùng cơ chế bảo toàn, lỗi nào đến caller?
+A `finally` throws `CleanupError` while `OriginalError` is propagating. Without a preservation mechanism, which error reaches the caller?
 
-**Gợi ý đáp án:** trong Java `finally` thông thường, lỗi cleanup mới có thể thay thế lỗi đang lan truyền. Cần thiết kế primary/suppressed/cause nếu phải giữ cả hai.
+**Suggested answer:** in ordinary Java `finally`, the new cleanup error can replace the propagating error. Design primary/suppressed/cause if both must be kept.
 
-### Bài 5 — Around catch quá rộng
+### Exercise 5 — Around catch too broad
 
-Một around advice viết `try { proceed(); logSuccess(); } catch (Exception e) { logBusinessFailure(e); }`. Nếu `logSuccess` ném lỗi thì có gì sai?
+An around advice writes `try { proceed(); logSuccess(); } catch (Exception e) { logBusinessFailure(e); }`. If `logSuccess` throws an error, what goes wrong?
 
-**Gợi ý đáp án:** catch cũng bắt lỗi `logSuccess`, khiến hệ thống phân loại sai lỗi advice thành lỗi business. Cần thu hẹp phạm vi catch hoặc gắn rõ nguồn lỗi.
+**Suggested answer:** `catch` also catches `logSuccess`'s error, causing the system to misclassify an advice error as a business error. Narrow the catch scope or attribute error sources explicitly.
 
-### Bài 6 — Retry nguy hiểm
+### Exercise 6 — Dangerous retry
 
-Một outer advice retry toàn bộ `proceed` khi gặp lỗi. Business hoàn tất, inner advice ném lỗi khi xuất metric. Điều gì có thể xảy ra?
+An outer advice retries the entire `proceed` on error. Business completes, and an inner advice throws when emitting a metric. What can happen?
 
-**Gợi ý đáp án:** outer retry có thể thực thi business thêm một lần, tạo side effect trùng. Cần phân loại lỗi và cơ chế idempotency.
+**Suggested answer:** the outer retry can execute business logic a second time, creating duplicate side effects. Classify errors and implement idempotency.
 
-### Bài 7 — Lỗi bất đồng bộ
+### Exercise 7 — Asynchronous error
 
-Một phương thức `startTask()` trả `Future` bình thường; task hoàn tất lỗi sau đó. After throwing advice của method execution có chắc nhìn thấy lỗi task không?
+A `startTask()` method returns a `Future` normally; the task completes with an error later. Is after-throwing advice on method execution guaranteed to see the task error?
 
-**Gợi ý đáp án:** không. Nó quan sát ranh giới method return/throw; lỗi của tác vụ có thể nằm trong Future và xuất hiện ở completion sau đó.
+**Suggested answer:** no. It observes the method return/throw boundary; the task's error may reside inside the Future and surface at later completion.
 
-## 22. Checklist thiết kế advice an toàn trước ngoại lệ
+## 22. Checklist for designing exception-safe advice
 
-- [ ] Đã ghi rõ advice có thể ném những loại lỗi nào và theo chính sách gì.
-- [ ] Đã phân biệt lỗi từ before, business/proceed, after returning, after throwing và cleanup.
-- [ ] Đã biết thời điểm business có thể đã tạo side effect.
-- [ ] Đã xác định lỗi nào là primary khi nhiều tầng cùng thất bại.
-- [ ] Có chính sách giữ cause/suppressed thay vì vô tình che lỗi gốc.
-- [ ] Không catch rộng hoặc nuốt lỗi mà không có hợp đồng phục hồi.
-- [ ] Không retry thao tác có side effect chỉ vì lỗi hậu xử lý.
-- [ ] Đã kiểm tra giới hạn checked exception theo công cụ AOP và chữ ký Java.
-- [ ] Đã xác định thứ tự và ranh giới khi nhiều aspect cùng khớp.
-- [ ] Đã kiểm thử cả đường thành công, before fail, business fail, after fail và finally fail.
-- [ ] Đã kiểm tra các đường gọi ngoài phạm vi weaving hoặc qua proxy nếu có.
-- [ ] Đã kiểm tra bối cảnh đồng thời, reentrancy và bất đồng bộ nếu liên quan.
-- [ ] Telemetry không vô tình làm lộ dữ liệu nhạy cảm hoặc phá nghiệp vụ.
-- [ ] Caller có hướng xử lý khi nhận lỗi nhưng side effect có thể đã xảy ra.
+- [ ] Documented which error types the advice can throw and under what policy.
+- [ ] Distinguished errors from before, business/proceed, after-returning, after-throwing, and cleanup.
+- [ ] Identified when business logic may already have produced side effects.
+- [ ] Specified which error is primary when multiple layers fail together.
+- [ ] Established a policy to keep cause/suppressed rather than accidentally masking original errors.
+- [ ] No broad catches or error swallowing without a recovery contract.
+- [ ] Do not retry operations with side effects merely due to post-processing errors.
+- [ ] Checked checked-exception limits per AOP tool and Java signatures.
+- [ ] Defined ordering and boundaries when multiple aspects match together.
+- [ ] Tested success, before-fail, business-fail, after-fail, and finally-fail paths.
+- [ ] Checked call paths outside weaving scope or bypassing proxies if applicable.
+- [ ] Checked concurrency, reentrancy, and asynchrony contexts where relevant.
+- [ ] Telemetry does not accidentally expose sensitive data or break business operations.
+- [ ] Caller has guidance when receiving errors where side effects may already have happened.
 
-## 23. Kết luận
+## 23. Conclusion
 
-**Advice có thể thay đổi kết quả quan sát của một lời gọi bằng cách ném ngoại lệ, kể cả khi mã nghiệp vụ gốc không ném lỗi.** Vị trí phát sinh quyết định tác động: trước thao tác có thể ngăn phần gốc chạy; sau khi trả về có thể đổi thành công thành thất bại; trên nhánh lỗi hoặc lúc dọn dẹp có thể che ngoại lệ gốc.
+**Advice can change the observable outcome of a call by throwing exceptions, even when the original business code throws none.** Where it arises determines impact: before the operation can prevent the original body from running; after returning can turn success into failure; on the error branch or during cleanup can mask the original exception.
 
-Muốn dùng AOP an toàn cần **xác định đúng ranh giới**, **giữ nguyên nhân gốc khi phù hợp**, **phân loại lỗi theo nguồn**, **kiểm soát retry và side effect**, và **kiểm thử toàn bộ chuỗi advice**, không chỉ kiểm thử riêng từng phương thức. Đó là khác biệt giữa một aspect chỉ tiện lợi trên sơ đồ và một aspect đáng tin cậy khi chạy trong hệ thống thực.
+Using AOP safely requires **defining clear boundaries**, **preserving root causes where appropriate**, **classifying errors by source**, **controlling retries and side effects**, and **testing the entire advice chain**, not just testing each method in isolation. That is the difference between an aspect that merely looks convenient on a diagram and an aspect reliable in a real production system.
 
-### Tài liệu tham khảo để đối chiếu ngữ nghĩa của một công cụ AOP
+### References for verifying a specific AOP tool's semantics
 
 - [AspectJ Programming Guide — Advice](https://eclipse.dev/aspectj/doc/released/progguide/semantics-advice.html)
 - [AspectJ Programming Guide — The AspectJ Language](https://eclipse.dev/aspectj/doc/latest/progguide/language.html)
 
-Các liên kết trên giúp tra cứu định nghĩa và giới hạn của một công cụ cụ thể. Những sơ đồ và ví dụ Java thuần trong bài dùng để giải thích **nguyên lý AOP tổng quát**, không ngụ ý mọi engine AOP có cùng API hay thứ tự chạy.
+The links above help look up definitions and limits of a concrete tool. The diagrams and plain Java examples in this article explain **general AOP principles**, without implying every AOP engine shares the same API or execution order.

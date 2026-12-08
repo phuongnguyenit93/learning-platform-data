@@ -1,72 +1,72 @@
-# Hợp, giao, hiệu và đếm phần tử bằng phép toán bit
+# Union, Intersection, Difference, and Element Counting Using Bit Operations
 
-Giả sử một hệ thống phải liên tục hỏi: “Hai nhóm người dùng có bao nhiêu thành viên chung?”, “Những quyền nào đã được cấp cho vai trò A nhưng chưa có ở vai trò B?”, hoặc “Đỉnh `u` và `v` trong đồ thị có bao nhiêu hàng xóm chung?”. Nếu các phần tử thuộc một miền hữu hạn và có thể đánh số, ta có thể biểu diễn mỗi tập hợp bằng **một dãy bit** rồi thực hiện những phép toán tập hợp bằng các phép toán bit rất ngắn gọn.
+Suppose a system repeatedly asks: "How many common members do two user groups share?", "Which permissions are granted to role A but not role B?", or "How many common neighbors do vertices `u` and `v` share in a graph?". When elements come from a finite, indexable universe, we can represent each set as a **bit sequence** and perform set operations using concise bitwise operations.
 
-Bài học thuộc chương **Chuỗi và dãy bit** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần nghiên cứu mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; cách duy trì bất biến, thực hiện thao tác và phân tích độ phức tạp thời gian, bộ nhớ để chọn biểu diễn phù hợp. Ở đây, mục tiêu là hiểu cả **ý nghĩa toán học** lẫn **chi phí thực thi** của các phép hợp, giao, hiệu và đếm phần tử trên biểu diễn bit.
+This lesson belongs to the **Strings and Bit Sequences** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module studies arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; how to maintain invariants, execute operations, and analyze time and memory complexity to select suitable representations. Here, the goal is to understand both the **mathematical meaning** and the **execution cost** of union, intersection, difference, and element counting over bit representations.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Biểu diễn một tập con của miền hữu hạn bằng **bitset/bitmask** với ánh xạ phần tử–vị trí bit nhất quán.
-- Tính **hợp** bằng OR, **giao** bằng AND, **hiệu** bằng AND kết hợp NOT và **hiệu đối xứng** bằng XOR.
-- Đếm số phần tử bằng **population count** (`popcount`); kiểm tra thành viên, quan hệ tập con và hai tập rời nhau.
-- Xử lý đúng phép bù trong **miền hữu hạn**, đặc biệt khi dùng số nguyên không giới hạn độ rộng như Python `int`.
-- Viết và hiểu ví dụ Python, C++ `std::bitset`; phân tích số từ máy cần dùng khi tập lớn hơn một từ.
-- So sánh bitset với tập hợp băm/danh sách phần tử theo kích thước miền, mật độ và tần suất thao tác.
+- Represent a subset of a finite universe with a **bitset/bitmask** using a consistent element-to-bit-position mapping.
+- Compute **union** with OR, **intersection** with AND, **difference** with AND combined with NOT, and **symmetric difference** with XOR.
+- Count elements using **population count** (`popcount`); test membership, subset relationships, and disjointness.
+- Handle complement properly within a **finite universe**, especially with arbitrary-width integers like Python `int`.
+- Write and read Python and C++ `std::bitset` examples, and analyze machine-word counts when sets span multiple words.
+- Compare bitsets against hash sets or element lists by domain size, density, and operation frequency.
 
-## 1. Từ tập hợp toán học đến dãy bit
+## 1. From Mathematical Sets to Bit Sequences
 
-### 1.1. Miền phần tử và phép ánh xạ
+### 1.1. Element Universe and Mapping
 
-Giả sử **miền chung** (*universe*) là:
+Suppose the **universe** is:
 
 \[
 U=\{0,1,2,3,4,5,6,7\}.
 \]
 
-Một tập hợp `A ⊆ U` được biểu diễn bởi dãy 8 bit \(b_7b_6\ldots b_1b_0\). Ta thống nhất:
+A set `A ⊆ U` is represented by an 8-bit sequence \(b_7b_6\ldots b_1b_0\). We adopt:
 
 \[
 b_i=\begin{cases}
-1 & \text{khi }i\in A,\\
-0 & \text{khi }i\notin A.
+1 & \text{if }i\in A,\\
+0 & \text{if }i\notin A.
 \end{cases}
 \]
 
-**Bit ở vị trí `i` quyết định phần tử `i` có thuộc tập hay không.** Trong cách viết nhị phân thông thường, bit `0` (bit thấp nhất, `LSB`) nằm bên **phải** và bit `7` nằm bên trái. Vì thế chuỗi nhị phân hiển thị từ trái sang phải không cùng chiều với thứ tự chỉ số tăng.
+**Bit `i` determines whether element `i` belongs to the set.** In standard binary notation, bit `0` (least significant bit, `LSB`) sits on the **right** and bit `7` sits on the left. Thus binary display reads right-to-left relative to increasing indices.
 
-Nếu phần tử thực tế là tên hoặc mã, cần ánh xạ cố định `id(element) -> i`. Ví dụ: `"đọc" -> 0`, `"ghi" -> 1`, `"xóa" -> 2`. Hai bitset chỉ có thể thao tác cùng nhau khi **cùng miền và cùng quy tắc gán chỉ số**. Không thể OR trực tiếp hai dãy bit mà một bên gán bit `2` cho “xóa”, bên kia gán bit `2` cho “quản trị”.
+When actual elements are names or codes, define a fixed mapping `id(element) -> i`, e.g., `"read" -> 0`, `"write" -> 1`, `"delete" -> 2`. Two bitsets can only be combined when they share **the same universe and index-assignment rule**. You cannot directly OR two bit sequences if one assigns bit `2` to "delete" while the other assigns bit `2` to "admin".
 
-### 1.2. Đặt một bit là thêm phần tử vào tập
+### 1.2. Setting a Bit Adds an Element to the Set
 
-Với một mặt nạ số nguyên `mask`, bit thứ `i` có giá trị `2^i`. Ta có:
+In an integer `mask`, bit `i` has value `2^i`. We have:
 
 \[
 \operatorname{mask}(A)=\sum_{i\in A}2^i.
 \]
 
-Ví dụ `A = \{0,2,3,6\}`:
+Example `A = \{0,2,3,6\}`:
 
 ```text
-Thứ tự bit:   7 6 5 4 3 2 1 0
-A có phần tử: 0 1 0 0 1 1 0 1
+Bit position: 7 6 5 4 3 2 1 0
+A membership: 0 1 0 0 1 1 0 1
 
 A = 0b01001101 = 64 + 8 + 4 + 1 = 77 = 0x4D
 ```
 
-Với `B = \{1,2,6,7\}`:
+With `B = \{1,2,6,7\}`:
 
 ```text
-Thứ tự bit:   7 6 5 4 3 2 1 0
-B có phần tử: 1 1 0 0 0 1 1 0
+Bit position: 7 6 5 4 3 2 1 0
+B membership: 1 1 0 0 0 1 1 0
 
 B = 0b11000110 = 128 + 64 + 4 + 2 = 198 = 0xC6
 ```
 
-Với biểu diễn này, một tập hợp hữu hạn trở thành một **vector các giá trị 0/1**. Cập nhật hoặc truy vấn tập hợp tương ứng với thao tác trên những vị trí bit cụ thể.
+Under this representation, a finite set becomes a **vector of 0/1 values**. Updating or querying the set maps to operations on specific bit positions.
 
-## 2. Bốn phép toán bit cơ bản
+## 2. Four Fundamental Bit Operations
 
-Đối với hai bit `a` và `b`, các phép toán cho kết quả theo bảng chân trị sau:
+For two bits `a` and `b`, operations produce results according to the truth table below:
 
 | `a` | `b` | `a AND b` | `a OR b` | `a XOR b` |
 | ---: | ---: | ---: | ---: | ---: |
@@ -75,67 +75,67 @@ Với biểu diễn này, một tập hợp hữu hạn trở thành một **vec
 | 1 | 0 | 0 | 1 | 1 |
 | 1 | 1 | 1 | 1 | 0 |
 
-- **AND** (`&`): bit kết quả là 1 khi **cả hai** bit đầu vào đều bằng 1.
-- **OR** (`|`): bit kết quả là 1 khi **ít nhất một** bit đầu vào bằng 1.
-- **XOR** (`^`): bit kết quả là 1 khi **chính xác một** bit đầu vào bằng 1.
-- **NOT** (`~`): đảo từng bit 0 thành 1 và 1 thành 0; phải xác định **độ rộng miền bit hợp lệ** trước khi diễn giải thành phép bù tập hợp.
+- **AND** (`&`): result bit is 1 when **both** input bits are 1.
+- **OR** (`|`): result bit is 1 when **at least one** input bit is 1.
+- **XOR** (`^`): result bit is 1 when **exactly one** input bit is 1.
+- **NOT** (`~`): flips every 0 to 1 and 1 to 0; you must bound **the valid bit-domain width** before interpreting it as set complement.
 
-Các phép trên áp dụng **đồng thời, độc lập theo từng vị trí** đối với hai chuỗi bit cùng độ dài. Vì thế chúng mô tả rất tự nhiên các phép toán tập hợp.
+These operations apply **simultaneously and independently per bit position** across two bit sequences of equal width, making them a natural fit for set operations.
 
-### 2.1. Hợp: bitwise OR
+### 2.1. Union: Bitwise OR
 
-Hợp của hai tập chứa mọi phần tử thuộc ít nhất một tập:
+The union of two sets contains every element in at least one set:
 
 \[
 A\cup B=\{x\in U\mid x\in A\;\lor\;x\in B\}.
 \]
 
-Biểu diễn bitset: `mask(A ∪ B) = a | b`. Tại vị trí `i`, bit OR là 1 đúng khi phần tử `i` thuộc `A` hoặc `B`.
+Bitset expression: `mask(A ∪ B) = a | b`. At position `i`, the OR bit is 1 exactly when `i` is in `A` or `B`.
 
-### 2.2. Giao: bitwise AND
+### 2.2. Intersection: Bitwise AND
 
-Giao chứa các phần tử nằm trong cả hai tập:
+The intersection contains elements present in both sets:
 
 \[
 A\cap B=\{x\in U\mid x\in A\;\land\;x\in B\}.
 \]
 
-Biểu diễn bitset: `mask(A ∩ B) = a & b`. Bit AND là 1 đúng khi cả hai tập đều chứa phần tử tương ứng.
+Bitset expression: `mask(A ∩ B) = a & b`. The AND bit is 1 exactly when both sets contain the element.
 
-### 2.3. Hiệu: AND với NOT
+### 2.3. Difference: AND with NOT
 
-Hiệu `A ∖ B` chứa những phần tử thuộc `A` nhưng **không** thuộc `B`:
+The difference `A ∖ B` contains elements in `A` that are **not** in `B`:
 
 \[
 A\setminus B=\{x\in U\mid x\in A\;\land\;x\notin B\}.
 \]
 
-Biểu diễn: `mask(A ∖ B) = a & ~b`. Phải đọc biểu thức từ trái sang phải về ý nghĩa: giữ các bit 1 của `a` tại những nơi `b` có bit 0.
+Expression: `mask(A ∖ B) = a & ~b`. Read the intent left-to-right: keep the 1 bits of `a` at positions where `b` has 0 bits.
 
-**Hiệu không giao hoán:** `A ∖ B` thường khác `B ∖ A`. Tính hiệu bằng `a ^ b` là sai, bởi XOR còn giữ cả những phần tử chỉ thuộc `B`.
+**Difference is not commutative:** `A ∖ B` generally differs from `B ∖ A`. Computing difference via `a ^ b` is wrong because XOR also retains elements belonging only to `B`.
 
-### 2.4. Hiệu đối xứng: XOR
+### 2.4. Symmetric Difference: XOR
 
-Hiệu đối xứng gồm các phần tử thuộc đúng một trong hai tập:
+Symmetric difference contains elements belonging to exactly one of the two sets:
 
 \[
 A\triangle B=(A\setminus B)\cup(B\setminus A).
 \]
 
-Biểu diễn: `mask(A △ B) = a ^ b`. Khi một phần tử xuất hiện trong cả hai tập, XOR trả 0 và loại nó ra.
+Expression: `mask(A △ B) = a ^ b`. Whenever an element appears in both sets, XOR produces 0 and excludes it.
 
-**Phép bù** `U ∖ A` dùng `~a` với **giới hạn đúng `|U|` bit**. Đây là phép toán khác với hiệu có vế trái cụ thể `A ∖ B`; phần giới hạn độ rộng sẽ được làm rõ ở mục 4.
+**Complement** `U ∖ A` uses `~a` **constrained to exact `|U|` bits**. This differs from relative difference `A ∖ B`; domain-width bounding is detailed in section 4.
 
-## 3. Ví dụ tính tay: hợp, giao, hiệu và hiệu đối xứng
+## 3. Worked Hand Example: Union, Intersection, Difference, and Symmetric Difference
 
-Đặt:
+Let:
 
 ```text
 U = {0, 1, 2, 3, 4, 5, 6, 7}
 A = {0, 2, 3, 6}
 B = {1, 2, 6, 7}
 
-Vị trí bit:  7 6 5 4 3 2 1 0
+Bit pos:    7 6 5 4 3 2 1 0
 A:          0 1 0 0 1 1 0 1  = 0b01001101 = 0x4D
 B:          1 1 0 0 0 1 1 0  = 0b11000110 = 0xC6
 -----------------------------------------------------
@@ -146,9 +146,9 @@ B AND ~A:   1 0 0 0 0 0 1 0  = 0b10000010 = 0x82
 A XOR B:    1 0 0 0 1 0 1 1  = 0b10001011 = 0x8B
 ```
 
-Kết quả theo tập phần tử:
+Resulting sets:
 
-| Phép tập hợp | Biểu thức bit | Phần tử kết quả | Số phần tử |
+| Set operation | Bit expression | Resulting elements | Element count |
 | --- | --- | --- | ---: |
 | `A ∪ B` | `a OR b` | `{0,1,2,3,6,7}` | 6 |
 | `A ∩ B` | `a AND b` | `{2,6}` | 2 |
@@ -156,79 +156,79 @@ Kết quả theo tập phần tử:
 | `B ∖ A` | `b AND (NOT a)` | `{1,7}` | 2 |
 | `A △ B` | `a XOR b` | `{0,1,3,7}` | 4 |
 
-Nếu một chương trình trả `A ∖ B = {1,7}`, nó đã đảo nhầm thứ tự toán hạng. Nếu kết quả hợp chứa phần tử `4` hoặc `5`, có lỗi ánh xạ bit, thao tác hoặc đọc chiều bit.
+If a program outputs `A ∖ B = {1,7}`, it reversed the operands. If the union includes `4` or `5`, there is a bit-mapping, operator, or bit-direction bug.
 
-Một cách tự kiểm tra nhanh:
+Quick sanity check:
 
 \[
 |A\cup B|=|A|+|B|-|A\cap B|=4+4-2=6.
 \]
 
-Đây là nguyên lý bao hàm–loại trừ cho hai tập; ta sẽ dùng lại khi đếm số bit 1.
+This is the inclusion-exclusion principle for two sets; we will use it again when counting `1` bits.
 
-## 4. Phép NOT và miền hữu hạn: tránh bit “thừa”
+## 4. NOT and Finite Domains: Avoiding "Excess" Bits
 
-Bitset không chỉ là một số nguyên: đó là một **số nguyên kèm ngữ nghĩa miền**. Nếu `U=\{0,\ldots,m-1\}`, chỉ **`m` bit thấp nhất** tương ứng với các phần tử hợp lệ.
+A bitset is not merely an integer: it is an **integer paired with domain semantics**. If `U=\{0,\ldots,m-1\}`, only the **lowest `m` bits** correspond to valid elements.
 
-Đặt mặt nạ phủ miền:
+Define the domain mask:
 
 \[
 \mathrm{FULL}=(1\ll m)-1.
 \]
 
-Ở đây `1 << m` nghĩa là dịch bit 1 sang trái `m` vị trí, tạo giá trị `2^m`. Khi đó:
+Here `1 << m` shifts bit 1 left by `m` places, giving `2^m`. Then:
 
-- Phần bù trong miền: `complement = (~a) & FULL`.
-- Hiệu: `difference = a & (~b)`. Khi `a` chỉ có bit hợp lệ, kết quả vẫn không thể có bit ngoài miền; có thể viết `a & ((~b) & FULL)` để làm rõ ý nghĩa.
-- Bất biến biểu diễn: `mask & ~FULL == 0`, tức không có bit 1 ngoài miền. Với `mask` không âm, có thể kiểm tra đơn giản `mask < 1 << m`.
+- Domain complement: `complement = (~a) & FULL`.
+- Difference: `difference = a & (~b)`. When `a` holds only valid bits, the result cannot acquire out-of-domain bits; you may write `a & ((~b) & FULL)` for clarity.
+- Representation invariant: `mask & ~FULL == 0`, meaning no `1` bit lies outside the domain. For non-negative `mask`, this is simply `mask < 1 << m`.
 
-### 4.1. Vì sao Python `~x` có thể là số âm?
+### 4.1. Why Can Python `~x` Be Negative?
 
-Python `int` có độ dài tùy ý và phép bitwise NOT được định nghĩa theo biểu diễn bù hai với vô hạn bit dấu về mặt ngữ nghĩa số học:
+Python `int` has arbitrary width, and bitwise NOT is defined semantically in two's complement with infinite sign bits:
 
 ```python
 width = 8
 full = (1 << width) - 1      # 0b11111111 = 255
 a = 0b01001101              # 77
 
-assert ~a == -78             # Không phải số nguyên dương 8 bit!
+assert ~a == -78             # Not an 8-bit unsigned integer!
 assert ((~a) & full) == 0b10110010
 ```
 
-Tập bù của `A=\{0,2,3,6\}` trong `U=\{0,...,7\}` là `\{1,4,5,7\}`, tương ứng `0b10110010`. Nếu viết `~a` mà không giới hạn miền rồi diễn giải trực tiếp như tập hữu hạn, kết quả sẽ sai ý nghĩa.
+The complement of `A=\{0,2,3,6\}` in `U=\{0,...,7\}` is `\{1,4,5,7\}`, or `0b10110010`. Taking `~a` without masking to the domain and interpreting it directly as a finite set produces an invalid result.
 
-Đối với phép hiệu `a & ~b`, các bit 1 của `a` tự giới hạn miền khi `a` hợp lệ và không âm. Nhưng **phép bù riêng lẻ** hoặc biểu thức dẫn đến dùng `~b` như một tập thường phải cắt bằng `FULL`.
+In `a & ~b`, the `1` bits of `a` automatically bound the result when `a` is valid and non-negative. However, **standalone complement** or expressions treating `~b` as a set must mask with `FULL`.
 
-### 4.2. Khi miền không chia hết độ rộng từ
+### 4.2. When Domain Size Is Not Divisible by Word Width
 
-Nếu lưu bitset dài `m=10` bit bằng các từ 8 bit, cần hai từ:
+If an `m=10`-bit bitset uses 8-bit words, two words are needed:
 
 ```text
-Word 0: bit  0..7  -> 8 bit đều hợp lệ
-Word 1: bit  8..9  -> chỉ 2 bit thấp hợp lệ
-                       6 bit còn lại là padding
+Word 0: bits 0..7  -> all 8 bits valid
+Word 1: bits 8..9  -> only 2 low bits valid
+                      remaining 6 bits are padding
 ```
 
-Với từ cuối, phải che bit đệm khi lấy bù, nạp dữ liệu hoặc cần bảo đảm bất biến:
+For the final word, mask off padding bits on complement, raw load, or to enforce the invariant:
 
 ```text
 last_word_mask = (1 << (m % word_bits)) - 1
-Khi m % word_bits == 0: từ cuối được dùng hết, không áp mặt nạ 0.
+When m % word_bits == 0: the final word is fully used; do not apply a 0 mask.
 ```
 
-Ở C/C++, biểu thức dịch bằng đúng hoặc hơn độ rộng kiểu nguyên thủy, ví dụ `1ULL << 64` với `unsigned long long` 64 bit, là **không hợp lệ** theo quy tắc phép dịch của ngôn ngữ. Phải xử lý riêng trường hợp đủ độ rộng hoặc dùng mặt nạ toàn bit 1 thích hợp.
+In C/C++, shifting by a count equal to or exceeding primitive type width—e.g., `1ULL << 64` for 64-bit `unsigned long long`—is **undefined behavior** under language shift rules. Handle the exact-multiple case separately or use an all-ones mask.
 
-## 5. Đếm phần tử: `popcount`
+## 5. Counting Elements: `popcount`
 
-Một bitset có đúng một bit 1 cho mỗi phần tử hiện diện. Do đó **số phần tử trong tập** là số bit 1:
+A bitset has one `1` bit per present element. Hence **set cardinality** is the count of `1` bits:
 
 \[
 |A|=\operatorname{popcount}(a).
 \]
 
-Tên gọi thường gặp là `popcount`, `population count` hoặc `Hamming weight`. Phần cứng và thư viện hiện đại thường có hỗ trợ tính số bit 1 hiệu quả; tên API cụ thể khác nhau theo ngôn ngữ.
+Common names are `popcount`, `population count`, or `Hamming weight`. Modern hardware and libraries typically support fast `1`-bit counting; exact API names vary by language.
 
-Với ví dụ trước:
+From the earlier example:
 
 ```text
 A       = 01001101    popcount(A)       = 4
@@ -238,7 +238,7 @@ A OR B  = 11001111    popcount(A OR B)  = 6
 A XOR B = 10001011    popcount(A XOR B) = 4
 ```
 
-Suy ra các công thức hữu ích:
+This yields useful formulas:
 
 \[
 \begin{aligned}
@@ -249,7 +249,7 @@ Suy ra các công thức hữu ích:
 \end{aligned}
 \]
 
-Hai phép kiểm tra tính nhất quán thường dùng:
+Two common consistency checks:
 
 \[
 |A\cup B|=|A|+|B|-|A\cap B|,
@@ -259,11 +259,11 @@ Hai phép kiểm tra tính nhất quán thường dùng:
 |A\triangle B|=|A|+|B|-2|A\cap B|.
 \]
 
-Đây là các đẳng thức trên **tập hợp**, đúng độc lập với cách lưu trữ. Khi code bitset sai ở một trong các biểu thức, các đẳng thức có thể giúp phát hiện vấn đề.
+These are **set identities**, holding regardless of storage format. If bitset code has a bug in one expression, these identities help expose it.
 
-### 5.1. Đếm bit 1 trong Python và C++
+### 5.1. Counting `1` Bits in Python and C++
 
-Python từ phiên bản 3.10 có `int.bit_count()`:
+Python 3.10+ provides `int.bit_count()`:
 
 ```python
 a = 0b01001101
@@ -276,32 +276,32 @@ assert (a & ~b).bit_count() == 2
 assert (a ^ b).bit_count() == 4
 ```
 
-C++20 cung cấp `std::popcount` trong `<bit>` dành cho các kiểu nguyên không dấu được hỗ trợ; `std::bitset<N>` có phương thức `count()`. Việc tính `popcount` trên một từ máy thường được coi là `O(1)` **nếu mô hình tính toán có phép toán nguyên thủy tương ứng**; nếu không, phải tính chi phí triển khai đếm bit.
+C++20 provides `std::popcount` in `<bit>` for supported unsigned integer types; `std::bitset<N>` provides `.count()`. Word-level `popcount` is typically treated as `O(1)` **when the computation model includes a constant-time primitive**; otherwise include the bit-counting loop cost.
 
-Không nên suy “`bit_count` luôn `O(1)`” cho số nguyên Python có hàng triệu bit: số lượng từ máy phải đọc cũng tăng theo độ dài biểu diễn.
+Do not assume "`bit_count` is always `O(1)`" for Python integers spanning millions of bits: the number of machine words read grows with representation length.
 
-## 6. Code Python: bộ thao tác tập hợp bằng bitmask
+## 6. Python Code: Set Operations via Bitmasks
 
-Ví dụ dưới đây đóng gói các phép cơ bản để tránh nhầm ánh xạ và chiều hiệu. Các phần tử là chỉ số nguyên trong miền `0..width-1`:
+The example below wraps basic operations to avoid mapping and difference-order bugs. Elements are integer indices in `0..width-1`:
 
 ```python
 def encode(elements: set[int], width: int) -> int:
-    """Biến tập chỉ số thành mặt nạ bit width bit."""
+    """Convert an index set into a width-bit bitmask."""
     if width < 0:
-        raise ValueError("width phải không âm")
+        raise ValueError("width must be non-negative")
 
     mask = 0
     for i in elements:
         if not 0 <= i < width:
-            raise ValueError(f"phần tử {i} ngoài miền 0..{width-1}")
+            raise ValueError(f"element {i} outside 0..{width-1}")
         mask |= 1 << i
     return mask
 
 
 def decode(mask: int, width: int) -> set[int]:
-    """Đọc các bit 1 thành tập chỉ số trong miền."""
+    """Read set bits into a set of in-domain indices."""
     if width < 0 or not 0 <= mask < (1 << width):
-        raise ValueError("mặt nạ hoặc chiều rộng không hợp lệ")
+        raise ValueError("invalid mask or width")
     return {i for i in range(width) if mask & (1 << i)}
 
 
@@ -310,12 +310,12 @@ full = (1 << width) - 1
 a = encode({0, 2, 3, 6}, width)  # 0x4D
 b = encode({1, 2, 6, 7}, width)  # 0xC6
 
-union = a | b                    # Hợp
-intersection = a & b             # Giao
-difference_ab = a & ~b           # Hiệu A trừ B
-difference_ba = b & ~a           # Hiệu B trừ A
-symmetric_difference = a ^ b     # Hiệu đối xứng
-complement_a = (~a) & full        # Phần bù của A trong U
+union = a | b                    # Union
+intersection = a & b             # Intersection
+difference_ab = a & ~b           # Difference A minus B
+difference_ba = b & ~a           # Difference B minus A
+symmetric_difference = a ^ b     # Symmetric difference
+complement_a = (~a) & full        # Complement of A in U
 
 assert decode(union, width) == {0, 1, 2, 3, 6, 7}
 assert decode(intersection, width) == {2, 6}
@@ -331,23 +331,23 @@ assert union.bit_count() == (
 )
 ```
 
-Ở đây `set[int]` của Python chỉ phục vụ chuyển đổi và minh họa; các kết quả `union`, `intersection` và `difference_ab` thực chất là **số nguyên dùng làm bitset**. Trên tập nguyên trong một miền cố định, các phép toán bit có thể xử lý nhiều phần tử cùng lúc theo từ máy.
+Here Python `set[int]` serves only for conversion and illustration; `union`, `intersection`, and `difference_ab` are actually **integers used as bitsets**. Over integer sets in a fixed universe, bitwise ops process many elements at once in machine words.
 
-### 6.1. Kiểm tra, thêm, xóa và đảo trạng thái một phần tử
+### 6.1. Testing, Adding, Removing, and Toggling a Single Element
 
-Giả sử `i` là vị trí hợp lệ (`0 <= i < width`):
+Assuming valid position `i` (`0 <= i < width`):
 
-| Nhu cầu | Công thức | Ý nghĩa |
+| Need | Formula | Meaning |
 | --- | --- | --- |
-| Kiểm tra `i ∈ A` | `bool(a & (1 << i))` | Kiểm tra bit `i` |
-| Thêm `i` vào `A` | `a \|= 1 << i` | Đặt bit `i` thành 1 |
-| Loại `i` khỏi `A` | `a &= ~(1 << i)` | Đặt bit `i` thành 0 |
-| Đảo trạng thái `i` | `a ^= 1 << i` | Đảo bit `i` từ 0↔1 |
-| Kiểm tra rỗng | `a == 0` | Không có bit 1 |
-| Kiểm tra `A ⊆ B` | `(a & ~b) == 0` | Không có phần tử thuộc `A` mà vắng ở `B` |
-| Kiểm tra rời nhau | `(a & b) == 0` | Không có phần tử chung |
+| Check `i ∈ A` | `bool(a & (1 << i))` | Test bit `i` |
+| Add `i` to `A` | `a \|= 1 << i` | Set bit `i` to 1 |
+| Remove `i` from `A` | `a &= ~(1 << i)` | Set bit `i` to 0 |
+| Flip state of `i` | `a ^= 1 << i` | Toggle bit `i` between 0 and 1 |
+| Test empty | `a == 0` | No `1` bits |
+| Test `A ⊆ B` | `(a & ~b) == 0` | No element in `A` is absent from `B` |
+| Test disjoint | `(a & b) == 0` | No common elements |
 
-Ví dụ cập nhật tập quyền:
+Permission-set update example:
 
 ```python
 READ, WRITE, DELETE, ADMIN = 0, 1, 2, 3
@@ -356,37 +356,37 @@ permissions = 0
 permissions |= 1 << READ
 permissions |= 1 << WRITE
 assert permissions == 0b0011
-assert permissions & (1 << READ)  # Có quyền đọc
+assert permissions & (1 << READ)  # Has read permission
 assert not (permissions & (1 << DELETE))
 
-permissions &= ~(1 << WRITE)      # Thu hồi quyền ghi
+permissions &= ~(1 << WRITE)      # Revoke write permission
 assert permissions == 0b0001
 
-permissions ^= 1 << DELETE        # Bật quyền xóa
+permissions ^= 1 << DELETE        # Toggle delete permission on
 assert permissions == 0b0101
 ```
 
-**Lưu ý:** thao tác XOR là “đảo trạng thái”, không tương đương “thêm” nếu bit đang là 1; gọi XOR hai lần sẽ trả về trạng thái ban đầu. Để bảo đảm phép thêm có tính lặp lại mà không đổi kết quả, dùng OR.
+**Note:** XOR is "toggle", not equivalent to "add" when the bit is already 1; calling XOR twice restores the old state. For idempotent addition, use OR.
 
-### 6.2. Tính chất đại số giúp tự kiểm tra
+### 6.2. Algebraic Identities for Self-Testing
 
-Với các bitset cùng miền hợp lệ:
+For valid bitsets over the same domain:
 
 ```text
-A | B == B | A                     (hợp giao hoán)
-A & B == B & A                     (giao giao hoán)
-A | A == A                         (hợp lũy đẳng)
-A & A == A                         (giao lũy đẳng)
-A & (B | C) == (A & B) | (A & C)   (phân phối)
-(A & ~B) & B == 0                  (hiệu không giao với B)
-(A ^ B) == ((A | B) & ~(A & B))    (hiệu đối xứng)
+A | B == B | A                     (union commutativity)
+A & B == B & A                     (intersection commutativity)
+A | A == A                         (union idempotence)
+A & A == A                         (intersection idempotence)
+A & (B | C) == (A & B) | (A & C)   (distributivity)
+(A & ~B) & B == 0                  (difference disjoint from B)
+(A ^ B) == ((A | B) & ~(A & B))    (symmetric difference)
 ```
 
-Trong các biểu thức này, `A`, `B`, `C` biểu diễn **giá trị bitmask**, không phải biến Python kiểu `set`. Các đẳng thức giúp viết kiểm thử thuộc tính (*property-based testing*) khi thiết kế một cấu trúc bitset.
+Here `A`, `B`, `C` denote **bitmask values**, not Python `set` variables. These identities help write *property-based tests* when building a bitset structure.
 
-## 7. C++: `std::bitset` và số nguyên không dấu
+## 7. C++: `std::bitset` and Unsigned Integers
 
-Khi kích thước miền `N` đã biết tại thời điểm biên dịch, `std::bitset<N>` trong C++ cung cấp cách biểu diễn dãy bit có độ rộng cố định, cùng các toán tử bit và `count()`.
+When universe size `N` is known at compile time, C++ `std::bitset<N>` provides a fixed-width bit sequence along with bitwise operators and `count()`.
 
 ```cpp
 #include <bitset>
@@ -401,7 +401,7 @@ int main() {
     auto inter = a & b;
     auto diff  = a & ~b;
     auto sym   = a ^ b;
-    auto comp  = ~a;  // Tự động giới hạn trong 8 bit của bitset.
+    auto comp  = ~a;  // Automatically bounded to the 8 bits of the bitset.
 
     assert(uni.to_string()   == "11001111");
     assert(inter.to_string() == "01000100");
@@ -412,33 +412,33 @@ int main() {
     assert(uni.count() == 6);
     assert(inter.count() == 2);
 
-    a.set(5);               // Thêm phần tử 5.
+    a.set(5);               // Add element 5.
     assert(a.test(5));
-    a.reset(5);             // Xóa phần tử 5.
+    a.reset(5);             // Remove element 5.
     assert(!a.test(5));
-    a.flip(5);              // Đảo bit 5.
+    a.flip(5);              // Flip bit 5.
     assert(a.test(5));
 }
 ```
 
-Lợi ích của `std::bitset<8>` là `~a` **chỉ đảo 8 bit** đúng theo miền, nên không cần mặt nạ thủ công như với Python `int`. Tuy nhiên kích thước `N` phải là hằng số tại lúc biên dịch; khi miền thay đổi ở thời gian chạy, cần biểu diễn động, chẳng hạn mảng các từ `uint64_t` hoặc một thư viện dynamic bitset.
+A benefit of `std::bitset<8>` is that `~a` **flips only the 8 bits** of the domain, needing no manual mask unlike Python `int`. However, size `N` must be a compile-time constant; when the domain varies at runtime, use a dynamic representation such as a `uint64_t` word array or dynamic bitset library.
 
-Khi dùng số nguyên không dấu có độ rộng cố định trong C++, cần tránh:
+When using fixed-width unsigned integers in C++, avoid:
 
-- Dịch trái hoặc phải một lượng âm, hoặc lượng **lớn hơn hay bằng độ rộng kiểu**.
-- Suy rằng phép bù `~x` luôn chỉ có `N` bit nếu `N` nhỏ hơn độ rộng kiểu; phải giới hạn bằng mặt nạ miền khi cần.
-- Dịch bit trên kiểu có dấu khi kết quả vượt phạm vi theo cách gây hành vi không xác định hoặc khác mong muốn; dùng kiểu không dấu cho bitmask số nguyên.
-- Đọc ra ý nghĩa bit theo thứ tự byte trong bộ nhớ: `bitset.to_string()` hiển thị **bit cao ở bên trái**, còn vị trí phần tử `0` là bit thấp nhất.
+- Shifting left or right by a negative count or a count **greater than or equal to type width**.
+- Assuming `~x` has only `N` bits when `N` is smaller than type width; apply a domain mask whenever needed.
+- Shifting signed types where results overflow into undefined or unintended behavior; use unsigned types for integer bitmasks.
+- Reading memory byte layout as bit meaning: `bitset.to_string()` prints **high bits on the left**, while element `0` is the least significant bit.
 
-## 8. Bitset dài nhiều từ máy và độ phức tạp
+## 8. Multi-Word Bitsets and Complexity
 
-Với miền có `m` phần tử, một từ máy có `w` bit chỉ giữ được tối đa `w` cờ thành viên. Nếu `m > w`, ta cần:
+With a domain of `m` elements, one `w`-bit word holds at most `w` membership flags. If `m > w`, we need:
 
 \[
 W=\left\lceil \frac{m}{w}\right\rceil
 \]
 
-từ máy. Phần tử có chỉ số `i` nằm ở:
+machine words. Element `i` resides at:
 
 ```text
 word_index = i // w
@@ -446,7 +446,7 @@ bit_offset = i % w
 bit        = 1 << bit_offset
 ```
 
-Khi hai bitset dùng cùng miền, ta thực hiện phép toán trên từng từ:
+When two bitsets share the same domain, execute operations word by word:
 
 ```text
 for j in 0 .. W-1:
@@ -456,24 +456,24 @@ for j in 0 .. W-1:
     xor[j]          = a[j] ^ b[j]
 ```
 
-Với phép **bù**, phải che bit đệm của từ cuối nếu `m` không chia hết `w`. Phải duy trì bất biến các bit đệm bằng 0, kể cả sau đọc dữ liệu thô từ bộ nhớ hoặc tệp.
+For **complement**, mask off padding bits in the final word whenever `m` is not divisible by `w`. Maintain the zero-padding invariant even after loading raw data from memory or disk.
 
-### 8.1. Thời gian và bộ nhớ theo `m`, `w`
+### 8.1. Time and Space in Terms of `m` and `w`
 
-Giả sử RAM/word-RAM cho phép `AND`, `OR`, `XOR`, `NOT` và truy cập một từ trong `O(1)`. Đối với hai bitset dài `m` bit:
+Assume a RAM/word-RAM model executing `AND`, `OR`, `XOR`, `NOT`, and word access in `O(1)`. For two `m`-bit bitsets:
 
-| Thao tác | Số phép trên từ | Thời gian | Bộ nhớ phụ |
+| Operation | Word operations | Time | Extra space |
 | --- | ---: | --- | --- |
-| Kiểm tra/thêm/xóa một phần tử | `O(1)` | `O(1)` | `O(1)` |
-| Hợp/giao/hiệu/hiệu đối xứng của cả tập | `Θ(W)` | `Θ(⌈m/w⌉)` | `O(W)` nếu tạo kết quả mới; `O(1)` nếu cập nhật tại chỗ |
-| Kiểm tra hai tập rời nhau | Tối đa `W` từ | `O(W)` xấu nhất; có thể dừng sớm | `O(1)` |
-| Kiểm tra tập con | Tối đa `W` từ | `O(W)` xấu nhất; có thể dừng sớm | `O(1)` |
-| Đếm tất cả phần tử | `W` từ cần quét | `O(W)` khi `popcount` một từ là `O(1)` | `O(1)` ngoài bộ đếm |
-| Lưu một bitset | `W` từ | — | `Θ(W)` từ, tương ứng `Θ(Ww)` bit ở mức bộ nhớ từ; số bit có ý nghĩa là `m` |
+| Test/add/remove one element | `O(1)` | `O(1)` | `O(1)` |
+| Full union/intersection/difference/symmetric diff | `Θ(W)` | `Θ(⌈m/w⌉)` | `O(W)` for new result; `O(1)` in place |
+| Test disjointness | Up to `W` words | `O(W)` worst case; can exit early | `O(1)` |
+| Test subset | Up to `W` words | `O(W)` worst case; can exit early | `O(1)` |
+| Count all elements | `W` words scanned | `O(W)` when word `popcount` is `O(1)` | `O(1)` besides counter |
+| Store one bitset | `W` words | — | `Θ(W)` words, i.e., `Θ(Ww)` word-level bits; meaningful bits are `m` |
 
-Nếu `m <= w`, các phép hợp/giao/hiệu có thể chỉ cần một lệnh từ máy, thường được xem là `O(1)`. Khi `m` rất lớn, không được nói “giao của hai tập luôn `O(1)`” vì phải đi qua `W` từ.
+When `m <= w`, union/intersection/difference execute in a single word instruction, typically `O(1)`. When `m` is large, never state "intersecting two sets is always `O(1)`" because `W` words must be processed.
 
-Đếm tổng số bit 1 có thể thực hiện:
+Counting all `1` bits proceeds via:
 
 ```text
 count = 0
@@ -481,134 +481,134 @@ for each word in bitset:
     count += popcount(word)
 ```
 
-Giả định `popcount(word)` là phép nguyên thủy hằng số là một lựa chọn mô hình; trên môi trường không có hỗ trợ như vậy, chi phí mỗi từ còn phụ thuộc thuật toán đếm bit. Với `m` rất lớn, bộ đếm `count` cũng cần đủ bit để biểu diễn số đến `m`.
+Treating `popcount(word)` as a constant-time primitive is a model choice; on environments lacking hardware support, per-word cost reflects the bit-counting algorithm. For very large `m`, the `count` variable also needs enough bits to represent up to `m`.
 
-### 8.2. So sánh với tập hợp băm và danh sách phần tử
+### 8.2. Comparing with Hash Sets and Element Lists
 
-**Bitset** dùng bộ nhớ phụ thuộc kích thước **toàn miền `m`**, kể cả khi chỉ vài phần tử xuất hiện. Tập hợp băm hoặc danh sách các phần tử có thể dùng bộ nhớ gần với số phần tử thực tế `k`.
+A **bitset** consumes memory proportional to the **entire universe `m`**, even when few elements are present. Hash sets or element lists consume memory proportional to the actual element count `k`.
 
-| Đặc điểm | Bitset trên miền `m` | Hash set gồm `k` phần tử | Dãy chỉ số đã sắp gồm `k` phần tử |
+| Trait | Bitset over domain `m` | Hash set of `k` elements | Sorted index array of `k` elements |
 | --- | --- | --- | --- |
-| Bộ nhớ | `Θ(m)` bit cho vùng bit, cộng metadata | `O(k)` phần tử/ô và overhead của bảng | `O(k)` chỉ số; mỗi chỉ số cần đủ bit |
-| Kiểm tra một phần tử | `O(1)` với địa chỉ từ máy | `O(1)` kỳ vọng nếu băm tốt | `O(log k)` bằng tìm nhị phân nếu truy cập ngẫu nhiên |
-| Giao hai tập | `O(m/w)` bằng AND theo từ | Thường duyệt tập nhỏ và tra tập kia, phụ thuộc kích thước và chi phí băm | Có thể duyệt hai dãy đã sắp trong `O(k_A+k_B)` |
-| Phù hợp | Miền hữu hạn quản lý được; thao tác tập hợp hàng loạt nhiều lần | Miền rất rộng, phần tử thưa | Cần phần tử theo thứ tự và dữ liệu tương đối tĩnh |
+| Memory | `Θ(m)` bits for bit payload + metadata | `O(k)` entries/slots + table overhead | `O(k)` indices; each index needs enough bits |
+| Membership test | `O(1)` via word addressing | Expected `O(1)` with good hashing | `O(log k)` via binary search if random-access |
+| Intersection of two sets | `O(m/w)` via word-level AND | Usually iterate smaller set and probe larger; depends on sizes & hashing | Merge/intersect two sorted lists in `O(k_A+k_B)` |
+| Best suited for | Manageable finite domains; frequent bulk set ops | Huge domains, sparse elements | Ordered iteration needed and relatively static data |
 
-Đánh đổi thực tế còn liên quan cache và chi phí cấp phát. Bitset có thể tận dụng lưu trữ liên tiếp và phép toán vector hóa; hash set tốn thông tin bucket/con trỏ nhưng chỉ lưu phần tử thực sự có. Nếu miền có hàng tỷ chỉ số mà tập chỉ chứa vài chục phần tử, bitset toàn miền thường lãng phí.
+Real-world trade-offs also involve cache behavior and allocation overhead. Bitsets benefit from contiguous storage and vectorized/word ops; hash sets pay bucket/pointer overhead while storing only active items. If a domain spans billions of indices with only dozens of elements, a full-universe bitset is wasteful.
 
-**Mật độ** có thể định nghĩa là `density = k/m`. Khi mật độ cao hoặc cần nhiều phép hợp/giao giữa các tập trên cùng miền, bitset thường đáng cân nhắc. Khi mật độ cực thấp và miền rất lớn, biểu diễn danh sách hoặc set có thể hợp lý hơn. Không có một ngưỡng mật độ duy nhất đúng cho mọi hệ thống.
+**Density** can be defined as `density = k/m`. When density is high or many unions/intersections are run over the same domain, bitsets are compelling. When density is tiny and the domain is vast, lists or sets make more sense. No single density threshold fits every system.
 
-## 9. Ứng dụng: quyền truy cập và đồ thị
+## 9. Applications: Access Permissions and Graphs
 
-### 9.1. Quyền truy cập dùng một bit cho mỗi quyền
+### 9.1. Access Permissions Using One Bit per Permission
 
-Giả sử miền quyền `U = \{READ, WRITE, DELETE, ADMIN\}` được gán lần lượt các bit `0,1,2,3`:
+Suppose permission universe `U = \{READ, WRITE, DELETE, ADMIN\}` maps to bits `0,1,2,3`:
 
 ```text
-Người dùng A: READ, WRITE           -> 0011
-Vai trò B:   READ, DELETE, ADMIN   -> 1101
+User A: READ, WRITE             -> 0011
+Role B: READ, DELETE, ADMIN     -> 1101
 
-Hợp quyền     A | B  -> 1111  (đủ bốn quyền)
-Quyền chung   A & B  -> 0001  (READ)
-Chỉ A có      A & ~B -> 0010  (WRITE)
-Số quyền A         -> popcount(0011) = 2
+Combined permissions  A | B     -> 1111  (all four)
+Common permissions    A & B     -> 0001  (READ)
+Only A has            A & ~B    -> 0010  (WRITE)
+Count of A's perms              -> popcount(0011) = 2
 ```
 
-Đây là mô hình **bitflags**: mỗi quyền được gán một vị trí bất biến. Nó phù hợp với tập quyền nhỏ, có mã hóa ổn định giữa các thành phần. Khi quy tắc quyền có điều kiện, vai trò phân cấp, từ chối ưu tiên hoặc thuộc tính theo ngữ cảnh, một bitset đơn giản không tự giải quyết toàn bộ chính sách phân quyền.
+This is the **bitflags** pattern: each permission gets an invariant bit position. It works well for small permission sets with stable encodings across components. When permission rules involve conditions, role hierarchies, explicit deny precedence, or contextual attributes, a plain bitset alone cannot express the entire authorization policy.
 
-### 9.2. Giao các tập hàng xóm trong đồ thị
+### 9.2. Neighbor-Set Intersection in Graphs
 
-Với đồ thị vô hướng đơn có `V` đỉnh đánh số `0..V-1`, lưu mỗi danh sách hàng xóm của đỉnh `v` bằng bitset `adj[v]` có `V` bit. Khi đó:
+In a simple undirected graph with `V` vertices `0..V-1`, store each vertex `v`'s neighbor list as a `V`-bit bitset `adj[v]`. Then:
 
 \[
-\text{Số hàng xóm chung của }u,v
+\text{Common neighbors of }u,v
 =\operatorname{popcount}(adj[u]\mathbin{\&}adj[v]).
 \]
 
-Ví dụ:
+Example:
 
 ```text
 V = {0,1,2,3,4,5}
 N(1) = {0,2,4,5} -> bitset 110101
 N(3) = {2,4,5}   -> bitset 110100
-Giao              -> bitset 110100
-Số hàng xóm chung = 3
+Intersection      -> bitset 110100
+Common neighbor count = 3
 ```
 
-Ở cách viết bit từ cao xuống thấp, `N(1)` có bit `5,4,2,0`; `N(3)` có bit `5,4,2`. Để lấy số hàng xóm chung của hai đỉnh, ta AND hai hàng bit rồi đếm số bit 1.
+Writing high bits on the left, `N(1)` has bits `5,4,2,0`; `N(3)` has bits `5,4,2`. To count common neighbors of two vertices, AND their bit rows and count `1` bits.
 
-Nếu mỗi hàng có `V` bit và từ máy `w` bit, một truy vấn này tốn `O(⌈V/w⌉)` phép trên từ (giả định `popcount` từ máy `O(1)`). Lưu hàng bit cho **toàn bộ `V` đỉnh** cần `Θ(V²)` bit, trong khi biểu diễn danh sách kề thường cần `O(V+E)` đơn vị chỉ mục trên đồ thị thưa. Vì vậy truy vấn giao hàng xóm nhiều lần trên đồ thị dày có thể hưởng lợi từ bitset; đồ thị rất thưa có thể ưu tiên danh sách kề hoặc biểu diễn nén.
+If each row has `V` bits and word width is `w`, one query takes `O(⌈V/w⌉)` word operations (assuming `O(1)` word `popcount`). Storing bit rows for **all `V` vertices** uses `Θ(V²)` bits, whereas adjacency lists typically use `O(V+E)` index units on sparse graphs. Hence frequent common-neighbor queries on dense graphs benefit from bitsets; very sparse graphs generally prefer adjacency lists or compressed representations.
 
-### 9.3. Những thao tác có thể mở rộng
+### 9.3. Extensible Operations
 
-Phép bit còn hỗ trợ nhiều quy tắc mà không phải duyệt từng phần tử bằng lời gọi riêng:
+Bitwise ops support additional rules without per-element function loops:
 
-- **Kiểm tra rời nhau:** hai nhóm không có phần tử chung khi `a & b == 0`.
-- **Kiểm tra phủ đủ yêu cầu:** tập quyền `have` chứa tất cả quyền `required` khi `(required & ~have) == 0`.
-- **Đếm số khác biệt:** `popcount(a ^ b)` là **khoảng cách Hamming** giữa hai dãy bit cùng chiều rộng.
-- **Tính hợp nhiều tập:** khởi tạo bitmask 0 rồi OR lần lượt từng tập; các bit 1 cuối là phần tử xuất hiện ít nhất một lần.
-- **Tính giao nhiều tập:** khởi tạo bằng FULL (hoặc bằng tập đầu tiên) rồi AND từng tập; các bit 1 cuối là phần tử có mặt ở tất cả tập được xét.
+- **Disjointness check:** two groups share no elements when `a & b == 0`.
+- **Satisfaction check:** permission set `have` covers all `required` permissions when `(required & ~have) == 0`.
+- **Difference count:** `popcount(a ^ b)` equals the **Hamming distance** between two equal-width bit sequences.
+- **Multi-set union:** start with bitmask 0 and OR each set in turn; final `1` bits are elements appearing at least once.
+- **Multi-set intersection:** start with `FULL` (or the first set) and AND each set; final `1` bits are elements present in all sets examined.
 
-Với các phép toán trên nhiều tập, chi phí thường tăng theo **số bitset được kết hợp × số từ trong mỗi bitset**, trừ khi có điều kiện dừng sớm hoặc cấu trúc dữ liệu khác.
+Across multiple sets, cost generally scales as **number of bitsets combined × words per bitset**, absent early termination or alternative data structures.
 
-## 10. Lỗi thường gặp và quy trình chọn biểu diễn
+## 10. Common Bugs and Representation Selection Process
 
-| Lỗi | Vì sao sai? | Cách sửa |
+| Mistake | Why is it wrong? | Fix |
 | --- | --- | --- |
-| Đọc `0b0101` như phần tử ở vị trí 1 và 3 | Bit 0 nằm bên phải; 1 nằm ở vị trí 0 và 2 | Viết hàng chỉ số bên trên dãy bit và thống nhất LSB |
-| Dùng XOR để tính `A ∖ B` | XOR còn giữ phần tử chỉ thuộc `B` | Dùng `a & ~b` |
-| Dùng `~a` của Python làm phần bù miền hữu hạn | Python `~a` là số âm với vô hạn bit dấu về mặt ngữ nghĩa | Dùng `(~a) & ((1 << m) - 1)` |
-| OR hai tập dùng hai ánh xạ ID khác nhau | Cùng vị trí bit có thể đại diện hai đối tượng khác nhau | Chuẩn hóa miền và ánh xạ phần tử → chỉ số trước khi thao tác |
-| Quên xóa bit đệm ở từ cuối | `NOT` có thể tạo phần tử ảo ngoài miền; `popcount` đếm sai | Mask các bit hợp lệ ở từ cuối |
-| Dùng `1 << i` khi `i` vượt độ rộng kiểu nguyên C++ | Dịch sai hoặc không hợp lệ | Kiểm tra miền, dùng kiểu không dấu và/hoặc mảng nhiều từ |
-| Cho rằng bitset giao nhau luôn `O(1)` | Với `m > w` phải xử lý `ceil(m/w)` từ | Nêu `m`, `w` và mô hình lệnh |
-| Dùng bitset trên miền quá lớn nhưng dữ liệu rất thưa | Bộ nhớ phụ thuộc cả miền, không chỉ số phần tử | Cân nhắc hash set, danh sách chỉ số hoặc bitmap nén |
-| Nhầm `&` với `and`, `\|` với `or` trong Python | Toán tử logic xử lý giá trị truthy và có thể trả toán hạng; không phải bitwise | Dùng toán tử bit cho bitmask |
-| Không phân biệt bù và hiệu | `~b` tạo mọi bit không thuộc `B`, không giới hạn trong `A` | Viết rõ `A ∖ B` là `a & ~b`, bù là `FULL & ~b` |
+| Reading `0b0101` as elements 1 and 3 | Bit 0 is on the right; 1s are at positions 0 and 2 | Write index headers above bit strings and standardize LSB |
+| Using XOR to compute `A ∖ B` | XOR keeps elements belonging only to `B` | Use `a & ~b` |
+| Using Python `~a` as finite-domain complement | Python `~a` is negative with infinite sign bits semantically | Use `(~a) & ((1 << m) - 1)` |
+| ORing two sets with different ID mappings | The same bit position can mean two different objects | Standardize universe and element → index mapping before combining |
+| Forgetting to clear padding bits in last word | `NOT` can invent phantom elements; `popcount` miscounts | Mask valid bits in the final word |
+| Using `1 << i` when `i` exceeds C++ integer width | Wrong shift or undefined behavior | Validate range, use unsigned types, and/or multi-word arrays |
+| Claiming bitset intersection is always `O(1)` | When `m > w`, must process `ceil(m/w)` words | State `m`, `w`, and instruction model |
+| Using bitset on huge domain with very sparse data | Memory scales with universe size, not active items | Consider hash sets, index lists, or compressed bitmaps |
+| Confusing `&` with `and`, `\|` with `or` in Python | Logical operators evaluate truthiness and return operands, not bitwise results | Use bitwise operators for bitmasks |
+| Confusing complement with difference | `~b` yields everything outside `B`, not restricted to `A` | Distinguish `A ∖ B` (`a & ~b`) from complement (`FULL & ~b`) |
 
-Khi quyết định dùng bitset, hãy trả lời theo thứ tự:
+When deciding whether to use a bitset, answer in order:
 
-1. **Miền là gì?** Số phần tử tối đa `m` có quản lý được không? Có ánh xạ ID ổn định không?
-2. **Cần thao tác gì?** Chỉ tra cứu từng phần tử hay thường xuyên hợp, giao, hiệu, đếm, kiểm tra tập con?
-3. **Dữ liệu thưa hay dày?** Tổng bit `m` so với số phần tử thực `k` có tạo gánh nặng bộ nhớ lớn không?
-4. **Mỗi bitset dài một từ hay nhiều từ?** Tính `W=ceil(m/w)`; không tự coi thao tác hàng loạt là `O(1)`.
-5. **Có cập nhật, lưu tệp hoặc truyền mạng không?** Thống nhất thứ tự bit, độ rộng, byte order nếu tuần tự hóa ở mức byte, và xử lý bit đệm.
-6. **Có cần đồng thời?** Thao tác bit trên một từ không mặc nhiên là cập nhật nguyên tử giữa các luồng; dùng cơ chế đồng bộ hoặc thao tác nguyên tử theo yêu cầu.
+1. **What is the universe?** Is max element count `m` manageable? Is there a stable ID mapping?
+2. **Which operations are needed?** Single-element lookups only, or frequent union, intersection, difference, counting, and subset checks?
+3. **Is data sparse or dense?** Does total bit space `m` impose heavy overhead relative to actual elements `k`?
+4. **Single-word or multi-word bitset?** Compute `W=ceil(m/w)`; do not blindly treat bulk operations as `O(1)`.
+5. **Persistence, files, or network transmission?** Agree on bit order, width, byte order when byte-serializing, and padding-bit rules.
+6. **Concurrency needed?** Bit operations on a word are not implicitly atomic across threads; add synchronization or atomic ops where required.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-**Bài 1 — Tính tay.** Với miền `U={0,...,7}`, `A={0,2,3,6}` và `B={1,2,6,7}`, hãy ghi dạng nhị phân 8 bit của `A`, `B`, `A∪B`, `A∩B`, `A∖B`, `B∖A` và `A△B`.
+**Exercise 1 — Hand calculation.** With universe `U={0,...,7}`, `A={0,2,3,6}`, and `B={1,2,6,7}`, write the 8-bit binary forms of `A`, `B`, `A∪B`, `A∩B`, `A∖B`, `B∖A`, and `A△B`.
 
-**Bài 2 — Đếm bằng bit.** Với hai mask ở bài 1, tính `popcount(a)`, `popcount(b)`, `popcount(a & b)` và `popcount(a | b)`. Dùng nguyên lý bao hàm–loại trừ để kiểm tra kết quả.
+**Exercise 2 — Bit counting.** For the two masks in Exercise 1, compute `popcount(a)`, `popcount(b)`, `popcount(a & b)`, and `popcount(a | b)`. Verify using inclusion-exclusion.
 
-**Bài 3 — Phép bù.** Với `m=8` và `a=0b01001101`, tính `(~a) & 0xFF`. Giải thích tại sao `~a` riêng lẻ trong Python không cho ra số nguyên dương 8 bit mong muốn.
+**Exercise 3 — Complement.** With `m=8` and `a=0b01001101`, compute `(~a) & 0xFF`. Explain why `~a` alone in Python does not produce the desired 8-bit unsigned integer.
 
-**Bài 4 — Kiểm tra tập con.** Cho `required = 0b0101` và `have = 0b1101`. Biểu thức nào cho biết `required ⊆ have`? Nếu `have` đổi thành `0b1001`, kết quả thay đổi ra sao?
+**Exercise 4 — Subset check.** Given `required = 0b0101` and `have = 0b1101`, which expression tests `required ⊆ have`? If `have` changes to `0b1001`, how does the result change?
 
-**Bài 5 — Miền nhiều từ.** Một miền có `m=130` phần tử, từ máy rộng `w=64` bit. Cần bao nhiêu từ để lưu một bitset? Có bao nhiêu bit thực sự hợp lệ trong từ cuối? Phép giao và đếm phần tử cần xử lý tối đa bao nhiêu từ?
+**Exercise 5 — Multi-word domain.** A universe has `m=130` elements and `w=64`-bit machine words. How many words store one bitset? How many bits are truly valid in the final word? At most how many words must intersection and `popcount` process?
 
-**Bài 6 — So sánh biểu diễn.** Bạn có các tập gồm khoảng 50 mã trong miền 10 triệu mã. Một hệ thống khác duy trì hàng nghìn tập con của miền 256 quyền và thường xuyên tính giao, hợp. Bài toán nào đáng cân nhắc bitset trực tiếp hơn? Giải thích theo mật độ và bộ nhớ.
+**Exercise 6 — Representation comparison.** One problem has sets of ~50 codes out of a 10-million-code universe. Another maintains thousands of subsets of a 256-permission universe with frequent unions and intersections. Which problem is a stronger candidate for a direct bitset? Explain via density and memory.
 
-**Bài 7 — Hàng xóm chung.** Đồ thị có sáu đỉnh; `N(1)={0,2,4,5}`, `N(3)={2,4,5}`. Hãy tính bitmask cho hai tập hàng xóm, giao và số hàng xóm chung.
+**Exercise 7 — Common neighbors.** A 6-vertex graph has `N(1)={0,2,4,5}` and `N(3)={2,4,5}`. Compute the bitmasks for both neighbor sets, their intersection, and the common neighbor count.
 
-**Bài 8 — Kiểm thử thuộc tính.** Viết ít nhất ba đẳng thức cho hai bitset hợp lệ cùng miền có thể dùng để kiểm tra tính đúng của các phép hợp, giao, hiệu, XOR và popcount.
+**Exercise 8 — Property testing.** Write at least three identities for two valid same-domain bitsets that verify correctness of union, intersection, difference, XOR, and `popcount`.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. `A=01001101`, `B=11000110`, `A∪B=11001111`, `A∩B=01000100`, `A∖B=00001001`, `B∖A=10000010` và `A△B=10001011`.
-2. `popcount(a)=4`, `popcount(b)=4`, `popcount(a&b)=2`, `popcount(a|b)=6`. Kiểm tra: `4+4-2=6`.
-3. `(~a) & 0xFF = 0b10110010`, ứng với `{1,4,5,7}`. Python `~77=-78` vì cách định nghĩa NOT trên số nguyên có dấu, độ dài tùy ý; mặt nạ `0xFF` chỉ giữ tám bit thấp.
-4. Kiểm tra `(required & ~have) == 0`. Với `have=1101` thì đúng: hai bit yêu cầu `0` và `2` đều có. Với `have=1001` thì sai vì thiếu bit `2`.
-5. `W=ceil(130/64)=3` từ. Từ cuối dùng `130-2×64=2` bit hợp lệ. Giao và đếm đầy đủ quét ba từ, rồi che padding đúng khi cần.
-6. Miền 10 triệu với mỗi tập chỉ 50 mã rất thưa: bitset trực tiếp khoảng 1,25 MB cho một tập trước metadata, nên cấu trúc thưa có thể hiệu quả hơn. Miền 256 quyền chỉ cần 256 bit (32 byte) cho một tập; phép hợp/giao thường xuyên rất thuận lợi cho bitset.
-7. `N(1)=110101`, `N(3)=110100`; giao `110100` có ba bit 1, tức ba hàng xóm chung `{2,4,5}`.
-8. Ví dụ: `a|b == b|a`; `a&b == b&a`; `(a&~b)&b == 0`; `popcount(a|b) == popcount(a)+popcount(b)-popcount(a&b)`; `a^b == (a|b)&~(a&b)`.
+1. `A=01001101`, `B=11000110`, `A∪B=11001111`, `A∩B=01000100`, `A∖B=00001001`, `B∖A=10000010`, and `A△B=10001011`.
+2. `popcount(a)=4`, `popcount(b)=4`, `popcount(a&b)=2`, `popcount(a|b)=6`. Check: `4+4-2=6`.
+3. `(~a) & 0xFF = 0b10110010`, corresponding to `{1,4,5,7}`. Python `~77=-78` due to arbitrary-width signed NOT semantics; masking with `0xFF` keeps only the low eight bits.
+4. Check `(required & ~have) == 0`. With `have=1101`, true: both required bits `0` and `2` are present. With `have=1001`, false because bit `2` is missing.
+5. `W=ceil(130/64)=3` words. The final word uses `130-2×64=2` valid bits. Full intersection and popcount scan three words, masking padding properly where required.
+6. A 10-million universe with 50 codes per set is extremely sparse: a direct bitset uses ~1.25 MB per set before metadata, so a sparse structure is far more efficient. A 256-permission universe takes only 256 bits (32 bytes) per set, making frequent union/intersection ideal for bitsets.
+7. `N(1)=110101`, `N(3)=110100`; intersection `110100` has three `1` bits, i.e., three common neighbors `{2,4,5}`.
+8. Examples: `a|b == b|a`; `a&b == b&a`; `(a&~b)&b == 0`; `popcount(a|b) == popcount(a)+popcount(b)-popcount(a&b)`; `a^b == (a|b)&~(a&b)`.
 
 </details>
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-**Một tập con của miền hữu hạn có thể được biểu diễn bằng một bit cho mỗi phần tử.** Khi đó: **hợp = OR**, **giao = AND**, **hiệu `A∖B` = AND với NOT của `B`**, **hiệu đối xứng = XOR**, và **số phần tử = popcount**. Các quy tắc là hệ quả trực tiếp của việc bit `i` bằng 1 khi và chỉ khi phần tử `i` hiện diện.
+**A subset of a finite universe can be represented with one bit per element.** Under that mapping: **union = OR**, **intersection = AND**, **difference `A∖B` = AND with NOT `B`**, **symmetric difference = XOR**, and **cardinality = popcount**. These rules follow directly from bit `i` being 1 if and only if element `i` is present.
 
-Trong thực tế, ba điều kiện quyết định tính đúng và hiệu quả là: **ánh xạ phần tử sang vị trí bit phải thống nhất; NOT phải giới hạn trong miền hợp lệ; và chi phí của bitset dài nhiều từ phụ thuộc `ceil(m/w)`**. Bitset đặc biệt hữu ích khi miền đủ nhỏ hoặc có mật độ cao và chương trình thường tính toán tập hợp hàng loạt; với miền rộng và phần tử thưa, hãy so sánh thêm bộ nhớ và thời gian với hash set, danh sách chỉ số hoặc biểu diễn nén.
+In practice, three conditions govern correctness and efficiency: **the element-to-bit-position mapping must be consistent; NOT must be bounded to the valid domain; and multi-word bitset costs scale with `ceil(m/w)`**. Bitsets shine when the domain is small or dense and bulk set operations are frequent; for vast domains with sparse elements, compare memory and time against hash sets, index lists, or compressed representations.

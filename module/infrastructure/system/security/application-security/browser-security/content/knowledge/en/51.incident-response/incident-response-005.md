@@ -1,31 +1,31 @@
-# DNS hijacking: phát hiện, ứng phó và khôi phục
+# DNS hijacking: detection, response, and recovery
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt DNS hijacking, DNS cache poisoning, resolver compromise và registrar/domain takeover.
-2. Giải thích cách thay đổi DNS có thể chuyển hướng người dùng tới hạ tầng không được phép.
-3. Đánh giá tác động tới HTTPS, TLS certificate, HSTS, cookie, origin và browser storage.
-4. Nhận biết dấu hiệu DNS bất thường từ browser, endpoint, recursive resolver và authoritative DNS.
-5. Thu thập chứng cứ DNS, TLS, HTTP và browser mà không làm mất dữ liệu điều tra.
-6. Khoanh vùng sự cố theo domain, record, resolver, mạng, thiết bị và khoảng thời gian.
-7. Phối hợp containment với registrar, DNS provider, ISP/resolver và đội vận hành.
-8. Khôi phục delegation, DNSSEC, certificate, session và dữ liệu client theo thứ tự an toàn.
-9. Phân biệt vai trò và giới hạn của DNSSEC, DoH/DoT, TLS, HSTS và certificate transparency.
-10. Xây dựng runbook, tiêu chí kết thúc sự cố và bài diễn tập DNS hijacking.
+1. Distinguish between DNS hijacking, DNS cache poisoning, resolver compromise, and registrar/domain takeover.
+2. Explain how DNS changes can redirect users to unauthorized infrastructure.
+3. Assess the impact on HTTPS, TLS certificates, HSTS, cookies, origins, and browser storage.
+4. Recognize anomalous DNS indicators from browsers, endpoints, recursive resolvers, and authoritative DNS.
+5. Collect DNS, TLS, HTTP, and browser evidence without losing investigative data.
+6. Scope incidents by domain, record, resolver, network, device, and time window.
+7. Coordinate containment with registrars, DNS providers, ISPs/resolvers, and operations teams.
+8. Restore delegation, DNSSEC, certificates, sessions, and client data in a safe sequence.
+9. Distinguish the roles and limitations of DNSSEC, DoH/DoT, TLS, HSTS, and Certificate Transparency.
+10. Build runbooks, incident closure criteria, and DNS hijacking drills.
 
-> **Bối cảnh:** Module Browser Security phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; đồng thời thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types và security headers. DNS hijacking có thể làm người dùng kết nối tới máy chủ ngoài dự kiến. Khi đó, cần đánh giá cả chuỗi phân giải tên, xác thực TLS, nội dung web được browser thực thi và credential/session có thể bị ảnh hưởng.
+> **Context:** The Browser Security module analyzes security boundaries between the browser, origin, cookies, and web applications to understand Same-Origin Policy, CORS, and isolation mechanisms; while practicing defenses against XSS, CSRF, and clickjacking using CSP, Trusted Types, and security headers. DNS hijacking can cause users to connect to unexpected servers. When this happens, it is necessary to evaluate the entire name resolution chain, TLS validation, web content executed by the browser, and credentials/sessions that may be affected.
 
-## 1. DNS hijacking là gì?
+## 1. What is DNS hijacking?
 
-DNS (Domain Name System) ánh xạ tên miền như app.example.test sang địa chỉ IP và các loại dữ liệu khác. Browser thường dựa vào resolver để tìm địa chỉ trước khi thiết lập kết nối tới server.
+DNS (Domain Name System) maps domain names such as app.example.test to IP addresses and other record types. Browsers typically rely on resolvers to find addresses before establishing server connections.
 
-DNS hijacking là hành vi thay đổi hoặc thao túng kết quả phân giải DNS hay cấu hình điều hướng tên miền để người dùng bị đưa tới hạ tầng không được chủ sở hữu domain dự kiến. Tùy điểm bị chiếm quyền, sự cố có thể chỉ ảnh hưởng một mạng, một resolver, một thiết bị hoặc toàn bộ người dùng của domain.
+DNS hijacking is the act of altering or manipulating DNS resolution results or domain routing configurations so that users are directed to infrastructure not intended by the domain owner. Depending on the compromised point, an incident may affect only a single network, a resolver, a device, or all users of the domain.
 
-Ví dụ luồng bình thường:
+Example of a normal flow:
 
-    Người dùng mở https://app.example.test
+    User opens https://app.example.test
               |
               v
        Browser / OS resolver
@@ -37,179 +37,179 @@ Ví dụ luồng bình thường:
        Authoritative DNS
               |
               v
-       IP của dịch vụ hợp lệ
+       Legitimate service IP
               |
               v
-       TLS handshake và xác minh certificate
+       TLS handshake and certificate verification
               |
               v
-       HTTP response của ứng dụng
+       Application HTTP response
 
-Nếu một bước DNS bị thay đổi, browser có thể nhận địa chỉ IP khác. Tuy nhiên, việc phân giải ra IP khác chưa tự động có nghĩa attacker đã vượt qua TLS. Browser vẫn xác minh certificate theo hostname, trừ khi certificate hợp lệ bị cấp sai, trust store bị can thiệp hoặc người dùng bỏ qua cảnh báo.
+If a DNS step is altered, the browser may receive a different IP address. However, resolving to a different IP does not automatically mean the attacker has bypassed TLS. Browsers still verify certificates against the hostname, unless a valid certificate was misissued, the trust store was tampered with, or the user bypassed warnings.
 
-### DNS hijacking khác DNS outage
+### DNS hijacking vs. DNS outage
 
-DNS outage khiến tên miền không phân giải được hoặc truy cập thất bại. DNS hijacking có thể vẫn trả lời bình thường nhưng trỏ tới địa chỉ sai. Vì vậy, người dùng có thể thấy một website hoạt động thay vì lỗi rõ ràng.
+A DNS outage prevents the domain from resolving or causes access failures. DNS hijacking may still return answers normally while pointing to the wrong address. As a result, users may see an active website instead of an obvious error.
 
-### DNS hijacking khác HTTP redirect
+### DNS hijacking vs. HTTP redirect
 
-HTTP redirect xảy ra sau khi browser đã kết nối tới một server và nhận response redirect. DNS hijacking làm thay đổi nơi browser kết nối trước HTTP request. Điều tra cần xác định chuyển hướng xảy ra ở DNS, TLS, HTTP hay JavaScript.
+An HTTP redirect happens after the browser has already connected to a server and received a redirect response. DNS hijacking changes where the browser connects prior to the HTTP request. Investigation must determine whether redirection occurred at DNS, TLS, HTTP, or JavaScript.
 
-## 2. Các dạng DNS hijacking thường gặp
+## 2. Common forms of DNS hijacking
 
-| Dạng | Điểm bị ảnh hưởng | Phạm vi thường gặp |
+| Form | Compromised point | Typical scope |
 | --- | --- | --- |
-| Registrar/domain account takeover | Tài khoản đăng ký domain hoặc thao tác delegation | Có thể ảnh hưởng toàn domain |
-| Authoritative DNS compromise | Tài khoản hoặc hệ thống DNS authoritative | Các record được quản lý tại zone |
-| DNS provider/API key compromise | Control plane hoặc credential của nhà cung cấp DNS | Một hoặc nhiều zone |
-| Recursive resolver compromise | Resolver mà client sử dụng | Người dùng của resolver hoặc mạng |
-| DNS cache poisoning | Cache của resolver bị đưa dữ liệu sai | Client dùng cache bị ảnh hưởng |
-| Router/DHCP DNS manipulation | Cấu hình DNS trên router hoặc DHCP | Thiết bị trong mạng bị ảnh hưởng |
-| Endpoint malware/hosts file change | Resolver cục bộ hoặc file hosts | Một thiết bị hoặc nhóm endpoint |
-| Rogue Wi-Fi/captive network | DNS được cấp trong mạng không tin cậy | Thiết bị kết nối mạng đó |
-| BGP/route hijack liên quan DNS | Đường định tuyến tới resolver/authoritative | Một vùng mạng hoặc nhà cung cấp |
+| Registrar/domain account takeover | Domain registration account or delegation controls | Can affect the entire domain |
+| Authoritative DNS compromise | Authoritative DNS account or system | Records managed within the zone |
+| DNS provider/API key compromise | DNS provider control plane or credentials | One or more zones |
+| Recursive resolver compromise | Resolver used by clients | Users of that resolver or network |
+| DNS cache poisoning | Resolver cache injected with false records | Clients using the poisoned cache |
+| Router/DHCP DNS manipulation | DNS configuration on router or DHCP | Devices within the affected network |
+| Endpoint malware/hosts file change | Local resolver or hosts file | A single device or endpoint group |
+| Rogue Wi-Fi/captive network | DNS assigned on an untrusted network | Devices connected to that network |
+| DNS-related BGP/route hijack | Routing paths toward resolvers/authoritative servers | A network region or provider |
 
-BGP route hijack không phải thay đổi DNS record theo nghĩa hẹp. Tuy nhiên, nó có thể làm lưu lượng tới resolver hoặc authoritative server đi qua tuyến không mong đợi, nên thường được điều tra như một sự cố định tuyến có ảnh hưởng tới DNS.
+BGP route hijacking is not a DNS record modification in the narrow sense. However, it can divert traffic destined for resolvers or authoritative servers along unintended routes, so it is often investigated as a routing incident impacting DNS.
 
 ### Registrar takeover
 
-Attacker chiếm tài khoản registrar hoặc kênh hỗ trợ domain rồi thay nameserver, glue record, contact hoặc cấu hình khóa domain. Nếu delegation bị đổi, authoritative DNS mới có thể kiểm soát toàn bộ record của zone.
+An attacker takes over the registrar account or domain support channel and alters nameservers, glue records, contacts, or domain lock settings. If delegation is changed, the new authoritative DNS can control every record in the zone.
 
 ### Authoritative DNS compromise
 
-Attacker chiếm tài khoản DNS provider hoặc quyền quản trị zone và sửa A, AAAA, CNAME, MX, TXT, CAA hoặc record khác. Domain vẫn dùng nameserver cũ nhưng dữ liệu trả về bị thay đổi.
+An attacker takes over the DNS provider account or zone administration privileges and modifies A, AAAA, CNAME, MX, TXT, CAA, or other records. The domain retains its old nameservers, yet returned data is altered.
 
 ### Recursive resolver compromise
 
-Resolver nhận truy vấn từ client và trả lời từ cache hoặc truy vấn authoritative. Nếu resolver bị cấu hình sai, bị chiếm quyền hoặc cache bị poisoning, một nhóm người dùng có thể nhận kết quả sai dù zone authoritative vẫn đúng.
+Resolvers receive queries from clients and respond from cache or query authoritative servers. If a resolver is misconfigured, compromised, or cache-poisoned, a subset of users may receive wrong answers even while the authoritative zone remains accurate.
 
-### Local network hoặc endpoint manipulation
+### Local network or endpoint manipulation
 
-Router bị thay đổi DNS, DHCP cấp resolver độc hại, VPN đẩy cấu hình DNS lạ hoặc malware sửa file hosts. Sự cố có thể chỉ xảy ra trên một thiết bị/mạng, trong khi người dùng khác truy cập bình thường.
+Routers have DNS altered, DHCP hands out malicious resolvers, VPNs push unexpected DNS settings, or malware edits the hosts file. The incident may appear on only one device or network while other users access the site normally.
 
-## 3. Vì sao DNS hijacking quan trọng với browser security?
+## 3. Why DNS hijacking matters to browser security
 
-Browser dùng hostname để xác định origin và kiểm tra TLS. DNS ảnh hưởng địa chỉ kết nối, nhưng không thay đổi trực tiếp quy tắc origin.
+Browsers use the hostname to determine the origin and validate TLS. DNS influences the connection IP address, but does not directly change origin rules.
 
-### Origin vẫn dựa trên URL
+### Origin remains based on URL
 
-Origin được xác định bởi scheme, host và port. Ví dụ:
+An origin is defined by scheme, host, and port. For example:
 
     https://app.example.test:443
 
-Nếu app.example.test được phân giải sang IP khác nhưng URL vẫn giữ hostname đó, origin của document vẫn là origin trên. Nếu server giả mạo có certificate hợp lệ cho hostname, nội dung từ server đó có thể chạy trong origin thật và được browser cấp quyền truy cập tương ứng.
+If app.example.test resolves to a different IP while the URL retains the same hostname, the document's origin remains the origin above. If the rogue server holds a valid certificate for that hostname, content from that server can execute within the real origin and receive corresponding browser access privileges.
 
-Nếu certificate không hợp lệ, browser thông thường hiển thị lỗi TLS và chặn truy cập. Không hướng dẫn người dùng bấm bỏ qua cảnh báo certificate để tiếp tục.
+If the certificate is invalid, standard browsers display a TLS error and block access. Never instruct users to click past certificate warnings to proceed.
 
-### DNS không tự cấp certificate
+### DNS does not automatically issue certificates
 
-Thay đổi A/AAAA/CNAME không tự động tạo ra certificate hợp lệ. Attacker cần một certificate được browser tin cậy cho hostname đó, hoặc phải chiếm trust store/endpoint, khai thác một cấu hình xác minh sai hay dựa vào người dùng bỏ qua cảnh báo.
+Changing A/AAAA/CNAME records does not automatically produce a valid certificate. An attacker needs a certificate trusted by the browser for that hostname, or must compromise the endpoint trust store, exploit faulty verification logic, or rely on users bypassing warnings.
 
-Một số quy trình cấp certificate dùng DNS challenge. Nếu attacker kiểm soát DNS authoritative, họ có thể có khả năng chứng minh quyền kiểm soát domain trong một số quy trình ACME/CA. Vì vậy, kiểm tra certificate transparency và lịch sử cấp certificate là một phần của incident response.
+Some certificate issuance workflows use DNS challenges. If an attacker controls authoritative DNS, they may be able to prove domain control in certain ACME/CA flows. Therefore, inspecting Certificate Transparency and certificate issuance history is part of incident response.
 
-### Cookie và session
+### Cookies and sessions
 
-Cookie được áp dụng theo hostname/domain, path, thuộc tính Secure và các quy tắc cookie khác, không gắn trực tiếp với IP mà DNS trả về.
+Cookies are scoped by hostname/domain, path, the Secure attribute, and other cookie rules—not directly bound to the IP returned by DNS.
 
-Nếu browser kết nối tới một server khác nhưng vẫn xác minh được TLS cho hostname thật, request có thể mang cookie áp dụng cho hostname đó. Server giả mạo có thể nhận credential được browser gửi nếu TLS và routing đã bị vượt qua.
+If a browser connects to another server yet validates TLS for the real hostname, requests can carry cookies matching that hostname. A rogue server can receive browser-sent credentials if TLS and routing have been overcome.
 
-Nếu TLS handshake thất bại, browser không nên gửi HTTP request và cookie qua kết nối không xác thực. Người dùng không được bypass certificate warning.
+If the TLS handshake fails, the browser should not send HTTP requests or cookies over an unauthenticated connection. Users must never bypass certificate warnings.
 
-### HttpOnly không bảo vệ trước server giả mạo có TLS hợp lệ
+### HttpOnly does not protect against a rogue server with valid TLS
 
-HttpOnly ngăn JavaScript của trang đọc cookie qua document.cookie. Nó không ngăn browser tự gửi cookie trong HTTP request tới hostname hợp lệ. Nếu attacker điều khiển server đích và có thể hoàn tất TLS hợp lệ cho hostname, HttpOnly không ngăn server nhận cookie trong request.
+HttpOnly stops page JavaScript from reading cookies via document.cookie. It does not prevent the browser from automatically sending cookies in HTTP requests to a valid hostname. If an attacker controls the destination server and completes valid TLS for that hostname, HttpOnly does not prevent the server from receiving cookies in requests.
 
-### Web Storage và IndexedDB
+### Web Storage and IndexedDB
 
-localStorage, sessionStorage và IndexedDB gắn với origin/storage key, không gắn với IP. DNS hijacking đơn thuần không làm server ở origin khác đọc được storage.
+localStorage, sessionStorage, and IndexedDB are tied to the origin/storage key, not the IP address. DNS hijacking alone does not allow a server on another origin to read storage.
 
-Tuy nhiên, nếu attacker có thể phục vụ nội dung dưới đúng hostname với TLS hợp lệ, script độc hại có thể chạy trong origin đó và truy cập Web Storage/IndexedDB theo quyền browser. Đây là lý do cần đánh giá cả DNS, TLS và nội dung được phân phối.
+However, if an attacker serves content under the real hostname with valid TLS, malicious scripts can run within that origin and access Web Storage/IndexedDB under browser rules. That is why DNS, TLS, and served content must all be evaluated.
 
-### Service Worker và cache
+### Service Workers and caches
 
-Service Worker được đăng ký theo origin và scope. Nếu origin bị phục vụ nội dung độc hại với TLS hợp lệ, cần điều tra khả năng script được phân phối, service worker được cập nhật và cache bị ảnh hưởng.
+Service Workers are registered by origin and scope. If an origin served malicious content with valid TLS, investigate whether scripts were distributed, service workers updated, and caches affected.
 
-Không giả định flush DNS sẽ xóa HTTP cache, Cache Storage hoặc service worker. Đây là các lớp độc lập cần kiểm tra riêng.
+Do not assume flushing DNS clears HTTP caches, Cache Storage, or service workers. These are independent layers requiring separate checks.
 
-## 4. Dấu hiệu nhận biết sự cố
+## 4. Incident detection indicators
 
-Không có một chỉ báo duy nhất đủ chứng minh DNS hijacking. Cần đối chiếu nhiều nguồn.
+No single indicator suffices to prove DNS hijacking. Multiple sources must be correlated.
 
-### Dấu hiệu từ người dùng/browser
+### User/browser indicators
 
-- Một số người dùng thấy certificate warning bất thường.
-- Trang đăng nhập có nội dung hoặc thương hiệu khác.
-- Browser chuyển tới hostname/IP không mong đợi.
-- DNS resolution chậm, thất bại hoặc trả kết quả không ổn định.
-- Chỉ người dùng trong một mạng/VPN/ISP bị ảnh hưởng.
-- Có yêu cầu đăng nhập lại hoặc MFA bất thường.
-- Trang tải script, iframe hoặc resource từ domain lạ.
-- Hành vi khác nhau giữa browser dùng Secure DNS và resolver hệ điều hành.
+- Some users see unexpected certificate warnings.
+- Login pages display altered content or branding.
+- Browsers redirect to unexpected hostnames/IPs.
+- DNS resolution is slow, fails, or returns inconsistent results.
+- Only users on a specific network/VPN/ISP are affected.
+- Unexpected re-login or MFA prompts appear.
+- Pages load scripts, iframes, or resources from unfamiliar domains.
+- Behavior differs between browsers using Secure DNS and OS resolvers.
 
-### Dấu hiệu từ DNS telemetry
+### DNS telemetry indicators
 
-- A/AAAA/CNAME thay đổi ngoài change window.
-- Nameserver hoặc DS record bị thay đổi.
-- TTL thay đổi bất thường.
-- DNSSEC validation chuyển từ secure sang bogus/indeterminate.
-- Resolver trả lời khác nhau giữa các vùng.
-- Query tới domain có NXDOMAIN hoặc SERVFAIL bất thường.
-- DNS query bị chuyển tới resolver chưa được phê duyệt.
-- MX/TXT/CAA bị sửa ngoài kế hoạch.
+- A/AAAA/CNAME changed outside a change window.
+- Nameservers or DS records modified.
+- Unusual TTL changes.
+- DNSSEC validation transitions from secure to bogus/indeterminate.
+- Resolvers return differing answers across regions.
+- Domain queries yield unexpected NXDOMAIN or SERVFAIL spikes.
+- DNS queries diverted to unapproved resolvers.
+- Unplanned changes to MX/TXT/CAA records.
 
-### Dấu hiệu từ TLS/certificate
+### TLS/certificate indicators
 
-- Certificate subject/SAN, issuer hoặc fingerprint thay đổi bất thường.
-- Certificate mới xuất hiện trong Certificate Transparency logs.
-- Certificate cấp cho hostname từ CA không thường dùng.
-- Certificate validity window không phù hợp với release.
-- TLS handshake thất bại ở một số mạng.
-- HSTS hoặc certificate pinning policy của ứng dụng báo lỗi.
+- Unexpected changes to certificate subject/SAN, issuer, or fingerprint.
+- New certificates appearing in Certificate Transparency logs.
+- Certificates issued for the hostname by an unusual CA.
+- Certificate validity windows misaligned with releases.
+- TLS handshake failures on certain networks.
+- HSTS or application certificate pinning policy errors.
 
-Không dựa riêng vào issuer hoặc fingerprint. CDN, load balancer và certificate rotation hợp lệ cũng có thể thay đổi certificate. Đối chiếu với change record, CA, CT log và hạ tầng.
+Do not rely solely on issuer or fingerprint. Legitimate CDNs, load balancers, and certificate rotations also change certificates. Cross-reference with change records, CAs, CT logs, and infrastructure.
 
-### Dấu hiệu từ ứng dụng
+### Application indicators
 
-- Login success giảm hoặc session reset tăng.
-- Tăng lỗi API/CORS do request tới endpoint khác.
-- Content-Security-Policy violation tăng đột biến.
-- Script hoặc iframe source không nằm trong inventory.
-- Tăng redirect, form submit hoặc request tới host lạ.
-- User báo thấy dữ liệu hoặc nội dung của phiên khác.
+- Login success drops or session resets spike.
+- Increased API/CORS errors from requests hitting different endpoints.
+- Sudden spike in Content-Security-Policy violations.
+- Script or iframe sources absent from inventory.
+- Increased redirects, form submissions, or requests to unfamiliar hosts.
+- Users report seeing another session's data or content.
 
-## 5. Phân biệt sự cố theo lớp
+## 5. Differentiating incidents by layer
 
-Một trong những bước quan trọng nhất là xác định nơi kết quả bị thay đổi.
+One of the most critical steps is pinpointing where the result was altered.
 
-| Lớp | Câu hỏi điều tra | Công cụ/nguồn |
+| Layer | Investigation question | Tools/sources |
 | --- | --- | --- |
-| URL/application | Có redirect từ app không? | Browser address bar, Network |
-| Browser cache/service worker | Nội dung cũ hay worker cũ có can thiệp không? | DevTools Application |
-| Endpoint hosts file | Hostname có bị override cục bộ không? | Endpoint forensic, OS config |
-| Local router/DHCP/VPN | Resolver nào được cấp? | Network config, DHCP/VPN logs |
-| Recursive resolver | Các resolver trả cùng answer không? | dig/nslookup, resolver logs |
-| Authoritative DNS | Zone data và delegation có đúng không? | DNS provider audit, authoritative query |
-| Registrar/registry | Nameserver/DS/glue có bị đổi không? | Registrar audit, registry/WHOIS/RDAP |
-| Routing | Tuyến tới resolver/authoritative có bất thường không? | Network telemetry, ISP/NOC |
-| TLS/PKI | Certificate có hợp lệ cho hostname không? | Browser security panel, openssl, CT |
+| URL/application | Did the app issue a redirect? | Browser address bar, Network panel |
+| Browser cache/service worker | Is stale content or an old worker interfering? | DevTools Application panel |
+| Endpoint hosts file | Was the hostname overridden locally? | Endpoint forensics, OS config |
+| Local router/DHCP/VPN | Which resolver was assigned? | Network config, DHCP/VPN logs |
+| Recursive resolver | Do resolvers return the same answer? | dig/nslookup, resolver logs |
+| Authoritative DNS | Are zone data and delegation accurate? | DNS provider audit, authoritative queries |
+| Registrar/registry | Were nameservers/DS/glue records altered? | Registrar audit, registry/WHOIS/RDAP |
+| Routing | Is routing toward resolvers/authoritative servers anomalous? | Network telemetry, ISP/NOC |
+| TLS/PKI | Is the certificate valid for the hostname? | Browser security panel, openssl, CT |
 
-### Redirect HTTP không phải DNS hijacking
+### HTTP redirects are not DNS hijacking
 
-Trong Network, nếu response 301/302/307/308 từ server hợp lệ chuyển hướng tới domain khác, đó là redirect ở tầng HTTP. Kiểm tra Location header, application logic và server logs.
+In the Network panel, if a 301/302/307/308 response from a legitimate server redirects to another domain, that is an HTTP-layer redirect. Inspect the Location header, application logic, and server logs.
 
-Nếu browser kết nối tới IP sai ngay từ đầu nhưng URL không đổi, cần kiểm tra DNS/resolver/hosts/network.
+If the browser connects to the wrong IP from the start while the URL stays unchanged, inspect DNS/resolvers/hosts/network.
 
-### Browser cache không phải DNS cache
+### Browser cache is not DNS cache
 
-DNS cache giữ kết quả phân giải tên trong một khoảng thời gian. HTTP cache giữ response tài nguyên. Cache Storage giữ response do ứng dụng/service worker quản lý. Xóa một loại không xóa các loại còn lại.
+DNS caches hold name resolution results for a duration. HTTP caches hold resource responses. Cache Storage holds responses managed by applications/service workers. Clearing one layer does not clear the others.
 
-### Resolver khác nhau trả lời khác nhau
+### Different resolvers returning different answers
 
-Kết quả có thể khác hợp lệ do geo DNS, CDN, split-horizon DNS, ECS hoặc propagation. So sánh cần ghi resolver, thời điểm, mạng, TTL, CNAME chain và DNSSEC status. Không kết luận hijacking chỉ vì hai resolver trả IP khác nhau.
+Results can legitimately differ due to geo DNS, CDNs, split-horizon DNS, ECS, or propagation. Comparisons must record the resolver, timestamp, network, TTL, CNAME chain, and DNSSEC status. Never conclude hijacking merely because two resolvers return different IPs.
 
-## 6. Quy trình ứng phó sự cố
+## 6. Incident response workflow
 
-Quy trình nên được điều phối bởi incident commander hoặc người được giao quyền. Các bước dưới đây có thể chạy song song khi đội ngũ và chứng cứ cho phép.
+The workflow should be coordinated by an incident commander or designated authority. The steps below can run in parallel when teams and evidence allow.
 
     Detect
       |
@@ -237,125 +237,125 @@ Quy trình nên được điều phối bởi incident commander hoặc người
       v
     Monitor, communicate and close
 
-Không thay đổi DNS hàng loạt trước khi ghi lại record, delegation, audit log và thời gian quan sát nếu việc trì hoãn không làm tăng thiệt hại. Trong tình huống đang gây rò rỉ hoặc chiếm tài khoản, containment khẩn cấp có thể cần ưu tiên; hãy ghi lại ai quyết định và dữ liệu nào còn có thể bảo toàn.
+Do not make sweeping DNS changes before recording existing records, delegation, audit logs, and observation timestamps unless delay increases harm. In active leakage or account-takeover scenarios, urgent containment may take priority; document who made the decision and what data can still be preserved.
 
-## 7. Bước 1 — Declare incident và thiết lập điều phối
+## 7. Step 1 — Declare the incident and establish coordination
 
-### Xác nhận tín hiệu ban đầu
+### Confirm initial signals
 
-Thu thập:
+Collect:
 
-- Domain và subdomain bị nghi ảnh hưởng.
-- URL đầy đủ đã redaction query/fragment.
-- Thời điểm phát hiện và timezone.
-- Browser, version và OS.
-- Mạng/VPN/ISP và resolver đang dùng.
-- Certificate warning hoặc fingerprint quan sát được.
-- DNS answer và TTL.
-- Nhóm người dùng bị ảnh hưởng.
-- Thao tác người dùng đã thực hiện sau khi thấy bất thường.
+- Suspected affected domain and subdomains.
+- Full URL with query/fragment redacted.
+- Detection timestamp and timezone.
+- Browser, version, and OS.
+- Network/VPN/ISP and active resolver.
+- Observed certificate warnings or fingerprints.
+- DNS answers and TTLs.
+- Affected user groups.
+- Actions users took after noticing anomalies.
 
-### Phân loại mức độ
+### Classify severity
 
-Mức độ phụ thuộc domain, dữ liệu và phạm vi:
+Severity depends on domain, data, and scope:
 
-| Mức | Ví dụ |
+| Level | Example |
 | --- | --- |
-| Critical | Domain đăng nhập/payment bị chiếm quyền; có bằng chứng credential/session bị thu thập |
-| High | Authoritative DNS hoặc registrar bị kiểm soát; nhiều người dùng bị chuyển hướng |
-| Medium | Một resolver hoặc mạng nội bộ trả answer sai; chưa thấy compromise diện rộng |
-| Low | Một endpoint có hosts file/router cấu hình sai; đã cô lập và không có dấu hiệu lan rộng |
+| Critical | Login/payment domain hijacked; evidence of credential/session harvesting |
+| High | Authoritative DNS or registrar compromised; large numbers of users redirected |
+| Medium | Single resolver or internal network returning wrong answers; no widespread compromise observed |
+| Low | Single endpoint with misconfigured hosts file/router; isolated with no signs of spread |
 
-Đây là ví dụ phân loại, không thay thế severity model của tổ chức.
+These are classification examples and do not replace an organization's severity model.
 
-### Phân công vai trò
+### Assign roles
 
-- Incident commander điều phối quyết định và timeline.
-- DNS/domain owner liên hệ registrar và DNS provider.
-- Network team kiểm tra resolver, DHCP, VPN và routing.
-- Security team phân tích TLS, endpoint, session và telemetry.
-- Application team đánh giá browser behavior và nội dung được phục vụ.
-- Legal/privacy/comms tham gia nếu có dữ liệu hoặc người dùng bị ảnh hưởng.
+- Incident commander coordinates decisions and timeline.
+- DNS/domain owner contacts the registrar and DNS provider.
+- Network team inspects resolvers, DHCP, VPN, and routing.
+- Security team analyzes TLS, endpoints, sessions, and telemetry.
+- Application team evaluates browser behavior and served content.
+- Legal/privacy/comms engage if user data or customers are impacted.
 
-### Ghi timeline
+### Maintain a timeline
 
-Ghi mọi hành động có timestamp UTC:
+Record all actions with UTC timestamps:
 
-- Ai phát hiện.
-- DNS record/delegation trước và sau.
-- Khi nào provider được liên hệ.
-- Khi nào credential bị thu hồi.
-- Khi nào DNS được khôi phục.
-- Khi nào certificate/session được xử lý.
-- Khi nào các vùng xác nhận truy cập bình thường.
+- Who detected it.
+- DNS records/delegation before and after.
+- When providers were contacted.
+- When credentials were revoked.
+- When DNS was restored.
+- When certificates/sessions were handled.
+- When regions confirmed normal access.
 
-## 8. Bước 2 — Bảo toàn chứng cứ
+## 8. Step 2 — Preserve evidence
 
-Trước khi flush cache, reset router, đổi nameserver hoặc xóa browser profile, thu thập chứng cứ có thể mất. Nếu sự cố đang hoạt động và gây thiệt hại, containment có thể được ưu tiên nhưng cần ghi rõ trade-off.
+Before flushing caches, resetting routers, changing nameservers, or deleting browser profiles, collect volatile evidence. If the incident is active and causing damage, containment may take precedence, provided the trade-off is documented.
 
-### Chứng cứ DNS
+### DNS evidence
 
-- DNS answer A, AAAA, CNAME, NS, SOA, MX, TXT, CAA và DS/DNSKEY nếu liên quan.
-- TTL và thời điểm truy vấn.
-- Resolver được hỏi.
-- Trạng thái DNSSEC validation.
-- Nameserver delegation và glue record.
-- Zone export hoặc snapshot từ DNS provider.
-- Audit log thay đổi record/API key/user.
-- Registrar account audit, nameserver/DS change history.
+- DNS answers for A, AAAA, CNAME, NS, SOA, MX, TXT, CAA, and DS/DNSKEY where relevant.
+- TTLs and query timestamps.
+- Queried resolvers.
+- DNSSEC validation status.
+- Nameserver delegation and glue records.
+- Zone exports or snapshots from the DNS provider.
+- Audit logs of record/API key/user changes.
+- Registrar account audits, nameserver/DS change histories.
 
-### Chứng cứ TLS/HTTP
+### TLS/HTTP evidence
 
-- Certificate chain, SAN, issuer, validity và fingerprint.
-- TLS version/cipher nếu cần.
-- HTTP status, Location header và response headers.
-- Screenshot đã che dữ liệu cá nhân.
-- Network log hoặc HAR đã redaction.
-- CSP violation và security telemetry.
+- Certificate chain, SANs, issuer, validity, and fingerprint.
+- TLS version/ciphers if needed.
+- HTTP status, Location header, and response headers.
+- Screenshots with personal data masked.
+- Redacted network logs or HARs.
+- CSP violations and security telemetry.
 - Server/CDN/load balancer logs.
 
-### Chứng cứ endpoint/network
+### Endpoint/network evidence
 
-- DNS server list từ OS.
-- DHCP lease và router config.
-- VPN client config.
-- hosts file và file metadata.
+- DNS server list from the OS.
+- DHCP leases and router configurations.
+- VPN client configurations.
+- Hosts file and file metadata.
 - Endpoint security alerts/processes.
-- Resolver logs, firewall logs và packet capture nếu có quyền.
-- BGP/route telemetry từ network provider khi có dấu hiệu route hijack.
+- Resolver logs, firewall logs, and packet captures if authorized.
+- BGP/route telemetry from network providers if route hijacking is suspected.
 
-### Chứng cứ browser
+### Browser evidence
 
-- URL/origin, browser version và thời điểm.
-- Certificate details từ browser security UI.
-- DevTools Network và Console.
+- URL/origin, browser version, and timestamp.
+- Certificate details from the browser security UI.
+- DevTools Network and Console outputs.
 - Service worker registration/scope/state.
-- Cache Storage và HTTP cache state.
-- Extension list nếu có khả năng extension gây chuyển hướng.
-- Secure DNS setting và resolver mode.
+- Cache Storage and HTTP cache state.
+- Extension list if an extension could be causing redirects.
+- Secure DNS settings and resolver mode.
 
-Không thu thập profile browser hoặc storage cá nhân vượt quá phạm vi. Cookie, Authorization header, localStorage token, form body và URL query có thể là credential/PII; redaction trước khi chia sẻ.
+Do not collect browser profiles or personal storage beyond necessary scope. Cookies, Authorization headers, localStorage tokens, form bodies, and URL queries may contain credentials/PII; redact before sharing.
 
-### Bảo toàn tính toàn vẹn
+### Preserve integrity
 
-- Ghi nguồn, người thu thập và thời điểm.
-- Lưu bản gốc ở nơi hạn chế truy cập.
-- Tính hash cho file evidence khi quy trình yêu cầu.
-- Làm việc trên bản sao để phân tích.
-- Ghi mọi thao tác đã thay đổi trạng thái hệ thống.
-- Đồng bộ thời gian các nguồn log theo UTC.
+- Record source, collector, and timestamp.
+- Store originals in an access-restricted location.
+- Compute hashes for evidence files when required by procedure.
+- Work on copies during analysis.
+- Log every action that altered system state.
+- Synchronize log sources to UTC.
 
-## 9. Bước 3 — Khoanh vùng DNS và resolver
+## 9. Step 3 — Isolate DNS and resolver layers
 
-Mục tiêu là tìm điểm đầu tiên có câu trả lời sai.
+The objective is to find the first point returning a wrong answer.
 
-### So sánh nhiều resolver
+### Compare multiple resolvers
 
-Trên hệ thống được phép, có thể dùng công cụ truy vấn DNS chỉ đọc:
+On authorized systems, read-only DNS query tools can be used:
 
     nslookup app.example.test
 
-Hoặc:
+Or:
 
     dig app.example.test A
     dig app.example.test AAAA
@@ -363,691 +363,691 @@ Hoặc:
     dig app.example.test NS
     dig app.example.test SOA
 
-Truy vấn resolver cụ thể:
+Query a specific resolver:
 
     dig @RESOLVER_IP app.example.test A
 
-Thay RESOLVER_IP bằng resolver được tổ chức phê duyệt. Không truy vấn hạ tầng không thuộc phạm vi kiểm tra.
+Replace RESOLVER_IP with an organization-approved resolver. Never query infrastructure outside testing scope.
 
-### So sánh authoritative answer
+### Compare authoritative answers
 
-Lấy nameserver authoritative từ delegation đã xác minh rồi truy vấn trực tiếp để đối chiếu. Ghi lại:
+Obtain authoritative nameservers from verified delegation and query them directly for comparison. Record:
 
-- Server được hỏi.
-- Answer và additional section.
+- Queried server.
+- Answer and additional sections.
 - TTL.
 - Authority section.
-- DNSSEC flags nếu công cụ hiển thị.
-- Thời điểm và mạng nguồn.
+- DNSSEC flags if displayed by the tool.
+- Timestamp and source network.
 
-Nếu authoritative answer đã sai, điều tra zone/provider/registrar. Nếu authoritative đúng nhưng một recursive resolver trả answer khác, tập trung vào resolver cache, forwarding, policy hoặc poisoning.
+If authoritative answers are already wrong, investigate the zone/provider/registrar. If authoritative answers are correct while a recursive resolver returns a different answer, focus on resolver cache, forwarding, policies, or poisoning.
 
-### Kiểm tra delegation
+### Inspect delegation
 
-Kiểm tra NS tại parent zone, nameserver tại child zone, glue record và DS record. Thay đổi delegation có thể khiến việc sửa record trong DNS provider cũ không có tác dụng vì resolver đang hỏi nameserver khác.
+Check NS records at the parent zone, nameservers at the child zone, glue records, and DS records. Delegation changes can render record fixes at the old DNS provider ineffective because resolvers are querying different nameservers.
 
-### Kiểm tra cache và TTL
+### Check caching and TTL
 
-TTL cho biết resolver có thể cache record trong thời gian nào theo quy tắc DNS. Một số resolver có thể giữ stale data theo cơ chế riêng khi authoritative không phản hồi. Negative caching cũng có thể giữ NXDOMAIN/NODATA.
+TTL indicates how long resolvers may cache a record under DNS rules. Some resolvers may serve stale data under specific mechanisms when authoritative servers fail to respond. Negative caching can also preserve NXDOMAIN/NODATA.
 
-Không kỳ vọng mọi người dùng thấy record mới ngay khi sửa authoritative. Ghi TTL cũ, TTL mới và thời gian hết cache ước tính; xác minh từ nhiều resolver và vùng mạng.
+Do not expect all users to see new records immediately after updating authoritative DNS. Record old TTLs, new TTLs, and estimated cache expiration times; verify from multiple resolvers and networks.
 
-### Flush cache có chọn lọc
+### Selective cache flushing
 
-Sau khi bảo toàn evidence và xác định lớp cache, có thể flush DNS cache tại endpoint/resolver theo runbook quản trị. Lệnh và quyền cần thiết khác nhau theo OS/browser.
+After preserving evidence and identifying the cached layer, DNS caches at endpoints/resolvers can be flushed per administrative runbooks. Commands and required privileges vary by OS/browser.
 
-Flush DNS cache không:
+Flushing DNS cache does not:
 
-- Xóa HTTP cache.
-- Xóa Cache Storage.
-- Unregister service worker.
-- Xóa cookie hoặc Web Storage.
-- Sửa delegation hoặc authoritative record.
+- Clear HTTP cache.
+- Clear Cache Storage.
+- Unregister service workers.
+- Clear cookies or Web Storage.
+- Fix delegation or authoritative records.
 
-Không dùng flush cache như bằng chứng duy nhất rằng sự cố đã hết.
+Never use cache flushing as the sole proof that an incident is over.
 
-## 10. Bước 4 — Kiểm tra registrar và authoritative DNS
+## 10. Step 4 — Inspect registrar and authoritative DNS
 
-Nếu nameserver, DS, glue hoặc zone record bị thay đổi trái phép, khôi phục quyền kiểm soát ở control plane trước khi chỉ sửa một record đơn lẻ.
+If nameservers, DS, glue, or zone records were modified without authorization, regain control of the control plane rather than merely fixing a single record.
 
-### Kiểm tra registrar
+### Inspect the registrar
 
-Xác minh:
+Verify:
 
-- Account owner và contact email/phone.
-- Login history và MFA events.
+- Account owner and contact email/phone.
+- Login history and MFA events.
 - Nameserver delegation.
 - DS/DNSSEC settings.
 - Domain lock/registry lock.
-- Transfer status và authorization changes.
-- API key hoặc delegated access.
-- Thay đổi billing/support contact.
+- Transfer status and authorization changes.
+- API keys or delegated access.
+- Billing/support contact changes.
 
-### Containment tài khoản registrar
+### Registrar account containment
 
-- Dùng thiết bị sạch và kênh truy cập đã xác minh.
-- Thu hồi session và API credential nghi bị lộ.
-- Đổi mật khẩu mạnh, bật MFA phishing-resistant nếu hỗ trợ.
-- Bật registrar/registry lock theo khả năng.
-- Thu hồi delegated users không còn cần.
-- Liên hệ support qua kênh chính thức đã xác minh độc lập.
-- Yêu cầu freeze transfer hoặc change nếu registrar cung cấp quy trình khẩn cấp.
+- Use a clean device and verified access channel.
+- Revoke suspected compromised sessions and API credentials.
+- Set a strong new password and enable phishing-resistant MFA if supported.
+- Enable registrar/registry lock where available.
+- Revoke unnecessary delegated users.
+- Contact support via independently verified official channels.
+- Request a transfer or change freeze if the registrar provides emergency procedures.
 
-Không dùng số điện thoại hoặc link được gửi trong email nghi giả mạo; xác minh contact từ hợp đồng hoặc portal chính thức.
+Never use phone numbers or links sent in suspicious emails; verify contacts from contracts or official portals.
 
-### Kiểm tra DNS provider
+### Inspect the DNS provider
 
-- Audit log của zone.
-- Record history/version.
-- User, role và API token.
-- Automation/CI credential.
+- Zone audit logs.
+- Record history/versions.
+- Users, roles, and API tokens.
+- Automation/CI credentials.
 - DNSSEC signing status.
-- Nameserver assignment.
+- Nameserver assignments.
 - Provider account recovery events.
-- Change request và ticket gần thời điểm incident.
+- Change requests and tickets around the incident time.
 
-### Khôi phục record
+### Restore records
 
-So sánh với nguồn chuẩn được phê duyệt như zone export đã ký, infrastructure-as-code hoặc change record. Khôi phục các record cần thiết:
+Compare against an approved source of truth such as signed zone exports, infrastructure-as-code, or change records. Restore required records:
 
-- A/AAAA/CNAME cho web/API.
-- NS/SOA và delegation.
-- MX và các record email.
-- TXT cho SPF, DKIM, DMARC và domain verification.
+- A/AAAA/CNAME for web/API.
+- NS/SOA and delegation.
+- MX and email records.
+- TXT for SPF, DKIM, DMARC, and domain verification.
 - CAA.
-- DS/DNSKEY nếu dùng DNSSEC.
-- Record ACME challenge nếu quy trình cấp certificate cần.
+- DS/DNSKEY if using DNSSEC.
+- ACME challenge records if certificate workflows require them.
 
-Không copy toàn bộ zone từ một bản backup chưa xác minh; có thể đưa record độc hại hoặc cấu hình cũ trở lại. Review từng thay đổi và owner.
+Never blindly copy an entire zone from an unverified backup; doing so can reintroduce malicious records or outdated configurations. Review every change and owner.
 
-### Bảo vệ API và automation
+### Protect APIs and automation
 
-Nếu DNS được quản lý qua Terraform/CI/CD:
+If DNS is managed via Terraform/CI/CD:
 
-- Rotate API token và secret có thể bị lộ.
-- Kiểm tra pipeline, runner và service account.
-- Review commit, deployment và audit event.
-- Hạn chế token theo zone và quyền record.
-- Dùng approval cho thay đổi delegation/DS/CAA.
-- Kiểm tra drift giữa code và provider.
+- Rotate potentially exposed API tokens and secrets.
+- Audit pipelines, runners, and service accounts.
+- Review commits, deployments, and audit events.
+- Scope tokens strictly by zone and record permissions.
+- Require approvals for delegation/DS/CAA changes.
+- Check for drift between code and provider state.
 
-## 11. Bước 5 — Xử lý recursive resolver, router và endpoint
+## 11. Step 5 — Handle recursive resolvers, routers, and endpoints
 
-Nếu authoritative DNS vẫn đúng, điều tra nơi client nhận answer sai.
+If authoritative DNS remains intact, investigate where clients received wrong answers.
 
-### Recursive resolver
+### Recursive resolvers
 
-- Xác định resolver do DHCP, VPN, browser Secure DNS hay cấu hình thủ công cung cấp.
-- Kiểm tra forwarding và upstream.
-- Xem query/response log.
-- Kiểm tra cache entry và DNSSEC validation.
-- Kiểm tra cấu hình policy rewrite hoặc block page.
-- Cô lập resolver bị compromise khỏi client.
-- Chuyển sang resolver tin cậy theo quy trình network.
+- Identify whether the resolver came from DHCP, VPN, browser Secure DNS, or manual configuration.
+- Inspect forwarding and upstreams.
+- Review query/response logs.
+- Check cache entries and DNSSEC validation.
+- Check policy rewrite or block page configurations.
+- Isolate compromised resolvers from clients.
+- Switch to trusted resolvers per network procedures.
 
-Không thay DNS server hàng loạt bằng một resolver public chưa được tổ chức phê duyệt; việc đó có thể phá split DNS, policy nội bộ hoặc logging.
+Do not swap DNS servers en masse to an unapproved public resolver; doing so can break split DNS, internal policies, or logging.
 
-### Router và DHCP
+### Routers and DHCP
 
-- Xác minh firmware và admin account.
-- Kiểm tra DNS server được cấp trong DHCP.
-- Kiểm tra WAN/LAN DNS config.
-- Kiểm tra remote management và UPnP theo policy.
-- Rotate admin password và credential cloud management.
-- Cập nhật firmware từ vendor chính thức.
-- Thay router nếu không thể khôi phục trust.
+- Verify firmware and admin accounts.
+- Check DNS servers handed out via DHCP.
+- Check WAN/LAN DNS configurations.
+- Audit remote management and UPnP per policy.
+- Rotate admin passwords and cloud management credentials.
+- Update firmware from official vendors.
+- Replace the router if trust cannot be restored.
 
-### Endpoint
+### Endpoints
 
-- Kiểm tra hosts file và metadata thay đổi.
-- Kiểm tra DNS client configuration.
-- Kiểm tra VPN/agent profile.
-- Quét malware/EDR và process đáng ngờ.
-- Kiểm tra extension hoặc proxy local.
-- Cô lập endpoint nếu có dấu hiệu compromise rộng hơn DNS.
-- Khôi phục từ image sạch khi cần.
+- Inspect the hosts file and modification metadata.
+- Check DNS client configuration.
+- Check VPN/agent profiles.
+- Scan for malware/EDR alerts and suspicious processes.
+- Check browser extensions or local proxies.
+- Isolate endpoints if signs of compromise extend beyond DNS.
+- Reimage from a clean image when needed.
 
-Không chỉ xóa một dòng hosts file rồi đóng incident nếu chưa xác định tiến trình hoặc malware đã sửa nó.
+Do not simply delete one line from a hosts file and close the incident without identifying which process or malware edited it.
 
-## 12. Bước 6 — TLS, certificate và HSTS
+## 12. Step 6 — TLS, certificates, and HSTS
 
-DNS đúng là chưa đủ. Cần xác nhận browser đang nhận certificate và nội dung đúng.
+Correct DNS alone is insufficient. Confirm browsers receive the valid certificate and intended content.
 
-### Kiểm tra certificate
+### Inspect certificates
 
-Với từng hostname bị ảnh hưởng:
+For each affected hostname:
 
-- Subject Alternative Name có bao gồm hostname không?
-- Chain có được trust store của browser chấp nhận không?
-- Issuer có hợp lệ theo PKI và change record không?
-- Not Before/Not After có phù hợp không?
-- Certificate mới có xuất hiện trong CT log không?
-- Có certificate bất thường được cấp trong khoảng incident không?
-- Private key có thể đã bị lộ không?
+- Does the Subject Alternative Name include the hostname?
+- Is the chain accepted by browser trust stores?
+- Is the issuer valid according to PKI and change records?
+- Are Not Before/Not After dates consistent?
+- Did unexpected new certificates appear in CT logs?
+- Were any unusual certificates issued during the incident window?
+- Could the private key have been exposed?
 
-Certificate hợp lệ không tự chứng minh server là hạ tầng đúng. Nếu attacker kiểm soát DNS và quy trình xác minh domain, certificate vẫn có thể hợp lệ về mặt PKI nhưng không thuộc deployment được tổ chức mong muốn.
+A valid certificate alone does not prove a server is the intended infrastructure. If an attacker controlled DNS and domain validation, a certificate can be PKI-valid while belonging to an unauthorized deployment.
 
 ### Certificate Transparency
 
-CT logs cho phép phát hiện certificate công khai được cấp cho domain. Kiểm tra certificate mới, SAN bất thường, issuer và thời điểm. CT là nguồn phát hiện, không phải cơ chế thu hồi certificate và không chứng minh private key bị compromise.
+CT logs help detect publicly issued certificates for a domain. Check newly issued certificates, unexpected SANs, issuers, and timestamps. CT is a detection source, not a certificate revocation mechanism, and does not prove private key compromise.
 
-### Thu hồi hoặc thay certificate
+### Revoke or replace certificates
 
-Nếu certificate/private key bị compromise hoặc cấp sai:
+If a certificate/private key is compromised or misissued:
 
-1. Xác định CA và certificate serial.
-2. Liên hệ CA theo quy trình incident.
-3. Yêu cầu revoke khi có căn cứ.
-4. Tạo key pair mới trên hạ tầng sạch.
-5. Cấp certificate mới sau khi domain control được khôi phục.
-6. Deploy chain mới và kiểm tra mọi edge/region.
-7. Theo dõi OCSP/CRL/browser behavior theo CA và browser hỗ trợ.
+1. Identify the CA and certificate serial number.
+2. Contact the CA per incident procedures.
+3. Request revocation when justified.
+4. Generate a new key pair on clean infrastructure.
+5. Issue a new certificate once domain control is restored.
+6. Deploy the new chain and verify all edges/regions.
+7. Monitor OCSP/CRL/browser behavior per CA and browser support.
 
-Không chỉ thay certificate mà giữ private key nghi bị lộ.
+Never replace only the certificate while keeping a suspected compromised private key.
 
 ### HSTS
 
-HTTP Strict Transport Security yêu cầu browser dùng HTTPS cho host đã ghi nhận policy. HSTS có thể ngăn downgrade HTTP và giảm cơ hội người dùng bỏ qua một số lỗi kết nối không an toàn.
+HTTP Strict Transport Security instructs browsers to enforce HTTPS for hosts with a recorded policy. HSTS helps prevent HTTP downgrades and reduces opportunities for users to bypass certain insecure connection errors.
 
-HSTS không xác minh DNS answer có trỏ tới server đúng hay không. Nếu attacker có certificate được browser tin cậy cho hostname, HSTS vẫn kết nối HTTPS tới server đó.
+HSTS does not verify whether a DNS answer points to the right server. If an attacker holds a browser-trusted certificate for the hostname, HSTS still connects over HTTPS to that server.
 
-Preload list có thể bảo vệ trước lần truy cập đầu tiên với domain đã được preload, nhưng không phải mọi domain đều nằm trong danh sách. Kiểm tra includeSubDomains và preload trước khi thay đổi vì cấu hình sai có thể làm các subdomain không hỗ trợ HTTPS bị lỗi.
+The preload list can protect first visits for preloaded domains, though not all domains are preloaded. Verify `includeSubDomains` and `preload` before making changes because misconfiguration can break subdomains lacking HTTPS support.
 
-### Không bypass TLS warning
+### Never bypass TLS warnings
 
-Trong incident, không hướng dẫn người dùng tiếp tục qua interstitial certificate warning, cài certificate lạ hoặc tắt kiểm tra TLS. Dùng thiết bị/mạng sạch và xác minh hostname/certificate trước khi đăng nhập.
+During an incident, never instruct users to click past interstitial certificate warnings, install unfamiliar certificates, or disable TLS checks. Use clean devices/networks and verify hostnames/certificates before logging in.
 
-## 13. Bước 7 — DNSSEC, DoH và DoT: vai trò và giới hạn
+## 13. Step 7 — DNSSEC, DoH, and DoT: roles and limitations
 
-Các cơ chế này bảo vệ những phần khác nhau của chuỗi DNS.
+These mechanisms protect different parts of the DNS chain.
 
 ### DNSSEC
 
-DNSSEC cho phép resolver xác thực tính toàn vẹn và nguồn gốc dữ liệu DNS qua chuỗi chữ ký từ trust anchor tới zone. Khi validation hoạt động, dữ liệu bị sửa trên đường truyền hoặc cache có thể bị phát hiện nếu chữ ký không hợp lệ.
+DNSSEC enables resolvers to validate data integrity and origin via signature chains from trust anchors down to the zone. When validation is active, data modified in transit or cache can be detected via invalid signatures.
 
-DNSSEC không mã hóa DNS query và không che giấu domain người dùng truy vấn. Nó cũng không ngăn quản trị viên authoritative hoặc registrar bị chiếm quyền tạo ra dữ liệu được ký hợp lệ.
+DNSSEC does not encrypt DNS queries and does not hide queried domains. Nor does it stop a compromised authoritative administrator or registrar from generating validly signed rogue records.
 
 ### DS/DNSKEY chain
 
-Khi triển khai DNSSEC, parent zone chứa DS liên kết tới key của child zone. Nếu DS và DNSKEY không khớp sau thay đổi, resolver validating có thể trả SERVFAIL. Khi khôi phục, cần phối hợp thứ tự cập nhật DS, DNSKEY và signer theo quy trình provider.
+When DNSSEC is deployed, the parent zone holds DS records linking to child zone keys. If DS and DNSKEY mismatch after changes, validating resolvers may return SERVFAIL. During recovery, coordinate the update sequence for DS, DNSKEY, and signers per provider runbooks.
 
-Không xóa DS một cách vội vàng chỉ để làm domain phân giải lại. Điều đó có thể tắt validation và che giấu nguyên nhân. Thực hiện theo runbook DNSSEC và xác minh với registrar/provider.
+Do not hastily delete DS records merely to make a domain resolve again. Doing so disables validation and masks root causes. Follow the DNSSEC runbook and verify with the registrar/provider.
 
-### DoH và DoT
+### DoH and DoT
 
-DNS over HTTPS (DoH) và DNS over TLS (DoT) mã hóa kết nối giữa client và resolver. Chúng giảm khả năng mạng trung gian đọc hoặc sửa query/response trên đường truyền.
+DNS over HTTPS (DoH) and DNS over TLS (DoT) encrypt connections between clients and resolvers. They reduce the ability of intermediate networks to read or alter queries/responses in transit.
 
-DoH/DoT không tự xác thực rằng resolver có trả dữ liệu authoritative đúng hay không. Nếu resolver bị compromise hoặc cố ý trả lời sai, mã hóa transport không giải quyết được vấn đề đó. DNSSEC validation và trust vào resolver vẫn quan trọng.
+DoH/DoT do not verify whether a resolver returns accurate authoritative data. If a resolver is compromised or intentionally returns false answers, transport encryption does not solve that issue. DNSSEC validation and resolver trust remain essential.
 
 ### Browser Secure DNS
 
-Browser có thể dùng Secure DNS riêng thay resolver do OS/VPN cấp. Vì vậy:
+Browsers may use their own Secure DNS rather than OS/VPN-supplied resolvers. Consequently:
 
-- Browser A có thể truy cập đúng trong khi ứng dụng khác bị ảnh hưởng.
-- Browser có thể bỏ qua split DNS nội bộ nếu cấu hình sai.
-- Policy enterprise có thể ép resolver hoặc tắt Secure DNS.
-- Secure DNS provider có thể khác nhau giữa profile/browser.
+- Browser A may resolve accurately while other apps are affected.
+- Browsers may bypass internal split DNS if misconfigured.
+- Enterprise policies can enforce resolvers or disable Secure DNS.
+- Secure DNS providers may vary across profiles/browsers.
 
-Khi điều tra, ghi nhận resolver thực tế của browser và OS. Không chỉ xem DNS server trong network adapter.
+During investigation, record the actual resolver used by both the browser and the OS. Never check only the network adapter's DNS server settings.
 
-## 14. Bước 8 — Đánh giá tác động tới browser và ứng dụng
+## 14. Step 8 — Assessing impact on browsers and applications
 
-Sau khi xác định khoảng thời gian DNS bị sai, lập danh sách hostname và luồng browser có thể bị ảnh hưởng.
+After bounding the timeframe of wrong DNS answers, list hostnames and browser flows that may have been impacted.
 
-### Xác định host và chức năng
+### Identify hosts and functions
 
-Ví dụ:
+Example:
 
-| Host | Chức năng | Dữ liệu cần đánh giá |
+| Host | Function | Data to evaluate |
 | --- | --- | --- |
-| app.example.test | Web application | Session, form, dữ liệu người dùng |
-| login.example.test | Identity/login | Password, MFA flow, authorization code |
-| api.example.test | API | Request body, token, response data |
-| static.example.test | JavaScript/CSS | Code được browser tải và thực thi |
-| files.example.test | Download/upload | File, metadata, nội dung |
-| mail.example.test | Webmail | Email và session |
+| app.example.test | Web application | Sessions, forms, user data |
+| login.example.test | Identity/login | Passwords, MFA flows, authorization codes |
+| api.example.test | API | Request bodies, tokens, response data |
+| static.example.test | JavaScript/CSS | Code loaded and executed by browsers |
+| files.example.test | Download/upload | Files, metadata, content |
+| mail.example.test | Webmail | Emails and sessions |
 
-Danh sách thực tế phải lấy từ inventory và DNS zone, không suy đoán theo tên host.
+The actual list must come from asset inventory and DNS zones rather than guessing from hostnames.
 
-### Đánh giá session và credential
+### Assess sessions and credentials
 
-Nếu có khả năng browser đã kết nối tới server giả mạo với TLS được chấp nhận:
+If browsers could have connected to a rogue server with accepted TLS:
 
-- Xác định cookie/session có thể đã được gửi.
-- Xác định form login hoặc MFA có thể đã bị giả mạo.
-- Xác định access/refresh token có thể đã được nhập hoặc gửi.
-- Xác định API request và dữ liệu response có thể bị quan sát.
-- Xác định OAuth/OIDC redirect và authorization code có thể bị lộ.
-- Xác định cookie Domain rộng có ảnh hưởng subdomain nào.
+- Identify cookies/sessions that may have been transmitted.
+- Identify login or MFA forms that may have been spoofed.
+- Identify access/refresh tokens that may have been entered or transmitted.
+- Identify API requests and response data that may have been observed.
+- Identify OAuth/OIDC redirects and authorization codes that may have been leaked.
+- Identify which subdomains broad cookie Domains affect.
 
-Không kết luận credential bị lộ chỉ từ DNS record sai. Cần ghép thời gian DNS, TLS, HTTP, endpoint và user telemetry.
+Do not conclude credentials were leaked solely from a wrong DNS record. Correlate DNS, TLS, HTTP, endpoint, and user telemetry timelines.
 
-### Đánh giá cookie
+### Assess cookies
 
-Kiểm tra:
+Inspect:
 
-- Host-only hay Domain cookie.
-- Domain có bao phủ subdomain khác không.
-- Secure, HttpOnly và SameSite.
-- Thời gian sống và Max-Age.
-- Cookie session có bị rotate/revoke không.
-- Cookie Partitioned có được dùng trong third-party context không.
+- Host-only vs. Domain cookies.
+- Whether Domain covers other subdomains.
+- Secure, HttpOnly, and SameSite.
+- Lifetimes and Max-Age.
+- Whether session cookies are rotated/revoked.
+- Whether Partitioned cookies are used in third-party contexts.
 
-Nếu có khả năng cookie bị gửi tới hạ tầng ngoài kiểm soát, revoke session server-side và rotate session identifier theo quy trình.
+If cookies could have been sent to uncontrolled infrastructure, revoke sessions server-side and rotate session identifiers per procedure.
 
-### Đánh giá OAuth/OIDC
+### Assess OAuth/OIDC
 
-Kiểm tra redirect URI, issuer, authorization endpoint, token endpoint, state, nonce và PKCE. DNS hijacking ở login/identity hostname có thể ảnh hưởng luồng đăng nhập và callback. Thu hồi authorization grant hoặc token khi threat model cho thấy cần thiết.
+Check redirect URIs, issuers, authorization endpoints, token endpoints, state, nonce, and PKCE. DNS hijacking on login/identity hostnames can impact login and callback flows. Revoke authorization grants or tokens when the threat model warrants it.
 
-### Đánh giá dữ liệu client
+### Assess client-side data
 
-Kiểm tra:
+Inspect:
 
 - localStorage/sessionStorage.
 - IndexedDB.
 - Cache Storage.
-- Service worker.
-- HTTP cache.
+- Service workers.
+- HTTP caches.
 - Downloaded files.
 - Browser autofill/password manager interactions.
 
-Không xóa toàn bộ storage ngay khi bắt đầu điều tra. Bảo toàn chứng cứ cần thiết, sau đó làm sạch theo phạm vi user/host đã bị ảnh hưởng.
+Do not wipe all storage immediately at the start of an investigation. Preserve necessary evidence, then clean scoped to affected users/hosts.
 
-## 15. Bước 9 — Containment
+## 15. Step 9 — Containment
 
-Containment phụ thuộc điểm bị chiếm quyền. Có thể cần nhiều hành động đồng thời.
+Containment depends on the compromised control point. Multiple actions may be needed concurrently.
 
 ### Domain/registrar
 
-- Khóa thay đổi domain/transfer theo khả năng.
-- Thu hồi session/API key bị compromise.
-- Bật MFA và registrar lock.
-- Khôi phục nameserver, DS và glue record đã xác minh.
-- Liên hệ registrar/registry qua kênh chính thức.
+- Lock domain changes/transfers where supported.
+- Revoke compromised sessions/API keys.
+- Enable MFA and registrar lock.
+- Restore verified nameservers, DS, and glue records.
+- Contact registrar/registry through official channels.
 
 ### Authoritative DNS/provider
 
-- Thu hồi credential và token.
-- Khóa user không hợp lệ.
-- Khôi phục record từ nguồn chuẩn.
-- Bật change approval và audit.
-- Kiểm tra toàn bộ zone, không chỉ A record của website.
-- Tạm dừng automation có khả năng ghi đè zone.
+- Revoke credentials and tokens.
+- Lock unauthorized users.
+- Restore records from trusted source of truth.
+- Enable change approvals and auditing.
+- Audit the entire zone, not just the website's A record.
+- Pause automation capable of overwriting the zone.
 
 ### Recursive resolver/network
 
-- Cô lập resolver bị compromise.
-- Chuyển client sang resolver đã xác minh.
-- Chặn đường truy cập tới resolver độc hại theo policy.
-- Khôi phục DHCP/VPN/router config.
-- Phối hợp ISP hoặc network provider nếu có route hijack.
+- Isolate compromised resolvers.
+- Switch clients to verified resolvers.
+- Block access to malicious resolvers per policy.
+- Restore DHCP/VPN/router configurations.
+- Coordinate with ISPs or network providers if route hijacking occurred.
 
-### Endpoint
+### Endpoints
 
-- Cô lập thiết bị có malware.
-- Thu hồi proxy/VPN profile độc hại.
-- Khôi phục hosts file và resolver config từ baseline tin cậy.
-- Reimage thiết bị nếu không thể xác nhận integrity.
+- Isolate malware-infected devices.
+- Remove malicious proxy/VPN profiles.
+- Restore hosts files and resolver configurations from trusted baselines.
+- Reimage devices if integrity cannot be confirmed.
 
 ### Browser/application
 
-- Tạm dừng login hoặc giao dịch nhạy cảm trên host chưa xác minh nếu cần.
-- Cảnh báo người dùng không nhập credential khi certificate bất thường.
-- Revoke session/token nghi bị lộ.
-- Rotate OAuth client secret/API key nếu có bằng chứng exposure.
-- Tạm vô hiệu hóa luồng bị chuyển hướng nếu cần bảo vệ người dùng.
+- Pause logins or sensitive transactions on unverified hosts if necessary.
+- Warn users against entering credentials when certificate anomalies appear.
+- Revoke suspected exposed sessions/tokens.
+- Rotate OAuth client secrets/API keys if exposure evidence exists.
+- Temporarily disable redirected flows if needed to protect users.
 
-Không xóa dữ liệu browser hàng loạt hoặc buộc người dùng cài certificate mới trước khi xác minh nguyên nhân và phạm vi.
+Do not mass-wipe browser data or force users to install new certificates before verifying root cause and scope.
 
-## 16. Bước 10 — Khôi phục DNS và xác minh
+## 16. Step 10 — DNS recovery and verification
 
-Khôi phục không chỉ là thấy website mở được. Phải xác minh delegation, record, DNSSEC, TLS, nội dung và luồng nghiệp vụ.
+Recovery means more than seeing a website load. Delegation, records, DNSSEC, TLS, content, and business flows must all be verified.
 
 ### DNS recovery checklist
 
-1. Registrar account và contact đã được bảo vệ.
-2. Nameserver delegation khớp cấu hình chuẩn.
-3. Glue record đúng nếu có.
-4. DS/DNSKEY chain hợp lệ nếu dùng DNSSEC.
-5. A/AAAA/CNAME và record ứng dụng đã được review.
-6. MX/TXT/CAA và record liên quan cũng được kiểm tra.
-7. TTL và cache propagation được theo dõi.
-8. Nhiều resolver độc lập trả kết quả phù hợp.
-9. Authoritative query khớp zone đã phê duyệt.
-10. Audit log không còn thay đổi trái phép.
+1. Registrar account and contacts secured.
+2. Nameserver delegation matches approved configuration.
+3. Glue records verified if applicable.
+4. DS/DNSKEY chain valid if using DNSSEC.
+5. A/AAAA/CNAME and application records reviewed.
+6. MX/TXT/CAA and related records also checked.
+7. TTLs and cache propagation monitored.
+8. Multiple independent resolvers return matching results.
+9. Authoritative queries match the approved zone.
+10. Audit logs show no ongoing unauthorized changes.
 
 ### TLS recovery checklist
 
-- Certificate có SAN đúng.
-- Chain được browser tin cậy.
-- Private key mới nếu key cũ nghi bị lộ.
-- Certificate bất thường được điều tra/revoke.
-- CDN/edge/region đều phục vụ certificate đúng.
-- HSTS policy không bị downgrade.
-- Không yêu cầu người dùng bypass warning.
+- Certificates list correct SANs.
+- Chains trusted by browsers.
+- New private keys generated if old keys suspected exposed.
+- Anomalous certificates investigated/revoked.
+- All CDN/edge/region nodes serve proper certificates.
+- HSTS policy not downgraded.
+- Users never instructed to bypass warnings.
 
 ### Browser recovery checklist
 
-- URL giữ hostname đúng.
-- Không còn redirect ngoài dự kiến.
-- DevTools Network cho thấy endpoint đúng.
-- CSP/security header đúng.
-- Không có script hoặc iframe lạ.
-- Service worker script URL và scope đúng.
-- Cache Storage không còn response độc hại.
-- Cookie/session cũ đã được revoke nếu cần.
+- URLs retain proper hostnames.
+- No unexpected redirects remain.
+- DevTools Network confirms proper endpoints.
+- CSP/security headers accurate.
+- No unfamiliar scripts or iframes.
+- Service worker script URLs and scopes accurate.
+- Cache Storage free of malicious responses.
+- Old cookies/sessions revoked where required.
 
-### Kiểm tra nội dung và code
+### Verify content and code
 
-DNS/TLS được khôi phục không đảm bảo origin chưa từng phục vụ nội dung độc hại. So sánh static assets, build hash, deployment artifact, CSP header và application code với bản phát hành tin cậy. Điều tra khả năng script hoặc service worker đã được cập nhật trong thời gian sự cố.
+Restored DNS/TLS does not guarantee the origin never served malicious content. Compare static assets, build hashes, deployment artifacts, CSP headers, and application code against trusted releases. Investigate whether scripts or service workers were modified during the incident.
 
-## 17. Làm sạch browser state và session
+## 17. Cleaning browser state and sessions
 
-Thực hiện sau khi đã bảo toàn chứng cứ và xác định phạm vi.
+Execute after preserving evidence and establishing scope.
 
 ### Session invalidation
 
-- Revoke server-side session.
-- Rotate session identifier.
-- Thu hồi refresh token và access token khi cần.
-- Thu hồi authorization grant có nguy cơ.
-- Bắt buộc xác thực lại từ thiết bị/mạng sạch.
-- Theo dõi login bất thường và MFA fatigue.
+- Revoke server-side sessions.
+- Rotate session identifiers.
+- Revoke refresh tokens and access tokens as needed.
+- Revoke at-risk authorization grants.
+- Enforce re-authentication from clean devices/networks.
+- Monitor for login anomalies and MFA fatigue.
 
 ### Cookie cleanup
 
-Xóa cookie liên quan theo host/domain/path sau khi session server-side đã bị revoke. Xóa cookie phía client mà không revoke server-side có thể không vô hiệu hóa credential đã bị sao chép.
+Expire relevant cookies matching host/domain/path after server-side sessions are revoked. Deleting cookies client-side without server-side revocation fails to invalidate copied credentials.
 
-### Web Storage và IndexedDB
+### Web Storage and IndexedDB
 
-Nếu origin có thể đã phục vụ JavaScript độc hại, đánh giá dữ liệu lưu phía client. Xóa hoặc reset storage theo application namespace/host bị ảnh hưởng; bảo đảm dữ liệu offline cần thiết đã được đồng bộ và evidence cần thiết đã được bảo toàn.
+If an origin may have served malicious JavaScript, evaluate client-stored data. Clear or reset storage per affected application namespace/host; ensure required offline data is synced and needed evidence preserved.
 
-### Service worker và Cache Storage
+### Service workers and Cache Storage
 
-1. Xác định registration theo origin/scope.
-2. Kiểm tra script URL và version.
-3. Unregister worker bị nghi compromise theo runbook.
-4. Xóa Cache Storage entry liên quan sau khi bảo toàn evidence.
-5. Reload từ origin đã xác minh.
-6. Kiểm tra worker mới được cài từ build tin cậy.
+1. Identify registrations by origin/scope.
+2. Inspect script URLs and versions.
+3. Unregister suspected compromised workers per runbook.
+4. Delete relevant Cache Storage entries after preserving evidence.
+5. Reload from the verified origin.
+6. Verify the new worker installs from a trusted build.
 
-Unregister service worker không tự động xóa Cache Storage. Xóa cache cũng không đảm bảo mọi tab đang mở đã ngừng dùng worker/controller cũ; kiểm tra client đang hoạt động.
+Unregistering a service worker does not automatically clear Cache Storage. Clearing caches does not guarantee open tabs stopped using an old worker/controller; inspect active clients.
 
-### Browser profile
+### Browser profiles
 
-Chỉ reset profile khi cần thiết và đã cân nhắc tác động tới password manager, certificate, extension, evidence và dữ liệu người dùng. Trong một số sự cố endpoint, reimage thiết bị có thể đáng tin cậy hơn việc xóa thủ công một vài browser item.
+Reset profiles only when necessary after weighing impacts on password managers, certificates, extensions, evidence, and user data. In some endpoint incidents, reimaging the device is more reliable than manually deleting individual browser items.
 
-## 18. Truyền thông với người dùng và đối tác
+## 18. Communicating with users and partners
 
-Thông điệp phải chính xác về điều đã biết và điều còn điều tra.
+Messaging must be accurate about what is known and what remains under investigation.
 
-### Hướng dẫn người dùng trong thời gian incident
+### User guidance during the incident
 
-- Không bỏ qua certificate warning.
-- Không nhập lại password hoặc MFA vào trang có dấu hiệu bất thường.
-- Không cài certificate/profile hoặc extension theo hướng dẫn không xác minh.
-- Tạm dừng giao dịch nhạy cảm nếu domain chưa được xác nhận an toàn.
-- Dùng kênh hỗ trợ chính thức để báo URL, thời điểm và browser.
-- Không gửi cookie/token hoặc HAR nguyên trạng.
+- Never bypass certificate warnings.
+- Never re-enter passwords or MFA on pages showing anomalies.
+- Never install unverified certificates/profiles or extensions.
+- Pause sensitive transactions if domain safety is unconfirmed.
+- Report URLs, timestamps, and browsers through official support channels.
+- Never send raw cookies/tokens or unredacted HAR files.
 
-### Thông báo khi credential có thể bị ảnh hưởng
+### Notifications when credentials may be impacted
 
-Nếu evidence cho thấy credential/session có thể đã được gửi tới hạ tầng không tin cậy, thông báo hành động cụ thể: revoke session, đổi mật khẩu từ thiết bị sạch, reset MFA/recovery factor nếu cần và kiểm tra giao dịch bất thường.
+If evidence shows credentials/sessions may have been sent to untrusted infrastructure, communicate concrete actions: session revocation, changing passwords from clean devices, resetting MFA/recovery factors if needed, and checking for unauthorized transactions.
 
-Không yêu cầu đổi mật khẩu hàng loạt chỉ vì có một resolver trả lời sai nếu chưa đánh giá khả năng credential exposure. Ngược lại, không trì hoãn revoke khi đã có bằng chứng session bị thu thập.
+Do not mandate mass password resets solely because one resolver returned a wrong answer before assessing credential exposure likelihood. Conversely, do not delay revocation when evidence shows sessions were harvested.
 
-### Registrar/DNS provider/CA/ISP
+### Registrars/DNS providers/CAs/ISPs
 
-Chuẩn bị:
+Prepare:
 
-- Domain và zone ID.
-- Account/tenant liên quan.
-- Timeline UTC.
-- Record/delegation trước và sau.
-- Evidence đã redaction.
-- Request hỗ trợ cụ thể: freeze, restore, audit log, revoke token, validate DNSSEC hoặc certificate.
+- Domain and zone ID.
+- Related accounts/tenants.
+- UTC timeline.
+- Before-and-after records/delegation.
+- Redacted evidence.
+- Specific support requests: freeze, restore, audit logs, token revocation, DNSSEC validation, or certificate actions.
 
-Chỉ dùng support contact từ portal/hợp đồng/kênh đã xác minh.
+Use only support contacts from verified portals/contracts/channels.
 
-## 19. Giám sát sau khôi phục
+## 19. Post-recovery monitoring
 
-Theo dõi trong khoảng thời gian phù hợp với TTL, session lifetime, mức độ ảnh hưởng và chu kỳ nghiệp vụ.
+Monitor over a duration aligned with TTLs, session lifetimes, impact severity, and business cycles.
 
 ### DNS monitoring
 
 - A/AAAA/CNAME/NS/DS/CAA/MX/TXT drift.
-- Nameserver/delegation change.
+- Nameserver/delegation changes.
 - DNSSEC validation status.
-- Resolver diversity và regional answer.
-- TTL bất thường.
-- NXDOMAIN/SERVFAIL spike.
-- Query tới resolver không được phê duyệt.
+- Resolver diversity and regional answers.
+- Unusual TTLs.
+- NXDOMAIN/SERVFAIL spikes.
+- Queries to unapproved resolvers.
 
 ### TLS monitoring
 
-- Certificate issuance mới trong CT logs.
+- New certificate issuance in CT logs.
 - SAN/issuer/validity changes.
 - TLS handshake failures.
-- HSTS behavior và HTTPS downgrade attempt.
-- Certificate deployment consistency trên CDN/edge.
+- HSTS behavior and HTTPS downgrade attempts.
+- Certificate deployment consistency across CDN/edges.
 
 ### Browser/application monitoring
 
-- Login và MFA anomalies.
+- Login and MFA anomalies.
 - Session creation/revocation.
-- Redirect và referrer bất thường.
-- CSP violation và script source mới.
+- Anomalous redirects and referrers.
+- CSP violations and new script sources.
 - API endpoint drift.
-- Service worker version.
-- User reports và support cases.
+- Service worker versions.
+- User reports and support cases.
 
-### Alert có owner
+### Alerts with owners
 
-Mỗi alert cần:
+Each alert needs:
 
 - Severity.
-- Người/đội chịu trách nhiệm.
+- Responsible person/team.
 - Runbook.
-- Threshold và suppression.
-- Kênh escalation.
-- Điều kiện đóng alert.
+- Thresholds and suppression rules.
+- Escalation channel.
+- Alert closure conditions.
 
-Không gửi URL có token hoặc raw cookie vào dashboard/chat.
+Never send URLs containing tokens or raw cookies into dashboards/chats.
 
-## 20. Phân tích nguyên nhân gốc và cải tiến
+## 20. Root cause analysis and improvements
 
-Sau containment, xác định nguyên nhân gốc:
+After containment, identify root causes:
 
-- Phishing hoặc credential reuse.
-- MFA không đủ mạnh.
-- API token có quyền quá rộng.
-- Registrar lock không bật.
-- DNS provider account không có least privilege.
-- CI/CD secret bị lộ.
-- Resolver/router firmware lỗi thời.
+- Phishing or credential reuse.
+- Weak MFA.
+- Overly broad API tokens.
+- Registrar lock disabled.
+- DNS provider accounts lacking least privilege.
+- Exposed CI/CD secrets.
+- Outdated resolver/router firmware.
 - Endpoint malware.
-- DNSSEC không triển khai hoặc cấu hình sai.
-- Monitoring không phát hiện record/delegation drift.
-- Quy trình change approval thiếu kiểm soát.
+- DNSSEC undeployed or misconfigured.
+- Monitoring failing to detect record/delegation drift.
+- Change approval workflows lacking controls.
 
-### Cải tiến phòng ngừa
+### Preventive improvements
 
-| Khu vực | Cải tiến |
+| Area | Improvement |
 | --- | --- |
-| Registrar | MFA phishing-resistant, registry lock, contact verification |
-| DNS provider | RBAC, scoped API token, audit log, approval cho delegation |
-| DNSSEC | Signing/rollover runbook, giám sát DS/DNSKEY validation |
-| Resolver | Trusted resolver, DNSSEC validation, logging và patching |
-| Router/DHCP | Firmware update, admin MFA, cấu hình DNS có kiểm soát |
-| Endpoint | EDR, hosts file monitoring, hạn chế local admin |
-| TLS | Certificate monitoring, private key protection, CT alert |
-| Browser | HSTS, CSP, hạn chế extension, secure update |
+| Registrar | Phishing-resistant MFA, registry lock, contact verification |
+| DNS provider | RBAC, scoped API tokens, audit logs, delegation approvals |
+| DNSSEC | Signing/rollover runbooks, DS/DNSKEY validation monitoring |
+| Resolver | Trusted resolvers, DNSSEC validation, logging, and patching |
+| Router/DHCP | Firmware updates, admin MFA, controlled DNS config |
+| Endpoint | EDR, hosts file monitoring, restrict local admin |
+| TLS | Certificate monitoring, private key protection, CT alerts |
+| Browser | HSTS, CSP, extension restrictions, secure updates |
 | Application | Session rotation, token scope/lifetime, anti-phishing UX |
-| Operations | Change management, tabletop exercise và contact tree |
+| Operations | Change management, tabletop exercises, and contact trees |
 
-### DNSSEC không thay registrar security
+### DNSSEC does not replace registrar security
 
-DNSSEC có thể phát hiện dữ liệu DNS bị sửa mà không có chữ ký hợp lệ. Nếu attacker chiếm quyền zone signing key hoặc control plane có thể ký record mới, dữ liệu giả vẫn có thể hợp lệ theo DNSSEC. Bảo vệ registrar/provider credential vẫn cần thiết.
+DNSSEC can detect DNS data modified without valid signatures. If an attacker compromises the zone signing key or control plane capable of signing new records, forged data remains DNSSEC-valid. Protecting registrar/provider credentials remains essential.
 
-### HSTS không thay DNS integrity
+### HSTS does not replace DNS integrity
 
-HSTS buộc HTTPS nhưng không xác định server nào là server đúng. Kết hợp DNSSEC, TLS validation, certificate monitoring và quản trị domain mới tạo được nhiều lớp kiểm soát.
+HSTS enforces HTTPS, but does not verify which server is the legitimate one. Combining DNSSEC, TLS validation, certificate monitoring, and domain governance provides layered controls.
 
-## 21. Runbook phản ứng nhanh
+## 21. Rapid response runbook
 
-### 0–15 phút: xác minh và điều phối
+### 0–15 minutes: verify and coordinate
 
-- [ ] Ghi domain/hostname, URL đã redaction và thời điểm UTC.
-- [ ] Xác định user, browser, OS, network và resolver bị ảnh hưởng.
-- [ ] Kiểm tra certificate warning/fingerprint.
-- [ ] Mở incident và chỉ định incident commander.
-- [ ] Hướng dẫn người dùng không bypass TLS warning.
-- [ ] Bảo toàn DNS answer, header và log đầu tiên.
+- [ ] Record domain/hostname, redacted URL, and UTC timestamp.
+- [ ] Identify affected users, browsers, OSes, networks, and resolvers.
+- [ ] Inspect certificate warnings/fingerprints.
+- [ ] Open incident and assign incident commander.
+- [ ] Instruct users not to bypass TLS warnings.
+- [ ] Preserve initial DNS answers, headers, and logs.
 
-### 15–60 phút: khoanh vùng và containment
+### 15–60 minutes: isolate and contain
 
-- [ ] So sánh resolver, authoritative answer và delegation.
-- [ ] Kiểm tra registrar/DNS provider audit.
-- [ ] Kiểm tra DHCP/router/VPN/hosts file nếu phạm vi cục bộ.
-- [ ] Thu hồi credential/API token bị compromise.
-- [ ] Freeze domain change/transfer nếu cần.
-- [ ] Cô lập resolver/endpoint bị compromise.
-- [ ] Xác định hostname và user có thể bị ảnh hưởng.
+- [ ] Compare resolvers, authoritative answers, and delegation.
+- [ ] Audit registrar/DNS provider logs.
+- [ ] Check DHCP/router/VPN/hosts files if scope is local.
+- [ ] Revoke compromised credentials/API tokens.
+- [ ] Freeze domain changes/transfers if necessary.
+- [ ] Isolate compromised resolvers/endpoints.
+- [ ] Identify potentially affected hostnames and users.
 
-### 1–4 giờ: khôi phục trust
+### 1–4 hours: restore trust
 
-- [ ] Khôi phục delegation và zone từ nguồn chuẩn.
-- [ ] Xác minh DS/DNSKEY nếu dùng DNSSEC.
-- [ ] Xác minh certificate và thay key nếu nghi bị lộ.
-- [ ] Theo dõi TTL/propagation trên nhiều resolver.
-- [ ] Kiểm tra response header, redirect và asset integrity.
-- [ ] Revoke session/token theo bằng chứng exposure.
+- [ ] Restore delegation and zones from source of truth.
+- [ ] Verify DS/DNSKEY if using DNSSEC.
+- [ ] Verify certificates and rotate keys if exposure suspected.
+- [ ] Monitor TTL/propagation across multiple resolvers.
+- [ ] Verify response headers, redirects, and asset integrity.
+- [ ] Revoke sessions/tokens based on exposure evidence.
 
-### Sau khôi phục
+### Post-recovery
 
-- [ ] Làm sạch service worker/cache/storage theo phạm vi.
-- [ ] Xác nhận user có thể đăng nhập an toàn từ thiết bị sạch.
-- [ ] Theo dõi DNS/TLS/login/CSP telemetry.
-- [ ] Hoàn tất evidence và timeline.
-- [ ] Thông báo người dùng/đối tác theo mức ảnh hưởng.
-- [ ] Viết post-incident review và giao owner cải tiến.
+- [ ] Clean service workers/caches/storage within scope.
+- [ ] Confirm users can sign in safely from clean devices.
+- [ ] Monitor DNS/TLS/login/CSP telemetry.
+- [ ] Finalize evidence and timeline.
+- [ ] Notify users/partners proportionate to impact.
+- [ ] Write post-incident review and assign improvement owners.
 
-Mốc thời gian chỉ là khung tham khảo; ưu tiên severity, evidence và quy trình incident response của tổ chức.
+Timelines are reference frameworks only; prioritize severity, evidence, and organizational incident response procedures.
 
-## 22. Ma trận kiểm thử và diễn tập
+## 22. Testing and drill matrix
 
-Chỉ thực hiện trên lab, staging hoặc domain do tổ chức kiểm soát. Không thử poisoning hoặc thay đổi DNS của bên thứ ba.
+Execute only in labs, staging, or organization-controlled domains. Never attempt poisoning or modifying third-party DNS.
 
-| Ca kiểm thử | Cách diễn tập an toàn | Kết quả mong đợi |
+| Test case | Safe drill method | Expected outcome |
 | --- | --- | --- |
-| Record drift | Thay record trong zone lab theo change đã duyệt | Monitoring phát hiện thay đổi và owner nhận alert |
-| Resolver mismatch | Dùng resolver lab trả answer khác có chủ đích | Runbook xác định resolver gây sai |
-| Authoritative mismatch | Dùng zone test với record sai | So sánh recursive/authoritative tìm đúng lớp |
-| Delegation change | Mô phỏng trong domain lab | Registrar/delegation alert được kích hoạt |
-| DNSSEC bogus | Dùng zone lab có DS/DNSKEY không khớp | Validating resolver báo lỗi phù hợp |
-| DoH difference | So sánh OS resolver và browser Secure DNS trong lab | Ghi nhận resolver thực tế từng context |
-| TLS mismatch | Dùng certificate test sai hostname | Browser chặn và người dùng không bypass |
-| CT monitoring | Cấp certificate test cho domain lab | CT alert phát hiện certificate mới |
-| HSTS | Kiểm tra host test có policy | Browser nâng request theo policy |
-| Cookie/session | Dùng account giả trong staging | Session có thể revoke và rotate |
-| Storage cleanup | Tạo dữ liệu giả trong Web Storage/IDB/cache | Runbook xóa đúng dữ liệu test |
-| Service worker | Deploy worker test mới trong staging | Version/scope được xác minh và cache cleanup |
-| Hosts file | Thay entry trong endpoint lab | EDR/config monitoring phát hiện |
-| DHCP/router | Thay resolver trong mạng lab | Network monitoring phát hiện DNS server lạ |
-| Incident communication | Diễn tập thông báo certificate warning | Người dùng không nhập credential/bypass |
-| Recovery | Khôi phục zone snapshot đã ký | Nhiều resolver và browser xác nhận đúng |
+| Record drift | Modify record in lab zone via approved change | Monitoring detects drift and alerts owner |
+| Resolver mismatch | Configure lab resolver to intentionally return differing answer | Runbook identifies faulty resolver |
+| Authoritative mismatch | Use test zone with incorrect record | Recursive vs. authoritative comparison pinpoints layer |
+| Delegation change | Simulate within lab domain | Registrar/delegation alert triggers |
+| DNSSEC bogus | Use lab zone with mismatched DS/DNSKEY | Validating resolver reports expected error |
+| DoH difference | Compare OS resolver and browser Secure DNS in lab | Actual resolver recorded per context |
+| TLS mismatch | Use test certificate with wrong hostname | Browser blocks and users do not bypass |
+| CT monitoring | Issue test certificate for lab domain | CT alert detects new certificate |
+| HSTS | Check test host carrying policy | Browser upgrades requests per policy |
+| Cookie/session | Use dummy account in staging | Sessions can be revoked and rotated |
+| Storage cleanup | Populate dummy data in Web Storage/IDB/cache | Runbook clears targeted test data |
+| Service worker | Deploy new test worker in staging | Version/scope verified and cache cleaned |
+| Hosts file | Modify entry on lab endpoint | EDR/config monitoring detects change |
+| DHCP/router | Change resolver on lab network | Network monitoring detects rogue DNS server |
+| Incident communication | Drill certificate warning advisory | Users do not enter credentials/bypass |
+| Recovery | Restore signed zone snapshot | Multiple resolvers and browsers confirm accuracy |
 
-### Tiêu chí hoàn thành diễn tập
+### Drill completion criteria
 
-- Phát hiện được thay đổi trong thời gian mục tiêu.
-- Xác định được lớp gây sai.
-- Evidence được lưu với timestamp và nguồn.
-- Registrar/DNS provider contact hoạt động.
-- DNS/TLS được khôi phục theo runbook.
-- Session và token được xử lý đúng threat model.
-- Browser state được kiểm tra mà không làm mất evidence.
-- Người dùng nhận được thông báo rõ ràng.
-- Action item có owner và deadline.
+- Change detected within target timeframe.
+- Faulty layer accurately identified.
+- Evidence saved with timestamps and sources.
+- Registrar/DNS provider contacts verified operational.
+- DNS/TLS restored following runbook.
+- Sessions and tokens handled according to threat model.
+- Browser state inspected without losing evidence.
+- Clear user communications delivered.
+- Action items assigned owners and deadlines.
 
-## 23. Sai lầm thường gặp
+## 23. Common mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Proper handling |
 | --- | --- | --- |
-| Thấy IP khác là kết luận hijacking | CDN/geo DNS có thể trả IP khác hợp lệ | So sánh resolver, CNAME, TTL, region và change record |
-| Chỉ sửa A record | Delegation hoặc nameserver vẫn bị chiếm | Kiểm tra registrar, NS, DS, glue và toàn zone |
-| Chỉ flush DNS cache | HTTP cache, service worker và session vẫn còn | Kiểm tra từng lớp browser/OS/resolver |
-| Bypass certificate warning | Credential có thể gửi tới server không tin cậy | Dừng truy cập và xác minh TLS |
-| Nghĩ HSTS ngăn mọi DNS hijacking | Server có cert hợp lệ vẫn có thể nhận kết nối | Kết hợp DNSSEC, PKI và monitoring |
-| Nghĩ DoH chứng minh answer đúng | Resolver mã hóa vẫn có thể trả answer sai | Đánh giá resolver trust và DNSSEC |
-| Nghĩ DNSSEC ngăn registrar takeover | Kẻ chiếm signing/control plane có thể ký dữ liệu mới | Bảo vệ registrar, key và provider account |
-| Nghĩ HttpOnly ngăn server giả nhận cookie | Browser vẫn gửi cookie nếu TLS hợp lệ cho host | Revoke session và xử lý certificate/DNS |
-| Chỉ thay certificate | Private key cũ hoặc DNS control plane vẫn bị lộ | Rotate key, revoke cert và khôi phục domain control |
-| Xóa toàn bộ browser storage ngay | Mất evidence và dữ liệu offline | Preserve evidence rồi cleanup có phạm vi |
-| Không kiểm tra MX/TXT/CAA | Email và certificate validation vẫn bị ảnh hưởng | Review toàn bộ zone record |
-| Coi CT log là bằng chứng compromise tuyệt đối | Có thể là issuance hợp lệ | Correlate CA, owner, deployment và thời gian |
-| Không kiểm tra Service Worker | Nội dung/cache cũ có thể tiếp tục ảnh hưởng | Kiểm tra registration, script URL và Cache Storage |
-| Dùng resolver public tùy ý | Có thể phá split DNS và policy nội bộ | Dùng resolver được phê duyệt |
-| Đóng incident ngay khi DNS trả đúng | Credential, TLS hoặc browser state còn rủi ro | Xác minh end-to-end và theo dõi sau khôi phục |
+| Concluding hijacking from one different IP | CDNs/geo DNS legitimately return varied IPs | Compare resolvers, CNAMEs, TTLs, regions, and change records |
+| Fixing only the A record | Delegation or nameservers remain hijacked | Inspect registrar, NS, DS, glue, and full zone |
+| Only flushing DNS cache | HTTP cache, service workers, and sessions persist | Check every browser/OS/resolver layer |
+| Bypassing certificate warnings | Credentials may be sent to untrusted servers | Halt access and verify TLS |
+| Assuming HSTS stops all DNS hijacking | Servers with valid certs still receive connections | Combine DNSSEC, PKI, and monitoring |
+| Assuming DoH proves answers are accurate | Encrypted resolvers can still return wrong answers | Evaluate resolver trust and DNSSEC |
+| Assuming DNSSEC stops registrar takeover | Attackers owning signing/control plane can sign rogue data | Secure registrar, keys, and provider accounts |
+| Assuming HttpOnly stops rogue servers receiving cookies | Browsers send cookies if TLS is valid for host | Revoke sessions and remediate certificates/DNS |
+| Only replacing the certificate | Old private key or DNS control plane remains exposed | Rotate keys, revoke cert, and restore domain control |
+| Wiping all browser storage immediately | Loses evidence and offline data | Preserve evidence, then perform scoped cleanup |
+| Failing to check MX/TXT/CAA | Email and certificate validation remain impacted | Review entire zone record set |
+| Treating CT logs as absolute proof of compromise | Issuance may be legitimate | Correlate CA, owner, deployment, and timestamps |
+| Failing to inspect Service Workers | Stale content/caches continue affecting users | Check registrations, script URLs, and Cache Storage |
+| Arbitrarily using public resolvers | May break split DNS and internal policies | Use approved resolvers |
+| Closing incident once DNS resolves properly | Credentials, TLS, or browser state remain at risk | Verify end-to-end and monitor post-recovery |
 
-## 24. Câu hỏi củng cố
+## 24. Reinforcement questions
 
-**Câu 1.** DNS hijacking khác HTTP redirect thế nào?
+**Question 1.** How does DNS hijacking differ from an HTTP redirect?
 
-**Giải đáp:** DNS hijacking làm thay đổi nơi hostname được phân giải trước kết nối; HTTP redirect là response từ server sau khi browser đã kết nối và gửi request.
+**Answer:** DNS hijacking alters how a hostname resolves before connection; an HTTP redirect is a server response after the browser connects and sends a request.
 
-**Câu 2.** DNS trả IP khác có đồng nghĩa attacker đọc được HTTPS traffic không?
+**Question 2.** Does DNS returning a different IP mean an attacker can read HTTPS traffic?
 
-**Giải đáp:** Không. Browser xác minh certificate cho hostname. Attacker cần có khả năng hoàn tất TLS được browser tin cậy hoặc chiếm trust/endpoint; không được bypass certificate warning.
+**Answer:** No. Browsers verify certificates for the hostname. An attacker must complete browser-trusted TLS or compromise trust/endpoints; certificate warnings must never be bypassed.
 
-**Câu 3.** DNSSEC bảo vệ điều gì?
+**Question 3.** What does DNSSEC protect?
 
-**Giải đáp:** Xác thực tính toàn vẹn và nguồn gốc dữ liệu DNS qua chuỗi chữ ký. Nó không mã hóa query và không ngăn quản trị zone bị chiếm quyền ký dữ liệu sai.
+**Answer:** Validates DNS data integrity and origin via signature chains. It does not encrypt queries and does not prevent compromised zone administrators from signing false records.
 
-**Câu 4.** DoH/DoT có thay DNSSEC không?
+**Question 4.** Do DoH/DoT replace DNSSEC?
 
-**Giải đáp:** Không. DoH/DoT mã hóa transport tới resolver; DNSSEC xác thực dữ liệu DNS. Hai cơ chế bảo vệ các phần khác nhau.
+**Answer:** No. DoH/DoT encrypt transport to the resolver; DNSSEC authenticates DNS data. Both mechanisms protect different layers.
 
-**Câu 5.** HSTS có ngăn DNS hijacking không?
+**Question 5.** Does HSTS prevent DNS hijacking?
 
-**Giải đáp:** Không. HSTS buộc HTTPS cho host đã có policy, nhưng không xác minh server đích là hạ tầng đúng nếu certificate vẫn hợp lệ.
+**Answer:** No. HSTS enforces HTTPS for hosts with recorded policies, yet cannot verify whether the target server is legitimate infrastructure if its certificate is valid.
 
-**Câu 6.** Vì sao HttpOnly không đủ trong sự cố DNS hijacking?
+**Question 6.** Why is HttpOnly insufficient during a DNS hijacking incident?
 
-**Giải đáp:** HttpOnly ngăn JavaScript đọc cookie, nhưng browser vẫn gửi cookie theo host/path/policy. Server giả mạo có TLS hợp lệ cho hostname vẫn có thể nhận request mang cookie.
+**Answer:** HttpOnly stops JavaScript from reading cookies, yet browsers still send cookies per host/path/policy. A rogue server with valid TLS for the hostname can still receive cookie-bearing requests.
 
-**Câu 7.** Vì sao cần kiểm tra Service Worker sau sự cố?
+**Question 7.** Why must Service Workers be checked after an incident?
 
-**Giải đáp:** Service worker và Cache Storage có vòng đời riêng; nội dung hoặc cache độc hại có thể còn sau khi DNS đã được khôi phục.
+**Answer:** Service workers and Cache Storage have independent lifecycles; malicious content or caches can persist after DNS is restored.
 
-**Câu 8.** Khi nào cần revoke session?
+**Question 8.** When must sessions be revoked?
 
-**Giải đáp:** Khi evidence cho thấy hoặc threat model xác định cookie/token có thể đã được gửi tới hạ tầng không tin cậy. Revoke server-side, không chỉ xóa cookie client.
+**Answer:** When evidence shows or the threat model establishes that cookies/tokens could have been sent to untrusted infrastructure. Revoke server-side, not merely by clearing client cookies.
 
-**Câu 9.** Vì sao phải kiểm tra MX, TXT và CAA?
+**Question 9.** Why must MX, TXT, and CAA records be checked?
 
-**Giải đáp:** DNS hijacking có thể ảnh hưởng email, domain verification, certificate issuance và các dịch vụ khác ngoài website.
+**Answer:** DNS hijacking can affect email routing, domain verification, certificate issuance, and services beyond the website.
 
-**Câu 10.** Điều kiện nào cho phép đóng incident?
+**Question 10.** What conditions allow closing the incident?
 
-**Giải đáp:** DNS/delegation/DNSSEC và TLS đã được xác minh, credential/session được xử lý, browser state được kiểm tra, monitoring ổn định và các action item có owner.
+**Answer:** DNS/delegation/DNSSEC and TLS are verified, credentials/sessions are handled, browser state is checked, monitoring is stable, and action items have owners.
 
-## 25. Tổng kết
+## 25. Summary
 
-DNS hijacking có thể bắt nguồn từ registrar, authoritative DNS, recursive resolver, router/DHCP, endpoint hoặc đường định tuyến. Phản ứng hiệu quả phải xác định nơi đầu tiên có dữ liệu sai, bảo toàn evidence và khôi phục control plane tương ứng. Không kết luận chỉ từ một IP khác hoặc một lần truy vấn; cần so sánh resolver, authoritative answer, delegation, TTL, DNSSEC và vùng mạng.
+DNS hijacking can originate from the registrar, authoritative DNS, recursive resolvers, routers/DHCP, endpoints, or routing paths. Effective response identifies the earliest point returning bad data, preserves evidence, and restores the corresponding control plane. Never jump to conclusions from a single differing IP or single query; compare resolvers, authoritative answers, delegation, TTLs, DNSSEC, and network regions.
 
-Trong browser security, DNS là một phần của chuỗi trust. Origin được xác định bởi URL, TLS xác minh hostname và certificate, cookie được gửi theo host/policy, còn Web Storage và service worker gắn với origin/storage key. Nếu attacker phục vụ nội dung dưới hostname thật với certificate được tin cậy, script có thể hoạt động trong origin đó. HttpOnly, HSTS, DoH và DNSSEC đều có ích nhưng mỗi cơ chế có giới hạn riêng.
+In browser security, DNS is part of the trust chain. Origins are defined by URL, TLS verifies hostnames and certificates, cookies are transmitted by host/policy, and Web Storage and service workers bind to origin/storage keys. If an attacker serves content under the real hostname with a trusted certificate, scripts can run in that origin. HttpOnly, HSTS, DoH, and DNSSEC all help, yet each has distinct limitations.
 
-Runbook cần phối hợp registrar, DNS provider, network, endpoint, CA và application team. Sau khi khôi phục record và certificate, đánh giá session/token, cookie, Web Storage, IndexedDB, Cache Storage và service worker theo phạm vi. Chỉ đóng incident khi DNS/TLS/browser behavior đã ổn định, credential exposure đã được xử lý và monitoring có thể phát hiện thay đổi tái diễn.
+Runbooks must coordinate registrars, DNS providers, network teams, endpoints, CAs, and application teams. After restoring records and certificates, evaluate sessions/tokens, cookies, Web Storage, IndexedDB, Cache Storage, and service workers within scope. Close the incident only once DNS/TLS/browser behavior is stable, credential exposure is addressed, and monitoring can catch recurring changes.
 
-## Tài liệu tham khảo
+## References
 
-1. [ICANN — Domain Name Registration Data Lookup (RDAP)](https://lookup.icann.org/): tra cứu thông tin đăng ký domain công khai.
-2. [ICANN — DNSSEC](https://www.icann.org/resources/pages/dnssec-2012-02-25-en): tổng quan DNSSEC và chuỗi xác thực.
-3. [IETF RFC 4033 — DNS Security Introduction and Requirements](https://www.rfc-editor.org/rfc/rfc4033): kiến trúc và yêu cầu DNSSEC.
-4. [IETF RFC 7858 — DNS over TLS](https://www.rfc-editor.org/rfc/rfc7858): bảo vệ transport DNS bằng TLS.
+1. [ICANN — Domain Name Registration Data Lookup (RDAP)](https://lookup.icann.org/): public domain registration data lookup.
+2. [ICANN — DNSSEC](https://www.icann.org/resources/pages/dnssec-2012-02-25-en): DNSSEC overview and validation chain.
+3. [IETF RFC 4033 — DNS Security Introduction and Requirements](https://www.rfc-editor.org/rfc/rfc4033): DNSSEC architecture and requirements.
+4. [IETF RFC 7858 — DNS over TLS](https://www.rfc-editor.org/rfc/rfc7858): securing DNS transport with TLS.
 5. [IETF RFC 8484 — DNS Queries over HTTPS](https://www.rfc-editor.org/rfc/rfc8484): DNS over HTTPS.
-6. [IETF RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797): HSTS và hành vi browser.
-7. [CA/Browser Forum — Baseline Requirements](https://cabforum.org/working-groups/server/baseline-requirements/): yêu cầu cấp và quản lý TLS certificate.
-8. [Certificate Transparency](https://certificate.transparency.dev/): giám sát certificate issuance công khai.
-9. [CISA — DNS Infrastructure Tampering](https://www.cisa.gov/news-events/alerts): hướng dẫn và cảnh báo về rủi ro hạ tầng DNS.
-10. [OWASP — Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): cấu hình TLS và xác thực kết nối.
+6. [IETF RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797): HSTS and browser behavior.
+7. [CA/Browser Forum — Baseline Requirements](https://cabforum.org/working-groups/server/baseline-requirements/): TLS certificate issuance and management requirements.
+8. [Certificate Transparency](https://certificate.transparency.dev/): public monitoring of certificate issuance.
+9. [CISA — DNS Infrastructure Tampering](https://www.cisa.gov/news-events/alerts): guidance and advisories on DNS infrastructure risks.
+10. [OWASP — Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): TLS configuration and connection validation.

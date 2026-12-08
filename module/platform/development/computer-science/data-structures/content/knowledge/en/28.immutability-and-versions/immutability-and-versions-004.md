@@ -1,55 +1,55 @@
-# Sao chép toàn bộ và chia sẻ cấu trúc giữa các phiên bản
+# Full Copying and Structural Sharing Across Versions
 
-## 1. Vì sao một cấu trúc dữ liệu cần nhiều phiên bản?
+## 1. Why Does a Data Structure Need Multiple Versions?
 
-Một ứng dụng thường cần giữ lại trạng thái cũ trong khi tiếp tục cập nhật trạng thái mới:
+An application often needs to retain an old state while continuing to update a new state:
 
-- Trình soạn thảo cần Undo/Redo.
-- Hệ thống cấu hình cần xem lại cấu hình trước khi thay đổi.
-- Một giao dịch cần đọc snapshot nhất quán trong khi giao dịch khác ghi dữ liệu.
-- Công cụ phân tích cần thử nhiều phương án bắt đầu từ cùng một trạng thái.
-- Bộ máy tìm kiếm hoặc trình biên dịch cần giữ nhiều trạng thái trung gian để so sánh.
+- Editors need Undo/Redo.
+- Configuration systems need to review a previous configuration before changing it.
+- One transaction needs to read a consistent snapshot while another transaction writes data.
+- Analysis tools need to try multiple alternatives starting from the same state.
+- Search engines or compilers need to keep multiple intermediate states for comparison.
 
-Nếu mỗi lần cập nhật ta sửa trực tiếp cấu trúc hiện tại, trạng thái trước đó có thể mất. Một cách đơn giản là sao chép toàn bộ cấu trúc trước mỗi lần sửa. Cách khác là tạo **phiên bản mới bất biến (persistent version)** và chia sẻ những phần không thay đổi với phiên bản cũ.
+If on every update we mutate the current structure directly, the previous state can be lost. One simple approach is to copy the entire structure before each modification. Another approach is to create an **immutable new version (persistent version)** and share unchanged parts with the old version.
 
-Hai cách có chi phí rất khác nhau:
+The two approaches have very different costs:
 
-- **Full copy:** tạo một bản sao độc lập của toàn bộ cấu trúc, sau đó cập nhật bản sao.
-- **Structural sharing:** giữ các nút cũ không đổi và chỉ tạo nút mới cho phần đường đi bị ảnh hưởng; các nhánh không đổi được nhiều phiên bản cùng tham chiếu.
+- **Full copy:** create an independent copy of the entire structure, then update the copy.
+- **Structural sharing:** keep old nodes unchanged and create new nodes only for the affected path; unchanged branches are referenced jointly by multiple versions.
 
-Chia sẻ cấu trúc có thể giảm lượng bộ nhớ cấp phát mỗi lần cập nhật từ O(n) xuống O(h), trong đó h là chiều cao cây. Nếu cây được cân bằng, h = O(log n).
+Structural sharing can reduce the memory allocated per update from O(n) to O(h), where h is the tree height. If the tree is balanced, h = O(log n).
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Bất biến và phiên bản** này giải thích cách sao chép toàn bộ và chia sẻ cấu trúc để lưu nhiều trạng thái dữ liệu.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build a foundation through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on invariants, operations, and time/memory complexity to choose the right structure. This lesson in the **Immutability and Versions** chapter explains full copying and structural sharing to store multiple data states.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt mutable structure, immutable value và persistent data structure.
-2. Phân tích chi phí tạo phiên bản bằng full copy.
-3. Giải thích path copying và structural sharing.
-4. Dùng root pointer để biểu diễn nhiều phiên bản và nhánh lịch sử.
-5. Cài đặt persistent binary search tree với insert/delete bất biến.
-6. Kiểm tra hai phiên bản có chia sẻ đúng các subtree không đổi.
-7. Nhận diện aliasing, mutable payload và chi phí giữ nhiều phiên bản.
-8. Phân biệt structural sharing với copy-on-write và snapshot của hệ thống lưu trữ.
+1. Distinguish mutable structures, immutable values, and persistent data structures.
+2. Analyze the cost of creating versions via full copy.
+3. Explain path copying and structural sharing.
+4. Use root pointers to represent multiple versions and history branches.
+5. Implement a persistent binary search tree with immutable insert/delete.
+6. Verify whether two versions properly share unchanged subtrees.
+7. Identify aliasing, mutable payloads, and the cost of retaining multiple versions.
+8. Distinguish structural sharing from copy-on-write and storage system snapshots.
 
-## 2. Bất biến, phiên bản và persistence
+## 2. Immutability, Versions, and Persistence
 
-Ba khái niệm có liên quan nhưng không đồng nghĩa.
+These three concepts are related but not synonymous.
 
-### 2.1. Mutable structure
+### 2.1. Mutable Structure
 
-Một cấu trúc mutable cho phép sửa trực tiếp nội dung của nó:
+A mutable structure allows modifying its contents directly:
 
 ~~~python
 items = [2, 4, 6]
 items[1] = 9
 ~~~
 
-Sau phép gán, cùng một list đã đổi từ [2, 4, 6] thành [2, 9, 6]. Nếu một phần khác của chương trình giữ tham chiếu tới list đó, nó cũng nhìn thấy giá trị mới.
+After the assignment, the same list has changed from `[2, 4, 6]` to `[2, 9, 6]`. If another part of the program holds a reference to that list, it sees the new value too.
 
-### 2.2. Immutable value
+### 2.2. Immutable Value
 
-Một đối tượng immutable không cho phép thay đổi trạng thái sau khi được tạo. Muốn có giá trị khác, ta tạo một đối tượng mới:
+An immutable object does not allow changing its state after creation. To obtain a different value, we create a new object:
 
 ~~~python
 from dataclasses import dataclass
@@ -65,11 +65,11 @@ origin = Point(0, 0)
 shifted = Point(origin.x + 3, origin.y + 4)
 ~~~
 
-origin vẫn là (0, 0); shifted là một giá trị mới.
+`origin` is still `(0, 0)`; `shifted` is a new value.
 
-### 2.3. Persistent data structure
+### 2.3. Persistent Data Structure
 
-Một persistent data structure giữ được các phiên bản trước sau khi tạo phiên bản mới. Thao tác cập nhật trả về phiên bản mới và phiên bản cũ vẫn đọc được:
+A persistent data structure preserves previous versions after creating a new version. An update operation returns a new version and the old version remains readable:
 
 ~~~text
 v0 --insert(5)--> v1 --delete(2)--> v2
@@ -77,31 +77,31 @@ v0 --insert(5)--> v1 --delete(2)--> v2
  +--insert(9)--> vA
 ~~~
 
-Lịch sử có thể là một chuỗi tuyến tính hoặc một đồ thị có nhánh. Persistence nói về khả năng truy cập lại các trạng thái cũ; nó không nhất thiết có nghĩa dữ liệu đã được ghi bền vững xuống đĩa.
+The history can be a linear chain or a branching graph. Persistence refers to the ability to re-access old states; it does not necessarily mean data has been durably written to disk.
 
-### 2.4. Vì sao immutable giúp chia sẻ an toàn?
+### 2.4. Why Does Immutability Make Sharing Safe?
 
-Nếu một node đã được công bố là immutable, mọi phiên bản có thể cùng tham chiếu node đó. Không phiên bản nào được sửa node dùng chung. Khi một cập nhật cần thay đổi node, nó tạo bản thay thế và nối node mới vào phiên bản mới.
+If a node has been published as immutable, all versions can reference that node together. No version may mutate a shared node. When an update needs to change a node, it creates a replacement and links the new node into the new version.
 
-Điều này loại bỏ một nguồn lỗi phổ biến: một phiên bản vô tình sửa dữ liệu mà phiên bản khác đang dùng.
+This eliminates a common source of bugs: one version accidentally mutating data that another version is using.
 
-## 3. Sao chép toàn bộ cấu trúc
+## 3. Full Copying of a Structure
 
-Giả sử một cấu trúc có n phần tử. Để tạo phiên bản mới:
+Suppose a structure has n elements. To create a new version:
 
-1. Duyệt và sao chép toàn bộ cấu trúc.
-2. Áp dụng thay đổi lên bản sao.
-3. Giữ bản cũ để có thể quay lại.
+1. Traverse and copy the entire structure.
+2. Apply changes to the copy.
+3. Keep the old copy so it is possible to revert.
 
-Nếu mỗi phiên bản được sao chép đầy đủ, chi phí mỗi lần cập nhật thường là:
+If every version is copied in full, the cost per update is typically:
 
 \[
 T_{copy}=O(n),\qquad S_{new}=O(n).
 \]
 
-Với k lần cập nhật và giữ tất cả phiên bản, lượng dữ liệu có thể lên tới O(kn), chưa tính overhead của đối tượng và allocator.
+With k updates and keeping all versions, the amount of data can reach O(kn), not counting object and allocator overhead.
 
-### 3.1. Ví dụ với list
+### 3.1. Example with a List
 
 ~~~python
 version_0 = [10, 20, 30, 40]
@@ -112,11 +112,11 @@ assert version_0 == [10, 20, 30, 40]
 assert version_1 == [10, 99, 30, 40]
 ~~~
 
-List mới có mảng tham chiếu riêng. Thay một vị trí trong version_1 không làm đổi version_0.
+The new list has its own array of references. Replacing a slot in `version_1` does not alter `version_0`.
 
-### 3.2. Shallow copy và deep copy
+### 3.2. Shallow Copy and Deep Copy
 
-list.copy() là shallow copy: nó sao chép mảng chứa tham chiếu, nhưng các object bên trong vẫn được chia sẻ.
+`list.copy()` is a shallow copy: it copies the array holding references, but the inner objects are still shared.
 
 ~~~python
 original = [{"tags": ["red"]}, {"tags": ["blue"]}]
@@ -127,9 +127,9 @@ shallow[0]["tags"].append("large")
 assert original[0]["tags"] == ["red", "large"]
 ~~~
 
-Thay đổi object lồng bên trong tác động đến cả hai list vì chúng cùng trỏ tới dictionary và list con.
+Modifying a nested object affects both lists because they both point to the same inner dictionary and list.
 
-copy.deepcopy() cố gắng sao chép cả object graph:
+`copy.deepcopy()` attempts to copy the entire object graph:
 
 ~~~python
 import copy
@@ -142,28 +142,28 @@ assert original[0]["tags"] == ["red"]
 assert independent[0]["tags"] == ["red", "large"]
 ~~~
 
-Deep copy có thể tốn O(size of reachable object graph), phải xử lý vòng tham chiếu, custom copy hooks và object không thể sao chép. Nó cũng có thể sao chép nhiều dữ liệu không thực sự cần thay đổi.
+Deep copy can cost O(size of reachable object graph), must handle reference cycles, custom copy hooks, and uncopyable objects. It can also copy a lot of data that does not actually need to change.
 
-### 3.3. Khi full copy là lựa chọn hợp lý
+### 3.3. When Full Copy Is a Reasonable Choice
 
-Full copy không phải lúc nào cũng xấu:
+Full copy is not always bad:
 
-- Cấu trúc nhỏ, n thấp.
-- Phiên bản chỉ tạo thỉnh thoảng.
-- Cần bản sao độc lập để đưa sang thành phần khác.
-- Cấu trúc mutable khó chuyển thành persistent.
-- Chi phí sao chép đơn giản hơn chi phí quản lý phiên bản.
+- The structure is small, n is low.
+- Versions are created only occasionally.
+- An independent copy is needed to pass to another component.
+- A mutable structure is hard to convert to persistent.
+- Copying costs are simpler than version-management overhead.
 
-Đo đạc workload thực tế trước khi tăng độ phức tạp của thiết kế.
+Measure the actual workload before adding design complexity.
 
-## 4. Chia sẻ cấu trúc (structural sharing)
+## 4. Structural Sharing
 
-Structural sharing là kỹ thuật nhiều phiên bản cùng tham chiếu các node immutable không thay đổi.
+Structural sharing is a technique where multiple versions jointly reference unchanged immutable nodes.
 
-Thay vì sao chép toàn bộ, ta chỉ tạo các node mới ở vùng cần cập nhật. Các nhánh còn lại được dùng chung.
+Instead of copying everything, we only create new nodes in the region needing an update. The remaining branches are shared.
 
 ~~~text
-Phiên bản v0:                  Phiên bản v1 sau khi thay đổi nhánh trái:
+Version v0:                    Version v1 after changing left branch:
 
           A                                  A'
          / \                                /  \
@@ -171,26 +171,26 @@ Phiên bản v0:                  Phiên bản v1 sau khi thay đổi nhánh tr�
        / \   \                            / \   \
       D   E   F                          D   E'  F
 
-Node A', B', E' là node mới.
-Node C, D, F được chia sẻ giữa v0 và v1.
+Nodes A', B', E' are new nodes.
+Nodes C, D, F are shared between v0 and v1.
 ~~~
 
-Đường đi từ root đến vùng thay đổi được sao chép; các subtree không nằm trên đường đó giữ nguyên identity và được tái sử dụng.
+The path from the root to the changed region is copied; subtrees not on that path retain their identity and are reused.
 
-### 4.1. Path copying
+### 4.1. Path Copying
 
-Với cây tìm kiếm nhị phân, tìm một khóa đi qua một đường từ root tới node đích. Khi cập nhật:
+In a binary search tree, finding a key traverses a path from the root to the target node. On update:
 
-1. Giữ nguyên các node không nằm trên đường đi.
-2. Tạo node mới cho node đích hoặc vị trí chèn.
-3. Khi đệ quy quay lui, tạo node cha mới trỏ tới child mới và child cũ không đổi.
-4. Root mới trở thành điểm vào của phiên bản mới.
+1. Leave nodes not on the path unchanged.
+2. Create a new node for the target node or insertion spot.
+3. As recursion unwinds, create a new parent node pointing to the new child and the unchanged old child.
+4. The new root becomes the entry point of the new version.
 
-Nếu đường đi có h node, một lần cập nhật tạo O(h) node mới. Những subtree ngoài đường đi được chia sẻ.
+If the path has h nodes, one update creates O(h) new nodes. Subtrees off the path are shared.
 
-### 4.2. Root là phiên bản
+### 4.2. The Root Is the Version
 
-Một root pointer xác định toàn bộ phiên bản:
+A single root pointer identifies an entire version:
 
 ~~~text
 roots:
@@ -198,14 +198,14 @@ roots:
   v1 -> root_1
   v2 -> root_2
 
-root_0, root_1, root_2 có thể trỏ tới các node chung.
+root_0, root_1, root_2 can point to shared nodes.
 ~~~
 
-Giữ root cũ là giữ được snapshot cũ. Không cần sao chép toàn bộ cây để tạo snapshot.
+Keeping an old root preserves the old snapshot. No full tree copy is needed to create a snapshot.
 
-## 5. Ví dụ trực quan: cập nhật một nhánh
+## 5. Visual Example: Updating One Branch
 
-Giả sử cây tìm kiếm có các khóa:
+Suppose a search tree has the keys:
 
 ~~~text
              8
@@ -215,7 +215,7 @@ Giả sử cây tìm kiếm có các khóa:
         1   6  10  14
 ~~~
 
-Chèn khóa 4. Đường tìm kiếm là 8 → 3 → 6 → nhánh trái rỗng. Persistent update tạo:
+Insert key 4. The search path is `8 → 3 → 6 → empty left branch`. A persistent update creates:
 
 ~~~text
 v0:                          v1:
@@ -229,29 +229,29 @@ v0:                          v1:
                              4
 ~~~
 
-Root 8, node 3 và node 6 trên đường cập nhật được thay bằng bản mới. Nhánh phải bắt đầu ở 12 và các node 10, 14 được chia sẻ nguyên vẹn.
+Root 8, node 3, and node 6 on the update path are replaced by new instances. The right branch starting at 12 and nodes 10, 14 are shared intact.
 
-Nếu v0 vẫn được giữ, tìm kiếm trong v0 không thể nhìn thấy khóa 4. v1 có khóa 4 mà không làm thay đổi v0.
+If `v0` is retained, searching in `v0` cannot see key 4. `v1` contains key 4 without altering `v0`.
 
-## 6. Độ phức tạp của full copy và structural sharing
+## 6. Complexity of Full Copy and Structural Sharing
 
-Gọi:
+Let:
 
-- n: số phần tử trong cấu trúc.
-- h: chiều cao cây.
-- k: số phiên bản cập nhật được giữ.
+- n: number of elements in the structure.
+- h: tree height.
+- k: number of retained updated versions.
 
-| Cách tạo phiên bản | Thời gian mỗi update | Node/dữ liệu mới mỗi update | Giữ k phiên bản |
+| Versioning approach | Time per update | New nodes/data per update | Retaining k versions |
 | --- | --- | --- | --- |
 | Full copy | O(n) | O(n) | O(kn) |
-| Path copying trên BST | O(h) | O(h) | O(n + kh) |
-| Path copying trên cây cân bằng | O(log n) | O(log n) | O(n + k log n) |
+| Path copying on BST | O(h) | O(h) | O(n + kh) |
+| Path copying on balanced tree | O(log n) | O(log n) | O(n + k log n) |
 
-Các công thức là cận số node/dữ liệu được tạo trong mô hình tương ứng, không bao gồm chi phí payload hoặc metadata phụ.
+The formulas represent bounds on created nodes/data in the respective models, excluding payload or auxiliary metadata overhead.
 
-### 6.1. Vì sao h quan trọng?
+### 6.1. Why Does h Matter?
 
-Path copying chỉ sao chép đường đi. Nếu BST bị lệch thành một danh sách:
+Path copying only copies the path. If a BST degenerates into a linked list:
 
 ~~~text
 1
@@ -265,31 +265,31 @@ Path copying chỉ sao chép đường đi. Nếu BST bị lệch thành một d
         5
 ~~~
 
-h = O(n), nên update vẫn có thể tạo O(n) node mới. Muốn bảo đảm O(log n), cần cây cân bằng hoặc cấu trúc có chiều cao bị chặn.
+`h = O(n)`, so an update can still create O(n) new nodes. To guarantee O(log n), a balanced tree or height-bounded structure is required.
 
-### 6.2. Tổng bộ nhớ không luôn là O(n + k log n)
+### 6.2. Total Memory Is Not Always O(n + k log n)
 
-Nếu mỗi phiên bản được tạo từ phiên bản trước và mỗi update chỉ tạo O(h) node, tổng số node đã tạo tối đa tăng theo tổng số node mới. Nhưng khi xóa root cũ, một số node có thể trở thành không còn được tham chiếu và được thu hồi.
+If each version is created from the previous one and each update creates O(h) nodes, total created nodes grow at most with total new nodes. However, when old roots are dropped, some nodes can become unreferenced and be reclaimed.
 
-Trong runtime có garbage collection hoặc reference counting, bộ nhớ thực tế phụ thuộc vào số phiên bản còn sống và graph các node mà chúng giữ lại. Không phải mọi node từng tạo đều phải tồn tại mãi.
+In a runtime with garbage collection or reference counting, actual memory depends on the number of live versions and the graph of nodes they keep alive. Not every node ever created must stay around forever.
 
-## 7. Persistent binary search tree
+## 7. Persistent Binary Search Tree
 
-Ta dùng một binary search tree (BST) để minh họa path copying. Mỗi node là immutable:
+We use a binary search tree (BST) to illustrate path copying. Each node is immutable:
 
-- key không đổi sau khi tạo.
-- left và right luôn trỏ tới node immutable hoặc None.
-- Không có thao tác sửa trực tiếp child của node.
+- `key` does not change after creation.
+- `left` and `right` always point to immutable nodes or `None`.
+- There are no operations that mutate a node's children directly.
 
-Quy tắc BST:
+BST invariant:
 
 \[
 keys(left)<key<keys(right).
 \]
 
-Một lần insert hoặc delete trả về root mới. Root cũ và toàn bộ cây cũ vẫn hợp lệ.
+An insert or delete returns a new root. The old root and the entire old tree remain valid.
 
-### 7.1. Node bất biến
+### 7.1. Immutable Node
 
 ~~~python
 from __future__ import annotations
@@ -303,9 +303,9 @@ class Node:
     right: Node | None = None
 ~~~
 
-frozen=True chặn phép gán lại field của Node. slots=True giảm một phần overhead object và ngăn tạo thuộc tính tùy ý.
+`frozen=True` blocks reassigning `Node` fields. `slots=True` reduces some object overhead and prevents creating arbitrary attributes.
 
-### 7.2. Tìm kiếm và minimum
+### 7.2. Search and Minimum
 
 ~~~python
 def contains(node: Node | None, key: int) -> bool:
@@ -327,9 +327,9 @@ def minimum_node(node: Node) -> Node:
     return current
 ~~~
 
-Tìm kiếm không tạo node và không thay đổi cây.
+Searching creates no nodes and does not alter the tree.
 
-### 7.3. Insert bằng path copying
+### 7.3. Insert via Path Copying
 
 ~~~python
 def insert_node(node: Node | None, key: int) -> Node:
@@ -351,11 +351,11 @@ def insert_node(node: Node | None, key: int) -> Node:
     return Node(node.key, node.left, new_right)
 ~~~
 
-Ở mỗi bước, chỉ tạo node cha mới nếu child thực sự thay đổi. Child còn lại được truyền nguyên tham chiếu cũ.
+At each step, a new parent node is created only if the child actually changed. The other child receives the exact old reference.
 
-Nếu khóa đã tồn tại, hàm trả về đúng node cũ. Không có lý do tạo phiên bản cây mới khi nội dung không đổi.
+If the key already exists, the function returns the exact old node. There is no reason to create a new tree version when the content has not changed.
 
-### 7.4. Delete bằng path copying
+### 7.4. Delete via Path Copying
 
 ~~~python
 def delete_node(node: Node | None, key: int) -> Node | None:
@@ -374,23 +374,23 @@ def delete_node(node: Node | None, key: int) -> Node | None:
             return node
         return Node(node.key, node.left, new_right)
 
-    # Đã tìm thấy node cần xóa.
+    # Found the node to delete.
     if node.left is None:
         return node.right
     if node.right is None:
         return node.left
 
-    # Có hai con: thay key bằng successor trong cây con phải.
+    # Two children: replace key with the successor in the right subtree.
     successor = minimum_node(node.right)
     new_right = delete_node(node.right, successor.key)
     return Node(successor.key, node.left, new_right)
 ~~~
 
-Khi node có một hoặc không có child, hàm có thể trả thẳng subtree còn lại. Subtree đó được chia sẻ nguyên vẹn, không cần tạo node mới.
+When a node has one or zero children, the function can return the remaining subtree directly. That subtree is shared intact without creating new nodes.
 
-Khi node có hai child, ta tìm successor là node nhỏ nhất trong cây con phải. Root mới dùng key của successor, giữ nguyên cây con trái và tạo phiên bản mới của cây con phải sau khi xóa successor.
+When a node has two children, we find the successor, which is the smallest node in the right subtree. The new root uses the successor's key, keeps the left subtree intact, and creates a new version of the right subtree after deleting the successor.
 
-### 7.5. Phiên bản có root riêng
+### 7.5. Versions with Separate Roots
 
 ~~~python
 @dataclass(frozen=True, slots=True)
@@ -427,11 +427,11 @@ class Version:
         return tuple(result)
 ~~~
 
-Version là một handle bất biến tới root. Hai Version có thể chứa cùng root hoặc các root khác nhau có nhiều node chung.
+`Version` is an immutable handle to a root. Two `Version` objects can hold the same root or different roots sharing many nodes.
 
-Các đoạn mã dùng cú pháp type union bằng dấu | và dataclass slots, nên cần Python 3.10 trở lên. BST trong ví dụ cố ý không tự cân bằng để làm rõ path copying; nó có worst-case height O(n). Với dữ liệu lớn hoặc thứ tự chèn bất lợi, hãy dùng persistent AVL/Red-black tree hoặc một cấu trúc persistent có bảo đảm chiều cao. Các hàm đệ quy cũng có thể chạm giới hạn recursion của Python nếu cây quá sâu.
+These snippets use union type syntax with `|` and dataclass `slots`, so Python 3.10 or higher is required. The BST in the example is intentionally not self-balancing to highlight path copying; it has worst-case height O(n). For large datasets or unfavorable insertion orders, use a persistent AVL/Red-black tree or a persistent structure with height guarantees. Recursive functions can also hit Python's recursion limit if the tree becomes too deep.
 
-## 8. Tạo hai phiên bản từ cùng một gốc
+## 8. Creating Two Versions from the Same Root
 
 ~~~python
 v0 = Version.from_values([8, 3, 12, 1, 6, 10, 14])
@@ -443,24 +443,24 @@ assert v1.inorder() == (1, 3, 4, 6, 8, 10, 12, 14)
 assert v2.inorder() == (1, 3, 6, 8, 10, 12, 13, 14)
 ~~~
 
-v1 và v2 cùng bắt đầu từ v0 nhưng tạo hai nhánh lịch sử khác nhau. v1 có khóa 4; v2 có khóa 13. Cả hai đều không làm thay đổi v0.
+`v1` and `v2` both start from `v0` yet create two distinct history branches. `v1` has key 4; `v2` has key 13. Neither alters `v0`.
 
-### 8.1. Kiểm tra structural sharing bằng identity
+### 8.1. Checking Structural Sharing via Identity
 
 ~~~python
-# Chèn 4 chỉ thay đổi đường đi bên trái.
+# Inserting 4 only alters the left path.
 assert v1.root.right is v0.root.right
 
-# Chèn 13 chỉ thay đổi đường đi bên phải.
+# Inserting 13 only alters the right path.
 assert v2.root.left is v0.root.left
 
-# Một subtree không nằm trên đường cập nhật vẫn được chia sẻ.
+# A subtree not on the update path remains shared.
 assert v1.root.right.left is v0.root.right.left
 ~~~
 
-Toán tử is kiểm tra hai biến có trỏ tới cùng object hay không. Đây là bằng chứng trực tiếp rằng các subtree không đổi được dùng chung, thay vì chỉ có giá trị bằng nhau.
+The `is` operator checks whether two variables point to the same object. This is direct evidence that unchanged subtrees are shared, rather than merely having equal values.
 
-### 8.2. Delete vẫn giữ phiên bản cũ
+### 8.2. Delete Still Preserves Old Versions
 
 ~~~python
 v3 = v1.delete(3)
@@ -471,9 +471,9 @@ assert v0.contains(4) is False
 assert v1.contains(4) is True
 ~~~
 
-Delete tạo root mới. Các phiên bản v0, v1 và v2 vẫn đọc được như trước.
+Delete creates a new root. Versions `v0`, `v1`, and `v2` remain readable as before.
 
-### 8.3. Thao tác không làm thay đổi dữ liệu
+### 8.3. Operations That Do Not Change Data
 
 ~~~python
 same_after_duplicate = v0.insert(8)
@@ -483,17 +483,17 @@ assert same_after_duplicate.root is v0.root
 assert same_after_missing_delete.root is v0.root
 ~~~
 
-Khi insert một khóa đã có hoặc delete một khóa vắng mặt, hàm giữ nguyên root. Đây là tối ưu quan trọng giúp không tạo node vô ích.
+When inserting an existing key or deleting a missing key, the function keeps the original root. This is an important optimization that avoids creating useless nodes.
 
-## 9. Root history là một đồ thị phiên bản
+## 9. Root History Is a Version Graph
 
-Một lịch sử chỉ có một nhánh có thể được biểu diễn như linked list các root:
+A history with only one branch can be represented as a linked list of roots:
 
 ~~~text
 v0 -> v1 -> v2 -> v3
 ~~~
 
-Nhưng khi người dùng Undo rồi thử một hướng khác, lịch sử có nhánh:
+But when a user performs Undo and then tries another direction, history branches:
 
 ~~~text
              v1 -- v2
@@ -503,79 +503,79 @@ v0 --------+
              vA -- vB
 ~~~
 
-Mỗi cạnh có thể đại diện cho một thao tác tạo phiên bản. Mỗi node lịch sử giữ root tương ứng.
+Each edge can represent a version-creating operation. Each history node holds its corresponding root.
 
-### 9.1. Undo và Redo
+### 9.1. Undo and Redo
 
-- Undo: chuyển con trỏ current về root của phiên bản trước.
-- Redo: chuyển current tới một phiên bản con đã ghi nhận.
-- Branch: tạo phiên bản mới từ bất kỳ root cũ nào.
-- Checkout: chuyển current tới root được chọn.
+- Undo: move the `current` pointer to the previous version's root.
+- Redo: move `current` to a recorded child version.
+- Branch: create a new version from any old root.
+- Checkout: move `current` to a selected root.
 
-Nếu các root là immutable, Undo không cần chạy ngược thao tác để phục hồi dữ liệu; chỉ cần đổi root hiện hành.
+If roots are immutable, Undo does not need to run inverse operations to restore data; it simply switches the active root.
 
-### 9.2. Lưu lịch sử thao tác hay lưu root?
+### 9.2. Storing Operation History or Storing Roots?
 
-Hai cách có mục tiêu khác nhau:
+The two approaches have different goals:
 
-- **Command/event history:** lưu các thao tác và phát lại để dựng trạng thái.
-- **Persistent roots:** lưu các root của snapshot; truy cập phiên bản trực tiếp.
+- **Command/event history:** stores operations and replays them to reconstruct state.
+- **Persistent roots:** stores snapshot roots; accesses versions directly.
 
-Hệ thống có thể kết hợp cả hai: log thao tác để audit, snapshot để phục hồi nhanh.
+A system can combine both: an operation log for auditing and snapshots for fast restoration.
 
-## 10. Structural sharing trong các cấu trúc khác
+## 10. Structural Sharing in Other Structures
 
-Path copying không chỉ dùng cho BST. Mấu chốt là cấu trúc phải có các phần con độc lập có thể được tham chiếu lại mà không bị sửa.
+Path copying is not limited to BSTs. The key is that the structure must have independent subparts that can be re-referenced without being mutated.
 
-### 10.1. Persistent linked list
+### 10.1. Persistent Linked List
 
-Một danh sách liên kết đơn immutable có thể chia sẻ đuôi:
+An immutable singly linked list can share its tail:
 
 ~~~text
 v0:  3 -> 5 -> 8 -> None
 
 v1:  1 -> 3 -> 5 -> 8 -> None
           ^^^^^^^^^^^^^^^
-          tail được chia sẻ
+          shared tail
 ~~~
 
-Thêm đầu danh sách chỉ tạo một node mới:
+Prepending to the list creates only one new node:
 
 \[
 prepend(x,L)=Node(x,L).
 \]
 
-Chi phí O(1) thời gian và O(1) node mới. Nhưng cập nhật phần tử ở vị trí i thường phải tạo lại i node đầu danh sách.
+The cost is O(1) time and O(1) new nodes. However, updating an element at index i typically requires recreating the first i nodes of the list.
 
-### 10.2. Persistent vector
+### 10.2. Persistent Vector
 
-Mảng thông thường lưu các phần tử trong vùng liên tục. Thay một phần tử thường cần sao chép O(n) phần tử hoặc tham chiếu để giữ phiên bản cũ.
+A standard array stores elements in a contiguous region. Replacing one element usually requires copying O(n) elements or references to preserve the old version.
 
-Persistent vector thường dùng trie nhiều nhánh:
+A persistent vector typically uses a multi-way trie:
 
-- Mỗi node nội bộ trỏ tới một nhóm node con.
-- Chỉ sao chép các node trên đường từ root tới vị trí cần thay.
-- Các nhánh còn lại được chia sẻ.
+- Each internal node points to a group of child nodes.
+- Only nodes on the path from the root to the position to replace are copied.
+- Remaining branches are shared.
 
-Với branching factor cố định B, chiều cao xấp xỉ \(\log_B n\). Một cập nhật thay phần tử có thể tạo O(log_B n) node mới thay vì sao chép cả vector.
+With a fixed branching factor B, the height is roughly \(\log_B n\). An element-replacement update can create O(log_B n) new nodes instead of copying the entire vector.
 
-### 10.3. Persistent map và set
+### 10.3. Persistent Map and Set
 
-Persistent map/set có thể dùng:
+Persistent maps/sets can use:
 
-- Hash Array Mapped Trie (HAMT), chia khóa băm thành các đoạn bit.
-- Cây tìm kiếm cân bằng bất biến.
-- B-tree hoặc trie bất biến.
+- Hash Array Mapped Trie (HAMT), splitting hashed keys into bit chunks.
+- Immutable balanced search trees.
+- Immutable B-trees or tries.
 
-Các cấu trúc này thường sao chép đường đi và chia sẻ các nhánh không đổi. HAMT phù hợp map/set tra cứu theo hash; cây có thứ tự phù hợp predecessor/successor và range query.
+These structures usually copy the path and share unchanged branches. HAMT suits hash-based map/set lookups; ordered trees suit predecessor/successor and range queries.
 
-### 10.4. Rope và cây chuỗi
+### 10.4. Rope and String Trees
 
-Một chuỗi lớn có thể được chia thành các đoạn ở lá của cây rope. Khi nối hoặc thay một đoạn, chỉ cần tạo node mới dọc đường đi và chia sẻ các đoạn không đổi.
+A large string can be split into segments at the leaves of a rope tree. When concatenating or replacing a segment, only new nodes along the path need to be created, sharing unchanged segments.
 
-Rope phù hợp thao tác chỉnh sửa chuỗi lớn, nơi sao chép toàn bộ chuỗi sau mỗi ký tự sẽ quá tốn kém.
+Ropes suit large-string editing operations, where copying the whole string after every character would be too expensive.
 
-## 11. Ví dụ persistent linked list
+## 11. Persistent Linked List Example
 
 ~~~python
 from dataclasses import dataclass
@@ -612,129 +612,129 @@ assert v1.tail is v0
 assert v2.tail is v0
 ~~~
 
-v1 và v2 tạo hai đầu danh sách khác nhau nhưng cùng trỏ tới tail v0. Đây là structural sharing ở dạng đơn giản nhất.
+`v1` and `v2` create two different list heads while both pointing to tail `v0`. This is structural sharing in its simplest form.
 
-## 12. Copy-on-write khác structural sharing như thế nào?
+## 12. How Does Copy-on-Write Differ from Structural Sharing?
 
-Hai kỹ thuật đều trì hoãn việc sao chép dữ liệu, nhưng cơ chế khác nhau.
+Both techniques defer copying data, but their mechanisms differ.
 
-| Đặc điểm | Structural sharing | Copy-on-write (COW) |
+| Characteristic | Structural sharing | Copy-on-write (COW) |
 | --- | --- | --- |
-| Mô hình thường gặp | Node immutable và phiên bản persistent | Bản sao có thể sửa, chia sẻ cho tới lần ghi |
-| Khi đọc | Nhiều phiên bản cùng đọc node | Các bản sao cùng đọc vùng dữ liệu |
-| Khi ghi | Tạo node mới dọc đường cập nhật | Sao chép page/buffer/đối tượng bị ghi rồi sửa bản riêng |
-| Đơn vị chia sẻ | Node, subtree, trie branch | Page, block, buffer hoặc object |
-| Bất biến | Dữ liệu đã công bố không bị sửa | Bản sao giữ ngữ nghĩa mutable; copy phát sinh khi ghi |
+| Typical model | Immutable nodes and persistent versions | Modifiable copies, shared until first write |
+| On read | Multiple versions read the same nodes | Copies read the same data region |
+| On write | Creates new nodes along the update path | Copies the written page/buffer/object then mutates private copy |
+| Unit of sharing | Node, subtree, trie branch | Page, block, buffer, or object |
+| Immutability | Published data is never modified | Copies preserve mutable semantics; copying occurs on write |
 
-### 12.1. COW ở hệ điều hành
+### 12.1. OS-Level COW
 
-Khi tạo process bằng cơ chế fork trên một số hệ điều hành, các page bộ nhớ ban đầu có thể được chia sẻ. Khi một process ghi vào page được chia sẻ, hệ điều hành tạo bản sao page đó rồi cho phép ghi lên bản riêng.
+When creating a process via `fork` on some operating systems, memory pages may initially be shared. When a process writes to a shared page, the OS creates a copy of that page and allows writing to the private copy.
 
-Đây là copy-on-write ở mức page. Ứng dụng vẫn nhìn thấy không gian bộ nhớ riêng của process.
+This is page-level copy-on-write. The application still perceives its own private process address space.
 
-### 12.2. COW trong thư viện
+### 12.2. COW in Libraries
 
-Một thư viện có thể cung cấp object có giao diện mutable nhưng trì hoãn sao chép buffer cho tới khi một bản sao được sửa. Người dùng cần hiểu rõ thời điểm copy và chi phí phát sinh.
+A library may provide objects with a mutable interface while deferring buffer copying until a copy is modified. Users need to understand when copying occurs and the resulting cost.
 
-### 12.3. Khi nào chọn kỹ thuật nào?
+### 12.3. When to Choose Which Technique?
 
-- Chọn structural sharing khi thiết kế được cấu trúc immutable và cần giữ nhiều snapshot/version.
-- Chọn COW khi cần giao diện mutable hoặc muốn chia sẻ buffer lớn cho tới khi có ghi.
-- Chọn full copy khi dữ liệu nhỏ hoặc cần cách ly hoàn toàn đơn giản.
+- Choose structural sharing when an immutable structure can be designed and many snapshots/versions are needed.
+- Choose COW when a mutable interface is needed or large buffers should be shared until written.
+- Choose full copy when data is small or simple complete isolation is required.
 
-## 13. Snapshot và MVCC trong cơ sở dữ liệu
+## 13. Snapshots and MVCC in Databases
 
-Multi-Version Concurrency Control (MVCC) cho phép nhiều giao dịch đọc các phiên bản dữ liệu khác nhau:
+Multi-Version Concurrency Control (MVCC) allows multiple transactions to read different versions of data:
 
-- Reader đang chạy có thể tiếp tục thấy snapshot tại thời điểm bắt đầu.
-- Writer tạo phiên bản mới hoặc ghi các bản ghi mới theo cơ chế của database.
-- Khi commit, giao dịch mới trở nên nhìn thấy theo quy tắc isolation.
-- Các phiên bản cũ chỉ được thu hồi khi không còn transaction nào cần đọc.
+- Running readers can continue seeing the snapshot as of their start time.
+- Writers create new versions or write new records according to the database's mechanism.
+- Upon commit, the new transaction becomes visible according to isolation rules.
+- Old versions are reclaimed only when no transaction still needs to read them.
 
-Một số hệ thống dùng page version, copy-on-write tree hoặc cấu trúc persistent để hỗ trợ snapshot. Chi tiết triển khai khác nhau theo database; không phải mọi MVCC đều dùng cùng một kỹ thuật structural sharing.
+Some systems use page versions, copy-on-write trees, or persistent structures to support snapshots. Implementation details vary by database; not all MVCC engines use the same structural sharing technique.
 
-### 13.1. Ví dụ snapshot
+### 13.1. Snapshot Example
 
 ~~~text
-Thời gian ---->
+Time ---->
 
-Reader R1:  begin ---- đọc snapshot S0 ---------------- commit
-Writer W:          begin -- tạo phiên bản S1 -- commit
-Reader R2:                                begin -- đọc S1 -- commit
+Reader R1:  begin ---- reads snapshot S0 ---------------- commit
+Writer W:          begin -- creates version S1 -- commit
+Reader R2:                                begin -- reads S1 -- commit
 
-R1 tiếp tục thấy S0.
-R2 bắt đầu sau commit nên thấy S1.
+R1 continues seeing S0.
+R2 starts after commit and thus sees S1.
 ~~~
 
-Persistent structures làm cho việc giữ root snapshot đơn giản: reader giữ root của phiên bản mà nó đã chọn. Writer tạo root mới và publish root đó theo cơ chế đồng bộ phù hợp.
+Persistent structures make holding a snapshot root simple: the reader holds the root of the version it selected. The writer creates a new root and publishes it using a suitable synchronization mechanism.
 
-### 13.2. Thu hồi phiên bản cũ
+### 13.2. Reclaiming Old Versions
 
-Không thể xóa node cũ ngay khi có root mới, vì reader hoặc nhánh lịch sử khác có thể còn tham chiếu tới nó. Cần cơ chế quản lý vòng đời như:
+Old nodes cannot be deleted as soon as a new root exists, because readers or other history branches may still reference them. A lifecycle management mechanism is needed, such as:
 
 - Reference counting.
 - Garbage collection.
 - Epoch-based reclamation.
-- Hazard pointers hoặc cơ chế reclamation khác trong hệ thống concurrent.
+- Hazard pointers or other reclamation mechanisms in concurrent systems.
 
-Chỉ thu hồi node khi chắc chắn không còn reader/version hợp lệ nào sử dụng nó.
+Reclaim a node only when it is certain no valid reader/version still uses it.
 
-## 14. Lợi ích của structural sharing
+## 14. Benefits of Structural Sharing
 
-### 14.1. Giữ snapshot rẻ hơn
+### 14.1. Cheaper Snapshot Retention
 
-Tạo một phiên bản mới chỉ cần cấp phát các node trên đường cập nhật. Root cũ vẫn giữ nguyên.
+Creating a new version only needs to allocate nodes along the update path. Old roots stay intact.
 
-### 14.2. Undo/Redo tự nhiên
+### 14.2. Natural Undo/Redo
 
-Undo chỉ cần chuyển về root trước. Redo hoặc branch có thể giữ root sau mà không phải chạy lại toàn bộ thao tác.
+Undo just switches back to the previous root. Redo or branching can retain a subsequent root without re-running all operations.
 
-### 14.3. Đọc đồng thời an toàn hơn
+### 14.3. Safer Concurrent Reads
 
-Nếu node thực sự immutable, nhiều reader có thể đọc cùng node mà không cần khóa bảo vệ việc sửa node. Việc publish root mới và quản lý vòng đời vẫn cần đồng bộ đúng.
+If nodes are truly immutable, multiple readers can read the same nodes without locks protecting against node mutation. Publishing new roots and managing lifecycles still require proper synchronization.
 
-### 14.4. So sánh phiên bản
+### 14.4. Version Comparison
 
-Hai phiên bản có thể chia sẻ phần lớn node. Khi cần diff, có thể bỏ qua subtree có cùng identity hoặc hash nội dung, rồi chỉ đi sâu vào vùng khác nhau.
+Two versions can share most nodes. When diffing, subtrees with identical identity or content hashes can be skipped, diving only into differing regions.
 
-Identity bằng nhau là bằng chứng mạnh rằng đó là cùng node. Identity khác nhau không chứng minh nội dung khác, vì hai node riêng có thể chứa giá trị bằng nhau.
+Equal identity is strong evidence that it is the same node. Different identity does not prove different content, because two separate nodes can hold equal values.
 
-### 14.5. Branching và thử nghiệm
+### 14.5. Branching and Experimentation
 
-Có thể tạo nhiều nhánh từ một snapshot:
+Multiple branches can be created from one snapshot:
 
-- Thử nhiều cấu hình.
-- Tìm kiếm nhiều trạng thái trong thuật toán.
-- Tạo nhánh chỉnh sửa trong editor.
-- So sánh các phương án mà không cần clone toàn bộ dữ liệu.
+- Testing multiple configurations.
+- Exploring multiple states in an algorithm.
+- Creating edit branches in an editor.
+- Comparing options without cloning all data.
 
-## 15. Chi phí và giới hạn
+## 15. Costs and Limitations
 
-Structural sharing giảm lượng dữ liệu phải sao chép, nhưng không làm chi phí bằng 0.
+Structural sharing reduces the amount of data copied, but does not make costs zero.
 
-### 15.1. Node allocation
+### 15.1. Node Allocation
 
-Mỗi update vẫn tạo node mới trên đường đi. Nếu update rất thường xuyên, lượng allocation và áp lực garbage collector có thể lớn.
+Every update still creates new nodes on the path. If updates are very frequent, allocation volume and garbage collector pressure can be high.
 
-### 15.2. Indirection và cache locality
+### 15.2. Indirection and Cache Locality
 
-Node-based structures dùng nhiều con trỏ. Việc duyệt có thể gây cache miss và locality kém hơn mảng liên tục. Một cấu trúc dùng ít bộ nhớ hơn vẫn có thể chậm hơn do pointer chasing.
+Node-based structures use many pointers. Traversal can cause cache misses and worse locality than contiguous arrays. A structure using less memory can still be slower due to pointer chasing.
 
-### 15.3. Giữ nhiều root
+### 15.3. Retaining Many Roots
 
-Giữ root của mọi phiên bản sẽ giữ sống tất cả node còn reachable từ những root đó. Nếu ứng dụng giữ snapshot quá lâu, bộ nhớ có thể tăng đáng kể.
+Keeping the root of every version keeps all nodes reachable from those roots alive. If the application retains snapshots too long, memory can grow substantially.
 
-### 15.4. Update rộng
+### 15.4. Wide Updates
 
-Một thao tác thay đổi hầu hết cấu trúc có thể phải tạo lại phần lớn node. Structural sharing có lợi nhất khi mỗi update thay đổi một vùng nhỏ so với tổng dữ liệu.
+An operation that changes most of the structure may have to recreate most nodes. Structural sharing pays off most when each update modifies a small region relative to the total data.
 
-### 15.5. Payload lớn
+### 15.5. Large Payloads
 
-Path copying thường chia sẻ payload ở node không đổi. Nhưng nếu payload mutable hoặc phải copy cùng node, chi phí có thể tăng mạnh. Hãy tách rõ key/value, node và object được tham chiếu.
+Path copying usually shares payloads in unchanged nodes. However, if payloads are mutable or must be copied alongside nodes, costs can spike sharply. Clearly separate keys/values, nodes, and referenced objects.
 
-## 16. Bất biến nông và bất biến sâu
+## 16. Shallow Immutability and Deep Immutability
 
-Một node frozen không tự động làm mọi object mà nó tham chiếu trở thành immutable.
+A frozen node does not automatically make every object it references immutable.
 
 ~~~python
 from dataclasses import dataclass
@@ -746,28 +746,28 @@ class Record:
 
 
 record = Record(["red"])
-record.tags.append("large")  # Vẫn sửa được list bên trong.
+record.tags.append("large")  # Still able to mutate the inner list.
 ~~~
 
-Field tags không thể được gán sang một list khác, nhưng list hiện tại vẫn mutable. Đây là **shallow immutability**.
+The `tags` field cannot be reassigned to another list, but the existing list remains mutable. This is **shallow immutability**.
 
-Để structural sharing an toàn, dữ liệu được chia sẻ phải immutable một cách đệ quy hoặc được bảo vệ bằng giao thức ownership:
+For structural sharing to be safe, shared data must be recursively immutable or protected by an ownership protocol:
 
-- Dùng tuple thay cho list.
-- Dùng frozenset thay cho set.
-- Dùng immutable map/set.
-- Chuyển payload mutable thành immutable snapshot trước khi gắn vào node.
-- Không trả tham chiếu mutable nội bộ cho caller.
+- Use `tuple` instead of `list`.
+- Use `frozenset` instead of `set`.
+- Use immutable maps/sets.
+- Convert mutable payloads to immutable snapshots before attaching them to nodes.
+- Do not return internal mutable references to callers.
 
-Nếu hai phiên bản chia sẻ node nhưng một caller sửa object payload dùng chung, cả hai phiên bản có thể bị ảnh hưởng dù node ngoài là frozen.
+If two versions share a node and a caller mutates a shared payload object, both versions can be affected even though the outer node is frozen.
 
-## 17. Aliasing và ownership
+## 17. Aliasing and Ownership
 
-Aliasing xảy ra khi nhiều biến hoặc nhiều phiên bản cùng tham chiếu một object.
+Aliasing occurs when multiple variables or versions reference the same object.
 
-Aliasing tự nó không phải lỗi. Structural sharing chủ động tạo alias giữa các phiên bản. Lỗi xuất hiện khi một alias có thể sửa object mà alias khác đang dựa vào.
+Aliasing itself is not a bug. Structural sharing intentionally creates aliases across versions. Bugs arise when one alias can mutate an object that another alias relies on.
 
-### 17.1. Ví dụ aliasing nguy hiểm
+### 17.1. Example of Dangerous Aliasing
 
 ~~~python
 shared_tags = ["stable"]
@@ -779,29 +779,29 @@ assert record_a.tags == ["stable", "changed"]
 assert record_b.tags == ["stable", "changed"]
 ~~~
 
-Cả hai record nhìn thấy thay đổi vì chúng cùng tham chiếu một list.
+Both records observe the change because they both reference the same list.
 
-### 17.2. Ownership rules
+### 17.2. Ownership Rules
 
-Để chia sẻ an toàn, có thể dùng một trong các quy tắc:
+To share safely, one of these rules can be used:
 
-- Object được chia sẻ là immutable.
-- Chỉ một owner được phép sửa; owner khác chỉ có quyền đọc.
-- Trước khi sửa, caller phải clone object theo copy-on-write.
-- API chỉ trả bản sao hoặc view không cho phép sửa nội bộ.
+- The shared object is immutable.
+- Only one owner is allowed to mutate; other owners only have read permission.
+- Before mutating, the caller must clone the object via copy-on-write.
+- The API only returns copies or views that forbid internal mutation.
 
-Trong persistent tree, cách đơn giản nhất là dùng node và payload immutable.
+In a persistent tree, the simplest approach is to use immutable nodes and payloads.
 
-### 17.3. Đừng nhầm equality với identity
+### 17.3. Do Not Confuse Equality with Identity
 
-- a == b: hai object có giá trị bằng nhau theo quy tắc equality.
-- a is b: hai tên cùng tham chiếu một object.
+- `a == b`: two objects have equal values according to equality rules.
+- `a is b`: two names reference the exact same object.
 
-Structural sharing nói về identity. Hai node có thể == nhưng không is; khi đó chúng không được chia sẻ vật lý.
+Structural sharing is about identity. Two nodes can be `==` without being `is`; in that case, they are not physically shared.
 
-## 18. Quản lý vòng đời phiên bản
+## 18. Version Lifecycle Management
 
-Mỗi root được giữ lại làm cho mọi node reachable từ root đó tiếp tục sống. Khi một phiên bản không còn cần thiết, bỏ tham chiếu tới root để runtime có cơ hội thu hồi những node chỉ phiên bản đó sử dụng.
+Every retained root keeps every node reachable from that root alive. When a version is no longer needed, drop the reference to the root so the runtime has an opportunity to reclaim nodes used exclusively by that version.
 
 ~~~text
 v0 root ----\
@@ -811,62 +811,62 @@ v1 root -----/
 v2 root -------- unique branch
 ~~~
 
-Nếu bỏ v2 root và không có root nào khác trỏ tới nhánh unique branch, nhánh đó có thể được thu hồi. Shared subtree vẫn sống vì v0 và v1 còn tham chiếu.
+If `v2 root` is dropped and no other root points to `unique branch`, that branch can be reclaimed. `shared subtree` stays alive because `v0` and `v1` still reference it.
 
-### 18.1. Reference counting
+### 18.1. Reference Counting
 
-Trong reference counting, một object được thu hồi khi số tham chiếu về 0. Cách này phù hợp với graph không có chu trình; chu trình tham chiếu cần collector hỗ trợ riêng.
+In reference counting, an object is reclaimed when its reference count drops to 0. This works well for acyclic graphs; reference cycles require separate collector support.
 
-### 18.2. Garbage collection
+### 18.2. Garbage Collection
 
-Garbage collector đánh dấu các object reachable từ root sống và thu hồi phần còn lại. Persistent graph có thể có nhiều đường tham chiếu tới cùng một node; collector xử lý reachability thay vì đếm node theo từng phiên bản.
+A garbage collector marks objects reachable from live roots and reclaims the rest. A persistent graph can have multiple reference paths to the same node; the collector handles reachability rather than counting nodes per version.
 
-### 18.3. Chính sách giữ lịch sử
+### 18.3. History Retention Policies
 
-Ứng dụng thường cần giới hạn số phiên bản giữ lại:
+Applications often need to limit how many versions are kept:
 
-- Giữ một số lượng snapshot gần nhất.
-- Giữ snapshot theo mốc thời gian.
-- Giữ phiên bản được gắn nhãn hoặc đang được reader sử dụng.
-- Gộp lịch sử cũ thành snapshot hoặc log nén.
+- Keep a fixed number of recent snapshots.
+- Keep snapshots by time window.
+- Keep versions that are tagged or actively used by readers.
+- Compact old history into snapshots or compressed logs.
 
-Không nên giữ mọi root vô thời hạn nếu dữ liệu liên tục tăng.
+Do not retain every root indefinitely if data continuously grows.
 
-## 19. Serialization và lưu trữ bền vững
+## 19. Serialization and Durable Storage
 
-Persistent data structure trong RAM không tự động trở thành dữ liệu bền vững khi process tắt.
+A persistent data structure in RAM does not automatically become durable data when the process exits.
 
-Nếu serialize từng phiên bản độc lập thành một cây JSON đầy đủ, structural sharing có thể bị mất: cùng một subtree được ghi lặp nhiều lần.
+If each version is serialized independently as a full JSON tree, structural sharing can be lost: the same subtree is written repeatedly.
 
-Một số cách giữ được tính chia sẻ khi lưu:
+Ways to preserve sharing when storing:
 
-- Serialize graph có ID node và tham chiếu node dùng chung.
-- Lưu node theo content hash (content-addressed storage).
-- Dùng append-only log và root manifest.
-- Tạo snapshot định kỳ và lưu delta giữa các phiên bản.
+- Serialize a graph with node IDs and shared node references.
+- Store nodes by content hash (content-addressed storage).
+- Use an append-only log and a root manifest.
+- Create periodic snapshots and store deltas between versions.
 
-Khi đọc lại, cần khôi phục các tham chiếu chung và xác minh node bất biến. Nếu chỉ cần một phiên bản cuối, serialize thành cấu trúc phẳng có thể đơn giản và phù hợp hơn.
+When reading back, restore shared references and verify immutable nodes. If only a single final version is needed, serializing to a flat structure may be simpler and more appropriate.
 
-### 19.1. Content-addressed node
+### 19.1. Content-Addressed Nodes
 
-Một node có thể được định danh bằng hash của nội dung và hash/ID của child:
+A node can be identified by the hash of its content and the hashes/IDs of its children:
 
 \[
 id(node)=H(key,id(left),id(right)).
 \]
 
-Hai node có cùng nội dung và cùng child ID có thể dùng chung một ID. Đây là nền tảng của một số hệ thống lưu trữ bất biến và Merkle DAG.
+Two nodes with the same content and same child IDs can share an ID. This is the foundation of several immutable storage systems and Merkle DAGs.
 
-Hash ID cần có encoding chuẩn, domain separation và xử lý collision theo yêu cầu độ tin cậy. Hash không thay thế kiểm tra nội dung khi hệ thống cần bảo đảm nghiêm ngặt.
+Hash IDs require canonical encoding, domain separation, and collision handling according to reliability requirements. Hashes do not replace content verification when strict guarantees are required.
 
-## 20. Kiểm thử persistent structures
+## 20. Testing Persistent Structures
 
-Một persistent structure cần kiểm thử hai nhóm thuộc tính:
+A persistent structure needs tests for two groups of properties:
 
-1. Giá trị của từng phiên bản đúng sau thao tác.
-2. Các phiên bản cũ không bị thay đổi và các node không đổi được chia sẻ.
+1. Each version's value is correct after operations.
+2. Old versions are not altered and unchanged nodes are shared.
 
-### 20.1. Kiểm tra phiên bản cũ
+### 20.1. Testing Old Versions
 
 ~~~python
 base = Version.from_values([2, 4, 6, 8])
@@ -879,7 +879,7 @@ assert base.inorder() == snapshot
 assert updated.inorder() == (4, 5, 6, 8)
 ~~~
 
-### 20.2. Kiểm tra structural sharing
+### 20.2. Testing Structural Sharing
 
 ~~~python
 base = Version.from_values([8, 3, 12, 1, 6, 10, 14])
@@ -890,7 +890,7 @@ assert changed.root.right is base.root.right
 assert changed.root.left is not base.root.left
 ~~~
 
-### 20.3. Đối chiếu với mô hình mutable chính xác
+### 20.3. Cross-Checking Against a Reference Mutable Model
 
 ~~~python
 versions = [Version()]
@@ -922,98 +922,98 @@ for version, reference in zip(versions, references):
     assert set(version.inorder()) == reference
 ~~~
 
-Mỗi snapshot được đối chiếu với set chuẩn tương ứng. Quan trọng là test không chỉ kiểm tra phiên bản cuối; cần xác minh mọi phiên bản cũ vẫn đúng.
+Each snapshot is checked against the corresponding reference set. Crucially, tests must not only check the final version; they must verify that all old versions remain valid.
 
-### 20.4. Property-based testing
+### 20.4. Property-Based Testing
 
-Với test sinh ngẫu nhiên, tạo nhiều chuỗi insert/delete, lưu root sau mỗi bước và so sánh với bản set tham chiếu. Thêm các trường hợp:
+With randomly generated tests, generate many insert/delete sequences, save the root after each step, and compare with a reference set. Include edge cases:
 
-- Chèn khóa đã có.
-- Xóa khóa vắng mặt.
-- Xóa root có hai child.
-- Xóa node có một child hoặc không có child.
-- Chèn theo thứ tự tăng/giảm khiến BST lệch.
-- Tạo nhiều nhánh từ cùng một phiên bản.
-- Bỏ một số root và giữ các root còn lại.
+- Inserting an existing key.
+- Deleting a missing key.
+- Deleting a root with two children.
+- Deleting a node with one child or zero children.
+- Inserting in ascending/descending order to skew the BST.
+- Creating multiple branches from the same version.
+- Dropping some roots while keeping remaining roots.
 
-## 21. Chọn full copy hay structural sharing?
+## 21. Choosing Full Copy or Structural Sharing?
 
-Hãy chọn dựa trên cấu trúc dữ liệu và workload:
+Choose based on data structure and workload:
 
-| Điều kiện | Full copy | Structural sharing |
+| Condition | Full copy | Structural sharing |
 | --- | --- | --- |
-| Dữ liệu nhỏ | Thường đơn giản và đủ nhanh | Có thể là phức tạp không cần thiết |
-| Update thay đổi gần như toàn bộ dữ liệu | Có thể hợp lý | Ít node được chia sẻ |
-| Update chỉ thay một nhánh nhỏ | Sao chép dư nhiều dữ liệu | Rất phù hợp |
-| Cần nhiều snapshot/branch | Bộ nhớ tăng nhanh | Có thể tiết kiệm đáng kể |
-| Cấu trúc mảng liên tục | Dễ triển khai, copy O(n) | Cần persistent vector/trie |
-| Cây/trie immutable | Không tận dụng được nhánh chung | Path copying tự nhiên |
-| Cần tương thích API mutable | Dễ hơn | Cần wrapper hoặc thiết kế lại |
+| Small data | Usually simple and fast enough | May be unnecessary complexity |
+| Updates change almost all data | Can be reasonable | Few nodes shared |
+| Updates change only a small branch | Copies lots of redundant data | Very suitable |
+| Many snapshots/branches needed | Memory grows quickly | Can save substantially |
+| Contiguous array structure | Easy to implement, O(n) copy | Needs persistent vector/trie |
+| Immutable tree/trie | Cannot leverage shared branches | Path copying is natural |
+| Mutable API compatibility needed | Easier | Needs wrappers or redesign |
 
-### 21.1. Câu hỏi trước khi quyết định
+### 21.1. Questions Before Deciding
 
-1. Mỗi phiên bản có bao nhiêu phần tử?
-2. Một update thường thay đổi bao nhiêu phần?
-3. Có cần giữ bao nhiêu phiên bản cùng lúc?
-4. Cấu trúc có thể biểu diễn bằng node immutable không?
-5. Chiều cao cây có được kiểm soát không?
-6. Payload có mutable hay có external resource?
-7. Runtime thu hồi object theo cơ chế nào?
-8. Chi phí pointer chasing có ảnh hưởng latency không?
-9. Có cần serialize hoặc chia sẻ phiên bản qua process/network?
+1. How many elements does each version have?
+2. How much of the data does an update typically change?
+3. How many versions need to be kept simultaneously?
+4. Can the structure be represented with immutable nodes?
+5. Is tree height controlled?
+6. Are payloads mutable or do they hold external resources?
+7. How does the runtime reclaim objects?
+8. Does pointer chasing affect latency?
+9. Do versions need to be serialized or shared across processes/networks?
 
-Nếu update thay đổi một phần nhỏ, có nhiều reader và cần snapshot cũ, structural sharing thường đáng cân nhắc. Nếu cấu trúc nhỏ hoặc update gần như thay toàn bộ, full copy có thể dễ hiểu và hiệu quả hơn.
+If updates change a small portion, there are many readers, and old snapshots are needed, structural sharing is usually worth considering. If the structure is small or updates replace nearly everything, full copying can be easier to understand and more effective.
 
-## 22. Các lỗi thường gặp
+## 22. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Sửa node đã được chia sẻ | Làm thay đổi nhiều phiên bản cùng lúc | Dùng node immutable |
-| Chỉ dùng frozen dataclass nhưng payload là list/dict | Bất biến nông, aliasing vẫn xảy ra | Dùng payload immutable hoặc copy theo ownership |
-| Nhầm shallow copy với deep copy | Object lồng bên trong vẫn dùng chung | Xác định rõ mức độc lập cần có |
-| Sao chép toàn bộ cây cho một cập nhật nhỏ | Tốn O(n) thời gian và bộ nhớ | Path copying trên đường cập nhật |
-| Tạo node mới ở mọi bước kể cả khi không đổi | Allocation thừa | Trả lại node cũ nếu child không đổi |
-| Cho rằng mọi path copying đều O(log n) | BST lệch vẫn có O(n) height | Dùng balanced persistent tree nếu cần bound |
-| Quên giữ root phiên bản cũ | Không thể quay lại snapshot | Lưu root trong version history |
-| Giữ mọi root vô thời hạn | Node cũ không được thu hồi | Đặt retention policy |
-| Nhầm identity với equality | Đánh giá sai mức chia sẻ | Dùng identity khi kiểm tra sharing |
-| Serialize mỗi phiên bản thành bản đầy đủ | Mất lợi ích chia sẻ khi lưu | Serialize graph hoặc content-addressed nodes |
-| Xem persistence là durability | Mất dữ liệu khi process tắt | Kết hợp storage/log bền vững |
-| Coi structural sharing giống COW | Dự đoán sai thời điểm copy | Phân biệt immutable path copying và mutable COW |
-| Bỏ qua chi phí pointer chasing | Latency cao dù allocation thấp | Benchmark cache locality và workload |
+| Mutating a shared node | Changes multiple versions simultaneously | Use immutable nodes |
+| Using only frozen dataclass while payload is list/dict | Shallow immutability; aliasing still occurs | Use immutable payloads or ownership-based copies |
+| Confusing shallow copy with deep copy | Nested objects remain shared | Clarify the required level of independence |
+| Copying the whole tree for a small update | Wastes O(n) time and memory | Path copying along the update path |
+| Creating new nodes at every step even when unchanged | Unnecessary allocation | Return the old node if children did not change |
+| Assuming all path copying is O(log n) | Skewed BST still has O(n) height | Use a balanced persistent tree if bounds are needed |
+| Forgetting to retain old version roots | Cannot revert to snapshot | Store roots in version history |
+| Keeping all roots indefinitely | Old nodes are never reclaimed | Set a retention policy |
+| Confusing identity with equality | Misjudges sharing level | Use identity when checking sharing |
+| Serializing each version as a full copy | Loses sharing benefits on storage | Serialize graph or content-addressed nodes |
+| Treating persistence as durability | Data lost when process exits | Combine with durable storage/logs |
+| Treating structural sharing as identical to COW | Mispredicts copy timing | Distinguish immutable path copying from mutable COW |
+| Ignoring pointer chasing cost | High latency despite low allocation | Benchmark cache locality and workload |
 
-## 23. Mini project: lịch sử phiên bản cấu hình
+## 23. Mini Project: Configuration Version History
 
-**Bối cảnh:** Một dịch vụ lưu cấu hình theo dạng cây key/value. Người vận hành có thể tạo phiên bản mới, thử nhiều thay đổi từ cùng một snapshot, so sánh phiên bản và quay lại cấu hình cũ.
+**Context:** A service stores configuration in a key/value tree. Operators can create new versions, test multiple changes from the same snapshot, compare versions, and revert to old configurations.
 
-### 23.1. Yêu cầu
+### 23.1. Requirements
 
-- Mỗi phiên bản có root riêng.
-- Cấu trúc node immutable.
-- Cập nhật một key tạo phiên bản mới bằng path copying.
-- Phiên bản cũ vẫn truy vấn được.
-- Có thể tạo hai nhánh từ cùng một root.
-- Subtree không đổi phải được chia sẻ.
-- Có chính sách giữ và bỏ root lịch sử.
+- Each version has its own root.
+- Immutable node structure.
+- Updating a key creates a new version via path copying.
+- Old versions remain queryable.
+- Two branches can be created from the same root.
+- Unchanged subtrees must be shared.
+- A policy exists to retain and drop historical roots.
 
-### 23.2. Bất biến
+### 23.2. Invariants
 
-- Không sửa node đã được công bố.
-- Mỗi root xác định một snapshot nhất quán.
-- Node mới chỉ được tạo trên đường cập nhật.
-- Subtree không đổi giữ nguyên identity.
-- Payload được chia sẻ phải immutable hoặc được quản lý ownership.
-- Bỏ root chỉ giải phóng những node không còn reachable từ root nào khác.
+- Never mutate published nodes.
+- Each root defines a consistent snapshot.
+- New nodes are only created along the update path.
+- Unchanged subtrees retain identity.
+- Shared payloads must be immutable or ownership-managed.
+- Dropping a root only frees nodes no longer reachable from any other root.
 
-### 23.3. Kịch bản thử
+### 23.3. Test Scenario
 
 ~~~python
 initial = Version.from_values([8, 3, 12, 1, 6, 10, 14])
 
-# Nhánh A thử thêm khóa 4.
+# Branch A tries adding key 4.
 branch_a = initial.insert(4)
 
-# Nhánh B thử thêm khóa 13 từ cùng snapshot ban đầu.
+# Branch B tries adding key 13 from the same initial snapshot.
 branch_b = initial.insert(13)
 
 assert initial.inorder() == (1, 3, 6, 8, 10, 12, 14)
@@ -1022,168 +1022,168 @@ assert not branch_a.contains(13)
 assert branch_b.contains(13)
 assert not branch_b.contains(4)
 
-# Hai nhánh cùng chia sẻ cây con không bị thay đổi.
+# Both branches share unchanged subtrees.
 assert branch_a.root.right is initial.root.right
 assert branch_b.root.left is initial.root.left
 ~~~
 
-### 23.4. Tiêu chí hoàn thành
+### 23.4. Completion Criteria
 
-Project đạt yêu cầu khi mọi phiên bản cho kết quả đúng, cập nhật không sửa root cũ, có bằng chứng identity về subtree được chia sẻ, và báo cáo phân tích số node mới theo chiều cao cây.
+The project meets requirements when all versions return correct results, updates do not modify old roots, identity evidence proves shared subtrees, and a report analyzes new node counts by tree height.
 
-## 24. Bài tập tự luyện và gợi ý
+## 24. Practice Exercises and Hints
 
-### Bài 1 — Immutable
+### Exercise 1 — Immutable
 
-Một list được truyền cho hai biến. Một biến sửa phần tử. Biến còn lại có nhìn thấy thay đổi không?
+A list is passed to two variables. One variable modifies an element. Does the other variable see the change?
 
-**Gợi ý:** Có, vì cả hai tên trỏ tới cùng list mutable.
+**Hint:** Yes, because both names point to the same mutable list.
 
-### Bài 2 — Persistence
+### Exercise 2 — Persistence
 
-Persistent data structure cần bảo đảm điều gì sau khi tạo phiên bản mới?
+What must a persistent data structure guarantee after creating a new version?
 
-**Gợi ý:** Các phiên bản cũ vẫn truy cập được và giữ giá trị trước đó.
+**Hint:** Old versions remain accessible and preserve their previous values.
 
-### Bài 3 — Full copy
+### Exercise 3 — Full Copy
 
-Sao chép một mảng n phần tử để tạo phiên bản mới tốn thời gian bao nhiêu?
+How much time does copying an n-element array to create a new version take?
 
-**Gợi ý:** O(n).
+**Hint:** O(n).
 
-### Bài 4 — Shallow copy
+### Exercise 4 — Shallow Copy
 
-Vì sao shallow copy của list chứa dictionary chưa độc lập hoàn toàn?
+Why is a shallow copy of a list containing dictionaries not completely independent?
 
-**Gợi ý:** Hai list vẫn tham chiếu cùng dictionary bên trong.
+**Hint:** Both lists still reference the same inner dictionaries.
 
-### Bài 5 — Deep copy
+### Exercise 5 — Deep Copy
 
-Deep copy có luôn rẻ hơn structural sharing không?
+Is deep copy always cheaper than structural sharing?
 
-**Gợi ý:** Không; nó có thể sao chép toàn bộ object graph.
+**Hint:** No; it may copy the entire object graph.
 
-### Bài 6 — Path copying
+### Exercise 6 — Path Copying
 
-Khi update một node trong BST, cần sao chép phần nào?
+When updating a node in a BST, which part needs to be copied?
 
-**Gợi ý:** Các node trên đường từ root tới vùng thay đổi.
+**Hint:** Nodes on the path from the root to the changed region.
 
-### Bài 7 — Subtree sharing
+### Exercise 7 — Subtree Sharing
 
-Một subtree không nằm trên đường cập nhật có thể được xử lý thế nào?
+How can a subtree not on the update path be handled?
 
-**Gợi ý:** Chia sẻ nguyên node giữa hai root.
+**Hint:** Share the exact node across both roots.
 
-### Bài 8 — Chi phí theo h
+### Exercise 8 — Cost in Terms of h
 
-Path copying trên cây chiều cao h tạo bao nhiêu node mới theo cận trên?
+Path copying on a tree of height h creates at most how many new nodes in big-O?
 
-**Gợi ý:** O(h).
+**Hint:** O(h).
 
-### Bài 9 — Cây cân bằng
+### Exercise 9 — Balanced Tree
 
-Nếu cây cân bằng, h thường là bao nhiêu?
+If a tree is balanced, what is h typically?
 
-**Gợi ý:** O(log n).
+**Hint:** O(log n).
 
-### Bài 10 — BST lệch
+### Exercise 10 — Skewed BST
 
-Nếu BST bị lệch thành danh sách, update path-copying có thể tốn bao nhiêu?
+If a BST degenerates into a list, how much can a path-copying update cost?
 
-**Gợi ý:** O(n).
+**Hint:** O(n).
 
-### Bài 11 — Root version
+### Exercise 11 — Root Version
 
-Vì sao một root pointer đủ để xác định phiên bản của cây immutable?
+Why is a single root pointer enough to identify a version of an immutable tree?
 
-**Gợi ý:** Root dẫn tới toàn bộ các node tạo nên snapshot.
+**Hint:** The root leads to all nodes forming the snapshot.
 
-### Bài 12 — Branching
+### Exercise 12 — Branching
 
-Có thể tạo hai phiên bản khác nhau từ cùng một root cũ không?
+Can two different versions be created from the same old root?
 
-**Gợi ý:** Có; mỗi update trả về root mới và không sửa root nguồn.
+**Hint:** Yes; each update returns a new root without mutating the source root.
 
-### Bài 13 — Identity
+### Exercise 13 — Identity
 
-Toán tử nào kiểm tra hai biến cùng tham chiếu một node trong Python?
+Which operator checks whether two variables reference the same node in Python?
 
-**Gợi ý:** is.
+**Hint:** `is`.
 
-### Bài 14 — Frozen dataclass
+### Exercise 14 — Frozen Dataclass
 
-frozen=True có làm list nằm trong field trở nên immutable không?
+Does `frozen=True` make a list in a field immutable?
 
-**Gợi ý:** Không; nó chỉ chặn gán lại field.
+**Hint:** No; it only blocks field reassignment.
 
-### Bài 15 — Linked list
+### Exercise 15 — Linked List
 
-Thêm đầu persistent linked list tạo bao nhiêu node mới?
+How many new nodes does prepending to a persistent linked list create?
 
-**Gợi ý:** Một node, O(1).
+**Hint:** One node, O(1).
 
-### Bài 16 — Persistent vector
+### Exercise 16 — Persistent Vector
 
-Vì sao persistent vector thường dùng trie nhiều nhánh thay vì mảng liên tục?
+Why do persistent vectors typically use a multi-way trie instead of a contiguous array?
 
-**Gợi ý:** Chỉ sao chép đường tới phần tử cần thay.
+**Hint:** Only the path to the element being replaced needs to be copied.
 
-### Bài 17 — COW
+### Exercise 17 — COW
 
-Copy-on-write thường sao chép dữ liệu vào thời điểm nào?
+When does copy-on-write typically copy data?
 
-**Gợi ý:** Khi một bản sao chuẩn bị ghi lên vùng đang được chia sẻ.
+**Hint:** When one copy is about to write to a shared region.
 
-### Bài 18 — MVCC
+### Exercise 18 — MVCC
 
-Vì sao reader cũ vẫn có thể thấy snapshot cũ sau khi writer commit?
+Why can an old reader still see the old snapshot after a writer commits?
 
-**Gợi ý:** Reader giữ phiên bản/root mà nó bắt đầu đọc.
+**Hint:** The reader holds the version/root with which it started reading.
 
-### Bài 19 — Reclamation
+### Exercise 19 — Reclamation
 
-Khi nào một subtree dùng chung có thể được thu hồi?
+When can a shared subtree be reclaimed?
 
-**Gợi ý:** Khi không còn root sống nào tham chiếu tới nó.
+**Hint:** When no live root references it anymore.
 
-### Bài 20 — Chọn phương án
+### Exercise 20 — Choosing an Approach
 
-Một cấu trúc nhỏ có 20 phần tử và chỉ tạo một snapshot. Full copy hay structural sharing có thể đơn giản hơn?
+A small structure has 20 elements and creates only one snapshot. Would full copy or structural sharing be simpler?
 
-**Gợi ý:** Full copy có thể đủ đơn giản và hiệu quả; cần đo workload.
+**Hint:** Full copy may be simple and efficient enough; measure the workload.
 
-## 25. Checklist và tổng kết
+## 25. Checklist and Summary
 
-Trước khi chọn hoặc triển khai nhiều phiên bản, hãy kiểm:
+Before choosing or implementing multiple versions, check:
 
-1. **Semantics:** dữ liệu cũ có cần giữ nguyên sau update?
-2. **Immutability:** node và payload được chia sẻ có thực sự immutable?
-3. **Copy level:** cần shallow copy hay deep copy?
-4. **Update shape:** một update thay đổi bao nhiêu phần của cấu trúc?
-5. **Path:** đường cập nhật dài bao nhiêu node?
-6. **Balance:** chiều cao cây có được kiểm soát?
-7. **Root:** mỗi phiên bản có root/handle riêng?
-8. **Sharing:** subtree không đổi có giữ identity?
-9. **No-op:** thao tác không đổi dữ liệu có giữ root cũ?
-10. **Aliasing:** có object mutable nào bị chia sẻ ngoài ý muốn?
-11. **History:** có chính sách giữ Undo/Redo và các nhánh?
-12. **Reclamation:** node không còn reachable được thu hồi thế nào?
-13. **Concurrency:** publish root và quản lý reader có an toàn?
-14. **Serialization:** có giữ graph sharing khi lưu nếu cần?
-15. **Performance:** đã đo allocation, memory, cache locality và latency?
+1. **Semantics:** does old data need to remain intact after updates?
+2. **Immutability:** are shared nodes and payloads truly immutable?
+3. **Copy level:** is shallow copy or deep copy needed?
+4. **Update shape:** how much of the structure does one update change?
+5. **Path:** how many nodes long is the update path?
+6. **Balance:** is tree height controlled?
+7. **Root:** does each version have its own root/handle?
+8. **Sharing:** do unchanged subtrees retain identity?
+9. **No-op:** do non-mutating operations preserve the old root?
+10. **Aliasing:** are any mutable objects unintentionally shared?
+11. **History:** is there a policy for retaining Undo/Redo and branches?
+12. **Reclamation:** how are unreachable nodes reclaimed?
+13. **Concurrency:** are root publication and reader management safe?
+14. **Serialization:** is graph sharing preserved on save if needed?
+15. **Performance:** have allocation, memory, cache locality, and latency been measured?
 
-### Những điểm cần nhớ
+### Key Points to Remember
 
-- Full copy tạo bản sao toàn bộ, thường tốn O(n) mỗi lần tạo phiên bản.
-- Structural sharing dùng chung các node immutable không đổi giữa nhiều phiên bản.
-- Path copying tạo node mới trên đường từ root tới vùng cập nhật, chi phí O(h).
-- Cây cân bằng có h = O(log n); BST không cân bằng có worst-case h = O(n).
-- Root pointer đại diện cho một phiên bản; nhiều root có thể tạo lịch sử phân nhánh.
-- Persistent linked list có thể chia sẻ tail; persistent vector/map dùng trie hoặc cây.
-- Copy-on-write trì hoãn copy cho tới khi ghi, khác với path copying trên node immutable.
-- Frozen object không bảo đảm payload lồng bên trong immutable.
-- Giữ root cũ giữ node reachable; cần chính sách thu hồi phiên bản.
-- Persistence trong RAM không đồng nghĩa durability trên đĩa.
+- Full copy creates an entire duplicate, typically costing O(n) per version created.
+- Structural sharing shares unchanged immutable nodes across multiple versions.
+- Path copying creates new nodes along the path from root to update region, costing O(h).
+- Balanced trees have h = O(log n); unbalanced BSTs have worst-case h = O(n).
+- A root pointer represents a version; multiple roots can create a branching history.
+- Persistent linked lists can share tails; persistent vectors/maps use tries or trees.
+- Copy-on-write defers copying until write, unlike path copying on immutable nodes.
+- Frozen objects do not guarantee that nested payloads are immutable.
+- Keeping old roots keeps nodes reachable; a version reclamation policy is needed.
+- Persistence in RAM does not mean durability on disk.
 
-**Kết luận:** Sao chép toàn bộ là cách dễ hiểu để tạo snapshot độc lập nhưng thường tốn O(n) thời gian và bộ nhớ cho mỗi phiên bản. Structural sharing tận dụng tính bất biến: chỉ tạo node mới dọc đường cập nhật và chia sẻ các subtree không đổi. Với cây có chiều cao h, một update path-copying tạo O(h) node mới; nếu cây cân bằng, chi phí là O(log n). Root pointer cho phép giữ nhiều snapshot và tạo nhánh lịch sử mà không sửa dữ liệu cũ. Muốn lợi ích này an toàn, mọi node và payload được chia sẻ phải immutable hoặc tuân theo quy tắc ownership rõ ràng, đồng thời hệ thống cần quản lý vòng đời các root còn sống.
+**Conclusion:** Full copying is an easy-to-understand way to create independent snapshots, but typically costs O(n) time and memory per version. Structural sharing leverages immutability: only creating new nodes along the update path and sharing unchanged subtrees. For a tree of height h, a path-copying update creates O(h) new nodes; if the tree is balanced, the cost is O(log n). Root pointers allow retaining multiple snapshots and creating history branches without modifying old data. For this benefit to be safe, all shared nodes and payloads must be immutable or follow clear ownership rules, and the system must manage the lifecycle of live roots.

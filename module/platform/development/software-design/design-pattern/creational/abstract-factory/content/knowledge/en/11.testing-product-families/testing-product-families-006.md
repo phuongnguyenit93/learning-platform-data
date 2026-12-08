@@ -1,32 +1,32 @@
-# Dùng fake factory và fake product để kiểm thử client độc lập với hạ tầng
+# Using Fake Factories and Fake Products to Test Clients Independently of Infrastructure
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong mẫu thiết kế **Abstract Factory** thuộc nhóm *Creational Design Patterns*, client tạo và sử dụng một **họ sản phẩm liên quan** thông qua các interface. Cách thiết kế đó đặc biệt hữu ích khi kiểm thử: thay vì khởi động giao diện thật, truy cập dịch vụ bên ngoài hoặc nạp thư viện hạ tầng, test có thể truyền vào client một **fake factory** tạo ra những **fake product** đơn giản trong bộ nhớ.
+In the **Abstract Factory** pattern from *Creational Design Patterns*, clients create and use a **family of related products** through interfaces. That design is especially useful for testing: instead of launching a real UI, calling external services, or loading infrastructure libraries, tests can pass the client a **fake factory** that produces simple in-memory **fake products**.
 
-Bài học thuộc chương **Kiểm thử** của chủ đề **Abstract Factory trong Design Pattern**. Sau khi học, bạn có thể:
+This lesson belongs to the **Testing** chapter of the **Abstract Factory in Design Patterns** topic. After completing it, you will be able to:
 
-- Nhận diện ranh giới phụ thuộc giữa **client**, **AbstractFactory**, **AbstractProduct** và các implementation gắn với hạ tầng.
-- Xây dựng một **fake factory** triển khai đúng factory interface và cung cấp đủ **fake product** của các loại mà client cần.
-- Dùng fake product để trả dữ liệu có kiểm soát, ghi nhận lời gọi và kiểm tra kết quả mà không cần GUI toolkit hoặc hệ thống bên ngoài.
-- Kiểm thử cả nhánh thành công, nhánh khác điều kiện và các thao tác mà client đã yêu cầu sản phẩm thực hiện.
-- Hiểu điều fake unit test **chứng minh được** và điều cần kiểm tra riêng bằng **contract test/integration test** trên concrete factory thật.
+- Identify dependency boundaries among the **client**, **AbstractFactory**, **AbstractProduct**, and infrastructure-bound implementations.
+- Build a **fake factory** that implements the factory interface and supplies all **fake products** of the types the client needs.
+- Use fake products to return controlled data, record invocations, and verify results without a GUI toolkit or external systems.
+- Test success branches, conditional branches, and operations that the client asked products to perform.
+- Understand what fake unit tests **prove** and what must be verified separately using **contract tests/integration tests** on real concrete factories.
 
-Ví dụ dùng **Java 17+**, không cần thư viện test hoặc framework DI. Phần kiểm tra được chạy bằng các hàm assertion đơn giản trong `main`. Bạn có thể chuyển cùng ý tưởng sang JUnit sau khi hiểu luồng kiểm thử.
+The example uses **Java 17+** with no test library or DI framework. Checks run via simple assertion helpers in `main`. You can transfer the exact same idea to JUnit once you understand the testing flow.
 
-## 2. Vì sao dùng Abstract Factory giúp kiểm thử dễ hơn?
+## 2. Why Does Abstract Factory Make Testing Easier?
 
-Giả sử một màn hình cài đặt thông báo phải tạo:
+Suppose a notification settings screen must create:
 
-1. Một `Checkbox` “Nhận thông báo”, có trạng thái được chọn hoặc chưa chọn.
-2. Một `Button` “Lưu”; nút chỉ được bật khi checkbox đang được chọn.
+1. A "Nhận thông báo" (Enable notifications) `Checkbox` holding a checked or unchecked state.
+2. A "Lưu" (Save) `Button`; the button is enabled only when the checkbox is checked.
 
-Ứng dụng thực có thể dùng Swing, JavaFX hoặc một thư viện UI khác. Nếu client trực tiếp tạo widget của toolkit, bài test client có thể phải khởi tạo môi trường đồ họa, xử lý event loop hoặc chịu ảnh hưởng của hệ điều hành.
+A real application might use Swing, JavaFX, or another UI library. If the client instantiates toolkit widgets directly, client tests may have to initialize a graphics environment, drive an event loop, or suffer OS-specific issues.
 
-Một dạng phụ thuộc chặt vào hạ tầng:
+An example of tight coupling to infrastructure:
 
 ```java
-// Minh họa vấn đề: client tạo widget hạ tầng trực tiếp.
+// Illustrates the problem: client instantiates infrastructure widgets directly.
 final class HardToTestScreen {
     void show() {
         javax.swing.JCheckBox box =
@@ -35,14 +35,14 @@ final class HardToTestScreen {
                 new javax.swing.JButton("Lưu");
 
         button.setEnabled(box.isSelected());
-        // Các bước tiếp theo còn phụ thuộc giao diện Swing.
+        // Subsequent steps still depend on Swing UI.
     }
 }
 ```
 
-Đoạn trên không sai cú pháp Java, nhưng muốn kiểm thử riêng **quyết định bật/tắt nút**, ta phải làm việc với các lớp Swing dù logic thực chất chỉ cần hai hành vi: đọc trạng thái checkbox và đặt trạng thái nút.
+This snippet is valid Java syntax, yet to test just the **button enable/disable decision**, you have to deal with Swing classes even though the logic only needs two behaviors: reading the checkbox state and setting the button state.
 
-Với Abstract Factory, ta định nghĩa những interface thể hiện đúng nhu cầu đó:
+With Abstract Factory, we define interfaces capturing those exact needs:
 
 ```java
 interface Button {
@@ -61,51 +61,51 @@ interface GUIFactory {
 }
 ```
 
-Client chỉ nhìn thấy `GUIFactory`, `Button` và `Checkbox`. Khi chạy ứng dụng, composition root có thể truyền một `SwingGUIFactory` hoặc một concrete factory tương ứng hạ tầng thật. Khi chạy unit test, ta truyền `FakeGUIFactory`.
+The client sees only `GUIFactory`, `Button`, and `Checkbox`. At application runtime, the composition root can pass a `SwingGUIFactory` or another concrete factory for real infrastructure. During unit tests, we pass `FakeGUIFactory`.
 
 ```mermaid
 flowchart TB
     C["NotificationSettingsScreen (client)"]
     A["GUIFactory + Button + Checkbox (interfaces)"]
-    P["Concrete GUI factory + widget thật"]
+    P["Concrete GUI factory + real widgets"]
     T["FakeGUIFactory + FakeButton + FakeCheckbox"]
-    C -->|"phụ thuộc"| A
+    C -->|"depends on"| A
     P -. "implements" .-> A
     T -. "implements" .-> A
-    R["Chạy ứng dụng"] --> P
+    R["Run application"] --> P
     U["Unit test"] --> T
 ```
 
-**Nguyên tắc thiết kế cần thấy rõ:** client **không biết** mình đang nhận product thật hay product fake; nó chỉ gọi các hành vi trên product interface. Đây là khả năng thay thế implementation mà Abstract Factory hỗ trợ.
+**Design principle to recognize:** the client **does not know** whether it receives real or fake products; it simply invokes behaviors on product interfaces. This is the implementation substitutability that Abstract Factory enables.
 
-## 3. Phân biệt fake factory, fake product và các test double khác
+## 3. Distinguishing Fake Factories, Fake Products, and Other Test Doubles
 
-Trong bài này, **fake factory** là một implementation nhỏ của `GUIFactory` dùng trong test; nó **tạo và trả các fake product**, thay vì tạo widget thực. Fake product là đối tượng triển khai `Button` hoặc `Checkbox`, hoạt động hoàn toàn trong bộ nhớ.
+In this lesson, a **fake factory** is a small test implementation of `GUIFactory`; it **creates and returns fake products** rather than real widgets. A fake product is an object implementing `Button` or `Checkbox` that operates completely in memory.
 
-| Thành phần | Trong ứng dụng thật | Trong unit test |
+| Component | In the Real Application | In Unit Tests |
 |---|---|---|
-| AbstractFactory | `GUIFactory` | **Vẫn là `GUIFactory`** |
-| AbstractProduct A | `Button` | **Vẫn là `Button`** |
-| AbstractProduct B | `Checkbox` | **Vẫn là `Checkbox`** |
-| ConcreteFactory | `SwingGUIFactory` hoặc factory của toolkit khác | `FakeGUIFactory` |
-| ConcreteProduct A | Widget nút thật/adapter của nó | `FakeButton` |
-| ConcreteProduct B | Widget ô chọn thật/adapter của nó | `FakeCheckbox` |
-| Client | `NotificationSettingsScreen` | **Chính client đó**, không thay thuật toán |
+| AbstractFactory | `GUIFactory` | **Still `GUIFactory`** |
+| AbstractProduct A | `Button` | **Still `Button`** |
+| AbstractProduct B | `Checkbox` | **Still `Checkbox`** |
+| ConcreteFactory | `SwingGUIFactory` or another toolkit's factory | `FakeGUIFactory` |
+| ConcreteProduct A | Real button widget/its adapter | `FakeButton` |
+| ConcreteProduct B | Real checkbox widget/its adapter | `FakeCheckbox` |
+| Client | `NotificationSettingsScreen` | **The exact same client**, algorithm unchanged |
 
-Một số thuật ngữ kiểm thử gần nhau:
+A few closely related testing terms:
 
-- **Stub:** trả về dữ liệu định sẵn, thường không lưu lịch sử tương tác.
-- **Fake:** có triển khai tối giản nhưng hoạt động được, thường sử dụng dữ liệu trong bộ nhớ; ví dụ một checkbox giả có trạng thái `checked`.
-- **Spy:** ghi nhận các lần gọi và tham số để test có thể kiểm tra.
-- **Mock:** đối tượng có kỳ vọng tương tác được cấu hình và xác minh, thường do framework hỗ trợ.
+- **Stub:** returns canned data, usually without recording interaction history.
+- **Fake:** has a simplified yet working implementation, typically using in-memory data; e.g., a fake checkbox holding a `checked` state.
+- **Spy:** records invocations and arguments so tests can inspect them.
+- **Mock:** an object with pre-configured interaction expectations that are verified, typically supported by a framework.
 
-Một fake product có thể **đồng thời ghi nhận lời gọi** để phục vụ phép kiểm tra, tức mang một số đặc điểm của spy. Mục tiêu không phải tranh luận tên gọi mà là giữ implementation test **đủ nhỏ, có kiểm soát và không sử dụng hạ tầng thật**.
+A fake product can **also record calls** to support assertions, meaning it carries some spy characteristics. The goal is not to debate terminology, but to keep test implementations **small, controlled, and free of real infrastructure**.
 
-Fake factory khác với một fake product riêng lẻ: nếu chỉ fake `Button` mà client tự tạo `new SwingCheckbox(...)`, unit test vẫn còn phụ thuộc toolkit. Factory giúp thay **trọn bộ sản phẩm** mà client cần.
+A fake factory differs from a standalone fake product: if you only fake `Button` while the client still runs `new SwingCheckbox(...)`, the unit test remains tied to the toolkit. A factory swaps **the entire set of products** the client needs.
 
-## 4. Client cần kiểm thử
+## 4. The Client Under Test
 
-Đây là logic nghiệp vụ mẫu: nếu thông báo đang được chọn thì nút “Lưu” được bật; nếu chưa được chọn thì nút bị vô hiệu hóa.
+Here is the sample business logic: if notifications are checked, the "Lưu" button is enabled; if unchecked, the button is disabled.
 
 ```java
 import java.util.Objects;
@@ -130,21 +130,21 @@ final class NotificationSettingsScreen {
 }
 ```
 
-Ở đây:
+Here:
 
-- Client nhận **`GUIFactory` qua constructor**. Đây là cách tiêm phụ thuộc đơn giản, không cần DI framework.
-- Client yêu cầu hai **loại sản phẩm** qua factory, không gọi constructor của sản phẩm thật.
-- Logic cần kiểm tra là `save.setEnabled(notifications.isChecked())`.
-- Client gọi `render()` để yêu cầu mỗi sản phẩm hiển thị.
-- Client không biết giao diện là Light, Dark, Swing, JavaFX hay fake.
+- The client receives **`GUIFactory` via its constructor**. This is simple dependency injection without needing a DI framework.
+- The client requests two **product types** through the factory without calling constructors of concrete products.
+- The logic under test is `save.setEnabled(notifications.isChecked())`.
+- The client calls `render()` to tell each product to display itself.
+- The client does not know whether the UI is Light, Dark, Swing, JavaFX, or fake.
 
-Ta muốn xác minh ba nhóm hành vi: **tạo đúng sản phẩm với đúng tham số**, **đặt trạng thái nút đúng theo checkbox** và **yêu cầu hiển thị mỗi sản phẩm**. Không cần kiểm tra pixel hay khởi động giao diện thật để chứng minh những việc này.
+We want to verify three groups of behaviors: **creating the right products with the right arguments**, **setting button state according to the checkbox**, and **requesting each product to render**. There is no need to inspect pixels or start a real UI to prove these behaviors.
 
-## 5. Xây dựng FakeButton và FakeCheckbox
+## 5. Building FakeButton and FakeCheckbox
 
-### 5.1. FakeButton: lưu trạng thái và ghi nhận lệnh
+### 5.1. FakeButton: Storing State and Recording Commands
 
-`FakeButton` phải triển khai đúng `Button`. Nó có thể lưu lần gọi gần nhất của `setEnabled` và số lần được render:
+`FakeButton` must properly implement `Button`. It can record the latest `setEnabled` argument and how many times `render` was called:
 
 ```java
 final class FakeButton implements Button {
@@ -170,18 +170,18 @@ final class FakeButton implements Button {
 }
 ```
 
-Trong test, sau khi gọi client, ta có thể kiểm tra:
+In the test, after running the client, we can check:
 
-- `label` là `"Lưu"`.
+- `label` is `"Lưu"`.
 - `setEnabledCalls == 1`.
-- `enabled` đúng với trạng thái checkbox.
+- `enabled` matches the checkbox state.
 - `renderCalls == 1`.
 
-Fake không cần vẽ nút. Nó chỉ cần đáp ứng những hành vi client thực sự sử dụng.
+The fake does not need to draw a button. It only needs to fulfill the behaviors the client actually uses.
 
-### 5.2. FakeCheckbox: cung cấp dữ liệu đầu vào có kiểm soát
+### 5.2. FakeCheckbox: Providing Controlled Input Data
 
-`FakeCheckbox` lưu trạng thái `checked` và ghi nhận client đã đọc trạng thái bao nhiêu lần:
+`FakeCheckbox` stores its `checked` state and counts how many times the client read that state:
 
 ```java
 final class FakeCheckbox implements Checkbox {
@@ -208,16 +208,16 @@ final class FakeCheckbox implements Checkbox {
 }
 ```
 
-Với fake này, test chọn được hai trường hợp:
+With this fake, the test can choose two cases:
 
-- `checked = true`: nút “Lưu” phải bật.
-- `checked = false`: nút “Lưu” phải tắt.
+- `checked = true`: the "Lưu" button must be enabled.
+- `checked = false`: the "Lưu" button must be disabled.
 
-Vì trạng thái được cấp qua constructor, test không phụ thuộc vào sự kiện click, thời điểm chạy event loop hoặc trạng thái ngầm của toolkit. `isCheckedCalls` còn giúp biết client có đọc checkbox hay không.
+Because the state is supplied via the constructor, the test does not depend on click events, event-loop timing, or hidden toolkit state. `isCheckedCalls` also tells us whether the client read the checkbox.
 
-## 6. FakeGUIFactory: thay cả họ sản phẩm
+## 6. FakeGUIFactory: Replacing the Entire Product Family
 
-Factory giả triển khai **chính interface production client đang dùng**, không phát minh một interface chỉ dành cho test:
+The fake factory implements the **exact production interface used by the client**, without inventing a test-only interface:
 
 ```java
 final class FakeGUIFactory implements GUIFactory {
@@ -245,18 +245,18 @@ final class FakeGUIFactory implements GUIFactory {
 }
 ```
 
-Fake factory có hai nhiệm vụ:
+The fake factory has two responsibilities:
 
-1. **Cung cấp sản phẩm có thể dùng được:** mọi kết quả đều triển khai product interface tương ứng.
-2. **Tạo điểm quan sát cho test:** test giữ biến kiểu `FakeGUIFactory`, có thể xem `lastButton`, `lastCheckbox` và số lần khởi tạo.
+1. **Supplying usable products:** every returned object implements its corresponding product interface.
+2. **Providing observation points for tests:** the test holds a `FakeGUIFactory` variable and can inspect `lastButton`, `lastCheckbox`, and creation counts.
 
-Client vẫn nhận biến kiểu `GUIFactory`; chỉ code test biết cấu trúc nội bộ của fake. Nhờ vậy, việc bổ sung trường đếm hoặc lịch sử trong fake không buộc sửa mã client.
+The client still receives a variable of type `GUIFactory`; only test code knows the fake's internal structure. Thus, adding counters or history fields inside the fake does not require editing client code.
 
-**Phạm vi fake:** ta tạo một `FakeGUIFactory` mới trong mỗi ca test, nên các bộ đếm và tham chiếu không bị rò từ ca test này sang ca khác. Trong ví dụ này mỗi lời gọi `create...` tạo một fake product mới, phù hợp với phép kiểm tra đơn giản. Nếu API sản phẩm thực cam kết dùng lại hoặc quản lý tài nguyên, fake và phép kiểm tra cần phản ánh **đúng hợp đồng vòng đời** đó.
+**Fake scope:** we instantiate a fresh `FakeGUIFactory` per test case, so counters and references do not leak from one test case to another. In this example, each `create...` call returns a new fake product, suitable for simple checks. If the real product API promises reuse or resource management, fakes and tests must reflect **that exact lifecycle contract**.
 
-## 7. Ví dụ Java 17 chạy độc lập: kiểm thử hai nhánh của client
+## 7. Standalone Java 17 Example: Testing Both Client Branches
 
-Đoạn mã sau là chương trình **đầy đủ**. Đặt nguyên vẹn vào `Demo.java`. Toàn bộ test chạy trong bộ nhớ và **không khởi tạo bất kỳ widget hạ tầng nào**.
+The following code is a **complete** program. Place it verbatim into `Demo.java`. All tests run in memory and **initialize zero infrastructure widgets**.
 
 ```java
 import java.util.Objects;
@@ -280,7 +280,7 @@ interface GUIFactory {
             String label, boolean initiallyChecked);
 }
 
-// Client cần kiểm thử
+// Client under test
 final class NotificationSettingsScreen {
     private final GUIFactory factory;
 
@@ -346,7 +346,7 @@ final class FakeCheckbox implements Checkbox {
     }
 }
 
-// FakeFactory: tạo trọn bộ FakeProduct theo các interface
+// FakeFactory: creates a complete set of FakeProducts per the interfaces
 final class FakeGUIFactory implements GUIFactory {
     int buttonCreates;
     int checkboxCreates;
@@ -378,15 +378,15 @@ public class Demo {
     }
 
     static void verifyClient(boolean initiallyChecked) {
-        // Arrange: một fake factory mới cho mỗi ca test.
+        // Arrange: a fresh fake factory for each test case.
         FakeGUIFactory fake = new FakeGUIFactory();
         NotificationSettingsScreen client =
                 new NotificationSettingsScreen(fake);
 
-        // Act: chạy chính logic client cần kiểm thử.
+        // Act: run the exact client logic under test.
         client.show(initiallyChecked);
 
-        // Assert: factory được gọi với đúng loại và số lượng.
+        // Assert: factory was called with the right types and counts.
         check(fake.buttonCreates == 1,
                 "Must create exactly one button");
         check(fake.checkboxCreates == 1,
@@ -396,7 +396,7 @@ public class Demo {
         check(fake.lastCheckbox != null,
                 "Fake checkbox was not created");
 
-        // Assert: dữ liệu gửi vào factory được giữ nguyên.
+        // Assert: data passed into the factory was preserved.
         check("Lưu".equals(fake.lastButton.label),
                 "Wrong button label");
         check("Nhận thông báo".equals(fake.lastCheckbox.label),
@@ -404,7 +404,7 @@ public class Demo {
         check(fake.lastCheckbox.checked == initiallyChecked,
                 "Wrong checkbox initial state");
 
-        // Assert: client đã áp dụng đúng quy tắc nghiệp vụ.
+        // Assert: client applied the business rule properly.
         check(fake.lastButton.enabled == initiallyChecked,
                 "Button enabled state differs from checkbox");
         check(fake.lastButton.setEnabledCalls == 1,
@@ -412,7 +412,7 @@ public class Demo {
         check(fake.lastCheckbox.isCheckedCalls == 1,
                 "Client must read checkbox state once");
 
-        // Assert: client yêu cầu hiển thị cả hai sản phẩm.
+        // Assert: client asked both products to render.
         check(fake.lastButton.renderCalls == 1,
                 "Button must be rendered once");
         check(fake.lastCheckbox.renderCalls == 1,
@@ -431,14 +431,14 @@ public class Demo {
 }
 ```
 
-Biên dịch và chạy bằng JDK:
+Compile and run with the JDK:
 
 ```powershell
 javac -encoding UTF-8 Demo.java
 java Demo
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS: checked -> button enabled
@@ -446,160 +446,160 @@ PASS: unchecked -> button disabled
 PASS: all client tests
 ```
 
-Nếu một phép kiểm tra thất bại, `check(...)` ném `AssertionError`, chương trình dừng và báo vị trí lỗi. Điều này đủ để minh họa cách tổ chức **Arrange – Act – Assert** mà không cần phụ thuộc JUnit hoặc Mockito.
+If a check fails, `check(...)` throws `AssertionError`, halting the program and reporting the failure location. This is enough to illustrate the **Arrange – Act – Assert** structure without depending on JUnit or Mockito.
 
-### Vì sao nên chạy cả hai nhánh?
+### Why Run Both Branches?
 
-Nếu chỉ kiểm tra `initiallyChecked = true`, một implementation lỗi luôn bật nút có thể vẫn khiến test thành công. Khi chạy thêm `false`, phép kiểm tra sẽ phát hiện nút bị bật dù checkbox chưa được chọn.
+If you only test `initiallyChecked = true`, a buggy implementation that always enables the button will still pass. Adding `false` catches the bug where the button is enabled even though the checkbox is unchecked.
 
-Tương tự, nếu test chỉ kiểm tra `buttonCreates == 1`, client có thể tạo đúng nút nhưng không truyền đúng nhãn hoặc không cập nhật trạng thái. Fake product giúp quan sát **hành vi sau khi factory trả sản phẩm**, chứ không chỉ quan sát việc gọi factory.
+Similarly, if the test only checks `buttonCreates == 1`, the client might create the right button without passing the right label or updating its state. Fake products make it possible to observe **behavior after the factory returns products**, not merely factory calls.
 
-## 8. Cách đọc các assertion cho đúng
+## 8. Reading Assertions Properly
 
-Một bài kiểm thử client với fake factory thường có ba nhóm assertion:
+A client test using a fake factory typically has three groups of assertions:
 
-| Nhóm | Câu hỏi kiểm tra | Ví dụ |
+| Group | Verification Question | Example |
 |---|---|---|
-| **Tương tác tạo sản phẩm** | Client yêu cầu những loại sản phẩm nào? | `buttonCreates == 1` và `checkboxCreates == 1` |
-| **Tham số và đầu ra qua contract** | Client truyền dữ liệu nào và xử lý kết quả ra sao? | Nhãn `"Lưu"`, `initiallyChecked`; nút bật/tắt đúng |
-| **Tương tác với fake product** | Client đã thực hiện đúng hành vi trên sản phẩm chưa? | `setEnabledCalls == 1`, `renderCalls == 1` |
+| **Product-creation interaction** | Which product types and how many did the client request? | `buttonCreates == 1` and `checkboxCreates == 1` |
+| **Arguments and output via contract** | What data did the client pass and how did it handle results? | Label `"Lưu"`, `initiallyChecked`; button enabled/disabled appropriately |
+| **Interaction with fake products** | Did the client perform the right actions on the products? | `setEnabledCalls == 1`, `renderCalls == 1` |
 
-**Đừng kiểm tra quá mức chi tiết cài đặt.** Nếu contract chỉ cần “client đưa nút về trạng thái đúng”, việc buộc `setEnabled` phải được gọi chính xác một lần có thể khiến test giòn khi logic hợp lệ đổi thành hai lệnh idempotent. Bộ đếm trong ví dụ có ích để minh họa; trong code thật, hãy ưu tiên các assertion gắn với **hành vi bắt buộc**.
+**Do not over-assert implementation details.** If the contract only requires "the client puts the button in the right state", forcing `setEnabled` to be called strictly once can make tests brittle if valid logic changes to two idempotent calls. Counters in the example are helpful for illustration; in real code, prefer assertions tied to **mandatory behavior**.
 
-Cũng cần phân biệt:
+Also distinguish between:
 
-- `fake.lastButton.enabled == initiallyChecked` kiểm tra **kết quả quan sát được trên fake**.
-- `fake.lastButton.setEnabledCalls == 1` kiểm tra **mẫu tương tác** của client.
+- `fake.lastButton.enabled == initiallyChecked` checks the **observable outcome on the fake**.
+- `fake.lastButton.setEnabledCalls == 1` checks the client's **interaction pattern**.
 
-Hai điều này có thể kiểm tra ở các mức chặt khác nhau tùy contract. Một số ứng dụng cần xác minh chính xác số lần gửi lệnh (ví dụ giao dịch hoặc side effect); ứng dụng khác chỉ cần trạng thái cuối cùng.
+These two can be asserted at different strictness levels depending on the contract. Some applications must verify exact command counts (e.g., transactions or side effects); others only care about final state.
 
-## 9. Vì sao cách kiểm thử này độc lập với hạ tầng?
+## 9. Why Is This Testing Approach Independent of Infrastructure?
 
-Trong chương trình đầy đủ:
+In the full program:
 
-- Không có `new SwingButton(...)`, `new JFrame(...)`, kết nối cơ sở dữ liệu hoặc lời gọi mạng.
-- `NotificationSettingsScreen` không import lớp widget của toolkit; nó chỉ nhận `GUIFactory` và dùng product interface.
-- `FakeGUIFactory` tự tạo cả `FakeButton` lẫn `FakeCheckbox` và giữ trạng thái trong bộ nhớ.
-- Test kiểm soát đầu vào (`true` hoặc `false`) và kiểm tra phản ứng của client.
-- Không có sự kiện click thật, event loop, render pixel hoặc phụ thuộc trạng thái máy người chạy test.
+- There is no `new SwingButton(...)`, `new JFrame(...)`, database connection, or network call.
+- `NotificationSettingsScreen` imports no toolkit widget classes; it takes only `GUIFactory` and uses product interfaces.
+- `FakeGUIFactory` creates both `FakeButton` and `FakeCheckbox` and keeps state in memory.
+- Tests control the input (`true` or `false`) and inspect the client's response.
+- There are no real click events, event loops, pixel rendering, or dependencies on the test runner's machine state.
 
-Đây là một **unit test của client**. Nó chứng minh rằng **khi các sản phẩm tuân thủ hợp đồng đã nêu**, client yêu cầu đúng sản phẩm và xử lý trạng thái checkbox để điều khiển nút.
+This is a **client unit test**. It proves that **when products obey the stated contract**, the client requests the right products and uses checkbox state to control the button.
 
-Nó **không chứng minh** một `SwingGUIFactory`, `DarkGUIFactory` hoặc factory production khác đã hoạt động đúng: các implementation đó không được chạy. Đặc biệt, fake không xác nhận màu, layout, tài nguyên thật, timing của UI thread hoặc khả năng tiếp cận của widget.
+It **does not prove** that a `SwingGUIFactory`, `DarkGUIFactory`, or other production factory works properly: those implementations were never executed. In particular, fakes do not verify colors, layouts, real resources, UI-thread timing, or widget accessibility.
 
-### Đối chiếu phạm vi test
+### Comparing Test Scopes
 
-| Mục tiêu | Test với fake factory/product | Test với concrete factory thật |
+| Goal | Testing with Fake Factory/Products | Testing with Real Concrete Factory |
 |---|---|---|
-| Logic client gọi đúng phương thức factory | **Phù hợp** | Có thể kiểm tra nhưng thường tốn công hơn |
-| Logic client đặt đúng trạng thái nút | **Phù hợp** | Cũng có thể xác minh |
-| Client không cần khởi tạo toolkit trong unit test | **Phù hợp** | Không phải mục tiêu |
-| Factory thật tạo đúng toàn bộ họ Dark/Light | **Không đủ** | **Cần contract/integration test** |
-| Widget thật hiển thị, nhận sự kiện hoặc đóng tài nguyên | **Không đủ** | Cần kiểm thử tích hợp/UI phù hợp |
-| Tương thích giữa hai sản phẩm thật của cùng họ | **Không đủ** | Cần kiểm thử riêng trên concrete family |
+| Client logic calls the right factory methods | **Well-suited** | Can be checked, though usually more costly |
+| Client logic sets the right button state | **Well-suited** | Can also be verified |
+| Client needs no toolkit initialization in unit tests | **Well-suited** | Not the goal |
+| Real factory creates the complete Dark/Light family | **Insufficient** | **Requires contract/integration tests** |
+| Real widgets render, handle events, or close resources | **Insufficient** | Requires appropriate integration/UI tests |
+| Compatibility between two real products of the same family | **Insufficient** | Requires dedicated tests on concrete families |
 
-Vì vậy, fake giúp **cô lập trách nhiệm client**. Các bài kiểm thử khác tiếp tục đảm nhận trách nhiệm **triển khai factory** và **hạ tầng thật**.
+Thus, fakes **isolate client responsibilities**. Other test suites take care of **factory implementations** and **real infrastructure**.
 
-## 10. Kết hợp fake unit test với contract test cho họ sản phẩm
+## 10. Combining Fake Unit Tests with Product-Family Contract Tests
 
-Abstract Factory còn mang cam kết rằng **mỗi concrete factory cung cấp các loại sản phẩm của cùng một họ tương thích**. Fake unit test không tự chứng minh điều đó.
+Abstract Factory also carries the promise that **each concrete factory supplies product types from a compatible family**. Fake unit tests do not prove that on their own.
 
-Giả sử có `DarkGUIFactory` triển khai `GUIFactory`, tạo hai adapter widget của toolkit. Bạn cần một **bộ kiểm tra contract** chạy trên factory thật để xác minh:
+Suppose you have `DarkGUIFactory` implementing `GUIFactory`, creating two toolkit widget adapters. You need a **contract test suite** running on the real factory to verify:
 
-1. `createButton("Lưu")` trả một `Button` hợp lệ.
-2. `createCheckbox("Nhận thông báo", false)` trả một `Checkbox` hợp lệ với trạng thái ban đầu đúng.
-3. Các product đó đều thuộc họ Dark theo quy ước theme của hệ thống.
-4. `setEnabled(false)` và `isChecked()` có ý nghĩa tương thích với contract.
-5. Nếu sản phẩm có tài nguyên cần đóng, vòng đời và quyền sở hữu được xử lý đúng.
+1. `createButton("Lưu")` returns a valid `Button`.
+2. `createCheckbox("Nhận thông báo", false)` returns a valid `Checkbox` with the right initial state.
+3. Both products belong to the Dark family per the system's theme conventions.
+4. `setEnabled(false)` and `isChecked()` carry compatible semantics with the contract.
+5. If products own closeable resources, lifecycles and ownership are handled properly.
 
-Sơ đồ các lớp kiểm thử bổ trợ:
+Diagram of complementary test layers:
 
 ```mermaid
 flowchart LR
-    UT["Unit test client"] --> FF["FakeGUIFactory"]
+    UT["Client unit tests"] --> FF["FakeGUIFactory"]
     FF --> FP["FakeButton / FakeCheckbox"]
-    CT["Contract test factory"] --> CF["DarkGUIFactory / LightGUIFactory"]
-    CF --> CP["Concrete products thật"]
-    IT["Integration / UI test"] --> INF["Toolkit và hạ tầng thực"]
+    CT["Factory contract tests"] --> CF["DarkGUIFactory / LightGUIFactory"]
+    CF --> CP["Real concrete products"]
+    IT["Integration / UI tests"] --> INF["Real toolkit and infrastructure"]
 ```
 
-Trong unit test, fake factory cho phép xác minh logic client mà **không khởi chạy hạ tầng**. Trong contract/integration test, dùng implementation thật để phát hiện các lỗi bị fake che khuất: ví dụ factory Dark lại trả Checkbox có style Light, phương thức `render()` làm sai trạng thái, hoặc widget chỉ được phép thao tác trên UI thread.
+In unit tests, fake factories allow verifying client logic **without starting infrastructure**. In contract/integration tests, real implementations catch bugs masked by fakes: for example, a Dark factory returning a Light-styled Checkbox, `render()` corrupting state, or widgets only permitting operations on the UI thread.
 
-Không nên biến fake thành một bản sao phức tạp của widget thật. Càng sao chép nhiều logic production vào fake, nguy cơ test chỉ xác nhận **lỗi giống nhau ở cả hai nơi** càng lớn.
+Avoid turning fakes into complex clones of real widgets. The more production logic you copy into a fake, the higher the risk that tests merely confirm the **same bug in both places**.
 
-## 11. Các lỗi thiết kế và kiểm thử thường gặp
+## 11. Common Design and Testing Mistakes
 
-### 11.1. Fake factory trả đối tượng không đúng product interface
+### 11.1. Fake Factory Returning Objects Without the Right Product Interface
 
 ```java
-// Kém: client mất thông tin kiểu sản phẩm.
+// Poor: client loses product type information.
 interface WeakGUIFactory {
     Object createButton(String label);
 }
 ```
 
-Nếu test phải ép kiểu `(FakeButton) factory.createButton(...)` trong client, abstraction đã bị đặt sai. Factory interface phải trả `Button`; code test có thể giữ biến kiểu `FakeGUIFactory` để kiểm tra trạng thái nội bộ fake, còn client không biết fake class.
+If tests have to cast `(FakeButton) factory.createButton(...)` inside the client, the abstraction was designed poorly. The factory interface must return `Button`; test code can hold a `FakeGUIFactory` reference to inspect fake internals, while the client remains unaware of fake classes.
 
-### 11.2. Fake chỉ cấp một loại sản phẩm
+### 11.2. Fake Providing Only One Product Type
 
-Nếu client cần cả `Button` và `Checkbox` nhưng factory giả chỉ trả `Button` và `null` cho checkbox, test thường thất bại vì thiếu dependency giả, thay vì kiểm tra logic client. Fake factory phải đáp ứng **đầy đủ contract** mà client đang sử dụng.
+If the client needs both `Button` and `Checkbox` yet the fake factory returns `Button` and `null` for the checkbox, tests will fail due to a missing fake dependency rather than testing client logic. The fake factory must satisfy the **entire contract** used by the client.
 
-### 11.3. Test khẳng định chính fake của mình mà chưa chạy client
+### 11.3. Test Asserts Against Its Own Fake Without Running the Client
 
 ```java
 FakeGUIFactory fake = new FakeGUIFactory();
 Button button = fake.createButton("Lưu");
 
-// Phép kiểm tra dưới đây không chứng minh client đã làm gì.
+// This check proves nothing about what the client did.
 if (button == null) {
     throw new AssertionError("Button is missing");
 }
 ```
 
-Thay vì tự gọi factory để kiểm tra, test phải tạo **`NotificationSettingsScreen(fake)` rồi chạy `show(...)`**, sau đó quan sát những gì client đã yêu cầu và xử lý.
+Rather than calling the factory directly to inspect it, the test must instantiate **`NotificationSettingsScreen(fake)` and run `show(...)`**, then inspect what the client requested and handled.
 
-### 11.4. Client vẫn tự tạo concrete product
+### 11.4. Client Still Instantiates Concrete Products Directly
 
 ```java
-// Kém: có nhận factory nhưng vẫn tự tạo sản phẩm thật.
+// Poor: accepts a factory yet still instantiates real products directly.
 void show() {
     Button save = new DarkButton("Lưu");
     // ...
 }
 ```
 
-Một fake factory không thể thay constructor cố định trong client. Cần chuyển toàn bộ thao tác tạo sản phẩm liên quan sang factory và **tiêm factory vào client**.
+A fake factory cannot intercept hardcoded constructor calls inside the client. Move all related product creation into the factory and **inject the factory into the client**.
 
-### 11.5. Sử dụng một fake dùng chung cho mọi test
+### 11.5. Reusing One Shared Fake Across All Tests
 
-Một singleton fake có bộ đếm và trạng thái mutable có thể bị test trước làm thay đổi kết quả test sau. Hãy cấp **fake mới cho từng ca test**, hoặc có cơ chế reset minh bạch trước mỗi ca. Ví dụ ở phần 7 khởi tạo `new FakeGUIFactory()` trong mỗi lần gọi `verifyClient(...)`.
+A singleton fake with mutable counters and state can let an earlier test alter the outcome of a later test. Supply a **fresh fake per test case**, or reset it explicitly before each run. The example in section 7 instantiates `new FakeGUIFactory()` inside every `verifyClient(...)` call.
 
-### 11.6. Tin rằng unit test với fake đã kiểm tra được UI thật
+### 11.6. Believing Fake Unit Tests Verify Real UI
 
-FakeButton chỉ tăng `renderCalls`, hoàn toàn không vẽ ảnh. Unit test có thể PASS dù adapter thật không hiển thị được. Hãy đặt phần kiểm tra thật vào lớp integration/UI test riêng và xác định đúng mức bảo đảm của từng loại test.
+FakeButton merely increments `renderCalls`; it draws nothing. Unit tests can PASS even when the real adapter fails to render. Place real verification in dedicated integration/UI tests and keep clear boundaries on what each test type guarantees.
 
-### 11.7. Fake chứa quá nhiều logic
+### 11.7. Fakes Containing Too Much Logic
 
-Nếu FakeCheckbox phải tự mô phỏng toàn bộ event loop, theme, keyboard focus và thread scheduling, test sẽ khó đọc và khó bảo trì. Hãy xem lại **contract mà client cần**, phân tách trách nhiệm ở product interface và chỉ đưa vào fake những hành vi cần thiết để kiểm chứng logic client.
+If FakeCheckbox has to simulate an entire event loop, theme, keyboard focus, and thread scheduling, tests become hard to read and maintain. Re-examine the **contract required by the client**, separate responsibilities in product interfaces, and include in fakes only the behavior needed to verify client logic.
 
-## 12. Mở rộng kỹ thuật kiểm thử khi client phức tạp hơn
+## 12. Scaling Testing Techniques as Clients Grow More Complex
 
-### Thử các nhánh điều kiện và lỗi
+### Testing Conditional and Error Branches
 
-Khi client có thêm quy tắc, ví dụ chưa đồng ý điều khoản thì không cho lưu, hãy đưa các trạng thái đó vào fake product hoặc thông qua tham số factory, rồi xây dựng **bảng trường hợp kiểm thử**. Mỗi ca cần có input, hành vi mong đợi và assertion cụ thể.
+When the client gains additional rules—such as disallowing Save until terms are accepted—drive those states through fake products or factory parameters, then build a **test case table**. Each case needs inputs, expected behavior, and specific assertions.
 
-| Trạng thái checkbox | Trạng thái nút mong đợi | Kết quả test |
+| Checkbox State | Expected Button State | Test Result |
 |---|---|---|
-| `true` | Enabled | Nút được bật |
-| `false` | Disabled | Nút bị vô hiệu hóa |
+| `true` | Enabled | Button is enabled |
+| `false` | Disabled | Button is disabled |
 
-Khi có ngoại lệ thật từ factory (ví dụ không tạo được sản phẩm do cấu hình), một fake riêng có thể chủ động ném ngoại lệ để kiểm tra client xử lý đúng contract. Không nên giả định mọi factory đều được phép trả `null`; chỉ kiểm tra điều đó nếu API đã định nghĩa rõ.
+When real factories can throw exceptions (e.g., unable to construct a product due to configuration), a separate fake can deliberately throw that exception to test that the client handles the contract properly. Do not assume every factory is allowed to return `null`; test that only if the API explicitly defines it.
 
-### Dùng JUnit 5 khi dự án đã có
+### Using JUnit 5 When Already in the Project
 
-Bài này dùng `main` để không cần thư viện bên ngoài. Nếu dự án đã có JUnit 5, bạn có thể chuyển `verifyClient(true)` và `verifyClient(false)` thành các ca `@Test` hoặc một `@ParameterizedTest`. Cấu trúc **Arrange – Act – Assert** và cách tiêm fake factory vẫn giữ nguyên.
+This lesson uses `main` to avoid external libraries. If your project already includes JUnit 5, you can turn `verifyClient(true)` and `verifyClient(false)` into `@Test` cases or a `@ParameterizedTest`. The **Arrange – Act – Assert** structure and fake-factory injection remain identical.
 
-Ví dụ rút gọn (đoạn này **cần JUnit 5 và các lớp ở phần 7**, không chạy độc lập):
+Condensed example (this snippet **requires JUnit 5 and the classes from section 7**; it does not run standalone):
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -621,66 +621,65 @@ class NotificationSettingsScreenTest {
 }
 ```
 
-Trong dự án thực, có thể tách fake ra package kiểm thử để nó không trở thành một dependency production. Ví dụ một file ở phần 7 đặt chung các lớp chỉ nhằm **minh họa luồng chạy độc lập**.
+In a real project, place fakes in a test package so they never become a production dependency. Placing all classes in one file in section 7 is solely to **illustrate a self-contained runnable flow**.
 
-### Kiểm tra thứ tự gọi khi thực sự cần
+### Checking Call Order Only When Truly Required
 
-Nếu thứ tự có ý nghĩa về nghiệp vụ, fake có thể ghi sự kiện vào `List<String>`, chẳng hạn `"create-checkbox"`, `"read-checkbox"`, `"set-button-enabled"`. Sau khi chạy client, test so sánh chuỗi sự kiện mong đợi. Chỉ thêm kiểm tra này khi **thứ tự là một phần hợp đồng**; nếu không, các phép kiểm tra kết quả sẽ ít giòn hơn.
+If call order is meaningful to business logic, the fake can record events in a `List<String>`, such as `"create-checkbox"`, `"read-checkbox"`, `"set-button-enabled"`. After running the client, the test compares the expected event sequence. Add order checks only when **ordering is part of the contract**; otherwise, outcome-based assertions are far less brittle.
 
-### Dùng fake cho những họ sản phẩm khác
+### Using Fakes for Other Product Families
 
-Nguyên tắc áp dụng tương tự nếu họ sản phẩm không phải GUI:
+The same principles apply when the product family is not a GUI:
 
-- Một `ReportFactory` cấp `ReportWriter` và `ChartRenderer`: fake ghi dữ liệu báo cáo trong bộ nhớ, không ghi file hoặc gọi dịch vụ.
-- Một `DatabaseDialectFactory` cấp `QueryBuilder` và `TypeMapper`: fake trả kết quả xác định để kiểm tra client ghép query, không kết nối database.
-- Một `CloudFactory` cấp `StorageClient` và `QueueClient`: fake product giữ danh sách các thao tác trong bộ nhớ, không gửi yêu cầu mạng.
+- A `ReportFactory` providing `ReportWriter` and `ChartRenderer`: fakes write report data in memory without touching disk or calling services.
+- A `DatabaseDialectFactory` providing `QueryBuilder` and `TypeMapper`: fakes return deterministic results to test query assembly without connecting to a database.
+- A `CloudFactory` providing `StorageClient` and `QueueClient`: fake products keep an in-memory operation list without making network requests.
 
-Những ví dụ trên chỉ hợp lý nếu các sản phẩm thực sự là **một họ phối hợp** và có chung factory contract. Không nên dùng Abstract Factory chỉ vì muốn tạo một fake cho từng dependency đơn lẻ.
+These examples make sense only if the products genuinely form a **collaborating family** sharing a factory contract. Do not adopt Abstract Factory solely to fake individual unrelated dependencies.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài 1 — Phát hiện bug bằng nhánh `false`.** Trong `NotificationSettingsScreen.show`, cố ý đổi:
+**Exercise 1 — Catching a bug with the `false` branch.** In `NotificationSettingsScreen.show`, intentionally change:
 
 ```java
 save.setEnabled(notifications.isChecked());
 ```
 
-thành:
+to:
 
 ```java
 save.setEnabled(true);
 ```
 
-Chạy lại test. Dự đoán ca nào thất bại và vì sao. Sau đó hoàn tác thay đổi.
+Re-run the tests. Predict which case fails and why. Then revert the change.
 
-**Bài 2 — Kiểm tra sai tham số.** Thử sửa client thành `factory.createButton("Xác nhận")` thay vì `"Lưu"`. Phép kiểm tra nào trong fake phát hiện lỗi này? Có cần khởi tạo GUI thật không?
+**Exercise 2 — Catching wrong arguments.** Try changing the client to `factory.createButton("Xác nhận")` instead of `"Lưu"`. Which check in the fake catches this bug? Do you need a real GUI?
 
-**Bài 3 — Thêm hành vi Checkbox.** Bổ sung `void setChecked(boolean checked)` vào product interface `Checkbox`, triển khai nó trong `FakeCheckbox` và thêm logic client bật trạng thái theo một sự kiện đầu vào. Cần kiểm tra những thay đổi trạng thái nào và vì sao fake nên lưu trạng thái riêng cho từng instance?
+**Exercise 3 — Adding Checkbox behavior.** Add `void setChecked(boolean checked)` to the `Checkbox` product interface, implement it in `FakeCheckbox`, and add client logic toggling state based on an input event. Which state transitions need testing, and why should fakes keep per-instance state?
 
-**Bài 4 — Viết test cho một fake factory khác.** Giả sử màn hình chỉ quan tâm hai product interface `Label` và `Dialog`, với một `DialogFactory` cung cấp cả hai. Hãy thiết kế một fake factory trả hai fake product, cho phép client gọi `show` và ghi nhận lần gọi mà không dùng GUI toolkit. Xác định ít nhất một nhánh logic cần kiểm tra.
+**Exercise 4 — Writing tests for another fake factory.** Suppose a screen cares only about two product interfaces, `Label` and `Dialog`, with a `DialogFactory` supplying both. Design a fake factory returning two fake products that lets the client call `show` and records calls without any GUI toolkit. Identify at least one logic branch to test.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer hints</summary>
 
-- **Bài 1:** Ca `verifyClient(true)` vẫn có thể PASS vì nút đang được bật đúng như mong đợi; `verifyClient(false)` phải FAIL ở assertion kiểm tra trạng thái nút.
-- **Bài 2:** Assertion `"Lưu".equals(fake.lastButton.label)` phát hiện nhãn không đúng. Không cần GUI thật.
-- **Bài 3:** Cần kiểm tra trạng thái trước/sau của Checkbox và lệnh cập nhật nút tương ứng. Fake mới cho mỗi test tránh rò trạng thái.
-- **Bài 4:** FakeFactory triển khai đúng `DialogFactory`, trả đối tượng implements `Label`/`Dialog`, lưu những hành vi mà client gọi; test thực thi chính client rồi mới kiểm tra.
+- **Exercise 1:** `verifyClient(true)` can still PASS because the button happens to be enabled as expected; `verifyClient(false)` must FAIL at the assertion checking button enabled state.
+- **Exercise 2:** The `"Lưu".equals(fake.lastButton.label)` assertion catches the wrong label. No real GUI is needed.
+- **Exercise 3:** You need to verify Checkbox before/after states and the corresponding button-update command. Fresh fakes per test prevent state leakage.
+- **Exercise 4:** FakeFactory implements `DialogFactory`, returns objects implementing `Label`/`Dialog`, and records client calls; the test executes the client itself before inspecting state.
 
 </details>
 
-## 14. Checklist trước khi hoàn thành bài
+## 14. Pre-Completion Checklist
 
-- [ ] Client nhận **AbstractFactory** qua constructor hoặc tham số; không trực tiếp tạo concrete product.
-- [ ] Factory interface trả đúng **product interface** cho từng loại.
-- [ ] Fake factory triển khai đủ phương thức factory mà client sử dụng.
-- [ ] Fake product triển khai đúng hành vi quan sát được và dữ liệu đầu vào cần thiết.
-- [ ] Mỗi ca test có fake độc lập, kiểm soát đầu vào và ghi nhận kết quả.
-- [ ] Test **chạy client thật** qua fake, sau đó mới thực hiện assertion.
-- [ ] Có ít nhất hai trường hợp bao phủ các nhánh điều kiện quan trọng.
-- [ ] Assertion gắn với hợp đồng và hành vi cần kiểm chứng, tránh ràng buộc chi tiết vô nghĩa.
-- [ ] Không dùng kết quả unit test với fake để kết luận concrete factory hoặc hạ tầng production đã đúng.
-- [ ] Có kế hoạch kiểm tra riêng contract của từng họ sản phẩm thật và các tích hợp cần thiết.
+- [ ] The client receives **AbstractFactory** via constructor or parameter; it never instantiates concrete products directly.
+- [ ] The factory interface returns the right **product interface** for each type.
+- [ ] The fake factory implements all factory methods used by the client.
+- [ ] Fake products implement observable behavior and necessary input data.
+- [ ] Each test case gets an independent fake, controls inputs, and records outcomes.
+- [ ] Tests **run the real client** through the fake before executing assertions.
+- [ ] At least two cases cover critical conditional branches.
+- [ ] Assertions tie to the contract and behavior under verification, avoiding meaningless detail coupling.
+- [ ] Unit test results with fakes are not used to conclude that concrete factories or production infrastructure work properly.
+- [ ] Separate plans exist to test real product-family contracts and required integrations.
 
-**Ghi nhớ:** **fake factory** cho phép thay cả cách tạo **một họ fake product**, còn **fake product** cho phép trả dữ liệu và quan sát hành vi mà client thực hiện. Nhờ Abstract Factory và các product interface, test kiểm tra được logic client **độc lập với GUI, mạng hoặc hạ tầng bên ngoài**. Để bảo đảm hệ thống thực hoạt động đúng, hãy bổ sung kiểm thử contract và tích hợp cho các concrete factory/product production.
-
+**Key takeaway:** a **fake factory** swaps out the creation of **an entire family of fake products**, while **fake products** supply controlled data and observe client actions. Thanks to Abstract Factory and product interfaces, tests verify client logic **independently of GUI, network, or external infrastructure**. To ensure the real system works end-to-end, complement these with contract and integration tests for production concrete factories and products.

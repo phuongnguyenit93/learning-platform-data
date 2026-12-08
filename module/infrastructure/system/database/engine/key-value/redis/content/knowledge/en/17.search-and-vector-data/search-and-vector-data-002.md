@@ -1,41 +1,41 @@
-# Thiết kế chỉ mục trên Hash hoặc JSON trong Redis
+# Designing Indexes on Hash or JSON in Redis
 
-Redis có thể làm nhiều hơn việc đọc và ghi dữ liệu theo key. Khi môi trường cung cấp **Redis Search / Redis Query Engine** và **RedisJSON** tương ứng, ứng dụng có thể tạo **chỉ mục thứ cấp** trên các field của Hash hoặc JSON, sau đó tìm kiếm văn bản, lọc nhãn, khoảng số, vị trí địa lý và embedding vector thông qua các lệnh **FT.CREATE**, **FT.SEARCH** và những lệnh liên quan.
+Redis can do much more than reading and writing data by key. When the environment provides **Redis Search / Redis Query Engine** and **RedisJSON**, applications can create **secondary indexes** over Hash or JSON fields, and then perform text search, tag filtering, numeric ranges, geographic queries, and embedding vector search via **FT.CREATE**, **FT.SEARCH**, and related commands.
 
-Tuy nhiên, **FT.CREATE không thay thế việc thiết kế dữ liệu**. Chỉ mục không đúng prefix, sai kiểu field hoặc thiếu chiến lược cập nhật có thể khiến document đọc được bằng HGETALL/JSON.GET nhưng không xuất hiện trong tìm kiếm. Ngược lại, index quá nhiều field, đặc biệt là TEXT, SORTABLE hay VECTOR, có thể tiêu tốn RAM và làm tăng chi phí ghi dữ liệu.
+However, **FT.CREATE does not replace data design**. An index with the wrong prefix, mismatched field types, or missing update strategy can leave documents readable via HGETALL/JSON.GET yet invisible to search. Conversely, indexing too many fields—especially TEXT, SORTABLE, or VECTOR—can consume substantial RAM and increase write overhead.
 
-Bài thuộc chương **Tìm kiếm và vector** của module Redis. Nội dung đi từ việc lựa chọn Hash hoặc JSON, thiết kế tên key và schema đến truy vấn, vector, đồng bộ dữ liệu, Redis Cluster, Java client, bảo mật và vận hành production.
+This lesson belongs to the **Search and Vector** chapter of the Redis module. It progresses from choosing Hash or JSON, designing key names and schemas, to querying, vectors, data synchronization, Redis Cluster, Java clients, security, and production operations.
 
-## 1. Tư duy về chỉ mục Search
+## 1. Search Index Mental Model
 
-Redis Hash và RedisJSON là nơi lưu **document nguồn**. Redis Search duy trì cấu trúc phụ để truy vấn theo field.
+Redis Hash and RedisJSON store the **source documents**. Redis Search maintains secondary structures to query by field.
 
 ~~~mermaid
 flowchart LR
-    A["Java service"] -->|"HSET hoặc JSON.SET"| B["Redis Hash / JSON"]
+    A["Java service"] -->|"HSET or JSON.SET"| B["Redis Hash / JSON"]
     B --> C["Search index: PREFIX + SCHEMA"]
     D["FT.SEARCH"] --> C
-    C --> E["Document ID và field kết quả"]
+    C --> E["Document ID and result fields"]
     E --> A
 ~~~
 
-Ví dụ khi tìm kiếm sản phẩm, API có thể nhận các điều kiện:
+For example, in a product search API, requests may include conditions:
 
-- Tên có cụm từ **tai nghe**.
-- **category** là **audio**.
-- **price** từ 500.000 đến 2.000.000.
-- Chỉ lấy 10 sản phẩm đầu theo giá tăng dần.
-- Nếu có embedding, tìm những sản phẩm gần ngữ nghĩa câu hỏi.
+- Name contains the phrase **tai nghe**.
+- **category** is **audio**.
+- **price** from 500,000 to 2,000,000.
+- Return only the first 10 products sorted by ascending price.
+- If an embedding is provided, find products semantically close to the question.
 
-Không nên triển khai bằng **KEYS catalog:*** rồi đọc tất cả Hash và lọc trong Java ở mỗi request: việc này có thể gây độ trễ lớn và ảnh hưởng Redis đang phục vụ workload khác.
+Do not implement this by running **KEYS catalog:\***, reading every Hash, and filtering in Java on each request: this can cause severe latency and disrupt other workloads on Redis.
 
-**Khái niệm cần nhớ:** document vẫn tồn tại tại key nguồn, còn index là cấu trúc phục vụ truy vấn. Một index có thể chọn nhiều document dựa trên **kiểu nguồn, prefix và schema**; nó không nhất thiết là nguồn sự thật duy nhất của nghiệp vụ.
+**Key concept to remember:** documents remain at their source keys, while the index is a query-serving structure. An index selects documents based on **source type, prefix, and schema**; it is not necessarily the single business source of truth.
 
-### 1.1. Kiểm tra tính năng trên môi trường thực tế
+### 1.1. Verifying Capabilities in the Real Environment
 
-Redis Search trước đây thường được triển khai bằng RediSearch; JSON qua RedisJSON. Các phiên bản/phân phối Redis mới hơn có thể tích hợp các tính năng này theo cách khác nhau.
+Redis Search was historically deployed via RediSearch; JSON via RedisJSON. Newer Redis versions/distributions may integrate these features differently.
 
-Trên Redis local hoặc staging:
+On local or staging Redis:
 
 ~~~bash
 redis-cli COMMAND INFO FT.CREATE
@@ -44,31 +44,31 @@ redis-cli COMMAND INFO JSON.SET
 redis-cli MODULE LIST
 ~~~
 
-Một lệnh **unknown command** có thể do thiếu khả năng Search/JSON, bản phân phối không phù hợp hoặc cấu hình môi trường. Ngoài ra, Redis ACL có thể chặn lệnh ngay cả khi server có hỗ trợ.
+An **unknown command** error can be caused by missing Search/JSON capabilities, an unsuitable distribution, or environment configuration. Additionally, Redis ACLs can block commands even when supported by the server.
 
-**MODULE LIST không phải bằng chứng duy nhất** ở những bản Redis tích hợp chức năng trực tiếp. Cần đối chiếu **phiên bản, danh sách command, ACL và khả năng Cluster** trước khi chạy ví dụ.
+**MODULE LIST is not the sole proof** on Redis versions that integrate features natively. Cross-check **version, command availability, ACLs, and Cluster capabilities** before running examples.
 
-## 2. Chọn Hash hay JSON
+## 2. Choosing Hash vs. JSON
 
-| Tiêu chí | **Hash** | **RedisJSON** |
+| Criterion | **Hash** | **RedisJSON** |
 | --- | --- | --- |
-| Mô hình | Field–value tương đối phẳng | Object, array và dữ liệu lồng nhau |
-| Lệnh ghi | HSET/HDEL | JSON.SET và các lệnh JSON liên quan |
-| Lệnh đọc | HGET, HMGET, HGETALL | JSON.GET với JSONPath |
-| NUMERIC ở nguồn | Thường là chuỗi số cần parse | JSON number có kiểu rõ ràng |
-| Mảng giá trị | Tự mã hóa thành chuỗi hoặc tách dữ liệu | Array JSON và JSONPath |
-| Schema Search | Tên field Hash | JSONPath và alias |
-| Vector field | Thường là blob nhị phân FLOAT32/FLOAT64 | Có thể là mảng số tương thích JSON |
-| Cập nhật | Tiện cho field độc lập | Tiện cho subpath và cấu trúc lồng nhau |
-| Chi phí | Gọn cho entity phẳng | Linh hoạt nhưng có overhead cấu trúc |
+| Model | Relatively flat field-value pairs | Objects, arrays, and nested data |
+| Write commands | HSET/HDEL | JSON.SET and related JSON commands |
+| Read commands | HGET, HMGET, HGETALL | JSON.GET with JSONPath |
+| NUMERIC at source | Often string-encoded numbers to be parsed | Explicitly typed JSON numbers |
+| Arrays of values | Manually serialized as strings or split | JSON arrays and JSONPath |
+| Search schema | Hash field names | JSONPath and aliases |
+| Vector fields | Usually binary blobs FLOAT32/FLOAT64 | Can be JSON-compatible numeric arrays |
+| Updates | Convenient for independent fields | Convenient for subpaths and nested structures |
+| Cost | Compact for flat entities | Flexible but has structural overhead |
 
-**Hash** phù hợp với Product chỉ có id, name, category, price, stock và brand. **JSON** phù hợp khi Product còn có nhiều thuộc tính theo nhóm, mảng tags, thông tin nhà sản xuất hoặc cấu trúc khó flatten.
+**Hash** fits a Product having only id, name, category, price, stock, and brand. **JSON** fits when a Product has grouped attributes, tag arrays, manufacturer details, or structures difficult to flatten.
 
-Không nhất thiết chọn JSON vì HTTP API trả JSON: đây là hai quyết định độc lập. Nếu giá trị Hash chỉ chứa một String JSON dài, Redis Search **không tự hiểu các thuộc tính lồng bên trong** như khi khai báo ON JSON với JSONPath.
+Do not choose JSON merely because the HTTP API returns JSON: those are two independent decisions. If a Hash field simply stores one long JSON string, Redis Search **does not automatically understand nested properties inside it** the way it does when declaring ON JSON with JSONPath.
 
-## 3. Thiết kế namespace và document ID
+## 3. Designing Namespaces and Document IDs
 
-Ví dụ dùng hai nhóm key độc lập:
+Example using two independent key groups:
 
 ~~~text
 catalog:hash:1001
@@ -78,20 +78,20 @@ catalog:json:1001
 catalog:json:1002
 ~~~
 
-Mỗi key chứa một document. Các quyết định cần được ghi rõ:
+Each key holds one document. Decisions should be documented clearly:
 
-1. Prefix phải ổn định để index đúng tập document.
-2. ID không nên phụ thuộc tên hiển thị dễ đổi.
-3. Không trộn các key Hash với JSON trên cùng prefix rồi kỳ vọng index ON HASH tự hiểu JSON.
-4. Các key cache tạm hoặc bản nháp nên có namespace riêng nếu không muốn bị index.
-5. Tenant ID phải được kiểm soát theo quyền truy cập, không chỉ ghép vào key.
-6. Nếu đổi schema lớn, nên chuẩn bị tên index có version hoặc alias chuyển đổi.
+1. Prefixes must be stable to index the right set of documents.
+2. IDs should not depend on mutable display names.
+3. Do not mix Hash and JSON keys under the same prefix expecting an ON HASH index to understand JSON.
+4. Temporary cache keys or drafts should use separate namespaces if they must not be indexed.
+5. Tenant IDs must be enforced via access controls, not merely concatenated into key names.
+6. For major schema changes, prepare versioned index names or switching aliases.
 
-**PREFIX chỉ chọn document**, không tự đảm bảo security boundary hay cùng Redis Cluster hash slot. Hash tag trong tên key có mục đích định tuyến khác với prefix của Search.
+**PREFIX only selects documents**; it does not inherently enforce a security boundary or co-locate keys in the same Redis Cluster hash slot. Hash tags in key names serve routing purposes distinct from Search prefixes.
 
-## 4. FT.CREATE ON HASH: chỉ mục cho dữ liệu phẳng
+## 4. FT.CREATE ON HASH: Indexing Flat Data
 
-### 4.1. Ghi document nguồn
+### 4.1. Writing Source Documents
 
 ~~~bash
 redis-cli HSET catalog:hash:1001 \
@@ -111,9 +111,9 @@ redis-cli HSET catalog:hash:1002 \
 redis-cli HGETALL catalog:hash:1001
 ~~~
 
-Một Hash field như **price** được lưu dưới dạng giá trị bytes/String; Search index có thể diễn giải là **NUMERIC** nếu schema và giá trị phù hợp.
+A Hash field like **price** is stored as bytes/String; the Search index can interpret it as **NUMERIC** if the schema and value match.
 
-### 4.2. Khai báo SCHEMA
+### 4.2. Declaring SCHEMA
 
 ~~~bash
 redis-cli FT.CREATE idx:catalog:hash \
@@ -126,28 +126,28 @@ redis-cli FT.CREATE idx:catalog:hash \
     stock NUMERIC SORTABLE
 ~~~
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| **FT.CREATE idx:catalog:hash** | Tên chỉ mục mới |
-| **ON HASH** | Chọn document nguồn là Hash |
-| **PREFIX 1 catalog:hash:** | Chọn key bắt đầu với prefix |
-| **name TEXT** | Tìm kiếm nội dung tên |
-| **WEIGHT 2.0** | Trọng số tương đối của field khi chấm điểm văn bản |
-| **category TAG** | Lọc bằng giá trị nhãn |
-| **price NUMERIC** | Lọc khoảng số |
-| **SORTABLE** | Cho phép sắp xếp theo field và phát sinh overhead |
+| **FT.CREATE idx:catalog:hash** | New index name |
+| **ON HASH** | Selects Hash as the source document type |
+| **PREFIX 1 catalog:hash:** | Selects keys starting with the prefix |
+| **name TEXT** | Full-text search on name |
+| **WEIGHT 2.0** | Relative field weight in text relevance scoring |
+| **category TAG** | Filter by tag label |
+| **price NUMERIC** | Numeric range filtering |
+| **SORTABLE** | Enables sorting by field and incurs overhead |
 
-Index được xây cho các key Hash phù hợp prefix và field schema. Từ đó, nếu ứng dụng cập nhật dữ liệu bằng HSET, Search có thể cập nhật chỉ mục theo cơ chế của engine.
+The index is built for Hash keys matching the prefix and schema fields. Thereafter, when the application updates data with HSET, Search updates the index according to the engine's mechanism.
 
-### 4.3. Vì sao không index toàn bộ field?
+### 4.3. Why Not Index Every Field?
 
-Giả sử Product có 40 field nhưng API chỉ lọc theo name, category và price. Index những field liên quan là hợp lý; thêm mọi field vào schema làm tăng RAM, write amplification và công việc migration.
+Suppose a Product has 40 fields, yet the API only filters by name, category, and price. Indexing relevant fields makes sense; adding every field to the schema increases RAM usage, write amplification, and migration effort.
 
-Trường chỉ dùng hiển thị như **descriptionRaw** hoặc **internalNote** có thể giữ trong nguồn mà không tạo index. Đừng index dữ liệu nhạy cảm chỉ vì field đã được lưu trong Redis.
+Display-only fields like **descriptionRaw** or **internalNote** can remain in the source without being indexed. Do not index sensitive data simply because the field is already stored in Redis.
 
-## 5. FT.CREATE ON JSON và JSONPath
+## 5. FT.CREATE ON JSON and JSONPath
 
-### 5.1. Lưu JSON document
+### 5.1. Storing JSON Documents
 
 ~~~bash
 redis-cli JSON.SET catalog:json:1001 '$' \
@@ -159,9 +159,9 @@ redis-cli JSON.SET catalog:json:1002 '$' \
 redis-cli JSON.GET catalog:json:1001 '$'
 ~~~
 
-Đường dẫn **$** biểu thị root JSON. Để đọc trường lồng nhau, dùng cú pháp phù hợp như **$.manufacturer.name**.
+The path **$** denotes the JSON root. To read nested fields, use appropriate syntax such as **$.manufacturer.name**.
 
-### 5.2. Index với alias
+### 5.2. Indexing with Aliases
 
 ~~~bash
 redis-cli FT.CREATE idx:catalog:json \
@@ -175,66 +175,66 @@ redis-cli FT.CREATE idx:catalog:json \
     '$.manufacturer.name' AS manufacturer TEXT
 ~~~
 
-Trong schema:
+In the schema:
 
-- **$.name**: JSONPath chọn tên từ document.
-- **AS name**: tạo alias field để query.
-- **$.tags[*]**: chọn từng phần tử của mảng tags làm ứng viên index TAG nhiều giá trị khi phiên bản hỗ trợ.
-- **$.manufacturer.name**: chọn giá trị ở object lồng nhau.
-- **NUMERIC** và **SORTABLE** giữ ý nghĩa giống như trường Hash.
+- **$.name**: JSONPath selecting name from the document.
+- **AS name**: creates a field alias for querying.
+- **$.tags[\*]**: selects each element of the tags array as a multi-value TAG index candidate when supported by the version.
+- **$.manufacturer.name**: selects a value inside a nested object.
+- **NUMERIC** and **SORTABLE** retain the same meaning as on Hash fields.
 
-Khi truy vấn, dùng các alias như **@name**, **@category**, **@price** thay vì gõ nguyên đường dẫn JSONPath trong DSL của Search.
+When querying, use aliases such as **@name**, **@category**, and **@price** rather than typing full JSONPath expressions in the Search DSL.
 
-### 5.3. Index đúng kiểu dữ liệu
+### 5.3. Indexing the Right Data Types
 
-Một document:
+A document:
 
 ~~~json
 {"name":"Tai nghe","price":"unknown","category":"audio"}
 ~~~
 
-có field price là chuỗi **unknown** trong khi schema yêu cầu NUMERIC. HGET/JSON.GET vẫn có thể đọc được tài liệu, nhưng Search không thể diễn giải unknown như số hợp lệ để index.
+has the price field set to the string **unknown** while the schema requires NUMERIC. HGET/JSON.GET can still read the document, but Search cannot interpret unknown as a valid number to index.
 
-Hành vi index khi field sai kiểu hoặc không tồn tại phụ thuộc version và ngữ nghĩa index; có thể có field/document không được index như kỳ vọng hoặc lỗi indexing được ghi nhận. **Đọc nguồn thành công chưa chứng minh search index đã hoàn chỉnh.**
+Indexing behavior when a field has the wrong type or is missing depends on version and index semantics; fields/documents may fail to index as expected or indexing errors may be recorded. **Successfully reading the source does not prove the search index is complete.**
 
-## 6. Chọn kiểu field: TEXT, TAG, NUMERIC, GEO, VECTOR
+## 6. Choosing Field Types: TEXT, TAG, NUMERIC, GEO, VECTOR
 
-| Kiểu Search field | Mục đích chính | Ví dụ |
+| Search Field Type | Primary Purpose | Examples |
 | --- | --- | --- |
-| **TEXT** | Full-text search theo token | Tên sản phẩm, tiêu đề, mô tả |
-| **TAG** | Lọc nhãn hoặc danh mục | Category, status, tenantId |
-| **NUMERIC** | Điều kiện khoảng số | Price, stock, rating |
-| **GEO** | Điều kiện địa lý trên field vị trí | Cửa hàng trong vùng tìm kiếm |
-| **VECTOR** | Tìm embedding gần truy vấn | Semantic search, RAG retrieval |
+| **TEXT** | Tokenized full-text search | Product name, title, description |
+| **TAG** | Label or category filtering | Category, status, tenantId |
+| **NUMERIC** | Numeric range conditions | Price, stock, rating |
+| **GEO** | Geographic conditions on location fields | Stores within a search radius |
+| **VECTOR** | Find embeddings close to a query | Semantic search, RAG retrieval |
 
-### 6.1. TEXT khác TAG
+### 6.1. TEXT vs. TAG
 
-**TEXT** được xử lý qua tokenizer và các tính năng tìm kiếm văn bản tùy cấu hình. **TAG** thích hợp với giá trị danh mục mà ứng dụng cần match.
+**TEXT** passes through tokenizers and configurable text-search features. **TAG** is suited for categorical values that the application needs to match as labels.
 
-- **name = Tai nghe Bluetooth** → TEXT phù hợp với tìm kiếm bằng cụm từ.
-- **category = audio** → TAG phù hợp với lọc đúng danh mục.
-- **tenantId = tenant42** → TAG nếu có shared-index multi-tenancy.
-- **price = 1299000** → NUMERIC, không phải TEXT.
+- **name = Tai nghe Bluetooth** → TEXT suits phrase/keyword search.
+- **category = audio** → TAG suits exact category filtering.
+- **tenantId = tenant42** → TAG if using shared-index multi-tenancy.
+- **price = 1299000** → NUMERIC, not TEXT.
 
-Với tiếng Việt, không mặc định tokenizer/stemmer của Redis Search hiểu mọi quy tắc phân tách từ và dấu thanh. Cần thử bằng dữ liệu có dấu, không dấu, từ ghép và chính sách chuẩn hóa Unicode.
+For Vietnamese text, do not assume Redis Search's tokenizer/stemmer understands every word-segmentation rule and tone mark by default. Test with accented, unaccented, compound words, and Unicode normalization policies.
 
-### 6.2. NUMERIC khác SORTABLE
+### 6.2. NUMERIC vs. SORTABLE
 
 ~~~redis
 price NUMERIC SORTABLE
 ~~~
 
-NUMERIC giúp lọc theo range. SORTABLE giúp sắp xếp theo field. Một field chỉ lọc mà không sort có thể không cần SORTABLE.
+NUMERIC enables range filtering. SORTABLE enables sorting by that field. A field used only for filtering and never sorted may not need SORTABLE.
 
-### 6.3. GEO khác Geo key
+### 6.3. GEO vs. Geo Keys
 
-**FT.CREATE ... location GEO** index dữ liệu vị trí trên document. Trong khi đó **GEOADD/GEOSEARCH** thao tác với một Geo key được Redis hiện thực bằng Sorted Set. Chúng không tự dùng chung cấu trúc dữ liệu.
+**FT.CREATE ... location GEO** indexes location data on documents. Meanwhile **GEOADD/GEOSEARCH** operates on a standalone Geo key implemented by Redis as a Sorted Set. They do not automatically share the same data structure.
 
-Với Hash, giá trị location dành cho Search GEO thường có định dạng tương thích như **"longitude,latitude"**. Với JSON, cần tuân thủ kiểu dữ liệu mà phiên bản Search hỗ trợ. Không đưa tọa độ lat/lon đảo thứ tự.
+With Hash, location values for Search GEO usually follow a compatible format such as **"longitude,latitude"**. With JSON, follow the data representation supported by your Search version. Do not reverse lat/lon coordinate order.
 
-## 7. TAG query, TEXT query và escape đầu vào
+## 7. TAG Queries, TEXT Queries, and Input Escaping
 
-### 7.1. Lọc TAG
+### 7.1. TAG Filtering
 
 ~~~bash
 redis-cli FT.SEARCH idx:catalog:hash \
@@ -242,9 +242,9 @@ redis-cli FT.SEARCH idx:catalog:hash \
   DIALECT 2
 ~~~
 
-Dấu **{ }** là cú pháp TAG filter của Redis Search. Tên field trong query là alias/field được định nghĩa trong SCHEMA.
+Braces **{ }** are Redis Search TAG filter syntax. The field name in the query is the alias/field defined in SCHEMA.
 
-Với JSON array tags:
+For a JSON tags array:
 
 ~~~bash
 redis-cli FT.SEARCH idx:catalog:json \
@@ -252,7 +252,7 @@ redis-cli FT.SEARCH idx:catalog:json \
   DIALECT 2
 ~~~
 
-### 7.2. Tìm TEXT theo field
+### 7.2. Searching TEXT by Field
 
 ~~~bash
 redis-cli FT.SEARCH idx:catalog:hash \
@@ -260,21 +260,21 @@ redis-cli FT.SEARCH idx:catalog:hash \
   DIALECT 2
 ~~~
 
-Đây là truy vấn cụm từ trong trường name, không phải tra cứu bằng chính xác toàn chuỗi String ở Redis key.
+This is a phrase query in the name field, not an exact full-string equality lookup on a Redis String key.
 
-### 7.3. Những lỗi escape và injection DSL
+### 7.3. Escaping Errors and DSL Injection
 
-Một category có dấu cách, dấu ngoặc, dấu gạch hoặc ký tự điều khiển cần xử lý đúng cú pháp. Không nối nguyên chuỗi nhập của người dùng vào query:
+A category containing spaces, parentheses, hyphens, or control characters must be handled with proper syntax. Never concatenate raw user input directly into queries:
 
 ~~~text
 "@name:(" + userInput + ") @category:{" + category + "}"
 ~~~
 
-Cách viết này dễ gây lỗi DSL hoặc làm thay đổi phạm vi lọc. Cần dùng query builder và escaping đúng phiên bản, giới hạn độ dài/cấu trúc input, allowlist field và dùng **PARAMS** ở những chỗ Search cho phép binding. PARAMS không thay thế mọi bước escape của mọi cú pháp TAG/TEXT.
+This style easily causes DSL syntax errors or alters filter scope. Use a query builder with version-appropriate escaping, input length/structure limits, field allowlists, and **PARAMS** wherever Search supports parameter binding. PARAMS does not replace every escaping step across all TAG/TEXT syntax.
 
-## 8. FT.SEARCH với filter, SORTBY, LIMIT và RETURN
+## 8. FT.SEARCH with Filters, SORTBY, LIMIT, and RETURN
 
-### 8.1. Filter theo category và price
+### 8.1. Filtering by Category and Price
 
 ~~~bash
 redis-cli FT.SEARCH idx:catalog:hash \
@@ -282,12 +282,12 @@ redis-cli FT.SEARCH idx:catalog:hash \
   DIALECT 2
 ~~~
 
-- **@category:{audio}**: lọc TAG.
-- **@price:[0 2000000]**: lọc NUMERIC trong đoạn bao gồm hai biên.
-- Hai điều kiện trong ngữ cảnh này phối hợp như **AND**.
-- **DIALECT 2** dùng thế hệ cú pháp phù hợp cho nhiều ví dụ JSON/vector.
+- **@category:{audio}**: TAG filter.
+- **@price:[0 2000000]**: inclusive NUMERIC range filter.
+- The two conditions combine as **AND** in this context.
+- **DIALECT 2** selects the syntax generation suited for many JSON/vector examples.
 
-### 8.2. Sắp xếp và lấy trang
+### 8.2. Sorting and Pagination
 
 ~~~bash
 redis-cli FT.SEARCH idx:catalog:hash \
@@ -295,9 +295,9 @@ redis-cli FT.SEARCH idx:catalog:hash \
   SORTBY price ASC LIMIT 0 10 DIALECT 2
 ~~~
 
-**LIMIT 0 10** là trang đầu tối đa 10 document. Nếu dữ liệu thay đổi đồng thời, phân trang bằng offset không phải snapshot ổn định: có thể lặp hoặc bỏ sót document giữa các trang.
+**LIMIT 0 10** fetches the first page of up to 10 documents. If data changes concurrently, offset pagination is not a stable snapshot: documents may repeat or be skipped across pages.
 
-### 8.3. Lấy một số field của JSON
+### 8.3. Returning Selected JSON Fields
 
 ~~~bash
 redis-cli FT.SEARCH idx:catalog:json \
@@ -306,22 +306,22 @@ redis-cli FT.SEARCH idx:catalog:json \
   DIALECT 2
 ~~~
 
-RETURN kiểm soát dữ liệu trả về. Các phiên bản Redis Search/RESP có thể khác nhau về cách trả JSONPath, alias hoặc field nhiều giá trị; phải kiểm tra định dạng thực tế trước khi parse thành DTO.
+RETURN controls which fields are returned. Redis Search/RESP versions may differ in how JSONPath, aliases, or multi-value fields are returned; verify the actual output format before parsing into DTOs.
 
-### 8.4. Lấy ID mà không cần payload
+### 8.4. Fetching IDs Without Payloads
 
 ~~~bash
 redis-cli FT.SEARCH idx:catalog:hash '*' \
   NOCONTENT LIMIT 0 10 DIALECT 2
 ~~~
 
-**\*** là match-all trong phạm vi index, không phải mọi key Redis. **NOCONTENT** giảm dữ liệu mạng nếu ứng dụng chỉ cần document ID.
+**\*** matches all documents within the index scope, not every key in Redis. **NOCONTENT** reduces network traffic if the application only needs document IDs.
 
-**Không dùng LIMIT rất sâu** theo mặc định: offset pagination có thể tốn tài nguyên. Khi cần batch đọc lớn hoặc phân trang ổn định, hãy xác định một chiến lược riêng.
+**Do not use very deep LIMIT offsets** by default: offset pagination can consume significant resources. When large batch reads or stable pagination are needed, define a dedicated strategy.
 
-## 9. JSON nested fields, arrays và missing fields
+## 9. JSON Nested Fields, Arrays, and Missing Fields
 
-Một tài liệu có cấu trúc:
+A structured document:
 
 ~~~json
 {
@@ -336,7 +336,7 @@ Một tài liệu có cấu trúc:
 }
 ~~~
 
-Schema gợi ý:
+Suggested schema:
 
 ~~~redis
 FT.CREATE idx:catalog:details ON JSON
@@ -350,40 +350,40 @@ FT.CREATE idx:catalog:details ON JSON
     $.tags[*] AS tags TAG
 ~~~
 
-### 9.1. JSONPath lấy nhiều giá trị
+### 9.1. JSONPath Selecting Multiple Values
 
-JSONPath **$.tags[*]** chọn nhiều phần tử từ array. Khi dùng như TAG field, engine có thể index từng tag theo khả năng phiên bản. Không giả định mọi JSONPath phức tạp hoặc kiểu dữ liệu lồng nhau đều hỗ trợ giống nhau trên mọi Redis version.
+The JSONPath **$.tags[\*]** selects multiple elements from an array. When used as a TAG field, the engine can index each tag according to version capabilities. Do not assume all complex JSONPaths or nested types are supported identically across all Redis versions.
 
-### 9.2. Document không có trường
+### 9.2. Documents Missing a Field
 
-Một JSON document không có stock vẫn có thể được tìm bằng các field khác phù hợp, nhưng nó không có giá trị stock để đáp ứng filter tương ứng. Khi field sai kiểu hoặc JSONPath không match, kết quả có thể khác kỳ vọng.
+A JSON document missing stock can still be found via other matching fields, but it lacks a stock value to satisfy corresponding filters. When a field has the wrong type or a JSONPath does not match, results may differ from expectations.
 
-Nên định nghĩa schema ở tầng API hoặc producer và validate trước **JSON.SET**, không đẩy mọi dữ liệu bẩn vào Redis rồi dựa vào FT.SEARCH để tự sửa.
+Define schemas at the API or producer layer and validate before **JSON.SET**, rather than pushing dirty data into Redis expecting FT.SEARCH to repair it.
 
-### 9.3. Không biến RedisJSON thành kho lưu mọi secrets
+### 9.3. Do Not Turn RedisJSON into a Vault for All Secrets
 
-Index tạo thêm cách truy vấn dữ liệu. Nếu document chứa access token, địa chỉ cá nhân, thông tin thanh toán hoặc payload nhạy cảm, không đưa các field đó vào schema nếu không thực sự cần; kiểm tra quyền ACL/API và vòng đời retention.
+Indexes add new ways to query data. If documents contain access tokens, personal addresses, payment details, or sensitive payloads, exclude those fields from the schema unless genuinely needed; enforce ACLs/API permissions and retention lifecycles.
 
-## 10. Vector index: FLAT và HNSW
+## 10. Vector Indexes: FLAT and HNSW
 
-Redis Search có thể index **embedding vector** trong field VECTOR. Vector là mảng giá trị số mà mô hình ML dùng để biểu diễn nội dung, ảnh hoặc thực thể.
+Redis Search can index **embedding vectors** in a VECTOR field. A vector is an array of numeric values used by ML models to represent text, images, or entities.
 
-| Thuật toán | Mục tiêu | Đánh đổi |
+| Algorithm | Goal | Trade-off |
 | --- | --- | --- |
-| **FLAT** | Tìm gần theo brute-force/exact trên tập vector được xét | Đơn giản, recall tốt, có thể chậm khi dữ liệu lớn |
-| **HNSW** | Approximate nearest neighbors bằng cấu trúc đồ thị | Latency/scale tốt hơn ở nhiều workload, đổi lại RAM và recall có thể không tuyệt đối |
+| **FLAT** | Brute-force/exact nearest search over candidate vectors | Simple, high recall, can become slow on large datasets |
+| **HNSW** | Approximate nearest neighbors via graph structure | Better latency/scale for many workloads, at the cost of RAM and non-exact recall |
 
-Các distance metric thường gặp:
+Common distance metrics:
 
-- **L2**: khoảng cách Euclidean.
-- **COSINE**: khoảng cách cosine.
-- **IP**: phép đo dựa trên inner product.
+- **L2**: Euclidean distance.
+- **COSINE**: cosine distance.
+- **IP**: inner product-based measure.
 
-Đừng tự coi một field **vector_distance** là cosine similarity phải **sắp giảm dần**. Với nhiều truy vấn KNN, **distance nhỏ hơn** nghĩa là gần hơn; phải kiểm tra metric/semantics thực tế.
+Do not assume a **vector_distance** field represents cosine similarity to be **sorted descending**. In many KNN queries, **smaller distance** means closer; always check actual metric/semantics.
 
-### 10.1. Ví dụ vector trên RedisJSON
+### 10.1. Vector Example on RedisJSON
 
-Index 3 chiều chỉ dành cho học tập:
+3-dimensional index for learning purposes only:
 
 ~~~redis
 FT.CREATE idx:catalog:vector ON JSON
@@ -397,7 +397,7 @@ FT.CREATE idx:catalog:vector ON JSON
       DISTANCE_METRIC COSINE
 ~~~
 
-**6** là số đối số name–value của phần khai báo VECTOR: TYPE FLOAT32, DIM 3, DISTANCE_METRIC COSINE.
+**6** is the number of name-value arguments in the VECTOR declaration: TYPE FLOAT32, DIM 3, DISTANCE_METRIC COSINE.
 
 ~~~bash
 redis-cli JSON.SET catalog:vector:1001 '$' \
@@ -407,9 +407,9 @@ redis-cli JSON.SET catalog:vector:1002 '$' \
   '{"name":"Ban phim co","category":"computer","embedding":[0.4,0.2,0.1]}'
 ~~~
 
-Ví dụ giả định Redis Search/JSON hỗ trợ index embedding từ JSON array số theo schema. Trong production, DIM thường là hàng trăm hoặc hàng nghìn; **DIM phải khớp tuyệt đối với vector lưu và truy vấn**.
+This example assumes Redis Search/JSON supports indexing embeddings from numeric JSON arrays per the schema. In production, DIM is typically hundreds or thousands; **DIM must strictly match stored and queried vectors**.
 
-### 10.2. VECTOR trên Hash lưu blob nhị phân
+### 10.2. VECTOR on Hash Storing Binary Blobs
 
 ~~~redis
 FT.CREATE idx:catalog:vector-hash ON HASH
@@ -422,11 +422,11 @@ FT.CREATE idx:catalog:vector-hash ON HASH
       DISTANCE_METRIC COSINE
 ~~~
 
-Với Hash, embedding thường là **blob nhị phân đúng kiểu FLOAT32**. Vector 3 chiều dài **3 × 4 = 12 byte** payload số thực, chưa gồm overhead. Một String chứa ký tự **[0.1,0.2,0.3]** không phải 12 bytes FLOAT32 hợp lệ.
+With Hash, embeddings are typically **binary blobs of type FLOAT32**. A 3D vector is **3 × 4 = 12 bytes** of float payload excluding overhead. A String containing characters **[0.1,0.2,0.3]** is not valid 12-byte FLOAT32 data.
 
-## 11. KNN và hybrid query
+## 11. KNN and Hybrid Queries
 
-Ví dụ truy vấn vector gần nhất:
+Nearest-neighbor vector query example:
 
 ~~~text
 FT.SEARCH idx:catalog:vector
@@ -436,17 +436,17 @@ FT.SEARCH idx:catalog:vector
   DIALECT 2
 ~~~
 
-Đây là **mẫu cú pháp**, không phải command có thể gõ trực tiếp như nguyên văn: phần **<FLOAT32_BINARY_BLOB>** phải được thay bằng **binary data** đúng định dạng của vector, không phải placeholder dạng String.
+This is a **syntax template**, not a command you can type verbatim: **<FLOAT32_BINARY_BLOB>** must be replaced with properly formatted **binary data** for the vector, not a String placeholder.
 
-Các thành phần:
+Components:
 
-1. **KNN 3**: tìm ba ứng viên theo vector query.
-2. **@embedding**: field VECTOR trong schema.
-3. **$query_vec**: tên tham số chứa binary vector.
-4. **AS vector_distance**: đặt alias cho khoảng cách.
-5. **SORTBY vector_distance ASC**: ưu tiên distance nhỏ.
+1. **KNN 3**: find three candidates for the query vector.
+2. **@embedding**: VECTOR field in the schema.
+3. **$query_vec**: parameter name holding the binary vector.
+4. **AS vector_distance**: alias for the distance score.
+5. **SORTBY vector_distance ASC**: prioritizes smaller distances.
 
-### 11.1. Kết hợp TAG filter và vector
+### 11.1. Combining TAG Filters and Vectors
 
 ~~~text
 FT.SEARCH idx:catalog:vector
@@ -456,21 +456,21 @@ FT.SEARCH idx:catalog:vector
   DIALECT 2
 ~~~
 
-Đây là **hybrid search**. Chọn candidate theo category rồi tìm vector gần trong phạm vi phù hợp khác với lấy ba vector gần toàn index và lọc category **sau**, vì cách lọc sau có thể không còn đủ ba sản phẩm audio.
+This is **hybrid search**. Selecting candidates by category and finding nearest vectors within that scope differs from taking the top 3 vectors across the whole index and filtering category **afterward**, since post-filtering might leave fewer than three audio products.
 
-### 11.2. Version embedding model
+### 11.2. Versioning Embedding Models
 
-Hai embedding model cùng số chiều cũng không nhất thiết có cùng không gian ngữ nghĩa. Đừng trộn embedding từ nhiều model vào cùng một field/index rồi giả định distance còn có nghĩa.
+Two embedding models with the same dimensionality do not necessarily share the same semantic space. Never mix embeddings from multiple models in the same field/index assuming distances remain meaningful.
 
-Nên version field/index như **embedding_v1**, **embedding_v2**, lập kế hoạch re-embed toàn bộ tài liệu và chuyển dần query path sau khi so sánh chất lượng.
+Version fields/indexes such as **embedding_v1** and **embedding_v2**, plan to re-embed all documents, and gradually switch the query path after comparing quality.
 
-### 11.3. HNSW là approximate search
+### 11.3. HNSW Is Approximate Search
 
-Không tuyên bố mọi kết quả HNSW luôn là **top-k chính xác tuyệt đối**. Cần đo recall@k so với baseline FLAT, latency, memory và thời gian cập nhật index, chọn cấu hình phù hợp workload.
+Do not claim HNSW results are always **exact top-k**. Measure recall@k against a FLAT baseline, latency, memory, and index update time, choosing configurations suited to your workload.
 
-## 12. Mã hóa FLOAT32 trong Java
+## 12. Encoding FLOAT32 in Java
 
-Một ví dụ Java tạo blob nhị phân FLOAT32 little-endian:
+Java example producing a little-endian FLOAT32 binary blob:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -500,21 +500,21 @@ public final class VectorCodec {
 }
 ~~~
 
-Cần kiểm tra:
+Check:
 
-- Số phần tử bằng **DIM**.
-- Kiểu số bằng **TYPE** index; FLOAT32 và FLOAT64 khác nhau.
-- Byte order tương thích với engine/client.
-- Các số hữu hạn, không có NaN/Infinity nếu ứng dụng không hỗ trợ.
-- Cùng embedding model và preprocessing ở cả lúc index và lúc query.
+- Element count equals **DIM**.
+- Numeric type matches index **TYPE**; FLOAT32 and FLOAT64 differ.
+- Byte order is compatible with the engine/client.
+- Finite values only, no NaN/Infinity unless handled by the application.
+- Same embedding model and preprocessing at both index time and query time.
 
-Ví dụ này là **hàm encode**, chưa thực hiện Redis command. Tách codec ra để kiểm thử byte length, round-trip và endianness.
+This example is an **encoding function** and does not execute Redis commands yet. Isolate the codec to test byte length, round-trip behavior, and endianness.
 
-## 13. Cập nhật document và indexing lifecycle
+## 13. Document Updates and Indexing Lifecycle
 
-Khi Search index đã tồn tại, cập nhật nguồn như **HSET**, **HDEL**, **JSON.SET** và xóa key có thể làm thay đổi kết quả tìm kiếm theo cơ chế index.
+Once a Search index exists, source updates like **HSET**, **HDEL**, **JSON.SET**, and key deletions update search results according to the index mechanism.
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli HSET catalog:hash:1001 price 999000
@@ -524,23 +524,23 @@ redis-cli FT.SEARCH idx:catalog:hash \
   DIALECT 2
 ~~~
 
-Tài liệu được kỳ vọng xuất hiện theo giá mới sau khi thay đổi đã được index. Nhưng không nên khẳng định có **read-after-write visibility tuyệt đối** trên mọi triển khai/backfill/topology. Trạng thái đồng bộ phụ thuộc phiên bản và cấu hình.
+The document is expected to appear under the new price once the change has been indexed. However, do not claim **strict read-after-write visibility** across every deployment/backfill/topology. Synchronization behavior depends on version and configuration.
 
-### 13.1. Backfill dữ liệu đã có
+### 13.1. Backfilling Existing Data
 
-Khi FT.CREATE được thực hiện sau khi đã lưu hàng triệu document, engine cần quét và lập chỉ mục từ dữ liệu nguồn. Công việc initial indexing có thể chưa hoàn thành ngay khi FT.CREATE trả thành công.
+When FT.CREATE runs after millions of documents are already stored, the engine must scan and index source data. Initial indexing might not finish immediately when FT.CREATE returns success.
 
-Nên:
+Recommended steps:
 
-1. Kiểm tra số lượng key/source mong đợi.
-2. Gọi **FT.INFO** để theo dõi trạng thái và chỉ số tùy phiên bản.
-3. Dùng FT.SEARCH trên bộ test documents đã biết.
-4. So sánh số lượng indexed docs với dữ liệu nguồn hợp lệ.
-5. Chỉ chuyển traffic khi đạt tiêu chí sẵn sàng.
+1. Check expected source/key counts.
+2. Call **FT.INFO** to monitor version-specific status and metrics.
+3. Run FT.SEARCH against known test documents.
+4. Compare indexed doc counts against valid source data.
+5. Shift traffic only when readiness criteria are met.
 
-### 13.2. Indexing failure
+### 13.2. Indexing Failures
 
-Nếu field price NUMERIC chứa chuỗi **free**, Search không thể diễn giải như số. Nếu JSONPath không chọn được giá trị, field tương ứng không thể đóng góp đúng vào index.
+If a NUMERIC price field contains the string **free**, Search cannot parse it as a number. If a JSONPath selects no value, the corresponding field cannot contribute properly to the index.
 
 ~~~bash
 redis-cli FT.INFO idx:catalog:hash
@@ -549,60 +549,60 @@ redis-cli FT.SEARCH idx:catalog:hash '*' \
   NOCONTENT LIMIT 0 10 DIALECT 2
 ~~~
 
-Một số bản FT.INFO có metric indexing errors, document counts và tiến độ scan; tên field không bảo đảm giống nhau trên mọi bản. Không dựa vào việc HSET trả OK để tuyên bố document đã được index đủ field.
+Some versions of FT.INFO report indexing error metrics, document counts, and scan progress; exact field names are not guaranteed identical across versions. Do not rely on HSET returning OK to assert a document has all fields indexed.
 
-### 13.3. TTL và eviction
+### 13.3. TTL and Eviction
 
-TTL áp dụng cho **document key nguồn**, không phải từng field index. Khi key mất vì hết TTL, DEL hoặc eviction, document không còn là dữ liệu sống phục vụ Search.
+TTL applies to the **source document key**, not individual indexed fields. When a key disappears due to TTL expiration, DEL, or eviction, the document is no longer live data served by Search.
 
-Nếu dùng Search làm cache có thể tái tạo, cần kế hoạch rebuild. Nếu Redis chứa dữ liệu quan trọng, chọn maxmemory-policy và persistence phù hợp; **noeviction** tránh eviction có chủ đích nhưng có thể khiến lệnh ghi trả lỗi OOM khi đầy RAM.
+If using Search as a rebuildable cache, plan a rebuild procedure. If Redis holds critical data, pick appropriate maxmemory-policy and persistence settings; **noeviction** prevents intentional eviction but causes writes to fail with OOM when RAM is full.
 
-## 14. Tối ưu bộ nhớ và độ trễ
+## 14. Optimizing Memory and Latency
 
-Các yếu tố ảnh hưởng chi phí:
+Factors affecting cost:
 
-- Số lượng document và số field được index.
-- Số token trong TEXT, tần suất từ vựng, tính năng stemming/positions.
-- TAG cardinality và phân bố nhãn.
+- Number of documents and indexed fields.
+- Number of tokens in TEXT, vocabulary frequency, stemming/positions features.
+- TAG cardinality and label distribution.
 - NUMERIC/GEO structures.
-- SORTABLE thêm overhead.
-- VECTOR dimensions, số vector, FLAT/HNSW và tham số đồ thị.
-- Tần suất HSET/JSON.SET và chi phí reindex.
-- Số document match và lượng payload RETURN.
+- SORTABLE adds overhead.
+- VECTOR dimensions, vector count, FLAT/HNSW, and graph parameters.
+- HSET/JSON.SET frequency and reindexing cost.
+- Number of matched documents and RETURN payload size.
 
-Một embedding **1536 chiều FLOAT32** có **1536 × 4 = 6144 byte** chỉ cho dữ liệu vector trước overhead. HNSW còn sử dụng RAM cho graph/index metadata. Không chọn kích thước instance bằng cách cộng mỗi document JSON thô rồi bỏ qua index.
+A **1536-dimensional FLOAT32** embedding requires **1536 × 4 = 6144 bytes** just for vector data before overhead. HNSW also uses RAM for graph/index metadata. Never size an instance by summing raw JSON document sizes while ignoring index memory.
 
-### 14.1. Thiết kế benchmark
+### 14.1. Benchmark Design
 
-| Metric | Cần kiểm tra |
+| Metric | What to Check |
 | --- | --- |
-| RAM trước/sau FT.CREATE | Chi phí index |
-| Thời gian backfill | Cửa sổ index chưa sẵn sàng |
-| Query latency p50/p95/p99 | SLA tìm kiếm |
-| Throughput ghi | Write amplification |
-| Search payload bytes | Chi phí network/client |
-| Indexing errors | Dữ liệu không đúng schema |
-| Recall@k | Chất lượng ANN so với baseline |
-| Document count | Coverage của index |
-| Redis CPU/SLOWLOG | Điểm nghẽn server |
+| RAM before/after FT.CREATE | Index overhead |
+| Backfill duration | Window while index is incomplete |
+| Query latency p50/p95/p99 | Search SLAs |
+| Write throughput | Write amplification |
+| Search payload bytes | Network/client cost |
+| Indexing errors | Data violating schema |
+| Recall@k | ANN quality relative to baseline |
+| Document count | Index coverage |
+| Redis CPU/SLOWLOG | Server bottlenecks |
 
-Đừng đo chỉ một query nhỏ trên 100 document rồi suy ra hiệu năng với vài triệu document và nhiều request đồng thời.
+Do not measure a single small query over 100 documents and extrapolate performance to millions of documents under high concurrency.
 
-## 15. Thay đổi schema và quản lý index
+## 15. Schema Changes and Index Management
 
-### 15.1. Bổ sung field bằng FT.ALTER
+### 15.1. Adding Fields with FT.ALTER
 
-Redis Search có thể hỗ trợ:
+Redis Search can support:
 
 ~~~redis
 FT.ALTER idx:catalog:hash SCHEMA ADD rating NUMERIC SORTABLE
 ~~~
 
-Điều này phù hợp với một số kiểu bổ sung field; **không mặc định FT.ALTER đổi được mọi field type hiện có** hoặc thực hiện mọi migration phức tạp mà không gián đoạn. Cần kiểm tra hỗ trợ và cách xử lý dữ liệu đã có.
+This works for certain field additions; **do not assume FT.ALTER can change every existing field type** or handle every complex migration without disruption. Check version support and how existing data is handled.
 
-### 15.2. Versioned index và alias
+### 15.2. Versioned Indexes and Aliases
 
-Quy ước:
+Convention:
 
 ~~~text
 idx:catalog:v1
@@ -610,72 +610,72 @@ idx:catalog:v2
 alias:catalog:active
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Tạo index v2 với schema mới.
-2. Backfill/reindex và đo FT.INFO, query sample, RAM, latency.
-3. So sánh kết quả v1/v2.
-4. Chuyển alias hoặc cấu hình ứng dụng sang v2.
-5. Giữ v1 để rollback nếu cần.
-6. Sau khi an toàn mới xóa index cũ.
+1. Create index v2 with the new schema.
+2. Backfill/reindex and measure FT.INFO, sample queries, RAM, and latency.
+3. Compare v1/v2 results.
+4. Switch the alias or application configuration to v2.
+5. Keep v1 for rollback if needed.
+6. Delete the old index only once safe.
 
-Lệnh alias thường gồm **FT.ALIASADD**, **FT.ALIASUPDATE** và **FT.ALIASDEL** khi môi trường hỗ trợ.
+Alias commands typically include **FT.ALIASADD**, **FT.ALIASUPDATE**, and **FT.ALIASDEL** when supported by the environment.
 
-### 15.3. Cẩn trọng với FT.DROPINDEX DD
+### 15.3. Caution with FT.DROPINDEX DD
 
 ~~~redis
 FT.DROPINDEX idx:catalog:hash
 ~~~
 
-có ý nghĩa xóa index theo cú pháp server. Nhưng:
+deletes the index according to server syntax. However:
 
 ~~~redis
 FT.DROPINDEX idx:catalog:hash DD
 ~~~
 
-có thể **xóa cả document nguồn được index**. Không dùng **DD** khi mục đích chỉ là rebuild Search schema mà chưa có xác nhận xóa key, backup và quy trình restore.
+can **delete the indexed source documents as well**. Never use **DD** when the goal is merely rebuilding a Search schema without key-deletion approval, backups, and a restore procedure.
 
-## 16. Redis Cluster và multi-tenancy
+## 16. Redis Cluster and Multi-Tenancy
 
-**PREFIX không phải hash slot**. Hai key cùng tiền tố:
+**PREFIX is not a hash slot**. Two keys with the same prefix:
 
 ~~~text
 catalog:hash:1001
 catalog:hash:1002
 ~~~
 
-không chắc thuộc cùng slot Redis Cluster.
+are not guaranteed to live in the same Redis Cluster slot.
 
-Hash tag:
+Hash tags:
 
 ~~~text
 catalog:{tenant42}:1001
 catalog:{tenant42}:1002
 ~~~
 
-được thiết kế để định tuyến cùng slot dựa trên phần trong ngoặc nhọn, nhưng có thể tạo hot shard nếu tenant quá lớn.
+are designed to route to the same slot based on the substring in braces, but can create a hot shard if a tenant grows too large.
 
-Khả năng Redis Search tìm kiếm phân tán trên nhiều shard **phụ thuộc bản phân phối, phiên bản và topology**. Không mặc định mọi Redis Cluster đều hỗ trợ một FT.SEARCH global scatter/gather nếu chưa kiểm chứng triển khai cụ thể.
+Redis Search's ability to perform distributed search across shards **depends on distribution, version, and topology**. Do not assume every Redis Cluster supports global scatter/gather FT.SEARCH without verifying your specific deployment.
 
-### 16.1. Index riêng hay shared index?
+### 16.1. Separate Indexes vs. Shared Index?
 
-| Mô hình | Ưu điểm | Nhược điểm |
+| Model | Pros | Cons |
 | --- | --- | --- |
-| Một index mỗi tenant | Dễ phân cách query và vòng đời | Nhiều index gây overhead quản trị |
-| Shared index, tenantId TAG | Tận dụng cùng schema | Mọi query phải ép tenant filter và kiểm soát quyền |
-| Phân vùng theo domain/shard | Hỗ trợ scale dữ liệu lớn | Cần tổng hợp nhiều kết quả và xử lý consistency |
+| One index per tenant | Easy query and lifecycle isolation | Many indexes create management overhead |
+| Shared index, tenantId TAG | Reuses a single schema | Every query must enforce tenant filter and access control |
+| Partitioned by domain/shard | Supports large data scale | Requires aggregating multiple results and handling consistency |
 
-Với shared index, query có thể chứa:
+With a shared index, queries can contain:
 
 ~~~text
 @tenantId:{tenant42} @category:{audio}
 ~~~
 
-**tenant42 phải lấy từ danh tính đã xác thực**, không được chấp nhận tùy ý từ input của người dùng. TAG filter và PREFIX không thay thế ACL/API authorization; luôn kiểm tra rò dữ liệu xuyên tenant.
+**tenant42 must come from the authenticated identity**, never accepted arbitrarily from user input. TAG filters and PREFIX do not replace ACL/API authorization; always test for cross-tenant data leaks.
 
-## 17. Java với StringRedisTemplate: ghi Hash và gọi Search
+## 17. Java with StringRedisTemplate: Writing Hashes and Calling Search
 
-### 17.1. Ghi source document
+### 17.1. Writing Source Documents
 
 ~~~java
 import java.util.Map;
@@ -704,9 +704,9 @@ public final class ProductWriter {
 }
 ~~~
 
-Index có PREFIX/SCHEMA đúng sẽ dùng các field nguồn đó. Không cần viết một document duplicate riêng cho index mỗi lần HSET.
+An index with the right PREFIX/SCHEMA uses those source fields. There is no need to write a separate duplicate index document on every HSET.
 
-### 17.2. FT.SEARCH bằng RedisConnection.execute
+### 17.2. FT.SEARCH via RedisConnection.execute
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -739,11 +739,11 @@ public final class ProductSearch {
 }
 ~~~
 
-Đây là ví dụ low-level để thấy rõ command. **Object** có thể chứa cấu trúc RESP lồng nhau hoặc dữ liệu bytes phụ thuộc client/protocol; trong production cần parse response và trả DTO ổn định, thay vì trả Object trực tiếp qua HTTP.
+This is a low-level example showing the raw command clearly. **Object** may contain nested RESP structures or byte arrays depending on client/protocol; in production, parse the response and return a stable DTO instead of returning raw Object over HTTP.
 
-Cũng cần kiểm soát ACL, timeout, key/index name, escaped query và limit. Nếu thư viện Java đang dùng có API Search typed, có thể ưu tiên dùng API đó.
+Also enforce ACLs, timeouts, key/index names, escaped queries, and limits. If your Java library provides a typed Search API, prefer using that API.
 
-### 17.3. Gửi KNN query với blob FLOAT32
+### 17.3. Sending KNN Queries with FLOAT32 Blobs
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -781,9 +781,9 @@ public final class VectorSearch {
 }
 ~~~
 
-Ví dụ khớp index DIM 3 ở phần 10; hệ thống thực phải thay DIM theo embedding model, xử lý response và kiểm tra quyền. **Không convert blob thành UTF-8 String**, vì dữ liệu nhị phân phải đi nguyên vẹn tới Redis.
+This matches the DIM 3 index in Section 10; real systems must substitute DIM per the embedding model, parse responses, and check permissions. **Do not convert the blob to a UTF-8 String**, as binary data must reach Redis intact.
 
-## 18. Runbook chẩn đoán
+## 18. Diagnostic Runbook
 
 ~~~bash
 redis-cli TYPE catalog:hash:1001
@@ -803,65 +803,65 @@ redis-cli INFO memory
 redis-cli SLOWLOG GET 10
 ~~~
 
-| Triệu chứng | Cần kiểm tra | Hướng xử lý |
+| Symptom | What to Check | Resolution |
 | --- | --- | --- |
-| Unknown command FT.CREATE | Search chưa có hoặc ACL | Kiểm tra command và deployment |
-| Unknown command JSON.SET | RedisJSON chưa hỗ trợ | Kiểm tra Redis distribution/version |
-| HGETALL có dữ liệu nhưng search không thấy | Prefix, kiểu source, indexing lag | FT.INFO, kiểm tra schema và key |
-| JSON nested field không match | JSONPath/AS sai | JSON.GET và FT.CREATE schema |
-| Query TAG có dấu cách không match | Escape/separator | Query builder và test DSL |
-| TEXT tiếng Việt match kém | Analyzer/normalization | Chuẩn hóa và kiểm thử tokenizer |
-| SORTBY báo lỗi | Field alias/SORTABLE | Kiểm tra schema |
-| Vector query báo invalid blob | DIM, TYPE, byte order | Test codec, 4 bytes mỗi FLOAT32 |
-| KNN chất lượng kém | Model mismatch, metric, ANN recall | Benchmark FLAT vs HNSW |
-| RAM tăng quá nhanh | Index quá nhiều field/vectors | Cắt schema, capacity planning |
-| Document cũ chưa có trong index | Backfill chưa xong | Theo dõi index progress |
-| Kết quả lẫn tenant | Không ép tenant filter | Kiểm tra authorization |
-| Cập nhật mới bị mất sau failover | Replication/persistence lag | Đối soát nguồn sự thật |
+| Unknown command FT.CREATE | Search unavailable or blocked by ACL | Check commands and deployment |
+| Unknown command JSON.SET | RedisJSON unsupported | Check Redis distribution/version |
+| HGETALL has data but search misses it | Prefix, source type, indexing lag | FT.INFO, inspect schema and key |
+| JSON nested field fails to match | Wrong JSONPath/AS | JSON.GET and FT.CREATE schema |
+| TAG query with spaces fails to match | Escaping/separator | Query builder and DSL tests |
+| Vietnamese TEXT matches poorly | Analyzer/normalization | Normalize and test tokenizer |
+| SORTBY errors | Field alias/SORTABLE | Check schema |
+| Vector query reports invalid blob | DIM, TYPE, byte order | Test codec, 4 bytes per FLOAT32 |
+| Poor KNN quality | Model mismatch, metric, ANN recall | Benchmark FLAT vs. HNSW |
+| RAM grows too fast | Indexing too many fields/vectors | Trim schema, capacity planning |
+| Old documents missing from index | Backfill unfinished | Monitor index progress |
+| Cross-tenant result leak | Missing enforced tenant filter | Audit authorization |
+| Recent updates lost after failover | Replication/persistence lag | Reconcile with source of truth |
 
-SLOWLOG không phản ánh toàn bộ network/client queueing. Cần đo latency end-to-end ở Java kết hợp Redis CPU, RAM, index size và query throughput.
+SLOWLOG does not reflect full network/client queueing. Measure end-to-end latency in Java alongside Redis CPU, RAM, index size, and query throughput.
 
-## 19. Case study: tìm sản phẩm trên Redis Search
+## 19. Case Study: Product Search on Redis Search
 
-Một ứng dụng thương mại điện tử có:
+An e-commerce application has:
 
-- 2 triệu sản phẩm.
-- Mỗi sản phẩm khoảng 20 thuộc tính.
-- 80% query lọc theo category, price, stock và tên.
-- 20% query gợi ý tương tự bằng embedding.
-- Database sản phẩm làm **source of truth**, Redis là search-serving layer.
+- 2 million products.
+- ~20 attributes per product.
+- 80% of queries filter by category, price, stock, and name.
+- 20% of queries recommend similar items via embeddings.
+- The product database is the **source of truth**, and Redis is the search-serving layer.
 
-Kiến trúc:
+Architecture:
 
 ~~~mermaid
 flowchart TD
-    A["Database sản phẩm"] --> B["Outbox / đồng bộ thay đổi"]
-    B --> C["Redis Hash hoặc JSON"]
+    A["Product database"] --> B["Outbox / change sync"]
+    B --> C["Redis Hash or JSON"]
     C --> D["Search index TEXT/TAG/NUMERIC"]
     C --> E["Vector index"]
-    F["API Search"] --> G{"Loại truy vấn?"}
-    G -->|Metadata và text| D
+    F["Search API"] --> G{"Query type?"}
+    G -->|Metadata and text| D
     G -->|Semantic/hybrid| E
-    D --> H["DTO kết quả"]
+    D --> H["Result DTO"]
     E --> H
 ~~~
 
-Phương án triển khai:
+Implementation plan:
 
-1. Category/tenantId TAG; price/stock NUMERIC; name TEXT.
-2. Chỉ đánh dấu SORTABLE cho field cần sort.
-3. Embedding là field riêng có version model và vector index riêng khi cần.
-4. Benchmark index size và query latency trên dữ liệu gần production.
-5. Dùng alias/version index khi thay schema.
-6. Đồng bộ Redis qua outbox/event và có quy trình rebuild.
-7. Không cho người dùng tùy ý truy cập document của tenant khác.
-8. Khi checkout, kiểm tra giá/tồn kho từ **database nguồn**, không coi kết quả Search có độ mới giao dịch tuyệt đối.
+1. Category/tenantId as TAG; price/stock as NUMERIC; name as TEXT.
+2. Mark SORTABLE only on fields that need sorting.
+3. Embeddings in a separate field with model version and separate vector index when needed.
+4. Benchmark index size and query latency on production-like data.
+5. Use index aliases/versioning for schema changes.
+6. Sync Redis via outbox/events with a rebuild workflow.
+7. Never allow users to arbitrarily access another tenant's documents.
+8. At checkout, verify prices/stock from the **source database**, never assuming Search results have absolute transactional freshness.
 
-## 20. Bài thực hành trên Redis local hoặc staging
+## 20. Hands-On Exercises on Local or Staging Redis
 
-Các bước chỉ dành cho instance có Search/RedisJSON tương ứng và prefix **lab:**. Không thử DROPINDEX DD trên dữ liệu production.
+Steps apply only to instances with Search/RedisJSON support and the **lab:** prefix. Never test DROPINDEX DD on production data.
 
-### Bài 1 — Hash index và query theo khoảng giá
+### Exercise 1 — Hash Index and Price Range Query
 
 ~~~bash
 redis-cli HSET lab:hash:product:1 \
@@ -878,9 +878,9 @@ redis-cli FT.SEARCH idx:lab:hash \
   SORTBY price ASC DIALECT 2
 ~~~
 
-Dự đoán sản phẩm nào được trả về, rồi giải thích vì sao server không phải HGETALL toàn bộ key để lọc trên Java.
+Predict which product is returned, then explain why the server does not have to HGETALL every key to filter in Java.
 
-### Bài 2 — JSONPath và array TAG
+### Exercise 2 — JSONPath and TAG Arrays
 
 ~~~bash
 redis-cli JSON.SET lab:json:product:1 '$' \
@@ -898,55 +898,55 @@ redis-cli FT.SEARCH idx:lab:json \
   '@tags:{portable}' DIALECT 2
 ~~~
 
-So sánh **$.tags[*]** là JSONPath trong schema và **@tags:{portable}** là cú pháp tìm TAG.
+Compare **$.tags[\*]** as a JSONPath in the schema with **@tags:{portable}** as TAG search syntax.
 
-### Bài 3 — TEXT khác TAG
+### Exercise 3 — TEXT vs. TAG
 
-Thử một query tên có cụm từ **Tai nghe**, và một query category đúng **audio**. Giải thích vì sao tên nên là TEXT còn category nên là TAG. Test thêm tên tiếng Việt có dấu và không dấu để kiểm tra hành vi analyzer thực tế.
+Test a name query containing the phrase **Tai nghe**, and a category query matching **audio**. Explain why name should be TEXT while category should be TAG. Also test accented and unaccented Vietnamese names to inspect actual analyzer behavior.
 
-### Bài 4 — SORTABLE và pagination
+### Exercise 4 — SORTABLE and Pagination
 
-Lấy 10 sản phẩm theo price ASC. Thử thay đổi giá một sản phẩm giữa hai lần lấy trang. Vì sao offset pagination không đảm bảo snapshot nhất quán?
+Fetch 10 products by ascending price. Try changing a product's price between fetching two pages. Why does offset pagination not guarantee a consistent snapshot?
 
-### Bài 5 — Backfill
+### Exercise 5 — Backfill
 
-Trên một namespace mới, ghi hàng trăm Hash trước khi tạo index. Theo dõi FT.INFO và so sánh kết quả FT.SEARCH. Thiết kế tiêu chí xác nhận index sẵn sàng trước khi mở traffic.
+In a new namespace, write hundreds of Hashes before creating the index. Monitor FT.INFO and compare FT.SEARCH results. Design readiness criteria before opening traffic.
 
-### Bài 6 — Vector DIM 3
+### Exercise 6 — Vector DIM 3
 
-Tạo index Vector HNSW DIM 3, ghi hai document JSON có mảng embedding 3 số, dùng VectorCodec gửi blob FLOAT32 12 bytes. Thử blob 8 bytes rồi giải thích lỗi mismatch DIM.
+Create an HNSW DIM 3 Vector index, write two JSON documents with 3-number embedding arrays, and use VectorCodec to send a 12-byte FLOAT32 blob. Try an 8-byte blob and explain the DIM mismatch error.
 
-### Bài 7 — Thay schema an toàn
+### Exercise 7 — Safe Schema Change
 
-Giả sử cần thay category TEXT thành TAG. Nêu quy trình tạo idx:v2, kiểm tra kết quả, chuyển alias và rollback. Giải thích tại sao **FT.DROPINDEX ... DD** có rủi ro xóa dữ liệu nguồn.
+Suppose category needs to change from TEXT to TAG. Outline the process to create idx:v2, verify results, switch the alias, and roll back. Explain why **FT.DROPINDEX ... DD** risks deleting source data.
 
-### Bài 8 — Search nhiều tenant
+### Exercise 8 — Multi-Tenant Search
 
-Thiết kế Search cho 300 tenant, mỗi tenant 10.000 sản phẩm. So sánh index riêng/tenant với shared index có tenantId TAG, cách ép bộ lọc quyền, capacity và yêu cầu không rò dữ liệu.
+Design Search for 300 tenants with 10,000 products each. Compare one index per tenant vs. a shared index with tenantId TAG, how to enforce permission filters, capacity, and zero-leakage requirements.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. FT.CREATE ON HASH khác ON JSON ở cách khai báo field như thế nào?
-2. PREFIX có buộc mọi key vào cùng Redis Cluster slot không?
-3. Khi nào nên chọn Hash thay vì RedisJSON?
-4. Vì sao category nên là TAG còn name thường là TEXT?
-5. NUMERIC và SORTABLE phục vụ hai nhu cầu khác nhau gì?
-6. JSONPath $.tags[*] giúp index dữ liệu nào?
-7. Vì sao HGETALL/JSON.GET thành công chưa bảo đảm document có trong index?
-8. Một price NUMERIC chứa chuỗi unknown có thể gây vấn đề gì?
-9. FT.SEARCH @category:{audio} khác truy vấn TEXT thế nào?
-10. FT.CREATE trên dữ liệu cũ cần quan tâm initial indexing ra sao?
-11. Có nên index mọi field vì “sau này có thể cần” không?
-12. Khi đổi schema lớn, versioned index và alias đem lại lợi ích gì?
-13. FT.DROPINDEX với DD nguy hiểm thế nào?
-14. FLAT và HNSW khác nhau ở bài toán recall/latency/RAM ra sao?
-15. DIM và TYPE ảnh hưởng gì tới vector query?
-16. FLOAT32 embedding 3 chiều cần bao nhiêu byte?
-17. Hybrid TAG + KNN khác lọc sau top-k vector thế nào?
-18. Tại sao hai embedding model cùng DIM vẫn có thể không tương thích?
-19. Java raw FT.SEARCH cần lưu ý gì khi parse RESP?
-20. PREFIX/TAG có thể thay thế kiểm tra quyền tenant không?
-21. Document hết TTL hoặc bị eviction ảnh hưởng Search ra sao?
-22. Khi có sai lệch giá giữa Redis Search và database, checkout nên dùng dữ liệu nào?
+1. How does FT.CREATE ON HASH differ from ON JSON in declaring fields?
+2. Does PREFIX force all keys into the same Redis Cluster slot?
+3. When should Hash be chosen over RedisJSON?
+4. Why should category be TAG while name is usually TEXT?
+5. What two distinct needs do NUMERIC and SORTABLE serve?
+6. What data does JSONPath $.tags[\*] help index?
+7. Why does HGETALL/JSON.GET succeeding not guarantee a document is in the index?
+8. What issues can arise if a NUMERIC price contains the string unknown?
+9. How does FT.SEARCH @category:{audio} differ from a TEXT query?
+10. What must be considered regarding initial indexing when running FT.CREATE on existing data?
+11. Should every field be indexed "just in case it's needed later"?
+12. When making major schema changes, what benefits do versioned indexes and aliases provide?
+13. How is FT.DROPINDEX with DD dangerous?
+14. How do FLAT and HNSW differ in recall/latency/RAM?
+15. How do DIM and TYPE affect vector queries?
+16. How many bytes does a 3-dimensional FLOAT32 embedding require?
+17. How does hybrid TAG + KNN differ from filtering after top-k vector retrieval?
+18. Why can two embedding models with the same DIM still be incompatible?
+19. What must raw FT.SEARCH in Java watch out for when parsing RESP?
+20. Can PREFIX/TAG replace tenant authorization checks?
+21. How do documents expiring via TTL or eviction affect Search?
+22. When there is a price discrepancy between Redis Search and the database, which data should checkout use?
 
-**Điểm cần nhớ:** chỉ mục trên **Hash** chọn field phẳng, chỉ mục trên **JSON** chọn JSONPath và alias; cả hai phục vụ truy vấn theo **TEXT/TAG/NUMERIC/GEO/VECTOR** trong phạm vi PREFIX. Để thiết kế hiệu quả, hãy chọn đúng field cần index, hiểu chi phí SORTABLE và vector, kiểm chứng quá trình backfill, đặt chính sách TTL/eviction và version schema, đồng thời bảo vệ tenant và nguồn dữ liệu nghiệp vụ. Chỉ khi có các quy tắc đó, FT.SEARCH mới trở thành một thành phần tìm kiếm ổn định, giải thích được và có thể vận hành lâu dài.
+**Key takeaway:** indexes on **Hash** select flat fields, indexes on **JSON** select JSONPath and aliases; both serve **TEXT/TAG/NUMERIC/GEO/VECTOR** queries within a PREFIX scope. To design effectively, pick only the fields that need indexing, understand SORTABLE and vector costs, verify backfills, define TTL/eviction and schema versioning policies, and protect tenants and authoritative business data. Only with these rules in place does FT.SEARCH become a stable, explainable, and long-term maintainable search component.

@@ -1,27 +1,27 @@
-# Đăng ký extension qua cấu hình phù hợp và quản lý phiên bản trong Maven
+# Registering Extensions Properly and Managing Versions in Maven
 
-**Maven extension là mã được nạp vào hệ thống build để mở rộng Maven, không phải thư viện Java của ứng dụng và cũng không phải một plugin goal thông thường.** Extension có thể bổ sung Maven components, cải tiến lifecycle, cung cấp transport/packaging support hoặc can thiệp vào build cache. Một cấu hình sai hoặc version không tương thích có thể khiến Maven lỗi từ lúc khởi động — trước khi đọc POM đầy đủ hay chạy unit tests.
+**A Maven extension is code loaded into the build system to extend Maven—not an application Java library and not an ordinary plugin goal.** An extension can add Maven components, enhance lifecycles, provide transport/packaging support, or integrate with a build cache. A wrong configuration or incompatible version can cause Maven to fail at startup—before reading the full POM or running unit tests.
 
-Bài thuộc nhóm **Mở rộng Maven**, tập trung hai quyết định thực hành: **đăng ký extension ở vị trí phù hợp** và **quản trị version/compatibility/rollback**. Phần lab dùng **Maven 3.9.x, Java 17, Apache Maven Build Cache Extension 1.3.0**, một extension được Apache phát hành. Từ ví dụ chạy được với POM, Java source, JUnit tests và kết quả stdout xác định, chúng ta sẽ hiểu core extension trong `.mvn/extensions.xml`, build extension trong `pom.xml`, plugin-provided extension với `<extensions>true</extensions>`; đồng thời kiểm Maven/JDK version, repository, classloader, security, CI, multi-module và lỗi thường gặp.
+This lesson belongs to **Extending Maven**, focusing on two practical decisions: **registering the extension in the right place** and **governing versions, compatibility, and rollbacks**. The lab uses **Maven 3.9.x, Java 17, and Apache Maven Build Cache Extension 1.3.0**, an official Apache release. Through a runnable example with POM, Java source, JUnit tests, and deterministic stdout, we examine core extensions in `.mvn/extensions.xml`, build extensions in `pom.xml`, and plugin-provided extensions with `<extensions>true</extensions>`, while covering Maven/JDK versions, repositories, classloaders, security, CI, multi-module builds, and common errors.
 
-**Nguyên tắc:** chỉ khai extension khi cần; làm theo tài liệu publisher về **core** hay **build**; ghim tọa độ `groupId:artifactId:version` rõ ràng; không gắn `<extensions>true</extensions>` vào mọi plugin; không xem Maven cache hit là bằng chứng tests vừa chạy; và luôn có đường rollback đơn giản.
+**Core principles:** declare extensions only when needed; follow the publisher's docs on **core** vs. **build** registration; pin explicit `groupId:artifactId:version` coordinates; never slap `<extensions>true</extensions>` onto every plugin; never mistake a Maven cache hit for proof that tests just executed; and always maintain a simple rollback path.
 
-## 1. Phân biệt extension, plugin và project dependency
+## 1. Distinguishing Extensions, Plugins, and Project Dependencies
 
-| Thành phần | Nơi khai báo | Vai trò |
+| Component | Where Declared | Role |
 | --- | --- | --- |
-| Java dependency | `pom.xml / dependencies` | Java compile/runtime/test classpath theo scope |
-| Maven plugin | `pom.xml / build/plugins` | Chạy goals/Mojos ở lifecycle hoặc CLI |
-| Plugin management | `build/pluginManagement` | Quản lý versions/config mặc định cho plugins được sử dụng |
-| **Core extension** | `.mvn/extensions.xml` | Nạp sớm vào Maven Core extension realm |
-| **Build extension** | `pom.xml / build/extensions` | Nạp muộn hơn theo project model |
-| **Plugin-provided extension** | `pom.xml / build/plugins/plugin/extensions=true` | Kích hoạt extension components do plugin cung cấp |
-| Maven Wrapper | `mvnw`, `mvnw.cmd`, `.mvn/wrapper` | Cố định Maven distribution, **không tự cài extension** |
-| Maven settings | `settings.xml` | Mirrors, repositories, proxy, credentials, profiles |
+| Java dependency | `pom.xml / dependencies` | Java compile/runtime/test classpath by scope |
+| Maven plugin | `pom.xml / build/plugins` | Runs goals/Mojos in lifecycle or CLI |
+| Plugin management | `build/pluginManagement` | Manages default versions/config for plugins when used |
+| **Core extension** | `.mvn/extensions.xml` | Loaded early into the Maven Core extension realm |
+| **Build extension** | `pom.xml / build/extensions` | Loaded later per project model |
+| **Plugin-provided extension** | `pom.xml / build/plugins/plugin/extensions=true` | Activates extension components supplied by a plugin |
+| Maven Wrapper | `mvnw`, `mvnw.cmd`, `.mvn/wrapper` | Pins the Maven distribution; **does not install extensions** |
+| Maven settings | `settings.xml` | Mirrors, repositories, proxies, credentials, profiles |
 
-Các goals thông dụng như `compiler:compile`, `surefire:test` và `jar:jar` là plugin operations. Bạn không cần extension để biên dịch Java, chạy JUnit, đóng JAR hay thêm dependencies. Cần extension khi thay đổi **Maven runtime hoặc build lifecycle machinery** theo một cơ chế được publisher hỗ trợ.
+Everyday goals like `compiler:compile`, `surefire:test`, and `jar:jar` are plugin operations. You do not need an extension to compile Java, run JUnit, package JARs, or add dependencies. You need an extension when altering **Maven runtime or build lifecycle machinery** through a publisher-supported mechanism.
 
-Một Java library dependency:
+A Java library dependency:
 
 ```xml
 <dependency>
@@ -32,17 +32,17 @@ Một Java library dependency:
 </dependency>
 ```
 
-làm test source có JUnit API/Engine. Nó **không** biến JUnit thành Maven core extension. Ngược lại, đưa `maven-build-cache-extension` vào `<dependencies>` không phải cách bật build cache; dễ làm nhiễu project classpath.
+puts the JUnit API/Engine on the test classpath. It **does not** turn JUnit into a Maven core extension. Conversely, placing `maven-build-cache-extension` under `<dependencies>` does not enable build caching and clutters the project classpath.
 
-### 1.1. Vì sao extension cần quản lý chặt hơn dependency thường?
+### 1.1. Why Do Extensions Need Tighter Governance Than Regular Dependencies?
 
-Extension có thể nạp vào Maven process **ngay khi startup** và thực thi code với quyền của tài khoản đang build. Nó có thể tương tác với repository credentials, filesystem, plugin configuration và build artifacts. Một lỗi không tương thích Maven Core API có thể làm cả `mvn validate` hoặc `mvn help:effective-pom` không khởi chạy được.
+Extensions can load into the Maven process **immediately at startup** and execute code with the build account's permissions. They can interact with repository credentials, the filesystem, plugin configuration, and build artifacts. A Maven Core API incompatibility can prevent even `mvn validate` or `mvn help:effective-pom` from starting.
 
-Không sử dụng extension JAR từ nguồn không đáng tin, không tải binary thủ công vào installation global, không để CI dùng một version khác developer mà không khai báo, và không bỏ qua CVE/changelog của các dependency mà extension mang theo.
+Do not use extension JARs from untrusted sources, do not manually drop binaries into a global installation, do not let CI run an undeclared version that differs from developers, and do not ignore CVEs/changelogs of dependencies pulled in by extensions.
 
-## 2. Core extension và build extension khác nhau về thời điểm nạp
+## 2. Core Extensions vs. Build Extensions Differ in Load Timing
 
-Apache Maven phân biệt **Core Extensions** và **Build Extensions**:
+Apache Maven distinguishes **Core Extensions** and **Build Extensions**:
 
 ```text
 Maven launcher / startup
@@ -62,22 +62,22 @@ Read/build project models: POM, parent, modules, profiles
 Construct execution plan and run lifecycle goals
 ```
 
-Đây là sơ đồ **khái niệm**; thứ tự chi tiết giữa settings, model builder và components phụ thuộc Maven implementation. Khác biệt cốt lõi được Apache xác nhận: **core extension load early; build extension load late**.
+This is a **conceptual** diagram; exact ordering across settings, model builder, and components depends on Maven's implementation. The key distinction confirmed by Apache is: **core extensions load early; build extensions load late**.
 
-| Câu hỏi | Core extension | Build extension |
+| Question | Core Extension | Build Extension |
 | --- | --- | --- |
-| Khi nạp? | Startup, trước POM processing hoàn chỉnh | Khi dựng project model |
-| Khai ở đâu? | `.mvn/extensions.xml` | `<build><extensions>` hoặc plugin `extensions=true` |
+| When loaded? | Startup, before full POM processing | When building the project model |
+| Where declared? | `.mvn/extensions.xml` | `<build><extensions>` or plugin `extensions=true` |
 | Classloading | Core extension classloader/realm | Project/plugin extension realms |
-| Có thể ảnh hưởng bootstrap? | Có thể, tùy extension | Không thay core hook cần nạp sớm |
-| Pin version? | `<extension><version>` trong descriptor | Extension/plugin version trong POM |
-| Hợp use case? | Early Maven hooks/cache | Project-specific packaging/transport/extension components |
+| Can affect bootstrap? | Yes, depending on the extension | Cannot replace early-loading core hooks |
+| Pin version? | `<extension><version>` in descriptor | Extension/plugin version in POM |
+| Best fit? | Early Maven hooks/caching | Project-specific packaging/transport/extension components |
 
-**Không tùy tiện chuyển qua lại:** publisher có thể chỉ hỗ trợ một kiểu, hoặc hai kiểu nhưng ưu tiên một kiểu. Với **Apache Maven Build Cache Extension 1.3.0**, tài liệu cho phép khai trong cả `.mvn/extensions.xml` và `pom.xml / build/extensions`, đồng thời **khuyến nghị core descriptor** cho khả năng truy cập Maven APIs.
+**Do not swap them arbitrarily:** a publisher may support only one mode, or support both while preferring one. For **Apache Maven Build Cache Extension 1.3.0**, docs allow declaration in either `.mvn/extensions.xml` or `pom.xml / build/extensions`, while **recommending the core descriptor** for Maven API access.
 
-## 3. Cách khai core extension đúng trong .mvn/extensions.xml
+## 3. Declaring a Core Extension Properly in `.mvn/extensions.xml`
 
-Cấu trúc project:
+Project layout:
 
 ```text
 my-project/
@@ -87,7 +87,7 @@ my-project/
 └── src/
 ```
 
-File `.mvn/extensions.xml` có dạng Maven Core Extensions Descriptor. Với extension thật:
+`.mvn/extensions.xml` follows the Maven Core Extensions Descriptor format. With a real extension:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -102,45 +102,45 @@ File `.mvn/extensions.xml` có dạng Maven Core Extensions Descriptor. Với ex
 </extensions>
 ```
 
-Đây là **cấu hình runnable**, không phải placeholder. Artifact được Apache Maven công bố dưới tọa độ `org.apache.maven.extensions:maven-build-cache-extension:1.3.0` và yêu cầu **Maven 3.9.0+**. Java 17 trong lab là yêu cầu của **project source/Compiler Plugin**; cũng phải kiểm runtime requirement của extension từ tài liệu khi áp vào môi trường khác.
+This is a **runnable configuration**, not a placeholder. The artifact is published by Apache Maven under `org.apache.maven.extensions:maven-build-cache-extension:1.3.0` and requires **Maven 3.9.0+**. Java 17 in this lab is a requirement of the **project source/Compiler Plugin**; also check the extension's own runtime requirements in its documentation when deploying elsewhere.
 
-### 3.1. Cơ chế resolve và load
+### 3.1. Resolution and Loading Mechanism
 
-Khi gọi:
+When invoking:
 
 ```bash
 mvn -B clean verify
 ```
 
-Maven tìm project-root `.mvn/extensions.xml`, đọc GAV đã pin, resolve JAR và transitive dependencies bằng Maven Resolver/repository settings rồi load extension. Nếu tọa độ không tồn tại, repository bị 401/403, proxy/truststore lỗi hoặc extension không tương thích Maven Core, invocation có thể **fail rất sớm** trước cả phase `validate`.
+Maven locates the project-root `.mvn/extensions.xml`, reads the pinned GAV, resolves the JAR and transitive dependencies using Maven Resolver/repository settings, and loads the extension. If coordinates are missing, the repository returns 401/403, proxy/truststore fails, or the extension is incompatible with Maven Core, the invocation can **fail very early** before even `validate`.
 
-Dạng mô hình:
+Conceptual flow:
 
 ```text
 mvn command
-  → Maven bootstrap
-  → project .mvn/extensions.xml
-  → extension artifact G:A:V (+ dependencies)
-  → extension classloader/components
-  → project POM and lifecycle
-  → compiler / surefire / jar goals
+  -> Maven bootstrap
+  -> project .mvn/extensions.xml
+  -> extension artifact G:A:V (+ dependencies)
+  -> extension classloader/components
+  -> project POM and lifecycle
+  -> compiler / surefire / jar goals
 ```
 
-**Không** copy JAR vào `src/main/resources` rồi mong Maven tự load; folder đó dành cho Java resources. Không khai extension như project dependency, vì classpath của Java code và classloader của Maven Core không giống nhau.
+**Do not** copy the JAR into `src/main/resources` expecting Maven to load it; that folder is for Java resources. Do not declare an extension as a project dependency, because Java code's classpath and Maven Core's classloader are separate.
 
-### 3.2. Không dùng POM property cho core extension version
+### 3.2. Do Not Use POM Properties for Core Extension Versions
 
-Một cách khai **không nên dùng** trong core descriptor:
+A pattern **to avoid** in the core descriptor:
 
 ```xml
 <version>${build.cache.version}</version>
 ```
 
-Core extension nạp trước khi có effective POM nên không thể mặc nhiên đọc `<properties><build.cache.version>...` của project. Cũng đừng kỳ vọng `dependencyManagement` hoặc `pluginManagement` quản lý core extension version. Hãy pin **literal release version**, nâng bằng PR hoặc cơ chế riêng được Apache/publisher xác nhận.
+Core extensions load before the effective POM exists, so they cannot rely on reading `<properties><build.cache.version>...` from the project. Nor should you expect `dependencyManagement` or `pluginManagement` to govern core extension versions. Pin a **literal release version** and upgrade via PRs or mechanisms explicitly verified by Apache/the publisher.
 
-### 3.3. Root .mvn và multi-module
+### 3.3. Root `.mvn` and Multi-Module Builds
 
-Ví dụ:
+Example:
 
 ```text
 workspace/
@@ -151,11 +151,11 @@ workspace/
 └── cli/pom.xml
 ```
 
-Đặt descriptor tại **Maven project root**. Một invocation từ root với `-pl :service -am` vẫn đọc cùng descriptor theo session. Không nhân bản cấu hình vào mọi child hoặc đặt file trong `target`. Khi chạy Maven trực tiếp từ child hoặc IDE embedder, xác định project base directory/root đã được Maven phát hiện; khác working directory có thể đổi cơ chế phát hiện `.mvn`.
+Place the descriptor at the **Maven project root**. Running from root with `-pl :service -am` still reads the same session descriptor. Do not duplicate the config into every child or place it in `target`. When running Maven directly from a submodule or an IDE embedder, verify the project base directory/root detected by Maven; changing the working directory can change `.mvn` discovery.
 
-## 4. Build extension trong pom.xml/build/extensions
+## 4. Build Extensions in `pom.xml`/`build/extensions`
 
-Nếu publisher hỗ trợ build extension, có thể khai:
+If the publisher supports build extensions, you can declare:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -172,22 +172,22 @@ Nếu publisher hỗ trợ build extension, có thể khai:
 </project>
 ```
 
-**Đây là fragment mô tả vị trí trong POM, không phải POM runnable độc lập** (có dấu `...`). Apache Build Cache Extension docs xác nhận phiên bản 1.3.0 hỗ trợ cách khai này, nhưng khuyến nghị `.mvn/extensions.xml`. **Không dán đoạn này vào POM lab đồng thời giữ core descriptor** — chọn một supported registration theo publisher docs.
+**This is a fragment showing POM placement, not a standalone runnable POM** (notice `...`). Apache Build Cache Extension docs state version 1.3.0 supports this form, yet recommend `.mvn/extensions.xml`. **Do not paste this into the lab POM while also keeping the core descriptor**—choose one supported registration per the publisher's docs.
 
-Khác biệt: POM project model phải được đọc đủ để biết build extension. Vì vậy cách này **không** thể đáp ứng mọi extension cần can thiệp trước lúc đọc POM. Với parent/inheritance, kiểm module nào thật sự dùng extension và Maven version đang chạy; đừng coi tất cả extension khai ở aggregator tự truyền tới mọi context ngoài reactor.
+Difference: the POM project model must be read enough to discover build extensions. Therefore, this form **cannot** satisfy extensions that must hook in before reading the POM. With parents/inheritance, verify which modules actually load the extension and which Maven version is running; do not assume extensions declared in an aggregator apply to every context outside the reactor.
 
-### 4.1. Những tình huống build extension phù hợp
+### 4.1. Appropriate Use Cases for Build Extensions
 
-- Project cần một Wagon/transport provider hoặc component chỉ dùng lúc build.
-- Dự án cần packaging/lifecycle support có extension được nhà phát hành mô tả.
-- Extension không cần khởi tạo trước POM processing.
-- Configuration có thể quản lý trong parent POM theo dependency/plugin policy, sau khi xem inheritance thực tế.
+- A project needs a Wagon/transport provider or component used only during the build.
+- A project needs packaging/lifecycle support whose extension is documented by the publisher.
+- The extension does not need initialization before POM processing.
+- Configuration can be managed in a parent POM per dependency/plugin policy after checking actual inheritance.
 
-**Không nhầm** `build/extensions` với `dependencies`. Nó không phải cách đưa thư viện Java vào `src/main/java`. Cũng không coi một extension trong POM là cơ chế thay thế hoàn toàn cho core extension khi publisher yêu cầu early loading.
+**Do not confuse** `build/extensions` with `dependencies`. It does not put Java libraries into `src/main/java`. Nor is a POM extension a full substitute for a core extension when the publisher requires early loading.
 
-## 5. Plugin-provided extension: <extensions>true</extensions>
+## 5. Plugin-Provided Extensions: `<extensions>true</extensions>`
 
-Một Maven plugin có thể cung cấp extension component. Apache Maven dùng **Maven Bundle Plugin** để minh họa kiểu này:
+A Maven plugin can supply extension components. Apache Maven uses the **Maven Bundle Plugin** to illustrate this pattern:
 
 ```xml
 <plugin>
@@ -198,27 +198,27 @@ Một Maven plugin có thể cung cấp extension component. Apache Maven dùng 
 </plugin>
 ```
 
-Đây là **plugin fragment** (phải đặt trong `<build><plugins>`), không phải POM OSGi runnable; muốn tạo OSGi bundle cần đúng packaging/configuration theo Maven Bundle Plugin docs. Version 5.1.9 là release có thật, minh họa **pin plugin version**.
+This is a **plugin fragment** (to place inside `<build><plugins>`), not a runnable OSGi POM; creating an OSGi bundle requires proper packaging/configuration per Maven Bundle Plugin docs. Version 5.1.9 is an actual release, illustrating **plugin version pinning**.
 
-`<extensions>true</extensions>` yêu cầu Maven tải extension components của plugin. Nó **không có nghĩa** Maven tự chạy mọi goal của plugin hoặc tự chuyển một project dependency sang plugin classpath. Plugin executions và extension activation là hai chuyện khác nhau.
+`<extensions>true</extensions>` tells Maven to load the plugin's extension components. It **does not mean** Maven automatically runs all goals of the plugin or moves a project dependency onto the plugin classpath. Plugin executions and extension activation are separate concepts.
 
-### 5.1. Khi không nên đặt extensions=true
+### 5.1. When Not to Set `extensions=true`
 
-Không tự thêm cờ vào:
+Do not blindly add the flag to:
 
-- Maven Compiler Plugin chỉ để dùng `javac`.
-- Maven Surefire Plugin chỉ để chạy JUnit.
-- Maven JAR Plugin chỉ để tạo JAR.
-- Một plugin bất kỳ mà publisher không mô tả extension support.
-- `pluginManagement` rồi kỳ vọng plugin đã được kích hoạt. Management chỉ quản lý config/version.
+- Maven Compiler Plugin just to run `javac`.
+- Maven Surefire Plugin just to run JUnit.
+- Maven JAR Plugin just to build a JAR.
+- Any plugin whose publisher does not document extension support.
+- `pluginManagement` expecting it to activate the plugin. Management only handles default config/versions.
 
-Chỉ thêm khi plugin cung cấp extension thực sự và docs yêu cầu hoặc giải thích lý do. Nếu package type như `bundle` báo `Unknown packaging`, kiểm publisher docs, plugin extension flag, coordinates và phiên bản phù hợp; không sửa bằng cách đặt cờ cho plugin không liên quan.
+Add it only when a plugin genuinely provides extensions and its docs call for or explain it. If a packaging like `bundle` fails with `Unknown packaging`, check publisher docs, the plugin extension flag, coordinates, and compatible versions; do not "fix" it by slapping the flag onto unrelated plugins.
 
-## 6. Lab Maven 3.9.x/Java 17 đăng ký core extension thật
+## 6. Maven 3.9.x/Java 17 Lab Registering a Real Core Extension
 
-Bài lab dùng **Apache Maven Build Cache Extension 1.3.0**, có một Java application chỉ dùng JDK và **4 JUnit Jupiter tests**. Không cần database, docker hay server. Muốn tải artifact lần đầu phải có Maven repository internet hoặc mirror nội bộ được cấu hình hợp lệ.
+This lab uses **Apache Maven Build Cache Extension 1.3.0** with a JDK-only Java application and **4 JUnit Jupiter tests**. No database, Docker, or server is needed. First-time artifact resolution requires internet access to Maven Central or a valid internal mirror.
 
-Cây thư mục:
+Directory tree:
 
 ```text
 extension-registration-lab/
@@ -233,9 +233,9 @@ extension-registration-lab/
         └── PriceMathTest.java
 ```
 
-**Chỉ dùng đúng một cách đăng ký: `.mvn/extensions.xml` như mục 3.** Không thêm cùng extension vào POM `build/extensions` hay `build/plugins`.
+**Use strictly one registration method: `.mvn/extensions.xml` as in section 3.** Do not duplicate the extension in POM `build/extensions` or `build/plugins`.
 
-### 6.1. POM đầy đủ
+### 6.1. Complete POM
 
 File `extension-registration-lab/pom.xml`:
 
@@ -300,9 +300,9 @@ File `extension-registration-lab/pom.xml`:
 </project>
 ```
 
-Maven Compiler Plugin dùng `--release 17`. JUnit Jupiter nằm trong test scope, không đưa vào main JAR. Các plugin versions được pin riêng trong POM; core extension version được pin ở descriptor. Đó là **hai nhóm build dependencies khác nhau**.
+Maven Compiler Plugin uses `--release 17`. JUnit Jupiter is in `test` scope, excluded from the main JAR. Plugin versions are pinned in the POM; the core extension version is pinned in the descriptor. Those are **two separate groups of build dependencies**.
 
-### 6.2. PriceMath.java
+### 6.2. `PriceMath.java`
 
 File `src/main/java/vn/example/extensions/PriceMath.java`:
 
@@ -330,9 +330,9 @@ public final class PriceMath {
 }
 ```
 
-Nhân bằng `long` tránh tràn `int`; kết quả luôn nằm trong `[0,gross]` với inputs hợp lệ. Class không chứa system time/random/user-specific path.
+Multiplying as `long` prevents `int` overflow; the result always stays within `[0, gross]` for valid inputs. The class uses no system time, randomness, or user-specific paths.
 
-### 6.3. Main.java
+### 6.3. `Main.java`
 
 File `src/main/java/vn/example/extensions/Main.java`:
 
@@ -351,13 +351,13 @@ public final class Main {
 }
 ```
 
-Chạy sau `mvn package` hoặc `mvn verify`:
+Run after `mvn package` or `mvn verify`:
 
 ```bash
 java -cp target/extension-registration-lab-1.0.0.jar vn.example.extensions.Main
 ```
 
-**Stdout chính xác từ Java main:**
+**Exact stdout from Java main:**
 
 ```text
 gross=250
@@ -365,9 +365,9 @@ net=200
 status=PASS
 ```
 
-Đây là plain JAR; POM không khai `Main-Class` manifest, nên dùng `java -cp ... fully.qualified.Main`, không tự giả định `java -jar` chạy được.
+This is a plain JAR; the POM declares no `Main-Class` manifest entry, so run `java -cp ... fully.qualified.Main` rather than assuming `java -jar` works.
 
-### 6.4. PriceMathTest.java
+### 6.4. `PriceMathTest.java`
 
 File `src/test/java/vn/example/extensions/PriceMathTest.java`:
 
@@ -406,18 +406,18 @@ class PriceMathTest {
 }
 ```
 
-Có **4 test methods** thực sự. Surefire 3.5.2 nhận `PriceMathTest` theo pattern `*Test`. Một cache hit hợp lệ có thể reuse build/test output chứ không nhất thiết chạy lại tests trong chính invocation đang xét, vì thế phần kiểm CI bên dưới tách **cache enabled** khỏi **baseline testing**.
+There are **4 real test methods**. Surefire 3.5.2 picks up `PriceMathTest` via the `*Test` pattern. A valid cache hit can reuse build/test outputs without necessarily re-running tests in that exact invocation, which is why the CI check below separates **cache enabled** from **baseline testing**.
 
-## 7. Chạy build và xác nhận extension được nạp
+## 7. Running the Build and Verifying the Extension Loaded
 
-Bắt đầu:
+Start with:
 
 ```bash
 java -version
 mvn --version
 ```
 
-Yêu cầu Maven 3.9.x, JDK 17+. Bảo đảm repo có `.mvn/extensions.xml` đúng nơi và Maven có thể resolve artifact. Thử lần lượt:
+Requires Maven 3.9.x and JDK 17+. Ensure the repo has `.mvn/extensions.xml` in the right place and Maven can resolve the artifact. Run sequentially:
 
 ```bash
 mvn -B -Dmaven.build.cache.enabled=false clean verify
@@ -425,40 +425,40 @@ mvn -B clean verify
 mvn -B clean verify
 ```
 
-Diễn giải:
+Interpretation:
 
-1. **Lần 1:** core extension vẫn được load, nhưng chức năng cache được tắt bằng property của **Build Cache Extension**. Đây là baseline correctness/test execution, **không phải Maven không có extension**.
-2. **Lần 2:** bật cache behavior mặc định, có thể lưu hoặc đọc cache theo cấu hình/inputs.
-3. **Lần 3:** source không đổi thì có thể reuse kết quả, nhưng cache hit **không được bảo đảm**; plugin reconciliation, cache config, profiles và inputs có thể buộc rebuild.
+1. **Run 1:** the core extension still loads, while caching is turned off via the **Build Cache Extension** property. This establishes the correctness/test-execution baseline; **it is not "Maven without the extension."**
+2. **Run 2:** default caching behavior is enabled, saving or reading cache per configuration/inputs.
+3. **Run 3:** with unchanged sources, results may be reused, though a cache hit **is not guaranteed**; plugin reconciliation, cache config, profiles, and inputs can force a rebuild.
 
-Dấu hiệu nên kiểm trong log Maven: extension activation/cache initialization hoặc lý do skip cache; test count của lần cache-disabled; Main JAR; cache records (nếu extension lưu thành công) và `buildinfo.xml`. **Không bịa một dòng “CACHE HIT” cố định** vì wording/log detail thay đổi theo extension version.
+Signs to inspect in the Maven log: extension activation/cache initialization or cache-skip reason; test counts from the cache-disabled run; Main JAR; cache records (if saved successfully); and `buildinfo.xml`. **Do not invent a fixed `"CACHE HIT"` string** since wording and log details vary across extension versions.
 
-### 7.1. Kiểm JAR và Java stdout
+### 7.1. Inspecting the JAR and Java Stdout
 
 ```bash
 jar tf target/extension-registration-lab-1.0.0.jar
 java -cp target/extension-registration-lab-1.0.0.jar vn.example.extensions.Main
 ```
 
-Archive nên chứa:
+The archive should include:
 
 ```text
 vn/example/extensions/PriceMath.class
 vn/example/extensions/Main.class
 ```
 
-Lần `clean verify` không cache, Surefire dự kiến ghi:
+On the uncached `clean verify` run, Surefire is expected to output:
 
 ```text
 Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Đó là tóm tắt mong đợi, không phải toàn bộ log. Có thể đọc `target/surefire-reports/TEST-vn.example.extensions.PriceMathTest.xml` để kiểm counts của build có tests thực thi.
+That is an expected summary, not the entire log. Inspect `target/surefire-reports/TEST-vn.example.extensions.PriceMathTest.xml` to check counts when tests actually execute.
 
-### 7.2. Maven local repository khác build cache
+### 7.2. Maven Local Repository vs. Build Cache
 
-Theo Apache Build Cache docs, mặc định local build cache là thư mục `build-cache` nằm **cạnh** local repository:
+Per Apache Build Cache docs, by default the local build cache is a `build-cache` folder sitting **next to** the local repository:
 
 ```text
 ~/.m2/
@@ -466,51 +466,51 @@ Theo Apache Build Cache docs, mặc định local build cache là thư mục `bu
 └── build-cache/     # Maven build cache records/outputs (default)
 ```
 
-Đường dẫn có thể thay đổi qua custom local repository, settings hoặc cache location property. `repository` giữ dependencies/installed artifacts; `build-cache` giữ kết quả build reusable. Một file trong repository **không tự là cache hit**; một cache record cũng **không tự đồng nghĩa** đã install artifact cho project consumer.
+Paths can change via custom local repository settings or cache location properties. `repository` stores dependencies and installed artifacts; `build-cache` stores reusable build outputs. A file in `repository` **is not a cache hit**; a cache record **does not automatically mean** an artifact was installed for consumer projects.
 
-### 7.3. Những flags của Build Cache Extension
+### 7.3. Build Cache Extension Flags
 
-| Property | Ý nghĩa | Không nên hiểu thành |
+| Property | Meaning | Should Not Be Confused With |
 | --- | --- | --- |
-| `-Dmaven.build.cache.enabled=false` | Tắt cache features nhưng extension vẫn được nạp | “Không load extension” |
-| `-Dmaven.build.cache.skipCache=true` | Skip cache read/lookup | Tắt mọi cache write |
-| `-Dmaven.build.cache.skipSave=true` | Không lưu cache mới | Tắt cache read |
-| `-Dmaven.build.cache.remote.enabled=false` | Tắt remote cache access | Xóa local cache |
-| `-Dmaven.build.cache.location=...` | Chọn local cache directory | Chọn Maven local repository |
-| `-Dmaven.build.cache.cacheCompile=false` | Không cache compile-only builds | Không cache package/verify |
-| `-Dmaven.build.cache.restoreOnDiskArtifacts=false` | Điều khiển việc restore on-disk outputs | Bảo đảm target files luôn đủ |
+| `-Dmaven.build.cache.enabled=false` | Disables cache features while extension still loads | "Extension not loaded" |
+| `-Dmaven.build.cache.skipCache=true` | Skips cache read/lookup | Disabling all cache writes |
+| `-Dmaven.build.cache.skipSave=true` | Does not save new cache entries | Disabling cache reads |
+| `-Dmaven.build.cache.remote.enabled=false` | Disables remote cache access | Deleting local cache |
+| `-Dmaven.build.cache.location=...` | Sets local cache directory | Setting Maven local repository |
+| `-Dmaven.build.cache.cacheCompile=false` | Disables caching compile-only builds | Disabling package/verify caching |
+| `-Dmaven.build.cache.restoreOnDiskArtifacts=false` | Controls restoring on-disk outputs | Guaranteeing `target` files stay complete |
 
-Các flags này thuộc **Build Cache Extension**, không phải option chung để quản lý mọi Maven extension.
+These flags belong to the **Build Cache Extension**, not universal Maven options for managing arbitrary extensions.
 
-### 7.4. Tắt extension thật sự để so sánh
+### 7.4. Truly Disabling the Extension to Compare
 
-Nếu extension fail ngay lúc startup, `-Dmaven.build.cache.enabled=false` vẫn cần load classes nên có thể tiếp tục lỗi. Để kiểm không có extension, tạo một **Git worktree/bản sao** không chứa `.mvn/extensions.xml` (hoặc revert commit khai extension trên nhánh thử nghiệm), rồi chạy Maven invocation mới. Không xóa thư mục Maven global hay sửa project chính không kiểm soát.
+If an extension fails at startup, `-Dmaven.build.cache.enabled=false` still loads its classes and may still fail. To test without the extension, use a **Git worktree/copy** without `.mvn/extensions.xml` (or revert the extension commit on a test branch) and run a fresh Maven invocation. Never wipe global Maven directories or modify the main project uncontrollably.
 
-## 8. .mvn/maven-build-cache-config.xml: cấu hình behavior, không phải registration
+## 8. `.mvn/maven-build-cache-config.xml`: Behavior Config, Not Registration
 
-File `.mvn/extensions.xml` là **registration**. Còn `.mvn/maven-build-cache-config.xml`, nếu thêm, là **config tùy chọn** cho Build Cache Extension: chọn inputs/exclusions, plugin parameter reconciliation, remote cache và behavior nâng cao.
+`.mvn/extensions.xml` is **registration**. Meanwhile, `.mvn/maven-build-cache-config.xml`, if added, is **optional configuration** for the Build Cache Extension: choosing tracked inputs/exclusions, plugin parameter reconciliation, remote caching, and advanced behavior.
 
 ```text
 .mvn/
 ├── extensions.xml
-└── maven-build-cache-config.xml    # optional, theo schema của extension
+└── maven-build-cache-config.xml    # optional, matching extension schema
 ```
 
-Không tự bịa XML config khi chưa đọc schema/version. Apache cung cấp **sample config chính thức** có hướng dẫn. Tổ chức cần audit:
+Do not fabricate XML config without reading the schema/version. Apache supplies an **official sample config** with guidance. Organizations should audit:
 
-- Source/resource/generator inputs thực sự tạo ra artifact.
-- Environment/Java version/compiler options có ảnh hưởng output.
-- Plugin parameters mà cache reconciliation cần quan sát.
-- Những files tạm nên exclude, nhưng **không exclude input có ảnh hưởng build**.
-- Remote cache credentials/trust/ACL nếu bật.
-- Output restoration cần thiết cho IDE, packaged JAR, attached artifacts.
-- Cache size/eviction policy và tính nhất quán khi đổi version.
+- Sources, resources, and generator inputs that truly shape artifacts.
+- Environment, Java version, and compiler options affecting outputs.
+- Plugin parameters cache reconciliation must track.
+- Temporary files to exclude, **never excluding inputs that affect the build**.
+- Remote cache credentials/trust/ACLs if enabled.
+- Output restoration required for IDEs, packaged JARs, and attached artifacts.
+- Cache size/eviction policies and version-change consistency.
 
-Một cache hit nhanh nhưng trả artifact cũ vì quên tracking `api-schema.yaml` hoặc generated resource là **bug correctness**, không phải tối ưu.
+A fast cache hit returning an old artifact because `api-schema.yaml` or a generated resource was omitted from tracking is a **correctness bug**, not an optimization.
 
-## 9. Quản lý version extension như build-runtime dependency
+## 9. Managing Extension Versions Like a Build-Runtime Dependency
 
-Extension version phải được review ngang mức Maven distribution, JDK toolchain và release plugins. Với core descriptor, pin:
+Extension versions must be reviewed at the same rigor as Maven distributions, JDK toolchains, and release plugins. In the core descriptor, pin:
 
 ```xml
 <extension>
@@ -520,52 +520,52 @@ Extension version phải được review ngang mức Maven distribution, JDK too
 </extension>
 ```
 
-**Tránh** version `LATEST`, `RELEASE`, ranges hoặc `-SNAPSHOT` nếu policy không cho phép. Những cách chọn động gây drift, khó tái lập hoặc thậm chí không được core descriptor hỗ trợ đầy đủ như project dependencies.
+**Avoid** `LATEST`, `RELEASE`, version ranges, or `-SNAPSHOT` unless policy explicitly allows them. Dynamic selection causes drift, breaks reproducibility, and may not be supported identically in core descriptors as in project dependencies.
 
-### 9.1. Chỗ nào quản lý version?
+### 9.1. Where Are Versions Managed?
 
-| Thành phần | Nơi pin |
+| Component | Where Pinned |
 | --- | --- |
-| Core extension | `.mvn/extensions.xml` trực tiếp |
+| Core extension | Directly in `.mvn/extensions.xml` |
 | POM build extension | `build/extensions/extension/version` |
 | Plugin-provided extension | `build/plugins/plugin/version`, `extensions=true` |
-| Maven distribution | Maven Wrapper hoặc CI setup |
+| Maven distribution | Maven Wrapper or CI setup |
 | JDK toolchain | CI/IDE/toolchains + Compiler Plugin `release` |
 | Java dependencies | `dependencies` / `dependencyManagement` |
 | Maven plugins | `build/plugins` / `pluginManagement` |
 
-`dependencyManagement` không tự tác động vào `.mvn/extensions.xml`; `pluginManagement` không tự chạy một plugin hoặc tự bật plugin extension. Nếu extension GAV khác Maven project GAV, **không tự dùng `${project.version}` làm extension version**.
+`dependencyManagement` does not affect `.mvn/extensions.xml`; `pluginManagement` does not run a plugin or turn on plugin extensions automatically. When an extension's GAV differs from the Maven project's GAV, **never use `${project.version}` as the extension version**.
 
-### 9.2. Kiểm tương thích trước khi nâng cấp
+### 9.2. Checking Compatibility Before Upgrading
 
-Một extension có thể phụ thuộc Maven Core APIs, Maven Resolver, Sisu/Plexus, ClassWorlds, Java runtime version và các plugins. Cần đối chiếu:
+An extension may depend on Maven Core APIs, Maven Resolver, Sisu/Plexus, ClassWorlds, Java runtime versions, and plugins. Cross-check:
 
 - **Minimum supported Maven** (Build Cache Extension 1.3.0: Maven 3.9.0+).
-- JDK dùng chạy Maven và JDK dùng compile source.
-- Plugin versions/executions, nhất là compiler, test runners, generators.
-- Maven Wrapper distribution và Maven IDE embedder.
-- Classloader realm/packages/exported components.
-- Remote cache schema, serialized formats và cache invalidation behavior.
-- Transitive dependencies, CVEs, provenance và publisher signatures.
+- JDK running Maven and JDK compiling sources.
+- Plugin versions/executions, especially compilers, test runners, and generators.
+- Maven Wrapper distribution and IDE embedded Maven.
+- Classloader realms, packages, and exported components.
+- Remote cache schemas, serialized formats, and invalidation behavior.
+- Transitive dependencies, CVEs, provenance, and publisher signatures.
 
-Đừng mặc nhiên nâng Maven 3.9 lên 4 chỉ vì extension ghi “supports Maven 4”; một repository còn có plugins khác chưa tương thích Maven 4. Pin và test **cả bộ build environment**.
+Do not upgrade Maven 3.9 to 4 blindly just because an extension claims "supports Maven 4"; a repository also contains other plugins that may not yet support Maven 4. Pin and test **the entire build environment**.
 
-### 9.3. Nguồn tin cậy và bảo mật
+### 9.3. Trusted Sources and Security
 
-Extension thực thi cùng Maven process, nên:
+Because extensions execute inside the Maven process:
 
-1. Chỉ lấy artifact từ Apache/Maven Central hoặc mirror được tổ chức tin cậy.
-2. Kiểm GAV/version/signatures/checksums theo supply-chain policy.
-3. Audit release notes, changelog và transitive dependencies.
-4. Không đưa repository passwords vào POM/`extensions.xml`; dùng `settings.xml`/CI secrets.
-5. Rà soát remote cache read/write permissions và nguy cơ cache poisoning.
-6. Không thêm một extension bằng PR không review, vì nó có thể chạy **trước build tests**.
-7. Phân tách publisher/verifier nếu release yêu cầu provenance cao.
-8. Không log `-X` công khai nếu có repo URLs/credentials/nội bộ.
+1. Fetch artifacts only from Apache/Maven Central or an organization-trusted mirror.
+2. Verify GAV/version/signatures/checksums per supply-chain policy.
+3. Audit release notes, changelogs, and transitive dependencies.
+4. Never store repository passwords in POMs/`extensions.xml`; use `settings.xml`/CI secrets.
+5. Review remote cache read/write permissions and cache poisoning risks.
+6. Never merge an extension via an unreviewed PR, as it can execute **before build tests**.
+7. Separate publishers/verifiers when releases require strong provenance.
+8. Never expose `-X` logs publicly if they contain internal repo URLs or credentials.
 
-### 9.4. Quy trình nâng cấp 1.2.3 → 1.3.0
+### 9.4. Upgrade Process: `1.2.3` -> `1.3.0`
 
-Ví dụ thay version:
+Example version bump:
 
 ```diff
  <extension>
@@ -576,30 +576,30 @@ Ví dụ thay version:
  </extension>
 ```
 
-Đây là diff **minh họa**, không tự thay một project khác. 1.2.3 và 1.3.0 đều là release Maven Build Cache Extension. Quy trình:
+This diff is **illustrative**; do not blindly apply it to another project. Both 1.2.3 and 1.3.0 are actual Maven Build Cache Extension releases. Process:
 
-1. Ghi baseline `mvn --version`, `java -version`, extension current version và CI config.
-2. Đọc release notes, đặc biệt compatibility và cache-format changes.
-3. Tạo PR chỉ đổi extension version/cache config có lý do rõ.
-4. Chạy **clean verify khi cache disabled**, kiểm 4 tests và JAR/stdout.
-5. Chạy cache enabled, kiểm logs/hit/miss và output restoration.
-6. Cố tình đổi source hoặc resource input trong nhánh test để xác minh cache invalidation.
-7. Kiểm một reactor nhiều module nếu production dùng multi-module.
-8. Thử trên JDK/Maven/IDE/CI runners được hỗ trợ.
-9. Benchmark elapsed time và memory nhiều lượt, không kết luận từ một run.
-10. Kiểm remote cache policy/credentials và integrity nếu có.
-11. Merge có rollback plan; chỉ bật rộng sau pilot.
-12. Khi lỗi, revert version/config rồi chạy Maven invocation mới, kiểm lại artifacts.
+1. Record baseline `mvn --version`, `java -version`, current extension version, and CI config.
+2. Read release notes, especially compatibility and cache-format changes.
+3. Open a PR changing only the extension version/cache config with clear rationale.
+4. Run **`clean verify` with caching disabled**, checking all 4 tests and JAR/stdout.
+5. Run with caching enabled, checking hit/miss logs and output restoration.
+6. Intentionally modify source or resource inputs on a test branch to verify cache invalidation.
+7. Test on a multi-module reactor if production uses multi-module builds.
+8. Test on supported JDK, Maven, IDE, and CI runners.
+9. Benchmark elapsed time and memory across multiple runs rather than a single run.
+10. Verify remote cache policies, credentials, and integrity if enabled.
+11. Merge with a rollback plan; expand gradually after a pilot.
+12. On failure, revert version/config, start a fresh Maven invocation, and re-verify artifacts.
 
-### 9.5. Khi nào phải rollback?
+### 9.5. When Should You Roll Back?
 
-Rollback nếu Maven startup fail, `NoSuchMethodError`/`ClassNotFoundException` xuất hiện sau upgrade, cache hồi phục output cũ sau đổi inputs, unit tests bị bypass bất ngờ, Java artifact không nhất quán, hoặc CI/IDE/Maven behavior lệch với policy.
+Roll back if Maven startup fails, `NoSuchMethodError`/`ClassNotFoundException` appears after upgrading, cache restores stale outputs after input edits, unit tests are unexpectedly bypassed, Java artifacts become inconsistent, or CI/IDE/Maven behavior violates policy.
 
-Rollback tốt nhất là **Git revert** extension descriptor/config, không xóa bừa `~/.m2/repository` hoặc sửa global `lib/ext`. Nếu cache cũ không còn tin cậy, tách biệt cache location hoặc disable cache trong lúc kiểm, theo policy lưu trữ của tổ chức.
+The cleanest rollback is **`git revert`** on the extension descriptor/config—not wiping `~/.m2/repository` or hacking global `lib/ext`. If the old cache is suspect, isolate the cache location or disable caching during triage per organizational retention policy.
 
-## 10. .mvn, Maven Wrapper và settings có vai trò riêng
+## 10. `.mvn`, Maven Wrapper, and `settings` Each Have Distinct Roles
 
-Trong repository:
+Inside a repository:
 
 ```text
 .mvn/
@@ -612,55 +612,55 @@ mvnw
 mvnw.cmd
 ```
 
-- `extensions.xml`: khai core extension.
-- `maven.config`: command-line arguments áp dụng cho Maven project (Maven 3.9+: **mỗi argument riêng một dòng**).
-- `jvm.config`: JVM options khởi chạy Maven (ví dụ heap memory).
-- `wrapper/maven-wrapper.properties`: Maven distribution cho wrapper.
+- `extensions.xml`: declares core extensions.
+- `maven.config`: CLI arguments applied to the Maven project (Maven 3.9+: **one argument per line**).
+- `jvm.config`: JVM flags launching Maven (e.g., heap memory).
+- `wrapper/maven-wrapper.properties`: Maven distribution for the wrapper.
 - `settings.xml`: mirrors, proxies, servers/auth, active settings profiles, local repository.
 
-Một `.mvn/maven.config` hợp lệ có thể là:
+A valid `.mvn/maven.config` might be:
 
 ```text
 -B
 --no-transfer-progress
 ```
 
-Không đặt XML `<extensions>` vào `maven.config` hoặc `jvm.config`. Không hardcode đường dẫn `C:\Users\...` tới một extension JAR vào Maven config của team khi có descriptor GAV chuẩn.
+Do not put `<extensions>` XML into `maven.config` or `jvm.config`. Do not hardcode `C:\Users\...` paths to an extension JAR into shared team Maven configs when standard GAV descriptors exist.
 
-### 10.1. Wrapper không thay version extension
+### 10.1. Wrapper Does Not Replace Extension Versioning
 
-Trên Unix:
+On Unix:
 
 ```bash
 ./mvnw -B clean verify
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 .\mvnw.cmd -B clean verify
 ```
 
-Chỉ dùng lệnh wrapper nếu repo đã có các files của Wrapper. Wrapper pin Maven distribution, **không tự cài JDK 17** hoặc thay `.mvn/extensions.xml`. Muốn project dùng bản Maven 3.9.x được hỗ trợ và extension 1.3.0, phải kiểm **cả hai**.
+Use wrapper commands only when the repo already includes the Wrapper files. The wrapper pins the Maven distribution; **it does not install JDK 17** or replace `.mvn/extensions.xml`. To ensure the project uses a supported Maven 3.9.x distribution and extension 1.3.0, verify **both**.
 
-### 10.2. Maven 3.10 có global extension config mới
+### 10.2. Maven 3.10 Added Global Extension Config Paths
 
-Tài liệu Maven cập nhật nêu từ **Maven 3.10.0** còn hỗ trợ:
+Updated Maven documentation notes that starting in **Maven 3.10.0**, Maven also supports:
 
 ```text
 ${user.home}/.m2/extensions.xml
 ${maven.home}/conf/extensions.xml
 ```
 
-Không suy rằng **Maven 3.9.x** của lab đã hỗ trợ hai đường dẫn global này. Với 3.9.x, lựa chọn hợp lý và reproducible là project `.mvn/extensions.xml`. Legacy mechanisms như `${maven.home}/lib/ext` hoặc `-Dmaven.ext.class.path=extension.jar` có thể dùng trong tình huống đặc biệt, nhưng đòi manual file/CLI management, kém thân thiện với team/CI.
+Do not assume the **Maven 3.9.x** in this lab supports those two global paths. On 3.9.x, the reproducible choice is project-level `.mvn/extensions.xml`. Legacy options like `${maven.home}/lib/ext` or `-Dmaven.ext.class.path=extension.jar` can work in special cases, yet require manual file/CLI management and are unfriendly to teams and CI.
 
-### 10.3. Repository bootstrap và settings
+### 10.3. Repository Bootstrap and Settings
 
-Core extension được resolve sớm; nếu project chỉ khai repository trong POM mà extension không tải được ngay startup, hãy kiểm **settings mirrors, repository auth, proxy/truststore, global/user settings**. Không tự “chữa” bằng thêm extension vào application dependencies. Với CI, credentials nên lấy từ secret manager và server ID khớp repository settings; không commit secrets.
+Core extensions resolve early; if a project only declares repositories in its POM and an extension fails to download at startup, inspect **settings mirrors, repository auth, proxy/truststore, and global/user settings**. Never "fix" it by adding the extension to application dependencies. In CI, inject credentials from a secret manager matching server IDs in repository settings without committing secrets.
 
-## 11. Classloader realms và lỗi khó hiểu
+## 11. Classloader Realms and Cryptic Errors
 
-Maven có nhiều realms:
+Maven uses multiple realms:
 
 ```text
 Maven Core runtime
@@ -677,65 +677,65 @@ Java project classpath
     └─ target/classes + declared project dependencies
 ```
 
-Tầng Java project **không** tự có mọi transitive dependency của extension, và Maven extension realm **không** tự sử dụng arbitrary application dependencies. Vì vậy lỗi extension không giải quyết bằng cách thêm JAR vào `<dependencies>` của Java app.
+The Java project layer **does not** automatically inherit an extension's transitive dependencies, and Maven extension realms **do not** automatically consume arbitrary application dependencies. Thus extension errors cannot be fixed by adding JARs to the Java app's `<dependencies>`.
 
-Core descriptor có tùy chọn:
+The core descriptor offers an option:
 
 ```xml
 <classLoadingStrategy>self-first</classLoadingStrategy>
 ```
 
-Maven CoreExtensions reference cho biết giá trị mặc định **`self-first`**, ngoài ra có `parent-first` và `plugin`. **Giữ mặc định trừ khi publisher hoặc tài liệu classloading yêu cầu khác**. Thay tùy tiện có thể thay class resolution và gây binary incompatibility.
+The Maven CoreExtensions reference documents **`self-first`** as the default, alongside `parent-first` and `plugin`. **Keep the default unless the publisher or classloading documentation states otherwise**. Changing it arbitrarily alters class resolution and can trigger binary incompatibilities.
 
-### 11.1. Bảng chẩn đoán lỗi
+### 11.1. Error Diagnosis Table
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Cách kiểm |
+| Symptom | Likely Cause | What to Check |
 | --- | --- | --- |
-| `ExtensionResolutionException` | GAV/version/repository không resolve | Descriptor, mirror/settings/auth |
-| `ClassNotFoundException` startup | Extension dependency hoặc realm visibility | Binary versions/classloader/docs |
-| `NoClassDefFoundError` trong Maven Core | Extension API/implementation không tương thích | Maven version vs extension version |
-| `NoSuchMethodError` | Binary API khác Maven Core/Resolver | Release notes, transitive deps |
-| Unknown packaging `bundle` | Plugin-provided extension chưa được kích hoạt | `extensions=true` và plugin config |
-| Cache không có hit | Inputs đổi/config sai/feature disabled | Cache logs và config |
-| Cache trả artifact cũ | Input selectors/critical plugin parameters thiếu | Reconcile cache inputs, tắt cache |
-| Maven IDE lỗi nhưng CLI pass | IDE Maven embedder/JDK khác hoặc root phát hiện khác | Wrapper/IDE importer settings |
-| Build green nhưng tests không thật chạy | Cache reuse hoặc skip flags/test phase | Surefire XML/gate và policy |
-| Maven 3.9 không đọc user-global descriptor | Maven 3.10 feature không áp dụng | Project `.mvn/extensions.xml` |
-| Extension version là POM property | Descriptor đọc trước POM | Literal GAV version |
-| Lỗi 401/403 khi startup | Auth/proxy/mirror | Maven settings, không copy JAR lạ |
-| Re-declare extension ở nhiều nơi | Duplicate components/classloader conflict | Chỉ đăng ký một supported mode |
+| `ExtensionResolutionException` | GAV/version/repository failed to resolve | Descriptor, mirror/settings/auth |
+| `ClassNotFoundException` at startup | Extension dependency or realm visibility | Binary versions/classloader/docs |
+| `NoClassDefFoundError` in Maven Core | Incompatible extension API/implementation | Maven version vs. extension version |
+| `NoSuchMethodError` | Binary API differs from Maven Core/Resolver | Release notes, transitive deps |
+| Unknown packaging `bundle` | Plugin-provided extension not activated | `extensions=true` and plugin config |
+| No cache hits | Changed inputs/bad config/feature disabled | Cache logs and config |
+| Cache returns stale artifact | Missing input selectors or critical plugin params | Reconcile cache inputs, disable cache |
+| Maven IDE fails while CLI passes | Different IDE Maven embedder/JDK or root detection | Wrapper/IDE importer settings |
+| Build green yet tests never actually ran | Cache reuse or skip flags/test phase | Surefire XML/gate and policy |
+| Maven 3.9 ignores user-global descriptor | Maven 3.10 feature not available | Project `.mvn/extensions.xml` |
+| Extension version uses POM property | Descriptor read before POM | Literal GAV version |
+| 401/403 at startup | Auth/proxy/mirror | Maven settings; do not copy random JARs |
+| Extension declared in multiple places | Duplicate components/classloader conflict | Register via one supported mode only |
 
-### 11.2. Debug khi Maven chưa chạy nổi validate
+### 11.2. Debugging When Maven Cannot Even Run `validate`
 
 ```bash
 mvn -B -X validate
 ```
 
-`-X` có thể hiển thị Maven bootstrap, extension resolution, classloading/repository errors và properties. **Cần lọc secrets/URLs nội bộ** trước khi gửi log. Nếu core extension lỗi trước khi POM model được dựng, `mvn help:effective-pom` cũng có thể fail; dùng Git worktree sạch, rollback descriptor hoặc sửa settings để điều tra, không sửa Maven installation global một cách tùy tiện.
+`-X` prints Maven bootstrap, extension resolution, classloading/repository errors, and properties. **Redact secrets and internal URLs** before sharing logs. If a core extension fails before the POM model is built, `mvn help:effective-pom` will fail too; use a clean Git worktree, revert the descriptor, or inspect settings rather than hacking the global Maven installation.
 
-## 12. Build cache correctness và CI
+## 12. Build Cache Correctness and CI
 
-**Một build nhanh không nhất thiết là một build đúng.** Để cache an toàn, extension phải nhận biết những inputs thực sự ảnh hưởng outputs:
+**A fast build is not necessarily a correct build.** To cache safely, the extension must track every input that genuinely affects outputs:
 
 - `src/main/java`, `src/test/java`, resources, generated source definitions.
-- Effective plugin configs, compiler flags, test selectors và profiles.
-- BOM/parent dependencies, Java toolchains và môi trường ảnh hưởng output.
-- Configuration files ngoài source roots như API specs, templates, codegen inputs.
-- Maven build session scopes, module dependencies và plugin executions.
+- Effective plugin configs, compiler flags, test selectors, and profiles.
+- BOM/parent dependencies, Java toolchains, and environment settings affecting outputs.
+- Config files outside source roots like API specs, templates, and codegen inputs.
+- Maven build session scopes, module dependencies, and plugin executions.
 
-Nếu source `openapi.yaml` thay đổi nhưng cache selectors không theo dõi nó, có nguy cơ reuse JAR cũ. Đây là lỗi correctness, phải tắt cache/điều chỉnh config và viết validation tests trước khi bật lại.
+If `openapi.yaml` changes yet cache selectors omit it, stale JARs can be reused. That is a correctness bug: disable caching, fix configuration, and write validation tests before re-enabling.
 
-### 12.1. Cache hit không chứng minh test vừa chạy
+### 12.1. A Cache Hit Does Not Prove Tests Just Ran
 
-Build Cache Extension có thể reuse previously validated outputs. Trong CI, phân biệt:
+Build Cache Extension can reuse previously validated outputs. In CI, separate:
 
-1. **Quick-feedback job:** cache read có thể phù hợp nếu input/attestation đáng tin.
-2. **Required unit test job:** policy có thể yêu cầu Surefire chạy thật ở invocation hiện tại; dùng `-Dmaven.build.cache.enabled=false clean verify` hoặc quy trình được tổ chức xác nhận.
-3. **Release job:** kiểm artifacts, required tests, signatures/provenance theo policy, không phát hành chỉ dựa vào cache hit.
+1. **Quick-feedback jobs:** cache reads can fit when inputs/attestation are trusted.
+2. **Required unit-test jobs:** policy may require Surefire to run live in the current invocation; use `-Dmaven.build.cache.enabled=false clean verify` or an organization-approved workflow.
+3. **Release jobs:** verify artifacts, required tests, and signatures/provenance per policy rather than releasing solely on a cache hit.
 
-Đừng dùng `BUILD SUCCESS` hay việc có `target/surefire-reports` như bằng chứng test mới chạy nếu file được restore từ cache. Ghi rõ semantic “new execution” hay “reused trusted result”.
+Never treat `BUILD SUCCESS` or presence of `target/surefire-reports` as proof tests just ran if files were restored from cache. Explicitly track "fresh execution" vs. "reused trusted result."
 
-### 12.2. Multi-module root và tính nhất quán
+### 12.2. Multi-Module Root and Consistency
 
 ```text
 workspace/
@@ -745,11 +745,11 @@ workspace/
 └── app/pom.xml
 ```
 
-Một Maven invocation có một root core extension policy. Không khai cùng extension version A tại root nhưng version B trong các child rồi kỳ vọng Maven dùng cả hai độc lập trong cùng JVM. Dùng root descriptor và pin one version per build session. Nếu project cần hai policy khác nhau, cân nhắc tách invocation/workspace theo docs của extension.
+One Maven invocation has one root core extension policy. Never declare extension version A at root and version B in children expecting Maven to run both independently in the same JVM. Use the root descriptor and pin one version per build session. If a project needs two distinct policies, separate invocations or workspaces per extension docs.
 
-### 12.3. CI shell Linux tham khảo
+### 12.3. Reference Linux CI Shell Script
 
-Fragment sau yêu cầu CI runner đã checkout repo và cài JDK17/Maven3.9.x:
+The following fragment assumes the CI runner has already checked out the repo and provisioned JDK 17 / Maven 3.9.x:
 
 ```bash
 #!/usr/bin/env sh
@@ -766,9 +766,9 @@ java -cp target/extension-registration-lab-1.0.0.jar \
     vn.example.extensions.Main
 ```
 
-Nếu Maven command fail, `set -eu` làm job fail. File JAR phải tồn tại/không rỗng; xem Surefire reports để kiểm **4 tests executed, zero failure/error**. Điều này không tự cài tools/secrets. Một job khác có thể chạy cache-enabled build để đo hiệu năng và verify input invalidation.
+If Maven fails, `set -eu` fails the job. The JAR must exist and be non-empty; check Surefire reports to confirm **4 tests executed, zero failures/errors**. This script does not provision tools or secrets itself. A separate job can run a cache-enabled build to measure performance and verify input invalidation.
 
-### 12.4. Windows PowerShell tham khảo
+### 12.4. Windows PowerShell Reference
 
 ```powershell
 java -version
@@ -777,11 +777,11 @@ mvn.cmd -B "-Dmaven.build.cache.enabled=false" clean verify
 java -cp "target\extension-registration-lab-1.0.0.jar" vn.example.extensions.Main
 ```
 
-Cần chạy ở project root, Maven/JDK/repository settings hợp lệ. Dùng PowerShell một dòng để tránh nhầm ký tự continuation. Không nhầm dấu `\` trong Windows path với XML/URI syntax.
+Run from the project root with valid Maven/JDK/repository settings. Keep PowerShell commands single-line to avoid line-continuation mistakes. Never confuse Windows `\` path separators with XML/URI syntax.
 
-## 13. Một quy trình rollout/rollback vận hành được
+## 13. An Operational Rollout/Rollback Workflow
 
-**Rollout extension mới nên tách các lớp rủi ro:**
+**Rolling out a new extension should isolate layers of risk:**
 
 ```text
 Understand requirement
@@ -803,13 +803,13 @@ Monitor cache hit/miss, memory, build outputs, test coverage
 Production rollout; keep revert procedure
 ```
 
-**Rollback không cần sửa Maven Core installation:** revert tracked `.mvn/extensions.xml` version/config qua Git trong một invocation mới, build sạch và validate. Nếu local build cache cũ gây nghi ngờ, đổi cache location hoặc disable cache, không xóa toàn bộ `~/.m2` khi chưa có bằng chứng.
+**Rollback without touching the Maven Core installation:** revert the tracked `.mvn/extensions.xml` version/config in Git, launch a fresh invocation, run a clean build, and validate. If an old local build cache is suspect, change the cache location or disable caching rather than wiping all of `~/.m2` without evidence.
 
-Những thay đổi extension nên được code review như thay đổi compiler/plugin toolchain vì có thể khiến code thực thi ở early build stage. Với remote cache, lập chính sách trusted branch, ACL và cache output integrity để tránh một pipeline không đáng tin ghi đè artifact được pipeline release tiêu thụ.
+Extension changes must undergo code review on par with compiler/plugin toolchain updates because they execute code early in the build. With remote caches, establish trusted-branch policies, ACLs, and cache output integrity checks so untrusted pipelines cannot overwrite artifacts consumed by release pipelines.
 
-## 14. Những anti-pattern phải tránh
+## 14. Anti-Patterns to Avoid
 
-**Sai 1 — coi extension như project dependency:**
+**Mistake 1 — treating an extension as a project dependency:**
 
 ```xml
 <dependency>
@@ -819,94 +819,94 @@ Những thay đổi extension nên được code review như thay đổi compile
 </dependency>
 ```
 
-Không kích hoạt build cache bằng cách này. Đúng là `.mvn/extensions.xml` hoặc `build/extensions` theo docs.
+This does not enable build caching. Use `.mvn/extensions.xml` or `build/extensions` per the docs.
 
-**Sai 2 — để version tự động trôi:**
+**Mistake 2 — letting versions float dynamically:**
 
 ```xml
 <version>LATEST</version>
 ```
 
-Không dùng dynamic version cho core extension nếu cần reproducible build. Pin literal release, nâng có review.
+Do not use dynamic versions for core extensions if you need reproducible builds. Pin a literal release and upgrade through review.
 
-**Sai 3 — dùng POM property cho core descriptor:**
+**Mistake 3 — using a POM property in the core descriptor:**
 
 ```xml
 <version>${project.version}</version>
 ```
 
-Core extension được nạp sớm, `project.version` là version ứng dụng và không phải extension release version.
+Core extensions load early; `project.version` is the application version, not the extension release version.
 
-**Sai 4 — thêm extensions=true vào mọi plugin:**
+**Mistake 4 — adding `extensions=true` to every plugin:**
 
-Một plugin bình thường không cần nạp extension components để chạy goals; cờ này có thể gây behavior thay đổi hoặc bootstrap errors. Đọc plugin docs trước.
+Ordinary plugins do not need extension component loading to run goals; this flag can alter behavior or cause bootstrap errors. Read plugin docs first.
 
-**Sai 5 — tắt cache rồi tưởng gỡ extension:**
+**Mistake 5 — disabling the cache and assuming the extension is unloaded:**
 
-`-Dmaven.build.cache.enabled=false` vẫn nạp Maven Build Cache Extension. Để thử không extension, dùng worktree/revert descriptor với Maven invocation mới.
+`-Dmaven.build.cache.enabled=false` still loads Maven Build Cache Extension. To test without the extension, use a worktree or revert the descriptor with a fresh Maven invocation.
 
-**Sai 6 — cache hit rồi bỏ quality gate:**
+**Mistake 6 — skipping quality gates after a cache hit:**
 
-Cache can thiệp vào build flow; phải kiểm output correctness, invalidation và test/report policy. Không phát hành chỉ vì có `BUILD SUCCESS`.
+Caching alters build execution flow; verify output correctness, invalidation, and test/report policies. Never release solely on `BUILD SUCCESS`.
 
-**Sai 7 — cài JAR vào Maven global thủ công:**
+**Mistake 7 — manually dropping JARs into global Maven `lib/ext`:**
 
-Cách legacy `lib/ext` gây drift giữa developer và CI, khó audit version/transitive dependencies. Ưu tiên project descriptor GAV.
+Legacy `lib/ext` causes drift between developers and CI and makes version/transitive dependency audits difficult. Prefer project descriptor GAVs.
 
-## 15. Câu hỏi ôn tập kèm đáp án
+## 15. Review Questions and Answers
 
-**1.** Core extension khác build extension ở đâu? **Đáp án:** thời điểm/classloader nạp; core nạp sớm qua `.mvn/extensions.xml`, build nạp muộn theo POM.
+**1.** Where do core extensions differ from build extensions? **Answer:** load timing and classloader; core loads early via `.mvn/extensions.xml`, whereas build loads later per POM.
 
-**2.** Khi thêm JUnit cho project, cần extension? **Đáp án:** không; dùng `test` dependency và Surefire plugin.
+**2.** When adding JUnit to a project, do you need an extension? **Answer:** no; use a `test` dependency and the Surefire plugin.
 
-**3.** Có nên khai Build Cache Extension 1.3.0 cả ở POM và `.mvn/extensions.xml`? **Đáp án:** không; chọn một supported registration, Apache khuyến nghị core model.
+**3.** Should you declare Build Cache Extension 1.3.0 in both the POM and `.mvn/extensions.xml`? **Answer:** no; choose one supported registration, with Apache recommending the core model.
 
-**4.** Maven Wrapper có tự pin extension version? **Đáp án:** không; wrapper pin Maven distribution, extension pin riêng.
+**4.** Does Maven Wrapper pin extension versions? **Answer:** no; the wrapper pins the Maven distribution, while extensions are pinned separately.
 
-**5.** Tại sao `pluginManagement` không thay cho `<extensions>true</extensions>`? **Đáp án:** pluginManagement quản lý cấu hình/versions, không tự kích hoạt plugin extension.
+**5.** Why doesn't `pluginManagement` substitute for `<extensions>true</extensions>`? **Answer:** `pluginManagement` manages default configs/versions without activating plugin extensions.
 
-**6.** `maven.build.cache.enabled=false` có ngừng load core extension? **Đáp án:** không; nó tắt cache features sau khi extension được load.
+**6.** Does `maven.build.cache.enabled=false` stop the core extension from loading? **Answer:** no; it disables cache features after the extension loads.
 
-**7.** Vì sao cần version literal trong `.mvn/extensions.xml`? **Đáp án:** extension nạp trước effective POM và cần deterministic bootstrap; POM property không phải nguồn version ổn định.
+**7.** Why are literal versions needed in `.mvn/extensions.xml`? **Answer:** extensions load before the effective POM and need deterministic bootstrap; POM properties are not a reliable version source there.
 
-**8.** Nếu Maven không qua `validate` sau upgrade, làm gì? **Đáp án:** kiểm descriptor/repository/Maven compatibility, dùng Git rollback và invocation mới.
+**8.** If Maven fails before `validate` after an upgrade, what should you do? **Answer:** inspect descriptor/repository/Maven compatibility, use Git rollback, and start a fresh invocation.
 
-**9.** Maven build cache local directory có phải `~/.m2/repository` không? **Đáp án:** mặc định là sibling `build-cache`, không phải repository dùng resolve dependencies.
+**9.** Is the Maven build cache local directory `~/.m2/repository`? **Answer:** by default it is a sibling `build-cache` directory, separate from the dependency repository.
 
-**10.** `ClassNotFoundException` ở startup có giải quyết bằng project dependency? **Đáp án:** không mặc định; lỗi liên quan extension classloader hoặc artifact/dependency resolution ở Maven runtime.
+**10.** Can a startup `ClassNotFoundException` be solved with a project dependency? **Answer:** not normally; the error involves the extension classloader or Maven runtime artifact/dependency resolution.
 
-**11.** Maven 3.9 có tự dùng `~/.m2/extensions.xml` không? **Đáp án:** không giả định; global descriptor support theo tài liệu mới bắt đầu ở Maven 3.10.0.
+**11.** Does Maven 3.9 automatically read `~/.m2/extensions.xml`? **Answer:** do not assume so; user/global descriptor support is documented starting in Maven 3.10.0.
 
-**12.** Cache hit có đảm bảo Surefire vừa chạy trong invocation đó? **Đáp án:** không; cần test execution policy và report/attestation phù hợp.
+**12.** Does a cache hit guarantee Surefire just ran in that invocation? **Answer:** no; enforce test execution policy and proper reporting/attestation.
 
-**13.** Cần thay classLoadingStrategy khi upgrade? **Đáp án:** chỉ nếu publisher/hướng dẫn API nói rõ và đã test; giữ default self-first nếu không cần.
+**13.** Should you change `classLoadingStrategy` on upgrade? **Answer:** only if the publisher/API docs specify and it has been tested; keep the `self-first` default otherwise.
 
-**14.** Lỗi 401 khi resolve core extension sửa ở đâu? **Đáp án:** Maven settings/mirror/proxy/auth/repository availability, không chép JAR lạ vào `lib/ext`.
+**14.** Where do you fix a 401 error when resolving a core extension? **Answer:** Maven settings/mirror/proxy/auth/repository availability—not by copying random JARs into `lib/ext`.
 
-**15.** Rollback extension nên làm gì? **Đáp án:** revert descriptor/config có version pin, chạy Maven invocation mới, clean verify và kiểm artifacts/tests.
+**15.** How should an extension be rolled back? **Answer:** revert the pinned descriptor/config, run a fresh Maven invocation with `clean verify`, and verify artifacts/tests.
 
-## 16. Checklist nghiệm thu
+## 16. Acceptance Checklist
 
-- [ ] Xác định extension giải quyết vấn đề Maven runtime nào, không nhầm plugin/dependency.
-- [ ] Publisher docs xác nhận core hoặc build registration phù hợp.
-- [ ] Core extension được khai trong `.mvn/extensions.xml` có GAV/version thật, đặt đúng root.
-- [ ] Build extension/plugin extension chỉ khai nếu publisher hỗ trợ.
-- [ ] Không bật `extensions=true` một cách máy móc và không đăng ký duplicate extension.
-- [ ] Maven 3.9.x, JDK17 và extension compatibility được xác minh.
-- [ ] Maven Wrapper/settings/repositories/credentials phù hợp trước Maven bootstrap.
-- [ ] Version pin literal, không dùng dynamic versions/POM property không được hỗ trợ.
-- [ ] Clean verify không cache chạy 4 JUnit tests và tạo JAR đúng.
-- [ ] Java app stdout `gross=250`, `net=200`, `status=PASS`.
-- [ ] Cache-enabled behavior, input invalidation và build outputs được kiểm riêng.
-- [ ] Không nhầm cache hit với tests thực thi mới.
-- [ ] Remote cache có ACL/integrity/branch trust policy khi áp dụng.
-- [ ] Multi-module session dùng core descriptor thống nhất.
-- [ ] Nâng cấp bằng PR, changelog/security review, matrix tests và performance data.
-- [ ] Rollback bằng Git/revert, không phá Maven installation hoặc xóa toàn `~/.m2` tùy tiện.
-- [ ] Khi lỗi startup, kiểm extension GAV/classloader/compatibility và Maven `-X` logs đã lọc secrets.
-- [ ] Project/CI/IDE dùng Maven root/toolchain/extension version nhất quán.
+- [ ] Confirmed which Maven runtime problem the extension solves without confusing it with a plugin/dependency.
+- [ ] Publisher docs confirm core or build registration fits.
+- [ ] Core extension declared in `.mvn/extensions.xml` with real GAV/version at project root.
+- [ ] Build extension/plugin extension declared only if supported by the publisher.
+- [ ] Did not enable `extensions=true` mechanically or double-register the extension.
+- [ ] Maven 3.9.x, JDK 17, and extension compatibility verified.
+- [ ] Maven Wrapper, settings, repositories, and credentials work prior to Maven bootstrap.
+- [ ] Literal version pinned; no dynamic versions or unsupported POM properties.
+- [ ] Uncached `clean verify` runs 4 JUnit tests and builds the right JAR.
+- [ ] Java app stdout prints `gross=250`, `net=200`, `status=PASS`.
+- [ ] Cache-enabled behavior, input invalidation, and build outputs verified separately.
+- [ ] Did not confuse a cache hit with newly executed tests.
+- [ ] Remote cache has ACL, integrity, and branch trust policies where used.
+- [ ] Multi-module session uses a single unified core descriptor.
+- [ ] Upgrades go through PR, changelog/security review, matrix tests, and performance data.
+- [ ] Rollback uses Git revert without breaking Maven installation or wiping all of `~/.m2`.
+- [ ] On startup errors, check extension GAV/classloader/compatibility and secret-redacted Maven `-X` logs.
+- [ ] Project, CI, and IDE align on Maven root, toolchain, and extension version.
 
-## 17. Nguồn chính thức
+## 17. Official Sources
 
 - [Apache Maven — Using Extensions](https://maven.apache.org/guides/mini/guide-using-extensions.html)
 - [Apache Maven — Configuring Maven](https://maven.apache.org/configure)

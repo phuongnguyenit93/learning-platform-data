@@ -1,17 +1,17 @@
-# Phân biệt đồ thị target với quyết định task có cần tạo lại đầu ra
+# Distinguishing the Target Graph from Task Output Regeneration Decisions
 
-Trong Apache Ant, một build có hai câu hỏi độc lập:
+In Apache Ant, a build has two independent questions:
 
-1. Công việc nào phải chạy trước công việc nào?
-2. Khi công việc đến lượt chạy, đầu ra đã mới chưa hay cần tạo lại?
+1. Which work must run before which other work?
+2. When a piece of work's turn arrives, is its output already fresh or does it need to be regenerated?
 
-Ant dùng đồ thị target và thuộc tính `depends` để mô tả thứ tự thực hiện. Việc xác định một tệp có cần được tạo lại hay không thuộc về từng task và các cơ chế kiểm tra đầu vào/đầu ra như timestamp, `uptodate` hoặc `dependset`.
+Ant uses the target graph and the `depends` attribute to describe execution order. Determining whether a file needs to be regenerated belongs to individual tasks and input/output checking mechanisms such as timestamps, `uptodate`, or `dependset`.
 
-Nếu nhầm lẫn hai lớp này, build có thể có thứ tự đúng nhưng vẫn làm lại công việc không cần thiết. Ngược lại, một output đã lỗi thời có thể bị giữ lại nếu build không mô hình hóa đủ các dependency của nó.
+If these two layers are confused, a build may have the right order yet still repeat unnecessary work. Conversely, an outdated output may be retained if the build does not model enough of its dependencies.
 
-## 1. Hai câu hỏi khác nhau trong một build
+## 1. Two Different Questions in a Build
 
-Giả sử dự án có ba bước: biên dịch Java, tạo báo cáo từ template và đóng gói JAR. Đồ thị target có thể là:
+Suppose a project has three steps: compiling Java, generating a report from a template, and packaging a JAR. The target graph might be:
 
 ```text
 compile --------+
@@ -19,20 +19,20 @@ compile --------+
 generate-report-+
 ```
 
-Đồ thị này cho biết `package` phải chạy sau `compile` và `generate-report`. Nó không cho biết source đã thay đổi chưa, báo cáo có còn mới hay JAR đã tồn tại với nội dung đúng chưa.
+This graph states that `package` must run after `compile` and `generate-report`. It does not state whether the source has changed, whether the report is still fresh, or whether the JAR already exists with the right content.
 
-| Khía cạnh | Đồ thị target | Kiểm tra trạng thái đầu ra |
+| Aspect | Target Graph | Output Status Check |
 |---|---|---|
-| Câu hỏi | Target nào chạy trước? | Task có cần làm lại công việc? |
-| Cơ chế | `depends` | Timestamp, `uptodate`, `dependset` |
-| Phạm vi | Điều phối target | Một task hoặc nhóm file |
-| Kết quả | Thứ tự thực hiện | Chạy, bỏ qua hoặc vô hiệu hóa output |
+| Question | Which target runs first? | Does the task need to redo its work? |
+| Mechanism | `depends` | Timestamp, `uptodate`, `dependset` |
+| Scope | Target orchestration | A task or a group of files |
+| Result | Execution order | Run, skip, or invalidate output |
 
-Một target có thể được gọi ở mọi lần build, trong khi task bên trong nó bỏ qua công việc nếu output đã cập nhật. Đây là nền tảng của incremental build trong Ant.
+A target can be invoked on every build, while the task inside it skips work if the output is already up to date. This is the foundation of incremental builds in Ant.
 
-## 2. depends mô tả thứ tự, không phải cache
+## 2. depends Describes Order, Not Caching
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="compile">
@@ -48,20 +48,20 @@ Ví dụ:
 </target>
 ```
 
-Khi chạy `ant package`, Ant thực hiện prerequisite theo đồ thị. Vì `test` cũng phụ thuộc vào `compile`, target `compile` chỉ chạy một lần trong cùng project invocation.
+When running `ant package`, Ant executes prerequisites according to the graph. Because `test` also depends on `compile`, the `compile` target runs only once within the same project invocation.
 
-Điều đó không có nghĩa Ant cache target `compile` qua nhiều lần chạy. Mỗi lệnh Ant tạo một project invocation mới; Ant lại duyệt dependency graph và gọi task bên trong target. Task mới quyết định có cần làm việc thật hay không:
+That does not mean Ant caches the `compile` target across multiple runs. Each Ant command creates a new project invocation; Ant traverses the dependency graph again and invokes the tasks inside the targets. It is the tasks that decide whether actual work is needed:
 
-- `javac` kiểm tra source và class output để xác định lớp nào cần biên dịch.
-- `copy` mặc định có thể bỏ qua tệp đích đã mới hơn hoặc bằng tệp nguồn.
-- `uptodate` đặt property nếu output đã cập nhật so với input được khai báo.
-- `dependset` có thể xóa một nhóm output khi dependency đã lỗi thời.
+- `javac` checks source files and class outputs to determine which classes need compilation.
+- `copy` by default can skip destination files that are newer than or have the same timestamp as the source file.
+- `uptodate` sets a property if the output is up to date relative to the declared inputs.
+- `dependset` can delete a group of outputs when dependencies are outdated.
 
-Vì vậy, `depends` không phải cơ chế cache và không tự động làm cho build trở thành incremental.
+Therefore, `depends` is not a caching mechanism and does not automatically make a build incremental.
 
-## 3. javac có kiểm tra đầu ra hiện có
+## 3. javac Checks Existing Outputs
 
-Task `javac` kiểm tra source file và class file tương ứng trong thư mục output. Các lớp thường cần biên dịch lại nếu class output chưa tồn tại hoặc source mới hơn class output.
+The `javac` task inspects source files and the corresponding class files in the output directory. Classes typically need recompilation if the class output does not exist yet or the source is newer than the class output.
 
 ```xml
 <property name="src.dir" location="src/main/java"/>
@@ -77,24 +77,24 @@ Task `javac` kiểm tra source file và class file tương ứng trong thư mụ
 </target>
 ```
 
-Mỗi lần chạy `ant compile`, target vẫn được thực thi. Tuy nhiên, nếu class output tồn tại và mới hơn source tương ứng, `javac` có thể bỏ qua việc biên dịch các lớp đó.
+Each time `ant compile` runs, the target is still executed. However, if the class output exists and is newer than the corresponding source, `javac` can skip compiling those classes.
 
-Để kiểm tra timestamp có ý nghĩa, hãy dùng một `destdir` ổn định, giữ output tương ứng với đúng source tree và bảo đảm timestamp source phản ánh thay đổi thực tế.
+For timestamp checks to be meaningful, use a stable `destdir`, keep outputs aligned with the right source tree, and ensure source timestamps reflect actual changes.
 
-### Giới hạn của incremental compile
+### Limits of Incremental Compilation
 
-Timestamp source/class không đại diện cho mọi yếu tố ảnh hưởng đến bytecode. Ví dụ:
+Source/class timestamps do not represent every factor that affects bytecode. For example:
 
-- Một JAR trong classpath được cập nhật nhưng source không đổi.
-- Compiler options hoặc JDK thay đổi.
-- Annotation processor hoặc công cụ sinh mã thay đổi.
-- Một property cấu hình ảnh hưởng đến nội dung được biên dịch.
+- A JAR on the classpath is updated while the source remains unchanged.
+- Compiler options or the JDK change.
+- An annotation processor or code generation tool changes.
+- A configuration property that affects compiled content changes.
 
-Trong các trường hợp này, output cũ có thể không còn phù hợp dù source vẫn cũ hơn class file. Hãy chủ động vô hiệu hóa output, dùng thư mục build mới hoặc chạy target `clean` trước khi compile. Không giả định `javac` tự phát hiện mọi thay đổi trong môi trường.
+In these cases, old outputs may no longer be valid even though the source is still older than the class files. Proactively invalidate outputs, use a new build directory, or run the `clean` target before compiling. Do not assume `javac` automatically detects every change in the environment.
 
-## 4. copy cũng có quy tắc cập nhật riêng
+## 4. copy Also Has Its Own Update Rules
 
-Task `copy` mặc định so sánh timestamp nguồn và đích. Nếu tệp đích đã tồn tại và không cũ hơn nguồn, Ant thường bỏ qua thao tác copy.
+By default, the `copy` task compares source and destination timestamps. If the destination file already exists and is not older than the source, Ant typically skips the copy operation.
 
 ```xml
 <target name="copy-resources">
@@ -105,9 +105,9 @@ Task `copy` mặc định so sánh timestamp nguồn và đích. Nếu tệp đ�
 </target>
 ```
 
-Target `copy-resources` vẫn chạy mỗi lần được gọi. Task `copy` tự quyết định tệp nào cần sao chép dựa trên trạng thái nguồn và đích.
+The `copy-resources` target still runs every time it is called. The `copy` task itself decides which files need copying based on source and destination state.
 
-Nếu muốn copy bất kể timestamp, dùng `overwrite`:
+If you want to copy regardless of timestamps, use `overwrite`:
 
 ```xml
 <copy
@@ -116,9 +116,9 @@ Nếu muốn copy bất kể timestamp, dùng `overwrite`:
     overwrite="true"/>
 ```
 
-Khi bật `overwrite="true"`, task copy lại tệp ngay cả khi đích mới hơn. Cách này phù hợp khi chủ đích là luôn thay thế output bằng nội dung nguồn, nhưng sẽ bỏ qua lợi ích của việc không copy khi không cần thiết.
+When `overwrite="true"` is enabled, the task copies the file again even when the destination is newer. This is appropriate when the intent is always to replace the output with the source content, though it forfeits the benefit of skipping unnecessary copies.
 
-Thuộc tính `preservelastmodified` giữ timestamp gốc của tệp khi copy:
+The `preservelastmodified` attribute preserves the original timestamp of the file when copying:
 
 ```xml
 <copy todir="build/classes" preservelastmodified="true">
@@ -126,11 +126,11 @@ Thuộc tính `preservelastmodified` giữ timestamp gốc của tệp khi copy:
 </copy>
 ```
 
-Điều này hữu ích khi timestamp của tệp đích được dùng làm đầu vào cho bước incremental tiếp theo.
+This is useful when the destination file's timestamp is used as an input for a subsequent incremental step.
 
-## 5. Dùng uptodate để kiểm tra một đầu ra
+## 5. Using uptodate to Check a Single Output
 
-Task `uptodate` so sánh tài nguyên nguồn với tài nguyên đích và đặt một property nếu output đã cập nhật.
+The `uptodate` task compares a source resource with a target resource and sets a property if the output is already up to date.
 
 ```xml
 <target name="check-report">
@@ -141,9 +141,9 @@ Task `uptodate` so sánh tài nguyên nguồn với tài nguyên đích và đ�
 </target>
 ```
 
-Nếu `build/report.xml` tồn tại và không cũ hơn `src/report-template.xml`, property `report.current` được đặt. Nếu output chưa tồn tại hoặc nguồn mới hơn đích, property không được đặt.
+If `build/report.xml` exists and is not older than `src/report-template.xml`, the `report.current` property is set. If the output does not exist yet or the source is newer than the destination, the property is not set.
 
-### Kết hợp uptodate với target unless
+### Combining uptodate with target unless
 
 ```xml
 <project name="report-build" default="generate-report" basedir=".">
@@ -170,22 +170,22 @@ Nếu `build/report.xml` tồn tại và không cũ hơn `src/report-template.xm
 </project>
 ```
 
-Khi target `generate-report` được yêu cầu:
+When the `generate-report` target is requested:
 
-1. Ant chạy prerequisite `check-report` trước.
-2. Task `uptodate` đặt `report.current` nếu output đã mới.
-3. Ant kiểm tra điều kiện `unless` của target `generate-report`.
-4. Nếu property tồn tại, phần thân target bị bỏ qua; nếu chưa tồn tại, task `xslt` tạo lại báo cáo.
+1. Ant runs the prerequisite `check-report` first.
+2. The `uptodate` task sets `report.current` if the output is already fresh.
+3. Ant checks the `unless` condition of the `generate-report` target.
+4. If the property exists, the target body is skipped; if it does not exist yet, the `xslt` task regenerates the report.
 
-Điều kiện `if` và `unless` trên target kiểm tra **sự tồn tại của property**, không kiểm tra chuỗi giá trị là `true` hay `false`.
+The `if` and `unless` conditions on a target check **property existence**, not whether the string value is `true` or `false`.
 
-Task `uptodate` chỉ biết các nguồn và đích được khai báo. Nếu báo cáo còn phụ thuộc vào stylesheet `src/report.xsl` hoặc file cấu hình khác, bạn cần đưa các đầu vào đó vào phép kiểm tra. Bỏ sót dependency có thể khiến output được xem là mới dù thực tế đã lỗi thời.
+The `uptodate` task only knows about the declared sources and targets. If the report also depends on the stylesheet `src/report.xsl` or another configuration file, you need to include those inputs in the check. Omitting a dependency can cause an output to be treated as fresh even when it is actually outdated.
 
-## 6. Kiểm tra nhiều nguồn và ánh xạ đầu ra
+## 6. Checking Multiple Sources and Mapping Outputs
 
-Một output có thể phụ thuộc vào nhiều tệp nguồn. Task `uptodate` hỗ trợ tập nguồn và mapper để xác định các tên đích tương ứng. Cần chọn dạng khai báo phù hợp với quy tắc tạo output của dự án.
+An output may depend on multiple source files. The `uptodate` task supports source file sets and mappers to determine the corresponding destination names. Choose a declaration form that matches the project's output generation rules.
 
-Ví dụ kiểm tra một báo cáo tổng hợp dựa trên nhiều file dữ liệu bằng một output đại diện:
+Example of checking an aggregate report based on multiple data files against a single representative output:
 
 ```xml
 <target name="check-index">
@@ -197,13 +197,13 @@ Ví dụ kiểm tra một báo cáo tổng hợp dựa trên nhiều file dữ l
 </target>
 ```
 
-Ví dụ này minh họa việc tập nguồn được kiểm tra so với một output đại diện. Khi nhiều nguồn tạo ra nhiều output tương ứng, hãy dùng mapper để mô tả chính xác phép ánh xạ nguồn-đích. Khi nhiều nguồn cùng tạo một file tổng hợp, cần bảo đảm tất cả nguồn tham gia đều được kiểm tra; chỉ kiểm tra một cặp source-target sẽ không đủ.
+This example illustrates checking a set of sources against a representative output. When multiple sources produce multiple corresponding outputs, use a mapper to describe the exact source-to-target mapping. When multiple sources combine to produce a single aggregate file, ensure all participating sources are checked; checking only one source-target pair is not sufficient.
 
-## 7. Dùng dependset để vô hiệu hóa một nhóm output
+## 7. Using dependset to Invalidate a Group of Outputs
 
-Task `dependset` so sánh các tập nguồn và tập đích. Nếu phát hiện dependency không còn hợp lệ, task xóa các target file được khai báo để bước tạo đầu ra phía sau có thể tạo lại chúng.
+The `dependset` task compares source sets and target sets. If it detects that dependencies are no longer valid, the task deletes the declared target files so that a downstream generation step can recreate them.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="invalidate-generated">
@@ -218,22 +218,22 @@ Ví dụ:
 </target>
 ```
 
-Trong ví dụ, file schema là nguồn và file Java sinh ra là output. Khi dependency bị lỗi thời theo quy tắc của task, các output được chọn sẽ bị xóa. Target sinh mã phía sau có thể kiểm tra output bị thiếu và tạo lại.
+In this example, schema files are the sources and generated Java files are the outputs. When dependencies become outdated according to the task's rules, the selected outputs are deleted. A downstream code-generation target can detect the missing outputs and regenerate them.
 
 ```xml
 <target name="generate-sources" depends="invalidate-generated">
     <mkdir dir="build/generated"/>
-    <!-- Gọi công cụ sinh mã theo cấu hình của dự án -->
+    <!-- Invoke code generator according to project configuration -->
 </target>
 ```
 
-Đây là khung điều phối; task sinh mã thực tế có thể là task Ant, script hoặc công cụ riêng. Điểm chính là `dependset` thực hiện việc vô hiệu hóa output trước bước sinh mã.
+This is an orchestration skeleton; the actual generation task can be an Ant task, script, or custom tool. The key point is that `dependset` performs output invalidation before the code-generation step.
 
-Khác với `uptodate`, `dependset` không chỉ đặt property để target bỏ qua công việc. Nó có thể xóa nhóm target file khi phát hiện chúng không còn hợp lệ. Hãy đọc tài liệu phiên bản Ant đang dùng để nắm quy tắc so sánh và hành vi khi tập nguồn hoặc tập đích trống; fileset phải bao phủ đầy đủ các đầu vào và đầu ra liên quan.
+Unlike `uptodate`, `dependset` does not merely set a property for a target to skip work. It can delete a group of target files when it detects that they are no longer valid. Read the documentation for the Ant version in use to understand comparison rules and behavior when the source set or target set is empty; filesets must fully cover all relevant inputs and outputs.
 
-## 8. Kết hợp đồ thị target với incremental check
+## 8. Combining the Target Graph with Incremental Checks
 
-Một build có thể dùng cả hai lớp:
+A build can use both layers:
 
 ```xml
 <project name="incremental-demo" default="package" basedir=".">
@@ -280,18 +280,18 @@ Một build có thể dùng cả hai lớp:
 </project>
 ```
 
-Trong pipeline này:
+In this pipeline:
 
-- Đồ thị target bảo đảm `compile` và `generate-report` hoàn thành trước `package`.
-- Task `javac` tự quyết định source nào cần biên dịch lại theo quy tắc incremental của nó.
-- Target `generate-report` chạy prerequisite `check-report`; task `uptodate` quyết định có cần thực hiện phần sinh báo cáo hay không.
-- Target `package` chạy sau cùng và đóng gói kết quả.
+- The target graph ensures `compile` and `generate-report` finish before `package`.
+- The `javac` task decides which sources need recompilation according to its incremental rules.
+- The `generate-report` target runs prerequisite `check-report`; the `uptodate` task decides whether report generation needs to run.
+- The `package` target runs last and packages the results.
 
-Đồ thị target không bị thay thế bởi incremental check. Ngược lại, incremental check cũng không thay thế quan hệ thứ tự. Hai cơ chế bổ sung cho nhau.
+The target graph is not replaced by incremental checks. Conversely, incremental checks do not replace ordering relationships. The two mechanisms complement each other.
 
-## 9. Khi nào nên dùng clean?
+## 9. When Should clean Be Used?
 
-Incremental build giả định output hiện có phản ánh đúng các đầu vào và cấu hình đã được dùng để tạo nó. Khi giả định đó không còn đúng, cần xóa output cũ hoặc dùng thư mục output mới.
+Incremental builds assume that existing outputs accurately reflect the inputs and configuration used to produce them. When that assumption no longer holds, old outputs must be deleted or a new output directory must be used.
 
 ```xml
 <target name="clean">
@@ -302,25 +302,25 @@ Incremental build giả định output hiện có phản ánh đúng các đầu
 <target name="rebuild" depends="clean,compile,generate-report,package"/>
 ```
 
-Chạy `ant rebuild` sẽ xóa output rồi thực hiện lại các bước trong dependency graph.
+Running `ant rebuild` deletes outputs and then re-executes the steps in the dependency graph.
 
-Clean build hữu ích khi thay JDK, compiler options, dependency/classpath, công cụ sinh mã hoặc khi cần xác minh build có thể tái tạo từ đầu trên CI. Không nên luôn chạy `clean` trước mọi target nếu mục tiêu là incremental build, vì thao tác đó xóa output và khiến mọi task phải làm lại.
+Clean builds are useful when changing the JDK, compiler options, dependencies/classpath, code generation tools, or when verifying on CI that the build is reproducible from scratch. Do not always run `clean` before every target if the goal is an incremental build, because doing so deletes outputs and forces every task to redo its work.
 
-## 10. Timestamp không phải lúc nào cũng đủ
+## 10. Timestamps Are Not Always Enough
 
-Phần lớn cơ chế incremental cơ bản của Ant dựa trên timestamp. Cách này nhanh và đơn giản nhưng có giới hạn:
+Most basic incremental mechanisms in Ant rely on timestamps. This approach is fast and simple, but has limitations:
 
-- Một số công cụ đồng bộ file có thể giữ timestamp cũ dù nội dung đã đổi.
-- Đồng hồ giữa các máy lệch nhau có thể làm phép so sánh timestamp sai.
-- Output có thể phụ thuộc vào biến môi trường, property, phiên bản JDK, dependency JAR hoặc tham số dòng lệnh.
-- Báo cáo có thể phụ thuộc template, stylesheet và cấu hình; chỉ kiểm tra template là chưa đủ.
-- Một file tổng hợp có thể phụ thuộc nhiều nguồn; bỏ sót một nguồn khiến output lỗi thời bị giữ lại.
+- Some file synchronization tools may preserve old timestamps even when content changes.
+- Clock skew between machines can distort timestamp comparisons.
+- Outputs may depend on environment variables, properties, JDK version, JAR dependencies, or command-line arguments.
+- A report may depend on templates, stylesheets, and configuration; checking only the template is not enough.
+- An aggregate file may depend on multiple sources; missing one source causes stale output to be kept.
 
-Khi timestamp không đủ, có thể dùng checksum, marker file chứa thông tin cấu hình hoặc quy trình clean/rebuild. Ant có task `checksum` để tính digest file; bạn phải tự thiết kế cách so sánh digest và lưu trạng thái phù hợp.
+When timestamps are insufficient, you can use checksums, a marker file containing configuration information, or a clean/rebuild workflow. Ant has a `checksum` task to compute file digests; you must design how to compare digests and persist state appropriately.
 
-## 11. Dùng marker file để theo dõi cấu hình build
+## 11. Using Marker Files to Track Build Configuration
 
-Giả sử bytecode phụ thuộc vào phiên bản JDK, release level hoặc chế độ compiler. Có thể tạo marker thể hiện cấu hình đã dùng:
+Suppose bytecode depends on the JDK version, release level, or compiler mode. You can create a marker representing the configuration used:
 
 ```xml
 <target name="write-build-config">
@@ -330,30 +330,30 @@ Giả sử bytecode phụ thuộc vào phiên bản JDK, release level hoặc ch
 </target>
 ```
 
-Marker chỉ có ích nếu build so sánh nó với cấu hình mong muốn trước khi compile. Có thể dùng task/script riêng để tạo nội dung tạm và so sánh, hoặc xóa class output khi giá trị cấu hình thay đổi.
+A marker is only useful if the build compares it against the desired configuration before compiling. You can use a separate task or script to generate temporary content and compare, or delete class outputs when configuration values change.
 
-Không nên chỉ ghi marker mỗi lần build rồi coi đó là bằng chứng output đã được tạo với cấu hình mới. Marker phải được cập nhật sau khi bước compile thành công; nếu không, một lần compile thất bại có thể để lại marker gây hiểu nhầm cho lần chạy sau.
+Do not simply write the marker on every build and treat it as proof that outputs were created with the new configuration. The marker must be updated after the compile step succeeds; otherwise, a failed compilation could leave behind a misleading marker for the next run.
 
-Một quy trình đơn giản:
+A simple workflow:
 
-1. Tạo chuỗi cấu hình mong muốn.
-2. So sánh với marker hiện tại.
-3. Nếu khác, xóa class output hoặc chuyển sang thư mục output mới.
-4. Biên dịch.
-5. Chỉ sau khi compile thành công mới ghi marker tương ứng.
+1. Generate the desired configuration string.
+2. Compare it against the existing marker.
+3. If different, delete class outputs or switch to a new output directory.
+4. Compile.
+5. Only after compilation succeeds, write the corresponding marker.
 
-## 12. Quan sát incremental build
+## 12. Observing Incremental Builds
 
-Để hiểu task có thực sự làm việc hay không, hãy chạy cùng target nhiều lần và quan sát log:
+To understand whether a task is actually doing work, run the same target multiple times and inspect the logs:
 
 ```bash
 ant -verbose compile
 ant -verbose compile
 ```
 
-Ở lần đầu, nếu output chưa tồn tại, compiler sẽ biên dịch các lớp. Ở lần sau, nếu source và class output không thay đổi, `javac` có thể bỏ qua một số hoặc tất cả source.
+On the first run, if outputs do not exist yet, the compiler compiles the classes. On the subsequent run, if sources and class outputs have not changed, `javac` can skip some or all sources.
 
-Để quan sát target condition:
+To observe a target condition:
 
 ```xml
 <target name="check-report">
@@ -365,55 +365,55 @@ ant -verbose compile
 </target>
 ```
 
-Property có thể chưa được thiết lập nếu output không tồn tại hoặc nguồn mới hơn. Khi đó log không hiển thị giá trị property; hãy dùng thông tin đó để xác định vì sao target tạo output sẽ được thực hiện.
+The property may remain unset if the output does not exist or the source is newer. In that case, the log will not display the property value; use that information to determine why the output-generating target will run.
 
-Một quy trình thử nghiệm:
+A testing procedure:
 
-1. Xóa output và chạy build lần đầu.
-2. Chạy lại mà không sửa source.
-3. Sửa một source file rồi chạy lại.
-4. Sửa một dependency khác như stylesheet hoặc file cấu hình.
-5. Xóa riêng một output rồi chạy lại.
-6. Chạy clean build và so sánh kết quả.
+1. Delete outputs and run the build for the first time.
+2. Run again without modifying sources.
+3. Modify one source file and run again.
+4. Modify another dependency such as a stylesheet or configuration file.
+5. Delete a single output and run again.
+6. Run a clean build and compare results.
 
-Mục tiêu là xác nhận từng loại thay đổi có làm đúng đầu ra được tạo lại hay không.
+The goal is to confirm whether each type of change causes the right output to be regenerated.
 
-## 13. Những lỗi thường gặp
+## 13. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Target chạy mỗi lần dù output không đổi | Nhầm việc target được gọi với việc task phải làm lại | Kiểm tra cơ chế up-to-date của task bên trong target |
-| Target không chạy dù output đã lỗi thời | Property kiểm tra được đặt sai hoặc prerequisite kiểm tra không chạy | Kiểm tra `depends`, `uptodate`, `if` và `unless` |
-| javac bỏ qua source cần biên dịch lại | Dependency hoặc compiler option thay đổi nhưng không nằm trong timestamp check | Clean output hoặc bổ sung invalidation cho cấu hình |
-| Copy không thay tệp đích | Tệp đích có timestamp mới hơn hoặc bằng nguồn | Kiểm tra timestamp; dùng `overwrite` nếu thực sự cần luôn copy |
-| Output sinh mã cũ vẫn tồn tại | Chưa có bước invalidation cho dependency đã thay đổi | Dùng `dependset` hoặc kiểm tra up-to-date trước bước sinh mã |
-| Báo cáo không được tạo lại khi stylesheet đổi | Chỉ kiểm tra template, bỏ sót stylesheet | Khai báo tất cả input trong quy tắc kiểm tra |
-| Build luôn làm lại mọi thứ | Target clean được gọi trước mọi lần build hoặc task luôn overwrite | Tách target incremental và clean/rebuild |
-| Output được xem là mới dù nội dung sai | Timestamp không phản ánh thay đổi hoặc dependency bị bỏ sót | Kiểm tra input đầy đủ, cân nhắc checksum hoặc clean build |
-| Các lần chạy trên CI có kết quả khác nhau | Workspace/output dùng chung hoặc môi trường khác nhau | Cô lập output, chuẩn hóa JDK và cấu hình build |
+| Target runs every time even though output is unchanged | Confusing target invocation with a task needing to redo work | Check the up-to-date mechanism of the task inside the target |
+| Target does not run even though output is stale | Check property is set incorrectly or check prerequisite did not run | Inspect `depends`, `uptodate`, `if`, and `unless` |
+| javac skips sources that need recompilation | Dependency or compiler option changed but is not in timestamp check | Clean output or add configuration invalidation |
+| Copy does not replace destination file | Destination file has a timestamp newer than or equal to source | Check timestamps; use `overwrite` if always copying is truly needed |
+| Old generated outputs still exist | Missing invalidation step for changed dependencies | Use `dependset` or an up-to-date check before code generation |
+| Report is not regenerated when stylesheet changes | Only checking the template, omitting the stylesheet | Declare all inputs in the check rule |
+| Build always redoes everything | Clean target is invoked before every build or task always overwrites | Separate incremental targets from clean/rebuild |
+| Output is treated as fresh even though content is wrong | Timestamps do not reflect changes or dependencies were omitted | Check full inputs, consider checksums or clean build |
+| CI runs produce different results | Shared workspace/output or differing environments | Isolate outputs, standardize JDK and build configuration |
 
-## 14. Nguyên tắc thiết kế incremental build
+## 14. Principles for Designing Incremental Builds
 
-- Dùng `depends` để mô tả thứ tự prerequisite giữa các target.
-- Không xem `depends` là cơ chế cache hoặc kiểm tra output.
-- Tận dụng quy tắc up-to-date sẵn có của `javac`, `copy` và các task khác.
-- Dùng `uptodate` khi cần đặt property để điều kiện hóa một target.
-- Dùng `dependset` khi cần vô hiệu hóa một nhóm output có quan hệ với nhiều nguồn.
-- Khai báo đủ mọi input ảnh hưởng đến output, kể cả stylesheet, cấu hình và dependency.
-- Dùng `clean` hoặc output directory mới khi thay đổi môi trường làm timestamp check không còn đáng tin.
-- Giữ target clean riêng để không phá incremental build mặc định.
-- Kiểm tra log ở lần build đầu, lần build lặp lại và sau khi thay đổi từng loại input.
+- Use `depends` to describe prerequisite ordering between targets.
+- Do not treat `depends` as a caching or output-checking mechanism.
+- Leverage the built-in up-to-date rules of `javac`, `copy`, and other tasks.
+- Use `uptodate` when you need to set a property to condition a target.
+- Use `dependset` when you need to invalidate a group of outputs related to multiple sources.
+- Declare every input that affects the output, including stylesheets, configurations, and dependencies.
+- Use `clean` or a new output directory when environment changes make timestamp checks unreliable.
+- Keep the clean target separate so it does not break the default incremental build.
+- Inspect logs on the initial build, repeated builds, and after changing each kind of input.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Đồ thị target trả lời công việc nào chạy trước; kiểm tra up-to-date trả lời task có cần tạo lại output không.
-- `depends` sắp xếp prerequisite và không lưu cache qua các lần chạy Ant.
-- Target vẫn có thể được gọi trong mỗi build, trong khi task bên trong bỏ qua công việc nếu output đã mới.
-- `javac` và `copy` có quy tắc incremental riêng dựa trên trạng thái file.
-- `uptodate` đặt property khi target file đã cập nhật so với nguồn được khai báo.
-- `if` và `unless` trên target kiểm tra sự tồn tại của property.
-- `dependset` có thể xóa nhóm target output khi dependency bị lỗi thời.
-- Timestamp chỉ đáng tin khi tất cả đầu vào ảnh hưởng đến kết quả được mô hình hóa đầy đủ.
-- Clean build cần thiết khi cấu hình hoặc dependency thay đổi mà incremental check không thể nhận biết.
+- The target graph answers what runs first; up-to-date checks answer whether a task needs to regenerate outputs.
+- `depends` orders prerequisites and does not cache across Ant invocations.
+- A target may still be invoked in every build while the task inside skips work if outputs are already fresh.
+- `javac` and `copy` have their own incremental rules based on file state.
+- `uptodate` sets a property when the target file is up to date relative to declared sources.
+- `if` and `unless` on a target check property existence.
+- `dependset` can delete a group of target outputs when dependencies become outdated.
+- Timestamps are reliable only when all inputs affecting the result are modeled completely.
+- A clean build is necessary when configurations or dependencies change in ways incremental checks cannot detect.
 
-Một build Ant có thể vừa có dependency graph rõ ràng vừa chỉ tạo lại những đầu ra thực sự cần thiết. Hãy dùng `depends` để điều phối target, tận dụng kiểm tra incremental của task và khai báo đầy đủ quan hệ input/output. Khi hai lớp này được thiết kế riêng và phối hợp đúng, build sẽ dễ theo dõi và tiết kiệm thời gian hơn.
+An Ant build can have both a clear dependency graph and regenerate only the outputs that truly need updating. Use `depends` to orchestrate targets, leverage task-level incremental checks, and declare input/output relationships completely. When these two layers are designed separately and coordinated properly, builds become easier to follow and faster to run.

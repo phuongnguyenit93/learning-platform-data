@@ -1,1000 +1,998 @@
-# Thiết kế hệ thống Kanban với chính sách cùng giới hạn WIP
+# Designing a Kanban System with Explicit Policies and WIP Limits
 
-## 1. Mục tiêu thực hành: biến một bảng công việc thành hệ thống quản lý dòng giá trị
+## 1. Practice Objective: Turning a Task Board into a Value-Stream Management System
 
-Trong module **AGILE_DEVELOPMENT**, chúng ta đã học cách thích ứng thông qua phản hồi sớm, giao giá trị tăng dần, user story, backlog, Scrum, Kanban, XP và các chỉ số dòng công việc. Bài **Thực hành tổng hợp** này yêu cầu áp dụng những hiểu biết ấy để thiết kế một **hệ thống Kanban có thể vận hành, đo lường và cải tiến**, chứ không chỉ vẽ ba cột To do – Doing – Done.
+In the **AGILE_DEVELOPMENT** module, we studied adapting through early feedback, incremental value delivery, user stories, backlogs, Scrum, Kanban, XP, and flow metrics. This **Integrated Practice** asks you to apply that knowledge to design a **Kanban system that can be operated, measured, and improved**, rather than simply drawing three columns: To do – Doing – Done.
 
-Một nhóm phát triển nền tảng học trực tuyến đang gặp tình huống:
+An online learning platform development team faces this situation:
 
-- Mỗi tuần nhóm bắt đầu rất nhiều việc nhưng ít tính năng được hoàn tất tới mức người học sử dụng được.
-- Những ticket ghi “Đã code” bị giữ nhiều ngày để chờ review hoặc kiểm thử tích hợp.
-- Khi phát hiện lỗi đăng ký khóa, mọi người đều nhận thêm việc khẩn cấp mà không biết dừng việc nào.
-- Người phụ trách sản phẩm không biết khi nào một yêu cầu có thể hoàn tất; cả nhóm chỉ báo “sắp xong”.
-- Một số item bị chặn vẫn biến mất khỏi cột Doing, khiến báo cáo số việc đang làm thấp hơn thực tế.
-- Họp trạng thái có rất nhiều cập nhật nhưng ít quyết định giúp công việc chảy tới Done.
+- Every week the team starts a great deal of work, yet few features reach a state learners can actually use.
+- Tickets marked "Coded" sit for days waiting for review or integration testing.
+- Whenever a course-enrollment bug appears, everyone takes on urgent extra work without knowing what to pause.
+- The product lead does not know when a request might finish; the whole team keeps reporting "almost done."
+- Several blocked items vanish from the Doing column, making reported work in progress look lower than reality.
+- Status meetings feature lots of updates yet few decisions that move work to Done.
 
-**Nhiệm vụ:** Hãy thiết kế chính sách dòng công việc, bảng trực quan, giới hạn WIP, cơ chế kéo việc, cách xử lý blocker/expedite và bộ đo lường để nhóm **giảm việc mở dở, nâng khả năng hoàn tất và học từ dữ liệu thật**.
+**Your task:** Design workflow policies, a visual board, WIP limits, a pull mechanism, blocker/expedite rules, and measurement definitions so the team **cuts unfinished work, improves completion reliability, and learns from real data**.
 
-### 1.1. Sản phẩm học tập đầu ra
+### 1.1. Expected Learning Deliverables
 
-Kết thúc bài, người học cần có khả năng tạo và giải thích:
+By the end of this practice, learners should be able to create and explain:
 
-1. **Bản đồ dòng giá trị** cho một lớp nhu cầu người học.
-2. **Definition of Workflow (DoW)** rõ điểm bắt đầu, điểm hoàn tất, đơn vị công việc và trạng thái.
-3. **Bảng Kanban** thể hiện dòng công việc thực và những công việc bị chặn.
-4. **Explicit policies**: điều kiện nhập/xuất trạng thái, kéo việc, review, quality, blocker, expedite và replenishment.
-5. **WIP limits** được đề xuất dựa trên dữ liệu và năng lực thay vì chọn số tùy hứng.
-6. **Cách đo** WIP, Work Item Age, Cycle Time, Throughput, cùng SLE có đơn vị và ranh giới rõ.
-7. **Nhịp phản hồi** phù hợp: lúc nào kéo việc, hỗ trợ item già, xem chất lượng và cải tiến.
-8. **Bài phân tích tình huống** khi WIP đầy, ticket blocked, yêu cầu khẩn và hàng chờ review kéo dài.
-9. **Một kế hoạch thử nghiệm cải tiến** có giả thuyết, guardrails, dữ liệu và điểm xem lại.
+1. **A value stream map** for a class of learner needs.
+2. **A Definition of Workflow (DoW)** specifying start point, finish point, work item unit, and states.
+3. **A Kanban board** showing the true workflow and blocked work items.
+4. **Explicit policies**: state entry/exit rules, pulling work, review, quality, blockers, expedite, and replenishment.
+5. **WIP limits** proposed from data and capacity rather than chosen arbitrarily.
+6. **Measurement definitions** for WIP, Work Item Age, Cycle Time, Throughput, and SLE with clear units and boundaries.
+7. **Feedback cadences**: when to pull work, assist aging items, inspect quality, and improve.
+8. **Scenario analyses** for full WIP, blocked tickets, urgent demands, and growing review queues.
+9. **An improvement experiment plan** with hypothesis, guardrails, data, and review checkpoints.
 
-### 1.2. Tiêu chí hoàn thành bài thực hành
+### 1.2. Completion Criteria for the Practice
 
-Một thiết kế được xem là tốt khi người khác có thể trả lời mà không cần đoán:
+A design is strong when anyone can answer without guessing:
 
-- Khi nào một yêu cầu được xem là **đã bắt đầu** và lúc nào **Done**?
-- Có tối đa bao nhiêu item được làm dở ở từng bước; **đang blocked có tính WIP không**?
-- Khi cột phía sau đầy, người ở bước phía trước **phải làm gì**?
-- Công việc nào được phép ưu tiên khẩn và ai có quyền quyết định?
-- Một item có tuổi cao hơn kỳ vọng thì nhóm can thiệp như thế nào?
-- Người dùng và Product Owner nhận được phản hồi ở đâu trong quy trình?
-- Bằng chứng gì chứng minh việc đổi chính sách tạo cải thiện mà **không hạ chất lượng**?
+- When is a request considered **started** and when is it **Done**?
+- How many items may be in progress at each step; **do blocked items still count toward WIP**?
+- When a downstream column is full, what **must** people upstream do?
+- Which items qualify for urgent priority, and who holds decision authority?
+- When an item ages past expectations, how does the team intervene?
+- Where do learners and the Product Owner receive feedback in the workflow?
+- What evidence proves a policy change improved flow **without degrading quality**?
 
-Không có một sơ đồ và bộ WIP limit cố định đúng cho mọi nhóm. Bài hướng dẫn **quá trình thiết kế có lý do và điều chỉnh bằng thực nghiệm**.
+No single diagram or fixed set of WIP limits fits every team. This guide walks through **evidence-based design and empirical adjustment**.
 
-## 2. Phân biệt Kanban Method, hệ thống Kanban và bảng Kanban
+## 2. Distinguishing the Kanban Method, a Kanban System, and a Kanban Board
 
-Một bảng có thẻ màu có thể giúp quan sát công việc, nhưng **chưa đủ tạo ra một hệ thống Kanban hữu ích**.
+A board covered in colored cards helps visualize work, yet **by itself is not enough to form an effective Kanban system**.
 
-**Kanban Method** là một phương pháp quản lý và cải tiến cách cung cấp dịch vụ thông qua trực quan hóa công việc, giới hạn WIP, quản lý dòng chảy, làm rõ chính sách, dùng các vòng phản hồi và cải tiến có tính tiến hóa dựa trên dữ liệu.
+The **Kanban Method** is an approach to managing and improving service delivery by visualizing work, limiting WIP, managing flow, making policies explicit, using feedback loops, and evolving improvements collaboratively based on data.
 
-**Hệ thống Kanban** trong bài này là tập hợp:
+A **Kanban system** in this lesson comprises:
 
-- **Nhu cầu/dịch vụ:** Nhóm đáp ứng loại yêu cầu nào, ai là khách hàng/người dùng?
-- **Workflow:** Công việc đi qua những trạng thái nào để được coi hoàn tất?
-- **Bảng trực quan:** Biểu diễn workflow và công việc ở thời điểm hiện tại.
-- **WIP limits:** Những giới hạn về công việc đã bắt đầu nhưng chưa hoàn tất.
-- **Chính sách tường minh:** Điều kiện nhập/xuất trạng thái, kéo việc, xử lý ngoại lệ.
-- **Flow metrics và kỳ vọng dịch vụ:** Giúp nhìn tốc độ, tuổi việc, độ ổn định.
-- **Feedback loops:** Các dịp quan sát, quyết định và điều chỉnh cách làm.
+- **Service/Demand:** What types of requests does the team serve, and who are the customers/users?
+- **Workflow:** Through which states does work pass to be considered finished?
+- **Visual Board:** Represents the workflow and active work at the current moment.
+- **WIP Limits:** Bounds on work that has started but not yet finished.
+- **Explicit Policies:** Entry/exit conditions per state, pull rules, and exception handling.
+- **Flow Metrics & Service Expectations:** Reveal pace, item aging, and predictability.
+- **Feedback Loops:** Regular moments to inspect, decide, and tune how work is done.
 
-### 2.1. Ba mức độ trưởng thành dễ nhầm
+### 2.1. Three Commonly Confused Maturity Levels
 
-| Tình trạng | Có gì? | Thiếu gì? |
+| State | What Exists? | What Is Missing? |
 | --- | --- | --- |
-| **Danh sách task có ba cột** | Biết task chưa làm, đang làm, xong | Không rõ giới hạn, trách nhiệm với kết quả và chất lượng |
-| **Workflow được trực quan hóa** | Thấy review, test, blocked, Done | Nếu không có policy và đo lường vẫn có thể bị nghẽn |
-| **Hệ thống Kanban được quản lý** | Có DoW, WIP, explicit policies, flow metrics và phản hồi | Vẫn cần cải tiến liên tục; không có mô hình “xong vĩnh viễn” |
+| **Three-column task list** | Shows unstarted, in progress, finished tasks | Unclear limits, outcome ownership, and quality bar |
+| **Visualized workflow** | Exposes review, testing, blocked, Done | Without policies and measurement, queues still form |
+| **Managed Kanban system** | Has DoW, WIP, explicit policies, flow metrics, feedback loops | Still requires continuous evolution; no "permanently finished" model |
 
-### 2.2. Đặc điểm khác Scrum
+### 2.2. Differences from Scrum
 
-Scrum có các accountabilities, events, artifacts và commitments. Kanban có thể áp dụng để **cải thiện dòng công việc của một nhóm dùng Scrum**, của đội vận hành, hoặc của dịch vụ nhận nhu cầu liên tục. **Kanban không bắt buộc Sprint, story points hoặc vai trò Product Owner.**
+Scrum defines accountabilities, events, artifacts, and commitments. Kanban can be used to **improve workflow inside a Scrum team**, in an operations team, or for a continuous-intake service. **Kanban does not require Sprints, story points, or a Product Owner role.**
 
-Khi nhóm đang dùng Scrum, WIP limits và Work Item Age hỗ trợ Developers tập trung vào **Increment đạt Definition of Done**, chứ không thay Product Goal, Sprint Goal hoặc các sự kiện Scrum.
+When a team uses Scrum, WIP limits and Work Item Age help Developers focus on a **Definition-of-Done-compliant Increment**, rather than replacing the Product Goal, Sprint Goal, or Scrum events.
 
-### 2.3. Vì sao WIP là trọng tâm?
+### 2.3. Why Is WIP Central?
 
-Nếu mỗi người bắt đầu thêm một hạng mục khi gặp khó khăn, tổng WIP tăng, review/test phải chia thời gian cho nhiều item, và thời gian người dùng chờ kết quả có thể kéo dài.
+If everyone starts a new item whenever they hit a snag, total WIP rises, review and testing split attention across too many items, and users wait longer for outcomes.
 
-**Giới hạn WIP tạo tín hiệu**: thay vì khởi động thêm, nhóm cần tìm cách **hoàn tất, gỡ blocker, review hoặc tích hợp** những việc đang mở. WIP limit không tự bảo đảm tốc độ tăng; nó đặt một ranh giới để nhóm nhìn và cải tiến hệ thống.
+**WIP limits create a signal**: instead of starting more work, the team looks for ways to **finish, unblock, review, or integrate** open items. A WIP limit does not automatically guarantee faster speed; it sets a boundary that makes bottlenecks visible so the team can improve the system.
 
-## 3. Chọn dịch vụ và ranh giới giá trị trước khi thiết kế bảng
+## 3. Choose the Service and Value Boundary Before Designing the Board
 
-Không nên bắt đầu bằng câu hỏi “bảng có mấy cột?” trước khi biết công việc đi qua hệ thống nào và kết thúc ở đâu.
+Never start by asking "how many columns should the board have?" before knowing which workflow items pass through and where delivery ends.
 
-### 3.1. Dịch vụ minh họa
+### 3.1. Illustrative Service
 
-Nhóm sản phẩm **Trải nghiệm đăng ký và học** chịu trách nhiệm giúp người học:
+The **Enrollment and Learning Experience** product team is responsible for helping learners:
 
-1. Xem và chọn một khóa miễn phí.
-2. Đăng ký khóa theo tài khoản hợp lệ.
-3. Nhận xác nhận đáng tin cậy.
-4. Mở bài đầu tiên theo quyền.
-5. Khôi phục tiến độ khi học tiếp.
+1. Browse and choose a free course.
+2. Enroll in the course under a valid account.
+3. Receive reliable confirmation.
+4. Open the first lesson according to permissions.
+5. Resume progress when returning to study.
 
-**Đầu vào dịch vụ:** Các Product Backlog Items hoặc yêu cầu cải tiến đã đủ rõ để nhóm cân nhắc thực hiện.
+**Service input:** Product Backlog Items or improvement requests clarified enough for the team to consider pulling.
 
-**Đầu ra dịch vụ:** Một phần sản phẩm đạt chuẩn chất lượng đã thống nhất, được tích hợp và **có thể sử dụng** theo ranh giới hệ thống. Trạng thái **đã phát hành production** có thể được theo dõi riêng nếu release gate không trùng với Definition of Done.
+**Service output:** A slice of product meeting agreed quality standards, integrated, and **usable** within system boundaries. A separate **released to production** status may be tracked if release gates differ from Definition of Done.
 
-### 3.2. Cần chọn điểm bắt đầu và điểm kết thúc nhất quán
+### 3.2. Pick Consistent Start and Finish Points
 
-Có nhiều lựa chọn hợp lệ:
+Multiple valid boundaries exist:
 
-| Hệ thống đo | Điểm bắt đầu | Điểm kết thúc | Phục vụ câu hỏi |
+| Measurement Boundary | Start Point | Finish Point | Question Answered |
 | --- | --- | --- | --- |
-| **Workflow phát triển** | PBI được kéo vào trạng thái đang thực hiện | PBI đạt DoD của sản phẩm | Mất bao lâu để tạo Increment Done? |
-| **Workflow từ lựa chọn tới người dùng** | Yêu cầu được cam kết đưa vào dòng | Người dùng được phép sử dụng sau release | Mất bao lâu từ quyết định tới có giá trị? |
-| **Workflow hỗ trợ** | Incident/ticket được tiếp nhận xử lý | Vấn đề được giải quyết theo chính sách | Dịch vụ đáp ứng yêu cầu vận hành ra sao? |
+| **Development workflow** | PBI pulled into active development | PBI meets product DoD | How long to produce a Done Increment? |
+| **Commitment-to-user workflow** | Request committed into the flow | Users permitted to use post-release | How long from decision to realized value? |
+| **Support workflow** | Incident/ticket accepted for handling | Issue resolved per policy | How does the service handle operational demand? |
 
-Chọn **một ranh giới chính** cho thực hành; các mốc khác có thể đo bằng chỉ số bổ sung. Nếu vừa ghi Done sau code review vừa ghi Done sau production, thống kê Cycle Time sẽ không nhất quán.
+Choose **one primary boundary** for this exercise; other milestones can be tracked with supplemental metrics. If one ticket marks Done after code review and another after production deploy, Cycle Time statistics become inconsistent.
 
-### 3.3. Lấy ví dụ một user story theo giá trị
+### 3.3. Example Value-Oriented User Story
 
-> “Là người học đã đăng nhập, tôi muốn đăng ký khóa miễn phí và nhận xác nhận đúng trạng thái, để bắt đầu học mà không bị nhầm lẫn.”
+> "As a logged-in learner, I want to enroll in a free course and see accurate confirmation status so I can begin studying without confusion."
 
-Công việc cần UI, API, giao dịch dữ liệu và kiểm thử xuyên hệ thống. Đừng biến mỗi kỹ thuật thành một PBI độc lập được báo Done trong khi luồng người dùng chưa dùng được.
+This item spans UI, API, data transactions, and cross-system testing. Do not turn each technical layer into an independent PBI marked Done while the learner journey still fails.
 
-**Nguyên tắc:** Dòng cần hướng tới **kết quả có thể kiểm chứng**, không chỉ tối ưu số ticket kỹ thuật được chuyển cột.
+**Principle:** Flow should aim at **verifiable outcomes**, not maximizing how many technical tickets slide across columns.
 
-### 3.4. Làm rõ đối tượng yêu cầu
+### 3.4. Clarify Stakeholders Around Demand
 
-Đối với nhóm:
+For this team:
 
-- **Người hưởng lợi trực tiếp:** Người học, giảng viên hoặc quản trị viên.
-- **Người quyết định thứ tự giá trị nếu dùng Scrum:** Product Owner.
-- **Developers:** Người tạo và kiểm chứng Increment theo DoD.
-- **Người cung cấp năng lực hỗ trợ:** Bảo mật, nền tảng, dữ liệu, vận hành theo quyền.
-- **Bên phụ thuộc:** Dịch vụ xác thực, email, kho nội dung và hệ thống quản trị.
+- **Direct beneficiaries:** Learners, instructors, or administrators.
+- **Value ordering owner (if using Scrum):** Product Owner.
+- **Developers:** Those building and verifying the Increment against DoD.
+- **Supporting capabilities:** Security, platform, data, and operations per authorization.
+- **Dependencies:** Auth service, email service, content repository, and admin system.
 
-Đừng coi mọi stakeholder là cùng một quyền. Người sử dụng có thể góp ý nhưng không tự có quyền phê duyệt thay đổi hợp đồng.
+Do not treat all stakeholders as holding identical authority. End users provide feedback yet do not hold unilateral authority to alter contract terms.
 
-## 4. Bản đồ hóa dòng giá trị thật
+## 4. Mapping the Real Value Stream
 
-Trước khi chốt board, quan sát cách **một PBI gần đây** đi từ được chọn tới Done. Phỏng vấn người thực hiện, đối chiếu ticket, PR và kết quả CI, rồi hỏi:
+Before finalizing a board, trace how **a recent PBI** moved from selection to Done. Interview the people involved, inspect tickets, PRs, and CI runs, then ask:
 
-- Công việc nằm chờ ở đâu và vì sao?
-- Có những lần bàn giao kỹ thuật hoặc quyền nào?
-- Những hoạt động nào có thể diễn ra song song?
-- Ở đâu thường phát hiện sai yêu cầu hoặc sai hợp đồng API?
-- Có kiểm thử và phản hồi đủ sớm để tránh làm lại?
-- Những bước nào là kiểm soát bắt buộc, không được bỏ?
+- Where does work sit waiting, and why?
+- Which technical or authorization handoffs occur?
+- Which activities can run in parallel?
+- Where do mismatched requirements or API contracts typically show up?
+- Is testing feedback early enough to avoid rework?
+- Which steps are mandatory controls that cannot be skipped?
 
-### 4.1. Bản đồ giả định ban đầu
+### 4.1. Initial Assumed Map
 
 ~~~mermaid
 flowchart LR
-    A["Yêu cầu sản phẩm"] --> B["Làm rõ"]
+    A["Product demand"] --> B["Clarification"]
     B --> C["Ready"]
-    C --> D["Phát triển UI/API/DB"]
-    D --> E["Review mã và CI"]
-    E --> F["Kiểm thử tích hợp"]
-    F --> G["Đạt DoD"]
-    G --> H["Release theo quyền"]
-    H --> I["Phản hồi từ người học"]
-    J["Review hợp đồng API đối tác"] -.-> D
-    K["Nền tảng môi trường test"] -.-> F
+    C --> D["UI/API/DB development"]
+    D --> E["Code review & CI"]
+    E --> F["Integration testing"]
+    F --> G["Meets DoD"]
+    G --> H["Authorized release"]
+    H --> I["Learner feedback"]
+    J["Partner API contract review"] -.-> D
+    K["Test environment platform"] -.-> F
 ~~~
 
-Sơ đồ chưa phải bảng Kanban vì chưa có **WIP limits**, điều kiện kéo và chính sách khi bị chặn. Nó là bước thảo luận để nhìn dòng giá trị.
+This diagram is not yet a Kanban board because it lacks **WIP limits**, pull rules, and blocker policies. It serves as a conversation starter to see the value stream.
 
-### 4.2. Ví dụ thời gian làm và thời gian chờ
+### 4.2. Example Work Time vs. Wait Time
 
-Giả sử một PBI đã hoàn tất có những khoảng **nối tiếp, không chồng lắp**:
+Suppose one completed PBI went through **sequential, non-overlapping** intervals:
 
-| Giai đoạn | Thời gian làm | Thời gian chờ |
+| Stage | Active Work Time | Wait Time |
 | --- | ---: | ---: |
-| Làm rõ và thiết kế hành vi | 1 ngày | 1 ngày |
-| Phát triển tích hợp UI/API/data | 3 ngày | 1 ngày |
-| Review và CI | 1 ngày | 3 ngày |
-| Kiểm thử tích hợp, sửa lỗi | 2 ngày | 2 ngày |
-| **Tổng** | **7 ngày** | **7 ngày** |
+| Behavior clarification & design | 1 day | 1 day |
+| Integrated UI/API/data build | 3 days | 1 day |
+| Review & CI | 1 day | 3 days |
+| Integration testing & bug fixes | 2 days | 2 days |
+| **Total** | **7 days** | **7 days** |
 
-Trong ví dụ, nếu điểm bắt đầu là lúc nhóm nhận thực hiện và kết thúc sau kiểm thử đạt DoD, Cycle Time là:
+In this example, if start is when the team begins work and finish is passing testing to meet DoD, Cycle Time is:
 
 \[
-7+7=14\ \text{ngày làm việc}
+7+7=14\ \text{working days}
 \]
 
-Tỷ trọng thời gian chờ trên **item này** là:
+The wait-time share on **this item** is:
 
 \[
 \frac{7}{14}\times100\%=50\%
 \]
 
-Không được suy rằng nhân sự đã nhàn rỗi 50% thời gian. Người có thể đang làm nhiều PBI khác trong lúc một item chờ review, và đó chính là tình trạng WIP cao cần điều tra.
+Never assume people sat idle 50% of the time. Engineers were likely working on several other PBIs while this one waited in review — precisely the high-WIP symptom worth investigating.
 
-### 4.3. Đừng bỏ bước chỉ vì nó tạo chờ
+### 4.3. Do Not Remove a Step Just Because It Introduces Waiting
 
-Kiểm thử phân quyền, review migration hoặc phê duyệt môi trường có thể bắt buộc. Hãy ưu tiên **chuẩn bị sớm, self-service trong quyền, tài liệu rõ và đủ người hỗ trợ** trước khi tính chuyện xóa bước kiểm soát.
+Authorization checks, migration reviews, or environment approvals may be mandatory. Prioritize **early preparation, authorized self-service, clear docs, and sufficient support** before even thinking about removing a control step.
 
-## 5. Chọn đơn vị công việc và phân loại nhu cầu
+## 5. Choosing the Work Item Unit and Demand Types
 
-Một hệ thống Kanban cần biết **thứ gì được đếm là một work item**. Nếu một tuần đếm cả epic, PBI, subtask và bug trong một cột, throughput không còn diễn giải ổn định.
+A Kanban system must define **what counts as one work item**. Mixing epics, PBIs, subtasks, and bugs in one column renders throughput uninterpretable.
 
-### 5.1. Đơn vị đề xuất cho workflow sản phẩm
+### 5.1. Proposed Unit for Product Workflow
 
-Trong bài, đơn vị chính là **PBI có lát cắt hành vi sản phẩm**, đủ nhỏ để đi qua workflow tới DoD, có mã nhận diện riêng và chủ thể theo dõi.
+Here, the primary unit is a **product behavior slice (PBI)** small enough to move end-to-end to DoD, carrying its own ID and tracking owner.
 
-Ví dụ:
+Examples:
 
-| Mã | Hạng mục | Kiểu nhu cầu | Kết quả có thể kiểm chứng |
+| ID | Item | Demand Type | Verifiable Outcome |
 | --- | --- | --- | --- |
-| K-01 | Đăng ký khóa miễn phí | User story | Đăng ký hợp lệ, xác nhận đúng |
-| K-02 | Xem khóa đã đăng ký | User story | Danh sách đúng theo quyền |
-| K-03 | Ngăn ghi đăng ký Active trùng | Defect/quality item | Retry/concurrency test đạt |
-| K-04 | Cải thiện đường mở bài | Usability improvement | Người học tìm được bài đầu |
-| K-05 | Nâng phiên bản thư viện xác thực | Technical risk reduction | Không đổi hành vi, kiểm thử bảo mật/tích hợp đạt |
-| K-06 | Sự cố không mở được bài production | Incident | Dịch vụ khôi phục theo quy trình và có bằng chứng |
+| K-01 | Free course enrollment | User story | Valid enrollment saved, accurate confirmation |
+| K-02 | View enrolled courses | User story | List matches authorization rules |
+| K-03 | Prevent duplicate Active enrollments | Defect / quality item | Retry/concurrency tests pass |
+| K-04 | Improve path to open first lesson | Usability improvement | Learners locate first lesson reliably |
+| K-05 | Upgrade auth library version | Technical risk reduction | Behavior unchanged, security/integration tests pass |
+| K-06 | Production outage opening lessons | Incident | Service restored per runbook with evidence |
 
-K-06 có thể phù hợp hơn với **workflow vận hành khác**, tùy mức độ liên quan và cách đo. Nếu đưa cả incident và PBI phát triển vào cùng bảng, nên có **phân loại và chính sách khác biệt**, không dùng một Cycle Time/SLE cho mọi loại mà không xem phân bố.
+K-06 may belong in a **separate operational workflow**, depending on coupling and measurement needs. If both incidents and feature PBIs share a board, define **distinct classes and policies** rather than lumping everything into one SLE distribution.
 
-### 5.2. Epic và subtask nên được thể hiện ra sao?
+### 5.2. How Should Epics and Subtasks Appear?
 
-- **Epic/khả năng lớn:** Theo dõi ở Product Backlog/roadmap, không mặc nhiên đếm là work item ngang một PBI nhỏ.
-- **PBI:** Đơn vị dòng giá trị được kéo vào workflow và tính WIP chính.
-- **Subtask:** Giúp Developers phối hợp UI/API/test; không được cộng thành throughput PBI hoặc chia nhỏ giả tạo để làm số đẹp.
-- **Defect:** Có thể là item riêng nếu cần truy vết công sức và rủi ro; liên kết với PBI nếu defect làm nó chưa đạt DoD.
-- **Incident:** Xử lý theo mức độ và quyền; có thể cần đường ưu tiên riêng.
+- **Epics / large capabilities:** Tracked in the Product Backlog/roadmap, never counted alongside small PBIs as work items.
+- **PBIs:** Primary unit of value flow pulled into workflow and counted in WIP.
+- **Subtasks:** Help Developers coordinate UI/API/test tasks; never summed into PBI throughput or split artificially to pad numbers.
+- **Defects:** Can be separate items when tracking effort/risk; linked directly to a parent PBI if preventing it from meeting DoD.
+- **Incidents:** Handled by severity and authority; may require a dedicated urgent lane.
 
-### 5.3. Work item phải có thông tin tối thiểu
+### 5.3. Minimum Information on a Work Item Card
 
-Một thẻ nên có:
+A card should include:
 
-- Mã, tiêu đề hành vi và loại nhu cầu.
-- Mô tả outcome hoặc vấn đề.
-- Người phối hợp/chủ sở hữu quyết định khi cần.
-- Ngày bắt đầu theo DoW và thời gian đang ở trạng thái hiện tại.
-- Trạng thái blocked, lý do, người có thể gỡ và mốc kiểm tra lại.
-- Điều kiện Done và liên kết bằng chứng kiểm thử thích hợp.
-- Loại dịch vụ/độ khẩn theo chính sách.
+- ID, behavior-focused title, and demand type.
+- Brief outcome or problem description.
+- Coordinator / decision owner when needed.
+- Start date per DoW and time spent in current state.
+- Blocked flag, reason, who can unblock it, and next check-in time.
+- Done criteria and links to appropriate verification evidence.
+- Class of service / urgency per policy.
 
-Không cần biến thẻ thành biểu mẫu cồng kềnh. Thông tin phải giúp **ra quyết định và hoàn tất việc**, không chỉ phục vụ kiểm soát.
+Do not turn cards into bloated bureaucratic forms. Card details must help people **decide and finish work**, not just satisfy oversight.
 
-## 6. Thiết kế Definition of Workflow (DoW)
+## 6. Designing the Definition of Workflow (DoW)
 
-**Definition of Workflow** là những đặc điểm và chính sách làm rõ hệ thống Kanban: loại item đang quản lý, điểm bắt đầu/kết thúc, trạng thái, cách item chuyển qua các trạng thái, giới hạn WIP, chính sách dịch vụ và kỳ vọng thời gian.
+A **Definition of Workflow** makes explicit how the Kanban system operates: item types managed, start and finish boundaries, states, how items transition, WIP limits, service policies, and expectations.
 
-Trong bài, ta chọn workflow:
+For this practice, choose this workflow:
 
 ~~~text
-Options/Backlog (chưa bắt đầu, không tính WIP)
+Options/Backlog (unstarted, excluded from WIP)
     |
     v
-Ready (cam kết xem xét, nhưng chưa kéo vào phát triển)
+Ready (committed for consideration, not yet pulled into build)
     |
-    v  Điểm START của phép đo Cycle Time chính
+    v  Cycle Time START point
 Build & Integrate -> Review & CI -> Verify -> Done (DoD)
                                           ^
                                           |
-                                 Điểm FINISH
+                                     FINISH point
 
-Blocked = trạng thái/nhãn phủ lên item đang ở bước nào đó,
-không phải cách đưa item ra khỏi WIP để làm số nhỏ đi.
+Blocked = tag/overlay on an item inside its active column,
+never a way to remove items from WIP to shrink reported counts.
 ~~~
 
-**Lưu ý về Ready:** Trong ví dụ này, Ready **chưa thuộc WIP chính** vì điểm bắt đầu được đặt ở lúc kéo vào Build & Integrate. Nếu tổ chức chọn điểm bắt đầu từ Ready, phải công bố định nghĩa khác và dùng nhất quán.
+**Note on Ready:** In this example, Ready **is outside primary WIP** because Start is defined when pulling into Build & Integrate. If an organization starts measuring at Ready, it must publish and consistently apply that definition.
 
-### 6.1. Vì sao không đưa mọi bước vào bảng?
+### 6.1. Why Not Put Every Micro-Step on the Board?
 
-Bảng với 20 cột dễ làm mọi người chỉ chăm di chuyển thẻ. Chỉ nên tách một bước khi:
+A 20-column board turns work into card-pushing theater. Only create a separate column when:
 
-1. Nó phản ánh **trạng thái công việc có ý nghĩa**.
-2. Có điều kiện nhập/xuất rõ.
-3. Thường tạo hàng chờ hoặc quyết định riêng.
-4. Việc nhìn thấy trạng thái giúp nhóm thay hành vi.
+1. It represents a **meaningful work state**.
+2. It has explicit entry/exit conditions.
+3. Queues or specific decisions regularly occur there.
+4. Making the state visible changes team behavior.
 
-Ví dụ “Review & CI” tách vì nhóm thường có PR chờ; nếu build/test CI diễn ra hoàn toàn tự động ngay trong Build và không có hàng chờ độc lập, có thể **không cần cột riêng**.
+For instance, "Review & CI" gets its own column because PRs frequently wait there; if CI runs automatically inside Build with no queue, a separate column **may not be needed**.
 
-### 6.2. Một DoW bản đầu có thể viết
+### 6.2. Initial Draft Definition of Workflow
 
-| Thành phần DoW | Quyết định ban đầu |
+| DoW Component | Initial Decision |
 | --- | --- |
-| **Đơn vị công việc** | PBI/lát cắt sản phẩm, có loại và mã |
-| **Điểm bắt đầu** | Khi item được kéo từ Ready vào Build & Integrate |
-| **Điểm kết thúc** | Khi item đạt Definition of Done của sản phẩm |
-| **Các trạng thái** | Ready, Build & Integrate, Review & CI, Verify, Done |
-| **Blocked** | Nhãn trên trạng thái hiện hành; vẫn tính WIP |
-| **Giới hạn WIP** | Đề xuất 3 Build, 2 Review & CI, 2 Verify; tổng phát triển 5 — cần làm rõ logic dưới đây |
-| **Kéo việc** | Chỉ pull khi có dung lượng và chính sách cho phép |
-| **Work Item Age** | Tính từ điểm START tới hiện tại khi chưa Done |
-| **Cycle Time** | Tính từ START tới DoD cho item đã Done |
-| **SLE** | Thiết lập từ phân bố Cycle Time lịch sử phù hợp và cập nhật theo dữ liệu |
-| **Ngoại lệ** | Blocked, expedite/incident theo chính sách rõ |
-| **Phản hồi** | Nhìn công việc già mỗi ngày, replenishment và service delivery review định kỳ |
+| **Work item unit** | Product PBI/slice with ID and type |
+| **Start point** | When item is pulled from Ready into Build & Integrate |
+| **Finish point** | When item satisfies product Definition of Done |
+| **States** | Ready, Build & Integrate, Review & CI, Verify, Done |
+| **Blocked** | Overlay tag on current state; still counts toward WIP |
+| **WIP limits** | Proposed 3 Build, 2 Review & CI, 2 Verify; active total 5 — explained below |
+| **Pull rule** | Pull only when capacity and policies permit |
+| **Work Item Age** | Measured from START to now while not yet Done |
+| **Cycle Time** | Measured from START to DoD for Done items |
+| **SLE** | Established from relevant historical Cycle Time distribution and updated with data |
+| **Exceptions** | Blocked, expedite/incident per explicit policies |
+| **Feedback** | Daily inspection of aging items, replenishment, periodic service delivery review |
 
-### 6.3. WIP limit cột và WIP limit tổng phải tương thích
+### 6.3. Column Limits and Total WIP Limit Must Align
 
-Nếu Build ≤3, Review ≤2, Verify ≤2, **tổng các giới hạn cột là 7**, không phải 5. Ta có thể đặt **hai tầng giới hạn đồng thời**:
+If Build ≤3, Review ≤2, and Verify ≤2, the **sum of column limits is 7**, not 5. The system can enforce **two tiers of limits simultaneously**:
 
-- **Giới hạn theo trạng thái:** Build tối đa 3, Review & CI tối đa 2, Verify tối đa 2.
-- **Giới hạn tổng dòng từ START tới trước Done:** **Tối đa 5 PBI**.
+- **Per-state limits:** Build max 3, Review & CI max 2, Verify max 2.
+- **Total active flow limit from START to before Done:** **Max 5 PBIs**.
 
-Vì vậy, dù từng cột chưa đầy, nhóm **không được kéo PBI thứ sáu** khi tổng WIP đang là 5, trừ khi chính sách ngoại lệ được áp dụng và ghi nhận. Hạn mức tổng không nên ghi chỉ như một con số trang trí; phải có quy tắc kiểm tra khi kéo.
+Thus, even if individual columns appear below capacity, the team **may not pull a sixth PBI** while total WIP sits at 5, unless an authorized exception policy applies and is logged. The total limit must not sit as decoration; it must govern pull checks.
 
-### 6.4. Chọn DoD trước khi dùng chữ Done
+### 6.4. Define DoD Before Using the Word "Done"
 
-Nếu dùng Scrum, **DoD là commitment của Increment**, không phải một ô checkbox khách hàng thích hay không. Trong hệ thống này, Done có thể đòi:
+In Scrum, **DoD is the commitment of the Increment**, not a subjective customer-liking checkbox. Here, Done requires:
 
-- Mã được tích hợp và kiểm tra theo chuẩn.
-- Acceptance examples được kiểm chứng phù hợp.
-- Unit/integration/contract tests liên quan đạt.
-- Không còn lỗi dữ liệu/phân quyền thuộc điều kiện bắt buộc.
-- Tài liệu/quan sát vận hành cần thiết được cập nhật.
-- Increment có thể sử dụng cùng các phần trước.
+- Code integrated and tested to standard.
+- Acceptance examples suitably verified.
+- Relevant unit, integration, and contract tests passing.
+- Zero unresolved mandatory data or authorization bugs.
+- Necessary operational docs and observability updated.
+- Increment usable alongside prior work.
 
-**DoD phải tuân thủ các chuẩn tổ chức áp dụng.** Nếu nhiều Scrum Teams cùng một sản phẩm, chúng phải có **một DoD chung**. Không gọi Done khi một bước bắt buộc còn thiếu; cũng không mặc định phải đợi Sprint Review mới được Done.
+**DoD must comply with applicable organizational standards.** If multiple Scrum Teams share one product, they share **one unified DoD**. Never declare Done while a mandatory check is missing; neither assume you must wait for Sprint Review to be Done.
 
-## 7. Vẽ bảng Kanban đầu tiên có giới hạn WIP rõ
+## 7. Drawing the First Kanban Board with Clear WIP Limits
 
-### 7.1. Bảng hoạt động minh họa
+### 7.1. Illustrative Active Board
 
-| Ready (không tính WIP) | Build & Integrate (≤3) | Review & CI (≤2) | Verify (≤2) | Done |
+| Ready (not counted in WIP) | Build & Integrate (≤3) | Review & CI (≤2) | Verify (≤2) | Done |
 | --- | --- | --- | --- | --- |
-| K-06 — Cải thiện tìm khóa | **K-01** — Đăng ký, 5 ngày | **K-02** — Danh sách, 7 ngày | **K-03** — Chống trùng, 8 ngày | K-00 — Xem chi tiết khóa |
-| K-07 — Báo cáo tiến độ | **K-04** — Điều hướng, 2 ngày | **K-05** — Nâng thư viện, 4 ngày |  |  |
-| K-08 — Thông báo lỗi rõ hơn |  |  |  |  |
+| K-06 — Improve course search | **K-01** — Enroll, 5d | **K-02** — Enrolled list, 7d | **K-03** — Anti-duplicate, 8d | K-00 — View course details |
+| K-07 — Progress report | **K-04** — Navigation, 2d | **K-05** — Library upgrade, 4d | | |
+| K-08 — Clearer error notices | | | | |
 
-Đang có **5 PBI WIP**: 2 Build + 2 Review + 1 Verify = 5. Tổng WIP đã đạt giới hạn, dù Build chưa đạt mức 3.
+Current **WIP is 5 PBIs**: 2 Build + 2 Review + 1 Verify = 5. Total WIP has reached its ceiling even though Build is below 3.
 
-**Không kéo K-06 vào Build** chỉ vì có một ô trống ở cột Build. Phải giảm tổng WIP bằng cách đưa một item qua DoD hoặc xử lý ngoại lệ có thẩm quyền.
+**Do not pull K-06 into Build** just because Build has an open slot. Total WIP must first drop by finishing an item through DoD or invoking an authorized exception.
 
-### 7.2. Khi K-03 đạt Done
+### 7.2. When K-03 Meets Done
 
-Nếu K-03 đáp ứng DoD:
+Suppose K-03 passes DoD:
 
-- Move K-03 sang Done.
-- WIP từ 5 xuống 4.
-- Kiểm tra item downstream cần được kéo tới Verify hay không.
-- Nếu không còn pull quan trọng phía sau và tổng WIP vẫn dưới 5, **có thể** kéo một PBI Ready vào Build theo chính sách.
+- Move K-03 to Done.
+- Total WIP drops from 5 to 4.
+- Check whether downstream items need pulling into Verify.
+- If no higher-priority downstream pull remains and total WIP stays below 5, a Ready PBI **may** be pulled into Build per policy.
 
-**Không tự động kéo K-06** nếu nó chưa đủ điều kiện Ready, thiếu quyền dữ liệu hoặc nhóm đang cần hỗ trợ review K-02.
+**Do not automatically pull K-06** if it fails Ready criteria, lacks data permissions, or the team needs hands to review K-02.
 
-### 7.3. Khi Review & CI có 2/2 item
+### 7.3. When Review & CI Holds 2/2 Items
 
-Không được đẩy thêm K-01 từ Build vào Review nếu chưa có chỗ. Cách ứng xử nên cân nhắc:
+Do not push K-01 from Build into Review without an open slot. Consider these responses:
 
-1. Hỗ trợ hoàn tất review/CI của K-02 hoặc K-05.
-2. Xử lý PR nhỏ và lỗi test đang ngăn di chuyển.
-3. Phối hợp để item đi tới Verify nếu đủ điều kiện.
-4. Nếu vấn đề nằm ở một reviewer duy nhất, thử pairing, dự phòng reviewer hoặc cải tiến kiểm thử theo chính sách.
+1. Help complete review/CI on K-02 or K-05.
+2. Break up large PRs and fix failing tests blocking movement.
+3. Pair to advance an item into Verify when eligible.
+4. If one sole reviewer creates a bottleneck, introduce pairing, authorized backup reviewers, or automated checks.
 
-**Đừng tạo cột “Review Pending” không giới hạn** chỉ để đẩy thẻ khỏi Build; hàng chờ vẫn tồn tại và còn khó nhìn hơn.
+**Never add an unlimited "Review Pending" buffer column** just to clear Build; the queue remains and becomes harder to see.
 
-### 7.4. Minh họa luồng pull
+### 7.4. Pull Flow Visualization
 
 ~~~mermaid
 flowchart LR
-    A["Options / Ready"] -->|"Pull khi WIP tổng còn chỗ"| B["Build & Integrate<br/>WIP ≤3"]
-    B -->|"Review có slot"| C["Review & CI<br/>WIP ≤2"]
-    C -->|"Verify có slot"| D["Verify<br/>WIP ≤2"]
-    D -->|"Đạt DoD"| E["Done"]
-    F["Tổng WIP từ Build tới Verify ≤5"] -.-> B
+    A["Options / Ready"] -->|"Pull when total WIP has room"| B["Build & Integrate<br/>WIP ≤3"]
+    B -->|"Review has slot"| C["Review & CI<br/>WIP ≤2"]
+    C -->|"Verify has slot"| D["Verify<br/>WIP ≤2"]
+    D -->|"Meets DoD"| E["Done"]
+    F["Total active WIP from Build to Verify ≤5"] -.-> B
     F -.-> C
     F -.-> D
-    G["Blocked: nhãn trên item, vẫn tính WIP"] -.-> B
+    G["Blocked: overlay tag, still counts in WIP"] -.-> B
     G -.-> C
     G -.-> D
 ~~~
 
-Mũi tên ghi **pull** là tín hiệu phía sau có khả năng nhận việc, không chỉ thao tác người phía trước kéo thẻ cho đẹp số.
+Arrows labeled **pull** indicate downstream readiness to accept work, not merely an upstream engineer dragging a card to look busy.
 
-## 8. Viết chính sách tường minh cho từng trạng thái
+## 8. Writing Explicit Policies for Every State
 
-**Explicit policies** là lời giải thích công khai về cách dòng công việc thực sự được quản lý. Một chính sách hữu ích phải đủ rõ để người mới xử lý hai item giống nhau theo cách tương tự, nhưng không quá dài tới mức chẳng ai đọc.
+**Explicit policies** publicly state how work actually moves. A good policy is concrete enough that two newcomers treat similar items consistently, yet concise enough that everyone reads it.
 
-### 8.1. Chính sách Ready
+### 8.1. Ready Policy
 
-Một PBI được đưa vào Ready khi:
+A PBI enters Ready when:
 
-- Có câu chuyện hoặc vấn đề người dùng đủ hiểu để nhóm cân nhắc.
-- Các ví dụ chấp nhận quan trọng đã được làm rõ ở mức đủ để bắt đầu.
-- Phụ thuộc đáng kể và rủi ro dữ liệu đã được nhận diện.
-- Không có yêu cầu phê duyệt bắt buộc còn thiếu **để được bắt đầu**.
-- PBI đủ nhỏ hoặc có kế hoạch chia lát cắt, không phải epic mơ hồ.
-- Thứ tự ưu tiên do người có trách nhiệm sản phẩm xác định.
+- User problem or story is clearly understood enough for consideration.
+- Key acceptance examples are clear enough to start safely.
+- Significant dependencies and data risks are identified.
+- No mandatory pre-start approval is missing.
+- The PBI is right-sized or sliced cleanly, not a vague epic.
+- Priority order is confirmed by the value owner.
 
-**Không đòi tài liệu hoàn hảo** mới cho vào Ready. “Đủ để bắt đầu an toàn và học thêm” phù hợp hơn với điều kiện không còn bất định nào.
+**Do not demand perfect specification** before entering Ready. "Clear enough to start safely and learn" beats waiting for zero uncertainty.
 
-### 8.2. Chính sách Build & Integrate
+### 8.2. Build & Integrate Policy
 
-**Entry:** PBI ở Ready; tổng WIP và WIP Build còn chỗ; nhóm có năng lực thực hiện.
+**Entry:** PBI is in Ready; total WIP and Build WIP allow; team has needed capability.
 
-**Trong trạng thái:**
+**While in state:**
 
-- Developers cùng làm những phần UI/API/DB/test cần thiết.
-- Ưu tiên PR nhỏ, tích hợp thường xuyên và phản hồi từ CI.
-- Gắn blocked khi chờ môi trường, thông tin hoặc quyết định; cập nhật người có thể gỡ.
-- Không chia item thành nhiều thẻ WIP giả để né giới hạn.
+- Developers collaborate across UI/API/DB/tests.
+- Keep PRs small, integrate frequently, and watch CI feedback.
+- Tag blocked when waiting on environments, info, or decisions; assign someone who can unblock it.
+- Never split one item into fake WIP cards to dodge limits.
 
-**Exit:** Hành vi chính được triển khai và có bằng chứng đủ cho kiểm tra tiếp theo; Review còn slot; những thiếu sót quan trọng được nêu minh bạch.
+**Exit:** Core behavior built with sufficient evidence for review; Review has a slot; remaining gaps are stated transparently.
 
-### 8.3. Chính sách Review & CI
+### 8.3. Review & CI Policy
 
-**Entry:** Thay đổi có phạm vi rõ, CI có thể chạy, review có người chịu trách nhiệm và WIP còn chỗ.
+**Entry:** Scoped change ready, CI runnable, reviewer assigned, and Review WIP has space.
 
-**Trong trạng thái:**
+**While in state:**
 
-- Reviewer xem tính đúng, rủi ro và khả năng bảo trì phù hợp.
-- CI build/test theo tiêu chuẩn.
-- Nếu cần sửa, item có thể quay Build theo policy và vẫn tính WIP.
-- Những yêu cầu đổi API/data được trao đổi trực tiếp với người liên quan, không chờ cuộc họp tuần sau.
+- Reviewer checks correctness, risk, and maintainability.
+- CI runs required builds and test suites.
+- If fixes are needed, the item may return to Build per policy while keeping its WIP slot and Age.
+- API/data contract questions go directly to relevant peers instead of waiting for next week's meeting.
 
-**Exit:** Review cần thiết và CI cho phần việc đạt, không có blocker để chuyển Verify.
+**Exit:** Required review and CI pass; no blockers prevent moving to Verify.
 
-### 8.4. Chính sách Verify
+### 8.4. Verify Policy
 
-**Entry:** Review/CI đạt, môi trường và test data hợp lệ, Verify còn slot.
+**Entry:** Review/CI green, test environment and test data valid, Verify has a slot.
 
-**Trong trạng thái:**
+**While in state:**
 
-- Kiểm chứng acceptance examples, phân quyền, retry, tích hợp và các chuẩn rủi ro cần thiết.
-- Test case thất bại được ghi theo bằng chứng, không rerun vô hạn để có màu xanh.
-- Khi phát hiện lỗi, item có thể quay lại bước thích hợp; không được che bằng nhãn Ready/Done.
+- Verify acceptance examples, permissions, retries, integrations, and risk-based checks.
+- Record failed test runs as evidence; never endlessly rerun hoping for green.
+- Defects found route the item back appropriately; never mask with Ready/Done labels.
 
-**Exit:** **Toàn bộ DoD áp dụng đạt**; Increment tích hợp sử dụng được.
+**Exit:** **Full applicable DoD satisfied**; integrated Increment usable.
 
-### 8.5. Chính sách Done và release
+### 8.5. Done and Release Policy
 
-**Done** khi PBI đạt DoD theo ranh giới đã định. Thời điểm hoàn tất được ghi để tính Cycle Time/throughput.
+**Done** occurs when a PBI satisfies DoD at the defined boundary. Record completion timestamp for Cycle Time and throughput.
 
-**Release** có thể sau Done khi chính sách vận hành/phát hành cho phép, với các mốc và quyền riêng. Sprint Review không phải cổng release mặc định. Nếu sản phẩm có nghiệm thu hợp đồng, cần quy trình riêng và **không coi “Done” tự là “Contract Accepted”**.
+**Release** may happen alongside or after Done under operational release policies with distinct milestones and permissions. Sprint Review is not a default release gate. If contractual acceptance applies, maintain a separate process and **never equate "Done" with "Contract Accepted."**
 
-### 8.6. Bảng trạng thái, entry/exit và hoạt động khi đầy
+### 8.6. Summary State, Entry/Exit, and Full-Column Actions
 
-| Trạng thái | Entry | Exit | Nếu đang đầy |
+| State | Entry | Exit | When Column Is Full |
 | --- | --- | --- | --- |
-| Ready | Rõ giá trị, rủi ro đủ để bắt đầu | Kéo vào Build theo capacity | Tiếp tục refinement có chọn lọc, không đẩy WIP mới |
-| Build | Có slot cột và tổng, PBI đủ Ready | Có thay đổi tích hợp đủ để review | Giúp item già, không mở thêm |
-| Review & CI | Có slot, PR và test đầu vào rõ | Review và CI theo policy đạt | Review item cũ, hỗ trợ lỗi test |
-| Verify | Có slot, bản tích hợp có thể kiểm chứng | Đạt DoD | Hoàn tất test, xử lý dữ liệu/test flaky |
-| Done | Bằng chứng DoD | Không áp dụng cho dòng này | Quan sát outcome/release riêng |
+| Ready | Clear value and risk enough to start | Pulled into Build by capacity | Selectively refine; do not push new WIP |
+| Build | Column and total slots open; PBI Ready | Integrated change ready for review | Assist aging items; stop starting more |
+| Review & CI | Slot open; clear PR and test inputs | Review and CI pass per policy | Review oldest items; help unblock CI failures |
+| Verify | Slot open; verifiable integrated build | Meets DoD | Finish tests; resolve test data or flaky checks |
+| Done | DoD evidence verified | N/A for this workflow | Observe downstream release/outcomes separately |
 
-## 9. Chính sách kéo việc và câu hỏi “bắt đầu hay hoàn tất?”
+## 9. Pull Policy and "Stop Starting, Start Finishing"
 
-**Pull** không chỉ có nghĩa kéo thẻ bằng chuột. Nó là hành vi chọn việc mới dựa trên khả năng hoàn tất của hệ thống, thay vì đẩy thêm công việc vào hàng chờ.
+**Pull** means more than dragging a card with a mouse. It means admitting new work only when downstream capacity can carry it to completion, rather than stuffing queues.
 
-### 9.1. Nguyên tắc ưu tiên từ phải sang trái
+### 9.1. Working Right to Left
 
-Trong một cuộc họp Kanban hằng ngày, nhóm có thể nhìn bảng từ Done ngược về Build:
+During a daily Kanban check-in, inspect the board from Done backward to Build:
 
-1. Item nào đang ở Verify có thể đạt DoD hôm nay?
-2. Review/CI có item nào chờ quá lâu hoặc có thể được hỗ trợ?
-3. Build có item nào sắp chuyển được nhưng bị chặn bởi cột sau?
-4. Tổng WIP có còn chỗ không?
-5. Nếu có, item Ready nào có giá trị và ít rủi ro nhất theo chính sách ưu tiên?
+1. Which item in Verify can reach DoD today?
+2. Does Review/CI hold items waiting too long or needing help?
+3. Is anything in Build ready to move yet blocked by a full downstream column?
+4. Is there room under total WIP?
+5. If yes, which Ready item offers highest value with manageable risk per priority policy?
 
-Đây là **heuristic vận hành**, không phải quy định rằng người đứng ở bên phải luôn phải xử lý mọi việc bất kể chuyên môn và quyền.
+This is an **operational heuristic**, not a rule forcing everyone downstream regardless of skill or security permissions.
 
-### 9.2. Khi cột phía trước còn slot nhưng cột sau đã đầy
+### 9.2. When an Upstream Column Has a Slot While Downstream Is Full
 
-**Không khuyến khích khởi động thêm chỉ để dùng hết năng lực danh nghĩa.** Nhóm có thể:
+**Starting fresh work solely to utilize nominal capacity is discouraged.** Instead, team members can:
 
-- Cùng test và review những thay đổi đang chờ.
-- Tạo test data, công cụ và tự động hóa giúp item cũ đi tiếp.
-- Pair để giảm phụ thuộc một chuyên gia.
-- Cải thiện CI hoặc dữ liệu cho một item đang blocked.
-- Làm hoạt động không làm tăng WIP nếu chính sách cho phép, như học kỹ năng phục vụ nút nghẽn.
+- Pair on pending reviews and verification tests.
+- Prepare test data, tooling, or automation to move older items forward.
+- Pair to eliminate single-expert bottlenecks.
+- Fix CI flakiness or gather inputs for a blocked item.
+- Perform non-WIP work allowed by policy, such as cross-skilling around the bottleneck.
 
-Nếu một người không được phép review vì lý do bảo mật hay quyền truy cập, họ không nên tự vượt quyền; cần **phối hợp người có thẩm quyền hoặc tối ưu đầu vào**.
+If someone lacks security clearance to approve a sensitive review, they must not bypass access control; **coordinate with authorized reviewers or improve PR inputs**.
 
-### 9.3. Khi một item quá lớn
+### 9.3. When an Item Is Too Large
 
-Một PBI “Xây toàn bộ hệ thống quản lý khóa học” có thể chiếm WIP một tháng. Hãy chia thành **các lát cắt giá trị có thể đạt DoD độc lập**, chẳng hạn:
+A PBI reading "Build full course management system" can lock up WIP for a month. Slice into **value-delivering vertical slices that independently reach DoD**, such as:
 
-- Hiển thị khóa công khai.
-- Đăng ký khóa miễn phí.
-- Xem danh sách khóa của mình.
-- Mở bài đầu theo quyền.
+- Display public course catalog.
+- Enroll in a free course.
+- View my enrolled courses.
+- Open first lesson with authorization check.
 
-Không cắt thành “frontend của hệ thống”, “backend của hệ thống” và “database của hệ thống” rồi gọi từng phần là Increment người dùng sử dụng được.
+Never slice horizontally into "system frontend," "system backend," and "system database" and declare each layer a user-ready Increment.
 
-### 9.4. Khi không đủ kỹ năng để kéo ngay
+### 9.4. When Required Skills Are Unavailable Today
 
-Nếu Ready có một PBI cần migration nhưng hôm nay không có người/khả năng phê duyệt, **đừng kéo chỉ để cột Build đầy**. Làm rõ phụ thuộc, ưu tiên PBI khác đủ điều kiện hoặc lên kế hoạch phối hợp đúng quyền.
+If the top Ready PBI needs a schema migration but no authorized approver is available today, **do not pull it just to fill Build**. Clarify the dependency, pull another eligible Ready item, or schedule the authorized review first.
 
-## 10. Giới hạn WIP: đặt số thử nghiệm có căn cứ
+## 10. WIP Limits: Grounded Experimental Bounds
 
-WIP limits là **chính sách để tạo hành vi và giúp học về hệ thống**, không phải các hằng số từ một bảng chuẩn.
+WIP limits are **behavioral policies designed to aid learning about the system**, not sacred constants pulled from a textbook table.
 
-### 10.1. Vì sao không lấy ngay “mỗi người hai việc”?
+### 10.1. Why Not Start with "Two Items Per Person"?
 
-Số người không phải toàn bộ năng lực:
+Headcount does not equal flow capacity:
 
-- Một item có thể cần nhiều người cộng tác.
-- Người review hoặc kiểm thử có quyền đặc thù.
-- Công việc không đồng nhất về độ lớn và rủi ro.
-- Có sự cố, bảo trì và nghỉ phép.
-- Hệ thống có hàng chờ liên nhóm bên ngoài.
+- Single items often require multi-person collaboration.
+- Specialized reviews or verifications carry specific permissions.
+- Items vary widely in size and uncertainty.
+- Incidents, maintenance, and leave occur continuously.
+- External cross-team queues exist.
 
-Một số WIP theo số người chỉ là **giả thuyết ban đầu**; cần quan sát xem giới hạn đó có làm việc hoàn tất tốt hơn hay tạo tắc nghẽn giả.
+Per-person WIP ratios are merely **initial guesses**; observe whether a limit accelerates completion or induces artificial gridlock.
 
-### 10.2. Ba cách tìm giới hạn ban đầu
+### 10.2. Three Ways to Set Initial Limits
 
-**Cách A — Từ hiện trạng và vấn đề:** Quan sát WIP trung bình/đỉnh, Work Item Age, review queue và throughput. Đề xuất giảm dần chỗ mở việc mới để xem có tăng khả năng hoàn tất.
+**Approach A — From baseline pain points:** Measure average/peak WIP, Work Item Age, review queues, and throughput. Gradually lower open slots to test whether completion improves.
 
-**Cách B — Từ năng lực nút nghẽn:** Nếu một bước Verify thường chỉ xử lý được hai item đồng thời một cách hiệu quả, thử WIP Verify ≤2 và hỗ trợ đầu vào để tránh chất đống.
+**Approach B — From bottleneck capacity:** If Verify realistically handles two items concurrently at quality, cap Verify ≤2 and improve upstream readiness to avoid pileups.
 
-**Cách C — Từ số nhóm/thành viên với điều chỉnh thực tế:** Bắt đầu bằng mức vừa đủ để hỗ trợ cộng tác, rồi kiểm tra blocked time, flow và chất lượng; không coi tỷ lệ công thức là chuẩn.
+**Approach C — From team size adjusted to reality:** Start high enough for effective collaboration, then monitor blocked time, flow, and quality; never treat a formula ratio as universal law.
 
-### 10.3. Chính sách WIP đề xuất cho nhóm thực hành
+### 10.3. Proposed Experimental WIP Policy
 
-| Vùng | Hạn mức thử | Lý do ban đầu | Tín hiệu cần quan sát |
+| Scope | Trial Limit | Initial Rationale | Signals to Watch |
 | --- | ---: | --- | --- |
-| Build & Integrate | 3 | Khuyến khích Developers hỗ trợ nhau thay vì quá nhiều PBI | Age Build, PR nhỏ, thời gian chờ |
-| Review & CI | 2 | Hạn chế hàng chờ review và tập trung sửa CI | Queue age, CI failures |
-| Verify | 2 | Không dồn kiểm thử vào cuối | Test lead time, blocker |
-| **Tổng active** | **5** | Giảm đa nhiệm toàn dòng | Total WIP, Cycle Time, throughput |
+| Build & Integrate | 3 | Encourages Developer pairing over excessive parallel PBIs | Build Age, PR size, wait time |
+| Review & CI | 2 | Constrains review backlog and focuses attention on broken CI | Queue age, CI failures |
+| Verify | 2 | Prevents end-loaded testing bottlenecks | Test lead time, blockers |
+| **Active Total** | **5** | Cuts system-wide multitasking | Total WIP, Cycle Time, throughput |
 
-Đây là **giới hạn thử nghiệm**, không phải kết luận tối ưu. Nhóm cần đặt thời điểm xem lại và nguyên tắc xử lý ngoại lệ.
+These are **trial bounds**, not proven optima. Schedule review checkpoints and define exception rules upfront.
 
-### 10.4. Khi cột và tổng hạn mức mâu thuẫn
+### 10.4. When Column Limits and Total Limit Conflict
 
-Ví dụ:
+Example:
 
 - Build 2/3.
 - Review 2/2.
 - Verify 1/2.
-- Tổng WIP 5/5.
+- Total WIP 5/5.
 
-Mặc dù Build và Verify chưa đầy, **không kéo item mới** vì tổng đầy. Chỉ di chuyển item hiện có theo chính sách pull, hỗ trợ hoàn tất hoặc xử lý ngoại lệ được thống nhất.
+Although Build and Verify have open column slots, **pull nothing new** because the total cap is reached. Advance existing items per pull rules, swarm to finish work, or follow documented exception criteria.
 
-### 10.5. WIP limit không là mục tiêu luôn phải lấp đầy
+### 10.5. A WIP Limit Is Not a Quota to Keep Full
 
-Giới hạn 5 nghĩa là **không vượt 5 trong điều kiện bình thường**, không phải phải có đúng 5 item mọi lúc. Khi cả nhóm sắp hoàn tất ba PBI hoặc đang có rủi ro bảo mật, WIP 2–3 có thể hợp lý hơn.
+A cap of 5 means **do not exceed 5 under normal operations**, not "maintain 5 cards at all costs." When finishing three key PBIs or mitigating a security incident, running at WIP 2–3 is completely healthy.
 
-**Mục tiêu là làm việc chảy tới kết quả**, không tối đa hóa số thẻ trong giới hạn.
+**The goal is flowing work to done outcomes**, not maximizing card slots.
 
-## 11. Chính sách Blocked: việc bị chặn vẫn là việc đã bắt đầu
+## 11. Blocked Policy: Blocked Work Is Still Started Work
 
-Một sai lầm phổ biến là khi không thể tiếp tục một PBI, nhóm chuyển nó về Ready hoặc một cột “Blocked ngoài WIP” để mở ngay PBI khác. Cách này **làm WIP ảo nhỏ hơn thực tế**, che độ tuổi của item, khiến nhiều việc tồn dở và tăng chi phí chuyển ngữ cảnh.
+A classic anti-pattern occurs when a blocked PBI gets pushed back to Ready or moved into an uncounted "Blocked" column so people can pull fresh work. That **artificially deflates reported WIP**, hides item aging, increases unfinished inventory, and multiplies context switching.
 
-### 11.1. Quy tắc mặc định trong bài thực hành
+### 11.1. Default Rules for This Practice
 
-- Một PBI đã vượt điểm START **tiếp tục tính WIP** cho tới Done, kể cả khi blocked.
-- **Work Item Age tiếp tục tăng** trong thời gian bị chặn.
-- Thẻ vẫn ở trạng thái nơi nó bị chặn, có nhãn rõ ràng, lý do và thời điểm bắt đầu blocked.
-- Có **người phụ trách gỡ phụ thuộc** và **điểm kiểm tra lại**, thay vì chỉ dán nhãn đỏ.
-- Khi blocker biến mất, nhóm tiếp tục kéo PBI theo chính sách và ưu tiên giá trị/rủi ro.
-- Nếu muốn hủy một item, phải có **chính sách hủy có lý do**, lưu dấu vết và tách khỏi số item Done; không gọi hủy là throughput.
+- Any PBI past START **continues counting toward WIP** until Done, even while blocked.
+- **Work Item Age keeps ticking** throughout blocked periods.
+- Keep the card in the column where it stalled, labeled clearly with reason and blocked timestamp.
+- Assign an **unblocking owner** and a **next check-in**, rather than slapping on a red sticker and forgetting it.
+- Once unblocked, advance the item per policy and risk/value priority.
+- To discard an item, use an **explicit cancellation policy** with audit trail and exclude canceled work from Done throughput.
 
-### 11.2. Mẫu thẻ bị chặn
+### 11.2. Sample Blocked Card
 
 ~~~text
 ID: K-02
-Tên: Danh sách khóa đã đăng ký
+Title: Enrolled courses list
 Workflow: Review & CI
-Started: Ngày làm việc D1
-Work Item Age hôm nay: 9 ngày làm việc
-Blocked từ: D6
-Nguyên nhân: API enrollment đổi ý nghĩa trạng thái "ACTIVE"
-Ảnh hưởng: Kiểm thử quyền học và xác nhận UI chưa đáng tin
-Ai có thể gỡ: Đại diện API + Developers của dòng đăng ký
-Hành động tiếp: Thống nhất response contract và bổ sung contract test
-Điểm kiểm tra lại: Daily Kanban tiếp theo
-Lựa chọn tạm: Dùng dữ liệu giả để kiểm chứng phần không phụ thuộc,
-               không gọi PBI Done nếu DoD yêu cầu API thật.
+Started: Working day D1
+Work Item Age today: 9 working days
+Blocked since: D6
+Reason: Enrollment API changed meaning of "ACTIVE" status
+Impact: Permission checks and UI verification unreliable
+Who can unblock: API representative + Enrollment team Developers
+Next action: Align response contract and add contract test
+Next check-in: Next Daily Kanban
+Interim option: Test non-dependent parts with synthetic data;
+                never mark PBI Done if DoD requires real API verification.
 ~~~
 
-Không nên tự đưa địa chỉ cá nhân, thông tin nhạy cảm hoặc dữ liệu người học thật vào thẻ nếu quyền truy cập bảng không phù hợp.
+Avoid putting personal addresses, sensitive PII, or real learner records onto cards whose board permissions are broad.
 
-### 11.3. Khi WIP tổng 5/5 và một item blocked
+### 11.3. When Total WIP Hits 5/5 and One Item Is Blocked
 
-Ví dụ:
+Example:
 
-| Item | Trạng thái | Age | Blocked? |
+| Item | State | Age | Blocked? |
 | --- | --- | ---: | --- |
-| K-01 | Build | 5 ngày | Không |
-| K-02 | Review & CI | 9 ngày | **Có** |
-| K-03 | Verify | 8 ngày | Không |
-| K-04 | Build | 2 ngày | Không |
-| K-05 | Review & CI | 4 ngày | Không |
+| K-01 | Build | 5d | No |
+| K-02 | Review & CI | 9d | **Yes** |
+| K-03 | Verify | 8d | No |
+| K-04 | Build | 2d | No |
+| K-05 | Review & CI | 4d | No |
 
-Tổng WIP vẫn bằng **5**, không phải 4. Bước ưu tiên có thể là:
+Total WIP remains **5**, not 4. Logical next priorities:
 
-1. Kiểm tra liệu K-03 có thể đạt DoD hôm nay.
-2. Gỡ blocker K-02 với người có quyền về API.
-3. Hỗ trợ review/CI K-05 để chuyển tiếp khi Verify có chỗ.
-4. **Không** tự kéo K-06 từ Ready vào Build chỉ để “tránh nhàn rỗi”.
+1. Check whether K-03 can reach DoD today.
+2. Unblock K-02 with the authorized API contact.
+3. Assist review/CI on K-05 so it can advance once Verify opens.
+4. **Do not** pull K-06 from Ready into Build just to "avoid idleness."
 
-Nếu blocker kéo dài bất thường, nhóm có thể cân nhắc thay đổi chính sách hoặc đưa item trở lại lựa chọn **với trạng thái hủy/tạm dừng được ghi minh bạch**; phải hiểu hệ quả trên đo lường và cam kết. Không dùng thao tác đó làm cách né WIP hàng ngày.
+If a blocker stalls extraordinarily long, the team may review policy or transparently return/pause the item under recorded rules, understanding its impact on flow metrics and commitments. Never use pausing as a daily trick to bypass WIP limits.
 
-### 11.4. Khi blocker thuộc ngoài nhóm
+### 11.4. When Blockers Sit Outside the Team
 
-Một API đối tác chưa cấp sandbox có thể không do Developers tự sửa được. Hãy làm rõ:
+A partner API lacking a sandbox environment cannot be fixed unilaterally by Developers. Clarify:
 
-- Người có quyền quyết định và kênh escalation.
-- Điều kiện cụ thể để phụ thuộc được coi đã hoàn tất.
-- Công việc giảm rủi ro nào vẫn làm được trong quyền.
-- Mốc hợp đồng/Sprint Goal nào có thể bị ảnh hưởng.
-- Khi nào cần Product Owner hoặc chủ thể hợp đồng quyết định phương án khác.
+- Decision authority and escalation path.
+- Concrete exit criteria proving the dependency is resolved.
+- Authorized risk-reduction work achievable in the meantime.
+- Contractual or Sprint Goal milestones exposed to delay.
+- Thresholds when the Product Owner or contract owner must pivot.
 
-**Không đổ lỗi cá nhân chỉ từ tuổi công việc lớn.** Work Item Age là tín hiệu về hệ thống, không là bảng xếp hạng người làm.
+**Never blame individuals solely from high Work Item Age.** Aging signals system behavior, not an individual scorecard.
 
-## 12. Chính sách Expedite: xử lý khẩn nhưng không biến mọi việc thành khẩn
+## 12. Expedite Policy: Handling True Emergencies Without Calling Everything Urgent
 
-Một người dùng không thể truy cập khóa, hoặc hệ thống đang để lộ dữ liệu tài khoản khác, có thể cần ứng cứu ngay. Kanban phải có cách phản ứng với nhu cầu khẩn mà vẫn giữ **minh bạch tác động tới những việc khác**.
+A learner locked out of courses or an active cross-account data leak requires immediate response. Kanban must accommodate genuine urgency while keeping **impacts on regular work transparent**.
 
-### 12.1. Phân biệt mức khẩn với độ quan trọng
+### 12.1. Distinguish Urgency from Importance
 
-**Quan trọng**: chức năng giúp nhiều người học bắt đầu khóa và có giá trị lớn.
+**Important:** a high-value capability helping many learners start courses smoothly.
 
-**Khẩn cấp**: nếu không xử lý ngay, thiệt hại hiện tại hoặc gần kề sẽ tăng đáng kể, chẳng hạn lỗ hổng đang bị khai thác hoặc sự cố production nghiêm trọng.
+**Urgent:** delaying action causes active or imminent harm to escalate sharply — e.g., an actively exploited vulnerability or severe production outage.
 
-Một tính năng gợi ý khóa có giá trị lớn nhưng chưa có ngày bắt buộc không tự là expedite.
+A valuable recommendation feature without a hard date does not automatically qualify for expedite.
 
-### 12.2. Chính sách expedite gợi ý
+### 12.2. Recommended Expedite Policy
 
-1. Chỉ những incident/rủi ro được phân loại theo **mức độ và quyền đã thống nhất** mới dùng đường expedite.
-2. Đường expedite có **tối đa một item**, trừ khi quy trình ứng cứu khẩn thực tế đòi cách khác và được ghi rõ.
-3. Quyết định ai có quyền kích hoạt, cách thông báo và đường huy động hỗ trợ phải được nêu trước.
-4. Khi expedite bắt đầu, **nêu item nào bị gián đoạn** và điều chỉnh dự báo.
-5. Expedite vẫn phải đáp ứng tiêu chuẩn chất lượng/an toàn áp dụng; nếu là incident, dùng quy trình ứng cứu phù hợp.
-6. Sau khi kết thúc, xem nguyên nhân, chi phí gián đoạn và cách phòng ngừa.
+1. Only incidents or risks classified under **pre-agreed severity and authority rules** enter the expedite lane.
+2. Allow **at most one expedite item at a time**, unless formal crisis response explicitly dictates otherwise and documents it.
+3. Define upfront who can invoke expedite, notification paths, and how support is mobilized.
+4. Once invoked, **explicitly record which items are paused/interrupted** and adjust forecasts.
+5. Expedite items must still pass applicable safety/quality checks; live incidents follow incident response protocols.
+6. Afterward, inspect root cause, interruption cost, and preventive improvements.
 
-### 12.3. Expedite có tính WIP không?
+### 12.3. Does Expedite Count Toward WIP?
 
-**Có, về bản chất đó là công việc đã bắt đầu.** Trong mô hình bài học có thể quy định:
+**Yes — by definition it is started active work.** In this practice model, you might define:
 
-- WIP bình thường tối đa 5.
-- Có một **slot expedite ngoại lệ tối đa 1**, được kích hoạt theo quyền.
-- Khi dùng slot này, **tổng WIP thực có thể lên 6**, phải thể hiện rõ 5 normal + 1 expedite.
-- Không cho phép hai expedite chỉ bằng cách đổi màu thẻ.
-- Sau sự cố, trở về giới hạn bình thường và xem lại công việc bị gián đoạn.
+- Normal WIP limit: 5.
+- One explicit **overflow expedite slot (max 1)**, activated only under authority.
+- When invoked, **actual total WIP may reach 6**, reported transparently as 5 normal + 1 expedite.
+- Never allow two expedites merely by recoloring another card.
+- Post-incident, return to normal limits and recover interrupted work.
 
-Đây là **chính sách ví dụ**, không phải chuẩn Kanban. Một số nhóm có thể chọn expedite phải chiếm một slot từ WIP hiện hữu để tránh tăng WIP; điều quan trọng là nói rõ cách tính và phản ứng, không có “công việc vô hình”.
+This is an **illustrative policy**, not rigid Kanban dogma. Some teams require an expedite to displace an active normal slot; either choice works provided accounting and behavior stay explicit with zero "invisible work."
 
-### 12.4. Trường hợp không cần expedite
+### 12.4. When Expedite Is Not Warranted
 
-Người quản lý nhắn “ưu tiên gấp vì tôi cần demo” nhưng không có hậu quả khẩn theo chính sách. Nhóm nên thảo luận với người chịu trách nhiệm về giá trị, đổi thứ tự Ready hoặc cân nhắc trade-off trong quyền; **không tự phá WIP limit**.
+A manager writes: "Make this urgent, I need a demo tomorrow," absent real emergency impact under policy. Discuss value with the product owner, adjust Ready ordering, or agree on authorized trade-offs; **never casually break WIP limits**.
 
-### 12.5. Khi sự cố ảnh hưởng người dùng thật
+### 12.5. When Incidents Affect Real Users
 
-Phải theo **incident response** và quyền production/security áp dụng: cô lập tác động, bảo vệ dữ liệu, đánh giá rollback, ghi nhận và phục hồi. Không bắt đợi Daily Kanban hoặc Sprint Review rồi mới ứng cứu. Kanban là công cụ minh bạch dòng công việc, không thay trách nhiệm an toàn.
+Follow **incident response** and production/security permissions immediately: contain blast radius, safeguard data, evaluate rollback, log evidence, and recover. Never wait for Daily Kanban or Sprint Review to respond. Kanban creates flow visibility; it does not override operational safety duties.
 
-## 13. Chính sách Class of Service giúp chọn thứ tự có lý do
+## 13. Class of Service Policies for Rational Ordering
 
-Một hệ thống Kanban có thể sử dụng **class of service** để nêu kỳ vọng và cách xử lý các loại yêu cầu. Đây là công cụ thiết kế chính sách, không phải bắt buộc mọi đội phải có đúng bốn loại.
+A Kanban system can apply **classes of service** to articulate expectations and handling policies for different demand profiles. This is a policy tool, not a rigid quota requiring four categories everywhere.
 
-### 13.1. Bốn loại tham khảo
+### 13.1. Four Reference Classes
 
-| Loại | Mục đích | Ví dụ | Chính sách |
+| Class | Purpose | Example | Policy |
 | --- | --- | --- | --- |
-| **Standard** | Hầu hết PBI có giá trị theo thứ tự ưu tiên | Cải thiện tìm khóa, mở bài | Kéo khi có slot; dùng SLE phù hợp |
-| **Fixed Date** | Một phần công việc có ngày cần kết quả vì sự kiện/điều kiện thực | Chức năng phục vụ ngày khai giảng | Xem rủi ro thời hạn, giảm phụ thuộc sớm; không bảo đảm chỉ nhờ nhãn |
-| **Expedite** | Vấn đề thực sự khẩn theo mức độ thiệt hại | Lỗi phân quyền production nghiêm trọng | Theo chính sách mục 12; đánh dấu tác động tới dòng thường |
-| **Intangible / Improvement** | Công việc giảm rủi ro lâu dài nhưng có thể bị hoãn mãi | Nâng test CI flaky, refactoring có căn cứ | Dành capacity có chủ đích, đo tác động |
+| **Standard** | Most value-delivering PBIs in priority order | Course search improvement, lesson open | Pull when slot opens; apply standard SLE |
+| **Fixed Date** | Work tied to a concrete date or external milestone | Features needed for cohort launch day | Inspect deadline risk, resolve dependencies early; label alone guarantees nothing |
+| **Expedite** | Genuine emergencies based on escalating harm | Severe production authorization leak | Follow Section 12 rules; log impact on regular flow |
+| **Intangible / Improvement** | Risk-reducing work easily postponed forever | Stabilizing flaky CI tests, targeted refactoring | Deliberately allocate capacity and measure outcomes |
 
-### 13.2. Không có một SLE cho mọi loại
+### 13.2. One SLE Cannot Fit Radically Different Work
 
-Incident nghiêm trọng có cơ chế phản hồi khác PBI cải thiện UX. Nếu trộn mọi loại trong một phân bố Cycle Time, P85 chung có thể gây hiểu nhầm. Cân nhắc phân loại theo **workflow, loại việc và mức độ dịch vụ đủ tương đồng**.
+A critical outage follows a very different response pattern than a standard UX enhancement. Mixing them into one Cycle Time distribution produces a misleading global P85. Separate metrics by **workflow, work type, and sufficiently comparable service expectations**.
 
-### 13.3. Fixed Date không đồng nghĩa “đợi sát hạn rồi tăng tốc”
+### 13.3. Fixed Date Does Not Mean "Wait Until the Last Week and Sprint Hard"
 
-Nếu tính năng phải sẵn cho khai giảng, hãy:
+When delivery must be ready for launch day:
 
-1. Xác định điều kiện Done/release thật.
-2. Tìm phụ thuộc và lead time của chúng.
-3. Theo dõi Work Item Age, forecast và các dấu hiệu sớm.
-4. Hoàn tất lát cắt chất lượng trước mốc nếu có thể.
-5. Escalate sớm nếu điều kiện cứng có nguy cơ.
+1. Clarify exact Done and release criteria.
+2. Map external dependencies and their lead times.
+3. Monitor Work Item Age, probabilistic forecasts, and early risk signals.
+4. Finish a usable quality slice ahead of the date where feasible.
+5. Escalate early if hard dates face jeopardy.
 
-Một nhãn Fixed Date **không tự tạo capacity hoặc quyền đổi hợp đồng**.
+A Fixed Date sticker **creates neither extra capacity nor permission to alter contracts**.
 
-## 14. Thiết kế chính sách Replenishment: khi nào và chọn gì để kéo
+## 14. Designing Replenishment Policy: When and What to Pull
 
-**Replenishment** là hoạt động quyết định công việc nào nên đủ điều kiện và được chọn để kéo vào dòng trong phạm vi năng lực. Nếu nhóm chỉ xử lý “ticket nào được nhắn to nhất”, WIP và giá trị dài hạn rất khó kiểm soát.
+**Replenishment** determines which clarified items become eligible and get selected into the system within capacity. Without it, whoever shouts loudest drives WIP and crowds out long-term value.
 
-### 14.1. Các câu hỏi ở điểm bổ sung công việc
+### 14.1. Questions at Replenishment
 
-- Product Goal và nhu cầu người dùng hiện tại ưu tiên điều gì?
-- Có PBI nào đã rõ, đủ nhỏ và phù hợp để làm tiếp?
-- WIP tổng và các giới hạn cột có chỗ không?
-- Loại công việc có SLE/chính sách riêng?
-- Có một dependency nào nếu bắt đầu sớm sẽ chặn cả hệ thống?
-- Có nên chia item trước khi kéo thay vì mở một epic lớn?
-- Có công việc cải thiện quality/CI cần ưu tiên để tránh tắc trong tương lai?
+- What do the Product Goal and current user needs prioritize?
+- Which PBIs are clear, small enough, and eligible next?
+- Do both total WIP and column caps leave room?
+- Does the work class carry special SLE or policies?
+- Would pulling a dependency prematurely block downstream flow?
+- Should a large item be sliced before pulling rather than committing an epic?
+- Should CI/quality improvements be prioritized to prevent upcoming bottlenecks?
 
-### 14.2. Mẫu quyết định Ready
+### 14.2. Sample Replenishment Decision
 
 ~~~text
-Replenishment ngày D:
+Replenishment on Day D:
   Total WIP: 4/5
   Build: 1/3, Review: 2/2, Verify: 1/2
 
-Ready theo ưu tiên:
-  K-06 Cải thiện tìm khóa
-  K-07 Báo cáo tiến độ
-  K-08 Thông báo lỗi rõ hơn
+Ready by priority:
+  K-06 Improve course search
+  K-07 Progress report
+  K-08 Clearer error notices
 
-Quyết định:
-  Không kéo K-07 nếu đang thiếu dữ liệu test báo cáo.
-  Hỗ trợ Review trước vì đang đầy và có item Age cao.
-  Nếu K-03 đạt Done trong hôm nay, xem lại kéo K-06.
-  Người quyết định giá trị và Developers phối hợp cập nhật backlog.
+Decision:
+  Hold K-07 since report test data is missing.
+  Assist Review first because it is full and holds an aging item.
+  If K-03 finishes Done today, reconsider pulling K-06.
+  Value owner and Developers align backlog updates.
 ~~~
 
-**Có slot WIP là điều kiện cần, không tự luôn là điều kiện đủ.** Nếu nút nghẽn đang ở Review, việc kéo thêm vào Build có thể tăng áp lực.
+**Having an open WIP slot is necessary, not automatically sufficient.** If Review is choked, starting fresh work in Build simply worsens congestion.
 
-### 14.3. Nhịp replenishment không nhất thiết theo Sprint
+### 14.3. Replenishment Cadence Does Not Have to Mirror Sprints
 
-Nhóm có thể xem công việc Ready hàng tuần, theo số slot được giải phóng hoặc khi có thay đổi lớn. **Không có lịch chuẩn bắt buộc**. Với nhóm đang dùng Scrum, Product Owner quản lý hiệu quả Product Backlog; Developers vẫn có trách nhiệm tự quản công việc để đạt Sprint Goal.
+Teams can replenish weekly, on-demand as slots open, or when major priorities shift. **No fixed schedule is mandatory.** For Scrum teams, the Product Owner manages the Product Backlog effectively while Developers self-manage work toward the Sprint Goal.
 
-## 15. Daily Kanban: đứng trước bảng để quản lý luồng, không báo cáo từng người
+## 15. Daily Kanban: Managing Flow Around the Board, Not Status Roll Call
 
-Một buổi nhìn dòng công việc có thể ngắn, nhưng phải đưa ra **hành động giúp item tới Done**.
+Daily flow synchronization can be brief, yet must produce **decisions that advance items toward Done**.
 
-### 15.1. Câu hỏi nên dùng
+### 15.1. Useful Prompts
 
-1. Có item nào có thể đạt DoD hôm nay?
-2. Cột downstream nào đang đầy, item nào cần giúp?
-3. Item nào có Work Item Age lớn nhất và tại sao?
-4. Có blocker mới hoặc cũ cần escalation?
-5. Có expedite thật đang ảnh hưởng dịch vụ?
-6. Có điều gì cho thấy WIP limit hiện tại bị vi phạm hoặc policy chưa rõ?
-7. Có slot để pull chưa, hay nên cùng hoàn tất trước?
+1. Which items can reach DoD today?
+2. Which downstream columns are full, and which items need help?
+3. Which active items have the highest Work Item Age, and why?
+4. Are there new or lingering blockers needing escalation?
+5. Is an active expedite impacting normal work?
+6. Did anything violate WIP limits or reveal an unclear policy?
+7. Is there safe capacity to pull new work, or should we swarm to finish first?
 
-### 15.2. Đọc bảng từ phải sang trái
+### 15.2. Walk the Board Right to Left
 
 ~~~text
 Done <- Verify <- Review & CI <- Build & Integrate <- Ready
 
-Ưu tiên nhìn khả năng hoàn tất ở bước phải,
-sau đó mới quyết định có đủ năng lực kéo thêm từ trái.
+Inspect completion opportunities on the right first,
+before deciding whether capacity allows pulling from the left.
 ~~~
 
-Không bắt buộc đứng vật lý trước bảng. Với nhóm phân tán, một bảng chung được cập nhật đáng tin và trao đổi đồng bộ/bất đồng bộ phù hợp là đủ.
+Physical proximity to a whiteboard is unnecessary. Distributed teams need only a shared, accurate digital board paired with timely sync/async communication.
 
-### 15.3. Một đoạn hội thoại minh họa
+### 15.3. Illustrative Dialogue
 
-> **Người hỗ trợ:** “K-03 đang Verify 8 ngày. Có gì cản Done?”
+> **Facilitator:** "K-03 has sat in Verify for 8 days. What's blocking Done?"
 >
-> **Developer:** “Test concurrent đã sửa, nhưng trường hợp retry sau timeout còn lỗi dữ liệu.”
+> **Developer:** "Concurrency tests pass, yet timeout retries still leave inconsistent DB state."
 >
-> **Người hỗ trợ:** “Ai có thể cùng xem giao dịch và test? Trong khi đó Review 2/2; ta không kéo PBI mới.”
+> **Facilitator:** "Who can pair on transactions and test verification? Meanwhile Review is 2/2; hold off on pulling new PBIs."
 >
-> **Developer khác:** “Tôi có thể pair kiểm tra ràng buộc DB. K-05 ở Review chỉ còn CI flaky, tôi sẽ phối hợp xử lý sau.”
+> **Second Developer:** "I can pair on the DB constraints. K-05 in Review only has a flaky CI check left; I'll follow up right after."
 >
-> **Người phụ trách sản phẩm:** “K-06 vẫn ở Ready; tôi chấp nhận chưa bắt đầu để tập trung hoàn tất đăng ký đáng tin.”
+> **Product lead:** "K-06 stays in Ready; I agree to wait so we lock down reliable enrollment first."
 
-Buổi trao đổi giúp **đi tới quyết định và hỗ trợ**, không chấm điểm ai bận bao nhiêu.
+The conversation yields **action and swarming**, not scorekeeping over who looks busiest.
 
-### 15.4. Daily Scrum và Daily Kanban khi áp dụng đồng thời
+### 15.4. Running Daily Scrum and Daily Kanban Together
 
-Nếu nhóm là Scrum Team, **Daily Scrum là sự kiện Scrum** để Developers kiểm tra tiến bộ tới Sprint Goal và điều chỉnh Sprint Backlog. Họ có thể **dùng bảng Kanban và câu hỏi về flow ngay trong Daily Scrum**, tránh thêm hai cuộc họp trùng mục đích.
+For Scrum teams, **Daily Scrum is the required event** where Developers inspect progress toward the Sprint Goal and adapt the Sprint Backlog. Developers can **weave the Kanban board and flow questions straight into Daily Scrum**, avoiding redundant daily meetings.
 
-Không nên biến Daily Scrum thành một cuộc kiểm tra tuân thủ do người quản lý ra lệnh; Developers tự quản cách thực hiện.
+Never turn Daily Scrum into a compliance inspection led by management; Developers self-manage how they run it.
 
-## 16. Thiết kế feedback loops trên nhiều mức
+## 16. Multi-Level Feedback Loops
 
-Hệ thống Kanban chỉ hữu ích lâu dài nếu có **vòng phản hồi giúp điều chỉnh chính sách khi dữ liệu hoặc nhu cầu thay đổi**.
+A Kanban system remains effective long-term only when **feedback loops tune policies as data and needs shift**.
 
-### 16.1. Bộ nhịp tham khảo
+### 16.1. Reference Cadence Overview
 
-| Vòng phản hồi | Câu hỏi | Tần suất có thể dùng | Đầu ra |
+| Feedback Loop | Core Question | Potential Frequency | Output |
 | --- | --- | --- | --- |
-| **Quan sát dòng hằng ngày** | Item nào có thể Done; bị chặn ở đâu? | Hằng ngày hoặc thường xuyên theo nhu cầu | Hỗ trợ, gỡ blocker, kéo đúng policy |
-| **Replenishment** | Kéo PBI nào tiếp để phục vụ giá trị? | Khi WIP còn slot hoặc định kỳ | Ready được làm rõ, ưu tiên minh bạch |
-| **Service delivery review** | Dịch vụ có ổn định và đáp ứng kỳ vọng? | Vài tuần hoặc theo dữ liệu | Xem Cycle Time, throughput, age, SLE, chất lượng |
-| **Risk/operations review** | Phụ thuộc, incident và rủi ro nguồn lực nào cần xử lý? | Theo mức rủi ro | Quyết định/escalation phù hợp |
-| **Strategy/product review** | Giá trị và hướng sản phẩm có còn đúng? | Theo nhịp sản phẩm | Điều chỉnh nhu cầu, class of service, capacity |
-| **Operations/retrospective** | Chính sách nào đang tạo nghẽn hoặc giúp cải tiến? | Theo chu kỳ hợp lý | Thử một thay đổi và đánh giá |
+| **Daily flow inspection** | What can finish today; where is work stuck? | Daily or as needed | Swarming, unblocking, disciplined pulling |
+| **Replenishment** | Which PBIs next maximize value? | When slots open or periodically | Clarified Ready items, transparent priority |
+| **Service delivery review** | Is delivery stable and meeting expectations? | Every few weeks or data-driven | Inspect Cycle Time, throughput, age, SLE, quality |
+| **Risk / operations review** | Which dependencies, incidents, or capacity risks loom? | Risk-driven | Decisions and escalations |
+| **Strategy / product review** | Are product direction and value priorities still sound? | Product cadence | Demand alignment, classes of service, capacity allocation |
+| **Operations / retrospective** | Which policies cause drag or help improvement? | Reasonable cycle | Trial one policy change and verify |
 
-Các tên nhịp là **lựa chọn thiết kế**. Không cần mỗi loại một cuộc họp cố định nếu đội nhỏ; nhiều câu hỏi có thể gộp thành một hoạt động khi đúng người và đủ thời gian.
+These loop names are **design choices**. Small teams need not hold six separate meetings; related questions can merge into fewer sessions whenever the right people attend with enough time.
 
-### 16.2. Mỗi vòng phản hồi cần có quyết định
+### 16.2. Every Feedback Loop Needs Decisions
 
-Một buổi xem CFD mà kết luận “vẫn như tuần trước” không giúp cải tiến. Hãy xác định:
+Staring at a CFD and concluding "looks like last week" changes nothing. Clarify:
 
-- Quan sát là gì?
-- Có bằng chứng nào?
-- Giả thuyết nguyên nhân?
-- Thay đổi chính sách nào sẽ thử?
-- Guardrail và mốc xem lại?
-- Ai chịu trách nhiệm làm rõ hoặc gỡ phụ thuộc?
+- What did we observe?
+- What evidence supports it?
+- What is our causal hypothesis?
+- What policy tweak will we test?
+- What are our guardrails and review date?
+- Who owns resolving or escalating dependencies?
 
-### 16.3. Không dùng flow metrics làm KPI phạt cá nhân
+### 16.3. Never Weaponize Flow Metrics Against Individuals
 
-Một item già có thể do API đối tác chờ phê duyệt, dữ liệu thử chưa có hoặc scope chưa rõ. Các chỉ số giúp thảo luận **độ ổn định hệ thống**, không nên gắn bảng xếp hạng “Developer nào nhanh/chậm”.
+An aging item might stem from an external partner sandbox delay, missing test data, or unclear requirements. Flow metrics diagnose **system stability**, never individual developer rankings.
 
-## 17. Đo WIP đúng ranh giới và tính tại một thời điểm
+## 17. Measuring WIP Consistently at a Point in Time
 
-Trong workflow mẫu, **WIP tại thời điểm T** bằng số PBI có START rồi **chưa tới Done**.
+In our workflow, **WIP at time T** equals the count of PBIs that crossed START and have **not yet reached Done**.
 
-### 17.1. Tập dữ liệu chụp bảng
+### 17.1. Board Snapshot Dataset
 
-| Item | Trạng thái | Đã start? | Đã Done? | Tính WIP? |
+| Item | State | Started? | Done? | Counted in WIP? |
 | --- | --- | --- | --- | --- |
-| K-01 | Build | Có | Chưa | **Có** |
-| K-02 | Review, blocked | Có | Chưa | **Có** |
-| K-03 | Verify | Có | Chưa | **Có** |
-| K-04 | Build | Có | Chưa | **Có** |
-| K-05 | Review | Có | Chưa | **Có** |
-| K-06 | Ready | Chưa | Chưa | **Không** |
-| K-00 | Done | Có | Có | **Không** |
+| K-01 | Build | Yes | No | **Yes** |
+| K-02 | Review, blocked | Yes | No | **Yes** |
+| K-03 | Verify | Yes | No | **Yes** |
+| K-04 | Build | Yes | No | **Yes** |
+| K-05 | Review | Yes | No | **Yes** |
+| K-06 | Ready | No | No | **No** |
+| K-00 | Done | Yes | Yes | **No** |
 
-**WIP = 5**, trong đó **một item blocked**. Đừng trừ blocked khỏi WIP.
+**WIP = 5**, including **one blocked item**. Never subtract blocked items from WIP.
 
-### 17.2. Lỗi đếm thường gặp
+### 17.2. Common Counting Mistakes
 
-- Đếm subtask UI, API và DB cùng PBI mẹ thành bốn item.
-- Đếm item Ready chưa qua điểm START vào WIP, trong khi DoW nói Ready không tính.
-- Bỏ item blocked ra khỏi WIP để báo cột thấp.
-- Giữ item đã Done ở trạng thái Verify vì chờ Sprint Review, khiến Cycle Time không còn đúng ranh giới.
-- Gộp incident và PBI rất khác nhau rồi so throughput không phân loại.
+- Counting UI, API, and DB subtasks plus the parent PBI as four WIP items.
+- Counting Ready items prior to START inside WIP when DoW excludes Ready.
+- Dropping blocked items from WIP to make column numbers look smaller.
+- Holding DoD-complete items in Verify waiting for Sprint Review, distorting Cycle Time boundaries.
+- Mixing dissimilar incidents and PBIs into unsegmented throughput charts.
 
-### 17.3. WIP trung bình khác WIP chụp ảnh
+### 17.3. Average WIP Differs from Snapshot WIP
 
-WIP tại D10 là 5; đó không tự là **WIP trung bình cả tháng**. Muốn tính trung bình, phải có dữ liệu WIP theo thời điểm hoặc quy trình lấy mẫu, nêu rõ lịch làm việc/ngày nghỉ và ranh giới.
+WIP at D10 is 5; that is not automatically the **monthly average WIP**. Computing average WIP requires time-series snapshots or proper sampling across consistent working calendars and boundaries.
 
-Một snapshot đơn lẻ không chứng minh hệ thống luôn ở mức 5.
+One snapshot alone never proves a system continuously stayed at 5.
 
-## 18. Work Item Age: tín hiệu mạnh nhất cho hạng mục chưa hoàn tất
+## 18. Work Item Age: The Strongest Signal for Unfinished Work
 
-**Work Item Age** là khoảng thời gian trôi qua từ điểm START của item **chưa Done** tới thời điểm xem.
+**Work Item Age** measures elapsed time from START until now for any item that is **not yet Done**.
 
-Không nhầm với:
+Do not confuse it with:
 
-- **Cycle Time:** Tính cho item đã Done.
-- **Lead Time:** Có thể dùng ranh giới từ yêu cầu/commitment tới sử dụng; phải định nghĩa.
-- **Thời gian trong cột:** Chỉ thời gian ở trạng thái hiện tại, không thay tổng tuổi item.
-- **Tỷ lệ hoàn thành:** Tuổi 9 ngày không có nghĩa PBI đã 90% xong.
+- **Cycle Time:** Computed only for Done items.
+- **Lead Time:** Often measured from request/commitment to live availability; must be explicitly defined.
+- **Time in column:** Time spent in the current column alone, not total active age.
+- **Percent complete:** An age of 9 days does not imply a PBI is 90% finished.
 
-### 18.1. Bảng tuổi item thực hành
+### 18.1. Practical Aging Table
 
-Giả sử WIP chính có SLE tham khảo **85% item hoàn tất trong không quá 10 ngày làm việc**.
+Assume primary WIP carries a reference SLE of **85% of items completing within 10 working days**.
 
-| Item | Age | Trạng thái | So với mốc 10 ngày | Quyết định cần xem |
+| Item | Age | State | vs. 10-Day Benchmark | Question to Examine |
 | --- | ---: | --- | ---: | --- |
-| K-01 | 5 ngày | Build | 50% mốc thời gian | Có blocker nào đang hình thành? |
-| K-02 | 9 ngày | Review, blocked | 90% mốc thời gian | Gỡ blocker API và hỗ trợ review |
-| K-03 | 8 ngày | Verify | 80% mốc thời gian | Ưu tiên test còn thiếu để đạt DoD |
-| K-04 | 2 ngày | Build | 20% mốc thời gian | Tiếp tục nếu không cản item già |
-| K-05 | 4 ngày | Review | 40% mốc thời gian | Xử lý CI/flaky test |
+| K-01 | 5d | Build | 50% of threshold | Are any blockers forming? |
+| K-02 | 9d | Review, blocked | 90% of threshold | Unblock API contract and assist review |
+| K-03 | 8d | Verify | 80% of threshold | Prioritize remaining tests for DoD |
+| K-04 | 2d | Build | 20% of threshold | Continue if not delaying older items |
+| K-05 | 4d | Review | 40% of threshold | Address CI / flaky checks |
 
-Cột phần trăm là **Age/SLE threshold**, chỉ mức tiến gần mốc thời gian tham khảo; **không phải phần trăm công việc Done hoặc xác suất hoàn tất**.
+The percentage column represents **Age / SLE threshold**, showing proximity to the benchmark — **never completion progress or probability of finishing**.
 
-### 18.2. Vì sao K-02 phải được chú ý?
+### 18.2. Why Must K-02 Receive Immediate Focus?
 
-K-02 đã có Age 9 ngày và blocked ở Review. Nếu hôm nay chỉ bắt đầu thêm một item từ Ready, Age K-02 vẫn tăng và người học tiếp tục chờ. Cần hỏi:
+K-02 stands at Age 9 days and blocked in Review. Pulling a fresh item from Ready today leaves K-02 aging further while learners keep waiting. Ask:
 
-- Phụ thuộc chính xác là gì?
-- Có thể làm rõ API contract trong ngày không?
-- Ai có thể review hoặc pair?
-- Những kiểm tra còn thiếu là bắt buộc hay do test flaky?
-- Có ảnh hưởng Product Goal/mốc không?
+- What exactly is the dependency?
+- Can the API contract be aligned today?
+- Who can pair or review right away?
+- Are remaining checks genuine requirements or test flakiness?
+- Does this threaten the Product Goal or a milestone?
 
-### 18.3. Đừng tính “thời gian còn lại = SLE − Age”
+### 18.3. Never Compute "Remaining Time = SLE − Age"
 
-Nếu Age 12 ngày và SLE P85 10 ngày, không được viết “còn -2 ngày”. Khi item tồn tại tới 12 ngày, phân bố thời gian còn lại **có điều kiện trên việc chưa Done**, không suy trực tiếp từ một phân vị của Cycle Time.
+With Age 12 days and P85 SLE 10 days, writing "remaining -2 days" makes zero mathematical sense. Once an item survives to day 12 unfinished, its remaining-time distribution **is conditional on still being open**, not derived by subtracting a Cycle Time percentile.
 
-SLE không phải deadline tuyệt đối hay giới hạn thời gian vật lý; nó là **kỳ vọng dịch vụ được tạo từ dữ liệu và chính sách**.
+An SLE is neither a hard deadline nor a physical upper limit; it is a **probabilistic service expectation rooted in data and policy**.
 
 ### 18.4. Aging WIP Chart
 
-Một biểu đồ Aging WIP có thể đặt các trạng thái workflow theo trục ngang và **tuổi item chưa Done** theo trục dọc, với đường/range tham khảo từ SLE hoặc phân vị lịch sử.
+An Aging WIP chart plots workflow columns along the horizontal axis and **unfinished item age** vertically, overlaid with historical percentile or SLE reference bands.
 
-Biểu đồ giúp phát hiện item già đang nằm ở đâu; nó không tự chỉ ra nguyên nhân. Dữ liệu cần được bổ sung bằng **blocker, độ phức tạp, loại item và trao đổi với người thực hiện**.
+The chart exposes where aging items sit; it does not diagnose root causes on its own. Combine visual signals with **blocker tags, complexity context, item type, and direct team conversation**.
 
-## 19. Cycle Time: đo thời gian hoàn tất mà không che item dở
+## 19. Cycle Time: Measuring Completion Without Hiding Open Work
 
-Theo DoW mẫu, Cycle Time tính từ **lúc kéo PBI vào Build** đến **lúc đáp ứng DoD**.
+Under the sample DoW, Cycle Time runs from **pull into Build** to **satisfying DoD**.
 
-### 19.1. Tập dữ liệu 20 PBI đã Done
+### 19.1. Sample Dataset of 20 Done PBIs
 
-Giả sử các Cycle Time theo ngày làm việc, đã xếp tăng:
+Sorted Cycle Times in working days:
 
 ~~~text
 2, 3, 3, 4, 4, 5, 5, 5, 6, 6,
 6, 7, 7, 8, 8, 9, 10, 11, 13, 18
 ~~~
 
-Đây là dữ liệu giả định. Thực tế cần xác minh các item có tương đồng và quá trình đo có nhất quán không.
+This dataset is fictional. In practice, confirm item comparability and consistent timestamp hygiene.
 
-### 19.2. Phân vị nearest-rank từng bước
+### 19.2. Nearest-Rank Percentiles Step by Step
 
-Với \(n=20\) item:
+With \(n=20\) items:
 
-**Trung vị:** Giá trị thứ 10 và 11 đều là 6; median bằng **6 ngày làm việc**.
+**Median:** Ranks 10 and 11 are both 6; median equals **6 working days**.
 
-**P85 nearest-rank:**
-
-\[
-r_{85}=\lceil 0{,}85\times20\rceil=\lceil17\rceil=17
-\]
-
-Giá trị ở vị trí 17 là **10 ngày**.
-
-**P95 nearest-rank:**
+**Nearest-rank P85:**
 
 \[
-r_{95}=\lceil 0{,}95\times20\rceil=19
+r_{85}=\lceil 0.85\times20\rceil=\lceil17\rceil=17
 \]
 
-Giá trị vị trí 19 là **13 ngày**.
+The 17th value is **10 days**.
 
-| Thước đo | Giá trị minh họa | Ý nghĩa |
+**Nearest-rank P95:**
+
+\[
+r_{95}=\lceil 0.95\times20\rceil=19
+\]
+
+The 19th value is **13 days**.
+
+| Metric | Sample Value | Meaning |
 | --- | ---: | --- |
-| Median | 6 ngày | Một nửa quan sát ≤6 ngày trong mẫu |
-| P85 | 10 ngày | 17/20 item trong mẫu hoàn tất ≤10 ngày |
-| P95 | 13 ngày | 19/20 item trong mẫu hoàn tất ≤13 ngày |
-| Max | 18 ngày | Có ít nhất một item ở đuôi dài |
+| Median | 6 days | Half the sample finished in ≤6 days |
+| P85 | 10 days | 17/20 sampled items finished in ≤10 days |
+| P95 | 13 days | 19/20 sampled items finished in ≤13 days |
+| Max | 18 days | At least one long-tail item occurred |
 
-### 19.3. Không đọc P85 như lời hứa cho từng PBI
+### 19.3. Do Not Read P85 as an Individual Guarantee
 
-Trong mẫu, \(17/20=85\%\) PBI đạt ≤10 ngày. Điều đó không có nghĩa **mọi PBI mới có xác suất độc lập và chính xác 85%**, nhất là khi có thay đổi WIP, nhân sự, độ phức tạp, loại item hoặc phụ thuộc bên ngoài.
+Within the sample, \(17/20=85\%\) finished in ≤10 days. That does not mean **every future PBI holds an exact, independent 85% probability**, especially when WIP, staffing, complexity, work types, or external dependencies shift.
 
-Các phương pháp tính phân vị khác có thể cho kết quả nội suy khác; bài dùng **nearest-rank** để rõ ràng.
+Alternative interpolation formulas yield slightly different percentiles; this guide uses **nearest-rank** for clarity.
 
-### 19.4. Survivor bias của các item đã Done
+### 19.4. Survivor Bias Among Completed Items
 
-Nếu chỉ xem Cycle Time của item đã Done và quên những item WIP tuổi 16–25 ngày, bức tranh có thể lạc quan giả.
+Studying only Done items' Cycle Time while ignoring open WIP sitting at 16–25 days paints a falsely rosy picture.
 
-**Luôn xem Work Item Age cùng Cycle Time**, đặc biệt trước những mốc Product Goal hoặc sự kiện fixed date.
+**Always inspect Work Item Age alongside Cycle Time**, particularly ahead of Product Goal milestones or fixed-date events.
 
-## 20. Thiết lập Service Level Expectation (SLE) có cơ sở
+## 20. Establishing a Grounded Service Level Expectation (SLE)
 
-Trong hệ thống Kanban, **Service Level Expectation** mô tả kỳ vọng có xác suất về thời gian một item đi qua workflow đã định nghĩa.
+In Kanban, a **Service Level Expectation** states a probabilistic forecast for how long an item takes to traverse the defined workflow.
 
-### 20.1. SLE thử nghiệm từ mẫu
+### 20.1. Trial SLE from the Sample
 
-Với 20 Cycle Time minh họa, nhóm có thể viết:
+From the 20 Cycle Times above, the team can formulate:
 
-> **SLE ban đầu cho PBI tiêu chuẩn:** Khoảng 85% hạng mục được hoàn tất từ lúc bắt đầu Build tới DoD trong **không quá 10 ngày làm việc**, dựa trên 20 item gần đây theo ranh giới đã xác định.
+> **Initial Standard PBI SLE:** Roughly 85% of items complete from Build pull to DoD within **10 working days or less**, based on 20 recent comparable items under current workflow boundaries.
 
-Đây là **kỳ vọng dịch vụ**, không phải SLA hợp đồng hoặc deadline đảm bảo. Cần nêu loại item, ranh giới, đơn vị và nguồn dữ liệu.
+This is a **service expectation**, not a contractual SLA or fixed promise. State the item class, boundaries, units, and data source clearly.
 
-### 20.2. Khi chưa có dữ liệu đủ tốt
+### 20.2. When Historical Data Is Sparse
 
-Nhóm có thể đưa ra **SLE dự kiến có giả định**, ghi rõ chưa phải kỳ vọng được hiệu chuẩn bằng lịch sử; sau khi có dữ liệu phù hợp thì cập nhật.
+State a **provisional expected SLE** flagged explicitly as uncalibrated until enough consistent historical data accumulates. Never fabricate a precise P85 from three tickets or gut guesses like "two days per developer."
 
-Không nên bịa một P85 chính xác từ ba item hoặc từ cảm giác “mỗi người làm 2 ngày”.
+### 20.3. When Lowering WIP Has Not Yet Reflected in History
 
-### 20.3. Khi WIP giảm nhưng SLE lịch sử chưa phản ánh
+Cutting WIP may reshape future Cycle Time, yet **does not retroactively alter past data**. Keep the existing SLE as a temporary baseline while collecting fresh post-change observations consistently.
 
-Giảm WIP có thể thay đổi Cycle Time trong tương lai, nhưng **không tự sửa kết quả lịch sử**. Nên giữ SLE hiện tại như đường quan sát tạm, thu thêm dữ liệu rồi đánh giá một cách nhất quán.
+### 20.4. When Item Classes Differ Sharply
 
-### 20.4. Khi loại item quá khác nhau
+Critical incidents or complex migrations behave differently from routine user stories. Separate classes when operational behavior and distributions genuinely diverge — never split categories simply **to make an SLE chart look prettier**.
 
-Một incident critical hoặc yêu cầu migration phức tạp có thể cần chính sách/kỳ vọng khác user story tiêu chuẩn. Phân loại có ý nghĩa khi dữ liệu và cách vận hành khác thực, không để nhóm **chia loại chỉ để làm SLE trông đẹp**.
+### 20.5. Responding to Items Approaching or Exceeding SLE
 
-### 20.5. Phản ứng với item gần hoặc vượt SLE
+- Inspect Work Item Age and blocked status.
+- Swarm around items close to Done.
+- Diagnose systemic constraints: review capacity, environments, test data, dependencies.
+- Communicate schedule risks early to the Product Owner and stakeholders.
+- Log insights for the next service delivery review.
 
-- Nhìn Age và trạng thái blocked.
-- Tìm cách hỗ trợ những item gần Done.
-- Xác minh nguyên nhân hệ thống: review, môi trường, dữ liệu, phụ thuộc.
-- Thông báo rủi ro với Product Owner/stakeholder khi có tác động mốc.
-- Ghi lại để xem trong service delivery review.
+**Never "meet SLE" by weakening DoD, pushing tough cards back to Ready, or closing incomplete tickets.**
 
-**Không cố gắng “đạt SLE” bằng cách giảm DoD, chuyển item khó về Ready hoặc đóng ticket chưa hoàn tất.**
+## 21. Throughput and Forecasting Under Variability
 
-## 21. Throughput và dự báo với dữ liệu không đồng đều
+**Throughput** counts items reaching Done per time interval under DoW. When forecasting, remember item counts alone mask differences in size and demand type.
 
-**Throughput** là số item đạt Done trong một khoảng thời gian theo DoW. Khi dùng cho dự báo, cần nhớ số item không tự phản ánh kích thước và loại công việc.
-
-### 21.1. Dữ liệu sáu tuần minh họa
+### 21.1. Six-Week Sample Data
 
 ~~~text
-Tuần 1: 3 PBI Done
-Tuần 2: 5 PBI Done
-Tuần 3: 4 PBI Done
-Tuần 4: 2 PBI Done
-Tuần 5: 6 PBI Done
-Tuần 6: 4 PBI Done
+Week 1: 3 PBIs Done
+Week 2: 5 PBIs Done
+Week 3: 4 PBIs Done
+Week 4: 2 PBIs Done
+Week 5: 6 PBIs Done
+Week 6: 4 PBIs Done
 ~~~
 
-Throughput trung bình:
+Mean throughput:
 
 \[
-\bar T=\frac{3+5+4+2+6+4}{6}=4\ \text{PBI/tuần}
+\bar T=\frac{3+5+4+2+6+4}{6}=4\ \text{PBIs/week}
 \]
 
-Nếu còn 16 PBI tương tự, phép chia \(16/4=4\) tuần là **tham khảo thô**, không phải mốc chắc chắn. Mẫu dao động 2–6 PBI/tuần, có phụ thuộc và chất lượng phải đạt.
+With 16 comparable PBIs remaining, dividing \(16/4=4\) weeks gives a **rough reference figure**, not a firm date. Actual weekly counts fluctuated from 2 to 6 PBIs alongside dependencies and DoD gates.
 
-### 21.2. Khi nên dùng mô phỏng
+### 21.2. When to Run Simulations
 
-Với dữ liệu đủ đại diện, có thể dùng **Monte Carlo forecasting** dựa trên throughput để mô tả phân bố thời gian hoàn tất:
+Given representative historical data, **Monte Carlo forecasting** simulates completion distributions from throughput samples:
 
-1. Lấy mẫu throughput thực từ những kỳ tương đồng.
-2. Định nghĩa số item còn lại và điều kiện được coi Done.
-3. Mô phỏng nhiều chuỗi kỳ tương lai bằng những giả định rõ.
-4. Ghi kỳ đạt số item cần thiết trong từng chuỗi.
-5. Tổng hợp phân bố và nói rõ giới hạn mô hình.
+1. Sample historical throughput from comparable periods.
+2. Specify remaining item count and Done criteria.
+3. Simulate thousands of future weekly sequences under stated assumptions.
+4. Record the week when the target count is reached in each trial.
+5. Summarize percentiles while stating model limitations clearly.
 
-Không tự công bố “85% chắc chắn giao trong 4 tuần” từ trung bình đơn giản. Chỉ số phục vụ **quyết định và quản trị bất định**, không thay cam kết hợp đồng.
+Never announce "85% certain to ship in 4 weeks" from a simple arithmetic mean. Forecasts guide **decisions under uncertainty**, not rigid promises.
 
-### 21.3. Throughput tăng chưa chắc tốt hơn
+### 21.3. Higher Throughput Is Not Automatically Better
 
-Nhóm có thể tăng throughput bằng cách chia item thật nhỏ nhưng không tạo giá trị end-to-end, bỏ test hoặc chỉ chọn việc dễ. Vì vậy cần đọc cùng:
+A team can inflate throughput by splitting trivial slices devoid of end-to-end value, dropping tests, or cherry-picking easy tickets. Read throughput alongside:
 
-- **Độ hoàn tất của Increment/DoD.**
-- **Cycle Time và Work Item Age.**
-- **Lỗi và khả năng vận hành.**
-- **Outcome người học**: đăng ký thành công, mở bài, tiếp tục học.
+- **Increment completeness / DoD adherence.**
+- **Cycle Time and Work Item Age.**
+- **Defects and operational reliability.**
+- **Learner outcomes**: successful enrollment, lesson opens, resumed study.
 
-## 22. Little's Law: hỗ trợ tư duy giới hạn WIP nhưng không phải máy tính deadline
+## 22. Little's Law: Framing WIP Thinking, Not Calculating Deadlines
 
-Trong một hệ thống **ổn định theo điều kiện phù hợp** và cùng ranh giới, quan hệ Little's Law có dạng:
+In a **stable system meeting stationary conditions** under identical boundaries, Little's Law expresses the average relation:
 
 \[
 \overline{WIP}
@@ -1004,57 +1002,57 @@ Trong một hệ thống **ổn định theo điều kiện phù hợp** và cù
 \overline{Cycle\ Time}
 \]
 
-Nếu WIP trung bình bằng 8 item và throughput trung bình bằng 4 item/tuần, Cycle Time trung bình liên hệ khoảng:
+If average WIP equals 8 items and average throughput equals 4 items/week, average Cycle Time relates as roughly:
 
 \[
-\frac{8}{4}=2\ \text{tuần}
+\frac{8}{4}=2\ \text{weeks}
 \]
 
-Đây là **quan hệ trung bình**, không cho P85 hay thời gian còn lại của từng item. Nếu đầu vào/đầu ra thay đổi mạnh, hệ thống tăng tồn đọng, hoặc định nghĩa WIP/Done khác nhau, không được tùy tiện dùng phép chia để tuyên bố kết quả.
+This connects **long-run averages**; it neither yields P85 nor predicts remaining days for a single ticket. Whenever inflow/outflow diverge, queues accumulate, or WIP/Done definitions shift, simple division cannot predict outcomes reliably.
 
-### 22.1. Vì sao đặt WIP limit có thể giúp?
+### 22.1. How WIP Limits Help
 
-Giảm số item mở song song có thể giúp:
+Trimming concurrent open items typically helps:
 
-- Ít chuyển ngữ cảnh.
-- Review/test tập trung vào item đang chờ.
-- Phát hiện blocker sớm.
-- Tăng cơ hội hoàn tất trước khi bắt đầu thêm.
+- Lower context-switching overhead.
+- Focus reviews and verification on active work.
+- Expose blockers sooner.
+- Increase completion rate before opening new items.
 
-Nhưng nếu WIP limit quá thấp so với nhu cầu song song thật hoặc cản một phụ thuộc cần chạy đồng thời, throughput có thể giảm. **Phải đo và điều chỉnh**, không coi giảm WIP càng nhiều càng tốt.
+Yet setting WIP limits too low for legitimate parallel work or blocking dependencies can starve throughput. **Measure and tune**, rather than blindly shrinking WIP to 1.
 
-### 22.2. Đừng suy “WIP giảm một nửa thì throughput gấp đôi”
+### 22.2. Avoid Assuming "Halving WIP Doubles Throughput"
 
-Little's Law không khẳng định như vậy. Nó mô tả mối quan hệ giữa **ba đại lượng trung bình dưới những điều kiện nhất định**. Throughput còn chịu ảnh hưởng của năng lực, độ phức tạp, chất lượng và phụ thuộc.
+Little's Law says no such thing. It relates **three averages under stability constraints**. Throughput still depends on skill capacity, complexity, quality safeguards, and external waits.
 
-### 22.3. Guardrail khi thay giới hạn
+### 22.3. Guardrails When Tightening Limits
 
-Khi thử giảm tổng WIP 7 xuống 5, cần theo dõi:
+While testing dropping total WIP from 7 to 5, watch:
 
-- Cycle Time của những item đã Done và Age của item còn dở.
-- Throughput và các kỳ thiếu nguồn việc hợp lệ.
-- Chất lượng/defect, lỗi production và DoD.
-- Tình trạng blocker và thời gian chờ review.
-- Sức bền làm việc và việc phải làm thêm ngoài giờ.
+- Done Cycle Time alongside open Work Item Age.
+- Throughput and any intervals starved of valid Ready work.
+- Defect counts, production incidents, and DoD compliance.
+- Blocker counts and review wait times.
+- Sustainable pace and overtime burden.
 
-Không kết luận thành công chỉ từ bảng bớt thẻ.
+Never declare victory just because a board holds fewer sticky notes.
 
-## 23. Cumulative Flow Diagram (CFD): nhìn chỗ đang tích tụ công việc
+## 23. Cumulative Flow Diagram (CFD): Spotting Where Work Piles Up
 
-**Cumulative Flow Diagram** biểu diễn số lượng công việc tích lũy theo các trạng thái workflow qua thời gian. Nó có thể giúp người xem thấy:
+A **Cumulative Flow Diagram** plots cumulative item counts across workflow states over time. It helps teams see:
 
-- Khối lượng tồn ở các vùng workflow.
-- Một vùng đang dày lên và có khả năng tạo hàng chờ.
-- Sự thay đổi của dòng vào và dòng ra.
-- Dấu hiệu cần kiểm tra WIP, thời gian chờ và chính sách kéo việc.
+- Inventory accumulating in specific stages.
+- Widening bands signaling forming queues.
+- Shifts between arrival rates and departure rates.
+- Triggers to re-examine WIP limits, wait times, and pull rules.
 
-CFD **không tự chỉ rõ nguyên nhân**. Một vùng Review dày lên có thể do thiếu reviewer, CI flaky, kiểm soát dữ liệu bắt buộc hoặc loại PBI đang khó hơn.
+A CFD **never proves root cause by itself**. A widening Review band might stem from scarce reviewers, flaky CI, mandatory compliance reviews, or unusually intricate PBIs.
 
-### 23.1. Một bảng dữ liệu giả định để bàn về CFD
+### 23.1. Sample Daily Snapshots for Discussing CFDs
 
-Để tránh nhập nhằng cách vẽ, bảng sau dùng **số item tại cuối ngày**, không phải các dải số tích lũy. Nó giúp nhận ra xu hướng WIP trước khi chuyển sang vẽ CFD:
+To prevent confusion over cumulative stacking, the table below lists **end-of-day counts per column** before transforming into cumulative bands:
 
-| Ngày | Build | Review & CI | Verify | Tổng WIP | Done tích lũy |
+| Day | Build | Review & CI | Verify | Total WIP | Cumulative Done |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | D1 | 2 | 1 | 0 | 3 | 0 |
 | D2 | 2 | 2 | 1 | 5 | 0 |
@@ -1062,46 +1060,44 @@ CFD **không tự chỉ rõ nguyên nhân**. Một vùng Review dày lên có th
 | D4 | 1 | 2 | 2 | 5 | 2 |
 | D5 | 2 | 1 | 1 | 4 | 4 |
 
-Các snapshot phù hợp với thử nghiệm tổng WIP ≤5 và giới hạn cột đã định. Cần lưu ý số Done tích lũy tăng khi item đạt DoD, và số đầu vào/di chuyển phải được theo dõi để giải thích biến động.
+These snapshots fit an experiment keeping total WIP ≤5 within column limits. Notice cumulative Done grows as items pass DoD, while arrivals and transitions explain fluctuations.
 
-### 23.2. Chuyển snapshot thành vùng tích lũy
+### 23.2. Converting Snapshots to Cumulative Bands
 
-Đối với một workflow đơn giản không có nhiều vòng quay, có thể biểu diễn biên các vùng bằng **số item tích lũy tới từng trạng thái**; trục thời gian nằm ngang, trục số lượng item dọc. Ví dụ tại D5:
+For a straightforward forward-moving workflow without heavy rework loops, cumulative boundaries at D5 stack from the bottom up:
 
-- Done tích lũy: 4.
+- Cumulative Done: 4.
 - Done + Verify: \(4+1=5\).
 - Done + Verify + Review: \(4+1+1=6\).
 - Done + Verify + Review + Build: \(4+1+1+2=8\).
 
-Độ rộng theo chiều số lượng giữa các biên là số item đang ở trạng thái tương ứng. Cách chuẩn bị dữ liệu thực phải xử lý rõ item hủy, chuyển lại, cùng đơn vị đếm và lịch sử workflow.
+Vertical distance between adjacent bands equals WIP in that state. Production analytics pipelines must cleanly handle cancellations, backward moves, consistent units, and state history.
 
-### 23.3. Khi vùng Review mở rộng
+### 23.3. When the Review Band Widens
 
-Nếu trong nhiều ngày:
+If across multiple days:
 
-- Build vẫn liên tục đẩy item ra.
-- Review & CI không đủ khả năng chuyển sang Verify.
-- Tổng WIP tăng hoặc các item Review có Age cao.
+- Build continues pushing work downstream.
+- Review & CI cannot pass items into Verify fast enough.
+- Total WIP climbs or Review item Age rises.
 
-Nhóm cần hỏi **vì sao Review không thông suốt**: PR quá lớn, quá ít người review, hợp đồng API không rõ, CI đỏ hoặc môi trường test lỗi? Quyết định có thể là giảm kéo PBI mới, review theo cặp, sửa CI hoặc thay cách chia lát cắt.
+Investigate **why Review is clogged**: oversized PRs, reviewer bottleneck, unclear API contracts, red CI, or broken test environments? Remedies may include halting new pulls, pair reviews, fixing CI, or slicing smaller PRs.
 
-### 23.4. CFD và Aging WIP bổ sung nhau
+### 23.4. CFD and Aging WIP Complement Each Other
 
-CFD có thể thấy **vùng nào tích tụ**, còn Aging WIP có thể cho biết **item nào đang già**. Một vùng nhỏ vẫn có một item 25 ngày bị chặn; chỉ nhìn bề dày vùng sẽ dễ bỏ sót.
+A CFD reveals **which state is accumulating inventory**, whereas Aging WIP reveals **which individual items are aging out**. A thin band can still conceal a single 25-day blocked item that band thickness hides.
 
-Không dùng CFD như “chứng minh năng suất cá nhân” hoặc kết luận nguyên nhân chỉ từ hình dạng.
+Never cite a CFD as "proof of personal productivity" or infer cause from shape alone.
 
-## 24. Flow Efficiency: tỷ lệ thời gian làm và thời gian chờ
+## 24. Flow Efficiency: Active Work Time vs. Wait Time
 
-Một thước đo có thể giúp nhóm đặt câu hỏi về hàng chờ là **Flow Efficiency**, thường biểu diễn tỷ lệ thời gian làm việc trực tiếp trên tổng thời gian trôi qua của một item, với **quy tắc phân loại rõ**.
+Another diagnostic metric is **Flow Efficiency**, measuring the proportion of active work time out of total elapsed time under **clear classification rules**.
 
-Trong ví dụ ở mục 4:
+From Section 4's example:
 
-- Thời gian làm: 7 ngày.
-- Thời gian chờ: 7 ngày.
-- Tổng thời gian trôi qua: 14 ngày.
-
-Ta có:
+- Active work time: 7 days.
+- Wait time: 7 days.
+- Total elapsed time: 14 days.
 
 \[
 \text{Flow Efficiency}
@@ -1110,957 +1106,957 @@ Ta có:
 =50\%
 \]
 
-### 24.1. Cần định nghĩa “thời gian làm” trước
+### 24.1. Define "Active Time" Before Measuring
 
-Trong thực tế, một hoạt động có thể:
+In reality, tasks often:
 
-- Diễn ra song song với hoạt động khác.
-- Bị gián đoạn nhiều lần trong ngày.
-- Có bước review chủ động xen thời gian đợi reviewer.
-- Được thực hiện bởi nhiều người trên cùng item.
+- Run concurrently with other items.
+- Get interrupted repeatedly mid-day.
+- Alternate brief review passes with long waits for reviewers.
+- Involve multiple contributors on the same card.
 
-Nếu không có cách ghi phù hợp, một tỷ lệ 50% có thể chỉ là ước lượng. **Không bắt đội theo dõi từng phút** nếu chi phí ghi nhận lớn hơn giá trị phân tích.
+Without consistent capture rules, a 50% ratio is only a rough estimate. **Never force teams into minute-by-minute timesheets** when tracking overhead outweighs analytical value.
 
-### 24.2. Flow Efficiency không là KPI phải luôn tăng
+### 24.2. Flow Efficiency Is Not a Metric to Maximize Blindly
 
-Một bước kiểm thử an toàn bắt buộc có thể thêm thời gian nhưng giảm lỗi production. Việc “bỏ test để tăng Flow Efficiency” là đánh đổi sai. Cần xem **chất lượng và giá trị người dùng cùng thời gian chờ**.
+Mandatory security verification adds elapsed time while preventing production breaches. "Dropping tests to boost Flow Efficiency" is a destructive trade-off. Always evaluate **quality and learner value alongside wait time**.
 
-### 24.3. Hành động có thể hữu ích hơn tính tỷ lệ
+### 24.3. Concrete Action Often Beats Extra Precision
 
-Đôi khi chỉ cần biết “Review chờ 3 ngày vì một reviewer duy nhất” đã đủ để thử chính sách reviewer dự phòng hoặc giảm PR lớn. Không cần nhiều chữ số sau dấu phẩy mới ra được quyết định.
+Knowing "Review waited 3 days due to one reviewer bottleneck" is enough to pilot backup reviewers or smaller PRs. You rarely need two decimal places to take smart action.
 
-## 25. Mô phỏng vận hành bảng trong năm ngày
+## 25. Five-Day Board Operation Simulation
 
-Phần này ghép **DoW, WIP limits, pull, blocked, SLE và phản hồi** thành chuỗi quyết định.
+This walkthrough weaves **DoW, WIP limits, pull rules, blockers, SLE, and feedback** into a connected decision sequence.
 
-### 25.1. Điều kiện ban đầu
+### 25.1. Initial Conditions
 
-Chính sách:
+Active policies:
 
 - Build ≤3; Review & CI ≤2; Verify ≤2.
-- Tổng WIP từ Build tới trước Done ≤5.
-- Item blocked vẫn tính WIP.
-- Chỉ kéo Ready khi có năng lực và dưới tất cả giới hạn liên quan.
-- Một expedite ngoài hạn mức thường chỉ khi incident/rủi ro được phân loại theo quyền.
-- Item đạt DoD được chuyển Done ngay, không chờ Sprint Review.
+- Total WIP from Build through Verify ≤5.
+- Blocked items continue counting in WIP.
+- Pull from Ready only when capacity and all limits permit.
+- Single overflow expedite allowed solely for authorized high-severity incidents/risks.
+- Items meeting DoD move to Done right away without waiting for Sprint Review.
 
-Snapshot D1:
+D1 Snapshot:
 
-| Vùng | Thẻ |
+| Column | Cards |
 | --- | --- |
 | Ready | K-06, K-07, K-08 |
 | Build | K-01, K-04 |
 | Review | K-02 |
-| Verify | Chưa có |
-| Done | Chưa có |
+| Verify | None |
+| Done | None |
 
-Tổng WIP **3/5**.
+Total WIP **3/5**.
 
-### 25.2. Ngày D1 — có slot nhưng nên nhìn downstream trước
+### 25.2. Day D1 — Open Capacity, Yet Look Downstream First
 
-Trong Daily Kanban, nhóm thấy K-02 ở Review đã chờ vì contract API chưa rõ. Một người muốn kéo K-06 vào Build ngay vì tổng chỉ 3/5.
+At Daily Kanban, the team notes K-02 in Review stalled over an unclear API contract. Someone wants to pull K-06 immediately because total WIP sits at 3/5.
 
-**Quyết định tốt hơn:** Trước hết xác định ai có thể gỡ contract K-02, đồng thời cân nhắc K-01 có thể chuyển Review không. Nếu vẫn còn capacity và Ready thực sự đủ điều kiện, **có thể kéo K-06**. Hạn mức là tối đa, không cấm mọi khởi động mới, nhưng không nên phớt lờ blocker.
+**Better response:** First confirm who will resolve K-02's contract and whether K-01 is nearly ready for Review. If capacity genuinely allows and K-06 meets Ready, **pulling K-06 is permitted**. Limits define maximums, not blanket bans on starting work — just do not ignore active blockers.
 
-**Điều phải ghi:** Nếu K-06 được kéo thì WIP tăng; K-02 vẫn WIP dù blocked.
+**Required tracking:** Pulling K-06 raises WIP; K-02 remains in WIP while blocked.
 
-### 25.3. Ngày D2 — Review đầy
+### 25.3. Day D2 — Review Hits Full Capacity
 
-Giả sử tới cuối D2:
+By end of D2:
 
-- Build: K-01 và K-04.
-- Review: K-02 và K-05.
+- Build: K-01 and K-04.
+- Review: K-02 and K-05.
 - Verify: K-03.
-- Tổng WIP: 5/5.
+- Total WIP: 5/5.
 
-**Sự kiện:** K-01 được chuẩn bị review, nhưng Review đã 2/2. Nếu nhóm đẩy K-01 vào Review bằng cách tạo một “cột pending vô hạn”, chính sách bị vô hiệu.
+**Event:** K-01 is ready for review, yet Review stands at 2/2. Creating an unlimited "pending review" column to push K-01 out of Build would break the policy.
 
-**Hành động:** Hỗ trợ chuyển K-05 qua Verify khi có slot, sửa CI nếu cần; ưu tiên hoàn tất K-03 nếu Verify có khả năng Done. K-01 vẫn tính WIP ở Build, không được báo “gần xong” như Done.
+**Action:** Help move K-05 into Verify when eligible, fix failing CI if blocking, and help K-03 finish DoD in Verify. Keep K-01 counted in Build WIP without calling it "practically Done."
 
-### 25.4. Ngày D3 — PBI Verify đạt DoD
+### 25.4. Day D3 — Verify PBI Reaches DoD
 
-K-03 đạt đầy đủ DoD và chuyển sang Done. Tổng WIP từ 5 xuống 4, **throughput của D3 tăng thêm 1** theo điểm kết thúc đã định.
+K-03 meets full DoD and moves to Done. Total WIP falls from 5 to 4, and **D3 throughput rises by 1** under the defined finish boundary.
 
-Sau đó:
+Next steps:
 
-1. Verify có slot.
-2. K-05 có thể được kéo từ Review sang Verify **nếu** tiêu chí exit Review/entry Verify đạt.
-3. Review có slot nên K-01 có thể chuyển từ Build sang Review **nếu** có đủ bằng chứng.
-4. Tổng WIP vẫn 4 nếu chỉ di chuyển các item đang mở.
-5. Chỉ cân nhắc kéo thêm Ready khi các bước trên và nhu cầu hỗ trợ đã rõ.
+1. Verify now has an open slot.
+2. Pull K-05 from Review into Verify **if** Review exit and Verify entry criteria pass.
+3. Review now has an open slot, so K-01 can enter Review **if** build evidence is ready.
+4. Total WIP stays at 4 while advancing active work.
+5. Consider pulling Ready items only after confirming downstream support needs.
 
-### 25.5. Ngày D4 — blocker API vẫn chưa giải quyết
+### 25.5. Day D4 — API Blocker Remains Unresolved
 
-K-02 hiện có Work Item Age cao và vẫn chờ hợp đồng trạng thái enrollment. Mặc dù các item khác đang tiến triển, nhóm không nên:
+K-02 carries high Work Item Age while awaiting enrollment status semantics. Even as other cards progress, do not:
 
-- Đưa K-02 về Ready không có quyết định.
-- Tự gọi K-02 Done.
-- Kéo thêm nhiều PBI để bù một việc đang chờ.
+- Silently send K-02 back to Ready.
+- Prematurely mark K-02 Done.
+- Pull extra PBIs to compensate for waiting.
 
-Nên **escalate với người chịu trách nhiệm API**, làm rõ điều kiện giải tỏa blocker, xem tác động tới Product Goal và mốc, đồng thời làm phần kiểm chứng an toàn không phụ thuộc.
+Instead, **escalate to the API owner**, pin down exact unblock criteria, flag Product Goal or date impacts, and complete safe non-dependent checks.
 
-### 25.6. Ngày D5 — một sự cố production nghiêm trọng
+### 25.6. Day D5 — Severe Production Incident Strikes
 
-Người học báo có thể nhìn dữ liệu đăng ký của tài khoản khác. Theo chính sách sự cố đã thống nhất, nhóm kích hoạt **một expedite** và xử lý ngay theo quyền security/incident.
+Learners report viewing enrollment data belonging to other accounts. Under incident policy, the team activates **one expedite** immediately per security/incident authority.
 
-Nếu WIP thường đang 4, thêm expedite tạo **5 item WIP thực**; nếu WIP thường đang 5, có thể tạo 6 theo chính sách ngoại lệ (5 normal + 1 expedite). Trạng thái bảng và báo cáo phải thể hiện rõ, cùng những item đang bị gián đoạn.
+If normal WIP was 4, adding expedite brings **actual WIP to 5**; if normal WIP was 5, policy allows 6 under the explicit exception (5 normal + 1 expedite). The board and reports visibly show the expedite alongside which regular cards paused.
 
-Không được áp dụng “expedite” chỉ để né kiểm thử phân quyền. Trong sự cố, ưu tiên bảo vệ dữ liệu, giảm tác động, khôi phục và ghi nhận bằng chứng; sau đó xem lại nguyên nhân và chính sách.
+Never abuse "expedite" to bypass authorization testing. During an incident, prioritize data containment, mitigation, recovery, and evidence logging; follow up afterward with blameless root-cause and policy review.
 
-### 25.7. Đánh giá chuỗi ngày
+### 25.7. Reviewing the Five-Day Run
 
-Những câu hỏi nhóm cần trả lời sau D5:
+Questions to answer after D5:
 
-- Bao nhiêu item thật sự Done?
-- Mức WIP từng ngày có đúng cả giới hạn cột và giới hạn tổng?
-- K-02 blocked mấy ngày, ai có thể gỡ?
-- Có bao nhiêu lần người làm muốn kéo thêm chỉ vì một cột còn chỗ?
-- Expedite làm gián đoạn những PBI nào?
-- Điều gì có thể cải thiện ngay mà không cần đổi tổ chức?
-- Kết quả người học có cải thiện hay chỉ có nhiều thẻ di chuyển?
+- How many items truly met DoD?
+- Did daily WIP respect both column limits and total caps?
+- How many days was K-02 blocked, and who can resolve it?
+- How often were people tempted to pull work just because one column looked open?
+- Which regular PBIs were interrupted by the expedite?
+- What small improvement can happen right away without reorging?
+- Did learner outcomes improve, or did cards merely shift around?
 
-## 26. Tình huống mở rộng: chất lượng đăng ký không được đánh đổi để tăng throughput
+## 26. Extended Scenario: Never Trade Enrollment Integrity for Higher Throughput
 
-### 26.1. Điều kiện nghiệp vụ
+### 26.1. Business Context
 
-Nhóm có PBI K-03: **“Ngăn đăng ký đang có hiệu lực bị ghi trùng do retry và concurrency.”** Một Developer sửa endpoint và thấy unit test thông thường đều xanh.
+Consider PBI K-03: **"Prevent duplicate Active enrollments caused by retries and concurrency."** One Developer updates the endpoint and sees all standard unit tests pass.
 
-Tại Verify, kiểm thử đồng thời với DB thật trong môi trường thử phát hiện **hai bản ghi Active** cùng tài khoản và khóa khi hai request gần đồng thời.
+During Verify against a real database in staging, concurrent tests trigger **two Active records** for the same user and course under near-simultaneous requests.
 
-Nếu nhóm chỉ nhìn số item Done/tuần, họ có thể bị cám dỗ:
+Focused purely on Done counts per week, a team might feel tempted:
 
-> “Chuyển K-03 sang Done để giữ throughput; còn test concurrent sửa sau.”
+> "Move K-03 to Done so throughput stays steady; we'll patch concurrency tests next week."
 
-Đó là hành vi phá **DoD và niềm tin vào dữ liệu Kanban**.
+Doing so breaks **DoD and renders Kanban metrics untrustworthy**.
 
-### 26.2. Acceptance examples qua Gherkin
+### 26.2. Acceptance Examples in Gherkin
 
 ~~~gherkin
-Tính năng: Đăng ký khóa học miễn phí đáng tin
+Feature: Reliable free course enrollment
 
-  Tình huống: Một lần đăng ký hợp lệ
-    Cho trước người học đã đăng nhập
-    Và khóa "Java nhập môn" đang cho phép đăng ký miễn phí
-    Và người học chưa có đăng ký đang có hiệu lực
-    Khi người học gửi yêu cầu đăng ký
-    Thì hệ thống lưu đúng một đăng ký đang có hiệu lực
-    Và giao diện hiển thị trạng thái xác nhận đáng tin
+  Scenario: Single valid enrollment
+    Given a logged-in learner
+    And the course "Intro to Java" is open for free enrollment
+    And the learner has no active enrollment in the course
+    When the learner submits an enrollment request
+    Then the system persists exactly one active enrollment
+    And the UI shows a reliable confirmation state
 
-  Tình huống: Hai yêu cầu gần đồng thời
-    Cho trước người học chưa có đăng ký đang có hiệu lực của khóa
-    Khi hai yêu cầu đăng ký cùng khóa đến gần đồng thời
-    Thì hệ thống không tạo hai đăng ký đang có hiệu lực trùng nhau
-    Và phản hồi của từng yêu cầu tuân hợp đồng API đã thống nhất
+  Scenario: Two near-simultaneous requests
+    Given a learner has no active enrollment in the course
+    When two enrollment requests for the same course arrive nearly simultaneously
+    Then the system does not create two duplicate active enrollments
+    And each request response conforms to the agreed API contract
 
-  Tình huống: Timeout chưa xác định kết quả lưu
-    Cho trước client chưa biết server có hoàn tất thao tác ghi hay chưa
-    Khi người học kiểm tra trạng thái đăng ký
-    Thì giao diện không báo chắc chắn đã đăng ký thành công nếu chưa xác minh
-    Và có đường kiểm tra trạng thái hoặc thử lại phù hợp
+  Scenario: Timeout leaving persistence outcome uncertain
+    Given the client does not yet know whether the server completed the write
+    When the learner checks enrollment status
+    Then the UI does not falsely confirm enrollment success without verification
+    And provides a safe status check or retry path
 
-  Tình huống: Người học không đọc được dữ liệu tài khoản khác
-    Cho trước tài khoản A đã đăng nhập
-    Và một đăng ký thuộc tài khoản B
-    Khi A cố truy cập đăng ký của B
-    Thì hệ thống từ chối theo quy tắc phân quyền
-    Và không tiết lộ dữ liệu riêng của B
+  Scenario: Learner cannot read another account's data
+    Given account A is logged in
+    And an enrollment belongs to account B
+    When A attempts to access B's enrollment
+    Then the system denies access per authorization policy
+    And discloses no private data belonging to B
 ~~~
 
-Những kịch bản là **mô tả hành vi**, không tự trở thành test đã chạy. Cần kiểm thử ranh giới API–DB, quyền truy cập, dữ liệu và môi trường phù hợp. Khi test quan trọng thất bại, K-03 **chưa Done**, vẫn thuộc WIP và cần ưu tiên hoàn tất.
+These scenarios specify **expected behavior** — they do not execute themselves. Verify across API–DB boundaries, permissions, data integrity, and realistic staging conditions. While critical tests fail, K-03 **is not Done**, stays in WIP, and gets prioritized to finish.
 
-### 26.3. Tín hiệu Kanban cần xem
+### 26.3. Kanban Signals to Examine
 
-- K-03 đang Verify bao lâu?
-- Nó có làm Verify đầy 2/2?
-- Có cần pair với người hiểu giao dịch dữ liệu?
-- Việc sửa có tạo thay đổi hợp đồng với nhóm API khác?
-- Work Item Age có tăng gần/vượt SLE?
-- Có thể giảm pull mới để tập trung sửa chất lượng?
+- How long has K-03 sat in Verify?
+- Is it occupying Verify 2/2?
+- Should someone experienced with DB transactions pair on it?
+- Does the fix affect contracts with another API team?
+- Is Work Item Age nearing or exceeding SLE?
+- Should new pulls pause until quality fixes land?
 
-### 26.4. Không nhầm defect và công việc bổ sung
+### 26.4. Distinguish Defects from New Scope
 
-Nếu K-03 là lỗi của PBI chưa đạt DoD, không nên đóng PBI gốc rồi tạo một defect “để sau” chỉ để tăng throughput. Nếu là defect phát hiện sau release ở chức năng trước đó, nhóm có thể tạo item riêng và phân loại mức độ/rủi ro phù hợp; **không che tác động người dùng thật**.
+If K-03 fails DoD on an active PBI, never close the parent PBI and open a deferred "follow-up bug" just to inflate throughput. For genuine defects discovered post-release on earlier features, open a distinct work item classified by severity and risk — **never hide real user harm**.
 
-## 27. Kết hợp Kanban với Scrum, XP và backlog theo giá trị
+## 27. Combining Kanban with Scrum, XP, and Value-Based Backlogs
 
-Kanban không bắt buộc thay Scrum hoặc XP. Hệ thống flow có thể giúp những thực hành hiện hữu hoạt động hiệu quả hơn.
+Kanban does not replace Scrum or XP. Flow policies strengthen existing delivery practices.
 
-### 27.1. Nếu nhóm dùng Scrum
+### 27.1. When Working in Scrum
 
-| Thành phần Scrum | Kanban hỗ trợ thế nào? | Không nên làm gì? |
+| Scrum Element | How Kanban Helps | What to Avoid |
 | --- | --- | --- |
-| **Product Goal** | Giúp nhìn PBI phục vụ hướng giá trị và tốc độ tới Increment | Đổi Product Goal thành mục tiêu số ticket |
-| **Product Backlog** | Duy trì options/Ready có thứ tự theo giá trị và rủi ro | Để mọi PBI trở thành WIP ngay khi được ghi |
-| **Sprint Goal** | Tập trung giảm WIP và hoàn tất những PBI góp phần đạt Goal | Tùy tiện kéo việc không liên quan khiến Goal gặp nguy hiểm |
-| **Sprint Backlog** | Developers nhìn flow, blockers và điều chỉnh cách làm | Biến bảng thành công cụ giám sát từng người |
-| **Daily Scrum** | Dùng Age, blocked, WIP để kiểm tra tiến bộ và thích ứng | Thêm một cuộc Daily Kanban trùng mục đích không cần thiết |
-| **Increment/DoD** | Đặt Done là trạng thái chất lượng thật | Gọi Done khi chỉ code xong hoặc đợi Review mới Done |
-| **Sprint Review** | Dùng dữ liệu delivery và outcome để inspect & adapt | Trở thành cổng release mặc định |
-| **Retrospective** | Chọn thử chính sách WIP, review, test dựa trên bằng chứng | Chỉ họp kể lỗi mà không có thí nghiệm |
+| **Product Goal** | Shows PBIs serving direction and pace to Increment | Turning Product Goal into a ticket-count quota |
+| **Product Backlog** | Keeps options/Ready ordered by value and risk | Letting every backlog idea count as active WIP |
+| **Sprint Goal** | Focuses WIP reduction on finishing Goal-aligned PBIs | Pulling unrelated work that jeopardizes the Goal |
+| **Sprint Backlog** | Gives Developers visibility into flow, blockers, and adaptations | Turning the board into individual surveillance |
+| **Daily Scrum** | Uses Age, blockers, and WIP to inspect progress and adapt | Adding a redundant separate Daily Kanban meeting |
+| **Increment / DoD** | Anchors Done to authentic quality readiness | Calling code complete Done or delaying Done for Review |
+| **Sprint Review** | Brings delivery metrics and outcomes into inspect & adapt | Treating Review as a release sign-off gate |
+| **Retrospective** | Selects policy experiments on WIP, review, testing from data | Hosting gripe sessions with no testable changes |
 
-### 27.2. Nếu nhóm dùng Kanban không có Sprint
+### 27.2. When Using Continuous Kanban Without Sprints
 
-Có thể replenishment theo slot được giải phóng, review dịch vụ định kỳ và cập nhật ưu tiên khi nhu cầu mới đến. Vẫn cần **mục tiêu dịch vụ, chất lượng và cơ chế phản hồi**, không chỉ liên tục nhận ticket.
+Teams can replenish whenever capacity opens, hold periodic service delivery reviews, and reprioritize as new demand arrives. They still need **clear service goals, quality gates, and feedback loops**, rather than blindly processing tickets endlessly.
 
-### 27.3. XP giúp giảm tắc nghẽn kỹ thuật
+### 27.3. XP Relieves Technical Bottlenecks
 
-- **Continuous Integration:** Phát hiện xung đột sớm trước khi PR nằm chờ.
-- **TDD:** Kiểm chứng nghiệp vụ ở mức phù hợp.
-- **Pair programming:** Chia sẻ kiến thức và cùng gỡ item già.
-- **Refactoring:** Giữ khả năng thay đổi mà không phá hành vi đã kiểm chứng.
-- **Small releases:** Đưa Increment đủ điều kiện tới người dùng sớm.
+- **Continuous Integration:** Surfaces integration conflicts before PRs stagnate.
+- **TDD:** Validates business logic at fast, focused layers.
+- **Pair programming:** Spreads expertise and unblocks aging work.
+- **Refactoring:** Preserves adaptability without breaking verified behavior.
+- **Small releases:** Delivers eligible Increments early for real feedback.
 
-Không có kiểm thử đáng tin, WIP limit chỉ khiến lỗi tập trung ở cột Verify; phải cải tiến cả **kỹ thuật lẫn chính sách**.
+Without reliable testing, strict WIP limits just pile bugs up in Verify; **both engineering practices and flow policies** must evolve together.
 
-### 27.4. Lean giữ mục tiêu của hệ thống
+### 27.4. Lean Preserves Whole-System Outcomes
 
-Nếu một nhóm frontend giao 20 màn hình cho nhóm backend nhưng người học chưa thể đăng ký, hệ thống chưa tạo giá trị end-to-end. Lean nhắc tối ưu **toàn dòng**, giảm chờ và làm lại, không tối ưu số việc từng bộ phận báo hoàn thành.
+If frontend hands off 20 screens to backend while learners still cannot enroll, the system produces zero end-to-end value. Lean focuses on optimizing **the entire value stream**, eliminating waiting and rework instead of maximizing local busyness.
 
-## 28. Khi nhiều nhóm cùng tham gia một dòng giá trị
+## 28. When Multiple Teams Share One Value Stream
 
-Một luồng đăng ký có thể cần nhóm sản phẩm, nền tảng xác thực, dữ liệu hoặc đội vận hành. Không thể giải quyết mọi phụ thuộc bằng cách đặt WIP limit cho nhóm sản phẩm.
+An enrollment journey may involve a product team, shared auth, data services, and platform operations. Putting WIP limits on the product team alone cannot solve cross-team queues.
 
-### 28.1. Mẫu bản đồ phụ thuộc
+### 28.1. Sample Dependency Map
 
-| Nhu cầu của dòng giá trị | Bên phụ thuộc | Điều cần rõ | Cách giảm chờ |
+| Value Stream Need | Dependent Group | What Needs Clarity | Wait-Reduction Strategy |
 | --- | --- | --- | --- |
-| Đăng ký khóa | Xác thực dùng chung | Hợp đồng API, quyền và dữ liệu test | Contract tests, sandbox tự phục vụ nếu được phép |
-| Xác nhận trạng thái | Enrollment service | Semantics của Active/Cancelled/Retry | Ví dụ hành vi chung, schema/versioning phù hợp |
-| Mở bài đầu | Nội dung và quyền học | Quy tắc tài khoản và quyền | Integration tests, owner quyết định |
-| Release | Platform/Operations | Pipeline, gate, rollback | Đưa yêu cầu sớm, self-service trong quyền |
-| Migration | DBA/Security | Dữ liệu, phê duyệt, phục hồi | Test rehearsal, tài liệu và lịch rõ |
+| Course enrollment | Shared Auth | API contracts, permissions, test fixtures | Contract tests, authorized self-serve sandbox |
+| Status confirmation | Enrollment Service | Semantics of Active / Cancelled / Retry | Shared behavior examples, clear versioning |
+| Open first lesson | Content & Permissions | Account rules and access rights | Integration tests, explicit decision owners |
+| Release | Platform / Operations | Pipelines, gates, rollback plans | Early requests, self-service within permissions |
+| Migration | DBA / Security | Data safety, approvals, recovery | Rehearsal runs, clear runbooks and schedules |
 
-### 28.2. Blocker ngoài nhóm vẫn là blocker thật
+### 28.2. External Blockers Are Still Real Blockers
 
-Nếu một PBI đã start và phải đợi môi trường bên ngoài, nó vẫn WIP trong workflow đang đo. Tổ chức có thể đo **thời gian chờ theo nguyên nhân** để cải tiến việc phối hợp; đừng “ném ticket sang nhóm khác” rồi cho biến mất khỏi dashboard.
+If a started PBI stalls awaiting an external environment, it remains active WIP in the measured workflow. Organizations can track **wait time by blocker category** to improve collaboration — never "toss a ticket over the wall" and scrub it off your own dashboard.
 
-### 28.3. Không tạo nhiều bảng không kết nối
+### 28.3. Avoid Disconnected Silo Boards
 
-Nếu nhóm UI, API và DB mỗi nơi có bảng riêng, một PBI xuyên giá trị có thể bị báo Done ở ba nơi mà **Increment tích hợp vẫn chưa Done**. Có thể dùng một **bảng dòng giá trị cấp sản phẩm**, với subtask hoặc liên kết bảng chuyên môn khi cần; trách nhiệm end-to-end và điểm Done phải rõ.
+If UI, API, and DB run separate disconnected boards, one customer PBI can show Done in three places while the **integrated Increment still isn't Done**. Use a shared **product-level value stream board**, linking team subtasks where useful, with explicit end-to-end Done ownership.
 
-### 28.4. Khi nhiều Scrum Teams cùng một sản phẩm
+### 28.4. Multiple Scrum Teams on One Product
 
-Theo Scrum, các Scrum Teams cùng sản phẩm chia sẻ **Product Goal, Product Backlog, Product Owner và Definition of Done**; mỗi Scrum Team có Sprint Goal và Sprint Backlog riêng. Một hệ thống Kanban xuyên nhóm có thể giúp quan sát phụ thuộc, nhưng **không tự tạo một Product Owner mới cho từng tầng kỹ thuật** hoặc thay cấu trúc trách nhiệm Scrum.
+In Scrum, multiple Scrum Teams building one product share **one Product Goal, one Product Backlog, one Product Owner, and one Definition of Done**; each team manages its own Sprint Goal and Sprint Backlog. Cross-team Kanban flow visibility aids coordination, yet **never invents separate component POs** or breaks Scrum accountability structure.
 
-### 28.5. WIP limits xuyên nhóm
+### 28.5. Cross-Team WIP Limits
 
-Một WIP limit của workflow chung không nhất thiết là tổng đơn giản của giới hạn các nhóm. Nếu một PBI có task của hai nhóm song song, phải xác định **một work item giá trị** được tính WIP một lần ở cấp sản phẩm, không đếm task con như nhiều PBI. Có thể theo dõi thêm WIP kỹ thuật nội bộ, nhưng không cộng hai phép đo không cùng đơn vị.
+A product-level WIP limit is not simply the arithmetic sum of component team limits. When two teams work in parallel on subtasks for one PBI, track **one value work item** once in product-level WIP rather than counting child subtasks as multiple PBIs. Local technical WIP may be watched separately without mixing units.
 
-## 29. Bài toán ưu tiên khi có deadline, hợp đồng và an toàn
+## 29. Prioritization Under Deadlines, Contracts, and Safety Risks
 
-Nhóm nhận ba yêu cầu cùng lúc:
+Three demands hit the team simultaneously:
 
-- **A:** Sửa lỗi phân quyền đang lộ dữ liệu người học.
-- **B:** Hoàn tất một báo cáo bắt buộc trước ngày nghiệm thu hợp đồng.
-- **C:** Xây đề xuất email xác nhận mới do một stakeholder nêu.
+- **A:** An authorization flaw exposing learner data in production.
+- **B:** A mandatory report requiring verification before an upcoming contract acceptance date.
+- **C:** A stakeholder proposal for redesigned confirmation emails.
 
-### 29.1. Cách xử lý
+### 29.1. How to Respond
 
-**A:** Kích hoạt ứng cứu theo mức độ và quyền security/incident; nếu dùng expedite, công khai nó chiếm capacity, ghi ảnh hưởng những item khác. **Không đợi replenishment định kỳ**.
+**A:** Trigger incident response immediately under security/operations authority; if using expedite, show capacity impact openly and log interrupted work. **Never wait for scheduled replenishment.**
 
-**B:** Xác định deadline và bằng chứng thật, xem Work Item Age, blocker, khả năng hoàn tất, thẩm quyền sửa mốc nếu có. Có thể ưu tiên như Fixed Date và cảnh báo sớm khi forecast rủi ro.
+**B:** Verify exact deadline and required evidence, inspect Work Item Age, blockers, feasibility, and milestone flexibility. Treat as Fixed Date and raise early warnings if forecasts show risk.
 
-**C:** Làm rõ nhu cầu, giá trị và phạm vi. Một đề nghị bằng lời không tự là PBI phải làm ngay; nếu thay nghĩa vụ hợp đồng cần change control phù hợp.
+**C:** Clarify value, user need, and scope. A verbal wish is not automatically an urgent PBI; if it alters contract obligations, route through formal change control.
 
-### 29.2. Phân biệt deadline và SLE
+### 29.2. Distinguish Deadlines from SLE
 
-SLE “khoảng 85% item ≤10 ngày” không phải lời hứa báo cáo B sẽ đáp ứng mốc hợp đồng. Deadline có thể có hậu quả riêng; cần dự báo và điều chỉnh trong thẩm quyền.
+An SLE of "roughly 85% of items in ≤10 days" does not promise Report B will hit a contractual milestone. Hard dates carry distinct consequences; manage them proactively with forecasts and scope trade-offs within authority.
 
-### 29.3. Không “expedite mọi thứ”
+### 29.3. Never "Expedite Everything"
 
-Khi A, B, C đều được dán nhãn đỏ, hệ thống mất khả năng ưu tiên. Một chính sách rõ về **mức độ thiệt hại, fixed date và giá trị** giúp nhóm xử lý khác nhau thay vì tranh luận theo người lên tiếng lớn nhất.
+Slapping red urgent tags on A, B, and C destroys prioritization. Clear policies separating **harm severity, fixed dates, and business value** allow rational trade-offs rather than yielding to whoever shouts loudest.
 
-## 30. Workshop 120 phút: tạo hệ thống Kanban đầu tiên
+## 30. 120-Minute Workshop: Building Your First Kanban System
 
-Đây là **kịch bản thực hành theo nhóm** có thể thực hiện trực tiếp hoặc từ xa. Thời gian và số người chỉ là tham khảo.
+This is a **team workshop format** runnable in person or remotely. Durations and group sizes are flexible guidelines.
 
-### 30.1. Chuẩn bị
+### 30.1. Preparation
 
-**Đầu vào:**
+**Inputs:**
 
-- Một dòng giá trị có nhu cầu người dùng rõ.
-- Tối thiểu 8–12 PBI/defect/technical items minh họa hoặc dữ liệu thực được phép dùng.
-- Mô tả cách công việc đang đi qua nhóm.
-- Vài kết quả Cycle Time, throughput và item đang WIP (nếu có).
-- Product Goal và một ví dụ DoD/chuẩn chất lượng.
-- Người tham gia đại diện các kỹ năng, Product Owner/đại diện giá trị và người hiểu phụ thuộc.
+- One value stream with clear user demand.
+- At least 8–12 sample PBIs, defects, and technical items (or authorized real data).
+- Description of how work currently flows through the team.
+- Sample Cycle Time, throughput, and active WIP records (if available).
+- Product Goal and an example DoD / quality checklist.
+- Participants covering technical skills, Product Owner / value perspective, and dependency knowledge.
 
-**Nếu không có dữ liệu lịch sử**, dùng bộ dữ liệu giả định của bài nhưng phải ghi rõ **SLE và WIP limit ban đầu là giả thuyết**, không được coi là thông số đã được chứng minh.
+**When historical data is absent**, use the exercise's synthetic dataset and explicitly mark initial **SLEs and WIP limits as working hypotheses**, never proven benchmarks.
 
-### 30.2. Agenda thực hành
+### 30.2. Practice Agenda
 
-| Phần | Thời lượng | Hoạt động | Bằng chứng đầu ra |
+| Segment | Duration | Activity | Output Evidence |
 | --- | ---: | --- | --- |
-| 1. Mục tiêu và dịch vụ | 10 phút | Chọn người dùng, outcome, phạm vi dòng | Service statement |
-| 2. Vẽ dòng công việc thật | 15 phút | Các trạng thái, hàng chờ, DoW start/finish | Value stream map |
-| 3. Chọn work item và DoD | 15 phút | PBI vs task, loại việc, quality | Work item policy |
-| 4. Bảng và WIP limit | 20 phút | Cột, hạn mức cột/tổng, pull | Board draft |
-| 5. Blocked/expedite/replenishment | 15 phút | Quyền, ngoại lệ, mẫu thẻ | Explicit policies |
-| 6. Flow metrics và SLE | 15 phút | Tính Age, CT, P85, throughput | Metric definitions |
-| 7. Mô phỏng ba tình huống | 20 phút | WIP đầy, blocker, incident | Decision log |
-| 8. Kế hoạch thử và review | 10 phút | Guardrails, điểm xem lại, owner | Experiment brief |
-| **Tổng** | **120 phút** | | |
+| 1. Goal & service | 10 min | Identify users, outcomes, stream scope | Service statement |
+| 2. Map current flow | 15 min | States, queues, DoW start/finish | Value stream map |
+| 3. Work unit & DoD | 15 min | PBIs vs. tasks, demand types, quality | Work item policy |
+| 4. Board & WIP limits | 20 min | Columns, column/total limits, pull rules | Board draft |
+| 5. Blocked/expedite/replenishment | 15 min | Authority, exceptions, card template | Explicit policies |
+| 6. Flow metrics & SLE | 15 min | Compute Age, CT, P85, throughput | Metric definitions |
+| 7. Simulate three scenarios | 20 min | Full WIP, blocker, incident | Decision log |
+| 8. Trial plan & review | 10 min | Guardrails, checkpoint date, owner | Experiment brief |
+| **Total** | **120 min** | | |
 
-### 30.3. Phân vai cho mô phỏng
+### 30.3. Simulation Roles
 
-Có thể dùng các vai **không phải vai trò Scrum bắt buộc**:
+Optional roles (not mandatory Scrum roles):
 
-- **Điều phối viên:** Hỏi lý do trước khi chuyển thẻ, ghi decision log.
-- **Người nhìn giá trị:** Bảo đảm PBI được ưu tiên theo nhu cầu người dùng.
-- **Người hỗ trợ Build:** Đề xuất cách triển khai lát cắt nhỏ.
-- **Người hỗ trợ Review/CI:** Nêu điều kiện PR/test và hàng chờ.
-- **Người hỗ trợ Verify:** Đối chiếu DoD và chất lượng.
-- **Người quan sát flow:** Đếm WIP, Age và vi phạm policy.
-- **Người đóng vai sự cố:** Đưa yêu cầu expedite và tác động.
+- **Facilitator:** Challenges moves against policies, logs decisions.
+- **Value advocate:** Keeps PBI ordering tied to learner outcomes.
+- **Build perspective:** Proposes small vertical slices.
+- **Review/CI perspective:** Calls out PR readiness and queue pressure.
+- **Verify perspective:** Checks DoD and quality rigor.
+- **Flow observer:** Counts WIP, Age, and policy breaches.
+- **Incident challenger:** Injects expedite triggers and tracks interruptions.
 
-Người tham gia có thể đổi vai để hiểu khó khăn ở nhiều vị trí. **Không dùng vai diễn để chấm năng suất cá nhân**.
+Participants may rotate roles to build empathy across bottlenecks. **Never use role-play outcomes to evaluate individuals.**
 
-### 30.4. Ba thẻ tình huống dùng ngay
+### 30.4. Three Ready-to-Use Scenario Cards
 
-**Thẻ 1 — Review đầy:** Build còn slot, Review 2/2, tổng WIP 5/5. Một Developer muốn kéo thêm feature. Hỏi nhóm sẽ làm gì, điều nào bị cấm theo policy và ai có thể hỗ trợ?
+**Card 1 — Review full:** Build has an open slot, Review sits at 2/2, total WIP is 5/5. A Developer wants to pull another feature. Ask what the team must do, what policies forbid, and who can help.
 
-**Thẻ 2 — Item già blocked:** K-02 Age 12 ngày, SLE P85 10 ngày; API đối tác chưa xác nhận hợp đồng trạng thái. Hỏi có được chuyển Ready để không tính WIP không, ai cần escalation và điều gì có thể làm trong khi chờ?
+**Card 2 — Aging blocked card:** K-02 stands at Age 12 days against a P85 SLE of 10 days; partner API hasn't confirmed status contracts. Ask whether it may return to Ready to clear WIP, who must escalate, and what safe work continues meanwhile.
 
-**Thẻ 3 — Sự cố bảo mật:** Hệ thống đang để người học xem dữ liệu của người khác. Hỏi khi nào dùng expedite, ai có quyền ứng cứu, tác động tới WIP và những tiêu chuẩn không được bỏ?
+**Card 3 — Security incident:** Learners can see other accounts' records. Ask when expedite applies, who holds authority, how WIP reflects it, and which quality/safety standards cannot bend.
 
-### 30.5. Sản phẩm cần nộp sau workshop
+### 30.5. Deliverable Summary
 
-Một bản ngắn khoảng **1–3 trang tương đương**, có:
+Produce a concise **1–3 page equivalent brief** containing:
 
-- Bảng Kanban và DoW.
-- Sơ đồ/định nghĩa luồng giá trị, loại item.
-- WIP limits và lý do thử ban đầu.
-- Chính sách blocked/expedite/pull/replenishment.
-- Cách đo bốn flow metrics và SLE.
-- Ít nhất ba quyết định khi mô phỏng.
-- Kế hoạch thử thay đổi có guardrails.
+- Kanban board and DoW.
+- Value stream map and work item taxonomy.
+- WIP limits and rationale for initial trials.
+- Explicit policies for pull, blocked, expedite, and replenishment.
+- Definitions for all four flow metrics and SLE.
+- At least three documented simulation decisions.
+- Improvement trial plan with guardrails.
 
-Không chấm bài theo **số cột nhiều hay ít**. Đánh giá sự nhất quán và khả năng ra quyết định.
+Grading never depends on **having more or fewer columns**. Assess coherence and decision clarity.
 
-## 31. Bài tập A: đọc bảng và quyết định kéo việc
+## 31. Exercise A: Reading the Board and Making Pull Decisions
 
-Nhóm có bảng:
+Given this board:
 
 | Ready | Build (≤3) | Review (≤2) | Verify (≤2) | Done |
 | --- | --- | --- | --- | --- |
 | K-06 | K-01, Age 5 | K-02, Age 9, blocked | K-03, Age 8 | K-00 |
-| K-07 | K-04, Age 2 | K-05, Age 4 |  |  |
+| K-07 | K-04, Age 2 | K-05, Age 4 | | |
 | K-08 | | | | |
 
-Quy định **tổng WIP ≤5**, blocked tính WIP, Done tính khi đạt DoD, Ready nằm ngoài điểm START. Không có expedite đang hoạt động.
+Rules: **total WIP ≤5**, blocked counts toward WIP, Done requires meeting DoD, Ready precedes START. No expedite is active.
 
-### Câu hỏi
+### Questions
 
-1. Tính WIP của Build, Review, Verify và toàn dòng.
-2. Nhóm có được kéo K-06 từ Ready vào Build ngay không? Tại sao?
-3. Review có chỗ để chuyển K-01 từ Build không?
-4. Nếu K-03 đạt DoD hôm nay, tổng WIP và throughput thay đổi thế nào?
-5. Sau khi K-03 Done, K-05 đạt exit Review và được kéo vào Verify, WIP tổng có đổi không?
-6. Sau khi K-05 sang Verify, Review còn chỗ; K-01 đủ điều kiện chuyển Review. Tổng WIP có đổi không?
-7. Giả sử K-02 bị chặn vì chờ xác nhận API, có được chuyển về Ready và trừ khỏi WIP không?
-8. K-02 đang ở Age 9 ngày, SLE tham khảo là 85% ≤10 ngày. Có nghĩa K-02 đã 90% hoàn thành không?
-9. Nếu một stakeholder nói “hãy làm K-07 gấp”, cần hỏi thêm điều gì?
-10. Thiết kế hành động Daily Kanban trong ba câu.
+1. Calculate WIP for Build, Review, Verify, and total active flow.
+2. May the team pull K-06 from Ready into Build right now? Why?
+3. Does Review have space to receive K-01 from Build?
+4. If K-03 passes DoD today, how do total WIP and throughput change?
+5. After K-03 finishes Done and K-05 passes Review exit criteria into Verify, does total WIP change?
+6. After K-05 moves to Verify, Review opens up and K-01 moves from Build to Review. Does total WIP change?
+7. Since K-02 is blocked on an API confirmation, may the team move it back to Ready to free WIP?
+8. K-02 is at Age 9 days against an SLE of 85% ≤10 days. Does that mean K-02 is 90% done?
+9. If a stakeholder asks to "rush K-07," what questions must you ask first?
+10. Write a three-sentence Daily Kanban action plan for this board.
 
-### Lời giải
+### Solutions
 
-**Câu 1:** Build có 2, Review 2, Verify 1, tổng \(2+2+1=5\). Ready 3 item và Done 1 item không thuộc WIP chính.
+**Q1:** Build holds 2, Review 2, Verify 1, totaling \(2+2+1=5\). Ready (3 items) and Done (1 item) sit outside active WIP.
 
-**Câu 2:** **Không** trong trạng thái hiện tại vì tổng WIP = 5/5, dù Build mới 2/3. Trước hết cần hoàn tất hoặc xử lý ngoại lệ hợp lệ.
+**Q2:** **No**, because total WIP is 5/5 even though Build sits at 2/3. First finish work or invoke an authorized exception.
 
-**Câu 3:** Không, Review đã 2/2; cần item Review đi tiếp theo entry/exit policy trước.
+**Q3:** No, Review is already at 2/2; advance a Review item downstream per entry/exit rules first.
 
-**Câu 4:** WIP từ 5 xuống 4; throughput của kỳ chứa hôm nay tăng thêm **1 PBI Done**, nếu K-03 đạt DoD thật.
+**Q4:** Total WIP drops from 5 to 4; period throughput increases by **1 Done PBI**, assuming K-03 genuinely meets DoD.
 
-**Câu 5:** WIP tổng vẫn **4**, vì chỉ chuyển trạng thái một PBI đang mở.
+**Q5:** Total WIP remains **4**, since advancing an open PBI between active states changes neither START nor Done counts.
 
-**Câu 6:** WIP tổng vẫn **4**; K-01 vẫn là item đã start, chỉ đổi từ Build sang Review.
+**Q6:** Total WIP remains **4**; K-01 stays active work, moving from Build to Review.
 
-**Câu 7:** Không theo policy hiện tại. K-02 vẫn WIP và Age tăng cho tới Done/hủy theo chính sách minh bạch. Cần gỡ blocker hoặc xử lý quyết định thật, không chuyển để làm đẹp số.
+**Q7:** No under current policy. K-02 stays in WIP and keeps aging until Done or formally canceled with clear tracking. Resolve the blocker or make an explicit product decision rather than fudging counts.
 
-**Câu 8:** Không. \(9/10=90\%\) chỉ là tỷ lệ **tuổi so với mốc tham khảo**, không phải tỷ lệ công việc hoàn thành hoặc xác suất còn lại.
+**Q8:** No. \(9/10=90\%\) merely compares **elapsed Age to a reference threshold**, not work completion percentage or remaining probability.
 
-**Câu 9:** Điều gì khiến K-07 khẩn? Có deadline/thỏa thuận thật, hậu quả và quyền nào? Có đáp ứng policy expedite hay chỉ nên điều chỉnh thứ tự Ready? Việc thay ưu tiên có ảnh hưởng Sprint Goal, Product Goal và nghĩa vụ không?
+**Q9:** What makes K-07 urgent? Is there a real deadline/agreement, clear harm, and decision authority? Does it satisfy expedite policy or simply call for reordering Ready? How does shifting priority affect Sprint Goal, Product Goal, and obligations?
 
-**Câu 10 — Hành động mẫu:** “Ưu tiên hoàn tất K-03 để giải phóng Verify và tổng WIP; kéo K-05 xuống Verify nếu điều kiện đạt. Đồng thời cùng người liên quan gỡ blocker API cho K-02, không khởi động thêm K-06. Xem lại Work Item Age và khả năng đạt DoD tại Daily tiếp theo.”
+**Q10 — Sample plan:** "Focus on getting K-03 through Verify to DoD today to relieve Verify and drop total WIP; pull K-05 into Verify once entry checks pass. Pair with the API owner to unblock K-02 and refrain from pulling K-06. Re-inspect Work Item Age and DoD readiness at tomorrow's Daily check-in."
 
-## 32. Bài tập B: tính flow metrics và viết SLE đúng
+## 32. Exercise B: Computing Flow Metrics and Writing a Proper SLE
 
-Mẫu 20 Cycle Time, đơn vị ngày làm việc:
+Sample of 20 Cycle Times (working days):
 
 ~~~text
 2, 3, 3, 4, 4, 5, 5, 5, 6, 6,
 6, 7, 7, 8, 8, 9, 10, 11, 13, 18
 ~~~
 
-Throughput sáu tuần:
+Six-week throughput:
 
 ~~~text
-3, 5, 4, 2, 6, 4 PBI Done/tuần
+3, 5, 4, 2, 6, 4 PBIs Done/week
 ~~~
 
-Nhóm đang có một PBI chưa Done với Work Item Age 12 ngày. Giả sử DoW từ Build tới DoD và các PBI có cùng loại tương đối phù hợp.
+The team holds one unfinished PBI currently at Work Item Age 12 days. Assume DoW runs Build → DoD and PBIs are reasonably comparable.
 
-### Câu hỏi
+### Questions
 
-1. Xác định trung vị Cycle Time.
-2. Tính P85 và P95 bằng nearest-rank.
-3. Viết một SLE gồm loại item, ranh giới, tỷ lệ, thời gian và đơn vị.
-4. Có bao nhiêu item trong mẫu ≤10 ngày?
-5. Tính throughput trung bình mỗi tuần.
-6. Nếu còn 16 PBI tương đồng, phép chia tham khảo cho số tuần là bao nhiêu?
-7. Có thể hứa sẽ giao chắc chắn trong số tuần đó không?
-8. Với PBI Age 12 ngày, có thể dự báo “quá SLE 2 ngày nên còn -2 ngày” không?
-9. Vì sao cần xem Work Item Age ngoài Cycle Time?
-10. Nếu nhóm vừa hạ DoD để có nhiều Done hơn, metric có còn đo cùng chất lượng không?
+1. Find the median Cycle Time.
+2. Compute nearest-rank P85 and P95.
+3. Draft an SLE specifying item class, boundary, percentage, duration, and units.
+4. How many sampled items finished in ≤10 days?
+5. Compute average weekly throughput.
+6. With 16 similar PBIs remaining, what is the rough division estimate in weeks?
+7. Can you guarantee shipping within that exact number of weeks?
+8. For the open PBI at Age 12 days, can you say "it is 2 days past SLE, so -2 days remain"?
+9. Why must you monitor Work Item Age alongside Cycle Time?
+10. If the team weakens DoD to raise Done counts, do flow metrics still reflect the same quality?
 
-### Lời giải
+### Solutions
 
-**Câu 1:** Hai vị trí giữa 10 và 11 đều 6, nên median = **6 ngày**.
+**Q1:** Positions 10 and 11 are both 6, so median = **6 days**.
 
-**Câu 2:**
+**Q2:**
 
 \[
-\text{P85 rank}=\lceil20\times0{,}85\rceil=17\Rightarrow10\ \text{ngày}
+\text{P85 rank}=\lceil20\times0.85\rceil=17\Rightarrow10\ \text{days}
 \]
 
 \[
-\text{P95 rank}=\lceil20\times0{,}95\rceil=19\Rightarrow13\ \text{ngày}
+\text{P95 rank}=\lceil20\times0.95\rceil=19\Rightarrow13\ \text{days}
 \]
 
-**Câu 3:** “Đối với PBI standard, đo từ lúc được kéo vào Build tới khi đạt DoD theo workflow đã định, kỳ vọng khoảng **85% item hoàn tất trong không quá 10 ngày làm việc**, dựa trên dữ liệu 20 PBI gần đây.”
+**Q3:** "For standard PBIs measured from pull into Build through DoD under our defined workflow, roughly **85% complete within 10 working days or less**, based on 20 recent comparable PBIs."
 
-**Câu 4:** **17/20 item**, tức 85% trong mẫu.
+**Q4:** **17/20 items**, or 85% of the sample.
 
-**Câu 5:** \((3+5+4+2+6+4)/6=24/6=4\) PBI/tuần.
+**Q5:** \((3+5+4+2+6+4)/6=24/6=4\) PBIs/week.
 
-**Câu 6:** \(16/4=4\) tuần là **ước lượng tham khảo thô**.
+**Q6:** \(16/4=4\) weeks serves as a **rough reference estimate**.
 
-**Câu 7:** Không. Phải xét biến động 2–6 item/tuần, độ tương đồng PBI, trạng thái WIP, blocker, capacity, chất lượng và nghĩa vụ. Cần dự báo với bất định thay vì hứa chắc.
+**Q7:** No. Account for weekly variance (2–6 PBIs/week), item sizing spread, current WIP, blockers, staffing shifts, quality checks, and external obligations. Forecast uncertainty instead of giving fixed guarantees.
 
-**Câu 8:** Không. SLE phân vị không là công thức tính thời gian còn lại cho một item sống sót tới ngày 12.
+**Q8:** No. Cycle Time percentiles do not calculate remaining duration for an item that has already survived to day 12.
 
-**Câu 9:** Cycle Time chỉ có đầy đủ cho item đã Done, dễ bỏ quên item chưa Done đang già đi; Age là tín hiệu hiện tại để can thiệp.
+**Q9:** Cycle Time captures only finished items and ignores open work quietly aging out; Work Item Age provides live intervention signals.
 
-**Câu 10:** Không. Đổi DoD làm thay đổi điểm Done và mức chất lượng; việc so sánh throughput trước/sau sẽ sai nếu không ghi nhận và điều chỉnh định nghĩa. **Không hạ DoD chỉ để làm số đẹp**.
+**Q10:** No. Changing DoD shifts the Finish boundary and lowers quality; before/after throughput comparisons become invalid unless redefined transparently. **Never lower DoD just to boost numbers.**
 
-## 33. Bài tập C: thiết kế chính sách blocked và expedite
+## 33. Exercise C: Designing Blocked and Expedite Policies
 
-Một nhóm đang có tổng WIP 5/5:
+A team sits at total WIP 5/5:
 
-- K-01: Build, chờ test data.
-- K-02: Review, blocked vì contract API.
-- K-03: Verify, có test quyền học chưa đạt.
-- K-04: Build, đang thực hiện bình thường.
-- K-05: Review, đang chờ CI.
+- K-01: Build, awaiting test data.
+- K-02: Review, blocked on API contract.
+- K-03: Verify, failing learning-permission test.
+- K-04: Build, progressing normally.
+- K-05: Review, awaiting CI.
 
-Ba yêu cầu tới cùng lúc:
+Three demands arrive simultaneously:
 
-1. **INC-01:** Dữ liệu đăng ký của tài khoản B có thể được nhìn bởi tài khoản A trên production.
-2. **FIX-02:** Tính năng báo cáo bắt buộc cần đủ bằng chứng cho mốc nghiệm thu sắp tới.
-3. **IDEA-03:** Một stakeholder muốn thêm dashboard cá nhân hóa cho người học.
+1. **INC-01:** Account A can view Account B's enrollment data in production.
+2. **FIX-02:** A required compliance report needs verification evidence before an upcoming acceptance milestone.
+3. **IDEA-03:** A stakeholder wants a personalized learner dashboard added.
 
-### Câu hỏi
+### Questions
 
-1. Nhóm có được bỏ K-02 ra khỏi WIP vì blocked không?
-2. Đâu là ứng viên rõ ràng nhất cho đường expedite, và cần ai xử lý?
-3. Nếu policy có 5 slot bình thường + 1 expedite, WIP thực sau khi kích hoạt INC-01 là bao nhiêu?
-4. Có cần dừng/gián đoạn PBI nào để xử lý sự cố? Nên ghi nhận ra sao?
-5. FIX-02 có bắt buộc là expedite chỉ vì có deadline không?
-6. IDEA-03 có được kéo ngay vào Build vì stakeholder rất muốn không?
-7. K-03 có thể chuyển Done khi test quyền học thất bại không?
-8. Nêu ba hành động gỡ blocker trong quyền.
-9. Sau khi xử lý INC-01, cần đánh giá điều gì?
-10. Viết chính sách expedite gọn 4–6 câu phù hợp.
+1. May the team drop K-02 from WIP because it is blocked?
+2. Which item clearly belongs in the expedite path, and who must respond?
+3. Under a policy of 5 normal slots + 1 expedite overflow slot, what is actual WIP once INC-01 triggers?
+4. Should any regular PBIs pause during incident handling? How should that be logged?
+5. Does FIX-02 qualify as expedite merely because it carries a deadline?
+6. Should IDEA-03 enter Build right away because the stakeholder wants it badly?
+7. Can K-03 move to Done while authorization tests fail?
+8. Name three actions to clear blockers within authority.
+9. After resolving INC-01, what should the team review?
+10. Draft a concise 4–6 sentence expedite policy.
 
-### Gợi ý lời giải
+### Suggested Answers
 
-**Câu 1:** Không; theo DoW đã chọn, blocked vẫn WIP. Cần người giải blocker và điểm kiểm tra lại.
+**Q1:** No; under our DoW, blocked work stays in WIP. Assign an unblocking owner and check-in checkpoint.
 
-**Câu 2:** INC-01 là sự cố phân quyền đang ảnh hưởng dữ liệu thật, cần ứng cứu theo incident/security policy với người có quyền; không chờ cuộc họp thường kỳ.
+**Q2:** INC-01 is an active production data-exposure bug requiring immediate response per security/incident policy under proper authority — never wait for a routine meeting.
 
-**Câu 3:** Nếu cả 5 slot bình thường đang dùng và có một ngoại lệ thực sự được kích hoạt, tổng **6 item WIP** phải hiển thị: 5 normal + 1 expedite.
+**Q3:** With all 5 normal slots occupied plus one authorized overflow exception, actual WIP displays **6 active items**: 5 normal + 1 expedite.
 
-**Câu 4:** Có thể cần tạm ngưng hoặc giảm công suất cho một số PBI, nhưng không làm chúng biến mất khỏi WIP. Ghi item bị gián đoạn, người xử lý và ảnh hưởng tới forecast.
+**Q4:** Teams may pause or shift capacity off regular PBIs without scrubbing them from WIP. Record paused items, incident responders, and forecast impacts transparently.
 
-**Câu 5:** Không mặc định; loại Fixed Date cần quản lý rủi ro sớm. Chỉ expedite nếu đáp ứng điều kiện thiệt hại khẩn theo policy có thẩm quyền.
+**Q5:** Not automatically; Fixed Date items call for proactive risk management. Expedite triggers only if emergency harm rules under policy apply.
 
-**Câu 6:** Không; nó cần được làm rõ giá trị, phạm vi và quyền, rồi bổ sung Ready theo ưu tiên/capacity thích hợp. Nếu thay nghĩa vụ hợp đồng, cần change control.
+**Q6:** No; clarify value, scope, and authority first, then prioritize into Ready per capacity. If contractual terms shift, trigger change control.
 
-**Câu 7:** Không. Nếu DoD yêu cầu quyền học đúng, test thất bại nghĩa PBI chưa Done.
+**Q7:** No. When DoD requires valid access control, failing permission tests mean the PBI is not Done.
 
-**Câu 8:** Pair với nhóm API để làm rõ semantics, tạo contract test với dữ liệu giả, liên hệ người quản lý môi trường để cấp test data theo quyền; đồng thời hỗ trợ review item gần Done.
+**Q8:** Pair with the API team to align semantics, write contract tests with mock fixtures, coordinate with environment owners for authorized test data — while swarming on reviews for nearly-Done items.
 
-**Câu 9:** Phân tích nguyên nhân không đổ lỗi, chất lượng cơ chế phát hiện, thay đổi policy/test cần thiết, thời gian gián đoạn, WIP, tác động tới người học và deadline.
+**Q9:** Conduct blameless root-cause review, inspect detection coverage, tighten tests/policies, assess interruption cost, WIP impact, user harm, and milestone slippage.
 
-**Câu 10 — Chính sách mẫu:** “Đường expedite chỉ kích hoạt bởi incident/rủi ro được phân loại khẩn theo người có quyền. Tối đa một expedite; nó vẫn tính WIP thực và có thể dùng một slot ngoại lệ đã công khai. Khi kích hoạt, người điều phối ghi những item bị gián đoạn và thông báo rủi ro mốc. Công việc ứng cứu phải giữ an toàn, quyền dữ liệu và quy trình khôi phục. Sau khi kết thúc, nhóm xem nguyên nhân, chất lượng và tác động tới dòng bình thường.”
+**Q10 — Sample policy:** "The expedite lane opens solely for incidents or risks classified as urgent by authorized decision-makers. At most one expedite runs concurrently; it counts in real WIP via a single publicly tracked overflow slot. Upon activation, the coordinator notes which active items pause and communicates schedule risks. Emergency fixes must still uphold security, data protection, and rollback rules. Afterward, the team reviews root causes, quality checks, and disruption to normal flow."
 
-## 34. Bài tập D: chẩn đoán nghẽn Review và thiết kế thí nghiệm
+## 34. Exercise D: Diagnosing a Review Bottleneck and Designing an Experiment
 
-Một nhóm có workflow Build → Review & CI → Verify → Done. Sau bốn tuần, họ ghi nhận:
+A team runs workflow Build → Review & CI → Verify → Done. Over four weeks, they observe:
 
-| Dữ liệu minh họa | Tuần 1 | Tuần 2 | Tuần 3 | Tuần 4 |
+| Illustrative Metric | Week 1 | Week 2 | Week 3 | Week 4 |
 | --- | ---: | ---: | ---: | ---: |
-| WIP Review trung bình | 2 | 3 | 4 | 4 |
-| Số PBI đạt Done | 4 | 3 | 2 | 2 |
-| Age cao nhất của item Review tại cuối tuần | 5 | 8 | 11 | 15 |
-| Lỗi tích hợp phát hiện muộn | 1 | 2 | 3 | 4 |
+| Average Review WIP | 2 | 3 | 4 | 4 |
+| PBIs reaching Done | 4 | 3 | 2 | 2 |
+| Max Review Age at week end | 5 | 8 | 11 | 15 |
+| Integration bugs caught late | 1 | 2 | 3 | 4 |
 
-Trước đó nhóm **chưa có WIP limit Review rõ**, PR thường rất lớn và chỉ một reviewer chính có quyền merge.
+Previously, the team had **no explicit Review WIP limit**, PRs ran huge, and only one lead reviewer held merge access.
 
-### Câu hỏi
+### Questions
 
-1. Những dấu hiệu nào gợi ý Review & CI có thể là nút nghẽn?
-2. Có thể kết luận reviewer “lười” hoặc “không giỏi” không?
-3. Đề xuất một WIP limit Review ban đầu và cách kiểm tra nó.
-4. Nếu nhóm đặt Review ≤2 nhưng Build cứ đẩy thêm vào “Waiting Review” vô hạn, có cải tiến thật không?
-5. Kể hai cải tiến kỹ thuật và hai cải tiến chính sách có thể thử.
-6. Nêu guardrails để không tăng tốc review bằng cách bỏ test bắt buộc.
-7. Dữ liệu bốn tuần có đủ chứng minh nhân quả không?
-8. Thiết kế PDSA qua hai tuần để kiểm tra giả thuyết.
-9. Khi thấy WIP Review giảm mà throughput vẫn thấp, nhóm nên hỏi gì?
-10. Nếu yêu cầu review bởi người có quyền là bắt buộc, nhóm nên xử lý ra sao?
+1. Which signals suggest Review & CI may be a bottleneck?
+2. Can we conclude the reviewer is "lazy" or "unskilled"?
+3. Propose an initial Review WIP limit and how to test it.
+4. If the team caps Review ≤2 while Build dumps cards into an unlimited "Waiting Review" lane, is that real improvement?
+5. List two technical improvements and two policy improvements to try.
+6. Define guardrails so faster reviews never skip mandatory checks.
+7. Does four weeks of data prove strict causation?
+8. Outline a two-week PDSA cycle to test the hypothesis.
+9. If Review WIP drops yet throughput stays low, what should the team investigate next?
+10. If security policy mandates review by an authorized person, how should the team adapt?
 
-### Gợi ý lời giải
+### Suggested Answers
 
-**Câu 1:** Review WIP từ 2 lên 4, Age cao nhất từ 5 lên 15 ngày, throughput giảm 4 xuống 2 và lỗi muộn tăng. Đây là tín hiệu cần phân tích, chưa đủ khẳng định nguyên nhân duy nhất.
+**Q1:** Review WIP climbed from 2 to 4, max Review Age jumped from 5 to 15 days, throughput fell from 4 to 2, and late defects grew. Strong diagnostic clues, though not proof of a single cause yet.
 
-**Câu 2:** Không. PR lớn, quyền một người, CI flaky, ưu tiên khác và năng lực hỗ trợ có thể cùng góp phần. Cần hỏi và xem dữ liệu hệ thống.
+**Q2:** No. Oversized PRs, single-reviewer bottlenecks, flaky CI, competing priorities, and missing support all contribute. Investigate the system with the team.
 
-**Câu 3:** Thử Review ≤2, đồng thời xem **tổng WIP**, blocked time, Cycle Time và khả năng hoàn tất. Nếu giới hạn làm việc bị chờ quá lâu trong Build, cần hỗ trợ nút nghẽn hoặc điều chỉnh policy có căn cứ.
+**Q3:** Trial Review ≤2 while monitoring **total WIP**, blocked time, Cycle Time, and completion rate. If cards back up waiting inside Build, swarm on the bottleneck or tune limits empirically.
 
-**Câu 4:** Không. Hàng chờ chỉ đổi tên. Cần nhìn WIP từ START tới Done, kể cả những item waiting.
+**Q4:** No. The queue just got renamed. Measure WIP continuously across START to Done including waiting buffers.
 
-**Câu 5:** Kỹ thuật: PR nhỏ/CI ổn định/contract tests; chính sách: reviewer dự phòng phù hợp quyền, ưu tiên review item già trước pull mới, WIP giới hạn rõ và hỗ trợ pairing.
+**Q5:** Technical: smaller PRs, stable CI, automated contract tests; Policy: authorized backup reviewers, reviewing aging PRs before pulling new work, enforced WIP caps, and pairing.
 
-**Câu 6:** DoD và test bảo mật/tích hợp phải giữ; theo dõi defect sau release, rollback, flaky tests và nguy cơ dữ liệu.
+**Q6:** Preserve DoD and mandatory security/integration checks; watch post-release defects, rollbacks, flaky tests, and data incidents.
 
-**Câu 7:** Không. Cần kiểm tra loại PBI, năng lực, lịch nghỉ, mức khó và các yếu tố thay đổi. Dữ liệu là bằng chứng về hiện tượng, chưa tự xác lập quan hệ nhân quả.
+**Q7:** No. Check item mix, team capacity, holidays, complexity shifts, and concurrent changes. Trends show correlation worth exploring, not deterministic proof.
 
-**Câu 8:** **Plan:** “Giảm PR lớn và giới hạn Review ≤2 sẽ giảm queue age mà không giảm quality.” **Do:** Thử hai tuần, nhờ người có quyền hỗ trợ review và theo dõi Age. **Study:** So throughput, Cycle Time, WIP, lỗi và guardrail với baseline. **Act:** Giữ/điều chỉnh giới hạn hoặc xử lý nguyên nhân khác.
+**Q8:** **Plan:** "Splitting smaller PRs and capping Review ≤2 will lower queue age without hurting quality." **Do:** Run for two weeks with authorized reviewer coverage, tracking Age. **Study:** Compare throughput, Cycle Time, WIP, defects, and guardrails against baseline. **Act:** Keep, adjust limits, or tackle the next constraint.
 
-**Câu 9:** Có thể thiếu PBI Ready, test Verify bị nghẽn, DoD còn nhiều lỗi, công việc tương lai khó hơn hoặc Age của item dở tăng. Không kết luận chỉ từ WIP Review.
+**Q9:** Check Ready starvation, Verify congestion, DoD rework, tougher upcoming work, or rising age on remaining open items. Never evaluate from Review WIP alone.
 
-**Câu 10:** Không bỏ review trái quyền. Chuẩn bị PR nhỏ, reviewer đủ năng lực và có quyền, lịch dự phòng hoặc cải thiện công cụ/đầu vào để review hiệu quả hơn.
+**Q10:** Keep authorized review intact. Improve flow by shipping smaller PRs, cross-training authorized backups, scheduling dedicated review windows, and automating pre-review checks.
 
-## 35. Mẫu nộp bài: Kanban System Design Brief
+## 35. Submission Template: Kanban System Design Brief
 
-Đây là **mẫu học tập** nhằm kiểm tra thiết kế đã đủ vận hành. Nó không phải một artifact bắt buộc của Kanban hay Scrum.
+This **learning template** verifies operational completeness. It is neither an official Kanban nor Scrum artifact.
 
 ~~~text
 KANBAN SYSTEM DESIGN BRIEF
 
-1. Dịch vụ / Dòng giá trị:
-   - Người dùng:
+1. Service / Value Stream:
+   - Users:
    - Outcome:
-   - Loại yêu cầu phục vụ:
+   - Demand types served:
 
 2. Definition of Workflow:
-   - Đơn vị work item:
-   - Điểm START:
-   - Điểm FINISH:
-   - Các trạng thái:
-   - Blocked được thể hiện:
-   - Cách đếm huỷ/tạm dừng:
+   - Work item unit:
+   - START point:
+   - FINISH point:
+   - States:
+   - How Blocked is shown:
+   - Cancellation / pause accounting:
 
-3. Definition of Done / chuẩn chất lượng:
+3. Definition of Done / Quality Standard:
    - ...
 
-4. Bảng và giới hạn:
+4. Board and Limits:
    - Build: ...
    - Review: ...
    - Verify: ...
-   - Tổng WIP: ...
-   - Slot expedite nếu có:
-   - Lý do chọn mức ban đầu:
+   - Total WIP: ...
+   - Expedite slot (if any):
+   - Rationale for initial limits:
 
-5. Explicit policies:
+5. Explicit Policies:
    - Ready:
-   - Entry/exit từng trạng thái:
+   - Entry / exit per state:
    - Pull:
-   - Khi cột downstream đầy:
+   - When downstream is full:
    - Blocked:
    - Expedite:
    - Replenishment:
-   - Class of service / fixed date:
+   - Class of service / Fixed Date:
 
 6. Metrics:
-   - WIP và thời điểm snapshot:
-   - Work Item Age / đơn vị:
-   - Cycle Time start -> finish:
-   - Throughput / kỳ:
-   - SLE và cách thiết lập:
-   - Các phép đo bổ sung:
+   - WIP and snapshot cadence:
+   - Work Item Age / units:
+   - Cycle Time START -> FINISH:
+   - Throughput / period:
+   - SLE and derivation basis:
+   - Supplemental metrics:
 
-7. Feedback loops:
-   - Quan sát flow:
-   - Quyết định replenishment:
+7. Feedback Loops:
+   - Daily flow check:
+   - Replenishment decision:
    - Service delivery review:
-   - Cải tiến/retrospective:
+   - Improvement / retrospective:
 
-8. Phụ thuộc, quyền và an toàn:
-   - API/đối tác:
-   - Release/hợp đồng:
-   - Security/privacy:
+8. Dependencies, Authority, and Safety:
+   - API / partners:
+   - Release / contracts:
+   - Security / privacy:
 
-9. Dữ liệu mô phỏng:
-   - Số WIP hiện tại:
-   - Item già nhất:
-   - Blocker:
-   - Quyết định khi total WIP đầy:
-   - Quyết định khi có expedite:
+9. Simulation Snapshot Data:
+   - Current WIP:
+   - Oldest active item:
+   - Blockers:
+   - Decision when total WIP full:
+   - Decision when expedite arrives:
 
-10. Kế hoạch thử:
-    - Vấn đề hiện tại:
-    - Giả thuyết cải tiến:
-    - Điều thay đổi:
-    - Chỉ số mục tiêu:
+10. Experiment Plan:
+    - Current problem:
+    - Improvement hypothesis:
+    - Specific change:
+    - Target metrics:
     - Guardrails:
-    - Điểm xem lại:
-    - Người phối hợp:
+    - Review checkpoint:
+    - Owners / collaborators:
 ~~~
 
-### 35.1. Cách dùng mẫu
+### 35.1. How to Apply the Template
 
-Tập trung vào **những điều người khác có thể kiểm chứng**. Nếu viết “mọi người chủ động hỗ trợ nhau”, nên bổ sung “khi Review đầy thì không kéo item mới, người có năng lực được hỗ trợ review theo quyền”. Nếu viết “SLE là 10 ngày”, phải có **tỷ lệ, loại item, ranh giới và đơn vị**.
+Specify **verifiable rules**. Instead of writing "everyone helps each other," write "when Review hits 2/2, stop pulling new PBIs and capable peers assist authorized reviews." Instead of "SLE is 10 days," include **percentage, item class, workflow bounds, and units**.
 
-### 35.2. Không bắt nhóm tái thiết kế một hệ thống hoàn toàn mới ngay
+### 35.2. Never Force Overnight System Rewrites
 
-Kanban có tinh thần **bắt đầu từ cách làm hiện tại và cải tiến theo bước nhỏ**. Brief là công cụ thảo luận, không được dùng để ép toàn nhóm thay công cụ, đổi nhân sự hoặc bỏ quy trình cần thiết trong một ngày.
+Kanban starts **with how work actually runs today and evolves incrementally**. This brief guides discussion — never use it to force instant tool replacements, reorgs, or skipped safety controls overnight.
 
-## 36. Thử nghiệm cải tiến có kiểm soát: giảm WIP và xem lại sau hai tuần
+## 36. Controlled Improvement Trial: Lowering WIP and Reviewing After Two Weeks
 
-Một đội phát hiện Review thường có từ 3–5 PBI, tổng WIP khoảng 8–10, nhiều item Age cao và lỗi phát hiện muộn. Họ muốn thử **Review ≤2 và tổng WIP ≤5** trong hai tuần phù hợp.
+A team observes Review holding 3–5 PBIs, total WIP averaging 8–10, aging items piling up, and late bugs. They trial **Review ≤2 and total WIP ≤5** across two comparable weeks.
 
-### 36.1. Plan — phát biểu giả thuyết kiểm chứng được
+### 36.1. Plan — Stating a Testable Hypothesis
 
-> “Nếu giảm số PBI mở và ưu tiên hoàn tất review/Verify trước khi bắt đầu thêm, thời gian chờ Review và Cycle Time của các PBI tương đồng có thể giảm, trong khi throughput và chất lượng không xấu đi.”
+> "Reducing concurrent open PBIs and prioritizing completing reviews/Verify before starting new work will lower Review wait times and Cycle Time across comparable PBIs without hurting throughput or quality."
 
-**Đường cơ sở:** Ghi ranh giới DoW, WIP theo ngày, số PBI Done từng tuần, Cycle Time, Work Item Age và lỗi. Ghi cả item chưa Done để tránh survivor bias.
+**Baseline:** Record DoW bounds, daily WIP, weekly Done PBIs, Cycle Time, Work Item Age, and defect counts — explicitly tracking open work to prevent survivor bias.
 
-### 36.2. Do — thực hiện thay đổi nhỏ
+### 36.2. Do — Executing Small Shifts
 
-1. Công khai policy WIP Review và tổng.
-2. Giữ blocked trong WIP; không chuyển về Ready để né giới hạn.
-3. Trước khi kéo PBI mới, xem liệu có thể hỗ trợ item đang gần Done.
-4. Chia PR lớn, bổ sung test cần thiết và trao đổi API sớm.
-5. Ghi các ngoại lệ expedite, sự cố và nguyên nhân vi phạm policy.
-6. Nếu một kiểm soát an toàn bắt buộc gây chờ, chuẩn bị bằng chứng và phối hợp người có quyền.
+1. Publish Review and total WIP policies visibly.
+2. Keep blocked cards inside WIP rather than returning them to Ready.
+3. Before pulling new PBIs, ask how to finish nearly-Done items.
+4. Shrink PR batch sizes, add needed tests, and align API contracts early.
+5. Log all expedite exceptions, incidents, and policy violations.
+6. Prepare evidence and coordinate early when mandatory safety gates create waits.
 
-### 36.3. Study — ví dụ dữ liệu sau thử
+### 36.3. Study — Sample Post-Trial Data
 
-Giả sử có hai mẫu mỗi mẫu 12 item Done, theo cùng định nghĩa Cycle Time:
+Assume two samples of 12 Done items each under consistent Cycle Time definitions:
 
 ~~~text
-Trước thử (ngày làm việc):
+Pre-trial (working days):
 3, 4, 4, 5, 5, 6, 7, 8, 9, 11, 13, 15
 
-Sau thử (ngày làm việc):
+Post-trial (working days):
 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 11
 ~~~
 
-Tính gần đúng:
+Approximate summary:
 
-| Chỉ số | Trước | Sau | Diễn giải |
+| Metric | Before | After | Interpretation |
 | --- | ---: | ---: | --- |
-| Số item Done trong mẫu | 12 | 12 | **Không chứng minh throughput tăng** nếu hai kỳ khác độ dài |
-| Cycle Time trung vị | \((6+7)/2=6,5\) ngày | \((5+5)/2=5\) ngày | Xu hướng cần kiểm tra cùng loại việc |
-| P85 nearest-rank | Vị trí 11 → **13 ngày** | Vị trí 11 → **9 ngày** | Mẫu nhỏ, phân vị nhạy với vài item |
-| Cycle Time lớn nhất | 15 ngày | 11 ngày | Không chứng minh mọi rủi ro đã mất |
+| Sampled Done items | 12 | 12 | **Does not prove throughput gain** if periods differed in length |
+| Median Cycle Time | \((6+7)/2=6.5\)d | \((5+5)/2=5\)d | Positive trend; verify work comparability |
+| Nearest-rank P85 | Rank 11 → **13d** | Rank 11 → **9d** | Small sample; percentiles shift easily |
+| Max Cycle Time | 15d | 11d | Does not eliminate tail risks |
 
-P85 nearest-rank của 12 item:
+Nearest-rank P85 for 12 items:
 
 \[
-\lceil0{,}85\times12\rceil=\lceil10{,}2\rceil=11
+\lceil0.85\times12\rceil=\lceil10.2\rceil=11
 \]
 
-### 36.4. Guardrails không thể thiếu
+### 36.4. Non-Negotiable Guardrails
 
-- Test theo DoD vẫn đạt, không bớt yêu cầu phân quyền.
-- Số lỗi nghiêm trọng sau release không tăng.
-- CI ổn định và kết quả test không bị làm xanh bằng rerun tùy tiện.
-- Không có nhóm item khó bị giữ mãi ở WIP trong khi chỉ Done item dễ.
-- Không tăng làm thêm quá sức để giữ số WIP thấp.
-- Dòng giá trị người học thực sự được cải thiện, không chỉ báo cáo task.
+- DoD tests stay green without cutting authorization checks.
+- Post-release critical defects do not climb.
+- CI stays reliable without rerun gaming.
+- Tough items are not left rotting in open WIP while cherry-picking easy cards.
+- Overtime does not spike to keep WIP numbers down.
+- Real learner value improves rather than just task reporting.
 
-### 36.5. Act — quyết định theo bằng chứng
+### 36.5. Act — Evidence-Based Decisions
 
-Nếu Age của item dở giảm, Cycle Time tốt hơn, chất lượng giữ, nhóm có thể tiếp tục policy. Nếu Review WIP giảm nhưng Verify dày lên, **nút nghẽn có thể chỉ di chuyển**; cần điều chỉnh năng lực/tự động hóa và chính sách phù hợp.
+If open item Age falls, Cycle Time shrinks, and quality holds, extend the policy. If Review WIP shrinks while Verify balloons, **the bottleneck shifted downstream**; rebalance automation, test environments, and policy accordingly.
 
-Không nên tuyên bố “WIP limit gây giảm P85 4 ngày” như quan hệ nhân quả chắc chắn chỉ từ hai mẫu nhỏ. Loại PBI, đội hình, tình trạng môi trường và năng lực test có thể khác.
+Never claim "WIP limits proved a 4-day P85 drop" purely from two small samples. Work mix, staffing, environment stability, and testing effort may all have changed.
 
-### 36.6. Chu kỳ cải tiến không kết thúc sau hai tuần
+### 36.6. Improvement Never Stops at Week Two
 
-Kanban là cách quản lý và phát triển năng lực cung cấp dịch vụ. Khi Product Goal, workflow hoặc quy định thay đổi, cần xem lại DoW, policy, class of service, WIP và SLE theo dữ liệu.
+Kanban is an ongoing way to manage and evolve service capability. Whenever Product Goals, workflows, or policies shift, revisit DoW, classes of service, WIP limits, and SLEs against fresh evidence.
 
-## 37. Những sai lầm thường gặp khi thiết kế hệ thống Kanban
+## 37. Common Mistakes When Designing a Kanban System
 
-**1. “Có ba cột To do – Doing – Done là đã vận hành Kanban.”** Cần hiểu loại item, DoW, policy, WIP và cách cải tiến flow.
+**1. "Having To do – Doing – Done means we run Kanban."** You need item definitions, DoW, explicit policies, WIP management, and flow feedback.
 
-**2. “Càng nhiều cột càng chuyên nghiệp.”** Chỉ tách khi trạng thái có nghĩa và giúp quyết định.
+**2. "More columns look more professional."** Split states only when meaningful decisions or queues occur there.
 
-**3. “Ready luôn tính WIP.”** Tùy điểm START của DoW; bài này Ready nằm ngoài WIP chính.
+**3. "Ready always counts in WIP."** Depends on DoW START; in this practice Ready lies outside active WIP.
 
-**4. “Blocked có thể đưa ra khỏi WIP để tạo chỗ.”** Theo policy bài này, blocked vẫn WIP và Age tăng.
+**4. "Remove blocked items from WIP to free slots."** Under our policy, blocked cards remain in WIP and keep aging.
 
-**5. “Một subtask UI và một PBI mẹ đều tính throughput.”** Đếm sai đơn vị, làm số lượng Done giả.
+**5. "Both UI subtasks and parent PBIs count toward throughput."** Mixing units fabricates Done metrics.
 
-**6. “WIP limit theo từng cột đủ rồi, không cần xem tổng.”** Cần hiểu cách phối hợp các giới hạn nếu đặt cả hai.
+**6. "Column WIP limits alone suffice without a total limit."** Align how column and aggregate caps interact if both exist.
 
-**7. “Build còn một ô trống thì phải kéo thêm.”** Nếu tổng đầy hoặc downstream nghẽn, kéo thêm có thể gây hại.
+**7. "Build has one empty slot, so pull more."** If total WIP is full or downstream is choked, pulling more adds congestion.
 
-**8. “WIP limit phải luôn đầy.”** Đó là giới hạn tối đa, không phải mục tiêu số lượng thẻ.
+**8. "WIP limits must always stay maxed out."** Limits are ceilings, not targets.
 
-**9. “Giảm WIP càng thấp càng tốt.”** Quá thấp có thể làm mất song song hữu ích và giảm throughput.
+**9. "Lower WIP is always better."** Over-restricting WIP kills legitimate concurrency and starves throughput.
 
-**10. “Giới hạn WIP cứ tính bằng số người ×2.”** Không có công thức phổ quát; xem kỹ năng, nút nghẽn và dữ liệu.
+**10. "Just set WIP equal to team size × 2."** No universal formula fits all; check skill mix, bottlenecks, and empirical data.
 
-**11. “Một item blocked là người phụ trách làm việc kém.”** Nguyên nhân có thể là phụ thuộc tổ chức, công cụ, quyền hoặc điều kiện kỹ thuật.
+**11. "A blocked item signals poor developer effort."** Causes often stem from cross-team waits, missing access, environments, or tech constraints.
 
-**12. “Tạo cột Pending Review không giới hạn giúp giải phóng Build.”** Nó có thể chỉ che hàng chờ thật.
+**12. "An unlimited Pending Review column relieves Build."** It simply disguises an unaddressed queue.
 
-**13. “Expedite không phải WIP.”** Công việc đã bắt đầu vẫn phải được hiển thị và tính, kể cả ngoại lệ.
+**13. "Expedites sit outside WIP."** Active started work must stay visible and counted, exceptions included.
 
-**14. “Mọi người nói gấp thì mọi item đều expedite.”** Thiếu chính sách mức độ thiệt hại, ưu tiên mất ý nghĩa.
+**14. "Anyone shouting 'urgent' gets expedite."** Without harm-based policies, prioritization breaks down.
 
-**15. “Fixed Date nghĩa đến sát deadline mới bắt đầu tăng tốc.”** Cần xem rủi ro, phụ thuộc và khả năng hoàn tất sớm.
+**15. "Fixed Date means wait near the deadline then rush."** Track dependency risk, forecasts, and progress early.
 
-**16. “Technical improvement không tạo giá trị nên không cần capacity.”** Một số cải tiến CI, test, security giúp dòng bền vững; cần ưu tiên có căn cứ.
+**16. "Technical improvements create zero user value, so give them no capacity."** CI, testing, and security health sustain flow; allocate capacity intentionally.
 
-**17. “Daily Kanban là cuộc báo cáo mỗi người làm gì hôm qua.”** Nên nhìn item già, blocker, WIP và việc có thể Done.
+**17. "Daily Kanban is reading what each person did yesterday."** Inspect aging cards, blockers, WIP, and what can reach Done.
 
-**18. “Họp nhiều hơn là cải tiến flow.”** Vòng phản hồi cần quyết định và hành động, không chỉ cập nhật.
+**18. "More meetings equal better flow."** Feedback loops require decisions and action, not endless updates.
 
-**19. “Cycle Time tính từ ngày tạo ticket.”** Phải theo START đã định; ngày tạo có thể nằm trước nhiều tuần.
+**19. "Cycle Time starts when a ticket is created."** Measure from defined START; creation dates may sit idle for weeks.
 
-**20. “Item đã code xong là Done.”** Nếu DoD đòi tích hợp/test, code xong chưa đủ.
+**20. "Code complete means Done."** Whenever DoD requires integration and tests, code complete falls short.
 
-**21. “Sprint Review là cổng xác định Done.”** Scrum không coi Review là release gate; Increment Done theo DoD.
+**21. "Sprint Review decides Done."** Scrum never uses Review as a release gate; DoD defines Done.
 
-**22. “Work Item Age bằng phần trăm hoàn thành.”** Tuổi là thời gian trôi qua.
+**22. "Work Item Age measures percent finished."** Age tracks elapsed time only.
 
-**23. “SLE P85 10 ngày nghĩa mọi item xong trước ngày 10.”** SLE là kỳ vọng theo phân bố, không bảo đảm từng item.
+**23. "An SLE of P85 ≤10 days means every card finishes by day 10."** SLE expresses a probabilistic expectation across a distribution, not an individual guarantee.
 
-**24. “Age 12 và SLE 10 nghĩa còn -2 ngày.”** Không suy residual time bằng phép trừ phân vị.
+**24. "Age 12 minus SLE 10 leaves -2 days."** Never subtract percentiles from survivor age to forecast remaining duration.
 
-**25. “Cycle Time của các item đã Done là đủ.”** Cần xem item chưa Done, bị chặn và tuổi cao.
+**25. "Cycle Time of Done items tells the whole story."** Ignoring open aging and blocked cards induces survivor bias.
 
-**26. “Throughput là số PR merge.”** Chỉ đúng nếu work item/DoW đã định nghĩa như vậy; PBI Done theo DoD có nghĩa khác.
+**26. "Throughput equals merged PRs."** True only if your DoW unit is PRs; PBI throughput means DoD-compliant value items.
 
-**27. “Cứ chia ticket nhỏ tùy ý để tăng throughput.”** Cần lát cắt giá trị và giữ chất lượng.
+**27. "Slice cards arbitrarily tiny to boost throughput."** Preserve vertical value slices and full quality.
 
-**28. “Little's Law cho biết deadline P95.”** Nó là quan hệ trung bình dưới điều kiện phù hợp.
+**28. "Little's Law predicts P95 deadlines."** It connects long-term averages under steady-state conditions.
 
-**29. “CFD tự cho biết reviewer có lỗi.”** Biểu đồ chỉ nêu hiện tượng, cần điều tra nguyên nhân.
+**29. "A CFD proves reviewers caused delays."** Charts show inventory buildup; diagnosing cause requires investigation.
 
-**30. “Flow Efficiency càng cao bằng cách bỏ test càng tốt.”** Quality guardrails không được hy sinh.
+**30. "Push Flow Efficiency higher by cutting tests."** Quality guardrails are non-negotiable.
 
-**31. “Giảm WIP xong thì có thể tự hứa ngày giao.”** Cần dữ liệu và bất định dự báo; phụ thuộc có thể thay đổi.
+**31. "Tightening WIP lets us promise exact ship dates."** Uncertainty and changing dependencies still require probabilistic forecasts.
 
-**32. “Một SLE hợp mọi loại incident, PBI, migration.”** Cần phân loại khi đặc điểm dịch vụ khác đáng kể.
+**32. "One SLE fits incidents, feature PBIs, and migrations alike."** Segment classes when service profiles diverge significantly.
 
-**33. “Không cần chính sách hủy, cứ kéo item về Ready.”** Việc hủy/tạm dừng cần lý do, dấu vết và cách đo minh bạch.
+**33. "Skip cancellation rules; just drag cards back to Ready."** Dropped/paused work needs transparent tracking separate from throughput.
 
-**34. “Càng nhiều màu thẻ càng dễ quản lý.”** Màu chỉ hữu ích khi có ý nghĩa nhất quán và người dùng đọc được.
+**34. "More card colors make management easier."** Color coding helps only when limited, consistent, and legible.
 
-**35. “Làm Kanban phải bỏ Scrum.”** Kanban có thể bổ sung quản lý flow trong Scrum.
+**35. "Adopting Kanban forces dropping Scrum."** Kanban flow practices complement Scrum seamlessly.
 
-**36. “Các Scrum Teams cùng sản phẩm có thể mỗi nhóm dùng DoD riêng.”** Scrum yêu cầu DoD chung cho cùng sản phẩm.
+**36. "Scrum Teams sharing one product can keep different DoDs."** Scrum requires a shared DoD per product.
 
-**37. “Một nhóm nền tảng chậm thì nhóm sản phẩm không cần đo blocked time.”** Phụ thuộc ngoài nhóm vẫn ảnh hưởng dòng giá trị.
+**37. "If a platform team is slow, product teams don't count that blocked time."** External waits still delay end-to-end value flow.
 
-**38. “Bảng đẹp chứng minh người học nhận giá trị.”** Cần xem outcome sử dụng, chất lượng và phần sản phẩm có thể dùng.
+**38. "A tidy board proves users got value."** Track adoption outcomes, quality, and usable Increments.
 
-**39. “Thử WIP limit mới mà không có guardrails.”** Số liệu flow tốt hơn có thể che lỗi hoặc quá tải nhân sự.
+**39. "Test tighter WIP limits with no guardrails."** Apparent speedups may hide defects or team burnout.
 
-**40. “Nếu số liệu sau hai tuần đẹp hơn thì chắc do chính sách WIP.”** Mẫu nhỏ không tự chứng minh nhân quả.
+**40. "Two good weeks prove WIP limits caused the gain."** Small samples alone cannot isolate causation.
 
-**41. “Một sự cố dữ liệu có thể chờ Daily Kanban rồi mới xử lý.”** Incident phải xử lý theo quyền và mức độ ngay.
+**41. "Security data bugs can wait until tomorrow's Daily Kanban."** Handle incidents right away per severity and authority.
 
-**42. “Bảo mật/luật là rào cản cần xóa để flow nhanh.”** Kiểm soát bắt buộc phải giữ; cải tiến cách chuẩn bị bằng chứng và hợp tác.
+**42. "Security and compliance are red tape to delete for flow."** Keep mandatory controls; streamline evidence readiness and collaboration instead.
 
-**43. “Chỉ cần WIP limit chặt là khỏi cần CI/TDD.”** Phải cải tiến kỹ thuật để giảm lỗi và chờ.
+**43. "Strict WIP limits eliminate the need for CI/TDD."** Engineering quality practices prevent rework and queues.
 
-**44. “Tổ chức phải tái cấu trúc mọi nhóm trước khi dùng Kanban.”** Có thể bắt đầu từ hệ thống hiện tại và cải tiến theo bằng chứng.
+**44. "Reorganize the whole company before trying Kanban."** Start with current structures and evolve empirically.
 
-**45. “Số lượng item đang mở cho biết năng suất từng người.”** WIP là thông tin trạng thái hệ thống, không là thước đo công trạng cá nhân.
+**45. "Open card counts measure individual productivity."** WIP describes system state, not personal performance.
 
-## 38. Rubric đánh giá bản thiết kế Kanban theo năng lực áp dụng
+## 38. Competency-Based Kanban Design Assessment Rubric
 
-Thay vì chấm số cột, số màu hay số thẻ, hãy đánh giá người học có **thiết kế một hệ thống ra quyết định nhất quán** hay không.
+Rather than grading column counts, colors, or card volume, evaluate whether the learner designed a **coherent decision-making system**.
 
-### 38.1. Bảng tiêu chí 100 điểm
+### 38.1. 100-Point Criteria Table
 
-| Năng lực | Điểm tối đa | Bằng chứng đạt |
+| Competency | Max Points | Evidence of Mastery |
 | --- | ---: | --- |
-| **Hiểu dịch vụ và dòng giá trị** | 10 | Người dùng, outcome, phạm vi và rủi ro rõ |
-| **Definition of Workflow** | 15 | Loại item, START/FINISH, trạng thái, DoD rõ |
-| **Board và WIP limits** | 20 | Giới hạn cột/tổng nhất quán, phản ứng khi đầy |
-| **Explicit policies** | 15 | Ready, pull, blocked, expedite, class of service, entry/exit |
-| **Flow metrics và SLE** | 15 | Đúng WIP, Age, CT, throughput, P85/SLE và đơn vị |
-| **Quyết định khi mô phỏng** | 10 | Gỡ blocker, hỗ trợ downstream, không che WIP |
-| **Tích hợp chất lượng và giá trị** | 10 | DoD, CI/test, quyền dữ liệu, phản hồi người học |
-| **Thử nghiệm cải tiến** | 5 | Giả thuyết, dữ liệu, guardrail và điểm xem lại |
-| **Tổng** | **100** | |
+| **Service & value stream understanding** | 10 | Clear users, outcomes, flow boundaries, and risks |
+| **Definition of Workflow** | 15 | Explicit item unit, START/FINISH, states, and DoD |
+| **Board & WIP limits** | 20 | Coherent column/total limits and full-state actions |
+| **Explicit policies** | 15 | Practical Ready, pull, blocked, expedite, service classes, entry/exit |
+| **Flow metrics & SLE** | 15 | Accurate WIP, Age, CT, throughput, P85/SLE, and units |
+| **Simulation decisions** | 10 | Unblocks work, swarms downstream, never hides WIP |
+| **Quality & value integration** | 10 | DoD, CI/tests, data rights, learner feedback |
+| **Improvement experiment** | 5 | Testable hypothesis, baseline, guardrails, review checkpoint |
+| **Total** | **100** | |
 
-Điểm số là **khung tự đánh giá trong bài học**, không phải tiêu chuẩn chứng nhận Kanban.
+Scores provide a **study self-assessment guide**, not an official Kanban certification rubric.
 
-### 38.2. Ba mức chất lượng bài nộp
+### 38.2. Three Submission Quality Tiers
 
-**Cần hoàn thiện:**
+**Needs Improvement:**
 
-- Có sơ đồ cột nhưng không rõ START/Done.
-- WIP limit không có tác dụng hoặc bị né bằng cột ẩn.
-- Blocked không được tính, expedite không có quyền.
-- Không thể tính đúng Age/Cycle Time.
-- Chỉ nói “làm nhanh hơn” mà không có bằng chứng, DoD hoặc rủi ro.
+- Has column boxes yet lacks clear START/Done definitions.
+- WIP limits lack enforcement or get bypassed via hidden buffer columns.
+- Excludes blocked cards from WIP or lacks expedite authority rules.
+- Miscomputes Age or Cycle Time.
+- Promises "faster delivery" lacking DoD, evidence, or risk controls.
 
-**Đạt yêu cầu:**
+**Satisfactory:**
 
-- Ranh giới, đơn vị công việc và DoD rõ.
-- Board phản ánh trạng thái thật và giới hạn cột/tổng nhất quán.
-- Chính sách kéo/blocked/expedite có thể thực hiện được.
-- Đo đúng bốn flow metrics và có SLE có nguồn/giả định.
-- Xử lý được các tình huống WIP đầy mà không tự gọi item chưa Done là Done.
+- Clear flow boundaries, work units, and DoD.
+- Board mirrors real state with aligned column and total WIP limits.
+- Actionable pull, blocked, and expedite policies.
+- Accurate definitions across all four flow metrics plus reasoned/assumed SLE.
+- Handles full-WIP scenarios without marking unfinished work Done.
 
-**Tốt:**
+**Strong:**
 
-- Thiết kế gắn với Product Goal và feedback người học.
-- Có bằng chứng về nút nghẽn, năng lực và quyền thực tế.
-- Có giả thuyết điều chỉnh WIP có thể bác bỏ bằng dữ liệu.
-- Có guardrails chất lượng, dữ liệu và sức bền làm việc.
-- Xem được phối hợp Scrum, XP, Kanban mà không chồng nghi lễ.
-- Biết khi nào **giữ, đổi hoặc dừng** một chính sách.
+- Anchors board design directly to the Product Goal and learner feedback.
+- Ties limits to bottleneck evidence, permissions, and capability constraints.
+- Frames falsifiable WIP experiment hypotheses.
+- Balances quality, security, data privacy, and sustainable pace guardrails.
+- Integrates Scrum, XP, and Kanban cleanly without ceremony bloat.
+- Specifies clear criteria to **keep, adjust, or halt** policies.
 
-### 38.3. Ba lỗi mang tính chặn đánh giá
+### 38.3. Three Blocking Failures
 
-Dù thiết kế trình bày đẹp, cần yêu cầu sửa nếu:
+Even neatly formatted designs fail assessment if they:
 
-1. **Có lệnh chuyển chưa đạt DoD thành Done** để tăng throughput hoặc đạt chỉ tiêu.
-2. **Có cách bỏ qua an toàn dữ liệu/quyền bắt buộc** để xử lý expedite nhanh.
-3. **Có thao tác giấu WIP/blocked** làm các chỉ số không còn phản ánh đúng dòng công việc.
+1. **Permit marking unfinished DoD work as Done** to boost throughput or hit targets.
+2. **Bypass mandatory security or data privacy checks** to speed up expedites.
+3. **Hide WIP or blocked items** so flow metrics no longer mirror reality.
 
-Những điểm này không chỉ sai kỹ thuật Kanban mà còn phá mục tiêu giao phần mềm đáng tin của Agile.
+These flaws break both Kanban fundamentals and Agile's core promise of reliable software delivery.
 
-## 39. Checklist bàn giao một hệ thống Kanban có thể thử trong thực tế
+## 39. Handover Checklist for Testing a Kanban System in Practice
 
-### A. Giá trị và phạm vi dịch vụ
+### A. Value and Service Scope
 
-1. **Dịch vụ:** Nhóm biết đang phục vụ loại nhu cầu nào không?
-2. **Người dùng:** Có biết ai nhận giá trị sau khi item Done?
-3. **Outcome:** Có mục tiêu ngoài số ticket được hoàn tất?
-4. **Ranh giới:** Điểm bắt đầu/kết thúc có xác định và sử dụng nhất quán?
-5. **Sản phẩm:** Nếu dùng Scrum, Product Goal và Product Backlog có được tôn trọng?
-6. **Loại công việc:** PBI, incident, defect và subtask có được phân biệt?
-7. **Độ lớn item:** Có cách chia lát cắt đủ nhỏ mà vẫn có giá trị?
+1. **Service:** Does the team know which demand types it serves?
+2. **Users:** Is it clear who benefits once an item reaches Done?
+3. **Outcome:** Are there goals beyond raw ticket completion counts?
+4. **Boundaries:** Are START and FINISH defined and applied consistently?
+5. **Product:** When using Scrum, are Product Goal and Product Backlog respected?
+6. **Work types:** Are PBIs, incidents, defects, and subtasks clearly separated?
+7. **Right-sizing:** Can large work be split into thin vertical value slices?
 
-### B. Board và Definition of Workflow
+### B. Board and Definition of Workflow
 
-8. **Trạng thái:** Mỗi cột có ý nghĩa quan sát được?
-9. **Ready:** Điều kiện vào Ready có thực tế và không quá thủ tục?
-10. **Build:** Developers biết khi nào kéo và khi nào chuyển review?
-11. **Review:** Có kiểm tra mã, CI và quyền phù hợp?
-12. **Verify:** Có test tích hợp, dữ liệu và nghiệm thu kỹ thuật theo rủi ro?
-13. **Done:** DoD là chuẩn chất lượng thật, không phải lịch họp?
-14. **Release:** Có phân biệt Done với phát hành và nghiệm thu hợp đồng?
-15. **Blocked:** Item vẫn hiển thị, tính WIP và có người gỡ?
-16. **Hủy/tạm dừng:** Có policy riêng không tạo throughput giả?
-17. **Chuyển ngược:** Item quay lại Build/Review được ghi rõ và vẫn tính WIP?
+8. **States:** Does every column mark an observable, meaningful step?
+9. **Ready:** Are entry criteria practical rather than bureaucratic?
+10. **Build:** Do Developers know when to pull in and when to hand off to review?
+11. **Review:** Are code quality, CI checks, and security reviews covered?
+12. **Verify:** Are risk-based integration, data, and acceptance tests performed?
+13. **Done:** Is DoD a real quality threshold rather than a meeting schedule?
+14. **Release:** Are Done, production release, and contract acceptance distinct?
+15. **Blocked:** Do stalled items remain visible in WIP with an unblocking owner?
+16. **Cancellation / pause:** Are dropped items logged separately from throughput?
+17. **Rework moves:** Are backward transitions visible while preserving WIP tracking?
 
-### C. Giới hạn và kéo công việc
+### C. Limits and Pulling Work
 
-18. **WIP cột:** Giới hạn từng bước có lý do dựa trên năng lực/hàng chờ?
-19. **WIP tổng:** Nếu có giới hạn tổng, có được kiểm tra cùng giới hạn cột?
-20. **Không lấp đầy bằng mọi giá:** WIP limit được hiểu là mức tối đa?
-21. **Pull:** Có cơ chế kiểm tra downstream trước khởi động mới?
-22. **Khi đầy:** Nhóm biết phải giúp hoàn tất/gỡ blocker chứ không tạo cột ẩn?
-23. **Chính sách ngoại lệ:** Có quyền và số slot expedite rõ?
-24. **Expedite là WIP:** Không dùng nhãn khẩn để làm việc biến mất?
-25. **Fixed Date:** Có cách xem rủi ro mốc thay vì đợi sát hạn?
-26. **Improvement:** Có dành năng lực hợp lý cho kiểm thử, CI và giảm nợ kỹ thuật?
-27. **Replenishment:** Có nguyên tắc chọn PBI tiếp theo từ Ready?
+18. **Column WIP:** Are column caps grounded in queues and capacity?
+19. **Total WIP:** If used, is the aggregate cap enforced alongside column limits?
+20. **No artificial filling:** Are WIP limits respected as ceilings rather than quotas?
+21. **Pull discipline:** Does the team check downstream capacity before starting anew?
+22. **When full:** Does the team swarm and unblock rather than spawning hidden buffers?
+23. **Exception policy:** Are expedite slot counts and activation rights explicit?
+24. **Expedite in WIP:** Are urgent items tracked transparently inside real WIP?
+25. **Fixed Date:** Are deadline risks surfaced early rather than crammed late?
+26. **Improvement work:** Is capacity allocated sensibly for CI, tests, and tech debt?
+27. **Replenishment:** Are selection rules from Ready clear and value-driven?
 
-### D. Đo lường và kỳ vọng dịch vụ
+### D. Measurement and Service Expectations
 
-28. **WIP:** Có đếm đúng item đã start nhưng chưa Done tại một thời điểm?
-29. **Age:** Có quan sát item chưa Done, nhất là item blocked?
-30. **Cycle Time:** Chỉ tính từ START tới FINISH cho item đã Done?
-31. **Throughput:** Đếm đúng đơn vị Done theo kỳ?
-32. **Đơn vị:** Ngày lịch hay ngày làm việc được nêu rõ?
-33. **SLE:** Có tỷ lệ, thời gian, ranh giới, loại item và giả định?
-34. **Phân vị:** P85/P95 được tính theo phương pháp đã công bố?
-35. **Dữ liệu chưa đủ:** Không tuyên bố xác suất chính xác từ mẫu quá ít?
-36. **Item dở:** Không bỏ Work Item Age vì chỉ nhìn Cycle Time đã Done?
-37. **Dự báo:** Không biến throughput trung bình thành cam kết chắc chắn?
-38. **Không gaming:** Không đổi nhãn, tách task giả hoặc hạ DoD để đẹp số?
-39. **CFD/aging chart:** Có dùng để đặt câu hỏi, không đổ lỗi?
+28. **WIP:** Does point-in-time WIP count all started, unfinished items accurately?
+29. **Age:** Is Work Item Age actively monitored, especially on blocked work?
+30. **Cycle Time:** Measured strictly START → FINISH for completed items only?
+31. **Throughput:** Counted cleanly per period using uniform value units?
+32. **Units:** Are calendar vs. working days stated explicitly?
+33. **SLE:** Includes percentile, duration, boundaries, item class, and assumptions?
+34. **Percentiles:** Calculated using a declared method such as nearest-rank?
+35. **Sparse data:** Avoids claiming tight probabilistic certainty from tiny samples?
+36. **Open work visibility:** Uses Work Item Age alongside Cycle Time?
+37. **Forecasting:** Avoids converting average throughput into hard date promises?
+38. **Anti-gaming:** Guards against relabeling, micro-splitting, or weakening DoD?
+39. **Charts:** Uses CFDs and aging charts for inquiry, never blame?
 
-### E. Chất lượng, an toàn và phản hồi người dùng
+### E. Quality, Safety, and User Feedback
 
-40. **Definition of Done:** Có tuân chuẩn sản phẩm và tổ chức?
-41. **CI/XP:** Có tích hợp và kiểm thử sớm, phù hợp rủi ro?
-42. **Permission/data:** Có bảo vệ dữ liệu người học theo quyền?
-43. **Concurrency/retry:** Có xem các tình huống dễ gây sai dữ liệu?
-44. **Release gate:** Có giữ đúng các điều kiện bắt buộc?
-45. **Outcome:** Có đo người học đăng ký và mở bài được không?
-46. **Phản hồi:** Có cơ chế nghiên cứu/Review giúp Product Backlog thích ứng?
-47. **Khách hàng/hợp đồng:** Có phân biệt backlog với quyền thay nghĩa vụ?
+40. **Definition of Done:** Honors product and organizational standards?
+41. **CI / XP:** Applies early integration and risk-appropriate testing?
+42. **Permissions / data:** Protects learner records under proper access control?
+43. **Concurrency / retries:** Tests failure modes capable of corrupting data?
+44. **Release gates:** Preserves mandatory operational controls?
+45. **Outcomes:** Tracks whether learners actually enroll and open lessons?
+46. **Feedback:** Feeds research and Review findings back into the Product Backlog?
+47. **Customer / contracts:** Separates backlog ordering from contract-change authority?
 
-### F. Phối hợp và cải tiến liên tục
+### F. Collaboration and Continuous Improvement
 
-48. **Daily flow:** Có nhìn item già, blocker, khả năng Done?
-49. **Không họp trùng:** Nếu dùng Scrum, Daily Scrum có thể hỗ trợ Kanban mà không tăng nghi thức vô ích?
-50. **Dependency:** Có người gỡ blocker ngoài nhóm và mốc kiểm tra lại?
-51. **Service delivery review:** Có đánh giá độ ổn định, chất lượng và SLE?
-52. **Giả thuyết cải tiến:** Có một vấn đề cụ thể và dự đoán có thể kiểm chứng?
-53. **Guardrails:** Có lỗi production, dữ liệu, DoD và nhịp bền vững?
-54. **Điểm xem lại:** Có ngày/điều kiện đánh giá thay WIP limit?
-55. **Nhân quả:** Có tránh tuyên bố “chính sách này chắc chắn gây cải thiện” từ mẫu nhỏ?
-56. **Học hỏi:** Khi dữ liệu trái giả thuyết, nhóm có sẵn sàng đổi policy?
+48. **Daily flow:** Reviews aging cards, blockers, and finishing chances?
+49. **No duplicate meetings:** In Scrum, merges flow review cleanly into Daily Scrum?
+50. **Dependencies:** Assigns owners and follow-up dates for external blockers?
+51. **Service delivery review:** Inspects stability, quality, and SLE trends?
+52. **Experiment hypothesis:** Grounds policy shifts in an observed problem and falsifiable forecast?
+53. **Guardrails:** Tracks production defects, data integrity, DoD, and sustainable pace?
+54. **Review checkpoints:** Sets concrete dates/conditions to revisit WIP changes?
+55. **Causation humility:** Avoids declaring definite causation from small trials?
+56. **Willingness to pivot:** Adapts or rolls back policies when evidence contradicts assumptions?
 
-**Checklist là công cụ kiểm tra, không phải một quy trình phê duyệt bổ sung phải ký từng mục trước khi kéo một PBI.** Chọn mức chi tiết vừa đủ với rủi ro và khả năng vận hành.
+**This checklist is an inspection guide, not extra red tape requiring sign-off before pulling a PBI.** Tailor detail to actual risk and team bandwidth.
 
-## 40. Tổng kết: từ bảng Kanban tới hệ thống cung cấp giá trị có thể cải tiến
+## 40. Summary: From Task Board to an Improvable Value Delivery System
 
-Thực hành thiết kế hệ thống Kanban với chính sách và giới hạn WIP là bài tập kết hợp **tư duy sản phẩm, luồng công việc, chất lượng kỹ thuật, đo lường và cộng tác**. Mục đích không phải làm mọi người luôn bận, mà là giúp **những yêu cầu quan trọng đi tới kết quả có thể sử dụng một cách đáng tin, nhìn thấy thời gian chờ và giảm tồn đọng**.
+Designing a Kanban system with explicit policies and WIP limits brings together **product thinking, workflow mechanics, technical quality, measurement, and collaboration**. The goal is not keeping everyone busy, but **reliably moving high-value work to usable outcomes while exposing waits and shrinking backlogs**.
 
-| Chỉ dựng bảng | Thiết kế và vận hành hệ thống Kanban |
+| Merely Building a Board | Designing & Operating a Kanban System |
 | --- | --- |
-| Thêm cột khi gặp vấn đề | Xác định DoW và chính sách trạng thái theo dòng công việc thật |
-| Không rõ đơn vị ticket | Phân biệt PBI, subtask, defect, incident và loại dịch vụ |
-| Cứ có việc là bắt đầu | Kéo việc theo năng lực, ưu tiên giá trị và giới hạn WIP |
-| Blocked được bỏ ra khỏi Doing | Blocked vẫn hiện, tính WIP/Age và có người gỡ |
-| Mọi yêu cầu đều khẩn | Có class of service, expedite theo quyền và chi phí gián đoạn |
-| Báo “đã code” là Done | Chỉ gọi Done khi đạt DoD và có Increment sử dụng được |
-| Chỉ nhìn bao nhiêu task xong | Đo WIP, Age, Cycle Time, throughput, chất lượng và outcome |
-| SLE là hạn chót bắt buộc | SLE là kỳ vọng thời gian theo phân bố, có nguồn và giới hạn |
-| Cột Review đầy thì cứ đẩy thêm | Giảm pull mới, hỗ trợ downstream, xử lý nguyên nhân |
-| Đếm WIP một lần rồi quên | Theo dõi trạng thái và điều chỉnh policy bằng phản hồi |
-| Kanban phải thay Scrum | Kanban có thể bổ sung flow trong Scrum cùng XP/CI |
-| Cải tiến là đổi số WIP cho đẹp | Thử có giả thuyết, đo trước/sau, giữ guardrails và xem lại |
+| Add columns whenever pain hits | Define DoW and state policies around real flow |
+| Mix arbitrary ticket sizes | Separate PBIs, subtasks, defects, incidents, and demand classes |
+| Start work whenever available | Pull by capacity, value priority, and WIP limits |
+| Hide blocked cards out of Doing | Keep blocked cards visible, aging in WIP, with clear owners |
+| Label everything urgent | Enforce service classes, authorized expedites, and disruption logs |
+| Call "coded" Done | Mark Done only when DoD and usability hold |
+| Count finished tasks alone | Track WIP, Age, Cycle Time, throughput, quality, and outcomes |
+| Treat SLE as a hard deadline | Treat SLE as probabilistic distribution expectation with bounds |
+| Keep pushing into full Review | Stop pulling upstream, swarm downstream, fix root causes |
+| Count WIP once and forget it | Monitor flow live and tune policies from feedback |
+| Pit Kanban against Scrum | Complement Scrum flow alongside XP/CI practices |
+| Tweak WIP numbers for looks | Run hypothesis-driven trials with before/after metrics and guardrails |
 
-### 40.1. Chu trình vận hành cần nhớ
+### 40.1. Core Operational Loop
 
 ~~~mermaid
 flowchart TD
-    A["Hiểu người dùng, dịch vụ và giá trị"] --> B["Định nghĩa Workflow: item, START/FINISH, DoD"]
-    B --> C["Trực quan hóa bảng, đặt WIP và explicit policies"]
-    C --> D["Pull công việc theo năng lực và ưu tiên"]
-    D --> E["Ưu tiên hoàn tất; xử lý blocked/expedite đúng quyền"]
-    E --> F["Đo WIP, Age, Cycle Time, throughput, SLE và chất lượng"]
-    F --> G["Thu phản hồi người dùng và nhóm"]
-    G --> H["Thử cải tiến nhỏ với guardrails"]
+    A["Understand users, service, and value"] --> B["Define Workflow: unit, START/FINISH, DoD"]
+    B --> C["Visualize board, set WIP and explicit policies"]
+    C --> D["Pull work by capacity and priority"]
+    D --> E["Swarm to finish; manage blocked/expedite under authority"]
+    E --> F["Track WIP, Age, Cycle Time, throughput, SLE, quality"]
+    F --> G["Gather user and team feedback"]
+    G --> H["Run small improvement trials with guardrails"]
     H --> C
 ~~~
 
-### 40.2. Ba thông điệp quan trọng nhất
+### 40.2. Three Core Takeaways
 
-**Thứ nhất — Hệ thống phải có ranh giới và chính sách tường minh.** Nếu không biết khi nào một item bắt đầu, Done hoặc bị chặn, các chỉ số sẽ không đáng tin và nhóm không biết khi nào được kéo thêm việc.
+**First — Boundaries and policies must be explicit.** Without clear agreement on when work starts, finishes Done, or becomes blocked, metrics distort and pull decisions turn arbitrary.
 
-**Thứ hai — WIP limit tồn tại để thay đổi hành vi, không chỉ để trang trí.** Khi Review đầy và tổng WIP chạm giới hạn, nhóm nên xem khả năng hoàn tất, gỡ blocker và hỗ trợ downstream thay vì mở thêm việc để ai cũng trông bận.
+**Second — WIP limits exist to shift behavior, not decorate boards.** When Review fills and total WIP hits its cap, teams swarm to finish, clear blockers, and help downstream rather than pulling fresh work to appear busy.
 
-**Thứ ba — Số liệu phải phục vụ giá trị và chất lượng.** Cycle Time và throughput không thay Product Goal, DoD, quyền dữ liệu hay phản hồi thực của người học. Khi phải chọn giữa một biểu đồ đẹp và Increment đáng tin, **phải giữ chất lượng và minh bạch rủi ro**.
+**Third — Metrics must serve value and quality.** Cycle Time and throughput never replace the Product Goal, DoD, data privacy, or real learner outcomes. Whenever forced to choose between prettier charts and a trustworthy Increment, **protect quality and keep risks transparent**.
 
-Trong **AGILE_DEVELOPMENT**, bài thực hành này nối **user story và Product Backlog** với nhu cầu người dùng; nối **Scrum** với mục tiêu, tính minh bạch và Increment Done; nối **XP/CI** với kiểm chứng kỹ thuật liên tục; và dùng **Kanban** để quan sát WIP, Work Item Age, Cycle Time, throughput và chính sách kéo. Với tư duy **Lean và cải tiến liên tục**, nhóm bắt đầu từ workflow thật, thử giới hạn có lý do, giữ an toàn, đo tác động và điều chỉnh theo bằng chứng.
+Within **AGILE_DEVELOPMENT**, this practice bridges **user stories and Product Backlogs** to user needs; **Scrum** to goals, transparency, and Done Increments; **XP/CI** to rapid technical validation; and **Kanban** to visible WIP, Work Item Age, Cycle Time, throughput, and pull discipline. Grounded in **Lean and continuous learning**, teams start from real workflow, test reasoned limits safely, measure real impacts, and adapt on evidence.
 
-**Kết luận:** Một hệ thống Kanban tốt không phải hệ thống có nhiều thẻ được di chuyển nhất, mà là hệ thống giúp đội **hoàn tất những lát cắt giá trị một cách ổn định, nhìn thấy và xử lý trở ngại sớm, tôn trọng giới hạn năng lực và không ngừng học cách phục vụ người dùng tốt hơn**.
+**Conclusion:** A great Kanban system is not the one shifting the most cards — it is the one enabling teams to **deliver meaningful value slices steadily, expose and resolve impediments early, respect real capacity bounds, and continuously learn how to serve users better**.

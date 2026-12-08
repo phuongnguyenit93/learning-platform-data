@@ -1,12 +1,12 @@
-# Ghi đè cấu hình
+# Configuration Overrides
 
-## Ghi đè cấu hình trong DSL cấu hình là gì?
+## What Is a Configuration Override in a Configuration DSL?
 
-Trong một ngôn ngữ chuyên miền dùng để mô tả cấu hình (configuration DSL), cùng một ứng dụng thường cần chạy ở nhiều môi trường và với nhiều mục đích khác nhau. Một cấu hình cơ sở có thể mô tả cổng mạng, database, logging, giới hạn tài nguyên và các rule nghiệp vụ. Khi triển khai ở máy phát triển, môi trường kiểm thử hoặc production, một số giá trị cần thay đổi mà không phải sao chép toàn bộ cấu hình.
+In a domain-specific language used to describe configuration (configuration DSL), the same application often needs to run across multiple environments and for different purposes. A base configuration may describe network ports, databases, logging, resource limits, and business rules. When deploying to a developer machine, test environment, or production, some values need to change without duplicating the entire configuration.
 
-**Ghi đè cấu hình (configuration override)** là cơ chế cho phép một nguồn cấu hình có độ ưu tiên cao hơn thay thế hoặc điều chỉnh giá trị được khai báo ở nguồn có độ ưu tiên thấp hơn. Cấu hình cuối cùng được tạo từ các giá trị mặc định, cấu hình chung, profile, môi trường triển khai, tham số dòng lệnh hoặc các nguồn được hệ thống cho phép.
+A **configuration override** is a mechanism allowing a higher-priority configuration source to replace or adjust values declared in a lower-priority source. The final configuration is built from default values, shared configuration, profiles, deployment environments, command-line arguments, or other sources permitted by the system.
 
-Ví dụ, DSL khai báo cấu hình cơ sở:
+For example, a DSL declaring a base configuration:
 
 ~~~text
 SERVICE checkout {
@@ -27,7 +27,7 @@ SERVICE checkout {
 }
 ~~~
 
-Khi chạy trên production, hệ thống có thể ghi đè một số giá trị:
+When running in production, the system can override certain values:
 
 ~~~text
 OVERRIDE SERVICE checkout {
@@ -38,56 +38,56 @@ OVERRIDE SERVICE checkout {
 }
 ~~~
 
-Kết quả là cấu hình cuối cùng giữ nguyên những giá trị không bị ghi đè, đồng thời dùng các giá trị mới cho những đường dẫn được chỉ định. Trong ví dụ này, host của HTTP vẫn là 127.0.0.1 nếu không có lớp cấu hình khác thay đổi nó; port và các trường được nêu trong override nhận giá trị mới.
+As a result, the final configuration preserves unoverridden values while applying the new values at the specified paths. In this example, the HTTP host remains `127.0.0.1` if no other configuration layer modifies it; the port and the fields specified in the override receive the new values.
 
-Cơ chế này hữu ích vì:
+This mechanism is useful because:
 
-- Một cấu hình chung có thể được tái sử dụng giữa nhiều môi trường.
-- Mỗi môi trường chỉ cần khai báo phần khác biệt.
-- Giá trị triển khai có thể được cung cấp từ biến môi trường hoặc dòng lệnh.
-- Người vận hành có thể điều chỉnh một phần cấu hình mà không sao chép toàn bộ tài liệu.
-- Các profile như development, test và production có thể dùng chung cấu trúc.
-- Hệ thống có thể ghi nhận nguồn gốc và lý do của từng giá trị cuối cùng.
+- A shared configuration can be reused across multiple environments.
+- Each environment only needs to declare the differences.
+- Deployment values can be supplied from environment variables or command-line arguments.
+- Operators can adjust part of a configuration without duplicating the entire document.
+- Profiles such as `development`, `test`, and `production` can share a common structure.
+- The system can record the origin and rationale of each final value.
 
-Ghi đè cấu hình không đơn giản chỉ là thay một chuỗi bằng chuỗi khác. Một DSL cần xác định rõ nguồn nào có quyền ưu tiên, cách hợp nhất object và collection, ý nghĩa của null hoặc giá trị bị thiếu, cách kiểm tra kiểu và cách xử lý xung đột. Nếu các quy tắc này không được đặc tả, cùng một cấu hình có thể tạo kết quả khác nhau tùy thứ tự nạp file hoặc cách chạy ứng dụng.
+Configuration overrides are not simply replacing one string with another. A DSL must clearly specify which source has precedence, how objects and collections are merged, the meaning of `null` or missing values, how types are checked, and how conflicts are handled. If these rules are unspecified, the same configuration may produce different results depending on file load order or how the application is launched.
 
-## Phân biệt override với default, merge, inheritance và patch
+## Distinguishing Override from Default, Merge, Inheritance, and Patch
 
-Các khái niệm này có liên quan nhưng không đồng nhất.
+These concepts are related but not identical.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Default | Giá trị được dùng khi không có giá trị cụ thể | port mặc định là 8080 |
-| Override | Giá trị ưu tiên hơn thay thế giá trị đã có | production đặt port thành 8443 |
-| Merge | Kết hợp nhiều cấu trúc theo quy tắc | ghép hai object cấu hình |
-| Inheritance | Cấu hình con nhận giá trị từ cấu hình cha | profile production kế thừa base |
-| Patch | Tập thao tác thay đổi một cấu hình hiện tại | replace field, add item, remove key |
-| Interpolation | Thay placeholder bằng giá trị từ context | đọc DB_HOST từ môi trường |
-| Runtime mutation | Thay đổi trạng thái cấu hình khi ứng dụng đang chạy | cập nhật log level qua API |
+| Default | Value used when no specific value is provided | port defaults to 8080 |
+| Override | Higher-priority value replacing an existing value | production sets port to 8443 |
+| Merge | Combining multiple structures according to rules | merging two configuration objects |
+| Inheritance | Child configuration receiving values from a parent | production profile inherits base |
+| Patch | Set of operations modifying an existing configuration | replace field, add item, remove key |
+| Interpolation | Replacing a placeholder with a value from context | reading DB_HOST from the environment |
+| Runtime mutation | Changing configuration state while the app is running | updating log level via API |
 
-Một giá trị default chỉ được dùng khi không có giá trị khác theo quy tắc. Override thể hiện một nguồn có chủ đích thay thế giá trị trước đó. Merge là thuật toán kết hợp các phần cấu trúc; một override có thể sử dụng merge để chỉ thay đổi một nhánh.
+A default value is used only when no other value exists according to the rules. An override expresses an intentional source replacing a prior value. Merge is the algorithm that combines structural parts; an override may use merging to modify only a single branch.
 
-Inheritance mô tả quan hệ giữa các cấu hình, còn precedence xác định giá trị nào thắng khi nhiều lớp cùng khai báo một đường dẫn. Một profile có thể kế thừa base nhưng vẫn cần quy tắc ưu tiên giữa profile, biến môi trường và CLI.
+Inheritance describes relationships between configurations, whereas precedence determines which value wins when multiple layers declare the same path. A profile may inherit from base while still needing precedence rules among profiles, environment variables, and CLI arguments.
 
-Patch thường mô tả thao tác cụ thể, chẳng hạn thêm phần tử, xóa khóa hoặc thay thế giá trị. Override có thể được xem là một dạng patch đơn giản, nhưng không phải mọi patch đều là override. Ví dụ, thao tác append một phần tử vào danh sách không chỉ thay thế giá trị cũ.
+A patch typically describes explicit operations such as adding an item, removing a key, or replacing a value. An override can be seen as a simple form of patch, but not every patch is an override. For instance, appending an item to a list does not merely replace the old value.
 
-Runtime mutation xảy ra sau khi cấu hình đã được nạp và có thể có tác động đến trạng thái đang chạy. Nó cần cơ chế đồng bộ, quyền truy cập và chính sách rollback riêng. Không nên mặc định coi một runtime mutation là một lớp cấu hình có thể tái lập.
+Runtime mutation happens after configuration has been loaded and can affect live running state. It requires dedicated synchronization, access control, and rollback policies. Runtime mutations should not be assumed to form a reproducible configuration layer by default.
 
-## Mô hình các lớp cấu hình và thứ tự ưu tiên
+## Layered Configuration Model and Precedence Order
 
-Một hệ thống cấu hình thường nhận dữ liệu từ nhiều nguồn. Các nguồn phổ biến gồm:
+A configuration system typically receives data from multiple sources. Common sources include:
 
-1. Giá trị mặc định được định nghĩa trong schema hoặc ứng dụng.
-2. Cấu hình cơ sở đi kèm project.
-3. File cấu hình dùng chung của tổ chức.
-4. Profile theo môi trường.
-5. File hoặc fragment riêng cho máy triển khai.
-6. Biến môi trường.
-7. Tham số dòng lệnh.
-8. Override được truyền trực tiếp qua API hoặc deployment system.
-9. Giá trị runtime được cập nhật theo policy riêng.
+1. Default values defined in the schema or application.
+2. Base configuration shipped with the project.
+3. Organization-wide shared configuration files.
+4. Environment profiles.
+5. Files or fragments specific to the deployment host.
+6. Environment variables.
+7. Command-line arguments.
+8. Overrides passed directly via API or deployment system.
+9. Runtime values updated according to a dedicated policy.
 
-Một thứ tự ưu tiên minh họa:
+An illustrative precedence order:
 
 ~~~text
 Schema defaults
@@ -117,13 +117,13 @@ Explicit runtime override
 Final effective configuration
 ~~~
 
-Trong sơ đồ này, lớp ở dưới có độ ưu tiên cao hơn lớp ở trên. Đây chỉ là một chính sách mẫu. Một hệ thống khác có thể đặt CLI cao nhất, cấm runtime override hoặc không cho phép file máy triển khai ghi đè secret. Điều quan trọng là thứ tự phải được công bố và ổn định.
+In this diagram, lower layers have higher priority than upper layers. This is only a sample policy. Another system might give the CLI the highest priority, forbid runtime overrides, or disallow host-specific files from overriding secrets. What matters is that the ordering is published and stable.
 
-### Precedence phải có tính xác định
+### Precedence Must Be Deterministic
 
-Nếu hai nguồn cùng đặt database.port, hệ thống phải biết nguồn nào thắng. Không nên để kết quả phụ thuộc vào thứ tự duyệt thư mục, thứ tự key của map hoặc thời điểm một file được đọc xong.
+If two sources both set `database.port`, the system must know which source wins. Results should never depend on directory traversal order, map key iteration order, or the order in which files finish loading.
 
-Có thể biểu diễn mỗi nguồn bằng metadata:
+Each source can be represented with metadata:
 
 ~~~text
 ConfigurationSource
@@ -136,24 +136,24 @@ ConfigurationSource
   content
 ~~~
 
-Khi hợp nhất, hệ thống sắp xếp nguồn theo một thứ tự xác định rồi áp dụng merge policy. Nếu hai nguồn có cùng priority và cùng ghi một đường dẫn, hệ thống có thể:
+When merging, the system sorts sources deterministically and applies the merge policy. If two sources have the same priority and both write the same path, the system can:
 
-- Báo lỗi xung đột.
-- Áp dụng tie-breaker được công bố như source rank.
-- Yêu cầu người dùng chỉ định thứ tự rõ.
-- Cho phép nguồn cụ thể thắng theo một quy tắc ổn định.
+- Report a conflict error.
+- Apply a documented tie-breaker such as source rank.
+- Require the user to specify an explicit order.
+- Allow a specific source to win according to a stable rule.
 
-Báo lỗi thường phù hợp hơn khi hai nguồn ngang quyền nhưng có giá trị mâu thuẫn, vì nó tránh kết quả bất ngờ.
+Reporting an error is usually preferable when two equal-priority sources provide conflicting values, as it avoids surprising outcomes.
 
-### Precedence không phải là thứ tự thời gian
+### Precedence Is Not Chronological Load Order
 
-Nguồn được nạp sau không nhất thiết phải thắng. Một hệ thống có thể nạp CLI trước file profile vì lý do kỹ thuật nhưng vẫn áp dụng CLI ở priority cao nhất. Thứ tự nạp và thứ tự ưu tiên là hai khái niệm khác nhau; nên mô hình hóa riêng.
+A source loaded later does not necessarily win. A system might load CLI flags before a profile file for technical reasons yet still apply CLI at the highest priority. Load order and precedence order are two distinct concepts and should be modeled separately.
 
-### Ưu tiên theo đường dẫn
+### Path-Based Precedence
 
-Một số hệ thống cho phép precedence khác nhau theo từng nhánh. Ví dụ, biến môi trường có thể được phép ghi đè logging và network port nhưng không được ghi đè security policy. Khi đó, policy cần xác định cả priority lẫn quyền ghi theo path.
+Some systems allow different precedence per branch. For example, environment variables may be permitted to override `logging` and network ports, but forbidden from overriding security policies. In that case, policy must specify both priority and write permissions per path.
 
-Không nên chỉ dùng một con số priority nếu các nguồn có quyền khác nhau theo loại trường. Có thể định nghĩa policy như:
+Do not rely solely on a numeric priority if different sources have different permissions depending on field category. A policy can be defined like:
 
 ~~~text
 OverridePolicy
@@ -166,22 +166,22 @@ OverridePolicy
     - service.secrets.*
 ~~~
 
-## Phạm vi cấu hình (scope)
+## Configuration Scope
 
-Override cần có phạm vi rõ ràng. Một giá trị có thể áp dụng cho toàn hệ thống, một module, một service, một tenant hoặc một instance cụ thể.
+Overrides need an explicit scope. A value may apply to the entire system, a module, a service, a tenant, or a specific instance.
 
-Các scope thường gặp:
+Common scopes:
 
-- Global: áp dụng cho toàn bộ ứng dụng.
-- Workspace: áp dụng cho project hoặc workspace.
-- Module: áp dụng cho một module DSL.
-- Service: áp dụng cho một service được định danh.
-- Environment: áp dụng theo môi trường như development hoặc production.
-- Tenant: áp dụng cho một khách hàng hoặc tổ chức.
-- Instance: áp dụng cho một process hoặc node triển khai.
-- Request: chỉ áp dụng cho một request nếu sản phẩm cho phép.
+- Global: applies to the entire application.
+- Workspace: applies to a project or workspace.
+- Module: applies to a DSL module.
+- Service: applies to an identified service.
+- Environment: applies per environment such as `development` or `production`.
+- Tenant: applies to a customer or organization.
+- Instance: applies to a deployed process or node.
+- Request: applies only to a single request if supported by the product.
 
-Ví dụ:
+For example:
 
 ~~~text
 CONFIG {
@@ -199,27 +199,27 @@ CONFIG {
 }
 ~~~
 
-Giá trị global timeout là 30 giây. Service checkout có giá trị riêng 10 giây, còn reporting dùng 60 giây. Scope cụ thể hơn có thể thắng scope tổng quát hơn, nhưng quy tắc này cần được đặc tả cùng với source priority.
+The global timeout is `30` seconds. The `checkout` service has its own value of `10` seconds, while `reporting` uses `60` seconds. A more specific scope may beat a more general scope, but that rule must be specified alongside source priority.
 
-### Scope và precedence là hai chiều
+### Scope and Precedence Are Two Dimensions
 
-Một cấu hình có thể có scope cụ thể nhưng nguồn priority thấp; một nguồn global có thể có priority cao. Ví dụ, CLI toàn cục có thể ghi đè profile service-specific, hoặc policy có thể cấm điều đó.
+A configuration may have a specific scope yet come from a low-priority source; a global source may have high priority. For instance, a global CLI flag might override a service-specific profile, or policy might prohibit that.
 
-Một hệ thống nên xác định cách so sánh theo thứ tự, chẳng hạn:
+A system should define a comparison sequence, such as:
 
-1. Kiểm tra scope có bao phủ target hay không.
-2. Chọn các nguồn hợp lệ cho target.
-3. Áp dụng source priority.
-4. Áp dụng path policy.
-5. Xử lý xung đột nếu còn nhiều giá trị ngang quyền.
+1. Check whether the scope covers the target.
+2. Select valid sources for the target.
+3. Apply source priority.
+4. Apply path policy.
+5. Resolve conflicts if multiple equal-priority values remain.
 
-Không nên mặc định rằng scope cụ thể luôn thắng nếu chưa được quy định.
+Never assume a narrower scope always wins unless explicitly specified.
 
-### Scope inheritance
+### Scope Inheritance
 
-Một service có thể kế thừa cấu hình từ module, workspace và global scope. Khi đó, mỗi path có thể nhận giá trị từ scope gần nhất có khai báo.
+A service may inherit configuration from module, workspace, and global scopes. Each path can then take its value from the nearest enclosing scope that declares it.
 
-Ví dụ:
+For example:
 
 ~~~text
 GLOBAL {
@@ -235,17 +235,17 @@ SERVICE invoice {
 }
 ~~~
 
-Service invoice có thể nhận retryCount 4 từ service scope và timeout 20 giây từ module scope. Nếu global scope không khai báo timeout, schema default có thể được dùng.
+The `invoice` service can receive `retryCount = 4` from service scope and `timeout = 20` seconds from module scope. If global scope did not declare `timeout`, a schema default can be used.
 
-Cần xác định inheritance có áp dụng cho mọi field hay chỉ những field được đánh dấu inheritable. Một số trường như secret, identity hoặc network binding có thể không được kế thừa vì lý do bảo mật hoặc tính duy nhất.
+It must be specified whether inheritance applies to all fields or only fields marked inheritable. Fields such as secrets, identities, or network bindings may not be inheritable for security or uniqueness reasons.
 
-## Cú pháp override trong DSL
+## Override Syntax in a DSL
 
-Một DSL có thể hỗ trợ nhiều hình thức ghi đè. Cú pháp cần dễ đọc, có thể kiểm tra tĩnh và phân biệt rõ giá trị gốc với giá trị được điều chỉnh.
+A DSL can support multiple override forms. The syntax should be readable, statically checkable, and clearly distinguish base values from adjusted values.
 
-### Khối OVERRIDE
+### OVERRIDE Blocks
 
-Một cách là dùng khối riêng:
+One approach is a dedicated block:
 
 ~~~text
 OVERRIDE PROFILE production {
@@ -256,11 +256,11 @@ OVERRIDE PROFILE production {
 }
 ~~~
 
-Ưu điểm là thể hiện rõ ý định ghi đè. Parser có thể tạo OverrideBlock riêng và semantic analyzer có thể kiểm tra quyền ghi đè theo scope.
+The advantage is making override intent explicit. The parser can construct a distinct `OverrideBlock`, and the semantic analyzer can verify override permissions per scope.
 
-### Khai báo profile
+### Profile Declarations
 
-Một cách khác là dùng profile:
+Another approach uses profiles:
 
 ~~~text
 PROFILE production EXTENDS base {
@@ -271,54 +271,54 @@ PROFILE production EXTENDS base {
 }
 ~~~
 
-Profile có thể kế thừa một profile cơ sở rồi thay đổi một số trường. Cần quy định profile có được kế thừa nhiều cha hay không, và nếu có thì xử lý xung đột giữa các cha thế nào.
+A profile can inherit from a base profile and adjust certain fields. Rules must specify whether multiple parent profiles are permitted and, if so, how conflicts among parents are resolved.
 
-### Assignment theo đường dẫn
+### Path-Based Assignment
 
-Nguồn ngoài có thể cung cấp path-value pair:
+External sources can supply path-value pairs:
 
 ~~~text
 service.checkout.http.port = 8443
 service.checkout.logging.level = "WARN"
 ~~~
 
-Cách này phù hợp CLI, environment mapping hoặc API. Path cần được parse và resolve theo schema, không nên dùng reflection tùy ý trên object runtime.
+This fits CLI flags, environment mappings, or APIs. Paths must be parsed and resolved against the schema rather than using arbitrary reflection on runtime objects.
 
-### Operator riêng cho override
+### Dedicated Override Operators
 
-Một DSL có thể phân biệt assignment thông thường và override:
+A DSL can distinguish normal assignment from an override:
 
 ~~~text
 database.poolSize = 10
 database.poolSize OVERRIDE = 40
 ~~~
 
-Hoặc dùng toán tử:
+Or use an operator:
 
 ~~~text
 database.poolSize := 40
 ~~~
 
-Nếu có nhiều toán tử assignment, grammar và semantics phải giải thích rõ chúng khác nhau thế nào. Không nên dùng ký hiệu chỉ vì ngắn gọn nếu người đọc khó nhận biết nguồn nào đang ghi đè.
+If multiple assignment operators exist, the grammar and semantics must clearly explain how they differ. Avoid terse symbols if they make it hard for readers to tell which source is overriding.
 
-### Include fragment và overlay file
+### File Includes and Overlay Files
 
-Cấu hình có thể được chia thành nhiều file:
+Configuration can be split across multiple files:
 
 ~~~text
 INCLUDE "base.dsl"
 INCLUDE "profiles/production.dsl" AS OVERRIDE
 ~~~
 
-Cách này hỗ trợ tổ chức cấu hình lớn, nhưng cần kiểm soát include cycle, đường dẫn, thứ tự fragment và quyền ghi đè. File include không nên tự động được tin cậy chỉ vì nằm cùng thư mục.
+This helps organize large configurations, but requires controls for include cycles, paths, fragment ordering, and override permissions. Included files should not automatically be trusted merely because they live in the same directory.
 
-## Hợp nhất cấu hình (merge semantics)
+## Merging Configuration (Merge Semantics)
 
-Một trong những quyết định quan trọng nhất là cách hợp nhất hai cấu trúc. Có nhiều chiến lược và mỗi chiến lược có thể tạo kết quả khác nhau.
+One of the most important design decisions is how two structures are merged. Different strategies can produce very different results.
 
-### Replace toàn bộ
+### Full Replacement
 
-Trong replace semantics, giá trị mới thay thế toàn bộ giá trị cũ tại path.
+Under replace semantics, the new value replaces the entire old value at the path.
 
 Base:
 
@@ -338,11 +338,11 @@ database = {
 }
 ~~~
 
-Nếu database object bị replace toàn bộ, kết quả chỉ có host. port và poolSize có thể bị mất hoặc được lấp lại từ default tùy schema. Cách này dễ hiểu ở cấp scalar nhưng dễ gây mất dữ liệu khi dùng với object.
+If the `database` object is replaced completely, the result has only `host`. `port` and `poolSize` may be lost or refilled from defaults depending on the schema. This is easy to understand for scalars, but easily causes data loss for objects.
 
-### Shallow merge
+### Shallow Merge
 
-Shallow merge chỉ hợp nhất một cấp. Các field trực tiếp được ghi đè, nhưng object lồng nhau có thể bị thay thế toàn bộ.
+Shallow merge combines only one level. Direct fields are overridden, while nested objects may be replaced wholesale.
 
 Base:
 
@@ -369,11 +369,11 @@ service {
 }
 ~~~
 
-Nếu shallow merge áp dụng ở service, logging object mới có thể thay thế logging cũ và làm mất format. Điều này thường không phải điều người dùng mong đợi nếu họ chỉ muốn đổi level.
+If shallow merge applies at `service`, the new `logging` object may replace the old `logging` object and lose `format`. That is usually not what users expect when they only want to change `level`.
 
-### Deep merge
+### Deep Merge
 
-Deep merge đi xuống các object lồng nhau và thay đổi leaf field được khai báo:
+Deep merge descends into nested objects and updates declared leaf fields:
 
 ~~~text
 service {
@@ -388,28 +388,28 @@ service {
 }
 ~~~
 
-Khi override logging.level thành WARN, kết quả giữ logging.format là plain. Đây là chiến lược thường hữu ích cho cấu hình dạng cây, nhưng cần quy định rõ cách xử lý array, null và kiểu khác nhau.
+When overriding `logging.level` to `WARN`, the result preserves `logging.format` as `plain`. This strategy is generally useful for tree-shaped configurations, though clear rules are needed for arrays, `null`, and mismatched types.
 
-### Scalar và object conflict
+### Scalar vs. Object Conflicts
 
-Nếu base có scalar nhưng override cung cấp object tại cùng path, hoặc ngược lại, hệ thống cần báo lỗi kiểu hoặc áp dụng replace nếu policy cho phép.
+If base has a scalar while override supplies an object at the same path, or vice versa, the system must report a type error or apply replacement if allowed by policy.
 
-Ví dụ:
+For example:
 
 ~~~text
 Base:     database = "disabled"
 Override: database = { host = "db.internal" }
 ~~~
 
-Không nên tự chuyển đổi hoặc merge hai kiểu không tương thích. Schema cần xác định kiểu mong đợi và diagnostic nên chỉ ra cả nguồn gốc của hai giá trị xung đột.
+Do not silently convert or merge incompatible types. The schema must define the expected type, and diagnostics should point to the sources of both conflicting values.
 
-## Quy tắc hợp nhất collection
+## Collection Merge Rules
 
-Collection cần semantics riêng. Nếu chỉ nói "merge", người dùng không biết list sẽ được thay thế, nối thêm hay hợp nhất theo khóa.
+Collections require dedicated semantics. Simply saying "merge" leaves users unsure whether lists are replaced, appended, or merged by key.
 
-### Replace list
+### Replace List
 
-Danh sách mới thay thế toàn bộ danh sách cũ:
+The new list replaces the entire old list:
 
 ~~~text
 Base:
@@ -419,11 +419,11 @@ Override:
   allowedOrigins = ["https://prod.example"]
 ~~~
 
-Kết quả chỉ còn origin production. Đây thường là lựa chọn dễ dự đoán nhất cho danh sách có thứ tự.
+The result retains only the production origin. This is usually the most predictable choice for ordered lists.
 
-### Append list
+### Append List
 
-Danh sách mới được nối vào cuối:
+New elements are appended to the end:
 
 ~~~text
 Base:
@@ -433,21 +433,21 @@ Override:
   plugins += ["tracing"]
 ~~~
 
-Kết quả là audit, metrics, tracing. Cần xác định duplicate có được giữ hay loại bỏ, và thứ tự có ảnh hưởng đến runtime hay không.
+The result is `audit`, `metrics`, `tracing`. It must be defined whether duplicates are kept or removed, and whether ordering affects runtime behavior.
 
-### Prepend list
+### Prepend List
 
-Một số cấu hình cần phần tử mới được ưu tiên trước:
+Some configurations need new items to take priority first:
 
 ~~~text
 searchPaths PREPEND ["./local", "/opt/shared"]
 ~~~
 
-Thứ tự có thể ảnh hưởng đến việc tìm file hoặc plugin. Vì vậy, append và prepend phải là thao tác khác nhau, không chỉ là hai cách viết của cùng một merge.
+Order can affect file or plugin lookup. Therefore, append and prepend must be distinct operations rather than two ways of writing the same merge.
 
-### Merge theo key
+### Merge by Key
 
-Với collection gồm object có ID ổn định, có thể hợp nhất theo key:
+For collections of objects with stable IDs, elements can be merged by key:
 
 ~~~text
 routes = [
@@ -456,7 +456,7 @@ routes = [
 ]
 ~~~
 
-Override chỉ cập nhật route admin:
+The override updates only the `admin` route:
 
 ~~~text
 OVERRIDE routes BY id {
@@ -464,49 +464,49 @@ OVERRIDE routes BY id {
 }
 ~~~
 
-Cách này tránh thay thế toàn bộ collection. Tuy nhiên, cần quy định ID duy nhất, hành vi khi key chưa tồn tại, thứ tự phần tử và cách xóa phần tử.
+This avoids replacing the entire collection. However, ID uniqueness, behavior for missing keys, element ordering, and element deletion syntax must be specified.
 
-### Set semantics
+### Set Semantics
 
-Một số collection không có thứ tự và không cho phép duplicate. Khi đó có thể dùng union, add và remove:
+Some collections are unordered and disallow duplicates. Set union, add, and remove can be used:
 
 ~~~text
 permissions += ["invoice.read"]
 permissions -= ["invoice.delete"]
 ~~~
 
-Set merge cần quy định equality theo value hay stable ID, cách chuẩn hóa và thứ tự khi serialize.
+Set merging must specify whether equality is by value or stable ID, how normalization works, and serialization ordering.
 
-### Chọn merge policy theo field
+### Choosing Merge Policy per Field
 
-Không nên áp dụng một chiến lược collection cho mọi trường. Ví dụ:
+Do not apply a single collection strategy to every field. For example:
 
-| Trường | Merge policy có thể phù hợp |
+| Field | Suitable Merge Policy |
 |---|---|
-| allowedOrigins | Replace hoặc set union tùy yêu cầu |
-| plugins | Append hoặc merge theo plugin ID |
-| route definitions | Merge theo route ID |
-| command arguments | Replace vì thứ tự có ý nghĩa |
-| access roles | Set union có kiểm soát |
-| middleware chain | Append/prepend vì thứ tự thực thi quan trọng |
+| allowedOrigins | Replace or set union depending on requirements |
+| plugins | Append or merge by plugin ID |
+| route definitions | Merge by route ID |
+| command arguments | Replace because order is significant |
+| access roles | Controlled set union |
+| middleware chain | Append/prepend because execution order matters |
 
-Schema có thể khai báo merge strategy cho từng field để người viết cấu hình không phải đoán.
+Schemas can declare the merge strategy for each field so configuration authors never have to guess.
 
-## Ý nghĩa của missing, null, delete và reset
+## Meanings of Missing, Null, Delete, and Reset
 
-Một override có thể không khai báo một trường, khai báo null hoặc yêu cầu xóa giá trị. Các trạng thái này không nên bị nhập làm một.
+An override may omit a field, declare `null`, or request removing a value. These states must not be conflated.
 
-### Missing: không có chỉ thị
+### Missing: No Directive
 
-Nếu override không đề cập database.port, giá trị trước đó được giữ nguyên. Đây là semantics phổ biến của partial override.
+If an override does not mention `database.port`, the prior value is preserved. This is standard partial override semantics.
 
-### Null: giá trị rỗng có chủ đích
+### Null: Intentional Empty Value
 
-Null có thể có nghĩa field được đặt thành không có giá trị. Tuy nhiên, field có thể không nullable. Cần schema quy định null được phép hay không và null có khác với empty string hoặc empty list không.
+`Null` can mean setting the field to have no value. However, a field may not be nullable. The schema must specify whether `null` is allowed and whether `null` differs from an empty string or empty list.
 
-### Delete: loại bỏ giá trị được kế thừa
+### Delete: Removing an Inherited Value
 
-Nếu một field đã được khai báo ở lớp thấp hơn nhưng profile muốn xóa nó, có thể cần một thao tác delete riêng:
+If a field was declared in a lower layer and a profile wants to remove it, a dedicated delete operation may be needed:
 
 ~~~text
 OVERRIDE SERVICE checkout {
@@ -514,11 +514,11 @@ OVERRIDE SERVICE checkout {
 }
 ~~~
 
-Sau khi xóa, field có thể trở thành absent, được dùng default hoặc gây lỗi nếu là required. Quy tắc cần rõ.
+After removal, the field may become absent, fall back to default, or fail if required. The rules must be explicit.
 
-### Reset: quay về default
+### Reset: Reverting to Default
 
-Reset khác với delete. Reset có thể loại bỏ mọi override hiện tại tại path rồi áp dụng schema default:
+Reset differs from delete. Reset can discard any current overrides at the path and apply the schema default:
 
 ~~~text
 OVERRIDE SERVICE checkout {
@@ -526,13 +526,13 @@ OVERRIDE SERVICE checkout {
 }
 ~~~
 
-Nếu không có default, hệ thống cần xác định reset tạo absent hay lỗi.
+If no default exists, the system must specify whether reset leaves the field absent or raises an error.
 
-### Empty collection
+### Empty Collections
 
-Empty list hoặc empty object là giá trị có thật, không nhất thiết tương đương với missing. Ví dụ, đặt allowedOrigins thành [] có thể chủ đích chặn mọi origin. Nếu merge policy coi list rỗng là "không có thay đổi", người dùng sẽ không thể biểu đạt ý định này.
+An empty list or empty object is a real value, not necessarily equivalent to `missing`. For instance, setting `allowedOrigins` to `[]` may intentionally block all origins. If the merge policy treats an empty list as "no change", users cannot express that intent.
 
-Một mô hình dữ liệu nội bộ có thể dùng trạng thái rõ:
+An internal data model can represent states explicitly:
 
 ~~~text
 OverrideValue
@@ -545,13 +545,13 @@ OverrideValue
   Prepend(values)
 ~~~
 
-Không nhất thiết phải có tất cả trạng thái trong mọi DSL, nhưng semantics cần được mô tả và kiểm tra.
+Not every DSL needs all of these states, but the supported semantics must be documented and tested.
 
-## Profile và cấu hình theo môi trường
+## Profiles and Environment-Specific Configuration
 
-Profile cho phép nhóm các override theo một mục đích hoặc môi trường.
+Profiles allow grouping overrides for a specific purpose or environment.
 
-Ví dụ:
+For example:
 
 ~~~text
 PROFILE development EXTENDS base {
@@ -579,11 +579,11 @@ PROFILE production EXTENDS base {
 }
 ~~~
 
-Ứng dụng chọn profile bằng cấu hình triển khai hoặc tham số được phép. Không nên mặc định tự chọn production chỉ vì một biến môi trường nào đó tồn tại; profile đang hoạt động cần được xác định rõ và có thể quan sát.
+The application selects the profile via deployment configuration or permitted arguments. Never automatically infer `production` just because a certain environment variable exists; the active profile must be explicitly determined and observable.
 
-### Kế thừa profile
+### Profile Inheritance
 
-Profile có thể mở rộng một profile khác:
+A profile can extend another profile:
 
 ~~~text
 PROFILE production-eu EXTENDS production {
@@ -594,11 +594,11 @@ PROFILE production-eu EXTENDS production {
 }
 ~~~
 
-Nếu cho phép nhiều profile cha, cần xử lý trường hợp hai cha cùng khai báo một path. Có thể yêu cầu thứ tự cha rõ ràng hoặc báo conflict để tránh kết quả phụ thuộc vào thứ tự không ổn định.
+If multiple parent profiles are permitted, cases where two parents declare the same path must be handled. Require explicit parent ordering or report a conflict to avoid unstable order-dependent results.
 
-### Profile theo feature
+### Feature Profiles
 
-Ngoài môi trường, profile có thể đại diện cho tính năng hoặc cách triển khai:
+In addition to environments, profiles can represent features or deployment modes:
 
 ~~~text
 PROFILE high-availability EXTENDS base {
@@ -609,17 +609,17 @@ PROFILE high-availability EXTENDS base {
 }
 ~~~
 
-Có thể kích hoạt nhiều profile nếu hệ thống hỗ trợ. Khi đó, cần quy tắc precedence giữa profile và policy kiểm tra xung đột.
+Multiple profiles can be activated if supported by the system. In that case, precedence rules across profiles and conflict policies are required.
 
-### Không nhúng secret vào profile
+### Do Not Embed Secrets in Profiles
 
-Profile thường được lưu trong repository, vì vậy không nên chứa password, API token hoặc private key. Profile có thể tham chiếu đến secret được cấp từ secret manager hoặc môi trường triển khai, nhưng việc resolve cần được kiểm soát riêng.
+Profiles are usually stored in a repository, so they should not contain passwords, API tokens, or private keys. Profiles can reference secrets supplied from a secret manager or deployment environment, with resolution controlled separately.
 
-## Ghi đè bằng biến môi trường
+## Overriding with Environment Variables
 
-Biến môi trường thường được dùng để đưa giá trị triển khai vào ứng dụng mà không phải sửa file cấu hình.
+Environment variables are commonly used to inject deployment values into an application without modifying configuration files.
 
-Một quy ước có thể ánh xạ:
+A convention might map:
 
 ~~~text
 APP_SERVICE_CHECKOUT_HTTP_PORT=8443
@@ -627,7 +627,7 @@ APP_SERVICE_CHECKOUT_LOGGING_LEVEL=WARN
 APP_SERVICE_CHECKOUT_DATABASE_POOL_SIZE=40
 ~~~
 
-Deserializer hoặc configuration loader chuyển tên biến thành path:
+The deserializer or configuration loader converts variable names into paths:
 
 ~~~text
 APP_SERVICE_CHECKOUT_HTTP_PORT
@@ -636,43 +636,43 @@ APP_SERVICE_CHECKOUT_HTTP_PORT
 service.checkout.http.port
 ~~~
 
-### Quy tắc ánh xạ tên
+### Name Mapping Rules
 
-Cần đặc tả:
+You need to specify:
 
-- Prefix được dùng để nhận diện biến thuộc ứng dụng.
-- Cách chuyển dấu gạch dưới thành path separator.
-- Cách biểu diễn tên field có dấu gạch dưới.
-- Quy tắc chữ hoa/chữ thường.
-- Cách xử lý array index hoặc map key.
-- Cách xử lý tên trùng sau chuẩn hóa.
+- Prefix used to identify variables belonging to the application.
+- How underscores translate into path separators.
+- How field names containing underscores are represented.
+- Case sensitivity rules.
+- How array indices or map keys are handled.
+- How collisions after normalization are handled.
 
-Ví dụ, hai field service.httpPort và service.http.port có thể va chạm nếu quy tắc mapping không đủ rõ. Có thể dùng escaping hoặc mapping table thay vì tự tách mọi dấu gạch dưới.
+For instance, two fields `service.httpPort` and `service.http.port` could collide if the mapping rules are ambiguous. Escaping or explicit mapping tables can be used instead of blindly splitting every underscore.
 
-### Chuyển kiểu từ chuỗi
+### Converting from Strings
 
-Environment variable thường là chuỗi. Loader cần parse theo schema:
+Environment variables are typically strings. The loader must parse according to schema:
 
-- "8443" thành integer.
-- "true" thành boolean theo grammar được công bố.
-- "30s" thành duration nếu DSL hỗ trợ.
-- "1.25" thành Decimal.
-- "a,b,c" thành list chỉ khi schema quy định delimiter.
-- Một chuỗi có thể được giữ nguyên nếu field là string.
+- `"8443"` as an integer.
+- `"true"` as a boolean per published grammar.
+- `"30s"` as a duration if supported by the DSL.
+- `"1.25"` as a `Decimal`.
+- `"a,b,c"` as a list only when the schema defines a delimiter.
+- A string kept as-is if the field type is string.
 
-Không nên suy luận kiểu chỉ từ hình dạng chuỗi. Ví dụ, "0012" có thể là mã định danh chứ không phải số 12. Schema là nguồn xác định kiểu.
+Do not infer types solely from string appearance. For example, `"0012"` might be an identifier rather than the number `12`. The schema is the authoritative source of types.
 
-### Giá trị rỗng
+### Empty Values
 
-Environment variable tồn tại nhưng có giá trị rỗng khác với biến không tồn tại. Có thể xem empty string là giá trị string hợp lệ, là null, hoặc là lỗi theo schema. Không nên tự động biến chuỗi rỗng thành missing vì có thể làm mất ý định cấu hình.
+An environment variable that exists with an empty value differs from an unset variable. An empty string may be treated as a valid string, as `null`, or as an error per schema. Never silently convert empty strings into `missing`, as doing so can lose configuration intent.
 
-### Không ghi giá trị secret vào log
+### Do Not Log Secret Values
 
-Khi báo lỗi parse environment variable, không nên in nguyên giá trị nếu nó có thể chứa secret. Có thể ghi tên path và kiểu mong đợi, che giá trị hoặc chỉ ghi error code.
+When reporting environment variable parse errors, do not print the raw value if it might contain a secret. Log the path name and expected type, mask the value, or log only an error code.
 
-## Ghi đè qua command line và API
+## Overriding via Command Line and API
 
-CLI hữu ích cho script triển khai, công cụ local và chạy thử:
+CLI overrides are useful for deployment scripts, local tools, and ad-hoc runs:
 
 ~~~text
 dsl-run --profile production \
@@ -680,43 +680,43 @@ dsl-run --profile production \
   --set service.checkout.logging.level=WARN
 ~~~
 
-### Cú pháp CLI
+### CLI Syntax
 
-Một CLI có thể hỗ trợ:
+A CLI can support:
 
-- --profile để chọn profile.
-- --config để nạp file.
-- --set path=value để ghi đè scalar.
-- --append path=value để thêm phần tử.
-- --remove path để xóa.
-- --reset path để trở về default.
-- --dry-run để hiển thị cấu hình hiệu lực mà không chạy ứng dụng.
+- `--profile` to select a profile.
+- `--config` to load a file.
+- `--set path=value` to override a scalar.
+- `--append path=value` to append an item.
+- `--remove path` to remove a value.
+- `--reset path` to revert to default.
+- `--dry-run` to display the effective configuration without running the app.
 
-Cần quy định cách parse dấu bằng, dấu phẩy, khoảng trắng, escape và giá trị có ký tự đặc biệt. Một CLI tốt nên cho phép truyền value nguyên vẹn mà không vô tình tách thành nhiều đối số.
+Rules must govern parsing equals signs, commas, whitespace, escaping, and values with special characters. A good CLI allows passing values intact without accidentally splitting them across multiple arguments.
 
-### Nhiều lần --set cùng path
+### Repeated `--set` on the Same Path
 
-Nếu cùng path xuất hiện nhiều lần, CLI cần policy rõ. Có thể áp dụng theo thứ tự đối số, từ trái sang phải, hoặc báo lỗi duplicate. Nếu dùng thứ tự đối số, phải bảo đảm shell và parser không làm thay đổi thứ tự.
+If the same path appears multiple times, the CLI needs a clear policy. It can apply arguments in left-to-right order or report a duplicate error. If argument order is used, ensure neither the shell nor the parser alters the order.
 
-### API override
+### API Overrides
 
-Một service quản lý cấu hình có thể nhận patch qua API. API cần xác thực người gọi, kiểm tra quyền theo path, validate kiểu, ghi audit và áp dụng thay đổi theo transaction.
+A configuration management service may accept patches via API. The API must authenticate the caller, check permissions per path, validate types, record audit logs, and apply changes transactionally.
 
-Không nên cho phép client gửi object tùy ý rồi merge trực tiếp vào runtime state. Cần một schema và allowlist các path được phép sửa.
+Never let clients send arbitrary objects and merge them directly into runtime state. A schema and an allowlist of modifiable paths are required.
 
-### Dry run và explain
+### Dry Run and Explain
 
-CLI/API có thể cung cấp chế độ preview:
+The CLI/API can offer a preview mode:
 
 ~~~text
 dsl-config explain service.checkout.database.poolSize
 ~~~
 
-Kết quả có thể cho biết giá trị hiệu lực là 40, đến từ profile production, còn giá trị base là 10 và schema default là 5. Điều này giúp người vận hành hiểu vì sao cấu hình có giá trị hiện tại.
+Output can report that the effective value is `40`, coming from the `production` profile, while the base value was `10` and the schema default was `5`. This helps operators understand why the configuration has its current value.
 
-## Thứ tự resolve và pipeline tạo effective configuration
+## Resolution Order and Pipeline for Effective Configuration
 
-Một pipeline nên tách việc đọc nguồn, chuẩn hóa, hợp nhất và validation.
+A pipeline should separate loading sources, normalization, merging, and validation.
 
 ~~~text
 Load schema and defaults
@@ -749,11 +749,11 @@ Validate effective configuration
 Freeze / publish configuration snapshot
 ~~~
 
-### Tạo snapshot
+### Creating Snapshots
 
-Kết quả hợp nhất nên được biểu diễn thành một snapshot bất biến hoặc có version. Các thành phần runtime đọc cùng một snapshot để tránh một request nhìn thấy nửa cấu hình cũ và nửa cấu hình mới.
+The merged result should be represented as an immutable or versioned snapshot. Runtime components read the same snapshot so a single request never observes half old configuration and half new configuration.
 
-Ví dụ:
+For example:
 
 ~~~text
 EffectiveConfiguration
@@ -765,31 +765,31 @@ EffectiveConfiguration
   resolvedAt
 ~~~
 
-Snapshot có thể được thay thế nguyên tử khi có cấu hình mới. Các thành phần đang xử lý request có thể tiếp tục dùng snapshot cũ cho đến khi hoàn tất, tùy consistency model.
+Snapshots can be replaced atomically when new configuration arrives. In-flight requests can continue using the old snapshot until completion, depending on the consistency model.
 
-### Validation sau merge
+### Post-Merge Validation
 
-Không chỉ validate từng file riêng lẻ. Một file profile có thể hợp lệ độc lập nhưng khi kết hợp với base lại tạo cấu hình thiếu trường bắt buộc hoặc có quan hệ không tương thích.
+Do not validate individual files in isolation only. A profile file might be valid standalone yet produce a configuration missing required fields or containing incompatible relationships when combined with the base.
 
-Ví dụ, base đặt TLS enabled nhưng profile override certificatePath thành absent. Cấu hình cuối cùng có thể không hợp lệ dù từng source đều parse được.
+For example, base enables TLS while a profile overrides `certificatePath` to absent. The final configuration can be invalid even though each source parses cleanly.
 
-Cần thực hiện:
-- Parse và structural validation từng nguồn.
-- Kiểm tra quyền override.
-- Hợp nhất theo precedence và merge policy.
-- Resolve reference.
-- Validate invariant trên effective configuration.
-- Chỉ publish snapshot nếu mọi điều kiện bắt buộc đều thành công.
+The pipeline should:
+- Parse and perform structural validation on each source.
+- Check override permissions.
+- Merge according to precedence and merge policies.
+- Resolve references.
+- Validate invariants on the effective configuration.
+- Publish the snapshot only if all mandatory checks succeed.
 
 ### Atomicity
 
-Nếu cấu hình được reload, không nên cập nhật từng field trực tiếp trên object đang được nhiều thread sử dụng. Có thể tạo snapshot mới, validate đầy đủ rồi atomically swap reference. Nếu bước nào thất bại, giữ snapshot cũ và báo lỗi.
+When configuration is reloaded, never mutate fields in place on an object concurrently read by multiple threads. Build a new snapshot, validate it fully, and then atomically swap the reference. If any step fails, retain the old snapshot and report the error.
 
-## Nguồn gốc giá trị và khả năng giải thích
+## Value Provenance and Explainability
 
-Khi một field có giá trị bất ngờ, người vận hành cần biết nó đến từ đâu. Giá trị cuối cùng nên có provenance, tức thông tin nguồn gốc.
+When a field has an unexpected value, operators need to know where it came from. Final values should retain provenance—information about their origin.
 
-Một provenance record có thể gồm:
+A provenance record may include:
 
 ~~~text
 ConfigurationValue
@@ -803,7 +803,7 @@ ConfigurationValue
   mergeOperation
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~text
 Path: service.checkout.database.poolSize
@@ -816,39 +816,39 @@ Effective value: 40
 Winner: production profile
 ~~~
 
-### Explain command
+### Explain Command
 
-Một lệnh explain có thể trả lời:
+An explain command can answer:
 
-- Giá trị cuối cùng là gì?
-- Nguồn nào đã đặt giá trị?
-- Những nguồn nào đã bị ghi đè?
-- Merge strategy nào được áp dụng?
-- Có default hoặc fallback nào được dùng?
-- Có interpolation nào được resolve?
-- Giá trị có bị policy giới hạn không?
+- What is the final value?
+- Which source set the value?
+- Which sources were overridden?
+- Which merge strategy was applied?
+- Were any defaults or fallbacks used?
+- Was any interpolation resolved?
+- Was the value constrained by policy?
 
-Provenance rất hữu ích khi có nhiều lớp cấu hình, nhưng cần tránh hiển thị secret. Explain cho secret nên hiển thị nguồn và trạng thái đã resolve, không hiển thị nội dung bí mật.
+Provenance is very helpful across multi-layered configurations, though secrets must not be exposed. Explaining a secret should display its source and resolved status without displaying the secret content.
 
-### Audit trail
+### Audit Trail
 
-Nếu override có thể được thay đổi qua API hoặc deployment tool, cần audit:
+If overrides can be modified via API or deployment tools, audit:
 
-- Ai thực hiện thay đổi.
-- Thời điểm.
-- Path bị thay đổi.
-- Giá trị trước và sau theo policy bảo mật.
-- Lý do hoặc change ticket nếu được yêu cầu.
-- Kết quả validation.
-- Snapshot version được áp dụng.
+- Who made the change.
+- Timestamp.
+- Path changed.
+- Previous and new values in accordance with security policy.
+- Reason or change ticket if required.
+- Validation result.
+- Applied snapshot version.
 
-Audit không nhất thiết phải lưu raw secret hoặc toàn bộ cấu hình. Có thể lưu hash, metadata và masked value.
+Audit logs do not need to store raw secrets or the entire configuration. Hashes, metadata, and masked values can be recorded instead.
 
-## Validation kiểu và ràng buộc của override
+## Type and Constraint Validation for Overrides
 
-Một override phải tuân theo schema của field đích. Không nên chấp nhận mọi giá trị rồi ép kiểu ở runtime.
+An override must conform to the target field's schema. Never accept arbitrary values and cast them lazily at runtime.
 
-Ví dụ schema:
+Example schema:
 
 ~~~text
 CONFIG_SCHEMA {
@@ -868,29 +868,29 @@ CONFIG_SCHEMA {
 }
 ~~~
 
-Override port thành chuỗi "abc" phải tạo lỗi type conversion. Override poolSize thành 500 phải tạo lỗi constraint. Override một path không tồn tại có thể bị từ chối hoặc được cho phép như extension theo policy.
+Overriding `port` with the string `"abc"` must produce a type conversion error. Overriding `poolSize` to `500` must produce a constraint error. Overriding a non-existent path may be rejected or allowed as an extension depending on policy.
 
-### Kiểm tra kiểu trước hay sau merge?
+### Type Checking Before or After Merge?
 
-Nguồn riêng lẻ nên được kiểm tra cú pháp và khả năng chuyển kiểu. Tuy nhiên, một số validation chỉ có thể thực hiện trên giá trị cuối cùng vì phụ thuộc nhiều field.
+Individual sources should undergo syntax and type-conversion checks. However, certain validations can only run on the final merged values because they span multiple fields.
 
-Ví dụ:
-- TLS enabled yêu cầu certificate path.
-- Pool size không được vượt tổng connection budget.
-- Timeout của child service không được vượt timeout của request cha.
-- Một endpoint chỉ hợp lệ khi feature tương ứng được bật.
+Examples:
+- TLS enabled requires a certificate path.
+- Pool size must not exceed the total connection budget.
+- Child service timeout must not exceed parent request timeout.
+- An endpoint is valid only when its corresponding feature is enabled.
 
-Vì vậy, cần cả source validation và effective configuration validation.
+Therefore, both source validation and effective configuration validation are needed.
 
-### Unknown path
+### Unknown Paths
 
-Nếu override ghi service.checkout.db.potr thay vì db.port, hệ thống cần phát hiện path không tồn tại. Chế độ strict nên báo lỗi. Với hệ thống hỗ trợ extension, có thể cho phép path trong namespace mở rộng nhưng phải có quy tắc rõ.
+If an override specifies `service.checkout.db.potr` instead of `db.port`, the system must detect the non-existent path. Strict mode should fail with an error. Systems supporting extensions may permit paths under an extension namespace, subject to clear rules.
 
-Không nên âm thầm bỏ qua typo vì cấu hình cuối cùng có thể tiếp tục dùng giá trị cũ mà người vận hành không biết override đã thất bại.
+Never silently ignore typos, because the final configuration may continue using an old value while operators remain unaware the override failed.
 
-### Immutable và mutable field
+### Immutable vs. Mutable Fields
 
-Schema có thể đánh dấu field chỉ được đặt lúc khởi động hoặc được phép thay đổi khi reload:
+Schemas can mark fields as startup-only or reloadable:
 
 ~~~text
 FieldPolicy
@@ -901,129 +901,129 @@ FieldPolicy
   allowedScopes
 ~~~
 
-Ví dụ, port listener có thể yêu cầu restart, trong khi logging.level có thể reload trực tiếp. Override runtime cần tôn trọng khả năng reload của field.
+For example, a listener port may require a restart, while `logging.level` can reload dynamically. Runtime overrides must respect field reloadability.
 
-## Bảo mật và quyền ghi đè
+## Security and Override Permissions
 
-Ghi đè cấu hình có thể thay đổi network exposure, quyền truy cập, secret, database, feature flag hoặc giới hạn tài nguyên. Vì vậy, quyền override cần được kiểm soát theo source và path.
+Configuration overrides can change network exposure, access permissions, secrets, databases, feature flags, or resource limits. Consequently, override rights must be controlled per source and per path.
 
-### Allowlist path
+### Path Allowlists
 
-Một nguồn như environment variable có thể chỉ được ghi đè một số path. CLI của developer có thể được phép đổi log level nhưng không được đổi security policy trong production.
+A source such as environment variables might be allowed to override only specific paths. A developer CLI might be permitted to change log levels but barred from altering production security policies.
 
-### Denylist không đủ
+### Denylists Are Insufficient
 
-Chỉ chặn một vài path nhạy cảm có thể bỏ sót trường mới được thêm sau này. Có thể dùng allowlist cho nguồn có quyền hạn chế, sau đó mở rộng có chủ đích.
+Blocking only a few sensitive paths can miss newly added fields later on. Use allowlists for restricted sources and expand them deliberately.
 
-### Phân quyền theo vai trò
+### Role-Based Access Control
 
-Một hệ thống quản trị có thể phân quyền:
+A management system can separate roles:
 
-- Developer: thay đổi cấu hình local.
-- Operator: thay đổi một số field runtime.
-- Security administrator: quản lý policy và secret references.
-- Deployment system: đặt các field theo manifest được phê duyệt.
+- Developer: modifies local configurations.
+- Operator: adjusts selected runtime fields.
+- Security administrator: manages policies and secret references.
+- Deployment system: sets fields according to approved manifests.
 
-Quyền cần được kiểm tra ở server side, không chỉ dựa vào editor hoặc CLI.
+Permissions must be enforced server-side rather than relying solely on the editor or CLI.
 
-### Secret và secret reference
+### Secrets and Secret References
 
-Không nên lưu password hoặc token trực tiếp trong file profile được commit. Có thể tham chiếu:
+Do not store passwords or tokens directly in committed profile files. Reference them instead:
 
 ~~~text
 database.password = SECRET("checkout/database/password")
 ~~~
 
-Resolver lấy secret từ secret manager theo identity và policy được cấp. Cần tránh:
-- In secret trong logs.
-- Hiển thị secret trong explain output.
-- Ghi secret vào provenance hoặc audit.
-- Đưa secret vào metric label.
-- Serialize effective configuration chứa secret ra artifact không bảo vệ.
+The resolver retrieves secrets from a secret manager according to granted identity and policy. Avoid:
+- Printing secrets in logs.
+- Displaying secrets in explain output.
+- Recording secrets in provenance or audit logs.
+- Putting secrets into metric labels.
+- Serializing effective configurations containing secrets into unprotected artifacts.
 
-### Không cho override làm mất policy bảo mật
+### Do Not Let Overrides Bypass Security Policies
 
-Một nguồn có priority cao không nên tự động có quyền thay đổi mọi trường. Security invariant có thể được áp dụng sau merge để ngăn cấu hình cuối cùng vô hiệu hóa authentication, TLS hoặc permission controls.
+A high-priority source should not automatically gain permission to change every field. Security invariants can be enforced post-merge to prevent the final configuration from disabling authentication, TLS, or access controls.
 
-## Reload cấu hình và override khi ứng dụng đang chạy
+## Reloading Configuration and Runtime Overrides
 
-Một số ứng dụng cần đọc lại cấu hình khi file thay đổi hoặc khi API gửi override mới. Reload tạo ra một chu kỳ xử lý khác với initial load.
+Some applications need to reload configuration when files change or an API submits new overrides. Reloading follows a lifecycle distinct from initial startup loading.
 
-Một quy trình an toàn:
+A safe reload workflow:
 
-1. Nhận biết source thay đổi.
-2. Đọc snapshot mới của các nguồn.
-3. Parse và validate.
-4. Áp dụng migration nếu cần.
-5. Hợp nhất lại toàn bộ effective configuration.
-6. Resolve secret và reference.
-7. Kiểm tra field có thể reload.
-8. Tạo snapshot mới.
-9. Publish snapshot nguyên tử.
-10. Ghi event và audit theo policy.
+1. Detect source changes.
+2. Read a new snapshot of the sources.
+3. Parse and validate.
+4. Apply migrations if needed.
+5. Re-merge the full effective configuration.
+6. Resolve secrets and references.
+7. Check field reloadability.
+8. Build a new snapshot.
+9. Atomically publish the snapshot.
+10. Emit events and audit logs per policy.
 
-### Reload toàn bộ hay cập nhật một phần?
+### Full Reload vs. Partial Update
 
-Reload toàn bộ từ các nguồn chuẩn thường dễ tái lập hơn vì kết quả không phụ thuộc lịch sử các patch runtime. Cập nhật một phần có thể nhanh hơn nhưng cần xác định patch được áp dụng trên snapshot nào và có còn hợp lệ sau thay đổi source khác hay không.
+Full reloading from canonical sources is usually easier to reproduce because results do not depend on a history of runtime patches. Partial updates can be faster, but must track which snapshot a patch targeted and whether it remains valid after other sources change.
 
-### Field cần restart
+### Fields Requiring Restart
 
-Một số thay đổi không thể áp dụng an toàn khi process đang chạy. Hệ thống có thể:
+Some changes cannot be applied safely while a process is running. The system can:
 
-- Từ chối reload và yêu cầu restart.
-- Áp dụng các field reloadable, giữ field startup-only và báo trạng thái partial.
-- Tạo pending configuration để áp dụng ở lần khởi động tiếp theo.
+- Reject the reload and require a restart.
+- Apply reloadable fields, keep startup-only fields unchanged, and report partial status.
+- Stage a pending configuration to take effect on the next restart.
 
-Nếu hỗ trợ partial reload, giao diện cần cho biết chính xác field nào đã áp dụng và field nào đang chờ. Không nên báo toàn bộ reload thành công nếu chỉ một phần được áp dụng.
+If partial reload is supported, the interface must clearly report which fields took effect and which are pending. Never report complete reload success when only part of the change applied.
 
-### Đồng bộ giữa nhiều thread
+### Multi-Thread Synchronization
 
-Runtime có thể đọc cấu hình đồng thời khi reload. Immutable snapshot và atomic swap giúp mọi request dùng một phiên bản nhất quán. Nếu một thao tác cần nhiều giá trị liên quan, không nên đọc từng field từ các mutable map đang được cập nhật riêng lẻ.
+Runtimes may read configuration concurrently during reloads. Immutable snapshots and atomic swaps ensure each request sees a consistent version. If an operation needs several related values, never read individual fields from mutable maps being updated independently.
 
 ### Rollback
 
-Nếu cấu hình mới làm health check thất bại, hệ thống có thể rollback về snapshot trước đó nếu policy cho phép. Cần lưu version, validation result và lý do rollback. Rollback không nên vô tình khôi phục secret đã bị thu hồi hoặc policy đã bị thay đổi vì lý do bảo mật.
+If a new configuration causes health checks to fail, the system can roll back to the previous snapshot if allowed by policy. Store the version, validation result, and rollback reason. Rollback must not inadvertently restore revoked secrets or revert security policy updates.
 
-## Tính xác định và khả năng tái lập
+## Determinism and Reproducibility
 
-Cùng một tập source, schema, profile và context nên tạo cùng effective configuration. Đây là tính xác định (determinism).
+The same set of sources, schema, profile, and context should produce the same effective configuration. This property is **determinism**.
 
-Các nguyên nhân có thể làm kết quả khác nhau:
+Causes of non-deterministic results include:
 
-- Thứ tự đọc file không ổn định.
-- Environment variable thay đổi giữa các lần chạy.
-- Secret reference trỏ đến version mới.
-- Default phụ thuộc thời gian hoặc hostname.
-- Merge list không có quy tắc thứ tự.
-- Runtime override được áp dụng theo lịch sử.
-- Schema hoặc catalog version thay đổi.
-- Profile được chọn ngầm theo môi trường.
+- Unstable file read order.
+- Environment variables changing between runs.
+- Secret references pointing to a newer version.
+- Defaults depending on current time or hostname.
+- List merges without ordering rules.
+- Runtime overrides applied based on mutable history.
+- Schema or catalog versions changing.
+- Profiles implicitly selected from the environment.
 
-Để tái lập, cần ghi nhận:
+To ensure reproducibility, record:
 - Schema version.
-- Phiên bản DSL hoặc loader.
-- Danh sách source và content hash.
-- Profile được chọn.
-- Override path đã áp dụng.
+- DSL or loader version.
+- Source list and content hashes.
+- Selected profile.
+- Applied override paths.
 - Merge policy version.
-- Reference version hoặc secret version khi phù hợp.
-- Các biến môi trường được dùng ở dạng đã che hoặc metadata không nhạy cảm.
+- Reference versions or secret versions where appropriate.
+- Environment variables used, in masked form or non-sensitive metadata.
 
-Không nên ghi secret value để phục vụ tái lập. Có thể lưu secret version hoặc identifier an toàn và yêu cầu resolver cung cấp đúng version khi chạy lại nếu policy cho phép.
+Never log raw secret values for reproducibility. Store secret versions or safe identifiers and have the resolver supply the exact version on replay if permitted by policy.
 
-### Effective configuration snapshot
+### Effective Configuration Snapshots
 
-Một snapshot có thể được serialize dưới dạng redacted để hỗ trợ debug. Nó nên phân biệt giá trị literal, giá trị được resolve và nguồn gốc, đồng thời đánh dấu field nhạy cảm.
+A snapshot can be serialized in redacted form for debugging. It should distinguish literal values, resolved values, and provenance, while marking sensitive fields.
 
-### Cache key
+### Cache Keys
 
-Nếu kết quả cấu hình được cache, cache key cần bao gồm mọi đầu vào có ảnh hưởng đến effective value: schema, base file, profile, override source, environment inputs được cho phép và version của resolver. Chỉ hash base file là không đủ nếu environment override thay đổi.
+If configuration resolution is cached, the cache key must include every input affecting effective values: schema, base files, profile, override sources, permitted environment inputs, and resolver version. Hashing only the base file is insufficient if environment overrides change.
 
-## Ghi đè cấu hình và feature flags
+## Configuration Overrides and Feature Flags
 
-Feature flag là một trường hợp thường gặp của override. Một flag có thể được đặt mặc định trong code, trong profile, bởi tenant hoặc qua hệ thống quản trị.
+Feature flags are a common use case for overrides. A flag can be defaulted in code, set in a profile, overridden per tenant, or controlled via an administrative system.
 
-Ví dụ:
+For example:
 
 ~~~text
 FEATURES {
@@ -1038,15 +1038,15 @@ OVERRIDE TENANT customer-42 {
 }
 ~~~
 
-Feature flag có thể có nhiều scope: global, environment, tenant, user hoặc request. Hệ thống cần quy tắc ưu tiên rõ và bảo đảm các flag phụ thuộc nhau vẫn nhất quán.
+Feature flags can span multiple scopes: global, environment, tenant, user, or request. Systems need clear precedence rules and must ensure interdependent flags remain consistent.
 
-Ví dụ, bật newCheckout có thể yêu cầu paymentV2 cũng được bật. Validation sau merge có thể kiểm tra dependency này.
+For example, enabling `newCheckout` might require `paymentV2` to also be enabled. Post-merge validation can check this dependency.
 
-Cần phân biệt cấu hình triển khai với quyết định rollout. Một flag có thể được điều khiển bởi percentage rollout hoặc targeting rule, không chỉ một boolean. Khi đó, model nên biểu diễn strategy và context thay vì ép mọi thứ thành giá trị true/false đơn giản.
+Distinguish deployment configuration from rollout decisions. A flag may be driven by percentage rollouts or targeting rules rather than a simple boolean. In that case, model the strategy and context explicitly rather than forcing everything into a simple `true`/`false` value.
 
-## Ghi đè cấu hình đa tenant
+## Multi-Tenant Configuration Overrides
 
-Ứng dụng đa tenant có thể dùng cấu hình nền chung và override cho từng tenant.
+Multi-tenant applications can share a common baseline configuration and apply overrides per tenant.
 
 ~~~text
 BASE {
@@ -1064,21 +1064,21 @@ TENANT acme EXTENDS BASE {
 }
 ~~~
 
-Cần xác định tenant nào được phép ghi đè field nào. Tenant không nên có quyền thay đổi các cấu hình ảnh hưởng đến tenant khác hoặc hạ thấp security policy chung.
+Specify which tenants are allowed to override which fields. A tenant must never be able to alter settings affecting other tenants or weaken global security policies.
 
-### Cô lập và cache
+### Isolation and Caching
 
-Effective configuration của tenant phải được xác định theo tenant identity đã xác thực. Không lấy tenant ID từ một field không đáng tin trong payload rồi dùng nó để resolve cấu hình.
+A tenant's effective configuration must be resolved from an authenticated tenant identity. Never extract a tenant ID from an untrusted payload field to resolve configuration.
 
-Cache key phải bao gồm tenant ID hoặc một identity nội bộ an toàn. Không dùng chung snapshot giữa hai tenant nếu có field riêng.
+Cache keys must include the tenant ID or a safe internal identifier. Never share snapshots across tenants if any fields are tenant-specific.
 
-### Giới hạn tài nguyên
+### Resource Limits
 
-Tenant override không được vượt quota do hệ thống quản trị đặt. Ví dụ tenant có thể yêu cầu maxUsers 1000 nhưng organization policy chỉ cho phép 500. Validation cần áp dụng giới hạn tổng thể sau khi merge.
+Tenant overrides must not exceed quotas set by system administration. For example, a tenant might request `maxUsers = 1000` while organization policy permits at most `500`. Validation must enforce global bounds after merging.
 
-## Ví dụ hoàn chỉnh về cấu hình nhiều lớp
+## Complete Multi-Layer Configuration Example
 
-Giả sử hệ thống checkout có schema default:
+Suppose a checkout system has schema defaults:
 
 ~~~text
 DEFAULTS {
@@ -1089,7 +1089,7 @@ DEFAULTS {
 }
 ~~~
 
-File base:
+Base file:
 
 ~~~text
 SERVICE checkout {
@@ -1111,7 +1111,7 @@ SERVICE checkout {
 }
 ~~~
 
-Profile production:
+Production profile:
 
 ~~~text
 PROFILE production {
@@ -1136,7 +1136,7 @@ CLI override:
 --set service.checkout.logging.level=ERROR
 ~~~
 
-Giả sử policy là schema default thấp nhất, base kế tiếp, profile cao hơn, environment cao hơn profile và CLI cao nhất. Deep merge được dùng cho object; scalar được replace.
+Assume the policy puts schema defaults lowest, base next, profile higher, environment above profile, and CLI highest. Deep merge is used for objects; scalars are replaced.
 
 Effective configuration:
 
@@ -1150,34 +1150,34 @@ service.checkout.logging.format = "json"
 service.checkout.features.expressShipping = true
 ~~~
 
-Nguồn gốc:
-- http.host đến từ base.
-- http.port đến từ production profile.
-- database.host đến từ production profile.
-- database.poolSize đến từ environment.
-- logging.level đến từ CLI.
-- logging.format đến từ base.
-- features.expressShipping đến từ base.
+Provenance:
+- `http.host` comes from base.
+- `http.port` comes from the production profile.
+- `database.host` comes from the production profile.
+- `database.poolSize` comes from environment.
+- `logging.level` comes from CLI.
+- `logging.format` comes from base.
+- `features.expressShipping` comes from base.
 
-Ví dụ cho thấy override chỉ thay đổi các path được chỉ định, còn những path khác tiếp tục nhận giá trị từ lớp thấp hơn. Nếu policy dùng shallow merge thay vì deep merge, logging.format có thể bị mất khi profile khai báo object logging; vì vậy merge semantics phải là một phần của hợp đồng.
+This example shows that overrides modify only specified paths while unmentioned paths continue receiving values from lower layers. Had the policy used shallow merge instead of deep merge, `logging.format` could have been lost when the profile declared a `logging` object; hence merge semantics must be part of the contract.
 
-## Diagnostics khi override thất bại
+## Diagnostics When Overrides Fail
 
-Override có thể thất bại vì nhiều lý do:
+Overrides can fail for many reasons:
 
-- Path không tồn tại.
-- Giá trị không đúng kiểu.
-- Giá trị ngoài giới hạn.
-- Nguồn không có quyền ghi path.
-- Hai nguồn ngang priority xung đột.
-- Collection merge không hợp lệ.
-- Reference không resolve được.
-- Profile kế thừa có chu trình.
-- Effective configuration vi phạm invariant.
-- Field không thể reload trong runtime.
-- Secret resolver không truy cập được.
+- Non-existent path.
+- Invalid value type.
+- Out-of-range value.
+- Source lacks permission to write the path.
+- Two equal-priority sources conflict.
+- Invalid collection merge.
+- Unresolvable reference.
+- Cyclic profile inheritance.
+- Effective configuration violates an invariant.
+- Field cannot be reloaded at runtime.
+- Secret resolver unreachable.
 
-Một diagnostic có thể chứa:
+A diagnostic may include:
 
 ~~~text
 ConfigurationDiagnostic
@@ -1193,168 +1193,168 @@ ConfigurationDiagnostic
   remediation
 ~~~
 
-Nếu hai nguồn cùng ghi một path, diagnostic nên chỉ ra cả hai nguồn và priority. Nếu environment variable sai kiểu, có thể báo tên biến và kiểu mong đợi nhưng che giá trị.
+If two sources write the same path, the diagnostic should report both sources and their priorities. If an environment variable has the wrong type, report the variable name and expected type while masking the value.
 
-### Fail fast và thu thập nhiều lỗi
+### Fail Fast vs. Collecting Multiple Errors
 
-Ở chế độ deploy production, có thể dừng nếu có bất kỳ lỗi nghiêm trọng nào. Trong editor, có thể thu thập nhiều lỗi để người dùng sửa cùng lúc.
+In production deploy mode, stop on any severe error. In an editor, collect multiple errors so the user can fix them together.
 
-Một loader có thể phân loại:
-- Fatal: không thể xác định cấu trúc hoặc schema version.
-- Error: cấu hình cuối không hợp lệ.
-- Warning: field deprecated hoặc override không có hiệu lực.
-- Info: một giá trị đã được thay thế bởi nguồn priority cao hơn.
+A loader can classify severities:
+- Fatal: unable to determine structure or schema version.
+- Error: final configuration is invalid.
+- Warning: deprecated field or ineffective override.
+- Info: a value was superseded by a higher-priority source.
 
-Không nên coi mọi override bị ghi đè là lỗi. Có thể đó là hành vi bình thường, nhưng hệ thống nên cho phép explain khi cần.
+Do not treat every shadowed override as an error. It may be normal behavior, though the system should explain it via `explain` when asked.
 
-## Tích hợp với IDE và Language Server
+## Integration with IDEs and Language Servers
 
-Nếu DSL cấu hình có editor hoặc language server, override có thể được hỗ trợ ngay trong lúc soạn thảo.
+If a configuration DSL has an editor or language server, overrides can be assisted directly during authoring.
 
-Các tính năng hữu ích:
+Useful features:
 
-- Completion cho path có thể ghi đè.
-- Hover hiển thị kiểu, default và merge policy.
-- Diagnostics khi override path không tồn tại.
-- Cảnh báo khi nguồn không có quyền ghi.
-- Go to definition từ override đến field schema.
-- Find references cho một path.
-- Explain value hiển thị nguồn thắng.
+- Autocompletion for overridable paths.
+- Hover displaying types, defaults, and merge policies.
+- Diagnostics when overriding non-existent paths.
+- Warnings when a source lacks write permission.
+- Go to definition from an override to the schema field.
+- Find references for a path.
+- Explain value showing the winning source.
 - Preview effective configuration.
-- Gợi ý profile đang được chọn.
-- Highlight các giá trị bị override hoặc bị override bởi nguồn khác.
+- Suggestions for the active profile.
+- Highlighting overridden values or values overridden by other sources.
 
-Language server cần phân biệt cấu hình đang chỉnh sửa với effective configuration đã được resolve. Khi file chưa lưu hoặc environment chưa được cung cấp, preview có thể chỉ là kết quả tạm thời và cần được gắn trạng thái incomplete.
+The language server must distinguish the configuration currently being edited from a fully resolved effective configuration. When files are unsaved or environment inputs are not supplied, previews may be partial and should be marked `incomplete`.
 
-Không nên gửi secret hoặc giá trị nhạy cảm đến completion, hover hay telemetry. Editor có thể hiển thị tên secret reference và trạng thái resolve mà không tiết lộ nội dung.
+Never send secrets or sensitive values to completion, hover, or telemetry. Editors can display secret reference names and resolution status without exposing contents.
 
-## Kiểm thử cơ chế override
+## Testing the Override Mechanism
 
-Kiểm thử cần xác nhận cả giá trị cuối cùng và nguồn gốc của giá trị.
+Tests must verify both final values and their provenance.
 
-### Unit test cho precedence
+### Precedence Unit Tests
 
-Tạo nhiều nguồn cùng đặt một path và kiểm tra nguồn thắng đúng theo policy. Kiểm tra cả trường hợp priority bằng nhau, scope khác nhau và nguồn bị cấm ghi path.
+Create multiple sources setting the same path and verify the winning source matches policy. Test equal priorities, varying scopes, and sources forbidden from writing specific paths.
 
-### Test merge semantics
+### Merge Semantics Tests
 
-Bao phủ:
-- Scalar replace.
-- Deep merge object.
-- Shallow merge nếu được hỗ trợ.
-- List replace, append và prepend.
-- Merge theo key.
-- Set union và remove.
-- Scalar/object type conflict.
-- Missing, null, delete và reset.
-- Empty collection.
+Cover:
+- Scalar replacement.
+- Deep object merge.
+- Shallow merge if supported.
+- List replace, append, and prepend.
+- Merge by key.
+- Set union and removal.
+- Scalar/object type conflicts.
+- Missing, null, delete, and reset.
+- Empty collections.
 
-### Test schema và validation
+### Schema and Validation Tests
 
-Kiểm tra:
-- Giá trị đúng kiểu.
-- Giá trị sai kiểu.
-- Boundary min/max.
-- Enum không hợp lệ.
-- Unknown path.
-- Field required bị xóa.
-- Invariant liên trường.
-- Secret field và quyền truy cập.
+Verify:
+- Validly typed values.
+- Invalidly typed values.
+- Min/max boundaries.
+- Invalid enums.
+- Unknown paths.
+- Required fields removed.
+- Cross-field invariants.
+- Secret fields and access controls.
 
-### Test profile và inheritance
+### Profile and Inheritance Tests
 
-Kiểm tra:
-- Profile kế thừa base.
-- Profile lồng nhau.
-- Nhiều cha có conflict.
-- Chu trình inheritance.
-- Profile không tồn tại.
-- Thứ tự kích hoạt nhiều profile.
-- Scope override theo module hoặc service.
+Verify:
+- Profile inheriting base.
+- Nested profiles.
+- Multiple parents with conflicts.
+- Inheritance cycles.
+- Non-existent profiles.
+- Activation order of multiple profiles.
+- Module- or service-scoped overrides.
 
-### Test environment và CLI
+### Environment and CLI Tests
 
-Kiểm tra mapping tên biến, prefix, escaping, empty string, boolean, number, duration, array và nhiều lần --set cùng path. Cần chạy test qua cách shell truyền đối số thực tế nếu CLI có quoting phức tạp.
+Verify variable name mapping, prefixes, escaping, empty strings, booleans, numbers, durations, arrays, and repeated `--set` flags for the same path. Test via real shell argument passing if the CLI involves complex quoting.
 
-### Test reload và atomicity
+### Reload and Atomicity Tests
 
-Giả lập reload thành công và thất bại. Xác nhận snapshot cũ vẫn được dùng khi validation thất bại; snapshot mới chỉ được publish sau khi toàn bộ bước bắt buộc hoàn tất. Kiểm tra field startup-only và rollback policy.
+Simulate successful and failed reloads. Confirm the old snapshot remains active when validation fails, and that a new snapshot is published only after all mandatory steps finish. Test startup-only fields and rollback policies.
 
-### Test determinism
+### Determinism Tests
 
-Với cùng tập source và context, chạy hợp nhất nhiều lần và so sánh effective configuration cùng provenance. Thay đổi thứ tự file vật lý không được làm thay đổi kết quả nếu priority policy không thay đổi.
+With the same set of sources and context, run merging multiple times and compare effective configurations and provenance. Changing physical file order must not alter results if priority policy does not change.
 
-### Test security
+### Security Tests
 
-Kiểm tra nguồn bị cấm không thể ghi security path, secret không xuất hiện trong log hoặc explain output, tenant không thể đọc override của tenant khác và resource resolver chỉ truy cập namespace được phép.
+Verify that restricted sources cannot write security paths, secrets never appear in logs or explain output, one tenant cannot read another tenant's overrides, and resource resolvers only access permitted namespaces.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Pitfalls
 
-### Không công bố precedence
+### Undocumented Precedence
 
-Khi không biết nguồn nào thắng, người vận hành khó giải thích giá trị cuối cùng. Cần một thứ tự ưu tiên xác định và có thể tra cứu.
+When operators do not know which source wins, it is hard to explain the final value. Maintain a deterministic, inspectable priority order.
 
-### Dựa vào thứ tự nạp file
+### Relying on File Load Order
 
-Thứ tự nạp có thể thay đổi theo filesystem hoặc concurrency. Cần tách source priority khỏi thời điểm đọc.
+Load order can vary with filesystem or concurrency. Decouple source priority from read order.
 
-### Dùng một merge policy cho mọi field
+### Using One Merge Policy for Every Field
 
-Deep merge object nhưng list có thể cần replace; middleware chain có thể cần append; permission có thể cần union hoặc deny-wins. Schema nên định nghĩa policy theo field.
+Objects may need deep merge, lists may need replace, middleware chains may need append, and permissions may need union or deny-wins. Schemas should define policies per field.
 
-### Không phân biệt null với missing
+### Conflating Null with Missing
 
-Điều này khiến người dùng không thể biểu đạt rõ ý định giữ, xóa hoặc đặt rỗng. Cần semantics riêng cho từng trạng thái.
+This prevents users from clearly expressing intent to keep, delete, or set empty. Define distinct semantics for each state.
 
-### Bỏ qua unknown path
+### Ignoring Unknown Paths
 
-Typo có thể làm override không có hiệu lực trong khi ứng dụng vẫn dùng giá trị cũ. Strict validation giúp phát hiện sớm.
+Typos can silently disable overrides while the application keeps running with old values. Strict validation catches these early.
 
-### Chỉ validate từng file
+### Validating Files Only Individually
 
-Các file riêng lẻ có thể hợp lệ nhưng cấu hình cuối không nhất quán. Cần validate effective configuration sau merge.
+Individual files may be valid while the merged configuration is inconsistent. Validate the effective configuration after merging.
 
-### Không giữ provenance
+### Omitting Provenance
 
-Khi giá trị bất ngờ, không thể biết nguồn nào đã ghi đè. Lưu source map và cung cấp explain command.
+When values look surprising, it becomes impossible to tell which source overrode them. Store source maps and provide an `explain` command.
 
-### Cho phép mọi nguồn ghi mọi field
+### Letting Every Source Write Every Field
 
-CLI, environment hoặc tenant override có thể vô tình thay đổi security policy. Cần allowlist và quyền theo path.
+CLI, environment, or tenant overrides could inadvertently alter security policies. Enforce path allowlists and permissions.
 
-### Reload trực tiếp trên mutable object
+### Reloading Directly on Mutable Objects
 
-Các thread có thể nhìn thấy trạng thái nửa cũ nửa mới. Tạo snapshot mới rồi publish nguyên tử.
+Threads may observe half-old, half-new state. Build a new snapshot and publish it atomically.
 
-### Không bảo đảm tái lập
+### Failing to Guarantee Reproducibility
 
-Nếu kết quả phụ thuộc thứ tự file, biến môi trường ngầm hoặc secret version không được ghi nhận, khó tái tạo lỗi. Cần ghi lại input metadata và version.
+If results depend on file order, implicit environment variables, or unrecorded secret versions, bugs are hard to reproduce. Record input metadata and versions.
 
-## Quy trình thiết kế ghi đè cấu hình cho DSL
+## Process for Designing Configuration Overrides in a DSL
 
-Một quy trình thực tế có thể đi theo các bước:
+A practical workflow can follow these steps:
 
-1. **Xác định nguồn cấu hình:** defaults, base files, profiles, environment, CLI, API và runtime source.
-2. **Định nghĩa precedence:** quy định thứ tự ưu tiên, tie-breaker và trường hợp xung đột.
-3. **Xác định scope:** global, workspace, module, service, tenant, instance hoặc request.
-4. **Thiết kế cú pháp override:** block, profile, path assignment, include overlay hoặc patch operation.
-5. **Định nghĩa merge policy:** scalar, object, list, map và set; xác định policy theo field.
-6. **Quy định trạng thái giá trị:** missing, null, delete, reset, empty và default.
-7. **Xây schema và field policy:** type, range, enum, required, secret, reloadable và allowed source.
-8. **Thiết kế pipeline:** load, normalize, merge, resolve, validate và tạo effective snapshot.
-9. **Giữ provenance:** ghi nguồn thắng, nguồn bị ghi đè và merge operation.
-10. **Thiết kế bảo mật:** allowlist path, role, secret resolver, tenant isolation và audit.
-11. **Thiết kế reload:** atomic snapshot, startup-only fields, rollback và concurrency.
-12. **Bảo đảm determinism:** khóa version, source hash, profile và context cần thiết.
-13. **Tích hợp công cụ:** explain, dry-run, IDE diagnostics và effective configuration preview.
-14. **Kiểm thử:** precedence, merge, type, migration, reload, security và reproducibility.
+1. **Identify configuration sources:** defaults, base files, profiles, environment, CLI, API, and runtime sources.
+2. **Define precedence:** specify priority order, tie-breakers, and conflict handling.
+3. **Define scopes:** global, workspace, module, service, tenant, instance, or request.
+4. **Design override syntax:** blocks, profiles, path assignments, include overlays, or patch operations.
+5. **Define merge policies:** scalars, objects, lists, maps, and sets; define per-field policies.
+6. **Specify value states:** missing, `null`, delete, reset, empty, and default.
+7. **Build schemas and field policies:** types, ranges, enums, requiredness, secrets, reloadability, and allowed sources.
+8. **Design the pipeline:** load, normalize, merge, resolve, validate, and produce an effective snapshot.
+9. **Retain provenance:** record the winning source, overridden sources, and merge operations.
+10. **Design security:** path allowlists, roles, secret resolvers, tenant isolation, and auditing.
+11. **Design reloading:** atomic snapshots, startup-only fields, rollback, and concurrency.
+12. **Ensure determinism:** pin versions, source hashes, profiles, and required context.
+13. **Integrate tooling:** `explain`, dry-run, IDE diagnostics, and effective configuration preview.
+14. **Test:** precedence, merges, types, migrations, reloads, security, and reproducibility.
 
-Bảng contract cho mỗi field có thể ghi: path, type, default, nullable, merge strategy, allowed scopes, allowed sources, secret flag, reload policy và validation rules. Đây là cơ sở để parser, loader, CLI, IDE và runtime cùng hiểu một semantics.
+A contract table per field can document: path, type, default, nullable, merge strategy, allowed scopes, allowed sources, secret flag, reload policy, and validation rules. This serves as the shared foundation so the parser, loader, CLI, IDE, and runtime all agree on the same semantics.
 
-## Kết luận
+## Conclusion
 
-Ghi đè cấu hình cho phép một nguồn có độ ưu tiên cao hơn thay đổi một phần cấu hình đã được khai báo. Trong DSL cấu hình, cơ chế này giúp tái sử dụng cấu hình cơ sở giữa các môi trường, profile, tenant và deployment mà không phải sao chép toàn bộ tài liệu.
+Configuration overrides allow a higher-priority source to modify part of an already-declared configuration. In a configuration DSL, this enables reusing base configurations across environments, profiles, tenants, and deployments without duplicating entire documents.
 
-Một thiết kế đáng tin cậy cần xác định precedence, scope, cú pháp override và merge semantics cho scalar, object và collection. Nó phải phân biệt missing, null, delete, reset và default; kiểm tra kiểu và invariant trên effective configuration; đồng thời giữ provenance để giải thích nguồn gốc giá trị.
+A reliable design specifies precedence, scope, override syntax, and merge semantics for scalars, objects, and collections. It distinguishes missing, `null`, delete, reset, and default; checks types and invariants on the effective configuration; and retains provenance to explain value origins.
 
-Khi override đến từ environment, CLI, API hoặc runtime, hệ thống cần kiểm soát quyền theo path, bảo vệ secret, quản lý reload bằng snapshot nhất quán và ghi audit phù hợp. Precedence có tính xác định, schema version rõ ràng, dry-run/explain và bộ kiểm thử về merge, security và reproducibility giúp cấu hình cuối dễ dự đoán và vận hành an toàn qua nhiều môi trường.
+When overrides arrive from environment variables, CLI, API, or runtime, the system must enforce path-level permissions, protect secrets, manage reloads with consistent snapshots, and maintain proper audit trails. Deterministic precedence, explicit schema versioning, dry-run/explain tooling, and thorough test suites for merging, security, and reproducibility ensure the final configuration remains predictable and safe to operate across environments.

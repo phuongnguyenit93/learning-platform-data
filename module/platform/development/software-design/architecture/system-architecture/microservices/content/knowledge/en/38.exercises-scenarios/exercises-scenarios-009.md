@@ -1,52 +1,52 @@
-# Diễn tập quá tải, lỗi phụ thuộc và phục hồi có kiểm soát
+# Practicing Overload, Dependency Failure, and Controlled Recovery
 
-**Nhóm kiến thức:** Bài tập và tình huống trong Software Design, System Architecture và Microservices.
+**Knowledge Area:** Exercises and Scenarios in Software Design, System Architecture, and Microservices.
 
-Một hệ thống phân tán không chỉ cần hoạt động khi mọi thành phần đều khỏe. Nó phải tiếp tục bảo vệ dữ liệu và trải nghiệm người dùng khi traffic tăng đột biến, database chậm, broker đầy backlog, dịch vụ đối tác timeout, một vùng mạng bị lỗi hoặc một nhóm worker bị cạn tài nguyên. **Diễn tập quá tải và lỗi phụ thuộc** giúp đội ngũ kiểm chứng những giả định này trong điều kiện có kiểm soát; **phục hồi có kiểm soát** bảo đảm hệ thống trở lại trạng thái bình thường theo từng bước, không tạo thêm một đợt quá tải khi dependency vừa hồi phục.
+A distributed system must do more than work when every component is healthy. It must continue protecting data and user experience when traffic spikes, databases slow down, brokers build backlogs, partner services time out, a network zone fails, or a worker pool runs out of resources. **Overload and dependency-failure drills** let teams verify these assumptions under controlled conditions; **controlled recovery** ensures the system returns to normal step by step, without triggering a second overload wave the moment a dependency comes back.
 
-Một sự cố phân tán thường không dừng ở thành phần đầu tiên bị lỗi. API chờ database lâu hơn, thread pool bị chiếm, request mới xếp hàng, client retry, broker tích tụ message, các consumer khởi động lại đồng loạt và dịch vụ phụ tiếp tục bị tấn công bởi chính lưu lượng nội bộ. Khi mọi thành phần cùng cố gắng xử lý tất cả request, hệ thống có thể sụp đổ theo dây chuyền dù từng service riêng lẻ không có bug.
+A distributed incident rarely stops at the first failing component. APIs wait longer on databases, thread pools saturate, new requests queue up, clients retry, brokers accumulate messages, consumers restart together, and struggling dependencies get hammered by internal traffic. When every component tries to serve every request, cascading collapse can occur even if no individual service has a bug.
 
-Bài học này xây dựng cách lập kịch bản failure drill, đặt giới hạn tải, phát hiện saturation, dùng timeout, retry có ngân sách, circuit breaker, bulkhead, rate limiting, admission control, load shedding, backpressure và graceful degradation. Phần phục hồi tập trung vào cô lập blast radius, xác minh dependency, khôi phục theo thứ tự, mở traffic từng bước, bảo vệ dữ liệu, xử lý backlog và xác nhận SLO sau sự cố. Các ví dụ dùng microservices, Java/Spring Boot và các dependency phổ biến như database, broker, cache và API đối tác.
+This lesson covers designing failure-drill scenarios, setting load limits, detecting saturation, applying timeouts, retry budgets, circuit breakers, bulkheads, rate limiting, admission control, load shedding, backpressure, and graceful degradation. The recovery section focuses on isolating blast radius, verifying dependencies, restoring in dependency order, ramping traffic incrementally, protecting data integrity, draining backlogs, and confirming SLOs post-incident. Examples use microservices, Java/Spring Boot, and common dependencies such as databases, brokers, caches, and partner APIs.
 
-## 1. Mục tiêu của một failure drill
+## 1. Objective of a Failure Drill
 
-Một failure drill không phải cuộc thi làm hệ thống sập. Nó là một thử nghiệm có giả thuyết, phạm vi, giới hạn tác động, tín hiệu dừng và tiêu chí thành công.
+A failure drill is not a contest to crash the system. It is a controlled experiment with a hypothesis, scope, blast-radius boundary, stop conditions, and success criteria.
 
-Ví dụ giả thuyết:
-- Khi database tăng latency, API Checkout sẽ từ chối request vượt quá timeout budget thay vì giữ thread vô hạn.
-- Khi Payment provider không phản hồi, Checkout vẫn trả trạng thái đang xử lý và không capture tiền trùng.
-- Khi consumer chậm, queue backlog tăng có cảnh báo nhưng không làm cạn connection pool của Orders DB.
-- Khi cache mất, hệ thống giảm tải có kiểm soát và không tạo cache stampede.
-- Khi broker hoạt động lại, consumer tăng concurrency theo từng bước thay vì tạo một đợt tải dồn vào database.
+Example hypotheses:
+- When database latency rises, the Checkout API rejects requests exceeding its timeout budget instead of holding threads indefinitely.
+- When the Payment provider stops responding, Checkout still returns an in-progress status and never double-captures funds.
+- When consumers slow down, queue backlogs trigger alerts without exhausting the Orders DB connection pool.
+- When cache fails, the system degrades load cleanly without triggering a cache stampede.
+- When the broker recovers, consumers ramp concurrency gradually instead of dumping a load spike onto the database.
 
-Một drill tốt trả lời bốn câu hỏi:
-1. Hệ thống phát hiện vấn đề sớm đến đâu?
-2. Cơ chế bảo vệ có giới hạn được blast radius không?
-3. Người vận hành có thể quyết định và thực hiện phục hồi theo runbook không?
-4. Sau phục hồi, dữ liệu và business workflow có hội tụ đúng không?
+A good drill answers four questions:
+1. How early does the system detect the problem?
+2. Do protective mechanisms contain the blast radius?
+3. Can operators decide and execute recovery from runbooks?
+4. After recovery, do data and business workflows converge accurately?
 
-Kết quả không chỉ là biểu đồ latency. Cần lưu giả thuyết, cấu hình, thời điểm, traffic profile, metric, tác động, quyết định, sai lệch và hành động cải thiện.
+Deliverables are more than latency charts. Record the hypothesis, configuration, timestamps, traffic profile, metrics, impact, decisions, gaps, and follow-up action items.
 
-## 2. Phân biệt tải cao, saturation và overload
+## 2. Distinguishing High Load, Saturation, and Overload
 
-**Tải cao** có thể vẫn nằm trong năng lực dự kiến. **Saturation** xuất hiện khi một tài nguyên tiến gần giới hạn hữu dụng: CPU, memory, thread, connection, IOPS, network, broker partition hoặc quota. **Overload** xảy ra khi nhu cầu vượt quá năng lực phục vụ trong thời gian đủ dài khiến latency, error hoặc backlog tăng không kiểm soát.
+**High load** can still sit within planned capacity. **Saturation** appears as a resource approaches its useful limit: CPU, memory, threads, connections, IOPS, network, broker partitions, or quotas. **Overload** occurs when demand exceeds serving capacity long enough that latency, errors, or backlogs grow uncontrollably.
 
-| Trạng thái | Dấu hiệu | Hành động |
+| State | Signals | Action |
 |---|---|---|
-| Normal | SLI ổn định, còn headroom | Phục vụ theo policy |
-| Busy | Utilization tăng nhưng latency/error vẫn trong budget | Theo dõi và scale theo kế hoạch |
-| Saturating | Queue wait, pool wait hoặc throttling tăng | Giới hạn concurrency, scale bottleneck |
-| Overloaded | SLO xấu, backlog tăng nhanh, timeout/retry lan rộng | Admission control, shed load, cô lập |
-| Recovering | Dependency vừa khỏe lại, backlog còn lớn | Khôi phục theo từng đợt |
-| Stable | SLI và dữ liệu ổn định qua cửa sổ xác minh | Trở lại policy bình thường |
+| Normal | Stable SLIs, ample headroom | Serve per normal policy |
+| Busy | Rising utilization, latency/errors within budget | Monitor and scale per plan |
+| Saturating | Rising queue waits, pool waits, or throttling | Bound concurrency, scale bottleneck |
+| Overloaded | Degrading SLOs, rapid backlog growth, spreading timeouts/retries | Admission control, shed load, isolate |
+| Recovering | Dependency healthy again, large backlog remains | Recover in staged waves |
+| Stable | SLIs and data stable across verification window | Return to normal policy |
 
-CPU 90% không tự động có nghĩa hệ thống hỏng; một service CPU-bound có thể vận hành tốt ở mức đó nếu latency và throughput đạt SLO. Ngược lại CPU 25% vẫn có thể quá tải nếu DB pool cạn, thread chờ socket hoặc dependency có quota thấp.
+90% CPU does not automatically mean failure; a CPU-bound service can run fine there if latency and throughput meet SLOs. Conversely, 25% CPU can still be overloaded if the DB pool is exhausted, threads are blocked on sockets, or a downstream quota is capped.
 
-Đo **độ trễ chờ tài nguyên và khả năng hoàn tất nghiệp vụ**, không chỉ nhìn utilization trung bình.
+Measure **resource wait latency and business completion**, not just average resource utilization.
 
-## 3. Xây dựng dependency graph trước khi diễn tập
+## 3. Building a Dependency Graph Before Drilling
 
-Mỗi critical journey cần một đồ thị dependency:
+Every critical journey needs a dependency graph:
 
 ~~~mermaid
 flowchart TD
@@ -62,117 +62,117 @@ flowchart TD
     N --> M["Mail Provider"]
 ~~~
 
-Đối với từng cạnh, ghi:
-- Giao thức và kiểu giao tiếp: sync hay async.
-- Timeout và retry policy.
-- Pool/concurrency giới hạn.
-- SLO của dependency.
-- Có thể cache hoặc degrade không?
-- Có side effect hay không?
-- Có fallback hoặc alternate provider không?
-- Owner và runbook.
-- Cách phát hiện dependency chậm/hỏng.
+For each edge, document:
+- Protocol and communication style: sync vs. async.
+- Timeout and retry policy.
+- Pool/concurrency limits.
+- Dependency SLO.
+- Can it be cached or degraded?
+- Does it perform side effects?
+- Is there a fallback or alternate provider?
+- Owner and runbook.
+- How slowness/failure of the dependency is detected.
 
-Một service có thể có nhiều dependency dùng chung. Ví dụ Orders, Inventory và Payment đều truy cập một PostgreSQL cluster. Khi DB chậm, scale từng API có thể làm số connection tăng và khiến DB quá tải hơn. Đồ thị phải thể hiện cả shared dependency, network, identity, DNS và hệ thống nền.
+Multiple services may share one dependency. For instance, Orders, Inventory, and Payment might share one PostgreSQL cluster. When the DB slows down, scaling APIs increases connection counts and worsens DB overload. The graph must capture shared dependencies, networking, identity, DNS, and platform infrastructure.
 
-## 4. Chọn failure mode có ý nghĩa
+## 4. Selecting Meaningful Failure Modes
 
-Không nên chỉ diễn tập một tình huống “tắt service”. Lỗi thực tế có nhiều dạng:
+Do not drill only "kill a service." Real incidents take many forms:
 
-| Failure mode | Mô phỏng | Câu hỏi cần trả lời |
+| Failure Mode | Simulation | Question to Answer |
 |---|---|---|
-| Latency tăng | Delay response theo phân phối | Timeout có chặn chờ vô hạn? |
-| Partial error | Một tỷ lệ request trả 5xx | Retry có khuếch đại tải? |
-| Connection reset | Đóng socket ngẫu nhiên | Client phân loại lỗi ra sao? |
-| Dependency unavailable | Từ chối kết nối | Circuit breaker có mở? |
-| Quota/rate limit | Trả 429 hoặc throttling | Backoff có tôn trọng Retry-After? |
-| Slow database | Tăng query latency/lock | Pool và thread có bị cạn? |
-| Broker lag | Làm chậm consumer | Backpressure và alert có hoạt động? |
-| Cache unavailable | Timeout/connection refused | Fallback có gây DB stampede? |
-| DNS failure | Trả lỗi phân giải trong sandbox | Retry có hợp lý? |
-| Node/zone loss | Loại một failure domain thử nghiệm | Capacity còn lại có đủ? |
-| Memory pressure | Giảm memory limit hoặc tạo tải có kiểm soát | OOM/restart có tạo vòng lặp? |
-| Clock/credential issue | Mô phỏng token hết hạn ở môi trường thử | Có phát hiện và phục hồi đúng? |
+| Increased latency | Delay responses per distribution | Do timeouts prevent indefinite waiting? |
+| Partial errors | Return 5xx for a percentage of requests | Do retries amplify load? |
+| Connection resets | Drop sockets randomly | How do clients classify errors? |
+| Dependency unavailable | Refuse connections | Does the circuit breaker open? |
+| Quota/rate limit | Return 429 or throttle | Does backoff honor `Retry-After`? |
+| Slow database | Increase query latency/locks | Do pools and threads exhaust? |
+| Broker lag | Throttle consumers | Do backpressure and alerts trigger? |
+| Cache unavailable | Timeouts/connection refused | Does fallback cause a DB stampede? |
+| DNS failure | Return resolution errors in sandbox | Are retries reasonable? |
+| Node/zone loss | Remove one test failure domain | Does remaining capacity suffice? |
+| Memory pressure | Lower memory limits or apply controlled load | Do OOMs/restarts create loops? |
+| Clock/credential issues | Simulate expired tokens in test env | Is it detected and recovered cleanly? |
 
-Chọn lỗi theo dependency graph và incident history. Một drill không cần mô phỏng mọi lỗi cùng lúc; thay đổi quá nhiều biến khiến khó xác định nguyên nhân và tăng blast radius.
+Select faults from the dependency graph and incident history. A single drill need not inject every fault simultaneously; changing too many variables obscures root causes and widens blast radius.
 
-## 5. Định nghĩa SLI và điều kiện thành công
+## 5. Defining SLIs and Success Criteria
 
-Trước khi chạy, xác định:
-- **Availability:** tỷ lệ request/transaction thành công theo định nghĩa nghiệp vụ.
-- **Latency:** p50, p95, p99 và timeout.
-- **Throughput:** request/second, completed transaction/second.
-- **Correctness:** duplicate, missing, invalid state và reconciliation mismatch.
-- **Freshness:** tuổi của event, queue lag, thời gian hoàn tất workflow.
-- **Capacity:** CPU/RAM, pool utilization, queue wait và headroom.
-- **Recovery:** thời gian phát hiện, cô lập, phục hồi và hội tụ dữ liệu.
+Before starting, define:
+- **Availability:** rate of requests/transactions succeeding per business definition.
+- **Latency:** p50, p95, p99, and timeouts.
+- **Throughput:** requests/second, completed transactions/second.
+- **Correctness:** duplicates, missing records, invalid states, and reconciliation mismatches.
+- **Freshness:** event age, queue lag, workflow completion time.
+- **Capacity:** CPU/RAM, pool utilization, queue waits, and headroom.
+- **Recovery:** time to detect, isolate, recover, and converge data.
 
-Ví dụ tiêu chí minh họa cho một API:
-- p95 dưới 300 ms trong tải mục tiêu.
-- p99 dưới 800 ms.
-- Success rate tối thiểu 99,9% theo cửa sổ đo đã chọn.
-- Không có duplicate payment.
-- Queue age dưới 60 giây sau khi dependency phục hồi.
-- Không vượt connection limit của DB.
+Illustrative criteria for an API:
+- p95 under 300 ms at target load.
+- p99 under 800 ms.
+- Success rate at least 99.9% over the measurement window.
+- Zero duplicate payments.
+- Queue age under 60 seconds after dependency recovery.
+- Never exceed DB connection limits.
 
-Đây chỉ là ví dụ; ngưỡng thật phải lấy từ SLO và business impact. Một API đọc danh mục và một bước capture payment không nên dùng cùng chính sách chấp nhận lỗi.
+These are examples; actual thresholds come from SLOs and business impact. A catalog read API and a payment capture step should not share identical error tolerances.
 
-Cần xác định mẫu tối thiểu và cửa sổ quan sát. Một phút xanh với 20 request không chứng minh hệ thống ổn định khi peak traffic có hàng nghìn request mỗi phút.
+Specify minimum sample sizes and observation windows. One green minute at 20 requests proves nothing if peak traffic brings thousands of requests per minute.
 
-## 6. Baseline trước khi inject failure
+## 6. Capturing a Baseline Before Fault Injection
 
-Chạy một lượt tải bình thường trước khi cố tình gây lỗi. Ghi:
-- Request rate và concurrency.
+Run normal load before injecting faults. Record:
+- Request rate and concurrency.
 - p50/p95/p99 latency.
-- Success rate, 4xx, 5xx, timeout.
-- CPU, heap, RSS, GC và thread count.
-- DB pool active/idle/pending, query latency và lock wait.
-- Broker publish/consume rate, lag và DLQ.
-- Cache hit ratio, eviction và connection.
-- Network throughput, retransmit và DNS latency.
-- Autoscaler events, replica count và node capacity.
-- Business outcomes như order completion hoặc payment authorization.
+- Success rate, 4xx, 5xx, timeouts.
+- CPU, heap, RSS, GC, and thread counts.
+- DB pool active/idle/pending, query latency, and lock waits.
+- Broker publish/consume rates, lag, and DLQ depth.
+- Cache hit ratio, evictions, and connections.
+- Network throughput, retransmits, and DNS latency.
+- Autoscaler events, replica counts, and node capacity.
+- Business outcomes such as order completions or payment authorizations.
 
-Baseline cần bao phủ warm-up và tải ổn định. Nếu không có baseline, khó phân biệt lỗi do inject với biến động tự nhiên của workload.
+Baselines must cover warm-up and steady-state load. Without a baseline, natural workload variance cannot be separated from injected fault effects.
 
-Ghi cả phiên bản ứng dụng, config, dataset, topology và dependency version. Kết quả chỉ so sánh được khi biết điều kiện chạy.
+Record application versions, configs, datasets, topologies, and dependency versions. Results are comparable only when test conditions are known.
 
-## 7. Capacity planning và saturation point
+## 7. Capacity Planning and Saturation Points
 
-Một hệ thống có throughput giới hạn bởi bottleneck trên critical path. Ví dụ:
-- API có thể xử lý 2.000 request/giây.
-- Database chỉ chịu 400 transaction/giây.
-- Một provider giới hạn 100 request/giây.
-- Consumer xử lý 500 event/giây.
+System throughput is bounded by the bottleneck on the critical path. For example:
+- API handles 2,000 requests/second.
+- Database sustains 400 transactions/second.
+- A provider limits calls to 100 requests/second.
+- Consumers process 500 events/second.
 
-Nếu API phát 1.000 request/giây và mỗi request gọi provider một lần, giới hạn provider trở thành bottleneck dù API còn CPU. Tăng replica API không tăng năng lực provider.
+If the API receives 1,000 requests/second and calls the provider once per request, the provider quota becomes the bottleneck even while the API has spare CPU. Adding API replicas adds zero provider capacity.
 
-Ước lượng đơn giản:
+Simple estimation:
 
 \[
 \text{Required concurrency} \approx \text{Arrival rate} \times \text{Average service time}
 \]
 
-Ví dụ 200 request/giây, thời gian xử lý trung bình 0,25 giây:
+For 200 requests/second with an average service time of 0.25 seconds:
 
 \[
 200 \times 0.25 = 50
 \]
 
-Khoảng 50 request đồng thời đang được xử lý theo giả định ổn định. Đây là ước lượng theo Little's Law, không phải giới hạn thread tối ưu. Cần đo phân phối latency, burst, queueing và tài nguyên thực tế.
+Roughly 50 concurrent requests are in flight at steady state. This Little's Law estimate is not an optimal thread-pool cap. Measure latency distributions, bursts, queueing, and actual resources.
 
-Khi utilization tiến sát 100%, thời gian chờ có thể tăng rất nhanh. Giữ headroom phù hợp với peak, autoscaling delay và failure scenario.
+As utilization nears 100%, wait times climb steeply. Maintain headroom for peaks, autoscaling lag, and failure scenarios.
 
-## 8. Overload thường bắt đầu từ queue chờ
+## 8. Overload Typically Starts With Growing Queues
 
-Khi arrival rate lớn hơn service rate:
-- Request xếp hàng.
-- Thời gian chờ tăng.
-- Thread/connection bị giữ lâu.
-- Client timeout.
-- Client retry.
-- Số request thực tế tăng.
-- Queue càng dài và hệ thống càng khó phục hồi.
+When arrival rate exceeds service rate:
+- Requests queue up.
+- Wait times grow.
+- Threads/connections stay tied up longer.
+- Clients time out.
+- Clients retry.
+- Effective request load grows.
+- Queues lengthen further, making recovery harder.
 
 ~~~text
 Incoming rate > Processing rate
@@ -192,25 +192,25 @@ Incoming rate > Processing rate
           +------> More saturation
 ~~~
 
-Queue không tạo thêm capacity; nó chỉ trì hoãn việc xử lý. Với request tương tác, queue quá dài thường chỉ giữ công việc đã hết deadline. Cần giới hạn queue length/age và từ chối sớm khi không còn khả năng hoàn thành hữu ích.
+Queues do not create capacity; they only defer processing. For interactive requests, long queues mostly retain work whose deadlines have already expired. Bound queue lengths/ages and reject early when work can no longer finish usefully.
 
-Đối với message queue, backlog có thể chấp nhận nếu event còn giá trị và retention đủ dài. Nhưng cần freshness SLO và capacity phục hồi để backlog không tăng mãi.
+For message queues, backlogs are acceptable if events remain valuable and retention suffices—provided freshness SLOs and recovery capacity exist so backlogs do not grow forever.
 
-## 9. Timeout: giới hạn thời gian chờ ở mọi ranh giới
+## 9. Timeouts: Bounding Wait Time at Every Boundary
 
-Một lời gọi mạng không được chờ vô hạn. Cần timeout cho:
+Network calls must never wait forever. Set timeouts for:
 - DNS/connect.
 - TLS handshake.
 - Connection pool acquisition.
 - Request/response.
-- Database query/transaction.
+- Database queries/transactions.
 - Broker publish/consume.
-- Lock wait.
-- Workflow deadline.
+- Lock waits.
+- Workflow deadlines.
 
-Timeout của downstream phải nhỏ hơn timeout còn lại của request upstream. Nếu API gateway timeout sau 2 giây nhưng service chờ Payment 10 giây, thread vẫn bị giữ thêm 8 giây sau khi client đã bỏ cuộc.
+Downstream timeouts must be smaller than the upstream request's remaining deadline. If the API gateway times out at 2 seconds while a service waits 10 seconds on Payment, threads remain blocked for 8 wasted seconds after the client gave up.
 
-Ví dụ budget:
+Example budget:
 ~~~text
 Client deadline:              2.0 s
 Gateway budget:               1.8 s
@@ -220,68 +220,68 @@ Order service processing:     1.5 s
   Local DB and response:      0.4 s
 ~~~
 
-Các con số chỉ minh họa. Không cộng p99 độc lập một cách máy móc; latency phân phối và concurrency cần được đo. Propagate deadline/cancellation khi giao thức hỗ trợ.
+Numbers are illustrative. Do not naively add independent p99s; measure latency distributions and concurrency. Propagate deadlines/cancellations where protocols support them.
 
-Timeout không đồng nghĩa request chắc chắn thất bại ở phía server. Provider có thể đã xử lý nhưng response bị mất. Với side effect, timeout phải chuyển sang trạng thái UNKNOWN/RECONCILIATION nếu chưa biết kết quả.
+Timeouts do not prove server-side failure. Providers may have processed the request before the response dropped. For side effects, timeouts must transition to `UNKNOWN`/`RECONCILIATION` when outcomes are uncertain.
 
-## 10. Retry có thể cứu lỗi tạm thời hoặc khuếch đại overload
+## 10. Retries Can Rescue Transient Errors or Amplify Overload
 
-Retry phù hợp khi:
-- Lỗi có khả năng tạm thời.
-- Thao tác idempotent hoặc có idempotency key.
-- Còn deadline.
-- Dependency có khả năng phục hồi.
-- Retry budget chưa cạn.
+Retries fit when:
+- Errors are likely transient.
+- Operations are idempotent or carry idempotency keys.
+- Deadline budget remains.
+- The dependency can recover.
+- Retry budget is not exhausted.
 
-Retry nguy hiểm khi:
-- Lỗi permanent như validation/schema/auth.
-- Client đã retry nhưng service cũng retry.
-- Mọi request retry cùng thời điểm.
-- Timeout xảy ra sau khi side effect đã thành công.
-- Dependency đang quá tải và retry làm tăng arrival rate.
+Retries are dangerous when:
+- Errors are permanent (validation/schema/auth).
+- Clients retry while services also retry.
+- All requests retry at the exact same instant.
+- Timeouts occur after side effects committed.
+- Dependencies are already overloaded and retries raise arrival rates.
 
-Một policy nên có:
-1. Phân loại retryable/non-retryable.
-2. Giới hạn số lần thử.
+A retry policy needs:
+1. Retryable vs. non-retryable classification.
+2. Maximum attempts.
 3. Exponential backoff.
-4. Jitter ngẫu nhiên để tránh đồng bộ.
-5. Tôn trọng Retry-After nếu có.
-6. Dùng deadline tổng.
-7. Idempotency cho side effect.
-8. Metric về attempt và retry exhaustion.
+4. Random jitter to prevent synchronization.
+5. Respecting `Retry-After` headers.
+6. Overall deadline enforcement.
+7. Idempotency for side effects.
+8. Metrics on attempts and retry exhaustion.
 
-Ví dụ backoff minh họa:
+Illustrative backoff:
 ~~~text
-Attempt 1: ngay lập tức
+Attempt 1: immediate
 Attempt 2: 200 ms + jitter
 Attempt 3: 400 ms + jitter
 Attempt 4: 800 ms + jitter
-Sau đó: dừng hoặc chuyển workflow sang trạng thái cần xử lý
+Then: stop or move workflow to remediation state
 ~~~
 
-Không retry vô hạn. Retry phải được xem là một phần của tải, không phải hành động miễn phí.
+Never retry infinitely. Retries are real load, not free actions.
 
-## 11. Retry budget và tránh retry ở nhiều tầng
+## 11. Retry Budgets and Avoiding Multi-Layer Retries
 
-Giả sử client retry 3 lần, gateway retry 2 lần, service retry 3 lần và SDK provider retry 2 lần. Số attempt có thể nhân lên rất lớn trong một request gốc.
+Suppose the client retries 3 times, the gateway retries 2 times, the service retries 3 times, and the provider SDK retries 2 times. Attempts can multiply dramatically for one original request.
 
-Nên quy định rõ:
-- Tầng nào sở hữu retry.
-- Dependency nào được retry.
-- Tối đa bao nhiêu attempt trên toàn deadline.
-- Có retry khi lỗi kết nối trước khi gửi payload hay sau khi gửi không.
-- Tác vụ nào chuyển sang async workflow thay vì retry trong request.
+Define explicitly:
+- Which layer owns retries.
+- Which dependencies are retryable.
+- Maximum total attempts across the deadline.
+- Whether connection errors are retried pre-send vs. post-send.
+- Which tasks shift to async workflows instead of in-request retries.
 
-Với thao tác thanh toán, retry phải dùng cùng idempotency key và provider reference phù hợp. Nếu kết quả lần trước không rõ, query trạng thái trước khi gửi thao tác mới.
+For payment operations, retries must preserve the same idempotency key and provider reference. If the prior outcome is unknown, query status before sending a new operation.
 
-## 12. Circuit breaker: ngừng gọi dependency đang lỗi
+## 12. Circuit Breakers: Stop Calling Failing Dependencies
 
-Circuit breaker bảo vệ caller khi dependency liên tục lỗi hoặc chậm.
+A circuit breaker protects callers when a dependency fails or slows continuously.
 
-Các trạng thái:
-- **CLOSED:** cho phép request đi qua và theo dõi lỗi.
-- **OPEN:** từ chối nhanh hoặc dùng fallback, không tiếp tục tạo tải lên dependency.
-- **HALF_OPEN:** cho một số probe giới hạn để kiểm tra phục hồi.
+States:
+- **CLOSED:** permits requests and tracks failures.
+- **OPEN:** fails fast or returns fallback without hammering the dependency.
+- **HALF_OPEN:** allows limited probes to test recovery.
 
 ~~~mermaid
 stateDiagram-v2
@@ -292,260 +292,260 @@ stateDiagram-v2
     HALF_OPEN --> OPEN: Probe failure
 ~~~
 
-Cần cấu hình:
-- Failure rate hoặc slow-call rate threshold.
-- Sliding window và minimum calls.
-- Open duration.
-- Số probe ở half-open.
-- Exception/status nào được tính là failure.
-- Fallback có thực sự an toàn không.
+Configure:
+- Failure-rate or slow-call-rate thresholds.
+- Sliding window and minimum call count.
+- Open wait duration.
+- Probe count in half-open.
+- Which exceptions/statuses count as failures.
+- Whether fallbacks are genuinely safe.
 
-Không tính lỗi validation 4xx như dependency failure nếu policy không yêu cầu. Không đặt threshold quá nhạy khiến breaker mở vì một vài lỗi tự nhiên. Cũng không đặt quá cao đến khi thread pool đã cạn mới mở.
+Do not count 4xx validation errors as dependency failures unless policy requires it. Avoid thresholds so sensitive that normal noise trips the breaker, or so high that thread pools exhaust before it opens.
 
-Circuit breaker là cơ chế ngăn lời gọi, không tự sửa dữ liệu hay phục hồi nghiệp vụ.
+A circuit breaker stops calls; it does not repair data or restore business workflows by itself.
 
-## 13. Bulkhead: cô lập tài nguyên giữa dependency
+## 13. Bulkheads: Isolating Resources Between Dependencies
 
-Bulkhead giới hạn concurrency hoặc pool cho từng nhóm công việc để lỗi một dependency không chiếm toàn bộ tài nguyên của service.
+Bulkheads cap concurrency or pools per workload so one failing dependency cannot consume the entire service's resources.
 
-Ví dụ:
-- Payment calls có tối đa 30 concurrent requests.
-- Inventory calls có pool riêng tối đa 40.
-- Analytics/background jobs có pool thấp ưu tiên.
-- Request phục vụ health/status không bị xếp sau batch job.
+Examples:
+- Payment calls capped at 30 concurrent requests.
+- Inventory calls get a separate pool capped at 40.
+- Analytics/background jobs get a low-priority pool.
+- Health/status endpoints never queue behind batch jobs.
 
-Nếu Payment chậm, tối đa 30 slot bị giữ; các slot còn lại của service vẫn phục vụ capability khác.
+If Payment stalls, at most 30 slots block; remaining capacity continues serving other capabilities.
 
-Các lựa chọn:
-- Thread pool riêng.
-- Semaphore concurrency limit.
-- Connection pool riêng.
-- Queue riêng và worker riêng.
-- Process/container riêng cho workload có rủi ro cao.
-- CPU/memory quota theo workload.
+Implementation choices:
+- Separate thread pools.
+- Semaphore concurrency limits.
+- Separate connection pools.
+- Separate queues and workers.
+- Separate processes/containers for high-risk workloads.
+- CPU/memory quotas per workload.
 
-Bulkhead phải được đặt theo resource thực sự dùng chung. Tách thread pool nhưng vẫn dùng chung một DB pool không giải quyết được DB saturation.
+Bulkheads must guard the truly shared resource. Splitting thread pools while sharing one DB pool does not prevent DB saturation.
 
-## 14. Rate limiting và quota
+## 14. Rate Limiting and Quotas
 
-Rate limiting kiểm soát tốc độ request theo client, tenant, API key, route hoặc dependency.
+Rate limiting controls request rates by client, tenant, API key, route, or dependency.
 
-Các thuật toán thường gặp:
+Common algorithms:
 - Fixed window.
 - Sliding window.
 - Token bucket.
 - Leaky bucket.
 
-**Token bucket** cho phép burst trong giới hạn token tích lũy, đồng thời giới hạn tốc độ dài hạn. Đây là lựa chọn phổ biến cho API có traffic burst.
+**Token bucket** permits short bursts within accumulated tokens while capping long-term sustained rate—making it popular for bursty APIs.
 
-Cần phân biệt:
-- Global limit để bảo vệ toàn hệ thống.
-- Per-tenant limit để một khách hàng không chiếm hết capacity.
-- Per-user/API key để hạn chế lạm dụng.
-- Per-dependency limit để tuân thủ quota đối tác.
-- Concurrency limit để giới hạn số request đang xử lý.
+Distinguish:
+- Global limits protecting overall system health.
+- Per-tenant limits preventing one customer from starving others.
+- Per-user/API-key limits curbing abuse.
+- Per-dependency limits honoring partner quotas.
+- Concurrency limits capping active in-flight work.
 
-Khi từ chối, trả status phù hợp, có thể kèm Retry-After. Không để mọi tenant dùng chung một quota nếu một tenant lớn có thể làm người khác bị starvation.
+When rejecting, return appropriate status codes with `Retry-After` where useful. Never share one global quota across all tenants if a single large tenant can starve everyone else.
 
-Rate limit không thay thế authorization hoặc fraud control. Một request hợp lệ vẫn có thể vượt capacity.
+Rate limits do not replace authorization or fraud controls. A legitimate request can still exceed capacity.
 
-## 15. Admission control và load shedding
+## 15. Admission Control and Load Shedding
 
-**Admission control** quyết định request nào được phép vào hệ thống dựa trên capacity hiện tại, priority và deadline.
+**Admission control** decides which incoming requests enter the system based on current capacity, priority, and deadlines.
 
-**Load shedding** chủ động từ chối hoặc bỏ bớt công việc ít quan trọng khi quá tải để bảo vệ phần cốt lõi.
+**Load shedding** proactively drops or defers lower-priority work during overload to protect critical functions.
 
-Ví dụ:
-- Từ chối request mới nếu queue wait dự kiến vượt deadline.
-- Giảm tần suất refresh dashboard.
-- Tạm ngưng export/report nặng.
-- Từ chối request vượt quota.
-- Bỏ telemetry/debug sampling không thiết yếu.
-- Ưu tiên thanh toán và tra cứu trạng thái so với recommendation.
+Examples:
+- Reject new requests if projected queue wait exceeds the deadline.
+- Reduce dashboard auto-refresh rates.
+- Temporarily suspend heavy exports/reports.
+- Reject requests exceeding quotas.
+- Drop non-essential debug telemetry/sampling.
+- Prioritize payments and order status checks over recommendations.
 
-Phân loại workload:
-1. Critical: payment state, order commit, inventory correctness.
-2. Important: order status, customer support workflow.
-3. Deferrable: email, analytics, report, recommendation refresh.
-4. Best effort: debug telemetry hoặc tác vụ không ảnh hưởng business state.
+Workload priority tiers:
+1. Critical: payment state, order commits, inventory correctness.
+2. Important: order status, customer support workflows.
+3. Deferrable: emails, analytics, reports, recommendation refreshes.
+4. Best effort: debug telemetry or tasks with no business-state impact.
 
-Không shed tùy tiện giao dịch đã được chấp nhận hoặc message cần bảo toàn. Nếu từ chối, phải trả trạng thái rõ để client biết có thể retry hay cần tra cứu idempotency key.
+Never arbitrarily shed already-committed transactions or durable messages. When rejecting requests, return clear statuses so clients know whether to retry or look up an idempotency key.
 
-## 16. Graceful degradation: giữ capability quan trọng
+## 16. Graceful Degradation: Preserving Core Capabilities
 
-Graceful degradation cho phép hệ thống giảm một phần chức năng nhưng vẫn phục vụ hành trình chính.
+Graceful degradation sacrifices non-essential features to keep core journeys alive.
 
-Ví dụ:
-- Recommendation lỗi: hiển thị danh sách mặc định.
-- Analytics chậm: chấp nhận dashboard stale với timestamp.
-- Notification lỗi: giữ event để gửi sau, không hủy order.
-- Search lỗi: dùng category browse hoặc cache nếu phù hợp.
-- Loyalty provider lỗi: ghi nhận trạng thái pending hoặc tạm ẩn điểm thưởng theo business policy.
-- Payment provider lỗi: không báo thanh toán thành công; chuyển sang pending/unknown và reconciliation.
+Examples:
+- Recommendation failure: show a default curated list.
+- Slow analytics: serve stale dashboards with timestamps.
+- Notification failure: queue events for later delivery without cancelling orders.
+- Search failure: fall back to category browsing or caches where appropriate.
+- Loyalty provider failure: record pending status or temporarily hide points per policy.
+- Payment provider failure: never fake payment success; transition to pending/unknown and reconcile.
 
-Một fallback phải đúng về nghiệp vụ. Không dùng dữ liệu cache cũ để quyết định số dư hoặc quyền thanh toán nếu freshness không được chấp nhận.
+Fallbacks must be business-correct. Never use stale caches to verify account balances or payment authorization if freshness rules prohibit it.
 
-Cần xác định:
-- Capability nào có thể degrade?
-- Fallback data có freshness tối đa bao lâu?
-- User thấy thông báo gì?
-- Khi nào fallback hết hạn?
-- Cách quay lại trạng thái đầy đủ?
-- Metric nào cho biết degradation đang diễn ra?
+Define explicitly:
+- Which capabilities can degrade?
+- Maximum acceptable fallback freshness?
+- What messaging do users see?
+- When does the fallback expire?
+- How does the system return to full capability?
+- Which metrics track active degradation?
 
-## 17. Cache fallback và cache stampede
+## 17. Cache Fallbacks and Cache Stampedes
 
-Cache có thể giảm tải dependency, nhưng khi cache mất hoặc hết hạn đồng loạt, mọi request có thể dồn về database.
+Caches offload dependencies, yet simultaneous expiration or cache loss can slam the database with all traffic at once.
 
-Các kỹ thuật:
-- TTL có jitter để tránh hết hạn cùng lúc.
-- Request coalescing/single-flight cho cùng cache key.
-- Stale-while-revalidate khi business chấp nhận dữ liệu cũ.
-- Negative caching có thời hạn.
-- Giới hạn concurrency vào DB.
-- Pre-warm cache theo kế hoạch.
-- Circuit breaker cho cache/DB.
-- Fallback an toàn khi cache unavailable.
+Mitigations:
+- Jittered TTLs to stagger expirations.
+- Request coalescing/single-flight per cache key.
+- Stale-while-revalidate when business allows slightly stale reads.
+- Bounded negative caching.
+- Concurrency limits toward the DB.
+- Planned cache pre-warming.
+- Circuit breakers around cache/DB.
+- Safe fallbacks when cache is unavailable.
 
-Không cache kết quả nhạy cảm giữa tenant nếu cache key thiếu tenant/user scope. Không dùng stale cache cho dữ liệu mà business yêu cầu consistency mạnh.
+Never cache sensitive responses across tenants if keys omit tenant/user scope. Never serve stale cache entries where strong consistency is mandated.
 
-## 18. Thread pool, connection pool và queue saturation
+## 18. Thread Pools, Connection Pools, and Queue Saturation
 
-Trong Java service, overload có thể xuất hiện ở:
+In Java services, overload surfaces in:
 - Tomcat/Jetty request threads.
-- Executor cho async task.
-- HTTP client connection pool.
-- JDBC connection pool.
+- Async task executors.
+- HTTP client connection pools.
+- JDBC connection pools.
 - Kafka consumer concurrency.
 - Scheduler threads.
-- Common ForkJoinPool nếu bị dùng không kiểm soát.
+- Common `ForkJoinPool` if used unchecked.
 
-Theo dõi:
+Monitor:
 - Active threads, queued tasks, rejected tasks.
-- Connection acquire wait và timeout.
-- Pool active/idle/max.
-- Thread blocked/waiting.
+- Connection acquisition wait times and timeouts.
+- Pool active/idle/max counts.
+- Blocked/waiting threads.
 - Request queue depth.
-- GC pause và allocation.
+- GC pauses and allocations.
 - CPU throttling.
 
-Một pool không giới hạn có thể biến overload thành memory exhaustion. Một pool quá nhỏ gây queueing và latency. Chọn bounded queue, rejection policy và timeout phù hợp.
+Unbounded pools turn overload into memory exhaustion. Tiny pools cause queueing and latency spikes. Choose bounded queues, explicit rejection policies, and timeouts.
 
-Không tăng max thread/connection một cách mù quáng. Nếu DB chỉ chịu 100 concurrent query, nâng pool từ 100 lên 500 chỉ chuyển hàng đợi từ ứng dụng sang DB.
+Do not blindly raise max threads or DB connections. If a DB handles 100 concurrent queries, raising the pool from 100 to 500 merely shifts the queue from the app into the database.
 
-## 19. Database overload và lock contention
+## 19. Database Overload and Lock Contention
 
-Dấu hiệu:
-- Connection pool pending tăng.
-- Query p95/p99 tăng.
-- Lock wait/deadlock tăng.
-- CPU/IOPS/database storage saturation.
-- Replication lag tăng.
-- Transaction dài và idle-in-transaction.
-- Slow query count tăng.
+Symptoms:
+- Growing connection pool pending waits.
+- Rising p95/p99 query latencies.
+- Increasing lock waits/deadlocks.
+- CPU/IOPS/storage saturation.
+- Rising replication lag.
+- Long-running transactions and `idle-in-transaction` connections.
+- Increasing slow query counts.
 
-Cách bảo vệ:
-- Query timeout và transaction timeout.
-- Index và query plan phù hợp.
-- Giới hạn connection theo service.
-- Pooler/proxy khi phù hợp.
-- Read replica cho workload đọc chấp nhận lag.
-- Batch write có kích thước giới hạn.
-- Backpressure consumer.
-- Tách report nặng khỏi OLTP.
-- Giới hạn transaction scope.
-- Không retry mọi lỗi DB.
+Protections:
+- Query timeouts and transaction timeouts.
+- Proper indexes and query plans.
+- Connection caps per service.
+- Connection poolers/proxies where helpful.
+- Read replicas for lag-tolerant read workloads.
+- Bounded batch writes.
+- Consumer backpressure.
+- Isolating heavy reporting from OLTP.
+- Minimal transaction scopes.
+- Selective DB error retries (never retry blindly).
 
-Khi DB đang quá tải, scale API thường làm tình hình tệ hơn. Trước hết phải xác định bottleneck, giảm arrival rate, dừng workload không ưu tiên và giữ connection cho critical transaction.
+When the DB is overloaded, scaling up API replicas usually worsens the outage. Find the bottleneck first, throttle arrival rates, pause non-critical workloads, and reserve connections for critical transactions.
 
-## 20. Broker overload và consumer lag
+## 20. Broker Overload and Consumer Lag
 
-Broker có thể khỏe nhưng consumer không theo kịp. Cần theo dõi:
-- Publish rate so với consume rate.
-- Lag theo partition/group.
+Brokers may be healthy while consumers fall behind. Monitor:
+- Publish rate vs. consume rate.
+- Lag by partition/consumer group.
 - Oldest message age.
 - Consumer processing latency.
-- Retry/DLQ.
+- Retries/DLQs.
 - Partition skew.
 - Rebalance frequency.
 - Broker disk/retention/network.
-- Outbox backlog.
+- Outbox backlogs.
 
-Khi lag tăng:
-1. Xác định consumer chậm do CPU, DB, external API hay poison message.
-2. Không tăng concurrency trước khi biết downstream chịu được.
-3. Tách event priority nếu có contract.
-4. Giảm producer rate hoặc pause workload không khẩn cấp.
-5. Tăng consumer theo từng bước.
-6. Kiểm tra ordering và idempotency.
-7. Dự báo thời gian drain backlog.
-8. Reconcile workflow quá deadline.
+When lag grows:
+1. Identify whether consumers are bottlenecked by CPU, DB, external APIs, or poison messages.
+2. Never raise concurrency before confirming downstream can absorb it.
+3. Separate event priorities if contracts support it.
+4. Throttle producers or pause non-urgent workloads.
+5. Ramp consumer capacity incrementally.
+6. Verify ordering and idempotency.
+7. Estimate backlog drain time.
+8. Reconcile workflows past deadlines.
 
-Backlog có thể là dữ liệu cần xử lý, không phải rác. Không xóa message quan trọng chỉ để làm dashboard xanh.
+Backlogs are real data needing processing, not trash. Never purge critical messages just to make dashboards green.
 
-## 21. Dependency bên ngoài bị lỗi
+## 21. External Dependency Failures
 
-API đối tác có thể trả:
-- 429 quota exceeded.
-- 5xx service unavailable.
-- Timeout không rõ kết quả.
-- 401/403 do token hoặc quyền.
-- Response sai schema.
-- Latency tăng nhưng vẫn trả 200.
-- DNS/TLS/network failure.
+Partner APIs may return:
+- `429` quota exceeded.
+- `5xx` service unavailable.
+- Timeouts with unknown outcomes.
+- `401`/`403` token or permission failures.
+- Schema-invalid responses.
+- High latency while still returning `200`.
+- DNS/TLS/network errors.
 
-Phân loại:
-- Retryable theo Retry-After.
-- Cần refresh credential.
+Classify accordingly:
+- Retryable honoring `Retry-After`.
+- Needs credential refresh.
 - Permanent/business rejection.
-- Unknown outcome cần reconciliation.
-- Contract violation cần quarantine và alert.
+- Unknown outcome requiring reconciliation.
+- Contract violation requiring quarantine and alerting.
 
-Không retry 401/403 vô hạn. Không coi timeout payment là payment thất bại chắc chắn. Cần query provider theo reference/idempotency key trước khi tạo thao tác mới.
+Never infinitely retry `401`/`403`. Never assume payment timeouts mean definite failure. Query the provider by reference/idempotency key before issuing new operations.
 
-Nếu có alternate provider, cần policy routing, credential, data consistency và failover drill. Chuyển provider không chỉ là đổi URL; cần hiểu idempotency và semantics của từng nhà cung cấp.
+If an alternate provider exists, establish routing policies, credentials, data consistency, and failover drills. Switching providers is never just swapping a URL; understand each provider's idempotency and state semantics.
 
-## 22. Cascading failure và retry amplification
+## 22. Cascading Failures and Retry Amplification
 
-Một chuỗi điển hình:
-1. Payment provider chậm.
-2. Order Service giữ request thread lâu.
-3. HTTP pool cạn.
-4. Client timeout và retry.
-5. Gateway retry thêm.
-6. Payment nhận nhiều attempt hơn.
-7. Circuit breaker mở muộn.
-8. Notification/Inventory cũng bị ảnh hưởng vì shared executor hoặc DB.
+Typical failure chain:
+1. Payment provider slows down.
+2. Order Service holds request threads longer.
+3. HTTP pools exhaust.
+4. Clients time out and retry.
+5. Gateway retries as well.
+6. Payment receives multiplied attempts.
+7. Circuit breakers open too late.
+8. Notification/Inventory degrade via shared executors or DB.
 
-Biện pháp:
-- Timeout budget xuyên request.
-- Retry budget một tầng rõ ràng.
-- Circuit breaker theo dependency.
-- Bulkhead riêng.
-- Concurrency/rate limit.
+Mitigations:
+- Request-wide timeout budgets.
+- Single clear retry layer with budgets.
+- Per-dependency circuit breakers.
+- Dedicated bulkheads.
+- Concurrency/rate limits.
 - Bounded queues.
 - Admission control.
 - Cancellation propagation.
 - Graceful degradation.
-- Theo dõi end-to-end business outcome.
+- End-to-end business outcome monitoring.
 
-Mục tiêu là **ngăn lỗi cục bộ trở thành lỗi toàn hệ thống**. Không phải mọi service đều cần dừng; các capability độc lập vẫn nên hoạt động nếu dữ liệu và policy cho phép.
+The objective is **keeping local faults from becoming system-wide outages**. Not every service needs to go down; independent capabilities should continue operating when data and policies permit.
 
-## 23. Failure drill: thiết kế kịch bản có giới hạn
+## 23. Failure Drills: Designing Bounded Scenarios
 
-Mỗi kịch bản cần:
+Every scenario needs:
 - Hypothesis.
-- Môi trường và phạm vi.
-- Người điều phối và người quan sát.
-- Dependency/failure được inject.
-- Traffic profile và duration.
-- SLI/SLO và stop conditions.
+- Environment and scope.
+- Facilitator and observer.
+- Injected dependency/failure.
+- Traffic profile and duration.
+- SLIs/SLOs and stop conditions.
 - Rollback/abort plan.
 - Data safety constraints.
-- Kết quả mong đợi.
-- Hành động sau drill.
+- Expected outcomes.
+- Post-drill action items.
 
-Một template:
+Template:
 
 ~~~yaml
 drill:
@@ -570,206 +570,206 @@ drill:
     recovery: gradual-probe-and-drain
 ~~~
 
-Đây là cấu hình mô tả minh họa, không phải file cấu hình Chaos tool cụ thể. Cần chuyển sang cú pháp của công cụ thử nghiệm đang dùng.
+This is an illustrative YAML structure, not a specific chaos tool schema. Translate into the syntax of your testing tooling.
 
-## 24. Các cấp độ diễn tập
+## 24. Progressive Drill Levels
 
-Có thể tiến hành theo mức tăng dần:
+Advance incrementally:
 
-1. **Unit/component fault injection:** mock timeout, 429, 5xx và connection reset.
-2. **Integration drill:** broker/DB container chậm hoặc restart.
-3. **Staging load test:** tải đại diện và dependency failure.
-4. **Pre-production resilience test:** node/pod/zone failure trong topology tương tự production.
-5. **Production canary drill:** phạm vi nhỏ, có phê duyệt vận hành, stop condition và rollback tức thì.
-6. **Game day:** nhiều vai trò cùng thực hiện incident playbook, tập trung vào giao tiếp và quyết định.
+1. **Unit/component fault injection:** mock timeouts, 429s, 5xxs, and connection resets.
+2. **Integration drills:** slow down or restart broker/DB containers.
+3. **Staging load tests:** representative traffic combined with dependency faults.
+4. **Pre-production resilience tests:** node/pod/zone loss in production-like topologies.
+5. **Production canary drills:** small scope, operational approval, explicit stop conditions, instant rollback.
+6. **Game days:** cross-role incident playbook rehearsals focusing on communication and decision-making.
 
-Không nhảy thẳng từ unit test sang việc tắt dependency production. Mức độ inject phải phù hợp khả năng quan sát, kiểm soát và khôi phục.
+Never jump straight from unit tests to killing production dependencies. Fault scale must match observability, control, and recovery maturity.
 
-## 25. Stop conditions và kill switch
+## 25. Stop Conditions and Kill Switches
 
-Một drill phải dừng ngay khi:
-- Ảnh hưởng vượt cohort/phạm vi được phép.
-- Critical journey SLO vượt ngưỡng dừng.
-- Có duplicate/lost transaction.
-- Data correctness không còn xác minh được.
-- Dependency ngoài phạm vi bị ảnh hưởng.
-- Không thể rollback injection.
-- Monitoring hoặc người điều phối mất khả năng quan sát.
-- Tài nguyên production tiến gần giới hạn an toàn.
-- Có tác động tới khách hàng thật ngoài phạm vi cho phép.
+Halt a drill immediately when:
+- Impact spreads beyond the permitted cohort/scope.
+- Critical journey SLOs breach abort thresholds.
+- Duplicate or lost transactions occur.
+- Data correctness can no longer be verified.
+- Out-of-scope dependencies suffer impact.
+- Fault injection fails to roll back.
+- Monitoring or facilitators lose visibility.
+- Production resources approach safety limits.
+- Real customers experience unapproved impact.
 
-Kill switch phải:
-- Được thử trước.
-- Có owner và quyền thao tác.
-- Tắt được injection độc lập.
-- Không phụ thuộc chính dependency đang bị lỗi.
-- Có metric xác nhận injection đã dừng.
+Kill switches must:
+- Be tested beforehand.
+- Have clear owners and permissions.
+- Stop injection independently.
+- Not depend on the failing dependency itself.
+- Emit metrics confirming injection stopped.
 
-Không tiếp tục drill chỉ để thu thập thêm dữ liệu khi guardrail đã bị vi phạm.
+Never keep a drill running just to gather extra data once a guardrail has been breached.
 
-## 26. Controlled recovery: phục hồi theo từng lớp
+## 26. Controlled Recovery: Recovering Layer by Layer
 
-Khi lỗi được phát hiện:
-1. Dừng inject hoặc thay đổi gây lỗi.
-2. Giữ nguyên bằng chứng và timeline.
-3. Giới hạn traffic mới nếu hệ thống còn quá tải.
-4. Xác định dependency nào đã khỏe và dependency nào vẫn degraded.
-5. Kiểm tra queue, pool, DB và downstream capacity.
-6. Khôi phục một phần workload ưu tiên.
-7. Probe dependency với concurrency thấp.
-8. Tăng traffic từng bước.
-9. Drain backlog theo tốc độ an toàn.
-10. Reconcile business state và side effects.
-11. Xác nhận SLO trong cửa sổ ổn định.
-12. Kết thúc incident/drill và lưu bài học.
+When a failure occurs:
+1. Stop the fault injection or faulty change.
+2. Preserve evidence and timelines.
+3. Throttle incoming traffic if the system remains overloaded.
+4. Verify which dependencies have recovered and which stay degraded.
+5. Inspect queues, pools, DBs, and downstream capacity.
+6. Restore priority workloads partially.
+7. Probe dependencies with low concurrency.
+8. Ramp traffic incrementally.
+9. Drain backlogs at a safe rate.
+10. Reconcile business states and side effects.
+11. Confirm SLO stability over a verification window.
+12. Close the incident/drill and document lessons learned.
 
-Không mở toàn bộ traffic chỉ vì health endpoint trả 200. Health check đơn giản có thể không kiểm tra quota, DB capacity, queue lag hay khả năng hoàn tất transaction.
+Never open full traffic merely because `/health` returns 200. Basic health checks rarely verify quotas, DB capacity, queue lag, or end-to-end transaction health.
 
-## 27. Vì sao dependency hồi phục vẫn có thể làm hệ thống sập lần hai?
+## 27. Why Recovering Dependencies Still Cause Secondary Outages
 
-Khi provider trở lại:
-- Hàng nghìn request đang retry đồng loạt.
-- Half-open circuit breaker cho quá nhiều probe.
-- Consumer cùng tăng concurrency.
-- Queue backlog tạo spike.
-- Cache cold làm DB nhận toàn bộ read.
-- Connection pool đồng loạt reconnect.
-- Autoscaler thêm instance nhanh hơn khả năng dependency hấp thụ.
-- Scheduled job bị dồn lịch.
+When a provider returns:
+- Thousands of queued retries fire simultaneously.
+- Half-open circuit breakers allow too many probes.
+- Consumers scale concurrency up simultaneously.
+- Queue backlogs trigger traffic spikes.
+- Cold caches push 100% of reads onto the DB.
+- Connection pools reconnect en masse.
+- Autoscalers add instances faster than dependencies can absorb.
+- Overdue scheduled jobs fire all at once.
 
-Đây là **recovery storm**. Khôi phục phải có rate limit và ramp-up.
+This is a **recovery storm**. Recovery requires rate limits and staged ramp-up.
 
-Ví dụ:
+Example:
 ~~~text
-0-2 phút: probe 1-2 request/giây
-2-5 phút: mở 5% traffic nếu metric ổn
-5-10 phút: tăng 10-20% mỗi bước
-Sau mỗi bước: kiểm tra latency, error, pool và backlog
-Nếu xấu đi: giảm traffic, mở breaker hoặc pause consumer
+0-2 min: probe 1-2 requests/second
+2-5 min: open 5% traffic if metrics stay healthy
+5-10 min: increase 10-20% per step
+After each step: verify latency, errors, pools, and backlogs
+If metrics degrade: dial back traffic, open breakers, or pause consumers
 ~~~
 
-Tỷ lệ/thời gian chỉ minh họa. Quyết định theo capacity thực và business deadline. Không dùng lịch cứng nếu metric không đạt.
+Rates and durations are illustrative. Adjust to actual capacity and business deadlines; never follow a rigid clock schedule when metrics fail to stabilize.
 
-## 28. Recovery order và dependency readiness
+## 28. Recovery Ordering and Dependency Readiness
 
-Một thứ tự phục hồi có thể là:
-1. Network/DNS/identity cần thiết.
-2. Database và storage.
-3. Broker/control plane.
+A typical recovery sequence:
+1. Core networking, DNS, and identity.
+2. Databases and storage.
+3. Brokers and control planes.
 4. Core domain services.
-5. API gateway/traffic.
-6. Async consumers và background workers.
-7. Notification, analytics và batch không critical.
+5. API gateways and ingress traffic.
+6. Async consumers and background workers.
+7. Non-critical notifications, analytics, and batch jobs.
 
-Thứ tự thực tế phụ thuộc dependency graph. Một consumer có thể cần DB trước broker; một service có thể khởi động nhưng không readiness cho tới khi credential được refresh.
+Exact ordering follows the dependency graph. Some consumers need DBs before brokers; services may boot yet remain unready until credentials refresh.
 
-Phân biệt:
-- **Liveness:** process có còn sống và có thể tự tiến triển?
-- **Readiness:** instance có thể nhận traffic nghiệp vụ?
-- **Startup probe:** ứng dụng đã hoàn tất khởi động?
-- **Dependency health:** dependency có khỏe và đủ capacity?
-- **Business readiness:** critical journey có thể hoàn tất đúng?
+Distinguish probes:
+- **Liveness:** is the process alive and able to make progress?
+- **Readiness:** can this instance serve business traffic?
+- **Startup probe:** has the application finished booting?
+- **Dependency health:** are dependencies healthy with capacity?
+- **Business readiness:** can critical journeys complete correctly?
 
-Không làm liveness probe restart liên tục một process chỉ vì dependency bên ngoài tạm thời lỗi. Restart storm làm tình hình xấu hơn. Readiness có thể ngừng nhận traffic trong khi process vẫn sống và tiếp tục recovery.
+Never fail liveness probes and restart pods repeatedly just because an external dependency is down. Restart storms make incidents worse. Readiness can stop traffic routing while the process remains alive for recovery.
 
-## 29. Health check không nên tạo thêm tải
+## 29. Health Checks Must Not Generate Overload
 
-Health endpoint bị gọi thường xuyên bởi nhiều orchestrator/load balancer. Nếu mỗi lần probe lại chạy query nặng, gọi mọi dependency hoặc kiểm tra toàn bộ workflow, chính health check có thể tạo overload.
+Orchestrators and load balancers call health endpoints constantly. Running heavy DB queries, pinging every downstream, or exercising full workflows on every health probe turns health checks into a self-inflicted overload.
 
-Thiết kế:
-- Liveness kiểm tra process/runtime nội bộ, nhanh và ít dependency.
-- Readiness kiểm tra khả năng nhận loại traffic tương ứng.
-- Dependency checks có cache/interval hoặc endpoint riêng.
-- Không dùng health endpoint thay monitoring/SLO.
-- Không restart mọi instance khi shared DB lỗi.
-- Phân biệt degraded với dead.
+Design rules:
+- Liveness checks internal process/runtime health—fast with minimal dependencies.
+- Readiness checks ability to serve the relevant traffic class.
+- Dependency checks use cached intervals or separate diagnostic endpoints.
+- Never substitute health endpoints for monitoring/SLOs.
+- Never restart all instances when a shared DB fails.
+- Distinguish degraded from dead.
 
-Một service có thể healthy về process nhưng không ready cho Payment operation. Có thể dùng capability-specific readiness nếu platform hỗ trợ và policy rõ.
+A service can be process-healthy while not ready for Payment operations. Use capability-specific readiness where platform and policy support it.
 
-## 30. Autoscaling trong sự cố
+## 30. Autoscaling During Incidents
 
-Autoscaling giúp tăng capacity nhưng có độ trễ và giới hạn:
-- Image pull/startup JVM.
+Autoscaling adds capacity with lag and hard constraints:
+- Image pulls and JVM startups.
 - Node provisioning.
-- Quota provider.
+- External provider quotas.
 - DB connection growth.
-- Broker partition count.
+- Broker partition counts.
 - Downstream capacity.
-- Scale-down stabilization.
+- Scale-down stabilization windows.
 
-Không scale dựa CPU duy nhất nếu bottleneck là DB hoặc external provider. Metric tốt hơn có thể là queue depth/age, request concurrency, latency và saturation, nhưng phải có giới hạn max và guardrail downstream.
+Never scale solely on CPU if the bottleneck is the DB or an external provider. Better signals include queue depth/age, request concurrency, latency, and saturation—paired with max-replica caps and downstream guardrails.
 
-Trong recovery:
-- Đặt max replica có kiểm soát.
-- Giới hạn connection pool tổng.
-- Tăng worker theo từng bước.
-- Giữ min capacity cho critical path.
-- Không scale down quá sớm khi backlog chưa drain.
-- Kiểm tra chi phí và capacity sau khi ổn định.
+During recovery:
+- Cap maximum replicas carefully.
+- Bound aggregate connection pools.
+- Scale workers incrementally.
+- Preserve minimum capacity for critical paths.
+- Never scale down prematurely before backlogs drain.
+- Re-check costs and capacity once stabilized.
 
-## 31. Data correctness trong quá tải và phục hồi
+## 31. Data Correctness During Overload and Recovery
 
-Trong failure, response timeout có thể xảy ra sau khi transaction đã commit. Không thể suy ra “client timeout = transaction thất bại”.
+During failures, response timeouts happen after transactions commit. Never assume "client timeout = failed transaction."
 
-Cần:
-- Idempotency key cho request có side effect.
-- Event ID ổn định.
-- Inbox/outbox.
-- State machine có UNKNOWN/PENDING nếu kết quả chưa rõ.
+Required safeguards:
+- Idempotency keys on side-effecting requests.
+- Stable event IDs.
+- Inbox/outbox patterns.
+- State machines with `UNKNOWN`/`PENDING` for uncertain outcomes.
 - Provider reconciliation.
-- Transaction status query.
-- Audit trail.
-- Deduplication và replay có kiểm soát.
+- Transaction status queries.
+- Audit trails.
+- Controlled deduplication and replays.
 
-Ví dụ payment:
-1. Gửi authorize với idempotency key K.
-2. Provider xử lý nhưng response bị mất.
-3. Service không biết authorize đã thành công chưa.
-4. Không gửi request mới với key khác.
-5. Query provider theo K/reference.
-6. Cập nhật trạng thái từ kết quả xác thực.
-7. Nếu quá deadline, chuyển manual review theo policy.
+Payment example:
+1. Send authorize with idempotency key `K`.
+2. Provider processes it, but the response drops.
+3. Service cannot tell if authorize succeeded.
+4. Do not issue a new request with a different key.
+5. Query provider using `K`/reference.
+6. Update state from verified results.
+7. Escalate to manual review per policy if past deadline.
 
-Không để client retry tạo payment attempt mới chỉ vì không nhận được response đầu tiên.
+Never let client retries generate fresh payment attempts just because the first response dropped.
 
-## 32. Queue draining và backlog recovery
+## 32. Queue Draining and Backlog Recovery
 
-Giả sử backlog có 600.000 event, consumer xử lý được 1.000 event/giây và producer tiếp tục thêm 200 event/giây. Năng lực ròng là 800 event/giây:
+Suppose a backlog holds 600,000 events, consumers process 1,000 events/second, and producers add 200 events/second. Net drain rate is 800 events/second:
 
 \[
 \text{Drain time} \approx \frac{600000}{1000-200}=750\text{ seconds}
 \]
 
-Khoảng 12,5 phút theo giả định ổn định. Thực tế còn có partition skew, retry, payload size, downstream latency và event không đồng nhất.
+Roughly 12.5 minutes assuming steady rates. Real drains face partition skew, retries, varying payload sizes, downstream latencies, and heterogeneous events.
 
-Trước khi tăng consumer:
-- Đo processing rate thật.
-- Xác nhận DB/HTTP dependency chịu tải.
-- Kiểm tra event priority/deadline.
-- Tính retention còn lại.
-- Kiểm tra poison message và retry.
-- Đặt max concurrency.
-- Theo dõi oldest age và business completion.
+Before scaling consumers up:
+- Measure true processing rates.
+- Verify DB/HTTP dependencies can handle higher load.
+- Check event priorities and deadlines.
+- Check remaining broker retention.
+- Inspect poison messages and retries.
+- Cap max concurrency.
+- Monitor oldest event age and business completion.
 
-Có thể tách event cũ theo partition/tenant hoặc ưu tiên critical workflow, nhưng phải giữ ordering và fairness theo contract.
+Separate stale events by partition/tenant or prioritize critical workflows where contracts preserve required ordering and fairness.
 
-## 33. Circuit breaker half-open và probe có kiểm soát
+## 33. Half-Open Circuit Breakers and Controlled Probing
 
-Khi breaker chuyển HALF_OPEN, không cho toàn bộ request đổ vào dependency cùng lúc. Chỉ cho số probe nhỏ:
-- Một vài request nhẹ.
-- Không thực hiện side effect nếu không cần.
-- Có timeout ngắn.
-- Đo latency và error.
-- Tăng concurrency sau nhiều probe thành công.
-- Mở lại ngay khi có dấu hiệu thất bại.
+When a breaker transitions to `HALF_OPEN`, never unleash full traffic at once. Allow only a few probes:
+- Lightweight requests.
+- Side-effect-free where possible.
+- Short timeouts.
+- Measure latency and error rates.
+- Ramp concurrency only after multiple consecutive probe successes.
+- Re-open immediately on any failure signal.
 
-Nếu probe chỉ kiểm tra health endpoint nhưng API nghiệp vụ vẫn bị quota hoặc DB nghẽn, breaker có thể đóng quá sớm. Probe phải đại diện cho khả năng dependency thực sự cần.
+If probes hit a `/health` endpoint while business endpoints remain quota-exhausted or DB-blocked, breakers close prematurely. Probes must test the real dependency capability needed.
 
-Không dùng health request tạo giao dịch thanh toán hoặc thay đổi dữ liệu.
+Never use synthetic health probes that trigger live payments or mutate production data.
 
-## 34. Java/Spring: timeout và circuit breaker
+## 34. Java/Spring: Timeouts and Circuit Breakers
 
-Ví dụ dùng Resilience4j để minh họa cách giới hạn lời gọi:
+Illustrative Resilience4j example bounding calls:
 
 ~~~java
 @Service
@@ -806,9 +806,9 @@ class PaymentClient {
 }
 ~~~
 
-Đây là ví dụ minh họa, cần cấu hình TimeLimiter/CircuitBreaker và loại exception phù hợp với phiên bản thư viện. Fallback PENDING chỉ hợp lệ khi nghiệp vụ có trạng thái chưa rõ và reconciliation. Không được trả PaymentAuthorized hoặc PaymentRejected chỉ để API không báo lỗi.
+Illustrative example; tune `TimeLimiter`/`CircuitBreaker` settings and exception predicates to your library version. Returning `PENDING` in a fallback is valid only when the business supports unknown states and reconciliation. Never return `PaymentAuthorized` or `PaymentRejected` just to suppress errors.
 
-### 34.1. Cấu hình minh họa
+### 34.1. Illustrative Configuration
 
 ~~~yaml
 resilience4j:
@@ -830,11 +830,11 @@ resilience4j:
         cancelRunningFuture: true
 ~~~
 
-Các giá trị chỉ để minh họa. Cần khớp với deadline upstream, latency distribution, provider SLA và semantics cancellation. Hủy Future không bảo đảm provider đã hủy side effect.
+Values are illustrative. Align with upstream deadlines, latency distributions, provider SLAs, and cancellation semantics. Cancelling a `Future` does not guarantee the provider aborted side effects.
 
-## 35. Java: bounded executor và bulkhead
+## 35. Java: Bounded Executors and Bulkheads
 
-Một executor có queue hữu hạn và rejection policy:
+An executor with a bounded queue and explicit rejection policy:
 
 ~~~java
 @Bean
@@ -850,11 +850,11 @@ Executor paymentExecutor() {
 }
 ~~~
 
-Khi queue đầy, task mới bị từ chối thay vì giữ vô hạn trong memory. Ứng dụng cần bắt rejection và trả kết quả phù hợp, ví dụ 503/429 hoặc đưa vào workflow async nếu đã được chấp nhận trước đó.
+When the queue fills, new tasks are rejected instead of exhausting memory. Catch rejections and return appropriate statuses (`503`/`429`), or defer to async workflows if already accepted.
 
-Không chạy side effect rồi mới phát hiện task bị từ chối. Admission control nên xảy ra trước khi ghi nhận giao dịch hoặc cần có trạng thái phục hồi rõ.
+Never run side effects and only discover task rejection afterward. Admission control must happen before recording transactions, or explicit recovery states must exist.
 
-### 35.1. Semaphore bulkhead
+### 35.1. Semaphore Bulkhead
 
 ~~~java
 final class DependencyBulkhead {
@@ -875,11 +875,11 @@ final class DependencyBulkhead {
 }
 ~~~
 
-Ví dụ giới hạn 20 lời gọi đồng thời và chờ permit tối đa 50 ms. Production cần metric active permits, rejection, wait time và timeout; semaphore phải được quản lý theo dependency/tenant phù hợp.
+Caps concurrency at 20 calls and waits at most 50 ms for a permit. Production systems need metrics for active permits, rejections, wait times, and timeouts, scoped per dependency/tenant.
 
-## 36. Java: token bucket rate limiter minh họa
+## 36. Java: Illustrative Token Bucket Rate Limiter
 
-Một token bucket đơn giản:
+Simple in-process token bucket:
 
 ~~~java
 final class TokenBucket {
@@ -913,11 +913,11 @@ final class TokenBucket {
 }
 ~~~
 
-Đây là implementation học tập trong một process. Nó không đồng bộ limit giữa nhiều instance, không xử lý distributed quota và không có persistence. Production thường dùng gateway/distributed limiter hoặc atomic storage; cần xử lý clock, burst, fairness và race condition.
+Single-process learning implementation. It does not synchronize limits across instances, enforce distributed quotas, or persist state. Production typically uses gateway/distributed rate limiters or atomic stores, handling clock skew, bursts, fairness, and race conditions.
 
-## 37. Java: kiểm tra deadline tổng
+## 37. Java: Tracking Overall Deadlines
 
-Ví dụ mô hình deadline để tránh retry vượt quá thời gian còn lại:
+Deadline model preventing retries past remaining budget:
 
 ~~~java
 record Deadline(long endNanos) {
@@ -938,184 +938,184 @@ record Deadline(long endNanos) {
 }
 ~~~
 
-Khi gọi dependency, lấy remaining budget để đặt timeout nhỏ hơn thời gian còn lại. Không bắt đầu retry nếu không còn đủ thời gian để hoàn tất một attempt có ích.
+Before calling a dependency, bound the timeout by `remaining()`. Never start a retry if insufficient budget remains for a useful attempt.
 
-Deadline monotonic trong process; khi truyền qua network cần quy ước phù hợp, không truyền một giá trị nanoTime giữa các máy.
+`System.nanoTime()` is monotonic within one JVM process; across network hops, use explicit duration budgets or synchronized wire protocols rather than passing raw `nanoTime` values between machines.
 
-## 38. Load test và stress test khác nhau
+## 38. Load Testing vs. Stress Testing
 
-**Load test:** kiểm tra hệ thống ở tải mục tiêu và profile dự kiến.
+**Load test:** tests the system at expected target traffic and profiles.
 
-**Stress test:** tăng tải vượt mức thiết kế để tìm saturation/breaking point.
+**Stress test:** pushes load beyond design limits to locate saturation and breaking points.
 
-**Spike test:** tăng traffic đột ngột để quan sát autoscaling, queue và cache.
+**Spike test:** injects sudden traffic surges to observe autoscaling, queues, and caches.
 
-**Soak test:** duy trì tải lâu để tìm memory leak, pool leak, disk growth hoặc backlog drift.
+**Soak test:** sustains load over long durations to expose memory leaks, pool leaks, disk growth, or backlog drift.
 
-**Capacity test:** tìm throughput tối đa trong khi vẫn đạt SLO.
+**Capacity test:** finds maximum throughput while still satisfying SLOs.
 
-**Resilience/failure test:** kết hợp workload với dependency failure hoặc resource loss.
+**Resilience/failure test:** combines load with dependency faults or resource loss.
 
-Một kế hoạch tốt thường kết hợp nhiều kiểu, nhưng mỗi lượt phải có mục tiêu riêng. Stress test không thay thế load test; hệ thống có thể chịu peak ngắn nhưng không chịu được tải vừa phải kéo dài vì memory leak.
+Strong test plans combine multiple styles, each with its own objective. Stress testing does not replace soak testing; a system can survive short peaks yet fail sustained moderate load due to leaks.
 
-## 39. Kịch bản quá tải theo từng cấp
+## 39. Tiered Overload Scenarios
 
-Một ma trận thực hành:
+Practice matrix:
 
-| Kịch bản | Tải | Failure | Kỳ vọng |
+| Scenario | Load | Failure | Expected Behavior |
 |---|---|---|---|
-| Baseline | 1x | Không | SLO đạt |
-| Target | 1x mục tiêu | Không | Capacity đủ |
-| Peak | 2x trong thời gian ngắn | Không | Headroom/autoscale hoạt động |
-| Spike | 1x lên 4x nhanh | Không | Admission/queue không mất kiểm soát |
-| Dependency slow | 1x | DB +500 ms | Timeout/bulkhead bảo vệ |
-| Dependency down | 0,5x | Payment unavailable | Degrade và giữ trạng thái đúng |
-| Broker lag | 1x | Consumer giảm 70% | Backlog được giới hạn/cảnh báo |
-| Recovery storm | backlog lớn | Dependency vừa hồi phục | Ramp-up an toàn |
-| Soak | 0,8x kéo dài | Không | Không leak hoặc tăng backlog |
+| Baseline | 1x | None | SLOs met |
+| Target | 1x target | None | Capacity sufficient |
+| Peak | 2x short burst | None | Headroom/autoscaling handles |
+| Spike | 1x to 4x rapidly | None | Admission/queues remain bounded |
+| Dependency slow | 1x | DB +500 ms | Timeouts/bulkheads protect system |
+| Dependency down | 0.5x | Payment unavailable | Degrades and preserves valid states |
+| Broker lag | 1x | Consumers throttled 70% | Backlog bounded and alerted |
+| Recovery storm | Large backlog | Dependency recovers | Safe staged ramp-up |
+| Soak | 0.8x extended | None | Zero leaks or creeping backlogs |
 
-Các hệ số chỉ minh họa. Chọn dựa trên traffic thực và khả năng của môi trường. Không áp 4x traffic vào hệ thống shared staging nếu các team khác cùng dùng tài nguyên.
+Multipliers are illustrative. Choose based on real traffic and environment capacity. Never blast 4x traffic into a shared staging environment used by other teams.
 
-## 40. Chaos engineering có kiểm soát
+## 40. Controlled Chaos Engineering
 
-Chaos engineering không phải random kill process liên tục. Nó là cách kiểm tra giả thuyết về độ bền bằng cách inject failure có giới hạn.
+Chaos engineering is not randomly killing processes continuously. It tests explicit resilience hypotheses via bounded fault injection.
 
-Nguyên tắc:
-- Bắt đầu ở staging hoặc canary nhỏ.
-- Chỉ inject một failure mode mỗi lần.
-- Có baseline và metric.
-- Có blast-radius boundary.
-- Có kill switch.
-- Có owner giám sát.
-- Không inject vào hệ thống bên ngoài không được phép.
-- Có kế hoạch dừng và phục hồi.
-- Ghi lại kết quả và remediation.
+Principles:
+- Start in staging or small canaries.
+- Inject one primary failure mode at a time.
+- Establish baselines and metrics.
+- Enforce blast-radius boundaries.
+- Maintain tested kill switches.
+- Assign monitoring owners.
+- Never inject faults into unapproved external systems.
+- Prepare stop and recovery procedures.
+- Document findings and remediations.
 
-Khi tổ chức đã có maturity, có thể mở rộng game day hoặc production experiment theo policy. Mỗi experiment phải có phạm vi và người chịu trách nhiệm rõ.
+Once organizational maturity grows, expand into game days or controlled production experiments under explicit policy, scope, and accountability.
 
-## 41. Runbook incident: phát hiện và phân loại
+## 41. Incident Runbook: Detection and Triage
 
-Khi alert xuất hiện:
-1. Xác định customer/business impact.
-2. Xác định thời điểm bắt đầu và phạm vi tenant/region.
-3. Kiểm tra SLI critical journey.
-4. Tìm bottleneck trên dependency graph.
-5. So sánh traffic/latency/error với baseline.
-6. Kiểm tra deploy/config gần đây.
-7. Xác định overload, dependency failure hay data correctness issue.
-8. Chọn hành động giới hạn blast radius.
-9. Ghi timeline và quyết định.
+When alerts fire:
+1. Assess customer and business impact.
+2. Determine start time and affected tenants/regions.
+3. Inspect critical-journey SLIs.
+4. Locate the bottleneck on the dependency graph.
+5. Compare traffic, latency, and errors against baseline.
+6. Check recent deployments and config changes.
+7. Classify as overload, dependency failure, or data-correctness issue.
+8. Take action to bound blast radius.
+9. Log timeline and decisions.
 
-Không bắt đầu bằng restart mọi service. Restart có thể giải phóng một số tài nguyên nhưng cũng gây mất kết nối, rebalance, warm-up và recovery storm.
+Never start by restarting every service. Restarts temporarily clear certain resources while triggering dropped connections, consumer rebalances, cold-cache warm-ups, and recovery storms.
 
-## 42. Runbook: quá tải API
+## 42. Runbook: API Overload
 
-Một trình tự tham khảo:
-1. Bật hoặc siết admission control.
-2. Tạm dừng workload không critical.
-3. Giới hạn concurrency và queue length.
-4. Kiểm tra thread/connection pool saturation.
-5. Xác định dependency chậm.
-6. Mở circuit breaker nếu ngưỡng được xác nhận.
-7. Tăng capacity chỉ khi bottleneck có thể scale.
-8. Giữ capacity cho health/status và critical transaction.
-9. Giảm traffic từng bước khi SLI hồi phục.
-10. Xác nhận request bị từ chối có trạng thái/idempotency rõ.
+Reference sequence:
+1. Enable or tighten admission control.
+2. Pause non-critical workloads.
+3. Cap concurrency and queue lengths.
+4. Check thread/connection pool saturation.
+5. Identify slow dependencies.
+6. Open circuit breakers if thresholds warrant.
+7. Add capacity only if the bottleneck itself scales.
+8. Reserve capacity for health/status checks and critical transactions.
+9. Restore traffic incrementally once SLIs stabilize.
+10. Verify rejected requests returned clear status/idempotency guidance.
 
-Không tăng replica khi bottleneck là quota provider hoặc DB. Tăng caller có thể làm dependency bị tấn công mạnh hơn.
+Never scale caller replicas when the bottleneck is a provider quota or DB. Scaling callers hammers the struggling dependency harder.
 
-## 43. Runbook: database chậm
+## 43. Runbook: Slow Database
 
-1. Kiểm tra query latency, lock, CPU/IOPS và replication lag.
-2. Kiểm tra pool active/pending và transaction dài.
-3. Tạm dừng report/batch không critical.
-4. Giới hạn consumer concurrency ghi DB.
-5. Bảo vệ connection cho critical workflow.
-6. Kiểm tra slow query và thay đổi gần đây.
-7. Không chạy migration/index build nặng trong lúc incident nếu chưa đánh giá.
-8. Scale DB hoặc storage chỉ khi bottleneck và phương án rõ.
-9. Khôi phục consumer từng bước.
-10. Reconcile transaction timeout/unknown outcome.
+1. Check query latencies, locks, CPU/IOPS, and replication lag.
+2. Inspect pool active/pending counts and long-running transactions.
+3. Pause non-critical reports/batches.
+4. Throttle DB-writing consumer concurrency.
+5. Protect connections for critical workflows.
+6. Check slow queries and recent changes.
+7. Avoid running heavy migrations/index builds mid-incident without evaluation.
+8. Scale DB or storage only when the bottleneck and path are clear.
+9. Resume consumers step by step.
+10. Reconcile timed-out/unknown transactions.
 
-Không xóa backlog hoặc kill transaction tùy tiện. Cần hiểu transaction nào đã commit và side effect nào đã xảy ra.
+Never blindly purge backlogs or kill transactions without knowing which committed and which side effects ran.
 
-## 44. Runbook: broker backlog tăng
+## 44. Runbook: Growing Broker Backlog
 
-1. Xác định topic/group/partition gây lag.
-2. Đo producer rate, consumer rate và oldest event age.
-3. Kiểm tra poison message/DLQ.
-4. Xác định bottleneck downstream.
-5. Giới hạn producer nếu business cho phép.
-6. Tăng worker từng bước nếu DB/provider còn capacity.
-7. Ưu tiên workflow theo policy.
-8. Dự báo thời gian drain.
-9. Theo dõi event quá deadline và reconciliation.
-10. Chỉ kết thúc incident khi lag/freshness ổn định và business state hội tụ.
+1. Identify lagging topics, consumer groups, and partitions.
+2. Measure producer rates, consumer rates, and oldest event age.
+3. Check for poison messages/DLQs.
+4. Locate downstream bottlenecks.
+5. Throttle producers if business policy allows.
+6. Ramp workers step by step within DB/provider capacity.
+7. Prioritize workflows per policy.
+8. Forecast drain time.
+9. Track deadline-expired events and reconciliation.
+10. Close the incident only once lag/freshness stabilize and business states converge.
 
-Broker disk đầy và consumer lag là hai vấn đề khác nhau; cần phân biệt storage retention, partition skew và worker throughput.
+A full broker disk and consumer lag are different problems; distinguish storage retention, partition skew, and worker throughput.
 
-## 45. Runbook: dependency đối tác timeout
+## 45. Runbook: Partner Dependency Timeout
 
-1. Kiểm tra provider status/latency và quota.
-2. Dừng retry storm; giữ retry budget.
-3. Mở circuit breaker theo policy.
-4. Với read-only, dùng cache/fallback nếu freshness cho phép.
-5. Với side effect, chuyển trạng thái UNKNOWN/PENDING.
-6. Tra cứu provider bằng idempotency/reference trước retry mới.
-7. Chỉ chuyển alternate provider nếu semantics và routing đã được kiểm chứng.
-8. Theo dõi backlog/outbox.
-9. Khi provider hồi phục, probe và ramp-up.
-10. Reconcile các giao dịch không rõ kết quả.
+1. Check provider status, latency, and quotas.
+2. Stop retry storms; enforce retry budgets.
+3. Open circuit breakers per policy.
+4. For read-only calls, use cache/fallbacks if freshness allows.
+5. For side effects, transition to `UNKNOWN`/`PENDING`.
+6. Query the provider by idempotency key/reference before new retries.
+7. Switch to an alternate provider only if semantics and routing are verified.
+8. Monitor backlogs and outbox age.
+9. When the provider recovers, probe and ramp up gradually.
+10. Reconcile all ambiguous transactions.
 
-Không báo PaymentFailed chỉ vì timeout; cũng không báo PaymentSucceeded nếu chưa xác nhận.
+Never report `PaymentFailed` solely from a timeout; never report `PaymentSucceeded` without verification.
 
-## 46. Controlled recovery: checklist sau khi dependency khỏe lại
+## 46. Controlled Recovery: Post-Recovery Checklist
 
-- Dependency health và capacity được xác nhận.
-- Credential, DNS và network đã ổn định.
-- Probe nhỏ thành công qua đường nghiệp vụ phù hợp.
-- Circuit breaker chuyển half-open theo giới hạn.
-- Request rate tăng theo cohort.
-- Consumer concurrency tăng theo từng bước.
-- DB pool/CPU/lock và provider quota được theo dõi.
-- Queue age và outbox backlog giảm.
-- Retry được phân tán bằng backoff/jitter.
-- Cache được warm có kiểm soát.
-- Không có duplicate/lost transaction.
-- SLO và business outcome ổn định đủ cửa sổ.
-- Runbook/incident timeline được cập nhật.
+- Dependency health and capacity verified.
+- Credentials, DNS, and networking stable.
+- Small probes succeed along real business paths.
+- Circuit breakers transition through half-open safely.
+- Request rates ramp up by cohort.
+- Consumer concurrency ramps step by step.
+- DB pools/CPU/locks and provider quotas monitored.
+- Queue ages and outbox backlogs shrink.
+- Retries spread via backoff/jitter.
+- Caches warmed in controlled batches.
+- Zero duplicate or lost transactions.
+- SLOs and business outcomes stable over a sufficient window.
+- Runbooks and incident timelines updated.
 
-Một health endpoint trả 200 chỉ là một tín hiệu; cần kiểm tra capability thực tế và business correctness.
+A `200` health endpoint is just one signal; verify actual capability and business correctness.
 
-## 47. Game day: phân vai và thực hành quyết định
+## 47. Game Days: Roles and Decision Practice
 
-Một game day có thể có:
-- Incident commander: điều phối và quyết định.
-- Service owner: kiểm tra ứng dụng.
-- Data owner/DBA: bảo vệ dữ liệu và database.
-- Platform/SRE: hạ tầng, network và capacity.
-- Observer: ghi timeline, câu hỏi và độ trễ quyết định.
-- Communications owner: cập nhật trạng thái theo quy trình tổ chức.
+A game day typically involves:
+- Incident commander: coordinates and decides.
+- Service owner: inspects application behavior.
+- Data owner/DBA: protects data and databases.
+- Platform/SRE: infrastructure, networking, and capacity.
+- Observer: logs timelines, questions, and decision delays.
+- Communications owner: updates stakeholders per org process.
 
-Không cần nhiều người nếu hệ thống nhỏ, nhưng phải biết ai có quyền dừng drill và ai chịu trách nhiệm xác nhận dữ liệu.
+Small teams need fewer people, yet someone must clearly hold abort authority and data-verification responsibility.
 
-Kịch bản:
-1. Bắt đầu tải baseline.
-2. Inject latency vào Payment sandbox.
-3. Quan sát timeout, breaker và user state.
-4. Tăng traffic có kiểm soát.
-5. Dừng injection.
-6. Cho provider hồi phục nhưng giữ backlog.
-7. Thực hiện probe và ramp-up.
-8. Reconcile payment state.
-9. Kết thúc khi SLO và data correctness đạt.
-10. Review điều gì hoạt động/chưa hoạt động.
+Script:
+1. Establish baseline load.
+2. Inject latency into Payment sandbox.
+3. Observe timeouts, breakers, and user states.
+4. Increase load in a controlled manner.
+5. Stop injection.
+6. Let provider recover while backlog remains.
+7. Execute probes and ramp-up.
+8. Reconcile payment states.
+9. End once SLOs and data correctness pass.
+10. Review what worked and what failed.
 
-Observer không nên sửa hệ thống trong lúc drill trừ khi stop condition được kích hoạt; nếu không, dữ liệu thử nghiệm khó diễn giải.
+Observers should not intervene to fix the system during drills unless a stop condition triggers; otherwise test observations become hard to interpret.
 
-## 48. Đo thời gian phục hồi và chất lượng phản ứng
+## 48. Measuring Recovery Time and Response Quality
 
-Các mốc:
+Key milestones:
 - TTD: time to detect.
 - TTA: time to acknowledge.
 - TTM: time to mitigate.
@@ -1124,212 +1124,212 @@ Các mốc:
 - Time to drain backlog.
 - Time to close customer impact.
 
-Phân biệt service restoration với business recovery. API có thể trả 200 trở lại nhưng 30.000 order vẫn ở trạng thái UNKNOWN hoặc notification chưa được gửi.
+Distinguish service restoration from business recovery. APIs may return `200` again while 30,000 orders remain `UNKNOWN` or notifications await dispatch.
 
-Sau drill, tìm:
-- Alert nào đến quá muộn?
-- Dashboard nào thiếu?
-- Ai không rõ quyền quyết định?
-- Runbook nào không chạy được?
-- Cơ chế nào làm blast radius tăng?
-- Điều gì khiến recovery storm?
-- Dữ liệu nào cần reconciliation thủ công?
-- Cải thiện nào có owner/deadline?
+After a drill, ask:
+- Which alerts fired too late?
+- Which dashboards were missing?
+- Where was decision authority unclear?
+- Which runbook steps failed to work?
+- What widened the blast radius?
+- What triggered recovery storms?
+- Which records required manual reconciliation?
+- Do improvements have owners and deadlines?
 
-## 49. Error budget và quyết định giảm tính năng
+## 49. Error Budgets and Feature-Shedding Decisions
 
-Nếu error budget đang bị tiêu hao nhanh, đội có thể cần:
-- Dừng release không liên quan.
-- Tắt tính năng best-effort.
-- Giảm batch/report.
-- Giữ capacity cho critical journey.
-- Chuyển một số tác vụ sang async.
-- Tạm dừng experiment.
+If error budgets burn rapidly, teams may need to:
+- Freeze unrelated releases.
+- Disable best-effort features.
+- Suspend batch/reporting jobs.
+- Reserve capacity for critical journeys.
+- Move eligible work to asynchronous paths.
+- Pause experiments.
 
-Không tự động tắt feature quan trọng chỉ vì CPU cao. Quyết định phải theo user impact, SLO và policy. Error budget giúp cân bằng tốc độ thay đổi và reliability, không phải lý do để bỏ qua incident.
+Never automatically disable core features solely because CPU is high. Base decisions on user impact, SLOs, and policy. Error budgets balance change velocity against reliability rather than serving as excuses to ignore incidents.
 
-## 50. Anti-patterns trong overload và recovery
+## 50. Anti-Patterns in Overload and Recovery
 
-| Anti-pattern | Hậu quả | Cách làm tốt hơn |
+| Anti-Pattern | Consequence | Better Practice |
 |---|---|---|
-| Retry vô hạn | Khuếch đại tải | Retry budget, backoff, jitter |
-| Timeout quá dài | Thread/pool bị giữ | Deadline budget xuyên request |
-| Queue không giới hạn | Memory/latency tăng vô hạn | Bounded queue và admission control |
-| Scale caller khi dependency chết | Dependency càng quá tải | Bulkhead, breaker, rate limit |
-| Restart tất cả instance | Restart/reconnect storm | Restart có chọn lọc, readiness |
-| Đóng breaker ngay khi health xanh | Recovery storm | Probe nhỏ và ramp-up |
-| Tăng consumer vô hạn | DB/provider quá tải | Scale theo downstream capacity |
-| Dùng fallback stale cho mọi dữ liệu | Quyết định nghiệp vụ sai | Fallback theo semantics/freshness |
-| Shed giao dịch đã commit | Mất trạng thái | Idempotency và reconciliation |
-| Chỉ nhìn CPU | Bỏ qua pool/queue/lock | Theo dõi saturation đa chiều |
-| Health check gọi mọi dependency | Tạo thêm tải và restart storm | Liveness/readiness riêng |
-| Xóa backlog để dashboard xanh | Mất business event | Drain/replay/reconcile |
-| Không diễn tập kill switch | Không dừng được injection | Test abort path trước |
-| Không có observer | Mất timeline/bằng chứng | Ghi quyết định và metric |
-| Mở toàn traffic cùng lúc | Recovery storm | Canary/ramp-up |
-| Chỉ xác nhận API 200 | Dữ liệu chưa hội tụ | Business SLI và reconciliation |
+| Infinite retries | Amplifies load | Retry budgets, backoff, jitter |
+| Excessively long timeouts | Exhausts threads/pools | Request-wide deadline budgets |
+| Unbounded queues | Unbounded memory/latency | Bounded queues and admission control |
+| Scaling callers when dependency dies | Overloads dependency harder | Bulkheads, breakers, rate limits |
+| Restarting all instances | Restart/reconnect storms | Selective restarts, readiness probes |
+| Closing breakers on green health | Recovery storms | Small probes and gradual ramp-up |
+| Scaling consumers unboundedly | Overloads DB/providers | Scale within downstream capacity |
+| Serving stale fallbacks for everything | Wrong business decisions | Semantics- and freshness-aware fallbacks |
+| Shedding committed transactions | Lost state | Idempotency and reconciliation |
+| Watching CPU only | Misses pool/queue/lock bottlenecks | Multi-dimensional saturation monitoring |
+| Health checks calling every dependency | Adds load and restart storms | Separate liveness/readiness probes |
+| Deleting backlogs to clear dashboards | Lost business events | Drain, replay, and reconcile |
+| Undrilled kill switches | Cannot abort injection | Test abort paths beforehand |
+| Lacking an observer | Lost timelines/evidence | Record decisions and metrics |
+| Opening 100% traffic at once | Recovery storms | Canaries and staged ramp-ups |
+| Checking only HTTP 200 | Unconverged data | Business SLIs and reconciliation |
 
-## 51. Case study: Payment provider chậm
+## 51. Case Study: Slow Payment Provider
 
-**Bối cảnh:** Checkout nhận 300 request/giây. Payment provider bắt đầu phản hồi trong 4 giây thay vì 300 ms. Gateway timeout ở 2 giây.
+**Context:** Checkout receives 300 requests/second. Payment provider latency shifts from 300 ms to 4 seconds. Gateway timeout is 2 seconds.
 
-Hệ quả nếu không có bảo vệ:
-- Order threads chờ provider.
-- Connection pool và executor tăng hàng đợi.
-- Client retry.
-- Payment provider nhận nhiều attempt.
-- Kết quả authorization không rõ.
-- Order bị treo hoặc duplicate.
+Impact without protections:
+- Order threads block waiting on the provider.
+- Connection pools and executors back up.
+- Clients retry.
+- Payment provider receives multiplied attempts.
+- Authorization outcomes turn ambiguous.
+- Orders stall or duplicate.
 
-Thiết kế có kiểm soát:
-1. Timeout Payment theo remaining request budget.
-2. Bulkhead giới hạn concurrent authorization.
-3. Circuit breaker mở khi slow-call/failure threshold đạt.
-4. API trả trạng thái PENDING/UNKNOWN theo contract.
-5. Idempotency key giữ nguyên.
-6. Reconciliation query provider trước retry.
-7. Notification/Analytics tiếp tục độc lập.
-8. Provider hồi phục: probe nhỏ, mở traffic theo cohort.
-9. Đối soát mọi payment attempt chưa rõ.
-10. Chỉ đóng incident khi order/payment state hội tụ.
+Controlled design:
+1. Bound Payment timeout to remaining request budget.
+2. Bulkhead caps concurrent authorizations.
+3. Circuit breaker opens when slow-call/failure thresholds trip.
+4. API returns `PENDING`/`UNKNOWN` per contract.
+5. Idempotency keys stay unchanged.
+6. Reconciliation queries provider before retrying.
+7. Notification/Analytics continue operating independently.
+8. When provider recovers: run small probes, ramp traffic by cohort.
+9. Reconcile all unresolved payment attempts.
+10. Close incident only once order/payment states converge.
 
-Kết quả cần đo: p99 Checkout, thread/connection wait, provider attempt count, duplicate capture, pending age và thời gian reconciliation.
+Metrics to track: Checkout p99, thread/connection wait times, provider attempt counts, duplicate captures, pending ages, and reconciliation duration.
 
-## 52. Case study: DB quá tải vì consumer scale-out
+## 52. Case Study: DB Overload From Consumer Scale-Out
 
-**Bối cảnh:** Broker có backlog 2 triệu event. Team tăng consumer từ 10 lên 100. Mỗi consumer mở pool 10 connection vào cùng Orders DB.
+**Context:** Broker has a 2-million-event backlog. Team scales consumers from 10 to 100, each opening a 10-connection pool to Orders DB.
 
-Potential connection demand tăng từ 100 lên 1.000. Database không đủ capacity, query latency tăng và API đồng bộ cũng bị ảnh hưởng.
+Potential connection demand jumps from 100 to 1,000. The DB saturates, query latency spikes, and synchronous APIs degrade too.
 
-Phục hồi:
-- Hạn chế consumer concurrency.
-- Tách consumer có write pattern khác nhau.
-- Dùng batch và giới hạn connection.
-- Giảm workload analytics/background.
-- Scale DB nếu workload và giới hạn cho phép.
-- Drain backlog theo throughput ròng.
-- Theo dõi API latency cùng consumer lag.
-- Không mở lại concurrency cao trước khi DB ổn định.
+Recovery:
+- Cap consumer concurrency.
+- Separate consumers with differing write patterns.
+- Use batching and bounded pools.
+- Throttle analytics/background loads.
+- Scale DB if workload and constraints allow.
+- Drain backlogs at net sustainable throughput.
+- Monitor API latency alongside consumer lag.
+- Never restore high concurrency until the DB stabilizes.
 
-Bài học: broker throughput không phải capacity của downstream. Scaling phải theo bottleneck end-to-end.
+Lesson: broker throughput is not downstream capacity. Scale to the end-to-end bottleneck.
 
-## 53. Case study: cache outage tạo stampede
+## 53. Case Study: Cache Outage Causing a Stampede
 
-**Bối cảnh:** Redis mất kết nối. Mọi request Catalog chuyển sang DB. DB CPU và connection wait tăng nhanh.
+**Context:** Redis disconnects. All Catalog reads hit the DB directly. DB CPU and connection waits spike rapidly.
 
-Biện pháp:
-- Circuit breaker cho cache.
-- Single-flight cho cache miss cùng key.
-- Stale-while-revalidate với dữ liệu cho phép cũ.
-- Rate limit các query nặng.
-- Giới hạn DB concurrency.
-- Tạm giảm recommendation/filter nặng.
-- Phục hồi cache và warm key theo batch.
-- Không cho toàn bộ instance reconnect đồng loạt.
+Mitigations:
+- Circuit breaker on cache calls.
+- Single-flight coalescing per missed cache key.
+- Stale-while-revalidate for lag-tolerant data.
+- Rate limits on heavy queries.
+- Concurrency caps toward the DB.
+- Temporarily degrade heavy recommendations/filters.
+- Restore cache and warm keys in batches.
+- Prevent all instances from reconnecting in a synchronized burst.
 
-Kiểm tra tính đúng của cache key theo tenant/locale/permission. Cache fallback không được rò dữ liệu hoặc dùng stale value cho giá/thanh toán nếu semantics không cho phép.
+Verify cache key scoping by tenant/locale/permission. Cache fallbacks must never leak cross-tenant data or serve stale values for pricing/payments when prohibited by semantics.
 
-## 54. Case study: broker phục hồi sau outage
+## 54. Case Study: Broker Recovery After Outage
 
-**Bối cảnh:** Consumer ngừng 20 phút. Producer vẫn ghi outbox; khi broker hồi phục, publisher và consumer đồng loạt tăng tốc.
+**Context:** Consumers were down for 20 minutes. Producers kept writing outbox rows; once the broker recovers, publishers and consumers accelerate simultaneously.
 
-Kế hoạch:
-1. Xác minh broker, partition, retention và ACL.
-2. Bắt đầu publisher với rate giới hạn.
-3. Xác nhận event ID và ordering.
-4. Mở consumer concurrency thấp.
-5. Theo dõi DB/provider và queue age.
-6. Tăng dần theo throughput ròng.
-7. Cô lập poison message.
-8. Xử lý event hết deadline theo business policy.
-9. Reconcile workflow pending.
-10. Chỉ kết thúc khi backlog trong ngưỡng và freshness SLO đạt.
+Plan:
+1. Verify broker, partitions, retention, and ACLs.
+2. Start publishers with rate caps.
+3. Verify event IDs and ordering.
+4. Start consumers at low concurrency.
+5. Monitor DB/provider health and queue age.
+6. Ramp incrementally within net capacity.
+7. Quarantine poison messages.
+8. Handle expired deadlines per business policy.
+9. Reconcile pending workflows.
+10. Conclude only when backlogs stabilize and freshness SLOs pass.
 
-Không xóa outbox hoặc DLQ chỉ để giảm dung lượng. Phải biết event nào đã được xử lý, event nào chưa và event nào cần xử lý thủ công.
+Never purge outboxes or DLQs just to shrink storage. Account for which events ran, which did not, and which need manual handling.
 
-## 55. Bài tập thực hành
+## 55. Practice Exercises
 
-**Bài A — timeout budget:** Client deadline 2 giây, gateway 1,8 giây, Order Service gọi Inventory và Payment. Chia budget cho connect, pool wait, response và local processing; giải thích vì sao timeout ở từng tầng phải nhỏ hơn deadline còn lại.
+**Exercise A — Timeout Budget:** Client deadline 2 s, gateway 1.8 s, Order Service calls Inventory and Payment. Allocate budgets across connect, pool wait, response, and local work; explain why each layer's timeout must remain strictly below remaining deadline.
 
-**Bài B — retry amplification:** Client retry 3 lần, gateway retry 2 lần, service retry 3 lần. Tính số attempt tối đa theo mô hình nhân và thiết kế lại để giới hạn retry toàn workflow.
+**Exercise B — Retry Amplification:** Client retries 3 times, gateway retries 2 times, service retries 3 times. Compute worst-case attempts under multiplicative nesting and redesign to cap workflow-wide retries.
 
-**Bài C — circuit breaker:** Payment có 20% lỗi trong cửa sổ 50 request, slow-call threshold 700 ms. Đề xuất minimum calls, failure/slow thresholds và half-open probes dựa trên SLO.
+**Exercise C — Circuit Breaker:** Payment hits 20% errors over a 50-request window with a 700 ms slow-call threshold. Propose minimum calls, failure/slow thresholds, and half-open probes aligned with SLOs.
 
-**Bài D — bulkhead:** Order có 3 dependency: Inventory, Payment và Recommendation. Chia concurrency/pool và nêu cách bảo vệ request status khi Recommendation chậm.
+**Exercise D — Bulkheads:** Order calls Inventory, Payment, and Recommendation. Partition concurrency/pools and explain how status endpoints stay responsive if Recommendation stalls.
 
-**Bài E — DB overload:** Connection pool pending tăng, CPU DB 95%, consumer lag tăng. Lập thứ tự hành động để bảo vệ Checkout và giảm backlog mà không làm DB quá tải thêm.
+**Exercise E — DB Overload:** Connection pool pending waits climb, DB CPU hits 95%, and consumer lag grows. Sequence actions to protect Checkout and drain backlogs without worsening DB saturation.
 
-**Bài F — cache stampede:** Redis outage làm DB nhận gấp 8 lần query. Đề xuất single-flight, stale cache, rate limit và điều kiện không được dùng dữ liệu cũ.
+**Exercise F — Cache Stampede:** Redis outage sends 8x queries to DB. Propose single-flight, stale caching, rate limiting, and rules forbidding stale data usage.
 
-**Bài G — provider timeout:** Payment timeout sau khi request được gửi. Xác định trạng thái UNKNOWN, idempotency key, provider lookup và cách tránh capture trùng.
+**Exercise G — Provider Timeout:** Payment times out after dispatch. Define `UNKNOWN` state, idempotency keys, provider lookups, and preventing double capture.
 
-**Bài H — recovery storm:** Dependency vừa hồi phục, 5.000 request đang retry và 300.000 message chờ. Thiết kế probe, ramp-up, retry jitter và giới hạn consumer.
+**Exercise H — Recovery Storm:** Dependency recovers while 5,000 requests retry and 300,000 messages wait. Design probes, ramp-up, retry jitter, and consumer caps.
 
-**Bài I — load shedding:** Phân loại Checkout, Payment, Notification, Analytics, Recommendation và export theo priority. Nêu response/status khi từ chối request mới.
+**Exercise I — Load Shedding:** Rank Checkout, Payment, Notification, Analytics, Recommendation, and exports by priority. Define status codes when shedding incoming requests.
 
-**Bài J — broker lag:** Producer 1.200 event/s, consumer 900 event/s, backlog 540.000. Tính tốc độ tăng backlog và drain time nếu producer hạ còn 500 event/s và consumer giữ 900 event/s.
+**Exercise J — Broker Lag:** Producer emits 1,200 events/s, consumer processes 900 events/s, backlog sits at 540,000. Compute backlog growth rate, then compute drain time if producer throttles to 500 events/s while consumer holds 900 events/s.
 
-**Bài K — failure drill:** Viết plan mô phỏng DB latency tăng 500 ms trong staging, gồm baseline, injection, guardrail, stop conditions và kết quả cần thu.
+**Exercise K — Failure Drill:** Write a staging drill plan injecting +500 ms DB latency, including baseline, injection, guardrails, stop conditions, and required metrics.
 
-**Bài L — game day:** Phân vai incident commander, service owner, DBA, SRE và observer. Tạo timeline từ alert tới phục hồi và reconciliation.
+**Exercise L — Game Day:** Assign incident commander, service owner, DBA, SRE, and observer roles. Draft a timeline from alert to recovery and reconciliation.
 
-**Bài M — health check:** Một shared DB outage làm liveness của 20 service fail và orchestrator restart liên tục. Thiết kế lại liveness/readiness và dependency health.
+**Exercise M — Health Checks:** A shared DB outage fails liveness across 20 services, causing orchestrator restart loops. Redesign liveness, readiness, and dependency health checks.
 
-**Bài N — soak test:** Hệ thống chạy 0,8x peak trong 8 giờ, backlog tăng chậm dù request latency ổn. Đề xuất metric, giả thuyết leak và cách tìm service rate thấp hơn arrival rate.
+**Exercise N — Soak Test:** Running at 0.8x peak for 8 hours, backlog creeps upward despite steady request latency. Propose metrics, leak hypotheses, and how to prove service rate fell below arrival rate.
 
-**Bài O — capacity:** API xử lý 250 request/s, average service time 200 ms. Ước lượng concurrency theo Little's Law, sau đó nêu dữ liệu cần có để chọn thread pool thực tế.
+**Exercise O — Capacity:** API serves 250 requests/s at 200 ms average service time. Estimate concurrency using Little's Law, then list measurements needed to size real thread pools.
 
-## 56. Checklist chuẩn bị failure drill
+## 56. Failure Drill Preparation Checklist
 
-1. Chọn một giả thuyết rõ ràng.
-2. Xác định critical journey và dependency graph.
-3. Chọn môi trường/phạm vi an toàn.
-4. Lưu baseline và traffic profile.
-5. Xác định SLI/SLO, mẫu tối thiểu và cửa sổ đo.
-6. Chọn đúng một failure mode chính.
-7. Định nghĩa injection và duration.
-8. Đặt stop conditions và kill switch.
-9. Xác nhận dữ liệu thử nghiệm và side effects an toàn.
-10. Phân vai người điều phối, owner và observer.
-11. Kiểm tra dashboard/alert trước khi inject.
-12. Chuẩn bị rollback/abort.
-13. Ghi version/config/seed/dataset.
-14. Thực hiện theo từng bước.
-15. Lưu metric, timeline và quyết định.
+1. Formulate one clear hypothesis.
+2. Map the critical journey and dependency graph.
+3. Choose a safe environment and scope.
+4. Capture baseline metrics and traffic profile.
+5. Define SLIs/SLOs, minimum sample sizes, and measurement windows.
+6. Select a single primary failure mode.
+7. Specify fault injection parameters and duration.
+8. Set stop conditions and test kill switches.
+9. Ensure test data and side effects remain safe.
+10. Assign facilitator, owners, and observer.
+11. Verify dashboards and alerts before injecting.
+12. Prepare rollback/abort paths.
+13. Record versions, configs, seeds, and datasets.
+14. Execute step by step.
+15. Archive metrics, timelines, and decisions.
 
-## 57. Checklist phục hồi có kiểm soát
+## 57. Controlled Recovery Checklist
 
-- [ ] Dừng injection và thay đổi gây lỗi.
-- [ ] Xác nhận dependency thực sự khỏe và đủ capacity.
-- [ ] Kiểm tra network, DNS, credential và quota.
-- [ ] Giới hạn traffic mới nếu còn overload.
-- [ ] Kiểm tra queue, pool, DB và consumer lag.
-- [ ] Probe với concurrency nhỏ.
-- [ ] Mở circuit breaker theo half-open policy.
-- [ ] Tăng traffic/consumer theo từng bước.
-- [ ] Phân tán retry bằng backoff và jitter.
-- [ ] Warm cache theo batch, tránh stampede.
-- [ ] Drain backlog theo capacity downstream.
-- [ ] Reconcile request/payment/event có kết quả chưa rõ.
-- [ ] Kiểm tra duplicate, missing và invalid business state.
-- [ ] Xác nhận SLO và freshness qua cửa sổ đủ dài.
-- [ ] Ghi timeline, owner và bài học.
+- [ ] Fault injection and faulty changes halted.
+- [ ] Dependency health and capacity verified.
+- [ ] Network, DNS, credentials, and quotas verified.
+- [ ] New traffic throttled while overloaded.
+- [ ] Queues, pools, DBs, and consumer lag inspected.
+- [ ] Small-concurrency probes succeeded.
+- [ ] Circuit breakers governed by half-open probes.
+- [ ] Traffic and consumer concurrency ramped incrementally.
+- [ ] Retries spread using backoff and jitter.
+- [ ] Caches warmed in batches without stampedes.
+- [ ] Backlogs drained within downstream capacity.
+- [ ] Uncertain requests, payments, and events reconciled.
+- [ ] Checked for duplicates, missing records, and invalid business states.
+- [ ] SLOs and freshness confirmed over a stable window.
+- [ ] Timeline, owners, and lessons documented.
 
-## 58. Ghi nhớ
+## 58. Key Takeaways
 
-- **Overload là vấn đề hệ thống và queueing**, không chỉ là CPU cao.
-- **Timeout phải có budget xuyên dependency**, không để request giữ thread vô hạn.
-- **Retry có thể khuếch đại tải**; dùng retry budget, backoff, jitter và idempotency.
-- **Circuit breaker** ngăn tiếp tục gọi dependency đang lỗi; **bulkhead** giới hạn blast radius.
-- **Rate limiting, admission control và load shedding** bảo vệ capability quan trọng khi nhu cầu vượt capacity.
-- **Graceful degradation** chỉ an toàn khi fallback giữ đúng semantics và freshness.
-- **Queue không tạo capacity**; cần giới hạn backlog, theo dõi age và bảo vệ downstream.
-- **Health check không nên restart cả hệ thống vì một dependency ngoài đang lỗi.**
-- **Dependency hồi phục chưa có nghĩa hệ thống đã ổn**; recovery storm có thể gây sự cố lần hai.
-- **Phục hồi theo từng bước**: probe, ramp-up, drain backlog và reconcile.
-- **Timeout không chứng minh side effect thất bại**; dùng UNKNOWN/PENDING và provider reconciliation.
-- **Failure drill cần giả thuyết, baseline, guardrail, kill switch và observer.**
-- **Đo business recovery**, không chỉ việc API trả 200 trở lại.
-- **Runbook phải có owner và được diễn tập**; một tài liệu chưa chạy chưa chứng minh khả năng phục hồi.
+- **Overload is a systems and queueing problem**, not merely high CPU.
+- **Timeouts need cross-dependency budgets**, preventing requests from tying up threads indefinitely.
+- **Retries can amplify load**; enforce retry budgets, backoff, jitter, and idempotency.
+- **Circuit breakers** stop hammering failing dependencies; **bulkheads** bound blast radius.
+- **Rate limiting, admission control, and load shedding** protect critical capabilities when demand exceeds capacity.
+- **Graceful degradation** is safe only when fallbacks preserve domain semantics and freshness.
+- **Queues do not create capacity**; cap backlogs, watch age, and protect downstream systems.
+- **Health checks must not restart the entire fleet because an external dependency failed.**
+- **A recovering dependency does not mean the system is safe**; recovery storms trigger secondary outages.
+- **Recover step by step**: probe, ramp up, drain backlogs, and reconcile.
+- **Timeouts do not prove failed side effects**; use `UNKNOWN`/`PENDING` and provider reconciliation.
+- **Failure drills need hypotheses, baselines, guardrails, kill switches, and observers.**
+- **Measure business recovery**, not just HTTP `200` responses returning.
+- **Runbooks need owners and rehearsal**; an untested document proves no recovery capability.
 
-Một hệ thống microservices bền vững không phải hệ thống không bao giờ gặp lỗi. Đó là hệ thống **giới hạn được lượng công việc đang chờ, ngăn lỗi lan qua ranh giới service, giữ đúng trạng thái nghiệp vụ khi kết quả không rõ, và khôi phục capacity theo nhịp mà dependency có thể hấp thụ**.
+A resilient microservices system is not one that never fails. It is one that **bounds queued work, stops faults from crossing service boundaries, preserves valid business state under ambiguous outcomes, and restores capacity at a pace dependencies can absorb**.

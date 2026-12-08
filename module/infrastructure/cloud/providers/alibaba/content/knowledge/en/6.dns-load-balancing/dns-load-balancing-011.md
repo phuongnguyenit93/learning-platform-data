@@ -1,30 +1,30 @@
-# Thiết kế đường vào ứng dụng qua nhiều Availability Zone trên Alibaba Cloud
+# Designing Multi-Availability Zone Application Ingress on Alibaba Cloud
 
-## 1. Bài toán: đường vào phải sống sót khi một AZ gặp sự cố
+## 1. Problem Statement: Ingress Must Survive an AZ Outage
 
-Một ứng dụng đặt hàng phục vụ qua `https://orders.example.com` có ba máy chủ ECS phía sau một load balancer. Nếu cả ba ECS, load balancer hoặc dữ liệu quan trọng đều phụ thuộc cùng một Availability Zone (AZ), sự cố của AZ đó có thể khiến toàn bộ website ngừng phục vụ. Bổ sung ECS ở AZ thứ hai mới chỉ giải quyết một phần: phải bảo đảm **đường vào từ tên miền, điểm nhận HTTPS, cân bằng tải, backend và dữ liệu** đều được thiết kế và vận hành với mục tiêu chịu lỗi rõ ràng.
+An ordering application served via `https://orders.example.com` runs on three ECS servers behind a load balancer. If all three ECS instances, the load balancer, or critical data depend on the same Availability Zone (AZ), an outage in that AZ can take the entire website offline. Simply adding ECS instances in a second AZ solves only part of the problem: you must ensure the **entry path from domain name, HTTPS endpoint, load balancing, backends, and data** is intentionally designed and operated for fault tolerance.
 
-Trong chương **DNS và cân bằng tải** của module **CLOUD_PROVIDERS_ALIBABA**, bài học tập trung vào việc thiết kế **ingress đa AZ** cho ứng dụng chạy trên Alibaba Cloud. Mô hình có thể kết hợp Alibaba Cloud DNS, Application Load Balancer (ALB), Network Load Balancer (NLB) hoặc Classic Load Balancer (CLB) tùy giao thức, cùng ECS/ACK, VPC/vSwitch, RDS, giám sát, bảo mật và quản trị chi phí.
+In the **DNS and Load Balancing** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, this lesson focuses on designing **multi-AZ ingress** for applications on Alibaba Cloud. The architecture can combine Alibaba Cloud DNS, Application Load Balancer (ALB), Network Load Balancer (NLB), or Classic Load Balancer (CLB) depending on protocols, along with ECS/ACK, VPC/vSwitches, RDS, monitoring, security, and cost governance.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Mô tả đầy đủ luồng `DNS → điểm vào công khai → load balancer → backend nhiều AZ → dữ liệu`.
-- Chọn ALB, NLB hoặc CLB theo lớp giao thức, loại ứng dụng và chức năng cần thiết.
-- Chọn ít nhất hai AZ, bố trí vSwitch và IP dành cho load balancer và backend.
-- Thiết lập listener, server group, health check, TLS, routing và kiểm soát truy cập.
-- Tính năng lực của AZ còn lại khi một AZ ngừng hoạt động, thay vì chỉ đếm số bản sao.
-- Thiết kế kiểm thử lỗi backend, mất một AZ, DNS cache, kết nối dài hạn và rollback.
-- Xác định các điểm cần đo về độ sẵn sàng, độ trễ, hiệu năng và chi phí.
+- Describe the complete flow `DNS → public entry point → load balancer → multi-AZ backends → data`.
+- Choose ALB, NLB, or CLB based on protocol layer, application type, and required features.
+- Select at least two AZs and size vSwitches and IP reserves for load balancers and backends.
+- Configure listeners, server groups, health checks, TLS, routing, and access controls.
+- Calculate surviving-AZ capacity when one AZ goes down, rather than merely counting replicas.
+- Design tests for backend failures, single-AZ loss, DNS caching, long-lived connections, and rollbacks.
+- Identify key metrics to track for availability, latency, performance, and cost.
 
-### 1.1. Ba khái niệm phải tách riêng
+### 1.1. Three Concepts That Must Stay Separate
 
-**Khả năng sẵn sàng của điểm vào** là khả năng load balancer tiếp tục nhận kết nối khi một thành phần hoặc AZ xảy ra lỗi. **Khả năng sẵn sàng của ứng dụng** là khả năng còn backend khỏe và đủ tải để xử lý. **Khả năng sẵn sàng của dữ liệu** là khả năng truy cập dữ liệu nhất quán với mục tiêu khôi phục. Ba điều kiện này liên quan nhưng không tự thay thế nhau.
+**Entry-point availability** is the load balancer's ability to keep accepting connections when one component or AZ fails. **Application availability** is having enough healthy backends with capacity to process requests. **Data availability** is accessing consistent data within recovery objectives. These three requirements interact but never substitute for one another.
 
-Một kiến trúc có ALB ở hai AZ nhưng toàn bộ ECS và RDS chỉ ở AZ A **vẫn không đạt mục tiêu chịu lỗi AZ A**. Ngược lại, hai nhóm ECS đa AZ nhưng chỉ có một điểm vào tự quản lý trên một ECS cũng tạo điểm lỗi đơn lẻ.
+An architecture with a dual-AZ ALB where all ECS and RDS live in AZ A **still fails an AZ A outage**. Conversely, two multi-AZ ECS groups behind a self-managed single-ECS proxy still create a single point of failure.
 
-## 2. Phạm vi mạng: Region, AZ, VPC và vSwitch
+## 2. Network Scope: Region, AZ, VPC, and vSwitch
 
-Một Region Alibaba Cloud có thể có nhiều Availability Zone. **VPC** thuộc một Region; **vSwitch** thuộc một VPC và một AZ. Tài nguyên sử dụng vSwitch, chẳng hạn ECS hoặc các tài nguyên mạng của ALB, được triển khai theo các yêu cầu về AZ cụ thể của dịch vụ.
+An Alibaba Cloud Region can contain multiple Availability Zones. A **VPC** spans a Region; a **vSwitch** belongs to one VPC and one AZ. Resources consuming vSwitches, such as ECS or ALB networking endpoints, deploy according to service-specific AZ requirements.
 
 ```text
 Region R — VPC orders-prod 10.42.0.0/16
@@ -40,51 +40,51 @@ Region R — VPC orders-prod 10.42.0.0/16
     +-- vSwitch-data-b      10.42.11.0/24
 ```
 
-| Thành phần | Vai trò trong thiết kế | Sai lầm thường gặp |
+| Component | Role in design | Common mistake |
 | --- | --- | --- |
-| Region | Phạm vi địa lý và triển khai của VPC, ALB và workload | Coi hai AZ khác nhau như hai Region độc lập |
-| AZ | Đơn vị triển khai để giảm phụ thuộc sự cố hạ tầng | Tạo hai vSwitch nhưng cả hai cùng một AZ |
-| VPC | Mạng riêng chứa workload và các vSwitch | Nghĩ VPC tự động tạo HA cho ứng dụng |
-| vSwitch | Dải IP gắn với một AZ | Tạo subnet quá nhỏ khiến ALB/ENI/ECS hết địa chỉ |
-| ALB/NLB | Cung cấp điểm vào có thể triển khai đa AZ | Chỉ bật hai AZ ở LB nhưng backend còn một AZ |
-| ECS/ACK | Chạy các bản sao ứng dụng | Không bảo đảm ít nhất một replica ở mỗi AZ |
-| RDS/dữ liệu | Duy trì trạng thái nghiệp vụ | Dùng database một AZ rồi kỳ vọng ứng dụng đa AZ tự phục hồi |
+| Region | Geographic and deployment boundary for VPC, ALB, and workloads | Treating two AZs like two independent Regions |
+| AZ | Fault-isolation unit reducing infrastructure blast radius | Creating two vSwitches both inside the same AZ |
+| VPC | Private network containing workloads and vSwitches | Assuming VPC creates application HA automatically |
+| vSwitch | IP range bound to a single AZ | Sizing subnets too small so ALB/ENI/ECS run out of IPs |
+| ALB/NLB | Provides multi-AZ capable entry point | Enabling two AZs on LB while backends sit in one AZ |
+| ECS/ACK | Runs application replicas | Failing to guarantee at least one replica per AZ |
+| RDS/data | Persists business state | Using a single-AZ database expecting a multi-AZ app to self-heal |
 
-Trong bài, các tên `AZ A`, `AZ B` và CIDR chỉ là ví dụ. Khi tạo tài nguyên thật, phải chọn Zone ID đang hỗ trợ loại instance, ALB/NLB, ACK, RDS và công suất khả dụng trong Region.
+In this lesson, `AZ A`, `AZ B`, and CIDRs are examples. When creating real resources, choose Zone IDs actively supporting your instance types, ALB/NLB, ACK, RDS, and available capacity in that Region.
 
-### 2.1. Vùng dành riêng cho load balancer
+### 2.1. Reserved Subnet Space for Load Balancers
 
-Tài liệu Alibaba Cloud về ALB hiện hành cho biết ALB được nâng cấp sử dụng **ba IP trên mỗi vSwitch đã chọn**: một VIP phục vụ client và hai địa chỉ local để giao tiếp backend/health check. Hãng khuyến nghị dự phòng **ít nhất tám IP khả dụng cho mỗi vSwitch đặt ALB** nhằm hỗ trợ tính co giãn; NLB cũng cần dự phòng địa chỉ tương ứng theo tài liệu dịch vụ.
+Current Alibaba Cloud ALB docs state that upgraded ALBs consume **three IPs per selected vSwitch**: one VIP serving clients and two local addresses for backend communication and health checks. Alibaba Cloud recommends reserving **at least eight available IPs in each vSwitch hosting ALB** to support elasticity; NLB similarly needs reserved space per its service docs.
 
-Không lấy kích thước `/28` hay số IP lý thuyết rồi suy ra toàn bộ có thể dùng cho load balancer: Alibaba Cloud giữ một số IP hệ thống, và còn quota, ENI và các tài nguyên khác. Ví dụ sử dụng vSwitch `/24` riêng cho điểm vào ở mỗi AZ giúp dễ lập kế hoạch mở rộng, nhưng vẫn phải tính chi phí/địa chỉ thực tế và ràng buộc của dịch vụ.
+Never take a `/28` CIDR's theoretical IP count and assume all addresses belong to the load balancer: Alibaba Cloud reserves system IPs, alongside quotas, ENIs, and other resources. Using dedicated `/24` ingress vSwitches per AZ simplifies scaling plans, though you still verify actual IP budgets and service constraints.
 
-**Điểm kiểm tra:** trong lúc lập kế hoạch, ghi số IP khả dụng của `ingress-a` và `ingress-b`, đánh giá quy mô LB dự kiến và tránh dùng một vSwitch đã gần cạn địa chỉ.
+**Checkpoint:** during planning, record available IPs in `ingress-a` and `ingress-b`, size for expected LB growth, and avoid placing LBs in nearly full vSwitches.
 
-## 3. Chọn dịch vụ cân bằng tải đúng với giao thức
+## 3. Selecting the Right Load Balancing Service for the Protocol
 
-Alibaba Cloud có nhiều lựa chọn nhận traffic; không chọn theo tên sản phẩm mà dựa vào lớp giao thức và tính năng.
+Alibaba Cloud offers multiple traffic ingress options; choose by protocol layer and features rather than product name.
 
-| Dịch vụ | Lớp và mục tiêu chính | Tình huống phù hợp | Điều cần kiểm tra |
+| Service | Layer and primary focus | Suitable scenarios | What to verify |
 | --- | --- | --- | --- |
-| **Application Load Balancer (ALB)** | Layer 7, HTTP/HTTPS/QUIC theo hỗ trợ | Website, REST API, host/path routing, TLS, nhóm backend ứng dụng | Listener, rule, certificate, health check, edition và multi-AZ |
-| **Network Load Balancer (NLB)** | Layer 4, TCP/UDP/TCPSSL theo tính năng | TCP service, game, MQTT, giao thức không dựa vào HTTP, thông lượng kết nối | Listener, client IP, idle timeout, health check, multi-AZ |
-| **Classic Load Balancer (CLB)** | Dịch vụ cân bằng tải truyền thống, hỗ trợ L4/L7 tùy cấu hình | Vận hành hệ thống cũ hoặc nhu cầu tương thích | Năng lực của instance/edition, zone, các hạn chế rule và phương án chuyển sang ALB/NLB |
-| **Global Traffic Manager (GTM)** | DNS traffic steering và health check nhiều endpoint | Đường vào đa Region hoặc qua nhiều cụm endpoint | TTL DNS, độ trễ hội tụ, cấu hình failover và health check |
-| **Web Application Firewall (WAF)** | Lớp bảo vệ ứng dụng web theo tích hợp được hỗ trợ | Chặn tấn công web và giảm rủi ro ở cổng HTTP(S) | Phương thức tích hợp, policy, log và tác động độ trễ |
+| **Application Load Balancer (ALB)** | Layer 7, HTTP/HTTPS/QUIC per support | Websites, REST APIs, host/path routing, TLS, app backend groups | Listeners, rules, certificates, health checks, edition, and multi-AZ |
+| **Network Load Balancer (NLB)** | Layer 4, TCP/UDP/TCPSSL per features | TCP services, gaming, MQTT, non-HTTP protocols, high connection throughput | Listeners, client IP, idle timeouts, health checks, multi-AZ |
+| **Classic Load Balancer (CLB)** | Legacy load balancer supporting L4/L7 per config | Operating legacy systems or compatibility needs | Instance/edition capacity, zones, rule limits, and ALB/NLB migration path |
+| **Global Traffic Manager (GTM)** | DNS traffic steering and multi-endpoint health checks | Multi-Region ingress or multi-cluster endpoint pools | DNS TTL, convergence latency, failover configs, and health checks |
+| **Web Application Firewall (WAF)** | Web app protection layer per supported integrations | Blocking web attacks and reducing HTTP(S) exposure risks | Integration mode, policies, logs, and latency impact |
 
-**Quyết định mẫu:** với ứng dụng Orders là REST/HTTPS cần định tuyến theo hostname và đường dẫn, chọn **ALB Internet-facing** ở hai AZ. Nếu backend là dịch vụ TCP thuần, cân nhắc **NLB**. Nếu đang dùng CLB, đánh giá khả năng multi-zone và các yêu cầu nâng cấp trước khi di chuyển.
+**Sample decision:** since Orders is a REST/HTTPS app needing hostname and path routing, pick an **Internet-facing ALB** across two AZs. If backends were raw TCP services, evaluate **NLB**. If maintaining an existing CLB, verify multi-zone support and upgrade requirements before migrating.
 
-ALB, NLB và CLB có thể dùng các mô hình hiển thị địa chỉ public/private khác nhau theo cấu hình. Một load balancer **internal-facing** chỉ phục vụ phạm vi riêng theo kiến trúc; một load balancer **Internet-facing** cần địa chỉ/public endpoint và các lớp bảo vệ được thiết lập đúng. Tên vSwitch `public` không tự làm endpoint trở nên công khai.
+ALB, NLB, and CLB support distinct public/private address exposure modes per configuration. An **internal-facing** load balancer serves only private scopes per architecture; an **Internet-facing** load balancer needs public endpoints and properly configured defense layers. Naming a vSwitch `public` does not automatically make an endpoint public.
 
-## 4. Kiến trúc tham khảo: DNS, ALB và ứng dụng ở hai AZ
+## 4. Reference Architecture: DNS, ALB, and Dual-AZ Applications
 
-Mục tiêu: đưa `orders.example.com` đến một ứng dụng HTTP(S) gồm nhiều replica ở AZ A và AZ B; backend không có public IP riêng. Nếu một AZ không còn phục vụ, AZ kia tiếp tục xử lý trong giới hạn công suất đã thiết kế.
+Objective: expose `orders.example.com` to an HTTP(S) app running multiple replicas across AZ A and AZ B without giving backends individual public IPs. If one AZ stops serving, the surviving AZ handles traffic within designed capacity limits.
 
 ```mermaid
 flowchart TB
-    C["Client Internet"] --> DNS["Recursive DNS / Alibaba Cloud DNS"]
-    DNS --> ALBDNS["CNAME của orders.example.com\n→ DNS name của ALB"]
-    C -->|HTTPS tới đích đã phân giải| ALB["Internet-facing ALB\nlistener 443 + TLS"]
+    C["Internet Client"] --> DNS["Recursive DNS / Alibaba Cloud DNS"]
+    DNS --> ALBDNS["orders.example.com CNAME\n→ ALB DNS name"]
+    C -->|HTTPS to resolved target| ALB["Internet-facing ALB\nlistener 443 + TLS"]
     subgraph VPC["Region R — VPC 10.42.0.0/16"]
       subgraph ZA["AZ A"]
         IA["vSwitch ingress-a"]
@@ -97,7 +97,7 @@ flowchart TB
         DB["Data subnet B"]
       end
       SG["ALB server group\nhealth check / forwarding"]
-      DB["RDS HA / data tier\nmode theo dịch vụ hỗ trợ"]
+      DB["RDS HA / data tier\nmode per supported service"]
       IA --- ALB
       IB --- ALB
       ALB --> SG
@@ -105,56 +105,56 @@ flowchart TB
       SG --> AB
       AA --> DB
       AB --> DB
-      DA -. "Vị trí/HA theo edition RDS" .- DB
+      DA -. "Placement/HA per RDS edition" .- DB
     end
 ```
 
-**Cách hiểu sơ đồ:** ALB có tài nguyên mạng tại những AZ/vSwitch đã chọn, nhận request và chuyển tiếp đến nhóm backend khỏe. Hai mũi tên từ server group đến hai nhóm ứng dụng thể hiện mục tiêu phân phối traffic, không phải cam kết mỗi request được xử lý trong chính AZ mà client đi vào. Khả năng chuyển tiếp thực tế và địa chỉ nguồn phải theo chức năng ALB đã cấu hình.
+**Reading the diagram:** ALB places networking resources inside selected AZs/vSwitches, accepts requests, and forwards to healthy backend pools. Arrows from the server group to both app groups show distribution intent, not a promise that each request stays confined to the AZ where the client entered. Actual forwarding and source addresses depend on configured ALB features.
 
-Các bước luồng HTTPS:
+HTTPS flow steps:
 
-1. Recursive resolver phân giải `orders.example.com` qua record CNAME tới **DNS name do ALB cung cấp**. Cache DNS giữ câu trả lời theo TTL.
-2. Client mở kết nối HTTPS tới địa chỉ được phân giải; ALB có listener `443`, chứng chỉ phù hợp hostname, và điều phối theo forwarding rules.
-3. ALB chuyển request tới một backend đủ điều kiện trong server group. Backend có thể là ECS/ENI/IP hoặc loại khác được ALB edition hỗ trợ; với ACK, có thể quản lý qua ALB Ingress Controller.
-4. Backend phục vụ logic Orders, truy cập RDS/OSS/cache thông qua endpoint, RAM và network policy thích hợp.
-5. Hệ thống ghi access log/metric, health check theo server group; đội vận hành theo dõi chất lượng request thực tế.
+1. A recursive resolver resolves `orders.example.com` via CNAME to the **ALB-provided DNS name**. DNS caches hold the answer per TTL.
+2. The client opens an HTTPS connection to the resolved address; ALB's port `443` listener presents a hostname-matching certificate and routes via forwarding rules.
+3. ALB forwards the request to an eligible backend in the server group. Backends can be ECS/ENI/IP or other types supported by your ALB edition; on ACK, ALB Ingress Controller can manage them.
+4. The backend executes Orders logic and accesses RDS/OSS/cache via valid endpoints, RAM roles, and network policies.
+5. Systems emit access logs/metrics and server-group health checks; operations monitors live request quality.
 
-Tuyến HTTPS từ client đến ALB **không đồng nghĩa** tuyến ALB đến backend tự được mã hóa. Nếu bắt buộc TLS end-to-end, cấu hình HTTPS tới backend theo tính năng listener/server group được hỗ trợ và quản lý chứng chỉ nội bộ.
+Client-to-ALB HTTPS **does not mean** ALB-to-backend is automatically encrypted. If end-to-end TLS is mandatory, configure backend HTTPS per supported listener/server group features and manage internal certificates.
 
-### 4.1. DNS là điểm khám phá dịch vụ, không thay thế khả năng HA của ALB
+### 4.1. DNS Is Service Discovery, Not a Substitute for ALB HA
 
-Khi dùng một ALB đa AZ, website thường trỏ CNAME tới DNS name của ALB, để Alibaba Cloud quản lý các địa chỉ dịch vụ theo cấu hình. Đừng tự lấy một VIP/IP tạm thời của ALB rồi đặt vào record `A` và coi đó là địa chỉ bất biến nếu sản phẩm khuyến nghị CNAME.
+With a multi-AZ ALB, websites normally CNAME to the ALB's DNS name so Alibaba Cloud manages active service addresses per configuration. Never grab a temporary ALB VIP/IP and hardcode it into an `A` record expecting immutability when the product recommends CNAME.
 
-DNS resolver và client có thể cache kết quả; việc sửa record DNS hoặc chuyển sang ALB khác không ảnh hưởng tất cả người dùng ngay lập tức. Khi chỉ sửa backend trong cùng ALB mà không đổi hostname, quá trình phục hồi lỗi backend thường phụ thuộc health check và forwarding của ALB nhiều hơn là TTL DNS công cộng.
+DNS resolvers and clients cache answers; updating DNS records or moving to another ALB never switches every user instantaneously. When swapping backends behind the same ALB without changing hostnames, backend failure recovery depends mainly on ALB health checks and forwarding rather than public DNS TTL.
 
-## 5. Đặt load balancer và backend qua nhiều AZ
+## 5. Placing Load Balancers and Backends Across Multiple AZs
 
-### 5.1. Yêu cầu tối thiểu cho ALB đa AZ
+### 5.1. Minimum Requirements for Multi-AZ ALB
 
-Tài liệu Alibaba Cloud về **Create and manage ALB instances** hướng dẫn chọn **ít nhất hai Availability Zone** khi Region hỗ trợ nhiều AZ, cùng một **vSwitch trong từng AZ** để triển khai ALB. Kiểm tra tình trạng hỗ trợ ALB của từng Zone ID và đủ IP trên hai vSwitch. Với ALB Internet-facing, quản lý EIP/public network type theo cơ chế được dịch vụ hỗ trợ, vì thay AZ có thể thay đổi EIP và chi phí.
+Alibaba Cloud **Create and manage ALB instances** documentation directs choosing **at least two Availability Zones** when a Region supports multiple AZs, with one **vSwitch in each AZ** for ALB deployment. Confirm ALB support for each Zone ID and adequate free IPs in both vSwitches. For Internet-facing ALBs, manage EIPs/public network settings per supported mechanics, as changing AZs can alter EIPs and billing.
 
-Kế hoạch tham khảo:
+Reference plan:
 
-| Thành phần | AZ A | AZ B | Tiêu chí nghiệm thu |
+| Component | AZ A | AZ B | Acceptance criteria |
 | --- | --- | --- | --- |
-| ALB placement | `ingress-a 10.42.20.0/24` | `ingress-b 10.42.21.0/24` | Cùng ALB instance, hai AZ khác nhau, đủ IP |
-| Backend ECS/ACK | `app-a 10.42.0.0/24` | `app-b 10.42.1.0/24` | Có ít nhất một replica khỏe mỗi AZ |
-| Ứng dụng | Replica A, không lưu session duy nhất trên local disk | Replica B cùng version/cấu hình tương thích | Request ở bất kỳ replica nào xử lý nhất quán |
-| Dữ liệu | Theo vị trí primary/standby của RDS hoặc DB được chọn | Theo cấu hình HA thực của DB | Phù hợp RTO/RPO; đã thử failover |
-| Monitoring | Log, metrics và synthetic check | Log, metrics và synthetic check | Nhận cảnh báo khi một AZ lỗi |
+| ALB placement | `ingress-a 10.42.20.0/24` | `ingress-b 10.42.21.0/24` | Single ALB instance, two distinct AZs, adequate IPs |
+| Backend ECS/ACK | `app-a 10.42.0.0/24` | `app-b 10.42.1.0/24` | At least one healthy replica in each AZ |
+| Application | Replica A, no sole session state on local disk | Replica B with matching/compatible version & config | Requests succeed consistently on any replica |
+| Data | Per chosen RDS/DB primary/standby placement | Per live DB HA config | Meets RTO/RPO; failover tested |
+| Monitoring | Logs, metrics, and synthetic checks | Logs, metrics, and synthetic checks | Alerts fire when one AZ fails |
 
-ALB multi-zone giúp tăng tính sẵn sàng của **lớp load balancer**; không tự đặt ECS hay database sang AZ khác. Cần tạo server group, đăng ký backend thực tế và kiểm tra chúng đang chạy trong những AZ mục tiêu.
+Multi-zone ALB improves availability of the **load balancer tier**; it does not spread ECS or databases across AZs automatically. You must populate server groups with actual backends and verify they run across the intended AZs.
 
-### 5.2. Backend cân bằng hai AZ
+### 5.2. Balancing Backends Across Two AZs
 
-Với ECS dùng Auto Scaling, cấu hình các vSwitch ứng dụng ở hai AZ, chính sách phân bổ phù hợp và giới hạn scaling. Với ACK, đặt worker nodes ở nhiều AZ theo khả năng cluster, dùng replica, scheduling constraints/topology spread hoặc pod anti-affinity để tránh dồn tất cả pod vào cùng một AZ; có thể dùng ALB Ingress nếu phù hợp.
+For ECS with Auto Scaling, configure app vSwitches in both AZs, balanced distribution policies, and scaling bounds. For ACK, place worker nodes across multiple AZs as supported by the cluster, and use replicas, topology spread constraints, or pod anti-affinity to avoid packing all pods into one AZ; use ALB Ingress where appropriate.
 
-Chỉ tạo `replicas: 4` **không bảo đảm** Kubernetes đặt hai pod ở mỗi AZ. Cần kiểm tra `topology.kubernetes.io/zone`, affinity/anti-affinity hoặc topology spread constraints và năng lực tài nguyên mỗi AZ.
+Merely setting `replicas: 4` **does not guarantee** Kubernetes places two pods in each AZ. Configure `topology.kubernetes.io/zone`, affinity/anti-affinity or topology spread constraints, and verify node capacity per AZ.
 
-Ví dụ minh họa phần scheduling của một workload ACK:
+Illustrative scheduling snippet for an ACK workload:
 
 ```yaml
-# Trích đoạn Kubernetes Deployment; cần bổ sung metadata/template/container.
+# Kubernetes Deployment excerpt; requires metadata/template/container fields.
 spec:
   replicas: 4
   template:
@@ -168,55 +168,55 @@ spec:
               app: orders-api
 ```
 
-Để rule trên hoạt động đúng, pod phải có nhãn `app: orders-api`, node có label zone hợp lệ, và cluster có node đủ tải ở nhiều AZ. Đây là **trích đoạn mô tả chiến lược placement**, không phải manifest có thể áp dụng độc lập.
+For this rule to work, pods must carry label `app: orders-api`, nodes must carry valid zone labels, and the cluster needs schedulable capacity across multiple AZs. This is a **placement strategy snippet**, not a standalone apply-ready manifest.
 
-### 5.3. Có bao nhiêu replica là đủ?
+### 5.3. How Many Replicas Are Enough?
 
-Giả sử tải đỉnh là **1.200 request/giây** và mỗi replica qua kiểm thử chịu ổn định **300 request/giây** tại latency mục tiêu. Nếu cần chịu lỗi một AZ mà không giảm khả năng xử lý, AZ còn lại phải đủ năng lực cho toàn bộ 1.200 rps, tức **ít nhất bốn replica tương đương**, cộng dự phòng theo dữ liệu đo và giới hạn thật. Thiết kế 4 replica ở AZ A và 4 ở AZ B là điểm khởi đầu dễ hiểu; không phải khuyến nghị mặc định cho mọi hệ thống.
+Suppose peak traffic is **1,200 requests/second** and load testing shows each replica sustains **300 requests/second** at target latency. To survive an entire AZ outage without degrading throughput, the surviving AZ must handle all 1,200 rps—requiring **at least four equivalent replicas**, plus headroom based on measured data and real limits. A layout of 4 replicas in AZ A and 4 in AZ B is an intuitive baseline, not a universal prescription for every system.
 
 ```text
-Tải peak mục tiêu                        = 1.200 rps
-Năng lực đo được/replica                =   300 rps
-Replica cần trong AZ sống sót tối thiểu = ceil(1.200 / 300) = 4
-Thiết kế ví dụ                         = 4 tại A + 4 tại B
+Target peak load                       = 1,200 rps
+Measured capacity/replica              =   300 rps
+Min replicas in surviving AZ           = ceil(1,200 / 300) = 4
+Example layout                         = 4 in A + 4 in B
 ```
 
-**Quan trọng:** số liệu ở ví dụ là giả định. Nếu mỗi replica chỉ đạt 300 rps trong điều kiện DB/Redis khỏe, nhưng khi AZ A lỗi thì DB failover làm tăng latency, năng lực hệ thống có thể thấp hơn. Kiểm tra cả công suất ALB, EIP/bandwidth, quota instance, database connections, rate limit và giới hạn downstream. Có thể áp dụng mô hình **N+1**, active-active hoặc active-standby tùy mục tiêu kinh doanh, nhưng phải tính năng lực còn lại khi mất một AZ.
+**Important:** numbers above are hypothetical. If each replica hits 300 rps when DB/Redis are healthy, yet an AZ A outage triggers DB failover that raises latency, effective capacity drops. Audit ALB capacity, EIP/bandwidth, instance quotas, database connections, rate limits, and downstream bottlenecks. You can adopt **N+1**, active-active, or active-standby models per business goals, provided surviving capacity after losing one AZ is explicitly verified.
 
-## 6. Listener, server group và thuật toán phân phối
+## 6. Listeners, Server Groups, and Scheduling Algorithms
 
-### 6.1. Listener
+### 6.1. Listeners
 
-Listener quy định giao thức, cổng và chính sách nhận kết nối của ALB/NLB. Với Orders HTTP(S), thiết lập:
+Listeners define protocols, ports, and connection policies on ALB/NLB. For HTTP(S) Orders, configure:
 
-- `443/HTTPS`: chứng chỉ cho `orders.example.com`, TLS policy phù hợp và routing đến server group.
-- `80/HTTP`: nếu phải hỗ trợ yêu cầu HTTP, có thể redirect sang HTTPS theo khả năng listener/rule, không mở backend riêng không cần thiết.
-- Rule theo host/path: ví dụ `orders.example.com/api/*` đi tới nhóm `orders-api`; `orders.example.com/static/*` có thể đi tới tuyến phục vụ phù hợp nếu dịch vụ hỗ trợ.
+- `443/HTTPS`: certificate covering `orders.example.com`, appropriate TLS policy, and routing to server groups.
+- `80/HTTP`: if HTTP access must be supported, redirect to HTTPS per listener/rule features instead of exposing unprotected backends needlessly.
+- Host/path rules: e.g., `orders.example.com/api/*` goes to `orders-api`; `orders.example.com/static/*` can route to an appropriate serving path if supported.
 
-Chứng chỉ TLS cần có domain đúng trong SAN, vòng đời gia hạn và phương án triển khai/rollback. Kiểm tra cấu hình SNI, redirect, HSTS và ứng dụng không tạo vòng lặp redirect khi đứng sau proxy.
+TLS certificates need exact SAN domains, renewal tracking, and deployment/rollback plans. Verify SNI, redirects, HSTS, and ensure apps do not loop redirects behind proxies.
 
-### 6.2. Server group và backend
+### 6.2. Server Groups and Backends
 
-Server group chứa đối tượng nhận request, cổng, trọng số, health check và một số đặc tính như session persistence. Để phân tán theo AZ, thêm backend ở **hai AZ** vào cùng nhóm hoặc thiết kế các nhóm/rules theo mục tiêu routing, và luôn kiểm tra luồng thực tế bằng log.
+Server groups hold target endpoints, ports, weights, health checks, and traits like session persistence. To spread across AZs, place backends from **both AZs** into the group (or design groups/rules per routing goals) and always verify live distribution via logs.
 
-| Tham số | Tác động | Rủi ro khi cấu hình sai |
+| Parameter | Impact | Misconfiguration risk |
 | --- | --- | --- |
-| Backend port | Cổng ứng dụng thực sự lắng nghe | Health check và request thất bại |
-| Weight | Điều chỉnh tỷ lệ traffic giữa backend khỏe | Lệch tải; weight 0 sẽ không nhận request mới |
-| Scheduling algorithm | Chọn backend theo thuật toán hỗ trợ | Hệ thống có thể không cân bằng như ước lượng đơn giản |
-| Session persistence | Cố gắng giữ client về backend quen thuộc | Lệch tải, phụ thuộc session local, ảnh hưởng khi AZ lỗi |
-| Health check | Loại backend lỗi theo tín hiệu cấu hình | Kiểm tra quá nông hoặc quá nhạy gây 503/chuyển tuyến sai |
-| Connection draining | Duy trì/đóng các kết nối khi loại backend theo cơ chế hỗ trợ | Request bị cắt đột ngột khi deploy hoặc failover |
+| Backend port | Port the application actually listens on | Health checks and requests fail |
+| Weight | Tunes traffic proportion among healthy backends | Load skew; `weight=0` receives no new requests |
+| Scheduling algorithm | Picks backends per supported algorithm | Traffic may not balance as naively expected |
+| Session persistence | Tries to pin clients to familiar backends | Skew, local session coupling, impact during AZ loss |
+| Health check | Removes failing backends per configured signal | Too shallow or too sensitive causes 503s / erratic switching |
+| Connection draining | Keeps/closes connections upon backend removal per support | In-flight requests severed abruptly on deploy or failover |
 
-Với ứng dụng web stateless, nên lưu session ở thành phần dùng chung phù hợp (hoặc token có thiết kế đúng), tránh phụ thuộc vào RAM/local disk của một ECS. Với WebSocket, gRPC hoặc kết nối dài hạn, cần đánh giá listener/protocol, idle timeout, drain và behavior khi mất AZ; health check chuyển **kết nối mới** không có nghĩa mọi kết nối cũ tự phục hồi mà không bị gián đoạn.
+For stateless web apps, keep sessions in shared stores (or properly designed tokens), avoiding reliance on a single ECS's RAM/local disk. For WebSockets, gRPC, or long-lived connections, verify listener/protocol behavior, idle timeouts, draining, and AZ-loss recovery; health checks shifting **new connections** does not automatically heal existing broken connections without disruption.
 
-## 7. Health check và các giới hạn của tự động failover
+## 7. Health Checks and Automated Failover Limits
 
-### 7.1. Thiết lập kiểm tra sức khỏe
+### 7.1. Configuring Health Checks
 
-ALB thực hiện health check theo server group, thường dựa trên HTTP/HTTPS hoặc TCP theo hỗ trợ. Với REST API, tạo endpoint `/ready` trả kết quả ổn định cho biết instance có thể nhận request.
+ALB runs health checks per server group, typically over HTTP/HTTPS or TCP as supported. For REST APIs, expose a `/ready` endpoint returning consistent status indicating request readiness.
 
-Ví dụ phản hồi:
+Example response:
 
 ```http
 GET /ready HTTP/1.1
@@ -228,46 +228,46 @@ Content-Type: application/json
 {"status":"ready"}
 ```
 
-Trên ứng dụng thật, không nên để endpoint readiness tiết lộ secret, topology nội bộ hay dữ liệu khách hàng. Nếu health check yêu cầu đúng `Host`, path, response code hoặc protocol, phải cấu hình tương ứng để tránh bị coi là unhealthy vì truy vấn probe khác truy vấn người dùng.
+In real apps, never leak secrets, internal topology, or customer data from readiness endpoints. If the app checks `Host`, paths, status codes, or protocols strictly, configure matching probe settings so healthy instances are not flagged unhealthy due to probe differences from user traffic.
 
-**Liveness khác readiness:** liveness giúp xác định process cần khởi động lại; readiness xác định process có nên nhận request mới. Một endpoint kiểm tra quá nông có thể báo `200` dù ứng dụng không kết nối DB; endpoint quá sâu phụ thuộc vào dịch vụ chung đang lỗi có thể đánh dấu tất cả backend unhealthy cùng lúc. Chọn độ sâu phù hợp với khả năng xử lý request và chiến lược failover của hệ thống.
+**Liveness vs. readiness:** liveness determines when a process needs restarting; readiness determines whether it should accept new requests. A too-shallow endpoint can return `200` even when DB connectivity is dead; an overly deep endpoint tied to a shared failing service can mark every backend unhealthy simultaneously. Choose check depth matching request handling and failover goals.
 
-### 7.2. Các thông số ảnh hưởng thời gian phát hiện lỗi
+### 7.2. Parameters Affecting Failure Detection Time
 
-| Thông số | Ý nghĩa | Trade-off |
+| Parameter | Meaning | Trade-off |
 | --- | --- | --- |
-| Health check interval | Khoảng cách giữa các lần probe | Ngắn hơn có thể phát hiện lỗi nhanh hơn nhưng tăng probe |
-| Timeout | Thời gian chờ phản hồi probe | Quá ngắn dễ gây false negative khi mạng/GC dao động |
-| Unhealthy threshold | Số lần lỗi liên tiếp để coi backend không khỏe | Thấp hơn phản ứng nhanh, dễ dao động |
-| Healthy threshold | Số lần thành công để nhận lại traffic | Cao hơn giảm flapping nhưng kéo dài thời gian quay lại |
-| HTTP status/path | Tín hiệu đánh giá đúng hoạt động | Kiểm tra sai path/Host khiến tất cả backend bị loại |
+| Health check interval | Time between probes | Shorter detects faults faster at higher probe load |
+| Timeout | Wait window for probe reply | Too short causes false negatives during network/GC spikes |
+| Unhealthy threshold | Consecutive failures to mark unhealthy | Lower reacts faster, risks flapping |
+| Healthy threshold | Consecutive passes to resume traffic | Higher reduces flapping, delays recovery |
+| HTTP status/path | Signal defining healthy behavior | Wrong path/Host knocks out every backend |
 
-Ví dụ interval 5 giây, unhealthy threshold 3 và timeout 2 giây **không có nghĩa chính xác 15 giây là chuyển tuyến hoàn tất**. Còn có thời điểm bắt đầu probe, xử lý trạng thái, các kết nối đang tồn tại, timeout ở client và các thành phần khác. Đo thời gian phục hồi thực tế bằng thử nghiệm, không dùng phép nhân interval × threshold làm SLA.
+For instance, a 5-second interval, unhealthy threshold 3, and 2-second timeout **does not mean switchover completes in exactly 15 seconds**. Probe start timing, state evaluation, open connections, client timeouts, and other layers all contribute. Measure actual recovery via testing instead of treating `interval × threshold` as an SLA.
 
-### 7.3. Trường hợp đặc biệt: toàn bộ server group unhealthy
+### 7.3. Special Case: Entire Server Group Unhealthy
 
-Tài liệu Alibaba Cloud ALB về health checks mô tả hành vi **fail-open**: nếu tất cả backend của một server group cùng bị đánh dấu unhealthy, ALB vẫn có thể thử phân phối lưu lượng tới các backend theo thuật toán thay vì từ chối ngay mọi request. Điều này giảm khả năng cắt toàn bộ traffic do health check quá nghiêm ngặt, nhưng **không bảo đảm các request thành công**.
+Alibaba Cloud ALB health check docs describe **fail-open** behavior: if every backend in a server group becomes unhealthy simultaneously, ALB may continue distributing traffic across all backends per algorithm instead of rejecting all requests outright. This prevents total outages from overly strict health checks, yet **does not guarantee requests succeed**.
 
-Ví dụ DB chung lỗi khiến cả bốn backend AZ A và bốn backend AZ B trả health check `503`. Khi đó tất cả backend có thể bị đánh dấu unhealthy; ALB không có nơi khỏe để chuyển đến. Cần cảnh báo ở cả lớp ALB lẫn ứng dụng, sửa dependency/health policy, không coi hành vi fail-open là khả năng dự phòng AZ.
+Suppose a shared DB outage makes all four AZ A backends and all four AZ B backends return `503` on readiness. All backends turn unhealthy, leaving ALB no healthy pool to shift to. Set alerts at both ALB and application layers, fix dependencies/health policies, and never mistake fail-open for AZ redundancy.
 
-**Cách kiểm thử:** chủ động làm lỗi đúng một backend trong lab và xác nhận request mới được chuyển sang backend khỏe. Sau đó mô phỏng toàn server group không khỏe trong lab để quan sát mã lỗi/thời gian phản hồi và cảnh báo; không làm trên Production.
+**How to test:** intentionally fail one backend in a lab and confirm new requests shift to healthy backends. Then simulate an entire server group turning unhealthy in the lab to inspect error codes, latency, and alerts; never do this in Production.
 
-### 7.4. Cho phép lưu lượng health check qua security controls
+### 7.4. Permitting Health Check Traffic Through Security Controls
 
-ALB có địa chỉ nguồn riêng phục vụ giao tiếp backend và probes; dải nguồn có thể khác giữa **ALB upgraded** và **ALB cũ**. Theo tài liệu ALB hiện hành, upgraded ALB dùng local IP thuộc vSwitch của ALB, trong khi non-upgraded ALB có thể dùng dải `100.64.0.0/10` cho health check. Đừng hardcode một dải trong security group chỉ vì đọc ví dụ; kiểm tra loại instance và địa chỉ nguồn hiển thị ở console.
+ALB uses dedicated source addresses for backend traffic and probes; ranges can differ between **upgraded ALBs** and **older ALBs**. Per current ALB docs, upgraded ALBs use local IPs from ALB's vSwitches, whereas non-upgraded ALBs may use `100.64.0.0/10` for health checks. Never hardcode a CIDR into security groups from memory; verify your instance status and source addresses in the console.
 
-Khi Security Group, Network ACL, iptables hoặc phần mềm an ninh chặn health check, ALB sẽ coi backend unhealthy dù ứng dụng vẫn có thể phục vụ. Cấu hình allowlist dựa trên nguồn thực sự của ALB, cổng backend, phạm vi VPC và cơ chế của loại LB đang sử dụng.
+If Security Groups, Network ACLs, iptables, or host security agents block health checks, ALB marks backends unhealthy even though apps serve fine. Build allowlists matching actual ALB sources, backend ports, VPC scopes, and LB types.
 
-## 8. Bảo mật đường vào và địa chỉ nguồn của client
+## 8. Securing Ingress and Client Source Addresses
 
-Đường vào Internet là ranh giới tin cậy cao:
+Internet-facing ingress is a high-trust boundary:
 
 ```text
 Internet client
       |
   DNS / HTTPS
       |
-  Anti-DDoS / WAF (nếu tích hợp)
+  Anti-DDoS / WAF (if integrated)
       |
   ALB listener 443 + TLS
       |
@@ -275,48 +275,48 @@ Internet client
       |
   ECS / ACK private subnet
       |
-  RDS / OSS / dịch vụ phụ thuộc (IAM + network policy)
+  RDS / OSS / downstream services (IAM + network policy)
 ```
 
-| Lớp | Kiểm soát gợi ý | Điểm kiểm chứng |
+| Layer | Suggested control | Verification point |
 | --- | --- | --- |
-| DNS | Quản trị zone, quyền thay record, TTL hợp lý | CNAME trỏ đúng DNS name của ALB |
-| Internet exposure | Chỉ endpoint công khai cần thiết | Backend ECS không có public endpoint không cần thiết |
-| TLS | Certificate hợp lệ, chính sách TLS, gia hạn | SNI/SAN và HTTPS hoạt động với domain thật |
-| WAF/Anti-DDoS | Bật theo kiến trúc và khả năng tích hợp thực tế | Chính sách không chặn nhầm traffic hợp lệ; log hữu ích |
-| ALB listener/routing | Chỉ port/rule cần thiết, hạn chế default catch-all | Host/path sai không bị đưa vào backend nhạy cảm |
-| Network | SG/NACL cho ingress từ LB đến app, app đến DB | Internet không truy cập thẳng ECS/DB |
-| Identity và data | RAM Role, quyền OSS/RDS, mã hóa và secret | Backend chỉ có quyền dịch vụ cần thiết |
-| Audit | Access log, config change, metrics, cảnh báo | Truy vết request và thay đổi cấu hình |
+| DNS | Zone governance, record edit rights, sensible TTL | CNAME points to exact ALB DNS name |
+| Internet exposure | Expose only needed public endpoints | Backend ECS instances lack unneeded public endpoints |
+| TLS | Valid certificates, TLS policies, renewal | SNI/SAN and HTTPS pass with real domains |
+| WAF/Anti-DDoS | Enable per architecture and supported integrations | Policies do not block legitimate traffic; logs are actionable |
+| ALB listener/routing | Restrict ports/rules, tighten default catch-all | Unknown Host/path never lands on sensitive backends |
+| Network | SG/NACL allowing LB→app and app→DB only | Internet cannot connect straight to ECS/DB |
+| Identity and data | RAM Roles, OSS/RDS permissions, encryption, secrets | Backends hold least-privilege service permissions |
+| Audit | Access logs, config changes, metrics, alerts | Full traceability of requests and config edits |
 
-**Địa chỉ IP client:** khi traffic đi qua ALB/proxy, backend có thể quan sát địa chỉ của proxy và header chuyển tiếp như `X-Forwarded-For` theo thiết lập. Chỉ tin tưởng các header do **proxy thực sự được tin cậy** cung cấp; nếu backend mở trực tiếp cho Internet và tự tin vào header client gửi thì có thể bị giả mạo nguồn. Đặt ranh giới proxy/forwarded-header trong ứng dụng rõ ràng và xác minh bằng request thật.
+**Client IP addresses:** when traffic flows through ALB/proxies, backends may see the proxy's IP alongside forwarded headers like `X-Forwarded-For` per config. Trust forwarded headers only from **verified trusted proxies**; leaving backends open to the Internet while trusting client headers allows IP spoofing. Define proxy/forwarded-header boundaries clearly in the app and test with live requests.
 
-Nếu ALB tích hợp WAF, CDN hoặc nhiều proxy, cần phân biệt IP người dùng ở tầng edge, IP backend quan sát và chuỗi header, đặc biệt khi cấu hình rate limit, audit hoặc allowlist.
+When combining ALB with WAF, CDN, or stacked proxies, distinguish the edge user IP, backend-observed IP, and header chains—especially for rate limits, auditing, and allowlists.
 
-## 9. Tầng dữ liệu và dependency khi một AZ bị lỗi
+## 9. Data Tier and Dependencies During an AZ Outage
 
-Đường vào chỉ thực sự hữu ích nếu backend còn khả năng xử lý nghiệp vụ. Ví dụ:
+Ingress survives only if backends can still complete business operations. Consider:
 
-- **RDS:** chọn cấu hình HA theo edition/engine/AZ hỗ trợ; đo thời gian failover và tình trạng reconnect của connection pool.
-- **Redis/cache:** dùng mode có dự phòng phù hợp; ứng dụng có chiến lược retry/backoff và không xem cache là nguồn dữ liệu duy nhất.
-- **Message queue/event:** xác định độ bền dữ liệu, retry và idempotency khi consumer đổi AZ.
-- **OSS:** dùng endpoint và policy phù hợp; không tự suy ra placement hay replication của OSS từ AZ của ECS.
-- **Session:** tránh lưu duy nhất trên memory của một replica; thiết kế cookie/session/token phù hợp khi backend bị thay thế.
-- **DNS nội bộ:** xác định tên service/endpoint trong VPC; không hardcode IP của một ECS hoặc một DB primary.
+- **RDS:** select HA editions/engines/AZs; measure failover duration and connection pool reconnect behavior.
+- **Redis/cache:** use redundant modes; implement app retry/backoff and never treat caches as the sole source of truth.
+- **Message queues/events:** verify durability, retries, and idempotency when consumers shift AZs.
+- **OSS:** use proper endpoints and policies; do not infer OSS placement or replication from ECS AZs.
+- **Sessions:** avoid pinning sole state to one replica's memory; design cookies/sessions/tokens to survive backend replacement.
+- **Internal DNS:** use VPC service names/endpoints; never hardcode one ECS or one primary DB IP.
 
-Nếu failover database ngắt kết nối đang có, app phải xử lý retry và khởi tạo connection mới trong phạm vi an toàn; HTTP frontend đa AZ không tự làm giao dịch đang dở dang hoàn tất.
+If a database failover drops active connections, apps must retry safely and re-establish pools; a multi-AZ HTTP frontend cannot magically finish broken mid-flight DB transactions.
 
-### 9.1. Phân biệt đa AZ và đa Region
+### 9.1. Distinguishing Multi-AZ from Multi-Region
 
-ALB đa AZ hoạt động trong phạm vi **một Region** theo cấu hình instance. Nó giúp xử lý một số sự cố cấp AZ, nhưng không tự bảo vệ trước sự cố cả Region. Nếu yêu cầu DR cấp Region, cần thêm kiến trúc đa Region gồm endpoint/load balancer riêng ở từng Region, đồng bộ dữ liệu, điều phối DNS/GTM và runbook failover/rollback.
+Multi-AZ ALB operates within **one Region** per instance setup. It mitigates AZ-level failures, not Region-wide disasters. If Regional DR is required, design multi-Region architectures with per-Region LBs/endpoints, data replication, DNS/GTM steering, and failover/rollback runbooks.
 
-Không trỏ tất cả lưu lượng đến một Region rồi gọi đó là đa Region chỉ vì cấu hình DNS record ở nhà cung cấp toàn cầu.
+Never point all traffic at one Region and call it multi-Region simply because DNS is hosted on a global provider.
 
-## 10. Sử dụng ALB Ingress trong ACK
+## 10. Using ALB Ingress in ACK
 
-Đối với ứng dụng chạy trong **Container Service for Kubernetes (ACK)**, có thể dùng **ALB Ingress** để quản lý việc đưa Kubernetes Service ra ngoài qua ALB. Cần cấu hình ingress controller/AlbConfig theo phiên bản hỗ trợ, chọn hai vSwitch ở hai AZ cho ALB, listener và rule. Server group/backend registration được controller điều phối theo mô hình triển khai.
+For workloads on **Container Service for Kubernetes (ACK)**, **ALB Ingress** can manage exposing Kubernetes Services externally via ALB. Configure the ingress controller/`AlbConfig` per your supported version, picking two vSwitches in two AZs for ALB, listeners, and rules. Server groups and backend registrations are reconciled by the controller per deployment mode.
 
-Sơ đồ logic:
+Logical flow:
 
 ```text
 orders.example.com
@@ -327,10 +327,10 @@ orders.example.com
        |
     Kubernetes Service: orders-api
        |
-    Pods trên node AZ A và AZ B
+    Pods on nodes in AZ A and AZ B
 ```
 
-Ví dụ Ingress ở mức cú pháp Kubernetes chung, **chưa bao gồm** cấu hình controller, certificate, class và ALB instance cụ thể:
+Generic Kubernetes Ingress snippet, **omitting** specific controller, certificate, class, and ALB instance settings:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -353,173 +353,173 @@ spec:
                   number: 8080
 ```
 
-Ví dụ chỉ làm rõ ánh xạ **hostname → path → Kubernetes Service**, không phải tệp hoàn chỉnh để phát hành HTTPS. Cách khai báo `AlbConfig`, class, listener HTTPS, chứng chỉ, service type và annotations phụ thuộc version ACK/ALB Ingress Controller. Dùng tài liệu tương ứng với version đang chạy.
+This snippet illustrates **hostname → path → Kubernetes Service** mapping only, not a complete production HTTPS release manifest. `AlbConfig`, classes, HTTPS listeners, certificates, service types, and annotations depend on ACK/ALB Ingress Controller versions. Follow docs for your exact running version.
 
-**Điểm kiểm tra:** kiểm tra cả **placement của ALB** lẫn **placement của pod**. Một ALB đa AZ với các pod dồn trong một AZ vẫn có điểm lỗi ở ứng dụng. Cần xác minh topology spread, node capacity, endpoint readiness, IP/ENI trong các vSwitch và hành vi lúc node bị drain.
+**Checkpoint:** verify both **ALB placement** and **pod placement**. A multi-AZ ALB fronting pods packed into a single AZ still leaves an application single point of failure. Verify topology spread, node capacity, endpoint readiness, vSwitch IPs/ENIs, and node drain behavior.
 
-## 11. Triển khai có kiểm soát và rollback
+## 11. Controlled Rollouts and Rollbacks
 
-### 11.1. Thay phiên bản backend mà giữ nguyên điểm vào
+### 11.1. Updating Backends While Preserving the Entry Point
 
-Khi đã có ALB production đa AZ, lựa chọn ít phụ thuộc DNS hơn là giữ `orders.example.com` trỏ cùng ALB và thay đổi server group/routing/backend có kiểm soát.
+Once a multi-AZ production ALB is live, a less DNS-dependent pattern keeps `orders.example.com` pointed to the same ALB while modifying server groups/routing/backends safely.
 
-Các chiến lược có thể gồm:
+Strategies include:
 
-1. **Rolling deployment:** thay dần ECS/pod, bảo đảm số replica khỏe tối thiểu tại cả hai AZ.
-2. **Blue/green:** chuẩn bị server group mới đã qua health check; chuyển rule sang nhóm mới, giữ nhóm cũ để rollback.
-3. **Canary:** chia traffic theo tỷ lệ bằng chức năng weighted forwarding của ALB edition/listener khi hỗ trợ; đo traffic HTTP thực tế thay vì dựa vào DNS weighting để ước lượng request.
+1. **Rolling deployment:** gradually replace ECS/pods while maintaining minimum healthy replicas across both AZs.
+2. **Blue/green:** build a new server group passing health checks; switch rules to the new group while keeping the old group for rollback.
+3. **Canary:** split traffic proportionally via weighted forwarding supported by your ALB edition/listener; measure actual HTTP traffic rather than relying on DNS weights.
 
-Tất cả các chiến lược phải tính đến session persistence, connection draining, timeout và thay đổi schema dữ liệu. Nếu ứng dụng cũ không tương thích với schema mới, đổi rule của ALB về server group cũ chưa đủ để rollback nghiệp vụ.
+All strategies must account for session persistence, connection draining, timeouts, and data schema changes. If the old app cannot read the new schema, flipping ALB rules back to the old server group will not achieve a clean business rollback.
 
-### 11.2. Thay ALB mới
+### 11.2. Replacing the ALB Itself
 
-Nếu cần tạo ALB mới để thay ALB cũ, chuẩn bị listener/TLS/server group/health check, kiểm thử bằng hostname thực mà không đổi DNS trước. Sau đó giảm TTL DNS **trước ít nhất một TTL cũ** nếu thay đổi CNAME, lập mốc T0, giữ cả ALB cũ và mới phục vụ đến khi cache phân tán giảm, và có bản ghi rollback.
+If provisioning a new ALB to replace an old one, prepare listeners/TLS/server groups/health checks and test via the real hostname without touching public DNS first. Then lower DNS TTL **at least one old TTL in advance** before changing CNAME, mark T0, keep both old and new ALBs running until caches drain, and document rollback records.
 
-DNS cache không cho phép đổi đồng thời tất cả client trong một giây. Khả năng HA đa AZ của ALB mới không làm TTL DNS cũ biến mất. Đừng giải phóng ALB cũ ngay sau thao tác đổi record.
+DNS caching prevents switching every client in one second. Multi-AZ HA on the new ALB does not clear old DNS TTLs. Never tear down the old ALB immediately after updating DNS.
 
-### 11.3. Điều kiện go/no-go
+### 11.3. Go/No-Go Conditions
 
-Trước mỗi đợt triển khai, xác nhận:
+Before any rollout, confirm:
 
-- Hai AZ có backend khỏe, capacity và IP dự phòng.
-- ALB listener, TLS/Host/path routing và health check hoạt động từ endpoint thực.
-- Hệ thống lưu trữ/dữ liệu và thông tin xác thực có thể phục vụ cả phiên bản cũ và mới trong thời gian chuyển tiếp.
-- Dashboard và cảnh báo đang hoạt động, xác định người trực vận hành và ngưỡng rollback.
-- Có phương án phục hồi định tuyến, DNS hoặc deployment với thời gian dự kiến do doanh nghiệp tự đặt từ kết quả diễn tập.
+- Both AZs hold healthy backends, capacity, and spare IPs.
+- ALB listeners, TLS/Host/path routing, and health checks pass against live endpoints.
+- Storage/data tiers and auth tokens serve both old and new versions cleanly during overlap.
+- Dashboards and alerts are active, with on-call owners and rollback thresholds defined.
+- Recovery paths for routing, DNS, or deployments exist with realistic timings derived from drills.
 
-## 12. Quan sát, đo độ sẵn sàng và khả năng chịu lỗi
+## 12. Observability, Measuring Availability, and Fault Tolerance
 
-Để biết ingress thực sự khỏe, phải đo theo **trải nghiệm người dùng** thay vì chỉ nhìn trạng thái `Healthy` của ALB:
+To know whether ingress is truly healthy, measure **user experience** rather than glancing only at ALB's `Healthy` status:
 
-| Chỉ số | Dấu hiệu | Ứng dụng |
+| Metric | Signal | Application |
 | --- | --- | --- |
-| Request rate/QPS | Lưu lượng qua LB và từng AZ/backend | Phát hiện chuyển tải và lệch vùng |
-| HTTP 4xx/5xx | Lỗi client, auth, backend hoặc load balancer | Phân biệt lỗi ứng dụng và lỗi network |
-| p95/p99 latency | Độ trễ đuôi request | Phát hiện backend thiếu tải hoặc DB failover chậm |
-| Healthy backend count | Số backend đủ điều kiện tại mỗi AZ | Phát hiện mất năng lực dự phòng |
-| New/active connections | Tải kết nối và ảnh hưởng keep-alive | Phát hiện ngưỡng/connection drain |
-| TLS/handshake failures | Lỗi chứng chỉ, protocol hoặc tài nguyên | Nghiệm thu HTTPS và bản nâng cấp TLS |
-| ALB access logs | Host/path/status/source IP/latency theo trường được hỗ trợ | Điều tra sự cố và xác minh routing |
-| Synthetic transaction | Đăng nhập/đặt hàng mô phỏng từ nhiều mạng | Kiểm tra đầu-cuối gồm DNS, TLS, ALB, app và data |
-| DNS resolution | Record CNAME, TTL, resolver response | Phát hiện trỏ sai đích hoặc cutover chưa hội tụ |
-| Cost metrics | LB CU/LCU, EIP/bandwidth, traffic, backend | Đối chiếu chi phí khi tăng vùng/tải |
+| Request rate/QPS | Traffic through LB and per AZ/backend | Detect traffic shifts and zonal skew |
+| HTTP 4xx/5xx | Client, auth, backend, or LB errors | Separate app bugs from network faults |
+| p95/p99 latency | Tail request latency | Catch under-provisioned backends or slow DB failovers |
+| Healthy backend count | Eligible backends per AZ | Catch loss of zonal redundancy |
+| New/active connections | Connection load and keep-alive behavior | Tune limits and connection draining |
+| TLS/handshake failures | Cert, protocol, or resource failures | Validate HTTPS and TLS upgrades |
+| ALB access logs | Host/path/status/source IP/latency per supported fields | Incident forensics and routing verification |
+| Synthetic transactions | Simulated login/checkout across networks | End-to-end check spanning DNS, TLS, ALB, app, and data |
+| DNS resolution | CNAME record, TTL, resolver answers | Catch mispointing or stalled cutovers |
+| Cost metrics | LB CU/LCU, EIP/bandwidth, traffic, backends | Track cost impact across zones/loads |
 
-Các metric và công thức tính phí cụ thể phụ thuộc dịch vụ, edition và thời điểm. Tích hợp **CloudMonitor**, access logs (ví dụ Log Service/SLS theo tính năng hỗ trợ) và monitoring ứng dụng. Thiết lập cảnh báo theo tác động kinh doanh: tỷ lệ checkout thất bại, backend khỏe dưới ngưỡng, một AZ không có replica, latency tăng vượt mục tiêu.
+Specific metrics and billing formulas vary by service, edition, and time. Integrate **CloudMonitor**, access logs (e.g., Log Service/SLS where supported), and application monitoring. Trigger alerts on business impact: checkout failure rates, healthy backends below floor, zero replicas in an AZ, and tail latency breaches.
 
-### 12.1. Các mục tiêu SLO minh họa
+### 12.1. Illustrative SLO Targets
 
-Giả sử doanh nghiệp đặt SLO `99,9%` cho đường API trong tháng, cùng ngưỡng latency p95 và tỷ lệ lỗi. Mục tiêu này là một cam kết vận hành **do đội tự xác định**, không phải SLA mặc định của Alibaba Cloud. Khi tính availability, phải xác định phạm vi đo: thành công từ client ngoài Internet đến API thật, hay chỉ là listener trả TCP/HTTP.
+Suppose the business sets a `99.9%` monthly API SLO alongside p95 latency and error-rate bounds. That target is an **internal operational commitment** set by the team, not a default Alibaba Cloud SLA. When computing availability, specify the measurement scope: end-to-end external client calls to the real API vs. listener TCP/HTTP responses alone.
 
-Nếu ALB còn khỏe nhưng ứng dụng không kết nối RDS được, SLO end-to-end vẫn có thể thất bại. Vì vậy dashboard LB là cần thiết nhưng không đủ.
+If ALB stays healthy while the app cannot query RDS, end-to-end SLOs still fail. Thus LB dashboards are necessary, yet insufficient on their own.
 
-## 13. Bài thực hành: xây dựng đường HTTPS đa AZ cho Orders
+## 13. Practice Lab: Building a Dual-AZ HTTPS Path for Orders
 
-**Bối cảnh:** Doanh nghiệp muốn đưa ứng dụng Orders trên ECS/ACK lên Alibaba Cloud. Trong Region được chọn có hai AZ hỗ trợ ALB và loại instance phù hợp. Ứng dụng nhận HTTPS tại `orders.example.com`, backend HTTP nội bộ cổng `8080`, lưu dữ liệu ở RDS và cần phục vụ tiếp khi một AZ lỗi.
+**Context:** A company wants to deploy the Orders app on ECS/ACK on Alibaba Cloud. The target Region has two AZs supporting ALB and needed instance types. The app accepts HTTPS on `orders.example.com`, talks internal HTTP `:8080` to backends, stores data in RDS, and must survive an AZ failure.
 
-### 13.1. Nhiệm vụ
+### 13.1. Tasks
 
-1. **Thiết kế mạng:** chọn VPC `10.42.0.0/16`, tạo hai vSwitch ingress `10.42.20.0/24` (AZ A), `10.42.21.0/24` (AZ B), hai vSwitch app `10.42.0.0/24` và `10.42.1.0/24`. Tính IP có thể dùng và nêu lý do không chồng CIDR.
-2. **Chọn LB:** giải thích vì sao dùng ALB thay NLB cho HTTPS/Host/path routing; nêu trường hợp nào nên chọn NLB.
-3. **Tạo ALB đa AZ:** chọn đúng Region/VPC/hai Zone ID/vSwitch, cấu hình Internet-facing theo yêu cầu và kiểm tra IP dự phòng ở cả hai vSwitch.
-4. **Tạo server group:** đăng ký backend ở cả AZ, port 8080, readiness endpoint `/ready`, ngưỡng health check phù hợp. Bảo đảm traffic không bị dồn toàn bộ vào một AZ.
-5. **HTTPS và DNS:** cấu hình listener 443, certificate hợp lệ cho domain lab, rule host/path, CNAME tới DNS name của ALB. Kiểm tra end-to-end với đúng SNI/Host.
-6. **Bảo mật:** chặn Internet trực tiếp tới ECS/RDS; chỉ cho ALB/health probe truy cập cổng backend hợp lệ, giới hạn app→DB, cấu hình WAF hoặc phương án bảo vệ khi phù hợp.
-7. **Capacity:** giả định peak 1.200 rps và năng lực replica đã đo 300 rps; tính số replica tối thiểu tại AZ sống sót và thử nghiệm với tải phù hợp.
-8. **Failover:** vô hiệu hóa một backend, sau đó một nhóm backend AZ A trong môi trường lab; quan sát số request thành công, latency, health check và connection reset.
-9. **Rollback:** thực hiện canary/blue-green giữa hai server group nếu edition hỗ trợ và ghi lại các bước phục hồi về nhóm cũ.
-10. **Vận hành:** lập dashboard, cảnh báo, chi phí ALB/EIP/ECS/RDS và sơ đồ người chịu trách nhiệm.
+1. **Network design:** pick VPC `10.42.0.0/16`, create two ingress vSwitches `10.42.20.0/24` (AZ A), `10.42.21.0/24` (AZ B), and two app vSwitches `10.42.0.0/24` and `10.42.1.0/24`. Calculate usable IPs and explain non-overlapping CIDRs.
+2. **Choose LB:** explain picking ALB over NLB for HTTPS/Host/path routing; state when NLB would be chosen instead.
+3. **Create multi-AZ ALB:** pick exact Region/VPC/two Zone IDs/vSwitches, configure Internet-facing per requirements, and verify spare IPs in both vSwitches.
+4. **Create server group:** register backends across both AZs, port 8080, readiness `/ready`, tuned health check thresholds. Ensure traffic does not funnel solely into one AZ.
+5. **HTTPS and DNS:** configure listener 443, valid lab domain certificate, host/path rules, and CNAME to ALB DNS name. Test end-to-end with right SNI/Host.
+6. **Security:** block direct Internet access to ECS/RDS; permit only ALB/health probes on backend ports, restrict app→DB, and add WAF/defenses where appropriate.
+7. **Capacity:** assume 1,200 rps peak and 300 rps measured per replica; compute minimum surviving-AZ replicas and validate under appropriate load.
+8. **Failover:** disable one backend, then an entire AZ A backend group in the lab; record request success rate, latency, health checks, and connection resets.
+9. **Rollback:** perform canary/blue-green traffic shifts across two server groups if supported by edition and document rollback to the old group.
+10. **Operations:** build dashboards, alerts, ALB/EIP/ECS/RDS cost tables, and ownership maps.
 
-**Lưu ý:** Nếu chỉ làm bài thiết kế, có thể mô phỏng placement và tính toán capacity; không bắt buộc tạo tài nguyên có phí. Khi dùng lab thật, phải có quyền thử nghiệm và dọn tài nguyên theo quy trình sau khi hoàn tất.
+**Note:** If completing this as a design exercise, simulate placement and capacity math without creating paid resources. If using a live lab, obtain permissions and clean up resources properly afterward.
 
-### 13.2. Bảng kiểm thử nghiệm thu
+### 13.2. Acceptance Test Matrix
 
-| Mã | Kịch bản | Kết quả mong đợi và bằng chứng |
+| ID | Scenario | Expected result and evidence |
 | --- | --- | --- |
-| T01 | Tra cứu `orders.example.com` | CNAME đến DNS name ALB; HTTPS đúng chứng chỉ |
-| T02 | Kiểm tra placement | ALB có hai AZ/vSwitch khác nhau, backend có replica khỏe ở hai AZ |
-| T03 | Truy cập API bình thường | HTTP 200 và nội dung hợp lệ; latency trong ngưỡng |
-| T04 | Vô hiệu hóa một ECS/pod AZ A | ALB dừng gửi request mới đến backend unhealthy sau khi health check phát hiện |
-| T05 | Ngừng nhóm backend AZ A (trong lab) | AZ B tiếp tục xử lý; đủ công suất trong ngưỡng đã đặt |
-| T06 | Cố gọi port backend trực tiếp từ Internet | Kết nối bị chặn theo security controls |
-| T07 | Truy vấn DB từ backend hợp lệ | Thành công, không mở truy cập từ nguồn ngoài phạm vi |
-| T08 | Xoá/cô lập kết nối backend trong khi có request | Quan sát draining/timeout/connection errors, báo cáo tác động |
-| T09 | Thử toàn bộ server group unhealthy trong lab | Ghi nhận fail-open/bản ghi lỗi thực tế, cảnh báo và cách phục hồi |
-| T10 | Chuyển traffic giữa blue/green server groups | Tỷ lệ HTTP thực tế phù hợp kỳ vọng; rollback hoạt động |
+| T01 | Resolve `orders.example.com` | CNAME to ALB DNS name; HTTPS valid certificate |
+| T02 | Verify placement | ALB spans two distinct AZs/vSwitches; healthy replicas in both AZs |
+| T03 | Normal API calls | HTTP 200 and valid payload; latency within threshold |
+| T04 | Disable one AZ A ECS/pod | ALB stops routing new requests to unhealthy backend after probe detection |
+| T05 | Stop AZ A backend group (in lab) | AZ B absorbs traffic cleanly within defined capacity bounds |
+| T06 | Call backend port directly from Internet | Connection blocked by security controls |
+| T07 | Query DB from valid backend | Succeeds, while external sources remain blocked |
+| T08 | Remove/isolate active backend mid-request | Record draining/timeouts/connection errors and impact |
+| T09 | Force entire group unhealthy in lab | Record live fail-open behavior, alerts, and recovery steps |
+| T10 | Shift traffic across blue/green groups | Live HTTP split matches expectation; rollback works |
 
-**Yêu cầu bằng chứng:** sơ đồ topology, bảng CIDR/AZ, ảnh/chỉ số ALB backend health, cấu hình TLS/host routing, kết quả `curl` từ client, metric và log trước/sau lỗi, ghi nhận RTO thực tế và giới hạn quan sát.
+**Required evidence:** topology diagram, CIDR/AZ table, ALB backend health screenshots/metrics, TLS/host routing config, client `curl` results, before/after fault metrics and logs, actual measured RTO, and observation caveats.
 
-### 13.3. Ví dụ lệnh kiểm chứng từ client
+### 13.3. Client Verification Command Examples
 
 ```bash
-# Kiểm tra DNS CNAME và đích đã phân giải
+# Verify DNS CNAME and resolved targets
 dig orders.example.com CNAME +noall +answer
 dig orders.example.com A +noall +answer
 
-# Kiểm tra TLS, redirect, header và response
+# Verify TLS, redirects, headers, and response
 curl -v https://orders.example.com/health
 
-# Thử lại nhiều lần để quan sát status; vẫn cần metric/log LB
+# Loop requests to inspect status; still verify via LB metrics/logs
 for n in 1 2 3 4 5; do
   curl -sS -o /dev/null -w "%{http_code} %{time_total}\n" \
     https://orders.example.com/api/orders/health
 done
 ```
 
-Tên miền trong ví dụ chỉ là placeholder. Lệnh `curl` không thể tự chứng minh request đã đi tới AZ nào nếu ứng dụng không phát ra thông tin phục vụ kiểm thử hoặc không đối chiếu access log; đừng đưa thông tin nội bộ nhạy cảm vào response production chỉ để phục vụ lab.
+Domain names are placeholders. `curl` alone cannot prove which AZ handled a request unless the app emits test identifiers or you check access logs; never expose sensitive internal topology in production responses just for lab testing.
 
-## 14. Xử lý những sự cố điển hình
+## 14. Handling Typical Incidents
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Cách xử lý |
+| Symptom | Hypotheses to check | Remediation |
 | --- | --- | --- |
-| Không tạo được ALB đa AZ | Chọn sai Zone ID, thiếu vSwitch hoặc không đủ IP | Xem thông tin AZ hỗ trợ, CIDR/IP khả dụng, quota |
-| CNAME trỏ ALB nhưng HTTPS lỗi | Chứng chỉ không khớp domain, listener/SNI sai | Kiểm tra TLS/SAN, rule Host và certificate lifecycle |
-| Tất cả backend bị unhealthy | Probe source bị chặn, sai path/Host/port, readiness phụ thuộc DB lỗi | Kiểm tra health check và các lớp SG/NACL/firewall/ứng dụng |
-| API trả 502/503 nhiều dù LB còn chạy | Backend timeout, exception, cạn connection pool, server group không có backend khỏe | Quan sát access log, metric backend và dependency |
-| Mất AZ A thì toàn bộ ứng dụng lỗi | Replica chỉ ở A; DB hoặc dependency single AZ; AZ B không đủ tải | Kiểm tra placement, dữ liệu và diễn tập failover end-to-end |
-| Backend ở AZ B không nhận traffic | Weight bằng 0, health check fail, sai server group/rule | Kiểm tra weights, trạng thái và target rule |
-| Client thấy lỗi trong đợt deploy | Backend bị loại đột ngột, connection draining/timeout không phù hợp | Tinh chỉnh lifecycle, graceful shutdown và readiness |
-| Truy vấn DNS còn trỏ ALB cũ | Recursive resolver cache CNAME cũ | Kiểm tra authoritative và TTL, duy trì ALB cũ khi cutover |
-| Lệch tỷ lệ traffic giữa các AZ | Session stickiness, weight, công suất hay thuật toán phân phối | Kiểm tra request log, metric và cấu hình server group |
-| Chỉ người dùng IPv6 bị lỗi | AAAA/dual-stack, cấu hình public IPv6, gateway hoặc TLS | Kiểm tra type record và khả năng dual-stack thực tế |
+| Cannot create multi-AZ ALB | Wrong Zone ID, missing vSwitch, or insufficient free IPs | Verify supported AZs, available CIDRs/IPs, quotas |
+| CNAME points to ALB yet HTTPS fails | Certificate hostname mismatch, wrong listener/SNI | Check TLS/SAN, Host rules, and certificate lifecycle |
+| All backends marked unhealthy | Probe source blocked, wrong path/Host/port, readiness tied to failed DB | Check health checks and SG/NACL/firewall/app layers |
+| API returns frequent 502/503 while LB runs | Backend timeouts, exceptions, exhausted connection pools, zero healthy backends | Inspect access logs, backend metrics, and dependencies |
+| Losing AZ A takes down whole app | Replicas only in A; single-AZ DB or dependency; AZ B under-sized | Audit placement, data tiers, and end-to-end failover drills |
+| Backends in AZ B receive no traffic | `weight=0`, failing health checks, wrong server group/rule | Check weights, health status, and target rules |
+| Clients see errors during deploys | Backends removed abruptly, misaligned draining/timeouts | Tune lifecycle hooks, graceful shutdown, and readiness |
+| DNS queries still return old ALB | Recursive resolvers caching old CNAME | Check authoritative and TTL; keep old ALB up during cutover |
+| Traffic skew across AZs | Session stickiness, weights, capacity, or scheduling algorithm | Inspect request logs, metrics, and server group settings |
+| Only IPv6 users fail | AAAA/dual-stack, public IPv6 config, gateway, or TLS | Check record types and live dual-stack behavior |
 
-**Quy trình chẩn đoán theo đường request:** xác định hostname client dùng → record DNS trả về → kết nối tới ALB public/private endpoint → listener/TLS/rule → server group → health/weight backend → SG/NACL → ứng dụng → DB/OSS/queue. Ghi rõ account, VPC, AZ, backend ID, thời điểm, request ID và phạm vi ảnh hưởng, sau đó thử lại đúng luồng.
+**Request-path diagnostic flow:** identify client hostname → returned DNS record → connection to ALB public/private endpoint → listener/TLS/rules → server group → backend health/weights → SG/NACL → application → DB/OSS/queues. Record account, VPC, AZ, backend ID, timestamp, request ID, and blast radius, then retest the exact failing path.
 
-## 15. Chi phí và giới hạn vận hành
+## 15. Costs and Operational Limits
 
-Triển khai đa AZ tăng tính sẵn sàng nhưng có thể thay đổi chi phí:
+Multi-AZ deployments boost availability while altering cost profiles:
 
-- **ALB/NLB:** instance usage và các đơn vị xử lý/lưu lượng theo mô hình giá, edition và Region.
-- **EIP/Internet bandwidth:** chi phí địa chỉ, băng thông hoặc traffic public tùy gói.
-- **ECS/ACK:** replica dự phòng, node và IP/ENI theo cách triển khai; cần đủ công suất khi mất AZ.
-- **RDS/cache/queue:** cấu hình HA hoặc bản sao theo nhu cầu ứng dụng.
-- **Cross-AZ traffic:** traffic giữa AZ có thể chịu chi phí hoặc độ trễ khác nhau theo từng dịch vụ và hướng truyền.
-- **Observability/WAF:** lưu log, giám sát, bảo mật và yêu cầu retention.
+- **ALB/NLB:** instance usage and capacity/traffic units per pricing model, edition, and Region.
+- **EIP/Internet bandwidth:** address fees, bandwidth, or public transfer fees by package.
+- **ECS/ACK:** redundant replicas, nodes, and IPs/ENIs; must maintain headroom for surviving an AZ loss.
+- **RDS/cache/queues:** HA topologies or read replicas per application requirements.
+- **Cross-AZ traffic:** cross-AZ flows may incur differing fees or latencies depending on service and traffic direction.
+- **Observability/WAF:** log storage, monitoring, security inspections, and retention.
 
-Không lấy ví dụ giá cố định áp dụng cho mọi môi trường. Khi lập budget, ghi Region, số AZ, edition, peak rps/connections, lượng dữ liệu, dung lượng backend, EIP mode, tỷ lệ cross-AZ và biểu phí đang áp dụng. Có thể tối ưu chi phí bằng right-sizing và Auto Scaling, nhưng cần giữ năng lực phục hồi tối thiểu thay vì tắt toàn bộ capacity dự phòng.
+Never apply a static sample price across every environment. When budgeting, document Region, AZ count, edition, peak rps/connections, data transfer, backend sizing, EIP mode, cross-AZ traffic ratios, and active tariffs. Optimize via right-sizing and Auto Scaling while preserving minimum failover capacity instead of turning off all standby headroom.
 
-## 16. Checklist thiết kế trước Production
+## 16. Pre-Production Design Checklist
 
-- [ ] Chọn Region có ít nhất hai AZ hỗ trợ tất cả dịch vụ cần dùng.
-- [ ] ALB hoặc NLB dùng vSwitch ở hai AZ khác nhau; đủ IP cho co giãn và health checks.
-- [ ] Backend ECS/ACK có replica khỏe ở hai AZ, có kiểm soát placement.
-- [ ] AZ còn lại có đủ capacity cho peak/critical traffic theo kết quả load test.
-- [ ] Có HTTPS listener, certificate, SNI/Host/path routing và CNAME đúng đích.
-- [ ] Health check đúng endpoint, threshold và source allowlist; có giám sát trạng thái toàn server group unhealthy.
-- [ ] Đường Internet→LB→app→data được bảo vệ bằng network policy, TLS/IAM và log.
-- [ ] Session, queue, database và cache có phương án HA/khôi phục nhất quán với RTO/RPO.
-- [ ] Có canary/rollback và kế hoạch giữ endpoint cũ khi đổi DNS.
-- [ ] Đã diễn tập mất backend, mất AZ và phục hồi dữ liệu trong lab, có bằng chứng kết quả.
-- [ ] Dashboard theo request thực tế, backend per AZ, độ trễ, 5xx và chi phí hoạt động.
+- [ ] Selected a Region with at least two AZs supporting all required services.
+- [ ] ALB or NLB uses vSwitches in two distinct AZs with spare IPs for scaling and health checks.
+- [ ] Backend ECS/ACK maintains healthy replicas across both AZs with enforced placement.
+- [ ] Surviving AZ holds enough capacity for peak/critical traffic verified by load tests.
+- [ ] HTTPS listener, valid certificate, SNI/Host/path routing, and CNAME to target configured.
+- [ ] Health checks use proper endpoint, thresholds, and source allowlists; alerts exist for all-unhealthy groups.
+- [ ] Internet→LB→app→data path secured by network policies, TLS/IAM, and logs.
+- [ ] Sessions, queues, databases, and caches have HA/recovery plans aligned with RTO/RPO.
+- [ ] Canary/rollback workflows and old-endpoint retention plans ready for DNS changes.
+- [ ] Lab drills run for backend loss, AZ loss, and data recovery with captured evidence.
+- [ ] Dashboards track live requests, per-AZ backends, latency, 5xx, and operational costs.
 
-## 17. Tài liệu Alibaba Cloud tham khảo
+## 17. Alibaba Cloud Reference Documentation
 
-- [Create and manage ALB instances](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-alb-instances) — chọn AZ/vSwitch, dự phòng IP và network type.
-- [What is Application Load Balancer (ALB)?](https://www.alibabacloud.com/help/en/slb/application-load-balancer/what-is-alb) — chức năng L7, kiến trúc và hiệu năng.
-- [Configure and manage ALB health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check) — ngưỡng, địa chỉ health probes và fail-open.
-- [Create and manage ALB server groups](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group) — backend, weights, persistence và health check.
-- [Listener forwarding rules](https://www.alibabacloud.com/help/en/slb/application-load-balancer/manage-forwarding-rules-for-a-listener) — host/path routing và điều phối server groups.
-- [Create and manage NLB instances](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/create-and-manage-an-nlb-instance) — L4 multi-zone và yêu cầu IP.
-- [ALB Ingress in ACK](https://www.alibabacloud.com/help/en/slb/application-load-balancer/use-an-alb-ingress-to-expose-services-in-an-ack-cluster) — AlbConfig, ingress và vSwitch đa AZ.
-- [Cloud Config: SLB multi-zone](https://www.alibabacloud.com/help/en/cloud-config/latest/slb-instance-multi-zone) — kiểm tra tính tuân thủ multi-zone của SLB được hỗ trợ.
+- [Create and manage ALB instances](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-alb-instances) — selecting AZs/vSwitches, reserving IPs, and network types.
+- [What is Application Load Balancer (ALB)?](https://www.alibabacloud.com/help/en/slb/application-load-balancer/what-is-alb) — L7 features, architecture, and performance.
+- [Configure and manage ALB health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check) — thresholds, probe IP sources, and fail-open.
+- [Create and manage ALB server groups](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group) — backends, weights, persistence, and health checks.
+- [Listener forwarding rules](https://www.alibabacloud.com/help/en/slb/application-load-balancer/manage-forwarding-rules-for-a-listener) — host/path routing and server group dispatch.
+- [Create and manage NLB instances](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/create-and-manage-an-nlb-instance) — multi-zone L4 and IP requirements.
+- [ALB Ingress in ACK](https://www.alibabacloud.com/help/en/slb/application-load-balancer/use-an-alb-ingress-to-expose-services-in-an-ack-cluster) — `AlbConfig`, ingress, and multi-AZ vSwitches.
+- [Cloud Config: SLB multi-zone](https://www.alibabacloud.com/help/en/cloud-config/latest/slb-instance-multi-zone) — checking multi-zone compliance of supported SLB instances.
 
-**Ghi chú triển khai:** Những địa chỉ, con số tải, port, hostname và sơ đồ trong bài là ví dụ. Khả năng multi-zone, cấu hình IP, loại server group, mức phí, dải nguồn probe, công thức tính hiệu năng và tính năng ingress có thể khác theo Region, edition và phiên bản Alibaba Cloud. Cần kiểm tra tài liệu của đúng sản phẩm đang sử dụng và xác minh bằng thử nghiệm trong môi trường được phép trước khi đưa hệ thống vào Production.
+**Deployment note:** Addresses, load figures, ports, hostnames, and diagrams in this lesson are illustrative examples. Multi-zone capabilities, IP sizing, server group types, fees, probe source ranges, performance formulas, and ingress features vary by Region, edition, and Alibaba Cloud version. Verify documentation for the exact product in use and validate via tests in an authorized environment before promoting to Production.

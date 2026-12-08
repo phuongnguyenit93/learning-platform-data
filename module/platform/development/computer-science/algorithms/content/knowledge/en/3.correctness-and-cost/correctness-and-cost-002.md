@@ -1,72 +1,72 @@
-# Quy nạp theo kích thước đầu vào và cấu trúc lời giải
+# Induction on Input Size and Solution Structure
 
-> **Chủ đề:** Computer Science Algorithms → Tính đúng và chi phí.  
-> **Mục tiêu:** Biết viết chứng minh tính đúng của thuật toán dựa trên kích thước đầu vào, cấu trúc dữ liệu và cấu trúc của nghiệm; nhận ra giả thiết quy nạp cần thiết, tính dừng và trách nhiệm của bước ghép.
+> **Topic:** Computer Science Algorithms → Correctness and Cost.  
+> **Goal:** Know how to write correctness proofs for algorithms based on input size, data structure, and solution structure; identify the necessary induction hypothesis, termination, and responsibility of the combine step.
 
-## 1. Quy nạp chứng minh điều gì?
+## 1. What Does Induction Prove?
 
-Chạy thử một thuật toán trên vài bộ dữ liệu chỉ cho thấy những bộ đó có kết quả mong đợi. **Chứng minh tính đúng** phải bảo đảm kết luận đúng cho *mọi đầu vào thỏa tiền điều kiện*. Quy nạp là công cụ tự nhiên khi lời giải của một bài toán được tạo bằng lời giải của những bài toán nhỏ hơn.
+Running an algorithm on a few test datasets only shows that those datasets yield expected results. A **correctness proof** must guarantee that the conclusion holds for *every input satisfying the preconditions*. Induction is the natural tool when the solution to a problem is built from solutions to smaller problems.
 
-Một thuật toán đệ quy thường có ba lớp cần giải thích:
+A recursive algorithm typically has three layers that need explanation:
 
-1. **Trường hợp cơ sở:** bài toán nhỏ nhất được xử lý trực tiếp và đúng.
-2. **Bước đệ quy:** mọi lời gọi con nhận bài toán nhỏ hơn và hợp lệ, nên được phép sử dụng kết luận của giả thiết quy nạp.
-3. **Bước xây dựng kết quả:** kết hợp kết quả các lời gọi con theo cách bảo đảm hậu điều kiện của bài toán lớn hơn.
+1. **Base case:** the smallest problem is handled directly and correctly.
+2. **Recursive step:** every subcall receives a smaller and valid problem, so it is permitted to use the conclusion of the induction hypothesis.
+3. **Result construction step:** combine the results of subcalls in a way that guarantees the postcondition of the larger problem.
 
-Câu “lời gọi đệ quy đúng nên cả thuật toán đúng” thiếu bước 3. Ví dụ, dù hai nửa của mảng đã được sắp xếp đúng, một hàm trộn làm mất phần tử vẫn sai.
+Saying "the recursive calls are correct so the whole algorithm is correct" misses step 3. For example, even if both halves of an array are already sorted properly, a merge function that drops an element is still wrong.
 
-Cần tách ba khái niệm:
+Three concepts must be kept separate:
 
-- **Đúng bộ phận (*partial correctness*):** nếu thuật toán kết thúc, đầu ra thỏa đặc tả.
-- **Dừng (*termination*):** mọi lần chạy hợp lệ đều kết thúc sau hữu hạn bước.
-- **Đúng toàn phần (*total correctness*):** vừa đúng bộ phận, vừa dừng.
+- **Partial correctness:** if the algorithm terminates, the output satisfies the specification.
+- **Termination:** every valid run finishes in a finite number of steps.
+- **Total correctness:** both partial correctness and termination.
 
-Một thuật toán luôn dừng vẫn có thể trả sai; một thuật toán chỉ trả đúng khi dừng vẫn có thể lặp vô hạn. Ngoài ra, **độ phức tạp thời gian/bộ nhớ** là vấn đề khác: thuật toán đúng và dừng có thể không đủ nhanh.
+An algorithm that always terminates can still return wrong answers; an algorithm that only returns right answers when it terminates can still loop infinitely. Furthermore, **time/space complexity** is a separate issue: a correct and terminating algorithm may not be fast enough.
 
-## 2. Cách phát biểu mệnh đề quy nạp
+## 2. How to State the Induction Predicate
 
-Giả sử `solve` xử lý đầu vào có kích thước nguyên không âm `n`. Ta thường chọn mệnh đề:
+Suppose `solve` processes inputs of nonnegative integer size `n`. We commonly choose the statement:
 
-> `P(n)`: Với **mọi** đầu vào hợp lệ có kích thước `n`, `solve` kết thúc và trả kết quả đúng theo đặc tả.
+> `P(n)`: For **every** valid input of size `n`, `solve` terminates and returns the correct result according to the specification.
 
-Từ **“mọi”** rất quan trọng. Đầu vào đệ quy thường là một đoạn con không bắt đầu ở `0`, một cây con không cùng hình dạng cây gốc, hoặc một trạng thái DP khác với trạng thái ban đầu. Giả thiết quy nạp chỉ được áp dụng nếu phát biểu đủ tổng quát.
+The word **"every"** is critical. A recursive input is often a subsegment not starting at `0`, a subtree not having the shape of the root tree, or a DP state different from the initial state. The induction hypothesis can only be applied if the statement is sufficiently general.
 
-### 2.1. Quy nạp thường
+### 2.1. Ordinary Induction
 
-- **Cơ sở:** chứng minh `P(0)` hoặc `P(1)` tùy miền đầu vào.
-- **Giả thiết:** giả sử `P(k)` đúng.
-- **Bước:** dùng `P(k)` và cấu trúc thuật toán để chứng minh `P(k+1)`.
+- **Base case:** prove `P(0)` or `P(1)` depending on the input domain.
+- **Hypothesis:** assume `P(k)` holds.
+- **Step:** use `P(k)` and the algorithm's structure to prove `P(k+1)`.
 
-Kiểu này phù hợp khi bài toán cỡ `k+1` chỉ phụ thuộc bài toán cỡ `k`. Nếu công thức dựa vào `n-1` và `n-2`, cần có đủ cơ sở và giả thiết phù hợp.
+This style fits when a size `k+1` problem depends only on a size `k` problem. If the formula relies on `n-1` and `n-2`, sufficient base cases and hypotheses are needed.
 
-### 2.2. Quy nạp mạnh
+### 2.2. Strong Induction
 
-- **Cơ sở:** chứng minh mọi trường hợp nhỏ nhất.
-- **Giả thiết:** giả sử `P(m)` đúng cho **tất cả** kích thước hợp lệ `m < n`.
-- **Bước:** từ lời giải đúng của những bài toán có kích thước nhỏ hơn `n`, chứng minh `P(n)`.
+- **Base case:** prove all smallest cases.
+- **Hypothesis:** assume `P(m)` holds for **all** valid sizes `m < n`.
+- **Step:** from the correct solutions of problems with sizes smaller than `n`, prove `P(n)`.
 
-Đây là cách trình bày thuận tiện cho chia để trị, quy hoạch động và đệ quy theo cây có các nhánh kích thước khác nhau. Quy nạp thường và mạnh tương đương về sức chứng minh đối với các mệnh đề trên số tự nhiên; khác biệt chủ yếu nằm ở sự tiện lợi khi diễn đạt giả thiết.
+This is a convenient presentation for divide-and-conquer, dynamic programming, and tree recursion where branches have different sizes. Ordinary and strong induction are equivalent in proof power for statements over natural numbers; the main difference lies in convenience when expressing the hypothesis.
 
-### 2.3. Chọn thước đo giảm
+### 2.3. Choosing a Decreasing Measure
 
-“Kích thước” không nhất thiết là biến tên `n`. Ví dụ:
+"Size" does not have to be a variable named `n`. For example:
 
-| Bài toán | Thước đo để quy nạp/chứng minh dừng |
+| Problem | Measure for induction / termination proof |
 |---|---|
-| Xử lý mảng `[lo, hi)` | Số phần tử `hi - lo` |
-| Tìm kiếm nhị phân | Độ dài miền chưa loại `hi - lo` |
-| Đệ quy trên cây | Số nút cây con hoặc cấu trúc cây con |
-| Chia dãy thành đoạn nhỏ | Độ dài mỗi đoạn con |
-| Bài toán trạng thái | Số quyết định còn lại, hoặc một thứ tự trạng thái có hướng |
-| Đệ quy nhiều tham số | Tổng không âm hoặc bộ tham số theo thứ tự từ điển có chặn dưới |
+| Processing array `[lo, hi)` | Number of elements `hi - lo` |
+| Binary search | Length of uneliminated domain `hi - lo` |
+| Recursion on a tree | Number of subtree nodes or subtree structure |
+| Splitting a sequence into smaller segments | Length of each subsegment |
+| State-space problem | Number of remaining decisions, or a directed state ordering |
+| Multi-parameter recursion | Nonnegative sum or parameter tuple under a bounded-below lexicographic order |
 
-Thước đo dùng để chứng minh dừng phải **giảm nghiêm ngặt trong mọi lời gọi đệ quy**, thuộc một tập không có chuỗi giảm vô hạn (ví dụ số nguyên không âm). Nếu thuật toán gọi lại chính trạng thái cũ, không thể viện dẫn quy nạp trên trạng thái đó.
+The measure used to prove termination must **strictly decrease in every recursive call**, belonging to a set with no infinite descending chains (such as nonnegative integers). If an algorithm calls the exact same state again, induction cannot be invoked on that state.
 
-## 3. Quy nạp theo độ dài: tổng của một đoạn mảng
+## 3. Induction on Length: Sum of an Array Segment
 
-Bài toán: cho mảng `a` và đoạn nửa mở `[lo, hi)`, trả tổng các phần tử từ chỉ số `lo` tới `hi-1`. Đoạn rỗng có tổng bằng `0`.
+Problem: given an array `a` and a half-open segment `[lo, hi)`, return the sum of elements from index `lo` to `hi-1`. An empty segment has sum `0`.
 
-Lưu thành **RangeSumProof.java**:
+Save as **RangeSumProof.java**:
 
 ```java
 public class RangeSumProof {
@@ -98,37 +98,37 @@ Sum: 10
 Empty: 0
 ```
 
-**Mệnh đề:** `P(n)` phát biểu rằng với mọi mảng và mọi đoạn hợp lệ có độ dài `n = hi-lo`, `sum(a, lo, hi)` trả chính xác tổng các phần tử trên đoạn đó.
+**Statement:** `P(n)` states that for every array and every valid segment of length `n = hi-lo`, `sum(a, lo, hi)` returns the exact sum of the elements on that segment.
 
-**Cơ sở (`n=0`):** `lo==hi`, trả `0`, đúng với tổng của đoạn rỗng.
+**Base case (`n=0`):** `lo==hi`, returns `0`, matching the sum of an empty segment.
 
-**Giả thiết quy nạp:** `P(n-1)` đúng với mọi đoạn dài `n-1`.
+**Induction hypothesis:** `P(n-1)` holds for every segment of length `n-1`.
 
-**Bước (`n>0`):** hàm trả `a[lo] + sum(a, lo+1, hi)`. Đoạn con `[lo+1, hi)` vẫn hợp lệ, có `n-1` phần tử. Theo giả thiết, lời gọi con trả tổng chính xác từ `a[lo+1]` tới `a[hi-1]`. Cộng `a[lo]` được tổng cần tìm. Vậy `P(n)` đúng.
+**Step (`n>0`):** the function returns `a[lo] + sum(a, lo+1, hi)`. The subsegment `[lo+1, hi)` is still valid and has `n-1` elements. By the hypothesis, the subcall returns the exact sum from `a[lo+1]` to `a[hi-1]`. Adding `a[lo]` gives the desired sum. Thus `P(n)` holds.
 
-**Dừng:** mỗi lần gọi, `hi-lo` giảm đúng `1`, cuối cùng bằng `0`.
+**Termination:** on each call, `hi-lo` decreases by exactly `1`, eventually reaching `0`.
 
-**Chi phí:** mỗi lời gọi làm `O(1)` thao tác ngoài lời gọi con; `T(n)=T(n-1)+O(1)`, nên thời gian `O(n)` và ngăn xếp lời gọi `O(n)`.
+**Cost:** each call performs `O(1)` work outside the subcall; `T(n)=T(n-1)+O(1)`, so time is `O(n)` and call stack space is `O(n)`.
 
-**Bài học:** nếu phát biểu mệnh đề chỉ cho các đoạn dạng `[0,n)`, giả thiết không đủ mạnh để áp dụng cho `[lo+1,hi)`. Khi chứng minh thuật toán, phải chọn hậu điều kiện đúng với các **đối tượng thật sự được đưa vào lời gọi con**.
+**Lesson:** if the statement were stated only for segments of the form `[0,n)`, the hypothesis would not be strong enough to apply to `[lo+1,hi)`. When proving an algorithm, you must choose a postcondition that matches the **actual arguments passed to subcalls**.
 
-## 4. Quy nạp cấu trúc trên dữ liệu đệ quy
+## 4. Structural Induction on Recursive Data
 
-**Quy nạp cấu trúc (*structural induction*)** phù hợp khi dữ liệu được xây từ các thành phần nhỏ cùng loại. Một cây nhị phân hữu hạn gồm:
+**Structural induction** is suitable when data is built from smaller components of the same kind. A finite binary tree consists of:
 
-- `Empty`: cây rỗng; hoặc
-- `Node(value, left, right)`: một gốc và hai cây con hữu hạn.
+- `Empty`: an empty tree; or
+- `Node(value, left, right)`: a root and two finite subtrees.
 
-Muốn chứng minh tính chất `Q(t)` đúng cho **mọi** cây `t`, ta làm như sau:
+To prove property `Q(t)` holds for **every** tree `t`, proceed as follows:
 
-1. Chứng minh `Q(Empty)`.
-2. Giả sử `Q(left)` và `Q(right)` đúng, chứng minh `Q(Node(value,left,right))`.
+1. Prove `Q(Empty)`.
+2. Assume `Q(left)` and `Q(right)` hold, and prove `Q(Node(value,left,right))`.
 
-Không cần hai cây con có kích thước bằng nhau. Đây là quy nạp theo **cách cây được cấu tạo**, có thể viết tương đương thành quy nạp mạnh trên số nút.
+The two subtrees do not need to have equal size. This is induction on **how the tree is constructed**, which can be equivalently written as strong induction on the number of nodes.
 
-### 4.1. Ví dụ: đếm số nút
+### 4.1. Example: Counting Nodes
 
-Lưu thành **TreeSizeProof.java** (dùng `record` có trong Java 17):
+Save as **TreeSizeProof.java** (using `record` available in Java 17):
 
 ```java
 public class TreeSizeProof {
@@ -163,7 +163,7 @@ Nodes: 4
 Empty nodes: 0
 ```
 
-Cây ví dụ:
+Example tree:
 
 ```text
       8
@@ -173,28 +173,28 @@ Cây ví dụ:
       9
 ```
 
-**Mệnh đề `Q(t)`:** `size(t)` trả đúng số nút thuộc cây hữu hạn `t`.
+**Statement `Q(t)`:** `size(t)` returns the exact number of nodes in finite tree `t`.
 
-- **Cơ sở:** cây rỗng có `0` nút; hàm trả `0`.
-- **Giả thiết:** hàm đếm đúng số nút của `left` và `right`.
-- **Bước cấu trúc:** cây `Node` có đúng `1` gốc, các nút của cây con trái và các nút của cây con phải. Ba phần này không giao nhau. Vì thế `1 + size(left) + size(right)` chính là số nút toàn cây.
+- **Base case:** the empty tree has `0` nodes; the function returns `0`.
+- **Hypothesis:** the function counts the nodes of `left` and `right` accurately.
+- **Structural step:** a `Node` tree has `1` root, the nodes of the left subtree, and the nodes of the right subtree. These three parts are disjoint. Therefore `1 + size(left) + size(right)` is the node count of the entire tree.
 
-**Dừng:** trên cây hữu hạn, mỗi lời gọi chỉ nhận một cây con thật sự; độ sâu giảm dần theo đường đi từ gốc đến lá. Với `N` nút, thời gian `O(N)`, bộ nhớ ngăn xếp `O(h)` với `h` là chiều cao cây (`O(N)` trong trường hợp cây lệch).
+**Termination:** on a finite tree, each call receives a proper subtree; depth decreases along paths from root to leaves. For `N` nodes, time is `O(N)` and stack space is `O(h)` where `h` is tree height (`O(N)` for a skewed tree).
 
-**Điều kiện cần nêu:** dữ liệu thực sự là cây hữu hạn, không phải đồ thị có chu trình; nếu một nút trỏ lại tổ tiên, mã đệ quy này có thể không dừng. Với cây cực lớn, biểu diễn kết quả bằng `int` cũng phải được kiểm tra giới hạn.
+**Required precondition:** the data must actually be a finite tree, not a graph with cycles; if a node points back to an ancestor, this recursive code may fail to terminate. For extremely large trees, representing the result with `int` must also be checked for bounds.
 
-Quy nạp cấu trúc còn dùng cho cây cú pháp biểu thức, danh sách liên kết đệ quy, JSON/AST và các loại dữ liệu đại số khác. Với kiểu có nhiều dạng node, cần có **trường hợp chứng minh cho từng constructor**.
+Structural induction is also used for expression syntax trees, recursive linked lists, JSON/AST, and other algebraic data types. For types with multiple node variants, there must be a **proof case for each constructor**.
 
-## 5. Chia để trị: chứng minh luôn cả bước ghép
+## 5. Divide and Conquer: Proving the Combine Step Too
 
-Với merge sort, mỗi lời gọi chia một đoạn thành hai nửa, sắp xếp hai nửa rồi trộn. Mệnh đề đúng cần đủ **hai thuộc tính**:
+For merge sort, each call splits a segment into two halves, sorts both halves, and then merges them. A complete correctness statement needs **both properties**:
 
-1. Đoạn kết quả được sắp xếp không giảm.
-2. Đoạn kết quả chứa **đúng đa tập phần tử ban đầu**, kể cả số lần xuất hiện mỗi giá trị; các vị trí ngoài đoạn không đổi.
+1. The resulting segment is sorted in nondecreasing order.
+2. The resulting segment contains the **exact original multiset of elements**, including the multiplicity of each value; positions outside the segment remain unchanged.
 
-Nếu chỉ chứng minh thuộc tính thứ nhất, một chương trình thay toàn bộ phần tử bằng số `0` cũng có thể thỏa “không giảm” dù hoàn toàn không sắp xếp đúng.
+If only the first property were proven, a program replacing all elements with `0` could still satisfy "nondecreasing" while completely failing to sort properly.
 
-Lưu thành **MergeSortProof.java**:
+Save as **MergeSortProof.java**:
 
 ```java
 import java.util.Arrays;
@@ -205,7 +205,7 @@ public class MergeSortProof {
         sort(a, buffer, 0, a.length);
     }
 
-    // Đoạn đang xét là [lo, hi).
+    // The segment under consideration is [lo, hi).
     static void sort(int[] a, int[] buffer, int lo, int hi) {
         if (hi - lo <= 1) {
             return;
@@ -246,70 +246,70 @@ java MergeSortProof
 [-1, 0, 2, 5, 5]
 ```
 
-### 5.1. Chứng minh bằng quy nạp mạnh trên độ dài
+### 5.1. Proof by Strong Induction on Length
 
-Đặt `P(n)`:
+Let `P(n)` be:
 
-> Với mọi mảng và đoạn hợp lệ `[lo,hi)` có `hi-lo=n`, `sort(a,buffer,lo,hi)` kết thúc, tạo đoạn không giảm, bảo toàn đa tập phần tử và không thay giá trị bên ngoài đoạn.
+> For every array and valid segment `[lo,hi)` with `hi-lo=n`, `sort(a,buffer,lo,hi)` terminates, produces a nondecreasing segment, preserves the multiset of elements, and does not alter values outside the segment.
 
-**Cơ sở `n=0` hoặc `n=1`:** đoạn vốn đã được sắp xếp và hàm không thay đổi dữ liệu.
+**Base cases `n=0` or `n=1`:** the segment is already sorted and the function leaves the data unchanged.
 
-**Giả thiết:** `P(k)` đúng cho tất cả `k<n`.
+**Hypothesis:** `P(k)` holds for all `k<n`.
 
-**Bước `n>=2`:**
+**Step `n>=2`:**
 
-1. `mid` chia đoạn thành hai đoạn có độ dài `floor(n/2)` và `ceil(n/2)`. Cả hai đều từ `1` tới `n-1`, nên áp dụng được giả thiết.
-2. Sau hai lời gọi đệ quy, mỗi nửa đã có thứ tự, chứa đúng phần tử của nửa ban đầu.
-3. Khi trộn, hai con trỏ `i` và `j` chỉ vào phần tử nhỏ nhất chưa lấy của mỗi nửa. Chọn phần tử nhỏ hơn ở hai đầu tức là chọn phần tử nhỏ nhất chưa lấy của **toàn bộ** đoạn.
-4. Mỗi lần trộn chỉ sao chép một phần tử và tăng đúng một con trỏ; vòng cuối sao chép toàn bộ phần tử còn lại. Vì vậy không mất/nhân đôi phần tử.
-5. `System.arraycopy` chỉ ghi vào `[lo,hi)`. Kết quả vừa được sắp xếp vừa bảo toàn các phần tử, nên `P(n)` đúng.
+1. `mid` splits the segment into two segments of length `floor(n/2)` and `ceil(n/2)`. Both are between `1` and `n-1`, so the hypothesis applies.
+2. After the two recursive calls, each half is ordered and contains the exact elements of its initial half.
+3. During merging, the two pointers `i` and `j` point to the smallest unpicked element of each half. Choosing the smaller element at the two fronts means choosing the smallest unpicked element of the **entire** segment.
+4. Each merge step copies only one element and advances exactly one pointer; the trailing loops copy all remaining elements. Thus no element is lost or duplicated.
+5. `System.arraycopy` writes only into `[lo,hi)`. The result is both sorted and element-preserving, so `P(n)` holds.
 
-**Bất biến vòng trộn:** phần đã ghi của `buffer` luôn là các phần tử đã lấy từ hai nửa, theo đúng số lượng, và có thứ tự không giảm. Bất biến này chứng minh **bước ghép** mà quy nạp cấp trên đang dựa vào.
+**Merge loop invariant:** the written portion of `buffer` is always the elements taken from the two halves, in exact counts, and in nondecreasing order. This invariant proves the **combine step** on which the higher-level induction relies.
 
-**Dừng:** với `n>=2`, cả hai lời gọi nhỏ hơn `n`, còn các vòng `while` tăng con trỏ hữu hạn.
+**Termination:** for `n>=2`, both calls are strictly smaller than `n`, and the `while` loops advance pointers finitely.
 
-**Chi phí:** `T(n)=T(floor(n/2))+T(ceil(n/2))+O(n)`, nên thời gian `O(n log n)`. Buffer kích thước `n` dùng `O(n)` bộ nhớ phụ; độ sâu ngăn xếp `O(log n)`. Truy hồi về thời gian cần chứng minh riêng với mệnh đề đúng về kết quả.
+**Cost:** `T(n)=T(floor(n/2))+T(ceil(n/2))+O(n)`, giving `O(n log n)` time. The buffer of size `n` uses `O(n)` auxiliary memory; stack depth is `O(log n)`. The time recurrence must be proven separately from the correctness statement about the result.
 
-## 6. Quy nạp theo cấu trúc của lời giải tối ưu
+## 6. Induction on the Structure of an Optimal Solution
 
-Trong quy hoạch động (*dynamic programming*), trạng thái thường mô tả bài toán con, nhưng **vì sao công thức chuyển cho nghiệm tối ưu?** Lập luận phải đi qua cách cấu tạo *nghiệm hoàn chỉnh*.
+In dynamic programming, states typically describe subproblems, but **why does the transition formula give an optimal solution?** The argument must pass through how a *complete solution* is constructed.
 
-Ví dụ: có các mệnh giá nguyên **dương**, mỗi mệnh giá được dùng không giới hạn lần. Tìm số đồng ít nhất để tạo tổng `x`. Đặt `OPT(x)` là số đồng ít nhất, hoặc `+∞` nếu không tạo được.
+Example: given **positive** integer coin denominations, each usable an unlimited number of times, find the fewest coins needed to make sum `x`. Let `OPT(x)` be the minimum number of coins, or `+∞` if `x` cannot be formed.
 
-Công thức:
+Formula:
 
 - `OPT(0) = 0`.
-- Với `x > 0`, `OPT(x) = 1 + min { OPT(x-c) | c là mệnh giá, c <= x }`; dùng quy ước `1 + ∞ = ∞`.
+- For `x > 0`, `OPT(x) = 1 + min { OPT(x-c) | c is a denomination, c <= x }`; using the convention `1 + ∞ = ∞`.
 
-### 6.1. Tại sao truy hồi đúng? Cần hai chiều
+### 6.1. Why Is the Recurrence Correct? Two Directions Are Needed
 
-**Chiều tạo nghiệm:** với một mệnh giá `c` và nghiệm tối ưu cho `x-c`, thêm một đồng `c` được nghiệm hợp lệ cho `x`, nên `OPT(x)` không lớn hơn số đồng của bất kỳ ứng viên hữu hạn nào được tạo.
+**Solution construction direction:** given a denomination `c` and an optimal solution for `x-c`, adding one coin `c` produces a valid solution for `x`, so `OPT(x)` is no larger than the coin count of any finite candidate formed this way.
 
-**Chiều bao phủ nghiệm:** với bất kỳ nghiệm tối ưu cho `x>0` dùng `k` đồng, chọn một đồng `c` của nghiệm. Bỏ đồng đó còn một nghiệm cho `x-c` có `k-1` đồng. Vì `OPT(x-c) <= k-1`, ứng viên `1+OPT(x-c) <= k=OPT(x)`. Vậy phép `min` đã xét một lựa chọn không kém nghiệm tối ưu.
+**Solution coverage direction:** given any optimal solution for `x>0` using `k` coins, pick one coin `c` from that solution. Removing that coin leaves a solution for `x-c` with `k-1` coins. Since `OPT(x-c) <= k-1`, the candidate `1+OPT(x-c) <= k=OPT(x)`. Thus the `min` considers an option at least as good as the optimal solution.
 
-Hai chiều suy ra công thức bằng nhau. Nếu không có nghiệm, không tồn tại quyết định `c` dẫn đến trạng thái con khả thi, nên giá trị là `∞`. Điều kiện **mệnh giá dương** bảo đảm `x-c<x`, là điểm tựa cho quy nạp lẫn tính dừng.
+Both directions together imply equality in the formula. If no solution exists, there is no decision `c` leading to a feasible substate, so the value is `∞`. The **positive denomination** condition ensures `x-c<x`, serving as the anchor for both induction and termination.
 
-### 6.2. Vì sao cách tính bảng DP đúng?
+### 6.2. Why Is Filling the DP Table Correct?
 
-Giả sử tính lần lượt `dp[0]`, `dp[1]`, ..., `dp[W]` bằng công thức trên:
+Suppose we compute `dp[0]`, `dp[1]`, ..., `dp[W]` sequentially using the formula above:
 
-- Cơ sở: `dp[0]=0=OPT(0)`.
-- Giả thiết quy nạp mạnh: `dp[y]=OPT(y)` cho mọi `0<=y<x`.
-- Bước: mọi `c>0` nên `x-c<x`; theo giả thiết, từng `dp[x-c]` đã đúng. Phép lấy `min` trong code do đó tính đúng vế phải của truy hồi, bằng `OPT(x)`.
+- Base case: `dp[0]=0=OPT(0)`.
+- Strong induction hypothesis: `dp[y]=OPT(y)` for all `0<=y<x`.
+- Step: all `c>0` so `x-c<x`; by the hypothesis, each `dp[x-c]` is already correct. The `min` operation in code therefore evaluates the right-hand side of the recurrence accurately, yielding `OPT(x)`.
 
-Như vậy, chứng minh có **hai tầng**: (1) công thức mô hình hóa mọi nghiệm tối ưu; (2) chương trình tính đúng công thức theo thứ tự trạng thái.
+Thus, the proof has **two layers**: (1) the formula models all optimal solutions; (2) the program evaluates the formula accurately in state order.
 
-**Phản ví dụ cho tham lam:** với các đồng `{1,3,4}` và tổng `6`, chọn đồng lớn nhất trước được `4+1+1` (3 đồng), nhưng tối ưu là `3+3` (2 đồng). Quy nạp không thể cứu một công thức chuyển sai hoặc một chiến lược tự ý bỏ khả năng.
+**Counterexample for greedy:** with coins `{1,3,4}` and sum `6`, picking the largest coin first yields `4+1+1` (3 coins), whereas optimal is `3+3` (2 coins). Induction cannot rescue a wrong transition formula or a strategy that arbitrarily discards possibilities.
 
-**Giới hạn mô hình:** nếu mỗi đồng chỉ được dùng một lần, trạng thái cần thêm chỉ số món/đồng còn khả dụng. Công thức trên mô tả bài toán *không giới hạn số lần dùng*, không thể áp dụng nguyên vẹn cho phiên bản 0/1. Nếu đặt giá trị “vô cực” bằng số nguyên lớn trong code, phải tránh tràn ở phép cộng `1`.
+**Model limitations:** if each coin can be used at most once, the state must include the index of remaining available items/coins. The formula above describes the *unlimited-use* problem and cannot be applied verbatim to the 0/1 version. If "infinity" is represented by a large integer in code, overflow in `+ 1` must be avoided.
 
-## 7. Tìm kiếm nhị phân: bất biến và thước đo giảm
+## 7. Binary Search: Invariant and Decreasing Measure
 
-Đệ quy theo kích thước không phải cách duy nhất biểu diễn quy nạp. Với vòng lặp, **bất biến** là mệnh đề đúng sau số bước bất kỳ, chứng minh bằng quy nạp theo số lần lặp. Thước đo giảm bổ sung chứng minh dừng.
+Recursion on size is not the only way to express induction. For loops, an **invariant** is a statement that holds after any number of steps, proven by induction on the iteration count. A decreasing measure supplements the termination proof.
 
-Ví dụ tìm chỉ số đầu tiên có `a[i] >= target` trên một mảng đã **sắp xếp không giảm**. Nếu không có, trả `a.length`.
+Example: find the first index where `a[i] >= target` in an array already **sorted in nondecreasing order**. If none exists, return `a.length`.
 
-Lưu thành **LowerBoundProof.java**:
+Save as **LowerBoundProof.java**:
 
 ```java
 public class LowerBoundProof {
@@ -348,78 +348,78 @@ java LowerBoundProof
 6
 ```
 
-**Bất biến ở đầu mỗi vòng lặp:**
+**Invariant at the start of each iteration:**
 
-- Mọi vị trí có chỉ số `i < lo` đều mang giá trị `< target`.
-- Mọi vị trí có chỉ số `i >= hi` đều mang giá trị `>= target`.
+- Every position with index `i < lo` holds a value `< target`.
+- Every position with index `i >= hi` holds a value `>= target`.
 
-**Khởi tạo:** `lo=0`, `hi=n`; hai miền đã loại đều rỗng, nên bất biến đúng.
+**Initialization:** `lo=0`, `hi=n`; both excluded regions are empty, so the invariant holds.
 
-**Bảo toàn:** nếu `a[mid]<target`, nhờ mảng có thứ tự, tất cả phần tử từ `lo` đến `mid` đều nhỏ hơn `target`; đặt `lo=mid+1` an toàn. Ngược lại, nếu `a[mid]>=target`, tất cả phần tử từ `mid` đến `hi-1` đều `>=target`; đặt `hi=mid` an toàn.
+**Maintenance:** if `a[mid]<target`, because the array is ordered, all elements from `lo` to `mid` are smaller than `target`; setting `lo=mid+1` is safe. Conversely, if `a[mid]>=target`, all elements from `mid` to `hi-1` are `>=target`; setting `hi=mid` is safe.
 
-**Dừng:** khi `lo<hi`, `mid` nằm trong `[lo,hi)`, và cả hai nhánh đều làm `hi-lo` giảm ít nhất `1`. Cuối cùng `lo==hi`.
+**Termination:** when `lo<hi`, `mid` lies in `[lo,hi)`, and both branches decrease `hi-lo` by at least `1`. Eventually `lo==hi`.
 
-**Đúng khi dừng:** các phần tử trước `lo` đều `<target`, các phần tử tại/từ `hi` đều `>=target`; vì `lo==hi`, đây là vị trí đầu tiên thỏa điều kiện hoặc `n` khi không tồn tại.
+**Correctness at termination:** elements before `lo` are all `<target`, and elements at/after `hi` are all `>=target`; since `lo==hi`, this is the first position satisfying the condition, or `n` when none exists.
 
-**Chi phí:** `O(log(n+1))` thời gian, `O(1)` bộ nhớ. Nếu đầu vào không được sắp xếp, bước suy ra “cả nửa này có cùng quan hệ” mất hiệu lực, nên chứng minh không áp dụng.
+**Cost:** `O(log(n+1))` time, `O(1)` space. If the input is unsorted, the step deducing "this entire half shares the same relation" breaks down, so the proof does not apply.
 
-## 8. Các tình huống cần tăng cường mệnh đề
+## 8. Situations Requiring Strengthening the Statement
 
-**Mệnh đề quá yếu:** “Merge sort tạo đoạn có thứ tự” không đủ nếu cần bảo toàn dữ liệu. Tăng mệnh đề thành “có thứ tự, là hoán vị của đoạn ban đầu, không ghi ngoài đoạn”.
+**Statement too weak:** "Merge sort creates an ordered segment" is insufficient if data preservation is required. Strengthen the statement to "ordered, is a permutation of the initial segment, and does not write outside the segment."
 
-**Sai lượng từ:** biết thuật toán đúng với *một* mảng độ dài `n-1` không cho phép suy ra đúng với mọi đoạn con; giả thiết phải đúng với mọi đầu vào hợp lệ cùng kích thước.
+**Wrong quantifier:** knowing an algorithm works for *one* array of length `n-1` does not allow deducing it works for every subsegment; the hypothesis must hold for all valid inputs of the same size.
 
-**Không giữ tiền điều kiện:** hàm được chứng minh trên mảng đã sắp xếp nhưng đệ quy/truyền vào mảng chưa được sắp xếp; hoặc truy hồi cần mệnh giá dương nhưng lại cho phép `0`.
+**Precondition not preserved:** a function proven on sorted arrays recursively passes an unsorted array; or a recurrence requires positive denominations yet allows `0`.
 
-**Bài toán con không nhỏ hơn:** quicksort phân hoạch sai có thể gọi lại nguyên đoạn cũ; khi đó quy nạp theo độ dài và chứng minh dừng đều thất bại.
+**Subproblem not strictly smaller:** a faulty quicksort partition may recurse on the exact original segment; then both length induction and the termination proof fail.
 
-**Thiếu trường hợp cơ sở:** hàm được thử với `n=1`, nhưng input hợp lệ gồm cả `n=0`; nhánh rỗng có thể gây truy cập sai hoặc đệ quy vô hạn.
+**Missing base case:** a function is tested for `n=1`, yet valid inputs include `n=0`; the empty branch may cause invalid access or infinite recursion.
 
-**Lập luận tối ưu một chiều:** tìm được cách ghép *một nghiệm hợp lệ* chưa chứng minh đó là nghiệm tốt nhất. Với công thức `min` hoặc `max`, phải chứng minh mọi nghiệm tối ưu được biểu diễn bởi ít nhất một nhánh của công thức.
+**One-directional optimality argument:** finding a way to build *a valid solution* does not prove it is the best solution. For `min` or `max` formulas, you must prove that every optimal solution is represented by at least one branch of the formula.
 
-**Đánh đồng tính đúng với chi phí:** chứng minh lời gọi con đúng không tự suy ra `O(n log n)`. Phải đếm số lời gọi, chi phí bước ghép và bộ nhớ. Một thuật toán `O(2^n)` vẫn có thể hoàn toàn đúng.
+**Conflating correctness with cost:** proving subcalls are correct does not automatically imply `O(n log n)`. You must count calls, combine-step cost, and memory. An `O(2^n)` algorithm can still be completely correct.
 
-**Đồ thị có chu trình:** “đệ quy xuống đỉnh kề” không làm giảm kích thước một cách hiển nhiên. Với DFS, cần trạng thái đã thăm và chứng minh mỗi đỉnh/cạnh được xử lý hữu hạn lần.
+**Graphs with cycles:** "recursing to an adjacent vertex" does not obviously reduce size. For DFS, a visited state is needed, and you must prove each vertex/edge is processed finitely many times.
 
-**Đệ quy đồng thời:** hai hàm `f` và `g` gọi lẫn nhau đòi hỏi chứng minh một thước đo chung giảm trên mọi nhánh, hoặc quy nạp đồng thời trên các mệnh đề của cả hai hàm.
+**Mutual recursion:** two functions `f` and `g` calling each other require proving a shared measure decreases across every branch, or simultaneous induction on the statements of both functions.
 
-**Lỗi thi hành:** chứng minh trên số nguyên toán học không ngăn tràn `int`, ngoại lệ `null`, chỉ số vượt biên hoặc đệ quy quá sâu gây `StackOverflowError`. Ghi rõ tiền điều kiện và giới hạn môi trường khi cần.
+**Execution failures:** a proof over mathematical integers does not prevent `int` overflow, `null` exceptions, out-of-bounds indices, or deep recursion causing `StackOverflowError`. State preconditions and environment limits when needed.
 
-## 9. Bản đồ chọn phương pháp chứng minh
+## 9. Map for Choosing a Proof Method
 
-| Dạng thuật toán | Cách quy nạp thường phù hợp | Phần quyết định cần chứng minh |
+| Algorithm pattern | Usually suitable induction style | Crucial part to prove |
 |---|---|---|
-| Đệ quy giảm một phần tử | Theo kích thước `n` | Bổ sung phần tử khôi phục đáp án đúng |
-| Chia để trị trên mảng | Quy nạp mạnh theo độ dài | Mọi nhánh nhỏ hơn và phép ghép đúng |
-| Dữ liệu cây, AST | Quy nạp cấu trúc theo constructor | Trường hợp rỗng và mỗi dạng node |
-| DP theo tổng/chỉ số | Quy nạp mạnh theo thứ tự trạng thái | Công thức chuyển đúng, không bỏ nghiệm |
-| Bài toán tối ưu tổ hợp | Phân rã cấu trúc lời giải | Mọi nghiệm tối ưu được xét, ứng viên hợp lệ |
-| Vòng lặp tìm kiếm | Bất biến theo số vòng lặp | Khởi tạo, bảo toàn, kết luận lúc dừng |
-| Đệ quy nhiều biến | Thước đo hữu hạn/thứ tự từ điển | Mỗi lời gọi nhỏ hơn nghiêm ngặt |
+| Recursion reducing by one element | Induction on size `n` | Adding the element restores the right answer |
+| Divide-and-conquer on arrays | Strong induction on length | All branches are smaller and merging is correct |
+| Tree data, AST | Structural induction by constructor | Empty case and each node variant |
+| DP by sum/index | Strong induction on state order | Transition formula is accurate, omits no solutions |
+| Combinatorial optimization | Decomposition of solution structure | Every optimal solution is considered, candidates are valid |
+| Search loop | Invariant over iteration count | Initialization, maintenance, conclusion upon exit |
+| Multi-variable recursion | Finite measure / lexicographic order | Every call is strictly smaller |
 
-Đừng ép mọi chứng minh vào cùng một công thức. Nếu chương trình xử lý **cấu trúc cây**, quy nạp theo constructor thường dễ đọc nhất. Nếu thuật toán xây **nghiệm tối ưu**, phải mô tả các quyết định tạo nên nghiệm. Nếu thuật toán dùng **vòng lặp**, bất biến vòng lặp thường là cách trực tiếp nhất.
+Do not force every proof into a single template. If the program processes a **tree structure**, induction by constructor is usually easiest to read. If the algorithm builds an **optimal solution**, you must describe the decisions forming the solution. If the algorithm uses a **loop**, a loop invariant is usually the most direct approach.
 
-## 10. Quy trình thực hành chứng minh một bài thuật toán
+## 10. Practical Workflow for Proving an Algorithm
 
-1. **Đặc tả:** đầu vào nào hợp lệ, đầu ra phải thỏa tính chất gì? Xử lý rõ đầu vào rỗng, phần tử trùng, thiếu nghiệm, giá trị âm, phạm vi chỉ số.
-2. **Chọn đại lượng:** độ dài đoạn, số nút, số trạng thái chưa xử lý hay cấu trúc nghiệm; xác minh mọi lời gọi con giảm nghiêm ngặt.
-3. **Viết mệnh đề `P(n)` hoặc `Q(t)`:** dùng lượng từ **mọi đầu vào hợp lệ**, thêm mọi thuộc tính cần cho bước ghép.
-4. **Xét cơ sở:** đủ tất cả trường hợp tối thiểu, không tự bỏ `n=0` nếu hợp lệ.
-5. **Đặt giả thiết:** chỉ rõ được sử dụng kết luận cho những kích thước/cây con nào.
-6. **Chứng minh bước:** mô tả lời gọi con, phép ghép, bất biến hoặc quyết định cuối của nghiệm; bảo đảm mọi nghiệm hợp lệ được bao phủ nếu tối ưu.
-7. **Chứng minh dừng:** thước đo giảm có chặn dưới; với vòng lặp, chỉ ra biến tiến và điều kiện kết thúc.
-8. **Tính chi phí:** lập truy hồi thời gian hoặc đếm số trạng thái, số cạnh, số lần thao tác; phân tích bộ nhớ/stack.
-9. **Đối chiếu code:** dữ liệu, chỉ số, điều kiện so sánh và overflow có phù hợp lập luận không?
-10. **Thử phản ví dụ:** rỗng, một phần tử, toàn phần tử bằng nhau, mảng có số âm, cây lệch, đồ thị có chu trình, mảng biên lớn.
+1. **Specify:** which inputs are valid, and what properties must the output satisfy? Explicitly handle empty inputs, duplicates, missing solutions, negative values, and index ranges.
+2. **Choose a measure:** segment length, node count, unprocessed states, or solution structure; verify every subcall strictly decreases it.
+3. **Write the predicate `P(n)` or `Q(t)`:** quantify over **all valid inputs**, and include all properties needed for the combine step.
+4. **Check base cases:** cover all minimal cases; do not silently skip `n=0` if valid.
+5. **State the hypothesis:** specify clearly which sizes/subtrees the conclusion can be invoked on.
+6. **Prove the step:** describe subcalls, merging, invariants, or final solution decisions; ensure all valid solutions are covered if optimizing.
+7. **Prove termination:** the decreasing measure is bounded below; for loops, identify the progress variable and exit condition.
+8. **Compute cost:** set up a time recurrence or count states, edges, and operations; analyze memory/stack.
+9. **Cross-check against code:** do data types, indices, comparison operators, and overflow behavior match the reasoning?
+10. **Test counterexamples:** empty, single-element, all-equal elements, arrays with negatives, skewed trees, cyclic graphs, and large boundary arrays.
 
-### Bài tự kiểm tra ngắn
+### Short Self-Check Exercises
 
-**A. Đếm lá của cây nhị phân.** Hãy định nghĩa: cây rỗng có `0` lá; một node không có con có `1` lá; node có ít nhất một con có số lá bằng tổng số lá các con. Dùng quy nạp cấu trúc chứng minh chương trình đếm đúng. Chú ý trường hợp node lá là một **cơ sở cấu trúc riêng** trong phép tính, dù constructor vẫn là `Node`.
+**A. Counting leaves of a binary tree.** Define: an empty tree has `0` leaves; a node with no children has `1` leaf; a node with at least one child has leaves equal to the sum of its children's leaves. Use structural induction to prove the counting program is correct. Notice that the leaf-node case is a **separate structural base case** in the calculation, even though the constructor is still `Node`.
 
-**B. Tìm max trong đoạn không rỗng.** Đặt `P(n)` cho mọi đoạn dài `n>=1`, cơ sở `n=1`, bước `max(a[lo], max(rest))`. Không dùng kết quả mặc định `0` vì mảng có thể toàn số âm.
+**B. Finding max in a nonempty segment.** State `P(n)` for every segment of length `n>=1`, base case `n=1`, step `max(a[lo], max(rest))`. Do not use a default value `0` because the array may contain only negative numbers.
 
-**C. Đếm cách bước 1 hoặc 2 bậc lên cầu thang.** Với `ways(0)=1`, `ways(1)=1`, `ways(n)=ways(n-1)+ways(n-2)` cho `n>=2`: chứng minh bằng cách chia mọi đường đi theo bước **cuối**, rồi dùng quy nạp mạnh để chứng minh bảng DP tính đúng. Các nhóm bước cuối phải rời nhau và bao phủ mọi đường đi.
+**C. Counting ways to climb 1 or 2 steps up stairs.** With `ways(0)=1`, `ways(1)=1`, `ways(n)=ways(n-1)+ways(n-2)` for `n>=2`: prove by partitioning all paths by the **last** step, then use strong induction to prove the DP table computes accurately. The last-step groups must be disjoint and cover all paths.
 
-**D. Nhận diện chứng minh sai.** Một quicksort đệ quy lại trên đoạn dài bằng ban đầu khi phần tử trùng nhau. Liệu có thể nói “theo quy nạp trên `n` nên chương trình dừng” không? Không: lời gọi con không nhỏ hơn `n`, nên giả thiết quy nạp không được áp dụng.
+**D. Spotting a flawed proof.** A quicksort recurses on a segment of the same length as the original when elements are duplicated. Can we say "by induction on `n`, the program terminates"? No: the subcall is not smaller than `n`, so the induction hypothesis cannot be applied.
 
-**Kết luận học tập:** một chứng minh thuật toán theo quy nạp phải trả lời được: **điều gì đúng ở cơ sở, tại sao bài toán con thuộc miền đã chứng minh, tại sao kết quả con ghép thành kết quả toàn cục, và điều gì bảo đảm thuật toán dừng**. Khi những điều kiện đó rõ ràng, phân tích chi phí mới có nền tảng chính xác.
+**Learning conclusion:** an inductive algorithm proof must answer: **what holds at the base case, why subproblems fall within the proven domain, why subresults combine into the global result, and what guarantees the algorithm terminates**. Once those conditions are clear, complexity analysis rests on a solid foundation.

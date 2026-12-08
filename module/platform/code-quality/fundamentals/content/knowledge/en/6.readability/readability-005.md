@@ -1,98 +1,98 @@
-# Giới hạn mức lồng nhau và khoảng cách giữa các thông tin liên quan
+# Limiting Nesting Depth and Distance Between Related Information
 
-Trong chương **Khả năng đọc** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta xem xét hai yếu tố thường làm mã nguồn khó hiểu dù cú pháp vẫn hợp lệ: **cấu trúc điều khiển lồng nhau quá sâu** và **các thông tin cần để hiểu một hành vi bị đặt cách xa nhau**.
+In the **Readability** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we examine two factors that frequently make source code hard to understand even when syntax is valid: **deeply nested control structures** and **information needed to understand a behavior being placed far apart**.
 
-Mục tiêu xuyên suốt của module là hiểu những thuộc tính giúp mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Một phương thức dễ đọc giúp người bảo trì nhanh chóng biết điều gì xảy ra, điều kiện nào quyết định kết quả và phải sửa ở đâu. Khi phải ghi nhớ nhiều điều kiện từ các tầng `if`, hoặc liên tục chuyển giữa các file để ghép một quy tắc đơn giản, chi phí hiểu và nguy cơ bỏ sót tăng lên.
+The overarching goal of the module is to understand the properties that make source code **reliable, easy to understand, and easy to change**. A readable method helps maintainers quickly tell what happens, which conditions determine the outcome, and where to make edits. When readers must remember conditions from several layers of `if`, or jump repeatedly across files to piece together a simple rule, comprehension cost and risk of oversight rise.
 
-Bài này tập trung vào **thiết kế luồng xử lý và bố trí thông tin để người đọc suy luận tại chỗ**. “Ít tầng lồng nhau” và “đặt thông tin gần nhau” là hai hướng cải thiện hữu ích, nhưng không phải các mục tiêu hình thức cần đạt bằng mọi giá. Điều quan trọng là **ý định nghiệp vụ được nhìn thấy rõ và hành vi vẫn đúng**.
+This lesson focuses on **structuring control flow and arranging information for local reasoning**. “Shallow nesting” and “placing related information close together” are useful improvement directions, not formal targets to chase at all costs. What matters is that **business intent is clearly visible and behavior stays correct**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao độ sâu lồng nhau và khoảng cách giữa thông tin liên quan làm tăng tải nhận thức.
-2. Nhận ra các kiểu lồng nhau khó theo dõi trong `if`, vòng lặp, `try/catch` và xử lý trạng thái.
-3. Dùng **guard clause**, `continue`, biểu thức điều kiện và phương thức có tên để làm phẳng luồng xử lý khi phù hợp.
-4. Bố trí khai báo biến, quy tắc, hằng số và kiểm tra hợp đồng đủ gần nơi chúng được dùng.
-5. Phân biệt việc đặt thông tin **gần về ý nghĩa** với việc nhồi mọi thứ vào cùng một hàm hoặc file.
-6. Bảo toàn hành vi khi refactor, nhất là thứ tự kiểm tra, ngoại lệ, tác dụng phụ và việc giải phóng tài nguyên.
-7. Đánh giá thay đổi về khả năng đọc dựa trên việc người khác có thể giải thích, kiểm thử và sửa mã hay không.
+1. Explain why nesting depth and distance between related information increase cognitive load.
+2. Recognize hard-to-follow nesting patterns in `if`, loops, `try/catch`, and state handling.
+3. Use **guard clauses**, `continue`, conditional expressions, and named methods to flatten control flow when appropriate.
+4. Place variable declarations, rules, constants, and contract checks close enough to where they are used.
+5. Distinguish placing information **semantically close together** from cramming everything into one function or file.
+6. Preserve behavior during refactoring, especially check ordering, exceptions, side effects, and resource cleanup.
+7. Evaluate readability changes based on whether others can explain, test, and modify the code.
 
-## 2. Hai nguồn gây khó đọc
+## 2. Two Sources of Low Readability
 
-### 2.1. Mức lồng nhau là gì?
+### 2.1. What Is Nesting Depth?
 
-*Mức lồng nhau* (nesting depth) thể hiện một đoạn mã nằm bên trong bao nhiêu khối điều khiển khác. Những cấu trúc phổ biến làm tăng độ lồng nhau gồm `if/else`, `for`, `while`, `switch` và `try/catch`.
+*Nesting depth* indicates how many nested control blocks surround a piece of code. Common constructs that increase nesting include `if/else`, `for`, `while`, `switch`, and `try/catch`.
 
 ~~~java
-if (customer != null) {                 // tầng 1
-    if (customer.active()) {            // tầng 2
-        if (subtotalCents >= 100_000) { // tầng 3
-            applyDiscount();            // hành động chính
+if (customer != null) {                 // level 1
+    if (customer.active()) {            // level 2
+        if (subtotalCents >= 100_000) { // level 3
+            applyDiscount();            // main action
         }
     }
 }
 ~~~
 
-Người đọc đến `applyDiscount()` phải nhớ đồng thời ba điều kiện. Nếu giữa các điều kiện có thêm xử lý khác hoặc nhiều nhánh `else`, việc truy vết hành vi trở nên khó hơn.
+By the time readers reach `applyDiscount()`, they have to remember three conditions simultaneously. If extra processing or multiple `else` branches sit between those checks, tracing behavior becomes harder.
 
-Độ sâu không phải vấn đề duy nhất. Một `if` dài với nhiều điều kiện phủ định, biểu thức có tác dụng phụ hoặc các nhánh tương tác với nhau cũng có thể khó hiểu dù chỉ lồng một tầng.
+Depth is not the only problem. A single long `if` with multiple negations, expressions with side effects, or interacting branches can still be hard to read even at one level of nesting.
 
-### 2.2. Khoảng cách giữa các thông tin liên quan là gì?
+### 2.2. What Is Distance Between Related Information?
 
-*Khoảng cách thông tin* là lượng công sức phải bỏ ra để kết nối những phần mã cùng mô tả một hành vi. Khoảng cách có thể là:
+*Information distance* is the amount of effort required to connect parts of code that together describe a single behavior. Distance can take several forms:
 
-- **Khoảng cách theo dòng:** khai báo biến, điều kiện kiểm tra và nơi sử dụng nằm xa nhau trong một phương thức.
-- **Khoảng cách theo cấu trúc:** quy tắc nằm ở nhiều phương thức, lớp hoặc module mà người đọc phải lần theo.
-- **Khoảng cách về khái niệm:** tên và trừu tượng hóa không cho biết hai phần có cùng trách nhiệm, khiến người đọc phải tự suy đoán.
-- **Khoảng cách giữa yêu cầu và triển khai:** một quy tắc quan trọng không có tên, không có test mô tả ý định hoặc nằm lẫn trong mã hạ tầng.
+- **Line distance:** variable declarations, checks, and usage sites sit far apart inside a method.
+- **Structural distance:** rules are split across multiple methods, classes, or modules that readers have to trace.
+- **Conceptual distance:** names and abstractions do not signal that two parts share a responsibility, forcing readers to guess.
+- **Distance between requirement and implementation:** an important rule lacks a name, lacks intent-describing tests, or is buried in infrastructure code.
 
-Ví dụ, để hiểu mức miễn phí vận chuyển, người bảo trì phải tìm một hằng số ở cuối file, một điều kiện trong controller và một ngoại lệ ở service khác. Từng phần có thể ngắn nhưng **toàn bộ hành vi không thể hiểu tại một vị trí hợp lý**.
+For example, to understand a free-shipping threshold, a maintainer has to find a constant at the bottom of one file, a condition in a controller, and an exception in another service. Each piece may be short, yet **the full behavior cannot be understood in one reasonable place**.
 
-**Nguyên tắc:** những thông tin **thường được đọc, sửa và xác minh cùng nhau** nên có một ranh giới tổ chức rõ ràng; thông tin dùng rộng rãi nên có một nơi định nghĩa đáng tin cậy thay vì bị sao chép nhiều chỗ.
+**Principle:** information that is **frequently read, modified, and verified together** should share a clear organizational boundary; widely used information should have one authoritative definition rather than being copied across places.
 
-## 3. Vì sao lồng nhau sâu làm tăng tải nhận thức?
+## 3. Why Deep Nesting Increases Cognitive Load
 
-Đọc chương trình không chỉ là đọc từng dòng theo thứ tự. Người đọc phải mô phỏng điều kiện, giữ trạng thái trong trí nhớ và trả lời: *“Dòng này chạy trong trường hợp nào?”*
+Reading a program is not just reading lines sequentially. Readers simulate conditions, hold state in working memory, and ask: *“Under what circumstances does this line execute?”*
 
-Một đoạn lồng nhau sâu làm người đọc phải:
+Deeply nested code forces readers to:
 
-1. **Giữ các điều kiện đang có hiệu lực.** Đang ở nhánh khách hàng hợp lệ, đơn chưa thanh toán, số tiền đủ ngưỡng hay không?
-2. **Theo dõi nhánh thay thế.** Khi điều kiện sai, chạy `else` nào? Một `return` bên trong có thoát hàm hay chỉ thoát vòng lặp?
-3. **Theo dõi trạng thái bị thay đổi.** Biến nào đã được cập nhật trước khi đến nhánh này?
-4. **Nhớ mục đích của khối đang xét.** Hành động chính có thể bị đẩy xuống xa đầu phương thức.
+1. **Hold active conditions in mind.** Are we in the branch for valid customer, unpaid order, and amount meeting the threshold?
+2. **Track alternative branches.** When a condition is false, which `else` runs? Does an inner `return` exit the method or only break a loop?
+3. **Track mutated state.** Which variables were updated before reaching this branch?
+4. **Remember the block's purpose.** The main action may be pushed far down from the top of the method.
 
-Nếu hai người phải đọc lại nhiều lần mới giải thích được điều kiện để một dòng chạy, đây là dấu hiệu cần đánh giá khả năng đọc.
+If two people have to re-read a block several times just to explain when a line executes, that is a signal to evaluate readability.
 
-### 3.1. Đừng dùng một ngưỡng số học cứng cho mọi trường hợp
+### 3.1. Do Not Apply a Rigid Numeric Threshold to Every Case
 
-Quy ước “không lồng quá hai tầng” có thể là tín hiệu nhắc review hữu ích, nhưng **không phải định luật về chất lượng**. Một vòng lặp đi cùng một `if` rõ ràng có thể dễ hiểu hơn một chuỗi năm phương thức được trích xuất chỉ để giảm thụt lề.
+A rule of thumb like “never nest more than two levels” can be a helpful review prompt, yet it is **not a law of quality**. A loop containing one clear `if` can be easier to read than a chain of five methods extracted solely to reduce indentation.
 
-Hãy xét đồng thời:
+Consider these together:
 
-| Câu hỏi khi đọc mã | Dấu hiệu thuận lợi | Dấu hiệu cần xem lại |
+| Question when reading code | Favorable sign | Sign to review |
 | --- | --- | --- |
-| Hành động chính có dễ tìm? | Nhìn một lượt thấy điều kiện và kết quả. | Hành động bị chôn ở đáy nhiều nhánh. |
-| Điều kiện có dễ diễn giải? | Tên biểu đạt ý định, trường hợp loại trừ rõ. | Nhiều phủ định, điều kiện lặp lại, nhánh khó phân biệt. |
-| Trạng thái có dễ theo dõi? | Ít biến thay đổi, phạm vi sống ngắn. | Một biến bị cập nhật ở nhiều nhánh xa nhau. |
-| Luồng thoát có rõ? | `return`, `continue`, ngoại lệ đúng chỗ và có chủ đích. | Khó biết khi nào hàm/vòng lặp kết thúc. |
-| Cần mở bao nhiêu chỗ khác? | Tên phương thức/hợp đồng đủ nói lên ý nghĩa. | Phải nhảy nhiều file chỉ để hiểu một điều kiện. |
+| Is the main action easy to find? | One glance reveals conditions and outcome. | Action is buried at the bottom of many branches. |
+| Are conditions easy to interpret? | Names express intent; exclusions are clear. | Many negations, repeated checks, hard-to-distinguish branches. |
+| Is state easy to track? | Few mutated variables; short lifetimes. | One variable updated across distant branches. |
+| Are exit paths clear? | `return`, `continue`, exceptions in purposeful spots. | Hard to tell when the method or loop terminates. |
+| How many other places must be opened? | Method names and contracts convey meaning sufficiently. | Must jump across many files just to understand one condition. |
 
-Các phép đo về độ phức tạp của luồng điều khiển có thể hỗ trợ tìm điểm đáng đọc kỹ hơn, nhưng không thay thế được review hành vi và ngữ cảnh nghiệp vụ.
+Control-flow complexity metrics can help spot areas worth reviewing closely, though they do not replace reviewing behavior and business context.
 
-## 4. Kỹ thuật 1: guard clause đưa trường hợp loại trừ ra sớm
+## 4. Technique 1: Guard Clauses Bring Exclusions Forward
 
-*Guard clause* là điều kiện kiểm tra ở đầu một phạm vi xử lý và **thoát sớm** khi điều kiện để đi tiếp không thỏa. Nhờ đó, “đường đi chính” không phải nằm trong nhiều lớp `if`.
+A *guard clause* is a check at the start of a scope that **exits early** when conditions to proceed are not met. As a result, the “main path” does not have to sit inside multiple layers of `if`.
 
-Giả sử yêu cầu giảm giá là: khách hàng phải tồn tại, đang hoạt động, có hạng thành viên tối thiểu là 2 và giá trị giỏ hàng từ 100.000 đơn vị tiền nhỏ nhất trở lên. Tổng tiền âm được xem là đầu vào không hợp lệ.
+Suppose a discount rule requires: the customer must exist, be active, have loyalty level at least 2, and have a cart subtotal of at least 100,000 minor currency units. A negative subtotal is treated as invalid input.
 
-Trong cả hai phiên bản dưới đây, giả định dữ liệu khách hàng được biểu diễn bằng:
+In both versions below, assume customer data is represented by:
 
 ~~~java
 record Customer(boolean active, int loyaltyLevel) {}
 ~~~
 
-### 4.1. Trước: điều kiện hợp lệ lồng nhau
+### 4.1. Before: Nested Validity Conditions
 
 ~~~java
 static boolean eligibleForDiscount(Customer customer, int subtotalCents) {
@@ -113,9 +113,9 @@ static boolean eligibleForDiscount(Customer customer, int subtotalCents) {
 }
 ~~~
 
-Mã này không nhất thiết sai. Nhưng muốn hiểu vì sao trả về `true`, người đọc phải ghép bốn điều kiện ở các độ sâu khác nhau.
+This code is not necessarily wrong. Yet to understand why it returns `true`, readers must combine four conditions at varying depths.
 
-### 4.2. Sau: loại các trường hợp không đạt trước
+### 4.2. After: Filter Out Ineligible Cases First
 
 ~~~java
 static boolean eligibleForDiscount(Customer customer, int subtotalCents) {
@@ -132,37 +132,37 @@ static boolean eligibleForDiscount(Customer customer, int subtotalCents) {
 }
 ~~~
 
-Phiên bản thứ hai cho thấy một chuỗi dễ đọc:
+The second version reveals a readable sequence:
 
 ~~~text
-Dữ liệu sai?       → báo lỗi
-Khách không hợp lệ? → không đủ điều kiện
-Hạng quá thấp?     → không đủ điều kiện
-Còn lại            → kiểm tra ngưỡng đơn hàng
+Invalid data?        → throw error
+Invalid customer?    → not eligible
+Loyalty too low?     → not eligible
+Remaining cases      → check order threshold
 ~~~
 
-Ở đây, guard clause giúp làm phẳng mã và **không thay đổi ý nghĩa**, vì các kiểm tra đều thuần túy, không có tác dụng phụ, và các trường hợp bị loại đều trả về cùng kết quả `false`.
+Here, guard clauses flatten the code **without changing its meaning**, because all checks are pure, have no side effects, and all rejected cases return the same `false` result.
 
-**Lưu ý về thứ tự:** đặt kiểm tra `customer == null` trước khi truy cập `customer.active()` là cần thiết. Toán tử `||` trong Java đánh giá ngắn mạch nên biểu thức thứ hai không được chạy khi `customer == null`. Tương tự, kiểm tra số tiền âm được giữ ở đầu để vẫn ném ngoại lệ kể cả khi khách hàng không tồn tại.
+**Note on ordering:** checking `customer == null` before accessing `customer.active()` is required. Java's `||` operator short-circuits, so the second operand is not evaluated when `customer == null`. Likewise, the negative-subtotal check stays at the top so it still throws even when the customer is missing.
 
-### 4.3. Khi nào guard clause phát huy tác dụng?
+### 4.3. When Do Guard Clauses Work Best?
 
-Guard clause thường phù hợp khi:
+Guard clauses usually work well when:
 
-- Có một đường đi thành công chính và nhiều điều kiện loại trừ đơn giản.
-- Nhiều nhánh thất bại kết thúc bằng `return`, `throw` hoặc kết quả rõ ràng.
-- Điều kiện độc lập và có thể biểu đạt ngắn gọn.
-- Việc thoát sớm không làm mất bước bắt buộc như giải phóng tài nguyên, ghi nhận giao dịch hoặc hoàn tất xử lý.
+- There is one main success path and several simple exclusion conditions.
+- Multiple failure branches end with `return`, `throw`, or a clear outcome.
+- Conditions are independent and can be expressed concisely.
+- Early exit does not skip mandatory work like releasing resources, committing records, or finalizing processing.
 
-Không nên biến một phương thức thành hàng chục `return` khó tìm, hoặc tự động đưa nhánh lên đầu khi **thứ tự kiểm tra chính là một phần yêu cầu nghiệp vụ**.
+Do not turn a method into dozens of hard-to-find `return` statements, or automatically move checks upward when **evaluation order is itself part of the business requirement**.
 
-## 5. Kỹ thuật 2: dùng continue để giảm lồng nhau trong vòng lặp
+## 5. Technique 2: Use `continue` to Reduce Nesting Inside Loops
 
-Khi vòng lặp xử lý một tập phần tử nhưng phần lớn phần tử không liên quan, việc kiểm tra và bỏ qua sớm giúp hành động chính nổi bật.
+When a loop processes a collection of elements where many items are irrelevant, checking and skipping early keeps the main action prominent.
 
-Giả sử `Invoice` là một hóa đơn có trạng thái đã thanh toán, trạng thái hoàn tiền và số tiền tính bằng đơn vị nhỏ nhất. Đầu vào cho phép phần tử `null` và quy ước bỏ qua phần tử này; các hóa đơn hợp lệ có số tiền không âm.
+Suppose `Invoice` has a paid status, a refunded status, and an amount in minor units. The input may contain `null` elements that should be skipped by convention; valid invoices have non-negative amounts.
 
-### 5.1. Trước: hành động nằm ở đáy nhánh
+### 5.1. Before: Action Buried at the Bottom of Branches
 
 ~~~java
 static long settledTotalCents(List<Invoice> invoices) {
@@ -180,7 +180,7 @@ static long settledTotalCents(List<Invoice> invoices) {
 }
 ~~~
 
-### 5.2. Sau: bỏ qua phần tử không phù hợp
+### 5.2. After: Skip Ineligible Items Early
 
 ~~~java
 static long settledTotalCents(List<Invoice> invoices) {
@@ -195,7 +195,7 @@ static long settledTotalCents(List<Invoice> invoices) {
 }
 ~~~
 
-Trong hai đoạn mã, giả định có các khai báo và import cần thiết:
+Both snippets assume the necessary declarations and imports exist:
 
 ~~~java
 import java.util.List;
@@ -203,15 +203,15 @@ import java.util.List;
 record Invoice(boolean paid, boolean refunded, long amountCents) {}
 ~~~
 
-Đây là **hai phiên bản thay thế của cùng phương thức**; phần khai báo được tách riêng chỉ để tập trung vào cách tổ chức luồng xử lý. Việc dùng `Math.addExact` giữ cùng một quy tắc: nếu tổng vượt miền của `long`, Java ném `ArithmeticException` thay vì tràn số âm thầm.
+These are **two alternative versions of the same method**; declarations are shown separately only to focus on control-flow structure. Using `Math.addExact` preserves the same rule: if the sum overflows `long`, Java throws `ArithmeticException` instead of wrapping silently.
 
-Đoạn mã sau dễ nhận ra bước quan trọng: “với mỗi hóa đơn đủ điều kiện, cộng số tiền”. `continue` bỏ qua **lần lặp hiện tại** rồi chuyển sang phần tử tiếp theo; nó không thoát toàn bộ hàm như `return`.
+The second version makes the key step easy to spot: “for each eligible invoice, add its amount.” `continue` skips the **current iteration** and moves to the next item; unlike `return`, it does not exit the entire method.
 
-**Đánh đổi:** khi một vòng lặp có nhiều bước phải thực hiện cho mọi phần tử (ví dụ ghi thống kê hoặc giải phóng tài nguyên), `continue` có thể vô tình bỏ qua những bước ấy. Vì vậy, phải hiểu rõ những hành động nào bắt buộc thực hiện kể cả khi hóa đơn không đủ điều kiện.
+**Trade-off:** when a loop has steps that must run for every element (such as recording statistics or releasing per-item resources), `continue` can accidentally skip those steps. Therefore, you must clearly know which actions are mandatory even when an invoice is ineligible.
 
-## 6. Kỹ thuật 3: đặt tên cho quy tắc, thay vì bắt người đọc giải mã biểu thức
+## 6. Technique 3: Name the Rule Instead of Making Readers Decode Expressions
 
-Đôi khi độ lồng nhau chỉ là một triệu chứng. Vấn đề thực tế là các điều kiện quá dài và không rõ mục đích.
+Sometimes nesting is merely a symptom. The real problem is conditions that are too long and unclear in purpose.
 
 ~~~java
 if (user != null
@@ -223,7 +223,7 @@ if (user != null
 }
 ~~~
 
-Đoạn điều kiện cho biết *cách tính*, nhưng người đọc còn phải suy ra mục đích tổng thể. Nếu chính sách phê duyệt được dùng ở nhiều vị trí, một tên có ý nghĩa sẽ hữu ích:
+The condition shows *how it is evaluated*, yet readers still have to infer the overall intent. If the approval policy is used in multiple places, a meaningful name helps:
 
 ~~~java
 if (canApprove(user, document)) {
@@ -231,13 +231,13 @@ if (canApprove(user, document)) {
 }
 ~~~
 
-Tên `canApprove` giúp người đọc nhận ra ý định ở nơi gọi; phương thức triển khai nó nên nằm ở thành phần có trách nhiệm về chính sách phê duyệt, đủ gần để tìm thấy khi cần. Hợp đồng của phương thức phải nói rõ có thể nhận `null` hay không và hành vi với tài liệu bị khóa.
+The name `canApprove` lets readers grasp the intent at the call site; its implementation should live in the component responsible for approval policy, close enough to find when needed. The method's contract must specify whether `null` is allowed and how locked documents behave.
 
-Tuy nhiên, **không phải mọi điều kiện đều cần trích xuất**. Với biểu thức ngắn, không tái sử dụng và đã rõ nghĩa, tạo thêm phương thức có thể buộc người đọc di chuyển xa hơn. Một phép trích xuất tốt cần đạt ít nhất một lợi ích cụ thể: đặt tên ý định, gom quy tắc nhất quán, giảm chi phí kiểm thử hoặc cho phép thay đổi độc lập.
+However, **not every condition needs to be extracted**. For a short, non-reused, already clear expression, creating another method can force readers to jump farther away. A good extraction should deliver at least one concrete benefit: naming intent, centralizing a rule consistently, reducing test cost, or enabling independent change.
 
-### 6.1. Đổi điều kiện phủ định thành cách diễn đạt dễ hiểu
+### 6.1. Rewrite Negated Conditions into Clearer Phrasing
 
-So sánh:
+Compare:
 
 ~~~java
 if (!(!order.paid() || order.cancelled())) {
@@ -245,7 +245,7 @@ if (!(!order.paid() || order.cancelled())) {
 }
 ~~~
 
-Với:
+with:
 
 ~~~java
 if (order.paid() && !order.cancelled()) {
@@ -253,53 +253,53 @@ if (order.paid() && !order.cancelled()) {
 }
 ~~~
 
-Hai điều kiện tương đương theo logic Boolean, nhưng phiên bản thứ hai bớt một lớp phủ định cần giải mã. Nếu điều kiện này là quy tắc quan trọng được dùng ở nhiều nơi, phương thức `order.isReadyForShipment()` có thể còn diễn đạt ý định tốt hơn, với điều kiện tên khớp chính xác với hành vi đã định nghĩa.
+Both conditions are equivalent in Boolean logic, yet the second removes a layer of negation to decode. If this condition is an important rule used in multiple places, `order.isReadyForShipment()` may express intent even better, provided the name matches the defined behavior accurately.
 
-Trong Java, không nên thực hiện biến đổi logic một cách máy móc khi các vế có **tác dụng phụ**, có thể ném ngoại lệ hoặc thay đổi thứ tự đánh giá. Toán tử `&&` và `||` đánh giá từ trái sang phải và có tính ngắn mạch; đổi thứ tự vế có thể làm hành vi khác đi.
+In Java, never transform logical expressions mechanically when operands have **side effects**, can throw exceptions, or depend on evaluation order. `&&` and `||` evaluate left to right with short-circuiting; reordering operands can change behavior.
 
-### 6.2. Đừng đẩy độ phức tạp ra nơi khác rồi gọi đó là “đơn giản”
+### 6.2. Do Not Push Complexity Elsewhere and Call It “Simple”
 
-Một chuỗi như `validate() → check() → compute() → handle() → execute()` với tên mơ hồ có thể khiến người đọc phải mở năm phương thức mới hiểu một quy tắc nhỏ. Giảm độ sâu thụt lề ở hàm đầu không có giá trị nếu **khoảng cách để hiểu hành vi** lại tăng mạnh.
+A chain like `validate() → check() → compute() → handle() → execute()` with vague names can force readers to open five methods just to understand one small rule. Reducing indentation in the top method adds no value if the **distance required to understand behavior** shoots up.
 
-Tên phương thức nên nêu mục đích hoặc kết quả quan sát được, ví dụ `isWithinCreditLimit`, `calculateShippingFee`, `rejectExpiredCoupon`, hơn là `doStep2` hoặc `processData`.
+Method names should state observable purpose or outcome—such as `isWithinCreditLimit`, `calculateShippingFee`, or `rejectExpiredCoupon`—rather than `doStep2` or `processData`.
 
-## 7. Giảm khoảng cách giữa thông tin liên quan trong cùng một phương thức
+## 7. Reducing Distance Between Related Information Within a Method
 
-### 7.1. Khai báo biến gần nơi dùng, giới hạn phạm vi sống
+### 7.1. Declare Variables Near Usage and Limit Their Lifetimes
 
-Xem ví dụ tính phần phụ phí:
+Consider calculating an additional fee:
 
 ~~~java
 int additionalFeeCents = 0;
-// ... nhiều đoạn xử lý không liên quan ...
+// ... many unrelated steps ...
 if (rushDelivery) {
     additionalFeeCents = 20_000;
 }
-// ... nhiều đoạn xử lý khác ...
+// ... many other steps ...
 return baseFeeCents + additionalFeeCents;
 ~~~
 
-Người đọc phải nhớ một biến được khai báo từ lâu và xác định xem nó có bị cập nhật ở nơi nào khác hay không.
+Readers must remember a variable declared long before and check whether it gets mutated anywhere in between.
 
-Nếu quy tắc đủ đơn giản, có thể đưa phép tính gần nơi kết quả được sử dụng:
+If the rule is simple enough, move the calculation near where the result is used:
 
 ~~~java
 int additionalFeeCents = rushDelivery ? 20_000 : 0;
 return Math.addExact(baseFeeCents, additionalFeeCents);
 ~~~
 
-Ví dụ này minh họa cách rút ngắn phạm vi biến và tập trung phép tính; `Math.addExact` còn xác định rõ hành vi nếu tổng vượt giới hạn của `int`. Khi refactor mã thật, phải kiểm tra lại yêu cầu và hành vi tràn số hiện tại trước khi thay phép `+` bằng `Math.addExact`, vì việc thêm ngoại lệ có thể là thay đổi hợp đồng.
+This example illustrates shortening variable scope and focusing the calculation; `Math.addExact` also makes overflow behavior explicit for `int`. When refactoring real code, verify current requirements and overflow behavior before replacing `+` with `Math.addExact`, because adding an exception may alter the contract.
 
-Giảm khoảng cách thường đồng nghĩa với:
+Reducing distance typically means:
 
-- Khai báo biến sau khi đã có đủ dữ liệu để gán giá trị một lần.
-- Ưu tiên biến cục bộ ít bị gán lại khi không cần cập nhật.
-- Đặt kiểm tra tiền điều kiện gần điểm bắt đầu sử dụng dữ liệu cần bảo vệ.
-- Không để một biến trạng thái “đi qua” nhiều nhánh không liên quan.
+- Declaring variables only once enough data is available to assign them a single time.
+- Preferring local variables that are rarely reassigned when mutation is unnecessary.
+- Placing precondition checks near the start of using the data they protect.
+- Not letting a state variable “travel through” many unrelated branches.
 
-### 7.2. Đặt quy tắc và hằng số tại ranh giới sở hữu phù hợp
+### 7.2. Place Rules and Constants at the Appropriate Ownership Boundary
 
-Ví dụ:
+Example:
 
 ~~~java
 final class ShippingPolicy {
@@ -317,13 +317,13 @@ final class ShippingPolicy {
 }
 ~~~
 
-Hai hằng số được định nghĩa gần quy tắc sử dụng chúng và có tên chứa đơn vị. Người đọc có thể hiểu mức phí mà không cần lần theo “magic number” rải rác. Cách này phù hợp khi chính sách chỉ thuộc về một thành phần.
+Both constants are defined close to the rule that uses them and include units in their names. Readers can see the fee structure without chasing scattered “magic numbers”. This works well when the policy belongs to a single component.
 
-Nếu nhiều service phải chia sẻ giá trị, việc sao chép hằng số tới mỗi service không còn là “đặt gần” đúng nghĩa: nó tạo nhiều nguồn sự thật. Khi ấy, cần một hợp đồng hay cơ chế quản lý chính sách phù hợp. **Gần về ý nghĩa và có một nơi chịu trách nhiệm** quan trọng hơn việc giữ mọi khai báo nằm sát nhau theo số dòng.
+If multiple services must share values, copying constants into each service is not truly “placing them close”: it creates multiple sources of truth. In that case, a shared contract or policy-management mechanism is needed. **Semantic closeness and a single owner** matter more than keeping every declaration adjacent by line number.
 
-### 7.3. Đặt thông tin cần sửa cùng nhau tại một ranh giới
+### 7.3. Group Information That Must Change Together at One Boundary
 
-Ví dụ chính sách có hai tham số luôn thay đổi cùng một chiến dịch:
+Suppose a policy has two parameters that always change together for a campaign:
 
 ~~~java
 record ShippingSettings(int freeFromCents, int flatFeeCents) {
@@ -335,27 +335,27 @@ record ShippingSettings(int freeFromCents, int flatFeeCents) {
 }
 ~~~
 
-Gom chúng vào một kiểu dữ liệu có tên làm rõ sự gắn kết của hai giá trị. Nó giúp người bảo trì tìm được ranh giới thay đổi và chỗ xác thực. Nhưng nếu các tham số độc lập hoàn toàn hoặc lớp chứa hàng chục trường không liên quan, gom tất cả vào một kiểu chung sẽ giảm tính gắn kết.
+Grouping them into a named data type clarifies the cohesion of the two values. It helps maintainers find the change boundary and validation site. However, if parameters are completely independent or a class accumulates dozens of unrelated fields, bundling them all into one type reduces cohesion.
 
-## 8. Gần nhau về ý nghĩa, không phải nhồi mọi thứ vào một khối
+## 8. Semantically Close, Not Crammed Into One Block
 
-Một phương thức dài 200 dòng có thể chứa tất cả thông tin trong cùng một file, nhưng người đọc vẫn phải tìm quy tắc ở nhiều vị trí. Ở chiều ngược lại, tách mỗi biểu thức thành một helper nhỏ có thể làm người đọc phải nhảy liên tục giữa các nơi.
+A 200-line method may keep all information in a single file, yet readers still have to hunt for rules across many locations. At the opposite extreme, splitting every expression into a tiny helper forces readers to bounce around constantly.
 
-Mục tiêu là **local reasoning**: có thể hiểu một bước xử lý bằng ngữ cảnh gần nhất và một số ít hợp đồng rõ ràng.
+The goal is **local reasoning**: being able to understand a processing step from its immediate context and a small number of clear contracts.
 
-Một luồng xử lý đơn hàng thường gồm những trách nhiệm khác nhau:
+An order-processing flow often involves distinct responsibilities:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu đặt hàng"] --> B["Kiểm tra dữ liệu đầu vào"]
-    B --> C["Áp dụng quy tắc giá và giảm giá"]
-    C --> D["Lưu giao dịch"]
-    D --> E["Phát sự kiện xác nhận"]
+    A["Receive order request"] --> B["Validate input data"]
+    B --> C["Apply pricing and discount rules"]
+    C --> D["Persist transaction"]
+    D --> E["Publish confirmation event"]
 ~~~
 
-Không nhất thiết đưa cả năm bước vào cùng một phương thức hay tách thành năm module độc lập. Có thể giữ một phương thức **điều phối** ngắn mô tả thứ tự, còn những quy tắc phức tạp nhưng có trách nhiệm rõ ràng được đặt trong thành phần chuyên trách.
+You do not have to cram all five steps into one method or split them into five independent modules. You can keep a short **orchestration** method describing the sequence, while complex rules with clear responsibilities live in dedicated components.
 
-Ví dụ ở mức ý tưởng:
+Conceptual example:
 
 ~~~java
 OrderResult placeOrder(PlaceOrderCommand command) {
@@ -367,38 +367,38 @@ OrderResult placeOrder(PlaceOrderCommand command) {
 }
 ~~~
 
-Đoạn trên chỉ minh họa khả năng đọc của luồng điều phối. Các kiểu dữ liệu và thành phần phụ thuộc là giả định; nó không trình bày giao dịch, cơ chế đảm bảo phát sự kiện hay xử lý lỗi khi ghi dữ liệu thành công nhưng gửi sự kiện thất bại.
+This snippet only illustrates orchestration readability. Data types and dependencies are hypothetical; it does not cover transactions, guaranteed event delivery, or error handling when persistence succeeds and event publishing fails.
 
-Người đọc nhìn thấy trình tự chính ngay tại một vị trí; để sửa quy tắc giá, họ đi đến thành phần `pricing`. Nếu tất cả chi tiết về giá bị phân tán tiếp thành nhiều helper không có tên ý nghĩa, khả năng đọc vẫn kém.
+Readers see the main sequence right in one place; to adjust pricing rules, they go to the `pricing` component. If pricing details themselves are scattered into many poorly named helpers, readability remains poor.
 
-### 8.1. Một số nguyên tắc tổ chức thông tin
+### 8.1. Practical Guidelines for Organizing Information
 
-| Thông tin cần gắn kết | Vị trí thường phù hợp | Lý do |
+| Information to keep cohesive | Usually appropriate location | Reason |
 | --- | --- | --- |
-| Giá trị trung gian của một phép tính | Biến cục bộ gần chỗ sử dụng | Giảm phạm vi phải theo dõi trạng thái. |
-| Điều kiện bảo vệ thao tác | Ngay trước thao tác hoặc ở đầu quy trình hợp lệ | Dễ thấy tiền điều kiện. |
-| Hằng số riêng của một quy tắc | Cùng thành phần sở hữu quy tắc | Giảm tìm kiếm và tránh “giá trị ma thuật”. |
-| Các bước cùng mô tả một nghiệp vụ | Một phương thức điều phối rõ ràng | Dễ nhìn thứ tự và mục tiêu. |
-| Logic nghiệp vụ độc lập và đủ phức tạp | Phương thức/class có tên theo nghiệp vụ | Dễ kiểm thử, sửa và review. |
-| Hợp đồng giữa nhiều thành phần | Kiểu dữ liệu/API/tài liệu hợp đồng có nơi sở hữu rõ | Tránh mỗi bên hiểu một cách. |
-| Lý do của quyết định bất thường | Comment ngắn, test theo yêu cầu hoặc tài liệu quyết định dễ tìm | Giảm phụ thuộc vào trí nhớ người viết. |
+| Intermediate value of a calculation | Local variable near usage | Shrinks the span over which state must be tracked. |
+| Guard condition for an operation | Immediately before the operation or at start of valid flow | Makes preconditions easy to spot. |
+| Constant specific to one rule | Same component owning the rule | Cuts searching and avoids “magic values”. |
+| Steps describing one workflow | One clear orchestration method | Easy to see order and objective. |
+| Independent, sufficiently complex business logic | Method/class named after domain concept | Easy to test, modify, and review. |
+| Cross-component contract | Data type/API/contract doc with clear owner | Prevents differing interpretations. |
+| Rationale for an unusual decision | Short comment, requirement test, or easy-to-find decision doc | Reduces reliance on author memory. |
 
-## 9. Những đánh đổi cần tránh khi làm phẳng mã
+## 9. Trade-offs to Avoid When Flattening Code
 
-### 9.1. Early return có thể bỏ qua việc bắt buộc phải làm
+### 9.1. Early Return Can Skip Mandatory Cleanup
 
-Ví dụ xử lý chưa an toàn:
+Unsafe example:
 
 ~~~java
 Resource resource = openResource();
 if (!isValid(request)) {
-    return; // Resource chưa được đóng!
+    return; // Resource is not closed!
 }
 use(resource);
 resource.close();
 ~~~
 
-Một cách phù hợp hơn là bảo đảm tài nguyên luôn được đóng bằng `try-with-resources` nếu kiểu tài nguyên hỗ trợ `AutoCloseable`:
+A better approach is ensuring the resource is always closed using `try-with-resources` when the resource implements `AutoCloseable`:
 
 ~~~java
 try (Resource resource = openResource()) {
@@ -406,14 +406,14 @@ try (Resource resource = openResource()) {
         return;
     }
     use(resource);
-} // Đóng resource khi rời khối, kể cả return hoặc ném ngoại lệ
+} // Closes resource upon leaving block, including return or thrown exception
 ~~~
 
-Ở đây `Resource`, `openResource` và `use` là các thành phần minh họa. Trong Java, cú pháp này hợp lệ khi `Resource` triển khai `AutoCloseable`.
+Here `Resource`, `openResource`, and `use` are illustrative components. In Java, this syntax is valid when `Resource` implements `AutoCloseable`.
 
-Không nên bỏ các bước bù trừ, lưu nhật ký bắt buộc hoặc dọn trạng thái chỉ để giảm tầng thụt lề. Với giao dịch database, còn cần xem xét commit/rollback và tính nguyên tử. Guard clause có thể tốt hơn nếu đặt **trước** khi tạo tác dụng phụ; nhưng thứ tự ấy phải được kiểm tra theo hành vi thực.
+Do not skip compensation steps, mandatory audit logging, or state cleanup just to reduce indentation. With database transactions, commit/rollback and atomicity must also be considered. Guard clauses work better when placed **before** side effects occur; still, that order must be verified against actual behavior.
 
-### 9.2. Đảo thứ tự điều kiện có thể đổi hành vi
+### 9.2. Reordering Conditions Can Change Behavior
 
 ~~~java
 if (account != null && account.active()) {
@@ -421,19 +421,19 @@ if (account != null && account.active()) {
 }
 ~~~
 
-Không thể tự ý đổi thành:
+Never arbitrarily rewrite this as:
 
 ~~~java
 if (account.active() && account != null) {
-    // Có thể ném NullPointerException khi account == null
+    // May throw NullPointerException when account == null
 }
 ~~~
 
-Ngay cả khi hai điều kiện không có `null`, đổi vị trí các lời gọi có tác dụng phụ vẫn có thể tạo kết quả khác. Khi refactor `if` lồng nhau thành một biểu thức ghép, phải xét **ngắn mạch, thứ tự gọi, ngoại lệ và tác dụng phụ**.
+Even when neither condition involves `null`, swapping calls with side effects can produce different results. When refactoring nested `if` statements into a compound expression, check **short-circuiting, call ordering, exceptions, and side effects**.
 
-### 9.3. Tách phương thức quá mức tăng số lần chuyển ngữ cảnh
+### 9.3. Excessive Method Extraction Increases Context Switching
 
-Ví dụ:
+Example:
 
 ~~~java
 int calculateTotal(Cart cart) {
@@ -449,42 +449,42 @@ int stepTwo(Cart cart) {
 }
 ~~~
 
-Ba phương thức không thêm ý nghĩa nghiệp vụ; người đọc bị buộc đi qua nhiều điểm trung gian chỉ để biết một giá trị. Nếu không có lợi ích riêng về hợp đồng, cô lập phụ thuộc hoặc tái sử dụng, mã trực tiếp thường dễ đọc hơn.
+Three methods add no domain meaning; readers are forced through multiple hops just to retrieve a single value. Unless there is a concrete benefit in contract clarity, dependency isolation, or reuse, direct code is usually easier to read.
 
-### 9.4. Biểu thức “gọn” chưa chắc dễ đọc
+### 9.4. “Compact” Expressions Are Not Always Readable
 
 ~~~java
 int fee = vip ? subtotal > limit ? 0 : 10_000
               : subtotal > limit ? 15_000 : 30_000;
 ~~~
 
-Cách viết ngắn nhưng các nhóm điều kiện khó đối chiếu. Với nhiều nhánh nghiệp vụ, `if/else` rõ ràng, `switch` phù hợp hoặc bảng quyết định đôi khi đọc tốt hơn.
+The syntax is short, yet matching condition groups is hard. With multiple business branches, clear `if/else`, an appropriate `switch`, or a decision table is often easier to read.
 
-Trong Java, toán tử ba ngôi (`? :`) thích hợp cho **lựa chọn ngắn và hiển nhiên**; lồng nhiều toán tử chỉ để giảm số dòng thường không đem lại lợi ích.
+In Java, the ternary operator (`? :`) suits **short, obvious choices**; nesting multiple ternaries purely to save lines rarely pays off.
 
-### 9.5. “Một lối thoát duy nhất” cũng không phải luật cứng
+### 9.5. “Single Exit Point” Is Not a Hard Law Either
 
-Một số nhóm thích một `return` cuối hàm để tiện theo dõi. Điều này có thể hợp lý trong quy trình cần một khối hoàn tất chung. Tuy nhiên, gom mọi kết quả vào biến `result` rồi đặt nhiều nhánh sâu chỉ để có một `return` có thể làm mã khó hiểu hơn.
+Some teams prefer one `return` at the end of a method for easier tracking. That can make sense in workflows requiring a common finalization block. However, collecting every outcome into a `result` variable and building deep nested branches solely to have one `return` can make code harder to understand.
 
-Nên chọn cách giúp **điểm kết thúc và trách nhiệm dọn dẹp dễ kiểm chứng nhất**, thay vì tuyệt đối hóa số lượng `return`.
+Choose whichever structure makes **exit points and cleanup responsibilities easiest to verify**, instead of treating `return` count as an absolute rule.
 
-## 10. Bảo toàn hành vi khi refactor
+## 10. Preserving Behavior During Refactoring
 
-Một thay đổi làm mã phẳng hơn chỉ thực sự cải thiện chất lượng khi **không vô tình thay đổi kết quả và tác dụng phụ**. Trước khi sửa, hãy lập bảng các trường hợp quan trọng.
+A change that flattens code only improves quality when it **does not accidentally alter results or side effects**. Before editing, tabulate important cases.
 
-Với ví dụ giảm giá ở mục 4:
+For the discount example in section 4:
 
-| Đầu vào | Hành vi phải giữ |
+| Input | Behavior to preserve |
 | --- | --- |
-| `subtotalCents < 0`, bất kể khách hàng | Ném `IllegalArgumentException`. |
-| `customer == null` và tiền hợp lệ | Trả `false`. |
-| Khách hàng không hoạt động | Trả `false`. |
-| Khách hoạt động nhưng hạng dưới 2 | Trả `false`. |
-| Khách hạng 2, giỏ 99.999 | Trả `false`. |
-| Khách hạng 2, giỏ 100.000 | Trả `true`. |
-| Khách hạng cao hơn, giỏ vượt ngưỡng | Trả `true`. |
+| `subtotalCents < 0`, regardless of customer | Throw `IllegalArgumentException`. |
+| `customer == null` and valid amount | Return `false`. |
+| Inactive customer | Return `false`. |
+| Active customer with loyalty level under 2 | Return `false`. |
+| Level 2 customer, cart 99,999 | Return `false`. |
+| Level 2 customer, cart 100,000 | Return `true`. |
+| Higher level customer, cart above threshold | Return `true`. |
 
-Test JUnit 5 minh họa cho hai ranh giới và hợp đồng dữ liệu:
+Illustrative JUnit 5 tests for two boundaries and the data contract:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -516,79 +516,78 @@ class DiscountPolicyTest {
 }
 ~~~
 
-Đoạn test giả định phương thức ở mục 4 là phương thức `static` của lớp `DiscountPolicy` và bản ghi `Customer` nằm trong phạm vi package có thể truy cập. Khi đưa vào project thực, cần đặt các khai báo trong file Java phù hợp, cấu hình JUnit Jupiter và nhất quán tên class/phương thức.
+These tests assume the method from section 4 is a `static` method on `DiscountPolicy` and the `Customer` record is accessible in the package scope. When integrating into a real project, place declarations in appropriate Java files, configure JUnit Jupiter, and align class/method names.
 
-**Cách kiểm tra ý nghĩa của refactor:**
+**How to verify refactoring equivalence:**
 
-1. Đọc hai phiên bản và liệt kê đường đi có kết quả hoặc ngoại lệ khác nhau.
-2. Kiểm tra thứ tự đánh giá của các điều kiện và các lời gọi có tác dụng phụ.
-3. Chạy test cho trường hợp thường gặp và **giá trị biên**.
-4. Kiểm tra thay đổi phạm vi biến, tài nguyên, transaction và xử lý đồng thời nếu có.
-5. Yêu cầu người review giải thích nhanh “đường đi thành công” và “đường đi loại trừ” ở phiên bản mới.
+1. Read both versions and list any paths that produce different results or exceptions.
+2. Check evaluation order of conditions and calls with side effects.
+3. Run tests for common cases and **boundary values**.
+4. Check changes in variable scope, resources, transactions, and concurrency if applicable.
+5. Ask a reviewer to briefly explain the “success path” and “rejection paths” in the new version.
 
-Những test này là bằng chứng bảo vệ một số trường hợp đã chọn; không thay thế việc xem xét hành vi của mọi đường đi khác.
+These tests provide evidence protecting selected cases; they do not replace reviewing behavior across all other paths.
 
-## 11. Tình huống thực tế: duyệt yêu cầu hoàn tiền
+## 11. Real-World Scenario: Approving a Refund Request
 
-Một phương thức xử lý hoàn tiền đang có sáu tầng `if`:
+A refund-processing method currently has six nested `if` levels:
 
-- Yêu cầu tồn tại.
-- Người dùng đăng nhập.
-- Người dùng có quyền.
-- Đơn đã thanh toán.
-- Đơn chưa từng hoàn.
-- Số tiền hoàn không vượt số tiền đã trả.
+- Request exists.
+- User is logged in.
+- User is authorized.
+- Order is paid.
+- Order has never been refunded.
+- Refund amount does not exceed paid amount.
 
-Ở đáy các điều kiện, phương thức gọi cổng thanh toán, ghi cơ sở dữ liệu và gửi thông báo.
+At the bottom of the conditions, the method calls the payment gateway, writes to the database, and sends a notification.
 
-### 11.1. Vấn đề về khả năng đọc
+### 11.1. Readability Problems
 
-Người bảo trì phải giữ sáu điều kiện trong đầu để tìm lúc nào giao dịch được thực hiện. Các lỗi `null`, không có quyền, sai trạng thái và vượt số tiền có thể đều bị xử lý ở cuối phương thức, khiến khó biết lỗi nào có ưu tiên.
+Maintainers must hold six conditions in mind to see when the transaction actually executes. Errors for `null`, unauthorized access, invalid status, and excessive amount may all be handled at the end of the method, obscuring error precedence.
 
-Nếu điều kiện cấp quyền nằm trong controller, kiểm tra trạng thái nằm ở service và phép so sánh tiền ở một utility không tên rõ nghĩa, việc hiểu toàn bộ hành vi cần nhiều lượt chuyển file. Việc sửa quy tắc có nguy cơ bỏ sót một điểm kiểm tra.
+If authorization lives in a controller, status checks live in a service, and amount comparison sits in a vaguely named utility, understanding the full behavior requires multiple file switches. Updating a rule risks missing one check site.
 
-### 11.2. Hướng cải thiện
+### 11.2. Direction for Improvement
 
-Có thể chia trách nhiệm theo **ranh giới nghiệp vụ thực sự**:
+Responsibilities can be divided along **real business boundaries**:
 
-1. Xác định hợp đồng đầu vào và quyền truy cập; trường hợp không hợp lệ kết thúc rõ ràng.
-2. Gom những quy tắc xác định một yêu cầu hoàn tiền đủ điều kiện vào một nơi có tên thể hiện ý định.
-3. Giữ luồng điều phối ngắn để nhìn thấy thứ tự: **kiểm tra → thực hiện hoàn tiền → lưu trạng thái → phát thông báo**.
-4. Dùng cơ chế phù hợp để bảo vệ tính nhất quán khi cổng thanh toán hoặc database thất bại; không mặc định các bước bên ngoài có thể được rollback trong cùng một transaction.
-5. Đặt test bên cạnh hợp đồng: thiếu quyền, đã hoàn, đúng ngưỡng, vượt số tiền, lỗi từ cổng thanh toán và lặp lại yêu cầu.
+1. Define input and authorization contracts; invalid cases terminate explicitly.
+2. Gather rules determining whether a refund request is eligible into one intent-expressing place.
+3. Keep the orchestration flow short so the sequence is clear: **check → execute refund → save state → send notification**.
+4. Use appropriate mechanisms to protect consistency when the payment gateway or database fails; do not assume external calls roll back inside the same transaction.
+5. Place tests next to contracts: missing permission, already refunded, exact limit, exceeding paid amount, gateway failure, and duplicate requests.
 
-Không nên làm phẳng luồng bằng cách đổi thứ tự “kiểm tra quyền” và “thực hiện hoàn tiền”, cũng không nên gọi hoàn tiền trước rồi mới trả về lỗi. Một phương thức trông gọn nhưng đổi thứ tự tác dụng phụ sẽ gây hậu quả nghiêm trọng.
+Do not flatten the flow by reversing the order of “check authorization” and “execute refund”, nor call the refund first and return an error afterward. A method that looks tidy yet reorders side effects causes severe consequences.
 
-### 11.3. Câu hỏi review hữu ích
+### 11.3. Useful Review Questions
 
-Người review có thể hỏi:
+Reviewers can ask:
 
-- “Tôi có thể nhìn ở một nơi và hiểu tất cả điều kiện trước khi tiền được hoàn không?”
-- “Một trường hợp bị từ chối có thoát rõ ràng trước khi tạo tác dụng phụ không?”
-- “Muốn thay đổi quy tắc về hạn mức hoàn tiền, tôi phải sửa những nơi nào?”
-- “Các tên phương thức có đủ mô tả ý định, hay tôi phải mở nhiều file mới biết chúng làm gì?”
-- “Test nào cho biết việc làm phẳng không làm thay đổi kết quả và thứ tự hành động?”
+- “Can I look in one place and understand all conditions before money is refunded?”
+- “Does a rejected case exit cleanly before producing side effects?”
+- “If I need to change the refund limit rule, which places must I update?”
+- “Do method names describe intent well enough, or must I open many files to learn what they do?”
+- “Which tests show that flattening did not change outcomes or action ordering?”
 
-Đây là các câu hỏi thực dụng hơn việc chỉ đếm số dấu ngoặc mở hoặc số dòng.
+These questions are far more practical than simply counting opening braces or lines of code.
 
-## 12. Checklist áp dụng khi viết và review mã
+## 12. Checklist for Writing and Reviewing Code
 
-- [ ] Người đọc có thể tìm hành động chính mà không phải giữ quá nhiều điều kiện lồng nhau.
-- [ ] Trường hợp không hợp lệ được xử lý rõ, ưu tiên guard clause khi không làm đổi hành vi.
-- [ ] Trong vòng lặp, `continue` hoặc `break` được dùng đúng phạm vi và không bỏ qua hành động bắt buộc.
-- [ ] Điều kiện phức tạp có tên giải thích **ý định**, không chỉ che giấu biểu thức phía sau helper mơ hồ.
-- [ ] Biến cục bộ được khai báo đủ gần nơi dùng; ít cập nhật không cần thiết.
-- [ ] Quy tắc, hằng số và kiểm tra đầu vào nằm gần ranh giới chịu trách nhiệm của chúng.
-- [ ] Các thông tin thường phải thay đổi cùng nhau được nhóm hợp lý, không bị sao chép ở nhiều nguồn.
-- [ ] Tôi có thể đọc luồng chính mà không phải nhảy qua quá nhiều file với tên không rõ nghĩa.
-- [ ] Tôi không chia hàm hoặc gom hàm chỉ để đạt chỉ số độ sâu, độ dài hoặc số lượng `return`.
-- [ ] Việc refactor giữ nguyên thứ tự đánh giá, ngoại lệ, tác dụng phụ và dọn tài nguyên.
-- [ ] Có ca test bảo vệ các trường hợp biên và quy tắc quan trọng trước/sau thay đổi.
-- [ ] Người bảo trì khác có thể giải thích nhanh điều kiện, kết quả và vị trí cần sửa.
+- [ ] Readers can locate the main action without holding too many nested conditions in mind.
+- [ ] Invalid cases are handled clearly, preferring guard clauses when behavior does not change.
+- [ ] Inside loops, `continue` or `break` is used within proper scope and does not skip mandatory actions.
+- [ ] Complex conditions have names explaining **intent**, rather than merely hiding expressions behind vague helpers.
+- [ ] Local variables are declared close enough to usage; unnecessary mutations are avoided.
+- [ ] Rules, constants, and input checks live near the boundaries responsible for them.
+- [ ] Information that tends to change together is grouped sensibly, not duplicated across sources.
+- [ ] I can read the main flow without jumping across too many files with unclear names.
+- [ ] I am not splitting or merging functions solely to hit depth, length, or `return`-count metrics.
+- [ ] Refactoring preserves evaluation order, exceptions, side effects, and resource cleanup.
+- [ ] Test cases protect boundary values and key rules before and after changes.
+- [ ] Another maintainer can quickly explain the conditions, outcomes, and edit locations.
 
-## 13. Tổng kết
+## 13. Summary
 
-**Giới hạn mức lồng nhau** giúp người đọc không phải giữ quá nhiều trạng thái và điều kiện trong đầu. **Giảm khoảng cách giữa thông tin liên quan** giúp họ hiểu một hành vi ở nơi phù hợp mà không cần lần theo những mảnh logic rải rác.
+**Limiting nesting depth** keeps readers from holding excessive state and conditions in working memory. **Reducing distance between related information** lets them understand a behavior in the right place without tracing scattered logic fragments.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, đây là hai thực hành cụ thể để làm mã **dễ hiểu hơn**, từ đó **dễ kiểm thử, sửa đổi và tin cậy hơn**. Hãy ưu tiên đường đi chính rõ ràng, tên diễn đạt ý định, biến và quy tắc ở đúng ranh giới; đồng thời bảo vệ hành vi bằng kiểm thử. Số tầng lồng nhau và số dòng chỉ là tín hiệu để xem xét, còn tiêu chí quyết định là **chi phí hiểu và thay đổi mã trong ngữ cảnh thực tế**.
-
+In **CODE_QUALITY_FUNDAMENTALS**, these are two concrete practices to make code **easier to understand**, and thereby **easier to test, modify, and trust**. Favor a clear main path, intent-expressing names, variables and rules at the right boundaries, and protect behavior with tests. Nesting levels and line counts are only signals to inspect; the deciding criterion is **the cost of understanding and changing code in its real context**.

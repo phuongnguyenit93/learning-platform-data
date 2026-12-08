@@ -1,164 +1,164 @@
-# So sánh build sạch, build tăng dần và build dùng cache
+# Comparing Clean Builds, Incremental Builds, and Cached Builds
 
-Khi làm việc với dự án Java, cùng một lệnh build có thể mất vài giây ở lần chạy sau nhưng lâu hơn đáng kể khi chạy lần đầu hoặc sau khi dọn output. Sự khác biệt thường đến từ cách build tool sử dụng output hiện có, kiểm tra thay đổi đầu vào và tái sử dụng kết quả đã tạo trước đó.
+When working on a Java project, the same build command can take just a few seconds on a subsequent run yet noticeably longer on the first run or after clearing outputs. The difference typically comes from how the build tool uses existing outputs, checks input changes, and reuses previously produced results.
 
-Ba cách chạy thường được so sánh là **build sạch (clean build)**, **build tăng dần (incremental build)** và **build dùng cache (cached build)**. Chúng có mục tiêu và điều kiện khác nhau. Build sạch giúp xác nhận có thể tạo output từ đầu vào được quản lý; build tăng dần tránh làm lại công việc không cần thiết trong workspace hiện tại; build dùng cache tái sử dụng kết quả tương ứng với inputs đã biết, kể cả khi output cục bộ không còn.
+Three execution modes commonly compared are **clean builds**, **incremental builds**, and **cached builds**. They have different goals and preconditions. A clean build verifies that outputs can be generated from managed inputs; an incremental build avoids repeating unnecessary work inside the current workspace; a cached build reuses results matching known inputs, even when local outputs are gone.
 
-Để so sánh đúng, cần phân biệt cache của task với cache dependency, configuration cache, trạng thái daemon và dữ liệu còn lại trong workspace. Nếu chỉ nhìn thời gian chạy một lệnh `build`, rất dễ kết luận sai về hiệu năng hoặc bỏ sót lỗi correctness.
+To compare accurately, distinguish task caches from dependency caches, configuration caches, daemon state, and leftover data in the workspace. Looking solely at the duration of a single `build` command makes it easy to draw wrong performance conclusions or miss correctness bugs.
 
-## 1. Ba kiểu build và mục tiêu của từng kiểu
+## 1. Three Build Types and Their Goals
 
-### 1.1. Build sạch (clean build)
+### 1.1. Clean Build
 
-Build sạch xóa output do build trước tạo ra rồi thực hiện lại các bước cần thiết để tạo artifact. Với Gradle, thường dùng:
+A clean build deletes outputs created by prior builds and then re-executes the steps needed to produce artifacts. With Gradle, this commonly uses:
 
 ```bash
 ./gradlew clean build
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Gradle `clean` thường xóa thư mục output của project như `build/`; Maven `clean` thường xóa `target/`. Sau đó build tool biên dịch, xử lý resource, chạy test và đóng gói theo task/lifecycle được yêu cầu.
+Gradle `clean` typically deletes project output directories like `build/`; Maven `clean` typically deletes `target/`. Then the build tool compiles, processes resources, runs tests, and packages according to requested tasks/lifecycles.
 
-Build sạch trả lời câu hỏi: *Nếu không dựa vào output project còn sót lại từ lần build trước, build có thể tạo ra kết quả cần thiết từ các đầu vào hiện tại không?*
+A clean build answers the question: *Without relying on leftover project outputs from a previous build, can the build generate the needed results from current inputs?*
 
-Build sạch không nhất thiết là một build hoàn toàn không dùng bất kỳ cache nào. Ví dụ, Gradle `clean build` vẫn có thể dùng local/remote build cache nếu cache được bật; dependency metadata và artifact đã tải cũng có thể còn trong cache người dùng. Vì vậy, phải xác định rõ “sạch” đang nói đến output project, task cache hay cả dependency cache.
+A clean build is not necessarily a build completely devoid of any cache. For instance, Gradle `clean build` can still use local/remote build caches if caching is enabled; downloaded dependency metadata and artifacts may also remain in user caches. Therefore, specify clearly whether "clean" refers to project outputs, task caches, or dependency caches as well.
 
-### 1.2. Build tăng dần (incremental build)
+### 1.2. Incremental Build
 
-Build tăng dần tận dụng output đã có và chỉ làm lại công việc bị ảnh hưởng bởi thay đổi đầu vào. Nếu không có gì thay đổi, nhiều task có thể được đánh dấu `UP-TO-DATE` hoặc được bỏ qua theo cơ chế incremental của plugin.
+An incremental build leverages existing outputs and redoes only the work affected by input changes. If nothing changed, many tasks can be marked `UP-TO-DATE` or skipped per plugin incremental logic.
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew build
 ```
 
-Chạy lại cùng lệnh trong cùng workspace khi source và inputs không đổi thường cho nhiều task `UP-TO-DATE`. Nếu sửa một Java source file, các task phụ thuộc vào source đó có thể chạy lại, trong khi task không bị ảnh hưởng tiếp tục dùng output hiện có.
+Re-running the same command in the same workspace when sources and inputs are unchanged typically marks many tasks `UP-TO-DATE`. Modifying a Java source file causes tasks depending on that source to re-run, while unaffected tasks keep using existing outputs.
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw verify
 ```
 
-Maven và các plugin có thể tránh một số công việc dựa trên timestamp, trạng thái output hoặc logic incremental riêng. Tuy nhiên, Maven core không cung cấp một mô hình up-to-date/task-output cache tổng quát tương đương Gradle cho mọi plugin. Hành vi incremental phụ thuộc goal/plugin và cấu hình.
+Maven and its plugins can avoid some work based on timestamps, output state, or plugin-specific incremental logic. However, Maven core does not provide a general up-to-date/task-output cache model equivalent to Gradle across all plugins. Incremental behavior depends on specific goals/plugins and configuration.
 
-Build tăng dần trả lời câu hỏi: *Trong workspace hiện tại, sau thay đổi này, những phần nào thực sự cần được xử lý lại?*
+An incremental build answers the question: *Within the current workspace, after this change, which parts actually need to be reprocessed?*
 
-### 1.3. Build dùng cache (cached build)
+### 1.3. Cached Build
 
-Build dùng cache tái sử dụng kết quả đã được lưu từ một lần thực thi trước khi build tool xác định inputs hiện tại tương ứng với cache entry đó. Kết quả có thể đến từ local cache hoặc remote cache.
+A cached build reuses results saved from an earlier execution when the build tool determines current inputs match that cache entry. Results can come from a local cache or a remote cache.
 
-Với Gradle, task có thể được đánh dấu `FROM-CACHE` khi output được lấy từ build cache. Ví dụ:
+With Gradle, tasks can be marked `FROM-CACHE` when outputs are retrieved from the build cache. Example:
 
 ```bash
 ./gradlew build --build-cache
 ```
 
-Nếu output task bị xóa bởi `clean`, nhưng cache entry còn và task đủ điều kiện cache, Gradle có thể lấy output từ cache thay vì thực thi lại task.
+If task outputs were deleted by `clean`, yet the cache entry still exists and the task is cache-eligible, Gradle can pull outputs from the cache instead of re-executing the task.
 
-Build dùng cache trả lời câu hỏi: *Kết quả cho đúng tập inputs này đã được tạo và lưu trước đó chưa, để có thể tái sử dụng an toàn không?*
+A cached build answers the question: *Has the result for this exact set of inputs already been produced and stored earlier so it can be safely reused?*
 
-Cache không có nghĩa là dùng output cũ một cách tùy ý. Một cache entry chỉ an toàn khi task khai báo đầy đủ inputs/outputs, thực thi xác định và cache key đại diện đúng mọi yếu tố ảnh hưởng kết quả.
+Caching does not mean reusing stale outputs arbitrarily. A cache entry is safe only when a task declares complete inputs/outputs, executes deterministically, and its cache key accurately represents every factor affecting the result.
 
-## 2. So sánh tổng quan
+## 2. High-Level Comparison
 
-| Đặc điểm | Build sạch | Build tăng dần | Build dùng cache |
+| Characteristic | Clean Build | Incremental Build | Cached Build |
 |---|---|---|---|
-| Mục tiêu | Tạo lại output từ đầu trong project workspace. | Chỉ làm lại phần bị ảnh hưởng bởi thay đổi. | Tái sử dụng output đã lưu cho inputs tương ứng. |
-| Output cục bộ | Thường bị xóa trước khi build. | Được giữ lại và kiểm tra. | Có thể được khôi phục từ cache nếu output cục bộ thiếu. |
-| Thời gian thường gặp | Lâu hơn vì phải tạo lại output. | Nhanh khi thay đổi ít hoặc không đổi. | Nhanh nếu có cache hit phù hợp. |
-| Dùng để xác minh | Khả năng build từ trạng thái output sạch. | Độ chính xác của up-to-date/incremental logic. | Tính đúng đắn và khả năng tái sử dụng cache. |
-| Rủi ro cần chú ý | Có thể vẫn dùng cache hoặc dependency cache nếu chưa tắt. | Đầu vào ẩn có thể khiến output stale. | Inputs khai báo thiếu có thể làm cache trả output sai. |
-| Tình huống điển hình | CI clean verification, trước release, điều tra output cũ. | Developer sửa code thường xuyên. | CI nhiều nhánh, nhiều runner hoặc build lặp lại. |
+| Goal | Recreate outputs from scratch in project workspace. | Redo only parts affected by changes. | Reuse stored outputs for matching inputs. |
+| Local outputs | Usually deleted before building. | Retained and checked. | Can be restored from cache if local outputs are missing. |
+| Typical duration | Longer because outputs must be recreated. | Fast when changes are small or absent. | Fast on matching cache hits. |
+| Used to verify | Ability to build from a clean output state. | Accuracy of up-to-date/incremental logic. | Correctness and reusability of cache. |
+| Risks to watch | May still use build cache or dependency cache unless disabled. | Hidden inputs can leave outputs stale. | Missing input declarations can make cache return wrong outputs. |
+| Typical scenario | CI clean verification, pre-release, investigating stale outputs. | Developer editing code frequently. | CI across branches, multiple runners, or repeated builds. |
 
-Ba kiểu này không phải ba lệnh hoàn toàn tách biệt. Một invocation có thể xóa output trước, sau đó dùng build cache để khôi phục một số task output. Một invocation khác có thể dùng up-to-date checking cho task này và cache hit cho task khác.
+These three modes are not completely isolated commands. One invocation can delete outputs first and then use the build cache to restore some task outputs. Another invocation can use up-to-date checking for one task and a cache hit for another.
 
-## 3. Những loại cache cần phân biệt
+## 3. Types of Caches to Distinguish
 
-Trong một build Java có thể có nhiều lớp cache. Chúng lưu những thứ khác nhau và không bị xóa bởi cùng một lệnh.
+In a Java build there can be multiple cache layers. They store different things and are not cleared by the same command.
 
-| Loại cache/trạng thái | Nội dung được giữ | Ví dụ |
+| Cache/State Type | Stored Contents | Example |
 |---|---|---|
-| Project outputs | Class, resource, JAR và report do build hiện tại tạo. | `build/`, `target/`. |
-| Gradle up-to-date history | Thông tin để so sánh task inputs/outputs giữa các invocation trong workspace. | Task `UP-TO-DATE`. |
-| Gradle build cache | Output của task cacheable theo cache key. | Local/remote cache, task `FROM-CACHE`. |
-| Gradle configuration cache | Kết quả cấu hình build để tránh cấu hình lại toàn bộ. | Configuration cache entry. |
-| Dependency cache | Metadata và artifact dependency đã resolve/tải. | Gradle user home hoặc Maven local repository. |
-| Gradle Daemon/JVM state | Process JVM đang chạy, class đã nạp, runtime state. | Gradle Daemon còn idle. |
-| Maven plugin state | Timestamp, marker hoặc dữ liệu incremental do plugin quản lý. | Plugin compiler/resources/generator. |
+| Project outputs | Classes, resources, JARs, and reports created by the current build. | `build/`, `target/`. |
+| Gradle up-to-date history | Information comparing task inputs/outputs across invocations in a workspace. | `UP-TO-DATE` tasks. |
+| Gradle build cache | Outputs of cacheable tasks keyed by cache key. | Local/remote cache, `FROM-CACHE` tasks. |
+| Gradle configuration cache | Build configuration results to avoid reconfiguring everything. | Configuration cache entries. |
+| Dependency cache | Resolved/downloaded dependency metadata and artifacts. | Gradle user home or Maven local repository. |
+| Gradle Daemon/JVM state | Running JVM process, loaded classes, runtime state. | Idle Gradle Daemon. |
+| Maven plugin state | Timestamps, markers, or incremental data managed by plugins. | Compiler/resources/generator plugins. |
 
-### 3.1. Project output không phải build cache
+### 3.1. Project Outputs Are Not the Build Cache
 
-File `.class` trong `build/classes` hoặc `target/classes` là output nằm trong workspace. Nếu task được đánh giá `UP-TO-DATE`, Gradle có thể giữ nguyên output đó và không chạy task.
+`.class` files in `build/classes` or `target/classes` are outputs living in the workspace. If a task evaluates as `UP-TO-DATE`, Gradle can keep those outputs and skip running the task.
 
-Build cache là nơi lưu kết quả có thể tái sử dụng. Nếu xóa `build/`, output cục bộ mất nhưng cache entry có thể vẫn còn.
+The build cache is where reusable results are stored. Deleting `build/` removes local outputs, yet cache entries may still remain.
 
-### 3.2. Dependency cache không phải task output cache
+### 3.2. Dependency Cache Is Not Task Output Cache
 
-Gradle cache và Maven local repository lưu metadata/artifact dependency đã resolve. `clean` thường không xóa chúng.
+Gradle cache and Maven local repository store resolved dependency metadata/artifacts. `clean` does not normally delete them.
 
-Ví dụ, build sạch vẫn có thể không cần tải lại `org.example:library:1.2.0` vì dependency artifact đã có trong cache. Điều này không có nghĩa task compile đã lấy output từ build cache.
+For example, a clean build may still avoid re-downloading `org.example:library:1.2.0` because the dependency artifact is already in the cache. This does not mean the compile task pulled its outputs from the build cache.
 
-### 3.3. Configuration cache không phải build cache
+### 3.3. Configuration Cache Is Not Build Cache
 
-Gradle Configuration Cache lưu kết quả cấu hình build. Nó giảm chi phí configuration, không trực tiếp lưu class/JAR output của task.
+Gradle Configuration Cache stores the result of build configuration. It reduces configuration cost rather than directly storing task class/JAR outputs.
 
-Một build có thể đồng thời:
+A build can simultaneously:
 
-- Reuse Gradle Daemon.
-- Reuse Configuration Cache.
-- Đánh dấu một số task `UP-TO-DATE`.
-- Lấy output task khác `FROM-CACHE`.
-- Dùng dependency đã có trong dependency cache.
+- Reuse the Gradle Daemon.
+- Reuse the Configuration Cache.
+- Mark some tasks `UP-TO-DATE`.
+- Fetch other task outputs `FROM-CACHE`.
+- Use dependencies already in the dependency cache.
 
-Khi phân tích hiệu năng, cần nhận diện đúng cơ chế nào tạo ra phần tiết kiệm thời gian.
+When analyzing performance, identify accurately which mechanism produced the time savings.
 
-## 4. Gradle: up-to-date checking hoạt động thế nào?
+## 4. Gradle: How Does Up-to-Date Checking Work?
 
-Gradle theo dõi inputs và outputs của task. Khi task được yêu cầu, Gradle so sánh trạng thái hiện tại với execution history trước đó.
+Gradle tracks a task's inputs and outputs. When a task is requested, Gradle compares current state against prior execution history.
 
-Nếu inputs không thay đổi và outputs còn hợp lệ, task có thể được đánh dấu `UP-TO-DATE`. Action của task không cần chạy lại.
+If inputs have not changed and outputs remain valid, the task can be marked `UP-TO-DATE`. The task action does not need to run again.
 
-Ví dụ:
+Example:
 
 ```text
-Lần 1:
-  compileJava -> thực thi, tạo class files
-  processResources -> thực thi, copy resources
-  jar -> thực thi, tạo JAR
+Run 1:
+  compileJava -> executes, creates class files
+  processResources -> executes, copies resources
+  jar -> executes, creates JAR
 
-Lần 2, không đổi inputs:
+Run 2, unchanged inputs:
   compileJava -> UP-TO-DATE
   processResources -> UP-TO-DATE
   jar -> UP-TO-DATE
 ```
 
-Nếu sửa `src/main/java/com/example/OrderService.java`, Gradle có thể xác định `compileJava` cần chạy lại. Các task downstream phụ thuộc output compile như `classes` hoặc `jar` cũng có thể cần cập nhật. `processResources` có thể vẫn `UP-TO-DATE` nếu resource inputs không đổi.
+If `src/main/java/com/example/OrderService.java` is edited, Gradle can determine `compileJava` needs to re-run. Downstream tasks depending on compile output like `classes` or `jar` may also need updating. `processResources` can stay `UP-TO-DATE` if resource inputs did not change.
 
-### 4.1. Task inputs phải đầy đủ
+### 4.1. Task Inputs Must Be Complete
 
-Task chỉ được kiểm tra chính xác nếu mọi yếu tố ảnh hưởng output đều được khai báo. Inputs có thể là:
+A task is checked accurately only if every factor affecting output is declared. Inputs can be:
 
-- Source files và resource files.
+- Source files and resource files.
 - Configuration properties.
-- Environment variables đã được đưa vào Provider/input.
-- Tool version hoặc compiler classpath.
-- Output của task producer khác.
-- File hoặc directory ngoài source root.
+- Environment variables passed via Providers/inputs.
+- Tool versions or compiler classpaths.
+- Outputs of another producer task.
+- Files or directories outside source roots.
 
-Nếu task đọc một environment variable trong `doLast` mà không khai báo nó, Gradle có thể không biết giá trị đã đổi. Khi đó, task có thể `UP-TO-DATE` dù output đúng phải khác.
+If a task reads an environment variable inside `doLast` without declaring it, Gradle may not know the value changed. In that case, the task can become `UP-TO-DATE` even though the correct output should differ.
 
-### 4.2. Task outputs phải được khai báo đúng
+### 4.2. Task Outputs Must Be Declared Properly
 
-Gradle cần biết task sở hữu output nào. Nếu task ghi file nhưng không khai báo output, Gradle không thể quản lý up-to-date state hoặc build cache cho file đó một cách đầy đủ.
+Gradle needs to know which outputs a task owns. If a task writes files without declaring outputs, Gradle cannot fully manage up-to-date state or build caching for those files.
 
-Ví dụ:
+Example:
 
 ```groovy
 def generatedFile = layout.buildDirectory.file('generated/build-info.txt')
@@ -176,22 +176,22 @@ tasks.register('generateBuildInfo') {
 }
 ```
 
-Trong ví dụ, property ảnh hưởng nội dung file được khai báo là input, còn file được tạo là output. Khi `buildLabel` thay đổi, task có thể được đánh giá cần chạy lại.
+In the example, the property affecting file content is declared as an input, while the generated file is an output. When `buildLabel` changes, the task is evaluated as needing to re-run.
 
-## 5. Gradle: đọc task outcome
+## 5. Gradle: Reading Task Outcomes
 
-Kết quả Gradle thường hiển thị trạng thái của từng task. Một số outcome phổ biến:
+Gradle output normally shows each task's status. Common outcomes:
 
-| Outcome | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| `SUCCESS` | Task đã thực thi và hoàn tất. |
-| `UP-TO-DATE` | Inputs/outputs được theo dõi không yêu cầu thực thi lại. |
-| `FROM-CACHE` | Output được lấy từ build cache. |
-| `NO-SOURCE` | Task không có source phù hợp để xử lý. |
-| `SKIPPED` | Task bị bỏ qua theo điều kiện/cấu hình. |
-| `FAILED` | Task thực thi nhưng thất bại. |
+| `SUCCESS` | Task executed and completed. |
+| `UP-TO-DATE` | Tracked inputs/outputs do not require re-execution. |
+| `FROM-CACHE` | Outputs were retrieved from the build cache. |
+| `NO-SOURCE` | Task has no matching sources to process. |
+| `SKIPPED` | Task was skipped due to conditions/configuration. |
+| `FAILED` | Task executed but failed. |
 
-Ví dụ log:
+Example log:
 
 ```text
 > Task :compileJava UP-TO-DATE
@@ -200,9 +200,9 @@ Ví dụ log:
 > Task :jar UP-TO-DATE
 ```
 
-Điều này thường cho thấy output trong workspace được giữ lại vì Gradle thấy task không cần chạy lại. Nó không cho biết task lấy output từ build cache.
+This usually indicates outputs in the workspace were retained because Gradle saw the tasks did not need to re-run. It does not indicate the tasks retrieved outputs from the build cache.
 
-Ví dụ khác:
+Another example:
 
 ```text
 > Task :compileJava FROM-CACHE
@@ -210,42 +210,42 @@ Ví dụ khác:
 > Task :jar FROM-CACHE
 ```
 
-Các output tương ứng được lấy từ cache. Đây là dấu hiệu cache hit, không phải task action đã chạy lại.
+The corresponding outputs came from the cache. This signals a cache hit rather than the task actions executing again.
 
-## 6. Gradle: bật và tắt build cache
+## 6. Gradle: Enabling and Disabling Build Cache
 
-Có thể bật build cache trong `gradle.properties`:
+Build cache can be enabled in `gradle.properties`:
 
 ```properties
 org.gradle.caching=true
 ```
 
-Hoặc bật cho một invocation:
+Or enabled for a single invocation:
 
 ```bash
 ./gradlew build --build-cache
 ```
 
-Tắt build cache cho một invocation:
+Disable build cache for a single invocation:
 
 ```bash
 ./gradlew build --no-build-cache
 ```
 
-`--no-build-cache` tắt việc dùng build cache trong invocation đó. Nó không tự xóa project outputs, không dừng Gradle Daemon, không xóa dependency cache và không tắt up-to-date checking.
+`--no-build-cache` disables using the build cache for that invocation. It does not delete project outputs, stop the Gradle Daemon, clear the dependency cache, or turn off up-to-date checking.
 
-### 6.1. Task nào có thể dùng build cache?
+### 6.1. Which Tasks Can Use the Build Cache?
 
-Không phải mọi task đều tự động cacheable. Task phải được thiết kế với inputs/outputs đầy đủ, có thể tái sử dụng an toàn và được đánh dấu/triển khai phù hợp cho caching. Các task compile hoặc transform resource chuẩn thường có thể tham gia cơ chế này; task custom có side effect thường không phù hợp.
+Not every task is automatically cacheable. Tasks must be designed with complete inputs/outputs, safe reusability, and marked/implemented appropriately for caching. Standard compilation or resource-transform tasks can normally participate in this mechanism; custom tasks with side effects usually should not.
 
-Task publish, deploy, gửi email hoặc cập nhật hệ thống bên ngoài không nên được cache như một tác vụ thuần tạo file, vì cache hit có thể bỏ qua side effect cần thực hiện.
+Tasks that publish, deploy, send emails, or update external systems should not be cached like pure file-producing tasks, because a cache hit could skip executing the required side effect.
 
-### 6.2. Local cache và remote cache
+### 6.2. Local Cache and Remote Cache
 
-Gradle có thể dùng local build cache trên máy và remote build cache được chia sẻ giữa developer/CI.
+Gradle can use a local build cache on the machine and a remote build cache shared across developers/CI.
 
 ```groovy
-// settings.gradle hoặc cấu hình build tương ứng
+// settings.gradle or corresponding build configuration
 buildCache {
     local {
         enabled = true
@@ -253,559 +253,559 @@ buildCache {
 }
 ```
 
-Remote cache cần cấu hình endpoint và chính sách truy cập phù hợp. Chỉ cho phép các build đáng tin cậy ghi cache; build từ mã không tin cậy có thể tạo output độc hại hoặc làm nhiễm cache dùng chung nếu không có kiểm soát.
+Remote caches require configuring an endpoint and appropriate access policy. Only allow trusted builds to write to the cache; builds from untrusted code could produce malicious outputs or poison a shared cache if uncontrolled.
 
-Trong môi trường nhóm, remote cache có thể giúp CI lấy output từ build của developer hoặc job trước. Cần bảo đảm cache key phản ánh đúng toolchain, task implementation và mọi input ảnh hưởng output.
+In team environments, a remote cache can help CI pull outputs from developer builds or earlier jobs. Ensure cache keys accurately reflect toolchains, task implementations, and all inputs affecting outputs.
 
-## 7. Vì sao `clean build` vẫn có thể là cached build?
+## 7. Why Can clean build Still Be a Cached Build?
 
-Một điểm dễ nhầm là lệnh:
+A common point of confusion is the command:
 
 ```bash
 ./gradlew clean build --build-cache
 ```
 
-`clean` xóa output trong project, nhưng không nhất thiết xóa local/remote build cache. Khi task compile/package chạy sau clean, Gradle có thể tìm thấy cache entry tương ứng và khôi phục output.
+`clean` deletes outputs in the project, but does not necessarily clear the local/remote build cache. When compile/package tasks run after clean, Gradle can find matching cache entries and restore outputs.
 
-Do đó, lệnh này có thể là:
+Thus, this command can be:
 
-- Clean đối với output cục bộ.
-- Cached đối với task outputs được tái sử dụng.
-- Warm đối với Gradle Daemon nếu daemon đã hoạt động.
-- Warm đối với dependency cache.
+- Clean with respect to local outputs.
+- Cached with respect to reused task outputs.
+- Warm with respect to the Gradle Daemon if the daemon is already running.
+- Warm with respect to the dependency cache.
 
-Nếu muốn kiểm tra build sạch không dùng build cache task, có thể chạy:
-
-```bash
-./gradlew clean build --no-build-cache
-```
-
-Lệnh này vẫn có thể dùng dependency cache và daemon. Nếu muốn cold-start daemon, cần dừng daemon trước; nếu muốn thử dependency resolution từ đầu, cần quản lý riêng Gradle user home hoặc cache theo môi trường thử nghiệm. Không nên xóa cache toàn cục trên máy dùng chung chỉ để làm một phép đo.
-
-## 8. Ba thí nghiệm Gradle để hiểu sự khác nhau
-
-Giả sử project có task `build` và Gradle Wrapper.
-
-### Thí nghiệm A: clean build không dùng build cache
+If wanting to test a clean build without using the task build cache, run:
 
 ```bash
 ./gradlew clean build --no-build-cache
 ```
 
-Quan sát:
+This command can still use the dependency cache and daemon. If wanting a cold-start daemon, stop the daemon first; if wanting to test dependency resolution from scratch, manage an isolated Gradle user home or cache in a test environment. Do not delete global caches on shared machines just for a measurement.
 
-- Output project bị xóa trước.
-- Các task cần thiết thực thi lại.
-- Build cache không được dùng cho invocation này.
-- Dependency cache và daemon vẫn có thể được tái sử dụng.
+## 8. Three Gradle Experiments to Understand the Differences
 
-Đây là phép thử tốt để kiểm tra khả năng tái tạo output từ đầu vào hiện tại mà không dùng task-output cache.
+Suppose a project has a `build` task and Gradle Wrapper.
 
-### Thí nghiệm B: incremental build trong workspace
+### Experiment A: Clean Build Without Build Cache
+
+```bash
+./gradlew clean build --no-build-cache
+```
+
+Observe:
+
+- Project outputs are deleted first.
+- Needed tasks re-execute.
+- Build cache is not used for this invocation.
+- Dependency cache and daemon may still be reused.
+
+This is a good test to check the ability to regenerate outputs from current inputs without task-output caching.
+
+### Experiment B: Incremental Build in the Workspace
 
 ```bash
 ./gradlew build --no-build-cache
 ```
 
-Chạy lệnh lần nữa mà không thay đổi inputs. Nhiều task có thể được đánh dấu `UP-TO-DATE`.
+Run the command again without changing inputs. Many tasks should be marked `UP-TO-DATE`.
 
-Sau đó sửa một source file và chạy lại. Quan sát task nào chạy lại, task nào tiếp tục up-to-date.
+Next, edit one source file and re-run. Observe which tasks re-run and which remain up-to-date.
 
-Thí nghiệm này kiểm tra up-to-date/incremental behavior của workspace mà không dùng build cache.
+This experiment tests the workspace's up-to-date/incremental behavior without using the build cache.
 
-### Thí nghiệm C: build cache sau khi output bị xóa
+### Experiment C: Build Cache After Outputs Are Deleted
 
 ```bash
 ./gradlew clean build --build-cache
 ./gradlew clean build --build-cache
 ```
 
-Lần đầu tạo output và có thể lưu cache entry cho các task cacheable. Lần thứ hai xóa output project, sau đó có thể lấy task outputs từ cache.
+The first run produces outputs and can store cache entries for cacheable tasks. The second run deletes project outputs and can then retrieve task outputs from cache.
 
-Nếu thấy `FROM-CACHE`, Gradle đã tái sử dụng output. Nếu task vẫn `SUCCESS`, task có thể không cacheable, cache entry không có, inputs khác hoặc cache không được dùng cho task đó.
+If seeing `FROM-CACHE`, Gradle reused the output. If a task still shows `SUCCESS`, the task may not be cacheable, no cache entry exists, inputs differed, or caching was disabled for that task.
 
-## 9. Thay đổi đầu vào và quan sát incremental behavior
+## 9. Changing Inputs and Observing Incremental Behavior
 
-Để hiểu build tăng dần, không chỉ chạy lại khi không đổi. Hãy thay đổi từng loại input và quan sát phạm vi task bị ảnh hưởng.
+To understand incremental builds, do not just re-run with no changes. Change each kind of input and observe the scope of affected tasks.
 
-| Thay đổi | Task có thể cần chạy lại |
+| Change | Tasks That May Need to Re-Run |
 |---|---|
-| Sửa Java source | `compileJava` và task downstream phụ thuộc class output. |
-| Sửa resource | `processResources` và task đóng gói phụ thuộc resource output. |
-| Sửa test source | `compileTestJava`, test-related tasks. |
-| Sửa test resource | `processTestResources` và test tasks liên quan. |
-| Thay dependency/version | Resolution và các task dùng classpath bị ảnh hưởng. |
-| Thay compiler/toolchain | Compile tasks có thể cần tạo output mới. |
-| Thay input của task custom | Task custom và downstream consumers cần cập nhật. |
-| Xóa output file | Task sở hữu output cần chạy lại hoặc khôi phục từ cache. |
+| Edit Java source | `compileJava` and downstream tasks depending on class outputs. |
+| Edit resource | `processResources` and packaging tasks depending on resource outputs. |
+| Edit test source | `compileTestJava`, test-related tasks. |
+| Edit test resource | `processTestResources` and related test tasks. |
+| Change dependency/version | Resolution and tasks using affected classpaths. |
+| Change compiler/toolchain | Compile tasks may need to produce new outputs. |
+| Change custom task input | Custom task and downstream consumers need updating. |
+| Delete output file | Task owning the output must re-run or restore from cache. |
 
-Không phải thay đổi nào cũng làm toàn bộ build chạy lại. Gradle cố gắng theo dõi quan hệ giữa inputs, outputs và task dependencies để chỉ thực hiện phần cần thiết.
+Not every change causes the entire build to re-run. Gradle tries to track relationships among inputs, outputs, and task dependencies to execute only what is necessary.
 
-## 10. Maven: clean build và build lặp lại
+## 10. Maven: Clean Builds and Repeated Builds
 
-Maven có lifecycle phase và plugin goal. `clean` xóa output project, thường là `target/`; sau đó `verify` hoặc `package` thực hiện các phase cần thiết.
+Maven has lifecycle phases and plugin goals. `clean` deletes project outputs, usually `target/`; then `verify` or `package` runs the needed phases.
 
-Build sạch:
+Clean build:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Build tiếp theo không clean:
+Subsequent build without clean:
 
 ```bash
 ./mvnw verify
 ```
 
-Lần chạy thứ hai có thể nhanh hơn nhờ plugin nhận biết output/source không cần xử lý lại, dependency đã được tải, JVM/process đã được chuẩn bị trong cùng invocation hoặc các cơ chế riêng của plugin. Nhưng không nên mặc định mọi Maven goal có up-to-date behavior giống Gradle.
+The second run can be faster thanks to plugins recognizing outputs/sources do not need reprocessing, dependencies already being downloaded, JVM/process readiness in the same invocation, or plugin-specific mechanisms. However, do not assume every Maven goal has Gradle-equivalent up-to-date behavior.
 
 ### 10.1. Maven Compiler Plugin
 
-Compiler plugin có thể kiểm tra source và class output để quyết định compile lại. Hành vi chi tiết phụ thuộc phiên bản plugin và cấu hình như incremental compilation, stale source detection hoặc compiler options.
+The Compiler Plugin can inspect sources and class outputs to decide whether to recompile. Detailed behavior depends on plugin version and settings like incremental compilation, stale source detection, or compiler options.
 
-Nếu thay đổi một compiler argument, annotation processor hoặc JDK mà plugin không nhận biết đầy đủ, output cũ có thể còn sót. Hãy kiểm tra cấu hình và thực hiện `clean` khi cần xác minh trạng thái đầy đủ.
+If changing a compiler argument, annotation processor, or JDK that the plugin does not fully track, stale outputs may remain. Check configuration and run `clean` when full state verification is needed.
 
 ### 10.2. Maven Resources Plugin
 
-Resources plugin xử lý resource và filtering. Nếu property filtering thay đổi giữa hai invocation, plugin phải nhận được giá trị mới để cập nhật output. Nếu plugin hoặc build wrapper tùy chỉnh không phát hiện thay đổi property, có thể cần buộc xử lý lại hoặc clean trong quy trình.
+The Resources Plugin handles resources and filtering. If a filtered property changes between two invocations, the plugin must detect the new value to update outputs. If a plugin or custom build wrapper misses property changes, forcing reprocessing or running `clean` in the workflow may be needed.
 
-### 10.3. Plugin incremental không phải cache tổng quát
+### 10.3. Plugin Incremental State Is Not a General Cache
 
-Maven plugin có thể tự quản lý timestamp, marker hoặc file output. Điều đó không tương đương với một task-output cache chung có cache key đầy đủ và remote cache dùng chung như Gradle Build Cache.
+A Maven plugin can manage its own timestamps, markers, or output files. That is not equivalent to a general task-output cache with comprehensive cache keys and a shared remote cache like Gradle Build Cache.
 
-Maven ecosystem có thể dùng extension hoặc plugin bổ sung để cung cấp caching, nhưng hành vi phụ thuộc thành phần được cài đặt. Khi so sánh, phải ghi rõ có extension/cache layer nào đang hoạt động.
+The Maven ecosystem can use extensions or additional plugins to provide caching, though behavior depends on installed components. When comparing, state explicitly which extensions/cache layers are active.
 
-## 11. Maven local repository và dependency cache
+## 11. Maven Local Repository and Dependency Cache
 
-Maven local repository thường nằm ở `~/.m2/repository` (có thể đổi bằng cấu hình). Nó lưu artifact và metadata đã resolve/cài đặt.
+The Maven local repository usually lives at `~/.m2/repository` (configurable). It stores resolved/installed artifacts and metadata.
 
-Lệnh:
+The command:
 
 ```bash
 ./mvnw clean verify
 ```
 
-không xóa local repository. Vì vậy build sạch vẫn có thể dùng dependency đã tải trước đó.
+does not delete the local repository. Thus, a clean build can still use previously downloaded dependencies.
 
-Để kiểm tra phụ thuộc vào local repository, có thể dùng một local repository riêng:
+To test reliance on the local repository, an isolated local repository can be used:
 
 ```bash
 ./mvnw -Dmaven.repo.local=/tmp/m2-isolated clean verify
 ```
 
-Đường dẫn trên là ví dụ cho môi trường Unix-like. Trên Windows, hãy chọn một thư mục tạm riêng phù hợp. Lần đầu có thể chậm vì phải tải dependency. Không nên dùng cách này như phép đo thường xuyên nếu mục tiêu không phải kiểm tra dependency resolution.
+The path above is an example for Unix-like environments. On Windows, pick a suitable temporary directory. The first run can be slow due to downloading dependencies. Do not use this as a routine measurement unless the goal is testing dependency resolution.
 
-Maven local repository cũng có thể chứa artifact nội bộ được `install` từ source khác. Nếu build module bằng `-pl` mà không thêm upstream project vào reactor, Maven có thể resolve artifact đã cài trước đó. Đây là nguồn gây khác biệt giữa clean output và clean dependency environment.
+The Maven local repository can also hold internal artifacts `install`ed from other sources. If building a module with `-pl` without including upstream projects in the reactor, Maven may resolve previously installed artifacts. This is a source of discrepancy between clean outputs and a clean dependency environment.
 
-## 12. So sánh ba kiểu build trong Maven
+## 12. Comparing Three Build Types in Maven
 
-| Kiểu | Lệnh ví dụ | Điều thực sự được kiểm tra |
+| Type | Example Command | What Is Actually Tested |
 |---|---|---|
-| Clean build | `./mvnw clean verify` | Tạo lại output project sau khi xóa `target/`. |
-| Build không clean | `./mvnw verify` | Plugin xử lý trạng thái hiện có và quyết định phần cần thực hiện theo logic riêng. |
-| Build với dependency cache ấm | `./mvnw verify` sau khi dependency đã tải | Giảm tải mạng/resolve artifact nhờ local repository; không phải task-output cache tổng quát. |
-| Build với Maven caching extension | Tùy extension/cấu hình | Phải đọc tài liệu extension để biết key, output, phạm vi và giới hạn cache. |
+| Clean build | `./mvnw clean verify` | Recreating project outputs after deleting `target/`. |
+| Non-clean build | `./mvnw verify` | Plugins handling existing state and deciding work via their own logic. |
+| Build with warm dependency cache | `./mvnw verify` after dependencies downloaded | Reducing network/artifact resolution via local repository; not a general task-output cache. |
+| Build with Maven caching extension | Depends on extension/config | Must read extension docs to know keys, outputs, scope, and cache limits. |
 
-Khi nói “Maven cached build”, hãy nói rõ đang chỉ dependency cache, plugin incremental state, daemon reuse qua `mvnd`, hay một caching extension. Nếu không, so sánh với Gradle `FROM-CACHE` sẽ không chính xác.
+When saying "Maven cached build", clarify whether referring to the dependency cache, plugin incremental state, daemon reuse via `mvnd`, or a caching extension. Otherwise, comparisons with Gradle `FROM-CACHE` will be inaccurate.
 
-## 13. Thí nghiệm Maven: clean và non-clean
+## 13. Maven Experiments: Clean and Non-Clean
 
-### Thí nghiệm A: build sạch
+### Experiment A: Clean Build
 
 ```bash
 ./mvnw clean verify
 ```
 
-Ghi lại thời gian, số test và output trong `target/`. Xác nhận artifact và report được tạo.
+Record duration, test count, and outputs in `target/`. Confirm artifacts and reports are generated.
 
-### Thí nghiệm B: chạy lại không clean
+### Experiment B: Re-Run Without Clean
 
 ```bash
 ./mvnw verify
 ```
 
-Quan sát plugin log để biết goal nào xử lý lại và goal nào bỏ qua một phần công việc. Không chỉ dựa vào tổng thời gian để kết luận cache hit.
+Observe plugin logs to see which goals reprocess and which skip parts of their work. Do not infer cache hits from total duration alone.
 
-### Thí nghiệm C: build với local repository riêng
+### Experiment C: Build with an Isolated Local Repository
 
 ```bash
 ./mvnw -Dmaven.repo.local=/tmp/m2-isolated clean verify
 ```
 
-So sánh với lần dùng local repository đã có dependency. Chênh lệch có thể chủ yếu đến từ tải dependency và repository access, không phải compile incremental.
+Compare against using a local repository already containing dependencies. Differences may come mainly from downloading dependencies and repository access, not incremental compilation.
 
-### Thí nghiệm D: kiểm tra clean thật sự
+### Experiment D: Check True Cleanliness
 
-Kiểm tra thư mục `target/` sau `clean`, rồi chạy lại build. Nếu một output cần thiết vẫn tồn tại bên ngoài `target/`, xác định nó đến từ workspace, plugin state hay một cache riêng.
+Inspect `target/` after `clean`, then re-run the build. If a required output still exists outside `target/`, determine whether it comes from the workspace, plugin state, or a separate cache.
 
-## 14. Tại sao build cache có thể sai?
+## 14. Why Can a Build Cache Be Wrong?
 
-Cache tăng tốc build bằng cách tránh thực thi lại công việc, nhưng chỉ an toàn nếu build tool nhận diện đúng mọi yếu tố ảnh hưởng kết quả.
+Caching speeds up builds by avoiding re-executing work, yet is only safe if the build tool accurately tracks every factor affecting the result.
 
-### 14.1. Hidden inputs
+### 14.1. Hidden Inputs
 
-Task đọc environment variable, system property, file ngoài project, Git revision hoặc nội dung mạng nhưng không khai báo là input. Cache key không phản ánh thay đổi đó, nên output cũ có thể được dùng cho môi trường mới.
+A task reads an environment variable, system property, file outside the project, Git revision, or network resource without declaring it as an input. The cache key does not reflect that change, so stale outputs may be used for a new environment.
 
-### 14.2. Output không được khai báo
+### 14.2. Undeclared Outputs
 
-Task ghi thêm file ngoài output directory đã khai báo. Cache restore có thể không khôi phục file đó, hoặc task state không mô tả đầy đủ kết quả.
+A task writes extra files outside its declared output directory. Cache restoration may fail to restore those files, or task state fails to fully describe results.
 
-### 14.3. Task không xác định
+### 14.3. Non-Deterministic Tasks
 
-Task dùng timestamp, random value, thứ tự duyệt file không ổn định hoặc trạng thái máy local. Cùng inputs được khai báo nhưng output có thể khác nhau.
+A task uses timestamps, random values, unstable file traversal orders, or local machine state. Given the same declared inputs, outputs may vary.
 
-### 14.4. Side effects
+### 14.4. Side Effects
 
-Task publish, deploy hoặc cập nhật dịch vụ ngoài không phù hợp để cache như task tạo file thuần túy. Cache hit có thể bỏ qua hành động cần thực hiện.
+Tasks that publish, deploy, or update external services are unsuitable for caching like pure file-transforming tasks. A cache hit can skip executing the required action.
 
-### 14.5. Toolchain khác nhau
+### 14.5. Different Toolchains
 
-Nếu task không theo dõi đúng compiler/tool version hoặc arguments, output từ JDK/tool khác có thể được tái sử dụng sai.
+If a task does not accurately track compiler/tool versions or arguments, outputs from a different JDK/tool may be wrongly reused.
 
-Trước khi bật cache cho task custom, cần khai báo inputs/outputs đầy đủ, bảo đảm tính xác định và xác nhận cache hit tạo cùng kết quả mong đợi.
+Before enabling caching on a custom task, declare complete inputs/outputs, ensure determinism, and verify that cache hits produce the exact expected results.
 
-## 15. Cách thiết kế một phép so sánh công bằng
+## 15. How to Design a Fair Comparison
 
-So sánh build sạch, incremental và cache chỉ có ý nghĩa khi kiểm soát các yếu tố khác.
+Comparing clean, incremental, and cached builds is meaningful only when other factors are controlled.
 
-### 15.1. Dùng cùng source revision
+### 15.1. Use the Same Source Revision
 
-Mỗi lần đo phải dùng cùng commit hoặc cùng working tree snapshot. Nếu một lần đo có thêm source change, thời gian và task graph sẽ khác vì workload đã thay đổi.
+Every measurement must use the same commit or working tree snapshot. If one run includes an extra source change, duration and task graph differ because the workload changed.
 
-Ghi nhận:
+Record:
 
 ```bash
 git rev-parse HEAD
 git status --short
 ```
 
-### 15.2. Dùng cùng toolchain
+### 15.2. Use the Same Toolchain
 
-Giữ cố định:
+Keep constant:
 
-- JDK chạy build và Java toolchain.
+- JDK running the build and Java toolchain.
 - Gradle/Maven Wrapper version.
-- Plugin và extension versions.
+- Plugin and extension versions.
 - JVM arguments.
 - OS/container image.
-- CPU/RAM và worker limits.
+- CPU/RAM and worker limits.
 
-Nếu một cấu hình thay đổi, ghi nhận nó như một biến của thí nghiệm.
+If any configuration changes, record it as a variable of the experiment.
 
-### 15.3. Kiểm soát dependency cache
+### 15.3. Control the Dependency Cache
 
-Nếu mục tiêu là đo task execution, nên giữ dependency cache ấm và ổn định để network không làm nhiễu. Nếu mục tiêu là đo cold dependency resolution, dùng cache riêng và ghi nhận tải mạng.
+If the goal is measuring task execution, keep the dependency cache warm and stable so network latency does not add noise. If the goal is measuring cold dependency resolution, use an isolated cache and record network downloads.
 
-Không so sánh một build đã tải toàn bộ dependency với một build phải tải lại dependency rồi kết luận build cache nhanh hơn.
+Do not compare a build that already downloaded all dependencies against a build re-downloading dependencies and conclude the build cache is faster.
 
-### 15.4. Phân biệt daemon cold/warm
+### 15.4. Distinguish Cold/Warm Daemons
 
-Gradle Daemon và Maven Daemon có thể làm thay đổi startup time. Nếu đo build cache, hãy cố định trạng thái daemon hoặc đo riêng cold/warm. Không để một lần đo dùng daemon warm còn lần khác phải khởi động process mới mà không ghi nhận.
+Gradle Daemon and Maven Daemon can alter startup times. When measuring build caching, fix the daemon state or measure cold/warm separately. Do not let one measurement use a warm daemon while another starts a fresh process without recording it.
 
-### 15.5. Chạy nhiều lần và dùng median
+### 15.5. Run Multiple Times and Use the Median
 
-Một lần đo có thể bị ảnh hưởng bởi tải CPU, filesystem cache, network hoặc GC. Chạy nhiều lần trong điều kiện tương đương và so sánh median/percentile. Ghi lại cả lần đầu và các lần sau để thấy warm-up.
+A single measurement can be skewed by CPU load, filesystem cache, network, or GC. Run multiple times under equivalent conditions and compare medians/percentiles. Record both the first run and subsequent runs to observe warm-up.
 
-## 16. Ma trận thí nghiệm đề xuất
+## 16. Suggested Experiment Matrix
 
-Một ma trận đơn giản cho Gradle:
+A simple matrix for Gradle:
 
-| Trường hợp | Lệnh/điều kiện | Mục tiêu |
+| Case | Command/Condition | Goal |
 |---|---|---|
-| A. Clean, cache off | `clean build --no-build-cache` | Đo tạo output từ đầu mà không dùng task-output cache. |
-| B. Incremental, cache off | `build --no-build-cache` hai lần không đổi input | Quan sát `UP-TO-DATE`. |
-| C. Incremental sau source change | Sửa một source rồi `build --no-build-cache` | Quan sát task bị ảnh hưởng. |
-| D. Cache populate | `clean build --build-cache` | Tạo output và lưu cache entry. |
-| E. Cache restore | `clean build --build-cache` lần nữa | Quan sát `FROM-CACHE`. |
-| F. Cache off sau populate | `clean build --no-build-cache` | So sánh khi cache không được dùng. |
+| A. Clean, cache off | `clean build --no-build-cache` | Measure generating outputs from scratch without task-output cache. |
+| B. Incremental, cache off | `build --no-build-cache` twice without input changes | Observe `UP-TO-DATE`. |
+| C. Incremental after source change | Edit one source then `build --no-build-cache` | Observe affected tasks. |
+| D. Cache populate | `clean build --build-cache` | Generate outputs and store cache entries. |
+| E. Cache restore | `clean build --build-cache` again | Observe `FROM-CACHE`. |
+| F. Cache off after populate | `clean build --no-build-cache` | Compare when cache is disabled. |
 
-Ma trận Maven tương ứng:
+Corresponding Maven matrix:
 
-| Trường hợp | Lệnh/điều kiện | Mục tiêu |
+| Case | Command/Condition | Goal |
 |---|---|---|
-| A. Clean build | `clean verify` | Tạo lại output project. |
-| B. Non-clean build | `verify` lần tiếp theo | Quan sát plugin incremental behavior. |
-| C. Source change | Sửa source rồi `verify` | Xem compiler/plugin xử lý lại phần nào. |
-| D. Dependency cache ấm | Chạy lại với local repo đã có dependency | Giảm network/download. |
-| E. Dependency cache riêng | Chạy với local repository mới | Quan sát chi phí resolve/download. |
-| F. Extension cache | Chỉ khi dự án có caching extension | Đo theo semantics riêng của extension. |
+| A. Clean build | `clean verify` | Recreate project outputs. |
+| B. Non-clean build | Subsequent `verify` | Observe plugin incremental behavior. |
+| C. Source change | Edit source then `verify` | See what compiler/plugins reprocess. |
+| D. Warm dependency cache | Re-run with local repo containing dependencies | Reduce network/downloads. |
+| E. Isolated dependency cache | Run with fresh local repository | Observe resolution/download cost. |
+| F. Extension cache | Only when project uses a caching extension | Measure per extension's specific semantics. |
 
-Không nên gọi trường hợp Maven D là “task output cache” nếu chỉ dùng local repository. Hãy đặt tên thí nghiệm đúng với cơ chế thực tế.
+Do not label Maven case D as a "task output cache" if only using the local repository. Name experiments accurately after the actual mechanism.
 
-## 17. Đo thời gian và đọc kết quả
+## 17. Measuring Time and Reading Results
 
-Tối thiểu nên ghi:
+At minimum, record:
 
-- Wall-clock duration của invocation.
-- Thời gian configuration (nếu build tool cung cấp).
-- Thời gian task/goal chính.
-- Số task `SUCCESS`, `UP-TO-DATE`, `FROM-CACHE`, `SKIPPED`, `FAILED`.
-- Số lượng test pass/fail/skip.
-- Dependency downloads và network time.
-- CPU, peak memory và số process.
-- Cache hit/miss hoặc plugin incremental messages.
+- Wall-clock duration of the invocation.
+- Configuration time (if provided by the build tool).
+- Duration of key tasks/goals.
+- Counts of `SUCCESS`, `UP-TO-DATE`, `FROM-CACHE`, `SKIPPED`, and `FAILED` tasks.
+- Counts of passing/failing/skipped tests.
+- Dependency downloads and network time.
+- CPU, peak memory, and process count.
+- Cache hit/miss or plugin incremental messages.
 
-Ví dụ bảng ghi kết quả:
+Example results table:
 
-| Lần đo | Chế độ | Tổng thời gian | Task thực thi | Up-to-date | From-cache | Ghi chú |
+| Run | Mode | Total Time | Executed Tasks | Up-to-date | From-cache | Notes |
 |---|---|---:|---:|---:|---:|---|
-| 1 | Clean, cache off | 120 s | 42 | 0 | 0 | Baseline tạo output. |
-| 2 | Incremental | 18 s | 2 | 40 | 0 | Không đổi inputs. |
-| 3 | Cache restore | 24 s | 0 | 0 | 42 | Output được khôi phục. |
+| 1 | Clean, cache off | 120 s | 42 | 0 | 0 | Output generation baseline. |
+| 2 | Incremental | 18 s | 2 | 40 | 0 | Unchanged inputs. |
+| 3 | Cache restore | 24 s | 0 | 0 | 42 | Outputs restored. |
 
-Các con số chỉ minh họa cách trình bày, không phải benchmark cho Gradle/Maven. Thời gian thực tế phụ thuộc project, hardware, plugin, test và cache.
+Numbers only illustrate formatting, not benchmarks for Gradle/Maven. Actual durations depend on the project, hardware, plugins, tests, and cache.
 
-### 17.1. Đừng chỉ so sánh tổng thời gian
+### 17.1. Do Not Compare Total Duration Alone
 
-Một build nhanh hơn có thể vì test bị skip, task không được yêu cầu hoặc dependency đã nằm trong cache. Nếu không kiểm tra task outcomes và test reports, bạn có thể nhầm một build thiếu công việc với một build được tối ưu.
+A faster build could result from skipped tests, omitted tasks, or already-cached dependencies. Without checking task outcomes and test reports, you can mistake a build skipping work for an optimized build.
 
-### 17.2. So sánh cả correctness
+### 17.2. Compare Correctness Too
 
-Thời gian thấp không có giá trị nếu output sai. Với mỗi chế độ, kiểm tra:
+Low duration is worthless if outputs are wrong. For each mode, verify:
 
-- Artifact tồn tại và có nội dung mong đợi.
-- Manifest/resource/class đúng.
-- Test thực sự được chạy hoặc kết quả được tái sử dụng theo chính sách rõ ràng.
-- Digest hoặc normalized content phù hợp với baseline.
-- Build không bỏ qua input quan trọng.
+- Artifacts exist and have expected contents.
+- Manifests/resources/classes are accurate.
+- Tests actually ran or results were reused under an explicit policy.
+- Digests or normalized contents match the baseline.
+- The build did not omit critical inputs.
 
-## 18. Khi nào dùng từng kiểu build?
+## 18. When to Use Each Build Type?
 
-| Tình huống | Lựa chọn phù hợp | Lý do |
+| Scenario | Suitable Choice | Reason |
 |---|---|---|
-| Developer sửa một vài file Java | Incremental build | Tránh compile/resource processing không bị ảnh hưởng. |
-| Xác minh không phụ thuộc output cũ | Clean build | Tạo lại output project từ đầu. |
-| CI build nhiều branch có task inputs giống nhau | Build cache | Có thể tái sử dụng task output từ cache chia sẻ. |
-| Điều tra output stale | Clean build và incremental comparison | Phân biệt output cũ với input tracking sai. |
-| Kiểm tra cache correctness | Cache off/on và restore thử nghiệm | Xác nhận cache entry tương ứng inputs. |
-| Release candidate | Clean verification theo policy, có thể dùng cache đã tin cậy | Kiểm chứng đầy đủ mà vẫn tối ưu thời gian nếu cache đúng. |
-| Kiểm tra dependency repository/network | Dependency cache riêng | Tách chi phí download khỏi task execution. |
-| Điều tra plugin incremental behavior của Maven | So sánh `clean verify` với `verify` sau thay đổi | Xem plugin phát hiện source/property changes. |
+| Developer editing a few Java files | Incremental build | Avoids recompiling/reprocessing unaffected resources. |
+| Verifying independence from stale outputs | Clean build | Rebuilds project outputs from scratch. |
+| CI building multiple branches with identical task inputs | Build cache | Can reuse task outputs from a shared cache. |
+| Investigating stale outputs | Clean build and incremental comparison | Distinguishes old outputs from broken input tracking. |
+| Verifying cache correctness | Cache off/on and restore experiments | Confirms cache entries match inputs. |
+| Release candidate | Clean verification per policy, optionally with trusted cache | Full verification while optimizing time if cache is sound. |
+| Testing dependency repository/network | Isolated dependency cache | Separates download cost from task execution. |
+| Investigating Maven plugin incremental behavior | Compare `clean verify` vs. `verify` after changes | Sees how plugins detect source/property changes. |
 
-Không có quy tắc rằng mọi release phải tắt mọi cache. Một cache đáng tin cậy có thể dùng trong CI release. Điều cần thiết là cache key đúng, writer đáng tin cậy, artifact được kiểm tra và có thể tái tạo khi cần.
+There is no rule that every release must disable all caches. A trustworthy cache can be used in CI releases. What is essential is accurate cache keys, trusted writers, verified artifacts, and reproducibility when needed.
 
-## 19. Clean build không đồng nghĩa cold build
+## 19. Clean Build Is Not Synonymous with Cold Build
 
-Các thuật ngữ sau cần được phân biệt:
+Distinguish the following terms:
 
-- **Clean workspace output:** `build/` hoặc `target/` đã bị xóa.
-- **Cold task cache:** không dùng task-output cache cho invocation.
-- **Cold dependency cache:** dependency artifacts/metadata chưa có trong cache cục bộ.
-- **Cold daemon:** chưa có daemon JVM phù hợp đang chạy.
-- **Cold filesystem cache:** dữ liệu file chưa được giữ trong OS page cache; thường khó kiểm soát chính xác.
+- **Clean workspace output:** `build/` or `target/` was deleted.
+- **Cold task cache:** task-output cache not used for the invocation.
+- **Cold dependency cache:** dependency artifacts/metadata not yet in local cache.
+- **Cold daemon:** no suitable daemon JVM currently running.
+- **Cold filesystem cache:** file data not yet held in OS page cache; usually hard to control precisely.
 
-Một lệnh `clean build` có thể là clean workspace output nhưng warm ở bốn khía cạnh còn lại. Khi báo cáo benchmark, hãy nói rõ điều kiện thay vì chỉ ghi “cold build”.
+A `clean build` command can be clean for workspace outputs yet warm in the other four dimensions. When reporting benchmarks, state conditions explicitly instead of simply writing "cold build".
 
-### 19.1. Gradle: tạo điều kiện clean task execution
+### 19.1. Gradle: Creating Clean Task Execution Conditions
 
 ```bash
 ./gradlew --stop
 ./gradlew clean build --no-build-cache
 ```
 
-Lệnh này dừng daemon trước, sau đó chạy build không dùng build cache task. Dependency cache vẫn có thể được dùng và invocation sẽ khởi động JVM mới.
+This stops the daemon first, then runs a build without using the task build cache. The dependency cache may still be used and the invocation starts a fresh JVM.
 
-### 19.2. Gradle: thử cache restore
+### 19.2. Gradle: Testing Cache Restore
 
 ```bash
 ./gradlew clean build --build-cache
 ./gradlew clean build --build-cache --info
 ```
 
-Lần thứ hai có thể hiển thị `FROM-CACHE` cho task cacheable nếu inputs và task implementation khớp cache entry. Nếu không có cache hit, kiểm tra lý do thay vì giả định cache hỏng.
+The second run can show `FROM-CACHE` for cacheable tasks if inputs and task implementations match cache entries. If no cache hit occurs, inspect the reason rather than assuming the cache is broken.
 
-### 19.3. Maven: clean output nhưng giữ local repository
+### 19.3. Maven: Clean Outputs While Keeping Local Repository
 
 ```bash
 ./mvnw clean verify
 ```
 
-Đây là clean project output, dependency cache vẫn warm.
+This cleans project outputs while the dependency cache remains warm.
 
-### 19.4. Maven: dùng local repository riêng
+### 19.4. Maven: Using an Isolated Local Repository
 
 ```bash
 ./mvnw -Dmaven.repo.local=/path/to/temp-m2 clean verify
 ```
 
-Đây là cách tách local repository để kiểm tra dependency resolution. Nó không tương đương tắt một Maven task-output cache tổng quát.
+This isolates the local repository to inspect dependency resolution. It is not equivalent to disabling a general Maven task-output cache.
 
-## 20. Các lỗi thường gặp khi so sánh build
+## 20. Common Mistakes When Comparing Builds
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `clean build` vẫn nhanh và có `FROM-CACHE` | `clean` không xóa Gradle build cache. | Dùng `--no-build-cache` nếu mục tiêu là không dùng task cache. |
-| Build thứ hai không có `UP-TO-DATE` | Inputs thay đổi, outputs thiếu, task không khai báo outputs hoặc luôn chạy. | Xem `--info`, task inputs/outputs và plugin behavior. |
-| Build cache bật nhưng không có `FROM-CACHE` | Task không cacheable, cache miss, inputs khác hoặc cache không được cấu hình. | Xác nhận task eligibility, cache config và key inputs. |
-| Output cũ dù task `UP-TO-DATE` | Có hidden input hoặc output declaration sai. | Khai báo mọi input ảnh hưởng output và output task sở hữu. |
-| Output sai sau cache restore | Task cacheability không an toàn hoặc cache key thiếu input. | Tạm tắt cache, sửa task model, kiểm tra cache writer và invalidation. |
-| Maven `verify` vẫn chạy compiler | Plugin nhận thấy source/output thay đổi hoặc không có incremental skip. | Đọc log plugin và version/configuration; không mặc định đây là lỗi. |
-| Maven clean build vẫn tải ít dependency | Local repository đã có artifact. | Dùng local repo riêng nếu đang đo cold dependency resolution. |
-| Gradle build nhanh hơn nhưng test không chạy | Test task không nằm trong task graph hoặc bị skip. | Kiểm tra task graph và test report. |
-| So sánh thời gian không ổn định | CPU/network/daemon/filesystem cache khác nhau. | Giữ môi trường cố định, lặp nhiều lần và dùng median. |
-| Hai artifact khác digest | Timestamp, metadata, toolchain hoặc nội dung thực sự khác. | So sánh archive entries và nội dung đã chuẩn hóa. |
+| `clean build` still fast and shows `FROM-CACHE` | `clean` does not clear Gradle build cache. | Use `--no-build-cache` if the goal is disabling task cache. |
+| Second build lacks `UP-TO-DATE` | Inputs changed, outputs missing, task lacks output declarations, or always runs. | Check `--info`, task inputs/outputs, and plugin behavior. |
+| Build cache enabled but no `FROM-CACHE` | Task not cacheable, cache miss, different inputs, or cache misconfigured. | Confirm task eligibility, cache config, and key inputs. |
+| Stale output despite `UP-TO-DATE` task | Hidden input or inaccurate output declaration. | Declare all inputs affecting output and task-owned outputs. |
+| Wrong output after cache restore | Task cacheability unsafe or cache key missing input. | Temporarily disable cache, fix task model, audit cache writer and invalidation. |
+| Maven `verify` still runs compiler | Plugin detected source/output changes or lacks incremental skip. | Read plugin logs and version/config; do not assume it is a bug. |
+| Maven clean build downloads few dependencies | Local repository already holds artifacts. | Use isolated local repo if measuring cold dependency resolution. |
+| Gradle build faster yet tests did not run | Test task absent from graph or skipped. | Inspect task graph and test reports. |
+| Unstable timing comparisons | Varying CPU/network/daemon/filesystem caches. | Fix environment, repeat runs, and use median. |
+| Two artifacts have different digests | Timestamps, metadata, toolchain, or actual contents differ. | Compare archive entries and normalized contents. |
 
-## 21. Tối ưu mà vẫn giữ correctness
+## 21. Optimizing While Preserving Correctness
 
-Mục tiêu tối ưu là giảm công việc thừa mà không bỏ sót công việc cần thiết.
+The goal of optimization is reducing redundant work without skipping necessary work.
 
-### 21.1. Khai báo task inputs/outputs đầy đủ
+### 21.1. Declare Complete Task Inputs/Outputs
 
-Đây là nền tảng cho up-to-date checking và build cache. Không dùng `@Internal`, bỏ qua environment hoặc hard-code file ngoài build model nếu chúng ảnh hưởng output.
+This is the foundation for up-to-date checking and build caching. Do not use `@Internal`, ignore environment values, or hardcode files outside the build model if they affect outputs.
 
-### 21.2. Tách task theo trách nhiệm
+### 21.2. Split Tasks by Responsibility
 
-Task compile, resource processing, code generation, packaging và publishing nên có inputs/outputs rõ ràng. Task quá lớn khó incremental; task quá nhỏ tạo overhead cấu hình/scheduling. Chia theo ranh giới công việc có ý nghĩa.
+Compile, resource processing, code generation, packaging, and publishing tasks should have clear inputs/outputs. Monolithic tasks are hard to make incremental; overly tiny tasks add configuration/scheduling overhead. Split along meaningful work boundaries.
 
-### 21.3. Chỉ cache task xác định
+### 21.3. Cache Only Deterministic Tasks
 
-Task có side effect hoặc phụ thuộc trạng thái ngoài không nên được cache như task transform file. Với custom task, chỉ bật cache khi có thể tái sử dụng output an toàn.
+Tasks with side effects or external state dependencies should not be cached like file-transform tasks. For custom tasks, enable caching only when outputs can be safely reused.
 
-### 21.4. Quản lý dependency version
+### 21.4. Manage Dependency Versions
 
-Dynamic versions hoặc snapshot thay đổi có thể làm kết quả khác giữa các lần build. Dùng version cố định, dependency locking/constraints và repository policy phù hợp cho build release.
+Dynamic versions or changing snapshots can alter results across builds. Use fixed versions, dependency locking/constraints, and suitable repository policies for release builds.
 
-### 21.5. Giữ test và verification trong task graph
+### 21.5. Keep Tests and Verification in the Task Graph
 
-Không đánh đổi tốc độ bằng cách bỏ test bắt buộc. Nếu CI dùng cache cho test, phải xác nhận các inputs test được theo dõi và test không phụ thuộc trạng thái bên ngoài không được mô hình hóa.
+Do not trade away mandatory tests for speed. If CI caches tests, ensure test inputs are tracked and tests do not rely on unmodeled external state.
 
-## 22. Build cache trong CI
+## 22. Build Cache in CI
 
-Build cache đặc biệt hữu ích khi nhiều CI job xây cùng project hoặc các branch có nhiều task inputs giống nhau. Một remote cache có thể cho phép job sau lấy output đã tạo bởi job trước.
+The build cache is especially useful when multiple CI jobs build the same project or branches share many identical task inputs. A remote cache lets subsequent jobs pull outputs created by earlier jobs.
 
-### 22.1. Phân quyền cache writer và reader
+### 22.1. Separating Cache Writer and Reader Permissions
 
-Một mô hình thường dùng:
+A common model:
 
-- Trusted main/release build có thể ghi cache.
-- Pull request từ fork hoặc source không tin cậy chỉ được đọc cache công khai/được phép, không ghi vào cache dùng chung có độ tin cậy cao.
-- Cache namespace và retention được quản lý theo tổ chức.
+- Trusted main/release builds can write to the cache.
+- Pull requests from forks or untrusted sources can only read allowed/public caches, never writing into high-trust shared caches.
+- Cache namespaces and retention are managed organizationally.
 
-Điều này giảm nguy cơ build không tin cậy ghi output vào cache mà release build sau đó tái sử dụng.
+This reduces the risk of untrusted builds writing outputs into the cache that a release build later reuses.
 
-### 22.2. Cache hit không thay thế release verification
+### 22.2. Cache Hits Do Not Replace Release Verification
 
-Cache có thể giúp compile/test nhanh hơn, nhưng release vẫn cần các gate bắt buộc và kiểm tra artifact được tạo/publish đúng. Cache không chứng minh artifact đã được ký, publish hoặc kiểm tra bởi workflow được phép.
+Caching can make compilation/testing faster, yet releases still require mandatory gates and verifying artifacts were properly built/published. Caching does not prove an artifact was signed, published, or verified by an authorized workflow.
 
-### 22.3. Cache key và toolchain
+### 22.3. Cache Keys and Toolchains
 
-Nếu compiler version, plugin implementation, dependency classpath hoặc build parameters thay đổi, cache key cần phản ánh thay đổi đó. Gradle task chuẩn và task cacheable đúng cách xử lý nhiều yếu tố này; custom task phải khai báo đầy đủ.
+If compiler versions, plugin implementations, dependency classpaths, or build parameters change, cache keys must reflect those changes. Standard Gradle tasks and properly implemented cacheable tasks handle many of these factors; custom tasks must declare them completely.
 
-## 23. Kết hợp các chế độ trong quy trình phát triển
+## 23. Combining Modes in the Development Workflow
 
-Một workflow thực tế có thể dùng các chế độ khác nhau theo mục tiêu:
+A practical workflow can use different modes by objective:
 
 ```text
-Developer chỉnh sửa code
-    -> incremental build để phản hồi nhanh
+Developer editing code
+    -> incremental build for fast feedback
 
 Pull request CI
-    -> build cache để tái sử dụng task output phù hợp
-    -> chạy các test/verification bắt buộc
+    -> build cache to reuse eligible task outputs
+    -> run mandatory tests/verification
 
-Nightly hoặc release rehearsal
-    -> clean verification để phát hiện phụ thuộc output cũ
-    -> có thể dùng cache đã tin cậy nếu policy cho phép
+Nightly or release rehearsal
+    -> clean verification to catch stale output dependencies
+    -> may use trusted cache if policy allows
 
-Điều tra stale output/cache issue
+Investigating stale output/cache issues
     -> clean + cache off
-    -> incremental run sau từng thay đổi input
-    -> cache populate/restore có kiểm soát
+    -> incremental runs after individual input changes
+    -> controlled cache populate/restore
 ```
 
-Đây là một cách tổ chức gợi ý. Project cần xác định rõ mức độ xác minh, thời gian CI và trust boundary của cache.
+This is a suggested organization. Each project must define verification depth, CI budget, and cache trust boundaries.
 
-## 24. Checklist quan sát khi chạy từng kiểu build
+## 24. Observation Checklist When Running Each Build Type
 
-### Clean build
+### Clean Build
 
-- Output project đã được xóa đúng phạm vi chưa?
-- Build có tái tạo đủ class, resource, report và artifact không?
-- Có phụ thuộc vào file generated nằm ngoài output directory không?
-- Có dùng build cache hoặc dependency cache mà chưa ghi nhận không?
-- Test bắt buộc có thực sự chạy không?
+- Were project outputs deleted in the right scope?
+- Does the build regenerate all classes, resources, reports, and artifacts?
+- Does it depend on generated files outside the output directory?
+- Was the build cache or dependency cache used without being noted?
+- Did mandatory tests actually run?
 
-### Incremental build
+### Incremental Build
 
-- Task nào `UP-TO-DATE` và vì sao?
-- Khi sửa source/resource/configuration, task liên quan có chạy lại không?
-- Khi thêm/xóa file trong input directory, task có nhận biết không?
-- Task custom có khai báo đủ inputs/outputs không?
-- Có hidden input hoặc shared state không?
+- Which tasks are `UP-TO-DATE` and why?
+- When editing sources/resources/config, do related tasks re-run?
+- When adding/deleting files in input directories, do tasks detect it?
+- Do custom tasks declare complete inputs/outputs?
+- Are there hidden inputs or shared state?
 
-### Cached build
+### Cached Build
 
-- Task nào `FROM-CACHE`?
-- Cache là local hay remote?
-- Cache key có phản ánh toolchain và mọi input không?
-- Cache writer có đáng tin cậy không?
-- Output sau restore có đúng với output thực thi mới không?
-- Task có side effect nào bị bỏ qua khi cache hit không?
+- Which tasks are `FROM-CACHE`?
+- Is the cache local or remote?
+- Does the cache key reflect the toolchain and all inputs?
+- Is the cache writer trustworthy?
+- Do restored outputs match freshly executed outputs?
+- Did a cache hit skip any task side effects?
 
-## 25. Ví dụ thực hành: so sánh ba kiểu build Gradle
+## 25. Practical Example: Comparing Three Gradle Build Modes
 
-Trong một project Java nhỏ có Wrapper, thực hiện theo thứ tự sau và ghi lại task outcomes:
+In a small Java project with a Wrapper, follow this sequence and record task outcomes:
 
-1. Chạy `./gradlew --stop` nếu muốn bắt đầu với daemon cold.
-2. Chạy `./gradlew clean build --no-build-cache --info` và lưu thời gian/output.
-3. Chạy lại `./gradlew build --no-build-cache --info`; quan sát task `UP-TO-DATE`.
-4. Sửa một Java source file, chạy lại lệnh trên và quan sát task bị ảnh hưởng.
-5. Bật build cache bằng `./gradlew clean build --build-cache --info`.
-6. Chạy lại `./gradlew clean build --build-cache --info` và tìm task `FROM-CACHE`.
-7. Chạy `./gradlew clean build --no-build-cache` để so sánh khi cache task bị tắt.
-8. Kiểm tra artifact, test report và nội dung JAR ở mỗi trường hợp.
-9. Nếu có task custom, thay đổi một input đã khai báo và một biến môi trường được task sử dụng; xác nhận task phản ứng đúng.
-10. Ghi lại daemon state, dependency cache và toolchain để tránh nhầm nguyên nhân tăng tốc.
+1. Run `./gradlew --stop` if starting with a cold daemon.
+2. Run `./gradlew clean build --no-build-cache --info` and record duration/output.
+3. Re-run `./gradlew build --no-build-cache --info`; observe `UP-TO-DATE` tasks.
+4. Edit a Java source file, re-run the command above, and observe affected tasks.
+5. Enable build cache with `./gradlew clean build --build-cache --info`.
+6. Re-run `./gradlew clean build --build-cache --info` and look for `FROM-CACHE` tasks.
+7. Run `./gradlew clean build --no-build-cache` to compare with task caching disabled.
+8. Inspect artifacts, test reports, and JAR contents in each case.
+9. If custom tasks exist, change a declared input and an environment variable used by the task; confirm the task reacts properly.
+10. Record daemon state, dependency cache, and toolchain to avoid misattributing speedup causes.
 
-## 26. Ví dụ thực hành: so sánh Maven clean và incremental
+## 26. Practical Example: Comparing Maven Clean and Incremental
 
-Trong project Maven có Wrapper:
+In a Maven project with a Wrapper:
 
-1. Chạy `./mvnw clean verify` và lưu log/test report.
-2. Chạy lại `./mvnw verify` trong cùng workspace.
-3. Sửa một Java source file rồi chạy `./mvnw verify`.
-4. Sửa một resource được filtering và thay property tương ứng; xác nhận resource output được cập nhật.
-5. Chạy `./mvnw -Dmaven.repo.local=/path/to/temp-m2 clean verify` để quan sát chi phí dependency resolution với repository riêng.
-6. Đọc log của compiler/resources/test plugins để xác định chúng thực thi hay bỏ qua công việc.
-7. Nếu dự án dùng caching extension, thực hiện thí nghiệm riêng theo tài liệu extension và ghi rõ cache nào được dùng.
-8. So sánh test count, artifact inventory và nội dung output giữa các lần chạy.
+1. Run `./mvnw clean verify` and save logs/test reports.
+2. Re-run `./mvnw verify` in the same workspace.
+3. Edit a Java source file and run `./mvnw verify`.
+4. Edit a filtered resource and change the corresponding property; confirm resource output updates.
+5. Run `./mvnw -Dmaven.repo.local=/path/to/temp-m2 clean verify` to observe dependency resolution cost with an isolated repository.
+6. Read logs of compiler/resources/test plugins to see whether they executed or skipped work.
+7. If the project uses a caching extension, run a separate experiment per extension docs and note which cache was used.
+8. Compare test counts, artifact inventories, and output contents across runs.
 
-## 27. Những hiểu nhầm thường gặp
+## 27. Common Misconceptions
 
-### “Clean build nghĩa là xóa mọi cache”
+### "Clean build means deleting all caches"
 
-Không. `clean` thường xóa output của project. Gradle build cache, dependency cache, Maven local repository và daemon có thể vẫn còn.
+No. `clean` typically deletes project outputs. Gradle build cache, dependency cache, Maven local repository, and daemons can still remain.
 
-### “Build thứ hai nhanh hơn nghĩa là task cache hit”
+### "Second build is faster means task cache hit"
 
-Không. Có thể task được `UP-TO-DATE`, dependency đã tải, daemon đã warm hoặc filesystem cache hoạt động. Cần đọc task outcomes và log.
+No. Tasks might have been `UP-TO-DATE`, dependencies already downloaded, daemon already warm, or filesystem cache active. Read task outcomes and logs.
 
-### “`UP-TO-DATE` và `FROM-CACHE` giống nhau”
+### "UP-TO-DATE and FROM-CACHE are the same"
 
-Không. `UP-TO-DATE` dùng output hiện có trong workspace; `FROM-CACHE` lấy output từ build cache.
+No. `UP-TO-DATE` reuses existing outputs in the workspace; `FROM-CACHE` retrieves outputs from the build cache.
 
-### “`--no-build-cache` buộc mọi task chạy lại”
+### "--no-build-cache forces every task to re-run"
 
-Không. Nó tắt build cache task cho invocation, nhưng up-to-date checking vẫn có thể bỏ qua task có output hiện tại hợp lệ.
+No. It disables the task build cache for the invocation, yet up-to-date checking can still skip tasks whose current outputs are valid.
 
-### “Maven `verify` lần hai tương đương Gradle `FROM-CACHE`”
+### "Second Maven verify equals Gradle FROM-CACHE"
 
-Không. Maven plugin có thể có incremental logic, nhưng không nên mặc định đó là task-output cache tổng quát.
+No. Maven plugins may have incremental logic, yet should not be assumed to represent a general task-output cache.
 
-### “Build cache luôn làm build nhanh hơn”
+### "Build cache always makes builds faster"
 
-Không. Cache lookup, serialization, network và restore output cũng có chi phí. Task rất nhanh hoặc cache entry lớn có thể không có lợi.
+No. Cache lookup, serialization, network transfer, and output restoration also have overhead. Very fast tasks or large cache entries may not benefit.
 
-### “Có thể cache mọi task”
+### "Every task can be cached"
 
-Không. Task có side effect hoặc hidden input có thể tạo kết quả sai nếu tái sử dụng output.
+No. Tasks with side effects or hidden inputs can produce wrong results if outputs are reused.
 
-### “Build nhanh nhất là build tốt nhất”
+### "Fastest build is best build"
 
-Không. Build cần tạo đúng artifact và thực hiện đúng verification gates. Tốc độ chỉ có ý nghĩa khi correctness được giữ.
+No. Builds must produce right artifacts and run proper verification gates. Speed is only meaningful when correctness is preserved.
 
-## 28. Kết luận
+## 28. Conclusion
 
-Build sạch xóa output project trước khi tạo lại; build tăng dần tận dụng output hiện có và chỉ thực hiện lại phần bị ảnh hưởng; build dùng cache tái sử dụng output đã lưu cho đúng inputs. Với Gradle, cần phân biệt `UP-TO-DATE` với `FROM-CACHE`, đồng thời tách build cache khỏi configuration cache, dependency cache và daemon. Với Maven, `clean` xóa `target/`, còn lần chạy không clean phụ thuộc vào incremental behavior của từng plugin; Maven local repository chỉ là dependency cache và không phải task-output cache tổng quát.
+A clean build deletes project outputs before regenerating them; an incremental build leverages existing outputs and redoes only affected parts; a cached build reuses stored outputs for matching inputs. In Gradle, distinguish `UP-TO-DATE` from `FROM-CACHE`, and separate the build cache from configuration cache, dependency cache, and daemon. In Maven, `clean` deletes `target/`, while non-clean runs depend on each plugin's incremental behavior; the Maven local repository is merely a dependency cache and not a general task-output cache.
 
-Để so sánh công bằng, giữ cùng source revision, toolchain, dependency state, daemon condition và test scope; đo nhiều lần, đọc task/plugin outcomes và kiểm tra artifact/report. Dùng clean build để xác nhận khả năng tái tạo, incremental build để kiểm tra phát hiện thay đổi và build cache để xác minh khả năng tái sử dụng an toàn. Một build chỉ được coi là tối ưu khi nhanh hơn mà vẫn tạo đúng output và giữ đủ các bước kiểm chứng cần thiết.
+To compare fairly, keep source revision, toolchain, dependency state, daemon condition, and test scope constant; measure multiple times, read task/plugin outcomes, and verify artifacts/reports. Use clean builds to verify reproducibility, incremental builds to test change detection, and build caches to verify safe reusability. A build is truly optimized only when it becomes faster while still producing accurate outputs and keeping all required verification steps intact.

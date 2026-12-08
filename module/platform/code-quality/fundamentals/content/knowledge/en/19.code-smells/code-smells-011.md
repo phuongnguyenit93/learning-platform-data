@@ -1,45 +1,45 @@
-# Bình luận bù cho ý định không được thể hiện trong mã
+# Comments Compensating for Intent Not Expressed in Code
 
-Một lập trình viên mở phương thức xử lý đơn hàng và thấy dòng:
+A developer opens an order-processing method and sees:
 
 ~~~java
-// Chỉ giao trong ngày cho đơn đã thanh toán, đủ hàng,
-// nằm trong vùng phục vụ, không bị giữ và nhận trước 15 giờ.
+// Same-day delivery only for paid orders with sufficient stock,
+// inside service area, not on hold, and received before 3 PM.
 if (a && b && c && !d && t.isBefore(LocalTime.of(15, 0))) {
     return true;
 }
 ~~~
 
-Nếu xóa bình luận, biểu thức chỉ còn những chữ cái `a`, `b`, `c`, `d` và một thời điểm không rõ ý nghĩa. Người bảo trì muốn sửa quy tắc phải đoán mỗi cờ đại diện cho điều gì, rồi tìm lại lời giải thích ở nơi khác. Bình luận đang làm công việc lẽ ra **tên gọi và cấu trúc mã** phải thực hiện.
+If the comment is removed, the expression reduces to letters `a`, `b`, `c`, `d` and an unexplained timestamp. Maintainers wanting to update the rule must guess what each flag represents, then hunt elsewhere for explanation. The comment is doing the job that **names and code structure** should have done.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở chương **Mùi mã**, bài học này tập trung vào dấu hiệu **bình luận bù cho ý định không được thể hiện trong mã** (*comments used as deodorant*): nhận diện, lý giải rủi ro và cải tiến cách biểu đạt mà **không coi mọi bình luận đều xấu**.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we explore the properties that make source code **reliable, understandable, and easy to change**. In the **Code Smells** chapter, this lesson focuses on **comments compensating for intent not expressed in code** (*comments used as deodorant*): spotting them, explaining their risks, and improving expressiveness **without treating all comments as bad**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt bình luận lặp lại **mã đang làm gì** với bình luận ghi **vì sao** có một quyết định không hiển nhiên.
-- Nhận diện trường hợp bình luận che giấu tên biến mơ hồ, cờ trạng thái không rõ, giá trị ma thuật, khối điều kiện lồng nhau và tác dụng phụ bất ngờ.
-- Đưa ý định vào **tên phương thức, kiểu dữ liệu, hợp đồng API, guard clause và cấu trúc trách nhiệm**.
-- Viết kiểm thử bảo vệ hành vi trước và sau khi cải tổ mã, đặc biệt tại giá trị biên và đường từ chối.
-- Quyết định bình luận nào cần xóa, bình luận nào cần cập nhật và bình luận nào **phải giữ** vì chứa ngữ cảnh không thể suy ra từ mã.
+- Distinguish comments repeating **what code is doing** from comments recording **why** a non-obvious decision was made.
+- Recognize cases where comments mask vague variable names, unclear status flags, magic values, nested conditional blocks, and surprising side effects.
+- Put intent into **method names, data types, API contracts, guard clauses, and responsibility structure**.
+- Write tests protecting behavior before and after restructuring code, especially at boundaries and rejection paths.
+- Decide which comments to delete, which to update, and which **must be kept** because they capture context uninferable from code.
 
-## 1. Mùi mã không đồng nghĩa với lỗi đã được chứng minh
+## 1. A Code Smell Does Not Equal a Proven Bug
 
-**Code smell (mùi mã)** là tín hiệu rằng một cấu trúc có thể gây khó khăn khi hiểu, kiểm thử hoặc sửa đổi. Nó **không tự động chứng minh** chương trình chạy sai và cũng không phải lệnh bắt buộc phải refactor ngay lập tức.
+A **code smell** signals that a structure may create difficulty when reading, testing, or modifying code. It **does not automatically prove** the program runs wrongly, nor is it an automatic command to refactor immediately.
 
-Với bình luận, mùi mã xuất hiện khi **mã không diễn đạt được điều đáng lẽ phải rõ với người đọc**, khiến lời giải thích bằng ngôn ngữ tự nhiên trở thành điều kiện để hiểu hành vi.
+With comments, the smell appears when **code fails to express what ought to be clear to readers**, making natural-language prose a prerequisite to understand behavior.
 
-Ví dụ:
+Example:
 
 ~~~java
-int n = total - used; // Số lượt còn lại.
-if (n > 0) {          // Nếu còn lượt.
-    n--;              // Giảm đi một lượt.
+int n = total - used; // Remaining uses.
+if (n > 0) {          // If uses remain.
+    n--;              // Decrement by one use.
 }
 ~~~
 
-Các bình luận trên gần như chỉ diễn đạt lại toán tử Java. Nếu đây là logic của thẻ sử dụng dịch vụ, tên có ý nghĩa sẽ giúp hơn:
+These comments nearly restate Java operators verbatim. If this belongs to service-pass logic, meaningful names help more:
 
 ~~~java
 int remainingUses = totalUses - usedUses;
@@ -48,56 +48,56 @@ if (remainingUses > 0) {
 }
 ~~~
 
-Tuy nhiên, ví dụ thứ hai **chưa phải mô hình đóng gói hoàn chỉnh**: nó chỉ cho thấy thay tên làm ý định dễ nhận ra hơn. Trong một lớp nghiệp vụ thật, số lượt còn lại nên được cập nhật qua thao tác có kiểm soát, không cho các nơi khác tùy ý sửa biến.
+However, the second snippet is **not yet a complete encapsulation model**: it only shows renaming makes intent easier to spot. In a real domain class, remaining uses should update via controlled operations rather than letting arbitrary places mutate variables directly.
 
-**Tín hiệu cần điều tra** là: người đọc có phải liên tục tìm bình luận để biết biến là gì và điều kiện mang ý nghĩa nào không? Câu trả lời phụ thuộc ngữ cảnh, quy ước nhóm và sự phức tạp thực của bài toán.
+**The signal to investigate** is: must readers continually look at comments to know what a variable is or what a condition means? The answer depends on context, team conventions, and real problem complexity.
 
-## 2. Bình luận “mã làm gì” khác bình luận “vì sao”
+## 2. "What Code Does" Comments vs. "Why" Comments
 
-| Loại bình luận | Ví dụ | Đánh giá |
+| Comment Type | Example | Assessment |
 | --- | --- | --- |
-| Lặp lại cú pháp | `// Tăng i lên 1` đặt trước `i++` | Thường thừa; nên xóa |
-| Dịch tên kém | `// a là đơn đã thanh toán` cạnh `boolean a` | Nên đổi `a` thành tên nghiệp vụ |
-| Che giá trị ma thuật | `// 2 nghĩa là đã giao` cạnh `status == 2` | Cân nhắc `enum` hoặc hằng có tên |
-| Che tác dụng phụ | `// Hàm này cũng ghi database` trên `checkOrder()` | Sửa ranh giới hoặc tên/hợp đồng; comment đơn độc không đủ |
-| Giải thích lựa chọn phi hiển nhiên | “Dùng giờ kho, không dùng giờ máy khách vì quy trình nhận hàng” | Có thể rất cần thiết |
-| Cảnh báo về tương thích | “Không đổi thứ tự trường vì hệ thống cũ đọc theo vị trí” | Giữ nếu còn đúng; liên kết tới hợp đồng/test |
-| Ghi lý do bảo mật | “Không log token vì log được xuất sang hệ thống quan sát” | Có giá trị khi giải thích ràng buộc và phạm vi |
-| Javadoc hợp đồng công khai | Đầu vào, kết quả, lỗi, tính ổn định và giới hạn | Cần thiết khi người gọi phải biết điều không thấy từ chữ ký |
+| Repeating syntax | `// Increment i by 1` above `i++` | Usually redundant; delete |
+| Translating poor names | `// a means order is paid` next to `boolean a` | Rename `a` to a business-meaningful name |
+| Masking magic values | `// 2 means shipped` next to `status == 2` | Consider an `enum` or named constant |
+| Masking side effects | `// This function also writes to DB` on `checkOrder()` | Fix boundary or name/contract; a comment alone is insufficient |
+| Explaining non-obvious choices | "Uses warehouse time, not client time, per receiving workflow" | Can be essential |
+| Compatibility warnings | "Do not reorder fields because legacy system reads positionally" | Keep if still true; link to contract/tests |
+| Security rationale | "Do not log tokens because logs export to observability platform" | Valuable when explaining constraints and scope |
+| Public contract Javadoc | Inputs, outputs, errors, stability, and limits | Necessary when callers must know facts absent from signatures |
 
-Một cách hỏi đơn giản:
+A simple question:
 
-> **Nếu xóa bình luận, người đọc còn hiểu đúng ý định của mã không?**
+> **If you delete the comment, do readers still understand the code's true intent?**
 
-Nếu không, hãy xem **mã có thể được cải thiện để tự diễn đạt hay không**. Nhưng đừng áp dụng câu hỏi này như một luật “xóa mọi bình luận”: lý do nghiệp vụ, điều kiện từ hệ thống ngoài, quyết định tương thích và các đánh đổi kỹ thuật có thể **không thể** thể hiện hết qua tên biến hoặc phương thức.
+If not, examine **whether the code itself can be improved to express it**. Yet do not turn this question into a rule saying "delete all comments": business rationales, external-system constraints, compatibility decisions, and engineering trade-offs often **cannot** be fully expressed through variable or method names alone.
 
-## 3. Bình luận có thể làm mã khó bảo trì như thế nào?
+## 3. How Can Comments Make Code Harder to Maintain?
 
-Một bình luận bù cho tên gọi hoặc cấu trúc yếu gây ra ít nhất bốn dạng rủi ro.
+A comment compensating for weak naming or structure introduces at least four kinds of risk.
 
-**Rủi ro 1 — Có hai nguồn sự thật dễ lệch nhau.** Người phát triển sửa biểu thức nhưng quên cập nhật dòng giải thích. Bình luận vẫn nói “đúng 15 giờ được giao”, trong khi mã dùng `isBefore` và từ chối trường hợp đúng 15:00.
+**Risk 1 — Two sources of truth easily drift apart.** A developer edits the expression and forgets to update the explanation. The comment still says "at 15:00 exact delivery is allowed", while code uses `isBefore` and rejects exact 15:00.
 
-**Rủi ro 2 — Dễ hiểu nhầm vị trí chịu trách nhiệm.** Bình luận “đã kiểm tra quyền” ở controller có thể khiến người sửa service tưởng không cần kiểm tra quyền theo tài nguyên, dù luồng xử lý mới đi từ một job không qua controller.
+**Risk 2 — Misunderstanding where responsibility lives.** A comment saying "permissions checked" in a controller can mislead someone editing a service into skipping resource-level authorization, even when a new job invokes the service without going through the controller.
 
-**Rủi ro 3 — Review bị đánh lạc hướng.** Khi bình luận viết một ý định hợp lý, người review có thể đọc lướt và không kiểm tra biểu thức phức tạp bên dưới có thực hiện đúng ý định ấy không.
+**Risk 3 — Reviewers get misled.** When a comment states a reasonable intent, reviewers may skim and fail to verify whether the complex expression below actually implements that intent.
 
-**Rủi ro 4 — Thay đổi phụ thuộc vào trí nhớ.** Người mới phải nhớ `flagA` là gì, `status == 3` là giai đoạn nào và gọi helper nào trước. Mã càng phụ thuộc vào chú thích rời rạc, người bảo trì càng khó sửa an toàn.
+**Risk 4 — Changes rely on human memory.** Newcomers must remember what `flagA` means, which stage `status == 3` is, and which helper must run first. The more code relies on scattered notes, the harder safe maintenance becomes.
 
-Đặc biệt, bình luận **không được thực thi** như quy tắc nghiệp vụ. Trình biên dịch Java và phần lớn công cụ kiểm thử không tự bảo đảm lời giải thích vẫn khớp với hành vi thật.
+Specifically, comments **are not executed** as business rules. The Java compiler and most test tools do not automatically ensure prose explanations still match actual behavior.
 
-## 4. Ví dụ xuyên suốt: điều kiện giao hàng trong ngày
+## 4. Walkthrough Example: Same-Day Delivery Eligibility
 
-Giả sử doanh nghiệp có chính sách **giả định để minh họa**:
+Suppose a business has a **hypothetical policy for illustration**:
 
-- Đơn đã được xác nhận thanh toán.
-- Tồn kho đã được giữ đủ cho đơn.
-- Địa chỉ nằm trong vùng giao trong ngày.
-- Đơn không bị giữ do kiểm tra rủi ro.
-- Đơn được tiếp nhận **trước 15:00 theo giờ địa phương của kho**. Đúng 15:00 đã quá hạn chốt.
+- The order has confirmed payment.
+- Inventory has been reserved sufficiently for the order.
+- The destination lies within the same-day delivery area.
+- The order is not on fraud hold.
+- The order is received **before 15:00 warehouse local time**. Exactly 15:00 misses the cutoff.
 
-Phương thức dưới đây chỉ **quyết định điều kiện**, không tự đặt hàng, xuất kho hoặc giao hàng. Quy tắc thời gian và chính sách áp dụng là giả định đã được nêu rõ cho bài học, không tự suy ra từ ứng dụng thực tế.
+The method below only **evaluates eligibility**; it does not place orders, pick stock, or dispatch shipments. Time rules and policy criteria are explicitly assumed for this lesson, not inferred from a real application.
 
-### 4.1. Phiên bản phụ thuộc bình luận
+### 4.1. Version Dependent on Comments
 
 ~~~java
 import java.time.LocalTime;
@@ -105,31 +105,31 @@ import java.time.LocalTime;
 public final class OldSameDayRule {
     public boolean ok(
             boolean a, boolean b, boolean c, boolean d, LocalTime t) {
-        // a: đã thanh toán
-        // b: đã giữ đủ hàng
-        // c: địa chỉ được phục vụ
-        // d: đang bị giữ do rủi ro
-        // t: giờ tiếp nhận theo kho
-        // Chỉ giao trong ngày nếu mọi điều kiện đều đạt trước 15:00.
+        // a: paid
+        // b: inventory reserved
+        // c: destination served
+        // d: fraud hold
+        // t: warehouse local received time
+        // Same-day dispatch only if all conditions hold before 15:00.
         return a && b && c && !d && t.isBefore(LocalTime.of(15, 0));
     }
 }
 ~~~
 
-Phần logic rất ngắn nhưng chữ ký không diễn đạt được ý định. Một lời gọi như:
+The logic is very short, yet the signature fails to express intent. A call like:
 
 ~~~java
 boolean eligible = oldRule.ok(true, true, false, false,
     LocalTime.of(14, 30));
 ~~~
 
-khó được hiểu hoặc review ngay tại chỗ. Đổi hai tham số Boolean vẫn biên dịch, có thể gây sai hành vi. Bình luận nằm trong thân phương thức không xuất hiện ở nơi gọi, nên người đọc **phải mở phần triển khai** để biết ý nghĩa.
+is hard to read or review on the spot. Swapping two Boolean arguments still compiles and silently breaks behavior. Comments inside the method body do not appear at call sites, so readers **must open the implementation** to learn meanings.
 
-Ngoài ra, nếu một ngày có thêm quy tắc “chỉ áp dụng cho đơn giao tiêu chuẩn”, phương thức có thể tích lũy một cờ Boolean nữa; bình luận sẽ phình ra, trong khi chữ ký vẫn khó dùng đúng.
+Moreover, if one day a rule "standard delivery orders only" is added, the method can accumulate another Boolean flag; comments balloon while the signature stays error-prone.
 
-### 4.2. Đưa khái niệm nghiệp vụ vào kiểu dữ liệu
+### 4.2. Encoding Business Concepts Into Data Types
 
-Java 17 có thể biểu diễn các điều kiện đầu vào bằng một `record`:
+Java 17 can represent input conditions with a `record`:
 
 ~~~java
 import java.time.LocalTime;
@@ -151,7 +151,7 @@ public record DispatchRequest(
 }
 ~~~
 
-Các trường có tên diễn đạt đúng loại dữ liệu. Người gọi tạo đối tượng qua những giá trị có thể nhận diện:
+Fields have names matching data meaning. Callers build requests with identifiable fields:
 
 ~~~java
 DispatchRequest request = new DispatchRequest(
@@ -163,9 +163,9 @@ DispatchRequest request = new DispatchRequest(
 );
 ~~~
 
-Đây là **bước cải thiện**, nhưng vẫn chưa phải giải pháp chống mọi nhầm lẫn: bốn Boolean liên tiếp còn có thể bị đảo. Với API công khai có tác động lớn, cân nhắc **builder có tên trường**, các đối tượng trạng thái riêng hoặc kiểu nghiệp vụ giàu ý nghĩa hơn. Không nhất thiết tạo một lớp cho mỗi Boolean nếu chi phí đó vượt lợi ích thực tế.
+This is an **improvement**, yet not foolproof against every mistake: four consecutive Booleans can still be swapped. For high-impact public APIs, consider a **named-field builder**, dedicated state types, or richer domain types. You do not have to wrap every Boolean in a class if the cost exceeds actual benefit.
 
-### 4.3. Đặt tên cho quyết định và làm rõ đường từ chối
+### 4.3. Naming the Decision and Clarifying Rejection Paths
 
 ~~~java
 import java.time.LocalTime;
@@ -194,45 +194,45 @@ public final class SameDayDispatchPolicy {
 }
 ~~~
 
-Lúc này, **cấu trúc mã thể hiện các điều kiện cần**. Người đọc không còn phải nhớ `a`, `b`, `c`, `d` có nghĩa gì. Tên `EXCLUSIVE_CUTOFF` và `isBefore` cho thấy **đúng 15:00 bị từ chối**, còn `isEligible` nói đây là quyết định, không phải thao tác xuất kho.
+Now, **code structure expresses the required conditions**. Readers no longer need to memorize what `a`, `b`, `c`, `d` mean. The name `EXCLUSIVE_CUTOFF` and `isBefore` show **exact 15:00 is rejected**, while `isEligible` states this is a decision, not a dispatch side effect.
 
-Vẫn cần xem **hợp đồng thời gian**: `LocalTime` không chứa ngày hoặc múi giờ. Ở ví dụ này, giả định thời điểm đã được chuyển sang **giờ địa phương của kho** ở một ranh giới đáng tin cậy. Nếu quy tắc phải xử lý nhiều kho/múi giờ, ca qua nửa đêm hoặc ngày chuyển giờ mùa hè, mã thực tế cần mô hình thời điểm phù hợp như `Instant` và `ZoneId`, cùng kiểm thử các tình huống liên quan. Không nên chỉ đổi tên `t` thành `receivedAtWarehouse` rồi coi việc chuyển múi giờ đã được giải quyết.
+Still watch **time contracts**: `LocalTime` carries no date or timezone. This example assumes timestamps have already been converted to **warehouse local time** at a trusted boundary. If rules must handle multiple warehouses/timezones, overnight shifts, or daylight-saving transitions, real code needs proper time modeling such as `Instant` and `ZoneId`, with matching tests. Do not simply rename `t` to `receivedAtWarehouse` and assume timezone conversion is solved.
 
-### 4.4. Bình luận nào còn có ích?
+### 4.4. Which Comments Remain Useful?
 
-Sau khi tên và cấu trúc đã rõ, một bình luận như sau không còn cần thiết:
+Once names and structure are clear, a comment like this is no longer needed:
 
 ~~~java
-// Nếu chưa xác nhận thanh toán hoặc chưa giữ hàng, trả false.
+// If payment not confirmed or inventory not reserved, return false.
 if (!request.paymentConfirmed() || !request.inventoryReserved()) {
     return false;
 }
 ~~~
 
-Ngược lại, nếu cutoff được chọn vì quy định vận hành, hãy ghi lý do khi nó thực sự khó suy ra:
+Conversely, if the cutoff comes from an operational agreement, document the reason when it is hard to infer:
 
 ~~~java
-// Đối tác vận chuyển chốt lệnh lấy hàng lúc 15:00 theo giờ kho.
-// Đơn được tiếp nhận đúng 15:00 thuộc đợt tiếp theo.
+// Carrier closes same-day pickup manifest at 15:00 warehouse time.
+// Orders received at or after 15:00 move to the next wave.
 private static final LocalTime EXCLUSIVE_CUTOFF =
     LocalTime.of(15, 0);
 ~~~
 
-Nội dung này **chỉ nên được đưa vào production khi đã được nghiệp vụ xác nhận**. Nếu có tài liệu chính sách, ID yêu cầu hoặc bản ghi quyết định ổn định, bình luận có thể liên kết tới nguồn đó. Bình luận giải thích **vì sao chọn ranh giới** có giá trị hơn bình luận chỉ đọc lại biểu thức.
+Such content **should enter production only once confirmed by the business**. If stable policy docs, requirement IDs, or decision records exist, comments can reference them. A comment explaining **why a boundary was chosen** holds more value than one merely reading the expression aloud.
 
-## 5. Dùng kiểu trạng thái thay cho chú thích “mã số”
+## 5. Use Status Types Instead of Explaining "Magic Codes"
 
-Một mùi mã thường gặp:
+A common code smell:
 
 ~~~java
-// 0 = mới, 1 = đã thanh toán, 2 = đang đóng gói, 3 = đã giao.
+// 0 = new, 1 = paid, 2 = packing, 3 = shipped.
 if (status == 2) {
-    // Chỉ cho phép in nhãn khi đang đóng gói.
+    // Allow printing shipping label only while packing.
     printLabel();
 }
 ~~~
 
-Nếu ai đó thêm trạng thái `CANCELLED` hoặc đổi thứ tự mã số, phần chú thích và các điều kiện số học có thể lệch nhau. Có thể dùng `enum`:
+If someone inserts `CANCELLED` or shifts numeric codes, comments and numeric checks can fall out of sync. Use an `enum`:
 
 ~~~java
 enum OrderStatus {
@@ -248,24 +248,24 @@ if (order.status() == OrderStatus.PACKING) {
 }
 ~~~
 
-Từ khóa `PACKING` diễn đạt ý định mà không cần ghi `// 2 là đang đóng gói`. Nhưng **chỉ đổi `int` thành `enum` chưa bảo đảm chuyển trạng thái hợp lệ**. Nếu có quy tắc không được chuyển từ `SHIPPED` về `NEW`, cần bảo vệ qua thao tác nghiệp vụ và kiểm thử chuyển trạng thái.
+The constant `PACKING` expresses intent without needing `// 2 means packing`. Yet **switching `int` to `enum` alone does not enforce valid transitions**. If a rule forbids transitioning from `SHIPPED` back to `NEW`, guard it with domain operations and transition tests.
 
-Nếu dữ liệu lưu trữ hoặc giao thức bên ngoài dùng mã số có ý nghĩa cố định, hãy ánh xạ rõ mã đó sang `enum` ở ranh giới. Không được tự thay thứ tự giá trị `enum` rồi giả định thứ tự ordinal có thể dùng làm mã giao thức bền vững.
+If external storage or protocols use fixed numeric codes, map them explicitly to and from the `enum` at boundaries. Never reorder `enum` constants casually while assuming `ordinal()` is a durable protocol code.
 
-## 6. Đưa tác dụng phụ vào tên và ranh giới
+## 6. Put Side Effects Into Names and Boundaries
 
-Một chú thích có thể cố cảnh báo:
+A comment may try to warn:
 
 ~~~java
-// Chú ý: hàm này ghi dữ liệu vào database!
+// Warning: this function writes to the database!
 void checkCustomer(Customer customer) {
     ...
 }
 ~~~
 
-Tên `checkCustomer` dễ khiến người đọc nghĩ đây là truy vấn, trong khi phương thức thực tế **ghi trạng thái**. Nếu người dùng gọi nó để “kiểm tra thử”, tác dụng phụ có thể ngoài dự kiến.
+The name `checkCustomer` misleads readers into expecting a read-only check, while the method actually **persists state**. If someone calls it to "check beforehand", unexpected side effects happen.
 
-Có thể tổ chức rõ:
+It can be organized clearly:
 
 ~~~java
 CustomerValidationResult validateCustomer(Customer customer);
@@ -273,110 +273,110 @@ CustomerValidationResult validateCustomer(Customer customer);
 void saveValidatedCustomer(Customer customer);
 ~~~
 
-Hai chữ ký minh họa **ý định khác nhau**, chưa phải implementation. `validateCustomer` nên có hợp đồng về việc chỉ kiểm tra; `saveValidatedCustomer` là một mệnh lệnh có thể ghi dữ liệu. Việc tách chỉ hợp lý nếu thao tác nghiệp vụ thật sự cần hai trách nhiệm này và ranh giới transaction được định nghĩa đúng.
+Both signatures illustrate **distinct intents**, not implementations. `validateCustomer` should uphold a check-only contract; `saveValidatedCustomer` is an imperative command that writes data. Splitting makes sense only when the workflow truly needs both duties and transaction boundaries are properly defined.
 
-**Tên gọi không thể thay cơ chế kiểm soát.** Nếu quyền ghi cần được kiểm tra tại database transaction hoặc hệ thống lưu trữ, đổi tên phương thức không tự bảo đảm tính nguyên tử, phân quyền hay idempotency. Mục tiêu của tên là giúp người gọi **không hiểu sai hành vi**, còn các bảo đảm phải được cài đặt đúng.
+**Names cannot replace enforcement mechanisms.** If write authority requires database transactions or persistence constraints, renaming methods does not automatically provide atomicity, authorization, or idempotency. Naming helps callers **not misunderstand behavior**, while guarantees still require proper implementation.
 
-## 7. Bình luận về thứ tự thao tác có thể là dấu hiệu phụ thuộc thời gian
+## 7. Comments About Operation Ordering Can Signal Temporal Coupling
 
-Xét mã:
+Consider:
 
 ~~~java
-// Phải gọi bước này trước send(), nếu không sẽ lỗi.
+// Must call this before send(), otherwise it fails.
 service.prepare();
 service.send();
 ~~~
 
-Một người mới không biết `prepare()` có thể bị gọi hai lần không, ai chịu trách nhiệm gọi, hay trạng thái nào được đảm bảo sau bước đầu.
+A newcomer does not know whether `prepare()` can run twice, who owns calling it, or what state is guaranteed after step one.
 
-Nếu nghiệp vụ cho phép, có thể thiết kế một API diễn đạt **thao tác hoàn chỉnh**:
+When the domain permits, design an API expressing **the complete operation**:
 
 ~~~java
 service.prepareAndSend(request);
 ~~~
 
-Hoặc, khi có nhiều bước có ý nghĩa riêng, mô hình có thể thể hiện trạng thái qua các đối tượng hoặc phương thức chuyển trạng thái có kiểm soát:
+Or, when intermediate steps carry distinct meaning, express state via returned objects or controlled transition methods:
 
 ~~~java
 PreparedMessage prepared = service.prepare(request);
 service.send(prepared);
 ~~~
 
-Ở cách thứ hai, `send` nhận `PreparedMessage` chứ không nhận dữ liệu thô, giúp một số lỗi sai thứ tự **khó biểu diễn hơn về kiểu**. Tuy vậy, hệ thống thật còn phải xử lý trạng thái hết hạn, phát lại, gửi trùng, lỗi mạng và vòng đời tài nguyên; không nên coi kiểu dữ liệu là bảo đảm đầy đủ.
+In the second approach, `send` accepts `PreparedMessage` rather than raw data, making some ordering bugs **harder to express at the type level**. Still, real systems must handle expiration, replays, duplicates, network failures, and resource lifecycles; do not treat types as complete guarantees.
 
-Bình luận “đừng đổi thứ tự” có thể **vẫn cần giữ** nếu ràng buộc đến từ một hệ thống ngoài hoặc một giao thức đặc biệt mà mã không thể biểu đạt hết. Nhưng nên cố gắng biến thứ tự bắt buộc thành **hợp đồng có kiểm tra**, thay vì chỉ trông vào trí nhớ người gọi.
+"Do not reorder" comments may **still be necessary** if constraints stem from an external system or quirky protocol that code cannot fully enforce. Even then, strive to turn mandatory sequences into **checked contracts** rather than relying solely on caller memory.
 
-## 8. Khi nào bình luận giải thích lý do là cần thiết?
+## 8. When Are "Why" Comments Truly Necessary?
 
-Không phải mọi lý do đều có thể tự bộc lộ qua Java. Có những trường hợp bình luận là thành phần thiết kế quan trọng:
+Not every reason can express itself through Java syntax alone. In several cases, comments are vital design elements:
 
-| Ngữ cảnh | Bình luận có giá trị khi chứa | Việc nên làm kèm theo |
+| Context | Valuable Comment Content | Companion Actions |
 | --- | --- | --- |
-| **Quy tắc nghiệp vụ khó suy ra** | Nguồn quyết định, giới hạn, ngày hiệu lực | Test biên và tài liệu chính sách |
-| **Tương thích ngược** | Vì sao giữ một hành vi có vẻ bất thường | Contract test với client cũ, kế hoạch loại bỏ |
-| **Bảo mật** | Giả định trust boundary, dữ liệu không được log, nguyên nhân cần kiểm tra quyền | Kiểm thử phủ định và code review |
-| **Hiệu năng/đồng thời** | Vì sao chọn thuật toán hoặc thứ tự khóa đặc biệt | Benchmark/test đồng thời và mô tả phạm vi |
-| **Giao thức ngoài** | Thứ tự trường hoặc cách serialize bắt buộc | Integration/contract tests |
-| **Workaround có hạn sử dụng** | Lỗi thư viện/đối tác, phạm vi và điều kiện gỡ bỏ | Ticket hoặc issue có người phụ trách |
-| **Lý do không làm một việc hiển nhiên** | Vì sao tránh cache, tránh retry hoặc tránh sửa dữ liệu ở ranh giới nào đó | Kiểm tra tác dụng phụ và tài liệu kiến trúc |
+| **Non-obvious business rules** | Decision source, bounds, effective date | Boundary tests and policy docs |
+| **Backward compatibility** | Why an unusual behavior is kept | Contract tests with legacy clients, removal plan |
+| **Security** | Trust boundary assumptions, unloggable data, why auth check is needed | Negative tests and code review |
+| **Performance / concurrency** | Why a specific algorithm or lock ordering was chosen | Benchmarks/concurrency tests and scope notes |
+| **External protocols** | Mandatory field ordering or serialization quirks | Integration/contract tests |
+| **Expiring workarounds** | Library/partner bug, scope, and removal conditions | Tracked ticket or issue with an owner |
+| **Why something obvious was NOT done** | Why caching, retries, or edits are avoided at a boundary | Side-effect checks and architecture docs |
 
-Ví dụ có thể đáng giữ nếu đã được xác minh:
+An example worth keeping once verified:
 
 ~~~java
-// Không retry thao tác chuyển tiền chỉ vì mất phản hồi:
-// đối tác có thể đã xử lý thành công. Phải đối soát theo requestId
-// trước khi phát sinh một yêu cầu mới.
+// Do not retry money transfer solely on missing response:
+// the partner may have processed it. Reconcile by requestId
+// before issuing a new request.
 ~~~
 
-Lời giải thích trên không nên thay thế thiết kế retry/idempotency, nhưng nó lưu **lý do vì sao cách làm tưởng tiện là nguy hiểm**. Đây là kiến thức người đọc khó suy ra chỉ từ một dòng `return`.
+This explanation does not replace retry/idempotency design, yet preserves **why the seemingly convenient approach is dangerous**. That knowledge is hard for readers to deduce from a bare `return` line.
 
-Một bình luận tốt nên **đúng, ngắn gọn ở đúng nơi, có thể xác minh và ít lệ thuộc vào chi tiết dễ thay đổi**. Nếu không thể biết ai xác nhận hoặc vì sao tồn tại, hãy tìm nguồn trước khi xóa một bình luận lạ trong vùng có rủi ro cao.
+A good comment should be **accurate, concise in the right place, verifiable, and loosely coupled to volatile details**. If you cannot tell who confirmed a strange comment or why it exists in a high-risk area, investigate its origin before deleting it.
 
-## 9. Bình luận lỗi thời có thể nguy hiểm hơn không có bình luận
+## 9. Stale Comments Can Be More Dangerous Than No Comments
 
-Giả sử mã ban đầu:
+Suppose original code says:
 
 ~~~java
-// Đúng 15:00 vẫn được giao trong ngày.
+// Orders right at 15:00 still get same-day delivery.
 return !receivedAt.isAfter(LocalTime.of(15, 0));
 ~~~
 
-Sau khi chính sách thay đổi, lập trình viên sửa:
+After policy changes, a developer edits:
 
 ~~~java
-// Đúng 15:00 vẫn được giao trong ngày.
+// Orders right at 15:00 still get same-day delivery.
 return receivedAt.isBefore(LocalTime.of(15, 0));
 ~~~
 
-Mã mới từ chối đúng 15:00 nhưng lời giải thích vẫn nói ngược lại. Người review đọc bình luận có thể tưởng hành vi chưa đổi.
+The new code rejects exact 15:00, while the comment states the exact opposite. Reviewers reading the comment may think behavior did not change.
 
-Quy trình đúng:
+Right workflow:
 
-1. **Xác nhận quy tắc mới và thời điểm hiệu lực** với nguồn có thẩm quyền.
-2. **Cập nhật mã** theo hợp đồng mới.
-3. **Cập nhật test** cho trước, đúng và sau ranh giới.
-4. **Cập nhật hoặc xóa bình luận** không còn đúng; nếu cần, thay bằng lời giải thích nguyên nhân của quyết định mới.
-5. **Cập nhật tài liệu/API** khi thay đổi ảnh hưởng người gọi.
+1. **Confirm the new rule and effective time** with the authoritative owner.
+2. **Update code** to match the new contract.
+3. **Update tests** for before, at, and after the boundary.
+4. **Update or delete stale comments**; if needed, replace with rationale for the new decision.
+5. **Update API/docs** when changes impact callers.
 
-Không được “sửa” sự bất đồng chỉ bằng cách đổi bình luận cho giống mã nếu **mã thật ra đang sai so với yêu cầu**. Khi nguồn thông tin mâu thuẫn, cần đối chiếu hợp đồng nghiệp vụ, không mặc định mã hoặc comment luôn đúng.
+Do not "fix" a disagreement simply by rewriting the comment to match code if **the code actually violates requirements**. When sources conflict, reconcile against the business contract rather than assuming either code or comment is right.
 
-## 10. Kiểm thử sau refactor: bảo vệ hành vi trước khi xóa bình luận
+## 10. Post-Refactor Testing: Protect Behavior Before Deleting Comments
 
-Refactor nhằm cải thiện cách diễn đạt mà **không làm thay đổi hành vi đã cam kết**. Nếu chỉ nhìn tên và xóa comment, rất dễ vô tình đổi điều kiện, ví dụ đổi `<` thành `<=` hoặc đổi thứ tự xử lý khi các điều kiện có tác dụng phụ.
+Refactoring aims to improve expression **without altering committed behavior**. Reading names and deleting comments hastily makes it easy to slip a condition change, such as `<` becoming `<=` or reordering calls that carry side effects.
 
-Với `SameDayDispatchPolicy`, test cần bắt đầu từ **bảng quy tắc nghiệp vụ**, không sao chép biểu thức hiện tại:
+For `SameDayDispatchPolicy`, tests should originate from the **business rule table**, not by copying the current expression:
 
-| Thanh toán | Giữ hàng | Vùng phục vụ | Giữ rủi ro | Giờ kho | Đủ điều kiện? |
+| Paid | Reserved | Served Area | Fraud Hold | Warehouse Time | Eligible? |
 | --- | --- | --- | --- | --- | --- |
-| Có | Có | Có | Không | 14:59:59 | Có |
-| Có | Có | Có | Không | **15:00:00** | **Không** |
-| Có | Có | Có | Không | 15:00:01 | Không |
-| Không | Có | Có | Không | 14:00 | Không |
-| Có | Không | Có | Không | 14:00 | Không |
-| Có | Có | Không | Không | 14:00 | Không |
-| Có | Có | Có | Có | 14:00 | Không |
+| Yes | Yes | Yes | No | 14:59:59 | Yes |
+| Yes | Yes | Yes | No | **15:00:00** | **No** |
+| Yes | Yes | Yes | No | 15:00:01 | No |
+| No | Yes | Yes | No | 14:00 | No |
+| Yes | No | Yes | No | 14:00 | No |
+| Yes | Yes | No | No | 14:00 | No |
+| Yes | Yes | Yes | Yes | 14:00 | No |
 
-### Ví dụ JUnit 5
+### JUnit 5 Example
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -433,34 +433,34 @@ class SameDayDispatchPolicyTest {
 }
 ~~~
 
-Khi cài đặt mới khác cấu trúc cũ, bộ test này có thể **bảo vệ hành vi có ý nghĩa**. Đặc biệt, ca đúng 15:00 giúp phát hiện lỗi ở ranh giới mà những kiểm thử chỉ có 14:00 và 16:00 có thể bỏ sót.
+When the new implementation differs structurally from the old one, this suite **guards meaningful behavior**. In particular, the exact 15:00 case catches boundary bugs that tests using only 14:00 and 16:00 would miss.
 
-Tuy nhiên, test trên **không chứng minh toàn bộ tính đúng đắn**. Nó giả định `LocalTime` đã biểu diễn đúng giờ kho và chưa kiểm tra chuyển đổi từ timestamp của HTTP, nhiều múi giờ, ngày lễ hoặc trường hợp đồng thời. Nếu sản phẩm thật yêu cầu chúng, cần thêm kiểm thử ở ranh giới thích hợp.
+However, these tests **do not prove total correctness**. They assume `LocalTime` already represents valid warehouse time and do not test HTTP timestamp conversion, multiple timezones, holidays, or concurrency. If a real product requires those, add tests at the appropriate boundaries.
 
-### Bình luận và test có vai trò khác nhau
+### Comments and Tests Serve Different Roles
 
-Một bình luận `// Đúng 15:00 không được nhận` có thể thông báo ý định, nhưng **không tự thất bại** khi mã đổi sang `<=`. Test đúng giá trị biên có assertion sẽ báo sai khác. Ngược lại, test không tự cho biết **vì sao** doanh nghiệp chọn 15:00. Muốn bảo trì tốt, cần **mã diễn đạt hành vi, test kiểm chứng các ca quan trọng và tài liệu/bình luận giải thích lý do**.
+A comment `// Exact 15:00 is not accepted` communicates intent, yet **never fails automatically** if code flips to `<=`. A boundary test with an assertion reports the mismatch. Conversely, tests do not automatically tell **why** the business picked 15:00. Good maintainability needs **code expressing behavior, tests verifying key cases, and docs/comments explaining reasons**.
 
-## 11. Phân biệt refactor với thay đổi nghiệp vụ
+## 11. Distinguishing Refactoring From Business Changes
 
-Một số thay đổi nhìn giống làm sạch code nhưng thật ra có thể đổi hợp đồng:
+Some edits look like code cleanup yet can actually change contracts:
 
-| Thay đổi | Có thể chỉ là refactor nếu... | Rủi ro cần xem |
+| Change | Pure Refactoring Only If... | Risk to Watch |
 | --- | --- | --- |
-| `a` → `paymentConfirmed` | Tên mới phản ánh đúng nguồn và ngữ nghĩa dữ liệu | Có phải `a` thực chất là “đã ủy quyền thanh toán” chứ chưa thu tiền? |
-| `status == 2` → `OrderStatus.PACKING` | Mã số 2 đúng là PACKING ở mọi nơi liên quan | Mapping DB/API hoặc quy tắc lịch sử khác |
-| Thay điều kiện lồng nhau bằng guard clause | Giữ nguyên thứ tự đánh giá và kết quả | Tác dụng phụ hoặc lỗi được ném ở những điều kiện cũ |
-| Trích xuất một khối thành helper có tên | Dữ liệu đầu vào và tác dụng phụ không thay đổi | Scope, transaction, exception, đồng thời |
-| Xóa comment “không gọi hai lần” | Đã có ràng buộc idempotency hoặc kiểm soát khác | Gọi lại có thể tạo tác dụng phụ trùng |
-| Sửa `<` thành `<=` | **Không phải** refactor khi thay hành vi biên | Cần xác nhận thay đổi chính sách và test mới |
+| `a` → `paymentConfirmed` | New name matches real data source and semantics | Did `a` actually mean "payment authorized" rather than captured? |
+| `status == 2` → `OrderStatus.PACKING` | Code 2 truly means PACKING everywhere involved | Different DB/API mappings or historical rules |
+| Replacing nested conditionals with guard clauses | Evaluation order and results stay identical | Side effects or exceptions thrown in old conditions |
+| Extracting a block into a named helper | Inputs and side effects remain unchanged | Scope, transactions, exceptions, concurrency |
+| Deleting "do not call twice" comment | Idempotency or other enforcement is already in place | Retrying could duplicate side effects |
+| Changing `<` to `<=` | **Not** refactoring when altering boundary behavior | Requires confirming policy change and new tests |
 
-Đặc biệt, nếu điều kiện là **hàm có tác dụng phụ** hoặc có thể ném ngoại lệ, đổi thứ tự trong biểu thức `&&` có thể đổi hành vi vì Java dùng **short-circuit evaluation**. Ví dụ `isAuthorized() && charge()` khác `charge() && isAuthorized()`: phiên bản thứ hai có thể thực hiện thu tiền trước khi xác minh quyền. Không được coi hai cách viết là tương đương chỉ vì phép logic Boolean có tính giao hoán khi xét trên các giá trị thuần.
+In particular, if conditions invoke **functions with side effects** or exceptions, reordering clauses inside `&&` changes behavior due to Java's **short-circuit evaluation**. For example, `isAuthorized() && charge()` differs from `charge() && isAuthorized()`: the second could charge money before checking authorization. Never treat two expressions as equivalent merely because pure Boolean logic is commutative.
 
-Một refactor an toàn cần biết **hành vi nào là hợp lệ**, có kiểm thử đủ ở đường quan trọng và review ảnh hưởng tới I/O, ngoại lệ, trạng thái và concurrency khi các yếu tố đó hiện diện.
+Safe refactoring requires knowing **which behavior is valid**, having adequate tests on critical paths, and reviewing impacts on I/O, exceptions, state, and concurrency where present.
 
-## 12. Không phải “thêm tên” lúc nào cũng làm mã rõ hơn
+## 12. Adding Names Does Not Always Make Code Clearer
 
-Một cách phản ứng thái quá là biến mỗi toán tử thành một helper:
+An overreaction is wrapping every operator in a helper:
 
 ~~~java
 private static boolean isBeforeFifteen(LocalTime time) {
@@ -472,86 +472,86 @@ private static boolean isPaid(DispatchRequest request) {
 }
 ~~~
 
-Những helper này có thể giúp nếu đại diện cho **khái niệm nghiệp vụ được tái sử dụng** và được đặt tên đúng. Nhưng nếu mục đích chỉ để che một phép so sánh đơn giản, người đọc có thể phải chuyển qua nhiều phương thức để hiểu một điều vốn đã rõ.
+Such helpers can help if they represent **reused domain concepts** with clear names. Yet if they merely wrap a simple comparison or getter, readers must jump through multiple methods to understand something already obvious.
 
-**Độ trừu tượng tốt giảm lượng thông tin phải giữ trong đầu.** Một helper như `isEligibleForSameDayDispatch` có ý nghĩa nếu nó đóng gói một quy tắc hoàn chỉnh; một loạt helper chỉ lặp lại getter không nhất thiết cải thiện thiết kế.
+**Good abstraction reduces how much information must be kept in mind.** A helper like `isEligibleForSameDayDispatch` makes sense if it encapsulates a complete rule; a pile of helpers wrapping single getters does not necessarily improve design.
 
-Hãy đánh giá:
+Evaluate:
 
-- Người đọc hiểu **ý định nghiệp vụ** nhanh hơn không?
-- Khi quy tắc thay đổi, có một vị trí chịu trách nhiệm rõ ràng không?
-- Test có thể kiểm tra một hợp đồng có ý nghĩa mà không phụ thuộc tên helper nội bộ không?
-- Có thêm điều kiện, lớp hoặc định tuyến khiến mã khó theo dõi hơn không?
-- Tên mới có thật sự đúng với hành vi, kể cả ca lỗi và ngoại lệ không?
+- Do readers grasp **business intent** faster?
+- When the rule changes, is there one clear owner?
+- Can tests verify a meaningful contract without coupling to internal helper names?
+- Did extra conditions, classes, or indirection make code harder to follow?
+- Do new names truly match behavior, including error and exception paths?
 
-Mục tiêu không phải xóa sạch comment, cũng không phải tăng số phương thức, mà là giúp **mã thực hiện ý định rõ ràng và có thể xác minh**.
+The goal is neither deleting all comments nor increasing method count, but helping **code express clear, verifiable intent**.
 
-## 13. Quy trình xử lý mùi mã trong code review
+## 13. Handling This Smell in Code Review
 
-Khi thấy một bình luận dài giải thích khối code bên dưới, có thể tiến hành:
+When spotting a long comment explaining the code block below it, you can proceed as follows:
 
-1. **Đọc bình luận như một giả thuyết về ý định.** Đừng lập tức tin rằng mã đang làm đúng điều đó.
-2. **Xác định hợp đồng thực tế.** Tên miền nghiệp vụ, đầu vào, kết quả, tác dụng phụ, giá trị biên và nguồn quy tắc.
-3. **So sánh lời giải thích với hành vi.** Có điều kiện nào bị đảo, bỏ sót hoặc không còn đúng?
-4. **Nhận diện nguyên nhân khó hiểu.** Tên mơ hồ, cờ Boolean liên tiếp, magic number, hàm làm quá nhiều việc, phụ thuộc ngầm hay logic lồng nhau?
-5. **Tạo bằng chứng trước khi sửa.** Viết/kiểm tra test cho hành vi được cam kết; với mã cũ, phân biệt test ghi nhận hành vi hiện tại và test xác nhận yêu cầu đúng.
-6. **Refactor phạm vi nhỏ.** Đổi tên, trích xuất khái niệm nghiệp vụ, giới hạn tác dụng phụ, đưa điều kiện về đúng trách nhiệm; tránh thay đồng thời quá nhiều thứ.
-7. **Giữ bình luận thật sự cần thiết.** Bảo toàn lời giải thích **vì sao**, nguồn quyết định và cảnh báo về hệ thống ngoài; bỏ bình luận chỉ lặp cú pháp hoặc đã lỗi thời.
-8. **Đọc lại và chạy kiểm chứng phù hợp.** Review diff, test unit/integration liên quan, bảo đảm không đổi API hoặc trạng thái khi chưa được chấp thuận.
+1. **Read the comment as a hypothesis about intent.** Do not immediately trust that the code does what the comment claims.
+2. **Determine the actual contract.** Domain terms, inputs, outputs, side effects, boundary values, and rule owner.
+3. **Compare explanation against behavior.** Is any condition inverted, omitted, or outdated?
+4. **Identify the root readability barrier.** Vague names, consecutive Boolean flags, magic numbers, overloaded functions, hidden dependencies, or nested logic?
+5. **Gather evidence before editing.** Write/check tests for committed behavior; for legacy code, separate tests capturing current behavior from tests confirming right requirements.
+6. **Refactor in small scopes.** Rename, extract business concepts, bound side effects, move conditions to rightful owners; avoid changing too many things at once.
+7. **Keep genuinely needed comments.** Preserve **why** explanations, decision sources, and external-system warnings; remove syntax-repeating or stale comments.
+8. **Re-read and run appropriate verification.** Review diffs, run relevant unit/integration tests, ensure no unapproved API or state changes occurred.
 
-### Một gợi ý nhận xét review
+### Sample Review Comment
 
-Thay vì:
+Instead of:
 
-> “Bình luận này dài quá, xóa đi.”
+> "This comment is too long, delete it."
 
-Có thể nhận xét:
+You can comment:
 
-> “Hiện người gọi chỉ thấy `ok(a, b, c, d, t)`, còn ý nghĩa tham số phải đọc từ comment trong thân hàm. Có thể dùng tên theo nghiệp vụ và một đối tượng request để tránh đảo các cờ không? Trước khi đổi, nên có test cho các điều kiện từ chối và ranh giới đúng 15:00. Phần bình luận nêu lý do cutoff có thể giữ nếu đã được xác nhận.”
+> "Currently callers only see `ok(a, b, c, d, t)`, while parameter meanings require reading comments inside the body. Could we use domain names and a request object to prevent swapping flags? Before changing it, let's add tests for rejection cases and the exact 15:00 boundary. The comment explaining the cutoff reason can stay once confirmed."
 
-Một nhận xét tốt đưa ra **vấn đề, tác động, hướng thay đổi và cách giữ hành vi**, không chỉ yêu cầu chỉnh lại thẩm mỹ.
+A good review comment states **problem, impact, change direction, and how to preserve behavior**, rather than merely asking for cosmetic cleanup.
 
-## 14. Các tình huống thường bị đánh giá sai
+## 14. Commonly Misjudged Situations
 
-| Tình huống | Kết luận vội vàng | Cách nhìn phù hợp |
+| Situation | Hasty Conclusion | Better Perspective |
 | --- | --- | --- |
-| Mã có nhiều bình luận | “Mã có smell vì comment nhiều” | Xem mỗi bình luận có truyền đạt lý do hay đang che tên kém |
-| Một hàm không có comment | “Mã tự giải thích nên tốt” | Hàm có thể vẫn sai, có tác dụng phụ ẩn hoặc thiếu hợp đồng |
-| Comment dùng từ nghiệp vụ nhưng code dùng biến mơ hồ | “Người mới cứ đọc comment là đủ” | Đưa từ nghiệp vụ vào tên/kiểu để thấy ngay ở nơi gọi |
-| Một workaround được giải thích rất dài | “Xóa cho mã sạch” | Xác minh rủi ro tương thích, điều kiện gỡ bỏ và test trước |
-| Formatter/linter không báo cảnh báo | “Bình luận đã đúng” | Công cụ cú pháp không tự kiểm chứng toàn bộ ý nghĩa nghiệp vụ |
-| Trích mọi điều kiện thành helper | “Điểm complexity giảm nên dễ đọc hơn” | Đánh giá tổng mức khó theo dõi và sự phân tán quy tắc |
-| Xóa comment sau khi rename | “Đã refactor xong” | Cần kiểm chứng hành vi, đường lỗi và thay đổi tài liệu nếu cần |
+| Code has many comments | "Code smells because of too many comments" | Check whether each comment conveys rationale or masks bad names |
+| A function has no comments | "Self-documenting code so it's good" | Function may still be buggy, have hidden side effects, or lack contracts |
+| Comment uses domain terms while code uses vague variables | "Newcomers can just read the comment" | Put domain terms into names/types so call sites are self-evident |
+| A workaround has a long explanation | "Delete it for clean code" | Verify compatibility risk, removal criteria, and tests first |
+| Formatter/linter shows zero warnings | "Comments are accurate" | Syntax tools cannot verify business semantics |
+| Extracting every condition into a helper | "Lower complexity score means easier reading" | Evaluate overall tracing effort and rule scattering |
+| Deleting comments after renaming | "Refactoring done" | Verify behavior, error paths, and update docs if needed |
 
-Mùi mã là **lời mời điều tra một thiết kế**, không phải một danh sách quy tắc áp dụng bất chấp bối cảnh.
+A code smell is **an invitation to investigate a design**, not a checklist applied blindly regardless of context.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercise
 
-Một dịch vụ có phương thức sau:
+A service has the following method:
 
 ~~~java
 boolean canClose(int s, boolean a, boolean b) {
-    // s = 1 nghĩa là đơn đang xử lý.
-    // a = đã thanh toán.
-    // b = còn tranh chấp chưa giải quyết.
-    // Chỉ đóng đơn đang xử lý nếu đã thanh toán và không còn tranh chấp.
+    // s = 1 means order is processing.
+    // a = paid.
+    // b = unresolved dispute exists.
+    // Close only processing orders that are paid with no unresolved disputes.
     return s == 1 && a && !b;
 }
 ~~~
 
-**Câu hỏi A.** Bình luận nào đang bù cho ý định không thể đọc từ tên và kiểu dữ liệu? Dấu hiệu nào có thể khiến lời giải thích lỗi thời?
+**Question A.** Which comments are compensating for intent missing from names and types? What signs could cause explanations to go stale?
 
-**Câu hỏi B.** Đề xuất tên và kiểu Java để điều kiện được nhận diện ngay từ chữ ký và cách gọi.
+**Question B.** Propose Java names and types so conditions are readable right from the signature and call site.
 
-**Câu hỏi C.** Nếu hệ thống thật bắt buộc kiểm tra quyền người thực hiện và cập nhật database trong một transaction, có đủ để chỉ đổi tên `canClose` thành `closeOrder` không? Vì sao?
+**Question C.** If the real system requires checking user permissions and updating the database in a transaction, is simply renaming `canClose` to `closeOrder` enough? Why or why not?
 
-**Câu hỏi D.** Những test nào cần có trước khi refactor điều kiện trên?
+**Question D.** Which tests are needed before refactoring this condition?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**A.** Cả ba bình luận mô tả `s`, `a`, `b` đang diễn giải hộ kiểu dữ liệu và tên kém. Bình luận quy tắc có thể hữu ích để hiểu yêu cầu ban đầu, nhưng khi code rõ hơn thì không cần lặp điều kiện. Nếu mã trạng thái `1` đổi nghĩa hoặc bổ sung trạng thái mới, comment có thể không được cập nhật theo.
+**A.** All three comments defining `s`, `a`, `b` are translating poor types and names. The rule comment may help understand initial requirements, yet once code is clear there is no need to restate the condition. If status code `1` changes meaning or new statuses are added, comments can easily go out of sync.
 
-**B.** Có thể dùng:
+**B.** You could use:
 
 ~~~java
 enum OrderStatus {
@@ -578,14 +578,14 @@ boolean canClose(CloseEligibility order) {
 }
 ~~~
 
-Trong ví dụ trên, `canClose` là phương thức minh họa logic và sẽ cần đặt trong một lớp phù hợp của dự án. Nếu các cờ có những trạng thái không hợp lệ hoặc đi cùng quy tắc phức tạp, cần mô hình hóa thêm thay vì chỉ đổi tên.
+Here `canClose` illustrates the decision logic and will belong inside an appropriate project class. If flags permit invalid states or join complex rules, model further rather than merely renaming.
 
-**C.** Không đủ. Tên `closeOrder` gợi ý thao tác **thay đổi trạng thái**, nhưng phương thức đang trả về một Boolean và không kiểm tra quyền hay ghi dữ liệu. Để thực hiện đóng đơn thật, cần API mệnh lệnh riêng, kiểm tra quyền, bất biến và transaction nhất quán. Đổi tên không thay thế cài đặt.
+**C.** Not enough. `closeOrder` implies a **state-mutating operation**, yet the method returns a Boolean and neither checks permissions nor writes data. To actually close an order, you need a dedicated command API, authorization checks, invariants, and consistent transactions. Renaming does not replace implementation.
 
-**D.** Ít nhất phải có test đơn `PROCESSING`, đã thanh toán, không tranh chấp → `true`; và mỗi lý do từ chối riêng: trạng thái khác `PROCESSING`, chưa thanh toán, còn tranh chấp → `false`. Nếu quy tắc có giá trị thiếu hoặc nguồn dữ liệu ngoài, thêm test theo hợp đồng đó. Sau khi cải tổ, đối chiếu kết quả trên những ca đã được xác nhận và xem có thay đổi hành vi ngoài ý muốn không.
+**D.** At minimum, test `PROCESSING`, paid, no dispute → `true`; and each rejection reason individually: status other than `PROCESSING`, unpaid, unresolved dispute → `false`. If missing values or external sources apply, test those contracts too. After restructuring, compare results across confirmed cases to ensure no unintended behavior changed.
 
-## Ghi nhớ
+## Takeaways
 
-**Bình luận bù cho ý định không thể hiện trong mã** là một mùi mã: người đọc phải dựa vào lời giải thích để hiểu biến, điều kiện hoặc tác dụng phụ mà tên và cấu trúc lẽ ra phải nói rõ. Hướng cải thiện thường là **đổi tên theo nghiệp vụ, chọn kiểu dữ liệu phù hợp, làm rõ trách nhiệm và kiểm thử hành vi**, thay vì chỉ thêm nhiều dòng giải thích.
+**Comments compensating for intent unexpressed in code** are a code smell: readers must rely on prose explanations to understand variables, conditions, or side effects that names and structure ought to make clear. Improvement usually comes from **domain-aligned renaming, choosing suitable data types, clarifying responsibilities, and testing behavior**, rather than adding more lines of explanation.
 
-Nhưng bình luận vẫn rất có giá trị khi ghi **lý do, giả định, đánh đổi, quyết định tương thích và ràng buộc của hệ thống ngoài**. Mã tốt không phải mã không có comment; đó là mã **thể hiện rõ điều đang làm**, có kiểm thử cho các cam kết quan trọng và lưu đủ ngữ cảnh để người khác hiểu **vì sao** nó được thiết kế như vậy.
+Yet comments remain highly valuable for recording **rationales, assumptions, trade-offs, compatibility decisions, and external-system constraints**. Good code is not comment-free code; it is code that **clearly expresses what it does**, has tests for key commitments, and preserves enough context for others to understand **why** it was designed that way.

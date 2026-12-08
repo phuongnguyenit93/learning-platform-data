@@ -1,101 +1,101 @@
-# Thay trang và các chiến lược lưu đệm
+# Page Replacement and Caching Strategies
 
-**Thay trang (page replacement)** và **quản lý lưu đệm (cache replacement)** trả lời một câu hỏi chung: khi bộ nhớ nhanh chỉ chứa được một số lượng mục nhất định và một mục mới cần được truy cập, **nên giữ mục nào, loại mục nào** để giảm chi phí truy cập trong tương lai?
+**Page replacement** and **cache replacement** answer a shared question: when fast memory can hold only a limited number of items and a new item needs to be accessed, **which items should be kept and which evicted** to reduce future access costs?
 
-Trong hệ điều hành, các mục có thể là **trang bộ nhớ** đang nằm trong RAM; trong cache ứng dụng, các mục có thể là block đĩa, object, response HTTP, kết quả truy vấn, phần dữ liệu của một luồng sự kiện hoặc bản ghi cần dùng lại. Các môi trường khác nhau có cơ chế và chi phí riêng, nhưng nhiều thuật toán thay thế có chung mô hình.
+In operating systems, items may be **memory pages** residing in RAM; in application caches, items may be disk blocks, objects, HTTP responses, query results, data chunks from an event stream, or records needing reuse. Different environments have their own mechanisms and costs, yet many replacement algorithms share a common model.
 
-Bài học thuộc nhóm **Trực tuyến và luồng**, nhấn mạnh rằng **thuật toán trực tuyến (online)** phải ra quyết định khi yêu cầu xuất hiện, **không biết trước chuỗi truy cập tương lai**. Đây là lý do chúng ta phân biệt:
+This lesson belongs to the **Online and Streaming** group, emphasizing that an **online algorithm** must decide when a request arrives **without knowing the future access sequence**. That is why we distinguish:
 
-- **FIFO (First-In, First-Out):** thay mục được nạp vào cache sớm nhất.
-- **LRU (Least Recently Used):** thay mục lâu nhất chưa được truy cập.
-- **Belady OPT/MIN:** với toàn bộ chuỗi truy cập biết trước, thay mục có lần sử dụng kế tiếp **xa nhất trong tương lai**, hoặc không dùng lại; tạo cận tối ưu offline dưới giả thiết đơn giản.
-- **CLOCK/Second Chance:** dùng bit tham chiếu để xấp xỉ tính gần đây với chi phí quản lý phù hợp.
-- **LFU và biến thể:** dùng tần suất thay vì chỉ thời điểm truy cập gần nhất.
-- **Các chiến lược thích ứng:** thêm tuổi dữ liệu, cách chống quét tuần tự, nhiều mức cache, giới hạn bộ nhớ và chính sách write-back.
+- **FIFO (First-In, First-Out):** replaces the item loaded into the cache earliest.
+- **LRU (Least Recently Used):** replaces the item left unaccessed for the longest time.
+- **Belady OPT/MIN:** given the full future access sequence, replaces the item whose next use is **farthest in the future**, or never used again; establishes the offline optimal bound under simple assumptions.
+- **CLOCK / Second Chance:** uses a reference bit to approximate recency with suitable management overhead.
+- **LFU and variants:** uses frequency instead of only most recent access time.
+- **Adaptive strategies:** add item age, scan resistance, multiple cache levels, memory limits, and write-back policies.
 
-Trọng tâm là **tính đúng, lỗi trang (miss/page fault), hiện tượng Belady's anomaly, stack property, phân tích cạnh tranh (competitive analysis)**, các workload đối kháng và một chương trình **Java 17+ độc lập** so sánh FIFO/LRU/OPT bằng cùng một chuỗi truy cập.
+The focus is on **correctness, page faults (misses), Belady's anomaly, the stack property, competitive analysis**, adversarial workloads, and a **standalone Java 17+ program** comparing FIFO/LRU/OPT on the same access sequence.
 
-Bảo đảm và thuật toán trong phần lý thuyết trước hết dùng mô hình **demand paging, một cache k khung, mọi trang có cùng kích thước, chi phí mỗi miss bằng 1, không prefetch, không có trang bị khóa, ban đầu cache trống**. Khi mở rộng sang hệ thống thực, phải nêu lại những giả thiết thay đổi.
+Guarantees and algorithms in the theoretical sections primarily use the model of **demand paging, a single k-frame cache, equal-sized pages, unit cost 1 per miss, no prefetching, no pinned pages, and an initially empty cache**. When extending to real systems, the changed assumptions must be stated anew.
 
-## 1. Mô hình paging trực tuyến
+## 1. The Online Paging Model
 
-Cho một chuỗi yêu cầu truy cập trang:
+Given a page access request sequence:
 
-**σ=(p₁,p₂,...,pₙ)**.
+**σ=(p₁,p₂,...,pₙ).**
 
-Cache có thể giữ tối đa **k trang phân biệt**. Với mỗi yêu cầu pᵢ:
+The cache can hold at most **k distinct pages**. For each request pᵢ:
 
-1. Nếu pᵢ đã nằm trong cache, đó là **hit**: phục vụ ngay, không cần tải trang vào khung mới.
-2. Nếu pᵢ không nằm trong cache, đó là **miss**: phải tải trang cần thiết vào cache (hoặc xử lý trực tiếp nếu k=0).
-3. Khi cache đầy và phát sinh miss, chọn một trang đang ở cache để **evict** trước khi nhận trang mới.
-4. Sau mỗi bước, cache chứa nhiều nhất k trang phân biệt.
+1. If pᵢ is already in the cache, it is a **hit**: served immediately without loading a page into a new frame.
+2. If pᵢ is not in the cache, it is a **miss**: the needed page must be loaded into the cache (or handled directly if k=0).
+3. When the cache is full and a miss occurs, choose a page currently in the cache to **evict** before admitting the new page.
+4. After each step, the cache holds at most k distinct pages.
 
-Trong mô hình đơn giản, mục tiêu là:
+In the simple model, the objective is:
 
-**minimize số miss trên toàn chuỗi σ**.
+**minimize the number of misses over the entire sequence σ.**
 
-Nếu n>0, tỷ lệ hit được tính:
+If n>0, the hit rate is computed as:
 
 **hitRate=hits/n**,
 
-và:
+and:
 
 **missRate=misses/n**.
 
-Với n=0, hai tỷ lệ có mẫu số 0 nên phải định nghĩa riêng hoặc ghi “không áp dụng”, không in 0/0 và coi đó là dữ liệu đo chính xác.
+When n=0, both rates have a zero denominator and must be defined separately or marked "not applicable"; do not print 0/0 and treat it as an exact measurement.
 
-### Hai thành phần không được nhầm
+### Two Components Not to Confuse
 
-**Replacement policy** quyết định **trang nạn nhân** khi cần giải phóng một khung.
+**Replacement policy** decides the **victim page** when a frame must be freed.
 
-**Admission policy** quyết định **trang vừa yêu cầu có nên đưa vào cache hay không**. Mô hình demand paging cổ điển thường mặc định trang vừa miss phải được đưa vào; một cache ứng dụng có thể cho phép bỏ qua admission với object ít giá trị.
+**Admission policy** decides **whether the newly requested page should enter the cache at all**. Classical demand paging assumes every missed page must be admitted; an application cache may allow bypassing admission for low-value objects.
 
-Khi thay đổi admission policy, đang nghiên cứu một bài toán khác; các chứng minh tối ưu cho demand paging không nhất thiết áp dụng nguyên xi.
+When changing the admission policy, you are studying a different problem; optimality proofs for demand paging do not necessarily apply unchanged.
 
-## 2. Trực tuyến, ngoại tuyến và thông tin tương lai
+## 2. Online, Offline, and Future Information
 
-Thuật toán **online** phải quyết định ở bước i bằng thông tin đã biết đến thời điểm đó:
+An **online** algorithm must decide at step i using information known up to that point:
 
-**p₁,...,pᵢ**, tình trạng cache và trạng thái nội bộ.
+**p₁,...,pᵢ**, current cache contents, and internal state.
 
-Nó không được biết chính xác pᵢ₊₁,...,pₙ, trừ khi thông tin dự đoán được chỉ rõ trong bài toán.
+It must not know the exact pᵢ₊₁,...,pₙ, unless predictive information is explicitly specified in the problem.
 
-Thuật toán **offline** có thể biết toàn bộ σ trước khi ra quyết định. Trong mô hình trang đồng kích thước, một cache k khung và mọi miss cùng chi phí, **Belady MIN** là một chính sách offline tối ưu.
+An **offline** algorithm may know all of σ before making decisions. In the model of equal-sized pages, a single k-frame cache, and equal miss costs, **Belady MIN** is an optimal offline policy.
 
-### Vì sao còn cần OPT nếu không triển khai được online?
+### Why Still Need OPT If It Cannot Run Online?
 
-- Dùng làm **lower bound** số miss mà bất kỳ chính sách hợp lệ nào có thể đạt trên trace đó.
-- Đo khoảng cách giữa chính sách hiện tại và **một chuẩn lý tưởng**.
-- Kiểm tra đúng sai các thuật toán mô phỏng.
-- Làm chuẩn để học về **competitive analysis**.
+- Serves as a **lower bound** on the number of misses any valid policy can achieve on that trace.
+- Measures the gap between a current policy and an **ideal baseline**.
+- Verifies correctness of simulation algorithms.
+- Serves as the benchmark for studying **competitive analysis**.
 
-OPT **không phải** là một hệ điều hành tiên tri có thể triển khai trực tiếp cho trace chưa xảy ra. Dùng kết quả OPT của một log quá khứ để tuyên bố hệ thống thực sẽ luôn đạt OPT trong tương lai là sai.
+OPT is **not** an oracle operating system that can be deployed directly for unseen future traces. Using OPT results on a past log to claim a real system will always achieve OPT in the future is wrong.
 
-## 3. Hit, miss và chi phí thực tế
+## 3. Hits, Misses, and Real-World Costs
 
-**Hit** có nghĩa trang/mục được phục vụ từ tầng lưu đệm đang phân tích.
+**Hit** means the page/item is served from the cache layer under analysis.
 
-**Miss** có nghĩa phải tìm ở tầng dưới hoặc thực hiện một hoạt động bổ sung. Trong virtual memory, page fault có thể kéo theo truy xuất đĩa hoặc chỉ là xử lý mapping tùy nguyên nhân và trạng thái; không phải mọi page fault đều có chi phí bằng nhau.
+**Miss** means having to look in a lower layer or perform extra work. In virtual memory, a page fault may trigger disk I/O or only a mapping update depending on cause and state; not all page faults have the same cost.
 
-Trong một mô hình có miss cost c_m và hit cost c_h, chi phí thời gian sơ bộ có thể là:
+In a model with miss cost c_m and hit cost c_h, a rough time cost may be:
 
-**TotalCost≈hits·c_h + misses·c_m + overhead quản lý cache**.
+**TotalCost≈hits·c_h + misses·c_m + cache management overhead.**
 
-Nếu trang bị dirty cần write-back, chi phí evict còn có thể bao gồm **ghi dữ liệu ra tầng lưu trữ**. Khi đó chỉ tối thiểu hóa số miss chưa chắc tối thiểu hóa latency hay I/O bytes.
+If an evicted page is dirty and requires write-back, eviction cost may also include **writing data out to storage**. In that case, minimizing misses alone need not minimize latency or I/O bytes.
 
-### Ba loại miss để chẩn đoán
+### Three Miss Categories for Diagnosis
 
-- **Compulsory/cold miss:** lần truy cập đầu tiên tới một mục, khi mục chưa từng được tải.
-- **Capacity miss:** tập dữ liệu cần dùng lớn hơn dung lượng cache.
-- **Conflict miss:** với cache set-associative hoặc ánh xạ giới hạn, nhiều mục tranh cùng một nhóm khung dù toàn cache còn không gian ở nhóm khác.
+- **Compulsory/cold miss:** the first access to an item, when it has never been loaded.
+- **Capacity miss:** the working set of needed data exceeds cache capacity.
+- **Conflict miss:** in set-associative or restricted-mapping caches, multiple items compete for the same frame group even though space remains in other groups.
 
-Mô hình cache **fully associative k khung** của bài không có conflict miss do mapping set. Không nên suy luận một vết miss trong mô hình đó là giải thích đầy đủ cho cache CPU hay TLB thực tế.
+This lesson's **k-frame fully associative cache** model has no conflict misses from set mapping. Do not extrapolate a miss trace in that model as a complete explanation of real CPU caches or TLBs.
 
-## 4. FIFO: vào trước, ra trước
+## 4. FIFO: First-In, First-Out
 
-**FIFO** giữ thứ tự trang **được nạp vào cache**. Khi xảy ra miss lúc cache đầy, loại trang được nạp sớm nhất, bất kể trang ấy vừa được truy cập hay chưa.
+**FIFO** tracks the order in which pages **were loaded into the cache**. When a miss occurs on a full cache, it evicts the page loaded earliest, regardless of whether that page was recently accessed.
 
-Mỗi lần trang mới được nạp, đưa vào cuối hàng đợi. Trang ở đầu hàng đợi là ứng viên bị loại đầu tiên.
+Each time a new page is loaded, it is placed at the tail of the queue. The page at the head of the queue is the first candidate for eviction.
 
 ### Pseudocode
 
@@ -124,59 +124,59 @@ FIFO(requests, capacity):
     return misses
 ~~~
 
-### Bất biến
+### Invariants
 
-Sau mỗi yêu cầu:
+After every request:
 
-- resident và queue chứa đúng cùng các trang.
-- Mỗi trang có mặt tối đa một lần.
-- queue sắp theo **thời điểm nạp gần nhất** (không theo lần hit).
-- Số trang không vượt capacity.
+- `resident` and `queue` contain the exact same pages.
+- Each page appears at most once.
+- `queue` is ordered by **most recent load time** (not hit time).
+- Page count never exceeds `capacity`.
 
-### Độ phức tạp
+### Complexity
 
-Với hash set và deque thông thường, mỗi yêu cầu xử lý **O(1) kỳ vọng**, nên tổng **O(n) kỳ vọng**, bộ nhớ O(k) ngoài input.
+With a standard hash set and deque, each request takes **O(1) expected** time, so **O(n) expected** total, with O(k) auxiliary memory beyond input.
 
-Nếu dùng mảng và mỗi lần kiểm tra hit phải quét k trang, implementation khác có thể tốn **O(nk)** dù tên chính sách vẫn là FIFO. Cần phân biệt **chính sách** và **cấu trúc dữ liệu triển khai**.
+If implemented with an array where every hit check scans k pages, a different implementation can take **O(nk)** time even though the policy name is still FIFO. Distinguish the **policy** from the **implementation data structure**.
 
-## 5. Điểm yếu cơ bản của FIFO
+## 5. Fundamental Weakness of FIFO
 
-FIFO không quan tâm đến thời điểm sử dụng gần đây. Một trang nóng được truy cập liên tục nhưng đã được nạp từ lâu vẫn có thể là trang đầu queue và bị loại.
+FIFO ignores recent usage times. A hot page accessed repeatedly yet loaded long ago can still sit at the front of the queue and get evicted.
 
-Ví dụ cache k=3, ban đầu chứa thứ tự FIFO:
+Example with cache k=3, initially holding in FIFO order:
 
-**[A,B,C]** từ cũ tới mới.
+**[A,B,C]** from oldest to newest.
 
-Nếu có hit A nhiều lần, thứ tự vẫn:
+If A gets hit many times, the order remains:
 
 **[A,B,C]**.
 
-Khi miss trang D:
+When a miss occurs on page D:
 
-- FIFO evict **A**.
-- Cache thành **[B,C,D]**.
+- FIFO evicts **A**.
+- Cache becomes **[B,C,D]**.
 
-Chính sách không nhận biết A có thể vừa được dùng ngay trước D. Điều này có thể làm tăng miss trên workload có **temporal locality** mạnh.
+The policy does not realize A may have been used right before D. This can increase misses on workloads with strong **temporal locality**.
 
-### FIFO đơn giản nhưng không luôn tối ưu
+### FIFO Is Simple but Not Always Optimal
 
-Ưu điểm:
+Pros:
 
-- Dễ cài bằng queue.
-- Không cần cập nhật thứ tự ở mỗi hit.
-- Mỗi lần evict có chi phí quản lý thấp khi dùng cấu trúc phù hợp.
+- Easy to implement with a queue.
+- No order updates needed on hits.
+- Low management cost per eviction with suitable structures.
 
-Nhược điểm:
+Cons:
 
-- Bỏ qua thông tin tái sử dụng gần đây.
-- Có thể xảy ra **Belady's anomaly**: tăng dung lượng cache nhưng số miss FIFO lại tăng trên cùng trace.
-- Một số pattern lặp lại làm chính sách chọn nạn nhân kém hiệu quả.
+- Ignores recent reuse information.
+- Can exhibit **Belady's anomaly**: increasing cache capacity increases FIFO misses on the same trace.
+- Certain repeating patterns cause poor victim selection.
 
-## 6. LRU: ít được truy cập gần đây nhất
+## 6. LRU: Least Recently Used
 
-**LRU** loại trang có **lần truy cập gần nhất xa nhất trong quá khứ**.
+**LRU** evicts the page whose **most recent access lies furthest in the past**.
 
-Với mỗi hit, trang vừa truy cập được chuyển thành **mới nhất**. Với miss, nếu cache đầy, loại trang **cũ nhất theo thời gian truy cập**, sau đó thêm trang mới vào vị trí mới nhất.
+On every hit, the accessed page is moved to **most recent**. On a miss when the cache is full, it evicts the page **oldest by access time**, then inserts the new page as most recent.
 
 ### Pseudocode
 
@@ -203,25 +203,25 @@ LRU(requests, capacity):
     return misses
 ~~~
 
-**LRU ≠ FIFO**: cả hai đều có thứ tự, nhưng FIFO thay thứ tự **khi nạp**, còn LRU cập nhật thứ tự **cả khi hit**.
+**LRU ≠ FIFO**: both maintain an order, but FIFO changes order **only on load**, whereas LRU updates order **on hits too**.
 
-### Cách cài trong Java
+### Java Implementation
 
-LinkedHashMap với **accessOrder=true** duy trì thứ tự truy cập; gọi get vào key đang tồn tại có thể thay thứ tự và đưa mục tới MRU end. Khi cache đầy, iterator đầu danh sách là LRU.
+`LinkedHashMap` with **`accessOrder=true`** maintains access order; calling `get` on an existing key updates the order and moves the entry to the MRU end. When the cache is full, the first entry of the iterator is the LRU entry.
 
-Với HashMap/LinkedHashMap thông thường, lookup và cập nhật có chi phí **O(1) kỳ vọng**, tổng **O(n) kỳ vọng**, bộ nhớ O(k).
+With standard `HashMap`/`LinkedHashMap`, lookup and update cost **O(1) expected** time, **O(n) expected** total, and O(k) memory.
 
-### Khi LRU hữu ích
+### When LRU Helps
 
-LRU khai thác **temporal locality**: một trang vừa được dùng có xu hướng được dùng lại sớm.
+LRU exploits **temporal locality**: a recently used page tends to be reused soon.
 
-Nhưng LRU không hiểu ngữ nghĩa dữ liệu. Một lần quét tuần tự qua rất nhiều trang mới có thể đẩy những trang nóng cũ ra khỏi cache.
+However, LRU does not understand data semantics. A sequential scan over many fresh pages can push old hot pages out of the cache.
 
-## 7. Belady OPT/MIN: trang dùng lại xa nhất
+## 7. Belady OPT/MIN: Farthest Next Use
 
-Với toàn bộ chuỗi σ được biết trước, sau một miss lúc cache đầy, **Belady OPT** loại trang mà lần truy cập tiếp theo nằm **xa nhất trong tương lai**.
+With the entire sequence σ known upfront, after a miss when the cache is full, **Belady OPT** evicts the page whose next access lies **farthest in the future**.
 
-Nếu một trang sẽ **không bao giờ được truy cập lại**, ưu tiên loại nó: thời điểm tiếp theo là **+∞**.
+If a page will **never be accessed again**, prioritize evicting it: its next access time is **+∞**.
 
 ### Pseudocode
 
@@ -253,70 +253,70 @@ OPT(requests, capacity):
     return misses
 ~~~
 
-### Ví dụ chọn nạn nhân
+### Victim Selection Example
 
-Cache k=3 hiện có A,B,C; xuất hiện miss trang D. Phần tương lai:
+Cache k=3 currently holds A, B, C; a miss occurs on page D. Future segment:
 
 ~~~text
 ... A, B, X, A, Y, C, ...
 ~~~
 
-Lần tái dùng tiếp theo:
+Next reuse times:
 
-- A: sớm nhất.
-- B: tiếp theo.
-- C: muộn hơn.
+- A: earliest.
+- B: next.
+- C: latest.
 
-OPT evict **C** vì giữ C không tạo lợi ích trước khi A và B được dùng lại. Nếu một trang không xuất hiện nữa, OPT evict trang đó còn tốt hơn.
+OPT evicts **C** because keeping C yields no benefit before A and B are reused. If a page never appears again, OPT evicts that page even more readily.
 
-### Chi phí tính toán
+### Computational Cost
 
-Phiên bản ngây thơ quét toàn bộ suffix cho mỗi victim có thể rất chậm. Bản Java phía dưới:
+A naive version scanning the whole suffix for every victim can be very slow. The Java implementation below:
 
-1. Duyệt trace **từ phải sang trái** để tiền xử lý nextUse[i].
-2. Lưu với mỗi trang resident thời điểm xuất hiện tiếp theo.
-3. Khi miss cache đầy, quét tối đa k trang để chọn nextUse xa nhất.
+1. Scans the trace **from right to left** to precompute `nextUse[i]`.
+2. Stores the next occurrence time for each resident page.
+3. On a full-cache miss, scans at most k pages to pick the farthest `nextUse`.
 
-Thời gian **O(nk) kỳ vọng** với hash map cho preprocessing và lookup, bộ nhớ O(n+k). Đây là chi phí của **bộ mô phỏng offline**; không làm thay đổi tính tối ưu số miss của chính sách.
+Runtime is **O(nk) expected** with a hash map for preprocessing and lookup, and O(n+k) memory. This is the cost of the **offline simulator**; it does not alter the miss optimality of the policy.
 
-## 8. Vì sao OPT là tối ưu offline?
+## 8. Why Is OPT Offline Optimal?
 
-**Lập luận trao đổi (exchange argument)** là cách chứng minh cổ điển.
+The **exchange argument** is the classic proof.
 
-Xét thời điểm đầu tiên một lịch thay trang tối ưu O* khác quy tắc MIN trên một miss khi cache đầy. Giả sử:
+Consider the first point where an optimal replacement schedule O* differs from MIN's rule on a full-cache miss. Suppose:
 
-- MIN muốn loại trang x có lần dùng tiếp theo xa nhất.
-- O* loại trang y khác, giữ x.
+- MIN wants to evict page x with the farthest next use.
+- O* evicts a different page y, keeping x.
 
-Ta có thời điểm dùng tiếp theo của y **không muộn hơn** x, bởi MIN chọn x xa nhất.
+The next use of y is **no later than** x's, because MIN chose x as the farthest.
 
-Có thể sửa lịch O* để loại x tại bước ấy và giữ y, sau đó đồng bộ lại với lịch ban đầu vào một thời điểm thích hợp trước hoặc tại khi x được yêu cầu lần kế tiếp. Trước lúc ấy, giữ y thay vì x không gây thêm miss do yêu cầu tới x chưa đến, trong khi yêu cầu tới y có thể được phục vụ tốt hơn.
+We can modify schedule O* to evict x at that step and keep y, then resynchronize with the original schedule at an appropriate point at or before the next request for x. Before that time, keeping y instead of x causes no extra miss since x has not yet been requested, while requests to y may be served better.
 
-Vì không tăng tổng số miss, tồn tại một lịch tối ưu đồng ý với lựa chọn của MIN ở bước đang xét. Lặp phép trao đổi cho những khác biệt về sau, ta có một lịch tối ưu trùng với mọi lựa chọn của MIN.
+Because total misses do not increase, there exists an optimal schedule agreeing with MIN's choice at that step. Repeating this exchange for subsequent differences yields an optimal schedule matching every choice of MIN.
 
-### Phạm vi chứng minh
+### Scope of the Proof
 
-Lập luận dùng:
+The argument assumes:
 
-- Trang có **cùng kích thước**.
-- Một miss có **chi phí như nhau**.
-- Không tính prefetch/writeback khác nhau.
-- Cache chứa tối đa k trang và phục vụ **theo yêu cầu**.
-- Chuỗi yêu cầu được biết **đầy đủ**.
+- Pages have **the same size**.
+- Every miss has **the same cost**.
+- No differing prefetch/writeback costs.
+- Cache holds at most k pages and serves **on demand**.
+- The request sequence is known **in full**.
 
-Với trang có kích thước khác nhau hoặc chi phí fetch khác nhau, chính sách loại lần dùng xa nhất **không mặc nhiên tối ưu**. Phải phát biểu bài toán weighted caching, file caching hoặc mô hình phù hợp khác.
+With variable-sized pages or unequal fetch costs, the farthest-next-use eviction policy is **not automatically optimal**. One must formulate weighted caching, file caching, or another suitable model.
 
-## 9. Chuỗi kinh điển thể hiện Belady's anomaly
+## 9. Classic Sequence Demonstrating Belady's Anomaly
 
-Xét dãy 12 yêu cầu:
+Consider the 12-request sequence:
 
 ~~~text
 1 2 3 4 1 2 5 1 2 3 4 5
 ~~~
 
-Cache khởi đầu trống. Bảng dưới đây ghi **miss (M)** hoặc **hit (H)** với FIFO k=3 và FIFO k=4. Thứ tự hàng đợi ghi **cũ → mới**.
+The cache starts empty. The table below records **miss (M)** or **hit (H)** for FIFO k=3 and FIFO k=4. Queue order is written **old → new**.
 
-| Bước | Trang | FIFO k=3 | Queue k=3 | FIFO k=4 | Queue k=4 |
+| Step | Page | FIFO k=3 | Queue k=3 | FIFO k=4 | Queue k=4 |
 | ---: | ---: | :---: | --- | :---: | --- |
 | 1 | 1 | M | [1] | M | [1] |
 | 2 | 2 | M | [1,2] | M | [1,2] |
@@ -331,199 +331,199 @@ Cache khởi đầu trống. Bảng dưới đây ghi **miss (M)** hoặc **hit 
 | 11 | 4 | M | [5,3,4] | M | [1,2,3,4] |
 | 12 | 5 | H | [5,3,4] | M | [2,3,4,5] |
 
-Tổng:
+Total:
 
-**FIFO k=3 có 9 miss**.
+**FIFO k=3 has 9 misses**.
 
-**FIFO k=4 có 10 miss**.
+**FIFO k=4 has 10 misses**.
 
-Tăng cache từ 3 lên 4 khung **làm số miss tăng từ 9 lên 10** trên cùng dãy yêu cầu và cùng policy FIFO.
+Increasing cache size from 3 to 4 frames **increases misses from 9 to 10** on the same request sequence and same FIFO policy.
 
-Đây là **Belady's anomaly**.
+This is **Belady's anomaly**.
 
-### Điều kiện để gọi là anomaly
+### Conditions to Call It an Anomaly
 
-Phải so cùng:
+One must compare using the same:
 
-- Một chuỗi truy cập.
-- Một policy FIFO.
-- Trạng thái khởi đầu tương ứng, ở đây cache trống.
-- Mô hình tính miss giống nhau.
+- Access sequence.
+- FIFO policy.
+- Corresponding initial state, here an empty cache.
+- Same miss-counting model.
 
-Không so hai workload khác rồi gán cho sự bất thường tăng cache.
+Do not compare two different workloads and attribute it to an anomaly from increasing cache size.
 
-## 10. LRU và OPT trên cùng chuỗi
+## 10. LRU and OPT on the Same Sequence
 
-Với trace Belady kinh điển:
+On the classic Belady trace:
 
 ~~~text
 1 2 3 4 1 2 5 1 2 3 4 5
 ~~~
 
-Kết quả:
+Results:
 
-| Thuật toán | k=3 | k=4 |
+| Algorithm | k=3 | k=4 |
 | --- | ---: | ---: |
 | FIFO | **9** | **10** |
 | LRU | **10** | **8** |
 | OPT | **7** | **6** |
 
-**Không được suy ra LRU luôn ít miss hơn FIFO.** Ở k=3 trên trace này, FIFO có 9 miss còn LRU có **10 miss**. LRU không thống trị FIFO trên mọi input.
+**Do not conclude LRU always has fewer misses than FIFO.** At k=3 on this trace, FIFO has 9 misses while LRU has **10 misses**. LRU does not dominate FIFO on all inputs.
 
-**Không được suy ra OPT dùng được online.** OPT cho cận lý tưởng 7 hoặc 6 bằng quyền biết future. Dùng OPT để đánh giá chi phí của chính sách online là hợp lý, nhưng không coi OPT là một lời giải thực thi khi chưa biết trace.
+**Do not conclude OPT can be used online.** OPT achieves the ideal bounds 7 or 6 by knowing the future. Using OPT to evaluate online policy costs is valid, but never treat OPT as an executable solution when the trace is unknown.
 
-### Khi nào cùng một policy tăng k sẽ không tăng miss?
+### When Does Increasing k for the Same Policy Never Increase Misses?
 
-Không phải mọi policy đều có **stack property**. LRU có, FIFO không. Vì vậy LRU tránh được loại anomaly này trong mô hình standard demand paging.
+Not every policy has the **stack property**. LRU does; FIFO does not. Hence LRU avoids this kind of anomaly in the standard demand paging model.
 
-## 11. Stack property của LRU
+## 11. The Stack Property of LRU
 
-Một chính sách có **stack/inclusion property** nếu, sau cùng một tiền tố yêu cầu với trạng thái ban đầu phù hợp, tập trang cache dung lượng k luôn là **tập con** của cache dung lượng k+1:
+A policy has the **stack/inclusion property** if, after the same request prefix with matching initial states, the cache set of capacity k is always a **subset** of the cache of capacity k+1:
 
 **C_k(t)⊆C_{k+1}(t)**.
 
-LRU thỏa điều kiện vì:
+LRU satisfies this condition because:
 
-- Cache k lưu **k trang phân biệt được truy cập gần đây nhất**.
-- Cache k+1 lưu **k+1 trang phân biệt được truy cập gần đây nhất**.
-- Danh sách k trang gần nhất là một phần của danh sách k+1 trang gần nhất.
+- Cache k stores the **k most recently accessed distinct pages**.
+- Cache k+1 stores the **k+1 most recently accessed distinct pages**.
+- The list of k most recent pages is part of the list of k+1 most recent pages.
 
-Vì vậy nếu một truy cập hit trong cache k, nó cũng hit trong cache k+1; tương đương:
+Therefore if an access hits in cache k, it also hits in cache k+1; equivalently:
 
 **misses_LRU(k+1)≤misses_LRU(k)**
 
-cho cùng trace và cold-start.
+for the same trace and cold-start.
 
-### Không phải nói “LRU luôn tốt hơn mọi policy”
+### Does Not Mean "LRU Always Beats Every Policy"
 
-Stack property chỉ so **LRU với chính LRU** khi thay capacity. Nó không chứng minh LRU luôn ít miss hơn FIFO, CLOCK hay LFU ở cùng k.
+The stack property only compares **LRU with LRU itself** across capacities. It does not prove LRU always incurs fewer misses than FIFO, CLOCK, or LFU at the same k.
 
-### OPT cũng không tăng miss khi cache lớn hơn
+### OPT Also Never Increases Misses With a Larger Cache
 
-Ngay cả khi không dùng một thuật toán mô phỏng OPT cụ thể, tập các lịch thay trang khả thi với k+1 khung bao hàm các lịch với k khung. Vì thế:
+Even without invoking a specific OPT simulator, the set of feasible replacement schedules with k+1 frames includes all schedules with k frames. Hence:
 
 **OPT(k+1)≤OPT(k)**.
 
-Đây là tính chất của **giá trị tối ưu**, không phải bảo đảm mọi chính sách online có tính đơn điệu tương tự.
+This is a property of **optimal values**, not a guarantee that every online policy shares the same monotonicity.
 
-## 12. Dùng OPT để đo khoảng cách chính sách online
+## 12. Using OPT to Measure Online Policy Gap
 
-Với trace σ và capacity k, đặt:
+Given trace σ and capacity k, let:
 
-**F_A(σ,k)** là số miss của thuật toán A.
+**F_A(σ,k)** be the number of misses of algorithm A.
 
-**F_OPT(σ,k)** là số miss offline tối ưu.
+**F_OPT(σ,k)** be the offline optimal number of misses.
 
-Do OPT tối ưu theo mục tiêu này:
+Because OPT is optimal for this objective:
 
 **F_OPT(σ,k)≤F_A(σ,k)**
 
-cho mọi chính sách A hợp lệ trong cùng mô hình.
+for every valid policy A in the same model.
 
-Nếu OPT>0, có thể tính tỷ số thử nghiệm:
+If OPT>0, an experimental ratio can be computed:
 
 **ratio(σ)=F_A(σ,k)/F_OPT(σ,k)≥1**.
 
-Trên trace Belady k=3:
+On the Belady trace with k=3:
 
 - FIFO/OPT = 9/7 ≈ 1.2857.
 - LRU/OPT = 10/7 ≈ 1.4286.
 
-Với k=4:
+With k=4:
 
 - FIFO/OPT = 10/6 ≈ 1.6667.
 - LRU/OPT = 8/6 ≈ 1.3333.
 
-Các tỷ số này chỉ mô tả **một trace cụ thể**. Chúng **không tự chứng minh** competitive ratio worst-case cho mọi trace.
+These ratios describe only **one specific trace**. They **do not by themselves prove** a worst-case competitive ratio for all traces.
 
-### Trường hợp OPT=0
+### When OPT=0
 
-Với cache khởi đầu trống, không có miss nếu trace rỗng; tỷ số 0/0 không định nghĩa. Với mô hình warm-start, OPT=0 có thể xảy ra trên các trace chỉ truy cập trang đã cache.
+With an initially empty cache, there are no misses on an empty trace; the ratio 0/0 is undefined. In a warm-start model, OPT=0 can occur on traces that access only pre-cached pages.
 
-Khi OPT=0, nên báo trực tiếp counts, hoặc dùng định nghĩa bảo đảm **có hằng số cộng** thay vì tùy tiện gán ratio=1.
+When OPT=0, report counts directly, or use a guarantee definition **with an additive constant** instead of arbitrarily setting ratio=1.
 
-## 13. Competitive analysis: so với đối thủ offline
+## 13. Competitive Analysis: Against an Offline Adversary
 
-Một thuật toán paging online A được gọi là **c-competitive** theo số miss nếu tồn tại hằng số b (không phụ thuộc độ dài/chi tiết trace) sao cho với mọi σ hợp lệ:
+An online paging algorithm A is called **c-competitive** in miss count if there exists a constant b (independent of trace length/details) such that for all valid σ:
 
 **F_A(σ,k)≤c·F_OPT(σ,k)+b**.
 
-Ở đây A và OPT có **cùng capacity k**, trừ khi phát biểu rõ resource augmentation.
+Here A and OPT have **the same capacity k**, unless resource augmentation is explicitly stated.
 
-Ý nghĩa:
+Meaning:
 
-- **c** mô tả chênh lệch nhân trong trường hợp xấu.
-- **b** xử lý các sai lệch khởi động, phase đầu tiên hoặc những chi phí cố định.
-- Lượng từ **“mọi trace”** khiến định nghĩa mạnh hơn rất nhiều so với đánh giá trung bình vài log thực tế.
+- **c** describes the multiplicative worst-case factor.
+- **b** absorbs startup discrepancies, the first phase, or fixed costs.
+- The quantifier **"all traces"** makes the definition much stronger than averaging over a few real logs.
 
-### Kết quả cổ điển
+### Classic Results
 
-Trong mô hình paging chuẩn với k≥1:
+In the standard paging model with k≥1:
 
-- LRU có bảo đảm **k-competitive** (với hằng số cộng thích hợp).
-- FIFO cũng có bảo đảm **k-competitive** theo phân tích chuẩn, nhưng proof và invariant quản lý không nhất thiết giống LRU.
-- Hệ số **k** là một mốc lower bound cổ điển cho thuật toán paging **xác định** với k khung trong mô hình đối thủ thích hợp.
+- LRU has a **k-competitive** guarantee (with an appropriate additive constant).
+- FIFO also has a **k-competitive** guarantee under standard analysis, though its proof and state invariants need not resemble LRU's.
+- Factor **k** is a classic lower bound for **deterministic** paging algorithms with k frames in the appropriate adversary model.
 
-Tỷ số k có thể khá lớn, nhưng vẫn hữu ích vì không cần giả định trace tương lai hay phân phối input.
+The factor k can be quite large, yet remains useful because it requires no assumptions about future traces or input distributions.
 
-Không áp dụng phát biểu này cho k=0, cho cache có trang trọng số/biến kích thước hoặc cho workload có quyền prefetch nếu chưa xây lại mô hình.
+Do not apply this statement to k=0, to caches with weighted/variable-sized pages, or to workloads allowing prefetching without rebuilding the model.
 
-## 14. Phân tích LRU bằng phase và marking
+## 14. Analyzing LRU via Phases and Marking
 
-Một cách hiểu kết quả cạnh tranh của LRU là chia trace thành **các phase**, mỗi phase chứa **không quá k trang phân biệt** và dài tối đa theo điều kiện ấy.
+One way to understand LRU's competitive result is to partition the trace into **phases**, each containing **at most k distinct pages** and maximal under that condition.
 
-Khi một yêu cầu mới tạo trang phân biệt thứ k+1, bắt đầu phase mới.
+When a new request introduces the (k+1)-th distinct page, a new phase begins.
 
-Trong mỗi phase, LRU không cần loại một trang đã được truy cập trong phase để phục vụ một trang **chưa từng xuất hiện trong phase**, bởi luôn có thể evict trang chưa được “đánh dấu” của phase trước hoặc các trang ít gần đây hơn.
+Within each phase, LRU never needs to evict a page already accessed in that phase to serve a page **not yet seen in that phase**, because it can always evict an "unmarked" page from the previous phase or less recent pages.
 
-Vì thế LRU bị nhiều nhất **k miss mỗi phase**.
+Therefore LRU incurs at most **k misses per phase**.
 
-Một lập luận chuẩn về các phase liên tiếp, k trang của phase hoàn chỉnh và trang mới bắt đầu phase sau cho cận offline tối thiểu **tuyến tính theo số phase** (trừ một hằng số khởi động). Ghép hai cận thu được:
+A standard argument over consecutive phases—the k pages of a complete phase plus the new page starting the next phase—gives an offline lower bound **linear in the number of phases** (up to a startup constant). Combining the two bounds yields:
 
 **F_LRU(σ)≤k·F_OPT(σ)+O(k)**.
 
-### Tránh nhầm proof của FIFO
+### Avoid Confusing FIFO's Proof
 
-FIFO có thể có bảo đảm k-competitive nhưng **không phải stack policy**. Không nên lấy bất biến “cache luôn chứa k trang truy cập gần nhất của LRU” rồi gắn cho FIFO.
+FIFO may have a k-competitive guarantee, yet **it is not a stack policy**. Do not take LRU's invariant ("the cache always holds the k most recently accessed pages") and attach it to FIFO.
 
-Khi cần formal proof FIFO, dùng phân tích riêng theo số page faults/hàng đợi, không giả vờ FIFO cũng đánh dấu theo lần truy cập như LRU.
+When a formal proof for FIFO is needed, use an analysis tailored to page faults/queues, without pretending FIFO marks pages by recency like LRU.
 
-### Vì sao xác định online phải chịu input đối kháng?
+### Why Must Deterministic Online Suffer Adversarial Inputs?
 
-Với universe có ít nhất k+1 trang, một adversary biết trạng thái cache của thuật toán xác định có thể liên tục yêu cầu một trang không nằm trong cache ấy, khiến policy online fault thường xuyên. Offline biết toàn bộ chuỗi nên có thể chọn victims tốt hơn.
+With a universe of at least k+1 pages, an adversary knowing a deterministic algorithm's cache state can repeatedly request a page missing from that cache, causing frequent online faults. Offline sees the entire sequence and can choose better victims.
 
-Phát biểu lower bound cần nói rõ mô hình adversary, initial cache, capacity và kiểu ngẫu nhiên; không phải một nhận xét rằng mọi workload thực đều có tỷ lệ sát k.
+Lower-bound statements must specify the adversary model, initial cache, capacity, and randomness model; they do not imply every real workload hits ratio k.
 
-## 15. Randomized paging và đối thủ biết ngẫu nhiên
+## 15. Randomized Paging and Randomness-Aware Adversaries
 
-Thuật toán randomized chọn nạn nhân theo xác suất hoặc dùng cấu trúc ngẫu nhiên.
+Randomized algorithms choose victims probabilistically or use randomized structures.
 
-Một chiến lược **randomized marking** có thể đạt competitive ratio kỳ vọng **O(log k)** trong mô hình đối thủ **oblivious** thích hợp (trace không thay đổi để phản ứng với các random choices của thuật toán).
+A **randomized marking** strategy can achieve an expected competitive ratio of **O(log k)** in a suitable **oblivious** adversary model (where the trace does not change in reaction to the algorithm's random choices).
 
-Các kết quả chính xác còn phụ thuộc định nghĩa competitive ratio, additive constants và cách xây thuật toán.
+Exact bounds also depend on the competitive ratio definition, additive constants, and algorithm construction.
 
-### Vì sao adversary model quan trọng?
+### Why Does the Adversary Model Matter?
 
-- **Oblivious adversary** chọn trace độc lập với các phép tung đồng xu thực tế của thuật toán.
-- **Adaptive adversary** có thể phản ứng với quyết định của thuật toán; tùy khả năng quan sát, bảo đảm có thể yếu hơn.
+- **Oblivious adversary** chooses the trace independently of the algorithm's actual coin flips.
+- **Adaptive adversary** can react to the algorithm's decisions; depending on observability, guarantees may be weaker.
 
-Không được chuyển nguyên cận O(log k) dưới một mô hình adversary sang mọi mô hình, đặc biệt khi đối thủ biết trước các random bits.
+Do not transfer an O(log k) bound from one adversary model blindly to all models, especially if the adversary knows the random bits upfront.
 
-### RANDOM eviction không tự có bound tốt
+### RANDOM Eviction Does Not Automatically Have a Good Bound
 
-“Bốc thăm ngẫu nhiên một trang để thay” là một chính sách cụ thể, không đồng nghĩa với **randomized marking algorithm** có chứng minh. Muốn gắn nhãn competitive factor cần chính thuật toán và proof tương ứng.
+"Picking a random page to evict" is one specific policy, not synonymous with a proved **randomized marking algorithm**. Claiming a competitive factor requires the specific algorithm and its corresponding proof.
 
-## 16. CLOCK/Second Chance
+## 16. CLOCK / Second Chance
 
-**CLOCK** là một cách giảm overhead quản lý thứ tự chính xác của LRU bằng cách lưu một **reference bit** cho từng frame và một “kim đồng hồ” chỉ vị trí kiểm tra tiếp theo.
+**CLOCK** reduces the overhead of maintaining exact LRU order by storing a **reference bit** per frame and a "clock hand" pointing to the next slot to inspect.
 
-Khi trang được truy cập:
+When a page is accessed:
 
-- Nếu hit, đặt reference bit của trang thành 1.
-- Khi cần evict, quét từ vị trí kim:
-  - Bit=1: chuyển về 0, đi tiếp, cho “cơ hội thứ hai”.
-  - Bit=0: chọn trang đó làm nạn nhân.
-- Sau thay thế, kim di chuyển theo quy tắc implementation nhất quán.
+- On a hit, set that page's reference bit to 1.
+- When an eviction is needed, scan from the hand position:
+  - Bit=1: reset to 0, advance, giving a "second chance."
+  - Bit=0: select that page as the victim.
+- After replacement, advance the hand according to a consistent implementation rule.
 
 ### Pseudocode
 
@@ -544,173 +544,173 @@ CLOCK_ON_MISS(page):
     hand = (hand + 1) mod capacity
 ~~~
 
-### Đây là approximation của LRU, không phải LRU
+### This Is an Approximation of LRU, Not LRU
 
-CLOCK không duy trì thứ tự truy cập chính xác. Hai trang cùng có bit=1 vẫn có thể có mức độ mới/cũ rất khác nhau. Kết quả miss của CLOCK có thể khác LRU trên cùng trace.
+CLOCK does not maintain exact access order. Two pages both having bit=1 can differ greatly in recency. CLOCK's miss count can differ from LRU on the same trace.
 
-Một bước miss có thể phải quét nhiều slot; với một vòng quét xóa bit và tìm victim, worst-case chi phí quản lý có thể **O(k)** trong implementation điển hình, dù nhiều workload có chi phí trung bình nhỏ.
+A single miss step may have to scan many slots; with a sweep clearing bits to find a victim, worst-case management cost can be **O(k)** in a typical implementation, though average cost on many workloads is small.
 
-### Hệ thống thực
+### Real Systems
 
-Các biến thể CLOCK có thể xem xét dirty bit, referenced bit, aging, nhiều danh sách và chiến lược kernel-specific. Đừng đồng nhất mô hình CLOCK hai dòng ở đây với toàn bộ implementation quản lý bộ nhớ của một hệ điều hành cụ thể.
+CLOCK variants may consider dirty bits, referenced bits, aging, multiple lists, and kernel-specific strategies. Do not equate the two-line CLOCK model here with the full memory management implementation of a specific operating system.
 
-## 17. LFU: ít được dùng thường xuyên nhất
+## 17. LFU: Least Frequently Used
 
-**LFU (Least Frequently Used)** tìm trang có số lần truy cập tích lũy hoặc theo cửa sổ nhỏ nhất, rồi loại trang đó.
+**LFU (Least Frequently Used)** finds the page with the smallest cumulative or windowed access count and evicts it.
 
-Ưu điểm:
+Pros:
 
-- Nếu độ phổ biến ổn định, những trang hay được dùng có thể được giữ lâu.
-- Có thể chống một số lần truy cập đơn lẻ tốt hơn LRU.
+- If popularity is stable, frequently used pages can stay cached long-term.
+- Can resist occasional one-off accesses better than LRU.
 
-Nhược điểm:
+Cons:
 
-- **Cache pollution từ lịch sử cũ:** một trang từng rất nóng nhưng nay lạnh có thể còn bộ đếm cao mãi.
-- Cần xử lý **aging/decay** để dữ liệu gần đây quan trọng hơn lịch sử xa.
-- Tie-break giữa các trang cùng frequency phải được định nghĩa.
-- Một policy chỉ đếm global frequency có thể bỏ lỡ sự chuyển pha của workload.
+- **Cache pollution from old history:** a once-hot page now cold can keep a high counter indefinitely.
+- Requires **aging/decay** so recent data outweighs distant history.
+- Tie-breaking among equal-frequency pages must be defined.
+- A policy counting only global frequency can miss workload phase shifts.
 
-### Windowed/aging LFU
+### Windowed / Aging LFU
 
-Có thể giảm các counter theo thời gian, dùng cửa sổ sliding window hoặc sketch tần suất có sai số. Mỗi lựa chọn có tradeoff CPU, RAM và độ chính xác ước lượng.
+Counters can be decayed over time, tracked over a sliding window, or kept in an approximate frequency sketch. Each option trades off CPU, RAM, and estimation accuracy.
 
-Không thể chỉ từ tên LFU suy ra luôn tốt hơn LRU hay có competitive ratio tốt cho **mọi** trace.
+One cannot infer from the name LFU alone that it always beats LRU or has a good competitive ratio on **all** traces.
 
-## 18. Temporal locality, working set và phase change
+## 18. Temporal Locality, Working Set, and Phase Changes
 
-**Temporal locality:** mục vừa được truy cập có khả năng được truy cập lại sớm.
+**Temporal locality:** an item accessed recently is likely to be accessed again soon.
 
-**Spatial locality:** mục gần vị trí truy cập có thể được dùng tiếp; liên quan đến cách chọn kích thước block/page và prefetch.
+**Spatial locality:** items near the accessed location may be used next; relates to choosing block/page sizes and prefetching.
 
-**Working set** là tập các trang được dùng trong một cửa sổ tham chiếu gần đây. Nếu cache đủ chứa working set của giai đoạn hiện tại, miss có thể giảm mạnh sau một số compulsory loads.
+**Working set** is the set of pages used within a recent reference window. If the cache is large enough to hold the current phase's working set, misses can drop sharply after initial compulsory loads.
 
-### Workload thay đổi pha
+### Workload Phase Changes
 
-Ví dụ ứng dụng ban đầu thường dùng:
+For example, an application initially uses mostly:
 
 **A,B,C**,
 
-sau đó chuyển sang:
+then shifts to:
 
 **D,E,F**.
 
-LRU có thể thích ứng bằng cách đẩy ra các trang của pha cũ khi pha mới lặp lại.
+LRU can adapt by pushing out the old phase's pages as the new phase repeats.
 
-LFU không aging có thể giữ lại các trang cũ với bộ đếm lớn, làm quá trình thích ứng chậm.
+LFU without aging may cling to old pages with large counts, slowing adaptation.
 
-### Không có một policy thắng mọi chuỗi
+### No Single Policy Wins Every Sequence
 
-Trong workload scan, LFU hoặc admission control có thể tốt hơn LRU. Trong workload lặp lại có recency mạnh, LRU có thể tốt hơn FIFO. Với trace adversarial, mọi chính sách online đều có hạn chế.
+On scan workloads, LFU or admission control can beat LRU. On repeating workloads with strong recency, LRU can beat FIFO. On adversarial traces, every online policy has limits.
 
-Vì vậy lựa chọn policy cần dựa trên **loại locality và mục tiêu chi phí**, không chỉ một bảng xếp hạng chung.
+Policy choice should therefore be driven by **locality type and cost objectives**, not a generic ranking table.
 
-## 19. Scan pollution và các chiến lược chống quét
+## 19. Scan Pollution and Scan-Resistant Strategies
 
-Một ứng dụng thường dùng đi dùng lại hai trang nóng A,B, nhưng thỉnh thoảng đọc một dãy trang mới:
+An application often reuses two hot pages A, B, yet occasionally reads a sequence of fresh pages:
 
 ~~~text
 A B A B | X1 X2 X3 X4 X5 X6 ... | A B
 ~~~
 
-Nếu cache nhỏ và mọi trang scan mới đều được nạp, LRU có thể evict A,B trong quá trình scan. Khi quay lại A,B, cả hai thành miss.
+If the cache is small and every new scan page is loaded, LRU may evict A and B during the scan. Upon returning to A and B, both miss.
 
-Một số chiến lược thực tế:
+Some practical strategies:
 
-- **Bypass/admission policy:** không lưu những trang đoán là chỉ dùng một lần.
-- **2Q, segmented LRU:** dùng vùng probationary và protected để tách trang mới khỏi trang có reuse.
-- **ARC hoặc biến thể thích ứng:** cân bằng tín hiệu recency và frequency theo lịch sử workload.
-- **Readahead/prefetch:** giảm latency khi đọc tuần tự, nhưng phải tính chi phí I/O, bandwidth và pollution.
+- **Bypass / admission policy:** do not cache pages predicted to be used only once.
+- **2Q, segmented LRU:** use probationary and protected segments to separate new pages from reused ones.
+- **ARC or adaptive variants:** balance recency and frequency signals based on workload history.
+- **Readahead / prefetch:** reduces latency on sequential reads, but must weigh I/O cost, bandwidth, and pollution.
 
-Các chính sách trên có chi tiết cài đặt quan trọng. Không được mặc định chúng có cùng competitive ratio với LRU nếu chưa có chứng minh theo mô hình đã chọn.
+These policies have important implementation details. Do not assume they share LRU's competitive ratio without a proof under the chosen model.
 
-### Vì sao scan khó cho LRU?
+### Why Are Scans Hard for LRU?
 
-LRU chỉ nhìn **thời điểm truy cập cuối**, không biết trang mới X_i có được tái sử dụng hay không. Thấy một lần X_i mới hơn A, nó có thể giữ X_i và loại A dù A thật sự quan trọng hơn.
+LRU looks only at **last access time**, without knowing whether new page X_i will be reused. Seeing a single X_i newer than A, it may keep X_i and evict A even though A is truly more important.
 
-## 20. Write-through, write-back và dirty eviction
+## 20. Write-Through, Write-Back, and Dirty Eviction
 
-Trong cache lưu dữ liệu có thể bị sửa đổi, chính sách ghi ảnh hưởng chi phí tổng:
+In caches holding mutable data, the write policy affects total cost:
 
-**Write-through:** ghi thay đổi xuống tầng dưới ngay theo chính sách đồng bộ đã định.
+**Write-through:** writes changes down to the lower layer immediately according to a defined synchronization policy.
 
-**Write-back:** giữ dữ liệu dirty trong cache và chỉ ghi về tầng dưới khi evict/flush hoặc theo một sự kiện khác.
+**Write-back:** keeps dirty data in the cache and writes it to the lower layer only on eviction/flush or another trigger.
 
-**Write-allocate:** khi write miss, đưa block vào cache rồi cập nhật.
+**Write-allocate:** on a write miss, loads the block into cache and then updates it.
 
-**No-write-allocate:** khi write miss, có thể chuyển thao tác ghi tới tầng dưới mà không cache block.
+**No-write-allocate:** on a write miss, may forward the write to the lower layer without caching the block.
 
-### Hệ quả với replacement
+### Implications for Replacement
 
-Nếu evict một trang dirty cần ghi lại dữ liệu, hai victims có cùng xác suất tái sử dụng có thể có chi phí evict khác nhau.
+If evicting a dirty page requires writing data back, two victims with the same reuse probability can have different eviction costs.
 
-Trong mô hình unit miss, OPT “farthest next use” là tối ưu số miss. Trong mô hình dirty/writeback, cùng chính sách ấy **không nhất thiết tối ưu tổng I/O cost**.
+In the unit-miss model, "farthest next use" OPT minimizes miss count. In a dirty/writeback model, the same policy **need not minimize total I/O cost**.
 
-Không thể so fault counts mà bỏ dirty writes rồi kết luận policy nào nhanh hơn về mặt wall-clock.
+One cannot compare fault counts while ignoring dirty writes and conclude which policy is faster in wall-clock time.
 
-## 21. Kích thước mục khác nhau và các tầng cache
+## 21. Variable Item Sizes and Cache Hierarchies
 
-Mô hình k khung ngầm định **mọi trang chiếm một khung**. Trong object cache, kích thước mục có thể rất khác:
+The k-frame model implicitly assumes **every page occupies one frame**. In an object cache, item sizes can vary wildly:
 
 - Object A: 1 KB.
 - Object B: 1 MB.
-- Cache giới hạn: 2 MB.
+- Cache limit: 2 MB.
 
-Việc loại “một object” không tương đương giải phóng một frame. Chính sách phải xét **số byte**, admission, fragmentation và có thể cả hit cost.
+Evicting "one object" is not equivalent to freeing one frame. The policy must consider **byte size**, admission, fragmentation, and possibly hit costs.
 
-Trong cache nhiều tầng L1/L2/L3 hoặc RAM/SSD/disk:
+In multi-level caches like L1/L2/L3 or RAM/SSD/disk:
 
-- Một miss ở tầng này có thể là hit ở tầng dưới.
-- Policy từng tầng ảnh hưởng nhau.
-- Các điều kiện inclusion/exclusion của hệ thống có thể khác stack property của LRU thuần túy.
-- Mục tiêu toàn hệ thống có thể là latency, bandwidth, energy hoặc tail latency, không đơn thuần số miss.
+- A miss at one level may be a hit at a lower level.
+- Policies at different levels interact.
+- System inclusion/exclusion properties may differ from pure LRU's stack property.
+- The system-wide goal may be latency, bandwidth, energy, or tail latency, not merely miss count.
 
-Do đó **không chuyển nguyên kết quả lý thuyết paging đơn tầng sang hệ thống nhiều tầng** nếu chưa định nghĩa lại cost model.
+Therefore **do not transfer single-level paging theory straight to multi-level systems** without redefining the cost model.
 
-## 22. Prefetching, dự đoán và tính trực tuyến
+## 22. Prefetching, Prediction, and Online Nature
 
-**Prefetching** tải trang trước khi có yêu cầu trực tiếp. Nếu dự đoán đúng, latency của request có thể giảm; nếu dự đoán sai, cache pollution và I/O tăng.
+**Prefetching** loads a page before it is directly requested. When predictions are right, request latency can drop; when wrong, cache pollution and I/O rise.
 
-Một chính sách có dự đoán learned model vẫn là online theo nghĩa quyết định dựa trên thông tin đã có và dự báo không hoàn hảo. Nó **không phải OPT offline**, trừ khi biết chính xác toàn bộ future trace.
+A policy using a learned prediction model is still online in the sense that decisions rely on past information and imperfect forecasts. It **is not offline OPT**, unless it knows the exact entire future trace.
 
-### Có thể tận dụng dự đoán trong competitive analysis?
+### Can Predictions Be Leveraged in Competitive Analysis?
 
-Có các mô hình **learning-augmented online algorithms** đo lỗi dự đoán, độ vững khi dự đoán sai và cải thiện khi dự đoán đúng. Nhưng bảo đảm còn tùy định nghĩa chất lượng dự báo, khung so sánh và thuật toán cụ thể.
+There exist **learning-augmented online algorithms** models measuring prediction error, robustness when predictions are bad, and consistency improvements when predictions are accurate. Guarantees depend on how prediction quality is defined, the comparison framework, and the specific algorithm.
 
-Không tự thay future thật bằng predicted nextUse rồi tuyên bố cận tối ưu Belady MIN còn đúng. Nếu dự báo sai, có thể evict nhầm trang.
+Do not simply replace true future with predicted `nextUse` and claim Belady MIN's optimality bound still holds. Wrong predictions can evict the wrong page.
 
-## 23. Bảng so sánh chính sách
+## 23. Policy Comparison Table
 
-| Chính sách | Dữ liệu dùng khi chọn nạn nhân | Ưu điểm | Hạn chế |
+| Policy | Data used to choose victim | Pros | Limitations |
 | --- | --- | --- | --- |
-| FIFO | Thời điểm nạp | Đơn giản, overhead thấp | Bỏ qua hit gần đây; Belady anomaly |
-| LRU | Thời điểm truy cập gần đây | Khai thác temporal locality; stack property | Scan pollution; cập nhật recency |
-| OPT/MIN | Lần truy cập tiếp theo trong tương lai | Ít miss nhất offline trong mô hình chuẩn | Không thể dùng online khi future chưa biết |
-| CLOCK | Reference bit và kim quét | Gần recency, overhead quản lý vừa phải | Không phải LRU chính xác; chi phí quét |
-| LFU | Tần suất truy cập | Giữ trang phổ biến | Đếm lịch sử có thể lỗi thời; aging |
-| 2Q/segmented | Recency qua nhiều vùng | Phân biệt trang mới và reuse | Nhiều tham số và trạng thái hơn |
-| Random eviction | Ngẫu nhiên | Đơn giản ở một số cấu hình | Không tự có guarantee tốt |
+| FIFO | Load time | Simple, low overhead | Ignores recent hits; Belady anomaly |
+| LRU | Recent access time | Exploits temporal locality; stack property | Scan pollution; recency updates |
+| OPT/MIN | Next future access | Fewest offline misses in standard model | Cannot run online when future is unknown |
+| CLOCK | Reference bit and hand scan | Approximates recency, moderate overhead | Not exact LRU; scan overhead |
+| LFU | Access frequency | Retains popular pages | Historical counts can go stale; aging |
+| 2Q / segmented | Recency across multiple segments | Separates new pages from reuse | More parameters and state |
+| Random eviction | Randomness | Simple in some setups | No strong guarantee by itself |
 
-### Chi phí mô phỏng trên n yêu cầu, k khung
+### Simulation Cost on n Requests, k Frames
 
-**FIFO Java:** O(n) kỳ vọng, O(k) bộ nhớ phụ.
+**Java FIFO:** O(n) expected time, O(k) auxiliary memory.
 
-**LRU Java:** O(n) kỳ vọng, O(k) bộ nhớ phụ.
+**Java LRU:** O(n) expected time, O(k) auxiliary memory.
 
-**OPT Java:** O(nk) kỳ vọng và O(n+k) bộ nhớ phụ nhờ tiền xử lý nextUse.
+**Java OPT:** O(nk) expected time and O(n+k) auxiliary memory via `nextUse` preprocessing.
 
-Đây là chi phí **implementation cụ thể**, không phải lower bound cho mọi cách mô phỏng chính sách. Nếu n=0 hoặc k=0, các hàm có đường xử lý riêng an toàn.
+These are costs of **specific implementations**, not lower bounds for all ways to simulate each policy. When n=0 or k=0, the methods have safe dedicated handling paths.
 
-## 24. Ví dụ Java 17+: cùng trace, ba policy
+## 24. Java 17+ Example: Same Trace, Three Policies
 
-Chương trình sau mô phỏng đúng mô hình **demand paging, equal-size pages, mỗi miss chi phí 1, cache bắt đầu trống**.
+The following program accurately simulates the **demand paging, equal-size pages, unit cost 1 per miss, initially empty cache** model.
 
-- **fifo:** dùng HashSet resident + ArrayDeque theo thứ tự nạp.
-- **lru:** dùng LinkedHashMap với accessOrder=true để loại least-recently-used.
-- **beladyOpt:** tiền xử lý nextUse bằng một lượt quét ngược; giữ future nextUse cho resident pages rồi evict trang có next use xa nhất.
-- **show:** chạy cả ba trên cùng input và in số miss; kiểm tra bất biến offline OPT không thể tệ hơn một policy hợp lệ.
-- **main:** 9 bộ kiểm thử, gồm anomaly, reuse, trang ID âm, k=0, input rỗng và cache lớn hơn số trang phân biệt; sau đó in đối chiếu Belady anomaly.
+- **`fifo`:** uses `HashSet` resident + `ArrayDeque` in load order.
+- **`lru`:** uses `LinkedHashMap` with `accessOrder=true` to evict least-recently-used.
+- **`beladyOpt`:** preprocesses `nextUse` via a reverse scan; maintains future `nextUse` for resident pages and evicts the page with the farthest next use.
+- **`show`:** runs all three on the same input and prints miss counts; checks the invariant that offline OPT cannot do worse than a valid policy.
+- **`main`:** 9 test suites covering the anomaly, reuse, negative page IDs, k=0, empty input, and caches larger than distinct pages; then prints the Belady anomaly comparison.
 
-**Lưu tệp: OnlinePagingPoliciesDemo.java**
+**Save file: OnlinePagingPoliciesDemo.java**
 
 ~~~java
 import java.util.ArrayDeque;
@@ -933,14 +933,14 @@ public class OnlinePagingPoliciesDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or higher**:
 
 ~~~bash
 javac -encoding UTF-8 OnlinePagingPoliciesDemo.java
 java OnlinePagingPoliciesDemo
 ~~~
 
-**Đầu ra mẫu chính xác theo trace:**
+**Exact sample output for the traces:**
 
 ~~~text
 Belady k=3: FIFO=9, LRU=10, OPT=7, requests=12
@@ -956,72 +956,72 @@ Belady anomaly: FIFO(3)=9, FIFO(4)=10
 LRU monotonic example: LRU(3)=10, LRU(4)=8
 ~~~
 
-### Tại sao mã xử lý hit của OPT khác FIFO?
+### Why Does OPT's Hit Handling Differ from FIFO's?
 
-OPT phải cập nhật **thời điểm xuất hiện kế tiếp** của trang resident mỗi khi trang đó được truy cập, kể cả hit. Nếu cache đang giữ p và ta vừa truy cập p ở vị trí i, một nextUse cũ có thể trỏ tới i, không còn là future; không cập nhật sẽ dẫn đến chọn victim sai.
+OPT must update the **next occurrence time** of a resident page whenever that page is accessed, including on a hit. If the cache holds p and we just accessed p at position i, the old `nextUse` may point to i, which is no longer in the future; failing to update it leads to choosing the wrong victim.
 
-FIFO không thay đổi thứ tự nạp khi hit. LRU thì cập nhật access order khi hit. **Ba chính sách có state transitions khác nhau dù cùng dùng map/set.**
+FIFO does not change load order on a hit. LRU updates access order on a hit. **The three policies have different state transitions despite all using maps/sets.**
 
-### Tie-breaking trong OPT
+### Tie-Breaking in OPT
 
-Nếu nhiều trang không xuất hiện lại nữa, tất cả có nextUse=n. Evict bất kỳ trang nào trong nhóm ấy vẫn đạt số miss tối ưu cho đoạn còn lại. Chương trình chọn trang gặp trước khi duyệt LinkedHashMap để kết quả deterministic.
+If multiple pages never appear again, all have `nextUse=n`. Evicting any page in that group still achieves the optimal miss count for the remainder. The program chooses the first encountered when iterating the `LinkedHashMap` so results are deterministic.
 
-### Cache dung lượng 0
+### Zero-Capacity Cache
 
-Với k=0, không có nơi chứa trang. Mọi request là miss, kể cả lặp lại cùng page. Đây là một **quy ước mô phỏng hợp lý** để test biên; trong một hệ thống thật, “không có RAM frames” có thể khiến tiến trình không thể phục vụ request, và cần đặc tả hành vi khác.
+With k=0, there is nowhere to hold pages. Every request is a miss, even repeating the same page. This is a **reasonable simulation convention** for boundary testing; in a real system, "having no RAM frames" may prevent a process from serving requests, requiring different behavior specs.
 
-### Trang ID âm có hợp lệ không?
+### Are Negative Page IDs Valid?
 
-Ở đây page IDs chỉ là các **nhãn int**. Nhãn âm không có ý nghĩa bộ nhớ thật, nhưng là input hợp lệ của **bộ mô phỏng tổng quát**, giúp kiểm tra code không phụ thuộc vào việc page IDs luôn dương.
+Here page IDs are simply **`int` labels**. Negative labels have no physical memory meaning, yet they are valid inputs for a **general simulator**, verifying the code does not assume page IDs are always positive.
 
-## 25. Kiểm chứng OPT bằng quy hoạch động vét cạn
+## 25. Verifying OPT via Exhaustive Dynamic Programming
 
-Bởi OPT là một chuẩn offline rất quan trọng, cần kiểm tra rằng chính implementation Belady thực sự đạt **số miss tối thiểu**.
+Because OPT is such an important offline baseline, we should verify that the Belady implementation itself truly achieves the **minimum number of misses**.
 
-Với trace nhỏ, có thể dùng oracle độc lập:
+For small traces, an independent oracle can be used:
 
-**DP(i,C)** = số miss tối thiểu để phục vụ suffix từ vị trí i khi cache hiện tại chứa tập trang C.
+**DP(i,C)** = minimum misses to serve the suffix from position i when the cache currently holds page set C.
 
-Các trường hợp:
+Cases:
 
-1. Nếu i=n: **DP(i,C)=0**.
-2. Nếu pᵢ∈C: **DP(i,C)=DP(i+1,C)**.
-3. Nếu pᵢ∉C và |C|<k: **DP(i,C)=1+DP(i+1,C∪{pᵢ})**.
-4. Nếu pᵢ∉C và |C|=k>0:
+1. If i=n: **DP(i,C)=0**.
+2. If pᵢ∈C: **DP(i,C)=DP(i+1,C)**.
+3. If pᵢ∉C and |C|<k: **DP(i,C)=1+DP(i+1,C∪{pᵢ})**.
+4. If pᵢ∉C and |C|=k>0:
    
    **DP(i,C)=1+min_{q∈C} DP(i+1,(C\\{q})∪{pᵢ})**.
 
-5. Nếu k=0: **DP(i,∅)=n−i**.
+5. If k=0: **DP(i,∅)=n−i**.
 
-Oracle thử mọi victim ở mỗi miss, lưu memo theo (i, tập C) và trả giá trị thấp nhất.
+The oracle tries every victim on each miss, memoizes by (i, set C), and returns the lowest value.
 
-### Vì sao độc lập?
+### Why Is It Independent?
 
-Belady greedily loại trang có future next-use xa nhất. DP **không dùng quy tắc này**; nó thử **tất cả lựa chọn victim**. Vì vậy việc hai kết quả khớp trên nhiều trace ngắn có giá trị kiểm thử cao hơn so với việc copy lại cùng một greedy rule.
+Belady greedily evicts the page with the farthest future next-use. DP **does not use this rule**; it tries **all victim choices**. Thus matching results across many short traces carry far higher testing value than duplicating the same greedy rule.
 
-### Độ phức tạp oracle
+### Oracle Complexity
 
-Số trạng thái cache có thể tăng theo tổ hợp số trang và capacity, nên DP là một oracle **đắt trên input lớn**. Chỉ chạy trên trace ngắn với ít page IDs.
+The number of cache states can grow combinatorially with page count and capacity, so DP is an **expensive oracle on large inputs**. Run it only on short traces with few distinct page IDs.
 
-Bản Java demo không gọi oracle này trong luồng xử lý thông thường; có thể triển khai test harness riêng để đối chiếu trên random cases.
+The Java demo does not invoke this oracle in its regular flow; a separate test harness can be built to cross-check random cases.
 
-## 26. Kiểm thử ngẫu nhiên và metamorphic testing
+## 26. Random Testing and Metamorphic Testing
 
-Một bộ test tốt cần bao gồm:
+A good test suite should include:
 
-- Chuỗi rỗng.
-- Cache k=0, k=1, k lớn hơn số trang phân biệt.
-- Một trang lặp nhiều lần.
-- ID âm, ID bằng Integer.MIN_VALUE/Integer.MAX_VALUE.
-- Hai hoặc nhiều trang luân phiên.
-- Chuỗi có vòng lặp dài hơn capacity.
-- Trace Belady anomaly cổ điển.
-- Những đợt chuyển phase nóng/lạnh.
-- Trace từ tập 4–6 page IDs và độ dài 5–12 để so OPT với DP vét cạn.
+- Empty sequence.
+- Cache k=0, k=1, k larger than the number of distinct pages.
+- One page repeated many times.
+- Negative IDs, IDs equal to `Integer.MIN_VALUE`/`Integer.MAX_VALUE`.
+- Two or more alternating pages.
+- Sequences with cycles longer than capacity.
+- Classic Belady's anomaly trace.
+- Hot/cold phase shifts.
+- Traces from 4–6 page IDs of length 5–12 to compare OPT against exhaustive DP.
 
-### Bất biến chung
+### General Invariants
 
-Với cùng request list và k:
+For the same request list and k:
 
 **0≤misses≤n**.
 
@@ -1031,226 +1031,226 @@ Với cùng request list và k:
 
 **misses_OPT≤misses_LRU**.
 
-Nếu cache ban đầu trống và k ít nhất bằng số trang phân biệt của trace:
+If the cache starts empty and k is at least the number of distinct pages in the trace:
 
-**misses=number of distinct pages** với cả ba chính sách.
+**misses=number of distinct pages** for all three policies.
 
-Nếu k=0:
+If k=0:
 
 **misses=n**.
 
-### Metamorphic properties
+### Metamorphic Properties
 
-**Đổi tên trang bằng một song ánh:** số miss không đổi với FIFO/LRU/OPT, vì algorithm chỉ so page IDs để phân biệt.
+**Bijective page renaming:** miss counts remain unchanged for FIFO/LRU/OPT, because the algorithms compare page IDs only for equality.
 
-**Tăng capacity LRU:** miss không được tăng cho cùng trace.
+**Increasing LRU capacity:** misses must not increase for the same trace.
 
-**Tăng capacity OPT:** miss tối ưu không được tăng.
+**Increasing OPT capacity:** optimal misses must not increase.
 
-**Tăng capacity FIFO:** **không có** tính chất trên, như Belady anomaly đã chứng minh.
+**Increasing FIFO capacity:** **lacks** the property above, as Belady's anomaly proves.
 
-**Thêm một yêu cầu trùng đúng trang vừa yêu cầu:** đối với k>0 trong demand paging, yêu cầu được thêm có thể là hit nếu không có eviction khác xen vào, nhưng nó vẫn có thể làm thay đổi recency của LRU và do đó ảnh hưởng các miss về sau. Không khẳng định tổng miss của mọi suffix không đổi.
+**Inserting a duplicate request right after the same page:** for k>0 in demand paging, the added request may be a hit if no other eviction intervenes, yet it can still alter LRU recency and thus affect subsequent misses. Do not claim total misses across every suffix stay unchanged.
 
-### Không lấy random test làm chứng minh
+### Do Not Treat Random Tests as Proofs
 
-Random test có thể phát hiện bug trong mô phỏng, nhưng chỉ **chứng minh trao đổi** mới giải thích Belady OPT đúng với mọi trace thuộc mô hình. Tương tự, một nghìn trace không có anomaly không chứng minh FIFO tránh anomaly.
+Random tests can uncover bugs in simulations, yet only the **exchange proof** explains why Belady OPT holds for all traces in the model. Likewise, a thousand traces without an anomaly do not prove FIFO avoids anomalies.
 
-## 27. Đo cache bằng trace replay và benchmark
+## 27. Measuring Caches with Trace Replay and Benchmarks
 
-Để so các policy trong thực tế:
+To compare policies in practice:
 
-1. Ghi lại chuỗi truy cập ở cùng granularity: page/block/object.
-2. Xác định cold-start hay warm-start; có hay không prefetch.
-3. Chạy mọi policy trên **cùng trace** và **cùng capacity**.
-4. Báo misses, hits, miss rate.
-5. Nếu có dirty/write-back, báo thêm số lần ghi, số bytes ghi và chi phí I/O.
-6. Khi cache nhiều tầng, đo hit/miss của từng tầng và end-to-end latency.
-7. Xem các workload theo pha, quét tuần tự, burst, vòng lặp và phân phối khóa.
-8. Tính chi phí điều khiển chính sách: cấu trúc dữ liệu, đồng bộ, contention, GC.
-9. Thử capacity khác nhau; riêng FIFO không mặc định miss count đơn điệu.
-10. Nếu dùng OPT offline, ghi rõ đây là **baseline biết tương lai**, không phải một policy có thể deploy trực tiếp.
+1. Record the access sequence at the same granularity: page/block/object.
+2. Specify cold-start vs. warm-start; whether prefetching is enabled.
+3. Run every policy on **the same trace** and **the same capacity**.
+4. Report misses, hits, and miss rate.
+5. If dirty/write-back exists, also report write counts, bytes written, and I/O cost.
+6. With multi-level caches, measure hits/misses per level and end-to-end latency.
+7. Test phased workloads, sequential scans, bursts, loops, and key distributions.
+8. Account for policy control overhead: data structures, synchronization, contention, GC.
+9. Test varying capacities; FIFO in particular is not guaranteed monotonic in miss count.
+10. If using offline OPT, clearly label it as a **future-knowing baseline**, not a directly deployable policy.
 
-### Cẩn thận với trace sampling
+### Be Careful with Trace Sampling
 
-Nếu lấy mẫu chỉ một phần truy cập, chuỗi sampled không nhất thiết giữ nguyên temporal locality và working-set size. Một policy có thể trông tốt hơn trong trace sample nhưng tệ hơn trên toàn workload.
+If only a subset of accesses is sampled, the sampled sequence need not preserve temporal locality and working-set size. A policy may look better on a sampled trace yet perform worse on the full workload.
 
-Nếu trace chứa request có kích thước và thời gian phục vụ khác nhau, miss count đơn thuần chưa đủ đánh giá hiệu quả. Cần thêm **cost-weighted metrics**.
+If a trace contains requests with different sizes and service times, miss count alone is insufficient to judge effectiveness. **Cost-weighted metrics** are needed.
 
-## 28. Lựa chọn chiến lược cho hệ thống thực
+## 28. Choosing a Strategy for Real Systems
 
-**Chọn FIFO** nếu cần đơn giản, overhead thấp, số miss không quá nhạy hoặc workload không có mô hình reuse rõ. Tuy nhiên hãy thử anomaly và kiểm tra SLA.
+**Choose FIFO** when simplicity and low overhead matter, miss count is not overly sensitive, or the workload lacks clear reuse patterns. Still test for anomalies and check SLAs.
 
-**Chọn LRU** khi temporal locality mạnh, cache metadata đủ để cập nhật access order, và workload không quá nhạy với scan pollution.
+**Choose LRU** when temporal locality is strong, cache metadata allows updating access order, and the workload is not overly vulnerable to scan pollution.
 
-**Chọn CLOCK** khi muốn khai thác reference bit và giảm chi phí quản lý thứ tự LRU chính xác trong thiết kế phù hợp.
+**Choose CLOCK** when you want to leverage reference bits and reduce exact LRU order maintenance overhead in an appropriate design.
 
-**Chọn LFU có aging** khi popularity ổn định nhưng vẫn cần thích ứng với thay đổi theo thời gian; phải xác định cửa sổ và xử lý counter.
+**Choose aging LFU** when popularity is stable yet still needs to adapt over time; windowing and counter handling must be defined.
 
-**Chọn policy có probation/protected segments** khi cần bảo vệ hot set khỏi những lần scan hoặc request một lần.
+**Choose policies with probation/protected segments** when the hot set must be shielded from scans or one-off requests.
 
-**Dùng OPT** cho **đánh giá offline trên log đã biết**, không để ra quyết định online trong production.
+**Use OPT** for **offline evaluation on known logs**, not for making online decisions in production.
 
-### Không có policy “tốt nhất” độc lập workload
+### No Single Workload-Independent "Best" Policy
 
-Một policy tối ưu về số miss trên log A có thể không tối ưu về latency trên log B. Một lựa chọn đúng cần dựa trên:
+A policy optimal in miss count on log A may not be optimal in latency on log B. A sound choice must weigh:
 
-- Dung lượng và kích thước mục.
-- Pattern truy cập.
-- Chi phí hit/miss/writeback.
-- Độ trễ tail và SLA.
-- Khả năng cập nhật metadata đồng thời.
-- Ưu tiên CPU/RAM/I/O.
-- Độ ổn định khi workload chuyển phase.
+- Capacity and item sizes.
+- Access patterns.
+- Hit/miss/writeback costs.
+- Tail latency and SLAs.
+- Concurrent metadata update capability.
+- CPU/RAM/I/O priorities.
+- Stability during workload phase shifts.
 
-## 29. Lỗi thường gặp khi học và cài đặt
+## 29. Common Mistakes When Learning and Implementing
 
-1. **Nhầm FIFO với LRU:** hit FIFO không đổi vị trí hàng đợi.
-2. **Gọi OPT là thuật toán online:** thực tế cần biết tương lai.
-3. **Evict trang được dùng sớm nhất trong OPT:** phải chọn dùng lại xa nhất.
-4. **Không ưu tiên trang không bao giờ dùng lại:** future next use phải được coi là +∞.
-5. **Quên cập nhật nextUse của trang OPT trên hit:** giữ stale future index.
-6. **Không kiểm tra cache đã đầy trước khi evict:** bỏ trang khi còn slot trống.
-7. **Đếm một hit như miss chỉ vì trang được tải trước đó:** miss chỉ xảy ra khi không resident tại thời điểm yêu cầu.
-8. **Không giới hạn số trang resident≤k:** mô phỏng cho kết quả sai.
-9. **Bỏ xử lý k=0:** lỗi queue.removeFirst hoặc iterator trên map rỗng.
-10. **Lấy hitRate=hits/0 trên trace rỗng:** không có ý nghĩa.
-11. **Không xác định cache khởi đầu trống hay ấm:** miss count khác nhau.
-12. **Dùng FIFO queue mà thêm lại page khi hit:** vô tình biến nó thành policy khác.
-13. **Dùng LinkedHashMap accessOrder=false cho LRU:** chỉ có insertion order, không phải LRU.
-14. **Dùng cache.get rồi không kiểm tra null/giá trị trả về đúng:** hit detection sai nếu map lưu null.
-15. **Cho rằng FIFO không có Belady anomaly:** ví dụ 12 phần tử chứng minh điều ngược lại.
-16. **Cho rằng LRU luôn ít miss hơn FIFO trên mọi trace:** trace k=3 cho LRU 10, FIFO 9.
-17. **Cho rằng tăng k luôn giảm miss cho mọi policy:** sai với FIFO.
-18. **Nhầm stack property của LRU với yêu cầu cache “dùng stack” trong code:** đây là inclusion của tập resident khi so capacities.
-19. **Đo một trace rồi suy ra competitive ratio worst-case:** không đủ.
-20. **Quên additive constant trong competitive analysis:** phát biểu c·OPT có thể thiếu điều kiện khởi tạo.
-21. **Áp dụng cận k-competitive cho k=0 hoặc weighted cache:** thiếu giả thiết.
-22. **Lấy randomized marking bound gắn cho random victim eviction:** hai thuật toán khác nhau.
-23. **Không nói loại adversary khi dùng expected bound:** có thể sai mệnh đề.
-24. **Dùng CLOCK mà coi bit=1 nghĩa là trang được truy cập mới nhất:** reference bit chỉ lưu một thông tin thô.
-25. **Dùng LFU không aging rồi mặc định thích ứng tốt mọi phase:** counter cũ gây pollution.
-26. **Chỉ báo số miss mà không báo dirty writeback:** chưa đo toàn bộ cost.
-27. **Dùng mô hình same-size pages cho cache object kích thước khác nhau:** chọn victim có thể không giải phóng đủ bytes.
-28. **Nhầm demand paging với prefetching:** chính sách admission và số I/O có thể khác.
-29. **Nhầm cache hit tầng RAM với TLB hit:** hai lớp lưu đệm khác nhau.
-30. **Dùng cache k=10 rồi cho rằng có thể giữ 10 trang trùng ID:** capacity tính trang phân biệt.
-31. **Gọi số miss OPT là cận trên:** đó là lower bound cho miss của các policy hợp lệ.
-32. **Dùng Belady MIN để đánh giá cost-weighted misses mà không chứng minh:** không còn guaranteed optimum.
-33. **Không đọc toàn bộ prefix trong phép kiểm tra online:** policy có thể vô tình nhìn future.
-34. **Không thử input trang âm hoặc ID cực trị:** có thể phát hiện code dùng ID làm chỉ số mảng sai.
-35. **Coi O(nk) chi phí mô phỏng OPT là độ phức tạp của mọi chính sách online:** hai bài toán khác nhau.
-36. **Tuyên bố HashMap operations worst-case O(1) vô điều kiện:** phải phân biệt expected và worst-case.
-37. **Nhầm cold misses và capacity misses:** chẩn đoán sai nguyên nhân.
-38. **Đếm một trang xuất hiện nhiều lần là nhiều mục resident:** cache lưu theo key phân biệt.
-39. **Không tách chính sách evict và policy admission:** một số cache không nhất thiết cache mọi miss.
-40. **Không kiểm tra feasibility trước khi so với OPT:** một policy giữ quá k trang có thể có misses thấp “ảo”.
-41. **Nhầm kết quả Java mô phỏng chính sách với behavior của một OS kernel cụ thể:** mỗi kernel có nhiều tầng và biến thể.
-42. **Đánh giá cache chỉ bằng asymptotic CPU complexity:** overhead metadata, lock và tail latency cũng quan trọng.
+1. **Confusing FIFO with LRU:** FIFO hits do not change queue position.
+2. **Calling OPT an online algorithm:** in reality it requires knowing the future.
+3. **Evicting the earliest-used page in OPT:** must pick the farthest future reuse.
+4. **Failing to prioritize pages never used again:** future next use must be treated as +∞.
+5. **Forgetting to update OPT's `nextUse` on a hit:** leaves a stale future index.
+6. **Not checking if the cache is full before evicting:** discards a page while free slots remain.
+7. **Counting a hit as a miss just because the page was loaded earlier:** a miss occurs only if not resident at request time.
+8. **Not bounding resident pages≤k:** simulation produces wrong results.
+9. **Skipping k=0 handling:** fails with `queue.removeFirst` or iterator on an empty map.
+10. **Computing `hitRate=hits/0` on an empty trace:** meaningless.
+11. **Failing to specify cold vs. warm initial cache:** miss counts differ.
+12. **Using a FIFO queue and re-enqueuing on hit:** accidentally turns it into another policy.
+13. **Using `LinkedHashMap` with `accessOrder=false` for LRU:** gives only insertion order, not LRU.
+14. **Using `cache.get` without proper null/return checking:** hit detection breaks if the map stores null.
+15. **Claiming FIFO has no Belady's anomaly:** the 12-element example proves otherwise.
+16. **Claiming LRU always has fewer misses than FIFO on every trace:** the k=3 trace gives LRU 10, FIFO 9.
+17. **Claiming increasing k always reduces misses for every policy:** false for FIFO.
+18. **Confusing LRU's stack property with requiring the code to "use a stack":** it is inclusion of resident sets across capacities.
+19. **Measuring one trace and inferring a worst-case competitive ratio:** insufficient.
+20. **Forgetting the additive constant in competitive analysis:** stating `c·OPT` can miss startup conditions.
+21. **Applying the k-competitive bound to k=0 or weighted caches:** lacks required assumptions.
+22. **Attaching the randomized marking bound to random victim eviction:** two different algorithms.
+23. **Omitting the adversary type when stating expected bounds:** can make the claim false.
+24. **Using CLOCK and assuming bit=1 means most recently accessed:** the reference bit stores only coarse information.
+25. **Using LFU without aging and assuming it adapts well to phase shifts:** old counters cause pollution.
+26. **Reporting only miss count without dirty writebacks:** misses total cost.
+27. **Using the equal-size page model for variable-sized object caches:** evicting a victim may not free enough bytes.
+28. **Confusing demand paging with prefetching:** admission policies and I/O counts differ.
+29. **Confusing RAM cache hits with TLB hits:** two different caching layers.
+30. **Thinking a cache of k=10 can hold 10 duplicate IDs:** capacity counts distinct pages.
+31. **Calling OPT's miss count an upper bound:** it is a lower bound on misses of valid policies.
+32. **Using Belady MIN to evaluate cost-weighted misses without proof:** no longer guaranteed optimal.
+33. **Not reading only the prefix in online checks:** policy may accidentally peek at the future.
+34. **Not testing negative page IDs or extreme IDs:** may expose bugs using IDs directly as array indices.
+35. **Treating O(nk) OPT simulation cost as the complexity of every online policy:** two different tasks.
+36. **Claiming `HashMap` operations are unconditionally worst-case O(1):** must distinguish expected vs. worst-case.
+37. **Confusing cold misses with capacity misses:** misdiagnoses root causes.
+38. **Counting repeated accesses to one page as multiple resident items:** caches store by distinct key.
+39. **Not separating eviction policy from admission policy:** some caches do not necessarily cache every miss.
+40. **Not checking feasibility before comparing with OPT:** a policy holding >k pages can look artificially low-miss.
+41. **Equating a Java policy simulator's output with a specific OS kernel's behavior:** kernels have many layers and variants.
+42. **Evaluating caches solely by asymptotic CPU complexity:** metadata overhead, locks, and tail latency also matter.
 
-## 30. Bài tập tự luyện kèm đáp án
+## 30. Practice Exercises with Answers
 
-**Câu 1.** Online paging khác offline paging ở điểm nào?  
-**Đáp án:** Online không biết chính xác future requests; offline có thể xem toàn bộ trace.
+**Q1.** How does online paging differ from offline paging?  
+**Answer:** Online does not know exact future requests; offline can inspect the entire trace.
 
-**Câu 2.** Khi FIFO hit, thứ tự queue thay đổi không?  
-**Đáp án:** Không.
+**Q2.** On a FIFO hit, does queue order change?  
+**Answer:** No.
 
-**Câu 3.** Khi LRU hit, điều gì đổi?  
-**Đáp án:** Trang đó trở thành mới nhất theo thời gian truy cập.
+**Q3.** On an LRU hit, what changes?  
+**Answer:** That page becomes the newest by access time.
 
-**Câu 4.** OPT evict trang nào khi cache đầy?  
-**Đáp án:** Trang có lần truy cập tiếp theo xa nhất hoặc không bao giờ dùng lại.
+**Q4.** Which page does OPT evict when the cache is full?  
+**Answer:** The page with the farthest next access or one never used again.
 
-**Câu 5.** Với trace Belady kinh điển, FIFO k=3 và k=4 có mấy miss?  
-**Đáp án:** 9 và 10.
+**Q5.** On the classic Belady trace, how many misses do FIFO k=3 and k=4 have?  
+**Answer:** 9 and 10.
 
-**Câu 6.** Với cùng trace, LRU k=3 và k=4 có mấy miss?  
-**Đáp án:** 10 và 8.
+**Q6.** On the same trace, how many misses do LRU k=3 and k=4 have?  
+**Answer:** 10 and 8.
 
-**Câu 7.** OPT k=3 và k=4 trên trace ấy?  
-**Đáp án:** 7 và 6.
+**Q7.** What are OPT k=3 and k=4 on that trace?  
+**Answer:** 7 and 6.
 
-**Câu 8.** Belady's anomaly là gì?  
-**Đáp án:** Với cùng policy/trace, tăng số frames lại làm tăng misses; ví dụ FIFO 9→10.
+**Q8.** What is Belady's anomaly?  
+**Answer:** Under the same policy/trace, increasing frame count increases misses; e.g., FIFO 9→10.
 
-**Câu 9.** LRU có anomaly dạng này không?  
-**Đáp án:** Không trong mô hình chuẩn, nhờ stack/inclusion property.
+**Q9.** Does LRU have this kind of anomaly?  
+**Answer:** No in the standard model, thanks to the stack/inclusion property.
 
-**Câu 10.** Nếu k=0 và có 100 yêu cầu?  
-**Đáp án:** Mô phỏng demand-paging định nghĩa mỗi yêu cầu là miss, tổng 100.
+**Q10.** What if k=0 and there are 100 requests?  
+**Answer:** The demand-paging simulation defines every request as a miss, totaling 100.
 
-**Câu 11.** Nếu k đủ chứa mọi trang phân biệt và cold-start?  
-**Đáp án:** Mỗi trang phân biệt miss lần đầu đúng một lần, còn lại hit.
+**Q11.** What if k is large enough to hold all distinct pages with cold-start?  
+**Answer:** Each distinct page misses once on first access, and hits thereafter.
 
-**Câu 12.** Vì sao OPT không thể là một policy online thực thi trực tiếp?  
-**Đáp án:** Nó cần biết future next-use của trang resident.
+**Q12.** Why can't OPT be a directly executable online policy?  
+**Answer:** It needs to know the future next-use of resident pages.
 
-**Câu 13.** Một trace cho FIFO=10, OPT=5; ratio thực nghiệm?  
-**Đáp án:** 2, nhưng không phải tự động là competitive ratio worst-case.
+**Q13.** Suppose a trace gives FIFO=10, OPT=5; what is the empirical ratio?  
+**Answer:** 2, though not automatically the worst-case competitive ratio.
 
-**Câu 14.** Competitive analysis dùng bất đẳng thức nào?  
-**Đáp án:** F_A(σ)≤c·F_OPT(σ)+b trên mọi trace hợp lệ.
+**Q14.** What inequality does competitive analysis use?  
+**Answer:** F_A(σ)≤c·F_OPT(σ)+b over all valid traces.
 
-**Câu 15.** LRU k-competitive có nghĩa LRU luôn fault đúng k lần OPT?  
-**Đáp án:** Không, đó là cận trên có additive constant, có thể tốt hơn nhiều.
+**Q15.** Does k-competitive LRU mean LRU always faults k times OPT?  
+**Answer:** No, it is an upper bound with an additive constant; it can perform much better.
 
-**Câu 16.** CLOCK có cùng thứ tự LRU chính xác không?  
-**Đáp án:** Không, dùng reference bits và kim quét để xấp xỉ.
+**Q16.** Does CLOCK maintain the exact LRU order?  
+**Answer:** No, it uses reference bits and a clock hand to approximate it.
 
-**Câu 17.** Vì sao LFU có thể kém khi workload đổi phase?  
-**Đáp án:** Trang từng hot có counter cao nhưng nay lạnh vẫn được giữ nếu không aging.
+**Q17.** Why can LFU perform poorly when workloads change phase?  
+**Answer:** Formerly hot pages keep high counters even after turning cold unless aged.
 
-**Câu 18.** Chi phí của OPT simulator tiền xử lý nextUse và scan k trang?  
-**Đáp án:** O(nk) kỳ vọng thời gian, O(n+k) bộ nhớ.
+**Q18.** What is the complexity of the OPT simulator preprocessing `nextUse` and scanning k pages?  
+**Answer:** O(nk) expected time, O(n+k) memory.
 
-**Câu 19.** Khi object có kích thước khác nhau, Belady MIN chắc tối ưu tổng chi phí không?  
-**Đáp án:** Không; chứng minh cơ bản yêu cầu các trang cùng kích thước và miss cùng chi phí.
+**Q19.** When objects have different sizes, is Belady MIN guaranteed optimal for total cost?  
+**Answer:** No; the basic proof requires equal-sized pages and equal miss costs.
 
-**Câu 20.** Nếu cache có dirty writes, chỉ so miss counts đã đủ chưa?  
-**Đáp án:** Chưa; phải xét writebacks và cost/lateness.
+**Q20.** If a cache has dirty writes, is comparing miss counts alone enough?  
+**Answer:** Not yet; writebacks and cost/latency must be considered.
 
-**Câu 21.** Vì sao một scan dài gây pollution cho LRU?  
-**Đáp án:** Trang mới được truy cập gần đây thay thế các trang hot cũ chưa kịp tái dùng.
+**Q21.** Why does a long scan pollute LRU?  
+**Answer:** Recently accessed new pages displace old hot pages before they are reused.
 
-**Câu 22.** Với trace rỗng, hit rate được tính thế nào?  
-**Đáp án:** Không chia cho 0; báo không áp dụng hoặc quy ước rõ.
+**Q22.** On an empty trace, how is hit rate computed?  
+**Answer:** Do not divide by 0; report not applicable or follow an explicit convention.
 
-**Câu 23.** Nếu OPT=0 thì tỷ số faults_A/OPT có nghĩa không?  
-**Đáp án:** Không; báo counts hoặc dùng bất đẳng thức competitive với additive b.
+**Q23.** If OPT=0, is the ratio faults_A/OPT meaningful?  
+**Answer:** No; report counts or use a competitive inequality with additive b.
 
-**Câu 24.** Có thể dùng DP thử mọi victim làm oracle OPT cho n nhỏ không?  
-**Đáp án:** Có; nó độc lập với quy tắc farthest-next-use.
+**Q24.** Can DP trying all victims be used as an OPT oracle for small n?  
+**Answer:** Yes; it is independent of the farthest-next-use rule.
 
-**Câu 25.** Cache K+1 của LRU có luôn chứa mọi trang của cache K không?  
-**Đáp án:** Có với cùng trace và cold-start; đó là stack property.
+**Q25.** Does LRU cache K+1 always contain all pages of cache K?  
+**Answer:** Yes, for the same trace and cold-start; that is the stack property.
 
-## 31. Checklist và kết luận
+## 31. Checklist and Conclusion
 
-Trước khi lựa chọn/chứng minh một chính sách thay trang:
+Before selecting or proving a page replacement policy:
 
-1. **Định nghĩa request sequence** và đơn vị trang/block/object.
-2. **Nêu capacity k**, cache ban đầu và xử lý k=0.
-3. **Xác định mục tiêu:** misses, I/O bytes, latency, dirty writes hay energy.
-4. **Nêu miss cost có đồng nhất không**, page sizes có giống nhau không.
-5. **Phân biệt online và offline**: thuật toán online không được xem future.
-6. **Kiểm tra quy tắc hit:** FIFO không đổi order; LRU có refresh.
-7. **Kiểm tra quy tắc OPT:** evict farthest future next use.
-8. **Duy trì cache size≤k** trong mọi bước.
-9. **Đo cùng trace/cùng trạng thái ban đầu** trước khi so policies.
-10. **Thử trace Belady anomaly**, không mặc định FIFO monotonic theo capacity.
-11. **Khai thác LRU stack property** khi phân tích nhiều capacities.
-12. **Dùng OPT làm baseline lower bound** nhưng không tuyên bố có thể deploy online.
-13. **Nếu dùng competitive analysis**, nêu k, additive constant, adversary model.
-14. **Nếu có randomness**, phân biệt expected và high-probability guarantee.
-15. **Nếu có phase changes/scans**, đánh giá LFU aging và admission/protected segments.
-16. **Nếu dirty data**, đếm writeback và flush costs.
-17. **Nếu variable object sizes**, đánh giá theo bytes, không chỉ số object.
-18. **Nếu prefetch**, phân tích thêm bandwidth/pollution và đừng áp dụng thẳng proof MIN.
-19. **Nếu benchmark**, tránh trộn các traces hoặc lấy input sampling sai.
-20. **Nếu QA**, dùng DP/exhaustive offline oracle cho trace ngắn, test invariant và metamorphic properties.
-21. **Kiểm tra input rỗng, k=0, k lớn, IDs âm và lặp lại**.
-22. **Báo time/space đúng implementation**, phân biệt O(n) expected của hash và O(nk) OPT simulation.
-23. **Nói rõ giới hạn mô hình**, không coi một policy đơn giản là đầy đủ hành vi của operating system.
-24. **Chọn policy dựa trên workload và chi phí thực**, không chỉ một bảng miss counts.
+1. **Define the request sequence** and page/block/object unit.
+2. **State capacity k**, initial cache state, and k=0 handling.
+3. **Define the objective:** misses, I/O bytes, latency, dirty writes, or energy.
+4. **State whether miss costs are uniform** and whether page sizes are equal.
+5. **Separate online and offline**: online algorithms must not peek at the future.
+6. **Verify hit rules:** FIFO does not alter order; LRU refreshes order.
+7. **Verify OPT rules:** evict the farthest future next use.
+8. **Maintain cache size≤k** at every step.
+9. **Measure on the same trace/same initial state** before comparing policies.
+10. **Test Belady's anomaly trace**, never assuming FIFO is monotonic in capacity.
+11. **Leverage LRU's stack property** when analyzing multiple capacities.
+12. **Use OPT as a baseline lower bound** without claiming it can be deployed online.
+13. **If using competitive analysis**, state k, additive constant, and adversary model.
+14. **If randomness is involved**, distinguish expected from high-probability guarantees.
+15. **If phase changes/scans occur**, evaluate LFU aging and admission/protected segments.
+16. **If dirty data exists**, count writebacks and flush costs.
+17. **If variable object sizes**, evaluate in bytes, not just object counts.
+18. **If prefetching**, analyze bandwidth/pollution and avoid applying MIN's proof directly.
+19. **If benchmarking**, avoid mixing traces or faulty input sampling.
+20. **If QA testing**, use DP/exhaustive offline oracles on short traces and test invariants and metamorphic properties.
+21. **Test empty input, k=0, large k, negative IDs, and duplicates**.
+22. **Report time/space for the actual implementation**, distinguishing O(n) expected hashing from O(nk) OPT simulation.
+23. **State model limitations**, avoiding equating a simple policy with full operating system behavior.
+24. **Select policies based on workload and real costs**, not just a miss-count table.
 
-**Kết luận:** thay trang là một bài toán quyết định **trực tuyến** dưới giới hạn dung lượng. FIFO dùng lịch sử **nạp vào**, LRU dùng lịch sử **truy cập**, còn Belady OPT dùng **tương lai** và tạo chuẩn lý tưởng thấp nhất về số miss. Belady's anomaly nhắc rằng tăng cache không bảo đảm giảm miss với mọi policy, trong khi stack property giải thích sự đơn điệu của LRU. Khi sang hệ thống thực, cần đánh giá thêm locality, biến đổi workload, admission, prefetch, dirty writes và chi phí nhiều tầng trước khi chọn chiến lược lưu đệm.
+**Conclusion:** Page replacement is an **online** decision problem under a capacity constraint. FIFO uses **load** history, LRU uses **access** history, while Belady OPT uses **future** knowledge to form the lowest ideal baseline for misses. Belady's anomaly reminds us that growing the cache does not guarantee fewer misses for every policy, whereas the stack property explains LRU's monotonicity. When moving to real systems, also evaluate locality, workload shifts, admission, prefetching, dirty writes, and multi-level costs before choosing a caching strategy.

@@ -1,75 +1,75 @@
-# Đánh giá thiết kế qua tình huống thay đổi và kiểm thử cụ thể
+# Evaluating Design Through Concrete Change Scenarios and Tests
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đánh giá một thiết kế Dependency Injection (DI) dựa trên **thay đổi có khả năng xảy ra** và **bài kiểm thử có thể viết được**, thay vì chỉ đếm số interface hay annotation.
-- Phân tích tác động của việc **đổi implementation**, **đổi quy tắc nghiệp vụ**, **mô phỏng lỗi** và **đổi scope/vòng đời** lên đồ thị đối tượng.
-- So sánh việc tạo collaborator trực tiếp bằng `new`, constructor injection, factory có hợp đồng hẹp và abstraction quá tổng quát theo **chi phí thay đổi và độ phức tạp**.
-- Xác định các **đường nối kiểm thử (test seam)** để thay dependency thật bằng fake mà không khởi động database, mạng hoặc DI container.
-- Dùng một bài toán Java thuần với cả ví dụ chạy và kiểm thử hành vi để đưa ra quyết định thiết kế có căn cứ.
-- Lập một **bản ghi quyết định thiết kế ngắn gọn**, nêu giả định, bằng chứng, rủi ro và tình huống cần xem xét lại.
+- Evaluate a Dependency Injection (DI) design based on **likely changes** and **tests you can write**, rather than merely counting interfaces or annotations.
+- Analyze the impact of **swapping implementations**, **changing business rules**, **simulating failures**, and **changing scopes/lifecycles** on the object graph.
+- Compare direct collaborator creation with `new`, constructor injection, narrowly contracted factories, and overly generic abstractions by **cost of change and complexity**.
+- Identify **test seams** to replace real dependencies with fakes without starting a database, network, or DI container.
+- Use a plain Java problem with both runnable examples and behavioral tests to make evidence-based design decisions.
+- Write a **brief design decision record** stating assumptions, evidence, risks, and revisit triggers.
 
-Bài thuộc chương **Đánh đổi thiết kế** của module **Dependency Injection (DI) và Inversion of Control (IoC)**. Toàn bộ module hướng đến tách nơi *sử dụng dependency* khỏi nơi *tạo và lắp ghép*, thực hành constructor injection, composition root, scope/vòng đời và kiểm thử bằng Java thuần trước khi dùng DI container. Ở bài này, ta không xem DI là mục tiêu tự thân. Mục tiêu là **chọn một thiết kế giải quyết được thay đổi thực tế mà không tạo ra độ phức tạp không cần thiết**.
+This lesson belongs to the **Design Tradeoffs** chapter of the **Dependency Injection (DI) and Inversion of Control (IoC)** module. The entire module focuses on separating *using dependencies* from *creating and assembling them*, practicing constructor injection, composition roots, scopes/lifecycles, and plain Java testing before adopting a DI container. Here, DI is not treated as an end in itself. The goal is to **choose a design that handles real changes without introducing unnecessary complexity**.
 
-## 1. Một thiết kế “đẹp” chưa chắc là thiết kế phù hợp
+## 1. A "clean-looking" design is not necessarily the right design
 
-Giả sử hai nhóm cùng xây chức năng xác nhận đơn hàng:
+Suppose two teams—actually three—build order confirmation:
 
-- Nhóm A có một class `CheckoutService`, tự `new` repository và notifier bên trong; ít file, ban đầu chạy nhanh.
-- Nhóm B dùng constructor injection cho mọi collaborator, thêm interface và composition root; nhiều dòng hơn nhưng có thể thay triển khai mà không sửa nghiệp vụ.
-- Nhóm C tạo một `UniversalComponentProvider` cho phép tra cứu mọi class và một hệ thống plugin tổng quát, dù ứng dụng hiện chỉ có hai lựa chọn.
+- Team A writes one `CheckoutService` class that calls `new` on repository and notifier internally; fewer files, quick at first.
+- Team B uses constructor injection for every collaborator, adding interfaces and a composition root; more lines, yet implementations can be swapped without editing business logic.
+- Team C creates a `UniversalComponentProvider` supporting lookups for any class plus a generic plugin system, even though the app currently has only two choices.
 
-Không thể kết luận A, B hay C thắng **chỉ bằng số file, số constructor parameter hoặc số pattern**. Cần hỏi: ứng dụng có phải đổi nhà cung cấp thông báo không? Có cần giả lập lỗi thanh toán? Có chạy đồng thời? Các dependency có tài nguyên phải đóng? Độ phức tạp của framework/plugin có được nhu cầu tương lai cụ thể biện minh không?
+You cannot declare A, B, or C the winner **purely by file count, constructor parameter count, or pattern count**. You must ask: will the app need to switch notification providers? Do payment failures need simulation? Will it run concurrently? Do dependencies hold closable resources? Is the framework/plugin complexity justified by concrete upcoming needs?
 
-Một nguyên tắc hữu ích:
+A useful principle:
 
-> Đánh giá thiết kế bằng **chi phí của những thay đổi và phép kiểm thử mà hệ thống thật cần chịu**, sau đó đối chiếu với chi phí tạo và duy trì abstraction.
+> Evaluate design by **the cost of changes and tests the real system must sustain**, then weigh that against the cost of creating and maintaining abstractions.
 
-Điều đó không có nghĩa “thiết kế cho mọi thay đổi có thể tưởng tượng”. Mọi abstraction đều có **giá ban đầu** và **giá duy trì**: thêm khái niệm, contract, nơi cấu hình, kiểm thử wiring và kiến thức cho người bảo trì. Đối với một thay đổi chưa có căn cứ, abstraction có thể làm hệ thống khó hiểu hơn.
+That does not mean "design for every imaginable change." Every abstraction has an **upfront cost** and a **maintenance cost**: extra concepts, contracts, config sites, wiring tests, and mental load for maintainers. For an unsubstantiated change, an abstraction can make the system harder to understand.
 
-### Cần đo những gì?
+### What should be measured?
 
-| Khía cạnh | Câu hỏi kiểm tra | Dấu hiệu tốt |
+| Dimension | Review question | Good sign |
 | --- | --- | --- |
-| **Phạm vi thay đổi** | Khi đổi adapter, phải sửa bao nhiêu lớp nghiệp vụ? | Phần lớn thay đổi nằm ở adapter/composition root. |
-| **Lan truyền phụ thuộc** | Service có biết class concrete, endpoint hoặc container API không? | Constructor thể hiện đúng năng lực cần dùng. |
-| **Khả năng kiểm thử** | Có tạo service với fake trong Java thuần được không? | Không cần dịch vụ ngoài hoặc registry cho unit test. |
-| **Tính rõ của luồng** | Từ code có biết khi nào charge, lưu, gửi không? | Thứ tự và điều kiện nghiệp vụ dễ nhìn thấy. |
-| **Vòng đời** | Ai tạo, chia sẻ và đóng client/session? | Ownership rõ, không đóng nhầm resource dùng chung. |
-| **Chi phí cấu trúc** | Bao nhiêu interface/factory/router chỉ để phục vụ một biến thể giả định? | Abstraction tương xứng với nhu cầu. |
-| **Hợp đồng lỗi** | Khi gửi biên nhận lỗi sau thanh toán, hệ thống ra sao? | Lỗi và trạng thái trung gian được công khai, có hướng xử lý. |
+| **Change blast radius** | When swapping an adapter, how many business classes must change? | Most edits stay in adapters/composition root. |
+| **Dependency leakage** | Does the service know concrete classes, endpoints, or container APIs? | Constructor states only required capabilities. |
+| **Testability** | Can the service be built with fakes in plain Java? | No external services or registries needed for unit tests. |
+| **Flow clarity** | Can you see from code when charging, saving, and sending happen? | Business sequence and conditions are visible. |
+| **Lifecycle** | Who creates, shares, and closes clients/sessions? | Clear ownership; no accidental closing of shared resources. |
+| **Structural cost** | How many interfaces/factories/routers serve only hypothetical variants? | Abstraction matches real demand. |
+| **Failure contract** | When receipt sending fails after payment, what happens? | Failures and intermediate states are explicit with a recovery plan. |
 
-Đây là các **tiêu chí định tính**, không phải điểm benchmark chuẩn. Số dòng hoặc số class chỉ là tín hiệu phụ; cần xem những dòng đó có làm rõ hay che giấu ý nghĩa nghiệp vụ.
+These are **qualitative criteria**, not standardized benchmark scores. Line or class counts are only secondary signals; check whether those lines clarify or obscure business intent.
 
-## 2. Chọn tình huống thay đổi trước khi chọn pattern
+## 2. Choose change scenarios before choosing patterns
 
-Ta dùng bài toán **checkout và biên nhận**. Hệ thống cần:
+Let us use a **checkout and receipt** problem. The system must:
 
-1. Gọi `PaymentGateway` để thử thanh toán.
-2. Nếu thành công, gọi `OrderRepository.markPaid(...)`.
-3. Chỉ gửi biên nhận khi `ReceiptPolicy` cho phép.
+1. Call `PaymentGateway` to attempt charging.
+2. If successful, call `OrderRepository.markPaid(...)`.
+3. Send a receipt only when `ReceiptPolicy` permits.
 
-Ở bản demo, chính sách là: **đơn từ 500.000 VND trở lên** mới gửi biên nhận. Mục đích chỉ để có một quy tắc có thể thay đổi và kiểm thử, không phải một chính sách sản phẩm ngoài đời.
+In the demo, the policy is: send receipts only for **orders of 500,000 VND or more**. This exists solely to provide a changeable, testable rule—not a real-world product policy.
 
-Hãy xét bốn thay đổi:
+Consider four changes:
 
-| Mã | Tình huống có thể xảy ra | Tiêu chí chấp nhận |
+| Code | Plausible scenario | Acceptance criteria |
 | --- | --- | --- |
-| **C1 — Đổi provider** | Chuyển notifier demo từ console sang email/queue adapter | Không sửa `CheckoutService`; chỉ thay object tại composition root và kiểm tra adapter mới. |
-| **C2 — Đổi policy** | Từ ngưỡng 500.000 VND sang gửi biên nhận cho mọi đơn | Không sửa gateway/repository/notifier; test được chính sách mới độc lập. |
-| **C3 — Kiểm thử lỗi** | Gateway từ chối, repository lỗi hoặc notifier lỗi | Mô phỏng được bằng fake trong Java thuần; quan sát đúng thứ tự và tác dụng phụ. |
-| **C4 — Đổi vòng đời** | Adapter phải sử dụng một session mạng mới cho từng lần gửi | Có ranh giới tạo/đóng riêng; không buộc service giữ connection của request lâu hơn cần thiết. |
+| **C1 — Swap provider** | Switch demo notifier from console to email/queue adapter | Do not edit `CheckoutService`; swap object at composition root and test the new adapter. |
+| **C2 — Change policy** | Switch from 500,000 VND threshold to sending receipts for all orders | Do not edit gateway/repository/notifier; new policy is independently testable. |
+| **C3 — Failure testing** | Gateway declines, repository fails, or notifier throws | Simulatable with plain Java fakes; observe exact call order and side effects. |
+| **C4 — Change lifecycle** | Adapter must open a fresh network session per send | Separate open/close boundary; do not force the service to hold per-request connections longer than needed. |
 
-Những tình huống này đủ cụ thể để **thử thiết kế**, nhưng không khẳng định ứng dụng sẽ chắc chắn gặp cả bốn. Một review có chất lượng phải ghi rõ **giả định nào là chắc chắn, giả định nào cần xác thực**.
+These scenarios are concrete enough to **stress-test the design**, without claiming the app will definitely hit all four. A quality review must state **which assumptions are certain and which still need validation**.
 
-## 3. Phương án A: consumer tự tạo dependency
+## 3. Option A: consumer creates its own dependencies
 
-Phản ví dụ (dùng tên interface sẽ được định nghĩa ở mục 5):
+Counter-example (using interface names defined in Section 5):
 
 ```java
-// Đoạn minh họa không phải một file chạy độc lập.
+// Illustrative snippet, not a standalone runnable file.
 final class RigidCheckoutService {
     private final PaymentGateway payments = new DemoPaymentGateway();
     private final OrderRepository orders = new InMemoryOrderRepository();
@@ -88,67 +88,67 @@ final class RigidCheckoutService {
 }
 ```
 
-Với một bài demo không cần thay provider hoặc kiểm thử đường lỗi, code này khá trực tiếp. Tuy vậy, khi đặt các thay đổi C1–C4 lên bàn, chi phí xuất hiện:
+For a demo that never swaps providers or tests failure paths, this code is straightforward. Once scenarios C1–C4 enter the picture, costs appear:
 
-- **C1:** sửa class nghiệp vụ để thay `new ConsoleReceiptNotifier()` hoặc thêm điều kiện hạ tầng vào chính service.
-- **C2:** sửa biểu thức `if` trong service; nếu nhiều nơi cùng tính chính sách, có thể phải tìm và đồng bộ nhiều vị trí.
-- **C3:** không có constructor cho phép đưa fake vào; rất khó mô phỏng thanh toán bị từ chối một cách cô lập.
-- **C4:** khi notifier tự tạo connection/session, việc tạo và đóng tài nguyên bắt đầu trộn vào code checkout.
+- **C1:** Edit the business class to replace `new ConsoleReceiptNotifier()` or embed infrastructure conditionals inside the service.
+- **C2:** Edit the `if` expression inside the service; if multiple places compute the policy, you must hunt down and sync every spot.
+- **C3:** No constructor exists to pass fakes; simulating a declined payment in isolation is difficult.
+- **C4:** When the notifier opens connections/sessions itself, resource open/close logic mixes into checkout code.
 
-### Đồ thị bị khóa cứng
+### A hard-wired graph
 
 ```mermaid
 flowchart LR
-    S["RigidCheckoutService"] -->|tự new| P["DemoPaymentGateway"]
-    S -->|tự new| R["InMemoryOrderRepository"]
-    S -->|tự new| N["ConsoleReceiptNotifier"]
-    S -.->|if ngưỡng| B["Quy tắc biên nhận trong method"]
+    S["RigidCheckoutService"] -->|calls new| P["DemoPaymentGateway"]
+    S -->|calls new| R["InMemoryOrderRepository"]
+    S -->|calls new| N["ConsoleReceiptNotifier"]
+    S -.->|threshold if| B["Receipt rule inside method"]
 ```
 
-Mọi quyết định đều tụ về `RigidCheckoutService`. Việc tạo thêm một DI container ở ngoài **không tự loại bỏ** các lệnh `new` bên trong service. Đây là một thiết kế có thể được chấp nhận cho ví dụ cực nhỏ, nhưng cần ghi nhận chi phí thay đổi/kiểm thử trước khi dùng cho nghiệp vụ đang mở rộng.
+Every decision converges inside `RigidCheckoutService`. Adding an external DI container **does not remove** the `new` calls buried inside the service. This design may be acceptable for a tiny example, provided change and testing costs are acknowledged before expanding business logic.
 
-## 4. Phương án B: tách đúng các điểm biến thiên
+## 4. Option B: separating the right variation points
 
-Ở phương án này, ta giữ bốn hợp đồng:
+In this option, we define four contracts:
 
-- `PaymentGateway`: thử thanh toán.
-- `OrderRepository`: ghi trạng thái.
-- `ReceiptNotifier`: gửi biên nhận.
-- `ReceiptPolicy`: quyết định một đơn có cần biên nhận hay không.
+- `PaymentGateway`: attempt payment.
+- `OrderRepository`: record paid status.
+- `ReceiptNotifier`: send receipt.
+- `ReceiptPolicy`: decide whether an order requires a receipt.
 
-`CheckoutService` **không biết** implementation nào được sử dụng, cũng không biết chúng được tạo bằng Java thuần hay DI container.
+`CheckoutService` **knows neither** which implementations are used nor whether they are wired in plain Java or a DI container.
 
 ```mermaid
 flowchart TB
-    M["Main / composition root"] -->|lắp ghép| S["CheckoutService"]
+    M["Main / composition root"] -->|wires| S["CheckoutService"]
     S --> P["PaymentGateway"]
     S --> R["OrderRepository"]
     S --> N["ReceiptNotifier"]
     S --> Q["ReceiptPolicy"]
-    M -->|chọn provider| P
-    M -->|chọn adapter| R
-    M -->|chọn provider| N
-    M -->|chọn policy| Q
+    M -->|picks provider| P
+    M -->|picks adapter| R
+    M -->|picks provider| N
+    M -->|picks policy| Q
 ```
 
-Sơ đồ mô tả **các loại cạnh cần có**, không khẳng định mỗi interface bắt buộc phải có nhiều implementation trong production. Giá trị của chúng ở đây là bốn trách nhiệm có thể đổi hoặc kiểm thử **độc lập theo các kịch bản cụ thể**.
+This diagram shows **the kinds of edges needed**, without claiming every interface must have multiple implementations in production. Their value here is four responsibilities that can change or be tested **independently under concrete scenarios**.
 
-### Tại sao chọn policy riêng?
+### Why extract a separate policy?
 
-Nếu chỉ cần đổi `ConsoleReceiptNotifier` sang một notifier khác, ba dependency có thể là đủ. Nhưng C2 yêu cầu **quy tắc gửi biên nhận có thể thay đổi** mà không sửa phần điều phối thanh toán. Bởi vậy `ReceiptPolicy` là một abstraction có căn cứ ở bài toán này.
+If we only needed to swap `ConsoleReceiptNotifier` for another notifier, three dependencies might suffice. However, C2 requires **changing the receipt rule** without touching payment orchestration. Therefore, `ReceiptPolicy` is a justified abstraction in this problem.
 
-Nếu trong một ứng dụng thật quy tắc “luôn gửi biên nhận” đã cố định, không có kế hoạch thay đổi và không tái sử dụng ở đâu, một phương thức đơn giản có thể hợp lý hơn. **Không nên nhân bản mọi điều kiện `if` thành interface chỉ vì muốn áp dụng một pattern.**
+If a real application had a permanent "always send receipt" rule with no planned changes and no reuse elsewhere, a simple method could be better. **Do not turn every `if` condition into an interface just to apply a pattern.**
 
-## 5. Ví dụ Java thuần hoàn chỉnh
+## 5. Complete plain Java example
 
-Lưu vào **`Main.java`** (JDK 8 trở lên). Các implementation demo chỉ làm việc trong bộ nhớ và console; **không thu tiền, lưu database hay gửi email thật**.
+Save as **`Main.java`** (JDK 8 or later). Demo implementations use only memory and console; **no real money is charged, no database is written, and no real emails are sent**.
 
 ```java
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-// Dữ liệu của một lần checkout, không phải service của container.
+// Data for a single checkout, not a container-managed service.
 final class OrderRequest {
     final String orderId;
     final String recipient;
@@ -172,7 +172,7 @@ final class OrderRequest {
     }
 }
 
-// Hợp đồng nghiệp vụ, không chứa chi tiết tạo implementation.
+// Business contracts, free of implementation creation details.
 interface PaymentGateway {
     boolean charge(OrderRequest order);
 }
@@ -206,8 +206,8 @@ final class AmountThresholdReceiptPolicy implements ReceiptPolicy {
     }
 }
 
-// Kết quả chỉ mang ý nghĩa trong ví dụ đồng bộ:
-// payment và bước gửi biên nhận (nếu cần) đã trả về bình thường.
+// Result only meaningful within this synchronous demo:
+// payment and receipt step (if needed) returned normally.
 final class CheckoutResult {
     final boolean paid;
     final boolean receiptSent;
@@ -228,7 +228,7 @@ final class CheckoutResult {
     }
 }
 
-// Consumer: chỉ sử dụng những dependency đã được inject.
+// Consumer: only uses injected dependencies.
 final class CheckoutService {
     private final PaymentGateway payments;
     private final OrderRepository orders;
@@ -258,7 +258,7 @@ final class CheckoutService {
     }
 }
 
-// Adapter thanh toán giả lập.
+// Simulated payment adapter.
 final class DemoPaymentGateway implements PaymentGateway {
     @Override
     public boolean charge(OrderRequest order) {
@@ -268,7 +268,7 @@ final class DemoPaymentGateway implements PaymentGateway {
     }
 }
 
-// Adapter lưu trạng thái trong bộ nhớ.
+// In-memory state adapter.
 final class InMemoryOrderRepository implements OrderRepository {
     private final Map<String, Boolean> paid = new HashMap<>();
 
@@ -283,7 +283,7 @@ final class InMemoryOrderRepository implements OrderRepository {
     }
 }
 
-// Adapter in thông báo, không gửi email thực.
+// Console printing adapter, sends no real email.
 final class ConsoleReceiptNotifier implements ReceiptNotifier {
     @Override
     public void send(OrderRequest order) {
@@ -292,7 +292,7 @@ final class ConsoleReceiptNotifier implements ReceiptNotifier {
     }
 }
 
-// Composition root: chọn implementation và quy tắc một lần.
+// Composition root: chooses implementations and rules once.
 public class Main {
     public static void main(String[] args) {
         PaymentGateway payments = new DemoPaymentGateway();
@@ -317,14 +317,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 [DEMO] Charge 120000 VND cho DH-LOW
@@ -337,28 +337,28 @@ PAID, receipt=true
 HIGH persisted=true
 ```
 
-Khi chạy tuần tự trong ví dụ này, `DH-LOW` không gửi biên nhận và `DH-HIGH` có gửi. `CheckoutService` vẫn là **một instance dùng chung** cho hai yêu cầu; `OrderRequest` là dữ liệu riêng từng lần gọi. Nếu muốn thay cách gửi biên nhận, tạo implementation mới của `ReceiptNotifier` và đưa vào constructor tại `Main`; không sửa `CheckoutService`.
+Running sequentially here, `DH-LOW` sends no receipt while `DH-HIGH` does. `CheckoutService` remains **a single shared instance** across both requests; `OrderRequest` is per-call data. To change how receipts are sent, create a new `ReceiptNotifier` implementation and pass it into the constructor in `Main`; do not touch `CheckoutService`.
 
-### Đánh giá theo các thay đổi đã đặt ra
+### Evaluating against the proposed changes
 
-- **C1 — Đổi provider:** thay `new ConsoleReceiptNotifier()` bằng một adapter khác tại composition root. Nếu adapter mới cần client cấu hình, đó là trách nhiệm của điểm lắp ghép hoặc một factory hạ tầng.
-- **C2 — Đổi policy:** thay `new AmountThresholdReceiptPolicy(...)` bằng policy khác. Logic của `CheckoutService` vẫn gọi `policy.shouldSend(order)`.
-- **C3 — Kiểm thử lỗi:** tạo service từ ba fake và một policy fake/lambda, hoàn toàn không cần `Main`, database, SMTP hay container.
-- **C4 — Đổi vòng đời:** nếu notifier cần một session mới mỗi lần gửi, có thể thay adapter bằng thành phần sử dụng `ReceiptSessionFactory`; `CheckoutService` vẫn phụ thuộc vào `ReceiptNotifier`.
+- **C1 — Swap provider:** Replace `new ConsoleReceiptNotifier()` with another adapter at the composition root. If the new adapter needs a configured client, that belongs to the wiring point or an infrastructure factory.
+- **C2 — Change policy:** Replace `new AmountThresholdReceiptPolicy(...)` with another policy. `CheckoutService` continues calling `policy.shouldSend(order)`.
+- **C3 — Failure testing:** Construct the service from three fakes and a fake/lambda policy with zero need for `Main`, database, SMTP, or container.
+- **C4 — Change lifecycle:** If the notifier needs a fresh session per send, swap the adapter for one backed by `ReceiptSessionFactory`; `CheckoutService` still depends only on `ReceiptNotifier`.
 
-**Giới hạn nghiệp vụ:** ví dụ cố ý đơn giản. Nếu `orders.markPaid(...)` hoặc `receipts.send(...)` thất bại **sau khi thanh toán thành công**, chương trình có thể để lại tác dụng phụ một phần. Không được suy rằng trả `CheckoutResult.paid(...)` hoặc dùng DI tự bảo đảm transaction, idempotency hay gửi email thành công ngoài hệ thống.
+**Business limitation:** the example is intentionally simplified. If `orders.markPaid(...)` or `receipts.send(...)` fails **after payment succeeds**, the program can leave partial side effects behind. Never assume returning `CheckoutResult.paid(...)` or using DI guarantees transactions, idempotency, or external email delivery.
 
-## 6. Kiểm thử tình huống cụ thể, không chỉ kiểm tra “chạy được”
+## 6. Testing concrete scenarios, not just "does it run"
 
-Muốn đánh giá DI có thực sự đem lại khả năng thay thế, hãy xây một **bài kiểm tra có thể chứng minh hoặc bác bỏ quyết định thiết kế**. Ta cần:
+To verify whether DI truly enables substitutability, write a **test suite capable of proving or disproving the design choices**. We need:
 
-1. Đơn dưới ngưỡng: charge và mark paid, **không gửi**.
-2. Đơn đúng ngưỡng: charge, mark paid, **có gửi**, đúng thứ tự.
-3. Gateway từ chối: **không cập nhật** và **không gửi**.
-4. Thay policy bằng policy luôn gửi: **không sửa service**.
-5. Notifier ném lỗi sau thanh toán: ghi nhận đây là **lỗi một phần**, không giả vờ rollback tự động.
+1. Order below threshold: charge and mark paid, **do not send**.
+2. Order at threshold: charge, mark paid, **and send**, in that exact order.
+3. Gateway declines: **neither mark paid nor send**.
+4. Swap policy to always-send: **without editing the service**.
+5. Notifier throws after payment: observe this is a **partial failure**, without pretending automatic rollback exists.
 
-Lưu **`DesignTradeoffCheck.java`** cạnh `Main.java`:
+Save **`DesignTradeoffCheck.java`** beside `Main.java`:
 
 ```java
 import java.util.ArrayList;
@@ -434,7 +434,7 @@ public class DesignTradeoffCheck {
         CheckoutService checkout =
                 new CheckoutService(payments, orders, receipts, threshold);
 
-        // Dưới ngưỡng: không gửi biên nhận.
+        // Below threshold: do not send receipt.
         CheckoutResult low = checkout.checkout(
                 new OrderRequest("LOW", "a@example.com", 499_999L));
         if (!low.paid || low.receiptSent || payments.calls != 1
@@ -443,7 +443,7 @@ public class DesignTradeoffCheck {
         }
         expectEvents(events, "charge:LOW", "paid:LOW");
 
-        // Đúng ngưỡng: phải gửi sau khi đã mark paid.
+        // At threshold: must send after marking paid.
         events.clear();
         CheckoutResult high = checkout.checkout(
                 new OrderRequest("HIGH", "b@example.com", 500_000L));
@@ -454,7 +454,7 @@ public class DesignTradeoffCheck {
         expectEvents(events,
                 "charge:HIGH", "paid:HIGH", "receipt:HIGH");
 
-        // Gateway từ chối: không được chạm repository hoặc notifier.
+        // Gateway declines: must not touch repository or notifier.
         events.clear();
         payments.approved = false;
         CheckoutResult declined = checkout.checkout(
@@ -466,7 +466,7 @@ public class DesignTradeoffCheck {
         }
         expectEvents(events, "charge:DENIED");
 
-        // Đổi policy bằng fake/lambda, không sửa CheckoutService.
+        // Swap policy with fake/lambda without editing CheckoutService.
         events.clear();
         payments.approved = true;
         ReceiptPolicy alwaysSend = order -> true;
@@ -482,7 +482,7 @@ public class DesignTradeoffCheck {
                 "paid:NEW-POLICY",
                 "receipt:NEW-POLICY");
 
-        // Lỗi gửi biên nhận: payment/repository đã được gọi trước đó.
+        // Receipt send error: payment/repository already ran beforehand.
         events.clear();
         receipts.failOnSend = true;
         try {
@@ -500,12 +500,12 @@ public class DesignTradeoffCheck {
                 "paid:SEND-ERROR",
                 "receipt:SEND-ERROR");
 
-        // Không nhận dependency bắt buộc null.
+        // Reject null required dependency.
         try {
             new CheckoutService(payments, orders, null, threshold);
             throw new AssertionError("Constructor phải từ chối null");
         } catch (NullPointerException expected) {
-            // Đúng: phát hiện cấu hình đối tượng thiếu dependency.
+            // Correct: detect object configuration missing a dependency.
         }
 
         System.out.println("PASS: thay policy, giả lập lỗi và thứ tự gọi");
@@ -513,49 +513,49 @@ public class DesignTradeoffCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java DesignTradeoffCheck.java
 java DesignTradeoffCheck
 ```
 
-Bài kiểm tra này không khởi động framework. Nó cho phép **giữ nguyên `CheckoutService`** khi thay policy và thay trạng thái của gateway/notifier giả. `expectEvents(...)` giúp phát hiện trường hợp service gọi biên nhận **trước** khi ghi trạng thái đã thanh toán.
+This test starts no framework. It keeps **`CheckoutService` unchanged** when swapping the policy and toggling fake gateway/notifier behavior. `expectEvents(...)` catches bugs such as calling receipt notification **before** marking the order paid.
 
-**Cần đọc đúng ý nghĩa test:** xác nhận hành vi với các fake **không chứng minh** một ngân hàng, database hoặc dịch vụ email thật hoạt động đúng. Integration test cần kiểm tra wiring của adapter thật, tính nhất quán của trạng thái và hợp đồng lỗi của hệ thống ngoài.
+**Interpret tests accurately:** verifying behavior with fakes **does not prove** a real bank, database, or email service works properly. Integration tests must still check real adapter wiring, state consistency, and external error contracts.
 
-## 7. Đánh giá các phương án bằng ma trận thay đổi
+## 7. Evaluating options with a change matrix
 
-Sau khi đã có các tình huống và test cụ thể, ta có thể so sánh:
+With concrete scenarios and tests in place, we can compare:
 
-| Tình huống | A: Tự `new` trong service | B: Constructor DI + composition root | C: Provider/locator tổng quát |
+| Scenario | A: Inline `new` in service | B: Constructor DI + composition root | C: Generic provider/locator |
 | --- | --- | --- | --- |
-| **C1 — Đổi notifier** | Sửa service hoặc thêm nhánh cấu hình trong nghiệp vụ | Thay adapter tại root, giữ service | Có thể đổi đăng ký, nhưng service thường phải biết key/API resolve |
-| **C2 — Đổi chính sách** | Sửa biểu thức trong method | Thay `ReceiptPolicy`/cấu hình tại root | Nếu policy vẫn nằm trong service, locator **không giải quyết** |
-| **C3 — Fake lỗi thanh toán** | Khó thay dependency nếu bị khóa cứng | Truyền `FakePayments` trực tiếp | Thường phải dựng registry/provider giả |
-| **C4 — Session mỗi lần gửi** | Logic mở/đóng dễ tràn vào checkout | Adapter/factory hẹp quản lý vòng đời | Có thể làm được nhưng scope và ownership dễ bị che |
-| **Chi phí ban đầu** | Ít lớp/ít cấu hình | Vài interface, constructor và root | Nhiều cơ chế, registration và quy tắc |
-| **Điểm cần thận trọng** | Coupling và test seam kém | Tránh tạo interface không có ích; quản lý root đủ rõ | Tránh biến provider thành Service Locator hoặc magic registry |
+| **C1 — Swap notifier** | Edit service or add config branches inside business logic | Swap adapter at root; keep service | Registration can change, yet service often knows resolve keys/APIs |
+| **C2 — Change policy** | Edit expression inside method | Swap `ReceiptPolicy`/config at root | If policy stays inside service, locator **solves nothing** |
+| **C3 — Fake payment failure** | Hard to swap dependency if hard-coded | Pass `FakePayments` directly | Often requires setting up a fake registry/provider |
+| **C4 — Per-send session** | Open/close logic easily leaks into checkout | Narrow adapter/factory manages lifecycle | Possible, yet scope and ownership easily obscured |
+| **Upfront cost** | Few classes/minimal config | Several interfaces, constructors, and root | More mechanisms, registrations, and rules |
+| **Watch out for** | High coupling and poor test seams | Avoid useless interfaces; keep root clear | Avoid turning providers into Service Locators or magic registries |
 
-**Kết luận theo giả định C1–C4:** phương án B có ưu thế vì đặt các điểm biến thiên đúng ranh giới. Đây là **kết luận có điều kiện**, không phải định luật “luôn có bốn interface là tốt”. Nếu sản phẩm không có nhu cầu C2, ta có thể bỏ `ReceiptPolicy` và đơn giản hóa; nếu cần tạo session theo thao tác, có thể bổ sung một factory ở adapter thay vì sửa toàn bộ kiến trúc.
+**Conclusion under assumptions C1–C4:** Option B wins because it places variation points at the right boundaries. This is a **conditional conclusion**, not a universal law that "four interfaces are always good." If the product has no C2 need, you can drop `ReceiptPolicy` and simplify; if per-operation sessions are needed, you can add a factory inside the adapter without overhauling the entire architecture.
 
-### Đừng nhầm “ít dòng sửa” với “ít rủi ro”
+### Do not confuse "fewer lines edited" with "lower risk"
 
-Việc thay một dòng cấu hình để trỏ sang email provider mới không bảo đảm thay đổi **an toàn**. Adapter mới có thể có:
+Changing one config line to point to a new email provider does not make the change **safe**. The new adapter may differ in:
 
-- Cách định nghĩa **hoàn thành** khác: gửi đồng bộ, accepted vào queue hay delivered đến người dùng.
-- Timeout, retry, tính idempotent và các lỗi mạng khác nhau.
-- Yêu cầu cấp/đóng client, session, transaction hoặc kết nối.
-- Scope và yêu cầu thread safety khác với console adapter.
+- Definition of **completion**: synchronous send, queued acceptance, or end-user delivery.
+- Timeouts, retries, idempotency, and network error modes.
+- Client, session, transaction, or connection acquisition/closing rules.
+- Scope and thread-safety requirements compared to a console adapter.
 
-Đánh giá thay đổi phải kết hợp **nơi sửa code** với **contract tương thích** và kiểm thử tương ứng. DI giúp giảm coupling, không thay thế kiểm thử hệ thống hoặc thiết kế lỗi nghiệp vụ.
+Change evaluation must pair **code edit locations** with **contract compatibility** and matching tests. DI lowers coupling; it does not replace system testing or business error design.
 
-## 8. Phương án C: abstraction quá rộng cũng là một đánh đổi
+## 8. Option C: overly broad abstractions are also a tradeoff
 
-Giả sử để “linh hoạt tối đa”, nhóm thiết kế:
+Suppose for "maximum flexibility," a team designs:
 
 ```java
-// Phản ví dụ, API giả định; không dùng cùng Main.java.
+// Counter-example, hypothetical API; not used with Main.java.
 interface UniversalProvider {
     <T> T resolve(Class<T> type, String key);
 }
@@ -575,9 +575,9 @@ final class RegistryCheckoutService {
 }
 ```
 
-Khi đó constructor chỉ thể hiện `UniversalProvider`; requirement thật (`ReceiptNotifier`) lại nằm trong thân phương thức. Nếu đổi tên key `primary` hoặc thay API registry, service bị ảnh hưởng. Hơn nữa, việc `resolve(...)` trả singleton, transient hay object request-scoped có thể không rõ ràng với người đọc.
+Now the constructor shows only `UniversalProvider`; the real requirement (`ReceiptNotifier`) hides inside the method body. Renaming the `primary` key or changing the registry API breaks the service. Furthermore, whether `resolve(...)` returns a singleton, transient, or request-scoped object is unclear to readers.
 
-Một **factory hẹp** khác biệt ở chỗ hợp đồng chỉ cung cấp **một loại khả năng có nghĩa**:
+A **narrow factory** differs in that its contract provides **only one meaningful capability**:
 
 ```java
 interface ReceiptSession extends AutoCloseable {
@@ -590,32 +590,32 @@ interface ReceiptSessionFactory {
 }
 ```
 
-Đây là đoạn API minh họa độc lập với ví dụ chính. Nếu notifier cần session theo thao tác, một adapter có thể inject `ReceiptSessionFactory` rồi mở và đóng trong một lần `send(...)`. Caller không thể sử dụng factory đó để lấy bất kỳ repository/gateway nào. Đó là mức trừu tượng **vừa đủ cho thay đổi C4**.
+This illustrative API snippet is independent of the main example. If a notifier needs per-operation sessions, an adapter can inject `ReceiptSessionFactory`, open a session, and close it within a single `send(...)`. Callers cannot use that factory to pull arbitrary repositories or gateways. That is **just enough abstraction for change C4**.
 
-**Không phải cứ dùng provider hay registry là sai.** Composition root và phần tích hợp framework có thể cần công cụ đăng ký/resolve tổng quát. Vấn đề xuất hiện khi **logic nghiệp vụ** phụ thuộc trực tiếp vào công cụ đó thay vì mô tả rõ những collaborator cần thiết.
+**Using a provider or registry is not inherently wrong.** Composition roots and framework integration layers may need general registration/resolution tools. Trouble arises when **business logic** depends directly on that tool instead of stating the collaborators it needs.
 
-## 9. Scope và vòng đời có thể đảo ngược kết luận thiết kế
+## 9. Scope and lifecycle can overturn design conclusions
 
-Hãy thay giả định: email provider mới mở một session mạng mỗi lần gửi. Nếu đặt một `EmailSession` vào constructor của `CheckoutService` được dùng chung lâu dài, có nguy cơ:
+Change the assumption: the new email provider opens a network session on every send. Putting an `EmailSession` into the constructor of a long-lived shared `CheckoutService` risks:
 
-- Dùng lại session đã đóng;
-- Chia sẻ state request không an toàn giữa nhiều thread;
-- Đóng session sau một yêu cầu làm hỏng những yêu cầu tiếp theo.
+- Reusing an already-closed session;
+- Unsafely sharing per-request state across threads;
+- Closing the session after one request and breaking subsequent requests.
 
-Thiết kế tốt hơn có thể giữ `CheckoutService` với một `ReceiptNotifier` ổn định, còn notifier dùng factory:
+A better design keeps `CheckoutService` with a stable `ReceiptNotifier`, while the notifier uses a factory:
 
 ```mermaid
 flowchart LR
-    C["CheckoutService (dùng chung)"] --> N["EmailReceiptNotifier"]
+    C["CheckoutService (shared)"] --> N["EmailReceiptNotifier"]
     N --> F["ReceiptSessionFactory"]
-    F -.->|open cho mỗi lần gửi| A["ReceiptSession A"]
-    F -.->|open cho lần khác| B["ReceiptSession B"]
+    F -.->|open per send| A["ReceiptSession A"]
+    F -.->|open for next| B["ReceiptSession B"]
 ```
 
-Ví dụ API:
+API example:
 
 ```java
-// Chỉ minh họa cấu trúc adapter; cần các class/interface từ đoạn trước.
+// Illustrates adapter structure only; requires classes/interfaces from prior snippets.
 final class EmailReceiptNotifier implements ReceiptNotifier {
     private final ReceiptSessionFactory sessions;
 
@@ -632,27 +632,27 @@ final class EmailReceiptNotifier implements ReceiptNotifier {
 }
 ```
 
-Đoạn mở rộng này giả định việc gửi **đồng bộ** và hợp đồng `ReceiptSession.send(...)` hoàn tất sử dụng session trước khi trả về. Nếu dùng API bất đồng bộ, **không được** đóng session ngay sau khi chỉ nhận `CompletionStage`; cần giữ nó đến mốc completion thực sự của công việc.
+This extension assumes **synchronous** sending and that `ReceiptSession.send(...)` finishes using the session before returning. With an asynchronous API, **never** close the session immediately upon receiving a `CompletionStage`; keep it open until actual completion.
 
-### Bảng câu hỏi vòng đời
+### Lifecycle reference table
 
-| Đối tượng | Scope gợi ý trong ví dụ | Quy tắc sở hữu |
+| Object | Suggested scope in example | Ownership rule |
 | --- | --- | --- |
-| `CheckoutService` | Dùng lại nếu không giữ state request | Không tự đóng gateway/notifier dùng chung. |
-| `PaymentGateway` | Phù hợp scope của client/adapter | Composition root hoặc container quản lý tài nguyên được tạo. |
-| `ReceiptPolicy` | Có thể dùng chung khi bất biến | Nếu policy cần cờ runtime, xác định thời điểm đọc và cache. |
-| `ReceiptSessionFactory` | Dùng lại để mở phiên theo thao tác | Quản lý client/pool phía dưới theo hợp đồng. |
-| `ReceiptSession` | Một lần gửi hoặc handle được thuê từ pool | Bên được giao sở hữu session đóng đúng mốc sử dụng cuối. |
-| `OrderRequest` | Dữ liệu của một thao tác | Không giữ ở field mutable của service dùng chung. |
+| `CheckoutService` | Reusable if holding no per-request state | Never closes shared gateways/notifiers itself. |
+| `PaymentGateway` | Matches client/adapter scope | Composition root or container manages created resources. |
+| `ReceiptPolicy` | Shareable when immutable | If runtime flags are needed, define read timing and caching. |
+| `ReceiptSessionFactory` | Reusable to open per-operation sessions | Manages underlying client/pool per contract. |
+| `ReceiptSession` | Single send or pool-leased handle | Assigned owner closes session right after final use. |
+| `OrderRequest` | Data for a single operation | Never stored in mutable fields of a shared service. |
 
-DI container có thể tự động hóa việc tạo, tiêm và quản lý scope, nhưng **không tự biết** một session đã được gọi xong từ phía business nếu thao tác vẫn chạy ở worker khác. Đánh giá trade-off cần xét **cách sử dụng**, không chỉ cấu hình annotation singleton/prototype.
+A DI container can automate instantiation, injection, and scope management, yet **cannot automatically know** when a session is truly done on the business side if work continues on another thread. Tradeoff evaluation must examine **usage patterns**, not just singleton/prototype annotations.
 
-## 10. Khi nào thiết kế đơn giản hơn mới là tốt hơn?
+## 10. When is a simpler design actually better?
 
-Để không biến bài học DI thành “mọi class phải có interface”, hãy xem một trường hợp khác:
+To avoid turning a DI lesson into "every class needs an interface," look at another case:
 
 ```java
-// Value object: mỗi lần tính phí có thể tạo một kết quả mới.
+// Value object: each fee calculation can create a fresh result.
 final class Money {
     final long vnd;
 
@@ -665,85 +665,85 @@ final class Money {
 }
 ```
 
-Nếu một phương thức tạo `new Money(total)`, việc này thường **không phải dependency leak**. `Money` là dữ liệu giá trị, không phải một client có cấu hình hoặc tài nguyên sống lâu. Tạo `MoneyFactoryProviderManager` rồi inject nó vào mọi service có thể làm hệ thống khó đọc hơn mà không cải thiện thay đổi C1–C4.
+If a method creates `new Money(total)`, that is generally **not a dependency leak**. `Money` is a data value, not a configured client or long-lived resource. Creating `MoneyFactoryProviderManager` and injecting it into every service harms readability without helping any of C1–C4.
 
-Những trường hợp có thể **không cần abstraction mới**:
+Cases where **no new abstraction may be needed**:
 
-- Một phép tính nhỏ, thuần, không có resource và chỉ dùng nội bộ một class.
-- Một DTO hoặc value object có constructor rõ.
-- Một implementation rất ổn định, không cần fake để kiểm thử theo cách khác.
-- Một chức năng đơn giản mà abstraction mới chỉ chuyển vài dòng `new` sang một file khác.
+- A small, pure calculation with no resources, used inside one class.
+- A DTO or value object with a clear constructor.
+- A highly stable implementation needing no fake to test differently.
+- A simple feature where a new abstraction merely moves a few `new` lines to another file.
 
-Những trường hợp thường **đáng có hợp đồng rõ**:
+Cases **usually worth a clear contract**:
 
-- Provider hạ tầng có thể thay theo môi trường hoặc nhà cung cấp.
-- Tác dụng phụ cần mô phỏng lỗi một cách quyết định trong unit test.
-- Resource có vòng đời khác consumer và cần factory/ownership.
-- Quy tắc nghiệp vụ thực sự có các biến thể hoặc thay đổi độc lập.
+- Infrastructure providers that can swap by environment or vendor.
+- Side effects needing deterministic error simulation in unit tests.
+- Resources with lifecycles distinct from the consumer, needing factories/ownership.
+- Business rules with real variants or independent rates of change.
 
-Lựa chọn phụ thuộc **bối cảnh**, không phải số lượng pattern được áp dụng.
+The choice depends on **context**, not on how many patterns are applied.
 
-## 11. Quy trình đánh giá qua một thay đổi giả định
+## 11. Evaluating through a simulated change rehearsal
 
-Thay vì thảo luận chung rằng “kiến trúc này linh hoạt”, hãy chạy một **change rehearsal** trên giấy hoặc trong một nhánh thử nghiệm:
+Instead of debating abstractly whether "this architecture is flexible," run a **change rehearsal** on paper or in an experimental branch:
 
-1. **Viết yêu cầu thành thay đổi cụ thể:** “Đổi notifier sang queue adapter nhưng giữ logic checkout”, thay vì “hệ thống phải mở rộng tốt”.
-2. **Nêu ranh giới không được đổi:** `CheckoutService`, chữ ký nghiệp vụ và thứ tự charge → mark → notify cần giữ.
-3. **Liệt kê vị trí phải sửa:** adapter, composition root, cấu hình, test contract hay business service?
-4. **Dựng test tối thiểu:** fake payment trả false, fake notifier ném lỗi, policy ở ngưỡng; cần bao nhiêu hạ tầng để chạy?
-5. **Kiểm tra object graph:** client nào được chia sẻ; request/session nào ngắn hạn; ai đóng tài nguyên?
-6. **Xem xét lỗi sau tác dụng phụ:** retry có gây thu tiền hai lần không? Cần idempotency/outbox hay trạng thái trung gian?
-7. **Đo độ phức tạp thêm:** có thêm abstraction/nhánh cấu hình nào không phục vụ tình huống đã xác nhận?
-8. **Ghi quyết định cùng điều kiện xem xét lại:** ví dụ “giữ policy interface vì đang có hai chính sách”, “chưa thêm plugin registry vì chưa có nhu cầu nạp động”.
+1. **Phrase the requirement as a concrete change:** "Swap notifier to a queue adapter while keeping checkout logic," rather than "the system must be extensible."
+2. **Name boundaries that must stay untouched:** `CheckoutService`, business signatures, and the charge → mark → notify sequence must hold.
+3. **List every edit location:** adapters, composition root, config, contract tests, or business service?
+4. **Build minimal tests:** fake payment returning false, fake notifier throwing, boundary policy values; how much infrastructure is needed to run them?
+5. **Inspect the object graph:** which clients are shared; which requests/sessions are short-lived; who closes resources?
+6. **Check failures after side effects:** could retries double-charge? Are idempotency/outbox or intermediate states needed?
+7. **Measure added complexity:** were any abstractions or config branches added that serve no confirmed scenario?
+8. **Record the decision with revisit conditions:** e.g., "keep policy interface because two policies exist," "omit plugin registry until dynamic loading is required."
 
-### Mẫu bản ghi quyết định ngắn
+### Sample brief decision record
 
-| Trường | Ví dụ ghi chép |
+| Field | Sample entry |
 | --- | --- |
-| **Bài toán** | Checkout cần đổi notifier và kiểm thử lỗi gateway mà không sửa nghiệp vụ. |
-| **Phương án so sánh** | A: tự tạo dependency; B: constructor DI; C: provider tổng quát. |
-| **Tình huống áp dụng** | C1 đổi notifier, C2 đổi policy, C3 mô phỏng lỗi, C4 session theo thao tác. |
-| **Lựa chọn** | B: hợp đồng rõ và composition root; factory hẹp chỉ khi C4 xuất hiện. |
-| **Lợi ích kỳ vọng** | Fake test chạy Java thuần; thay adapter ở root; ownership rõ. |
-| **Chi phí chấp nhận** | Thêm interface, constructor parameters và một vùng lắp ghép cần bảo trì. |
-| **Rủi ro còn lại** | Payment đã thành công nhưng notifier lỗi; cần giải pháp trạng thái/idempotency riêng. |
-| **Điểm xem xét lại** | Nếu chưa có biến thể policy thực sự, có thể đơn giản hóa; nếu hỗ trợ plugin động mới đánh giá registry. |
+| **Problem** | Checkout needs swappable notifiers and gateway failure testing without editing business logic. |
+| **Options compared** | A: inline creation; B: constructor DI; C: generic provider. |
+| **Target scenarios** | C1 swap notifier, C2 change policy, C3 simulate failures, C4 per-operation session. |
+| **Choice** | B: clear contracts and composition root; narrow factory only when C4 arrives. |
+| **Expected benefits** | Plain Java fake tests; adapter swaps at root; clear ownership. |
+| **Accepted costs** | Extra interfaces, constructor parameters, and a composition area to maintain. |
+| **Remaining risks** | Payment succeeds yet notifier fails; needs dedicated state/idempotency handling. |
+| **Revisit trigger** | Simplify if no real policy variants emerge; evaluate a registry only if dynamic plugins are required. |
 
-Đây không phải biểu mẫu bắt buộc cho mọi commit. Nó hữu ích khi nhóm đang tranh luận một **đánh đổi kiến trúc** và cần căn cứ để quay lại quyết định sau này.
+This is not a mandatory form for every commit. It helps when a team is debating an **architectural tradeoff** and needs clear rationale to revisit later.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate view |
 | --- | --- |
-| “Nhiều interface hơn nghĩa là thiết kế tốt hơn.” | Interface chỉ có giá trị nếu mô tả hợp đồng có ích và giảm chi phí thay đổi/kiểm thử thực tế. |
-| “Ít dòng code hơn chắc chắn dễ bảo trì hơn.” | Code ngắn nhưng tự `new` dependency ẩn có thể tốn công khi đổi provider hoặc giả lập lỗi. |
-| “DI container bảo đảm tính mở rộng.” | Container chỉ lắp ghép theo thiết kế; trách nhiệm và contract vẫn phải đúng. |
-| “Cứ dùng `Map<String, Object>` là hỗ trợ mọi trường hợp.” | Registry tổng quát có thể giấu phụ thuộc, scope và lỗi cấu hình khỏi consumer. |
-| “Đổi adapter không sửa service thì không cần test.” | Contract mạng, completion, lỗi và tài nguyên của adapter mới vẫn cần kiểm tra. |
-| “Unit test với fake qua là hệ thống thật an toàn.” | Còn phải test wiring, integration và các tác dụng phụ một phần. |
-| “Factory luôn tốt hơn tiêm instance.” | Factory phù hợp khi cần tạo/cấp theo thao tác; dependency ổn định thường nên tiêm trực tiếp. |
-| “Có DI thì không còn dùng `new`.” | `new` value object, DTO và tại composition root hoàn toàn hợp lệ. |
-| “Scope singleton đồng nghĩa thread-safe.” | Scope chia sẻ instance; thread safety là thuộc tính của implementation và cách sử dụng. |
-| “Không thể đo đánh đổi thiết kế.” | Có thể dùng các tình huống thay đổi, test và object graph cụ thể, dù không có điểm số phổ quát. |
+| "More interfaces mean better design." | Interfaces only add value if they capture useful contracts and lower real change/testing costs. |
+| "Fewer lines of code are always easier to maintain." | Short code that hides `new` dependencies can be costly when swapping providers or simulating errors. |
+| "A DI container guarantees extensibility." | Containers only wire according to your design; responsibilities and contracts must still be sound. |
+| "Using `Map<String, Object>` handles every case." | Generic registries hide dependencies, scopes, and config errors from consumers. |
+| "Swapping an adapter without editing the service needs no tests." | Network contracts, completion semantics, errors, and resource handling of the new adapter still need testing. |
+| "Passing unit tests with fakes means the real system is safe." | Wiring, integration, and partial side effects must still be tested. |
+| "Factories are always better than injecting instances." | Factories fit per-operation creation; stable dependencies should usually be injected directly. |
+| "With DI, `new` is never used." | Calling `new` for value objects, DTOs, and inside the composition root is completely valid. |
+| "Singleton scope implies thread safety." | Scope controls instance sharing; thread safety depends on implementation and usage. |
+| "Design tradeoffs cannot be measured." | Concrete change scenarios, tests, and object graphs make them measurable even without a universal score. |
 
-## 13. Bài tập vận dụng
+## 13. Applied exercise
 
-Một hệ thống đặt vé đang dùng `TicketService` với ba công việc: lưu vé, thu tiền và gửi thông báo. Hiện tại service tự tạo `new EmailSender()`, còn repository được constructor inject.
+A ticketing system uses `TicketService` for three tasks: saving tickets, charging payment, and sending notifications. Currently, the service creates `new EmailSender()` directly, while the repository is constructor-injected.
 
-Nhóm nhận ba yêu cầu mới:
+The team receives three new requirements:
 
-- **Yêu cầu A:** môi trường thử nghiệm không được gửi email thật.
-- **Yêu cầu B:** khi payment bị từ chối, không tạo vé và không gửi thông báo.
-- **Yêu cầu C:** một nhà cung cấp email mới yêu cầu session riêng cho mỗi lần gửi.
+- **Requirement A:** test environments must never send real emails.
+- **Requirement B:** when payment is declined, do not create a ticket or send a notification.
+- **Requirement C:** a new email provider requires a separate session per send.
 
-Hãy trả lời:
+Answer:
 
-1. Với yêu cầu A, nên sửa ở **service** hay tạo `TicketNotifier` và thay implementation ở **composition root**? Một unit test cô lập cần fake gì?
-2. Với B, cần kiểm tra thứ tự lời gọi nào? Có nên test chỉ giá trị trả về mà bỏ qua các tác dụng phụ không?
-3. Với C, nên tiêm trực tiếp **một session** vào service dùng chung hay dùng `TicketNotifier` với factory mở session theo thao tác? Ai được quyền đóng session?
-4. Nếu sản phẩm không bao giờ có thêm nhà cung cấp repository, có cần tạo mọi interface tùy tiện không? Bằng chứng nào giúp chọn?
-5. Nếu thu tiền đã thành công nhưng lưu vé thất bại, có thể coi DI là giải pháp rollback không?
+1. For Requirement A, should you edit the **service** or introduce `TicketNotifier` and swap implementations at the **composition root**? What fakes does an isolated unit test need?
+2. For B, what call sequence must be asserted? Should tests check only the return value and ignore side effects?
+3. For C, should you inject **one session** directly into a shared service or use `TicketNotifier` with a per-operation session factory? Who has authority to close the session?
+4. If the product never adds another repository provider, should interfaces still be created indiscriminately? What evidence guides the choice?
+5. If charging succeeds yet ticket persistence fails, can DI serve as a rollback mechanism?
 
-**Gợi ý đáp án:** (1) Đưa lựa chọn notifier về composition root; fake notifier bảo đảm test không gọi email thật. (2) Kiểm tra `charge` từ chối → không `save`, không `send`, bằng fake trace và bộ đếm. (3) Tiêm notifier ổn định có factory hẹp; adapter mở/đóng phiên theo hợp đồng, service không tự giữ session request. (4) Không nhất thiết; cân nhắc giá trị của seam kiểm thử và mức biến thiên thực tế trước khi thêm abstraction. (5) Không. Cần thiết kế giao dịch, idempotency, bù trừ/outbox hoặc tiến trình phù hợp; DI chỉ giúp tách và lắp ghép collaborator.
+**Answer hints:** (1) Move notifier selection to the composition root; a fake notifier guarantees tests send no real emails. (2) Assert `charge` declined → no `save`, no `send` using a fake event trace and counters. (3) Inject a stable notifier backed by a narrow factory; the adapter opens/closes sessions per contract while the service never holds a request session. (4) Not necessarily; weigh the value of test seams and real variation before adding abstractions. (5) No. You must design appropriate transactions, idempotency, compensation/outbox, or workflows; DI only separates and wires collaborators.
 
-**Kết luận:** Đánh đổi thiết kế trong DI không phải lựa chọn giữa “có framework” và “không framework”, hay giữa “ít class” và “nhiều class”. Hãy bắt đầu từ **thay đổi có căn cứ, phép kiểm thử quan sát được và quy tắc scope/vòng đời**, rồi chọn lượng abstraction **vừa đủ** để giảm coupling mà vẫn giữ luồng nghiệp vụ rõ ràng. Khi một thiết kế vượt qua được các tình huống cụ thể bằng Java thuần, việc đưa nó vào DI container sau này chủ yếu là thay cách **tạo và lắp ghép**, không phải sửa lại ý nghĩa dependency của consumer.
+**Conclusion:** Design tradeoffs in DI are not a binary choice between "framework" and "no framework," or between "fewer classes" and "more classes." Start from **justified changes, observable tests, and scope/lifecycle rules**, then pick **just enough** abstraction to lower coupling while keeping business flows clear. When a design survives concrete scenarios in plain Java, moving it into a DI container later is mostly changing **creation and wiring**, not rewriting consumer dependency semantics.

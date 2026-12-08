@@ -1,74 +1,74 @@
-# Thực thi nhiều lệnh mỗi chu kỳ và thực thi ngoài thứ tự
+# Multiple-Issue Execution and Out-of-Order Execution
 
-Một bộ xử lý hiện đại có thể bắt đầu hoặc hoàn tất nhiều lệnh trong một chu kỳ, đồng thời thực thi một lệnh sau trước khi lệnh trước đó hoàn tất. Hai khả năng này giúp CPU khai thác **instruction-level parallelism (ILP)** — mức song song giữa các lệnh trong cùng một luồng chương trình. Tuy nhiên, CPU vẫn phải bảo toàn kết quả mà chương trình quan sát được theo ngữ nghĩa của tập lệnh.
+A modern processor can start or complete multiple instructions per cycle while also executing a later instruction before an earlier instruction finishes. These two capabilities help the CPU exploit **instruction-level parallelism (ILP)** — parallelism among instructions within a single program thread. However, the CPU must still preserve the results observed by the program according to the instruction set's semantics.
 
-Bài học thuộc chương **Tổ chức bộ xử lý** của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**. Nội dung kết nối pipeline, hazard, thanh ghi, ALU, cache, trình biên dịch và hệ điều hành để giải thích cách CPU tăng thông lượng. Khi hiểu superscalar và out-of-order execution, bạn có thể đọc sơ đồ pipeline, phân biệt phụ thuộc thật với phụ thuộc tên, giải thích register renaming, reorder buffer và vì sao CPU có thể thực thi nội bộ ngoài thứ tự nhưng vẫn commit kết quả chính xác.
+This lesson belongs to the **Processor Organization** chapter of the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module. The content connects pipelining, hazards, registers, ALUs, caches, compilers, and operating systems to explain how CPUs increase throughput. Once you understand superscalar and out-of-order execution, you can read pipeline diagrams, distinguish true dependencies from name dependencies, explain register renaming and the reorder buffer, and see why a CPU can execute internally out of order yet still commit results accurately.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt scalar, superscalar, multiple issue, out-of-order execution và SMT.
-- Giải thích IPC, CPI, issue width và giới hạn thông lượng.
-- Mô tả các giai đoạn front-end, rename, dispatch, issue, execute, writeback và retire.
-- Phân tích RAW, WAR, WAW và cách register renaming loại bỏ phụ thuộc giả.
-- Giải thích reservation station, scheduler, physical register file và reorder buffer.
-- Mô tả cách CPU phát hiện phụ thuộc bộ nhớ và thực thi suy đoán.
-- Giải thích vì sao retirement theo thứ tự hỗ trợ precise exception.
-- Nhận diện các giới hạn về tài nguyên, cửa sổ lệnh, cache, nhánh và điện năng.
+- Distinguish scalar, superscalar, multiple issue, out-of-order execution, and SMT.
+- Explain IPC, CPI, issue width, and throughput limits.
+- Describe front-end, rename, dispatch, issue, execute, writeback, and retire stages.
+- Analyze RAW, WAR, WAW, and how register renaming eliminates false dependencies.
+- Explain reservation stations, schedulers, physical register files, and reorder buffers.
+- Describe how the CPU detects memory dependencies and performs speculative execution.
+- Explain why in-order retirement supports precise exceptions.
+- Identify limits imposed by resources, instruction windows, caches, branches, and power.
 
-## 1. Từ pipeline tới multiple issue
+## 1. From Pipelining to Multiple Issue
 
-Pipeline chia việc thực hiện một lệnh thành nhiều giai đoạn. Khi pipeline hoạt động ổn định, CPU có thể xử lý các phần khác nhau của nhiều lệnh trong cùng một thời điểm. Với pipeline scalar, mỗi chu kỳ thường phát hành tối đa một lệnh. Muốn tăng thông lượng hơn nữa, CPU có thể có nhiều đường xử lý và phát hành nhiều lệnh trong một chu kỳ.
+Pipelining splits executing an instruction into multiple stages. In steady-state operation, the CPU can process different parts of multiple instructions at the same time. With a scalar pipeline, each cycle typically issues at most one instruction. To increase throughput further, a CPU can have multiple processing paths and issue multiple instructions per cycle.
 
-### 1.1. Scalar pipeline
+### 1.1. Scalar Pipeline
 
-Trong pipeline scalar đơn giản, mỗi chu kỳ front-end đưa tối đa một lệnh mới vào pipeline:
+In a simple scalar pipeline, each cycle the front-end admits at most one new instruction into the pipeline:
 
 ```text
-Chu kỳ:  1    2    3    4    5    6    7
+Cycle:   1    2    3    4    5    6    7
 I1:      IF   ID   EX   MEM  WB
 I2:           IF   ID   EX   MEM  WB
 I3:                IF   ID   EX   MEM  WB
 I4:                     IF   ID   EX   MEM
 ```
 
-Khi pipeline đầy và không có stall, mỗi chu kỳ có thể hoàn tất một lệnh. Một lệnh vẫn đi qua nhiều chu kỳ; thông lượng một lệnh/chu kỳ không có nghĩa latency của lệnh chỉ là một chu kỳ.
+When the pipeline is full and stall-free, one instruction can complete each cycle. An individual instruction still takes multiple cycles; a throughput of one instruction/cycle does not mean an instruction's latency is just one cycle.
 
-### 1.2. Superscalar và multiple issue
+### 1.2. Superscalar and Multiple Issue
 
-**Superscalar** là cách tổ chức CPU có khả năng phát hành nhiều lệnh từ một luồng lệnh trong cùng một chu kỳ tới nhiều đơn vị thực thi. CPU có độ rộng phát hành 2 (*2-wide*) có thể phát hành tối đa hai lệnh mỗi chu kỳ; CPU 4-wide có thể phát hành tối đa bốn lệnh trong điều kiện phù hợp.
+**Superscalar** is a CPU organization capable of issuing multiple instructions from a single instruction stream in the same cycle to multiple execution units. A CPU with an issue width of 2 (*2-wide*) can issue up to two instructions per cycle; a 4-wide CPU can issue up to four instructions under suitable conditions.
 
 ```text
-CPU scalar:
-  mỗi chu kỳ -> tối đa 1 lệnh được issue
+Scalar CPU:
+  each cycle -> at most 1 instruction issued
 
-CPU 4-wide:
-  mỗi chu kỳ -> tối đa 4 lệnh được issue
+4-wide CPU:
+  each cycle -> at most 4 instructions issued
                    |       |       |       |
                   ALU     ALU     Load    Branch
 ```
 
-Đây là giới hạn cực đại của front-end hoặc issue stage theo thiết kế. CPU không phải lúc nào cũng phát hành đủ số lệnh đó: luồng chương trình có thể thiếu lệnh độc lập, lệnh có thể chờ toán hạng, branch có thể chưa được dự đoán đúng hoặc các đơn vị thực thi có thể bận.
+This is a design upper bound of the front-end or issue stage. The CPU does not always issue that full number of instructions: the program stream may lack independent instructions, instructions may be waiting for operands, branches may not yet be predicted correctly, or execution units may be busy.
 
-### 1.3. Multiple issue không đồng nghĩa nhiều core
+### 1.3. Multiple Issue Does Not Mean Multiple Cores
 
-Một core superscalar phát hành nhiều lệnh từ một luồng hoặc một ngữ cảnh phần cứng trong cùng chu kỳ. Multi-core có nhiều core độc lập, mỗi core có thể chạy một luồng hoặc nhiều luồng. Đây là hai cấp song song khác nhau:
+One superscalar core issues multiple instructions from a single stream or hardware context in the same cycle. Multi-core has multiple independent cores, each able to run one or more threads. These are two different levels of parallelism:
 
-| Cách tăng song song | Đơn vị song song | Ví dụ |
+| Way to Increase Parallelism | Unit of Parallelism | Example |
 | --- | --- | --- |
-| Instruction-level parallelism | Các lệnh trong một luồng | Một core issue 4 lệnh/chu kỳ |
-| Thread-level parallelism | Các luồng thực thi | Nhiều core chạy nhiều thread |
-| Data-level parallelism | Nhiều phần tử dữ liệu | SIMD/vector xử lý nhiều phần tử trong một lệnh |
+| Instruction-level parallelism | Instructions within a thread | One core issues 4 instructions/cycle |
+| Thread-level parallelism | Execution threads | Multiple cores run multiple threads |
+| Data-level parallelism | Multiple data elements | SIMD/vector processes multiple elements in one instruction |
 
-Một bộ xử lý có thể kết hợp cả superscalar, SIMD, nhiều core và SMT.
+A processor can combine superscalar, SIMD, multiple cores, and SMT.
 
-## 2. IPC, CPI và độ rộng phát hành
+## 2. IPC, CPI, and Issue Width
 
-Hai đại lượng thường dùng để mô tả thông lượng:
+Two quantities commonly used to describe throughput:
 
-- **IPC (instructions per cycle):** số lệnh hoàn tất hoặc được ghi nhận trung bình trong một chu kỳ, tùy cách đo.
-- **CPI (cycles per instruction):** số chu kỳ trung bình trên mỗi lệnh.
+- **IPC (instructions per cycle):** average number of instructions completed or retired per cycle, depending on measurement convention.
+- **CPI (cycles per instruction):** average number of cycles per instruction.
 
-Khi cùng dùng một tập lệnh và cùng khoảng đo, nếu IPC và CPI được định nghĩa nhất quán thì chúng là nghịch đảo:
+When using the same instruction set and measurement interval, if IPC and CPI are defined consistently, they are reciprocals:
 
 ```text
 IPC = Instructions / Cycles
@@ -76,77 +76,77 @@ CPI = Cycles / Instructions
 IPC = 1 / CPI
 ```
 
-CPU scalar có thể đạt IPC gần 1 trong một đoạn chạy lý tưởng. CPU superscalar có thể đạt IPC lớn hơn 1 vì hoàn tất nhiều lệnh trong một chu kỳ. IPC trung bình không nhất thiết bằng issue width; một CPU 4-wide có thể chỉ đạt IPC 1,2 trên workload nhiều phụ thuộc hoặc cache miss. Trong thực tế, IPC thường được đo theo số lệnh retire; issue width, decode width và retire width là các giới hạn riêng, dù nhiều thiết kế chọn các giá trị liên quan nhau.
+A scalar CPU can achieve an IPC near 1 over an ideal execution segment. A superscalar CPU can achieve IPC greater than 1 by completing multiple instructions per cycle. Average IPC does not necessarily equal issue width; a 4-wide CPU might only reach an IPC of 1.2 on a workload with many dependencies or cache misses. In practice, IPC is often measured by retired instructions; issue width, decode width, and retire width are separate limits, though many designs pick related values.
 
-### 2.1. Ví dụ tính IPC
+### 2.1. IPC Calculation Example
 
-Giả sử một đoạn chương trình hoàn tất 600 triệu lệnh trong 300 triệu chu kỳ:
+Suppose a program segment completes 600 million instructions in 300 million cycles:
 
 ```text
 IPC = 600 / 300 = 2 instructions/cycle
-CPI = 300 / 600 = 0,5 cycles/instruction
+CPI = 300 / 600 = 0.5 cycles/instruction
 ```
 
-Kết quả này cho biết trung bình hai lệnh hoàn tất mỗi chu kỳ trong đoạn đo. Nó không có nghĩa mọi chu kỳ đều hoàn tất đúng hai lệnh; có chu kỳ có thể hoàn tất không lệnh nào và chu kỳ khác hoàn tất ba hoặc bốn lệnh.
+This result indicates that on average two instructions completed per cycle during the measured segment. It does not mean every cycle completed exactly two instructions; some cycles may complete zero instructions and others three or four.
 
-### 2.2. Issue width chỉ là một giới hạn
+### 2.2. Issue Width Is Only One Limit
 
-Với CPU có issue width W, front-end không thể issue quá W lệnh trong một chu kỳ theo định nghĩa đó. Thông lượng lệnh retire còn phụ thuộc retire width và khả năng duy trì đủ lệnh đã hoàn tất trong ROB. Trong mô hình đơn giản có cùng giới hạn issue/retire là W, IPC trung bình không thể vượt W. Nhiều giới hạn khác có thể làm IPC thấp hơn:
+For a CPU with issue width W, the front-end cannot issue more than W instructions in one cycle by that definition. Retired instruction throughput also depends on retire width and the ability to keep enough completed instructions in the ROB. In a simple model sharing the same issue/retire limit W, average IPC cannot exceed W. Many other constraints can push IPC lower:
 
-- Front-end không lấy/giải mã đủ lệnh.
-- Branch misprediction làm mất công việc đã suy đoán.
-- Lệnh phụ thuộc RAW chưa có toán hạng.
-- Đơn vị thực thi phù hợp đang bận.
-- Load chờ cache hoặc bộ nhớ.
-- Cửa sổ lệnh và reorder buffer đầy.
-- Giới hạn số thanh ghi vật lý, cổng register file hoặc băng thông nội bộ.
+- The front-end fails to fetch/decode enough instructions.
+- Branch mispredictions waste speculative work.
+- Instructions with RAW dependencies lack operands yet.
+- Suitable execution units are busy.
+- Loads wait for cache or memory.
+- The instruction window and reorder buffer are full.
+- Limits on physical registers, register file ports, or internal bandwidth.
 
-Do đó, tăng issue width mà không cải thiện các nút thắt còn lại có thể đem lại ít lợi ích.
+Therefore, widening issue width without addressing remaining bottlenecks may yield little benefit.
 
-### 2.3. Latency và throughput
+### 2.3. Latency and Throughput
 
-**Latency** là thời gian một thao tác cần để tạo kết quả; **throughput** là tốc độ một đơn vị phần cứng có thể nhận hoặc hoàn tất các thao tác liên tiếp. Ví dụ, một đơn vị nhân có latency 4 chu kỳ nhưng initiation interval 1 chu kỳ có thể bắt đầu một phép nhân mới mỗi chu kỳ dù mỗi phép nhân cần bốn chu kỳ mới có kết quả.
+**Latency** is the time an operation takes to produce a result; **throughput** is the rate at which a hardware unit can accept or complete consecutive operations. For example, a multiplier unit with a 4-cycle latency but a 1-cycle initiation interval can start a new multiplication every cycle even though each multiplication takes four cycles to produce its result.
 
-CPU superscalar khai thác song song bằng cách có nhiều thao tác đang ở các giai đoạn khác nhau, đồng thời phân phối chúng tới các execution unit phù hợp.
+A superscalar CPU exploits parallelism by having multiple operations in different stages simultaneously while dispatching them to appropriate execution units.
 
-## 3. Hai chiều thiết kế: issue in-order và out-of-order
+## 3. Two Design Dimensions: In-Order vs. Out-of-Order Issue
 
-**Multiple issue** trả lời câu hỏi CPU có thể phát hành bao nhiêu lệnh mỗi chu kỳ. **Out-of-order execution (OoO)** trả lời câu hỏi CPU có được chọn thực thi lệnh sau trước lệnh trước khi lệnh trước đang chờ hay không. Đây là hai thuộc tính liên quan nhưng không đồng nhất.
+**Multiple issue** answers how many instructions the CPU can issue per cycle. **Out-of-order execution (OoO)** answers whether the CPU can choose to execute a later instruction ahead of an earlier waiting instruction. These are related properties, not identical ones.
 
-| Thiết kế | Phát hành lệnh | Thực thi lệnh | Đặc điểm |
+| Design | Instruction Issue | Instruction Execution | Characteristics |
 | --- | --- | --- | --- |
-| Scalar in-order | Theo thứ tự, tối đa một lệnh | Theo thứ tự | Đơn giản, ít phần cứng lập lịch |
-| Superscalar in-order | Nhiều lệnh theo thứ tự chương trình | Không lập lịch lệnh sau vượt qua lệnh trước đang chặn issue | Tận dụng song song nhưng có thể bị head-of-line blocking |
-| Superscalar out-of-order | Nhiều lệnh được rename/dispatch theo thứ tự chương trình | Chọn lệnh sẵn sàng, có thể vượt qua lệnh đang chờ | Tăng khả năng khai thác ILP, phần cứng phức tạp hơn |
+| Scalar in-order | In order, at most one instruction | In order | Simple, minimal scheduling hardware |
+| Superscalar in-order | Multiple instructions in program order | Does not schedule later instructions past an earlier blocked instruction | Exploits parallelism but can suffer head-of-line blocking |
+| Superscalar out-of-order | Multiple instructions renamed/dispatched in program order | Picks ready instructions, can bypass waiting instructions | Increases ILP exploitation, more complex hardware |
 
-Một core OoO không nhất thiết phải là 4-wide; nó có thể là scalar hoặc multiple-issue. Trong các CPU hiệu năng cao hiện đại, superscalar và OoO thường được kết hợp.
+An OoO core does not have to be 4-wide; it can be scalar or multiple-issue. In modern high-performance CPUs, superscalar and OoO are typically combined.
 
-### 3.1. Vấn đề head-of-line blocking
+### 3.1. The Head-of-Line Blocking Problem
 
-Xét chuỗi lệnh:
+Consider the instruction sequence:
 
 ```text
-I1: LOAD R1, [R2]       ; chờ dữ liệu từ cache/memory
-I2: ADD  R3, R4, R5     ; độc lập với I1
-I3: XOR  R6, R7, R8     ; độc lập với I1 và I2
+I1: LOAD R1, [R2]       ; waiting for data from cache/memory
+I2: ADD  R3, R4, R5     ; independent of I1
+I3: XOR  R6, R7, R8     ; independent of I1 and I2
 ```
 
-Nếu I1 bị cache miss, pipeline in-order đơn giản có thể phải giữ các lệnh phía sau dù I2 và I3 đã có đủ toán hạng. Đây là dạng **head-of-line blocking**: lệnh đầu hàng đợi chặn tiến độ của lệnh độc lập phía sau.
+If I1 suffers a cache miss, a simple in-order pipeline may have to stall subsequent instructions even though I2 and I3 already have all their operands. This is a form of **head-of-line blocking**: the instruction at the head of the queue blocks progress of independent instructions behind it.
 
-CPU OoO có thể để I1 chờ dữ liệu, đồng thời chọn I2 và I3 thực thi khi tài nguyên phù hợp còn trống. Kết quả của I2/I3 được giữ trong cấu trúc nội bộ cho tới khi chúng được phép commit theo thứ tự chương trình.
+An OoO CPU can let I1 wait for data while selecting I2 and I3 to execute when suitable resources are free. The results of I2/I3 are held in internal structures until they are allowed to commit in program order.
 
-## 4. Các giai đoạn của CPU out-of-order
+## 4. Stages of an Out-of-Order CPU
 
-Tên gọi và ranh giới giai đoạn thay đổi giữa các vi kiến trúc. Một mô hình khái quát thường gồm:
+Stage names and boundaries vary across microarchitectures. A general model typically includes:
 
-1. **Fetch:** lấy lệnh từ instruction cache hoặc bộ nhớ lệnh, thường dựa vào dự đoán nhánh.
-2. **Decode:** giải mã opcode, loại toán hạng và tài nguyên cần dùng.
-3. **Rename:** ánh xạ thanh ghi kiến trúc sang thanh ghi vật lý để loại phụ thuộc tên.
-4. **Dispatch:** đưa vi thao tác/lệnh vào các hàng đợi, reservation station hoặc scheduler và cấp mục trong reorder buffer.
-5. **Issue / Select:** chọn các lệnh đã có đủ toán hạng và tài nguyên thực thi.
-6. **Execute:** thực hiện phép tính, truy cập địa chỉ, load/store hoặc đánh giá branch.
-7. **Writeback / Complete:** ghi kết quả vào physical register hoặc cấu trúc kết quả, đánh thức lệnh phụ thuộc.
-8. **Retire / Commit:** cập nhật trạng thái kiến trúc theo thứ tự chương trình khi lệnh đã hoàn tất và an toàn để commit.
+1. **Fetch:** fetches instructions from the instruction cache or instruction memory, typically guided by branch prediction.
+2. **Decode:** decodes opcodes, operand types, and required resources.
+3. **Rename:** maps architectural registers to physical registers to eliminate name dependencies.
+4. **Dispatch:** places micro-ops/instructions into queues, reservation stations, or schedulers, and allocates entries in the reorder buffer.
+5. **Issue / Select:** selects instructions that have all operands and execution resources ready.
+6. **Execute:** performs arithmetic, address calculation, load/store, or branch evaluation.
+7. **Writeback / Complete:** writes results into physical registers or result structures, waking up dependent instructions.
+8. **Retire / Commit:** updates architectural state in program order once instructions are complete and safe to commit.
 
 ```mermaid
 flowchart LR
@@ -161,217 +161,217 @@ flowchart LR
     F -. "branch/memory speculation" .-> D
 ```
 
-Trong CPU thực tế, các giai đoạn có thể được chia nhỏ, lặp hoặc chạy song song. Một lệnh có thể được giải mã thành nhiều micro-ops; các micro-ops được lập lịch và thực thi, rồi trạng thái kiến trúc được cập nhật theo cơ chế của vi kiến trúc.
+In real CPUs, stages can be subdivided, repeated, or run in parallel. An instruction may be decoded into multiple micro-ops; micro-ops are scheduled and executed, and architectural state is updated according to the microarchitecture's mechanisms.
 
-### 4.1. Front-end và back-end
+### 4.1. Front-End and Back-End
 
-**Front-end** cung cấp luồng lệnh: fetch, dự đoán nhánh, decode và có thể phân phối micro-ops từ cache lệnh đã giải mã. Nếu front-end không cung cấp đủ lệnh, các execution unit phía sau bị đói lệnh (*starvation*).
+The **front-end** supplies the instruction stream: fetching, branch prediction, decoding, and potentially delivering micro-ops from a decoded instruction cache. If the front-end cannot supply enough instructions, downstream execution units suffer *starvation*.
 
-**Back-end** quản lý phụ thuộc, tài nguyên và thực thi: rename, dispatch, issue, execution, writeback và retirement. Back-end cần đủ lệnh độc lập trong cửa sổ để lấp đầy các đơn vị thực thi.
+The **back-end** manages dependencies, resources, and execution: renaming, dispatch, issue, execution, writeback, and retirement. The back-end needs enough independent instructions in the window to keep execution units busy.
 
-### 4.2. Dispatch và issue khác nhau
+### 4.2. Difference Between Dispatch and Issue
 
-Dispatch thường là bước đưa lệnh đã giải mã/rename vào cấu trúc lập lịch và cấp tài nguyên cần thiết. Issue là thời điểm scheduler chọn lệnh sẵn sàng để gửi tới execution unit. Một số tài liệu hoặc kiến trúc dùng các thuật ngữ khác nhau; khi đọc sơ đồ CPU, cần xem định nghĩa cụ thể.
+Dispatch is typically the step of placing decoded/renamed instructions into scheduling structures and allocating required resources. Issue is the moment the scheduler selects ready instructions to send to execution units. Some texts or architectures use these terms differently; when reading a CPU diagram, check the specific definitions.
 
-Một lệnh đã dispatch có thể nằm trong hàng đợi nhiều chu kỳ trước khi issue vì còn chờ toán hạng hoặc execution unit.
+A dispatched instruction may sit in a queue for multiple cycles before issue because it is still waiting for operands or an execution unit.
 
-## 5. Phụ thuộc dữ liệu và register renaming
+## 5. Data Dependencies and Register Renaming
 
-Để thực thi nhiều lệnh cùng lúc hoặc ngoài thứ tự, CPU phải phân biệt phụ thuộc thật với phụ thuộc chỉ phát sinh vì nhiều lệnh dùng cùng tên thanh ghi.
+To execute multiple instructions concurrently or out of order, the CPU must distinguish true dependencies from dependencies that arise solely because instructions reuse the same register names.
 
 ### 5.1. RAW — Read After Write
 
-RAW là phụ thuộc dữ liệu thật: lệnh sau đọc giá trị do lệnh trước tạo ra.
+RAW is a true data dependency: a later instruction reads a value produced by an earlier instruction.
 
 ```text
 I1: ADD R1, R2, R3
 I2: SUB R4, R1, R5
 ```
 
-I2 cần kết quả R1 từ I1. Dù CPU đổi tên thanh ghi, I2 vẫn phải chờ kết quả đó. Đây là phụ thuộc không thể loại bỏ nếu muốn giữ đúng ngữ nghĩa.
+I2 needs the R1 result from I1. Even if the CPU renames registers, I2 must wait for that result. This dependency cannot be eliminated if correct semantics are to be preserved.
 
 ### 5.2. WAR — Write After Read
 
-WAR là phụ thuộc tên (*anti-dependency*): lệnh trước cần đọc giá trị cũ của thanh ghi trước khi lệnh sau ghi giá trị mới vào cùng tên thanh ghi.
+WAR is a name dependency (*anti-dependency*): an earlier instruction needs to read the old value of a register before a later instruction writes a new value to the same register name.
 
 ```text
-I1: ADD R4, R1, R5    ; đọc R1 cũ
-I2: MUL R1, R2, R3    ; ghi R1 mới
+I1: ADD R4, R1, R5    ; reads old R1
+I2: MUL R1, R2, R3    ; writes new R1
 ```
 
-Nếu thực thi và ghi I2 trước khi I1 đọc giá trị cũ, kết quả I1 có thể sai. Đây không phải phụ thuộc dữ liệu thật; nó phát sinh do hai phiên bản giá trị dùng chung tên R1.
+If I2 executes and writes before I1 reads the old value, I1's result can be wrong. This is not a true data dependency; it arises because two value versions share the name R1.
 
 ### 5.3. WAW — Write After Write
 
-WAW là phụ thuộc tên (*output dependency*): hai lệnh ghi cùng một thanh ghi và thứ tự ghi phải phù hợp thứ tự chương trình.
+WAW is a name dependency (*output dependency*): two instructions write to the same register, and the write order must match program order.
 
 ```text
-I1: MUL R1, R2, R3    ; có độ trễ dài
-I2: ADD R1, R4, R5    ; kết quả mới hơn theo thứ tự chương trình
+I1: MUL R1, R2, R3    ; has long latency
+I2: ADD R1, R4, R5    ; newer result in program order
 ```
 
-Nếu I2 ghi R1 trước rồi I1 hoàn tất muộn và ghi đè, trạng thái cuối cùng sẽ sai. Register renaming giúp mỗi lần ghi có một đích vật lý riêng, nên không còn tranh chấp do cùng tên kiến trúc.
+If I2 writes R1 first and then I1 finishes late and overwrites it, the final state will be wrong. Register renaming gives each write its own physical destination, so there is no contention over the same architectural name.
 
-### 5.4. Đổi tên thanh ghi kiến trúc sang thanh ghi vật lý
+### 5.4. Renaming Architectural Registers to Physical Registers
 
-CPU có một tập thanh ghi kiến trúc mà ISA cho chương trình nhìn thấy, ví dụ R1, R2. Bên trong CPU có thể có nhiều **physical register** hơn. Bộ đổi tên duy trì bảng ánh xạ từ tên kiến trúc sang phiên bản vật lý hiện tại.
+A CPU has a set of architectural registers exposed to programs by the ISA, such as R1, R2. Internally, the CPU can have many more **physical registers**. The renamer maintains a mapping table from architectural names to their current physical version.
 
-Ví dụ:
+Example:
 
 ```text
 I1: ADD R1, R2, R3
 I2: MUL R1, R4, R5
 I3: SUB R6, R1, R7
 
-Sau rename:
-I1 ghi R1 -> P10
-I2 ghi R1 -> P11
-I3 đọc R1 -> P11
+After rename:
+I1 writes R1 -> P10
+I2 writes R1 -> P11
+I3 reads  R1 -> P11
 ```
 
-I1 và I2 ghi vào hai physical register khác nhau, loại bỏ WAW. I3 đọc phiên bản R1 mới nhất tại vị trí chương trình của nó, tức P11. Quan hệ RAW giữa I2 và I3 vẫn tồn tại.
+I1 and I2 write to two different physical registers, eliminating WAW. I3 reads the latest version of R1 at its program point, namely P11. The RAW relationship between I2 and I3 still exists.
 
-### 5.5. Vì sao renaming loại WAR/WAW?
+### 5.5. Why Does Renaming Eliminate WAR/WAW?
 
-Mỗi lệnh ghi tạo một phiên bản vật lý mới. Lệnh đọc được gắn với phiên bản đang có hiệu lực tại thời điểm rename. Vì vậy:
+Each write instruction allocates a new physical version. Read instructions bind to the version active at rename time. Therefore:
 
-- Lệnh đọc giá trị cũ giữ tham chiếu tới physical register cũ, dù lệnh sau tạo phiên bản mới.
-- Hai lệnh ghi cùng tên kiến trúc không ghi đè cùng một physical register.
-- Lệnh phụ thuộc thật vẫn tham chiếu đúng phiên bản mà nó cần.
+- An instruction reading the old value retains a reference to the old physical register, even if a later instruction creates a new version.
+- Two instructions writing the same architectural name do not overwrite the same physical register.
+- Truly dependent instructions still reference the exact version they need.
 
-Register renaming loại bỏ các phụ thuộc tên WAR/WAW; nó không xóa phụ thuộc dữ liệu RAW và không tự giải quyết phụ thuộc giữa các địa chỉ bộ nhớ.
+Register renaming eliminates WAR/WAW name dependencies; it does not remove RAW data dependencies and does not by itself resolve dependencies across memory addresses.
 
-## 6. Scheduler, reservation station và Tomasulo
+## 6. Scheduler, Reservation Stations, and Tomasulo
 
-CPU OoO cần theo dõi lệnh nào đã sẵn sàng, lệnh nào đang chờ kết quả và đơn vị thực thi nào có thể nhận công việc. Phần cứng lập lịch thực hiện việc này bằng các hàng đợi, reservation station hoặc cấu trúc scheduler tương đương.
+An OoO CPU needs to track which instructions are ready, which are waiting for results, and which execution units can accept work. Scheduling hardware performs this using queues, reservation stations, or equivalent scheduler structures.
 
-### 6.1. Reservation station
+### 6.1. Reservation Stations
 
-**Reservation station** giữ thông tin về lệnh đã chờ issue, gồm loại phép toán, toán hạng đã sẵn sàng và thẻ nhận diện nguồn chưa sẵn sàng. Khi kết quả của lệnh trước được phát ra, các mục đang chờ có thể nhận biết và cập nhật trạng thái toán hạng.
+A **reservation station** holds information about instructions awaiting issue, including the operation type, ready operands, and tags identifying unready sources. When an earlier instruction's result is broadcast, waiting entries can recognize it and update their operand status.
 
-Ví dụ:
+Example:
 
 ```text
-I1: ADD R1, R2, R3      ; đang chờ R2
-I2: XOR R4, R5, R6      ; đủ toán hạng
-I3: MUL R7, R1, R8      ; chờ kết quả R1 từ I1
+I1: ADD R1, R2, R3      ; waiting for R2
+I2: XOR R4, R5, R6      ; operands ready
+I3: MUL R7, R1, R8      ; waiting for R1 result from I1
 
-Scheduler có thể issue I2 trước,
-trong khi I1 và I3 còn chờ dữ liệu.
+The scheduler can issue I2 first,
+while I1 and I3 still wait for data.
 ```
 
-Khi I1 nhận đủ R2 và thực thi xong, kết quả R1 được ghi vào đích vật lý và thông tin sẵn sàng được truyền tới các lệnh phụ thuộc như I3.
+Once I1 receives R2 and finishes executing, the R1 result is written to the physical destination and readiness information is propagated to dependent instructions such as I3.
 
-### 6.2. Tomasulo algorithm
+### 6.2. Tomasulo's Algorithm
 
-Thuật toán Tomasulo là một thiết kế kinh điển để khai thác OoO execution:
+Tomasulo's algorithm is a classic design for exploiting OoO execution:
 
-- Dùng reservation station để giữ lệnh chờ tài nguyên/toán hạng.
-- Theo dõi nguồn chưa sẵn sàng bằng tag thay vì buộc lệnh chờ đọc thanh ghi ngay.
-- Phát kết quả để các lệnh phụ thuộc nhận được giá trị khi sẵn sàng.
-- Dùng register renaming để tránh một số phụ thuộc tên.
+- Uses reservation stations to hold instructions waiting for resources/operands.
+- Tracks unready sources via tags rather than forcing instructions to wait to read registers immediately.
+- Broadcasts results so dependent instructions receive values when ready.
+- Uses register renaming to avoid certain name dependencies.
 
-Mô tả kinh điển dùng **Common Data Bus (CDB)** để phát kết quả và tag tới các reservation station. CPU hiện đại thường dùng mạng bypass, wakeup/select và physical register file thay vì một bus chung duy nhất; ý tưởng cốt lõi vẫn là thông báo kết quả tới các lệnh đang chờ.
+The textbook description uses a **Common Data Bus (CDB)** to broadcast results and tags to reservation stations. Modern CPUs typically use bypass networks, wakeup/select logic, and physical register files rather than a single shared bus; the core idea remains notifying waiting instructions of results.
 
-### 6.3. Wakeup và select
+### 6.3. Wakeup and Select
 
-Scheduler thường có hai nhiệm vụ:
+A scheduler typically performs two tasks:
 
-1. **Wakeup:** đánh dấu toán hạng đã sẵn sàng khi kết quả nguồn được phát.
-2. **Select:** chọn một hoặc nhiều lệnh đã đủ toán hạng và có execution unit phù hợp.
+1. **Wakeup:** marks operands as ready when the source result is broadcast.
+2. **Select:** chooses one or more instructions that have all operands ready and a suitable execution unit available.
 
-Nếu nhiều lệnh cùng sẵn sàng nhưng số cổng thực thi có hạn, scheduler phải chọn lệnh theo chính sách ưu tiên, tuổi lệnh hoặc loại tài nguyên. Vì thế, “đủ toán hạng” chưa bảo đảm lệnh được issue ngay trong chu kỳ đó.
+If multiple instructions become ready simultaneously while execution ports are limited, the scheduler must choose based on priority policy, instruction age, or resource type. Hence, having "operands ready" does not guarantee an instruction issues in that exact cycle.
 
-## 7. Reorder buffer và retirement theo thứ tự
+## 7. Reorder Buffer and In-Order Retirement
 
-Thực thi ngoài thứ tự có thể khiến lệnh sau hoàn tất trước lệnh trước. Nếu kết quả được ghi trực tiếp vào trạng thái kiến trúc ngay khi hoàn tất, một lệnh sai đường hoặc một lệnh gây exception có thể để lại trạng thái không thể khôi phục. CPU dùng cơ chế **in-order retirement/commit** để công bố kết quả theo thứ tự chương trình.
+Out-of-order execution can cause later instructions to finish before earlier ones. If results were written directly to architectural state upon completion, a mispredicted instruction or a faulting instruction could leave unrecoverable state. CPUs use **in-order retirement/commit** to make results visible in program order.
 
-### 7.1. Reorder buffer (ROB)
+### 7.1. Reorder Buffer (ROB)
 
-**Reorder buffer** lưu trạng thái các lệnh đã được dispatch nhưng chưa retire. Mỗi mục thường theo dõi thông tin như:
+The **reorder buffer** stores the state of instructions that have been dispatched but not yet retired. Each entry typically tracks information such as:
 
-- Lệnh hoặc micro-op tương ứng.
-- Đích kết quả và trạng thái hoàn tất.
-- Kết quả hoặc tham chiếu tới physical register.
-- Trạng thái exception hoặc branch misprediction.
-- Thông tin cần để commit hoặc hủy bỏ lệnh.
+- The corresponding instruction or micro-op.
+- Destination and completion status.
+- The result or a reference to a physical register.
+- Exception status or branch misprediction status.
+- Information needed to commit or squash the instruction.
 
-Lệnh có thể hoàn tất theo bất kỳ thứ tự nào được phép, nhưng ROB retire từ đầu hàng đợi theo thứ tự chương trình. Lệnh ở đầu ROB chỉ được retire khi đã hoàn tất và không có điều kiện khiến nó phải bị hủy.
+Instructions can complete in any permitted order, but the ROB retires from the head of the queue in program order. The instruction at the ROB head only retires once it has finished and has no condition requiring cancellation.
 
-### 7.2. Ví dụ hoàn tất ngoài thứ tự, commit theo thứ tự
+### 7.2. Example: Out-of-Order Completion, In-Order Commit
 
 ```text
-Thứ tự chương trình:
+Program order:
 I1: LOAD R1, [address]   ; cache miss
-I2: ADD  R2, R3, R4      ; nhanh
-I3: XOR  R5, R6, R7      ; nhanh
+I2: ADD  R2, R3, R4      ; fast
+I3: XOR  R5, R6, R7      ; fast
 
-Thứ tự hoàn tất:
+Completion order:
 I2 complete
 I3 complete
 I1 complete
 
-Thứ tự retire:
+Retirement order:
 I1 -> I2 -> I3
 ```
 
-I2 và I3 có thể thực thi khi I1 chờ dữ liệu. Kết quả của chúng được giữ trong physical register/ROB. Nhưng trạng thái kiến trúc chỉ được cập nhật theo thứ tự I1, I2, I3. Nếu I1 phát sinh exception, CPU có thể dừng tại I1 và không công bố kết quả của I2/I3.
+I2 and I3 can execute while I1 waits for data. Their results are kept in physical registers/ROB. However, architectural state is only updated in the order I1, I2, I3. If I1 raises an exception, the CPU can stop at I1 and avoid exposing the results of I2/I3.
 
-### 7.3. Commit và giải phóng tài nguyên
+### 7.3. Commit and Resource Reclamation
 
-Khi lệnh retire:
+When an instruction retires:
 
-- Kết quả trở thành trạng thái kiến trúc đã xác nhận theo quy tắc ISA.
-- Bản đồ rename được cập nhật hoặc phiên bản cũ được đánh dấu có thể giải phóng theo thiết kế.
-- Mục ROB được thu hồi.
-- Store có thể được chuyển từ trạng thái speculative sang store buffer để chờ ghi ra cache/hệ thống bộ nhớ theo thứ tự được ISA cho phép.
+- Its result becomes committed architectural state according to ISA rules.
+- The rename map is updated or the old version is marked eligible for reclamation depending on the design.
+- The ROB entry is reclaimed.
+- A store can transition from speculative state to a store buffer to await writing to cache/memory in an order allowed by the ISA.
 
-Chi tiết cập nhật rename map và giải phóng physical register khác nhau theo vi kiến trúc; không nên giả định mọi CPU dùng một sơ đồ ROB/physical register giống nhau.
+Exact details of updating the rename map and freeing physical registers vary by microarchitecture; do not assume all CPUs use the same ROB/physical register scheme.
 
-Retire một store không nhất thiết có nghĩa mọi core khác đã nhìn thấy dữ liệu mới ngay lập tức. Store buffer có thể giữ store sau khi lệnh đã retire; việc store trở nên quan sát được ở các core khác còn tuân theo memory model, coherence protocol và các ràng buộc thứ tự của kiến trúc.
+Retiring a store does not necessarily mean all other cores see the new data immediately. A store buffer may hold the store after the instruction retires; when the store becomes visible to other cores also follows the architecture's memory model, coherence protocol, and ordering constraints.
 
-### 7.4. Precise exception
+### 7.4. Precise Exceptions
 
-**Precise exception** nghĩa là khi CPU báo exception, trạng thái kiến trúc có thể được nhìn như thể mọi lệnh trước lệnh gây exception đã hoàn tất, còn lệnh gây exception và các lệnh sau chưa commit. ROB hỗ trợ điều này vì CPU giữ kết quả tạm thời cho tới khi lệnh đến đầu hàng đợi và được retire.
+**Precise exceptions** mean that when the CPU reports an exception, architectural state can be observed as if all instructions before the faulting instruction had completed, while the faulting instruction and all subsequent ones had not committed. The ROB supports this because the CPU holds temporary results until instructions reach the head of the queue and retire.
 
-Nếu một lệnh load gây page fault, CPU có thể hủy các kết quả suy đoán phía sau, lưu trạng thái cần thiết và chuyển điều khiển tới handler. Sau khi hệ điều hành xử lý fault, lệnh có thể được tiếp tục theo quy tắc kiến trúc.
+If a load instruction causes a page fault, the CPU can discard subsequent speculative results, save necessary state, and transfer control to the handler. After the OS handles the fault, execution can resume according to architectural rules.
 
-## 8. Phụ thuộc bộ nhớ và load/store queue
+## 8. Memory Dependencies and Load/Store Queues
 
-Register renaming giải quyết phụ thuộc tên giữa các thanh ghi kiến trúc, nhưng không tự giải quyết phụ thuộc giữa các lần truy cập bộ nhớ. Hai lệnh có thể dùng các thanh ghi địa chỉ khác nhau nhưng cuối cùng truy cập cùng một vị trí bộ nhớ. CPU OoO cần bảo toàn thứ tự quan sát được của các thao tác load/store theo memory model của ISA.
+Register renaming resolves name dependencies among architectural registers, but does not by itself resolve dependencies among memory accesses. Two instructions may use different address registers yet ultimately access the same memory location. An OoO CPU must preserve the observable order of load/store operations according to the ISA's memory model.
 
-### 8.1. Phụ thuộc giữa store và load
+### 8.1. Dependencies Between Stores and Loads
 
-Xét:
+Consider:
 
 ```text
-I1: STORE [R2], R1    ; ghi giá trị R1 vào địa chỉ R2
-I2: LOAD  R3, [R4]    ; đọc dữ liệu từ địa chỉ R4
+I1: STORE [R2], R1    ; write value R1 to address R2
+I2: LOAD  R3, [R4]    ; read data from address R4
 ```
 
-Nếu R2 và R4 trỏ tới cùng địa chỉ, I2 phải nhận giá trị được ghi bởi I1 nếu thứ tự bộ nhớ của chương trình yêu cầu I1 đứng trước I2. Nếu địa chỉ chưa được tính xong, CPU chưa chắc biết hai thao tác có phụ thuộc hay không.
+If R2 and R4 point to the same address, I2 must receive the value written by I1 if program memory order places I1 before I2. If the addresses are not yet computed, the CPU cannot yet know for sure whether the two operations depend on each other.
 
-Các loại quan hệ thường gặp:
+Common relationships:
 
-- **Store-to-load dependency:** load sau đọc cùng địa chỉ mà store trước ghi.
-- **Load-to-store dependency:** store sau ghi địa chỉ mà load trước đọc; việc đổi thứ tự có thể làm thay đổi dữ liệu mà load quan sát.
-- **Store-to-store dependency:** hai store cùng địa chỉ cần giữ thứ tự ghi theo quy tắc bộ nhớ.
+- **Store-to-load dependency:** a later load reads the same address written by an earlier store.
+- **Load-to-store dependency:** a later store writes an address read by an earlier load; reordering could change the data the load observes.
+- **Store-to-store dependency:** two stores to the same address must maintain write order per memory rules.
 
-Địa chỉ có thể là một byte, word hoặc vùng nhiều byte; hai thao tác có thể chồng lấp một phần. Bộ xử lý cần xét kích thước và phạm vi truy cập, không chỉ so sánh địa chỉ bắt đầu.
+Addresses may cover a single byte, a word, or a multi-byte region; two operations may partially overlap. The processor must check access sizes and byte ranges, not merely compare starting addresses.
 
-### 8.2. Load queue và store queue
+### 8.2. Load Queue and Store Queue
 
-CPU OoO thường dùng cấu trúc như **load queue** và **store queue** để theo dõi các thao tác bộ nhớ chưa hoàn tất:
+OoO CPUs commonly use structures such as a **load queue** and a **store queue** to track outstanding memory operations:
 
-- Load queue giữ thông tin load đang chờ, như địa chỉ đã tính, kích thước, trạng thái thực thi và thứ tự chương trình.
-- Store queue giữ địa chỉ và dữ liệu của store; store có thể chờ tới khi được phép ghi ra cache/bộ nhớ theo quy tắc commit.
-- Logic kiểm tra phụ thuộc so sánh các địa chỉ đã biết để phát hiện load/store có thể xung đột.
+- The load queue holds info on pending loads, such as computed address, size, execution status, and program order.
+- The store queue holds addresses and data of stores; a store may wait until allowed to write to cache/memory under commit rules.
+- Dependency-checking logic compares known addresses to detect potentially conflicting loads/stores.
 
-Tên gọi và cách tổ chức khác nhau giữa các vi kiến trúc. Một số CPU gộp các cấu trúc hoặc dùng memory order buffer và cơ chế tương đương.
+Names and organizations vary across microarchitectures. Some CPUs merge these structures or use a memory order buffer and equivalent mechanisms.
 
-### 8.3. Store-to-load forwarding
+### 8.3. Store-to-Load Forwarding
 
-Nếu một load cần đọc đúng địa chỉ mà store trước đó đã ghi nhưng dữ liệu store vẫn đang nằm trong store queue, CPU có thể chuyển tiếp dữ liệu trực tiếp từ store queue tới load. Cơ chế này gọi là **store-to-load forwarding**.
+If a load needs to read the exact address written by an earlier store whose data is still sitting in the store queue, the CPU can forward the data directly from the store queue to the load. This mechanism is called **store-to-load forwarding**.
 
 ```text
 I1: STORE [A], value
@@ -381,27 +381,27 @@ Store queue:
   address = A
   data    = value
 
-I2 có thể nhận value từ store queue
-thay vì chờ dữ liệu được ghi xuống cache.
+I2 can receive value from the store queue
+instead of waiting for data to be written down to cache.
 ```
 
-Forwarding chỉ áp dụng khi địa chỉ, kích thước và byte được truy cập khớp theo điều kiện của CPU. Nếu store và load chồng lấp một phần hoặc chưa đủ dữ liệu, CPU có thể phải chờ hoặc xử lý bằng cơ chế khác.
+Forwarding only applies when the address, size, and accessed bytes match under the CPU's conditions. If a store and load partially overlap or data is incomplete, the CPU may have to wait or handle it via another mechanism.
 
-### 8.4. Memory disambiguation và replay
+### 8.4. Memory Disambiguation and Replay
 
-**Memory disambiguation** là quá trình dự đoán hoặc xác định liệu các load/store có truy cập vùng nhớ trùng nhau hay không. Một CPU có thể cho phép load thực thi trước khi biết chắc địa chỉ của mọi store trước đó để tăng song song.
+**Memory disambiguation** is the process of predicting or determining whether loads/stores access overlapping memory regions. A CPU can allow a load to execute before knowing all earlier store addresses for certain in order to boost parallelism.
 
-Nếu sau đó phát hiện load đã đọc sai thứ tự so với một store trước, CPU phải khôi phục trạng thái suy đoán liên quan và thực thi lại load hoặc các lệnh phụ thuộc. Cơ chế này thường được gọi là **memory-order violation recovery** hoặc replay.
+If it is later discovered that the load read out of order relative to an earlier store, the CPU must roll back the affected speculative state and re-execute the load or dependent instructions. This mechanism is often called **memory-order violation recovery** or replay.
 
-Việc thực thi sớm giúp tăng hiệu năng khi địa chỉ không trùng nhau; replay giữ đúng kết quả khi dự đoán ban đầu sai. Cách triển khai cụ thể phụ thuộc vi kiến trúc và memory model.
+Early execution improves performance when addresses do not overlap; replay preserves correctness when the initial prediction is wrong. Specific implementations depend on the microarchitecture and memory model.
 
-### 8.5. Memory ordering và memory fence
+### 8.5. Memory Ordering and Memory Fences
 
-CPU và compiler có thể thay đổi thứ tự thực hiện hoặc phát hành một số thao tác bộ nhớ khi thứ tự mới vẫn được phép theo memory model của ISA và ngôn ngữ. Điều này giúp tăng hiệu năng nhưng khiến chương trình đa luồng không thể luôn suy ra thứ tự quan sát chỉ từ thứ tự dòng mã.
+CPUs and compilers may reorder execution or issuance of certain memory operations when the new order is still permitted by the ISA and language memory models. This improves performance but prevents multithreaded programs from always inferring observed order solely from source-code line order.
 
-**Memory fence/barrier** đặt ràng buộc thứ tự giữa các thao tác bộ nhớ. Một fence không nhất thiết làm mọi cache ghi toàn bộ dữ liệu xuống DRAM; nó yêu cầu các thao tác liên quan được sắp xếp hoặc quan sát theo quy tắc mà ISA định nghĩa.
+A **memory fence/barrier** places ordering constraints between memory operations. A fence does not necessarily force all caches to flush all data to DRAM; it requires relevant operations to be ordered or observed according to rules defined by the ISA.
 
-Ví dụ khái quát về publish dữ liệu:
+Conceptual example of publishing data:
 
 ```text
 Thread A                         Thread B
@@ -410,9 +410,9 @@ memory fence                     memory fence
 ready = 1                        read data
 ```
 
-Ý tưởng là dữ liệu cần được công bố trước cờ ready, và thread đọc cờ phải quan sát dữ liệu theo thứ tự mà giao thức đồng bộ yêu cầu. Đây chỉ là sơ đồ khái niệm; mã thực tế cần dùng atomic operation và memory order phù hợp của ngôn ngữ (ví dụ C/C++ acquire/release), không dựa vào một fence tùy tiện hoặc biến thường không đồng bộ.
+The idea is that data must be published before the ready flag, and the thread reading the flag must observe the data in the order required by the synchronization protocol. This is only a conceptual sketch; real code must use appropriate atomic operations and language memory orders (such as C/C++ acquire/release), rather than relying on an arbitrary fence or unsynchronized plain variables.
 
-Ví dụ C++ với một writer và một reader:
+C++ example with one writer and one reader:
 
 ```cpp
 #include <atomic>
@@ -427,20 +427,20 @@ ready.store(true, std::memory_order_release);
 // Reader thread
 while (!ready.load(std::memory_order_acquire)) {
 }
-int observed = data;  // thấy giá trị 42 sau khi acquire đọc được true
+int observed = data;  // sees 42 after acquire reads true
 ```
 
-Thao tác store-release và load-acquire tạo quan hệ đồng bộ khi load đọc giá trị được store phát hành. Vì vậy, thao tác ghi data trước release happens-before thao tác đọc data sau acquire. Ví dụ giả định data không bị truy cập ghi đồng thời theo cách khác; nếu có nhiều writer/reader hoặc vòng đời dữ liệu phức tạp, cần thiết kế đồng bộ đầy đủ.
+The store-release and load-acquire operations establish a synchronization relationship when the load reads the value stored by the release store. Thus, writing `data` before the release happens-before reading `data` after the acquire. The example assumes `data` is not concurrently written in other ways; if there are multiple writers/readers or complex data lifetimes, a complete synchronization design is needed.
 
-Các ISA có memory model khác nhau. RISC-V cho phép một số thứ tự truy cập linh hoạt và cung cấp lệnh FENCE; x86 có mô hình tương đối mạnh hơn cho nhiều loại truy cập thông thường nhưng vẫn có các quy tắc cần hiểu rõ. Compiler memory barrier và hardware fence cũng là hai khái niệm liên quan nhưng không hoàn toàn thay thế nhau.
+Different ISAs have different memory models. RISC-V allows relatively relaxed access orders and provides the FENCE instruction; x86 has a relatively stronger model for many ordinary accesses yet still has rules that must be clearly understood. Compiler memory barriers and hardware fences are also two related concepts that do not completely substitute for each other.
 
-## 9. Thực thi suy đoán và dự đoán nhánh
+## 9. Speculative Execution and Branch Prediction
 
-Out-of-order execution thường kết hợp **speculative execution** (thực thi suy đoán). CPU thực hiện công việc trước khi biết chắc nó có thuộc đường thực thi cuối cùng hay không, sau đó giữ kết quả tạm cho tới khi điều kiện suy đoán được xác nhận.
+Out-of-order execution is commonly combined with **speculative execution**. The CPU performs work before knowing for certain whether it belongs to the final execution path, holding temporary results until the speculative condition is confirmed.
 
-### 9.1. Vì sao cần suy đoán?
+### 9.1. Why Is Speculation Needed?
 
-Một lệnh branch có thể chưa có kết quả ngay khi front-end cần địa chỉ để fetch lệnh tiếp theo. Nếu CPU dừng hoàn toàn mỗi khi gặp branch, pipeline và các execution unit sẽ thường xuyên bị bỏ trống. Branch predictor dự đoán hướng đi và đích nhánh để front-end tiếp tục lấy lệnh.
+A branch instruction may not yet have its outcome when the front-end needs an address to fetch the next instruction. If the CPU stopped completely at every branch, the pipeline and execution units would frequently sit idle. The branch predictor predicts branch direction and target so the front-end can keep fetching instructions.
 
 ```text
                  branch
@@ -453,64 +453,64 @@ Một lệnh branch có thể chưa có kết quả ngay khi front-end cần đ�
                \         /
              branch resolves
                     |
-          dự đoán đúng hay sai?
+       prediction right or wrong?
 ```
 
-Nếu dự đoán đúng, CPU có thể tiếp tục dùng công việc đã thực hiện. Nếu dự đoán sai, CPU loại bỏ các lệnh sai đường chưa commit, khôi phục trạng thái rename/scheduling phù hợp và fetch từ địa chỉ đúng.
+If the prediction is right, the CPU can keep using the work already done. If the prediction is wrong, the CPU discards uncommitted wrong-path instructions, restores appropriate rename/scheduling state, and fetches from the correct address.
 
-### 9.2. Kết quả suy đoán chưa phải trạng thái kiến trúc
+### 9.2. Speculative Results Are Not Yet Architectural State
 
-Các lệnh suy đoán có thể tạo kết quả trong physical register hoặc cấu trúc nội bộ, nhưng chưa được retire. Khi branch được xác nhận, các lệnh trên đường đúng tiếp tục tiến tới commit; các lệnh trên đường sai bị hủy.
+Speculative instructions can produce results in physical registers or internal structures, but they are not yet retired. When the branch is confirmed, instructions on the right path continue toward commit; instructions on the wrong path are canceled.
 
-ROB và checkpoint rename giúp CPU khôi phục trạng thái kiến trúc/ánh xạ thanh ghi khi cần. Không phải mọi thao tác vi kiến trúc đều được hoàn tác hoàn toàn: cache, predictor hoặc trạng thái nội bộ có thể đã bị ảnh hưởng. Đây là một phần lý do thực thi suy đoán có liên quan tới các vấn đề kênh kề bảo mật.
+The ROB and rename checkpoints help the CPU restore architectural/register-mapping state when needed. Not every microarchitectural action is completely undone: caches, predictors, or internal state may have been affected. This is part of why speculative execution relates to security side-channel issues.
 
-### 9.3. Speculation cũng áp dụng cho load
+### 9.3. Speculation Also Applies to Loads
 
-CPU có thể thực hiện load trước khi biết chắc mọi store trước đó có địa chỉ trùng hay không, hoặc thực hiện một số thao tác trước khi điều kiện nhánh được giải quyết. Nếu phát hiện dự đoán sai, CPU hủy các kết quả kiến trúc chưa commit và có thể phát lại thao tác.
+A CPU may execute a load before knowing for certain whether earlier stores share the same address, or execute certain operations before a branch condition resolves. If a misprediction is detected, the CPU cancels uncommitted architectural results and may replay operations.
 
-Speculation tăng hiệu năng khi dự đoán đúng, nhưng tiêu tốn năng lượng và có chi phí phục hồi khi sai. Nó cũng đòi hỏi thiết kế cẩn thận để ngăn dữ liệu không được phép trở thành trạng thái kiến trúc quan sát được.
+Speculation increases performance when predictions are right, but consumes energy and incurs recovery costs when wrong. It also demands careful design to prevent unauthorized data from becoming observable architectural state.
 
-### 9.4. Precise state không đồng nghĩa không có tác động vi kiến trúc
+### 9.4. Precise State Does Not Mean Zero Microarchitectural Impact
 
-In-order retirement bảo đảm trạng thái kiến trúc của chương trình tuân theo quy tắc ISA. Tuy nhiên, một lệnh sai đường có thể đã ảnh hưởng cache hoặc branch predictor trước khi bị hủy. Các kênh kề như Spectre khai thác khác biệt thời gian truy cập cache để suy ra thông tin qua tác động vi kiến trúc.
+In-order retirement guarantees program architectural state conforms to ISA rules. However, a wrong-path instruction may have already altered caches or branch predictors before being canceled. Side channels such as Spectre exploit cache access timing differences to infer information via microarchitectural effects.
 
-Biện pháp giảm thiểu phụ thuộc nền tảng và lỗ hổng cụ thể, có thể gồm rào cản speculation, giới hạn dự đoán, cô lập miền bảo mật, cập nhật microcode hoặc thay đổi phần mềm. Không có một lệnh barrier duy nhất giải quyết mọi biến thể.
+Mitigations depend on the specific platform and vulnerability, and may include speculation barriers, prediction restrictions, security domain isolation, microcode updates, or software changes. No single barrier instruction solves all variants.
 
-## 10. Cửa sổ lệnh và giới hạn tài nguyên
+## 10. Instruction Window and Resource Limits
 
-CPU OoO chỉ có thể chọn lệnh trong phạm vi những lệnh đã fetch, decode và dispatch vào các cấu trúc nội bộ. Tập lệnh đang chờ và có thể được lập lịch thường được gọi là **instruction window**.
+An OoO CPU can only choose instructions from those already fetched, decoded, and dispatched into internal structures. The set of pending instructions eligible to be scheduled is often called the **instruction window**.
 
-### 10.1. Vì sao cửa sổ lớn có ích?
+### 10.1. Why Is a Larger Window Helpful?
 
-Nếu một lệnh đang chờ cache miss, cửa sổ lớn hơn có thể chứa nhiều lệnh phía sau để scheduler tìm lệnh độc lập. Điều này tăng cơ hội giữ execution unit bận.
+If an instruction waits on a cache miss, a larger window can hold more trailing instructions so the scheduler can find independent work. This increases the chance of keeping execution units busy.
 
-Nhưng cửa sổ lớn đòi hỏi:
+However, a large window requires:
 
-- Nhiều mục ROB, reservation station và load/store queue hơn.
-- Nhiều physical register và logic rename hơn.
-- Mạch wakeup/select và so sánh phụ thuộc phức tạp hơn.
-- Nhiều năng lượng và diện tích silicon hơn.
-- Nhiều trạng thái phải khôi phục khi branch misprediction hoặc exception.
+- More ROB entries, reservation stations, and load/store queues.
+- More physical registers and renaming logic.
+- More complex wakeup/select circuitry and dependency comparisons.
+- More power and silicon area.
+- More state to recover upon branch mispredictions or exceptions.
 
-Tăng kích thước cửa sổ không làm mọi workload nhanh hơn. Nếu chương trình có chuỗi phụ thuộc RAW dài hoặc chờ dữ liệu mà không có lệnh độc lập, scheduler không thể tạo song song từ những công việc không tồn tại.
+Increasing window size does not speed up every workload. If a program has a long RAW dependency chain or stalls for data without independent instructions, the scheduler cannot invent parallelism from nonexistent work.
 
-### 10.2. Các nút thắt thường gặp
+### 10.2. Common Bottlenecks
 
-| Nút thắt | Tác động | Ví dụ |
+| Bottleneck | Impact | Example |
 | --- | --- | --- |
-| Front-end bandwidth | Không cấp đủ lệnh cho back-end | I-cache miss, decode width thấp, branch misprediction |
-| Dependency chain | Lệnh sau phải chờ kết quả lệnh trước | Một chuỗi cộng nối tiếp trên cùng thanh ghi |
-| Execution port | Nhiều lệnh tranh cùng loại đơn vị | Nhiều phép nhân nhưng ít multiplier |
-| Register pressure | Thiếu physical register hoặc cần spill | Quá nhiều giá trị sống đồng thời |
-| Memory latency/bandwidth | Load chờ cache/DRAM hoặc bão hòa băng thông | Truy cập ngẫu nhiên trên working set lớn |
-| ROB/queue capacity | Không thể dispatch thêm lệnh | ROB đầy do lệnh đầu chưa retire |
-| Branch behavior | Flush và nạp lại đường lệnh | Nhánh khó dự đoán trong vòng lặp |
+| Front-end bandwidth | Cannot supply enough instructions to back-end | I-cache miss, narrow decode width, branch misprediction |
+| Dependency chain | Later instruction must wait for earlier result | A serial chain of additions on the same register |
+| Execution port | Multiple instructions contend for the same unit type | Many multiplications with few multipliers |
+| Register pressure | Shortage of physical registers or spills needed | Too many simultaneously live values |
+| Memory latency/bandwidth | Loads wait on cache/DRAM or bandwidth saturates | Random accesses over a large working set |
+| ROB/queue capacity | Cannot dispatch more instructions | ROB fills because oldest instruction has not retired |
+| Branch behavior | Flushes and refills instruction stream | Hard-to-predict branches inside a loop |
 
-### 10.3. Chuỗi phụ thuộc và giới hạn ILP
+### 10.3. Dependency Chains and ILP Limits
 
-Không phải mọi phần của chương trình đều có thể chạy song song. Một chuỗi phụ thuộc dữ liệu tạo ra giới hạn dưới cho latency; nhánh và truy cập bộ nhớ làm giảm cơ hội tìm lệnh độc lập. Đây là một biểu hiện của giới hạn song song trong một luồng lệnh.
+Not every part of a program can run in parallel. A data dependency chain sets a lower bound on latency; branches and memory accesses reduce opportunities to find independent instructions. This is one manifestation of parallelism limits within a single instruction stream.
 
-Ví dụ:
+Example:
 
 ```text
 R1 = R1 + 1
@@ -519,29 +519,29 @@ R1 = R1 + 1
 R1 = R1 + 1
 ```
 
-Mỗi phép cộng cần giá trị R1 do phép cộng trước tạo ra. CPU không thể thực thi cả bốn phép cộng đồng thời mà vẫn giữ đúng phụ thuộc. Nếu các phép tính độc lập trên các thanh ghi khác nhau, CPU có thể phát hành nhiều phép toán cùng lúc hơn.
+Each addition needs the value of R1 produced by the previous addition. The CPU cannot execute all four additions concurrently while preserving dependencies. If computations are independent on different registers, the CPU can issue more operations simultaneously.
 
-## 11. Superscalar, SMT và VLIW
+## 11. Superscalar, SMT, and VLIW
 
-Các kỹ thuật này đều tìm cách khai thác song song, nhưng phân công việc tìm lệnh độc lập cho phần cứng và phần mềm khác nhau.
+All of these techniques seek to exploit parallelism, but they divide the work of finding independent instructions differently between hardware and software.
 
 ### 11.1. Superscalar
 
-Superscalar CPU tự phân tích luồng lệnh động, phát hiện phụ thuộc và chọn nhiều lệnh phù hợp để issue trong cùng chu kỳ. Phần cứng quyết định tại thời điểm chạy lệnh nào độc lập và tài nguyên nào sẵn sàng.
+A superscalar CPU dynamically analyzes the instruction stream, detects dependencies, and selects multiple suitable instructions to issue in the same cycle. Hardware decides at runtime which instructions are independent and which resources are ready.
 
-Ưu điểm là có thể chạy mã nhị phân tổng quát mà không cần compiler đóng gói lịch issue tĩnh cho từng chu kỳ. Đổi lại, phần cứng scheduler, rename, ROB và dependency checking phức tạp.
+The advantage is running general-purpose binaries without requiring the compiler to pack static issue schedules for every cycle. In return, hardware for schedulers, renaming, ROB, and dependency checking is complex.
 
 ### 11.2. SMT — Simultaneous Multithreading
 
-**SMT** cho phép một core vật lý duy trì trạng thái của nhiều hardware thread và chọn lệnh từ nhiều thread để issue trong cùng chu kỳ. Nếu một thread đang chờ cache miss hoặc thiếu lệnh sẵn sàng, thread khác có thể sử dụng một phần tài nguyên còn trống.
+**SMT** allows one physical core to maintain the state of multiple hardware threads and select instructions from multiple threads to issue in the same cycle. If one thread is waiting on a cache miss or lacks ready instructions, another thread can use a portion of idle resources.
 
-SMT khác multi-core:
+SMT differs from multi-core:
 
-- Multi-core có nhiều core vật lý với các pipeline riêng.
-- SMT có nhiều ngữ cảnh thread chia sẻ một số tài nguyên trong cùng core.
+- Multi-core has multiple physical cores with separate pipelines.
+- SMT has multiple thread contexts sharing certain resources within the same core.
 
 ```text
-Core vật lý có execution units dùng chung
+Physical core with shared execution units
        /                  \
 Thread 0 front-end     Thread 1 front-end
        \                  /
@@ -550,58 +550,58 @@ Thread 0 front-end     Thread 1 front-end
         ALU / Load-Store / SIMD
 ```
 
-SMT có thể tăng throughput tổng thể nhưng không bảo đảm mỗi thread riêng lẻ chạy nhanh hơn. Các thread cạnh tranh cache, execution ports, bandwidth và bộ đệm; một workload có thể được lợi, workload khác có thể bị tranh chấp.
+SMT can increase overall throughput, but does not guarantee each individual thread runs faster. Threads compete for caches, execution ports, bandwidth, and buffers; one workload may benefit while another suffers contention.
 
-Sơ đồ chỉ minh họa hai luồng cùng đưa công việc vào một tập execution unit dùng chung. Tùy thiết kế, front-end, cache, scheduler, ROB, register file và các hàng đợi có thể được chia sẻ, phân vùng hoặc nhân đôi một phần; không phải CPU SMT nào cũng có một front-end hoàn toàn riêng cho từng thread.
+The diagram merely illustrates two threads feeding work into a shared set of execution units. Depending on the design, the front-end, caches, scheduler, ROB, register file, and queues may be shared, partitioned, or partially duplicated; not every SMT CPU has a completely separate front-end for each thread.
 
 ### 11.3. VLIW — Very Long Instruction Word
 
-VLIW đóng gói nhiều thao tác độc lập vào một instruction word dài hoặc một bundle. Compiler chịu trách nhiệm phân tích phụ thuộc và lập lịch các thao tác vào slot thực thi trước khi chương trình chạy.
+VLIW packs multiple independent operations into one long instruction word or bundle. The compiler is responsible for analyzing dependencies and scheduling operations into execution slots before the program runs.
 
-Khác với superscalar động:
+Unlike dynamic superscalar:
 
-- VLIW dựa nhiều vào lịch tĩnh do compiler tạo.
-- Phần cứng có thể đơn giản hơn ở khâu phát hiện phụ thuộc động.
-- Compiler cần biết đặc điểm tài nguyên và latency của kiến trúc đích.
-- Binary có thể phụ thuộc mạnh vào cấu hình vi kiến trúc; thay đổi tài nguyên hoặc lịch có thể cần biên dịch lại.
+- VLIW relies heavily on static schedules generated by the compiler.
+- Hardware can be simpler in dynamic dependency detection.
+- The compiler needs to know resource characteristics and latencies of the target architecture.
+- Binaries may depend strongly on microarchitectural configuration; changing resources or latencies may require recompilation.
 
-VLIW không có nghĩa một bundle luôn chứa nhiều lệnh độc lập bất kể dữ liệu. Compiler vẫn phải bảo đảm không vi phạm phụ thuộc và ràng buộc tài nguyên.
+VLIW does not mean a bundle always holds multiple independent instructions regardless of data. The compiler must still ensure dependencies and resource constraints are not violated.
 
-### 11.4. Bảng so sánh
+### 11.4. Comparison Table
 
-| Kỹ thuật | Nơi tìm song song chính | Nguồn lệnh | Điểm cần nhớ |
+| Technique | Primary Place Parallelism Is Found | Instruction Source | Key Point to Remember |
 | --- | --- | --- | --- |
-| Superscalar | Phần cứng lúc chạy | Một luồng lệnh | Phát hiện ILP động |
-| Out-of-order | Phần cứng lúc chạy | Một luồng lệnh đã rename/dispatch | Chạy lệnh sẵn sàng trước, commit theo thứ tự |
-| SMT | Phần cứng lúc chạy giữa nhiều thread | Nhiều hardware thread | Chia sẻ tài nguyên trong một core |
-| VLIW | Compiler trước khi chạy | Bundle chứa nhiều thao tác | Lịch issue được mã hóa tĩnh |
-| SIMD/vector | Phần cứng trên nhiều phần tử dữ liệu | Lệnh vector | Song song dữ liệu, không phải nhiều lệnh scalar độc lập |
+| Superscalar | Hardware at runtime | Single instruction stream | Dynamic ILP detection |
+| Out-of-order | Hardware at runtime | Single renamed/dispatched stream | Runs ready instructions early, commits in order |
+| SMT | Hardware at runtime across threads | Multiple hardware threads | Shares resources within one core |
+| VLIW | Compiler ahead of runtime | Bundles containing multiple operations | Issue schedule statically encoded |
+| SIMD/vector | Hardware across multiple data elements | Vector instructions | Data parallelism, not multiple independent scalar instructions |
 
-Một CPU có thể kết hợp superscalar, OoO, SMT và SIMD. VLIW là một lựa chọn thiết kế ISA/vi kiến trúc khác, trong đó compiler đảm nhận nhiều trách nhiệm lập lịch hơn.
+A CPU can combine superscalar, OoO, SMT, and SIMD. VLIW is a different ISA/microarchitectural design choice where the compiler takes on greater scheduling responsibility.
 
-## 12. Compiler và cách phần mềm bộc lộ ILP
+## 12. The Compiler and How Software Exposes ILP
 
-Compiler có thể sắp xếp lệnh độc lập, unroll vòng lặp, vector hóa hoặc giữ giá trị trong thanh ghi để tạo thêm cơ hội song song. CPU OoO vẫn có thể lập lịch động, nhưng chất lượng mã máy ảnh hưởng số lệnh độc lập mà phần cứng nhìn thấy.
+The compiler can schedule independent instructions, unroll loops, vectorize, or keep values in registers to create more parallelism opportunities. An OoO CPU can still schedule dynamically, but machine-code quality affects how many independent instructions the hardware sees.
 
-### 12.1. Hai chuỗi phụ thuộc và các phép tính độc lập
+### 12.1. Dependency Chains vs. Independent Computations
 
 ```text
-Chuỗi phụ thuộc:
+Dependency chain:
   r1 = r1 + 1
   r1 = r1 + 1
   r1 = r1 + 1
 
-Công việc độc lập:
+Independent work:
   r1 = r1 + 1
   r2 = r2 + 1
   r3 = r3 + 1
 ```
 
-Ở ví dụ thứ hai, các phép tính có thể được thực thi song song nếu tài nguyên và kiến trúc cho phép. Đây là lý do compiler có thể dùng nhiều accumulator trong một vòng lặp để giảm độ dài chuỗi phụ thuộc, sau đó kết hợp kết quả.
+In the second example, the computations can execute in parallel if resources and architecture permit. This is why a compiler can use multiple accumulators in a loop to shorten dependency chain length and then combine results.
 
-### 12.2. Loop unrolling
+### 12.2. Loop Unrolling
 
-Loop unrolling mở rộng thân vòng lặp để giảm số nhánh lặp và tạo thêm thao tác độc lập. Ví dụ:
+Loop unrolling expands a loop body to reduce loop branches and expose more independent operations. Example:
 
 ```c
 for (int i = 0; i < n; ++i) {
@@ -609,7 +609,7 @@ for (int i = 0; i < n; ++i) {
 }
 ```
 
-Có thể được compiler biến đổi thành nhiều accumulator:
+It can be transformed by the compiler into multiple accumulators:
 
 ```c
 for (int i = 0; i + 3 < n; i += 4) {
@@ -621,96 +621,96 @@ for (int i = 0; i + 3 < n; i += 4) {
 sum += s0 + s1 + s2 + s3;
 ```
 
-Ví dụ minh họa ý tưởng; compiler cần xử lý phần tử dư, overflow theo ngữ nghĩa kiểu, aliasing và các điều kiện vector hóa. Với số thực, thay đổi thứ tự phép cộng có thể làm thay đổi kết quả do tính không kết hợp của dấu phẩy động.
+The example illustrates the idea; the compiler must handle remainder elements, type overflow semantics, aliasing, and vectorization conditions. For floating-point numbers, changing addition order can alter results because floating-point arithmetic is not associative.
 
-### 12.3. Tối ưu phải đo trên workload
+### 12.3. Optimizations Must Be Measured on Workloads
 
-Mã có nhiều lệnh độc lập có thể khai thác OoO tốt hơn, nhưng unrolling quá mức có thể làm tăng instruction footprint, áp lực thanh ghi và cache miss. Một tối ưu tốt trên một CPU có thể kém hơn trên CPU khác do issue width, execution ports, cache và branch predictor khác nhau.
+Code with more independent instructions can exploit OoO better, but excessive unrolling can increase instruction footprint, register pressure, and cache misses. An optimization that works well on one CPU may perform worse on another due to different issue widths, execution ports, caches, and branch predictors.
 
-Khi đo, cần dùng workload đại diện, compiler flags phù hợp, lặp đủ số lần và xem cả thời gian, IPC, cache miss, branch miss và mức tiêu thụ năng lượng nếu có công cụ hỗ trợ.
+When measuring, use representative workloads, appropriate compiler flags, sufficient repetitions, and inspect time, IPC, cache misses, branch misses, and power consumption if tooling supports it.
 
-## 13. Ví dụ tổng hợp: một load chậm và các lệnh độc lập
+## 13. Comprehensive Example: A Slow Load and Independent Instructions
 
-Xét chuỗi:
+Consider the sequence:
 
 ```text
-I1: LOAD R1, [R2]       ; cache miss dài
-I2: ADD  R3, R4, R5     ; độc lập
-I3: XOR  R6, R7, R8     ; độc lập
-I4: MUL  R9, R10, R11   ; độc lập
-I5: ADD  R12, R1, R13   ; phụ thuộc I1
+I1: LOAD R1, [R2]       ; long cache miss
+I2: ADD  R3, R4, R5     ; independent
+I3: XOR  R6, R7, R8     ; independent
+I4: MUL  R9, R10, R11   ; independent
+I5: ADD  R12, R1, R13   ; depends on I1
 ```
 
-Trong một CPU in-order đơn giản, I1 có thể chặn pipeline cho tới khi dữ liệu load về. CPU OoO có thể:
+In a simple in-order CPU, I1 can block the pipeline until load data returns. An OoO CPU can:
 
-1. Dispatch các lệnh theo thứ tự chương trình.
-2. Đánh dấu I1 đang chờ dữ liệu.
-3. Issue I2, I3 và I4 khi toán hạng cùng execution unit sẵn sàng.
-4. Giữ kết quả của I2–I4 trong physical register/ROB.
-5. Khi I1 hoàn tất, đánh thức I5 và thực thi nó.
-6. Retire I1, I2, I3, I4, I5 theo thứ tự chương trình.
+1. Dispatch the instructions in program order.
+2. Mark I1 as waiting for data.
+3. Issue I2, I3, and I4 once operands and execution units are ready.
+4. Hold the results of I2–I4 in physical registers/ROB.
+5. Once I1 completes, wake up I5 and execute it.
+6. Retire I1, I2, I3, I4, I5 in program order.
 
 ```text
-Thực thi có thể:
+Execution might be:
   I2 -> I3 -> I4 -> I1 -> I5
 
 Retirement:
   I1 -> I2 -> I3 -> I4 -> I5
 ```
 
-Thứ tự hoàn tất minh họa không cố định; latency và tài nguyên có thể làm I1 hoàn tất trước hoặc một số lệnh issue theo thứ tự khác. Điều quan trọng là lệnh độc lập có thể vượt qua lệnh đang chờ ở back-end, còn kết quả kiến trúc được commit đúng thứ tự.
+This illustrative completion order is not fixed; latencies and resources might let I1 finish earlier or cause instructions to issue in another order. What matters is that independent instructions can bypass waiting instructions in the back-end while architectural results are committed in proper order.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Superscalar và out-of-order là một khái niệm.” | Superscalar nói về khả năng issue nhiều lệnh; OoO nói về thực thi lệnh sẵn sàng vượt qua lệnh trước đang chờ. |
-| “CPU 4-wide luôn hoàn tất bốn lệnh mỗi chu kỳ.” | Bốn là giới hạn cực đại theo thiết kế; phụ thuộc, nhánh, cache và tài nguyên có thể làm IPC thấp hơn. |
-| “IPC lớn hơn 1 nghĩa là có nhiều core.” | Một core superscalar cũng có thể hoàn tất nhiều lệnh mỗi chu kỳ. |
-| “Register renaming loại bỏ mọi phụ thuộc.” | Nó loại WAR/WAW do trùng tên thanh ghi; RAW và phụ thuộc bộ nhớ thật vẫn còn. |
-| “Lệnh hoàn tất là trạng thái chương trình đã được cập nhật.” | Lệnh có thể complete ngoài thứ tự nhưng chỉ retire/commit theo thứ tự. |
-| “ROB khiến mọi tác động của lệnh sai đường biến mất.” | ROB bảo vệ trạng thái kiến trúc; cache và một số trạng thái vi kiến trúc có thể vẫn bị ảnh hưởng. |
-| “OoO có thể tự giải quyết mọi phụ thuộc load/store.” | CPU cần load/store queue, disambiguation, forwarding, stall hoặc replay để bảo toàn thứ tự bộ nhớ. |
-| “SMT tương đương hai core.” | SMT chia sẻ nhiều tài nguyên trong một core; multi-core có nhiều core vật lý. |
-| “VLIW là superscalar động.” | VLIW dựa nhiều vào lịch tĩnh do compiler mã hóa trong bundle; superscalar tự tìm ILP lúc chạy. |
-| “Càng mở rộng cửa sổ lệnh thì CPU càng nhanh.” | Cửa sổ lớn tốn diện tích/năng lượng và không giúp nhiều khi chương trình thiếu ILP hoặc chờ dữ liệu. |
+| "Superscalar and out-of-order are the same concept." | Superscalar refers to issuing multiple instructions; OoO refers to executing ready instructions past earlier waiting ones. |
+| "A 4-wide CPU always completes four instructions per cycle." | Four is the design upper bound; dependencies, branches, caches, and resources can keep IPC lower. |
+| "IPC greater than 1 means multiple cores." | A single superscalar core can also complete multiple instructions per cycle. |
+| "Register renaming eliminates all dependencies." | It removes WAR/WAW caused by register name reuse; true RAW and memory dependencies remain. |
+| "Instruction completion means program state is updated." | Instructions can complete out of order but only retire/commit in order. |
+| "The ROB makes all effects of wrong-path instructions disappear." | The ROB protects architectural state; caches and some microarchitectural state may still be affected. |
+| "OoO automatically resolves all load/store dependencies." | The CPU needs load/store queues, disambiguation, forwarding, stalls, or replay to preserve memory ordering. |
+| "SMT is equivalent to two cores." | SMT shares many resources inside one core; multi-core has multiple physical cores. |
+| "VLIW is dynamic superscalar." | VLIW relies heavily on static compiler-encoded schedules in bundles; superscalar discovers ILP at runtime. |
+| "Widening the instruction window always makes the CPU faster." | Large windows cost area/power and help little when programs lack ILP or stall on data. |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** CPU superscalar 4-wide có thể issue tối đa bao nhiêu lệnh mỗi chu kỳ?
+**Question 1.** At most how many instructions per cycle can a 4-wide superscalar CPU issue?
 
-**Trả lời:** Tối đa bốn lệnh theo độ rộng issue trong mô hình đó; số thực tế phụ thuộc lệnh sẵn sàng và tài nguyên.
+**Answer:** Up to four instructions by issue width in that model; actual counts depend on ready instructions and resources.
 
-**Câu 2.** Multiple issue và out-of-order khác nhau ở điểm nào?
+**Question 2.** How do multiple issue and out-of-order differ?
 
-**Trả lời:** Multiple issue là phát hành nhiều lệnh trong một chu kỳ; OoO là chọn thực thi lệnh sau khi lệnh trước đang chờ, nếu phụ thuộc và tài nguyên cho phép.
+**Answer:** Multiple issue is issuing multiple instructions in one cycle; OoO is selecting a later instruction to execute while an earlier one is waiting, if dependencies and resources permit.
 
-**Câu 3.** Register renaming loại bỏ những phụ thuộc nào?
+**Question 3.** Which dependencies does register renaming eliminate?
 
-**Trả lời:** WAR và WAW do trùng tên thanh ghi. RAW thật vẫn phải được bảo toàn.
+**Answer:** WAR and WAW due to register name reuse. True RAW must still be preserved.
 
-**Câu 4.** Vì sao CPU cần reorder buffer?
+**Question 4.** Why does a CPU need a reorder buffer?
 
-**Trả lời:** Để giữ kết quả lệnh đã thực thi ngoài thứ tự và retire/commit theo thứ tự chương trình, hỗ trợ precise exception và khôi phục khi suy đoán sai.
+**Answer:** To hold results of instructions executed out of order and retire/commit them in program order, supporting precise exceptions and recovery from mis-speculation.
 
-**Câu 5.** Store-to-load forwarding có tác dụng gì?
+**Question 5.** What is the purpose of store-to-load forwarding?
 
-**Trả lời:** Chuyển dữ liệu từ store trước đang nằm trong store queue tới load sau cùng địa chỉ phù hợp, tránh phải chờ dữ liệu được ghi xuống cache.
+**Answer:** Passes data from an earlier store still in the store queue to a later load at the matching address, avoiding waiting for data to be written down to cache.
 
-**Câu 6.** Nếu branch predictor dự đoán sai, CPU cần làm gì?
+**Question 6.** If the branch predictor mispredicts, what must the CPU do?
 
-**Trả lời:** Hủy các lệnh sai đường chưa commit, khôi phục trạng thái suy đoán phù hợp và fetch từ địa chỉ đúng. Tác động vi kiến trúc như cache có thể không được xóa hoàn toàn.
+**Answer:** Cancel uncommitted wrong-path instructions, restore appropriate speculative state, and fetch from the correct address. Microarchitectural effects such as cache contents may not be fully erased.
 
-**Câu 7.** SMT khác multi-core như thế nào?
+**Question 7.** How does SMT differ from multi-core?
 
-**Trả lời:** SMT cho nhiều hardware thread chia sẻ tài nguyên của một core; multi-core có nhiều core vật lý.
+**Answer:** SMT lets multiple hardware threads share one core's resources; multi-core has multiple physical cores.
 
-**Câu 8.** VLIW dựa vào phần cứng hay compiler để tìm lệnh độc lập?
+**Question 8.** Does VLIW rely on hardware or the compiler to find independent instructions?
 
-**Trả lời:** Compiler lập lịch tĩnh và đóng gói các thao tác độc lập vào bundle; phần cứng thực hiện các slot theo kiến trúc.
+**Answer:** The compiler performs static scheduling and packs independent operations into bundles; hardware executes the slots according to the architecture.
 
-## Ghi nhớ
+## Takeaways
 
-**Superscalar** cho phép issue nhiều lệnh mỗi chu kỳ; **out-of-order execution** cho phép lệnh sẵn sàng thực thi khi lệnh trước đang chờ. Register renaming loại bỏ WAR/WAW do trùng tên thanh ghi, còn RAW và phụ thuộc bộ nhớ thật phải được bảo toàn. Reservation station/scheduler theo dõi toán hạng và tài nguyên; load/store queue theo dõi truy cập bộ nhớ; reorder buffer giữ kết quả để retirement theo thứ tự và hỗ trợ precise exception.
+**Superscalar** allows issuing multiple instructions per cycle; **out-of-order execution** allows ready instructions to execute while earlier instructions wait. Register renaming eliminates WAR/WAW from register name reuse, while true RAW and memory dependencies must be preserved. Reservation stations/schedulers track operands and resources; load/store queues track memory accesses; the reorder buffer holds results for in-order retirement and supports precise exceptions.
 
-Branch prediction và memory speculation giúp CPU tiếp tục làm việc trước khi mọi điều kiện được xác định, nhưng dự đoán sai cần flush hoặc replay. Cửa sổ lệnh, front-end, execution ports, physical register, cache và băng thông giới hạn ILP thực tế. SMT chia sẻ tài nguyên một core giữa nhiều thread; VLIW chuyển nhiều trách nhiệm lập lịch sang compiler. Khi tối ưu, hãy tìm phụ thuộc và nút thắt thật, sau đó đo trên workload và kiến trúc đích.
+Branch prediction and memory speculation let the CPU keep working before all conditions are determined, though mispredictions require flushes or replays. The instruction window, front-end, execution ports, physical registers, caches, and bandwidth limit practical ILP. SMT shares one core's resources across multiple threads; VLIW shifts more scheduling responsibility to the compiler. When optimizing, find real dependencies and bottlenecks, then measure on the target workload and architecture.

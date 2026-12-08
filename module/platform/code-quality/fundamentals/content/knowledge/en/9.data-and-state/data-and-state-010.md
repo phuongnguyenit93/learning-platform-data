@@ -1,57 +1,57 @@
-# Tính nhất quán khi có truy cập đồng thời
+# Consistency Under Concurrent Access
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở chương **Dữ liệu và trạng thái**, tính nhất quán khi truy cập đồng thời là khả năng giữ cho những dữ liệu liên quan phản ánh **một trạng thái hợp lệ** dù nhiều yêu cầu, luồng hoặc dịch vụ có thể đọc và cập nhật chúng cùng lúc.
+In the `CODE_QUALITY_FUNDAMENTALS` module, we study the properties that determine whether source code is **reliable, understandable, and easy to change**. In the **Data and State** chapter, consistency under concurrent access is the ability to keep related data reflecting **a valid state** even when multiple requests, threads, or services can read and update it simultaneously.
 
-Một đoạn mã chạy đúng khi chỉ có một yêu cầu không bảo đảm sẽ đúng khi nhiều yêu cầu cùng đến. Chẳng hạn, hai yêu cầu cùng giữ chỗ 70 điểm từ ví chỉ có 100 điểm: nếu cả hai đọc số dư trước khi bên kia ghi lại, chúng có thể cùng nhận kết quả thành công. Ngay cả khi số dư sau cùng không âm, hệ thống vẫn có thể đã chấp nhận quá số điểm thật sự có thể dùng.
+Code that behaves properly with a single request is not guaranteed to behave properly when multiple requests arrive together. For instance, two requests both reserve 70 points from a wallet containing only 100 points: if both read the balance before either writes back, both can receive success responses. Even if the final balance is non-negative, the system may still have committed more points than actually available.
 
-Để đánh giá một thiết kế, cần xác định **bất biến của dữ liệu**, **thời điểm một thay đổi được coi là có hiệu lực**, **ai được cập nhật trạng thái** và **mức nhất quán nào người sử dụng thật sự cần**. Khóa, biến nguyên tử và giao dịch là phương tiện thực thi các quyết định đó; tự bản thân chúng không thể định nghĩa quy tắc nghiệp vụ.
+To evaluate a design, you must define **data invariants**, **when a change takes effect**, **who may update state**, and **what level of consistency consumers actually need**. Locks, atomic variables, and transactions are tools for enforcing those decisions; on their own, they cannot define business rules.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt trạng thái riêng, trạng thái dùng chung, ảnh chụp nhất quán và dữ liệu có thể chấp nhận trễ.
-- Nhận diện lost update, check-then-act, đọc dữ liệu không đồng nhất và write skew.
-- Thiết kế thao tác nguyên tử cho nhiều trường dữ liệu trong một JVM bằng Java.
-- Xác định khi nào cần điều kiện cập nhật, version, giao dịch và mức cô lập tại cơ sở dữ liệu.
-- Xây dựng kiểm thử đồng thời dựa trên bất biến và kết quả quan sát được.
-- Đánh giá đánh đổi giữa tính nhất quán, độ trễ, khả năng sẵn sàng và độ phức tạp.
+- Distinguish private state, shared state, consistent snapshots, and data that tolerates staleness.
+- Recognize lost updates, check-then-act races, inconsistent multi-field reads, and write skew.
+- Design atomic operations across multiple fields within a single JVM in Java.
+- Determine when conditional updates, versioning, transactions, and database isolation levels are required.
+- Build concurrency tests grounded in invariants and observable outcomes.
+- Evaluate trade-offs among consistency, latency, availability, and complexity.
 
-## 1. Tính nhất quán là tính nhất quán của điều gì?
+## 1. Consistency of What?
 
-**Trạng thái (state)** là tập dữ liệu mô tả tình hình hiện tại của hệ thống: số dư, số điểm đang giữ chỗ, trạng thái đơn hàng, phiên bản hồ sơ hoặc tiến độ xử lý sự kiện. **Trạng thái dùng chung có thể thay đổi** (*shared mutable state*) xuất hiện khi hai hay nhiều tác vụ có thể truy cập cùng dữ liệu và ít nhất một tác vụ ghi.
+**State** is the set of data describing the current situation of a system: balances, reserved points, order statuses, profile versions, or event processing progress. **Shared mutable state** arises when two or more tasks can access the same data and at least one task writes to it.
 
-Ta không thể đánh giá tính nhất quán mà không biết **điều kiện bắt buộc đúng**. Ví dụ, ví điểm thưởng có hai trường:
+We cannot evaluate consistency without knowing **what conditions must hold**. For example, a reward wallet has two fields:
 
-- `available`: số điểm chưa dành cho giao dịch nào.
-- `reserved`: số điểm đã giữ cho các yêu cầu chưa hoàn tất.
+- `available`: points not yet committed to any transaction.
+- `reserved`: points held for incomplete requests.
 
-Nếu khởi tạo ví với 100 điểm và trong ví dụ này chỉ thực hiện **giữ chỗ** hoặc **giải phóng giữ chỗ** (chưa có chi tiêu hay nạp thêm), các bất biến có thể là:
+If the wallet is initialized with 100 points and this example only supports **reserving** or **releasing reservations** (no spending or top-ups yet), the invariants may be:
 
 \[
 available \geq 0,\quad reserved \geq 0,\quad available + reserved = 100
 \]
 
-Giữ chỗ 70 điểm phải tạo ra chuyển trạng thái **(100, 0) → (30, 70)**. Giải phóng 20 điểm phải tạo ra **(30, 70) → (50, 50)**. Trong cả hai trường hợp, cập nhật hai trường và trả kết quả thành công là **một quyết định nghiệp vụ**.
+Reserving 70 points must produce the state transition **(100, 0) → (30, 70)**. Releasing 20 points must produce **(30, 70) → (50, 50)**. In both cases, updating both fields and returning success is **a single business decision**.
 
-Nếu thêm hành động chi tiêu, hoàn điểm hoặc nạp điểm, bất biến tổng bằng 100 không còn đúng nguyên dạng: cần định nghĩa lại bằng những đại lượng như tổng điểm đã nạp, đã chi và đã hoàn. Điều quan trọng là **viết bất biến phù hợp với thao tác thực tế**, thay vì áp dụng bất biến của một ví dụ cho mọi hệ thống.
+Once spending, point refunds, or top-ups are added, the sum-equals-100 invariant no longer holds verbatim: it must be redefined using quantities such as total topped up, spent, and refunded. What matters is **writing invariants matching real operations**, rather than copying one example's invariant onto every system.
 
-### Đúng với từng trường chưa đủ để đúng với cả trạng thái
+### Per-Field Validity Is Not Enough for Whole-State Validity
 
-Giả sử tác vụ A giữ chỗ 70 điểm bằng cách ghi `available = 30` trước, sau đó mới ghi `reserved = 70`. Tác vụ B đọc hai trường ở giữa và thấy **(30, 0)**. Hai số đều không âm nhưng tổng là 30, trái với bất biến của hệ thống đang xét.
+Suppose Task A reserves 70 points by writing `available = 30` first, and only later writes `reserved = 70`. Task B reads both fields in between and sees **(30, 0)**. Both numbers are non-negative, yet their sum is 30, violating the system's invariant.
 
-Ngược lại, nếu A ghi `reserved = 70` trước, tác vụ B có thể thấy **(100, 70)**, tổng thành 170. Vì vậy, tính nhất quán thường là tính chất của **một nhóm dữ liệu và các chuyển trạng thái**, không phải chỉ của từng biến.
+Conversely, if A writes `reserved = 70` first, Task B can observe **(100, 70)**, summing to 170. Thus consistency is usually a property of **a group of data and its state transitions**, not merely individual variables.
 
-Ta cần phân biệt hai yêu cầu:
+Distinguish two requirements:
 
-1. **Tính nhất quán khi cập nhật:** bên ghi giữ các bất biến trước và sau thao tác đã cam kết; các bước trung gian không bị quan sát như trạng thái hoàn tất.
-2. **Tính nhất quán khi đọc:** bên đọc nhận được tổ hợp trường thuộc cùng một thời điểm hoặc cùng phiên bản được công bố theo hợp đồng.
+1. **Write consistency:** writers uphold invariants before and after committed operations; intermediate steps are never exposed as completed states.
+2. **Read consistency:** readers obtain a combination of fields belonging to the same point in time or the same published version under the contract.
 
-Nếu chỉ khóa đường ghi nhưng cho đọc từng trường không đồng bộ, vẫn có thể trả về một tổ hợp không nhất quán.
+Locking only write paths while allowing unsynchronized per-field reads can still return an inconsistent combination.
 
-## 2. Những lỗi xuất hiện khi nhiều thao tác xen kẽ
+## 2. Bugs That Emerge When Operations Interleave
 
-### 2.1. Check-then-act và mất cập nhật
+### 2.1. Check-Then-Act and Lost Updates
 
-Một cách làm dễ sai là chia việc “kiểm tra đủ điểm” và “trừ điểm” thành các bước độc lập:
+An error-prone approach splits "check sufficient points" and "deduct points" into independent steps:
 
 ```java
 final class UnsafeWallet {
@@ -69,66 +69,66 @@ final class UnsafeWallet {
 }
 ```
 
-Hai luồng cùng gọi `reserve(70)` có thể cùng đọc `available == 100` nên đều trả `true`. Tùy lịch xen kẽ, các phép đọc–tính–ghi có thể làm mất cập nhật của nhau, tạo giá trị âm hoặc tạo trạng thái cuối không tương ứng với số yêu cầu được xác nhận. Đây là ví dụ **race condition**, vì kết quả phụ thuộc cách xen kẽ các bước giữa các luồng.
+Two threads calling `reserve(70)` concurrently can both read `available == 100` and therefore both return `true`. Depending on interleaving, the read–compute–write operations can overwrite each other's updates, produce negative values, or leave a final state inconsistent with the number of confirmed requests. This is a **race condition**, because the outcome depends on how steps interleave across threads.
 
-Một lịch thực thi minh họa cho **lost update**:
+An execution schedule illustrating a **lost update**:
 
-| Bước | Yêu cầu A | Yêu cầu B | Giá trị ghi cuối |
+| Step | Request A | Request B | Final stored value |
 | --- | --- | --- | --- |
-| 1 | Đọc `available = 100` | | 100 |
-| 2 | | Đọc `available = 100` | 100 |
-| 3 | Tính giá trị mới 30 | | 100 |
-| 4 | | Tính giá trị mới 30 | 100 |
-| 5 | Ghi 30 | | 30 |
-| 6 | | Ghi 30 | 30 |
+| 1 | Reads `available = 100` | | 100 |
+| 2 | | Reads `available = 100` | 100 |
+| 3 | Computes new value 30 | | 100 |
+| 4 | | Computes new value 30 | 100 |
+| 5 | Writes 30 | | 30 |
+| 6 | | Writes 30 | 30 |
 
-Hệ thống chỉ trừ 70 điểm một lần ở dữ liệu lưu cuối, nhưng có thể đã báo **hai lần giữ chỗ thành công**. Chỉ nhìn số dư cuối là 30 sẽ không đủ nhận ra hai lời hứa nghiệp vụ đã được phát ra.
+The system subtracted 70 points only once in the final stored value, yet may have reported **two successful reservations**. Looking solely at the final balance of 30 hides the fact that two business promises were issued.
 
-### 2.2. Đọc tổ hợp trường từ nhiều phiên bản
+### 2.2. Reading Field Combinations Across Versions
 
-Đọc `available` rồi `reserved` bằng hai thao tác riêng có thể thu được số liệu ở hai thời điểm khác nhau. Hiện tượng này có thể xảy ra ngay cả khi **mỗi trường riêng lẻ** được đọc/ghi nguyên tử. Điều kiện nghiệp vụ liên quan đến nhiều trường đòi hỏi **ảnh chụp nhất quán** (*consistent snapshot*) hoặc ranh giới đọc có bảo đảm tương đương.
+Reading `available` and then `reserved` in two separate operations can fetch figures from two different points in time. This can happen even when **each individual field** is read/written atomically. Cross-field business conditions require a **consistent snapshot** or a read boundary providing equivalent guarantees.
 
-Ví dụ, giao diện chỉ cần hiển thị “Tổng điểm hiện có” vẫn nên nhận một đối tượng kết quả chứa `available`, `reserved` và `version` từ một lần đọc đã được bảo vệ, thay vì tự ghép từng trường từ các lời gọi độc lập.
+For example, even a UI displaying only "Total current points" should receive a single result object containing `available`, `reserved`, and `version` from one protected read, rather than assembling fields from separate calls.
 
-### 2.3. Write skew và sai lệch giữa nhiều bản ghi
+### 2.3. Write Skew and Cross-Record Divergence
 
-Một lỗi khác không nhất thiết ghi đè cùng một trường: hai giao dịch cùng đọc một điều kiện trên **nhiều bản ghi**, rồi mỗi giao dịch cập nhật một bản ghi khác nhau. Ví dụ, điều kiện “mỗi ca trực phải có ít nhất một người làm việc” có thể bị phá khi hai nhân viên cùng xin nghỉ: mỗi giao dịch đọc thấy người còn lại đang trực rồi tự chuyển trạng thái của mình thành nghỉ.
+Another bug does not necessarily overwrite the same field: two transactions both read a condition spanning **multiple records**, and then each transaction updates a different record. For example, the rule "every shift must have at least one staff member on duty" can break when two staff members request leave at once: each transaction sees the other still on duty and updates its own row to off-duty.
 
-Dưới một số mức cô lập giao dịch hoặc cơ chế snapshot, cả hai cập nhật trên hai dòng khác nhau có thể commit, khiến ca trực không còn ai. Đây là **write skew**. Nó cho thấy **không có lost update trên cùng một hàng** chưa đủ để bảo vệ bất biến trải trên nhiều hàng.
+Under certain transaction isolation levels or snapshot mechanisms, both updates to two different rows can commit, leaving nobody on the shift. This is **write skew**. It shows that **having no lost updates on a single row** is not enough to protect invariants spanning multiple rows.
 
-### 2.4. Độ trễ dữ liệu và trạng thái cuối cùng
+### 2.4. Data Lag and Eventual State
 
-Trong hệ thống có cache, bản sao đọc (*read replica*) hoặc hệ thống tìm kiếm, dữ liệu đọc được có thể **trễ hơn nguồn chính**. Đây không nhất thiết là lỗi nếu hợp đồng cho phép: ví dụ số lượt xem bài viết có thể trễ vài giây. Nhưng không được dùng kết quả đọc trễ như căn cứ duy nhất để xác nhận hạn mức tài chính hoặc cấp phát tài nguyên có giới hạn.
+In systems with caches, *read replicas*, or search indexes, read data may **lag behind the primary source**. That is not necessarily a bug if the contract permits it: for example, article view counts may lag by a few seconds. However, never use lagging reads as the sole basis for approving financial limits or allocating scarce resources.
 
-| Hiện tượng | Dấu hiệu | Bất biến hoặc hợp đồng bị ảnh hưởng |
+| Phenomenon | Symptom | Affected invariant or contract |
 | --- | --- | --- |
-| Check-then-act | Hai yêu cầu đều được chấp nhận trên cùng điều kiện cũ | Số yêu cầu thành công vượt tài nguyên có sẵn |
-| Lost update | Kết quả ghi sau che mất cập nhật trước | Số lần thay đổi không tương ứng dữ liệu cuối |
-| Đọc không đồng nhất | Các trường đọc từ các phiên bản khác nhau | Tổ hợp trường không phải trạng thái hợp lệ |
-| Write skew | Nhiều giao dịch cập nhật các hàng khác nhau dựa trên cùng điều kiện | Bất biến giữa nhiều hàng bị phá |
-| Đọc dữ liệu trễ | Bản sao/cache chưa nhận cập nhật mới | Bên đọc đưa quyết định trên thông tin cũ |
-| Xử lý lại yêu cầu | Timeout khiến một lệnh được gửi thêm lần nữa | Tác dụng phụ có thể diễn ra hai lần |
+| Check-then-act | Both requests accepted against the same stale condition | Confirmed requests exceed available resources |
+| Lost update | Later write overwrites earlier update | Number of mutations mismatches final stored data |
+| Inconsistent read | Fields read from different versions | Field combination is not a valid state |
+| Write skew | Multiple transactions update different rows based on the same condition | Multi-row invariant breaks |
+| Stale data read | Replica/cache has not yet received the latest write | Reader acts on outdated info |
+| Request retry | Timeout causes a command to be sent again | Side effect may run twice |
 
-## 3. Ba câu hỏi kỹ thuật cần tách bạch
+## 3. Three Technical Questions to Keep Separate
 
-**Tính nguyên tử (atomicity):** những bước tham gia một quyết định có được thực hiện như một đơn vị không bị xen kẽ theo hợp đồng hay không? Ví dụ kiểm tra điểm và chuyển điểm từ `available` sang `reserved` phải là một thao tác nguyên tử ở ranh giới ví.
+**Atomicity:** are the steps participating in a decision executed as a single non-interleaved unit per contract? For example, checking points and moving points from `available` to `reserved` must be one atomic operation at the wallet boundary.
 
-**Tính hiển thị (visibility):** khi tác vụ A cập nhật dữ liệu, tác vụ B có bảo đảm quan sát được kết quả phù hợp không? Trong Java, quan hệ *happens-before* qua khóa hoặc cơ chế đồng bộ phù hợp tạo những bảo đảm về hiển thị và thứ tự.
+**Visibility:** when Task A updates data, is Task B guaranteed to observe appropriate results? In Java, *happens-before* relationships through locks or proper synchronization establish visibility and ordering guarantees.
 
-**Tính thứ tự (ordering):** điều gì được phép quan sát trước hoặc sau? Với hai trường liên quan, việc mỗi lần đọc trả ra một giá trị mới không tự bảo đảm hai giá trị đến từ cùng một trạng thái.
+**Ordering:** what may be observed before or after what? With two related fields, guaranteeing each read returns a fresh value does not automatically guarantee both values came from the same state.
 
-Các khái niệm trên liên quan nhưng khác nhau:
+These concepts are related yet distinct:
 
-- Khai báo một biến `volatile` hỗ trợ bảo đảm về hiển thị và thứ tự, nhưng **không** biến chuỗi `if (available >= points) available -= points` thành thao tác nguyên tử.
-- `AtomicLong` cung cấp các thao tác nguyên tử cho **một giá trị** và có thể phù hợp cho bộ đếm độc lập. Nếu bất biến trải trên `available` và `reserved`, việc dùng hai `AtomicLong` riêng không tạo giao dịch nguyên tử giữa chúng.
-- Hai phương thức `synchronized` trên **hai đối tượng có khóa khác nhau** không mặc nhiên bảo vệ cùng một trạng thái chia sẻ.
-- Trường `final` ngăn thay tham chiếu sau khởi tạo, nhưng không làm đối tượng được tham chiếu trở thành bất biến nếu nội dung bên trong vẫn sửa được.
+- Declaring a variable `volatile` gives visibility and ordering guarantees, yet **does not** make `if (available >= points) available -= points` atomic.
+- `AtomicLong` provides atomic operations on **a single value** and may fit an independent counter. If invariants span `available` and `reserved`, using two separate `AtomicLong`s does not create an atomic transaction across both.
+- Two `synchronized` methods on **two objects with different locks** do not automatically protect the same shared state.
+- A `final` field prevents reassigning the reference after construction, yet does not make the referenced object immutable if its contents can still be modified.
 
-Trong JVM, *data race* theo Java Memory Model xảy ra khi có các truy cập xung đột (ít nhất một ghi) không được sắp thứ tự theo quan hệ *happens-before*. Một đoạn mã có data race có thể có hành vi khó suy luận vì thứ tự/hiển thị không được bảo đảm. Tuy nhiên, kể cả khi từng thao tác đồng bộ riêng, một **race condition về nghiệp vụ** vẫn có thể tồn tại nếu nhiều bước liên quan chưa được gộp thành một quyết định.
+In the JVM, a *data race* under the Java Memory Model occurs when conflicting accesses (at least one write) are not ordered by a *happens-before* relationship. Code with a data race can behave unpredictably because ordering/visibility are not guaranteed. Yet even when individual operations are synchronized, a **business race condition** can still exist if multiple related steps are not combined into one decision.
 
-## 4. Một JVM: bảo vệ toàn bộ chuyển trạng thái
+## 4. Single JVM: Protecting the Entire State Transition
 
-Giả sử ví thưởng phải có **một trạng thái nhất quán** khi đọc và cập nhật. Có thể đặt cả ba trường `available`, `reserved`, `version` dưới cùng một khóa trên đối tượng `RewardWallet`:
+Suppose a reward wallet must maintain **one consistent state** across reads and updates. All three fields—`available`, `reserved`, and `version`—can sit under the same lock on `RewardWallet`:
 
 ```java
 record WalletSnapshot(long available, long reserved, long version) {}
@@ -173,9 +173,9 @@ final class RewardWallet {
 }
 ```
 
-Ở đây, chỉ có các phương thức của `RewardWallet` được phép đọc/ghi trạng thái nội bộ và các phương thức đều sử dụng cùng khóa đối tượng. Vì `openingPoints` được kiểm tra không âm, mỗi lần `reserve` chỉ chuyển điểm từ `available` sang `reserved` khi đủ, và `release` chỉ chuyển ngược tối đa lượng `reserved`, bất biến tổng điểm được giữ trong phạm vi các thao tác này. Với các ràng buộc đó, phép cộng không vượt giá trị `long` ban đầu, nhưng khi thêm thao tác nạp điểm hoặc tích lũy mới phải xem xét tràn số.
+Here, only `RewardWallet`'s methods may read/write internal state, and every method uses the same object lock. Because `openingPoints` is validated non-negative, each `reserve` moves points from `available` to `reserved` only when sufficient, and `release` moves back at most `reserved`, the total-points invariant holds across these operations. Under these constraints, additions stay within the initial `long` value, though adding top-ups or new accumulations later requires checking for overflow.
 
-**Vì sao phương thức `snapshot()` quan trọng?** Người đọc nhận về một đối tượng `record` có các trường kiểu nguyên thủy được tạo trong cùng vùng khóa. Không có cơ hội xen kẽ một cập nhật giữa thời điểm đọc `available` và `reserved` trong phương thức này. Người sử dụng có thể tự kiểm tra:
+**Why does `snapshot()` matter?** Readers receive a `record` with primitive fields created inside the same lock region. No update can interleave between reading `available` and `reserved` inside this method. Consumers can verify it directly:
 
 ```java
 RewardWallet wallet = new RewardWallet(100);
@@ -187,29 +187,29 @@ WalletSnapshot state = wallet.snapshot();
 // state.version() == 1
 ```
 
-Nếu thay `snapshot()` bằng `getAvailable()` và `getReserved()` được đồng bộ **riêng**, hai lời gọi vẫn có thể xen kẽ với một yêu cầu khác. Khi hợp đồng cần ảnh chụp cả nhóm trường, cần một lời gọi đọc nhất quán hoặc một cơ chế snapshot tương đương.
+If `snapshot()` were replaced by separately synchronized `getAvailable()` and `getReserved()` methods, two calls could still interleave with another request. When the contract requires a snapshot of a group of fields, provide one consistent read call or an equivalent snapshot mechanism.
 
-### Một số điều kiện để cách làm này giữ được hiệu lực
+### Conditions for This Approach to Remain Valid
 
-1. **Không để lộ trạng thái mutable:** không đưa ra ngoài tham chiếu tới bộ sưu tập nội bộ hay cung cấp setter bỏ qua khóa.
-2. **Mọi đường ghi phải tuân cùng ranh giới:** nếu thêm `expireReservation`, nó phải bảo vệ các trường liên quan theo quy tắc tương tự.
-3. **Không giữ khóa quá lâu:** gọi API mạng, chờ cơ sở dữ liệu hoặc thực hiện callback bên ngoài trong vùng `synchronized` có thể làm tăng độ trễ và nguy cơ deadlock.
-4. **Cần định nghĩa quy tắc khi lỗi xảy ra:** nếu thêm thao tác có thể ném exception sau khi sửa một phần trạng thái, phải thiết kế để không công bố trạng thái dở dang hoặc khôi phục trước khi kết thúc.
-5. **Chỉ đúng trong phạm vi JVM này:** nhiều instance ứng dụng có các đối tượng ví riêng không cùng nắm khóa. Để bảo vệ một số dư chung, cần ranh giới cập nhật ở nguồn dữ liệu chung.
+1. **Do not leak mutable state:** do not expose references to internal collections or provide setters bypassing the lock.
+2. **Every write path must respect the same boundary:** if adding `expireReservation`, it must protect related fields under the same rules.
+3. **Do not hold locks too long:** calling network APIs, waiting on databases, or running external callbacks inside `synchronized` increases latency and deadlock risk.
+4. **Define error-handling rules:** if adding operations that can throw after partially mutating state, ensure half-finished state is never published or is rolled back before exiting.
+5. **Valid only within this JVM:** multiple application instances have separate wallet objects that do not share locks. Protecting a shared balance requires an update boundary at the shared data source.
 
-### Có thể dùng ảnh chụp bất biến và CAS
+### Using Immutable Snapshots and CAS
 
-Nếu muốn công bố cả nhóm trường một cách nguyên tử, một lựa chọn khác là giữ **một `AtomicReference<WalletSnapshot>`** chứa một đối tượng bất biến, rồi thay cả đối tượng bằng `compareAndSet`. Mọi lần đọc `get()` trả về cùng một ảnh chụp (đại diện cho một phiên bản) và mọi lần ghi thành công thay toàn bộ trạng thái.
+To publish a whole group of fields atomically, another option is holding **a single `AtomicReference<WalletSnapshot>`** pointing to an immutable object, swapping the whole object via `compareAndSet`. Every `get()` returns a complete snapshot (representing one version), and every successful write replaces the entire state.
 
-Trường hợp này khác với việc tạo **hai** `AtomicLong` riêng cho `available` và `reserved`: hai cập nhật nguyên tử độc lập vẫn có khoảng thời gian giữa chúng, nơi người đọc có thể thấy hai phiên bản không tương thích.
+This differs from using **two** separate `AtomicLong`s for `available` and `reserved`: two independent atomic updates still leave a window between them where a reader can observe incompatible versions.
 
-Trong một vòng CAS, nếu cập nhật thất bại vì tác vụ khác đã ghi trước, phải đọc lại và tính trạng thái mới; hàm tính toán có thể chạy nhiều lần, vì vậy **không đặt tác dụng phụ** như gửi email, phát sự kiện hoặc thu tiền vào phần có thể thử lại.
+In a CAS loop, if an update fails because another task wrote first, re-read and recompute the new state; the computation function can execute multiple times, so **never put side effects** like sending emails, emitting events, or charging money inside the retryable section.
 
-## 5. Nhiều instance: đặt bất biến ở nguồn dữ liệu chung
+## 5. Multiple Instances: Place Invariants at the Shared Data Source
 
-Hầu hết ứng dụng web có thể chạy trên nhiều JVM, container hoặc máy chủ. Khóa trong `RewardWallet` chỉ điều phối các luồng đang truy cập **chính đối tượng đó**. Hai instance có thể tạo hai đối tượng với cùng số dư đọc từ cơ sở dữ liệu và đồng thời ra quyết định sai nếu nguồn lưu trữ không kiểm soát cạnh tranh.
+Most web applications can run on multiple JVMs, containers, or servers. The lock in `RewardWallet` coordinates only threads accessing **that exact object**. Two instances can construct two objects from the same database balance and both make wrong decisions concurrently if storage lacks contention control.
 
-Giả sử bảng `reward_wallet` lưu một hàng cho mỗi ví:
+Suppose the `reward_wallet` table stores one row per wallet:
 
 ```sql
 CREATE TABLE reward_wallet (
@@ -220,11 +220,11 @@ CREATE TABLE reward_wallet (
 );
 ```
 
-Đây là cấu trúc minh họa cho một hệ quản trị hỗ trợ ràng buộc `CHECK`. Việc định nghĩa kiểu dữ liệu và ràng buộc chính xác phải phù hợp với hệ quản trị thật. Ràng buộc “không âm” giúp chặn một số trạng thái sai ngay ở nguồn lưu trữ; nó **chưa** biểu đạt được các yêu cầu rộng hơn như “chỉ giữ điểm cho một đơn hàng một lần” hoặc “tổng điểm hợp lệ sau mọi loại giao dịch”.
+This structure illustrates a DBMS supporting `CHECK` constraints. Exact data types and constraints must match your actual DBMS. The "non-negative" constraints catch certain invalid states right at the storage source; they **do not yet** express broader rules such as "reserve points for an order only once" or "valid total points across all transaction types."
 
-### 5.1. Cập nhật có điều kiện trên một hàng
+### 5.1. Single-Row Conditional Update
 
-Với yêu cầu giữ `points > 0` đã được kiểm tra ở tầng nhận yêu cầu, ứng dụng có thể thực hiện một câu lệnh:
+With `points > 0` already validated at the request layer, the application can run one statement:
 
 ```sql
 UPDATE reward_wallet
@@ -235,24 +235,24 @@ WHERE wallet_id = :walletId
   AND available >= :points;
 ```
 
-Ở hệ quản trị quan hệ phù hợp, câu lệnh cập nhật hàng được thực thi với bảo đảm nguyên tử của thao tác ghi trong giao dịch: kiểm tra điều kiện `available >= :points` và cập nhật các cột cùng thuộc một thao tác, tránh việc ứng dụng đọc số dư cũ rồi tự ghi đè giá trị mới. Hãy kiểm tra **số hàng bị ảnh hưởng**:
+In a suitable relational DBMS, a single-row update executes with write atomicity within the transaction: evaluating `available >= :points` and updating the columns together in one operation, preventing the application from reading an old balance and overwriting the newer value. Always check the **affected row count**:
 
-- **1 hàng:** yêu cầu giữ điểm đã cập nhật hàng thành công trong giao dịch. Nếu đang ở trong một giao dịch lớn hơn, vẫn cần chờ **commit thành công** trước khi khẳng định với bên ngoài.
-- **0 hàng:** không tìm thấy ví hoặc điểm khả dụng không đủ tại thời điểm thực hiện; không được tự suy ra nguyên nhân nếu chưa đọc hoặc kiểm tra bổ sung.
-- **Lỗi giao dịch:** cần xử lý lỗi khóa, deadlock, lỗi kết nối hoặc rollback theo cơ chế của cơ sở dữ liệu. Không mặc định rằng kết nối bị ngắt có nghĩa giao dịch chắc chắn chưa commit.
+- **1 row:** the reservation updated the row successfully within the transaction. If inside a larger transaction, still wait for **commit success** before confirming externally.
+- **0 rows:** wallet not found or available points insufficient at execution time; do not guess the cause without reading or checking further.
+- **Transaction error:** handle lock timeouts, deadlocks, connection drops, or rollbacks per database semantics. Never assume a dropped connection guarantees the transaction did not commit.
 
-Câu lệnh minh họa giả định phép cộng không vượt phạm vi kiểu `BIGINT` và mọi thao tác khác cũng giữ bất biến. Trong hệ thống thật, cần có giới hạn, quy tắc xử lý tràn số và các ràng buộc phù hợp; kiểm tra đầu vào trước khi thực thi.
+This illustrative statement assumes additions do not overflow `BIGINT` and all other operations uphold the invariants. In production systems, enforce bounds, overflow rules, and proper constraints; validate inputs before executing.
 
-**Điểm mấu chốt:** không cần bắt mọi request chạy tuần tự toàn bộ ứng dụng khi cơ sở dữ liệu đã có cơ chế điều phối các cập nhật trên cùng hàng. Nhưng thao tác có **nhiều hàng hoặc bảng** thường cần một giao dịch và một chiến lược cô lập rõ ràng.
+**Key point:** you do not need to serialize all application requests globally when the database already coordinates updates on the same row. However, operations spanning **multiple rows or tables** generally need a transaction and a clear isolation strategy.
 
-### 5.2. Optimistic locking khi người dùng sửa trên bản đọc cũ
+### 5.2. Optimistic Locking When Users Edit Stale Reads
 
-Không phải mọi bài toán đều chỉ là “giữ đủ điểm”. Ví dụ, hai quản trị viên mở cùng một hồ sơ, mỗi người sửa một giá trị rồi lưu. Nếu hệ thống chấp nhận bản lưu sau bằng cách ghi đè cả hồ sơ, người lưu sau có thể làm mất cập nhật của người trước.
+Not every problem is just "reserve enough points." For example, two administrators open the same profile, each edits a value, and both save. If the system accepts the second save by overwriting the whole profile, the second writer can wipe out the first writer's update.
 
-Một cách phát hiện là **optimistic locking** với trường phiên bản:
+One detection mechanism is **optimistic locking** with a version column:
 
 ```sql
--- Đã đọc được version = :expectedVersion trước khi chỉnh sửa.
+-- Read version = :expectedVersion before editing.
 UPDATE customer_profile
 SET display_name = :newName,
     version = version + 1
@@ -260,9 +260,9 @@ WHERE customer_id = :customerId
   AND version = :expectedVersion;
 ```
 
-Nếu số hàng bị ảnh hưởng là **0**, có thể phiên bản đã đổi hoặc hồ sơ không còn tồn tại. Ứng dụng phải đọc lại, phân biệt nguyên nhân và quyết định: yêu cầu người dùng giải quyết xung đột, gộp thay đổi khi an toàn, hoặc thử lại có giới hạn. **Không** nên tự động ghi đè bản mới nếu hành vi đó làm mất quyết định của người khác.
+If affected rows equal **0**, the version changed or the profile no longer exists. The application must re-read, distinguish the cause, and decide: ask the user to resolve the conflict, merge changes when safe, or perform bounded retries. **Never** silently overwrite newer data if that destroys another person's decision.
 
-Đối với cập nhật ví điểm, có thể kết hợp điều kiện đủ điểm với phiên bản nếu cần kiểm soát rõ dữ liệu mà bên gọi đã quan sát:
+For wallet updates, you can combine the sufficiency check with the version check when you need to verify what the caller observed:
 
 ```sql
 UPDATE reward_wallet
@@ -274,91 +274,91 @@ WHERE wallet_id = :walletId
   AND available >= :points;
 ```
 
-Khi cập nhật không thành công, đọc lại phiên bản và số dư để quyết định theo **trạng thái mới**, tránh sử dụng lại vô hạn một quyết định từ trạng thái cũ. Nếu phiên bản tăng với mọi lần cập nhật hợp lệ, nó là tín hiệu phát hiện xung đột; **không tự động** biến nhiều hàng thành một ảnh chụp nhất quán.
+When the update fails, re-read the version and balance to decide against the **new state**, avoiding endlessly reusing a decision made on stale state. Incrementing version on every valid update serves as a conflict-detection signal; it does **not automatically** turn multiple rows into one consistent snapshot.
 
-### 5.3. Giao dịch và mức cô lập
+### 5.3. Transactions and Isolation Levels
 
-Các mức cô lập thường được biết đến trong cơ sở dữ liệu quan hệ, nhưng **hành vi chi tiết có thể khác theo hệ quản trị, cấu hình và loại truy vấn**:
+Relational database isolation levels are widely known, yet **exact behavior can vary by DBMS, configuration, and query type**:
 
-| Mức cô lập | Ý nghĩa thường được kỳ vọng | Rủi ro cần đánh giá |
+| Isolation level | Expected general meaning | Risks to evaluate |
 | --- | --- | --- |
-| `READ COMMITTED` | Câu lệnh đọc tránh thấy dữ liệu chưa commit từ giao dịch khác | Hai lần đọc có thể thấy kết quả khác nhau; chuỗi đọc–kiểm tra–ghi của ứng dụng không mặc nhiên an toàn. |
-| `REPEATABLE READ` | Hướng tới giữ giá trị đã đọc nhất quán trong giao dịch theo cách triển khai của DB | Tùy DB, có thể vẫn gặp những bất biến xuyên hàng bị vi phạm như write skew. |
-| `SERIALIZABLE` | Các giao dịch đã commit có hành vi tương đương một thứ tự thực thi tuần tự | Có thể tăng xung đột, chờ khóa hoặc giao dịch bị hủy và cần thử lại đúng cách. |
+| `READ COMMITTED` | Reads avoid seeing uncommitted data from other transactions | Two reads can see different results; app-level read–check–write is not automatically safe. |
+| `REPEATABLE READ` | Aims to keep read values consistent within a transaction per DB implementation | Depending on DB, cross-row invariants like write skew can still break. |
+| `SERIALIZABLE` | Committed transactions behave equivalently to some serial execution order | Higher contention, lock waits, or aborted transactions requiring proper retries. |
 
-Không nên kết luận “đặt `@Transactional` là xong”. Annotation đó chỉ mở ranh giới giao dịch theo cấu hình framework; nó không tự chọn mức cô lập đủ mạnh cho mọi bất biến, không ngăn mọi yêu cầu trùng và không tạo giao dịch nguyên tử với dịch vụ ngoài.
+Never conclude "putting `@Transactional` solves it." That annotation merely opens a transaction boundary per framework settings; it does not pick an isolation level strong enough for every invariant, stop duplicate requests, or make external service calls atomic.
 
-Ví dụ về bất biến “ít nhất một người trực trong ca”: nếu hai giao dịch đọc nhiều hàng rồi mỗi giao dịch cập nhật một hàng khác nhau, cần cơ chế đảm bảo điều kiện **toàn ca** được giữ. Có thể thiết kế một hàng tổng hợp chịu tranh chấp, dùng khóa rõ ràng ở dữ liệu liên quan, áp dụng mức cô lập phù hợp như `SERIALIZABLE` khi cần, hoặc mô hình lại nghiệp vụ để kiểm chứng bất biến bằng ràng buộc đáng tin cậy.
+For the "at least one person on shift" invariant: if two transactions read multiple rows and each updates a different row, you need a mechanism protecting the **whole-shift** condition. You can design a contended aggregate row for the shift, apply explicit locking on related records, use `SERIALIZABLE` where appropriate, or remodel business rules so invariants are enforced with reliable constraints.
 
-Nếu dùng `SELECT ... FOR UPDATE` để khóa, phải kiểm tra nó khóa **những hàng nào** và liệu điều kiện có thể thay đổi do bản ghi mới xuất hiện hay không. Khóa một vài hàng có sẵn chưa chắc bảo vệ được bất biến trên một tập bản ghi có thể thay đổi. Cơ chế và cú pháp khóa khác nhau theo hệ quản trị.
+If using `SELECT ... FOR UPDATE`, verify **which rows** it locks and whether the condition can change due to newly inserted rows. Locking existing rows does not necessarily protect an invariant over a changing set of rows. Locking mechanisms and syntax vary across DBMSs.
 
-### 5.4. Đọc nhiều hàng cũng cần một ảnh chụp nhất quán
+### 5.4. Reading Multiple Rows Also Needs a Consistent Snapshot
 
-Giả sử dashboard hiển thị tổng số điểm khả dụng trên nhiều ví. Nếu mỗi hàng được đọc tại một thời điểm khác nhau, một giao dịch chuyển điểm giữa hai ví có thể làm tổng tạm thời bị tính thiếu hoặc thừa trong quá trình đọc.
+Suppose a dashboard displays total available points across multiple wallets. If each row is read at a different instant, a point transfer between two wallets can cause the total to temporarily undercount or overcount mid-read.
 
-Đọc nhiều hàng bằng một truy vấn hoặc trong một giao dịch có cách quan sát nhất quán phù hợp sẽ khác với việc gọi lặp các truy vấn độc lập ngoài giao dịch. Hãy làm rõ yêu cầu:
+Reading multiple rows in a single query or inside a transaction with consistent snapshot semantics differs from issuing independent queries outside a transaction. Clarify requirements:
 
-- Báo cáo tài chính hay đối soát cần số liệu có thể giải thích theo một **mốc nhất quán**.
-- Dashboard thống kê thời gian thực có thể chấp nhận vài giây trễ, nhưng cần ghi rõ tính gần đúng.
-- Quyết định cấp phát hoặc thanh toán phải dựa trên nguồn và thao tác có bảo đảm đủ mạnh cho bất biến liên quan.
+- Financial reports or reconciliation require numbers explainable at a **consistent point in time**.
+- Real-time statistics dashboards may tolerate a few seconds of lag, yet should note the approximation.
+- Allocation or payment decisions must rely on sources and operations strong enough for the relevant invariants.
 
-## 6. Lệnh được gửi lại: nhất quán còn bao gồm kết quả đã cam kết
+## 6. Retried Commands: Consistency Includes Already-Committed Results
 
-Giao dịch nguyên tử không tự ngăn một yêu cầu hợp lệ bị thực hiện **hai lần** nếu client gửi lại sau timeout. Ví dụ lệnh `reserve(order-42, 70)` đã commit, nhưng client không nhận phản hồi; lần gọi tiếp theo có thể giữ thêm 70 điểm nếu ví còn đủ.
+Atomic transactions do not prevent a valid request from executing **twice** if a client retries after a timeout. For instance, `reserve(order-42, 70)` committed, yet the client missed the response; the retry may reserve another 70 points if the wallet still has enough.
 
-Để tránh xử lý trùng, một hệ thống thường cần **định danh yêu cầu duy nhất** (*idempotency key*) và bản ghi kết quả:
+To prevent duplicate execution, systems usually need a **unique request identifier** (*idempotency key*) and a recorded outcome:
 
-1. Client gửi `requestId` cố định cho cùng một ý định nghiệp vụ.
-2. Server kiểm tra hoặc tạo bản ghi yêu cầu với ràng buộc duy nhất trên phạm vi thích hợp, ví dụ `(wallet_id, request_id)`.
-3. Việc ghi nhận yêu cầu và cập nhật ví được phối hợp **nguyên tử trong cùng giao dịch** tại kho dữ liệu liên quan.
-4. Khi yêu cầu cùng ID được gửi lại, server trả trạng thái/kết quả đã lưu hoặc tiếp tục quy trình đang dở theo hợp đồng, không tự tạo thêm một lần trừ điểm.
-5. Nếu cùng ID nhưng payload khác nhau, hệ thống cần chính sách rõ ràng để báo xung đột thay vì coi như cùng yêu cầu.
+1. The client sends a fixed `requestId` for the same business intent.
+2. The server checks or inserts a request record protected by a unique constraint on the right scope, such as `(wallet_id, request_id)`.
+3. Recording the request and updating the wallet are coordinated **atomically in the same transaction** at the relevant data store.
+4. When a request with the same ID arrives again, the server returns the stored status/result or resumes the in-progress workflow per contract, never subtracting points a second time.
+5. If the same ID arrives with a different payload, the system needs an explicit policy to report a conflict rather than treating it as the same request.
 
-Với hai request cùng khóa chống trùng đến đồng thời, **ràng buộc duy nhất của cơ sở dữ liệu** hoặc cơ chế điều phối tương đương phải phân định một request thắng; việc kiểm tra trước bằng `SELECT` rồi mới `INSERT` không đủ nếu không có bảo vệ giao dịch.
+When two requests with the same idempotency key arrive concurrently, **a database unique constraint** or equivalent coordinator must arbitrate one winner; pre-checking with `SELECT` before `INSERT` is insufficient without transactional protection.
 
-Khi quy trình gồm cập nhật DB và gửi sự kiện, cần phân biệt **tính nhất quán trong DB** với **tính nhất quán giữa các hệ thống**. Một cách thường dùng là ghi thay đổi nghiệp vụ cùng bản ghi sự kiện ở bảng *transactional outbox* trong một giao dịch, sau đó gửi từ outbox và xử lý phát lại ở bên nhận. Điều này giúp tránh mất sự kiện sau khi DB commit, nhưng bên tiêu thụ vẫn cần chống trùng và xử lý thứ tự nếu nghiệp vụ phụ thuộc thứ tự.
+When a workflow both updates the DB and emits events, distinguish **in-DB consistency** from **cross-system consistency**. A common pattern writes the business change alongside an event record in a *transactional outbox* table within one transaction, then publishes from the outbox and handles redeliveries on the consumer side. This avoids losing events after DB commit, though consumers still need deduplication and ordering logic if business rules depend on order.
 
-## 7. Tính nhất quán mạnh và nhất quán cuối cùng
+## 7. Strong Consistency vs. Eventual Consistency
 
-Không phải mọi dữ liệu đều cần cùng một mức nhất quán. Phân biệt ba góc nhìn:
+Not every piece of data requires the same consistency model. Distinguish three perspectives:
 
-| Khái niệm | Phạm vi ý nghĩa | Ví dụ áp dụng |
+| Concept | Meaning scope | Example application |
 | --- | --- | --- |
-| **Linearizability (tính tuyến tính hóa)** | Mỗi thao tác trên đối tượng được quan sát như có hiệu lực tại một thời điểm, tôn trọng thứ tự thực giữa các thao tác không chồng lấp | Quyết định trừ hạn mức trên cùng một đối tượng dùng chung. |
-| **Serializability (tính tuần tự hóa)** | Kết quả các giao dịch tương đương một thứ tự thực thi tuần tự nào đó | Giao dịch ngân sách hoặc bất biến trải trên nhiều hàng/bảng. |
-| **Eventual consistency (nhất quán cuối cùng)** | Khi không có cập nhật mới và các thành phần tiếp tục trao đổi thành công theo giả định hệ thống, các bản sao có thể tiến tới trạng thái thống nhất | Chỉ số thống kê, chỉ mục tìm kiếm, bản sao phục vụ đọc. |
+| **Linearizability** | Each operation on an object appears to take effect at a single point in time, respecting real-time order of non-overlapping operations | Quota deduction decisions on a single shared object. |
+| **Serializability** | Transaction outcomes match some serial execution order | Budget transactions or invariants spanning multiple rows/tables. |
+| **Eventual consistency** | When no new updates occur and components keep communicating under system assumptions, replicas converge to a unified state | Analytics metrics, search indexes, read replicas. |
 
-**Linearizability và serializability không phải hai tên cho cùng một bảo đảm.** Linearizability chú ý thứ tự thời gian thực của các thao tác; serializability chú ý tính tương đương tuần tự của giao dịch. Một hệ thống có thể cần cả hai yếu tố ở phạm vi khác nhau. Cách đảm bảo cụ thể còn phụ thuộc thiết kế và khả năng của nơi lưu dữ liệu.
+**Linearizability and serializability are not two names for the same guarantee.** Linearizability focuses on real-time ordering of operations; serializability focuses on serial equivalence of transactions. A system may need both at different scopes. Exact enforcement depends on design and storage capabilities.
 
-Với dữ liệu chỉ cần nhất quán cuối cùng, các câu hỏi quan trọng là:
+For data needing only eventual consistency, key questions are:
 
-- **Độ trễ tối đa chấp nhận được** là bao nhiêu và có thể biết phiên bản dữ liệu hay thời điểm cập nhật gần nhất không?
-- Người dùng có cần **read-your-writes** (vừa sửa xong thì chính mình phải thấy bản mới) hay không?
-- Nếu sự kiện tới khác thứ tự, cập nhật được xử lý bằng phiên bản, sequence hoặc quy tắc gộp nào?
-- Nếu một bản sao ngừng cập nhật lâu hơn dự kiến, giao diện có hiển thị trạng thái trễ hoặc giảm chức năng không?
-- Bên nào được phép **ra quyết định có ràng buộc** dựa trên dữ liệu đó?
+- What is the **maximum acceptable lag**, and can readers see the data version or last update timestamp?
+- Do users require **read-your-writes** (immediately seeing their own latest edit)?
+- If events arrive out of order, are updates resolved via versions, sequences, or merge rules?
+- If a replica lags longer than expected, does the UI show staleness or degrade gracefully?
+- Who is allowed to **make binding decisions** based on that data?
 
-Ví dụ, giao diện tìm kiếm có thể hiển thị thông tin sản phẩm hơi trễ; nhưng chức năng trừ điểm nên kiểm tra hạn mức tại nguồn ghi có bảo đảm thích hợp. Việc trang giao diện hiển thị “còn đủ điểm” **không phải cam kết** rằng yêu cầu giữ điểm cuối cùng chắc chắn thành công, bởi một yêu cầu khác có thể đi trước.
+For example, search UIs can show slightly lagged product details, whereas point deduction should check limits at the write source with appropriate guarantees. A UI screen showing "sufficient points" is **no guarantee** that the final reservation request will succeed, because another request may get there first.
 
 ```mermaid
 flowchart LR
     A["Client 1"] --> C["API instance A"]
     B["Client 2"] --> D["API instance B"]
-    C --> E[("DB: nguồn sự thật")]
+    C --> E[("DB: source of truth")]
     D --> E
-    E --> F["Sự kiện sau commit"]
+    E --> F["Post-commit events"]
     F --> G[("Read model / cache")]
-    H["Trang thống kê"] --> G
-    I["Quyết định giữ điểm"] --> E
+    H["Statistics page"] --> G
+    I["Point reservation decision"] --> E
 ```
 
-Trong kiến trúc này, cả hai instance đều phải dựa vào nguồn ghi chung khi quyết định giữ điểm. Bản sao đọc được cập nhật về sau có thể thích hợp để hiển thị, nhưng không được tùy tiện thay thế cơ chế kiểm tra hạn mức.
+In this architecture, both instances rely on the shared write source when deciding point reservations. Eventually updated read replicas suit display pages, yet must never arbitrarily replace limit checks.
 
-## 8. Kiểm thử tính nhất quán: kiểm tra bất biến và phản hồi
+## 8. Testing Consistency: Verify Invariants and Responses
 
-Kiểm thử đồng thời nên định nghĩa **điều được phép xảy ra**, thay vì chỉ kiểm tra “không ném exception”. Với lớp `RewardWallet` ở mục 4, hai yêu cầu cùng giữ 70 từ 100 điểm phải dẫn tới **đúng một yêu cầu thành công** và ảnh chụp cuối **(30, 70)**.
+Concurrency tests should assert **what is allowed to happen**, rather than merely checking "no exception thrown." With `RewardWallet` from section 4, two concurrent requests reserving 70 out of 100 points must result in **exactly one request succeeding** and a final snapshot of **(30, 70)**.
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -407,82 +407,82 @@ class RewardWalletConcurrencyTest {
 }
 ```
 
-`CountDownLatch` khiến các tác vụ bắt đầu gần nhau, nhưng không bảo đảm mô phỏng mọi lịch xen kẽ có thể xảy ra. Một lần chạy thành công **không chứng minh** mã không có race. Cần kết hợp kiểm thử có chủ đích với kiểm tra thiết kế đồng bộ, kiểm thử tải và kiểm thử tích hợp nếu nơi lưu trạng thái nằm ngoài JVM.
+`CountDownLatch` starts tasks close together, yet does not guarantee exercising every possible interleaving. A passing run **does not prove** race-free code. Combine targeted tests with synchronization design reviews, load tests, and integration tests when state lives outside the JVM.
 
-Khi viết thêm ca kiểm thử, nên kiểm chứng các tình huống:
+When expanding the test suite, verify these scenarios:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Giữ đúng số điểm khả dụng | Được chấp nhận; `available=0`, `reserved` tăng tương ứng. |
-| Giữ vượt số điểm khả dụng | Bị từ chối; không có trường nào thay đổi, version không tăng. |
-| Hai yêu cầu cùng giữ quá tổng điểm | Tổng điểm được xác nhận không vượt nguồn và ảnh chụp cuối hợp lệ. |
-| Giải phóng điểm và giữ điểm xen kẽ | Bất biến vẫn đúng; kết quả phù hợp một thứ tự thao tác được phép. |
-| Đọc snapshot giữa các cập nhật | Không có tổ hợp trường từ hai phiên bản khác nhau. |
-| Cập nhật cùng version từ hai request | Cùng một phiên bản không được dùng để ghi đè hai quyết định xung đột. |
-| Thực hiện lại cùng idempotency key | Một kết quả nghiệp vụ được ghi nhận; không giữ điểm hai lần. |
-| DB commit xong nhưng phản hồi thất lạc | Client có cách tra cứu trạng thái xác nhận trước khi thử lại. |
-| Hệ thống phát sự kiện trễ hoặc trùng | Read model cuối cùng hội tụ theo quy tắc; không cộng đôi tác dụng phụ. |
+| Reserve exact available points | Accepted; `available=0`, `reserved` increases accordingly. |
+| Reserve beyond available points | Rejected; no fields change, version does not increment. |
+| Two requests together exceed total points | Confirmed total does not exceed source and final snapshot is valid. |
+| Interleaved releases and reservations | Invariants stay true; outcome matches an allowed operation order. |
+| Read snapshot mid-updates | No field combinations from two different versions. |
+| Two requests update using same version | Same version cannot overwrite two conflicting decisions. |
+| Replay same idempotency key | One business outcome recorded; points not held twice. |
+| DB committed but response lost | Client can query confirmed status before retrying. |
+| Delayed or duplicate emitted events | Read model eventually converges per rules; side effects not doubled. |
 
-Đối với cơ sở dữ liệu, cần kiểm thử tích hợp trên **đúng hệ quản trị, phiên bản và mức cô lập sử dụng khi triển khai**. Hai kết nối/giao dịch thực sự cạnh tranh sẽ giúp kiểm chứng số hàng cập nhật, xử lý xung đột phiên bản, rollback, deadlock và retry. Không nên suy hành vi của cơ sở dữ liệu thật chỉ từ một mock chỉ trả kết quả theo kịch bản đặt trước.
+For databases, run integration tests against **the exact DBMS, version, and isolation level used in deployment**. Two genuinely competing connections/transactions validate affected row counts, version-conflict handling, rollbacks, deadlocks, and retries. Never infer real database behavior solely from a scripted mock.
 
-## 9. Đánh đổi khi thiết kế tính nhất quán
+## 9. Trade-offs When Designing Consistency
 
-Thiết kế chặt chẽ không có nghĩa khóa toàn bộ ứng dụng. Mức đồng bộ phù hợp phụ thuộc phạm vi bất biến, rủi ro sai và yêu cầu độ trễ:
+Strict design does not mean locking the entire application. Appropriate synchronization depends on invariant scope, bug severity, and latency targets:
 
-| Cách tiếp cận | Ưu điểm | Giới hạn cần biết |
+| Approach | Strengths | Limitations to know |
 | --- | --- | --- |
-| Trạng thái cục bộ hoặc dữ liệu bất biến | Ít chia sẻ, giảm nhu cầu đồng bộ | Không phù hợp nếu nhiều tác vụ phải sửa cùng nguồn sự thật. |
-| Khóa trên một đối tượng trong JVM | Dễ hiểu, giữ cùng lúc nhiều trường | Không phối hợp nhiều JVM; tranh chấp khi nhiều luồng dùng chung khóa. |
-| Một `AtomicReference` chứa snapshot bất biến | Đọc trọn một phiên bản, cập nhật CAS | Vòng thử lại có thể tốn CPU khi cạnh tranh, không phù hợp tác dụng phụ bên trong vòng. |
-| Một luồng sở hữu trạng thái, nhận yêu cầu qua hàng đợi | Dễ suy luận về thứ tự trên phần trạng thái được sở hữu | Có thể thành nút nghẽn; cần quản lý hàng đợi, backpressure và vòng đời. |
-| Cập nhật có điều kiện tại DB | Bảo vệ được một hàng chung cho nhiều instance | Bất biến xuyên nhiều hàng cần thêm giao dịch và cơ chế phù hợp. |
-| Optimistic locking bằng version | Phát hiện cập nhật trên bản cũ, hữu ích khi tranh chấp thấp | Có thể nhiều lần xung đột; cần quyết định cách hiển thị hoặc thử lại. |
-| Giao dịch với mức cô lập mạnh hơn | Có thể bảo vệ ràng buộc rộng hơn | Tăng chi phí tranh chấp, khả năng rollback/retry và phụ thuộc DB. |
-| Read model/eventual consistency | Đọc nhanh, tách tải báo cáo khỏi đường ghi | Dữ liệu có thể trễ; phải phân loại nơi dùng được và nơi không. |
+| Local state or immutable data | Minimal sharing, less synchronization needed | Unsuitable when multiple tasks must edit the same source of truth. |
+| Single-object lock in JVM | Easy to understand, protects multiple fields together | Does not coordinate multiple JVMs; contention when many threads share one lock. |
+| `AtomicReference` holding immutable snapshot | Reads a whole version, CAS updates | Retry loops cost CPU under contention; unsuitable for side effects inside the loop. |
+| Single thread owning state via queue | Easy to reason about ordering on owned state | Can become a bottleneck; requires queue, backpressure, and lifecycle management. |
+| Conditional DB update | Protects a shared row across instances | Cross-row invariants require transactions and suitable mechanisms. |
+| Optimistic locking via version | Detects edits on stale reads; good for low contention | High contention causes many conflicts; needs UI or retry handling. |
+| Stronger transaction isolation | Protects broader constraints | Higher contention cost, rollback/retry rate, and DB dependence. |
+| Read model / eventual consistency | Fast reads, offloads reporting from write path | Data may lag; must separate where it is safe vs. unsafe. |
 
-Đừng tối ưu chỉ bằng throughput. Một hệ thống ghi rất nhanh nhưng đôi lúc xác nhận hai lần sử dụng cùng hạn mức không đạt yêu cầu về độ tin cậy. Ngược lại, yêu cầu tuyến tính hóa mọi bộ đếm thống kê sẽ làm tăng chi phí không cần thiết.
+Do not optimize solely for throughput. A system that writes fast yet occasionally confirms double usage of a limit fails reliability requirements. Conversely, forcing linearizability on every analytics counter adds needless cost.
 
-### Dấu hiệu nên điều tra trong code review
+### Warning Signs to Investigate in Code Reviews
 
-- Dùng `volatile` hoặc `AtomicLong` nhưng quyết định nghiệp vụ thực chất cần cập nhật **nhiều trường**.
-- Một lớp có các getter riêng cho trạng thái liên quan, trong khi bên gọi tự ghép dữ liệu thành kết luận.
-- Đọc trước kiểm tra sau, rồi ghi vào DB mà không có điều kiện cạnh tranh, version hay khóa/giao dịch thích hợp.
-- Một thao tác quan trọng còn có đường ghi khác không tuân cùng kỷ luật.
-- Hai dịch vụ cùng tự xem mình là nguồn sự thật của một dữ liệu.
-- Bên gọi tự retry sau timeout mà không có cách biết request trước đã commit chưa.
-- Dashboard từ cache bị dùng làm căn cứ cấp phát, thu tiền hoặc giữ hạn mức.
-- Dùng `@Transactional` nhưng không xác định các bất biến và mức cô lập cần thiết.
+- Using `volatile` or `AtomicLong` when the business decision actually requires updating **multiple fields**.
+- A class exposing separate getters for coupled state while callers assemble conclusions themselves.
+- Read-first check-later followed by a DB write without contention conditions, versioning, or proper locks/transactions.
+- A critical operation having a secondary write path that bypasses the same discipline.
+- Two services both treating themselves as the source of truth for the same data.
+- Callers automatically retrying after timeouts without a way to check if the previous request committed.
+- Cached dashboards used as the basis for allocations, charges, or limit holds.
+- Using `@Transactional` without identifying needed invariants and isolation levels.
 
-Các dấu hiệu trên là điểm bắt đầu cho việc tìm hiểu, **không phải bằng chứng tự động rằng mã sai**. Cần đối chiếu hợp đồng và cơ chế bảo đảm thật sự đang có.
+These signs are starting points for investigation, **not automatic proof that code is broken**. Verify against actual contracts and existing guarantees.
 
-## 10. Bài thực hành
+## 10. Practice Exercises
 
-### Bài 1 — Vẽ lịch xen kẽ
+### Exercise 1 — Trace Interleavings
 
-Từ `UnsafeWallet` ở mục 2, mô tả ít nhất hai lịch thực thi khi hai luồng cùng giữ 70 điểm từ ví 100 điểm: một lịch tạo *lost update* và một lịch tạo trạng thái cuối vi phạm quy tắc giữ chỗ. Chỉ ra vì sao mọi phương thức chạy đúng ở môi trường một luồng vẫn chưa đủ.
+Using `UnsafeWallet` in section 2, describe at least two execution schedules when two threads both reserve 70 points from a 100-point wallet: one producing a *lost update* and one producing a final state violating reservation rules. Show why every method working in single-threaded runs is not enough.
 
-### Bài 2 — Bảo vệ snapshot
+### Exercise 2 — Protecting Snapshots
 
-Mở rộng `RewardWallet` với thao tác `consumeReserved(long points)` để tiêu dùng điểm đã giữ. Định nghĩa lại bất biến từ lúc có chi tiêu, cách tăng `version` và các giá trị cần trả ra trong `WalletSnapshot`. Giải thích vì sao không được chỉ thêm một setter trực tiếp cho `reserved`.
+Extend `RewardWallet` with `consumeReserved(long points)` to spend held points. Redefine the invariants once spending exists, how `version` increments, and the values returned in `WalletSnapshot`. Explain why you must not simply add a direct setter for `reserved`.
 
-### Bài 3 — Cập nhật có điều kiện
+### Exercise 3 — Conditional Updates
 
-Ứng dụng có ba instance truy cập cùng một hàng `reward_wallet`. Hãy viết câu lệnh SQL giữ `points` một cách an toàn, kiểm tra số hàng bị ảnh hưởng và mô tả những bước cần làm khi có xung đột hoặc giao dịch bị hủy. Nêu rõ điều kiện `points > 0` và nguồn kiểm chứng việc commit.
+An application has three instances accessing the same `reward_wallet` row. Write a SQL statement to safely reserve `points`, check the affected row count, and describe steps needed on conflict or aborted transactions. Specify `points > 0` and how commit confirmation is verified.
 
-### Bài 4 — Tránh ghi đè hồ sơ
+### Exercise 4 — Avoiding Profile Overwrites
 
-Hai người cùng mở hồ sơ ở `version=7`. A sửa tên và lưu thành công, đưa version lên 8; B đổi địa chỉ từ bản đã đọc và lưu sau. Với lệnh `UPDATE ... WHERE version=7`, giải thích vì sao B nhận xung đột. Đề xuất luồng giao diện cho phép B tải lại và xác nhận cách gộp thay đổi.
+Two people open a profile at `version=7`. A edits the name and saves successfully, bumping version to 8; B edits the address from the stale read and saves later. With `UPDATE ... WHERE version=7`, explain why B gets a conflict. Propose a UI flow letting B reload and confirm how to merge changes.
 
-### Bài 5 — Bất biến xuyên nhiều hàng
+### Exercise 5 — Cross-Row Invariants
 
-Một ca trực có hai nhân viên và yêu cầu ít nhất một người trực. Hai yêu cầu xin nghỉ cùng lúc cập nhật hai hàng khác nhau. Giải thích vì sao chỉ có khóa trên mỗi hàng được sửa có thể chưa bảo vệ điều kiện toàn ca; đề xuất cách kiểm chứng với cơ sở dữ liệu và một cơ chế cô lập/khóa phù hợp.
+A shift has two staff members and requires at least one person on duty. Two simultaneous leave requests update two different rows. Explain why locking only each updated row may fail to protect the whole-shift rule; propose how to verify against the database and an appropriate isolation/locking mechanism.
 
-### Bài 6 — Dữ liệu trễ và xử lý lại
+### Exercise 6 — Lagging Data and Retries
 
-Client vừa giữ điểm thành công tại DB nhưng màn hình thống kê vẫn hiển thị số dư cũ. Phân biệt lỗi nhất quán nghiêm trọng với độ trễ được cho phép theo hợp đồng. Sau đó giả sử client timeout trước khi nhận phản hồi: hãy thiết kế cách kiểm tra kết quả bằng `requestId` để không giữ điểm lần hai.
+A client just reserved points successfully in the DB, yet the stats screen still shows the old balance. Distinguish a serious consistency bug from contract-permitted lag. Next, suppose the client timed out before receiving the response: design how to check outcome via `requestId` so points are not held twice.
 
-**Tiêu chí tự đánh giá:** mỗi lời giải phải nêu được bất biến, ranh giới đọc/ghi, cơ chế bảo đảm trong phạm vi một JVM hay nhiều instance, kết quả khi có xung đột và kiểm thử nào cho thấy hệ thống giữ đúng yêu cầu.
+**Self-assessment criteria:** each solution must state the invariants, read/write boundaries, enforcement within one JVM vs. multiple instances, behavior on conflict, and tests demonstrating the system upholds requirements.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Tính nhất quán khi truy cập đồng thời** không đơn thuần là đọc được một giá trị mới nhất. Nó là khả năng giữ **các bất biến trên những dữ liệu liên quan**, công bố trạng thái hoàn chỉnh và giải quyết đúng những thao tác cạnh tranh. Trong Java, hãy bảo vệ cả chuyển trạng thái lẫn ảnh chụp đọc bằng một ranh giới đồng bộ hoặc thay thế nguyên tử phù hợp. Với nhiều instance, đưa bảo đảm tới nguồn dữ liệu chung bằng cập nhật có điều kiện, version, giao dịch và mức cô lập đáp ứng bất biến. Chỉ dùng dữ liệu trễ ở những nơi hợp đồng cho phép, và chuẩn bị cách đối soát, chống trùng khi yêu cầu được gửi lại. Đánh giá độ tin cậy bằng **hành vi cuối cùng được cam kết cho người dùng**, không chỉ bằng việc từng biến riêng lẻ trông có vẻ hợp lệ.
+**Consistency under concurrent access** is not merely reading a latest value. It is the ability to uphold **invariants across related data**, publish complete states, and resolve competing operations accurately. In Java, protect both state transitions and read snapshots with a suitable synchronization boundary or atomic replacement. Across multiple instances, push guarantees to the shared data source via conditional updates, versioning, transactions, and isolation levels matching the invariants. Use lagging data only where contracts permit, and prepare reconciliation and deduplication for retried requests. Judge reliability by **the final outcomes delivered to users**, not by individual variables looking valid in isolation.

@@ -1,65 +1,65 @@
-# Dùng `-am` để build cả các mô-đun đầu vào trong Maven Reactor
+# Using `-am` to Build Upstream Input Modules in the Maven Reactor
 
-## 1. Vấn đề: build một module nhưng thiếu module nó phụ thuộc
+## 1. The Problem: Building One Module While Missing the Modules It Depends On
 
-Trong một dự án Maven nhiều mô-đun, bạn có thể có ba module liên kết:
+In a multi-module Maven project, you may have three linked modules:
 
 ~~~text
 foundation  ──►  service  ──►  cli
 
-   (cung cấp)       (sử dụng foundation)
-                        cli sử dụng service
+   (provides)     (uses foundation)
+                       cli uses service
 ~~~
 
-Mũi tên ở sơ đồ này biểu thị **chiều cung cấp cho module phía sau**, không phải chiều viết dependency trong POM. Ở góc nhìn Maven, `cli` **phụ thuộc vào** `service` và `service` **phụ thuộc vào** `foundation`.
+The arrows in this diagram indicate the **direction of providing to a downstream module**, not the direction dependencies are written in the POM. From Maven's perspective, `cli` **depends on** `service`, and `service` **depends on** `foundation`.
 
-Bạn muốn chỉ build ứng dụng `cli`, không build các module không liên quan. Nếu chạy:
+You want to build only the `cli` application without building unrelated modules. If you run:
 
 ~~~bash
 mvn -pl :cli package
 ~~~
 
-Maven có thể thất bại vì chưa tìm được artifact của `service` hoặc `foundation` trong local/remote repository; nguy hiểm hơn, nó có thể thành công nhờ bản dependency **cũ** đã cài trước đó.
+Maven may fail because it cannot find the `service` or `foundation` artifacts in local/remote repositories; worse yet, it may succeed using an **old** dependency version installed previously.
 
-Lệnh đúng trong trường hợp muốn build cả các module cần thiết **từ source hiện có trong cùng Reactor** là:
+The right command when you want to build all required modules **from current sources inside the same Reactor** is:
 
 ~~~bash
 mvn -pl :cli -am package
 ~~~
 
-Trong đó:
+Here:
 
-- `-pl` là viết tắt của `--projects`: chọn những Maven projects/module muốn build.
-- `:cli` là selector theo **artifactId**; dấu hai chấm là một phần cú pháp selector.
-- `-am` là viết tắt của `--also-make`: build thêm các Maven projects trong Reactor **mà những projects đã chọn cần tới**.
-- `package` là lifecycle phase chạy cho các projects đã được chọn vào build.
+- `-pl` is short for `--projects`: selects the Maven projects/modules you want to build.
+- `:cli` is a selector by **`artifactId`**; the colon is part of the selector syntax.
+- `-am` is short for `--also-make`: additionally builds the Maven projects in the Reactor **that the selected projects require**.
+- `package` is the lifecycle phase executed for all projects selected into the build.
 
-Bài Knowledge thuộc nhóm **Reactor nhiều mô-đun** và tập trung sâu vào ý nghĩa, điều kiện, giới hạn và cách dùng `-am`, không lẫn nó với `-amd` hoặc build toàn bộ Reactor.
+This Knowledge article belongs to the **Multi-Module Reactor** topic and focuses deeply on the meaning, conditions, limits, and usage of `-am`, without confusing it with `-amd` or building the full Reactor.
 
-**Kết quả cần đạt sau bài học:**
+**Expected learning outcomes:**
 
-1. Hiểu Reactor thu thập modules, sắp thứ tự và thực thi build.
-2. Biết khi nào cần `-pl ... -am` và tại sao chỉ `-pl` có thể dùng dependency cũ.
-3. Phân biệt **module upstream** (đầu vào) và **module downstream** (tiêu thụ).
-4. Hiểu `-am` chỉ xét những projects hiện có trong Reactor, không tải source của mọi dependency từ internet.
-5. Dựng một Maven project Java 17 có root aggregator, ba modules phụ thuộc nối tiếp và một module độc lập.
-6. Chạy các lệnh `-pl`, `-am`, `-amd`, `test`, `package`, `install` và dự đoán đúng Reactor Build Order.
-7. Phân biệt aggregation, inheritance, dependency graph và `dependencyManagement`.
-8. Khắc phục tình huống chọn sai POM, thiếu module, dependency version lệch, test thất bại ở module upstream hoặc multi-module build ở CI.
+1. Understand how the Reactor collects modules, orders them, and executes the build.
+2. Know when `-pl ... -am` is needed and why `-pl` alone can use stale dependencies.
+3. Distinguish **upstream modules** (inputs) from **downstream modules** (consumers).
+4. Understand `-am` only considers projects currently in the Reactor, rather than downloading source for every dependency from the internet.
+5. Build a Java 17 Maven project with a root aggregator, three sequentially dependent modules, and one independent module.
+6. Run `-pl`, `-am`, `-amd`, `test`, `package`, `install` commands and accurately predict the Reactor Build Order.
+7. Distinguish aggregation, inheritance, dependency graph, and `dependencyManagement`.
+8. Troubleshoot picking the wrong POM, missing modules, mismatched dependency versions, upstream test failures, and multi-module builds in CI.
 
-Phạm vi: **Apache Maven 3.x**, POM model 4.0.0, Java 17. Maven 4 có những điểm khác trong cơ chế tìm project root/chọn subprojects, nên không áp dụng tùy tiện các hành vi đặc thù của Maven 4 vào bài này.
+Scope: **Apache Maven 3.x**, POM model 4.0.0, Java 17. Maven 4 differs in project root discovery and subproject selection, so do not arbitrarily apply Maven 4-specific behaviors to this lesson.
 
-## 2. Maven Reactor là gì?
+## 2. What Is the Maven Reactor?
 
-Trong Maven, một POM aggregator có `<modules>` có thể thu thập nhiều Maven projects. Cơ chế thực thi chung được gọi là **Reactor**.
+In Maven, an aggregator POM with `<modules>` can collect multiple Maven projects. The overall execution mechanism is called the **Reactor**.
 
-Theo hướng dẫn chính thức của Apache Maven, Reactor có ba việc quan trọng:
+According to the official Apache Maven guide, the Reactor performs three key tasks:
 
-1. **Thu thập** các Maven projects/modules khả dụng trong build.
-2. **Sắp xếp** các projects sao cho module cần thiết được build trước module phụ thuộc.
-3. **Build** tập projects được chọn theo thứ tự và phase/goal yêu cầu.
+1. **Collect** the Maven projects/modules available in the build.
+2. **Sort** the projects so required modules are built before dependent modules.
+3. **Build** the selected set of projects according to the required order and phases/goals.
 
-Một root aggregator thường có:
+A root aggregator typically has:
 
 ~~~xml
 <packaging>pom</packaging>
@@ -71,46 +71,46 @@ Một root aggregator thường có:
 </modules>
 ~~~
 
-Phần tử `<module>` là **đường dẫn thư mục tương đối** chứa một POM module, không phải tên groupId hay dependency tọa độ. Nếu `cli/pom.xml` tồn tại, `<module>cli</module>` hợp lệ.
+The `<module>` element is a **relative directory path** containing a module POM, not a groupId name or dependency coordinates. If `cli/pom.xml` exists, `<module>cli</module>` is valid.
 
-**Có mặt trong `<modules>` không tự tạo dependency giữa các modules.** Để nói `cli` dùng `service`, module `cli` phải khai báo dependency (hoặc một quan hệ được Maven Reactor biết như plugin/build extension, tùy tình huống).
+**Being present in `<modules>` does not automatically create dependencies between modules.** To state that `cli` uses `service`, module `cli` must declare a dependency (or another relationship recognized by the Maven Reactor such as a plugin/build extension, depending on the scenario).
 
-### Reactor khác local Maven repository
+### Reactor vs. Local Maven Repository
 
-- **Reactor:** tập projects đang tham gia **lần gọi Maven hiện tại**.
-- **Local repository:** kho cache/artifacts đã cài ở `~/.m2/repository` hoặc nơi tùy chỉnh.
-- **Remote repository:** kho như Maven Central hoặc repository nội bộ.
+- **Reactor:** the set of projects participating in the **current Maven invocation**.
+- **Local repository:** cache/artifacts store installed at `~/.m2/repository` or a custom path.
+- **Remote repository:** stores such as Maven Central or an internal repository.
 
-`-am` chỉ thêm **projects từ Reactor** vào tập cần build. Nó không có nghĩa Maven sẽ tự tìm source code của dependency ở remote repository. Nếu một dependency bên ngoài không nằm trong Reactor, Maven vẫn giải quyết nó bằng cơ chế repository thông thường.
+`-am` only adds **projects from the Reactor** to the build set. It does not mean Maven fetches dependency source code from remote repositories. If an external dependency is outside the Reactor, Maven resolves it via the usual repository mechanism.
 
-## 3. `-pl` chọn project; `-am` mở rộng sang các đầu vào
+## 3. `-pl` Selects the Project; `-am` Expands to Inputs
 
-Cú pháp thường gặp:
+Common syntax:
 
 ~~~bash
 mvn -pl :cli -am clean package
 ~~~
 
-Viết đầy đủ:
+Full form:
 
 ~~~bash
 mvn --projects :cli --also-make clean package
 ~~~
 
-Với Maven 3, có nhiều cách chỉ định project ở `-pl`:
+In Maven 3, there are several ways to specify a project in `-pl`:
 
-| Selector | Ý nghĩa | Khi nào tiện |
+| Selector | Meaning | When Useful |
 | --- | --- | --- |
-| `-pl cli` | Chọn module theo **đường dẫn tương đối** `cli`. | Có cấu trúc thư mục rõ ràng từ root aggregator. |
-| `-pl :cli` | Chọn project theo **artifactId** `cli`. | Muốn không phụ thuộc đường dẫn thư mục đơn giản. |
-| `-pl dev.example:cli` | Chọn theo **groupId:artifactId**. | Có artifactId trùng trong tập Reactor. |
-| `-pl :cli,:tools` | Chọn **nhiều** projects, cách nhau bằng dấu phẩy. | Muốn build một số mục tiêu cùng lúc. |
+| `-pl cli` | Selects the module by **relative path** `cli`. | Clear directory layout from the root aggregator. |
+| `-pl :cli` | Selects the project by **`artifactId`** `cli`. | Wanting independence from simple directory paths. |
+| `-pl dev.example:cli` | Selects by **`groupId:artifactId`**. | Duplicate `artifactId`s exist in the Reactor. |
+| `-pl :cli,:tools` | Selects **multiple** projects, comma-separated. | Wanting to build several targets at once. |
 
-Dấu `:` trong `:cli` rất quan trọng: một selector tên trần như `cli` là đường dẫn, không phải tự động artifactId. Nếu thư mục tên khác artifactId, `-pl cli` và `-pl :cli` có thể chọn khác nhau hoặc một lệnh thất bại.
+The `:` in `:cli` is critical: a bare selector like `cli` is a path, not automatically an `artifactId`. If the folder name differs from `artifactId`, `-pl cli` and `-pl :cli` can select different things or one command can fail.
 
-### Ý nghĩa logic
+### Logical Meaning
 
-Giả sử phụ thuộc:
+Suppose dependencies are:
 
 ~~~text
 foundation
@@ -121,91 +121,91 @@ service
    │ dependency
 cli
 
-tools (độc lập)
+tools (independent)
 ~~~
 
-Khi bạn chọn `-pl :cli`:
+When you select `-pl :cli`:
 
 ~~~text
-Chỉ chọn: cli
+Selected only: cli
 ~~~
 
-Khi thêm `-am`:
+When you add `-am`:
 
 ~~~text
-Chọn ban đầu: cli
-Các đầu vào trong Reactor: service, foundation
-Các POM parent cần thiết trong Reactor: parent aggregator nếu có
-Không cần: tools
+Initial selection: cli
+Inputs in Reactor: service, foundation
+Required parent POMs in Reactor: parent aggregator if present
+Not needed: tools
 ~~~
 
-Maven sắp xếp sao cho `foundation` build trước `service`, rồi `cli`. Module độc lập `tools` không tham gia trừ khi được chọn riêng hoặc có quan hệ khiến nó cần thiết.
+Maven sorts so `foundation` builds before `service`, then `cli`. The independent module `tools` does not participate unless selected explicitly or required by a relationship.
 
-**Không có quy tắc “`-am` = build mọi module trước trong danh sách `<modules>`”.** `-am` dựa trên **quan hệ giữa projects**, không dựa đơn thuần vào vị trí trước/sau trong XML.
+**There is no rule "`-am` = build every earlier module in the `<modules>` list."** `-am` relies on **relationships between projects**, not merely earlier/later position in XML.
 
-## 4. Đồ thị module đầu vào và đầu ra
+## 4. Graph of Input and Output Modules
 
-Hãy gọi:
+Let us call:
 
-- **Upstream modules**: các modules cung cấp dependency/đầu vào cho module được chọn.
-- **Downstream modules**: các modules phụ thuộc vào module được chọn.
+- **Upstream modules**: modules providing dependencies/inputs to the selected module.
+- **Downstream modules**: modules depending on the selected module.
 
-Với chuỗi:
+For the chain:
 
 ~~~text
 foundation -> service -> cli
 ~~~
 
-thì:
+we have:
 
-| Module đang xét | Upstream (cần từ nó) | Downstream (cần nó) |
+| Module Considered | Upstream (Needed from It) | Downstream (Needs It) |
 | --- | --- | --- |
-| `foundation` | Không có module thư viện upstream trong sơ đồ | `service`, gián tiếp `cli` |
+| `foundation` | No upstream library module in diagram | `service`, indirectly `cli` |
 | `service` | `foundation` | `cli` |
-| `cli` | `service`, gián tiếp `foundation` | Không có |
-| `tools` | Không có | Không có |
+| `cli` | `service`, indirectly `foundation` | None |
+| `tools` | None | None |
 
-Đồ thị này là đồ thị **dependency giữa modules**, không phải đồ thị gọi hàm ở runtime. Một project vẫn có thể phụ thuộc vào external libraries như JUnit, nhưng chúng không phải reactor modules của demo.
+This graph is a **module dependency graph**, not a runtime call graph. A project can still depend on external libraries like JUnit, yet they are not reactor modules in the demo.
 
-### `-am` và `-amd` ngược hướng
+### `-am` and `-amd` Point in Opposite Directions
 
-| Cờ | Tên dài | Phạm vi |
+| Flag | Long Name | Scope |
 | --- | --- | --- |
-| `-am` | `--also-make` | Build thêm projects mà những projects được chọn **cần**. |
-| `-amd` | `--also-make-dependents` | Build thêm projects **phụ thuộc vào** những projects được chọn. |
+| `-am` | `--also-make` | Also builds projects that the selected projects **need**. |
+| `-amd` | `--also-make-dependents` | Also builds projects that **depend on** the selected projects. |
 
-Ví dụ:
+For example:
 
 ~~~bash
 mvn -pl :cli -am package
 ~~~
 
-chọn `cli` và các upstream `service`, `foundation`.
+selects `cli` and upstream `service`, `foundation`.
 
-Ngược lại:
+Conversely:
 
 ~~~bash
 mvn -pl :foundation -amd package
 ~~~
 
-hướng đến `foundation` và các downstream `service`, `cli`. Trong demo, `tools` độc lập nên không được chọn. `-amd` phù hợp khi thay thư viện lõi và muốn xem các module tiêu thụ còn build/test được không.
+targets `foundation` and downstream `service`, `cli`. In the demo, `tools` is independent and is not selected. `-amd` is suitable when modifying a core library and checking whether consuming modules still build/test.
 
-**Cẩn trọng:** với đồ thị thực có nhánh phụ thuộc phức tạp, hãy kiểm tra Reactor Build Order/summary. Đừng suy đoán danh sách cuối từ một đồ thị đơn giản khi project có plugin dependencies, parent, profiles hoặc modules con lồng nhau.
+**Caution:** in real graphs with complex dependency branches, inspect Reactor Build Order/Summary. Do not guess the final list from a simple diagram when a project has plugin dependencies, parents, profiles, or nested submodules.
 
-## 5. Reactor sắp xếp theo quan hệ thực, không chỉ theo thứ tự XML
+## 5. Reactor Sorts by Actual Relationships, Not Only XML Order
 
-Apache Maven 3 mô tả những quan hệ được Reactor xét khi sắp xếp projects:
+Apache Maven 3 describes the relationships considered by the Reactor when sorting projects:
 
-- Dependency của một project vào một module khác trong cùng build.
-- Plugin declaration nếu plugin cũng là module trong build.
-- Plugin dependency trên một module trong build.
-- Build extension sử dụng module trong build.
-- Quan hệ POM parent khi parent là project trong build.
-- Thứ tự `<modules>` làm quy tắc khi không có các quan hệ trên buộc một thứ tự khác.
+- A project's dependency on another module in the same build.
+- A plugin declaration if the plugin is also a module in the build.
+- A plugin dependency on a module in the build.
+- A build extension using a module in the build.
+- A POM parent relationship when the parent is a project in the build.
+- `<modules>` order as a tie-breaker when none of the relationships above force another order.
 
-**Quan trọng:** chỉ các tham chiếu thật sự được instantiate mới ảnh hưởng Reactor sorting. Chỉ liệt kê một dependency trong `<dependencyManagement>` hoặc plugin trong `<pluginManagement>` **không tự tạo cạnh dependency** và không làm Reactor bắt buộc build module đó trước.
+**Important:** only references that are actually instantiated affect Reactor sorting. Merely listing a dependency in `<dependencyManagement>` or a plugin in `<pluginManagement>` **does not create a dependency edge** and does not force the Reactor to build that module first.
 
-Ví dụ root POM cố tình để module `cli` trước `foundation`:
+For example, the root POM intentionally places `cli` before `foundation`:
 
 ~~~xml
 <modules>
@@ -216,21 +216,21 @@ Ví dụ root POM cố tình để module `cli` trước `foundation`:
 </modules>
 ~~~
 
-Nếu `cli` khai báo dependency vào `service` và `service` khai báo dependency vào `foundation`, Reactor vẫn phải sắp xếp `foundation` và `service` trước `cli`. Không nên dựa vào thứ tự modules trong root POM để sửa lỗi dependency thiếu: phải sửa **dependency declarations đúng**.
+If `cli` declares a dependency on `service` and `service` declares a dependency on `foundation`, the Reactor still must order `foundation` and `service` before `cli`. Never rely on module order in the root POM to patch missing dependencies: fix the **proper dependency declarations**.
 
-### Aggregation và inheritance là hai khái niệm khác nhau
+### Aggregation and Inheritance Are Two Distinct Concepts
 
-**Aggregation** là root POM có `<modules>` để thu thập project.
+**Aggregation** is the root POM having `<modules>` to collect projects.
 
-**Inheritance** là module con khai báo `<parent>` để kế thừa groupId/version/properties/pluginManagement và những phần POM hợp lệ khác.
+**Inheritance** is a child module declaring `<parent>` to inherit `groupId`/`version`/`properties`/`pluginManagement` and other eligible POM sections.
 
-Một project có thể được aggregate nhưng **không cần** inherit chính POM aggregator đó; ngược lại module có parent POM nhưng root build hiện tại không nhất thiết aggregate mọi module cùng repository. Trong demo, root vừa là **aggregator vừa là parent** để đơn giản.
+A project can be aggregated without **needing** to inherit that aggregator POM; conversely, a module can have a parent POM while the current root build does not aggregate every module in the repository. In the demo, root is both **aggregator and parent** for simplicity.
 
-Việc root có `packaging=pom` không có nghĩa root là một Java JAR. Root thường thực hiện mục đích quản lý cấu hình chung và tạo POM artifact của chính nó.
+Root having `packaging=pom` does not make root a Java JAR. Root typically manages shared configuration and produces its own POM artifact.
 
-## 6. Ví dụ Java 17: bốn modules, ba dependency nối tiếp
+## 6. Java 17 Example: Four Modules, Three Sequential Dependencies
 
-Ta tạo project:
+Let us create the project:
 
 ~~~text
 maven-am-demo/
@@ -251,18 +251,18 @@ maven-am-demo/
     └── src/main/java/dev/example/tools/ToolsMain.java
 ~~~
 
-Các modules có vai trò:
+Module roles:
 
-- `foundation`: cung cấp hàm tạo thông điệp.
-- `service`: dùng `foundation` để tạo lời chào.
-- `cli`: dùng `service` để in lời chào.
-- `tools`: module ứng dụng độc lập, **không liên quan đến CLI**; giúp bạn quan sát `-am` có chọn thừa module không.
+- `foundation`: provides a message builder function.
+- `service`: uses `foundation` to build a greeting.
+- `cli`: uses `service` to print the greeting.
+- `tools`: independent application module, **unrelated to CLI**; lets you observe whether `-am` selects extra modules.
 
-Có một JUnit 5 test trong `foundation` để kiểm tra rằng khi `-am` chọn upstream, **lifecycle test phase cũng chạy cho module đầu vào**, chứ không chỉ lấy artifact từ cache.
+There is a JUnit 5 test in `foundation` to verify that when `-am` selects upstream, the **`test` lifecycle phase also runs for the upstream input module**, rather than merely pulling an artifact from cache.
 
-### 6.1. Root `pom.xml` hoàn chỉnh
+### 6.1. Complete Root `pom.xml`
 
-Tạo file `maven-am-demo/pom.xml`:
+Create `maven-am-demo/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -312,7 +312,7 @@ Tạo file `maven-am-demo/pom.xml`:
 </project>
 ~~~
 
-**Tại sao cố tình đặt `cli` trước `foundation` trong `<modules>`?** Để chứng minh Maven không buộc build modules theo thứ tự khai báo khi có dependency graph. Root POM quản lý version compiler/Surefire/JAR plugins, nhưng phần `pluginManagement` **không tự tạo quan hệ module dependency**.
+**Why intentionally place `cli` before `foundation` in `<modules>`?** To prove Maven does not force modules to build in declaration order when a dependency graph exists. The root POM manages Compiler/Surefire/JAR plugin versions, yet the `pluginManagement` section **does not automatically create module dependency relationships**.
 
 ### 6.2. `foundation/pom.xml`
 
@@ -343,7 +343,7 @@ Tạo file `maven-am-demo/pom.xml`:
 </project>
 ~~~
 
-Ở đây parent cung cấp groupId, version và các plugin versions; module chỉ thêm artifactId `foundation` và test dependency. JUnit từ Maven repository là **external dependency**, không phải module được `-am` build từ source trong demo.
+Here the parent supplies `groupId`, `version`, and plugin versions; the module only adds `artifactId` `foundation` and the test dependency. JUnit from the Maven repository is an **external dependency**, not a module built from source by `-am` in the demo.
 
 ### 6.3. `foundation/src/main/java/dev/example/foundation/MessageSource.java`
 
@@ -360,7 +360,7 @@ public final class MessageSource {
 }
 ~~~
 
-Đây là mã Java 17 hợp lệ, không có external runtime dependency.
+This is valid Java 17 code with no external runtime dependencies.
 
 ### 6.4. `foundation/src/test/java/dev/example/foundation/MessageSourceTest.java`
 
@@ -381,9 +381,9 @@ class MessageSourceTest {
 }
 ~~~
 
-Tên class `MessageSourceTest` phù hợp discovery convention của Maven Surefire; JUnit Jupiter 5.11.4 chạy test. Khi `foundation` tham gia build tới phase `test` hoặc xa hơn (như `package`/`verify`), test method này được kiểm tra.
+The class name `MessageSourceTest` matches Maven Surefire's discovery convention; JUnit Jupiter 5.11.4 runs the test. When `foundation` participates in a build up to the `test` phase or later (such as `package`/`verify`), this test method is verified.
 
-**Không kết luận chỉ từ một dòng test log rằng tất cả modules đã được build.** Reactor summary mới là nơi xem module nào tham gia.
+**Do not conclude from a single test log line alone that every module was built.** The Reactor Summary is where you inspect which modules participated.
 
 ### 6.5. `service/pom.xml`
 
@@ -413,9 +413,9 @@ Tên class `MessageSourceTest` phù hợp discovery convention của Maven Suref
 </project>
 ~~~
 
-Đây là **cạnh dependency thực** trong Reactor: `service` cần `foundation`. Biểu thức `${project.version}` dùng version của project `service` đã kế thừa là `1.0-SNAPSHOT`.
+This is an **actual dependency edge** in the Reactor: `service` needs `foundation`. The expression `${project.version}` evaluates to `service`'s inherited version, `1.0-SNAPSHOT`.
 
-**Quan trọng:** nếu bỏ hẳn dependency khỏi `service` và chỉ khai báo `foundation` trong `dependencyManagement` của parent, không thể import `MessageSource` từ Java code service theo cách tự động. DependencyManagement chỉ quản lý version/scope/... của dependency **khi dependency được khai báo**.
+**Important:** if you omit the dependency from `service` completely and only declare `foundation` in the parent's `dependencyManagement`, `service` Java code cannot import `MessageSource` automatically. `dependencyManagement` only manages the version/scope/etc. of a dependency **when the dependency is declared**.
 
 ### 6.6. `service/src/main/java/dev/example/service/GreetingService.java`
 
@@ -434,7 +434,7 @@ public final class GreetingService {
 }
 ~~~
 
-Method này gọi class từ `foundation`. Maven phải cung cấp `foundation` khi compile `service`. Lệnh `-am` cho phép build version nguồn mới của `foundation` trong cùng invocation thay vì hy vọng local repository đã có artifact phù hợp.
+This method calls a class from `foundation`. Maven must provide `foundation` when compiling `service`. The `-am` option allows building the fresh source version of `foundation` within the same invocation instead of hoping the local repository already has a matching artifact.
 
 ### 6.7. `cli/pom.xml`
 
@@ -464,7 +464,7 @@ Method này gọi class từ `foundation`. Maven phải cung cấp `foundation` 
 </project>
 ~~~
 
-`cli` phụ thuộc **trực tiếp** vào `service`. `service` phụ thuộc vào `foundation`, nên `foundation` là dependency **gián tiếp/transitive** của `cli`. `-am` phải xét các dependency modules cần thiết trong graph của Reactor, không chỉ module nằm một cạnh ngay sát project đã chọn.
+`cli` depends **directly** on `service`. `service` depends on `foundation`, so `foundation` is an **indirect/transitive** dependency of `cli`. `-am` must traverse required dependency modules in the Reactor graph, not just the module one edge away from the selected project.
 
 ### 6.8. `cli/src/main/java/dev/example/cli/Main.java`
 
@@ -483,9 +483,9 @@ public final class Main {
 }
 ~~~
 
-Chương trình in lời chào được tạo xuyên qua hai module upstream. Nó không dùng thư viện ngoài JDK ngoài chính các reactor modules đã khai báo.
+The program prints a greeting constructed across two upstream modules. It uses no libraries outside the JDK other than the declared reactor modules themselves.
 
-### 6.9. `tools/pom.xml` — module độc lập
+### 6.9. `tools/pom.xml` — Independent Module
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -505,7 +505,7 @@ Chương trình in lời chào được tạo xuyên qua hai module upstream. N�
 </project>
 ~~~
 
-`tools` không khai báo dependency trên `foundation`, `service` hay `cli`. Mặc dù có mặt trong root `<modules>`, nó **không là upstream input của CLI**.
+`tools` declares no dependencies on `foundation`, `service`, or `cli`. Even though it sits in root `<modules>`, it is **not an upstream input of CLI**.
 
 ### 6.10. `tools/src/main/java/dev/example/tools/ToolsMain.java`
 
@@ -522,11 +522,11 @@ public final class ToolsMain {
 }
 ~~~
 
-Class này chỉ nhằm minh họa rằng project `tools` có thể build độc lập. Nó không được CLI gọi, và trong lệnh `-pl :cli -am`, module `tools` không nằm trong tập projects được build.
+This class merely illustrates that project `tools` can build independently. It is not called by CLI, and in `-pl :cli -am`, module `tools` is absent from the set of built projects.
 
-## 7. Thực hành A — build toàn bộ Reactor
+## 7. Lab A — Building the Full Reactor
 
-Từ thư mục `maven-am-demo` chứa root `pom.xml`:
+From directory `maven-am-demo` containing root `pom.xml`:
 
 ~~~bash
 mvn --version
@@ -534,7 +534,7 @@ java -version
 mvn clean package
 ~~~
 
-Lệnh **không dùng `-pl`** thông thường build tất cả projects mà aggregator đã thu thập:
+A command **without `-pl`** normally builds all projects collected by the aggregator:
 
 ~~~text
 maven-am-demo (parent/aggregator)
@@ -544,70 +544,70 @@ cli
 tools
 ~~~
 
-Với dependency graph đã khai báo, `foundation` phải đứng trước `service` và `service` trước `cli`. Vì `tools` độc lập, vị trí của nó so với các modules không phụ thuộc có thể phụ thuộc thứ tự modules hoặc cách Reactor sắp xếp. **Không dùng một thứ tự đầy đủ duy nhất của cả năm modules làm assertion cứng nếu nhiều thứ tự đều hợp lệ.**
+With the declared dependency graph, `foundation` must precede `service` and `service` must precede `cli`. Because `tools` is independent, its position relative to unrelated modules depends on `<modules>` order or how the Reactor sorts. **Do not treat a single full ordering of all five modules as a strict assertion when multiple orders are valid.**
 
-Khi thành công:
+Upon success:
 
-- `foundation/target/classes` có `MessageSource.class`.
-- `service/target/classes` có `GreetingService.class`.
-- `cli/target/classes` có `Main.class`.
-- `tools/target/classes` có `ToolsMain.class`.
-- Surefire ở `foundation` có thể in tổng **1 test, 0 failures, 0 errors, 0 skipped**.
-- Các module JAR có thể tạo file `foundation-1.0-SNAPSHOT.jar`, `service-1.0-SNAPSHOT.jar`, `cli-1.0-SNAPSHOT.jar` và `tools-1.0-SNAPSHOT.jar`.
+- `foundation/target/classes` has `MessageSource.class`.
+- `service/target/classes` has `GreetingService.class`.
+- `cli/target/classes` has `Main.class`.
+- `tools/target/classes` has `ToolsMain.class`.
+- Surefire in `foundation` reports a total of **1 test, 0 failures, 0 errors, 0 skipped**.
+- The module JARs produce `foundation-1.0-SNAPSHOT.jar`, `service-1.0-SNAPSHOT.jar`, `cli-1.0-SNAPSHOT.jar`, and `tools-1.0-SNAPSHOT.jar`.
 
-Đây là **kết quả kỳ vọng** cho source/POM của bài, không phải toàn bộ log Maven cố định. Đường dẫn, thời lượng và thứ tự các project độc lập tùy build.
+These are **expected outcomes** for the lesson's sources/POMs, not a fixed full Maven log. Paths, durations, and independent project ordering vary by build.
 
-## 8. Thực hành B — chỉ `-pl`, không `-am`
+## 8. Lab B — `-pl` Only, Without `-am`
 
-Chạy trong root:
+Run in root:
 
 ~~~bash
 mvn -pl :cli package
 ~~~
 
-Tập projects được yêu cầu chỉ là `cli`. Maven sẽ **không tự build mọi upstream từ source** chỉ vì code trong module đó import chúng. Nó cố giải quyết `dev.example:service:1.0-SNAPSHOT` và các dependencies liên quan theo cơ chế Maven.
+The requested project set is only `cli`. Maven will **not automatically build all upstreams from source** just because code in that module imports them. It attempts to resolve `dev.example:service:1.0-SNAPSHOT` and related dependencies via Maven's standard resolution.
 
-Có hai khả năng điển hình:
+Two typical outcomes exist:
 
-1. **Chưa có artifact phù hợp trong repositories** → build `cli` có thể fail vì không giải quyết được `service` hoặc parent/dependency metadata.
-2. **Đã có artifacts cũ trong local repository** → build có thể pass nhưng dùng version binary cũ, không phản ánh chỉnh sửa source mới ở `service` hoặc `foundation`.
+1. **No matching artifact in repositories** → building `cli` fails because `service` or parent/dependency metadata cannot be resolved.
+2. **Stale artifacts already exist in the local repository** → the build may pass yet use an old binary version, failing to reflect recent source edits in `service` or `foundation`.
 
-Vì vậy không nên viết tài liệu rằng “`mvn -pl :cli package` luôn fail” hoặc “luôn dùng source mới”. Kết quả phụ thuộc cache/repositories và project context.
+Therefore documentation should never claim "`mvn -pl :cli package` always fails" or "always uses fresh source." The outcome depends on cache/repositories and project context.
 
-### Vì sao chỉ build `cli` dễ gây nhầm?
+### Why Is Building Only `cli` Misleading?
 
-Giả sử bạn đã thay:
+Suppose you modified:
 
 ~~~java
 return MessageSource.message(name) + " via service";
 ~~~
 
-ở `GreetingService.java` nhưng chỉ chạy `mvn -pl :cli package`. Nếu Maven lấy `service-1.0-SNAPSHOT.jar` đã cài trước đó, bytecode đang chạy **không nhất thiết** chứa thay đổi mới. `-am` là cách buộc các upstream reactor projects tham gia cùng build invocation.
+in `GreetingService.java` yet only ran `mvn -pl :cli package`. If Maven picks up a previously installed `service-1.0-SNAPSHOT.jar`, the bytecode running **does not necessarily** include the new change. `-am` is the way to force upstream reactor projects to join the same build invocation.
 
-**Không dùng việc build success một mình làm bằng chứng upstream source đã được biên dịch lại.** Hãy xem Reactor Build Order/summary.
+**Do not use build success alone as proof that upstream source was recompiled.** Inspect the Reactor Build Order/Summary.
 
-## 9. Thực hành C — `-pl :cli -am`: build cả các đầu vào
+## 9. Lab C — `-pl :cli -am`: Building Inputs Too
 
-Lệnh trọng tâm:
+Key command:
 
 ~~~bash
 mvn -pl :cli -am clean package
 ~~~
 
-Maven chọn `cli` rồi mở rộng tập thành các upstream projects có trong Reactor:
+Maven selects `cli` and then expands the set to upstream projects present in the Reactor:
 
 ~~~text
-maven-am-demo (POM parent)
+maven-am-demo (parent POM)
 foundation
 service
 cli
 ~~~
 
-**Không chọn `tools`**, vì nó không phục vụ dependency của CLI.
+**`tools` is not selected**, because it does not satisfy any dependency of CLI.
 
-### Thứ tự bắt buộc theo graph
+### Mandatory Graph Order
 
-Trong ví dụ này, các ràng buộc cần thỏa:
+In this example, constraints to satisfy:
 
 ~~~text
 parent POM
@@ -622,9 +622,9 @@ service
 cli
 ~~~
 
-Vì cả ba modules dùng cùng parent POM trong Reactor và dependency chain rõ ràng, thứ tự trên là kết quả mong đợi. Để kiểm chứng, tìm đoạn `Reactor Build Order` và `Reactor Summary` trong Maven log.
+Because all three modules share the same parent POM in the Reactor and have a clear dependency chain, the order above is expected. To verify, look for `Reactor Build Order` and `Reactor Summary` in the Maven log.
 
-Một **đoạn tóm tắt minh họa**:
+An **illustrative summary**:
 
 ~~~text
 [INFO] Reactor Build Order:
@@ -641,23 +641,23 @@ Một **đoạn tóm tắt minh họa**:
 [INFO] BUILD SUCCESS
 ~~~
 
-Tên hiển thị, dấu chấm, version và thời lượng trong log thật có thể khác. **Điểm kiểm tra được là tập projects và quan hệ build order**, không phải sao chép chính xác spacing.
+Display names, dots, versions, and durations in real logs may differ. **What is verifiable is the project set and build-order relationships**, not exact whitespace matching.
 
-### Nếu `tools/target` vẫn còn thì sao?
+### What If `tools/target` Still Exists?
 
-Giả sử bạn đã chạy full build trước đó, sau đó chạy selective build. Vì `tools` không được chọn, các file cũ ở `tools/target` có thể vẫn tồn tại; việc nhìn thấy thư mục này **không chứng minh** `tools` đã được build trong lệnh `-pl :cli -am` hiện tại.
+Suppose you ran a full build earlier and then ran a selective build. Because `tools` was not selected, old files in `tools/target` can still remain on disk; seeing that directory **does not prove** `tools` was built in the current `-pl :cli -am` command.
 
-Quan trọng hơn: `clean` trong một reactor build chọn lọc chỉ chạy trên các projects được thực thi. Nó không dọn toàn bộ mọi `target` của các module không chọn. Để khẳng định có tham gia build hay không, đọc Reactor summary của **đúng invocation**, không suy luận từ file cũ.
+More importantly, `clean` in a selective reactor build runs only on the executed projects. It does not clean every `target` directory of unselected modules. To confirm whether a module participated, read the Reactor Summary for **that exact invocation**, rather than inferring from old files.
 
-## 10. Kiểm chứng kết quả Java 17
+## 10. Verifying the Java 17 Output
 
-Sau khi:
+Once:
 
 ~~~bash
 mvn -pl :cli -am clean package
 ~~~
 
-đã build thành công, chạy Java với cả ba module output trên classpath.
+has built successfully, run Java with all three module outputs on the classpath.
 
 ### Linux/macOS (Bash)
 
@@ -671,80 +671,80 @@ java -cp "cli/target/classes:service/target/classes:foundation/target/classes" d
 java -cp "cli\target\classes;service\target\classes;foundation\target\classes" dev.example.cli.Main
 ~~~
 
-**Stdout chính xác của chương trình:**
+**Exact program stdout:**
 
 ~~~text
 Hello Maven from foundation via service
 ~~~
 
-Lý do cần cả ba directories:
+Why all three directories are required:
 
-- `cli/target/classes` chứa `Main.class`.
-- `service/target/classes` chứa `GreetingService.class`.
-- `foundation/target/classes` chứa `MessageSource.class`.
+- `cli/target/classes` holds `Main.class`.
+- `service/target/classes` holds `GreetingService.class`.
+- `foundation/target/classes` holds `MessageSource.class`.
 
-Dấu ngăn classpath là `:` trên Linux/macOS và `;` trên Windows. Trên Windows, dùng dấu nháy để shell không diễn giải dấu chấm phẩy như separator lệnh PowerShell.
+The classpath separator is `:` on Linux/macOS and `;` on Windows. On Windows, quote the argument so the shell does not interpret the semicolon as a PowerShell command separator.
 
-**Không dùng `java -jar cli/target/cli-1.0-SNAPSHOT.jar` trong demo**: JAR Plugin mặc định không thêm manifest `Main-Class` và không gộp reactor dependencies vào một JAR. Ví dụ chạy qua `java -cp` là phù hợp với main classes và classpath hiện có.
+**Do not run `java -jar cli/target/cli-1.0-SNAPSHOT.jar` in the demo**: the default JAR Plugin does not add a `Main-Class` manifest entry and does not bundle reactor dependencies into one JAR. Running via `java -cp` matches the existing main classes and classpath.
 
-### Dùng JARs thay directories cũng được
+### Using JARs Instead of Directories Also Works
 
-Sau `package` có thể chạy (Linux/macOS):
+After `package` you can run (Linux/macOS):
 
 ~~~bash
 java -cp "cli/target/cli-1.0-SNAPSHOT.jar:service/target/service-1.0-SNAPSHOT.jar:foundation/target/foundation-1.0-SNAPSHOT.jar" dev.example.cli.Main
 ~~~
 
-Kết quả vẫn là:
+The result is still:
 
 ~~~text
 Hello Maven from foundation via service
 ~~~
 
-Nhưng điều này chỉ đúng nếu các JAR thực tế đã được build đúng như demo. Nếu dự án dùng Shade, Assembly hoặc plugins thay archive, kiểm tra classpath và artifact phù hợp.
+However, this holds only if the JARs were built as in the demo. If a project uses Shade, Assembly, or plugins altering archives, verify the appropriate classpath and artifacts.
 
-## 11. Thực hành D — xem test upstream có chạy hay không
+## 11. Lab D — Checking Whether Upstream Tests Run
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -pl :cli -am clean test
 ~~~
 
-Vì `-am` đưa `foundation` vào Reactor build, Maven chạy lifecycle tới phase `test` cho module đó, nên `MessageSourceTest` được thực thi theo cấu hình Surefire.
+Because `-am` includes `foundation` in the Reactor build, Maven executes the lifecycle up to the `test` phase for that module, so `MessageSourceTest` runs per Surefire configuration.
 
-Bạn nên thấy ý nghĩa tương đương:
+You should see output equivalent in meaning to:
 
 ~~~text
 Running dev.example.foundation.MessageSourceTest
 Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 ~~~
 
-Đây là **log minh họa của plugin**, không phải toàn bộ stdout cố định. Khi build chỉ qua phase `test`, có thể chưa có các file JAR do `package` tạo, nhưng các classfiles ở `target/classes` của các modules đã được biên dịch, đủ để chạy Java `-cp` như mục 10.
+This is an **illustrative plugin log**, not fixed full stdout. When building only through `test`, JAR files produced by `package` may not exist yet, yet classfiles in each module's `target/classes` are already compiled, enough to run `java -cp` as in Section 10.
 
-### `-DskipTests` không làm `-am` hết hiệu lực
+### `-DskipTests` Does Not Disable `-am`
 
-Ví dụ:
+For example:
 
 ~~~bash
 mvn -pl :cli -am -DskipTests package
 ~~~
 
-`-am` vẫn chọn upstream modules như trước. `-DskipTests` yêu cầu plugins kiểm thử phù hợp **không chạy tests**; test source vẫn có thể được biên dịch. Không dùng `-DskipTests` như cách chọn module hoặc loại upstream khỏi Reactor.
+`-am` still selects upstream modules as before. `-DskipTests` asks compatible test plugins **not to execute tests**; test sources can still be compiled. Never use `-DskipTests` as a way to select modules or drop upstreams from the Reactor.
 
-Tùy chọn `-Dmaven.test.skip=true` thường bỏ cả **test compilation** và test execution ở các plugin hỗ trợ nó. Đây là hành vi khác `-DskipTests`, nhưng cả hai đều **không thay đổi hướng phụ thuộc của `-am`**.
+The `-Dmaven.test.skip=true` option typically skips both **test compilation** and test execution in plugins supporting it. That differs from `-DskipTests`, yet neither **changes `-am`'s dependency direction**.
 
-**Không khuyến nghị skip tests cho release/CI kiểm chứng** chỉ để làm Reactor Build Order ngắn hoặc tránh lỗi unit test tại upstream module.
+**Skipping tests is not recommended for release/CI verification** merely to shorten Reactor Build Order or bypass a unit test failure in an upstream module.
 
-## 12. Thực hành E — chỉ build đến `service`
+## 12. Lab E — Building Only up to `service`
 
-Lệnh:
+Command:
 
 ~~~bash
 mvn -pl :service -am clean package
 ~~~
 
-Các projects mong đợi:
+Expected projects:
 
 ~~~text
 maven-am-demo
@@ -752,21 +752,21 @@ foundation
 service
 ~~~
 
-`cli` là **downstream consumer** của `service` nên không được chọn bởi `-am`. `tools` độc lập nên cũng không được chọn.
+`cli` is a **downstream consumer** of `service`, so it is not selected by `-am`. `tools` is independent and is also not selected.
 
-Nếu bạn chỉ sửa `service` và muốn build module ấy cùng input, đây là lệnh phù hợp. Nếu muốn kiểm thử **cả CLI tiêu thụ service** có còn hoạt động hay không, cân nhắc `-amd` hoặc chọn `cli` làm mục tiêu thay vì chỉ `-am` trên service.
+If you only edited `service` and want to build it with its inputs, this is the right command. If you want to test **whether CLI consuming `service` still works**, consider `-amd` or targeting `cli` instead of just `-am` on `service`.
 
-## 13. Thực hành F — chiều ngược lại với `-amd`
+## 13. Lab F — The Reverse Direction with `-amd`
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -pl :foundation -amd clean package
 ~~~
 
-`-amd` là **also make dependents**: ngoài `foundation`, Reactor tìm những projects **phụ thuộc vào nó**, trực tiếp hoặc qua chuỗi modules. Trong demo, điều này bao gồm `service` và `cli`. `tools` độc lập không cần được chọn.
+`-amd` stands for **also make dependents**: in addition to `foundation`, the Reactor finds projects that **depend on it**, directly or across module chains. In the demo, this includes `service` and `cli`. Independent `tools` does not need to be selected.
 
-| Lệnh | Mục tiêu gốc | Hướng bổ sung | Các modules ứng dụng được mong đợi |
+| Command | Root Target | Expansion Direction | Expected Application Modules |
 | --- | --- | --- | --- |
 | `-pl :cli -am` | `cli` | Upstream | `foundation`, `service`, `cli` |
 | `-pl :service -am` | `service` | Upstream | `foundation`, `service` |
@@ -774,108 +774,108 @@ mvn -pl :foundation -amd clean package
 | `-pl :foundation -amd` | `foundation` | Downstream | `foundation`, `service`, `cli` |
 | `-pl :tools -am` | `tools` | Upstream | `tools` |
 
-Trong ví dụ, root parent POM có thể xuất hiện như project cần thiết vì các child inherit nó. Bảng tập trung vào **các module ứng dụng/JAR**, không hiển thị parent ở mỗi ô.
+In the example, the root parent POM can appear as a needed project because children inherit it. The table focuses on **application/JAR modules**, omitting parent from each cell.
 
-Khi đổi sang một project có nhánh phụ thuộc phức tạp, `-amd` chỉ là hướng mở rộng theo quan hệ dependents; không được suy luận rằng nó cũng tự thêm mọi upstream của từng dependent theo cách `-am` làm. Nếu cần cả hai nhóm trong một job, hãy chọn flags và project set theo khả năng Maven version, kiểm tra Reactor summary và build thực tế.
+When moving to a project with complex dependency branches, `-amd` expands strictly along the dependents direction; do not infer that it also automatically adds every upstream of every dependent the way `-am` does. If both groups are needed in one job, pick flags and project sets per Maven version capabilities, and check the Reactor Summary and actual build.
 
-## 14. Chọn nhiều modules với `-pl` và `-am`
+## 14. Selecting Multiple Modules with `-pl` and `-am`
 
-Bạn có thể chọn cả CLI và Tools:
+You can select both CLI and Tools:
 
 ~~~bash
 mvn -pl :cli,:tools -am package
 ~~~
 
-Tập gốc có hai modules; `-am` bổ sung upstream của `cli`, còn `tools` được giữ lại vì người dùng đã chọn nó:
+The initial set has two modules; `-am` adds `cli`'s upstreams, while `tools` is retained because the user selected it:
 
 ~~~text
 foundation
 service
 cli
 tools
-(+ parent POM theo quan hệ trong Reactor)
+(+ parent POM per Reactor relationship)
 ~~~
 
-Maven chỉ build một project **một lần trong một invocation**, dù nó là dependency cần bởi nhiều selected modules. Điều này là lợi thế so với việc chạy thủ công `mvn install` riêng cho từng module, dễ build lặp và tạo các kết quả không đồng bộ.
+Maven builds each project **once per invocation**, even when it is a dependency needed by multiple selected modules. This is an advantage over manually running `mvn install` per module, which easily causes duplicate builds and inconsistent outputs.
 
-### Tránh typo selector
+### Avoiding Selector Typos
 
-Ví dụ:
+For example:
 
 ~~~bash
 mvn -pl :clii -am package
 ~~~
 
-sẽ không tự “đoán gần đúng” `cli`. Maven 3 thường báo lỗi project được chọn không tìm thấy trong Reactor. Hãy kiểm tra artifactId thật, dấu `:`, path và root POM. Nếu đang ở thư mục con, selector dạng path có thể phụ thuộc cách bạn chỉ định aggregator.
+will not "fuzzy-match" `cli`. Maven 3 reports an error that the selected project was not found in the Reactor. Check the real `artifactId`, the `:`, the path, and the root POM. If inside a subdirectory, path selectors can depend on how you specify the aggregator.
 
-## 15. Root working directory và `-f`
+## 15. Root Working Directory and `-f`
 
-Lệnh trong bài được chạy từ **root `maven-am-demo`**. Nếu đang đứng trong module `cli`, Maven 3 thường không có đủ ngữ cảnh aggregator/root Reactor chỉ bằng `mvn -am package`.
+Commands in this lesson are run from **root `maven-am-demo`**. If standing inside module `cli`, Maven 3 normally lacks full aggregator/root Reactor context via `mvn -am package` alone.
 
-Để chỉ định root POM khi ở `cli/`, dùng:
+To specify the root POM while in `cli/`:
 
 ~~~bash
 mvn -f ../pom.xml -pl :cli -am clean package
 ~~~
 
-`-f` là viết tắt của `--file`: yêu cầu Maven bắt đầu từ POM mà bạn chỉ định, trong ví dụ là root aggregator. Khi đó các modules được thu thập theo `<modules>` của root.
+`-f` is short for `--file`: tells Maven to start from the specified POM, in this case the root aggregator. Modules are then collected according to root's `<modules>`.
 
-**Không nhầm:**
+**Do not confuse:**
 
-- `-f ../pom.xml`: chọn POM để Maven khởi tạo project/Reactor.
-- `-pl :cli`: chọn project cần build từ tập đã thu thập.
-- `-am`: mở rộng sang những projects input trong tập đó.
-- `package`: phase cần thực thi cho tập projects sau khi lựa chọn.
+- `-f ../pom.xml`: chooses the POM for Maven to initialize the project/Reactor.
+- `-pl :cli`: selects the project to build from the collected set.
+- `-am`: expands to input projects within that set.
+- `package`: phase to execute for the projects after selection.
 
-Nếu mở terminal trong một nested module, có các POM aggregator khác nhau hoặc CI dùng working directory khác, hãy log rõ `pwd`/working directory và lệnh Maven đầy đủ. Nhiều lỗi “không tìm thấy selected project trong Reactor” là do Maven đang nhìn **sai POM aggregator**, không phải do `-am` hỏng.
+If a terminal is opened inside a nested module, multiple aggregator POMs exist, or CI uses a different working directory, explicitly log `pwd`/working directory and the full Maven command. Many "selected project not found in Reactor" errors come from Maven looking at the **wrong aggregator POM**, not from `-am` being broken.
 
-## 16. `-am` không tự cài artifact vào local repository
+## 16. `-am` Does Not Automatically Install Artifacts into the Local Repository
 
-Lệnh:
+The command:
 
 ~~~bash
 mvn -pl :cli -am package
 ~~~
 
-chạy tới phase `package` cho các projects đã chọn, tạo JARs cần thiết trong `target`. Nó **không tự thực hiện `install`**.
+runs through the `package` phase for selected projects, creating required JARs in `target`. It **does not automatically perform `install`**.
 
-Nếu thật sự muốn đưa artifact của selected projects và upstream vào local Maven repository:
+If you truly want to put artifacts of selected projects and upstreams into the local Maven repository:
 
 ~~~bash
 mvn -pl :cli -am install
 ~~~
 
-Đây là lifecycle build tới `install`. Với demo, các artifact/POM cần thiết sẽ được cài theo chính sách Maven vào local repository (thường trong `~/.m2/repository/dev/example/...`), còn `tools` không được cài do không được chọn.
+This is a lifecycle build through `install`. In the demo, required artifacts/POMs are installed per Maven policy into the local repository (typically under `~/.m2/repository/dev/example/...`), while `tools` is not installed because it was not selected.
 
-### Vì sao build `package` vẫn giải quyết được dependency trong Reactor?
+### Why Does a `package` Build Still Resolve Dependencies Inside the Reactor?
 
-Khi Maven đang build nhiều modules cùng invocation, nó có khả năng dùng các project/artifacts do Reactor đang tạo để giải quyết **intra-reactor dependencies**, thay vì bắt bạn `mvn install` upstream trước. Đó là mục tiêu thực dụng của `-pl ... -am`.
+When Maven builds multiple modules in the same invocation, it can use projects/artifacts currently produced by the Reactor to resolve **intra-reactor dependencies**, instead of forcing you to `mvn install` upstreams beforehand. That is the practical goal of `-pl ... -am`.
 
-Nếu bạn chuyển sang một invocation mới chỉ chọn `cli` mà không có `-am`, Maven có thể cần dependency đã cài trong repository. Vì vậy “đã chạy `package` có `-am` hôm qua” không đồng nghĩa hôm nay có thể bỏ `-am` và chắc chắn resolve được mọi upstream.
+If you switch to a new invocation selecting only `cli` without `-am`, Maven will require dependencies already installed in repositories. Thus "ran `package` with `-am` yesterday" does not mean today you can drop `-am` and reliably resolve every upstream.
 
-### Không nhầm `install` với `deploy`
+### Do Not Confuse `install` with `deploy`
 
-`mvn deploy` có thể đẩy artifacts đến remote repository **nếu project có distributionManagement hoặc repository config thích hợp và bạn có quyền**. Đừng dùng `mvn -pl :cli -am deploy` như một bài kiểm tra vô hại ở hệ thống thật: nó có thể phát hành cả upstream modules được chọn.
+`mvn deploy` can push artifacts to a remote repository **if the project has appropriate `distributionManagement` or repository config and you have permissions**. Never run `mvn -pl :cli -am deploy` as a harmless experiment on a real system: it can publish the selected upstream modules as well.
 
-Để thực hành cơ chế `-am`, `clean package` hoặc `clean verify` đủ an toàn hơn và không cần publish.
+To practice `-am`, `clean package` or `clean verify` is safer and requires no publishing.
 
-## 17. Vì sao `-am` không tự giải quyết mọi lỗi dependency?
+## 17. Why Doesn't `-am` Automatically Solve Every Dependency Error?
 
-### 17.1. Dependency bên ngoài Reactor
+### 17.1. Dependencies Outside the Reactor
 
-Nếu `service` phụ thuộc vào `org.apache.commons:commons-lang3`, còn root `<modules>` không có một Maven project xây commons-lang3, `-am` không tự tải source commons-lang3 để build. Maven vẫn lấy binary artifact từ repositories theo cơ chế thông thường.
+If `service` depends on `org.apache.commons:commons-lang3` and root `<modules>` has no Maven project building `commons-lang3`, `-am` does not download `commons-lang3` source to build it. Maven still fetches the binary artifact from repositories via the normal mechanism.
 
-**Reactor scope** quyết định upstream nào được build, **dependency resolver** quyết định artifact ngoài Reactor được lấy từ đâu. Hai cơ chế liên quan nhưng không giống nhau.
+**Reactor scope** decides which upstreams are built; **dependency resolver** decides where external artifacts are fetched from. The two mechanisms are related, yet distinct.
 
-### 17.2. Module không nằm trong `<modules>` đang active
+### 17.2. Module Not in Active `<modules>`
 
-Giả sử directory `another-library` tồn tại nhưng không được aggregator root thu thập, `-am` không thể tự đoán đây là một module đầu vào chỉ vì folder có `pom.xml`.
+Suppose directory `another-library` exists yet is not collected by the root aggregator; `-am` cannot guess it is an input module just because the folder contains a `pom.xml`.
 
-Nếu modules được khai báo trong Maven profile và profile đó không active, tập Reactor cũng có thể khác. Hãy kiểm tra root POM, active profiles và Reactor Build Order.
+If modules are declared inside a Maven profile and that profile is inactive, the Reactor set will also differ. Inspect the root POM, active profiles, and Reactor Build Order.
 
-### 17.3. Version mismatch
+### 17.3. Version Mismatch
 
-`cli` phụ thuộc:
+`cli` depends on:
 
 ~~~xml
 <dependency>
@@ -885,48 +885,48 @@ Nếu modules được khai báo trong Maven profile và profile đó không act
 </dependency>
 ~~~
 
-nhưng module `service` đang có project version `1.0-SNAPSHOT`. Dù có project source `service` trong Reactor, **tọa độ không khớp**, Maven có thể phải giải quyết phiên bản `2.0-SNAPSHOT` từ repository và không dùng module source hiện tại theo ý bạn.
+yet module `service` has project version `1.0-SNAPSHOT`. Even though `service` source exists in the Reactor, the **coordinates do not match**, so Maven attempts to resolve `2.0-SNAPSHOT` from repositories and will not use the current module source as you expected.
 
-Đây là **mảnh POM cố ý sai trong demo** để giải thích vấn đề, không chèn vào `cli/pom.xml` runnable. Sửa dependency version cho khớp với module thực, hoặc dùng cơ chế quản lý versions phù hợp.
+This is an **intentionally wrong POM snippet** to explain the issue; do not insert it into the runnable `cli/pom.xml`. Fix the dependency version to match the real module, or use an appropriate version management mechanism.
 
-### 17.4. Chưa khai báo dependency thật
+### 17.4. Missing Actual Dependency Declaration
 
-`service` chỉ có import Java:
+`service` only has a Java import:
 
 ~~~java
 import dev.example.foundation.MessageSource;
 ~~~
 
-nhưng không khai báo `<dependency>` trên `foundation` trong `service/pom.xml`. Khi đó Reactor không thể xác định đúng dependency chỉ từ import trong source code; compiler cũng có thể thiếu classpath entry. **`-am` không scan toàn bộ Java source để suy luận Maven dependencies.**
+without declaring `<dependency>` on `foundation` in `service/pom.xml`. The Reactor cannot identify the dependency solely from source imports; the compiler will also lack the classpath entry. **`-am` does not scan all Java sources to infer Maven dependencies.**
 
-### 17.5. Parent POM không được resolve
+### 17.5. Unresolved Parent POM
 
-Root aggregator và Maven parent không bắt buộc là cùng một POM. Nếu project module dùng một parent bên ngoài và parent chưa có trong local/remote repository, Maven phải resolve parent theo `relativePath` hoặc repositories; `-am` không tự chữa mọi lỗi parent resolution.
+The root aggregator and Maven parent do not have to be the same POM. If a module uses an external parent absent from local/remote repositories, Maven must resolve the parent via `relativePath` or repositories; `-am` does not fix all parent resolution errors.
 
-Trong demo, mỗi module có:
+In the demo, each module has:
 
 ~~~xml
 <relativePath>../pom.xml</relativePath>
 ~~~
 
-nên Maven biết parent ở root. Nếu CI chỉ checkout một module mà thiếu root POM, cấu hình inheritance có thể không resolve được.
+so Maven finds the parent at root. If CI checks out only one module without the root POM, inheritance config may fail to resolve.
 
-### 17.6. Lỗi plugin, JDK, test hoặc cấu hình không liên quan lựa chọn module
+### 17.6. Plugin, JDK, Test, or Config Errors Unrelated to Module Selection
 
-`-am` chỉ mở rộng project set; nó không sửa:
+`-am` only expands the project set; it does not fix:
 
-- Maven plugin version không tương thích với JDK.
-- Unit test assertion fail ở upstream module.
-- Missing resources hoặc source compile errors.
-- External dependency không tải được vì repository/proxy.
-- Cyclic dependencies khiến Reactor không thể sắp xếp.
-- CI memory hoặc timeout quá thấp.
+- Maven plugin versions incompatible with the JDK.
+- Failing unit test assertions in an upstream module.
+- Missing resources or source compile errors.
+- External dependencies unreachable due to repository/proxy issues.
+- Cyclic dependencies preventing the Reactor from sorting.
+- Insufficient CI memory or timeouts.
 
-Đừng đặt `-am` như một cờ “fix mọi build failure”. Đầu tiên xác định lỗi do **thiếu reactor upstream** hay nguyên nhân khác.
+Do not treat `-am` as a "fix every build failure" flag. First determine whether the error comes from a **missing reactor upstream** or another root cause.
 
-## 18. Dependency graph khác `dependencyManagement`
+## 18. Dependency Graph Differs from `dependencyManagement`
 
-Một parent POM có thể quản lý version:
+A parent POM can manage a version:
 
 ~~~xml
 <dependencyManagement>
@@ -940,9 +940,9 @@ Một parent POM có thể quản lý version:
 </dependencyManagement>
 ~~~
 
-Đây là **quản lý thông số** dependency. Nó không tự thêm `foundation` vào classpath của mọi child module.
+This is **dependency parameter management**. It does not automatically add `foundation` to the classpath of every child module.
 
-`service` vẫn cần:
+`service` still needs:
 
 ~~~xml
 <dependencies>
@@ -953,11 +953,11 @@ Một parent POM có thể quản lý version:
 </dependencies>
 ~~~
 
-khi thực sự dùng class từ foundation. Đây là ví dụ **thay thế** cho khai báo có version tường minh trong POM runnable: nếu version được quản lý từ parent thì dependency ở child có thể bỏ `<version>`.
+when actually using classes from `foundation`. This is an **alternative** to declaring explicit versions in runnable POMs: when the version is managed by the parent, the child dependency can omit `<version>`.
 
-Tương tự, `pluginManagement` quản lý versions/configuration khi plugins được dùng, nhưng **không tự đặt cạnh dependency giữa các modules**. Tài liệu Apache Maven nhấn mạnh Reactor sorting xét các tham chiếu instantiated chứ không dùng những entries chỉ có ở management để sắp xếp projects.
+Similarly, `pluginManagement` manages versions/configuration when plugins are used, yet **does not automatically place dependency edges between modules**. Apache Maven documentation emphasizes that Reactor sorting examines instantiated references rather than using management-only entries to sort projects.
 
-## 19. `-am` và các tính năng Reactor khác
+## 19. `-am` and Other Reactor Features
 
 ### 19.1. `-N` / `--non-recursive`
 
@@ -965,23 +965,23 @@ Tương tự, `pluginManagement` quản lý versions/configuration khi plugins �
 mvn -N validate
 ~~~
 
-Chỉ xây project hiện tại, không tạo recursive Reactor build từ `<modules>`. Nếu bạn cần `-am` tìm upstream sibling projects, `-N` đi ngược mục tiêu đó vì nó giảm phạm vi projects được thu thập.
+Builds only the current project without creating a recursive Reactor build from `<modules>`. If you need `-am` to find upstream sibling projects, `-N` works against that goal because it shrinks the collected project scope.
 
 ### 19.2. `-rf` / `--resume-from`
 
-Khi một module thất bại trong Reactor, Maven có thể gợi ý resume từ module đó:
+When a module fails in the Reactor, Maven may suggest resuming from that module:
 
 ~~~bash
 mvn -rf :service package
 ~~~
 
-Nhưng resume **không đồng nghĩa** tự build lại tất cả prerequisites của nó. Nếu module upstream chưa được install và lần build mới không đưa chúng vào Reactor, bạn có thể gặp lỗi dependency resolution. Với Maven 3, một cách dễ hiểu và thường đáng tin hơn khi muốn tái build phần phụ thuộc là chọn target rồi dùng `-am`:
+However, resuming **does not mean** rebuilding all of its prerequisites. If upstream modules were not installed and the new build excludes them from the Reactor, dependency resolution can fail. In Maven 3, a clearer and usually more reliable way when needing to rebuild dependent parts is selecting the target with `-am`:
 
 ~~~bash
 mvn -pl :cli -am package
 ~~~
 
-Lệnh này có thể làm nhiều việc hơn resume một phần, nhưng đảm bảo target và các upstream trong Reactor cùng được xem xét. Khi tối ưu CI cho project lớn, hãy lựa chọn theo log lỗi và trạng thái artifacts thật thay vì cố dùng resume mọi trường hợp.
+This command may do more work than a partial resume, yet guarantees the target and its Reactor upstreams are evaluated together. When optimizing CI for large projects, choose based on error logs and actual artifact state rather than blindly resuming every case.
 
 ### 19.3. `-T` / `--threads`
 
@@ -989,143 +989,143 @@ Lệnh này có thể làm nhiều việc hơn resume một phần, nhưng đả
 mvn -T 2 -pl :cli -am package
 ~~~
 
-`-T 2` cho phép Maven reactor build song song khi các module **độc lập** với nhau. Nó không xóa dependency order: `foundation` vẫn phải được build trước khi `service` cần nó, và `service` trước `cli`. Với một chain tuyến tính, tăng threads có thể không đem lại lợi ích.
+`-T 2` enables the Maven reactor to build in parallel when modules are **independent**. It does not erase dependency order: `foundation` must still build before `service` needs it, and `service` before `cli`. For a linear chain, increasing threads may yield no speedup.
 
-Trong đồ thị có nhánh độc lập, các modules có thể được xử lý song song sau khi prerequisites sẵn sàng. Đừng đặt `-T` cao mà không tính RAM, CPU, concurrent tests và resource contention.
+In graphs with independent branches, modules can run concurrently once prerequisites are ready. Do not set `-T` high without accounting for RAM, CPU, concurrent tests, and resource contention.
 
 ### 19.4. `-fae`, `-ff`, `-fn`
 
-Những tùy chọn xử lý lỗi Reactor:
+Reactor failure-handling options:
 
-- `-ff` / `--fail-fast`: dừng sớm khi module fail; là hành vi mặc định thường gặp.
-- `-fae` / `--fail-at-end`: cố gắng build những modules khác không bị chặn và báo lỗi tổng vào cuối.
-- `-fn` / `--fail-never`: cố gắng không trả exit failure cho toàn bộ Maven invocation; **rất nguy hiểm** nếu CI chỉ dựa exit code để đánh dấu PASS.
+- `-ff` / `--fail-fast`: stop early when a module fails; typical default behavior.
+- `-fae` / `--fail-at-end`: try building other unblocked modules and report aggregate errors at the end.
+- `-fn` / `--fail-never`: attempt not to return a failing exit status for the entire Maven invocation; **very dangerous** if CI relies solely on exit code to mark PASS.
 
-Chúng **không thay đổi mục tiêu chính của `-am`**. Nếu `foundation` fail compile, `service` hoặc `cli` vẫn không có dependency hợp lệ chỉ nhờ `-fae`. Dùng fail-at-end để thu thập thêm lỗi ở các nhánh độc lập, không để lờ đi một prerequisite bị hỏng.
+They **do not alter `-am`'s core objective**. If `foundation` fails compilation, `service` or `cli` still will not have a valid dependency just by passing `-fae`. Use fail-at-end to collect additional errors on independent branches, never to ignore a broken prerequisite.
 
-## 20. CI: chọn đúng tập upstream, tránh stale dependencies
+## 20. CI: Choosing the Right Upstream Set, Avoiding Stale Dependencies
 
-### CI cho một ứng dụng CLI
+### CI for a CLI Application
 
-Từ root repository, pipeline có thể chạy:
+From the repository root, a pipeline can run:
 
 ~~~bash
 mvn --batch-mode -pl :cli -am clean verify
 ~~~
 
-Điều này kiểm tra cả upstream `foundation` và `service` trong build context hiện tại. Nếu unit test `MessageSourceTest` fail, job có thể fail trước khi build xong `cli`; đó là tín hiệu đúng vì CLI phụ thuộc vào nền tảng lỗi.
+This checks both upstream `foundation` and `service` in the current build context. If unit test `MessageSourceTest` fails, the job fails before completing `cli`; that is the right signal because CLI depends on a broken foundation.
 
-**Không cần `install` cho mọi bước CI** nếu mục tiêu chỉ verify reactor source. `install` có thể dùng khi job khác cần các artifact qua local repository, nhưng cũng dễ làm cache bị nhiễm SNAPSHOT cũ. Trong build một lần từ source, `-am` cho phép dependency resolution trong Reactor.
+**There is no need to run `install` in every CI step** if the goal is merely verifying reactor source. `install` can be used when another job requires artifacts via the local repository, yet also risks polluting caches with stale SNAPSHOTs. In a single from-source build, `-am` enables intra-Reactor dependency resolution.
 
-### CI kiểm tra thay đổi thư viện core
+### CI Testing Core Library Changes
 
-Nếu một commit sửa `foundation`, có thể dùng:
+If a commit modifies `foundation`, you can use:
 
 ~~~bash
 mvn --batch-mode -pl :foundation -amd clean verify
 ~~~
 
-để lựa chọn các **dependents**. Trong demo, `service` và `cli` đều phụ thuộc vào `foundation`. Tuy nhiên với build graph phức tạp, hãy xác nhận tập projects trong Reactor Build Order, nhất là khi có parent/plugin modules hoặc một phần modules không nằm trong scope hiện tại.
+to select **dependents**. In the demo, both `service` and `cli` depend on `foundation`. However, in complex build graphs, confirm the project set in Reactor Build Order, especially when parent/plugin modules exist or part of the modules are out of current scope.
 
-### Dùng cache đúng cách
+### Using Caches Properly
 
-Local repository là cache hữu ích nhưng không phải nguồn sự thật cho những source modules vừa sửa:
+The local repository is a useful cache, yet is not the source of truth for recently edited source modules:
 
-- Chỉ `-pl :cli` có thể dùng artifact cũ của `service`.
-- `-pl :cli -am` đưa upstream source projects vào cùng build để giải quyết chính xác dependencies nội bộ tương ứng.
-- External dependencies vẫn có thể cần tải hoặc lấy từ cache.
-- `--offline` / `-o` chỉ dùng khi dependencies/plugins cần thiết đã sẵn trong cache; `-am` không tạo được những external artifacts bị thiếu.
+- `-pl :cli` alone may consume a stale installed artifact of `service`.
+- `-pl :cli -am` brings upstream source projects into the same build to accurately resolve internal dependencies.
+- External dependencies may still need downloading or reading from cache.
+- `--offline` / `-o` works only when required dependencies/plugins are already cached; `-am` cannot synthesize missing external artifacts.
 
-### Không coi timestamp file là bằng chứng duy nhất
+### Do Not Treat File Timestamps as Sole Proof
 
-Một file trong `tools/target` có thể đến từ lần build trước, còn `service/target` có thể đã được tạo lại. Hãy lưu **command, commit, Maven/JDK versions và Reactor summary** để biết module nào thực sự đã build trong job.
+A file in `tools/target` may remain from a previous build, while `service/target` was newly generated. Preserve **command, commit, Maven/JDK versions, and Reactor Summary** to know which modules actually built in the job.
 
-## 21. Những lỗi thường gặp
+## 21. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `-pl :cli package` báo không resolve được `service`. | Chưa có upstream artifact ở repo; thiếu `-am`. | Chạy từ root với `-pl :cli -am package`. |
-| `-pl :cli package` PASS nhưng không thấy thay đổi mới. | Maven dùng upstream dependency đã install cũ. | Dùng `-am`, kiểm tra reactor summary và class output. |
-| Thêm `-am` vẫn không thấy `foundation`. | Foundation chưa thuộc Reactor, version không khớp hoặc thiếu dependency thật. | Kiểm tra root modules, service dependency và tọa độ. |
-| Maven báo selected project không tìm thấy. | Dùng sai POM, sai selector/path/artifactId. | Dùng root `-f`, `-pl :cli` hoặc tọa độ đầy đủ. |
-| `-am` build quá nhiều modules. | Target có nhiều dependencies thực trong Reactor hoặc chọn nhiều projects. | Xem Reactor dependency graph, đừng bỏ prerequisite bừa. |
-| `-am` không build `tools`. | Tools là module độc lập. | Đây là kết quả đúng; chọn `-pl :tools` nếu muốn build nó. |
-| `-am` không build các modules phụ thuộc vào `foundation`. | `-am` là upstream; dependents là downstream. | Dùng `-amd` cho nhu cầu đó. |
-| Đổi thứ tự `<modules>` không sửa compile failure. | Thiếu dependency declaration hoặc version mismatch. | Sửa POM module, Maven tự sắp topo. |
-| `-DskipTests` vẫn build upstream modules. | Skip tests khác chọn projects. | Dùng đúng `-pl`/`-am`; không nhầm skip tests với skip modules. |
-| `mvn -pl :cli -am test` không tạo JAR. | Phase `test` chưa đến `package`. | Dùng `package` nếu cần archive. |
-| `mvn -pl :cli -am package` không thấy artifact trong `~/.m2`. | `package` không thực thi `install`. | Dùng `install` khi cần cài local artifacts. |
-| `java -jar cli-...jar` fail dù build thành công. | JAR chưa có Main-Class và chưa gộp dependencies. | Dùng `java -cp` như bài hoặc cấu hình archive/launcher. |
-| `-am` không lấy dependency ngoài Maven Central. | External dependency không có source project trong Reactor. | Kiểm tra repository/settings/network. |
-| Module phụ thuộc một version khác source. | GAV mismatch; Reactor project không đáp ứng dependency đó. | Thống nhất version/dependencyManagement. |
-| Build nhanh ở máy dev, fail trên clean CI. | Local repository có cache SNAPSHOT cũ. | Chạy selective reactor `-am` và test trên môi trường sạch. |
-| `-T 4` không nhanh hơn với 3 modules phụ thuộc nối tiếp. | Graph gần như hoàn toàn tuần tự. | Giảm threads hoặc chỉ song song các nhánh độc lập. |
-| `-rf` thất bại do thiếu dependency khi resume. | Resume không tạo lại đủ upstream artifacts. | Chạy lại `-pl :target -am` hoặc chuẩn bị prerequisites đúng cách. |
-| Module upstream test FAIL làm CLI không được build. | Lifecycle test của upstream đã được chọn theo `-am`. | Sửa test hoặc chọn quy trình/phase phù hợp; không che lỗi. |
-| Project chỉ khai báo `dependencyManagement` mà không có dependency thật. | Management không tạo classpath edge. | Khai báo `<dependency>` trong module cần dùng. |
-| Build với `-N` không thấy sibling modules. | Non-recursive tắt Reactor recursion. | Bỏ `-N` để `-am` có tập modules phù hợp. |
+| `-pl :cli package` reports unresolved `service`. | No upstream artifact in repo; missing `-am`. | Run from root with `-pl :cli -am package`. |
+| `-pl :cli package` PASSES yet misses new changes. | Maven used a stale installed upstream dependency. | Use `-am`, inspect reactor summary and class outputs. |
+| Even with `-am`, `foundation` is missing. | `foundation` not in Reactor, version mismatch, or missing real dependency. | Check root modules, service dependency, and coordinates. |
+| Maven reports selected project not found. | Wrong POM, wrong selector/path/artifactId. | Use root `-f`, `-pl :cli`, or full coordinates. |
+| `-am` builds too many modules. | Target has many real Reactor dependencies or multiple projects selected. | Inspect Reactor dependency graph; do not drop prerequisites recklessly. |
+| `-am` does not build `tools`. | `tools` is an independent module. | Expected behavior; pass `-pl :tools` if you want to build it. |
+| `-am` does not build modules depending on `foundation`. | `-am` is upstream; dependents are downstream. | Use `-amd` for that need. |
+| Reordering `<modules>` does not fix compile failure. | Missing dependency declaration or version mismatch. | Fix module POM; Maven computes topological order automatically. |
+| `-DskipTests` still builds upstream modules. | Skipping tests differs from selecting projects. | Use proper `-pl`/`-am`; do not confuse test skipping with module skipping. |
+| `mvn -pl :cli -am test` produces no JAR. | Phase `test` precedes `package`. | Use `package` if archives are needed. |
+| `mvn -pl :cli -am package` leaves no artifact in `~/.m2`. | `package` does not execute `install`. | Use `install` when local artifacts are needed. |
+| `java -jar cli-...jar` fails despite build success. | JAR has no `Main-Class` and does not bundle dependencies. | Use `java -cp` as shown or configure an archive/launcher. |
+| `-am` does not fetch dependencies outside Maven Central. | External dependency has no source project in Reactor. | Check repositories/settings/network. |
+| Module depends on a different version than source. | GAV mismatch; Reactor project does not satisfy that dependency. | Align versions/`dependencyManagement`. |
+| Builds fast locally, fails on clean CI. | Local repository has stale SNAPSHOT cache. | Run selective reactor `-am` and test in a clean environment. |
+| `-T 4` is no faster with 3 sequentially dependent modules. | Graph is essentially serial. | Reduce threads or parallelize only independent branches. |
+| `-rf` fails with missing dependency on resume. | Resume did not rebuild needed upstream artifacts. | Re-run `-pl :target -am` or prepare prerequisites properly. |
+| Upstream test FAIL blocks CLI from building. | Upstream test lifecycle ran via `-am`. | Fix the test or adjust workflow/phase intentionally; do not mask errors. |
+| Project declares only `dependencyManagement` with no actual dependency. | Management does not create a classpath edge. | Declare `<dependency>` in the consuming module. |
+| Building with `-N` hides sibling modules. | Non-recursive turns off Reactor recursion. | Omit `-N` so `-am` has the full module set. |
 
-## 22. Checklist sử dụng `-am` đúng cách
+## 22. Checklist for Using `-am` Properly
 
-Trước khi chạy build chọn lọc:
+Before running a selective build:
 
-- [ ] Đang đứng ở root aggregator hoặc dùng `-f` trỏ đúng root POM.
-- [ ] `<modules>` chứa các upstream projects cần thiết trong Reactor đang active.
-- [ ] Đã xác định target bằng path, `:artifactId` hoặc `groupId:artifactId` không mơ hồ.
-- [ ] Đã dùng `-pl` để chọn target rõ ràng.
-- [ ] Đã dùng `-am` nếu cần source của các prerequisite reactor modules.
-- [ ] Đã phân biệt `-am` (upstream) với `-amd` (downstream dependents).
-- [ ] Dependencies trong từng module được khai báo thật và version khớp với Reactor.
-- [ ] Không nghĩ `dependencyManagement`/`pluginManagement` tự tạo module dependency.
-- [ ] Đã chọn đúng lifecycle phase: `test`, `package`, `verify` hay `install`.
-- [ ] Nếu cần test upstream, không skip tests một cách vô ý.
-- [ ] Đã xem Reactor Build Order và Reactor Summary cho **lần chạy hiện tại**.
-- [ ] Không dùng file `target` cũ ở module không chọn để suy đoán tập projects.
-- [ ] Đã kiểm tra external dependency resolution riêng với Reactor module resolution.
-- [ ] Nếu dùng CI, có ghi JDK/Maven versions, build command và thông tin commit.
+- [ ] Standing at the root aggregator or using `-f` pointing to the right root POM.
+- [ ] `<modules>` contains required upstream projects in the active Reactor.
+- [ ] Target specified unambiguously via path, `:artifactId`, or `groupId:artifactId`.
+- [ ] Used `-pl` to explicitly select the target.
+- [ ] Used `-am` when source of prerequisite reactor modules is needed.
+- [ ] Distinguished `-am` (upstream) from `-amd` (downstream dependents).
+- [ ] Dependencies in each module are genuinely declared and versions match the Reactor.
+- [ ] Do not assume `dependencyManagement`/`pluginManagement` automatically creates module dependencies.
+- [ ] Selected the right lifecycle phase: `test`, `package`, `verify`, or `install`.
+- [ ] If upstream tests should run, did not accidentally skip tests.
+- [ ] Inspected Reactor Build Order and Reactor Summary for the **current run**.
+- [ ] Never use stale `target` files in unselected modules to guess which projects ran.
+- [ ] Checked external dependency resolution separately from Reactor module resolution.
+- [ ] In CI, recorded JDK/Maven versions, build command, and commit info.
 
-### Lệnh ngắn thường dùng
+### Common Shorthand Commands
 
 ~~~bash
-# Build cli và các đầu vào trong Reactor
+# Build cli and its Reactor inputs
 mvn -pl :cli -am clean package
 
-# Chạy test của cli cùng upstream modules
+# Run tests of cli along with upstream modules
 mvn -pl :cli -am clean test
 
-# Chạy kiểm chứng tới verify
+# Run verification through verify
 mvn -pl :cli -am clean verify
 
-# Cài artifacts của cli và upstream vào local repository
+# Install artifacts of cli and upstreams to local repository
 mvn -pl :cli -am clean install
 
-# Build service cùng foundation, không cần cli
+# Build service along with foundation, without cli
 mvn -pl :service -am package
 
-# Từ foundation, build cả modules phụ thuộc vào foundation
+# From foundation, also build modules depending on foundation
 mvn -pl :foundation -amd verify
 
-# Chọn hai mục tiêu, cộng upstream cho cả hai
+# Select two targets, plus upstreams for both
 mvn -pl :cli,:tools -am package
 
-# Khi đang đứng trong thư mục cli, chỉ rõ root aggregator
+# When standing inside the cli directory, explicitly specify the root aggregator
 mvn -f ../pom.xml -pl :cli -am clean package
 ~~~
 
-Các lệnh đều giả định project demo tồn tại, chạy từ root trừ lệnh cuối và Maven 3 tương thích. Phải điều chỉnh selectors theo POM project thật.
+All commands assume the demo project exists, are run from root except the last command, and target a compatible Maven 3. Adjust selectors for real project POMs.
 
-## 23. Bài tập thực hành có đáp án
+## 23. Practice Exercises with Answers
 
-### Bài A — Dự đoán Reactor project set
+### Exercise A — Predict the Reactor Project Set
 
-Với đồ thị:
+Given the graph:
 
 ~~~text
 foundation -> service -> cli
-tools (độc lập)
+tools (independent)
 ~~~
 
-hãy dự đoán modules JAR được chọn bởi:
+predict which JAR modules are selected by:
 
 1. `mvn -pl :cli package`
 2. `mvn -pl :cli -am package`
@@ -1134,9 +1134,9 @@ hãy dự đoán modules JAR được chọn bởi:
 5. `mvn -pl :foundation -amd package`
 6. `mvn -pl :cli,:tools -am package`
 
-**Đáp án:**
+**Answers:**
 
-| Lệnh | Các modules JAR |
+| Command | JAR Modules |
 | --- | --- |
 | (1) | `cli` |
 | (2) | `foundation`, `service`, `cli` |
@@ -1145,83 +1145,83 @@ hãy dự đoán modules JAR được chọn bởi:
 | (5) | `foundation`, `service`, `cli` |
 | (6) | `foundation`, `service`, `cli`, `tools` |
 
-Root parent POM có thể tham gia theo quan hệ parent trong Reactor; bảng tập trung vào modules tạo JAR. Khi làm project thật, đối chiếu Reactor Build Order thay vì chỉ tin bảng dự đoán.
+The root parent POM may participate per parent relationships in the Reactor; the table focuses on JAR-producing modules. In real projects, verify against Reactor Build Order rather than relying purely on a prediction table.
 
-### Bài B — Dựng Java 17
+### Exercise B — Build the Java 17 Project
 
-1. Tạo đầy đủ root POM và bốn module POM ở mục 6.
-2. Tạo các class `MessageSource`, `GreetingService`, `Main` và `ToolsMain`.
-3. Tạo `MessageSourceTest` trong `foundation`.
-4. Chạy `mvn clean package`, quan sát toàn bộ modules.
-5. Chạy `mvn -pl :cli -am clean package`, xác nhận `tools` không xuất hiện trong Reactor summary.
-6. Chạy Java từ `target/classes` theo lệnh Bash/PowerShell ở mục 10 và đối chiếu stdout `Hello Maven from foundation via service`.
-7. Chạy `mvn -pl :service -am clean package`, xác nhận `cli` không được build.
-8. Chạy `mvn -pl :foundation -amd clean package`, ghi danh sách dependents.
-9. Chạy `mvn -pl :cli -am clean test`, xác nhận test ở `foundation` vẫn chạy.
-10. Giải thích sự khác biệt giữa `mvn ... package` và `mvn ... install`.
+1. Create the complete root POM and four module POMs from Section 6.
+2. Create classes `MessageSource`, `GreetingService`, `Main`, and `ToolsMain`.
+3. Create `MessageSourceTest` in `foundation`.
+4. Run `mvn clean package`, observing all modules.
+5. Run `mvn -pl :cli -am clean package`, confirming `tools` is absent from the Reactor Summary.
+6. Run Java from `target/classes` per the Bash/PowerShell commands in Section 10 and verify stdout `Hello Maven from foundation via service`.
+7. Run `mvn -pl :service -am clean package`, confirming `cli` is not built.
+8. Run `mvn -pl :foundation -amd clean package`, recording the list of dependents.
+9. Run `mvn -pl :cli -am clean test`, confirming tests in `foundation` still run.
+10. Explain the difference between `mvn ... package` and `mvn ... install`.
 
-### Bài C — Lỗi do cache cũ
+### Exercise C — Stale Cache Bug
 
-Một người thay đổi `GreetingService.greet` nhưng chỉ build:
+Someone modifies `GreetingService.greet` yet builds only:
 
 ~~~bash
 mvn -pl :cli package
 ~~~
 
-Lệnh PASS nhưng CLI vẫn hiển thị thông điệp cũ. Hãy:
+The command PASSES, yet CLI still prints the old message. Please:
 
-1. Xem log để xác định `service` có được build trong invocation đó không.
-2. Kiểm tra dependency version và local repository có JAR cũ không.
-3. Chạy `mvn -pl :cli -am clean package`.
-4. Dùng `java -cp` với classes output mới của các modules để kiểm chứng.
-5. Giải thích vì sao `-am` thường đáng tin hơn việc chạy `mvn install` thủ công riêng cho nhiều module mà không biết thứ tự.
+1. Inspect the log to determine whether `service` was built in that invocation.
+2. Check dependency versions and whether the local repository holds an old JAR.
+3. Run `mvn -pl :cli -am clean package`.
+4. Use `java -cp` with the modules' fresh class outputs to verify.
+5. Explain why `-am` is usually more reliable than manually running `mvn install` separately across modules without knowing the order.
 
-### Bài D — Chọn chiến lược CI
+### Exercise D — Choose a CI Strategy
 
-Nhóm A muốn build một ứng dụng `cli` cùng thư viện nguồn; nhóm B sửa `foundation` và muốn kiểm tra modules tiêu thụ; nhóm C chỉ muốn biên dịch `tools`. Chọn:
+Team A wants to build a `cli` application along with its source libraries; Team B modifies `foundation` and wants to verify consuming modules; Team C only wants to compile `tools`. Choose:
 
-- `-pl :cli -am` cho A.
-- `-pl :foundation -amd` cho B, rồi kiểm tra đầy đủ prerequisite/repository theo reactor graph thực.
-- `-pl :tools` cho C; thêm `-am` nếu tools có upstream reactor dependencies trong project thật.
+- `-pl :cli -am` for A.
+- `-pl :foundation -amd` for B, and verify prerequisites/repositories per the actual reactor graph.
+- `-pl :tools` for C; add `-am` if `tools` has upstream reactor dependencies in a real project.
 
-### Câu hỏi tự đánh giá
+### Self-Evaluation Questions
 
-- Vì sao `-pl :cli package` có thể PASS dù source `service` chưa được build?
-- `-am` có tự lấy Java source của dependency bên ngoài Reactor từ Maven Central không?
-- `-pl cli` khác `-pl :cli` thế nào?
-- `-am` dựa vào graph dependencies hay thứ tự `<modules>`?
-- `dependencyManagement` có tự tạo dependency edge không?
-- Khi thêm `-am`, upstream tests có thể chạy trong phase `verify` không?
-- Nếu chỉ cần artifact build trong `target`, có bắt buộc chạy `install` không?
-- Vì sao `-T 4` không có ích nhiều cho chuỗi modules tuyến tính?
-- `-amd` phục vụ nhu cầu nào khác `-am`?
-- Khi đang trong nested module, nên chọn root POM bằng tùy chọn gì?
-- Vì sao không có `tools` trong Reactor summary không đồng nghĩa `tools/target` chắc chắn không tồn tại?
+- Why can `mvn -pl :cli package` PASS even though `service` source has not been built?
+- Does `-am` automatically fetch Java source of an external dependency outside the Reactor from Maven Central?
+- How does `-pl cli` differ from `-pl :cli`?
+- Does `-am` rely on the dependency graph or `<modules>` order?
+- Does `dependencyManagement` automatically create a dependency edge?
+- When adding `-am`, can upstream tests run during the `verify` phase?
+- If you only need built artifacts in `target`, is running `install` mandatory?
+- Why does `-T 4` provide little benefit for a linear chain of modules?
+- What need does `-amd` serve differently from `-am`?
+- When inside a nested module, which option specifies the root POM?
+- Why does the absence of `tools` from the Reactor Summary not guarantee `tools/target` does not exist?
 
-## 24. Tổng kết
+## 24. Summary
 
-**`-am` / `--also-make` là công cụ build những modules đầu vào của các projects được chọn bằng `-pl` trong cùng Maven Reactor.** Nó giúp chọn build một mục tiêu mà không bỏ sót các prerequisites và không vô tình dùng binary SNAPSHOT cũ đã cài trước đó.
+**`-am` / `--also-make` is the tool for building input modules required by projects selected with `-pl` within the same Maven Reactor.** It lets you selectively build a target without missing prerequisites and without accidentally consuming stale previously installed SNAPSHOT binaries.
 
-Ghi nhớ:
+Remember:
 
 ~~~text
 mvn -pl :cli -am clean package
 
-                 chọn cli
+                 selects cli
                      │
                      ▼
-    tìm các prerequisite modules trong Reactor
+    finds prerequisite modules in Reactor
                      │
                      ▼
        foundation -> service -> cli
                      │
                      ▼
-     build theo dependency order, không có tools
+     builds in dependency order, without tools
 ~~~
 
-Ngược lại, `-amd` chọn các projects **phụ thuộc vào** mục tiêu. `-am` không tự thêm external source dependencies, không tự thay `package` thành `install`, không sửa sai version hoặc thiếu dependency declaration. Cách dùng bền vững là **đúng aggregator, đúng dependency graph, đúng selector, đúng phase và kiểm tra Reactor summary**.
+Conversely, `-amd` selects projects **that depend on** the target. `-am` does not add external source dependencies, does not turn `package` into `install`, and does not fix wrong versions or missing dependency declarations. Sustainable usage requires **the right aggregator, the right dependency graph, the right selector, the right phase, and inspecting the Reactor Summary**.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - Apache Maven 3 — Guide to Working with Multiple Modules: https://maven.apache.org/guides/mini/guide-multiple-modules.html
 - Apache Maven — Maven CLI Options Reference (`-pl`, `-am`, `-amd`): https://maven.apache.org/ref/3-LATEST/maven-embedder/cli.html

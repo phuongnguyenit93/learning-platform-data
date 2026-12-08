@@ -1,62 +1,62 @@
-# Connection lifetime — quản lý vòng đời kết nối WebSocket
+# Connection lifetime — managing the lifecycle of a WebSocket connection
 
-> **Chương:** WebSocket  
-> **Mục tiêu:** Hiểu vòng đời của một kết nối WebSocket từ handshake đến đóng kết nối; đọc các trạng thái và sự kiện trong browser API; phân biệt đóng có trật tự với mất kết nối bất thường; quản lý idle timeout, heartbeat, reconnect và graceful shutdown; xử lý session/authentication trên kết nối dài hạn; bảo vệ handshake trước Cross-Site WebSocket Hijacking (CSWSH) và kiểm thử bằng DevTools.
+> **Chapter:** WebSocket  
+> **Objective:** Understand the lifecycle of a WebSocket connection from handshake to closure; read states and events in the browser API; distinguish orderly closure from abnormal disconnection; manage idle timeouts, heartbeats, reconnects, and graceful shutdown; handle sessions/authentication on long-lived connections; protect handshakes against Cross-Site WebSocket Hijacking (CSWSH); and test using DevTools.
 
-## 1. Connection lifetime là gì?
+## 1. What is connection lifetime?
 
-WebSocket tạo một kênh giao tiếp hai chiều giữa client và server. Sau khi handshake thành công, hai phía có thể gửi message qua cùng một kết nối mà không phải tạo một HTTP request mới cho từng message.
+WebSocket establishes a bidirectional communication channel between a client and a server. Once the handshake succeeds, both sides can send messages over the same connection without creating a new HTTP request for each message.
 
-**Connection lifetime** là toàn bộ khoảng thời gian từ lúc ứng dụng bắt đầu mở WebSocket cho tới khi kết nối đóng. Trong khoảng thời gian đó, ứng dụng phải quản lý:
+**Connection lifetime** is the entire span from when the application begins opening a WebSocket until the connection closes. During that span, the application must manage:
 
-- Handshake và xác thực ban đầu.
-- Trạng thái kết nối và việc gửi/nhận message.
-- Idle timeout của server, proxy, load balancer hoặc mạng.
-- Heartbeat để phát hiện kết nối đã mất.
-- Network change, tab suspension và thiết bị sleep.
-- Reconnect, backoff và phục hồi trạng thái ứng dụng.
-- Session hết hạn, logout, thu hồi quyền và graceful shutdown.
+- Handshake and initial authentication.
+- Connection state and message sending/receiving.
+- Idle timeouts of servers, proxies, load balancers, or networks.
+- Heartbeats to detect lost connections.
+- Network changes, tab suspension, and device sleep.
+- Reconnects, backoff, and application state recovery.
+- Session expiration, logout, permission revocation, and graceful shutdown.
 
-Một kết nối WebSocket có thể tồn tại lâu, nhưng không nên giả định nó tồn tại vĩnh viễn. Browser, hệ điều hành, mạng và hạ tầng trung gian đều có thể đóng kết nối.
+A WebSocket connection can remain open for a long time, but it must never be assumed to live forever. Browsers, operating systems, networks, and intermediate infrastructure can all close the connection.
 
-## 2. Các giai đoạn trong vòng đời
+## 2. Stages in the lifecycle
 
-Một kết nối thường đi qua các giai đoạn:
+A connection typically moves through these stages:
 
-1. Ứng dụng tạo đối tượng WebSocket với URL ws hoặc wss.
-2. Browser mở kết nối mạng và thực hiện handshake.
-3. Server xác minh handshake, chấp nhận protocol và trả response nâng cấp.
-4. Kết nối chuyển sang trạng thái OPEN.
-5. Hai phía trao đổi message và có thể gửi heartbeat.
-6. Một phía bắt đầu close handshake hoặc kết nối bị lỗi.
-7. Kết nối chuyển qua CLOSING rồi CLOSED.
-8. Ứng dụng quyết định có cần tạo kết nối mới hay không.
+1. The application creates a WebSocket object with a `ws` or `wss` URL.
+2. The browser opens a network connection and performs the handshake.
+3. The server validates the handshake, accepts the protocol, and returns an upgrade response.
+4. The connection transitions to the `OPEN` state.
+5. Both sides exchange messages and may send heartbeats.
+6. One side initiates a close handshake or the connection errors out.
+7. The connection transitions through `CLOSING` and then `CLOSED`.
+8. The application decides whether to open a new connection.
 
 ```mermaid
 stateDiagram-v2
   [*] --> CONNECTING: new WebSocket()
-  CONNECTING --> OPEN: handshake thành công
-  CONNECTING --> CLOSED: handshake/network thất bại
+  CONNECTING --> OPEN: handshake succeeded
+  CONNECTING --> CLOSED: handshake/network failed
   OPEN --> CLOSING: close frame / close()
   OPEN --> CLOSED: connection failure
-  CLOSING --> CLOSED: close handshake hoàn tất
+  CLOSING --> CLOSED: close handshake completed
   CLOSED --> [*]
 ```
 
-Reconnect là một kết nối mới với handshake mới. WebSocket không tự khôi phục TCP connection đã mất và cũng không tự phát lại message ứng dụng chưa được xác nhận.
+A reconnect is a brand-new connection with a new handshake. WebSocket does not automatically recover a dropped TCP connection and does not automatically replay unacknowledged application messages.
 
-## 3. Bốn trạng thái trong browser WebSocket API
+## 3. Four states in the browser WebSocket API
 
-Thuộc tính `readyState` cho biết trạng thái hiện tại:
+The `readyState` property indicates the current state:
 
-| Hằng số | Giá trị | Ý nghĩa |
+| Constant | Value | Meaning |
 | --- | ---: | --- |
-| `WebSocket.CONNECTING` | 0 | Đang mở kết nối, handshake chưa hoàn tất |
-| `WebSocket.OPEN` | 1 | Kết nối sẵn sàng gửi và nhận message |
-| `WebSocket.CLOSING` | 2 | Đang thực hiện quá trình đóng |
-| `WebSocket.CLOSED` | 3 | Kết nối đã đóng hoặc không thể mở |
+| `WebSocket.CONNECTING` | 0 | Opening connection; handshake not yet complete |
+| `WebSocket.OPEN` | 1 | Connection ready to send and receive messages |
+| `WebSocket.CLOSING` | 2 | Performing close sequence |
+| `WebSocket.CLOSED` | 3 | Connection closed or could not be opened |
 
-Ví dụ:
+Example:
 
 ```js
 const socket = new WebSocket("wss://chat.example.com/ws");
@@ -72,11 +72,11 @@ socket.addEventListener("close", (event) => {
 });
 ```
 
-Không gọi `send()` khi socket chưa OPEN. Nếu cần gửi sau khi kết nối thành công, hãy đợi event `open` và vẫn kiểm tra trạng thái trước mỗi lần gửi.
+Do not call `send()` when the socket is not `OPEN`. If you need to send right after connecting, wait for the `open` event and still check `readyState` before every send.
 
-## 4. Handshake và thời điểm kết nối bắt đầu
+## 4. Handshake and when the connection begins
 
-Browser API tạo kết nối:
+Browser API creates a connection:
 
 ```js
 const socket = new WebSocket("wss://chat.example.com/realtime", [
@@ -84,26 +84,26 @@ const socket = new WebSocket("wss://chat.example.com/realtime", [
 ]);
 ```
 
-Với WebSocket truyền thống qua HTTP/1.1, browser gửi handshake có các header như `Upgrade`, `Connection`, `Sec-WebSocket-Key`, `Sec-WebSocket-Version` và `Origin`. Server chấp nhận bằng response nâng cấp giao thức và có thể chọn subprotocol.
+For traditional WebSocket over HTTP/1.1, the browser sends a handshake containing headers such as `Upgrade`, `Connection`, `Sec-WebSocket-Key`, `Sec-WebSocket-Version`, and `Origin`. The server accepts with a protocol-upgrade response and may select a subprotocol.
 
-Sau khi handshake thành công, browser phát event `open`. Nếu handshake bị từ chối, lỗi mạng xảy ra hoặc policy không cho phép kết nối, event `open` không chạy; ứng dụng thường nhận event `error` và sau đó là `close`.
+Once the handshake succeeds, the browser fires the `open` event. If the handshake is rejected, a network error occurs, or policy blocks the connection, `open` does not run; the application usually receives `error` followed by `close`.
 
-Không phải mọi lỗi handshake đều được JavaScript cung cấp chi tiết. Browser cố ý giới hạn thông tin lỗi để tránh làm lộ dữ liệu mạng hoặc bảo mật.
+Not all handshake errors expose details to JavaScript. Browsers intentionally restrict error information to avoid leaking network or security details.
 
-HTTP/2 có cơ chế mở rộng để bootstrap WebSocket qua extended CONNECT theo tiêu chuẩn riêng. Khi vận hành, không giả định mọi proxy hoặc server hỗ trợ cùng một kiểu handshake; kiểm tra cấu hình hạ tầng và browser thực tế.
+HTTP/2 has an extension mechanism to bootstrap WebSocket via extended CONNECT under its own specification. In operations, never assume every proxy or server supports the same handshake style; verify actual infrastructure and browser configurations.
 
-## 5. Sự kiện open, message, error và close
+## 5. open, message, error, and close events
 
-Browser WebSocket API cung cấp các sự kiện chính:
+The browser WebSocket API provides these primary events:
 
-| Event | Khi nào xảy ra | Công việc thường làm |
+| Event | When it fires | Typical actions |
 | --- | --- | --- |
-| `open` | Handshake thành công | Đánh dấu online, gửi subscribe/auth message nếu thiết kế yêu cầu |
-| `message` | Nhận message | Parse, validate schema và cập nhật giao diện |
-| `error` | Có lỗi liên quan kết nối | Ghi nhận lỗi tổng quát, chờ close để quyết định reconnect |
-| `close` | Kết nối đóng | Đọc code/reason/wasClean, cleanup và quyết định retry |
+| `open` | Handshake succeeded | Mark online, send subscribe/auth message if design requires |
+| `message` | Message received | Parse, validate schema, and update UI |
+| `error` | Connection-related error occurred | Log generic error, wait for close to decide on reconnect |
+| `close` | Connection closed | Inspect code/reason/wasClean, clean up, and decide on retry |
 
-Ví dụ:
+Example:
 
 ```js
 const socket = new WebSocket("wss://chat.example.com/ws");
@@ -130,11 +130,11 @@ socket.addEventListener("close", (event) => {
 });
 ```
 
-Event `error` không phải nơi đáng tin cậy để lấy nguyên nhân chi tiết. Dùng `close` cùng log phía server, proxy và network để chẩn đoán.
+The `error` event is not a reliable place to extract detailed causes. Use `close` alongside server, proxy, and network logs for diagnosis.
 
-## 6. Đóng kết nối có trật tự
+## 6. Orderly connection closure
 
-Ứng dụng có thể chủ động đóng:
+The application can initiate closure explicitly:
 
 ```js
 if (socket.readyState === WebSocket.OPEN) {
@@ -142,25 +142,25 @@ if (socket.readyState === WebSocket.OPEN) {
 }
 ```
 
-Lệnh `close()` bắt đầu quá trình đóng WebSocket. Hai phía có thể trao đổi close control frame để hoàn tất handshake đóng, sau đó browser phát event `close`.
+Calling `close()` starts the WebSocket closing sequence. Both sides can exchange close control frames to finish the closing handshake, after which the browser fires `close`.
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- `close()` không đồng nghĩa TCP socket biến mất ngay lập tức.
-- Dữ liệu đã được xếp hàng trước khi gọi close có thể vẫn được gửi trước close frame theo quy tắc API.
-- Nếu socket còn CONNECTING, gọi close sẽ làm quá trình kết nối thất bại/đóng.
-- Gọi close nhiều lần trên socket đang CLOSING hoặc CLOSED không tạo một kết nối mới.
-- Reconnect phải tạo đối tượng WebSocket mới.
+- `close()` does not mean the TCP socket vanishes instantaneously.
+- Data queued before calling `close` may still be transmitted before the close frame per API rules.
+- If the socket is still `CONNECTING`, calling `close` fails/closes the connection attempt.
+- Calling `close` repeatedly on a socket that is `CLOSING` or `CLOSED` does not create a new connection.
+- Reconnecting must create a new `WebSocket` instance.
 
-Không dựa vào việc gọi close để đảm bảo server đã lưu mọi thay đổi nghiệp vụ. Nếu cần xác nhận, ứng dụng phải dùng acknowledgment message trước khi đóng.
+Do not rely on calling `close` to guarantee the server has persisted all business changes. If confirmation is required, the application must use acknowledgment messages before closing.
 
-## 7. Close code và reason
+## 7. Close codes and reasons
 
-Close frame có thể chứa status code và reason để mô tả lý do đóng. Browser cung cấp chúng qua `CloseEvent`.
+Close frames can carry a status code and reason describing why the connection closed. Browsers expose them via `CloseEvent`.
 
-Một số code thường gặp:
+Common codes:
 
-| Code | Ý nghĩa |
+| Code | Meaning |
 | ---: | --- |
 | 1000 | Normal Closure |
 | 1001 | Going Away |
@@ -172,62 +172,62 @@ Một số code thường gặp:
 | 1011 | Server Error |
 | 1012 | Service Restart |
 | 1013 | Try Again Later |
-| 1006 | Abnormal Closure, giá trị tổng hợp trong API khi không nhận được close frame hợp lệ |
+| 1006 | Abnormal Closure, synthesized in the API when no valid close frame is received |
 
-Các giá trị 1005, 1006 và 1015 được dành riêng cho mục đích báo trạng thái cục bộ; không gửi chúng như close code trên wire. Code 1004 cũng được dành riêng. Code trong dải 3000–4999 dành cho ứng dụng hoặc thư viện theo quy tắc đăng ký/phân bổ.
+Values 1005, 1006, and 1015 are reserved for local status reporting; never send them as close codes on the wire. Code 1004 is also reserved. Codes in the 3000–4999 range are reserved for libraries or applications per registration/allocation rules.
 
-Browser JavaScript có ràng buộc riêng khi gọi `socket.close(code, reason)`: nếu truyền code, code phải là 1000 hoặc thuộc dải 3000–4999; giá trị khác gây `InvalidAccessError`. Vì vậy, client thường dùng 1000 cho đóng bình thường hoặc mã ứng dụng trong dải 3000–4999. Server vẫn có thể gửi các code giao thức hợp lệ khác tới client.
+Browser JavaScript imposes a specific constraint on `socket.close(code, reason)`: if passing a code, it must be 1000 or in the 3000–4999 range; any other value throws `InvalidAccessError`. Thus, clients usually use 1000 for normal closure or application codes within 3000–4999. Servers can still send other valid protocol codes to clients.
 
-Reason được mã hóa UTF-8 và giới hạn tối đa 123 byte trong close control frame. Không đưa token, session ID, dữ liệu cá nhân hoặc thông tin nội bộ vào reason; nội dung có thể xuất hiện trong log và DevTools.
+Reasons are UTF-8 encoded and capped at 123 bytes in the close control frame. Never put tokens, session IDs, personal data, or internal info in the reason; the content can appear in logs and DevTools.
 
-## 8. wasClean và đóng bất thường
+## 8. wasClean and abnormal closure
 
-Event `close` có thuộc tính:
+The `close` event has these properties:
 
-- `code`: close code được nhận hoặc giá trị tổng hợp.
-- `reason`: reason do phía gửi close frame cung cấp, nếu có.
-- `wasClean`: cho biết kết nối đã đóng theo quy trình đóng sạch của WebSocket.
+- `code`: received close code or synthesized value.
+- `reason`: reason provided by the close frame sender, if any.
+- `wasClean`: indicates whether the connection closed following WebSocket's clean closing handshake.
 
-Ví dụ:
+Example:
 
 ```js
 socket.addEventListener("close", (event) => {
   if (event.wasClean) {
-    console.log("Kết nối đóng có trật tự:", event.code);
+    console.log("Connection closed cleanly:", event.code);
   } else {
-    console.log("Kết nối mất bất thường:", event.code);
+    console.log("Connection dropped abnormally:", event.code);
   }
 });
 ```
 
-Code 1006 thường xuất hiện khi browser không nhận được close frame hợp lệ, ví dụ TCP reset, mất mạng hoặc proxy đóng socket đột ngột. 1006 không phải code mà server gửi trong close frame.
+Code 1006 typically appears when the browser receives no valid close frame, such as TCP resets, network loss, or a proxy abruptly closing the socket. 1006 is not a code sent by the server in a close frame.
 
-Không coi mọi lần `wasClean === false` là lỗi ứng dụng. Mất mạng, laptop sleep, đổi Wi-Fi hoặc thiết bị chuyển mạng có thể làm kết nối bị ngắt ngoài ý muốn.
+Do not treat every `wasClean === false` occurrence as an application bug. Network drops, laptop sleep, Wi-Fi handoffs, or device network switches can drop connections unexpectedly.
 
-## 9. Graceful shutdown ở server
+## 9. Graceful shutdown on the server
 
-Server có thể cần đóng kết nối khi:
+The server may need to close connections when:
 
-- Deploy phiên bản mới.
-- Restart process hoặc node.
-- Bảo trì hệ thống.
-- Thu hồi session hoặc quyền truy cập.
-- Client không còn được phép sử dụng kênh.
+- Deploying a new version.
+- Restarting a process or node.
+- Performing system maintenance.
+- Revoking a session or access permissions.
+- The client is no longer permitted to use the channel.
 
-Một quy trình graceful shutdown:
+A graceful shutdown workflow:
 
-1. Ngừng nhận kết nối mới trên instance sắp dừng.
-2. Gửi thông báo ứng dụng như `server_restarting` nếu protocol hỗ trợ.
-3. Cho client thời gian lưu trạng thái cần thiết hoặc chuyển sang node khác.
-4. Gửi close frame với code phù hợp, ví dụ 1012 khi service restart.
-5. Chờ một khoảng drain có giới hạn.
-6. Đóng socket còn lại khi hết thời gian.
+1. Stop accepting new connections on the stopping instance.
+2. Send an application notice such as `server_restarting` if supported by the protocol.
+3. Give clients time to save required state or shift to another node.
+4. Send a close frame with an appropriate code, such as 1012 for service restart.
+5. Wait for a bounded drain period.
+6. Close remaining sockets once the deadline expires.
 
-Không chờ vô hạn vì một client có thể treo hoặc không phản hồi. Cần giới hạn thời gian drain và theo dõi số connection còn mở.
+Never wait indefinitely because a client may hang or stop responding. Cap drain time and monitor open connection counts.
 
-## 10. Idle timeout ở proxy và hạ tầng
+## 10. Idle timeouts in proxies and infrastructure
 
-Kết nối WebSocket thường đi qua nhiều lớp:
+WebSocket connections typically pass through multiple layers:
 
 ```mermaid
 flowchart LR
@@ -237,39 +237,39 @@ flowchart LR
   A --> D["Backend services"]
 ```
 
-Mỗi lớp có thể có idle timeout hoặc giới hạn thời gian riêng. Nếu không có dữ liệu trong khoảng thời gian cấu hình, proxy/load balancer/NAT có thể đóng kết nối dù ứng dụng vẫn nghĩ socket còn mở.
+Each layer can have its own idle timeout or maximum duration limit. Without traffic within the configured interval, a proxy/load balancer/NAT may close the connection even while the application believes the socket is still open.
 
-Những nguyên nhân thường gặp:
+Common causes:
 
-- Reverse proxy timeout ngắn hơn thời gian sống của kết nối.
-- Load balancer có idle timeout.
-- NAT hoặc firewall xóa state của kết nối lâu không có traffic.
-- Server restart hoặc scale down instance.
-- Mạng di động chuyển giữa Wi-Fi và cellular.
-- Thiết bị sleep hoặc browser đưa tab vào chế độ tiết kiệm tài nguyên.
+- Reverse proxy timeout is shorter than connection lifetime.
+- Load balancer has an idle timeout.
+- NAT or firewall evicts state for long-idle connections.
+- Server restarts or instance scale-downs.
+- Mobile networks switching between Wi-Fi and cellular.
+- Device sleeping or browser putting the tab into resource-saving mode.
 
-Không đặt timeout bằng 0 hoặc vô hạn một cách máy móc. Hãy xác định yêu cầu nghiệp vụ, giới hạn của từng lớp và chi phí giữ connection.
+Do not blindly set timeouts to 0 or infinity. Determine business requirements, layer constraints, and the cost of holding connections open.
 
-## 11. Heartbeat bằng Ping/Pong control frame
+## 11. Heartbeats via Ping/Pong control frames
 
-WebSocket protocol định nghĩa control frame Ping và Pong. Server thường gửi Ping định kỳ; browser WebSocket implementation tự động phản hồi Pong theo protocol.
+The WebSocket protocol defines Ping and Pong control frames. Servers often send Ping periodically; browser WebSocket implementations automatically reply with Pong per protocol.
 
-Ping/Pong hữu ích để:
+Ping/Pong is useful for:
 
-- Phát hiện peer hoặc đường mạng không còn phản hồi.
-- Tạo traffic định kỳ giúp một số proxy/NAT không xem connection là idle.
-- Đo thời gian round-trip ở server.
-- Dọn connection đã chết khỏi bảng quản lý.
+- Detecting unresponsive peers or broken network paths.
+- Generating periodic traffic so proxies/NATs do not treat the connection as idle.
+- Measuring round-trip time on the server.
+- Pruning dead connections from management tables.
 
-Browser WebSocket API không cung cấp phương thức JavaScript để gửi hoặc nhận Ping/Pong control frame trực tiếp. Ứng dụng frontend không gọi được `socket.ping()`; browser tự xử lý Pong khi nhận Ping.
+The browser WebSocket API provides no JavaScript method to send or receive Ping/Pong control frames directly. Frontend code cannot call `socket.ping()`; the browser handles Pong automatically when it receives Ping.
 
-Do đó, heartbeat control frame thường được triển khai ở server. Server gửi Ping, chờ Pong trong thời gian giới hạn và đóng connection nếu không nhận phản hồi.
+Therefore, control-frame heartbeats are usually implemented on the server. The server sends Ping, waits for Pong within a deadline, and closes the connection if no response arrives.
 
-Không nhầm Ping/Pong control frame với message ứng dụng có nội dung chuỗi `ping` hoặc `pong`. Hai loại này có semantics và khả năng quan sát khác nhau.
+Do not confuse Ping/Pong control frames with application messages carrying string payloads like `ping` or `pong`. The two have different semantics and observability.
 
-## 12. Heartbeat ở tầng ứng dụng
+## 12. Application-layer heartbeats
 
-Khi cần client JavaScript chủ động báo rằng ứng dụng vẫn hoạt động, có thể định nghĩa application-level heartbeat message:
+When client JavaScript needs to proactively report that the application is still alive, you can define application-level heartbeat messages:
 
 ```js
 function sendHeartbeat(socket) {
@@ -284,7 +284,7 @@ function sendHeartbeat(socket) {
 }
 ```
 
-Server phản hồi bằng message ứng dụng:
+The server responds with an application message:
 
 ```json
 {
@@ -293,28 +293,28 @@ Server phản hồi bằng message ứng dụng:
 }
 ```
 
-Application heartbeat có thể giúp phát hiện tình trạng ứng dụng, đồng bộ trạng thái hoặc đo latency. Nó không thay thế hoàn toàn protocol Ping/Pong vì message có thể bị xếp hàng, xử lý chậm hoặc bị ảnh hưởng bởi event loop.
+Application heartbeats help detect application health, sync state, or measure latency. They do not fully replace protocol Ping/Pong because application messages can be queued, processed slowly, or delayed by the event loop.
 
-Chọn chu kỳ heartbeat dựa trên idle timeout nhỏ nhất của hạ tầng và khả năng tiết kiệm pin. Không gửi quá dày gây tốn pin, băng thông và tài nguyên server.
+Choose a heartbeat interval based on the shortest infrastructure idle timeout and battery efficiency. Do not send heartbeats too aggressively and waste battery, bandwidth, and server resources.
 
-## 13. Heartbeat và tab background
+## 13. Heartbeats and background tabs
 
-Timer JavaScript có thể bị throttle khi tab ở background. Trên thiết bị di động, browser có thể suspend page hoặc hệ điều hành có thể sleep ứng dụng.
+JavaScript timers can be throttled when a tab is in the background. On mobile devices, browsers can suspend pages or the OS can put apps to sleep.
 
-Hệ quả:
+Consequences:
 
-- Heartbeat từ client có thể đến trễ.
-- Client có thể bỏ lỡ khoảng timeout dù mạng vẫn tốt.
-- Socket có thể bị đóng khi thiết bị sleep.
-- Khi người dùng quay lại, trạng thái kết nối cũ có thể không còn đúng.
+- Client heartbeats may arrive late.
+- Clients may miss timeout windows even on healthy networks.
+- Sockets may be closed when the device sleeps.
+- When the user returns, old connection state may be stale.
 
-Thiết kế client nên:
+Client design should:
 
-- Xem event close là tín hiệu chính để bắt đầu reconnect.
-- Khi tab visible trở lại, kiểm tra readyState và trạng thái ứng dụng.
-- Không xem timer heartbeat bị trễ đơn lẻ là bằng chứng chắc chắn server đã chết.
-- Dùng timeout có biên độ phù hợp với browser/mobile lifecycle.
-- Tránh reconnect liên tục khi thiết bị đang offline.
+- Treat the `close` event as the primary signal to begin reconnecting.
+- When the tab becomes visible again, check `readyState` and application state.
+- Avoid treating a single delayed heartbeat timer as definitive proof that the server died.
+- Use timeouts with margins accommodating browser/mobile lifecycles.
+- Avoid continuous reconnect loops while the device is offline.
 
 ```js
 document.addEventListener("visibilitychange", () => {
@@ -326,11 +326,11 @@ document.addEventListener("visibilitychange", () => {
 });
 ```
 
-Đoạn code trên là minh họa; hàm reconnect phải bảo đảm không tạo nhiều socket đồng thời.
+The snippet above is illustrative; `reconnectIfNeeded` must ensure multiple concurrent sockets are never created.
 
-## 14. Reconnect không phải tiếp tục connection cũ
+## 14. Reconnecting does not continue the old connection
 
-Khi kết nối đóng, ứng dụng tạo WebSocket mới:
+When a connection closes, the application creates a new WebSocket:
 
 ```js
 function createSocket() {
@@ -339,19 +339,19 @@ function createSocket() {
 }
 ```
 
-Kết nối mới có handshake mới và có thể được server định tuyến tới một instance khác. Ứng dụng phải khôi phục những trạng thái cần thiết, ví dụ:
+The new connection undergoes a new handshake and may be routed to a different server instance. The application must restore required state, such as:
 
-- Xác thực lại session hoặc access token.
-- Subscribe lại room/channel.
-- Đồng bộ cursor hoặc sequence number.
-- Tải lại snapshot nếu message bị bỏ lỡ.
-- Gửi acknowledgment/resume token theo protocol của ứng dụng.
+- Re-authenticating the session or access token.
+- Re-subscribing to rooms/channels.
+- Syncing cursors or sequence numbers.
+- Reloading snapshots if messages were missed.
+- Sending acknowledgment/resume tokens per application protocol.
 
-WebSocket transport không tự đảm bảo exactly-once delivery cho message nghiệp vụ. Nếu cần độ tin cậy, protocol ứng dụng phải có message ID, sequence, acknowledgment, retry và idempotency.
+WebSocket transport does not guarantee exactly-once delivery for business messages. If reliability is required, the application protocol must implement message IDs, sequences, acknowledgments, retries, and idempotency.
 
-## 15. Exponential backoff và jitter
+## 15. Exponential backoff and jitter
 
-Reconnect ngay lập tức trong vòng lặp có thể tạo bão kết nối khi server đang lỗi. Dùng exponential backoff để tăng khoảng chờ:
+Reconnecting immediately in a tight loop can cause a connection storm when the server is failing. Use exponential backoff to increase wait intervals:
 
 ```js
 function retryDelay(attempt) {
@@ -362,122 +362,122 @@ function retryDelay(attempt) {
 }
 ```
 
-Đây là full jitter: chọn thời gian ngẫu nhiên từ 0 tới giới hạn tăng dần. Jitter giúp các client không cùng reconnect tại một thời điểm sau khi server phục hồi.
+This is full jitter: picking a random delay between 0 and the growing ceiling. Jitter keeps clients from reconnecting all at once when the server recovers.
 
-Quy tắc triển khai:
+Implementation rules:
 
-- Reset attempt counter sau khi kết nối ổn định theo ngưỡng phù hợp.
-- Giới hạn delay tối đa.
-- Dừng retry khi người dùng logout hoặc đóng tính năng.
-- Tạm dừng hoặc giãn retry khi browser báo offline.
-- Không retry vô hạn với lỗi authentication/policy cần người dùng xử lý.
-- Tránh nhiều thành phần cùng tạo reconnect cho một endpoint.
+- Reset the attempt counter after the connection stays stable past a suitable threshold.
+- Cap the maximum delay.
+- Stop retrying when the user logs out or closes the feature.
+- Pause or back off retries when the browser reports offline.
+- Do not retry infinitely on authentication/policy errors requiring user intervention.
+- Prevent multiple components from independently triggering reconnects for the same endpoint.
 
-## 16. Phân loại close code để quyết định retry
+## 16. Classifying close codes to decide on retries
 
-Không phải mọi close code đều nên retry:
+Not every close code should be retried:
 
-| Code/nhóm | Hành động gợi ý |
+| Code/group | Suggested action |
 | --- | --- |
-| 1000 Normal Closure | Thường không retry nếu người dùng đã rời hoặc thao tác kết thúc |
-| 1001 Going Away | Có thể kết nối lại nếu ứng dụng vẫn cần realtime |
-| 1006 Abnormal Closure | Có thể retry với backoff và kiểm tra network |
-| 1008 Policy Violation | Không retry mù quáng; cần xử lý policy/auth/input |
-| 1009 Message Too Big | Không gửi lại cùng payload; giảm kích thước hoặc sửa protocol |
-| 1011 Server Error | Có thể retry với backoff |
-| 1012 Service Restart | Có thể reconnect sau delay |
-| 1013 Try Again Later | Tăng delay và thử lại sau |
-| Mã ứng dụng 3000–4999 | Diễn giải theo protocol được tài liệu hóa |
+| 1000 Normal Closure | Typically do not retry if the user left or the operation finished |
+| 1001 Going Away | Can reconnect if the application still needs real-time updates |
+| 1006 Abnormal Closure | Can retry with backoff and check network status |
+| 1008 Policy Violation | Never retry blindly; fix policy/auth/input issues |
+| 1009 Message Too Big | Do not resend the same payload; shrink size or fix protocol |
+| 1011 Server Error | Can retry with backoff |
+| 1012 Service Restart | Can reconnect after a delay |
+| 1013 Try Again Later | Increase delay and retry later |
+| Application codes 3000–4999 | Interpret per documented protocol |
 
-Close code 1006 là giá trị tổng hợp ở client, không phải code server chủ động gửi. Với code ứng dụng, cần thống nhất ý nghĩa giữa client và server.
+Close code 1006 is synthesized on the client, not actively sent by the server. For application codes, keep meanings aligned between client and server.
 
-Ví dụ quy ước nội bộ:
+Example internal conventions:
 
-- 4001: session hết hạn, cần refresh hoặc đăng nhập lại.
-- 4003: không còn quyền tham gia channel, không retry tự động.
-- 4008: rate limit, chờ theo chính sách server.
+- 4001: session expired, needs refresh or re-login.
+- 4003: no longer permitted to join channel, do not auto-retry.
+- 4008: rate limited, wait per server policy.
 
-Đây chỉ là mã ứng dụng minh họa; cần tài liệu hóa để không xung đột với quy ước khác của hệ thống.
+These are illustrative application codes; document them to avoid collisions with other system conventions.
 
-## 17. Quản lý session trên kết nối dài hạn
+## 17. Session management on long-lived connections
 
-WebSocket handshake xác thực ban đầu không có nghĩa session được xác minh lại cho mọi message. Kết nối có thể tồn tại lâu hơn thời hạn access token hoặc session cookie.
+Initial authentication at the WebSocket handshake does not mean the session is re-verified for every message. Connections can outlive access tokens or session cookies.
 
-Các tình huống cần xử lý:
+Scenarios to handle:
 
-- Session hết hạn trong khi socket vẫn OPEN.
-- Người dùng logout ở một tab khác.
-- Admin thu hồi session hoặc quyền truy cập.
-- Người dùng bị gỡ khỏi room/channel.
-- Token được rotate hoặc tài khoản bị khóa.
+- Session expires while the socket remains `OPEN`.
+- User logs out in another tab.
+- Admin revokes the session or access permissions.
+- User is removed from a room/channel.
+- Token is rotated or account is locked.
 
-Server nên:
+The server should:
 
-1. Gắn connection với danh tính/session đã xác thực tại handshake.
-2. Theo dõi thời hạn session và trạng thái thu hồi.
-3. Kiểm tra authorization cho từng thao tác/message nhạy cảm.
-4. Đóng hoặc cập nhật connection khi session bị thu hồi.
-5. Không tin rằng socket OPEN đồng nghĩa người dùng vẫn có quyền.
+1. Bind the connection to the identity/session authenticated at handshake.
+2. Track session expiration and revocation status.
+3. Check authorization for every sensitive operation/message.
+4. Close or update the connection when the session is revoked.
+5. Never assume an `OPEN` socket means the user still holds permissions.
 
-Client nên xử lý code/reason ứng dụng cho session hết hạn, thực hiện refresh theo flow an toàn nếu được phép và không lặp reconnect vô hạn với credential cũ.
+Clients should handle session-expiration application codes/reasons, perform refresh via a secure flow when permitted, and avoid endless reconnect loops with stale credentials.
 
-## 18. Authentication trong handshake
+## 18. Authentication in the handshake
 
-Browser WebSocket constructor không cho ứng dụng tùy ý thêm header `Authorization` vào handshake như Fetch. Những cách xác thực phổ biến gồm:
+The browser WebSocket constructor does not allow apps to arbitrarily add an `Authorization` header to the handshake like Fetch. Common authentication approaches include:
 
-- Cookie phiên được browser gửi theo cookie rules của URL và context.
-- Token ngắn hạn, một lần, được cấp qua một endpoint HTTPS đã xác thực.
-- Subprotocol dùng để thương lượng protocol ứng dụng; không nên biến nó thành nơi nhét bí mật tùy tiện.
+- Session cookies sent by the browser according to URL and context cookie rules.
+- Short-lived, single-use tickets issued via an authenticated HTTPS endpoint.
+- Subprotocols used to negotiate application protocols; never turn them into a place to stuff arbitrary secrets.
 
-Không đặt access token dài hạn hoặc session secret trong query string:
+Never place long-lived access tokens or session secrets in the query string:
 
 ```js
-// Tránh: token có thể xuất hiện trong URL, logs và telemetry.
+// Avoid: token can appear in URLs, logs, and telemetry.
 new WebSocket("wss://chat.example.com/ws?token=secret");
 ```
 
-URL có thể được ghi trong reverse proxy logs, monitoring, crash reports hoặc hệ thống quan sát. Nếu phải dùng token cho handshake, ưu tiên token ngắn hạn, dùng một lần, giới hạn audience/scope và tránh log giá trị.
+URLs can be logged in reverse proxy logs, monitoring, crash reports, or observability systems. If a token must be used for the handshake, prefer short-lived, single-use, audience/scope-restricted tickets and avoid logging the value.
 
-Cookie authentication cũng cần bảo vệ CSWSH; browser có thể tự gửi cookie trong handshake nếu cookie policy cho phép.
+Cookie authentication also requires CSWSH protection; browsers can send cookies automatically during the handshake if cookie policies permit.
 
 ## 19. Cross-Site WebSocket Hijacking (CSWSH)
 
-Một website độc hại có thể thử mở WebSocket tới server của một ứng dụng mà người dùng đã đăng nhập. Nếu browser tự đính kèm cookie phiên và server không kiểm tra nguồn khởi tạo, server có thể coi kết nối là người dùng hợp lệ.
+A malicious website can attempt to open a WebSocket to an application's server where the user is logged in. If the browser automatically attaches session cookies and the server fails to check the initiating source, the server may treat the connection as a legitimate user.
 
-Đây là dạng Cross-Site WebSocket Hijacking (CSWSH). CORS response headers không phải cơ chế bảo vệ handshake WebSocket tương đương Fetch CORS.
+This is Cross-Site WebSocket Hijacking (CSWSH). CORS response headers are not the mechanism protecting WebSocket handshakes the way Fetch CORS works.
 
-Biện pháp phòng vệ:
+Mitigations:
 
-- Xác minh header `Origin` ở server bằng allowlist chính xác cho browser client.
-- Dùng cookie SameSite phù hợp và hiểu giới hạn third-party cookie.
-- Xác thực handshake và gắn connection với session.
-- Có thể yêu cầu CSRF-style token ngắn hạn trong bước xác thực ứng dụng nếu kiến trúc cần.
-- Kiểm tra authorization cho từng channel và message.
-- Dùng WSS để bảo vệ kết nối trên đường truyền.
+- Verify the `Origin` header on the server using an exact allowlist for browser clients.
+- Use appropriate SameSite cookies and understand third-party cookie constraints.
+- Authenticate the handshake and bind the connection to a session.
+- Optionally require a short-lived CSRF-style token during application authentication if architecture calls for it.
+- Check authorization per channel and message.
+- Use WSS to protect the connection in transit.
 
-`Origin` trong handshake do browser gửi và JavaScript trang không thể tùy ý sửa header này qua WebSocket constructor. Tuy nhiên, client không phải browser có thể tự tạo header Origin; vì vậy Origin check không thay authentication và authorization.
+`Origin` in the handshake is sent by the browser, and page JavaScript cannot arbitrarily modify this header via the WebSocket constructor. However, non-browser clients can craft the Origin header themselves; therefore, Origin checks do not replace authentication and authorization.
 
-Không dùng `Access-Control-Allow-Origin` để nghĩ rằng WebSocket đã được bảo vệ. WebSocket handshake không dựa trên cơ chế CORS response sharing như Fetch.
+Do not use `Access-Control-Allow-Origin` and assume WebSocket is protected. The WebSocket handshake does not rely on CORS response sharing like Fetch.
 
-## 20. WSS, certificate và connection lifetime
+## 20. WSS, certificates, and connection lifetime
 
-Trong production, dùng `wss://` để mã hóa kết nối bằng TLS:
+In production, use `wss://` to encrypt connections with TLS:
 
 ```js
 const socket = new WebSocket("wss://realtime.example.com/events");
 ```
 
-TLS bảo vệ tính bí mật và toàn vẹn của dữ liệu trên đường truyền, đồng thời xác thực server theo certificate. Nó không xác thực quyền nghiệp vụ của từng message.
+TLS protects data confidentiality and integrity in transit while authenticating the server via its certificate. It does not authorize business permissions for individual messages.
 
-Khi certificate hết hạn, hostname không khớp hoặc TLS handshake lỗi, WebSocket không thể mở. Browser có thể chỉ cung cấp lỗi tổng quát cho JavaScript; cần kiểm tra certificate, Network và log hạ tầng.
+When a certificate expires, the hostname mismatches, or the TLS handshake fails, the WebSocket cannot open. Browsers may expose only a generic error to JavaScript; check certificates, Network, and infrastructure logs.
 
-Không dùng ws:// cho dữ liệu nhạy cảm trên mạng công cộng. Nếu trang HTTPS kết nối WebSocket không an toàn, browser có thể chặn như mixed content.
+Never use `ws://` for sensitive data on public networks. If an HTTPS page connects to an insecure WebSocket, browsers may block it as mixed content.
 
-## 21. Message queue, backpressure và tuổi thọ connection
+## 21. Message queues, backpressure, and connection lifespan
 
-Kết nối OPEN không có nghĩa ứng dụng có thể gửi message vô hạn. Nếu producer gửi nhanh hơn consumer/network xử lý, dữ liệu có thể tích tụ trong buffer.
+An `OPEN` connection does not mean the application can send unlimited messages. If the producer sends faster than the consumer/network processes, data can accumulate in buffers.
 
-Browser cung cấp `bufferedAmount` để quan sát số byte đang chờ gửi:
+Browsers expose `bufferedAmount` to observe queued outbound bytes:
 
 ```js
 function sendIfBufferIsSmall(socket, payload) {
@@ -491,26 +491,26 @@ function sendIfBufferIsSmall(socket, payload) {
 }
 ```
 
-Giới hạn trong ví dụ là chính sách ứng dụng, không phải giới hạn chuẩn. Khi buffer tăng:
+The limit in the example is an application policy, not a protocol limit. When the buffer grows:
 
-- Giảm tốc độ gửi hoặc coalesce các update có thể gộp.
-- Bỏ các dữ liệu realtime cũ không còn giá trị nếu protocol cho phép.
-- Áp dụng queue có giới hạn.
-- Ngắt kết nối client không thể theo kịp theo chính sách rõ ràng.
+- Throttle send rates or coalesce mergeable updates.
+- Drop stale real-time data that is no longer valuable if the protocol allows.
+- Enforce bounded queues.
+- Disconnect clients unable to keep up per an explicit policy.
 
-Không xếp hàng vô hạn trong memory để chờ reconnect. Chỉ lưu các message có semantics retry rõ ràng và có idempotency.
+Never queue unbounded messages in memory waiting for reconnects. Store only messages with clear retry semantics and idempotency.
 
-## 22. Giới hạn thời gian sống và tái xác thực
+## 22. Lifetime caps and re-authentication
 
-Một số hệ thống chủ động giới hạn tuổi thọ connection để:
+Some systems actively cap connection lifetimes to:
 
-- Xoay vòng session hoặc token.
-- Phân phối lại connection giữa các server.
-- Triển khai phiên bản mới.
-- Giải phóng tài nguyên và tránh connection treo.
-- Áp dụng thay đổi authorization.
+- Rotate sessions or tokens.
+- Rebalance connections across servers.
+- Roll out new versions.
+- Reclaim resources and eliminate hung connections.
+- Apply authorization changes.
 
-Có thể gửi thông điệp sắp hết phiên:
+An expiring notice can be sent:
 
 ```json
 {
@@ -519,15 +519,15 @@ Có thể gửi thông điệp sắp hết phiên:
 }
 ```
 
-Client có thể hiển thị thông báo hoặc thực hiện refresh theo flow đã thiết kế. Server phải xác minh token/session mới và cập nhật identity gắn với connection hoặc yêu cầu kết nối lại.
+The client can display a notice or refresh via the designed flow. The server must verify the new token/session and update the identity bound to the connection or require reconnecting.
 
-Không gia hạn session chỉ vì socket vẫn gửi heartbeat. Heartbeat chứng minh peer/network còn phản hồi, không chứng minh người dùng còn được xác thực hoặc được phép thao tác.
+Never extend a session merely because the socket keeps sending heartbeats. Heartbeats prove the peer/network responds, not that the user remains authenticated or authorized.
 
-## 23. Proxy và server phải hỗ trợ nâng cấp WebSocket
+## 23. Proxies and servers must support WebSocket upgrades
 
-Reverse proxy cần chuyển tiếp đúng handshake và duy trì kết nối hai chiều. Với HTTP/1.1, cấu hình thường cần chuyển tiếp header Upgrade/Connection và dùng HTTP version phù hợp tới upstream.
+Reverse proxies must forward handshakes properly and sustain bidirectional connections. For HTTP/1.1, configuration typically needs to forward Upgrade/Connection headers and use an appropriate HTTP version toward the upstream.
 
-Ví dụ cấu hình Nginx minh họa:
+Illustrative Nginx configuration example:
 
 ```nginx
 location /ws/ {
@@ -541,13 +541,13 @@ location /ws/ {
 }
 ```
 
-Giá trị timeout là ví dụ; phải phối hợp với heartbeat interval và timeout của load balancer, firewall, ingress và server. Nếu proxy timeout ngắn hơn heartbeat interval, connection vẫn có thể bị đóng khi idle.
+Timeout values are illustrative; coordinate them with heartbeat intervals and timeouts across load balancers, firewalls, ingresses, and servers. If a proxy timeout is shorter than the heartbeat interval, connections can still be closed when idle.
 
-Không giả định cấu hình HTTP proxy thông thường tự hỗ trợ WebSocket. Kiểm tra cả handshake, idle behavior, graceful drain và connection distribution.
+Never assume ordinary HTTP proxy configs automatically support WebSocket. Test handshake, idle behavior, graceful draining, and connection distribution.
 
-## 24. Ví dụ client quản lý connection và reconnect
+## 24. Client example managing connections and reconnects
 
-Một client có thể đóng gói trạng thái và retry trong một lớp nhỏ:
+A client can encapsulate state and retries in a small wrapper:
 
 ```js
 class RealtimeConnection {
@@ -615,7 +615,7 @@ class RealtimeConnection {
   }
 
   shouldRetry(event) {
-    // Chỉ retry các trường hợp tạm thời đã được ứng dụng cho phép.
+    // Only retry transient cases permitted by the application.
     return [1001, 1006, 1011, 1012, 1013].includes(event.code);
   }
 
@@ -646,117 +646,117 @@ class RealtimeConnection {
 }
 ```
 
-Đây là ví dụ khung để minh họa lifecycle, không phải thư viện production hoàn chỉnh. Ứng dụng thực cần bổ sung xử lý offline/online, giới hạn retry, refresh authentication, unsubscribe, cleanup khi component unmount, xác nhận subscription và tránh gửi message khi socket đang đóng.
+This is a skeleton illustrating lifecycle management, not a complete production library. Real applications must add offline/online handling, retry caps, authentication refresh, unsubscribing, cleanup on component unmount, subscription confirmation, and avoiding sending messages while the socket is closing.
 
-## 25. Kiểm thử connection lifetime bằng DevTools
+## 25. Testing connection lifetime with DevTools
 
-Thực hành trên staging hoặc môi trường lab do bạn kiểm soát. Không dùng session thật hoặc gửi dữ liệu nhạy cảm.
+Practice on staging or a lab environment you control. Never use real sessions or send sensitive data.
 
-### Bước 1 — Quan sát handshake
+### Step 1 — Observe the handshake
 
-Mở DevTools → Network → WS, khởi tạo WebSocket và chọn request. Kiểm tra:
+Open DevTools → Network → WS, initiate a WebSocket, and select the request. Check:
 
-- URL ws/wss.
-- Status handshake và response protocol.
-- Request Origin.
-- Subprotocol nếu có.
-- Thời điểm kết nối chuyển sang OPEN.
+- `ws`/`wss` URL.
+- Handshake status and response protocol.
+- Request `Origin`.
+- Subprotocol if any.
+- When the connection transitions to `OPEN`.
 
-### Bước 2 — Gửi và nhận message
+### Step 2 — Send and receive messages
 
-Mở tab Messages/Frames của WebSocket request. Gửi message thử nghiệm và quan sát thứ tự, payload, thời điểm gửi/nhận.
+Open the Messages/Frames tab of the WebSocket request. Send test messages and observe ordering, payload, and send/receive timestamps.
 
-### Bước 3 — Đóng bình thường
+### Step 3 — Normal closure
 
-Gọi `socket.close(1000, "test complete")`. Quan sát close frame nếu DevTools hiển thị, CloseEvent code/reason/wasClean và trạng thái readyState.
+Call `socket.close(1000, "test complete")`. Observe the close frame if shown by DevTools, `CloseEvent` code/reason/wasClean, and `readyState`.
 
-### Bước 4 — Mô phỏng mất mạng
+### Step 4 — Simulate network loss
 
-Dùng Network throttling hoặc offline mode, đổi mạng hoặc dừng server lab. Quan sát event error/close, code 1006 nếu browser tổng hợp bất thường và hành vi reconnect.
+Use Network throttling or offline mode, switch networks, or stop the lab server. Observe error/close events, code 1006 if synthesized abnormally by the browser, and reconnect behavior.
 
-### Bước 5 — Kiểm tra idle timeout
+### Step 5 — Test idle timeouts
 
-Để kết nối không có traffic lâu hơn timeout thử nghiệm của proxy/server. Sau đó thêm server Ping/Pong hoặc application heartbeat và so sánh.
+Leave the connection without traffic longer than the test proxy/server timeout. Then add server Ping/Pong or application heartbeats and compare.
 
-### Bước 6 — Kiểm tra tab background
+### Step 6 — Test background tabs
 
-Đưa tab xuống background hoặc sleep thiết bị thử nghiệm. Quay lại và xác minh ứng dụng kiểm tra socket, reconnect và đồng bộ trạng thái.
+Move the tab to the background or sleep the test device. Return and verify the application checks the socket, reconnects, and syncs state.
 
-### Bước 7 — Kiểm tra session expiry
+### Step 7 — Test session expiration
 
-Cho session thử nghiệm hết hạn hoặc thu hồi ở server. Xác minh server ngừng cho phép thao tác, gửi close phù hợp và client không reconnect bằng credential cũ vô hạn.
+Expire or revoke the test session on the server. Verify the server stops permitting operations, sends an appropriate close code, and the client does not endlessly reconnect with stale credentials.
 
-### Bước 8 — Kiểm tra Origin validation
+### Step 8 — Test Origin validation
 
-Thử mở WebSocket từ một origin lab không nằm trong allowlist. Xác minh server từ chối handshake trước khi tạo session realtime.
+Try opening a WebSocket from a lab origin not in the allowlist. Verify the server rejects the handshake before creating a real-time session.
 
-## 26. Chẩn đoán lỗi thường gặp
+## 26. Diagnosing common issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Socket ở CONNECTING mãi | Handshake bị treo, proxy không nâng cấp hoặc network lỗi | Kiểm tra Network handshake, proxy và timeout |
-| Không có event open | Handshake bị từ chối, TLS/CSP/network error | Kiểm tra Console, certificate và server log |
-| Event error không có chi tiết | Browser giới hạn thông tin lỗi WebSocket | Dùng close event và log server/proxy |
-| Đóng với code 1006 | Mất mạng, TCP reset, proxy/server đóng đột ngột | Kiểm tra hạ tầng và reconnect có backoff |
-| Kết nối idle tự đóng | Proxy/load balancer/NAT timeout | Đồng bộ timeout và heartbeat |
-| Tab background mất socket | Timer throttle hoặc thiết bị sleep | Kiểm tra khi visible và reconnect có kiểm soát |
-| Reconnect tạo nhiều socket | Nhiều timer hoặc component cùng quản lý | Dùng single owner, timer duy nhất và cleanup |
-| Server nhận message sau khi client gọi close | Message đã được xếp hàng trước close | Dùng acknowledgment nếu cần xác nhận xử lý |
-| User logout nhưng socket vẫn hoạt động | Server không thu hồi connection/session | Kiểm tra session và authorization trong thời gian sống |
-| Browser gửi cookie tới WebSocket cross-site | Cookie policy cho phép và server thiếu Origin validation | Kiểm tra Origin allowlist, SameSite và CSWSH |
-| Kết nối bị proxy đóng sau deploy | Instance drain không graceful | Ngừng nhận mới, thông báo client và đóng có thời hạn |
-| Buffer tăng liên tục | Producer gửi nhanh hơn consumer/network | Giới hạn bufferedAmount, queue và rate |
+| Socket stuck in CONNECTING | Hanging handshake, proxy not upgrading, or network error | Check Network handshake, proxy, and timeouts |
+| No open event | Handshake rejected, TLS/CSP/network error | Check Console, certificate, and server logs |
+| Error event lacks details | Browsers restrict WebSocket error details | Use close event and server/proxy logs |
+| Closes with code 1006 | Network loss, TCP reset, abrupt proxy/server close | Check infrastructure and reconnect with backoff |
+| Idle connection drops | Proxy/load balancer/NAT timeout | Align timeouts and heartbeats |
+| Background tab drops socket | Timer throttling or device sleep | Re-check on visibility and reconnect cleanly |
+| Reconnect creates multiple sockets | Multiple timers or components managing connections | Use single owner, single timer, and cleanup |
+| Server receives messages after client close | Messages queued before close | Use acknowledgments when processing confirmation matters |
+| User logs out but socket stays active | Server did not revoke connection/session | Validate sessions and authorization across lifetime |
+| Browser sends cookies to cross-site WebSocket | Cookie policy permits and server lacks Origin check | Check Origin allowlist, SameSite, and CSWSH |
+| Connections dropped by proxy after deploy | Ungraceful instance drain | Stop accepting new, notify clients, and close with deadline |
+| Buffer grows continuously | Producer faster than consumer/network | Cap `bufferedAmount`, queues, and rates |
 
-## 27. Những ngộ nhận thường gặp
+## 27. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “WebSocket luôn tồn tại cho tới khi tab đóng.” | Proxy, network, server và browser có thể đóng kết nối bất cứ lúc nào. |
-| “close() đóng TCP ngay lập tức.” | close bắt đầu WebSocket closing handshake; việc đóng hoàn tất sau quy trình protocol. |
-| “1006 là code server gửi.” | 1006 là giá trị tổng hợp khi kết nối đóng bất thường mà không nhận close frame hợp lệ. |
-| “Browser JavaScript có thể gửi Ping control frame.” | WebSocket browser API không cung cấp ping/pong control-frame methods. |
-| “Heartbeat chứng minh session còn hợp lệ.” | Heartbeat chỉ chứng minh một peer/network còn phản hồi; authorization phải kiểm tra riêng. |
-| “CORS bảo vệ WebSocket handshake.” | Server cần xác minh Origin và authentication; CORS response headers không thay thế kiểm tra này. |
-| “OPEN nghĩa người dùng còn quyền.” | Session có thể hết hạn hoặc bị thu hồi trong khi socket vẫn mở. |
-| “Reconnect tự khôi phục message bị mất.” | Ứng dụng cần sequence, acknowledgment, replay hoặc resync protocol. |
-| “Retry ngay khi close là tốt nhất.” | Exponential backoff và jitter giúp tránh reconnect storm. |
-| “TLS là đủ để bảo vệ WebSocket.” | WSS bảo vệ transport; server vẫn cần authn, authz, validation và giới hạn tài nguyên. |
+| “WebSocket always persists until the tab closes.” | Proxies, networks, servers, and browsers can close connections at any time. |
+| “close() closes TCP immediately.” | `close` starts the WebSocket closing handshake; closure completes after the protocol flow. |
+| “1006 is a code sent by the server.” | 1006 is a synthesized value when a connection closes abnormally without a valid close frame. |
+| “Browser JavaScript can send Ping control frames.” | The browser WebSocket API does not expose ping/pong control-frame methods. |
+| “Heartbeats prove the session is still valid.” | Heartbeats prove only that a peer/network still responds; authorization must be checked separately. |
+| “CORS protects the WebSocket handshake.” | Servers must check Origin and authentication; CORS response headers do not replace these checks. |
+| “OPEN means the user still has permissions.” | A session can expire or be revoked while the socket stays open. |
+| “Reconnect automatically recovers lost messages.” | Applications need sequences, acknowledgments, replays, or resync protocols. |
+| “Retrying immediately on close is best.” | Exponential backoff and jitter prevent reconnect storms. |
+| “TLS is enough to protect WebSocket.” | WSS protects transport; servers still need authn, authz, validation, and resource limits. |
 
-## 28. Checklist quản lý connection lifetime
+## 28. Connection lifetime management checklist
 
-- Dùng wss trong production và xác minh certificate/hostname.
-- Xác minh Origin trong handshake bằng allowlist chính xác cho browser client.
-- Xác thực session khi handshake và kiểm tra authorization cho từng thao tác.
-- Theo dõi trạng thái CONNECTING, OPEN, CLOSING và CLOSED.
-- Xử lý open, message, error và close; không dựa vào error event để lấy chi tiết.
-- Dùng close code/reason có quy ước; không gửi code reserved và không đặt bí mật trong reason.
-- Phối hợp idle timeout của server, proxy, load balancer và NAT.
-- Dùng Ping/Pong ở server hoặc application heartbeat theo nhu cầu; nhớ browser API không expose ping control frame.
-- Tính đến timer throttling, tab background, thiết bị sleep và network change.
-- Reconnect bằng socket mới, exponential backoff và jitter; chỉ có một retry timer.
-- Phân loại close code; không retry mù quáng với lỗi policy hoặc authentication.
-- Thiết kế resubscribe, sequence, acknowledgment và idempotency nếu cần phục hồi message.
-- Thu hồi connection khi session hết hạn hoặc quyền bị thu hồi.
-- Giới hạn message size, bufferedAmount, connection count, rate và thời gian xử lý.
-- Drain connection có thời hạn khi deploy/restart.
-- Kiểm thử handshake, idle timeout, mất mạng, tab background, session expiry và Origin validation.
+- Use `wss` in production and verify certificates/hostnames.
+- Verify Origin in the handshake via an exact allowlist for browser clients.
+- Authenticate sessions at handshake and authorize every operation.
+- Track `CONNECTING`, `OPEN`, `CLOSING`, and `CLOSED` states.
+- Handle `open`, `message`, `error`, and `close`; never rely on `error` events for details.
+- Use documented close codes/reasons; never send reserved codes and never put secrets in reasons.
+- Align idle timeouts across servers, proxies, load balancers, and NATs.
+- Use server Ping/Pong or application heartbeats as needed; remember browser APIs do not expose ping control frames.
+- Account for timer throttling, background tabs, device sleep, and network switches.
+- Reconnect with a new socket, exponential backoff, and jitter; keep only one retry timer.
+- Classify close codes; never blindly retry policy or authentication errors.
+- Design resubscribe, sequencing, acknowledgment, and idempotency if message recovery is needed.
+- Revoke connections when sessions expire or permissions are revoked.
+- Cap message sizes, `bufferedAmount`, connection counts, rates, and processing times.
+- Drain connections with a deadline during deployments/restarts.
+- Test handshakes, idle timeouts, network loss, background tabs, session expiration, and Origin validation.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-check questions
 
-1. Các giai đoạn chính trong vòng đời WebSocket là gì?
-2. CONNECTING, OPEN, CLOSING và CLOSED có ý nghĩa nào?
-3. Vì sao close() không đảm bảo server đã xử lý mọi message?
-4. wasClean và code 1006 cho biết điều gì?
-5. Vì sao 1006 không được gửi trong close frame?
-6. Browser JavaScript có thể tự gửi Ping control frame không?
-7. Server Ping/Pong và application heartbeat khác nhau như thế nào?
-8. Idle timeout ở proxy/load balancer ảnh hưởng connection ra sao?
-9. Vì sao tab background hoặc thiết bị sleep có thể gây false timeout?
-10. Exponential backoff và jitter giải quyết vấn đề gì?
-11. Vì sao socket OPEN không có nghĩa session còn hợp lệ?
-12. CSWSH xảy ra khi nào và server phải kiểm tra điều gì?
-13. Vì sao CORS không thay thế Origin validation cho WebSocket?
-14. Làm sao phục hồi trạng thái ứng dụng sau khi reconnect?
-15. bufferedAmount giúp phát hiện vấn đề gì?
+1. What are the main stages in the WebSocket lifecycle?
+2. What do `CONNECTING`, `OPEN`, `CLOSING`, and `CLOSED` mean?
+3. Why does `close()` not guarantee the server processed every message?
+4. What do `wasClean` and code 1006 tell you?
+5. Why is 1006 never sent in a close frame?
+6. Can browser JavaScript send Ping control frames itself?
+7. How do server Ping/Pong and application heartbeats differ?
+8. How do proxy/load balancer idle timeouts affect connections?
+9. Why can background tabs or device sleep cause false timeouts?
+10. What problems do exponential backoff and jitter solve?
+11. Why does an `OPEN` socket not mean the session is still valid?
+12. When does CSWSH happen and what must the server check?
+13. Why does CORS not replace Origin validation for WebSocket?
+14. How do you restore application state after reconnecting?
+15. What problem does `bufferedAmount` help detect?
 
-**Ghi nhớ:** WebSocket là kết nối dài hạn nhưng không tồn tại vĩnh viễn. Browser và server quản lý các trạng thái CONNECTING, OPEN, CLOSING, CLOSED; close handshake có thể hoàn tất sạch hoặc bị ngắt bất thường. Hãy phối hợp idle timeout với heartbeat, reconnect có backoff/jitter, quản lý session trong suốt connection lifetime và xác minh Origin ở handshake để phòng CSWSH. Reconnect tạo connection mới; việc phục hồi message và quyền truy cập phải được thiết kế ở tầng ứng dụng.
+**Key takeaway:** WebSocket is a long-lived connection, but not permanent. Browsers and servers manage `CONNECTING`, `OPEN`, `CLOSING`, and `CLOSED` states; the close handshake can finish cleanly or drop abnormally. Align idle timeouts with heartbeats, reconnect with backoff/jitter, manage sessions throughout the connection lifetime, and verify Origin at handshake to prevent CSWSH. Reconnecting creates a new connection; message recovery and access control must be designed at the application layer.

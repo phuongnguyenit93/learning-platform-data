@@ -1,21 +1,21 @@
-# Biên dịch nhiều tệp Java có package và phụ thuộc giữa các lớp
+# Compiling Multiple Java Files with Packages and Inter-Class Dependencies
 
-Trong một chương trình Java nhỏ, toàn bộ mã nguồn có thể nằm trong một tệp. Khi chương trình lớn dần, ta thường tách các lớp theo trách nhiệm và đặt chúng vào những package riêng. Khi đó, một lớp có thể sử dụng lớp được khai báo trong tệp khác hoặc package khác. Quá trình biên dịch cần nhận diện được tất cả các mã nguồn liên quan, tìm được các lớp phụ thuộc và đặt các tệp bytecode vào đúng cấu trúc thư mục.
+In a small Java program, all source code can live in a single file. As the program grows, we typically split classes by responsibility and place them in separate packages. When doing so, one class may use a class declared in another file or another package. The compilation process needs to recognize all relevant source files, locate dependent classes, and place bytecode files into the proper directory structure.
 
-Bài học này trình bày cách tổ chức mã nguồn, biên dịch nhiều tệp bằng **javac**, sử dụng **classpath** và **sourcepath**, chạy lớp có package, cùng cách xử lý những lỗi thường gặp.
+This lesson covers how to organize source code, compile multiple files with **javac**, use **classpath** and **sourcepath**, run packaged classes, and handle common errors.
 
-## 1. Phân biệt mã nguồn, package và bytecode
+## 1. Distinguishing Source Code, Packages, and Bytecode
 
-Java thường trải qua hai bước riêng:
+Java usually goes through two separate steps:
 
-1. **Biên dịch:** trình biên dịch **javac** đọc các tệp **.java**, kiểm tra cú pháp và kiểu dữ liệu, giải quyết các tham chiếu giữa lớp, rồi tạo các tệp bytecode **.class**.
-2. **Chạy chương trình:** lệnh **java** khởi chạy JVM, nạp lớp chính và các lớp mà chương trình cần từ classpath.
+1. **Compilation:** the **javac** compiler reads **.java** files, checks syntax and data types, resolves references between classes, and generates **.class** bytecode files.
+2. **Execution:** the **java** command launches the JVM, loading the main class and the classes the program needs from the classpath.
 
-Package là tên không gian chứa lớp. Package giúp tổ chức lớp, tránh xung đột tên và thể hiện cấu trúc của chương trình. Ví dụ, khai báo:
+A package is a namespace containing classes. Packages help organize classes, prevent name collisions, and reflect the program's structure. For example, the declaration:
 
     package com.example.model;
 
-cho biết lớp thuộc package **com.example.model**. Khi tổ chức dự án theo quy ước thông dụng, tên package được ánh xạ thành thư mục con dưới thư mục gốc mã nguồn:
+indicates that the class belongs to the **com.example.model** package. When organizing a project following common conventions, the package name maps to subdirectories under the source root directory:
 
     src/
       com/
@@ -23,19 +23,19 @@ cho biết lớp thuộc package **com.example.model**. Khi tổ chức dự án
           model/
             Product.java
 
-Vì vậy, **src** là thư mục gốc mã nguồn trong ví dụ này; đường dẫn package bắt đầu từ **src**. Tên package và tên thư mục cần thống nhất về chữ hoa, chữ thường, đặc biệt khi dự án được biên dịch trên hệ điều hành phân biệt chữ hoa, chữ thường.
+Thus, **src** is the source root directory in this example; the package path begins beneath **src**. Package names and directory names must match in uppercase and lowercase lettering, especially when the project is compiled on a case-sensitive operating system.
 
-Mỗi tệp nguồn thông thường chứa một lớp **public** cấp cao nhất và tên tệp phải trùng với tên lớp đó. Chẳng hạn, lớp **public class Product** nằm trong **Product.java**.
+Each source file normally contains one top-level **public** class, and the filename must match that class name. For instance, the class **public class Product** resides in **Product.java**.
 
-## 2. Ví dụ về dự án có nhiều lớp phụ thuộc nhau
+## 2. Example of a Project with Interdependent Classes
 
-Giả sử chương trình quản lý một sản phẩm. Ta chia chương trình thành ba phần:
+Suppose a program manages a product. We divide the program into three parts:
 
-- **Product** lưu thông tin sản phẩm.
-- **ProductService** xử lý thông tin của một sản phẩm.
-- **Main** tạo đối tượng, gọi dịch vụ và in kết quả.
+- **Product** holds product information.
+- **ProductService** processes information for a product.
+- **Main** creates objects, calls the service, and prints the result.
 
-Cấu trúc thư mục:
+Directory structure:
 
     product-app/
       src/
@@ -49,11 +49,11 @@ Cấu trúc thư mục:
               Main.java
       out/
 
-Thư mục **src** chứa mã nguồn. Thư mục **out** là nơi lưu các tệp **.class** sau khi biên dịch. Ta tạo **out** trước khi gọi **javac**.
+The **src** directory holds source code. The **out** directory is where **.class** files are stored after compilation. We create **out** before invoking **javac**.
 
-### Tệp Product.java
+### File Product.java
 
-Đường dẫn: **src/com/example/model/Product.java**
+Path: **src/com/example/model/Product.java**
 
     package com.example.model;
 
@@ -75,11 +75,11 @@ Thư mục **src** chứa mã nguồn. Thư mục **out** là nơi lưu các t�
         }
     }
 
-Lớp **Product** thuộc package **com.example.model**. Hai thuộc tính được khai báo **private**; các lớp khác đọc giá trị thông qua getter.
+The **Product** class belongs to the **com.example.model** package. Both fields are declared **private**; other classes read their values through getters.
 
-### Tệp ProductService.java
+### File ProductService.java
 
-Đường dẫn: **src/com/example/service/ProductService.java**
+Path: **src/com/example/service/ProductService.java**
 
     package com.example.service;
 
@@ -91,11 +91,11 @@ Lớp **Product** thuộc package **com.example.model**. Hai thuộc tính đư�
         }
     }
 
-Lớp **ProductService** thuộc package **com.example.service**. Dòng **import** cho phép sử dụng tên đơn giản **Product** thay vì phải viết tên đầy đủ **com.example.model.Product** ở mọi vị trí. Import chỉ giúp trình biên dịch xác định kiểu được tham chiếu; bản thân dòng import không biên dịch hay đóng gói lớp đó.
+The **ProductService** class belongs to the **com.example.service** package. The **import** statement allows using the simple name **Product** instead of writing the fully qualified name **com.example.model.Product** everywhere. An import only helps the compiler identify the referenced type; the import statement itself does not compile or package that class.
 
-### Tệp Main.java
+### File Main.java
 
-Đường dẫn: **src/com/example/app/Main.java**
+Path: **src/com/example/app/Main.java**
 
     package com.example.app;
 
@@ -111,33 +111,33 @@ Lớp **ProductService** thuộc package **com.example.service**. Dòng **import
         }
     }
 
-Lớp **Main** phụ thuộc vào cả **Product** và **ProductService**. Lớp **ProductService** cũng phụ thuộc vào **Product**. Có thể biểu diễn quan hệ này như sau:
+The **Main** class depends on both **Product** and **ProductService**. The **ProductService** class also depends on **Product**. This relationship can be represented as:
 
     Main
       |----> Product
       |
       +----> ProductService ----> Product
 
-Mũi tên thể hiện lớp ở bên trái cần biết kiểu hoặc sử dụng lớp ở bên phải. Trình biên dịch phải tìm được định nghĩa của những kiểu này để kiểm tra chương trình.
+The arrows indicate that the class on the left needs to know the type of or use the class on the right. The compiler must locate the definitions of these types to check the program.
 
-## 3. Biên dịch tất cả tệp nguồn trong một lệnh
+## 3. Compiling All Source Files in a Single Command
 
-Khi có một số ít tệp, cách dễ hiểu nhất là truyền tất cả đường dẫn nguồn cho **javac**. Mở terminal tại thư mục gốc **product-app**, tạo thư mục đầu ra, rồi chạy:
+When there is a small number of files, the most straightforward approach is passing all source paths to **javac**. Open a terminal at the root **product-app** directory, create the output directory, and run:
 
     mkdir out
     javac -d out src/com/example/model/Product.java src/com/example/service/ProductService.java src/com/example/app/Main.java
 
-Nếu thư mục **out** đã tồn tại, bỏ qua lệnh tạo thư mục. Tùy hệ điều hành và shell, lệnh tạo thư mục có thể khác; điều quan trọng là thư mục đích đã tồn tại trước khi biên dịch.
+If the **out** directory already exists, skip the directory creation command. Depending on the operating system and shell, the command to create a directory may differ; what matters is that the destination directory already exists before compiling.
 
-Trong lệnh **javac**:
+In the **javac** command:
 
-- **-d out** chỉ định thư mục đích để lưu các tệp **.class**.
-- Các đường dẫn **.java** liệt kê những mã nguồn cần biên dịch.
-- Trình biên dịch phân tích các khai báo package và tham chiếu kiểu giữa những tệp được cung cấp.
+- **-d out** specifies the destination directory for storing **.class** files.
+- The **.java** paths list the source files to compile.
+- The compiler parses package declarations and type references across the supplied files.
 
-Không cần sắp xếp các tệp theo thứ tự phụ thuộc khi truyền đầy đủ chúng trong cùng một lần gọi **javac**. Ví dụ trên có thể liệt kê **Main.java** trước **Product.java**; trình biên dịch vẫn có thể giải quyết các kiểu vì cả ba mã nguồn đều được đưa vào cùng lượt biên dịch.
+You do not need to sort files in dependency order when passing all of them in a single **javac** invocation. The example above could list **Main.java** before **Product.java**; the compiler can still resolve the types because all three source files are included in the same compilation pass.
 
-Sau khi biên dịch thành công, cấu trúc đầu ra có dạng:
+After successful compilation, the output structure looks like:
 
     out/
       com/
@@ -149,136 +149,136 @@ Sau khi biên dịch thành công, cấu trúc đầu ra có dạng:
           app/
             Main.class
 
-**javac** tạo thư mục package bên dưới **out** dựa trên khai báo package. Thư mục **out** là gốc của cây package đã biên dịch.
+**javac** creates package directories underneath **out** based on the package declarations. The **out** directory is the root of the compiled package tree.
 
-## 4. Chạy lớp chính có package
+## 4. Running a Packaged Main Class
 
-Từ thư mục gốc **product-app**, chạy:
+From the root **product-app** directory, run:
 
     java -cp out com.example.app.Main
 
-Trong lệnh này:
+In this command:
 
-- **-cp out** (viết đầy đủ là **-classpath out**) cho JVM biết nơi tìm các lớp đã biên dịch.
-- **out** phải là thư mục gốc chứa thư mục **com**, không phải thư mục **out/com/example/app**.
-- **com.example.app.Main** là tên lớp đầy đủ (fully qualified class name), gồm package và tên lớp.
-- Không thêm phần mở rộng **.class** vào tên lớp khi chạy bằng **java**.
+- **-cp out** (short for **-classpath out**) tells the JVM where to find compiled classes.
+- **out** must be the root directory containing the **com** directory, not **out/com/example/app**.
+- **com.example.app.Main** is the fully qualified class name, consisting of the package and class name.
+- Do not append the **.class** extension to the class name when running with **java**.
 
-Kết quả:
+Output:
 
     Notebook costs 4.5
 
-Nếu chạy lệnh từ một thư mục khác, cần điều chỉnh đường dẫn classpath và đường dẫn nguồn tương ứng. Các đường dẫn tương đối luôn được tính từ thư mục làm việc hiện tại của terminal.
+If running the command from a different directory, adjust the classpath and source paths accordingly. Relative paths are always resolved from the terminal's current working directory.
 
-## 5. Biên dịch theo từng giai đoạn
+## 5. Compiling in Stages
 
-Trong một số quy trình, các lớp được biên dịch ở những thời điểm khác nhau. Khi đó, lớp phụ thuộc phải có sẵn dưới dạng **.class** hoặc mã nguồn mà trình biên dịch có thể tìm thấy.
+In some workflows, classes are compiled at different times. In that case, dependent classes must already be available as **.class** files or as source files the compiler can locate.
 
-Vẫn đứng tại thư mục gốc dự án và bảo đảm **out** đã tồn tại, thực hiện lần lượt:
+Still from the project root directory and ensuring **out** exists, run sequentially:
 
     javac -d out src/com/example/model/Product.java
     javac -cp out -d out src/com/example/service/ProductService.java
     javac -cp out -d out src/com/example/app/Main.java
 
-Lệnh đầu tiên tạo **Product.class**. Lệnh thứ hai dùng **-cp out** để tìm **Product.class** khi biên dịch **ProductService**. Lệnh thứ ba cũng dùng **-cp out** để tìm cả **Product.class** và **ProductService.class**.
+The first command generates **Product.class**. The second command uses **-cp out** to find **Product.class** while compiling **ProductService**. The third command also uses **-cp out** to find both **Product.class** and **ProductService.class**.
 
-Ở đây, hai tùy chọn có vai trò khác nhau:
+Here, the two options serve different roles:
 
-- **-d out** quy định nơi ghi các lớp vừa biên dịch.
-- **-cp out** quy định nơi tìm các lớp đã biên dịch cần thiết cho lần biên dịch hiện tại.
+- **-d out** specifies where to write the newly compiled classes.
+- **-cp out** specifies where to find already-compiled classes needed for the current compilation.
 
-Nếu bỏ **-cp out** ở lệnh thứ hai hoặc thứ ba, **javac** có thể không tìm thấy các lớp đã tạo trong thư mục **out**, vì thư mục này không tự động trở thành classpath chỉ nhờ được dùng làm thư mục đầu ra.
+If you omit **-cp out** in the second or third command, **javac** may fail to find the classes generated in **out**, because that directory does not automatically become part of the classpath simply by being used as the output directory.
 
-Sau khi hoàn tất ba lệnh, chạy chương trình bằng cùng classpath:
+After completing all three commands, run the program with the same classpath:
 
     java -cp out com.example.app.Main
 
-Biên dịch theo từng giai đoạn hữu ích khi dự án có các phần độc lập hoặc khi một thư viện đã được biên dịch trước. Với dự án nhỏ, biên dịch toàn bộ tệp nguồn trong một lệnh thường đơn giản hơn.
+Staged compilation is useful when a project has independent parts or when a library has been compiled beforehand. For small projects, compiling all source files in one command is usually simpler.
 
-## 6. Dùng sourcepath để tìm mã nguồn phụ thuộc
+## 6. Using sourcepath to Locate Dependent Source Files
 
-Nếu muốn chỉ định một tệp nguồn bắt đầu, có thể dùng **-sourcepath** để cho **javac** biết nơi tìm những tệp **.java** khác mà tệp đó tham chiếu.
+If you want to specify a starting source file, you can use **-sourcepath** to tell **javac** where to look for other **.java** files that it references.
 
-Với cấu trúc dự án ở trên, lệnh sau có thể biên dịch **Main** cùng những mã nguồn phụ thuộc mà trình biên dịch tìm thấy dưới **src**:
+With the project structure above, the following command can compile **Main** along with the dependent source files the compiler finds under **src**:
 
     javac -d out -sourcepath src src/com/example/app/Main.java
 
-Khi **Main** tham chiếu **Product** và **ProductService**, trình biên dịch tìm các tệp nguồn tương ứng theo package bên dưới thư mục **src**. Nếu **ProductService** tiếp tục tham chiếu **Product**, trình biên dịch cũng có thể tìm và biên dịch mã nguồn của **Product**.
+When **Main** references **Product** and **ProductService**, the compiler locates the corresponding source files by package under the **src** directory. If **ProductService** in turn references **Product**, the compiler can also find and compile **Product**'s source file.
 
-**-sourcepath** là nơi tìm **mã nguồn**; **-cp** là nơi tìm **lớp đã biên dịch và thư viện**. Hai tùy chọn này giải quyết hai loại đầu vào khác nhau. Có thể chỉ định cả hai khi dự án cần tìm mã nguồn và các thư viện đã biên dịch.
+**-sourcepath** is where to search for **source code**; **-cp** is where to search for **compiled classes and libraries**. These two options address two different types of inputs. Both can be specified when a project needs to locate both source files and precompiled libraries.
 
-Cách dùng sourcepath phụ thuộc vào việc cấu trúc thư mục có khớp với tên package hay không. Với quy ước thông dụng, thư mục gốc sourcepath là **src**, còn package **com.example.model** nằm trong **src/com/example/model**.
+Using sourcepath depends on whether the directory structure matches package names. By common convention, the sourcepath root directory is **src**, and the **com.example.model** package lives in **src/com/example/model**.
 
-## 7. Các tùy chọn javac thường dùng
+## 7. Common javac Options
 
-| Tùy chọn | Công dụng |
+| Option | Purpose |
 | --- | --- |
-| **-d <thư_mục>** | Ghi các tệp **.class** vào thư mục đích theo cấu trúc package. |
-| **-cp <đường_dẫn>** | Tìm lớp đã biên dịch và thư viện cần thiết. Có thể dùng **-classpath**. |
-| **-sourcepath <đường_dẫn>** | Tìm tệp **.java** phụ thuộc khi biên dịch. |
-| **-encoding UTF-8** | Chỉ định bảng mã của tệp nguồn. Hữu ích khi mã nguồn có ký tự tiếng Việt. |
-| **-Xlint:all** | Yêu cầu trình biên dịch hiển thị thêm nhiều cảnh báo. |
+| **-d <directory>** | Writes **.class** files into the target directory following the package structure. |
+| **-cp <path>** | Searches for required compiled classes and libraries. **-classpath** can also be used. |
+| **-sourcepath <path>** | Searches for dependent **.java** files during compilation. |
+| **-encoding UTF-8** | Specifies the source file encoding. Useful when source files contain Vietnamese characters. |
+| **-Xlint:all** | Asks the compiler to display more warnings. |
 
-Ví dụ, nếu mã nguồn có ký tự tiếng Việt và cần xem cảnh báo:
+For example, if the source code contains Vietnamese characters and you want to see warnings:
 
     javac -encoding UTF-8 -Xlint:all -d out src/com/example/model/Product.java src/com/example/service/ProductService.java src/com/example/app/Main.java
 
-Classpath có thể chứa nhiều mục. Trên Windows, các mục thường được phân tách bằng dấu chấm phẩy (**;**); trên Linux và macOS, thường dùng dấu hai chấm (**:**). Ví dụ:
+The classpath can contain multiple entries. On Windows, entries are normally separated by a semicolon (**;**); on Linux and macOS, a colon (**:**) is normally used. For example:
 
     java -cp "out;lib/example.jar" com.example.app.Main
 
     java -cp "out:lib/example.jar" com.example.app.Main
 
-Hai dòng trên minh họa cú pháp classpath trên hai nhóm hệ điều hành khác nhau. Khi dùng shell cụ thể, cần giữ đúng ký tự phân tách của hệ điều hành đó.
+The two lines above illustrate classpath syntax across two operating system families. When using a specific shell, keep the separator required by that operating system.
 
-## 8. Những lỗi thường gặp và cách xử lý
+## 8. Common Errors and How to Fix Them
 
-### Lỗi package không tồn tại
+### Package Does Not Exist Error
 
-Thông báo có thể chứa nội dung **package ... does not exist**. Nguyên nhân thường là thiếu tệp nguồn trong lệnh biên dịch, sai khai báo import, sai tên package, hoặc classpath/sourcepath không trỏ tới đúng thư mục gốc.
+The message may include **package ... does not exist**. Common causes include a missing source file in the compilation command, an incorrect import declaration, a wrong package name, or a classpath/sourcepath not pointing to the right root directory.
 
-Cách kiểm tra:
+How to check:
 
-1. Đọc dòng **package** ở đầu tệp đang được tham chiếu.
-2. Kiểm tra tệp nguồn có nằm dưới thư mục gốc sourcepath theo đúng đường dẫn package không.
-3. Nếu lớp đã biên dịch, kiểm tra classpath có chứa thư mục gốc của cây package không.
-4. Nếu biên dịch nhiều tệp cùng lúc, kiểm tra danh sách đối số có bao gồm các tệp cần thiết không.
+1. Read the **package** statement at the top of the referenced file.
+2. Verify whether the source file resides under the sourcepath root according to the exact package path.
+3. If the class is already compiled, verify whether the classpath contains the root directory of the package tree.
+4. If compiling multiple files together, check whether the argument list includes all required files.
 
-### Lỗi cannot find symbol
+### cannot find symbol Error
 
-Lỗi **cannot find symbol** nghĩa là trình biên dịch không xác định được tên lớp, phương thức hoặc biến tại vị trí sử dụng. Với lỗi liên quan đến lớp khác, hãy kiểm tra import, cách viết tên, package và việc lớp phụ thuộc đã được đưa vào lượt biên dịch hoặc classpath hay chưa.
+The **cannot find symbol** error means the compiler could not resolve a class, method, or variable name at its point of use. For errors involving another class, check imports, spelling, packages, and whether the dependent class was included in the compilation pass or on the classpath.
 
-### Lỗi tên tệp không khớp tên lớp public
+### Filename Does Not Match Public Class Name Error
 
-Nếu khai báo **public class Product**, tên tệp phải là **Product.java**. Java phân biệt chữ hoa, chữ thường trong tên lớp và tên tệp trên nhiều hệ thống tệp.
+If **public class Product** is declared, the filename must be **Product.java**. Java is case-sensitive regarding class names and filenames on many filesystems.
 
-### Lỗi Could not find or load main class
+### Could not find or load main class Error
 
-Lỗi này xuất hiện khi JVM không tìm thấy lớp được yêu cầu. Hãy kiểm tra:
+This error appears when the JVM cannot locate the requested class. Check:
 
-- Classpath có trỏ tới thư mục gốc chứa cây package đã biên dịch hay không.
-- Tên lớp có đầy đủ package, ví dụ **com.example.app.Main**, hay không.
-- Lớp **Main.class** đã được tạo đúng vị trí **out/com/example/app/Main.class** hay chưa.
-- Tên package có khớp chính xác chữ hoa và chữ thường hay không.
+- Whether the classpath points to the root directory containing the compiled package tree.
+- Whether the class name includes the full package, e.g., **com.example.app.Main**.
+- Whether **Main.class** was created at the exact path **out/com/example/app/Main.class**.
+- Whether the package name matches uppercase and lowercase letters exactly.
 
-### Lỗi NoClassDefFoundError khi chương trình đang chạy
+### NoClassDefFoundError While the Program Is Running
 
-Lỗi này thường cho biết JVM đã bắt đầu chạy nhưng không nạp được một lớp cần thiết. Một lớp có thể đã có trong lúc biên dịch nhưng thiếu ở classpath lúc chạy. Hãy thêm thư mục hoặc tệp JAR chứa lớp đó vào classpath của lệnh **java**.
+This error usually indicates the JVM started running but failed to load a required class. A class may have been present at compile time yet missing from the runtime classpath. Add the directory or JAR containing that class to the **java** command's classpath.
 
-### Biên dịch được nhưng chạy phiên bản lớp cũ
+### Compiles Successfully but Runs an Old Version of a Class
 
-Nếu thư mục đầu ra còn các tệp **.class** từ lần biên dịch trước, JVM có thể nạp nhầm bytecode cũ khi classpath chứa nhiều thư mục có cùng tên lớp. Kiểm tra thứ tự các mục trong classpath và cân nhắc tạo lại thư mục đầu ra trước một lần build sạch. Chỉ xóa thư mục đầu ra của chính dự án khi chắc chắn đó là thư mục sinh ra dành riêng cho build.
+If the output directory retains **.class** files from a previous compilation, the JVM might load outdated bytecode when the classpath contains multiple directories with the same class name. Check the order of classpath entries and consider recreating the output directory before a clean build. Only delete the project's own output directory when you are certain it is a directory generated solely for builds.
 
-## 9. Liên hệ với công cụ build
+## 9. Connection to Build Tools
 
-Gọi **javac** trực tiếp giúp hiểu rõ các bước mà công cụ build tự động hóa:
+Invoking **javac** directly helps clarify the steps that build tools automate:
 
-- xác định thư mục chứa mã nguồn;
-- tìm các lớp và thư viện phụ thuộc;
-- biên dịch mã nguồn;
-- đặt bytecode vào thư mục đầu ra;
-- tạo gói chạy hoặc cấu hình classpath khi khởi chạy.
+- identifying directories containing source code;
+- locating dependent classes and libraries;
+- compiling source code;
+- placing bytecode into an output directory;
+- creating a runnable package or configuring the classpath at launch.
 
-Khi dự án lớn hơn, Maven hoặc Gradle có thể quản lý các bước này bằng cấu hình build. Các công cụ đó thường áp dụng quy ước thư mục, theo dõi thư viện phụ thuộc và thực hiện biên dịch theo nhiệm vụ. Dù dùng công cụ nào, các khái niệm package, classpath, sourcepath và thư mục đầu ra vẫn giữ nguyên ý nghĩa.
+When a project grows larger, Maven or Gradle can manage these steps via build configuration. Those tools generally follow directory conventions, track dependent libraries, and run compilation by task. Regardless of the tool used, the concepts of package, classpath, sourcepath, and output directory retain the exact same meaning.
 
-Khi cần tìm lỗi build, hãy xác định lỗi xảy ra ở bước nào: trình biên dịch không tìm thấy mã nguồn, không tìm thấy lớp đã biên dịch, hay JVM không tìm thấy lớp lúc chạy. Phân biệt đúng các trường hợp này giúp chọn đúng nơi cần kiểm tra: danh sách tệp nguồn, khai báo package/import, sourcepath, classpath hoặc thư mục đầu ra.
+When troubleshooting a build error, identify which step failed: the compiler could not find source code, could not find compiled classes, or the JVM could not find a class at runtime. Distinguishing these cases properly helps select the right place to check: the list of source files, package/import declarations, sourcepath, classpath, or output directory.

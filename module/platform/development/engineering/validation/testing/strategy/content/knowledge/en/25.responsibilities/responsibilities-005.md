@@ -1,428 +1,427 @@
-# Xây ma trận trách nhiệm và cơ chế bàn giao rõ ràng
+# Building Clear Responsibility Matrices and Handoff Mechanisms
 
-Hoạt động kiểm thử có sự tham gia của nhiều vai trò: chủ sở hữu sản phẩm, chuyên gia nghiệp vụ, developer, QA, kỹ sư nền tảng, vận hành, bảo mật và đôi khi cả nhà cung cấp bên ngoài. Nếu không xác định rõ ai thực hiện, ai chịu trách nhiệm cuối cùng, ai cần được tham vấn và ai có quyền quyết định, công việc dễ bị bỏ sót hoặc lặp lại. Một lỗi có thể nằm giữa nhóm phát triển và kiểm thử; môi trường có thể chưa sẵn sàng nhưng cả hai nhóm đều nghĩ nhóm kia đang xử lý; một phát hiện có thể được chuyển đi mà không có người xác nhận tiếp nhận.
+Testing activities involve multiple roles: product owners, business specialists, developers, QA, platform engineers, operations, security, and sometimes external vendors. Without clear definitions of who executes, who holds ultimate accountability, who needs to be consulted, and who holds decision authority, work is easily dropped or duplicated. A defect can sit between development and testing; an environment may remain unready while both teams assume the other is handling it; a finding can be passed along without anyone confirming receipt.
 
-Ma trận trách nhiệm và cơ chế bàn giao giúp biến sự phối hợp thành thỏa thuận có thể kiểm tra. Ma trận làm rõ quyền và nghĩa vụ theo từng hoạt động hoặc quyết định. Cơ chế bàn giao xác định điều kiện chuyển công việc, thông tin phải đi kèm, người tiếp nhận và cách xác nhận hoàn tất. Hai thành phần cần được thiết kế cùng nhau: ma trận trả lời ai sở hữu công việc, còn bàn giao bảo đảm công việc đi qua ranh giới nhóm mà không mất ngữ cảnh.
+A responsibility matrix and handoff mechanisms turn coordination into verifiable agreements. The matrix clarifies authority and obligations per activity or decision. The handoff mechanism defines transfer conditions, required accompanying information, the recipient, and how completion is confirmed. Both components must be designed together: the matrix answers who owns the work, while handoffs ensure work crosses team boundaries without losing context.
 
-## 1. Phân biệt vai trò, trách nhiệm và quyền quyết định
+## 1. Distinguishing Roles, Responsibilities, and Decision Authority
 
-Các thuật ngữ thường bị dùng lẫn nhau nhưng cần phân biệt:
+Terms are often used interchangeably but need to be distinguished:
 
-- **Vai trò (role):** nhóm nhiệm vụ và quyền hạn mà một người hoặc nhóm đảm nhiệm, ví dụ QA lead, developer, product owner hoặc SRE.
-- **Trách nhiệm thực hiện (responsibility):** công việc cụ thể phải được hoàn thành, chẳng hạn thiết kế test, chuẩn bị dữ liệu hoặc phân tích lỗi.
-- **Trách nhiệm giải trình cuối cùng (accountability):** nghĩa vụ bảo đảm kết quả đạt yêu cầu và đưa ra quyết định trong phạm vi được giao.
-- **Quyền quyết định (decision authority):** quyền phê duyệt, chấp nhận ngoại lệ, ưu tiên hoặc dừng một hoạt động.
-- **Tham vấn (consultation):** cung cấp chuyên môn hoặc ý kiến trước khi quyết định.
-- **Được thông báo (notification):** cần nhận thông tin để phối hợp hoặc cập nhật công việc của mình.
-- **Bàn giao (handoff):** chuyển quyền xử lý hoặc quyền sở hữu một đầu việc cùng thông tin cần thiết sang cá nhân hoặc nhóm khác.
+- **Role:** A set of duties and authorities assumed by a person or group, such as QA lead, developer, product owner, or SRE.
+- **Responsibility:** Specific work that must be completed, such as designing tests, preparing data, or analyzing defects.
+- **Accountability:** The obligation to ensure outcomes meet requirements and to make decisions within the assigned scope.
+- **Decision authority:** The authority to approve, accept exceptions, prioritize, or halt an activity.
+- **Consultation:** Providing expertise or input before a decision is made.
+- **Notification:** Needing to receive information to coordinate or update one's own work.
+- **Handoff:** Transferring handling or ownership of a work item along with necessary information to another individual or team.
 
-Một người có thể thực hiện công việc nhưng không có quyền chấp nhận rủi ro cuối cùng. Ví dụ, QA có thể xác minh một lỗi đã được sửa, nhưng chủ sở hữu sản phẩm hoặc người sở hữu rủi ro mới có quyền quyết định phát hành khi vẫn còn tiêu chí chưa đạt, theo chính sách tổ chức.
+A person may execute work without having authority to accept the final risk. For example, QA can verify that a defect is fixed, whereas the product owner or risk owner holds authority to decide on releasing when criteria remain unmet, in accordance with organizational policy.
 
-Cần tránh dùng cụm “cả nhóm chịu trách nhiệm” cho một đầu việc quan trọng mà không chỉ rõ người chịu trách nhiệm cuối cùng. Trách nhiệm phối hợp có thể được chia sẻ, nhưng mỗi quyết định hoặc kết quả cần có một đầu mối chịu trách nhiệm giải trình.
+Avoid saying "the whole team is responsible" for a critical work item without specifying who holds ultimate accountability. Collaborative execution can be shared, but each decision or outcome requires a single point of accountability.
 
-## 2. Khi nào cần ma trận trách nhiệm?
+## 2. When Is a Responsibility Matrix Needed?
 
-Ma trận đặc biệt hữu ích khi một hoạt động có nhiều nhóm tham gia, có phụ thuộc hoặc có quyết định ảnh hưởng đến chất lượng và phát hành.
+A matrix is especially useful when an activity involves multiple teams, dependencies, or decisions impacting quality and release.
 
-Các dấu hiệu nên lập ma trận:
+Signs that a matrix should be established:
 
-- Không rõ ai sở hữu yêu cầu, tiêu chí chấp nhận hoặc rủi ro.
-- Test bị chậm vì chờ môi trường, dữ liệu hoặc quyền truy cập.
-- Lỗi chuyển qua lại giữa QA, developer và vận hành.
-- Nhiều người cùng phê duyệt một việc nhưng không ai quyết định cuối cùng.
-- Các nhóm hiểu khác nhau về điều kiện “sẵn sàng kiểm thử” hoặc “đã hoàn thành”.
-- Phát hiện bảo mật, hiệu năng hoặc dữ liệu cần chuyên gia riêng.
-- Việc phát hành yêu cầu phối hợp nhiều bên.
-- Có bàn giao giữa nhóm nội bộ, đơn vị thuê ngoài hoặc nhà cung cấp.
+- Unclear ownership of requirements, acceptance criteria, or risks.
+- Testing delayed waiting for environments, data, or access permissions.
+- Defects bouncing back and forth between QA, developers, and operations.
+- Multiple people approving an item while no one makes the final decision.
+- Teams having different understandings of "ready for testing" or "done".
+- Security, performance, or data findings requiring separate specialists.
+- Releases requiring multi-party coordination.
+- Handoffs occurring between internal teams, outsourcing units, or vendors.
 
-Với công việc nhỏ trong một nhóm, trao đổi trực tiếp có thể đủ. Không nên lập ma trận quá chi tiết cho mọi thao tác. Hãy dùng nó ở cấp hoạt động, đầu ra hoặc quyết định có rủi ro phối hợp đáng kể, sau đó liên kết đến quy trình chi tiết nếu cần.
+For small tasks within a single team, direct discussion may suffice. Do not build an overly granular matrix for every minor action. Apply it at the level of activities, deliverables, or decisions with significant coordination risk, then link to detailed procedures if needed.
 
-## 3. Chọn mô hình ma trận phù hợp
+## 3. Choosing an Appropriate Matrix Model
 
-Có nhiều mô hình phân định trách nhiệm. RACI là cách phổ biến, nhưng không phải lựa chọn duy nhất.
+There are several models for defining responsibility. RACI is a common approach, though not the only option.
 
 ### 3.1. RACI
 
-RACI gồm bốn loại vai trò:
+RACI consists of four role types:
 
-- **R – Responsible:** trực tiếp thực hiện công việc. Có thể có nhiều người R nếu cần phối hợp.
-- **A – Accountable:** chịu trách nhiệm cuối cùng về kết quả và bảo đảm công việc hoàn tất. Mỗi hoạt động nên có đúng một A để tránh mơ hồ.
-- **C – Consulted:** được tham vấn hai chiều vì có chuyên môn hoặc bị ảnh hưởng.
-- **I – Informed:** được thông báo về tiến độ hoặc kết quả; thường là giao tiếp một chiều.
+- **R – Responsible:** Directly performs the work. There can be multiple Rs if collaboration is needed.
+- **A – Accountable:** Holds ultimate accountability for the outcome and ensures completion. Each activity should have exactly one A to avoid ambiguity.
+- **C – Consulted:** Consulted in two-way communication because of expertise or impact.
+- **I – Informed:** Notified of progress or results; typically one-way communication.
 
-RACI phù hợp khi cần xác định ai làm, ai chịu trách nhiệm cuối, ai cần góp ý và ai cần biết.
+RACI works well when you need to define who does the work, who holds ultimate accountability, who gives input, and who needs to stay informed.
 
-### 3.2. RASCI và mô hình mở rộng
+### 3.2. RASCI and Extended Models
 
-RASCI thêm **S – Support**, dành cho người hỗ trợ thực hiện nhưng không trực tiếp sở hữu đầu ra. Một số tổ chức dùng DACI hoặc RAPID để làm rõ người dẫn dắt, người phê duyệt và người quyết định. Mô hình nào cũng cần được định nghĩa thống nhất; không nên kết hợp ký hiệu từ nhiều mô hình trong cùng ma trận mà không giải thích.
+RASCI adds **S – Support**, for those assisting execution without directly owning the deliverable. Some organizations use DACI or RAPID to clarify drivers, approvers, and decision makers. Whichever model is chosen, define it consistently; do not mix symbols from different models in the same matrix without explanation.
 
-Nếu nhóm thường nhầm người hỗ trợ với người thực hiện chính, RASCI có thể hữu ích. Nếu trọng tâm là quyết định kiến trúc hoặc chấp nhận rủi ro, mô hình tập trung vào quyền quyết định có thể phù hợp hơn RACI thuần túy.
+If the team frequently confuses supporters with primary executors, RASCI can help. If the focus is architectural decisions or risk acceptance, a decision-focused model may fit better than pure RACI.
 
-## 4. Xác định đơn vị công việc trước khi điền ma trận
+## 4. Defining Units of Work Before Filling the Matrix
 
-Ma trận chỉ rõ nếu các hàng mô tả đầu việc hoặc quyết định có đầu ra cụ thể. Những hàng như “kiểm thử”, “chất lượng” hoặc “phát hành” quá rộng để phân công hiệu quả.
+A matrix is only clear when rows describe work items or decisions with concrete deliverables. Rows like "testing", "quality", or "release" are too broad for effective assignment.
 
-Có thể phân rã theo các hoạt động:
+Work can be broken down into activities:
 
-- Xác nhận yêu cầu và tiêu chí chấp nhận.
-- Đánh giá rủi ro và chọn chiến lược kiểm thử.
-- Chuẩn bị dữ liệu, môi trường và công cụ.
-- Thiết kế test case, test charter và hợp đồng kiểm thử.
-- Thực hiện kiểm thử chức năng và phi chức năng.
-- Triage, phân loại và giao xử lý lỗi.
-- Sửa lỗi và cung cấp bản dựng mới.
-- Xác minh sửa lỗi và chạy hồi quy.
-- Đánh giá bằng chứng và trạng thái tiêu chí.
-- Chấp nhận rủi ro hoặc ngoại lệ.
-- Phê duyệt phát hành và theo dõi sau triển khai.
+- Confirming requirements and acceptance criteria.
+- Assessing risk and selecting a testing strategy.
+- Preparing data, environments, and tools.
+- Designing test cases, test charters, and test contracts.
+- Executing functional and non-functional testing.
+- Triaging, classifying, and assigning defects.
+- Fixing defects and providing new builds.
+- Verifying fixes and running regression.
+- Evaluating evidence and criteria status.
+- Accepting risks or exceptions.
+- Approving releases and monitoring post-deployment.
 
-Mỗi hàng nên có một kết quả quan sát được, ví dụ “môi trường staging được xác nhận sẵn sàng theo checklist” hoặc “phát hiện đã được phân loại và có chủ sở hữu xử lý”. Tránh phân công một nhóm cho một danh từ chung chung mà không nêu đầu ra.
+Each row should yield an observable outcome, such as "staging environment confirmed ready per checklist" or "findings triaged and assigned a remediation owner". Avoid assigning a team to a generic noun without stating the deliverable.
 
-## 5. Xác định vai trò và ranh giới trách nhiệm
+## 5. Defining Roles and Responsibility Boundaries
 
-Trước khi lập ma trận, thống nhất các vai trò tham gia và quyền của họ. Một vai trò có thể do một người hoặc một nhóm đảm nhiệm, nhưng cần có đầu mối liên hệ.
+Before building the matrix, agree on participating roles and their authorities. A role may be held by one person or a group, but there must be a point of contact.
 
-| Vai trò | Trách nhiệm thường gặp trong kiểm thử |
+| Role | Common responsibilities in testing |
 |---|---|
-| Product owner / business owner | Xác nhận mục tiêu, quy tắc nghiệp vụ, ưu tiên và tiêu chí chấp nhận |
-| QA lead / test manager | Xây dựng chiến lược, điều phối kiểm thử, theo dõi bằng chứng và rủi ro |
-| QA / test engineer | Thiết kế, thực hiện, ghi nhận kết quả và tái hiện lỗi |
-| Developer / service owner | Phân tích mã, sửa lỗi, cung cấp build và giải thích hành vi thành phần |
-| Architect / technical lead | Rà soát thiết kế, phụ thuộc, hợp đồng và tác động kiến trúc |
-| Platform / DevOps | Cấp phát môi trường, pipeline, cấu hình và quyền kỹ thuật |
-| SRE / operations | Giám sát, vận hành, khả năng phục hồi, runbook và readiness vận hành |
-| Security specialist | Đánh giá mối đe dọa, kiểm thử bảo mật và tư vấn xử lý phát hiện |
-| Data owner / DBA | Quản lý dữ liệu, migration, backup, quyền và đối soát |
-| Release manager | Điều phối lịch phát hành, điều kiện release và liên lạc giữa nhóm |
-| Risk owner / approver | Chấp nhận rủi ro hoặc ngoại lệ theo thẩm quyền |
+| Product owner / business owner | Confirms goals, business rules, priorities, and acceptance criteria |
+| QA lead / test manager | Builds strategy, coordinates testing, tracks evidence and risks |
+| QA / test engineer | Designs, executes, records results, and reproduces defects |
+| Developer / service owner | Analyzes code, fixes defects, supplies builds, and explains component behavior |
+| Architect / technical lead | Reviews design, dependencies, contracts, and architectural impact |
+| Platform / DevOps | Provisions environments, pipelines, configurations, and technical permissions |
+| SRE / operations | Monitoring, operations, resilience, runbooks, and operational readiness |
+| Security specialist | Assesses threats, executes security testing, and advises on remediating findings |
+| Data owner / DBA | Manages data, migrations, backups, permissions, and reconciliation |
+| Release manager | Coordinates release schedule, release conditions, and cross-team communication |
+| Risk owner / approver | Accepts risks or exceptions within assigned authority |
 
-Không mặc định mọi vai trò đều phải có mặt trong mọi dự án. Chọn vai trò theo rủi ro, kiến trúc và nghĩa vụ. Nếu một người đảm nhiệm nhiều vai trò, ma trận vẫn cần làm rõ họ đang hành động với quyền nào ở từng hoạt động.
+Do not assume every role must appear on every project. Select roles based on risk, architecture, and obligations. If one person holds multiple roles, the matrix must still clarify which authority they act under for each activity.
 
-## 6. Nguyên tắc điền ma trận để tránh mơ hồ
+## 6. Principles for Filling Out the Matrix to Avoid Ambiguity
 
-Một ma trận RACI có ích khi tuân thủ một số nguyên tắc:
+A RACI matrix is effective when following these principles:
 
-1. Mỗi hàng có một A duy nhất, trừ khi mô hình quản trị được thiết kế khác và nêu rõ cách giải quyết bất đồng.
-2. Mỗi đầu việc có ít nhất một R chịu trách nhiệm thực hiện.
-3. A có quyền và năng lực để bảo đảm kết quả, không chỉ mang tên trên bảng.
-4. C chỉ được gán cho người có đóng góp cần thiết; quá nhiều C làm chậm quyết định.
-5. I nhận thông tin đúng thời điểm, không cần tham gia mọi trao đổi.
-6. Không dùng một người làm A cho quá nhiều đầu việc vượt quá năng lực thực tế.
-7. Ma trận mô tả trách nhiệm, không thay thế mô tả công việc hoặc quy trình kỹ thuật.
-8. Các vai trò và ký hiệu phải được giải thích ngay trong tài liệu.
+1. Each row has a single A, unless the governance model is intentionally designed otherwise and states how disagreements are resolved.
+2. Each work item has at least one R responsible for execution.
+3. A has the authority and capability to ensure the outcome, not just a name on a table.
+4. C is assigned only to those with essential input; too many Cs slow decisions down.
+5. I receives timely information without needing to join every discussion.
+6. Do not make one person A for too many items beyond realistic capacity.
+7. The matrix describes responsibilities; it does not replace job descriptions or technical procedures.
+8. Roles and symbols must be explained right in the document.
 
-Nếu một hàng có nhiều A, cần xác định lại phạm vi hoặc quyền quyết định. Ví dụ, “phê duyệt release” có thể gồm hai quyết định riêng: xác nhận readiness kỹ thuật và chấp thuận rủi ro nghiệp vụ. Tách thành hai hàng giúp chỉ định đúng người có thẩm quyền ở từng phần.
+If a row has multiple As, redefine the scope or decision authority. For example, "release approval" may contain two separate decisions: confirming technical readiness and accepting business risk. Splitting into two rows allows assigning the right authority to each part.
 
-## 7. Ví dụ ma trận RACI cho hoạt động kiểm thử
+## 7. Example RACI Matrix for Testing Activities
 
-Bảng dưới đây là ví dụ minh họa cho một nhóm phát triển sản phẩm có QA, Product, Development, Platform và Operations.
+The table below illustrates an example for a product team with QA, Product, Development, Platform, and Operations.
 
-| Hoạt động | Product owner | QA lead | QA engineer | Developer | Platform / DevOps | Operations |
+| Activity | Product owner | QA lead | QA engineer | Developer | Platform / DevOps | Operations |
 |---|---|---|---|---|---|---|
-| Xác nhận tiêu chí chấp nhận | A/R | C | C | C | I | I |
-| Đánh giá rủi ro và phạm vi test | C | A | R | C | C | C |
-| Thiết kế test case | C | A | R | C | I | I |
-| Chuẩn bị dữ liệu kiểm thử | C | A | R | C | C | I |
-| Cấp phát môi trường CI/staging | I | C | C | C | A/R | C |
-| Thực hiện kiểm thử | I | A | R | C | C | I |
-| Phân tích lỗi ứng dụng | I | C | R | A/R | C | C |
-| Sửa lỗi và tạo build mới | I | C | C | A/R | C | I |
-| Xác minh sửa lỗi và hồi quy | I | A | R | C | C | I |
-| Xác nhận readiness vận hành | I | C | C | C | R | A |
-| Đề xuất trạng thái nghiệm thu | C | A/R | C | C | I | C |
+| Confirm acceptance criteria | A/R | C | C | C | I | I |
+| Assess risk and test scope | C | A | R | C | C | C |
+| Design test cases | C | A | R | C | I | I |
+| Prepare test data | C | A | R | C | C | I |
+| Provision CI/staging environments | I | C | C | C | A/R | C |
+| Execute testing | I | A | R | C | C | I |
+| Analyze application defects | I | C | R | A/R | C | C |
+| Fix defects and produce new build | I | C | C | A/R | C | I |
+| Verify fixes and run regression | I | A | R | C | C | I |
+| Confirm operational readiness | I | C | C | C | R | A |
+| Propose acceptance status | C | A/R | C | C | I | C |
 
-Ma trận này cần được điều chỉnh theo cơ cấu thật. Nếu tổ chức có release manager hoặc security specialist, bổ sung họ vào các hoạt động liên quan. Nếu một chức năng có yêu cầu tuân thủ, người có thẩm quyền tuân thủ có thể cần vai trò phê duyệt riêng.
+This matrix must be adapted to the actual structure. If the organization has a release manager or security specialist, add them to relevant activities. If a feature carries compliance obligations, a compliance authority may need a dedicated approval role.
 
-## 8. Phân biệt quyền xác nhận kỹ thuật và quyền chấp nhận rủi ro
+## 8. Distinguishing Technical Verification Authority from Risk Acceptance Authority
 
-Một nguồn xung đột phổ biến là nhầm lẫn giữa kết quả kiểm thử và quyết định kinh doanh. QA có thể xác nhận một test pass hoặc fail theo tiêu chí; điều đó không tự động trao quyền cho QA chấp nhận ngoại lệ.
+A common source of conflict is confusing test results with business decisions. QA can confirm whether a test passed or failed against criteria; that does not automatically grant QA authority to accept exceptions.
 
-Nên phân tách các quyết định:
+Decisions should be separated:
 
-- **Xác nhận kỹ thuật:** phép kiểm tra đã chạy đúng và bằng chứng hợp lệ.
-- **Xác nhận tiêu chí:** yêu cầu hoặc acceptance criterion đã được đáp ứng.
-- **Đánh giá rủi ro:** tác động và khả năng xảy ra của vấn đề còn mở.
-- **Chấp nhận ngoại lệ:** người có thẩm quyền đồng ý tiếp tục với rủi ro được ghi nhận.
-- **Phê duyệt release:** quyết định triển khai dựa trên các điều kiện và quyền được quy định.
+- **Technical verification:** The check ran properly and evidence is valid.
+- **Criteria confirmation:** The requirement or acceptance criterion was met.
+- **Risk assessment:** Impact and likelihood of remaining open issues.
+- **Exception acceptance:** The competent authority agrees to proceed with documented risk.
+- **Release approval:** Deployment decision based on defined conditions and authorities.
 
-Ví dụ, QA báo cáo còn một lỗi hiệu năng ở luồng ít sử dụng. QA cung cấp dữ liệu, phạm vi và tác động; chủ sở hữu sản phẩm đánh giá ảnh hưởng người dùng; SRE đánh giá khả năng giám sát và giảm thiểu; risk owner quyết định có chấp nhận ngoại lệ hay không. Quyết định cần ghi thời hạn, điều kiện theo dõi và kế hoạch khắc phục.
+For example, QA reports a remaining performance bug on a rarely used flow. QA supplies data, scope, and impact; the product owner evaluates user impact; SRE evaluates monitoring and mitigation capability; the risk owner decides whether to accept the exception. The decision must record expiration, monitoring conditions, and a remediation plan.
 
-## 9. Thiết kế cơ chế bàn giao rõ ràng
+## 9. Designing Clear Handoff Mechanisms
 
-Bàn giao không chỉ là chuyển ticket hoặc gửi tin nhắn “nhờ xử lý”. Một handoff hoàn chỉnh cần trả lời:
+A handoff is not just reassigning a ticket or sending a "please handle" message. A complete handoff must answer:
 
-- Công việc hoặc quyết định nào đang được chuyển?
-- Vì sao cần chuyển và kết quả mong đợi là gì?
-- Người gửi đã hoàn thành những gì?
-- Điều kiện đầu vào và phần còn thiếu là gì?
-- Bằng chứng, dữ liệu và liên kết nào cần người nhận?
-- Rủi ro, giới hạn hoặc giả định nào cần biết?
-- Ai là người tiếp nhận và thời điểm cần phản hồi?
-- Điều kiện nào xác định bàn giao đã được chấp nhận?
+- What work or decision is being transferred?
+- Why is it being transferred and what is the expected outcome?
+- What has the sender already completed?
+- What are the entry conditions and what is missing?
+- What evidence, data, and links does the recipient need?
+- What risks, limitations, or assumptions must be known?
+- Who is the recipient and when is a response needed?
+- What conditions define that the handoff has been accepted?
 
-Một handoff tốt có cả thông tin và xác nhận. Người gửi không nên mặc định rằng công việc đã chuyển chỉ vì ticket đã được gán; người nhận cần xác nhận đủ thông tin và có khả năng tiếp tục.
+A good handoff includes both information and confirmation. The sender should not assume work has transferred just because a ticket was assigned; the recipient needs to confirm sufficient information and readiness to proceed.
 
-## 10. Xác định điều kiện đầu vào và đầu ra cho từng lần bàn giao
+## 10. Defining Entry and Exit Criteria for Each Handoff
 
-Có thể dùng khái niệm **Entry Criteria** và **Exit Criteria** cho điểm chuyển giao.
+The concepts of **Entry Criteria** and **Exit Criteria** can be used at transfer points.
 
-- **Entry criteria:** điều kiện người nhận cần có để bắt đầu công việc.
-- **Exit criteria:** điều kiện người gửi cần hoàn thành trước khi chuyển giao hoặc kết thúc giai đoạn.
+- **Entry criteria:** Conditions the recipient needs in order to begin work.
+- **Exit criteria:** Conditions the sender must complete before transferring or concluding a stage.
 
-Ví dụ, bàn giao build từ Development sang QA có thể yêu cầu:
+For example, handing off a build from Development to QA might require:
 
-**Điều kiện đầu vào cho QA**
-- Build được gắn phiên bản và có thể triển khai.
-- Phạm vi thay đổi và issue liên quan được liệt kê.
-- Unit test và kiểm tra cơ bản đã có kết quả.
-- Migration, cấu hình và dependency được mô tả.
-- Môi trường, tài khoản và dữ liệu cần thiết sẵn sàng.
-- Known issues và giới hạn đã được ghi lại.
+**Entry Criteria for QA**
+- Build is versioned and deployable.
+- Scope of changes and related issues are listed.
+- Unit tests and basic checks have results.
+- Migrations, configurations, and dependencies are described.
+- Required environments, accounts, and data are ready.
+- Known issues and limitations are documented.
 
-**Điều kiện đầu ra từ Development**
-- Artifact và commit có thể truy vết.
-- Kết quả kiểm tra của nhóm phát triển được đính kèm.
-- Hướng dẫn triển khai hoặc rollback có sẵn khi cần.
-- Người chịu trách nhiệm hỗ trợ được chỉ định.
+**Exit Criteria from Development**
+- Artifacts and commits are traceable.
+- Development team check results are attached.
+- Deployment or rollback instructions are available when needed.
+- A support contact is designated.
 
-Nếu một điều kiện chưa đạt, QA có thể từ chối nhận bàn giao hoặc nhận có điều kiện với khoảng trống được ghi rõ. Không nên bắt đầu kiểm thử trong im lặng rồi sau đó tranh luận về việc thiếu đầu vào.
+If a condition is unmet, QA can reject the handoff or accept conditionally with gaps explicitly logged. Do not start testing silently and argue later about missing inputs.
 
-## 11. Bộ thông tin tối thiểu trong một handoff
+## 11. Minimum Information Set in a Handoff
 
-Một mẫu bàn giao có thể gồm:
+A handoff template may include:
 
-| Trường | Nội dung cần cung cấp |
+| Field | Content to provide |
 |---|---|
-| Handoff ID | Mã tham chiếu duy nhất |
-| Từ / đến | Nhóm hoặc người gửi và người nhận |
-| Mục đích | Công việc, quyết định hoặc đầu ra cần chuyển |
-| Phạm vi | Bao gồm, loại trừ và mức ưu tiên |
-| Phiên bản | Build, commit, release hoặc cấu hình liên quan |
-| Trạng thái | Việc đã làm, việc còn mở và blocker |
-| Điều kiện đầu vào | Những gì người nhận cần để bắt đầu |
-| Bằng chứng | Test result, log, trace, ảnh, báo cáo và liên kết |
-| Rủi ro / giả định | Giới hạn, known issue và điều chưa xác minh |
-| Hành động tiếp theo | Việc cần làm, chủ sở hữu và thời hạn |
-| Xác nhận | Người nhận, thời điểm và trạng thái chấp nhận |
+| Handoff ID | Unique reference code |
+| From / to | Sending and receiving team or person |
+| Purpose | Work, decision, or deliverable to transfer |
+| Scope | Inclusions, exclusions, and priority |
+| Version | Related build, commit, release, or configuration |
+| Status | Work completed, open items, and blockers |
+| Entry conditions | What the recipient needs to start |
+| Evidence | Test results, logs, traces, screenshots, reports, and links |
+| Risks / assumptions | Limitations, known issues, and unverified items |
+| Next actions | Tasks needed, owner, and deadline |
+| Confirmation | Recipient, timestamp, and acceptance status |
 
-Thông tin phải vừa đủ cho người nhận hành động. Không sao chép dữ liệu nhạy cảm vào ticket nếu có thể dùng liên kết đến kho bằng chứng được kiểm soát quyền. Với log, token và dữ liệu khách hàng, phải tuân thủ chính sách che dữ liệu và phân quyền.
+Information must be sufficient for the recipient to act. Do not copy sensitive data into tickets if links to an access-controlled evidence store can be used. For logs, tokens, and customer data, follow data-masking and access-control policies.
 
-## 12. Trạng thái bàn giao và cơ chế xác nhận
+## 12. Handoff States and Confirmation Mechanisms
 
-Có thể chuẩn hóa trạng thái để các bên hiểu công việc đang ở đâu:
+States can be standardized so parties understand where work stands:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| Draft | Người gửi đang chuẩn bị thông tin |
-| Ready for Handoff | Đã đáp ứng điều kiện chuyển giao |
-| Sent | Đã gửi cho người nhận |
-| Acknowledged | Người nhận xác nhận đã tiếp nhận |
-| Accepted | Người nhận xác nhận đủ điều kiện bắt đầu |
-| Accepted with Conditions | Nhận có điều kiện và ghi rõ phần còn thiếu |
-| Rejected / Returned | Chưa thể nhận; nêu lý do và thông tin cần bổ sung |
-| In Progress | Người nhận đang thực hiện |
-| Completed | Đầu ra đã hoàn tất và có bằng chứng |
-| Closed | Người sở hữu ban đầu hoặc bên liên quan xác nhận đóng |
+| Draft | Sender is preparing information |
+| Ready for Handoff | Transfer conditions are met |
+| Sent | Dispatched to recipient |
+| Acknowledged | Recipient confirms receipt |
+| Accepted | Recipient confirms conditions are sufficient to start |
+| Accepted with Conditions | Accepted conditionally with missing parts explicitly noted |
+| Rejected / Returned | Cannot accept yet; state reasons and missing info needed |
+| In Progress | Recipient is executing |
+| Completed | Deliverable is finished with evidence |
+| Closed | Original owner or stakeholders confirm closure |
 
-Không phải quy trình nào cũng cần đủ trạng thái. Điểm quan trọng là phân biệt “đã gửi” với “đã được tiếp nhận”, và “đã hoàn thành” với “đã được xác nhận”. Với việc khẩn cấp, có thể dùng kênh trao đổi nhanh nhưng vẫn phải cập nhật hồ sơ chính thức sau đó.
+Not every process needs all states. The key is distinguishing "sent" from "acknowledged", and "completed" from "confirmed". For urgent work, fast communication channels may be used, but formal records must still be updated afterward.
 
-## 13. Bàn giao lỗi từ QA sang Development và quay lại QA
+## 13. Defect Handoff from QA to Development and Back to QA
 
-Bàn giao lỗi là một ví dụ phổ biến của phối hợp giữa nhóm.
+Defect handoff is a common example of cross-team coordination.
 
-### QA chuyển lỗi sang Development
+### QA Transfers a Defect to Development
 
-Thông tin cần có:
+Required information:
 
-- Tiêu đề ngắn mô tả hành vi sai.
-- Build, môi trường, thiết bị hoặc cấu hình.
-- Tiền điều kiện và dữ liệu thử.
-- Các bước tái hiện rõ ràng.
-- Kết quả thực tế và kết quả mong đợi.
-- Tần suất tái hiện và phạm vi ảnh hưởng.
-- Log, trace, ảnh hoặc video phù hợp.
-- Mức độ nghiêm trọng, ưu tiên đề xuất và rủi ro.
-- Test case hoặc tiêu chí liên quan.
+- Short title describing the incorrect behavior.
+- Build, environment, device, or configuration.
+- Preconditions and test data.
+- Clear reproduction steps.
+- Actual result and expected result.
+- Reproduction frequency and impact scope.
+- Appropriate logs, traces, screenshots, or videos.
+- Severity, proposed priority, and risk.
+- Related test case or criterion.
 
-Development xác nhận tiếp nhận, phân loại, làm rõ nếu thiếu thông tin và nêu hướng xử lý. Nếu không tái hiện được, hai bên cần cùng kiểm tra điều kiện, phiên bản và dữ liệu thay vì đóng ticket ngay.
+Development acknowledges receipt, triages, clarifies if information is missing, and states the remediation plan. If it cannot be reproduced, both sides should jointly check conditions, versions, and data instead of closing the ticket immediately.
 
-### Development trả kết quả cho QA
+### Development Returns the Result to QA
 
-Khi bàn giao bản sửa, cần nêu:
+When handing off a fix, specify:
 
-- Mã lỗi đã xử lý và nguyên nhân gốc nếu đã xác định.
-- Commit, build và môi trường có bản sửa.
-- Phạm vi thay đổi và thành phần có thể bị ảnh hưởng.
-- Kịch bản developer đã kiểm tra.
-- Migration, cấu hình hoặc dữ liệu cần cập nhật.
-- Rủi ro còn lại và hướng dẫn tái kiểm tra.
+- Resolved defect ID and root cause if identified.
+- Commit, build, and environment containing the fix.
+- Scope of changes and potentially affected components.
+- Scenarios the developer verified.
+- Migrations, configurations, or data needing updates.
+- Residual risks and retest instructions.
 
-QA xác minh trên đúng build, chạy test tái hiện và hồi quy theo phạm vi tác động. Nếu lỗi vẫn tồn tại, QA mở lại với bằng chứng mới. Nếu đạt, QA cập nhật trạng thái và liên kết kết quả.
+QA verifies on the exact build, runs reproduction tests, and runs regression across the impact scope. If the defect persists, QA reopens it with new evidence. If it passes, QA updates the status and links the results.
 
-## 14. Bàn giao giữa kiểm thử, vận hành và phát hành
+## 14. Handoff Between Testing, Operations, and Release
 
-Bàn giao sang vận hành cần cung cấp thông tin để đội vận hành hiểu hệ thống, nhận biết sự cố và khôi phục khi cần.
+Handoff to operations must supply information so the operations team understands the system, detects incidents, and recovers when necessary.
 
-Một gói bàn giao có thể gồm:
+A handoff package may include:
 
-- Kiến trúc triển khai và sơ đồ phụ thuộc.
-- Phiên bản artifact, cấu hình và thay đổi database.
-- Runbook, health check, dashboard và alert.
-- Rủi ro đã biết, giới hạn và biện pháp giảm thiểu.
-- Kết quả kiểm thử hiệu năng, bảo mật, phục hồi và tương thích.
-- Hướng dẫn rollback, backup/restore và failover.
-- Danh sách liên hệ và người trực.
-- Tiêu chí readiness và điều kiện dừng rollout.
-- Các ngoại lệ được phê duyệt cùng thời hạn.
+- Deployment architecture and dependency diagram.
+- Artifact versions, configurations, and database changes.
+- Runbooks, health checks, dashboards, and alerts.
+- Known risks, limitations, and mitigations.
+- Performance, security, recovery, and compatibility test results.
+- Rollback, backup/restore, and failover instructions.
+- Contact list and on-call personnel.
+- Readiness criteria and rollout stop conditions.
+- Approved exceptions with expiration dates.
 
-Operations hoặc SRE cần xác nhận họ có quyền, công cụ, tài liệu và năng lực xử lý. Một tài liệu được gửi đi nhưng chưa được người vận hành xem xét không phải là bàn giao vận hành hoàn tất.
+Operations or SRE must confirm they have the access, tools, documentation, and capability to handle it. A document sent without operational review is not a complete operational handoff.
 
-Release manager điều phối trạng thái và mốc thời gian; quyền chấp nhận rủi ro vẫn thuộc người được tổ chức chỉ định. Sau triển khai, cần xác định thời điểm chuyển từ hỗ trợ phát hành sang vận hành thường lệ và ai tiếp nhận cảnh báo còn mở.
+The release manager coordinates status and timelines; risk acceptance authority still belongs to the organizationally designated role. Post-deployment, define when support transitions from release support to standard operations and who owns remaining open alerts.
 
-## 15. Bàn giao cho chuyên gia hoặc nhà cung cấp bên ngoài
+## 15. Handoff to External Specialists or Vendors
 
-Khi kiểm thử bảo mật, khả năng tiếp cận, hiệu năng hoặc chứng nhận được thuê ngoài, phạm vi và cách bàn giao phải rõ từ đầu.
+When security, accessibility, performance, or certification testing is outsourced, scope and handoff procedures must be clear from the start.
 
-Hồ sơ cần xác định:
+Records should define:
 
-- Phạm vi tài sản và môi trường được phép kiểm tra.
-- Mục tiêu, phương pháp và tiêu chí đầu ra.
-- Thời gian, cửa sổ kiểm thử và điều kiện dừng.
-- Tài khoản, quyền, dữ liệu và cách cấp/thu hồi.
-- Quy tắc xử lý phát hiện nghiêm trọng.
-- Cách bảo vệ bằng chứng và dữ liệu nhạy cảm.
-- Định dạng báo cáo, mức chi tiết và buổi chuyển giao kết quả.
-- Chủ sở hữu nội bộ chịu trách nhiệm triage và khắc phục.
-- Điều kiện nghiệm thu dịch vụ và xử lý phát hiện còn mở.
+- Scope of assets and environments authorized for testing.
+- Objectives, methodology, and exit criteria.
+- Schedule, test windows, and stop conditions.
+- Accounts, permissions, data, and provisioning/revocation procedures.
+- Rules for handling critical findings.
+- How evidence and sensitive data are protected.
+- Report format, level of detail, and result handoff session.
+- Internal owner responsible for triage and remediation.
+- Service acceptance conditions and handling of open findings.
 
-Không bàn giao quyền truy cập rộng hơn phạm vi cần thiết. Trước khi đóng hợp đồng hoặc hoạt động, xác nhận tài khoản tạm đã thu hồi, dữ liệu đã được xử lý theo thỏa thuận và mọi phát hiện có chủ sở hữu nội bộ.
+Do not hand over broader access than needed. Before closing the engagement or contract, verify that temporary accounts are revoked, data is handled per agreement, and every finding has an internal owner.
 
-## 16. Quản lý bất đồng, từ chối nhận và leo thang
+## 16. Managing Disagreements, Rejections, and Escalations
 
-Một bàn giao có thể bị từ chối vì thiếu build, dữ liệu, bằng chứng hoặc quyền. Từ chối có lý do giúp ngăn việc nhận công việc chưa đủ điều kiện và làm rõ hành động cần bổ sung.
+A handoff may be rejected due to missing builds, data, evidence, or permissions. Reasoned rejection prevents accepting unqualified work and clarifies what needs to be added.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. Người nhận ghi điều kiện chưa đạt và bằng chứng.
-2. Người gửi xác nhận hoặc phản hồi điểm chưa thống nhất.
-3. Hai bên xác định ai có thể giải quyết blocker.
-4. Nếu tranh chấp thuộc phạm vi hoặc ưu tiên, chuyển chủ sở hữu sản phẩm hoặc quản lý dự án.
-5. Nếu liên quan rủi ro kỹ thuật, bảo mật hoặc vận hành, mời chuyên gia có thẩm quyền.
-6. Ghi quyết định, thời hạn và điều kiện tiếp tục.
-7. Cập nhật trạng thái handoff và ma trận trách nhiệm.
+1. Recipient documents unmet conditions and evidence.
+2. Sender confirms or responds to disputed points.
+3. Both parties identify who can resolve the blocker.
+4. If the dispute concerns scope or priority, escalate to the product owner or project manager.
+5. If it involves technical, security, or operational risk, involve an authorized specialist.
+6. Record the decision, deadline, and continuation conditions.
+7. Update handoff status and the responsibility matrix.
 
-Không để ticket ở trạng thái “đang chờ” mà không có người theo dõi hoặc ngày cập nhật. Với blocker ảnh hưởng mốc phát hành, cần có mức leo thang và thời gian phản hồi theo quy trình của tổ chức.
+Do not leave tickets in "waiting" status without a tracker or update date. For blockers affecting release milestones, define escalation levels and response times per organizational process.
 
-## 17. Duy trì ma trận và bàn giao khi nhóm hoặc phạm vi thay đổi
+## 17. Maintaining Matrices and Handoffs When Teams or Scope Change
 
-Ma trận trách nhiệm dễ lỗi thời khi thay đổi nhân sự, cơ cấu, kiến trúc hoặc nhà cung cấp. Cần xem xét lại khi:
+Responsibility matrices easily go stale when staff, structure, architecture, or vendors change. Review when:
 
-- Thêm nhóm hoặc thành phần dịch vụ mới.
-- Thay đổi chủ sở hữu sản phẩm hoặc kỹ thuật.
-- Chuyển hoạt động sang nhóm vận hành hoặc đối tác.
-- Thay đổi quyền phê duyệt release hoặc chấp nhận rủi ro.
-- Xuất hiện sự cố do công việc bị bỏ sót hoặc bàn giao không rõ.
-- Quy trình CI/CD hoặc môi trường thay đổi.
-- Một vai trò đang là điểm nghẽn do có quá nhiều A hoặc R.
+- Adding new teams or service components.
+- Changing product or technical owners.
+- Transitioning operations to an ops team or partner.
+- Changing release approval or risk acceptance authority.
+- Incidents occur due to dropped work or unclear handoffs.
+- CI/CD workflows or environments change.
+- One role becomes a bottleneck due to holding too many As or Rs.
 
-Mỗi ma trận cần có người sở hữu, ngày cập nhật và phạm vi áp dụng. Tránh sao chép ma trận cũ sang dự án mới mà không xác minh vai trò thực tế. Khi một người rời nhóm, bàn giao trách nhiệm phải gồm các đầu việc đang mở, quyết định đã đưa ra, rủi ro, quyền truy cập và lịch tiếp theo.
+Each matrix needs an owner, update date, and applicability scope. Avoid copying old matrices to new projects without verifying actual roles. When someone leaves a team, responsibility handoff must include open items, decisions made, risks, access permissions, and upcoming schedules.
 
-## 18. Đo lường hiệu quả phối hợp và bàn giao
+## 18. Measuring Coordination and Handoff Effectiveness
 
-Có thể theo dõi một số chỉ số để nhận diện điểm nghẽn:
+Several metrics can be tracked to identify bottlenecks:
 
-- Thời gian từ lúc gửi đến lúc người nhận xác nhận.
-- Tỷ lệ handoff bị trả lại vì thiếu thông tin.
-- Số đầu việc không có A hoặc không có R.
-- Số ticket không có người sở hữu.
-- Thời gian chờ giữa các nhóm.
-- Số lỗi bị chuyển qua lại nhiều lần.
-- Tỷ lệ bàn giao có đủ bằng chứng và phiên bản.
-- Số ngoại lệ hoặc quyết định không có người phê duyệt rõ.
-- Số sự cố do trách nhiệm hoặc điều kiện chuyển giao không rõ.
+- Time from sending to recipient acknowledgment.
+- Percentage of handoffs returned due to missing information.
+- Number of work items lacking an A or lacking an R.
+- Number of unowned tickets.
+- Wait time between teams.
+- Number of defects bounced back and forth multiple times.
+- Percentage of handoffs with complete evidence and versions.
+- Number of exceptions or decisions lacking a clear approver.
+- Number of incidents caused by unclear responsibilities or transfer conditions.
 
-Không dùng các chỉ số này để thúc ép người nhận chấp nhận bàn giao khi chưa đủ điều kiện. Mục tiêu là cải thiện chất lượng thông tin, năng lực và quy trình. Cần phân tích theo loại công việc và mức độ phức tạp; một handoff bảo mật chuyên sâu có thể cần nhiều thời gian xem xét hơn một bản build thông thường.
+Do not use these metrics to pressure recipients into accepting unqualified handoffs. The goal is to improve information quality, capability, and processes. Analyze by work type and complexity; an in-depth security handoff may require more review time than a routine build.
 
-## 19. Ví dụ: ma trận và bàn giao cho tính năng thanh toán
+## 19. Example: Matrix and Handoff for a Payment Feature
 
-Một tính năng thanh toán mới cần Product xác nhận quy tắc, Development triển khai API, QA kiểm thử, Platform chuẩn bị staging, Security rà soát quyền và Operations xác nhận readiness.
+A new payment feature requires Product to confirm rules, Development to implement APIs, QA to test, Platform to prepare staging, Security to review permissions, and Operations to confirm readiness.
 
-Một phần ma trận trách nhiệm có thể như sau:
+Part of the responsibility matrix might look like:
 
-| Hoạt động | Product | QA lead | Developer | Platform | Security | Operations |
+| Activity | Product | QA lead | Developer | Platform | Security | Operations |
 |---|---|---|---|---|---|---|
-| Xác nhận quy tắc thanh toán | A/R | C | C | I | C | I |
-| Đánh giá phạm vi kiểm thử | C | A/R | C | C | C | C |
-| Triển khai API và sửa lỗi | I | C | A/R | C | C | I |
-| Cấp staging và sandbox | I | C | C | A/R | C | C |
-| Kiểm thử chức năng và contract | I | A | R | C | C | I |
-| Đánh giá phân quyền | C | C | R | C | A/R | I |
-| Xác nhận readiness vận hành | I | C | C | R | C | A |
-| Chấp nhận rủi ro còn lại | A* | C | C | C | C | C |
+| Confirm payment rules | A/R | C | C | I | C | I |
+| Assess test scope | C | A/R | C | C | C | C |
+| Implement APIs and fix defects | I | C | A/R | C | C | I |
+| Provision staging and sandbox | I | C | C | A/R | C | C |
+| Functional and contract testing | I | A | R | C | C | I |
+| Assess authorization | C | C | R | C | A/R | I |
+| Confirm operational readiness | I | C | C | R | C | A |
+| Accept residual risk | A* | C | C | C | C | C |
 
-A* trong ví dụ chỉ người có thẩm quyền theo chính sách sản phẩm/rủi ro; nếu tổ chức quy định risk owner khác Product, cần thay bằng vai trò đó. Ma trận phải có một A rõ cho từng quyết định.
+A* in the example denotes the role authorized under product/risk policy; if the organization designates a risk owner other than Product, replace it with that role. The matrix must have one clear A for each decision.
 
-### Luồng bàn giao
+### Handoff Flow
 
-1. Product bàn giao tiêu chí thanh toán đã xác nhận cho Development và QA; hai nhóm xác nhận các trường hợp thành công, từ chối, timeout và hoàn tiền.
-2. Development bàn giao build cho QA với commit, migration, kết quả unit test, known issues và hướng dẫn triển khai.
-3. Platform xác nhận staging, sandbox, tài khoản và dữ liệu đã sẵn sàng; QA chấp nhận hoặc trả lại nếu điều kiện chưa đạt.
-4. QA bàn giao phát hiện cho Development với bước tái hiện, log và mã giao dịch; Development xác nhận nhận xử lý.
-5. Development trả bản sửa cùng commit và phạm vi ảnh hưởng; QA chạy retest và hồi quy.
-6. QA, Security và Operations cung cấp bằng chứng readiness cho người quyết định release.
-7. Operations xác nhận runbook, dashboard, alert, rollback và người trực trước khi nhận vận hành.
+1. Product hands off confirmed payment criteria to Development and QA; both teams verify success, decline, timeout, and refund cases.
+2. Development hands off the build to QA with commit, migrations, unit test results, known issues, and deployment instructions.
+3. Platform confirms staging, sandbox, accounts, and data are ready; QA accepts or returns if conditions are unmet.
+4. QA hands off findings to Development with reproduction steps, logs, and transaction IDs; Development confirms receipt for remediation.
+5. Development returns the fix with commit and impact scope; QA runs retests and regression.
+6. QA, Security, and Operations supply readiness evidence to the release decision maker.
+7. Operations confirms runbooks, dashboards, alerts, rollback, and on-call staff before accepting operational ownership.
 
-Nếu sandbox chưa sẵn sàng, trạng thái phải thể hiện rõ phần kiểm thử chưa thể thực hiện. Nếu có ngoại lệ phát hành, người có thẩm quyền cần phê duyệt và ghi điều kiện giám sát, thời hạn cùng hành động tiếp theo.
+If the sandbox is not yet ready, the status must explicitly show which testing could not be performed. If a release exception applies, the competent authority must approve it and document monitoring conditions, expiration, and next actions.
 
-## 20. Quy trình xây ma trận và vận hành bàn giao
+## 20. Process for Building Matrices and Operating Handoffs
 
-Có thể áp dụng quy trình sau:
+The following process can be applied:
 
-1. **Lập danh mục hoạt động và quyết định:** phân rã theo đầu ra, rủi ro và điểm chuyển giao.
-2. **Xác định vai trò:** liệt kê người thực hiện, người sở hữu, chuyên gia và bên cần nhận thông tin.
-3. **Chọn mô hình:** RACI, RASCI hoặc mô hình quyết định phù hợp.
-4. **Gán trách nhiệm:** xác định R, một A, C và I cho từng hàng.
-5. **Rà soát quyền:** bảo đảm người A có quyền quyết định và năng lực phù hợp.
-6. **Xác định handoff:** nêu người gửi, người nhận, điều kiện đầu vào/đầu ra và bằng chứng.
-7. **Chuẩn hóa xác nhận:** quy định trạng thái sent, acknowledged, accepted, returned và completed.
-8. **Thiết lập leo thang:** gán chủ sở hữu, thời hạn và người xử lý bất đồng.
-9. **Thử trên một luồng thực tế:** kiểm tra ma trận và handoff có hoạt động trong công việc hằng ngày không.
-10. **Rà soát định kỳ:** cập nhật khi thay đổi người, nhóm, kiến trúc hoặc quy trình.
+1. **Inventory activities and decisions:** Break down by deliverable, risk, and transfer point.
+2. **Identify roles:** List executors, owners, specialists, and parties needing updates.
+3. **Select a model:** RACI, RASCI, or an appropriate decision model.
+4. **Assign responsibilities:** Designate Rs, a single A, Cs, and Is for each row.
+5. **Review authority:** Ensure the A has appropriate decision authority and capability.
+6. **Define handoffs:** Specify sender, recipient, entry/exit criteria, and evidence.
+7. **Standardize confirmation:** Define sent, acknowledged, accepted, returned, and completed states.
+8. **Establish escalation:** Assign owners, deadlines, and disagreement handlers.
+9. **Pilot on a real flow:** Verify the matrix and handoffs work in daily practice.
+10. **Review periodically:** Update when people, teams, architecture, or processes change.
 
 ~~~mermaid
 flowchart TD
-    A["Liệt kê hoạt động và quyết định"] --> B["Xác định vai trò và quyền"]
-    B --> C["Lập ma trận RACI/RASCI"]
-    C --> D["Rà soát một A và người thực hiện cho từng việc"]
-    D --> E["Định nghĩa điểm bàn giao"]
-    E --> F["Ghi điều kiện, bằng chứng và người nhận"]
-    F --> G["Người nhận xác nhận tiếp nhận"]
-    G --> H{"Đủ điều kiện?"}
-    H -->|Không| I["Trả lại, ghi blocker và người xử lý"]
+    A["List activities and decisions"] --> B["Identify roles and authorities"]
+    B --> C["Build RACI/RASCI matrix"]
+    C --> D["Review single A and executors for each item"]
+    D --> E["Define handoff points"]
+    E --> F["Record conditions, evidence, and recipient"]
+    F --> G["Recipient confirms receipt"]
+    G --> H{"Conditions met?"}
+    H -->|No| I["Return, record blocker and handler"]
     I --> F
-    H -->|Có| J["Thực hiện và cập nhật trạng thái"]
-    J --> K["Xác nhận đầu ra và đóng bàn giao"]
-    K --> L["Rà soát hiệu quả, cập nhật ma trận"]
+    H -->|Yes| J["Execute and update status"]
+    J --> K["Confirm deliverable and close handoff"]
+    K --> L["Review effectiveness, update matrix"]
 ~~~
 
-## 21. Checklist xây ma trận trách nhiệm và cơ chế bàn giao
+## 21. Checklist for Building Responsibility Matrices and Handoff Mechanisms
 
-Trước khi áp dụng cho một dự án hoặc đợt phát hành, hãy kiểm tra:
+Before applying to a project or release, check:
 
-- Hoạt động và quyết định đã được phân rã thành đầu việc có đầu ra rõ chưa?
-- Các vai trò và quyền hạn đã được định nghĩa thống nhất chưa?
-- Mỗi hàng có người thực hiện và đúng một người chịu trách nhiệm cuối cùng chưa?
-- Người chịu trách nhiệm có đủ quyền và năng lực để quyết định không?
-- Người tham vấn và người cần được thông báo có được chọn đúng mức không?
-- Quyền xác nhận kỹ thuật, chấp nhận rủi ro và phê duyệt release có được phân biệt không?
-- Mỗi điểm bàn giao có người gửi, người nhận và điều kiện đầu vào/đầu ra không?
-- Build, phiên bản, dữ liệu, log, test result và rủi ro có được đính kèm không?
-- Người nhận có cơ chế xác nhận, nhận có điều kiện hoặc trả lại không?
-- Công việc bị trả lại có lý do, chủ sở hữu và thời hạn xử lý không?
-- Có cơ chế leo thang cho bất đồng và blocker không?
-- Quyền truy cập và dữ liệu nhạy cảm được bảo vệ trong hồ sơ bàn giao không?
-- Ma trận có chủ sở hữu, phạm vi áp dụng và ngày rà soát không?
-- Chỉ số phối hợp có được dùng để cải tiến quy trình thay vì ép chấp nhận bàn giao không?
+- Are activities and decisions broken down into work items with clear deliverables?
+- Are roles and authorities defined consistently?
+- Does each row have an executor and exactly one accountable person?
+- Does the accountable person have sufficient authority and capability to decide?
+- Are consulted and informed parties chosen at the right level?
+- Are technical verification, risk acceptance, and release approval authorities distinguished?
+- Does every handoff point have a sender, recipient, and entry/exit criteria?
+- Are builds, versions, data, logs, test results, and risks attached?
+- Does the recipient have a mechanism to accept, accept conditionally, or return?
+- Does returned work have reasons, an owner, and a resolution deadline?
+- Is there an escalation mechanism for disagreements and blockers?
+- Are access rights and sensitive data protected in handoff records?
+- Does the matrix have an owner, applicability scope, and review date?
+- Are coordination metrics used for process improvement rather than forcing handoff acceptance?
 
-Ma trận trách nhiệm chỉ có giá trị khi phản ánh quyền và năng lực thực tế. Cơ chế bàn giao chỉ hoàn chỉnh khi người nhận hiểu phạm vi, có đủ thông tin, xác nhận tiếp nhận và biết điều kiện hoàn tất. Khi hai công cụ được duy trì cùng nhau, nhóm giảm việc bỏ sót, tránh chuyển trách nhiệm không rõ ràng và giữ được tính liên tục của bằng chứng từ yêu cầu, kiểm thử, sửa lỗi đến phát hành và vận hành.
-
+A responsibility matrix is only valuable when it reflects real authority and capability. A handoff mechanism is only complete when the recipient understands scope, has sufficient information, confirms receipt, and knows completion conditions. When both tools are maintained together, teams reduce dropped work, avoid ambiguous responsibility transfers, and preserve evidence continuity from requirements, testing, and bug fixing through release and operations.

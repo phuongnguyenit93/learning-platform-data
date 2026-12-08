@@ -1,315 +1,315 @@
-# Ưu tiên theo rủi ro, tần suất thay đổi và giá trị cải thiện
+# Prioritizing by Risk, Change Frequency, and Improvement Value
 
-Một hệ thống Java có thể có hàng trăm điểm cần cải thiện: một lớp dài, hai nơi sao chép cùng quy tắc phí, một repository khó kiểm thử, một bộ xử lý dữ liệu cũ ít ai hiểu và một kết nối cơ sở dữ liệu đôi khi không được trả lại pool. Nhóm phát triển không đủ thời gian sửa tất cả cùng lúc. **Vậy nên xử lý khoản nợ kỹ thuật nào trước?**
+A Java system can hold hundreds of points needing improvement: a long class, two places copying the same fee rule, a hard-to-test repository, an old data processor few understand, and a database connection occasionally not returned to the pool. The development team lacks time to fix everything at once. **Which technical debt item should be handled first?**
 
-Chọn theo “đoạn nào trông xấu nhất” có thể lãng phí thời gian. Chọn theo “file nào có complexity cao nhất” cũng có thể bỏ qua phần mã tuy ngắn nhưng thường xuyên thay đổi và gây lỗi. Ngược lại, một vấn đề về rò rỉ dữ liệu nhạy cảm hoặc mất dữ liệu có thể cần được xử lý khẩn cấp dù mã liên quan rất hiếm khi sửa.
+Picking "whichever snippet looks ugliest" can waste time. Picking "the file with the highest complexity" can also overlook code that is short yet frequently modified and error-prone. Conversely, an issue involving sensitive data leakage or data loss may require urgent action even if the related code is rarely edited.
 
-Trong chương **Nợ kỹ thuật** của `CODE_QUALITY_FUNDAMENTALS`, chúng ta tìm hiểu cách **ưu tiên theo rủi ro, tần suất thay đổi và giá trị cải thiện**. Mục tiêu của module là hiểu những thuộc tính làm mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Vì vậy, việc trả nợ kỹ thuật cần gắn với tác động đối với những thuộc tính này, thay vì chỉ tối ưu con số hoặc hình thức.
+In the **Technical Debt** chapter of `CODE_QUALITY_FUNDAMENTALS`, we learn how to **prioritize by risk, change frequency, and improvement value**. The module's goal is understanding the attributes that make source code **reliable, understandable, and easy to change**. Therefore, debt paydown should tie to impact on those attributes rather than merely optimizing scores or appearances.
 
-Sau bài học, bạn có thể nhận diện khoản nợ đáng đưa vào kế hoạch, đánh giá rủi ro và chi phí thay đổi, ước lượng giá trị cải thiện một cách có điều kiện, ưu tiên theo bằng chứng, và thiết kế một đợt refactor Java có kiểm thử cùng tiêu chí hoàn tất rõ ràng.
+After this lesson, you will be able to identify debt worth scheduling, assess risk and change cost, estimate improvement value conditionally, prioritize by evidence, and design a Java refactor with tests and clear completion criteria.
 
-## 1. Phân biệt nợ kỹ thuật với lỗi và cải tiến tùy chọn
+## 1. Distinguish Technical Debt from Bugs and Optional Improvements
 
-**Nợ kỹ thuật (technical debt)** là cách diễn đạt cho những quyết định hoặc thiếu sót trong thiết kế và triển khai khiến việc phát triển, vận hành hay thay đổi hệ thống trong tương lai **tốn chi phí hoặc mang nhiều rủi ro hơn** so với một phương án đủ phù hợp với nhu cầu hiện tại.
+**Technical debt** expresses decisions or gaps in design and implementation that make future development, operations, or system changes **costlier or riskier** than an alternative fitting current needs well enough.
 
-Ví dụ:
+Examples:
 
-- Cùng chính sách miễn phí giao hàng được viết độc lập trong ba luồng, nên mỗi lần đổi ngưỡng phải sửa ba nơi.
-- Một service trực tiếp tạo `Connection` JDBC và cấu hình SMTP, khiến kiểm thử logic đơn giản cần nhiều hạ tầng.
-- Đường xử lý upload không có giới hạn tài nguyên và chưa có cách quan sát mức sử dụng.
-- Một module có hợp đồng ngầm, không có test hồi quy cho những hành vi thường xuyên bị sửa.
+- The same free-shipping policy is written independently in three flows, so every threshold change requires editing three places.
+- A service directly creates JDBC `Connection` objects and SMTP configurations, making simple logic tests require heavy infrastructure.
+- An upload pipeline lacks resource limits and usage observability.
+- A module has implicit contracts and lacks regression tests for behaviors edited often.
 
-Nợ kỹ thuật **có thể được chấp nhận có chủ đích**. Chẳng hạn, nhóm chọn cấu trúc đơn giản để kiểm chứng nhu cầu sản phẩm trong thời gian ngắn, ghi rõ giới hạn và điều kiện xem xét lại. Nợ cũng có thể xuất hiện ngoài ý muốn do kiến trúc phát triển, yêu cầu đổi hoặc các thay đổi nhỏ tích lũy qua thời gian.
+Technical debt **can be accepted intentionally**. For instance, a team picks a simple structure to validate product demand short-term, recording limits and review conditions. Debt can also appear unintentionally as architecture evolves, requirements change, or small edits accumulate over time.
 
-Tuy nhiên, cần phân biệt:
+However, distinguish:
 
-| Loại vấn đề | Bản chất | Cách phản ứng |
+| Issue Type | Nature | Response |
 | --- | --- | --- |
-| **Nợ kỹ thuật** | Cấu trúc hoặc lựa chọn hiện tại làm thay đổi, kiểm thử, vận hành trong tương lai khó/đắt/rủi ro hơn | Ước lượng ảnh hưởng, theo dõi và giảm nợ ở thời điểm hợp lý |
-| **Lỗi chức năng đã xác nhận** | Hành vi đang vi phạm yêu cầu hoặc hợp đồng | Sửa lỗi theo mức ảnh hưởng và ưu tiên sự cố, không trì hoãn chỉ vì được gắn nhãn “debt” |
-| **Lỗ hổng bảo mật, rủi ro mất dữ liệu nghiêm trọng** | Có nguy cơ gây thiệt hại lớn hoặc vượt ngưỡng chấp nhận | Áp dụng quy trình ứng phó rủi ro/bảo mật và biện pháp giảm thiểu kịp thời |
-| **Cải tiến thẩm mỹ** | Đổi cách viết, tên hoặc bố cục mà chưa có tác động rõ đến chất lượng cần đạt | Xem xét trong phạm vi refactor liên quan, không tự mặc định ưu tiên cao |
-| **Chi phí kỹ thuật tất yếu** | Độ phức tạp thật sự do yêu cầu sản phẩm hoặc nền tảng | Quản lý, kiểm thử và tài liệu hóa; không coi mọi độ phức tạp là nợ |
+| **Technical debt** | Current structure or choice makes future change, testing, or ops harder/costlier/riskier | Estimate impact, monitor, and pay down at a sensible time |
+| **Confirmed functional bug** | Behavior currently violates requirements or contracts | Fix per impact and incident priority; never delay merely because labeled "debt" |
+| **Security flaw, severe data-loss risk** | Threatens major harm or breaches acceptable thresholds | Apply risk/security response process and timely mitigations |
+| **Cosmetic improvement** | Changing style, naming, or layout without clear impact on required quality | Consider within related refactor scope; do not default to high priority |
+| **Essential technical cost** | Real complexity driven by product or platform requirements | Manage, test, and document; do not treat all complexity as debt |
 
-Một hệ thống có thể đồng thời chứa **nợ**, **lỗi** và **rủi ro an ninh**. Ghi nhận chúng đúng loại giúp tránh dùng bảng điểm trả nợ để trì hoãn việc khắc phục một vấn đề cấp thiết.
+A system can simultaneously hold **debt**, **bugs**, and **security risks**. Classifying them accurately avoids using debt scoreboards to delay fixing urgent problems.
 
-### 1.1. “Lãi nợ kỹ thuật” là gì?
+### 1.1. What Is "Technical Debt Interest"?
 
-**Lãi nợ (debt interest)** là chi phí hoặc rủi ro phát sinh lặp lại vì khoản nợ còn tồn tại. Nó có thể biểu hiện bằng:
+**Debt interest** is the recurring cost or risk incurred while the debt remains. It can show up as:
 
-- Thêm thời gian đọc hiểu trước khi sửa một tính năng.
-- Phải cập nhật nhiều bản sao của cùng quy tắc.
-- Kiểm thử hồi quy tốn thêm nhiều giờ vì thành phần khó cô lập.
-- Tăng xác suất lỗi khi chỉnh mã hoặc triển khai.
-- Sự cố vận hành lặp lại, trực ca và thời gian khôi phục cao hơn.
-- Mất cơ hội giao tính năng vì nhóm bị chậm bởi nền tảng hiện tại.
+- Extra reading time before editing a feature.
+- Updating multiple copies of the same rule.
+- Spending extra hours on regression testing because components are hard to isolate.
+- Higher bug probability during edits or deployments.
+- Recurring operational incidents, on-call load, and longer recovery times.
+- Missed feature opportunities because the current foundation slows the team down.
 
-Không phải khoản nợ nào cũng có “lãi” cố định như khoản vay tài chính. **Chi phí phụ thuộc tần suất đụng tới phần mã, quy mô thay đổi, mức rủi ro và bối cảnh hệ thống.** Mã cũ ít thay đổi có thể tốn chi phí thấp trong một thời gian dài; cùng đoạn mã đó có thể trở thành điểm nghẽn khi sản phẩm chuẩn bị mở rộng.
+Not every debt item carries fixed "interest" like a bank loan. **Cost depends on how often the code is touched, change size, risk level, and system context.** Rarely changed legacy code may cost little for a long while; that same snippet can turn into a bottleneck when the product prepares to expand.
 
-## 2. Ba trục ưu tiên chính
+## 2. Three Primary Prioritization Axes
 
-Đối với bài học này, đánh giá nợ theo ba câu hỏi:
+For this lesson, evaluate debt along three questions:
 
-1. **Rủi ro:** Nếu giữ nguyên, hệ thống và người dùng có thể chịu thiệt hại gì, với khả năng xuất hiện như thế nào?
-2. **Tần suất thay đổi:** Phần mã hoặc quy tắc đó có thường xuyên được sửa, mở rộng, kiểm thử và triển khai không?
-3. **Giá trị cải thiện:** Nếu xử lý khoản nợ, điều gì trở nên tốt hơn và có thể kiểm chứng bằng cách nào?
+1. **Risk:** If kept as-is, what harm could the system and users suffer, and how likely is it?
+2. **Change frequency:** How often is that code or rule edited, extended, tested, and deployed?
+3. **Improvement value:** If the debt is addressed, what gets better and how can it be verified?
 
-Cần thêm một biến thực tế: **chi phí và rủi ro của chính biện pháp xử lý**. Một đề xuất mang lại nhiều lợi ích nhưng đòi hỏi một cuộc di chuyển dữ liệu lớn, có nguy cơ gián đoạn hoạt động và không có phương án rollback sẽ cần được lập kế hoạch khác với một refactor nhỏ, có test đầy đủ.
+Add one practical variable: **cost and risk of the remediation itself**. A high-benefit proposal requiring a major data migration, risking downtime, and lacking rollback plans needs different planning than a small, well-tested refactor.
 
-| Trục | Câu hỏi điều tra | Bằng chứng có thể dùng |
+| Axis | Investigation Question | Usable Evidence |
 | --- | --- | --- |
-| **Rủi ro** | Nếu không sửa, hậu quả xấu nào có thể xảy ra? | Incident, lỗi hồi quy, thiếu kiểm soát quyền, dữ liệu sai, độ nghiêm trọng và phạm vi ảnh hưởng |
-| **Tần suất thay đổi** | Bao lâu mã lại bị sửa hoặc trở thành phụ thuộc của tính năng mới? | Lịch sử commit/PR, kế hoạch sản phẩm, số lần sửa cùng quy tắc, mức độ xung đột khi merge |
-| **Giá trị cải thiện** | Sau khi sửa, chi phí/rủi ro gì giảm đi, năng lực gì xuất hiện? | Giờ bảo trì tiết kiệm, test chạy nhanh/ổn định hơn, giảm incident, đáp ứng yêu cầu mới |
-| **Chi phí thực hiện** | Sửa tốn bao nhiêu công và có rủi ro chuyển đổi nào? | Ước lượng phạm vi sửa, migration, test, release, monitoring và rollback |
+| **Risk** | If unfixed, what bad outcomes can occur? | Incidents, regressions, missing access checks, corrupt data, severity, blast radius |
+| **Change frequency** | How often is the code edited or depended on by new features? | Commit/PR history, product plans, edits to the same rule, merge conflicts |
+| **Improvement value** | After fixing, what cost/risk drops or what capability unlocks? | Maintenance hours saved, faster/more stable tests, fewer incidents, new needs met |
+| **Execution cost** | How much effort to fix, and what transition risks exist? | Edit scope estimate, migration, tests, release, monitoring, rollback |
 
-**Không nên dùng một trục thay thế mọi trục còn lại.** Ví dụ một file ít thay đổi vẫn có thể chứa rủi ro bảo mật không chấp nhận được; một file rất hay sửa nhưng đã rõ và được kiểm thử tốt có thể không cần refactor.
+**Do not use one axis to override all others.** For example, a rarely changed file can still hold unacceptable security risk; a heavily edited file that is already clear and well-tested may need no refactoring.
 
-## 3. Ưu tiên theo rủi ro: nhìn vào hậu quả và mức phơi nhiễm
+## 3. Prioritize by Risk: Look at Consequences and Exposure
 
-Một phân tích rủi ro thường tách hai thành phần:
+Risk analysis usually separates two parts:
 
-- **Mức độ ảnh hưởng (impact):** Nếu sự cố xảy ra thì hậu quả lớn đến đâu?
-- **Khả năng xảy ra hoặc mức phơi nhiễm (likelihood/exposure):** Điều kiện gây ra sự cố có thể xuất hiện thường xuyên đến mức nào?
+- **Impact:** If an incident occurs, how severe are the consequences?
+- **Likelihood / exposure:** How often can the conditions triggering the failure occur?
 
-Mô hình khái niệm đơn giản:
+Simple conceptual model:
 
 \[
-\text{Mức rủi ro dự kiến} \approx
-\text{Khả năng xảy ra} \times \text{Mức ảnh hưởng}
+\text{Expected risk level} \approx
+\text{Likelihood} \times \text{Impact}
 \]
 
-Đây chỉ là **khung lập luận**. Với dữ liệu hạn chế, không nên giả vờ có xác suất chính xác. Nếu dùng thang 1–5 cho khả năng xảy ra và ảnh hưởng, tích số chỉ giúp **xếp nhóm để thảo luận**, không phải xác suất thống kê hay tổn thất tiền tệ thực.
+This is only a **reasoning framework**. With limited data, do not pretend to have exact probabilities. Using a 1–5 scale for likelihood and impact produces products helpful only for **grouping items for discussion**, not statistical probabilities or real monetary loss.
 
-### 3.1. Tại sao “ít thay đổi” chưa chắc “ít rủi ro”?
+### 3.1. Why Does "Rarely Changed" Not Mean "Low Risk"?
 
-Một lớp kiểm tra quyền hiếm khi được sửa nhưng chứa đường bỏ qua authorization có thể gây lộ dữ liệu khi bị khai thác. Ngược lại, một lớp hiển thị nhãn trạng thái rất hay sửa có thể chỉ gây lỗi giao diện mức nhẹ.
+An authorization class rarely edited yet containing a bypass path can expose data when exploited. Conversely, a frequently edited status-label renderer might only cause minor UI glitches.
 
-Vì vậy nên đánh giá **rủi ro nền** độc lập với tần suất thay đổi:
+Therefore, assess **baseline risk** independently of change frequency:
 
-| Tình huống | Mức ảnh hưởng có thể có | Điểm cần quyết định |
+| Situation | Potential Impact | Decision Point |
 | --- | --- | --- |
-| Bỏ kiểm tra quyền với tài liệu riêng tư | Rất cao | Xử lý theo chính sách bảo mật, không chờ điểm ROI đẹp |
-| Không bảo vệ cập nhật tồn kho đồng thời | Cao nếu dẫn tới bán quá hàng | Đo lỗi, kiểm tra transaction/locking tại nơi sở hữu tồn kho |
-| Mẫu email có hai chuỗi điều kiện giống nhau | Thường thấp hơn | Xem xét khi sửa mẫu hoặc có lỗi thực tế |
-| Thư viện cũ ít được dùng và không còn hỗ trợ | Tùy lỗ hổng, vận hành và kế hoạch nâng cấp | Đánh giá phơi nhiễm, sự phụ thuộc và hạn hỗ trợ |
-| Trùng chính sách phí giữa báo giá và checkout | Có thể cao vì sai tiền và trải nghiệm khách | Ưu tiên theo tần suất đổi quy tắc và mức lệch đã xảy ra |
+| Missing access check on private documents | Very high | Handle per security policy; do not wait for a pretty ROI score |
+| Unprotected concurrent inventory updates | High if leading to overselling | Measure errors; verify transaction/locking at inventory owner |
+| Email template with two similar conditional strings | Usually lower | Review when editing templates or if actual bugs arise |
+| Old, rarely used, unsupported library | Depends on flaws, ops, and upgrade plan | Assess exposure, dependency, and support deadline |
+| Duplicated fee policy across quote and checkout | Can be high due to wrong money and UX | Prioritize by rule change frequency and past mismatches |
 
-Các giá trị ở đây là **minh họa**, không phải đánh giá một hệ thống thực tế. Ngay cả lỗi nội dung email có thể trở nên nghiêm trọng nếu nó gây vi phạm pháp lý; vì vậy phải đặt trong ngữ cảnh sản phẩm và chính sách cụ thể.
+Values here are **illustrative**, not evaluations of a real system. Even an email copy bug can turn severe if it causes legal non-compliance; place every case in its concrete product and policy context.
 
-### 3.2. Dùng bằng chứng thay cho cảm giác
+### 3.2. Use Evidence Instead of Feelings
 
-Để đánh giá rủi ro, hãy tìm:
+To evaluate risk, look for:
 
-- Sự cố đã xảy ra, thời gian khôi phục và mức ảnh hưởng.
-- Các lần sửa lỗi liên tiếp ở cùng thành phần.
-- Những nhánh quan trọng thiếu test, nhất là lỗi, quyền truy cập và cạnh tranh.
-- Mức độ lan truyền lỗi giữa module/dịch vụ.
-- Các phụ thuộc đã hết hỗ trợ hoặc điểm hỏng đơn (single point of failure).
-- Tính khó đảo ngược: mất dữ liệu, giao dịch tài chính sai, không thể rollback.
+- Past incidents, recovery time, and impact scope.
+- Consecutive bug fixes in the same component.
+- Critical branches lacking tests, especially errors, access control, and concurrency.
+- Blast radius of failures across modules/services.
+- End-of-support dependencies or single points of failure.
+- Irreversibility: data loss, wrong financial transactions, inability to roll back.
 
-**Không có dữ liệu sự cố không có nghĩa rủi ro bằng không.** Một lỗi hiếm hoặc một lỗ hổng chưa bị khai thác có thể chưa để lại incident. Khi mức ảnh hưởng tiềm tàng cao nhưng độ tin cậy của ước lượng thấp, nên thực hiện bước xác minh/giảm thiểu rủi ro trước thay vì tự chọn điểm thấp.
+**Zero logged incidents does not mean zero risk.** A rare bug or unexploited vulnerability may not have left an incident yet. When potential impact is high and estimate confidence is low, perform risk verification/mitigation first rather than assigning a low score.
 
-### 3.3. Trường hợp không được xếp hàng như nợ thông thường
+### 3.3. Cases That Must Not Queue Like Ordinary Debt
 
-Nếu có dấu hiệu **lộ dữ liệu, mất tiền, hủy hoại dữ liệu, vi phạm yêu cầu bắt buộc hoặc sự cố đang diễn ra**, hãy dùng quy trình ứng phó sự cố và quản trị rủi ro của tổ chức. Có thể cần cô lập chức năng, áp dụng biện pháp tạm thời, thông báo bên liên quan hoặc khắc phục ngay.
+If there are signs of **data exposure, financial loss, data corruption, mandatory requirement breaches, or active incidents**, invoke the organization's incident response and risk governance processes. You may need to isolate functionality, apply temporary controls, notify stakeholders, or remediate immediately.
 
-Một công thức chia “lợi ích / giờ công” không nên cho phép vấn đề nghiêm trọng bị xếp sau việc đổi tên biến hoặc dọn code ít rủi ro. **Ngưỡng rủi ro không chấp nhận được phải được xử lý trước bước tối ưu hóa thông thường.**
+A "benefit / person-hours" ratio must never rank severe issues behind variable renaming or low-risk code cleanup. **Unacceptable risk thresholds must be handled before routine optimization.**
 
-## 4. Tần suất thay đổi: phần nào của hệ thống đang phải trả lãi nhiều lần?
+## 4. Change Frequency: Which Parts of the System Pay Interest Repeatedly?
 
-Mã thường xuyên bị sửa có thể là nơi **lãi nợ tích lũy nhanh**. Nếu mỗi lần thay đổi một chính sách phải chỉnh nhiều file, chạy một bộ test rất chậm và xử lý lỗi hồi quy, chi phí đó lặp lại qua nhiều vòng phát triển.
+Frequently modified code can be where **debt interest compounds quickly**. When every policy change requires editing multiple files, running a slow test suite, and fixing regressions, that cost repeats across cycles.
 
-### 4.1. “Hotspot” là gì?
+### 4.1. What Is a "Hotspot"?
 
-Trong phân tích mã nguồn, **hotspot** thường chỉ vùng mã **thay đổi thường xuyên và có dấu hiệu phức tạp/rủi ro**. Một file có complexity cao nhưng lâu không sửa có thể chưa tạo ra nhiều chi phí bảo trì ngay lúc này; một file vừa phức tạp vừa thay đổi liên tục có thể là ưu tiên cải thiện rõ ràng.
+In source code analysis, a **hotspot** usually denotes a code area that **changes frequently and exhibits complexity/risk signals**. A high-complexity file untouched for ages may create little maintenance cost right now; a file that is both complex and constantly modified can be a clear improvement priority.
 
 ```mermaid
 quadrantChart
-    title "Minh họa: độ phức tạp và tần suất thay đổi"
-    x-axis "Ít thay đổi" --> "Thường xuyên thay đổi"
-    y-axis "Đơn giản" --> "Phức tạp"
-    quadrant-1 "Hotspot cần điều tra"
-    quadrant-2 "Theo dõi rủi ro riêng"
-    quadrant-3 "Thường ưu tiên thấp hơn"
-    quadrant-4 "Có thể là chi phí bảo trì thông thường"
-    "A: giá/checkout": [0.85, 0.82]
-    "B: parser cũ": [0.18, 0.89]
-    "C: nhãn UI": [0.82, 0.15]
-    "D: bộ chuyển nhỏ": [0.22, 0.25]
+    title "Illustration: Complexity and Change Frequency"
+    x-axis "Rarely changed" --> "Frequently changed"
+    y-axis "Simple" --> "Complex"
+    quadrant-1 "Hotspot to investigate"
+    quadrant-2 "Monitor risk separately"
+    quadrant-3 "Usually lower priority"
+    quadrant-4 "May be normal maintenance cost"
+    "A: pricing/checkout": [0.85, 0.82]
+    "B: old parser": [0.18, 0.89]
+    "C: UI labels": [0.82, 0.15]
+    "D: small converter": [0.22, 0.25]
 ```
 
-Tọa độ và tên A/B/C/D trên hình **hoàn toàn giả định** để giải thích cách đọc, không dựa trên số đo của dự án. Sơ đồ chưa biểu diễn tác động bảo mật hoặc mất dữ liệu; do đó không được dùng riêng nó để bỏ qua các điểm rủi ro nghiêm trọng.
+Coordinates and names A/B/C/D are **purely hypothetical** to explain how to read the chart, not based on project measurements. The chart does not represent security or data-loss impact; never use it alone to ignore severe risk spots.
 
-### 4.2. Chỉ đếm commit có đủ không?
+### 4.2. Is Counting Commits Enough?
 
-**Không.** Một số nguyên nhân:
+**No.** Several reasons:
 
-- File được auto-format nhiều lần có thể có nhiều commit nhưng ít thay đổi nghiệp vụ.
-- Một module ổn định và thiết kế tốt vẫn thường được mở rộng vì nhu cầu sản phẩm lớn.
-- Số commit của file không phản ánh số đội phải phối hợp hoặc tác động của mỗi thay đổi.
-- Một hotspot có thể nằm ở **quy tắc** rải qua nhiều file, không gói trong một file.
-- Lịch sử ít thay đổi có thể do nhóm **né phần mã nguy hiểm**, không phải vì nó an toàn.
-- Mục tiêu trong kỳ tới có thể khác hoàn toàn lịch sử.
+- Auto-formatted files can have many commits with minimal business change.
+- A stable, well-designed module still grows frequently due to strong product demand.
+- File commit count does not show how many teams must coordinate or the impact of each change.
+- A hotspot can live in a **rule** scattered across files rather than inside a single file.
+- Low change history can happen because the team **avoids dangerous code**, not because it is safe.
+- Upcoming goals may diverge completely from history.
 
-Nên kết hợp **lịch sử sửa mã**, **chi phí mỗi lần sửa**, **những lỗi liên quan** và **kế hoạch thay đổi sắp tới**.
+Combine **edit history**, **cost per edit**, **related bugs**, and **upcoming change plans**.
 
-### 4.3. Tần suất dự kiến quan trọng hơn quá khứ khi sản phẩm sắp đổi hướng
+### 4.3. Expected Frequency Matters More Than History When Product Direction Shifts
 
-Giả sử module tính phí trong một năm qua chỉ đổi hai lần, nhưng ba tháng tới công ty dự định mở rộng nhiều khu vực và chính sách vận chuyển. Khoản nợ trong module có thể cần xử lý **trước khi** chuỗi thay đổi diễn ra, không đợi báo cáo churn lịch sử cao.
+Suppose a fee module changed only twice last year, yet over the next three months the company plans to expand into multiple regions and shipping policies. Debt in that module may need addressing **before** the wave of changes begins, rather than waiting for historical churn reports to spike.
 
-Hãy hỏi:
+Ask:
 
-1. Tính năng nào sắp dùng hoặc sửa thành phần này?
-2. Điều kiện nghiệp vụ nào sẽ biến động?
-3. Có đợt migration, nâng JDK, thay API đối tác hoặc triển khai vùng mới không?
-4. Nếu không cải thiện trước, kế hoạch sẽ chậm bao nhiêu?
-5. Nếu cải thiện quá sớm, ta có nguy cơ thiết kế dựa trên yêu cầu chưa chắc xảy ra không?
+1. Which upcoming features will use or modify this component?
+2. Which business conditions are going to fluctuate?
+3. Are migrations, JDK upgrades, partner API swaps, or new region launches coming?
+4. If unimproved beforehand, how much will plans slow down?
+5. If improved too early, do we risk designing around unconfirmed requirements?
 
-Ưu tiên cần phản ánh **tương lai có bằng chứng**, không chỉ dashboard quá khứ.
+Prioritization must reflect **evidenced future work**, not just past dashboards.
 
-## 5. Giá trị cải thiện: mô tả đầu ra bằng kết quả quan sát được
+## 5. Improvement Value: Describe Outputs as Observable Outcomes
 
-Một đề xuất xử lý nợ nên nêu rõ **điều gì sẽ thay đổi sau khi thực hiện**. Mục tiêu “làm mã sạch hơn” quá chung để so sánh với các công việc khác.
+A debt treatment proposal should state clearly **what will change after execution**. "Make code cleaner" is too vague to compare against other work.
 
-Ví dụ mục tiêu cụ thể hơn:
+More concrete goal examples:
 
-- **Giảm điểm sửa chính sách:** Thay vì điều chỉnh ngưỡng miễn phí ở ba service, chỉ còn một policy có hợp đồng rõ.
-- **Tăng khả năng kiểm thử:** Kiểm tra quy tắc tính tiền mà không phải kết nối database hoặc SMTP.
-- **Giảm thời gian bảo trì:** Một thay đổi thường gặp giảm từ vài giờ tìm và sửa nhiều chỗ xuống còn một vị trí có test.
-- **Giảm rủi ro vận hành:** Connection được trả pool trên mọi đường thành công và lỗi, có chỉ số quan sát số connection đang mượn.
-- **Mở khóa tính năng:** Thiết kế API giúp thêm một kênh vận chuyển mà không phải sửa toàn bộ quy trình đặt hàng.
-- **Tăng khả năng phục hồi:** Có cơ chế retry/idempotency phù hợp để tránh xử lý trùng khi mạng timeout.
+- **Fewer policy edit sites:** Instead of adjusting the free threshold in three services, keep one policy with a clear contract.
+- **Better testability:** Verify pricing calculations without connecting to a database or SMTP.
+- **Shorter maintenance time:** A common edit drops from hours of hunting across places to one tested location.
+- **Lower operational risk:** Connections return to the pool on both success and failure paths, with metrics tracking leased connections.
+- **Feature unlock:** API design lets a new shipping channel plug in without editing the entire ordering flow.
+- **Higher resilience:** Appropriate retry/idempotency handling prevents duplicate processing on network timeouts.
 
-**Giá trị không nhất thiết được đo bằng tiền.** Có thể là giảm rủi ro mất dữ liệu, rút ngắn thời gian khắc phục sự cố, tăng tốc độ giao hàng hoặc giảm sự phụ thuộc vào một cá nhân. Nhưng nếu không thể nói rõ cách nhận ra cải thiện đã đạt, đề xuất còn thiếu tiêu chí hoàn tất.
+**Value does not have to be measured in money.** It can be lower data-loss risk, faster incident recovery, higher delivery speed, or reduced single-person dependency. Yet if you cannot explain how to tell the improvement succeeded, the proposal lacks completion criteria.
 
-### 5.1. Ước lượng lãi nợ do thay đổi lặp lại
+### 5.1. Estimating Debt Interest from Repeated Changes
 
-Với khoản nợ làm tăng thời gian cho mỗi lần thay đổi, một phép tính **minh họa**:
+For debt increasing time per change, an **illustrative** calculation:
 
 \[
-\text{Giờ lãng phí dự kiến mỗi năm}
+\text{Expected wasted hours per year}
 \approx
-\text{Số lần thay đổi/năm}
+\text{Changes/year}
 \times
-\text{Giờ tăng thêm/lần}
+\text{Extra hours/change}
 \]
 
-Và:
+And:
 
 \[
-\text{Thời gian hoàn vốn (tháng)}
+\text{Payback period (months)}
 \approx
 12 \times
-\frac{\text{Giờ thực hiện cải thiện}}
-{\text{Giờ tiết kiệm dự kiến mỗi năm}}
+\frac{\text{Hours to implement improvement}}
+{\text{Expected hours saved per year}}
 \]
 
-Công thức này có những **giả định mạnh**: tần suất thay đổi và thời gian tiết kiệm tương đối ổn định; khoản refactor thực sự tạo được lợi ích; chưa tính chi phí duy trì cách làm mới, lãi suất, rủi ro triển khai, giá trị của việc giảm lỗi hoặc giá trị cơ hội.
+This formula carries **strong assumptions**: change frequency and saved hours stay fairly steady; the refactor actually delivers the benefit; maintenance of the new design, interest rates, deployment risk, bug-reduction value, and opportunity value are omitted.
 
-Vì vậy, thời gian hoàn vốn chỉ là **một thông tin** trong quyết định, không phải công thức xếp hạng mọi khoản nợ.
+Thus, payback period is only **one input** into the decision, not a ranking formula for every debt item.
 
-### 5.2. Ví dụ có số liệu giả định
+### 5.2. Example with Hypothetical Numbers
 
-Giả sử nhóm ghi nhận:
+Suppose a team records:
 
-- Quy tắc phí giao hàng phải chỉnh khoảng **12 lần/năm**.
-- Do logic bị sao chép, mỗi lần sửa mất thêm trung bình **1,5 giờ** để dò vị trí, sửa và kiểm tra.
-- Để gom quy tắc vào một policy và bổ sung test, nhóm ước lượng **9 giờ**.
+- Shipping fee rules change roughly **12 times/year**.
+- Due to copied logic, each edit takes an average of **1.5 extra hours** to find locations, edit, and verify.
+- Consolidating into one policy and adding tests is estimated at **9 hours**.
 
-Lãi nợ theo thời gian bảo trì:
+Maintenance-time interest:
 
 \[
-12 \times 1{,}5 = 18\text{ giờ/năm}
+12 \times 1.5 = 18\text{ hours/year}
 \]
 
-Thời gian hoàn vốn dự kiến:
+Expected payback period:
 
 \[
-12 \times \frac{9}{18} = 6\text{ tháng}
+12 \times \frac{9}{18} = 6\text{ months}
 \]
 
-Nói cách khác, **nếu những giả định trên đúng**, sau khoảng 6 tháng lượng giờ tiết kiệm tích lũy có thể bù 9 giờ refactor. Bên cạnh đó còn có lợi ích giảm nguy cơ báo giá và checkout áp dụng hai chính sách khác nhau, nhưng **chưa tính** lợi ích này trong phép tính.
+In other words, **if these assumptions hold**, after roughly 6 months cumulative saved hours may offset the 9-hour refactor. In addition, there is the benefit of lowering the risk of quoting and checkout applying two different policies, which is **not counted** in this calculation.
 
-Với một bộ parser cũ chỉ bị chỉnh **2 lần/năm**, mỗi lần tốn thêm **2 giờ**, nhưng refactor cần **40 giờ**, nếu chỉ xét chi phí bảo trì thì:
+For an old parser modified only **2 times/year**, costing **2 extra hours** each time, yet needing **40 hours** to refactor, looking purely at maintenance cost:
 
 \[
-2 \times 2 = 4\text{ giờ/năm}
+2 \times 2 = 4\text{ hours/year}
 \]
 
 \[
-12 \times \frac{40}{4} = 120\text{ tháng}
+12 \times \frac{40}{4} = 120\text{ months}
 \]
 
-Tức khoảng **10 năm**, theo cùng giả định đơn giản. Điều này gợi ý chưa nên refactor parser chỉ vì nó dài và khó đọc — **trừ khi** có yếu tố khác như lỗi bảo mật, dữ liệu sai, sắp thay giao thức hoặc thiếu hỗ trợ vận hành. Không nên xem kết quả “10 năm” là một dự báo chắc chắn.
+About **10 years**, under the same simple assumptions. That suggests not refactoring the parser solely because it is long and hard to read—**unless** other factors apply such as security bugs, corrupted data, upcoming protocol changes, or lack of operational support. Do not treat "10 years" as a certain forecast.
 
-### 5.3. Đừng đếm lợi ích hai lần
+### 5.3. Do Not Double-Count Benefits
 
-Nếu cùng một sự cố khiến nhóm tốn 2 giờ sửa và 3 giờ hỗ trợ khách, hãy ghi rõ các thành phần thay vì cộng tùy ý những chỉ số trùng nhau. **Giảm thời gian sửa**, **giảm số sự cố**, **giảm thời gian khôi phục** và **giảm rủi ro mất khách** có thể liên quan nhưng không tự độc lập.
+If a single incident costs 2 hours of engineering fix time and 3 hours of customer support, list each component clearly rather than arbitrarily summing overlapping figures. **Faster fixes**, **fewer incidents**, **shorter recovery time**, and **lower churn risk** may relate without being independent.
 
-Một bản ước lượng tốt nêu **giả định, phạm vi, độ tin cậy và điều chưa tính**, thay vì trình bày số liệu chính xác đến nhiều chữ số thập phân khi đầu vào chỉ là phỏng đoán.
+A good estimate states **assumptions, scope, confidence, and exclusions**, instead of presenting numbers to several decimal places when inputs are guesses.
 
-## 6. Ưu tiên không chỉ là “điểm cao nhất thắng”
+## 6. Prioritization Is Not Just "Highest Score Wins"
 
-Một cách tổ chức quyết định thực tế là **lọc rủi ro bắt buộc trước**, rồi so sánh lợi ích/chi phí của những đề xuất còn lại.
+A practical way to structure decisions is **filtering mandatory risks first**, then comparing benefit/cost of remaining proposals.
 
 ```mermaid
 flowchart TD
-    A["Nhận diện khoản nợ / dấu hiệu chất lượng"] --> B{"Có sự cố hay rủi ro vượt ngưỡng chấp nhận?"}
-    B -->|"Có"| C["Ứng phó và giảm thiểu theo quy trình phù hợp"]
-    B -->|"Không"| D["Thu thập rủi ro, churn, giá trị, chi phí và độ tin cậy"]
-    D --> E{"Sắp có thay đổi liên quan hoặc blocker?"}
-    E -->|"Có"| F["Cân nhắc xử lý trước/trong thay đổi"]
-    E -->|"Không"| G["So sánh chi phí cơ hội và sắp xếp backlog"]
-    F --> H["Chọn phạm vi sửa nhỏ nhất có kiểm chứng"]
+    A["Identify debt item / quality signal"] --> B{"Incident or risk above acceptable threshold?"}
+    B -->|"Yes"| C["Respond and mitigate via appropriate process"]
+    B -->|"No"| D["Gather risk, churn, value, cost, and confidence"]
+    D --> E{"Upcoming related change or blocker?"}
+    E -->|"Yes"| F["Consider addressing before/during change"]
+    E -->|"No"| G["Compare opportunity cost and order backlog"]
+    F --> H["Choose smallest verifiable edit scope"]
     G --> H
     C --> H
-    H --> I["Thực hiện, kiểm thử, quan sát, cập nhật quyết định"]
+    H --> I["Implement, test, observe, update decision"]
 ```
 
-Đây là **mô hình quyết định**, không tự thay thế đánh giá rủi ro hoặc quy trình ưu tiên của tổ chức. Một mục cần ứng phó khẩn cấp có thể phải được cô lập ngay **trước khi** biết phương án refactor dài hạn.
+This is a **decision model**, not a replacement for organizational risk assessment or prioritization processes. An urgent item may need immediate isolation **before** any long-term refactoring plan is known.
 
-### 6.1. Một bảng so sánh minh họa
+### 6.1. Illustrative Comparison Table
 
-| Khoản nợ | Rủi ro giữ nguyên | Dự kiến thay đổi | Giá trị cải thiện | Chi phí/đánh đổi | Hướng ưu tiên |
+| Debt Item | Risk of Keeping | Expected Change | Improvement Value | Cost / Trade-Off | Priority Direction |
 | --- | --- | --- | --- | --- | --- |
-| **A. Quy tắc phí lặp ở báo giá và checkout** | Lệch số tiền | Cao: chính sách thay thường xuyên | Giảm nơi sửa, tăng test, tránh sai lệch | Nhỏ–vừa; phải kiểm tra các luồng sử dụng | **Xử lý sớm**, nhất là trước đợt đổi phí |
-| **B. Parser cũ dài nhưng ít sửa** | Chưa có lỗi/rủi ro cao được xác nhận | Thấp trong kế hoạch hiện có | Có thể cải thiện khả năng hiểu | Lớn; nguy cơ làm sai định dạng cũ | **Theo dõi**, ưu tiên điều tra rủi ro trước |
-| **C. Đường phân quyền thiếu kiểm tra tại tài nguyên** | Rò rỉ dữ liệu trái phép | Có thể thấp | Giảm rủi ro an ninh nghiêm trọng | Phụ thuộc phạm vi, cần xác minh đầy đủ | **Xử lý theo mức độ an ninh**, không chờ tính ROI |
-| **D. Test tích hợp checkout thường xuyên không ổn định** | CI nhiễu, chậm phát hành, khó phát hiện lỗi thật | Cao: chạy mỗi PR | Phản hồi tin cậy, ít rerun/điều tra | Vừa; có thể cần cô lập fixture | **Ưu tiên nếu ảnh hưởng nhịp giao hàng** |
-| **E. Thư viện tiện ích có naming chưa thống nhất** | Thấp trong phạm vi hiện tại | Thấp | Tăng nhất quán nhỏ | Nhỏ, nhưng cần nhiều điểm gọi | **Gộp cùng thay đổi liên quan** |
+| **A. Duplicated fee rule in quote and checkout** | Amount mismatch | High: policy changes often | Fewer edit sites, more tests, prevents drift | Small–medium; must check caller flows | **Address early**, especially before fee updates |
+| **B. Long old parser, rarely edited** | No confirmed high bugs/risks | Low in current plan | Potential readability gain | Large; risk of breaking old formats | **Monitor**, investigate risk first |
+| **C. Auth path missing resource check** | Unauthorized data exposure | Possibly low | Cuts severe security risk | Scope-dependent; needs thorough verification | **Handle by security severity**, do not wait for ROI |
+| **D. Flaky checkout integration tests** | Noisy CI, slow releases, hard to spot real bugs | High: runs every PR | Trusted feedback, fewer reruns/investigations | Medium; may need fixture isolation | **Prioritize if hurting delivery cadence** |
+| **E. Utility library with inconsistent naming** | Low in current scope | Low | Small consistency gain | Small, yet many call sites | **Bundle with related edits** |
 
-Mức độ trong bảng là **đánh giá ví dụ**, không phải kết luận từ dữ liệu của bất kỳ repository nào. Bảng giúp nhìn sự khác nhau giữa **điểm nóng phát triển**, **rủi ro nghiêm trọng** và **cải tiến nhỏ nên xử lý theo cơ hội**.
+Ratings in the table are **example evaluations**, not findings from any repository's data. The table highlights differences among **development hotspots**, **severe risks**, and **small opportunistic improvements**.
 
-### 6.2. Điểm số giúp thảo luận, không phải một chân lý
+### 6.2. Scores Aid Discussion, Not Absolute Truth
 
-Một số nhóm đặt thang định tính cho mỗi tiêu chí, ví dụ 1–5, rồi tạo một điểm tổng để ưu tiên sơ bộ. Cách này có thể hữu ích cho một backlog lớn nếu mọi người **thống nhất ý nghĩa từng mức**.
+Some teams assign qualitative scales per criterion, e.g., 1–5, then sum a score for rough triage. This can help on a large backlog if everyone **agrees on what each level means**.
 
-Nhưng cần cảnh giác:
+Still, stay cautious:
 
-- “Rủi ro = 4” không phải xác suất 40% hay tổn thất tương đương 4 đơn vị tiền.
-- Cộng “rủi ro + churn + giá trị” có thể **đếm cùng một tác động nhiều lần**.
-- Chia một tổng điểm chủ quan cho giờ công làm ra số thập phân có vẻ khoa học nhưng chưa chắc phản ánh giá trị thật.
-- Một đề xuất ít effort nhưng rất ít lợi ích không nên luôn thắng vấn đề hệ thống quan trọng.
-- Vấn đề vượt ngưỡng an ninh hoặc tuân thủ cần **nhánh xử lý riêng**, không chờ cộng điểm.
+- "Risk = 4" does not mean 40% probability or 4 monetary units of loss.
+- Adding "risk + churn + value" can **count the same impact multiple times**.
+- Dividing a subjective total score by person-hours creates decimal numbers that look scientific without necessarily reflecting true value.
+- A low-effort, tiny-benefit proposal should not always beat critical systemic issues.
+- Items breaching security or compliance thresholds need a **separate handling track**, not waiting on score summation.
 
-Dùng điểm như **công cụ tạo cuộc thảo luận có cấu trúc**, rồi ghi quyết định và lý do. Nếu hai khoản gần điểm, độ tin cậy của dữ liệu, phụ thuộc triển khai và bối cảnh roadmap có thể quan trọng hơn sự chênh lệch một điểm.
+Use scores as a **tool for structured conversation**, then record decisions and rationale. When two items score closely, data confidence, deployment dependencies, and roadmap context may matter more than a one-point difference.
 
-## 7. Ví dụ Java 17: xử lý khoản nợ có tần suất đổi cao
+## 7. Java 17 Example: Addressing High-Churn Debt
 
-Giả sử báo giá và checkout cùng áp dụng một chính sách:
+Suppose quoting and checkout apply the same policy:
 
-- Khách VIP được miễn phí vận chuyển.
-- Khách thường có tổng tiền hàng từ **300.000 VND** được miễn phí.
-- Khách thường dưới ngưỡng chịu **30.000 VND**.
-- Tổng tiền hàng không âm; phép cộng phải phát hiện overflow.
+- VIP customers get free shipping.
+- Standard customers with merchandise subtotal from **300,000 VND** get free shipping.
+- Standard customers below the threshold pay **30,000 VND**.
+- Subtotal is non-negative; addition must detect overflow.
 
-Đây là một quy tắc có **một chủ sở hữu nghiệp vụ** trong tình huống minh họa. Nếu nó được viết ở hai nơi độc lập, mỗi lần thay chính sách phải sửa và kiểm thử cả hai.
+This is a rule with **one business owner** in this illustrative scenario. If written independently in two places, every policy edit must modify and test both.
 
-### 7.1. Trước cải thiện: hai bản sao của một quyết định
+### 7.1. Before Improvement: Two Copies of One Decision
 
 ```java
-// Minh họa phiên bản TRƯỚC refactor.
+// Illustrative version BEFORE refactoring.
 final class QuoteCalculator {
     long totalVnd(long subtotalVnd, boolean vip) {
         if (subtotalVnd < 0) {
@@ -342,9 +342,9 @@ final class CheckoutCalculator {
 }
 ```
 
-Hai lớp dùng cách viết khác nhưng có cùng **tri thức chính sách**. Giả sử nhóm đổi ngưỡng thành **350.000 VND**. Nếu chỉ sửa `QuoteCalculator`, người dùng sẽ thấy phí báo giá khác phí khi xác nhận. Đây là một khoản nợ có liên hệ rõ với **tần suất thay đổi** và **nguy cơ sai tiền**, không chỉ là vấn đề thẩm mỹ về duplicate code.
+Both classes use different phrasing yet share the same **policy knowledge**. Suppose the team raises the threshold to **350,000 VND**. Updating only `QuoteCalculator` causes users to see one quoted fee and pay another at confirmation. This debt clearly ties to **change frequency** and **monetary mismatch risk**, not merely cosmetic duplicate code.
 
-### 7.2. Sau cải thiện: quy tắc có chủ sở hữu rõ
+### 7.2. After Improvement: Rule with Clear Ownership
 
 ```java
 import java.util.Objects;
@@ -397,20 +397,20 @@ final class CheckoutCalculator {
 }
 ```
 
-Hai đoạn **trước** và **sau** là hai phương án độc lập để so sánh; không đặt các lớp trùng tên vào cùng package khi biên dịch. `record` cần Java 16+, vì thế ví dụ chọn Java 17.
+The **before** and **after** snippets are two standalone alternatives for comparison; do not place identically named classes in the same package when compiling. `record` requires Java 16+, hence the choice of Java 17.
 
-Ở phương án sau:
+In the improved version:
 
-- `ShippingFeePolicy` sở hữu **ngưỡng miễn phí** và **mức phí chuẩn**.
-- Hai calculator chỉ cần biết hợp đồng `feeFor`, không chứa bản sao điều kiện.
-- Một cấu hình chính sách có thể được tạo ở nơi lắp ghép ứng dụng và truyền vào hai luồng.
-- Nếu muốn phiên bản chính sách khác nhau theo thị trường/thời điểm, cần **quy định rõ policy nào áp dụng**, không âm thầm thay cùng một object toàn cục.
+- `ShippingFeePolicy` owns the **free threshold** and **standard fee**.
+- Both calculators only know the `feeFor` contract, holding no condition copies.
+- A policy configuration can be instantiated at application wiring and passed to both flows.
+- If different markets/effective dates need distinct policy versions, **explicitly specify which policy applies** rather than silently mutating a single global object.
 
-Mã dùng `long` cho số tiền VND nguyên nhằm tập trung vào bài học nợ kỹ thuật. Với đa tiền tệ, thuế, chiết khấu hoặc làm tròn, cần mô hình tiền và hợp đồng số học đầy đủ hơn.
+The code uses `long` for integer VND amounts to keep focus on the technical debt lesson. For multi-currency, taxes, discounts, or rounding, a fuller money model and arithmetic contract are needed.
 
-**Giới hạn quan trọng:** Refactor không tự bảo đảm dữ liệu `vip` đến từ danh tính đã xác thực, giá trong giỏ là giá có thẩm quyền, hoặc checkout thật sử dụng đúng instance policy. Cần kiểm chứng những ranh giới đó bằng kiểm thử phù hợp.
+**Important limitation:** Refactoring does not automatically prove `vip` comes from an authenticated identity, cart prices are authoritative, or real checkout uses the right policy instance. Verify those boundaries with appropriate tests.
 
-### 7.3. Kiểm thử hồi quy trước và sau thay đổi
+### 7.3. Regression Tests Before and After the Change
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -467,311 +467,311 @@ class ShippingFeePolicyTest {
 }
 ```
 
-Các test JUnit 5 này tạo bằng chứng về:
+These JUnit 5 tests provide evidence for:
 
-- Điều kiện biên của chính sách.
-- Quy tắc VIP và đầu vào không hợp lệ.
-- Hai consumer cùng sử dụng một chính sách.
-- Khả năng thay ngưỡng mà không sửa logic ở từng calculator.
+- Policy boundary conditions.
+- VIP rules and invalid inputs.
+- Both consumers using one policy.
+- Ability to change the threshold without editing logic in each calculator.
 
-**Chúng chưa chứng minh** cách DI/wiring của ứng dụng thật, dữ liệu database hoặc hợp đồng HTTP. Nếu mục tiêu giảm nợ là “mọi luồng báo giá và checkout phải luôn thống nhất”, cần có **integration/contract test** xác nhận hai luồng thực tế sử dụng đúng quy tắc theo phiên bản được công bố.
+**They do not yet prove** real application DI/wiring, database data, or HTTP contracts. If the debt reduction goal is "all quoting and checkout flows must always agree," **integration/contract tests** are needed to confirm both live flows apply the published policy version.
 
-### 7.4. Ưu tiên refactor này vì điều gì?
+### 7.4. Why Prioritize This Refactor?
 
-Không phải vì số dòng Java đã giảm nhiều. Thực tế, tổng số dòng sau khi thêm `ShippingFeePolicy`, constructor và test có thể **tăng**. Giá trị nằm ở:
+Not because Java line count shrank dramatically. In fact, total lines after adding `ShippingFeePolicy`, constructors, and tests might **increase**. The value lies in:
 
-1. **Giảm số nguồn quyết định:** Ngưỡng và phí chỉ cần được định nghĩa ở một policy cho các luồng dùng chung chính sách.
-2. **Giảm rủi ro sai lệch:** Một thay đổi ngưỡng ít có khả năng bị bỏ sót ở consumer.
-3. **Tăng khả năng kiểm chứng:** Có test trực tiếp cho policy và test consumer.
-4. **Giảm chi phí thay đổi lặp lại:** Khi chính sách được cập nhật thường xuyên, lợi ích tích lũy qua nhiều lần.
+1. **Fewer decision sources:** Threshold and fee are defined in one policy for flows sharing that policy.
+2. **Lower divergence risk:** Threshold changes are less likely to miss a consumer.
+3. **Better verifiability:** Direct tests for the policy and consumer tests.
+4. **Lower recurring change cost:** When policies update often, benefits compound across edits.
 
-Đây là ví dụ điển hình cho lý do phải nhìn **tần suất thay đổi và giá trị cải thiện**, không chỉ các metric như dòng code hoặc độ phức tạp của một phương thức.
+This is a textbook example of why you must inspect **change frequency and improvement value**, not merely metrics like lines of code or single-method complexity.
 
-## 8. Chi phí sửa nợ cũng cần được đánh giá như một rủi ro
+## 8. Remediation Cost Must Also Be Assessed as a Risk
 
-Một phương án cải thiện có thể làm hệ thống tốt hơn về lâu dài nhưng vẫn **gây lỗi trong lúc thực hiện**. Điều đó đặc biệt quan trọng khi refactor liên quan đến dữ liệu lịch sử, giao dịch tài chính hoặc API đã có consumer độc lập.
+An improvement plan can make the system better long-term yet still **cause bugs during execution**. That matters especially when refactoring touches historical data, financial transactions, or APIs with independent consumers.
 
-Các rủi ro thường cần xem:
+Common risks to examine:
 
-| Rủi ro khi xử lý | Ví dụ | Biện pháp giảm thiểu |
+| Risk During Treatment | Example | Mitigation |
 | --- | --- | --- |
-| **Thay đổi hành vi ngoài ý muốn** | Đổi `>=` thành `>` khi gom điều kiện | Test giá trị biên và so sánh đầu ra trước/sau |
-| **Cài đặt sai dependency** | Báo giá dùng policy mới nhưng checkout vẫn dùng policy cũ | Integration/contract test, kiểm tra cấu hình và version |
-| **Migration dữ liệu** | Thay biểu diễn trạng thái trong database | Kiểm tra dữ liệu cũ, migration có thể kiểm chứng, rollout theo giai đoạn |
-| **Tăng coupling** | Hai service phát hành độc lập bị buộc nâng thư viện chung cùng lúc | Hợp đồng version hóa, tương thích ngược, phương án triển khai |
-| **Suy giảm hiệu năng** | Thêm nhiều lời gọi hoặc cấp phát không cần thiết | Benchmark/profiling với workload đại diện |
-| **Gián đoạn vận hành** | Thay adapter connection pool trong giờ cao điểm | Triển khai kiểm soát, monitoring và rollback |
-| **Thiếu test cho ngoại lệ** | Nhánh lỗi hiếm thay đổi sau refactor | Test lỗi, timeout, concurrent update khi có liên quan |
+| **Unintended behavior change** | Changing `>=` to `>` while merging conditions | Boundary value tests and before/after output comparisons |
+| **Wrong dependency wiring** | Quoting uses new policy while checkout stays on old | Integration/contract tests; check config and versions |
+| **Data migration** | Changing state representation in database | Inspect legacy data, verifiable migrations, phased rollout |
+| **Increased coupling** | Two independently released services forced to upgrade a shared library together | Versioned contracts, backward compatibility, rollout plan |
+| **Performance regression** | Adding extra calls or unnecessary allocations | Benchmark/profile with representative workload |
+| **Operational disruption** | Swapping connection pool adapter during peak hours | Controlled rollout, monitoring, and rollback |
+| **Missing exception tests** | Rare error branch shifts after refactor | Error, timeout, and concurrent update tests where relevant |
 
-Vì vậy, **phương án nhỏ nhất đạt lợi ích thiết yếu** thường đáng cân nhắc trước. Thay vì viết lại toàn bộ checkout, nhóm có thể bắt đầu bằng việc tách chính sách phí, giữ hợp đồng đầu ra và bổ sung test. Nếu cần thay kiến trúc lớn hơn, hãy tách thành các bước có thể kiểm chứng.
+Hence, the **smallest option delivering essential value** often deserves first consideration. Instead of rewriting all of checkout, the team can start by extracting the fee policy, preserving output contracts, and adding tests. If larger architectural changes are needed, split them into verifiable steps.
 
-### 8.1. “Cơ hội sửa ngay lúc chạm mã” và giới hạn của nó
+### 8.1. "Opportunistic Cleanup While Touching Code" and Its Limits
 
-Một nguyên tắc thực dụng là cải thiện phần mã **đang được sửa vì yêu cầu thật**, nếu phạm vi đủ an toàn. Ví dụ khi thêm mức phí mới, có thể tách quy tắc phí đang bị sao chép thành policy trước rồi triển khai yêu cầu.
+A pragmatic principle is improving code **already being edited for a real requirement**, if scope stays safe enough. For example, when adding a new fee tier, first extract the duplicated fee rule into a policy, then implement the requirement.
 
-Nhưng không nên biến một bug fix khẩn cấp thành cuộc refactor toàn module không có test và phương án rollback. **Cơ hội không đồng nghĩa với tự động mở rộng phạm vi**. Hãy cân nhắc mức rủi ro, thời điểm release và yêu cầu của người đang chịu trách nhiệm sản phẩm/vận hành.
+Never turn an urgent bug fix into an untested whole-module refactor with no rollback plan. **Opportunity does not equal automatic scope creep.** Weigh risk level, release timing, and needs of product/operations owners.
 
-## 9. Dùng “debt register” để biến cảm giác thành quyết định theo dõi được
+## 9. Use a "Debt Register" to Turn Gut Feelings into Trackable Decisions
 
-Một **sổ theo dõi nợ kỹ thuật (technical debt register)** nên mô tả đủ để người khác hiểu khoản nợ, tác động và lý do ưu tiên mà không cần hỏi lại toàn bộ nhóm.
+A **technical debt register** should give enough context for others to understand the debt, its impact, and why it is prioritized without interviewing the whole team.
 
-Một mẫu gọn:
+Compact template:
 
-| Trường | Nội dung nên ghi |
+| Field | What to Record |
 | --- | --- |
-| **ID / khu vực** | Mã khoản nợ, module/luồng nghiệp vụ bị ảnh hưởng |
-| **Bối cảnh và triệu chứng** | Điều gì đang khó, ví dụ cùng chính sách phí có ba bản sao |
-| **Bằng chứng** | Lỗi hồi quy, lịch sử thay đổi, test chậm, thời gian xử lý, metric có phạm vi |
-| **Rủi ro nếu không sửa** | Kịch bản xấu, mức ảnh hưởng, khả năng phơi nhiễm, điều chưa biết |
-| **Tần suất thay đổi** | Lịch sử và kế hoạch sắp tới; độ tin cậy của ước lượng |
-| **Giá trị kỳ vọng** | Điều đo được sau cải thiện: ít nơi sửa hơn, ít lỗi, test nhanh hơn |
-| **Phương án xử lý** | Phạm vi nhỏ nhất, hợp đồng ảnh hưởng, cách kiểm thử |
-| **Công sức và rủi ro thực hiện** | Ước lượng, migration, rollout/rollback, dependency |
-| **Chủ sở hữu và thời điểm xem lại** | Nhóm quyết định, điều kiện kích hoạt và hạn xử lý nếu có |
-| **Quyết định** | Làm ngay / làm cùng tính năng / theo dõi / chấp nhận có điều kiện; lý do |
+| **ID / area** | Debt ID, affected module/business flow |
+| **Context and symptoms** | What is currently hard, e.g., fee policy has three copies |
+| **Evidence** | Regressions, change history, slow tests, handling time, scoped metrics |
+| **Risk if unfixed** | Worst-case scenario, impact, exposure, unknowns |
+| **Change frequency** | History and upcoming plans; confidence of estimate |
+| **Expected value** | Measurable post-fix outcome: fewer edit sites, fewer bugs, faster tests |
+| **Treatment option** | Smallest scope, affected contracts, testing approach |
+| **Effort and execution risk** | Estimates, migration, rollout/rollback, dependencies |
+| **Owner and review point** | Decision team, trigger conditions, deadline if any |
+| **Decision** | Do now / with feature / monitor / conditional accept; rationale |
 
-### 9.1. Một bản ghi minh họa
+### 9.1. Illustrative Record
 
 ```text
 ID: TD-SHIPPING-01
-Khu vực: Quote + Checkout
-Vấn đề: Ngưỡng và mức phí vận chuyển được cài đặt ở hai nơi.
-Rủi ro: Báo giá khác checkout khi cập nhật sót một nơi.
-Bằng chứng: Hai đoạn điều kiện riêng; dự kiến thay đổi phí thường xuyên.
-Tần suất: Giả định 12 lần/năm; cần đối chiếu lịch sử và roadmap.
-Giá trị: Một policy có thẩm quyền; test biên và test consumer.
-Ước lượng: 9 giờ để tách policy, cập nhật caller, bổ sung test.
-Rủi ro khi sửa: Sai tương thích, wiring giữa các luồng.
-Quyết định: Ưu tiên trước đợt đổi chính sách kế tiếp.
-Tiêu chí hoàn tất: Các luồng được kiểm chứng dùng chính sách đúng;
-                   không còn bản sao điều kiện cũ trong phạm vi đã thống nhất.
-Chủ sở hữu: Nhóm nghiệp vụ/ứng dụng phụ trách chính sách vận chuyển.
+Area: Quote + Checkout
+Issue: Shipping fee threshold and rate are implemented in two places.
+Risk: Quote differs from checkout if an update misses one place.
+Evidence: Two separate conditional blocks; frequent fee changes expected.
+Frequency: Assumed 12 times/year; verify against history and roadmap.
+Value: One authoritative policy; boundary and consumer tests.
+Estimate: 9 hours to extract policy, update callers, add tests.
+Fix risk: Compatibility mismatch, wiring across flows.
+Decision: Prioritize ahead of the next policy change cycle.
+Completion criteria: Flows verified using right policy;
+                     no old condition copies left within agreed scope.
+Owner: App/business team owning shipping policy.
 ```
 
-Đây là **mẫu giả định**, không phải dữ liệu đo được của dự án hiện tại. Sổ nợ cần được cập nhật khi giả định sai, khi thay đổi roadmap hoặc khi rủi ro không còn.
+This is a **hypothetical template**, not measured data from the current project. Keep the debt register updated when assumptions fail, roadmaps shift, or risks disappear.
 
-### 9.2. Ghi rõ vì sao tạm chấp nhận nợ
+### 9.2. Record Why Debt Is Temporarily Accepted
 
-Một quyết định “chưa xử lý” có thể hợp lý nếu:
+A "leave for now" decision can be sound when:
 
-- Chức năng ít thay đổi và tác động khi sai ở mức chấp nhận được.
-- Refactor hiện tại có nguy cơ cao hơn lợi ích gần hạn.
-- Hệ thống sắp được thay thế hoặc ngừng sử dụng có căn cứ.
-- Chưa đủ bằng chứng để chọn phương án; cần một bước đo/điều tra trước.
+- The feature rarely changes and failure impact is acceptable.
+- Current refactoring carries higher risk than near-term benefit.
+- The system has a grounded retirement or replacement plan.
+- Evidence is insufficient to pick an option; a measurement/investigation step is needed first.
 
-Nhưng **chấp nhận nợ** nên đi kèm **điều kiện xem lại**, chẳng hạn “khi cập nhật giao thức”, “nếu có incident” hoặc “trước đợt mở rộng thị trường”. Nếu không, nhãn “để sau” có thể trở thành trạng thái vĩnh viễn mà không ai còn biết lý do.
+Still, **accepting debt** should pair with **review triggers**, such as "when updating protocol," "if an incident occurs," or "before market expansion." Otherwise, "later" can become a permanent state whose rationale everyone forgets.
 
-## 10. Những chỉ số giúp kiểm chứng giá trị sau cải thiện
+## 10. Metrics to Verify Post-Improvement Value
 
-Không nên tuyên bố “đã trả nợ” chỉ vì merge được một PR. Cần nhìn vào **mục tiêu đã hứa** và xem thay đổi có thực sự giảm rủi ro/chi phí không.
+Never declare "debt paid" simply because a PR merged. Check the **promised goal** and see whether risk/cost actually dropped.
 
-| Mục tiêu | Chỉ số hoặc bằng chứng trước/sau | Điều cần thận trọng |
+| Goal | Before/After Metric or Evidence | Caution Needed |
 | --- | --- | --- |
-| Giảm nơi sửa cùng quy tắc | Số nguồn chính sách được duy trì độc lập | Nhiều bản sao runtime vẫn có thể hợp lệ nếu có nguồn có thẩm quyền |
-| Giảm lỗi khi đổi chính sách | Số lỗi hồi quy liên quan sau những đợt đổi tương tự | Cần đủ thời gian và mẫu so sánh; ít lỗi có thể chỉ do ít thay đổi |
-| Giảm thời gian sửa | Thời gian từ bắt đầu tới hoàn tất thay đổi tương tự | Độ phức tạp yêu cầu và kinh nghiệm người sửa có thể khác |
-| Tăng khả năng kiểm thử | Thời gian setup, mức phụ thuộc hạ tầng, test ổn định | Nhiều test hơn không tự có nghĩa test tốt hơn |
-| Giảm incident vận hành | Số incident/timeout, thời gian phục hồi, active/idle connection | Cần so sánh trong điều kiện tải hợp lý |
-| Giảm phơi nhiễm rủi ro | Các đường truy cập đã được kiểm soát, test security, kết quả review | Không nên thay xác minh thực bằng số điểm cảm tính |
-| Cải thiện tốc độ giao hàng | Lead time, số lần phải mở lại PR, công việc bị chặn | Bị ảnh hưởng bởi nhiều yếu tố ngoài một khoản nợ |
+| Fewer places editing same rule | Count of independently maintained policy sources | Multiple runtime copies can still be valid if built from an authoritative source |
+| Fewer bugs on policy changes | Related regressions after similar updates | Needs enough time and sample size; fewer bugs may just mean fewer edits |
+| Faster edit time | Time from start to completion for similar edits | Requirement complexity and author familiarity vary |
+| Better testability | Setup time, infra dependency, test stability | More tests do not automatically mean better tests |
+| Fewer operational incidents | Incidents/timeouts, recovery time, active/idle connections | Compare under reasonable load conditions |
+| Lower risk exposure | Protected access paths, security tests, review outcomes | Never substitute subjective scores for real verification |
+| Faster delivery speed | Lead time, PR reopen counts, blocked items | Affected by many factors beyond one debt item |
 
-### 10.1. Đo trước, đo sau, nhưng đừng đòi kết luận quá mức
+### 10.1. Measure Before, Measure After, Without Overclaiming
 
-Ví dụ nhóm giảm thời gian viết test từ 20 phút xuống 5 phút cho một luồng cụ thể. Đó là một kết quả tốt **nếu đo cùng điều kiện** và test còn giữ hợp đồng cần kiểm chứng.
+Suppose a team cuts test writing time from 20 minutes to 5 minutes for a specific flow. That is a good result **if measured under identical conditions** and tests still enforce needed contracts.
 
-Tuy nhiên, nếu đổi test tích hợp thật thành toàn mock, test có thể chạy nhanh hơn nhưng mất bằng chứng về database. **Chỉ số đẹp hơn không có nghĩa chất lượng tốt hơn** nếu mục tiêu kiểm tra bị thay đổi.
+However, replacing real integration tests with all mocks might make tests faster while losing database evidence. **Prettier numbers do not mean higher quality** if verification goals changed.
 
-Nên ghi:
+Record:
 
-1. Baseline và điều kiện đo.
-2. Phiên bản mã trước/sau.
-3. Điều đã thay đổi ở môi trường, tải hoặc test.
-4. Mức tin cậy và giới hạn của kết quả.
-5. Quyết định tiếp theo: hoàn tất, cần quan sát thêm hoặc còn khoản nợ phụ thuộc.
+1. Baseline and measurement conditions.
+2. Code versions before/after.
+3. Changes in environment, load, or tests.
+4. Confidence level and result limits.
+5. Next step: done, monitor further, or remaining dependent debt.
 
-## 11. Dành năng lực cho nợ kỹ thuật trong kế hoạch phát triển
+## 11. Allocating Capacity for Technical Debt in Development Plans
 
-Nhóm có thể xử lý nợ theo nhiều nhịp:
+Teams can handle debt on several cadences:
 
-- **Làm cùng tính năng:** Khi thay chính sách phí, xử lý phần lặp làm chính thay đổi đó khó an toàn.
-- **Cải thiện nhỏ liên tục:** Những refactor có test, phạm vi hẹp, ít rủi ro được thực hiện thường xuyên.
-- **Đợt đầu tư riêng:** Khi nợ liên quan đến migration, nâng nền tảng, test architecture hoặc nhiều module, cần kế hoạch và người chịu trách nhiệm.
-- **Khắc phục rủi ro cấp thiết:** Tách khỏi backlog cải tiến thông thường để xử lý theo tiêu chí an toàn và vận hành.
-- **Điều tra trước khi quyết định:** Thu thập profiling, lỗi thực tế, số lần thay đổi, kiểm tra quyền hoặc thử nghiệm nhỏ để giảm bất định.
+- **Alongside features:** When modifying fee policy, clean up duplication making that exact change unsafe.
+- **Continuous small improvements:** Frequent, low-risk, narrow-scope, tested refactors.
+- **Dedicated investment cycles:** When debt spans migrations, platform upgrades, test architecture, or multiple modules, establish explicit plans and owners.
+- **Urgent risk fixes:** Separate from normal improvement backlogs to address under safety and ops criteria.
+- **Investigate before deciding:** Gather profiling, real bugs, edit counts, permission checks, or small experiments to cut uncertainty.
 
-Không có tỷ lệ cố định như “mọi sprint dành đúng X% cho nợ” đúng cho tất cả các nhóm. Phân bổ năng lực phụ thuộc vào trạng thái hệ thống, nghĩa vụ sản phẩm, rủi ro và kế hoạch phát triển.
+No fixed rule like "every sprint spends X% on debt" fits every team. Capacity allocation depends on system state, product obligations, risks, and roadmap.
 
-### 11.1. Phụ thuộc giữa các khoản nợ
+### 11.1. Dependencies Between Debt Items
 
-Một khoản nợ có thể là **điều kiện để giải quyết khoản khác**. Ví dụ trước khi thay toàn bộ adapter database, nhóm cần có integration test đủ tin cậy. Khi đó, dù “viết test” chưa tạo ngay tính năng mới, nó là công việc **mở khóa khả năng thay đổi an toàn**.
+One debt item can be a **prerequisite for solving another**. For instance, before swapping the entire database adapter, the team needs reliable integration tests. Even though "writing tests" delivers no immediate user feature, it **unlocks safe changeability**.
 
-Một thứ tự khả thi:
+A plausible sequence:
 
 ```mermaid
 flowchart LR
-    A["Làm rõ hợp đồng và bất biến"] --> B["Bổ sung test trọng yếu"]
-    B --> C["Tách quyền sở hữu quy tắc"]
-    C --> D["Đổi adapter / migration từng bước"]
-    D --> E["Theo dõi và xác minh trong vận hành"]
+    A["Clarify contracts and invariants"] --> B["Add critical tests"]
+    B --> C["Separate rule ownership"]
+    C --> D["Swap adapter / migrate incrementally"]
+    D --> E["Monitor and verify in operations"]
 ```
 
-Sơ đồ chỉ minh họa một chuỗi phụ thuộc hợp lý. Với một sự cố bảo mật đang diễn ra, nhóm có thể cần **giảm thiểu ngay** trước khi hoàn thiện toàn bộ bộ test.
+The diagram illustrates only one reasonable dependency chain. For an active security incident, the team may need **immediate mitigation** before finishing the full test suite.
 
-## 12. Bốn tình huống chọn ưu tiên trong thực tế
+## 12. Four Real-World Prioritization Scenarios
 
-### Tình huống A: Chính sách phí hay thay đổi và nhiều nơi cùng cài đặt
+### Scenario A: Frequently Changing Fee Policy Implemented in Multiple Places
 
-**Bằng chứng:** Ngưỡng phí xuất hiện trong báo giá, checkout và một job báo cáo; kế hoạch sản phẩm có các chiến dịch vận chuyển mới.
+**Evidence:** Fee thresholds appear in quoting, checkout, and a reporting job; product plans include new shipping campaigns.
 
-**Nhận định:** Tần suất sửa có khả năng cao, rủi ro lệch tiền và tác động khách hàng đáng kể. Giảm số nguồn quyết định sẽ làm các thay đổi tiếp theo dễ kiểm chứng hơn.
+**Assessment:** Edit frequency is likely high; monetary mismatch risk and customer impact are substantial. Reducing decision sources makes future edits easier to verify.
 
-**Hướng xử lý:** Xác nhận có thật là một chính sách chung; đưa vào nơi sở hữu rõ; kiểm thử ở giá trị biên và các consumer. Không gom nếu một luồng cần áp dụng chính sách theo phiên bản lịch sử.
+**Direction:** Confirm it is truly one shared policy; place in clear owner; test at boundaries and consumers. Do not merge if one flow must apply historical policy versions.
 
-### Tình huống B: Module import CSV dài và khó đọc nhưng ít sửa
+### Scenario B: Long, Hard-to-Read CSV Import Module Rarely Modified
 
-**Bằng chứng:** Nhiều nhánh và code cũ; chưa có incident được xác nhận; vài năm gần đây chỉ sửa một lần; kế hoạch gần hạn ít thay đổi.
+**Evidence:** Many branches and legacy code; zero confirmed incidents; modified once in recent years; few near-term changes planned.
 
-**Nhận định:** Refactor toàn diện có thể tốn nhiều công và có nguy cơ làm sai định dạng cũ. Nhưng cần kiểm tra dữ liệu không đáng tin, giới hạn tài nguyên và các lỗi đã biết trước khi chấp nhận theo dõi.
+**Assessment:** Full refactoring costs heavy effort and risks breaking legacy formats. Still, check untrusted input handling, resource bounds, and known bugs before accepting to monitor.
 
-**Hướng xử lý:** Điều tra rủi ro, bổ sung test định dạng/đầu vào quan trọng khi có cơ hội, ghi điều kiện xem lại. Chưa nhất thiết viết lại toàn bộ chỉ vì metric độ phức tạp cao.
+**Direction:** Investigate risks, add critical format/input tests opportunistically, record review triggers. Not necessarily worth rewriting all of it solely for high complexity metrics.
 
-### Tình huống C: Một đường xử lý thanh toán có khả năng tạo giao dịch trùng
+### Scenario C: A Payment Path Capable of Creating Duplicate Transactions
 
-**Bằng chứng:** Đã quan sát hoặc có khả năng rõ rằng retry sau timeout có thể thực hiện lại tác dụng phụ mà không kiểm soát idempotency.
+**Evidence:** Observed or clearly possible that retrying after a timeout re-executes side effects without idempotency control.
 
-**Nhận định:** Tác động có thể nghiêm trọng về tiền và tính đúng. Đây không đơn thuần là vấn đề “mã không đẹp”. Chờ tính thời gian hoàn vốn theo số giờ bảo trì có thể không phù hợp.
+**Assessment:** Impact can be severe for money and correctness. This is not merely "unattractive code." Waiting on maintenance-hour payback math may be inappropriate.
 
-**Hướng xử lý:** Đánh giá và giảm thiểu rủi ro theo mức độ khẩn cấp; xác minh trạng thái giao dịch, chính sách retry và idempotency, bổ sung kiểm thử tích hợp tại ranh giới thực. Refactor lớn nếu cần sẽ được chia giai đoạn có kiểm soát.
+**Direction:** Assess and mitigate risk urgently; verify transaction states, retry policy, and idempotency; add integration tests at real boundaries. Split major refactoring into controlled phases if needed.
 
-### Tình huống D: Bộ test hồi quy thường xuyên đỏ ngẫu nhiên
+### Scenario D: Regression Test Suite Frequently Fails Randomly
 
-**Bằng chứng:** Pipeline CI phải chạy lại nhiều lần; các lần fail không gắn với lỗi sản phẩm; thời gian chờ PR tăng.
+**Evidence:** CI pipeline requires repeated reruns; failures do not correspond to product bugs; PR wait times grow.
 
-**Nhận định:** Giá trị cải thiện có thể nằm ở **khả năng phát hiện lỗi thật và thời gian phản hồi**, không chỉ số dòng test được sửa.
+**Assessment:** Improvement value may lie in **real-bug detection ability and feedback time**, not just edited test line counts.
 
-**Hướng xử lý:** Tìm nguyên nhân như fixture chia sẻ, thời gian bất định, dữ liệu cũ hoặc phụ thuộc mạng; sửa đúng nguồn flaky. Không chỉ tăng timeout hoặc retry vô hạn rồi tuyên bố đã hết nợ.
+**Direction:** Find root causes like shared fixtures, nondeterministic time, stale data, or network dependencies; fix the exact flakiness source. Do not just raise timeouts or retry infinitely and declare debt gone.
 
-## 13. Những sai lầm phổ biến khi xếp ưu tiên
+## 13. Common Prioritization Mistakes
 
-### 13.1. “File có nhiều code smell nhất phải sửa trước”
+### 13.1. "The File with the Most Code Smells Must Be Fixed First"
 
-Code smell là tín hiệu điều tra. File lớn hoặc có complexity cao có thể ít bị sửa và không tạo rủi ro gần hạn; file nhỏ chứa điểm phân quyền quan trọng lại có rủi ro cao hơn nhiều.
+Code smells are investigation signals. A large or high-complexity file may rarely change and pose no near-term risk; a tiny file holding a key authorization check carries far higher risk.
 
-### 13.2. “Khoản dễ sửa nhất luôn mang lại ROI tốt nhất”
+### 13.2. "The Easiest Fix Always Gives the Best ROI"
 
-Một thay đổi 30 phút có lợi ích không đáng kể không nhất thiết nên chen trước khoản nợ gây incident liên tục. Chi phí thấp giúp giảm rủi ro thực hiện, nhưng **không thay thế mức ảnh hưởng và giá trị**.
+A 30-minute change with negligible benefit should not cut ahead of debt causing repeated incidents. Low cost lowers execution risk, yet **cannot substitute for impact and value**.
 
-### 13.3. “Không có incident thì không có nợ”
+### 13.3. "No Incidents Means No Debt"
 
-Có thể chưa có điều kiện kích hoạt hoặc chưa có giám sát để nhận diện lỗi. Nếu tác động tiềm ẩn cao, cần đánh giá phơi nhiễm ngay cả khi hệ thống chưa từng ghi nhận incident.
+Triggers may simply not have occurred yet, or monitoring may lack visibility to catch errors. When potential impact is high, assess exposure even with zero logged incidents.
 
-### 13.4. “Tần suất commit càng cao thì nợ càng lớn”
+### 13.4. "Higher Commit Frequency Means Larger Debt"
 
-Commit cao có thể phản ánh vùng mã đang có nhiều chức năng mới và thiết kế tốt. Cần kết hợp churn với lỗi, thời gian sửa, độ phức tạp và mức thay đổi trong tương lai.
+High commit counts can reflect a well-designed area receiving many new features. Pair churn with bugs, fix times, complexity, and future change expectations.
 
-### 13.5. “Lợi ích tiết kiệm giờ được tính chính xác”
+### 13.5. "Hour-Savings Benefits Are Calculated Precisely"
 
-Ước lượng giờ/lần thay đổi thường có độ bất định lớn. Trình bày phạm vi và điều kiện giúp người ra quyết định tránh kỳ vọng sai. Không nên gán một số tiền tuyệt đối cho rủi ro mà không có dữ liệu hỗ trợ.
+Hours-per-change estimates carry large uncertainty. Presenting ranges and conditions keeps decision-makers from false expectations. Never assign an exact dollar risk figure without supporting data.
 
-### 13.6. “Refactor xong là xóa khoản nợ khỏi sổ”
+### 13.6. "Refactor Merged Means Delete Debt from the Register"
 
-Nếu chưa chạy test, chưa xác minh adapter thật hoặc chưa quan sát sau release, vẫn chưa đủ bằng chứng kết luận lợi ích đã đạt. Hoàn tất cần theo **tiêu chí chấp nhận** đã xác định.
+Without running tests, verifying real adapters, or observing post-release, evidence is still insufficient to conclude benefits materialized. Closure must follow agreed **acceptance criteria**.
 
-### 13.7. “Muốn hết nợ thì phải viết lại toàn hệ thống”
+### 13.7. "To Clear Debt, We Must Rewrite the Whole System"
 
-Big rewrite có thể tạo rủi ro chức năng, dữ liệu và triển khai lớn hơn chính khoản nợ. Nhiều khoản nợ có thể được giảm từng phần thông qua tách hợp đồng, test, adapter hoặc cơ chế thay thế từng bước.
+Big rewrites can introduce functional, data, and deployment risks larger than the debt itself. Many debts shrink incrementally via contract extraction, tests, adapters, or phased replacement.
 
-### 13.8. “Gom mọi đoạn giống nhau là giảm nợ”
+### 13.8. "Merging Everything That Looks Similar Reduces Debt"
 
-Hai quy tắc độc lập có thể tình cờ giống cú pháp. Gom sai tạo coupling và chi phí mới. Hãy dựa trên **cùng lý do thay đổi và cùng nơi sở hữu**, không chỉ số dòng lặp.
+Two independent rules can look syntactically identical by coincidence. Wrongly merging them creates coupling and new costs. Base consolidation on **same reason to change and same owner**, not duplicated line counts.
 
-### 13.9. “Một điểm số đủ để quyết định”
+### 13.9. "One Score Suffices to Decide"
 
-Điểm rủi ro, tần suất và lợi ích có thể giúp xếp nhóm, nhưng không tự nắm được mức độ nghiêm trọng không chấp nhận, phụ thuộc triển khai, độ tin cậy hoặc mục tiêu chiến lược.
+Risk, frequency, and benefit scores aid grouping, yet fail to capture unacceptable severity, deployment constraints, confidence, or strategic goals.
 
-### 13.10. “Nợ cũ luôn phải được trả”
+### 13.10. "Old Debt Must Always Be Paid Down"
 
-Nếu một thành phần sắp ngừng sử dụng, rủi ro được kiểm soát và không cần thay đổi nữa, trả toàn bộ nợ có thể không đáng. Quyết định hợp lý có thể là **duy trì biện pháp giảm thiểu và theo dõi cho đến khi thay thế**, với lý do và ngày xem lại rõ ràng.
+If a component is retiring soon, risk is controlled, and no edits are needed, paying off all debt may be wasteful. A sound decision can be **maintaining mitigations and monitoring until replacement**, with clear rationale and review dates.
 
-## 14. Checklist cho review và họp ưu tiên
+## 14. Checklist for Reviews and Prioritization Meetings
 
-Khi đề xuất một khoản nợ kỹ thuật, hãy trả lời:
+When proposing a technical debt item, answer:
 
-1. **Vấn đề cụ thể là gì?** Nêu đoạn mã, ranh giới hoặc quy trình bị ảnh hưởng; tránh chỉ ghi “code xấu”.
-2. **Đây là nợ, bug, hay rủi ro phải xử lý khẩn?** Có cần chuyển sang quy trình ứng phó sự cố không?
-3. **Giữ nguyên gây hậu quả gì?** Mất dữ liệu, sai tiền, chậm sửa, CI nhiễu hay tăng chi phí vận hành?
-4. **Có bằng chứng nào?** Incident, test, code review, lịch sử sửa, metrics, yêu cầu sắp tới?
-5. **Tần suất thay đổi dự kiến là bao nhiêu?** Có kế hoạch sản phẩm hoặc migration đang đến gần không?
-6. **Mục tiêu cải thiện đo được là gì?** Giảm số nơi sửa, giảm thời gian, giảm lỗi hay mở khóa năng lực?
-7. **Có tính lãi nợ theo những giả định minh bạch không?** Con số là đo được, ước lượng hay giả định?
-8. **Chi phí sửa và chi phí cơ hội là gì?** Công sức, thời gian kiểm thử, migration, vận hành và tính năng bị dời?
-9. **Phương án nhỏ nhất có ích là gì?** Có thể khắc phục rủi ro cốt lõi mà không viết lại toàn bộ?
-10. **Ai sở hữu quyết định và hợp đồng?** Có đội chịu trách nhiệm cập nhật chính sách hoặc module không?
-11. **Làm sao chứng minh không phá hành vi cũ?** Có test giá trị biên, lỗi, contract, integration và kế hoạch rollout?
-12. **Khi nào xem lại?** Có trigger rõ nếu đang chọn theo dõi hoặc chấp nhận nợ không?
-13. **Có phụ thuộc với khoản nợ khác không?** Cần bổ sung test hoặc observability trước khi refactor lớn?
-14. **Sau khi làm, bằng chứng nào xác nhận lợi ích?** Cùng điều kiện đo, phản hồi người bảo trì và chỉ số vận hành?
+1. **What is the specific issue?** Name the affected code, boundary, or process; avoid merely "bad code."
+2. **Is this debt, a bug, or an urgent risk?** Does it need escalation to incident response?
+3. **What happens if kept as-is?** Data loss, wrong money, slow edits, noisy CI, or rising ops cost?
+4. **What evidence exists?** Incidents, tests, code reviews, edit history, metrics, upcoming requirements?
+5. **What is expected change frequency?** Are product plans or migrations approaching?
+6. **What is the measurable improvement goal?** Fewer edit sites, shorter lead time, fewer bugs, or unlocked capability?
+7. **Is debt interest calculated with transparent assumptions?** Are numbers measured, estimated, or assumed?
+8. **What are remediation cost and opportunity cost?** Effort, test time, migration, ops, and deferred features?
+9. **What is the smallest useful option?** Can core risk be addressed without a full rewrite?
+10. **Who owns the decision and contract?** Is a team accountable for updating the policy or module?
+11. **How to prove old behavior is not broken?** Boundary tests, error tests, contracts, integration tests, rollout plan?
+12. **When to review?** Is there a clear trigger if monitoring or accepting the debt?
+13. **Are there dependencies on other debt items?** Must tests or observability come before big refactors?
+14. **After completion, what evidence confirms value?** Equivalent measurement conditions, maintainer feedback, and ops metrics?
 
-Một đề xuất tốt có thể được trình bày ngắn:
+A strong proposal can be stated concisely:
 
-> “Chính sách phí hiện được cài đặt độc lập ở báo giá và checkout. Trong kế hoạch sắp tới, ngưỡng dự kiến đổi nhiều lần. Tách vào một policy và thêm test biên giúp giảm nguy cơ lệch số tiền; phạm vi sửa nhỏ, có thể kiểm chứng bằng unit và integration test.”
+> "The fee policy is currently implemented independently in quoting and checkout. In upcoming plans, thresholds will change often. Extracting into one policy and adding boundary tests lowers amount-mismatch risk; edit scope is small and verifiable via unit and integration tests."
 
-Đề xuất này mô tả **rủi ro, tần suất, giá trị và cách xác minh**, thay vì chỉ yêu cầu “refactor cho sạch”.
+This proposal states **risk, frequency, value, and verification**, rather than merely asking to "refactor for cleanliness."
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Một file Java có cyclomatic complexity rất cao nhưng chưa bị sửa trong ba năm. Có nên ưu tiên sửa chỉ vì con số này không?
+**Question 1.** A Java file has very high cyclomatic complexity yet has not been edited in three years. Should it be prioritized solely for this number?
 
-*Gợi ý:* Chưa đủ căn cứ. Cần đánh giá mức phơi nhiễm rủi ro, kế hoạch thay đổi sắp tới, lỗi đã biết, chi phí refactor và khả năng thay thế. Complexity là dấu hiệu điều tra, không phải thứ hạng tự động.
+*Hint:* Insufficient grounds. Assess risk exposure, upcoming change plans, known bugs, refactoring cost, and replacement likelihood. Complexity is an investigation signal, not an automatic rank.
 
-**Câu 2.** Hai luồng cùng dùng mức phí vận chuyển nhưng chính sách sắp được đổi nhiều lần. Ba trục ưu tiên phản ánh điều gì?
+**Question 2.** Two flows share shipping fees and the policy will soon change repeatedly. What do the three prioritization axes highlight?
 
-*Gợi ý:* Rủi ro lệch tiền và hành vi; tần suất thay đổi cao; giá trị của một policy có thẩm quyền và test hồi quy. Chi phí refactor và wiring cũng cần đánh giá.
+*Hint:* Risk of monetary and behavioral mismatch; high change frequency; value of an authoritative policy and regression tests. Refactoring and wiring costs must also be weighed.
 
-**Câu 3.** Vì sao một rủi ro lộ dữ liệu nghiêm trọng có thể được xử lý trước một khoản nợ có thời gian hoàn vốn 3 tháng?
+**Question 3.** Why might a severe data-exposure risk be handled ahead of a debt item with a 3-month payback period?
 
-*Gợi ý:* Rủi ro vượt ngưỡng chấp nhận và nghĩa vụ bảo vệ người dùng không nên bị xếp hạng như công việc tiết kiệm vài giờ bảo trì. Cần áp dụng quy trình khắc phục/ứng phó thích hợp.
+*Hint:* Risks breaching acceptable thresholds and user-protection duties should not be ranked like work saving a few maintenance hours. Apply appropriate remediation/response procedures.
 
-**Câu 4.** Một refactor cần 9 giờ, tiết kiệm dự kiến 1,5 giờ cho mỗi lần thay đổi, và có 12 lần thay đổi mỗi năm. Thời gian hoàn vốn ước tính là bao lâu?
+**Question 4.** A refactor takes 9 hours, saves an estimated 1.5 hours per change, and faces 12 changes per year. What is the estimated payback period?
 
-*Gợi ý:* `12 × 9 / (12 × 1,5) = 6 tháng`, nếu giả định tần suất và mức tiết kiệm đúng, chưa tính rủi ro/lợi ích khác.
+*Hint:* `12 × 9 / (12 × 1.5) = 6 months`, assuming frequency and savings hold, excluding other risks/benefits.
 
-**Câu 5.** Một module rất ít sửa nhưng quý tới sẽ phải hỗ trợ thêm năm đối tác mới. Có nên chỉ dùng lịch sử commit để quyết định không?
+**Question 5.** A module rarely changed, yet next quarter it must support five new partners. Should commit history alone drive the decision?
 
-*Gợi ý:* Không. Kế hoạch sắp tới có thể làm tần suất thay đổi tăng mạnh; cần đánh giá khả năng mở rộng, hợp đồng và mức rủi ro của các thay đổi dự kiến.
+*Hint:* No. Upcoming plans can spike change frequency; evaluate extensibility, contracts, and risk of expected changes.
 
-**Câu 6.** Mức duplicate code giảm sau refactor, nhưng một helper mới có tám cờ boolean. Có thể kết luận nợ đã giảm không?
+**Question 6.** Duplicated code dropped after refactoring, yet a new helper takes eight boolean flags. Can we conclude debt decreased?
 
-*Gợi ý:* Chưa. Có thể đã đổi một mùi mã thành coupling và tổ hợp nhánh khó kiểm soát hơn. Hãy đo khả năng đọc, kiểm thử, số nguồn quy tắc và chi phí thay đổi thực tế.
+*Hint:* Not yet. You may have traded one smell for harder-to-control coupling and branch combinations. Measure readability, testability, rule source counts, and real change cost.
 
-**Câu 7.** Sau khi tạo `ShippingFeePolicy`, unit test đều xanh. Điều này đủ để biết hai endpoint báo giá và checkout dùng cùng chính sách trong production không?
+**Question 7.** After creating `ShippingFeePolicy`, all unit tests are green. Is that enough to know quote and checkout endpoints use the same policy in production?
 
-*Gợi ý:* Không. Cần kiểm tra wiring, cấu hình phiên bản và hành vi đầu/cuối ở ranh giới thực; integration/contract test phù hợp sẽ bổ sung bằng chứng.
+*Hint:* No. Verify wiring, version configuration, and end-to-end behavior at real boundaries; suitable integration/contract tests supply additional evidence.
 
-**Câu 8.** Một test flaky khiến CI phải chạy lại nhiều lần. Giá trị cải thiện nên được mô tả thế nào?
+**Question 8.** A flaky test forces CI reruns repeatedly. How should improvement value be framed?
 
-*Gợi ý:* Giảm thời gian chờ PR và công điều tra, tăng độ tin cậy của tín hiệu lỗi. Nên xử lý nguyên nhân flaky và đo lại trên điều kiện tương đương.
+*Hint:* Reduced PR wait time and investigation effort, higher trust in failure signals. Fix the flakiness root cause and re-measure under comparable conditions.
 
-**Câu 9.** Khi nào quyết định “chưa trả nợ” là hợp lý?
+**Question 9.** When is deciding "not to pay down debt yet" reasonable?
 
-*Gợi ý:* Khi rủi ro được chấp nhận có căn cứ, ít thay đổi, refactor hiện tại có chi phí cao hơn lợi ích gần hạn hoặc thành phần sắp thay thế. Quyết định cần có chủ sở hữu và điều kiện xem lại.
+*Hint:* When risk is justifiably accepted, edits are rare, current refactoring costs exceed near-term benefit, or the component is retiring soon. Decisions need an owner and review trigger.
 
-**Câu 10.** Hai service có cùng bản sao một quy tắc vì triển khai độc lập. Có nên bắt buộc dùng chung một thư viện Java không?
+**Question 10.** Two services hold copies of a rule because they deploy independently. Must they be forced to share one Java library?
 
-*Gợi ý:* Không nhất thiết. Cần cân nhắc versioning, lịch phát hành, hợp đồng, tính nhất quán và quyền sở hữu. Thư viện chung là một lựa chọn, không phải đáp án duy nhất.
+*Hint:* Not necessarily. Weigh versioning, release cadence, contracts, consistency, and ownership. A shared library is one option, not the only answer.
 
-**Câu 11.** Một báo cáo nợ kỹ thuật chỉ viết “lớp OrderService quá dài, cần chia nhỏ”. Thiếu điều gì để đủ căn cứ ưu tiên?
+**Question 11.** A technical debt report says only "OrderService class is too long, needs splitting." What is missing to justify priority?
 
-*Gợi ý:* Thiếu hệ quả cụ thể, bằng chứng về lỗi/chi phí, mức thay đổi, giá trị kỳ vọng, phạm vi giải pháp, chi phí/rủi ro sửa và tiêu chí kiểm chứng.
+*Hint:* Missing concrete consequences, bug/cost evidence, change frequency, expected value, solution scope, fix cost/risk, and verification criteria.
 
-**Câu 12.** Sau refactor, thời gian chạy test giảm 70% vì thay database thật bằng mock cho mọi bài test. Có thể khẳng định chất lượng tăng tương ứng không?
+**Question 12.** After refactoring, test runtime dropped 70% because real databases were replaced with mocks across every test. Can we assert quality rose proportionally?
 
-*Gợi ý:* Không. Test nhanh hơn nhưng có thể mất bằng chứng tích hợp. Cần giữ đúng lớp kiểm chứng cho từng rủi ro và đánh giá hiệu quả toàn bộ chiến lược test.
+*Hint:* No. Faster tests may sacrifice integration evidence. Keep appropriate verification layers for each risk and assess the overall test strategy's effectiveness.
 
-## Ghi nhớ
+## Takeaways
 
-**Ưu tiên nợ kỹ thuật là một quyết định về rủi ro và đầu tư, không phải cuộc thi làm sạch code.** Hãy xem vấn đề có thể gây thiệt hại gì, vùng mã sẽ được thay đổi bao nhiêu lần, cải thiện mang lại lợi ích cụ thể nào và biện pháp xử lý có chi phí/rủi ro ra sao.
+**Prioritizing technical debt is a risk and investment decision, not a code-cleaning contest.** Examine what harm the issue can cause, how often the code area will change, what concrete benefit improvement brings, and what cost/risk the fix itself carries.
 
-**Rủi ro nghiêm trọng phải có cơ chế xử lý riêng;** những khoản nợ thông thường có thể được so sánh theo lãi nợ dự kiến, tần suất thay đổi và giá trị mở khóa. Dùng metric và phép tính như bằng chứng hỗ trợ, ghi giả định và mức tin cậy, không coi điểm số là chân lý.
+**Severe risks need a dedicated track;** ordinary debt can be compared by expected debt interest, change frequency, and unlocked value. Use metrics and calculations as supporting evidence, record assumptions and confidence levels, and never treat scores as absolute truth.
 
-Một khoản nợ được xử lý tốt khi **quy tắc có chủ sở hữu rõ hơn, hành vi vẫn được kiểm chứng, chi phí thay đổi hoặc rủi ro thực sự giảm** và kết quả được theo dõi sau cải thiện. Cách ưu tiên như vậy giúp mã nguồn Java trở nên **đáng tin cậy, dễ hiểu và dễ thay đổi an toàn hơn** qua nhiều vòng phát triển.
+A debt item is handled well when **rules have clearer ownership, behavior stays verified, change cost or real risk drops**, and outcomes are monitored afterward. Prioritizing this way helps Java codebases stay **reliable, understandable, and safe to change** across many development cycles.

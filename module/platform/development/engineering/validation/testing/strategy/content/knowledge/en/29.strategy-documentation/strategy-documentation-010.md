@@ -1,814 +1,813 @@
-# Đánh giá tính nhất quán và khả năng thực hiện của tài liệu
+# Evaluating Documentation Consistency and Feasibility
 
-Trong chiến lược kiểm thử xác thực (VALIDATION_TESTING_STRATEGY), tài liệu chỉ hữu ích khi các phần mô tả cùng một mục tiêu, không mâu thuẫn về phạm vi và có thể chuyển thành công việc thực tế. Một chiến lược có thể trình bày đầy đủ các tầng kiểm thử nhưng vẫn không khả thi nếu lịch chạy vượt năng lực nhóm, môi trường chưa được cấp, dữ liệu không thể chuẩn bị hoặc không có người chịu trách nhiệm cho các hoạt động quan trọng.
+In a validation testing strategy (VALIDATION_TESTING_STRATEGY), documentation is only useful when all sections describe the same goal, do not contradict each other on scope, and can translate into real work. A strategy may thoroughly lay out test levels yet remain unfeasible if execution schedules exceed team capacity, environments remain unprovisioned, data cannot be prepared, or nobody owns critical activities.
 
-Đánh giá tài liệu cần xem xét đồng thời hai khía cạnh. **Tính nhất quán** xác minh mục tiêu, phạm vi, thuật ngữ, vai trò, tiêu chí và kế hoạch có khớp nhau giữa các phần và giữa các tài liệu liên quan hay không. **Khả năng thực hiện** xác minh nhóm có đủ thời gian, kỹ năng, công cụ, dữ liệu, môi trường, quyền và sự phối hợp để thực hiện những gì tài liệu cam kết hay không.
+Document evaluation must examine two aspects concurrently. **Consistency** verifies whether objectives, scope, terminology, roles, criteria, and plans align across sections and across related documents. **Feasibility** verifies whether the team has sufficient time, skills, tools, data, environments, permissions, and coordination to deliver what the documentation commits to.
 
-Bài học này hướng dẫn cách xác định bộ tài liệu cần review, kiểm tra truy vết và mâu thuẫn, đánh giá tính khả thi theo nguồn lực và phụ thuộc, phân loại phát hiện, tổ chức review có bằng chứng và quản lý cập nhật để tài liệu luôn phản ánh cách kiểm thử thực tế.
+This lesson guides how to identify the document set to review, check traceability and contradictions, evaluate feasibility against resources and dependencies, classify findings, organize evidence-based reviews, and manage updates so documentation always reflects actual testing practices.
 
-## 1. Mục tiêu của việc đánh giá tài liệu chiến lược
+## 1. Purpose of Evaluating Strategy Documentation
 
-### 1.1. Tài liệu cần thống nhất từ mục tiêu đến thực thi
+### 1.1. Documentation must align from objectives to execution
 
-Một bộ tài liệu kiểm thử thường gồm chiến lược, kế hoạch kiểm thử, risk register, ma trận truy vết, test design, lịch hồi quy, kế hoạch môi trường, danh sách nguồn lực, tiêu chí hoàn tất, báo cáo và runbook. Mỗi tài liệu có mục đích riêng nhưng phải mô tả cùng một hệ thống và cùng một phiên bản quyết định.
+A test documentation set typically comprises the strategy, test plan, risk register, traceability matrix, test design, regression schedule, environment plan, resource list, completion criteria, reports, and runbooks. Each document has its own purpose yet must describe the same system and the same decision version.
 
-Ví dụ, chiến lược quy định kiểm tra phân quyền ở API và UI, nhưng test plan chỉ liệt kê kiểm tra đăng nhập thành công. Đây là khoảng trống giữa cam kết và kế hoạch thực thi. Nếu test plan có kiểm tra quyền nhưng không có tài khoản với các vai trò khác nhau, kế hoạch có thể nhất quán về nội dung nhưng chưa khả thi.
+For example, the strategy stipulates testing authorization across API and UI, while the test plan only lists testing successful login. That is a gap between commitment and execution plan. If the test plan includes permission checks yet lacks accounts with different roles, the plan may be internally consistent in content yet unfeasible.
 
-### 1.2. Tính nhất quán và khả năng thực hiện là hai câu hỏi riêng
+### 1.2. Consistency and feasibility are two separate questions
 
-| Khía cạnh | Câu hỏi cần trả lời | Ví dụ vấn đề |
+| Aspect | Question to Answer | Example Issue |
 |---|---|---|
-| Tính nhất quán | Các phần có cùng định nghĩa, phạm vi và tiêu chí không? | Chiến lược yêu cầu full regression trước release nhưng lịch phát hành không có thời gian cho suite đó. |
-| Khả năng thực hiện | Nhóm có thể thực hiện điều đã cam kết với điều kiện hiện có không? | Kế hoạch yêu cầu kiểm thử trên thiết bị thật nhưng chưa có thiết bị hoặc quyền truy cập. |
-| Tính đầy đủ | Có thiếu thành phần cần thiết để đạt mục tiêu không? | Có test API nhưng không có cách kiểm tra callback bất đồng bộ. |
-| Khả năng truy vết | Có thể lần từ mục tiêu/rủi ro đến test và bằng chứng không? | Một rủi ro thanh toán không liên kết với test case hoặc tiêu chí phát hành. |
-| Khả năng duy trì | Tài liệu có thể cập nhật khi hệ thống thay đổi không? | Không có owner hoặc ngày review, ma trận browser đã lỗi thời. |
+| Consistency | Do sections share identical definitions, scope, and criteria? | Strategy demands full regression before release, yet release schedule leaves no time for that suite. |
+| Feasibility | Can the team execute commitments under current conditions? | Plan requires real-device testing, yet devices or access permissions do not exist. |
+| Completeness | Are necessary elements missing to achieve objectives? | API tests exist, yet there is no way to check asynchronous callbacks. |
+| Traceability | Can you trace from objectives/risks to tests and evidence? | A payment risk links to no test case or release criterion. |
+| Maintainability | Can documentation be updated as the system changes? | No owner or review date; browser matrix is outdated. |
 
-Một tài liệu có thể nhất quán nhưng không khả thi; cũng có thể khả thi về nguồn lực nhưng không nhất quán với mục tiêu. Cần đánh giá cả hai trước khi phê duyệt.
+A document can be consistent yet unfeasible; or feasible in resources yet inconsistent with objectives. Both must be evaluated before approval.
 
-### 1.3. Kết quả review phải hỗ trợ quyết định
+### 1.3. Review results must support decisions
 
-Review không chỉ tìm lỗi biên tập. Kết quả cần giúp người chịu trách nhiệm quyết định:
+Reviews do not merely hunt for editorial typos. Results must help accountable stakeholders decide:
 
-- Có thể phê duyệt và sử dụng tài liệu không?
-- Cần sửa nội dung nào trước khi bắt đầu?
-- Có hoạt động nào phải đổi phạm vi hoặc lịch?
-- Nguồn lực hay phụ thuộc nào cần được bổ sung?
-- Rủi ro nào chưa được kiểm soát?
-- Có điều kiện nào cần theo dõi hoặc chấp nhận ngoại lệ?
+- Can the documentation be approved and used?
+- What content needs fixing before starting?
+- Must any activity change scope or schedule?
+- Which resources or dependencies must be added?
+- Which risks remain uncontrolled?
+- Which conditions need tracking or exception acceptance?
 
-Một nhận xét như “kế hoạch chưa rõ” chưa đủ để hành động. Phát hiện nên chỉ ra vị trí, bằng chứng, tác động và đề xuất xử lý.
+A comment like "plan is unclear" is not actionable. Findings should pinpoint location, evidence, impact, and proposed remediation.
 
-## 2. Xác định bộ tài liệu và nguồn chuẩn
+## 2. Identifying the Document Set and Authoritative Sources
 
-### 2.1. Lập danh mục tài liệu cần đánh giá
+### 2.1. Listing documents to evaluate
 
-Trước khi review, xác định tài liệu nào tạo nên quyết định kiểm thử cho phạm vi đang xét. Có thể gồm:
+Before reviewing, identify which documents form testing decisions for the scope under review. These may include:
 
-| Tài liệu | Nội dung cần đối chiếu |
+| Document | Content to Cross-Check |
 |---|---|
-| Test strategy | Mục tiêu, nguyên tắc, tầng kiểm thử, phạm vi và tiêu chuẩn chung. |
-| Test plan | Phạm vi cụ thể, lịch, môi trường, nguồn lực và cách thực thi. |
-| Requirements / acceptance criteria | Hành vi cần đạt và điều kiện chấp nhận. |
-| Risk register | Rủi ro, mức ưu tiên, kiểm soát và owner. |
-| Traceability matrix | Liên kết yêu cầu, rủi ro, test và kết quả. |
-| Test design / test cases | Điều kiện, dữ liệu, bước và kết quả mong đợi. |
-| Environment plan | Phiên bản, cấu hình, phụ thuộc, readiness và cleanup. |
-| Test data plan | Nguồn dữ liệu, fixture, quyền, bảo vệ dữ liệu và dọn dẹp. |
-| Resource plan | Vai trò, kỹ năng, effort, lịch và phụ thuộc. |
-| Regression schedule | Suite, trigger, tần suất, ngưỡng và người xử lý kết quả. |
-| Quality / release criteria | Gate, ngưỡng, trạng thái chưa đạt và thẩm quyền quyết định. |
-| Operations / incident runbook | Giám sát, cảnh báo, rollback, phục hồi và hỗ trợ sau phát hành. |
+| Test strategy | Objectives, principles, test levels, scope, and general standards. |
+| Test plan | Specific scope, schedule, environments, resources, and execution approach. |
+| Requirements / acceptance criteria | Required behaviors and acceptance conditions. |
+| Risk register | Risks, priorities, controls, and owners. |
+| Traceability matrix | Links across requirements, risks, tests, and results. |
+| Test design / test cases | Conditions, data, steps, and expected results. |
+| Environment plan | Versions, configurations, dependencies, readiness, and cleanup. |
+| Test data plan | Data sources, fixtures, permissions, data protection, and cleanup. |
+| Resource plan | Roles, skills, effort, schedule, and dependencies. |
+| Regression schedule | Suites, triggers, frequency, thresholds, and result handlers. |
+| Quality / release criteria | Gates, thresholds, unmet statuses, and decision authority. |
+| Operations / incident runbook | Monitoring, alerts, rollback, recovery, and post-release support. |
 
-Không phải dự án nào cũng cần mọi tài liệu độc lập. Có thể gộp chúng trong một tài liệu hoặc hệ thống quản lý, nhưng thông tin cần thiết vẫn phải tồn tại và có thể truy cập.
+Not every project needs every document standalone. They can be combined into one document or management system, provided the needed information exists and remains accessible.
 
-### 2.2. Xác định nguồn chuẩn cho từng loại thông tin
+### 2.2. Identifying the authoritative source for each information type
 
-Khi hai tài liệu mâu thuẫn, reviewer cần biết nguồn nào có thẩm quyền. Ví dụ:
+When two documents conflict, reviewers must know which source carries authority. For example:
 
-- Yêu cầu nghiệp vụ và acceptance criteria do product owner hoặc người được ủy quyền xác nhận.
-- Kiến trúc và contract kỹ thuật do technical owner quản lý.
-- Quy định bảo mật và quyền riêng tư do chính sách cùng owner chuyên môn xác định.
-- Lịch phát hành do release owner quản lý.
-- Quyền truy cập môi trường do environment owner hoặc operations quản lý.
-- Tiêu chí chất lượng do các vai trò liên quan thống nhất và phê duyệt.
+- Business requirements and acceptance criteria are confirmed by the product owner or delegated authority.
+- Architecture and technical contracts are managed by the technical owner.
+- Security and privacy rules are set by policies and domain owners.
+- Release schedules are managed by the release owner.
+- Environment access permissions are managed by the environment owner or operations.
+- Quality criteria are agreed and approved by relevant roles.
 
-Không tự chọn tài liệu có ngày sửa mới nhất làm nguồn chuẩn nếu chưa biết ai có quyền quyết định. Nếu không xác định được nguồn chuẩn, ghi thành phát hiện cần làm rõ.
+Do not assume the most recently edited document is authoritative without knowing who holds decision authority. If the authoritative source cannot be identified, log it as a finding needing clarification.
 
-### 2.3. Kiểm soát phiên bản và trạng thái tài liệu
+### 2.3. Controlling document versions and statuses
 
-Mỗi tài liệu cần có thông tin tối thiểu:
+Each document needs minimum metadata:
 
-- Tên và phạm vi áp dụng.
+- Name and applicability scope.
 - Owner.
-- Version hoặc revision.
-- Trạng thái: draft, in review, approved, superseded.
-- Ngày hiệu lực.
-- Ngày review gần nhất hoặc kế tiếp.
-- Liên kết đến tài liệu liên quan.
+- Version or revision.
+- Status: draft, in review, approved, superseded.
+- Effective date.
+- Last or next review date.
+- Links to related documents.
 
-Review phải dùng các revision đã xác định. Nếu một tài liệu thay đổi trong lúc review, cần ghi lại revision được đánh giá hoặc chạy lại phần đối chiếu bị ảnh hưởng.
+Reviews must reference specific revisions. If a document changes mid-review, record the evaluated revision or re-run affected cross-checks.
 
-### 2.4. Xác định phạm vi review
+### 2.4. Defining review scope
 
-Ghi rõ:
+Clearly state:
 
-- Sản phẩm, module, service hoặc release.
-- Môi trường và nền tảng liên quan.
-- Các tài liệu nằm trong phạm vi.
-- Những tài liệu hoặc chủ đề chưa có.
-- Mốc thời gian mà quyết định áp dụng.
-- Người tham gia và vai trò phê duyệt.
+- Product, module, service, or release.
+- Relevant environments and platforms.
+- Documents inside scope.
+- Missing documents or topics.
+- Time horizon to which decisions apply.
+- Participants and approving roles.
 
-Phạm vi rõ giúp tránh kết luận toàn bộ chiến lược không nhất quán chỉ từ một phần tài liệu chưa hoàn thiện.
+Clear scope prevents concluding the entire strategy is inconsistent based on one unfinished section.
 
-## 3. Đánh giá tính nhất quán giữa các tài liệu
+## 3. Evaluating Cross-Document Consistency
 
-### 3.1. Nhất quán về mục tiêu và phạm vi
+### 3.1. Consistency of objectives and scope
 
-Đối chiếu mục tiêu kiểm thử với phạm vi được mô tả ở các tài liệu. Kiểm tra:
+Cross-check testing objectives against scope described across documents. Verify:
 
-- Tính năng và hành trình quan trọng có xuất hiện trong test plan không?
-- Phần ngoài phạm vi có lý do và người chấp nhận không?
-- Rủi ro cao có được phản ánh trong test design?
-- Các service và dependency liên quan có được đưa vào phạm vi tích hợp?
-- Môi trường hoặc nền tảng được hỗ trợ có khớp ma trận kiểm thử?
-- Có tài liệu nào hứa kiểm tra một hành vi mà kế hoạch không có cách thực hiện?
+- Do critical features and journeys appear in the test plan?
+- Do out-of-scope items have reasons and acceptors?
+- Are high risks reflected in test design?
+- Are relevant services and dependencies included in integration scope?
+- Do supported environments or platforms match the test matrix?
+- Does any document promise to check a behavior that the plan has no way to verify?
 
-Một phạm vi chỉ ghi tên module có thể chưa đủ. Cần xác định trạng thái, vai trò, dữ liệu và ranh giới hệ thống có liên quan.
+Scope stating only module names may be insufficient. Identify relevant states, roles, data, and system boundaries.
 
-### 3.2. Nhất quán về thuật ngữ và định nghĩa
+### 3.2. Consistency of terminology and definitions
 
-Cùng một thuật ngữ phải có ý nghĩa tương thích giữa các tài liệu. Các từ dễ bị hiểu khác nhau gồm:
+Identical terms must carry compatible meanings across documents. Easily misunderstood terms include:
 
-- Smoke test, sanity test và regression test.
-- Integration test và system test.
-- Critical path và critical defect.
-- Ready, done, passed và approved.
-- Environment available và environment ready.
-- Defect, incident, failure và known issue.
-- Waiver, exception và out of scope.
+- Smoke test, sanity test, and regression test.
+- Integration test and system test.
+- Critical path and critical defect.
+- Ready, done, passed, and approved.
+- Environment available and environment ready.
+- Defect, incident, failure, and known issue.
+- Waiver, exception, and out of scope.
 
-Ví dụ, nếu test strategy dùng “full regression” để chỉ toàn bộ test hồi quy bắt buộc, nhưng lịch chạy chỉ chạy smoke suite, cần sửa định nghĩa hoặc lịch. Glossary ngắn có thể giúp các nhóm dùng cùng một ngôn ngữ.
+For example, if the test strategy uses "full regression" to mean all mandatory regression tests, while the schedule only runs a smoke suite, fix either the definition or the schedule. A short glossary helps teams share one language.
 
-### 3.3. Nhất quán về tầng kiểm thử và mục tiêu bằng chứng
+### 3.3. Consistency of test levels and evidence goals
 
-Mỗi mục tiêu cần được kiểm tra ở tầng phù hợp. Đối chiếu:
+Every objective must be verified at suitable levels. Cross-check:
 
-- Strategy có yêu cầu unit, API, integration, system hoặc E2E nào?
-- Test plan có chỉ rõ suite và phạm vi tương ứng?
-- Test case có xác minh đúng mục tiêu hay chỉ kiểm tra chi tiết giao diện?
-- Mock hoặc stub có được ghi rõ và có kiểm tra dependency thật ở nơi cần thiết?
-- Có rủi ro chỉ xuất hiện khi nhiều service phối hợp nhưng chỉ có unit test?
-- Có test E2E trùng lặp mà không tạo thêm bằng chứng có giá trị?
+- Which unit, API, integration, system, or E2E checks does the strategy require?
+- Does the test plan specify corresponding suites and scope?
+- Do test cases verify the right objective or only check UI details?
+- Are mocks or stubs explicitly noted, and are real dependencies tested where needed?
+- Are cross-service risks covered only by unit tests?
+- Are there duplicate E2E tests adding no valuable evidence?
 
-Không cần tất cả test ở mọi tầng. Điều quan trọng là mỗi rủi ro quan trọng có một cách xác minh đủ mạnh và có thể truy vết.
+Not everything needs testing at every level. What matters is that every critical risk has a sufficiently strong, traceable verification method.
 
-### 3.4. Nhất quán về tiêu chí vào, ra và chất lượng
+### 3.4. Consistency of entry, exit, and quality criteria
 
-Đối chiếu các điều kiện như:
+Cross-check conditions such as:
 
-- Entry criteria trước khi bắt đầu test.
-- Readiness của môi trường.
-- Điều kiện pass/fail.
-- Ngưỡng coverage hoặc hiệu năng.
-- Số lượng và severity defect còn mở.
-- Điều kiện kết thúc test.
-- Gate trước release.
-- Điều kiện rollback hoặc dừng rollout.
+- Entry criteria before starting tests.
+- Environment readiness.
+- Pass/fail conditions.
+- Coverage or performance thresholds.
+- Count and severity of open defects.
+- Test exit conditions.
+- Pre-release gates.
+- Rollback or rollout-halt conditions.
 
-Ví dụ, test plan có thể cho phép bắt đầu system test khi tất cả service đã sẵn sàng, nhưng environment plan chỉ kiểm tra process đang chạy mà không xác minh database migration. Đây là mâu thuẫn giữa tiêu chí readiness và cách kiểm tra readiness.
+For example, the test plan permits starting system testing once all services are ready, while the environment plan only checks running processes without verifying database migrations. That is a contradiction between readiness criteria and readiness checks.
 
-### 3.5. Nhất quán về lịch và phạm vi chạy
+### 3.5. Consistency of schedules and execution scope
 
-Kiểm tra xem lịch chạy có thực hiện được cam kết trong strategy không:
+Verify whether the run schedule can fulfill strategy commitments:
 
-- Bộ nhanh chạy khi nào?
-- Integration suite chạy sau merge hay trước release?
-- Full regression có chu kỳ và cửa sổ thời gian không?
-- Ma trận browser/thiết bị được chia theo lịch nào?
-- Test bị quarantine hoặc skip được theo dõi ra sao?
-- Có đủ thời gian triage và retest trước quyết định không?
+- When does the fast suite run?
+- Does the integration suite run post-merge or pre-release?
+- Does full regression have a cadence and time window?
+- How is the browser/device matrix scheduled?
+- How are quarantined or skipped tests tracked?
+- Is there enough time for triage and retesting before decisions?
 
-Nếu strategy yêu cầu full regression trước mỗi release nhưng release plan không dành thời gian hoặc môi trường, tài liệu đang không nhất quán và kế hoạch chưa khả thi.
+If the strategy requires full regression before every release yet the release plan allocates no time or environment, the documents are inconsistent and unfeasible.
 
-### 3.6. Nhất quán về vai trò và quyền quyết định
+### 3.6. Consistency of roles and decision authority
 
-Đối chiếu:
+Cross-check:
 
-- Ai viết và duy trì test?
-- Ai cấp phát và hỗ trợ môi trường?
-- Ai xác nhận dữ liệu?
-- Ai triage defect?
-- Ai phê duyệt thay đổi phạm vi?
-- Ai chấp nhận waiver hoặc rủi ro còn lại?
-- Ai quyết định release?
+- Who writes and maintains tests?
+- Who provisions and supports environments?
+- Who validates data?
+- Who triages defects?
+- Who approves scope changes?
+- Who accepts waivers or residual risks?
+- Who makes the release decision?
 
-Không để một tài liệu giao quyền phê duyệt cho QA lead trong khi chính sách quản trị yêu cầu risk owner hoặc security owner phê duyệt. Tên vai trò, quyền hạn và người thay thế cần thống nhất.
+Do not let one document grant approval power to the QA lead while governance policy requires the risk owner or security owner to approve. Role names, powers, and backups must match.
 
-### 3.7. Nhất quán về dữ liệu, môi trường và bảo mật
+### 3.7. Consistency of data, environments, and security
 
-Kiểm tra các cam kết liên quan:
+Check related commitments:
 
-- Dữ liệu được phép sử dụng.
-- Cách ẩn danh hoặc tạo dữ liệu giả.
-- Namespace và quyền truy cập.
-- Secret, token và tài khoản thử nghiệm.
-- Thời hạn lưu trữ log và artifact.
-- Cleanup và thu hồi credential.
-- Phân tách test, staging và production.
-- Quyền truy cập của nhà cung cấp hoặc bên thứ ba.
+- Data permitted for use.
+- Anonymization or synthetic data generation methods.
+- Namespaces and access permissions.
+- Secrets, tokens, and test accounts.
+- Retention periods for logs and artifacts.
+- Cleanup and credential revocation.
+- Isolation among test, staging, and production.
+- Vendor or third-party access permissions.
 
-Ví dụ, data plan yêu cầu dùng dữ liệu tổng hợp nhưng test plan lại hướng dẫn tải bản sao production chưa xử lý. Đây là mâu thuẫn cần giải quyết trước khi thực thi.
+For instance, the data plan mandates synthetic data while the test plan instructs loading an unmasked production dump. That conflict must be resolved before execution.
 
-## 4. Đánh giá khả năng truy vết và độ bao phủ tài liệu
+## 4. Evaluating Traceability and Document Coverage
 
-### 4.1. Truy vết từ mục tiêu đến bằng chứng
+### 4.1. Tracing from objectives to evidence
 
-Một chuỗi truy vết hữu ích:
+A useful traceability chain:
 
-Mục tiêu → yêu cầu → rủi ro → tiêu chí hoàn tất → test design → test case/suite → kết quả → defect hoặc quyết định.
+Objective → requirement → risk → completion criteria → test design → test case/suite → result → defect or decision.
 
-Mỗi liên kết cần có ID hoặc tham chiếu đủ rõ. Không nhất thiết phải dùng một công cụ cụ thể; có thể dùng bảng, issue tracker hoặc test management system.
+Every link needs a clear ID or reference. No specific tool is mandatory; spreadsheets, issue trackers, or test management systems all work.
 
-### 4.2. Phát hiện mục tiêu không có test
+### 4.2. Spotting objectives without tests
 
-Tìm các mục tiêu hoặc rủi ro không liên kết với test hoặc nguồn bằng chứng. Phân loại:
+Find objectives or risks lacking linked tests or evidence sources. Classify as:
 
-- Chưa có test nhưng có kế hoạch tạo.
-- Có test nhưng chưa có dữ liệu hoặc môi trường.
-- Có bằng chứng thay thế với giới hạn được ghi.
-- Được xác nhận không áp dụng.
-- Bị bỏ sót và cần bổ sung.
+- No test yet, creation planned.
+- Test exists, missing data or environment.
+- Alternative evidence exists with documented limits.
+- Confirmed not applicable.
+- Missed and needs addition.
 
-Không đánh dấu “đã bao phủ” chỉ vì tên rủi ro xuất hiện trong test plan. Cần có kiểm tra cụ thể và kết quả.
+Do not mark "covered" merely because a risk name appears in the test plan. Concrete checks and results are required.
 
-### 4.3. Phát hiện test không có mục tiêu rõ
+### 4.3. Spotting tests without clear objectives
 
-Một test không liên kết với yêu cầu hoặc rủi ro có thể vẫn hữu ích, ví dụ test thăm dò hoặc kiểm tra bảo vệ kỹ thuật. Tuy nhiên, cần ghi mục tiêu của nó để biết vì sao duy trì.
+A test lacking a link to a requirement or risk may still be useful, such as exploratory tests or technical guard checks. However, record its objective so its maintenance rationale is clear.
 
-Các câu hỏi:
+Questions:
 
-- Test đang bảo vệ hành vi hoặc rủi ro nào?
-- Có test khác cung cấp cùng bằng chứng không?
-- Assertion có kiểm tra kết quả có ý nghĩa không?
-- Test còn phù hợp với phiên bản hiện tại không?
-- Nếu xóa test, khoảng trống nào xuất hiện?
+- What behavior or risk does the test guard?
+- Do other tests provide identical evidence?
+- Do assertions verify meaningful outcomes?
+- Is the test still relevant to the current version?
+- If deleted, what gap emerges?
 
-### 4.4. Sử dụng ma trận truy vết
+### 4.4. Using a traceability matrix
 
-Ví dụ ma trận:
+Example matrix:
 
-| Objective/Risk ID | Tiêu chí | Test ID | Tầng | Môi trường | Bằng chứng |
+| Objective / Risk ID | Criteria | Test ID | Level | Environment | Evidence |
 |---|---|---|---|---|---|
-| OBJ-01: Tính đúng tổng tiền | Tổng tiền theo quy tắc giá và phí | PAY-UNIT-01 | Unit | CI | Kết quả test và coverage nhánh |
-| RSK-02: Callback giả mạo | Chữ ký không hợp lệ bị từ chối | PAY-API-04 | API | Integration | Request/response đã lọc |
-| RSK-03: Giao dịch trùng | Callback lặp không tạo giao dịch thứ hai | PAY-INT-08 | Integration | Payment sandbox | Trace và trạng thái giao dịch |
-| OBJ-04: Hành trình checkout | Người dùng nhận kết quả chính xác | PAY-E2E-02 | E2E | Staging | Báo cáo E2E và screenshot |
+| OBJ-01: Accurate total calculation | Total matches pricing and fee rules | PAY-UNIT-01 | Unit | CI | Test results and branch coverage |
+| RSK-02: Spoofed callback | Invalid signatures rejected | PAY-API-04 | API | Integration | Sanitized request/response |
+| RSK-03: Duplicate transaction | Repeated callback creates no second charge | PAY-INT-08 | Integration | Payment sandbox | Trace and transaction state |
+| OBJ-04: Checkout journey | User receives accurate outcome | PAY-E2E-02 | E2E | Staging | E2E report and screenshots |
 
-Ma trận cần phản ánh trạng thái thực thi. Một test được thiết kế nhưng chưa chạy không phải bằng chứng hoàn tất.
+The matrix must reflect execution status. A designed yet unexecuted test is not completion evidence.
 
-## 5. Đánh giá tính khả thi về thời gian và lịch
+## 5. Evaluating Time and Schedule Feasibility
 
-### 5.1. Kiểm tra tổng thời lượng
+### 5.1. Checking total duration
 
-Tổng thời gian cần tính cả:
+Total duration must account for:
 
-- Phân tích và làm rõ yêu cầu.
-- Thiết kế test và review.
-- Cấp phát, cấu hình và readiness môi trường.
-- Chuẩn bị dữ liệu và quyền.
-- Thực thi suite.
-- Triage và điều tra lỗi.
-- Sửa lỗi, build lại và retest.
-- Báo cáo và phê duyệt.
-- Cleanup và bảo trì.
+- Analyzing and clarifying requirements.
+- Test design and reviews.
+- Environment provisioning, config, and readiness.
+- Data and permission preparation.
+- Suite execution.
+- Triage and failure investigation.
+- Bug fixing, rebuilding, and retesting.
+- Reporting and approvals.
+- Cleanup and maintenance.
 
-Nếu test suite chạy tự động trong 6 giờ nhưng cần thêm 2 ngày để cấp sandbox, 1 ngày để chuẩn bị dữ liệu và thời gian cho triage, không thể xem 6 giờ là toàn bộ thời lượng.
+If an automated suite runs in 6 hours yet requires 2 days to provision a sandbox, 1 day to prepare data, and time for triage, 6 hours cannot be treated as total duration.
 
-### 5.2. Phân biệt effort, elapsed time và thời gian chờ
+### 5.2. Distinguishing effort, elapsed time, and waiting time
 
-- **Effort:** tổng công sức lao động.
-- **Elapsed time:** thời gian lịch từ bắt đầu đến hoàn tất.
-- **Waiting time:** thời gian chờ quyền, môi trường, review hoặc phụ thuộc.
+- **Effort:** total labor expended.
+- **Elapsed time:** calendar time from start to completion.
+- **Waiting time:** time spent waiting for permissions, environments, reviews, or dependencies.
 
-Ba loại thời gian cần được ghi riêng để tránh ước lượng sai. Một hoạt động chỉ cần 2 giờ effort có thể nằm trên đường găng nếu phải chờ phê duyệt 3 ngày.
+Track these three separately to avoid misestimates. An activity taking 2 hours of effort sits on the critical path if it waits 3 days for approval.
 
-### 5.3. Xác minh lịch có đủ cửa sổ thực thi
+### 5.3. Verifying sufficient execution windows in the schedule
 
-Đối chiếu lịch kiểm thử với:
+Compare the test schedule against:
 
-- Ngày đóng code hoặc freeze.
-- Thời gian deploy vào môi trường.
-- Cửa sổ bảo trì.
-- Giờ hoạt động của nhóm hỗ trợ.
-- Thời gian sandbox hoặc thiết bị sẵn sàng.
-- Thời gian dành cho triage và retest.
-- Thời hạn quyết định release.
+- Code freeze or cutoff dates.
+- Deployment windows into environments.
+- Maintenance windows.
+- Support team operating hours.
+- Sandbox or device availability windows.
+- Time reserved for triage and retesting.
+- Release decision deadlines.
 
-Không lập lịch full regression vào thời điểm không còn thời gian xử lý failure trước release, trừ khi mục tiêu của lần chạy là cung cấp thông tin sau quyết định và điều đó đã được chấp nhận rõ.
+Do not schedule full regression at a point leaving zero time to address failures before release, unless the run's goal is post-decision info and that is explicitly accepted.
 
-### 5.4. Đánh giá khả năng song song
+### 5.4. Assessing parallelization capability
 
-Chạy song song có thể rút ngắn lịch nhưng cần kiểm tra:
+Parallel execution can shorten schedules, yet check:
 
-- Test có độc lập dữ liệu không?
-- Có dùng chung tài khoản, queue hoặc tài nguyên không?
-- Database và sandbox có đủ quota?
-- Browser grid có đủ session?
-- Runner có đủ CPU và memory?
-- Báo cáo có tổng hợp kết quả chính xác?
-- Cleanup có thể xóa dữ liệu của job khác không?
+- Are tests data-independent?
+- Do they share accounts, queues, or resources?
+- Do databases and sandboxes have enough quota?
+- Does the browser grid have enough sessions?
+- Do runners have enough CPU and memory?
+- Does reporting aggregate results accurately?
+- Could cleanup wipe another job's data?
 
-Nếu chưa chứng minh được tính cô lập, tăng số worker có thể làm test flaky thay vì nhanh hơn.
+If isolation is unproven, adding workers can make tests flaky rather than faster.
 
-## 6. Đánh giá khả năng thực hiện về con người và kỹ năng
+## 6. Evaluating People and Skill Feasibility
 
-### 6.1. So khớp công việc với năng lực
+### 6.1. Matching work to capabilities
 
-Đối chiếu work package với kỹ năng cần có:
+Map work packages against required skills:
 
-| Công việc | Năng lực cần thiết | Dấu hiệu thiếu khả thi |
+| Task | Required Capability | Signs of Unfeasibility |
 |---|---|---|
-| Phân tích rủi ro | Hiểu nghiệp vụ và kiến trúc | Không có người hiểu luồng hoặc dependency. |
-| Test API/contract | HTTP, schema, auth và service contract | Không có quyền hoặc công cụ gọi API. |
-| Test hiệu năng | Thiết kế tải và phân tích metrics | Không có người hiểu baseline và môi trường tải. |
-| Security testing | Xác thực, phân quyền, threat model | Chỉ có test chức năng nhưng yêu cầu bảo mật cao. |
-| Automation UI | Framework, selector và đồng bộ bất đồng bộ | Test phụ thuộc thao tác thủ công hoặc không có browser runner. |
-| Điều tra production escape | Log, trace, dữ liệu và release history | Không có quyền truy cập bằng chứng hoặc owner hệ thống. |
+| Risk analysis | Business and architecture understanding | Nobody understands flows or dependencies. |
+| API / contract tests | HTTP, schemas, auth, and service contracts | Lacking permissions or tools to invoke APIs. |
+| Performance tests | Load design and metrics analysis | Nobody understands baselines or load environments. |
+| Security testing | Auth, authorization, threat modeling | Only functional tests despite high security needs. |
+| UI automation | Frameworks, selectors, and async sync | Tests rely on manual steps or lack browser runners. |
+| Investigating production escapes | Logs, traces, data, and release history | Lacking access to evidence or system owners. |
 
-### 6.2. Kiểm tra năng lực sẵn có
+### 6.2. Checking actual availability
 
-Không chỉ xem danh sách nhân sự. Cần xác minh:
+Do not only read a roster. Verify:
 
-- Người có kỹ năng có thời gian trong đúng giai đoạn không?
-- Có phụ thuộc vào một cá nhân duy nhất không?
-- Người review có đủ thời gian phản hồi?
-- Có người thay thế khi vắng mặt?
-- Có cần onboarding hoặc đào tạo trước khi thực thi?
-- Có quyền truy cập và môi trường làm việc cần thiết?
+- Do skilled people have time during the exact phase?
+- Is there single-person dependency?
+- Do reviewers have bandwidth to respond?
+- Are backups designated for absences?
+- Is onboarding or training needed before execution?
+- Are required access permissions and workspaces granted?
 
-Một kế hoạch phụ thuộc vào chuyên gia chỉ có thể tham gia sau ngày release là chưa khả thi, dù chuyên gia đó có tên trong danh sách nguồn lực.
+A plan relying on a specialist available only after the release date is unfeasible, even if that specialist's name appears on the resource list.
 
-### 6.3. Xem xét tải công việc và vai trò
+### 6.3. Reviewing workload and role conflicts
 
-Nếu một người vừa phát triển, vừa review, vừa chạy test và phê duyệt ngoại lệ, cần xem xét xung đột vai trò và quá tải. Với quyết định rủi ro cao, nên có review độc lập phù hợp.
+If one person develops, reviews, runs tests, and approves exceptions, check for role conflicts and overload. For high-risk decisions, ensure appropriate independent review.
 
-Tài liệu cần ghi người thực hiện, người chịu trách nhiệm cuối cùng, người được tham vấn và người cần được thông báo. Tên nhóm chung chung không đủ để chứng minh nguồn lực đã được phân công.
+Documentation must name executors, final accountability, consulted parties, and informed parties. Generic team names do not prove resources are allocated.
 
-## 7. Đánh giá môi trường, dữ liệu và công cụ
+## 7. Evaluating Environments, Data, and Tools
 
-### 7.1. Môi trường có thực sự sẵn sàng?
+### 7.1. Is the environment truly ready?
 
-Kiểm tra:
+Check:
 
-- Môi trường có tồn tại và được cấp đúng thời điểm?
-- Artifact và dependency có đúng phiên bản?
-- Database migration đã hoàn tất?
-- Service và message consumer đã sẵn sàng?
-- Network, DNS, TLS và quyền truy cập có hoạt động?
-- Có thể quan sát log, metrics và trace?
-- Có đủ quota cho test song song?
-- Có cơ chế cleanup và khôi phục?
+- Does the environment exist and get provisioned on time?
+- Are artifacts and dependencies at the right versions?
+- Have database migrations completed?
+- Are services and message consumers ready?
+- Do network, DNS, TLS, and access permissions work?
+- Are logs, metrics, and traces observable?
+- Is there enough quota for parallel tests?
+- Are cleanup and recovery mechanisms in place?
 
-Một dòng “staging available” trong tài liệu không phải bằng chứng readiness. Cần owner, tiêu chí và cách xác minh.
+A line saying "staging available" in a document is not readiness evidence. Owners, criteria, and verification methods are needed.
 
-### 7.2. Dữ liệu có thể chuẩn bị hợp lệ không?
+### 7.2. Can valid data be prepared?
 
-Xem xét:
+Examine:
 
-- Nguồn dữ liệu và quyền sử dụng.
-- Dữ liệu tổng hợp hay đã xử lý nhạy cảm.
-- Fixture có thể tái lập không?
-- Có tài khoản cho mọi vai trò cần kiểm tra không?
-- Có dữ liệu biên và trạng thái đặc biệt?
-- Dữ liệu có được cô lập giữa các run?
-- Cleanup và thời hạn lưu trữ có rõ?
+- Data sources and usage rights.
+- Synthetic data vs. processed sensitive data.
+- Are fixtures reproducible?
+- Do accounts exist for all roles to test?
+- Are boundary data and special states covered?
+- Is data isolated across runs?
+- Are cleanup and retention limits clear?
 
-Nếu test cần dữ liệu hiếm nhưng không có cách tạo hoặc phục hồi, phạm vi đó chưa thể thực hiện đáng tin cậy.
+If tests require rare data with no way to generate or restore it, that scope cannot be reliably executed yet.
 
-### 7.3. Công cụ và license
+### 7.3. Tools and licenses
 
-Xác minh:
+Verify:
 
-- Tool có được cài đặt và cấu hình?
-- License còn hiệu lực và đủ số lượng?
-- Runner, browser hoặc thiết bị có sẵn?
-- Quyền truy cập repository, pipeline và artifact đã được cấp?
-- Công cụ có thể xuất bằng chứng theo định dạng cần thiết?
-- Có owner bảo trì tool và tích hợp?
+- Are tools installed and configured?
+- Are licenses valid and sufficient in count?
+- Are runners, browsers, or devices available?
+- Are repository, pipeline, and artifact permissions granted?
+- Can tools export evidence in required formats?
+- Is there an owner maintaining tools and integrations?
 
-Kế hoạch không khả thi nếu yêu cầu chạy trên nhiều thiết bị nhưng chỉ có một thiết bị và không có lịch phân bổ.
+A plan requiring multi-device runs when only one device exists without a booking schedule is unfeasible.
 
-### 7.4. Phụ thuộc bên ngoài
+### 7.4. External dependencies
 
-Với nhà cung cấp hoặc nhóm khác, ghi:
+For vendors or other teams, record:
 
-- Owner phía phụ thuộc.
-- Interface hoặc hợp đồng cần dùng.
-- Cửa sổ sẵn sàng.
-- Quota, rate limit và giới hạn sandbox.
-- Cách xử lý khi dependency gián đoạn.
-- Phương án thay thế và giới hạn bằng chứng.
+- Dependency-side owner.
+- Required interfaces or contracts.
+- Availability windows.
+- Quotas, rate limits, and sandbox limits.
+- Handling when dependencies are disrupted.
+- Fallback options and evidence limitations.
 
-Một mock có thể cho phép tiếp tục kiểm tra logic nội bộ, nhưng không chứng minh tích hợp thật. Tài liệu phải thể hiện phần nào bị block và ai chịu trách nhiệm giải quyết.
+A mock allows continuing internal logic checks, yet does not prove real integration. Documentation must highlight what is blocked and who owns resolution.
 
-## 8. Đánh giá tính khả thi của phạm vi và phương pháp kiểm thử
+## 8. Evaluating Feasibility of Scope and Testing Methods
 
-### 8.1. Phạm vi có tương xứng với mục tiêu không?
+### 8.1. Is scope proportional to objectives?
 
-Hỏi:
+Ask:
 
-- Có rủi ro quan trọng nào không có test?
-- Có test quá rộng nhưng không xác minh tiêu chí rõ?
-- Có test trùng lặp làm tiêu tốn thời gian?
-- Có phần nào chỉ được kiểm tra bằng mock dù cần dependency thật?
-- Có yêu cầu phi chức năng nhưng không có môi trường hoặc chỉ số?
-- Có ma trận quá lớn so với thời gian và tài nguyên?
+- Are any critical risks missing tests?
+- Are tests overly broad without verifying clear criteria?
+- Do duplicate tests waste time?
+- Are areas checked solely with mocks despite needing real dependencies?
+- Are there non-functional requirements lacking environments or metrics?
+- Is the matrix too huge for available time and resources?
 
-Nếu phạm vi vượt nguồn lực, cần ưu tiên theo rủi ro và ghi phần bị giảm. Không tự xóa test quan trọng để làm kế hoạch có vẻ khả thi.
+If scope exceeds resources, prioritize by risk and record trimmed portions. Never silently delete critical tests just to make the plan look feasible.
 
-### 8.2. Phương pháp có thể thực hiện được không?
+### 8.2. Are methods executable?
 
-Một phương pháp có thể hợp lý trên lý thuyết nhưng không phù hợp với hệ thống hiện tại. Ví dụ:
+A method may sound valid in theory yet fail against the current system. Examples:
 
-- Yêu cầu stress test nhưng không có môi trường cô lập đủ tải.
-- Yêu cầu test concurrency nhưng fixture không hỗ trợ dữ liệu độc lập.
-- Yêu cầu kiểm tra timezone nhưng clock không thể điều khiển.
-- Yêu cầu test callback nhưng sandbox không hỗ trợ phát lại callback.
-- Yêu cầu UI automation nhưng giao diện không có selector ổn định và môi trường browser không sẵn sàng.
+- Mandating stress testing without an isolated environment capable of full load.
+- Mandating concurrency tests when fixtures lack independent data support.
+- Mandating timezone tests when clocks cannot be controlled.
+- Mandating callback tests when the sandbox cannot replay callbacks.
+- Mandating UI automation when UI lacks stable selectors and browser runners are unready.
 
-Ghi rõ điều kiện kỹ thuật còn thiếu và phương án để đạt được chúng.
+Explicitly record missing technical conditions and the path to obtain them.
 
-### 8.3. Mức tự động hóa có bền vững không?
+### 8.3. Is the automation level sustainable?
 
-Đánh giá:
+Evaluate:
 
-- Test có ổn định và có mục tiêu rõ?
-- Selector, fixture và helper có thể bảo trì?
-- Pipeline có thời gian phù hợp?
-- Có đủ kỹ năng phát triển và sửa automation?
-- Kết quả có thể chẩn đoán?
-- Có chi phí license, runner và browser grid?
-- Test thủ công có cần giữ cho vùng chưa ổn định hoặc khám phá?
+- Are tests stable with clear objectives?
+- Are selectors, fixtures, and helpers maintainable?
+- Are pipeline runtimes reasonable?
+- Are skills sufficient to develop and fix automation?
+- Are results diagnosable?
+- What are license, runner, and browser grid costs?
+- Should manual testing remain for unstable or exploratory areas?
 
-Không nên đặt mục tiêu tự động hóa 100% mà không xét giá trị, độ ổn định và chi phí sở hữu.
+Never target 100% automation without weighing value, stability, and ownership costs.
 
-## 9. Phương pháp review có hệ thống
+## 9. Systematic Review Methods
 
-### 9.1. Review theo chiều ngang
+### 9.1. Horizontal review
 
-Đọc một chủ đề qua tất cả tài liệu. Ví dụ, chọn chủ đề “quyền truy cập” rồi đối chiếu:
+Read a single topic across all documents. For instance, pick "access permissions" and cross-check:
 
-- Yêu cầu và policy.
+- Requirements and policies.
 - Risk register.
 - Test strategy.
 - Test plan.
-- Test case.
+- Test cases.
 - Data/account plan.
 - Environment plan.
 - Completion criteria.
 - Release report.
 
-Cách này dễ phát hiện cùng một khái niệm được mô tả khác nhau hoặc có tài liệu bỏ sót một phần.
+This readily reveals identical concepts described differently or documents omitting parts.
 
-### 9.2. Review theo chiều dọc
+### 9.2. Vertical review
 
-Đi theo một mục tiêu từ đầu đến cuối:
+Follow one objective from start to finish:
 
-1. Mục tiêu nghiệp vụ.
-2. Rủi ro nếu không đạt.
-3. Tiêu chí chấp nhận.
-4. Phương pháp và test design.
-5. Dữ liệu, môi trường và người thực hiện.
-6. Lịch chạy.
-7. Bằng chứng và kết quả.
-8. Gate và quyết định.
+1. Business objective.
+2. Risk if unmet.
+3. Acceptance criteria.
+4. Approach and test design.
+5. Data, environment, and executor.
+6. Execution schedule.
+7. Evidence and results.
+8. Gate and decision.
 
-Nếu một mắt xích không có, đánh dấu khoảng trống. Ví dụ có risk nhưng không có test; có test nhưng không có dữ liệu; có kết quả nhưng không có tiêu chí để quyết định.
+If a link is missing, flag the gap. For instance, a risk with no test; a test with no data; results with no criteria to decide.
 
-### 9.3. Walkthrough bằng tình huống thực tế
+### 9.3. Scenario walkthrough
 
-Chọn một kịch bản đại diện và yêu cầu nhóm mô tả cách thực hiện từ đầu đến cuối. Ví dụ:
+Pick a representative scenario and ask the team to walk through execution end to end. Examples:
 
-- Một user không có quyền truy cập tài nguyên.
-- Một giao dịch thanh toán bị timeout.
-- Một migration cần rollback.
-- Một service phụ thuộc không sẵn sàng.
-- Một defect Critical được phát hiện trước release.
+- An unauthorized user accesses a resource.
+- A payment transaction times out.
+- A migration needs rollback.
+- A dependent service becomes unavailable.
+- A Critical defect is discovered before release.
 
-Walkthrough giúp kiểm tra tài liệu có đủ thông tin để người thực hiện làm việc hay cần hỏi thêm nhiều quyết định chưa được ghi.
+Walkthroughs test whether documents contain enough info for practitioners to act, or leave unrecorded decisions hanging.
 
-### 9.4. Kiểm tra định lượng
+### 9.4. Quantitative checks
 
-Một số kiểm tra có thể đo:
+Measurable checks include:
 
-- Tổng effort so với năng lực khả dụng.
-- Thời lượng suite so với cửa sổ test.
-- Số test bắt buộc chưa có owner.
-- Số rủi ro chưa liên kết với test hoặc kiểm soát.
-- Số test không có dữ liệu hoặc môi trường.
-- Số phụ thuộc chưa có xác nhận.
-- Số waiver chưa hết hạn hoặc thiếu owner.
-- Số tài liệu quá hạn review.
+- Total effort vs. available capacity.
+- Suite duration vs. test window.
+- Number of mandatory tests lacking owners.
+- Number of risks unlinked to tests or controls.
+- Number of tests lacking data or environments.
+- Number of unconfirmed dependencies.
+- Number of expiring or ownerless waivers.
+- Number of documents overdue for review.
 
-Chỉ số định lượng giúp phát hiện điểm nghẽn nhưng không thay thế đánh giá chuyên môn. Ví dụ, một rủi ro có hậu quả rất lớn có thể cần xử lý ngay dù chỉ có một dòng trong danh sách.
+Quantitative metrics pinpoint bottlenecks without replacing expert judgment. For instance, a single severe-consequence risk may demand immediate action even if it is just one row in a list.
 
-### 9.5. Phỏng vấn và xác minh với owner
+### 9.5. Interviewing and verifying with owners
 
-Hỏi người sở hữu từng phần:
+Ask owners of each section:
 
-- Ai sẽ thực hiện?
-- Khi nào có thể thực hiện?
-- Cần quyền hoặc đầu vào gì?
-- Bằng chứng nào sẽ được lưu?
-- Nếu phụ thuộc không sẵn sàng thì làm gì?
-- Ai có quyền quyết định khi tiêu chí không đạt?
+- Who will execute this?
+- When can it run?
+- What permissions or inputs are needed?
+- What evidence will be saved?
+- What happens if a dependency is unready?
+- Who decides when criteria are unmet?
 
-Sau đó đối chiếu câu trả lời với tài liệu. Nếu cách làm thực tế khác tài liệu, cần cập nhật một trong hai để loại bỏ khoảng cách.
+Cross-check answers against documentation. If real practice differs from documentation, update one or the other to eliminate the gap.
 
-## 10. Phân loại phát hiện và xác định hành động
+## 10. Classifying Findings and Defining Actions
 
-### 10.1. Các loại phát hiện
+### 10.1. Finding categories
 
-| Loại | Mô tả | Ví dụ |
+| Category | Description | Example |
 |---|---|---|
-| Mâu thuẫn | Hai nguồn đưa ra chỉ dẫn không thể đồng thời đúng. | Strategy yêu cầu chạy full suite trước release, lịch lại không có lần chạy đó. |
-| Thiếu thông tin | Thiếu dữ liệu cần thiết để thực thi hoặc quyết định. | Không có owner cho môi trường. |
-| Không truy vết được | Không liên kết mục tiêu/rủi ro với test hoặc bằng chứng. | Rủi ro mất dữ liệu không có test migration. |
-| Không khả thi | Nguồn lực, thời gian hoặc điều kiện không đáp ứng cam kết. | Cần 20 thiết bị nhưng chỉ có 2 thiết bị sẵn có. |
-| Lỗi thời | Tài liệu không còn phản ánh hệ thống hiện tại. | Ma trận browser chứa phiên bản đã ngừng hỗ trợ. |
-| Không rõ thẩm quyền | Không xác định ai phê duyệt hoặc chấp nhận rủi ro. | Waiver được ghi “QA approved” nhưng policy yêu cầu risk owner. |
-| Rủi ro chưa xử lý | Có khoảng trống ảnh hưởng chất lượng hoặc nghĩa vụ. | Test bảo mật bị hoãn mà không có biện pháp thay thế. |
+| Contradiction | Two sources give instructions that cannot both be true. | Strategy mandates full suite before release, yet schedule lacks that run. |
+| Missing information | Lacks data needed to execute or decide. | No owner for an environment. |
+| Untraceable | Objectives/risks unlinked to tests or evidence. | Data loss risk lacks migration tests. |
+| Unfeasible | Resources, time, or conditions fail to meet commitments. | Needs 20 devices while only 2 exist. |
+| Outdated | Document no longer reflects current system. | Browser matrix includes unsupported versions. |
+| Unclear authority | Unclear who approves or accepts risks. | Waiver marked "QA approved" while policy requires risk owner. |
+| Unaddressed risk | Gap affecting quality or obligations. | Security testing deferred without compensating controls. |
 
-### 10.2. Phân mức độ phát hiện
+### 10.2. Finding severity levels
 
-Có thể dùng mức nghiêm trọng:
+Severities can be defined as:
 
-- **Critical:** có thể dẫn đến quyết định phát hành sai, vi phạm nghĩa vụ bắt buộc hoặc bỏ sót rủi ro nghiêm trọng; cần xử lý trước khi phê duyệt.
-- **High:** ảnh hưởng lớn đến phạm vi, bằng chứng hoặc tính khả thi; cần có hành động và owner trước mốc liên quan.
-- **Medium:** gây khó khăn hoặc khoảng trống có phạm vi giới hạn; cần kế hoạch khắc phục.
-- **Low:** vấn đề biên tập, định dạng hoặc cải tiến nhỏ không làm thay đổi quyết định hiện tại.
+- **Critical:** could lead to wrong release decisions, breach mandatory obligations, or miss severe risks; must resolve before approval.
+- **High:** major impact on scope, evidence, or feasibility; requires action and owner before relevant milestones.
+- **Medium:** causes friction or bounded gaps; requires a remediation plan.
+- **Low:** editorial, formatting, or minor improvements not changing current decisions.
 
-Mức độ cần dựa trên hậu quả và thời điểm. Một lỗi chính tả trong tiêu đề thường thấp; một con số ngưỡng sai trong gate phát hành có thể rất cao.
+Severity must reflect consequence and timing. A typo in a heading is usually Low; a wrong threshold number in a release gate can be Very High.
 
-### 10.3. Viết phát hiện có thể hành động
+### 10.3. Writing actionable findings
 
-Mỗi phát hiện nên có:
+Each finding should include:
 
 - ID.
-- Tài liệu và revision.
-- Vị trí hoặc phần liên quan.
-- Mô tả vấn đề.
-- Bằng chứng hoặc ví dụ.
-- Tác động đến mục tiêu, rủi ro hoặc lịch.
-- Mức độ.
-- Đề xuất xử lý.
+- Document and revision.
+- Relevant location or section.
+- Issue description.
+- Evidence or example.
+- Impact on objectives, risks, or schedule.
+- Proposed remediation.
 - Owner.
 - Due date.
-- Trạng thái và bằng chứng đóng.
+- Status and closure evidence.
 
-Ví dụ:
+Example:
 
-“F-07 — High: Test strategy yêu cầu xác minh callback lặp không tạo giao dịch trùng, nhưng test plan không có integration test cho callback lặp và payment sandbox chưa được cấp. Vì vậy, rủi ro giao dịch trùng chưa có bằng chứng. Owner: payment test lead. Hành động: bổ sung test, xác nhận sandbox và cập nhật lịch trước khi phê duyệt release.”
+"F-07 — High: Test strategy mandates verifying repeated callbacks do not create duplicate transactions, yet the test plan lacks integration tests for duplicate callbacks and the payment sandbox is unprovisioned. Consequently, duplicate transaction risk lacks evidence. Owner: payment test lead. Action: add tests, confirm sandbox, and update schedule prior to release approval."
 
-### 10.4. Phân biệt sửa tài liệu với sửa năng lực thực tế
+### 10.4. Distinguishing doc fixes from real capability fixes
 
-Một số phát hiện có thể đóng bằng cách sửa tài liệu, nhưng nhiều vấn đề cần hành động thực tế:
+Some findings close by editing documentation, yet many issues require real-world action:
 
-- Thiếu môi trường: phải cấp phát hoặc điều chỉnh phạm vi.
-- Thiếu kỹ năng: phải bố trí người, đào tạo hoặc review chuyên môn.
-- Thiếu dữ liệu: phải tạo fixture hoặc được cấp nguồn dữ liệu hợp lệ.
-- Lịch không khả thi: phải đổi lịch, nguồn lực hoặc phạm vi.
-- Thiếu quyền: phải hoàn tất quy trình cấp quyền.
-- Thiếu test: phải thiết kế và thực thi test.
+- Missing environment: must provision or adjust scope.
+- Missing skill: must assign staff, train, or get expert review.
+- Missing data: must build fixtures or acquire valid sources.
+- Unfeasible schedule: must adjust dates, resources, or scope.
+- Missing access: must complete permission workflows.
+- Missing tests: must design and run tests.
 
-Chỉ sửa câu chữ để tài liệu có vẻ nhất quán không giải quyết được một điều kiện thực thi đang thiếu.
+Merely polishing wording to make docs look consistent fails to solve a missing execution condition.
 
-## 11. Ví dụ tổng hợp: review tài liệu cho luồng thanh toán
+## 11. Comprehensive Example: Reviewing Payment Flow Documentation
 
-Giả sử bộ tài liệu mô tả một thay đổi payment service. Mục tiêu là xử lý thanh toán đúng số tiền, xác minh callback và tránh giao dịch trùng.
+Suppose the document set describes a payment service change. The goal is processing payments with accurate amounts, verifying callbacks, and preventing duplicate transactions.
 
-### 11.1. Kết quả đối chiếu ban đầu
+### 11.1. Initial cross-check findings
 
-| Chủ đề | Strategy | Test plan / tài liệu khác | Nhận xét |
+| Topic | Strategy | Test Plan / Other Docs | Observation |
 |---|---|---|---|
-| Tính đúng số tiền | Unit và API test cho giá, thuế, phí. | Có test tổng tiền nhưng thiếu giá trị biên giảm giá. | Thiếu bao phủ một rủi ro. |
-| Callback giả mạo | Yêu cầu xác minh chữ ký. | Có test chữ ký sai trên API. | Nhất quán, cần xác minh bằng chứng. |
-| Callback lặp | Integration test bắt buộc. | Chỉ có mock callback, không có test với sandbox. | Khoảng trống bằng chứng tích hợp. |
-| Môi trường | Payment sandbox cần sẵn sàng. | Environment plan chưa có owner hoặc ngày cấp. | Chưa khả thi về phụ thuộc. |
-| Lịch | Full regression trước release. | Lịch không có cửa sổ cho full suite và retest. | Mâu thuẫn về lịch. |
-| Trách nhiệm | Security review cho luồng callback. | Resource plan không có người review bảo mật. | Thiếu nguồn lực và owner. |
-| Tiêu chí release | Không còn lỗi Critical/High chưa được chấp nhận đúng thẩm quyền. | Release checklist chỉ ghi “không còn bug”. | Định nghĩa không tương thích. |
+| Accurate amounts | Unit and API tests for price, tax, fees. | Has total tests, misses discount boundary values. | Missing coverage for a risk. |
+| Spoofed callbacks | Mandates signature verification. | Has invalid-signature API tests. | Consistent; verify evidence. |
+| Duplicate callbacks | Mandatory integration tests. | Only mocked callbacks, no sandbox tests. | Integration evidence gap. |
+| Environments | Payment sandbox must be ready. | Environment plan lacks owner or provision date. | Unfeasible on dependency. |
+| Schedule | Full regression before release. | Schedule has no window for full suite and retest. | Schedule conflict. |
+| Responsibilities | Security review for callback flow. | Resource plan lacks security reviewer. | Missing resource and owner. |
+| Release criteria | Zero Critical/High bugs without authorized acceptance. | Release checklist just says "zero bugs". | Incompatible definitions. |
 
-### 11.2. Đánh giá khả năng thực hiện
+### 11.2. Feasibility assessment
 
-Nhóm xác minh:
+The team verifies:
 
-- Payment sandbox có được cấp trước ngày test không?
-- Có tài khoản và secret riêng cho test run không?
-- Có thể gửi callback lặp và callback sai chữ ký không?
-- Log/trace có đủ để xác định transaction ID?
-- Có người có chuyên môn review bảo mật không?
-- Lịch còn thời gian cho full regression, triage và retest không?
+- Will the payment sandbox be provisioned before test start?
+- Are dedicated accounts and secrets ready per test run?
+- Can duplicate callbacks and invalid-signature callbacks be sent?
+- Are logs/traces sufficient to identify transaction IDs?
+- Is there someone skilled to perform the security review?
+- Does the schedule leave time for full regression, triage, and retesting?
 
-Nếu câu trả lời là không, cần thay đổi kế hoạch hoặc điều kiện phê duyệt. Không thể coi các mục này đã sẵn sàng chỉ vì tài liệu ghi “sẽ kiểm tra”.
+If any answer is no, adjust the plan or approval conditions. Never treat items as ready just because the document says "will test".
 
-### 11.3. Kế hoạch xử lý phát hiện
+### 11.3. Remediation plan for findings
 
-1. Bổ sung test biên giảm giá và xác định dữ liệu.
-2. Xác nhận sandbox, owner, credential và ngày sẵn sàng.
-3. Bổ sung integration test callback lặp với dependency phù hợp.
-4. Bố trí security reviewer và xác định thời gian review.
-5. Cập nhật lịch full regression, triage và retest.
-6. Đồng bộ release criteria với severity và quy trình waiver.
-7. Chạy walkthrough lại để xác nhận toàn bộ luồng có thể thực hiện.
+1. Add discount boundary tests and define data.
+2. Confirm sandbox, owner, credentials, and readiness date.
+3. Add duplicate-callback integration tests with appropriate dependencies.
+4. Assign security reviewer and schedule review time.
+5. Update schedule for full regression, triage, and retesting.
+6. Align release criteria with severity definitions and waiver workflow.
+7. Re-run walkthrough to verify the entire flow is executable.
 
-### 11.4. Điều kiện kết luận review
+### 11.4. Review sign-off conditions
 
-Tài liệu có thể được đề xuất phê duyệt khi:
+Documentation can be recommended for approval when:
 
-- Mục tiêu và rủi ro có liên kết đến tiêu chí và test.
-- Các mâu thuẫn quan trọng đã được giải quyết.
-- Môi trường, dữ liệu và phụ thuộc có owner cùng thời điểm sẵn sàng.
-- Nguồn lực và kỹ năng phù hợp đã được xác nhận.
-- Lịch có thời gian thực thi và xử lý kết quả.
-- Gate và quyền phê duyệt được định nghĩa rõ.
-- Khoảng trống còn lại có mức độ, owner và quyết định phù hợp.
+- Objectives and risks link to criteria and tests.
+- Major contradictions are resolved.
+- Environments, data, and dependencies have owners and readiness dates.
+- Appropriate resources and skills are confirmed.
+- Schedule leaves time for execution and handling results.
+- Gates and approval authority are clearly defined.
+- Remaining gaps have severity, owners, and proper decisions.
 
-## 12. Quản lý thay đổi sau review
+## 12. Managing Changes After Review
 
-### 12.1. Thiết lập baseline đã được phê duyệt
+### 12.1. Establishing an approved baseline
 
-Sau review, lưu revision được phê duyệt và trạng thái. Các thay đổi sau đó cần được phân loại theo mức ảnh hưởng. Sửa lỗi chính tả có thể không cần review lại toàn bộ; thay đổi phạm vi, gate hoặc nguồn lực có thể cần đánh giá tác động.
+After review, save the approved revision and status. Subsequent changes must be categorized by impact. Typo fixes may skip full re-review; changes to scope, gates, or resources may require impact analysis.
 
-### 12.2. Xác định trigger review lại
+### 12.2. Defining re-review triggers
 
-Nên review lại khi:
+Re-review when:
 
-- Yêu cầu hoặc acceptance criteria thay đổi.
-- Kiến trúc hoặc dependency thay đổi.
-- Phạm vi sản phẩm hoặc nền tảng hỗ trợ thay đổi.
-- Lịch phát hành hoặc nguồn lực thay đổi đáng kể.
-- Có production escape hoặc incident nghiêm trọng.
-- Môi trường, dữ liệu hoặc công cụ thay đổi.
-- Chính sách bảo mật hoặc tuân thủ thay đổi.
-- Waiver hết hạn hoặc rủi ro tăng.
+- Requirements or acceptance criteria change.
+- Architecture or dependencies change.
+- Product scope or supported platforms change.
+- Release schedule or resources change significantly.
+- Production escapes or severe incidents occur.
+- Environments, data, or tools change.
+- Security or compliance policies change.
+- Waivers expire or risks increase.
 
-Không cần đợi đến kỳ review định kỳ nếu có thay đổi làm tài liệu hiện tại không còn đúng.
+Do not wait for the scheduled review cycle if a change renders current documentation inaccurate.
 
-### 12.3. Giữ lịch sử và truy vết
+### 12.3. Keeping history and traceability
 
-Mỗi thay đổi quan trọng nên ghi:
+Every significant change should log:
 
-- Nội dung trước và sau.
-- Lý do.
-- Người đề xuất và phê duyệt.
-- Tác động đến test, lịch, nguồn lực và rủi ro.
-- Ngày hiệu lực.
-- Kết quả xác minh sau thay đổi.
+- Prior and updated content.
+- Rationale.
+- Proposer and approver.
+- Impact on tests, schedule, resources, and risks.
+- Effective date.
+- Post-change verification results.
 
-Lịch sử giúp hiểu tại sao một quyết định được đưa ra và liệu giả định ban đầu còn đúng không.
+History explains why a decision was made and whether initial assumptions still hold.
 
-### 12.4. Rà soát định kỳ
+### 12.4. Periodic reviews
 
-Ngay cả khi không có thay đổi lớn, cần xem lại tài liệu theo chu kỳ phù hợp. Review định kỳ có thể phát hiện:
+Even without major changes, review documentation on a suitable cadence. Periodic reviews can catch:
 
-- Link hỏng hoặc owner đã thay đổi.
-- Công cụ và phiên bản đã lỗi thời.
-- Test suite không còn chạy.
-- Môi trường không còn được hỗ trợ.
-- Waiver hết hạn.
-- Lịch chạy không còn phù hợp với tốc độ phát triển.
-- Tài liệu không còn phản ánh quy trình thực tế.
+- Broken links or changed owners.
+- Outdated tools and versions.
+- Suites that no longer run.
+- Environments no longer supported.
+- Expired waivers.
+- Schedules no longer matching development pace.
+- Docs no longer reflecting actual processes.
 
-Tần suất review phụ thuộc mức độ biến động và rủi ro. Tài liệu release hoặc môi trường thay đổi thường xuyên có thể cần rà soát theo từng release; nguyên tắc chung có thể review theo quý hoặc theo chu kỳ quản trị của tổ chức.
+Review frequency depends on volatility and risk. Frequently changing release or environment docs may need per-release checks; general principles can be reviewed quarterly or per organizational governance cycles.
 
-## 13. Tổ chức buổi review và theo dõi hành động
+## 13. Organizing Review Meetings and Tracking Actions
 
-### 13.1. Thành phần tham gia
+### 13.1. Participants
 
-Tùy phạm vi, có thể gồm:
+Depending on scope, may include:
 
-- QA/test lead.
-- Product owner hoặc business analyst.
-- Engineering lead/architect.
-- Developer hoặc service owner.
-- DevOps/SRE hoặc environment owner.
-- Security/privacy/compliance.
+- QA / test lead.
+- Product owner or business analyst.
+- Engineering lead / architect.
+- Developer or service owner.
+- DevOps / SRE or environment owner.
+- Security / privacy / compliance.
 - Data owner.
 - Release manager.
 
-Mời đúng người có hiểu biết và quyền quyết định. Không cần tất cả vai trò tham dự mọi buổi review, nhưng các rủi ro chuyên môn phải được đánh giá bởi người phù hợp.
+Invite the right people with knowledge and decision authority. Not all roles need to attend every review, yet domain risks must be assessed by qualified roles.
 
-### 13.2. Agenda tham khảo
+### 13.2. Reference agenda
 
-1. Xác nhận mục tiêu, phạm vi và revision tài liệu.
-2. Review mục tiêu, yêu cầu và rủi ro.
-3. Đối chiếu chiến lược, kế hoạch, test và tiêu chí.
-4. Walkthrough một hoặc nhiều tình huống thực tế.
-5. Xác minh thời gian, kỹ năng, môi trường, dữ liệu và phụ thuộc.
-6. Xem các mâu thuẫn, khoảng trống và waiver.
-7. Phân mức phát hiện và giao owner.
-8. Xác định điều kiện phê duyệt hoặc review lại.
+1. Confirm objectives, scope, and document revisions.
+2. Review objectives, requirements, and risks.
+3. Cross-check strategy, plans, tests, and criteria.
+4. Walk through one or more real-world scenarios.
+5. Verify time, skills, environments, data, and dependencies.
+6. Inspect contradictions, gaps, and waivers.
+7. Rate findings and assign owners.
+8. Set approval or re-review conditions.
 
-### 13.3. Theo dõi đến khi đóng
+### 13.3. Tracking through closure
 
-Mỗi phát hiện cần trạng thái và bằng chứng đóng. Ví dụ:
+Each finding needs status and closure evidence. Examples:
 
 - OPEN.
 - IN PROGRESS.
 - BLOCKED.
 - READY FOR REVIEW.
 - CLOSED.
-- ACCEPTED WITH RISK, nếu đúng thẩm quyền và có thời hạn.
+- ACCEPTED WITH RISK, if properly authorized and time-bound.
 
-Không đóng phát hiện chỉ vì đã sửa tài liệu. Reviewer cần xác minh thay đổi có giải quyết nguyên nhân và điều kiện thực thi hay không.
+Do not close a finding solely because the document was edited. Reviewers must verify whether the change resolved the root cause and execution conditions.
 
-## 14. Mẫu checklist và báo cáo review
+## 14. Review Checklists and Report Templates
 
-### 14.1. Mẫu danh mục tài liệu
+### 14.1. Document inventory template
 
 ~~~text
-Tên tài liệu:
-Mục đích:
-Phạm vi:
+Document Name:
+Purpose:
+Scope:
 Owner:
 Revision:
-Trạng thái:
-Ngày hiệu lực:
-Ngày review gần nhất:
-Ngày review kế tiếp:
-Nguồn chuẩn / tài liệu liên quan:
+Status:
+Effective Date:
+Last Review Date:
+Next Review Date:
+Authoritative Source / Related Docs:
 ~~~
 
-### 14.2. Mẫu ghi nhận phát hiện
+### 14.2. Finding record template
 
 ~~~text
 Finding ID:
-Loại phát hiện:
-Mức độ:
-Tài liệu / revision / vị trí:
+Finding Category:
+Severity:
+Document / Revision / Location:
 
-Mô tả:
-Bằng chứng:
-Mục tiêu hoặc rủi ro bị ảnh hưởng:
-Tác động đến phạm vi / lịch / nguồn lực:
-Đề xuất xử lý:
+Description:
+Evidence:
+Affected Objectives or Risks:
+Impact on Scope / Schedule / Resources:
+Proposed Remediation:
 Owner:
-Due date:
-Trạng thái:
-Bằng chứng đóng:
-Reviewer xác nhận:
+Due Date:
+Status:
+Closure Evidence:
+Reviewer Confirmation:
 ~~~
 
-### 14.3. Mẫu kết luận review
+### 14.3. Review conclusion template
 
 ~~~text
-Sản phẩm / module / release:
-Phạm vi review:
-Tài liệu và revision đã xem:
-Người tham gia:
-Ngày review:
+Product / Module / Release:
+Review Scope:
+Reviewed Documents and Revisions:
+Participants:
+Review Date:
 
-Kết quả nhất quán:
-- Mục tiêu và phạm vi:
-- Thuật ngữ và định nghĩa:
-- Tầng kiểm thử và bằng chứng:
-- Tiêu chí và gate:
-- Vai trò và quyền:
-- Dữ liệu và môi trường:
-- Lịch và nguồn lực:
+Consistency Findings:
+- Objectives and scope:
+- Terminology and definitions:
+- Test levels and evidence:
+- Criteria and gates:
+- Roles and authority:
+- Data and environments:
+- Schedule and resources:
 
-Kết quả khả thi:
-- Thời gian và capacity:
-- Kỹ năng và owner:
-- Môi trường / công cụ / license:
-- Dữ liệu và quyền truy cập:
-- Dependency và phương án dự phòng:
+Feasibility Findings:
+- Time and capacity:
+- Skills and owners:
+- Environments / tools / licenses:
+- Data and access rights:
+- Dependencies and contingency plans:
 
 Critical findings:
 High findings:
 Medium / Low findings:
-Waiver / rủi ro được chấp nhận:
-Điều kiện trước khi phê duyệt:
-Quyết định: APPROVED / APPROVED WITH ACTIONS / NOT APPROVED
-Người phê duyệt:
-Ngày review lại:
+Waivers / accepted risks:
+Conditions prior to approval:
+Decision: APPROVED / APPROVED WITH ACTIONS / NOT APPROVED
+Approver:
+Re-review date:
 ~~~
 
-### 14.4. Checklist trước khi phê duyệt tài liệu
+### 14.4. Pre-approval documentation checklist
 
-- [ ] Tài liệu có owner, revision, phạm vi và trạng thái rõ.
-- [ ] Nguồn chuẩn cho yêu cầu, policy và quyết định đã được xác định.
-- [ ] Mục tiêu, phạm vi và rủi ro nhất quán giữa các tài liệu.
-- [ ] Thuật ngữ, định nghĩa và trạng thái được dùng thống nhất.
-- [ ] Rủi ro quan trọng truy vết đến tiêu chí, test và bằng chứng.
-- [ ] Test plan thực hiện được các cam kết trong strategy.
-- [ ] Entry/exit criteria, gate và waiver được định nghĩa.
-- [ ] Lịch có đủ thời gian cho setup, execution, triage và retest.
-- [ ] Nguồn lực, kỹ năng và quyền được xác nhận.
-- [ ] Môi trường, dữ liệu, công cụ và dependency có owner.
-- [ ] Giới hạn và bằng chứng thay thế được ghi rõ.
-- [ ] Các phát hiện có severity, owner, due date và trạng thái.
-- [ ] Thay đổi sau review có baseline và lịch sử.
-- [ ] Có ngày hoặc trigger review lại.
+- [ ] Document has clear owner, revision, scope, and status.
+- [ ] Authoritative sources for requirements, policies, and decisions are identified.
+- [ ] Objectives, scope, and risks are consistent across documents.
+- [ ] Terminology, definitions, and statuses are used consistently.
+- [ ] Critical risks trace to criteria, tests, and evidence.
+- [ ] Test plan executes strategy commitments.
+- [ ] Entry/exit criteria, gates, and waivers are defined.
+- [ ] Schedule includes enough time for setup, execution, triage, and retesting.
+- [ ] Resources, skills, and permissions are confirmed.
+- [ ] Environments, data, tools, and dependencies have owners.
+- [ ] Limitations and alternative evidence are clearly recorded.
+- [ ] Findings have severity, owners, due dates, and statuses.
+- [ ] Post-review changes have baselines and history.
+- [ ] Re-review date or triggers exist.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-- **Chỉ đọc từng tài liệu riêng lẻ:** bỏ lỡ mâu thuẫn giữa các tài liệu.
-- **Coi tài liệu mới nhất là nguồn chuẩn:** có thể bỏ qua quyền sở hữu và phê duyệt.
-- **Review câu chữ mà không walkthrough:** tài liệu có thể đẹp nhưng không thực thi được.
-- **Không kiểm tra nguồn lực thực tế:** tên người trong kế hoạch không chứng minh họ có thời gian hoặc kỹ năng.
-- **Không xác minh môi trường và dữ liệu:** kế hoạch phụ thuộc vào tài nguyên chưa tồn tại.
-- **Không kiểm tra truy vết:** rủi ro quan trọng không có test hoặc bằng chứng.
-- **Coi mock là bằng chứng tích hợp thật:** bỏ qua giới hạn của dependency mô phỏng.
-- **Không tính thời gian triage và retest:** lịch kết thúc ngay sau khi suite chạy.
-- **Giao phát hiện cho một nhóm chung:** không có người chịu trách nhiệm.
-- **Đóng phát hiện chỉ bằng sửa tài liệu:** nguyên nhân thực tế vẫn còn.
-- **Không cập nhật baseline:** nhóm không biết revision nào được phê duyệt.
-- **Không review lại sau incident hoặc thay đổi lớn:** tài liệu dần lệch khỏi sản phẩm.
+- **Reading each document in isolation:** misses contradictions across documents.
+- **Treating the newest doc as authoritative:** may bypass ownership and approvals.
+- **Wording reviews without walkthroughs:** documents look good yet cannot be executed.
+- **Not checking actual resource availability:** names in a plan do not prove time or skills exist.
+- **Not verifying environments and data:** plans depend on nonexistent resources.
+- **Skipping traceability checks:** critical risks lack tests or evidence.
+- **Treating mocks as real integration evidence:** ignores limits of simulated dependencies.
+- **Omitting triage and retest time:** schedule ends right after suites run.
+- **Assigning findings to a generic team:** nobody feels accountable.
+- **Closing findings merely via document edits:** underlying real issues remain.
+- **Failing to update baselines:** team does not know which revision was approved.
+- **Failing to re-review after incidents or major changes:** documents drift away from the product.
 
-## Kết luận
+## Conclusion
 
-Đánh giá tài liệu chiến lược cần kiểm tra cả sự nhất quán giữa mục tiêu, rủi ro, phạm vi, test, tiêu chí, vai trò và lịch; đồng thời xác minh con người, kỹ năng, thời gian, môi trường, dữ liệu, công cụ và phụ thuộc có đủ để thực hiện hay không. Review theo chiều ngang, chiều dọc, walkthrough tình huống và kiểm tra nguồn lực giúp phát hiện mâu thuẫn cũng như khoảng trống thực tế. Khi mỗi phát hiện có bằng chứng, mức độ, owner và hành động đóng rõ ràng, tài liệu sẽ trở thành kế hoạch có thể thực hiện, theo dõi và cập nhật thay vì chỉ là cam kết trên giấy.
+Evaluating strategy documentation requires checking both consistency across objectives, risks, scope, tests, criteria, roles, and schedules, as well as verifying whether people, skills, time, environments, data, tools, and dependencies suffice to execute. Horizontal reviews, vertical reviews, scenario walkthroughs, and resource checks uncover contradictions as well as practical gaps. When every finding has evidence, severity, an owner, and clear closure actions, documentation becomes an executable, trackable, and maintainable plan rather than mere promises on paper.

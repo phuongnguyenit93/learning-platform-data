@@ -1,25 +1,25 @@
-# Tomcat, JVM và hệ điều hành phối hợp như thế nào
+# How Tomcat, the JVM, and the operating system work together
 
-Apache Tomcat là servlet container chạy bên trong một tiến trình Java. Khi một ứng dụng web nhận request, Tomcat điều phối vòng đời servlet và xử lý HTTP; JVM thực thi mã Java, quản lý bộ nhớ và luồng; hệ điều hành cấp CPU, bộ nhớ ảo, socket mạng, file và quyền truy cập tài nguyên. Ba lớp này cùng tham gia vào một request, vì vậy lỗi hoặc giới hạn ở bất kỳ lớp nào cũng có thể biểu hiện thành lỗi của ứng dụng.
+Apache Tomcat is a servlet container that runs inside a Java process. When a web application receives a request, Tomcat orchestrates the servlet lifecycle and handles HTTP; the JVM executes Java code, manages memory and threads; the operating system provides CPU, virtual memory, network sockets, files, and resource access permissions. All three layers participate in a request, so an error or limit at any layer can surface as an application failure.
 
-Có thể hình dung một Tomcat instance như một tiến trình Java duy nhất chứa nhiều thành phần Tomcat và có thể phục vụ nhiều web application. Mỗi ứng dụng có Context và classloader riêng, nhưng chúng vẫn chia sẻ JVM, CPU, giới hạn bộ nhớ và tài nguyên của tiến trình. Đây là điểm quan trọng khi triển khai và vận hành Tomcat trong production.
+You can picture a Tomcat instance as a single Java process containing multiple Tomcat components and capable of serving multiple web applications. Each application has its own Context and classloader, yet they still share the JVM, CPU, memory limits, and process resources. This is an important point when deploying and operating Tomcat in production.
 
-## 1. Ba lớp và trách nhiệm của từng lớp
+## 1. The three layers and each layer's responsibilities
 
-| Thành phần | Trách nhiệm chính | Ví dụ tài nguyên hoặc hoạt động |
+| Component | Primary responsibility | Example resources or activities |
 |---|---|---|
-| Hệ điều hành (OS) | Quản lý tiến trình, lập lịch CPU, bộ nhớ ảo, TCP/IP, file và quyền truy cập | PID, native thread, socket, file descriptor, filesystem, giới hạn container |
-| JVM | Tạo môi trường thực thi Java, nạp class, biên dịch JIT, quản lý heap và garbage collection | Heap, Metaspace, code cache, thread stack, GC, JIT |
-| Tomcat | Nhận và phân phối HTTP request, quản lý web application và thực thi Servlet API | Connector, Executor, Engine, Host, Context, Wrapper, Filter, Servlet, Session |
+| Operating System (OS) | Manages processes, CPU scheduling, virtual memory, TCP/IP, files, and access permissions | PID, native threads, sockets, file descriptors, filesystem, container limits |
+| JVM | Creates the Java execution environment, loads classes, performs JIT compilation, manages heap and garbage collection | Heap, Metaspace, code cache, thread stacks, GC, JIT |
+| Tomcat | Receives and dispatches HTTP requests, manages web applications, and implements the Servlet API | Connector, Executor, Engine, Host, Context, Wrapper, Filter, Servlet, Session |
 
-Tomcat không tự quản lý CPU hay mở một hệ điều hành riêng. Nó gọi các API Java; JVM hiện thực các API đó bằng runtime và thư viện nền tảng; JVM tiếp tục sử dụng các dịch vụ của OS. Chẳng hạn, khi Connector mở cổng HTTP, Tomcat yêu cầu JVM tạo socket, còn OS tạo socket trong kernel và quản lý trạng thái TCP tương ứng.
+Tomcat does not manage the CPU directly or create its own operating system. It calls Java APIs; the JVM implements those APIs using its runtime and platform libraries; the JVM in turn uses OS services. For example, when the Connector opens an HTTP port, Tomcat asks the JVM to create a socket, and the OS creates the socket in the kernel and manages the corresponding TCP state.
 
-Một Tomcat process thường có quan hệ như sau:
+A Tomcat process typically has the following relationships:
 
 ```mermaid
 flowchart TB
-    OS["Hệ điều hành<br/>CPU · RAM · TCP/IP · Filesystem"]
-    JVM["Một tiến trình JVM<br/>Heap · GC · JIT · Native threads"]
+    OS["Operating System<br/>CPU · RAM · TCP/IP · Filesystem"]
+    JVM["Single JVM Process<br/>Heap · GC · JIT · Native threads"]
     TOMCAT["Apache Tomcat<br/>Catalina · Coyote · Connector"]
     APP1["Web application A<br/>Context + Webapp ClassLoader"]
     APP2["Web application B<br/>Context + Webapp ClassLoader"]
@@ -29,32 +29,32 @@ flowchart TB
     TOMCAT --> APP2
 ```
 
-Hai ứng dụng có thể tách biệt về namespace class và cấu hình Context, nhưng không có ranh giới tiến trình như hai dịch vụ độc lập. Một ứng dụng tiêu thụ quá nhiều heap, CPU hoặc thread có thể ảnh hưởng đến ứng dụng còn lại trong cùng Tomcat instance.
+Two applications can be isolated in class namespaces and Context configuration, but they do not have a process boundary like two independent services. One application consuming excessive heap, CPU, or threads can affect the other application in the same Tomcat instance.
 
-## 2. Từ lệnh khởi động đến tiến trình Java
+## 2. From startup command to Java process
 
-Khi quản trị viên khởi động Tomcat bằng service manager hoặc script, OS tạo tiến trình Java. Trên Linux, tiến trình thường được quản lý bởi systemd; trên Windows, nó có thể chạy dưới dạng Windows Service. Các script như `catalina.sh` hoặc `catalina.bat` chuẩn bị biến môi trường và tham số JVM trước khi gọi Java.
+When an administrator starts Tomcat via a service manager or script, the OS creates a Java process. On Linux, the process is often managed by systemd; on Windows, it can run as a Windows Service. Scripts such as `catalina.sh` or `catalina.bat` prepare environment variables and JVM arguments before invoking Java.
 
-Các biến thường gặp:
+Common variables:
 
-- `JAVA_HOME`: vị trí JDK/JRE được dùng để chạy Tomcat.
-- `CATALINA_HOME`: thư mục cài đặt Tomcat, thường chứa `bin`, `lib` và các file mặc định.
-- `CATALINA_BASE`: thư mục cấu hình và dữ liệu của một instance; hữu ích khi chạy nhiều instance dùng chung một bản cài đặt.
-- `CATALINA_OPTS`: các tùy chọn JVM dành cho tiến trình Tomcat, ví dụ giới hạn heap hoặc bật ghi log GC.
-- `JAVA_OPTS`: tùy chọn Java được script sử dụng ở các lệnh khởi động và một số lệnh quản trị khác; cần cân nhắc phạm vi áp dụng trước khi đặt tham số chỉ dành cho runtime.
+- `JAVA_HOME`: location of the JDK/JRE used to run Tomcat.
+- `CATALINA_HOME`: Tomcat installation directory, typically containing `bin`, `lib`, and default files.
+- `CATALINA_BASE`: configuration and data directory for an instance; useful when running multiple instances sharing a single installation.
+- `CATALINA_OPTS`: JVM options intended for the Tomcat process, such as heap limits or enabling GC logging.
+- `JAVA_OPTS`: Java options used by scripts across startup and several administrative commands; consider the scope of applicability before placing runtime-only flags here.
 
-Sau khi tiến trình Java chạy, lớp Bootstrap của Tomcat khởi tạo Catalina. Catalina đọc cấu hình máy chủ, tạo Service và Engine, khởi động Connector, sau đó triển khai các web application được cấu hình. Khi một WAR được triển khai, Tomcat tạo Context tương ứng, thiết lập classloader cho ứng dụng và khởi tạo các thành phần web theo vòng đời của chúng.
+Once the Java process is running, Tomcat's `Bootstrap` class initializes Catalina. Catalina reads the server configuration, creates the Service and Engine, starts the Connectors, and then deploys configured web applications. When a WAR is deployed, Tomcat creates the corresponding Context, sets up the application's classloader, and initializes web components according to their lifecycles.
 
-Sơ đồ rút gọn:
+Simplified diagram:
 
 ```text
 systemd / Windows Service
         |
         v
-Tiến trình Java (PID)
+Java Process (PID)
         |
         v
-JVM khởi tạo
+JVM Initialization
         |
         v
 Tomcat Bootstrap -> Catalina
@@ -66,19 +66,19 @@ Tomcat Bootstrap -> Catalina
                                   +--> Filter / Servlet
 ```
 
-Nếu Tomcat không khởi động, cần xác định lỗi thuộc giai đoạn nào: OS không tạo được tiến trình, JVM không khởi tạo được, Tomcat không đọc được cấu hình, Connector không bind được cổng hay ứng dụng không deploy được. Một thông báo “Tomcat failed to start” tự nó chưa chỉ ra lớp gây lỗi.
+If Tomcat fails to start, determine which stage failed: the OS could not spawn the process, the JVM could not initialize, Tomcat could not read configuration, the Connector could not bind the port, or an application failed to deploy. A message saying "Tomcat failed to start" by itself does not pinpoint the failing layer.
 
-## 3. Một HTTP request đi qua ba lớp ra sao?
+## 3. How does an HTTP request travel through the three layers?
 
-Khi client gửi request đến Tomcat, đường đi khái quát như sau:
+When a client sends a request to Tomcat, the general path is as follows:
 
-1. Client gửi gói TCP đến địa chỉ và cổng của máy chủ.
-2. Kernel của OS xử lý TCP, đưa kết nối đến listening socket mà Connector đã mở.
-3. Connector của Tomcat nhận kết nối. Với NIO connector, Acceptor tiếp nhận kết nối mới và Poller theo dõi sự kiện I/O trên các socket.
-4. Khi có dữ liệu cần xử lý, Tomcat phân tích HTTP và sử dụng thread xử lý request từ Executor hoặc thread pool tương ứng.
-5. Request đi qua cấu trúc Container: Engine → Host → Context → Wrapper. Wrapper đại diện cho Servlet được ánh xạ.
-6. Các Filter chạy theo chuỗi đã cấu hình, sau đó Servlet xử lý request và tạo response.
-7. Tomcat ghi response qua Connector; JVM gọi API socket và kernel của OS gửi dữ liệu về client.
+1. The client sends TCP packets to the server's address and port.
+2. The OS kernel handles TCP and routes the connection to the listening socket opened by the Connector.
+3. Tomcat's Connector accepts the connection. With the NIO connector, the Acceptor accepts new connections and the Poller monitors I/O events on sockets.
+4. When data is ready to process, Tomcat parses HTTP and uses a request-processing thread from the corresponding Executor or thread pool.
+5. The request traverses the Container hierarchy: Engine → Host → Context → Wrapper. The Wrapper represents the mapped Servlet.
+6. Filters execute in their configured chain, and then the Servlet processes the request and creates the response.
+7. Tomcat writes the response through the Connector; the JVM calls socket APIs, and the OS kernel sends the data back to the client.
 
 ```mermaid
 sequenceDiagram
@@ -98,18 +98,18 @@ sequenceDiagram
     K-->>C: TCP packets
 ```
 
-Đây là mô hình khái niệm. Chi tiết luồng xử lý phụ thuộc Connector, phiên bản Tomcat, cấu hình Executor và trạng thái kết nối. Với NIO, một kết nối đang chờ dữ liệu không nhất thiết chiếm riêng một request thread trong toàn bộ thời gian chờ. Tuy vậy, phần xử lý ứng dụng vẫn cần năng lực thực thi và có thể bị giới hạn bởi thread pool.
+This is a conceptual model. Detailed processing depends on the Connector, Tomcat version, Executor configuration, and connection state. With NIO, an idle connection waiting for data does not necessarily occupy a dedicated request thread for the entire wait duration. Even so, application processing still requires execution capacity and can be constrained by the thread pool.
 
-### Các giới hạn kết nối không đồng nghĩa với nhau
+### Connection limits are not synonymous
 
-Một Connector thường có một số giới hạn cần phân biệt:
+A Connector typically has several limits that must be distinguished:
 
-- `maxConnections`: số kết nối đồng thời mà Connector quản lý.
-- `maxThreads`: số thread tối đa được dùng để xử lý request khi Connector sử dụng thread pool nội bộ.
-- `acceptCount`: độ dài hàng đợi kết nối chờ khi giới hạn kết nối đã đạt; giá trị thực tế còn chịu ảnh hưởng của OS và backlog của socket.
-- `connectionTimeout`: thời gian chờ trong một số giai đoạn đọc request hoặc thiết lập kết nối theo cấu hình Connector.
+- `maxConnections`: maximum number of concurrent connections managed by the Connector.
+- `maxThreads`: maximum number of threads used to process requests when the Connector uses an internal thread pool.
+- `acceptCount`: length of the queue for waiting connections when the connection limit is reached; the effective value is also influenced by the OS and socket backlog.
+- `connectionTimeout`: wait timeout during certain phases of reading a request or establishing a connection depending on Connector configuration.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```xml
 <Connector
@@ -121,50 +121,50 @@ Ví dụ cấu hình minh họa:
     connectionTimeout="20000" />
 ```
 
-Các con số trên chỉ là giá trị ví dụ, không phải cấu hình tối ưu mặc định cho mọi hệ thống. Tăng `maxConnections` không tự làm ứng dụng xử lý nhanh hơn; tăng `maxThreads` cũng không giải quyết được truy vấn database chậm hoặc CPU đã bão hòa.
+These numbers are example values, not default optimal settings for every system. Increasing `maxConnections` alone does not make the application faster; increasing `maxThreads` also does not fix slow database queries or saturated CPU.
 
-## 4. Thread của Tomcat được OS lập lịch
+## 4. Tomcat threads are scheduled by the OS
 
-Thread pool của Tomcat giúp tái sử dụng các thread để xử lý request. Với platform thread thông thường, mỗi Java thread được JVM ánh xạ tới một native thread do OS lập lịch. OS quyết định khi nào thread được chạy trên CPU, bị tạm dừng hoặc chuyển sang trạng thái chờ I/O.
+Tomcat's thread pool reuses threads to process requests. With standard platform threads, each Java thread is mapped by the JVM to a native thread scheduled by the OS. The OS decides when a thread runs on a CPU core, gets preempted, or moves into an I/O wait state.
 
-Điều này tạo ra một số hệ quả vận hành:
+This leads to several operational consequences:
 
-- Nếu request chờ database hoặc dịch vụ bên ngoài quá lâu, thread xử lý request có thể bị giữ trong trạng thái chờ. Khi nhiều request cùng chờ, pool có thể cạn dù CPU vẫn chưa bận.
-- Nếu đặt quá nhiều thread, tiến trình tiêu thụ thêm bộ nhớ stack và OS phải quản lý nhiều native thread hơn. Context switching tăng có thể làm giảm hiệu quả.
-- Nếu đặt quá ít thread, request phải chờ được phân phối dù máy chủ còn khả năng xử lý.
-- Nếu tác vụ chủ yếu tiêu thụ CPU, thêm thread thường không làm tăng thông lượng vượt quá năng lực CPU hiện có.
+- If requests wait too long for a database or external service, request-processing threads can be held in a waiting state. When many requests wait at the same time, the pool can be exhausted even while CPU remains idle.
+- Setting too many threads causes the process to consume more stack memory and forces the OS to manage more native threads. Increased context switching can degrade efficiency.
+- Setting too few threads leaves requests waiting to be dispatched even when the server still has spare capacity.
+- If the workload is primarily CPU-bound, adding threads generally cannot increase throughput beyond available CPU capacity.
 
-Khi điều tra hiện tượng request chậm, hãy xem đồng thời số thread đang bận, số thread đang chờ, thời gian xử lý request, CPU và thời gian chờ ở database hoặc dịch vụ phụ thuộc. Một thread dump giúp xác định thread đang chạy, đang block trên lock hay đang chờ I/O. Không nên chỉ nhìn số lượng thread rồi kết luận pool cần tăng.
+When investigating slow requests, examine busy threads, waiting threads, request processing time, CPU, and wait time at databases or dependent services together. A thread dump helps identify whether threads are running, blocked on locks, or waiting on I/O. Never look solely at thread count and conclude the pool needs to be increased.
 
-## 5. Bộ nhớ JVM và bộ nhớ tiến trình OS
+## 5. JVM memory and OS process memory
 
-Heap là vùng bộ nhớ JVM dùng để cấp phát phần lớn object Java. `-Xms` đặt heap ban đầu và `-Xmx` đặt giới hạn heap tối đa. Garbage Collector thu hồi object không còn được tham chiếu để tái sử dụng vùng heap.
+The heap is the JVM memory region used to allocate most Java objects. `-Xms` sets initial heap size and `-Xmx` sets the maximum heap limit. The Garbage Collector reclaims unreferenced objects to reuse heap space.
 
-Tuy nhiên, tổng bộ nhớ tiến trình Tomcat không chỉ là heap:
+However, total memory of a Tomcat process is not just the heap:
 
-| Vùng bộ nhớ | Dùng cho |
+| Memory area | Used for |
 |---|---|
-| Java Heap | Object, collection, dữ liệu session và phần lớn dữ liệu ứng dụng |
-| Metaspace | Metadata của class được nạp |
-| Code Cache | Mã máy do JIT compiler tạo |
-| Thread Stack | Stack riêng của từng thread |
-| Direct / Native Memory | Direct buffer, thư viện native và cấu trúc nội bộ JVM |
-| Bộ nhớ khác của tiến trình | Thư viện được ánh xạ, cấu trúc runtime và vùng nhớ do ứng dụng/native library cấp phát |
+| Java Heap | Objects, collections, session data, and most application data |
+| Metaspace | Metadata of loaded classes |
+| Code Cache | Machine code generated by the JIT compiler |
+| Thread Stack | Per-thread stack space |
+| Direct / Native Memory | Direct buffers, native libraries, and JVM internal structures |
+| Other process memory | Mapped libraries, runtime structures, and memory allocated by application/native libraries |
 
-Vì vậy, `-Xmx` không phải giới hạn tổng RSS của tiến trình. Nếu container có giới hạn bộ nhớ 3 GB và JVM được đặt `-Xmx3g`, tiến trình vẫn có thể vượt giới hạn khi tính thêm Metaspace, thread stack, direct buffer và native memory. Khi đó OS hoặc container runtime có thể kết thúc tiến trình, dù heap chưa sử dụng hết.
+Therefore, `-Xmx` is not the limit on the process's total RSS. If a container has a 3 GB memory limit and the JVM is configured with `-Xmx3g`, the process can still exceed the limit once Metaspace, thread stacks, direct buffers, and native memory are included. In that case, the OS or container runtime can terminate the process even before the heap is full.
 
-Một nguyên tắc lập kế hoạch là:
+A planning rule of thumb is:
 
 ```text
-Giới hạn bộ nhớ tiến trình/container
-  > Heap tối đa
-  + Metaspace và Code Cache
+Process/container memory limit
+  > Maximum heap
+  + Metaspace and Code Cache
   + Thread stacks
   + Direct / Native memory
-  + Bộ nhớ phụ trợ và khoảng dự phòng
+  + Auxiliary memory and headroom
 ```
 
-Ví dụ tham số JVM cơ bản:
+Basic JVM option examples:
 
 ```sh
 CATALINA_OPTS="$CATALINA_OPTS -Xms2g -Xmx2g"
@@ -172,100 +172,100 @@ CATALINA_OPTS="$CATALINA_OPTS -XX:+HeapDumpOnOutOfMemoryError"
 CATALINA_OPTS="$CATALINA_OPTS -XX:HeapDumpPath=/var/log/tomcat/heapdump.hprof"
 ```
 
-Với JDK hỗ trợ unified logging, có thể bật log GC bằng `-Xlog:gc*` và cấu hình đường dẫn, rotation phù hợp với chính sách lưu log. Cú pháp logging cần được đối chiếu với phiên bản JDK đang dùng.
+On JDKs supporting unified logging, GC logs can be enabled with `-Xlog:gc*` along with path and rotation settings matching your log retention policy. Logging syntax must be checked against the JDK version in use.
 
-Cần phân biệt hai tình huống:
+Distinguish two scenarios:
 
-- `java.lang.OutOfMemoryError`: JVM không thể cấp phát một vùng nhớ cần thiết, chẳng hạn heap hoặc Metaspace.
-- Tiến trình bị OS/container kết thúc do vượt giới hạn bộ nhớ: JVM có thể không kịp ghi heap dump hoặc log Java; trên Linux thường thấy trạng thái OOM kill trong log kernel/container runtime.
+- `java.lang.OutOfMemoryError`: the JVM cannot allocate a required memory area, such as heap or Metaspace.
+- Process killed by the OS/container for exceeding memory limits: the JVM may not have time to write a heap dump or Java log; on Linux, an OOM kill status is typically visible in kernel or container runtime logs.
 
-Khi chẩn đoán, so sánh heap usage, GC, Metaspace, direct memory, số thread và RSS/container memory. Chỉ tăng `-Xmx` khi giới hạn bộ nhớ thực tế còn đủ và dữ liệu cho thấy heap là nguyên nhân.
+When diagnosing, compare heap usage, GC, Metaspace, direct memory, thread count, and RSS/container memory. Increase `-Xmx` only when actual memory limits allow it and evidence shows heap is the cause.
 
-## 6. Classloader, WAR và ranh giới giữa các ứng dụng
+## 6. Classloaders, WARs, and boundaries between applications
 
-Tomcat sử dụng classloader để nạp class và tài nguyên của web application. Mỗi Context thường có Webapp ClassLoader riêng; các thư viện dùng chung có thể được đặt ở cấp Common hoặc các vị trí cấu hình tương ứng. Cơ chế này giúp ứng dụng có thể dùng phiên bản thư viện khác nhau trong cùng Tomcat, trong giới hạn quy tắc delegation và các class nền tảng.
+Tomcat uses classloaders to load classes and resources of web applications. Each Context typically has its own Webapp ClassLoader; shared libraries can be placed at the Common level or corresponding configured locations. This mechanism allows applications to use different library versions inside the same Tomcat, within the bounds of delegation rules and core platform classes.
 
-Khi deploy WAR, Tomcat đọc file từ filesystem, có thể giải nén WAR vào thư mục ứng dụng, sau đó nạp class và tài nguyên theo cấu hình. OS vẫn kiểm soát quyền đọc/ghi, dung lượng đĩa và giới hạn file. Một WAR không đọc được có thể là lỗi quyền filesystem, đường dẫn hoặc dung lượng đĩa, không nhất thiết là lỗi Servlet.
+When deploying a WAR, Tomcat reads the file from the filesystem, may unpack the WAR into the application directory, and then loads classes and resources according to configuration. The OS still enforces read/write permissions, disk space, and file limits. An unreadable WAR may be a filesystem permission, path, or disk-space error rather than a Servlet error.
 
-Classloader riêng không có nghĩa là cách ly hoàn toàn. Các ứng dụng vẫn chia sẻ heap, CPU, process và nhiều tài nguyên runtime. Một số tình huống có thể giữ classloader cũ sau khi undeploy, ví dụ thread do ứng dụng tạo nhưng không dừng, `ThreadLocal` còn tham chiếu object của ứng dụng hoặc thư viện đăng ký callback/listener toàn cục mà không hủy đăng ký. Khi đó Metaspace có thể tăng qua nhiều lần redeploy.
+Separate classloaders do not mean complete isolation. Applications still share heap, CPU, process, and many runtime resources. Certain situations can retain an old classloader after undeployment, such as application-created threads that are not stopped, `ThreadLocal` variables holding references to application objects, or libraries registering global callbacks/listeners without unregistering them. When this happens, Metaspace can grow across repeated redeployments.
 
-## 7. Session, JNDI và tài nguyên bên ngoài
+## 7. Sessions, JNDI, and external resources
 
-Session HTTP thường được Tomcat quản lý trong bộ nhớ của JVM theo cấu hình ứng dụng. Số lượng session lớn hoặc lưu object nặng làm tăng heap và chi phí GC. Nếu bật cơ chế persistence hoặc clustering, dữ liệu session còn có thể được ghi ra filesystem hoặc trao đổi với thành phần bên ngoài. Cần đánh giá kích thước session, thời gian hết hạn và cách lưu trữ dữ liệu.
+HTTP sessions are typically managed by Tomcat in JVM memory according to application configuration. Large numbers of sessions or storing heavy objects increases heap usage and GC overhead. If persistence or clustering is enabled, session data may also be written to the filesystem or exchanged with external components. Evaluate session size, expiration time, and storage approach.
 
-JNDI cho phép ứng dụng tra cứu tài nguyên đã cấu hình, thường gặp nhất là DataSource. Tomcat có thể tạo connection pool đến database rồi cung cấp tài nguyên qua JNDI. Dù pool do Tomcat quản lý, mỗi kết nối vẫn tiêu thụ socket và tài nguyên ở OS, database cũng phải dành connection tương ứng.
+JNDI allows applications to look up configured resources, most commonly a `DataSource`. Tomcat can create a database connection pool and expose the resource via JNDI. Even though the pool is managed by Tomcat, each connection still consumes sockets and resources at the OS level, and the database must allocate a corresponding connection.
 
-Nếu đặt pool quá lớn, database có thể quá tải hoặc chạm giới hạn connection. Nếu pool quá nhỏ, request phải chờ connection dù Tomcat còn thread. Vì vậy cần theo dõi đồng thời:
+If the pool is set too large, the database can become overloaded or hit connection limits. If the pool is too small, requests have to wait for connections even while Tomcat still has available threads. Therefore, monitor simultaneously:
 
-- Số connection đang hoạt động, nhàn rỗi và đang chờ trong pool.
-- Thời gian mượn connection và thời gian thực thi truy vấn.
-- Giới hạn connection ở database.
-- Thread đang chờ lấy connection trong thread dump.
+- Active, idle, and waiting connections in the pool.
+- Connection borrow time and query execution time.
+- Connection limits on the database side.
+- Threads waiting to acquire a connection in thread dumps.
 
-## 8. TLS nằm ở đâu trong mô hình?
+## 8. Where does TLS fit in the model?
 
-Khi cấu hình HTTPS trực tiếp trên Tomcat, Connector tiếp nhận kết nối TLS và xử lý quá trình bắt tay, mã hóa, giải mã trước khi chuyển HTTP request vào Container. Việc xử lý TLS sử dụng năng lực CPU, bộ nhớ và socket của tiến trình; phần triển khai mật mã phụ thuộc cấu hình JSSE hoặc implementation được Tomcat hỗ trợ và kích hoạt.
+When configuring HTTPS directly on Tomcat, the Connector accepts TLS connections and performs the handshake, encryption, and decryption before passing the HTTP request to the Container. TLS processing consumes CPU, memory, and sockets of the process; cryptographic implementation depends on JSSE or the implementation supported and enabled in Tomcat.
 
-Chứng chỉ, khóa riêng và cấu hình Connector phải được tiến trình đọc được với quyền phù hợp. Lỗi chứng chỉ, chuỗi tin cậy, alias hoặc quyền đọc file có thể khiến HTTPS không khởi động hoặc handshake thất bại. Nếu TLS được kết thúc ở reverse proxy/load balancer, cần xác định ranh giới TLS thực tế để tránh chẩn đoán nhầm giữa proxy và Tomcat.
+Certificates, private keys, and Connector configuration must be readable by the process with proper permissions. Errors with certificates, trust chains, aliases, or file permissions can prevent HTTPS from starting or cause handshakes to fail. If TLS is terminated at a reverse proxy/load balancer, identify the real TLS boundary so you do not misdiagnose issues between the proxy and Tomcat.
 
-## 9. Logging, giám sát và chẩn đoán theo đúng lớp
+## 9. Logging, monitoring, and layered diagnostics
 
-Một hệ thống production nên kết hợp log ứng dụng, log Tomcat, log JVM và chỉ số OS. Mỗi nguồn trả lời một nhóm câu hỏi khác nhau:
+A production system should combine application logs, Tomcat logs, JVM logs, and OS metrics. Each source answers a different set of questions:
 
-| Nguồn | Câu hỏi cần trả lời |
+| Source | Questions to answer |
 |---|---|
-| Access log | Request nào chậm, mã trạng thái nào tăng, endpoint nào có lưu lượng cao? |
-| Catalina / application log | Tomcat hoặc ứng dụng báo lỗi gì, lỗi xuất hiện vào thời điểm nào? |
-| GC log / JFR | GC có thường xuyên hoặc kéo dài không, allocation và CPU tiêu thụ ở đâu? |
-| Thread dump | Thread đang chạy, block, deadlock hoặc chờ tài nguyên nào? |
-| OS metrics | CPU, RSS, disk I/O, socket, file descriptor và giới hạn tài nguyên có bất thường không? |
+| Access log | Which requests are slow, which status codes are rising, which endpoints receive high traffic? |
+| Catalina / application log | What errors are Tomcat or the application reporting, and at what timestamps did they occur? |
+| GC log / JFR | Is GC frequent or prolonged, and where are allocations and CPU consumed? |
+| Thread dump | Which threads are running, blocked, deadlocked, or waiting on which resources? |
+| OS metrics | Are CPU, RSS, disk I/O, sockets, file descriptors, or resource limits abnormal? |
 
-Một số công cụ thường dùng:
+Common tools:
 
-- `jcmd`: xem thông tin JVM, lấy thread dump, heap information hoặc ghi JFR tùy lệnh và JDK.
-- `jstack`: lấy thread dump khi cần kiểm tra trạng thái thread.
-- `jstat`: quan sát một số chỉ số GC và heap.
-- `top`, `ps`, `free`, `vmstat`, `iostat`: kiểm tra tiến trình, CPU, bộ nhớ và I/O trên Linux.
-- `ss`, `lsof`: kiểm tra socket và file descriptor trên Linux.
-- `journalctl`: đọc log service do systemd quản lý.
+- `jcmd`: inspect JVM details, capture thread dumps, heap information, or record JFR depending on command and JDK.
+- `jstack`: capture thread dumps to inspect thread states.
+- `jstat`: observe GC and heap statistics.
+- `top`, `ps`, `free`, `vmstat`, `iostat`: check processes, CPU, memory, and I/O on Linux.
+- `ss`, `lsof`: check sockets and file descriptors on Linux.
+- `journalctl`: read logs for services managed by systemd.
 
-Trên Windows, dùng Task Manager, Resource Monitor, Event Viewer và các công cụ chẩn đoán JVM tương ứng. Tên lệnh và quyền thực thi phụ thuộc hệ điều hành, JDK và cách đóng gói Tomcat.
+On Windows, use Task Manager, Resource Monitor, Event Viewer, and the corresponding JVM diagnostic tools. Exact command names and required permissions depend on the OS, JDK, and Tomcat packaging.
 
-### Ghép triệu chứng với lớp có khả năng gây lỗi
+### Matching symptoms to likely layers
 
-| Triệu chứng | Hướng kiểm tra đầu tiên |
+| Symptom | First place to inspect |
 |---|---|
-| Không kết nối được cổng Tomcat | Tiến trình Java, Connector bind address/port, firewall và listening socket |
-| Request tăng thời gian chờ, CPU thấp | Thread pool, thread dump, database pool, I/O và dịch vụ phụ thuộc |
-| CPU tiến trình Java cao liên tục | Thread dump, JFR, vòng lặp ứng dụng, xử lý dữ liệu và GC |
-| GC diễn ra dày hoặc pause dài | Heap allocation, object retention, session, cache và heap dump |
-| Tiến trình bị OOM kill | Giới hạn container/OS, RSS, heap max, Metaspace, direct memory và thread stack |
-| Lỗi “Too many open files” | File descriptor limit, socket không đóng, log/file handle và số kết nối |
-| Deploy hoặc đọc log thất bại | Quyền filesystem, owner/group, đường dẫn, dung lượng đĩa |
-| HTTPS handshake thất bại | Chứng chỉ, hostname, trust chain, TLS protocol/cipher và cấu hình Connector |
+| Cannot connect to Tomcat port | Java process, Connector bind address/port, firewall, and listening socket |
+| Increasing request wait time, low CPU | Thread pool, thread dump, database pool, I/O, and dependent services |
+| Sustained high Java process CPU | Thread dump, JFR, application loops, data processing, and GC |
+| Frequent GC or long pauses | Heap allocation, object retention, sessions, caches, and heap dump |
+| Process OOM killed | Container/OS limits, RSS, max heap, Metaspace, direct memory, and thread stacks |
+| "Too many open files" error | File descriptor limit, unclosed sockets, log/file handles, and connection count |
+| Deployment or log reading fails | Filesystem permissions, owner/group, paths, disk space |
+| HTTPS handshake fails | Certificates, hostname, trust chain, TLS protocol/ciphers, and Connector config |
 
-Ví dụ, nếu người dùng thấy HTTP 503, không nên mặc định tăng `maxThreads`. Hãy xác định request bị từ chối vì giới hạn kết nối, thread pool bão hòa, ứng dụng chủ động trả 503 hay reverse proxy không lấy được response. Access log, log Tomcat, thread pool metrics và trạng thái socket sẽ giúp khoanh vùng.
+For example, if users see HTTP 503, do not increase `maxThreads` by default. Determine whether requests are rejected due to connection limits, thread pool saturation, the application explicitly returning 503, or the reverse proxy failing to get a response. Access logs, Tomcat logs, thread pool metrics, and socket states will help narrow it down.
 
-## 10. Quy trình vận hành và điều chỉnh an toàn
+## 10. Safe operational and tuning workflow
 
-Khi thay đổi cấu hình Tomcat production, nên thực hiện theo trình tự có thể đo lường:
+When modifying production Tomcat configuration, follow a measurable sequence:
 
-1. Ghi nhận baseline: lưu lượng, p95/p99 latency, error rate, CPU, RSS, heap, GC, số thread, số kết nối và tình trạng connection pool.
-2. Xác định giới hạn đang chạm: CPU, heap, native memory, thread pool, socket, file descriptor, disk hoặc database.
-3. Chỉ thay đổi nhóm tham số liên quan. Ví dụ, thread pool chỉ nên được điều chỉnh sau khi hiểu thời gian xử lý và thời gian chờ I/O.
-4. Kiểm tra ngân sách bộ nhớ toàn tiến trình trước khi tăng heap hoặc số thread.
-5. Triển khai thay đổi trong môi trường có thể quan sát, theo dõi cùng bộ chỉ số baseline và chuẩn bị cách quay lại cấu hình trước.
-6. Đối chiếu log và metrics sau thay đổi; giữ cấu hình mới khi kết quả cải thiện mà không tạo áp lực lên lớp khác.
+1. Record a baseline: throughput, p95/p99 latency, error rate, CPU, RSS, heap, GC, thread count, connection count, and connection pool status.
+2. Identify the limit being hit: CPU, heap, native memory, thread pool, sockets, file descriptors, disk, or database.
+3. Change only the relevant group of parameters. For example, adjust the thread pool only after understanding processing time and I/O wait time.
+4. Check the total process memory budget before increasing heap or thread counts.
+5. Deploy changes in an observable environment, track the same baseline metrics, and prepare a rollback to the previous configuration.
+6. Compare logs and metrics after the change; keep the new configuration when results improve without creating pressure on another layer.
 
-Checklist ngắn trước khi đưa Tomcat vào production:
+Short checklist before taking Tomcat into production:
 
-- Chạy Tomcat bằng tài khoản dịch vụ có quyền tối thiểu cần thiết.
-- Xác định rõ JDK, `CATALINA_HOME`, `CATALINA_BASE` và cách quản lý service.
-- Đặt heap phù hợp với giới hạn RAM của máy hoặc container, dành chỗ cho native memory.
-- Cấu hình Connector, thread pool, connection pool theo tải đo được.
-- Quản lý chứng chỉ, khóa riêng và quyền đọc file an toàn.
-- Bật access log, log ứng dụng và GC log với chính sách rotation/lưu trữ.
-- Có chỉ số theo dõi request, thread, connection, heap, GC, CPU, RSS và filesystem.
-- Kiểm tra cách deploy/undeploy, shutdown graceful, backup cấu hình và phục hồi.
+- Run Tomcat under a service account with the minimum required privileges.
+- Clearly define JDK, `CATALINA_HOME`, `CATALINA_BASE`, and service management.
+- Size heap appropriately for the machine or container RAM limit, leaving room for native memory.
+- Configure Connector, thread pool, and connection pool based on measured load.
+- Manage certificates, private keys, and file read permissions securely.
+- Enable access logs, application logs, and GC logs with rotation/retention policies.
+- Track metrics for requests, threads, connections, heap, GC, CPU, RSS, and filesystem.
+- Verify deploy/undeploy behavior, graceful shutdown, configuration backup, and recovery.
 
-Khi hiểu ranh giới giữa Tomcat, JVM và OS, việc điều tra sự cố trở nên có hệ thống hơn: Tomcat cho biết request được điều phối thế nào, JVM cho biết mã Java và bộ nhớ hoạt động ra sao, còn OS cho biết tiến trình có đủ CPU, RAM, socket và quyền truy cập để tiếp tục phục vụ hay không.
+When you understand the boundaries between Tomcat, the JVM, and the OS, incident investigation becomes systematic: Tomcat tells you how requests are dispatched, the JVM tells you how Java code and memory behave, and the OS tells you whether the process has enough CPU, RAM, sockets, and permissions to keep serving.

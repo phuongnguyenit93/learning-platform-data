@@ -1,74 +1,74 @@
-# Phát hiện lời gọi chặn bằng BlockHound trong môi trường phù hợp
+# Detecting Blocking Calls with BlockHound in Appropriate Environments
 
-Một ứng dụng reactive có thể dùng `Mono` và `Flux` ở mọi tầng nhưng vẫn vô tình chặn thread trong lúc chờ I/O. Một lời gọi JDBC đồng bộ trên Reactor Netty event loop, `Thread.sleep()` trong `Schedulers.parallel()` hoặc `Future.get()` trong callback đều có thể làm pipeline mất khả năng phục vụ các công việc khác. Những lỗi này đôi khi không xuất hiện trong unit test thông thường vì test chạy trên thread không bị đánh dấu là non-blocking.
+A reactive application can use `Mono` and `Flux` at every layer and still accidentally block threads while waiting on I/O. A synchronous JDBC call on a Reactor Netty event loop, `Thread.sleep()` inside `Schedulers.parallel()`, or `Future.get()` inside a callback can prevent the pipeline from serving other work. These bugs sometimes do not surface in ordinary unit tests because tests run on threads not marked as non-blocking.
 
-BlockHound giúp phát hiện một nhóm lời gọi blocking khi chúng chạy trên thread được xem là non-blocking. Khi phát hiện, nó ném `BlockingOperationError` tại thời điểm lời gọi xảy ra. Kết hợp BlockHound với kiểm thử Reactor giúp nhóm phát triển tìm lỗi sớm, xác định chính xác vị trí chặn và kiểm tra rằng API blocking đã được cô lập trên scheduler phù hợp.
+BlockHound helps detect a class of blocking calls when they execute on threads considered non-blocking. When detected, it throws `BlockingOperationError` at the exact point the call occurs. Combining BlockHound with Reactor tests helps teams catch bugs early, pinpoint exact blocking locations, and verify that blocking APIs are isolated on appropriate schedulers.
 
-Bài học thuộc chương **Kiểm thử** của module `REACTIVE_PROGRAMMING`, tập trung vào các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; đồng thời thực hành `Mono`, `Flux`, operator, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Nội dung hướng dẫn cài đặt BlockHound trong môi trường phù hợp, đọc lỗi, viết kiểm thử có chủ đích và hiểu giới hạn của công cụ.
+This lesson belongs to the **Testing** chapter of the `REACTIVE_PROGRAMMING` module, focusing on asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure, while practicing `Mono`, `Flux`, operators, schedulers, error handling, and pipeline testing in the Java ecosystem. The content covers installing BlockHound in suitable environments, reading errors, writing intentional tests, and understanding the tool's limitations.
 
-## 1. Blocking nguy hiểm ở đâu trong pipeline reactive?
+## 1. Where Is Blocking Dangerous in a Reactive Pipeline?
 
-Reactive Streams cho phép subscriber yêu cầu dữ liệu theo demand và nhận tín hiệu bất đồng bộ. Reactor thường dùng nhiều scheduler để chạy các giai đoạn khác nhau. Một số thread được thiết kế để xử lý nhanh và không chặn, đặc biệt là worker của `Schedulers.parallel()`, `Schedulers.single()` và event loop của Reactor Netty.
+Reactive Streams allows subscribers to request data via demand and receive signals asynchronously. Reactor typically uses multiple schedulers to run different stages. Some threads are designed for fast, non-blocking execution, especially workers of `Schedulers.parallel()`, `Schedulers.single()`, and Reactor Netty event loops.
 
-Nếu một callback giữ thread non-blocking trong lúc đợi I/O hoặc một điều kiện khác, thread đó không thể xử lý những tín hiệu đang chờ. Với event loop, nhiều kết nối có thể dùng chung một thread nên một lời gọi blocking có thể làm tăng độ trễ của nhiều request.
+If a callback holds a non-blocking thread while waiting on I/O or another condition, that thread cannot process pending signals. With an event loop, many connections share one thread, so a single blocking call can inflate latency across many requests.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 Mono<Profile> profile = Mono.fromCallable(() -> {
-    // Ví dụ giả định DAO dùng JDBC đồng bộ.
+    // Example assumes the DAO uses synchronous JDBC.
     return jdbcProfileDao.findById(42L);
 }).subscribeOn(Schedulers.parallel());
 ```
 
-`fromCallable` trì hoãn việc gọi DAO đến lúc subscribe, nhưng `subscribeOn(parallel())` lại đưa thao tác blocking lên scheduler dành cho công việc CPU-bound không blocking. Trì hoãn lời gọi không đồng nghĩa với việc lời gọi đã an toàn.
+`fromCallable` defers invoking the DAO until subscription, yet `subscribeOn(parallel())` places the blocking operation onto a scheduler meant for non-blocking CPU-bound work. Deferring a call does not make the call non-blocking.
 
-Một số lời gọi blocking phổ biến:
+Common blocking calls:
 
-- `Thread.sleep(...)`, `Object.wait(...)` và các thao tác chờ tương tự.
-- `Future.get()`, `CompletableFuture.join()` hoặc `CountDownLatch.await()`.
-- JDBC, JPA đồng bộ và một số client HTTP đồng bộ.
-- Đọc file/socket bằng API đồng bộ như `InputStream.read()`.
-- Chờ khóa hoặc semaphore khi có tranh chấp.
-- Gọi `block()`, `blockFirst()` hoặc `blockLast()` trong một thread non-blocking.
+- `Thread.sleep(...)`, `Object.wait(...)`, and similar waiting calls.
+- `Future.get()`, `CompletableFuture.join()`, or `CountDownLatch.await()`.
+- Synchronous JDBC, JPA, and certain synchronous HTTP clients.
+- Reading files/sockets via synchronous APIs such as `InputStream.read()`.
+- Waiting on locks or semaphores under contention.
+- Calling `block()`, `blockFirst()`, or `blockLast()` inside a non-blocking thread.
 
-Không phải tất cả các phương thức này đều được BlockHound phát hiện trong mọi phiên bản và môi trường. Công cụ chỉ kiểm tra những điểm blocking đã được instrument hoặc tích hợp; phần giới hạn này cần được tính đến khi đọc kết quả.
+Not all of these methods are detected by BlockHound in every version and environment. The tool inspects only blocking points that have been instrumented or integrated; keep this limitation in mind when interpreting results.
 
-## 2. BlockHound phát hiện blocking như thế nào?
+## 2. How Does BlockHound Detect Blocking?
 
-BlockHound sử dụng Java instrumentation để kiểm tra một số phương thức có khả năng blocking. Nó kết hợp với các integration để biết thread nào cần được bảo vệ. Reactor cung cấp integration đánh dấu các thread non-blocking của scheduler; khi một phương thức đã được nhận diện là blocking được gọi trên thread đó, BlockHound ném `BlockingOperationError`.
+BlockHound uses Java instrumentation to inspect specific methods capable of blocking. It pairs with integrations to know which threads need protection. Reactor provides an integration marking non-blocking scheduler threads; when a method recognized as blocking is called on such a thread, BlockHound throws `BlockingOperationError`.
 
 ```text
 Reactor pipeline
        |
        v
-Thread đang thực thi callback
+Thread executing callback
        |
        v
-Thread có được xem là non-blocking?
+Is the thread marked non-blocking?
        |
-       +---- Không ----> lời gọi tiếp tục theo hành vi bình thường
+       +---- No ----> call proceeds with normal behavior
        |
-       +---- Có
+       +---- Yes
               |
               v
-       Gọi phương thức đã được instrument?
+       Calls an instrumented blocking method?
               |
-              +---- Không ----> BlockHound có thể không phát hiện
+              +---- No ----> BlockHound may not detect it
               |
-              +---- Có
+              +---- Yes
                      |
                      v
              BlockingOperationError
 ```
 
-Điểm quan trọng là BlockHound kiểm tra theo thread thực thi tại thời điểm gọi. Cùng một API có thể bị báo lỗi khi chạy trên `parallel`, nhưng được chấp nhận khi chạy trên `boundedElastic`, vì scheduler này được thiết kế để chứa các tác vụ blocking có giới hạn.
+The key point is that BlockHound checks the executing thread at call time. The same API can raise an error when running on `parallel`, yet be accepted when running on `boundedElastic`, because that scheduler is designed to host bounded blocking tasks.
 
-BlockHound không biến API blocking thành API non-blocking và cũng không tự chuyển công việc sang scheduler khác. Nó là công cụ phát hiện và kiểm thử. Ứng dụng vẫn phải thiết kế ranh giới scheduler đúng cách.
+BlockHound does not turn a blocking API into a non-blocking API, nor does it automatically shift work onto another scheduler. It is a detection and testing tool. Applications must still design scheduler boundaries properly.
 
-## 3. Thêm BlockHound vào môi trường kiểm thử
+## 3. Adding BlockHound to the Test Environment
 
-BlockHound thường được thêm vào test runtime để kiểm tra các đường đi reactive trong unit test hoặc integration test. Hãy chọn phiên bản tương thích với JDK, Reactor và hệ thống build của dự án.
+BlockHound is usually added to the test runtime to verify reactive paths in unit or integration tests. Choose a version compatible with your project's JDK, Reactor version, and build system.
 
 ### Gradle
 
@@ -78,7 +78,7 @@ dependencies {
 }
 ```
 
-Thay `<compatible-version>` bằng phiên bản BlockHound đã được dự án xác nhận. Không dùng một phiên bản tùy ý nếu dự án đang khóa phiên bản Reactor hoặc JDK cụ thể.
+Replace `<compatible-version>` with a BlockHound version verified by your project. Do not pick an arbitrary version if the project pins specific Reactor or JDK versions.
 
 ### Maven
 
@@ -91,15 +91,15 @@ Thay `<compatible-version>` bằng phiên bản BlockHound đã được dự á
 </dependency>
 ```
 
-Khai báo `blockhound.version` trong properties hoặc dependency management của dự án. Phạm vi `test` giữ công cụ trong test runtime; nếu muốn kiểm tra một môi trường chạy khác, cần cấu hình dependency và agent theo đúng mục tiêu triển khai.
+Declare `blockhound.version` in project properties or dependency management. `test` scope keeps the tool in the test runtime; if you want to check another runtime environment, configure dependencies and JVM agents per deployment target.
 
-BlockHound dựa vào instrumentation của JVM. Một số JDK, cấu hình CI, container hoặc chính sách bảo mật có thể hạn chế dynamic attach hoặc class retransformation. Nếu `BlockHound.install()` thất bại khi khởi tạo, hãy kiểm tra thông báo của JVM và hướng dẫn tương thích của phiên bản BlockHound đang dùng; đừng bỏ qua lỗi cài đặt rồi kết luận rằng test đã bảo vệ được blocking.
+BlockHound relies on JVM instrumentation. Some JDKs, CI configurations, containers, or security policies restrict dynamic attach or class retransformation. If `BlockHound.install()` fails at startup, check the JVM message and compatibility notes for your BlockHound version; do not ignore installation failures and conclude that tests protect against blocking.
 
-## 4. Cài đặt BlockHound một lần trước khi chạy test
+## 4. Installing BlockHound Once Before Running Tests
 
-BlockHound nên được cài đặt sớm trong test process, trước khi các test khởi tạo scheduler hoặc chạy pipeline cần kiểm tra. Vì instrumentation là trạng thái dùng chung của JVM, không nên gọi `install()` tùy tiện trong từng test method.
+BlockHound should be installed early in the test process, before tests initialize schedulers or run pipelines under check. Because instrumentation is JVM-wide shared state, do not call `install()` arbitrarily inside individual test methods.
 
-Ví dụ với JUnit 5:
+Example with JUnit 5:
 
 ```java
 import org.junit.jupiter.api.BeforeAll;
@@ -113,13 +113,13 @@ abstract class BlockHoundTestSupport {
 }
 ```
 
-Các test cần kiểm tra blocking có thể kế thừa lớp hỗ trợ này. Với một test suite lớn, có thể cài đặt ở bootstrap chung hoặc extension được dự án quản lý để tránh cài lặp và bảo đảm thứ tự khởi tạo nhất quán.
+Tests verifying blocking behavior can extend this support class. In a large test suite, install it in shared bootstrap code or a project-managed extension to avoid repeated installation and guarantee consistent initialization order.
 
-Reactor integration được BlockHound nạp thông qua cơ chế integration của nó khi các thư viện tương ứng có mặt trên classpath. Khi test không phát hiện blocking như mong đợi, hãy xác minh integration Reactor được nạp và thread đang chạy thực sự được đánh dấu non-blocking.
+The Reactor integration is loaded by BlockHound via its integration mechanism when the corresponding libraries are on the classpath. If a test fails to detect blocking as expected, confirm the Reactor integration loaded and the executing thread is actually marked non-blocking.
 
-## 5. Viết test cố ý tạo blocking trên scheduler non-blocking
+## 5. Writing an Intentional Test That Blocks on a Non-Blocking Scheduler
 
-Một test có chủ đích có thể gọi `Thread.sleep()` trên `Schedulers.parallel()` để xác minh BlockHound phát hiện vi phạm:
+An intentional test can call `Thread.sleep()` on `Schedulers.parallel()` to verify BlockHound detects the violation:
 
 ```java
 import java.time.Duration;
@@ -150,17 +150,17 @@ class BlockingDetectionTest extends BlockHoundTestSupport {
 }
 ```
 
-Trong ví dụ, `subscribeOn(parallel())` đưa callable lên worker non-blocking. Khi `Thread.sleep` được gọi, BlockHound phát hiện và ném `BlockingOperationError`. `StepVerifier` xác minh lỗi mong đợi và đặt timeout để test không treo vô hạn nếu môi trường kiểm thử bị cấu hình sai.
+In the example, `subscribeOn(parallel())` puts the runnable onto a non-blocking worker. When `Thread.sleep` is called, BlockHound detects it and throws `BlockingOperationError`. `StepVerifier` verifies the expected error and sets a timeout so the test does not hang indefinitely if the test environment is misconfigured.
 
-Đây là test âm có chủ đích: pipeline được tạo ra để vi phạm quy tắc và test thành công khi công cụ phát hiện đúng. Không đưa đoạn blocking này vào code production.
+This is an intentional negative test: the pipeline is built to break the rule, and the test succeeds when the tool detects it properly. Never put this blocking snippet into production code.
 
-### Vì sao không chỉ kiểm tra thread name?
+### Why Not Just Check Thread Names?
 
-Tên thread như `parallel-1` hoặc `reactor-http-nio-2` hữu ích khi chẩn đoán, nhưng tên có thể thay đổi theo phiên bản và cấu hình. BlockHound dựa vào trạng thái non-blocking và phương thức được instrument thay vì dựa đơn thuần vào chuỗi tên thread. Test nên xác minh hành vi phát hiện, không khóa cứng vào tên thread nội bộ.
+Thread names like `parallel-1` or `reactor-http-nio-2` are helpful for diagnosis, yet names can change across versions and configurations. BlockHound relies on non-blocking status and instrumented methods rather than merely inspecting thread name strings. Tests should verify detection behavior rather than hardcoding internal thread names.
 
-## 6. Kiểm tra cách sửa: đưa API blocking lên `boundedElastic`
+## 6. Testing the Fix: Offloading Blocking APIs onto `boundedElastic`
 
-Khi phải tích hợp một thư viện đồng bộ, hãy trì hoãn lời gọi và thực thi nó trên scheduler dành cho blocking:
+When integrating a synchronous library, defer the call and execute it on a scheduler meant for blocking work:
 
 ```java
 Mono<LegacyProfile> findProfile(long id) {
@@ -169,9 +169,9 @@ Mono<LegacyProfile> findProfile(long id) {
 }
 ```
 
-`fromCallable` trì hoãn việc gọi DAO đến subscription. `subscribeOn(boundedElastic())` chuyển quá trình thực thi callable sang scheduler có giới hạn được thiết kế để chứa tác vụ blocking. Các bước reactive tiếp theo có thể kết hợp publisher này bằng `flatMap` mà không gọi `block()`.
+`fromCallable` defers calling the DAO until subscription. `subscribeOn(boundedElastic())` shifts callable execution to a bounded scheduler designed to host blocking tasks. Subsequent reactive steps can combine this publisher using `flatMap` without calling `block()`.
 
-Có thể viết test kiểm tra pipeline hoàn tất trên môi trường có BlockHound:
+You can write a test verifying the pipeline completes in a BlockHound-enabled environment:
 
 ```java
 @Test
@@ -192,13 +192,13 @@ void blockingAdapterRunsOnBoundedElastic() {
 }
 ```
 
-BlockHound không báo lỗi trong ví dụ này vì `boundedElastic` cho phép tác vụ blocking. Điều đó không có nghĩa có thể chạy số lượng blocking task vô hạn. `boundedElastic` vẫn có giới hạn worker và hàng đợi; hãy kiểm soát concurrency, timeout và thời gian thực thi.
+BlockHound does not raise an error in this example because `boundedElastic` allows blocking tasks. That does not mean you can run an unlimited number of blocking tasks. `boundedElastic` still has worker and queue limits; control concurrency, timeouts, and execution duration.
 
-Nếu có driver reactive phù hợp, ưu tiên API non-blocking xuyên suốt. `boundedElastic` là ranh giới tích hợp cho thư viện legacy hoặc thao tác đồng bộ chưa thể thay thế.
+When a suitable reactive driver exists, prefer non-blocking APIs end-to-end. `boundedElastic` is an integration boundary for legacy libraries or synchronous operations that cannot yet be replaced.
 
-## 7. `publishOn` sau lời gọi blocking không sửa được nguồn
+## 7. `publishOn` After a Blocking Call Does Not Fix the Source
 
-Một lỗi thường gặp là gọi blocking trước rồi mới chuyển scheduler bằng `publishOn`:
+A common mistake is performing a blocking call first and shifting schedulers afterward with `publishOn`:
 
 ```java
 Mono<LegacyProfile> unsafe = Mono.fromCallable(
@@ -207,9 +207,9 @@ Mono<LegacyProfile> unsafe = Mono.fromCallable(
     .publishOn(Schedulers.boundedElastic());
 ```
 
-`publishOn` chuyển các tín hiệu downstream sau vị trí đặt operator. Nó không chuyển ngược việc thực thi callable nguồn. Nếu subscription bắt đầu trên event loop, lời gọi DAO có thể chạy trên event loop trước khi tín hiệu được chuyển sang `boundedElastic`.
+`publishOn` switches downstream signals after the operator's placement. It does not retroactively shift execution of the source callable. If subscription starts on an event loop, the DAO call can run on the event loop before signals switch to `boundedElastic`.
 
-Đặt `subscribeOn` ở nguồn:
+Place `subscribeOn` on the source:
 
 ```java
 Mono<LegacyProfile> safe = Mono.fromCallable(
@@ -218,13 +218,13 @@ Mono<LegacyProfile> safe = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Nếu pipeline có nhiều giai đoạn, có thể dùng `publishOn` để chuyển phần biến đổi downstream, còn `subscribeOn` để định vị việc subscribe nguồn. Hãy chọn vị trí dựa trên nơi thao tác thực sự được thực thi.
+If a pipeline has multiple stages, you can use `publishOn` to switch downstream transformations and `subscribeOn` to place source subscription. Choose placement based on where operations actually execute.
 
-## 8. Phát hiện blocking trong WebFlux và event loop
+## 8. Detecting Blocking in WebFlux and Event Loops
 
-Trong ứng dụng WebFlux dùng Reactor Netty, event loop phục vụ nhiều kết nối. Một handler không nên gọi JDBC, `Thread.sleep()` hoặc client HTTP đồng bộ trực tiếp.
+In a WebFlux application running on Reactor Netty, the event loop serves many connections. A handler should never call JDBC, `Thread.sleep()`, or synchronous HTTP clients directly.
 
-Ví dụ handler không an toàn:
+Unsafe handler example:
 
 ```java
 @GetMapping("/profiles/{id}")
@@ -234,9 +234,9 @@ Mono<Profile> find(@PathVariable long id) {
 }
 ```
 
-Lời gọi JDBC xảy ra ngay trong phương thức controller, trước khi `Mono.just` được trả về. Nếu controller chạy trên event loop, thread đó bị chặn. BlockHound có thể phát hiện các phương thức blocking đã được instrument khi chúng chạy trên thread Reactor Netty non-blocking.
+The JDBC call happens right inside the controller method, before `Mono.just` is even returned. If the controller executes on an event loop, that thread is blocked. BlockHound can detect instrumented blocking methods when they run on non-blocking Reactor Netty threads.
 
-Adapter blocking an toàn hơn:
+Safer blocking adapter:
 
 ```java
 @GetMapping("/profiles/{id}")
@@ -246,7 +246,7 @@ Mono<Profile> find(@PathVariable long id) {
 }
 ```
 
-Nếu repository hỗ trợ R2DBC, hãy dùng repository reactive trực tiếp:
+If the repository supports R2DBC, use the reactive repository directly:
 
 ```java
 @GetMapping("/profiles/{id}")
@@ -255,72 +255,72 @@ Mono<Profile> find(@PathVariable long id) {
 }
 ```
 
-BlockHound có thể giúp phát hiện lỗi trong integration test chạy qua WebFlux, nhưng test phải thực sự thực thi handler trên event loop. Một unit test gọi trực tiếp phương thức controller từ thread JUnit không tái tạo đầy đủ môi trường thực thi của server.
+BlockHound can help catch bugs in integration tests running through WebFlux, provided the test actually executes handlers on the event loop. A unit test calling the controller method directly from a JUnit thread does not fully reproduce the server's execution environment.
 
-## 9. Đọc và diễn giải `BlockingOperationError`
+## 9. Reading and Interpreting `BlockingOperationError`
 
-Khi BlockHound phát hiện blocking, stack trace thường cho biết:
+When BlockHound detects blocking, the stack trace usually reveals:
 
-- Phương thức blocking bị phát hiện, ví dụ `Thread.sleep` hoặc một phương thức I/O đã instrument.
-- Thread hiện tại đang thực thi.
-- Chuỗi operator/callback dẫn đến lời gọi đó.
-- Các frame của thư viện ứng dụng hoặc thư viện bên thứ ba gọi phương thức blocking.
+- The detected blocking method, such as `Thread.sleep` or an instrumented I/O method.
+- The current executing thread.
+- The chain of operators/callbacks leading to that call.
+- Application or third-party library frames invoking the blocking method.
 
-Khi đọc stack trace, hãy tìm frame đầu tiên thuộc code ứng dụng sau phương thức blocking. Frame đó thường chỉ ra adapter, mapper, callback hoặc service đã gọi API không phù hợp.
+When reading the stack trace, locate the first application-code frame below the blocking method. That frame typically identifies the adapter, mapper, callback, or service calling the inappropriate API.
 
-Ví dụ cách điều tra:
+Investigation steps:
 
-1. Xác định thread đang bị báo lỗi có phải `parallel`, `single` hoặc event loop không.
-2. Tìm lời gọi ứng dụng gần nhất dẫn đến phương thức blocking.
-3. Xác định API đó là JDBC, file I/O, lock, future hay một lời gọi chờ khác.
-4. Kiểm tra operator và scheduler trước vị trí lỗi.
-5. Nếu là API legacy, chuyển lời gọi vào `fromCallable`/`fromRunnable` và `subscribeOn(boundedElastic())`.
-6. Nếu có API reactive tương ứng, thay thế adapter blocking.
-7. Chạy lại test để xác minh lỗi đã biến mất và kiểm tra kết quả nghiệp vụ vẫn đúng.
+1. Check whether the reported thread is `parallel`, `single`, or an event loop.
+2. Find the nearest application call leading to the blocking method.
+3. Identify whether that API is JDBC, file I/O, a lock, a future, or another waiting call.
+4. Inspect operators and schedulers preceding the error site.
+5. If it is a legacy API, wrap the call in `fromCallable`/`fromRunnable` and `subscribeOn(boundedElastic())`.
+6. If a reactive API equivalent exists, replace the blocking adapter.
+7. Re-run the test to confirm the error disappears and business output remains correct.
 
-Không nên chỉ bắt `BlockingOperationError` rồi bỏ qua. Làm như vậy khiến test xanh nhưng lỗi chặn vẫn tồn tại.
+Do not simply catch `BlockingOperationError` and ignore it. Doing so makes tests pass while leaving the blocking bug intact.
 
-## 10. Phân biệt lỗi blocking với lỗi scheduler và lỗi thời gian
+## 10. Distinguishing Blocking Errors from Scheduler and Timing Errors
 
-Không phải mọi test chậm hoặc pipeline không hoàn tất đều do blocking. Một pipeline có thể chờ nguồn không phát dữ liệu, bị starvation, deadlock do khóa, hoặc đơn giản là đang thực hiện công việc CPU quá nặng.
+Not every slow test or incomplete pipeline is caused by blocking. A pipeline may be waiting on a silent source, suffering scheduler starvation, deadlocked on locks, or simply executing heavy CPU work.
 
-| Triệu chứng | Khả năng nguyên nhân | Cách kiểm tra |
+| Symptom | Likely Cause | How to Inspect |
 |---|---|---|
-| `BlockingOperationError` | Phương thức blocking được gọi trên thread non-blocking. | Đọc stack trace và xác định call site. |
-| Pipeline treo nhưng không có BlockHound error | Nguồn chưa phát, scheduler starvation, API không được instrument hoặc deadlock. | Thread dump, log, metric và trạng thái subscription. |
-| CPU cao, không có thread chờ I/O | Công việc CPU-bound kéo dài hoặc vòng lặp không kết thúc. | Profiler và thread dump. |
-| Event loop phản hồi chậm | Blocking hoặc callback CPU-bound lâu trên event loop. | Theo dõi event-loop latency và thread dump. |
-| Queue tăng, worker bận | Concurrency vượt capacity hoặc tác vụ downstream chậm. | Scheduler metrics, queue size và throughput. |
+| `BlockingOperationError` | A blocking method was called on a non-blocking thread. | Read stack trace and locate call site. |
+| Pipeline hangs with no BlockHound error | Silent source, scheduler starvation, uninstrumented API, or deadlock. | Thread dumps, logs, metrics, and subscription state. |
+| High CPU, no threads waiting on I/O | Long CPU-bound work or infinite loop. | Profiler and thread dumps. |
+| Slow event-loop response | Blocking or long CPU-bound callbacks on the event loop. | Monitor event-loop latency and thread dumps. |
+| Growing queues, busy workers | Concurrency exceeds capacity or slow downstream tasks. | Scheduler metrics, queue sizes, and throughput. |
 
-BlockHound phát hiện một lớp vấn đề. Nó không thay thế profiler, thread dump, metric scheduler, timeout hoặc kiểm thử hiệu năng.
+BlockHound catches one specific class of problems. It does not replace profilers, thread dumps, scheduler metrics, timeouts, or performance testing.
 
-## 11. Giới hạn và false positive của BlockHound
+## 11. BlockHound Limitations and False Positives
 
-BlockHound hữu ích nhưng không phải bộ phân tích tĩnh toàn diện. Cần hiểu phạm vi của nó để không diễn giải sai kết quả.
+BlockHound is helpful, yet it is not a comprehensive static analyzer. Understand its scope to avoid misinterpreting results.
 
-### Không phát hiện mọi dạng blocking
+### Does Not Detect Every Form of Blocking
 
-BlockHound chỉ phát hiện những phương thức đã được instrument hoặc được integration nhận diện. Một thư viện có thể chặn bên trong native code, dùng API chưa được instrument hoặc tự triển khai vòng chờ mà công cụ không nhận ra. Không có lỗi BlockHound không chứng minh toàn bộ pipeline là non-blocking.
+BlockHound detects only methods that are instrumented or recognized by integrations. A library can block inside native code, use an uninstrumented API, or spin in a custom wait loop undetected by the tool. Absence of BlockHound errors does not prove an entire pipeline is non-blocking.
 
-### Chỉ báo lỗi trên thread được bảo vệ
+### Reports Errors Only on Protected Threads
 
-Một lời gọi blocking chạy trên thread JUnit, thread tùy chỉnh không được đánh dấu hoặc `boundedElastic` có thể không bị báo lỗi. Nếu test chạy code trên thread khác với môi trường production, kết quả có thể bỏ sót vấn đề.
+A blocking call running on a JUnit thread, an unmarked custom thread, or `boundedElastic` may not trigger an error. If tests execute code on different threads than production, results can miss real issues.
 
-### Blocking được cho phép trên `boundedElastic`
+### Blocking Is Permitted on `boundedElastic`
 
-`boundedElastic` là nơi dành cho tác vụ blocking có giới hạn. BlockHound thường không báo lỗi khi các thao tác đó chạy ở đây. Nhưng nếu quá nhiều tác vụ được gửi vào, worker hoặc queue vẫn có thể bão hòa. Cần kiểm soát capacity và đo thời gian chờ.
+`boundedElastic` is meant for bounded blocking tasks. BlockHound normally does not report errors when operations run there. Still, if too many tasks are submitted, workers or queues can saturate. Control capacity and measure wait times.
 
-### CPU-bound lâu không nhất thiết là blocking
+### Long CPU-Bound Work Is Not Necessarily Blocking
 
-Một vòng lặp tính toán kéo dài có thể chiếm worker non-blocking nhưng không gọi phương thức blocking đã instrument. BlockHound có thể không phát hiện. Hãy dùng profiler và giới hạn thời gian/concurrency cho công việc CPU nặng.
+A long computational loop can monopolize a non-blocking worker without calling any instrumented blocking method. BlockHound may not detect it. Use profilers and bound time/concurrency for heavy CPU tasks.
 
-### Có thể có false positive hoặc thư viện cần cấu hình riêng
+### False Positives or Libraries Needing Custom Configuration
 
-Một số thư viện có phương thức bị nhận diện là blocking dù ứng dụng dùng chúng trong một ngữ cảnh được kiểm soát. Trước khi cho phép, hãy xác minh hợp đồng thư viện và thread thực thi. Nếu thực sự cần ngoại lệ, cấu hình allow-list thật hẹp và ghi rõ lý do.
+Some libraries have methods flagged as blocking even when the application uses them in a controlled context. Before allowing them, verify the library contract and executing thread. If an exception is truly needed, configure a narrow allow-list and document the reason clearly.
 
-## 12. Allow-list có kiểm soát cho một phương thức đã được đánh giá
+## 12. Controlled Allow-Listing for an Evaluated Method
 
-BlockHound cho phép khai báo một số lời gọi được phép bằng `allowBlockingCallsInside`. Chỉ dùng khi đã xác minh phương thức đó không gây rủi ro trong thread đang chạy hoặc thư viện có lý do kỹ thuật đặc biệt.
+BlockHound allows permitting specific calls via `allowBlockingCallsInside`. Use this only after verifying that the method poses no risk on the executing thread or the library has a specific technical justification.
 
 ```java
 BlockHound.builder()
@@ -331,15 +331,15 @@ BlockHound.builder()
     .install();
 ```
 
-Ví dụ minh họa cách khai báo theo tên class và method. Không nên allow toàn bộ package, toàn bộ thư viện hoặc các phương thức chung như `read`, `wait` hay `sleep`. Allow-list quá rộng có thể che giấu lỗi blocking thật trong những đường đi khác.
+This example shows declaring a specific class and method name. Do not allow-list entire packages, whole libraries, or generic methods like `read`, `wait`, or `sleep`. Overly broad allow-lists can hide real blocking bugs on other execution paths.
 
-Nếu một thư viện cần thực hiện I/O blocking, giải pháp ưu tiên vẫn là đặt nó trên `boundedElastic` hoặc thay bằng API non-blocking. Allow-list không phải cách chuyển scheduler và cũng không làm lời gọi trở nên bất đồng bộ.
+If a library must perform blocking I/O, the preferred fix remains placing it on `boundedElastic` or replacing it with a non-blocking API. An allow-list does not switch schedulers and does not make the call asynchronous.
 
-## 13. Kết hợp BlockHound với `StepVerifier`
+## 13. Combining BlockHound with `StepVerifier`
 
-`StepVerifier` kiểm tra tín hiệu của publisher: giá trị, hoàn tất, lỗi và cancellation. BlockHound bổ sung kiểm tra rằng một số phương thức blocking không được gọi trên thread non-blocking trong lúc pipeline chạy.
+`StepVerifier` verifies publisher signals: values, completion, errors, and cancellation. BlockHound adds checks that instrumented blocking methods are not called on non-blocking threads while the pipeline runs.
 
-Ví dụ kết hợp:
+Combined example:
 
 ```java
 @Test
@@ -354,20 +354,20 @@ void reactivePipelineDoesNotBlock() {
 }
 ```
 
-Nếu một operator trong chuỗi vô tình gọi phương thức blocking đã được instrument trên worker `parallel`, BlockHound sẽ làm publisher phát lỗi và test thất bại. Test vẫn kiểm tra kết quả đầu ra như bình thường.
+If an operator in the chain accidentally calls an instrumented blocking method on a `parallel` worker, BlockHound causes the publisher to emit an error and the test fails. The test still checks output values as usual.
 
-Nên có cả test dương và test âm:
+Maintain both positive and negative tests:
 
-- Test dương: pipeline hợp lệ chạy xong, phát đúng kết quả và không có blocking error.
-- Test âm: một đoạn code cố ý blocking trên non-blocking scheduler bị BlockHound phát hiện.
-- Test adapter: API blocking được cô lập trên `boundedElastic` và pipeline hoàn tất.
-- Integration test: request WebFlux đi qua event loop mà không gọi API blocking trực tiếp.
+- Positive test: valid pipelines finish, emit expected results, and raise no blocking errors.
+- Negative test: an intentionally blocking snippet on a non-blocking scheduler is caught by BlockHound.
+- Adapter test: blocking APIs are isolated on `boundedElastic` and pipelines complete.
+- Integration test: WebFlux requests flow through the event loop without invoking blocking APIs directly.
 
-Test âm xác minh công cụ hoạt động; test dương xác minh code ứng dụng tuân thủ quy tắc. Không thay thế toàn bộ suite bằng một test `Thread.sleep` đơn lẻ.
+Negative tests prove the tool works; positive tests prove application code obeys the rule. Do not replace an entire test suite with a single `Thread.sleep` test.
 
-## 14. Kiểm tra cancellation và tài nguyên khi test phát hiện blocking
+## 14. Verifying Cancellation and Resources When Tests Detect Blocking
 
-BlockHound không quản lý resource lifecycle. Khi một test thất bại hoặc timeout, ứng dụng vẫn cần hủy subscription và giải phóng tài nguyên. Với nguồn tạo từ `using` hoặc `usingWhen`, hãy kiểm tra cleanup khi lỗi hoặc cancel.
+BlockHound does not manage resource lifecycles. When a test fails or times out, the application must still cancel subscriptions and release resources. For sources created with `using` or `usingWhen`, verify cleanup on errors or cancellation.
 
 ```java
 AtomicBoolean closed = new AtomicBoolean();
@@ -380,7 +380,7 @@ Mono<String> pipeline = Mono.using(
         }
     },
     resource -> Mono.fromCallable(() -> {
-        // Công việc reactive của ví dụ.
+        // Reactive work in this example.
         return "done";
     }),
     resource -> {
@@ -399,28 +399,28 @@ StepVerifier.create(pipeline)
 assertTrue(closed.get());
 ```
 
-Ví dụ dùng cleanup đồng bộ để minh họa ownership. Với resource có thao tác close bất đồng bộ, dùng `usingWhen` để Reactor phối hợp publisher cleanup. Nếu một blocking call không hỗ trợ interrupt, cancellation có thể không dừng lời gọi ngay; hãy cấu hình timeout tại client hoặc driver.
+The example uses synchronous cleanup to illustrate ownership. For resources with asynchronous close operations, use `usingWhen` so Reactor coordinates the cleanup publisher. If a blocking call does not support interruption, cancellation may not stop the call immediately; configure timeouts on the client or driver.
 
-## 15. Quy trình đưa BlockHound vào CI
+## 15. Workflow for Integrating BlockHound into CI
 
-BlockHound có thể chạy trong unit test hoặc integration test của CI. Một quy trình thực tế:
+BlockHound can run in CI unit tests or integration tests. A practical workflow:
 
-1. Chọn JDK và phiên bản BlockHound tương thích với dự án.
-2. Cài đặt BlockHound một lần trong test process trước khi pipeline cần kiểm tra chạy.
-3. Chạy các test service, adapter và WebFlux handler trên scheduler giống môi trường production.
-4. Khi gặp `BlockingOperationError`, lưu stack trace và xác định call site thuộc ứng dụng hay thư viện.
-5. Sửa bằng API reactive hoặc cô lập API blocking trên `boundedElastic`.
-6. Chỉ thêm allow-list khi đã đánh giá và ghi rõ lý do.
-7. Chạy lại test dương, test âm và integration test liên quan.
-8. Theo dõi thay đổi JDK, Reactor, driver và dependency vì chúng có thể thay đổi hành vi instrumentation.
+1. Choose a JDK and BlockHound version compatible with the project.
+2. Install BlockHound once in the test process before tested pipelines run.
+3. Run service, adapter, and WebFlux handler tests on schedulers matching production.
+4. On `BlockingOperationError`, capture the stack trace and locate whether the call site is application or library code.
+5. Fix using a reactive API or isolate the blocking API onto `boundedElastic`.
+6. Add allow-list entries only after evaluation and clear documentation.
+7. Re-run relevant positive, negative, and integration tests.
+8. Watch JDK, Reactor, driver, and dependency upgrades because they can change instrumentation behavior.
 
-Không nên làm CI xanh bằng cách vô hiệu hóa BlockHound trên toàn suite khi gặp lỗi. Nếu một môi trường không hỗ trợ attach/instrumentation, hãy ghi nhận rõ test đó không chạy được và thiết lập một môi trường tương thích để thực hiện kiểm tra.
+Do not make CI green by disabling BlockHound across the whole suite when an error appears. If an environment does not support attach/instrumentation, explicitly document that those checks cannot run there and provide a compatible environment to execute them.
 
-## 16. Tình huống thực tế: tìm lỗi JDBC chạy trên event loop
+## 16. Real-World Scenario: Finding JDBC Running on an Event Loop
 
-Một endpoint WebFlux tải hồ sơ khách hàng bằng một DAO cũ dùng JDBC. Trong môi trường local, endpoint hoạt động nhưng khi tải cao, độ trễ của nhiều request tăng. Một integration test cài BlockHound và gửi request đến endpoint.
+A WebFlux endpoint loads customer profiles via a legacy JDBC DAO. Locally the endpoint works, yet under high load latency rises across many requests. An integration test installs BlockHound and sends requests to the endpoint.
 
-Code ban đầu:
+Original code:
 
 ```java
 @GetMapping("/customers/{id}")
@@ -429,9 +429,9 @@ Mono<Customer> getCustomer(@PathVariable long id) {
 }
 ```
 
-Lời gọi `findById` được thực thi ngay khi controller được gọi. Nếu nó chạy trên event loop, BlockHound có thể phát hiện phương thức I/O blocking của driver hoặc lời gọi blocking liên quan. Stack trace chỉ đến DAO và call site của controller.
+`findById` runs immediately when the controller method is invoked. If it executes on the event loop, BlockHound can detect the driver's blocking I/O method or related blocking calls. The stack trace points directly to the DAO and controller call site.
 
-Sửa bằng adapter:
+Fix with an adapter:
 
 ```java
 Mono<Customer> findCustomer(long id) {
@@ -445,21 +445,21 @@ Mono<Customer> getCustomer(@PathVariable long id) {
 }
 ```
 
-Sau khi sửa, integration test phải xác minh request vẫn trả đúng customer và BlockHound không báo blocking trên event loop. Tiếp đó, theo dõi số worker `boundedElastic` đang hoạt động, thời gian chờ và connection pool. Nếu lưu lượng lớn, cần cân nhắc chuyển DAO sang R2DBC thay vì chỉ tăng số worker.
+After fixing, the integration test must confirm the request still returns the right customer and BlockHound reports no blocking on the event loop. Next, monitor active `boundedElastic` workers, wait times, and connection pools. Under heavy traffic, consider migrating the DAO to R2DBC rather than merely increasing worker counts.
 
-## 17. Checklist sử dụng BlockHound đúng cách
+## 17. Checklist for Using BlockHound Properly
 
-- Thêm BlockHound vào đúng test runtime và chọn phiên bản tương thích JDK/Reactor.
-- Cài đặt một lần, sớm trong test process.
-- Xác minh Reactor integration được nạp và thread được bảo vệ đúng.
-- Dùng test âm để xác nhận một lời gọi blocking bị phát hiện trên scheduler non-blocking.
-- Dùng test dương để xác nhận pipeline hợp lệ không phát `BlockingOperationError`.
-- Dùng `subscribeOn(boundedElastic())` cho adapter API blocking; không trông chờ `publishOn` đặt sau nguồn sửa được lời gọi.
-- Ưu tiên driver/client reactive khi có thể.
-- Không nhầm việc BlockHound cho phép `boundedElastic` với việc scheduler có capacity vô hạn.
-- Hiểu công cụ không phát hiện mọi API blocking, CPU-bound lâu hoặc mọi deadlock.
-- Dùng allow-list hẹp, có lý do và được review; không vô hiệu hóa kiểm tra rộng.
-- Kết hợp `StepVerifier`, integration test, thread dump và metric để chẩn đoán.
-- Kiểm tra cancellation và cleanup khi pipeline lỗi hoặc bị hủy.
+- Add BlockHound to the right test runtime and pick a version compatible with JDK/Reactor.
+- Install once, early in the test process.
+- Verify the Reactor integration loads and threads are protected properly.
+- Use negative tests to confirm a blocking call is caught on a non-blocking scheduler.
+- Use positive tests to confirm valid pipelines emit no `BlockingOperationError`.
+- Use `subscribeOn(boundedElastic())` for blocking API adapters; do not expect `publishOn` after the source to fix the call.
+- Prefer reactive drivers/clients whenever available.
+- Do not confuse BlockHound permitting `boundedElastic` with that scheduler having infinite capacity.
+- Understand the tool does not detect every blocking API, long CPU-bound task, or deadlock.
+- Keep allow-lists narrow, justified, and reviewed; avoid disabling checks broadly.
+- Combine `StepVerifier`, integration tests, thread dumps, and metrics for diagnosis.
+- Verify cancellation and cleanup when pipelines error or are cancelled.
 
-BlockHound bổ sung một lớp bảo vệ hữu ích cho kiểm thử reactive bằng cách phát hiện một số lời gọi blocking trên thread non-blocking. Công cụ giúp tìm call site sớm, nhưng không thay thế thiết kế scheduler, driver non-blocking, kiểm soát concurrency hay quan sát vận hành. Khi cài đặt đúng môi trường, kết hợp test âm/dương và sửa ranh giới blocking rõ ràng, nhóm phát triển có thể giữ event loop và scheduler CPU-bound hoạt động đúng mục đích.
+BlockHound adds a valuable safety net to reactive testing by catching certain blocking calls on non-blocking threads. The tool helps pinpoint call sites early, though it does not replace proper scheduler design, non-blocking drivers, concurrency control, or runtime observability. When installed in the right environment with combined positive/negative tests and clear blocking boundaries, teams keep event loops and CPU-bound schedulers serving their intended purpose.

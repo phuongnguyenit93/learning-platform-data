@@ -1,126 +1,126 @@
-# Sự kiện miền (Domain Event): sự kiện có ý nghĩa trong một ngữ cảnh
+# Domain Event: A Meaningful Event Within a Context
 
-## Vì sao cần mô hình hóa sự kiện miền?
+## Why Model Domain Events?
 
-Trong nghiệp vụ, có những việc một khi đã xảy ra thì các bên cần biết và có thể phải phản ứng: khách hàng đã đặt đơn, khoản thanh toán đã được chấp thuận, hàng đã được bàn giao, hợp đồng đã hết hiệu lực. Đây không chỉ là thay đổi một cột trong cơ sở dữ liệu. Mỗi việc có ý nghĩa đối với cách doanh nghiệp vận hành, tạo ra thông tin mới và đôi khi kích hoạt một bước tiếp theo.
+In business operations, certain things happen that other parties need to know about and may have to react to: a customer has placed an order, a payment has been authorized, goods have been dispatched, or a contract has expired. This is not merely changing a column in a database. Each occurrence carries meaning for how the business operates, produces new information, and sometimes triggers a next step.
 
-Domain-Driven Design (DDD) gọi những sự việc như vậy là **Domain Event (sự kiện miền)**. Domain Event mô tả một điều có ý nghĩa nghiệp vụ đã thực sự xảy ra trong một miền hoặc bounded context. Tên sự kiện thường dùng dạng quá khứ, chẳng hạn `OrderPlaced`, `PaymentAuthorized` hoặc `ShipmentDispatched`, vì nó ghi nhận một sự thật đã được xác lập.
+Domain-Driven Design (DDD) calls such occurrences **Domain Events**. A Domain Event describes something of business significance that has actually happened within a domain or bounded context. Event names are typically in the past tense, such as `OrderPlaced`, `PaymentAuthorized`, or `ShipmentDispatched`, because they record an established fact.
 
-Sự kiện miền giúp mô hình diễn đạt rõ những thay đổi quan trọng, tách nơi phát sinh sự việc khỏi nơi cần phản ứng và tạo ngôn ngữ chung giữa chuyên gia nghiệp vụ với đội phát triển. Khi được dùng đúng, chúng giúp các thành phần phối hợp mà không cần biết quá nhiều về cấu trúc nội bộ của nhau.
+Domain Events help the model express important changes clearly, decouple where an occurrence originates from where reactions are needed, and establish a shared language between domain experts and the development team. When used appropriately, they enable components to collaborate without knowing too much about each other's internal structure.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích Domain Event và nhận diện sự kiện có ý nghĩa trong một bounded context.
-- Đặt tên sự kiện theo sự việc đã xảy ra, bằng ngôn ngữ nghiệp vụ.
-- Phân biệt Domain Event với command, query, integration event, notification và audit log.
-- Xác định dữ liệu tối thiểu cần có trong một sự kiện và cách giữ sự kiện bất biến.
-- Mô hình hóa nơi phát sinh, thu thập và xử lý sự kiện trong ứng dụng.
-- Hiểu thời điểm công bố sự kiện, transaction boundary và vai trò của Transactional Outbox.
+- Explain Domain Events and identify meaningful events within a bounded context.
+- Name events according to what has happened, using business language.
+- Distinguish Domain Events from commands, queries, integration events, notifications, and audit logs.
+- Determine the minimum data required in an event and how to keep events immutable.
+- Model where events are raised, collected, and handled within an application.
+- Understand when to publish events, transaction boundaries, and the role of the Transactional Outbox.
 
-## Domain Event là gì?
+## What Is a Domain Event?
 
-**Domain Event là một sự việc đã xảy ra mà chuyên gia nghiệp vụ quan tâm trong một ngữ cảnh cụ thể.** Nó biểu đạt một sự thật của miền, thường gắn với một thay đổi trạng thái hoặc một quyết định nghiệp vụ đã được chấp nhận.
+**A Domain Event is something that has happened that domain experts care about within a specific context.** It expresses a domain fact, usually tied to a state change or an accepted business decision.
 
-Ví dụ trong một hệ thống thương mại điện tử:
+Examples in an e-commerce system:
 
-- `OrderPlaced`: đơn hàng đã được đặt.
-- `OrderCancelled`: đơn hàng đã bị hủy.
-- `PaymentAuthorized`: khoản thanh toán đã được chấp thuận.
-- `InventoryReserved`: hàng đã được giữ cho một yêu cầu.
-- `ShipmentDispatched`: kiện hàng đã được bàn giao cho đơn vị vận chuyển.
-- `RefundIssued`: khoản hoàn tiền đã được thực hiện.
+- `OrderPlaced`: an order has been placed.
+- `OrderCancelled`: an order has been cancelled.
+- `PaymentAuthorized`: a payment has been authorized.
+- `InventoryReserved`: inventory has been reserved for a request.
+- `ShipmentDispatched`: a shipment has been handed over to the carrier.
+- `RefundIssued`: a refund has been issued.
 
-Những tên này không mô tả yêu cầu cần thực hiện trong tương lai. Chúng khẳng định sự việc đã hoàn tất theo định nghĩa của miền phát sinh. Nếu một yêu cầu thanh toán mới được gửi đi nhưng cổng thanh toán chưa trả kết quả, sự kiện phù hợp có thể là `PaymentAuthorizationRequested` hoặc một command, tùy cách mô hình hóa. Không nên phát `PaymentAuthorized` trước khi có xác nhận rằng khoản thanh toán thực sự được chấp thuận.
+These names do not describe a request to be performed in the future. They assert that the occurrence has completed according to the definition of the originating domain. If a payment request has just been sent out but the payment gateway has not returned a result yet, an appropriate event might be `PaymentAuthorizationRequested` or a command, depending on how it is modeled. `PaymentAuthorized` should not be raised before receiving confirmation that the payment was actually authorized.
 
-### Sự kiện phải có ý nghĩa trong ngữ cảnh
+### Events Must Have Meaning Within a Context
 
-Một từ có thể mang ý nghĩa khác nhau ở các bounded context. Ví dụ:
+A word can carry different meanings across bounded contexts. For example:
 
-- Trong Order Management, `OrderPlaced` có thể nghĩa là khách đã gửi đơn và đơn đáp ứng điều kiện tiếp nhận.
-- Trong Fulfillment, sự kiện liên quan có thể là `FulfillmentRequested`, nghĩa là quy trình chuẩn bị hàng đã được yêu cầu.
-- Trong Payment, `PaymentAuthorized` nghĩa là một khoản tiền đã được bên cung cấp thanh toán chấp thuận theo giao thức của họ.
+- In Order Management, `OrderPlaced` may mean the customer has submitted the order and it meets acceptance conditions.
+- In Fulfillment, the related event may be `FulfillmentRequested`, meaning the order preparation process has been requested.
+- In Payment, `PaymentAuthorized` means an amount has been approved by the payment provider according to their protocol.
 
-Không nên dùng một tên sự kiện chung như `StatusChanged` cho mọi thay đổi nếu người nhận cần hiểu điều gì đã xảy ra. Tên sự kiện nên thể hiện ngôn ngữ và ranh giới của context phát sinh. Nếu các context cần trao đổi, hãy công bố hợp đồng tích hợp có ý nghĩa với bên nhận.
+Do not use a generic event name like `StatusChanged` for every change if consumers need to understand what happened. Event names should reflect the language and boundary of the originating context. If contexts need to communicate, publish an integration contract that is meaningful to the recipient.
 
-### Sự kiện ghi nhận sự thật, không phải mệnh lệnh
+### Events Record Facts, Not Commands
 
-So sánh:
+Comparison:
 
-| Cách diễn đạt | Ý nghĩa | Ví dụ |
+| Expression | Meaning | Example |
 |---|---|---|
-| Command | Yêu cầu một hành động có thể được chấp nhận hoặc từ chối | `PlaceOrder`, `AuthorizePayment` |
-| Domain Event | Ghi nhận điều đã xảy ra | `OrderPlaced`, `PaymentAuthorized` |
-| Query | Yêu cầu đọc dữ liệu, không chủ đích thay đổi trạng thái | `GetOrderDetails`, `FindAvailableStock` |
+| Command | Requests an action that can be accepted or rejected | `PlaceOrder`, `AuthorizePayment` |
+| Domain Event | Records what has happened | `OrderPlaced`, `PaymentAuthorized` |
+| Query | Requests to read data, without intending to change state | `GetOrderDetails`, `FindAvailableStock` |
 
-Command thường dùng động từ ở dạng yêu cầu. Domain Event thường dùng dạng quá khứ. Query diễn đạt thông tin cần đọc. Phân biệt ba loại này giúp tránh việc một message vừa mang ý nghĩa “hãy làm” vừa giả định rằng việc đó đã hoàn tất.
+Commands typically use imperative verbs. Domain Events typically use past tense. Queries express the information to be read. Distinguishing these three types helps avoid having a single message mean "do this" while simultaneously assuming it has already been completed.
 
-## Khi nào một sự việc đáng được mô hình hóa thành Domain Event?
+## When Is Something Worth Modeling as a Domain Event?
 
-Không phải mọi thay đổi thuộc tính đều cần tạo sự kiện. Một thay đổi thường đáng được biểu diễn thành Domain Event khi:
+Not every attribute change requires creating an event. A change is usually worth representing as a Domain Event when:
 
-- Nó đánh dấu một mốc nghiệp vụ mà chuyên gia có thể gọi tên và xác nhận.
-- Nó làm thay đổi trạng thái hoặc quyền/nghĩa vụ có ý nghĩa.
-- Nó là đầu vào cho quyết định hoặc hành động tiếp theo.
-- Một bộ phận hoặc quy trình khác cần biết sự việc đã xảy ra.
-- Doanh nghiệp cần truy vết, đối soát hoặc giải thích một kết quả.
+- It marks a business milestone that experts can name and verify.
+- It changes meaningful state or rights/obligations.
+- It serves as input for a subsequent decision or action.
+- Another department or process needs to know that the event occurred.
+- The business needs traceability, reconciliation, or an explanation for an outcome.
 
-Ví dụ, việc thay đổi khoảng trắng trong trường ghi chú nội bộ có thể không cần Domain Event. Việc khách hàng thay đổi địa chỉ giao hàng sau khi đơn đã được xác nhận có thể là sự kiện quan trọng vì nó ảnh hưởng đến quy trình giao hàng và cần được xác nhận theo chính sách.
+For example, changing whitespace in an internal notes field probably does not need a Domain Event. A customer changing the shipping address after an order has been confirmed may be an important event because it affects the delivery process and must be validated against policy.
 
-Hãy hỏi chuyên gia nghiệp vụ:
+Ask domain experts:
 
-- Điều gì đã xảy ra mà chúng ta cần gọi tên?
-- Ai quan tâm đến việc đó?
-- Sự việc có làm thay đổi trạng thái, quyền, nghĩa vụ hoặc quyết định không?
-- Bộ phận khác cần biết chính xác điều gì và vào thời điểm nào?
-- Nếu sự việc không xảy ra, quy trình tiếp theo có khác không?
+- What happened that we need to name?
+- Who cares about it?
+- Does the occurrence change state, rights, obligations, or decisions?
+- What exactly does another department need to know and when?
+- If the event did not happen, would the next process differ?
 
-Nếu không thể giải thích ý nghĩa nghiệp vụ của sự kiện, có thể đó chỉ là chi tiết kỹ thuật hoặc một thay đổi dữ liệu không cần công bố.
+If the business meaning of an event cannot be explained, it may just be a technical detail or a data change that does not need to be published.
 
-## Đặc điểm của một Domain Event tốt
+## Characteristics of a Good Domain Event
 
-### Tên sự kiện mô tả điều đã xảy ra
+### Event Names Describe What Happened
 
-Tên nên rõ, cụ thể và dùng ngôn ngữ chung của context. Thông thường, tên thể hiện đối tượng và kết quả:
+Names should be clear, specific, and use the shared language of the context. Typically, the name indicates the subject and the outcome:
 
-- Tốt: `OrderPlaced`, `InvoiceIssued`, `CustomerRegistered`.
-- Mơ hồ: `OrderUpdated`, `ProcessCompleted`, `DataChanged`.
-- Mang ý nghĩa command: `PlaceOrder`, `SendInvoice`, `UpdateCustomer`.
+- Good: `OrderPlaced`, `InvoiceIssued`, `CustomerRegistered`.
+- Vague: `OrderUpdated`, `ProcessCompleted`, `DataChanged`.
+- Command-like: `PlaceOrder`, `SendInvoice`, `UpdateCustomer`.
 
-Tên tổng quát như `OrderUpdated` vẫn có thể hữu ích nếu miền thực sự quan tâm đến mọi thay đổi của đơn như một khái niệm. Tuy nhiên, nếu người nhận phải biết đơn đã được đặt, hủy hay thay đổi địa chỉ, sự kiện chuyên biệt sẽ diễn đạt tốt hơn.
+A general name like `OrderUpdated` can still be useful if the domain genuinely cares about any change to an order as a concept. However, if consumers must know whether the order was placed, cancelled, or had its address changed, specialized events express that better.
 
-### Sự kiện bất biến
+### Immutable Events
 
-Domain Event là bản ghi của một sự việc đã xảy ra. Sau khi tạo, dữ liệu của sự kiện không nên bị sửa để phản ánh trạng thái mới. Nếu thông tin sau đó thay đổi, hãy phát một sự kiện mới, ví dụ `OrderAddressChanged`, thay vì sửa payload của `OrderPlaced` đã phát sinh trước đó.
+A Domain Event is a record of something that has happened. Once created, the event's data should not be modified to reflect a new state. If information later changes, raise a new event—such as `OrderAddressChanged`—rather than mutating the payload of a previously emitted `OrderPlaced` event.
 
-Tính bất biến giúp người đọc hiểu được lịch sử và cho phép nhiều consumer xử lý cùng một sự thật mà không làm thay đổi ý nghĩa của nó. Trong Java, record và các value object bất biến là cách biểu diễn phù hợp; với collection, cần sao chép phòng vệ thay vì giữ tham chiếu có thể sửa.
+Immutability helps readers understand history and allows multiple consumers to process the same fact without altering its meaning. In Java, records and immutable value objects are appropriate representations; for collections, make defensive copies rather than retaining mutable references.
 
-### Dữ liệu đủ để hiểu và xử lý sự kiện
+### Enough Data to Understand and Process the Event
 
-Một sự kiện thường cần một số thông tin sau, tùy use case:
+An event typically needs some of the following information, depending on the use case:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `eventId` | Định danh duy nhất của lần phát sinh, hỗ trợ truy vết và chống xử lý lặp |
-| `occurredAt` | Thời điểm sự việc xảy ra theo quy ước của hệ thống |
-| `aggregateId` | Định danh aggregate phát sinh sự kiện |
-| `aggregateVersion` hoặc `sequence` | Thứ tự hoặc phiên bản của thay đổi nếu cần |
-| Dữ liệu nghiệp vụ | Những giá trị người nhận cần để hiểu sự việc hoặc xử lý tiếp |
-| `correlationId` | Liên kết sự kiện với một quy trình hoặc yêu cầu lớn hơn |
-| `causationId` | Cho biết command hoặc sự kiện nào trực tiếp dẫn đến sự kiện này |
+| `eventId` | Unique identifier of the occurrence, supporting traceability and deduplication |
+| `occurredAt` | Timestamp when the event occurred according to system convention |
+| `aggregateId` | Identifier of the aggregate that raised the event |
+| `aggregateVersion` or `sequence` | Order or version of the change, if needed |
+| Business data | Values that recipients need to understand the event or process further |
+| `correlationId` | Links the event to a larger process or request |
+| `causationId` | Indicates which command or event directly led to this event |
 
-Không phải Domain Event nào cũng cần tất cả trường. Một sự kiện nội bộ có thể chỉ cần ID aggregate, thời điểm và dữ liệu miền. Metadata phục vụ truyền message, quan sát hoặc truy vết có thể được bổ sung ở envelope hoặc tầng hạ tầng. Hãy tránh đưa mọi trường kỹ thuật vào mô hình miền nếu chúng không mang ý nghĩa đối với miền.
+Not every Domain Event needs every field. An internal event may only need the aggregate ID, timestamp, and domain data. Metadata for messaging, observability, or tracing can be added in an envelope or at the infrastructure layer. Avoid putting every technical field into the domain model if it carries no meaning for the domain.
 
-### Không gửi toàn bộ Aggregate trong payload
+### Do Not Send the Entire Aggregate in the Payload
 
-Không nên đặt nguyên object `Order`, `Customer` hoặc graph đối tượng vào payload sự kiện. Cách đó làm người nhận phụ thuộc vào cấu trúc nội bộ, có thể vô tình lộ dữ liệu không cần thiết và khiến thay đổi mô hình phá vỡ consumer.
+Do not put the entire `Order`, `Customer` object, or object graph into the event payload. Doing so couples recipients to internal structure, may accidentally expose unnecessary data, and causes model changes to break consumers.
 
-Thay vào đó, chỉ gửi các dữ liệu cần thiết. Ví dụ, `OrderPlaced` có thể chứa `orderId`, `customerId`, thời điểm đặt, tổng tiền đã chốt và các dòng hàng ở dạng snapshot tối thiểu nếu quy trình tiếp theo cần chúng. Nếu consumer cần thông tin mới nhất về khách hàng hoặc sản phẩm, nó có thể truy vấn theo ID qua hợp đồng phù hợp.
+Instead, send only the necessary data. For example, `OrderPlaced` might contain `orderId`, `customerId`, placement time, finalized total amount, and order lines as a minimal snapshot if downstream processes need them. If a consumer needs the latest information about the customer or product, it can query by ID through an appropriate contract.
 
-## Ví dụ: mô hình hóa OrderPlaced trong Java
+## Example: Modeling OrderPlaced in Java
 
-### Định nghĩa kiểu Domain Event
+### Defining the Domain Event Type
 
-Có thể định nghĩa một interface chung cho các sự kiện miền:
+You can define a common interface for domain events:
 
 ```java
 // DomainEvent.java
@@ -133,7 +133,7 @@ public interface DomainEvent {
 }
 ```
 
-Interface này cung cấp metadata cơ bản. Mỗi sự kiện cụ thể bổ sung dữ liệu miền cần thiết.
+This interface provides basic metadata. Each concrete event adds the required domain data.
 
 ```java
 // OrderPlaced.java
@@ -173,15 +173,15 @@ public record PlacedOrderLine(
 ) {}
 ```
 
-Trong Java, mỗi kiểu `public` cấp cao nhất được đặt trong file riêng có tên tương ứng. Các chú thích tên file trong ví dụ cho biết cách tách các kiểu khi đưa vào dự án.
+In Java, each top-level `public` type is placed in its own correspondingly named file. The filename comments in the example indicate how to separate the types when adding them to a project.
 
-`OrderPlaced` chứa snapshot tối thiểu của dòng hàng để consumer có thể tiếp tục xử lý mà không cần nhận toàn bộ aggregate. Trong hệ thống thực tế, nên dùng `Money`, `Quantity` hoặc kiểu dữ liệu có đơn vị rõ ràng trong domain model; ví dụ trên dùng `BigDecimal` và mã tiền tệ riêng để giữ phần minh họa gọn. Cần xác định độ chính xác, đơn vị đo và chính sách làm tròn theo nghiệp vụ.
+`OrderPlaced` contains a minimal snapshot of the order lines so consumers can continue processing without receiving the entire aggregate. In a real system, `Money`, `Quantity`, or types with explicit units should be used in the domain model; the example above uses `BigDecimal` and a separate currency code to keep the illustration concise. Precision, units of measure, and rounding policies must be defined according to the business rules.
 
-Record không tự làm mọi dữ liệu lồng nhau trở nên bất biến. `List.copyOf` tạo một danh sách không thể sửa, nhưng các phần tử bên trong cũng cần là value object bất biến. Nếu payload chứa một object mutable, người giữ tham chiếu vẫn có thể làm thay đổi nội dung sự kiện.
+Records do not automatically make all nested data immutable. `List.copyOf` creates an unmodifiable list, but the elements inside must also be immutable value objects. If the payload contains a mutable object, anyone holding a reference can still alter the event's contents.
 
-### Aggregate phát sinh sự kiện khi hành vi thành công
+### Aggregate Raises Events When Behavior Succeeds
 
-Aggregate không nên tự gửi message ra broker hoặc gọi HTTP. Nó thay đổi trạng thái theo quy tắc và ghi nhận Domain Event trong bộ nhớ để tầng điều phối thu thập sau đó.
+An aggregate should not send messages to a broker or make HTTP calls itself. It changes state according to business rules and records Domain Events in memory for the orchestration layer to collect afterward.
 
 ```java
 import java.time.Instant;
@@ -236,26 +236,26 @@ public final class Order {
     }
 
     private java.math.BigDecimal totalAmount() {
-        // Tính theo quy tắc giá và làm tròn của miền.
+        // Calculated according to domain pricing and rounding rules.
         return lines.stream()
                 .map(OrderLine::lineTotal)
                 .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
     }
 
     private String currencyCode() {
-        // Ví dụ giả định mọi dòng hàng trong đơn dùng cùng tiền tệ.
+        // Example assumes all order lines use the same currency.
         return lines.get(0).currencyCode();
     }
 }
 ```
 
-Đây là mã minh họa, giả định các dòng hàng đã hợp lệ và dùng cùng tiền tệ. Trong mô hình thực tế, `Order` cần kiểm tra tính tương thích tiền tệ và tính tổng bằng value object `Money`. Có thể dùng `Clock` ở application layer để cung cấp `Instant`, giúp kiểm thử thời gian. Phương thức `pullDomainEvents()` nên được giới hạn phạm vi truy cập theo kiến trúc để chỉ tầng điều phối có thể lấy và xóa các sự kiện đang chờ.
+This is illustrative code, assuming the order lines are valid and use the same currency. In a real model, `Order` should verify currency compatibility and compute totals using a `Money` value object. A `Clock` can be used in the application layer to supply `Instant`, making time-based testing easier. The `pullDomainEvents()` method should have its access scope restricted architecturally so that only the orchestration layer can retrieve and clear pending events.
 
-Điểm quan trọng là sự kiện chỉ được thêm sau khi hành vi đã vượt qua kiểm tra và trạng thái miền đã thay đổi. Nếu `place()` thất bại vì đơn không có dòng hàng, không được phát `OrderPlaced`. Nếu đơn đã đặt rồi, lời gọi lặp không được tạo thêm một sự kiện đặt đơn mới ngoài chính sách idempotency đã định nghĩa.
+The key point is that the event is only added after the behavior passes validation and the domain state has changed. If `place()` fails because the order has no lines, `OrderPlaced` must not be raised. If the order has already been placed, repeated calls must not create another order-placed event outside of a defined idempotency policy.
 
-### Thu thập và xử lý ở Application Layer
+### Collecting and Handling in the Application Layer
 
-Application Service điều phối tải aggregate, gọi hành vi, lưu thay đổi và công bố sự kiện. Một luồng đơn giản trong cùng tiến trình có thể được mô tả như sau:
+The Application Service orchestrates loading the aggregate, invoking behavior, saving changes, and publishing events. A simple in-process flow can be written as follows:
 
 ```java
 @Transactional
@@ -270,25 +270,25 @@ public void placeOrder(PlaceOrderCommand command) {
 }
 ```
 
-`publishAfterCommit` là tên minh họa cho cơ chế điều phối sau commit; nó không phải API chuẩn của Spring hay Java. Nếu triển khai bằng callback transaction, cần bảo đảm sự kiện chỉ được chuyển cho handler sau khi transaction commit thành công. Nếu cần độ tin cậy qua lỗi tiến trình, hãy dùng Transactional Outbox thay vì chỉ giữ callback trong bộ nhớ.
+`publishAfterCommit` is an illustrative name for a post-commit dispatching mechanism; it is not a standard Spring or Java API. If implemented using a transaction callback, ensure that events are only passed to handlers after the transaction commits successfully. If reliability across process failures is required, use a Transactional Outbox instead of holding callbacks only in memory.
 
-## Domain Event, Integration Event và các khái niệm liên quan
+## Domain Events, Integration Events, and Related Concepts
 
-### Domain Event và Integration Event
+### Domain Events and Integration Events
 
-Domain Event thường biểu diễn sự việc trong mô hình của một bounded context. Integration Event là hợp đồng được công bố để context hoặc hệ thống khác có thể tiêu thụ. Một Domain Event có thể được chuyển đổi thành Integration Event, nhưng hai kiểu không nhất thiết giống nhau.
+A Domain Event typically represents an occurrence within the model of a single bounded context. An Integration Event is a contract published so that other contexts or systems can consume it. A Domain Event may be translated into an Integration Event, but the two types do not have to be identical.
 
-Ví dụ:
+For example:
 
-- Domain Event nội bộ: `OrderPlaced`, chứa các value object và dữ liệu chi tiết phù hợp với mô hình Order Management.
-- Integration Event: `SalesOrderAcceptedV1`, chứa schema ổn định mà Inventory, Billing hoặc đối tác có thể hiểu.
+- Internal Domain Event: `OrderPlaced`, containing value objects and detailed data fitting the Order Management model.
+- Integration Event: `SalesOrderAcceptedV1`, containing a stable schema that Inventory, Billing, or partners can understand.
 
-Lý do tách:
+Reasons for separation:
 
-- Mô hình nội bộ có thể thay đổi mà không buộc tất cả consumer thay đổi theo.
-- Integration Event chỉ công bố dữ liệu được phép chia sẻ và cần thiết cho bên nhận.
-- Có thể đổi tên, cấu trúc hoặc gộp các sự kiện nội bộ khi tạo hợp đồng tích hợp.
-- Versioning và khả năng tương thích được quản lý ở ranh giới công bố.
+- The internal model can change without forcing all consumers to change with it.
+- The Integration Event publishes only data allowed to be shared and needed by recipients.
+- Internal events can be renamed, restructured, or merged when creating an integration contract.
+- Versioning and compatibility are managed at the publishing boundary.
 
 ```mermaid
 flowchart LR
@@ -301,77 +301,77 @@ flowchart LR
     F --> H[Billing Context]
 ```
 
-Sơ đồ là một cách triển khai thường gặp. Một số hệ thống có thể công bố trực tiếp một sự kiện miền đã được thiết kế như hợp đồng tích hợp; điều đó vẫn cần quản lý ranh giới, dữ liệu, phiên bản và quyền sở hữu rõ ràng.
+The diagram shows one common implementation approach. Some systems may directly publish a domain event designed as an integration contract; that still requires clear management of boundaries, data, versioning, and ownership.
 
-### Domain Event và Notification
+### Domain Events and Notifications
 
-Notification thường là thông điệp hướng đến người dùng hoặc kênh giao tiếp, ví dụ email “Đơn hàng của bạn đã được xác nhận”. Domain Event là sự thật trong mô hình miền, không phải nội dung email hay thông báo giao diện.
+Notifications are typically messages aimed at users or communication channels, such as an email saying "Your order has been confirmed." A Domain Event is a fact within the domain model, not email content or a UI alert.
 
-Một handler có thể nhận `OrderPlaced`, sau đó tạo yêu cầu gửi email hoặc push notification. Nội dung thông báo có thể được cá nhân hóa, dịch ngôn ngữ hoặc gửi lại theo chính sách mà không làm thay đổi ý nghĩa của Domain Event.
+A handler can receive `OrderPlaced` and then create a request to send an email or push notification. Notification content can be personalized, localized, or resent according to policy without changing the meaning of the Domain Event.
 
-### Domain Event và Audit Log
+### Domain Events and Audit Logs
 
-Audit Log ghi lại ai đã thực hiện thao tác nào, vào lúc nào và trên dữ liệu nào nhằm phục vụ truy vết hoặc kiểm toán. Domain Event ghi nhận một sự việc có ý nghĩa nghiệp vụ. Hai loại có thể chia sẻ metadata như tác nhân và thời điểm, nhưng mục đích và schema không giống nhau.
+An Audit Log records who performed which action, when, and on what data for traceability or auditing purposes. A Domain Event records a business-significant occurrence. The two may share metadata such as actor and timestamp, but their purpose and schema are not the same.
 
-Ví dụ, nhân viên mở trang chi tiết đơn hàng có thể tạo audit record về việc truy cập, nhưng không nhất thiết tạo Domain Event. Khi nhân viên hủy đơn và hành vi hủy được chấp nhận, `OrderCancelled` là Domain Event; audit log có thể đồng thời ghi tài khoản nhân viên, địa chỉ IP hoặc thông tin phiên làm việc theo chính sách bảo mật.
+For example, an employee opening an order details page might generate an audit record for access, without necessarily creating a Domain Event. When an employee cancels an order and the cancellation behavior is accepted, `OrderCancelled` is a Domain Event; the audit log might simultaneously record the employee's account, IP address, or session details per security policy.
 
-### Domain Event và Event Sourcing
+### Domain Events and Event Sourcing
 
-Domain Event có thể được dùng trong một ứng dụng lưu trạng thái hiện tại bằng cơ sở dữ liệu quan hệ. Aggregate thay đổi trạng thái, phát sinh sự kiện và repository lưu trạng thái đó. Cách dùng này không phải Event Sourcing.
+Domain Events can be used in an application that stores current state in a relational database. The aggregate changes state, raises events, and the repository persists that state. This usage is not Event Sourcing.
 
-Trong Event Sourcing, event stream là nguồn dữ liệu chính; trạng thái hiện tại được dựng lại bằng cách áp dụng các sự kiện theo thứ tự. Event Sourcing đòi hỏi quản lý schema, versioning, replay, snapshot, projection và chính sách dữ liệu nhạy cảm. Chỉ cần thông báo cho phần khác rằng một sự việc đã xảy ra không phải lý do đủ để chọn Event Sourcing.
+In Event Sourcing, the event stream is the primary data source; current state is reconstructed by applying events in order. Event Sourcing requires managing schemas, versioning, replay, snapshots, projections, and sensitive data policies. Simply needing to notify another part of the system that something happened is not a sufficient reason to choose Event Sourcing.
 
-## Xử lý Domain Event
+## Handling Domain Events
 
-### Handler làm gì?
+### What Does a Handler Do?
 
-Một Domain Event Handler phản ứng với sự kiện và thực hiện công việc tiếp theo. Ví dụ, `OrderPlaced` có thể dẫn đến:
+A Domain Event Handler reacts to an event and performs follow-up work. For example, `OrderPlaced` may lead to:
 
-- Cập nhật một read model để màn hình danh sách hiển thị đơn mới.
-- Tạo yêu cầu giữ hàng trong Inventory.
-- Khởi tạo quy trình thanh toán.
-- Ghi nhận thông tin cần cho báo cáo hoặc phân tích.
-- Tạo yêu cầu gửi thông báo cho khách hàng.
+- Updating a read model so a list view displays the new order.
+- Creating a stock reservation request in Inventory.
+- Initiating a payment workflow.
+- Recording information needed for reporting or analytics.
+- Creating a request to send a customer notification.
 
-Handler nên có trách nhiệm hẹp và rõ. Nếu một handler vừa giữ hàng, thu tiền, gửi email, cập nhật báo cáo và gọi nhiều hệ thống khác, việc xử lý lỗi và retry sẽ khó kiểm soát. Có thể tách thành các handler hoặc một process manager điều phối quy trình dài.
+Handlers should have narrow, clear responsibilities. If a single handler reserves stock, collects payment, sends emails, updates reports, and calls multiple external systems, error handling and retries become hard to control. You can split them into separate handlers or use a process manager to coordinate long-running workflows.
 
-### Xử lý đồng bộ và bất đồng bộ
+### Synchronous and Asynchronous Handling
 
-| Cách xử lý | Đặc điểm | Khi phù hợp |
+| Processing Style | Characteristics | When Appropriate |
 |---|---|---|
-| Đồng bộ trong tiến trình | Handler được gọi ngay trong cùng luồng ứng dụng | Quy tắc hoặc phản ứng cục bộ, nhanh, cần kết quả ngay và cùng transaction boundary |
-| Bất đồng bộ qua hàng đợi/broker | Event được lưu/gửi để consumer xử lý sau | Tích hợp context, tác vụ lâu, cần tách tải hoặc chấp nhận eventual consistency |
-| Outbox relay | Ghi event cùng transaction rồi tiến trình riêng phát message | Cần tránh mất event khi ứng dụng hoặc broker gặp lỗi |
+| Synchronous in-process | Handler is invoked immediately within the same application flow | Local, fast rules or reactions that need immediate results and share the same transaction boundary |
+| Asynchronous via queue/broker | Event is stored/sent for consumers to process later | Cross-context integration, long-running tasks, load decoupling, or when eventual consistency is acceptable |
+| Outbox relay | Event is written in the same transaction, then a separate process publishes the message | When avoiding event loss if the application or broker fails |
 
-Không nên mặc định mọi handler đều phải bất đồng bộ. Đồng bộ có thể đơn giản khi xử lý cục bộ và cần cùng transaction. Nhưng nếu handler gọi hệ thống ngoài hoặc có tác dụng phụ dài, giữ transaction mở trong lúc chờ có thể gây khóa lâu và làm tăng rủi ro. Khi tách bất đồng bộ, cần chấp nhận và mô hình hóa khoảng thời gian dữ liệu chưa đồng bộ.
+Do not default to making every handler asynchronous. Synchronous handling can be simple when processing locally and needing the same transaction. However, if a handler calls external systems or has long-running side effects, keeping the transaction open while waiting can cause long locks and increase risk. When splitting asynchronously, you must accept and model the time window during which data is not yet consistent.
 
-### Không để handler làm thay đổi ngược aggregate tùy tiện
+### Do Not Let Handlers Arbitrarily Mutate Aggregates in Reverse
 
-Một handler có thể tải aggregate khác và gọi hành vi của nó qua repository trong một use case phù hợp. Tuy nhiên, không nên dùng tham chiếu object hoặc cập nhật trực tiếp dữ liệu của aggregate phát sinh event để bỏ qua ranh giới sở hữu.
+A handler can load another aggregate and invoke its behavior through a repository in an appropriate use case. However, you should not use object references or directly update the data of the aggregate that raised the event to bypass ownership boundaries.
 
-Ví dụ, handler của `OrderPlaced` có thể gửi command `ReserveStock` đến Inventory. Aggregate Inventory tự kiểm tra số lượng có thể giữ và phát `InventoryReserved` hoặc `StockReservationRejected`. Order Management nhận kết quả và cập nhật quy trình đơn hàng theo chính sách. Việc này làm rõ rằng đặt đơn và giữ hàng là hai quyết định ở hai trách nhiệm nghiệp vụ khác nhau.
+For example, an `OrderPlaced` handler can send a `ReserveStock` command to Inventory. The Inventory aggregate checks available stock itself and raises `InventoryReserved` or `StockReservationRejected`. Order Management receives the outcome and updates the order workflow according to policy. This clarifies that placing an order and reserving stock are two decisions belonging to two distinct business responsibilities.
 
-## Thời điểm công bố: chỉ phát sự kiện cho thay đổi đã commit
+## Publishing Timing: Only Emit Events for Committed Changes
 
-### Vấn đề khi publish trước commit
+### The Problem With Publishing Before Commit
 
-Giả sử ứng dụng phát `OrderPlaced` lên broker rồi transaction lưu đơn hàng bị rollback. Consumer có thể nhận một sự kiện nói đơn đã được đặt trong khi đơn không tồn tại trong cơ sở dữ liệu. Ngược lại, nếu lưu đơn thành công nhưng ứng dụng dừng trước khi gửi event, trạng thái đã thay đổi nhưng consumer không bao giờ được thông báo.
+Suppose the application publishes `OrderPlaced` to a broker and then the transaction saving the order rolls back. A consumer could receive an event stating the order was placed while the order does not exist in the database. Conversely, if saving the order succeeds but the application crashes before sending the event, the state has changed yet consumers are never notified.
 
-Vì vậy, cần xác định rõ quan hệ giữa transaction ghi aggregate và việc công bố sự kiện.
+Therefore, the relationship between the transaction writing the aggregate and publishing the event must be clearly defined.
 
-### Sau commit trong cùng tiến trình
+### Post-Commit Within the Same Process
 
-Với handler nội bộ và yêu cầu đơn giản, có thể đăng ký callback sau khi transaction commit. Cách này bảo đảm handler không chạy trước khi transaction thành công, nhưng callback trong bộ nhớ có thể bị mất nếu tiến trình dừng ngay sau commit. Nó không tự cung cấp bảo đảm giao message bền vững.
+For internal handlers and simple requirements, you can register a callback after the transaction commits. This ensures handlers do not run before the transaction succeeds, but in-memory callbacks can be lost if the process stops right after commit. It does not inherently provide durable message delivery guarantees.
 
 ### Transactional Outbox
 
-Transactional Outbox lưu bản ghi sự kiện trong cùng transaction với thay đổi aggregate:
+The Transactional Outbox persists an event record in the same transaction as the aggregate change:
 
-1. Application gọi hành vi miền; aggregate tạo Domain Event.
-2. Repository lưu trạng thái aggregate và outbox record trong cùng transaction.
-3. Transaction commit; cả trạng thái và outbox record cùng tồn tại.
-4. Một relay đọc outbox và gửi Integration Event lên broker.
-5. Relay đánh dấu đã gửi hoặc lưu tiến trình phát, theo thiết kế hệ thống.
+1. The application invokes domain behavior; the aggregate creates a Domain Event.
+2. The repository saves the aggregate state and the outbox record in the same transaction.
+3. The transaction commits; both the state and the outbox record exist together.
+4. A relay reads the outbox and sends an Integration Event to the broker.
+5. The relay marks it as sent or persists publishing progress, according to system design.
 
 ```mermaid
 sequenceDiagram
@@ -383,107 +383,107 @@ sequenceDiagram
     App->>DB: UPDATE Order
     App->>DB: INSERT Outbox Event
     App->>DB: COMMIT
-    Relay->>DB: Đọc outbox chưa gửi
+    Relay->>DB: Read unsent outbox records
     Relay->>Broker: Publish Integration Event
     Broker-->>Relay: Ack
-    Relay->>DB: Đánh dấu đã gửi
+    Relay->>DB: Mark as sent
 ```
 
-Outbox giải quyết khoảng hở giữa commit DB và việc gửi message bằng cách bảo đảm sự kiện cần phát đã được lưu bền vững cùng thay đổi. Relay vẫn có thể gửi lặp nếu broker đã nhận message nhưng relay chưa kịp đánh dấu hoàn tất. Vì vậy, consumer cần idempotency; không nên kỳ vọng hệ thống message luôn giao đúng một lần theo nghĩa tuyệt đối.
+The outbox closes the gap between DB commit and message sending by ensuring the event to be published is durably stored alongside the change. The relay can still send duplicates if the broker received the message but the relay failed before marking it complete. Thus, consumers need idempotency; do not expect messaging systems to always deliver strictly once in an absolute sense.
 
-### Idempotency và thứ tự sự kiện
+### Idempotency and Event Ordering
 
-Consumer có thể nhận cùng một event nhiều lần do retry, redelivery hoặc relay phục hồi. Hãy dùng `eventId` hoặc khóa nghiệp vụ để phát hiện sự kiện đã xử lý. Việc ghi dấu đã xử lý và cập nhật trạng thái consumer nên được thực hiện trong cùng transaction nếu chúng thuộc cùng kho dữ liệu.
+Consumers can receive the same event multiple times due to retries, redelivery, or relay recovery. Use `eventId` or a business key to detect already-processed events. Recording that an event was processed and updating consumer state should occur in the same transaction if they belong to the same data store.
 
-Nếu thứ tự quan trọng, cần có `aggregateVersion`, sequence hoặc partition key phù hợp để nhận biết thứ tự thay đổi của cùng aggregate. Không nên giả định message từ nhiều producer hoặc partition luôn đến theo thứ tự toàn cục. Consumer phải quyết định cách xử lý event đến muộn, lặp hoặc sai thứ tự.
+If ordering matters, include `aggregateVersion`, a sequence, or an appropriate partition key to identify the order of changes for the same aggregate. Do not assume messages from multiple producers or partitions always arrive in global order. Consumers must decide how to handle late, duplicate, or out-of-order events.
 
-## Thiết kế payload và phiên bản sự kiện
+## Designing Event Payloads and Versioning
 
-### Payload nhỏ và có ngữ nghĩa
+### Small, Meaningful Payloads
 
-Payload nên chỉ chứa thông tin cần thiết cho mục đích của consumer. Hãy cân nhắc:
+Payloads should contain only the information necessary for consumer purposes. Consider:
 
-- Dùng ID để nhận diện aggregate hoặc đối tượng liên quan.
-- Gửi snapshot khi consumer cần giá trị tại thời điểm sự kiện xảy ra.
-- Không gửi dữ liệu cá nhân hoặc bí mật nếu consumer không cần.
-- Dùng kiểu dữ liệu và đơn vị rõ ràng; tránh trường số không có đơn vị hoặc giá trị mơ hồ.
-- Không để lộ lớp Java, tên bảng hoặc cấu trúc ORM nội bộ trong hợp đồng công bố.
+- Using IDs to identify the aggregate or related objects.
+- Sending snapshots when consumers need values as of the time the event occurred.
+- Not sending personal data or secrets if consumers do not need them.
+- Using clear data types and units; avoiding unitless numeric fields or ambiguous values.
+- Not exposing Java classes, table names, or internal ORM structures in published contracts.
 
 ### Versioning
 
-Khi Integration Event đã được consumer sử dụng, thay đổi schema cần được quản lý. Các chiến lược có thể gồm:
+Once an Integration Event is already used by consumers, schema changes must be managed. Strategies may include:
 
-- Thêm trường tùy chọn có giá trị mặc định rõ, bảo đảm consumer cũ có thể bỏ qua.
-- Phát phiên bản mới như `SalesOrderAcceptedV2` khi ý nghĩa hoặc cấu trúc thay đổi không tương thích.
-- Duy trì mapping giữa Domain Event nội bộ và Integration Event để mô hình nội bộ không bị khóa bởi schema công bố.
-- Có thời gian chuyển tiếp, giám sát consumer và kế hoạch ngừng phiên bản cũ.
+- Adding optional fields with explicit defaults, ensuring older consumers can ignore them.
+- Publishing a new version such as `SalesOrderAcceptedV2` when meaning or structure changes incompatibly.
+- Maintaining a mapping between internal Domain Events and Integration Events so the internal model is not locked to the published schema.
+- Having a transition period, monitoring consumers, and planning deprecation of old versions.
 
-Không nên đổi nghĩa của một trường hiện có mà vẫn giữ nguyên tên và phiên bản. Thay đổi ý nghĩa có thể nguy hiểm hơn thay đổi cấu trúc vì consumer vẫn parse được nhưng diễn giải sai.
+Do not change the meaning of an existing field while keeping the same name and version. Changing meaning can be more dangerous than changing structure because consumers still parse it successfully but misinterpret it.
 
-## Khám phá Domain Event bằng Event Storming
+## Discovering Domain Events With Event Storming
 
-**Event Storming** là kỹ thuật workshop giúp nhóm khám phá quy trình nghiệp vụ bằng cách đặt các sự kiện quan trọng theo trình tự thời gian. Nhóm bắt đầu bằng câu hỏi “Điều gì đã xảy ra?” và ghi các sự kiện bằng tên quá khứ. Sau đó, nhóm bổ sung command, actor, policy, hệ thống bên ngoài và aggregate liên quan.
+**Event Storming** is a workshop technique that helps a team explore business processes by placing important events in chronological order. The team starts with the question "What happened?" and writes events using past-tense names. Then the team adds commands, actors, policies, external systems, and related aggregates.
 
-Một luồng đơn giản có thể là:
+A simple flow might be:
 
 ```mermaid
 flowchart LR
-    Customer[Khách hàng] --> C1[Place Order]
+    Customer[Customer] --> C1[Place Order]
     C1 --> E1((Order Placed))
-    E1 --> P1[Policy: yêu cầu giữ hàng]
+    E1 --> P1[Policy: request stock reservation]
     P1 --> C2[Reserve Stock]
     C2 --> E2((Inventory Reserved))
     E2 --> C3[Request Payment]
     C3 --> E3((Payment Authorized))
 ```
 
-Đây là sơ đồ minh họa để bắt đầu trao đổi. Trong thực tế, giữ hàng và thanh toán có thể xảy ra theo thứ tự khác, có thể thất bại hoặc cần quy trình bù trừ. Hãy bổ sung các nhánh như `StockReservationRejected`, `PaymentDeclined`, `OrderCancelled` và xác định ai chịu trách nhiệm cho từng quyết định.
+This is an illustrative diagram to start discussion. In practice, stock reservation and payment may occur in a different order, may fail, or may require a compensation flow. Add branches such as `StockReservationRejected`, `PaymentDeclined`, and `OrderCancelled`, and identify who is responsible for each decision.
 
-Trong workshop, nên:
+During a workshop, you should:
 
-1. Mời chuyên gia nghiệp vụ, người vận hành và đội phát triển cùng tham gia.
-2. Bắt đầu bằng sự kiện đã xảy ra, không bắt đầu bằng màn hình hoặc bảng dữ liệu.
-3. Sắp xếp sự kiện theo trình tự thời gian và đánh dấu điểm có tranh luận.
-4. Hỏi command nào đã dẫn đến sự kiện, ai thực hiện và điều kiện nào được áp dụng.
-5. Nhận diện policy phản ứng với sự kiện và aggregate chịu trách nhiệm bảo vệ quy tắc.
-6. Ghi lại ngoại lệ, sự kiện đến muộn, điểm tích hợp và ranh giới bounded context.
+1. Invite domain experts, operations staff, and developers together.
+2. Start with events that happened, not with screens or database tables.
+3. Arrange events chronologically and mark points of debate.
+4. Ask which command led to the event, who executed it, and what conditions applied.
+5. Identify policies that react to events and aggregates responsible for enforcing rules.
+6. Note exceptions, late events, integration points, and bounded context boundaries.
 
-Event Storming là cách khám phá và trao đổi, không phải bằng chứng rằng mọi sticky note đều phải trở thành class hoặc message trong hệ thống. Nhóm cần xác minh ý nghĩa, tần suất và trách nhiệm trước khi thiết kế.
+Event Storming is a means of discovery and discussion, not proof that every sticky note must become a class or message in the system. The team needs to verify meaning, frequency, and responsibility before designing.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | How to Correct |
 |---|---|---|
-| Đặt tên event theo command | Người nhận không biết hành động đã thành công chưa | Dùng tên quá khứ mô tả sự việc đã xảy ra |
-| Phát event cho mọi thay đổi field | Nhiễu, phụ thuộc vào chi tiết kỹ thuật | Chỉ mô hình hóa sự việc có ý nghĩa nghiệp vụ |
-| Dùng `StatusChanged` cho mọi trường hợp | Consumer phải suy đoán ý nghĩa từ payload | Đặt tên theo kết quả nghiệp vụ cụ thể |
-| Gửi toàn bộ aggregate trong payload | Lộ dữ liệu và khóa consumer vào mô hình nội bộ | Gửi dữ liệu tối thiểu và snapshot có chủ đích |
-| Sửa payload của event đã phát sinh | Lịch sử không còn bất biến | Phát event mới khi có thay đổi tiếp theo |
-| Publish trước khi transaction commit | Consumer có thể xử lý sự kiện của dữ liệu đã rollback | Publish sau commit hoặc dùng outbox |
-| Nghĩ callback sau commit bảo đảm không mất event | Tiến trình có thể dừng sau commit trước callback | Dùng outbox khi cần phát bền vững |
-| Giả định broker chỉ giao một lần | Handler có thể thực hiện tác dụng phụ lặp | Consumer idempotent theo event ID hoặc khóa nghiệp vụ |
-| Đồng nhất Domain Event với Integration Event | Mô hình nội bộ bị khóa vào hợp đồng bên ngoài | Mapping và quản lý schema ở ranh giới tích hợp |
-| Dùng Event Sourcing chỉ để có lịch sử | Tăng độ phức tạp vận hành và versioning | Dùng event thông thường cùng bảng history/audit nếu đủ |
-| Để handler chứa toàn bộ quy trình dài | Khó retry, quan sát và bù trừ | Tách handler hoặc dùng Process Manager/Saga |
+| Naming events like commands | Recipients do not know whether the action succeeded | Use past-tense names describing what happened |
+| Raising events for every field change | Noise and coupling to technical details | Model only occurrences with business significance |
+| Using `StatusChanged` for all cases | Consumers must infer meaning from the payload | Name events after specific business outcomes |
+| Sending the entire aggregate in the payload | Exposes data and locks consumers to internal models | Send minimal data and intentional snapshots |
+| Modifying payload of an already-emitted event | History is no longer immutable | Emit a new event when subsequent changes happen |
+| Publishing before transaction commit | Consumers may process events for rolled-back data | Publish after commit or use an outbox |
+| Assuming post-commit callbacks guarantee no event loss | Process may stop after commit before callback runs | Use an outbox when durable publishing is required |
+| Assuming the broker delivers only once | Handlers may execute duplicate side effects | Make consumers idempotent by event ID or business key |
+| Treating Domain Events and Integration Events as identical | Internal model gets locked into external contracts | Map and manage schemas at the integration boundary |
+| Using Event Sourcing just for history | Increases operational and versioning complexity | Use regular events with history/audit tables if sufficient |
+| Putting an entire long-running process inside one handler | Hard to retry, observe, and compensate | Split handlers or use a Process Manager/Saga |
 
-## Checklist thiết kế Domain Event
+## Domain Event Design Checklist
 
-Trước khi đưa sự kiện vào mô hình, hãy kiểm tra:
+Before introducing an event into the model, verify:
 
-- [ ] Sự kiện mô tả một sự việc đã xảy ra và có ý nghĩa với chuyên gia nghiệp vụ.
-- [ ] Tên sự kiện dùng ngôn ngữ của bounded context và không mang nghĩa command.
-- [ ] Sự kiện chỉ được tạo sau khi hành vi miền hợp lệ và trạng thái thực sự thay đổi.
-- [ ] Payload đủ để hiểu sự kiện nhưng không chứa toàn bộ aggregate hoặc dữ liệu không cần thiết.
-- [ ] Các giá trị trong payload bất biến hoặc được sao chép an toàn.
-- [ ] Đã xác định event ID, thời điểm và metadata cần thiết cho truy vết.
-- [ ] Đã phân biệt Domain Event nội bộ với Integration Event được công bố.
-- [ ] Đã xác định handler, trách nhiệm và cách xử lý lỗi.
-- [ ] Đã chọn thời điểm công bố phù hợp với transaction boundary.
-- [ ] Outbox được cân nhắc khi cần bảo đảm phát sự kiện bền vững.
-- [ ] Consumer xử lý lặp an toàn và có chiến lược thứ tự khi cần.
-- [ ] Schema tích hợp có quy tắc versioning và tương thích.
-- [ ] Sự kiện được khám phá và xác nhận bằng ví dụ nghiệp vụ thực tế.
+- [ ] The event describes something that has happened and is meaningful to domain experts.
+- [ ] The event name uses the language of the bounded context and does not sound like a command.
+- [ ] The event is created only after valid domain behavior and actual state change.
+- [ ] The payload is sufficient to understand the event without containing the entire aggregate or unnecessary data.
+- [ ] Values in the payload are immutable or safely copied.
+- [ ] Event ID, timestamp, and metadata needed for tracing are defined.
+- [ ] Internal Domain Events are distinguished from published Integration Events.
+- [ ] Handlers, responsibilities, and error handling are defined.
+- [ ] Publishing timing aligns with transaction boundaries.
+- [ ] An outbox is considered when durable event publishing is required.
+- [ ] Consumers handle duplicates safely and have an ordering strategy when needed.
+- [ ] Integration schemas have versioning and compatibility rules.
+- [ ] Events are discovered and verified with real business examples.
 
-## Kết luận
+## Conclusion
 
-Domain Event ghi nhận một sự việc có ý nghĩa đã xảy ra trong một bounded context. Tên sự kiện cần diễn đạt sự thật bằng ngôn ngữ nghiệp vụ; payload cần bất biến, đủ ý nghĩa và không làm lộ cấu trúc nội bộ. Aggregate phát sinh sự kiện khi hành vi hợp lệ làm thay đổi trạng thái, còn application layer điều phối lưu trữ và công bố. Khi sự kiện vượt qua ranh giới context, cần hợp đồng Integration Event ổn định; khi cần bảo đảm không mất thông báo sau commit, Transactional Outbox và consumer idempotent giúp việc phối hợp đáng tin cậy hơn.
+A Domain Event records a meaningful occurrence that has happened within a bounded context. Its name should express a fact in business language; its payload should be immutable, meaningful, and not expose internal structure. Aggregates raise events when valid behavior changes state, while the application layer orchestrates persistence and publishing. When events cross context boundaries, a stable Integration Event contract is needed; when preventing message loss after commit is required, the Transactional Outbox and idempotent consumers make coordination more reliable.

@@ -1,26 +1,26 @@
-# Terraform module cho VPC, ECS, OSS và database trên Alibaba Cloud
+# Terraform Modules for VPC, ECS, OSS, and Databases on Alibaba Cloud
 
-## 1. Vì sao chia hạ tầng thành Terraform module?
+## 1. Why Split Infrastructure into Terraform Modules?
 
-Trong **CLOUD_PROVIDERS_ALIBABA**, người học thực hành xây dựng ứng dụng trên Alibaba Cloud từ mạng VPC, máy chủ ECS, lưu trữ OSS, cơ sở dữ liệu đến container, serverless, giám sát và kiểm soát chi phí. Khi số môi trường tăng từ một máy thử nghiệm lên development, staging và production, tạo tài nguyên bằng thao tác thủ công thường dẫn đến cấu hình lệch nhau, khó kiểm tra quyền truy cập và khó lặp lại khi cần khôi phục.
+In **CLOUD_PROVIDERS_ALIBABA**, learners practice building applications on Alibaba Cloud across VPC networking, ECS compute, OSS storage, databases, containers, serverless, monitoring, and cost control. As environments grow from a single sandbox to development, staging, and production, provisioning resources manually leads to configuration drift, opaque access controls, and unreliable disaster recovery.
 
-**Infrastructure as Code (IaC)** là cách khai báo hạ tầng bằng mã có thể xem xét, lưu trong hệ thống quản lý phiên bản và triển khai lặp lại. **Terraform** là công cụ IaC khai báo; **Alibaba Cloud Provider** cung cấp các kiểu tài nguyên như VPC, vSwitch, ECS, OSS và ApsaraDB RDS để Terraform quản lý qua API.
+**Infrastructure as Code (IaC)** declares infrastructure in version-controlled, peer-reviewable code that can be deployed repeatedly. **Terraform** is a declarative IaC tool; the **Alibaba Cloud Provider** exposes resource types such as VPC, vSwitch, ECS, OSS, and ApsaraDB RDS so Terraform can manage them through APIs.
 
-**Terraform module** là một tập các tệp Terraform trong cùng thư mục, có thể nhận đầu vào (**variables**), khai báo resources và trả ra kết quả (**outputs**). Mọi cấu hình Terraform là một module; thư mục được gọi trực tiếp để chạy lệnh là **root module**, còn những module được gọi từ nó là **child module**.
+A **Terraform module** is a set of Terraform files in one directory that accepts inputs (**variables**), declares resources, and returns results (**outputs**). Every Terraform configuration is a module; the directory where commands are invoked is the **root module**, and any modules it calls are **child modules**.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-1. Tổ chức module tái sử dụng cho **VPC/vSwitch/security group**, **ECS**, **OSS bucket** và **ApsaraDB RDS**.
-2. Kết nối các module bằng outputs và inputs mà không gán cứng ID tài nguyên.
-3. Phân biệt cấu hình, state, plan, apply, import và drift.
-4. Thiết lập cách quản lý remote state bằng OSS và khóa state khi làm việc nhóm.
-5. Tự kiểm tra thay đổi, bảo vệ dữ liệu và tài nguyên quan trọng, đồng thời ước lượng chi phí trước khi triển khai.
+1. Organize reusable modules for **VPC/vSwitch/security group**, **ECS**, **OSS bucket**, and **ApsaraDB RDS**.
+2. Connect modules via outputs and inputs without hardcoding resource IDs.
+3. Distinguish configuration, state, plan, apply, import, and drift.
+4. Configure remote state management in OSS with state locking for team workflows.
+5. Verify changes, protect stateful resources and data, and estimate costs prior to deployment.
 
-Các ví dụ trong bài theo **HCL** của Terraform và dựa trên nhóm tài nguyên phổ biến của **aliyun/alicloud provider**. Tên instance type, image, zone, engine/version và hạn mức phải được xác minh theo tài khoản, region và phiên bản provider đang sử dụng. Các đoạn mã là **mẫu học tập cần điền giá trị môi trường**, không phải một lệnh triển khai được cam kết hoạt động ở mọi region.
+Examples follow Terraform **HCL** and common resources from the **`aliyun/alicloud` provider**. Instance types, images, zones, database engines/versions, and quotas must be verified against your target account, region, and provider version. These snippets are **educational templates requiring environment-specific values**, not turnkey deployments guaranteed to run unchanged in every region.
 
-## 2. Kiến trúc module cho một ứng dụng
+## 2. Module Architecture for an Application
 
-Giả sử đội phát triển ứng dụng quản lý đơn hàng cần một VPC riêng, một ECS chạy backend, một OSS bucket lưu tệp và một RDS MySQL để lưu dữ liệu giao dịch. Mạng nội bộ được chia thành vSwitch ứng dụng và vSwitch cơ sở dữ liệu; cả hai nằm trong VPC.
+Suppose an order-management application team needs an isolated VPC, an ECS instance for the backend, an OSS bucket for files, and an RDS MySQL instance for transactional data. The internal network is split into an application vSwitch and a database vSwitch, both inside the VPC.
 
 ~~~mermaid
 flowchart TD
@@ -40,24 +40,24 @@ flowchart TD
     C --> ECS["ECS instance"]
     S --> OSS["OSS bucket"]
     B --> RDS["RDS MySQL"]
-    ECS -. "truy cập private theo chính sách" .-> RDS
-    ECS -. "OSS API qua quyền RAM" .-> OSS
+    ECS -. "policy-controlled private access" .-> RDS
+    ECS -. "OSS API via RAM permissions" .-> OSS
 ~~~
 
-**Không cần tự khai báo depends_on cho mọi module.** Khi module compute nhận **module.network.app_vswitch_id**, Terraform tự xây dependency graph dựa trên tham chiếu. Tuy nhiên, dependency giữa các tài nguyên không có tham chiếu trực tiếp (ví dụ chờ một tác vụ cấu hình bên ngoài) có thể cần điều phối riêng.
+**You do not need `depends_on` on every module.** When the compute module consumes `module.network.app_vswitch_id`, Terraform builds the dependency graph automatically from that reference. However, dependencies without direct value references (such as waiting on an external configuration step) may still require explicit coordination.
 
-| Module | Đầu vào chính | Tạo tài nguyên | Output chính |
+| Module | Primary inputs | Provisioned resources | Primary outputs |
 | --- | --- | --- | --- |
-| network | Name, CIDR, zone | VPC, app/db vSwitch, app security group | vpc_id, app_vswitch_id, db_vswitch_id, app_sg_id |
-| compute | Zone, app vSwitch, SG, image, ECS class | ECS instance | instance_id |
-| storage | Bucket name, tags | OSS bucket và ACL riêng | bucket_name |
-| database | DB vSwitch, app CIDR, RDS class/storage | RDS instance và database logic | instance_id, database_name |
+| `network` | Name, CIDR, zone | VPC, app/db vSwitches, app security group | `vpc_id`, `app_vswitch_id`, `db_vswitch_id`, `app_sg_id` |
+| `compute` | Zone, app vSwitch, SG, image, ECS class | ECS instance | `instance_id` |
+| `storage` | Bucket name, tags | OSS bucket and private ACL | `bucket_name` |
+| `database` | DB vSwitch, app CIDR, RDS class/storage | RDS instance and logical database | `instance_id`, `database_name` |
 
-Các module được thiết kế có **một trách nhiệm tương đối rõ**. Trong production có thể cần thêm module ALB, NAT Gateway, PrivateLink/endpoint, KMS, backup, CloudMonitor và multi-zone. Không nên đưa toàn bộ những thành phần này vào một module duy nhất chỉ vì chúng cùng thuộc một ứng dụng.
+These modules follow a **clear single-responsibility boundary**. Production topologies typically add modules for ALB, NAT Gateway, PrivateLink/endpoints, KMS, backups, CloudMonitor, and multi-zone HA. Never dump everything into one giant module merely because components belong to the same app.
 
-## 3. Cấu trúc thư mục và hợp đồng giữa các module
+## 3. Directory Structure and Module Contracts
 
-Một repository học tập có thể tổ chức:
+A learning repository can be structured as follows:
 
 ~~~text
 iac-alibaba/
@@ -81,20 +81,20 @@ iac-alibaba/
         └── ...
 ~~~
 
-Ví dụ gom variables, resources và outputs trong **một main.tf cho mỗi child module** để dễ theo dõi. Trong dự án thực tế nên tách **variables.tf**, **main.tf**, **outputs.tf** và **README** khi module đủ phức tạp.
+For readability, these examples place variables, resources, and outputs in **one `main.tf` per child module**. Real projects should split them into `variables.tf`, `main.tf`, `outputs.tf`, and a `README` as modules grow.
 
-### 3.1. Quy tắc đặt giao diện module
+### 3.1. Module Interface Rules
 
-- **Inputs** mô tả điều người sử dụng được phép tùy chỉnh: CIDR, zone, loại máy, kích thước lưu trữ. Khai báo **type**, **description**, **validation** khi có thể.
-- **Outputs** xuất ID hoặc giá trị các module khác cần, tránh buộc root module tham chiếu thẳng vào resource nội bộ của child module.
-- Module không nên tự tạo **provider credentials** hoặc chứa AccessKey. Root xác lập provider và truyền provider nếu dùng nhiều account/alias.
-- Không phụ thuộc vào tên tài nguyên phát sinh ngẫu nhiên ở module khác; truyền giá trị bằng outputs.
-- Với các thay đổi có thể thay thế hoặc xóa tài nguyên, đặt hướng dẫn migration và kiểm tra plan.
-- Đặt phiên bản provider và module rõ ràng, tránh bất ngờ khi cập nhật.
+- **Inputs** expose what callers are allowed to customize: CIDRs, zones, instance sizes, storage capacity. Add `type`, `description`, and `validation` blocks where helpful.
+- **Outputs** export IDs or attributes needed by sibling modules, avoiding direct references into child module internals from the root.
+- Child modules should not configure **provider credentials** or hold AccessKeys. The root sets up providers and passes aliases when targeting multiple accounts or regions.
+- Never rely on randomly generated names across modules; pass values explicitly via outputs.
+- Document migration paths and inspect `plan` carefully whenever changes may replace or delete resources.
+- Pin provider and module versions explicitly to prevent surprises on updates.
 
-## 4. Provider, xác thực và kiểm tra vùng triển khai
+## 4. Provider, Authentication, and Regional Availability Checks
 
-Trong **live/dev/versions.tf**, khai báo phiên bản Terraform/Provider. Phiên bản dưới đây là **ví dụ pin theo nhánh 2.3.x**; nhóm cần đối chiếu phiên bản được phê duyệt và tài liệu tương thích trước khi nâng cấp.
+In `live/dev/versions.tf`, declare Terraform and provider versions. The constraint below is an **example pinned to the `2.3.x` line**; confirm approved versions and compatibility documentation before upgrading.
 
 ~~~hcl
 terraform {
@@ -113,34 +113,34 @@ provider "alicloud" {
 }
 ~~~
 
-Đường đi xác thực nên ưu tiên **RAM Role/STS tạm thời** thay cho khóa dài hạn. Nếu chạy Terraform trên ECS, có thể dùng instance RAM role. Trong ACK/CI có thiết lập tin cậy OIDC, có thể dùng giả định RAM role qua OIDC khi môi trường và provider hỗ trợ. Khi phát triển cục bộ, nhà cung cấp hỗ trợ biến môi trường hoặc profile cấu hình theo hướng dẫn chính thức.
+Authentication should prefer **temporary RAM Role/STS credentials** over long-lived keys. When running Terraform on ECS, use an instance RAM role. In ACK/CI with OIDC trust configured, assume a RAM role via OIDC where supported by the environment and provider. For local development, the provider supports environment variables or CLI profiles per official guidance.
 
-Ví dụ Linux/macOS **chỉ minh họa cách đặt tên biến môi trường**, không ghi giá trị thật vào lệnh được chia sẻ:
+This Linux/macOS snippet **illustrates environment variable names only**—never embed real values in shared commands:
 
 ~~~bash
-export ALICLOUD_ACCESS_KEY="<ID_TU_KHO_BAO_MAT>"
-export ALICLOUD_SECRET_KEY="<SECRET_TU_KHO_BAO_MAT>"
-# Nếu dùng thông tin xác thực STS tạm thời:
-export ALICLOUD_SECURITY_TOKEN="<TOKEN_TAM_THOI>"
+export ALICLOUD_ACCESS_KEY="<ID_FROM_SECRET_STORE>"
+export ALICLOUD_SECRET_KEY="<SECRET_FROM_SECRET_STORE>"
+# If using temporary STS credentials:
+export ALICLOUD_SECURITY_TOKEN="<TEMPORARY_TOKEN>"
 ~~~
 
-Không commit AccessKey, token, file **.tfvars** chứa secret hay output của CLI vào Git. Credential có thể xuất hiện trong process history/log nếu cung cấp qua đối số dòng lệnh; trong CI dùng cơ chế secret manager và identity federation phù hợp.
+Never commit AccessKeys, tokens, `.tfvars` files containing secrets, or sensitive CLI outputs to Git. Credentials passed as command-line arguments can leak into process history and logs; in CI, use secret managers and identity federation.
 
-### 4.1. Tài nguyên có tính khả dụng theo zone
+### 4.1. Zone-Specific Resource Availability
 
-Một region có thể gồm nhiều zone. ECS instance type và RDS instance class không nhất thiết khả dụng ở mọi zone, hoặc hỗ trợ cùng disk/storage type. Trước khi dùng cấu hình root:
+A region contains multiple availability zones. Specific ECS instance types and RDS instance classes are not necessarily available in every zone or compatible with every disk/storage type. Before applying the root configuration:
 
-1. Chọn region có dịch vụ cần dùng.
-2. Dùng thông tin zone và instance class từ console/API hoặc data source của provider.
-3. Đảm bảo VSwitch cho ECS được tạo trong zone tương thích với ECS.
-4. Đảm bảo DB VSwitch nằm ở zone RDS hỗ trợ class, engine, storage và loại billing.
-5. Đối với production đa zone, phải thiết kế thêm vSwitch và cấu hình High Availability phù hợp; **hai vSwitch trong cùng một zone không tạo HA đa zone**.
+1. Pick a region offering all required services.
+2. Query valid zones and instance classes via console/API or provider data sources.
+3. Confirm the compute vSwitch sits in a zone supporting the chosen ECS class.
+4. Confirm the DB vSwitch sits in a zone where RDS supports your class, engine, storage, and billing model.
+5. For multi-zone production, provision additional vSwitches and proper High Availability configurations; **two vSwitches in the same zone do not provide multi-zone HA**.
 
-Các data source như **alicloud_zones**, **alicloud_db_zones** và **alicloud_db_instance_classes** có thể giúp lựa chọn vùng/lớp máy. Trong ví dụ bên dưới, **zone_id**, **ecs_instance_type**, **image_id** và **rds_instance_type** được truyền vào từ root để người học thấy rõ ràng buộc trước khi áp dụng.
+Data sources such as `alicloud_zones`, `alicloud_db_zones`, and `alicloud_db_instance_classes` help discover valid combinations. In the examples below, `zone_id`, `ecs_instance_type`, `image_id`, and `rds_instance_type` are passed from the root so constraints remain visible before applying.
 
-## 5. Child module network: VPC, vSwitch và security group
+## 5. Child Module `network`: VPC, vSwitch, and Security Group
 
-Tệp **modules/network/main.tf**:
+`modules/network/main.tf`:
 
 ~~~hcl
 variable "name"          { type = string }
@@ -190,26 +190,26 @@ output "app_sg_id" {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- **alicloud_vpc** khai báo dải CIDR mạng riêng; **alicloud_vswitch** tạo mạng con trong zone đã chọn.
-- **VPC CIDR** phải bao phủ cả **app_cidr** và **db_cidr**. Hai mạng con không được chồng lấn.
-- **Security group** là lớp lọc mạng cho ECS. Module mẫu chưa cấp inbound public từ Internet. Cần tạo rule cụ thể theo kiến trúc truy cập (qua ALB/bastion/VPN) và kiểm tra **quy tắc mặc định** của loại security group đang dùng.
-- Tạo hai vSwitch trong cùng một zone là để phân chia nhiệm vụ trong bài lab; production cần tính zone độc lập, routing, NAT, endpoint và chính sách mạng thật.
+- `alicloud_vpc` defines the private VPC CIDR; `alicloud_vswitch` creates subnets in the chosen zone.
+- The **VPC CIDR** must encompass both `app_cidr` and `db_cidr`, and the two subnets must not overlap.
+- The **Security Group** filters network traffic for ECS. This sample adds no public Internet ingress rules; define explicit rules per your access architecture (ALB/bastion/VPN) and verify the **default rules** of the chosen Security Group type.
+- Placing both vSwitches in one zone keeps the lab simple; production requires multi-zone independence, routing, NAT, private endpoints, and hardened network policies.
 
-Ví dụ mạng:
+Example addressing:
 
-| Tài nguyên | CIDR minh họa | Vai trò |
+| Resource | Illustrative CIDR | Role |
 | --- | --- | --- |
-| VPC | 10.40.0.0/16 | Không gian địa chỉ riêng |
-| App vSwitch | 10.40.1.0/24 | ECS ứng dụng |
-| DB vSwitch | 10.40.2.0/24 | RDS database |
+| VPC | `10.40.0.0/16` | Private address space |
+| App vSwitch | `10.40.1.0/24` | Application ECS instances |
+| DB vSwitch | `10.40.2.0/24` | RDS databases |
 
-**Không mở 0.0.0.0/0 vào cổng SSH 22 hoặc cổng database 3306** để làm cho demo hoạt động. Nếu cần kết nối quản trị, dùng cơ chế truy cập kiểm soát như bastion hoặc VPN được phê duyệt.
+**Never open `0.0.0.0/0` to SSH port 22 or database port 3306** just to make a demo work. For administrative access, use controlled mechanisms such as an approved bastion host or VPN.
 
-## 6. Child module compute: ECS nằm trong mạng đã tạo
+## 6. Child Module `compute`: ECS Inside the Created Network
 
-Tệp **modules/compute/main.tf**:
+`modules/compute/main.tf`:
 
 ~~~hcl
 variable "name"              { type = string }
@@ -236,20 +236,20 @@ output "instance_id" {
 }
 ~~~
 
-Tại sao cấu hình này có ích?
+Why is this structure useful?
 
-1. Module ECS không tự tạo VPC: nó nhận ID VSwitch và security group từ module network. Một lần thay đổi địa chỉ mạng có thể được đánh giá xuyên qua dependency graph.
-2. **image_id** và **instance_type** là đầu vào để không gán cố định một image/instance class đã hết hạn hoặc không bán ở region khác.
-3. **internet_max_bandwidth_out = 0** giữ bài lab ở mô hình ECS không được cấp băng thông Internet công khai qua thông số này; việc có IP public còn phụ thuộc các tham số/tài nguyên mạng khác nên phải kiểm tra thực tế.
-4. **system_disk_category = cloud_essd** chỉ phù hợp khi zone và instance class hỗ trợ. Cần điều chỉnh theo dữ liệu khả dụng.
+1. The compute module does not create its own VPC: it accepts vSwitch and Security Group IDs from `network`, letting Terraform evaluate network changes across the dependency graph.
+2. `image_id` and `instance_type` are inputs rather than hardcoded values that may expire or be unavailable in other regions.
+3. `internet_max_bandwidth_out = 0` avoids assigning public outbound bandwidth directly via this parameter in the lab; verify public IP behavior against any other attached network resources.
+4. `system_disk_category = "cloud_essd"` works only when supported by the zone and instance class; adjust per regional availability.
 
-Để đưa ECS vào phục vụ web, kiến trúc production còn cần cân bằng tải, health check, triển khai ứng dụng, khả năng mở rộng, cập nhật image và quản lý secret. Terraform khai báo tài nguyên cơ sở, không tự cài ứng dụng nếu không có cơ chế provisioning/deployment bổ sung.
+To serve production web traffic, you still need load balancing, health checks, application deployment, autoscaling, image updates, and secret management. Terraform provisions base infrastructure; it does not deploy applications without additional provisioning or deployment mechanisms.
 
-## 7. Child module storage: OSS bucket và quyền private
+## 7. Child Module `storage`: OSS Bucket and Private Access
 
-OSS là dịch vụ lưu trữ đối tượng của Alibaba Cloud, thường dùng cho ảnh sản phẩm, tài liệu, backup và tệp tĩnh. Tên bucket phải **duy nhất trong phạm vi namespace OSS theo quy định của dịch vụ**. Một bucket dữ liệu ứng dụng cần quyền riêng tư, mã hóa và chính sách lưu trữ phù hợp.
+OSS is Alibaba Cloud's object storage service, commonly used for product images, documents, backups, and static assets. Bucket names must be **globally unique within the OSS namespace per service rules**. Application data buckets need private access, encryption, and lifecycle policies.
 
-Tệp **modules/storage/main.tf**:
+`modules/storage/main.tf`:
 
 ~~~hcl
 variable "bucket_name" { type = string }
@@ -272,7 +272,7 @@ resource "alicloud_oss_bucket" "this" {
   }
 
   lifecycle {
-    # ACL được tài nguyên riêng quản lý.
+    # ACL is managed by a separate resource.
     ignore_changes = [acl]
   }
 }
@@ -287,23 +287,23 @@ output "bucket_name" {
 }
 ~~~
 
-**Lưu ý phiên bản provider:** thuộc tính **acl** trực tiếp trong **alicloud_oss_bucket** đã bị deprecate ở các phiên bản provider hiện đại; mẫu dùng **alicloud_oss_bucket_acl** riêng. Khi cùng quản lý một thuộc tính bằng bucket và sub-resource, có nguy cơ Terraform liên tục báo diff đối nghịch; cấu hình **ignore_changes = [acl]** trong bucket tránh xung đột với ACL sub-resource.
+**Provider version note:** the inline `acl` attribute on `alicloud_oss_bucket` is deprecated in modern provider releases; this sample uses the standalone `alicloud_oss_bucket_acl` resource. Managing the same setting in both the bucket and a sub-resource can cause perpetual opposing diffs; `ignore_changes = [acl]` prevents conflicts with the ACL sub-resource.
 
-Các kiểm soát bổ sung nên xem xét:
+Additional controls to consider:
 
-- **Block Public Access**, bucket policy và RAM policy theo nguyên tắc quyền tối thiểu; ACL private đơn lẻ chưa chứng minh bucket không thể bị lộ qua policy khác.
-- **SSE-KMS** khi có yêu cầu quản lý key tập trung; ví dụ dùng AES256 để giữ module đơn giản. Cần chọn phương án được tổ chức phê duyệt.
-- **Versioning** bảo vệ trước ghi đè/xóa nhầm nhưng có thể tăng chi phí do phiên bản cũ vẫn chiếm dung lượng.
-- **Lifecycle rule** để xóa hoặc chuyển lớp lưu trữ cho đối tượng hết hạn khi phù hợp quy định; đặc biệt cần thận trọng với version cũ.
-- **Logging, access auditing, retention và replication** tùy yêu cầu nghiệp vụ và quy định dữ liệu.
+- **Block Public Access**, bucket policies, and least-privilege RAM policies; a private ACL alone does not guarantee another policy cannot expose data.
+- **SSE-KMS** when centralized key management is required; the example uses `AES256` for simplicity. Choose an organization-approved option.
+- **Versioning** protects against accidental overwrites/deletions but increases storage costs as old versions accumulate.
+- **Lifecycle rules** expire or transition older objects where policy permits; handle prior versions carefully.
+- **Logging, access auditing, retention, and replication** depending on business and compliance needs.
 
-Không đưa AccessKey trực tiếp vào cấu hình ứng dụng để truy cập OSS. ECS/ACK nên dùng **RAM Role** hoặc cơ chế identity phù hợp, chỉ cấp các quyền OSS cần thiết trên bucket/prefix cụ thể.
+Never embed AccessKeys in application configs to access OSS. Workloads on ECS/ACK should use **RAM roles** or federated identities scoped to the specific bucket and prefix.
 
-## 8. Child module database: ApsaraDB RDS MySQL
+## 8. Child Module `database`: ApsaraDB RDS MySQL
 
-**ApsaraDB RDS** là dịch vụ database được quản lý. Module có thể tạo RDS instance, cấu hình cơ sở dữ liệu logic và xuất ID để các bước quản lý quyền/ứng dụng sử dụng tiếp.
+**ApsaraDB RDS** is Alibaba Cloud's managed database service. This module provisions an RDS instance and a logical database, exporting the ID for downstream permission or application wiring.
 
-Tệp **modules/database/main.tf**:
+`modules/database/main.tf`:
 
 ~~~hcl
 variable "name"           { type = string }
@@ -322,7 +322,7 @@ resource "alicloud_db_instance" "this" {
   instance_charge_type     = "Postpaid"
   vswitch_id               = var.vswitch_id
 
-  # Lab: chỉ cho phép dải ứng dụng kết nối ở lớp whitelist RDS.
+  # Lab: permit only the app subnet CIDR in the RDS whitelist layer.
   security_ips = [var.app_cidr]
 }
 
@@ -340,21 +340,21 @@ output "database_name" {
 }
 ~~~
 
-Ở đây:
+Key details:
 
-- **instance_type** phải là RDS class hỗ trợ **MySQL 8.0**, **cloud_essd**, kiểu tính phí và zone phù hợp. Nếu không hỗ trợ, Terraform có thể plan được nhưng API từ chối khi apply.
-- **storage_gb** phải thuộc khoảng và bước tăng mà class RDS cho phép. Ví dụ giá trị 20 GB chỉ là điểm khởi đầu minh họa, không phải cam kết mọi class đều chấp nhận.
-- **security_ips** là whitelist mạng ở RDS. Cho phép cả app subnet dễ hiểu trong lab, nhưng production nên thu hẹp phạm vi theo mô hình IP/SG được hỗ trợ, kết hợp VPC và cơ chế bảo vệ khác.
-- Ví dụ tạo **database logic shopdb**, chưa tạo user/password. Cần cấu hình tài khoản có quyền tối thiểu, quản lý secret riêng và kiểm tra SSL/TLS phía client trước khi kết nối.
-- Dữ liệu RDS quan trọng cần backup, phương án khôi phục, theo dõi dung lượng, high availability và **deletion protection** khi phù hợp. Những khả năng này cần được cấu hình và đánh giá riêng, không được mặc định đã bật với tài nguyên mẫu.
+- `instance_type` must be an RDS class supporting MySQL 8.0, `cloud_essd`, the billing mode, and the target zone. Otherwise `plan` may succeed while `apply` is rejected by the API.
+- `storage_gb` must fall within the valid range and step increments for the selected RDS class; `20` GB is an illustrative starting point, not guaranteed valid for every class.
+- `security_ips` is the RDS network whitelist. Allowing the entire app subnet is convenient in a lab, whereas production should narrow access using supported IP/Security Group models alongside VPC isolation.
+- This creates the logical database `shopdb`, without creating DB users or passwords. Provision least-privilege DB accounts, manage credentials via a secret store, and enforce client-side SSL/TLS.
+- Production RDS data requires backups, tested restore procedures, storage monitoring, high availability, and **deletion protection**. Configure and verify these explicitly rather than assuming defaults enable them.
 
-**Tránh tạo password bằng một chuỗi hard-code trong HCL.** Ngay cả biến có thuộc tính **sensitive = true** cũng chỉ giúp che một số hiển thị CLI, không mặc nhiên ngăn secret được lưu trong state. Cần dùng cơ chế secrets và quản lý truy cập state tương ứng.
+**Never hardcode passwords in HCL.** Even variables marked `sensitive = true` only hide terminal output—they do not keep secrets out of Terraform state. Use dedicated secret management and strict state access controls.
 
-## 9. Root module kết nối VPC, ECS, OSS và RDS
+## 9. Root Module Wiring VPC, ECS, OSS, and RDS
 
-### 9.1. Khai báo variables cho môi trường dev
+### 9.1. Declaring Variables for the Dev Environment
 
-Tệp **live/dev/variables.tf**:
+`live/dev/variables.tf`:
 
 ~~~hcl
 variable "region" {
@@ -364,7 +364,7 @@ variable "region" {
 
 variable "zone_id" {
   type        = string
-  description = "Zone hỗ trợ ECS class và RDS class đã chọn"
+  description = "Zone supporting the selected ECS and RDS classes"
 }
 
 variable "project" {
@@ -409,9 +409,9 @@ variable "rds_storage_gb" {
 }
 ~~~
 
-### 9.2. Gọi module và truyền outputs làm inputs
+### 9.2. Calling Modules and Passing Outputs as Inputs
 
-Tệp **live/dev/main.tf**:
+`live/dev/main.tf`:
 
 ~~~hcl
 module "network" {
@@ -453,9 +453,9 @@ module "database" {
 }
 ~~~
 
-Trong file này, **module.compute** không cần biết Terraform sẽ tạo vSwitch với ID nào. Tham chiếu **module.network.app_vswitch_id** tự xác lập thứ tự phụ thuộc khi tạo tài nguyên.
+In this file, `module.compute` does not know the vSwitch ID ahead of time. Referencing `module.network.app_vswitch_id` establishes provisioning order automatically.
 
-Tệp **live/dev/outputs.tf**:
+`live/dev/outputs.tf`:
 
 ~~~hcl
 output "vpc_id" {
@@ -479,11 +479,11 @@ output "database_name" {
 }
 ~~~
 
-Không xuất password, token hoặc secret dưới dạng output. Nếu cần output có tính nhạy cảm, dùng **sensitive = true** và vẫn giới hạn quyền đọc state; thuộc tính này không mã hóa hoặc xóa secret khỏi state.
+Never export passwords, tokens, or secrets as outputs. If an output must carry sensitive information, mark it `sensitive = true` and restrict state read permissions; `sensitive` does not encrypt or scrub values from state.
 
-### 9.3. Tệp biến của môi trường
+### 9.3. Environment Variable File
 
-Tệp mẫu **live/dev/terraform.tfvars.example**:
+Sample `live/dev/terraform.tfvars.example`:
 
 ~~~hcl
 region            = "cn-hangzhou"
@@ -496,48 +496,48 @@ rds_instance_type = "<rds-mysql-8-class-supported>"
 rds_storage_gb    = 20
 ~~~
 
-Các giá trị trong ngoặc nhọn là **placeholder bắt buộc thay**. Tệp mẫu này có thể commit vì không chứa secret; tệp cấu hình thực tế và backend secrets cần được quản lý theo chính sách repository. Với OSS bucket, chọn tên duy nhất hợp lệ trong dịch vụ, không dùng tên chung như **my-bucket**.
+Angle-bracketed values are **mandatory placeholders**. This example file is safe to commit because it holds no secrets; live variable files and backend secrets must follow repository security policy. For OSS buckets, pick a globally unique valid name rather than generic ones like `my-bucket`.
 
-Để triển khai môi trường khác, tạo một **root module riêng** dưới **live/prod**, dùng module tái sử dụng với biến riêng, backend state riêng và chính sách bảo vệ nghiêm ngặt hơn. Không đổi mỗi tên môi trường rồi kỳ vọng cùng kiến trúc đơn zone sẽ đạt HA production.
+To deploy another environment, create a **separate root module** under `live/prod`, reusing the same child modules with dedicated variables, an isolated state backend, and stricter protection controls. Do not merely swap the environment name and expect a single-zone layout to deliver production HA.
 
-## 10. Terraform state và backend OSS
+## 10. Terraform State and OSS Backend
 
-### 10.1. State là gì?
+### 10.1. What Is State?
 
-Terraform **state** lưu ánh xạ giữa resource HCL và ID/thuộc tính tài nguyên thật. State giúp Terraform biết phải thêm, cập nhật, thay thế hay xóa gì khi so sánh cấu hình mong muốn với hạ tầng.
+Terraform **state** stores the mapping between HCL resources and real resource IDs/attributes. State enables Terraform to determine what to add, update, replace, or destroy when comparing desired configuration against live infrastructure.
 
-Các lệnh cốt lõi:
+Core commands:
 
-| Lệnh | Tác dụng | Lưu ý |
+| Command | Effect | Notes |
 | --- | --- | --- |
-| terraform init | Khởi tạo provider, module và backend | Chạy lại khi thay backend/provider/module |
-| terraform fmt -check | Kiểm tra định dạng HCL | Không kiểm tra tính hợp lệ của mọi API |
-| terraform validate | Kiểm tra cú pháp và schema dựa trên provider/module đã cài | Không bảo đảm quota hay vùng hỗ trợ |
-| terraform plan | Đọc state/refresh và tính thay đổi dự kiến | Chưa tạo/xóa resource |
-| terraform apply | Thực thi thay đổi đã phê duyệt | Có thể phát sinh chi phí và downtime |
-| terraform output | Đọc outputs từ state | Cần tránh lộ thông tin nhạy cảm |
-| terraform import | Đưa resource hiện hữu vào state theo địa chỉ resource | Phải viết cấu hình phù hợp trước/sau import |
-| terraform state mv | Điều chỉnh ánh xạ state khi đổi địa chỉ resource | Cẩn trọng khi refactor module |
-| terraform destroy | Yêu cầu xóa tài nguyên do cấu hình quản lý | Rủi ro mất dữ liệu và chi phí phát sinh |
+| `terraform init` | Initializes providers, modules, and backend | Re-run when changing backend, providers, or modules |
+| `terraform fmt -check` | Checks HCL formatting | Does not verify API validity |
+| `terraform validate` | Checks syntax and schema against installed providers/modules | Does not guarantee quotas or regional support |
+| `terraform plan` | Reads/refreshes state and calculates proposed changes | Does not create or delete resources |
+| `terraform apply` | Executes approved changes | Can incur charges and downtime |
+| `terraform output` | Reads outputs from state | Guard against leaking sensitive info |
+| `terraform import` | Brings an existing resource into state at an address | Requires matching HCL before/after import |
+| `terraform state mv` | Updates state mappings when refactoring resource addresses | Use carefully during module refactors |
+| `terraform destroy` | Destroys resources managed by the configuration | Risks data loss and side effects |
 
-**State có thể chứa thông tin nhạy cảm**, kể cả thuộc tính đánh dấu sensitive hoặc dữ liệu được provider ghi lại. Không commit **terraform.tfstate**, backup state hoặc file plan có dữ liệu nhạy cảm vào Git.
+**State can contain sensitive values**, including attributes marked `sensitive` or provider-recorded fields. Never commit `terraform.tfstate`, state backups, or sensitive plan files to Git.
 
-### 10.2. Tại sao cần remote state và locking?
+### 10.2. Why Remote State and Locking Matter
 
-Nếu hai kỹ sư đồng thời **apply** vào cùng state cục bộ hoặc vào một state từ đường chia sẻ không khóa, thay đổi có thể ghi đè và gây sai lệch. Alibaba Cloud hỗ trợ Terraform **OSS backend** để lưu state trong OSS và có thể kết hợp **Tablestore** để khóa state.
+If two engineers run `apply` concurrently against local state or an unlocked shared path, updates can overwrite one another and corrupt tracking. Alibaba Cloud supports Terraform's **OSS backend** for storing state in OSS, paired with **Tablestore** for state locking.
 
 ~~~mermaid
 flowchart LR
     C1["CI pipeline"] --> L["Tablestore lock"]
-    C2["Engineer (được phép)"] --> L
-    L --> S["State file trong OSS"]
+    C2["Engineer (authorized)"] --> L
+    L --> S["State file in OSS"]
     S --> R["Terraform plan/apply"]
     R --> A["Alibaba Cloud API"]
 ~~~
 
-Backend state phải **được tạo trước** khi sử dụng (bootstrap). Không nên để cùng một state tạo rồi đồng thời quản lý chính OSS bucket chứa state đó; nếu xóa bucket hoặc sai policy, toàn bộ quy trình quản lý hạ tầng có thể bị gián đoạn.
+The state backend must **exist beforehand** (bootstrapped). Never manage the state bucket itself inside the same state it stores; deleting or misconfiguring that bucket breaks infrastructure management.
 
-Ví dụ **backend block** trong tệp **live/dev/backend.tf**, thay các placeholder theo môi trường:
+Example `backend` block in `live/dev/backend.tf` (replace placeholders for your environment):
 
 ~~~hcl
 terraform {
@@ -553,22 +553,22 @@ terraform {
 }
 ~~~
 
-Các lưu ý:
+Notes:
 
-1. **bucket**, **Tablestore instance** và **lock table** phải tồn tại trước; với cơ chế Tablestore locking truyền thống, bảng khóa có primary key **LockID** kiểu String theo tài liệu backend.
-2. Kiểm tra tên endpoint, region, đường dẫn prefix/key theo tài khoản thật. Ví dụ trên là **minh họa**, không tự điền host bằng suy đoán trong production.
-3. Dùng cơ chế xác thực không đặt bí mật trong backend HCL. Backend có cách lấy credential riêng; **không mặc định provider authentication đã được truyền tự động cho backend**.
-4. Bucket state cần **Block Public Access**, quyền RAM tối thiểu, encryption, versioning/audit/backup phù hợp. Cần kiểm soát ai có quyền đọc và sửa state.
-5. Chia state **dev/staging/prod** theo phạm vi quyền và blast radius; không dùng cùng key cho nhiều root module.
-6. Khóa state bảo vệ thao tác đồng thời trong cùng backend được cấu hình đúng; không đồng nghĩa có cơ chế phê duyệt thay đổi hay chống xóa dữ liệu ngoài ý muốn.
+1. The **bucket**, **Tablestore instance**, and **lock table** must already exist; for traditional Tablestore locking, the lock table requires primary key `LockID` of type `String` per backend documentation.
+2. Verify exact endpoint hosts, region, and `prefix`/`key` paths for your account. These hosts are **illustrative only**—never guess production endpoints.
+3. Authenticate without putting secrets in backend HCL. The backend uses its own credential resolution; **do not assume provider auth automatically propagates to the backend**.
+4. State buckets need **Block Public Access**, least-privilege RAM permissions, encryption, versioning, auditing, and backups. Strictly limit who can read and write state.
+5. Separate **dev/staging/prod** state by permission boundary and blast radius; never share one key across multiple root modules.
+6. State locking serializes concurrent runs against a properly configured backend; it does not provide change approval or guard against accidental deletions.
 
-Thao tác migrate local state sang remote state cần chạy **terraform init** theo hướng dẫn Terraform, kiểm tra bản sao/backup an toàn và xác nhận state sau chuyển. Không xóa state cục bộ trước khi xác minh backend mới.
+Migrating local state to remote state requires running `terraform init` per Terraform guidance, keeping a secure backup, and verifying state afterward. Never delete local state before confirming the remote backend holds the full state.
 
-## 11. Quy trình chạy Terraform từ lab đến CI/CD
+## 11. Running Terraform from Lab to CI/CD
 
-### 11.1. Chạy an toàn trong môi trường lab
+### 11.1. Safe Execution in a Lab Environment
 
-Ở thư mục **live/dev** sau khi đã thay placeholder và xác thực danh tính:
+Inside `live/dev`, after replacing placeholders and authenticating:
 
 ~~~bash
 terraform init
@@ -578,43 +578,43 @@ terraform plan -out=dev.tfplan
 terraform show dev.tfplan
 ~~~
 
-Sau khi người có trách nhiệm **xem kỹ plan và phê duyệt** theo quy trình:
+After the responsible reviewer **inspects the plan and approves** per process:
 
 ~~~bash
 terraform apply dev.tfplan
 terraform output
 ~~~
 
-File **dev.tfplan** có thể chứa thông tin nhạy cảm; giữ nó trong môi trường build an toàn và xóa theo chính sách. Plan đã lưu nên được apply với đúng state/backend/provider/nguồn cấu hình dự kiến. Nếu hạ tầng hoặc state thay đổi sau khi tạo plan, phải tạo lại plan mới.
+`dev.tfplan` may hold sensitive details; keep it inside secure build environments and purge per retention rules. Apply saved plans only against the matching state, backend, provider, and configuration. If infrastructure or state changes after planning, generate a fresh plan.
 
-### 11.2. Các thay đổi cần đọc trong plan
+### 11.2. Reading Changes in a Plan
 
-Terraform thường hiển thị:
+Terraform typically reports:
 
-- **+ create:** tạo tài nguyên mới.
-- **~ update in-place:** cập nhật thuộc tính trên tài nguyên.
-- **-/+ replace:** xóa rồi tạo lại tài nguyên theo chính sách provider; có thể mất IP, downtime hoặc mất dữ liệu.
-- **- destroy:** xóa tài nguyên.
-- **No changes:** trạng thái mong muốn không có khác biệt cần áp dụng tại thời điểm plan.
+- **`+ create`:** provisions a new resource.
+- **`~ update in-place`:** modifies attributes without recreating.
+- **`-/+ replace`:** destroys and recreates the resource per provider semantics; risks IP changes, downtime, or data loss.
+- **`- destroy`:** deletes the resource.
+- **`No changes`:** desired state matches live state at plan time.
 
-Một thay đổi như **CIDR của vSwitch** hoặc **image_id của ECS** có thể dẫn đến thay thế hoặc reboot tùy thuộc tài nguyên và phiên bản provider. Không phê duyệt dựa trên số lượng dòng HCL thay đổi; cần xem **hành động thực tế Terraform đề xuất**.
+Edits such as changing a **vSwitch CIDR** or **ECS `image_id`** can force replacement or reboot depending on the resource and provider version. Never approve based on HCL diff line count; review the **exact actions Terraform proposes**.
 
-Riêng RDS/OSS, review thêm:
+For RDS and OSS, apply extra scrutiny:
 
-| Thay đổi | Nguy cơ | Cách bảo vệ |
+| Change | Risk | Protection |
 | --- | --- | --- |
-| Xóa hoặc thay RDS instance | Mất dữ liệu, downtime | Backup, deletion protection, chính sách duyệt |
-| Đổi DB class/storage | Chi phí hoặc gián đoạn kết nối | Maintenance window, thử nghiệm, xem tài liệu class |
-| Xóa OSS bucket | Xóa dữ liệu ứng dụng | Ngăn destroy, backup/versioning và quyền hạn |
-| Mở security group quá rộng | Lộ dịch vụ | Policy-as-code, review rule cụ thể |
-| Thay subnet/CIDR | Recreate VSwitch/ECS, ảnh hưởng IP | Kế hoạch migration và xác nhận các phụ thuộc |
-| Nâng provider major/minor | Thay schema/hành vi cập nhật | Pin version, test plan trên staging trước |
+| Delete or replace RDS instance | Data loss, downtime | Backups, deletion protection, approval workflow |
+| Change DB class/storage | Cost or connection interruption | Maintenance window, staging test, class docs |
+| Delete OSS bucket | Application data loss | Prevent destroy, backups/versioning, access controls |
+| Overly broad security group | Service exposure | Policy-as-code, rule-by-rule review |
+| Change subnet/CIDR | Recreates vSwitch/ECS, shifts IPs | Migration plan and dependency audit |
+| Major/minor provider upgrade | Schema/update behavior changes | Pin versions; test `plan` in staging first |
 
-Với tài nguyên quan trọng, có thể dùng **lifecycle.prevent_destroy** ở resource phù hợp để Terraform từ chối kế hoạch destroy trong điều kiện nhất định. Đây chỉ là một lớp bảo vệ: vẫn cần quyền RAM, backup, cơ chế phê duyệt và quy trình quản trị. Đừng bỏ prevent_destroy chỉ để chạy destroy nhanh khi chưa có kế hoạch dữ liệu.
+For critical resources, `lifecycle.prevent_destroy` causes Terraform to reject plans that would destroy them under supported conditions. This is only one layer: pair it with RAM permissions, backups, approvals, and governance. Never remove `prevent_destroy` just to rush a destroy without a data plan.
 
-### 11.3. Pipeline tự động hóa
+### 11.3. Automation Pipeline
 
-Một pipeline Terraform điển hình:
+Typical Terraform pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -625,50 +625,50 @@ flowchart LR
     A --> V["Verify resource + monitor"]
 ~~~
 
-Trong môi trường doanh nghiệp, nên:
+In enterprise setups:
 
-- Chạy **fmt/validate/linters/policy** trên PR, lưu kết quả plan ở nơi được bảo vệ.
-- Dùng **RAM Role/OIDC** hoặc danh tính tạm thời với quyền riêng cho plan và apply; chỉ cấp quyền ghi đủ cho pipeline apply.
-- Giới hạn ai được approve, xác định bảo vệ branch và quy trình cho sự cố khẩn cấp.
-- Lưu bản ghi **ai áp dụng, vào môi trường nào, dùng commit nào**; thu thập audit từ Alibaba Cloud.
-- Kiểm tra **drift** định kỳ bằng plan có kiểm soát; xử lý thay đổi ngoài Terraform bằng import hoặc đồng bộ lại cấu hình, không ghi đè tùy tiện.
-- Gắn **tags** project/team/environment và giới hạn ngân sách/quota; lưu ý một số resource có giới hạn hoặc schema tags khác nhau.
+- Run `fmt`, `validate`, linters, and policy checks on PRs; store plans in protected storage.
+- Use **RAM Roles/OIDC** or temporary identities with distinct roles for `plan` and `apply`; grant write rights only to `apply`.
+- Restrict approvers, enforce branch protections, and define emergency break-glass procedures.
+- Log **who applied what, to which environment, from which commit**, and capture Alibaba Cloud audit trails.
+- Run scheduled **drift** checks via controlled `plan` runs; reconcile out-of-band edits via `import` or code updates rather than blind overwrites.
+- Apply `project`/`team`/`environment` tags and monitor budgets/quotas; note that some resources differ in tag limits or schemas.
 
-Không để hai pipeline cùng quản lý một state mà không có locking và serialization theo thiết kế.
+Never allow two pipelines to manage the same state without locking and serialization.
 
-## 12. Tái sử dụng module và quản lý vòng đời
+## 12. Module Reuse and Lifecycle Management
 
-### 12.1. Local module và registry module
+### 12.1. Local Modules vs. Registry Modules
 
-| Cách dùng | Ví dụ source | Khi nào phù hợp |
+| Source type | Example `source` | When appropriate |
 | --- | --- | --- |
-| Local path | ../../modules/network | Bài lab hoặc monorepo |
-| Git source có version cố định | Git repository với ref tag/commit đã kiểm tra | Dùng module giữa nhiều repo |
-| Registry module | Module đã phát hành, có version | Tổ chức lớn có chuẩn chung |
+| Local path | `../../modules/network` | Labs or monorepos |
+| Versioned Git source | Git repository pinned to a verified tag/commit | Sharing modules across repositories |
+| Registry module | Published, versioned module | Large organizations with shared standards |
 
-Tách **module version** và **provider version**. Module có thể thay giao diện inputs/outputs trong khi provider nâng cấp schema resources; cần kiểm thử cả hai.
+Separate **module versions** from **provider versions**. Modules can evolve input/output contracts while providers change resource schemas; test both together.
 
-### 12.2. Đừng để module trở thành hộp đen
+### 12.2. Avoid Turning Modules into Black Boxes
 
-Một module nên có:
+A good module provides:
 
-- Tài liệu mô tả mục tiêu và tài nguyên được tạo.
-- Inputs có kiểu và validation, giá trị mặc định thận trọng.
-- Outputs ổn định, không tiết lộ secret.
-- Điều kiện tiền đề: vùng hỗ trợ, RDS class, ECS image, quyền RAM.
-- Hướng dẫn cập nhật và tác động thay đổi quan trọng.
-- Ví dụ root module tối thiểu có thể đọc và kiểm thử.
-- Phiên bản phát hành có changelog, hướng dẫn migrate khi đổi địa chỉ resources.
+- Documentation stating its purpose and managed resources.
+- Typed, validated inputs with sensible defaults.
+- Stable outputs without exposing secrets.
+- Documented prerequisites: supported zones, RDS classes, ECS images, RAM permissions.
+- Upgrade notes highlighting breaking or replacement impacts.
+- A minimal, testable root example.
+- Versioned releases with changelogs and migration notes when resource addresses move.
 
-Không nên tạo biến tùy chọn cho mọi thuộc tính có thể có của provider nếu làm module khó hiểu. Dễ tái sử dụng nghĩa là **giao diện nhất quán cho một nhóm nhu cầu**, không có nghĩa gói hết mọi cấu hình trong một module khổng lồ.
+Avoid exposing an optional variable for every conceivable provider attribute if it obscures intent. Reusability means **a clean interface for a coherent set of needs**, not stuffing every knob into one monolithic module.
 
-### 12.3. Refactor mà không làm Terraform xóa nhầm
+### 12.3. Refactoring Without Accidental Resource Deletion
 
-Khi chuyển **alicloud_instance.api** ở root vào **module.compute.alicloud_instance.this**, Terraform có thể xem đó là hai địa chỉ state khác nhau. Nếu chỉ di chuyển đoạn HCL mà không có kế hoạch migration, plan có thể đề xuất destroy và create.
+Moving `alicloud_instance.api` from root into `module.compute.alicloud_instance.this` makes Terraform see two distinct state addresses. Moving HCL alone without migration causes `plan` to propose destroying the old instance and creating a new one.
 
-Đối với refactor, dùng **moved block** của Terraform khi phù hợp, hoặc **terraform state mv** có kiểm soát, rồi chạy plan để xác nhận không tái tạo tài nguyên ngoài ý muốn.
+During refactors, use Terraform **`moved` blocks** where supported or controlled `terraform state mv`, then run `plan` to confirm zero unintended replacements.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~hcl
 moved {
@@ -677,83 +677,83 @@ moved {
 }
 ~~~
 
-Tên **from** phải là địa chỉ resource cũ trong state, tên **to** phải có resource tương ứng trong cấu hình mới. Nếu đổi cả provider hoặc loại resource, cần xem khả năng hỗ trợ migration riêng; moved block không giải quyết mọi tình huống.
+`from` must match the old state address and `to` must exist in the new configuration. Changing providers or resource types requires separate migration steps; `moved` does not cover every scenario.
 
-### 12.4. Nhập tài nguyên có sẵn
+### 12.4. Importing Existing Resources
 
-Nhiều công ty đã có VPC/ECS/OSS/RDS trước khi áp dụng IaC. Cần quyết định tài nguyên nào thuộc quyền quản lý của Terraform. Với tài nguyên đã có, Terraform **import** yêu cầu ID chính xác và cấu hình resource tương ứng:
+Organizations often already have VPC/ECS/OSS/RDS resources before adopting IaC. Decide which resources belong under Terraform management. For existing assets, `terraform import` requires the exact resource ID and matching HCL configuration:
 
 ~~~bash
-# Ví dụ một tài nguyên VPC có thật cần được quản lý:
+# Example importing an existing VPC to manage:
 terraform import 'module.network.alicloud_vpc.this' '<vpc-id>'
 terraform plan
 ~~~
 
-Import chỉ đưa ánh xạ vào state; không tự viết đầy đủ mã HCL và không bảo đảm plan không có thay đổi. Sau import, kiểm tra mọi thuộc tính để tránh Terraform âm thầm đề xuất thay thế hoặc bỏ cấu hình đang có.
+Importing records only the state mapping; it neither writes complete HCL nor guarantees a clean plan. Inspect every attribute afterward so Terraform does not quietly plan updates or replacements against live settings.
 
-### 12.5. Môi trường tách biệt và quyền
+### 12.5. Environment Separation and Permissions
 
-**Dev, staging, production** nên có state, quyền RAM và quản lý thay đổi riêng. Dùng cùng module nhưng khác variables, policy và phê duyệt.
+**Dev, staging, and production** should have distinct state files, RAM roles, and change controls—reusing the same child modules with different variables, policies, and approvals.
 
-Không coi Terraform workspaces là ranh giới phân quyền bảo mật giữa các môi trường: nếu cùng backend và IAM identity có quyền vào tất cả state, người vận hành vẫn có thể ảnh hưởng đến production. Trong môi trường quan trọng, phân tách backend/OSS prefix hoặc bucket, account/project và IAM policy theo thiết kế thực tế.
+Never treat Terraform workspaces as security boundaries across environments: if multiple workspaces share one backend and IAM identity, operators can still impact production. For critical environments, separate backend buckets/prefixes, cloud accounts/projects, and IAM policies per real risk boundaries.
 
-## 13. Chi phí, bảo mật và khả năng khôi phục
+## 13. Cost, Security, and Recovery
 
-### 13.1. IaC không có nghĩa là hạ tầng miễn phí
+### 13.1. IaC Does Not Mean Free Infrastructure
 
-Từng resource được tạo có thể phát sinh phí:
+Every provisioned resource can incur charges:
 
-| Resource | Thành phần chi phí | Cần theo dõi |
+| Resource | Cost components | What to monitor |
 | --- | --- | --- |
-| ECS | Instance-hours, disk, băng thông, public IP/EIP | Loại instance, thời gian chạy, data disk |
-| VPC/vSwitch | Các thành phần mạng liên quan, NAT/endpoint/traffic khi sử dụng | Kiến trúc mạng thực tế |
-| OSS | Dung lượng, yêu cầu API, băng thông, versioning và storage tier | Số bucket, object lifecycle, dữ liệu ra Internet |
-| RDS | Instance class, storage, backup và các tùy chọn | HA, disk, read replica, I/O theo gói |
-| State backend | OSS state, Tablestore lock, audit/log | Kích thước state, retention, quyền và số lần chạy |
+| ECS | Instance-hours, disks, bandwidth, public IP/EIP | Instance class, uptime, data disks |
+| VPC/vSwitch | Associated network services, NAT/endpoints/traffic | Actual network topology |
+| OSS | Capacity, API requests, egress bandwidth, versioning, storage tier | Bucket count, object lifecycle, Internet egress |
+| RDS | Instance class, storage, backups, add-ons | HA, disk size, read replicas, provisioned IOPS |
+| State backend | OSS state storage, Tablestore locks, audit logs | State size, retention, permissions, run volume |
 
-Không đưa giá cố định vào template vì giá và khả năng mua thay đổi theo region, gói và thời điểm. Đối chiếu Pricing Calculator/billing thực tế của Alibaba Cloud, lập ngân sách và dùng tags phù hợp để phân bổ chi phí.
+Never hardcode fixed pricing into templates since rates and availability vary by region, plan, and time. Check Alibaba Cloud's Pricing Calculator and billing console, set budgets, and use tags for cost allocation.
 
-### 13.2. Bảo mật vòng đời IaC
+### 13.2. IaC Lifecycle Security
 
-Các yêu cầu tối thiểu:
+Minimum requirements:
 
-1. **Nhận dạng thực thi:** RAM least privilege và credential ngắn hạn khi có thể.
-2. **Bảo vệ state:** backend private, mã hóa, quyền đọc/ghi giới hạn, audit và lock.
-3. **Secrets:** không lưu password/AccessKey trong HCL, .tfvars public, output hoặc log; hiểu rõ rủi ro lưu trong state.
-4. **Mạng:** không mở security group toàn Internet; RDS private và whitelist hợp lý; không mặc định ECS cần public IP.
-5. **Dữ liệu:** OSS block public access, encryption/versioning, RDS backup và recovery test.
-6. **Vòng đời thay đổi:** code review, plan kiểm tra replace/destroy, approval trước apply, phương án rollback/migrate.
-7. **Giám sát:** CloudMonitor/SLS/ARMS hoặc giải pháp quan sát đã triển khai để xác nhận resource hoạt động sau apply.
+1. **Execution identity:** least-privilege RAM policies and temporary credentials whenever possible.
+2. **State protection:** private backend, encryption, restricted read/write access, auditing, and locking.
+3. **Secrets:** no passwords/AccessKeys in HCL, public `.tfvars`, outputs, or logs; understand state sensitivity.
+4. **Networking:** never expose security groups broadly to the Internet; keep RDS private with tight whitelists; avoid public IPs on ECS by default.
+5. **Data:** OSS Block Public Access, encryption/versioning, RDS backups, and restore testing.
+6. **Change lifecycle:** code review, plan inspection for replace/destroy, pre-apply approval, rollback/migration plans.
+7. **Monitoring:** CloudMonitor/SLS/ARMS or configured observability to verify live resource health post-apply.
 
-Đối với RDS, backup/khôi phục là thao tác nghiệp vụ quan trọng. Lệnh **terraform apply** không phải một công cụ rollback dữ liệu giao dịch: nếu schema hoặc instance bị xóa sai, việc phục hồi cần backup, PITR/khả năng DB tương ứng và kế hoạch được kiểm thử.
+For RDS, backup and recovery are critical operational responsibilities. `terraform apply` is not a transactional data rollback mechanism: if a schema or instance is dropped erroneously, recovery depends on backups, PITR, DB capabilities, and tested procedures.
 
-### 13.3. Tránh drift giữa console và HCL
+### 13.3. Avoiding Drift Between Console and HCL
 
-Nếu kỹ sư chỉnh security group bằng console mà không cập nhật HCL, lần **terraform plan** sau có thể đề xuất khôi phục cấu hình cũ. Đây là drift giữa thực tế và mong muốn.
+If an engineer modifies a Security Group in the console without updating HCL, the next `terraform plan` will propose reverting it. That divergence is drift between live state and desired code.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. Xác định ai đã sửa và vì sao.
-2. So sánh kết quả plan với yêu cầu bảo mật và tình trạng hệ thống.
-3. Nếu thay đổi hợp lệ, cập nhật HCL hoặc import/state migration đúng cách.
-4. Nếu thay đổi sai, áp dụng cấu hình chính thức qua quy trình review.
-5. Không dùng **ignore_changes** tràn lan để giấu drift quan trọng, đặc biệt security group, RDS whitelist hoặc OSS policy.
+1. Identify who changed it and why.
+2. Evaluate the diff against security requirements and live system behavior.
+3. If valid, update HCL or perform proper state import/migration.
+4. If unauthorized, restore the approved baseline via peer-reviewed `plan`/`apply`.
+5. Never scatter `ignore_changes` broadly to mask critical drift on security groups, RDS whitelists, or OSS policies.
 
-## 14. Bài thực hành: tạo một stack dev có thể tái sử dụng
+## 14. Lab: Building a Reusable Dev Stack
 
-**Đề bài:** Triển khai một VPC, hai vSwitch, một ECS riêng tư, một OSS bucket private và một RDS MySQL trong môi trường lab Alibaba Cloud. Không cần cài ứng dụng thật; trọng tâm là kiểm tra cấu trúc module, state và kết quả plan.
+**Task:** Provision one VPC, two vSwitches, one private ECS instance, one private OSS bucket, and one RDS MySQL instance in an Alibaba Cloud lab account. No real application installation is required; the focus is verifying module layout, state, and plan output.
 
-### Bước 1 — Chọn thông số được hỗ trợ
+### Step 1 — Select Supported Parameters
 
-Xác minh region/zone, ECS image, ECS instance type, RDS MySQL 8.0 class và storage type, tên bucket duy nhất. Kiểm tra quyền RAM và quota; ước lượng chi phí thử nghiệm.
+Verify region/zone, ECS image, ECS instance type, RDS MySQL 8.0 class and storage type, and a globally unique bucket name. Check RAM permissions and quotas; estimate test costs.
 
-### Bước 2 — Chuẩn bị repository
+### Step 2 — Set Up the Repository
 
-Tạo đúng cấu trúc thư mục được mô tả trong bài. Sao chép các ví dụ tương ứng vào từng **main.tf**, khai báo provider ở root, cung cấp giá trị cho variables. Dùng local module paths, xác nhận inputs và outputs liên kết đúng.
+Create the directory structure described earlier. Copy the module snippets into each `main.tf`, configure the provider in root, and supply variable values. Use local module paths and confirm inputs and outputs align.
 
-### Bước 3 — Kiểm tra trước triển khai
+### Step 3 — Pre-Deployment Validation
 
-Chạy:
+Run:
 
 ~~~bash
 terraform init
@@ -762,69 +762,69 @@ terraform validate
 terraform plan
 ~~~
 
-Nếu **validate** báo lỗi schema, xem phiên bản provider và tài liệu resource đúng phiên bản. Nếu **plan/apply** báo thiếu instance class, image hoặc zone, xác minh region/zone thực tế; không khắc phục bằng cách tự gán bừa giá trị.
+If `validate` reports schema errors, check your provider version and matching resource docs. If `plan`/`apply` fails due to unavailable instance classes, images, or zones, verify regional offerings rather than guessing values.
 
-### Bước 4 — Triển khai có kiểm soát
+### Step 4 — Controlled Deployment
 
-Sau khi được phê duyệt, áp dụng plan. Chứng minh output trả về ID VPC, ECS, RDS và bucket đúng. Xác minh trên console hoặc API rằng các tài nguyên tồn tại ở region đã chọn.
+Once approved, apply the plan. Verify outputs return valid VPC, ECS, RDS, and bucket IDs. Confirm in the console or via CLI that resources exist in the target region.
 
-### Bước 5 — Kiểm tra bảo mật và kết nối
+### Step 5 — Security and Connectivity Checks
 
-Xác nhận app/db VSwitch không chồng CIDR; ECS không có inbound public ngoài chủ đích; RDS nằm trong VPC, whitelist chỉ cho dải cần thiết; OSS bucket có ACL private và cấu hình encryption/versioning như mong đợi. Nếu truy cập thực tế cần thêm network path hoặc RAM role, mô tả rõ các tài nguyên bổ sung.
+Confirm app/db vSwitches do not overlap; ECS has no unintended public inbound rules; RDS sits inside the VPC with a scoped whitelist; and the OSS bucket enforces private ACL plus expected encryption/versioning. If live access needs extra network paths or RAM roles, document those additional resources clearly.
 
-### Bước 6 — Kiểm tra thay đổi
+### Step 6 — Testing a Change
 
-Thử thay một tag hoặc một tham số an toàn trên môi trường lab, chạy **plan** để quan sát thay đổi. Kiểm tra trường hợp chỉnh loại ECS hoặc CIDR có thể tạo kế hoạch replace; chỉ áp dụng khi hiểu rõ hậu quả.
+Modify a harmless tag or safe parameter in the lab and run `plan` to observe the diff. Test what happens when changing ECS class or CIDR (without necessarily applying) to observe replacement plans; apply only when consequences are understood.
 
-### Bước 7 — Bàn giao và dọn lab
+### Step 7 — Handover and Lab Cleanup
 
-Ghi nhận cấu hình, outputs, vùng, chi phí, plan và các vấn đề gặp phải. Muốn hủy tài nguyên lab, **xem trước plan destroy**, kiểm tra backup/dữ liệu và nhận phê duyệt theo quy trình. OSS có object/versioning và RDS có dữ liệu có thể cần xử lý riêng; không giả định destroy sẽ luôn thành công hoặc an toàn.
+Document configurations, outputs, regions, costs, plans, and issues encountered. Before destroying lab resources, **review `plan -destroy`**, check backups/data, and get cleanup approval. Non-empty versioned OSS buckets and RDS instances may require extra steps; never assume `destroy` always succeeds cleanly or safely.
 
-| Tiêu chí | Bằng chứng hoàn thành |
+| Criterion | Completion evidence |
 | --- | --- |
-| Module hóa | Bốn child module có inputs/outputs rõ ràng |
-| Kết nối | Root truyền app_vswitch_id, db_vswitch_id và SG ID |
-| Đúng vùng | Zone và instance class được xác minh hỗ trợ |
-| Xác thực | Không có credential hard-code trong HCL |
-| State | Backend/locking được mô tả hoặc cấu hình cho môi trường được phép |
-| Validation | fmt và validate thành công; plan được kiểm tra |
-| Tài nguyên | VPC, ECS, OSS, RDS tạo đúng theo mục tiêu |
-| Bảo mật | Security group, DB whitelist, OSS private được kiểm tra |
-| Chi phí | Có ước lượng và chính sách dọn lab |
+| Modularization | Four child modules with clear inputs/outputs |
+| Wiring | Root passes `app_vswitch_id`, `db_vswitch_id`, and SG ID |
+| Regional validity | Zones and instance classes verified as supported |
+| Authentication | Zero hardcoded credentials in HCL |
+| State | Backend/locking documented or configured for authorized env |
+| Validation | `fmt` and `validate` pass; `plan` reviewed |
+| Resources | VPC, ECS, OSS, RDS provisioned as intended |
+| Security | Security group, DB whitelist, and private OSS verified |
+| Cost | Cost estimate and lab cleanup policy documented |
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Provider không tải được | Sai source/version, proxy hoặc registry không truy cập được | Kiểm tra required_providers, phiên bản Terraform và kết nối |
-| Unauthorized/Forbidden | RAM role thiếu quyền, credential sai/hết hạn | Kiểm tra identity thực thi, scope quyền và session STS |
-| Invalid zone / instance type | ECS/RDS class không khả dụng trong zone | Dùng data source hoặc console xác minh class/zone |
-| InvalidParameter về subnet | CIDR ngoài VPC hoặc hai vSwitch chồng lấn | Kiểm tra thiết kế CIDR và ràng buộc VPC |
-| BucketAlreadyExists | Tên OSS bucket đã được dùng | Đặt tên khác hợp lệ và duy nhất |
-| RDS không tạo được | Không hỗ trợ engine/class/storage/zone hoặc quota | Kiểm tra tổ hợp cấu hình và quota |
-| State lock error | Apply song song, lock cũ hoặc cấu hình Tablestore lỗi | Kiểm tra job khác, quyền, endpoint và lock thực tế; không force-unlock khi chưa chắc |
-| Plan muốn replace tài nguyên quan trọng | Thay thuộc tính ForceNew hoặc địa chỉ state đổi | Dừng apply, kiểm tra migration, moved/import và backup |
-| Plan lặp lại diff OSS ACL | Bucket và ACL resource cùng quản lý một thuộc tính | Dùng standalone ACL và ignore_changes chính xác trên bucket |
-| Có drift sau chỉnh console | Thực tế lệch khỏi HCL/state | Review thay đổi, cập nhật mã hoặc điều chỉnh lại theo chính sách |
+| Provider fails to download | Wrong source/version, proxy, or unreachable registry | Check `required_providers`, Terraform version, and network |
+| Unauthorized/Forbidden | RAM role lacks permissions or credentials invalid/expired | Check caller identity, permission scope, and STS session |
+| Invalid zone / instance type | ECS/RDS class unavailable in zone | Verify class/zone via data source or console |
+| Subnet `InvalidParameter` | CIDR outside VPC or overlapping vSwitches | Check CIDR math and VPC bounds |
+| `BucketAlreadyExists` | OSS bucket name already taken globally | Pick another valid globally unique name |
+| RDS creation fails | Unsupported engine/class/storage/zone or quota | Check supported combinations and service quotas |
+| State lock error | Concurrent apply, stale lock, or Tablestore misconfig | Check active jobs, permissions, endpoint, and lock; never `force-unlock` blindly |
+| Plan wants to replace critical resource | Changed `ForceNew` property or resource address | Stop apply; inspect migration, `moved`/`import`, and backups |
+| Repeated OSS ACL diff | Bucket and ACL resource both managing `acl` | Use standalone ACL resource with `ignore_changes` on bucket |
+| Drift after console edit | Reality diverged from HCL/state | Review change; update code or reconcile per policy |
 
-## 16. Checklist khi dùng Terraform module trong thực tế
+## 16. Production Checklist for Terraform Modules
 
-- [ ] Mỗi module có một trách nhiệm rõ ràng, inputs/outputs có type và được ghi tài liệu.
-- [ ] Provider và module được pin version, có quy trình cập nhật/thử nghiệm.
-- [ ] Root module tách theo môi trường, state và quyền RAM phù hợp.
-- [ ] Đã chọn region/zone/instance class/disk phù hợp trước khi apply.
-- [ ] VPC/vSwitch CIDR không chồng lấn, security group chỉ mở cổng cần thiết.
-- [ ] ECS không bị phơi public ngoài chủ đích; identity của workload không dùng AccessKey dài hạn nếu có lựa chọn an toàn.
-- [ ] OSS bucket private, có kiểm soát public access, encryption, lifecycle/versioning theo dữ liệu thực.
-- [ ] RDS có quyền truy cập mạng tối thiểu, tài khoản riêng, backup và phương án khôi phục.
-- [ ] Remote state trên OSS được bảo vệ, có locking và không để secret lộ qua plan/log/Git.
-- [ ] CI thực hiện fmt, validate, plan, policy review và apply có phê duyệt.
-- [ ] Mọi replace/destroy resource chứa dữ liệu đều được đánh giá về downtime và backup.
-- [ ] Có tags, ước lượng chi phí, giám sát và kế hoạch dọn môi trường lab.
+- [ ] Each module has one clear responsibility, typed inputs/outputs, and documentation.
+- [ ] Provider and module versions are pinned with a tested upgrade process.
+- [ ] Root modules are separated by environment, state, and RAM permissions.
+- [ ] Region, zone, instance class, and disk types are verified prior to `apply`.
+- [ ] VPC/vSwitch CIDRs do not overlap; security groups expose only necessary ports.
+- [ ] ECS is not exposed publicly unintentionally; workloads avoid long-lived AccessKeys where safer auth exists.
+- [ ] OSS buckets are private with public access blocks, encryption, and data-appropriate lifecycle/versioning.
+- [ ] RDS uses minimal network access, dedicated accounts, backups, and a tested recovery plan.
+- [ ] Remote state on OSS is protected with locking, and secrets never leak into plans/logs/Git.
+- [ ] CI runs `fmt`, `validate`, `plan`, policy checks, and approved `apply`.
+- [ ] Every replacement/destruction of stateful resources evaluates downtime and backups.
+- [ ] Tags, cost estimates, monitoring, and lab teardown schedules are in place.
 
-Terraform module giúp nhóm xây dựng hạ tầng Alibaba Cloud một cách nhất quán, có thể tái sử dụng và kiểm tra thay đổi trước khi triển khai. Giá trị lớn nhất nằm ở **giao diện module rõ ràng**, **state được quản lý an toàn**, **tham chiếu tài nguyên đúng**, **quy trình review/plan/apply nghiêm túc** và **khả năng vận hành sau khi tạo tài nguyên**, thay vì chỉ rút ngắn số dòng HCL.
+Terraform modules help teams build Alibaba Cloud infrastructure consistently, reusably, and with pre-deployment verification. The greatest value comes from **clean module interfaces**, **secure state management**, **accurate resource references**, **disciplined plan/review/apply workflows**, and **ongoing post-deployment operations**, rather than merely shrinking HCL line counts.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform Registry — Alibaba Cloud Provider](https://registry.terraform.io/providers/aliyun/alicloud/latest/docs)
 - [Terraform Registry — VPC resource](https://registry.terraform.io/providers/aliyun/alicloud/latest/docs/resources/vpc)
@@ -835,4 +835,4 @@ Terraform module giúp nhóm xây dựng hạ tầng Alibaba Cloud một cách n
 - [Alibaba Cloud — Terraform authentication](https://www.alibabacloud.com/help/en/terraform/terraform-authentication)
 - [Alibaba Cloud — OSS remote state and Tablestore locking](https://www.alibabacloud.com/help/en/terraform/five-minute-introduction-to-alibaba-cloud-terraform-oss-backend)
 
-Các liên kết là điểm đối chiếu thông số mới nhất trước khi chạy; bài học sử dụng ví dụ có điều kiện, vì khả năng cung cấp tài nguyên và hành vi provider có thể thay đổi theo phiên bản.
+These links serve as the reference point for the latest specifications before running; examples in this lesson are conditional, as resource availability and provider behavior may evolve across versions.

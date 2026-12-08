@@ -1,14 +1,14 @@
-# Dùng ID tuần tự và không kiểm tra object authorization
+# Using Sequential IDs Without Checking Object Authorization
 
-Một API thường nhận object ID trong path, query hoặc request body để đọc, sửa, xóa hay thực hiện một hành động nghiệp vụ. Nếu server chỉ kiểm tra người gọi đã đăng nhập rồi tải object theo ID và trả kết quả, caller có thể thay ID của chính mình bằng ID của người khác để truy cập dữ liệu ngoài quyền. Đây là lỗi Broken Object Level Authorization (BOLA), thường được gọi là IDOR (Insecure Direct Object Reference).
+An API commonly accepts an object ID in the path, query, or request body to read, modify, delete, or perform a business action. If the server only checks that the caller is logged in, then loads the object by ID and returns the result, the caller can replace their own ID with someone else's ID to access unauthorized data. This is Broken Object Level Authorization (BOLA), often referred to as IDOR (Insecure Direct Object Reference).
 
-ID tuần tự như 1001, 1002, 1003 khiến việc đoán và duyệt object dễ hơn, vì attacker có thể thử các giá trị lân cận hoặc tăng dần. Nhưng nguyên nhân bảo mật cốt lõi là server không kiểm tra caller có quyền trên object cụ thể hay không. Chuyển sang UUID ngẫu nhiên, ULID hoặc ID khó đoán chỉ giảm khả năng enumeration; nó không cấp quyền và không thay thế object authorization.
+Sequential IDs such as 1001, 1002, and 1003 make guessing and enumerating objects easier, because an attacker can try neighboring or incrementing values. However, the core security root cause is that the server fails to check whether the caller has permission on that specific object. Switching to random UUIDs, ULIDs, or hard-to-guess IDs only reduces enumeration risk; it does not grant permission and does not replace object authorization.
 
-**Mỗi lần truy cập object phải kiểm tra quyền ở phía server theo actor, object, action và ngữ cảnh tenant/quan hệ.** Việc kiểm tra cần áp dụng cho read, update, delete, export, download, nested resource, batch request, GraphQL resolver và background job. Authentication trả lời “ai đang gọi”; object authorization trả lời “người đó được làm gì trên object này”.
+**Every object access must verify permission on the server based on actor, object, action, and tenant/relationship context.** Checks must apply to read, update, delete, export, download, nested resources, batch requests, GraphQL resolvers, and background jobs. Authentication answers "who is calling"; object authorization answers "what is that actor allowed to do on this object."
 
-## 1. ID tuần tự và object authorization là hai vấn đề khác nhau
+## 1. Sequential IDs and object authorization are two separate issues
 
-ID tuần tự là cách cấp định danh dễ dự đoán, thường đến từ auto-increment database hoặc bộ đếm. Ví dụ:
+Sequential IDs are predictable identifiers, typically coming from database auto-increment columns or counters. For example:
 
 ~~~text
 /api/v1/invoices/1001
@@ -16,34 +16,34 @@ ID tuần tự là cách cấp định danh dễ dự đoán, thường đến t
 /api/v1/invoices/1003
 ~~~
 
-Nếu một user đọc được invoice 1001, họ có thể thử 1002, 1003 hoặc một khoảng ID khác. Khi API trả dữ liệu mà không kiểm tra quyền, việc đoán ID trở thành con đường truy cập object của người khác.
+If a user can read invoice 1001, they can try 1002, 1003, or a range of IDs. When the API returns data without checking authorization, guessing IDs becomes a pathway to access another user's objects.
 
-Hai khái niệm cần tách biệt:
+Two concepts must be separated:
 
-| Khái niệm | Ý nghĩa | Vai trò bảo mật |
+| Concept | Meaning | Security role |
 |---|---|---|
-| Identifier | Giá trị dùng để tham chiếu object | Giúp server tìm object |
-| Object authorization | Quyết định actor có được thực hiện action trên object hay không | Ngăn truy cập trái phép |
+| Identifier | Value used to reference an object | Helps the server locate the object |
+| Object authorization | Decision on whether an actor may perform an action on the object | Prevents unauthorized access |
 
-ID không phải credential, capability hay bằng chứng sở hữu. Một ID ngẫu nhiên vẫn có thể bị lộ qua URL, log, email, browser history, referrer, analytics hoặc response của endpoint khác. Nếu server không kiểm tra quyền, attacker chỉ cần có được ID bằng bất kỳ cách nào.
+An ID is not a credential, capability, or proof of ownership. A random ID can still leak through URLs, logs, emails, browser history, referrers, analytics, or responses from other endpoints. If the server does not check permissions, an attacker only needs to obtain the ID by any means.
 
-## 2. Vì sao ID tuần tự làm rủi ro lớn hơn?
+## 2. Why do sequential IDs increase risk?
 
-ID tuần tự có thể làm lộ hoặc hỗ trợ suy luận:
+Sequential IDs can expose or enable inference of:
 
-- Object có tồn tại hay không qua response khác nhau.
-- Số lượng object gần đúng hoặc tốc độ tạo object.
-- Thứ tự tạo record và hoạt động của tenant khác.
-- Khả năng tìm object kế tiếp bằng cách tăng/giảm ID.
-- Những endpoint nào có thể được crawl tự động.
+- Whether an object exists via differing responses.
+- Approximate object counts or object creation rates.
+- Record creation order and activity of other tenants.
+- The ability to find the next object by incrementing/decrementing the ID.
+- Which endpoints can be crawled automatically.
 
-Attacker có thể tự động hóa request, thay ID theo dãy và thu thập dữ liệu nếu endpoint có BOLA. Ngay cả khi server trả 404 cho ID không tồn tại và 403 cho object bị cấm, sự khác biệt vẫn có thể hỗ trợ enumeration.
+An attacker can automate requests, iterate over a sequence of IDs, and harvest data if an endpoint has BOLA. Even if the server returns 404 for nonexistent IDs and 403 for forbidden objects, that difference can still aid enumeration.
 
-Tuy nhiên, ID tuần tự không tự tạo ra BOLA. Nếu server luôn kiểm tra object authorization đúng, việc attacker biết ID của object khác không giúp họ đọc hoặc thay đổi object đó. Ngược lại, UUID khó đoán không cứu được API nếu một endpoint vẫn trả object cho bất kỳ ai có ID.
+However, sequential IDs do not cause BOLA by themselves. If the server always enforces proper object authorization, knowing another object's ID does not let an attacker read or modify that object. Conversely, hard-to-guess UUIDs will not save an API if an endpoint returns the object to anyone who supplies the ID.
 
-## 3. Anti-pattern: chỉ xác thực rồi tìm object theo ID
+## 3. Anti-pattern: authenticating and looking up the object by ID alone
 
-Ví dụ không an toàn:
+Insecure example:
 
 ~~~java
 @GetMapping("/api/v1/orders/{orderId}")
@@ -53,9 +53,9 @@ public OrderEntity getOrder(@PathVariable Long orderId) {
 }
 ~~~
 
-Nếu endpoint được bảo vệ bằng login, server mới chỉ biết caller đã xác thực. Đoạn code không kiểm tra order thuộc user/tenant nào, caller có membership hay được chia sẻ object hay không. Trả JPA entity trực tiếp còn có thể làm lộ thêm field và quan hệ nội bộ.
+If the endpoint is only protected by login, the server only knows the caller is authenticated. The code does not verify which user/tenant owns the order, or whether the caller has membership or shared access to the object. Returning a JPA entity directly can also leak additional internal fields and relationships.
 
-Một biến thể cũng nguy hiểm:
+An equally dangerous variant:
 
 ~~~java
 if (jwt != null) {
@@ -63,69 +63,69 @@ if (jwt != null) {
 }
 ~~~
 
-Điều kiện “có JWT” chỉ là authentication. Nó không chứng minh JWT subject sở hữu order hoặc có quyền đọc order.
+Checking "has JWT" is only authentication. It does not prove that the JWT subject owns the order or has permission to read it.
 
-## 4. Anti-pattern: kiểm tra quyền ở giao diện người dùng
+## 4. Anti-pattern: checking permissions in the UI
 
-Ẩn nút Edit, không hiển thị link hoặc chỉ gửi ID từ danh sách được lọc không phải là authorization. Attacker có thể:
+Hiding an Edit button, omitting a link, or only sending IDs from a filtered list is not authorization. An attacker can:
 
-- Gọi API trực tiếp bằng curl, Postman hoặc script.
-- Sửa path/query/body trong browser developer tools.
-- Dùng ID lấy từ email, log, file export hoặc endpoint khác.
-- Gọi endpoint bằng một client tự viết không có giao diện của ứng dụng.
+- Call the API directly with curl, Postman, or a script.
+- Modify path/query/body parameters in browser developer tools.
+- Use IDs obtained from emails, logs, file exports, or other endpoints.
+- Call the endpoint from a custom client without the application's UI.
 
-Frontend có thể ẩn chức năng để cải thiện trải nghiệm, nhưng server phải kiểm tra quyền mỗi lần nhận request. Không dựa vào việc client “không có nút” hoặc “không biết ID”.
+The frontend can hide actions to improve UX, but the server must check permissions on every incoming request. Never rely on the client "not having the button" or "not knowing the ID."
 
-## 5. Những vị trí ID có thể xuất hiện
+## 5. Where object IDs can appear
 
-Không chỉ path parameter mới cần kiểm tra object authorization:
+It is not only path parameters that require object authorization checks:
 
-| Vị trí | Ví dụ | Điều cần xác minh |
+| Location | Example | What must be verified |
 |---|---|---|
-| Path | /orders/1001 | Actor được đọc/thay đổi order 1001? |
-| Query | ?invoiceId=1001 | Invoice có thuộc scope của actor? |
-| Request body | { "ownerId": 1001 } | Caller có quyền chọn owner đó? |
-| Header | X-Account-ID: 1001 | Giá trị có được xác minh và caller có membership? |
-| Nested object | /orders/1001/items/55 | Item 55 có thực sự thuộc order 1001? |
-| Batch | { "ids": [1001, 1002, 1003] } | Caller có quyền trên từng object? |
-| GraphQL | node(id: "...") | Resolver có kiểm tra quyền cho node/action? |
-| File/object storage | /download/1001 hoặc storage key | Caller có quyền tải đúng file? |
-| Async job | /exports/1001 | Người gọi có quyền xem kết quả job và dữ liệu nguồn? |
+| Path | /orders/1001 | Is the actor allowed to read/modify order 1001? |
+| Query | ?invoiceId=1001 | Does the invoice fall within the actor's scope? |
+| Request body | { "ownerId": 1001 } | Does the caller have permission to select that owner? |
+| Header | X-Account-ID: 1001 | Is the value verified and does the caller have membership? |
+| Nested object | /orders/1001/items/55 | Does item 55 actually belong to order 1001? |
+| Batch | { "ids": [1001, 1002, 1003] } | Does the caller have permission on each object? |
+| GraphQL | node(id: "...") | Does the resolver check permissions for the node/action? |
+| File/object storage | /download/1001 or storage key | Is the caller authorized to download that exact file? |
+| Async job | /exports/1001 | Is the caller authorized to view the job results and source data? |
 
-Hãy lập inventory các endpoint nhận object reference và kiểm tra mọi đường truy cập tới object, kể cả endpoint nội bộ hoặc luồng bất đồng bộ.
+Inventory every endpoint that accepts an object reference and enforce checks across every access path to the object, including internal endpoints and asynchronous flows.
 
-## 6. Nguyên tắc kiểm tra object authorization
+## 6. Principles for checking object authorization
 
-Một quyết định authorization nên dựa trên:
+An authorization decision should be based on:
 
-- **Actor:** user, service principal hoặc workload đã xác thực.
-- **Action:** read, create, update, delete, approve, export, share hoặc hành động cụ thể.
-- **Object:** resource thực tế được tải từ nguồn dữ liệu đáng tin cậy.
-- **Relationship:** owner, member, collaborator, assignee, project role hoặc ACL.
-- **Tenant context:** tenant đã được server xác minh cho request.
-- **Environment/context:** trạng thái object, purpose, delegation, thời hạn và điều kiện nghiệp vụ.
+- **Actor:** authenticated user, service principal, or workload.
+- **Action:** read, create, update, delete, approve, export, share, or a specific action.
+- **Object:** the actual resource loaded from a trusted data source.
+- **Relationship:** owner, member, collaborator, assignee, project role, or ACL.
+- **Tenant context:** the tenant verified server-side for the request.
+- **Environment/context:** object state, purpose, delegation, expiration, and business conditions.
 
-Không nên chỉ hỏi actor có role ADMIN hay không. Một role rộng có thể cho phép thao tác không phù hợp trên mọi object. Cần kiểm tra quan hệ giữa actor và object, cùng action cụ thể.
+Do not just ask whether the actor has the ADMIN role. A broad role might permit inappropriate actions across all objects. Check the relationship between the actor and the object along with the specific action.
 
-Quy tắc nên deny by default: nếu không có policy/grant rõ ràng cho action trên object, từ chối. Không suy luận “được phép” chỉ vì không tìm thấy rule từ chối.
+Rules should deny by default: if there is no explicit policy/grant for the action on the object, deny. Never infer "allowed" merely because no deny rule was found.
 
-## 7. Không tin object ID, user ID hoặc tenant ID do client khai báo
+## 7. Do not trust client-supplied object IDs, user IDs, or tenant IDs
 
-Client có thể gửi ID để chọn tài nguyên, nhưng server phải xác minh:
+The client can send IDs to select a resource, but the server must verify:
 
-- ID có đúng định dạng và loại resource dự kiến không?
-- Object có tồn tại trong phạm vi truy cập của actor không?
-- Object thuộc tenant nào theo metadata thực tế?
-- Actor có membership/relationship/grant phù hợp không?
-- Action hiện tại có được phép trên trạng thái hiện tại không?
+- Does the ID match the expected format and resource type?
+- Does the object exist within the actor's access scope?
+- Which tenant does the object belong to according to authoritative metadata?
+- Does the actor hold the required membership/relationship/grant?
+- Is the current action permitted in the object's current state?
 
-Không lấy ownerId, createdBy, tenantId hoặc role từ request body để quyết định quyền. Những giá trị này phải đến từ principal đã xác thực, tenant context đã resolve hoặc dữ liệu domain đáng tin cậy.
+Do not take ownerId, createdBy, tenantId, or role from the request body to make authorization decisions. These values must come from the authenticated principal, the resolved tenant context, or trusted domain data.
 
-Nếu API có path dạng /tenants/{tenantId}/orders/{orderId}, tenantId trong path chỉ là tenant selector. Server cần xác minh actor là member hoặc được delegate vào tenant đó, rồi mới tạo tenant context. Không dùng path tenant làm bằng chứng membership.
+If an API has a path such as /tenants/{tenantId}/orders/{orderId}, the tenantId in the path is only a tenant selector. The server must verify that the actor is a member of or delegated to that tenant before establishing the tenant context. Never treat a path tenant as proof of membership.
 
-## 8. Scope truy vấn theo tenant và object
+## 8. Scope queries by tenant and object
 
-Với resource chỉ thuộc một tenant, có thể giới hạn ngay tại repository query:
+For resources belonging to a single tenant, scope directly at the repository query:
 
 ~~~java
 public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
@@ -136,7 +136,7 @@ public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 }
 ~~~
 
-Service dùng tenant context đã xác minh:
+The service uses the verified tenant context:
 
 ~~~java
 OrderEntity order = orderRepository
@@ -144,26 +144,26 @@ OrderEntity order = orderRepository
     .orElseThrow(ResourceNotFoundException::new);
 ~~~
 
-Query có tenant predicate giúp object ngoài tenant không được tải qua đường truy cập thông thường. Cách này giảm nguy cơ quên kiểm tra tenant ở controller và hạn chế khác biệt response giữa object không tồn tại và object thuộc tenant khác.
+Queries with a tenant predicate prevent out-of-tenant objects from being loaded via normal access paths. This reduces the risk of forgetting a tenant check in the controller and limits response differences between nonexistent objects and objects belonging to another tenant.
 
-Tenant scope không thay thế mọi object-level policy. Trong cùng một tenant, user A có thể được phép xem project A nhưng không được xem project B. Sau khi tải resource trong scope hợp lệ, service vẫn cần kiểm tra owner, membership, ACL hoặc relationship theo nghiệp vụ.
+Tenant scoping does not replace all object-level policies. Within the same tenant, user A might be allowed to view project A but not project B. After loading a resource within the valid scope, the service must still check owner, membership, ACL, or business relationships.
 
-Với resource được chia sẻ giữa tenant, dùng query/policy thể hiện grant đã xác minh. Không mở rộng thành findById không giới hạn chỉ để hỗ trợ chia sẻ.
+For resources shared across tenants, use queries/policies representing verified grants. Never widen access to an unrestricted findById just to support sharing.
 
-## 9. Kiểm tra quyền theo quan hệ thay vì chỉ role
+## 9. Check permissions by relationship rather than role alone
 
-Ví dụ một project có owner, member và viewer:
+Consider a project with owner, member, and viewer:
 
-| Quan hệ | Read | Update | Delete | Manage members |
+| Relationship | Read | Update | Delete | Manage members |
 |---|---:|---:|---:|---:|
-| Owner | Có | Có | Có | Có |
-| Editor | Có | Có trong scope | Không | Không |
-| Viewer | Có | Không | Không | Không |
-| Không có membership | Không | Không | Không | Không |
+| Owner | Yes | Yes | Yes | Yes |
+| Editor | Yes | Yes within scope | No | No |
+| Viewer | Yes | No | No | No |
+| No membership | No | No | No | No |
 
-Role có thể là một phần policy, nhưng cần xác định role đó gắn với tenant, project hay toàn hệ thống. Một user là ADMIN của tenant A không tự động trở thành ADMIN của tenant B.
+Roles can be part of a policy, but it must be clear whether a role is scoped to a tenant, a project, or the entire platform. A user who is an ADMIN of tenant A does not automatically become an ADMIN of tenant B.
 
-Ví dụ policy:
+Policy example:
 
 ~~~java
 public void requireCanRead(Actor actor, Project project) {
@@ -180,27 +180,27 @@ public void requireCanRead(Actor actor, Project project) {
 }
 ~~~
 
-Đây chỉ là ví dụ đơn giản cho action read. Public read có thể cho phép đọc từ tenant khác nếu policy công khai quy định như vậy; owner/member chỉ được xét trong tenant đã xác minh. Với update/delete, phải có policy riêng. Không để public read kéo theo quyền sửa/xóa hoặc lộ field nội bộ.
+This is only a simplified example for the read action. Public read may permit reads from another tenant if public policy specifies so; owner/member should only be evaluated within the verified tenant. Updates/deletes must have separate policies. Never let public read imply update/delete permissions or expose internal fields.
 
-## 10. Kiểm tra action riêng cho từng thao tác
+## 10. Check action-specific policies for each operation
 
-Quyền đọc không tự động bao gồm quyền sửa, xóa, approve hoặc export:
+Read permission does not automatically include update, delete, approve, or export permissions:
 
-| Action | Ví dụ policy cần kiểm tra |
+| Action | Example policy checks |
 |---|---|
-| Read | Có thể xem object và các property được trả? |
-| Update | Có thể sửa các field cụ thể trong trạng thái hiện tại? |
-| Delete | Có quyền xóa và object có đang được bảo vệ/khóa không? |
-| Approve | Có role/relationship và điều kiện phân tách nhiệm vụ không? |
-| Export | Có quyền lấy tập dữ liệu và khối lượng export không? |
-| Share | Có quyền cấp quyền cho principal khác không? |
-| Download | Có quyền lấy file gắn với object không? |
+| Read | Can view the object and the returned properties? |
+| Update | Can modify specific fields in the current state? |
+| Delete | Has delete permission and is the object protected/locked? |
+| Approve | Has the required role/relationship and separation-of-duties conditions? |
+| Export | Authorized to extract the dataset and export volume? |
+| Share | Authorized to grant permissions to another principal? |
+| Download | Authorized to retrieve the file attached to the object? |
 
-Một endpoint dùng chung /orders/{id} cho nhiều method phải kiểm tra policy theo method/action. Không dùng một check “canAccessOrder” quá chung nếu các hành động có rủi ro khác nhau.
+An endpoint sharing /orders/{id} across multiple methods must enforce policies per method/action. Avoid an overly broad "canAccessOrder" check if different actions carry different risks.
 
-## 11. Ví dụ Spring Boot: kiểm tra trước khi trả object
+## 11. Spring Boot example: checking before returning an object
 
-Một service có thể kết hợp tenant-scoped lookup và object policy:
+A service can combine tenant-scoped lookup with an object policy:
 
 ~~~java
 @Service
@@ -234,7 +234,7 @@ public class OrderQueryService {
 }
 ~~~
 
-Controller nhận actor từ security context:
+The controller obtains the actor from the security context:
 
 ~~~java
 @RestController
@@ -260,37 +260,37 @@ public class OrderController {
 }
 ~~~
 
-Ví dụ minh họa, cần bổ sung import, cấu hình security và implementation cho các abstraction. ActorFactory phải lấy subject từ JWT đã được Spring Security xác minh; TenantContext phải được tạo sau khi xác minh membership. Với resource có sharing/delegation, repository và authorization policy cần hỗ trợ grant tương ứng.
+This is an illustrative example; add imports, security configuration, and implementations for the abstractions. ActorFactory must obtain the subject from a JWT verified by Spring Security; TenantContext must be built after verifying membership. For resources supporting sharing/delegation, the repository and authorization policy must support the corresponding grants.
 
-Điểm quan trọng là controller không tự quyết định quyền bằng cách so sánh ID do client gửi. Service tải resource đúng scope, kiểm tra policy trên object thực tế rồi mới map response.
+The key point is that the controller does not decide permission by comparing client-supplied IDs. The service loads the resource within the right scope, checks the policy on the actual object, and only then maps the response.
 
-## 12. Không chỉ kiểm tra ở controller
+## 12. Do not enforce checks only in controllers
 
-Controller là một điểm vào, nhưng service có thể được gọi từ:
+A controller is one entry point, but a service can also be called from:
 
-- REST controller khác.
-- GraphQL resolver.
-- Message consumer.
-- Scheduled job.
-- Admin tool.
-- Service-to-service endpoint.
+- Another REST controller.
+- A GraphQL resolver.
+- A message consumer.
+- A scheduled job.
+- An admin tool.
+- A service-to-service endpoint.
 - Batch import/export.
 
-Nếu object authorization chỉ nằm trong một controller, một đường gọi khác có thể bỏ qua nó. Đặt policy tại application service/domain boundary dùng chung, hoặc tạo authorization component bắt buộc được gọi trước khi thao tác. Có thể bổ sung method security, nhưng cần bảo đảm mọi entry point đi qua method được bảo vệ.
+If object authorization only lives in one controller, another call path can bypass it. Place policies at the shared application service/domain boundary, or create an authorization component required before any operation. Method security can supplement this, provided every entry point goes through the protected methods.
 
-Annotation như @PreAuthorize("hasAuthority('order:read')") thường kiểm tra quyền chức năng. Nó chưa chắc kiểm tra actor có quyền trên orderId cụ thể. Có thể dùng expression gọi bean authorization theo object ID, nhưng bean phải resolve resource an toàn, kiểm tra đúng action và không dựa trên dữ liệu client chưa xác minh.
+Annotations such as @PreAuthorize("hasAuthority('order:read')") usually check functional permissions. They do not necessarily check whether the actor has access to a specific orderId. You can use expressions invoking an authorization bean by object ID, but the bean must resolve the resource securely, check the exact action, and never rely on unverified client data.
 
-## 13. Danh sách object phải được lọc trước khi phân trang
+## 13. Object lists must be filtered before pagination
 
-Một endpoint list có thể không nhận ID cụ thể nhưng vẫn làm lộ object:
+A list endpoint may not take a specific ID yet still leak objects:
 
 ~~~java
 Page<OrderEntity> findAll(Pageable pageable);
 ~~~
 
-Nếu query không scope theo tenant/membership, user có thể nhận object của người khác qua trang danh sách. Lọc ở frontend sau khi server đã trả dữ liệu là quá muộn.
+If the query is not scoped by tenant/membership, users can receive other people's objects in paginated results. Filtering in the frontend after the server returns the data is too late.
 
-Query phải áp dụng authorization scope trước pagination và aggregation:
+The query must apply authorization scoping before pagination and aggregation:
 
 ~~~sql
 SELECT o.id, o.reference, o.status
@@ -306,27 +306,27 @@ ORDER BY o.created_at DESC
 LIMIT :page_size OFFSET :offset;
 ~~~
 
-Nếu policy phức tạp, có thể tạo repository query/projection riêng hoặc authorization-aware query service. Đừng lấy toàn bộ dữ liệu rồi filter trong Java sau khi đã tiêu thụ bộ nhớ và có nguy cơ log/serialize nhầm.
+If policies are complex, create dedicated repository queries/projections or an authorization-aware query service. Do not fetch all data and filter in Java after consuming memory and risking accidental logging/serialization.
 
-Counts, facets, autocomplete, search suggestions và export cũng cần cùng authorization scope. Tổng số object hoặc tên project cũng có thể là thông tin nhạy cảm.
+Counts, facets, autocomplete, search suggestions, and exports also need the same authorization scope. Even total object counts or project names can be sensitive information.
 
-## 14. Nested resource phải kiểm tra quan hệ cha-con
+## 14. Nested resources must verify parent-child relationships
 
-Ví dụ endpoint:
+Example endpoint:
 
 ~~~text
 GET /api/v1/orders/{orderId}/items/{itemId}
 ~~~
 
-Server cần xác minh:
+The server must verify:
 
-1. Actor có quyền trên order không?
-2. Item có thực sự thuộc order đó không?
-3. Actor có quyền trên action đọc item không?
+1. Does the actor have permission on the order?
+2. Does the item actually belong to that order?
+3. Does the actor have permission to read the item?
 
-Không chỉ kiểm tra itemId tồn tại. Nếu item 55 thuộc order 200 nhưng caller gửi orderId 100 và itemId 55, API không được trả item chỉ vì item ID hợp lệ.
+Do not only check that itemId exists. If item 55 belongs to order 200 but the caller sends orderId 100 and itemId 55, the API must not return the item simply because the item ID is valid.
 
-Repository có thể query cả hai điều kiện:
+The repository can query both conditions:
 
 ~~~java
 Optional<OrderItemEntity> findByIdAndOrderId(
@@ -335,11 +335,11 @@ Optional<OrderItemEntity> findByIdAndOrderId(
 );
 ~~~
 
-Sau đó kiểm tra quyền trên parent order và action cụ thể. Với nested resource nhiều cấp, mỗi quan hệ quan trọng cần được xác minh theo domain model; không tin path hierarchy do client tự ghép.
+Then check permissions on the parent order and the specific action. With multi-level nested resources, every significant relationship must be verified against the domain model; never trust a path hierarchy assembled by the client.
 
-## 15. Batch API phải authorize từng object
+## 15. Batch APIs must authorize every object
 
-Một endpoint batch như:
+A batch endpoint such as:
 
 ~~~json
 {
@@ -347,23 +347,23 @@ Một endpoint batch như:
 }
 ~~~
 
-không được kiểm tra quyền trên object đầu tiên rồi xử lý tất cả. Mỗi object có thể thuộc tenant hoặc owner khác nhau.
+must not check permission on only the first object and process all of them. Each object may belong to a different tenant or owner.
 
-Thiết kế an toàn:
+Secure design:
 
-- Giới hạn số ID mỗi batch và loại bỏ duplicate.
-- Resolve tất cả object trong scope actor được phép.
-- Kiểm tra action trên từng object.
-- Xác định rõ semantics all-or-nothing hay partial success.
-- Không trả chi tiết về object ngoài quyền nếu threat model yêu cầu che existence.
-- Ghi audit cho thao tác hàng loạt và số object thành công/thất bại.
-- Chống batch endpoint trở thành cách bypass rate limit hoặc enumeration.
+- Cap the number of IDs per batch and deduplicate them.
+- Resolve all objects within the actor's allowed scope.
+- Check the action on each individual object.
+- Explicitly define all-or-nothing versus partial success semantics.
+- Do not return details about unauthorized objects if the threat model requires hiding existence.
+- Log audit events for bulk operations and counts of succeeded/failed objects.
+- Prevent batch endpoints from becoming a way to bypass rate limits or enumerate objects.
 
-Với thao tác nhạy cảm như chuyển tiền, xóa hàng loạt hoặc đổi quyền, thường nên dùng all-or-nothing transaction hoặc workflow có preview/approval rõ ràng. Nếu partial success được phép, response chỉ tiết lộ thông tin trong phạm vi caller có quyền.
+For sensitive operations such as funds transfers, bulk deletions, or permission changes, all-or-nothing transactions or explicit preview/approval workflows are usually preferable. If partial success is permitted, the response must disclose only information within the caller's authorized scope.
 
-## 16. Không tin owner/tenant trong request khi cập nhật
+## 16. Do not trust owner/tenant in update requests
 
-Ví dụ không an toàn:
+Insecure example:
 
 ~~~java
 @PatchMapping("/api/v1/documents/{id}")
@@ -376,9 +376,9 @@ public DocumentEntity update(
 }
 ~~~
 
-Client có thể thử thay ownerId, tenantId, createdBy hoặc visibility. Đây vừa là mass assignment vừa có thể làm hỏng object authorization về sau.
+A client can try to overwrite ownerId, tenantId, createdBy, or visibility. This is both mass assignment and a way to break future object authorization checks.
 
-Dùng request DTO chỉ chứa field được phép sửa:
+Use a request DTO containing only editable fields:
 
 ~~~java
 public record UpdateDocumentRequest(
@@ -387,167 +387,167 @@ public record UpdateDocumentRequest(
 ) {}
 ~~~
 
-Service tải object, kiểm tra quyền update rồi map tường minh các field title/description. Owner, tenant, audit field và ACL được quản lý bằng use case riêng với permission cụ thể.
+The service loads the object, checks update permission, and explicitly maps the title/description fields. Owner, tenant, audit fields, and ACLs are managed through separate use cases with dedicated permissions.
 
-## 17. Kiểm tra property-level authorization
+## 17. Check property-level authorization
 
-Có quyền đọc object không có nghĩa được đọc mọi field. Một user có thể xem thông tin đơn hàng nhưng không được xem internal risk note, payment token reference hoặc thông tin cá nhân của người khác.
+Permission to read an object does not mean permission to read every field. A user may view order details while not being allowed to view internal risk notes, payment token references, or another person's personal data.
 
-Có quyền update object cũng không có nghĩa được cập nhật mọi thuộc tính. Ví dụ:
+Permission to update an object also does not mean permission to update every attribute. For example:
 
-- User được sửa địa chỉ giao hàng nhưng không được sửa giá.
-- Editor được sửa nội dung nhưng không được đổi owner.
-- Nhân viên support được xem trạng thái nhưng không được đọc payment secret.
-- Tenant admin được mời member nhưng không được cấp platform role.
+- A user can update the shipping address but cannot update the price.
+- An editor can modify content but cannot change the owner.
+- A support agent can view status but cannot read payment secrets.
+- A tenant admin can invite members but cannot assign platform roles.
 
-Response DTO nên chỉ chứa field được phép xem; request DTO nên chỉ chứa field được phép sửa. Với field phụ thuộc actor/object, kiểm tra property permission trước khi map. Không trả toàn bộ object rồi ẩn field bằng JavaScript.
+Response DTOs should contain only fields permitted for viewing; request DTOs should contain only fields permitted for editing. For fields dependent on actor/object, check property-level permissions before mapping. Never return the full object and hide fields in JavaScript.
 
-## 18. ID trong GraphQL và các API dạng node
+## 18. IDs in GraphQL and node-style APIs
 
-GraphQL thường có resolver tải object theo ID, ví dụ node(id), order(id) hoặc nested field. Nếu resolver chỉ gọi repository.findById, GraphQL có thể tạo cùng BOLA như REST.
+GraphQL often has resolvers that load objects by ID, such as node(id), order(id), or nested fields. If a resolver just calls repository.findById, GraphQL can introduce the exact same BOLA as REST.
 
-Kiểm tra quyền tại resolver/service cho từng object và action. DataLoader giúp gom query và tránh N+1, nhưng cache của DataLoader phải được scope theo request/principal nếu dữ liệu phụ thuộc quyền. Không chia sẻ một cache loader toàn cục giữa các user nếu nó có thể trả object đã được authorize cho caller khác.
+Enforce permissions in resolvers/services for every object and action. DataLoader batches queries to avoid N+1 problems, but DataLoader caches must be scoped per request/principal whenever data depends on authorization. Never share a global loader cache across users if it can serve authorized objects to another caller.
 
-Với mutation, kiểm tra quyền trên object mục tiêu và mọi object liên quan. Một mutation nhận sourceId và targetId phải xác minh quyền trên cả hai, cùng quy tắc chuyển dữ liệu giữa tenant/project.
+For mutations, check permissions on the target object and all related objects. A mutation accepting sourceId and targetId must verify permissions on both, as well as rules for moving data between tenants/projects.
 
-Không cho rằng global ID được Base64 encode là bí mật. Encoding chỉ thay đổi biểu diễn, không làm ID khó đoán hoặc cấp quyền.
+Do not assume Base64-encoded global IDs are secret. Encoding only changes representation; it does not make IDs unguessable or confer authorization.
 
-## 19. File download, object storage và signed URL
+## 19. File downloads, object storage, and signed URLs
 
-File thường có object key hoặc storage path có thể đoán được. Không cho phép caller tự truyền storage key rồi backend tải file mà không kiểm tra object authorization.
+Files often have predictable object keys or storage paths. Do not allow callers to pass a storage key directly and have the backend fetch the file without object authorization.
 
-Quy trình phù hợp:
+Appropriate workflow:
 
-1. Caller gửi document ID qua API.
-2. Server xác minh identity, tenant và quyền download trên document.
-3. Server lấy storage key từ metadata đáng tin cậy.
-4. Server cấp signed URL ngắn hạn, giới hạn đúng object và method nếu provider hỗ trợ.
-5. Ghi audit việc cấp link và download theo policy.
+1. Caller submits a document ID through the API.
+2. Server verifies identity, tenant, and download permission on the document.
+3. Server retrieves the storage key from trusted metadata.
+4. Server issues a short-lived signed URL scoped to the exact object and HTTP method if supported by the provider.
+5. Audit URL issuance and downloads per policy.
 
-Signed URL là bearer capability trong thời gian hiệu lực: ai có URL có thể dùng nó theo quyền URL đó. Không log URL đầy đủ, không để TTL quá dài và không cấp URL trước khi kiểm tra quyền. Khi cần thu hồi nhanh, dùng proxy download hoặc cơ chế revoke/version phù hợp thay vì dựa vào URL dài hạn.
+A signed URL is a bearer capability during its validity window: anyone holding the URL can use it according to the URL's privileges. Do not log full URLs, keep TTLs short, and never issue URLs before authorization checks. When rapid revocation is needed, use proxied downloads or appropriate revocation/versioning mechanisms instead of relying on long-lived URLs.
 
-## 20. Async job và export cần giữ authorization context
+## 20. Async jobs and exports must preserve authorization context
 
-Một user có thể tạo export job rồi tải kết quả sau. Cần kiểm tra quyền ở cả hai thời điểm:
+A user can trigger an export job and download the result later. Permissions must be checked at both stages:
 
-- Khi tạo job: actor có quyền export dữ liệu và có đủ quota không?
-- Khi worker thực thi: job có còn hợp lệ, tenant/resource scope và grant có còn hiệu lực không?
-- Khi đọc trạng thái/kết quả: caller có phải requester hoặc principal được phép xem job không?
-- Khi tải file: quyền trên dữ liệu và file có còn hiệu lực theo policy không?
+- When creating the job: is the actor authorized to export the data and within quota?
+- When the worker executes: is the job still valid, and are the tenant/resource scope and grants still active?
+- When reading status/results: is the caller the requester or a principal permitted to view the job?
+- When downloading the file: are permissions on the data and file still valid under policy?
 
-Message/job envelope không phải nguồn tin cậy chỉ vì có field userId hoặc tenantId. Ghi actor, tenant context đã xác minh, purpose, resource scope và correlation ID từ server. Worker xác thực producer/service identity và áp dụng policy đã định nghĩa; với quyền có thể bị thu hồi, cần re-check trước thao tác nhạy cảm.
+A message/job envelope is not a trusted source merely because it contains userId or tenantId fields. Record the actor, verified tenant context, purpose, resource scope, and correlation ID server-side. The worker validates producer/service identity and enforces defined policies; for revocable permissions, re-check before sensitive operations.
 
-Không dùng một job ID ngẫu nhiên thay cho authorization. Job ID khó đoán chỉ giảm enumeration; endpoint status/download vẫn phải kiểm tra quyền.
+Do not use a random job ID in place of authorization. A hard-to-guess job ID only reduces enumeration; status/download endpoints must still check permissions.
 
-## 21. Cache phải tôn trọng object authorization
+## 21. Caches must respect object authorization
 
-Cache có thể tạo ra rò rỉ cross-user nếu key chỉ dựa trên object ID:
+Caching can cause cross-user leaks if the key relies solely on the object ID:
 
 ~~~text
 cache key: order:1001
 ~~~
 
-Nếu response được cache sau khi user A đã authorize, user B có thể nhận lại cùng nội dung mà không chạy policy check.
+If a response is cached after user A was authorized, user B might receive the same content without running policy checks.
 
-Biện pháp:
+Controls:
 
-- Authorize trước khi trả cache entry, trừ khi cache key/partition và policy được thiết kế chứng minh an toàn.
-- Cache key bao gồm tenant/principal hoặc authorization scope khi response phụ thuộc caller.
-- Không cache response private trong shared public cache.
-- Tách cache domain object khỏi cache response đã lọc theo quyền.
-- Invalidate khi owner, membership, ACL hoặc tenant relationship thay đổi.
-- Test cache hit giữa hai user/tenant khác nhau.
+- Authorize before serving a cached entry, unless the cache key/partition and policy are proven safe by design.
+- Include tenant/principal or authorization scope in cache keys when responses depend on the caller.
+- Never store private responses in shared public caches.
+- Separate domain object caches from permission-filtered response caches.
+- Invalidate entries when owner, membership, ACL, or tenant relationships change.
+- Test cache hits across two different users/tenants.
 
-Chỉ thêm tenantId vào cache key vẫn chưa đủ nếu quyền khác nhau giữa user trong cùng tenant. Cache phải phản ánh đúng phạm vi authorization hoặc luôn kiểm tra policy trước khi sử dụng.
+Adding tenantId alone to the cache key is insufficient if permissions differ among users within the same tenant. The cache must reflect the exact authorization scope or always run policy checks prior to use.
 
-## 22. Trả 403 hay 404 khi object ngoài quyền?
+## 22. Return 403 or 404 when an object is unauthorized?
 
-HTTP semantics thường phân biệt:
+HTTP semantics typically distinguish:
 
-- **403 Forbidden:** server biết resource nhưng caller không được phép thực hiện action.
-- **404 Not Found:** resource không tồn tại hoặc server chủ động không tiết lộ sự tồn tại với caller.
+- **403 Forbidden:** the server recognizes the resource, but the caller is not permitted to perform the action.
+- **404 Not Found:** the resource does not exist, or the server intentionally withholds existence from the caller.
 
-Với object nhạy cảm, có thể trả 404 nhất quán cho cả không tồn tại và ngoài scope để giảm enumeration. Với API nội bộ/administrative, 403 có thể hữu ích cho workflow hỗ trợ. Quyết định phụ thuộc threat model và contract; điều quan trọng là không tạo khác biệt vô tình tiết lộ object.
+For sensitive objects, returning 404 consistently for both nonexistent and out-of-scope resources reduces enumeration. For internal/administrative APIs, 403 may be useful for support workflows. The choice depends on the threat model and contract; what matters is avoiding accidental discrepancies that disclose object existence.
 
-Không chỉ nhìn status. Body, error code, response size, header và timing cũng có thể tạo side channel. Message nên tối thiểu và không nêu owner/tenant khác. Dù trả 404 hay 403, server vẫn phải thực sự từ chối truy cập.
+Do not look only at status codes. Body, error code, response size, headers, and timing can also create side channels. Messages should be minimal and avoid naming other owners/tenants. Whether returning 404 or 403, the server must still genuinely deny access.
 
-## 23. UUID, ULID và opaque ID chỉ là defense in depth
+## 23. UUIDs, ULIDs, and opaque IDs are only defense in depth
 
-ID ngẫu nhiên hoặc khó đoán có thể giảm enumeration:
+Random or hard-to-guess IDs can reduce enumeration:
 
-| Kiểu ID | Đặc điểm | Lưu ý |
+| ID type | Characteristics | Notes |
 |---|---|---|
-| Auto-increment integer | Dễ đoán, có thể suy luận thứ tự/tốc độ tạo | Cần object authorization nghiêm ngặt |
-| Random UUID | Khó đoán hơn nếu được tạo đúng | Không phải authorization token |
-| ULID/time-sortable ID | Có thể sắp xếp theo thời gian, một phần metadata có thể suy luận | Vẫn có thể bị lộ hoặc thu thập |
-| Opaque external ID | Tách ID public khỏi khóa nội bộ | Cần mapping an toàn và authorization như thường |
+| Auto-increment integer | Predictable, allows inferring order/creation rate | Requires strict object authorization |
+| Random UUID | Harder to guess when generated properly | Not an authorization token |
+| ULID/time-sortable ID | Sortable by time; some metadata can be inferred | Can still be leaked or harvested |
+| Opaque external ID | Decouples public IDs from internal keys | Still requires secure mapping and normal authorization |
 
-Nếu đổi ID tuần tự sang UUID, vẫn phải kiểm tra quyền trên object. Không thiết kế endpoint như “ai biết UUID thì được đọc”. Nếu ID được dùng làm capability có chủ đích, cần thiết kế riêng về entropy, scope, expiry, revocation, method và leakage; đó là cơ chế cấp quyền bằng token, không còn là object identifier thông thường.
+Even if you replace sequential IDs with UUIDs, you must still check permissions on the object. Do not design endpoints under the assumption "anyone who knows the UUID can read it." If an ID is intentionally used as a capability, it must be explicitly designed for entropy, scope, expiry, revocation, method, and leakage; that is a token-based authorization mechanism, not an ordinary object identifier.
 
-## 24. Rate limit và monitoring chống enumeration
+## 24. Rate limiting and monitoring against enumeration
 
-Rate limit giúp làm chậm việc thử nhiều ID, nhưng không sửa lỗi BOLA. Attacker có thể thử ít ID mỗi ngày, dùng nhiều IP hoặc nhiều account. Vì vậy, cần kết hợp:
+Rate limiting helps slow down attempts across many IDs, but it does not fix BOLA. An attacker can probe a few IDs per day, rotate across multiple IPs, or use multiple accounts. Combine it with:
 
-- Rate limit theo principal, tenant, API key và endpoint.
-- Giới hạn batch size, page size và export volume.
-- Theo dõi số object ID khác nhau được thử trong cửa sổ thời gian.
-- Theo dõi tỷ lệ 403/404 và các lần truy cập object ngoài scope.
-- Phát hiện ID tuần tự hoặc pattern tăng/giảm bất thường.
-- Alert khi một actor thử object của nhiều tenant/project.
-- Audit các lần read/update/delete/export trên dữ liệu nhạy cảm.
-- Không đưa raw secret/token vào log; bảo vệ object reference theo chính sách dữ liệu.
+- Rate limits per principal, tenant, API key, and endpoint.
+- Caps on batch size, page size, and export volume.
+- Tracking distinct object IDs probed within a time window.
+- Monitoring 403/404 rates and out-of-scope object access attempts.
+- Detecting sequential IDs or unusual incrementing/decrementing patterns.
+- Alerting when an actor probes objects across multiple tenants/projects.
+- Auditing read/update/delete/export operations on sensitive data.
+- Keeping raw secrets/tokens out of logs; protecting object references according to data policy.
 
-Một request đọc thành công trái phép là tín hiệu nghiêm trọng hơn một chuỗi request bị từ chối. Monitoring cần phân biệt denied attempts với successful cross-object access để ưu tiên incident đúng mức.
+A single unauthorized successful read is a more severe signal than a string of denied requests. Monitoring should differentiate denied attempts from successful cross-object access to prioritize incidents appropriately.
 
-## 25. Defense in depth ở database và service boundary
+## 25. Defense in depth at database and service boundaries
 
-Object authorization phải được kiểm tra trong ứng dụng, nhưng có thể bổ sung:
+Object authorization must be enforced in the application, but can be reinforced with:
 
-- Tenant-scoped repository query.
-- Database Row-Level Security (RLS) nếu DB hỗ trợ và session context được thiết lập an toàn.
-- View/projection chỉ trả field cần thiết.
-- Stored procedure hoặc service boundary có policy rõ.
-- Least-privilege database account.
-- Tách schema/database cho tenant khi kiến trúc yêu cầu.
-- Audit query/access với dữ liệu nhạy cảm.
+- Tenant-scoped repository queries.
+- Database Row-Level Security (RLS) if supported by the DB and session context is set securely.
+- Views/projections returning only required fields.
+- Stored procedures or service boundaries with explicit policies.
+- Least-privilege database accounts.
+- Schema/database isolation per tenant when required by architecture.
+- Query/access auditing for sensitive data.
 
-RLS là lớp phòng thủ bổ sung, không phải lý do bỏ authorization trong application. Cần bảo đảm tenant context được set bằng server-side identity, connection pool không giữ nhầm context giữa request và transaction kết thúc phải reset session state. Nếu dùng shared DB user và cho client tự set tenant variable, RLS có thể bị bypass.
+RLS is a supplemental defense layer, not an excuse to omit application authorization. Ensure tenant context is set from server-side identity, connection pools do not retain stale context across requests, and session state is reset at transaction completion. Using a shared DB user while letting the client set tenant variables allows RLS to be bypassed.
 
-Trong service-to-service flow, service nhận request phải xác minh caller/workload identity và quyền trên resource. Không mặc định request nội bộ là đáng tin cậy hoặc đã được service trước authorize đầy đủ.
+In service-to-service flows, the receiving service must verify caller/workload identity and resource permissions. Never assume internal requests are inherently trustworthy or have already been fully authorized by an upstream service.
 
-## 26. Kiểm thử BOLA với hai user và hai tenant
+## 26. Testing BOLA with two users and two tenants
 
-Test nên tạo ít nhất:
+Tests should provision at least:
 
-- Tenant A với user A1 và A2.
-- Tenant B với user B1.
-- Object thuộc riêng A1, object chia sẻ trong tenant A và object thuộc tenant B.
-- Role/relationship khác nhau: owner, editor, viewer, non-member.
-- Một số ID tuần tự liền kề để kiểm tra enumeration.
+- Tenant A with users A1 and A2.
+- Tenant B with user B1.
+- Objects owned exclusively by A1, objects shared within tenant A, and objects belonging to tenant B.
+- Different roles/relationships: owner, editor, viewer, non-member.
+- Adjacent sequential IDs to test enumeration.
 
-Ma trận test:
+Test matrix:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| A1 đọc object của A1 | ALLOW theo policy |
-| A2 đọc object riêng tư của A1 trong cùng tenant | DENY nếu không có relationship/grant |
-| A2 đọc object được share cho A2 | ALLOW theo scope share |
-| A1 đọc object của tenant B | DENY/404 theo contract |
-| A1 sửa hoặc xóa object tenant B | DENY, không có thay đổi |
-| A1 đổi ownerId/tenantId trong body | Field bị từ chối/bỏ qua theo contract, ownership không đổi |
-| A1 đọc ID kế tiếp trong dãy | Không lộ object ngoài quyền |
-| A1 truy cập nested item thuộc order khác | DENY/404 |
-| A1 gửi batch trộn object được phép và bị cấm | Semantics all-or-nothing/partial đúng contract, không leak |
-| A1 truy cập job/export của B1 | DENY |
-| A1 dùng cache key đã được A2 tạo | Không nhận response vượt quyền |
-| GraphQL node ID của B1 | DENY |
-| Signed URL của document B | Không được cấp |
-| Grant cross-tenant hết hạn/thu hồi | DENY |
-| List/search/count | Chỉ bao gồm object actor được phép |
+| A1 reads A1's object | ALLOW per policy |
+| A2 reads A1's private object in the same tenant | DENY if no relationship/grant exists |
+| A2 reads an object shared with A2 | ALLOW within share scope |
+| A1 reads tenant B's object | DENY/404 per contract |
+| A1 updates or deletes tenant B's object | DENY, no state change |
+| A1 changes ownerId/tenantId in body | Field rejected/ignored per contract, ownership unchanged |
+| A1 reads next ID in sequence | Out-of-scope objects are not exposed |
+| A1 accesses nested item belonging to another order | DENY/404 |
+| A1 sends batch mixing allowed and forbidden objects | All-or-nothing/partial semantics match contract, no leaks |
+| A1 accesses B1's job/export | DENY |
+| A1 hits cache key populated by A2 | Does not receive unauthorized response |
+| GraphQL node ID belonging to B1 | DENY |
+| Signed URL for document B | Not issued |
+| Expired/revoked cross-tenant grant | DENY |
+| List/search/count | Includes only objects authorized for the actor |
 
-Test không chỉ assert HTTP status. Hãy xác minh database không bị thay đổi, response không có field/object ngoài quyền, audit event phản ánh quyết định và cache không trả dữ liệu của principal khác.
+Tests must assert more than HTTP status codes. Verify the database remained unchanged, the response contains no unauthorized fields/objects, audit events reflect the decision, and caches do not serve another principal's data.
 
-Ví dụ MockMvc kiểm tra object khác tenant:
+MockMvc example testing a cross-tenant object:
 
 ~~~java
 mockMvc.perform(get("/api/v1/orders/{id}", orderOwnedByTenantB)
@@ -557,47 +557,47 @@ mockMvc.perform(get("/api/v1/orders/{id}", orderOwnedByTenantB)
 verify(orderMapper, never()).toResponse(any());
 ~~~
 
-Đây là ví dụ rút gọn; cần cấu hình test tenant context cho user A và xác minh repository query dùng tenant A. Nếu API contract trả 403, điều chỉnh status assertion nhưng vẫn phải xác nhận không có dữ liệu được map/serialize.
+This is an abbreviated example; configure the test tenant context for user A and verify the repository query uses tenant A. If the API contract returns 403, adjust the status assertion while still confirming no data is mapped/serialized.
 
-## 27. Những anti-pattern thường gặp
+## 27. Common anti-patterns
 
-| Anti-pattern | Vì sao nguy hiểm | Cách sửa |
+| Anti-pattern | Why it is dangerous | Remediation |
 |---|---|---|
-| Chỉ kiểm tra JWT tồn tại | Authentication không phải object authorization | Kiểm tra actor-object-action |
-| findById rồi trả object | Không kiểm tra owner/tenant/ACL | Scoped query và policy |
-| Dùng UUID thay authorization | ID có thể bị lộ hoặc lấy từ endpoint khác | Kiểm tra quyền ở mọi lần truy cập |
-| Chỉ ẩn nút ở frontend | API có thể bị gọi trực tiếp | Enforcement phía server |
-| Chỉ check role ADMIN | Role không phản ánh quan hệ với từng object | Relationship/ACL/policy |
-| Tin tenantId/ownerId trong body | Caller có thể đổi scope hoặc owner | Lấy context từ server và domain |
-| Check ở một controller | Service có đường gọi khác | Policy tại service/domain boundary |
-| Filter list sau khi query | Có thể lộ dữ liệu/count và tốn tài nguyên | Scope query trước pagination |
-| Check parent nhưng không check child | Nested ID có thể trỏ sang object khác | Xác minh quan hệ cha-con |
-| Batch chỉ check một ID | Các object còn lại có thể ngoài quyền | Authorize từng object |
-| Cache chỉ theo object ID | Response của user này có thể sang user khác | Cache theo auth scope hoặc authorize trước |
-| Job ID ngẫu nhiên được xem là bí mật | ID có thể bị lộ; endpoint status/download vẫn mở | Check quyền requester/resource |
-| Log mọi object ID và response | Tạo kho dữ liệu nhạy cảm mới | Audit tối thiểu, kiểm soát quyền và retention |
+| Checking only that a JWT exists | Authentication is not object authorization | Verify actor-object-action |
+| findById then return object | Does not check owner/tenant/ACL | Scoped queries and policies |
+| Using UUIDs instead of authorization | IDs can leak or come from other endpoints | Enforce permissions on every access |
+| Hiding buttons only in the frontend | APIs can be called directly | Server-side enforcement |
+| Checking only the ADMIN role | Role does not capture per-object relationships | Relationships/ACLs/policies |
+| Trusting tenantId/ownerId in body | Caller can switch scope or owner | Derive context from server and domain |
+| Checking in only one controller | Service may have other entry paths | Policy at service/domain boundary |
+| Filtering lists after querying | Can leak data/counts and waste resources | Scope query before pagination |
+| Checking parent without checking child | Nested ID can point to a different parent object | Verify parent-child relationship |
+| Batch checking only one ID | Remaining objects may be out of scope | Authorize each object |
+| Caching only by object ID | One user's response can reach another user | Cache by auth scope or authorize first |
+| Treating random job IDs as secret | IDs can leak; status/download endpoints stay open | Check requester/resource permissions |
+| Logging all object IDs and responses | Creates a new sensitive data store | Minimal audit with access controls and retention |
 
-## 28. Checklist chống IDOR/BOLA
+## 28. Anti-IDOR/BOLA checklist
 
-- [ ] Xác định mọi endpoint/flow nhận object ID hoặc object reference.
-- [ ] Không xem ID tuần tự, UUID, ULID hay opaque ID là bằng chứng quyền.
-- [ ] Mỗi read/update/delete/export/download/action kiểm tra object authorization.
-- [ ] Quyết định dựa trên actor đã xác thực, object thực tế, action và relationship.
-- [ ] Tenant context được resolve và xác minh server-side.
-- [ ] Query giới hạn tenant/scope trước khi trả object hoặc phân trang.
-- [ ] Quyền trong cùng tenant được kiểm tra theo owner, membership, ACL hoặc relationship.
-- [ ] Nested resource xác minh quan hệ parent-child.
-- [ ] Batch request authorize từng object và có semantics rõ ràng.
-- [ ] List/search/count/export áp dụng cùng authorization scope.
-- [ ] Request DTO không cho sửa owner, tenant, role hoặc audit field ngoài policy.
-- [ ] Property-level permission được áp dụng cho field nhạy cảm.
-- [ ] GraphQL resolver, async job, cache và object storage có kiểm tra tương đương.
-- [ ] Signed URL có scope và TTL phù hợp; không log URL đầy đủ.
-- [ ] 403/404 và error body không tiết lộ existence ngoài threat model.
-- [ ] Rate limit và monitoring phát hiện enumeration nhưng không thay authorization.
-- [ ] Test hai user, hai tenant, object riêng/share, ID tuần tự và mọi action.
-- [ ] Audit và database defense in depth được cấu hình phù hợp.
+- [ ] Identify every endpoint/flow accepting an object ID or object reference.
+- [ ] Do not treat sequential IDs, UUIDs, ULIDs, or opaque IDs as proof of authorization.
+- [ ] Check object authorization on every read/update/delete/export/download/action.
+- [ ] Base decisions on authenticated actor, actual object, action, and relationship.
+- [ ] Resolve and verify tenant context server-side.
+- [ ] Scope queries by tenant/access scope before returning objects or paginating.
+- [ ] Check intra-tenant permissions by owner, membership, ACL, or relationship.
+- [ ] Verify parent-child relationships on nested resources.
+- [ ] Authorize every object in batch requests with explicit semantics.
+- [ ] Apply the same authorization scope to list/search/count/export.
+- [ ] Ensure request DTOs disallow modifying owner, tenant, role, or audit fields outside policy.
+- [ ] Enforce property-level permissions for sensitive fields.
+- [ ] Apply equivalent checks across GraphQL resolvers, async jobs, caches, and object storage.
+- [ ] Use appropriately scoped and short-lived signed URLs; never log full URLs.
+- [ ] Ensure 403/404 and error bodies do not disclose existence outside the threat model.
+- [ ] Use rate limits and monitoring to detect enumeration without replacing authorization.
+- [ ] Test with two users, two tenants, private/shared objects, sequential IDs, and all actions.
+- [ ] Configure audit logging and database defense in depth appropriately.
 
-## Kết luận
+## Conclusion
 
-ID tuần tự khiến attacker dễ thử và liệt kê object hơn, nhưng lỗi thực sự là API tin rằng biết ID đồng nghĩa với có quyền. UUID hoặc ID khó đoán chỉ là defense in depth. Mỗi lần đọc, sửa, xóa, export, download hoặc thực hiện action phải kiểm tra actor có quyền trên object cụ thể trong tenant và relationship phù hợp. Hãy scope query ngay tại repository, đặt policy ở service/domain boundary, lọc list trước pagination, authorize từng object trong batch và giữ kiểm tra xuyên suốt GraphQL, cache, file storage cùng background job. Khi test bằng nhiều user/tenant và ID liền kề, đội phát triển có thể phát hiện BOLA trước khi endpoint trở thành công cụ enumeration hoặc rò rỉ dữ liệu.
+Sequential IDs make it easier for attackers to probe and enumerate objects, but the actual flaw is an API assuming that knowing an ID means having permission. UUIDs or unguessable IDs are only defense in depth. Every read, update, delete, export, download, or action must verify that the actor is authorized on the specific object within the proper tenant and relationship. Scope queries directly at the repository, place policies at the service/domain boundary, filter lists before pagination, authorize every object in batches, and keep checks consistent across GraphQL, caches, file storage, and background jobs. By testing with multiple users/tenants and adjacent IDs, development teams can catch BOLA before endpoints become tools for enumeration or data leakage.

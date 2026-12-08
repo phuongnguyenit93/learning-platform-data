@@ -1,52 +1,52 @@
-# Các thuộc tính project, settings và biến môi trường env trong Maven
+# Project, Settings, and Environment (`env`) Properties in Maven
 
-## 1. Mục tiêu: hiểu Maven lấy giá trị từ đâu
+## 1. Goal: Understanding Where Maven Gets Its Values
 
-Khi đọc **pom.xml**, bạn thường gặp các biểu thức như **${project.version}**, **${settings.localRepository}** hoặc **${env.JAVA_HOME}**. Dấu **${...}** là cú pháp tham chiếu giá trị trong những ngữ cảnh Maven có hỗ trợ nội suy (interpolation). Chúng giúp dùng lại dữ liệu từ mô hình dự án, cấu hình Maven hoặc môi trường đang chạy mà không phải gõ lại nhiều lần.
+When reading **pom.xml**, you frequently encounter expressions such as **${project.version}**, **${settings.localRepository}**, or **${env.JAVA_HOME}**. The **${...}** syntax references values in contexts where Maven supports interpolation. They let you reuse data from the project model, Maven configuration, or the running environment without retyping it repeatedly.
 
-Ba nhóm trong bài có nguồn khác nhau:
+The three groups in this lesson come from different sources:
 
-- **project.\***: lấy giá trị từ **Project Object Model (POM)** đã được Maven dựng cho module, bao gồm giá trị mặc định và giá trị có thể được kế thừa hoặc chịu ảnh hưởng của profile.
-- **settings.\***: lấy giá trị từ **cấu hình Maven hiệu lực** (settings), chẳng hạn repository cục bộ hoặc trạng thái offline.
-- **env.\***: lấy **biến môi trường** của tiến trình hệ điều hành dùng để khởi chạy Maven; không phải property tự định nghĩa trong POM.
+- **project.\***: retrieves values from the **Project Object Model (POM)** constructed by Maven for the module, including default values and values that may be inherited or affected by profiles.
+- **settings.\***: retrieves values from the **effective Maven configuration** (settings), such as the local repository or offline status.
+- **env.\***: retrieves **environment variables** of the OS process used to launch Maven; these are not custom properties defined in the POM.
 
-Ngoài ra còn có thuộc tính không có prefix như **${build.stage}**, thuộc tính hệ thống Java như **${user.home}**, và **user properties** được truyền bằng tham số **-Dkey=value**. Phân biệt các loại này giúp xử lý đúng lỗi "không tìm thấy property", sai đường dẫn, khác biệt giữa local và CI, và cấu hình bị vô tình ghi đè.
+There are also unprefixed properties such as **${build.stage}**, Java system properties like **${user.home}**, and **user properties** passed via **-Dkey=value** arguments. Distinguishing these types helps properly resolve "property not found" errors, wrong paths, differences between local and CI, and unintentionally overridden configurations.
 
-**Điểm quan trọng:** không phải mọi tệp chứa chuỗi **${...}** đều được Maven thay thế. **pom.xml**, **settings.xml**, các file resource và mã Java có **cơ chế xử lý khác nhau**. Muốn thay placeholder trong một resource khi build, cần bật **resource filtering**.
+**Key point:** not every file containing a **${...}** string is replaced by Maven. **pom.xml**, **settings.xml**, resource files, and Java source code have **different processing mechanisms**. To substitute placeholders in a resource during a build, **resource filtering** must be enabled.
 
-## 2. Bảng tổng quan các nhóm thuộc tính
+## 2. Overview Table of Property Groups
 
-| Nhóm | Ví dụ | Nguồn giá trị | Dùng để làm gì |
+| Group | Examples | Value Source | Purpose |
 | --- | --- | --- | --- |
-| **project.\*** | **${project.groupId}**, **${project.version}**, **${project.build.directory}** | Mô hình POM hiệu lực của module đang build. | Tham chiếu tọa độ, tên artifact, đường dẫn build. |
-| **settings.\*** | **${settings.localRepository}**, **${settings.offline}** | Cấu hình Maven settings hiệu lực. | Tham chiếu repository cục bộ, chế độ offline và những trường settings được hỗ trợ. |
-| **env.\*** | **${env.JAVA_HOME}**, **${env.CI}** | Biến môi trường của tiến trình Maven. | Dùng thông tin của shell, CI và đường dẫn công cụ đã cấu hình. |
-| **Java system properties** | **${user.home}**, **${java.home}** | Thuộc tính JVM/System.getProperties() của tiến trình Maven. | Thông tin người dùng, runtime Java và hệ thống. |
-| **POM properties** | **${build.stage}**, **${maven.compiler.release}** | Khối **<properties>** trong POM/parent/profile hiệu lực. | Giá trị do dự án đặt tên và quản lý. |
-| **User properties (-D)** | **-Dbuild.stage=ci** | Đối số dòng lệnh Maven. | Tùy biến một lần build hoặc cấu hình CI. |
+| **project.\*** | **${project.groupId}**, **${project.version}**, **${project.build.directory}** | Effective POM model of the module being built. | Reference coordinates, artifact name, build paths. |
+| **settings.\*** | **${settings.localRepository}**, **${settings.offline}** | Effective Maven settings configuration. | Reference local repository, offline mode, and supported settings fields. |
+| **env.\*** | **${env.JAVA_HOME}**, **${env.CI}** | Environment variables of the Maven process. | Use shell, CI info, and configured tool paths. |
+| **Java system properties** | **${user.home}**, **${java.home}** | JVM/`System.getProperties()` properties of the Maven process. | User, Java runtime, and OS information. |
+| **POM properties** | **${build.stage}**, **${maven.compiler.release}** | **<properties>** block in the effective POM/parent/profile. | Values named and managed by the project. |
+| **User properties (-D)** | **-Dbuild.stage=ci** | Maven command-line arguments. | Customize a single build or CI configuration. |
 
-Ví dụ **${project.version}** là giá trị **version của module** trong model, còn **${java.version}** không phải luôn là một Java system property mặc định; nhiều dự án tự định nghĩa **java.version** trong POM để cấu hình compiler. Với Java runtime, **${java.home}** là system property có sẵn; với version JVM, dùng thông tin thực tế từ **java -version**, **mvn --version** hoặc biểu thức hệ thống phù hợp như **${java.version}** nếu đang xét JVM property, nhưng đừng nhầm nó với khóa POM trùng tên có thể được dự án đặt riêng.
+For example, **${project.version}** is the **module's version** in the model, whereas **${java.version}** is not always just a default Java system property; many projects define **java.version** themselves in the POM to configure the compiler. For the Java runtime, **${java.home}** is a built-in system property; for the JVM version, use actual information from **java -version**, **mvn --version**, or the appropriate system expression such as **${java.version}** when inspecting the JVM property, but do not confuse it with a same-named POM key that a project may have defined separately.
 
-## 3. project.*: đọc dữ liệu của Project Object Model
+## 3. `project.*`: Reading Data from the Project Object Model
 
-Mỗi module Maven có POM hiệu lực riêng, được dựng từ POM nguồn, parent, Super POM, dependency/plugin management và các profile đã kích hoạt. Biểu thức dạng **${project.x}** tham chiếu một trường đơn trị phù hợp trong mô hình đó.
+Each Maven module has its own effective POM, built from the source POM, parent, Super POM, dependency/plugin management, and activated profiles. An expression of the form **${project.x}** references a matching single-valued field in that model.
 
-Các ví dụ thường dùng:
+Commonly used examples:
 
-| Biểu thức | Ý nghĩa điển hình |
+| Expression | Typical Meaning |
 | --- | --- |
-| **${project.groupId}** | groupId của module; có thể được kế thừa từ parent. |
-| **${project.artifactId}** | artifactId của module. |
-| **${project.version}** | Version hiệu lực của module; có thể kế thừa. |
-| **${project.name}** | Tên hiển thị nếu POM định nghĩa. |
-| **${project.packaging}** | Kiểu packaging, ví dụ **jar** hoặc **pom**. |
-| **${project.basedir}** | Thư mục gốc của module/POM đang xét. |
-| **${project.build.directory}** | Thư mục output build; thường là **target** của module. |
-| **${project.build.outputDirectory}** | Output chứa class/resource chính, thường là **target/classes**. |
-| **${project.build.finalName}** | Tên cơ sở artifact khi đóng gói; mặc định thường kết hợp artifactId và version. |
-| **${project.build.sourceDirectory}** | Thư mục nguồn chính, mặc định **src/main/java**. |
+| **${project.groupId}** | The module's groupId; may be inherited from parent. |
+| **${project.artifactId}** | The module's artifactId. |
+| **${project.version}** | The module's effective version; may be inherited. |
+| **${project.name}** | Display name if defined by the POM. |
+| **${project.packaging}** | Packaging type, e.g., **jar** or **pom**. |
+| **${project.basedir}** | Root directory of the module/POM being evaluated. |
+| **${project.build.directory}** | Build output directory; typically the module's **target**. |
+| **${project.build.outputDirectory}** | Output containing main classes/resources, typically **target/classes**. |
+| **${project.build.finalName}** | Base name of the packaged artifact; by default usually combines artifactId and version. |
+| **${project.build.sourceDirectory}** | Main source directory, default **src/main/java**. |
 
-Giả sử POM có:
+Suppose a POM has:
 
 ~~~xml
 <groupId>vn.example</groupId>
@@ -55,27 +55,27 @@ Giả sử POM có:
 <packaging>jar</packaging>
 ~~~
 
-thì **${project.groupId} = vn.example**, **${project.artifactId} = property-demo** và **${project.version} = 1.0.0** khi biểu thức được đánh giá trong ngữ cảnh phù hợp. Những đoạn XML ở đây **chỉ là phần tử minh họa**, không phải một POM hoàn chỉnh; mục 9 có ví dụ chạy được.
+then **${project.groupId} = vn.example**, **${project.artifactId} = property-demo**, and **${project.version} = 1.0.0** when the expressions are evaluated in an appropriate context. These XML snippets are **illustrative elements only**, not a complete POM; section 9 has a runnable example.
 
-**Thư mục của module rất quan trọng.** Trong multi-module build, mỗi module con có thể có artifactId/version hoặc đường dẫn target riêng. **${project.basedir}** không mặc nhiên là thư mục gốc của toàn bộ repository. Khi chạy build từ reactor, không nên dùng một output directory của module A để giả định đường dẫn module B.
+**The module's directory matters.** In a multi-module build, each child module can have its own artifactId/version or target path. **${project.basedir}** is not automatically the root directory of the entire repository. When running a build from the reactor, do not use an output directory of module A to assume paths for module B.
 
-Maven cũng thường chấp nhận bí danh lịch sử **${pom.version}**, nhưng nên ưu tiên dạng **project.\*** để tên nguồn dễ hiểu và nhất quán.
+Maven also typically accepts the legacy alias **${pom.version}**, but you should prefer the **project.\*** form so the source name is clear and consistent.
 
-### Project fields không phải biến môi trường
+### Project Fields Are Not Environment Variables
 
-**${project.version}** được lấy từ Maven model, không phải từ biến môi trường tên **PROJECT_VERSION**. Việc tạo biến môi trường **PROJECT_VERSION** không tự đổi version của POM. Nếu muốn version CI-friendly hay thay đổi version theo quy trình phát hành, cần dùng cơ chế versioning được Maven hỗ trợ và được dự án thiết kế rõ ràng; không tùy tiện thay trường tọa độ bằng một biến môi trường chưa được bảo đảm có giá trị.
+**${project.version}** is retrieved from the Maven model, not from an environment variable named **PROJECT_VERSION**. Creating an environment variable **PROJECT_VERSION** does not automatically change the POM version. If you want CI-friendly versioning or to change the version via a release process, use Maven-supported versioning mechanisms designed explicitly by the project; do not arbitrarily replace coordinate fields with an unguaranteed environment variable.
 
-## 4. settings.*: cấu hình Maven không thuộc riêng mã nguồn dự án
+## 4. `settings.*`: Maven Configuration Outside the Project Source Code
 
-Maven có cấu hình **settings.xml** dùng cho máy/người dùng/hệ thống build. Với Maven 3.x thường gặp:
+Maven has a **settings.xml** configuration used for the machine/user/build system. With Maven 3.x you typically encounter:
 
-- **Global settings**: **${maven.home}/conf/settings.xml** (vị trí cài Maven thực tế có thể khác).
+- **Global settings**: **${maven.home}/conf/settings.xml** (the actual Maven installation location may vary).
 - **User settings**: **${user.home}/.m2/settings.xml**.
-- Có thể chọn file khác bằng **-s** (user settings thay thế) hoặc **-gs** (global settings thay thế).
+- Alternative files can be selected with **-s** (override user settings) or **-gs** (override global settings).
 
-Khi cùng tồn tại, Maven hợp nhất các cấu hình liên quan; **user settings thường ưu tiên** so với global settings tại những mục có xung đột. Maven 4 có thêm một số khả năng quản lý settings theo dự án; cần dùng tài liệu của phiên bản đang chạy khi áp dụng tính năng mới.
+When both exist, Maven merges the relevant configurations; **user settings generally take precedence** over global settings on conflicting items. Maven 4 adds some project-level settings management capabilities; consult the documentation for the version you are running when adopting new features.
 
-**Ví dụ nội dung settings.xml độc lập, tối giản:**
+**Minimal, standalone settings.xml example:**
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -87,37 +87,37 @@ Khi cùng tồn tại, Maven hợp nhất các cấu hình liên quan; **user se
 </settings>
 ~~~
 
-Trong file này, **${user.home}** được nội suy từ thuộc tính hệ thống Java. **localRepository** chỉ định nơi Maven lưu dependency/plugin/artifact tải về hoặc cài vào kho cục bộ; **offline** cho biết Maven có chạy ở chế độ không truy cập repository từ xa hay không.
+In this file, **${user.home}** is interpolated from the Java system property. **localRepository** specifies where Maven stores downloaded or locally installed dependencies/plugins/artifacts; **offline** indicates whether Maven runs without accessing remote repositories.
 
-Trong **pom.xml** hoặc ngữ cảnh plugin expression có hỗ trợ, có thể tham chiếu:
+Inside **pom.xml** or a supported plugin expression context, you can reference:
 
-- **${settings.localRepository}**: vị trí repository cục bộ hiệu lực;
-- **${settings.offline}**: trạng thái offline hiệu lực.
+- **${settings.localRepository}**: the effective local repository location;
+- **${settings.offline}**: the effective offline status.
 
-**Không đồng nhất settings với properties do nhóm tự đặt.** Chẳng hạn **${settings.localRepository}** là một trường thuộc settings model, còn **${my.local.repo}** là custom property nếu được định nghĩa riêng. Đừng tự suy ra rằng có thể đặt bất kỳ thẻ XML tự chế nào dưới **<settings>** và truy cập bằng **${settings.tên-thẻ}**.
+**Do not equate settings with custom team-defined properties.** For instance, **${settings.localRepository}** is a field belonging to the settings model, whereas **${my.local.repo}** is a custom property if defined separately. Do not assume you can place any invented XML tag under **<settings>** and access it with **${settings.tag-name}**.
 
-### Những nơi đặt cấu hình nên nhớ
+### Where Different Configurations Belong
 
-| Nơi | Phù hợp để chứa |
+| Location | Appropriate For |
 | --- | --- |
-| **pom.xml** | Tọa độ dự án, dependency, plugin, giá trị build có thể chia sẻ. |
-| **~/.m2/settings.xml** | Mirror, proxy, server credentials và thông tin máy/người dùng. |
-| **settings.xml của CI** | Cấu hình registry/repository theo hạ tầng CI, được cấp bảo mật. |
-| **Biến môi trường** | Thông tin tiến trình build và thông số môi trường được cấp từ hệ điều hành/CI. |
+| **pom.xml** | Project coordinates, dependencies, plugins, shareable build values. |
+| **~/.m2/settings.xml** | Mirrors, proxies, server credentials, and machine/user info. |
+| **CI's settings.xml** | Registry/repository configuration per CI infrastructure, provisioned securely. |
+| **Environment variables** | Build process info and environment parameters supplied by OS/CI. |
 
-Không nên commit file settings chứa username, password, access token hoặc thông tin hạ tầng nhạy cảm vào repository công khai. **settings.xml** không thay thế POM; POM vẫn là mô hình dự án mà Maven build.
+Do not commit a settings file containing usernames, passwords, access tokens, or sensitive infrastructure details to a public repository. **settings.xml** does not replace the POM; the POM remains the project model that Maven builds.
 
-## 5. env.*: biến môi trường của tiến trình Maven
+## 5. `env.*`: Environment Variables of the Maven Process
 
-Biểu thức **${env.X}** lấy giá trị biến môi trường **X** mà tiến trình Maven nhìn thấy lúc khởi chạy. Ví dụ:
+The **${env.X}** expression reads the value of environment variable **X** as seen by the Maven process at startup. Examples:
 
-- **${env.JAVA_HOME}**: biến JAVA_HOME nếu môi trường có đặt.
-- **${env.PATH}**: đường dẫn tìm chương trình của hệ điều hành.
-- **${env.CI}**: biến CI mà nhiều dịch vụ CI tự thiết lập, **không bắt buộc** có trên mọi máy.
-- **${env.DEMO_STAGE}**: biến do người dùng tự tạo cho ví dụ.
-- **${env.HOME}**: thường có trên Linux/macOS; không nên giả định luôn có với đúng tên trên Windows.
+- **${env.JAVA_HOME}**: the `JAVA_HOME` variable if set in the environment.
+- **${env.PATH}**: the operating system's executable search path.
+- **${env.CI}**: the CI variable set automatically by many CI services; **not guaranteed** on every machine.
+- **${env.DEMO_STAGE}**: a user-created variable for the example.
+- **${env.HOME}**: typically present on Linux/macOS; do not assume it always exists under that exact name on Windows.
 
-**Biến shell và biến môi trường không giống nhau hoàn toàn.** Trên Linux/macOS, một biến cục bộ của shell có thể **không được truyền tới tiến trình con** nếu chưa export:
+**Shell variables and environment variables are not completely identical.** On Linux/macOS, a shell-local variable may **not be passed to child processes** unless exported:
 
 ~~~bash
 DEMO_STAGE=qa
@@ -125,36 +125,36 @@ export DEMO_STAGE
 mvn help:evaluate -Dexpression=env.DEMO_STAGE -q -DforceStdout
 ~~~
 
-Khi biến đã được export như trên và Maven Help Plugin hỗ trợ các tùy chọn đã chỉ định, biểu thức được đánh giá thành **qa**. Có thể viết gọn:
+Once the variable is exported as above and the Maven Help Plugin supports the specified options, the expression evaluates to **qa**. You can write it concisely:
 
 ~~~bash
 export DEMO_STAGE=qa
 mvn help:evaluate -Dexpression=env.DEMO_STAGE -q -DforceStdout
 ~~~
 
-Ở Windows PowerShell:
+In Windows PowerShell:
 
 ~~~powershell
 $env:DEMO_STAGE = 'qa'
 mvn help:evaluate -Dexpression=env.DEMO_STAGE -q -DforceStdout
 ~~~
 
-Ở Command Prompt (cmd.exe):
+In Command Prompt (cmd.exe):
 
 ~~~bat
 set "DEMO_STAGE=qa"
 mvn help:evaluate -Dexpression=env.DEMO_STAGE -q -DforceStdout
 ~~~
 
-Các lệnh trên chỉ đặt biến cho shell/tiến trình liên quan. Cách đặt biến vĩnh viễn hoặc vào CI pipeline tùy hệ điều hành và nhà cung cấp CI.
+These commands only set the variable for the current shell/process. How to set variables permanently or in a CI pipeline depends on the operating system and CI provider.
 
-**Lưu ý chữ hoa/thường:** cú pháp truy cập property của Maven phân biệt hoa/thường. Trên Windows, dù tên biến môi trường được shell đối xử không phân biệt hoa/thường, Maven chuẩn hóa tên env property về chữ hoa nhằm tăng tính nhất quán. Vì vậy ưu tiên **${env.PATH}** thay vì **${env.Path}**. Trên môi trường POSIX, biến môi trường vốn phân biệt hoa/thường; **DEMO_STAGE** khác **demo_stage**.
+**Case sensitivity note:** Maven's property access syntax is case-sensitive. On Windows, even though environment variable names are treated case-insensitively by the shell, Maven normalizes `env` property names to uppercase for consistency. Therefore prefer **${env.PATH}** over **${env.Path}**. On POSIX environments, environment variables are inherently case-sensitive; **DEMO_STAGE** differs from **demo_stage**.
 
-**Không phải mọi biến thường gặp đều mặc định tồn tại.** JAVA_HOME có thể chưa được đặt ngay cả khi **java** chạy được qua PATH. Nếu cần đường dẫn bắt buộc, kiểm tra và fail sớm trong script/CI thay vì để Maven tiếp tục với placeholder chưa được giải quyết.
+**Not every common variable exists by default.** `JAVA_HOME` might not be set even when **java** runs via `PATH`. If a path is required, check and fail early in the script/CI rather than letting Maven proceed with an unresolved placeholder.
 
-## 6. Property trong POM, Java System Properties và tham số -D
+## 6. POM Properties, Java System Properties, and `-D` Arguments
 
-Trong POM, dự án có thể khai báo các giá trị tự đặt tên ở **<properties>**:
+In the POM, a project can declare custom-named values in **<properties>**:
 
 ~~~xml
 <properties>
@@ -164,50 +164,50 @@ Trong POM, dự án có thể khai báo các giá trị tự đặt tên ở **<
 </properties>
 ~~~
 
-Sau đó dùng **${build.stage}** trong những phần POM/plugin configuration hỗ trợ property interpolation hoặc trong resource đã bật filtering. Những thuộc tính này là **dữ liệu cấu hình của Maven build**, không tự xuất hiện như Java environment variable hoặc Java System property của chương trình được chạy sau khi build.
+You can then use **${build.stage}** in POM/plugin configuration sections that support property interpolation, or in resources with filtering enabled. These properties are **Maven build configuration data**, and do not automatically appear as Java environment variables or Java system properties of the program run after the build.
 
-**Java System Properties** có các khóa như:
+**Java System Properties** include keys such as:
 
-- **${user.home}**: home directory của người dùng chạy JVM Maven.
-- **${java.home}**: thư mục Java runtime mà JVM đang sử dụng.
-- **${os.name}**: tên hệ điều hành theo JVM.
+- **${user.home}**: home directory of the user running Maven's JVM.
+- **${java.home}**: Java runtime directory that the JVM is using.
+- **${os.name}**: operating system name according to the JVM.
 
-Chúng khác với env variables: **${user.home}** không đồng nghĩa máy nào cũng có **${env.HOME}**; **${java.home}** cũng không luôn giống **${env.JAVA_HOME}** vì JAVA_HOME thường trỏ JDK gốc, còn java.home là vị trí runtime theo JVM.
+They differ from environment variables: **${user.home}** does not mean every machine has **${env.HOME}**; **${java.home}** is also not always identical to **${env.JAVA_HOME}** because `JAVA_HOME` usually points to the JDK root, while `java.home` is the JVM's runtime location.
 
-**User property** có thể truyền vào Maven bằng **-D**:
+A **user property** can be passed to Maven via **-D**:
 
 ~~~bash
 mvn -Dbuild.stage=ci clean package
 ~~~
 
-Với resource filtering thông thường, **-Dbuild.stage=ci** có ưu tiên cao hơn **<build.stage>local</build.stage>** trong POM cho khóa tùy biến đó. Điều này hữu ích khi CI cần thay đổi stage của một build mà không sửa POM. **Đừng tổng quát hóa rằng -D tùy ý sẽ ghi đè mọi project field**: biểu thức **project.version** và những trường mô hình có cơ chế riêng; cần dùng kỹ thuật được Maven hỗ trợ khi muốn đổi tọa độ dự án.
+With standard resource filtering, **-Dbuild.stage=ci** takes higher precedence than **<build.stage>local</build.stage>** in the POM for that custom key. This is useful when CI needs to change the stage of a build without editing the POM. **Do not overgeneralize that an arbitrary `-D` will override every project field**: expressions like **project.version** and model fields have their own mechanisms; use Maven-supported techniques when changing project coordinates.
 
-Cũng cần phân biệt **-D** là tham số Maven với cấu hình JVM: ví dụ **mvn -Dbuild.stage=ci ...** truyền user property cho Maven; còn **java -Dbuild.stage=ci ...** đặt System property của JVM Java được gọi. Hai thao tác có thể liên quan trong một số plugin nhưng **không tự động là một**.
+Also distinguish **-D** as a Maven argument from JVM configuration: e.g., **mvn -Dbuild.stage=ci ...** passes a user property to Maven; whereas **java -Dbuild.stage=ci ...** sets a System property on the invoked Java JVM. The two can interact in certain plugins, but **they are not automatically the same thing**.
 
-## 7. Nội suy có giới hạn ngữ cảnh: POM, settings, resources và Java
+## 7. Context-Limited Interpolation: POM, Settings, Resources, and Java
 
-Mặc dù cùng có cú pháp **${...}**, Maven không xử lý mọi nơi giống nhau.
+Even though they share the **${...}** syntax, Maven does not process them the same way everywhere.
 
-| Nơi đặt biểu thức | Maven xử lý ra sao? |
+| Where the Expression Is Placed | How Maven Processes It |
 | --- | --- |
-| **pom.xml** | Maven hỗ trợ nội suy property trong các phần phù hợp của model và plugin configuration; **project**, **settings**, **env**, system và user/POM properties tùy ngữ cảnh. |
-| **settings.xml** | Nội suy được **Java system properties** và **env.\***. **Property định nghĩa trong profile settings không được dùng để nội suy chính settings.xml**. |
-| **src/main/resources/...** | Resource được copy bình thường **không tự nội suy**. Chỉ thay token khi resource filtering được bật và plugin xử lý. |
-| **Java source (.java)** | Trình biên dịch Java **không thay** chuỗi **${project.version}** chỉ vì Maven đang chạy. Cần code generation, filtering có kiểm soát hoặc truyền giá trị runtime theo thiết kế. |
-| **Lệnh shell** | Shell dùng cú pháp của riêng nó (**$VAR**, **$env:VAR**, **%VAR%**); **${env.X}** là cú pháp Maven, không phải cú pháp chung cho mọi shell. |
-| **Tên file / log / plugin parameter** | Chỉ biểu thức tại vị trí được Maven/plugin hỗ trợ mới được giải quyết; phải kiểm tra cấu hình plugin thực tế. |
+| **pom.xml** | Maven supports property interpolation in appropriate parts of the model and plugin configuration; **project**, **settings**, **env**, system, and user/POM properties depending on context. |
+| **settings.xml** | Interpolates **Java system properties** and **env.\***. **Properties defined in settings profiles are not used to interpolate `settings.xml` itself**. |
+| **src/main/resources/...** | Normally copied resources **do not automatically interpolate**. Tokens are replaced only when resource filtering is enabled and processed by the plugin. |
+| **Java source (.java)** | The Java compiler **does not replace** the string **${project.version}** just because Maven is running. Requires code generation, controlled filtering, or passing values at runtime by design. |
+| **Shell commands** | Shells use their own syntax (**$VAR**, **$env:VAR**, **%VAR%**); **${env.X}** is Maven syntax, not universal shell syntax. |
+| **Filenames / logs / plugin parameters** | Only expressions in positions supported by Maven/plugins are resolved; check the actual plugin configuration. |
 
-**Ví dụ dễ sai:** đặt **${project.version}** trong file **src/main/resources/build-info.properties** rồi chạy **mvn package**, nhưng POM không bật filtering. File đi vào **target/classes** hoặc JAR có thể vẫn chứa nguyên văn **${project.version}**; Java đọc được chuỗi đó nhưng **không biết thay giúp bạn**.
+**Common mistake:** placing **${project.version}** in **src/main/resources/build-info.properties** and running **mvn package**, without enabling filtering in the POM. The file ending up in **target/classes** or the JAR may still contain the literal **${project.version}**; Java can read that string but **does not know how to substitute it for you**.
 
-Trong **settings.xml**, cũng không nên viết **${project.version}** để tạo repository path: settings được xử lý ở giai đoạn riêng và tài liệu Maven chỉ bảo đảm nội suy **system properties** và **environment variables** tại đây. Tương tự, một thuộc tính do settings profile cung cấp có thể được đưa vào POM sau khi profile kích hoạt, nhưng không thể dùng property đó để tự tham chiếu và nội suy các trường khác trong cùng settings file.
+In **settings.xml**, you also should not write **${project.version}** to construct a repository path: settings are processed at a separate stage, and Maven documentation only guarantees interpolation of **system properties** and **environment variables** there. Likewise, a property provided by a settings profile can be injected into the POM once the profile is active, but cannot be used to self-reference and interpolate other fields within the same settings file.
 
-Nếu giá trị không có hoặc không được giải quyết, cách xử lý tùy nơi sử dụng và plugin. Có thể còn nguyên token, plugin có thể từ chối cấu hình, hoặc build thất bại. **Không dựa vào hành vi placeholder chưa được giải quyết như một giá trị mặc định**.
+If a value is missing or unresolved, handling depends on the location and plugin. The literal token might remain, the plugin might reject the configuration, or the build might fail. **Do not rely on unresolved placeholder behavior as a default value.**
 
-## 8. Thực hành đọc từng nhóm property bằng Maven Help Plugin
+## 8. Practice Reading Each Property Group with Maven Help Plugin
 
-Maven Help Plugin có goal **help:evaluate** để đánh giá expression. Các ví dụ dùng lệnh **mvn** cho máy đã cài Maven. Nếu dự án có Maven Wrapper, thay bằng **./mvnw** trên Linux/macOS hoặc **.\mvnw.cmd** trong PowerShell.
+The Maven Help Plugin provides the **help:evaluate** goal to evaluate expressions. The examples use the **mvn** command for a machine with Maven installed. If the project has a Maven Wrapper, substitute **./mvnw** on Linux/macOS or **.\mvnw.cmd** in PowerShell.
 
-Chạy từ thư mục có POM:
+Run from the directory containing the POM:
 
 ~~~bash
 mvn help:evaluate -Dexpression=project.groupId -q -DforceStdout
@@ -216,9 +216,9 @@ mvn help:evaluate -Dexpression=project.version -q -DforceStdout
 mvn help:evaluate -Dexpression=project.build.directory -q -DforceStdout
 ~~~
 
-Đối với bản demo ở mục 9, ba expression đầu trả về **vn.example**, **property-demo**, **1.0.0** tương ứng. Đường dẫn build phụ thuộc module và máy thực tế, nên **không có một stdout cố định** để sao chép.
+For the demo in section 9, the first three expressions return **vn.example**, **property-demo**, and **1.0.0** respectively. The build path depends on the actual module and machine, so there is **no fixed stdout** to copy.
 
-Kiểm tra settings model và system property:
+Checking the settings model and system properties:
 
 ~~~bash
 mvn help:evaluate -Dexpression=settings.localRepository -q -DforceStdout
@@ -227,35 +227,35 @@ mvn help:evaluate -Dexpression=user.home -q -DforceStdout
 mvn help:evaluate -Dexpression=java.home -q -DforceStdout
 ~~~
 
-Để kiểm tra env, trước tiên **đặt biến trong cùng shell**:
+To test `env`, first **set the variable in the same shell**:
 
 ~~~bash
 export DEMO_STAGE=qa
 mvn help:evaluate -Dexpression=env.DEMO_STAGE -q -DforceStdout
 ~~~
 
-**-Dexpression** chỉ nhận phần bên trong, chẳng hạn **project.version** — **không cần** thêm dấu **${...}**. Tham số **-q -DforceStdout** giúp lấy giá trị gọn trong các phiên bản Maven Help Plugin có hỗ trợ.
+**-Dexpression** only takes the inner part, such as **project.version** — **do not** include the **${...}** delimiters. The **-q -DforceStdout** flags help output a clean value in Maven Help Plugin versions that support them.
 
-Muốn hiểu parent/profile, dùng:
+To understand parent/profiles, use:
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 mvn help:active-profiles
 ~~~
 
-Muốn hiểu **settings hiệu lực** sau khi hợp nhất user/global settings:
+To see the **effective settings** after merging user/global settings:
 
 ~~~bash
 mvn help:effective-settings
 ~~~
 
-**Cảnh báo bảo mật:** settings và environment có thể chứa đường dẫn nội bộ hoặc thông tin nhạy cảm. Đừng đưa toàn bộ output **help:system**, **help:effective-settings** hoặc log debug của CI lên kênh công khai mà không kiểm tra và loại bỏ secrets. Một số công cụ có cơ chế che mật khẩu nhưng không nên xem đó là bảo đảm dữ liệu khác đã được an toàn.
+**Security warning:** settings and environment may contain internal paths or sensitive information. Do not post full **help:system**, **help:effective-settings**, or CI debug log output to public channels without inspecting and stripping secrets. Some tools have password masking mechanisms, but you should not treat that as a guarantee that other data is safe.
 
-## 9. Dự án mẫu Java 17 chạy được: project property và resource filtering
+## 9. Runnable Java 17 Sample Project: Project Properties and Resource Filtering
 
-Ví dụ này minh họa rõ ràng một giá trị đến từ **project.\*** và một giá trị do POM hoặc tham số **-D** đặt. Biến môi trường và settings sẽ được kiểm tra bổ sung bằng những lệnh ở mục 10 và 11.
+This example clearly demonstrates one value coming from **project.\*** and one value set by the POM or a **-D** argument. Environment variables and settings will be tested additionally with the commands in sections 10 and 11.
 
-Tạo cấu trúc:
+Create the structure:
 
 ~~~text
 property-demo/
@@ -315,7 +315,7 @@ property-demo/
 </project>
 ~~~
 
-Ở đây **maven-resources-plugin** xử lý resource của dự án, và **filtering=true** cho phép thay token trong file text. **maven-compiler-plugin** biên dịch Java theo release 17. **maven-jar-plugin** đóng gói JAR. Đây là dự án mẫu chạy được khi Maven có thể tải các plugin và JDK đáp ứng yêu cầu.
+Here **maven-resources-plugin** processes the project's resources, and **filtering=true** enables token replacement in text files. **maven-compiler-plugin** compiles Java targeting release 17. **maven-jar-plugin** packages the JAR. This is a runnable sample project when Maven can download the plugins and the JDK meets the requirements.
 
 ### 9.2. src/main/resources/build-info.properties
 
@@ -325,7 +325,7 @@ artifact.version=${project.version}
 build.stage=${build.stage}
 ~~~
 
-Nếu không bật filtering, ba giá trị phía sau dấu **=** sẽ còn nguyên placeholder. Với POM ở mục 9.1, Maven sẽ lọc resource thành **target/classes/build-info.properties**, có nội dung:
+Without filtering enabled, the three values after the **=** sign would remain placeholders. With the POM in section 9.1, Maven filters the resource into **target/classes/build-info.properties**, containing:
 
 ~~~properties
 artifact.id=property-demo
@@ -364,18 +364,18 @@ public final class Main {
 }
 ~~~
 
-Lớp **Main** không tự đọc **pom.xml**. Nó đọc **resource đã được Maven lọc và đưa vào JAR** từ classpath. Vì các giá trị mẫu chỉ chứa ký tự ASCII, việc dùng **Properties.load(InputStream)** cho file properties này không gặp vấn đề mã hóa ký tự; nếu resource thực tế có Unicode, cần cân nhắc encoding và API đọc phù hợp.
+The **Main** class does not read **pom.xml** itself. It reads the **resource already filtered by Maven and included in the JAR** from the classpath. Because the sample values only contain ASCII characters, using **Properties.load(InputStream)** for this properties file encounters no character encoding issues; if an actual resource contains Unicode, consider appropriate encoding and reading APIs.
 
-### 9.4. Build và chạy
+### 9.4. Build and Run
 
-Từ thư mục gốc **property-demo**:
+From the **property-demo** root directory:
 
 ~~~bash
 mvn -B clean package
 java -cp target/property-demo-1.0.0.jar vn.example.props.Main
 ~~~
 
-**Stdout chính xác của riêng lệnh Java thứ hai**:
+**Exact stdout of the second Java command alone**:
 
 ~~~text
 artifact.id=property-demo
@@ -383,14 +383,14 @@ artifact.version=1.0.0
 build.stage=local
 ~~~
 
-Bây giờ cho CI đặt giá trị stage khác bằng **user property**:
+Now let CI set a different stage value using a **user property**:
 
 ~~~bash
 mvn -B -Dbuild.stage=ci clean package
 java -cp target/property-demo-1.0.0.jar vn.example.props.Main
 ~~~
 
-**Stdout của riêng lệnh Java sau lần build này**:
+**Stdout of the Java command alone after this build**:
 
 ~~~text
 artifact.id=property-demo
@@ -398,13 +398,13 @@ artifact.version=1.0.0
 build.stage=ci
 ~~~
 
-Lý do là resource filtering nhận giá trị **build.stage** từ **-Dbuild.stage=ci** thay cho default **local** trong POM. Hai giá trị **project.artifactId** và **project.version** không thay đổi. POM chưa cấu hình **Main-Class** trong manifest, nên ví dụ sử dụng **java -cp ... vn.example.props.Main**, không dùng **java -jar**.
+The reason is that resource filtering picks up **build.stage** from **-Dbuild.stage=ci** instead of the POM's default **local**. **project.artifactId** and **project.version** remain unchanged. The POM does not configure **Main-Class** in the manifest, so the example uses **java -cp ... vn.example.props.Main**, not **java -jar**.
 
-## 10. Kết nối env.* với ví dụ thực hành
+## 10. Connecting `env.*` to the Hands-On Example
 
-Giả sử hệ thống CI cung cấp biến môi trường **DEMO_STAGE=qa**. Có hai hướng sử dụng, cần hiểu rõ khác nhau.
+Suppose the CI system provides the environment variable **DEMO_STAGE=qa**. There are two approaches, and their differences must be clearly understood.
 
-**Cách A — truyền biến môi trường vào user property tường minh (dễ kiểm soát):**
+**Approach A — explicitly pass the environment variable into a user property (easy to control):**
 
 Linux/macOS:
 
@@ -430,9 +430,9 @@ mvn -B -Dbuild.stage=%DEMO_STAGE% clean package
 java -cp target/property-demo-1.0.0.jar vn.example.props.Main
 ~~~
 
-Ở cả ba ví dụ, nếu biến được đặt như trên và build thành công, **dòng cuối của stdout Java là build.stage=qa**. Shell mở rộng biến rồi truyền tham số **-Dbuild.stage=qa** cho Maven. **Đây là một chuyển đổi tường minh**, không phải vì Maven tự suy ra **build.stage** từ **DEMO_STAGE**.
+In all three examples, if the variable is set as shown and the build succeeds, **the last line of Java stdout is `build.stage=qa`**. The shell expands the variable and passes the **-Dbuild.stage=qa** argument to Maven. **This is an explicit handoff**, not Maven automatically inferring **build.stage** from **DEMO_STAGE**.
 
-**Cách B — tham chiếu trực tiếp env trong một cấu hình Maven:**
+**Approach B — directly reference `env` in a Maven configuration:**
 
 ~~~xml
 <properties>
@@ -440,15 +440,15 @@ java -cp target/property-demo-1.0.0.jar vn.example.props.Main
 </properties>
 ~~~
 
-Đây chỉ là **đoạn POM thay thế cho khai báo build.stage**, không phải một POM hoàn chỉnh. Maven có thể nội suy biến môi trường khi xử lý property này. **Nhược điểm:** nếu **DEMO_STAGE** không tồn tại thì giá trị có thể không được giải quyết, dẫn tới resource chứa placeholder hoặc plugin từ chối giá trị tùy ngữ cảnh. Vì vậy, với build cần chạy ổn định trên mọi máy, thường tốt hơn nếu POM có default **local** và CI chủ động truyền **-Dbuild.stage=...**.
+This is only a **POM snippet replacing the `build.stage` declaration**, not a complete POM. Maven can interpolate the environment variable when processing this property. **Drawback:** if **DEMO_STAGE** does not exist, the value may remain unresolved, resulting in the resource containing a placeholder or a plugin rejecting the value depending on context. Therefore, for builds that must run reliably on every machine, it is usually better for the POM to have a default **local** and for CI to explicitly pass **-Dbuild.stage=...**.
 
-Không tạo POM khác nhau giữa hai hệ điều hành chỉ để chọn tên biến. Hãy thống nhất một tên chuẩn (ví dụ **DEMO_STAGE**) và kiểm tra cả local/CI trước khi build.
+Do not create different POMs for two operating systems just to pick variable names. Standardize on a single canonical name (e.g., **DEMO_STAGE**) and verify both local and CI before building.
 
-## 11. Property từ profile trong settings.xml: hữu ích nhưng có giới hạn
+## 11. Properties from Profiles in `settings.xml`: Useful but Limited
 
-Một **profile đã kích hoạt trong settings.xml** có thể cung cấp custom property để POM sử dụng. Điều này thường dùng cho các giá trị riêng của máy/người dùng, như nhánh repository hoặc đường dẫn chương trình được cài tại máy.
+An **activated profile in settings.xml** can supply custom properties for the POM to use. This is often used for machine/user-specific values, such as a repository branch or locally installed tool path.
 
-Ví dụ nội dung **custom-settings.xml** độc lập để minh họa:
+Example standalone **custom-settings.xml** content for illustration:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -469,121 +469,121 @@ Ví dụ nội dung **custom-settings.xml** độc lập để minh họa:
 </settings>
 ~~~
 
-Khi Maven dùng file settings trên, profile **local-channel** đang active và property **release.channel** có thể được đưa vào không gian property khi nội suy POM. Một plugin trong POM có thể tham chiếu **${release.channel}** nếu thiết kế yêu cầu.
+When Maven uses this settings file, the **local-channel** profile is active and the **release.channel** property can be brought into the property space during POM interpolation. A plugin in the POM can reference **${release.channel}** if the design requires it.
 
-Kiểm tra mà không cần sửa POM:
+Verify without editing the POM:
 
 ~~~bash
 mvn -s custom-settings.xml help:active-profiles
 mvn -s custom-settings.xml help:evaluate -Dexpression=release.channel -q -DforceStdout
 ~~~
 
-Với profile đang active như ví dụ, expression **release.channel** sẽ cho giá trị **internal** trong ngữ cảnh phù hợp.
+With the profile active as in the example, the **release.channel** expression evaluates to **internal** in an appropriate context.
 
-**Giới hạn rất dễ nhầm:** dù **release.channel** được cung cấp cho POM, **không được dùng ${release.channel} để nội suy các trường khác của chính settings.xml**. Maven Settings Reference nêu rõ property định nghĩa trong settings profiles không dùng để interpolate settings file. Muốn đặt một đường dẫn trong settings.xml có placeholder, ưu tiên system property như **${user.home}** hoặc environment property như **${env.MAVEN_REPO}** (với điều kiện biến này đã tồn tại).
+**An easily overlooked limitation:** even though **release.channel** is provided to the POM, **you cannot use ${release.channel} to interpolate other fields within settings.xml itself**. The Maven Settings Reference states that properties defined in settings profiles are not used to interpolate the settings file. To set a path in `settings.xml` with a placeholder, prefer system properties like **${user.home}** or environment properties like **${env.MAVEN_REPO}** (provided that variable already exists).
 
-**Khác biệt giữa hai cách đặt tên:**
+**Difference between the two naming styles:**
 
-- **${settings.localRepository}**: đọc một trường thuộc settings model.
-- **${release.channel}**: đọc custom property mà profile settings đã kích hoạt đưa vào POM.
-- **${settings.release.channel}**: **không** phải tự động là cách đọc custom property ở ví dụ trên.
+- **${settings.localRepository}**: reads a field belonging to the settings model.
+- **${release.channel}**: reads a custom property injected into the POM by an activated settings profile.
+- **${settings.release.channel}**: is **not** automatically a way to read the custom property in the example above.
 
-Nếu giá trị có ảnh hưởng trực tiếp tới tính tái lập của artifact hoặc behavior quan trọng của ứng dụng, nên cân nhắc đặt chính sách trong POM/parent và truyền giá trị CI minh bạch, thay vì phụ thuộc hoàn toàn vào settings riêng của từng người.
+If a value directly impacts artifact reproducibility or critical application behavior, consider placing the policy in the POM/parent and passing CI values transparently rather than depending entirely on each individual's settings.
 
-## 12. Kế thừa, profile và ưu tiên giá trị
+## 12. Inheritance, Profiles, and Value Precedence
 
-Khi một tên property được định nghĩa ở nhiều nơi, phải xem **ngữ cảnh** và **bước xử lý** thay vì ghi nhớ một quy tắc ưu tiên tuyệt đối cho mọi biểu thức.
+When a property name is defined in multiple places, you must look at the **context** and **processing step** rather than memorizing a single absolute precedence rule for every expression.
 
-**Trong resource filtering** thông thường, property từ dòng lệnh **-D** có ưu tiên cao hơn POM property cùng tên. Maven Resources Plugin cũng có thể dùng system properties và filter files, với thứ tự ưu tiên cụ thể theo tài liệu plugin.
+**In standard resource filtering**, a command-line **-D** property takes higher precedence than a same-named POM property. The Maven Resources Plugin can also use system properties and filter files, with specific precedence order per plugin documentation.
 
-**Trong POM**: mô hình sau kế thừa có thể nhận property từ parent, rồi child/profile cung cấp giá trị hiệu lực. Tài liệu Maven mô tả interpolation xảy ra sau inheritance: nếu parent tham chiếu một variable mà child định nghĩa lại, giá trị child có thể là giá trị được áp dụng trong mô hình cuối.
+**In the POM**: the model after inheritance may receive properties from the parent, and then child/profiles provide the effective value. Maven documentation explains that interpolation happens after inheritance: if the parent references a variable that the child redefines, the child's value may be the one applied in the final model.
 
-**Trong settings**: global/user settings được hợp nhất, user settings thường chiếm ưu tiên trong các trường xung đột, nhưng cách merge của từng phần tử như mirror, server, profile không nên suy đoán chỉ bằng cách nhìn hai file rời rạc.
+**In settings**: global/user settings are merged, with user settings usually taking precedence in conflicting fields, though how individual elements like mirrors, servers, and profiles merge should not be guessed just by looking at two separate files.
 
-**Với env.\***: giá trị đến từ môi trường của tiến trình Maven, không tự động là project property có cùng tên. Dùng **${env.DEMO_STAGE}** khác với **${DEMO_STAGE}** và khác với **${build.stage}**.
+**With env.\***: values come from the Maven process's environment, not automatically from a project property of the same name. Using **${env.DEMO_STAGE}** differs from **${DEMO_STAGE}** and differs from **${build.stage}**.
 
-**Với project.\***: các trường thuộc Maven model được đánh giá qua cơ chế dự án, không nên mặc định **-Dproject.version=...** sẽ thay hợp lệ version artifact được phát hành.
+**With project.\***: fields belonging to the Maven model are evaluated via project mechanisms; do not assume **-Dproject.version=...** will validly alter the published artifact version.
 
-Để truy tìm giá trị cuối cùng, hãy dùng **help:evaluate**, **help:effective-pom**, **help:effective-settings**, **help:active-profiles** và đọc log Maven tương ứng. Trong CI, chạy bằng cùng POM, Maven/JDK và profile với môi trường thực tế.
+To trace the final value, use **help:evaluate**, **help:effective-pom**, **help:effective-settings**, **help:active-profiles**, and read the corresponding Maven logs. In CI, run with the same POM, Maven/JDK, and profiles as the target environment.
 
-## 13. Các lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and How to Diagnose Them
 
-### 13.1. Placeholder không được thay trong resource
+### 13.1. Placeholder Not Replaced in Resource
 
-**Triệu chứng:** file **target/classes/build-info.properties** vẫn ghi **${project.version}**.
+**Symptom:** **target/classes/build-info.properties** still reads **${project.version}**.
 
-**Nguyên nhân thường gặp:** resource filtering chưa bật, file không nằm trong resource directory được plugin xử lý, cú pháp token sai, hoặc property không tồn tại.
+**Common causes:** resource filtering is not enabled, the file is not inside a resource directory processed by the plugin, wrong token syntax, or property does not exist.
 
-**Cách kiểm tra:** xác nhận **<filtering>true</filtering>** trong cấu hình resource, chạy **mvn clean process-resources**, xem file đã sinh trong **target/classes**. Đừng sửa trực tiếp file trong target, vì Maven sẽ ghi lại ở build sau.
+**How to check:** verify **<filtering>true</filtering>** in the resource configuration, run **mvn clean process-resources**, inspect the generated file in **target/classes**. Do not edit files directly inside `target`, as Maven will overwrite them on the next build.
 
-### 13.2. Expression env không có giá trị trên CI hoặc Windows
+### 13.2. `env` Expression Has No Value on CI or Windows
 
-**Triệu chứng:** **${env.DEMO_STAGE}** không được giải quyết.
+**Symptom:** **${env.DEMO_STAGE}** is not resolved.
 
-**Kiểm tra:** biến có được export/khai báo ở **đúng tiến trình chạy Maven** hay không; trong Windows, dùng tên env property chuẩn hóa chữ hoa. Kiểm tra **${env.DEMO_STAGE}** bằng Maven Help Plugin. Một biến ở terminal A không mặc nhiên có trong terminal B, container, IDE hoặc runner CI.
+**Check:** whether the variable was exported/declared in the **exact process running Maven**; on Windows, use the uppercase-normalized `env` property name. Verify **${env.DEMO_STAGE}** using the Maven Help Plugin. A variable in terminal A is not automatically present in terminal B, a container, an IDE, or a CI runner.
 
-### 13.3. Nhầm user.home với HOME/JAVA_HOME
+### 13.3. Confusing `user.home` with `HOME`/`JAVA_HOME`
 
-**Triệu chứng:** repository cục bộ hoặc tool path khác dự đoán.
+**Symptom:** local repository or tool path differs from expectations.
 
-**Kiểm tra:** **${user.home}** và **${java.home}** từ JVM, so với **${env.HOME}** hoặc **${env.JAVA_HOME}** do shell cung cấp. Chúng có thể khác nhau; đừng nối đường dẫn thủ công nếu Maven có sẵn biểu thức thích hợp.
+**Check:** **${user.home}** and **${java.home}** come from the JVM, versus **${env.HOME}** or **${env.JAVA_HOME}** supplied by the shell. They can differ; do not manually concatenate paths if Maven already provides an appropriate expression.
 
-### 13.4. Dùng property trong settings.xml mà Maven không hiểu
+### 13.4. Using a Property in `settings.xml` That Maven Does Not Understand
 
-**Triệu chứng:** trong settings.xml viết **${project.version}** hoặc **${release.channel}** và giá trị không được nội suy.
+**Symptom:** writing **${project.version}** or **${release.channel}** in `settings.xml` and the value is not interpolated.
 
-**Giải thích:** settings.xml chỉ hỗ trợ nội suy system properties và environment variables theo tài liệu Settings Reference. Một property do settings profile định nghĩa có thể dùng trong POM sau khi kích hoạt, **không** dùng để nội suy chính settings.
+**Explanation:** `settings.xml` only supports interpolating system properties and environment variables per the Settings Reference documentation. A property defined by a settings profile can be used in the POM after activation, **not** to interpolate settings itself.
 
-### 13.5. Dùng -D không thay đổi kết quả như mong đợi
+### 13.5. Using `-D` Does Not Change the Result as Expected
 
-**Kiểm tra:** khóa truyền qua **-D** có trùng đúng tên custom property trong POM/resource không, script shell có mở rộng/escape tham số đúng không, và plugin có nhận user property đó không. Phân biệt **${build.stage}** với **${project.version}** hoặc một tham số plugin tự định nghĩa.
+**Check:** whether the key passed via **-D** matches the exact custom property name in the POM/resource, whether the shell script expands/escapes the argument properly, and whether the plugin consumes that user property. Distinguish **${build.stage}** from **${project.version}** or a custom plugin parameter.
 
-### 13.6. Profile hoạt động khác giữa local và CI
+### 13.6. Profile Behaves Differently Between Local and CI
 
-**Kiểm tra:** **mvn help:active-profiles**, tham số **-P**, điều kiện kích hoạt profile, user/global settings và file settings được truyền bằng **-s**. So sánh effective POM của hai môi trường **sau khi loại bỏ dữ liệu nhạy cảm**.
+**Check:** **mvn help:active-profiles**, **-P** arguments, profile activation conditions, user/global settings, and settings file passed via **-s**. Compare the effective POM of the two environments **after stripping sensitive data**.
 
-### 13.7. Biên dịch Java thành công nhưng chương trình không thấy property
+### 13.7. Java Compilation Succeeds but Program Does Not See Property
 
-**Nguyên nhân:** Maven property không tự biến thành Java System property hoặc environment variable của chương trình. Nếu cần đọc runtime, hãy chủ động đưa cấu hình vào resource đã lọc, truyền **java -D...**, environment của runtime hoặc cơ chế cấu hình ứng dụng. Ví dụ mục 9 chọn resource filtering.
+**Cause:** Maven properties do not automatically turn into Java system properties or environment variables of the program. If runtime reading is needed, actively place configuration into a filtered resource, pass **java -D...**, runtime environment variables, or an application config mechanism. The example in section 9 chooses resource filtering.
 
-### 13.8. Lọc nhầm ảnh hoặc file nhị phân
+### 13.8. Accidentally Filtering Images or Binary Files
 
-**Triệu chứng:** hình ảnh, file nén hoặc certificate bị hỏng sau khi build.
+**Symptom:** images, archives, or certificates are corrupted after a build.
 
-**Nguyên nhân:** bật filtering cho mọi resource, kể cả tệp nhị phân. Maven Resources Plugin có cơ chế loại trừ định dạng nhị phân, nhưng cấu hình rộng vẫn dễ gây lỗi. Nên tách các tệp text cần lọc khỏi file binary; đừng đặt credentials vào resource đóng gói.
+**Cause:** enabling filtering for all resources, including binary files. The Maven Resources Plugin has binary extension exclusion mechanisms, but broad configurations still easily cause errors. Separate text files needing filtering from binary files; do not put credentials into packaged resources.
 
-### 13.9. Thấy khác nhau giữa POM và giá trị dùng thực tế
+### 13.9. Discrepancy Between POM and Actual Value Used
 
-**Cách kiểm tra:** parent, profile, filter files, **-D**, settings hiệu lực, system property và env. Chạy **help:evaluate** với biểu thức cụ thể rồi so với kết quả resource sau filtering, thay vì suy đoán từ một đoạn POM duy nhất.
+**How to check:** parent, profiles, filter files, **-D**, effective settings, system properties, and `env`. Run **help:evaluate** with the specific expression and compare against the filtered resource result rather than guessing from a single POM snippet.
 
-## 14. Bảo mật và tính tái lập
+## 14. Security and Reproducibility
 
-Các biểu thức property giúp tái sử dụng giá trị nhưng cũng dễ dẫn tới rò rỉ:
+Property expressions aid reuse, but can easily lead to leaks:
 
-- **Không ghi secret vào POM**, file resource được đóng JAR, log plugin hoặc output của **help:system**.
-- **Không log toàn bộ environment** trong CI khi có token/password. Một biến môi trường không tự trở thành an toàn chỉ vì không nằm trong file.
-- **Không mặc định dùng settings.xml làm kho cấu hình ứng dụng**. Settings phù hợp với hạ tầng Maven như mirror, repository credentials, proxy; business configuration cần cơ chế ứng dụng phù hợp.
-- **Không để build phụ thuộc vào property cá nhân khó tái tạo** mà không có tài liệu hoặc kiểm tra. Cần có default an toàn, yêu cầu rõ ràng với CI hoặc bước validation.
-- **Pin Maven/JDK/plugin version** phù hợp khi tính nhất quán quan trọng. Hai máy đọc cùng POM nhưng khác Maven/JDK, profile, settings, environment vẫn có thể cho kết quả build khác nhau.
-- **Không sử dụng resource filtering một cách vô điều kiện** cho cấu hình bí mật hoặc tệp binary. Giá trị đã lọc có thể nằm trong **target/** và artifact phát hành.
+- **Do not write secrets into the POM**, resource files packaged into JARs, plugin logs, or **help:system** output.
+- **Do not log the entire environment** in CI when tokens/passwords exist. An environment variable does not become safe merely because it is not in a file.
+- **Do not treat `settings.xml` as an application config store by default.** Settings fit Maven infrastructure such as mirrors, repository credentials, proxies; business configuration needs an appropriate application mechanism.
+- **Do not let the build depend on hard-to-reproduce personal properties** without documentation or validation. There should be safe defaults, explicit CI requirements, or a validation step.
+- **Pin Maven/JDK/plugin versions** appropriately when consistency matters. Two machines reading the same POM with different Maven/JDK, profiles, settings, or environment can still yield different build results.
+- **Do not use resource filtering indiscriminately** for secret configurations or binary files. Filtered values can end up in **target/** and published artifacts.
 
-Có thể kiểm tra sau build rằng file JAR chứa **build-info.properties** mong muốn mà **không chứa** credential, token hay dữ liệu chỉ dành cho CI. Nếu cần bí mật ở runtime, dùng cơ chế secret management của môi trường triển khai thay vì đóng sẵn vào artifact.
+You can verify after a build that the JAR file contains the expected **build-info.properties** and **does not contain** credentials, tokens, or CI-only data. If secrets are needed at runtime, use the deployment environment's secret management mechanism instead of baking them into the artifact.
 
-## 15. Checklist khi đọc một biểu thức Maven
+## 15. Checklist When Reading a Maven Expression
 
-Khi gặp một token **${...}**, hãy tự hỏi:
+When you encounter a **${...}** token, ask yourself:
 
-1. **Prefix là gì?** **project**, **settings**, **env**, system property hay custom property?
-2. **Biểu thức nằm ở đâu?** POM, plugin configuration, settings.xml, resource đã bật filtering hay chuỗi Java thường?
-3. **Giá trị thực đến từ đâu?** POM/parent, user settings, shell/CI, JVM, profile hay tham số **-D**?
-4. **Giá trị có mặt trong đúng môi trường không?** Kiểm tra module, user, Maven/JDK, active profile và biến đã export.
-5. **Có bước interpolation/filtering thật sự không?** Nếu không, placeholder chỉ là văn bản.
-6. **Có dữ liệu nhạy cảm hoặc khác biệt giữa local và CI không?** Tránh log/đóng gói secrets; kiểm tra bằng các lệnh đánh giá cụ thể.
-7. **Nếu thiếu giá trị, hành vi mong muốn là gì?** Thiết lập default an toàn hoặc từ chối build rõ ràng; không dựa vào token chưa được thay.
+1. **What is the prefix?** **project**, **settings**, **env**, system property, or custom property?
+2. **Where is the expression located?** POM, plugin configuration, `settings.xml`, resource with filtering enabled, or a plain Java string?
+3. **Where does the actual value come from?** POM/parent, user settings, shell/CI, JVM, profile, or **-D** argument?
+4. **Is the value present in the right environment?** Check module, user, Maven/JDK, active profiles, and exported variables.
+5. **Is there an actual interpolation/filtering step?** If not, the placeholder is just plain text.
+6. **Is there sensitive data or a difference between local and CI?** Avoid logging/packaging secrets; verify with specific evaluation commands.
+7. **If the value is missing, what is the desired behavior?** Set a safe default or explicitly fail the build; do not rely on unreplaced tokens.
 
-**Ghi nhớ:** **${project.*}** nói về **dự án/module Maven**, **${settings.*}** nói về **cấu hình Maven hiệu lực**, và **${env.*}** nói về **môi trường tiến trình chạy Maven**. Ba nguồn này cùng phục vụ cấu hình build nhưng không thể hoán đổi cho nhau. Khi biết rõ nguồn, ngữ cảnh và cơ chế nội suy, việc debug một POM trở nên dễ kiểm chứng thay vì đoán mò.
+**Remember:** **${project.*}** refers to the **Maven project/module**, **${settings.*}** refers to the **effective Maven configuration**, and **${env.*}** refers to the **environment of the process running Maven**. These three sources all serve build configuration but are not interchangeable. When you know the source, context, and interpolation mechanism, debugging a POM becomes verifiable rather than guesswork.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Apache Maven — Introduction to the POM, Project Interpolation and Variables](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
 - [Apache Maven — POM Reference](https://maven.apache.org/pom.html)

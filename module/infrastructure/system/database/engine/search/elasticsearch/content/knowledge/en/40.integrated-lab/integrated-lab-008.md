@@ -1,122 +1,122 @@
-# Đo tải tìm kiếm và ingest để chọn cấu hình shard phù hợp
+# Benchmarking Search and Ingest Load to Choose the Right Shard Configuration
 
-Cấu hình shard ảnh hưởng trực tiếp đến cách Elasticsearch phân phối dữ liệu, xử lý truy vấn và tiếp nhận document. Quá ít primary shard có thể giới hạn khả năng phân phối workload hoặc làm một shard trở nên quá lớn. Quá nhiều shard làm tăng chi phí quản lý, metadata, segment, recovery và hoạt động nền. Replica có thể tăng khả năng phục vụ tìm kiếm và tính sẵn sàng, nhưng mỗi lần ghi cũng phải được áp dụng lên các bản sao.
+Shard configuration directly affects how Elasticsearch distributes data, executes queries, and ingests documents. Too few primary shards can limit workload distribution or cause individual shards to grow excessively large. Too many shards increase management overhead, metadata, segments, recovery time, and background activity. Replicas can boost search serving capacity and availability, yet every write must also be applied across those copies.
 
-Vì vậy, không nên chọn số shard chỉ theo số node hoặc một quy tắc cố định. Bài thực hành này xây dựng một phép đo có kiểm soát cho cả search và ingest, thay đổi số primary shard theo từng vòng, thu thập metric và chọn cấu hình đáp ứng SLO với dư địa vận hành.
+Consequently, shard count should not be picked purely from node count or a fixed rule of thumb. This hands-on lab constructs a controlled benchmark for both search and ingest, varies primary shard counts round by round, collects metrics, and chooses a configuration meeting SLOs with operational headroom.
 
-## Mục tiêu
+## Objectives
 
-Sau bài thực hành, bạn có thể:
+After this lab, you can:
 
-- Giải thích vai trò của primary shard và replica shard đối với search, ingest và khả năng chịu lỗi.
-- Chuẩn bị dữ liệu, mapping và workload đủ đại diện để benchmark.
-- So sánh nhiều cấu hình primary shard trong cùng điều kiện.
-- Đo throughput ingest, search throughput, p50/p95/p99 latency và tỷ lệ lỗi.
-- Đọc metric của node, shard, thread pool, indexing, search và merge để giải thích kết quả.
-- Chọn số primary shard và replica dựa trên dữ liệu đo được, kích thước dữ liệu dự kiến và yêu cầu vận hành.
+- Explain the roles of primary shards and replica shards in search, ingest, and fault tolerance.
+- Prepare representative data, mappings, and workloads for benchmarking.
+- Compare multiple primary shard configurations under identical conditions.
+- Measure ingest throughput, search throughput, p50/p95/p99 latency, and error rates.
+- Read node, shard, thread pool, indexing, search, and merge metrics to explain observed results.
+- Select primary shard and replica counts based on measured data, projected data size, and operational requirements.
 
-## 1. Cơ sở về shard cần nhớ trước khi đo
+## 1. Shard Fundamentals to Remember Before Measuring
 
-Một index được chia thành các primary shard. Mỗi primary shard là một phần dữ liệu độc lập và có thể được phân phối lên các data node khác nhau. Elasticsearch dùng shard để chia công việc indexing và search, đồng thời phân phối dữ liệu qua cluster.
+An index is divided into primary shards. Each primary shard is an independent slice of data that can be distributed across different data nodes. Elasticsearch uses shards to parallelize indexing and search work while distributing data across the cluster.
 
-Replica shard là bản sao của primary shard. Replica giúp duy trì khả năng phục vụ khi node gặp sự cố và có thể nhận truy vấn tìm kiếm. Khi ghi document, Elasticsearch phải đảm bảo thao tác được áp dụng trên primary và các replica theo cơ chế replication, vì vậy tăng replica thường làm tăng công việc ghi và dung lượng lưu trữ.
+A replica shard is a copy of a primary shard. Replicas maintain availability when a node fails and can serve search requests. When writing documents, Elasticsearch must ensure operations are applied to the primary and its replicas via its replication mechanism, so increasing replicas generally increases write work and storage usage.
 
-| Thành phần | Ảnh hưởng chính | Điều cần quan sát trong benchmark |
+| Component | Primary Impact | What to Observe in Benchmarks |
 | --- | --- | --- |
-| Primary shard | Phân vùng dữ liệu và song song hóa indexing/search | Throughput ingest, search latency, kích thước shard, phân bố tải |
-| Replica shard | Dự phòng dữ liệu và thêm shard copy có thể phục vụ search | Search throughput, tính sẵn sàng, chi phí ghi và dung lượng |
-| Data node | Cung cấp CPU, RAM, heap, disk và network cho shard | CPU, heap, disk I/O, network, số shard trên node |
-| Coordinating node | Nhận request, phân phối truy vấn và tổng hợp kết quả | CPU, latency đầu-cuối, lượng request đồng thời |
+| Primary shard | Partitions data and parallelizes indexing/search | Ingest throughput, search latency, shard size, load distribution |
+| Replica shard | Provides data redundancy and extra shard copies serving searches | Search throughput, availability, write and storage overhead |
+| Data node | Supplies CPU, RAM, heap, disk, and network for shards | CPU, heap, disk I/O, network, shards per node |
+| Coordinating node | Receives requests, fans out queries, and merges results | CPU, end-to-end latency, concurrent request volume |
 
-Với một index có `P` primary shard và `R` replica trên mỗi primary, tổng số shard copy cần phân bổ là:
+For an index with `P` primary shards and `R` replicas per primary, the total number of shard copies to allocate is:
 
 `Shard copies = P × (1 + R)`
 
-Ví dụ, 4 primary shard và 1 replica tạo ra 8 shard copy. Các bản sao của cùng một shard không được đặt trên cùng một node. Khả năng phân bổ còn phụ thuộc số data node, allocation awareness, tier và dung lượng còn trống.
+For example, 4 primary shards and 1 replica produce 8 shard copies. Copies of the same shard are never placed on the same node. Allocability also depends on data node count, allocation awareness, tiers, and available disk space.
 
-### Tại sao số shard ảnh hưởng đến hiệu năng?
+### Why Does Shard Count Affect Performance?
 
-Khi search, Elasticsearch thường gửi phần truy vấn tới các shard liên quan, sau đó tổng hợp kết quả. Tăng số shard có thể tăng mức song song, nhưng cũng làm tăng số tác vụ phân phối, phản hồi trung gian, segment và công việc merge. Với truy vấn nhỏ hoặc index ít dữ liệu, chi phí điều phối có thể lớn hơn lợi ích song song.
+During search, Elasticsearch generally fans queries out to relevant shards and merges the results. Increasing shard count can raise parallelism, but also increases distributed tasks, intermediate responses, segments, and merge work. For small queries or small indices, coordination overhead can outweigh parallelism gains.
 
-Khi ingest, nhiều primary shard có thể cho phép ghi song song trên nhiều node và shard. Tuy nhiên, mỗi shard có segment, buffer, translog và công việc merge riêng. Quá nhiều shard nhỏ tạo overhead và có thể làm throughput giảm.
+During ingest, multiple primary shards allow parallel writes across multiple nodes and shards. However, each shard maintains its own segments, buffers, translog, and merge activity. Too many small shards create overhead and can reduce throughput.
 
-Replica thường hữu ích cho search read throughput và khả năng chịu lỗi. Replica không phải cách trực tiếp để tăng tốc indexing: mọi thao tác ghi vẫn cần được replication. Kết quả thực tế phụ thuộc workload, tài nguyên và cách Elasticsearch phân phối request, vì vậy phải đo riêng cả ingest-only, search-only và mixed workload.
+Replicas typically help search read throughput and fault tolerance. Replicas are not a direct way to speed up indexing: every write still requires replication. Real-world outcomes depend on workload, hardware resources, and request routing, so measure ingest-only, search-only, and mixed workloads separately.
 
-### Một số điều không thể thay đổi tùy ý
+### Things You Cannot Change Arbitrarily
 
-Số primary shard được xác định khi tạo index. Có thể thay đổi số replica động, nhưng không thể chỉ cập nhật `number_of_shards` trên index đã tồn tại để chuyển từ 4 primary sang 8 primary. Muốn đổi số primary shard, cần lập kế hoạch dùng split, shrink hoặc reindex sang index mới theo điều kiện tương thích của phiên bản.
+The primary shard count is fixed when creating an index. You can change replica counts dynamically, but you cannot simply update `number_of_shards` on an existing index to go from 4 primaries to 8 primaries. Changing primary shard count requires planning with split, shrink, or reindexing into a new index per your version's compatibility rules.
 
-Do đó, phép benchmark cần tạo index mới cho từng ứng viên primary shard và nạp cùng một bộ dữ liệu vào từng index.
+Therefore, benchmarks must create a fresh index for each primary shard candidate and load the identical dataset into each index.
 
-## 2. Xác định câu hỏi và tiêu chí đo
+## 2. Defining Questions and Measurement Criteria
 
-Trước khi chạy benchmark, ghi rõ câu hỏi cần trả lời. Ví dụ:
+Before running benchmarks, write down the specific questions to answer. For example:
 
-- Cấu hình nào đạt ít nhất 2.000 document/giây khi ingest?
-- Ở 150 truy vấn/giây, p95 search latency có thấp hơn 200 ms không?
-- Khi search và ingest đồng thời, p99 latency có vượt ngưỡng nghiệp vụ không?
-- Thêm một replica có cải thiện search throughput đủ để bù chi phí ghi và storage không?
-- Cấu hình có còn đáp ứng khi dữ liệu tăng gấp đôi hoặc khi một node bảo trì không?
+- Which configuration achieves at least 2,000 documents/second during ingest?
+- At 150 queries/second, is p95 search latency below 200 ms?
+- Under concurrent search and ingest, does p99 latency breach business thresholds?
+- Does adding a replica improve search throughput enough to justify write and storage overhead?
+- Does the configuration still hold up if data doubles or one node undergoes maintenance?
 
-Không chọn một cấu hình chỉ vì nó có throughput cao nhất trong một lần chạy. Kết quả phải đáp ứng đồng thời yêu cầu dữ liệu, SLO, tính sẵn sàng, chi phí và dư địa tăng trưởng.
+Do not pick a configuration merely because it achieved peak throughput in a single run. The selection must simultaneously satisfy data sizing, SLOs, availability, cost, and growth headroom.
 
-### Các chỉ số cần thu thập
+### Metrics to Collect
 
-| Nhóm | Chỉ số | Ý nghĩa |
+| Category | Metrics | Meaning |
 | --- | --- | --- |
-| Ingest | Documents/second, MB/second, bulk latency | Tốc độ ghi và độ trễ của luồng ingest |
-| Ingest | Rejected, failed items, retry count | Áp lực hoặc lỗi khi ghi |
-| Search | Queries/second, p50, p95, p99 latency | Năng lực và độ trễ truy vấn |
-| Search | Timeout, failed shard, partial result | Độ tin cậy của kết quả |
-| Node | CPU, heap, GC, disk I/O, network | Tài nguyên và điểm nghẽn của node |
-| Shard | Store size, document count, segment count, shard distribution | Kích thước và độ cân bằng dữ liệu |
-| Thread pool | Active, queue, rejected, completed | Tình trạng nghẽn ở các nhóm tác vụ |
-| Cluster | Health, relocation, pending tasks, recovery | Trạng thái cluster trong lúc đo |
+| Ingest | Documents/second, MB/second, bulk latency | Write speed and ingest pipeline latency |
+| Ingest | Rejected, failed items, retry count | Backpressure or write failures |
+| Search | Queries/second, p50, p95, p99 latency | Query capacity and latency distribution |
+| Search | Timeouts, failed shards, partial results | Result reliability |
+| Node | CPU, heap, GC, disk I/O, network | Node resources and bottlenecks |
+| Shard | Store size, document count, segment count, shard distribution | Data sizing and balance |
+| Thread pool | Active, queue, rejected, completed | Saturation across task pools |
+| Cluster | Health, relocation, pending tasks, recovery | Cluster state during measurement |
 
-Ghi lại thời điểm bắt đầu/kết thúc, version, số node, loại máy, storage, số shard, replica, refresh interval, mapping, dataset và công cụ tạo tải. Nếu thiếu các thông tin này, kết quả giữa hai lần chạy khó so sánh.
+Record start/end timestamps, version, node count, machine type, storage, shard count, replicas, refresh interval, mapping, dataset, and load generator tool. Without this metadata, comparing two runs becomes unreliable.
 
-## 3. Chuẩn bị môi trường benchmark
+## 3. Preparing the Benchmark Environment
 
-Dùng môi trường thử nghiệm có topology và cấu hình gần với production. Không tạo tải benchmark trên cluster production đang phục vụ người dùng vì phép đo có thể làm tăng latency và gây từ chối request.
+Use a test environment whose topology and configuration resemble production. Never generate benchmark load against a production cluster serving live users because benchmarking can spike latency and trigger request rejections.
 
-Giữ cố định các điều kiện sau trong một vòng so sánh:
+Hold these conditions constant within a comparison round:
 
-- Cùng Elasticsearch version và cùng loại node, CPU, RAM, disk, network.
-- Cùng số data node và coordinating node.
-- Cùng mapping, analyzer, ingest pipeline và dữ liệu.
-- Cùng refresh interval, translog policy và các setting liên quan.
-- Cùng bulk size, concurrency, query mix và thời gian chạy.
-- Cùng trạng thái replica khi so sánh primary shard count.
-- Không chạy snapshot, relocation, reindex hoặc tác vụ bảo trì khác trong lúc đo.
+- Identical Elasticsearch version and identical node types, CPU, RAM, disk, and network.
+- Identical data node and coordinating node counts.
+- Identical mapping, analyzers, ingest pipelines, and dataset.
+- Identical refresh interval, translog policy, and related settings.
+- Identical bulk size, concurrency, query mix, and run duration.
+- Identical replica state when comparing primary shard counts.
+- No snapshots, relocations, reindexing, or other maintenance tasks running during measurement.
 
-Nếu dùng một cluster cho nhiều ứng viên, chạy lần lượt từng cấu hình, xóa index thử nghiệm cũ sau khi đã lưu kết quả và chờ cluster ổn định. Không để tất cả index ứng viên cùng chiếm tài nguyên trong lúc đo. Nếu có đủ hạ tầng, các cluster thử nghiệm giống nhau có thể giúp so sánh song song, nhưng cần đảm bảo chúng thực sự tương đương.
+If using one cluster for multiple candidates, run configurations sequentially, delete old test indices after saving results, and wait for the cluster to stabilize. Do not leave all candidate indices consuming resources simultaneously during measurement. If sufficient infrastructure exists, identical test clusters enable parallel comparison, provided they are genuinely equivalent.
 
-### Chọn workload đại diện
+### Choosing a Representative Workload
 
-Tập dữ liệu nên có kích thước, phân bố field, độ dài text, tỷ lệ document cập nhật và số lượng document gần với hệ thống thực. Nếu dữ liệu thử quá nhỏ, toàn bộ index có thể nằm trong cache và không thể hiện hành vi khi cluster phải đọc disk.
+The dataset should resemble the real system in size, field distribution, text length, update ratio, and document count. If test data is too small, the entire index may fit in cache and fail to expose disk-read behavior.
 
-Workload search nên gồm các truy vấn thật: full-text, term/filter, range, sort, aggregation, pagination và các truy vấn nặng nhất. Workload ingest nên dùng đúng kích thước document, bulk size, pipeline và tốc độ phát sinh dữ liệu dự kiến.
+The search workload should include realistic queries: full-text, term/filter, range, sort, aggregations, pagination, and heaviest queries. The ingest workload should match expected document sizes, bulk sizes, pipelines, and arrival rates.
 
-Nếu dùng Elasticsearch Rally, hãy tạo track riêng mô tả corpus và operations cho bulk indexing cùng các truy vấn nghiệp vụ. Track mặc định hữu ích để kiểm tra công cụ, nhưng không thay thế dữ liệu và query của hệ thống đang triển khai.
+If using Elasticsearch Rally, build a custom track describing your corpus and operations for bulk indexing and business queries. Default tracks are handy for verifying tooling, but do not substitute for your system's actual data and queries.
 
-### Ma trận cấu hình thử
+### Candidate Configuration Matrix
 
-Chọn một nhóm ứng viên vừa đủ để thấy xu hướng. Ví dụ:
+Select just enough candidates to observe trends. For example:
 
-| Lần thử | Primary shard | Replica | Mục đích |
+| Run | Primary Shards | Replicas | Purpose |
 | --- | ---: | ---: | --- |
-| A | 1 | 1 | Mốc ít shard |
-| B | 2 | 1 | Tăng song song |
-| C | 4 | 1 | Ứng viên trung bình |
-| D | 8 | 1 | Kiểm tra chi phí khi shard count cao hơn |
+| A | 1 | 1 | Low-shard baseline |
+| B | 2 | 1 | Increased parallelism |
+| C | 4 | 1 | Mid-range candidate |
+| D | 8 | 1 | Check overhead at higher shard counts |
 
-Các con số trên chỉ là ma trận minh họa. Chọn ứng viên theo dung lượng dữ liệu, số data node, giới hạn dịch vụ và cách phân vùng hiện tại. Giữ replica bằng 1 khi so sánh primary shard để cô lập tác động của số primary.
+The numbers above are an illustrative matrix. Choose candidates based on data volume, data node count, service limits, and current partitioning. Keep replicas at 1 when comparing primary shards to isolate the impact of primary count.
 
-Sau khi chọn được một hoặc hai cấu hình primary tốt, chạy vòng thứ hai để so sánh replica 0, 1 và 2 nếu topology và dịch vụ cho phép. Không thay đổi primary và replica cùng lúc trong một phép thử, vì sẽ khó xác định nguyên nhân kết quả thay đổi.
+After selecting one or two strong primary candidates, run a second round comparing 0, 1, and 2 replicas if topology and service rules allow. Do not change primaries and replicas simultaneously in one test, or it becomes unclear which variable drove the change.
 
-## 4. Tạo index thử nghiệm
+## 4. Creating Test Indices
 
-Ví dụ dưới đây tạo index sản phẩm với 4 primary shard và 1 replica. Tạo index tương tự cho các ứng viên khác, chỉ thay `number_of_shards`; giữ nguyên mapping và các setting còn lại.
+The example below creates a product index with 4 primary shards and 1 replica. Create equivalent indices for the other candidates, changing only `number_of_shards`; keep the mapping and all other settings identical.
 
 ```http
 PUT /products-p4
@@ -144,9 +144,9 @@ PUT /products-p4
 }
 ```
 
-Tạo index `products-p1`, `products-p2` và `products-p8` theo cùng cấu trúc. Đợi replica được allocate và cluster ổn định trước khi bắt đầu phép đo search. Nếu replica chưa được cấp phát, kết quả benchmark sẽ không phản ánh cấu hình dự kiến.
+Create `products-p1`, `products-p2`, and `products-p8` with the same structure. Wait for replicas to allocate and the cluster to stabilize before starting search measurements. If replicas remain unallocated, benchmark results will not reflect the intended topology.
 
-Kiểm tra trạng thái:
+Check status:
 
 ```http
 GET /_cluster/health
@@ -154,9 +154,9 @@ GET /_cat/shards/products-p4?v
 GET /_cat/indices/products-p4?v
 ```
 
-## 5. Nạp cùng một bộ dữ liệu cho từng ứng viên
+## 5. Loading the Identical Dataset into Each Candidate
 
-Dùng Bulk API để giảm overhead request. Mỗi document nên có ID ổn định để đối soát và tránh tạo bản ghi khác nhau giữa các ứng viên.
+Use the Bulk API to minimize per-request overhead. Each document should carry a deterministic ID for reconciliation and to avoid generating different records across candidates.
 
 ```http
 POST /products-p4/_bulk
@@ -166,31 +166,31 @@ POST /products-p4/_bulk
 {"product_id":"p-000002","title":"Mechanical keyboard","description":"Compact keyboard with tactile switches","category":"accessories","price":89.50,"available":true,"created_at":"2026-10-02T10:00:00Z","tags":["keyboard","mechanical"]}
 ```
 
-Đây là hai document minh họa; benchmark thực tế cần corpus đủ lớn và đại diện. Bulk request phải dùng định dạng NDJSON, mỗi action và document nằm trên dòng riêng, kết thúc bằng newline. Gửi cùng corpus vào từng index ứng viên.
+These are two illustrative documents; a real benchmark needs a sufficiently large, representative corpus. Bulk requests must use NDJSON format, with each action and document on separate lines ending with a newline. Send the exact same corpus to each candidate index.
 
-Ghi lại:
+Record:
 
-- Tổng số document dự kiến và số document thực sự được index.
-- Kích thước corpus theo byte và dung lượng index sau ingest.
-- Bulk size theo document và byte.
-- Số request đồng thời, số lần retry và số item lỗi.
-- Thời gian hoàn tất và tốc độ document/giây, MB/giây.
+- Expected total documents vs. actually indexed documents.
+- Corpus size in bytes and resulting index store size after ingest.
+- Bulk size in document count and bytes.
+- Concurrent requests, retries, and failed items.
+- Total duration, documents/second, and MB/second.
 
-Nếu chạy lại ingest trên cùng index, thao tác `index` với ID cũ sẽ ghi đè document và không còn đo được luồng tạo mới giống lần đầu. Hãy tạo index mới cho mỗi lần lặp hoặc dùng bộ ID mới theo kế hoạch. Không trộn kết quả của lần tạo mới với lần cập nhật document.
+If you re-run ingest on the same index, `index` operations with existing IDs overwrite documents rather than measuring initial creation like the first run. Create a fresh index per iteration or use planned new IDs. Do not mix creation measurements with document update measurements.
 
-### Giữ refresh và replica nhất quán
+### Keeping Refresh and Replicas Consistent
 
-Refresh interval ảnh hưởng đến độ trễ xuất hiện document trong search và chi phí refresh/segment. Giữ cùng giá trị cho mọi ứng viên. Nếu workload production là ingest liên tục với refresh mỗi giây, benchmark chính phải dùng cấu hình tương ứng.
+Refresh interval affects how quickly written documents become searchable and the cost of refreshes/segments. Keep the same value across all candidates. If production runs continuous ingest with a 1-second refresh, your primary benchmark must use that setting.
 
-Có thể thực hiện thêm một phép đo bulk load theo lô với `refresh_interval: -1`, sau đó bật lại refresh trước khi đo search. Ghi rõ đây là bài đo batch load riêng; không dùng kết quả này đại diện cho ingest realtime.
+You may run an additional batch bulk-load measurement with `refresh_interval: -1`, then restore refresh before measuring search. Label this clearly as a separate batch-load test; do not use it to represent real-time ingest.
 
-Không giảm replica về 0 trong một số ứng viên nhưng giữ replica 1 ở các ứng viên khác. Nếu muốn đo replica 0, chạy thành một vòng so sánh riêng và hiểu rằng cấu hình này không có bản sao dự phòng cho index đó.
+Do not drop replicas to 0 on some candidates while keeping 1 replica on others. If you want to test 0 replicas, run it as a separate comparison round and remember that configuration lacks redundant copies for that index.
 
-## 6. Xây dựng workload tìm kiếm
+## 6. Building the Search Workload
 
-Tạo một tập truy vấn cố định và phân phối chúng theo tỷ lệ gần với traffic thực. Ví dụ, workload sản phẩm có thể gồm full-text search, lọc theo category/availability, range giá, sort theo thời gian và aggregation theo category.
+Build a fixed query suite and distribute query types in proportions close to real traffic. For example, a product workload might combine full-text search, category/availability filters, price ranges, time sorting, and category aggregations.
 
-Truy vấn full-text kết hợp filter:
+Full-text query combined with filters:
 
 ```http
 POST /products-p4/_search
@@ -217,7 +217,7 @@ POST /products-p4/_search
 }
 ```
 
-Truy vấn aggregation:
+Aggregation query:
 
 ```http
 POST /products-p4/_search
@@ -234,48 +234,48 @@ POST /products-p4/_search
 }
 ```
 
-Chạy workload bằng Elasticsearch Rally, k6, JMeter hoặc một client có thể điều khiển concurrency và ghi lại latency. Dùng cùng query mix, tham số, số client, thời gian warm-up và thời gian đo cho tất cả ứng viên.
+Execute the workload using Elasticsearch Rally, k6, JMeter, or a client capable of controlling concurrency and recording latencies. Use identical query mixes, parameters, client counts, warm-up duration, and measurement duration across all candidates.
 
-Đo riêng hai trạng thái cache nếu chúng có ý nghĩa với hệ thống:
+Measure two cache states separately if meaningful for your system:
 
-- Warm cache: chạy warm-up trước, sau đó đo khi query và data thường dùng đã được cache.
-- Cold hoặc ít cache: bắt đầu từ trạng thái cache ít được sử dụng theo quy trình thử nghiệm có thể lặp lại.
+- Warm cache: run a warm-up phase first, then measure once frequent queries and data are cached.
+- Cold or minimally cached: start from a repeatable minimally cached state following a defined test procedure.
 
-Không dùng thao tác xóa cache tùy tiện làm đại diện cho production nếu production không có hành vi đó. Ghi rõ trạng thái cache để người đọc hiểu phép đo.
+Do not issue arbitrary cache-clearing commands as a proxy for production if production does not behave that way. Document the cache state clearly so readers understand the measurement.
 
-## 7. Chạy benchmark theo từng giai đoạn
+## 7. Running the Benchmark in Stages
 
-Thực hiện theo trình tự để xác định shard count và replica ảnh hưởng đến từng loại tải như thế nào.
+Proceed in order to isolate how shard counts and replicas affect each workload type.
 
-### Giai đoạn A: Baseline và xác nhận dữ liệu
+### Stage A: Baseline and Data Verification
 
-1. Ghi lại cluster health, node metrics, shard allocation và cấu hình index.
-2. Nạp corpus giống nhau vào index ứng viên.
-3. Refresh index và kiểm tra document count.
-4. Xác nhận mapping, shard size, replica allocation và không có shard relocation.
-5. Chạy một số query thủ công để kiểm tra kết quả đúng.
+1. Record cluster health, node metrics, shard allocation, and index settings.
+2. Load the identical corpus into the candidate index.
+3. Refresh the index and verify document count.
+4. Confirm mappings, shard sizes, replica allocation, and zero ongoing shard relocations.
+5. Run a few manual queries to verify correctness.
 
-### Giai đoạn B: Đo ingest riêng
+### Stage B: Ingest-Only Measurement
 
-Chạy bulk indexing với cùng bulk size và concurrency. Bắt đầu ở concurrency thấp, tăng từng bước cho đến khi đạt throughput mục tiêu hoặc thấy dấu hiệu bão hòa. Không tăng đồng thời bulk size, số client và refresh interval vì sẽ không biết yếu tố nào tạo ra thay đổi.
+Run bulk indexing with fixed bulk size and concurrency. Start at low concurrency and step up until reaching target throughput or observing saturation. Do not increase bulk size, client count, and refresh interval simultaneously, or you will not know which change caused the difference.
 
-Theo dõi documents/second, MB/second, bulk latency, failed items, retry, write thread pool queue/rejected, indexing pressure, CPU, heap, disk I/O và merge. Nếu queue hoặc rejection tăng liên tục, mức tải hiện tại có thể vượt khả năng xử lý bền vững.
+Track documents/second, MB/second, bulk latency, failed items, retries, write thread pool queue/rejections, indexing pressure, CPU, heap, disk I/O, and merges. If queues or rejections climb steadily, current load may exceed sustainable capacity.
 
-### Giai đoạn C: Đo search riêng
+### Stage C: Search-Only Measurement
 
-Sau khi dữ liệu đã ổn định, chạy workload tìm kiếm theo concurrency đã định. Thực hiện warm-up giống nhau cho từng ứng viên. Ghi QPS, p50, p95, p99, timeout, failed shard, CPU, heap, search thread pool queue/rejected và disk read.
+Once data stabilizes, run the search workload at configured concurrency. Execute an identical warm-up for each candidate. Record QPS, p50, p95, p99, timeouts, failed shards, CPU, heap, search thread pool queue/rejections, and disk reads.
 
-Một cấu hình có QPS cao nhưng p99 vượt SLO vẫn không đạt yêu cầu. Đọc cả phân vị latency và lỗi, không chỉ lấy thời gian trung bình.
+A configuration with high QPS whose p99 exceeds the SLO still fails requirements. Read latency percentiles and error rates, not just averages.
 
-### Giai đoạn D: Đo tải hỗn hợp
+### Stage D: Mixed Workload Measurement
 
-Chạy đồng thời ingest và search theo tỷ lệ traffic dự kiến. Đây thường là phép đo gần production nhất vì hai luồng cạnh tranh CPU, heap, disk, network và thread pool.
+Run ingest and search concurrently at projected traffic ratios. This is usually the closest test to production because both streams contend for CPU, heap, disk, network, and thread pools.
 
-Quan sát search latency khi ingest tăng, ingest throughput khi search tăng và số lần request bị từ chối. Nếu search-only và ingest-only đều tốt nhưng mixed workload suy giảm mạnh, cần xem lại capacity, refresh/merge, shard distribution hoặc cách tách workload.
+Watch search latency as ingest increases, ingest throughput as search increases, and rejected request counts. If search-only and ingest-only both look healthy while mixed workload degrades sharply, revisit capacity, refresh/merge settings, shard distribution, or workload isolation.
 
-### Giai đoạn E: So sánh replica
+### Stage E: Replica Comparison
 
-Giữ primary shard count đã chọn và thay đổi replica. Có thể cập nhật replica động:
+Hold the selected primary shard count constant and vary replicas. Replicas can be updated dynamically:
 
 ```http
 PUT /products-p4/_settings
@@ -286,15 +286,15 @@ PUT /products-p4/_settings
 }
 ```
 
-Đợi cluster hoàn tất allocation và trở lại trạng thái mong muốn trước khi đo. So sánh search throughput, p95/p99, ingest throughput, storage và khả năng phân phối shard copy. Replica count cao hơn có thể tăng khả năng phục vụ đọc nhưng cũng làm tăng dung lượng và công việc replication khi ghi.
+Wait for allocation to finish and the cluster to reach the desired state before measuring. Compare search throughput, p95/p99, ingest throughput, storage, and shard copy placement. Higher replica counts can increase read serving capacity, while increasing storage and write replication work.
 
-### Giai đoạn F: Lặp lại và kiểm soát sai số
+### Stage F: Repetition and Variance Control
 
-Chạy mỗi ứng viên nhiều lần với cùng quy trình, lưu kết quả từng lần và so sánh median cùng độ phân tán. Nếu thứ tự chạy có thể ảnh hưởng cache hoặc trạng thái cluster, thay đổi thứ tự ứng viên giữa các vòng. Đợi merge và recovery ổn định trước khi bắt đầu lần kế tiếp.
+Run each candidate multiple times using the exact same procedure, save each run's results, and compare medians alongside variance. If run order could affect caches or cluster state, vary candidate order across rounds. Wait for merges and recovery to settle before starting the next round.
 
-## 8. Thu thập metric từ Elasticsearch
+## 8. Collecting Metrics from Elasticsearch
 
-Dùng API và cat API để quan sát trạng thái trong lúc chạy và ngay sau khi kết thúc.
+Use stats APIs and cat APIs to observe state during runs and immediately after completion.
 
 ```http
 GET /_cluster/health
@@ -306,125 +306,125 @@ GET /_cat/thread_pool?v
 GET /_nodes/stats/indices,jvm,process,os,fs,thread_pool,breaker,indexing_pressure
 ```
 
-Tùy phiên bản, có thể truy vấn thêm indexing pressure hoặc các metric cụ thể khác. Chỉ yêu cầu metric được phiên bản cluster hỗ trợ và quyền của user cho phép.
+Depending on version, you may query additional metrics such as indexing pressure or specific counters. Request only metrics supported by your cluster version and allowed by user privileges.
 
-Các dấu hiệu cần chú ý:
+Key indicators to watch:
 
-- CPU cao kéo dài trên data node: có thể query, aggregation, indexing hoặc merge đang tranh chấp compute.
-- Heap và GC tăng mạnh: có thể có nhiều shard/segment, request nặng hoặc áp lực bộ nhớ.
-- Write queue/rejected tăng: ingest vượt khả năng xử lý tại thời điểm đo.
-- Search queue/rejected tăng: search concurrency hoặc chi phí query vượt capacity.
-- Disk I/O và merge tăng: segment merge hoặc ghi dữ liệu đang tạo điểm nghẽn.
-- Shard size lệch lớn: có thể do dữ liệu phân bố không đều, custom routing hoặc hot shard.
-- Shard relocation/recovery diễn ra trong lúc đo: kết quả không phản ánh trạng thái ổn định.
+- Sustained high CPU on data nodes: queries, aggregations, indexing, or merges may be compute-bound.
+- Rising heap usage and GC pauses: may indicate too many shards/segments, heavy queries, or memory pressure.
+- Rising write queue/rejections: ingest exceeds processing capacity at that load point.
+- Rising search queue/rejections: search concurrency or query cost exceeds capacity.
+- High disk I/O and merges: segment merges or writes are creating a bottleneck.
+- Large shard size skew: may stem from uneven data distribution, custom routing, or hot shards.
+- Shard relocation/recovery during measurement: results do not reflect steady state.
 
-Kết hợp metric cluster với metric từ load generator. Elasticsearch ghi nhận hoạt động nội bộ, còn client cho biết thời gian người dùng thực sự chờ, request timeout và lỗi mạng.
+Combine cluster metrics with load-generator metrics. Elasticsearch captures internal execution, while the client captures true user wait times, request timeouts, and network errors.
 
-## 9. Bảng ghi kết quả
+## 9. Recording Results
 
-Ghi kết quả của từng ứng viên vào một bảng thống nhất. Các ô số liệu dưới đây là nơi điền số đo thực tế, không phải giá trị mặc định.
+Record every candidate's results in a uniform table. The cells below are placeholders for measured values, not defaults.
 
-| Primary | Replica | Ingest docs/s | Search QPS | p95 search | p99 search | Rejected | Shard size lớn nhất |
+| Primaries | Replicas | Ingest docs/s | Search QPS | p95 search | p99 search | Rejected | Largest shard size |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | 1 | — | — | — | — | — | — |
 | 2 | 1 | — | — | — | — | — | — |
 | 4 | 1 | — | — | — | — | — | — |
 | 8 | 1 | — | — | — | — | — | — |
 
-Bổ sung bảng ghi cấu hình và điều kiện:
+Add a table recording configuration and test conditions:
 
-| Thuộc tính | Giá trị cần ghi |
+| Attribute | Value to Record |
 | --- | --- |
-| Elasticsearch version | Version chính xác của cluster |
-| Node topology | Số node, role, CPU, RAM, heap, disk |
-| Dataset | Số document, kích thước corpus, dung lượng index |
-| Mapping và pipeline | Hash/version hoặc bản lưu cấu hình |
+| Elasticsearch version | Exact cluster version |
+| Node topology | Node counts, roles, CPU, RAM, heap, disk |
+| Dataset | Document count, corpus size, index store size |
+| Mapping and pipeline | Hash/version or saved configuration |
 | Ingest workload | Bulk size, concurrency, refresh interval |
-| Search workload | Query mix, concurrency, warm-up và thời gian đo |
-| Cluster state | Health, relocation, recovery và node condition |
+| Search workload | Query mix, concurrency, warm-up, and measurement duration |
+| Cluster state | Health, relocations, recovery, and node conditions |
 
-Đừng chỉ ghi kết quả tốt nhất. Lưu cả lần chạy lỗi, timeout và lý do loại bỏ ứng viên để quyết định có thể được review và tái hiện.
+Do not record only the best run. Save failed runs, timeouts, and reasons for disqualifying candidates so decisions can be reviewed and reproduced.
 
-## 10. Cách chọn cấu hình shard
+## 10. How to Choose a Shard Configuration
 
-Chọn cấu hình theo thứ tự ưu tiên sau:
+Select a configuration in this priority order:
 
-1. Loại các cấu hình không đáp ứng tính đúng đắn, yêu cầu tương thích hoặc giới hạn dịch vụ.
-2. Loại cấu hình không đạt SLO ingest và search trong mixed workload.
-3. Loại cấu hình có rejection, timeout, heap/GC hoặc disk pressure không ổn định.
-4. So sánh chi phí, dung lượng, recovery time và khả năng chịu lỗi của các ứng viên còn lại.
-5. Chọn cấu hình có dư địa cho peak load và tăng trưởng dữ liệu dự kiến.
+1. Eliminate configurations failing correctness, compatibility, or service constraints.
+2. Eliminate configurations missing ingest or search SLOs under mixed workload.
+3. Eliminate configurations exhibiting rejections, timeouts, or unstable heap/GC or disk pressure.
+4. Compare cost, storage footprint, recovery time, and fault tolerance among remaining candidates.
+5. Choose a configuration with headroom for peak load and projected data growth.
 
-Không mặc định cấu hình có nhiều primary shard nhất là nhanh nhất. Cũng không chọn số shard thấp nhất nếu một shard quá lớn, ingest không phân phối được hoặc recovery vượt RTO.
+Do not assume the configuration with the highest primary shard count is fastest. Nor should you choose the lowest shard count if a single shard grows too large, ingest cannot parallelize, or recovery exceeds RTO.
 
-### Ước lượng ban đầu theo dung lượng
+### Initial Sizing Estimate by Volume
 
-Có thể dùng công thức sau để tạo ứng viên ban đầu:
+You can use this formula to pick initial candidates:
 
 `Primary shard count ≈ ceil(primary data size / target shard size)`
 
-Ví dụ minh họa: nếu primary data dự kiến là 240 GB và mục tiêu thử nghiệm là khoảng 30 GB mỗi primary shard, ứng viên ban đầu là 8 primary shard. Đây chỉ là điểm xuất phát để benchmark; target shard size cần được kiểm chứng theo workload, phần cứng, thời gian recovery và khuyến nghị phù hợp với phiên bản.
+Illustrative example: if projected primary data is 240 GB and your test target is roughly 30 GB per primary shard, an initial candidate is 8 primary shards. This is strictly a starting point for benchmarking; target shard size must be validated against workload, hardware, recovery time, and version-specific guidance.
 
-Nếu dữ liệu tăng trưởng nhanh, tính dung lượng trong thời hạn lập kế hoạch và kiểm tra cả giai đoạn reindex/merge. Một shard quá lớn có thể kéo dài recovery và làm tăng phạm vi ảnh hưởng khi shard gặp vấn đề.
+If data grows rapidly, project volume across the planning horizon and consider reindex/merge phases as well. An oversized shard can prolong recovery and widen the blast radius if a shard runs into issues.
 
-### Đánh giá theo số node
+### Evaluating Against Node Count
 
-Shard copy phải được phân bổ trên các node phù hợp và replica của cùng primary không nằm trên cùng node. Số node ảnh hưởng đến khả năng đặt replica, phân phối tải và dung lượng mỗi node, nhưng không có quy tắc đơn giản rằng mỗi node phải có một số shard cố định.
+Shard copies must fit across eligible nodes without placing a replica on the same node as its primary. Node count affects replica placement, load distribution, and per-node capacity, yet there is no rigid rule that every node must hold a fixed number of shards.
 
-Kiểm tra allocation awareness theo zone/rack nếu cluster có nhiều vùng lỗi. Đảm bảo mỗi shard copy được phân phối theo yêu cầu sẵn sàng và không dồn một phần dữ liệu lên node có disk hoặc CPU đã bão hòa.
+Check zone/rack allocation awareness if the cluster spans multiple failure domains. Ensure every shard copy satisfies availability requirements and does not pile data onto nodes whose disk or CPU is already saturated.
 
-### Nhận diện hot shard
+### Detecting Hot Shards
 
-Tổng throughput của cluster có thể che giấu một shard nóng. Custom routing, tenant lớn, khóa phân vùng không đều hoặc document tập trung vào một khoảng key có thể khiến một primary nhận phần lớn traffic.
+Cluster-wide throughput totals can hide a hot shard. Custom routing, large tenants, skewed partition keys, or documents clustered within a narrow key range can send most traffic to one primary.
 
-So sánh document count, store size, indexing/search stats và node placement theo từng shard. Nếu phân bố không đều, tăng số shard không chắc giải quyết được vấn đề; cần kiểm tra routing key, dữ liệu và phân phối request.
+Compare document counts, store sizes, indexing/search stats, and node placement per shard. If distribution is skewed, adding more shards may not solve the problem; inspect routing keys, data skew, and request distribution.
 
-## 11. Ví dụ diễn giải kết quả
+## 11. Example Result Interpretation
 
-Giả sử một phép đo cho thấy cấu hình 2 primary shard có ingest throughput tốt, nhưng p95 search vượt SLO khi chạy aggregation đồng thời. Cấu hình 4 primary shard có throughput ingest thấp hơn một chút nhưng p95/p99 đạt mục tiêu, không có rejection và shard size cân bằng. Cấu hình 8 primary shard không tăng đáng kể QPS nhưng heap và merge overhead cao hơn.
+Suppose measurements show that 2 primary shards give strong ingest throughput, yet p95 search latency exceeds the SLO when aggregations run concurrently. A 4-primary configuration shows slightly lower ingest throughput, but p95/p99 meet targets with zero rejections and balanced shard sizes. An 8-primary configuration yields negligible QPS gains while raising heap and merge overhead.
 
-Trong trường hợp này, 4 primary shard có thể là ứng viên phù hợp hơn nếu chi phí và dung lượng nằm trong giới hạn. Tiếp theo cần thử replica 1 và 2 để xem có cải thiện search concurrency trong mixed workload mà không làm ingest giảm quá mức hay không. Đây là ví dụ về cách suy luận, không phải số liệu benchmark thực tế hoặc khuyến nghị cố định cho mọi cluster.
+In this case, 4 primary shards may be the better candidate if cost and storage stay within budget. Next, test 1 and 2 replicas to see whether 2 replicas improve search concurrency under mixed workload without overly hurting ingest. This is an example of reasoning, not real benchmark figures or a universal recommendation for all clusters.
 
-Nếu mọi cấu hình đều không đạt SLO, không nên tiếp tục tăng shard một cách mù quáng. Hãy xem lại query, mapping, refresh interval, bulk size, hardware, tier, routing và capacity. Có thể điểm nghẽn nằm ở aggregation, disk, network hoặc ứng dụng tạo tải.
+If no configuration meets SLOs, do not blindly keep adding shards. Re-examine queries, mappings, refresh intervals, bulk sizes, hardware, tiers, routing, and capacity. The bottleneck might lie in aggregations, disk, network, or the load-generating application itself.
 
-## 12. Các lỗi thường gặp khi benchmark
+## 12. Common Benchmarking Mistakes
 
-**Dùng corpus quá nhỏ.** Kết quả dễ bị chi phối bởi cache và không thể hiện disk, merge hoặc recovery. Hãy dùng dữ liệu có kích thước đại diện.
+**Using too small a corpus.** Results become dominated by caches and hide disk, merge, or recovery behavior. Use a corpus of representative scale.
 
-**Thay nhiều biến cùng lúc.** Nếu thay primary, replica, refresh interval và bulk size trong cùng lần chạy, không thể kết luận yếu tố nào cải thiện hiệu năng. Mỗi vòng chỉ thay biến đang nghiên cứu.
+**Changing multiple variables at once.** Changing primaries, replicas, refresh interval, and bulk size in the same run makes it impossible to tell which change drove performance. Vary only the variable under study per round.
 
-**So sánh index có mapping khác nhau.** Analyzer hoặc field type khác nhau có thể làm thay đổi dung lượng và query cost. Giữ mapping đồng nhất.
+**Comparing indices with different mappings.** Different analyzers or field types alter storage size and query cost. Keep mappings identical.
 
-**Đo khi cluster đang recovery hoặc relocation.** Các hoạt động này tiêu thụ tài nguyên và làm kết quả thiếu ổn định. Chờ cluster đạt trạng thái kiểm thử.
+**Measuring while the cluster is recovering or relocating.** These operations consume resources and destabilize measurements. Wait until the cluster reaches steady test state.
 
-**Chỉ đo search hoặc ingest riêng.** Production thường chạy đồng thời. Cần có mixed workload để tìm tranh chấp tài nguyên.
+**Measuring only search or only ingest.** Production usually runs both concurrently. Mixed workloads are needed to expose resource contention.
 
-**Chỉ nhìn average latency.** Average có thể che giấu tail latency. Theo dõi p95, p99 và timeout.
+**Looking only at average latency.** Averages conceal tail latency. Track p95, p99, and timeouts.
 
-**Tăng replica để giải quyết mọi vấn đề.** Replica tăng khả năng đọc và chịu lỗi, nhưng tăng storage và chi phí replication. Xác minh bằng phép đo riêng.
+**Adding replicas to fix every bottleneck.** Replicas improve read capacity and fault tolerance, but add storage and replication overhead. Validate with dedicated measurements.
 
-**Chạy lại trên index đã có dữ liệu mà không kiểm soát ID.** Bulk có thể trở thành update thay vì insert. Tạo index mới hoặc ID mới cho từng vòng.
+**Re-running against populated indices without controlling IDs.** Bulk requests can turn into updates instead of inserts. Create fresh indices or fresh IDs per round.
 
-**Dùng kết quả một lần chạy làm quyết định cuối.** Cache, merge và background activity có thể làm sai lệch. Lặp lại và lưu độ phân tán kết quả.
+**Making final decisions from a single run.** Caches, merges, and background work cause noise. Repeat runs and record variance.
 
-## 13. Checklist hoàn thành lab
+## 13. Lab Completion Checklist
 
-- [ ] Đã ghi lại version, topology, tài nguyên và trạng thái cluster.
-- [ ] Đã chọn corpus đại diện và lưu mapping, template, pipeline.
-- [ ] Đã tạo các index ứng viên với primary shard count khác nhau.
-- [ ] Đã giữ replica, refresh interval và workload giống nhau khi so sánh primary shard.
-- [ ] Đã xác nhận dữ liệu và shard allocation trước khi đo.
-- [ ] Đã đo ingest-only, search-only và mixed workload.
-- [ ] Đã thu thập throughput, p50/p95/p99, lỗi, rejected, node và shard metrics.
-- [ ] Đã lặp lại các lần chạy và ghi điều kiện thử nghiệm.
-- [ ] Đã thử replica count riêng sau khi chọn primary shard ứng viên.
-- [ ] Đã kiểm tra hot shard, dung lượng shard và khả năng recovery.
-- [ ] Đã chọn cấu hình đáp ứng SLO, chi phí và dư địa tăng trưởng.
-- [ ] Đã lưu bảng kết quả và lý do chọn cấu hình để có thể tái hiện.
+- [ ] Recorded cluster version, topology, hardware resources, and state.
+- [ ] Selected a representative corpus and saved mappings, templates, and pipelines.
+- [ ] Created candidate indices with varying primary shard counts.
+- [ ] Held replicas, refresh interval, and workload constant when comparing primaries.
+- [ ] Verified data and shard allocation before measuring.
+- [ ] Measured ingest-only, search-only, and mixed workloads.
+- [ ] Collected throughput, p50/p95/p99, errors, rejections, node metrics, and shard metrics.
+- [ ] Repeated runs and documented test conditions.
+- [ ] Tested replica counts separately after selecting candidate primary shard counts.
+- [ ] Checked for hot shards, shard sizing, and recovery time.
+- [ ] Selected a configuration meeting SLOs, budget, and growth headroom.
+- [ ] Saved the results table and selection rationale for reproducibility.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-Đối chiếu API, setting và công cụ benchmark với phiên bản Elasticsearch đang sử dụng. Các khuyến nghị về kích thước shard hoặc giới hạn tài nguyên chỉ nên dùng làm điểm bắt đầu; kết quả trên workload đại diện mới là căn cứ chọn cấu hình.
+Cross-check APIs, settings, and benchmark tooling with your deployed Elasticsearch version. Recommendations on shard sizes or resource limits should serve only as starting points; measurements on a representative workload are the true basis for sizing decisions.
 
 - [Elasticsearch shard sizing guidance](https://www.elastic.co/guide/en/elasticsearch/reference/current/size-your-shards.html)
 - [Elasticsearch index modules and shard settings](https://www.elastic.co/guide/en/elasticsearch/reference/current/index-modules.html)
@@ -433,4 +433,4 @@ Nếu mọi cấu hình đều không đạt SLO, không nên tiếp tục tăng
 - [Cat shards API](https://www.elastic.co/guide/en/elasticsearch/reference/current/cat-shards.html)
 - [Elasticsearch Rally](https://esrally.readthedocs.io/)
 
-Kết quả benchmark nên được xem là một phần của quyết định thiết kế index. Hãy chọn số primary shard theo kích thước dữ liệu và khả năng song song hóa, chọn replica theo yêu cầu đọc và tính sẵn sàng, rồi xác nhận cả hai bằng search, ingest và mixed workload trong điều kiện có thể lặp lại.
+Benchmark results should inform index design decisions directly. Choose primary shard counts based on data volume and parallelism needs, choose replicas based on read throughput and availability requirements, and validate both using search, ingest, and mixed workloads under repeatable conditions.

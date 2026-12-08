@@ -1,104 +1,104 @@
-# Mã giả, sơ đồ luồng và bảng lần vết thực hiện
+# Pseudocode, Flowcharts, and Trace Tables
 
-Khi nghe yêu cầu «tìm vị trí đầu tiên của một phần tử trong danh sách», người học có thể lập tức viết mã. Tuy nhiên, trước khi chọn ngôn ngữ lập trình, cần làm rõ **bắt đầu từ đâu, kiểm tra điều kiện nào, cập nhật biến nào, lặp đến khi nào và trả kết quả gì**. Ba công cụ nền tảng giúp trả lời các câu hỏi đó là **mã giả** (*pseudocode*), **sơ đồ luồng** (*flowchart*) và **bảng lần vết thực hiện** (*trace table*).
+When hearing the requirement "find the first position of an element in a list," learners may start writing code immediately. However, before choosing a programming language, it is necessary to clarify **where to start, which conditions to check, which variables to update, how long to loop, and what result to return**. Three foundational tools help answer these questions: **pseudocode**, **flowcharts**, and **trace tables**.
 
-Ba công cụ mô tả cùng một thuật toán dưới những góc nhìn bổ sung cho nhau: mã giả nhấn mạnh **các bước xử lý**, sơ đồ luồng nhấn mạnh **đường đi của điều khiển**, còn bảng lần vết nhấn mạnh **giá trị trạng thái tại từng bước trên một đầu vào cụ thể**. Chúng là cầu nối giữa tư duy tính toán, logic, thuật toán, cấu trúc dữ liệu và việc viết chương trình hoạt động trên máy tính thật.
+These three tools describe the same algorithm from complementary perspectives: pseudocode emphasizes **the processing steps**, flowcharts emphasize **control paths**, and trace tables emphasize **state values at each step for a specific input**. They serve as the bridge between computational thinking, logic, algorithms, data structures, and writing programs that run on real computers.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết đặc tả bài toán rõ **đầu vào, đầu ra, điều kiện hợp lệ và quy ước chỉ số** trước khi mô tả thuật toán.
-2. Viết mã giả có thể đọc và kiểm tra được, phân biệt **gán**, **so sánh**, **rẽ nhánh**, **lặp** và **trả kết quả**.
-3. Vẽ sơ đồ luồng có đường bắt đầu, nhánh Có/Không, vòng lặp và điểm kết thúc khớp với mã giả.
-4. Lập bảng lần vết thể hiện giá trị biến, kết quả điều kiện, nhánh được chọn và giá trị trả về.
-5. Dùng bất biến vòng lặp, trường hợp biên và lập luận kết thúc để kiểm tra tính đúng đắn.
-6. Chuyển một thuật toán giữa mã giả, sơ đồ và Python, đồng thời hiểu giới hạn của việc chạy thử một vài trường hợp.
+1. Write a problem specification with clear **inputs, outputs, validity conditions, and indexing conventions** before describing an algorithm.
+2. Write readable and verifiable pseudocode, distinguishing **assignment**, **comparison**, **branching**, **looping**, and **returning results**.
+3. Draw a flowchart with a start point, Yes/No branches, loops, and end points matching the pseudocode.
+4. Construct a trace table showing variable values, condition outcomes, chosen branches, and return values.
+5. Use loop invariants, edge cases, and termination arguments to check correctness.
+6. Translate an algorithm between pseudocode, flowcharts, and Python while understanding the limits of test-running only a few cases.
 
-## 1. Ba cách biểu diễn bổ sung cho nhau
+## 1. Three Complementary Representations
 
-Giả sử một ứng dụng học tập lưu danh sách mã bài học. Khi người dùng chọn mã `"BH07"`, chương trình cần tìm **vị trí xuất hiện đầu tiên** của mã đó trong danh sách.
+Suppose a learning application stores a list of lesson codes. When the user selects code `"BH07"`, the program must find the **first occurrence position** of that code in the list.
 
-| Biểu diễn | Câu hỏi nó giúp trả lời | Sản phẩm thường thấy |
+| Representation | Question It Helps Answer | Typical Artifact |
 | --- | --- | --- |
-| **Mã giả** | Thuật toán cần làm những thao tác gì, theo thứ tự nào? | Các câu lệnh có cấu trúc, độc lập tương đối với ngôn ngữ |
-| **Sơ đồ luồng** | Từ một bước, chương trình chuyển sang bước nào? Điều kiện tạo nhánh ra sao? | Hộp thao tác, hình quyết định, mũi tên |
-| **Bảng lần vết** | Với một đầu vào cụ thể, biến và điều kiện thay đổi như thế nào? | Bảng các bước, trạng thái và đầu ra quan sát |
+| **Pseudocode** | What operations must the algorithm perform, and in what order? | Structured statements, relatively language-independent |
+| **Flowchart** | From a step, which step does the program move to? How do conditions create branches? | Action boxes, decision diamonds, arrows |
+| **Trace table** | For a specific input, how do variables and conditions change? | Table of steps, states, and observed outputs |
 
-Cùng một thuật toán có thể được đọc theo ba chiều:
+The same algorithm can be read from three angles:
 
 ```mermaid
 flowchart TD
-    A["Đặc tả bài toán: Input, Output, điều kiện"] --> B["Mã giả: thứ tự các phép xử lý"]
-    A --> C["Sơ đồ luồng: nhánh và vòng lặp"]
-    B --> D["Bảng lần vết với đầu vào cụ thể"]
+    A["Problem specification: Input, Output, conditions"] --> B["Pseudocode: order of operations"]
+    A --> C["Flowchart: branches and loops"]
+    B --> D["Trace table with specific input"]
     C --> D
-    D --> E["Kiểm tra kết quả và tìm lỗi"]
-    E -. "Điều chỉnh nếu sai" .-> A
+    D --> E["Verify results and find bugs"]
+    E -. "Adjust if wrong" .-> A
 ```
 
-**Không có một biểu diễn nào thay thế hoàn toàn hai biểu diễn kia.** Một sơ đồ được vẽ đẹp vẫn có thể chứa điều kiện sai; một bảng lần vết đúng trên một bộ dữ liệu chưa chứng minh thuật toán đúng trên mọi đầu vào.
+**No single representation completely replaces the other two.** A neatly drawn flowchart can still contain a wrong condition; a trace table that passes on one dataset does not prove the algorithm is correct on all inputs.
 
-### Phân biệt thuật toán với bản hiện thực
+### Distinguishing Algorithm from Implementation
 
-- **Thuật toán** là phương pháp giải gồm các bước xác định đủ rõ để thực hiện.
-- **Mã giả** là cách mô tả thuật toán bằng ký hiệu và ngôn ngữ gần với người đọc.
-- **Chương trình** là hiện thực trong một ngôn ngữ và môi trường xác định, phải tuân theo cú pháp, kiểu dữ liệu và cơ chế chạy thực tế.
-- **Bảng lần vết** mô phỏng **một lần thực hiện** trên dữ liệu đầu vào đã chọn.
+- **Algorithm** is a solution method consisting of steps defined clearly enough to be carried out.
+- **Pseudocode** is a way of describing an algorithm using notation and language accessible to human readers.
+- **Program** is an implementation in a specific language and environment, bound by syntax, data types, and actual runtime mechanisms.
+- **Trace table** simulates **a single execution** on chosen input data.
 
-Ta có thể thay Python bằng JavaScript hay Java mà vẫn giữ thuật toán cốt lõi. Nhưng khi hiện thực, phải kiểm tra lại những quy ước như chỉ số bắt đầu từ 0, phép so sánh, giới hạn kiểu số và cách báo lỗi.
+We can swap Python for JavaScript or Java while preserving the core algorithm. Yet when implementing, conventions such as 0-based indexing, comparison operators, numeric limits, and error reporting must be re-checked.
 
-## 2. Đặc tả trước khi vẽ hay viết
+## 2. Specify Before Drawing or Writing
 
-Đề bài cần được mô tả đủ chính xác để ba biểu diễn trả lời **cùng một câu hỏi**.
+The problem statement must be specified precisely enough that all three representations answer **the exact same question**.
 
-**Ví dụ xuyên suốt:** tìm vị trí đầu tiên có giá trị bằng `x` trong danh sách `A`.
+**Running example:** find the first position equal to `x` in list `A`.
 
-| Thành phần | Đặc tả |
+| Component | Specification |
 | --- | --- |
-| **Đầu vào** | Danh sách `A` gồm `n` phần tử có thể so sánh bằng với `x`, và giá trị cần tìm `x` |
-| **Đầu ra** | Chỉ số nhỏ nhất `i` sao cho `A[i] = x`; nếu không có thì trả `-1` |
-| **Quy ước chỉ số** | Bắt đầu từ `0`; vị trí hợp lệ là `0, 1, …, n-1` |
-| **Điều kiện đặc biệt** | Danh sách rỗng trả `-1`; các giá trị trùng nhau thì lấy vị trí đầu tiên |
-| **Đầu vào hợp lệ** | Danh sách và `x` đã có biểu diễn cho phép dùng phép so sánh bằng |
-| **Phạm vi** | Không sửa danh sách trong lúc duyệt; không giả định danh sách đã sắp xếp |
+| **Input** | List `A` of `n` elements comparable for equality with `x`, and target value `x` |
+| **Output** | Smallest index `i` such that `A[i] = x`; if absent, return `-1` |
+| **Index convention** | Starts at `0`; valid positions are `0, 1, …, n-1` |
+| **Special conditions** | Empty list returns `-1`; duplicate values take the first position |
+| **Valid input** | List and `x` already have representations supporting equality comparison |
+| **Scope** | Do not modify list while scanning; do not assume the list is sorted |
 
-Ví dụ:
+Example:
 
 ```text
 A = [4, 9, 2, 9]
 x = 9
 
-Kết quả: 1
+Result: 1
 ```
 
-Tuy `9` xuất hiện ở chỉ số `1` và `3`, yêu cầu là **đầu tiên** nên trả `1`. Nếu `x = 7`, kết quả là `-1`. Nếu `A = []`, kết quả cũng là `-1`.
+Although `9` appears at indices `1` and `3`, the requirement is **first**, so `1` is returned. If `x = 7`, the result is `-1`. If `A = []`, the result is also `-1`.
 
-Đặc tả giúp tránh những câu hỏi bị bỏ ngỏ như «vị trí đầu tiên hay vị trí bất kỳ?», «đếm từ 0 hay từ 1?» và «không tìm thấy thì trả gì?».
+Specification prevents open questions such as "first position or any position?", "0-based or 1-based?", and "what to return when not found?".
 
-## 3. Mã giả: mô tả thao tác mà không phụ thuộc cú pháp cụ thể
+## 3. Pseudocode: Describing Operations Independent of Specific Syntax
 
-**Mã giả** dùng các cấu trúc dễ đọc như `IF`, `WHILE`, `FOR` và `RETURN` để nói rõ thuật toán hoạt động. Nó **không phải ngôn ngữ lập trình có một tiêu chuẩn cú pháp duy nhất**; các tài liệu có thể dùng ký hiệu khác nhau. Điều quan trọng là **nhất quán và không mơ hồ**.
+**Pseudocode** uses readable constructs such as `IF`, `WHILE`, `FOR`, and `RETURN` to clarify how the algorithm works. It is **not a programming language with a single syntax standard**; different sources may use different symbols. What matters is **consistency and lack of ambiguity**.
 
-### 3.1. Quy ước dùng trong bài
+### 3.1. Conventions Used in This Lesson
 
-| Ký hiệu trong mã giả | Ý nghĩa | Lưu ý |
+| Pseudocode Notation | Meaning | Notes |
 | --- | --- | --- |
-| `a ← 5` | Gán giá trị 5 cho biến `a` | Không phải mệnh đề toán học `a = 5` |
-| `a = b` | So sánh `a` và `b` có bằng nhau không | Trong nhiều ngôn ngữ lập trình, phép so sánh viết `==` |
-| `a < b`, `a ≥ b` | So sánh quan hệ | Phải xác định rõ giới hạn bằng/không bằng |
-| `IF ... THEN ... ELSE` | Chọn một nhánh | Chỉ nhánh có điều kiện phù hợp được thực hiện |
-| `WHILE điều_kiện DO` | Lặp khi điều kiện còn đúng | Điều kiện được kiểm tra trước mỗi vòng |
-| `FOR mỗi ...` | Lặp qua các phần tử/chỉ số | Cần làm rõ điểm bắt đầu, kết thúc và bước tăng |
-| `RETURN giá_trị` | Kết thúc thao tác hiện tại và trả giá trị | Không thực hiện những bước sau `RETURN` trong cùng lần gọi |
-| `length(A)` | Số phần tử danh sách | Có thể bằng 0 |
+| `a ← 5` | Assign value 5 to variable `a` | Not the mathematical equation `a = 5` |
+| `a = b` | Compare whether `a` and `b` are equal | In many programming languages, comparison is written `==` |
+| `a < b`, `a ≥ b` | Relational comparisons | Must clearly distinguish inclusive/exclusive bounds |
+| `IF ... THEN ... ELSE` | Choose one branch | Only the branch whose condition matches is executed |
+| `WHILE condition DO` | Loop while condition holds | Condition is checked before each iteration |
+| `FOR each ...` | Iterate over elements/indices | Must clarify start, end, and step |
+| `RETURN value` | End current operation and return value | Steps after `RETURN` in the same call are not executed |
+| `length(A)` | Number of elements in list | Can be 0 |
 
-Nên chọn tên biến có ý nghĩa như `vi_tri`, `tong`, `da_tim` thay vì dùng một chữ cái tùy ý, ngoại trừ khi ký hiệu ngắn giúp diễn giải một phép toán đã có chú thích.
+Choose meaningful variable names such as `position`, `total`, `found` rather than arbitrary single letters, except where short notation aids explaining an operation that has already been annotated.
 
-### 3.2. Mã giả tìm kiếm tuyến tính
+### 3.2. Linear Search Pseudocode
 
 ```text
-THUẬT_TOÁN TimViTriDauTien(A, x)
+ALGORITHM FindFirstPosition(A, x)
     n ← length(A)
     i ← 0
 
@@ -111,26 +111,26 @@ THUẬT_TOÁN TimViTriDauTien(A, x)
     END WHILE
 
     RETURN -1
-KẾT_THÚC
+END
 ```
 
-Thuật toán này được gọi là **tìm kiếm tuyến tính** (*linear search*): duyệt lần lượt từ đầu danh sách, trả ngay khi gặp giá trị cần tìm.
+This algorithm is called **linear search**: scan sequentially from the start of the list, returning immediately upon encountering the target value.
 
-Những điểm quan trọng:
+Key points:
 
-1. `i ← 0` khởi đầu tại vị trí đầu tiên.
-2. `i < n` bảo đảm chỉ truy cập các chỉ số `0` đến `n-1`.
-3. `RETURN i` ngay khi thấy giá trị bằng `x` làm cho kết quả là **vị trí xuất hiện đầu tiên**.
-4. `i ← i + 1` bảo đảm chương trình tiến sang vị trí kế tiếp khi chưa tìm thấy.
-5. `RETURN -1` chỉ được thực hiện nếu đã duyệt hết danh sách mà chưa có phần tử khớp.
+1. `i ← 0` starts at the first position.
+2. `i < n` ensures only indices `0` through `n-1` are accessed.
+3. `RETURN i` immediately upon seeing a value equal to `x` ensures the result is the **first occurrence position**.
+4. `i ← i + 1` ensures the program advances to the next position when not yet found.
+5. `RETURN -1` runs only if the entire list has been scanned without a matching element.
 
-Không cần sắp xếp `A` hay đọc tệp. Các vấn đề nhận dữ liệu từ giao diện, HTTP hoặc cơ sở dữ liệu là các lớp khác của chương trình.
+There is no need to sort `A` or read files. Concerns like receiving data from UI, HTTP, or databases belong to other layers of the program.
 
-### 3.3. Mã giả thiếu rõ ràng sẽ nguy hiểm
+### 3.3. Ambiguous Pseudocode Is Dangerous
 
-Ví dụ mô tả «duyệt các phần tử và trả vị trí nếu giống `x`» chưa nói rõ cách xử lý danh sách rỗng, kết quả khi không tìm thấy hoặc việc dừng ngay lần khớp đầu tiên.
+For example, describing it as "scan elements and return position if like `x`" fails to clarify how empty lists are handled, the result when not found, or stopping at the first match.
 
-Một ví dụ lỗi thường gặp:
+A common mistake:
 
 ```text
 i ← 0
@@ -140,68 +140,68 @@ WHILE i ≤ n DO
 END WHILE
 ```
 
-Nếu danh sách có `n` phần tử được đánh chỉ số từ 0, chỉ số `n` **vượt phạm vi**. Điều kiện đúng phải là `i < n`. Đây là lỗi *off-by-one* — sai một đơn vị ở biên — có thể dẫn đến truy cập bộ nhớ sai hoặc lỗi chỉ số.
+If a list has `n` elements indexed from 0, index `n` is **out of bounds**. The correct condition must be `i < n`. This is an *off-by-one* error—off by one unit at the boundary—which can cause invalid memory access or an index error.
 
-## 4. Sơ đồ luồng: biến câu lệnh thành đường đi của điều khiển
+## 4. Flowcharts: Turning Statements into Control Paths
 
-**Sơ đồ luồng** biểu diễn các bước và đường chuyển giữa chúng. Nó đặc biệt hữu ích khi có nhiều quyết định, nhánh lỗi hoặc vòng lặp mà ta muốn nhìn trực quan.
+A **flowchart** represents steps and transitions between them. It is especially useful when there are multiple decisions, error branches, or loops that we want to see visually.
 
-### 4.1. Một số ký hiệu quy ước
+### 4.1. Common Symbol Conventions
 
-| Hình thức | Vai trò thường gặp | Ví dụ |
+| Shape | Common Role | Example |
 | --- | --- | --- |
-| Hình bầu dục/bo tròn | Bắt đầu hoặc kết thúc | «Bắt đầu», «Kết thúc» |
-| Hình chữ nhật | Thao tác xử lý | `i ← i + 1` |
-| Hình thoi | Quyết định theo điều kiện | `i < n?` |
-| Hình bình hành | Nhập hoặc xuất dữ liệu | Nhập `A, x`; xuất kết quả |
-| Mũi tên | Thứ tự chuyển bước | Từ «Kiểm tra điều kiện» sang «Cập nhật» |
-| Nhãn «Có/Không» | Kết quả của điều kiện Boolean | «Có» khi `A[i] = x` |
+| Oval / rounded pill | Start or End | "Start", "End" |
+| Rectangle | Processing operation | `i ← i + 1` |
+| Diamond | Conditional decision | `i < n?` |
+| Parallelogram | Data input or output | Input `A, x`; output result |
+| Arrow | Step transition order | From "Check condition" to "Update" |
+| "Yes/No" label | Outcome of Boolean condition | "Yes" when `A[i] = x` |
 
-Khi dùng Mermaid hoặc công cụ sơ đồ, kiểu hình có thể khác một chút. Ý nghĩa quan trọng nhất là **mỗi nhánh có điều kiện rõ ràng và dẫn tới thao tác đúng**.
+When using Mermaid or diagram tools, shapes may vary slightly. The most important meaning is that **every branch has a clear condition and leads to the right operation**.
 
-### 4.2. Sơ đồ cho tìm kiếm tuyến tính
+### 4.2. Flowchart for Linear Search
 
 ```mermaid
 flowchart TD
-    S([Bắt đầu]) --> I["Nhận A, x; n ← length(A); i ← 0"]
+    S([Start]) --> I["Receive A, x; n ← length(A); i ← 0"]
     I --> W{"i < n?"}
-    W -- "Có" --> C{"A[i] = x?"}
-    C -- "Có" --> R["Trả về i"]
-    C -- "Không" --> U["i ← i + 1"]
+    W -- "Yes" --> C{"A[i] = x?"}
+    C -- "Yes" --> R["Return i"]
+    C -- "No" --> U["i ← i + 1"]
     U --> W
-    W -- "Không" --> N["Trả về -1"]
-    R --> E([Kết thúc])
+    W -- "No" --> N["Return -1"]
+    R --> E([End])
     N --> E
 ```
 
-Các đường đi được xác định:
+Defined paths:
 
-- Khi `i < n` đúng, phần tử `A[i]` tồn tại theo giả định danh sách không bị thay đổi kích thước trong lúc duyệt.
-- Nếu `A[i] = x` đúng, trả `i` và **không tiếp tục lặp**.
-- Nếu khác `x`, tăng `i` rồi quay lại **kiểm tra điều kiện vòng lặp**.
-- Nếu `i < n` sai, mọi vị trí đã được xét mà chưa có kết quả nên trả `-1`.
+- When `i < n` is true, element `A[i]` exists under the assumption that the list size does not change during traversal.
+- If `A[i] = x` is true, return `i` and **do not continue looping**.
+- If unequal to `x`, increment `i` and return to **check the loop condition**.
+- If `i < n` is false, all positions have been examined without a result, so return `-1`.
 
-### 4.3. Kiểm tra sơ đồ trước khi dùng
+### 4.3. Checking a Flowchart Before Using It
 
-Hãy theo từng đường đi:
+Trace every path:
 
-1. **Nhánh thành công:** có tới được một bước `RETURN` hợp lệ không?
-2. **Nhánh thất bại:** sau khi duyệt hết có bước trả kết quả không?
-3. **Nhánh vòng lặp:** có cập nhật biến làm điều kiện thay đổi không?
-4. **Trường hợp rỗng:** `n = 0` có đi trực tiếp đến `RETURN -1` không?
-5. **An toàn chỉ số:** có đường nào truy cập `A[i]` khi `i ≥ n` không?
+1. **Success branch:** does it reach a valid `RETURN` step?
+2. **Failure branch:** after scanning everything, is there a step returning a result?
+3. **Loop branch:** is a variable updated so that the condition changes?
+4. **Empty case:** does `n = 0` go directly to `RETURN -1`?
+5. **Index safety:** can any path access `A[i]` when `i ≥ n`?
 
-Một sơ đồ với hàng chục nhánh có thể khó đọc. Khi đó, nên tách các thao tác con thành những khối có tên rõ ràng, mỗi khối có hợp đồng đầu vào/đầu ra, thay vì cố vẽ mọi lệnh của toàn hệ thống lên một trang.
+A flowchart with dozens of branches can become hard to read. In that case, extract sub-operations into clearly named blocks, each with an input/output contract, rather than cramming every statement of an entire system onto one page.
 
-## 5. Bảng lần vết: nhìn thấy trạng thái của một lần chạy
+## 5. Trace Tables: Seeing the State of a Single Run
 
-**Lần vết thực hiện** (*tracing* hoặc *dry run* khi tự mô phỏng) là việc đi từng bước theo thuật toán với dữ liệu đã biết, ghi lại các **giá trị biến, điều kiện và hành động**.
+**Execution tracing** (or a *dry run* when simulating by hand) means stepping through the algorithm on known data and recording **variable values, conditions, and actions**.
 
-Bảng lần vết không chỉ ghi đáp án cuối. Nó cho thấy **tại sao** chương trình đến đáp án đó, giúp phát hiện lỗi cập nhật biến, rẽ nhánh và điều kiện dừng.
+A trace table does not merely record the final answer. It shows **why** the program reached that answer, helping catch bugs in variable updates, branching, and termination conditions.
 
-### 5.1. Lần vết trường hợp tìm thấy
+### 5.1. Tracing the Found Case
 
-Cho:
+Given:
 
 ```text
 A = [4, 9, 2, 9]
@@ -209,44 +209,44 @@ x = 9
 n = 4
 ```
 
-Ghi một hàng cho **mỗi lần xét phần tử**, và thêm hàng sau vòng lặp nếu cần:
+Record one row per **element inspection**, adding a post-loop row if needed:
 
-| Lần xét | `i` trước khi xét | `i < n` | `A[i]` | `A[i] = 9` | Thao tác |
+| Check | `i` before check | `i < n` | `A[i]` | `A[i] = 9` | Action |
 | ---: | ---: | --- | ---: | --- | --- |
-| 1 | 0 | Đúng | 4 | Sai | `i ← 1` |
-| 2 | 1 | Đúng | 9 | Đúng | `RETURN 1` |
+| 1 | 0 | True | 4 | False | `i ← 1` |
+| 2 | 1 | True | 9 | True | `RETURN 1` |
 
-Kết quả là **`1`**. Phần tử ở vị trí `3` **không được đọc** trong lần chạy này: chương trình đã kết thúc ở vị trí đầu tiên khớp. Nếu bảng ghi thêm lần xét ở vị trí 3 thì nó không phản ánh đúng mã giả.
+The result is **`1`**. The element at position `3` is **not read** during this run: the program already stopped at the first matching position. If a table added another check at position 3, it would not accurately reflect the pseudocode.
 
-Một bảng chi tiết theo từng câu lệnh có thể viết:
+A more detailed statement-by-statement table can be written as:
 
-| Bước | Lệnh/điều kiện | Giá trị quan sát sau bước |
+| Step | Statement/Condition | Observed Values After Step |
 | ---: | --- | --- |
 | 0 | `n ← length(A); i ← 0` | `n = 4, i = 0` |
-| 1 | Kiểm tra `i < n` | `0 < 4` → Đúng |
-| 2 | Kiểm tra `A[i] = x` | `4 = 9` → Sai |
+| 1 | Check `i < n` | `0 < 4` → True |
+| 2 | Check `A[i] = x` | `4 = 9` → False |
 | 3 | `i ← i + 1` | `i = 1` |
-| 4 | Kiểm tra `i < n` | `1 < 4` → Đúng |
-| 5 | Kiểm tra `A[i] = x` | `9 = 9` → Đúng |
-| 6 | `RETURN i` | Trả `1`; dừng |
+| 4 | Check `i < n` | `1 < 4` → True |
+| 5 | Check `A[i] = x` | `9 = 9` → True |
+| 6 | `RETURN i` | Return `1`; stop |
 
-Hai kiểu bảng đều hợp lệ. Bảng theo vòng lặp **gọn hơn**, còn bảng theo lệnh **chi tiết hơn** khi cần tìm chính xác một sai sót.
+Both table styles are valid. The per-iteration table is **more compact**, while the per-statement table is **more detailed** when pinpointing a specific defect.
 
-### 5.2. Lần vết trường hợp không tìm thấy
+### 5.2. Tracing the Not-Found Case
 
-Giữ `A = [4, 9, 2, 9]`, đổi thành `x = 7`:
+Keep `A = [4, 9, 2, 9]`, change to `x = 7`:
 
-| Lần xét | `i` trước khi xét | `i < 4` | `A[i]` | `A[i] = 7` | Thao tác |
+| Check | `i` before check | `i < 4` | `A[i]` | `A[i] = 7` | Action |
 | ---: | ---: | --- | ---: | --- | --- |
-| 1 | 0 | Đúng | 4 | Sai | `i ← 1` |
-| 2 | 1 | Đúng | 9 | Sai | `i ← 2` |
-| 3 | 2 | Đúng | 2 | Sai | `i ← 3` |
-| 4 | 3 | Đúng | 9 | Sai | `i ← 4` |
-| Sau vòng lặp | 4 | Sai (`4 < 4`) | Không đọc | Không kiểm tra | `RETURN -1` |
+| 1 | 0 | True | 4 | False | `i ← 1` |
+| 2 | 1 | True | 9 | False | `i ← 2` |
+| 3 | 2 | True | 2 | False | `i ← 3` |
+| 4 | 3 | True | 9 | False | `i ← 4` |
+| After loop | 4 | False (`4 < 4`) | Not read | Not checked | `RETURN -1` |
 
-Khi `i = 4`, thuật toán **kiểm tra điều kiện vòng lặp rồi thoát**; nó không đọc `A[4]`. Ghi chính xác điều này giúp tránh một lỗi rất phổ biến khi mô phỏng bằng tay.
+When `i = 4`, the algorithm **checks the loop condition and exits**; it does not read `A[4]`. Recording this accurately helps avoid a very common mistake when tracing by hand.
 
-### 5.3. Trường hợp biên: danh sách rỗng
+### 5.3. Edge Case: Empty List
 
 ```text
 A = []
@@ -254,30 +254,30 @@ x = 9
 n = 0
 i = 0
 
-Kiểm tra i < n: 0 < 0 → Sai.
-Không truy cập A[0].
-Trả về -1.
+Check i < n: 0 < 0 → False.
+Do not access A[0].
+Return -1.
 ```
 
-Một bảng có thể kết thúc chỉ sau bước khởi tạo và một lần xét điều kiện. Không cần «tạo» một phần tử giả để điền thêm hàng.
+A table can conclude after initialization and a single condition check. Do not "invent" a dummy element just to fill extra rows.
 
-### 5.4. Nguyên tắc lập bảng lần vết chính xác
+### 5.4. Principles for Accurate Trace Tables
 
-- Ghi rõ **đầu vào ban đầu** và giá trị khởi tạo.
-- Quy định mỗi hàng tương ứng **một lệnh**, **một lần lặp** hay **một lần gọi hàm**; không đổi quy ước giữa chừng.
-- Phân biệt **giá trị trước** và **giá trị sau** khi cập nhật, đặc biệt với `i ← i + 1`.
-- Viết kết quả điều kiện là **Đúng/Sai**, rồi chỉ ghi bước mà thuật toán thực sự thực hiện.
-- Ghi lại thời điểm **RETURN/BREAK**, không diễn tiếp như thể hàm còn chạy.
-- Với vòng lặp, luôn xét cả lần điều kiện trở thành **Sai**.
-- Với biến chưa được gán, ghi «chưa khởi tạo» thay vì tự điền 0.
+- Record the **initial inputs** and initial values clearly.
+- Define whether each row corresponds to **one statement**, **one iteration**, or **one function call**; do not change conventions mid-table.
+- Distinguish **value before** from **value after** an update, especially for `i ← i + 1`.
+- Write condition outcomes as **True/False**, and trace only the branch the algorithm actually takes.
+- Record when **RETURN/BREAK** happens; do not continue tracing as if the function were still running.
+- For loops, always include the check where the condition becomes **False**.
+- For unassigned variables, write "uninitialized" instead of filling in 0 arbitrarily.
 
-## 6. Từ mã giả sang Python và đối chiếu ba biểu diễn
+## 6. From Pseudocode to Python and Comparing Three Representations
 
-Một hiện thực tương ứng:
+A corresponding implementation:
 
 ```python
 def tim_vi_tri_dau_tien(a: list[int], x: int) -> int:
-    """Trả vị trí xuất hiện đầu tiên của x, hoặc -1 nếu không có."""
+    """Return the first occurrence position of x, or -1 if absent."""
     n = len(a)
     i = 0
 
@@ -294,19 +294,19 @@ print(tim_vi_tri_dau_tien([4, 9, 2, 9], 7))  # -1
 print(tim_vi_tri_dau_tien([], 9))            # -1
 ```
 
-| Mã giả | Python | Ý nghĩa |
+| Pseudocode | Python | Meaning |
 | --- | --- | --- |
-| `n ← length(A)` | `n = len(a)` | Ghi số phần tử |
-| `i ← 0` | `i = 0` | Khởi tạo chỉ số |
-| `WHILE i < n DO` | `while i < n:` | Kiểm tra điều kiện trước mỗi vòng |
-| `IF A[i] = x THEN` | `if a[i] == x:` | So sánh bằng |
-| `RETURN i` | `return i` | Trả vị trí và kết thúc hàm |
-| `i ← i + 1` | `i += 1` | Tăng chỉ số |
-| `RETURN -1` | `return -1` | Biểu thị không tìm thấy |
+| `n ← length(A)` | `n = len(a)` | Record element count |
+| `i ← 0` | `i = 0` | Initialize index |
+| `WHILE i < n DO` | `while i < n:` | Check condition before each iteration |
+| `IF A[i] = x THEN` | `if a[i] == x:` | Equality comparison |
+| `RETURN i` | `return i` | Return position and exit function |
+| `i ← i + 1` | `i += 1` | Increment index |
+| `RETURN -1` | `return -1` | Indicate not found |
 
-Type hint `list[int]` và `int` giúp người đọc hiểu dự định sử dụng, nhưng **Python không tự cưỡng chế kiểu trong lúc chạy chỉ vì có type hint**. Nếu đầu vào đến từ JSON, tệp hoặc API, lớp giao tiếp vẫn cần kiểm tra định dạng, kiểu và kích thước trước khi gọi thuật toán theo hợp đồng của ứng dụng.
+Type hints `list[int]` and `int` help readers understand intended usage, yet **Python does not enforce types at runtime merely because type hints are present**. If input arrives from JSON, files, or APIs, the interface layer must still validate format, types, and sizes before calling the algorithm per the application's contract.
 
-### Một hiện thực khác có thể cho cùng kết quả
+### Another Implementation That Can Give the Same Result
 
 ```python
 def tim_dau_tien_bang_for(a: list[int], x: int) -> int:
@@ -316,51 +316,51 @@ def tim_dau_tien_bang_for(a: list[int], x: int) -> int:
     return -1
 ```
 
-Mã này dùng `for` và `enumerate` thay vì tự quản lý `i` bằng `while`. Hai bản hiện thực cho cùng kết quả đối với danh sách có thể so sánh theo yêu cầu. Khi phân tích bảng lần vết, cần theo **câu lệnh thực sự của từng bản**, vì các biến trung gian và thời điểm cập nhật không hoàn toàn giống nhau.
+This code uses `for` and `enumerate` instead of manually managing `i` with `while`. Both implementations produce the same result for lists comparable as required. When constructing a trace table, follow the **actual statements of each version**, because intermediate variables and update timings are not completely identical.
 
-## 7. Dùng bất biến vòng lặp để vượt qua việc «thử thấy đúng»
+## 7. Using Loop Invariants to Go Beyond "It Worked on a Test"
 
-Bảng lần vết trên vài đầu vào giúp phát hiện lỗi, nhưng không chứng minh rằng thuật toán đúng trên **mọi danh sách hợp lệ**. Muốn lập luận tổng quát, ta tìm một **bất biến vòng lặp** (*loop invariant*): mệnh đề phải đúng tại một thời điểm quy ước trong mỗi vòng.
+Trace tables on a few inputs help catch bugs, yet do not prove the algorithm is correct on **all valid lists**. To reason generally, we seek a **loop invariant**: an assertion that must hold at an agreed point in every iteration.
 
-Đối với thuật toán tìm kiếm tuyến tính, trước mỗi lần đánh giá `i < n`, bất biến là:
+For linear search, before each evaluation of `i < n`, the invariant is:
 
-> **Mọi vị trí từ `0` đến `i-1` đều đã được kiểm tra và không chứa `x`.**
+> **Every position from `0` to `i-1` has already been checked and does not contain `x`.**
 
-### 7.1. Chứng minh ba bước
+### 7.1. Three-Step Proof
 
-**Khởi tạo:** `i = 0` nên đoạn chỉ số `[0, i)` là rỗng. Mệnh đề «mọi phần tử trong đoạn ấy đều khác `x`» đúng một cách hiển nhiên.
+**Initialization:** `i = 0` so the index range `[0, i)` is empty. The statement "every element in that range differs from `x`" holds vacuously.
 
-**Duy trì:** nếu vòng lặp tiếp tục, `i < n`. Nếu `A[i] = x` thì hàm trả ngay chỉ số `i`; do bất biến, không có vị trí nào nhỏ hơn `i` chứa `x`, nên đó là kết quả đầu tiên. Nếu `A[i] ≠ x`, vị trí hiện tại cũng đã được loại trừ; khi tăng `i` lên 1, mọi vị trí trước chỉ số mới vẫn khác `x`. Bất biến được giữ.
+**Maintenance:** if the loop continues, `i < n`. If `A[i] = x`, the function immediately returns index `i`; by the invariant, no position smaller than `i` contains `x`, so this is the first result. If `A[i] ≠ x`, the current position is also ruled out; upon incrementing `i` by 1, all positions before the new index still differ from `x`. The invariant is preserved.
 
-**Kết thúc:** nếu vòng lặp thoát do `i ≥ n`, trong thuật toán này `i` bắt đầu từ 0 và tăng từng 1 khi chưa trả nên `i = n`. Bất biến cho biết mọi vị trí `0` đến `n-1` đều khác `x`; vì thế trả `-1` là đúng.
+**Termination:** if the loop exits because `i ≥ n`, since in this algorithm `i` starts at 0 and increments by 1 whenever it has not returned, we get `i = n`. The invariant tells us all positions `0` through `n-1` differ from `x`; thus returning `-1` is correct.
 
-### 7.2. Vì sao vòng lặp chắc chắn kết thúc?
+### 7.2. Why Is the Loop Guaranteed to Terminate?
 
-Mỗi lần không tìm thấy, `i` tăng đúng 1, trong khi `n` hữu hạn và không đổi. Số lượng vị trí chưa xét, `n - i`, là số nguyên không âm ở đầu mỗi vòng đang thực hiện và **giảm 1** khi tiếp tục mà chưa trả kết quả. Do đó vòng lặp không thể tiếp diễn vô hạn.
+Each time no match is found, `i` increases by exactly 1, while `n` is finite and constant. The number of unexamined positions, `n - i`, is a non-negative integer at the start of every active iteration and **decreases by 1** when continuing without returning. Therefore the loop cannot continue indefinitely.
 
-Kết hợp **bất biến + lập luận kết thúc** cho thấy thuật toán trả đúng đáp án và kết thúc trên mọi đầu vào thuộc phạm vi đã định.
+Combining **invariant + termination argument** shows that the algorithm returns the right answer and terminates on every input within the defined scope.
 
-### 7.3. Độ phức tạp
+### 7.3. Complexity
 
-Với danh sách dài `n`:
+For a list of length `n`:
 
-- **Tốt nhất:** `O(1)` thời gian khi phần tử đầu tiên khớp; chỉ cần một phép so sánh chính.
-- **Xấu nhất:** `O(n)` thời gian khi không có phần tử khớp hoặc chỉ khớp ở cuối.
-- **Bộ nhớ phụ:** `O(1)` vì chỉ cần `n` và `i`, không tạo một danh sách phụ tỉ lệ với `n`.
+- **Best case:** `O(1)` time when the first element matches; only one main comparison is needed.
+- **Worst case:** `O(n)` time when no element matches or only the last matches.
+- **Auxiliary space:** `O(1)` because only `n` and `i` are needed, without creating an auxiliary list proportional to `n`.
 
-Những phát biểu trên dùng mô hình xem phép truy cập một phần tử và phép so sánh là chi phí hằng số. Nếu từng phần tử là đối tượng rất lớn hoặc phép so sánh tốn nhiều thời gian, phải tính thêm chi phí đó. Nếu ta **lưu mọi hàng của bảng lần vết** vào bộ nhớ để gỡ lỗi, chi phí ghi log có thể là `O(n)`, nhưng đó là chi phí của công cụ quan sát chứ không phải bộ nhớ phụ của phiên bản thuật toán không ghi log.
+These statements use a model treating element access and comparison as constant cost. If elements are huge objects or comparisons are expensive, that cost must be included. If we **store every row of a trace table** in memory for debugging, logging overhead could be `O(n)`, yet that is the cost of the observation tool, not the auxiliary space of the non-logging version of the algorithm.
 
-## 8. Ví dụ thứ hai: thuật toán Euclid tìm ước chung lớn nhất
+## 8. Second Example: Euclid's Algorithm for Greatest Common Divisor
 
-Để thấy ba cách biểu diễn hữu ích với vòng lặp **biến đổi nhiều biến**, ta xét thuật toán Euclid tính **ước chung lớn nhất** (*greatest common divisor – GCD*).
+To see how the three representations help with loops that **transform multiple variables**, consider Euclid's algorithm computing the **greatest common divisor (GCD)**.
 
-**Đặc tả:** nhận hai số nguyên không âm `a` và `b`, không được đồng thời bằng 0. Trả về `gcd(a,b)`, tức số nguyên dương lớn nhất chia hết cả hai. Quy ước `gcd(a,0) = a` khi `a > 0`.
+**Specification:** receive two non-negative integers `a` and `b`, not both 0. Return `gcd(a,b)`, the largest positive integer dividing both. By convention `gcd(a,0) = a` when `a > 0`.
 
-### 8.1. Mã giả
+### 8.1. Pseudocode
 
 ```text
-THUẬT_TOÁN UCLN(a, b)
-    YÊU_CẦU: a, b là số nguyên không âm và a + b > 0
+ALGORITHM GCD(a, b)
+    REQUIRE: a, b are non-negative integers and a + b > 0
 
     WHILE b ≠ 0 DO
         r ← a MOD b
@@ -369,48 +369,48 @@ THUẬT_TOÁN UCLN(a, b)
     END WHILE
 
     RETURN a
-KẾT_THÚC
+END
 ```
 
-`a MOD b` là số dư khi chia `a` cho `b`; lệnh chỉ được dùng khi `b > 0`, điều này đúng trong thân vòng lặp bởi đầu vào không âm và điều kiện `b ≠ 0`.
+`a MOD b` is the remainder when dividing `a` by `b`; this operation may only be used when `b > 0`, which holds in the loop body because inputs are non-negative and `b ≠ 0`.
 
-**Thứ tự gán rất quan trọng.** Phải tính `r` trước khi thay giá trị `a`. Nếu gán `a ← b` rồi mới tính `a MOD b`, ta đang chia `b` cho chính nó, làm sai thuật toán.
+**Assignment order is crucial.** `r` must be computed before changing `a`. If we assigned `a ← b` first and then computed `a MOD b`, we would be dividing `b` by itself, breaking the algorithm.
 
-### 8.2. Sơ đồ luồng
+### 8.2. Flowchart
 
 ```mermaid
 flowchart TD
-    S([Bắt đầu]) --> V["Nhận a, b hợp lệ"]
+    S([Start]) --> V["Receive valid a, b"]
     V --> D{"b ≠ 0?"}
-    D -- "Có" --> R["r ← a MOD b"]
+    D -- "Yes" --> R["r ← a MOD b"]
     R --> A["a ← b"]
     A --> B["b ← r"]
     B --> D
-    D -- "Không" --> O["Trả về a"]
-    O --> E([Kết thúc])
+    D -- "No" --> O["Return a"]
+    O --> E([End])
 ```
 
-Lưu ý sơ đồ **giả định đã xác thực đầu vào** theo đặc tả. Nếu thiết kế một ứng dụng nhận chuỗi do người dùng nhập, sơ đồ tổng thể phải có nhánh xử lý lỗi kiểu và miền giá trị trước bước tính.
+Note that the flowchart **assumes inputs have already been validated** per specification. If designing an application accepting user-entered strings, the overall flowchart must include type and domain error-handling branches before the computation step.
 
-### 8.3. Bảng lần vết với `a = 48, b = 18`
+### 8.3. Trace Table for `a = 48, b = 18`
 
-| Vòng | `a` trước vòng | `b` trước vòng | `b ≠ 0` | `r = a MOD b` | `a, b` sau cập nhật |
+| Pass | `a` before pass | `b` before pass | `b ≠ 0` | `r = a MOD b` | `a, b` after update |
 | ---: | ---: | ---: | --- | ---: | --- |
-| 1 | 48 | 18 | Đúng | 12 | `(18, 12)` |
-| 2 | 18 | 12 | Đúng | 6 | `(12, 6)` |
-| 3 | 12 | 6 | Đúng | 0 | `(6, 0)` |
-| Kết thúc | 6 | 0 | Sai | Không tính | `RETURN 6` |
+| 1 | 48 | 18 | True | 12 | `(18, 12)` |
+| 2 | 18 | 12 | True | 6 | `(12, 6)` |
+| 3 | 12 | 6 | True | 0 | `(6, 0)` |
+| End | 6 | 0 | False | Not computed | `RETURN 6` |
 
-Ta được `gcd(48,18) = 6`. Bảng phản ánh rằng biến `a` **không giữ nguyên giá trị 48** mà thay đổi ở từng vòng; lần cuối `b = 0` thì **không thực hiện phép chia lấy dư**.
+We obtain `gcd(48,18) = 6`. The table reflects that `a` **does not stay 48** but changes on each pass; on the final pass `b = 0` so **modulo division is not executed**.
 
-### 8.4. Cài đặt Python và lập luận đúng đắn
+### 8.4. Python Implementation and Correctness Reasoning
 
 ```python
 def ucln(a: int, b: int) -> int:
     if type(a) is not int or type(b) is not int:
-        raise TypeError("a và b phải là số nguyên")
+        raise TypeError("a and b must be integers")
     if a < 0 or b < 0 or (a == 0 and b == 0):
-        raise ValueError("Cần a, b không âm và không đồng thời bằng 0")
+        raise ValueError("Need non-negative a, b not both 0")
 
     while b != 0:
         r = a % b
@@ -424,82 +424,82 @@ print(ucln(12, 0))   # 12
 print(ucln(0, 7))    # 7
 ```
 
-**Bất biến:** giá trị `gcd(a,b)` không đổi qua các vòng, vì với `b > 0` và `r = a MOD b`:
+**Invariant:** the value `gcd(a,b)` is unchanged across iterations, because for `b > 0` and `r = a MOD b`:
 
 $$
 \gcd(a,b)=\gcd(b,r).
 $$
 
-Sau mỗi vòng, `b` trở thành phần dư `r` thỏa `0 ≤ r < b`, nên `b` giảm nghiêm ngặt khi còn dương. Do đó vòng lặp kết thúc; khi `b = 0` thì `gcd(a,0)=a` (với `a>0`), là đáp án.
+After each pass, `b` becomes remainder `r` satisfying `0 ≤ r < b`, so `b` strictly decreases while positive. Therefore the loop terminates; when `b = 0`, `gcd(a,0)=a` (with `a>0`), which is the answer.
 
-Điểm đáng học ở ví dụ này là **bảng lần vết** giúp kiểm tra thứ tự cập nhật và **bất biến** giúp giải thích tại sao việc biến đổi `(a,b)` vẫn giữ được đại lượng cần tính.
+The key takeaway from this example is that **the trace table** helps verify update order while **the invariant** explains why transforming `(a,b)` still preserves the quantity being computed.
 
-## 9. Ví dụ thứ ba: biến tích lũy và nhánh điều kiện trong vòng lặp
+## 9. Third Example: Accumulator Variable and Conditional Branch Inside a Loop
 
-Xét bài toán tính tổng **các số dương** trong danh sách số nguyên. Một số có giá trị bằng 0 hoặc âm **không được cộng**.
+Consider the problem of summing **positive numbers** in an integer list. Any number equal to 0 or negative **must not be added**.
 
-### 9.1. Mã giả
+### 9.1. Pseudocode
 
 ```text
-THUẬT_TOÁN TongSoDuong(A)
-    tong ← 0
-    FOR mỗi gia_tri trong A DO
-        IF gia_tri > 0 THEN
-            tong ← tong + gia_tri
+ALGORITHM SumPositiveNumbers(A)
+    sum ← 0
+    FOR each value in A DO
+        IF value > 0 THEN
+            sum ← sum + value
         END IF
     END FOR
-    RETURN tong
-KẾT_THÚC
+    RETURN sum
+END
 ```
 
-### 9.2. Sơ đồ luồng
+### 9.2. Flowchart
 
 ```mermaid
 flowchart TD
-    S([Bắt đầu]) --> I["tong ← 0; i ← 0; n ← length(A)"]
+    S([Start]) --> I["sum ← 0; i ← 0; n ← length(A)"]
     I --> W{"i < n?"}
-    W -- "Có" --> C{"A[i] > 0?"}
-    C -- "Có" --> P["tong ← tong + A[i]"]
-    C -- "Không" --> U["i ← i + 1"]
+    W -- "Yes" --> C{"A[i] > 0?"}
+    C -- "Yes" --> P["sum ← sum + A[i]"]
+    C -- "No" --> U["i ← i + 1"]
     P --> U
     U --> W
-    W -- "Không" --> R["Trả về tong"]
-    R --> E([Kết thúc])
+    W -- "No" --> R["Return sum"]
+    R --> E([End])
 ```
 
-Sơ đồ dùng một biến `i` để thể hiện vòng `FOR mỗi giá trị` dưới dạng lặp chỉ số. Điều này không thay đổi tập phần tử được xử lý nếu danh sách ổn định và được duyệt theo đúng thứ tự.
+The flowchart uses a variable `i` to express `FOR each value` as index-based iteration. This does not change the set of processed elements if the list is stable and traversed in the proper order.
 
-### 9.3. Bảng lần vết cho `A = [3, -2, 0, 5]`
+### 9.3. Trace Table for `A = [3, -2, 0, 5]`
 
-| Vòng | `i` | `A[i]` | `A[i] > 0` | `tong` trước | `tong` sau |
+| Pass | `i` | `A[i]` | `A[i] > 0` | `sum` before | `sum` after |
 | ---: | ---: | ---: | --- | ---: | ---: |
-| Khởi tạo | 0 | — | — | — | 0 |
-| 1 | 0 | 3 | Đúng | 0 | 3 |
-| 2 | 1 | -2 | Sai | 3 | 3 |
-| 3 | 2 | 0 | Sai | 3 | 3 |
-| 4 | 3 | 5 | Đúng | 3 | 8 |
-| Kết thúc | 4 | Không đọc | `i < 4` sai | 8 | `RETURN 8` |
+| Init | 0 | — | — | — | 0 |
+| 1 | 0 | 3 | True | 0 | 3 |
+| 2 | 1 | -2 | False | 3 | 3 |
+| 3 | 2 | 0 | False | 3 | 3 |
+| 4 | 3 | 5 | True | 3 | 8 |
+| End | 4 | Not read | `i < 4` false | 8 | `RETURN 8` |
 
-Lần vết làm rõ rằng `tong` **không thay đổi** khi gặp số âm hoặc 0. Nếu người học nhầm `tong ← gia_tri` với `tong ← tong + gia_tri`, bảng sẽ cho thấy tổng bị ghi đè ở mỗi vòng.
+Tracing makes clear that `sum` **does not change** when encountering negative numbers or 0. If a learner confuses `sum ← value` with `sum ← sum + value`, the table will reveal that the sum is overwritten on every iteration.
 
-**Bất biến gợi ý:** trước vòng với chỉ số `i`, `tong` bằng tổng của **các giá trị dương trong tiền tố `A[0:i]`**. Khi một phần tử dương được cộng, bất biến duy trì; khi phần tử không dương bị bỏ qua, bất biến cũng duy trì. Sau khi duyệt hết, `tong` chính là đáp án.
+**Suggested invariant:** before the iteration with index `i`, `sum` equals the sum of **the positive values in the prefix `A[0:i]`**. When a positive element is added, the invariant is maintained; when a non-positive element is skipped, the invariant is also maintained. After scanning everything, `sum` is the answer.
 
-## 10. Chọn độ chi tiết của bảng lần vết
+## 10. Choosing the Granularity of a Trace Table
 
-Không phải mọi thuật toán đều cần bảng với một hàng cho từng lệnh máy. Cần chọn **điểm quan sát** phù hợp với điều đang muốn kiểm tra.
+Not every algorithm requires a table with one row per machine instruction. Choose **observation points** appropriate for what you want to check.
 
-| Loại thuật toán | Nên theo dõi | Lỗi thường được phát hiện |
+| Algorithm Type | What to Track | Bugs Commonly Caught |
 | --- | --- | --- |
-| Tìm kiếm tuyến tính | Chỉ số, phần tử xét, kết quả so sánh | Bỏ qua vị trí đầu/cuối, tiếp tục sau `return` |
-| Thuật toán Euclid | Hai biến `a,b`, số dư `r` | Gán sai thứ tự, chia cho 0 |
-| Thuật toán tính tổng | Tổng trước/sau, điều kiện chọn phần tử | Ghi đè biến tích lũy, cộng nhầm giá trị |
-| Tìm kiếm nhị phân | `left`, `right`, `mid`, nhánh được chọn | Dịch biên sai, vòng lặp không tiến triển |
-| Thuật toán sắp xếp | Chỉ số vòng ngoài/vòng trong, phần tử đổi chỗ | Đổi sai vị trí, vượt giới hạn |
-| Hàm đệ quy | Tham số mỗi lời gọi, điểm dừng, giá trị trả về | Thiếu điều kiện dừng, nhầm thứ tự trả kết quả |
+| Linear search | Index, inspected element, comparison result | Skipping first/last element, continuing after `return` |
+| Euclid's algorithm | Two variables `a,b`, remainder `r` | Wrong assignment order, division by 0 |
+| Summation algorithm | Sum before/after, element-selection condition | Overwriting accumulator, adding wrong values |
+| Binary search | `left`, `right`, `mid`, chosen branch | Wrong boundary shift, non-progressing loop |
+| Sorting algorithm | Outer/inner loop indices, swapped elements | Swapping wrong indices, out-of-bounds |
+| Recursive function | Parameters per call, base case, return value | Missing base case, wrong return-combination order |
 
-### 10.1. Một ví dụ theo dõi đệ quy
+### 10.1. An Example of Tracing Recursion
 
-Hàm tính giai thừa của số nguyên không âm:
+Factorial function for a non-negative integer:
 
 ```python
 def giai_thua(n: int) -> int:
@@ -508,175 +508,175 @@ def giai_thua(n: int) -> int:
     return n * giai_thua(n - 1)
 ```
 
-Với `giai_thua(3)`, lời gọi đi sâu rồi trả ngược:
+For `giai_thua(3)`, calls go deeper and then return upward:
 
 ```text
-Gọi giai_thua(3)
-  Gọi giai_thua(2)
-    Gọi giai_thua(1)
-      Gọi giai_thua(0) → 1
-    Trả 1 × 1 = 1
-  Trả 2 × 1 = 2
-Trả 3 × 2 = 6
+Call giai_thua(3)
+  Call giai_thua(2)
+    Call giai_thua(1)
+      Call giai_thua(0) → 1
+    Return 1 × 1 = 1
+  Return 2 × 1 = 2
+Return 3 × 2 = 6
 ```
 
-Bảng cho đệ quy có thể thêm các cột **độ sâu ngăn xếp**, **tham số n** và **giá trị đang chờ trả về**. Đừng ghi một giá trị trả về khi lời gọi con **chưa hoàn thành**. Trong hệ thống thật, cần kiểm tra miền đầu vào và giới hạn độ sâu ngăn xếp; ví dụ ở trên giả định `n` là số nguyên không âm.
+A trace table for recursion can include columns for **stack depth**, **parameter n**, and **pending return value**. Do not fill in a return value before the child call **has completed**. In real systems, input domain and recursion depth limits must be checked; the example above assumes `n` is a non-negative integer.
 
-### 10.2. Lần vết không giống đo hiệu năng
+### 10.2. Tracing Is Not Performance Measurement
 
-Một bảng có `n` hàng không trực tiếp cho biết chương trình mất bao nhiêu mili giây. Bảng mô tả **các bước logic**. Để đo thời gian thật, còn phải xét CPU, trình biên dịch/interpreter, cấu trúc dữ liệu, cache, hệ điều hành và I/O. Việc thêm lệnh ghi log ở mỗi bước còn có thể làm chương trình chậm đi.
+A table with `n` rows does not directly tell how many milliseconds a program takes. The table describes **logical steps**. Measuring real time also involves CPU, compiler/interpreter, data structures, cache, OS, and I/O. Adding logging statements at every step can even slow the program down.
 
-**Phân tích độ phức tạp** dùng số phép toán theo kích thước đầu vào và mô hình chi phí, còn **lần vết** mô tả một trường hợp cụ thể. Hai cách kiểm tra bổ sung cho nhau.
+**Complexity analysis** uses operation counts in terms of input size and a cost model, whereas **tracing** describes a single concrete instance. The two verification methods complement each other.
 
-## 11. Những lỗi thường gặp khi viết, vẽ và lần vết
+## 11. Common Mistakes When Writing, Drawing, and Tracing
 
-| Lỗi | Dấu hiệu | Cách sửa |
+| Mistake | Symptom | Fix |
 | --- | --- | --- |
-| Nhầm phép gán và so sánh | Dùng `i = i + 1` mà không nói rõ ý là gán | Dùng `i ← i + 1` trong mã giả |
-| Sai ranh giới vòng lặp | Đọc `A[n]` hoặc bỏ sót `A[n-1]` | Với chỉ số từ 0, dùng `0 ≤ i < n` |
-| Không cập nhật biến vòng lặp | Điều kiện luôn đúng, chương trình lặp mãi | Xác định biến làm vòng lặp tiến triển |
-| Quên trường hợp rỗng | Truy cập phần tử đầu khi danh sách không có phần tử | Xét `n = 0` trước khi đọc `A[0]` |
-| Nhánh sơ đồ không gắn nhãn | Không biết «Có/Không» đi đâu | Gắn nhãn cho mọi nhánh quyết định |
-| Vẽ nhánh sau `RETURN` vẫn tiếp tục | Bảng ghi bước không thể xảy ra | Dừng lần vết tại `RETURN` |
-| Ghi biến sau cập nhật ở cột «trước» | Bảng cho kết quả sai dù mã giả đúng | Định nghĩa thời điểm quan sát cho từng cột |
-| Nhầm `BREAK` với `RETURN` | Thoát vòng lặp bị hiểu là thoát hàm | Mô tả rõ phạm vi mỗi lệnh |
-| Bỏ qua đầu vào không hợp lệ | Xem lỗi dữ liệu như kết quả «không tìm thấy» | Xác định hợp đồng đầu vào và lỗi riêng |
-| Xem vài lần chạy đúng là chứng minh | Thuật toán có thể sai ở biên hoặc quy mô khác | Dùng bất biến, lập luận kết thúc và kiểm thử |
+| Confusing assignment and comparison | Writing `i = i + 1` without clarifying it means assignment | Use `i ← i + 1` in pseudocode |
+| Wrong loop boundary | Reading `A[n]` or skipping `A[n-1]` | With 0-based indexing, use `0 ≤ i < n` |
+| Not updating loop variable | Condition stays true forever, infinite loop | Identify the variable driving loop progress |
+| Forgetting empty case | Accessing first element when list has none | Check `n = 0` before reading `A[0]` |
+| Unlabeled flowchart branches | Unclear where "Yes/No" goes | Label every decision branch |
+| Drawing flow continuing after `RETURN` | Table records impossible steps | Stop tracing at `RETURN` |
+| Recording post-update value in "before" column | Table yields wrong numbers despite right pseudocode | Define observation timing for each column |
+| Confusing `BREAK` with `RETURN` | Exiting a loop mistaken for exiting the function | Clearly specify the scope of each statement |
+| Ignoring invalid inputs | Treating data errors like "not found" | Define input contract and separate error handling |
+| Treating a few passing runs as proof | Algorithm may fail at boundaries or another scale | Use invariants, termination arguments, and testing |
 
-### Phân biệt `RETURN`, `BREAK` và `CONTINUE`
+### Distinguishing `RETURN`, `BREAK`, and `CONTINUE`
 
-- `RETURN` kết thúc **lần gọi hàm hiện tại** và trả về một giá trị (hoặc không, tùy ngôn ngữ).
-- `BREAK` thường thoát khỏi **vòng lặp gần nhất**, sau đó tiếp tục lệnh phía sau vòng lặp.
-- `CONTINUE` bỏ qua phần còn lại của **vòng lặp hiện tại** và chuyển tới lần lặp kế tiếp theo quy tắc ngôn ngữ.
+- `RETURN` ends the **current function call** and returns a value (or nothing, depending on language).
+- `BREAK` typically exits the **nearest enclosing loop**, then continues with statements after the loop.
+- `CONTINUE` skips the rest of the **current loop iteration** and moves to the next iteration per language rules.
 
-Khi chuyển mã giả sang sơ đồ, ba thao tác tạo **ba đường đi khác nhau**. Ví dụ tìm kiếm tuyến tính dùng `RETURN i`, vì mục tiêu là kết thúc cả phép tìm kiếm ngay khi gặp vị trí đầu tiên phù hợp.
+When translating pseudocode to a flowchart, these three statements create **three distinct paths**. For example, linear search uses `RETURN i`, because the goal is to terminate the entire search immediately upon finding the first matching position.
 
-## 12. Cách tự kiểm tra tính nhất quán giữa ba biểu diễn
+## 12. How to Self-Check Consistency Across the Three Representations
 
-Một phương pháp đối chiếu hiệu quả:
+An effective cross-checking workflow:
 
-**Bước 1 — Kiểm tra hợp đồng.** Mã giả, sơ đồ và bảng dùng cùng danh sách, giá trị tìm, chỉ số gốc, điều kiện đầu ra và cách báo lỗi.
+**Step 1 — Check the contract.** Pseudocode, flowchart, and table use the same list, search value, base index, output condition, and error reporting.
 
-**Bước 2 — Ánh xạ từng khối.** Mỗi phép gán, điều kiện và bước trả kết quả trong mã giả có đường tương ứng trên sơ đồ. Không tự thêm nhánh hoặc bỏ điều kiện.
+**Step 2 — Map block by block.** Every assignment, condition, and return step in pseudocode has a corresponding path in the flowchart. Do not invent extra branches or drop conditions.
 
-**Bước 3 — Dò từng trạng thái.** Bắt đầu từ giá trị khởi tạo, đi theo sơ đồ. Ở mỗi nhánh, dùng **giá trị của biến tại thời điểm đó** để quyết định Có/Không. Ghi dữ liệu vào bảng.
+**Step 3 — Step through states.** Starting from initial values, follow the flowchart. At each branch, use **the variable values at that moment** to decide Yes/No. Record the data in the table.
 
-**Bước 4 — Thử các trường hợp biên.** Ít nhất gồm đầu vào rỗng, phần tử ở đầu, phần tử ở cuối, có nhiều phần tử giống nhau và không tìm thấy.
+**Step 4 — Test edge cases.** At a minimum include empty input, element at start, element at end, multiple duplicates, and not found.
 
-**Bước 5 — Kiểm tra kết thúc.** Mọi đường thực thi hợp lệ có kết thúc không? Có biến đo độ tiến triển hoặc điều kiện khác bảo đảm không lặp vô hạn không?
+**Step 5 — Check termination.** Do all valid execution paths terminate? Is there a progress-measuring variable or other condition ensuring no infinite loop?
 
-**Bước 6 — Lập luận đúng đắn.** Xác định bất biến, chứng minh khởi tạo–duy trì–kết thúc; đối chiếu với yêu cầu tìm vị trí đầu tiên.
+**Step 6 — Reason about correctness.** Identify the invariant, prove initialization–maintenance–termination; compare against the first-position requirement.
 
-### Gợi ý bộ tình huống để tự kiểm tra
+### Suggested Self-Check Test Suite
 
-| Đầu vào `A` | `x` | Kết quả đúng | Trường hợp được kiểm tra |
+| Input `A` | `x` | Expected Result | Case Tested |
 | --- | ---: | ---: | --- |
-| `[]` | 7 | -1 | Danh sách rỗng |
-| `[7]` | 7 | 0 | Một phần tử trùng |
-| `[5]` | 7 | -1 | Một phần tử không trùng |
-| `[7, 1, 2]` | 7 | 0 | Tìm ở đầu |
-| `[4, 6, 7]` | 7 | 2 | Tìm ở cuối |
-| `[4, 7, 2, 7]` | 7 | 1 | Nhiều phần tử trùng, lấy vị trí đầu |
-| `[4, 9, 2, 9]` | 7 | -1 | Không tìm thấy trong danh sách dài |
+| `[]` | 7 | -1 | Empty list |
+| `[7]` | 7 | 0 | Single matching element |
+| `[5]` | 7 | -1 | Single non-matching element |
+| `[7, 1, 2]` | 7 | 0 | Match at start |
+| `[4, 6, 7]` | 7 | 2 | Match at end |
+| `[4, 7, 2, 7]` | 7 | 1 | Multiple duplicates, take first |
+| `[4, 9, 2, 9]` | 7 | -1 | Not found in longer list |
 
-Các trường hợp này **làm tăng độ tin cậy** cho mã giả và bản hiện thực, nhưng không thay thế lập luận tổng quát cho mọi đầu vào.
+These cases **increase confidence** in the pseudocode and implementation, yet do not replace general reasoning over all inputs.
 
-## 13. Ứng dụng trong chương trình và hệ thống thực tế
+## 13. Applications in Real Programs and Systems
 
-### 13.1. API và quy tắc nghiệp vụ
+### 13.1. APIs and Business Rules
 
-Giả sử một dịch vụ xét học viên có đủ điều kiện đăng ký một học phần. Mã giả có thể tách:
+Suppose a service checks whether a learner is eligible to enroll in a course module. Pseudocode can separate:
 
 ```text
-Nhận yêu cầu đăng ký
-Kiểm tra mã học viên và mã lớp hợp lệ
-Đọc trạng thái cần thiết từ cơ sở dữ liệu
-IF học viên đã đăng ký THEN trả kết quả "trùng đăng ký"
-IF chưa đạt tiên quyết THEN trả "thiếu điều kiện"
-IF lớp không còn chỗ THEN trả "hết chỗ"
-Tạo đăng ký theo cơ chế giao dịch phù hợp
-Trả kết quả thành công
+Receive enrollment request
+Validate learner ID and class ID format
+Read required state from database
+IF learner already enrolled THEN return "duplicate enrollment"
+IF prerequisites not met THEN return "missing prerequisites"
+IF class has no remaining seats THEN return "class full"
+Create enrollment using appropriate transaction mechanism
+Return success result
 ```
 
-Sơ đồ luồng giúp kiểm tra **thứ tự các nhánh lỗi** và xem tất cả đường đi có phản hồi hay không. Bảng lần vết giúp tái hiện một yêu cầu cụ thể với dữ liệu trạng thái đã biết.
+A flowchart helps check **the order of error branches** and whether every path produces a response. A trace table helps reproduce a specific request given known state data.
 
-Tuy nhiên, khi **nhiều yêu cầu chạy đồng thời**, bảng lần vết của một yêu cầu không đủ để phát hiện mọi lỗi cạnh tranh. Ta còn phải mô hình hóa **sự xen kẽ thao tác**, trạng thái chia sẻ và cơ chế giao dịch/nguyên tử để không đăng ký vượt số chỗ. Đây là nơi tư duy thuật toán kết nối với cơ sở dữ liệu, hệ điều hành và mạng.
+However, when **multiple requests run concurrently**, a trace table for a single request cannot catch all race-condition bugs. We must also model **operation interleaving**, shared state, and transactional/atomic mechanisms so the class is not overbooked. This is where algorithmic thinking connects with databases, operating systems, and networking.
 
-### 13.2. Gỡ lỗi chương trình
+### 13.2. Debugging Programs
 
-Khi kết quả không đúng, ta có thể đặt **điểm dừng** (*breakpoint*) hoặc ghi log những biến chính, rồi đối chiếu với bảng lần vết dự kiến. Ví dụ ở tìm kiếm tuyến tính:
+When results are wrong, we can set **breakpoints** or log key variables, then compare against the expected trace table. For linear search:
 
-- Giá trị `i` có nằm trong phạm vi hợp lệ không?
-- Điều kiện so sánh có dùng đúng giá trị `x` không?
-- Có tăng `i` khi so sánh sai không?
-- Chương trình có dừng ngay khi tìm thấy vị trí đầu tiên không?
+- Is `i` within valid bounds?
+- Does the comparison condition use the right value `x`?
+- Is `i` incremented when comparison is false?
+- Does the program stop immediately upon finding the first position?
 
-Khi xử lý dữ liệu nhạy cảm, việc ghi log phải tuân theo quy tắc bảo vệ thông tin; không cần ghi toàn bộ danh sách hay thông tin cá nhân nếu chỉ cần chỉ số và kết quả điều kiện để tái hiện lỗi.
+When handling sensitive data, logging must obey data-protection rules; there is no need to log an entire list or personal information if only indices and condition outcomes are needed to reproduce the bug.
 
-### 13.3. Từ sơ đồ đến tự động hóa
+### 13.3. From Flowcharts to Automation
 
-Sơ đồ luồng còn hữu ích cho quy trình nhiều bước: xử lý đơn hàng, bộ lọc dữ liệu, trình cài đặt hoặc kịch bản kiểm thử. Nhưng một sơ đồ **quy trình nghiệp vụ** có thể mô tả sự phối hợp giữa người, dịch vụ và kho dữ liệu, còn **sơ đồ luồng thuật toán** thường mô tả logic xử lý của một phép tính cụ thể. Cần nêu đúng phạm vi trước khi dùng chung ký hiệu.
+Flowcharts are also useful for multi-step workflows: order processing, data pipelines, installers, or test scenarios. However, a **business process diagram** may depict coordination among people, services, and data stores, whereas an **algorithm flowchart** typically describes the processing logic of a specific computation. Scope must be stated clearly before sharing notation.
 
-## 14. Bài tập tự luyện
+## 14. Self-Practice Exercises
 
-### Bài 1 — Viết mã giả từ yêu cầu
+### Exercise 1 — Writing Pseudocode from Requirements
 
-Cho danh sách `A` gồm các số nguyên. Hãy viết mã giả trả về **số lượng phần tử chẵn** trong danh sách. Với `A = [2, 5, 8, 8, 3]`, hãy lập bảng lần vết gồm chỉ số, giá trị xét và biến đếm sau vòng.
+Given an integer list `A`. Write pseudocode returning **the count of even elements** in the list. For `A = [2, 5, 8, 8, 3]`, construct a trace table showing index, inspected value, and counter after each pass.
 
-**Gợi ý:** bắt đầu `dem ← 0`; duyệt mỗi phần tử; nếu `A[i] MOD 2 = 0` thì tăng `dem`. Các giá trị sau từng vòng là `1, 1, 2, 3, 3`; kết quả cuối là **3**. Danh sách rỗng trả 0.
+**Hint:** start with `count ← 0`; iterate over each element; if `A[i] MOD 2 = 0`, increment `count`. Values after each iteration are `1, 1, 2, 3, 3`; final result is **3**. Empty list returns 0.
 
-### Bài 2 — Tìm lỗi sơ đồ
+### Exercise 2 — Finding a Flowchart Error
 
-Một sơ đồ tìm kiếm tuyến tính khởi tạo `i = 0` và kiểm tra `i ≤ length(A)` trước khi đọc `A[i]`. Hãy chỉ ra lỗi, vẽ lại điều kiện đúng và lần vết với danh sách rỗng.
+A linear-search flowchart initializes `i = 0` and checks `i ≤ length(A)` before reading `A[i]`. Point out the error, redraw the correct condition, and trace it with an empty list.
 
-**Đáp án đối chiếu:** phải kiểm tra `i < length(A)`. Với danh sách rỗng, `0 < 0` sai nên đi thẳng đến `RETURN -1`, không được truy cập `A[0]`.
+**Reference answer:** must check `i < length(A)`. With an empty list, `0 < 0` is false so it goes straight to `RETURN -1` without accessing `A[0]`.
 
-### Bài 3 — Bảng lần vết thuật toán Euclid
+### Exercise 3 — Trace Table for Euclid's Algorithm
 
-Áp dụng thuật toán Euclid để tính `gcd(84,30)`. Ghi từng vòng với cột `a`, `b`, `r` và cặp sau cập nhật.
+Apply Euclid's algorithm to compute `gcd(84,30)`. Record each pass with columns `a`, `b`, `r`, and updated pair.
 
-**Đáp án đối chiếu:**
+**Reference answer:**
 
 ```text
 (84,30): r = 24  → (30,24)
 (30,24): r = 6   → (24,6)
 (24,6):  r = 0   → (6,0)
-Trả về 6.
+Return 6.
 ```
 
-### Bài 4 — Nhánh Có/Không
+### Exercise 4 — Yes/No Branching
 
-Viết mã giả xét một điểm nguyên từ 0 đến 100: nếu `diem ≥ 50` thì trả `"Đạt"`, ngược lại trả `"Chưa đạt"`. Vẽ sơ đồ có một hình quyết định; lập bảng cho các điểm `49`, `50` và `51`.
+Write pseudocode checking an integer score from 0 to 100: if `score ≥ 50` return `"Pass"`, otherwise return `"Fail"`. Draw a flowchart with one decision diamond; build a table for scores `49`, `50`, and `51`.
 
-**Gợi ý:** chỉ có một phép so sánh chính. `49` vào nhánh Không; `50` và `51` vào nhánh Có. Tại ngưỡng, dấu `≥` khác `>`.
+**Hint:** only one main comparison. `49` takes the No branch; `50` and `51` take the Yes branch. At the threshold, `≥` differs from `>`.
 
-### Bài 5 — Chứng minh bằng bất biến
+### Exercise 5 — Proof by Invariant
 
-Với thuật toán tính tổng các số dương ở phần 9, hãy phát biểu bất biến vòng lặp và chứng minh khởi tạo, duy trì, kết thúc. Điều gì xảy ra với danh sách `[-2, 0, -4]`?
+For the sum-of-positives algorithm in Section 9, state the loop invariant and prove initialization, maintenance, and termination. What happens with the list `[-2, 0, -4]`?
 
-**Gợi ý:** biến `tong` luôn bằng tổng các số dương đã xét. Vì không có số dương, `tong` giữ bằng 0 và hàm trả **0**.
+**Hint:** variable `sum` always equals the sum of positive numbers examined so far. Because there are no positive numbers, `sum` stays 0 and the function returns **0**.
 
-### Bài 6 — So sánh hai hiện thực
+### Exercise 6 — Comparing Two Implementations
 
-Viết lại thuật toán tìm kiếm tuyến tính bằng `FOR`, không dùng `WHILE`. Hai bản có cùng kết quả không nếu `A = [4, 9, 2, 9]` và `x = 9`? Hãy chỉ ra điểm tương ứng giữa biến chỉ số của hai bản.
+Rewrite linear search using `FOR` instead of `WHILE`. Do both versions return the same result if `A = [4, 9, 2, 9]` and `x = 9`? Point out the correspondence between index variables of the two versions.
 
-**Gợi ý:** cả hai phải trả `1`; `FOR` tự quản lý thứ tự duyệt, còn `WHILE` cập nhật `i` tường minh. Nếu bản `FOR` tiếp tục chạy và ghi đè kết quả khi gặp `9` ở vị trí 3, nó đã **đổi đặc tả** từ «đầu tiên» thành «cuối cùng».
+**Hint:** both must return `1`; `FOR` manages iteration order automatically, while `WHILE` updates `i` explicitly. If the `FOR` version keeps running and overwrites the result upon seeing `9` at index 3, it has **changed the specification** from "first" to "last."
 
-### Bài 7 — Lần vết hàm đệ quy
+### Exercise 7 — Tracing a Recursive Function
 
-Vẽ sơ đồ gọi/trả về cho `giai_thua(4)` và tính số lần gọi hàm, bao gồm lời gọi cơ sở `giai_thua(0)`.
+Draw the call/return diagram for `giai_thua(4)` and count the number of function calls, including the base call `giai_thua(0)`.
 
-**Đáp án:** có **5** lần gọi với `n = 4,3,2,1,0`; kết quả là `4! = 24`. Nếu chỉ ghi bốn phép nhân mà quên lời gọi cơ sở, bảng chưa mô tả toàn bộ tiến trình tính.
+**Answer:** there are **5** calls with `n = 4,3,2,1,0`; the result is `4! = 24`. If you only record four multiplications and forget the base call, the table does not describe the entire computation process.
 
-## 15. Bảng kiểm trước khi hoàn thiện một thuật toán
+## 15. Checklist Before Finalizing an Algorithm
 
-1. **Đặc tả:** đầu vào, đầu ra, trường hợp lỗi, chỉ số và tiêu chí đúng đã rõ chưa?
-2. **Mã giả:** câu lệnh gán, so sánh, điều kiện, lặp và trả về có thống nhất ký hiệu không?
-3. **Sơ đồ luồng:** mọi nhánh quyết định có nhãn, mọi vòng quay về đúng điểm kiểm tra và mọi đường hợp lệ đều kết thúc không?
-4. **Bảng lần vết:** đã chọn đầu vào, quy tắc mỗi hàng, thời điểm cập nhật và ghi đúng nhánh thực sự chạy chưa?
-5. **Trường hợp biên:** đã thử rỗng, một phần tử, đầu/cuối, trùng lặp và không tìm thấy chưa?
-6. **Tính đúng đắn:** có bất biến phù hợp và lập luận khi vòng lặp kết thúc không?
-7. **Độ phức tạp:** đã tách chi phí thuật toán khỏi chi phí ghi log, I/O và môi trường thực thi chưa?
-8. **Chuyển thành chương trình:** phép so sánh, kiểu dữ liệu, giới hạn và các lỗi đã được cài đúng theo hợp đồng chưa?
+1. **Specification:** are inputs, outputs, error cases, indexing, and correctness criteria clear?
+2. **Pseudocode:** do assignment, comparison, conditional, loop, and return statements use consistent notation?
+3. **Flowchart:** is every decision branch labeled, does every loop return to the right check, and do all valid paths terminate?
+4. **Trace table:** have you chosen inputs, per-row rules, update timing, and recorded only the branch actually taken?
+5. **Edge cases:** have you tested empty, single-element, start/end, duplicates, and not-found?
+6. **Correctness:** is there a suitable invariant and reasoning when the loop ends?
+7. **Complexity:** have algorithm costs been separated from logging, I/O, and runtime environment costs?
+8. **Translating to code:** are comparisons, data types, bounds, and error cases implemented according to contract?
 
-**Ghi nhớ:** **mã giả** diễn đạt *thuật toán làm gì theo thứ tự nào*; **sơ đồ luồng** diễn đạt *đường điều khiển qua các nhánh và vòng lặp*; **bảng lần vết** diễn đạt *các giá trị thực sự thay đổi ra sao trên một đầu vào*. Kết hợp chúng với đặc tả, kiểm thử trường hợp biên và bất biến vòng lặp giúp chuyển một ý tưởng giải quyết vấn đề thành chương trình có thể kiểm tra và giải thích.
+**Remember:** **pseudocode** expresses *what the algorithm does and in what order*; a **flowchart** expresses *control paths through branches and loops*; a **trace table** expresses *how values actually change on a specific input*. Combining them with specifications, edge-case testing, and loop invariants turns a problem-solving idea into a verifiable and explainable program.

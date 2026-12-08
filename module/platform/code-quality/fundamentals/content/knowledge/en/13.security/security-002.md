@@ -1,149 +1,149 @@
-# Kiểm tra dữ liệu theo miền giá trị và ngữ cảnh sử dụng
+# Validating Data by Value Domain and Usage Context
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một dữ liệu **đúng kiểu** vẫn có thể không hợp lệ hoặc không an toàn đối với một thao tác cụ thể.
-2. Phân biệt **kiểm tra cú pháp, miền giá trị, quy tắc nghiệp vụ và ngữ cảnh sử dụng**; xác định ranh giới tin cậy cần kiểm tra.
-3. Thiết kế quá trình **diễn giải → chuẩn hóa có chủ đích → kiểm tra → sử dụng an toàn** mà không tự ý thay đổi ý nghĩa dữ liệu.
-4. Phân biệt kiểm tra đầu vào với **truy vấn tham số hóa, mã hóa đầu ra theo ngữ cảnh và kiểm tra quyền**.
-5. Viết và kiểm thử một bộ kiểm tra dữ liệu Java có điều kiện biên rõ ràng, đồng thời giải thích được các giới hạn của nó.
+1. Explain why data of the **right type** can still be invalid or unsafe for a specific operation.
+2. Distinguish **syntax validation, value domains, business rules, and usage context**; identify trust boundaries requiring checks.
+3. Design a pipeline of **parsing → purposeful normalization → validation → safe use** without silently altering data meaning.
+4. Distinguish input validation from **parameterized queries, contextual output encoding, and authorization checks**.
+5. Write and test a Java validation suite with clear boundary conditions, while explaining its limitations.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Bảo mật là một chiều chất lượng quan trọng: chương trình cần từ chối dữ liệu vi phạm hợp đồng, ngăn dữ liệu không đáng tin thay đổi ý nghĩa của lệnh và bảo vệ các hành động mà người gọi không được phép thực hiện.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the qualities that determine whether source code is **reliable, understandable, and maintainable**. Security is an essential quality dimension: programs must reject data that violates contracts, prevent untrusted data from altering command semantics, and protect actions the caller is not permitted to perform.
 
-Một sai lầm thường gặp là chỉ hỏi: **“Chuỗi này có hợp lệ không?”**. Câu hỏi chính xác hơn là: **“Giá trị này có hợp lệ cho trường dữ liệu, nghiệp vụ và vị trí sử dụng cụ thể hay không?”**. Cùng một chuỗi có thể phù hợp để hiển thị như lời nhắn, nhưng không phù hợp làm mã sản phẩm, đường dẫn tệp hoặc tên bảng SQL.
+A common mistake is asking only: **"Is this string valid?"**. A more accurate question is: **"Is this value valid for this specific field, business operation, and usage location?"**. The same string might be appropriate to display as a customer note, yet inappropriate as a product SKU, file path, or SQL table name.
 
-## 1. Vì sao kiểm tra theo ngữ cảnh?
+## 1. Why Validate by Context?
 
-Giả sử một API nhận ba trường:
+Suppose an API receives three fields:
 
 ~~~json
 {
   "sku": "SP-001",
   "quantity": 2,
-  "note": "Giao sau 18 giờ"
+  "note": "Deliver after 6 PM"
 }
 ~~~
 
-Cả **sku** và **note** đều là chuỗi, nhưng hợp đồng khác nhau:
+Both **sku** and **note** are strings, yet their contracts differ:
 
-- **sku** là mã sản phẩm: có thể chỉ cho phép chữ cái Latin không dấu, chữ số và dấu gạch nối, có giới hạn độ dài; phải tồn tại trong danh mục sản phẩm.
-- **quantity** là số lượng đặt mua: phải là số nguyên trong khoảng cho phép, ví dụ từ 1 đến 100 cho một dòng hàng.
-- **note** là lời nhắn tự do: có thể có tiếng Việt, dấu câu, ký hiệu toán học, thậm chí chứa các ký tự **<** và **>** với ý nghĩa văn bản. Nhưng khi đưa note vào trang HTML, ứng dụng phải xuất nó như **văn bản**, không để trình duyệt hiểu thành mã HTML.
+- **sku** is a product code: it may allow only unaccented Latin letters, digits, and hyphens, with a length limit; it must exist in the product catalog.
+- **quantity** is an order quantity: it must be an integer within an allowed range, such as 1 to 100 per line item.
+- **note** is a free-form message: it may contain Vietnamese, punctuation, mathematical symbols, and even **<** and **>** characters as literal text. However, when rendering note into an HTML page, the application must output it as **text**, not let the browser interpret it as HTML markup.
 
-Chỉ kiểm tra **quantity là int**, **sku là String** hay **note không null** chưa đủ. Ngược lại, cấm mọi ký tự đặc biệt trong note để “chống XSS” vừa gây mất dữ liệu hợp lệ, vừa không thay thế được biện pháp mã hóa khi render.
+Simply checking that **quantity is an int**, **sku is a String**, or **note is non-null** is not enough. Conversely, banning all special characters in note to "prevent XSS" both corrupts valid data and fails to replace proper encoding during rendering.
 
-### Bốn tầng câu hỏi
+### Four Layers of Questions
 
-| Tầng kiểm tra | Câu hỏi | Ví dụ |
+| Validation Layer | Question | Example |
 | --- | --- | --- |
-| **Kiểu và cấu trúc** | Dữ liệu có đọc được theo schema không? | quantity là số nguyên, các trường có đúng kiểu |
-| **Miền giá trị** | Giá trị có thuộc tập được phép cho trường này không? | quantity từ 1–100, SKU theo định dạng đã công bố |
-| **Nghiệp vụ và trạng thái** | Giá trị có hợp lệ với sản phẩm, tài khoản, thời điểm và trạng thái hiện tại không? | SKU tồn tại, còn được bán, số lượng không vượt giới hạn hiện hành |
-| **Ngữ cảnh sử dụng** | Khi đưa giá trị tới database, HTML, URL, shell hoặc tệp, nó có được xử lý an toàn theo ngữ pháp của đích không? | SQL có tham số, HTML được escape theo ngữ cảnh, URL đích được hạn chế |
+| **Type and structure** | Can the data be parsed according to the schema? | quantity is an integer, fields have expected types |
+| **Value domain** | Does the value belong to the allowed set for this field? | quantity between 1–100, SKU matches published format |
+| **Business rules and state** | Is the value valid for the product, account, time, and current state? | SKU exists, is still for sale, quantity does not exceed current limits |
+| **Usage context** | When passing the value to a database, HTML, URL, shell, or file, is it handled safely under the target's grammar? | Parameterized SQL, contextually escaped HTML, restricted target URL |
 
-Một trường có thể vượt qua ba tầng đầu nhưng vẫn gây nguy hiểm nếu tầng cuối dùng sai cơ chế. Ví dụ, ghi chú khách hàng hoàn toàn hợp lệ nhưng được nối trực tiếp vào HTML không mã hóa có thể khiến trình duyệt diễn giải nó thành markup.
+A field can pass the first three layers and still pose danger if the last layer uses the wrong mechanism. For example, a completely valid customer note concatenated directly into unescaped HTML can cause the browser to interpret it as markup.
 
-## 2. Miền giá trị không chỉ là độ dài và regex
+## 2. Value Domains Are More Than Length and Regex
 
-**Miền giá trị (domain of values)** là tập giá trị có ý nghĩa theo hợp đồng. Nó có thể được xác định bằng kiểu dữ liệu, khoảng số, tập liệt kê, định dạng, quan hệ giữa nhiều trường hoặc dữ liệu tham chiếu.
+A **value domain** is the set of meaningful values defined by a contract. It can be specified by data type, numeric range, enumeration, format, cross-field relationships, or reference data.
 
-| Dữ liệu | Kiểm tra có thể phù hợp | Điều cần làm rõ |
+| Data | Potentially Appropriate Checks | What Must Be Clarified |
 | --- | --- | --- |
-| Số lượng hàng | Số nguyên dương, có giới hạn trên | Giới hạn theo dòng, theo đơn hay theo tồn kho? |
-| Giá tiền | Không âm, đơn vị tiền, độ chính xác được phép, giới hạn hợp lý | Giá do server quyết định hay có thể do client gửi? |
-| Mã sản phẩm | Tập ký tự, độ dài, quy tắc viết hoa/thường, tồn tại trong catalog | Mã có phân biệt chữ hoa/thường không? Có mã quốc tế không? |
-| Ngày giao | Ngày hợp lệ và thuộc khoảng hỗ trợ | Ngày theo múi giờ nào? Có ngày nghỉ hoặc giờ cắt đơn không? |
-| Trạng thái đơn | Một trong các trạng thái đã định nghĩa | Chuyển từ trạng thái hiện tại sang trạng thái mới có hợp lệ không? |
-| Địa chỉ email | Cấu trúc và độ dài theo hợp đồng, lưu/so sánh nhất quán | Email xác minh quyền sở hữu thế nào? Có hỗ trợ quốc tế hóa không? |
-| Lời nhắn | Độ dài và quy định điều khiển ký tự phù hợp | Có chấp nhận xuống dòng, emoji, dấu câu không? |
-| Đường dẫn truy xuất tài liệu | ID tài liệu hoặc đường dẫn hợp lệ trong phạm vi được cấp quyền | Đường dẫn này có thoát thư mục được phép không? |
-| URL phía server sẽ gọi | Scheme, host, cổng, đích mạng và chính sách redirect | Có nguy cơ truy cập dịch vụ nội bộ ngoài ý muốn không? |
+| Item quantity | Positive integer with an upper bound | Is the limit per line, per order, or based on inventory? |
+| Price | Non-negative, currency unit, allowed precision, reasonable bound | Does the server decide the price, or can the client submit one? |
+| Product code | Character set, length, case rules, exists in catalog | Is the code case-sensitive? Are international codes allowed? |
+| Delivery date | Valid date within supported window | Which timezone? Are there holidays or order cutoff times? |
+| Order status | One of the defined states | Is transitioning from current status to new status allowed? |
+| Email address | Structure and length per contract, consistent storage/comparison | How is ownership verified? Is internationalization supported? |
+| Note | Length and appropriate control-character rules | Are newlines, emojis, or punctuation accepted? |
+| Document access path | Document ID or valid path within granted scope | Can this path escape the permitted directory? |
+| URL fetched by server | Scheme, host, port, network destination, and redirect policy | Is there a risk of unintended access to internal services? |
 
-Ví dụ, hai giá trị **0** và **-1** đều là số nguyên hợp lệ theo kiểu **int**, nhưng không hợp lệ nếu số lượng yêu cầu phải dương. **999999999** cũng là int nhưng có thể vượt năng lực xử lý của nghiệp vụ. Vì thế, cú pháp đúng chỉ là bước đầu.
+For example, both **0** and **-1** are valid **int** values, yet invalid when quantity must be positive. **999999999** is also an int, yet can exceed business processing capacity. Therefore, valid syntax is only the first step.
 
-### Độ dài cũng phải có đơn vị
+### Length Must Also Have a Unit
 
-Trong Java, **String.length()** đếm số **UTF-16 code unit**, không nhất thiết bằng số ký tự người dùng nhìn thấy. **String.codePointCount(...)** đếm code point Unicode, nhưng một ký tự hiển thị (grapheme cluster) có thể bao gồm nhiều code point.
+In Java, **String.length()** counts **UTF-16 code units**, not necessarily the number of characters a user sees. **String.codePointCount(...)** counts Unicode code points, yet a single displayed character (grapheme cluster) may comprise multiple code points.
 
-Khi đặt giới hạn, cần biết nó nhằm bảo vệ điều gì:
-- Giới hạn **byte** để bảo vệ giao thức, lưu trữ hoặc payload.
-- Giới hạn **code unit/code point** theo hợp đồng của trường.
-- Giới hạn **ký tự hiển thị** nếu cần gần với trải nghiệm nhập liệu.
+When setting limits, know what you are protecting:
+- Limit **bytes** to protect protocols, storage, or payloads.
+- Limit **code units/code points** according to the field's contract.
+- Limit **displayed characters** when closely matching input experience matters.
 
-Không tự suy luận rằng **100 ký tự** luôn có cùng kích thước byte, hay một ký tự nhìn thấy luôn tương ứng với một code point. Những quy tắc ảnh hưởng đến dữ liệu quốc tế hóa nên được làm rõ và kiểm thử bằng ví dụ thực.
+Never assume **100 characters** always occupy the same byte size, or that one visible character always corresponds to one code point. Rules affecting internationalized data should be clarified and tested with real examples.
 
-## 3. Ranh giới tin cậy: dữ liệu từ đâu đến?
+## 3. Trust Boundaries: Where Does Data Come From?
 
-Dữ liệu không tự đáng tin chỉ vì nó đi qua một lớp Java hoặc nằm trong database. Nguồn và cách sử dụng mới quyết định mức tin cậy.
+Data does not become trustworthy simply because it passed through a Java layer or sits in a database. Origin and intended use determine trust.
 
 ~~~mermaid
 flowchart LR
-    A[Client hoặc hệ thống ngoài] --> B[Parse và kiểm tra cấu trúc]
-    B --> C[Chuẩn hóa theo hợp đồng]
-    C --> D[Kiểm tra miền và nghiệp vụ]
-    D --> E[Kiểm tra quyền và trạng thái]
-    E --> F[Logic ứng dụng]
-    F --> G[Database hoặc hệ thống ngoài]
-    F --> H[HTML, JSON hoặc báo cáo]
-    G --> I[Đọc lại dữ liệu khi cần]
+    A[Client or external system] --> B[Parse and validate structure]
+    B --> C[Normalize per contract]
+    C --> D[Validate domain and business rules]
+    D --> E[Check permissions and state]
+    E --> F[Application logic]
+    F --> G[Database or external system]
+    F --> H[HTML, JSON, or reports]
+    G --> I[Re-read data when needed]
     I --> D
 ~~~
 
-Một số ranh giới đáng chú ý:
+Notable boundaries include:
 
-1. **HTTP request, message, file nhập:** dữ liệu do bên khác cung cấp phải được đọc theo schema và kiểm tra trước khi tạo tác dụng phụ.
-2. **Database:** dữ liệu lưu từ phiên bản cũ, migration hoặc nguồn tích hợp có thể không đáp ứng bất biến hiện tại. Không mặc định xem mọi bản ghi database là hợp lệ tuyệt đối.
-3. **Cache:** dữ liệu có thể cũ hoặc chứa định dạng từ phiên bản ứng dụng trước.
-4. **Cấu hình và môi trường:** cấu hình sai có thể khiến ứng dụng gọi sai URL, dùng sai giới hạn hoặc hoạt động ngoài phạm vi mong đợi.
-5. **Đầu ra tới hệ thống khác:** hợp đồng phía nhận có thể khác; cần kiểm tra hoặc ánh xạ theo ngữ nghĩa của đích.
+1. **HTTP requests, messages, imported files:** externally supplied data must be parsed against a schema and validated before causing side effects.
+2. **Database:** data stored by older versions, migrations, or integrations may not satisfy current invariants. Do not assume every database record is unconditionally valid.
+3. **Cache:** data may be stale or contain formats from an earlier application version.
+4. **Configuration and environment:** misconfiguration can cause the application to call the wrong URL, apply wrong limits, or operate outside intended boundaries.
+5. **Output to external systems:** the receiver's contract may differ; validate or map according to the destination's semantics.
 
-Việc kiểm tra có thể diễn ra ở nhiều lớp với vai trò riêng:
-- Tầng tiếp nhận từ chối **schema** và định dạng không hợp lệ.
-- Mô hình miền bảo vệ các **bất biến** gần dữ liệu.
-- Application service kiểm tra **ngữ cảnh, quyền và chuyển trạng thái** trước khi hành động.
-- Adapter thực hiện **giao tiếp an toàn** với database, HTML renderer, URL client hoặc file system.
+Validation can occur across multiple layers with distinct roles:
+- The intake layer rejects invalid **schemas** and formats.
+- Domain models protect **invariants** close to the data.
+- Application services check **context, permissions, and state transitions** before acting.
+- Adapters perform **safe communication** with databases, HTML renderers, URL clients, or filesystems.
 
-**Không tin cậy client để tự xác nhận những điều chỉ server biết**, chẳng hạn số dư tài khoản, quyền cập nhật đơn hàng hoặc giá chính thức tại thời điểm mua. Client có thể gửi một giá trị để tham khảo hoặc hiển thị, nhưng server phải áp dụng nguồn tin cậy và hợp đồng nghiệp vụ khi tạo giao dịch.
+**Do not trust the client to self-assert facts only the server knows**, such as account balance, permission to update an order, or the official price at checkout. The client may send a value for reference or display, but the server must apply authoritative sources and business contracts when creating transactions.
 
-## 4. Diễn giải, chuẩn hóa và kiểm tra theo thứ tự rõ ràng
+## 4. Parsing, Normalizing, and Validating in a Clear Order
 
-Một luồng xử lý đầu vào hợp lý thường gồm:
+A sound input-handling pipeline typically includes:
 
-1. **Parse:** đọc JSON, form hoặc giao thức thành kiểu dữ liệu; từ chối dữ liệu sai cấu trúc, kích thước hoặc định dạng.
-2. **Canonicalize/normalize khi hợp đồng cho phép:** tạo biểu diễn thống nhất để kiểm tra và lưu, chẳng hạn cắt khoảng trắng bao quanh một mã, chuẩn hóa chữ hoa cho một mã không phân biệt hoa/thường.
-3. **Validate miền giá trị:** kiểm tra tập ký tự, độ dài, khoảng số, các bất biến liên trường.
-4. **Validate ngữ cảnh nghiệp vụ và quyền:** kiểm tra sự tồn tại, trạng thái, chủ sở hữu, giới hạn theo người dùng hoặc chính sách hiện tại.
-5. **Sử dụng ở đích an toàn:** dùng API xử lý tham số và mã hóa theo đúng ngữ pháp của đích.
-6. **Phản hồi có kiểm soát:** trả lỗi rõ ràng, không để lộ bí mật hoặc chuỗi nội bộ nhạy cảm.
+1. **Parse:** read JSON, form, or protocol into data types; reject malformed structure, excessive size, or invalid format.
+2. **Canonicalize/normalize when allowed by contract:** produce a uniform representation for checking and storage, such as trimming surrounding whitespace from a code or uppercasing a case-insensitive code.
+3. **Validate value domain:** check character sets, length, numeric ranges, and cross-field invariants.
+4. **Validate business context and permissions:** check existence, state, ownership, user limits, or current policy.
+5. **Use safely at destination:** use parameterized APIs and encode according to the destination's exact grammar.
+6. **Controlled response:** return clear errors without leaking secrets or sensitive internal strings.
 
-### Chuẩn hóa phải có mục đích
+### Normalization Must Be Purposeful
 
-Giả sử mã SKU **không phân biệt chữ hoa/thường** theo quy định, **" sp-01 "** có thể được chuẩn hóa thành **"SP-01"**. Nhưng với mật khẩu, chữ ký số, mã dùng một lần hoặc định danh có phân biệt chữ hoa, tự ý trim hoặc đổi case có thể làm sai ý nghĩa.
+Suppose SKU codes are **case-insensitive** by rule: **" sp-01 "** can be normalized to **"SP-01"**. However, for passwords, digital signatures, one-time codes, or case-sensitive identifiers, arbitrarily trimming or changing case alters meaning.
 
-**Không có một bước “sanitize chuỗi” áp dụng cho mọi trường.** Một số trường phải giữ nguyên dữ liệu, một số được chuẩn hóa theo quy định rõ ràng và một số cần loại bỏ ngay nếu không hợp lệ.
+**There is no single "sanitize string" step suitable for every field.** Some fields must remain untouched, some are normalized under explicit rules, and some should be rejected immediately if invalid.
 
-### Thận trọng với nhiều cách biểu diễn
+### Be Careful with Multiple Representations
 
-Unicode có thể biểu diễn cùng ký tự nhìn thấy theo nhiều tổ hợp code point. URL và đường dẫn cũng có thể chứa ký tự được mã hóa, dấu phân cách hoặc các đoạn **..** có ý nghĩa riêng sau khi giải mã/chuẩn hóa.
+Unicode can represent the same visual character using different code point sequences. URLs and paths can also contain encoded characters, separators, or **..** segments that carry special meaning after decoding/normalization.
 
-Với dữ liệu mà sự tương đương biểu diễn ảnh hưởng quyền hoặc định danh, hãy xác định **biểu diễn chuẩn ở đúng tầng**, kiểm tra theo biểu diễn đó và tránh chuỗi xử lý “giải mã một lần để kiểm tra, giải mã lần nữa để sử dụng”. Hai thành phần diễn giải khác nhau có thể tạo lỗ hổng vượt kiểm tra.
+For data where representational equivalence affects permissions or identity, establish the **canonical representation at the right layer**, validate against that representation, and avoid "decode once to check, decode again to use" pipelines. Two components interpreting data differently can create validation bypasses.
 
-Không phải mọi dữ liệu Unicode đều cần chuẩn hóa NFC/NFKC: **NFKC** còn có thể làm các ký tự tương thích trở thành cùng biểu diễn và thay đổi ý nghĩa mong muốn. Với mã, tên người, mật khẩu hoặc chữ ký, phải có hợp đồng riêng về chuẩn hóa.
+Not all Unicode data needs NFC/NFKC normalization: **NFKC** can collapse compatibility characters into the same representation and alter intended meaning. Codes, person names, passwords, or signatures require explicit normalization contracts.
 
-## 5. Ví dụ Java: tạo đầu vào nghiệp vụ hợp lệ trước khi tính tiền
+## 5. Java Example: Constructing Valid Business Input Before Pricing
 
-Giả sử API đặt hàng tiếp nhận **SKU**, **số lượng** và **lời nhắn**. Quy ước minh họa:
+Suppose an ordering API accepts **SKU**, **quantity**, and **note**. Illustrative contract:
 
-- SKU gồm chữ Latin ASCII, chữ số, dấu gạch nối hoặc gạch dưới; ký tự đầu phải là chữ hoặc số; tối đa 32 ký tự. Hệ thống quy định SKU không phân biệt hoa/thường và cho phép bỏ khoảng trắng bao quanh.
-- Số lượng là số nguyên trong **1–100**.
-- Lời nhắn không bắt buộc, tối đa **500 Unicode code point**, không cho phép ký tự điều khiển ISO trong ví dụ này. Dấu câu, ký tự tiếng Việt, dấu **<** và **>** không bị cấm chỉ vì có thể xuất hiện trong HTML.
-- **Giá tiền không được lấy từ request làm nguồn sự thật**; ứng dụng tra bảng giá đáng tin cậy rồi mới tính.
+- SKU consists of ASCII Latin letters, digits, hyphens, or underscores; the first character must be a letter or digit; max 32 characters. The system defines SKUs as case-insensitive and allows stripping surrounding whitespace.
+- Quantity is an integer between **1–100**.
+- Note is optional, at most **500 Unicode code points**, disallowing ISO control characters in this example. Punctuation, Vietnamese characters, **<**, and **>** are not banned just because they might appear in HTML.
+- **Unit price must not be taken from the request as the source of truth**; the application looks up a trusted price table before calculating.
 
-Đây là những quy tắc **giả định để học**, không phải chuẩn chung cho mọi hệ thống thương mại điện tử.
+These are **hypothetical rules for learning**, not universal standards for every e-commerce system.
 
-### Mô hình request và miền dữ liệu
+### Request Model and Domain Object
 
 ~~~java
 import java.util.Locale;
@@ -157,10 +157,10 @@ public final class OrderInputValidation {
 
     private OrderInputValidation() {}
 
-    // Dữ liệu mới parse ở ranh giới HTTP, chưa được tin cậy.
+    // Freshly parsed data at the HTTP boundary, not yet trusted.
     public record IncomingOrder(String sku, int quantity, String note) {}
 
-    // Đối tượng nghiệp vụ bảo vệ bất biến khi được tạo trực tiếp.
+    // Domain object protecting invariants even if constructed directly.
     public record OrderCommand(String sku, int quantity, String note) {
         public OrderCommand {
             if (sku == null || !SKU.matcher(sku).matches()) {
@@ -184,12 +184,12 @@ public final class OrderInputValidation {
             throw new IllegalArgumentException("missing order data");
         }
 
-        // Chỉ chuẩn hóa SKU vì hợp đồng đã cho phép.
+        // Only normalize SKU because the contract permits it.
         String sku = request.sku()
                 .strip()
                 .toUpperCase(Locale.ROOT);
 
-        // Lời nhắn được giữ nguyên ngữ nghĩa; null là không ghi chú.
+        // Preserve note semantics; null means no note.
         String note = request.note() == null ? "" : request.note();
 
         return new OrderCommand(sku, request.quantity(), note);
@@ -197,20 +197,20 @@ public final class OrderInputValidation {
 }
 ~~~
 
-**Điểm đáng chú ý:**
+**Key points:**
 
-- **IncomingOrder** biểu diễn dữ liệu mới parse; **OrderCommand** chỉ biểu diễn dữ liệu đáp ứng hợp đồng.
-- Constructor của **OrderCommand** bảo vệ bất biến, nên những đoạn mã tạo trực tiếp đối tượng cũng không dễ bỏ qua kiểm tra.
-- **Pattern.matcher(...).matches()** kiểm tra **toàn bộ** SKU, không chỉ một đoạn con khớp regex.
-- **Locale.ROOT** tránh việc chuyển chữ hoa phụ thuộc locale của máy; đây là lựa chọn phù hợp cho mã ASCII đã được định nghĩa là không phân biệt hoa/thường.
-- Với **note**, code không cắt bớt ký tự **<** và **>**. Nếu hiển thị trong HTML, renderer phải xuất note như văn bản đã mã hóa theo ngữ cảnh.
-- Quy tắc cấm **ISO control** ở note chỉ là chính sách minh họa. Một hệ thống muốn hỗ trợ xuống dòng/tab có thể cần chính sách khác và vẫn phải xử lý an toàn ở đầu ra.
+- **IncomingOrder** represents freshly parsed data; **OrderCommand** represents only contract-compliant data.
+- **OrderCommand**'s constructor protects invariants, so code creating the object directly cannot easily bypass checks.
+- **Pattern.matcher(...).matches()** checks the **entire** SKU, not just a substring matching the regex.
+- **Locale.ROOT** avoids machine-locale-dependent uppercasing; this is appropriate for ASCII codes defined as case-insensitive.
+- For **note**, the code does not strip **<** and **>**. When displayed in HTML, the renderer must output note as contextually encoded text.
+- Disallowing **ISO control** characters in note is an illustrative policy. A system supporting newlines/tabs may need a different policy while still handling output safely.
 
-**Giới hạn:** Trong Java, một số code point có tính chất điều khiển hoặc định hướng hiển thị không thuộc nhóm ISO control. Khi một mã định danh hoặc trường hiển thị có rủi ro giả mạo trực quan, cần bổ sung chính sách Unicode/format character theo đúng ngữ cảnh; không nên coi đoạn mã trên là giải pháp toàn diện chống mọi kiểu ký tự gây nhầm lẫn.
+**Limitation:** In Java, some control or bidirectional display code points do not belong to the ISO control category. When an identifier or display field faces visual spoofing risks, additional context-appropriate Unicode/format-character policies are needed; the snippet above should not be treated as a complete defense against all deceptive character classes.
 
-### Không lấy đơn giá do người mua gửi làm nguồn sự thật
+### Do Not Use Buyer-Submitted Unit Price as Source of Truth
 
-Mã hợp lệ ở trên **chưa xác nhận SKU tồn tại hoặc khách có quyền mua sản phẩm**. Tầng ứng dụng phải kiểm tra theo trạng thái và nguồn dữ liệu hiện tại.
+The valid code above **does not confirm the SKU exists or that the customer is allowed to buy the product**. The application layer must check current state and authoritative data sources.
 
 ~~~java
 import java.math.BigDecimal;
@@ -241,17 +241,17 @@ final class OrderPricing {
 }
 ~~~
 
-**PriceQuoteVnd** chỉ nên được tạo từ bảng giá hoặc dịch vụ đáng tin và phải chịu kiểm tra chất lượng dữ liệu. Trong hợp đồng ví dụ, tiền VND không có phần lẻ; dùng **BigDecimal** tránh nhiều sai số nhị phân của **double**. Quy tắc thực tế về giới hạn, thuế, làm tròn và hỗ trợ tiền tệ khác cần được xác định riêng.
+**PriceQuoteVnd** should only be constructed from a trusted price list or service and subjected to data quality checks. In this example contract, VND amounts have no fractional part; using **BigDecimal** avoids binary floating-point inaccuracies of **double**. Real-world rules for limits, taxes, rounding, and multi-currency support must be defined separately.
 
-Nếu client gửi **unitPrice = 1000** nhưng bảng giá server là **120000**, ứng dụng phải dùng giá mà hệ thống đã xác nhận theo chính sách. Việc dữ liệu là một số hợp lệ không chứng minh **client được phép quyết định số tiền thanh toán**.
+If the client sends **unitPrice = 1000** while the server catalog says **120000**, the application must use the price confirmed by policy. The fact that input is a valid number does not prove **the client is authorized to decide the payment amount**.
 
-## 6. Kiểm tra dữ liệu và biện pháp an toàn ở nơi sử dụng là hai việc khác nhau
+## 6. Validation and Safe Handling at the Sink Are Two Different Things
 
-Một chương trình có thể kiểm tra đầu vào rất chặt mà vẫn mắc lỗi **SQL injection**, **XSS** hoặc truy cập tài nguyên trái phép nếu đưa giá trị vào ngữ cảnh sai.
+A program can validate input strictly and still suffer from **SQL injection**, **XSS**, or unauthorized resource access if values are placed into the wrong context.
 
-### 6.1. SQL: dùng câu truy vấn tham số hóa
+### 6.1. SQL: Use Parameterized Queries
 
-Ví dụ dưới đây dùng **PreparedStatement**:
+The example below uses **PreparedStatement**:
 
 ~~~java
 import java.sql.Connection;
@@ -278,72 +278,72 @@ final class ProductRepository {
 }
 ~~~
 
-Trong đó, dữ liệu **sku** được truyền dưới dạng **giá trị** tách khỏi cấu trúc SQL. Không nên nối chuỗi dữ liệu đầu vào thành một đoạn câu lệnh SQL.
+Here, **sku** is passed as a **value** separate from the SQL structure. Never concatenate input strings into part of a SQL statement.
 
-**Ngay cả khi SKU đã được regex kiểm tra**, vẫn nên dùng truy vấn tham số hóa. Định dạng SKU có thể thay đổi, dữ liệu có thể đến từ đường xử lý khác, và truy vấn tham số hóa là cơ chế dành riêng cho ngữ cảnh SQL.
+**Even when SKU has passed regex validation**, still use parameterized queries. SKU formats can change, data may arrive via another path, and parameterized queries are the dedicated mechanism for SQL contexts.
 
-Cần lưu ý: tham số **?** thường dùng cho **giá trị**, không thay thế trực tiếp tên bảng, cột hoặc từ khóa SQL. Nếu một phần cấu trúc SQL cần chọn động, hãy chọn từ **danh sách định danh tin cậy đã được cho phép**, thay vì đưa tên bảng do client gửi thẳng vào SQL.
+Note: **?** parameters are generally for **values**, not directly replacing table names, column names, or SQL keywords. If part of the SQL structure must be chosen dynamically, select from an **allowlist of trusted identifiers**, rather than inserting a client-sent table name straight into SQL.
 
-### 6.2. HTML: mã hóa đầu ra theo vị trí chèn
+### 6.2. HTML: Encode Output Based on Insertion Position
 
-Giả sử ghi chú là:
+Suppose a note is:
 
 ~~~text
-Giao cho người nhận <Tầng 2>
+Deliver to recipient <Floor 2>
 ~~~
 
-Đây có thể là lời nhắn hợp lệ. Nếu tạo HTML bằng cách nối:
+This can be a valid note. If HTML is built by concatenation:
 
 ~~~java
-// SAI: ghép văn bản không đáng tin trực tiếp vào HTML.
+// WRONG: concatenating untrusted text directly into HTML.
 String html = "<p>" + note + "</p>";
 ~~~
 
-trình duyệt có thể diễn giải dấu **<** và **>** như markup. Cách phù hợp là dùng **template engine có auto-escaping** hoặc bộ mã hóa đầu ra đã được thiết kế cho **HTML text context**.
+the browser may interpret **<** and **>** as markup. The proper approach is using a **template engine with auto-escaping** or an output encoder designed for the **HTML text context**.
 
-Không phải mọi vị trí trong HTML dùng chung một quy tắc mã hóa:
-- Văn bản giữa thẻ HTML cần cơ chế mã hóa văn bản HTML.
-- Giá trị thuộc tính HTML cần cách chèn và mã hóa phù hợp cho thuộc tính.
-- URL trong thuộc tính còn phải có chính sách cho scheme và đích được phép.
-- Đặt dữ liệu không tin cậy trực tiếp vào JavaScript, CSS hoặc nội dung script đòi hỏi xử lý đặc thù, thường nên tránh bằng API/template an toàn.
-- Trong DOM, dùng **textContent** để đặt văn bản có ý nghĩa khác với **innerHTML**, vốn được trình duyệt phân tích như markup.
+Not every position in HTML shares the same encoding rule:
+- Text between HTML tags needs HTML text encoding.
+- HTML attribute values need insertion and encoding tailored to attributes.
+- URLs inside attributes also need policies for allowed schemes and destinations.
+- Placing untrusted data directly into JavaScript, CSS, or script bodies requires specialized handling and is usually best avoided via safe APIs/templates.
+- In the DOM, setting text with **textContent** differs fundamentally from **innerHTML**, which browsers parse as markup.
 
-**Không viết hàm tự thay vài ký tự rồi coi là bảo vệ XSS cho mọi ngữ cảnh.** Hãy dùng API/framework có hợp đồng escape rõ ràng và ưu tiên tách dữ liệu khỏi mã.
+**Do not write a custom function replacing a few characters and treat it as XSS protection for all contexts.** Use APIs/frameworks with clear escaping contracts and prioritize separating data from code.
 
-### 6.3. URL: mã hóa tham số chưa đủ để bảo vệ đích truy cập
+### 6.3. URLs: Parameter Encoding Is Not Enough to Protect Destinations
 
-Khi chèn một giá trị vào **query parameter**, cần dùng cách tạo URL hoặc mã hóa thành phần URL phù hợp. Ví dụ, **URLEncoder** trong Java là công cụ dành cho định dạng **application/x-www-form-urlencoded**, không phải bộ mã hóa dùng chung cho toàn bộ URL hay đường dẫn.
+When inserting a value into a **query parameter**, use proper URL builders or component encoding. For example, Java's **URLEncoder** is intended for the **application/x-www-form-urlencoded** format, not as a universal encoder for entire URLs or paths.
 
-Quan trọng hơn, nếu server nhận URL do client cung cấp rồi tự đi tải tài nguyên, chỉ kiểm tra URL có cú pháp hợp lệ hoặc có prefix **https://** là chưa đủ. Tình huống này có nguy cơ **SSRF**: ứng dụng có thể bị điều hướng tới địa chỉ mạng nội bộ hoặc dịch vụ không được phép.
+More importantly, if the server accepts a client-supplied URL and fetches that resource itself, checking valid URL syntax or an **https://** prefix is insufficient. This poses **SSRF** risk: the application may be directed to internal network addresses or disallowed services.
 
-Một chính sách fetch URL cần cân nhắc:
-- Chỉ cho phép **scheme, host, cổng và mục đích** thực sự cần.
-- Kiểm tra địa chỉ được phân giải và ngăn đích mạng không được phép; xét cả IPv4/IPv6 và sự thay đổi phân giải DNS.
-- Xử lý redirect có kiểm soát; không để redirect vượt qua kiểm tra host.
-- Giới hạn timeout, kích thước dữ liệu tải về và số lần chuyển hướng.
-- Không gửi token hoặc header bí mật sang đích không đáng tin.
+A URL-fetching policy should consider:
+- Allow only the **scheme, host, port, and purpose** truly needed.
+- Validate resolved addresses and block disallowed network targets; account for both IPv4/IPv6 and DNS resolution changes.
+- Handle redirects under strict control; never let redirects bypass host checks.
+- Enforce timeouts, maximum downloaded size, and redirect counts.
+- Never forward tokens or secret headers to untrusted destinations.
 
-Đối với một API chỉ cần ID tài nguyên, giải pháp đơn giản và an toàn hơn thường là **nhận ID rồi để server tự chọn URL từ cấu hình tin cậy**, thay vì nhận URL tùy ý.
+For an API that only needs a resource ID, the simpler and safer solution is usually **accepting the ID and letting the server pick the URL from trusted configuration**, instead of accepting arbitrary URLs.
 
-### 6.4. Đường dẫn tệp: tránh kiểm tra chuỗi một cách ngây thơ
+### 6.4. File Paths: Avoid Naive String Checks
 
-Khi người dùng chọn tệp, việc cấm chuỗi **"../"** không đủ cho mọi hệ điều hành và dạng mã hóa. Nếu nghiệp vụ cho phép truy cập một tập tệp, nên ưu tiên **ID tệp do ứng dụng quản lý** và tra cứu trong phạm vi cấp quyền.
+When a user selects a file, banning **"../"** strings is insufficient across all operating systems and encodings. If the business flow grants access to a set of files, prefer **application-managed file IDs** looked up within authorized scope.
 
-Khi buộc phải ghép đường dẫn, cần chuẩn hóa và kiểm tra đường dẫn nằm trong thư mục cho phép, cân nhắc symbolic link, thay đổi tệp giữa lúc kiểm tra và lúc mở (TOCTOU), quyền truy cập hệ điều hành và cách API mở tệp thật. Kiểm tra đường dẫn hợp lệ vẫn không thay cho **kiểm tra quyền của người dùng đối với tệp đó**.
+When path composition is unavoidable, normalize and verify containment within the permitted directory, accounting for symbolic links, file changes between check and open (TOCTOU), OS permissions, and how the file-opening API behaves. Path validation still does not replace **checking the user's permission for that file**.
 
-### 6.5. Shell, biểu thức tìm kiếm và template
+### 6.5. Shell, Search Expressions, and Templates
 
-Một giá trị đầu vào có thể trở thành **tham số lệnh**, **biểu thức regex**, **cú pháp tìm kiếm** hoặc **template expression**. Quy tắc an toàn phụ thuộc vào vị trí đó:
-- Nếu cần chạy tiến trình, dùng API truyền **danh sách tham số** thay vì ghép chuỗi thành lệnh shell; tránh gọi shell nếu không cần.
-- Nếu dùng dữ liệu người dùng làm **chuỗi cần tìm trong regex**, cân nhắc **Pattern.quote(...)** hoặc giao diện truy vấn giới hạn, thay vì coi nó là regex tùy ý.
-- Giới hạn kích thước và độ phức tạp khi chấp nhận biểu thức do người dùng điều khiển; một regex có backtracking quá mức có thể gây tiêu tốn CPU.
-- Với template, phân biệt dữ liệu và biểu thức được thực thi; không diễn giải văn bản do người dùng gửi như mã template.
+An input value may become a **command argument**, **regex pattern**, **search syntax**, or **template expression**. Safety rules depend on that destination:
+- When running external processes, use APIs taking an **argument list** rather than concatenating strings into a shell command; avoid invoking a shell if unnecessary.
+- When using user input as a **literal search string in regex**, consider **Pattern.quote(...)** or a restricted query interface instead of treating it as arbitrary regex.
+- Limit size and complexity when accepting user-controlled expressions; a regex with excessive backtracking can exhaust CPU.
+- With templates, separate data from executable expressions; do not evaluate user-submitted text as template source code.
 
-**Một bộ lọc “ký tự nguy hiểm” chung không thể bảo vệ tất cả những ngữ cảnh này.** Sử dụng các cơ chế an toàn tại **sink** mới là phần quan trọng.
+**A generic "dangerous character" filter cannot protect all these contexts.** Using safe mechanisms at the **sink** is what matters.
 
-## 7. Validation khác authorization và business invariants
+## 7. Validation Differs from Authorization and Business Invariants
 
-Hãy xét một request:
+Consider a request:
 
 ~~~json
 {
@@ -352,88 +352,88 @@ Hãy xét một request:
 }
 ~~~
 
-Hai trường có thể đúng cấu trúc và đúng định dạng. Nhưng hệ thống vẫn cần kiểm tra:
+Both fields may be structurally sound and validly formatted. Yet the system still needs to verify:
 
-- Người gọi có quyền hủy **đơn cụ thể này** không?
-- Đơn hàng có tồn tại không?
-- Trạng thái hiện tại có cho phép chuyển sang **CANCELLED** không?
-- Đơn đã giao hoặc đã thanh toán có cần quy trình hoàn tiền riêng không?
-- Có yêu cầu khác đang cập nhật cùng đơn không?
+- Does the caller have permission to cancel **this specific order**?
+- Does the order exist?
+- Does the current status allow transitioning to **CANCELLED**?
+- Does a shipped or paid order require a separate refund workflow?
+- Is another request updating the same order concurrently?
 
-Những câu hỏi này **không thể giải quyết bằng regex**. Tầng ứng dụng/domain cần kiểm tra chủ sở hữu, quyền và bất biến ở thời điểm thực hiện hành động, với cơ chế đồng thời phù hợp.
+These questions **cannot be solved with regex**. The application/domain layer must check ownership, permissions, and invariants at execution time, with appropriate concurrency controls.
 
-### Đừng tin đối tượng đã kiểm tra từ nhiều thời điểm trước
+### Do Not Trust Objects Validated Long Ago
 
-Một lần kiểm tra tồn kho thành công tại thời điểm A không bảo đảm còn hàng khi ghi đơn tại thời điểm B. Giữa hai thao tác, giao dịch khác có thể đã trừ tồn kho.
+A successful inventory check at time A does not guarantee stock remains available when saving the order at time B. Between the two steps, another transaction may have decremented inventory.
 
-Nếu tính đúng đắn cần bảo vệ trạng thái tại thời điểm cập nhật, có thể dùng **transaction, optimistic locking, thao tác cập nhật có điều kiện hoặc ràng buộc database** tùy kiến trúc. Việc validate ban đầu giúp phản hồi sớm nhưng không tự xử lý xung đột đồng thời.
+When correctness requires protecting state at update time, use **transactions, optimistic locking, conditional updates, or database constraints** depending on architecture. Initial validation provides fast feedback but does not handle concurrent conflicts on its own.
 
-### Kiểm tra quyền gắn với tài nguyên
+### Tie Permission Checks to Resources
 
-ID người dùng hoặc ID đơn hàng có định dạng hợp lệ không chứng minh người gọi được xem/sửa tài nguyên tương ứng. Cần kiểm tra **người gọi, hành động và tài nguyên** trong cùng ngữ cảnh; đây là một ranh giới bảo mật riêng với kiểm tra dữ liệu.
+A validly formatted user ID or order ID does not prove the caller can view or modify the target resource. Check **caller, action, and resource** together in the same context; this is a security boundary distinct from input validation.
 
-## 8. Kích thước, số lượng và độ phức tạp đầu vào cũng phải được giới hạn
+## 8. Input Size, Count, and Complexity Must Also Be Bounded
 
-Dữ liệu có thể thỏa tất cả điều kiện định dạng nhưng vẫn gây quá tải nếu quá lớn hoặc bị lồng quá sâu.
+Data can satisfy every format constraint yet still overload the system if it is too large or deeply nested.
 
-Ví dụ:
-- JSON chứa hàng triệu phần tử.
-- Một chuỗi hợp lệ nhưng dài hàng chục megabyte.
-- Danh sách ID được phép nhưng có số lượng không giới hạn.
-- Bộ lọc tìm kiếm có biểu thức lồng nhiều tầng.
-- File nén nhỏ nhưng mở rộng thành lượng dữ liệu rất lớn.
-- Regex do người dùng cung cấp gây thời gian xử lý bất thường.
-- Số nguyên không bị giới hạn rồi được dùng để cấp phát mảng hoặc lặp.
+Examples:
+- JSON containing millions of elements.
+- A valid string tens of megabytes long.
+- A list of allowed IDs with unbounded item count.
+- Search filters with deeply nested expressions.
+- A small compressed archive expanding into massive data.
+- A user-supplied regex causing abnormal processing time.
+- Unbounded integers subsequently used to allocate arrays or loop.
 
-Cần giới hạn ở nhiều điểm theo nhu cầu:
+Limits are needed at multiple points based on requirements:
 
-| Ranh giới | Giới hạn có thể cần |
+| Boundary | Limits That May Be Needed |
 | --- | --- |
-| HTTP / message | Kích thước body, số trường, số phần tử, độ sâu nesting |
-| Parser | Thời gian, bộ nhớ và các tính năng parse được phép |
-| Mô hình miền | Độ dài, khoảng số, số mục tối đa, quan hệ giữa trường |
-| Database | Kích thước batch, số bản ghi mỗi request, giới hạn truy vấn |
-| Gọi dịch vụ ngoài | Timeout, concurrency, response size, retry budget |
-| File / archive | Kích thước tệp, tổng dung lượng giải nén, loại nội dung thực |
-| Kết quả tìm kiếm | Pagination, giới hạn tổng lượng dữ liệu trả về |
+| HTTP / message | Body size, field count, element count, nesting depth |
+| Parser | Time, memory, and allowed parser features |
+| Domain model | Length, numeric range, max item count, cross-field constraints |
+| Database | Batch size, records per request, query limits |
+| External service calls | Timeout, concurrency, response size, retry budget |
+| Files / archives | File size, total decompressed size, actual content type |
+| Search results | Pagination, cap on total returned data |
 
-Ví dụ, **quantity** giới hạn 1–100 bảo vệ quy tắc một dòng hàng. Nhưng request vẫn có thể chứa hàng triệu dòng nếu **số dòng** không được giới hạn. Các giới hạn cần phối hợp theo tổng ngân sách công việc mà hệ thống chấp nhận.
+For instance, bounding **quantity** to 1–100 protects a single line item's rule. Yet a request can still carry millions of lines if the **line count** is unbounded. Limits must coordinate around the total work budget the system accepts.
 
-### Cẩn trọng với phép toán số
+### Be Careful with Numeric Operations
 
-Khi parse dữ liệu vào **int** hoặc **long**, parser cần từ chối giá trị ngoài miền kiểu thay vì để tràn số hoặc âm thầm đổi sang số khác. Khi cộng nhân dùng kiểu nguyên, có thể cân nhắc **Math.addExact**/**Math.multiplyExact** để phát hiện tràn khi đúng với nghiệp vụ. Với số tiền, dùng mô hình có đơn vị và chính sách làm tròn rõ ràng.
+When parsing into **int** or **long**, the parser must reject out-of-range values rather than overflowing or silently wrapping to another number. When adding or multiplying integers, consider **Math.addExact**/**Math.multiplyExact** to detect overflow where business rules require. For monetary amounts, use models with clear units and rounding policies.
 
-Không phải dữ liệu “là số” nào cũng nên đọc vào **double**. Một mã đơn dài toàn chữ số là **định danh**, không nên tự chuyển thành số vì có thể mất số 0 đầu; tiền thập phân cần được mô hình hóa theo yêu cầu chính xác.
+Not every "numeric-looking" value should be read into a **double**. A long all-digit order code is an **identifier** and should not be implicitly converted into a number lest leading zeros be lost; decimal money values should be modeled with exact precision requirements.
 
-## 9. Viết thông báo lỗi rõ ràng và an toàn
+## 9. Write Clear and Safe Error Messages
 
-Lỗi validation nên cho người gọi biết **trường nào không hợp lệ** và **cách sửa**, trong phạm vi không làm lộ thông tin nhạy cảm.
+Validation errors should tell the caller **which field is invalid** and **how to fix it**, without disclosing sensitive details.
 
-Ví dụ phản hồi giả định:
+Hypothetical response example:
 
 ~~~json
 {
   "code": "INVALID_QUANTITY",
   "field": "quantity",
-  "message": "Số lượng phải từ 1 đến 100",
+  "message": "Quantity must be between 1 and 100",
   "requestId": "req-abc123"
 }
 ~~~
 
-Một số nguyên tắc:
+Guiding principles:
 
-1. **Nhất quán schema lỗi** giữa các API cùng nhóm; client không phải đoán lỗi dựa trên chuỗi thông điệp.
-2. **Không trả stack trace**, SQL, cấu hình nội bộ, bí mật hoặc toàn bộ request khi lỗi.
-3. **Không phản chiếu đầu vào** chưa mã hóa vào trang HTML hoặc log công khai.
-4. **Phân biệt lỗi đầu vào và lỗi nghiệp vụ/trạng thái** theo hợp đồng API; HTTP 400, 403, 404 hoặc 409 có ý nghĩa khác nhau tùy trường hợp.
-5. **Cân nhắc nguy cơ lộ thông tin qua lỗi chi tiết**, ví dụ thông báo chính xác tài khoản/email nào tồn tại có thể tạo điều kiện dò tài khoản ở một số luồng xác thực.
-6. **Không tự động sửa dữ liệu sai bằng giá trị mặc định** nếu nghiệp vụ chưa xác nhận; lỗi âm thầm thường khó điều tra hơn lỗi được báo rõ.
+1. **Consistent error schema** across related APIs; clients should not have to parse message text to identify errors.
+2. **Never return stack traces**, SQL, internal config, secrets, or entire requests on error.
+3. **Do not reflect unencoded input** into HTML pages or public logs.
+4. **Distinguish input errors from business/state errors** per the API contract; HTTP 400, 403, 404, or 409 carry distinct meanings depending on the case.
+5. **Consider information-disclosure risks in detailed errors**, e.g., stating exactly which account/email exists may enable account enumeration in certain authentication flows.
+6. **Do not silently fix invalid data with defaults** unless confirmed by business rules; silent failures are usually harder to investigate than explicit errors.
 
-Đối với một bộ kiểm tra dùng nội bộ, exception có thể thích hợp. Ở biên HTTP, nên chuyển exception thành phản hồi **được kiểm soát** và có mã lỗi ổn định. Không nên gửi nguyên tên lớp exception hoặc thông tin môi trường cho người gọi.
+For an internal validator, throwing exceptions can be appropriate. At the HTTP boundary, translate exceptions into **controlled responses** with stable error codes. Avoid sending raw exception class names or environment details to callers.
 
-## 10. Unit test: bảo vệ miền giá trị và các ranh giới
+## 10. Unit Tests: Protecting Value Domains and Boundaries
 
-Từ ví dụ **OrderInputValidation**, có thể viết JUnit Jupiter (JUnit 5) để kiểm tra cả dữ liệu hợp lệ, điều kiện biên và dữ liệu bị từ chối.
+From the **OrderInputValidation** example, JUnit Jupiter (JUnit 5) tests can verify valid inputs, boundary values, and rejected inputs.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -446,13 +446,13 @@ class OrderInputValidationTest {
     @Test
     void normalizesAllowedSkuAndPreservesFreeText() {
         var input = new OrderInputValidation.IncomingOrder(
-                " sp-01 ", 2, "Giao cho <Tầng 2>");
+                " sp-01 ", 2, "Deliver to <Floor 2>");
 
         var command = OrderInputValidation.validate(input);
 
         assertEquals("SP-01", command.sku());
         assertEquals(2, command.quantity());
-        assertEquals("Giao cho <Tầng 2>", command.note());
+        assertEquals("Deliver to <Floor 2>", command.note());
     }
 
     @Test
@@ -513,139 +513,139 @@ class OrderInputValidationTest {
 }
 ~~~
 
-Test có **note chứa dấu < và >** là có chủ đích: dữ liệu văn bản được phép đi qua bước kiểm tra nghiệp vụ. Test HTML renderer ở mức khác phải xác nhận nội dung ấy được **render an toàn** dưới dạng văn bản. Nếu ngay tại validator xóa hết dấu đặc biệt, test có thể làm mất dữ liệu hợp lệ mà vẫn không chứng minh việc render an toàn.
+Testing a **note containing < and >** is intentional: text data is allowed through business validation. HTML renderer tests at another layer must verify that content is **safely rendered** as text. Stripping special punctuation directly in the validator can lose valid data while still failing to prove safe rendering.
 
-### Bảng trường hợp nên nghĩ tới
+### Table of Cases to Consider
 
-| Trường | Hợp lệ điển hình | Biên hợp lệ | Không hợp lệ | Tình huống ngữ cảnh |
+| Field | Typical Valid | Valid Boundary | Invalid | Context Scenarios |
 | --- | --- | --- | --- | --- |
-| SKU | **SP-01** | Dài đúng 32 ký tự | Rỗng, chứa ký tự ngoài tập cho phép, dài 33 | SKU đúng định dạng nhưng không tồn tại |
-| Quantity | 2 | 1 và 100 | 0, -1, 101, số ngoài miền kiểu | Số lượng lớn hơn tồn kho hoặc hạn mức tài khoản |
-| Note | Văn bản tiếng Việt | Đúng 500 code point | Vượt giới hạn, có control bị cấm | Được render trong HTML, JSON, PDF hoặc log |
-| Giá từ catalog | 120.000 VND | 0 hoặc giới hạn tối đa nếu hợp đồng cho phép | Âm, phần lẻ trái quy tắc, vượt ngưỡng | Giá lịch sử, thuế, chiết khấu, quyền áp dụng |
-| Ngày giao | Ngày hợp lệ | Ngày sớm nhất/muộn nhất hỗ trợ | Ngày không tồn tại | Ngày nghỉ, timezone, thời điểm cắt đơn |
+| SKU | **SP-01** | Exactly 32 characters | Empty, disallowed characters, length 33 | Well-formed SKU that does not exist |
+| Quantity | 2 | 1 and 100 | 0, -1, 101, out-of-type-range numbers | Quantity exceeds inventory or account limit |
+| Note | Vietnamese text | Exactly 500 code points | Exceeds limit, disallowed control chars | Rendered in HTML, JSON, PDF, or logs |
+| Catalog price | 120,000 VND | 0 or max limit if allowed by contract | Negative, invalid fractions, over threshold | Historical pricing, tax, discounts, applicability permissions |
+| Delivery date | Valid date | Earliest/latest supported date | Nonexistent date | Holidays, timezone, order cutoff time |
 
-Unit test xác nhận logic validation; cần **integration test** cho parser HTTP, độ dài payload, binding kiểu số, database, HTML template hoặc URL client vì những ranh giới này có cách diễn giải riêng.
+Unit tests verify validation logic; **integration tests** are needed for HTTP parsers, payload length, numeric binding, databases, HTML templates, or URL clients because those boundaries interpret data differently.
 
-## 11. Kiểm thử lỗi bảo mật không dừng ở “input bị từ chối”
+## 11. Security Testing Does Not Stop at "Input Rejected"
 
-Một test có thể chứng minh **SKU chứa dấu nháy** bị từ chối. Nhưng nếu dữ liệu cho phép dấu nháy ở trường khác, nó vẫn phải được dùng an toàn khi đi vào SQL. Chỉ test các chuỗi “nguy hiểm” rồi assert trả 400 không chứng minh hệ thống đã chống SQL injection ở mọi trường hợp.
+A test may prove that a **SKU containing a quote** is rejected. Yet if quotes are allowed in another field, that field must still be handled safely when entering SQL. Testing only "malicious" strings and asserting 400 does not prove the system prevents SQL injection in all cases.
 
-Nên phân chia trách nhiệm kiểm chứng:
+Verification responsibilities should be split:
 
-| Rủi ro | Test/kiểm tra phù hợp |
+| Risk | Appropriate Test/Check |
 | --- | --- |
-| Số lượng âm hoặc quá giới hạn | Unit test kiểm tra miền giá trị |
-| SKU đúng cú pháp nhưng không tồn tại | Test ứng dụng với catalog stub và integration test với catalog thật |
-| Mã đơn đúng định dạng nhưng thuộc người khác | Test phân quyền tại tầng ứng dụng/API |
-| Dữ liệu tự do chứa HTML markup | Test render: xuất thành văn bản đã escape, không chạy như mã |
-| Giá trị được đưa vào SQL | Kiểm tra adapter dùng tham số và integration test truy vấn |
-| Server fetch URL do người dùng chọn | Test chính sách đích, phân giải, redirect và mạng bị chặn |
-| Nhiều phần tử hoặc payload quá lớn | Test giới hạn tại gateway/parser/application; thử quá tải phù hợp |
-| Hai request tranh quyền cập nhật trạng thái | Test đồng thời và ràng buộc transaction/database |
-| Giá từ request khác giá server | Test bảo đảm lấy giá từ catalog tin cậy |
-| Đầu vào sai có gây tác dụng phụ không | Kiểm tra không lưu đơn/không gửi thanh toán khi validation thất bại |
+| Negative or out-of-range quantity | Unit tests checking value domains |
+| Syntactically valid SKU that does not exist | Application tests with stub catalog and integration tests with real catalog |
+| Validly formatted order ID belonging to someone else | Authorization tests at application/API layer |
+| Free text containing HTML markup | Render tests: output as escaped text, not executed as code |
+| Values passed into SQL | Check parameterized adapters and query integration tests |
+| Server fetching user-chosen URLs | Destination policy, resolution, redirect, and blocked-network tests |
+| Many elements or oversized payloads | Limit checks at gateway/parser/application; suitable load tests |
+| Two requests racing to update status | Concurrency tests and transaction/database constraints |
+| Request price differs from server price | Tests ensuring price comes from trusted catalog |
+| Do invalid inputs cause side effects? | Verify no order saved / no payment sent when validation fails |
 
-Kết luận cần tránh là “đã validate đủ nên mọi sink an toàn”. **Validation là điều kiện cần trong nhiều luồng, còn an toàn tại điểm sử dụng cần cơ chế chuyên biệt**.
+Avoid concluding "validated enough, so every sink is safe." **Validation is a necessary condition in many flows, while safety at the point of use requires dedicated mechanisms**.
 
-## 12. Các lỗi thường gặp khi thiết kế validation
+## 12. Common Validation Design Mistakes
 
-### 12.1. Chặn theo danh sách từ khóa thay vì định nghĩa dữ liệu hợp lệ
+### 12.1. Denylisting Keywords Instead of Defining Valid Data
 
-Ví dụ, một API nhận ID sản phẩm nhưng chỉ chặn dấu nháy, dấu chấm phẩy hoặc từ **SELECT**. Cách làm đó không diễn đạt được **ID sản phẩm hợp lệ** là gì và dễ bỏ sót biến thể khác.
+For example, an API accepts a product ID and only blocks quotes, semicolons, or the word **SELECT**. That approach fails to express what a **valid product ID** is and easily misses other variants.
 
-Nếu ID có tập ký tự hữu hạn, **allowlist theo hợp đồng** thường dễ hiểu hơn. Nhưng không dùng một allowlist ASCII cứng cho mọi chuỗi; tên người và lời nhắn cần hỗ trợ ngôn ngữ thực của người dùng.
+If an ID has a finite character set, a **contract-based allowlist** is usually clearer. However, do not force a rigid ASCII allowlist onto every string; person names and notes must support users' real languages.
 
-### 12.2. Dùng cùng regex cho mọi trường
+### 12.2. Using the Same Regex for Every Field
 
-Một regex “an toàn” chung có thể chấp nhận những thứ sai ngữ nghĩa (email dùng làm mã số lượng) và từ chối dữ liệu đúng (tên có dấu hoặc dấu câu). Hãy gắn validator với **kiểu miền và điểm sử dụng** cụ thể.
+A generic "safe" regex can accept semantically wrong values (an email used as a quantity) and reject valid data (accented names or punctuation). Bind validators to specific **domain types and usage points**.
 
-### 12.3. Cố sửa mọi đầu vào để nó trở nên hợp lệ
+### 12.3. Trying to Fix Every Input to Make It Valid
 
-Tự động bỏ ký tự bất thường, cắt chuỗi hoặc thay số âm thành 0 có thể che giấu lỗi và tạo giao dịch không được người dùng dự định. Chỉ chuẩn hóa khi **hợp đồng cho phép**; với sai lệch thực sự, nên báo lỗi.
+Automatically stripping unusual characters, truncating strings, or clamping negative numbers to 0 can hide bugs and create transactions the user never intended. Normalize only when **permitted by contract**; for genuine violations, report an error.
 
-### 12.4. Kiểm tra một lần ở UI rồi tin server
+### 12.4. Validating Once in the UI and Trusting on the Server
 
-Validation ở giao diện giúp phản hồi nhanh, nhưng client có thể gửi request trực tiếp, chạy phiên bản cũ hoặc bị chỉnh sửa. Server phải bảo vệ **hợp đồng và quyền** của mình.
+UI validation gives fast feedback, yet clients can send requests directly, run outdated versions, or be modified. The server must enforce its own **contracts and permissions**.
 
-### 12.5. Kiểm tra định dạng nhưng bỏ qua quyền sở hữu
+### 12.5. Checking Format While Skipping Ownership Permissions
 
-Một ID hợp lệ vẫn có thể trỏ tới tài nguyên của người khác. Phải kiểm tra **caller + action + resource** theo chính sách, không chỉ nhìn chuỗi ID.
+A validly formatted ID can still point to someone else's resource. Always verify **caller + action + resource** per policy, not just the ID string.
 
-### 12.6. Giải mã/chuẩn hóa ở hai tầng khác nhau
+### 12.6. Decoding/Normalizing at Two Different Layers
 
-Một tầng kiểm tra đường dẫn hoặc URL chưa chuẩn hóa; tầng tiếp theo giải mã thêm và hiểu thành đích khác. Cần thống nhất nơi tạo biểu diễn chuẩn và bảo đảm sử dụng cùng ngữ nghĩa đã được kiểm tra.
+One layer checks an unnormalized path or URL; the next layer decodes further and resolves to a different target. Unify where canonical representations are produced and ensure the exact checked semantics are what gets used.
 
-### 12.7. Cho phép dữ liệu lớn không giới hạn
+### 12.7. Allowing Unbounded Data Sizes
 
-Regex khớp một chuỗi dài hàng triệu ký tự vẫn có thể làm hệ thống tốn CPU/bộ nhớ. Cần thêm giới hạn **kích thước, số phần tử, độ sâu và chi phí xử lý** ở đúng ranh giới.
+A regex matching a string millions of characters long can still exhaust CPU/memory. Add **size, element count, depth, and processing cost** limits at the appropriate boundaries.
 
-### 12.8. Coi chuỗi đã được làm sạch là an toàn cho mọi đích
+### 12.8. Treating a "Sanitized" String as Safe for All Destinations
 
-Dữ liệu an toàn để lưu như văn bản trong database không tự an toàn để chèn vào HTML, URL, JavaScript hoặc shell. Chọn biện pháp bảo vệ **theo ngữ pháp tại sink**.
+Data safe to store as text in a database is not automatically safe to embed in HTML, URLs, JavaScript, or shell commands. Choose protections **according to the sink's grammar**.
 
-### 12.9. Chỉ kiểm tra ở constructor nhưng deserialize bỏ qua bất biến
+### 12.9. Checking Only in Constructors While Deserialization Bypasses Invariants
 
-Một số cơ chế framework/ORM có thể đi theo đường khởi tạo khác hoặc ánh xạ dữ liệu từ nguồn cũ. Không giả định rằng mọi giá trị trong hệ thống đều được tạo qua một constructor đã validate. Xác định ranh giới kiểm chứng và test con đường load/binding thật.
+Some frameworks/ORMs can take alternative instantiation paths or map legacy data. Never assume every value in the system was created through a validated constructor. Identify verification boundaries and test actual load/binding paths.
 
-## 13. Tình huống thực hành: API tạo đơn và URL in hóa đơn
+## 13. Practical Scenario: Order Creation API and Invoice Printing URL
 
-Một nhóm xây API đặt hàng nhận:
+A team builds an ordering API accepting:
 
 ~~~json
 {
   "sku": "SP-01",
   "quantity": 2,
   "unitPriceVnd": 1000,
-  "note": "Giao cho <Tầng 2>",
+  "note": "Deliver to <Floor 2>",
   "invoiceUrl": "https://example.invalid/invoice"
 }
 ~~~
 
-Luồng hiện tại thực hiện:
-1. Kiểm tra **quantity > 0** và **sku không rỗng**.
-2. Lấy **unitPriceVnd** từ client để tính tổng.
-3. Lưu note trong database rồi ghép note trực tiếp vào HTML của email xác nhận.
-4. Server tự tải nội dung **invoiceUrl** theo URL client gửi.
-5. Không kiểm tra người dùng có quyền đặt mua sản phẩm hoặc dùng khuyến mại hay không.
+The current flow performs:
+1. Checks **quantity > 0** and **sku non-empty**.
+2. Uses **unitPriceVnd** from the client to compute the total.
+3. Saves note in the database and concatenates note directly into the confirmation email's HTML.
+4. Server fetches **invoiceUrl** directly from the client-sent URL.
+5. Does not check whether the user is allowed to purchase the product or apply a promotion.
 
-### Câu hỏi cần phân tích
+### Questions to Analyze
 
-1. Kiểm tra hiện tại đã đủ cho miền giá trị của SKU và quantity chưa?
-2. Có nên dùng giá client gửi để tính giao dịch không? Nguồn dữ liệu nào có thẩm quyền?
-3. Note có cần cấm dấu **<** và **>** để chống XSS không?
-4. Rủi ro của **invoiceUrl** là gì, kể cả khi nó bắt đầu bằng **https://**?
-5. Hệ thống cần kiểm tra quyền và trạng thái ở bước nào?
-6. Bạn sẽ viết những test nào để xác nhận kết quả mà không làm phát sinh đơn hàng hay gửi email thật?
+1. Are the current checks sufficient for the value domains of SKU and quantity?
+2. Should the client-supplied price be used for the transaction? Which data source has authority?
+3. Does note need to ban **<** and **>** to prevent XSS?
+4. What is the risk of **invoiceUrl**, even when it starts with **https://**?
+5. At which steps must the system check permissions and state?
+6. What tests would you write to verify results without creating real orders or sending real emails?
 
-### Hướng phân tích
+### Analysis Guide
 
-**SKU và quantity:** xác định tập ký tự/độ dài SKU, khoảng số lượng hợp lệ, tình huống SKU không tồn tại và quy định theo tồn kho. Kiểm tra khi tạo yêu cầu và bảo vệ bất biến ở tầng nghiệp vụ.
+**SKU and quantity:** define SKU character set/length, valid quantity range, nonexistent-SKU handling, and inventory rules. Validate when building the request and protect invariants at the business layer.
 
-**Đơn giá:** server cần xác nhận giá theo bảng giá/chính sách đang có hiệu lực. Giá client gửi có thể chỉ phục vụ đối chiếu hoặc hiển thị, nếu sản phẩm cần, và không nên được coi là nguồn tin cậy cho tổng phải trả.
+**Unit price:** the server must confirm prices against the active price table/policy. Client-supplied price may only serve for comparison or display if the product requires it, and should not be trusted for the payable total.
 
-**Lời nhắn:** lưu văn bản theo hợp đồng, sau đó dùng HTML template có **output encoding** phù hợp để xuất thành văn bản an toàn. Việc xóa các dấu câu có thể phá nội dung hợp lệ mà vẫn không bảo vệ các vị trí chèn khác.
+**Note:** store text per contract, then use an HTML template with appropriate **output encoding** to render it safely as text. Stripping punctuation can corrupt valid content without protecting other insertion contexts.
 
-**URL:** cân nhắc bỏ hoàn toàn trường URL tự do; thay bằng **invoiceId** và cho server tự lấy hóa đơn từ nơi tin cậy. Nếu buộc phải fetch URL, chính sách SSRF cần kiểm soát scheme, host, địa chỉ đích, redirect và giới hạn tài nguyên.
+**URL:** consider removing the free-form URL field altogether; replace it with **invoiceId** and have the server retrieve the invoice from a trusted location. If fetching URLs is mandatory, SSRF policy must control scheme, host, resolved address, redirects, and resource limits.
 
-**Quyền:** xác nhận người gọi, tài nguyên và hành động theo chính sách. Trước khi tạo tác dụng phụ phải kiểm tra các bất biến nghiệp vụ và điều kiện chuyển trạng thái; khi ghi dữ liệu đồng thời có thể cần ràng buộc transaction/locking.
+**Permissions:** verify caller, resource, and action per policy. Before triggering side effects, check business invariants and state-transition conditions; concurrent writes may require transaction/locking constraints.
 
-**Kiểm thử:** unit test điều kiện biên; test với catalog giả xác nhận chỉ dùng giá server; test API kiểm tra quyền; test renderer xác nhận note được xuất thành văn bản; test HTTP client hạn chế đích; integration test database và các giới hạn parser. Không cần dùng một loại test duy nhất cho tất cả rủi ro.
+**Testing:** unit tests for boundary conditions; catalog-fake tests confirming only server prices are used; API tests checking permissions; renderer tests confirming note renders as text; HTTP client tests restricting destinations; database integration tests and parser limits. No single test type covers every risk.
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-### Bài tập 1 — Chọn miền giá trị
+### Exercise 1 — Choosing Value Domains
 
-Với các trường **couponCode**, **customerName**, **deliveryDate**, **quantity**, **note**, hãy đề xuất:
-- Những ràng buộc có thể kiểm tra ngay khi parse.
-- Những ràng buộc phụ thuộc trạng thái nghiệp vụ.
-- Những chỗ cần xử lý theo ngữ cảnh đầu ra.
+For **couponCode**, **customerName**, **deliveryDate**, **quantity**, and **note**, propose:
+- Constraints checkable immediately during parsing.
+- Constraints depending on business state.
+- Places needing output-context handling.
 
-*Gợi ý:* Đừng áp một regex ASCII duy nhất cho coupon code, tên người và lời nhắn; định nghĩa tập giá trị theo hợp đồng của từng trường.
+*Hint:* Do not apply a single ASCII regex across coupon codes, person names, and notes; define value sets per each field's contract.
 
-### Bài tập 2 — Sửa một bộ kiểm tra sai
+### Exercise 2 — Fixing a Flawed Validator
 
-Xem đoạn minh họa:
+Consider the illustrative snippet:
 
 ~~~java
 String sanitize(String input) {
@@ -655,66 +655,66 @@ String sanitize(String input) {
 }
 ~~~
 
-Một đồng nghiệp muốn gọi **sanitize(...)** cho mọi trường trước khi dùng trong SQL, HTML và URL.
+A teammate wants to call **sanitize(...)** on every field before using it in SQL, HTML, and URLs.
 
-Hãy giải thích:
-1. Vì sao hàm trên làm mất dữ liệu hợp lệ?
-2. Vì sao nó không thể thay cho truy vấn SQL tham số hóa?
-3. Vì sao kết quả không tự an toàn cho mọi vị trí trong HTML?
-4. Bạn sẽ thiết kế validation và cách sử dụng cho **SKU**, **note** và **URL** ra sao?
+Explain:
+1. Why does the function above corrupt valid data?
+2. Why cannot it replace parameterized SQL queries?
+3. Why is the result not automatically safe for every HTML position?
+4. How would you design validation and usage for **SKU**, **note**, and **URL**?
 
-*Gợi ý:* Phải xác định miền giá trị riêng rồi áp dụng cơ chế an toàn theo **sink**. Không có “chuỗi sạch tuyệt đối” dùng được mọi nơi.
+*Hint:* Define domain values separately and apply safe mechanisms at each **sink**. There is no "universally clean string" safe everywhere.
 
-### Bài tập 3 — Kiểm tra ranh giới và số lượng
+### Exercise 3 — Checking Boundaries and Counts
 
-Một API nhận **List<Integer> quantities**. Mỗi phần tử từ 1–100, nhưng API không giới hạn số phần tử. Hãy nêu rủi ro và đề xuất test cho số phần tử **0, 1, N, N+1**, cùng các phần tử **0, 1, 100, 101** theo hợp đồng đã chọn.
+An API accepts **List<Integer> quantities**. Each element is 1–100, yet the API does not bound the list length. State the risks and propose tests for counts **0, 1, N, N+1**, along with element values **0, 1, 100, 101** per the chosen contract.
 
-*Gợi ý:* Giới hạn miền phần tử không thay thế giới hạn kích thước danh sách và tổng lượng công việc. Cần xác định N dựa trên năng lực và nghiệp vụ.
+*Hint:* Bounding element domains does not replace bounding list size and total work. Choose N based on capacity and business needs.
 
-### Bài tập 4 — Chuẩn hóa có thể gây lỗi
+### Exercise 4 — Normalization Can Introduce Bugs
 
-Hệ thống A coi mã khách hàng **abC** và **ABC** là hai mã khác nhau. Hệ thống B tự chuyển mọi ID thành chữ hoa trước khi tra cứu.
+System A treats customer codes **abC** and **ABC** as two distinct codes. System B uppercases all IDs before lookup.
 
-Hãy phân tích sự cố có thể xảy ra, vì sao **Locale.ROOT** không giải quyết được sai hợp đồng này và cần kiểm tra gì ở bước tích hợp.
+Analyze what failures can occur, why **Locale.ROOT** does not fix this contract mismatch, and what needs testing at integration.
 
-*Gợi ý:* Vấn đề nằm ở **ý nghĩa định danh có phân biệt hoa/thường**, không chỉ cách chọn locale. Chuẩn hóa chỉ đúng khi chính sách miền cho phép.
+*Hint:* The issue lies in **whether identifiers are case-sensitive**, not just locale choice. Normalization is only right when domain policy allows it.
 
-### Bài tập 5 — Validation và authorization
+### Exercise 5 — Validation and Authorization
 
-Một API **GET /orders/{id}** chỉ kiểm tra ID gồm chữ/số và tồn tại trong database. Khách A gửi ID của khách B và nhận được dữ liệu.
+An API **GET /orders/{id}** only verifies that the ID is alphanumeric and exists in the database. Customer A sends customer B's ID and receives the data.
 
-Hãy giải thích tại sao ID hợp lệ vẫn không an toàn và viết giả mã kiểm tra **người gọi có quyền đọc đơn tương ứng**. Nêu test cho yêu cầu hợp lệ, không tồn tại và thuộc người khác.
+Explain why a valid ID is still unsafe and write pseudocode verifying **the caller has permission to read the corresponding order**. List tests for valid, nonexistent, and another user's requests.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Self-Check Questions
 
-**Câu 1.** Một giá trị là **int** và đã parse được thì có hợp lệ để dùng làm quantity không?
+**Question 1.** If a value parses as an **int**, is it valid to use as quantity?
 
-*Trả lời:* Chưa. Còn cần khoảng số, số lượng tối đa theo nghiệp vụ và các điều kiện ngữ cảnh như tồn kho hoặc hạn mức.
+*Answer:* Not yet. Numeric range, business maximums, and contextual conditions like stock or limits are also needed.
 
-**Câu 2.** Một lời nhắn có dấu **<** và **>** có mặc nhiên nguy hiểm và phải bị xóa không?
+**Question 2.** Is a note containing **<** and **>** inherently dangerous and required to be stripped?
 
-*Trả lời:* Không. Nếu đó là văn bản hợp lệ, giữ dữ liệu theo hợp đồng và mã hóa khi render vào HTML theo đúng ngữ cảnh.
+*Answer:* No. If it is valid text, preserve the data per contract and encode it contextually when rendering into HTML.
 
-**Câu 3.** Regex SKU có đủ để chống SQL injection không?
+**Question 3.** Is a SKU regex sufficient to prevent SQL injection?
 
-*Trả lời:* Không. SQL cần truy vấn tham số hóa ở vị trí sử dụng; validation SKU bảo vệ định dạng nghiệp vụ.
+*Answer:* No. SQL requires parameterized queries at the usage point; SKU validation protects business format.
 
-**Câu 4.** Server kiểm tra URL có scheme HTTPS thì đã an toàn để fetch chưa?
+**Question 4.** If the server checks that a URL has an HTTPS scheme, is it safe to fetch?
 
-*Trả lời:* Chưa. Còn phải kiểm soát host, địa chỉ mạng đích, redirect, DNS, tài nguyên và quyền truy cập theo chính sách SSRF.
+*Answer:* No. Host, resolved network destination, redirects, DNS, resources, and access permissions must still be controlled under SSRF policy.
 
-**Câu 5.** Dữ liệu đã đi qua validation ở frontend có cần kiểm tra tại server không?
+**Question 5.** Does data validated on the frontend still need server-side validation?
 
-*Trả lời:* Có. Server là ranh giới bảo vệ hành động và dữ liệu nghiệp vụ; client không phải nguồn tin cậy cho việc tuân thủ hợp đồng.
+*Answer:* Yes. The server is the boundary protecting actions and business data; the client is not a trusted source for contract compliance.
 
-**Câu 6.** Vì sao kiểm tra quyền là vấn đề riêng với kiểm tra định dạng?
+**Question 6.** Why is permission checking separate from format validation?
 
-*Trả lời:* Một tài nguyên có ID đúng định dạng vẫn có thể thuộc người khác. Quyền phụ thuộc vào người gọi, hành động, tài nguyên và trạng thái.
+*Answer:* A resource with a validly formatted ID can still belong to someone else. Permissions depend on caller, action, resource, and state.
 
-**Câu 7.** Việc chuẩn hóa Unicode hay đổi chữ hoa luôn làm hệ thống an toàn hơn không?
+**Question 7.** Does Unicode normalization or case folding always make a system safer?
 
-*Trả lời:* Không. Nếu quy tắc định danh không cho phép thay đổi cách biểu diễn, chuẩn hóa có thể làm sai ý nghĩa hoặc gây va chạm giữa các giá trị. Cần hợp đồng cụ thể.
+*Answer:* No. If identifier rules do not allow altering representation, normalization can change meaning or cause value collisions. An explicit contract is required.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Kiểm tra dữ liệu an toàn phải dựa trên miền giá trị và ngữ cảnh sử dụng**. Hãy định nghĩa tập giá trị hợp lệ cho từng trường, diễn giải và chuẩn hóa theo hợp đồng, bảo vệ bất biến nghiệp vụ và kiểm tra quyền tại ranh giới thích hợp. Khi đưa dữ liệu tới SQL, HTML, URL, shell hoặc file system, dùng **cơ chế an toàn dành riêng cho đích** thay vì một bộ lọc chuỗi chung. Cần kiểm thử cả giá trị biên, dữ liệu lỗi, kích thước đầu vào, quyền và các tác dụng phụ. Cách tiếp cận này giúp mã nguồn đáng tin cậy hơn, dễ điều tra lỗi và dễ thay đổi mà vẫn bảo vệ ý nghĩa dữ liệu của người dùng.
+**Safe data validation must be grounded in value domains and usage context**. Define valid value sets per field, parse and normalize according to the contract, protect business invariants, and enforce permissions at appropriate boundaries. When passing data to SQL, HTML, URLs, shells, or filesystems, use **destination-specific safe mechanisms** rather than a generic string filter. Test boundary values, malformed data, input sizes, permissions, and side effects. This approach makes source code more reliable, easier to investigate when errors happen, and easier to change while preserving users' data semantics.
